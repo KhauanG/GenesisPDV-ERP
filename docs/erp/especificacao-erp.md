@@ -920,7 +920,7 @@ quando fechados, ex.: "Categorias: CERVEJA › LATA"):
 | `tipo` | Tipo | enum | S | ver tabela de tipos abaixo; mudar de tipo depois de haver movimento só entre tipos compatíveis (Simples ↔ Matéria-prima ↔ Serviço sem saldo) | `simples` |
 | `ativo` | Ativo | booleano | S | | Sim |
 | `codigo_interno` | Código Interno | texto(30) | N | **único** entre produtos não excluídos | — |
-| `ean` (campo virtual) | Cód Barras (EAN-13) | texto(14) | N | não é coluna de `produtos`: grava a linha de `produtos_codigos_barras` com `principal = true` (modelo 3.6.5); GTIN válido (1.6); unicidade conforme Configurações › Geral › "EAN duplicado" (`geral.ean_duplicado`: `bloquear`/`avisar`, padrão `bloquear`); botão **Gerar código interno** cria código `tipo = 'interno'` com prefixo `2` | — |
+| `ean` (campo virtual) | Cód Barras (EAN-13) | texto(14) | N | não é coluna de `produtos`: grava a linha de `produtos_codigos_barras` com `principal = true` (modelo 3.6.5); GTIN válido (1.6); unicidade conforme Configurações › Geral › "EAN duplicado" (`geral.ean_duplicado`: `bloquear`/`avisar`, padrão `bloquear`); botão **Gerar código interno** cria código `tipo = 'interno'` com prefixo `2` e os 6 dígitos seguintes zerados (`2000000` + número de 5 dígitos + DV): nunca no formato de uma etiqueta de balança (PDV 10.6; F3-B21) | — |
 | `unidade_id` | Unid. tributável venda | `uuid→unidades_medida` | S | 17 unidades padrão (abaixo) | UN |
 | `permite_fracao` | Permite fração **(Novo)** | booleano | N | padrão Sim para KG/G/L/ML/M/M2/M3 | conforme unidade |
 | `ncm` | NCM | texto(8) | C | obrigatório se a loja emite NFC-e/NF-e; busca `<BuscaNcm>`; padrão = NCM padrão da aba Tributação das Configurações | NCM padrão |
@@ -1204,7 +1204,7 @@ Regras (Fase 2, F2-B17; README da API › decisão 162; README do ERP › decis�
 | `balanca_plu` **(Novo)** | inteiro (1–999999) | código do produto na balança e no EAN de balança (prefixo `2`) |
 | `balanca_validade_dias` **(Novo)** | inteiro | impresso na etiqueta |
 
-O PDV interpreta EAN de balança conforme Configurações › Geral (9.1): "Tipo de Balança" (`geral.tipo_balanca`: Peso ou Valor embutido no código), prefixo (`geral.balanca_prefixo`) e tamanhos do PLU e do valor (`geral.balanca_tamanho_codigo`, `geral.balanca_tamanho_valor`).
+O PDV interpreta EAN de balança conforme Configurações › Geral (9.1): "Tipo de Balança" (`geral.tipo_balanca`: Peso ou Valor embutido no código), prefixo (`geral.balanca_prefixo`) e tamanhos do PLU e do valor (`geral.balanca_tamanho_codigo`, `geral.balanca_tamanho_valor`). Desde o F3-B21 (PDV 10.6, 10.10 regra 4): o PLU tem de caber no menor "Dígitos do código (PLU)" em vigor (na empresa ou no "Personalizar" de uma loja; o campo mostra a faixa e avisa ao digitar, a API recusa ao gravar; o PLU já gravado antes da regra não trava a edição dos outros campos), e Configurações recusa o código 6 com o valor 6 (não cabe nos 13 dígitos do EAN) e o código menor que o maior PLU já cadastrado.
 
 #### 8.2.14 Fornecedores (Novo — visível se Configurações › Geral › "Produto Usa Fornecedores" = Sim)
 
@@ -4188,7 +4188,9 @@ desconto_total`) e total líquido **sem as canceladas** (mesma regra do Dashboar
 (cabeçalho, loja/caixa/terminal/operador com o link para a sessão, cliente ou CPF da nota, itens com combo e item
 cancelado), Financeiro (pagamentos com a situação — `estornado` no cancelamento —, totais e o **Lucro** só com
 `vendas.ver_lucro`: `custo_total` gravado pela nuvem, lucro e margem), Documento fiscal (vazio até a 1D) e Histórico
-(auditoria `vendas`). Ficam fora: Vendedor (O24: sem vendedor na 1C), Documento fiscal e chave de acesso (1D), Nova
+(auditoria `vendas`). **Fase 3 (F3-B21; PDV 10.7)**: o filtro **Peso digitado** ("Só com peso digitado": as vendas com
+algum item vivo de peso digitado no caixa) e, no detalhe, as marcas "Peso digitado" e "Etiqueta de balança" no item; o
+relatório "Vendas com peso digitado por operador" fica na Fase 5. Ficam fora: Vendedor (O24: sem vendedor na 1C), Documento fiscal e chave de acesso (1D), Nova
 venda, Complementos, cancelar, devolução e NF-e (Fase 3/6) e o Exportar.
 
 | Filtro | Tipo | Padrão |

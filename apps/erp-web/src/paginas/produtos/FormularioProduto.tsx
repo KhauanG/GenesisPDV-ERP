@@ -5,6 +5,8 @@ import {
   criarProdutoSchema,
   dec,
   gerarCodigoInterno,
+  motivoPluForaDoTamanho,
+  pluMaximo,
   margemPct,
   markupPct,
   MAXIMO_IMAGENS_PRODUTO,
@@ -73,6 +75,7 @@ import {
   useMarcas,
   useTiposProdutoHabilitados,
   useUnidades,
+  useBalancaTamanhoCodigo,
   useUsaFornecedores,
 } from '../../api/produtos';
 import { usePode } from '../../auth/permissoes';
@@ -2009,7 +2012,16 @@ function BlocoEstoque({
   );
 }
 
+/**
+ * Balança (ERP 8.2.13). F3-B21 (PDV 10.6): o PLU cabe no menor tamanho de código da etiqueta em vigor (na empresa ou
+ * no "Personalizar" de uma loja); o aviso aparece ao digitar e a API recusa ao gravar.
+ */
 function Balanca({ form }: { form: Form }) {
+  const tamanho = useBalancaTamanhoCodigo();
+  const plu = String(form.getValues().balancaPlu ?? '').trim();
+  const foraDoTamanho =
+    tamanho !== null && /^\d+$/.test(plu) ? motivoPluForaDoTamanho(Number(plu), tamanho) : null;
+  const campoPlu = form.getInputProps('balancaPlu');
   return (
     <SimpleGrid cols={{ base: 1, sm: 3 }}>
       <Select
@@ -2022,7 +2034,14 @@ function Balanca({ form }: { form: Form }) {
         ]}
         {...form.getInputProps('balancaTipo')}
       />
-      <TextInput label="PLU" description="1 a 999999" {...form.getInputProps('balancaPlu')} />
+      <TextInput
+        label="PLU"
+        description={
+          tamanho === null ? '1 a 999999' : `1 a ${pluMaximo(tamanho)} (etiqueta com ${tamanho} dígitos)`
+        }
+        {...campoPlu}
+        error={campoPlu.error ?? foraDoTamanho}
+      />
       <TextInput label="Validade (dias)" {...form.getInputProps('balancaValidadeDias')} />
     </SimpleGrid>
   );

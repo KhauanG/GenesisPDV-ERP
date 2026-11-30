@@ -3,6 +3,8 @@ import {
   calcularDvGtin,
   combosMontaveis,
   ehDun14,
+  CODIGO_INTERNO_MAXIMO,
+  codigoInternoForaDaEtiqueta,
   gerarCodigoInterno,
   margemPct,
   markupPct,
@@ -195,6 +197,26 @@ describe('GTIN (ERP 1.6, 8.2.3)', () => {
     expect(c).toMatch(/^2\d{12}$/);
     expect(c.startsWith('200000000123')).toBe(true);
     expect(validarGtin(c)).toBe(true);
+  });
+
+  it('código interno gerado fica fora do formato da etiqueta de balança: a parte do PLU é zero (F3-B21)', () => {
+    // Os 6 dígitos depois do prefixo são o PLU em qualquer layout (código de 4 a 6 dígitos).
+    for (const n of [
+      1,
+      123,
+      CODIGO_INTERNO_MAXIMO,
+      CODIGO_INTERNO_MAXIMO + 1,
+      123_456_789,
+      Date.now() % 1e9,
+    ]) {
+      const c = gerarCodigoInterno(n);
+      expect(c.slice(1, 7)).toBe('000000');
+      expect(validarGtin(c)).toBe(true);
+      expect(codigoInternoForaDaEtiqueta(c)).toBe(true);
+    }
+    expect(gerarCodigoInterno(CODIGO_INTERNO_MAXIMO)).toBe('2000000999999');
+    expect(codigoInternoForaDaEtiqueta('2001230015909')).toBe(false);
+    expect(codigoInternoForaDaEtiqueta('2000000999990')).toBe(false);
   });
 });
 

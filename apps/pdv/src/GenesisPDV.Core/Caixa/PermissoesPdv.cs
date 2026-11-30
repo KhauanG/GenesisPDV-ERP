@@ -72,6 +72,13 @@ public static class PermissoesPdv
     /// </summary>
     public const string VenderVencido = "pdv.venda.vender_vencido";
 
+    /// <summary>
+    /// Digitar o peso (PDV 10.7; 10.10, regra 6; Fase 3, F3-B21): com ela, o peso do produto pesável entra sem PIN; sem ela
+    /// (nos perfis padrão, o Operador de caixa), o PIN e o motivo de quem tem <c>pdv.supervisor</c> e ela (o Supervisor de
+    /// caixa, o Encarregado, o Gerente e o Administrador).
+    /// </summary>
+    public const string PesoManual = "pdv.venda.peso_manual";
+
     // Gestão de vendas e cancelamentos (Fase 1C, bloco C11b; PDV 13.2, 13.3, 22.1, 22.2; O6 do dono, roadmap D23).
 
     /// <summary>Cancelar a venda em andamento (13.2): fora do perfil do operador, pede o supervisor (O6).</summary>

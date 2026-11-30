@@ -117,6 +117,27 @@ public sealed class RepositorioCaixa(IDbContextFactory<PdvDbContext> fabrica, IR
     }
 
     /// <summary>
+    /// Um evento sozinho no outbox, sem fato local junto (o <c>alerta.cadastro</c>, SYNC 9.24; F3-B21): o gravador confere
+    /// o tipo anunciado (T13) e a hora. O terminal em desativação não grava (D22): devolve nulo, sem erro (o aviso não é
+    /// um fato do caixa).
+    /// </summary>
+    public async Task<long?> RegistrarEventoAvulsoAsync(EventoParaOutbox evento, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(evento);
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (await db.IdentidadeTerminal.AsNoTracking().AnyAsync(i => i.Status != StatusIdentidade.Ativo, ct))
+        {
+            return null;
+        }
+
+        var gravado = await _gravador.GravarAsync(db, evento, ct);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return gravado.Sequencia;
+    }
+
+    /// <summary>
     /// <c>caixa.reforco</c>/<c>caixa.sangria</c> (SYNC 9.4): só na sessão aberta deste terminal. Só esses dois tipos
     /// (a abertura e a <c>sangria_fechamento</c> vão com a sessão; o estorno, com o cancelamento da venda).
     /// </summary>

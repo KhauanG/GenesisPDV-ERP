@@ -44,6 +44,11 @@ public abstract partial class DialogoViewModel(VendaViewModel venda) : ViewModel
             // Diminuir a quantidade sem poder cancelar item: o supervisor libera o cancelamento parcial (PDV 13.1).
             Venda.PedirLiberacaoReducao(e);
         }
+        catch (PesoExigeLiberacaoException e)
+        {
+            // Aumentar a linha do pesável sem poder digitar o peso: o supervisor libera o peso digitado (PDV 10.7; F3-B21).
+            Venda.PedirLiberacaoPeso(e);
+        }
         catch (RegraNegocioException e)
         {
             Erro = e.Message;

@@ -89,6 +89,8 @@ public static partial class DescritorAuditoria
         new("tipo_preco_alterado", GrupoAuditoria.Vendas, "trocou o tipo de preço da venda", "Tipo de preço alterado"),
         // F3-B20 (PDV 10.8): o lote vencido vendido com o motivo ou a liberação, também só com o recurso da onda.
         new("lote_vencido_liberado", GrupoAuditoria.Vendas, "vendeu um lote vencido", "Lote vencido liberado"),
+        // F3-B21 (PDV 10.7): o peso digitado do produto pesável, com a permissão ou a liberação, também só com o recurso da onda.
+        new("peso_digitado", GrupoAuditoria.Vendas, "digitou o peso de um item", "Peso digitado"),
         new("cascos_trazidos", GrupoAuditoria.Vendas, "registrou os cascos trazidos", "Cascos trazidos"),
         new("cascos_descontados", GrupoAuditoria.Vendas, "descontou cascos na venda", "Cascos descontados"),
         new("pix_confirmado_manual", GrupoAuditoria.Vendas, "confirmou um PIX à mão", "PIX confirmado à mão"),

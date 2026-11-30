@@ -685,6 +685,27 @@
     </DataTemplate>
 
     <!-- Lote vencido pelo operador com pdv.venda.vender_vencido (PDV 10.10, regra 10; F3-B20): só o motivo, sem PIN. -->
+    <!-- Peso (kg) do produto pesável (PDV 10.7; F3-B21): o peso digitado, antes da permissão; Esc volta sem incluir. -->
+    <DataTemplate DataType="vm:DialogoPesoViewModel">
+      <Border Classes="dialogo" Width="520">
+        <Border.KeyBindings>
+          <KeyBinding Gesture="Enter" Command="{Binding ConfirmarCommand}" />
+          <KeyBinding Gesture="Escape" Command="{Binding CancelarCommand}" />
+        </Border.KeyBindings>
+        <StackPanel Spacing="10">
+          <TextBlock Text="{Binding Titulo}" Classes="titulo" TextWrapping="Wrap" />
+          <TextBlock Text="{Binding Dica}" Classes="rotulo" TextWrapping="Wrap" />
+          <TextBox x:Name="CampoPeso" Text="{Binding Peso}" c:Foco.Inicial="True" AutomationProperties.Name="Peso em kg" />
+          <TextBlock x:Name="TextoErroPeso" Text="{Binding Erro}" Classes="erro" TextWrapping="Wrap"
+                     IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <WrapPanel Classes="botoes" HorizontalAlignment="Right">
+            <Button Classes="acao" Content="Confirmar [Enter]" Command="{Binding ConfirmarCommand}" />
+            <Button Classes="acao" Content="Voltar sem incluir [Esc]" Command="{Binding CancelarCommand}" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+
     <DataTemplate DataType="vm:DialogoMotivoVencidoViewModel">
       <Border Classes="dialogo" Width="560" BorderBrush="{DynamicResource PincelErro}">
         <Border.KeyBindings>

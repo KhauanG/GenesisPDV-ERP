@@ -1692,6 +1692,17 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     diz também que o ⚙ Central fica no fim da barra mesmo com a Central do PDV desabilitada. Teste:
     `Configuracoes.test.tsx` (o aviso, o `Ctrl+Alt+T` recusado e os Switches travados com o PUT que grava ligado).
 
+93. **Etiqueta de balança no cadastro e "Peso digitado" nas vendas** (Fase 3, F3-B21; PDV 10.6, 10.7, 10.10 regra 4;
+    ERP 8.2.13, 9.3, 15.4; README da API › decisão 237, README do PDV › decisão 108). **Produto** (bloco Balança de
+    `FormularioProduto.tsx`): o PLU mostra a faixa do menor código da etiqueta em vigor ("1 a 99999 (etiqueta com 5
+    dígitos)", `useBalancaTamanhoCodigo`, que vem no `tipos-habilitados`) e avisa ao digitar o que não cabe; a API recusa
+    ao gravar. O "Gerar código de barras interno" sem a API gera no formato novo (a parte do PLU zerada, decisão 237 da
+    API). **Configurações** (`CamposConfiguracoes.tsx`): gravar o código 6 com o valor 6 (na empresa ou no "Personalizar"
+    da loja, com o valor que vale ali) mostra o erro nos dois campos e não grava (`layoutBalancaCabe` do shared, a mesma
+    regra da API). **Vendas** (`Vendas.tsx`): o filtro "Peso digitado" ("Só com peso digitado", `pesoDigitado=true`) e,
+    no detalhe, as marcas "Peso digitado" e "Etiqueta de balança" no item. Testes: `Vendas.test.tsx` (o filtro e as
+    marcas), `Produtos.test.tsx` (o PLU com o código 5), `Configuracoes.test.tsx` (o 6 + 6 sem gravar e o 6 + 5 gravado).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois no Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76); "Mostrar

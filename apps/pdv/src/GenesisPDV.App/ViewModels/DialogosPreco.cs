@@ -21,6 +21,7 @@ public sealed partial class DialogoPrecoDigitadoViewModel : DialogoViewModel
     private readonly string? _origemEntrada;
     private readonly IReadOnlyCollection<Guid>? _complementos;
     private readonly decimal? _limite;
+    private readonly AutorizacaoPeso? _peso;
     private decimal? _confirmadoAcimaDoLimite;
 
     public DialogoPrecoDigitadoViewModel(
@@ -30,9 +31,11 @@ public sealed partial class DialogoPrecoDigitadoViewModel : DialogoViewModel
         string? codigo,
         string? origemEntrada,
         IReadOnlyCollection<Guid>? complementos,
-        decimal? limite)
+        decimal? limite,
+        AutorizacaoPeso? peso = null)
         : base(venda)
     {
+        _peso = peso;
         _produto = produto;
         _quantidade = quantidade;
         _codigo = codigo;
@@ -74,7 +77,7 @@ public sealed partial class DialogoPrecoDigitadoViewModel : DialogoViewModel
 
         // A descrição igual à do cadastro não vira "digitada" (a linha leva o nome do produto, como sempre).
         var digitada = descricao is not null && descricao != _produto.Produto.Descricao ? descricao : null;
-        await Venda.IncluirComPrecoAsync(_produto, _quantidade, _codigo, _origemEntrada, _complementos, new PrecoDigitado(preco, digitada));
+        await Venda.IncluirComPrecoAsync(_produto, _quantidade, _codigo, _origemEntrada, _complementos, new PrecoDigitado(preco, digitada), _peso);
     }
 }
 

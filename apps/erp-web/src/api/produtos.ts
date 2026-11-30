@@ -50,6 +50,14 @@ export function useUsaFornecedores() {
   return useConsultaHabilitados().data?.usaFornecedores ?? false;
 }
 
+/**
+ * O menor tamanho do código (PLU) da etiqueta de balança em vigor (PDV 10.6; F3-B21), que vem na mesma consulta. Sem
+ * resposta da API, `null`: o formulário não confere (a API confere ao gravar).
+ */
+export function useBalancaTamanhoCodigo(): number | null {
+  return useConsultaHabilitados().data?.balancaTamanhoCodigo ?? null;
+}
+
 function useConsultaHabilitados() {
   return useQuery({
     queryKey: CHAVE_TIPOS_HABILITADOS,

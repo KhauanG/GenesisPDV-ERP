@@ -587,3 +587,23 @@ describe('<FormularioGrupoPreco> (ERP 8.10)', () => {
     expect(screen.getByTestId('simulacao-total')).toHaveTextContent('12 un do grupo · total R$ 35,88');
   });
 });
+
+describe('<FormularioProduto>: PLU da balança (F3-B21; PDV 10.6)', () => {
+  it('o PLU maior que o menor código da etiqueta em vigor mostra o erro ao digitar', async () => {
+    const u = userEvent.setup();
+    simularApi(...rotasSessao({ permissoes: TODAS, lojas: LOJAS }), ...referencias, ({ url }) =>
+      url.pathname === '/api/produtos/tipos-habilitados'
+        ? { corpo: { tipos: ['simples'], balancaTamanhoCodigo: 5 } }
+        : undefined,
+    );
+    renderizar('/produtos/novo');
+    await u.click(await screen.findByRole('button', { name: /^Balança/ }));
+    const plu = await screen.findByLabelText('PLU');
+    expect(await screen.findByText('1 a 99999 (etiqueta com 5 dígitos)')).toBeInTheDocument();
+    await u.type(plu, '123456');
+    expect(await screen.findByText(/PLU de no máximo 5 dígitos/)).toBeInTheDocument();
+    await u.clear(plu);
+    await u.type(plu, '12345');
+    await waitFor(() => expect(screen.queryByText(/PLU de no máximo 5 dígitos/)).not.toBeInTheDocument());
+  }, 30_000);
+});

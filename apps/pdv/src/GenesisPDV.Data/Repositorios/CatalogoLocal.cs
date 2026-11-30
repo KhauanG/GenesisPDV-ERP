@@ -62,6 +62,33 @@ public sealed class CatalogoLocal(IDbContextFactory<PdvDbContext> fabrica, ILogg
     }
 
     /// <summary>
+    /// O produto da etiqueta de balança pelo PLU (PDV 10.6; F3-B21), pelo índice local <c>ix_produtos_balanca_plu</c>: o
+    /// vivo (fora do excluído) com <c>balanca_plu</c> igual, qualquer que seja o <c>balanca_tipo</c> (10.10, regra 5). O
+    /// PLU é único na nuvem; com mais de um no espelho (dado antigo), vale o de menor código. Nulo = nenhum.
+    /// </summary>
+    public async Task<ProdutoResolvido?> ResolverPluAsync(int plu, CancellationToken ct = default)
+    {
+        if (plu <= 0)
+        {
+            return null;
+        }
+
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        var id = await db.Produtos.AsNoTracking()
+            .Where(p => p.ExcluidoEm == null && p.BalancaPlu == plu)
+            .OrderBy(p => p.Codigo)
+            .Select(p => (Guid?)p.Id)
+            .FirstOrDefaultAsync(ct);
+        if (id is not { } produtoId)
+        {
+            return null;
+        }
+
+        var porId = await MontarAsync(db, [produtoId], await LojaAsync(db, ct), ct);
+        return porId.TryGetValue(produtoId, out var produto) ? new ProdutoResolvido(produto) : null;
+    }
+
+    /// <summary>
     /// Pesquisa F2 por nome (PDV 10.3): pelo índice FTS5 <c>produtos_busca</c> (<see cref="IndiceBuscaProdutos"/>; F2-B36)
     /// quando ele está pronto; sem ele (banco antes da abertura que o preenche, reconstrução pendente, FTS5 ausente ou
     /// corrompida), a busca em memória da Fase 1, com as mesmas regras. A FTS5 que falha na consulta marca a reconstrução
@@ -497,6 +524,9 @@ public sealed class CatalogoLocal(IDbContextFactory<PdvDbContext> fabrica, ILogg
                 Generico = p.Generico,
                 // PDV 10.8 (F3-B20): a inclusão abre a lista dos lotes da loja (com o recurso da onda R3).
                 SolicitaLote = p.SolicitaLotePdv,
+                // PDV 10.6, 10.7 (F3-B21): a etiqueta pelo PLU e o peso digitado do pesável (com o recurso da onda R3).
+                BalancaTipo = p.BalancaTipo,
+                BalancaPlu = p.BalancaPlu,
                 FichaTecnica = p.Tipo == TipoProduto.Produzido
                     ? fichas.Where(c => c.ProdutoId == p.Id)
                         .Select(c => new ComponenteFicha(c.ComponenteId, c.ComponenteVariacaoId, c.Quantidade, c.PerdaPct)).ToList()

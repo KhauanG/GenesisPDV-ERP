@@ -1321,7 +1321,10 @@ Regras:
 - Tipo **Peso**: `quantidade = peso`, `valor_bruto = arred(peso × preco_unitario, 2)`.
 - Multiplicador com etiqueta de balança → recusado ("etiqueta já contém a quantidade").
 - Produto encontrado pela etiqueta mas sem unidade fracionável → aceita (unidade "KG" é forçada no item) e registra
-  alerta de cadastro para o ERP (evento `alerta.cadastro`).
+  alerta de cadastro para o ERP (evento `alerta.cadastro` `unidade_nao_fracionavel_balanca`, uma vez por produto
+  enquanto o caixa está aberto; F3-B21, D128).
+- A linha da etiqueta não muda de quantidade nem agrupa (10.10, regra 7); na linha tipo Valor também não se altera o
+  preço (`Ctrl+F6`) nem se marca o gelado (D125, D128).
 - Critérios de aceite, com o preço da etiqueta tipo Valor, as recusas, o layout código 6 + valor 6 (que não cabe em
   13 dígitos) e a linha da etiqueta, que não muda de quantidade: seção 10.10 (F3-B19; D126).
 
@@ -1533,60 +1536,68 @@ certo, salvo onde dito.
 
 **Etiqueta de balança (10.6) — F3-B21**
 
-- [ ] Tipo Valor: `2001230015909` inclui o QUEIJO COALHO KG com `valor_bruto` R$ 15,90 (o da etiqueta), `quantidade`
+Cobertos pelos testes do F3-B21 (`BalancaTests` e `BalancaTelasTests` do PDV, `ContratosEventosTests` com a fixture
+`venda.finalizada.balanca.payload.json`; `venda-eventos.test.ts` e `produtos.test.ts` da API; `Vendas.test.tsx`,
+`Produtos.test.tsx` e `Configuracoes.test.tsx` do ERP); no caixa de verdade, com a R3 (0.14.0). Os padrões que o F3-B21
+fixou estão na D128 (README do PDV › decisão 108): o peso pedido antes dos outros diálogos, o `Ctrl+F6` recusado na
+linha tipo Valor, o multiplicador pendente que continua depois da recusa, o alerta de unidade uma vez por produto e o
+código menor que um PLU já cadastrado também recusado.
+
+- [x] Tipo Valor: `2001230015909` inclui o QUEIJO COALHO KG com `valor_bruto` R$ 15,90 (o da etiqueta), `quantidade`
   0,398 kg (15,90 ÷ 39,90 = 0,39849…), `preco_unitario` e `preco_tabela` 39,90, `origem_preco = 'balanca'`,
   `origem_entrada = 'etiqueta'`, `codigo_lido` = a etiqueta e `peso_digitado = false`; o valor não é refeito pela
   quantidade (arred2(0,398 × 39,90) = 15,88), e a nuvem grava a venda sem `VENDA_INCONSISTENTE`.
-- [ ] Tipo Valor, arredondamento: `2001230015701` (R$ 15,70) com o preço a R$ 40,00 dá 15,70 ÷ 40,00 = 0,3925 →
+- [x] Tipo Valor, arredondamento: `2001230015701` (R$ 15,70) com o preço a R$ 40,00 dá 15,70 ÷ 40,00 = 0,3925 →
   **0,393** kg (meio para cima, pelo `Arredondamento`; o arredondamento bancário daria 0,392).
-- [ ] Tipo Peso: a mesma `2001230015909` inclui 1,590 kg com `valor_bruto` = arred2(1,590 × 39,90) = R$ 63,44, a origem
+- [x] Tipo Peso: a mesma `2001230015909` inclui 1,590 kg com `valor_bruto` = arred2(1,590 × 39,90) = R$ 63,44, a origem
   do preço da 11.3 (`varejo`) e `origem_entrada = 'etiqueta'`; `2004560123450` lê PLU 456 e 12,345 kg (no tipo Valor,
   R$ 123,45).
-- [ ] Código 4 e valor 5: `2012399015907` lê o PLU 123 (`0123`), ignora o enchimento `99` e lê `01590` (R$ 15,90 ou
+- [x] Código 4 e valor 5: `2012399015907` lê o PLU 123 (`0123`), ignora o enchimento `99` e lê `01590` (R$ 15,90 ou
   1,590 kg).
-- [ ] DV inválido: `2001230015905` (o certo é 9), sem produto com esse código exato → "Etiqueta de balança ilegível,
+- [x] DV inválido: `2001230015905` (o certo é 9), sem produto com esse código exato → "Etiqueta de balança ilegível,
   bipe de novo", bipe de erro e nada incluído.
-- [ ] `3*2001230015909`, e `3*` ⏎ seguido do bipe da etiqueta → recusado ("etiqueta já contém a quantidade"), nada
+- [x] `3*2001230015909`, e `3*` ⏎ seguido do bipe da etiqueta → recusado ("etiqueta já contém a quantidade"), nada
   incluído.
-- [ ] O código exato tem prioridade: com `2001230015909` cadastrado como código de barras de outro produto (um código
+- [x] O código exato tem prioridade: com `2001230015909` cadastrado como código de barras de outro produto (um código
   interno importado do Nuvem3), o bipe vende esse produto pela 10.2, e não o PLU 123.
-- [ ] PLU sem produto: `2007890002501` (nenhum produto com PLU 789) → "Produto não encontrado: 2007890002501".
-- [ ] Etiqueta zerada: `2001230000004` → "Etiqueta de balança sem valor" (tipo Valor) ou "… sem peso" (tipo Peso).
-- [ ] Produto não fracionável: `2004560123450` no tipo Peso inclui o PRODUTO UN DA BALANÇA com 12,345 e a unidade
+- [x] PLU sem produto: `2007890002501` (nenhum produto com PLU 789) → "Produto não encontrado: 2007890002501".
+- [x] Etiqueta zerada: `2001230000004` → "Etiqueta de balança sem valor" (tipo Valor) ou "… sem peso" (tipo Peso).
+- [x] Produto não fracionável: `2004560123450` no tipo Peso inclui o PRODUTO UN DA BALANÇA com 12,345 e a unidade
   **KG** no item, e grava o `alerta.cadastro` `unidade_nao_fracionavel_balanca` (a nuvem mantém um alerta aberto por
   produto, SYNC 9.24).
-- [ ] As recusas da regra 3: o combo, o produto com complementos, o genérico, o "Solicita preço PDV" e o produto de
+- [x] As recusas da regra 3: o combo, o produto com complementos, o genérico, o "Solicita preço PDV" e o produto de
   preço zero com o PLU da etiqueta não são incluídos.
-- [ ] A linha da etiqueta não muda a quantidade (`F3`, `+`, `-` recusados) e se cancela inteira; duas etiquetas iguais
+- [x] A linha da etiqueta não muda a quantidade (`F3`, `+`, `-` recusados) e se cancela inteira; duas etiquetas iguais
   dão duas linhas, também com "Agrupa produtos" ligado.
-- [ ] A linha da etiqueta tipo Valor não muda com o F8 (Atacado), com o mix completado depois nem com o crédito
+- [x] A linha da etiqueta tipo Valor não muda com o F8 (Atacado), com o mix completado depois nem com o crédito
   parcelado, e o `Alt+G` nela é recusado (D125).
-- [ ] Tipo Valor com atacado e promocional (regra 1): com o QUEIJO COALHO KG também com atacado R$ 35,00 (sem quantidade
+- [x] Tipo Valor com atacado e promocional (regra 1): com o QUEIJO COALHO KG também com atacado R$ 35,00 (sem quantidade
   mínima) e a venda já no Atacado (F8), `2001230015909` inclui 0,398 kg a 39,90 (o preço base), igual ao bipe feito
   antes do F8, e nunca 0,454 kg (15,90 ÷ 35,00); com um promocional vigente de R$ 34,90, também 0,398 kg a 39,90; nos
   dois casos `valor_bruto` R$ 15,90 e `origem_preco = 'balanca'`.
-- [ ] O caixa usa a configuração em vigor na loja dele (a da empresa ou a do "Personalizar" da loja); com código 6 e
+- [x] O caixa usa a configuração em vigor na loja dele (a da empresa ou a do "Personalizar" da loja); com código 6 e
   valor 6 em vigor, nenhum código é lido como etiqueta (regra 4).
 
 **Peso digitado (10.7) — F3-B21**
 
-- [ ] Sem balança configurada, o operador sem `pdv.venda.peso_manual` (o perfil "Operador de caixa") bipa o QUEIJO
+- [x] Sem balança configurada, o operador sem `pdv.venda.peso_manual` (o perfil "Operador de caixa") bipa o QUEIJO
   COALHO KG: abre "Peso (kg)"; com 0,750 ⏎ pede a liberação ("Peso digitado — QUEIJO COALHO KG 0,750 kg"); com o PIN
   e o motivo do supervisor, inclui 0,750 kg a R$ 29,93 (arred2(0,750 × 39,90) = 29,925), com `peso_digitado = true`,
   `origem_entrada = 'teclado'`, a auditoria `peso_digitado` com quem liberou e a liberação `peso_manual`.
-- [ ] Liberação negada, ou `Esc` no peso ou na liberação → nada incluído.
-- [ ] O Encarregado (com a permissão) digita o peso sem PIN; a auditoria `peso_digitado` sai sem autorizador.
-- [ ] `0,750*<código do queijo>`, o `0,750*` ⏎ seguido do bipe, o `Enter` e o `Ctrl+Enter` da pesquisa F2 seguem a mesma
-  regra (com a permissão entra direto; sem ela, a liberação) e gravam `peso_digitado = true`.
-- [ ] O `F3` que passa a linha do queijo de 0,750 para 1,000 kg segue a regra do peso digitado; o que passa para 0,500 kg
+- [x] Liberação negada, ou `Esc` no peso ou na liberação → nada incluído.
+- [x] O Encarregado (com a permissão) digita o peso sem PIN; a auditoria `peso_digitado` sai sem autorizador.
+- [x] `0,750*<código do queijo>`, o `0,750*` ⏎ seguido do bipe, o `Enter` e o `Ctrl+Enter` da pesquisa F2 seguem a mesma
+  regra (com a permissão entra direto; sem ela, a liberação) e gravam `peso_digitado = true`. (O `Ctrl+Enter` "Incluir
+  com qtd" ainda não existe na pesquisa do caixa; o `Enter` pede o peso. D128 (5).)
+- [x] O `F3` que passa a linha do queijo de 0,750 para 1,000 kg segue a regra do peso digitado; o que passa para 0,500 kg
   é o cancelamento parcial da 13.1.
-- [ ] Peso 0, negativo, com 4 casas ou acima de 9.999,999 é recusado no diálogo.
-- [ ] Produto KG com `balanca_tipo = 'nao_usa'`: `0,750*<código>` entra sem diálogo, sem liberação e com
+- [x] Peso 0, negativo, com 4 casas ou acima de 9.999,999 é recusado no diálogo.
+- [x] Produto KG com `balanca_tipo = 'nao_usa'`: `0,750*<código>` entra sem diálogo, sem liberação e com
   `peso_digitado = false` (10.1); produto `peso` com unidade UN entra com 1 UN, sem pedir peso.
-- [ ] A etiqueta do queijo não pede peso (`origem_entrada = 'etiqueta'`, `peso_digitado = false`).
-- [ ] ERP: a listagem de vendas filtra "Peso digitado" (só as vendas com item `peso_digitado`) e o detalhe marca o item
+- [x] A etiqueta do queijo não pede peso (`origem_entrada = 'etiqueta'`, `peso_digitado = false`).
+- [x] ERP: a listagem de vendas filtra "Peso digitado" (só as vendas com item `peso_digitado`) e o detalhe marca o item
   (o relatório por operador fica na Fase 5).
-- [ ] ERP e API: o PLU que não cabe no menor `geral.balanca_tamanho_codigo` em vigor (na empresa ou no "Personalizar" de
+- [x] ERP e API: o PLU que não cabe no menor `geral.balanca_tamanho_codigo` em vigor (na empresa ou no "Personalizar" de
   uma loja) é recusado no cadastro do produto (PLU 123456 com 5 dígitos); o "Gerar código interno" nunca devolve um
   código no formato da etiqueta (a parte do PLU, nos 6 dígitos depois do prefixo, é zero).
 

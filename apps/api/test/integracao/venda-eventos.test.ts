@@ -2938,6 +2938,148 @@ describe('preço gelada e parcelado do caixa (F3-B18; PDV 11.2, 11.4)', () => {
   });
 });
 
+describe('etiqueta de balança e peso digitado do caixa (F3-B21; PDV 10.6, 10.7, 10.10)', () => {
+  it('a fixture do caixa venda.finalizada.balanca: o valor da etiqueta (sem refazer pela quantidade), o produto UN em KG e o peso digitado passam no conferirSomasVenda e gravam como vieram; a liberação peso_manual gravada', async () => {
+    const q = await novoPonto();
+    const queijo = await criarProduto({ nome: 'QUEIJO COALHO KG F3B21', precoVenda: '39,90' });
+    const un = await criarProduto({ nome: 'PRODUTO UN DA BALANCA F3B21', precoVenda: '10' });
+    await entrada([
+      [queijo, '10', '20'],
+      [un, '20', '5'],
+    ]);
+    const vendaId = uuidv7();
+    // Ids da fixture que o PDV gera (ContratosEventosTests) → os deste ambiente; as linhas ficam com os ids dela.
+    const ids: Record<string, string> = {
+      '01a187f5-6666-7666-8666-666666666666': vendaId,
+      '01a18752-3782-7bda-ad3c-2d6d1a3d1fa7': loja,
+      '01a18752-c8a9-7970-9641-9f828b9d2434': q.caixa,
+      '01a18751-a521-7238-b924-56de3eb13b90': q.terminal,
+      '01a18755-98a1-7472-96da-1dac72ff5d2a': q.sessao,
+      '01a18754-76cb-7b74-b2e7-06298fadc1a6': operador,
+      '01a18755-09d1-76b6-8b81-48f6b38a088c': operador,
+      '01a1875e-a2ca-7299-9d65-a441d58842de': dinheiro,
+      '01a187f0-1a2b-7c3d-8e4f-5a6b7c8d9e01': queijo,
+      '01a187f0-2b3c-7d4e-8f5a-6b7c8d9e0f02': un,
+    };
+    const desvio = Date.now() - Date.parse('2026-10-29T17:31:02.114Z');
+    const texto = readFileSync(new URL('venda.finalizada.balanca.payload.json', FIXTURES), 'utf8')
+      .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, (id) => ids[id] ?? id)
+      .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/g, (t) =>
+        new Date(Date.parse(t) + desvio).toISOString(),
+      );
+    const payload = JSON.parse(texto) as { vendas: Payload; itens_venda: Array<{ id: string }> };
+    payload.vendas.numero_caixa = q.numero;
+    const [r] = await pushOk(q, [evento(q, 'venda.finalizada', payload)]);
+    expect(r, JSON.stringify(r)).toMatchObject({
+      status: 'aplicado',
+      resultado: { venda_id: vendaId, movimentos: 3 },
+    });
+    expect((r as { resultado?: { alertas?: unknown } }).resultado?.alertas).toBeUndefined();
+    expect(
+      await consultar(
+        emp.nomeBanco,
+        `select origem_entrada, origem_preco, peso_digitado, unidade, quantidade::text, preco_unitario::text,
+                valor_bruto::text, codigo_lido
+           from itens_venda where venda_id = $1 order by sequencia`,
+        [vendaId],
+      ),
+    ).toEqual([
+      // Tipo Valor: o valor impresso (arred2(0,398 × 39,90) daria 15,88).
+      {
+        origem_entrada: 'etiqueta',
+        origem_preco: 'balanca',
+        peso_digitado: false,
+        unidade: 'KG',
+        quantidade: '0.398',
+        preco_unitario: '39.9000',
+        valor_bruto: '15.90',
+        codigo_lido: '2001230015909',
+      },
+      {
+        origem_entrada: 'etiqueta',
+        origem_preco: 'varejo',
+        peso_digitado: false,
+        unidade: 'KG',
+        quantidade: '12.345',
+        preco_unitario: '10.0000',
+        valor_bruto: '123.45',
+        codigo_lido: '2004560123450',
+      },
+      {
+        origem_entrada: 'teclado',
+        origem_preco: 'varejo',
+        peso_digitado: true,
+        unidade: 'KG',
+        quantidade: '0.750',
+        preco_unitario: '39.9000',
+        valor_bruto: '29.93',
+        codigo_lido: '0150',
+      },
+    ]);
+    // A baixa é a quantidade do item (a nuvem não converte a unidade do item da etiqueta).
+    expect([await saldo(queijo), await saldo(un)]).toEqual([8.852, 7.655]);
+    const [auditoria] = await consultar<{
+      depois: { liberacoes: Array<{ acao: string; item_venda_id: string }> };
+    }>(
+      emp.nomeBanco,
+      "select depois from auditoria where entidade = 'vendas' and acao = 'criar' and registro_id = $1",
+      [vendaId],
+    );
+    expect(auditoria!.depois.liberacoes.map((l) => [l.acao, l.item_venda_id])).toEqual([
+      ['peso_manual', payload.itens_venda[2]!.id],
+    ]);
+
+    // O reenvio do mesmo conteúdo: `ja_existia`, sem movimento novo.
+    const [deNovo] = await pushOk(q, [evento(q, 'venda.finalizada', payload)]);
+    expect(deNovo).toMatchObject({ status: 'aplicado', resultado: { ja_existia: true } });
+    expect([await saldo(queijo), await saldo(un)]).toEqual([8.852, 7.655]);
+
+    // Uma venda cujo único item de peso digitado foi cancelado no caixa: o filtro conta só o item vivo.
+    const cancelado = venda(q, [
+      { produto: queijo, quantidade: '1.000', preco: '39.9000', extra: { unidade: 'KG' } },
+      {
+        produto: queijo,
+        quantidade: '0.500',
+        preco: '39.9000',
+        extra: { unidade: 'KG', peso_digitado: true, cancelado: true, cancelado_em: agora() },
+      },
+    ]);
+    const [comCancelado] = await pushOk(q, [evento(q, 'venda.finalizada', cancelado)]);
+    expect(comCancelado, JSON.stringify(comCancelado)).toMatchObject({ status: 'aplicado' });
+    expect(
+      await consultar(
+        emp.nomeBanco,
+        'select peso_digitado, cancelado from itens_venda where venda_id = $1 order by sequencia',
+        [cancelado.vendas.id],
+      ),
+    ).toEqual([
+      { peso_digitado: false, cancelado: false },
+      { peso_digitado: true, cancelado: true },
+    ]);
+
+    // ERP (15.4): o filtro "Peso digitado" acha só esta venda, e o detalhe marca o item e a origem da etiqueta.
+    const lista = await amb.http().get('/api/vendas').query({ pesoDigitado: 'true' }).set(bearer());
+    expect(lista.status, JSON.stringify(lista.body)).toBe(200);
+    expect(lista.body.itens.map((v: { id: string }) => v.id)).toEqual([vendaId]);
+    // Sem o filtro (o padrão "false"), a venda aparece como as outras.
+    const semFiltro = await amb.http().get('/api/vendas').query({ pesoDigitado: 'false' }).set(bearer());
+    expect(semFiltro.body.itens.map((v: { id: string }) => v.id)).toEqual(
+      expect.arrayContaining([vendaId, cancelado.vendas.id]),
+    );
+    const detalhe = await amb.http().get(`/api/vendas/${vendaId}`).set(bearer());
+    expect(
+      detalhe.body.itens.map((i: { origemEntrada: string; pesoDigitado: boolean }) => [
+        i.origemEntrada,
+        i.pesoDigitado,
+      ]),
+    ).toEqual([
+      ['etiqueta', false],
+      ['etiqueta', false],
+      ['teclado', true],
+    ]);
+  });
+});
+
 describe('lote do caixa na nuvem (F3-B20; PDV 10.8, 10.10; MD 3.6.9; D76)', () => {
   let p: Ponto;
   let estoqueOutraLoja: string;

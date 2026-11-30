@@ -74,6 +74,12 @@ const FIXTURES: Record<string, { tipo: TipoEventoContratado; schema: z.ZodType; 
     tipo: 'venda.finalizada',
     schema: payloadVendaFinalizadaSchema,
   },
+  // F3-B21: a etiqueta por valor e por peso (o produto UN com KG no item) e o peso digitado liberado (`peso_manual`),
+  // sem chave nova (v1).
+  'venda.finalizada.balanca.payload.json': {
+    tipo: 'venda.finalizada',
+    schema: payloadVendaFinalizadaSchema,
+  },
   'venda.cancelada.em_andamento.payload.json': {
     tipo: 'venda.cancelada',
     schema: payloadVendaCanceladaEmAndamentoSchema,

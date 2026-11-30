@@ -25,7 +25,8 @@
     "desconto_cascos",
     "alterar_preco",
     "tipo_preco",
-    "lote_vencido"
+    "lote_vencido",
+    "peso_manual"
   ],
   "movimentos_caixa_cancelaveis": ["reforco", "sangria"],
   "payload_sha256": {
@@ -45,6 +46,7 @@
     "venda.finalizada.payload.json": "8b5a2204d0ab74b7c9e491ba38111701b4b1f825f6842fe41ef070cc45b60633",
     "venda.finalizada.formas.payload.json": "6606af45c56ad1ec50c9936d4ddf35e76f16a8080be87d9da6f1d556d91bbd1d",
     "venda.finalizada.gelada_parcelado.payload.json": "c1bbed14063ba824c6fb8853691e3a589b5ceca57cfe14c9499207b1e21537f4",
-    "venda.finalizada.lote.payload.json": "91ea88cc8b38ae20b4be37bc34739642b32ca39ea6304678ad3a42b345debfbe"
+    "venda.finalizada.lote.payload.json": "91ea88cc8b38ae20b4be37bc34739642b32ca39ea6304678ad3a42b345debfbe",
+    "venda.finalizada.balanca.payload.json": "f4466144d4cb38807dfe41a930229b93281957eb49b941fb207e0ee176c57cb8"
   }
 }

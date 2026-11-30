@@ -1153,6 +1153,21 @@ corpo do PR-17.
 - **Testes:** os critérios de balança e de peso da 10.10; integração do gerador de código; vitest do PLU e do filtro.
 - **Pronto:** etiqueta por peso e por valor vendem certo no caixa de teste; o peso digitado sem permissão pede a liberação.
 - **Depende de:** F3-B13, F3-B19.
+  [Feito no F3-B21: PDV — o leitor puro `LeitorEtiqueta`/`ConfiguracaoBalanca` (`Core/Vendas/EtiquetaBalanca.cs`: prefixo,
+  PLU, enchimento, valor ou peso, DV; o layout 6 + 6 não lê), `Venda.AdicionarEtiqueta` (Valor pelo preço base com
+  `Arredondamento.Arred3`, `valor_bruto` impresso e `origem_preco = 'balanca'`; Peso como linha comum; as recusas da regra
+  3; o não fracionável com KG; a linha sem mudar de quantidade e sem agrupar), o peso digitado
+  (`ProdutoVenda.Pesavel`, `AutorizacaoPeso`, `RegrasPeso`, `peso_digitado`, `origem_entrada = 'teclado'`, a liberação
+  `peso_manual`, o `F3` que aumenta), `CatalogoLocal.ResolverPluAsync`, `ConfiguracaoBalancaAsync`, o diálogo "Peso (kg)",
+  a auditoria `peso_digitado`, o `alerta.cadastro` `unidade_nao_fracionavel_balanca` (`FabricaEventos.AlertaCadastro`),
+  tudo atrás do recurso da onda R3; shared — `balanca.ts` (o layout e o PLU), o `gerarCodigoInterno` com a parte do PLU
+  zerada, o `peso_manual` nas `ACOES_LIBERACAO_VENDA`, o filtro `pesoDigitado` e a fixture
+  `venda.finalizada.balanca.payload.json`; API — o layout 6 + 6 e o código menor que um PLU recusados nas configurações, o
+  PLU no menor código em vigor, o "Gerar código interno" fora da etiqueta, o filtro e o detalhe das vendas; ERP — o PLU
+  com a faixa em vigor, o 6 + 6 sem gravar, o filtro "Peso digitado" e as marcas do detalhe. Sem migração (nem Drizzle nem
+  EF), sem evento novo e sem versão nova; a matriz `compatibilidade.sh` não roda (o handler do `venda.finalizada` não
+  mudou). README do PDV › decisão 108; README da API › decisão 237; README do ERP › decisão 93; D128 (padrão até a
+  confirmação do dono). O "Pronto" no caixa de teste de verdade fica para a R3 (0.14.0).]
 
 #### F3-B22 – Balança serial no caixa (PDV 6.5, 10.7) — condicional à F3-Q1 (C)
 - **Tamanho:** M · **Rigor:** completo

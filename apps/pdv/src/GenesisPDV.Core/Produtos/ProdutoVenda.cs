@@ -86,6 +86,22 @@ public sealed record ProdutoVenda(
     public bool SolicitaLote { get; init; }
 
     /// <summary>
+    /// <c>produtos.balanca_tipo</c> (<see cref="TipoBalancaProduto"/>; PDV 10.7; Fase 3, F3-B21): decide só o peso
+    /// digitado (10.10, regra 5). A etiqueta de balança vale pelo <see cref="BalancaPlu"/>, qualquer que seja o tipo. Entra
+    /// no snapshot: o <c>F3</c> que aumenta a linha da venda recuperada ainda sabe que ela é pesável.
+    /// </summary>
+    public string BalancaTipo { get; init; } = TipoBalancaProduto.NaoUsa;
+
+    /// <summary><c>produtos.balanca_plu</c> (1 a 999999): o código do produto na etiqueta de balança (PDV 10.6).</summary>
+    public int? BalancaPlu { get; init; }
+
+    /// <summary>
+    /// <b>Pesável</b> (10.10, regra 5): <c>balanca_tipo = 'peso'</c> com unidade fracionável. Toda quantidade digitada
+    /// dele é peso digitado (regra 6); o <c>peso</c> com unidade não fracionável vende por unidade, sem pedir peso.
+    /// </summary>
+    public bool Pesavel => BalancaTipo == TipoBalancaProduto.Peso && Fracionavel;
+
+    /// <summary>
     /// A inclusão pede o preço (10.4): o genérico ou o "Solicita preço PDV", fora do combo (o preço do combo é o da regra
     /// dele, 10.9.1).
     /// </summary>
@@ -103,6 +119,14 @@ public sealed record ProdutoVenda(
 
     /// <summary>Produto cheio retornável: a venda pergunta os cascos trazidos (PDV 10.12).</summary>
     public bool Retornavel => VasilhameProdutoId is not null && VasilhameQuantidade is > 0;
+}
+
+/// <summary>Valores de <c>produtos.balanca_tipo</c> (MD 3.6.3; <c>ck_produtos_balanca_tipo</c>).</summary>
+public static class TipoBalancaProduto
+{
+    public const string NaoUsa = "nao_usa";
+    public const string Peso = "peso";
+    public const string Unidade = "unidade";
 }
 
 /// <summary>Insumo da ficha técnica por unidade do produzido, com a perda (MD 3.6.6 <c>perda_pct</c>).</summary>
@@ -258,4 +282,10 @@ public interface ICatalogoProdutos
 
     /// <summary>Composição do combo (kit) no espelho local, com as alternativas vendáveis na loja (PDV 10.9.1).</summary>
     Task<ComboResolvido?> ObterComboAsync(Guid kitId, CancellationToken ct = default);
+
+    /// <summary>
+    /// O produto da etiqueta de balança pelo <c>balanca_plu</c> (PDV 10.6; Fase 3, F3-B21). Nulo = nenhum (o caixa avisa
+    /// "Produto não encontrado" com a etiqueta).
+    /// </summary>
+    Task<ProdutoResolvido?> ResolverPluAsync(int plu, CancellationToken ct = default);
 }

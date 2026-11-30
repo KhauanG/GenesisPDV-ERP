@@ -3226,6 +3226,10 @@ vê), com a loja do primeiro aviso em `dados.loja_id` e as lojas que avisaram em
 o alerta aberto entra na lista). Produto ou variação que nunca existiu na empresa → `REFERENCIA_INEXISTENTE` (o excluído é aceito).
 A nuvem abre o mesmo alerta, com `tipo_alerta = 'venda_sem_variacao'`, ao receber a venda de um produto com variações
 sem a variação (15.1; F2-B34): o motivo não é um `tipo_alerta` que o caixa manda.
+O caixa gera o `unidade_nao_fracionavel_balanca` desde o F3-B21 (a R3, PDV 0.14.0): a etiqueta de balança de um produto
+sem unidade fracionável entra com KG no item e avisa uma vez por produto enquanto o caixa está aberto, num evento
+sozinho no outbox (`detalhes`: `codigo_lido`, `plu`, `unidade`); a falha ao gravar o aviso nunca impede a venda. Os
+outros tipos chegam com o caixa que os detecta.
 
 ### 9.25 `crediario.recebido` e `crediario.recebimento_cancelado` (novos)
 

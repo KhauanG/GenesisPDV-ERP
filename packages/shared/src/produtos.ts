@@ -1838,6 +1838,11 @@ export interface TiposProdutoHabilitados {
    * chaves do cadastro para o formulário não depender de `configuracoes.ver`; ausente (API antiga) = desligada.
    */
   usaFornecedores?: boolean;
+  /**
+   * O menor `geral.balanca_tamanho_codigo` em vigor (na empresa ou no "Personalizar" de uma loja; F3-B21): o PLU do
+   * produto tem de caber nele (`motivoPluForaDoTamanho`). Ausente (API antiga) = o ERP não confere (a API confere).
+   */
+  balancaTamanhoCodigo?: number;
 }
 
 // ---------------------------------------------------------------- Grupos de preço por quantidade (8.10)

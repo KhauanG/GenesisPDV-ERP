@@ -138,6 +138,34 @@ public static class FabricaEventos
     }
 
     /// <summary>
+    /// <c>alerta.cadastro</c> v1 (SYNC 9.24; agregado <c>produto</c>): o caixa avisa o ERP de um produto com cadastro que
+    /// atrapalha a venda. A nuvem mantém um alerta aberto por produto e tipo (o aviso repetido só junta a loja). Desde o
+    /// F3-B21 o caixa gera o <c>unidade_nao_fracionavel_balanca</c> (a etiqueta de balança de um produto sem unidade
+    /// fracionável, PDV 10.6); o <c>detalhes</c> é livre no contrato.
+    /// </summary>
+    public static EventoParaOutbox AlertaCadastro(
+        string tipoAlerta, Guid produtoId, Guid? variacaoId, string descricao, JsonObject? detalhes, Guid eventoId,
+        DateTimeOffset ocorridoEm, Guid usuarioId, Guid? sessaoCaixaId = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tipoAlerta);
+        ArgumentException.ThrowIfNullOrWhiteSpace(descricao);
+        var payload = new JsonObject
+        {
+            ["tipo_alerta"] = tipoAlerta,
+            ["produto_id"] = F.Uuid(produtoId),
+            ["variacao_id"] = F.Uuid(variacaoId),
+            ["descricao"] = descricao.Length > 500 ? descricao[..500] : descricao,
+            ["detalhes"] = detalhes ?? new JsonObject(),
+        };
+        var jcs = Jcs.Serializar(payload);
+        return new EventoParaOutbox(eventoId, "alerta.cadastro", 1, "produto", produtoId, ocorridoEm, jcs, Jcs.Sha256Hex(jcs))
+        {
+            UsuarioId = usuarioId,
+            SessaoCaixaId = sessaoCaixaId,
+        };
+    }
+
+    /// <summary>
     /// Envelope da venda (SYNC 7.3, 8.5): quem executou (o operador; no cancelamento, quem cancelou), a sessão no contexto
     /// e a dependência dela (a venda da sessão retida espera o <c>caixa.aberto</c>).
     /// </summary>

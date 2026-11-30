@@ -52,6 +52,23 @@ public static class AcaoLiberacao
     /// <c>pdv.venda.vender_vencido</c>. Com o item, % nulo; o operador que tem a permissão não gera a linha.
     /// </summary>
     public const string LoteVencido = "lote_vencido";
+
+    /// <summary>
+    /// Peso digitado (PDV 10.7; 10.10, regra 6; Fase 3, F3-B21) liberado pelo PIN de quem tem <c>pdv.supervisor</c> e
+    /// <c>pdv.venda.peso_manual</c>: o operador sem a permissão. Com o item, % nulo; quem tem a permissão não gera a linha.
+    /// </summary>
+    public const string PesoManual = "peso_manual";
+}
+
+/// <summary>Valores de <c>itens_venda.origem_entrada</c> (modelo 3.11.3, <c>ck_itens_venda_origem_entrada</c>; PDV 6.4, 10.7).</summary>
+public static class OrigemEntradaItem
+{
+    public const string Leitor = "leitor";
+    public const string Teclado = "teclado";
+    public const string Balanca = "balanca";
+    public const string Etiqueta = "etiqueta";
+    public const string Busca = "busca";
+    public const string Cardapio = "cardapio";
 }
 
 /// <summary>

@@ -653,35 +653,126 @@ public sealed partial class VendaViewModel : ViewModelBase
     {
         ArgumentNullException.ThrowIfNull(pesquisado);
         var codigo = pesquisado.Codigo;
-        var resultado = await ServicoVenda.IncluirResolvidoAsync(pesquisado.Resolvido, MultiplicadorPendente ?? 1m, codigo, "busca");
+        var resultado = await ServicoVenda.IncluirResolvidoAsync(
+            pesquisado.Resolvido, MultiplicadorPendente ?? 1m, codigo, OrigemEntradaItem.Busca, quantidadeDigitada: MultiplicadorPendente is not null);
         MultiplicadorPendente = null;
         LimparPosVenda();
-        if (resultado.Tipo == TipoResultadoEntrada.MontarCombo)
+        if (await AbrirProximoDialogoAsync(resultado, OrigemEntradaItem.Busca))
         {
-            AbrirDialogo(new DialogoMontarComboViewModel(this, resultado.Combo!, resultado.Multiplicador ?? 1m, codigo, "busca"));
-            return;
-        }
-
-        if (resultado.Tipo == TipoResultadoEntrada.EscolherComplementos)
-        {
-            AbrirDialogo(new DialogoComplementosViewModel(this, resultado.Resolvido!, resultado.Multiplicador ?? 1m, codigo, "busca"));
-            return;
-        }
-
-        if (resultado.Tipo == TipoResultadoEntrada.InformarPreco)
-        {
-            await AbrirPrecoDigitadoAsync(resultado.Resolvido!, resultado.Multiplicador ?? 1m, codigo, "busca", null);
-            return;
-        }
-
-        if (resultado.Tipo == TipoResultadoEntrada.EscolherLote)
-        {
-            await AbrirLoteAsync(new InclusaoPendente(resultado.Resolvido!, resultado.Multiplicador ?? 1m, codigo, "busca"));
             return;
         }
 
         FecharDialogo(resultado.Item?.Sequencia);
         AbrirCascosSeNecessario(resultado.Item);
+    }
+
+    /// <summary>
+    /// O diálogo que a inclusão pede a seguir (o combo, o peso, os complementos, o preço ou o lote), com o que já foi
+    /// escolhido (o peso digitado autorizado e a etiqueta de balança vão até a inclusão; F3-B21). Falso = nada a abrir (o
+    /// item entrou ou a entrada não era de produto).
+    /// </summary>
+    private async Task<bool> AbrirProximoDialogoAsync(ResultadoEntrada resultado, string? origemEntrada)
+    {
+        var quantidade = resultado.Multiplicador ?? 1m;
+        switch (resultado.Tipo)
+        {
+            case TipoResultadoEntrada.MontarCombo:
+                AbrirDialogo(new DialogoMontarComboViewModel(this, resultado.Combo!, quantidade, resultado.Codigo, origemEntrada));
+                return true;
+            case TipoResultadoEntrada.InformarPeso:
+                await AbrirPesoAsync(resultado.Resolvido!, resultado.Multiplicador, resultado.Codigo, origemEntrada);
+                return true;
+            case TipoResultadoEntrada.EscolherComplementos:
+                AbrirDialogo(new DialogoComplementosViewModel(this, resultado.Resolvido!, quantidade, resultado.Codigo, origemEntrada, resultado.Peso));
+                return true;
+            case TipoResultadoEntrada.InformarPreco:
+                await AbrirPrecoDigitadoAsync(resultado.Resolvido!, quantidade, resultado.Codigo, origemEntrada, null, resultado.Peso);
+                return true;
+            case TipoResultadoEntrada.EscolherLote:
+                await AbrirLoteAsync(new InclusaoPendente(
+                    resultado.Resolvido!, quantidade, resultado.Codigo, resultado.Etiqueta is null ? origemEntrada : OrigemEntradaItem.Etiqueta,
+                    Etiqueta: resultado.Etiqueta, Peso: resultado.Peso));
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// O peso do produto pesável (PDV 10.7; 10.10, regras 5 e 6; F3-B21): sem a quantidade digitada, o diálogo "Peso (kg)";
+    /// com ela (<c>0,750*código</c>, o multiplicador pendente), ela é o peso digitado e segue direto para a permissão.
+    /// </summary>
+    public Task AbrirPesoAsync(ProdutoResolvido produto, decimal? peso, string? codigo, string? origemEntrada)
+    {
+        ArgumentNullException.ThrowIfNull(produto);
+        if (peso is { } digitado)
+        {
+            return ConfirmarPesoAsync(produto, digitado, codigo, origemEntrada);
+        }
+
+        AbrirDialogo(new DialogoPesoViewModel(this, produto, codigo, origemEntrada));
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// O peso digitado conferido (maior que zero, até 3 casas e até 9.999,999): com <c>pdv.venda.peso_manual</c> entra sem
+    /// PIN; sem ela, o supervisor libera (31.3: o PIN e o motivo de quem tem <c>pdv.supervisor</c> e a permissão), vendo o
+    /// produto e o peso. Negado ou Esc, nada é incluído.
+    /// </summary>
+    public Task ConfirmarPesoAsync(ProdutoResolvido produto, decimal peso, string? codigo, string? origemEntrada)
+    {
+        ArgumentNullException.ThrowIfNull(produto);
+        if (RegrasPeso.MotivoPesoInvalido(peso) is { } motivo)
+        {
+            throw new RegraNegocioException(motivo);
+        }
+
+        if (ServicoVenda.DigitaPeso)
+        {
+            return IncluirComPesoAsync(produto, peso, codigo, origemEntrada, new AutorizacaoPeso());
+        }
+
+        PedirLiberacao(Core.Caixa.PermissoesPdv.PesoManual, RegrasPeso.TextoLiberacao(produto.Produto.Descricao, peso), concedida =>
+        {
+            var liberacao = new Liberacao(concedida.Supervisor.Id, concedida.Supervisor.LimiteDescontoPct, concedida.Motivo,
+                concedida.ConcedidaEm, concedida.Supervisor.Master);
+            return IncluirComPesoAsync(produto, peso, codigo, origemEntrada, new AutorizacaoPeso(liberacao), $" Liberado por {concedida.Supervisor.Nome}.");
+        });
+        return Task.CompletedTask;
+    }
+
+    private async Task IncluirComPesoAsync(
+        ProdutoResolvido produto, decimal peso, string? codigo, string? origemEntrada, AutorizacaoPeso autorizacao, string complemento = "")
+    {
+        var resultado = await ServicoVenda.IncluirResolvidoAsync(produto, peso, codigo, origemEntrada, peso: autorizacao);
+        MultiplicadorPendente = null;
+        LimparPosVenda();
+        if (await AbrirProximoDialogoAsync(resultado, origemEntrada))
+        {
+            return;
+        }
+
+        var item = resultado.Item;
+        FecharDialogo(item?.Sequencia, item is null ? null : $"{item.Descricao} incluído: {NumeroBr.Quantidade(item.Quantidade)} {item.Unidade} (peso digitado).{complemento}");
+        AbrirCascosSeNecessario(item);
+    }
+
+    /// <summary>
+    /// Aumentar a linha do pesável sem <c>pdv.venda.peso_manual</c> (o <c>F3</c> e a janela do item; 10.10, regra 6;
+    /// F3-B21): o supervisor libera e a alteração é refeita com a liberação (a linha <c>peso_manual</c> e a auditoria).
+    /// </summary>
+    public void PedirLiberacaoPeso(PesoExigeLiberacaoException e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        AtualizarTela();
+        PedirLiberacao(Core.Caixa.PermissoesPdv.PesoManual, e.Acao, async concedida =>
+        {
+            var liberacao = new Liberacao(concedida.Supervisor.Id, concedida.Supervisor.LimiteDescontoPct, concedida.Motivo,
+                concedida.ConcedidaEm, concedida.Supervisor.Master);
+            await ServicoVenda.AlterarQuantidadeAsync(e.Sequencia, e.Quantidade, pesoDigitado: new AutorizacaoPeso(liberacao));
+            FecharDialogo(e.Sequencia, $"Peso do item {e.Sequencia} alterado com liberação de {concedida.Supervisor.Nome}.");
+            AbrirCascosSeNecessario(ServicoVenda.Atual?.ObterItem(e.Sequencia));
+        });
     }
 
     /// <summary>Enter na última posição do Montar combo: inclui o combo com as escolhas (10.9.1).</summary>
@@ -695,24 +786,25 @@ public sealed partial class VendaViewModel : ViewModelBase
 
     /// <summary>Enter no último grupo do diálogo dos complementos: inclui o item com as opções escolhidas (PDV 10.2; F3-B15).</summary>
     public async Task IncluirComComplementosAsync(
-        ProdutoResolvido produto, decimal quantidade, string? codigo, string? origemEntrada, IReadOnlyCollection<Guid> complementos)
+        ProdutoResolvido produto, decimal quantidade, string? codigo, string? origemEntrada, IReadOnlyCollection<Guid> complementos,
+        AutorizacaoPeso? peso = null)
     {
         // O com complementos que pede preço (PDV 10.4; F3-B16): o diálogo do preço vem depois do dos complementos (os dois
         // abrem pelo mesmo portão, o recurso da onda), e a inclusão leva as opções e o preço juntos.
         if (ServicoVenda.PedePrecoNoCaixa(produto.Produto))
         {
-            await AbrirPrecoDigitadoAsync(produto, quantidade, codigo, origemEntrada, complementos);
+            await AbrirPrecoDigitadoAsync(produto, quantidade, codigo, origemEntrada, complementos, peso);
             return;
         }
 
         // O com complementos que pede o lote (PDV 10.8; F3-B20): a lista vem por último, com a escolha dos complementos.
         if (await ServicoVenda.PedeLoteAsync(produto.Produto))
         {
-            await AbrirLoteAsync(new InclusaoPendente(produto, quantidade, codigo, origemEntrada, complementos));
+            await AbrirLoteAsync(new InclusaoPendente(produto, quantidade, codigo, origemEntrada, complementos, Peso: peso));
             return;
         }
 
-        var item = await ServicoVenda.IncluirAsync(produto, quantidade, codigo, origemEntrada, complementos: complementos);
+        var item = await ServicoVenda.IncluirAsync(produto, quantidade, codigo, origemEntrada, complementos: complementos, pesoDigitado: peso);
         MultiplicadorPendente = null;
         LimparPosVenda();
         FecharDialogo(item.Sequencia, $"{item.Descricao} incluído com {complementos.Count} complemento(s).");
@@ -768,7 +860,7 @@ public sealed partial class VendaViewModel : ViewModelBase
     {
         var item = await ServicoVenda.IncluirAsync(
             p.Produto, p.Quantidade, p.Codigo, p.OrigemEntrada, complementos: p.Complementos, precoDigitado: p.Preco, lote: lote,
-            loteDaLista: daLista, autorizacaoVencido: autorizacao);
+            loteDaLista: daLista, autorizacaoVencido: autorizacao, etiqueta: p.Etiqueta, pesoDigitado: p.Peso);
         MultiplicadorPendente = null;
         LimparPosVenda();
         FecharDialogo(item.Sequencia, $"{item.Descricao} incluído: {lote.Texto}.{complemento}");
@@ -798,25 +890,27 @@ public sealed partial class VendaViewModel : ViewModelBase
 
     /// <summary>O diálogo do preço do genérico e do "Solicita preço PDV" (PDV 10.4; F3-B16), com o limite da loja.</summary>
     private async Task AbrirPrecoDigitadoAsync(
-        ProdutoResolvido produto, decimal quantidade, string? codigo, string? origemEntrada, IReadOnlyCollection<Guid>? complementos)
+        ProdutoResolvido produto, decimal quantidade, string? codigo, string? origemEntrada, IReadOnlyCollection<Guid>? complementos,
+        AutorizacaoPeso? peso = null)
     {
         var limite = await ServicoVenda.LimitePrecoDigitadoAsync();
-        AbrirDialogo(new DialogoPrecoDigitadoViewModel(this, produto, quantidade, codigo, origemEntrada, complementos, limite));
+        AbrirDialogo(new DialogoPrecoDigitadoViewModel(this, produto, quantidade, codigo, origemEntrada, complementos, limite, peso));
     }
 
     /// <summary>Enter no diálogo do preço digitado: inclui o item com o preço (e as opções dos complementos, se houver).</summary>
     public async Task IncluirComPrecoAsync(
         ProdutoResolvido produto, decimal quantidade, string? codigo, string? origemEntrada, IReadOnlyCollection<Guid>? complementos,
-        PrecoDigitado preco)
+        PrecoDigitado preco, AutorizacaoPeso? peso = null)
     {
         // O que pede o preço e o lote (PDV 10.4, 10.8; F3-B20): a lista dos lotes depois do preço, com ele.
         if (await ServicoVenda.PedeLoteAsync(produto.Produto))
         {
-            await AbrirLoteAsync(new InclusaoPendente(produto, quantidade, codigo, origemEntrada, complementos, preco));
+            await AbrirLoteAsync(new InclusaoPendente(produto, quantidade, codigo, origemEntrada, complementos, preco, Peso: peso));
             return;
         }
 
-        var item = await ServicoVenda.IncluirAsync(produto, quantidade, codigo, origemEntrada, complementos: complementos, precoDigitado: preco);
+        var item = await ServicoVenda.IncluirAsync(
+            produto, quantidade, codigo, origemEntrada, complementos: complementos, precoDigitado: preco, pesoDigitado: peso);
         MultiplicadorPendente = null;
         LimparPosVenda();
         FecharDialogo(item.Sequencia, $"{item.Descricao} incluído por R$ {NumeroBr.Preco(item.PrecoUnitario)}.");
@@ -1065,7 +1159,18 @@ public sealed partial class VendaViewModel : ViewModelBase
     private Task ProcessarEntrada() => Executar(async () =>
     {
         var texto = CodigoEntrada;
-        var resultado = await ServicoVenda.ProcessarEntradaAsync(texto, MultiplicadorPendente, pesquisaSoNumeros: PesquisaSoNumeros);
+        ResultadoEntrada resultado;
+        try
+        {
+            resultado = await ServicoVenda.ProcessarEntradaAsync(texto, MultiplicadorPendente, pesquisaSoNumeros: PesquisaSoNumeros);
+        }
+        catch (EtiquetaIlegivelException)
+        {
+            // PDV 10.6 (F3-B21): a etiqueta ilegível bipa, para o operador bipar de novo.
+            _atalhos.Bipe();
+            throw;
+        }
+
         CodigoEntrada = string.Empty;
         switch (resultado.Tipo)
         {
@@ -1081,21 +1186,10 @@ public sealed partial class VendaViewModel : ViewModelBase
 
                 await AbrirPesquisaAsync(resultado.TextoPesquisa ?? string.Empty);
                 break;
-            case TipoResultadoEntrada.MontarCombo:
+            case TipoResultadoEntrada.MontarCombo or TipoResultadoEntrada.EscolherComplementos or TipoResultadoEntrada.InformarPreco
+                or TipoResultadoEntrada.EscolherLote or TipoResultadoEntrada.InformarPeso:
                 MultiplicadorPendente = null;
-                AbrirDialogo(new DialogoMontarComboViewModel(this, resultado.Combo!, resultado.Multiplicador ?? 1m, resultado.Codigo, null));
-                break;
-            case TipoResultadoEntrada.EscolherComplementos:
-                MultiplicadorPendente = null;
-                AbrirDialogo(new DialogoComplementosViewModel(this, resultado.Resolvido!, resultado.Multiplicador ?? 1m, resultado.Codigo, null));
-                break;
-            case TipoResultadoEntrada.InformarPreco:
-                MultiplicadorPendente = null;
-                await AbrirPrecoDigitadoAsync(resultado.Resolvido!, resultado.Multiplicador ?? 1m, resultado.Codigo, null, null);
-                break;
-            case TipoResultadoEntrada.EscolherLote:
-                MultiplicadorPendente = null;
-                await AbrirLoteAsync(new InclusaoPendente(resultado.Resolvido!, resultado.Multiplicador ?? 1m, resultado.Codigo, null));
+                await AbrirProximoDialogoAsync(resultado, null);
                 break;
             case TipoResultadoEntrada.ItemIncluido:
                 MultiplicadorPendente = null;
@@ -1974,6 +2068,10 @@ public sealed partial class VendaViewModel : ViewModelBase
             }
 
             PedirLiberacaoReducao(e);
+        }
+        catch (PesoExigeLiberacaoException e)
+        {
+            PedirLiberacaoPeso(e);
         }
         catch (Core.Caixa.LimiteGavetaAtingidoException e)
         {

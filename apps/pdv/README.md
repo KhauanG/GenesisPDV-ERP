@@ -5048,3 +5048,73 @@ reimpresso continua o original, com o número do caixa.
      refeito no F3, no `+` e no `−`, o combo com componente de "Solicita Lote PDV" sem a lista, o `Alt+V` com os
      filtros, o aviso do requeijão com a chave ligada e nada com ela desligada, e sem o recurso nada disso), `CicloOnlineTests` e
      `CatalogoRotulosConfiguracaoTests` (as duas chaves), `UsabilidadeTelasTests` (a barra com o `Alt+V`).
+108. **Etiqueta de balança e peso digitado** (Fase 3, F3-B21; PDV 10.6, 10.7 e os critérios da etiqueta e do peso da 10.10;
+     D72 = F3-Q1 (B), D126 e D128; README da API › decisão 237; README do ERP › decisão 93). Sem migração EF (as colunas
+     `origem_entrada`, `peso_digitado` e `codigo_lido` de `itens_venda`, o índice local `ix_produtos_balanca_plu` e as
+     colunas `balanca_tipo`/`balanca_plu` do espelho de produtos já existiam), sem evento novo (o `venda.finalizada` v1
+     já levava as colunas) e sem versão nova (vai às lojas na R3, 0.14.0). Tudo só com o recurso da onda R3 (decisão 96):
+     sem ele, o código de etiqueta sem código exato cai no "Produto não encontrado" e o pesável entra com a quantidade
+     do campo (1 sem multiplicador), sem diálogo nem auditoria, como o 0.13.0. A balança serial (F3-B22) fica fora pela
+     D72: todo peso do pesável é digitado.
+     - **Core** (`Core/Vendas/EtiquetaBalanca.cs`, `Peso.cs`): `ConfiguracaoBalanca` (o layout em vigor; `Valida` recusa
+       o código 6 + valor 6, que não cabe em 13 dígitos, e as faixas fora do catálogo) e o leitor puro `LeitorEtiqueta`
+       (prefixo, PLU, enchimento ignorado, valor/peso com as casas e o DV do EAN-13; `NaoEtiqueta`, `Ilegivel`, `Lida`).
+       `Venda.AdicionarEtiqueta`: sempre uma linha nova, `origem_entrada = 'etiqueta'`, o código no `codigo_lido`; tipo
+       **Valor** pelo preço base do snapshot (o da loja, sem ele o do produto; sem promocional nem atacado, também no
+       Atacado do F8), quantidade = `Arredondamento.Arred3(valor ÷ preço)`, `valor_bruto` = o da etiqueta e
+       `origem_preco = 'balanca'` (nunca recalculada; o `Ctrl+F6` e o `Alt+G` nela são recusados); tipo **Peso** como
+       linha comum (o preço da 11.3 com o peso, recalculável). As recusas da regra 3 (`MotivoEtiquetaRecusada`: combo,
+       com complementos, genérico, "Solicita preço PDV"; e o preço zero, o inativo, a quantidade 0,000 ou acima de
+       9.999,999). O produto sem unidade fracionável entra com `KG` no item (`UnidadeEtiqueta`). A linha da etiqueta não
+       muda de quantidade (`ItemVenda.EhEtiqueta`: `F3`, `+`, `-` e o cancelamento parcial recusados, com
+       `MensagemQuantidadeEtiqueta`; `QuantidadeAceita` falso, para a redução nem pedir o supervisor) e nunca recebe o
+       agrupamento de outra inclusão. O lote vencido da etiqueta segue o `AdicionarItem` (o mesmo
+       `ExigirAutorizacaoDoVencido`). **Peso digitado**: `ProdutoVenda.BalancaTipo`/`BalancaPlu` (no snapshot) e
+       `Pesavel` (`balanca_tipo = 'peso'` com unidade fracionável, regra 5); `AdicionarItem(…, pesoDigitado:
+       AutorizacaoPeso)` marca `peso_digitado = true`, `origem_entrada = 'teclado'`, confere o peso
+       (`RegrasPeso.MotivoPesoInvalido`: > 0, 3 casas, até 9.999,999) e, com a liberação, grava a linha `peso_manual`
+       (`AcaoLiberacao.PesoManual`); `AlterarQuantidade(…, pesoDigitado)` faz o mesmo no aumento da linha pesável
+       (`Venda.Pesavel(item)`); `ItemVenda.PesoDigitado` passou a mudar (e entra no `Atomico`).
+       `EntradaCodigo` diz se a quantidade foi digitada (`ComMultiplicador`: o `qtd*código` e o pendente, até o `1*`).
+       `OrigemEntradaItem` (as constantes de `origem_entrada`; o nome evita o `OrigemEntrada` do leitor de hardware).
+     - **Data e Sync**: `CatalogoLocal.ResolverPluAsync` (o produto vivo pelo `balanca_plu`, pelo índice local; com mais
+       de um no espelho, o de menor código) e o `balanca_tipo`/`balanca_plu` no produto; `RepositorioConfiguracoes
+       .ConfiguracaoBalancaAsync` (as quatro chaves `geral.*balanca*` da loja ou da empresa, cada uma com o padrão do
+       catálogo; a combinação misturada que não cabe fica inválida e o leitor não a lê); `FabricaEventos.AlertaCadastro`
+       (o `alerta.cadastro` v1, agregado `produto`; o `ContratosEventosTests` confere com a fixture do contrato) e
+       `RepositorioCaixa.RegistrarEventoAvulsoAsync` (o evento sozinho no outbox; o terminal em desativação não grava).
+     - **Tela e serviço**: `ServicoVenda.ProcessarEntradaAsync` tenta a etiqueta só sem o código exato (10.2 passo 3),
+       antes do "não encontrado" e da pesquisa só por números: com a quantidade digitada, "a etiqueta já contém a
+       quantidade"; com o DV errado, "Etiqueta de balança ilegível, bipe de novo" com o bipe de erro
+       (`EtiquetaIlegivelException`); o PLU sem produto, "Produto não encontrado: <etiqueta>"; o produto com "Solicita Lote
+       PDV" abre a lista dos lotes com a etiqueta pendente (`InclusaoPendente.Etiqueta`). Depois da inclusão do produto
+       sem unidade fracionável, o `alerta.cadastro` `unidade_nao_fracionavel_balanca`, uma vez por produto enquanto o
+       caixa está aberto (a falha só vai ao log; nunca impede a venda). O pesável (`PedePesoAsync`) pede o peso **antes**
+       dos outros diálogos (a quantidade dos complementos, do preço e do lote é o peso): sem a quantidade digitada, o
+       diálogo "Peso (kg)" (`DialogoPesoViewModel`; o `Enter` da pesquisa F2 também); com ela (`0,750*código`, o pendente),
+       direto. Com `pdv.venda.peso_manual` (`PermissoesPdv.PesoManual`; o Supervisor de caixa, o Encarregado, o Gerente e o
+       Administrador) entra sem PIN; sem ela (o Operador de caixa), a liberação de quem tem `pdv.supervisor` e a permissão,
+       com o produto e o peso no pedido ("Peso digitado — QUEIJO COALHO KG 0,750 kg"). O peso autorizado segue nos
+       diálogos seguintes (`ResultadoEntrada.Peso`, `InclusaoPendente.Peso`). O `F3` e a janela do item que **aumentam** a
+       linha pesável seguem a mesma regra (`PesoExigeLiberacaoException` sem a permissão; liberado, a alteração refeita
+       com a liberação); diminuir é o cancelamento parcial de sempre. A auditoria `peso_digitado` (o produto, o peso ou a
+       quantidade de antes e a nova, quem liberou e o motivo) sai nos dois casos e sobe só com o recurso
+       (`CatalogosNuvem.AcoesAuditoriaFase3`). Os rótulos das quatro chaves da balança na Central (aba 7).
+     - **Padrões até a confirmação do dono** (roadmap §16, D128): o peso pedido antes dos outros diálogos; o `Ctrl+F6`
+       recusado na linha da etiqueta tipo Valor; a etiqueta com o multiplicador pendente recusada (o pendente fica, como
+       nas outras recusas); o alerta de unidade uma vez por produto por sessão de caixa (o caixa fechado e reaberto sem
+       reiniciar o programa avisa de novo); as recusas da etiqueta que não dependem do lote (a zerada, o produto sem
+       preço, a quantidade fora da faixa: `Venda.ValidarEtiqueta`) antes da lista dos lotes; o `Ctrl+Enter` da pesquisa F2,
+       citado na regra 6, não existe no caixa (a pesquisa inclui com o `Enter`, e o pesável pede o peso), fica para quando
+       a pesquisa ganhar o "Incluir com qtd".
+     Testes: `BalancaTests` (Core: o leitor com os exemplos da 10.10, o código 4 + valor 5 com o enchimento, o DV e o
+     layout 6 + 6; o tipo Valor com 0,398 e 15,90, o arredondamento meio para cima de 0,3925; o tipo Peso com 63,44 e o da
+     loja; o produto UN com KG; as recusas; a linha que não muda nem agrupa; o preço base com o F8, o atacado sem mínimo
+     e o promocional; o mix, o parcelado, o gelado e o `Ctrl+F6`; o lote vencido; o peso digitado com e sem a liberação,
+     o não pesável, o peso inválido e o `F3` que aumenta e o que diminui), `BalancaTelasTests` (a etiqueta por valor com
+     a ilegível e o bipe, o multiplicador, o PLU sem produto e a zerada; a por peso pela configuração da loja; o produto
+     UN com o alerta uma vez; o código exato com prioridade; o layout 6 + 6; o peso digitado da MARIA com o CARLOS, o Esc,
+     os pesos inválidos, o `F3` que aumenta com a liberação e o `0,500*` com a permissão; o KG `nao_usa` e o peso UN; a
+     pesquisa F2 que pede o peso; sem o recurso, como o 0.13.0), `ContratosEventosTests` (a fixture
+     `venda.finalizada.balanca.payload.json` pelas operações e pelo estado; a do alerta pela fábrica),
+     `CatalogoRotulosConfiguracaoTests` (as quatro chaves).

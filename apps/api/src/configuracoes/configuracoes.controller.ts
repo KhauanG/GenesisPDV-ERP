@@ -15,6 +15,11 @@ import {
   type RespostaTerminaisDesatualizados,
   type RespostaTerminaisSemGuardaVariacoes,
   type ValorConfiguracao,
+  CHAVE_BALANCA_TAMANHO_CODIGO,
+  CHAVE_BALANCA_TAMANHO_VALOR,
+  layoutBalancaCabe,
+  MENSAGEM_LAYOUT_BALANCA,
+  pluMaximo,
 } from '@genesis/shared';
 import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -31,7 +36,7 @@ import { tocar } from '../sync/toque.js';
 import { ATALHOS_PDV_PADRAO } from '../database/seed/dados/tabelas-md.js';
 import type { Servicos } from '../servicos.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
-import { valorJson } from './valores.js';
+import { layoutsBalancaEmVigor, valorJson } from './valores.js';
 import {
   abaixoDaVersao,
   chaveComDesatualizados,
@@ -208,6 +213,9 @@ export class ConfiguracoesController {
             depois[chave] = novo ?? null;
           }
         }
+        // F3-B21 (PDV 10.6; 10.10, regra 4): o layout da etiqueta de balança em vigor na empresa e em cada loja tem de
+        // caber nos 13 dígitos do EAN, e o menor código em vigor tem de comportar os PLUs já cadastrados.
+        await conferirLayoutBalanca(tx, valores);
         // `pessoas.senha_hash` desce conforme estas chaves (SYNC 4.1): a projeção muda sem que a linha mude, então as
         // pessoas com senha (relevantes para a loja, na chave da loja) ganham versão nova e descem de novo pelo pull
         // normal. Refazer o fluxo não bastaria: a linha voltaria com a mesma versão e o PDV só aplica versão maior.
@@ -424,5 +432,32 @@ async function aplicarAtalhos(
       .update(atalhosPdv)
       .set({ tecla: i.tecla, habilitado: i.habilitado, ordem: i.ordem, atualizadoPorId: sessao.usuarioId })
       .where(eq(atalhosPdv.id, a.id));
+  }
+}
+
+/**
+ * A gravação que mexe no layout da etiqueta de balança (PDV 10.6; 10.10, regra 4; F3-B21), já com os valores novos na
+ * transação: a combinação código + valor que não cabe nos 13 dígitos do EAN (código 6 + valor 6), na empresa ou no
+ * "Personalizar" de uma loja (com a outra chave herdada), é recusada; e o menor tamanho de código em vigor tem de
+ * comportar o maior PLU dos produtos vivos (senão o caixa não acharia o produto pela etiqueta).
+ */
+async function conferirLayoutBalanca(tx: DbEmpresa, valores: Record<string, unknown>): Promise<void> {
+  const chaves = [CHAVE_BALANCA_TAMANHO_CODIGO, CHAVE_BALANCA_TAMANHO_VALOR].filter((c) => c in valores);
+  if (!chaves.length) return;
+  const layouts = await layoutsBalancaEmVigor(tx);
+  if (layouts.some((l) => !layoutBalancaCabe(l.codigo, l.valor))) {
+    throw new ErroApi('VALIDACAO', MENSAGEM_LAYOUT_BALANCA, {
+      campos: Object.fromEntries(chaves.map((c) => [c, [MENSAGEM_LAYOUT_BALANCA]])),
+    });
+  }
+  if (!(CHAVE_BALANCA_TAMANHO_CODIGO in valores)) return;
+  const menor = Math.min(...layouts.map((l) => l.codigo));
+  const { rows } = await tx.execute<{ plu: number | null }>(
+    sql`select max(balanca_plu) as plu from produtos where excluido_em is null`,
+  );
+  const maior = rows[0]?.plu === null || rows[0]?.plu === undefined ? null : Number(rows[0].plu);
+  if (maior !== null && maior > pluMaximo(menor)) {
+    const mensagem = `Há produto com PLU ${maior}, que não cabe em ${menor} dígitos: mude o PLU do produto antes`;
+    throw new ErroApi('VALIDACAO', mensagem, { campos: { [CHAVE_BALANCA_TAMANHO_CODIGO]: [mensagem] } });
   }
 }

@@ -142,6 +142,13 @@ export const filtroVendasSchema = paginacaoQuerySchema.extend({
   /** Link "vendas" do detalhe da sessão de caixa (14.9). */
   sessaoCaixaId: uuidOpcional,
   treino,
+  /**
+   * "Peso digitado" (PDV 10.7; F3-B21): só as vendas com algum item (não cancelado) de `peso_digitado`, o peso que o
+   * operador digitou no caixa em vez de ler da balança. O relatório por operador fica na Fase 5.
+   */
+  pesoDigitado: z
+    .preprocess(vazioIndefinido, z.enum(['true', 'false']).default('false'))
+    .transform((v) => v === 'true'),
 });
 export type FiltroVendas = z.infer<typeof filtroVendasSchema>;
 
@@ -206,6 +213,10 @@ export interface ItemVendaDetalhe {
   /** Casco cobrado (faltante) do item de origem. */
   vasilhameItemOrigemId: string | null;
   lote: string | null;
+  /** `origem_entrada` (PDV 6.4, 10.7): `leitor`, `teclado`, `etiqueta` (de balança), `busca`… */
+  origemEntrada: string | null;
+  /** O peso foi digitado no caixa (PDV 10.7; F3-B21): a marca "peso digitado" do detalhe. */
+  pesoDigitado: boolean;
   cancelado: boolean;
   canceladoEm: string | null;
   canceladoPorNome: string | null;

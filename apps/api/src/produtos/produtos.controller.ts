@@ -22,6 +22,7 @@ import {
   EXPORTACAO_CATALOGO_PRODUTOS,
   exportacaoQuerySchema,
   filtroProdutosSchema,
+  CODIGO_INTERNO_MAXIMO,
   gerarCodigoInterno,
   historicoPrecosQuerySchema,
   LIMITE_EXPORTACAO,
@@ -64,7 +65,7 @@ import {
 import { origemDaRequisicao, Req, Sessao, type RequisicaoGenesis } from '../comum/requisicao.js';
 import { SERVICOS } from '../comum/tokens-nest.js';
 import { validar } from '../comum/zod.js';
-import { lerConfiguracao } from '../configuracoes/valores.js';
+import { lerConfiguracao, menorTamanhoCodigoBalanca } from '../configuracoes/valores.js';
 import { daEmpresaOuLojaViva, garantirSemLojaOculta, lojaPermitida } from '../autorizacao/lojas.js';
 import {
   lojas,
@@ -395,19 +396,39 @@ export class ProdutosController {
       tipos: await tiposHabilitados(db),
       // F2-B13: o bloco Fornecedores do formulário (ERP 8.2.14) sem exigir `configuracoes.ver` de quem cadastra.
       usaFornecedores: (await lerConfiguracao<boolean>(db, 'geral.produto_usa_fornecedores')) === true,
+      // F3-B21 (PDV 10.6): o PLU do bloco Balança cabe no menor tamanho de código da etiqueta em vigor.
+      balancaTamanhoCodigo: await menorTamanhoCodigoBalanca(db),
     }));
   }
 
-  /** Código interno de balcão livre (prefixo 2, ERP 8.2.1 "Gerar código interno"). */
+  /**
+   * Código interno de balcão livre (prefixo 2, ERP 8.2.1 "Gerar código interno"), fora do formato da etiqueta de balança
+   * (F3-B21; PDV 10.6): `2` + `000000` (a parte do PLU, zerada) + o número + DV. O próximo depois do maior já gerado
+   * nesse formato (de qualquer tipo de código, para não repetir um importado); passado o último, o primeiro livre.
+   */
   @Permissao('produtos.ver')
   @Get('codigo-interno-livre')
   async codigoInternoLivre(): Promise<{ codigo: string }> {
     return this.s.tenancy.cx().consulta(async (db) => {
-      const { rows } = await db.execute<{ n: string }>(
-        sql`select coalesce(max(substr(codigo, 2, 11)::bigint), 0)::text as n from produtos_codigos_barras
-             where codigo ~ '^2[0-9]{12}$' and tipo = 'interno'`,
+      const { rows } = await db.execute<{ n: number }>(
+        sql`select coalesce(max(substr(codigo, 8, 5)::int), 0) as n from produtos_codigos_barras
+             where codigo ~ '^2000000[0-9]{6}$'`,
       );
-      return { codigo: gerarCodigoInterno(Number(rows[0]!.n) + 1) };
+      const proximo = Number(rows[0]!.n) + 1;
+      if (proximo <= CODIGO_INTERNO_MAXIMO) return { codigo: gerarCodigoInterno(proximo) };
+      const { rows: livres } = await db.execute<{ n: number }>(
+        sql`select g.n from generate_series(1, ${CODIGO_INTERNO_MAXIMO}::int) g(n)
+             where not exists (select 1 from produtos_codigos_barras b
+                                where b.codigo ~ '^2000000[0-9]{6}$' and substr(b.codigo, 8, 5)::int = g.n)
+             order by g.n limit 1`,
+      );
+      if (!livres[0]) {
+        throw new ErroApi(
+          'CONFLITO',
+          'Não há mais código interno livre: informe o código de barras do produto.',
+        );
+      }
+      return { codigo: gerarCodigoInterno(Number(livres[0].n)) };
     });
   }
 

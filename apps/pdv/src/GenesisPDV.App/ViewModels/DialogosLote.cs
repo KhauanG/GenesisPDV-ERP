@@ -12,7 +12,8 @@ namespace GenesisPDV.App.ViewModels;
 
 /// <summary>
 /// A inclusão que espera o lote (PDV 10.8; F3-B20): o produto, a quantidade (um lote para a linha toda, também com o
-/// multiplicador), o código lido, a origem e o que os diálogos anteriores já escolheram (os complementos e o preço).
+/// multiplicador), o código lido, a origem e o que os diálogos anteriores já escolheram (os complementos e o preço). Desde
+/// o F3-B21, também a etiqueta de balança lida (a quantidade é a dela) e o peso digitado já autorizado.
 /// </summary>
 public sealed record InclusaoPendente(
     ProdutoResolvido Produto,
@@ -20,7 +21,9 @@ public sealed record InclusaoPendente(
     string? Codigo,
     string? OrigemEntrada,
     IReadOnlyCollection<Guid>? Complementos = null,
-    PrecoDigitado? Preco = null);
+    PrecoDigitado? Preco = null,
+    EtiquetaLida? Etiqueta = null,
+    AutorizacaoPeso? Peso = null);
 
 /// <summary>Uma linha da lista dos lotes (PDV 10.8) ou do <c>Alt+V</c> (27.3): código, produto, validade, saldo e o destaque.</summary>
 public sealed partial class LinhaLoteViewModel(LoteCaixa lote, ListaLotes lista) : ObservableObject

@@ -14,7 +14,12 @@ public enum TipoEntrada
 }
 
 /// <param name="Quantidade">Multiplicador a aplicar (1 quando não informado nem pendente).</param>
-public sealed record EntradaInterpretada(TipoEntrada Tipo, string? Codigo = null, decimal Quantidade = 1m, string? Mensagem = null);
+/// <param name="ComMultiplicador">
+/// A quantidade foi digitada (<c>qtd*código</c> ou o multiplicador pendente, até o <c>1*</c>): a etiqueta de balança a
+/// recusa e, no produto pesável, ela é o peso digitado (PDV 10.6, 10.7; 10.10, regra 6; F3-B21).
+/// </param>
+public sealed record EntradaInterpretada(
+    TipoEntrada Tipo, string? Codigo = null, decimal Quantidade = 1m, string? Mensagem = null, bool ComMultiplicador = false);
 
 /// <summary>
 /// Gramática do campo de código da tela de venda (PDV 10.1): <c>código</c>, <c>qtd*código</c> (ou <c>x</c>/<c>X</c>),
@@ -58,13 +63,13 @@ public static class EntradaCodigo
             }
 
             return EhCodigo(resto)
-                ? new EntradaInterpretada(TipoEntrada.Produto, resto, qtd)
+                ? new EntradaInterpretada(TipoEntrada.Produto, resto, qtd, ComMultiplicador: true)
                 : new EntradaInterpretada(TipoEntrada.Invalida, Mensagem: $"Código inválido: {resto}");
         }
 
         if (EhCodigo(t))
         {
-            return new EntradaInterpretada(TipoEntrada.Produto, t, multiplicadorPendente ?? 1m);
+            return new EntradaInterpretada(TipoEntrada.Produto, t, multiplicadorPendente ?? 1m, ComMultiplicador: multiplicadorPendente is not null);
         }
 
         return new EntradaInterpretada(TipoEntrada.Pesquisa, t);
