@@ -1084,6 +1084,21 @@ corpo do PR-17.
 - **Testes:** nenhum (os blocos seguintes testam cada critério).
 - **Pronto:** os critérios escritos e citados pelos F3-B20..B22.
 - **Depende de:** —.
+  [Feito no F3-B19: a seção 10.10 da PDV com os critérios de aceite da etiqueta (10.6), do peso digitado e da balança
+  serial (10.7) e do lote (10.8, 27.3, MD 3.6.9, D76), cada grupo com o bloco que o testa (F3-B20, F3-B21; o F3-B22 fica
+  fora pela D72), sobre uma massa inventada; a Definição de pronto do roadmap aponta para ela. As regras que a 10.6–10.8
+  e este plano deixavam em aberto ficaram na tabela da 10.10 (regras 1 a 15) como **padrão até a confirmação do dono**
+  (roadmap §16, D126; README do PDV › decisão 106): o preço da etiqueta tipo Valor (o preço base, o da balança, sem
+  promocional nem atacado, também com o F8, e sem recálculo depois), as recusas da etiqueta, a combinação código 6 +
+  valor 6 que não cabe em 13 dígitos (o caixa não lê etiqueta e o ERP e a API a recusam no F3-B21, com o PLU), o
+  "pesável" (`balanca_tipo = 'peso'` com unidade fracionável) e as entradas que contam como peso digitado (também o
+  pendente, a pesquisa F2 e o `F3` que aumenta), a linha da etiqueta sem mudar a quantidade, os lotes da lista e do
+  `Alt+V`, o vencido pela data do calendário no fuso da loja, a liberação do vencido pelo próprio operador com a
+  permissão (o Gerente e o Administrador; sem ela, o PIN de quem também a tem), o lote digitado igual a um da lista (com
+  o desempate dos lotes que só diferem nas maiúsculas), o lote só no item incluído pelo operador, o aviso de saldo pela
+  soma das linhas, o aviso sem "Solicita lote" e a comparação do texto na nuvem. O DV do exemplo de etiqueta da PDV
+  10.1/10.6 e da SYNC 9.7/9.24 estava errado (`…5905`; o certo é `2001230015909`) e foi corrigido. Sem código, migração,
+  evento ou versão nova.]
 
 #### F3-B20 – Lote no caixa e produtos vencidos (PDV 10.8, 27.3)
 - **Tamanho:** M/G · **Rigor:** completo (estoque)

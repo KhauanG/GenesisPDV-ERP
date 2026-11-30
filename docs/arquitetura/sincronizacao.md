@@ -2146,7 +2146,7 @@ dinheiro com troco, CPF na nota.
       "sequencia": 4,
       "produto_id": "01a1875c-ef91-7fc1-8a15-544dc5e7ce8a",
       "variacao_id": null,
-      "codigo_lido": "2001230015905",
+      "codigo_lido": "2001230015909",
       "codigo_barras_id": null,
       "descricao": "QUEIJO COALHO KG",
       "unidade": "KG",
@@ -3213,7 +3213,7 @@ Agregado `produto`; `agregado_id` = `produto_id`.
   "produto_id": "01a1875c-ef91-7fc1-8a15-544dc5e7ce8a",
   "variacao_id": null,
   "descricao": "NCM 04061090 rejeitado pela SEFAZ (cstat 778) no item QUEIJO COALHO KG",
-  "detalhes": { "cstat": 778, "documento_fiscal_id": "01a1876c-bfbe-702f-b143-262fdc5c0eed", "codigo_lido": "2001230015905" }
+  "detalhes": { "cstat": 778, "documento_fiscal_id": "01a1876c-bfbe-702f-b143-262fdc5c0eed", "codigo_lido": "2001230015909" }
 }
 ```
 

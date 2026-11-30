@@ -4956,3 +4956,39 @@ reimpresso continua o original, com o número do caixa.
        `ContratosEventosTests` gera a fixture `venda.finalizada.gelada_parcelado.payload.json` (v1) e confere que as
        operações do caixa dão as mesmas linhas, e o `venda-eventos.test.ts` da API a aplica (o `conferirSomasVenda` aceita o
        gelado dentro do preço). A matriz de compatibilidade não roda neste bloco: o handler e o protocolo da API não mudaram.
+106. **Critérios de aceite da balança, do peso digitado e do lote escritos antes do código** (F3-B19; PDV 10.10, 10.6–10.8,
+     27.3; MD 3.6.9; D72 = F3-Q1 (B), D76 = F3-Q5 (A)). Só documentação: sem código, sem migração, sem evento e sem
+     versão nova. A Definição de pronto da Fase 3 citava os "critérios 10.10", que não existiam (a PDV ia da 10.9 à 10.11);
+     a seção 10.10 "Critérios de aceite – balança, peso e lote" passa a ter os casos que o F3-B20 (lote, `Alt+V` e a regra
+     da D76 na nuvem) e o F3-B21 (etiqueta, peso digitado, o PLU e o "Gerar código interno") testam, e os do F3-B22
+     (balança serial), que fica fora pela D72. Tudo atrás do recurso da onda R3 (decisão 96): sem ele, o caixa vende como o
+     0.13.0. As regras que a 10.6–10.8 e o plano deixavam em aberto ficaram na tabela da 10.10 (regras 1 a 15), como
+     **padrão até a confirmação do dono** (roadmap §16, D126):
+     - **Etiqueta.** Tipo Valor pelo preço com que a balança a imprimiu (o preço base da 11.3: o da loja, sem ele o do
+       produto), qualquer que seja o tipo de preço da venda, sem promocional nem atacado (nem o do F8): um preço menor que
+       o da balança daria uma quantidade maior que a pesada, com baixa e custo a mais na nuvem, e a quantidade dependeria
+       de bipar antes ou depois do F8. A linha `balanca` fica fora de todo recálculo (F8, mix, parcelado, gelada); tipo
+       Peso é uma linha comum. Recusadas: a etiqueta zerada, a quantidade
+       calculada 0,000 ou acima do máximo, o produto de preço zero, o combo, o com complementos, o genérico e o "Solicita
+       preço". A combinação código 6 + valor 6 (14 dígitos) desliga a leitura de etiqueta no caixa, e o ERP e a API a
+       recusam no F3-B21 (que registra essa trava e a do PLU nos READMEs da API e do ERP). A etiqueta vale pelo PLU,
+       qualquer que seja o `balanca_tipo`; a linha não muda de quantidade e não agrupa.
+     - **Peso digitado.** "Pesável" = `balanca_tipo = 'peso'` com unidade fracionável; toda quantidade digitada dele (a
+       inclusão sem quantidade, o multiplicador, o pendente, a pesquisa F2 e o `F3` que aumenta a linha) é peso digitado,
+       com o peso antes da liberação e a auditoria `peso_digitado` sempre; diminuir é o cancelamento parcial da 13.1.
+     - **Lote.** A lista traz os lotes do estoque da loja (mesmo sem saldo: a validade digitada no cadastro) e os sem
+       estoque com saldo diferente de zero, em FEFO com a ordem do ERP 8.2.12; vencido pela data do calendário no fuso
+       da loja (o que vence hoje vende, em âmbar); o operador com `pdv.venda.vender_vencido` (nos perfis padrão, o
+       Gerente e o Administrador) libera só com o motivo, sem ela libera com PIN quem tem `pdv.supervisor` e a permissão
+       (31.3: o PIN do Supervisor de caixa ou do Encarregado é recusado), e a auditoria `lote_vencido_liberado` sai
+       sempre; o texto igual a um lote da lista (sem diferença de maiúsculas) é esse lote, e com mais de um igual (o
+       índice diferencia maiúsculas: "lote7" e "LOTE7") vale o de texto exato, depois o do estoque da loja e por fim a
+       ordem FEFO (validade, código, id); o lote só é pedido no item que o operador inclui; o aviso de saldo soma as
+       linhas do mesmo lote; sem "Solicita lote", com `pdv.aviso_vencimento` ligada, o caixa só avisa. Na nuvem, o texto
+       é comparado do mesmo jeito, com o mesmo desempate (o exato, depois o do estoque do movimento, depois a ordem
+       FEFO), e o reprocessamento baixa o mesmo lote. A D126 do roadmap numera os padrões como a tabela da 10.10 (1 a
+       15), para o dono responder pelo número.
+     - **Exemplos corrigidos.** O código de etiqueta dos exemplos (`2001230015905`, na PDV 10.1, 10.6 e nos critérios da
+       10, e na SYNC 9.7 e 9.24) tinha o DV errado: o certo é `2001230015909` (e `2004560123450` no segundo exemplo da
+       10.6), e o leitor do F3-B21, que confere o DV, recusaria o exemplo. Os critérios usam uma massa inventada (PLU,
+       lotes e datas) e códigos com o DV conferido.
