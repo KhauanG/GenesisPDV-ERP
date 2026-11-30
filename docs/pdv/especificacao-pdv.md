@@ -1280,7 +1280,7 @@ PDV-1.
   (com os adicionais dos complementos): esses preços dependem da quantidade e a linha manual não é mais recalculada, então
   a redução é medida contra o varejo (o preço entre o atacado e o varejo conta como redução, e diminuir a quantidade
   depois não a tira do limite). Sem `pdv.venda.alterar_preco` (fora do perfil do operador), toda alteração é liberada
-  pelo supervisor, como o desconto sem a permissão (12.2) — padrão até a confirmação do dono (roadmap §16, D123): o texto
+  pelo supervisor, como o desconto sem a permissão (12.2) — decidido pelo dono em 30/11/2026, (A) (roadmap §16, D123): o texto
   acima ("flag ligada + permissão") deixaria a ação fora para quem não tem a permissão. Auditoria `preco_alterado` com o antes e o depois; a tela
   mostra "└ preço alterado (tabela X)".
 
@@ -1629,7 +1629,7 @@ Atalho **Tipo de preço** (`F8`): Varejo (padrão) · Atacado. Mudar o tipo reca
 `origem_preco` não seja `manual`, `balanca` tipo Valor, `orcamento` nem `kit_rateio`. Tipo Atacado exige
 permissão `pdv.venda.tipo_preco_atacado`; produtos sem preço atacado ficam com o varejo.
 
-Como o caixa faz (Fase 3, F3-B17; README do PDV › decisão 104; padrão até a confirmação do dono, roadmap §16, D124):
+Como o caixa faz (Fase 3, F3-B17; README do PDV › decisão 104; decidido pelo dono em 30/11/2026, (A), roadmap §16, D124):
 
 - o `F8` (a ação `tipo_preco` do mapa de atalhos, 28.1) **alterna** Varejo ↔ Atacado na venda em andamento e mostra
   "Preço ATACADO: N itens recalculados, total de R$ X para R$ Y"; a tela marca o tipo ativo ("PREÇO ATACADO (F8 volta ao
@@ -1652,7 +1652,7 @@ Confirmar / [Esc] Voltar", recalcula os itens com `preco_parcelado > 0` (`origem
 `vendas.tipo_preco = 'parcelado'`) e o "Falta". Remover esse pagamento (ou mudar para 1 parcela) volta os preços.
 Com pagamento eletrônico já aprovado, a troca para parcelado é recusada.
 
-Como o caixa faz o parcelado (Fase 3, F3-B18; D74; README do PDV › decisão 105; padrão até a confirmação do dono, roadmap
+Como o caixa faz o parcelado (Fase 3, F3-B18; D74; README do PDV › decisão 105; decidido pelo dono em 30/11/2026, (A), roadmap
 §16, D125):
 
 - no crédito com **Permite Parcelar** e mais de uma parcela, a tela de pagamento pede as **parcelas antes da maquininha**
@@ -1800,7 +1800,7 @@ Regras:
   item selecionado, `Alt+G` "Gelada" (configurável, 28.2) soma o acréscimo ao `preco_unitario`
   (`origem_preco` mantém a origem e `preco_tabela` inclui o acréscimo). Não é acréscimo da venda (não vai a `vOutro`).
 
-  Como o caixa faz (Fase 3, F3-B18; README do PDV › decisão 105; padrão até a confirmação do dono, roadmap §16, D125):
+  Como o caixa faz (Fase 3, F3-B18; README do PDV › decisão 105; decidido pelo dono em 30/11/2026, (A), roadmap §16, D125):
   o `Alt+G` (a ação `gelada` do mapa de atalhos, 28.1) **liga e desliga** o gelado no item selecionado, só com
   `acrescimo_gelada > 0` na loja (do snapshot da primeira inclusão, 11.3); o acréscimo soma **por unidade** na camada de
   acréscimos do item (regra 11.3 → complementos → gelada → promoções), por cima do atacado, do mix, do `F8` e do
@@ -3707,7 +3707,7 @@ e o `8` chegaram na implantação I4; o `8` abre a Central do PDV desde o bloco 
   `alerta.cadastro`: ele é do produto). A barra tem as ações habilitadas que a versão do caixa já tem, por `ordem`, até
   15, mais o ⚙ da Central; a ação que a versão ainda não tem fica fora da barra e a tecla bipa com "Ação indisponível"
   (o F1 lista essas em "chegam numa próxima versão", e as desabilitadas em "desabilitadas no ERP"). **Concluir venda
-  (`concluir_venda`) e Menu de funções (`menu_funcoes`) não se desligam** (padrão até a confirmação do dono): sem o
+  (`concluir_venda`) e Menu de funções (`menu_funcoes`) não se desligam** (D122, decidido pelo dono em 30/11/2026, (A)): sem o
   primeiro nenhuma venda termina, e sem o segundo o caixa fica sem sangria, reforço, troca de turno e fechamento, que só
   abrem pelo menu. O ERP trava o Habilitado delas e a API recusa gravá-las desligadas; se chegarem desligadas (a linha da
   loja ou uma gravação fora do ERP), o caixa as liga, com a `ATALHO_INVALIDO`. A tecla delas continua configurável. O

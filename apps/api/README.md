@@ -8108,7 +8108,7 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      e o `MapaAtalhosTests` do PDV). Nenhuma linha gravada muda (o seed não usa a tecla); uma tabela que já a tivesse
      acusaria a linha na próxima gravação. Sem migração e sem mudança no pull (a tabela já descia). O mesmo schema
      **recusa desligar `concluir_venda` e `menu_funcoes`** (`ACOES_ATALHO_ESSENCIAIS`; 422 em `itens.N.habilitado`;
-     padrão até a confirmação do dono, README do PDV › decisão 101): desligadas, o caixa ficaria sem concluir a venda
+     D122 decidido pelo dono em 30/11/2026, (A), README do PDV › decisão 101): desligadas, o caixa ficaria sem concluir a venda
      ou sem sangria, reforço e fechamento. Uma linha que já estivesse desligada não muda na base (o ERP a mostra e
      grava ligada; o caixa a liga ao aplicar). Teste: `formas-configuracoes.test.ts` (o 422 do `Ctrl+Alt+T` e o da
      ação essencial desligada).

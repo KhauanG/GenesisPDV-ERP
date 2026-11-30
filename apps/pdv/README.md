@@ -4578,14 +4578,14 @@ reimpresso continua o original, com o número do caixa.
      - **A barra** (decisão 65): as ações habilitadas que esta versão tem, pela `ordem` da tabela, até 15, e o ⚙ no fim
        (16 botões, duas linhas de 8). O ⚙ mostra a tecla de Funções que vale (`F11 › 8` no padrão; `Ctrl+U › 8` com
        Funções no `Ctrl+U`), e a dica do ⚠ da saúde também; ele **fica mesmo com `configuracao_terminal` desabilitada
-       no ERP** (padrão até a confirmação do dono): é a opção 8 do menu de funções, que não depende da tabela, e o
+       no ERP** (D122, decidido pelo dono em 30/11/2026, (A)): é a opção 8 do menu de funções, que não depende da tabela, e o
        caminho do técnico (decisão 68); desabilitada, só a tecla dela (`Ctrl+Alt+C` na venda) bipa. As que esta versão
        ainda não tem (F7, F8, F9, Ctrl+T, …) saíram da barra (antes
        apareciam apagadas, com "disponível nas próximas fases") e entram com o bloco de cada tela. **Com o padrão da
        nuvem, a ordem muda para o caixa:** F2, F4, F10, F12, Ctrl+N, F1, F3, Shift+F4, F5, F6, F11, Ctrl+Alt+B, Ctrl+Alt+S
        e o ⚙ (a ordem do MD 7.8, que começa pelas do Nuvem3); a coluna Ordem do ERP rearranja. A legenda em texto (barra
        de botões desligada) é a mesma lista, em duas linhas.
-     - **Concluir venda e Funções não se desligam** (padrão até a confirmação do dono; roadmap §16). Com a tabela
+     - **Concluir venda e Funções não se desligam** (D122, decidido pelo dono em 30/11/2026, (A); roadmap §16). Com a tabela
        aplicada, desligar `concluir_venda` tiraria o F10 e o CONCLUIR (nenhuma venda termina), e desligar
        `menu_funcoes` tiraria o F11 e o botão Funções, o único caminho da sangria, do reforço, da troca de turno e do
        fechamento: o caixa ficaria preso até alguém religar no ERP e o caixa sincronizar. As duas
@@ -4709,7 +4709,7 @@ reimpresso continua o original, com o número do caixa.
      a lacuna não estava na lista abaixo) e entrega o `Ctrl+F6` e o acréscimo, previstos para a PDV-2. Sem migração (EF ou
      Drizzle), sem coluna nova e sem evento novo; a `<Version>` não sobe (vai às lojas na R3, 0.14.0, PR-21) e o 0.13.0
      instalado não muda. O serviço avulso (`Ctrl+S`, `geral.utiliza_servico_avulso`) fica no backlog (D77). Escolhas
-     técnicas, **padrão até a confirmação do dono** (roadmap §16, D123):
+     técnicas, **decidido pelo dono em 30/11/2026, (A)** (roadmap §16, D123):
      - **O portão é o recurso da onda** (decisão 96; Padrões da Fase 3): as três telas gravam ações novas de auditoria
        (`preco_alterado`, `acrescimo_total`, que só sobem com o `venda.finalizada` v2 anunciado,
        `CatalogosNuvem.AcoesAuditoriaFase3`), então só abrem com ele (`ServicoVenda.RecursoDaOndaAsync`; na
@@ -4779,7 +4779,7 @@ reimpresso continua o original, com o número do caixa.
        valor, e a liberação fica só na auditoria (`liberacao` com o `acrescimo_total`), porque a SYNC 9.7 não tem a ação
        de acréscimo em `liberacoes`. O F6 › 4 passa a tirar o desconto do operador e o acréscimo no total, o que houver,
        num commit só. O acréscimo é recusado quando é maior ou igual ao valor dos itens (a 12.2 só pede > 0; o de 100% ou
-       mais é dedo que escorregou), também padrão até a confirmação do dono (D123).
+       mais é dedo que escorregou), também decidido pelo dono em 30/11/2026, (A) (D123).
      - **Arredondamento** (Padrões da Fase 3): o `ArredondamentoTests` varre o código do PDV e recusa `Math.Round`/
        `decimal.Round` fora do `Core/Numeros/Arredondamento.cs` (só os de `double`, milissegundos do relógio e do boot,
        ficam de fora). Saíram três: o `FormatoProtocolo.Decimal` (o bancário, sem efeito nos valores já na escala, agora o
@@ -4812,7 +4812,7 @@ reimpresso continua o original, com o número do caixa.
      quantidade (PDV-1) continua, e o `F8` troca a venda inteira para o atacado. Sem migração (EF ou Drizzle), sem coluna
      nova e sem evento novo: `vendas.tipo_preco` já existia (no banco local, no `MapeadorVenda` e no `venda.finalizada`
      v1, que a nuvem de hoje aceita com `atacado`); a `<Version>` não sobe (vai às lojas na R3, 0.14.0, PR-21). Escolhas
-     técnicas, **padrão até a confirmação do dono** (roadmap §16, D124):
+     técnicas, **decidido pelo dono em 30/11/2026, (A)** (roadmap §16, D124):
      - **O recálculo.** `Venda.AlterarTipoPreco(tipo, temPermissaoAtacado, liberacao)` muda o `TipoPreco` (que deixou de
        ser só leitura e entra na foto do `Atomico`: uma falha volta o tipo) e recalcula pela regra 11.3 todas as linhas
        que o `OrigemPreco.Recalculavel` aceita. No Atacado o `MotorPreco` põe o candidato atacado **sem a quantidade
@@ -4875,8 +4875,8 @@ reimpresso continua o original, com o número do caixa.
      `packages/shared/src/precos.ts`). Sem migração Drizzle, sem coluna nova na nuvem e sem evento novo: o gelado vai
      **dentro** do `preco_unitario` e do `preco_tabela`, e o parcelado é o `vendas.tipo_preco = 'parcelado'` e o
      `origem_preco = 'parcelado'` que o contrato v1 já tinha; uma migração EF **só local** (`GeladoParcelado`, sem volta de
-     cursor); a `<Version>` não sobe (vai às lojas na R3, 0.14.0, PR-21). Escolhas técnicas, **padrão até a confirmação do
-     dono** (roadmap §16, D125):
+     cursor); a `<Version>` não sobe (vai às lojas na R3, 0.14.0, PR-21). Escolhas técnicas, **decidido pelo dono em 30/11/2026, (A)**
+     (roadmap §16, D125):
      - **As fontes.** A `TabelaPreco` ganhou o `AcrescimoGelada` (`produtos_lojas.acrescimo_gelada` da loja do terminal) e o
        `PrecoParcelado` (`produtos.preco_parcelado`), lidos pelo `CatalogoLocal` e guardados no snapshot da primeira
        inclusão (11.3: um pull no meio da venda não muda a gelada nem o parcelado dos itens já incluídos; o snapshot antigo,

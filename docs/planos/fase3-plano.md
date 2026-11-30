@@ -1058,7 +1058,7 @@ corpo do PR-17.
   como descrito, sem migração Drizzle, sem coluna nova na nuvem, sem evento novo e sem versão nova do PDV; a migração EF
   só local `GeladoParcelado` cria a tabela `itens_venda_gelados` (a marca do gelado) e a coluna
   `estado_operacao.tipo_preco_antes_parcelado` (o tipo do F8 a que o parcelado volta, também na venda recuperada). Escolhas
-  técnicas (padrão até a confirmação do dono, roadmap §16, D125): o `Alt+G` marca a linha inteira do item selecionado e é
+  técnicas (decidido pelo dono em 30/11/2026, (A), roadmap §16, D125): o `Alt+G` marca a linha inteira do item selecionado e é
   recusado no combo, no casco, na balança por valor e no preço manual; com pagamento lançado, ligar pode e desligar não;
   as parcelas do crédito vêm antes da maquininha e o pagamento parcelado cobra o valor informado mais a diferença; o
   parcelado substitui o preço (mesmo menor que o varejo) só nos produtos que o têm, e os demais ficam no tipo do F8; o

@@ -425,3 +425,21 @@ nos blocos F2-B22..B26; nada muda no código, só deixam de ser "padrão até a 
   - Não agora (depende de um terminal "utilitário" na loja e de internet entre os terminais); sai do roadmap da Fase 3 e vai para o backlog.
 - **D118 (F3-Q48) = (A)** — Orçamento criado **no caixa sem internet**: o número do orçamento (`ORC00321`) é dado pela nuvem só quando o caixa sobe o orçamento (SYNC 9.19), então a impressão feita offline sairia sem número.
   - "Salvar como orçamento" só com internet: o caixa sobe na hora e imprime com o número; offline, a tecla avisa "requer conexão".
+
+## Caixa: atalhos, complementos e preços — PR-19 (30/11/2026)
+
+Os blocos F3-B13..B18 acharam pontos que o plano e a especificação deixaram em aberto; o padrão recomendado foi aplicado e o
+dono confirmou todos em 30/11/2026 ("Aplique A em todas as opções"), junto com a liberação do merge do PR-19. Nada muda no
+código: só deixam de ser "padrão até a confirmação do dono" (roadmap §16).
+
+- **D122 = (A)** — Atalhos que não se desligam: Concluir venda e Menu de funções ficam sempre ligados (o ERP trava o Switch,
+  a API recusa, o caixa liga a linha desligada); só a tecla deles pode ser trocada. O ⚙ Central fica na barra mesmo com
+  `configuracao_terminal` desabilitada. README do PDV › decisão 101.
+- **D123 = (A)** — Preço digitado, `Ctrl+F6` e acréscimo no total: o operador sem `pdv.venda.alterar_preco` abre o `Ctrl+F6`
+  e o supervisor libera cada alteração com PIN e motivo, na auditoria; as telas só com a onda da R3; o acréscimo maior ou
+  igual ao valor dos itens é recusado. README do PDV › decisão 103.
+- **D124 = (A)** — F8: alterna Varejo ↔ Atacado mostrando o total antes e depois; cada venda começa no Varejo; o Atacado pede
+  `pdv.venda.tipo_preco_atacado` ou o supervisor, e a volta ao Varejo é livre. README do PDV › decisão 104.
+- **D125 = (A)** — Gelada e parcelado: o `Alt+G` marca a linha inteira do item; as parcelas são escolhidas antes da
+  maquininha; o parcelado vale só nos produtos com "Preço parcelado" e a venda volta sozinha ao preço anterior se o cliente
+  desistir ou pagar à vista. README do PDV › decisão 105.

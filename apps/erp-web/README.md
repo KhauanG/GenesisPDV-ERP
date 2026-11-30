@@ -1685,8 +1685,8 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     `normalizarTeclaAtalho` do shared, e uma linha sob o título da tabela: o caixa aplica a tabela a partir do PDV
     0.14.0 (`VERSAO_PDV_R3`), depois da sincronização, os mais antigos continuam com as teclas fixas, a Ordem é a dos
     botões da barra, e a ação que a versão do caixa ainda não tem fica fora da barra e só bipa (para nenhuma linha parecer
-    funcionar sem funcionar, como os selos da decisão 91). **Concluir venda e Menu de funções não se desligam** (padrão
-    até a confirmação do dono; README do PDV › decisão 101): o Switch delas fica travado e ligado
+    funcionar sem funcionar, como os selos da decisão 91). **Concluir venda e Menu de funções não se desligam** (D122,
+    decidido pelo dono em 30/11/2026, (A); README do PDV › decisão 101): o Switch delas fica travado e ligado
     (`ACOES_ATALHO_ESSENCIAIS` do shared; a linha antiga desligada aparece ligada e grava ligada no próximo Gravar),
     porque desligadas o caixa não conclui a venda ou fica sem sangria e fechamento; a API recusa do mesmo jeito. O aviso
     diz também que o ⚙ Central fica no fim da barra mesmo com a Central do PDV desabilitada. Teste:
