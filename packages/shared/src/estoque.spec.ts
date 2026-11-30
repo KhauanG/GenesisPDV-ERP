@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   alterarTipoEstoqueSchema,
@@ -7,7 +8,9 @@ import {
   custoMedioAposEntradaTexto,
   custoMedioAposEstornoTexto,
   diferencaDefinir,
+  compararLotesCaixa,
   dividirSaidaFefo,
+  escolherLotePeloTexto,
   errosRegraTipoEstoque,
   movimentoDeCompra,
   ordenarLotesFefo,
@@ -379,5 +382,48 @@ describe('tipo de estoque (ERP 13.6)', () => {
     const avaria = { chaveSistema: 'avaria', padrao: false };
     expect(errosRegraTipoEstoque(avaria, { vendavel: true, padrao: false, ativo: false })).toEqual({});
     expect(errosRegraTipoEstoque(null, { vendavel: true, padrao: true, ativo: true })).toEqual({});
+  });
+});
+
+describe('lote pelo texto (PDV 10.10, regras 8, 11 e 15; D76; F3-B20)', () => {
+  interface Vetor {
+    cenarios: Array<{
+      nome: string;
+      estoque_id: string | null;
+      lotes: Array<{ id: string; lote: string; validade: string | null; estoque_id: string | null }>;
+      casos: Array<{ texto: string; esperado: string | null }>;
+    }>;
+  }
+  const vetores = JSON.parse(
+    readFileSync(new URL('../testes/sync/lote.texto.vetores.json', import.meta.url), 'utf8'),
+  ) as Vetor;
+
+  it('os vetores (os mesmos do PDV): exato, sem maiúsculas, o do estoque e a ordem do caixa', () => {
+    expect(vetores.cenarios.length).toBeGreaterThan(5);
+    for (const c of vetores.cenarios) {
+      const lotes = c.lotes.map((l) => ({ ...l, estoqueId: l.estoque_id }));
+      for (const caso of c.casos) {
+        expect(
+          escolherLotePeloTexto(caso.texto, lotes, c.estoque_id)?.id ?? null,
+          `${c.nome}: "${caso.texto}"`,
+        ).toBe(caso.esperado);
+        // A escolha não depende da ordem recebida (o reprocessamento baixa o mesmo lote).
+        expect(escolherLotePeloTexto(caso.texto, [...lotes].reverse(), c.estoque_id)?.id ?? null).toBe(
+          caso.esperado,
+        );
+      }
+    }
+  });
+
+  it('a ordem do caixa: validade, sem validade por último, código ordinal e id', () => {
+    const l = (id: string, lote: string, validade: string | null) => ({ id, lote, validade });
+    const lista = [
+      l('3', 'B', null),
+      l('2', 'b', '2026-12-01'),
+      l('1', 'B', '2026-12-01'),
+      l('4', 'A', null),
+      l('0', 'B', '2026-12-01'),
+    ];
+    expect([...lista].sort(compararLotesCaixa).map((x) => x.id)).toEqual(['0', '1', '2', '4', '3']);
   });
 });

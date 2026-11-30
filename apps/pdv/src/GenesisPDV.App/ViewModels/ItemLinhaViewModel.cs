@@ -113,6 +113,12 @@ public sealed class ItemLinhaViewModel
                 partes.Add(string.Join(", ", Item.Complementos.Select(c => c.Texto)));
             }
 
+            // Lote (PDV 10.8; F3-B20): "Lote L-B (val. 05/12/2026)" ou "Lote X99 (não cadastrado)".
+            if (Tipo == TipoLinha.Item && Item.Lote is { } lote)
+            {
+                partes.Add(lote.Texto);
+            }
+
             // Gelado (PDV 11.4; F3-B18): o acréscimo por unidade, já no unitário.
             if (Tipo == TipoLinha.Item && Item.Gelado)
             {

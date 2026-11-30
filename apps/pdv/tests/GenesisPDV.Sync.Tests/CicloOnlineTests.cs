@@ -156,6 +156,9 @@ public sealed partial class CicloOnlineTests
 
         Assert.Matches($@"\['{Regex.Escape(ChavesConfiguracao.ToleranciaDiferencaCaixa)}', dinheiro, '0\.00'", catalogo);
         Assert.Matches($@"\['{Regex.Escape(ChavesConfiguracao.HorasAlertaSessao)}', inteiro\(1, 720\), {ChavesConfiguracao.HorasAlertaSessaoPadrao},", catalogo);
+        // F3-B20 (PDV 10.8, 27.3): o aviso de vencimento e o prazo do âmbar.
+        Assert.Matches($@"\['{Regex.Escape(ChavesConfiguracao.AvisoVencimento)}', bool, {(ChavesConfiguracao.AvisoVencimentoPadrao ? "true" : "false")},", catalogo);
+        Assert.Matches($@"\['{Regex.Escape(ChavesConfiguracao.AvisoVencimentoDias)}', inteiro\(1, 365\), {ChavesConfiguracao.AvisoVencimentoDiasPadrao},", catalogo);
         // C10b (O5 do dono): sem limite de gaveta no padrão; resumo diário por intervalo de dias.
         Assert.Matches($@"\['{Regex.Escape(ChavesConfiguracao.ValorLimiteSangria)}', dinheiro, null,", catalogo);
         // O18 do dono (C11a): sem tempo máximo offline — o PDV lê nulo como "sem limite".

@@ -69,6 +69,11 @@ const FIXTURES: Record<string, { tipo: TipoEventoContratado; schema: z.ZodType; 
     tipo: 'venda.finalizada',
     schema: payloadVendaFinalizadaSchema,
   },
+  // F3-B20: o lote da lista, o vencido liberado (`lote_vencido`) e o digitado fora da lista, sem chave nova (v1).
+  'venda.finalizada.lote.payload.json': {
+    tipo: 'venda.finalizada',
+    schema: payloadVendaFinalizadaSchema,
+  },
   'venda.cancelada.em_andamento.payload.json': {
     tipo: 'venda.cancelada',
     schema: payloadVendaCanceladaEmAndamentoSchema,

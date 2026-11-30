@@ -101,6 +101,12 @@ public static class LayoutComprovanteVenda
                 p.Linha($"   {complemento.Texto}");
             }
 
+            // Lote (PDV 10.8; F3-B20): o da lista com a validade, ou o digitado "(não cadastrado)".
+            if (item.Lote is { } lote)
+            {
+                p.Linha($"   {lote.Texto}");
+            }
+
             // Gelado (PDV 11.4; F3-B18): o acréscimo por unidade, já no unitário.
             if (item.Gelado)
             {

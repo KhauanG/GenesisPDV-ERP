@@ -80,6 +80,12 @@ public sealed record ProdutoVenda(
     public bool Generico { get; init; }
 
     /// <summary>
+    /// <c>produtos.solicita_lote_pdv</c> (PDV 10.8; Fase 3, F3-B20): a inclusão pelo operador abre a lista dos lotes da
+    /// loja (só com o recurso da onda R3; o componente do combo, o insumo e o vinculado do complemento não pedem lote).
+    /// </summary>
+    public bool SolicitaLote { get; init; }
+
+    /// <summary>
     /// A inclusão pede o preço (10.4): o genérico ou o "Solicita preço PDV", fora do combo (o preço do combo é o da regra
     /// dele, 10.9.1).
     /// </summary>

@@ -75,7 +75,8 @@ public sealed class ItemVenda
         decimal? quantidadeReferenciaPreco = null,
         DadosKit? kit = null,
         IReadOnlyList<ComplementoItem>? complementos = null,
-        decimal acrescimoGelada = 0m)
+        decimal acrescimoGelada = 0m,
+        LoteItem? lote = null)
     {
         Id = id;
         Sequencia = sequencia;
@@ -101,6 +102,7 @@ public sealed class ItemVenda
         Kit = kit;
         Complementos = complementos ?? [];
         AcrescimoGelada = acrescimoGelada;
+        Lote = lote;
         DescontoRateado = descontoRateado;
         AcrescimoRateado = acrescimoRateado;
         FreteRateado = freteRateado;
@@ -161,6 +163,13 @@ public sealed class ItemVenda
     public IReadOnlyList<ComplementoItem> Complementos { get; }
 
     public bool TemComplementos => Complementos.Count > 0;
+
+    /// <summary>
+    /// O lote do item (PDV 10.8; Fase 3, F3-B20): <c>lote_id</c>, <c>lote</c> e <c>validade_lote</c>, fixos desde a
+    /// inclusão (mudar é cancelar e incluir de novo). Nulo = sem lote (a nuvem baixa pelo FEFO). Linhas de lotes
+    /// diferentes não se agrupam; o cancelamento parcial leva o lote à linha restante.
+    /// </summary>
+    public LoteItem? Lote { get; }
 
     /// <summary>
     /// O acréscimo "gelada" por unidade (<c>produtos_lojas.acrescimo_gelada</c> da primeira inclusão, PDV 11.4; Fase 3,

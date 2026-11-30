@@ -82,10 +82,11 @@ public class UsabilidadeTelasTests
         Assert.True(pdv.Controle<ItemsControl>("BarraFuncoes").IsVisible);
         Assert.False(pdv.Controle<StackPanel>("LegendaTeclas").IsVisible);
         // F3-B13: a barra sai do mapa de atalhos (as habilitadas que o caixa tem, pela ordem do padrão da nuvem, MD 7.8); as
-        // ações que esta versão ainda não tem (F7, Ctrl+T…) ficam fora dela. O F8 (F3-B17) e o Alt+G (F3-B18) entram com o
-        // recurso da onda: a barra fica cheia (as duas linhas de 8).
+        // ações que esta versão ainda não tem (F7, Ctrl+T…) ficam fora dela. O F8 (F3-B17), o Alt+G (F3-B18) e o Alt+V
+        // (F3-B20) entram com o recurso da onda: a barra fica cheia (as duas linhas de 8) e, com o Alt+V na ordem do padrão
+        // (depois do Ctrl+N), o Alt+G, o último pela ordem, fica só na tecla (e no F1).
         Assert.Equal(
-            ["F2", "F4", "F8", "F10", "F12", "Ctrl+N", "F1", "F3", "Shift+F4", "F5", "F6", "F11", "Ctrl+Alt+B", "Ctrl+Alt+S", "Alt+G", VendaViewModel.TeclaCentral],
+            ["F2", "F4", "F8", "F10", "F12", "Ctrl+N", "Alt+V", "F1", "F3", "Shift+F4", "F5", "F6", "F11", "Ctrl+Alt+B", "Ctrl+Alt+S", VendaViewModel.TeclaCentral],
             venda.Atalhos.Select(a => a.Tecla));
         // Nenhum botão fica com o foco (o leitor digita no campo focado). O último é a engrenagem da Central (bloco G3).
         var botoes = pdv.Controle<ItemsControl>("BarraFuncoes").GetVisualDescendants().OfType<Button>().ToList();

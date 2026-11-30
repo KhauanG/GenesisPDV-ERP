@@ -4992,3 +4992,59 @@ reimpresso continua o original, com o número do caixa.
        10, e na SYNC 9.7 e 9.24) tinha o DV errado: o certo é `2001230015909` (e `2004560123450` no segundo exemplo da
        10.6), e o leitor do F3-B21, que confere o DV, recusaria o exemplo. Os critérios usam uma massa inventada (PLU,
        lotes e datas) e códigos com o DV conferido.
+107. **Lote no caixa e produtos vencidos** (Fase 3, F3-B20; PDV 10.8, 27.3 e os critérios do lote da 10.10; MD 3.6.9;
+     D76, D126 e D127; README da API › decisão 236). Sem migração EF (as colunas `lote_id`, `lote` e `validade_lote` de
+     `itens_venda` já existiam e subiam nulas) e sem versão nova do PDV (vai às lojas na R3, 0.14.0). Tudo só com o recurso
+     da onda R3 (decisão 96): sem ele, o produto com "Solicita Lote PDV" vende sem lista e sem lote, como o 0.13.0, o
+     `Alt+V` bipa e o aviso de vencimento não aparece.
+     - **Core** (`Core/Vendas/Lotes.cs`): `LoteCaixa` (o lote da lista, com o saldo da loja), `LoteItem` (o do item: o da
+       lista com o id e a validade, ou o digitado só com o texto, `NaoListado`), `AutorizacaoVencido` e `RegrasLote`: a
+       lista da regra 8 (`DaLista`: os do estoque da loja e os sem estoque com saldo ≠ 0) na ordem do caixa (`Comparar`:
+       validade, sem validade por último, código ordinal, id), o "hoje" pela data do calendário no fuso da loja (`Hoje`;
+       não o dia operacional), o vencido e o âmbar (regra 9), o texto digitado (`EscolherPeloTexto`, a mesma escolha do
+       `escolherLotePeloTexto` do shared, com os vetores `testes/sync/lote.texto.vetores.json`), o aviso de saldo (regra
+       13) e o do produto sem "Solicita lote" (regra 14). `ItemVenda.Lote` (fixo desde a inclusão): `Venda.AdicionarItem`
+       recebe o lote e a autorização do vencido, agrupa só com o mesmo lote, recusa o texto acima de 30 caracteres e o
+       vencido sem o motivo (a liberação do supervisor vira a linha `lote_vencido` do item em `liberacoes`); o
+       cancelamento parcial leva o lote à linha restante. `ProdutoVenda.SolicitaLote`; `AcaoLiberacao.LoteVencido`;
+       `PermissoesPdv.VenderVencido`.
+     - **Data e Sync**: `CatalogoLocal.LotesAsync` (os lotes vivos e ativos, sem variação, do estoque da loja ou sem
+       estoque, com o saldo do `saldos_lote` no estoque da loja só dos tipos vendáveis e a descrição do produto; sem o
+       produto, os de todos, para o `Alt+V`) e o `solicita_lote_pdv` no produto; o `MapeadorVenda` grava e reidrata o lote
+       do item; a `FabricaEventos` manda `lote_id`, `lote` e `validade_lote` (o digitado só com o texto) no
+       `venda.finalizada` da v1 e da v2, e a fixture `venda.finalizada.lote.payload.json` sai das operações do caixa;
+       `ChavesConfiguracao.AvisoVencimento`/`AvisoVencimentoDias` (padrões do catálogo: desligada e 30) com o rótulo da
+       Central.
+     - **Tela**: o produto com "Solicita Lote PDV" que o operador inclui (o bipe, o `<qtd>*`, a pesquisa F2; depois dos
+       complementos e do preço, que vêm antes) abre a lista (`DialogoLoteViewModel`: ↑/↓, o vencido em vermelho e o que
+       vence no prazo em âmbar, com os dias escritos; o campo do lote digitado; Enter inclui, Esc não inclui nada); um lote
+       para a linha toda, também com o multiplicador; o componente do combo nunca pede lote. O vencido com
+       `pdv.venda.vender_vencido` pede só o motivo (`DialogoMotivoVencidoViewModel`); sem ela, a liberação (PIN e motivo)
+       de quem tem `pdv.supervisor` e a permissão; nos dois, a auditoria `lote_vencido_liberado` (lote, validade, motivo,
+       quem liberou), que sobe só com o recurso (`CatalogosNuvem`, F3-B4). Os avisos (o "Lote não cadastrado", o saldo do
+       lote menor que a soma das linhas dele e o vencimento do produto sem "Solicita lote" com `pdv.aviso_vencimento`) vão
+       numa faixa própria sob a venda (âmbar, ou vermelha no vencido; ícone e texto, nunca só cor), e nunca bloqueiam. O
+       do saldo é refeito quando a quantidade de uma linha com lote muda depois da inclusão (F3 e a janela do item, `+`,
+       `−`, o cancelamento do item; `ServicoVenda.ReavaliarSaldoLoteAsync`, com o saldo de agora): passou, avisa; voltou
+       a caber, o aviso do saldo desse lote sai (os outros avisos ficam até a próxima inclusão). O vencido do `Enter` na
+       lista é decidido pelo relógio de agora (`ServicoVenda.LoteVencido`), não pelo "hoje" de quando a lista abriu: a
+       lista aberta às 23h59 e o `Enter` às 00h01 pedem a liberação, como o Core exige.
+       O `Alt+V` (`DialogoProdutosVencidosViewModel`) lista os lotes da regra 8 de todos os produtos com o produto, a
+       validade, o saldo e os dias, nos filtros V (vencidos), P (vencem no prazo do aviso) e T (todos); só leitura. A
+       linha do item e o cupom mostram "Lote L-B (val. 05/12/2026)" ou "Lote X99 (não cadastrado)". O caixa não agrupa
+       itens pela tela (sem "Agrupa produtos" no caixa ainda); o agrupamento pelo mesmo lote fica no Core para quando
+       entrar.
+     - **Padrões até a confirmação do dono** (roadmap §16, D127): o `Alt+V` com o filtro "Todos" além dos dois da 27.3 e
+       aberto no "Vencidos"; o `Alt+V` entra na barra pela ordem do padrão (depois do `Ctrl+N`), e com a barra cheia o
+       `Alt+G`, o último pela ordem, fica só na tecla e no F1 (a loja reordena no ERP); o lote achado pelo texto vai só ao
+       movimento (decisão 236 da API). O lote de outro estoque informado pelo caixa vira nulo no item na nuvem, como o
+       plano e a 10.10 (D126) pedem (decisão 236 da API).
+     Testes: `LoteTests` (Core: a lista, a ordem, o fuso às 23h30 e às 00h10, os vetores do shared, o vencido com o motivo
+     e com a liberação, o agrupamento e o cancelamento parcial), `LotesDadosTests` (Data: a consulta da regra 8 com o saldo
+     vendável, o inativo, o excluído e o de variação fora, e a venda que volta com o lote), `ContratosEventosTests` (a
+     fixture nova pelas operações e pelo estado), `LoteTelasTests` (a lista e o digitado, o vencido com o CARLOS e com o
+     motivo, negado à própria MARIA, ao Supervisor de caixa e ao Encarregado, que têm `pdv.supervisor` sem a permissão, o
+     vencido na virada da meia-noite com a lista aberta, o saldo do L-B e do L-C, a soma das linhas do lote e o aviso
+     refeito no F3, no `+` e no `−`, o combo com componente de "Solicita Lote PDV" sem a lista, o `Alt+V` com os
+     filtros, o aviso do requeijão com a chave ligada e nada com ela desligada, e sem o recurso nada disso), `CicloOnlineTests` e
+     `CatalogoRotulosConfiguracaoTests` (as duas chaves), `UsabilidadeTelasTests` (a barra com o `Alt+V`).

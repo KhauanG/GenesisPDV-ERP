@@ -425,6 +425,16 @@ public sealed class Venda
     /// "Solicita preço" aceita o <paramref name="precoDigitado"/> como o "Solicita preço PDV" (tabela da PDV 10.1). Sem
     /// isso, esse produto continua "Produto sem preço — procure o supervisor".
     /// </param>
+    /// <param name="lote">
+    /// O lote escolhido na lista ou digitado (PDV 10.8; F3-B20): um para a linha toda (com o multiplicador também). A
+    /// regra do vencido, a liberação e o aviso de saldo são da tela (10.10, regras 10 e 13); aqui o texto (até 30) e o
+    /// agrupamento: só com o mesmo lote. Nulo = sem lote, como antes.
+    /// </param>
+    /// <param name="autorizacaoVencido">
+    /// O lote vencido (validade antes de hoje no fuso da loja, 10.10 regra 9) só entra com ela (regra 10): o motivo do
+    /// operador com <c>pdv.venda.vender_vencido</c>, ou a liberação do supervisor, que vira a linha <c>lote_vencido</c>
+    /// do item em <c>liberacoes</c>. A permissão é da tela; aqui, a exigência e a linha.
+    /// </param>
     public ItemVenda AdicionarItem(
         ProdutoResolvido resolvido,
         decimal multiplicador,
@@ -434,8 +444,34 @@ public sealed class Venda
         string? origemEntrada = null,
         IReadOnlyCollection<Guid>? complementos = null,
         PrecoDigitado? precoDigitado = null,
-        bool liberaSemPreco = false) =>
-        Atomico(() => AdicionarItemInterno(resolvido, multiplicador, codigoLido, agora, agrupar, origemEntrada, complementos, precoDigitado, liberaSemPreco));
+        bool liberaSemPreco = false,
+        LoteItem? lote = null,
+        AutorizacaoVencido? autorizacaoVencido = null) =>
+        Atomico(() =>
+        {
+            var vencido = lote?.Validade is { } validade && RegrasLote.Vencido(validade, RegrasLote.Hoje(agora, _fuso));
+            if (vencido)
+            {
+                var motivo = autorizacaoVencido?.Liberacao?.Motivo ?? autorizacaoVencido?.Motivo;
+                if (string.IsNullOrWhiteSpace(motivo))
+                {
+                    throw new RegraNegocioException($"{lote!.Texto} está vencido: a venda precisa da liberação, com o motivo.");
+                }
+
+                if (motivo.Trim().Length > MotivoLiberacaoMaximo)
+                {
+                    throw new RegraNegocioException($"Informe o motivo da liberação (até {MotivoLiberacaoMaximo} caracteres).");
+                }
+            }
+
+            var item = AdicionarItemInterno(resolvido, multiplicador, codigoLido, agora, agrupar, origemEntrada, complementos, precoDigitado, liberaSemPreco, lote);
+            if (vencido && autorizacaoVencido!.Liberacao is { } liberacao)
+            {
+                RegistrarLiberacao(liberacao, AcaoLiberacao.LoteVencido, item.Id, null);
+            }
+
+            return item;
+        });
 
     private ItemVenda AdicionarItemInterno(
         ProdutoResolvido resolvido,
@@ -446,11 +482,17 @@ public sealed class Venda
         string? origemEntrada,
         IReadOnlyCollection<Guid>? complementos,
         PrecoDigitado? precoDigitado,
-        bool liberaSemPreco)
+        bool liberaSemPreco,
+        LoteItem? lote)
     {
         ArgumentNullException.ThrowIfNull(resolvido);
         ExigirStatus(StatusVenda.EmAndamento, "incluir itens");
         var produto = resolvido.Produto;
+        if (lote is not null && RegrasLote.MotivoTexto(lote.Codigo) is { } motivoLote)
+        {
+            throw new RegraNegocioException(motivoLote);
+        }
+
         if (precoDigitado is null)
         {
             ValidarVendavel(produto);
@@ -508,7 +550,7 @@ public sealed class Venda
         var registrado = Registrar(produto, agora, resolvido.Embalagem);
         if (precoDigitado is not null)
         {
-            return IncluirComPrecoDigitado(resolvido, registrado, quantidade, codigoLido, agora, origemEntrada, escolhidos, acrescimo, precoDigitado, totalAntes);
+            return IncluirComPrecoDigitado(resolvido, registrado, quantidade, codigoLido, agora, origemEntrada, escolhidos, acrescimo, precoDigitado, totalAntes, lote);
         }
 
         // O fardo também segue o snapshot: o preço do fardo da primeira inclusão (mesmo código e mesmo fator).
@@ -527,7 +569,8 @@ public sealed class Venda
                 && OrigemPreco.Recalculavel(i.OrigemPreco)
                 && i.DescontoItem == 0m
                 && !i.Gelado
-                && RegrasComplementos.Mesmos(i.Complementos, escolhidos));
+                && RegrasComplementos.Mesmos(i.Complementos, escolhidos)
+                && Equals(i.Lote, lote));
             if (existente is not null)
             {
                 var novaQuantidade = existente.Quantidade + quantidade;
@@ -560,7 +603,8 @@ public sealed class Venda
             descontoItem: 0m,
             incluidoEm: agora,
             origemEntrada: origemEntrada,
-            complementos: escolhidos)
+            complementos: escolhidos,
+            lote: lote)
         {
             Embalagem = embalagem,
             PrecoVarejo = registrado.Produto.PrecoBase,
@@ -587,7 +631,8 @@ public sealed class Venda
         IReadOnlyList<ComplementoItem> escolhidos,
         decimal acrescimo,
         PrecoDigitado precoDigitado,
-        decimal totalAntes)
+        decimal totalAntes,
+        LoteItem? lote)
     {
         var produto = resolvido.Produto;
         var descricao = precoDigitado.Descricao is { } d ? RegrasPrecoManual.DescricaoGenerico(d) : produto.Descricao;
@@ -610,7 +655,8 @@ public sealed class Venda
             descontoItem: 0m,
             incluidoEm: agora,
             origemEntrada: origemEntrada,
-            complementos: escolhidos)
+            complementos: escolhidos,
+            lote: lote)
         {
             Embalagem = resolvido.Embalagem is { } lida
                 ? registrado.Produto.Precos?.Embalagens?.FirstOrDefault(e => e.CodigoBarrasId == lida.CodigoBarrasId) ?? lida
@@ -932,7 +978,8 @@ public sealed class Venda
                 grupoPrecoQuantidadeId: item.GrupoPrecoQuantidadeId,
                 quantidadeReferenciaPreco: item.QuantidadeReferenciaPreco,
                 complementos: RegrasComplementos.Copiar(item.Complementos),
-                acrescimoGelada: item.AcrescimoGelada)
+                acrescimoGelada: item.AcrescimoGelada,
+                lote: item.Lote)
             {
                 Embalagem = item.Embalagem,
                 PrecoVarejo = item.PrecoVarejo,

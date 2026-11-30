@@ -1119,6 +1119,20 @@ corpo do PR-17.
   `recalcular-saldos` idêntico.
 - **Pronto:** os critérios de lote da 10.10 passam.
 - **Depende de:** F3-B14, F3-B19.
+  [Feito no F3-B20: shared — `compararLotesCaixa` e `escolherLotePeloTexto` (`estoque.ts`) com os vetores
+  `testes/sync/lote.texto.vetores.json` (os mesmos do PDV), o `lote_vencido` nas `ACOES_LIBERACAO_VENDA` e a fixture
+  `venda.finalizada.lote.payload.json`; API — no `venda.finalizada`, o item sem `lote_id` e com o texto baixa do lote que o
+  texto escolhe entre os vivos do produto com `estoque_id` nulo ou do estoque do movimento (`lotesPeloTexto`), e não achou
+  cai no FEFO; o `lote_id` de outro estoque (ou de outro produto) vira nulo no item e no movimento (`loteDoItem`) e cai
+  no FEFO, e o reenvio aceita no item o id do caixa ou nulo (decisão 236); PDV — `Core/Vendas/Lotes.cs` (`LoteCaixa`, `LoteItem`, `AutorizacaoVencido`, `RegrasLote`),
+  `ItemVenda.Lote`, `Venda.AdicionarItem` com o lote e o vencido (a linha `lote_vencido`), `CatalogoLocal.LotesAsync`, o
+  `MapeadorVenda`, a `FabricaEventos` com o lote, `ServicoVenda` (`PedeLoteAsync`, os avisos, a auditoria
+  `lote_vencido_liberado`), os diálogos `DialogoLoteViewModel`, `DialogoMotivoVencidoViewModel` e
+  `DialogoProdutosVencidosViewModel` (`Alt+V`), a faixa do aviso do lote, o lote na linha e no cupom; tudo atrás do recurso
+  da onda R3. Sem migração (nem Drizzle nem EF) e sem versão nova. Testes: `LoteTests`, `LotesDadosTests`, `LoteTelasTests`,
+  `ContratosEventosTests`, `estoque.spec.ts`, `venda-eventos.test.ts` (com o razão e o `recalcular-saldos` no fim da
+  suíte) e a matriz `compatibilidade.sh` com o pdv-v0.13.0 e o pdv-v0.10.0. README do PDV › decisão 107; README da API ›
+  decisão 236; D127 (padrão até a confirmação do dono).]
 
 #### F3-B21 – Etiqueta de balança EAN-13 prefixo 2 e peso digitado (PDV 10.6, 10.7)
 - **Tamanho:** M · **Rigor:** completo (dinheiro)

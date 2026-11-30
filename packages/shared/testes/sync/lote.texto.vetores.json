@@ -1,0 +1,201 @@
+{
+  "descricao": "Escolha do lote pelo texto digitado (PDV 10.10, regras 8, 11 e 15; D76; F3-B20): o shared (escolherLotePeloTexto) e o PDV (RegrasLote.EscolherPeloTexto) rodam os mesmos casos. Lotes inventados.",
+  "cenarios": [
+    {
+      "nome": "massa da 10.10 (IOGURTE NATURAL, estoque da loja E1)",
+      "estoque_id": "0190a000-0000-7000-8000-0000000000e1",
+      "lotes": [
+        {
+          "id": "0190a000-0000-7000-8000-00000000000a",
+          "lote": "L-A",
+          "validade": "2026-11-25",
+          "estoque_id": null
+        },
+        {
+          "id": "0190a000-0000-7000-8000-00000000000f",
+          "lote": "L-F",
+          "validade": "2026-11-30",
+          "estoque_id": null
+        },
+        {
+          "id": "0190a000-0000-7000-8000-00000000000b",
+          "lote": "L-B",
+          "validade": "2026-12-05",
+          "estoque_id": null
+        },
+        {
+          "id": "0190a000-0000-7000-8000-00000000000c",
+          "lote": "L-C",
+          "validade": "2026-12-20",
+          "estoque_id": "0190a000-0000-7000-8000-0000000000e1"
+        },
+        { "id": "0190a000-0000-7000-8000-00000000000d", "lote": "L-D", "validade": null, "estoque_id": null }
+      ],
+      "casos": [
+        { "texto": "L-B", "esperado": "0190a000-0000-7000-8000-00000000000b" },
+        { "texto": "l-b ", "esperado": "0190a000-0000-7000-8000-00000000000b" },
+        { "texto": "  L-c", "esperado": "0190a000-0000-7000-8000-00000000000c" },
+        { "texto": "X99", "esperado": null },
+        { "texto": "L-", "esperado": null },
+        { "texto": "   ", "esperado": null },
+        { "texto": "", "esperado": null }
+      ]
+    },
+    {
+      "nome": "lotes que só diferem nas maiúsculas, os dois sem estoque",
+      "estoque_id": "0190a000-0000-7000-8000-0000000000e1",
+      "lotes": [
+        {
+          "id": "0190a000-0000-7000-8000-000000000071",
+          "lote": "lote7",
+          "validade": "2026-12-10",
+          "estoque_id": null
+        },
+        {
+          "id": "0190a000-0000-7000-8000-000000000072",
+          "lote": "LOTE7",
+          "validade": "2026-12-08",
+          "estoque_id": null
+        }
+      ],
+      "casos": [
+        { "texto": "lote7", "esperado": "0190a000-0000-7000-8000-000000000071" },
+        { "texto": "LOTE7", "esperado": "0190a000-0000-7000-8000-000000000072" },
+        { "texto": "Lote7", "esperado": "0190a000-0000-7000-8000-000000000072" },
+        { "texto": " lote7 ", "esperado": "0190a000-0000-7000-8000-000000000071" }
+      ]
+    },
+    {
+      "nome": "lotes que só diferem nas maiúsculas, o 'lote7' no estoque da loja",
+      "estoque_id": "0190a000-0000-7000-8000-0000000000e1",
+      "lotes": [
+        {
+          "id": "0190a000-0000-7000-8000-000000000072",
+          "lote": "LOTE7",
+          "validade": "2026-12-08",
+          "estoque_id": null
+        },
+        {
+          "id": "0190a000-0000-7000-8000-000000000071",
+          "lote": "lote7",
+          "validade": "2026-12-10",
+          "estoque_id": "0190a000-0000-7000-8000-0000000000e1"
+        }
+      ],
+      "casos": [
+        { "texto": "Lote7", "esperado": "0190a000-0000-7000-8000-000000000071" },
+        { "texto": "LOTE7", "esperado": "0190a000-0000-7000-8000-000000000072" }
+      ]
+    },
+    {
+      "nome": "dois exatos (um do estoque e um sem estoque): o do estoque",
+      "estoque_id": "0190a000-0000-7000-8000-0000000000e1",
+      "lotes": [
+        {
+          "id": "0190a000-0000-7000-8000-000000000081",
+          "lote": "AB1",
+          "validade": "2026-12-01",
+          "estoque_id": null
+        },
+        {
+          "id": "0190a000-0000-7000-8000-000000000082",
+          "lote": "AB1",
+          "validade": "2026-12-31",
+          "estoque_id": "0190A000-0000-7000-8000-0000000000E1"
+        },
+        {
+          "id": "0190a000-0000-7000-8000-000000000083",
+          "lote": "ab1",
+          "validade": "2026-11-01",
+          "estoque_id": null
+        }
+      ],
+      "casos": [
+        { "texto": "AB1", "esperado": "0190a000-0000-7000-8000-000000000082" },
+        { "texto": "ab1", "esperado": "0190a000-0000-7000-8000-000000000083" },
+        { "texto": "Ab1", "esperado": "0190a000-0000-7000-8000-000000000082" }
+      ]
+    },
+    {
+      "nome": "empate na validade: o código (ordinal) e depois o id; sem validade por último",
+      "estoque_id": null,
+      "lotes": [
+        { "id": "0190a000-0000-7000-8000-000000000093", "lote": "xy", "validade": null, "estoque_id": null },
+        {
+          "id": "0190a000-0000-7000-8000-000000000092",
+          "lote": "xY",
+          "validade": "2027-01-01",
+          "estoque_id": null
+        },
+        {
+          "id": "0190a000-0000-7000-8000-000000000091",
+          "lote": "XY",
+          "validade": "2027-01-01",
+          "estoque_id": null
+        },
+        {
+          "id": "0190a000-0000-7000-8000-000000000094",
+          "lote": "Xy ",
+          "validade": "2027-01-01",
+          "estoque_id": null
+        }
+      ],
+      "casos": [
+        { "texto": "xy", "esperado": "0190a000-0000-7000-8000-000000000093" },
+        { "texto": "XY", "esperado": "0190a000-0000-7000-8000-000000000091" },
+        { "texto": "Xy", "esperado": "0190a000-0000-7000-8000-000000000094" },
+        { "texto": "xx", "esperado": null }
+      ]
+    },
+    {
+      "nome": "sem nenhum exato e a mesma validade: o código em ordem ordinal (maiúsculas antes)",
+      "estoque_id": "0190a000-0000-7000-8000-0000000000e1",
+      "lotes": [
+        {
+          "id": "0190a000-0000-7000-8000-0000000000b1",
+          "lote": "pq",
+          "validade": "2027-01-01",
+          "estoque_id": null
+        },
+        {
+          "id": "0190a000-0000-7000-8000-0000000000b2",
+          "lote": "Pq",
+          "validade": "2027-01-01",
+          "estoque_id": null
+        },
+        {
+          "id": "0190a000-0000-7000-8000-0000000000b3",
+          "lote": "PQ",
+          "validade": "2027-01-01",
+          "estoque_id": null
+        }
+      ],
+      "casos": [
+        { "texto": "pQ", "esperado": "0190a000-0000-7000-8000-0000000000b3" },
+        { "texto": "Pq", "esperado": "0190a000-0000-7000-8000-0000000000b2" }
+      ]
+    },
+    {
+      "nome": "sem nenhum exato: o do estoque antes do sem estoque, mesmo vencendo depois",
+      "estoque_id": "0190a000-0000-7000-8000-0000000000e1",
+      "lotes": [
+        {
+          "id": "0190a000-0000-7000-8000-0000000000a1",
+          "lote": "MN",
+          "validade": "2026-12-01",
+          "estoque_id": null
+        },
+        {
+          "id": "0190a000-0000-7000-8000-0000000000a2",
+          "lote": "mn",
+          "validade": "2027-06-01",
+          "estoque_id": "0190a000-0000-7000-8000-0000000000e1"
+        }
+      ],
+      "casos": [
+        { "texto": "Mn", "esperado": "0190a000-0000-7000-8000-0000000000a2" },
+        { "texto": "MN", "esperado": "0190a000-0000-7000-8000-0000000000a1" }
+      ]
+    }
+  ]
+}

@@ -78,6 +78,9 @@ public static class CatalogoRotulosConfiguracao
         new(ChavesConfiguracao.DescontoCascosMaxSemSupervisor, "Desconto pelos cascos sem supervisor até (R$ por venda)", TipoRegraLoja.Dinheiro, "\"50.00\"", AbaPdv, "sem teto"),
         new(ChavesConfiguracao.AlteraPrecoPdv, "Altera preço no PDV (Ctrl+F6)", TipoRegraLoja.Booleano, "false", AbaPdv),
         new(ChavesConfiguracao.LimitePrecoDigitado, "Limite de preço digitado (acima pede confirmação)", TipoRegraLoja.Dinheiro, "\"9999.99\"", AbaPdv, "sem limite"),
+        // F3-B20 (PDV 10.8, 27.3): o aviso de vencimento do produto sem "Solicita Lote PDV" e o prazo do âmbar dos lotes.
+        new(ChavesConfiguracao.AvisoVencimento, "Aviso de vencimento ao incluir o produto", TipoRegraLoja.Booleano, "false", AbaPdv),
+        new(ChavesConfiguracao.AvisoVencimentoDias, "Aviso de vencimento + dias (lote a vencer em âmbar)", TipoRegraLoja.Inteiro, "30", AbaPdv),
         new(ChavesConfiguracao.PixManualExigeSupervisor, "PIX manual exige supervisor", TipoRegraLoja.Booleano, "true", AbaPdv),
         new(ChavesConfiguracao.DiasMaxOffline, "Dias máximos offline", TipoRegraLoja.Inteiro, "null", AbaPdv, "sem limite"),
     ];

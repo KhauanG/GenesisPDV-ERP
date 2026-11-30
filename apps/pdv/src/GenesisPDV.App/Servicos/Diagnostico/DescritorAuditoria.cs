@@ -87,6 +87,8 @@ public static partial class DescritorAuditoria
         new("acrescimo_total", GrupoAuditoria.Vendas, "deu acréscimo no total da venda", "Acréscimo no total"),
         // F3-B17 (PDV 11.2): o F8, também só com o recurso da onda.
         new("tipo_preco_alterado", GrupoAuditoria.Vendas, "trocou o tipo de preço da venda", "Tipo de preço alterado"),
+        // F3-B20 (PDV 10.8): o lote vencido vendido com o motivo ou a liberação, também só com o recurso da onda.
+        new("lote_vencido_liberado", GrupoAuditoria.Vendas, "vendeu um lote vencido", "Lote vencido liberado"),
         new("cascos_trazidos", GrupoAuditoria.Vendas, "registrou os cascos trazidos", "Cascos trazidos"),
         new("cascos_descontados", GrupoAuditoria.Vendas, "descontou cascos na venda", "Cascos descontados"),
         new("pix_confirmado_manual", GrupoAuditoria.Vendas, "confirmou um PIX à mão", "PIX confirmado à mão"),

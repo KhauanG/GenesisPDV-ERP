@@ -1356,6 +1356,11 @@ Regras:
   guarda o texto no item.
 - Critérios de aceite, com os lotes da lista, o vencido no fuso da loja, quem libera o vencido e o lote digitado: seção
   10.10 (F3-B19; D126).
+- Implementado no F3-B20 (README do PDV › decisão 107; D127), só com o recurso da onda R3: a lista vem depois dos
+  complementos e do preço; o vencido com `pdv.venda.vender_vencido` pede só o motivo e, sem ela, a liberação (com a linha
+  `lote_vencido` em `liberacoes`); a linha do item e o cupom mostram o lote; os avisos (não cadastrado, saldo menor) ficam
+  numa faixa sob a venda e nunca bloqueiam. Na nuvem, o lote achado pelo texto vai ao movimento de estoque, e o item fica
+  com o texto (README da API › decisão 236).
 
 ### 10.9 Combo (kit) e ficha técnica — Fase PDV-1
 
@@ -1595,41 +1600,48 @@ certo, salvo onde dito.
 
 **Lote (10.8, 27.3; MD 3.6.9; D76) — F3-B20**
 
-- [ ] A lista do IOGURTE NATURAL mostra, nesta ordem, L-A (vermelho, vencido), L-F (âmbar: vence hoje), L-B (âmbar: 5
+Cobertos pelos testes do F3-B20 (`LoteTests`, `LotesDadosTests`, `LoteTelasTests` e `ContratosEventosTests` do PDV;
+`estoque.spec.ts` do shared e `venda-eventos.test.ts` da API, com os vetores `lote.texto.vetores.json` dos dois lados);
+no caixa de verdade, com a R3 (0.14.0). Os padrões que o F3-B20 fixou estão na D127 (README do PDV › decisão 107).
+
+- [x] A lista do IOGURTE NATURAL mostra, nesta ordem, L-A (vermelho, vencido), L-F (âmbar: vence hoje), L-B (âmbar: 5
   dias), L-C (sem destaque, saldo 0) e L-D (sem validade, por último), cada um com o saldo do estoque da loja; L-E
   (estoque de outra loja), L-G (sem estoque e saldo 0) e os lotes inativos ou excluídos não aparecem.
-- [ ] Fuso da loja: às 23h30 de 30/11 em `America/Sao_Paulo` (02h30 de 01/12 em UTC) o L-F não está vencido; às 00h10 de
-  01/12, está (e pede a liberação).
-- [ ] `Enter` no L-B inclui o item com `lote_id` do L-B, `lote = 'L-B'` e `validade_lote = 2026-12-05`, os três no
+- [x] Fuso da loja: às 23h30 de 30/11 em `America/Sao_Paulo` (02h30 de 01/12 em UTC) o L-F não está vencido; às 00h10 de
+  01/12, está (e pede a liberação), também com a lista aberta antes da meia-noite e o `Enter` depois dela.
+- [x] `Enter` no L-B inclui o item com `lote_id` do L-B, `lote = 'L-B'` e `validade_lote = 2026-12-05`, os três no
   `venda.finalizada`.
-- [ ] Digitar `l-b ` escolhe o L-B (com o id); digitar `X99` avisa "Lote não cadastrado" e inclui com `lote = 'X99'`,
+- [x] Digitar `l-b ` escolhe o L-B (com o id); digitar `X99` avisa "Lote não cadastrado" e inclui com `lote = 'X99'`,
   `lote_id` e `validade_lote` nulos; `Esc` na lista não inclui nada.
-- [ ] Lotes que só diferem nas maiúsculas (regras 11 e 15): com dois lotes a mais do IOGURTE NATURAL, só neste
+- [x] Lotes que só diferem nas maiúsculas (regras 11 e 15): com dois lotes a mais do IOGURTE NATURAL, só neste
   critério, "lote7" (10/12/2026, sem estoque, saldo 1) e "LOTE7" (08/12/2026, sem estoque, saldo 1), digitar
   `lote7` escolhe o "lote7" (texto exato) e digitar `Lote7` escolhe o "LOTE7" (nenhum exato: o primeiro em FEFO); com o
   "lote7" no estoque da loja em vez de sem estoque, `Lote7` escolhe o "lote7". Na nuvem, o `lote` "Lote7" sem id baixa
   o "LOTE7" (o "lote7" no estoque do movimento, no segundo caso), e o reprocessamento do mesmo evento baixa o mesmo lote.
-- [ ] Vencido: `Enter` no L-A, com o operador sem `pdv.venda.vender_vencido` (o perfil "Operador de caixa"), pede a
+- [x] Vencido: `Enter` no L-A, com o operador sem `pdv.venda.vender_vencido` (o perfil "Operador de caixa"), pede a
   liberação (PIN e motivo) de quem tem `pdv.supervisor` e `pdv.venda.vender_vencido` (regra 10; 31.3): com o PIN de um
   Gerente, inclui com o L-A, a auditoria `lote_vencido_liberado` (com quem liberou) e a liberação `lote_vencido`; o PIN
   de um usuário do perfil "Supervisor de caixa" (ou do Encarregado), que não tem a permissão, dá "Liberação negada" e
   nada é incluído; negado ou `Esc`, nada incluído. Com a permissão (o Gerente no caixa), o operador só informa o motivo
   (a auditoria sai igual, sem autorizador).
-- [ ] Saldo menor: `3*<código>` no L-B (saldo 2) avisa "Saldo do lote L-B: 2" e inclui; uma segunda linha de 1 do L-B,
-  com 2 já na venda, também avisa.
-- [ ] Lotes diferentes não se agrupam (L-B e L-C em duas linhas); o mesmo lote duas vezes, com "Agrupa produtos"
-  ligado, vira uma linha.
-- [ ] O combo com um componente que tem "Solicita Lote PDV" não abre a lista.
-- [ ] Com `pdv.aviso_vencimento` ligada, o REQUEIJÃO 200G (sem "Solicita Lote PDV") mostra ao ser incluído o aviso âmbar
+- [x] Saldo menor: `3*<código>` no L-B (saldo 2) avisa "Saldo do lote L-B: 2" e inclui; uma segunda linha de 1 do L-B,
+  com 2 já na venda, também avisa; o L-C (saldo 0) avisa "Saldo do lote L-C: 0". A quantidade mudada depois da
+  inclusão (F3 e a janela do item, `+`, `−`, o cancelamento do item) confere a soma de novo: passou do saldo, avisa;
+  voltou a caber, o aviso do saldo sai.
+- [x] Lotes diferentes não se agrupam (L-B e L-C em duas linhas); o mesmo lote duas vezes, com "Agrupa produtos"
+  ligado, vira uma linha (na regra da venda; o caixa ainda não agrupa pela tela).
+- [x] O combo com um componente que tem "Solicita Lote PDV" não abre a lista.
+- [x] Com `pdv.aviso_vencimento` ligada, o REQUEIJÃO 200G (sem "Solicita Lote PDV") mostra ao ser incluído o aviso âmbar
   do L-I (vence em 3 dias), e não o vermelho do L-H, que está vencido mas tem saldo 0 (a regra 14 olha o primeiro lote
   FEFO com saldo maior que zero); não pede lote e grava o `lote` nulo; desligada, nada aparece.
-- [ ] `Alt+V` (27.3) lista os lotes da regra 8, com lote, produto, validade, saldo e dias para vencer; o filtro
+- [x] `Alt+V` (27.3) lista os lotes da regra 8, com lote, produto, validade, saldo e dias para vencer; o filtro
   "Vencidos" mostra só o L-A, e "Vencem em até 7 dias" o L-F, o L-B e o L-I (o L-H, vencido e sem estoque com saldo 0,
   fica fora).
-- [ ] Nuvem: o `lote_id` informado (L-B) baixa o L-B, e o cancelamento da venda devolve ao L-B; o `lote` "L-C" sem id
+- [x] Nuvem: o `lote_id` informado (L-B) baixa o L-B, e o cancelamento da venda devolve ao L-B; o `lote` "L-C" sem id
   baixa o L-C; o texto de um lote que só existe com o estoque de outra loja ("L-E") e o texto não achado ("X99") caem
-  no FEFO, com o texto mantido no item; o `lote_id` de um lote de outro estoque vira nulo, como o desconhecido do
-  F3-B14, e cai no FEFO; o `venda.finalizada` v1 do PDV instalado grava como antes; o `recalcular-saldos` fica idêntico.
+  no FEFO, com o texto mantido no item; o `lote_id` de um lote de outro estoque (ou de outro produto) vira nulo no
+  item, como o desconhecido do F3-B14 (o texto e a validade ficam), e cai no FEFO; o reenvio do mesmo evento continua
+  `ja_existia`; o `venda.finalizada` v1 do PDV instalado grava como antes; o `recalcular-saldos` fica idêntico.
 
 ### 10.11 Produtos com restrição de idade — Fase PDV-1
 
@@ -3767,12 +3779,16 @@ filtros "Vencidos" e "Vencem em até **Aviso de vencimento + dias**". Na venda, 
 aviso âmbar; vencido segue a seção 10.8. (O e-mail de produtos vencendo — aba Parâmetros › ERP — é do ERP.)
 Quais lotes entram, o vencido no fuso da loja e o aviso do produto sem "Solicita Lote PDV" (com `pdv.aviso_vencimento`
 ligada): seção 10.10, regras 8, 9 e 14, e os critérios do lote (F3-B19; D126).
+Implementado no F3-B20 (só com o recurso da onda R3): os filtros `V` (vencidos), `P` (vencem no prazo do aviso) e `T`
+(todos, D127), abrindo no "Vencidos"; só leitura; o aviso do produto sem "Solicita Lote PDV" fica na faixa do lote sob a
+venda (âmbar, ou vermelho no vencido).
 
 ### 27.4 Critérios de aceite – consultas
 
 - [ ] A consulta de preço funciona sem caixa aberto e no modo utilitário, e não altera a venda em andamento.
 - [ ] A consulta mostra o preço de atacado com a quantidade mínima e as faixas de preço por quantidade da loja.
-- [ ] Produtos vencidos lista os lotes vencidos e os que vencem dentro do prazo de Aviso de vencimento.
+- [x] Produtos vencidos lista os lotes vencidos e os que vencem dentro do prazo de Aviso de vencimento (F3-B20,
+  `LoteTelasTests`).
 
 ---
 ## 28. Atalhos de teclado

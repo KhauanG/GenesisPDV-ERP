@@ -34,6 +34,19 @@ public enum TipoResultadoEntrada
     /// Produto genérico ou "Solicita preço PDV", com o recurso da onda: a tela abre o diálogo do preço (PDV 10.4; F3-B16).
     /// </summary>
     InformarPreco,
+
+    /// <summary>Produto com "Solicita Lote PDV", com o recurso da onda: a tela abre a lista dos lotes (PDV 10.8; F3-B20).</summary>
+    EscolherLote,
+}
+
+/// <summary>
+/// Os lotes que a tela mostra (PDV 10.8, 27.3; F3-B20): os da regra 8 em ordem, o estoque da loja (o desempate do lote
+/// digitado), o "hoje" no fuso da loja e o prazo do âmbar (<c>pdv.aviso_vencimento_dias</c>). O <see cref="Hoje"/> é o de
+/// quando a lista abriu, só para o destaque: o vencido do <c>Enter</c> é o de agora (<see cref="ServicoVenda.LoteVencido"/>).
+/// </summary>
+public sealed record ListaLotes(IReadOnlyList<LoteCaixa> Lotes, Guid? EstoqueId, DateOnly Hoje, int DiasAviso)
+{
+    public SituacaoValidade Situacao(LoteCaixa lote) => RegrasLote.Situacao(lote?.Validade, Hoje, DiasAviso);
 }
 
 /// <param name="Combo">Combo a montar (<see cref="TipoResultadoEntrada.MontarCombo"/>), com a quantidade em <paramref name="Multiplicador"/>.</param>
@@ -172,6 +185,19 @@ public sealed class ServicoVenda(
     /// numa faixa própria; a próxima inclusão o refaz.
     /// </summary>
     public string? AvisoEstoque { get; private set; }
+
+    /// <summary>
+    /// O aviso do lote da última inclusão (PDV 10.8, 27.3; F3-B20): "Lote não cadastrado", o saldo do lote menor que o da
+    /// venda (regra 13) ou o vencimento do produto sem "Solicita Lote PDV" (regra 14). Só avisa; nulo sem aviso. O do
+    /// saldo é refeito quando a quantidade de uma linha com lote muda (<see cref="ReavaliarSaldoLoteAsync"/>).
+    /// </summary>
+    public string? AvisoLote { get; private set; }
+
+    /// <summary>O <see cref="AvisoLote"/> é de um lote vencido (vermelho); senão, âmbar.</summary>
+    public bool AvisoLoteVencido { get; private set; }
+
+    /// <summary>O lote do <see cref="AvisoLote"/> quando ele é o do saldo (regra 13); nulo nos outros avisos.</summary>
+    private Guid? _avisoSaldoDoLote;
 
     /// <summary>
     /// Produtos liberados pelo supervisor para vender sem estoque (29.1, <c>pdv.venda.vender_sem_estoque</c>), cada um
@@ -321,6 +347,7 @@ public sealed class ServicoVenda(
             case TipoEntrada.Incrementar or TipoEntrada.Decrementar:
                 var alterado = await ExecutarAsync(
                     v => v.IncrementarUltimoItem(entrada.Tipo == TipoEntrada.Incrementar ? 1 : -1, Limite), null, ct, (v, item) => Afetados(v, item));
+                await ReavaliarSaldoLoteAsync(alterado, ct);
                 return new ResultadoEntrada(TipoResultadoEntrada.ItemIncluido, alterado);
         }
 
@@ -388,6 +415,12 @@ public sealed class ServicoVenda(
             return new ResultadoEntrada(TipoResultadoEntrada.InformarPreco, Multiplicador: quantidade, Codigo: codigo, Resolvido: resolvido);
         }
 
+        // PDV 10.8 (F3-B20): a lista dos lotes, depois dos complementos e do preço (a tela confere de novo no fim deles).
+        if (await PedeLoteAsync(resolvido.Produto, ct))
+        {
+            return new ResultadoEntrada(TipoResultadoEntrada.EscolherLote, Multiplicador: quantidade, Codigo: codigo, Resolvido: resolvido);
+        }
+
         var item = await IncluirAsync(resolvido, quantidade, codigo, origemEntrada, ct);
         return new ResultadoEntrada(TipoResultadoEntrada.ItemIncluido, item);
     }
@@ -416,6 +449,48 @@ public sealed class ServicoVenda(
     /// </summary>
     public Task<bool> RecursoDaOndaAsync(CancellationToken ct = default) =>
         repositorioCaixa.RecursoDisponivelAsync(Sync.Push.RecursoNuvem.OndaR3.Tipo, Sync.Push.RecursoNuvem.OndaR3.Versao, ct);
+
+    /// <summary>
+    /// A inclusão pede o lote (PDV 10.8; 10.10, regra 12; F3-B20): o produto com "Solicita Lote PDV" que o operador inclui
+    /// (fora do combo), só com o recurso da onda R3 (a tela grava a auditoria <c>lote_vencido_liberado</c> e a liberação
+    /// <c>lote_vencido</c>); sem ele, vende sem lote, como o 0.13.0 (a nuvem baixa pelo FEFO, D48).
+    /// </summary>
+    public async Task<bool> PedeLoteAsync(ProdutoVenda produto, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(produto);
+        return produto.SolicitaLote && !produto.EhKit && await RecursoDaOndaAsync(ct);
+    }
+
+    /// <summary>"Hoje" para o vencimento (10.10, regra 9): a data do calendário no fuso da loja, no relógio corrigido.</summary>
+    public DateOnly Hoje => RegrasLote.Hoje(relogio.Agora, Fuso);
+
+    /// <summary>
+    /// O lote está vencido agora (10.10, regras 9 e 10), pelo <see cref="Hoje"/> do relógio e não pelo da lista aberta:
+    /// a lista aberta às 23h59 e o <c>Enter</c> às 00h01 pedem a liberação, como o Core (<c>Venda.AdicionarItem</c>) exige.
+    /// </summary>
+    public bool LoteVencido(LoteItem lote) => RegrasLote.Vencido(lote?.Validade, Hoje);
+
+    /// <summary>O operador logado vende o lote vencido só com o motivo (<c>pdv.venda.vender_vencido</c>; regra 10).</summary>
+    public bool VendeVencido => sessao.Operador?.Tem(PermissoesPdv.VenderVencido) == true;
+
+    /// <summary>Os lotes do produto para a lista da inclusão (regra 8), em ordem.</summary>
+    public Task<ListaLotes> LotesDoProdutoAsync(Guid produtoId, CancellationToken ct = default) => ListaLotesAsync(produtoId, ct);
+
+    /// <summary>Os lotes de todos os produtos para o <c>Alt+V</c> Produtos vencidos (PDV 27.3; regra 8), em ordem.</summary>
+    public Task<ListaLotes> LotesDaLojaAsync(CancellationToken ct = default) => ListaLotesAsync(null, ct);
+
+    private async Task<ListaLotes> ListaLotesAsync(Guid? produtoId, CancellationToken ct)
+    {
+        var daLoja = await formas.LotesAsync(produtoId, ct);
+        var lista = daLoja.EstoqueId is { } estoque ? RegrasLote.DaLista(daLoja.Lotes, estoque) : [];
+        return new ListaLotes(lista, daLoja.EstoqueId, Hoje, await DiasAvisoVencimentoAsync(ct));
+    }
+
+    /// <summary><c>pdv.aviso_vencimento_dias</c> da loja (padrão 30; o catálogo aceita de 1 a 365).</summary>
+    private async Task<int> DiasAvisoVencimentoAsync(CancellationToken ct) =>
+        sessao.Identidade is { } identidade
+            ? Math.Clamp(await configuracoes.ObterInteiroAsync(ChavesConfiguracao.AvisoVencimentoDias, identidade.LojaId, ChavesConfiguracao.AvisoVencimentoDiasPadrao, ct), 1, 365)
+            : ChavesConfiguracao.AvisoVencimentoDiasPadrao;
 
     /// <summary>
     /// <c>Ctrl+F6</c> (PDV 10.5; F3-B16): <c>pdv.altera_preco_pdv</c> ligada na loja e o recurso da onda; senão a ação não
@@ -460,6 +535,7 @@ public sealed class ServicoVenda(
         CancellationToken ct = default)
     {
         var agora = relogio.Agora;
+        LimparAvisoLote();
         await AbrirVendaSeNecessarioAsync(v => Afetados(v, v.AdicionarCombo(combo, escolhas, quantidade, codigoLido, agora)), ct);
         return await ExecutarAsync(
             v => v.AdicionarCombo(combo, escolhas, quantidade, codigoLido, agora, origemEntrada), null, ct, (v, linhas) => Afetados(v, linhas));
@@ -562,6 +638,10 @@ public sealed class ServicoVenda(
 
     /// <param name="complementos">As opções do diálogo dos complementos (F3-B15); nulo = sem complementos, como antes.</param>
     /// <param name="precoDigitado">O do diálogo do preço (PDV 10.4; F3-B16), com a auditoria <c>preco_alterado</c>.</param>
+    /// <param name="lote">
+    /// O lote da lista (com o <paramref name="loteDaLista"/>, para o aviso do saldo) ou o digitado fora dela (PDV 10.8;
+    /// F3-B20). O vencido exige a <paramref name="autorizacaoVencido"/> e grava a auditoria <c>lote_vencido_liberado</c>.
+    /// </param>
     public async Task<ItemVenda> IncluirAsync(
         ProdutoResolvido produto,
         decimal quantidade,
@@ -569,21 +649,148 @@ public sealed class ServicoVenda(
         string? origemEntrada = null,
         CancellationToken ct = default,
         IReadOnlyCollection<Guid>? complementos = null,
-        PrecoDigitado? precoDigitado = null)
+        PrecoDigitado? precoDigitado = null,
+        LoteItem? lote = null,
+        LoteCaixa? loteDaLista = null,
+        AutorizacaoVencido? autorizacaoVencido = null)
     {
         var agora = relogio.Agora;
+        LimparAvisoLote();
         // O preço do produto sem preço (10.1) é do operador com pdv.venda.alterar_preco: conferido aqui, no logado agora.
         var liberaSemPreco = precoDigitado is not null && LiberaSemPreco;
+        // O motivo sem PIN (regra 10) só vale para quem tem pdv.venda.vender_vencido; o supervisor vem pela liberação.
+        if (autorizacaoVencido is { Liberacao: null } && !VendeVencido)
+        {
+            throw new RegraNegocioException("Lote vencido: a venda precisa da liberação de quem tem a permissão de vender vencido.");
+        }
+
         await AbrirVendaSeNecessarioAsync(
             v => Afetados(v, v.AdicionarItem(
-                produto, quantidade, codigoLido, agora, complementos: complementos, precoDigitado: precoDigitado, liberaSemPreco: liberaSemPreco)), ct);
-        Func<Venda, ItemVenda, IReadOnlyList<RegistroAuditoria>>? auditoria =
-            precoDigitado is null ? null : (_, item) => [AuditoriaPrecoDigitado(item, produto.Produto)];
-        return await ExecutarAsync(
+                produto, quantidade, codigoLido, agora, complementos: complementos, precoDigitado: precoDigitado, liberaSemPreco: liberaSemPreco,
+                lote: lote, autorizacaoVencido: autorizacaoVencido)), ct);
+        var vencido = lote?.Validade is { } validade && RegrasLote.Vencido(validade, RegrasLote.Hoje(agora, Fuso));
+        Func<Venda, ItemVenda, IReadOnlyList<RegistroAuditoria>>? auditoria = precoDigitado is null && !vencido
+            ? null
+            : (_, item) =>
+            [
+                .. precoDigitado is null ? [] : new[] { AuditoriaPrecoDigitado(item, produto.Produto) },
+                .. vencido ? new[] { AuditoriaLoteVencido(item, lote!, autorizacaoVencido!) } : [],
+            ];
+        var incluido = await ExecutarAsync(
             v => v.AdicionarItem(
                 produto, quantidade, codigoLido, agora, origemEntrada: origemEntrada, complementos: complementos, precoDigitado: precoDigitado,
-                liberaSemPreco: liberaSemPreco),
+                liberaSemPreco: liberaSemPreco, lote: lote, autorizacaoVencido: autorizacaoVencido),
             auditoria, ct, (v, item) => Afetados(v, item));
+        await AvisarLoteAsync(incluido, produto.Produto, loteDaLista, ct);
+        return incluido;
+    }
+
+    /// <summary>
+    /// <c>lote_vencido_liberado</c> (PDV 10.8; 10.10, regra 10; F3-B20): o lote, a validade, o motivo e quem liberou (nulo
+    /// quando o próprio operador tem a permissão). Sobe no lote de auditoria com o recurso da onda.
+    /// </summary>
+    private RegistroAuditoria AuditoriaLoteVencido(ItemVenda item, LoteItem lote, AutorizacaoVencido autorizacao) =>
+        new("lote_vencido_liberado", Operador.Id, "itens_venda", item.Id,
+            $"{lote.Texto} vendido vencido no item {item.Sequencia} ({item.Descricao})",
+            AutorizadoPorId: autorizacao.Liberacao?.SupervisorId,
+            Localizacao: "PDV › Lote",
+            Motivo: (autorizacao.Liberacao?.Motivo ?? autorizacao.Motivo).Trim(),
+            Depois: new JsonObject
+            {
+                ["lote_id"] = FormatoProtocolo.Uuid(lote.Id),
+                ["lote"] = lote.Codigo,
+                ["validade_lote"] = FormatoProtocolo.Data(lote.Validade),
+                ["produto_id"] = FormatoProtocolo.Uuid(item.ProdutoId),
+            }.ToJsonString());
+
+    /// <summary>
+    /// Os avisos do lote depois da inclusão (PDV 10.8, 27.3; F3-B20), que nunca bloqueiam: o lote digitado fora da lista
+    /// ("Lote não cadastrado"), a soma das linhas do mesmo lote acima do saldo dele (regra 13) e, no produto sem "Solicita
+    /// Lote PDV" com <c>pdv.aviso_vencimento</c> ligada e o recurso da onda, o vencimento do primeiro lote com saldo (regra 14).
+    /// </summary>
+    private async Task AvisarLoteAsync(ItemVenda item, ProdutoVenda produto, LoteCaixa? loteDaLista, CancellationToken ct)
+    {
+        if (item.Lote is { } lote)
+        {
+            if (!lote.Listado)
+            {
+                AvisoLote = $"{RegrasLote.MensagemNaoCadastrado}: {lote.Codigo}";
+                return;
+            }
+
+            if (loteDaLista is not null && Atual is { } venda)
+            {
+                AvisarSaldo(venda, loteDaLista);
+            }
+
+            return;
+        }
+
+        if (produto.SolicitaLote || item.EhKit || sessao.Identidade is not { } identidade
+            || !await configuracoes.ObterBoolAsync(ChavesConfiguracao.AvisoVencimento, identidade.LojaId, ChavesConfiguracao.AvisoVencimentoPadrao, ct)
+            || !await RecursoDaOndaAsync(ct))
+        {
+            return;
+        }
+
+        var lista = await LotesDoProdutoAsync(produto.Id, ct);
+        if (RegrasLote.AvisoVencimento(lista.Lotes, lista.Hoje, lista.DiasAviso) is { } aviso)
+        {
+            AvisoLote = $"{produto.Descricao}: {RegrasLote.TextoVencimento(aviso.Lote, lista.Hoje)}";
+            AvisoLoteVencido = aviso.Situacao == SituacaoValidade.Vencido;
+        }
+    }
+
+    /// <summary>
+    /// Regra 13: a soma das linhas ativas do mesmo lote na venda contra o saldo dele; acima, o aviso "Saldo do lote L-B: 2".
+    /// Coube: o aviso do saldo desse lote sai; outro aviso na faixa (não cadastrado, vencimento) fica.
+    /// </summary>
+    private void AvisarSaldo(Venda venda, LoteCaixa lote)
+    {
+        var naVenda = venda.ItensAtivos.Where(i => i.Lote?.Id == lote.Id).Sum(i => i.Quantidade);
+        if (RegrasLote.AvisoSaldo(lote, naVenda) is { } aviso)
+        {
+            AvisoLote = aviso;
+            AvisoLoteVencido = false;
+            _avisoSaldoDoLote = lote.Id;
+        }
+        else if (_avisoSaldoDoLote == lote.Id)
+        {
+            LimparAvisoLote();
+        }
+    }
+
+    /// <summary>
+    /// O aviso do saldo de novo depois de a quantidade de uma linha com lote mudar (PDV 10.8; 10.10, regra 13; F3-B20): o
+    /// F3 e a janela do item, o "+" e o "−" e o cancelamento do item (total ou parcial). A soma das linhas ativas do mesmo
+    /// lote é conferida com o saldo de agora (<see cref="CatalogoLocal.LotesAsync"/>): passou, avisa; voltou a caber, o
+    /// aviso do saldo desse lote sai (<see cref="AvisarSaldo"/>). Os outros avisos (não cadastrado, vencimento) ficam até
+    /// a próxima inclusão (D127 (6)), e a linha sem lote ou com o lote não cadastrado não mexe no aviso. Nunca bloqueia.
+    /// </summary>
+    private async Task ReavaliarSaldoLoteAsync(ItemVenda? item, CancellationToken ct)
+    {
+        if (item?.Lote is not { Id: { } loteId } || Atual is not { Aberta: true } venda)
+        {
+            return;
+        }
+
+        // O lote que saiu da lista (inativado no ERP depois da inclusão) fica sem saldo conhecido: o aviso dele sai.
+        var lote = (await formas.LotesAsync(item.ProdutoId, ct)).Lotes.FirstOrDefault(l => l.Id == loteId);
+        if (lote is not null)
+        {
+            AvisarSaldo(venda, lote);
+        }
+        else if (_avisoSaldoDoLote == loteId)
+        {
+            LimparAvisoLote();
+        }
+    }
+
+    private void LimparAvisoLote()
+    {
+        AvisoLote = null;
+        AvisoLoteVencido = false;
+        _avisoSaldoDoLote = null;
     }
 
     /// <summary>
@@ -669,6 +876,8 @@ public sealed class ServicoVenda(
         }
 
         var numero = await repositorio.ReservarNumeroVendaAsync(ct);
+        // O aviso do lote é da venda em andamento (F3-B20): a nova começa sem o da anterior.
+        LimparAvisoLote();
         Atual = Venda.Iniciar(IdGerador.Novo(), numero, sessao.Contexto(), Operador.Id, agora);
         AmarrarLiberacoesEstoque(Atual.Id, produtos);
     }
@@ -812,7 +1021,7 @@ public sealed class ServicoVenda(
             throw new ReducaoExigeLiberacaoException(item, item.Quantidade - quantidade);
         }
 
-        await ExecutarAsync(
+        var alterado = await ExecutarAsync(
             v =>
             {
                 v.AlterarQuantidade(sequencia, quantidade, Limite);
@@ -821,6 +1030,7 @@ public sealed class ServicoVenda(
             null,
             ct,
             (v, item) => Afetados(v, item));
+        await ReavaliarSaldoLoteAsync(alterado, ct);
     }
 
     /// <summary>
@@ -860,7 +1070,7 @@ public sealed class ServicoVenda(
         }
 
         Guid? itemId = null;
-        return await ExecutarAsync(
+        var restante = await ExecutarAsync(
             v =>
             {
                 itemId = v.ObterItem(sequencia).Id;
@@ -877,6 +1087,9 @@ public sealed class ServicoVenda(
                         $"{texto} liberado pelo supervisor", liberacao.Supervisor.Id, "PDV › Venda", liberacao.Motivo)];
             },
             ct);
+        // A linha cancelada (com o lote) tira a quantidade dela da soma do lote; o restante do parcial volta a somar.
+        await ReavaliarSaldoLoteAsync(Atual?.ObterItem(sequencia), ct);
+        return restante;
     }
 
     /// <param name="liberacao">

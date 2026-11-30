@@ -126,6 +126,23 @@ public static class ChavesConfiguracao
     /// </summary>
     public const string LimitePrecoDigitado = "pdv.limite_preco_digitado";
 
+    /// <summary>
+    /// "Aviso de vencimento" (PDV 27.3; 10.10, regra 14; padrão desligada): ligada, o produto sem "Solicita Lote PDV" avisa
+    /// ao ser incluído se o primeiro lote com saldo está vencido ou vence no prazo de <see cref="AvisoVencimentoDias"/>
+    /// (Fase 3, F3-B20). Fora do <see cref="PadroesBool"/>: o padrão vai em <see cref="AvisoVencimentoPadrao"/>.
+    /// </summary>
+    public const string AvisoVencimento = "pdv.aviso_vencimento";
+
+    public const bool AvisoVencimentoPadrao = false;
+
+    /// <summary>
+    /// "Aviso de vencimento + dias" (PDV 10.8, 27.3; padrão 30): o âmbar da lista dos lotes e do <c>Alt+V</c> vai de hoje
+    /// até hoje + estes dias (10.10, regra 9; F3-B20).
+    /// </summary>
+    public const string AvisoVencimentoDias = "pdv.aviso_vencimento_dias";
+
+    public const int AvisoVencimentoDiasPadrao = 30;
+
     /// <summary>Padrões booleanos do catálogo das chaves de caixa.</summary>
     public static readonly IReadOnlyDictionary<string, bool> PadroesBool = new Dictionary<string, bool>(StringComparer.Ordinal)
     {

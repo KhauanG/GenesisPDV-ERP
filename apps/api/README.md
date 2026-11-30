@@ -8196,6 +8196,39 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      Teste: `venda-eventos.test.ts` aplica a fixture que o PDV gera (`ContratosEventosTests`: 2 latas geladas e 1 natural
      no parcelado, a água no varejo, o crédito em 3×), sem alerta, com o tipo, as origens, os preços, as parcelas e a
      baixa, e o reenvio `ja_existia`; `eventos.spec.ts` passa a fixture pelo zod e confere o hash JCS.
+236. **Lote do caixa na nuvem: o informado, o digitado pelo texto e a ação `lote_vencido`** (Fase 3, F3-B20; PDV 10.8,
+     10.10 regras 10, 11 e 15, 27.3; MD 3.6.9; SYNC 9.7, 10.2; D76 = F3-Q5 (A), D126, D127; README do PDV › decisão 107).
+     Sem migração, sem evento e sem versão nova: as colunas `lote_id`, `lote` e `validade_lote` já estavam no contrato v1
+     (nulas até a R3). No handler do `venda.finalizada` (`sync/handlers/vendas.ts`):
+     - o item com o `lote_id` baixa desse lote; o de outro produto, variação ou estoque **vira nulo no item e no
+       movimento** (`loteDoItem`, a mesma conferência do motor, `conferirLotes` do F2-B6, feita antes), como o
+       desconhecido do F3-B14 (o texto e a validade do lote ficam: o que o caixa mostrou e imprimiu; sem alerta, porque o
+       lote existe), e a saída cai no FEFO (plano › F3-B20; PDV 10.10, D126). Assim o `itens_venda.lote_id` nunca cita
+       um lote que não saiu do estoque. A conferência do reenvio (8.4) não recalcula o lote pelo cadastro de hoje: o
+       `lote_id` gravado no item vale se é o que o caixa mandou ou nulo (`LinhasVenda.lotesDoCaixa`), e o texto e a
+       validade continuam conferidos; a loja que troca de estoque entre a aplicação e o reenvio, ou o lote desconhecido
+       que passa a existir, não fazem o reenvio divergir. Na forma B do `venda.cancelada` (sem movimento) só o produto e
+       a variação contam;
+     - o item não cancelado **sem** `lote_id` e com o texto (`lotesPeloTexto`, só leitura, no `prepararVenda`): o texto
+       escolhe entre os lotes vivos (excluído não; inativo sim, ele existe na loja) do produto e da variação com
+       `estoque_id` nulo ou igual ao estoque do movimento, por `escolherLotePeloTexto` do shared (sem os espaços das pontas
+       e sem diferença de maiúsculas; o de texto exato; sem ele, ou com mais de um exato, o do estoque do movimento; e a
+       ordem do caixa, `compararLotesCaixa`: validade, sem validade por último, código ordinal, id). Achou, o movimento
+       leva o lote; não achou, FEFO. O **item fica como veio** (`lote_id` nulo e o texto): o lote achado depende do
+       cadastro de hoje (o texto de um lote pode ser trocado no ERP), e gravá-lo no item faria o reenvio divergir; o
+       ERP vê o lote baixado no razão. A escolha não depende da ordem da consulta (os vetores rodam a lista invertida);
+     - vale em toda versão do evento: o 0.13.0 nunca manda o texto do lote, então para ele nada muda;
+     - `lote_vencido` passa às `ACOES_LIBERACAO_VENDA` (o caixa a gera desde o F3-B20, com o item e % nulo; a conferência
+       `eventos.conferencias.json` e o `AcaoLiberacao` do PDV) e sai das `ACOES_LIBERACAO_FASE3`; o `peso_manual` passa a
+       citar o F3-B21, que o gera.
+     Testes: `venda-eventos.test.ts` (o `lote_id` informado baixa o lote e o cancelamento devolve a ele; o texto "l-c "
+     acha o L-C do estoque da loja; o texto de um lote só do estoque de outra loja, o não achado e o `lote_id` de outro
+     estoque ou de outro produto caem no FEFO, com o `lote_id` nulo no item e o texto e a validade mantidos; o reenvio
+     `ja_existia`, e o reenvio com outro `lote_id` no item é `AGREGADO_DIVERGENTE`; "lote7"/"LOTE7" com e sem o do estoque da loja,
+     na v1 e na v2; o excluído não é achado; a fixture `venda.finalizada.lote.payload.json` que o PDV gera, com a
+     liberação `lote_vencido` gravada) e a conferência do razão no fim da suíte (`recalcular-saldos` idêntico, com
+     `saldos_lote`); `estoque.spec.ts` (os vetores `testes/sync/lote.texto.vetores.json`, os mesmos do `LoteTests` do
+     PDV); a matriz `compatibilidade.sh` com o pdv-v0.13.0 e o pdv-v0.10.0.
 
 ## O que ainda não foi feito (Fase 0)
 

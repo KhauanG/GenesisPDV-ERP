@@ -41,6 +41,13 @@
  * o texto do lote mantido e o alerta `LOTE_DESCONHECIDO`; o `promocao_id` (sem FK) fica cru, porque o
  * `ck_itens_venda_promocao` exige o id quando há desconto da promoção, e abre `PROMOCAO_DESCONHECIDA`.
  *
+ * Lote (F3-B20; PDV 10.8, 10.10; MD 3.6.9; D76, D126): o item com o `lote_id` baixa desse lote, se ele é do produto,
+ * da variação e do estoque do movimento (ou sem estoque); senão (outro estoque, outro produto) o `lote_id` vira nulo no
+ * item, como o desconhecido do F3-B14 (o texto e a validade do lote ficam: o que o caixa mostrou e imprimiu), e a baixa
+ * cai no FEFO (`loteDoItem`). O item sem o id e com o texto (o lote digitado fora da lista) baixa do lote que o texto
+ * escolhe entre os vivos do produto com `estoque_id` nulo ou igual ao do movimento (`lotesPeloTexto`); não achou, FEFO.
+ * O cancelamento estorna cada movimento no lote dele.
+ *
  * Idempotência (SYNC 8.4): a venda que já existe com o mesmo id e o mesmo conteúdo (cabeçalho e todas as linhas) é
  * `ja_existia` sem efeito; com outro conteúdo, `AGREGADO_DIVERGENTE`. Outro id com o mesmo número no caixa é
  * `NUMERO_VENDA_DUPLICADO` (13.1; o 23505 de `uq_vendas_numero` é a segunda barreira, `traduzirErroBanco`).
@@ -50,6 +57,7 @@ import {
   CODIGO_RENUMERACAO_SEM_NUMERO,
   dec,
   decTexto,
+  escolherLotePeloTexto,
   NUMERO_VENDA_MAXIMO,
   payloadVendaFinalizadaSchema,
   payloadVendaFinalizadaV2Schema,
@@ -277,10 +285,18 @@ export interface DocumentoConferido {
    */
   complementos: Map<string, ComplementoNuvem>;
   /**
-   * Os `lote_id` dos itens que existem em `produtos_lotes` (minúsculas). O que a nuvem não conhece é gravado nulo (a
-   * coluna tem FK; F3-B14), com o texto do lote mantido: sem isso o 23503 do `INSERT` recusava a venda inteira.
+   * Os `lote_id` dos itens que existem em `produtos_lotes` (minúsculas), com o produto, a variação e o estoque do lote.
+   * O que a nuvem não conhece é gravado nulo (a coluna tem FK; F3-B14), com o texto do lote mantido: sem isso o 23503 do
+   * `INSERT` recusava a venda inteira. O de outro produto, variação ou estoque também (F3-B20; `loteDoItem`).
    */
-  lotes: Set<string>;
+  lotes: Map<string, LoteNuvem>;
+}
+
+/** O lote como a nuvem o tem (MD 3.6.9; F3-B20): o produto, a variação e o estoque (nulo = sem estoque), em minúsculas. */
+export interface LoteNuvem {
+  produtoId: string;
+  variacaoId: string | null;
+  estoqueId: string | null;
 }
 
 /** O complemento como a nuvem o tem hoje (MD 3.6.8): o produto vinculado (nulo no livre) e a baixa. */
@@ -307,6 +323,11 @@ interface VendaPreparada extends DocumentoConferido, IdsDesconhecidos {
   clienteVivo: boolean;
   /** Itens de produto com variações vendidos sem a variação (F2-B34), por produto: o alerta de cadastro. */
   semVariacao: Map<string, ProdutoSemVariacao>;
+  /**
+   * O lote digitado no caixa sem o id (D76; F3-B20): item (minúsculas) → o lote que o texto escolhe na nuvem
+   * (`lotesPeloTexto`). O item sem lote igual fica fora (a baixa cai no FEFO).
+   */
+  lotesPeloTexto: Map<string, string>;
 }
 
 /** O produto com variações que o caixa vendeu sem a variação (F2-B34; SYNC 15.1): o primeiro item que o mostrou. */
@@ -475,12 +496,28 @@ export async function conferirDocumentoVenda(
     pessoas,
     clienteId: resolverPessoa({ pessoas }, v.cliente_id),
     complementos: await complementosConhecidos(tx, p),
-    lotes: await idsConhecidos(
+    lotes: await lotesConhecidos(
       tx,
-      'produtos_lotes',
       p.itens_venda.flatMap((i) => (i.lote_id ? [i.lote_id] : [])),
     ),
   };
+}
+
+/** Os `lote_id` citados que existem em `produtos_lotes` (em qualquer estoque), com o dono de cada um. Só lê. */
+async function lotesConhecidos(tx: DbEmpresa, citados: readonly string[]): Promise<Map<string, LoteNuvem>> {
+  const ids = [...new Set(citados.map(minusculo))];
+  if (!ids.length) return new Map();
+  const { rows } = await tx.execute<{
+    id: string;
+    produto_id: string;
+    variacao_id: string | null;
+    estoque_id: string | null;
+  }>(sql`
+    select id::text, produto_id::text, variacao_id::text, estoque_id::text
+      from produtos_lotes where id = any(${`{${ids.join(',')}}`}::uuid[])`);
+  return new Map(
+    rows.map((r) => [r.id, { produtoId: r.produto_id, variacaoId: r.variacao_id, estoqueId: r.estoque_id }]),
+  );
 }
 
 /**
@@ -519,7 +556,7 @@ async function complementosConhecidos(
 /** Os ids citados (em qualquer caixa) que existem na tabela, em minúsculas. Só lê. */
 async function idsConhecidos(
   tx: DbEmpresa,
-  tabela: 'produtos_lotes' | 'promocoes',
+  tabela: 'promocoes',
   citados: readonly string[],
 ): Promise<Set<string>> {
   const ids = [...new Set(citados.map(minusculo))];
@@ -533,7 +570,7 @@ async function idsConhecidos(
 function desconhecidosPorItem(
   itens: readonly ItemVenda[],
   id: (i: ItemVenda) => string | null | undefined,
-  conhecidos: ReadonlySet<string>,
+  conhecidos: Pick<ReadonlySet<string>, 'has'>,
 ): Map<string, string[]> {
   const saida = new Map<string, string[]>();
   for (const i of itens) {
@@ -750,14 +787,60 @@ async function prepararVenda(ctx: ContextoHandler, p: PayloadVendaFinalizadaV2):
     cadastros,
     'da venda',
   );
+  const estoque = await escolherEstoque(ctx, cadastros);
   return {
     ...conferido,
     cadastros,
-    ...(await escolherEstoque(ctx, cadastros)),
+    ...estoque,
     clienteVivo,
     semVariacao: await produtosSemVariacao(tx, p, cadastros),
     ...(await idsDesconhecidos(tx, p, conferido)),
+    lotesPeloTexto: await lotesPeloTexto(tx, p, estoque.estoqueId),
   };
+}
+
+/**
+ * O lote que o caixa digitou fora da lista (D76 = F3-Q5 (A); PDV 10.8 e 10.10, regra 15; MD 3.6.9; F3-B20): o item
+ * não cancelado sem `lote_id` e com o texto do lote é procurado pelo código **só entre os lotes vivos do produto (e da
+ * variação) com `estoque_id` nulo ou igual ao estoque do movimento**, pela mesma escolha do caixa
+ * (`escolherLotePeloTexto` do shared: sem os espaços das pontas e sem diferença de maiúsculas, o de texto exato
+ * primeiro, depois o do estoque e a ordem do caixa). Achou, a baixa sai desse lote (o motor confere de novo produto,
+ * variação e estoque); não achou, a baixa cai no FEFO. O item grava como veio (`lote_id` nulo, o texto mantido): o
+ * lote achado depende do cadastro de hoje (o texto de um lote pode mudar), e a conferência do reenvio (SYNC 8.4) não
+ * pode divergir por isso. O lote inativo continua achável (ele existe na loja); o `lote_id` informado que a nuvem
+ * conhece, mas que é de outro produto ou de outro estoque, não passa por aqui: vira nulo no item e no movimento
+ * (`loteDoItem`) e a baixa cai no FEFO. Só lê.
+ */
+async function lotesPeloTexto(
+  tx: DbEmpresa,
+  p: DocumentoVendaCaixa,
+  estoqueId: string,
+): Promise<Map<string, string>> {
+  const itens = p.itens_venda.filter((i) => !i.cancelado && !i.lote_id && i.lote?.trim());
+  const saida = new Map<string, string>();
+  if (!itens.length) return saida;
+  const produtos = [...new Set(itens.map((i) => minusculo(i.produto_id)))];
+  const { rows } = await tx.execute<{
+    id: string;
+    produto_id: string;
+    variacao_id: string | null;
+    estoque_id: string | null;
+    lote: string;
+    validade: string | null;
+  }>(sql`
+    select id::text, produto_id::text, variacao_id::text, estoque_id::text, lote, validade::text
+      from produtos_lotes
+     where produto_id = any(${`{${produtos.join(',')}}`}::uuid[]) and excluido_em is null
+       and (estoque_id is null or estoque_id = ${estoqueId}::uuid)`);
+  for (const i of itens) {
+    const variacao = i.variacao_id ? minusculo(i.variacao_id) : null;
+    const candidatos = rows
+      .filter((r) => r.produto_id === minusculo(i.produto_id) && r.variacao_id === variacao)
+      .map((r) => ({ id: r.id, lote: r.lote, validade: r.validade, estoqueId: r.estoque_id }));
+    const escolhido = escolherLotePeloTexto(i.lote!, candidatos, estoqueId);
+    if (escolhido) saida.set(minusculo(i.id), escolhido.id);
+  }
+  return saida;
 }
 
 // ---------------------------------------------------------------- linhas da venda
@@ -765,6 +848,12 @@ async function prepararVenda(ctx: ContextoHandler, p: PayloadVendaFinalizadaV2):
 export interface LinhasVenda {
   venda: Linha;
   itens: Linha[];
+  /**
+   * O `lote_id` que o caixa mandou em cada item (minúsculas; nulo sem id), fora do `INSERT`: a conferência do reenvio
+   * (SYNC 8.4) aceita no item gravado esse id ou nulo (F3-B14 e F3-B20: a nuvem anulou o desconhecido ou o de outro
+   * estoque, e a resposta pode mudar com o cadastro ou o estoque da loja de hoje).
+   */
+  lotesDoCaixa: Map<string, string | null>;
   complementos: Linha[];
   pagamentos: Linha[];
   parcelas: Linha[];
@@ -772,11 +861,15 @@ export interface LinhasVenda {
   pix: Linha[];
 }
 
-/** As linhas como a nuvem grava (sem o custo, que sai do estoque): o `INSERT` e a conferência do reenvio usam esta. */
+/**
+ * As linhas como a nuvem grava (sem o custo, que sai do estoque): o `INSERT` e a conferência do reenvio usam esta.
+ * `estoqueId` é o do movimento (`loteDoItem`); nulo na venda em andamento cancelada (forma B), que não movimenta.
+ */
 export function montarLinhas(
   ctx: ContextoHandler,
   p: DocumentoVendaCaixa,
   prep: DocumentoConferido,
+  estoqueId: string | null,
 ): LinhasVenda {
   const vendaId = minusculo(p.vendas.id);
   return {
@@ -790,10 +883,13 @@ export function montarLinhas(
     },
     itens: p.itens_venda.map((i) => ({
       ...paraColunas(itensVenda, i),
-      // F3-B14: `lote_id` tem FK; o que a nuvem não conhece vira nulo (o texto do lote fica). O `promocao_id`, sem FK,
-      // fica como veio (`ck_itens_venda_promocao`).
-      ...(i.lote_id ? { loteId: loteConhecido(prep, i.lote_id) } : {}),
+      // F3-B14: `lote_id` tem FK; o que a nuvem não conhece vira nulo (o texto do lote fica); F3-B20: o de outro produto,
+      // variação ou estoque também. O `promocao_id`, sem FK, fica como veio (`ck_itens_venda_promocao`).
+      ...(i.lote_id ? { loteId: loteDoItem(prep, i, estoqueId) } : {}),
     })),
+    lotesDoCaixa: new Map(
+      p.itens_venda.map((i) => [minusculo(i.id), i.lote_id ? minusculo(i.lote_id) : null]),
+    ),
     complementos: p.itens_venda_complementos.map((c) => ({
       ...paraColunas(itensVendaComplementos, c),
       complementoId:
@@ -812,9 +908,28 @@ export function montarLinhas(
   };
 }
 
-/** O `lote_id` do item se a nuvem o conhece (minúsculas), senão nulo (F3-B14). */
-const loteConhecido = (prep: Pick<DocumentoConferido, 'lotes'>, id: string | null | undefined) =>
-  id && prep.lotes.has(minusculo(id)) ? minusculo(id) : null;
+/**
+ * O `lote_id` que o item grava e baixa (minúsculas), ou nulo: o que a nuvem não conhece (F3-B14) e o que não é do
+ * produto, da variação e do estoque do movimento (ou sem estoque) viram nulo, com o texto e a validade do lote mantidos
+ * (F3-B20; PDV 10.10, D126: "como o desconhecido do F3-B14"), e a baixa cai no FEFO. É a mesma conferência do motor
+ * (`conferirLotes`, F2-B6), feita antes para o item não citar um lote que não saiu do estoque. Sem movimento
+ * (`estoqueId` nulo: a forma B do `venda.cancelada`), só o produto e a variação contam.
+ */
+export function loteDoItem(
+  prep: Pick<DocumentoConferido, 'lotes'>,
+  item: Pick<ItemVenda, 'lote_id' | 'produto_id' | 'variacao_id'>,
+  estoqueId: string | null,
+): string | null {
+  if (!item.lote_id) return null;
+  const id = minusculo(item.lote_id);
+  const lote = prep.lotes.get(id);
+  const valido =
+    lote !== undefined &&
+    lote.produtoId === minusculo(item.produto_id) &&
+    lote.variacaoId === (item.variacao_id ? minusculo(item.variacao_id) : null) &&
+    (estoqueId === null || lote.estoqueId === null || lote.estoqueId === minusculo(estoqueId));
+  return valido ? id : null;
+}
 
 /** Colunas que a nuvem preenche ou que mudam depois da finalização (cancelamento, fiscal, devolução): fora do reenvio. */
 const IGNORAR_VENDA_FINALIZADA = [
@@ -867,7 +982,15 @@ export async function conferirVendaGravada(
   if (divergentes.length) throw agregadoDivergente('vendas', gravada.id, divergentes);
   const id = gravada.id;
   const itens = await tx.select().from(itensVenda).where(eq(itensVenda.vendaId, id));
-  conferirConjunto('itens_venda', itens, l.itens, IGNORAR_ITEM);
+  conferirConjunto('itens_venda', itens, l.itens, [...IGNORAR_ITEM, 'loteId']);
+  // O lote do item (F3-B14, F3-B20): o gravado é o que o caixa mandou ou nulo (a nuvem anulou o desconhecido ou o de
+  // outro estoque). Recalcular pelo cadastro de hoje faria o reenvio divergir quando a loja troca de estoque ou o
+  // lote passa a existir; o texto e a validade do lote continuam conferidos acima.
+  for (const g of itens) {
+    if (g.loteId !== null && g.loteId !== l.lotesDoCaixa.get(minusculo(g.id))) {
+      throw agregadoDivergente('itens_venda', g.id, ['loteId']);
+    }
+  }
   const idsItens = itens.map((i) => i.id);
   const complementos = idsItens.length
     ? await tx
@@ -1029,7 +1152,11 @@ function montarMovimentos(
       custoReferencia: produto.precoCusto,
       precoVenda: item.preco_unitario,
       documentoItemId: item.id,
-      loteId: loteConhecido(prep, item.lote_id),
+      // F3-B20 (D76): o lote informado (o que a nuvem não conhece e o de outro produto, variação ou estoque viram nulo,
+      // como no item) ou, sem o id, o achado pelo texto; nenhum, a baixa cai no FEFO.
+      loteId: item.lote_id
+        ? loteDoItem(prep, item, prep.estoqueId)
+        : (prep.lotesPeloTexto.get(minusculo(item.id)) ?? null),
       unidadeDocumento: doProduto ? (doProduto.sigla ?? produto.sigla) : produto.sigla,
       fator: doProduto ? doProduto.fator : '1',
     });
@@ -1356,7 +1483,7 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
   const renumeracao = ctx.novoNumero ? await renumerarVenda(ctx, original) : null;
   const p = renumeracao?.payload ?? original;
   const v = p.vendas;
-  const linhas = montarLinhas(ctx, p, prep);
+  const linhas = montarLinhas(ctx, p, prep, prep.estoqueId);
   const [gravada] = await tx.select().from(vendas).where(eq(vendas.id, v.id));
   if (gravada) {
     await conferirVendaGravada(tx, gravada, linhas);

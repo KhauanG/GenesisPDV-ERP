@@ -46,6 +46,12 @@ public static class AcaoLiberacao
     /// <c>pdv.venda.tipo_preco_atacado</c>. Da venda toda (item e % nulos); a volta ao varejo não pede liberação.
     /// </summary>
     public const string TipoPreco = "tipo_preco";
+
+    /// <summary>
+    /// Lote vencido (PDV 10.8; 10.10, regra 10; Fase 3, F3-B20) liberado pelo PIN de quem tem <c>pdv.supervisor</c> e
+    /// <c>pdv.venda.vender_vencido</c>. Com o item, % nulo; o operador que tem a permissão não gera a linha.
+    /// </summary>
+    public const string LoteVencido = "lote_vencido";
 }
 
 /// <summary>
