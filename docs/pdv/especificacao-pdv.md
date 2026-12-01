@@ -1525,7 +1525,7 @@ sem código exato cai no "Produto não encontrado", o produto pesável entra com
 multiplicador), sem diálogo de peso nem auditoria, e o "Solicita Lote PDV" não abre a lista (a nuvem baixa pelo FEFO,
 D48).
 
-**Regras que a 10.6–10.8 não fixavam** — padrão aplicado **até a confirmação do dono** (roadmap §16, D126; README do
+**Regras que a 10.6–10.8 não fixavam** — **decidido pelo dono em 01/12/2026, (A)** (roadmap §16, D126; README do
 PDV › decisão 106):
 
 | # | Ponto | Regra |

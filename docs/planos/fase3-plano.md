@@ -1132,7 +1132,7 @@ corpo do PR-17.
   da onda R3. Sem migração (nem Drizzle nem EF) e sem versão nova. Testes: `LoteTests`, `LotesDadosTests`, `LoteTelasTests`,
   `ContratosEventosTests`, `estoque.spec.ts`, `venda-eventos.test.ts` (com o razão e o `recalcular-saldos` no fim da
   suíte) e a matriz `compatibilidade.sh` com o pdv-v0.13.0 e o pdv-v0.10.0. README do PDV › decisão 107; README da API ›
-  decisão 236; D127 (padrão até a confirmação do dono).]
+  decisão 236; D127 e D130 (decididas pelo dono em 01/12/2026, (A)).]
 
 #### F3-B21 – Etiqueta de balança EAN-13 prefixo 2 e peso digitado (PDV 10.6, 10.7)
 - **Tamanho:** M · **Rigor:** completo (dinheiro)
@@ -1166,8 +1166,8 @@ corpo do PR-17.
   PLU no menor código em vigor, o "Gerar código interno" fora da etiqueta, o filtro e o detalhe das vendas; ERP — o PLU
   com a faixa em vigor, o 6 + 6 sem gravar, o filtro "Peso digitado" e as marcas do detalhe. Sem migração (nem Drizzle nem
   EF), sem evento novo e sem versão nova; a matriz `compatibilidade.sh` não roda (o handler do `venda.finalizada` não
-  mudou). README do PDV › decisão 108; README da API › decisão 237; README do ERP › decisão 93; D128 (padrão até a
-  confirmação do dono). O "Pronto" no caixa de teste de verdade fica para a R3 (0.14.0).]
+  mudou). README do PDV › decisão 108; README da API › decisão 237; README do ERP › decisão 93; D128 (decidida pelo dono em
+  01/12/2026, (A)). O "Pronto" no caixa de teste de verdade fica para a R3 (0.14.0).]
 
 #### F3-B22 – Balança serial no caixa (PDV 6.5, 10.7) — pela D129 (decisão do dono de 30/11/2026)
 - **Tamanho:** M · **Rigor:** completo

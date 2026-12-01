@@ -4968,7 +4968,7 @@ reimpresso continua o original, com o número do caixa.
      da D76 na nuvem) e o F3-B21 (etiqueta, peso digitado, o PLU e o "Gerar código interno") testam, e os do F3-B22
      (balança serial), que fica fora pela D72. Tudo atrás do recurso da onda R3 (decisão 96): sem ele, o caixa vende como o
      0.13.0. As regras que a 10.6–10.8 e o plano deixavam em aberto ficaram na tabela da 10.10 (regras 1 a 15), como
-     **padrão até a confirmação do dono** (roadmap §16, D126):
+     **decidido pelo dono em 01/12/2026, (A)** (roadmap §16, D126):
      - **Etiqueta.** Tipo Valor pelo preço com que a balança a imprimiu (o preço base da 11.3: o da loja, sem ele o do
        produto), qualquer que seja o tipo de preço da venda, sem promocional nem atacado (nem o do F8): um preço menor que
        o da balança daria uma quantidade maior que a pesada, com baixa e custo a mais na nuvem, e a quantidade dependeria
@@ -5039,7 +5039,7 @@ reimpresso continua o original, com o número do caixa.
        linha do item e o cupom mostram "Lote L-B (val. 05/12/2026)" ou "Lote X99 (não cadastrado)". O caixa não agrupa
        itens pela tela (sem "Agrupa produtos" no caixa ainda); o agrupamento pelo mesmo lote fica no Core para quando
        entrar.
-     - **Padrões até a confirmação do dono** (roadmap §16, D127): o `Alt+V` com o filtro "Todos" além dos dois da 27.3 e
+     - **Decididos pelo dono em 01/12/2026, (A)** (roadmap §16, D127; e a D130, (A): a liberação do vencido vale para a linha inteira, e aumentar a quantidade dela pelo `F3` ou pelo `+` não pede outra): o `Alt+V` com o filtro "Todos" além dos dois da 27.3 e
        aberto no "Vencidos"; o `Alt+V` entra na barra pela ordem do padrão (depois do `Ctrl+N`), e com a barra cheia o
        `Alt+G`, o último pela ordem, fica só na tecla e no F1 (a loja reordena no ERP); o lote achado pelo texto vai só ao
        movimento (decisão 236 da API). O lote de outro estoque informado pelo caixa vira nulo no item na nuvem, como o
@@ -5105,7 +5105,7 @@ reimpresso continua o original, com o número do caixa.
        com a liberação); diminuir é o cancelamento parcial de sempre. A auditoria `peso_digitado` (o produto, o peso ou a
        quantidade de antes e a nova, quem liberou e o motivo) sai nos dois casos e sobe só com o recurso
        (`CatalogosNuvem.AcoesAuditoriaFase3`). Os rótulos das quatro chaves da balança na Central (aba 7).
-     - **Padrões até a confirmação do dono** (roadmap §16, D128): o peso pedido antes dos outros diálogos; o `Ctrl+F6`
+     - **Decididos pelo dono em 01/12/2026, (A)** (roadmap §16, D128): o peso pedido antes dos outros diálogos; o `Ctrl+F6`
        recusado na linha da etiqueta tipo Valor; a etiqueta com o multiplicador pendente recusada (o pendente fica, como
        nas outras recusas); o alerta de unidade uma vez por produto por sessão de caixa (o caixa fechado e reaberto sem
        reiniciar o programa avisa de novo); as recusas da etiqueta que não dependem do lote (a zerada, o produto sem

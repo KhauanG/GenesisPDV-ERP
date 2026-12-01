@@ -462,3 +462,24 @@ código: só deixam de ser "padrão até a confirmação do dono" (roadmap §16)
   - O "Pronto" do plano (item pesado com o modelo da loja) vira: os protocolos conferidos com a porta simulada e a
     `BalancaSimulada` nas telas, e o roteiro manual numerado para quando houver balança
     (`docs/implantacao/roteiro-balanca-serial.md`; não coberto na sessão). README do PDV › decisão 109.
+
+## Caixa: lote, etiqueta e peso — PR-20 (01/12/2026)
+
+O dono respondeu "1A, 2A, 3A" em 01/12/2026, junto com a liberação do merge do PR-20. As decisões D126..D128 eram o padrão
+aplicado pelos blocos F3-B19..B21 nos pontos que o plano e a especificação deixaram em aberto; nada muda no código: só
+deixam de ser "padrão até a confirmação do dono" (roadmap §16).
+
+- **D126 = (A)** — As 15 regras da etiqueta de balança, do peso digitado e do lote da PDV 10.10 (a etiqueta tipo Valor
+  pelo preço base, as recusas, o peso digitado com `pdv.venda.peso_manual` e a auditoria, a lista FEFO, o vencido pelo
+  calendário do fuso da loja, a liberação do vencido e o lote pelo texto com o desempate). README do PDV › decisão 106.
+- **D127 = (A)** — O lote no caixa e o `Alt+V`: os filtros com "Todos", o `Alt+V` na barra, o `lote_id` de outro estoque
+  vira nulo, o lote achado pelo texto vai só ao movimento e os avisos de lote numa faixa que nunca bloqueia. README do PDV ›
+  decisão 107; README da API › decisão 236.
+- **D128 = (A)** — A etiqueta e o peso digitado: o peso antes dos outros diálogos, o `Ctrl+F6` recusado na etiqueta tipo
+  Valor, a etiqueta com o multiplicador pendente recusada, o alerta de unidade uma vez por produto, o PLU no tamanho do
+  código e o "Gerar código interno" fora da faixa da etiqueta. README do PDV › decisão 108; README da API › decisão 237;
+  README do ERP › decisão 93.
+- **D130 = (A)** — Lote vencido e a quantidade da linha (pergunta nova, da revisão de segurança do PR-20): a liberação do
+  vencido vale para a linha inteira; aumentar a quantidade dela pelo `F3`, pela janela do item ou pelo `+` não pede outra
+  liberação (o evento leva a quantidade final, o lote e quem liberou). Recusada a (B): pedir a liberação a cada aumento,
+  como no peso digitado. README do PDV › decisão 107.
