@@ -75,7 +75,8 @@ public sealed class ItemVenda
         decimal? quantidadeReferenciaPreco = null,
         DadosKit? kit = null,
         IReadOnlyList<ComplementoItem>? complementos = null,
-        decimal acrescimoGelada = 0m)
+        decimal acrescimoGelada = 0m,
+        LoteItem? lote = null)
     {
         Id = id;
         Sequencia = sequencia;
@@ -101,6 +102,7 @@ public sealed class ItemVenda
         Kit = kit;
         Complementos = complementos ?? [];
         AcrescimoGelada = acrescimoGelada;
+        Lote = lote;
         DescontoRateado = descontoRateado;
         AcrescimoRateado = acrescimoRateado;
         FreteRateado = freteRateado;
@@ -146,7 +148,18 @@ public sealed class ItemVenda
     /// <summary><c>leitor</c>, <c>teclado</c>, <c>balanca</c>, <c>etiqueta</c>, <c>busca</c> ou <c>cardapio</c> (PDV 6.4, 10.7).</summary>
     public string? OrigemEntrada { get; }
 
-    public bool PesoDigitado { get; }
+    /// <summary>
+    /// <c>itens_venda.peso_digitado</c> (PDV 10.7; 10.10, regra 6; Fase 3, F3-B21): a quantidade do produto pesável veio do
+    /// teclado (o diálogo "Peso (kg)", o <c>&lt;qtd&gt;*&lt;código&gt;</c>, o multiplicador pendente, a pesquisa ou o <c>F3</c>
+    /// que aumenta a linha), com <c>pdv.venda.peso_manual</c> ou a liberação.
+    /// </summary>
+    public bool PesoDigitado { get; internal set; }
+
+    /// <summary>
+    /// A linha veio da etiqueta de balança (PDV 10.6; <c>origem_entrada = 'etiqueta'</c>; F3-B21): a quantidade é a da
+    /// etiqueta e não muda (<c>F3</c>, <c>+</c> e <c>-</c> recusados; cancela-se a linha inteira; 10.10, regra 7).
+    /// </summary>
+    public bool EhEtiqueta => OrigemEntrada == Vendas.OrigemEntradaItem.Etiqueta;
 
     /// <summary>Item de casco cobrado: aponta para o item do produto cheio (PDV 10.12).</summary>
     public Guid? VasilhameItemOrigemId { get; }
@@ -161,6 +174,13 @@ public sealed class ItemVenda
     public IReadOnlyList<ComplementoItem> Complementos { get; }
 
     public bool TemComplementos => Complementos.Count > 0;
+
+    /// <summary>
+    /// O lote do item (PDV 10.8; Fase 3, F3-B20): <c>lote_id</c>, <c>lote</c> e <c>validade_lote</c>, fixos desde a
+    /// inclusão (mudar é cancelar e incluir de novo). Nulo = sem lote (a nuvem baixa pelo FEFO). Linhas de lotes
+    /// diferentes não se agrupam; o cancelamento parcial leva o lote à linha restante.
+    /// </summary>
+    public LoteItem? Lote { get; }
 
     /// <summary>
     /// O acréscimo "gelada" por unidade (<c>produtos_lojas.acrescimo_gelada</c> da primeira inclusão, PDV 11.4; Fase 3,
@@ -278,7 +298,7 @@ public sealed class ItemVenda
         Quantidade, PrecoTabela, PrecoUnitario, OrigemPreco, GrupoPrecoQuantidadeId, QuantidadeReferenciaPreco,
         ValorBruto, DescontoItem, DescontoPromocao, PromocaoId, DescontoRateado, AcrescimoRateado, FreteRateado,
         ValorLiquido, Cancelado, CanceladoEm, CanceladoPorId, AutorizadoPorId, MotivoCancelamento,
-        Embalagem, PrecoVarejo, LimiarPreco, NomeGrupoPreco, DescontoItemPct, TetoDescontoPct, AcrescimoGelada);
+        Embalagem, PrecoVarejo, LimiarPreco, NomeGrupoPreco, DescontoItemPct, TetoDescontoPct, AcrescimoGelada, PesoDigitado);
 
     internal void Restaurar(EstadoItem e)
     {
@@ -308,6 +328,7 @@ public sealed class ItemVenda
         DescontoItemPct = e.DescontoItemPct;
         TetoDescontoPct = e.TetoDescontoPct;
         AcrescimoGelada = e.AcrescimoGelada;
+        PesoDigitado = e.PesoDigitado;
     }
 
     internal readonly record struct EstadoItem(
@@ -336,5 +357,6 @@ public sealed class ItemVenda
         string? NomeGrupoPreco,
         decimal? DescontoItemPct,
         decimal? TetoDescontoPct,
-        decimal AcrescimoGelada);
+        decimal AcrescimoGelada,
+        bool PesoDigitado);
 }

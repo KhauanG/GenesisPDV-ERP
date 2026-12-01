@@ -82,6 +82,11 @@ export class VendasController {
     if (q.devolucao !== 'todas') c.push(sql`v.devolucao = ${q.devolucao}`);
     if (q.operadorId) c.push(sql`v.operador_id = ${q.operadorId}`);
     if (q.sessaoCaixaId) c.push(sql`v.sessao_caixa_id = ${q.sessaoCaixaId}`);
+    // F3-B21 (PDV 10.7): "Peso digitado", as vendas com algum item vivo de peso digitado no caixa.
+    if (q.pesoDigitado)
+      c.push(
+        sql`exists (select 1 from itens_venda iv where iv.venda_id = v.id and iv.peso_digitado and not iv.cancelado)`,
+      );
     if (q.formaPagamentoId)
       c.push(
         sql`exists (select 1 from pagamentos_venda pg where pg.venda_id = v.id and pg.forma_pagamento_id = ${q.formaPagamentoId})`,
@@ -176,7 +181,7 @@ export class VendasController {
                  i.preco_unitario::text as preco_unitario, i.origem_preco, i.valor_bruto::text as valor_bruto,
                  (i.desconto_item + i.desconto_promocao)::text as desconto_item,
                  i.desconto_rateado::text as desconto_rateado, i.valor_liquido::text as valor_liquido, i.kit_descricao,
-                 i.vasilhame_item_origem_id, i.lote, i.cancelado, i.cancelado_em, uc.nome as cancelado_por_nome,
+                 i.vasilhame_item_origem_id, i.lote, i.origem_entrada, i.peso_digitado, i.cancelado, i.cancelado_em, uc.nome as cancelado_por_nome,
                  i.motivo_cancelamento, i.custo_unitario::text as custo_unitario
             from itens_venda i left join produtos pr on pr.id = i.produto_id
             left join usuarios uc on uc.id = i.cancelado_por_id
@@ -253,6 +258,8 @@ export class VendasController {
           kitDescricao: texto(i.kit_descricao),
           vasilhameItemOrigemId: texto(i.vasilhame_item_origem_id),
           lote: texto(i.lote),
+          origemEntrada: texto(i.origem_entrada),
+          pesoDigitado: i.peso_digitado === true,
           cancelado: i.cancelado as boolean,
           canceladoEm: iso(i.cancelado_em),
           canceladoPorNome: texto(i.cancelado_por_nome),

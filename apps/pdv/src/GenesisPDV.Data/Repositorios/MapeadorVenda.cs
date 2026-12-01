@@ -135,6 +135,10 @@ internal static class MapeadorVenda
         r.KitComponenteId = i.Kit?.ComponenteId;
         r.KitAlternativaId = i.Kit?.AlternativaId;
         r.KitAcrescimo = i.Kit?.Acrescimo ?? 0m;
+        // F3-B20: o lote do item (PDV 10.8), fixo desde a inclusão; nulos sem lote.
+        r.LoteId = i.Lote?.Id;
+        r.Lote = i.Lote?.Codigo;
+        r.ValidadeLote = i.Lote?.Validade;
         r.DescontoRateado = i.DescontoRateado;
         r.AcrescimoRateado = i.AcrescimoRateado;
         r.FreteRateado = i.FreteRateado;
@@ -327,7 +331,8 @@ internal static class MapeadorVenda
                 .OrderBy(c => c.CriadoEm).ThenBy(c => c.Id)
                 .Select(c => new ComplementoItem(c.Id, c.ComplementoId, c.GrupoNome, c.Descricao, c.Quantidade, c.PrecoAdicional))
                 .ToList(),
-            acrescimoGelada: acrescimosGelada.GetValueOrDefault(i.Id)));
+            acrescimoGelada: acrescimosGelada.GetValueOrDefault(i.Id),
+            lote: i.Lote is { } lote ? new LoteItem(i.LoteId, lote, i.ValidadeLote) : null));
 
         var pagamentos = r.Pagamentos.Select(p => new PagamentoVenda(
             id: p.Id,

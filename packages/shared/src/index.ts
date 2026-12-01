@@ -1,5 +1,6 @@
 export * from './arquivos.js';
 export * from './auth.js';
+export * from './balanca.js';
 export * from './campos.js';
 export * from './catalogo.js';
 export * from './conferencia.js';

@@ -633,6 +633,171 @@
       </Border>
     </DataTemplate>
 
+    <!-- Lote (PDV 10.8; F3-B20): a lista dos lotes da loja em FEFO (vencido em vermelho, a vencer em âmbar; nunca só cor:
+         a coluna dos dias diz), ou o lote digitado; Enter inclui, Esc não inclui nada. -->
+    <DataTemplate DataType="vm:DialogoLoteViewModel">
+      <Border Classes="dialogo" Width="760">
+        <Border.KeyBindings>
+          <KeyBinding Gesture="Enter" Command="{Binding ConfirmarCommand}" />
+          <KeyBinding Gesture="Escape" Command="{Binding CancelarCommand}" />
+          <KeyBinding Gesture="Up" Command="{Binding MoverCommand}" CommandParameter="acima" />
+          <KeyBinding Gesture="Down" Command="{Binding MoverCommand}" CommandParameter="abaixo" />
+        </Border.KeyBindings>
+        <StackPanel Spacing="10">
+          <TextBlock Text="{Binding Titulo}" Classes="titulo" />
+          <TextBlock Text="{Binding QuantidadeTexto}" Classes="rotulo" IsVisible="{Binding QuantidadeTexto, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          <TextBlock x:Name="TextoDicaLote" Text="{Binding Dica}" Classes="rotulo" TextWrapping="Wrap" />
+          <DockPanel Margin="9,0">
+            <TextBlock DockPanel.Dock="Left" Width="20" Text=" " />
+            <TextBlock DockPanel.Dock="Left" Width="220" Text="Lote" Classes="rotulo" />
+            <TextBlock DockPanel.Dock="Left" Width="120" Text="Validade" Classes="rotulo" />
+            <TextBlock DockPanel.Dock="Right" Width="90" Text="Saldo" Classes="rotulo" TextAlignment="Right" />
+            <TextBlock Text="Situação" Classes="rotulo" />
+          </DockPanel>
+          <ListBox x:Name="ListaLotes" ItemsSource="{Binding Linhas}" SelectedItem="{Binding Selecionado}" MaxHeight="300" Focusable="False" Classes="itens"
+                   c:Comandos.DuploClique="{Binding ConfirmarCommand}">
+            <ListBox.ItemTemplate>
+              <DataTemplate DataType="vm:LinhaLoteViewModel">
+                <DockPanel>
+                  <TextBlock DockPanel.Dock="Left" Width="20" Text="{Binding Marcador}" FontWeight="Bold" Foreground="{DynamicResource PincelDestaque}" />
+                  <TextBlock DockPanel.Dock="Left" Width="220" Text="{Binding Codigo}" Classes="mono" TextTrimming="CharacterEllipsis" />
+                  <TextBlock DockPanel.Dock="Left" Width="120" Text="{Binding Validade}" Classes="mono" />
+                  <TextBlock DockPanel.Dock="Right" Width="90" Text="{Binding Saldo}" Classes="mono" TextAlignment="Right" />
+                  <Panel>
+                    <TextBlock Text="{Binding Dias}" Foreground="{DynamicResource PincelErro}" FontWeight="Bold" IsVisible="{Binding Vencido}" />
+                    <TextBlock Text="{Binding Dias}" Foreground="{DynamicResource PincelAviso}" FontWeight="SemiBold" IsVisible="{Binding AVencer}" />
+                    <TextBlock Text="{Binding Dias}" Classes="secundario" IsVisible="{Binding Normal}" />
+                  </Panel>
+                </DockPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <TextBox x:Name="CampoLote" Text="{Binding Texto}" MaxLength="30" c:Foco.Inicial="True" PlaceholderText="ou digite o lote da embalagem"
+                   AutomationProperties.Name="Lote digitado" />
+          <TextBlock x:Name="TextoErroLote" Text="{Binding Erro}" Classes="erro" TextWrapping="Wrap" IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <TextBlock Text="[↑↓] Lote   [Enter] Incluir   [Esc] Voltar sem incluir" Classes="tecla" />
+          <WrapPanel Classes="botoes" HorizontalAlignment="Right">
+            <Button Classes="acao" Content="Incluir [Enter]" Command="{Binding ConfirmarCommand}" x:Name="BotaoIncluirLote" />
+            <Button Classes="acao" Content="Voltar [Esc]" Command="{Binding CancelarCommand}" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+
+    <!-- Lote vencido pelo operador com pdv.venda.vender_vencido (PDV 10.10, regra 10; F3-B20): só o motivo, sem PIN. -->
+    <!-- Peso (kg) do produto pesável (PDV 10.7; F3-B21): o peso digitado, antes da permissão; Esc volta sem incluir. -->
+    <DataTemplate DataType="vm:DialogoPesoViewModel">
+      <Border Classes="dialogo" Width="520">
+        <Border.KeyBindings>
+          <KeyBinding Gesture="Enter" Command="{Binding ConfirmarCommand}" />
+          <KeyBinding Gesture="Escape" Command="{Binding CancelarCommand}" />
+        </Border.KeyBindings>
+        <StackPanel Spacing="10">
+          <TextBlock Text="{Binding Titulo}" Classes="titulo" TextWrapping="Wrap" />
+          <TextBlock x:Name="TextoAvisoPeso" Text="{Binding Aviso}" Foreground="{DynamicResource PincelAviso}" FontWeight="SemiBold" TextWrapping="Wrap"
+                     IsVisible="{Binding Aviso, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <TextBlock Text="{Binding Dica}" Classes="rotulo" TextWrapping="Wrap" />
+          <TextBox x:Name="CampoPeso" Text="{Binding Peso}" c:Foco.Inicial="True" AutomationProperties.Name="Peso em kg" />
+          <TextBlock x:Name="TextoErroPeso" Text="{Binding Erro}" Classes="erro" TextWrapping="Wrap"
+                     IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <WrapPanel Classes="botoes" HorizontalAlignment="Right">
+            <Button Classes="acao" Content="Confirmar [Enter]" Command="{Binding ConfirmarCommand}" />
+            <Button Classes="acao" Content="Voltar sem incluir [Esc]" Command="{Binding CancelarCommand}" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+
+    <!-- Balança do caixa (PDV 10.7; F3-B22, D129): abre já lendo; Enter lê de novo, Esc volta sem incluir; a falha de
+         comunicação troca este diálogo pelo "Peso (kg)" digitado. Sem campo de texto: o foco fica no próprio quadro. -->
+    <DataTemplate DataType="vm:DialogoBalancaViewModel">
+      <Border Classes="dialogo" Width="560" Focusable="True" c:Foco.Inicial="True">
+        <Border.KeyBindings>
+          <KeyBinding Gesture="Enter" Command="{Binding ConfirmarCommand}" />
+          <KeyBinding Gesture="Escape" Command="{Binding CancelarCommand}" />
+        </Border.KeyBindings>
+        <StackPanel Spacing="10">
+          <TextBlock Text="{Binding Titulo}" Classes="titulo" TextWrapping="Wrap" />
+          <TextBlock x:Name="TextoSituacaoBalanca" Text="{Binding Situacao}" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" />
+          <TextBlock Text="{Binding Dica}" Classes="rotulo" TextWrapping="Wrap" />
+          <TextBlock x:Name="TextoErroBalanca" Text="{Binding Erro}" Classes="erro" TextWrapping="Wrap"
+                     IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <WrapPanel Classes="botoes" HorizontalAlignment="Right">
+            <Button Classes="acao" Content="Ler de novo [Enter]" Command="{Binding ConfirmarCommand}" IsEnabled="{Binding !Lendo}" />
+            <Button Classes="acao" Content="Voltar sem incluir [Esc]" Command="{Binding CancelarCommand}" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+
+    <DataTemplate DataType="vm:DialogoMotivoVencidoViewModel">
+      <Border Classes="dialogo" Width="560" BorderBrush="{DynamicResource PincelErro}">
+        <Border.KeyBindings>
+          <KeyBinding Gesture="Enter" Command="{Binding ConfirmarCommand}" />
+          <KeyBinding Gesture="Escape" Command="{Binding CancelarCommand}" />
+        </Border.KeyBindings>
+        <StackPanel Spacing="10">
+          <TextBlock Text="{Binding Titulo}" Classes="titulo" TextWrapping="Wrap" />
+          <TextBlock Text="{Binding Regra}" Classes="rotulo" />
+          <TextBox x:Name="CampoMotivoVencido" Text="{Binding Motivo}" MaxLength="255" c:Foco.Inicial="True" AutomationProperties.Name="Motivo do lote vencido" />
+          <TextBlock x:Name="TextoErroMotivoVencido" Text="{Binding Erro}" Classes="erro" TextWrapping="Wrap"
+                     IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <WrapPanel Classes="botoes" HorizontalAlignment="Right">
+            <Button Classes="acao" Content="Vender o vencido [Enter]" Command="{Binding ConfirmarCommand}" />
+            <Button Classes="acao" Content="Voltar sem incluir [Esc]" Command="{Binding CancelarCommand}" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+
+    <!-- Alt+V Produtos vencidos (PDV 27.3; F3-B20): os lotes da loja; V vencidos, P a vencer no prazo, T todos; Enter e Esc voltam. -->
+    <DataTemplate DataType="vm:DialogoProdutosVencidosViewModel">
+      <Border Classes="dialogo" Width="900" Focusable="True" c:Foco.Inicial="True" x:Name="DialogoProdutosVencidos">
+        <Border.KeyBindings>
+          <KeyBinding Gesture="Enter" Command="{Binding ConfirmarCommand}" />
+          <KeyBinding Gesture="Escape" Command="{Binding CancelarCommand}" />
+          <KeyBinding Gesture="V" Command="{Binding FiltrarCommand}" CommandParameter="vencidos" />
+          <KeyBinding Gesture="P" Command="{Binding FiltrarCommand}" CommandParameter="avencer" />
+          <KeyBinding Gesture="T" Command="{Binding FiltrarCommand}" CommandParameter="todos" />
+        </Border.KeyBindings>
+        <StackPanel Spacing="10">
+          <TextBlock Text="{Binding Titulo}" Classes="titulo" />
+          <TextBlock x:Name="TextoFiltroVencidos" Text="{Binding FiltroTexto}" FontSize="17" FontWeight="SemiBold" />
+          <DockPanel Margin="9,0">
+            <TextBlock DockPanel.Dock="Left" Width="160" Text="Lote" Classes="rotulo" />
+            <TextBlock DockPanel.Dock="Right" Width="150" Text="Situação" Classes="rotulo" Margin="8,0,0,0" />
+            <TextBlock DockPanel.Dock="Right" Width="80" Text="Saldo" Classes="rotulo" TextAlignment="Right" />
+            <TextBlock DockPanel.Dock="Right" Width="110" Text="Validade" Classes="rotulo" Margin="8,0,0,0" />
+            <TextBlock Text="Produto" Classes="rotulo" />
+          </DockPanel>
+          <ItemsControl x:Name="ListaProdutosVencidos" ItemsSource="{Binding Linhas}" MaxHeight="360">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="vm:LinhaLoteViewModel">
+                <DockPanel Margin="9,2">
+                  <TextBlock DockPanel.Dock="Left" Width="160" Text="{Binding Codigo}" Classes="mono" TextTrimming="CharacterEllipsis" />
+                  <Panel DockPanel.Dock="Right" Width="150" Margin="8,0,0,0">
+                    <TextBlock Text="{Binding Dias}" Foreground="{DynamicResource PincelErro}" FontWeight="Bold" IsVisible="{Binding Vencido}" />
+                    <TextBlock Text="{Binding Dias}" Foreground="{DynamicResource PincelAviso}" FontWeight="SemiBold" IsVisible="{Binding AVencer}" />
+                  </Panel>
+                  <TextBlock DockPanel.Dock="Right" Width="80" Text="{Binding Saldo}" Classes="mono" TextAlignment="Right" />
+                  <TextBlock DockPanel.Dock="Right" Width="110" Text="{Binding Validade}" Classes="mono" Margin="8,0,0,0" />
+                  <TextBlock Text="{Binding Produto}" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <TextBlock x:Name="TextoResumoVencidos" Text="{Binding Resumo}" Classes="rotulo" />
+          <TextBlock Text="[V] Vencidos   [P] Vencem no prazo do aviso   [T] Todos   [Enter/Esc] Voltar" Classes="tecla" />
+          <WrapPanel Classes="botoes" HorizontalAlignment="Right">
+            <Button Classes="acao" Content="Vencidos [V]" Command="{Binding FiltrarCommand}" CommandParameter="vencidos" />
+            <Button Classes="acao" Content="{Binding RotuloAVencer, StringFormat='{}{0} [P]'}" Command="{Binding FiltrarCommand}" CommandParameter="avencer" />
+            <Button Classes="acao" Content="Todos [T]" Command="{Binding FiltrarCommand}" CommandParameter="todos" />
+            <Button Classes="acao" Content="Voltar [Esc]" Command="{Binding CancelarCommand}" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+
     <DataTemplate DataType="vm:DialogoCascosViewModel">
       <Border Classes="dialogo">
         <Border.KeyBindings>
@@ -1297,6 +1462,19 @@
             <TextBlock Text="⚠" Foreground="{DynamicResource PincelAviso}" FontWeight="Bold" />
             <TextBlock x:Name="TextoAlertaEstoque" Text="{Binding AlertaEstoque}" Foreground="{DynamicResource PincelAviso}" FontWeight="SemiBold"
                        TextWrapping="Wrap" AutomationProperties.Name="Aviso de estoque" />
+          </StackPanel>
+        </Border>
+        <!-- Lote (PDV 10.8, 27.3; F3-B20): não cadastrado, saldo do lote menor ou o vencimento do produto sem "Solicita Lote";
+             âmbar, ou vermelho no vencido; nunca só cor (ícone + texto). -->
+        <Border Padding="14,6" Background="{DynamicResource PincelPainelAlto}"
+                IsVisible="{Binding AlertaLote, Converter={x:Static ObjectConverters.IsNotNull}}">
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <TextBlock Text="⚠" Foreground="{DynamicResource PincelAviso}" FontWeight="Bold" IsVisible="{Binding !AlertaLoteVencido}" />
+            <TextBlock Text="⛔" Foreground="{DynamicResource PincelErro}" FontWeight="Bold" IsVisible="{Binding AlertaLoteVencido}" />
+            <TextBlock x:Name="TextoAlertaLote" Text="{Binding AlertaLote}" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.Name="Aviso do lote"
+                       Foreground="{DynamicResource PincelAviso}" IsVisible="{Binding !AlertaLoteVencido}" />
+            <TextBlock x:Name="TextoAlertaLoteVencido" Text="{Binding AlertaLote}" FontWeight="SemiBold" TextWrapping="Wrap"
+                       AutomationProperties.Name="Aviso do lote vencido" Foreground="{DynamicResource PincelErro}" IsVisible="{Binding AlertaLoteVencido}" />
           </StackPanel>
         </Border>
         <!-- Limite de dinheiro na gaveta (PDV 20.4): âmbar a partir de 80%, vermelha no limite; nunca só cor (ícone + texto). -->

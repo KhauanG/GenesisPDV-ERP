@@ -3,7 +3,8 @@
  * configuração), combo com posições/alternativas e custo automático, ciclo, saldos e combos montáveis, exclusão,
  * permissões de custo e de preço, grupos de preço por quantidade (mix) e restrições de horário.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { gerarCodigoInterno, validarGtin } from '@genesis/shared';
 import {
   consultar,
   criarAmbiente,
@@ -1137,5 +1138,98 @@ describe('referências do formulário', () => {
     });
     const livre = await amb.http().get('/api/produtos/codigo-interno-livre').set(bearer(admin));
     expect(livre.body.codigo).toMatch(/^2\d{12}$/);
+  });
+});
+
+describe('etiqueta de balança no cadastro (F3-B21; PDV 10.6, 10.10)', () => {
+  const gravarConfig = (valores: Record<string, unknown>, loja: string | null = null) =>
+    amb.http().put('/api/configuracoes').set(bearer(admin)).send({ lojaId: loja, valores });
+
+  // Cada teste começa do layout padrão, mesmo quando o anterior falhou no meio: o PLU que não cabe no código 5 do
+  // padrão sai primeiro (senão a volta ao padrão seria recusada) e as chaves do layout saem da loja e depois da empresa
+  // (a loja em 6 com a empresa de volta ao valor 6 também seria recusada).
+  afterEach(async () => {
+    await consultar(
+      emp.nomeBanco,
+      "update produtos set balanca_plu = null where nome like '%B21%' and balanca_plu > 99999",
+    );
+    const nulos = { 'geral.balanca_tamanho_codigo': null, 'geral.balanca_tamanho_valor': null };
+    const loja = await gravarConfig(nulos, lojaId);
+    expect(loja.status, JSON.stringify(loja.body)).toBe(200);
+    const empresa = await gravarConfig(nulos);
+    expect(empresa.status, JSON.stringify(empresa.body)).toBe(200);
+  });
+
+  it('o PLU cabe no menor código em vigor (empresa ou loja); o já gravado não trava a edição; o layout menor que um PLU é recusado', async () => {
+    // Padrão: código 5. PLU 123456 recusado; 99999 aceito.
+    const grande = await criar({ nome: 'QUEIJO PLU GRANDE B21', balancaTipo: 'peso', balancaPlu: 123456 });
+    expect(grande.status).toBe(422);
+    expect(grande.body.campos.balancaPlu[0]).toMatch(/no máximo 5 dígitos/);
+    const ok = await criar({ nome: 'QUEIJO PLU OK B21', balancaTipo: 'peso', balancaPlu: 99999 });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+    // Com a empresa em 6 e o valor 5, o 123456 cabe; o "Personalizar" de uma loja com código 4 volta a recusar.
+    expect(
+      (await gravarConfig({ 'geral.balanca_tamanho_codigo': 6, 'geral.balanca_tamanho_valor': 5 })).status,
+    ).toBe(200);
+    const seis = await criar({ nome: 'QUEIJO PLU 6 B21', balancaTipo: 'peso', balancaPlu: 123456 });
+    expect(seis.status, JSON.stringify(seis.body)).toBe(201);
+    // O código menor que o PLU já cadastrado (123456 em 5 dígitos) é recusado na empresa e na loja.
+    const menor = await gravarConfig({ 'geral.balanca_tamanho_codigo': 5 });
+    expect(menor.status).toBe(422);
+    expect(menor.body.campos['geral.balanca_tamanho_codigo'][0]).toMatch(/PLU 123456/);
+    expect((await gravarConfig({ 'geral.balanca_tamanho_codigo': 5 }, lojaId)).status).toBe(422);
+    // A edição de outro campo do produto com o PLU que já tinha passa (o PLU não mudou).
+    await consultar(
+      emp.nomeBanco,
+      "update configuracoes set valor = '5' where chave = 'geral.balanca_tamanho_codigo'",
+    );
+    expect((await alterar(seis.body.id, { nome: 'QUEIJO PLU 6 B21 EDITADO' })).status).toBe(200);
+    // Trocar o PLU para outro que não cabe, não.
+    const trocado = await alterar(seis.body.id, { balancaPlu: 654321 });
+    expect(trocado.status).toBe(422);
+  });
+
+  it('código 6 + valor 6 não cabe nos 13 dígitos: recusado na empresa e no "Personalizar" da loja (com a outra herdada)', async () => {
+    const seis = await gravarConfig({ 'geral.balanca_tamanho_codigo': 6, 'geral.balanca_tamanho_valor': 6 });
+    expect(seis.status).toBe(422);
+    expect(Object.keys(seis.body.campos).sort()).toEqual([
+      'geral.balanca_tamanho_codigo',
+      'geral.balanca_tamanho_valor',
+    ]);
+    // Só o código 6 na empresa, com o valor 6 do padrão: também não cabe.
+    expect((await gravarConfig({ 'geral.balanca_tamanho_codigo': 6 })).status).toBe(422);
+    // A loja com o código 6 e o valor herdado da empresa (o padrão 6): recusado; nada gravado.
+    expect((await gravarConfig({ 'geral.balanca_tamanho_codigo': 6 }, lojaId)).status).toBe(422);
+    const linhas = await consultar(
+      emp.nomeBanco,
+      "select 1 from configuracoes where chave like 'geral.balanca_tamanho_%' and excluido_em is null",
+    );
+    expect(linhas).toEqual([]);
+    // A empresa no valor 5 libera o código 6 na loja; a volta da empresa ao valor 6 com a loja em 6 é recusada.
+    expect((await gravarConfig({ 'geral.balanca_tamanho_valor': 5 })).status).toBe(200);
+    expect((await gravarConfig({ 'geral.balanca_tamanho_codigo': 6 }, lojaId)).status).toBe(200);
+    expect((await gravarConfig({ 'geral.balanca_tamanho_valor': 6 })).status).toBe(422);
+  });
+
+  it('o "Gerar código interno" sai fora do formato da etiqueta (a parte do PLU zerada) e segue o maior já gerado', async () => {
+    const primeiro = (await amb.http().get('/api/produtos/codigo-interno-livre').set(bearer(admin))).body
+      .codigo as string;
+    expect(primeiro).toMatch(/^2000000\d{6}$/);
+    expect(validarGtin(primeiro)).toBe(true);
+    // Um código de etiqueta importado (2 00123 …) não puxa a sequência para a faixa do PLU.
+    const importado = await criar({
+      nome: 'IMPORTADO PREFIXO 2 B21',
+      ean: '2001230015909',
+      eanTipo: 'interno',
+    });
+    expect(importado.status, JSON.stringify(importado.body)).toBe(201);
+    const usado = await criar({
+      nome: 'COM CODIGO INTERNO B21',
+      codigosBarras: [{ codigo: primeiro, tipo: 'interno', principal: true }],
+    });
+    expect(usado.status, JSON.stringify(usado.body)).toBe(201);
+    const proximo = (await amb.http().get('/api/produtos/codigo-interno-livre').set(bearer(admin))).body
+      .codigo as string;
+    expect(proximo).toBe(gerarCodigoInterno(Number(primeiro.slice(7, 12)) + 1));
   });
 });

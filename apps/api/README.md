@@ -8196,6 +8196,74 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      Teste: `venda-eventos.test.ts` aplica a fixture que o PDV gera (`ContratosEventosTests`: 2 latas geladas e 1 natural
      no parcelado, a água no varejo, o crédito em 3×), sem alerta, com o tipo, as origens, os preços, as parcelas e a
      baixa, e o reenvio `ja_existia`; `eventos.spec.ts` passa a fixture pelo zod e confere o hash JCS.
+236. **Lote do caixa na nuvem: o informado, o digitado pelo texto e a ação `lote_vencido`** (Fase 3, F3-B20; PDV 10.8,
+     10.10 regras 10, 11 e 15, 27.3; MD 3.6.9; SYNC 9.7, 10.2; D76 = F3-Q5 (A), D126, D127; README do PDV › decisão 107).
+     Sem migração, sem evento e sem versão nova: as colunas `lote_id`, `lote` e `validade_lote` já estavam no contrato v1
+     (nulas até a R3). No handler do `venda.finalizada` (`sync/handlers/vendas.ts`):
+     - o item com o `lote_id` baixa desse lote; o de outro produto, variação ou estoque **vira nulo no item e no
+       movimento** (`loteDoItem`, a mesma conferência do motor, `conferirLotes` do F2-B6, feita antes), como o
+       desconhecido do F3-B14 (o texto e a validade do lote ficam: o que o caixa mostrou e imprimiu; sem alerta, porque o
+       lote existe), e a saída cai no FEFO (plano › F3-B20; PDV 10.10, D126). Assim o `itens_venda.lote_id` nunca cita
+       um lote que não saiu do estoque. A conferência do reenvio (8.4) não recalcula o lote pelo cadastro de hoje: o
+       `lote_id` gravado no item vale se é o que o caixa mandou ou nulo (`LinhasVenda.lotesDoCaixa`), e o texto e a
+       validade continuam conferidos; a loja que troca de estoque entre a aplicação e o reenvio, ou o lote desconhecido
+       que passa a existir, não fazem o reenvio divergir. Na forma B do `venda.cancelada` (sem movimento) só o produto e
+       a variação contam;
+     - o item não cancelado **sem** `lote_id` e com o texto (`lotesPeloTexto`, só leitura, no `prepararVenda`): o texto
+       escolhe entre os lotes vivos (excluído não; inativo sim, ele existe na loja) do produto e da variação com
+       `estoque_id` nulo ou igual ao estoque do movimento, por `escolherLotePeloTexto` do shared (sem os espaços das pontas
+       e sem diferença de maiúsculas; o de texto exato; sem ele, ou com mais de um exato, o do estoque do movimento; e a
+       ordem do caixa, `compararLotesCaixa`: validade, sem validade por último, código ordinal, id). Achou, o movimento
+       leva o lote; não achou, FEFO. O **item fica como veio** (`lote_id` nulo e o texto): o lote achado depende do
+       cadastro de hoje (o texto de um lote pode ser trocado no ERP), e gravá-lo no item faria o reenvio divergir; o
+       ERP vê o lote baixado no razão. A escolha não depende da ordem da consulta (os vetores rodam a lista invertida);
+     - vale em toda versão do evento: o 0.13.0 nunca manda o texto do lote, então para ele nada muda;
+     - `lote_vencido` passa às `ACOES_LIBERACAO_VENDA` (o caixa a gera desde o F3-B20, com o item e % nulo; a conferência
+       `eventos.conferencias.json` e o `AcaoLiberacao` do PDV) e sai das `ACOES_LIBERACAO_FASE3`; o `peso_manual` passa a
+       citar o F3-B21, que o gera.
+     Testes: `venda-eventos.test.ts` (o `lote_id` informado baixa o lote e o cancelamento devolve a ele; o texto "l-c "
+     acha o L-C do estoque da loja; o texto de um lote só do estoque de outra loja, o não achado e o `lote_id` de outro
+     estoque ou de outro produto caem no FEFO, com o `lote_id` nulo no item e o texto e a validade mantidos; o reenvio
+     `ja_existia`, e o reenvio com outro `lote_id` no item é `AGREGADO_DIVERGENTE`; "lote7"/"LOTE7" com e sem o do estoque da loja,
+     na v1 e na v2; o excluído não é achado; a fixture `venda.finalizada.lote.payload.json` que o PDV gera, com a
+     liberação `lote_vencido` gravada) e a conferência do razão no fim da suíte (`recalcular-saldos` idêntico, com
+     `saldos_lote`); `estoque.spec.ts` (os vetores `testes/sync/lote.texto.vetores.json`, os mesmos do `LoteTests` do
+     PDV); a matriz `compatibilidade.sh` com o pdv-v0.13.0 e o pdv-v0.10.0.
+
+237. **Etiqueta de balança e peso digitado na nuvem e no cadastro** (Fase 3, F3-B21; PDV 10.6, 10.7, 10.10 regra 4;
+     ERP 8.2.1, 8.2.13, 15.4; D72, D126, D128; README do PDV › decisão 108, README do ERP › decisão 93). Sem migração,
+     sem evento novo e sem mudança no handler do `venda.finalizada`: a venda com a etiqueta tipo Valor (o `valor_bruto`
+     do impresso, que difere de `arred2(qtd × preço)` em centavos), o produto UN em KG e o peso digitado passam no
+     `conferirSomasVenda` como estão (ele confere as somas, não `qtd × preço`), e o `alerta.cadastro` que o caixa da R3
+     passa a gerar já tinha o handler (C7). Por isso a matriz `compatibilidade.sh` não roda neste bloco (como no F3-B16
+     a B18): o 0.13.0 manda o mesmo que antes para o mesmo handler.
+     - **Layout da etiqueta** (`configuracoes.controller.ts`, `conferirLayoutBalanca`; `configuracoes/valores.ts`,
+       `layoutsBalancaEmVigor`): a gravação que mexe em `geral.balanca_tamanho_codigo` ou `geral.balanca_tamanho_valor`
+       confere, já com os valores novos na transação, o layout da empresa e o de cada loja viva que sobrepõe uma delas
+       (a outra herdada): o que não cabe nos 13 dígitos do EAN (código 6 + valor 6; `layoutBalancaCabe` do shared) é
+       `VALIDACAO` com as duas chaves, e nada grava. Mexendo no código, o menor código em vigor tem de comportar o maior
+       PLU dos produtos vivos ("Há produto com PLU 123456…").
+     - **PLU** (`produtos/gravacao.ts`): o PLU novo ou alterado tem de caber no menor código em vigor
+       (`menorTamanhoCodigoBalanca`, `motivoPluForaDoTamanho` do shared); o que o produto já tinha (o importado antes da
+       regra) não trava a edição de outros campos. O `GET /produtos/tipos-habilitados` leva o menor código
+       (`balancaTamanhoCodigo`) para o ERP avisar ao digitar.
+     - **"Gerar código interno"** (`GET /produtos/codigo-interno-livre`; `gerarCodigoInterno` do shared): `2` + `000000`
+       (a parte do PLU, que vai até 6 dígitos depois do prefixo, sempre zero) + o número de 5 dígitos + DV; nunca no
+       formato de uma etiqueta lida. O próximo depois do maior já gerado nesse formato (de qualquer tipo de código, para
+       não repetir um importado; um código de etiqueta importado, `2 00123 …`, não puxa a sequência); passado o 99.999, o
+       primeiro livre, e sem nenhum, `CONFLITO`. Os códigos gerados antes (`2` + o número com 11 dígitos, sequenciais e
+       pequenos) já estavam nesse formato.
+     - **Vendas** (`vendas.controller.ts`): o filtro `pesoDigitado=true` (`filtroVendasSchema`) lista só as vendas com
+       item vivo de `peso_digitado`; o detalhe devolve `origemEntrada` e `pesoDigitado` de cada item. O relatório "Vendas
+       com peso digitado por operador" fica na Fase 5.
+     - `peso_manual` passa às `ACOES_LIBERACAO_VENDA` (o caixa a gera desde o F3-B21; a conferência
+       `eventos.conferencias.json` e o `AcaoLiberacao` do PDV) e sai das `ACOES_LIBERACAO_FASE3`.
+     Testes: `venda-eventos.test.ts` (a fixture `venda.finalizada.balanca.payload.json` que o PDV gera: aplicada sem
+     alerta, as três linhas como vieram, a baixa pela quantidade do item, a liberação `peso_manual` na auditoria, o
+     reenvio `ja_existia`, o filtro "Peso digitado" e o detalhe com a origem e a marca), `produtos.test.ts` (o PLU 123456
+     recusado com o código 5 e aceito com o 6, o código menor que um PLU já cadastrado recusado na empresa e na loja, a
+     edição com o PLU antigo; o layout 6 + 6 recusado na empresa e na loja com a outra herdada; o código interno fora da
+     etiqueta e a sequência que ignora a etiqueta importada), `balanca.spec.ts` e `produtos.spec.ts` do shared.
 
 ## O que ainda não foi feito (Fase 0)
 

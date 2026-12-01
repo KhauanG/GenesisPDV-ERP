@@ -20,8 +20,8 @@ public class ContratosEventosTests
     /// <summary>
     /// Fixtures de payload. As de venda saem da <see cref="FabricaEventos"/> e as de caixa e vasilhame da
     /// <see cref="FabricaEventosCaixa"/> (testes abaixo, Fase 1C, C9), e a forma A do cancelamento da
-    /// <see cref="FabricaEventos.VendaCanceladaFinalizada"/> (C11b); o alerta ainda não tem fábrica no PDV e por enquanto
-    /// só passa pelo zod e pela conferência do hash JCS com o TS.
+    /// <see cref="FabricaEventos.VendaCanceladaFinalizada"/> (C11b), e o alerta da <see cref="FabricaEventos.AlertaCadastro"/>
+    /// (F3-B21).
     /// </summary>
     public static readonly string[] Payloads =
     [
@@ -41,6 +41,8 @@ public class ContratosEventosTests
         "venda.finalizada.cascos.payload.json",
         "venda.finalizada.v2.complementos.payload.json",
         "venda.finalizada.gelada_parcelado.payload.json",
+        "venda.finalizada.lote.payload.json",
+        "venda.finalizada.balanca.payload.json",
     ];
 
     private static readonly Guid Loja = Guid.Parse("01a18752-3782-7bda-ad3c-2d6d1a3d1fa7");
@@ -211,6 +213,79 @@ public class ContratosEventosTests
         var payload = JsonNode.Parse(evento.Payload)!;
         Assert.Equal("parcelado", payload["vendas"]!["tipo_preco"]!.GetValue<string>());
         Assert.All(payload["itens_venda"]!.AsArray(), i => Assert.Null(i!.AsObject()["gelado"]));
+    }
+
+    [Fact]
+    public void Venda_com_lote_gera_a_fixture_do_contrato()
+    {
+        // F3-B20 (PDV 10.8, 10.10): o lote da lista com o id e a validade, o vencido liberado pelo supervisor (a linha
+        // `lote_vencido` do item) e o digitado fora da lista só com o texto. Nenhuma chave nova (v1): as colunas do lote já
+        // estavam no contrato, nulas. A venda da fixture é a que o caixa monta pelas operações.
+        var venda = VendaComLote();
+        var pelasOperacoes = VendaComLotePelasOperacoes();
+        Assert.Equal(
+            venda.Itens.Select(i => (i.Quantidade, i.ValorBruto, i.Lote)),
+            pelasOperacoes.Itens.Select(i => (i.Quantidade, i.ValorBruto, i.Lote)));
+        Assert.Equal(
+            venda.Liberacoes.Select(l => (l.Acao, venda.Itens.Single(i => i.Id == l.ItemVendaId).Sequencia, l.AutorizadoPorId, l.Motivo)),
+            pelasOperacoes.Liberacoes.Select(l => (l.Acao, pelasOperacoes.Itens.Single(i => i.Id == l.ItemVendaId).Sequencia, l.AutorizadoPorId, l.Motivo)));
+
+        var evento = FabricaEventos.VendaFinalizada(venda, venda.EventoFinalizacaoId!.Value);
+
+        Assert.Equal(1, evento.VersaoSchema);
+        AssertMesmoPayload("venda.finalizada.lote.payload.json", evento);
+        var itens = JsonNode.Parse(evento.Payload)!["itens_venda"]!.AsArray();
+        Assert.Equal(
+            [("L-B", "2026-12-05", true), ("L-A", "2026-10-20", true), ("X99", null, false)],
+            itens.Select(i => (i!["lote"]!.GetValue<string>(), i["validade_lote"]?.GetValue<string>(), i["lote_id"] is not null)));
+    }
+
+    [Fact]
+    public void Venda_com_etiqueta_e_peso_digitado_gera_a_fixture_do_contrato()
+    {
+        // F3-B21 (PDV 10.6, 10.7, 10.10): a etiqueta tipo Valor (o valor impresso, a quantidade pela divisão, origem
+        // 'balanca'), a tipo Peso de um produto UN (KG no item) e o peso digitado liberado pelo supervisor (a linha
+        // `peso_manual`, `peso_digitado = true`, `origem_entrada = 'teclado'`). Nenhuma chave nova (v1): as colunas já
+        // estavam no contrato. A venda da fixture é a que o caixa monta pelas operações.
+        var venda = VendaComBalanca();
+        var pelasOperacoes = VendaComBalancaPelasOperacoes();
+        Assert.Equal(
+            venda.Itens.Select(i => (i.Quantidade, i.Unidade, i.PrecoUnitario, i.ValorBruto, i.OrigemPreco, i.OrigemEntrada, i.PesoDigitado, i.CodigoLido)),
+            pelasOperacoes.Itens.Select(i => (i.Quantidade, i.Unidade, i.PrecoUnitario, i.ValorBruto, i.OrigemPreco, i.OrigemEntrada, i.PesoDigitado, i.CodigoLido)));
+        Assert.Equal(
+            venda.Liberacoes.Select(l => (l.Acao, venda.Itens.Single(i => i.Id == l.ItemVendaId).Sequencia, l.AutorizadoPorId, l.Motivo)),
+            pelasOperacoes.Liberacoes.Select(l => (l.Acao, pelasOperacoes.Itens.Single(i => i.Id == l.ItemVendaId).Sequencia, l.AutorizadoPorId, l.Motivo)));
+        Assert.Equal((venda.Total, venda.Troco), (pelasOperacoes.Total, pelasOperacoes.Troco));
+
+        var evento = FabricaEventos.VendaFinalizada(venda, venda.EventoFinalizacaoId!.Value);
+
+        Assert.Equal(1, evento.VersaoSchema);
+        AssertMesmoPayload("venda.finalizada.balanca.payload.json", evento);
+        var itens = JsonNode.Parse(evento.Payload)!["itens_venda"]!.AsArray();
+        Assert.Equal(
+            [("etiqueta", "balanca", false, "15.90"), ("etiqueta", "varejo", false, "123.45"), ("teclado", "varejo", true, "29.93")],
+            itens.Select(i => (i!["origem_entrada"]!.GetValue<string>(), i["origem_preco"]!.GetValue<string>(), i["peso_digitado"]!.GetValue<bool>(),
+                i["valor_bruto"]!.GetValue<string>())));
+    }
+
+    [Fact]
+    public void Alerta_de_cadastro_gera_a_fixture_do_contrato()
+    {
+        // A fábrica do alerta (F3-B21) com os dados da fixture (o aviso de código em dois produtos, SYNC 9.24): o mesmo
+        // payload, agregado `produto` com o id do produto.
+        var produto = Guid.Parse("01a1875c-ef91-7fc1-8a15-544dc5e7ce8a");
+        var evento = FabricaEventos.AlertaCadastro(
+            "ean_duplicado_no_caixa", produto, null,
+            "Código 7891149103102 cadastrado em dois produtos (CERV BRAHMA LT 350ML e CERV BRAHMA LT 350ML CX)",
+            new JsonObject
+            {
+                ["codigo_lido"] = "7891149103102",
+                ["produtos"] = new JsonArray("01a1875c-ef91-7fc1-8a15-544dc5e7ce8a", "01a1875b-4061-7e2a-9e57-4f7aa0ee89ae"),
+            },
+            Guid.CreateVersion7(), Inicio, Maria, Sessao);
+
+        Assert.Equal(("alerta.cadastro", 1, "produto", produto, (Guid?)Maria), (evento.Tipo, evento.VersaoSchema, evento.AgregadoTipo, evento.AgregadoId, evento.UsuarioId));
+        AssertMesmoPayload("alerta.cadastro.payload.json", evento);
     }
 
     [Fact]
@@ -718,6 +793,132 @@ public class ContratosEventosTests
             DescontoTotalPct: null, AcrescimoTotal: 0m, IniciadaEm: Inicio, FinalizadaEm: Inicio.AddMinutes(2),
             DiaOperacional: new DateOnly(2026, 10, 29), EventoFinalizacaoId: Guid.Parse("01a187d4-8192-73a4-95b6-2b3c4d5e6f78"));
         return Venda.Restaurar(estado, itens, pagamentos);
+    }
+
+    private static readonly ProdutoVenda IogurteLote =
+        new(Guid.Parse("01a187e0-1a2b-7c3d-8e4f-5a6b7c8d9e01"), 140, "0140", "IOGURTE NATURAL 170G", "UN", 3.50m) { SolicitaLote = true };
+
+    private static readonly LoteItem LoteB = new(Guid.Parse("01a187e1-0b0b-7b0b-8b0b-0b0b0b0b0b0b"), "L-B", new DateOnly(2026, 12, 5));
+    private static readonly LoteItem LoteA = new(Guid.Parse("01a187e1-0a0a-7a0a-8a0a-0a0a0a0a0a0a"), "L-A", new DateOnly(2026, 10, 20));
+
+    /// <summary>
+    /// A venda da fixture <c>venda.finalizada.lote.payload.json</c> (F3-B20): 2 iogurtes do L-B, 1 do L-A vencido (liberado
+    /// por Carlos) e 1 do lote digitado "X99" (não listado), a 3,50; R$ 14,00 em dinheiro.
+    /// </summary>
+    private static Venda VendaComLote()
+    {
+        var p = IogurteLote;
+        var itens = new List<ItemVenda>
+        {
+            new(Guid.Parse("01a187e2-1111-7111-8111-111111111111"), 1, p.Id, "0140", null, p.Descricao, "UN", false, 2m, 3.50m, 3.50m,
+                OrigemPreco.Varejo, 7.00m, 0m, Inicio, origemEntrada: "teclado", lote: LoteB),
+            new(Guid.Parse("01a187e2-2222-7222-8222-222222222222"), 2, p.Id, "0140", null, p.Descricao, "UN", false, 1m, 3.50m, 3.50m,
+                OrigemPreco.Varejo, 3.50m, 0m, Inicio.AddSeconds(20), origemEntrada: "teclado", lote: LoteA),
+            new(Guid.Parse("01a187e2-3333-7333-8333-333333333333"), 3, p.Id, "0140", null, p.Descricao, "UN", false, 1m, 3.50m, 3.50m,
+                OrigemPreco.Varejo, 3.50m, 0m, Inicio.AddSeconds(40), origemEntrada: "teclado", lote: LoteItem.NaoListado("X99")),
+        };
+        var pagamentos = new List<PagamentoVenda>
+        {
+            new(Guid.Parse("01a187e3-4444-7444-8444-444444444444"), 1, Dinheiro, "Dinheiro", "01", "dinheiro", 14.00m, 20m, 6.00m,
+                StatusPagamento.Aprovado, true, 0m),
+        };
+        var liberacoes = new List<LiberacaoVenda>
+        {
+            new(Guid.Parse("01a187e4-5555-7555-8555-555555555555"), AcaoLiberacao.LoteVencido, itens[1].Id, null, Carlos,
+                "Cliente ciente da validade", Inicio.AddSeconds(15)),
+        };
+        var estado = new EstadoVenda(
+            Id: Guid.Parse("01a187e5-6666-7666-8666-666666666666"), Numero: 128, NumeroExibicao: "L01-C02-000128", LojaId: Loja, CaixaId: Caixa,
+            NumeroCaixa: 2, TerminalId: Terminal, SessaoCaixaId: Sessao, Modo: "balcao", Status: StatusVenda.Finalizada,
+            StatusFiscal: StatusFiscal.NaoAplicavel, OperadorId: Maria, TipoPreco: TipoPrecoVenda.Varejo, DescontoTotal: 0m,
+            DescontoTotalPct: null, AcrescimoTotal: 0m, IniciadaEm: Inicio, FinalizadaEm: Inicio.AddMinutes(2),
+            DiaOperacional: new DateOnly(2026, 10, 29), EventoFinalizacaoId: Guid.Parse("01a187e6-7777-7777-8777-777777777777"));
+        return Venda.Restaurar(estado, itens, pagamentos, liberacoes: liberacoes);
+    }
+
+    /// <summary>A mesma venda pelas operações do caixa: o L-B (2), o L-A vencido com a liberação e o "X99" digitado.</summary>
+    private static Venda VendaComLotePelasOperacoes()
+    {
+        var contexto = new ContextoVenda(Terminal, Loja, 1, Caixa, 2, Sessao);
+        var venda = Venda.Iniciar(Guid.CreateVersion7(), 128, contexto, Maria, Inicio);
+        var iogurte = new ProdutoResolvido(IogurteLote);
+        venda.AdicionarItem(iogurte, 2m, "0140", Inicio, agrupar: true, origemEntrada: "teclado", lote: LoteB);
+        var liberacao = new Liberacao(Carlos, 0m, "Cliente ciente da validade", Inicio.AddSeconds(15));
+        venda.AdicionarItem(iogurte, 1m, "0140", Inicio, agrupar: true, origemEntrada: "teclado", lote: LoteA,
+            autorizacaoVencido: new AutorizacaoVencido(liberacao.Motivo, liberacao));
+        venda.AdicionarItem(iogurte, 1m, "0140", Inicio, agrupar: true, origemEntrada: "teclado", lote: LoteItem.NaoListado(" X99 "));
+        venda.IniciarPagamento();
+        venda.LancarPagamento(new FormaPagamentoInfo(Dinheiro, "Dinheiro", "01", "dinheiro", PermiteTroco: true, AbreGaveta: true), 20m, Inicio);
+        venda.Finalizar(Inicio.AddMinutes(2), Guid.CreateVersion7());
+        return venda;
+    }
+
+    private static readonly ProdutoVenda QueijoBalanca =
+        new(Guid.Parse("01a187f0-1a2b-7c3d-8e4f-5a6b7c8d9e01"), 150, "0150", "QUEIJO COALHO KG", "KG", 39.90m)
+        {
+            BalancaTipo = TipoBalancaProduto.Peso,
+            BalancaPlu = 123,
+        };
+
+    private static readonly ProdutoVenda UnBalanca =
+        new(Guid.Parse("01a187f0-2b3c-7d4e-8f5a-6b7c8d9e0f02"), 151, "0151", "PRODUTO UN DA BALANCA", "UN", 10.00m)
+        {
+            BalancaTipo = TipoBalancaProduto.Peso,
+            BalancaPlu = 456,
+        };
+
+    /// <summary>
+    /// A venda da fixture <c>venda.finalizada.balanca.payload.json</c> (F3-B21): a etiqueta tipo Valor do queijo (R$ 15,90 =
+    /// 0,398 kg a 39,90), a tipo Peso do produto UN (12,345 KG a 10,00 = 123,45) e 0,750 kg do queijo digitado com a
+    /// liberação do Carlos (29,93); R$ 169,28 em dinheiro, 170,00 recebidos.
+    /// </summary>
+    private static Venda VendaComBalanca()
+    {
+        var q = QueijoBalanca;
+        var u = UnBalanca;
+        var itens = new List<ItemVenda>
+        {
+            new(Guid.Parse("01a187f2-1111-7111-8111-111111111111"), 1, q.Id, "2001230015909", null, q.Descricao, "KG", true, 0.398m, 39.90m, 39.90m,
+                OrigemPreco.Balanca, 15.90m, 0m, Inicio, origemEntrada: OrigemEntradaItem.Etiqueta),
+            new(Guid.Parse("01a187f2-2222-7222-8222-222222222222"), 2, u.Id, "2004560123450", null, u.Descricao, "KG", true, 12.345m, 10.00m, 10.00m,
+                OrigemPreco.Varejo, 123.45m, 0m, Inicio.AddSeconds(20), origemEntrada: OrigemEntradaItem.Etiqueta),
+            new(Guid.Parse("01a187f2-3333-7333-8333-333333333333"), 3, q.Id, "0150", null, q.Descricao, "KG", true, 0.750m, 39.90m, 39.90m,
+                OrigemPreco.Varejo, 29.93m, 0m, Inicio.AddSeconds(40), origemEntrada: OrigemEntradaItem.Teclado, pesoDigitado: true),
+        };
+        var pagamentos = new List<PagamentoVenda>
+        {
+            new(Guid.Parse("01a187f3-4444-7444-8444-444444444444"), 1, Dinheiro, "Dinheiro", "01", "dinheiro", 169.28m, 170m, 0.72m,
+                StatusPagamento.Aprovado, true, 0m),
+        };
+        var liberacoes = new List<LiberacaoVenda>
+        {
+            new(Guid.Parse("01a187f4-5555-7555-8555-555555555555"), AcaoLiberacao.PesoManual, itens[2].Id, null, Carlos,
+                "Balança da loja em manutenção", Inicio.AddSeconds(35)),
+        };
+        var estado = new EstadoVenda(
+            Id: Guid.Parse("01a187f5-6666-7666-8666-666666666666"), Numero: 129, NumeroExibicao: "L01-C02-000129", LojaId: Loja, CaixaId: Caixa,
+            NumeroCaixa: 2, TerminalId: Terminal, SessaoCaixaId: Sessao, Modo: "balcao", Status: StatusVenda.Finalizada,
+            StatusFiscal: StatusFiscal.NaoAplicavel, OperadorId: Maria, TipoPreco: TipoPrecoVenda.Varejo, DescontoTotal: 0m,
+            DescontoTotalPct: null, AcrescimoTotal: 0m, IniciadaEm: Inicio, FinalizadaEm: Inicio.AddMinutes(2),
+            DiaOperacional: new DateOnly(2026, 10, 29), EventoFinalizacaoId: Guid.Parse("01a187f6-7777-7777-8777-777777777777"));
+        return Venda.Restaurar(estado, itens, pagamentos, liberacoes: liberacoes);
+    }
+
+    /// <summary>A mesma venda pelas operações do caixa: as duas etiquetas e o peso digitado liberado.</summary>
+    private static Venda VendaComBalancaPelasOperacoes()
+    {
+        var contexto = new ContextoVenda(Terminal, Loja, 1, Caixa, 2, Sessao);
+        var venda = Venda.Iniciar(Guid.CreateVersion7(), 129, contexto, Maria, Inicio);
+        var porValor = LeitorEtiqueta.Ler("2001230015909", ConfiguracaoBalanca.Padrao).Etiqueta!;
+        var porPeso = LeitorEtiqueta.Ler("2004560123450", ConfiguracaoBalanca.Padrao with { PorValor = false }).Etiqueta!;
+        venda.AdicionarEtiqueta(new ProdutoResolvido(QueijoBalanca), porValor, Inicio);
+        venda.AdicionarEtiqueta(new ProdutoResolvido(UnBalanca), porPeso, Inicio);
+        var liberacao = new Liberacao(Carlos, 0m, "Balança da loja em manutenção", Inicio.AddSeconds(35));
+        venda.AdicionarItem(new ProdutoResolvido(QueijoBalanca), 0.750m, "0150", Inicio, agrupar: true, pesoDigitado: new AutorizacaoPeso(liberacao));
+        venda.IniciarPagamento();
+        venda.LancarPagamento(new FormaPagamentoInfo(Dinheiro, "Dinheiro", "01", "dinheiro", PermiteTroco: true, AbreGaveta: true), 170m, Inicio);
+        venda.Finalizar(Inicio.AddMinutes(2), Guid.CreateVersion7());
+        return venda;
     }
 
     /// <summary>A mesma venda pelas operações do caixa: Alt+G na primeira linha, a natural, a água e o crédito em 3×.</summary>

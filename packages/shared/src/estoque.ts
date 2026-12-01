@@ -400,6 +400,69 @@ export function ordenarLotesFefo<T extends Pick<LoteDisponivel, 'loteId' | 'vali
   });
 }
 
+/**
+ * Um lote que pode ser escolhido pelo texto digitado no caixa (PDV 10.10, regras 8, 11 e 15; D76 = F3-Q5 (A); Fase 3,
+ * F3-B20): o id, o código (`produtos_lotes.lote`), a validade e o estoque do lote (nulo = sem estoque).
+ */
+export interface LoteParaTexto {
+  id: string;
+  lote: string;
+  /** `AAAA-MM-DD`; sem validade fica depois de todos os que têm. */
+  validade: string | null;
+  estoqueId: string | null;
+}
+
+/**
+ * A ordem dos lotes no caixa (PDV 10.10, regra 8; ERP 8.2.12): validade crescente, sem validade por último, depois o
+ * código do lote (ordinal, como o `string.CompareOrdinal` do PDV) e, por fim, o id. É a ordem da lista do caixa, do
+ * `Alt+V` e do desempate da escolha pelo texto (`escolherLotePeloTexto`); a divisão FEFO da baixa sem lote
+ * (`ordenarLotesFefo`) desempata só pelo id.
+ */
+export function compararLotesCaixa(
+  a: Pick<LoteParaTexto, 'id' | 'lote' | 'validade'>,
+  b: Pick<LoteParaTexto, 'id' | 'lote' | 'validade'>,
+): number {
+  if (a.validade !== b.validade) {
+    if (a.validade === null) return 1;
+    if (b.validade === null) return -1;
+    return a.validade < b.validade ? -1 : 1;
+  }
+  if (a.lote !== b.lote) return a.lote < b.lote ? -1 : 1;
+  const x = a.id.toLowerCase();
+  const y = b.id.toLowerCase();
+  return x < y ? -1 : x > y ? 1 : 0;
+}
+
+/**
+ * O lote que um texto digitado escolhe (PDV 10.10, regras 11 e 15; D76; F3-B20), o mesmo no caixa (`RegrasLote` do PDV,
+ * entre os lotes da lista) e na nuvem (entre os lotes vivos do produto com `estoque_id` nulo ou igual ao do movimento,
+ * MD 3.6.9). O texto e o código são comparados sem os espaços das pontas e sem diferença de maiúsculas; com mais de um
+ * igual (o índice dos lotes diferencia maiúsculas: "lote7" e "LOTE7" coexistem), vale o de texto exato (depois de
+ * tirar os espaços das pontas); sem ele, ou com mais de um exato (um do estoque e um sem estoque), o do `estoqueId`
+ * antes do sem estoque e, entre os que restam, o primeiro na ordem de `compararLotesCaixa`. A escolha não depende da
+ * ordem da lista recebida: o reprocessamento do mesmo evento baixa o mesmo lote. Nulo = nenhum igual (o lote não
+ * listado, que cai no FEFO). Vetores: `testes/sync/lote.texto.vetores.json` (o PDV roda os mesmos).
+ */
+export function escolherLotePeloTexto<T extends LoteParaTexto>(
+  texto: string,
+  lotes: readonly T[],
+  estoqueId: string | null,
+): T | null {
+  const digitado = texto.trim();
+  if (!digitado) return null;
+  const minusculo = digitado.toLowerCase();
+  const iguais = lotes.filter((l) => l.lote.trim().toLowerCase() === minusculo);
+  if (!iguais.length) return null;
+  const exatos = iguais.filter((l) => l.lote.trim() === digitado);
+  if (exatos.length === 1) return exatos[0]!;
+  const candidatos = exatos.length > 1 ? exatos : iguais;
+  const doEstoque = (l: T) =>
+    estoqueId !== null && l.estoqueId !== null && l.estoqueId.toLowerCase() === estoqueId.toLowerCase()
+      ? 0
+      : 1;
+  return [...candidatos].sort((a, b) => doEstoque(a) - doEstoque(b) || compararLotesCaixa(a, b))[0]!;
+}
+
 /** Uma parte da saída dividida: com o lote, ou a sobra sem lote (`loteId` nulo). Quantidade negativa, 3 casas. */
 export interface ParteSaidaLote {
   loteId: string | null;

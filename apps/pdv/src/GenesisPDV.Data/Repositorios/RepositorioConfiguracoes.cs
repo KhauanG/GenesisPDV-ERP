@@ -1,5 +1,6 @@
 using System.Text.Json;
 using GenesisPDV.Core.Atalhos;
+using GenesisPDV.Core.Vendas;
 using GenesisPDV.Data.Entidades;
 using Microsoft.EntityFrameworkCore;
 
@@ -126,6 +127,39 @@ public static class ChavesConfiguracao
     /// </summary>
     public const string LimitePrecoDigitado = "pdv.limite_preco_digitado";
 
+    /// <summary>
+    /// "Aviso de vencimento" (PDV 27.3; 10.10, regra 14; padrão desligada): ligada, o produto sem "Solicita Lote PDV" avisa
+    /// ao ser incluído se o primeiro lote com saldo está vencido ou vence no prazo de <see cref="AvisoVencimentoDias"/>
+    /// (Fase 3, F3-B20). Fora do <see cref="PadroesBool"/>: o padrão vai em <see cref="AvisoVencimentoPadrao"/>.
+    /// </summary>
+    public const string AvisoVencimento = "pdv.aviso_vencimento";
+
+    public const bool AvisoVencimentoPadrao = false;
+
+    /// <summary>
+    /// "Aviso de vencimento + dias" (PDV 10.8, 27.3; padrão 30): o âmbar da lista dos lotes e do <c>Alt+V</c> vai de hoje
+    /// até hoje + estes dias (10.10, regra 9; F3-B20).
+    /// </summary>
+    public const string AvisoVencimentoDias = "pdv.aviso_vencimento_dias";
+
+    public const int AvisoVencimentoDiasPadrao = 30;
+
+    /// <summary>
+    /// "Tipo de Balança" (PDV 10.6; padrão <c>valor</c>): o valor da etiqueta de balança é R$ com 2 casas (<c>valor</c>) ou
+    /// kg com 3 casas (<c>peso</c>). Com <see cref="BalancaPrefixo"/>, <see cref="BalancaTamanhoCodigo"/> e
+    /// <see cref="BalancaTamanhoValor"/>, o layout da etiqueta em vigor na loja (Fase 3, F3-B21).
+    /// </summary>
+    public const string TipoBalanca = "geral.tipo_balanca";
+
+    /// <summary>O dígito que abre a etiqueta de balança (PDV 10.6; padrão <c>2</c>).</summary>
+    public const string BalancaPrefixo = "geral.balanca_prefixo";
+
+    /// <summary>Dígitos do PLU na etiqueta (PDV 10.6; 4 a 6, padrão 5).</summary>
+    public const string BalancaTamanhoCodigo = "geral.balanca_tamanho_codigo";
+
+    /// <summary>Dígitos do valor ou do peso na etiqueta (PDV 10.6; 5 ou 6, padrão 6).</summary>
+    public const string BalancaTamanhoValor = "geral.balanca_tamanho_valor";
+
     /// <summary>Padrões booleanos do catálogo das chaves de caixa.</summary>
     public static readonly IReadOnlyDictionary<string, bool> PadroesBool = new Dictionary<string, bool>(StringComparer.Ordinal)
     {
@@ -224,6 +258,27 @@ public sealed class RepositorioConfiguracoes(IDbContextFactory<PdvDbContext> fab
             return padrao;
         }
     }
+
+    /// <summary>
+    /// O layout da etiqueta de balança em vigor na loja (PDV 10.6; Fase 3, F3-B21): cada chave da linha da loja ou, sem
+    /// ela, da empresa, com o padrão do catálogo quando falta ou vem fora do tipo. A combinação que não cabe em 13 dígitos
+    /// (código 6 + valor 6, da empresa e da loja misturadas) fica como está: o leitor não a interpreta
+    /// (<see cref="ConfiguracaoBalanca.Valida"/>; 10.10, regra 4).
+    /// </summary>
+    public async Task<ConfiguracaoBalanca> ConfiguracaoBalancaAsync(Guid lojaId, CancellationToken ct = default)
+    {
+        var padrao = ConfiguracaoBalanca.Padrao;
+        var tipo = await ObterTextoAsync(ChavesConfiguracao.TipoBalanca, lojaId, ConfiguracaoBalanca.TipoValor,
+            [ConfiguracaoBalanca.TipoValor, ConfiguracaoBalanca.TipoPeso], ct);
+        var prefixo = await ObterTextoAsync(ChavesConfiguracao.BalancaPrefixo, lojaId, padrao.Prefixo, Digitos, ct);
+        return new ConfiguracaoBalanca(
+            tipo == ConfiguracaoBalanca.TipoValor,
+            prefixo,
+            await ObterInteiroAsync(ChavesConfiguracao.BalancaTamanhoCodigo, lojaId, padrao.TamanhoCodigo, ct),
+            await ObterInteiroAsync(ChavesConfiguracao.BalancaTamanhoValor, lojaId, padrao.TamanhoValor, ct));
+    }
+
+    private static readonly string[] Digitos = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
     /// <summary>Chave inteira; fora do tipo vale o padrão.</summary>
     public async Task<int> ObterInteiroAsync(string chave, Guid lojaId, int padrao, CancellationToken ct = default)

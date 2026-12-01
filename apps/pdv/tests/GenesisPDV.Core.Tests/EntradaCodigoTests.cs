@@ -28,6 +28,24 @@ public class EntradaCodigoTests
         Assert.Equal(decimal.Parse(qtd, System.Globalization.CultureInfo.InvariantCulture), e.Quantidade);
     }
 
+    /// <summary>
+    /// A quantidade digitada (F3-B21; 10.10, regra 6): o <c>qtd*código</c> e o multiplicador pendente (até o <c>1*</c>) a
+    /// marcam, e só o código, não. A etiqueta de balança a recusa e o pesável a usa como peso digitado.
+    /// </summary>
+    [Theory]
+    [InlineData("3*2001230015909", null, true)]
+    [InlineData("1*0440", null, true)]
+    [InlineData("2001230015909", "3", true)]
+    [InlineData("2001230015909", "1", true)]
+    [InlineData("2001230015909", null, false)]
+    public void Com_multiplicador_marca_a_quantidade_digitada(string texto, string? pendente, bool comMultiplicador)
+    {
+        var e = EntradaCodigo.Interpretar(
+            texto, pendente is null ? null : decimal.Parse(pendente, System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Equal(TipoEntrada.Produto, e.Tipo);
+        Assert.Equal(comMultiplicador, e.ComMultiplicador);
+    }
+
     [Fact]
     public void Multiplicador_sozinho_fixa_para_a_proxima_leitura()
     {

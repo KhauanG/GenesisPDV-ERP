@@ -165,6 +165,42 @@ describe('<CamposConfiguracoes>: tolerância da conferência (D47, ajustável pe
   });
 });
 
+describe('<CamposConfiguracoes>: layout da etiqueta de balança (F3-B21; PDV 10.6, 10.10 regra 4)', () => {
+  const CODIGO = 'geral.balanca_tamanho_codigo';
+  const VALOR = 'geral.balanca_tamanho_valor';
+  const itens = ABA_GERAL.filter((i) => i.chave === CODIGO || i.chave === VALOR);
+
+  it('código 6 com o valor 6 não grava (não cabe nos 13 dígitos); código 6 com valor 5 grava', async () => {
+    const u = userEvent.setup();
+    const { chamadas } = simularApi(
+      ...rotasSessao({ permissoes: ['configuracoes.ver', 'configuracoes.editar'] }),
+      ({ url, metodo }) =>
+        url.pathname === '/api/configuracoes'
+          ? metodo === 'GET'
+            ? { corpo: [valor(CODIGO, { valor: 5, padrao: 5 }), valor(VALOR, { valor: 6, padrao: 6 })] }
+            : { corpo: [] }
+          : undefined,
+    );
+    renderizarComSessao(<CamposConfiguracoes itens={itens} />);
+    const codigo = await screen.findByRole('textbox', { name: 'Dígitos do código (PLU)' });
+    await u.clear(codigo);
+    await u.type(codigo, '6');
+    await u.click(screen.getByRole('button', { name: 'Gravar' }));
+    expect(await screen.findAllByText(/não cabem nos 13 dígitos/)).toHaveLength(2);
+    expect(chamadas.some((c) => c.metodo === 'PUT')).toBe(false);
+
+    const valorCampo = screen.getByRole('textbox', { name: 'Dígitos do valor' });
+    await u.clear(valorCampo);
+    await u.type(valorCampo, '5');
+    await u.click(screen.getByRole('button', { name: 'Gravar' }));
+    await waitFor(() => expect(chamadas.some((c) => c.metodo === 'PUT')).toBe(true));
+    expect(chamadas.find((c) => c.metodo === 'PUT')!.corpo).toEqual({
+      lojaId: null,
+      valores: { [CODIGO]: 6, [VALOR]: 5 },
+    });
+  });
+});
+
 describe('<CamposConfiguracoes>: chaves de tipo de produto (F2-B1)', () => {
   /** Mostra a lista guardada do cadastro de produtos, no mesmo QueryClient da tela de configurações. */
   function SondaTipos() {

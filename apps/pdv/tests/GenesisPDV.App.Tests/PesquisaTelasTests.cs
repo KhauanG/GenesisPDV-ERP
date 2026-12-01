@@ -304,5 +304,7 @@ public class PesquisaTelasTests
         public Task<ProdutoVenda?> ObterAsync(Guid produtoId, CancellationToken ct = default) => real.ObterAsync(produtoId, ct);
 
         public Task<ComboResolvido?> ObterComboAsync(Guid kitId, CancellationToken ct = default) => real.ObterComboAsync(kitId, ct);
+
+        public Task<ProdutoResolvido?> ResolverPluAsync(int plu, CancellationToken ct = default) => real.ResolverPluAsync(plu, ct);
     }
 }

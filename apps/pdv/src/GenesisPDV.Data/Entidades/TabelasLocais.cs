@@ -117,9 +117,10 @@ public static class ChavesConfiguracaoTerminal
 /// Chaves de <c>configuracao_terminal</c> que podem aparecer numa tela, no pacote de suporte ou no antes/depois da
 /// auditoria (Central do PDV, bloco G2; README › decisão 67): lista de <b>permitidos</b>, ao lado das
 /// <see cref="ChavesConfiguracaoTerminal.Internas"/>. Toda chave da tabela está em exatamente uma das duas listas
-/// (<c>ChavesTerminalTests</c>); chave fora das duas não é exibida. Os valores são os de <c>ChavesHardware</c> (Hardware),
-/// <c>ChavesPreferencias</c> e <c>ServicoTema</c> (App) e <see cref="Backup.BackupLocal.ChavePastaSecundaria"/>: o Data
-/// não conhece os dois primeiros projetos, e o teste do App confere que os textos são os mesmos.
+/// (<c>ChavesTerminalTests</c>); chave fora das duas não é exibida. Os valores são os de <c>ChavesHardware</c> e
+/// <c>ChavesBalanca</c> (Hardware), <c>ChavesPreferencias</c> e <c>ServicoTema</c> (App) e
+/// <see cref="Backup.BackupLocal.ChavePastaSecundaria"/>: o Data não conhece os dois primeiros projetos, e o teste do App
+/// confere que os textos são os mesmos.
 /// </summary>
 public static class ChavesExibiveis
 {
@@ -132,6 +133,13 @@ public static class ChavesExibiveis
         "gaveta.abre_nos_movimentos",
     ];
 
+    /// <summary>A balança do caixa (PDV 6.5; F3-B22, D129): nada secreto (o modelo, a porta e os parâmetros da serial).</summary>
+    public static IReadOnlyList<string> Balanca { get; } =
+    [
+        "balanca.modelo", "balanca.protocolo", "balanca.porta", "balanca.baud", "balanca.paridade", "balanca.bits", "balanca.timeout_ms",
+        "balanca.peso_minimo_kg",
+    ];
+
     /// <summary>
     /// Parâmetros do próprio caixa (PDV 6.2.2 e 6.8; versão 0.9.1, C17 e Central do PDV, bloco G11): tema, barra de
     /// funções, pesquisa só por números, bloqueio da tela por inatividade e a pasta secundária do backup. O caminho da pasta
@@ -140,7 +148,7 @@ public static class ChavesExibiveis
     public static IReadOnlyList<string> Caixa { get; } =
         ["tela.tema", "tela.barra_funcoes", "pesquisa.somente_numeros", "tela.bloqueio_inatividade_min", Backup.BackupLocal.ChavePastaSecundaria];
 
-    public static readonly IReadOnlySet<string> Todas = new HashSet<string>([.. Hardware, .. Caixa], StringComparer.Ordinal);
+    public static readonly IReadOnlySet<string> Todas = new HashSet<string>([.. Hardware, .. Balanca, .. Caixa], StringComparer.Ordinal);
 
     /// <summary>A chave pode ser exibida (só as da lista; as internas e as desconhecidas, nunca).</summary>
     public static bool Exibivel(string chave) => Todas.Contains(chave) && !ChavesConfiguracaoTerminal.Internas.Contains(chave);

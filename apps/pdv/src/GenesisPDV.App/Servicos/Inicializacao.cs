@@ -98,7 +98,10 @@ public static class Inicializacao
         servicos.AddSingleton<ServicoImpressao>();
         servicos.AddSingleton<GavetaSimulada>();
         servicos.AddSingleton<ServicoGaveta>();
-        servicos.AddSingleton<IBalanca, BalancaSimulada>();
+        // Balança do caixa (PDV 6.5, 10.7; F3-B22, D129): a serial pela configuração local, desligada por padrão; os testes
+        // trocam a fábrica pela da balança simulada pelo `ajustar`.
+        servicos.AddSingleton<FabricaBalanca>(BalancaSerial.Criar);
+        servicos.AddSingleton<BalancaDoTerminal>();
         servicos.AddSingleton<LeitorComoTeclado>();
         // As colunas do cupom seguem o papel configurado (48 no 80 mm, 32 no 58 mm).
         servicos.AddSingleton<IEmissorDocumento>(sp => new EmissorNaoFiscal(() => sp.GetRequiredService<IImpressora>().Colunas));

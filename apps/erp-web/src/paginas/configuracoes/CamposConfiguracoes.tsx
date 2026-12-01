@@ -1,7 +1,11 @@
 import {
   CHAVES_TIPO_PRODUTO,
   CODIGO_TERMINAIS_DESATUALIZADOS,
+  CHAVE_BALANCA_TAMANHO_CODIGO,
+  CHAVE_BALANCA_TAMANHO_VALOR,
   faixaConfiguracao,
+  layoutBalancaCabe,
+  MENSAGEM_LAYOUT_BALANCA,
   temVersaoPdv,
   type ChaveComTerminaisDesatualizados,
   type RespostaTerminaisDesatualizados,
@@ -284,6 +288,18 @@ export function CamposConfiguracoes({
   const ligaVariacoes =
     !lojaId && alteradas.some((i) => i.chave === CHAVE_VARIACOES) && valores[CHAVE_VARIACOES] === true;
   const aoGravar = async () => {
+    // F3-B21 (PDV 10.6; 10.10, regra 4): código 6 + valor 6 não cabe nos 13 dígitos do EAN da etiqueta de balança (o
+    // caixa não leria etiqueta); o valor que vale aqui (o da loja ou o herdado) é conferido antes de gravar, como na API.
+    const codigo = itens.find((i) => i.chave === CHAVE_BALANCA_TAMANHO_CODIGO);
+    const valor = itens.find((i) => i.chave === CHAVE_BALANCA_TAMANHO_VALOR);
+    if (codigo && valor && alteradas.some((i) => i === codigo || i === valor)) {
+      const c = Number(paraCatalogo(codigo.tipo, valores[codigo.chave]));
+      const v = Number(paraCatalogo(valor.tipo, valores[valor.chave]));
+      if (Number.isInteger(c) && Number.isInteger(v) && !layoutBalancaCabe(c, v)) {
+        setErros({ [codigo.chave]: MENSAGEM_LAYOUT_BALANCA, [valor.chave]: MENSAGEM_LAYOUT_BALANCA });
+        return;
+      }
+    }
     if (!ligaVariacoes) return gravar.mutate();
     setConferindo(true);
     try {

@@ -62,6 +62,33 @@ public sealed class CatalogoLocal(IDbContextFactory<PdvDbContext> fabrica, ILogg
     }
 
     /// <summary>
+    /// O produto da etiqueta de balança pelo PLU (PDV 10.6; F3-B21), pelo índice local <c>ix_produtos_balanca_plu</c>: o
+    /// vivo (fora do excluído) com <c>balanca_plu</c> igual, qualquer que seja o <c>balanca_tipo</c> (10.10, regra 5). O
+    /// PLU é único na nuvem; com mais de um no espelho (dado antigo), vale o de menor código. Nulo = nenhum.
+    /// </summary>
+    public async Task<ProdutoResolvido?> ResolverPluAsync(int plu, CancellationToken ct = default)
+    {
+        if (plu <= 0)
+        {
+            return null;
+        }
+
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        var id = await db.Produtos.AsNoTracking()
+            .Where(p => p.ExcluidoEm == null && p.BalancaPlu == plu)
+            .OrderBy(p => p.Codigo)
+            .Select(p => (Guid?)p.Id)
+            .FirstOrDefaultAsync(ct);
+        if (id is not { } produtoId)
+        {
+            return null;
+        }
+
+        var porId = await MontarAsync(db, [produtoId], await LojaAsync(db, ct), ct);
+        return porId.TryGetValue(produtoId, out var produto) ? new ProdutoResolvido(produto) : null;
+    }
+
+    /// <summary>
     /// Pesquisa F2 por nome (PDV 10.3): pelo índice FTS5 <c>produtos_busca</c> (<see cref="IndiceBuscaProdutos"/>; F2-B36)
     /// quando ele está pronto; sem ele (banco antes da abertura que o preenche, reconstrução pendente, FTS5 ausente ou
     /// corrompida), a busca em memória da Fase 1, com as mesmas regras. A FTS5 que falha na consulta marca a reconstrução
@@ -272,6 +299,54 @@ public sealed class CatalogoLocal(IDbContextFactory<PdvDbContext> fabrica, ILogg
             .ToListAsync(ct);
     }
 
+    /// <summary>
+    /// Os lotes que o caixa vê (PDV 10.8, 27.3; 10.10, regra 8; MD 3.6.9; Fase 3, F3-B20): <c>produtos_lotes</c> vivos e
+    /// ativos, sem variação, com <c>estoque_id</c> nulo ou igual ao estoque da loja do terminal, e o saldo de cada um
+    /// no estoque da loja (soma das linhas de <c>saldos_lote</c> dos tipos vendáveis, como o saldo estimado; 0 sem
+    /// linha), com a descrição do produto. Sem o produto, todos (o <c>Alt+V</c>). A regra da lista (o sem estoque zerado
+    /// fica fora) e a ordem são do <see cref="RegrasLote.DaLista"/>, que recebe o <see cref="LotesDaLoja.EstoqueId"/>.
+    /// Sem loja ou sem estoque (a demonstração), vazio.
+    /// </summary>
+    public async Task<LotesDaLoja> LotesAsync(Guid? produtoId = null, CancellationToken ct = default)
+    {
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        var lojaId = await LojaAsync(db, ct);
+        var estoqueId = await db.Lojas.AsNoTracking().Where(l => l.Id == lojaId && l.ExcluidoEm == null).Select(l => (Guid?)l.EstoqueId)
+            .FirstOrDefaultAsync(ct);
+        if (estoqueId is not { } estoque)
+        {
+            return new LotesDaLoja(null, []);
+        }
+
+        var lotes = await db.Set<ProdutoLoteRegistro>().AsNoTracking()
+            .Where(l => l.ExcluidoEm == null && l.Ativo && l.VariacaoId == null && (l.EstoqueId == null || l.EstoqueId == estoque)
+                        && (produtoId == null || l.ProdutoId == produtoId))
+            .ToListAsync(ct);
+        if (lotes.Count == 0)
+        {
+            return new LotesDaLoja(estoque, []);
+        }
+
+        var ids = lotes.Select(l => l.Id).ToList();
+        var naoVendaveis = db.Set<TipoEstoqueRegistro>().Where(t => !t.Vendavel && t.ExcluidoEm == null).Select(t => t.Id);
+        var saldos = (await db.Set<SaldoLoteRegistro>().AsNoTracking()
+                .Where(s => s.EstoqueId == estoque && s.VariacaoId == null && s.ExcluidoEm == null && ids.Contains(s.LoteId)
+                            && !naoVendaveis.Contains(s.TipoEstoqueId))
+                .Select(s => new { s.LoteId, s.Quantidade })
+                .ToListAsync(ct))
+            .GroupBy(s => s.LoteId)
+            .ToDictionary(g => g.Key, g => g.Sum(s => s.Quantidade));
+        var produtos = lotes.Select(l => l.ProdutoId).Distinct().ToList();
+        var nomes = await db.Produtos.AsNoTracking().Where(p => produtos.Contains(p.Id) && p.ExcluidoEm == null)
+            .Select(p => new { p.Id, p.Nome })
+            .ToDictionaryAsync(p => p.Id, p => p.Nome, ct);
+        return new LotesDaLoja(
+            estoque,
+            lotes.Where(l => nomes.ContainsKey(l.ProdutoId))
+                .Select(l => new LoteCaixa(l.Id, l.ProdutoId, l.Lote, l.Validade, l.EstoqueId, saldos.GetValueOrDefault(l.Id), nomes[l.ProdutoId]))
+                .ToList());
+    }
+
     public async Task<ProdutoVenda?> ObterAsync(Guid produtoId, CancellationToken ct = default)
     {
         await using var db = await fabrica.CreateDbContextAsync(ct);
@@ -447,6 +522,11 @@ public sealed class CatalogoLocal(IDbContextFactory<PdvDbContext> fabrica, ILogg
                 // PDV 10.4 (F3-B16): o caixa pede o preço (e, no genérico, a descrição) na inclusão.
                 SolicitaPreco = p.SolicitaPrecoPdv,
                 Generico = p.Generico,
+                // PDV 10.8 (F3-B20): a inclusão abre a lista dos lotes da loja (com o recurso da onda R3).
+                SolicitaLote = p.SolicitaLotePdv,
+                // PDV 10.6, 10.7 (F3-B21): a etiqueta pelo PLU e o peso digitado do pesável (com o recurso da onda R3).
+                BalancaTipo = p.BalancaTipo,
+                BalancaPlu = p.BalancaPlu,
                 FichaTecnica = p.Tipo == TipoProduto.Produzido
                     ? fichas.Where(c => c.ProdutoId == p.Id)
                         .Select(c => new ComponenteFicha(c.ComponenteId, c.ComponenteVariacaoId, c.Quantidade, c.PerdaPct)).ToList()
@@ -538,6 +618,12 @@ public sealed class CatalogoLocal(IDbContextFactory<PdvDbContext> fabrica, ILogg
     private static async Task<Guid?> LojaAsync(PdvDbContext db, CancellationToken ct) =>
         await db.IdentidadeTerminal.AsNoTracking().Select(i => (Guid?)i.LojaId).FirstOrDefaultAsync(ct);
 }
+
+/// <summary>
+/// Os lotes que o caixa vê e o estoque da loja do terminal (PDV 10.8, 27.3; F3-B20): o <see cref="EstoqueId"/> decide a
+/// lista (<see cref="RegrasLote.DaLista"/>) e o desempate do lote digitado (<see cref="RegrasLote.EscolherPeloTexto"/>).
+/// </summary>
+public sealed record LotesDaLoja(Guid? EstoqueId, IReadOnlyList<LoteCaixa> Lotes);
 
 /// <summary>
 /// Grava linhas de espelho já tipadas (upsert por <c>id</c>, MD 4.2): carga de demonstração e testes. O pull real passa

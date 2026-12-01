@@ -87,6 +87,10 @@ public static partial class DescritorAuditoria
         new("acrescimo_total", GrupoAuditoria.Vendas, "deu acréscimo no total da venda", "Acréscimo no total"),
         // F3-B17 (PDV 11.2): o F8, também só com o recurso da onda.
         new("tipo_preco_alterado", GrupoAuditoria.Vendas, "trocou o tipo de preço da venda", "Tipo de preço alterado"),
+        // F3-B20 (PDV 10.8): o lote vencido vendido com o motivo ou a liberação, também só com o recurso da onda.
+        new("lote_vencido_liberado", GrupoAuditoria.Vendas, "vendeu um lote vencido", "Lote vencido liberado"),
+        // F3-B21 (PDV 10.7): o peso digitado do produto pesável, com a permissão ou a liberação, também só com o recurso da onda.
+        new("peso_digitado", GrupoAuditoria.Vendas, "digitou o peso de um item", "Peso digitado"),
         new("cascos_trazidos", GrupoAuditoria.Vendas, "registrou os cascos trazidos", "Cascos trazidos"),
         new("cascos_descontados", GrupoAuditoria.Vendas, "descontou cascos na venda", "Cascos descontados"),
         new("pix_confirmado_manual", GrupoAuditoria.Vendas, "confirmou um PIX à mão", "PIX confirmado à mão"),
@@ -175,8 +179,8 @@ public static partial class DescritorAuditoria
 
     /// <summary>
     /// Os campos do antes/depois que podem aparecer (plano 4.4 e 5.4): as chaves exibíveis do terminal
-    /// (<see cref="ChavesExibiveis"/>: impressora, gaveta, tela, pasta do backup) e os campos de valor e de referência que o
-    /// caixa grava. Fora da lista não aparece, mesmo mascarado: o <c>login_informado</c> (pode ser um PIN digitado no
+    /// (<see cref="ChavesExibiveis"/>: impressora, gaveta, balança, tela, pasta do backup) e os campos de valor e de
+    /// referência que o caixa grava. Fora da lista não aparece, mesmo mascarado: o <c>login_informado</c> (pode ser um PIN digitado no
     /// campo errado), o nome do pagador do PIX, o <c>dinheiro_estimado</c> da sangria recusada (o esperado da gaveta, O3) e
     /// todo campo de outra versão.
     /// </summary>

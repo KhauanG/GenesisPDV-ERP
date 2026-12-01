@@ -108,6 +108,30 @@ describe('<ListaVendas> (ERP 15.4.1, C12)', () => {
     expect(ultima.url.searchParams.get('lojaId')).toBe(CENTRO);
   }, 30_000);
 
+  it('o filtro "Peso digitado" manda pesoDigitado=true à API (F3-B21; PDV 10.7)', async () => {
+    const u = userEvent.setup();
+    const { chamadas } = simularApi(
+      ...rotasSessao({ permissoes: ['vendas.ver'], lojas: [LOJAS[0]!], todasLojas: true }),
+      ({ url }) => (url.pathname === '/api/vendas' ? { corpo: PAGINA } : undefined),
+    );
+    renderizarComSessao(<ListaVendas />, '/vendas');
+    await screen.findByText('L01-C01-000002');
+    expect(chamadas.find((c) => c.url.pathname === '/api/vendas')!.url.searchParams.has('pesoDigitado')).toBe(
+      false,
+    );
+    await u.click(screen.getByRole('combobox', { name: 'Peso digitado' }));
+    await u.click(await screen.findByRole('option', { name: 'Só com peso digitado', hidden: true }));
+    await u.click(screen.getByRole('button', { name: 'Pesquisar' }));
+    await waitFor(() =>
+      expect(
+        chamadas
+          .filter((c) => c.url.pathname === '/api/vendas')
+          .at(-1)!
+          .url.searchParams.get('pesoDigitado'),
+      ).toBe('true'),
+    );
+  }, 30_000);
+
   it('sem a sessão no link, as datas padrão são o dia operacional de hoje', async () => {
     const { chamadas } = simularApi(
       ...rotasSessao({ permissoes: ['vendas.ver'], lojas: [LOJAS[0]!], todasLojas: true }),
@@ -169,6 +193,8 @@ const DETALHE: VendaDetalhe = {
       kitDescricao: null,
       vasilhameItemOrigemId: null,
       lote: null,
+      origemEntrada: 'leitor',
+      pesoDigitado: false,
       cancelado: false,
       canceladoEm: null,
       canceladoPorNome: null,
@@ -219,6 +245,38 @@ describe('<DetalheVenda> (ERP 15.4.2, C12)', () => {
     expect(within(pagamentos).getByText('estornado')).toBeInTheDocument();
     expect(within(pagamentos).getByText('Visa · NSU 123')).toBeInTheDocument();
     expect(screen.queryByText('Lucro')).not.toBeInTheDocument();
+  }, 30_000);
+});
+
+describe('<DetalheVenda> com etiqueta de balança e peso digitado (F3-B21; PDV 10.6, 10.7)', () => {
+  it('o item de peso digitado e o da etiqueta são marcados', async () => {
+    const queijo = {
+      ...DETALHE.itens[0]!,
+      descricao: 'QUEIJO COALHO KG',
+      unidade: 'KG',
+      quantidade: '0.750',
+    };
+    simularApi(...rotasSessao({ permissoes: ['vendas.ver'], lojas: LOJAS, todasLojas: true }), ({ url }) =>
+      url.pathname === `/api/vendas/${VENDA}`
+        ? {
+            corpo: {
+              ...DETALHE,
+              itens: [
+                { ...queijo, id: 'i1', origemEntrada: 'teclado', pesoDigitado: true },
+                { ...queijo, id: 'i2', sequencia: 2, origemEntrada: 'etiqueta', origemPreco: 'balanca' },
+                { ...DETALHE.itens[0]!, id: 'i3', sequencia: 3 },
+              ],
+            } satisfies VendaDetalhe,
+          }
+        : undefined,
+    );
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    const itens = await screen.findByRole('table', { name: 'Itens da venda' });
+    const linhas = within(itens).getAllByRole('row').slice(1);
+    expect(within(linhas[0]!).getByTestId('peso-digitado')).toHaveTextContent('Peso digitado');
+    expect(within(linhas[1]!).getByText('Etiqueta de balança')).toBeInTheDocument();
+    expect(within(linhas[1]!).queryByTestId('peso-digitado')).not.toBeInTheDocument();
+    expect(within(linhas[2]!).queryByTestId('peso-digitado')).not.toBeInTheDocument();
   }, 30_000);
 });
 

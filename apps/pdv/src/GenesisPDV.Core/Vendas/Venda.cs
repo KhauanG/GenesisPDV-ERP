@@ -425,6 +425,22 @@ public sealed class Venda
     /// "Solicita preço" aceita o <paramref name="precoDigitado"/> como o "Solicita preço PDV" (tabela da PDV 10.1). Sem
     /// isso, esse produto continua "Produto sem preço — procure o supervisor".
     /// </param>
+    /// <param name="lote">
+    /// O lote escolhido na lista ou digitado (PDV 10.8; F3-B20): um para a linha toda (com o multiplicador também). A
+    /// regra do vencido, a liberação e o aviso de saldo são da tela (10.10, regras 10 e 13); aqui o texto (até 30) e o
+    /// agrupamento: só com o mesmo lote. Nulo = sem lote, como antes.
+    /// </param>
+    /// <param name="autorizacaoVencido">
+    /// O lote vencido (validade antes de hoje no fuso da loja, 10.10 regra 9) só entra com ela (regra 10): o motivo do
+    /// operador com <c>pdv.venda.vender_vencido</c>, ou a liberação do supervisor, que vira a linha <c>lote_vencido</c>
+    /// do item em <c>liberacoes</c>. A permissão é da tela; aqui, a exigência e a linha.
+    /// </param>
+    /// <param name="pesoDigitado">
+    /// A quantidade do produto pesável veio do teclado (PDV 10.7; 10.10, regras 5 e 6; F3-B21): o item grava
+    /// <c>peso_digitado = true</c> e <c>origem_entrada = 'teclado'</c>, nunca agrupa (a linha pesável não agrupa, 10.2) e,
+    /// com a liberação do supervisor, ganha a linha <c>peso_manual</c> em <c>liberacoes</c>. A permissão
+    /// (<c>pdv.venda.peso_manual</c>) é da tela. Nulo = como antes.
+    /// </param>
     public ItemVenda AdicionarItem(
         ProdutoResolvido resolvido,
         decimal multiplicador,
@@ -434,8 +450,246 @@ public sealed class Venda
         string? origemEntrada = null,
         IReadOnlyCollection<Guid>? complementos = null,
         PrecoDigitado? precoDigitado = null,
-        bool liberaSemPreco = false) =>
-        Atomico(() => AdicionarItemInterno(resolvido, multiplicador, codigoLido, agora, agrupar, origemEntrada, complementos, precoDigitado, liberaSemPreco));
+        bool liberaSemPreco = false,
+        LoteItem? lote = null,
+        AutorizacaoVencido? autorizacaoVencido = null,
+        AutorizacaoPeso? pesoDigitado = null) =>
+        Atomico(() =>
+        {
+            var vencido = ExigirAutorizacaoDoVencido(lote, autorizacaoVencido, agora);
+            if (pesoDigitado is not null)
+            {
+                ExigirPesoDigitado(resolvido?.Produto, (resolvido?.Fator ?? 1m) * multiplicador, pesoDigitado);
+            }
+
+            var item = AdicionarItemInterno(
+                resolvido!, multiplicador, codigoLido, agora, agrupar && pesoDigitado is null,
+                pesoDigitado is null ? origemEntrada : OrigemEntradaItem.Teclado, complementos, precoDigitado, liberaSemPreco, lote);
+            if (pesoDigitado is not null)
+            {
+                item.PesoDigitado = true;
+                if (pesoDigitado.Liberacao is { } liberacaoPeso)
+                {
+                    RegistrarLiberacao(liberacaoPeso, AcaoLiberacao.PesoManual, item.Id, null);
+                }
+            }
+
+            if (vencido && autorizacaoVencido!.Liberacao is { } liberacao)
+            {
+                RegistrarLiberacao(liberacao, AcaoLiberacao.LoteVencido, item.Id, null);
+            }
+
+            return item;
+        });
+
+    /// <summary>
+    /// O lote vencido (validade antes de hoje no fuso da loja, 10.10 regra 9) só entra com a autorização, com o motivo
+    /// (regra 10). Devolve se o lote está vencido.
+    /// </summary>
+    private bool ExigirAutorizacaoDoVencido(LoteItem? lote, AutorizacaoVencido? autorizacaoVencido, DateTimeOffset agora)
+    {
+        var vencido = lote?.Validade is { } validade && RegrasLote.Vencido(validade, RegrasLote.Hoje(agora, _fuso));
+        if (vencido)
+        {
+            var motivo = autorizacaoVencido?.Liberacao?.Motivo ?? autorizacaoVencido?.Motivo;
+            if (string.IsNullOrWhiteSpace(motivo))
+            {
+                throw new RegraNegocioException($"{lote!.Texto} está vencido: a venda precisa da liberação, com o motivo.");
+            }
+
+            if (motivo.Trim().Length > MotivoLiberacaoMaximo)
+            {
+                throw new RegraNegocioException($"Informe o motivo da liberação (até {MotivoLiberacaoMaximo} caracteres).");
+            }
+        }
+
+        return vencido;
+    }
+
+    /// <summary>
+    /// O peso digitado (10.10, regra 6; F3-B21) é só do produto pesável e só com o peso válido: maior que zero, até 3
+    /// casas e até 9.999,999 (a mesma regra do diálogo). A permissão é da tela; aqui a exigência e a linha da liberação.
+    /// </summary>
+    private static void ExigirPesoDigitado(ProdutoVenda? produto, decimal peso, AutorizacaoPeso autorizacao)
+    {
+        ArgumentNullException.ThrowIfNull(produto);
+        if (!produto.Pesavel)
+        {
+            throw new RegraNegocioException($"{produto.Descricao} não é pesável: a quantidade não é peso digitado.");
+        }
+
+        if (RegrasPeso.MotivoPesoInvalido(peso) is { } motivo)
+        {
+            throw new RegraNegocioException(motivo);
+        }
+
+        if (autorizacao.Liberacao is { } liberacao && string.IsNullOrWhiteSpace(liberacao.Motivo))
+        {
+            throw new RegraNegocioException("Informe o motivo da liberação do peso digitado.");
+        }
+    }
+
+    /// <summary>
+    /// Inclui o item lido pela etiqueta de balança (PDV 10.6; 10.10, regras 1 a 3 e 7; Fase 3, F3-B21), sempre numa linha
+    /// nova (nunca agrupa), com <c>origem_entrada = 'etiqueta'</c>, o código no <c>codigo_lido</c> e
+    /// <c>peso_digitado = false</c>. Tipo <b>Valor</b>: o preço é o preço base (o com que a balança imprimiu: o da loja,
+    /// sem ele o do produto, sem promocional nem atacado, também no Atacado do F8), a quantidade é arred3(valor ÷ preço)
+    /// pelo <see cref="Arredondamento"/>, o <c>valor_bruto</c> é o da etiqueta e a linha (<c>origem_preco = 'balanca'</c>)
+    /// nunca é recalculada. Tipo <b>Peso</b>: linha comum, com o peso por quantidade e o preço da 11.3. O produto sem
+    /// unidade fracionável entra com a unidade <c>KG</c> no item (o alerta de cadastro é da tela). O lote vencido segue
+    /// a regra do <see cref="AdicionarItem"/>.
+    /// </summary>
+    public ItemVenda AdicionarEtiqueta(
+        ProdutoResolvido resolvido,
+        EtiquetaLida etiqueta,
+        DateTimeOffset agora,
+        LoteItem? lote = null,
+        AutorizacaoVencido? autorizacaoVencido = null) =>
+        Atomico(() =>
+        {
+            var vencido = ExigirAutorizacaoDoVencido(lote, autorizacaoVencido, agora);
+            var item = IncluirEtiqueta(resolvido, etiqueta, agora, lote);
+            if (vencido && autorizacaoVencido!.Liberacao is { } liberacao)
+            {
+                RegistrarLiberacao(liberacao, AcaoLiberacao.LoteVencido, item.Id, null);
+            }
+
+            return item;
+        });
+
+    /// <summary>A unidade do item da etiqueta quando o produto não é fracionável (10.6: "KG" forçada no item).</summary>
+    public const string UnidadeEtiqueta = "KG";
+
+    /// <summary>
+    /// A recusa do produto pela etiqueta (10.10, regra 3), antes de abrir a venda: combo, com complementos, genérico e
+    /// "Solicita preço PDV" ("Produto não vendido por etiqueta de balança"). Nulo = pode (as demais validações são as da
+    /// inclusão).
+    /// </summary>
+    public static string? MotivoEtiquetaRecusada(ProdutoVenda produto)
+    {
+        ArgumentNullException.ThrowIfNull(produto);
+        return produto.EhKit || produto.Tipo == TipoProduto.ComComplementos || produto.Generico || produto.SolicitaPreco
+            ? $"Produto não vendido por etiqueta de balança ({produto.Descricao})."
+            : null;
+    }
+
+    /// <summary>
+    /// As recusas da etiqueta que não dependem do lote (10.10, regra 3; F3-B21): a etiqueta zerada ("sem valor"/"sem
+    /// peso"), o produto que não vende por etiqueta (<see cref="MotivoEtiquetaRecusada"/>), o não vendável ou de preço
+    /// zero (também no <paramref name="snapshot"/> da primeira inclusão, o preço da venda) e, no tipo Valor, a quantidade
+    /// calculada fora de 0,001 a 9.999,999. A tela confere antes da lista dos lotes (para não pedir a liberação do vencido
+    /// à toa) e a inclusão confere de novo.
+    /// </summary>
+    /// <param name="snapshot">O produto como entrou na venda (nulo = ainda não entrou).</param>
+    public static void ValidarEtiqueta(ProdutoVenda produto, EtiquetaLida etiqueta, ProdutoVenda? snapshot = null)
+    {
+        ArgumentNullException.ThrowIfNull(produto);
+        ArgumentNullException.ThrowIfNull(etiqueta);
+        if (etiqueta.Valor <= 0m)
+        {
+            throw new RegraNegocioException(etiqueta.PorValor ? "Etiqueta de balança sem valor." : "Etiqueta de balança sem peso.");
+        }
+
+        if (MotivoEtiquetaRecusada(produto) is { } recusada)
+        {
+            throw new RegraNegocioException(recusada);
+        }
+
+        ValidarVendavel(produto);
+        if (snapshot is not null)
+        {
+            // O snapshot da primeira inclusão é o preço da venda: o de preço zero nele também não vende por etiqueta.
+            ValidarVendavel(snapshot);
+        }
+
+        var precoBase = (snapshot ?? produto).PrecoBase;
+        if (etiqueta.PorValor)
+        {
+            var quantidade = Arredondamento.Arred3(etiqueta.Valor / precoBase);
+            if (quantidade <= 0m || quantidade > QuantidadeMaxima)
+            {
+                var unidade = produto.Fracionavel ? produto.Unidade : UnidadeEtiqueta;
+                throw new RegraNegocioException(
+                    $"Etiqueta de balança: {etiqueta.Texto} a R$ {NumeroBr.Preco(precoBase)}/{unidade} dá {NumeroBr.Quantidade(quantidade)} {unidade}, fora de 0,001 a 9.999,999.");
+            }
+        }
+        else
+        {
+            ValidarQuantidade(etiqueta.Valor, fracionavel: true);
+        }
+    }
+
+    private ItemVenda IncluirEtiqueta(ProdutoResolvido resolvido, EtiquetaLida etiqueta, DateTimeOffset agora, LoteItem? lote)
+    {
+        ArgumentNullException.ThrowIfNull(resolvido);
+        ArgumentNullException.ThrowIfNull(etiqueta);
+        ExigirStatus(StatusVenda.EmAndamento, "incluir itens");
+        var produto = resolvido.Produto;
+        if (lote is not null && RegrasLote.MotivoTexto(lote.Codigo) is { } motivoLote)
+        {
+            throw new RegraNegocioException(motivoLote);
+        }
+
+        ValidarEtiqueta(produto, etiqueta, _produtos.TryGetValue(produto.Id, out var anterior) ? anterior.Produto : null);
+        var totalAntes = Total;
+        var registrado = Registrar(produto, agora);
+        var precoBase = registrado.Produto.PrecoBase;
+        var unidade = produto.Fracionavel ? produto.Unidade : UnidadeEtiqueta;
+        decimal quantidade;
+        decimal valorBruto;
+        string origemPreco;
+        if (etiqueta.PorValor)
+        {
+            quantidade = Arredondamento.Arred3(etiqueta.Valor / precoBase);
+            valorBruto = etiqueta.Valor;
+            origemPreco = OrigemPreco.Balanca;
+        }
+        else
+        {
+            quantidade = etiqueta.Valor;
+            valorBruto = ValorBrutoValido(quantidade, precoBase);
+            origemPreco = registrado.Produto.Precos?.PrecoVendaLoja is not null ? OrigemPreco.Loja : OrigemPreco.Varejo;
+        }
+
+        ExigirEspacoItens(1);
+        var item = new ItemVenda(
+            id: IdGerador.Novo(),
+            sequencia: ProximaSequencia(),
+            produtoId: produto.Id,
+            codigoLido: etiqueta.Codigo,
+            codigoBarrasId: null,
+            descricao: produto.Descricao,
+            unidade: unidade,
+            fracionavel: true,
+            quantidade: quantidade,
+            precoTabela: precoBase,
+            precoUnitario: precoBase,
+            origemPreco: origemPreco,
+            valorBruto: valorBruto,
+            descontoItem: 0m,
+            incluidoEm: agora,
+            origemEntrada: OrigemEntradaItem.Etiqueta,
+            lote: lote)
+        {
+            PrecoVarejo = precoBase,
+        };
+        _itens.Add(item);
+        AbaterDescontadosPelosDevidos(item, 0m);
+        Recalcular(ajustarDescontoTotalAoTeto: true);
+        ExigirTotalNaoReduzidoComPagamento(totalAntes, "incluir itens");
+        return item;
+    }
+
+    /// <summary>
+    /// O produto do item é pesável (10.10, regra 5) pelo snapshot da primeira inclusão: o <c>F3</c> que aumenta a linha é
+    /// peso digitado (regra 6). A linha da etiqueta não muda de quantidade (regra 7) e o combo e o casco não são pesáveis.
+    /// </summary>
+    public bool Pesavel(ItemVenda item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        return !item.EhEtiqueta && !item.EhKit && !item.EhCasco
+            && _produtos.TryGetValue(item.ProdutoId, out var registrado) && registrado.Produto.Pesavel;
+    }
 
     private ItemVenda AdicionarItemInterno(
         ProdutoResolvido resolvido,
@@ -446,11 +700,17 @@ public sealed class Venda
         string? origemEntrada,
         IReadOnlyCollection<Guid>? complementos,
         PrecoDigitado? precoDigitado,
-        bool liberaSemPreco)
+        bool liberaSemPreco,
+        LoteItem? lote)
     {
         ArgumentNullException.ThrowIfNull(resolvido);
         ExigirStatus(StatusVenda.EmAndamento, "incluir itens");
         var produto = resolvido.Produto;
+        if (lote is not null && RegrasLote.MotivoTexto(lote.Codigo) is { } motivoLote)
+        {
+            throw new RegraNegocioException(motivoLote);
+        }
+
         if (precoDigitado is null)
         {
             ValidarVendavel(produto);
@@ -508,7 +768,7 @@ public sealed class Venda
         var registrado = Registrar(produto, agora, resolvido.Embalagem);
         if (precoDigitado is not null)
         {
-            return IncluirComPrecoDigitado(resolvido, registrado, quantidade, codigoLido, agora, origemEntrada, escolhidos, acrescimo, precoDigitado, totalAntes);
+            return IncluirComPrecoDigitado(resolvido, registrado, quantidade, codigoLido, agora, origemEntrada, escolhidos, acrescimo, precoDigitado, totalAntes, lote);
         }
 
         // O fardo também segue o snapshot: o preço do fardo da primeira inclusão (mesmo código e mesmo fator).
@@ -527,7 +787,9 @@ public sealed class Venda
                 && OrigemPreco.Recalculavel(i.OrigemPreco)
                 && i.DescontoItem == 0m
                 && !i.Gelado
-                && RegrasComplementos.Mesmos(i.Complementos, escolhidos));
+                && RegrasComplementos.Mesmos(i.Complementos, escolhidos)
+                && Equals(i.Lote, lote)
+                && !i.EhEtiqueta);
             if (existente is not null)
             {
                 var novaQuantidade = existente.Quantidade + quantidade;
@@ -560,7 +822,8 @@ public sealed class Venda
             descontoItem: 0m,
             incluidoEm: agora,
             origemEntrada: origemEntrada,
-            complementos: escolhidos)
+            complementos: escolhidos,
+            lote: lote)
         {
             Embalagem = embalagem,
             PrecoVarejo = registrado.Produto.PrecoBase,
@@ -587,7 +850,8 @@ public sealed class Venda
         IReadOnlyList<ComplementoItem> escolhidos,
         decimal acrescimo,
         PrecoDigitado precoDigitado,
-        decimal totalAntes)
+        decimal totalAntes,
+        LoteItem? lote)
     {
         var produto = resolvido.Produto;
         var descricao = precoDigitado.Descricao is { } d ? RegrasPrecoManual.DescricaoGenerico(d) : produto.Descricao;
@@ -610,7 +874,8 @@ public sealed class Venda
             descontoItem: 0m,
             incluidoEm: agora,
             origemEntrada: origemEntrada,
-            complementos: escolhidos)
+            complementos: escolhidos,
+            lote: lote)
         {
             Embalagem = resolvido.Embalagem is { } lida
                 ? registrado.Produto.Precos?.Embalagens?.FirstOrDefault(e => e.CodigoBarrasId == lida.CodigoBarrasId) ?? lida
@@ -773,10 +1038,25 @@ public sealed class Venda
     /// Altera a quantidade do item. O desconto do item fica em R$; ao diminuir a quantidade o % de desconto sobe e é
     /// validado de novo contra o limite do operador (PDV 12.3: "após cada desconto").
     /// </summary>
-    public void AlterarQuantidade(int sequencia, decimal quantidade, decimal limiteOperadorPct) => Atomico(() =>
+    /// <param name="pesoDigitado">
+    /// O aumento da linha pesável pelo teclado (o <c>F3</c> e a janela do item; 10.10, regra 6; F3-B21): a linha passa a
+    /// <c>peso_digitado = true</c> e, com a liberação do supervisor, ganha a linha <c>peso_manual</c>. Diminuir é o
+    /// cancelamento parcial (13.1), sem ele.
+    /// </param>
+    public void AlterarQuantidade(int sequencia, decimal quantidade, decimal limiteOperadorPct, AutorizacaoPeso? pesoDigitado = null) => Atomico(() =>
     {
         ExigirStatus(StatusVenda.EmAndamento, "alterar quantidade");
         var item = ObterItemAtivo(sequencia);
+        if (item.EhEtiqueta)
+        {
+            throw new RegraNegocioException(MensagemQuantidadeEtiqueta);
+        }
+
+        if (pesoDigitado is not null && (!Pesavel(item) || quantidade <= item.Quantidade))
+        {
+            throw new RegraNegocioException("O peso digitado vale só para aumentar a linha do produto pesável.");
+        }
+
         if (item.EhKit)
         {
             throw new RegraNegocioException("Item de combo: para mudar a quantidade, cancele o combo e inclua de novo.");
@@ -811,7 +1091,23 @@ public sealed class Venda
         Recalcular(ajustarDescontoTotalAoTeto: aumentou);
         ExigirTotalNaoReduzidoComPagamento(totalAntes, "alterar a quantidade");
         ExigirLimiteMantido(antes, item, limiteOperadorPct, "diminuir a quantidade");
+        if (pesoDigitado is not null)
+        {
+            if (pesoDigitado.Liberacao is { Motivo: var motivo } && string.IsNullOrWhiteSpace(motivo))
+            {
+                throw new RegraNegocioException("Informe o motivo da liberação do peso digitado.");
+            }
+
+            item.PesoDigitado = true;
+            if (pesoDigitado.Liberacao is { } liberacao)
+            {
+                RegistrarLiberacao(liberacao, AcaoLiberacao.PesoManual, item.Id, null);
+            }
+        }
     });
+
+    /// <summary>A linha da etiqueta de balança não muda de quantidade (10.10, regra 7).</summary>
+    public const string MensagemQuantidadeEtiqueta = "A quantidade é a da etiqueta: cancele o item e bipe de novo.";
 
     /// <summary>Tecla "+"/"−" sozinha: soma ou tira 1 (um fardo, na embalagem) do último item (não vale para itens fracionados).</summary>
     public ItemVenda IncrementarUltimoItem(int delta, decimal limiteOperadorPct)
@@ -823,6 +1119,11 @@ public sealed class Venda
 
         // O casco cobrado entra logo depois do cheio: "+"/"−" vale para o produto, não para o casco.
         var ultimo = ItensAtivos.LastOrDefault(i => !i.EhCasco) ?? throw new RegraNegocioException("Não há item para alterar a quantidade.");
+        if (ultimo.EhEtiqueta)
+        {
+            throw new RegraNegocioException(MensagemQuantidadeEtiqueta);
+        }
+
         if (ultimo.Fracionavel)
         {
             throw new RegraNegocioException("Item vendido por peso/medida: use F3 para informar a quantidade.");
@@ -903,6 +1204,11 @@ public sealed class Venda
                 throw new RegraNegocioException("Item de casco: informe os cascos trazidos no item do produto cheio.");
             }
 
+            if (item.EhEtiqueta)
+            {
+                throw new RegraNegocioException("A linha da etiqueta de balança se cancela inteira: deixe a quantidade em branco.");
+            }
+
             ExigirMultiploDoFator(item, q, "O cancelamento parcial");
             if (item.DescontoItem > 0m || item.DescontoPromocao > 0m)
             {
@@ -932,7 +1238,8 @@ public sealed class Venda
                 grupoPrecoQuantidadeId: item.GrupoPrecoQuantidadeId,
                 quantidadeReferenciaPreco: item.QuantidadeReferenciaPreco,
                 complementos: RegrasComplementos.Copiar(item.Complementos),
-                acrescimoGelada: item.AcrescimoGelada)
+                acrescimoGelada: item.AcrescimoGelada,
+                lote: item.Lote)
             {
                 Embalagem = item.Embalagem,
                 PrecoVarejo = item.PrecoVarejo,
@@ -1569,13 +1876,14 @@ public sealed class Venda
     /// <summary>
     /// A quantidade nova passa pelas regras de formato do <see cref="AlterarQuantidade"/>: maior que zero e até
     /// 9.999,999, no máximo 3 casas, inteira fora do fracionável e múltipla do fator da embalagem (só a de fator maior que
-    /// 1). É a mesma regra que a alteração aplica: quem decide se a redução pede o controle de cancelar item (o
-    /// <c>ServicoVenda</c>) usa esta, e nenhuma redução aceita pelo Core fica fora dele (README do PDV › decisão 88).
+    /// 1). A linha da etiqueta de balança não muda (10.10, regra 7; F3-B21). É a mesma regra que a alteração aplica: quem
+    /// decide se a redução pede o controle de cancelar item (o <c>ServicoVenda</c>) usa esta, e nenhuma redução aceita pelo
+    /// Core fica fora dele (README do PDV › decisão 88).
     /// </summary>
     public static bool QuantidadeAceita(ItemVenda item, decimal quantidade)
     {
         ArgumentNullException.ThrowIfNull(item);
-        return MotivoQuantidadeInvalida(quantidade, item.Fracionavel) is null && MultiploDoFator(item, quantidade);
+        return !item.EhEtiqueta && MotivoQuantidadeInvalida(quantidade, item.Fracionavel) is null && MultiploDoFator(item, quantidade);
     }
 
     private static bool MultiploDoFator(ItemVenda item, decimal quantidade) =>
@@ -1722,6 +2030,12 @@ public sealed class Venda
         if (item.EhKit)
         {
             throw new RegraNegocioException("Item de combo: o preço é o do combo (cancele e inclua de novo).");
+        }
+
+        if (item.OrigemPreco == OrigemPreco.Balanca)
+        {
+            // A etiqueta tipo Valor: o cliente paga o valor impresso e a quantidade saiu dele (10.10, regra 1; F3-B21).
+            throw new RegraNegocioException($"O item {sequencia} é de etiqueta de balança por valor: o valor é o impresso (cancele e bipe de novo).");
         }
 
         if (item.DescontoItem > 0m || item.DescontoPromocao > 0m)

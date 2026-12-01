@@ -124,6 +124,14 @@ export function ListaVendas() {
         opcoes: formas,
       });
     if (treino) filtros.push(treino);
+    // F3-B21 (PDV 10.7): as vendas com item de peso digitado no caixa (o relatório por operador fica na Fase 5).
+    filtros.push({
+      campo: 'pesoDigitado',
+      rotulo: 'Peso digitado',
+      tipo: 'selecao',
+      placeholder: 'Todas',
+      opcoes: [{ value: 'true', label: 'Só com peso digitado' }],
+    });
     filtros.push({
       campo: 'sessaoCaixaId',
       rotulo: 'Sessão de caixa',
@@ -381,6 +389,20 @@ export function DetalheVenda() {
                                 ? ` Item cancelado${i.canceladoPorNome ? ` por ${i.canceladoPorNome}` : ''}`
                                 : ''}
                             </Text>
+                          )}
+                          {(i.pesoDigitado || i.origemEntrada === 'etiqueta') && (
+                            <Group gap={4}>
+                              {i.pesoDigitado && (
+                                <Badge size="xs" color="orange" variant="light" data-testid="peso-digitado">
+                                  Peso digitado
+                                </Badge>
+                              )}
+                              {i.origemEntrada === 'etiqueta' && (
+                                <Badge size="xs" color="gray" variant="light">
+                                  Etiqueta de balança
+                                </Badge>
+                              )}
+                            </Group>
                           )}
                         </Stack>
                       </Table.Td>

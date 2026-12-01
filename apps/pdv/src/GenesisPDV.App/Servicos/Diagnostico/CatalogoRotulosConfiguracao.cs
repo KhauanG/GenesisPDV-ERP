@@ -49,6 +49,15 @@ public static class CatalogoRotulosConfiguracao
         [ChavesConfiguracao.ResumoPorHorario] = "Horário",
     };
 
+    private static readonly Dictionary<string, string> TiposBalanca = new(StringComparer.Ordinal)
+    {
+        [Core.Vendas.ConfiguracaoBalanca.TipoPeso] = "Peso (kg)",
+        [Core.Vendas.ConfiguracaoBalanca.TipoValor] = "Valor (R$)",
+    };
+
+    private static readonly Dictionary<string, string> PrefixosBalanca =
+        Enumerable.Range(0, 10).Select(d => d.ToString(CultureInfo.InvariantCulture)).ToDictionary(d => d, d => d, StringComparer.Ordinal);
+
     /// <summary>Na ordem da tela: o que o caixa usa no dia a dia primeiro (abertura, fechamento, sangria, estoque, venda).</summary>
     public static IReadOnlyList<RotuloRegraLoja> Todos { get; } =
     [
@@ -78,6 +87,14 @@ public static class CatalogoRotulosConfiguracao
         new(ChavesConfiguracao.DescontoCascosMaxSemSupervisor, "Desconto pelos cascos sem supervisor até (R$ por venda)", TipoRegraLoja.Dinheiro, "\"50.00\"", AbaPdv, "sem teto"),
         new(ChavesConfiguracao.AlteraPrecoPdv, "Altera preço no PDV (Ctrl+F6)", TipoRegraLoja.Booleano, "false", AbaPdv),
         new(ChavesConfiguracao.LimitePrecoDigitado, "Limite de preço digitado (acima pede confirmação)", TipoRegraLoja.Dinheiro, "\"9999.99\"", AbaPdv, "sem limite"),
+        // F3-B20 (PDV 10.8, 27.3): o aviso de vencimento do produto sem "Solicita Lote PDV" e o prazo do âmbar dos lotes.
+        new(ChavesConfiguracao.AvisoVencimento, "Aviso de vencimento ao incluir o produto", TipoRegraLoja.Booleano, "false", AbaPdv),
+        new(ChavesConfiguracao.AvisoVencimentoDias, "Aviso de vencimento + dias (lote a vencer em âmbar)", TipoRegraLoja.Inteiro, "30", AbaPdv),
+        // F3-B21 (PDV 10.6): o layout da etiqueta de balança (Configurações › Geral, grupo Balança).
+        new(ChavesConfiguracao.TipoBalanca, "Tipo de balança", TipoRegraLoja.Opcoes, "\"valor\"", AbaGeral, Opcoes: TiposBalanca),
+        new(ChavesConfiguracao.BalancaPrefixo, "Prefixo do EAN de balança", TipoRegraLoja.Opcoes, "\"2\"", AbaGeral, Opcoes: PrefixosBalanca),
+        new(ChavesConfiguracao.BalancaTamanhoCodigo, "Dígitos do código (PLU)", TipoRegraLoja.Inteiro, "5", AbaGeral),
+        new(ChavesConfiguracao.BalancaTamanhoValor, "Dígitos do valor", TipoRegraLoja.Inteiro, "6", AbaGeral),
         new(ChavesConfiguracao.PixManualExigeSupervisor, "PIX manual exige supervisor", TipoRegraLoja.Booleano, "true", AbaPdv),
         new(ChavesConfiguracao.DiasMaxOffline, "Dias máximos offline", TipoRegraLoja.Inteiro, "null", AbaPdv, "sem limite"),
     ];

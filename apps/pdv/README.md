@@ -525,6 +525,11 @@ TM-T88 V/VI) ou **Bematech MP-4200 TH**; sem impressora configurada o caixa **ve
    - **Sobrou documento na fila do Windows** (uma versão antiga do PDV, outro programa, a impressora pausada à mão):
      *Configurações › Impressoras › a impressora › Abrir fila › Impressora › Cancelar todos os documentos* antes de
      religar, senão eles saem todos juntos.
+8. **Balança do caixa** (opcional; F3-B22, D129, decisão 109): as lojas **não** têm balança no caixa, e o padrão é
+   **Nenhuma** (o produto pesável pede o peso digitado, com a permissão). Quando houver uma: na mesma aba, em **Balança do
+   caixa**, o modelo (Toledo Prix, o padrão; Filizola, Urano, Elgin DP ou Genérica), a porta (`COM3`), a velocidade, a
+   paridade e os bits do manual da balança, **F4 Ler peso** com um peso conhecido no prato e **F2 Salvar**. O roteiro
+   completo, com o teste na venda, está em `docs/implantacao/roteiro-balanca-serial.md`.
 
 ## Banco local e migrações
 
@@ -3710,8 +3715,8 @@ resto da 10.3 chegou no F2-B36, decisão 83), a venda de variações (até a Fas
 escolha do lote no caixa (Fase 3: a nuvem baixa o lote por FEFO, D48; a venda com complementos chegou no F3-B15,
 decisão 102; o preço digitado do "Produto genérico" e do "Solicita preço PDV", lacuna da Fase 1 que faltava nesta lista,
 o `Ctrl+F6` e o acréscimo no total, no F3-B16, decisão 103; o serviço avulso `Ctrl+S` fica no backlog, D77), a foto do produto na tela (`pdv.exibe_foto_produto`, decisão 86), agrupamento configurável (`pdv.agrupa_produtos`) e `pdv.desmembra_produto_kit`,
-na Central do PDV (Ctrl+Alt+C ou F11 › 8, aba 3: impressora, gaveta e "Restaurar backup", decisões 61, 63 e 68) o leitor serial, a
-balança, o TEF e a tela, SQLCipher, AppImage e atualização automática (o instalador do Windows e o `.deb` chegaram na implantação I3, decisão 62; o `.deb` saiu da distribuição na decisão 80; a reimpressão e a gestão de vendas chegaram no C11b,
+na Central do PDV (Ctrl+Alt+C ou F11 › 8, aba 3: impressora, gaveta e "Restaurar backup", decisões 61, 63 e 68) o leitor serial, o
+TEF e a tela (a balança serial chegou no F3-B22, decisão 109), SQLCipher, AppImage e atualização automática (o instalador do Windows e o `.deb` chegaram na implantação I3, decisão 62; o `.deb` saiu da distribuição na decisão 80; a reimpressão e a gestão de vendas chegaram no C11b,
 decisão 55; o desconto pelo valor do casco, no C11c, decisão 56). A senha da forma
 (`formas_pagamento.senha_liberacao_hash`) e a do cliente usam o mesmo `VerificadorArgon2` quando as telas chegarem (a
 ordem dos parâmetros do node-argon2 já é tratada).
@@ -4956,3 +4961,249 @@ reimpresso continua o original, com o número do caixa.
        `ContratosEventosTests` gera a fixture `venda.finalizada.gelada_parcelado.payload.json` (v1) e confere que as
        operações do caixa dão as mesmas linhas, e o `venda-eventos.test.ts` da API a aplica (o `conferirSomasVenda` aceita o
        gelado dentro do preço). A matriz de compatibilidade não roda neste bloco: o handler e o protocolo da API não mudaram.
+106. **Critérios de aceite da balança, do peso digitado e do lote escritos antes do código** (F3-B19; PDV 10.10, 10.6–10.8,
+     27.3; MD 3.6.9; D72 = F3-Q1 (B), D76 = F3-Q5 (A)). Só documentação: sem código, sem migração, sem evento e sem
+     versão nova. A Definição de pronto da Fase 3 citava os "critérios 10.10", que não existiam (a PDV ia da 10.9 à 10.11);
+     a seção 10.10 "Critérios de aceite – balança, peso e lote" passa a ter os casos que o F3-B20 (lote, `Alt+V` e a regra
+     da D76 na nuvem) e o F3-B21 (etiqueta, peso digitado, o PLU e o "Gerar código interno") testam, e os do F3-B22
+     (balança serial), que fica fora pela D72. Tudo atrás do recurso da onda R3 (decisão 96): sem ele, o caixa vende como o
+     0.13.0. As regras que a 10.6–10.8 e o plano deixavam em aberto ficaram na tabela da 10.10 (regras 1 a 15), como
+     **decidido pelo dono em 01/12/2026, (A)** (roadmap §16, D126):
+     - **Etiqueta.** Tipo Valor pelo preço com que a balança a imprimiu (o preço base da 11.3: o da loja, sem ele o do
+       produto), qualquer que seja o tipo de preço da venda, sem promocional nem atacado (nem o do F8): um preço menor que
+       o da balança daria uma quantidade maior que a pesada, com baixa e custo a mais na nuvem, e a quantidade dependeria
+       de bipar antes ou depois do F8. A linha `balanca` fica fora de todo recálculo (F8, mix, parcelado, gelada); tipo
+       Peso é uma linha comum. Recusadas: a etiqueta zerada, a quantidade
+       calculada 0,000 ou acima do máximo, o produto de preço zero, o combo, o com complementos, o genérico e o "Solicita
+       preço". A combinação código 6 + valor 6 (14 dígitos) desliga a leitura de etiqueta no caixa, e o ERP e a API a
+       recusam no F3-B21 (que registra essa trava e a do PLU nos READMEs da API e do ERP). A etiqueta vale pelo PLU,
+       qualquer que seja o `balanca_tipo`; a linha não muda de quantidade e não agrupa.
+     - **Peso digitado.** "Pesável" = `balanca_tipo = 'peso'` com unidade fracionável; toda quantidade digitada dele (a
+       inclusão sem quantidade, o multiplicador, o pendente, a pesquisa F2 e o `F3` que aumenta a linha) é peso digitado,
+       com o peso antes da liberação e a auditoria `peso_digitado` sempre; diminuir é o cancelamento parcial da 13.1.
+     - **Lote.** A lista traz os lotes do estoque da loja (mesmo sem saldo: a validade digitada no cadastro) e os sem
+       estoque com saldo diferente de zero, em FEFO com a ordem do ERP 8.2.12; vencido pela data do calendário no fuso
+       da loja (o que vence hoje vende, em âmbar); o operador com `pdv.venda.vender_vencido` (nos perfis padrão, o
+       Gerente e o Administrador) libera só com o motivo, sem ela libera com PIN quem tem `pdv.supervisor` e a permissão
+       (31.3: o PIN do Supervisor de caixa ou do Encarregado é recusado), e a auditoria `lote_vencido_liberado` sai
+       sempre; o texto igual a um lote da lista (sem diferença de maiúsculas) é esse lote, e com mais de um igual (o
+       índice diferencia maiúsculas: "lote7" e "LOTE7") vale o de texto exato, depois o do estoque da loja e por fim a
+       ordem FEFO (validade, código, id); o lote só é pedido no item que o operador inclui; o aviso de saldo soma as
+       linhas do mesmo lote; sem "Solicita lote", com `pdv.aviso_vencimento` ligada, o caixa só avisa. Na nuvem, o texto
+       é comparado do mesmo jeito, com o mesmo desempate (o exato, depois o do estoque do movimento, depois a ordem
+       FEFO), e o reprocessamento baixa o mesmo lote. A D126 do roadmap numera os padrões como a tabela da 10.10 (1 a
+       15), para o dono responder pelo número.
+     - **Exemplos corrigidos.** O código de etiqueta dos exemplos (`2001230015905`, na PDV 10.1, 10.6 e nos critérios da
+       10, e na SYNC 9.7 e 9.24) tinha o DV errado: o certo é `2001230015909` (e `2004560123450` no segundo exemplo da
+       10.6), e o leitor do F3-B21, que confere o DV, recusaria o exemplo. Os critérios usam uma massa inventada (PLU,
+       lotes e datas) e códigos com o DV conferido.
+107. **Lote no caixa e produtos vencidos** (Fase 3, F3-B20; PDV 10.8, 27.3 e os critérios do lote da 10.10; MD 3.6.9;
+     D76, D126 e D127; README da API › decisão 236). Sem migração EF (as colunas `lote_id`, `lote` e `validade_lote` de
+     `itens_venda` já existiam e subiam nulas) e sem versão nova do PDV (vai às lojas na R3, 0.14.0). Tudo só com o recurso
+     da onda R3 (decisão 96): sem ele, o produto com "Solicita Lote PDV" vende sem lista e sem lote, como o 0.13.0, o
+     `Alt+V` bipa e o aviso de vencimento não aparece.
+     - **Core** (`Core/Vendas/Lotes.cs`): `LoteCaixa` (o lote da lista, com o saldo da loja), `LoteItem` (o do item: o da
+       lista com o id e a validade, ou o digitado só com o texto, `NaoListado`), `AutorizacaoVencido` e `RegrasLote`: a
+       lista da regra 8 (`DaLista`: os do estoque da loja e os sem estoque com saldo ≠ 0) na ordem do caixa (`Comparar`:
+       validade, sem validade por último, código ordinal, id), o "hoje" pela data do calendário no fuso da loja (`Hoje`;
+       não o dia operacional), o vencido e o âmbar (regra 9), o texto digitado (`EscolherPeloTexto`, a mesma escolha do
+       `escolherLotePeloTexto` do shared, com os vetores `testes/sync/lote.texto.vetores.json`), o aviso de saldo (regra
+       13) e o do produto sem "Solicita lote" (regra 14). `ItemVenda.Lote` (fixo desde a inclusão): `Venda.AdicionarItem`
+       recebe o lote e a autorização do vencido, agrupa só com o mesmo lote, recusa o texto acima de 30 caracteres e o
+       vencido sem o motivo (a liberação do supervisor vira a linha `lote_vencido` do item em `liberacoes`); o
+       cancelamento parcial leva o lote à linha restante. `ProdutoVenda.SolicitaLote`; `AcaoLiberacao.LoteVencido`;
+       `PermissoesPdv.VenderVencido`.
+     - **Data e Sync**: `CatalogoLocal.LotesAsync` (os lotes vivos e ativos, sem variação, do estoque da loja ou sem
+       estoque, com o saldo do `saldos_lote` no estoque da loja só dos tipos vendáveis e a descrição do produto; sem o
+       produto, os de todos, para o `Alt+V`) e o `solicita_lote_pdv` no produto; o `MapeadorVenda` grava e reidrata o lote
+       do item; a `FabricaEventos` manda `lote_id`, `lote` e `validade_lote` (o digitado só com o texto) no
+       `venda.finalizada` da v1 e da v2, e a fixture `venda.finalizada.lote.payload.json` sai das operações do caixa;
+       `ChavesConfiguracao.AvisoVencimento`/`AvisoVencimentoDias` (padrões do catálogo: desligada e 30) com o rótulo da
+       Central.
+     - **Tela**: o produto com "Solicita Lote PDV" que o operador inclui (o bipe, o `<qtd>*`, a pesquisa F2; depois dos
+       complementos e do preço, que vêm antes) abre a lista (`DialogoLoteViewModel`: ↑/↓, o vencido em vermelho e o que
+       vence no prazo em âmbar, com os dias escritos; o campo do lote digitado; Enter inclui, Esc não inclui nada); um lote
+       para a linha toda, também com o multiplicador; o componente do combo nunca pede lote. O vencido com
+       `pdv.venda.vender_vencido` pede só o motivo (`DialogoMotivoVencidoViewModel`); sem ela, a liberação (PIN e motivo)
+       de quem tem `pdv.supervisor` e a permissão; nos dois, a auditoria `lote_vencido_liberado` (lote, validade, motivo,
+       quem liberou), que sobe só com o recurso (`CatalogosNuvem`, F3-B4). Os avisos (o "Lote não cadastrado", o saldo do
+       lote menor que a soma das linhas dele e o vencimento do produto sem "Solicita lote" com `pdv.aviso_vencimento`) vão
+       numa faixa própria sob a venda (âmbar, ou vermelha no vencido; ícone e texto, nunca só cor), e nunca bloqueiam. O
+       do saldo é refeito quando a quantidade de uma linha com lote muda depois da inclusão (F3 e a janela do item, `+`,
+       `−`, o cancelamento do item; `ServicoVenda.ReavaliarSaldoLoteAsync`, com o saldo de agora): passou, avisa; voltou
+       a caber, o aviso do saldo desse lote sai (os outros avisos ficam até a próxima inclusão). O vencido do `Enter` na
+       lista é decidido pelo relógio de agora (`ServicoVenda.LoteVencido`), não pelo "hoje" de quando a lista abriu: a
+       lista aberta às 23h59 e o `Enter` às 00h01 pedem a liberação, como o Core exige.
+       O `Alt+V` (`DialogoProdutosVencidosViewModel`) lista os lotes da regra 8 de todos os produtos com o produto, a
+       validade, o saldo e os dias, nos filtros V (vencidos), P (vencem no prazo do aviso) e T (todos); só leitura. A
+       linha do item e o cupom mostram "Lote L-B (val. 05/12/2026)" ou "Lote X99 (não cadastrado)". O caixa não agrupa
+       itens pela tela (sem "Agrupa produtos" no caixa ainda); o agrupamento pelo mesmo lote fica no Core para quando
+       entrar.
+     - **Decididos pelo dono em 01/12/2026, (A)** (roadmap §16, D127; e a D130, (A): a liberação do vencido vale para a linha inteira, e aumentar a quantidade dela pelo `F3` ou pelo `+` não pede outra): o `Alt+V` com o filtro "Todos" além dos dois da 27.3 e
+       aberto no "Vencidos"; o `Alt+V` entra na barra pela ordem do padrão (depois do `Ctrl+N`), e com a barra cheia o
+       `Alt+G`, o último pela ordem, fica só na tecla e no F1 (a loja reordena no ERP); o lote achado pelo texto vai só ao
+       movimento (decisão 236 da API). O lote de outro estoque informado pelo caixa vira nulo no item na nuvem, como o
+       plano e a 10.10 (D126) pedem (decisão 236 da API).
+     Testes: `LoteTests` (Core: a lista, a ordem, o fuso às 23h30 e às 00h10, os vetores do shared, o vencido com o motivo
+     e com a liberação, o agrupamento e o cancelamento parcial), `LotesDadosTests` (Data: a consulta da regra 8 com o saldo
+     vendável, o inativo, o excluído e o de variação fora, e a venda que volta com o lote), `ContratosEventosTests` (a
+     fixture nova pelas operações e pelo estado), `LoteTelasTests` (a lista e o digitado, o vencido com o CARLOS e com o
+     motivo, negado à própria MARIA, ao Supervisor de caixa e ao Encarregado, que têm `pdv.supervisor` sem a permissão, o
+     vencido na virada da meia-noite com a lista aberta, o saldo do L-B e do L-C, a soma das linhas do lote e o aviso
+     refeito no F3, no `+` e no `−`, o combo com componente de "Solicita Lote PDV" sem a lista, o `Alt+V` com os
+     filtros, o aviso do requeijão com a chave ligada e nada com ela desligada, e sem o recurso nada disso), `CicloOnlineTests` e
+     `CatalogoRotulosConfiguracaoTests` (as duas chaves), `UsabilidadeTelasTests` (a barra com o `Alt+V`).
+108. **Etiqueta de balança e peso digitado** (Fase 3, F3-B21; PDV 10.6, 10.7 e os critérios da etiqueta e do peso da 10.10;
+     D72 = F3-Q1 (B), D126 e D128; README da API › decisão 237; README do ERP › decisão 93). Sem migração EF (as colunas
+     `origem_entrada`, `peso_digitado` e `codigo_lido` de `itens_venda`, o índice local `ix_produtos_balanca_plu` e as
+     colunas `balanca_tipo`/`balanca_plu` do espelho de produtos já existiam), sem evento novo (o `venda.finalizada` v1
+     já levava as colunas) e sem versão nova (vai às lojas na R3, 0.14.0). Tudo só com o recurso da onda R3 (decisão 96):
+     sem ele, o código de etiqueta sem código exato cai no "Produto não encontrado" e o pesável entra com a quantidade
+     do campo (1 sem multiplicador), sem diálogo nem auditoria, como o 0.13.0. A balança serial (F3-B22) ficava fora pela
+     D72: todo peso do pesável é digitado (até a D129 e a decisão 109, que a trouxeram, desligada por padrão).
+     - **Core** (`Core/Vendas/EtiquetaBalanca.cs`, `Peso.cs`): `ConfiguracaoBalanca` (o layout em vigor; `Valida` recusa
+       o código 6 + valor 6, que não cabe em 13 dígitos, e as faixas fora do catálogo) e o leitor puro `LeitorEtiqueta`
+       (prefixo, PLU, enchimento ignorado, valor/peso com as casas e o DV do EAN-13; `NaoEtiqueta`, `Ilegivel`, `Lida`).
+       `Venda.AdicionarEtiqueta`: sempre uma linha nova, `origem_entrada = 'etiqueta'`, o código no `codigo_lido`; tipo
+       **Valor** pelo preço base do snapshot (o da loja, sem ele o do produto; sem promocional nem atacado, também no
+       Atacado do F8), quantidade = `Arredondamento.Arred3(valor ÷ preço)`, `valor_bruto` = o da etiqueta e
+       `origem_preco = 'balanca'` (nunca recalculada; o `Ctrl+F6` e o `Alt+G` nela são recusados); tipo **Peso** como
+       linha comum (o preço da 11.3 com o peso, recalculável). As recusas da regra 3 (`MotivoEtiquetaRecusada`: combo,
+       com complementos, genérico, "Solicita preço PDV"; e o preço zero, o inativo, a quantidade 0,000 ou acima de
+       9.999,999). O produto sem unidade fracionável entra com `KG` no item (`UnidadeEtiqueta`). A linha da etiqueta não
+       muda de quantidade (`ItemVenda.EhEtiqueta`: `F3`, `+`, `-` e o cancelamento parcial recusados, com
+       `MensagemQuantidadeEtiqueta`; `QuantidadeAceita` falso, para a redução nem pedir o supervisor) e nunca recebe o
+       agrupamento de outra inclusão. O lote vencido da etiqueta segue o `AdicionarItem` (o mesmo
+       `ExigirAutorizacaoDoVencido`). **Peso digitado**: `ProdutoVenda.BalancaTipo`/`BalancaPlu` (no snapshot) e
+       `Pesavel` (`balanca_tipo = 'peso'` com unidade fracionável, regra 5); `AdicionarItem(…, pesoDigitado:
+       AutorizacaoPeso)` marca `peso_digitado = true`, `origem_entrada = 'teclado'`, confere o peso
+       (`RegrasPeso.MotivoPesoInvalido`: > 0, 3 casas, até 9.999,999) e, com a liberação, grava a linha `peso_manual`
+       (`AcaoLiberacao.PesoManual`); `AlterarQuantidade(…, pesoDigitado)` faz o mesmo no aumento da linha pesável
+       (`Venda.Pesavel(item)`); `ItemVenda.PesoDigitado` passou a mudar (e entra no `Atomico`).
+       `EntradaCodigo` diz se a quantidade foi digitada (`ComMultiplicador`: o `qtd*código` e o pendente, até o `1*`).
+       `OrigemEntradaItem` (as constantes de `origem_entrada`; o nome evita o `OrigemEntrada` do leitor de hardware).
+     - **Data e Sync**: `CatalogoLocal.ResolverPluAsync` (o produto vivo pelo `balanca_plu`, pelo índice local; com mais
+       de um no espelho, o de menor código) e o `balanca_tipo`/`balanca_plu` no produto; `RepositorioConfiguracoes
+       .ConfiguracaoBalancaAsync` (as quatro chaves `geral.*balanca*` da loja ou da empresa, cada uma com o padrão do
+       catálogo; a combinação misturada que não cabe fica inválida e o leitor não a lê); `FabricaEventos.AlertaCadastro`
+       (o `alerta.cadastro` v1, agregado `produto`; o `ContratosEventosTests` confere com a fixture do contrato) e
+       `RepositorioCaixa.RegistrarEventoAvulsoAsync` (o evento sozinho no outbox; o terminal em desativação não grava).
+     - **Tela e serviço**: `ServicoVenda.ProcessarEntradaAsync` tenta a etiqueta só sem o código exato (10.2 passo 3),
+       antes do "não encontrado" e da pesquisa só por números: com a quantidade digitada, "a etiqueta já contém a
+       quantidade"; com o DV errado, "Etiqueta de balança ilegível, bipe de novo" com o bipe de erro
+       (`EtiquetaIlegivelException`); o PLU sem produto, "Produto não encontrado: <etiqueta>"; o produto com "Solicita Lote
+       PDV" abre a lista dos lotes com a etiqueta pendente (`InclusaoPendente.Etiqueta`). Depois da inclusão do produto
+       sem unidade fracionável, o `alerta.cadastro` `unidade_nao_fracionavel_balanca`, uma vez por produto enquanto o
+       caixa está aberto (a falha só vai ao log; nunca impede a venda). O pesável (`PedePesoAsync`) pede o peso **antes**
+       dos outros diálogos (a quantidade dos complementos, do preço e do lote é o peso): sem a quantidade digitada, o
+       diálogo "Peso (kg)" (`DialogoPesoViewModel`; o `Enter` da pesquisa F2 também); com ela (`0,750*código`, o pendente),
+       direto. Com `pdv.venda.peso_manual` (`PermissoesPdv.PesoManual`; o Supervisor de caixa, o Encarregado, o Gerente e o
+       Administrador) entra sem PIN; sem ela (o Operador de caixa), a liberação de quem tem `pdv.supervisor` e a permissão,
+       com o produto e o peso no pedido ("Peso digitado — QUEIJO COALHO KG 0,750 kg"). O peso autorizado segue nos
+       diálogos seguintes (`ResultadoEntrada.Peso`, `InclusaoPendente.Peso`). O `F3` e a janela do item que **aumentam** a
+       linha pesável seguem a mesma regra (`PesoExigeLiberacaoException` sem a permissão; liberado, a alteração refeita
+       com a liberação); diminuir é o cancelamento parcial de sempre. A auditoria `peso_digitado` (o produto, o peso ou a
+       quantidade de antes e a nova, quem liberou e o motivo) sai nos dois casos e sobe só com o recurso
+       (`CatalogosNuvem.AcoesAuditoriaFase3`). Os rótulos das quatro chaves da balança na Central (aba 7).
+     - **Decididos pelo dono em 01/12/2026, (A)** (roadmap §16, D128): o peso pedido antes dos outros diálogos; o `Ctrl+F6`
+       recusado na linha da etiqueta tipo Valor; a etiqueta com o multiplicador pendente recusada (o pendente fica, como
+       nas outras recusas); o alerta de unidade uma vez por produto por sessão de caixa (o caixa fechado e reaberto sem
+       reiniciar o programa avisa de novo); as recusas da etiqueta que não dependem do lote (a zerada, o produto sem
+       preço, a quantidade fora da faixa: `Venda.ValidarEtiqueta`) antes da lista dos lotes; o `Ctrl+Enter` da pesquisa F2,
+       citado na regra 6, não existe no caixa (a pesquisa inclui com o `Enter`, e o pesável pede o peso), fica para quando
+       a pesquisa ganhar o "Incluir com qtd".
+     Testes: `BalancaTests` (Core: o leitor com os exemplos da 10.10, o código 4 + valor 5 com o enchimento, o DV e o
+     layout 6 + 6; o tipo Valor com 0,398 e 15,90, o arredondamento meio para cima de 0,3925; o tipo Peso com 63,44 e o da
+     loja; o produto UN com KG; as recusas; a linha que não muda nem agrupa; o preço base com o F8, o atacado sem mínimo
+     e o promocional; o mix, o parcelado, o gelado e o `Ctrl+F6`; o lote vencido; o peso digitado com e sem a liberação,
+     o não pesável, o peso inválido e o `F3` que aumenta e o que diminui), `BalancaTelasTests` (a etiqueta por valor com
+     a ilegível e o bipe, o multiplicador, o PLU sem produto e a zerada; a por peso pela configuração da loja; o produto
+     UN com o alerta uma vez; o código exato com prioridade; o layout 6 + 6; o peso digitado da MARIA com o CARLOS, o Esc,
+     os pesos inválidos, o `F3` que aumenta com a liberação e o `0,500*` com a permissão; o KG `nao_usa` e o peso UN; a
+     pesquisa F2 que pede o peso; sem o recurso, como o 0.13.0), `ContratosEventosTests` (a fixture
+     `venda.finalizada.balanca.payload.json` pelas operações e pelo estado; a do alerta pela fábrica),
+     `CatalogoRotulosConfiguracaoTests` (as quatro chaves).
+109. **Balança serial no caixa: Toledo P03 como padrão, as variantes por um leitor comum, desligada por padrão** (Fase 3,
+     F3-B22; PDV 6.5, 10.7 e os critérios da balança serial da 10.10; D129, decidida pelo dono em 30/11/2026, que
+     substitui a D72 só na balança serial; decisão 108). Sem migração (nem Drizzle nem EF: a configuração fica em
+     `configuracao_terminal`, chave e valor), sem evento novo (o `venda.finalizada` já levava `origem_entrada = 'balanca'`,
+     aceito pela nuvem desde a 1C), sem pacote NuGet novo (o `System.IO.Ports` já era do Hardware) e sem versão nova (vai às
+     lojas na R3, 0.14.0). A balança fica **desligada por padrão** (`ModeloBalanca.Nenhuma`, sem chave gravada): o caixa
+     segue no peso digitado e na etiqueta, como na decisão 108. A leitura na venda só com o recurso da onda R3 (o mesmo
+     portão do peso digitado, `PedePesoAsync`): sem ele, o pesável entra com a quantidade do campo, como o 0.13.0.
+     - **Hardware** (`GenesisPDV.Hardware/Balanca/`): `ConfiguracaoBalancaSerial` (o nome evita a `ConfiguracaoBalanca` do
+       Core, que é o layout da etiqueta; modelo, protocolo, porta, velocidade 2400–115200, paridade, 7 ou 8 bits, tempo de
+       espera 200–5000 ms e peso mínimo 0,001–1 kg, com a `Validar`; sem balança, os campos não importam; o "conforme o
+       modelo" da 6.5 é o `ProtocoloDoModelo`) e `ChavesBalanca` (as oito chaves `balanca.*` em JSON, como as da
+       impressora; o valor desconhecido ou fora da faixa volta ao padrão, a configuração ilegível nunca derruba o caixa).
+       `ProtocolosBalanca`: **um leitor comum com as variações** (D129) — todas pedem com o ENQ (`05h`) e respondem o peso
+       em ASCII com o STX antes (**obrigatório na Toledo e na Filizola**, que sempre o mandam; opcional nas outras); muda o
+       fim do quadro (o ETX na **Toledo P03**, o padrão, e na **Filizola**; o ETX ou o CR na **Urano** e na **Elgin DP**;
+       o ETX, o CR ou o LF no **ENQ genérico**) e o número de dígitos (de 5 a 6, ou a 7 no genérico). O conteúdo: o número
+       sem separador com 3 casas implícitas (`01234` = 1,234 kg) ou com a vírgula ou o ponto (um dígito antes, até 3
+       casas), a unidade `kg` no fim ignorada, o sinal de menos (negativo) e só uma letra repetida (`I` instável, `N`
+       negativo, `S` sobrecarga); qualquer outra coisa é **resposta fora do protocolo** = falha de comunicação (a
+       velocidade, a paridade ou o protocolo errados), com até 20 caracteres imprimíveis da resposta na mensagem. A
+       `BalancaSerial` (atrás da `IPortaSerialLeitura`, a `IPortaSerial` da impressora com a leitura e o descarte da
+       entrada; a do sistema é a `PortaSerialBalancaSistema`, 1 bit de parada, sem controle de fluxo, DTR/RTS ligados)
+       descarta a sobra da entrada, manda o ENQ e lê até fechar o quadro ou passar o tempo de espera; a porta abre na
+       primeira leitura e fica aberta até o `Dispose` (uma pesagem faz várias leituras); a falha fecha a porta. Porta em
+       branco, ausente, ocupada, sem resposta, lixo sem o fim do quadro (64 bytes) e resposta fora do protocolo viram
+       `FalhaBalancaException` (a balança que respondeu sem um quadro do protocolo até o tempo de espera é "fora do
+       protocolo", não "não respondeu"). A `PesagemBalanca`: **2 leituras estáveis iguais seguidas acima do mínimo** = o
+       peso; o igual ou abaixo do mínimo é o prato ainda vazio (a 10.7: "Coloque o produto na balança…" e espera até o
+       tempo de espera), a leitura continua e o produto posto a tempo entra sozinho, sem Enter; só no fim do tempo de
+       espera (`balanca.timeout_ms`, o mesmo do pedido, com **pelo menos duas leituras**, 100 ms entre elas) ele volta com
+       a mensagem do mínimo, e o instável com "Peso instável" (Enter lê de novo); o negativo e a sobrecarga voltam na hora;
+       a falha, `SemComunicacao`. A `BalancaSimulada` passou a devolver o negativo como leitura (antes, a
+       exceção) e uma sequência de leituras, para os testes; nunca é escolhida na tela (só pela fábrica dos testes).
+     - **App**: `BalancaDoTerminal` (a `FabricaBalanca` do DI, que no caixa cria a serial; a pesagem com a configuração
+       gravada ou com a da tela; **uma pesagem de cada vez**: a largada pelo `Esc` no meio de uma leitura segura a porta
+       até a resposta ou o tempo de espera, e a seguinte espera por ela, em vez de achar a porta ocupada e cair no peso
+       digitado à toa; a falha vai ao arquivo de log). O `ServicoHardware` lê e grava a balança junto com a impressora (um
+       commit, a auditoria `editar` de `configuracao_terminal` com as chaves `balanca.*` no antes/depois e "balança …" na
+       descrição); as chaves entram nas `ChavesExibiveis` (o pacote de suporte e o histórico de uso as mostram; nada
+       secreto). Na venda, o pesável sem quantidade (o bipe, o `Enter` da pesquisa F2, o multiplicador vazio) abre
+       **"Balança ─ <produto>"** (`DialogoBalancaViewModel`) com a balança configurada; o diálogo já abre lendo, **sem
+       prender a entrada do código** (o `Esc` no meio da leitura fecha na hora e o próximo bipe é aceito); o peso estável
+       inclui pelo `ServicoVenda.IncluirResolvidoAsync(pesoDaBalanca: true)` (só no pesável, com o recurso e na faixa do
+       peso), com `origem_entrada = 'balanca'`, `peso_digitado = false`, **sem a permissão** `pdv.venda.peso_manual` e sem a
+       auditoria `peso_digitado`; os diálogos seguintes (complementos, preço, lote) levam o peso, como o digitado (D128,
+       1). A falha de comunicação abre o "Peso (kg)" com o motivo no aviso (`DialogoPesoViewModel.Aviso`), com a mesma
+       permissão e a auditoria do F3-B21. O `<qtd>*<código>` e o `F3` que aumenta continuam **peso digitado** mesmo com a
+       balança (10.10, regra 6). Central › 3 Impressora e gaveta: a parte **Balança do caixa** (modelo, que põe o
+       protocolo dele; protocolo; porta, com a lista das portas encontradas; velocidade; paridade; bits; tempo de espera;
+       peso mínimo), o **F4 Ler peso** (uma pesagem com a tela, sem gravar; sem modelo, recusa) e o F2 Salvar; com a
+       balança "Nenhuma", grava só o padrão. O nome da aba não mudou.
+     - **Padrões deste bloco** (pontos que a 6.5, a 10.7 e a 10.10 não fixavam; a D129 decidiu o resto): a sobrecarga
+       (`SSSSS`) tratada como o negativo (mensagem e nova leitura); o tempo de espera conta com pelo menos duas leituras;
+       a resposta fora do protocolo é falha de comunicação (cai no peso digitado) e não "instável"; a inclusão recusada
+       depois do peso lido (a regra do produto) deixa o diálogo aberto com o erro; a sobra da entrada é descartada antes
+       de cada pedido; o negativo volta na hora (o prato com tara errada não melhora esperando), enquanto o mínimo espera
+       o produto até o tempo de espera; o diálogo decide pela `ResultadoPesagem.TentaDeNovo` (o que não pode ser lido de
+       novo vai ao peso digitado). **O quadro cortado nunca vira peso** (a balança no modo de transmissão contínua, ou a
+       resposta atrasada que chega no meio da leitura): na Toledo e na Filizola o que fecha antes do STX desta resposta é
+       pulado, e em todas o peso sem separador pede pelo menos **5 dígitos** (`ProtocolosBalanca.MinimoDigitosPeso`) e o
+       com separador, um dígito antes e até 3 casas; o pedaço (`34`, `,234`) é fora do protocolo, que cai no peso digitado
+       com a permissão, e nunca um peso estável errado sem ela. Nas variantes sem o STX obrigatório (Urano, Elgin DP, ENQ
+       genérico) o pedaço com o mesmo formato do quadro (`2,345` do fim de `12,345`) não se distingue: o roteiro manual
+       manda configurar a balança para responder só ao ENQ (sem a transmissão contínua).
+     - **Não coberto na sessão** (D70): a balança de verdade, o cabo, a porta COM do Windows e os parâmetros de cada
+       modelo; ficam no roteiro manual numerado `docs/implantacao/roteiro-balanca-serial.md`, para quando a loja tiver
+       balança no caixa.
+     Testes: `BalancaSerialTests` (os quadros de cada protocolo, o instável, o negativo e a sobrecarga, as respostas fora
+     do protocolo, o fim do quadro de cada variante, o pedaço de quadro cortado com o ETX antes do quadro completo e o
+     pedaço curto fora do protocolo; a `BalancaSerial` com a porta simulada: o ENQ, a resposta em pedaços, a sobra
+     descartada, o quadro cortado do modo contínuo, a porta aberta uma vez e fechada no `Dispose`, sem resposta, a
+     Toledo sem o STX (fora do protocolo), ocupada, lixo e a porta em branco; a `PesagemBalanca`: 2 leituras iguais, a
+     leitura instável que quebra a sequência, o prato vazio e depois o produto (0,000, 0,000, 0,795, 0,795 = 0,795), o
+     instável até o tempo de espera e com o tempo menor que uma leitura, o mínimo igual (só no fim do tempo de espera) e
+     acima, o negativo, a sobrecarga e a falha; as chaves: o padrão
+     desligado, a ida e volta, o valor fora da faixa; a validação), `BalancaSerialTelasTests` (o peso estável sem
+     permissão com a origem `balanca` no evento; o instável com o Enter; o produto posto depois do bipe, que entra sem
+     Enter; o mínimo e o negativo com o Esc; a inclusão recusada depois do peso lido, com o diálogo aberto e o Enter que
+     pesa de novo; a trava do `pesoDaBalanca` no `ServicoVenda` (o não pesável, a autorização do peso digitado, outra
+     origem, fora da faixa e sem o recurso recusados; o caminho certo sem liberação nem auditoria); o `0,750*código`
+     que não lê a balança; o peso pela lista dos lotes; o Esc no meio da leitura e o bipe seguinte que espera a porta; a
+     falha que cai no peso digitado com o supervisor; sem o recurso, nada é lido; a Central com o F4, o modelo que põe o
+     protocolo, a porta obrigatória, a gravação e a auditoria), `ChavesTerminalTests` (as chaves `balanca.*` exibíveis).

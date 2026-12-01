@@ -34,6 +34,25 @@ public enum TipoResultadoEntrada
     /// Produto genérico ou "Solicita preço PDV", com o recurso da onda: a tela abre o diálogo do preço (PDV 10.4; F3-B16).
     /// </summary>
     InformarPreco,
+
+    /// <summary>Produto com "Solicita Lote PDV", com o recurso da onda: a tela abre a lista dos lotes (PDV 10.8; F3-B20).</summary>
+    EscolherLote,
+
+    /// <summary>
+    /// Produto pesável, com o recurso da onda (PDV 10.7; 10.10, regras 5 e 6; F3-B21): a tela abre "Peso (kg)" (sem a
+    /// quantidade digitada, <see cref="ResultadoEntrada.Multiplicador"/> nulo) ou vai direto à permissão do peso digitado.
+    /// </summary>
+    InformarPeso,
+}
+
+/// <summary>
+/// Os lotes que a tela mostra (PDV 10.8, 27.3; F3-B20): os da regra 8 em ordem, o estoque da loja (o desempate do lote
+/// digitado), o "hoje" no fuso da loja e o prazo do âmbar (<c>pdv.aviso_vencimento_dias</c>). O <see cref="Hoje"/> é o de
+/// quando a lista abriu, só para o destaque: o vencido do <c>Enter</c> é o de agora (<see cref="ServicoVenda.LoteVencido"/>).
+/// </summary>
+public sealed record ListaLotes(IReadOnlyList<LoteCaixa> Lotes, Guid? EstoqueId, DateOnly Hoje, int DiasAviso)
+{
+    public SituacaoValidade Situacao(LoteCaixa lote) => RegrasLote.Situacao(lote?.Validade, Hoje, DiasAviso);
 }
 
 /// <param name="Combo">Combo a montar (<see cref="TipoResultadoEntrada.MontarCombo"/>), com a quantidade em <paramref name="Multiplicador"/>.</param>
@@ -42,6 +61,11 @@ public enum TipoResultadoEntrada
 /// Produto com complementos a escolher (<see cref="TipoResultadoEntrada.EscolherComplementos"/>) ou que pede o preço
 /// (<see cref="TipoResultadoEntrada.InformarPreco"/>).
 /// </param>
+/// <param name="Etiqueta">A etiqueta de balança lida, quando a lista dos lotes abre para ela (PDV 10.6, 10.8; F3-B21).</param>
+/// <param name="Peso">
+/// O peso digitado já autorizado (PDV 10.7; F3-B21), que os diálogos seguintes (complementos, preço, lote) levam até a
+/// inclusão.
+/// </param>
 public sealed record ResultadoEntrada(
     TipoResultadoEntrada Tipo,
     ItemVenda? Item = null,
@@ -49,7 +73,9 @@ public sealed record ResultadoEntrada(
     string? TextoPesquisa = null,
     ComboResolvido? Combo = null,
     string? Codigo = null,
-    ProdutoResolvido? Resolvido = null);
+    ProdutoResolvido? Resolvido = null,
+    EtiquetaLida? Etiqueta = null,
+    AutorizacaoPeso? Peso = null);
 
 public sealed record ResultadoFinalizacao(Venda Venda, long SequenciaEvento, string? TextoCupom, IReadOnlyList<string> Avisos);
 
@@ -172,6 +198,19 @@ public sealed class ServicoVenda(
     /// numa faixa própria; a próxima inclusão o refaz.
     /// </summary>
     public string? AvisoEstoque { get; private set; }
+
+    /// <summary>
+    /// O aviso do lote da última inclusão (PDV 10.8, 27.3; F3-B20): "Lote não cadastrado", o saldo do lote menor que o da
+    /// venda (regra 13) ou o vencimento do produto sem "Solicita Lote PDV" (regra 14). Só avisa; nulo sem aviso. O do
+    /// saldo é refeito quando a quantidade de uma linha com lote muda (<see cref="ReavaliarSaldoLoteAsync"/>).
+    /// </summary>
+    public string? AvisoLote { get; private set; }
+
+    /// <summary>O <see cref="AvisoLote"/> é de um lote vencido (vermelho); senão, âmbar.</summary>
+    public bool AvisoLoteVencido { get; private set; }
+
+    /// <summary>O lote do <see cref="AvisoLote"/> quando ele é o do saldo (regra 13); nulo nos outros avisos.</summary>
+    private Guid? _avisoSaldoDoLote;
 
     /// <summary>
     /// Produtos liberados pelo supervisor para vender sem estoque (29.1, <c>pdv.venda.vender_sem_estoque</c>), cada um
@@ -321,11 +360,25 @@ public sealed class ServicoVenda(
             case TipoEntrada.Incrementar or TipoEntrada.Decrementar:
                 var alterado = await ExecutarAsync(
                     v => v.IncrementarUltimoItem(entrada.Tipo == TipoEntrada.Incrementar ? 1 : -1, Limite), null, ct, (v, item) => Afetados(v, item));
+                await ReavaliarSaldoLoteAsync(alterado, ct);
                 return new ResultadoEntrada(TipoResultadoEntrada.ItemIncluido, alterado);
         }
 
         var codigo = entrada.Codigo!;
         var encontrados = await catalogo.ResolverAsync(codigo, ct);
+        // PDV 10.2 passo 3 (F3-B21): sem o código exato, a etiqueta de balança, antes do "não encontrado" e da pesquisa.
+        if (encontrados.Count == 0 && await LerEtiquetaAsync(codigo, ct) is { } leitura)
+        {
+            if (entrada.ComMultiplicador)
+            {
+                throw new RegraNegocioException(LeitorEtiqueta.MensagemComMultiplicador);
+            }
+
+            return leitura.Situacao == SituacaoLeitura.Ilegivel
+                ? throw new EtiquetaIlegivelException()
+                : await IncluirEtiquetaAsync(leitura.Etiqueta!, ct);
+        }
+
         if (encontrados.Count == 0 && pesquisaSoNumeros && SoDigitos(codigo))
         {
             // O multiplicador digitado ("3*44") vale para o produto escolhido na pesquisa.
@@ -337,21 +390,93 @@ public sealed class ServicoVenda(
             throw new RegraNegocioException($"Produto não encontrado: {codigo}");
         }
 
-        return await IncluirResolvidoAsync(encontrados[0], entrada.Quantidade, codigo, null, ct);
+        return await IncluirResolvidoAsync(encontrados[0], entrada.Quantidade, codigo, null, ct, entrada.ComMultiplicador);
+    }
+
+    /// <summary>
+    /// A etiqueta de balança (PDV 10.6; F3-B21) no layout em vigor na loja (<see cref="RepositorioConfiguracoes.ConfiguracaoBalancaAsync"/>),
+    /// só com o recurso da onda R3 (sem ele, o caixa vende como o 0.13.0: o código segue para o "Produto não encontrado").
+    /// Nulo = não é etiqueta (outro prefixo ou tamanho, ou o layout código 6 + valor 6, que não cabe: 10.10, regra 4).
+    /// </summary>
+    private async Task<LeituraEtiqueta?> LerEtiquetaAsync(string codigo, CancellationToken ct)
+    {
+        if (codigo.Length != LeitorEtiqueta.Tamanho || sessao.Identidade is not { } identidade || !await RecursoDaOndaAsync(ct))
+        {
+            return null;
+        }
+
+        var leitura = LeitorEtiqueta.Ler(codigo, await configuracoes.ConfiguracaoBalancaAsync(identidade.LojaId, ct));
+        return leitura.Situacao == SituacaoLeitura.NaoEtiqueta ? null : leitura;
+    }
+
+    /// <summary>
+    /// O item da etiqueta lida (PDV 10.6; 10.10, regras 1 a 3; F3-B21): o produto pelo PLU (sem ele, "Produto não
+    /// encontrado"), as recusas antes de qualquer diálogo e, no produto com "Solicita Lote PDV", a lista dos lotes (10.10,
+    /// regra 3: o lote segue igual). A quantidade é sempre a da etiqueta.
+    /// </summary>
+    public async Task<ResultadoEntrada> IncluirEtiquetaAsync(EtiquetaLida etiqueta, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(etiqueta);
+        var resolvido = await catalogo.ResolverPluAsync(etiqueta.Plu, ct)
+                        ?? throw new RegraNegocioException($"Produto não encontrado: {etiqueta.Codigo}");
+        if (resolvido.ExigeVariacao && GuardaVariacoes.Motivo(resolvido, await RecusaProdutoComVariacoesAsync(ct)) is { } recusa)
+        {
+            throw new RegraNegocioException(recusa);
+        }
+
+        // As recusas que não dependem do lote (10.10, regra 3) antes da lista dos lotes: a etiqueta zerada ou o produto de
+        // preço zero não chamam o supervisor à toa para liberar o lote vencido. A inclusão confere de novo.
+        var snapshot = Atual is { Aberta: true } venda ? venda.ProdutosRegistrados.FirstOrDefault(p => p.Id == resolvido.Produto.Id) : null;
+        Venda.ValidarEtiqueta(resolvido.Produto, etiqueta, snapshot);
+        if (await PedeLoteAsync(resolvido.Produto, ct))
+        {
+            return new ResultadoEntrada(TipoResultadoEntrada.EscolherLote, Codigo: etiqueta.Codigo, Resolvido: resolvido, Etiqueta: etiqueta);
+        }
+
+        var item = await IncluirAsync(resolvido, 1m, etiqueta.Codigo, OrigemEntradaItem.Etiqueta, ct, etiqueta: etiqueta);
+        return new ResultadoEntrada(TipoResultadoEntrada.ItemIncluido, item);
     }
 
     /// <summary>
     /// Inclui o produto resolvido (código lido ou pesquisa): combo com alternativas devolve <see cref="TipoResultadoEntrada.MontarCombo"/>
     /// para a tela abrir o diálogo; combo sem alternativas entra direto com os padrões (PDV 10.9.1).
     /// </summary>
+    /// <param name="quantidadeDigitada">
+    /// A quantidade veio digitada (<c>qtd*código</c>, o multiplicador pendente, também na pesquisa; o <c>Ctrl+Enter</c> da
+    /// pesquisa ainda não existe no caixa, D128): no produto pesável ela é o peso digitado (10.10, regra 6); sem ela, a
+    /// tela pede o peso.
+    /// </param>
+    /// <param name="peso">O peso digitado já autorizado (a volta da tela depois do peso e da permissão; F3-B21).</param>
+    /// <param name="pesoDaBalanca">
+    /// A <paramref name="quantidade"/> é o peso estável lido na balança do caixa (PDV 10.7; F3-B22): não pede o peso de
+    /// novo nem a permissão, e o item entra com <c>origem_entrada = 'balanca'</c> e <c>peso_digitado = false</c>.
+    /// </param>
     public async Task<ResultadoEntrada> IncluirResolvidoAsync(
         ProdutoResolvido resolvido,
         decimal quantidade,
         string? codigo,
         string? origemEntrada = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool quantidadeDigitada = false,
+        AutorizacaoPeso? peso = null,
+        bool pesoDaBalanca = false)
     {
         ArgumentNullException.ThrowIfNull(resolvido);
+        if (pesoDaBalanca)
+        {
+            // O peso da balança vale só no pesável com o recurso da onda (o mesmo portão do diálogo) e na faixa do peso
+            // digitado (> 0, 3 casas, até 9.999,999; o mínimo da balança já ficou na pesagem); nunca junto do digitado.
+            if (peso is not null || origemEntrada != OrigemEntradaItem.Balanca || !await PedePesoAsync(resolvido.Produto, ct))
+            {
+                throw new RegraNegocioException("Peso da balança: só no produto pesado no caixa.");
+            }
+
+            if (RegrasPeso.MotivoPesoInvalido(quantidade) is { } motivo)
+            {
+                throw new RegraNegocioException(motivo);
+            }
+        }
+
         // F2-B34 (D44): o código de uma variação e o pai com variação ativa, pelo bipe e pela pesquisa, antes de abrir a venda.
         if (resolvido.ExigeVariacao && GuardaVariacoes.Motivo(resolvido, await RecusaProdutoComVariacoesAsync(ct)) is { } recusa)
         {
@@ -371,11 +496,20 @@ public sealed class ServicoVenda(
             return new ResultadoEntrada(TipoResultadoEntrada.ItemIncluido, linhas[0]);
         }
 
+        // PDV 10.7 (F3-B21, F3-B22): o produto pesável, com o recurso da onda, pede o peso antes dos outros diálogos (a
+        // quantidade deles é o peso): o da balança do caixa ou, sem ela, o digitado com a permissão; sem o recurso, entra
+        // com a quantidade do campo, como o 0.13.0.
+        if (peso is null && !pesoDaBalanca && await PedePesoAsync(resolvido.Produto, ct))
+        {
+            return new ResultadoEntrada(TipoResultadoEntrada.InformarPeso, Multiplicador: quantidadeDigitada ? quantidade : null, Codigo: codigo,
+                Resolvido: resolvido);
+        }
+
         // PDV 10.2 (F3-B15): o diálogo dos complementos só com o recurso da onda (o venda.finalizada v2 anunciado no último
         // handshake, F3-B4); sem ele, o produto "com complementos" vende como antes, sem diálogo (D43 até a R3).
         if (RegrasComplementos.TemComplementos(resolvido.Produto) && await ComplementosDisponiveisAsync(ct))
         {
-            return new ResultadoEntrada(TipoResultadoEntrada.EscolherComplementos, Multiplicador: quantidade, Codigo: codigo, Resolvido: resolvido);
+            return new ResultadoEntrada(TipoResultadoEntrada.EscolherComplementos, Multiplicador: quantidade, Codigo: codigo, Resolvido: resolvido, Peso: peso);
         }
 
         // PDV 10.4 (F3-B16): o diálogo do preço do genérico e do "Solicita preço PDV" também só com o recurso da onda (a tela
@@ -385,10 +519,16 @@ public sealed class ServicoVenda(
         // permissão, segue para a recusa "Produto sem preço — procure o supervisor".
         if (PedePrecoNoCaixa(resolvido.Produto) && await RecursoDaOndaAsync(ct))
         {
-            return new ResultadoEntrada(TipoResultadoEntrada.InformarPreco, Multiplicador: quantidade, Codigo: codigo, Resolvido: resolvido);
+            return new ResultadoEntrada(TipoResultadoEntrada.InformarPreco, Multiplicador: quantidade, Codigo: codigo, Resolvido: resolvido, Peso: peso);
         }
 
-        var item = await IncluirAsync(resolvido, quantidade, codigo, origemEntrada, ct);
+        // PDV 10.8 (F3-B20): a lista dos lotes, depois dos complementos e do preço (a tela confere de novo no fim deles).
+        if (await PedeLoteAsync(resolvido.Produto, ct))
+        {
+            return new ResultadoEntrada(TipoResultadoEntrada.EscolherLote, Multiplicador: quantidade, Codigo: codigo, Resolvido: resolvido, Peso: peso);
+        }
+
+        var item = await IncluirAsync(resolvido, quantidade, codigo, origemEntrada, ct, pesoDigitado: peso);
         return new ResultadoEntrada(TipoResultadoEntrada.ItemIncluido, item);
     }
 
@@ -416,6 +556,63 @@ public sealed class ServicoVenda(
     /// </summary>
     public Task<bool> RecursoDaOndaAsync(CancellationToken ct = default) =>
         repositorioCaixa.RecursoDisponivelAsync(Sync.Push.RecursoNuvem.OndaR3.Tipo, Sync.Push.RecursoNuvem.OndaR3.Versao, ct);
+
+    /// <summary>
+    /// A inclusão pede o lote (PDV 10.8; 10.10, regra 12; F3-B20): o produto com "Solicita Lote PDV" que o operador inclui
+    /// (fora do combo), só com o recurso da onda R3 (a tela grava a auditoria <c>lote_vencido_liberado</c> e a liberação
+    /// <c>lote_vencido</c>); sem ele, vende sem lote, como o 0.13.0 (a nuvem baixa pelo FEFO, D48).
+    /// </summary>
+    public async Task<bool> PedeLoteAsync(ProdutoVenda produto, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(produto);
+        return produto.SolicitaLote && !produto.EhKit && await RecursoDaOndaAsync(ct);
+    }
+
+    /// <summary>
+    /// A inclusão pede o peso (PDV 10.7; 10.10, regras 5 e 6; F3-B21): o produto pesável (<c>balanca_tipo = 'peso'</c> com
+    /// unidade fracionável), fora do combo, só com o recurso da onda R3 (a tela grava a auditoria <c>peso_digitado</c> e a
+    /// liberação <c>peso_manual</c>); sem ele, entra com a quantidade do campo, como o 0.13.0. Com a balança do caixa
+    /// configurada (F3-B22, D129), a tela lê o peso nela; sem ela ou com a falha de comunicação, o peso é digitado.
+    /// </summary>
+    public async Task<bool> PedePesoAsync(ProdutoVenda produto, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(produto);
+        return produto.Pesavel && !produto.EhKit && await RecursoDaOndaAsync(ct);
+    }
+
+    /// <summary>O operador logado digita o peso sem PIN (<c>pdv.venda.peso_manual</c>; 10.10, regra 6).</summary>
+    public bool DigitaPeso => sessao.Operador?.Tem(PermissoesPdv.PesoManual) == true;
+
+    /// <summary>"Hoje" para o vencimento (10.10, regra 9): a data do calendário no fuso da loja, no relógio corrigido.</summary>
+    public DateOnly Hoje => RegrasLote.Hoje(relogio.Agora, Fuso);
+
+    /// <summary>
+    /// O lote está vencido agora (10.10, regras 9 e 10), pelo <see cref="Hoje"/> do relógio e não pelo da lista aberta:
+    /// a lista aberta às 23h59 e o <c>Enter</c> às 00h01 pedem a liberação, como o Core (<c>Venda.AdicionarItem</c>) exige.
+    /// </summary>
+    public bool LoteVencido(LoteItem lote) => RegrasLote.Vencido(lote?.Validade, Hoje);
+
+    /// <summary>O operador logado vende o lote vencido só com o motivo (<c>pdv.venda.vender_vencido</c>; regra 10).</summary>
+    public bool VendeVencido => sessao.Operador?.Tem(PermissoesPdv.VenderVencido) == true;
+
+    /// <summary>Os lotes do produto para a lista da inclusão (regra 8), em ordem.</summary>
+    public Task<ListaLotes> LotesDoProdutoAsync(Guid produtoId, CancellationToken ct = default) => ListaLotesAsync(produtoId, ct);
+
+    /// <summary>Os lotes de todos os produtos para o <c>Alt+V</c> Produtos vencidos (PDV 27.3; regra 8), em ordem.</summary>
+    public Task<ListaLotes> LotesDaLojaAsync(CancellationToken ct = default) => ListaLotesAsync(null, ct);
+
+    private async Task<ListaLotes> ListaLotesAsync(Guid? produtoId, CancellationToken ct)
+    {
+        var daLoja = await formas.LotesAsync(produtoId, ct);
+        var lista = daLoja.EstoqueId is { } estoque ? RegrasLote.DaLista(daLoja.Lotes, estoque) : [];
+        return new ListaLotes(lista, daLoja.EstoqueId, Hoje, await DiasAvisoVencimentoAsync(ct));
+    }
+
+    /// <summary><c>pdv.aviso_vencimento_dias</c> da loja (padrão 30; o catálogo aceita de 1 a 365).</summary>
+    private async Task<int> DiasAvisoVencimentoAsync(CancellationToken ct) =>
+        sessao.Identidade is { } identidade
+            ? Math.Clamp(await configuracoes.ObterInteiroAsync(ChavesConfiguracao.AvisoVencimentoDias, identidade.LojaId, ChavesConfiguracao.AvisoVencimentoDiasPadrao, ct), 1, 365)
+            : ChavesConfiguracao.AvisoVencimentoDiasPadrao;
 
     /// <summary>
     /// <c>Ctrl+F6</c> (PDV 10.5; F3-B16): <c>pdv.altera_preco_pdv</c> ligada na loja e o recurso da onda; senão a ação não
@@ -460,6 +657,7 @@ public sealed class ServicoVenda(
         CancellationToken ct = default)
     {
         var agora = relogio.Agora;
+        LimparAvisoLote();
         await AbrirVendaSeNecessarioAsync(v => Afetados(v, v.AdicionarCombo(combo, escolhas, quantidade, codigoLido, agora)), ct);
         return await ExecutarAsync(
             v => v.AdicionarCombo(combo, escolhas, quantidade, codigoLido, agora, origemEntrada), null, ct, (v, linhas) => Afetados(v, linhas));
@@ -562,6 +760,10 @@ public sealed class ServicoVenda(
 
     /// <param name="complementos">As opções do diálogo dos complementos (F3-B15); nulo = sem complementos, como antes.</param>
     /// <param name="precoDigitado">O do diálogo do preço (PDV 10.4; F3-B16), com a auditoria <c>preco_alterado</c>.</param>
+    /// <param name="lote">
+    /// O lote da lista (com o <paramref name="loteDaLista"/>, para o aviso do saldo) ou o digitado fora dela (PDV 10.8;
+    /// F3-B20). O vencido exige a <paramref name="autorizacaoVencido"/> e grava a auditoria <c>lote_vencido_liberado</c>.
+    /// </param>
     public async Task<ItemVenda> IncluirAsync(
         ProdutoResolvido produto,
         decimal quantidade,
@@ -569,21 +771,232 @@ public sealed class ServicoVenda(
         string? origemEntrada = null,
         CancellationToken ct = default,
         IReadOnlyCollection<Guid>? complementos = null,
-        PrecoDigitado? precoDigitado = null)
+        PrecoDigitado? precoDigitado = null,
+        LoteItem? lote = null,
+        LoteCaixa? loteDaLista = null,
+        AutorizacaoVencido? autorizacaoVencido = null,
+        EtiquetaLida? etiqueta = null,
+        AutorizacaoPeso? pesoDigitado = null)
     {
+        ArgumentNullException.ThrowIfNull(produto);
         var agora = relogio.Agora;
+        LimparAvisoLote();
+        // O peso sem PIN (10.10, regra 6) só vale para quem tem pdv.venda.peso_manual; o supervisor vem pela liberação.
+        if (pesoDigitado is { Liberacao: null } && !DigitaPeso)
+        {
+            throw new RegraNegocioException("Peso digitado: a inclusão precisa da liberação de quem tem a permissão de digitar o peso.");
+        }
+
+        if (etiqueta is not null && (pesoDigitado is not null || precoDigitado is not null || complementos is not null))
+        {
+            throw new RegraNegocioException(LeitorEtiqueta.MensagemComMultiplicador);
+        }
+
         // O preço do produto sem preço (10.1) é do operador com pdv.venda.alterar_preco: conferido aqui, no logado agora.
         var liberaSemPreco = precoDigitado is not null && LiberaSemPreco;
-        await AbrirVendaSeNecessarioAsync(
-            v => Afetados(v, v.AdicionarItem(
-                produto, quantidade, codigoLido, agora, complementos: complementos, precoDigitado: precoDigitado, liberaSemPreco: liberaSemPreco)), ct);
-        Func<Venda, ItemVenda, IReadOnlyList<RegistroAuditoria>>? auditoria =
-            precoDigitado is null ? null : (_, item) => [AuditoriaPrecoDigitado(item, produto.Produto)];
-        return await ExecutarAsync(
-            v => v.AdicionarItem(
+        // O motivo sem PIN (regra 10) só vale para quem tem pdv.venda.vender_vencido; o supervisor vem pela liberação.
+        if (autorizacaoVencido is { Liberacao: null } && !VendeVencido)
+        {
+            throw new RegraNegocioException("Lote vencido: a venda precisa da liberação de quem tem a permissão de vender vencido.");
+        }
+
+        ItemVenda Adicionar(Venda v) => etiqueta is not null
+            ? v.AdicionarEtiqueta(produto, etiqueta, agora, lote, autorizacaoVencido)
+            : v.AdicionarItem(
                 produto, quantidade, codigoLido, agora, origemEntrada: origemEntrada, complementos: complementos, precoDigitado: precoDigitado,
-                liberaSemPreco: liberaSemPreco),
-            auditoria, ct, (v, item) => Afetados(v, item));
+                liberaSemPreco: liberaSemPreco, lote: lote, autorizacaoVencido: autorizacaoVencido, pesoDigitado: pesoDigitado);
+
+        await AbrirVendaSeNecessarioAsync(v => Afetados(v, Adicionar(v)), ct);
+        var vencido = lote?.Validade is { } validade && RegrasLote.Vencido(validade, RegrasLote.Hoje(agora, Fuso));
+        Func<Venda, ItemVenda, IReadOnlyList<RegistroAuditoria>>? auditoria = precoDigitado is null && !vencido && pesoDigitado is null
+            ? null
+            : (_, item) =>
+            [
+                .. precoDigitado is null ? [] : new[] { AuditoriaPrecoDigitado(item, produto.Produto) },
+                .. vencido ? new[] { AuditoriaLoteVencido(item, lote!, autorizacaoVencido!) } : [],
+                .. pesoDigitado is null ? [] : new[] { AuditoriaPesoDigitado(item, item.Quantidade, null, pesoDigitado) },
+            ];
+        var incluido = await ExecutarAsync(Adicionar, auditoria, ct, (v, item) => Afetados(v, item));
+        await AvisarLoteAsync(incluido, produto.Produto, loteDaLista, ct);
+        if (etiqueta is not null && !produto.Produto.Fracionavel)
+        {
+            await AvisarUnidadeNaoFracionavelAsync(produto.Produto, etiqueta, ct);
+        }
+
+        return incluido;
+    }
+
+    /// <summary>
+    /// <c>peso_digitado</c> (PDV 10.7; 10.10, regra 6; F3-B21): o produto, o peso (na inclusão) ou a quantidade de antes e a
+    /// nova (no <c>F3</c> que aumenta) e quem liberou (nulo quando o operador tem <c>pdv.venda.peso_manual</c>), com o motivo
+    /// da liberação. Sobe no lote de auditoria com o recurso da onda (<c>CatalogosNuvem.AcoesAuditoriaFase3</c>).
+    /// </summary>
+    private RegistroAuditoria AuditoriaPesoDigitado(ItemVenda item, decimal quantidade, decimal? antes, AutorizacaoPeso autorizacao) =>
+        new("peso_digitado", Operador.Id, "itens_venda", item.Id,
+            antes is { } a
+                ? $"Peso digitado no item {item.Sequencia} ({item.Descricao}): de {NumeroBr.Quantidade(a)} para {NumeroBr.Quantidade(quantidade)} {item.Unidade}"
+                : $"Peso digitado de {NumeroBr.Quantidade(quantidade)} {item.Unidade} no item {item.Sequencia} ({item.Descricao})",
+            AutorizadoPorId: autorizacao.Liberacao?.SupervisorId,
+            Localizacao: "PDV › Peso digitado",
+            Motivo: autorizacao.Liberacao?.Motivo.Trim(),
+            Antes: antes is { } anterior ? new JsonObject { ["quantidade"] = FormatoProtocolo.Quantidade(anterior) }.ToJsonString() : null,
+            Depois: new JsonObject
+            {
+                ["produto_id"] = FormatoProtocolo.Uuid(item.ProdutoId),
+                ["quantidade"] = FormatoProtocolo.Quantidade(quantidade),
+                ["unidade"] = item.Unidade,
+            }.ToJsonString());
+
+    /// <summary>
+    /// O <c>alerta.cadastro</c> <c>unidade_nao_fracionavel_balanca</c> (PDV 10.6; SYNC 9.24; F3-B21): o produto da etiqueta
+    /// sem unidade fracionável entrou com KG no item e o ERP precisa corrigir o cadastro. Uma vez por produto enquanto o
+    /// caixa está aberto (a nuvem mantém um alerta aberto por produto; o aviso repetido só junta a loja): a sessão de caixa
+    /// nova (o caixa fechado e reaberto sem reiniciar o programa) avisa de novo, para o ERP reabrir o alerta que o gerente
+    /// fechou sem corrigir o cadastro. Nunca impede a venda: a falha (o tipo não anunciado, o terminal em desativação) fica
+    /// só no log.
+    /// </summary>
+    private async Task AvisarUnidadeNaoFracionavelAsync(ProdutoVenda produto, EtiquetaLida etiqueta, CancellationToken ct)
+    {
+        var sessaoCaixa = sessao.SessaoCaixa?.Id;
+        if (sessaoCaixa != _alertasUnidadeSessao)
+        {
+            _alertasUnidade.Clear();
+            _alertasUnidadeSessao = sessaoCaixa;
+        }
+
+        if (!_alertasUnidade.Add(produto.Id))
+        {
+            return;
+        }
+
+        try
+        {
+            var evento = FabricaEventos.AlertaCadastro(
+                "unidade_nao_fracionavel_balanca", produto.Id, null,
+                $"Produto {produto.Descricao} vendido por etiqueta de balança com a unidade {produto.Unidade}, que não é fracionável (o item entrou em KG)",
+                new JsonObject { ["codigo_lido"] = etiqueta.Codigo, ["plu"] = etiqueta.Plu, ["unidade"] = produto.Unidade },
+                IdGerador.Novo(), relogio.Agora, Operador.Id, sessaoCaixa);
+            await repositorioCaixa.RegistrarEventoAvulsoAsync(evento, ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            _alertasUnidade.Remove(produto.Id);
+            log.LogWarning(e, "Alerta de cadastro da etiqueta de balança não gravado (produto {ProdutoId}).", produto.Id);
+        }
+    }
+
+    /// <summary>Os produtos cujo alerta de unidade não fracionável já foi para o outbox na sessão de caixa <see cref="_alertasUnidadeSessao"/>.</summary>
+    private readonly HashSet<Guid> _alertasUnidade = [];
+
+    /// <summary>A sessão de caixa dos avisos de <see cref="_alertasUnidade"/> (outra sessão começa a lista de novo).</summary>
+    private Guid? _alertasUnidadeSessao;
+
+    /// <summary>
+    /// <c>lote_vencido_liberado</c> (PDV 10.8; 10.10, regra 10; F3-B20): o lote, a validade, o motivo e quem liberou (nulo
+    /// quando o próprio operador tem a permissão). Sobe no lote de auditoria com o recurso da onda.
+    /// </summary>
+    private RegistroAuditoria AuditoriaLoteVencido(ItemVenda item, LoteItem lote, AutorizacaoVencido autorizacao) =>
+        new("lote_vencido_liberado", Operador.Id, "itens_venda", item.Id,
+            $"{lote.Texto} vendido vencido no item {item.Sequencia} ({item.Descricao})",
+            AutorizadoPorId: autorizacao.Liberacao?.SupervisorId,
+            Localizacao: "PDV › Lote",
+            Motivo: (autorizacao.Liberacao?.Motivo ?? autorizacao.Motivo).Trim(),
+            Depois: new JsonObject
+            {
+                ["lote_id"] = FormatoProtocolo.Uuid(lote.Id),
+                ["lote"] = lote.Codigo,
+                ["validade_lote"] = FormatoProtocolo.Data(lote.Validade),
+                ["produto_id"] = FormatoProtocolo.Uuid(item.ProdutoId),
+            }.ToJsonString());
+
+    /// <summary>
+    /// Os avisos do lote depois da inclusão (PDV 10.8, 27.3; F3-B20), que nunca bloqueiam: o lote digitado fora da lista
+    /// ("Lote não cadastrado"), a soma das linhas do mesmo lote acima do saldo dele (regra 13) e, no produto sem "Solicita
+    /// Lote PDV" com <c>pdv.aviso_vencimento</c> ligada e o recurso da onda, o vencimento do primeiro lote com saldo (regra 14).
+    /// </summary>
+    private async Task AvisarLoteAsync(ItemVenda item, ProdutoVenda produto, LoteCaixa? loteDaLista, CancellationToken ct)
+    {
+        if (item.Lote is { } lote)
+        {
+            if (!lote.Listado)
+            {
+                AvisoLote = $"{RegrasLote.MensagemNaoCadastrado}: {lote.Codigo}";
+                return;
+            }
+
+            if (loteDaLista is not null && Atual is { } venda)
+            {
+                AvisarSaldo(venda, loteDaLista);
+            }
+
+            return;
+        }
+
+        if (produto.SolicitaLote || item.EhKit || sessao.Identidade is not { } identidade
+            || !await configuracoes.ObterBoolAsync(ChavesConfiguracao.AvisoVencimento, identidade.LojaId, ChavesConfiguracao.AvisoVencimentoPadrao, ct)
+            || !await RecursoDaOndaAsync(ct))
+        {
+            return;
+        }
+
+        var lista = await LotesDoProdutoAsync(produto.Id, ct);
+        if (RegrasLote.AvisoVencimento(lista.Lotes, lista.Hoje, lista.DiasAviso) is { } aviso)
+        {
+            AvisoLote = $"{produto.Descricao}: {RegrasLote.TextoVencimento(aviso.Lote, lista.Hoje)}";
+            AvisoLoteVencido = aviso.Situacao == SituacaoValidade.Vencido;
+        }
+    }
+
+    /// <summary>
+    /// Regra 13: a soma das linhas ativas do mesmo lote na venda contra o saldo dele; acima, o aviso "Saldo do lote L-B: 2".
+    /// Coube: o aviso do saldo desse lote sai; outro aviso na faixa (não cadastrado, vencimento) fica.
+    /// </summary>
+    private void AvisarSaldo(Venda venda, LoteCaixa lote)
+    {
+        var naVenda = venda.ItensAtivos.Where(i => i.Lote?.Id == lote.Id).Sum(i => i.Quantidade);
+        if (RegrasLote.AvisoSaldo(lote, naVenda) is { } aviso)
+        {
+            AvisoLote = aviso;
+            AvisoLoteVencido = false;
+            _avisoSaldoDoLote = lote.Id;
+        }
+        else if (_avisoSaldoDoLote == lote.Id)
+        {
+            LimparAvisoLote();
+        }
+    }
+
+    /// <summary>
+    /// O aviso do saldo de novo depois de a quantidade de uma linha com lote mudar (PDV 10.8; 10.10, regra 13; F3-B20): o
+    /// F3 e a janela do item, o "+" e o "−" e o cancelamento do item (total ou parcial). A soma das linhas ativas do mesmo
+    /// lote é conferida com o saldo de agora (<see cref="CatalogoLocal.LotesAsync"/>): passou, avisa; voltou a caber, o
+    /// aviso do saldo desse lote sai (<see cref="AvisarSaldo"/>). Os outros avisos (não cadastrado, vencimento) ficam até
+    /// a próxima inclusão (D127 (6)), e a linha sem lote ou com o lote não cadastrado não mexe no aviso. Nunca bloqueia.
+    /// </summary>
+    private async Task ReavaliarSaldoLoteAsync(ItemVenda? item, CancellationToken ct)
+    {
+        if (item?.Lote is not { Id: { } loteId } || Atual is not { Aberta: true } venda)
+        {
+            return;
+        }
+
+        // O lote que saiu da lista (inativado no ERP depois da inclusão) fica sem saldo conhecido: o aviso dele sai.
+        var lote = (await formas.LotesAsync(item.ProdutoId, ct)).Lotes.FirstOrDefault(l => l.Id == loteId);
+        if (lote is not null)
+        {
+            AvisarSaldo(venda, lote);
+        }
+        else if (_avisoSaldoDoLote == loteId)
+        {
+            LimparAvisoLote();
+        }
+    }
+
+    private void LimparAvisoLote()
+    {
+        AvisoLote = null;
+        AvisoLoteVencido = false;
+        _avisoSaldoDoLote = null;
     }
 
     /// <summary>
@@ -669,6 +1082,8 @@ public sealed class ServicoVenda(
         }
 
         var numero = await repositorio.ReservarNumeroVendaAsync(ct);
+        // O aviso do lote é da venda em andamento (F3-B20): a nova começa sem o da anterior.
+        LimparAvisoLote();
         Atual = Venda.Iniciar(IdGerador.Novo(), numero, sessao.Contexto(), Operador.Id, agora);
         AmarrarLiberacoesEstoque(Atual.Id, produtos);
     }
@@ -798,8 +1213,43 @@ public sealed class ServicoVenda(
     /// supervisor e faz o cancelamento parcial liberado (<see cref="CancelarItemAsync"/>: linha cancelada, <c>autorizado_por_id</c>
     /// e auditorias <c>item_cancelado</c> e <c>liberacao</c>). Aumentar não muda.
     /// </summary>
-    public async Task AlterarQuantidadeAsync(int sequencia, decimal quantidade, CancellationToken ct = default)
+    /// <param name="pesoDigitado">
+    /// A liberação do peso digitado (F3-B21): o aumento da linha pesável (10.10, regra 6) sem <c>pdv.venda.peso_manual</c>
+    /// é recusado com <see cref="PesoExigeLiberacaoException"/>, e a tela volta com ela.
+    /// </param>
+    public async Task AlterarQuantidadeAsync(int sequencia, decimal quantidade, CancellationToken ct = default, AutorizacaoPeso? pesoDigitado = null)
     {
+        // PDV 10.7 (F3-B21): aumentar a linha do produto pesável é peso digitado, com o recurso da onda: com a permissão
+        // entra direto, sem ela o supervisor libera. Diminuir segue o cancelamento parcial (abaixo).
+        if (Atual is { Aberta: true } emAndamento && emAndamento.ObterItem(sequencia) is { Cancelado: false } pesavel
+            && quantidade > pesavel.Quantidade && emAndamento.Pesavel(pesavel) && Venda.QuantidadeAceita(pesavel, quantidade)
+            && await RecursoDaOndaAsync(ct))
+        {
+            if (pesoDigitado is null && !DigitaPeso)
+            {
+                throw new PesoExigeLiberacaoException(pesavel, quantidade);
+            }
+
+            pesoDigitado ??= new AutorizacaoPeso();
+            var antes = pesavel.Quantidade;
+            var aumentado = await ExecutarAsync(
+                v =>
+                {
+                    v.AlterarQuantidade(sequencia, quantidade, Limite, pesoDigitado);
+                    return v.ObterItem(sequencia);
+                },
+                (_, item) => [AuditoriaPesoDigitado(item, quantidade, antes, pesoDigitado)],
+                ct,
+                (v, item) => Afetados(v, item));
+            await ReavaliarSaldoLoteAsync(aumentado, ct);
+            return;
+        }
+
+        if (pesoDigitado is not null)
+        {
+            throw new RegraNegocioException("O peso digitado vale só para aumentar a linha do produto pesável.");
+        }
+
         // Toda redução que o Core aceitaria pede o supervisor, pela mesma regra de formato que ele aplica
         // (Venda.QuantidadeAceita; decisão 88): a fração do item pesado também. Combo, casco, decimal fora do fracionável,
         // mais de 3 casas e fora do fator da embalagem (só a de fator maior que 1) continuam com a recusa de sempre, antes
@@ -812,7 +1262,7 @@ public sealed class ServicoVenda(
             throw new ReducaoExigeLiberacaoException(item, item.Quantidade - quantidade);
         }
 
-        await ExecutarAsync(
+        var alterado = await ExecutarAsync(
             v =>
             {
                 v.AlterarQuantidade(sequencia, quantidade, Limite);
@@ -821,6 +1271,7 @@ public sealed class ServicoVenda(
             null,
             ct,
             (v, item) => Afetados(v, item));
+        await ReavaliarSaldoLoteAsync(alterado, ct);
     }
 
     /// <summary>
@@ -860,7 +1311,7 @@ public sealed class ServicoVenda(
         }
 
         Guid? itemId = null;
-        return await ExecutarAsync(
+        var restante = await ExecutarAsync(
             v =>
             {
                 itemId = v.ObterItem(sequencia).Id;
@@ -877,6 +1328,9 @@ public sealed class ServicoVenda(
                         $"{texto} liberado pelo supervisor", liberacao.Supervisor.Id, "PDV › Venda", liberacao.Motivo)];
             },
             ct);
+        // A linha cancelada (com o lote) tira a quantidade dela da soma do lote; o restante do parcial volta a somar.
+        await ReavaliarSaldoLoteAsync(Atual?.ObterItem(sequencia), ct);
+        return restante;
     }
 
     /// <param name="liberacao">

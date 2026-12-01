@@ -17,6 +17,8 @@
     <None Include="..\..\..\..\packages\shared\testes\sync\atalhos.teclas.vetores.json" Link="fixtures\sync\atalhos.teclas.vetores.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- Vetores da regra de preço com o F8 (precos.spec.ts do shared; F3-B17). -->
     <None Include="..\..\..\..\packages\shared\testes\precos\regra-preco.vetores.json" Link="fixtures\precos\regra-preco.vetores.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- A escolha do lote digitado (estoque.spec.ts do shared, escolherLotePeloTexto; F3-B20). -->
+    <None Include="..\..\..\..\packages\shared\testes\sync\lote.texto.vetores.json" Link="fixtures\sync\lote.texto.vetores.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\..\apps\api\src\database\seed\dados\tabelas-md.ts" Link="fixtures\api\tabelas-md.ts" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

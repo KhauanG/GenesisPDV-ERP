@@ -2938,6 +2938,478 @@ describe('preço gelada e parcelado do caixa (F3-B18; PDV 11.2, 11.4)', () => {
   });
 });
 
+describe('etiqueta de balança e peso digitado do caixa (F3-B21; PDV 10.6, 10.7, 10.10)', () => {
+  it('a fixture do caixa venda.finalizada.balanca: o valor da etiqueta (sem refazer pela quantidade), o produto UN em KG e o peso digitado passam no conferirSomasVenda e gravam como vieram; a liberação peso_manual gravada', async () => {
+    const q = await novoPonto();
+    const queijo = await criarProduto({ nome: 'QUEIJO COALHO KG F3B21', precoVenda: '39,90' });
+    const un = await criarProduto({ nome: 'PRODUTO UN DA BALANCA F3B21', precoVenda: '10' });
+    await entrada([
+      [queijo, '10', '20'],
+      [un, '20', '5'],
+    ]);
+    const vendaId = uuidv7();
+    // Ids da fixture que o PDV gera (ContratosEventosTests) → os deste ambiente; as linhas ficam com os ids dela.
+    const ids: Record<string, string> = {
+      '01a187f5-6666-7666-8666-666666666666': vendaId,
+      '01a18752-3782-7bda-ad3c-2d6d1a3d1fa7': loja,
+      '01a18752-c8a9-7970-9641-9f828b9d2434': q.caixa,
+      '01a18751-a521-7238-b924-56de3eb13b90': q.terminal,
+      '01a18755-98a1-7472-96da-1dac72ff5d2a': q.sessao,
+      '01a18754-76cb-7b74-b2e7-06298fadc1a6': operador,
+      '01a18755-09d1-76b6-8b81-48f6b38a088c': operador,
+      '01a1875e-a2ca-7299-9d65-a441d58842de': dinheiro,
+      '01a187f0-1a2b-7c3d-8e4f-5a6b7c8d9e01': queijo,
+      '01a187f0-2b3c-7d4e-8f5a-6b7c8d9e0f02': un,
+    };
+    const desvio = Date.now() - Date.parse('2026-10-29T17:31:02.114Z');
+    const texto = readFileSync(new URL('venda.finalizada.balanca.payload.json', FIXTURES), 'utf8')
+      .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, (id) => ids[id] ?? id)
+      .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/g, (t) =>
+        new Date(Date.parse(t) + desvio).toISOString(),
+      );
+    const payload = JSON.parse(texto) as { vendas: Payload; itens_venda: Array<{ id: string }> };
+    payload.vendas.numero_caixa = q.numero;
+    const [r] = await pushOk(q, [evento(q, 'venda.finalizada', payload)]);
+    expect(r, JSON.stringify(r)).toMatchObject({
+      status: 'aplicado',
+      resultado: { venda_id: vendaId, movimentos: 3 },
+    });
+    expect((r as { resultado?: { alertas?: unknown } }).resultado?.alertas).toBeUndefined();
+    expect(
+      await consultar(
+        emp.nomeBanco,
+        `select origem_entrada, origem_preco, peso_digitado, unidade, quantidade::text, preco_unitario::text,
+                valor_bruto::text, codigo_lido
+           from itens_venda where venda_id = $1 order by sequencia`,
+        [vendaId],
+      ),
+    ).toEqual([
+      // Tipo Valor: o valor impresso (arred2(0,398 × 39,90) daria 15,88).
+      {
+        origem_entrada: 'etiqueta',
+        origem_preco: 'balanca',
+        peso_digitado: false,
+        unidade: 'KG',
+        quantidade: '0.398',
+        preco_unitario: '39.9000',
+        valor_bruto: '15.90',
+        codigo_lido: '2001230015909',
+      },
+      {
+        origem_entrada: 'etiqueta',
+        origem_preco: 'varejo',
+        peso_digitado: false,
+        unidade: 'KG',
+        quantidade: '12.345',
+        preco_unitario: '10.0000',
+        valor_bruto: '123.45',
+        codigo_lido: '2004560123450',
+      },
+      {
+        origem_entrada: 'teclado',
+        origem_preco: 'varejo',
+        peso_digitado: true,
+        unidade: 'KG',
+        quantidade: '0.750',
+        preco_unitario: '39.9000',
+        valor_bruto: '29.93',
+        codigo_lido: '0150',
+      },
+    ]);
+    // A baixa é a quantidade do item (a nuvem não converte a unidade do item da etiqueta).
+    expect([await saldo(queijo), await saldo(un)]).toEqual([8.852, 7.655]);
+    const [auditoria] = await consultar<{
+      depois: { liberacoes: Array<{ acao: string; item_venda_id: string }> };
+    }>(
+      emp.nomeBanco,
+      "select depois from auditoria where entidade = 'vendas' and acao = 'criar' and registro_id = $1",
+      [vendaId],
+    );
+    expect(auditoria!.depois.liberacoes.map((l) => [l.acao, l.item_venda_id])).toEqual([
+      ['peso_manual', payload.itens_venda[2]!.id],
+    ]);
+
+    // O reenvio do mesmo conteúdo: `ja_existia`, sem movimento novo.
+    const [deNovo] = await pushOk(q, [evento(q, 'venda.finalizada', payload)]);
+    expect(deNovo).toMatchObject({ status: 'aplicado', resultado: { ja_existia: true } });
+    expect([await saldo(queijo), await saldo(un)]).toEqual([8.852, 7.655]);
+
+    // Uma venda cujo único item de peso digitado foi cancelado no caixa: o filtro conta só o item vivo.
+    const cancelado = venda(q, [
+      { produto: queijo, quantidade: '1.000', preco: '39.9000', extra: { unidade: 'KG' } },
+      {
+        produto: queijo,
+        quantidade: '0.500',
+        preco: '39.9000',
+        extra: { unidade: 'KG', peso_digitado: true, cancelado: true, cancelado_em: agora() },
+      },
+    ]);
+    const [comCancelado] = await pushOk(q, [evento(q, 'venda.finalizada', cancelado)]);
+    expect(comCancelado, JSON.stringify(comCancelado)).toMatchObject({ status: 'aplicado' });
+    expect(
+      await consultar(
+        emp.nomeBanco,
+        'select peso_digitado, cancelado from itens_venda where venda_id = $1 order by sequencia',
+        [cancelado.vendas.id],
+      ),
+    ).toEqual([
+      { peso_digitado: false, cancelado: false },
+      { peso_digitado: true, cancelado: true },
+    ]);
+
+    // ERP (15.4): o filtro "Peso digitado" acha só esta venda, e o detalhe marca o item e a origem da etiqueta.
+    const lista = await amb.http().get('/api/vendas').query({ pesoDigitado: 'true' }).set(bearer());
+    expect(lista.status, JSON.stringify(lista.body)).toBe(200);
+    expect(lista.body.itens.map((v: { id: string }) => v.id)).toEqual([vendaId]);
+    // Sem o filtro (o padrão "false"), a venda aparece como as outras.
+    const semFiltro = await amb.http().get('/api/vendas').query({ pesoDigitado: 'false' }).set(bearer());
+    expect(semFiltro.body.itens.map((v: { id: string }) => v.id)).toEqual(
+      expect.arrayContaining([vendaId, cancelado.vendas.id]),
+    );
+    const detalhe = await amb.http().get(`/api/vendas/${vendaId}`).set(bearer());
+    expect(
+      detalhe.body.itens.map((i: { origemEntrada: string; pesoDigitado: boolean }) => [
+        i.origemEntrada,
+        i.pesoDigitado,
+      ]),
+    ).toEqual([
+      ['etiqueta', false],
+      ['etiqueta', false],
+      ['teclado', true],
+    ]);
+  });
+});
+
+describe('lote do caixa na nuvem (F3-B20; PDV 10.8, 10.10; MD 3.6.9; D76)', () => {
+  let p: Ponto;
+  let estoqueOutraLoja: string;
+  beforeAll(async () => {
+    p = await novoPonto();
+    const outra = await criarLoja(emp.nomeBanco, 5, 'Loja 5 - Lotes');
+    [{ estoque_id: estoqueOutraLoja }] = (await consultar<{ estoque_id: string }>(
+      emp.nomeBanco,
+      'select estoque_id from lojas where id = $1',
+      [outra],
+    )) as [{ estoque_id: string }];
+  });
+
+  /** Um lote do produto (o cadastro do ERP 8.2.12, direto no banco); `estoque` nulo = sem estoque. */
+  async function lote(
+    produto: string,
+    codigo: string,
+    validade: string | null,
+    estoque: string | null = null,
+  ) {
+    const [{ id }] = (await consultar<{ id: string }>(
+      emp.nomeBanco,
+      'insert into produtos_lotes (produto_id, lote, validade, estoque_id) values ($1, $2, $3, $4) returning id',
+      [produto, codigo, validade, estoque],
+    )) as [{ id: string }];
+    return id;
+  }
+
+  /** Saldo por lote no estoque da loja, por um acerto de Entrada efetivado (F2-B6). */
+  async function entradaLotes(produto: string, lotes: Array<[loteId: string, quantidade: string]>) {
+    const a = await amb
+      .http()
+      .post('/api/acertos')
+      .set(bearer())
+      .send({
+        estoqueId: estoqueLoja,
+        tipoAjuste: 'entrada',
+        dataContagem: horasAtras(3),
+        motivo: 'Saldo inicial por lote',
+        itens: lotes.map(([loteId, quantidade]) => ({
+          produtoId: produto,
+          loteId,
+          quantidade,
+          custoUnitario: '2',
+        })),
+      });
+    expect(a.status, JSON.stringify(a.body)).toBe(201);
+    await efetivar(a.body.id as string);
+  }
+
+  const saldosLote = async (produto: string) =>
+    Object.fromEntries(
+      (
+        await consultar<{ lote_id: string; quantidade: string }>(
+          emp.nomeBanco,
+          `select lote_id, quantidade::text from saldos_lote
+            where estoque_id = $1 and produto_id = $2 and tipo_estoque_id = $3`,
+          [estoqueLoja, produto, tipoPadrao],
+        )
+      ).map((l) => [l.lote_id, Number(l.quantidade)]),
+    );
+
+  /** Os movimentos da venda por item: [item, tipo, quantidade, lote]. */
+  const lotesDosMovimentos = async (vendaId: string) =>
+    (
+      await consultar<{
+        documento_item_id: string;
+        tipo_movimento: string;
+        quantidade: string;
+        lote_id: string | null;
+      }>(
+        emp.nomeBanco,
+        `select documento_item_id, tipo_movimento, quantidade::text, lote_id from movimentos_estoque
+          where documento_tipo = 'venda' and documento_id = $1`,
+        [vendaId],
+      )
+    )
+      .map((m) => [m.documento_item_id, m.tipo_movimento, m.quantidade, m.lote_id] as const)
+      .sort((a, b) => `${a[0]}${a[1]}${a[3]}`.localeCompare(`${b[0]}${b[1]}${b[3]}`));
+
+  /** Forma A do cancelamento pelo caixa (SYNC 9.9 A), como a do F3-B14. */
+  const cancelamento = (v: Venda) => {
+    const em = agora();
+    return {
+      vendas: {
+        id: v.vendas.id,
+        status: 'cancelada',
+        cancelada_em: em,
+        cancelada_por_id: operador,
+        cancelamento_autorizado_por_id: operador,
+        motivo_cancelamento: 'Cliente desistiu do iogurte depois de pagar',
+        cancelamento_origem: 'pdv',
+      },
+      sessao_caixa_cancelamento_id: p.sessao,
+      pagamentos_venda: v.pagamentos_venda.map((pg) => ({
+        id: pg.id,
+        status: 'estornado',
+        estorno: 'dinheiro_devolvido',
+      })),
+      movimentos_caixa: [
+        {
+          id: uuidv7(),
+          sessao_caixa_id: p.sessao,
+          ...linhaDoPonto(p),
+          tipo: 'estorno_venda',
+          forma_pagamento_id: dinheiro,
+          valor: v.vendas.total,
+          operador_id: operador,
+          quem_retira_usuario_id: null,
+          quem_retira_nome: null,
+          observacao: `Estorno da venda ${v.vendas.numero_exibicao}`,
+          inf_adicionais: null,
+          ocorrido_em: em,
+          autorizado_por_id: operador,
+          troca_id: null,
+        },
+      ],
+      transacoes_tef: [],
+    };
+  };
+
+  it('o lote_id informado baixa esse lote e o cancelamento devolve a ele; o texto sem id acha o lote do estoque; o de outro estoque, o não achado e o lote_id de outro estoque ou produto caem no FEFO e o id vira nulo no item; reenvio igual', async () => {
+    const prod = await criarProduto({ nome: 'IOGURTE NATURAL 170G B20A' });
+    const outroProduto = await criarProduto({ nome: 'REQUEIJAO 200G B20A' });
+    const la = await lote(prod, 'L-A', '2026-11-25');
+    const lb = await lote(prod, 'L-B', '2026-12-05');
+    const lc = await lote(prod, 'L-C', '2026-12-20', estoqueLoja);
+    const le = await lote(prod, 'L-E', '2026-12-01', estoqueOutraLoja);
+    const lo = await lote(outroProduto, 'L-O', '2026-12-03');
+    await entradaLotes(prod, [
+      [la, '5'],
+      [lb, '5'],
+      [lc, '3'],
+    ]);
+    const comLote = (loteId: string | null, texto: string, validade: string | null = null) => ({
+      lote_id: loteId,
+      lote: texto,
+      validade_lote: validade,
+    });
+    const v = venda(p, [
+      { produto: prod, quantidade: '2.000', extra: comLote(lb, 'L-B', '2026-12-05') },
+      { produto: prod, quantidade: '1.000', extra: comLote(null, 'l-c ') },
+      { produto: prod, quantidade: '1.000', extra: comLote(null, 'L-E') },
+      { produto: prod, quantidade: '1.000', extra: comLote(null, 'X99') },
+      { produto: prod, quantidade: '1.000', extra: comLote(le.toUpperCase(), 'L-E', '2026-12-01') },
+      { produto: prod, quantidade: '1.000', extra: comLote(lo, 'L-O', '2026-12-03') },
+    ]);
+    const ev = evento(p, 'venda.finalizada', v);
+    const [r] = await pushOk(p, [ev]);
+    expect(r, JSON.stringify(r)).toMatchObject({ status: 'aplicado' });
+    expect((r!.resultado as { alertas?: string[] }).alertas ?? []).not.toContain('LOTE_DESCONHECIDO');
+    // L-B: o informado; L-C: o texto achou o lote do estoque da loja; o resto (o L-E só do estoque de outra loja, o
+    // X99, o lote_id do L-E e o do lote de outro produto) caiu no FEFO, que consome o L-A (vence primeiro e tem saldo).
+    expect(await lotesDosMovimentos(v.vendas.id)).toEqual(
+      [
+        [idItem(v, 0), 'VENDA_PDV', '-2.000', lb],
+        [idItem(v, 1), 'VENDA_PDV', '-1.000', lc],
+        [idItem(v, 2), 'VENDA_PDV', '-1.000', la],
+        [idItem(v, 3), 'VENDA_PDV', '-1.000', la],
+        [idItem(v, 4), 'VENDA_PDV', '-1.000', la],
+        [idItem(v, 5), 'VENDA_PDV', '-1.000', la],
+      ].sort((a, b) => `${a[0]}${a[1]}${a[3]}`.localeCompare(`${b[0]}${b[1]}${b[3]}`)),
+    );
+    expect(await saldosLote(prod)).toEqual({ [la]: 1, [lb]: 3, [lc]: 2 });
+    expect(await saldo(prod)).toBe(6);
+    // O lote achado pelo texto não vai ao item (depende do cadastro de hoje; o reenvio confere); o lote_id de outro
+    // estoque ou de outro produto vira nulo no item, como o desconhecido do F3-B14 (D126), com o texto e a validade.
+    expect(
+      await consultar(
+        emp.nomeBanco,
+        'select lote_id, lote, validade_lote::text from itens_venda where venda_id = $1 order by sequencia',
+        [v.vendas.id],
+      ),
+    ).toEqual([
+      { lote_id: lb, lote: 'L-B', validade_lote: '2026-12-05' },
+      { lote_id: null, lote: 'l-c ', validade_lote: null },
+      { lote_id: null, lote: 'L-E', validade_lote: null },
+      { lote_id: null, lote: 'X99', validade_lote: null },
+      { lote_id: null, lote: 'L-E', validade_lote: '2026-12-01' },
+      { lote_id: null, lote: 'L-O', validade_lote: '2026-12-03' },
+    ]);
+
+    // O mesmo evento e a mesma venda num evento novo (com os lote_id que a nuvem anulou): nada muda.
+    const [mesmo] = await pushOk(p, [ev]);
+    expect(mesmo, JSON.stringify(mesmo)).toMatchObject({ status: 'duplicado' });
+    const [outro] = await pushOk(p, [evento(p, 'venda.finalizada', v)]);
+    expect(outro, JSON.stringify(outro)).toMatchObject({
+      status: 'aplicado',
+      resultado: { ja_existia: true },
+    });
+    expect(await saldosLote(prod)).toEqual({ [la]: 1, [lb]: 3, [lc]: 2 });
+
+    // O cancelamento devolve cada movimento ao lote dele.
+    const [c] = await pushOk(p, [evento(p, 'venda.cancelada', cancelamento(v))]);
+    expect(c, JSON.stringify(c)).toMatchObject({ status: 'aplicado' });
+    const estornos = (await lotesDosMovimentos(v.vendas.id)).filter((m) => m[1] === 'CANC_VENDA_PDV');
+    expect(estornos.map((m) => [m[0], m[2], m[3]])).toEqual(
+      [
+        [idItem(v, 0), '2.000', lb],
+        [idItem(v, 1), '1.000', lc],
+        [idItem(v, 2), '1.000', la],
+        [idItem(v, 3), '1.000', la],
+        [idItem(v, 4), '1.000', la],
+        [idItem(v, 5), '1.000', la],
+      ].sort((a, b) => `${a[0]}CANC_VENDA_PDV${a[2]}`.localeCompare(`${b[0]}CANC_VENDA_PDV${b[2]}`)),
+    );
+    expect(await saldosLote(prod)).toEqual({ [la]: 5, [lb]: 5, [lc]: 3 });
+    expect(await saldo(prod)).toBe(13);
+
+    // O reenvio só aceita no item o lote_id que o caixa mandou ou o nulo da nuvem: outro lote_id é outro conteúdo.
+    const trocado = structuredClone(v);
+    Object.assign(trocado.itens_venda[0]!, { lote_id: la });
+    const [div] = await pushOk(p, [evento(p, 'venda.finalizada', trocado)]);
+    expect(div).toMatchObject({ status: 'rejeitado', erro: { codigo: 'AGREGADO_DIVERGENTE' } });
+  });
+
+  it('a fixture do caixa venda.finalizada.lote: o lote da lista e o vencido liberado baixam deles, o digitado não achado cai no FEFO; a liberação lote_vencido gravada', async () => {
+    const q = await novoPonto();
+    const iogurte = await criarProduto({ nome: 'IOGURTE NATURAL 170G B20F' });
+    const lb = await lote(iogurte, 'L-B', '2026-12-05');
+    const la = await lote(iogurte, 'L-A', '2026-10-20');
+    await entradaLotes(iogurte, [
+      [lb, '5'],
+      [la, '3'],
+    ]);
+    const vendaId = uuidv7();
+    // Ids da fixture que o PDV gera (ContratosEventosTests) → os deste ambiente; as linhas ficam com os ids dela.
+    const ids: Record<string, string> = {
+      '01a187e5-6666-7666-8666-666666666666': vendaId,
+      '01a18752-3782-7bda-ad3c-2d6d1a3d1fa7': loja,
+      '01a18752-c8a9-7970-9641-9f828b9d2434': q.caixa,
+      '01a18751-a521-7238-b924-56de3eb13b90': q.terminal,
+      '01a18755-98a1-7472-96da-1dac72ff5d2a': q.sessao,
+      '01a18754-76cb-7b74-b2e7-06298fadc1a6': operador,
+      '01a18755-09d1-76b6-8b81-48f6b38a088c': operador,
+      '01a1875e-a2ca-7299-9d65-a441d58842de': dinheiro,
+      '01a187e0-1a2b-7c3d-8e4f-5a6b7c8d9e01': iogurte,
+      '01a187e1-0b0b-7b0b-8b0b-0b0b0b0b0b0b': lb,
+      '01a187e1-0a0a-7a0a-8a0a-0a0a0a0a0a0a': la,
+    };
+    const desvio = Date.now() - Date.parse('2026-10-29T17:31:02.114Z');
+    const texto = readFileSync(new URL('venda.finalizada.lote.payload.json', FIXTURES), 'utf8')
+      .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, (id) => ids[id] ?? id)
+      .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/g, (t) =>
+        new Date(Date.parse(t) + desvio).toISOString(),
+      );
+    const payload = JSON.parse(texto) as { vendas: Payload; itens_venda: Array<{ id: string }> };
+    payload.vendas.numero_caixa = q.numero;
+    const [r] = await pushOk(q, [evento(q, 'venda.finalizada', payload)]);
+    expect(r, JSON.stringify(r)).toMatchObject({ status: 'aplicado', resultado: { venda_id: vendaId } });
+    expect((r as { resultado?: { alertas?: unknown } }).resultado?.alertas).toBeUndefined();
+    const [itemLb, itemLa, itemX99] = payload.itens_venda.map((i) => i.id);
+    expect((await lotesDosMovimentos(vendaId)).map((m) => [m[0], m[2], m[3]])).toEqual(
+      [
+        [itemLb, '-2.000', lb],
+        [itemLa, '-1.000', la],
+        [itemX99, '-1.000', la],
+      ].sort((a, b) => `${a[0]}VENDA_PDV${a[2]}`.localeCompare(`${b[0]}VENDA_PDV${b[2]}`)),
+    );
+    expect(await saldosLote(iogurte)).toEqual({ [la]: 1, [lb]: 3 });
+    expect(
+      await consultar(
+        emp.nomeBanco,
+        'select lote_id, lote, validade_lote::text from itens_venda where venda_id = $1 order by sequencia',
+        [vendaId],
+      ),
+    ).toEqual([
+      { lote_id: lb, lote: 'L-B', validade_lote: '2026-12-05' },
+      { lote_id: la, lote: 'L-A', validade_lote: '2026-10-20' },
+      { lote_id: null, lote: 'X99', validade_lote: null },
+    ]);
+    const [auditoria] = await consultar<{
+      depois: { liberacoes: Array<{ acao: string; item_venda_id: string }> };
+    }>(
+      emp.nomeBanco,
+      "select depois from auditoria where entidade = 'vendas' and acao = 'criar' and registro_id = $1",
+      [vendaId],
+    );
+    expect(auditoria!.depois.liberacoes.map((l) => [l.acao, l.item_venda_id])).toEqual([
+      ['lote_vencido', itemLa],
+    ]);
+  });
+
+  it('lotes que só diferem nas maiúsculas (regras 11 e 15): o texto exato, sem ele o primeiro em FEFO, e o do estoque antes do sem estoque; v1 e v2 iguais; o excluído não é achado', async () => {
+    const prod = await criarProduto({ nome: 'IOGURTE NATURAL 170G B20B' });
+    const minusculo = await lote(prod, 'lote7', '2026-12-10');
+    const maiusculo = await lote(prod, 'LOTE7', '2026-12-08');
+    const excluido = await lote(prod, 'lote8', '2026-11-01');
+    await consultar(emp.nomeBanco, 'update produtos_lotes set excluido_em = now() where id = $1', [excluido]);
+    await entradaLotes(prod, [
+      [minusculo, '5'],
+      [maiusculo, '5'],
+    ]);
+    const v = venda(p, [
+      { produto: prod, quantidade: '1.000', extra: { lote: 'Lote7' } },
+      { produto: prod, quantidade: '2.000', extra: { lote: ' lote7' } },
+      { produto: prod, quantidade: '1.000', extra: { lote: 'LOTE8' } },
+    ]);
+    const [r] = await pushOk(p, [evento(p, 'venda.finalizada', v, { versao_schema: 2 })]);
+    expect(r, JSON.stringify(r)).toMatchObject({ status: 'aplicado' });
+    // "Lote7": nenhum exato, o LOTE7 (vence antes); " lote7": o exato; "LOTE8" (só o excluído): FEFO, o LOTE7.
+    expect((await lotesDosMovimentos(v.vendas.id)).map((m) => [m[0], m[3]])).toEqual(
+      [
+        [idItem(v, 0), maiusculo],
+        [idItem(v, 1), minusculo],
+        [idItem(v, 2), maiusculo],
+      ].sort((a, b) => `${a[0]}VENDA_PDV${a[1]}`.localeCompare(`${b[0]}VENDA_PDV${b[1]}`)),
+    );
+    expect(await saldosLote(prod)).toEqual({ [minusculo]: 3, [maiusculo]: 3 });
+
+    // Com o "lote7" no estoque da loja: o "Lote7" (sem exato) escolhe o do estoque, na v1 também.
+    const prod2 = await criarProduto({ nome: 'IOGURTE NATURAL 170G B20C' });
+    const daLoja = await lote(prod2, 'lote7', '2026-12-10', estoqueLoja);
+    const semEstoque = await lote(prod2, 'LOTE7', '2026-12-08');
+    await entradaLotes(prod2, [
+      [daLoja, '2'],
+      [semEstoque, '2'],
+    ]);
+    const v2 = venda(p, [{ produto: prod2, quantidade: '1.000', extra: { lote: 'Lote7' } }]);
+    const ev = evento(p, 'venda.finalizada', v2);
+    const [r2] = await pushOk(p, [ev]);
+    expect(r2, JSON.stringify(r2)).toMatchObject({ status: 'aplicado' });
+    expect((await lotesDosMovimentos(v2.vendas.id)).map((m) => m[3])).toEqual([daLoja]);
+    // O reprocessamento do mesmo evento não baixa de novo nem troca o lote.
+    const [de] = await pushOk(p, [evento(p, 'venda.finalizada', v2)]);
+    expect(de, JSON.stringify(de)).toMatchObject({ status: 'aplicado', resultado: { ja_existia: true } });
+    expect(await saldosLote(prod2)).toEqual({ [daLoja]: 1, [semEstoque]: 2 });
+  });
+});
+
 describe('ordem de lançamento do razão (F2-B2)', () => {
   it('no fim da suíte, a cadeia de cada linha fecha por seq_lancamento e o replay repete o razão', async () => {
     expect(await conferirRazaoDasEmpresas(amb.bancoControle)).toBeGreaterThan(0);

@@ -741,6 +741,23 @@ Botão **Imprimir teste** por destino (imprime "TESTE – <nome do destino>" com
 Botão **Ler peso** para teste. A configuração do **código de barras de balança** (etiquetas impressas por balança
 etiquetadora) fica na nuvem, por empresa (seção 10.6), porque vale para todas as lojas.
 
+> **Fase 3, F3-B22 (D129, decisão do dono de 30/11/2026; README do PDV › decisão 109):** a parte **Balança do caixa** da
+> aba 3 da Central (Impressora e gaveta), com o **F4 Ler peso** (uma pesagem com o que está na tela, sem gravar) e o F2
+> Salvar (grava as chaves junto com a impressora, com a auditoria `editar` de `configuracao_terminal` antes/depois). A
+> balança fica **desligada por padrão** (Nenhuma: a loja não tem balança no caixa) e o caixa segue no peso digitado e na
+> etiqueta. O protocolo padrão é o **Toledo P03** (linha Prix; muitas marcas o emulam); Filizola, Urano, Elgin DP e o ENQ
+> genérico são variações de um leitor comum: todas recebem o ENQ (`05h`) e respondem o peso em ASCII, com o STX antes
+> (obrigatório na Toledo e na Filizola; opcional nas outras) e o fim do quadro do protocolo (o ETX na Toledo e na Filizola; o ETX ou o CR na Urano e na Elgin; o ETX, o CR ou o
+> LF no genérico), com 3 casas implícitas (`01234` = 1,234 kg) ou o separador decimal, e `IIIII`/`NNNNN`/`SSSSS` para o
+> instável, o negativo e a sobrecarga. Trocar o modelo põe o protocolo dele; a balança de outra marca troca o protocolo.
+> Chaves: `balanca.modelo` (`nenhuma`, `toledo`, `filizola`, `urano`, `elgin`, `generica`), `balanca.protocolo`,
+> `balanca.porta`, `balanca.baud` (2400 a 115200), `balanca.paridade` (`nenhuma`, `par`, `impar`), `balanca.bits` (7 ou 8),
+> `balanca.timeout_ms` e `balanca.peso_minimo_kg`; o valor fora da faixa volta ao padrão. A resposta fora do protocolo
+> (também o pedaço de um quadro cortado: o peso sem separador tem pelo menos 5 dígitos, e na Toledo e na Filizola o que
+> vem antes do STX é pulado), a porta ausente ou ocupada e a falta de resposta são **falha de comunicação** (10.7); a
+> balança fica configurada para responder só ao ENQ (sem a transmissão contínua). A balança de verdade fica no roteiro
+> manual `docs/implantacao/roteiro-balanca-serial.md` (não coberto na sessão).
+
 ### 6.6 Pinpad / TEF — Fase PDV-3
 
 | Campo | Origem | Regra |
@@ -1067,7 +1084,7 @@ O campo aceita, ao pressionar `Enter` (ou ao receber leitura do leitor):
 | `<qtd>*` + Enter, depois bipar | `3*` ⏎ e bipa | Fixa multiplicador 3 para a **próxima** leitura; aparece "Qtd: 3" ao lado do campo |
 | `F3` | — | Abre diálogo "Quantidade" para o próximo item (ou altera a do item selecionado se a lista tiver foco) |
 | `<qtd decimal>*<código>` | `0,750*0044` | Quantidade fracionária, só para unidades fracionáveis (KG, L, M, M2, M3) |
-| Código de balança | `2001230015905` | Seção 10.6 |
+| Código de balança | `2001230015909` | Seção 10.6 |
 | Texto não numérico | `brahma lata` | Abre a pesquisa de produto (`F2`) já filtrada por esse texto |
 | `+` / `-` sozinho | — | Incrementa/decrementa 1 na quantidade do último item (só itens não pesados; `-` não abaixo de 1) |
 | Código de vale / comanda / orçamento | `VC010200000080`, `CMD0042`, `ORC00321` | Prefixos reservados: vale (só na tela de pagamento), comanda (seção 25, FUT: sem o módulo, "Comandas não habilitadas nesta loja"), orçamento (seção 24) |
@@ -1303,8 +1320,8 @@ Exemplos com prefixo `2`, código 5, valor 6:
 
 | Etiqueta | Código | Valor | Tipo = Valor | Tipo = Peso |
 |---|---|---|---|---|
-| `2 00123 001590 5` | 00123 | 001590 | Total **R$ 15,90**; quantidade = 15,90 ÷ preço/kg | Peso **1,590 kg**; total = 1,590 × preço/kg |
-| `2 00456 012345 x` | 00456 | 012345 | R$ 123,45 | 12,345 kg |
+| `2 00123 001590 9` | 00123 | 001590 | Total **R$ 15,90**; quantidade = 15,90 ÷ preço/kg | Peso **1,590 kg**; total = 1,590 × preço/kg |
+| `2 00456 012345 0` | 00456 | 012345 | R$ 123,45 | 12,345 kg |
 
 Regras:
 - Valida o DV do EAN-13; DV inválido → "Etiqueta de balança ilegível, bipe de novo".
@@ -1313,13 +1330,20 @@ Regras:
   balança, ERP 8.2.1).
 - Na NFC-e, item lido por etiqueta de balança sai sempre com `cEAN = cEANTrib = 'SEM GTIN'` (18.2) e
   `origem_entrada = 'etiqueta'`.
-- Tipo **Valor**: `valor_bruto = valor da etiqueta` (autoritativo, é o que o cliente vê); `quantidade =
-  arred(valor ÷ preco_unitario, 3)`; `origem_preco = balanca`. Como `arred(qtd × preço, 2)` pode diferir do valor da
-  etiqueta, a NFC-e usa `vUnCom = vProd ÷ qCom` com até 10 casas (permitido no leiaute) para fechar a conta.
+- Tipo **Valor**: `valor_bruto = valor da etiqueta` (autoritativo, é o que o cliente vê); `quantidade = arred(valor ÷
+  preco_unitario, 3)`, com o `preco_unitario` = o preço base da loja ou do produto, o da balança (sem promocional nem
+  atacado, também com a venda no Atacado do F8: 10.10, regra 1); `origem_preco = balanca`. Como `arred(qtd × preço, 2)`
+  pode diferir do valor da etiqueta, a NFC-e usa `vUnCom = vProd ÷ qCom` com até 10 casas (permitido no leiaute) para
+  fechar a conta.
 - Tipo **Peso**: `quantidade = peso`, `valor_bruto = arred(peso × preco_unitario, 2)`.
 - Multiplicador com etiqueta de balança → recusado ("etiqueta já contém a quantidade").
 - Produto encontrado pela etiqueta mas sem unidade fracionável → aceita (unidade "KG" é forçada no item) e registra
-  alerta de cadastro para o ERP (evento `alerta.cadastro`).
+  alerta de cadastro para o ERP (evento `alerta.cadastro` `unidade_nao_fracionavel_balanca`, uma vez por produto
+  enquanto o caixa está aberto; F3-B21, D128).
+- A linha da etiqueta não muda de quantidade nem agrupa (10.10, regra 7); na linha tipo Valor também não se altera o
+  preço (`Ctrl+F6`) nem se marca o gelado (D125, D128).
+- Critérios de aceite, com o preço da etiqueta tipo Valor, as recusas, o layout código 6 + valor 6 (que não cabe em
+  13 dígitos) e a linha da etiqueta, que não muda de quantidade: seção 10.10 (F3-B19; D126).
 
 ### 10.7 Itens pesados na balança do caixa — Fase PDV-2
 
@@ -1332,6 +1356,14 @@ Regras:
   `origem_entrada = 'teclado'`, e é gerada auditoria `peso_digitado` (com quem liberou). O ERP mostra o relatório
   "Vendas com peso digitado por operador" (auditoria de cancelamentos/fraude).
 - `<qtd>*<código>` com produto pesável: usa a quantidade digitada (mesma permissão e mesma marcação de peso manual).
+- Critérios de aceite, com o que é "pesável" (`balanca_tipo = 'peso'` e unidade fracionável) e as outras entradas de
+  quantidade que contam como peso digitado (o multiplicador pendente, a pesquisa F2 e o `F3` que aumenta a linha):
+  seção 10.10 (F3-B19; D126). A balança serial ficou fora pela D72 (F3-Q1 (B)) e entrou pela **D129** (F3-B22, 30/11/2026):
+  com ela configurada (6.5), o pesável incluído sem quantidade abre "Balança ─ <produto>", que já começa a ler (Enter lê de
+  novo, Esc volta sem incluir); o peso estável entra sem a permissão do peso digitado; a falha de comunicação abre o "Peso
+  (kg)" com o motivo no aviso. O tempo de espera do peso estável é o `balanca.timeout_ms` (com pelo menos duas leituras);
+  o prato parado no mínimo ou abaixo (o produto bipado antes de chegar ao prato) não encerra a pesagem: a leitura continua
+  e o produto posto dentro do tempo de espera entra sem Enter; só no fim dele volta a mensagem do mínimo.
 
 ### 10.8 Lote (Solicita Lote PDV) — Fase PDV-2
 
@@ -1344,6 +1376,16 @@ Regras:
 - Quantidade maior que o saldo do lote (`saldos_lote`) → aviso, não bloqueia.
 - O lote vai no item (`lote_id` + snapshot `lote`, `validade_lote`) e na NFC-e (grupo `rastro`, quando aplicável ao
   produto).
+- Lote digitado fora da lista, na nuvem (D76 = F3-Q5 (A)): procurado pelo código no produto, só entre os lotes com
+  `estoque_id` nulo ou igual ao estoque do movimento (MD 3.6.9); achou, baixa esse lote; não achou, baixa pelo FEFO e
+  guarda o texto no item.
+- Critérios de aceite, com os lotes da lista, o vencido no fuso da loja, quem libera o vencido e o lote digitado: seção
+  10.10 (F3-B19; D126).
+- Implementado no F3-B20 (README do PDV › decisão 107; D127), só com o recurso da onda R3: a lista vem depois dos
+  complementos e do preço; o vencido com `pdv.venda.vender_vencido` pede só o motivo e, sem ela, a liberação (com a linha
+  `lote_vencido` em `liberacoes`); a linha do item e o cupom mostram o lote; os avisos (não cadastrado, saldo menor) ficam
+  numa faixa sob a venda e nunca bloqueiam. Na nuvem, o lote achado pelo texto vai ao movimento de estoque, e o item fica
+  com o texto (README da API › decisão 236).
 
 ### 10.9 Combo (kit) e ficha técnica — Fase PDV-1
 
@@ -1452,11 +1494,12 @@ Produto `tipo = 'produzido'` com `usa_ficha_tecnica = true` e composição `prod
 
 - [ ] `12*7891149103102` inclui 12 unidades numa única linha.
 - [ ] `0,5*<código de produto UN>` é recusado; `0,5*<código de produto KG>` é aceito.
-- [ ] Etiqueta `2001230015905` com tipo Valor inclui o produto 00123 com total R$ 15,90 e a NFC-e de homologação é autorizada sem rejeição de valor.
+- [ ] Etiqueta `2001230015909` com tipo Valor inclui o produto 00123 com total R$ 15,90 e a NFC-e de homologação é autorizada sem rejeição de valor (os demais critérios da etiqueta, do peso e do lote estão na 10.10).
 - [ ] Produto com Solicita preço PDV não é incluído sem preço > 0.
 - [ ] Com Agrupa produtos ligado, bipar o mesmo EAN duas vezes resulta numa linha com quantidade 2.
 - [ ] Combo sem alternativas (Whisky 1L + Energético 2L + 2 Gelos) bipado inclui uma linha por posição no mesmo `kit_grupo_id`, sem abrir diálogo, e a soma das linhas é igual ao preço do combo, com Desmembra Produto Kit ligado ou desligado.
-- [ ] Lote vencido não é vendido sem senha de supervisor.
+- [ ] Lote vencido só é vendido com a senha de quem tem `pdv.supervisor` e `pdv.venda.vender_vencido`, ou com a permissão
+  no próprio operador (10.10, regra 10).
 - [ ] Pesquisa de "brahma lata" encontra "CERV BRAHMA LT 350ML" em < 300 ms com 50 mil produtos.
 - [ ] Desligar o computador logo após bipar um item e religar mostra a venda com o item.
 - [ ] Bipar o DUN do fardo de 12 baixa 12 UN e cobra o preço do fardo; a NFC-e sai com 12 UN e o GTIN da unidade.
@@ -1470,6 +1513,184 @@ Produto `tipo = 'produzido'` com `usa_ficha_tecnica = true` e composição `prod
 - [ ] Combo vendido como `2*<combo>`: a nuvem gera `VENDA_PDV` de 2 × a quantidade de cada componente escolhido e nenhum movimento do combo; o custo da venda do combo é a soma dos custos dos componentes escolhidos.
 - [ ] As linhas de um combo com latas não ativam o atacado nem o mix das latas avulsas da mesma venda.
 - [ ] Produto produzido com ficha técnica (1 dose de gin + 1 energético + 1 gelo) vendido 3 vezes gera `BAIXA_INSUMO` de 3 unidades de cada insumo (com a perda cadastrada) e nenhum movimento do produzido.
+
+### 10.10 Critérios de aceite – balança, peso e lote — Fase PDV-2
+
+Escritos no F3-B19 (começo do PR-20), antes do código, para os testes do PR-20: são os "critérios 10.10" da Definição
+de pronto da Fase 3 no roadmap. Cada grupo diz o bloco que o testa: o F3-B20 (lote, 10.8 e 27.3), o F3-B21 (etiqueta e
+peso digitado, 10.6 e 10.7) e o F3-B22 (balança serial, 6.5 e 10.7: era condicional à F3-Q1 (C) e ficou fora pela D72,
+que escolheu a (B); entrou pela **D129**, de 30/11/2026, desligada por padrão). Tudo o que muda o caixa vale **só com o recurso da onda R3** (o `venda.finalizada` v2 anunciado no
+último handshake, SYNC 17.5; README do PDV › decisão 96): sem ele, o caixa vende como o 0.13.0 — o código de etiqueta
+sem código exato cai no "Produto não encontrado", o produto pesável entra com a quantidade do campo (1 sem
+multiplicador), sem diálogo de peso nem auditoria, e o "Solicita Lote PDV" não abre a lista (a nuvem baixa pelo FEFO,
+D48).
+
+**Regras que a 10.6–10.8 não fixavam** — **decidido pelo dono em 01/12/2026, (A)** (roadmap §16, D126; README do
+PDV › decisão 106):
+
+| # | Ponto | Regra |
+|---|---|---|
+| 1 | Preço da etiqueta tipo **Valor** | O preço por kg com que a balança imprimiu a etiqueta: o **preço base** da 11.3 (passo 3: o `preco_venda` da loja, sem ele o do produto), **qualquer que seja o tipo de preço da venda**. Não entram o promocional, o atacado (nem o do F8), a faixa, o mix nem o parcelado: a balança não sabe deles (a especificação não leva preço à balança; a loja a carrega com o preço normal) e a quantidade sai da divisão, então um preço menor que o da balança daria uma quantidade maior que a pesada, e a nuvem baixaria o estoque e lançaria o custo a mais. Assim a mesma etiqueta dá a mesma quantidade com a venda no Varejo ou no Atacado, bipada antes ou depois do F8, e o cliente paga o valor impresso. `preco_tabela` = `preco_unitario` = esse preço; a linha (`origem_preco = 'balanca'`) não é recalculada depois: o F8, o mix, o parcelado e a gelada não a mudam (11.3.1; D125) |
+| 2 | Etiqueta tipo **Peso** | Linha comum: `quantidade` = peso, preço da 11.3 com essa quantidade (recalculável como as outras linhas), `valor_bruto = arred2(peso × preco_unitario)` (12.1), `origem_entrada = 'etiqueta'` |
+| 3 | Etiqueta recusada | Peso ou valor zero ("Etiqueta de balança sem peso"/"… sem valor"); quantidade calculada 0,000 ou acima de 9.999,999 (10.1); produto de preço zero ("Produto sem preço — procure o supervisor"); combo, produto com complementos, produto genérico e "Solicita preço PDV" ("Produto não vendido por etiqueta de balança"). As demais validações da 10.2 (inativo, idade, casco, fiscal) e o lote (10.8) seguem iguais |
+| 4 | Layout que não cabe | Código 6 + valor 6 dá 14 dígitos: com essa combinação em vigor na loja o caixa não interpreta etiqueta (o código segue a 10.2 sem o passo 3), e o ERP e a API recusam gravar a combinação na empresa ou no "Personalizar" de uma loja (no F3-B21, com a regra do PLU) |
+| 5 | `balanca_tipo` | A etiqueta vale pelo `balanca_plu`, qualquer que seja o `balanca_tipo`. O `balanca_tipo` decide só o peso digitado: **pesável** = `balanca_tipo = 'peso'` com unidade fracionável (10.1); `peso` com unidade não fracionável vende por unidade, sem pedir peso; `nao_usa` e `unidade` seguem a 10.1 (o `0,750*<código>` de um produto KG continua livre) |
+| 6 | Toda quantidade digitada de pesável é peso digitado | A inclusão sem quantidade (o diálogo "Peso (kg)", também pelo `Enter` da pesquisa F2), o `<qtd>*<código>`, o multiplicador pendente (`3*` ⏎), o `Ctrl+Enter` da pesquisa e o `F3` que **aumenta** a linha. **Diminuir** é cancelamento parcial (13.1). O peso vem antes da liberação, que mostra o produto e o peso; peso > 0, até 3 casas e até 9.999,999. Com `pdv.venda.peso_manual`, sem PIN; sem ela, o supervisor (31.3, com o motivo). A auditoria `peso_digitado` sai sempre (com quem liberou, quando liberado) e a liberação vai em `liberacoes` com a ação `peso_manual` |
+| 7 | Linha de etiqueta | A quantidade é a da etiqueta: `F3` e `+`/`-` recusados ("A quantidade é a da etiqueta: cancele o item e bipe de novo"); cancela-se a linha inteira (13.1). Nunca agrupa, nem a linha pesável (10.2) |
+| 8 | Lotes da lista | Os lotes vivos e ativos do produto (sem variação) com `estoque_id` = estoque da loja (a validade digitada no cadastro para a loja, MD 3.6.9, mesmo sem saldo) ou `estoque_id` nulo com saldo diferente de zero no estoque da loja (`saldos_lote`); o lote sem estoque zerado (de outra entrada) fica fora, e quem o tem na mão o digita (D76). Ordem FEFO: validade crescente, sem validade por último, depois o código do lote e, por fim, o id (a ordem do ERP 8.2.12 e da baixa FEFO da nuvem). A mesma regra vale no `Alt+V` (27.3) |
+| 9 | Vencido e âmbar | **Vencido** = validade anterior à data de hoje **no fuso da loja** (a data do calendário, não o dia operacional da D7): o lote que vence hoje ainda vende, em âmbar. **Âmbar** = validade até hoje + `pdv.aviso_vencimento_dias` |
+| 10 | Liberação do vencido | O operador com `pdv.venda.vender_vencido` confirma com o motivo, sem PIN; sem ela (nos perfis padrão, o Operador de caixa, o Supervisor de caixa e o Encarregado; o Gerente e o Administrador a têm, 31.2), libera com PIN e motivo quem tem `pdv.supervisor` **e** `pdv.venda.vender_vencido` (31.3: nos perfis padrão, o Gerente ou o Administrador; o PIN do Supervisor de caixa ou do Encarregado dá "Liberação negada") e a liberação vai em `liberacoes` com a ação `lote_vencido`. A auditoria `lote_vencido_liberado` (lote, validade, motivo e quem liberou) sai nos dois casos |
+| 11 | Lote digitado | O texto igual ao código de um lote da lista (sem diferença de maiúsculas e sem os espaços das pontas) escolhe esse lote, com o `lote_id`. O índice dos lotes diferencia maiúsculas (MD 3.6.9) e o recebimento acha o lote pelo texto exato (ERP 8.2.12), então dois lotes podem diferir só nelas ("lote7" e "LOTE7"): com mais de um igual, vale primeiro o de texto exato (depois de tirar os espaços das pontas); sem ele, ou com mais de um exato, o do estoque da loja antes do sem estoque e, entre os que restam, o primeiro na ordem FEFO da regra 8 (validade, sem validade por último, código, id); outro texto (até 30 caracteres) é o lote não listado: aviso "Lote não cadastrado", `lote_id` e `validade_lote` nulos, `lote` = o texto. `Esc` na lista não inclui o item |
+| 12 | Onde o lote é pedido | Só no item que o operador inclui (o produto com "Solicita Lote PDV"; com o multiplicador, um lote para a linha toda). O componente do combo, o insumo da ficha e o vinculado do complemento não pedem lote: a nuvem os baixa pelo FEFO |
+| 13 | Saldo do lote | O aviso compara a soma das linhas do mesmo lote na venda com o saldo de `saldos_lote` do estoque da loja; nunca bloqueia (o "Bloqueia venda sem estoque" segue a 29.1, pelo produto) |
+| 14 | Aviso sem "Solicita lote" (27.3) | Com `pdv.aviso_vencimento` ligada, o produto sem "Solicita Lote PDV" mostra ao ser incluído o aviso do primeiro lote FEFO com saldo maior que zero no estoque da loja, se ele está vencido (vermelho) ou no prazo do âmbar; só avisa: não bloqueia, não pede nem grava lote |
+| 15 | Lote pelo texto na nuvem (D76) | O texto é comparado como na regra 11, só entre os lotes vivos do produto com `estoque_id` nulo ou igual ao estoque do movimento (MD 3.6.9), com o mesmo desempate: o de texto exato; sem ele, ou com mais de um exato (um da loja e um sem estoque), o do estoque do movimento; e, entre os que restam, o primeiro na ordem FEFO da regra 8 (validade, sem validade por último, código, id). A escolha não depende da ordem da consulta: o reprocessamento do mesmo evento baixa o mesmo lote |
+
+**Massa dos exemplos** (inventada): `geral.tipo_balanca` conforme o critério, prefixo `2`, código 5, valor 6 (os
+padrões); "QUEIJO COALHO KG" (PLU 123, unidade KG, `balanca_tipo = 'peso'`, varejo R$ 39,90); "PRODUTO UN DA
+BALANÇA" (PLU 456, unidade UN); loja no fuso `America/Sao_Paulo`, hoje 30/11/2026, `pdv.aviso_vencimento_dias` = 7;
+"IOGURTE NATURAL 170G" (UN, "Solicita Lote PDV") com os lotes L-A (validade 25/11/2026, sem estoque, saldo 4), L-F
+(30/11/2026, sem estoque, saldo 3), L-B (05/12/2026, sem estoque, saldo 2), L-C (20/12/2026, `estoque_id` = o da
+loja, sem saldo), L-D (sem validade, sem estoque, saldo 6), L-E (01/12/2026, `estoque_id` = o de outra loja) e L-G
+(02/12/2026, sem estoque, saldo 0); "REQUEIJÃO 200G" (UN, **sem** "Solicita Lote PDV") com os lotes L-H (validade
+20/11/2026, sem estoque, saldo 0) e L-I (03/12/2026, sem estoque, saldo 5). Os códigos de etiqueta abaixo têm o DV
+certo, salvo onde dito.
+
+**Etiqueta de balança (10.6) — F3-B21**
+
+Cobertos pelos testes do F3-B21 (`BalancaTests` e `BalancaTelasTests` do PDV, `ContratosEventosTests` com a fixture
+`venda.finalizada.balanca.payload.json`; `venda-eventos.test.ts` e `produtos.test.ts` da API; `Vendas.test.tsx`,
+`Produtos.test.tsx` e `Configuracoes.test.tsx` do ERP); no caixa de verdade, com a R3 (0.14.0). Os padrões que o F3-B21
+fixou estão na D128 (README do PDV › decisão 108): o peso pedido antes dos outros diálogos, o `Ctrl+F6` recusado na
+linha tipo Valor, o multiplicador pendente que continua depois da recusa, o alerta de unidade uma vez por produto e o
+código menor que um PLU já cadastrado também recusado.
+
+- [x] Tipo Valor: `2001230015909` inclui o QUEIJO COALHO KG com `valor_bruto` R$ 15,90 (o da etiqueta), `quantidade`
+  0,398 kg (15,90 ÷ 39,90 = 0,39849…), `preco_unitario` e `preco_tabela` 39,90, `origem_preco = 'balanca'`,
+  `origem_entrada = 'etiqueta'`, `codigo_lido` = a etiqueta e `peso_digitado = false`; o valor não é refeito pela
+  quantidade (arred2(0,398 × 39,90) = 15,88), e a nuvem grava a venda sem `VENDA_INCONSISTENTE`.
+- [x] Tipo Valor, arredondamento: `2001230015701` (R$ 15,70) com o preço a R$ 40,00 dá 15,70 ÷ 40,00 = 0,3925 →
+  **0,393** kg (meio para cima, pelo `Arredondamento`; o arredondamento bancário daria 0,392).
+- [x] Tipo Peso: a mesma `2001230015909` inclui 1,590 kg com `valor_bruto` = arred2(1,590 × 39,90) = R$ 63,44, a origem
+  do preço da 11.3 (`varejo`) e `origem_entrada = 'etiqueta'`; `2004560123450` lê PLU 456 e 12,345 kg (no tipo Valor,
+  R$ 123,45).
+- [x] Código 4 e valor 5: `2012399015907` lê o PLU 123 (`0123`), ignora o enchimento `99` e lê `01590` (R$ 15,90 ou
+  1,590 kg).
+- [x] DV inválido: `2001230015905` (o certo é 9), sem produto com esse código exato → "Etiqueta de balança ilegível,
+  bipe de novo", bipe de erro e nada incluído.
+- [x] `3*2001230015909`, e `3*` ⏎ seguido do bipe da etiqueta → recusado ("etiqueta já contém a quantidade"), nada
+  incluído.
+- [x] O código exato tem prioridade: com `2001230015909` cadastrado como código de barras de outro produto (um código
+  interno importado do Nuvem3), o bipe vende esse produto pela 10.2, e não o PLU 123.
+- [x] PLU sem produto: `2007890002501` (nenhum produto com PLU 789) → "Produto não encontrado: 2007890002501".
+- [x] Etiqueta zerada: `2001230000004` → "Etiqueta de balança sem valor" (tipo Valor) ou "… sem peso" (tipo Peso).
+- [x] Produto não fracionável: `2004560123450` no tipo Peso inclui o PRODUTO UN DA BALANÇA com 12,345 e a unidade
+  **KG** no item, e grava o `alerta.cadastro` `unidade_nao_fracionavel_balanca` (a nuvem mantém um alerta aberto por
+  produto, SYNC 9.24).
+- [x] As recusas da regra 3: o combo, o produto com complementos, o genérico, o "Solicita preço PDV" e o produto de
+  preço zero com o PLU da etiqueta não são incluídos.
+- [x] A linha da etiqueta não muda a quantidade (`F3`, `+`, `-` recusados) e se cancela inteira; duas etiquetas iguais
+  dão duas linhas, também com "Agrupa produtos" ligado.
+- [x] A linha da etiqueta tipo Valor não muda com o F8 (Atacado), com o mix completado depois nem com o crédito
+  parcelado, e o `Alt+G` nela é recusado (D125).
+- [x] Tipo Valor com atacado e promocional (regra 1): com o QUEIJO COALHO KG também com atacado R$ 35,00 (sem quantidade
+  mínima) e a venda já no Atacado (F8), `2001230015909` inclui 0,398 kg a 39,90 (o preço base), igual ao bipe feito
+  antes do F8, e nunca 0,454 kg (15,90 ÷ 35,00); com um promocional vigente de R$ 34,90, também 0,398 kg a 39,90; nos
+  dois casos `valor_bruto` R$ 15,90 e `origem_preco = 'balanca'`.
+- [x] O caixa usa a configuração em vigor na loja dele (a da empresa ou a do "Personalizar" da loja); com código 6 e
+  valor 6 em vigor, nenhum código é lido como etiqueta (regra 4).
+
+**Peso digitado (10.7) — F3-B21**
+
+- [x] Sem balança configurada, o operador sem `pdv.venda.peso_manual` (o perfil "Operador de caixa") bipa o QUEIJO
+  COALHO KG: abre "Peso (kg)"; com 0,750 ⏎ pede a liberação ("Peso digitado — QUEIJO COALHO KG 0,750 kg"); com o PIN
+  e o motivo do supervisor, inclui 0,750 kg a R$ 29,93 (arred2(0,750 × 39,90) = 29,925), com `peso_digitado = true`,
+  `origem_entrada = 'teclado'`, a auditoria `peso_digitado` com quem liberou e a liberação `peso_manual`.
+- [x] Liberação negada, ou `Esc` no peso ou na liberação → nada incluído.
+- [x] O Encarregado (com a permissão) digita o peso sem PIN; a auditoria `peso_digitado` sai sem autorizador.
+- [x] `0,750*<código do queijo>`, o `0,750*` ⏎ seguido do bipe, o `Enter` e o `Ctrl+Enter` da pesquisa F2 seguem a mesma
+  regra (com a permissão entra direto; sem ela, a liberação) e gravam `peso_digitado = true`. (O `Ctrl+Enter` "Incluir
+  com qtd" ainda não existe na pesquisa do caixa; o `Enter` pede o peso. D128 (5).)
+- [x] O `F3` que passa a linha do queijo de 0,750 para 1,000 kg segue a regra do peso digitado; o que passa para 0,500 kg
+  é o cancelamento parcial da 13.1.
+- [x] Peso 0, negativo, com 4 casas ou acima de 9.999,999 é recusado no diálogo.
+- [x] Produto KG com `balanca_tipo = 'nao_usa'`: `0,750*<código>` entra sem diálogo, sem liberação e com
+  `peso_digitado = false` (10.1); produto `peso` com unidade UN entra com 1 UN, sem pedir peso.
+- [x] A etiqueta do queijo não pede peso (`origem_entrada = 'etiqueta'`, `peso_digitado = false`).
+- [x] ERP: a listagem de vendas filtra "Peso digitado" (só as vendas com item `peso_digitado`) e o detalhe marca o item
+  (o relatório por operador fica na Fase 5).
+- [x] ERP e API: o PLU que não cabe no menor `geral.balanca_tamanho_codigo` em vigor (na empresa ou no "Personalizar" de
+  uma loja) é recusado no cadastro do produto (PLU 123456 com 5 dígitos); o "Gerar código interno" nunca devolve um
+  código no formato da etiqueta (a parte do PLU, nos 6 dígitos depois do prefixo, é zero).
+
+**Balança serial (6.5, 10.7) — F3-B22, pela D129 (fora pela D72 até 30/11/2026)**
+
+Cobertos pelos testes do F3-B22 (`BalancaSerialTests`: os protocolos com a porta simulada, a pesagem e as chaves;
+`BalancaSerialTelasTests`: o caixa e a Central com a `BalancaSimulada`), sobre a massa acima com a balança Toledo P03
+configurada; a balança de verdade, no roteiro manual `docs/implantacao/roteiro-balanca-serial.md` (não coberto na
+sessão). Sem balança configurada (o padrão da D129), valem os critérios do peso digitado acima. Os pontos que a 10.7 não
+fixava ficaram na decisão 109 do README do PDV: o tempo de espera conta com pelo menos duas leituras, o pedido do peso
+espera a pesagem largada pelo `Esc` (a porta é de um só), a sobrecarga (`SSSSS`) fica como o negativo (mensagem e nova
+leitura, na hora) e o quadro cortado nunca vira peso (o STX obrigatório na Toledo e na Filizola, 5 dígitos no mínimo).
+
+- [x] Peso estável = 2 leituras iguais seguidas; leitura instável até o `balanca.timeout_ms` → "Peso instável", com
+  `Enter` para ler de novo ou `Esc`.
+- [x] Peso menor ou igual a `balanca.peso_minimo_kg` (0,010) é o prato ainda vazio: a leitura continua e o produto posto
+  dentro do `balanca.timeout_ms` entra sozinho (0,000, 0,000, 0,795, 0,795 = 0,795 kg); no fim do tempo de espera, ou
+  com o peso negativo (na hora) → mensagem e nova leitura; o item lido grava
+  `origem_entrada = 'balanca'` e `peso_digitado = false` (0,795 kg do QUEIJO COALHO KG a R$ 31,72, sem a liberação nem a
+  auditoria `peso_digitado`, também pela lista dos lotes).
+- [x] Falha de comunicação (porta ausente ou sem resposta) cai no peso digitado acima, com a mesma permissão; a resposta
+  fora do protocolo (a velocidade, a paridade ou o protocolo errados) também.
+- [x] `0,750*<código>` com a balança configurada continua peso digitado (não lê a balança); sem o recurso da onda, a
+  balança não é lida (o pesável entra com a quantidade do campo, como o 0.13.0).
+- [x] Central (aba 3): sem balança, o `F4 Ler peso` pede o modelo; o modelo põe o protocolo dele; sem a porta, recusa; com a
+  balança, mostra o peso estável lido; o `F2` grava as chaves `balanca.*` e a auditoria com antes e depois.
+
+**Lote (10.8, 27.3; MD 3.6.9; D76) — F3-B20**
+
+Cobertos pelos testes do F3-B20 (`LoteTests`, `LotesDadosTests`, `LoteTelasTests` e `ContratosEventosTests` do PDV;
+`estoque.spec.ts` do shared e `venda-eventos.test.ts` da API, com os vetores `lote.texto.vetores.json` dos dois lados);
+no caixa de verdade, com a R3 (0.14.0). Os padrões que o F3-B20 fixou estão na D127 (README do PDV › decisão 107).
+
+- [x] A lista do IOGURTE NATURAL mostra, nesta ordem, L-A (vermelho, vencido), L-F (âmbar: vence hoje), L-B (âmbar: 5
+  dias), L-C (sem destaque, saldo 0) e L-D (sem validade, por último), cada um com o saldo do estoque da loja; L-E
+  (estoque de outra loja), L-G (sem estoque e saldo 0) e os lotes inativos ou excluídos não aparecem.
+- [x] Fuso da loja: às 23h30 de 30/11 em `America/Sao_Paulo` (02h30 de 01/12 em UTC) o L-F não está vencido; às 00h10 de
+  01/12, está (e pede a liberação), também com a lista aberta antes da meia-noite e o `Enter` depois dela.
+- [x] `Enter` no L-B inclui o item com `lote_id` do L-B, `lote = 'L-B'` e `validade_lote = 2026-12-05`, os três no
+  `venda.finalizada`.
+- [x] Digitar `l-b ` escolhe o L-B (com o id); digitar `X99` avisa "Lote não cadastrado" e inclui com `lote = 'X99'`,
+  `lote_id` e `validade_lote` nulos; `Esc` na lista não inclui nada.
+- [x] Lotes que só diferem nas maiúsculas (regras 11 e 15): com dois lotes a mais do IOGURTE NATURAL, só neste
+  critério, "lote7" (10/12/2026, sem estoque, saldo 1) e "LOTE7" (08/12/2026, sem estoque, saldo 1), digitar
+  `lote7` escolhe o "lote7" (texto exato) e digitar `Lote7` escolhe o "LOTE7" (nenhum exato: o primeiro em FEFO); com o
+  "lote7" no estoque da loja em vez de sem estoque, `Lote7` escolhe o "lote7". Na nuvem, o `lote` "Lote7" sem id baixa
+  o "LOTE7" (o "lote7" no estoque do movimento, no segundo caso), e o reprocessamento do mesmo evento baixa o mesmo lote.
+- [x] Vencido: `Enter` no L-A, com o operador sem `pdv.venda.vender_vencido` (o perfil "Operador de caixa"), pede a
+  liberação (PIN e motivo) de quem tem `pdv.supervisor` e `pdv.venda.vender_vencido` (regra 10; 31.3): com o PIN de um
+  Gerente, inclui com o L-A, a auditoria `lote_vencido_liberado` (com quem liberou) e a liberação `lote_vencido`; o PIN
+  de um usuário do perfil "Supervisor de caixa" (ou do Encarregado), que não tem a permissão, dá "Liberação negada" e
+  nada é incluído; negado ou `Esc`, nada incluído. Com a permissão (o Gerente no caixa), o operador só informa o motivo
+  (a auditoria sai igual, sem autorizador).
+- [x] Saldo menor: `3*<código>` no L-B (saldo 2) avisa "Saldo do lote L-B: 2" e inclui; uma segunda linha de 1 do L-B,
+  com 2 já na venda, também avisa; o L-C (saldo 0) avisa "Saldo do lote L-C: 0". A quantidade mudada depois da
+  inclusão (F3 e a janela do item, `+`, `−`, o cancelamento do item) confere a soma de novo: passou do saldo, avisa;
+  voltou a caber, o aviso do saldo sai.
+- [x] Lotes diferentes não se agrupam (L-B e L-C em duas linhas); o mesmo lote duas vezes, com "Agrupa produtos"
+  ligado, vira uma linha (na regra da venda; o caixa ainda não agrupa pela tela).
+- [x] O combo com um componente que tem "Solicita Lote PDV" não abre a lista.
+- [x] Com `pdv.aviso_vencimento` ligada, o REQUEIJÃO 200G (sem "Solicita Lote PDV") mostra ao ser incluído o aviso âmbar
+  do L-I (vence em 3 dias), e não o vermelho do L-H, que está vencido mas tem saldo 0 (a regra 14 olha o primeiro lote
+  FEFO com saldo maior que zero); não pede lote e grava o `lote` nulo; desligada, nada aparece.
+- [x] `Alt+V` (27.3) lista os lotes da regra 8, com lote, produto, validade, saldo e dias para vencer; o filtro
+  "Vencidos" mostra só o L-A, e "Vencem em até 7 dias" o L-F, o L-B e o L-I (o L-H, vencido e sem estoque com saldo 0,
+  fica fora).
+- [x] Nuvem: o `lote_id` informado (L-B) baixa o L-B, e o cancelamento da venda devolve ao L-B; o `lote` "L-C" sem id
+  baixa o L-C; o texto de um lote que só existe com o estoque de outra loja ("L-E") e o texto não achado ("X99") caem
+  no FEFO, com o texto mantido no item; o `lote_id` de um lote de outro estoque (ou de outro produto) vira nulo no
+  item, como o desconhecido do F3-B14 (o texto e a validade ficam), e cai no FEFO; o reenvio do mesmo evento continua
+  `ja_existia`; o `venda.finalizada` v1 do PDV instalado grava como antes; o `recalcular-saldos` fica idêntico.
 
 ### 10.11 Produtos com restrição de idade — Fase PDV-1
 
@@ -3605,12 +3826,18 @@ imprime a lista filtrada (para o balcão). Somente leitura.
 produto, validade, saldo, dias para vencer;
 filtros "Vencidos" e "Vencem em até **Aviso de vencimento + dias**". Na venda, item de lote/produto vencendo mostra
 aviso âmbar; vencido segue a seção 10.8. (O e-mail de produtos vencendo — aba Parâmetros › ERP — é do ERP.)
+Quais lotes entram, o vencido no fuso da loja e o aviso do produto sem "Solicita Lote PDV" (com `pdv.aviso_vencimento`
+ligada): seção 10.10, regras 8, 9 e 14, e os critérios do lote (F3-B19; D126).
+Implementado no F3-B20 (só com o recurso da onda R3): os filtros `V` (vencidos), `P` (vencem no prazo do aviso) e `T`
+(todos, D127), abrindo no "Vencidos"; só leitura; o aviso do produto sem "Solicita Lote PDV" fica na faixa do lote sob a
+venda (âmbar, ou vermelho no vencido).
 
 ### 27.4 Critérios de aceite – consultas
 
 - [ ] A consulta de preço funciona sem caixa aberto e no modo utilitário, e não altera a venda em andamento.
 - [ ] A consulta mostra o preço de atacado com a quantidade mínima e as faixas de preço por quantidade da loja.
-- [ ] Produtos vencidos lista os lotes vencidos e os que vencem dentro do prazo de Aviso de vencimento.
+- [x] Produtos vencidos lista os lotes vencidos e os que vencem dentro do prazo de Aviso de vencimento (F3-B20,
+  `LoteTelasTests`).
 
 ---
 ## 28. Atalhos de teclado

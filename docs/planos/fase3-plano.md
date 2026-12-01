@@ -218,7 +218,7 @@ Em cada pergunta, "na loja" diz o que muda para quem está no balcão.
 
 | Código | Pergunta | Opções (★ = recomendada) | Na loja | Bloqueia |
 |---|---|---|---|---|
-| **F3-Q1** | A loja usa balança? Qual modelo? | (A) Não usa: balança fora. **★(B)** Fazer já a etiqueta de balança (código que começa com 2, impresso pela balança do açougue/petiscaria) e o peso digitado com permissão, e deixar a balança ligada no caixa para quando o dono disser o modelo. (C) Balança no caixa já (informar o modelo; Toledo Prix é o mais comum). O pedido dos arquivos reais do Nuvem3 é o da **D66** (aberta, vale a recomendação dela); falta só o que significa o tipo "Unidade" no cadastro. | Com (B), o operador passa a etiqueta e o caixa lança o peso e o valor certos. | F3-B22 |
+| **F3-Q1** | A loja usa balança? Qual modelo? | (A) Não usa: balança fora. **★(B)** Fazer já a etiqueta de balança (código que começa com 2, impresso pela balança do açougue/petiscaria) e o peso digitado com permissão, e deixar a balança ligada no caixa para quando o dono disser o modelo. (C) Balança no caixa já (informar o modelo; Toledo Prix é o mais comum). O pedido dos arquivos reais do Nuvem3 é o da **D66** (aberta, vale a recomendação dela); falta só o que significa o tipo "Unidade" no cadastro. | Com (B), o operador passa a etiqueta e o caixa lança o peso e o valor certos. | F3-B22 (a balança serial entrou pela **D129**, 30/11/2026: Toledo P03 como padrão e as variantes, desligada por padrão) |
 | **F3-Q2** | No Nuvem3, o preço de atacado vale por quantidade, por escolha do operador ("Tipo de preço", F8) ou pelos dois? (PDV 35, item 3) | **★(A)** Os dois, como na especificação: o atacado por quantidade (já existe) continua, e o F8 troca a venda inteira para atacado com `pdv.venda.tipo_preco_atacado` ou liberação. (B) Só por quantidade: o F8 fica fora. | Com (A), o operador vende a um bar pelo preço de atacado mesmo com poucas unidades, com a permissão. | F3-B17 |
 | **F3-Q3** | O preço parcelado (preço maior quando o cliente parcela no cartão) é usado? | **★(A)** Fazer como na especificação; produto sem "Preço parcelado" cadastrado não muda nada. (B) Tirar da Fase 3. | Com o preço preenchido: ao escolher 2× ou mais, o caixa mostra "total passa de R$ X para R$ Y" e pede confirmação. | parte do F3-B18 |
 | **F3-Q4** | Complemento repetido (2× o mesmo molho): | **★(A)** Cada opção 0 ou 1 vez por unidade do item; o "máximo" do grupo conta opções. (B) Permite quantidade por opção. | Com (A), "2 molhos" são dois molhos diferentes. | F3-B15 |
@@ -475,7 +475,7 @@ corpo. Merge só com a liberação do dono. A API do PR vai à produção **ante
 | **PR-17 "Base do protocolo e do esquema da Fase 3"** | F3-B1..B8 | Esquema da nuvem em 3 migrações, upcasters e versões, código do vale e do cupom de troca, idempotência online, fluxos e espelho do PDV numa só volta de cursor, spike do Velopack | código da `FaseTres` entra no PDV (sai na R3) |
 | **PR-18 "ERP: conferência, cancelamento e parâmetros"** | F3-B9..B12 | Conferência do fechamento e comprovantes de reforço e sangria, núcleo de estorno, cancelar venda pelo ERP (inclusive de caixa fechado), Parâmetros-PDV, aba Vendas e trava por versão | — (o F12 lendo o status sai na R3, F3-B29) |
 | **PR-19 "Caixa: atalhos, complementos e preços"** | F3-B13..B18 | Atalhos configuráveis e Nova venda, complementos (nuvem e caixa), preço digitado, alteração de preço, acréscimo, F8, gelada, parcelado | R3 |
-| **PR-20 "Caixa: lote, etiqueta e peso"** | F3-B19..B22 | Critérios escritos, lote e vencidos, etiqueta de balança e peso digitado, balança serial (condicional à F3-Q1) | R3 |
+| **PR-20 "Caixa: lote, etiqueta e peso"** | F3-B19..B22 | Critérios escritos, lote e vencidos, etiqueta de balança e peso digitado, balança serial (pela D129: Toledo P03 e as variantes, desligada por padrão) | R3 |
 | **PR-21 "Caixa: balcão" + release R3** | F3-B23..B30 | Suspender, limites, painel com estoque e foto, logotipo no cupom, consulta e tabela de preços, crachá, vendedor, F12 com o status da nuvem; anúncio da v2; **PDV 0.14.0 pelo instalador atual** | **R3 = 0.14.0** |
 | **PR-22 "Atualização automática" + passagem** | F3-B31..B33 | Canal por terminal e carência, atualizador com manifesto assinado, empacotamento e a passagem do Inno para o Velopack (condicional à F3-Q33 = A) | **0.14.1** (só a passagem) |
 | **PR-23 "Promoções"** | F3-B34..B36 | Cadastro no ERP, motor puro no PDV, promoções na venda, no pagamento, no cupom e na consulta de preço | R4 |
@@ -1084,6 +1084,21 @@ corpo do PR-17.
 - **Testes:** nenhum (os blocos seguintes testam cada critério).
 - **Pronto:** os critérios escritos e citados pelos F3-B20..B22.
 - **Depende de:** —.
+  [Feito no F3-B19: a seção 10.10 da PDV com os critérios de aceite da etiqueta (10.6), do peso digitado e da balança
+  serial (10.7) e do lote (10.8, 27.3, MD 3.6.9, D76), cada grupo com o bloco que o testa (F3-B20, F3-B21; o F3-B22 fica
+  fora pela D72, e entrou depois pela D129), sobre uma massa inventada; a Definição de pronto do roadmap aponta para ela. As regras que a 10.6–10.8
+  e este plano deixavam em aberto ficaram na tabela da 10.10 (regras 1 a 15) como **padrão até a confirmação do dono**
+  (roadmap §16, D126; README do PDV › decisão 106): o preço da etiqueta tipo Valor (o preço base, o da balança, sem
+  promocional nem atacado, também com o F8, e sem recálculo depois), as recusas da etiqueta, a combinação código 6 +
+  valor 6 que não cabe em 13 dígitos (o caixa não lê etiqueta e o ERP e a API a recusam no F3-B21, com o PLU), o
+  "pesável" (`balanca_tipo = 'peso'` com unidade fracionável) e as entradas que contam como peso digitado (também o
+  pendente, a pesquisa F2 e o `F3` que aumenta), a linha da etiqueta sem mudar a quantidade, os lotes da lista e do
+  `Alt+V`, o vencido pela data do calendário no fuso da loja, a liberação do vencido pelo próprio operador com a
+  permissão (o Gerente e o Administrador; sem ela, o PIN de quem também a tem), o lote digitado igual a um da lista (com
+  o desempate dos lotes que só diferem nas maiúsculas), o lote só no item incluído pelo operador, o aviso de saldo pela
+  soma das linhas, o aviso sem "Solicita lote" e a comparação do texto na nuvem. O DV do exemplo de etiqueta da PDV
+  10.1/10.6 e da SYNC 9.7/9.24 estava errado (`…5905`; o certo é `2001230015909`) e foi corrigido. Sem código, migração,
+  evento ou versão nova.]
 
 #### F3-B20 – Lote no caixa e produtos vencidos (PDV 10.8, 27.3)
 - **Tamanho:** M/G · **Rigor:** completo (estoque)
@@ -1104,6 +1119,20 @@ corpo do PR-17.
   `recalcular-saldos` idêntico.
 - **Pronto:** os critérios de lote da 10.10 passam.
 - **Depende de:** F3-B14, F3-B19.
+  [Feito no F3-B20: shared — `compararLotesCaixa` e `escolherLotePeloTexto` (`estoque.ts`) com os vetores
+  `testes/sync/lote.texto.vetores.json` (os mesmos do PDV), o `lote_vencido` nas `ACOES_LIBERACAO_VENDA` e a fixture
+  `venda.finalizada.lote.payload.json`; API — no `venda.finalizada`, o item sem `lote_id` e com o texto baixa do lote que o
+  texto escolhe entre os vivos do produto com `estoque_id` nulo ou do estoque do movimento (`lotesPeloTexto`), e não achou
+  cai no FEFO; o `lote_id` de outro estoque (ou de outro produto) vira nulo no item e no movimento (`loteDoItem`) e cai
+  no FEFO, e o reenvio aceita no item o id do caixa ou nulo (decisão 236); PDV — `Core/Vendas/Lotes.cs` (`LoteCaixa`, `LoteItem`, `AutorizacaoVencido`, `RegrasLote`),
+  `ItemVenda.Lote`, `Venda.AdicionarItem` com o lote e o vencido (a linha `lote_vencido`), `CatalogoLocal.LotesAsync`, o
+  `MapeadorVenda`, a `FabricaEventos` com o lote, `ServicoVenda` (`PedeLoteAsync`, os avisos, a auditoria
+  `lote_vencido_liberado`), os diálogos `DialogoLoteViewModel`, `DialogoMotivoVencidoViewModel` e
+  `DialogoProdutosVencidosViewModel` (`Alt+V`), a faixa do aviso do lote, o lote na linha e no cupom; tudo atrás do recurso
+  da onda R3. Sem migração (nem Drizzle nem EF) e sem versão nova. Testes: `LoteTests`, `LotesDadosTests`, `LoteTelasTests`,
+  `ContratosEventosTests`, `estoque.spec.ts`, `venda-eventos.test.ts` (com o razão e o `recalcular-saldos` no fim da
+  suíte) e a matriz `compatibilidade.sh` com o pdv-v0.13.0 e o pdv-v0.10.0. README do PDV › decisão 107; README da API ›
+  decisão 236; D127 e D130 (decididas pelo dono em 01/12/2026, (A)).]
 
 #### F3-B21 – Etiqueta de balança EAN-13 prefixo 2 e peso digitado (PDV 10.6, 10.7)
 - **Tamanho:** M · **Rigor:** completo (dinheiro)
@@ -1124,16 +1153,50 @@ corpo do PR-17.
 - **Testes:** os critérios de balança e de peso da 10.10; integração do gerador de código; vitest do PLU e do filtro.
 - **Pronto:** etiqueta por peso e por valor vendem certo no caixa de teste; o peso digitado sem permissão pede a liberação.
 - **Depende de:** F3-B13, F3-B19.
+  [Feito no F3-B21: PDV — o leitor puro `LeitorEtiqueta`/`ConfiguracaoBalanca` (`Core/Vendas/EtiquetaBalanca.cs`: prefixo,
+  PLU, enchimento, valor ou peso, DV; o layout 6 + 6 não lê), `Venda.AdicionarEtiqueta` (Valor pelo preço base com
+  `Arredondamento.Arred3`, `valor_bruto` impresso e `origem_preco = 'balanca'`; Peso como linha comum; as recusas da regra
+  3; o não fracionável com KG; a linha sem mudar de quantidade e sem agrupar), o peso digitado
+  (`ProdutoVenda.Pesavel`, `AutorizacaoPeso`, `RegrasPeso`, `peso_digitado`, `origem_entrada = 'teclado'`, a liberação
+  `peso_manual`, o `F3` que aumenta), `CatalogoLocal.ResolverPluAsync`, `ConfiguracaoBalancaAsync`, o diálogo "Peso (kg)",
+  a auditoria `peso_digitado`, o `alerta.cadastro` `unidade_nao_fracionavel_balanca` (`FabricaEventos.AlertaCadastro`),
+  tudo atrás do recurso da onda R3; shared — `balanca.ts` (o layout e o PLU), o `gerarCodigoInterno` com a parte do PLU
+  zerada, o `peso_manual` nas `ACOES_LIBERACAO_VENDA`, o filtro `pesoDigitado` e a fixture
+  `venda.finalizada.balanca.payload.json`; API — o layout 6 + 6 e o código menor que um PLU recusados nas configurações, o
+  PLU no menor código em vigor, o "Gerar código interno" fora da etiqueta, o filtro e o detalhe das vendas; ERP — o PLU
+  com a faixa em vigor, o 6 + 6 sem gravar, o filtro "Peso digitado" e as marcas do detalhe. Sem migração (nem Drizzle nem
+  EF), sem evento novo e sem versão nova; a matriz `compatibilidade.sh` não roda (o handler do `venda.finalizada` não
+  mudou). README do PDV › decisão 108; README da API › decisão 237; README do ERP › decisão 93; D128 (decidida pelo dono em
+  01/12/2026, (A)). O "Pronto" no caixa de teste de verdade fica para a R3 (0.14.0).]
 
-#### F3-B22 – Balança serial no caixa (PDV 6.5, 10.7) — condicional à F3-Q1 (C)
+#### F3-B22 – Balança serial no caixa (PDV 6.5, 10.7) — pela D129 (decisão do dono de 30/11/2026)
 - **Tamanho:** M · **Rigor:** completo
+- **Origem:** era condicional à F3-Q1 (C) e ficou fora pela D72 (B); a **D129** (30/11/2026: "a loja não tem balança serial no
+  caixa. Adicione ao PDV suporte a um modelo genérico padrão, bem conhecido, e às variantes dele") o trouxe de volta: o protocolo
+  padrão é o **Toledo P03** (linha Prix, o mais comum no Brasil e o que muitas marcas emulam) e as variantes são as abaixo, como
+  variações de enquadramento e de comando de um leitor comum; a balança fica **desligada por padrão** (nenhum modelo configurado) e
+  o caixa segue no peso digitado e na etiqueta.
 - **Entregas:** `IBalanca` serial com `System.IO.Ports` (atrás de `IPortaSerial`) e os protocolos Toledo P03, Filizola, Urano, Elgin e
   ENQ genérico; configuração local na Central (modelo, porta, baud, paridade, bits, timeout, peso mínimo) com o botão "Ler peso"; peso
   estável = 2 leituras iguais; peso mínimo e negativo; falha de comunicação cai no peso digitado do F3-B21.
 - **Migrações:** nenhuma.
 - **Testes:** protocolo com porta simulada; `BalancaSimulada` no headless; teste real na loja no roteiro manual (não coberto na sessão).
-- **Pronto:** item pesado no caixa com o modelo da loja (roteiro manual registrado).
+- **Pronto (D129):** os protocolos conferidos com a porta simulada e a `BalancaSimulada` no headless, e o roteiro manual numerado
+  para quando houver balança (`docs/implantacao/roteiro-balanca-serial.md`; não coberto na sessão).
 - **Depende de:** F3-B21.
+  [Feito no F3-B22: Hardware — `Balanca/ConfiguracaoBalancaSerial.cs` (modelo, protocolo, porta, velocidade, paridade, bits,
+  tempo de espera e peso mínimo, com a validação; `Nenhuma` por padrão), `ChavesBalanca` (as oito chaves `balanca.*` de
+  `configuracao_terminal`, o valor fora da faixa volta ao padrão), `ProtocolosBalanca` (o leitor comum: o ENQ, o STX (obrigatório na
+  Toledo e na Filizola: o quadro cortado nunca vira peso), o fim de quadro de cada variante, o peso com 3 casas implícitas ou com o separador, `I`/`N`/`S` e o sinal; o resto é falha de
+  comunicação), `BalancaSerial` com a `IPortaSerialLeitura` (a `IPortaSerial` com a leitura; a do sistema é a
+  `PortaSerialBalancaSistema`), `PesagemBalanca` (2 leituras estáveis iguais, o instável até o tempo de espera, o mínimo, o
+  negativo, a sobrecarga e a falha); App — `BalancaDoTerminal` (a `FabricaBalanca` do DI, uma pesagem de cada vez), a
+  balança no `ServicoHardware` (gravada e auditada junto com a impressora), o diálogo "Balança" (`DialogoBalancaViewModel`,
+  que abre já lendo e cai no "Peso (kg)" com o aviso na falha), `ServicoVenda.IncluirResolvidoAsync(pesoDaBalanca:)` com
+  `origem_entrada = 'balanca'`, a parte "Balança do caixa" da aba 3 da Central com o F4 Ler peso e as chaves exibíveis; tudo
+  atrás do recurso da onda R3 (o mesmo portão do peso digitado). Sem migração (nem Drizzle nem EF), sem evento novo, sem
+  pacote NuGet novo e sem versão nova. Testes: `BalancaSerialTests`, `BalancaSerialTelasTests`, `ChavesTerminalTests`. README do
+  PDV › decisão 109; D129; roteiro manual em `docs/implantacao/roteiro-balanca-serial.md`.]
 
 ### PR-21 – Caixa: balcão e a release R3 (PDV 0.14.0)
 
@@ -1879,7 +1942,7 @@ crachá (F3-B27); baixa interna (F3-B51, B52); conferência e comprovantes (F3-B
 | **Servidor de homologação da Oracle** recuperado por ociosidade ou exposto | Tudo recriável por roteiro, sem dado que só exista nele; nenhum segredo de produção; Postgres sem porta pública; nada de runner do Actions (F3-Q36) |
 | **Homologação da NFC-e (3F) esperar o fim das fases** | Com a ordem 2 → 3 → 4 → 5 → 3F, a preparação administrativa começa no início da Fase 5 (F3-Q37); o roadmap corrige o texto deste risco |
 | **XSS nos templates e rota pública do orçamento** | Sanitização no servidor e escape (F3-B55); token em hash, expiração e limite de taxa (F3-B64); D63 |
-| **Escopo grande** (70 blocos, muitos pequenos) | Ordem por valor e por dependência; blocos condicionais (F3-B22, B31..B33, B39, B40, B48, B51, B52, B64) só com a resposta do dono; o PR-18 entrega valor sem release do PDV |
+| **Escopo grande** (70 blocos, muitos pequenos) | Ordem por valor e por dependência; blocos condicionais (F3-B22 até a D129, B31..B33, B39, B40, B48, B51, B52, B64) só com a resposta do dono; o PR-18 entrega valor sem release do PDV |
 
 ---
 

@@ -24,12 +24,13 @@ import {
   type DetalhesConflitoFornecedor,
   type OrigemHistoricoPreco,
   type TipoProduto,
+  motivoPluForaDoTamanho,
 } from '@genesis/shared';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { vincularArquivo } from '../arquivos/arquivos.js';
 import type { SessaoErp } from '../auth/auth.service.js';
 import { ErroApi } from '../comum/erros.js';
-import { lerConfiguracao, lerConfiguracoes } from '../configuracoes/valores.js';
+import { lerConfiguracao, lerConfiguracoes, menorTamanhoCodigoBalanca } from '../configuracoes/valores.js';
 import {
   produtosCategorias,
   produtosCodigosBarras,
@@ -397,6 +398,15 @@ export async function validarNoBanco(
       );
   }
   if (d.balancaPlu !== null) {
+    // F3-B21 (PDV 10.6): o PLU novo ou alterado cabe no menor tamanho de código da etiqueta em vigor (na empresa ou
+    // numa loja); o PLU que o produto já tinha (o importado antes da regra) não trava a edição de outros campos.
+    const mesmoPlu =
+      id !== null &&
+      (await existe(sql`select 1 from produtos where id = ${id}::uuid and balanca_plu = ${d.balancaPlu}`));
+    const foraDoTamanho = mesmoPlu
+      ? null
+      : motivoPluForaDoTamanho(d.balancaPlu, await menorTamanhoCodigoBalanca(tx));
+    if (foraDoTamanho) add(campos, 'balancaPlu', foraDoTamanho);
     const outro = await existe(sql`select codigo, nome from produtos
       where balanca_plu = ${d.balancaPlu} and excluido_em is null and id is distinct from ${id}::uuid`);
     if (outro)

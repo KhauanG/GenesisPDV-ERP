@@ -32,12 +32,28 @@ export function ehDun14(codigo: string): boolean {
 }
 
 /**
- * Código interno de balcão com prefixo `2` (ERP 8.2.1 "Gerar código interno"): `2` + número com 11 dígitos + DV,
- * no formato EAN-13 para o leitor aceitar. Prefixo 2 é de uso interno do GS1 (não colide com EAN de fabricante).
+ * O maior número do código interno gerado (F3-B21): os 6 dígitos depois do prefixo, que são o PLU da etiqueta de
+ * balança em qualquer layout (código de 4 a 6 dígitos, PDV 10.6), ficam zerados, então o código nunca é lido como uma
+ * etiqueta (o PLU 0 não existe; o caixa tenta a etiqueta só sem o código exato, mas o código sai fora do formato dela
+ * de qualquer jeito, ERP 8.2.1).
+ */
+export const CODIGO_INTERNO_MAXIMO = 99_999;
+
+/**
+ * Código interno de balcão com prefixo `2` (ERP 8.2.1 "Gerar código interno"): `2` + `000000` (a parte do PLU da
+ * etiqueta de balança, sempre zero; F3-B21) + o número com 5 dígitos + DV, no formato EAN-13 para o leitor aceitar.
+ * Prefixo 2 é de uso interno do GS1 (não colide com EAN de fabricante). O número vai de 1 a
+ * {@link CODIGO_INTERNO_MAXIMO}; fora disso, volta à faixa (o resto da divisão), e quem gera confere se o código está
+ * livre.
  */
 export function gerarCodigoInterno(numero: number): string {
-  const base = `2${String(Math.trunc(Math.abs(numero)) % 1e11).padStart(11, '0')}`;
+  const base = `2000000${String(Math.trunc(Math.abs(numero)) % (CODIGO_INTERNO_MAXIMO + 1)).padStart(5, '0')}`;
   return `${base}${calcularDvGtin(base)}`;
+}
+
+/** O código interno gerado está no formato do {@link gerarCodigoInterno} (a parte do PLU zerada; F3-B21). */
+export function codigoInternoForaDaEtiqueta(codigo: string): boolean {
+  return /^2000000\d{6}$/.test(codigo) && validarGtin(codigo);
 }
 
 // ---------------------------------------------------------------- Margem × markup (ERP 8.2.1)

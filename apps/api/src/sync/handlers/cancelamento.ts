@@ -657,7 +657,8 @@ async function aplicarEmAndamento(
   const renumeracao = ctx.novoNumero ? await renumerarVenda(ctx, original) : null;
   const p = renumeracao?.payload ?? original;
   const v = p.vendas;
-  const linhas = montarLinhas(ctx, p, prep);
+  // Sem movimento de estoque (SYNC 9.9 B): o lote do item só confere o produto e a variação (`loteDoItem`).
+  const linhas = montarLinhas(ctx, p, prep, null);
   const [gravada] = await tx
     .select()
     .from(vendas)

@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using GenesisPDV.App.Servicos;
 using GenesisPDV.Data.Backup;
 using GenesisPDV.Data.Entidades;
+using GenesisPDV.Hardware.Balanca;
 using GenesisPDV.Hardware.Impressora;
 
 namespace GenesisPDV.App.Tests;
@@ -22,7 +23,7 @@ public sealed partial class ChavesTerminalTests
             .Select(f => (string)f.GetRawConstantValue()!);
         return new HashSet<string>(
             [
-                .. internas, .. ChavesHardware.Todas, .. ChavesPreferencias.Todas, ServicoTema.Chave, ServicoParametrosLocais.ChaveBloqueioInatividade,
+                .. internas, .. ChavesHardware.Todas, .. ChavesBalanca.Todas, .. ChavesPreferencias.Todas, ServicoTema.Chave, ServicoParametrosLocais.ChaveBloqueioInatividade,
                 BackupLocal.ChavePastaSecundaria,
             ],
             StringComparer.Ordinal);
@@ -41,6 +42,7 @@ public sealed partial class ChavesTerminalTests
     {
         // O Data não conhece o Hardware nem o App: a lista é de textos, e aqui eles batem com as constantes.
         Assert.Equal(ChavesHardware.Todas, ChavesExibiveis.Hardware);
+        Assert.Equal(ChavesBalanca.Todas, ChavesExibiveis.Balanca);
         Assert.Equal(
             new[] { ServicoTema.Chave, ServicoParametrosLocais.ChaveBloqueioInatividade, BackupLocal.ChavePastaSecundaria }.Concat(ChavesPreferencias.Todas).Order(StringComparer.Ordinal),
             ChavesExibiveis.Caixa.Order(StringComparer.Ordinal));

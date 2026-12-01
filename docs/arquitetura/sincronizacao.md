@@ -2146,7 +2146,7 @@ dinheiro com troco, CPF na nota.
       "sequencia": 4,
       "produto_id": "01a1875c-ef91-7fc1-8a15-544dc5e7ce8a",
       "variacao_id": null,
-      "codigo_lido": "2001230015905",
+      "codigo_lido": "2001230015909",
       "codigo_barras_id": null,
       "descricao": "QUEIJO COALHO KG",
       "unidade": "KG",
@@ -2303,7 +2303,7 @@ Regras do payload:
 | `componentes_estoque` (só payload) | Lista `[{produto_id, variacao_id, quantidade, origem}]` com a baixa de estoque **já multiplicada** pela quantidade do item, só para produto produzido (`origem = "ficha_tecnica"`, snapshot da ficha do espelho local, com `perda_pct`, PDV 10.9.2). Vazia para os demais itens, inclusive os do combo (kit): os componentes escolhidos já são itens do grupo (`kit_grupo_id`), cada um com o seu `VENDA_PDV` (PDV 10.9.1). O valor `origem = "kit"` não é mais gerado; a nuvem continua aceitando-o de versões antigas do app (baixa os componentes listados) |
 | `itens_venda_complementos[].componentes_estoque` (só payload, **v2**) | Desde o `venda.finalizada` v2 (Fase 3, F3-B14; aceita pela nuvem e anunciada só na R3, F3-B30): a mesma lista do item, na linha do complemento cujo produto vinculado é Produzido (a ficha do espelho local, **já multiplicada** pela quantidade do item × a do complemento × `quantidade_baixa`, com a perda); vazia nos demais (o vinculado Simples ou Matéria-prima a nuvem baixa pelo cadastro; o livre não baixa). A v1 não tem a chave (o upcast a deixa vazia) e grava os complementos sem baixa nem custo, como antes. O caixa preenche desde o F3-B15 (README do PDV › decisão 102), só com a v2 anunciada; a venda com complementos que fecha sem a v2 anunciada vai na v1 com as mesmas linhas, sem a chave |
 | Itens de combo (kit) | Uma linha por posição do combo, com `kit_grupo_id`, `kit_produto_id`, `kit_descricao`, `kit_quantidade`, `kit_preco_unitario` iguais no grupo, a posição (`kit_componente_id`), a alternativa escolhida (`kit_alternativa_id`, nulo = padrão) e o `kit_acrescimo` (modelo 3.11.3). A API valida Σ `valor_bruto` do grupo = `arred2(kit_quantidade × kit_preco_unitario)`; diferença não rejeita (alerta `VENDA_INCONSISTENTE`, como no fechamento das contas) |
-| `liberacoes` (só payload) | `[{acao, item_venda_id, valor_pct, autorizado_por_id, motivo, ocorrido_em}]` para descontos/preços/limites liberados por supervisor; também sobem em `auditoria.registros`, mas aqui ficam ligados à venda (`item_venda_id` nulo = a venda toda). `acao` hoje: `desconto_item`, `desconto_total` e, desde a 1C/C11a, `pix_manual` (confirmação manual do PIX liberada pelo supervisor, PDV 16.7) e `forma_pagamento` (forma com "exige supervisor" ou senha de liberação, PDV 16.2), ambas com `item_venda_id` e `valor_pct` nulos e o supervisor também no `pagamentos_venda.autorizado_por_id`, e, desde o C11c, `desconto_cascos` (desconto pelo valor do casco liberado: operador sem `pdv.venda.desconto_total` ou crédito acima de `pdv.desconto_cascos_max_sem_supervisor`, PDV 10.12; item e % nulos) e, desde a Fase 3 (F3-B16, o caixa da R3), `alterar_preco` (o `Ctrl+F6` com a redução acima do limite do operador, ou sem `pdv.venda.alterar_preco`, PDV 10.5; com o item e o % pedido) e, desde o F3-B17, `tipo_preco` (o `F8` Atacado sem `pdv.venda.tipo_preco_atacado`, PDV 11.2; item e % nulos; `vendas.tipo_preco = 'atacado'`) (`ACOES_LIBERACAO_VENDA`); é texto livre no contrato (T18): ação nova de um PDV mais novo não recusa a venda. `valor_pct` = % pedido que exigiu a liberação; `ocorrido_em` = quando o supervisor digitou o PIN. Fica mesmo que o desconto seja removido depois e conta no `resumo.qtd_liberacoes` do fechamento |
+| `liberacoes` (só payload) | `[{acao, item_venda_id, valor_pct, autorizado_por_id, motivo, ocorrido_em}]` para descontos/preços/limites liberados por supervisor; também sobem em `auditoria.registros`, mas aqui ficam ligados à venda (`item_venda_id` nulo = a venda toda). `acao` hoje: `desconto_item`, `desconto_total` e, desde a 1C/C11a, `pix_manual` (confirmação manual do PIX liberada pelo supervisor, PDV 16.7) e `forma_pagamento` (forma com "exige supervisor" ou senha de liberação, PDV 16.2), ambas com `item_venda_id` e `valor_pct` nulos e o supervisor também no `pagamentos_venda.autorizado_por_id`, e, desde o C11c, `desconto_cascos` (desconto pelo valor do casco liberado: operador sem `pdv.venda.desconto_total` ou crédito acima de `pdv.desconto_cascos_max_sem_supervisor`, PDV 10.12; item e % nulos) e, desde a Fase 3 (F3-B16, o caixa da R3), `alterar_preco` (o `Ctrl+F6` com a redução acima do limite do operador, ou sem `pdv.venda.alterar_preco`, PDV 10.5; com o item e o % pedido) e, desde o F3-B17, `tipo_preco` (o `F8` Atacado sem `pdv.venda.tipo_preco_atacado`, PDV 11.2; item e % nulos; `vendas.tipo_preco = 'atacado'`) e, desde o F3-B20, `lote_vencido` (o lote vencido liberado pelo PIN de quem tem `pdv.supervisor` e `pdv.venda.vender_vencido`, PDV 10.8 e 10.10 regra 10; com o item, % nulo; o operador que tem a permissão só informa o motivo e não gera a linha) (`ACOES_LIBERACAO_VENDA`); é texto livre no contrato (T18): ação nova de um PDV mais novo não recusa a venda. `valor_pct` = % pedido que exigiu a liberação; `ocorrido_em` = quando o supervisor digitou o PIN. Fica mesmo que o desconto seja removido depois e conta no `resumo.qtd_liberacoes` do fechamento |
 | Fechamento das contas | A API valida: `Σ pagamentos_venda.valor` (status `aprovado`) = `vendas.total`; `vendas.troco = Σ troco`; `subtotal_bruto = Σ valor_bruto` dos itens não cancelados; `valor_liquido` = fórmula do modelo 3.11.3. **Diferença não rejeita** a venda (P6): aplica e cria alerta `VENDA_INCONSISTENTE` com a diferença |
 | Cliente local | `cliente_id`/`pessoa_id` pode ser o id de `pessoas_locais` (cadastro rápido); a nuvem resolve por `pessoas_aliases` (9.18) |
 | Delivery | `vendas.endereco_entrega` (snapshot) e `modo = "delivery"`; o pedido vem nos eventos `pedido.*` |
@@ -3213,7 +3213,7 @@ Agregado `produto`; `agregado_id` = `produto_id`.
   "produto_id": "01a1875c-ef91-7fc1-8a15-544dc5e7ce8a",
   "variacao_id": null,
   "descricao": "NCM 04061090 rejeitado pela SEFAZ (cstat 778) no item QUEIJO COALHO KG",
-  "detalhes": { "cstat": 778, "documento_fiscal_id": "01a1876c-bfbe-702f-b143-262fdc5c0eed", "codigo_lido": "2001230015905" }
+  "detalhes": { "cstat": 778, "documento_fiscal_id": "01a1876c-bfbe-702f-b143-262fdc5c0eed", "codigo_lido": "2001230015909" }
 }
 ```
 
@@ -3226,6 +3226,10 @@ vê), com a loja do primeiro aviso em `dados.loja_id` e as lojas que avisaram em
 o alerta aberto entra na lista). Produto ou variação que nunca existiu na empresa → `REFERENCIA_INEXISTENTE` (o excluído é aceito).
 A nuvem abre o mesmo alerta, com `tipo_alerta = 'venda_sem_variacao'`, ao receber a venda de um produto com variações
 sem a variação (15.1; F2-B34): o motivo não é um `tipo_alerta` que o caixa manda.
+O caixa gera o `unidade_nao_fracionavel_balanca` desde o F3-B21 (a R3, PDV 0.14.0): a etiqueta de balança de um produto
+sem unidade fracionável entra com KG no item e avisa uma vez por produto enquanto o caixa está aberto, num evento
+sozinho no outbox (`detalhes`: `codigo_lido`, `plu`, `unidade`); a falha ao gravar o aviso nunca impede a venda. Os
+outros tipos chegam com o caixa que os detecta.
 
 ### 9.25 `crediario.recebido` e `crediario.recebimento_cancelado` (novos)
 
@@ -3931,7 +3935,17 @@ sequenceDiagram
   com a sobra sem lote (`estoque.lote_baixa_sem_informar`, padrão `fefo`); o `saldos_lote` atualizado desce no fluxo
   `estoque` como qualquer saldo, sem tipo nem versão de evento novos. O `lote_id` informado pelo PDV que não é do
   produto ou do estoque da loja não recusa a venda: a linha segue sem ele (e entra na divisão FEFO). O cancelamento
-  devolve cada parte ao lote de onde saiu.
+  devolve cada parte ao lote de onde saiu. Desde o F3-B20 (o caixa da R3 informa o lote, PDV 10.8): o item com o
+  `lote_id` da lista baixa desse lote (o de outro produto, variação ou estoque vira nulo no item e no movimento, como
+  o desconhecido do F3-B14, com o texto e a validade mantidos, e segue na divisão FEFO; o reenvio, 8.4, aceita no item
+  gravado o `lote_id` que o caixa mandou ou nulo); o item **sem** `lote_id` e com o texto do lote (o digitado fora da lista, D76 = F3-Q5 (A))
+  baixa do lote que o texto escolhe, só entre os lotes vivos do produto com `estoque_id` nulo ou igual ao estoque do
+  movimento (MD 3.6.9), pela regra 15 da PDV 10.10 (sem os espaços das pontas e sem diferença de maiúsculas; o de
+  texto exato, depois o do estoque do movimento, depois a ordem do caixa — validade, sem validade por último, código e
+  id; `escolherLotePeloTexto` do shared, com os mesmos vetores do PDV); não achou, FEFO. O lote achado vai só ao
+  movimento: o item grava `lote_id` nulo com o texto, porque a escolha depende do cadastro de hoje e a conferência do
+  reenvio (8.4) não pode divergir por isso. Vale em toda versão do `venda.finalizada` (o 0.13.0 nunca manda o texto:
+  nada muda para ele). README da API › decisão 236.
 - **Produto com variações sem a variação** (Fase 2, F2-B34; roadmap D44; README da API › decisão 181): o item não
   cancelado sem `variacao_id` cujo código lido (`codigo_barras_id`) é o de uma variação, ou cujo produto é
   `com_variacoes` com variação ativa na nuvem, **não recusa** a venda (o PDV 0.10.0 das lojas não tem a guarda, e o da

@@ -58,6 +58,8 @@ public class CatalogoRotulosConfiguracaoTests
             decimal.Parse(JsonSerializer.Deserialize<string>(CatalogoRotulosConfiguracao.De(ChavesConfiguracao.LimitePrecoDigitado)!.PadraoJson)!,
                 System.Globalization.CultureInfo.InvariantCulture));
         Assert.Equal("null", CatalogoRotulosConfiguracao.De(ChavesConfiguracao.DiasMaxOffline)!.PadraoJson);
+        Assert.Equal(ChavesConfiguracao.AvisoVencimentoPadrao ? "true" : "false", CatalogoRotulosConfiguracao.De(ChavesConfiguracao.AvisoVencimento)!.PadraoJson);
+        Assert.Equal(ChavesConfiguracao.AvisoVencimentoDiasPadrao, JsonSerializer.Deserialize<int>(CatalogoRotulosConfiguracao.De(ChavesConfiguracao.AvisoVencimentoDias)!.PadraoJson));
         Assert.Equal("null", CatalogoRotulosConfiguracao.De(ChavesConfiguracao.ValorLimiteSangria)!.PadraoJson);
     }
 

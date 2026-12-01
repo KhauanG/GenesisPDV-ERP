@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using GenesisPDV.Core.Comum;
 using GenesisPDV.Core.Numeros;
 using GenesisPDV.Core.Produtos;
+using GenesisPDV.Core.Vendas;
 
 namespace GenesisPDV.App.ViewModels;
 
@@ -120,14 +121,18 @@ public sealed partial class DialogoComplementosViewModel : DialogoViewModel
     private readonly decimal _quantidade;
     private readonly string? _codigo;
     private readonly string? _origemEntrada;
+    private readonly AutorizacaoPeso? _peso;
 
-    public DialogoComplementosViewModel(VendaViewModel venda, ProdutoResolvido produto, decimal quantidade, string? codigo, string? origemEntrada)
+    /// <param name="peso">O peso digitado já autorizado do produto pesável (F3-B21), levado até a inclusão.</param>
+    public DialogoComplementosViewModel(
+        VendaViewModel venda, ProdutoResolvido produto, decimal quantidade, string? codigo, string? origemEntrada, AutorizacaoPeso? peso = null)
         : base(venda)
     {
         _produto = produto;
         _quantidade = quantidade;
         _codigo = codigo;
         _origemEntrada = origemEntrada;
+        _peso = peso;
         Grupos = new ObservableCollection<GrupoComplementosViewModel>(
             (produto.Produto.GruposComplementos ?? []).Where(g => g.Opcoes.Count > 0).Select(g => new GrupoComplementosViewModel(g)));
         foreach (var grupo in Grupos)
@@ -207,7 +212,7 @@ public sealed partial class DialogoComplementosViewModel : DialogoViewModel
             throw new RegraNegocioException(RegrasComplementos.MotivoDoGrupo(pendente.g.Grupo, pendente.g.QuantasMarcadas)!);
         }
 
-        await Venda.IncluirComComplementosAsync(_produto, _quantidade, _codigo, _origemEntrada, Escolhidas);
+        await Venda.IncluirComComplementosAsync(_produto, _quantidade, _codigo, _origemEntrada, Escolhidas, _peso);
     }
 
     protected override Task AoCancelarAsync()

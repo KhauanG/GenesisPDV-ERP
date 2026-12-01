@@ -10,7 +10,7 @@ namespace GenesisPDV.Sync.Eventos;
 /// Monta os eventos do outbox (sincronizacao.md 9). Chaves do payload = nomes de tabela, campos = nomes de coluna;
 /// linhas de movimento não levam <c>criado_em</c>/<c>atualizado_em</c>/<c>excluido_em</c>/<c>versao</c> nem as colunas
 /// que só a nuvem preenche (9.1). O formato é o do contrato zod (<c>packages/shared/src/sync/eventos.ts</c>): cada linha
-/// leva <b>todas</b> as chaves do contrato, nulas quando o PDV ainda não tem o dado (fiscal na 1D, lote, comanda,
+/// leva <b>todas</b> as chaves do contrato, nulas quando o PDV ainda não tem o dado (fiscal na 1D, comanda,
 /// vendedor), e o <c>ContratosEventosTests</c> confere o payload contra a fixture que o Vitest passa pelo zod.
 /// </summary>
 public static class FabricaEventos
@@ -138,6 +138,34 @@ public static class FabricaEventos
     }
 
     /// <summary>
+    /// <c>alerta.cadastro</c> v1 (SYNC 9.24; agregado <c>produto</c>): o caixa avisa o ERP de um produto com cadastro que
+    /// atrapalha a venda. A nuvem mantém um alerta aberto por produto e tipo (o aviso repetido só junta a loja). Desde o
+    /// F3-B21 o caixa gera o <c>unidade_nao_fracionavel_balanca</c> (a etiqueta de balança de um produto sem unidade
+    /// fracionável, PDV 10.6); o <c>detalhes</c> é livre no contrato.
+    /// </summary>
+    public static EventoParaOutbox AlertaCadastro(
+        string tipoAlerta, Guid produtoId, Guid? variacaoId, string descricao, JsonObject? detalhes, Guid eventoId,
+        DateTimeOffset ocorridoEm, Guid usuarioId, Guid? sessaoCaixaId = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tipoAlerta);
+        ArgumentException.ThrowIfNullOrWhiteSpace(descricao);
+        var payload = new JsonObject
+        {
+            ["tipo_alerta"] = tipoAlerta,
+            ["produto_id"] = F.Uuid(produtoId),
+            ["variacao_id"] = F.Uuid(variacaoId),
+            ["descricao"] = descricao.Length > 500 ? descricao[..500] : descricao,
+            ["detalhes"] = detalhes ?? new JsonObject(),
+        };
+        var jcs = Jcs.Serializar(payload);
+        return new EventoParaOutbox(eventoId, "alerta.cadastro", 1, "produto", produtoId, ocorridoEm, jcs, Jcs.Sha256Hex(jcs))
+        {
+            UsuarioId = usuarioId,
+            SessaoCaixaId = sessaoCaixaId,
+        };
+    }
+
+    /// <summary>
     /// Envelope da venda (SYNC 7.3, 8.5): quem executou (o operador; no cancelamento, quem cancelou), a sessão no contexto
     /// e a dependência dela (a venda da sessão retida espera o <c>caixa.aberto</c>).
     /// </summary>
@@ -200,10 +228,11 @@ public static class FabricaEventos
                 ["kit_acrescimo"] = F.Preco(i.Kit?.Acrescimo ?? 0m),
                 ["vasilhame_item_origem_id"] = F.Uuid(i.VasilhameItemOrigemId),
 
-                // Lote/validade (PDV 10.8), comanda e orçamento (PDV-3) e vendedor (O24: não há na 1C) ainda sem dado.
-                ["lote_id"] = null,
-                ["lote"] = null,
-                ["validade_lote"] = null,
+                // Lote (PDV 10.8; F3-B20): o da lista com o id e a validade, o digitado fora dela só com o texto (a nuvem o
+                // procura pelo código, D76), nulos sem lote. Comanda e orçamento (PDV-3) e vendedor (O24) ainda sem dado.
+                ["lote_id"] = F.Uuid(i.Lote?.Id),
+                ["lote"] = i.Lote?.Codigo,
+                ["validade_lote"] = F.Data(i.Lote?.Validade),
                 ["item_comanda_id"] = null,
                 ["item_orcamento_id"] = null,
                 ["vendedor_id"] = null,
