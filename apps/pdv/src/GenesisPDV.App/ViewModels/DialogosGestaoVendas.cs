@@ -11,9 +11,22 @@ using GenesisPDV.Data.Repositorios;
 namespace GenesisPDV.App.ViewModels;
 
 /// <summary>Uma linha da gestão de vendas (PDV 22.1): número, hora, total, formas e a situação.</summary>
-public sealed class LinhaVendaSessaoViewModel(VendaDaSessao venda, TimeZoneInfo fuso)
+/// <param name="suspensa">A suspensa deste caixa (22.1, 22.3; F3-B23): Enter a recupera em vez dos detalhes.</param>
+public sealed class LinhaVendaSessaoViewModel(VendaDaSessao venda, TimeZoneInfo fuso, VendaSuspensaResumo? suspensa = null, DateTimeOffset? agora = null)
 {
     public VendaDaSessao Venda { get; } = venda;
+
+    public VendaSuspensaResumo? Suspensa { get; } = suspensa;
+
+    /// <summary>A suspensa: o F12 a mostra no topo e recupera pelo Enter (22.1: "Recuperar venda suspensa | Enter").</summary>
+    public static LinhaVendaSessaoViewModel DaSuspensa(VendaSuspensaResumo s, TimeZoneInfo fuso, DateTimeOffset agora)
+    {
+        ArgumentNullException.ThrowIfNull(s);
+        return new(
+            new VendaDaSessao(s.Id, s.Numero, s.NumeroExibicao, StatusVenda.Suspensa, s.SuspensaEm, s.Total, string.Empty, s.CpfCnpjNota,
+                s.OperadorId, null, false, SessaoCaixaId: s.SessaoCaixaId),
+            fuso, s, agora);
+    }
 
     /// <summary>O número do caixa e, quando a nuvem renumerou a venda ("Aplicar com novo número", T27), o novo.</summary>
     public string Numero => Venda.NumeroNuvem is { } novo ? $"{Venda.NumeroExibicao} → {novo}" : Venda.NumeroExibicao;
@@ -22,11 +35,19 @@ public sealed class LinhaVendaSessaoViewModel(VendaDaSessao venda, TimeZoneInfo 
 
     public string Total => NumeroBr.Dinheiro(Venda.Total);
 
-    public string Formas => Venda.Finalizada ? Venda.Formas : "(em andamento)";
+    public string Formas => Venda.Finalizada ? Venda.Formas : Suspensa is not null ? "(suspensa: Enter recupera)" : "(em andamento)";
 
     public bool Cancelada => Venda.Status == StatusVenda.Cancelada;
 
-    public string Situacao => Cancelada ? $"CANCELADA: {Venda.MotivoCancelamento}" : string.Empty;
+    /// <summary>22.3: a suspensa há mais de 24 h aparece destacada.</summary>
+    public bool SuspensaAntiga => Suspensa is { } s && agora is { } a && s.AntigaEm(a);
+
+    public string Situacao => Cancelada
+        ? $"CANCELADA: {Venda.MotivoCancelamento}"
+        : Suspensa is not null ? "SUSPENSA" + (SuspensaAntiga ? " HÁ MAIS DE 24 H" : string.Empty) : string.Empty;
+
+    /// <summary>A linha mostra a situação (a cancelada e a suspensa).</summary>
+    public bool TemSituacao => Situacao.Length > 0;
 
     /// <summary>Só a venda paga e não cancelada se cancela ou se reimprime (13.3, 22.2).</summary>
     public bool Ativa => Venda.Finalizada && !Cancelada;
@@ -34,7 +55,8 @@ public sealed class LinhaVendaSessaoViewModel(VendaDaSessao venda, TimeZoneInfo 
 
 /// <summary>
 /// F12 Gestão de vendas (PDV 22.1; Fase 1C, bloco C11b): as vendas encerradas da sessão de caixa aberta, da mais nova à
-/// mais antiga, com o filtro por número ou CPF/CNPJ. ↑/↓ escolhem, Enter mostra os detalhes, Ctrl+R reimprime (22.2) e
+/// mais antiga (e, desde o F3-B23, as suspensas deste caixa no topo: Enter as recupera), com o filtro por número ou
+/// CPF/CNPJ. ↑/↓ escolhem, Enter mostra os detalhes, Ctrl+R reimprime (22.2) e
 /// Ctrl+Del cancela a venda paga (13.3: o gerente ou o encarregado, O6 e a resposta do dono de 05/11/2026; os demais pedem
 /// a liberação de um deles). F3 leva às vendas
 /// dos caixas anteriores, na Central › 1 Vendas (bloco G5). Esc fecha.
@@ -64,7 +86,15 @@ public sealed partial class DialogoGestaoVendasViewModel(VendaViewModel venda) :
     public async Task AtualizarAsync(Guid? selecionar = null)
     {
         var vendas = await Venda.ServicoVenda.VendasDaSessaoAsync(Filtro);
+        var suspensas = (await Venda.ServicoVenda.SuspensasAsync()).Where(s => FiltroAceita(s, Filtro)).ToList();
         Linhas.Clear();
+        // As suspensas deste caixa no topo (22.1, 22.3; F3-B23), da mais antiga à mais nova; depois as encerradas da sessão.
+        var agora = Venda.ServicoVenda.Agora;
+        foreach (var s in suspensas)
+        {
+            Linhas.Add(LinhaVendaSessaoViewModel.DaSuspensa(s, _fuso, agora));
+        }
+
         foreach (var v in vendas)
         {
             Linhas.Add(new LinhaVendaSessaoViewModel(v, _fuso));
@@ -85,10 +115,38 @@ public sealed partial class DialogoGestaoVendasViewModel(VendaViewModel venda) :
         Selecionada = Linhas[direcao == "acima" ? Math.Max(0, i - 1) : Math.Min(Linhas.Count - 1, i + 1)];
     }
 
-    /// <summary>Enter: os detalhes da venda (itens, pagamentos e o cancelamento).</summary>
+    /// <summary>
+    /// O filtro do F12 na suspensa: o número inteiro (o de exibição ou só os dígitos, com ou sem os zeros) ou o CPF/CNPJ
+    /// da nota, como nas encerradas; vazio, todas.
+    /// </summary>
+    private static bool FiltroAceita(VendaSuspensaResumo s, string? filtro)
+    {
+        var texto = (filtro ?? string.Empty).Trim();
+        if (texto.Length == 0)
+        {
+            return true;
+        }
+
+        if (string.Equals(texto, s.NumeroExibicao, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var digitos = new string(texto.Where(char.IsAsciiDigit).ToArray());
+        return digitos.Length > 0
+               && (digitos.TrimStart('0') == s.Numero.ToString(System.Globalization.CultureInfo.InvariantCulture) || digitos == s.CpfCnpjNota);
+    }
+
+    /// <summary>Enter: os detalhes da venda (itens, pagamentos e o cancelamento); na suspensa, a recuperação (22.1, 22.3).</summary>
     protected override async Task AoConfirmarAsync()
     {
         var linha = Escolhida();
+        if (linha.Suspensa is { } suspensa)
+        {
+            await Venda.RecuperarSuspensaAsync(suspensa);
+            return;
+        }
+
         var detalhe = new DialogoDetalheVendaViewModel(Venda, this, await Venda.ServicoVenda.ObterVendaAsync(linha.Venda.Id), _fuso);
         Venda.AbrirDialogo(detalhe);
     }
@@ -125,6 +183,14 @@ public sealed partial class DialogoGestaoVendasViewModel(VendaViewModel venda) :
     private Task CancelarSelecionada() => Tentar(async () =>
     {
         var linha = Escolhida();
+        if (linha.Suspensa is { } suspensa)
+        {
+            // A suspensa (F3-B23): recupera e abre o cancelamento da venda inteira (o do Shift+F4); a de outra sessão com
+            // pagamento lançado se cancela direto, sem voltar à tela.
+            await Venda.CancelarSuspensaAsync(suspensa);
+            return;
+        }
+
         if (!linha.Ativa)
         {
             throw new RegraNegocioException(linha.Cancelada

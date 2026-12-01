@@ -22,6 +22,12 @@ public sealed class ServicoAtalhos(
     /// <summary>O mapa atual (o padrão do catálogo até a primeira leitura).</summary>
     public MapaAtalhos Mapa { get; private set; } = MapaAtalhos.Padrao;
 
+    /// <summary>
+    /// A tecla de <c>recuperar_venda</c> que vale no mapa da loja, para a dica das mensagens das suspensas (F3-B23): nula
+    /// com a ação desligada no ERP (a dica não manda teclar o que não faz nada).
+    /// </summary>
+    public string? TeclaRecuperarVenda => Mapa.Da(AcoesAtalho.RecuperarVenda) is { Habilitado: true } atalho ? atalho.Tecla : null;
+
     /// <summary>Quantos bipes de "Ação indisponível" o caixa deu (o teste confere; o som real só sai no Windows).</summary>
     public int Bipes { get; private set; }
 

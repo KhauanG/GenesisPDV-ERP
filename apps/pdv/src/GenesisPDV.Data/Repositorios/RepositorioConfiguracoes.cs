@@ -145,6 +145,12 @@ public static class ChavesConfiguracao
     public const int AvisoVencimentoDiasPadrao = 30;
 
     /// <summary>
+    /// "Limite Venda em Aberto" (PDV 29.3; D15 = F3-Q27 (A); Fase 3, F3-B23): o máximo de vendas suspensas ao mesmo tempo
+    /// neste caixa. Nulo (o padrão) = sem limite; 0 = não deixa suspender.
+    /// </summary>
+    public const string LimiteVendaEmAberto = "pdv.limite_venda_em_aberto";
+
+    /// <summary>
     /// "Tipo de Balança" (PDV 10.6; padrão <c>valor</c>): o valor da etiqueta de balança é R$ com 2 casas (<c>valor</c>) ou
     /// kg com 3 casas (<c>peso</c>). Com <see cref="BalancaPrefixo"/>, <see cref="BalancaTamanhoCodigo"/> e
     /// <see cref="BalancaTamanhoValor"/>, o layout da etiqueta em vigor na loja (Fase 3, F3-B21).

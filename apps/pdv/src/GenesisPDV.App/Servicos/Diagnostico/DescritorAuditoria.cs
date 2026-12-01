@@ -94,7 +94,10 @@ public static partial class DescritorAuditoria
         new("cascos_trazidos", GrupoAuditoria.Vendas, "registrou os cascos trazidos", "Cascos trazidos"),
         new("cascos_descontados", GrupoAuditoria.Vendas, "descontou cascos na venda", "Cascos descontados"),
         new("pix_confirmado_manual", GrupoAuditoria.Vendas, "confirmou um PIX à mão", "PIX confirmado à mão"),
-        new("venda_recuperada", GrupoAuditoria.Vendas, "recuperou uma venda interrompida", "Venda recuperada"),
+        // F3-B23 (PDV 22.3, 32.3): a suspensão e a recuperação da suspensa (a da queda já gravava a venda_recuperada), que
+        // sobem só com o recurso da onda.
+        new("venda_suspensa", GrupoAuditoria.Vendas, "suspendeu uma venda", "Venda suspensa"),
+        new("venda_recuperada", GrupoAuditoria.Vendas, "recuperou uma venda interrompida ou suspensa", "Venda recuperada"),
         new("idade_confirmada", GrupoAuditoria.Vendas, "confirmou a idade do cliente", "Idade confirmada"),
         new("idade_recusada", GrupoAuditoria.Vendas, "recusou a venda pela idade", "Idade recusada"),
         new("horario_restrito_liberado", GrupoAuditoria.Vendas, "liberou um produto fora do horário", "Horário restrito liberado"),

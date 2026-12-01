@@ -241,9 +241,21 @@ public sealed class ServicoVenda(
             .Select(l => l with { VendaId = vendaId }));
     }
 
-    /// <summary>Reabre a venda que estava na tela quando o PDV caiu (PDV 32.3).</summary>
+    /// <summary>
+    /// A venda da queda que ficou suspensa no login de outro operador (PDV 32.3; F3-B23): a tela avisa e a recuperação
+    /// (<c>Ctrl+Shift+Espaço</c> ou F12) a traz de volta. Nulo quando nada foi suspenso no último <see cref="RecuperarAsync"/>.
+    /// </summary>
+    public Venda? SuspensaNoLogin { get; private set; }
+
+    /// <summary>
+    /// Reabre a venda que estava na tela quando o PDV caiu (PDV 32.3). Com o recurso da onda R3, a de outro operador não
+    /// reabre: fica suspensa (32.3: "não se perde e aparece na gestão de vendas"), fora do limite de vendas em aberto, e
+    /// <see cref="SuspensaNoLogin"/> a diz à tela. A que não se suspende (pagamento eletrônico lançado, nenhum item ativo)
+    /// reabre como antes.
+    /// </summary>
     public async Task<bool> RecuperarAsync(CancellationToken ct = default)
     {
+        SuspensaNoLogin = null;
         Atual = await repositorio.ObterVendaAtualAsync(ct);
         if (Atual is null)
         {
@@ -251,6 +263,13 @@ public sealed class ServicoVenda(
         }
 
         await RegistrarProdutosAsync(Atual, ct);
+        var daQueda = Atual;
+        if (await SuspenderDeOutroOperadorAsync(daQueda, ct))
+        {
+            SuspensaNoLogin = daQueda;
+            return false;
+        }
+
         // O preço parcelado confirmado e não pago (a queda veio entre o "Confirmar" e a maquininha, F3-B18) não fica na venda
         // recuperada: sem o pagamento parcelado, os preços voltam aos do F8, gravados antes de a tela abrir.
         var totalParcelado = Atual.Total;
@@ -1158,7 +1177,12 @@ public sealed class ServicoVenda(
             || await configuracoes.ObterBoolAsync(ChavesConfiguracao.ValidaEstoque, loja, ct),
             await configuracoes.ObterBoolAsync(ChavesConfiguracao.BloqueioEstoqueOffline, loja, ct));
         var saldos = await consultas.SaldosEstimadosAsync(controlados.Select(p => p.Id).ToList(), ct);
-        var baixas = venda.BaixasEstimadas();
+        var baixas = new Dictionary<Guid, decimal>(venda.BaixasEstimadas());
+        // As suspensas deste caixa (PDV 22.3; F3-B23) seguram a mercadoria no balcão: contam no estimado como a da tela.
+        foreach (var (produto, quantidade) in await BaixasDasSuspensasAsync(venda.Id, ct))
+        {
+            baixas[produto] = baixas.GetValueOrDefault(produto) + quantidade;
+        }
         foreach (var produto in controlados)
         {
             var avaliacao = RegrasEstoqueVenda.Avaliar(
@@ -1999,6 +2023,252 @@ public sealed class ServicoVenda(
         await sincronizacao.AcordarAsync(ct);
     }
 
+    // ---------------------------------------------------------------- suspender e recuperar (PDV 22.3, 29.3, 32.3; F3-B23)
+
+    /// <summary>Sem o recurso da onda R3, suspender não existe neste caixa (a tecla bipa; esta é a guarda do serviço).</summary>
+    public const string MensagemSuspensaoIndisponivel = "Suspender venda chega com a atualização da nuvem (onda R3): finalize ou cancele a venda.";
+
+    /// <summary>A suspensa de outra sessão só passa para a atual com a confirmação da tela (22.3).</summary>
+    public const string MensagemConfirmarOutraSessao = "Esta venda foi suspensa em outra sessão de caixa: confirme para passá-la à sessão atual.";
+
+    /// <summary>A localização das auditorias da suspensão (o ERP filtra por ela).</summary>
+    public const string LocalizacaoSuspensao = "PDV › Venda";
+
+    /// <summary>
+    /// Suspender a venda existe neste caixa: o recurso da onda R3 (as telas novas do caixa ficam atrás dele até o anúncio da
+    /// v2, F3-B30). Recuperar não depende dele: a suspensa nunca fica presa (ela bloqueia o fechamento).
+    /// </summary>
+    public Task<bool> SuspensaoDisponivelAsync(CancellationToken ct = default) => RecursoDaOndaAsync(ct);
+
+    /// <summary><c>pdv.limite_venda_em_aberto</c> da loja (29.3; D15): nulo = sem limite (o padrão), 0 = não deixa suspender.</summary>
+    public async Task<int?> LimiteVendaEmAbertoAsync(CancellationToken ct = default) =>
+        sessao.Identidade is { } identidade
+            ? await configuracoes.ObterInteiroOuNuloAsync(ChavesConfiguracao.LimiteVendaEmAberto, identidade.LojaId, null, ct)
+            : null;
+
+    /// <summary>As vendas suspensas deste caixa, da mais antiga à mais nova (a lista do <c>Ctrl+Shift+Espaço</c>, o F12 e o fechamento).</summary>
+    public Task<IReadOnlyList<VendaSuspensaResumo>> SuspensasAsync(CancellationToken ct = default) => repositorio.SuspensasAsync(ct);
+
+    /// <summary>A suspensa é de outra sessão que não a aberta (a recuperação pede a confirmação, 22.3).</summary>
+    public bool DeOutraSessao(VendaSuspensaResumo suspensa) =>
+        suspensa is not null && sessao.SessaoCaixa is { } aberta && suspensa.SessaoCaixaId != aberta.Id;
+
+    /// <summary>
+    /// <c>Ctrl+Espaço</c> (PDV 22.3; F3-B23) e o "Suspender (S)" do <c>Ctrl+N</c>: a venda da tela vai para <c>suspensa</c> e
+    /// o caixa fica livre. Só com o recurso da onda; recusada com pagamento eletrônico lançado, sem item ativo e no limite
+    /// <c>pdv.limite_venda_em_aberto</c> (contado na transação; 0 = não deixa suspender). A auditoria
+    /// <c>venda_suspensa</c> vai no mesmo commit e sobe no lote com o recurso (<c>AcoesAuditoriaFase3</c>).
+    /// </summary>
+    public async Task<Venda> SuspenderAsync(CancellationToken ct = default)
+    {
+        var venda = Atual is { Aberta: true } aberta ? aberta : throw new RegraNegocioException("Não há venda em andamento.");
+        if (!await SuspensaoDisponivelAsync(ct))
+        {
+            throw new RegraNegocioException(MensagemSuspensaoIndisponivel);
+        }
+
+        var limite = await LimiteVendaEmAbertoAsync(ct);
+        await SuspenderGravandoAsync(venda, limite, "Venda {0} suspensa (R$ {1}, {2} itens)", ct);
+        return venda;
+    }
+
+    /// <summary>
+    /// 32.3: a venda da queda que o login de outro operador encontra fica suspensa (só com o recurso da onda; fora do
+    /// limite, porque não se perde). Devolve se suspendeu.
+    /// </summary>
+    private async Task<bool> SuspenderDeOutroOperadorAsync(Venda venda, CancellationToken ct)
+    {
+        if (sessao.Operador is not { } operador || venda.OperadorId == operador.Id || !venda.Aberta
+            || !venda.ItensAtivos.Any() || venda.PagamentosAtivos.Any(p => p.Eletronico) || !await SuspensaoDisponivelAsync(ct))
+        {
+            return false;
+        }
+
+        try
+        {
+            await SuspenderGravandoAsync(venda, null, "Venda {0} suspensa ao entrar outro operador no caixa (R$ {1}, {2} itens)", ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // A suspensão recusada (a trava da desativação, D22, ou o banco) não perde nada: a venda reabre como antes.
+            log.LogWarning(e, "Venda {Numero} de outro operador não pôde ser suspensa no login: reabre na tela", venda.NumeroExibicao);
+            return false;
+        }
+
+        log.LogWarning("Venda {Numero} de outro operador suspensa no login (PDV 32.3)", venda.NumeroExibicao);
+        return true;
+    }
+
+    /// <summary>
+    /// Suspende e grava num commit. O preço parcelado confirmado sem o pagamento parcelado, que o <see cref="Venda.Suspender"/>
+    /// desfaz, leva a auditoria <c>tipo_preco_alterado</c> antes da <c>venda_suspensa</c>, como toda saída do parcelado (F3-B18).
+    /// </summary>
+    private async Task SuspenderGravandoAsync(Venda venda, int? limite, string descricao, CancellationToken ct)
+    {
+        try
+        {
+            var (totalAntes, parcelado) = (venda.Total, venda.ParceladoSemPagamentoParcelado);
+            venda.Suspender();
+            var auditoria = new List<RegistroAuditoria>();
+            if (parcelado && venda.TipoPreco != TipoPrecoVenda.Parcelado)
+            {
+                auditoria.Add(AuditoriaParcelado(venda, TipoPrecoVenda.Parcelado, totalAntes, venda.Total,
+                    $"Preço parcelado desfeito na venda {venda.NumeroExibicao} (suspensa sem o pagamento parcelado)", null, null));
+            }
+
+            var texto = string.Format(NumeroBr.Cultura, descricao, venda.NumeroExibicao, NumeroBr.Dinheiro(venda.Total), venda.QtdItens);
+            auditoria.Add(new RegistroAuditoria("venda_suspensa", Operador.Id, "venda", venda.Id, texto, Localizacao: LocalizacaoSuspensao));
+            await repositorio.SuspenderAsync(venda, Operador.Id, limite, auditoria, ct);
+        }
+        catch
+        {
+            await VoltarAoGravadoAsync();
+            throw;
+        }
+
+        Atual = null;
+        _semEstoqueLiberados.Clear();
+        AvisoEstoque = null;
+        LimparAvisoLote();
+    }
+
+    /// <summary>
+    /// Recupera a suspensa (Enter na lista do <c>Ctrl+Shift+Espaço</c> ou no F12; PDV 22.3): com o caixa livre e a sessão
+    /// aberta (fora da conferência mostrada, decisão 89), a venda volta à tela em andamento com os preços de quando foi
+    /// suspensa (F3-Q29 = (A): o snapshot da primeira inclusão, como a recuperada depois de uma queda), passa a ser de quem
+    /// recupera e, quando é de outra sessão, da sessão atual — só com <paramref name="transferir"/> (a confirmação da tela)
+    /// e sem pagamento lançado. Não depende do recurso da onda. Auditoria <c>venda_recuperada</c> no mesmo commit.
+    /// </summary>
+    public async Task<Venda> RecuperarSuspensaAsync(Guid vendaId, bool transferir = false, CancellationToken ct = default)
+    {
+        if (VendaAberta)
+        {
+            throw new RegraNegocioException(RepositorioVendas.MensagemOutraVendaNaTela);
+        }
+
+        if (caixa is not null)
+        {
+            if (sessao.SessaoCaixa is null)
+            {
+                throw new RegraNegocioException(MensagemCaixaFechado);
+            }
+
+            await caixa.GarantirSemConferenciaMostradaAsync(ct);
+        }
+
+        var venda = await repositorio.ObterAsync(vendaId, ct) ?? throw new RegraNegocioException(MensagemVendaNaoEncontrada);
+        if (!venda.Suspensa)
+        {
+            throw new RegraNegocioException($"A venda {venda.NumeroExibicao} não está suspensa.");
+        }
+
+        var sessaoAtual = caixa is null ? null : sessao.SessaoCaixaId;
+        var deOutraSessao = venda.DeOutraSessao(sessaoAtual);
+        if (deOutraSessao && !transferir)
+        {
+            throw new RegraNegocioException(MensagemConfirmarOutraSessao);
+        }
+
+        var anterior = venda.OperadorId;
+        await RegistrarProdutosAsync(venda, ct);
+        venda.Recuperar(Operador.Id, sessaoAtual);
+        var descricao = $"Venda {venda.NumeroExibicao} suspensa recuperada (R$ {NumeroBr.Dinheiro(venda.Total)})"
+                        + (deOutraSessao ? " e passada para a sessão de caixa aberta" : string.Empty)
+                        + (anterior != Operador.Id ? " por outro operador" : string.Empty);
+        await repositorio.RecuperarSuspensaAsync(
+            venda, new RegistroAuditoria("venda_recuperada", Operador.Id, "venda", venda.Id, descricao, Localizacao: LocalizacaoSuspensao), ct);
+        Atual = venda;
+        _semEstoqueLiberados.Clear();
+        AvisoEstoque = null;
+        LimparAvisoLote();
+        log.LogInformation("Venda suspensa {Numero} recuperada ({Itens} itens)", venda.NumeroExibicao, venda.QtdItens);
+        return venda;
+    }
+
+    /// <summary>
+    /// Del na lista das suspensas (ou <c>Ctrl+Del</c> no F12) para a suspensa de outra sessão de caixa com pagamento lançado
+    /// (PDV 22.3; D137 item 2): ela não passa para a sessão atual (<see cref="Venda.MensagemRecuperarComPagamentoDeOutraSessao"/>),
+    /// então se cancela direto, sem voltar à tela (<c>suspensa → cancelada</c>, MD 4.x). Como a venda fora da sessão aberta
+    /// do Shift+F4 (T13), sai sem o <c>venda.cancelada</c> — a nuvem recusaria o documento fora da sessão —, com a auditoria
+    /// <c>cancelar</c>; o motivo, a permissão <c>pdv.venda.cancelar_venda_aberta</c> e a liberação do supervisor são os do
+    /// Shift+F4. A suspensa da sessão aberta, ou sem pagamento, segue pela recuperação (<see cref="RecuperarSuspensaAsync"/>).
+    /// </summary>
+    public async Task<Venda> CancelarSuspensaDeOutraSessaoAsync(Guid vendaId, string motivo, LiberacaoConcedida? liberacao, CancellationToken ct = default)
+    {
+        if (liberacao is null && !Operador.Tem(PermissoesPdv.CancelarVendaAberta))
+        {
+            throw new RegraNegocioException(ServicoCaixa.MensagemSemPermissao);
+        }
+
+        if (liberacao is not null && !liberacao.Supervisor.Tem(PermissoesPdv.CancelarVendaAberta))
+        {
+            throw new RegraNegocioException($"{liberacao.Supervisor.Nome} não tem a permissão para cancelar a venda em andamento.");
+        }
+
+        if (VendaAberta)
+        {
+            throw new RegraNegocioException(RepositorioVendas.MensagemOutraVendaNaTela);
+        }
+
+        var venda = await repositorio.ObterAsync(vendaId, ct) ?? throw new RegraNegocioException(MensagemVendaNaoEncontrada);
+        if (!venda.Suspensa)
+        {
+            throw new RegraNegocioException($"A venda {venda.NumeroExibicao} não está suspensa.");
+        }
+
+        var sessaoAtual = caixa is null ? null : sessao.SessaoCaixaId;
+        if (!venda.DeOutraSessao(sessaoAtual) || !venda.PagamentosAtivos.Any())
+        {
+            // Só o caso que a recuperação recusa: o resto volta à tela e se cancela pelo Shift+F4, com o evento.
+            throw new RegraNegocioException("Esta venda suspensa se cancela pela recuperação: recupere-a e cancele (Shift+F4).");
+        }
+
+        var (total, itens) = (venda.Total, venda.QtdItens);
+        await RegistrarProdutosAsync(venda, ct);
+        venda.Cancelar(Operador.Id, motivo, relogio.Agora, liberacao?.Supervisor.Id);
+        await repositorio.EncerrarAsync(
+            venda,
+            null,
+            new RegistroAuditoria("cancelar", Operador.Id, "vendas", venda.Id,
+                $"Venda {venda.NumeroExibicao} suspensa em outra sessão de caixa cancelada (R$ {NumeroBr.Dinheiro(total)}, {itens} itens): {venda.MotivoCancelamento}",
+                liberacao?.Supervisor.Id, LocalizacaoSuspensao),
+            ct);
+        if (liberacao is not null)
+        {
+            await terminal.RegistrarAuditoriaAsync("liberacao", Operador.Id, "vendas", venda.Id,
+                $"Cancelamento da venda suspensa {venda.NumeroExibicao} (R$ {NumeroBr.Dinheiro(total)}) liberado por {liberacao.Supervisor.Nome}",
+                LocalizacaoSuspensao, liberacao.Supervisor.Id, ct, liberacao.Motivo);
+        }
+
+        log.LogWarning("Venda suspensa {Numero} de outra sessão de caixa cancelada sem evento ({Itens} itens)", venda.NumeroExibicao, itens);
+        await sincronizacao.AcordarAsync(ct);
+        return venda;
+    }
+
+    /// <summary>
+    /// O que as suspensas deste caixa tiram do saldo estimado (SYNC 15.2; PDV 29.1): a mesma conta da venda da tela
+    /// (<see cref="Venda.BaixasEstimadas"/>, com o snapshot da primeira inclusão), menos a <paramref name="excluir"/>.
+    /// </summary>
+    private async Task<Dictionary<Guid, decimal>> BaixasDasSuspensasAsync(Guid excluir, CancellationToken ct)
+    {
+        var baixas = new Dictionary<Guid, decimal>();
+        foreach (var suspensa in await repositorio.SuspensasAsync(ct))
+        {
+            if (suspensa.Id == excluir || await repositorio.ObterAsync(suspensa.Id, ct) is not { } venda)
+            {
+                continue;
+            }
+
+            await RegistrarProdutosAsync(venda, ct);
+            foreach (var (produto, quantidade) in venda.BaixasEstimadas())
+            {
+                baixas[produto] = baixas.GetValueOrDefault(produto) + quantidade;
+            }
+        }
+
+        return baixas;
+    }
+
     // ---------------------------------------------------------------- gestão de vendas (F12; PDV 13.3, 22.1, 22.2; C11b)
 
     /// <summary>A gestão de vendas cancela e reimprime com o caixa livre (o estorno mexe na gaveta, a reimpressão na impressora).</summary>
@@ -2362,7 +2632,10 @@ public sealed class ServicoVenda(
         if (sessao.IdentidadeReal && sessao.Identidade is { } identidade
             && await configuracoes.ObterBoolAsync(ChavesConfiguracao.ExibeEstoqueBusca, identidade.LojaId, ct))
         {
-            saldos = await consultas.SaldosEstimadosAsync(linhas.Where(l => TemSaldoProprio(l.Produto)).Select(l => l.Produto.Id).Distinct().ToList(), ct);
+            var estimados = await consultas.SaldosEstimadosAsync(linhas.Where(l => TemSaldoProprio(l.Produto)).Select(l => l.Produto.Id).Distinct().ToList(), ct);
+            // As suspensas deste caixa (F3-B23) seguram a mercadoria no balcão: saem do estimado como na inclusão.
+            var suspensas = await BaixasDasSuspensasAsync(Guid.Empty, ct);
+            saldos = estimados.ToDictionary(e => e.Key, e => e.Value - suspensas.GetValueOrDefault(e.Key));
         }
 
         return linhas.Select(l => l with

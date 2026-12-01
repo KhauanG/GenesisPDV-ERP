@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using GenesisPDV.App.Servicos;
 using GenesisPDV.App.Servicos.Diagnostico;
+using GenesisPDV.Core.Vendas;
 using GenesisPDV.Data;
 using GenesisPDV.Sync.Cliente;
 using Microsoft.Extensions.Logging;
@@ -24,9 +25,39 @@ public sealed partial class DesativacaoViewModel : ViewModelBase
         Caixa = $"Caixa {shell.Servico<SessaoTerminal>().Identidade?.NumeroCaixa:00}";
         _sync.SituacaoAlterada += (_, s) => Dispatcher.UIThread.Post(() => Aplicar(s));
         Aplicar(_sync.Situacao);
+        Suspensas = LerSuspensasAsync(shell.Servico<IRepositorioVendas>());
     }
 
     public string Caixa { get; }
+
+    /// <summary>
+    /// O aviso das vendas suspensas (PDV 22.3; F3-B23): elas não sobem à nuvem (só a venda encerrada sobe) e a desativação
+    /// não espera por elas; ficam só no banco local deste computador, que nunca é apagado. Nulo sem suspensa.
+    /// </summary>
+    [ObservableProperty]
+    public partial string? AvisoSuspensas { get; set; }
+
+    /// <summary>A leitura das suspensas (os testes a aguardam).</summary>
+    public Task Suspensas { get; }
+
+    public static string MensagemSuspensas(int quantidade, bool comPagamento) =>
+        (quantidade == 1 ? "Há 1 venda suspensa" : $"Há {quantidade} vendas suspensas") +
+        " neste caixa: venda suspensa não sobe à nuvem e a desativação não espera por ela (fica só no banco deste computador)." +
+        (comPagamento ? " Alguma tem pagamento em dinheiro lançado: confira a gaveta com o gerente." : string.Empty);
+
+    private async Task LerSuspensasAsync(IRepositorioVendas vendas)
+    {
+        try
+        {
+            var suspensas = await vendas.SuspensasAsync();
+            AvisoSuspensas = suspensas.Count > 0 ? MensagemSuspensas(suspensas.Count, suspensas.Any(s => s.TemPagamento)) : null;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // O aviso é só informação: a tela da desativação segue sem ele.
+            AvisoSuspensas = null;
+        }
+    }
 
     [ObservableProperty]
     public partial string Titulo { get; set; } = "Terminal em desativação — enviando pendências";

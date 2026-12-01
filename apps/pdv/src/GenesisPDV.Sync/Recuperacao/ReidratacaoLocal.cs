@@ -361,6 +361,8 @@ public sealed class ReidratacaoLocal(IClienteSync cliente, IDbContextFactory<Pdv
             await db.ItensVenda.Where(i => i.VendaId == id).ExecuteDeleteAsync(ct);
             await db.LiberacoesVenda.Where(l => l.VendaId == id).ExecuteDeleteAsync(ct);
             await db.ProdutosVendaSnapshot.Where(s => s.VendaId == id).ExecuteDeleteAsync(ct);
+            // A marca local da suspensão (F3-B23): o documento da nuvem é de uma venda encerrada, nunca da suspensa.
+            await db.VendasSuspensas.Where(s => s.VendaId == id).ExecuteDeleteAsync(ct);
         }
 
         foreach (var tabela in Tabelas)

@@ -37,6 +37,12 @@ public sealed partial class VendaViewModel : ViewModelBase
     /// </summary>
     private bool _alterarPrecoNaLoja;
 
+    /// <summary>
+    /// Há venda suspensa neste caixa (F3-B23), relido com o mapa e a cada suspensão ou recuperação: sem o recurso da onda,
+    /// o <c>Ctrl+Shift+Espaço</c> só aparece enquanto houver uma (a suspensa nunca fica presa: ela bloqueia o fechamento).
+    /// </summary>
+    private bool _haSuspensas;
+
     public VendaViewModel(ShellViewModel shell)
     {
         _shell = shell;
@@ -70,6 +76,9 @@ public sealed partial class VendaViewModel : ViewModelBase
             [AcoesAtalho.Gelada] = AlternarGeladoCommand,
             // F3-B20 (PDV 27.3): o Alt+V só com o recurso da onda (AcaoLigada), como a lista dos lotes da inclusão.
             [AcoesAtalho.ProdutosVencidos] = ProdutosVencidosCommand,
+            // F3-B23 (PDV 22.3): suspender só com o recurso da onda; recuperar também sem ele, enquanto houver suspensa.
+            [AcoesAtalho.SuspenderVenda] = SuspenderCommand,
+            [AcoesAtalho.RecuperarVenda] = VendasSuspensasCommand,
             [AcoesAtalho.MenuFuncoes] = FuncoesCommand,
             [AcoesAtalho.BloquearTerminal] = BloquearTelaCommand,
             [AcoesAtalho.SincronizarAgora] = SincronizarAgoraCommand,
@@ -283,6 +292,14 @@ public sealed partial class VendaViewModel : ViewModelBase
         {
             MostrarMensagem("Venda recuperada após interrupção.", erro: false);
         }
+        else if (ServicoVenda.SuspensaNoLogin is { } suspensa)
+        {
+            // PDV 32.3 (F3-B23): a venda da queda era de outro operador e ficou suspensa (não se perde).
+            await AtualizarSuspensasAsync();
+            MostrarMensagem(
+                $"A venda {suspensa.NumeroExibicao} (R$ {NumeroBr.Dinheiro(suspensa.Total)}) do operador anterior ficou suspensa: " +
+                $"{Mapa.Da(AcoesAtalho.RecuperarVenda).Tecla} ou F12 para recuperar.", erro: false);
+        }
         else if (mensagem is not null)
         {
             MostrarMensagem(mensagem, erro: false);
@@ -421,6 +438,14 @@ public sealed partial class VendaViewModel : ViewModelBase
         if (ServicoVenda.VendaAberta)
         {
             throw new RegraNegocioException(Data.Repositorios.RepositorioCaixa.MensagemVendaAberta);
+        }
+
+        // F3-Q28 = (A) (F3-B23): as suspensas da sessão bloqueiam o fechamento; a lista abre para recuperar ou cancelar.
+        var suspensas = (await ServicoVenda.SuspensasAsync()).Count(v => v.SessaoCaixaId == Sessao.SessaoCaixaId);
+        if (suspensas > 0)
+        {
+            await AbrirSuspensasAsync(Data.Repositorios.RepositorioCaixa.MensagemVendasSuspensas(suspensas, _atalhos.TeclaRecuperarVenda));
+            return;
         }
 
         var operador = Sessao.Operador ?? throw new InvalidOperationException("Nenhum operador logado.");
@@ -1715,6 +1740,10 @@ public sealed partial class VendaViewModel : ViewModelBase
         AcoesAtalho.Gelada => _recursoOnda || VendaComGelado,
         // O Alt+V (F3-B20) é uma tela nova da onda R3 (os lotes da loja): só com o recurso.
         AcoesAtalho.ProdutosVencidos => _recursoOnda,
+        // O Ctrl+Espaço (F3-B23) é uma tela nova da onda R3: só com o recurso. Recuperar fica fora do portão enquanto houver
+        // suspensa (o recurso que some com vendas suspensas: elas ainda voltam à tela e se resolvem).
+        AcoesAtalho.SuspenderVenda => _recursoOnda,
+        AcoesAtalho.RecuperarVenda => _recursoOnda || _haSuspensas,
         _ => true,
     };
 
@@ -1765,9 +1794,11 @@ public sealed partial class VendaViewModel : ViewModelBase
         var mapa = await _atalhos.RecarregarAsync();
         var recurso = await ServicoVenda.RecursoDaOndaAsync();
         var alterarPrecoNaLoja = await ServicoVenda.AlteraPrecoNaLojaAsync();
-        var ligadasMudaram = recurso != _recursoOnda || alterarPrecoNaLoja != _alterarPrecoNaLoja;
+        var haSuspensas = (await ServicoVenda.SuspensasAsync()).Count > 0;
+        var ligadasMudaram = recurso != _recursoOnda || alterarPrecoNaLoja != _alterarPrecoNaLoja || haSuspensas != _haSuspensas;
         _recursoOnda = recurso;
         _alterarPrecoNaLoja = alterarPrecoNaLoja;
+        _haSuspensas = haSuspensas;
         if (mapa.Assinatura != Mapa.Assinatura || ligadasMudaram)
         {
             AplicarMapa(mapa);
@@ -1796,7 +1827,7 @@ public sealed partial class VendaViewModel : ViewModelBase
     /// Ctrl+N Nova venda (PDV 28.3): com o caixa livre, limpa o que ficou da venda anterior (o troco e o cupom na tela, o
     /// multiplicador e o código digitado; o vendedor da próxima venda entra aqui com o bloco dele, e o tipo de preço volta
     /// sozinho ao varejo, porque cada venda começa nele, F3-B17);
-    /// com a venda em andamento, pergunta "Cancelar (C) / Voltar (Esc)" (o "Suspender (S)" chega com o F3-B23).
+    /// com a venda em andamento, pergunta "Suspender (S) / Cancelar (C) / Voltar (Esc)" (o S só com o recurso da onda, F3-B23).
     /// </summary>
     [RelayCommand]
     private void NovaVenda()
@@ -1808,7 +1839,7 @@ public sealed partial class VendaViewModel : ViewModelBase
 
         if (ServicoVenda.VendaAberta)
         {
-            AbrirDialogo(new DialogoNovaVendaViewModel(this, ServicoVenda.Atual!.NumeroExibicao, ServicoVenda.Atual.Total));
+            AbrirDialogo(new DialogoNovaVendaViewModel(this, ServicoVenda.Atual!.NumeroExibicao, ServicoVenda.Atual.Total, TemAcao(AcoesAtalho.SuspenderVenda)));
             return;
         }
 
@@ -1825,6 +1856,168 @@ public sealed partial class VendaViewModel : ViewModelBase
     {
         Dialogo = null;
         CancelarVenda();
+    }
+
+    // ---------------------------------------------------------------- suspender e recuperar (PDV 22.3; F3-B23)
+
+    /// <summary>
+    /// <c>Ctrl+Espaço</c> (PDV 22.3; F3-B23): suspende a venda da tela e deixa o caixa livre para o próximo cliente. As
+    /// recusas (pagamento eletrônico, nenhum item, o limite <c>pdv.limite_venda_em_aberto</c>) ficam na mensagem.
+    /// </summary>
+    [RelayCommand]
+    private Task Suspender() => Dialogo is not null ? Task.CompletedTask : SuspenderAtualAsync();
+
+    /// <summary>"S" na Nova venda com itens (28.3) e o <c>Ctrl+Espaço</c>.</summary>
+    public Task SuspenderAtualAsync() => Executar(async () =>
+    {
+        Dialogo = null;
+        if (!ServicoVenda.VendaAberta)
+        {
+            throw new RegraNegocioException("Não há venda em andamento para suspender.");
+        }
+
+        Venda venda;
+        try
+        {
+            venda = await ServicoVenda.SuspenderAsync();
+        }
+        catch (Data.Repositorios.LimiteSuspensasException e)
+        {
+            // A dica da tecla é a do mapa da loja (F3-B13), que o repositório não conhece.
+            throw new RegraNegocioException(Data.Repositorios.RepositorioVendas.MensagemLimiteSuspensas(e.Limite, _atalhos.TeclaRecuperarVenda));
+        }
+
+        VendaRecuperada = false;
+        LimparPosVenda();
+        MultiplicadorPendente = null;
+        CodigoEntrada = string.Empty;
+        await AtualizarSuspensasAsync();
+        FecharDialogo(mensagem:
+            $"Venda {venda.NumeroExibicao} (R$ {NumeroBr.Dinheiro(venda.Total)}) suspensa: o caixa está livre. " +
+            $"{Mapa.Da(AcoesAtalho.RecuperarVenda).Tecla} recupera.");
+        // Desativação pedida durante a venda: com o caixa livre, vai para a tela de desativação (SYNC 3.8).
+        _shell.AoMudarSituacao(_sync.Situacao);
+    });
+
+    /// <summary><c>Ctrl+Shift+Espaço</c> (PDV 22.3): a lista das suspensas deste caixa, para recuperar ou cancelar.</summary>
+    [RelayCommand]
+    private Task VendasSuspensas() => Dialogo is not null ? Task.CompletedTask : AbrirSuspensasAsync();
+
+    /// <param name="aviso">O motivo de a lista abrir sozinha (o fechamento bloqueado pelas suspensas, F3-Q28 = (A)).</param>
+    public Task AbrirSuspensasAsync(string? aviso = null) => Executar(async () =>
+    {
+        var lista = new DialogoVendasSuspensasViewModel(this) { Aviso = aviso };
+        await lista.AtualizarAsync();
+        if (lista.Linhas.Count == 0)
+        {
+            await AtualizarSuspensasAsync();
+            throw new RegraNegocioException("Nenhuma venda suspensa neste caixa.");
+        }
+
+        AbrirDialogo(lista);
+    });
+
+    /// <summary>
+    /// Recupera a suspensa escolhida (Enter na lista ou no F12; 22.3): com o caixa livre; a de outra sessão de caixa, só
+    /// depois da confirmação (S), porque passa para a sessão atual.
+    /// </summary>
+    public Task RecuperarSuspensaAsync(VendaSuspensaResumo suspensa, Func<Task>? depois = null)
+    {
+        ArgumentNullException.ThrowIfNull(suspensa);
+        if (ServicoVenda.VendaAberta)
+        {
+            throw new RegraNegocioException(Data.Repositorios.RepositorioVendas.MensagemOutraVendaNaTela);
+        }
+
+        if (ServicoVenda.DeOutraSessao(suspensa))
+        {
+            if (suspensa.TemPagamento)
+            {
+                // O dinheiro lançado é da gaveta da outra sessão: não passa para esta (só o cancelamento, pelo Del).
+                throw new RegraNegocioException(Venda.MensagemRecuperarComPagamentoDeOutraSessao);
+            }
+
+            var quando = TimeZoneInfo.ConvertTime(suspensa.SuspensaEm, ServicoCaixa.DiaOperacionalAtual().Fuso).ToString("dd/MM HH:mm", NumeroBr.Cultura);
+            AbrirDialogo(new DialogoConfirmacaoViewModel(
+                this,
+                "Recuperar venda de outra sessão",
+                $"A venda {suspensa.NumeroExibicao} (R$ {NumeroBr.Dinheiro(suspensa.Total)}) foi suspensa em {quando}, em outra sessão de caixa. " +
+                "Ela passa para a sessão atual. Recuperar?",
+                () => RecuperarConfirmadaAsync(suspensa, transferir: true, depois)));
+            return Task.CompletedTask;
+        }
+
+        return RecuperarConfirmadaAsync(suspensa, transferir: false, depois);
+    }
+
+    private async Task RecuperarConfirmadaAsync(VendaSuspensaResumo suspensa, bool transferir, Func<Task>? depois)
+    {
+        var venda = await ServicoVenda.RecuperarSuspensaAsync(suspensa.Id, transferir);
+        VendaRecuperada = false;
+        LimparPosVenda();
+        await AtualizarSuspensasAsync();
+        FecharDialogo(mensagem: $"Venda {venda.NumeroExibicao} recuperada: continue ou conclua ({Mapa.Da(AcoesAtalho.ConcluirVenda).Tecla}).");
+        if (depois is not null)
+        {
+            await depois();
+        }
+    }
+
+    /// <summary>
+    /// Del na lista das suspensas (e <c>Ctrl+Del</c> no F12): recupera e abre o cancelamento da venda inteira (o mesmo do
+    /// Shift+F4). A de outra sessão com pagamento lançado não volta à tela (o dinheiro é da gaveta da outra sessão): o
+    /// motivo, e sem a permissão o supervisor, cancelam-na direto (<see cref="ServicoVenda.CancelarSuspensaDeOutraSessaoAsync"/>).
+    /// </summary>
+    public Task CancelarSuspensaAsync(VendaSuspensaResumo suspensa)
+    {
+        ArgumentNullException.ThrowIfNull(suspensa);
+        if (!ServicoVenda.DeOutraSessao(suspensa) || !suspensa.TemPagamento)
+        {
+            return RecuperarSuspensaAsync(suspensa, () =>
+            {
+                CancelarVenda();
+                return Task.CompletedTask;
+            });
+        }
+
+        if (ServicoVenda.VendaAberta)
+        {
+            throw new RegraNegocioException(Data.Repositorios.RepositorioVendas.MensagemOutraVendaNaTela);
+        }
+
+        var operador = Sessao.Operador ?? throw new InvalidOperationException("Nenhum operador logado.");
+        var titulo = $"Cancelar a venda suspensa {suspensa.NumeroExibicao} (R$ {NumeroBr.Dinheiro(suspensa.Total)}), de outra sessão de caixa";
+        if (operador.Tem(Core.Caixa.PermissoesPdv.CancelarVendaAberta))
+        {
+            AbrirDialogo(new DialogoMotivoCancelamentoViewModel(this, titulo, motivo => CancelarSuspensaDeOutraSessaoAsync(suspensa, motivo, null)));
+            return Task.CompletedTask;
+        }
+
+        PedirLiberacao(Core.Caixa.PermissoesPdv.CancelarVendaAberta, "Cancelar a venda suspensa", concedida =>
+        {
+            AbrirDialogo(new DialogoMotivoCancelamentoViewModel(this, titulo, motivo => CancelarSuspensaDeOutraSessaoAsync(suspensa, motivo, concedida)));
+            return Task.CompletedTask;
+        });
+        return Task.CompletedTask;
+    }
+
+    private async Task CancelarSuspensaDeOutraSessaoAsync(VendaSuspensaResumo suspensa, string motivo, LiberacaoConcedida? liberacao)
+    {
+        var venda = await ServicoVenda.CancelarSuspensaDeOutraSessaoAsync(suspensa.Id, motivo, liberacao);
+        await AtualizarSuspensasAsync();
+        FecharDialogo(mensagem: $"Venda suspensa {venda.NumeroExibicao} cancelada" +
+                                (liberacao is null ? "." : $" com liberação de {liberacao.Supervisor.Nome}."));
+    }
+
+    /// <summary>Relê se há suspensa e remonta a barra quando o <c>Ctrl+Shift+Espaço</c> entra ou sai dela.</summary>
+    public async Task AtualizarSuspensasAsync()
+    {
+        var haSuspensas = (await ServicoVenda.SuspensasAsync()).Count > 0;
+        if (haSuspensas != _haSuspensas)
+        {
+            _haSuspensas = haSuspensas;
+            AplicarMapa(Mapa);
+        }
     }
 
     /// <summary>F11 Funções (PDV 28.2): sangria, reforço, fechamento, resumo diário, status do sync e vasilhames.</summary>

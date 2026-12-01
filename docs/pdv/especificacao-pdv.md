@@ -3359,7 +3359,7 @@ sai da gaveta por uma forma **não dinheiro** com Permite Troco (ex.: vale-alime
 | Pendência | Tratamento |
 |---|---|
 | Venda em andamento | Bloqueia: "Finalize ou cancele a venda atual" |
-| Vendas suspensas | Bloqueia: listar e retomar/cancelar |
+| Vendas suspensas | Bloqueia: listar e retomar/cancelar (D98 = F3-Q28 (A); F3-B23: o `F11 › 3` abre a lista com o motivo) |
 | Transação TEF pendente | Bloqueia até resolver |
 | Comandas abertas | Avisa (comandas pertencem à loja, não ao turno) |
 | NFC-e em contingência não transmitida | Avisa com a quantidade e o prazo |
@@ -3575,12 +3575,32 @@ chegam com as fases delas.
 - Suspensas há mais de 24 h aparecem destacadas; não podem passar para outra sessão de caixa sem confirmação
   (a venda é transferida para a sessão atual ao ser recuperada).
 
+**Como o caixa aplica (Fase 3, F3-B23; README do PDV › decisão 110), a partir do PDV 0.14.0:** suspender (o `Ctrl+Espaço` e o
+"Suspender (S)" do `Ctrl+N`, 28.3) só com o recurso da onda R3; recusado com pagamento em cartão ou PIX lançado (aprovado
+ou pendente), sem item ativo e no limite (29.3: nulo, o padrão, sem limite; 0 = não deixa suspender; contado na
+transação). O dinheiro e o vale de papel lançados ficam na venda. A suspensa sai da tela e o caixa fica livre; a auditoria
+`venda_suspensa` sobe no lote com o recurso. `Ctrl+Shift+Espaço` abre a lista (da mais antiga à mais nova; a de mais de
+24 h em destaque, a de outra sessão e a com pagamento marcadas): **Enter recupera**, **Del recupera e abre o
+cancelamento** da venda inteira (o do `Shift+F4`), Esc fecha. O F12 mostra as suspensas no topo (Enter recupera,
+`Ctrl+Del` cancela). Recuperar: com o caixa livre e a sessão aberta; a venda volta **com os preços de quando foi
+suspensa** (D99 = F3-Q29 (A)), em andamento (o operador vai de novo ao `F10`), **passa a ser de quem recupera** e, a de
+outra sessão, da sessão atual depois da confirmação (S/N) — só sem pagamento lançado (o valor está na gaveta da outra
+sessão: o Del da lista, ou o `Ctrl+Del` do F12, a cancela direto, sem voltar à tela, com o motivo e o supervisor do
+`Shift+F4` e sem o `venda.cancelada`, como a venda fora da sessão aberta). Recuperar **não depende do recurso** da onda (a suspensa bloqueia o fechamento, 21.2):
+sem ele, o `Ctrl+Shift+Espaço` fica na barra enquanto houver suspensa. As suspensas saem do **saldo estimado** (29.1) na
+inclusão e na coluna da pesquisa `F2`. A desativação (SYNC 3.8) não espera por elas (só a venda da tela) e a tela avisa
+que a suspensa não sobe; a confirmação da restauração do backup (32.5) avisa que as suspensas do banco em uso ficam só no
+`antes-restauracao` e que as do backup voltam. Os pontos que esta seção não fixava estão na D137 (padrão até a
+confirmação do dono).
+
 ### 22.4 Critérios de aceite – gestão de vendas e reimpressão
 
 - [ ] A gestão de vendas lista as vendas da sessão atual offline, com filtros por número, cliente e status.
 - [ ] A reimpressão sai com a marca "2ª VIA – REIMPRESSÃO" e gera registro de auditoria.
-- [ ] Ao atingir o Limite Venda em Aberto, uma nova suspensão é recusada.
-- [ ] Venda suspensa sobrevive a reinício do aplicativo.
+- [x] Ao atingir o Limite Venda em Aberto, uma nova suspensão é recusada (F3-B23: `SuspensaoDadosTests`,
+  `SuspensaoTelasTests`; no caixa de verdade, com a R3).
+- [x] Venda suspensa sobrevive a reinício do aplicativo (F3-B23: `SuspensaoDadosTests`, também sobre o banco de antes da
+  migração `VendasSuspensas`).
 
 ---
 
@@ -3944,7 +3964,9 @@ e o `8` chegaram na implantação I4; o `8` abre a Central do PDV desde o bloco 
   aberto, as teclas da venda (exceto bloquear e sincronizar) ficam com o diálogo; no campo de código, `Ctrl+A/C/V/X/Z/Y`
   de uma ação sem efeito continuam editando o texto. O `Ctrl+Alt+C` do login é fixo. **Nova venda** com o caixa livre
   limpa o troco e o cupom na tela, o multiplicador e o código digitado (o vendedor e o tipo de preço entram com os blocos
-  deles); com itens, "Cancelar (C) / Voltar (Esc)" (o "Suspender (S)" com o F3-B23), e o C é o cancelamento do Shift+F4.
+  deles); com itens, "Suspender (S) / Cancelar (C) / Voltar (Esc)" (o S com o recurso da onda R3, F3-B23, 22.3), e o C é o
+cancelamento do Shift+F4. O `Ctrl+Espaço` e o `Ctrl+Shift+Espaço` (ordens 30 e 31) entram na barra com o recurso; no
+padrão da nuvem, tiram dela o `Ctrl+Alt+B` e o `Ctrl+Alt+S`, que seguem na tecla, no F1, no `F11 › 7` e no ⇅ da barra.
 
 ### 28.4 Critérios de aceite – atalhos
 
@@ -4006,7 +4028,7 @@ relatórios/alertas de reposição.
 | Limite | Origem | Regra no PDV | Fase |
 |---|---|---|---|
 | **Limite de Valor de Vendas PDV** | Parâmetros | Valor máximo do **total de uma venda**. Acima → ao concluir, exige liberação `pdv.venda.exceder_limite_valor`. 0/vazio = sem limite | PDV-2 |
-| **Limite Venda em Aberto** | Parâmetros | Quantidade máxima de vendas **suspensas/em aberto** simultâneas neste terminal (seção 22.3). Ao atingir: "Limite de vendas em aberto (3) atingido — recupere ou cancele uma" | PDV-2 |
+| **Limite Venda em Aberto** | Parâmetros | Quantidade máxima de vendas **suspensas/em aberto** simultâneas neste terminal (seção 22.3). Ao atingir: "Limite de vendas em aberto (3) atingido — recupere ou cancele uma". Chave `pdv.limite_venda_em_aberto` (D15): nulo = sem limite (padrão), 0 = não deixa suspender; no caixa desde o F3-B23 (0.14.0) | PDV-2 |
 | **Valor limite para bloquear PDV e fazer sangria** | Parâmetros | Seção 20.4 | PDV-1 |
 | **Limite de Desconto %** | Usuário | Seção 12.3 | PDV-1 |
 | **Limite de Compras** | Pessoa | Crediário / crédito funcionário (seções 16.8, 16.9) | PDV-2 |
@@ -4494,7 +4516,9 @@ supervisor"), nunca código técnico sozinho (o código fica no log).
   4. Venda com `status = finalizada` e documento fiscal `pendente`/`transmitindo` → consulta pela chave e conclui.
   5. Venda `em_andamento`/`em_pagamento` → reabre na tela com faixa azul "Venda recuperada após interrupção",
      exatamente como estava (itens, descontos, pagamentos não eletrônicos lançados). O operador continua ou cancela.
-- Se outro operador logar, a venda recuperada fica **suspensa** (não se perde) e aparece na gestão de vendas.
+- Se outro operador logar, a venda recuperada fica **suspensa** (não se perde) e aparece na gestão de vendas. A partir
+  do PDV 0.14.0 (F3-B23, com o recurso da onda R3): fora do limite de vendas em aberto, com a auditoria `venda_suspensa`
+  e o aviso na tela; a que não se suspende (pagamento eletrônico lançado, nenhum item ativo) reabre como antes.
 
 ### 32.4 Desempenho (metas)
 

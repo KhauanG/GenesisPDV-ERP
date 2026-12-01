@@ -8956,6 +8956,28 @@ namespace GenesisPDV.Data.Migracoes
                         });
                 });
 
+            modelBuilder.Entity("GenesisPDV.Data.Entidades.VendaSuspensaLocal", b =>
+                {
+                    b.Property<string>("VendaId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("venda_id");
+
+                    b.Property<string>("SuspensaEm")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("suspensa_em");
+
+                    b.Property<string>("SuspensaPorId")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("suspensa_por_id");
+
+                    b.HasKey("VendaId")
+                        .HasName("pk_vendas_suspensas_locais");
+
+                    b.ToTable("vendas_suspensas_locais", (string)null);
+                });
+
             modelBuilder.Entity("GenesisPDV.Data.Entidades.CascoDescontadoVendaLocal", b =>
                 {
                     b.HasOne("GenesisPDV.Data.Entidades.VendaRegistro", null)
@@ -9094,6 +9116,16 @@ namespace GenesisPDV.Data.Migracoes
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_produtos_venda_snapshot_venda_id");
+                });
+
+            modelBuilder.Entity("GenesisPDV.Data.Entidades.VendaSuspensaLocal", b =>
+                {
+                    b.HasOne("GenesisPDV.Data.Entidades.VendaRegistro", null)
+                        .WithMany()
+                        .HasForeignKey("VendaId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_vendas_suspensas_locais_venda_id");
                 });
 
             modelBuilder.Entity("GenesisPDV.Data.Entidades.ItemVendaRegistro", b =>

@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text.Json;
 using GenesisPDV.Core.Comum;
+using GenesisPDV.Core.Produtos;
 using GenesisPDV.Core.Vendas;
 using GenesisPDV.Data.Backup;
 using GenesisPDV.Data.Entidades;
@@ -387,6 +388,50 @@ public class BackupLocalTests
         Assert.Empty(Directory.GetFiles(banco.Caminhos.PastaDados, ".restaurando-*"));
         var e = await Assert.ThrowsAsync<RegraNegocioException>(() => restauracao.ConferirAsync(arquivo.Arquivo + ".nao-existe", Ct));
         Assert.Contains("não existe", e.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>Uma venda de 1 item gravada na tela e, com <paramref name="suspender"/>, suspensa (F3-B23).</summary>
+    private static async Task<Venda> VendaAsync(BancoTemporario banco, RelogioFixo relogio, bool suspender)
+    {
+        var repo = new RepositorioVendas(banco.Fabrica, relogio);
+        var operador = Guid.CreateVersion7();
+        var contexto = new ContextoVenda(Guid.CreateVersion7(), Guid.CreateVersion7(), 1, Guid.CreateVersion7(), 2, Guid.CreateVersion7());
+        var venda = Venda.Iniciar(Guid.CreateVersion7(), await repo.ReservarNumeroVendaAsync(Ct), contexto, operador, relogio.Agora);
+        venda.AdicionarItem(new ProdutoResolvido(new ProdutoVenda(Guid.CreateVersion7(), 1, null, "ÁGUA CRYSTAL 500ML", "UN", 3.49m)), 1m, "7891149103102", relogio.Agora);
+        await repo.SalvarEmAndamentoAsync(venda, ct: Ct);
+        if (suspender)
+        {
+            venda.Suspender();
+            await repo.SuspenderAsync(venda, operador, null, null, Ct);
+        }
+
+        return venda;
+    }
+
+    [Fact]
+    public async Task Conferir_conta_as_suspensas_do_banco_em_uso_e_as_do_backup_cada_uma_no_seu_lado()
+    {
+        var (banco, relogio, backup) = await AtivadoAsync();
+        using var _ = banco;
+        var restauracao = new RestauracaoBackup(banco.Fabrica, banco.Caminhos, backup, relogio);
+
+        // O backup sem suspensa e, depois dele, uma suspensa no banco em uso: só o lado de agora conta.
+        var semSuspensa = await backup.FazerAsync(MotivosBackup.Periodico, Ct);
+        var suspensa = await VendaAsync(banco, relogio, suspender: true);
+        var c = await restauracao.ConferirAsync(semSuspensa.Arquivo, Ct);
+        Assert.Equal(((int?)1, (int?)0), (c.SuspensasEmUso, c.SuspensasBackup));
+
+        // O backup com ela; no banco em uso, ela é excluída e fica só uma venda em andamento (status que não conta).
+        relogio.Agora = relogio.Agora.AddHours(1);
+        var comSuspensa = await backup.FazerAsync(MotivosBackup.Periodico, Ct);
+        await using (var db = banco.Fabrica.CreateDbContext())
+        {
+            await db.Vendas.Where(v => v.Id == suspensa.Id).ExecuteUpdateAsync(s => s.SetProperty(v => v.ExcluidoEm, relogio.Agora), Ct);
+        }
+
+        await VendaAsync(banco, relogio, suspender: false);
+        c = await restauracao.ConferirAsync(comSuspensa.Arquivo, Ct);
+        Assert.Equal(((int?)0, (int?)1), (c.SuspensasEmUso, c.SuspensasBackup));
     }
 
     [Fact]

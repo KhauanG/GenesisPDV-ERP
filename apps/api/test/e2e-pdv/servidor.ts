@@ -1,16 +1,16 @@
 /**
  * API para o e2e PDV ↔ API da Fase 1B (`apps/pdv/tests/GenesisPDV.E2E.Tests`): banco de controle próprio, faixa de
- * códigos de empresa 600000–699999 (separada da 700000 do e2e do ERP e da 800000+ da integração), uma empresa com
- * loja, quatro caixas (o quarto é o da recuperação do backup de 2 h, C17), um operador com PIN definido pela rota do
- * ERP e um produto com EAN, e a API escutando em `E2E_PORTA_API` (padrão 3399). Fase 1C (C13): a loja é a "Treino"
- * do piloto (O10 do dono: `lojas.treino`, não fiscal), com o gerente que libera o cancelamento da venda paga (O6), e o
- * catálogo do caixa da Ice Beer no ERP — lata com o DUN do fardo de 12, cerveja retornável com o casco e o combo de
- * whisky com a troca do energético —, com saldo por um acerto de Entrada. O estado (URL, empresa, credenciais do ERP,
- * PIN, ids) vai para `E2E_ESTADO` só depois que tudo está pronto: o teste do PDV espera o arquivo aparecer, com o
- * formato conferido contra o exemplo versionado `estado.exemplo.json` (o mesmo que o `EstadoE2ETests` do PDV lê). O
- * bloco de 1.000 códigos fica sob uma trava consultiva até o fim do processo; ao receber SIGINT/SIGTERM, ou se o
- * preparo falhar no meio, apaga os bancos e as roles que criou. Restos de um processo morto à força (`kill -9`) saem
- * com `pnpm --filter api test:limpar`.
+ * códigos de empresa 600000–699999 (separada da 700000 do e2e do ERP e da 800000+ da integração), uma empresa com loja,
+ * cinco caixas (o quarto é o da recuperação do backup de 2 h, C17; o quinto, o da venda suspensa, F3-B23), um operador
+ * com PIN definido pela rota do ERP e um produto com EAN, e a API escutando em `E2E_PORTA_API` (padrão 3399). Fase 1C
+ * (C13): a loja é a "Treino" do piloto (O10 do dono: `lojas.treino`, não fiscal), com o gerente que libera o
+ * cancelamento da venda paga (O6), e o catálogo do caixa da Ice Beer no ERP — lata com o DUN do fardo de 12, cerveja
+ * retornável com o casco e o combo de whisky com a troca do energético —, com saldo por um acerto de Entrada. O estado
+ * (URL, empresa, credenciais do ERP, PIN, ids) vai para `E2E_ESTADO` só depois que tudo está pronto: o teste do PDV
+ * espera o arquivo aparecer, com o formato conferido contra o exemplo versionado `estado.exemplo.json` (o mesmo que o
+ * `EstadoE2ETests` do PDV lê). O bloco de 1.000 códigos fica sob uma trava consultiva até o fim do processo; ao receber
+ * SIGINT/SIGTERM, ou se o preparo falhar no meio, apaga os bancos e as roles que criou. Restos de um processo morto à
+ * força (`kill -9`) saem com `pnpm --filter api test:limpar`.
  *
  * Uso: `pnpm --filter api e2e:pdv:servidor` (ou `tsx test/e2e-pdv/servidor.ts`), com `DATABASE_URL` do servidor local.
  */
@@ -147,7 +147,7 @@ async function preparar(): Promise<void> {
   const caixas = await consultar<{ id: string }>(
     empresa.nomeBanco,
     `insert into caixas (loja_id, numero, descricao)
-     values ($1, 1, 'Caixa 01'), ($1, 2, 'Caixa 02'), ($1, 3, 'Caixa 03'), ($1, 4, 'Caixa 04') returning id`,
+     values ($1, 1, 'Caixa 01'), ($1, 2, 'Caixa 02'), ($1, 3, 'Caixa 03'), ($1, 4, 'Caixa 04'), ($1, 5, 'Caixa 05') returning id`,
     [lojaId],
   );
   // O10 do dono (D39): o piloto roda na loja "Treino" dentro da empresa real, não fiscal. O e2e confere pelo ERP que as

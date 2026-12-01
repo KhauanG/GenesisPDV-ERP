@@ -84,9 +84,11 @@ public class UsabilidadeTelasTests
         // F3-B13: a barra sai do mapa de atalhos (as habilitadas que o caixa tem, pela ordem do padrão da nuvem, MD 7.8); as
         // ações que esta versão ainda não tem (F7, Ctrl+T…) ficam fora dela. O F8 (F3-B17), o Alt+G (F3-B18) e o Alt+V
         // (F3-B20) entram com o recurso da onda: a barra fica cheia (as duas linhas de 8) e, com o Alt+V na ordem do padrão
-        // (depois do Ctrl+N), o Alt+G, o último pela ordem, fica só na tecla (e no F1).
+        // (depois do Ctrl+N), o Alt+G, o último pela ordem, fica só na tecla (e no F1). O Ctrl+Espaço e o Ctrl+Shift+Espaço
+        // (F3-B23, ordens 30 e 31) também entram com o recurso e, pela ordem, tiram da barra o Ctrl+Alt+B e o Ctrl+Alt+S
+        // (33 e 34), que ficam na tecla, no F1 e no F11 › 7 (o bloquear) e no ⇅ da barra (o sincronizar).
         Assert.Equal(
-            ["F2", "F4", "F8", "F10", "F12", "Ctrl+N", "Alt+V", "F1", "F3", "Shift+F4", "F5", "F6", "F11", "Ctrl+Alt+B", "Ctrl+Alt+S", VendaViewModel.TeclaCentral],
+            ["F2", "F4", "F8", "F10", "F12", "Ctrl+N", "Alt+V", "F1", "F3", "Shift+F4", "F5", "F6", "F11", "Ctrl+Espaço", "Ctrl+Shift+Espaço", VendaViewModel.TeclaCentral],
             venda.Atalhos.Select(a => a.Tecla));
         // Nenhum botão fica com o foco (o leitor digita no campo focado). O último é a engrenagem da Central (bloco G3).
         var botoes = pdv.Controle<ItemsControl>("BarraFuncoes").GetVisualDescendants().OfType<Button>().ToList();
@@ -107,13 +109,13 @@ public class UsabilidadeTelasTests
         await pdv.EntrarCodigoAsync("7896045506873");
         await pdv.EsperarAsync(() => venda.Itens.Count == 3, "o bipe depois da tecla F7 entrou no campo de código");
 
-        // Clique num botão que não abre diálogo (decisão 65): o Ctrl+Alt+S só pede o ciclo e avisa, sem pedir o foco
-        // sozinho: o foco fica no código (os botões da barra não tomam o foco, e o fim do AcionarAtalho o devolve se algo
-        // o tirou) e o próximo bipe do leitor entra.
-        pdv.Clicar(pdv.BotaoDaBarra("Ctrl+Alt+S"));
+        // Clique num botão que não abre diálogo (decisão 65): o Ctrl+Shift+Espaço sem venda suspensa (F3-B23) só avisa, sem
+        // pedir o foco sozinho: o foco fica no código (os botões da barra não tomam o foco, e o fim do AcionarAtalho o
+        // devolve se algo o tirou) e o próximo bipe do leitor entra.
+        pdv.Clicar(pdv.BotaoDaBarra("Ctrl+Shift+Espaço"));
         await AmbienteUi.Pausa();
         Assert.Null(venda.Dialogo);
-        Assert.Equal("Sincronizando agora…", pdv.Texto("TextoMensagem"));
+        Assert.Equal("Nenhuma venda suspensa neste caixa.", pdv.Texto("TextoMensagem"));
         await pdv.EsperarFocoAsync("CampoCodigo");
         await pdv.EntrarCodigoAsync("0310");
         await pdv.EsperarAsync(() => venda.Itens.Count == 4, "o bipe depois do clique entrou no campo de código");

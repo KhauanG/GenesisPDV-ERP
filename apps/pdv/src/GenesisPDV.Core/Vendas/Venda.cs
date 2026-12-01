@@ -151,7 +151,7 @@ public sealed class Venda
     public string Status { get; private set; }
     public string StatusFiscal { get; private set; }
     public DateOnly? DiaOperacional { get; private set; }
-    public Guid OperadorId { get; }
+    public Guid OperadorId { get; private set; }
     public Guid? VendedorId { get; private set; }
     public Guid? ClienteId { get; private set; }
     public string? CpfCnpjNota { get; private set; }
@@ -2598,6 +2598,85 @@ public sealed class Venda
 
         SessaoCaixaId = sessaoCaixaId;
     }
+
+    // ---------------------------------------------------------------- suspensão (PDV 22.3; F3-B23)
+
+    /// <summary>A suspensão com pagamento eletrônico lançado (22.3): o cliente já pagou fora do caixa.</summary>
+    public const string MensagemSuspensaoComEletronico =
+        "Há pagamento em cartão ou PIX lançado: conclua a venda (ou remova o pagamento) antes de suspender.";
+
+    /// <summary>A venda sem item ativo não se suspende: não há o que retomar.</summary>
+    public const string MensagemSuspensaoSemItens = "Inclua ao menos um item antes de suspender a venda.";
+
+    /// <summary>
+    /// A suspensa com pagamento lançado (dinheiro, vale de papel) é de outra sessão: o valor está na gaveta daquela sessão,
+    /// e recuperá-la aqui o contaria no fechamento errado.
+    /// </summary>
+    public const string MensagemRecuperarComPagamentoDeOutraSessao =
+        "Esta venda suspensa tem pagamento lançado em outra sessão de caixa: ela não passa para esta sessão. Cancele-a pela lista (Del).";
+
+    /// <summary>A venda está suspensa (PDV 22.3): fora da tela, à espera do <see cref="Recuperar"/>.</summary>
+    public bool Suspensa => Status == StatusVenda.Suspensa;
+
+    /// <summary>
+    /// Suspende a venda em andamento (PDV 22.3; F3-B23): ela sai da tela com os itens, os descontos e os pagamentos não
+    /// eletrônicos lançados, e o caixa fica livre para outro cliente. Recusada com pagamento eletrônico ativo (cartão ou
+    /// PIX, aprovado ou pendente: o cliente já pagou fora do caixa) e sem item ativo. Na tela de pagamento, o preço
+    /// parcelado confirmado sem o pagamento parcelado volta aos preços do <c>F8</c> antes (o tipo de antes do parcelado só
+    /// existe para a venda da tela). O preço dos itens não muda: a recuperada segue como estava (F3-Q29 = (A)).
+    /// </summary>
+    public void Suspender() => Atomico(() =>
+    {
+        if (Status is not (StatusVenda.EmAndamento or StatusVenda.EmPagamento))
+        {
+            throw new RegraNegocioException("Só a venda em andamento pode ser suspensa.");
+        }
+
+        if (!ItensAtivos.Any())
+        {
+            throw new RegraNegocioException(MensagemSuspensaoSemItens);
+        }
+
+        if (PagamentosAtivos.Any(p => p.Eletronico))
+        {
+            throw new RegraNegocioException(MensagemSuspensaoComEletronico);
+        }
+
+        _ = VoltarDoPrecoParcelado();
+        Status = StatusVenda.Suspensa;
+    });
+
+    /// <summary>A suspensa é de outra sessão de caixa que não <paramref name="sessaoCaixaId"/> (a recuperação pede a confirmação, 22.3).</summary>
+    public bool DeOutraSessao(Guid? sessaoCaixaId) => sessaoCaixaId is { } sessao && SessaoCaixaId != sessao;
+
+    /// <summary>
+    /// Recupera a venda suspensa (PDV 22.3; F3-B23): volta à tela em andamento (o operador vai de novo ao <c>F10</c>), com
+    /// os preços de quando foi suspensa (F3-Q29 = (A)). Passa a ser de quem recupera (<paramref name="operadorId"/>: quem
+    /// conclui responde pela venda e pelo dinheiro) e, quando é de outra sessão, da sessão atual (22.3: a tela confirma
+    /// antes) — só sem pagamento lançado, que é da gaveta da outra sessão
+    /// (<see cref="MensagemRecuperarComPagamentoDeOutraSessao"/>). <paramref name="sessaoCaixaId"/> nulo (terminal sem
+    /// caixa, demonstração) não muda a sessão.
+    /// </summary>
+    public void Recuperar(Guid operadorId, Guid? sessaoCaixaId) => Atomico(() =>
+    {
+        if (Status != StatusVenda.Suspensa)
+        {
+            throw new RegraNegocioException("Esta venda não está suspensa.");
+        }
+
+        if (DeOutraSessao(sessaoCaixaId) && PagamentosAtivos.Any())
+        {
+            throw new RegraNegocioException(MensagemRecuperarComPagamentoDeOutraSessao);
+        }
+
+        if (sessaoCaixaId is { } sessao)
+        {
+            SessaoCaixaId = sessao;
+        }
+
+        OperadorId = operadorId;
+        Status = StatusVenda.EmAndamento;
+    });
 
     // ---------------------------------------------------------------- pagamento
 

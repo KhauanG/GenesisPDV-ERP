@@ -1214,6 +1214,13 @@ corpo do PR-17.
   decisão 212 e pela regra do "número plausível" do SEG-B15); TelasTests.
 - **Pronto:** critérios 22.4; duas vendas em paralelo no mesmo caixa; nada muda na nuvem.
 - **Depende de:** F3-B13.
+- [**Feito (F3-B23)** (README do PDV › decisão 110; PDV 22.3, 21.2, 28.3, 29.3, 32.3; MD 4.4.15, 4.5): como descrito, sem
+  migração Drizzle nem evento novo; a migração EF só local é a `VendasSuspensas` (a tabela `vendas_suspensas_locais`, sem
+  volta de cursor). O "a ação no F12" virou as suspensas no topo da gestão de vendas (Enter recupera, `Ctrl+Del` cancela),
+  e o "aviso na desativação" é aviso, não espera: a desativação continua esperando só a venda da tela. Recuperar não
+  depende do recurso da onda (suspender, sim). O e2e da suspensa finalizada dias depois (`SuspensaE2ETests`) roda num
+  quinto caixa do `servidor.ts` e suspende pelo repositório até a R3 ser anunciada (F3-B30). Os pontos em aberto estão na
+  D137 (padrão até a confirmação do dono).]
 
 #### F3-B24 – Limite de valor da venda, painel do item com estoque, lote e foto (PDV 9.1, 29.1, 29.3; SYNC 6.12)
 - **Tamanho:** M · **Rigor:** completo (dinheiro)

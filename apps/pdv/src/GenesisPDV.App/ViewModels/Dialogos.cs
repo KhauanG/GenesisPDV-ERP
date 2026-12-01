@@ -521,14 +521,24 @@ public sealed class DialogoAjudaViewModel : DialogoViewModel
 }
 
 /// <summary>
-/// Ctrl+N Nova venda com a venda em andamento (PDV 28.3): C cancela a atual (o mesmo do Shift+F4: o motivo e, sem a
-/// permissão, o supervisor), Esc ou Enter voltam à venda. O "Suspender (S)" entra com o F3-B23.
+/// Ctrl+N Nova venda com a venda em andamento (PDV 28.3): S suspende a atual (F3-B23, só com o recurso da onda:
+/// <paramref name="podeSuspender"/>), C cancela a atual (o mesmo do Shift+F4: o motivo e, sem a permissão, o supervisor),
+/// Esc ou Enter voltam à venda.
 /// </summary>
-public sealed partial class DialogoNovaVendaViewModel(VendaViewModel venda, string numero, decimal total) : DialogoViewModel(venda)
+public sealed partial class DialogoNovaVendaViewModel(VendaViewModel venda, string numero, decimal total, bool podeSuspender = false)
+    : DialogoViewModel(venda)
 {
     public override string Titulo => "Nova venda";
 
-    public string Mensagem => $"A venda {numero} (R$ {NumeroBr.Dinheiro(total)}) está em andamento. Para começar outra, cancele esta.";
+    public bool PodeSuspender => podeSuspender;
+
+    public string Mensagem => podeSuspender
+        ? $"A venda {numero} (R$ {NumeroBr.Dinheiro(total)}) está em andamento. Para começar outra, suspenda ou cancele esta."
+        : $"A venda {numero} (R$ {NumeroBr.Dinheiro(total)}) está em andamento. Para começar outra, cancele esta.";
+
+    /// <summary>S: suspende a atual (22.3); sem o recurso da onda, a tecla não faz nada.</summary>
+    [RelayCommand]
+    private Task SuspenderAtual() => podeSuspender ? Venda.SuspenderAtualAsync() : Task.CompletedTask;
 
     /// <summary>Enter não cancela nada: volta à venda (o cancelamento só pelo C).</summary>
     protected override Task AoConfirmarAsync()

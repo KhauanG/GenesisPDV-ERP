@@ -90,6 +90,8 @@ public static class CatalogoRotulosConfiguracao
         // F3-B20 (PDV 10.8, 27.3): o aviso de vencimento do produto sem "Solicita Lote PDV" e o prazo do âmbar dos lotes.
         new(ChavesConfiguracao.AvisoVencimento, "Aviso de vencimento ao incluir o produto", TipoRegraLoja.Booleano, "false", AbaPdv),
         new(ChavesConfiguracao.AvisoVencimentoDias, "Aviso de vencimento + dias (lote a vencer em âmbar)", TipoRegraLoja.Inteiro, "30", AbaPdv),
+        // F3-B23 (PDV 22.3, 29.3; D15): o máximo de vendas suspensas no caixa.
+        new(ChavesConfiguracao.LimiteVendaEmAberto, "Limite de vendas em aberto (suspensas) por caixa", TipoRegraLoja.Inteiro, "null", AbaPdv, "sem limite"),
         // F3-B21 (PDV 10.6): o layout da etiqueta de balança (Configurações › Geral, grupo Balança).
         new(ChavesConfiguracao.TipoBalanca, "Tipo de balança", TipoRegraLoja.Opcoes, "\"valor\"", AbaGeral, Opcoes: TiposBalanca),
         new(ChavesConfiguracao.BalancaPrefixo, "Prefixo do EAN de balança", TipoRegraLoja.Opcoes, "\"2\"", AbaGeral, Opcoes: PrefixosBalanca),

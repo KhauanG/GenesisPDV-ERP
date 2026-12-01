@@ -4758,6 +4758,15 @@ para a venda recuperada manter o agrupamento (gelado e natural não se agrupam) 
 reimpressão; espelha os itens gelados da venda e não é apagada no encerramento. Migração EF `GeladoParcelado`, sem volta
 de cursor.
 
+#### 4.4.15 `vendas_suspensas_locais`
+
+Quando e por quem a venda foi suspensa (PDV 22.3; Fase 3, F3-B23; README do PDV › decisão 110): `venda_id TEXT PK`
+(→ `vendas`, cascata), `suspensa_em TEXT`, `suspensa_por_id TEXT`. A linha existe enquanto `vendas.status = 'suspensa'`:
+a recuperação e o encerramento (finalizada ou cancelada) a apagam, no mesmo commit. Só local e fora do `Esquema.g.cs`: a
+venda suspensa nunca sobe (sobe só a encerrada, com o `venda.finalizada` ou o `venda.cancelada` de sempre). Serve à lista
+das suspensas (o destaque acima de 24 h) e ao limite `pdv.limite_venda_em_aberto` (D15), que conta as vendas com o
+status, na transação da suspensão. Migração EF `VendasSuspensas`, sem volta de cursor.
+
 ### 4.5 Estimativas locais (saldo de estoque, crédito e vale)
 
 Um fato local está **refletido** na linha baixada da nuvem quando o evento que o levou foi confirmado **e**
@@ -4774,6 +4783,8 @@ saldo_estimado(produto, variação) =
   − Σ quantidade de itens_venda (não cancelados, vendas finalizadas)    ┐ de eventos não refletidos
   + Σ quantidade de itens de vendas canceladas depois de enviadas       │ (combo: as linhas já são os componentes;
   + Σ quantidade de itens_troca com destino 'estoque'                    ┘  produzido: insumos da ficha técnica)
+  − Σ quantidade de itens das vendas suspensas deste caixa (F3-B23; a mercadoria separada no balcão, pela mesma conta da
+                                                                      venda em andamento)
 
 credito_em_aberto(pessoa) = saldos_credito_pessoas.saldo_aberto
                           + Σ pagamentos a prazo/crédito funcionário/boleto não refletidos

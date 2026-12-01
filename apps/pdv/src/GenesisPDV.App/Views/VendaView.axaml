@@ -819,10 +819,12 @@
       </Border>
     </DataTemplate>
 
-    <!-- Ctrl+N com a venda em andamento (PDV 28.3; F3-B13): C cancela a atual pelo Shift+F4; Enter e Esc voltam. -->
+    <!-- Ctrl+N com a venda em andamento (PDV 28.3; F3-B13): S suspende (F3-B23, com o recurso da onda), C cancela a atual
+         pelo Shift+F4; Enter e Esc voltam. -->
     <DataTemplate DataType="vm:DialogoNovaVendaViewModel">
       <Border Classes="dialogo" Focusable="True" c:Foco.Inicial="True" x:Name="DialogoNovaVenda">
         <Border.KeyBindings>
+          <KeyBinding Gesture="S" Command="{Binding SuspenderAtualCommand}" />
           <KeyBinding Gesture="C" Command="{Binding CancelarAtualCommand}" />
           <KeyBinding Gesture="Enter" Command="{Binding ConfirmarCommand}" />
           <KeyBinding Gesture="Escape" Command="{Binding CancelarCommand}" />
@@ -832,6 +834,8 @@
           <TextBlock Text="{Binding Mensagem}" FontSize="17" TextWrapping="Wrap" x:Name="TextoNovaVenda" />
           <TextBlock Text="{Binding Erro}" Classes="erro" IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
           <WrapPanel Classes="botoes" HorizontalAlignment="Right">
+            <Button Classes="acao" Content="Suspender a venda [S]" Command="{Binding SuspenderAtualCommand}" IsVisible="{Binding PodeSuspender}"
+                    x:Name="BotaoSuspenderNovaVenda" />
             <Button Classes="acao" Content="Cancelar a venda [C]" Command="{Binding CancelarAtualCommand}" />
             <Button Classes="acao" Content="Voltar [Esc]" Command="{Binding CancelarCommand}" />
           </WrapPanel>
@@ -1098,7 +1102,7 @@
                   <TextBlock Grid.Column="2" Text="{Binding Total}" Classes="mono" HorizontalAlignment="Right" Margin="0,0,16,0" />
                   <StackPanel Grid.Column="3">
                     <TextBlock Text="{Binding Formas}" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{Binding Situacao}" Foreground="{DynamicResource PincelErro}" TextWrapping="Wrap" IsVisible="{Binding Cancelada}" />
+                    <TextBlock Text="{Binding Situacao}" Foreground="{DynamicResource PincelErro}" TextWrapping="Wrap" IsVisible="{Binding TemSituacao}" />
                   </StackPanel>
                 </Grid>
               </DataTemplate>
@@ -1114,6 +1118,49 @@
             <Button Classes="acao" Content="Reimprimir [Ctrl+R]" Command="{Binding ReimprimirCommand}" x:Name="BotaoReimprimirVenda" />
             <Button Classes="acao" Content="Cancelar venda [Ctrl+Del]" Command="{Binding CancelarSelecionadaCommand}" />
             <Button Classes="acao" x:Name="BotaoCaixasAnteriores" Content="Caixas anteriores [F3]" Command="{Binding CaixasAnterioresCommand}" />
+            <Button Classes="acao" Content="Fechar [Esc]" Command="{Binding CancelarCommand}" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+
+    <!-- Ctrl+Shift+Espaço (PDV 22.3; F3-B23): as vendas suspensas, a de mais de 24 h destacada; Enter recupera, Del cancela. -->
+    <DataTemplate DataType="vm:DialogoVendasSuspensasViewModel">
+      <Border Classes="dialogo" Width="760" Focusable="True" c:Foco.Inicial="True" x:Name="DialogoVendasSuspensas">
+        <Border.KeyBindings>
+          <KeyBinding Gesture="Up" Command="{Binding MoverCommand}" CommandParameter="acima" />
+          <KeyBinding Gesture="Down" Command="{Binding MoverCommand}" CommandParameter="abaixo" />
+          <KeyBinding Gesture="Enter" Command="{Binding ConfirmarCommand}" />
+          <KeyBinding Gesture="Delete" Command="{Binding CancelarSelecionadaCommand}" />
+          <KeyBinding Gesture="Escape" Command="{Binding CancelarCommand}" />
+        </Border.KeyBindings>
+        <StackPanel Spacing="8">
+          <TextBlock Text="{Binding Titulo}" Classes="titulo" />
+          <TextBlock x:Name="TextoAvisoSuspensas" Text="{Binding Aviso}" Foreground="{DynamicResource PincelAviso}" FontWeight="SemiBold" TextWrapping="Wrap"
+                     IsVisible="{Binding Aviso, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <ListBox x:Name="ListaVendasSuspensas" ItemsSource="{Binding Linhas}" SelectedItem="{Binding Selecionada}" MaxHeight="340" Focusable="False"
+                   c:Comandos.DuploClique="{Binding ConfirmarCommand}">
+            <ListBox.ItemTemplate>
+              <DataTemplate DataType="vm:LinhaSuspensaViewModel">
+                <Grid ColumnDefinitions="110,220,110,90,*">
+                  <TextBlock Text="{Binding Quando}" Classes="mono" />
+                  <TextBlock Grid.Column="1" Text="{Binding Numero}" Classes="mono" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Grid.Column="2" Text="{Binding Total}" Classes="mono" HorizontalAlignment="Right" Margin="0,0,16,0" />
+                  <TextBlock Grid.Column="3" Text="{Binding Itens}" />
+                  <TextBlock Grid.Column="4" Text="{Binding Situacao}" FontWeight="SemiBold" TextWrapping="Wrap"
+                             Foreground="{DynamicResource PincelErro}" IsVisible="{Binding Antiga}" />
+                  <TextBlock Grid.Column="4" Text="{Binding Situacao}" TextWrapping="Wrap"
+                             Foreground="{DynamicResource PincelAviso}" IsVisible="{Binding !Antiga}" />
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <TextBlock x:Name="TextoErroSuspensas" Text="{Binding Erro}" Classes="erro" TextWrapping="Wrap"
+                     IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <TextBlock Text="[↑↓] ou clique escolhe (duplo clique recupera)" Classes="tecla" />
+          <WrapPanel Classes="botoes" HorizontalAlignment="Right">
+            <Button Classes="acao" Content="Recuperar [Enter]" Command="{Binding ConfirmarCommand}" x:Name="BotaoRecuperarSuspensa" />
+            <Button Classes="acao" Content="Cancelar a venda [Del]" Command="{Binding CancelarSelecionadaCommand}" />
             <Button Classes="acao" Content="Fechar [Esc]" Command="{Binding CancelarCommand}" />
           </WrapPanel>
         </StackPanel>

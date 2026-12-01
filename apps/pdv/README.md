@@ -5207,3 +5207,87 @@ reimpresso continua o original, com o número do caixa.
      que não lê a balança; o peso pela lista dos lotes; o Esc no meio da leitura e o bipe seguinte que espera a porta; a
      falha que cai no peso digitado com o supervisor; sem o recurso, nada é lido; a Central com o F4, o modelo que põe o
      protocolo, a porta obrigatória, a gravação e a auditoria), `ChavesTerminalTests` (as chaves `balanca.*` exibíveis).
+110. **Suspender e recuperar a venda, e o limite de vendas em aberto** (Fase 3, F3-B23; PDV 22.3, 29.3, 32.3, 21.2, 28.3;
+     D15 = F3-Q27 (A), D98 = F3-Q28 (A), D99 = F3-Q29 (A); os pontos em aberto na D137, padrão até a confirmação do dono).
+     Sem migração Drizzle (nada muda na nuvem: a suspensa nunca sobe; sobe só a venda encerrada, como antes), sem evento
+     novo, sem pacote NuGet novo e sem versão nova (vai às lojas na R3, 0.14.0). **Uma migração EF só local**,
+     `VendasSuspensas` (`20261201155124`), sem volta de cursor: a tabela `vendas_suspensas_locais` (`venda_id` PK e FK de
+     `vendas`, `suspensa_em`, `suspensa_por_id`), **fora do `Esquema.g.cs`** (o `EsquemaNuvemTests` só compara as tabelas
+     dos dois lados). O status `suspensa` já estava no `ck_vendas_status` desde a migração inicial e ninguém o usava.
+     - **Core** (`Venda`): `Suspender()` — da venda em andamento ou em pagamento, com item ativo e **sem pagamento
+       eletrônico** ativo (cartão ou PIX, aprovado ou pendente: o cliente já pagou fora do caixa); o dinheiro e o vale de
+       papel lançados ficam na venda. O preço parcelado confirmado sem o pagamento parcelado volta aos preços do `F8` antes
+       (o tipo de antes do parcelado só existe para a venda da tela). `Recuperar(operador, sessão)` — volta a
+       `em_andamento` (o operador vai de novo ao `F10`), **passa a ser de quem recupera** (o `OperadorId`) e, de outra
+       sessão, da sessão atual — só sem pagamento lançado (o valor está na gaveta da outra sessão). A suspensa não é
+       "aberta" (`StatusVenda.Aberta`): nada a altera, e o `Cancelar` já a aceitava.
+     - **Data** (`RepositorioVendas`): `SuspenderAsync` grava a venda, a linha local e a auditoria num commit e libera a
+       tela (`estado_operacao.venda_atual_id` e o tipo de antes do parcelado vão a nulo); com `pdv.limite_venda_em_aberto`,
+       **conta as outras suspensas na mesma transação** e recusa no limite ("Limite de vendas em aberto (N) atingido —
+       recupere ou cancele uma (Ctrl+Shift+Espaço)"; 0 = "Suspender venda está desligado nesta loja…"; nulo, o padrão, sem
+       limite). A tecla da dica é a de `recuperar_venda` no mapa da loja (F3-B13: o ERP a troca ou a desliga), que só a
+       tela conhece: o repositório lança a `LimiteSuspensasException` sem ela e a tela a troca pela mensagem com a tecla
+       (`ServicoAtalhos.TeclaRecuperarVenda`; desligada, sem a dica); a do fechamento bloqueado e a do `F11 › 3` também.
+       O `SuspenderAsync` grava as auditorias na ordem dada: o preço parcelado confirmado sem o pagamento parcelado que o
+       `Venda.Suspender` desfaz leva a `tipo_preco_alterado` ("suspensa sem o pagamento parcelado") antes da
+       `venda_suspensa`, no mesmo commit, como toda saída do parcelado (F3-B18). `RecuperarSuspensaAsync` confere no banco que a venda **ainda está suspensa** e que não há outra aberta na
+       tela, grava, apaga a linha local e a marca como a venda da tela. O `GravarAsync` aceita regravar a suspensa (a
+       recuperação e o cancelamento dela); finalizada e cancelada continuam imutáveis. O encerramento apaga a linha local,
+       e a reidratação pela nuvem (o documento de uma venda encerrada) também. `SuspensasAsync`: as suspensas do caixa,
+       da mais antiga à mais nova, com o total, os itens, a sessão, quem e quando suspendeu (sem a linha local, a hora da
+       última gravação) e se há pagamento. O snapshot da primeira inclusão (`produtos_venda_snapshot`) fica com a suspensa:
+       a recuperada sai com os preços de quando foi suspensa (F3-Q29 = (A)), como a venda recuperada depois de uma queda.
+     - **App**: `Ctrl+Espaço` (`suspender_venda`) e o **"Suspender (S)"** do `Ctrl+N` com itens (28.3) suspendem pelo
+       `ServicoVenda.SuspenderAsync` (auditoria `venda_suspensa`, com o número, o total e os itens); `Ctrl+Shift+Espaço`
+       (`recuperar_venda`) abre **"Vendas suspensas"** (`DialogoVendasSuspensasViewModel`): ↑/↓, **Enter recupera**, **Del
+       recupera e abre o cancelamento da venda inteira** (o mesmo do `Shift+F4`: motivo e, sem a permissão, o supervisor),
+       Esc fecha; a de **mais de 24 h aparece destacada** ("HÁ MAIS DE 24 H", em vermelho), a de outra sessão e a com
+       pagamento, marcadas. A de **outra sessão** só volta depois da confirmação (S/N: "Ela passa para a sessão atual");
+       o serviço recusa transferir sem ela (`MensagemConfirmarOutraSessao`). A de outra sessão **com pagamento lançado** não
+       volta (o Enter avisa, sem a confirmação): o **Del** a cancela direto, sem voltar à tela
+       (`ServicoVenda.CancelarSuspensaDeOutraSessaoAsync`; `suspensa → cancelada`, MD 4.x), com o motivo e, sem a
+       permissão, o supervisor, como o `Shift+F4` da venda fora da sessão aberta (T13): sem o `venda.cancelada` (a nuvem
+       recusaria o documento fora da sessão) e com a auditoria `cancelar`. É o caso da venda da 1B sem sessão (D18)
+       suspensa no login pelo 32.3 e da suspensa de uma sessão já fechada que a restauração trouxe de volta. O **F12** mostra as suspensas no topo (o
+       filtro por número ou CPF/CNPJ vale para elas): Enter recupera, `Ctrl+Del` cancela como o Del da lista (22.1). A
+       recuperação exige o caixa livre, a sessão aberta e fora da conferência mostrada (decisão 89); auditoria
+       `venda_recuperada` ("suspensa recuperada", "passada para a sessão de caixa aberta", "por outro operador").
+       As duas auditorias são da Fase 3 (`AcoesAuditoriaFase3`): sobem no lote só com o recurso da onda.
+     - **Fechamento** (F3-Q28 = (A); 21.2): as suspensas da sessão bloqueiam o fechamento e a troca de turno. O `F11 › 3`
+       abre a lista com o motivo ("Há N venda(s) suspensa(s) neste caixa: recupere (e finalize) ou cancele…"), e o
+       `PrepararFechamentoAsync` e o commit do fechamento recusam com a mesma mensagem (a venda da tela tem a mensagem de
+       sempre; a de outro operador, a da troca de turno, que já dizia "em andamento ou suspensa").
+     - **32.3, outro operador**: a venda da queda que o login de **outro operador** encontra (a troca de turno recusada, o
+       "Operar no caixa de…") **fica suspensa** no `ServicoVenda.RecuperarAsync`, fora do limite (ela não se perde), com a
+       auditoria `venda_suspensa` ("ao entrar outro operador no caixa") e o aviso na tela ("A venda … do operador
+       anterior ficou suspensa: Ctrl+Shift+Espaço ou F12 para recuperar"). A que não se suspende (pagamento eletrônico,
+       nenhum item) e a suspensão recusada (a trava da desativação, o banco) reabrem na tela como antes.
+     - **Saldo estimado** (29.1; SYNC 15.2): as suspensas do caixa seguram a mercadoria no balcão e **saem do estimado**
+       na inclusão (o aviso âmbar e, com o bloqueio ligado, a liberação) e na coluna de estoque da pesquisa `F2`, pela
+       mesma conta da venda da tela (`Venda.BaixasEstimadas` com o snapshot).
+     - **Desativação e restauração**: a tela da desativação avisa as suspensas ("venda suspensa não sobe à nuvem e a
+       desativação não espera por ela"; com dinheiro lançado, "confira a gaveta com o gerente"): a confirmação da
+       desativação continua esperando só a venda da tela. A confirmação da restauração do backup conta as suspensas dos
+       dois bancos (`ConferenciaRestauracao.SuspensasEmUso`/`SuspensasBackup`): as de agora ficam só no
+       `antes-restauracao`, e as do backup voltam à lista.
+     - **Portão da onda R3** (até o F3-B30): suspender (o `Ctrl+Espaço`, o S do `Ctrl+N`, o 32.3) só com o recurso;
+       **recuperar não depende dele** — a suspensa bloqueia o fechamento, então ela sempre volta (a API que volta de
+       versão com vendas suspensas): o `Ctrl+Shift+Espaço` fica na barra sem o recurso enquanto houver suspensa, e o F12 a
+       mostra sempre. Na barra (até 15 por ordem, decisão 101), o `Ctrl+Espaço` (ordem 30) e o `Ctrl+Shift+Espaço` (31)
+       entram com o recurso e, no padrão da nuvem, tiram dela o `Ctrl+Alt+B` e o `Ctrl+Alt+S` (33 e 34), que continuam na
+       tecla, no F1 e no `F11 › 7` (bloquear) e no ⇅ da barra (sincronizar); o ERP reordena se a loja quiser.
+     - **E2E** (`SuspensaE2ETests`, no quinto caixa do `servidor.ts`): a suspensa finalizada **três dias depois**, com o
+       número menor que os já enviados, é aceita pela nuvem (decisão 212 da API: só o número muito acima do último
+       conhecido é recusado, o "número plausível" do SEG-B15) e a numeração do caixa na nuvem não volta. Sem a R3
+       anunciada (F3-B30), o roteiro suspende pelo repositório e recupera pela tela.
+     Testes: `SuspensaoTests` (Core: as transições, a recusa com o eletrônico e sem item, o dinheiro que fica, a outra
+     sessão com e sem pagamento, quem recupera), `SuspensaoDadosTests` (Data: o commit, o reinício, o limite na transação
+     e o zero, a recuperação recusada com outra venda na tela e com a venda já resolvida, a linha local apagada no
+     encerramento, a migração sobre o banco da `FaseTres`/`GeladoParcelado` com a suspensa sem a linha local),
+     `SuspensaoTelasTests` (duas vendas em paralelo no mesmo caixa com o preço de quando foi suspensa; o limite e o zero;
+     a tecla da dica trocada e desligada no ERP; o S do `Ctrl+N` e o F12; o `Ctrl+Del` do F12; o fechamento bloqueado
+     com a lista e o Del; o 32.3 com o CARLOS, mesmo com o limite 0; a outra sessão com a confirmação; a outra sessão com
+     pagamento, recusada no Enter e cancelada pelo Del sem evento; sem o recurso; o saldo estimado na inclusão e na
+     coluna da pesquisa `F2`, a desativação e a restauração), `GeladaParceladoTelasTests` (a suspensão com o parcelado sem
+     o pagamento parcelado, com a auditoria), `BackupLocalTests` (as suspensas contadas em cada banco na conferência da
+     restauração), `UsabilidadeTelasTests` (a barra nova), `CatalogoRotulosConfiguracaoTests` (a chave na Central › 7 Parâmetros) e o `SuspensaE2ETests`.
