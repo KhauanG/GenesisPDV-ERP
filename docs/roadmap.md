@@ -603,6 +603,7 @@ na Fase 2 a NF-e de fornecedor entra só pelo XML, com o aviso fixo de que a SEF
 
 **Nuvem (ERP)**
 - [ ] Notas e Cupons Fiscais › Download de XML por loja/mês (ZIP) e envio ao contador (ERP 14.6)
+- [ ] Relatório Recibos x Cupons (ERP 16.14), que veio da Fase 5 pela D133 (01/12/2026): sem a NFC-e não há cupom fiscal para comparar
 - [ ] Monitoramento: NFC-e em contingência a 75 % do prazo da UF (`fiscal.prazo_transmissao_contingencia_h`; PR 24 h), rejeições, certificados vencendo (ERP 19.9; SYNC 21.3)
 
 **Homologação**
