@@ -5416,3 +5416,73 @@ reimpresso continua o original, com o número do caixa.
      `cupom_mono` em PNG, o disco que atende o cupom sem rede, a variante da URL e o tipo da variante conferidos, o LRU
      que preserva o logotipo marcado) e `MigracaoLogotipoLojaTests` (sobre o 0.13.0 e sobre o banco com a `FaseTres`: a
      versão da loja e o cursor do `configuracao` a 0, os outros fluxos e a carga inicial como estavam).
+113. **Consulta de preço (`Ctrl+L`), tabela de preços (`Ctrl+P`) e o modo utilitário** (Fase 3, F3-B26; PDV 7.2, 27.1,
+     27.2 e os critérios 27.4; D100 = F3-Q30 (A), D101; os pontos em aberto na D140, padrão até a confirmação do dono).
+     Sem migração (nem Drizzle nem EF), sem evento novo, sem pacote NuGet novo e sem versão nova (vai às lojas na R3,
+     0.14.0); o protocolo e os handlers da API não mudaram (a matriz de compatibilidade não roda).
+     - **Core** (`Core/Precos/ConsultaPrecos.cs`): `PrecosProduto` (as colunas do cadastro da loja: o varejo, o preço da
+       loja, o `preco_promocional` com a vigência, o atacado com a quantidade mínima, as faixas, o mix e as embalagens; a
+       promoção do motor entra no F3-B36) e `RegrasConsultaPreco`: as faixas que valem na loja (`FaixasDaLoja`: os trechos
+       de quantidade em que o próprio `MotorPreco.Faixa` escolhe cada faixa, avaliado em cada início, em cada fim e entre
+       eles — a da loja prevalece só nas quantidades que ela cobre, e acima do fim dela a geral volta a valer: a geral
+       "6+: 4,60" com a da loja "6 a 11: 4,50" sai "6 a 11: 4,50; 12+: 4,60"; entre as que se tocam no limite, a de maior
+       início; a de outra loja fica fora. O trecho cortado vira o inteiro seguinte quando a quantidade da venda é sempre
+       inteira — o produto que não fraciona, fora da balança e fora do mix do modo "produto", `QuantidadeInteira` — e, fora
+       disso (o KG, a soma de um mix), aparece como é: "acima de 11", "1 a menos de 6"), sem faixas e sem as do mix sem `pdv.usa_preco_volume` (a venda não as
+       usa), o grupo inativo fora, a embalagem sem preço próprio pelo fator × o varejo da loja (a conta da pesquisa F2), o
+       promocional da tabela só vigente e menor que o varejo da loja (o que a venda cobraria), a vigência no fuso da loja
+       ("de … a … (vigente)", "ainda não começou", "encerrada") e os textos das colunas (`LinhaTabelaPrecos`), **os mesmos
+       na tela e na impressão**. `PermissoesPdv.Vender`.
+     - **Data** (`ConsultasPrecoLocal`): a tabela por SQL direto (o catálogo inteiro tem de voltar em menos de 300 ms): os
+       produtos vivos, ativos e ativos na loja, fora a matéria-prima e o insumo, por nome, só com as colunas da tabela (a
+       categoria, a marca e a localização ficam para a consulta de um produto: cada coluna lida custa nas 50 mil linhas),
+       numa passada só, síncrona, fora da thread da interface (`ServicoConsultaPrecos.TabelaAsync`); as faixas, os grupos
+       (as faixas de cada mix calculadas uma vez) e as embalagens antes, de uma vez. O texto pela FTS5 da pesquisa F2 (`IndiceBuscaProdutos.FiltroPorTexto`, as mesmas regras do
+       `PesquisarAsync`, sem limite); sem o índice pronto, ou com a FTS5 falhando (marca a reconstrução), a mesma regra em
+       memória. A categoria com as filhas (o `caminho` materializado, `like '<caminho>/%'`); a marca exata. Com a chave
+       `pdv.recusa_produto_com_variacoes` ligada (o padrão), o pai "Com variações" com variação ativa fica fora (o caixa o
+       recusa; **padrão até a confirmação do dono**, D140 item 12); desligada, ele aparece e vende. As opções dos
+       filtros (`CategoriasAsync`, `MarcasAsync`) e os detalhes de um produto (`DetalhesAsync`).
+     - **Consulta de preço** (`ServicoConsultaPrecos.ConsultarAsync`, `ConsultaPrecoViewModel`): o código pela mesma
+       resolução da venda (o de barras, o interno ou o numérico; com mais de um produto, o primeiro, com o aviso; sem
+       nenhum deles, a **etiqueta de balança** da loja pelo PLU — `ServicoVenda.LerEtiquetaAsync`, o layout em vigor e o
+       mesmo portão da onda —, com a linha "Etiqueta lida" (o valor ou o peso e o PLU) e a recusa "ilegível" no DV errado); o
+       pai "Com variações" com variação ativa aparece com o aviso da recusa da venda (`GuardaVariacoes`, pela chave
+       `pdv.recusa_produto_com_variacoes`, D44), como o inativo; o preço
+       em destaque é o varejo da loja ou, no código de uma embalagem, o dela inteira; o estoque estimado só com
+       `pdv.exibe_estoque_busca` (o mesmo da coluna da pesquisa F2: o espelho menos as vendas não refletidas e as
+       suspensas, sem a venda em andamento; `ServicoVenda.ColunasDaPesquisaAsync`); a foto com `pdv.exibe_foto_produto`
+       (D101; `ServicoVenda.FotoDoProdutoAsync`, o mesmo cache e o mesmo placeholder do painel do item); o produto inativo
+       aparece, com o aviso. O campo esvazia a cada consulta: o próximo bipe consulta o próximo, o Enter vazio ou o Esc
+       sai. **Nunca mexe na venda**; o `Ins` (só na venda) fecha a consulta e inclui o código consultado como se digitado
+       no campo (o multiplicador pendente vale; os diálogos da inclusão abrem como no bipe).
+     - **Tabela de preços** (`TabelaPrecosViewModel`): abre com todos os produtos da loja (a lista é virtualizada); o texto
+       aplica no Enter, a categoria e a marca ao escolher; as colunas Código, Descrição, Un., Varejo, Loja, Promo., Atacado
+       e "Faixas · Mix · Embalagens". O `Ctrl+P` imprime **só a lista da tela** (a do último filtro aplicado) na impressora
+       do caixa, pela fila (`fila_impressao.tipo = tabela_precos`; a falha fica cancelada, fora da nova tentativa do F7, e
+       o operador imprime de novo pela tela); acima de 200 produtos o primeiro `Ctrl+P` só avisa e o segundo imprime (o
+       Esc desfaz a confirmação). **Layout** (`LayoutTabelaPrecos`, na largura do papel; 48 colunas no 80 mm): o cabeçalho
+       (loja, caixa, operador, hora, filtro, quantos produtos) e, por produto, o código e a descrição numa linha e, abaixo,
+       recuadas, as colunas preenchidas da tela ("UN Varejo 3,49  Atac 3,19 (12+)  Emb FD 12: 37,90"), quebradas entre elas.
+     - **Onde vale** (PDV 27.1: "também no modo utilitário e sem caixa aberto"): na venda (as teclas do mapa de atalhos,
+       que agora tem as duas ações na barra e no F1: pela ordem do padrão, 15 e 27, e com a barra cheia o `Ctrl+Espaço` e o
+       `Ctrl+Shift+Espaço` saem dela e ficam na tecla, no F1 e no `Ctrl+N` › S; a loja reordena no ERP); na **abertura do caixa** (as mesmas teclas do mapa, ligadas na tela,
+       menos a que cair no F2 dela; a consulta abre por cima e o Esc volta ao fundo de troco, sem o `Ins`); e no **modo
+       utilitário** (`UtilitarioViewModel`): o usuário com "Usa PDV como utilitário" e sem `pdv.venda.vender` entra numa
+       tela própria depois do login, sem abrir caixa nem vender, só com as duas consultas; o Esc sai (volta ao login). As
+       demais funções do utilitário da 7.2 (vencidos, gestão de vendas, reimpressão, comandas, pedidos) chegam com os
+       blocos delas.
+     - **Portão da onda R3** (até o F3-B30): as duas telas e o modo utilitário só com o recurso; sem ele, o `Ctrl+L` e o
+       `Ctrl+P` bipam ("Ação indisponível") e o usuário utilitário entra como no 0.13.0.
+     Testes: `ConsultaPrecosTests` (Core: a faixa da loja sobre a geral e a de outra loja fora, a geral que volta a valer
+     acima do fim da da loja, conferida quantidade a quantidade com o `MotorPreco.Faixa`, inteira e fracionada, sem preço por volume, o
+     grupo inativo, a embalagem pelo fator, o atacado e o zero, o promocional e a vigência no fuso, as colunas da linha),
+     `ConsultasPrecoLocalTests` (Data: os vendáveis da loja por nome com as colunas, os filtros pelo índice e sem ele com o
+     mesmo resultado, a categoria com as filhas, a faixa geral cortada pela da loja, o pai com variações fora da tabela com a
+     chave, e os **50 mil produtos** — a tabela inteira e um filtro de texto, a mediana
+     de 5 — abaixo do teto de 300 ms da `ColecaoVolumeSintetico`), `ConsultaPrecoTelasTests` (o `Ctrl+L` na venda com o
+     atacado, o mix, as faixas, a embalagem lida, o engradado sem preço, o não encontrado e o inativo, a venda igual depois
+     e o `Ins` incluindo; a etiqueta de balança e o aviso do pai com variações; o `Ctrl+P` filtrando e imprimindo a lista da tela em até 48 colunas, conferida linha a linha com
+     a tela; a confirmação acima de 200; a abertura do caixa e o modo utilitário; sem o recurso, as teclas bipando) e
+     `UsabilidadeTelasTests`/`AtalhosTelasTests` (a barra com as duas ações). O desempenho no caixa da loja Treino com o
+     catálogo de verdade e a impressão numa térmica de verdade ficam no roteiro manual da R3.

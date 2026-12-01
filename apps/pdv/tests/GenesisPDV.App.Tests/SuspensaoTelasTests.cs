@@ -129,7 +129,8 @@ public class SuspensaoTelasTests
         var venda = await pdv.AtivarDemonstracaoELogarAsync();
         var servico = pdv.Servicos.GetRequiredService<ServicoVenda>();
         Assert.True(venda.TemAcao(AcoesAtalho.SuspenderVenda));
-        Assert.Contains(venda.Atalhos, b => b.Tecla == "Ctrl+Espaço");
+        // Com o Ctrl+P e o Ctrl+L na barra (F3-B26), o Ctrl+Espaço fica na tecla e no F1 (a barra cheia; D140).
+        Assert.DoesNotContain(venda.Atalhos, b => b.Tecla == "Ctrl+Espaço");
 
         await pdv.EntrarCodigoAsync("0044");
         await pdv.EntrarCodigoAsync("7891149103102");

@@ -5,7 +5,8 @@
              x:Class="GenesisPDV.App.Views.AberturaCaixaView"
              x:DataType="vm:AberturaCaixaViewModel"
              Classes="tela">
-  <!-- Abertura de caixa (PDV 8.2): fundo de troco obrigatório, F2 conta cédulas, Enter abre, Esc sai. -->
+  <!-- Abertura de caixa (PDV 8.2): fundo de troco obrigatório, F2 conta cédulas, Enter abre, Esc sai; a consulta de preço e a
+       tabela de preços pelas teclas do mapa (F3-B26). -->
   <UserControl.KeyBindings>
     <KeyBinding Gesture="Enter" Command="{Binding AbrirCommand}" />
     <KeyBinding Gesture="F2" Command="{Binding ContarCedulasCommand}" />
@@ -37,6 +38,8 @@
           <TextBlock x:Name="TextoErroAbertura" Text="{Binding Erro}" Classes="erro" TextWrapping="Wrap"
                      IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
           <TextBlock Text="[Enter] Abrir caixa   [F2] Contar cédulas   [Esc] Sair" Classes="tecla" />
+          <!-- As consultas sem caixa aberto (PDV 27.1, 27.2; F3-B26): as teclas do mapa, ligadas no code-behind. -->
+          <TextBlock x:Name="TextoTeclasConsultasAbertura" Text="{Binding LegendaConsultas}" Classes="tecla" />
         </StackPanel>
       </Border>
     </Grid>
@@ -45,6 +48,9 @@
     </Border>
     <Border Background="{DynamicResource PincelVeu}" IsVisible="{Binding Liberacao, Converter={x:Static ObjectConverters.IsNotNull}}">
       <ContentControl Content="{Binding Liberacao}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+    </Border>
+    <Border Background="{DynamicResource PincelVeu}" IsVisible="{Binding Consulta, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <ContentControl Content="{Binding Consulta}" HorizontalAlignment="Center" VerticalAlignment="Center" />
     </Border>
   </Grid>
 </UserControl>

@@ -3853,6 +3853,21 @@ atual.
 `Ctrl+P` (ação **Tabela de preços**). Lista filtrável (categoria, marca, texto) com todas as colunas de preço da loja;
 imprime a lista filtrada (para o balcão). Somente leitura.
 
+> **Implementado no F3-B26** (Fase 3; README do PDV › decisão 113; D100, D101 e os pontos em aberto na D140), só com o
+> recurso da onda R3 (sem ele, as teclas bipam). **Consulta (`Ctrl+L`)**: a mesma resolução do código da venda (10.2,
+> inclusive a etiqueta de balança pelo PLU, passo 3); o varejo (ou o preço da embalagem lida) em destaque, o preço da
+> loja, o `preco_promocional` do cadastro com a vigência no fuso da loja, o atacado com a quantidade mínima, as faixas
+> que valem na loja (os trechos em que a venda aplica cada uma: a da loja sobre a geral só nas quantidades que ela cobre;
+> só com "Usa produto preço volume"), o mix, as embalagens, o estoque estimado (com **Exibe estoque na busca**, o mesmo da pesquisa F2), a foto (com
+> `pdv.exibe_foto_produto`), a localização, a categoria e a marca; o aviso quando a venda recusa o código (o inativo e o
+> pai "Com variações" com variação ativa, D44); o campo esvazia a cada consulta e o Enter vazio sai. A
+> promoção do motor (`promocoes`) entra no F3-B36. **Tabela (`Ctrl+P`)**: os produtos ativos e vendáveis da loja por nome
+> (fora o pai "Com variações" com variação ativa enquanto o caixa o recusa, D140),
+> com o texto pela FTS5 da pesquisa F2 (Enter), a categoria com as filhas e a marca; o `Ctrl+P` dentro dela imprime só a
+> lista da tela na impressora do caixa, pela fila, com a confirmação (outro `Ctrl+P`) acima de 200 produtos, em 48 colunas
+> no 80 mm, com o mesmo texto das colunas da tela. As duas valem também na **abertura do caixa** (sem caixa aberto) e no
+> **modo utilitário** (7.2: uma tela própria, só com as consultas por enquanto).
+
 ### 27.3 Produtos vencidos — Fase PDV-2
 
 `Alt+V` (ação **Produtos vencidos**). Lista de `produtos_lotes` do estoque da loja (com saldo de `saldos_lote`): lote,
@@ -3867,8 +3882,13 @@ venda (âmbar, ou vermelho no vencido).
 
 ### 27.4 Critérios de aceite – consultas
 
-- [ ] A consulta de preço funciona sem caixa aberto e no modo utilitário, e não altera a venda em andamento.
-- [ ] A consulta mostra o preço de atacado com a quantidade mínima e as faixas de preço por quantidade da loja.
+- [x] A consulta de preço funciona sem caixa aberto e no modo utilitário, e não altera a venda em andamento (F3-B26,
+  `ConsultaPrecoTelasTests`).
+- [x] A consulta mostra o preço de atacado com a quantidade mínima e as faixas de preço por quantidade da loja (F3-B26,
+  `ConsultaPrecoTelasTests`, `ConsultaPrecosTests`).
+- [x] A tabela de preços impressa confere com a tela (só a lista filtrada, 48 colunas; F3-B26, `ConsultaPrecoTelasTests`);
+  50 mil produtos em menos de 300 ms como medida de referência (`ConsultasPrecoLocalTests`; repetida no caixa da Treino
+  no roteiro da R3).
 - [x] Produtos vencidos lista os lotes vencidos e os que vencem dentro do prazo de Aviso de vencimento (F3-B20,
   `LoteTelasTests`).
 

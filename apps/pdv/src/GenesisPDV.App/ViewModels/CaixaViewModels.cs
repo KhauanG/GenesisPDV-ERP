@@ -339,6 +339,11 @@ public sealed partial class AberturaCaixaViewModel : TelaCaixaViewModel
     [RelayCommand]
     private Task Abrir() => ExecutarAsync(async () =>
     {
+        if (Consulta is not null)
+        {
+            return;
+        }
+
         if (Automatica)
         {
             // A abertura automática (PDV 8.1) depois da liberação do disco: o fundo herdado, sem pedir pdv.caixa.abrir.
@@ -432,7 +437,7 @@ public sealed partial class AberturaCaixaViewModel : TelaCaixaViewModel
     [RelayCommand]
     private void ContarCedulas()
     {
-        if (Automatica)
+        if (Automatica || Consulta is not null)
         {
             return;
         }
@@ -450,8 +455,40 @@ public sealed partial class AberturaCaixaViewModel : TelaCaixaViewModel
     [RelayCommand]
     private void Sair()
     {
+        if (Consulta is not null)
+        {
+            return;
+        }
+
         Sessao.Operador = null;
         Shell.IrParaLogin();
+    }
+
+    // --- Consultas sem caixa aberto (PDV 27.1, 27.2; F3-B26) ---
+
+    private ConsultasForaDaVenda? _consultas;
+
+    /// <summary>A consulta de preço e a tabela de preços antes de abrir o caixa (as teclas do mapa; com o recurso da onda).</summary>
+    public ConsultasForaDaVenda Consultas => _consultas ??= new ConsultasForaDaVenda(Shell, c => Consulta = c);
+
+    /// <summary>A consulta (<c>Ctrl+L</c>) ou a tabela (<c>Ctrl+P</c>) aberta sobre a abertura; nula = nenhuma.</summary>
+    [ObservableProperty]
+    public partial ViewModelBase? Consulta { get; set; }
+
+    public string LegendaConsultas => Consultas.Legenda();
+
+    [RelayCommand]
+    private async Task AbrirConsulta(string acao)
+    {
+        if (Consulta is not null || Contador is not null || Liberacao is not null)
+        {
+            return;
+        }
+
+        if (await Consultas.AbrirAsync(acao) is { } recusa)
+        {
+            Erro = recusa;
+        }
     }
 }
 

@@ -1,0 +1,93 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:GenesisPDV.App.ViewModels"
+             xmlns:core="using:GenesisPDV.Core.Precos"
+             xmlns:dados="using:GenesisPDV.Data.Repositorios"
+             xmlns:c="using:GenesisPDV.App.Comportamentos"
+             x:Class="GenesisPDV.App.Views.TabelaPrecosView"
+             x:DataType="vm:TabelaPrecosViewModel">
+  <!-- Ctrl+P Tabela de preços (PDV 27.2; F3-B26; D100): Enter aplica o texto, a categoria e a marca aplicam ao escolher, Ctrl+P
+       imprime a lista da tela (acima de 200 produtos, Ctrl+P de novo confirma), Esc volta. Só leitura. -->
+  <Border Classes="dialogo" Width="1240" x:Name="DialogoTabelaPrecos">
+    <Border.KeyBindings>
+      <KeyBinding Gesture="Enter" Command="{Binding FiltrarCommand}" />
+      <KeyBinding Gesture="Escape" Command="{Binding FecharCommand}" />
+      <KeyBinding Gesture="Ctrl+P" Command="{Binding ImprimirCommand}" />
+    </Border.KeyBindings>
+    <StackPanel Spacing="8">
+      <TextBlock Text="{Binding Titulo}" Classes="titulo" />
+      <Grid ColumnDefinitions="*,12,280,12,220">
+        <StackPanel Spacing="4">
+          <TextBlock Text="Texto (nome, código, marca ou categoria)" Classes="rotulo" />
+          <TextBox x:Name="CampoTextoTabela" Text="{Binding Texto}" c:Foco.Inicial="True" AutomationProperties.Name="Filtrar a tabela por texto" />
+        </StackPanel>
+        <StackPanel Grid.Column="2" Spacing="4">
+          <TextBlock Text="Categoria" Classes="rotulo" />
+          <ComboBox x:Name="ListaCategoriaTabela" ItemsSource="{Binding Categorias}" SelectedItem="{Binding Categoria}" HorizontalAlignment="Stretch"
+                    AutomationProperties.Name="Filtrar a tabela por categoria">
+            <ComboBox.ItemTemplate>
+              <DataTemplate DataType="dados:OpcaoFiltroPreco">
+                <TextBlock Text="{Binding Nome}" TextTrimming="CharacterEllipsis" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+        </StackPanel>
+        <StackPanel Grid.Column="4" Spacing="4">
+          <TextBlock Text="Marca" Classes="rotulo" />
+          <ComboBox x:Name="ListaMarcaTabela" ItemsSource="{Binding Marcas}" SelectedItem="{Binding Marca}" HorizontalAlignment="Stretch"
+                    AutomationProperties.Name="Filtrar a tabela por marca">
+            <ComboBox.ItemTemplate>
+              <DataTemplate DataType="dados:OpcaoFiltroPreco">
+                <TextBlock Text="{Binding Nome}" TextTrimming="CharacterEllipsis" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+        </StackPanel>
+      </Grid>
+      <DockPanel Margin="9,0">
+        <TextBlock DockPanel.Dock="Left" Width="72" Text="Código" Classes="rotulo" />
+        <TextBlock DockPanel.Dock="Right" Width="300" Text="Faixas · Mix · Embalagens" Classes="rotulo" Margin="8,0,0,0" />
+        <TextBlock DockPanel.Dock="Right" Width="96" Text="Atacado" Classes="rotulo" TextAlignment="Right" />
+        <TextBlock DockPanel.Dock="Right" Width="68" Text="Promo." Classes="rotulo" TextAlignment="Right" />
+        <TextBlock DockPanel.Dock="Right" Width="68" Text="Loja" Classes="rotulo" TextAlignment="Right" />
+        <TextBlock DockPanel.Dock="Right" Width="68" Text="Varejo" Classes="rotulo" TextAlignment="Right" />
+        <TextBlock DockPanel.Dock="Right" Width="40" Text="Un." Classes="rotulo" Margin="8,0,0,0" />
+        <TextBlock Text="Descrição" Classes="rotulo" />
+      </DockPanel>
+      <ListBox x:Name="ListaTabelaPrecos" ItemsSource="{Binding Linhas}" Height="400" Classes="itens">
+        <ListBox.ItemTemplate>
+          <DataTemplate DataType="core:LinhaTabelaPrecos">
+            <DockPanel>
+              <TextBlock DockPanel.Dock="Left" Width="72" Text="{Binding Codigo}" Classes="mono" TextTrimming="CharacterEllipsis" />
+              <StackPanel DockPanel.Dock="Right" Width="300" Margin="8,0,0,0">
+                <TextBlock Text="{Binding Faixas}" Classes="mono secundario" TextWrapping="Wrap"
+                           IsVisible="{Binding Faixas, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <TextBlock Text="{Binding Mix, StringFormat='Mix {0}'}" Classes="mono secundario" TextWrapping="Wrap"
+                           IsVisible="{Binding Mix, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <TextBlock Text="{Binding Embalagens}" Classes="mono secundario" TextWrapping="Wrap"
+                           IsVisible="{Binding Embalagens, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+              </StackPanel>
+              <TextBlock DockPanel.Dock="Right" Width="96" Text="{Binding Atacado}" Classes="mono" TextAlignment="Right" />
+              <TextBlock DockPanel.Dock="Right" Width="68" Text="{Binding Promocional}" Classes="mono promocao" TextAlignment="Right" />
+              <TextBlock DockPanel.Dock="Right" Width="68" Text="{Binding Loja}" Classes="mono" TextAlignment="Right" />
+              <TextBlock DockPanel.Dock="Right" Width="68" Text="{Binding Varejo}" Classes="mono" TextAlignment="Right" />
+              <TextBlock DockPanel.Dock="Right" Width="40" Text="{Binding Unidade}" Classes="secundario" Margin="8,0,0,0" />
+              <TextBlock Text="{Binding Descricao}" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+      <TextBlock x:Name="TextoResumoTabela" Text="{Binding Resumo}" Classes="rotulo" />
+      <TextBlock x:Name="TextoAvisoTabela" Text="{Binding Aviso}" Foreground="{DynamicResource PincelAviso}" FontWeight="SemiBold" TextWrapping="Wrap"
+                 IsVisible="{Binding Aviso, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <TextBlock x:Name="TextoErroTabela" Text="{Binding Erro}" Classes="erro" TextWrapping="Wrap"
+                 IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <TextBlock Text="[Enter] Filtrar   [Tab] Categoria e marca   [Ctrl+P] Imprimir a lista   [Esc] Voltar" Classes="tecla" />
+      <WrapPanel Classes="botoes" HorizontalAlignment="Right">
+        <Button Classes="acao" Content="Filtrar [Enter]" Command="{Binding FiltrarCommand}" />
+        <Button Classes="acao" Content="Imprimir [Ctrl+P]" Command="{Binding ImprimirCommand}" x:Name="BotaoImprimirTabela" />
+        <Button Classes="acao" Content="Voltar [Esc]" Command="{Binding FecharCommand}" />
+      </WrapPanel>
+    </StackPanel>
+  </Border>
+</UserControl>

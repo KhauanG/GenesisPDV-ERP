@@ -76,6 +76,9 @@ public sealed partial class VendaViewModel : ViewModelBase
             [AcoesAtalho.Gelada] = AlternarGeladoCommand,
             // F3-B20 (PDV 27.3): o Alt+V só com o recurso da onda (AcaoLigada), como a lista dos lotes da inclusão.
             [AcoesAtalho.ProdutosVencidos] = ProdutosVencidosCommand,
+            // F3-B26 (PDV 27.1, 27.2): o Ctrl+L e o Ctrl+P só com o recurso da onda (AcaoLigada), como as outras telas da R3.
+            [AcoesAtalho.ConsultaPreco] = ConsultaPrecoCommand,
+            [AcoesAtalho.TabelaPrecos] = TabelaPrecosCommand,
             // F3-B23 (PDV 22.3): suspender só com o recurso da onda; recuperar também sem ele, enquanto houver suspensa.
             [AcoesAtalho.SuspenderVenda] = SuspenderCommand,
             [AcoesAtalho.RecuperarVenda] = VendasSuspensasCommand,
@@ -989,6 +992,74 @@ public sealed partial class VendaViewModel : ViewModelBase
         AbrirDialogo(new DialogoProdutosVencidosViewModel(this, await ServicoVenda.LotesDaLojaAsync()));
     });
 
+    /// <summary>
+    /// <c>Ctrl+L</c> Consulta de preço (PDV 27.1; F3-B26): só com o recurso da onda (fora disso a tecla bipa,
+    /// <see cref="AcaoLigada"/>). Não mexe na venda; o <c>Ins</c> da consulta inclui o produto consultado
+    /// (<see cref="IncluirDaConsultaAsync"/>).
+    /// </summary>
+    [RelayCommand]
+    private Task ConsultaPreco() => Executar(() =>
+    {
+        if (Dialogo is not null)
+        {
+            return Task.CompletedTask;
+        }
+
+        if (!_recursoOnda)
+        {
+            _atalhos.Bipe();
+            throw new RegraNegocioException(MensagemAcaoIndisponivel);
+        }
+
+        ConsultaPrecoViewModel? consulta = null;
+        consulta = new ConsultaPrecoViewModel(_shell.Servico<ServicoConsultaPrecos>(), () =>
+        {
+            consulta?.Dispose();
+            FecharDialogo();
+        }, IncluirDaConsultaAsync);
+        AbrirDialogo(new DialogoConsultaViewModel(this, consulta, consulta.Titulo));
+        return Task.CompletedTask;
+    });
+
+    /// <summary>
+    /// <c>Ins</c> na consulta de preço (PDV 27.1): fecha a consulta e inclui o código consultado como se digitado no campo
+    /// (o multiplicador pendente vale; os diálogos da inclusão — complementos, preço, lote, peso — abrem como no bipe).
+    /// </summary>
+    private async Task IncluirDaConsultaAsync(string codigo)
+    {
+        if (Dialogo is DialogoConsultaViewModel { Conteudo: IDisposable conteudo })
+        {
+            conteudo.Dispose();
+        }
+
+        FecharDialogo();
+        CodigoEntrada = codigo;
+        await ProcessarEntradaCommand.ExecuteAsync(null);
+    }
+
+    /// <summary>
+    /// <c>Ctrl+P</c> Tabela de preços (PDV 27.2; F3-B26; D100): a lista filtrável da loja, impressa pela fila; só com o
+    /// recurso da onda (fora disso a tecla bipa, <see cref="AcaoLigada"/>). Não mexe na venda.
+    /// </summary>
+    [RelayCommand]
+    private Task TabelaPrecos() => Executar(async () =>
+    {
+        if (Dialogo is not null)
+        {
+            return;
+        }
+
+        if (!_recursoOnda)
+        {
+            _atalhos.Bipe();
+            throw new RegraNegocioException(MensagemAcaoIndisponivel);
+        }
+
+        var tabela = new TabelaPrecosViewModel(_shell.Servico<ServicoConsultaPrecos>(), () => FecharDialogo());
+        AbrirDialogo(new DialogoConsultaViewModel(this, tabela, tabela.Titulo));
+        await tabela.CarregarAsync();
+    });
+
     /// <summary>O diálogo do preço do genérico e do "Solicita preço PDV" (PDV 10.4; F3-B16), com o limite da loja.</summary>
     private async Task AbrirPrecoDigitadoAsync(
         ProdutoResolvido produto, decimal quantidade, string? codigo, string? origemEntrada, IReadOnlyCollection<Guid>? complementos,
@@ -1808,6 +1879,8 @@ public sealed partial class VendaViewModel : ViewModelBase
         AcoesAtalho.Gelada => _recursoOnda || VendaComGelado,
         // O Alt+V (F3-B20) é uma tela nova da onda R3 (os lotes da loja): só com o recurso.
         AcoesAtalho.ProdutosVencidos => _recursoOnda,
+        // O Ctrl+L e o Ctrl+P (F3-B26) também: telas novas da onda R3, só de leitura.
+        AcoesAtalho.ConsultaPreco or AcoesAtalho.TabelaPrecos => _recursoOnda,
         // O Ctrl+Espaço (F3-B23) é uma tela nova da onda R3: só com o recurso. Recuperar fica fora do portão enquanto houver
         // suspensa (o recurso que some com vendas suspensas: elas ainda voltam à tela e se resolvem).
         AcoesAtalho.SuspenderVenda => _recursoOnda,

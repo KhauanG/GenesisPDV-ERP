@@ -72,6 +72,8 @@ public static class Inicializacao
         servicos.AddSingleton<RepositorioImpressao>();
         servicos.AddSingleton<CatalogoLocal>();
         servicos.AddSingleton<ConsultasVendaLocal>();
+        // Tabela de preços do caixa (Ctrl+P, PDV 27.2; F3-B26): o catálogo inteiro por SQL direto, com a FTS5 da pesquisa.
+        servicos.AddSingleton<ConsultasPrecoLocal>();
         servicos.AddSingleton<ConsultasHistoricoLocal>();
         servicos.AddSingleton<ConsultasSincronizacaoLocal>();
         servicos.AddSingleton<ICatalogoProdutos>(sp => sp.GetRequiredService<CatalogoLocal>());
@@ -187,6 +189,8 @@ public static class Inicializacao
         servicos.AddSingleton<Diagnostico.MonitorSaude>();
         // Os fatos da venda (iniciada_em, finalizada_em…) usam a hora corrigida, a mesma do envelope (SYNC 12.3).
         servicos.AddSingleton(sp => ActivatorUtilities.CreateInstance<ServicoVenda>(sp, (IRelogio)sp.GetRequiredService<RelogioCorrigido>()));
+        // Consulta de preço (Ctrl+L) e tabela de preços (Ctrl+P), PDV 27.1/27.2 (F3-B26): só leitura, na venda e sem caixa aberto.
+        servicos.AddSingleton(sp => ActivatorUtilities.CreateInstance<ServicoConsultaPrecos>(sp, (IRelogio)sp.GetRequiredService<RelogioCorrigido>()));
         // Os fatos do caixa (aberta_em, ocorrido_em…) também (Fase 1C, C10a).
         servicos.AddSingleton(sp => ActivatorUtilities.CreateInstance<ServicoCaixa>(sp, (IRelogio)sp.GetRequiredService<RelogioCorrigido>()));
         // Aba Vendas da Central (bloco G5): o caixa aberto e os fechados dos últimos 30 dias, pelo dia operacional.

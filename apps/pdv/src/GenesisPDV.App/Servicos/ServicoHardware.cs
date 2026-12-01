@@ -286,6 +286,7 @@ public sealed class ServicoImpressao(IImpressora impressora, RepositorioImpressa
         ["sangria"] = "Comprovante de sangria",
         ["reforco"] = "Comprovante de reforço",
         ["resumo_diario"] = "Resumo do dia",
+        [ServicoConsultaPrecos.DocumentoTabela] = "Tabela de preços",
     };
 
     /// <summary>"cupom" → "Cupom da venda"; o tipo desconhecido, "Documento".</summary>

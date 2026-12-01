@@ -750,6 +750,11 @@
       </Border>
     </DataTemplate>
 
+    <!-- Ctrl+L Consulta de preço e Ctrl+P Tabela de preços (PDV 27.1, 27.2; F3-B26): o conteúdo traz as próprias teclas. -->
+    <DataTemplate DataType="vm:DialogoConsultaViewModel">
+      <ContentControl Content="{Binding Conteudo}" />
+    </DataTemplate>
+
     <!-- Alt+V Produtos vencidos (PDV 27.3; F3-B20): os lotes da loja; V vencidos, P a vencer no prazo, T todos; Enter e Esc voltam. -->
     <DataTemplate DataType="vm:DialogoProdutosVencidosViewModel">
       <Border Classes="dialogo" Width="900" Focusable="True" c:Foco.Inicial="True" x:Name="DialogoProdutosVencidos">

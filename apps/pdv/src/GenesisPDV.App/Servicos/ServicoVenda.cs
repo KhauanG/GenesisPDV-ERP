@@ -429,9 +429,10 @@ public sealed class ServicoVenda(
     /// <summary>
     /// A etiqueta de balança (PDV 10.6; F3-B21) no layout em vigor na loja (<see cref="RepositorioConfiguracoes.ConfiguracaoBalancaAsync"/>),
     /// só com o recurso da onda R3 (sem ele, o caixa vende como o 0.13.0: o código segue para o "Produto não encontrado").
-    /// Nulo = não é etiqueta (outro prefixo ou tamanho, ou o layout código 6 + valor 6, que não cabe: 10.10, regra 4).
+    /// Nulo = não é etiqueta (outro prefixo ou tamanho, ou o layout código 6 + valor 6, que não cabe: 10.10, regra 4). A
+    /// consulta de preço (<c>Ctrl+L</c>, F3-B26) lê a etiqueta por aqui, como a venda.
     /// </summary>
-    private async Task<LeituraEtiqueta?> LerEtiquetaAsync(string codigo, CancellationToken ct)
+    public async Task<LeituraEtiqueta?> LerEtiquetaAsync(string codigo, CancellationToken ct = default)
     {
         if (codigo.Length != LeitorEtiqueta.Tamanho || sessao.Identidade is not { } identidade || !await RecursoDaOndaAsync(ct))
         {
@@ -674,8 +675,11 @@ public sealed class ServicoVenda(
             ? await configuracoes.ObterBoolAsync(ChavesConfiguracao.ConsultaOutrasLojas, identidade.LojaId, ct)
             : ChavesConfiguracao.PadroesBool[ChavesConfiguracao.ConsultaOutrasLojas];
 
-    /// <summary><c>pdv.recusa_produto_com_variacoes</c> da loja do terminal (padrão do catálogo: ligada).</summary>
-    private async Task<bool> RecusaProdutoComVariacoesAsync(CancellationToken ct) =>
+    /// <summary>
+    /// <c>pdv.recusa_produto_com_variacoes</c> da loja do terminal (padrão do catálogo: ligada); a consulta e a tabela de
+    /// preços (F3-B26) seguem a mesma chave.
+    /// </summary>
+    public async Task<bool> RecusaProdutoComVariacoesAsync(CancellationToken ct = default) =>
         sessao.Identidade is { } identidade
             ? await configuracoes.ObterBoolAsync(ChavesConfiguracao.RecusaProdutoComVariacoes, identidade.LojaId, ct)
             : ChavesConfiguracao.PadroesBool[ChavesConfiguracao.RecusaProdutoComVariacoes];
@@ -2725,6 +2729,18 @@ public sealed class ServicoVenda(
         return await ComColunasAsync(linhas, ct);
     }
 
+    /// <summary>
+    /// As colunas da pesquisa F2 de um produto só (o promocional vigente e, com <c>pdv.exibe_estoque_busca</c> no terminal
+    /// real, o estoque estimado sem a venda em andamento): a consulta de preço <c>Ctrl+L</c> mostra o mesmo estoque (PDV
+    /// 27.1; Fase 3, F3-B26). <see cref="ProdutoPesquisado.Estoque"/> nulo e <see cref="ProdutoPesquisado.SemSaldoProprio"/>
+    /// falso = a chave desligada (nada a mostrar).
+    /// </summary>
+    public async Task<ProdutoPesquisado> ColunasDaPesquisaAsync(ProdutoResolvido produto, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(produto);
+        return (await ComColunasAsync([new ProdutoPesquisado(produto)], ct))[0];
+    }
+
     /// <summary>O promocional vigente (só o menor que o varejo da linha) e o estoque estimado das linhas da pesquisa (F2-B36).</summary>
     private async Task<IReadOnlyList<ProdutoPesquisado>> ComColunasAsync(IReadOnlyList<ProdutoPesquisado> linhas, CancellationToken ct)
     {
@@ -2812,13 +2828,34 @@ public sealed class ServicoVenda(
         }
 
         var produtoId = tituloCombo && item.Kit is { } kit ? kit.ProdutoId : item.ProdutoId;
+        return await FotoDoCadastroAsync(produtoId, ct);
+    }
+
+    /// <summary>
+    /// A foto do produto na consulta de preço (<c>Ctrl+L</c>, PDV 27.1; D101: "no painel do item e na consulta"; F3-B26), com
+    /// as mesmas condições do painel (<see cref="FotoDoItemAsync"/>): a chave <c>pdv.exibe_foto_produto</c>, o recurso da
+    /// onda R3 e o produto com foto. Nunca lança por rede ou disco.
+    /// </summary>
+    public async Task<FotoItem?> FotoDoProdutoAsync(Guid produtoId, CancellationToken ct = default)
+    {
+        if (imagens is null || sessao.Identidade is not { } identidade || !await RecursoDaOndaAsync(ct)
+            || !await configuracoes.ObterBoolAsync(ChavesConfiguracao.ExibeFotoProduto, identidade.LojaId, ct))
+        {
+            return null;
+        }
+
+        return await FotoDoCadastroAsync(produtoId, ct);
+    }
+
+    private async Task<FotoItem?> FotoDoCadastroAsync(Guid produtoId, CancellationToken ct)
+    {
         var foto = await formas.FotoProdutoAsync(produtoId, ct);
         if (!foto.Tem)
         {
             return null;
         }
 
-        return new FotoItem(foto.Sha256!, await imagens.ObterAsync(foto.Url, foto.Sha256, ct));
+        return new FotoItem(foto.Sha256!, await imagens!.ObterAsync(foto.Url, foto.Sha256, ct));
     }
 
     /// <summary>A imagem que o painel mostra agora (o descarte LRU do cache não a apaga; F3-B24).</summary>
