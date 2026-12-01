@@ -17,6 +17,8 @@
     <None Include="..\..\..\..\packages\shared\testes\sync\*.json" Link="fixtures\sync\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- As ações de auditoria que só o servidor grava (DescritorAuditoriaTests). -->
     <None Include="..\..\..\..\packages\shared\src\enums.ts" Link="fixtures\shared\enums.ts" CopyToOutputDirectory="PreserveNewest" />
+    <!-- O logotipo do cupom (F3-B25): o PNG da cupom_mono gerado pela API (arquivos.spec.ts da API). -->
+    <None Include="..\..\..\..\packages\shared\testes\imagens\logotipo.cupom_mono.png" Link="fixtures\imagens\logotipo.cupom_mono.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />

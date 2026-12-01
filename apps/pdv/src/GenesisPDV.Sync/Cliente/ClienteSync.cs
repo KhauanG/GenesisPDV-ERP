@@ -53,13 +53,14 @@ public interface IClienteSync
     Task<RespostaSaldosOutrasLojas> SaldosOutrasLojasAsync(Guid produtoId, CancellationToken ct = default);
 
     /// <summary>
-    /// <c>GET /sync/arquivos/{id}?variante=pdv_256</c> (Fase 2, F2-B45; SYNC 6.12): a imagem de um cadastro do catálogo,
-    /// com <c>If-None-Match</c> quando <paramref name="etag"/> vem (o <c>304</c> volta como
+    /// <c>GET /sync/arquivos/{id}?variante=</c> (Fase 2, F2-B45; SYNC 6.12): a imagem de um cadastro do catálogo
+    /// (<see cref="VarianteImagem.Pdv256"/>) ou o logotipo da loja para o cupom (<see cref="VarianteImagem.CupomMono"/>,
+    /// F3-B25), com <c>If-None-Match</c> quando <paramref name="etag"/> vem (o <c>304</c> volta como
     /// <see cref="ArquivoBaixado.NaoModificado"/>). A rota é montada aqui pelo id: o PDV nunca segue uma URL que veio na
-    /// linha. Só <c>image/webp</c> e no máximo <paramref name="limiteBytes"/> (o corpo maior é cortado e recusado); quem
-    /// chama confere o sha256 antes de gravar (<see cref="CacheImagens"/>).
+    /// linha. Só o tipo fixo da variante e no máximo <paramref name="limiteBytes"/> (o corpo maior é cortado e recusado);
+    /// quem chama confere o sha256 antes de gravar (<see cref="CacheImagens"/>).
     /// </summary>
-    Task<ArquivoBaixado> BaixarArquivoAsync(Guid arquivoId, string? etag, int limiteBytes, CancellationToken ct = default);
+    Task<ArquivoBaixado> BaixarArquivoAsync(Guid arquivoId, VarianteImagem variante, string? etag, int limiteBytes, CancellationToken ct = default);
 
     /// <summary>
     /// Chamada online que altera estado (reservas, comandas, PIX, renovação de token — SYNC 20.4): o
@@ -78,6 +79,21 @@ public interface IClienteSync
 /// <c>If-None-Match</c>); <see cref="Etag"/> é o sha256 que a API mandou no <c>ETag</c>, sem aspas.
 /// </summary>
 public sealed record ArquivoBaixado(byte[]? Conteudo, bool NaoModificado, string? Etag);
+
+/// <summary>
+/// Variante de imagem que o caixa baixa (SYNC 6.12): o nome da <c>?variante=</c>, o <c>Content-Type</c> fixo que a API
+/// manda e a extensão do arquivo no cache local.
+/// </summary>
+public sealed record VarianteImagem(string Nome, string TipoMime, string Extensao)
+{
+    /// <summary>Foto do produto, imagem da categoria e logotipo da marca (F2-B45): WebP de até 256 px.</summary>
+    public static VarianteImagem Pdv256 { get; } = new("pdv_256", "image/webp", ".webp");
+
+    /// <summary>Logotipo da loja no cupom (F3-B25): PNG de 1 bit, até 576 px de largura.</summary>
+    public static VarianteImagem CupomMono { get; } = new("cupom_mono", "image/png", ".png");
+
+    public static IReadOnlyList<VarianteImagem> Todas { get; } = [Pdv256, CupomMono];
+}
 
 /// <summary>Erro devolvido pela API no envelope padrão (2.4, 2.5).</summary>
 public sealed class ErroSyncException(HttpStatusCode status, ErroApi? erro, string mensagem, TimeSpan? repetirApos = null) : Exception(mensagem)
@@ -226,16 +242,20 @@ public sealed class ClienteSyncHttp(
         return EnviarAsync<RespostaSaldosOutrasLojas>(HttpMethod.Get, new Uri(rota, UriKind.Relative), null, null, autenticar: true, _tempos.Consulta, ct);
     }
 
-    /// <summary><c>Content-Type</c> fixo da variante do caixa (a API sempre grava a <c>pdv_256</c> em WebP).</summary>
-    public const string TipoImagemPdv = "image/webp";
-
-    public Task<ArquivoBaixado> BaixarArquivoAsync(Guid arquivoId, string? etag, int limiteBytes, CancellationToken ct = default)
+    /// <inheritdoc />
+    public Task<ArquivoBaixado> BaixarArquivoAsync(Guid arquivoId, VarianteImagem variante, string? etag, int limiteBytes, CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(variante);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limiteBytes);
-        var rota = string.Create(CultureInfo.InvariantCulture, $"sync/arquivos/{arquivoId:D}?variante=pdv_256");
+        if (!VarianteImagem.Todas.Contains(variante))
+        {
+            throw new ArgumentOutOfRangeException(nameof(variante), "Variante de imagem desconhecida.");
+        }
+
+        var rota = string.Create(CultureInfo.InvariantCulture, $"sync/arquivos/{arquivoId:D}?variante={variante.Nome}");
         return EnviarAsync(
             HttpMethod.Get, new Uri(rota, UriKind.Relative), null, null, autenticar: true, _tempos.Arquivo, ct,
-            (resposta, c) => LerArquivoAsync(resposta, limiteBytes, c),
+            (resposta, c) => LerArquivoAsync(resposta, variante.TipoMime, limiteBytes, c),
             m =>
             {
                 if (etag is not null)
@@ -246,10 +266,11 @@ public sealed class ClienteSyncHttp(
     }
 
     /// <summary>
-    /// O corpo da imagem: <c>304</c> sem corpo, ou o <c>image/webp</c> lido em blocos até <paramref name="limite"/> (o
-    /// <c>Content-Length</c> maior nem é lido). Tipo ou tamanho fora disso é recusado como resposta inválida.
+    /// O corpo da imagem: <c>304</c> sem corpo, ou o <paramref name="tipo"/> da variante lido em blocos até
+    /// <paramref name="limite"/> (o <c>Content-Length</c> maior nem é lido). Tipo ou tamanho fora disso é recusado como
+    /// resposta inválida.
     /// </summary>
-    private static async Task<ArquivoBaixado> LerArquivoAsync(HttpResponseMessage resposta, int limite, CancellationToken ct)
+    private static async Task<ArquivoBaixado> LerArquivoAsync(HttpResponseMessage resposta, string tipo, int limite, CancellationToken ct)
     {
         var etag = resposta.Headers.ETag?.Tag.Trim('"');
         if (resposta.StatusCode == HttpStatusCode.NotModified)
@@ -257,7 +278,7 @@ public sealed class ClienteSyncHttp(
             return new ArquivoBaixado(null, NaoModificado: true, etag);
         }
 
-        if (!string.Equals(resposta.Content.Headers.ContentType?.MediaType, TipoImagemPdv, StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(resposta.Content.Headers.ContentType?.MediaType, tipo, StringComparison.OrdinalIgnoreCase))
         {
             throw new ErroSyncException(resposta.StatusCode, null, $"Imagem com tipo inesperado ({resposta.Content.Headers.ContentType?.MediaType ?? "sem tipo"}).");
         }

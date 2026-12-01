@@ -8274,6 +8274,36 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      e a auditoria `limite_valor_liberado` (no catálogo desde o F3-B3) sobe no lote com o recurso da onda. Teste:
      `venda-eventos.test.ts` (a venda v1 com a liberação `limite_valor`: aplica sem alerta, grava a liberação na auditoria
      `criar` e baixa o estoque).
+239. **O logotipo da loja no cupom: a variante `cupom_mono`, os campos da loja no pull e o endpoint** (Fase 3, F3-B25;
+     SYNC 6.12; README do PDV › decisão 112; os pontos em aberto na D139, padrão até a confirmação do dono). Sem
+     migração Drizzle (campos calculados) e sem evento novo.
+     - **Variante** (`arquivos/imagens.ts`; `VARIANTES_ARQUIVO`, `LARGURA_CUPOM_MONO`/`ALTURA_MAXIMA_CUPOM_MONO` do
+       shared): o envio do logotipo da loja (`loja_logotipo`) gera, além da `pdv_256`, a `cupom_mono` — a orientação do
+       EXIF aplicada, a transparência em branco (o papel), cinza cortado no limiar 128 sem pontilhado (o logotipo é traço e
+       texto), até 576 × 288 px sem ampliar, PNG de paleta com 2 cores e 1 bit por ponto, sem EXIF —, gravada como as
+       outras em `arquivos.variantes` com o próprio sha256. Os outros destinos não a geram. O logotipo enviado **antes**
+       não a ganha sozinho (gerá-la exige o original e o sharp, fora de uma migração SQL): o dono o envia de novo pelo
+       ERP (Lojas › Anexos: a tela avisa quando o logotipo gravado não tem a `cupom_mono`, pelas `variantes` do
+       `GET /api/arquivos/:id`); até lá os campos descem nulos e o cupom sai sem o logotipo.
+     - **Pull** (`sync/arquivos.ts` › `camposLogotipoLoja`; `fluxos.ts`): `logotipo_url` (`/sync/arquivos/{id}?variante=
+       cupom_mono`) e `logotipo_sha256` na linha da loja do `configuracao`, só do logotipo vivo da própria loja
+       (`arquivos.loja_id = t.id`, categoria `logotipo`, entidade `lojas`) com a variante; nulos sem ela. Trocar o
+       logotipo troca o id na linha, que ganha versão nova e desce. O `Esquema.g.cs` lista os dois como projetados e
+       anuláveis; o PDV 0.13.0 descarta a coluna desconhecida sem travar o cursor (a matriz `compatibilidade.sh` com o
+       `pdv-v0.13.0`).
+     - **Endpoint** (`ArquivosSync.variante`; `arquivoSyncQuerySchema`): `?variante=cupom_mono` só para o logotipo **da
+       loja do terminal** — o `lojas.logotipo_arquivo_id` vivo dela, com `arquivos.loja_id` igual —, com o `Content-Type`
+       fixo `image/png` e o nome `<id>.cupom_mono.png`; o mesmo limite de 512 KB, o `ETag`/`304`, o limite por terminal
+       e o 403 do terminal em desativação da `pdv_256` (a mensagem diz "não baixa imagens", sem "do catálogo": vale também
+       para o logotipo; o que o caixa já tem no cache segue no cupom). O logotipo
+       de outra loja, o enviado e não ligado, o antigo (trocado), a foto e o logotipo da marca nessa variante e o logotipo
+       da loja na `pdv_256` dão `404` (como a decisão 192: não confirma que o id existe). Outra variante, `400`.
+     Testes: `arquivos.spec.ts` (a `cupom_mono` de 1 bit e paleta, a transparência em branco, 576 × 192, 96 × 288 e sem
+     ampliar; a fixture compartilhada `packages/shared/testes/imagens/logotipo.cupom_mono.png` igual, ponto a ponto, à
+     saída do logotipo inventado, com os pontos em hexadecimal que o PDV confere) e `sync-arquivos.test.ts` (o envio com a
+     variante, os campos no pull da loja e nulos na loja sem logotipo, o download pelo terminal da loja com o `304` e o
+     IHDR de 1 bit, o escopo com `404`, o logotipo sem a variante que não desce nem baixa, a troca com versão nova e o
+     antigo em `404`, e sem logotipo os campos nulos).
 
 ## O que ainda não foi feito (Fase 0)
 

@@ -156,6 +156,13 @@ describe('<FormularioLoja> – assistente de primeira configuração (MD 7.13)',
 describe('<FormularioLoja> – Anexos (ERP 10.3.4; F2-B43)', () => {
   const LOJA = '01928f3a-0000-7000-8000-0000000000a1';
   const LOGO = '01928f3a-0000-7000-8000-0000000000f1';
+  const CUPOM_MONO = {
+    tipoMime: 'image/png',
+    tamanhoBytes: 90,
+    sha256: 'c'.repeat(64),
+    largura: 576,
+    altura: 120,
+  };
   const detalhe = {
     id: LOJA,
     versao: 7,
@@ -226,7 +233,7 @@ describe('<FormularioLoja> – Anexos (ERP 10.3.4; F2-B43)', () => {
                 tipoMime: 'image/png',
                 tamanhoBytes: 8,
                 sha256: 'a'.repeat(64),
-                variantes: {},
+                variantes: { cupom_mono: CUPOM_MONO },
                 criadoEm: '2026-11-11T12:00:00.000Z',
               },
             }
@@ -243,10 +250,11 @@ describe('<FormularioLoja> – Anexos (ERP 10.3.4; F2-B43)', () => {
     );
     expect(await screen.findByText('Logotipo')).toBeInTheDocument();
     expect(screen.getByText('Foto da loja')).toBeInTheDocument();
-    // A dica não promete a impressão que o caixa ainda não faz; o limite vem do shared.
-    expect(screen.getByText(/a impressão no caixa entra numa próxima versão.*até 1 MB$/)).toBeInTheDocument();
+    // A dica diz que o logotipo sai no cupom do caixa (F3-B25); o limite vem do shared. O aviso de "envie de novo"
+    // aparece só para o logotipo sem a `cupom_mono` (o teste abaixo), não na dica.
+    expect(screen.getByText(/^Sai no cupom do caixa em preto e branco.*até 1 MB$/)).toBeInTheDocument();
+    expect(screen.queryByText(/envie-o de novo/)).not.toBeInTheDocument();
     expect(screen.getByText(/A fachada, para o menu digital; .*até 2 MB$/)).toBeInTheDocument();
-    expect(screen.queryByText(/Impresso no cupom/)).not.toBeInTheDocument();
     const [logotipo] = container.querySelectorAll('input[type="file"]');
     const png = new File([Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], 'logo.png', {
       type: 'image/png',
@@ -257,6 +265,11 @@ describe('<FormularioLoja> – Anexos (ERP 10.3.4; F2-B43)', () => {
     );
     const post = chamadas.find((c) => c.metodo === 'POST' && c.url.pathname === '/api/arquivos')!;
     expect(post.url.search).toBe(`?destino=loja_logotipo&lojaId=${LOJA}`);
+    // O envio já gerou a `cupom_mono`: sem aviso, e as variantes vêm da resposta do envio (sem pedir o cadastro).
+    expect(screen.queryByText(/envie-o de novo/)).not.toBeInTheDocument();
+    expect(chamadas.some((c) => c.metodo === 'GET' && c.url.pathname === `/api/arquivos/${LOGO}`)).toBe(
+      false,
+    );
     await u.click(await screen.findByRole('button', { name: /Salvar/ }));
     await waitFor(() => expect(chamadas.some((c) => c.metodo === 'PUT')).toBe(true));
     expect(chamadas.find((c) => c.metodo === 'PUT')!.corpo).toMatchObject({
@@ -265,6 +278,59 @@ describe('<FormularioLoja> – Anexos (ERP 10.3.4; F2-B43)', () => {
       fotoArquivoId: null,
     });
   }, 30_000);
+
+  /** O cadastro do logotipo gravado na loja (`GET /api/arquivos/:id`), com as variantes dadas. */
+  const rotaInfoLogotipo =
+    (variantes: Record<string, unknown>) =>
+    ({ url, metodo }: { url: URL; metodo: string }) =>
+      metodo === 'GET' && url.pathname === `/api/arquivos/${LOGO}`
+        ? {
+            corpo: {
+              id: LOGO,
+              categoria: 'logotipo',
+              entidade: 'lojas',
+              lojaId: LOJA,
+              nomeOriginal: 'logo.png',
+              tipoMime: 'image/png',
+              tamanhoBytes: 8,
+              sha256: 'a'.repeat(64),
+              variantes,
+              criadoEm: '2026-11-11T12:00:00.000Z',
+            },
+          }
+        : undefined;
+
+  it.each([
+    ['sem a cupom_mono (enviado antes da atualização), avisa para enviar de novo', {}, true],
+    ['com a cupom_mono, sem aviso', { cupom_mono: CUPOM_MONO }, false],
+  ])(
+    'logotipo gravado %s (F3-B25)',
+    async (_nome, variantes, avisa) => {
+      const { chamadas } = simularApi(
+        ...rotasSessao({ permissoes: ['lojas.ver', 'lojas.editar', 'estoques.ver'] }),
+        ...rotasBase,
+        ({ url, metodo }) =>
+          metodo === 'GET' && url.pathname === `/api/lojas/${LOJA}`
+            ? { corpo: { ...detalhe, logotipoArquivoId: LOGO } }
+            : undefined,
+        rotaInfoLogotipo(variantes),
+      );
+      renderizarComSessao(<FormularioLoja />, `/cadastros/lojas/${LOJA}/anexos`, 'cadastros/lojas/:id/:aba?');
+      expect(await screen.findByText('Logotipo')).toBeInTheDocument();
+      await waitFor(() =>
+        expect(chamadas.some((c) => c.metodo === 'GET' && c.url.pathname === `/api/arquivos/${LOGO}`)).toBe(
+          true,
+        ),
+      );
+      if (avisa) expect(await screen.findByText(/envie-o de novo/)).toBeInTheDocument();
+      else {
+        // Espera a resposta chegar à tela antes de conferir que o aviso não está lá.
+        await waitFor(() => expect(screen.queryByText('Carregando…')).not.toBeInTheDocument());
+        expect(screen.queryByText(/envie-o de novo/)).not.toBeInTheDocument();
+      }
+    },
+    30_000,
+  );
 });
 
 describe('corpoLoja', () => {

@@ -135,9 +135,14 @@ public sealed class ServicoHardware(RepositorioTerminal terminal, ILogger<Servic
 /// A impressora do terminal como os serviços a veem (<see cref="IImpressora"/>): segue a configuração atual do
 /// <see cref="ServicoHardware"/> — a simulada em arquivo, a real (<see cref="ImpressoraEscPos"/> com o transporte da
 /// conexão) ou nenhuma. O transporte vem da <see cref="FabricaTransporteImpressora"/> (os testes trocam pela que guarda
-/// os bytes).
+/// os bytes). Na impressora real, a marca do logotipo do cupom vira a imagem do cache local (<see cref="LogotiposCupom"/>,
+/// F3-B25); a simulada grava o canônico como veio.
 /// </summary>
-public sealed class ImpressoraDoTerminal(ServicoHardware hardware, ImpressoraArquivoSimulada simulada, FabricaTransporteImpressora transportes) : IImpressora
+public sealed class ImpressoraDoTerminal(
+    ServicoHardware hardware,
+    ImpressoraArquivoSimulada simulada,
+    FabricaTransporteImpressora transportes,
+    LogotiposCupom? logotipos = null) : IImpressora
 {
     public int Colunas => hardware.Atual.Impressora.Colunas;
 
@@ -164,7 +169,8 @@ public sealed class ImpressoraDoTerminal(ServicoHardware hardware, ImpressoraArq
         {
             TipoConexao.Simulada => simulada.ImprimirAsync(escPos, ct),
             TipoConexao.Nenhuma => throw new FalhaImpressoraException("Nenhuma impressora configurada neste caixa."),
-            _ => new ImpressoraEscPos(configuracao, transportes(configuracao)).ImprimirAsync(escPos, ct),
+            _ => new ImpressoraEscPos(configuracao, transportes(configuracao), logotipos: logotipos is null ? null : logotipos.LerAsync)
+                .ImprimirAsync(escPos, ct),
         };
     }
 

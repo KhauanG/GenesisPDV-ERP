@@ -537,6 +537,8 @@ public sealed partial class ShellViewModel(IServiceProvider servicos, ILogger<Sh
         await Servico<SessaoTerminal>().CarregarConfiguracoesAsync(Servico<RepositorioConfiguracoes>());
         await Servico<SessaoTerminal>().CarregarSessaoCaixaAsync(Servico<RepositorioCaixa>());
         await Servico<ServicoCaixa>().CarregarRegrasAsync();
+        // O logotipo do cupom antes de liberar vendas (SYNC 6.12; F3-B25): do cache, ou baixado esperando no máximo 3 s.
+        await Servico<ServicoVenda>().PrepararLogotipoAsync();
         var venda = new VendaViewModel(this);
         PaginaAtual = venda;
         await venda.CarregarAsync(mensagem);

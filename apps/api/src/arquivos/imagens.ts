@@ -1,7 +1,8 @@
 /**
  * Conferência e variantes das imagens enviadas (F2-B43; SYNC 6.12; README da API › decisão 189), com o `sharp`
  * (libvips). A imagem é **decodificada de verdade** (o começo certo não basta: um PNG truncado ou um HTML com o
- * cabeçalho de PNG não passa) e a `pdv_256` sai em WebP de até 256 px no maior lado.
+ * cabeçalho de PNG não passa) e a `pdv_256` sai em WebP de até 256 px no maior lado. O logotipo da loja também ganha a
+ * `cupom_mono` (Fase 3, F3-B25; README da API › decisão 239): PNG de 1 bit para o cupom do caixa.
  *
  * O que protege o processo, que é de todas as empresas:
  * - **semáforo de concorrência 1** (`IMAGENS_CONCORRENCIA`, como o argon2 e a planilha da decisão 93) e uma thread
@@ -15,7 +16,13 @@
  *   outra entrada.
  */
 import sharp, { type Metadata } from 'sharp';
-import { LADO_VARIANTE_PDV, type TipoArquivo, type VarianteArquivo } from '@genesis/shared';
+import {
+  ALTURA_MAXIMA_CUPOM_MONO,
+  LADO_VARIANTE_PDV,
+  LARGURA_CUPOM_MONO,
+  type TipoArquivo,
+  type VarianteArquivo,
+} from '@genesis/shared';
 import { limiteDoAmbiente, Semaforo } from '../comum/limites-processo.js';
 
 sharp.concurrency(1);
@@ -60,9 +67,9 @@ export interface ImagemProcessada {
 }
 
 /**
- * Confere a imagem e gera as variantes pedidas (hoje só a `pdv_256`), uma imagem por vez no processo. A orientação
- * do EXIF é aplicada na variante (a foto do celular sai em pé); a variante não leva metadados (o EXIF, com o GPS, fica
- * só no original).
+ * Confere a imagem e gera as variantes pedidas (a `pdv_256` e, no logotipo da loja, a `cupom_mono`), uma imagem por
+ * vez no processo. A orientação do EXIF é aplicada na variante (a foto do celular sai em pé); a variante não leva
+ * metadados (o EXIF, com o GPS, fica só no original).
  */
 export function processarImagem(
   conteudo: Buffer,
@@ -90,24 +97,53 @@ export function processarImagem(
       );
     const geradas: ImagemProcessada['variantes'] = {};
     for (const v of variantes) {
-      if (v !== 'pdv_256') continue;
       try {
-        const { data, info } = await sharp(conteudo, opcoes)
-          .autoOrient()
-          .resize(LADO_VARIANTE_PDV, LADO_VARIANTE_PDV, { fit: 'inside', withoutEnlargement: true })
-          .webp({ quality: 80, effort: 4 })
-          .toBuffer({ resolveWithObject: true });
-        geradas.pdv_256 = {
-          conteudo: data,
-          tipoMime: 'image/webp',
-          extensao: 'webp',
-          largura: info.width,
-          altura: info.height,
-        };
+        geradas[v] =
+          v === 'pdv_256' ? await variantePdv(conteudo, opcoes) : await varianteCupomMono(conteudo, opcoes);
       } catch {
         throw new ImagemRecusada('invalida', MENSAGEM_INVALIDA);
       }
     }
     return { largura: meta.width, altura: meta.height, variantes: geradas };
   });
+}
+
+type OpcoesEntrada = { limitInputPixels: number; failOn: 'error' };
+
+/** A `pdv_256`: WebP de até 256 px no maior lado, sem ampliar, com o EXIF girado e sem metadados. */
+async function variantePdv(conteudo: Buffer, opcoes: OpcoesEntrada): Promise<VarianteGerada> {
+  const { data, info } = await sharp(conteudo, opcoes)
+    .autoOrient()
+    .resize(LADO_VARIANTE_PDV, LADO_VARIANTE_PDV, { fit: 'inside', withoutEnlargement: true })
+    .webp({ quality: 80, effort: 4 })
+    .toBuffer({ resolveWithObject: true });
+  return {
+    conteudo: data,
+    tipoMime: 'image/webp',
+    extensao: 'webp',
+    largura: info.width,
+    altura: info.height,
+  };
+}
+
+/** O limiar do preto e branco da `cupom_mono`: o cinza mais escuro que a metade vira preto. */
+export const LIMIAR_CUPOM_MONO = 128;
+
+/**
+ * A `cupom_mono` (SYNC 6.12; F3-B25): o logotipo da loja como o caixa imprime na térmica (imagem raster de 1 bit,
+ * `GS v 0`). A transparência vira **branco** (o papel), o resto vai para cinza e corta no
+ * {@link LIMIAR_CUPOM_MONO} (sem pontilhado: o logotipo é traço e texto, que o pontilhado borraria), em até
+ * {@link LARGURA_CUPOM_MONO} × {@link ALTURA_MAXIMA_CUPOM_MONO} px sem ampliar. Sai em PNG de paleta com 2 cores e 1
+ * bit por ponto (as duas cores são o preto e o branco), sem EXIF, com a compressão máxima (o logotipo tem poucos KB).
+ */
+async function varianteCupomMono(conteudo: Buffer, opcoes: OpcoesEntrada): Promise<VarianteGerada> {
+  const { data, info } = await sharp(conteudo, opcoes)
+    .autoOrient()
+    .flatten({ background: '#ffffff' })
+    .resize(LARGURA_CUPOM_MONO, ALTURA_MAXIMA_CUPOM_MONO, { fit: 'inside', withoutEnlargement: true })
+    .greyscale()
+    .threshold(LIMIAR_CUPOM_MONO)
+    .png({ palette: true, colours: 2, dither: 0, compressionLevel: 9 })
+    .toBuffer({ resolveWithObject: true });
+  return { conteudo: data, tipoMime: 'image/png', extensao: 'png', largura: info.width, altura: info.height };
 }

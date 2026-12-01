@@ -156,7 +156,8 @@ public sealed class ServicoVenda(
     RepositorioConfiguracoes configuracoes,
     RepositorioCaixa repositorioCaixa,
     ServicoCaixa? caixa = null,
-    CacheImagens? imagens = null)
+    CacheImagens? imagens = null,
+    LogotiposCupom? logotipos = null)
 {
     /// <summary>Forma Dinheiro do catálogo de demonstração (só existe nele; o terminal real usa as formas do espelho).</summary>
     public static readonly FormaPagamentoInfo Dinheiro = new(
@@ -2824,6 +2825,87 @@ public sealed class ServicoVenda(
     public void MarcarFotoEmUso(string? sha256) => imagens?.MarcarEmUso(sha256);
 
     /// <summary>
+    /// Quanto a tela da venda espera pelo download do logotipo antes de abrir (F3-B25): passado isso, abre sem esperar, e o
+    /// download segue em segundo plano para o cupom seguinte (o download tem o prazo próprio de 15 s).
+    /// </summary>
+    public static readonly TimeSpan EsperaLogotipo = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// Baixa o logotipo da loja para o cupom <b>antes de liberar vendas</b> (SYNC 6.12; F3-B25): a tela da venda chama ao
+    /// abrir. Já no cache (o mesmo sha256 do espelho), nada vai à rede; mudou (o ERP trocou o logotipo e o pull trouxe o
+    /// sha256 novo) ou falta, baixa, esperando no máximo <paramref name="espera"/> (<see cref="EsperaLogotipo"/>). Sem
+    /// internet, com a API recusando ou passado o prazo, segue sem esperar mais: o cupom sai sem o logotipo até o download
+    /// dar certo, e a venda nunca trava por ele. Só com o recurso da onda R3; nunca lança por rede ou disco.
+    /// </summary>
+    public async Task PrepararLogotipoAsync(TimeSpan? espera = null, CancellationToken ct = default)
+    {
+        try
+        {
+            if (await LogotipoDaLojaAsync(ct) is not { } logo)
+            {
+                imagens?.MarcarLogotipo(null);
+                return;
+            }
+
+            imagens!.MarcarLogotipo(logo.Sha256);
+            if (await imagens.NoDiscoAsync(logo.Url, logo.Sha256, VarianteImagem.CupomMono, ct) is not null)
+            {
+                return;
+            }
+
+            // O download não é cancelado com a tela: passado o prazo, ele continua e grava no cache para o próximo cupom.
+            var download = imagens.ObterAsync(logo.Url, logo.Sha256, VarianteImagem.CupomMono, CancellationToken.None);
+            await Task.WhenAny(download, Task.Delay(espera ?? EsperaLogotipo, ct));
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // O logotipo nunca impede a venda de abrir (SYNC 6.12): o cupom sai sem ele.
+            log.LogWarning(e, "Logotipo do cupom não preparado: a venda abre sem esperar por ele");
+        }
+    }
+
+    /// <summary>O logotipo da loja do terminal no espelho (a <c>cupom_mono</c>), ou nulo sem ele, sem o cache ou sem o recurso da onda.</summary>
+    private async Task<(string Url, string Sha256)?> LogotipoDaLojaAsync(CancellationToken ct)
+    {
+        if (imagens is null || sessao.Identidade is not { } identidade || !await RecursoDaOndaAsync(ct))
+        {
+            return null;
+        }
+
+        var loja = await consultas.DadosLojaAsync(identidade.LojaId, ct);
+        return loja is { LogotipoUrl: { } url, LogotipoSha256: { } sha256 } ? (url, sha256) : null;
+    }
+
+    /// <summary>
+    /// O logotipo do cupom (F3-B25): o sha256 que vai na marca do cupom (<see cref="LogotipoEscPos"/>), só quando a imagem já
+    /// está no disco e abre (o cupom nunca espera a rede e sai na hora, também offline). Fora do disco (o logotipo mudou
+    /// durante o dia, ou o download antes da venda não deu certo), o cupom sai sem ele e o download começa em segundo plano
+    /// para o próximo. O PNG que não abre fica registrado no log (<see cref="LogotiposCupom"/>) e o cupom sai sem ele. Só
+    /// com o recurso da onda R3; nunca lança por rede ou disco.
+    /// </summary>
+    private async Task<string?> LogotipoDoCupomAsync(DadosLojaVenda loja, CancellationToken ct)
+    {
+        if (imagens is null || logotipos is null || loja is not { LogotipoUrl: { } url, LogotipoSha256: { } sha256 }
+            || !await RecursoDaOndaAsync(ct))
+        {
+            return null;
+        }
+
+        imagens.MarcarLogotipo(sha256);
+        if (await logotipos.LerAsync(sha256, ct) is not null)
+        {
+            return sha256;
+        }
+
+        if (await imagens.NoDiscoAsync(url, sha256, VarianteImagem.CupomMono, ct) is null)
+        {
+            _ = imagens.ObterAsync(url, sha256, VarianteImagem.CupomMono, CancellationToken.None);
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// A origem do preço do item no painel (PDV 9.1; os rótulos de <c>ROTULOS_ORIGEM_PRECO</c> do shared): "ATACADO a partir
     /// de 12", "MIX a partir de 6", "PROMOCIONAL"…; nula no combo (o preço é o da regra dele).
     /// </summary>
@@ -2945,8 +3027,8 @@ public sealed class ServicoVenda(
 
     /// <summary>
     /// Cabeçalho do comprovante (PDV 19.2): razão social, CNPJ, IE, endereço e telefone da loja do espelho
-    /// <c>lojas</c> (os vazios caem na <c>empresa</c>) e a frase do rodapé da loja. A demonstração, sem a linha, usa os
-    /// dados de exemplo.
+    /// <c>lojas</c> (os vazios caem na <c>empresa</c>), a frase do rodapé da loja e o logotipo do cache (F3-B25). A
+    /// demonstração, sem a linha, usa os dados de exemplo.
     /// </summary>
     private Task<CabecalhoDocumento> CabecalhoAsync(CancellationToken ct) => CabecalhoAsync(Operador.Nome, ct);
 
@@ -2988,7 +3070,8 @@ public sealed class ServicoVenda(
             NomeOperador: nomeOperador,
             FraseRodape: loja.FraseRodape ?? FraseRodapePadrao,
             VersaoApp: VersaoApp.Atual,
-            FusoHorario: sessao.FusoHorario);
+            FusoHorario: sessao.FusoHorario,
+            LogotipoSha256: await LogotipoDoCupomAsync(loja, ct));
     }
 
     private Task<T> ExecutarAsync<T>(Func<Venda, T> acao, CancellationToken ct) => ExecutarAsync(acao, null, ct, null);

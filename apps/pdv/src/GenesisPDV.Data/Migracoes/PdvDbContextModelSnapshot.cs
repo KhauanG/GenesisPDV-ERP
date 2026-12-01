@@ -3278,6 +3278,14 @@ namespace GenesisPDV.Data.Migracoes
                         .HasColumnType("TEXT")
                         .HasColumnName("logotipo_arquivo_id");
 
+                    b.Property<string>("LogotipoSha256")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("logotipo_sha256");
+
+                    b.Property<string>("LogotipoUrl")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("logotipo_url");
+
                     b.Property<string>("Logradouro")
                         .IsRequired()
                         .HasColumnType("TEXT")

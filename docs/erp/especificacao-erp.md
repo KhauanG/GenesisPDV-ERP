@@ -2329,8 +2329,11 @@ F2-B43: o documento dizia 500 KB, o plano usa 1 MB no logotipo),
 criada, com o `<UploadArquivo>` dos dois campos (PNG, JPG ou WebP; o logotipo até 1 MB, a foto até 2 MB; o tipo
 conferido pelo conteúdo, na tela e na API). Arrastar a imagem para o quadro ou escolhê-la a envia
 (`POST /api/arquivos?destino=loja_logotipo` ou `loja_foto`, com a loja) e mostra a miniatura `pdv_256`; o id vai com a
-loja no Salvar. A API só aceita, em cada campo, um envio daquele destino e da própria loja. O caixa ainda **não
-imprime** o logotipo (a variante `cupom_mono` e a descida ao PDV ficam para depois; a dica da tela avisa).
+loja no Salvar. A API só aceita, em cada campo, um envio daquele destino e da própria loja. **Fase 3 (F3-B25; README do
+ERP › decisão 94, da API › 239):** o envio do logotipo gera também a variante `cupom_mono` (preto e branco, até 576 px),
+que desce à loja do terminal e sai no cupom do caixa (PDV 0.14.0, PDV 19.2). O logotipo enviado antes da atualização do
+sistema (a API) que gera a variante não a tem e precisa ser enviado de novo para sair no cupom; a tela lê as variantes do
+logotipo gravado e avisa só nesse caso.
 
 #### 10.3.5 Aparência [P6]
 

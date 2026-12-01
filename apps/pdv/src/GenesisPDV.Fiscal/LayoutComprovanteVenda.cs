@@ -39,6 +39,13 @@ public static class LayoutComprovanteVenda
         var quando = TimeZoneInfo.ConvertTime(venda.FinalizadaEm ?? venda.IniciadaEm, fuso);
         var p = new ConstrutorEscPos(colunas);
 
+        // O logotipo da loja (F3-B25; SYNC 6.12), centralizado acima do nome: só a referência pelo sha256, a imagem entra na
+        // hora de imprimir (o canônico da fila fica pequeno). Sem ele, o cupom sai igual ao de antes.
+        if (c.LogotipoSha256 is { } logotipo)
+        {
+            p.Logotipo(logotipo);
+        }
+
         p.Centro(c.NomeLoja.ToUpperInvariant(), negrito: true);
         p.Centro(c.RazaoSocial.ToUpperInvariant());
         if (c.Cnpj is not null || c.InscricaoEstadual is not null)

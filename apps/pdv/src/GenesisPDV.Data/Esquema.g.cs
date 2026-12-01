@@ -616,6 +616,8 @@ public static partial class EsquemaNuvem
             new("chave_pix", "varchar(77)", typeof(string), Nulo: true, Escala: null),
             new("pix_nome_recebedor", "varchar(25)", typeof(string), Nulo: true, Escala: null),
             new("pix_cidade_recebedor", "varchar(15)", typeof(string), Nulo: true, Escala: null),
+            new("logotipo_url", "text", typeof(string), Nulo: true, Escala: null, Descida: DescidaColuna.Projetada),
+            new("logotipo_sha256", "varchar(64)", typeof(string), Nulo: true, Escala: null, Descida: DescidaColuna.Projetada),
         ],
         [
             new("ck_lojas_cnpj", "cnpj ~ '^[0-9A-Z]{12}[0-9]{2}$'"),

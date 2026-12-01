@@ -161,6 +161,8 @@ public static class Inicializacao
         servicos.AddSingleton(sp => new CacheImagens(
             sp.GetRequiredService<IClienteSync>(), caminhos.PastaCacheImagens, sp.GetRequiredService<IRelogio>(),
             sp.GetRequiredService<ILogger<CacheImagens>>()));
+        // O logotipo da loja no cupom (F3-B25): lido do cache para a marca do cupom e para a impressão.
+        servicos.AddSingleton<LogotiposCupom>();
         servicos.AddSingleton<SessaoTerminal>();
         // Central do PDV (bloco G2): quem está nela, a liberação de 5 min e a auditoria do acesso.
         servicos.AddSingleton<Diagnostico.AcessoCentral>();

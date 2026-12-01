@@ -210,6 +210,19 @@ public sealed class ConstrutorEscPos
         return Alinhar(Alinhamento.Esquerda);
     }
 
+    /// <summary>
+    /// O logotipo da loja centralizado (F3-B25): só a marca com o sha256 da <c>cupom_mono</c> (<see cref="LogotipoEscPos"/>),
+    /// nunca os pontos. O <see cref="AdaptadorEscPos"/> a troca pela imagem <c>GS v 0</c> do cache na hora de imprimir, na
+    /// largura do papel de agora (a reimpressão depois de trocar o papel sai certa); o canônico da fila fica pequeno.
+    /// </summary>
+    public ConstrutorEscPos Logotipo(string sha256)
+    {
+        var marca = LogotipoEscPos.Marca(sha256);
+        Alinhar(Alinhamento.Centro);
+        _bytes.AddRange(marca);
+        return Alinhar(Alinhamento.Esquerda);
+    }
+
     public byte[] ParaBytes() => [.. _bytes];
 
     /// <summary>O texto com cada caractere de controle (U+0000–U+001F, U+007F–U+009F) trocado por espaço.</summary>

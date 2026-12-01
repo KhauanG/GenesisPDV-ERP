@@ -10,6 +10,8 @@ namespace GenesisPDV.Data.Repositorios;
 
 /// <summary>Cabeçalho do comprovante (PDV 19.2) e recebedor do PIX estático (16.7), dos espelhos <c>lojas</c> e <c>empresa</c>.</summary>
 /// <param name="Endereco">"Rua X, 123 - Centro - Curitiba/PR", montado da loja.</param>
+/// <param name="LogotipoUrl">O <c>logotipo_url</c> do espelho (a <c>cupom_mono</c>, F3-B25), nulo sem logotipo.</param>
+/// <param name="LogotipoSha256">O <c>logotipo_sha256</c> do espelho, a chave do cache local de imagens.</param>
 public sealed record DadosLojaVenda(
     string NomeLoja,
     string RazaoSocial,
@@ -20,7 +22,9 @@ public sealed record DadosLojaVenda(
     string? FraseRodape,
     string? ChavePix,
     string? PixNomeRecebedor,
-    string? PixCidadeRecebedor);
+    string? PixCidadeRecebedor,
+    string? LogotipoUrl = null,
+    string? LogotipoSha256 = null);
 
 /// <summary>Cliente do espelho <c>pessoas</c> para o F5 (PDV 14.2): só os relevantes para a loja descem (D19).</summary>
 public sealed record ClienteLocal(Guid Id, int Codigo, string Nome, string? Apelido, string? CpfCnpj, bool Ativa);
@@ -151,7 +155,9 @@ public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
             FraseRodape: string.IsNullOrWhiteSpace(loja.FraseRodapeCupom) ? null : loja.FraseRodapeCupom.Trim(),
             ChavePix: string.IsNullOrWhiteSpace(loja.ChavePix) ? null : loja.ChavePix.Trim(),
             PixNomeRecebedor: loja.PixNomeRecebedor ?? loja.RazaoSocial,
-            PixCidadeRecebedor: loja.PixCidadeRecebedor ?? municipio);
+            PixCidadeRecebedor: loja.PixCidadeRecebedor ?? municipio,
+            LogotipoUrl: loja.LogotipoUrl,
+            LogotipoSha256: loja.LogotipoSha256);
     }
 
     /// <summary>A pessoa do espelho com o documento (sem máscara), para vincular o CPF da nota ao cadastro (14.1).</summary>

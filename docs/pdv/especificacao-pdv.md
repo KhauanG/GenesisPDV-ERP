@@ -635,7 +635,9 @@ Botões: **Imprimir teste** (cabeçalho da loja, acentos `ÁÉÍÓÚÇÃÕ`, QR,
 > é oferecido (nenhum dos três o tem em modo ESC/POS). QR: nativo (`GS ( k`, modelo 2, correção M) na Epson; imagem
 > (`GS v 0`) na Bematech (o `GS ( k` dela em modo ESC/POS só tem PDF417) e na Genérica. O documento da
 > `fila_impressao` fica num formato único (CP860) e é adaptado ao modelo **na hora de imprimir**. `imprime_logotipo`,
-> código de barras no teste e `vias_comprovante_tef` ficam para depois (sem logotipo nem TEF no piloto). As chaves
+> código de barras no teste e `vias_comprovante_tef` ficam para depois (sem logotipo nem TEF no piloto; o logotipo da
+> loja sai no cupom desde o F3-B25, 19.2, sempre que a loja tem um, e o adaptador reduz a imagem mais larga que o papel da
+> impressora de agora). As chaves
 > novas são `impressora.nome_spooler`, `impressora.ip` + `impressora.porta_rede` (9100) e `impressora.porta` (COM,
 > `/dev/ttyUSBx` ou o dispositivo). O dispositivo só vale no Linux e só dentro de `/dev` (`usb/lpN`, `lpN`, `ttyUSBN`,
 > `ttyACMN`, o link pelo destino): um arquivo comum (o `pdv.db`, um backup) é recusado ao salvar e de novo antes de abrir.
@@ -3179,6 +3181,17 @@ R$ 0,00 Municipal - Fonte: IBPT/empresometro 26.1.A
         *** NÃO É DOCUMENTO FISCAL ***
            GenesisPDV v1.4.2
 ```
+
+**[LOGO]** (Fase 3, F3-B25; sincronizacao.md 6.12; README do PDV › decisão 112; D139): o logotipo da loja (ERP › Lojas ›
+Anexos), na variante `cupom_mono` (preto e branco, 1 bit por ponto), centralizado acima do nome da loja por imagem raster
+`GS v 0`; com até 576 pontos de largura no papel de 80 mm e reduzido na proporção aos 384 pontos do de 58 mm (e aos 512
+e 360 da TM-T88). O caixa o baixa ao abrir a tela da venda (antes de liberar vendas; espera no máximo 3 s, nunca
+bloqueia) e o guarda no cache de imagens; o cupom só o lê do disco, então sai com o logotipo também offline depois do
+primeiro download. Sem logotipo na loja, sem ele no cache ou com o arquivo que não abre, o cupom sai sem a linha, igual ao
+de antes. O cupom gravado na fila de impressão leva só a referência ao logotipo (o sha256), como o QR, e a imagem entra
+na hora de imprimir, na largura do papel da impressora de agora: a fila não cresce com o raster de cada cupom. Só no
+comprovante da venda (a reimpressão repete o original); o logotipo da empresa no lugar do da loja e a
+chave local `impressora.imprime_logotipo` (6.2) ficam para depois: o logotipo sai sempre que a loja tem um.
 
 Itens cancelados não aparecem (configurável `pdv.imprime_itens_cancelados`, padrão `false`). Preço de atacado, faixa
 ou mix aparece abaixo do item ("ATACADO 12+ (varejo 3,49)", "MIX LATAS 350ML 12+") e a economia depois do total (11.3.1);

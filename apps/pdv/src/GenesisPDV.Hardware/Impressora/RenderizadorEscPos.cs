@@ -5,7 +5,8 @@ namespace GenesisPDV.Hardware.Impressora;
 /// <summary>
 /// Converte bytes ESC/POS em texto (como sairia no papel), para a impressora simulada em arquivo/tela e para testes.
 /// Comandos desconhecidos são ignorados; centro e direita são aplicados na largura de colunas da impressora. Lê também
-/// o documento já adaptado (<see cref="AdaptadorEscPos"/>): a página do <c>ESC t</c>, o QR nativo e a imagem.
+/// o documento já adaptado (<see cref="AdaptadorEscPos"/>): a página do <c>ESC t</c>, o QR nativo e a imagem. A marca do
+/// logotipo do canônico (<see cref="LogotipoEscPos"/>) aparece como <see cref="MarcaImagem"/>.
 /// </summary>
 public static class RenderizadorEscPos
 {
@@ -98,15 +99,17 @@ public static class RenderizadorEscPos
                     case '(' when i + 3 < dados.Length && dados[i + 1] == (byte)'k':
                         var tamanho = dados[i + 2] | (dados[i + 3] << 8);
                         var imprimeQr = tamanho >= 2 && i + 5 < dados.Length && dados[i + 4] == QrCodeEscPos.SimboloQr && dados[i + 5] == 81;
+                        // A marca do logotipo (F3-B25; LogotipoEscPos) aparece como a imagem que o adaptador põe no lugar.
+                        var logotipo = i + 4 + tamanho <= dados.Length && LogotipoEscPos.ShaDoCorpo(dados.AsSpan(i + 4, tamanho)) is not null;
                         i += 3 + tamanho;
-                        if (imprimeQr)
+                        if (imprimeQr || logotipo)
                         {
                             if (atual.Count > 0)
                             {
                                 FecharLinha();
                             }
 
-                            linhas.Add(MarcaQrCode);
+                            linhas.Add(imprimeQr ? MarcaQrCode : MarcaImagem);
                         }
 
                         break;

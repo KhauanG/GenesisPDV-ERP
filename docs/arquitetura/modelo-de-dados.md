@@ -5087,7 +5087,7 @@ X = loja do terminal; E = `lojas.estoque_id` de X; T = o terminal. "Todas" = sem
 | Tabela | Filtro no servidor | Colunas que **não** descem / observação |
 |---|---|---|
 | `empresa` | todas (1 linha) | — |
-| `lojas` | `id = X` | Segredos (`*_cifrado`) descem como `{cifrado_para_terminal, versao_segredo}` (ECIES para `terminais_pdv.chave_publica_terminal`), uma vez por `versao_segredo` com `auditoria` `segredo_entregue`, e `null` com `HARDWARE_ALTERADO` pendente (1.10); `treino` (loja de treino, O10) não desce: só filtra as consultas do ERP |
+| `lojas` | `id = X` | Segredos (`*_cifrado`) descem como `{cifrado_para_terminal, versao_segredo}` (ECIES para `terminais_pdv.chave_publica_terminal`), uma vez por `versao_segredo` com `auditoria` `segredo_entregue`, e `null` com `HARDWARE_ALTERADO` pendente (1.10); `treino` (loja de treino, O10) não desce: só filtra as consultas do ERP; `logotipo_arquivo_id` → campos calculados `logotipo_url`/`logotipo_sha256` da variante `cupom_mono` (o logotipo do cupom, F3-B25, sincronizacao.md 6.12) |
 | `lojas_banners` | `loja_id = X and exibir_em = 'pdv_espera'` | — |
 | `caixas` | `loja_id = X` | — |
 | `estoques` | `id = E` | — |

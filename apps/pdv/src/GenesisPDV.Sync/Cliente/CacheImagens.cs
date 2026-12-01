@@ -13,9 +13,10 @@ namespace GenesisPDV.Sync.Cliente;
 /// <c>*_sha256</c>).
 /// <list type="bullet">
 /// <item><b>Nada vem da linha para o disco nem para a rede sem conferência:</b> do <c>*_url</c> só se aproveita o id do
-/// arquivo, e só no formato exato <c>/sync/arquivos/{uuid}?variante=pdv_256</c> (a rota é montada pelo
-/// <see cref="IClienteSync"/>, o token nunca vai a outro endereço); o nome local é <c>&lt;sha256&gt;.webp</c>, com o sha256
-/// conferido como 64 dígitos hexadecimais (sem caminho vindo de fora, sem path traversal).</item>
+/// arquivo, e só no formato exato <c>/sync/arquivos/{uuid}?variante=pdv_256</c> (ou <c>cupom_mono</c>, a do logotipo do
+/// cupom; a variante pedida precisa ser a da URL) — a rota é montada pelo <see cref="IClienteSync"/>, o token nunca vai a
+/// outro endereço; o nome local é <c>&lt;sha256&gt;.webp</c> (ou <c>.png</c>), com o sha256 conferido como 64 dígitos
+/// hexadecimais (sem caminho vindo de fora, sem path traversal).</item>
 /// <item><b>Integridade:</b> o download tem limite de tamanho (<see cref="LimiteBytes"/>), e o sha256 do conteúdo precisa
 /// ser o da linha antes de gravar. A gravação é num temporário da mesma pasta, trocado de uma vez pelo nome final: nunca
 /// fica meia imagem com o nome certo.</item>
@@ -28,6 +29,10 @@ namespace GenesisPDV.Sync.Cliente;
 /// até 90% do limite, nunca a imagem em uso na tela (<see cref="MarcarEmUso"/>) nem a que acabou de chegar.</item>
 /// <item>A imagem do disco é conferida pelo sha256 a cada uso: a corrompida (disco, cópia pela metade) é apagada e baixada de
 /// novo. A que confere mas não abre como imagem fica com a tela, que mostra o placeholder.</item>
+/// <item><b>Logotipo da loja no cupom</b> (Fase 3, F3-B25; README › decisão 112): a variante <c>cupom_mono</c> (PNG de 1
+/// bit) pelo <c>logotipo_url</c>/<c>logotipo_sha256</c> do espelho <c>lojas</c>, na mesma pasta como
+/// <c>&lt;sha256&gt;.png</c>. O cupom só o lê do disco (<see cref="NoDiscoAsync"/>, nunca espera a rede); o download é
+/// antes de liberar vendas. O descarte LRU nunca apaga o logotipo em uso (<see cref="MarcarLogotipo"/>).</item>
 /// </list>
 /// </summary>
 public sealed partial class CacheImagens(
@@ -43,8 +48,6 @@ public sealed partial class CacheImagens(
 
     public static readonly TimeSpan EsperaAposFalha = TimeSpan.FromMinutes(10);
 
-    private const string Extensao = ".webp";
-
     private readonly ILogger _log = log ?? NullLogger<CacheImagens>.Instance;
     private readonly SemaphoreSlim _vagas = new(DownloadsSimultaneos, DownloadsSimultaneos);
     private readonly ConcurrentDictionary<string, DateTimeOffset> _falhas = new(StringComparer.Ordinal);
@@ -55,6 +58,9 @@ public sealed partial class CacheImagens(
 
     /// <summary>O sha256 da imagem que a tela mostra agora (<see cref="MarcarEmUso"/>): o descarte nunca a apaga.</summary>
     private volatile string? _emUso;
+
+    /// <summary>O sha256 do logotipo do cupom (<see cref="MarcarLogotipo"/>): o descarte nunca o apaga.</summary>
+    private volatile string? _logotipo;
 
     public string Pasta { get; } = pasta;
 
@@ -67,28 +73,78 @@ public sealed partial class CacheImagens(
     /// </summary>
     public void MarcarEmUso(string? sha256) => _emUso = sha256 is not null && FormatoSha256().IsMatch(sha256) ? sha256 : null;
 
-    [GeneratedRegex("^/sync/arquivos/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\\?variante=pdv_256$", RegexOptions.CultureInvariant)]
+    /// <summary>O logotipo que o cupom imprime (F3-B25), ou nulo sem logotipo: o descarte LRU o preserva.</summary>
+    public void MarcarLogotipo(string? sha256) => _logotipo = sha256 is not null && FormatoSha256().IsMatch(sha256) ? sha256 : null;
+
+    [GeneratedRegex("^/sync/arquivos/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\\?variante=(pdv_256|cupom_mono)$", RegexOptions.CultureInvariant)]
     private static partial Regex FormatoUrl();
 
     [GeneratedRegex("^[0-9a-f]{64}$", RegexOptions.CultureInvariant)]
     private static partial Regex FormatoSha256();
 
-    /// <summary>O id do arquivo de um <c>*_url</c> do pull, só no formato estável da API (SYNC 6.12); outro texto = nulo.</summary>
-    public static Guid? IdDaUrl(string? url) =>
-        url is not null && FormatoUrl().Match(url) is { Success: true } m ? Guid.Parse(m.Groups[1].Value) : null;
-
-    /// <summary>Caminho local de um sha256 válido (64 hexadecimais em minúsculas); outro texto = nulo.</summary>
-    public string? CaminhoLocal(string? sha256) =>
-        sha256 is not null && FormatoSha256().IsMatch(sha256) ? Path.Combine(Pasta, sha256 + Extensao) : null;
+    /// <summary>
+    /// O id do arquivo de um <c>*_url</c> do pull, só no formato estável da API e na variante pedida (SYNC 6.12; a
+    /// <c>pdv_256</c> sem ela); outro texto = nulo.
+    /// </summary>
+    public static Guid? IdDaUrl(string? url, VarianteImagem? variante = null) =>
+        url is not null && FormatoUrl().Match(url) is { Success: true } m
+                        && m.Groups[2].Value == (variante ?? VarianteImagem.Pdv256).Nome
+            ? Guid.Parse(m.Groups[1].Value)
+            : null;
 
     /// <summary>
-    /// O arquivo local da imagem (baixando se faltar), ou nulo quando não há imagem, os campos não estão no formato, ou o
-    /// download falhou. Nunca lança por rede, API ou disco.
+    /// Caminho local de um sha256 válido (64 hexadecimais em minúsculas), com a extensão da variante (a <c>.webp</c> da
+    /// <c>pdv_256</c> sem ela); outro texto = nulo.
     /// </summary>
-    public async Task<string?> ObterAsync(string? url, string? sha256, CancellationToken ct = default)
+    public string? CaminhoLocal(string? sha256, VarianteImagem? variante = null) =>
+        sha256 is not null && FormatoSha256().IsMatch(sha256)
+            ? Path.Combine(Pasta, sha256 + (variante ?? VarianteImagem.Pdv256).Extensao)
+            : null;
+
+    /// <summary>
+    /// O arquivo local da imagem do catálogo (<c>pdv_256</c>, baixando se faltar), ou nulo quando não há imagem, os campos
+    /// não estão no formato, ou o download falhou. Nunca lança por rede, API ou disco.
+    /// </summary>
+    public Task<string?> ObterAsync(string? url, string? sha256, CancellationToken ct = default) =>
+        ObterAsync(url, sha256, VarianteImagem.Pdv256, ct);
+
+    /// <summary>
+    /// O arquivo local da imagem só se ela já está no disco e confere com o sha256 (renova a data do LRU), sem rede: o
+    /// cupom nunca espera um download (F3-B25). Nulo sem imagem, fora do formato ou fora do disco. Nunca lança por disco.
+    /// </summary>
+    public async Task<string?> NoDiscoAsync(string? url, string? sha256, VarianteImagem variante, CancellationToken ct = default)
     {
-        var id = IdDaUrl(url);
-        var destino = CaminhoLocal(sha256);
+        ArgumentNullException.ThrowIfNull(variante);
+        var destino = CaminhoLocal(sha256, variante);
+        if (IdDaUrl(url, variante) is null || destino is null)
+        {
+            return null;
+        }
+
+        return await UsarDoDiscoAsync(destino, sha256!, ct).ConfigureAwait(false) ? destino : null;
+    }
+
+    /// <summary>
+    /// O mesmo <see cref="NoDiscoAsync(string?, string?, VarianteImagem, CancellationToken)"/> só pelo sha256, sem a URL:
+    /// a impressão do logotipo, que tem só o sha256 da marca do cupom (F3-B25). O arquivo é conferido pelo conteúdo do mesmo
+    /// jeito; nunca vai à rede.
+    /// </summary>
+    public async Task<string?> NoDiscoAsync(string? sha256, VarianteImagem variante, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(variante);
+        var destino = CaminhoLocal(sha256, variante);
+        return destino is not null && await UsarDoDiscoAsync(destino, sha256!, ct).ConfigureAwait(false) ? destino : null;
+    }
+
+    /// <summary>
+    /// O arquivo local da imagem na <paramref name="variante"/> (baixando se faltar), ou nulo quando não há imagem, os
+    /// campos não estão no formato, ou o download falhou. Nunca lança por rede, API ou disco.
+    /// </summary>
+    public async Task<string?> ObterAsync(string? url, string? sha256, VarianteImagem variante, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(variante);
+        var id = IdDaUrl(url, variante);
+        var destino = CaminhoLocal(sha256, variante);
         if (id is null || destino is null)
         {
             return null;
@@ -113,7 +169,7 @@ public sealed partial class CacheImagens(
                 return destino;
             }
 
-            var baixado = await cliente.BaixarArquivoAsync(id.Value, etag: null, LimiteBytes, ct).ConfigureAwait(false);
+            var baixado = await cliente.BaixarArquivoAsync(id.Value, variante, etag: null, LimiteBytes, ct).ConfigureAwait(false);
             if (baixado.Conteudo is not { Length: > 0 } conteudo)
             {
                 return Falhou(sha256!, "a API não mandou o conteúdo");
@@ -230,6 +286,7 @@ public sealed partial class CacheImagens(
                 var arquivos = Imagens().OrderBy(f => f.LastWriteTimeUtc).ThenBy(f => f.Name, StringComparer.Ordinal).ToList();
                 var total = arquivos.Sum(f => f.Length);
                 var emUso = _emUso;
+                var logotipo = _logotipo;
                 var apagadas = 0;
                 foreach (var arquivo in arquivos)
                 {
@@ -239,7 +296,7 @@ public sealed partial class CacheImagens(
                     }
 
                     var sha = Path.GetFileNameWithoutExtension(arquivo.Name);
-                    if (sha == recemBaixada || sha == emUso)
+                    if (sha == recemBaixada || sha == emUso || sha == logotipo)
                     {
                         continue;
                     }
@@ -269,12 +326,17 @@ public sealed partial class CacheImagens(
         }
     }
 
-    /// <summary>As imagens da pasta (só os nomes <c>&lt;sha256&gt;.webp</c>: o temporário de um download em andamento fica).</summary>
+    /// <summary>
+    /// As imagens da pasta (só os nomes <c>&lt;sha256&gt;.webp</c> e <c>&lt;sha256&gt;.png</c>: o temporário de um download em
+    /// andamento fica).
+    /// </summary>
     private IEnumerable<FileInfo> Imagens()
     {
         var pasta = new DirectoryInfo(Pasta);
         return pasta.Exists
-            ? pasta.EnumerateFiles("*" + Extensao).Where(f => FormatoSha256().IsMatch(Path.GetFileNameWithoutExtension(f.Name)))
+            ? pasta.EnumerateFiles()
+                .Where(f => VarianteImagem.Todas.Any(v => string.Equals(f.Extension, v.Extensao, StringComparison.Ordinal))
+                            && FormatoSha256().IsMatch(Path.GetFileNameWithoutExtension(f.Name)))
             : [];
     }
 

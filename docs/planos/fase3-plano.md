@@ -1260,6 +1260,16 @@ corpo do PR-17.
   sem a imagem, o cupom sai igual a hoje.
 - **Pronto:** o cupom do caixa de teste sai com o logotipo da loja, inclusive offline depois do primeiro download.
 - **Depende de:** F3-B7.
+- [**Feito no F3-B25** (README da API › decisão 239, do PDV › 112, do ERP › 94): a `cupom_mono` é **uma variante só**, de
+  até 576 × 288 px (o papel de 58 mm reduz na hora de imprimir, no adaptador), PNG de paleta de 1 bit com a
+  transparência em branco e o limiar 128 sem pontilhado; os campos calculados da loja descem no `configuracao`. A coluna
+  nova do espelho não foi para a `FaseTres` (ela e três migrações seguintes já estavam commitadas): entrou na migração EF
+  `LogotipoLoja`, da mesma release, que zera a versão da loja e o cursor do `configuracao` (na atualização do 0.13.0 as
+  duas rodam juntas, então a volta do cursor continua uma só). "Antes de liberar vendas" é ao abrir a tela da venda,
+  esperando no máximo 3 s; o cupom lê só do disco e a fila de impressão guarda só a referência ao logotipo (o sha256),
+  trocada pela imagem na hora de imprimir, como o QR. O PDV lê o PNG de 1 bit sem biblioteca nova (`ImagemMonocromatica`). O
+  logotipo enviado antes do bloco é enviado de novo pelo ERP (a tela avisa quando o logotipo gravado não tem a
+  `cupom_mono`). A matriz `compatibilidade.sh` com o `pdv-v0.13.0` rodou (o pull da loja mudou). Os pontos em aberto estão na D139 (padrão até a confirmação do dono).]
 
 #### F3-B26 – Consulta de preço (Ctrl+L) e tabela de preços (Ctrl+P) (PDV 27.1, 27.2)
 - **Tamanho:** M · **Rigor:** enxuto (consulta só de leitura)

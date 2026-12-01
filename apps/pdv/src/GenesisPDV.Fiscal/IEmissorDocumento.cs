@@ -3,6 +3,11 @@ using GenesisPDV.Core.Vendas;
 namespace GenesisPDV.Fiscal;
 
 /// <summary>Dados de cabeçalho/rodapé do comprovante (vêm de <c>empresa</c>, <c>lojas</c> e da sessão).</summary>
+/// <param name="LogotipoSha256">
+/// O logotipo da loja no topo do cupom (F3-B25; SYNC 6.12): o sha256 da <c>cupom_mono</c> que já está no cache local. O
+/// cupom leva só a referência (<see cref="Hardware.Impressora.LogotipoEscPos"/>), e a imagem entra na hora de imprimir;
+/// nulo = o cupom sai sem ele, igual ao de antes.
+/// </param>
 public sealed record CabecalhoDocumento(
     string NomeLoja,
     string RazaoSocial,
@@ -14,7 +19,8 @@ public sealed record CabecalhoDocumento(
     string? FraseRodape = null,
     string TituloRecibo = "COMPROVANTE DE VENDA",
     string VersaoApp = "0.1.0",
-    string FusoHorario = Core.Comum.DiaOperacional.FusoPadrao);
+    string FusoHorario = Core.Comum.DiaOperacional.FusoPadrao,
+    string? LogotipoSha256 = null);
 
 /// <param name="StatusFiscal">Valor para <c>vendas.status_fiscal</c>.</param>
 /// <param name="Impressao">Documento pronto para a impressora (ESC/POS), que vai para a <c>fila_impressao</c>.</param>

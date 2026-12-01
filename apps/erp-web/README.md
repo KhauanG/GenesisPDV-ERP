@@ -1702,6 +1702,15 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     regra da API). **Vendas** (`Vendas.tsx`): o filtro "Peso digitado" ("Só com peso digitado", `pesoDigitado=true`) e,
     no detalhe, as marcas "Peso digitado" e "Etiqueta de balança" no item. Testes: `Vendas.test.tsx` (o filtro e as
     marcas), `Produtos.test.tsx` (o PLU com o código 5), `Configuracoes.test.tsx` (o 6 + 6 sem gravar e o 6 + 5 gravado).
+94. **A dica do logotipo da loja diz que ele sai no cupom** (Fase 3, F3-B25; SYNC 6.12; README da API › decisão 239,
+    README do PDV › decisão 112; D139). Lojas › Anexos: a dica do Logotipo deixa de dizer que "a impressão no caixa
+    entra numa próxima versão" e passa a dizer que ele sai no cupom do caixa em preto e branco (PDV 0.14.0 ou mais
+    novo). Quem gera a variante `cupom_mono` é a API, no envio: o marco é a atualização do sistema (a API), não a versão
+    do caixa, e o logotipo enviado antes dela não a tem. Em vez de uma frase fixa na dica, a tela lê as `variantes` do
+    logotipo gravado (`GET /api/arquivos/:id`, `useInfoArquivo`; o envio pela tela já guarda a resposta, sem pedir de
+    novo) e avisa só quando falta a `cupom_mono`: "Este logotipo foi enviado antes da atualização do sistema que o leva
+    ao cupom e não sai no cupom do caixa: envie-o de novo". Nada mais muda na tela. Teste: `Lojas.test.tsx` (a dica
+    nova; o aviso com o logotipo sem a `cupom_mono` e a falta dele com a variante ou logo depois do envio).
 
 ## O que ainda não foi feito (Fase 0)
 

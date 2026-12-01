@@ -143,6 +143,15 @@ public class LojaRegistro : LinhaEspelho
     public string? ChavePix { get; set; }
     public string? PixNomeRecebedor { get; set; }
     public string? PixCidadeRecebedor { get; set; }
+
+    /// <summary>
+    /// Campo calculado do pull (Fase 3, F3-B25; SYNC 6.12): caminho estável do logotipo da loja na variante
+    /// <c>cupom_mono</c> (PNG de 1 bit), nulo sem logotipo ou com o logotipo enviado antes da variante.
+    /// </summary>
+    public string? LogotipoUrl { get; set; }
+
+    /// <summary>Campo calculado do pull: sha256 da <c>cupom_mono</c>, a chave do cache local de imagens.</summary>
+    public string? LogotipoSha256 { get; set; }
 }
 
 /// <summary><c>lojas_banners</c>: Banners da tela de espera do PDV (<c>exibir_em = pdv_espera</c>).</summary>

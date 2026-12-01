@@ -5358,3 +5358,61 @@ reimpresso continua o original, com o número do caixa.
      LRU que preserva a em uso e a recém-baixada, mesmo acima do limite; a data renovada a cada uso; a corrompida
      baixada de novo e, sem internet, nula e apagada), `CatalogoRotulosConfiguracaoTests`/`CicloOnlineTests` (as chaves)
      e o `ContratosEventosTests` (a `limite_valor` dos dois lados).
+112. **Logotipo da loja no cupom** (Fase 3, F3-B25; SYNC 6.12; README da API › decisão 239; os pontos em aberto na D139,
+     padrão até a confirmação do dono). Migração EF `LogotipoLoja` (sem pacote NuGet novo; vai às lojas na R3, 0.14.0).
+     - **Espelho** (`LojaRegistro.LogotipoUrl`/`LogotipoSha256`; `Esquema.g.cs` regenerado): os campos calculados da loja
+       no `configuracao`, com a variante `cupom_mono`. Não deu para levar a coluna à `FaseTres` (o plano pedia, mas ela e
+       três migrações seguintes já estão commitadas com os Designer delas): a `LogotipoLoja` vai na mesma release, roda
+       junto na atualização do 0.13.0 e zera a versão local da loja e o cursor do `configuracao` (o PDV anterior descartou
+       a coluna e a linha não ganha versão nova só por ela, como a `FaseDois` fez com as marcas). Na prática, a volta do
+       cursor do `configuracao` continua uma só (a da `FaseTres` é a mesma).
+     - **Download** (`CacheImagens`, `VarianteImagem`; `IClienteSync.BaixarArquivoAsync` agora com a variante): a
+       `cupom_mono` pela rota montada do id (`?variante=cupom_mono`, só se a URL da linha for dessa variante), `Content-Type`
+       fixo `image/png`, o sha256 conferido antes de gravar `<sha256>.png` na mesma pasta das fotos. **Antes de liberar
+       vendas**: a tela da venda, ao abrir (`ShellViewModel.IrParaVendaAsync` → `ServicoVenda.PrepararLogotipoAsync`),
+       confere o logotipo do espelho; no cache (o mesmo sha256), nada vai à rede; mudou ou falta, baixa, esperando no
+       máximo 3 s (`EsperaLogotipo`; o download segue em segundo plano). Sem internet, com a API recusando ou passado o
+       prazo, a tela abre sem esperar mais: nunca bloqueia. O descarte LRU conta o PNG e **nunca apaga o logotipo**
+       marcado (`MarcarLogotipo`).
+     - **Cupom** (`LayoutComprovanteVenda`; `CabecalhoDocumento.LogotipoSha256`): o logotipo vem **só do disco**
+       (`LogotiposCupom`, pelo `CacheImagens.NoDiscoAsync`), nunca esperando a rede, e sai centralizado acima do nome da
+       loja. **O canônico da fila leva só a referência**, como o QR (`GS ( k`, expandido na hora de imprimir): a marca do
+       `LogotipoEscPos` (um `GS ( k` de `cn` privado `0xE0`, `fn` `L`, com o sha256 em 64 hexadecimais; 77 bytes com o
+       alinhamento) no lugar dos pontos. Assim a `fila_impressao`, que guarda cada cupom para a reimpressão e não tem
+       purga (a retenção de 7 dias da MD 4.4.8 não foi implementada), não cresce os ~14–20 KB de raster por cupom (uns 7 MB
+       por dia a 500 vendas, ~2,5 GB por ano no `pdv.db` e em cada backup); o cupom continua com ~1–1,5 KB. Na impressora
+       real (`ImpressoraDoTerminal` → `ImpressoraEscPos`), o `AdaptadorEscPos` troca a marca pela imagem raster `GS v 0`
+       do cache, em blocos de 128 linhas, **na largura do papel da impressora de agora**
+       (`ConfiguracaoImpressora.LarguraImpressaoPontos`: a reimpressão depois de trocar o papel sai certa); sem a imagem
+       no cache (o logotipo antigo que o descarte LRU apagou depois de uma troca), o cupom sai sem ele. A impressora
+       simulada grava o canônico, e a visualização mostra `[imagem]` no lugar da marca. A marca só entra no cupom quando a
+       imagem já está no disco e abre; fora do disco (o logotipo mudou durante o dia, ou o download antes da venda
+       falhou), o cupom sai sem ela e o download começa para o próximo. Sem logotipo, sem o recurso ou sem a imagem, os
+       bytes do cupom são os de antes. Só o comprovante da venda (a reimpressão repete o original, com o logotipo do
+       sha256 gravado nele); abertura, fechamento, sangria, reforço, o QR do PIX e os recibos seguem sem ele.
+     - **Leitura em memória** (`LogotiposCupom`, singleton): guarda só o resultado definitivo do último sha256 — a imagem
+       lida, ou o PNG fora do formato (`FormatException`, que não muda relendo). A falha passageira de leitura
+       (`IOException`/`UnauthorizedAccessException`: o antivírus ou o indexador do Windows segurando o arquivo) não fica
+       guardada: aquele cupom sai sem o logotipo e o próximo lê de novo.
+     - **PNG de 1 bit sem biblioteca** (`ImagemMonocromatica`, no Hardware): lê só o formato da `cupom_mono` — 1 bit por
+       ponto, cinza (0 = preto) ou paleta de até 2 cores (a de luminância abaixo da metade é preta), sem entrelaçamento,
+       os 5 filtros de linha do PNG, até 576 × 576 pontos, os dados descomprimidos só até o tamanho esperado; qualquer
+       outra coisa é `FormatException` (o cupom sai sem o logotipo e o log registra). O CRC não é conferido: a
+       integridade é o sha256 do cache. **Larguras**: a variante tem até 576 pontos (80 mm, 48 colunas); no papel de
+       58 mm (32 colunas, 384 pontos), na TM-T88 (42/30 colunas, 512/360 pontos), a imagem é reduzida na proporção, cada
+       ponto novo preto quando pelo menos metade da área que ele cobre era preta (`Reduzir`), na hora de imprimir.
+     - **Portão da onda R3** (até o F3-B30): o download e a impressão só com o recurso; sem ele, o cupom do 0.13.0.
+     Testes: `LogotipoCupomTests` (Fiscal: a fixture da API `packages/shared/testes/imagens/logotipo.cupom_mono.png` lida
+     ponto a ponto igual aos pontos que o sharp lê dela; os 5 filtros em cinza e em paleta; as recusas — 8 bits,
+     entrelaçado, filtro 5, 577 de largura ou de altura, paleta ausente, dados cortados —; a redução a 384 e os blocos
+     `GS v 0`; o cupom com só a marca no topo — 77 bytes a mais, nenhum ponto — e, sem ela, com os mesmos bytes de antes;
+     o adaptador que troca a marca pela imagem na largura do papel de agora, 80 ou 58 mm, e por nada sem a imagem),
+     `LogotipoCupomTelasTests` (o download ao abrir a tela da venda e o cupom com o logotipo sem internet depois do
+     primeiro download; o ERP tirando o logotipo com o PNG ainda no cache e já impresso: o cupom de antes; sem internet e
+     sem cache, a tela abre e o cupom sai sem ele; sem logotipo na loja, nada a baixar; a impressora de rede no papel de
+     58 mm recebendo a imagem de 384 pontos com a fila guardando só a marca; sem o recurso da onda, nem download nem
+     logotipo, mesmo no cache), `LogotiposCupomTests` (a falha passageira de leitura não guardada e o próximo cupom
+     lendo de novo; o PNG fora do formato guardado), `CacheImagensTests` (a
+     `cupom_mono` em PNG, o disco que atende o cupom sem rede, a variante da URL e o tipo da variante conferidos, o LRU
+     que preserva o logotipo marcado) e `MigracaoLogotipoLojaTests` (sobre o 0.13.0 e sobre o banco com a `FaseTres`: a
+     versão da loja e o cursor do `configuracao` a 0, os outros fluxos e a carga inicial como estavam).

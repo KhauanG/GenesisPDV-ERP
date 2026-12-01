@@ -197,6 +197,48 @@ public sealed class CacheImagensTests : IDisposable
         Assert.Empty(api.Envios);
     }
 
+    /// <summary>Um "PNG" inventado para a <c>cupom_mono</c>: o cache só confere o sha256 (quem abre é o cupom).</summary>
+    private static readonly byte[] Png = [0x89, .. "PNG"u8, 0x0D, 0x0A, 0x1A, 0x0A, .. Enumerable.Range(0, 100).Select(i => (byte)(255 - i))];
+
+    private static readonly string ShaPng = Convert.ToHexStringLower(SHA256.HashData(Png));
+
+    private static readonly string UrlCupom = $"/sync/arquivos/{Arquivo:D}?variante=cupom_mono";
+
+    [Fact]
+    public async Task Logotipo_do_cupom_baixa_a_cupom_mono_em_png_e_so_o_disco_atende_o_cupom()
+    {
+        var (cache, api, _) = Montar(_ => Imagem(Png, tipo: "image/png", etag: ShaPng));
+
+        // Antes do download, o disco não tem: o cupom não espera a rede.
+        Assert.Null(await cache.NoDiscoAsync(UrlCupom, ShaPng, VarianteImagem.CupomMono, Ct));
+        Assert.Empty(api.Envios);
+
+        var caminho = await cache.ObterAsync(UrlCupom, ShaPng, VarianteImagem.CupomMono, Ct);
+
+        Assert.Equal(Path.Combine(_pasta, $"{ShaPng}.png"), caminho);
+        Assert.Equal($"https://api.exemplo/sync/arquivos/{Arquivo:D}?variante=cupom_mono", Assert.Single(api.Envios).RequestUri!.ToString());
+        Assert.Equal(caminho, await cache.NoDiscoAsync(UrlCupom, ShaPng, VarianteImagem.CupomMono, Ct));
+        Assert.Single(api.Envios);
+    }
+
+    [Fact]
+    public async Task Variante_da_url_precisa_ser_a_pedida_e_o_tipo_o_da_variante()
+    {
+        var (cache, api, _) = Montar(_ => Imagem(Png, tipo: "image/webp", etag: ShaPng));
+
+        // A URL da foto não serve ao logotipo, nem a do logotipo à foto.
+        Assert.Null(CacheImagens.IdDaUrl(Url, VarianteImagem.CupomMono));
+        Assert.Null(CacheImagens.IdDaUrl(UrlCupom));
+        Assert.Null(await cache.ObterAsync(Url, ShaPng, VarianteImagem.CupomMono, Ct));
+        Assert.Null(await cache.ObterAsync(UrlCupom, ShaPng, Ct));
+        Assert.Empty(api.Envios);
+
+        // O `image/webp` na variante do cupom é recusado (o tipo é o fixo da variante): nada no disco.
+        Assert.Null(await cache.ObterAsync(UrlCupom, ShaPng, VarianteImagem.CupomMono, Ct));
+        Assert.Single(api.Envios);
+        Assert.False(File.Exists(Path.Combine(_pasta, $"{ShaPng}.png")));
+    }
+
     [Theory]
     [InlineData("../../../../tmp/x")]
     [InlineData("ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789")]
@@ -261,7 +303,7 @@ public sealed class CacheImagensTests : IDisposable
             return r;
         });
 
-        var e = await Assert.ThrowsAsync<ErroSyncException>(() => cliente.BaixarArquivoAsync(Arquivo, null, 1024, Ct));
+        var e = await Assert.ThrowsAsync<ErroSyncException>(() => cliente.BaixarArquivoAsync(Arquivo, VarianteImagem.Pdv256, null, 1024, Ct));
         Assert.Contains("1024", e.Message, StringComparison.Ordinal);
     }
 
@@ -270,7 +312,7 @@ public sealed class CacheImagensTests : IDisposable
     {
         var (_, api, cliente) = Montar(_ => new HttpResponseMessage(HttpStatusCode.NotModified) { Headers = { ETag = new EntityTagHeaderValue($"\"{Sha}\"") } });
 
-        var r = await cliente.BaixarArquivoAsync(Arquivo, Sha, CacheImagens.LimiteBytes, Ct);
+        var r = await cliente.BaixarArquivoAsync(Arquivo, VarianteImagem.Pdv256, Sha, CacheImagens.LimiteBytes, Ct);
 
         Assert.True(r.NaoModificado);
         Assert.Null(r.Conteudo);
@@ -381,6 +423,36 @@ public sealed class CacheImagensTests : IDisposable
         _relogio.Agora = inicio.AddMinutes(10);
         Assert.NotNull(await cache.ObterAsync(UrlNumero(2), ShaNumero(2), Ct));
         Assert.Equal([$"{ShaNumero(2)}.webp"], Directory.GetFiles(_pasta).Select(Path.GetFileName));
+    }
+
+    [Fact]
+    public async Task Descarte_lru_conta_o_logotipo_e_nunca_apaga_o_marcado_do_cupom()
+    {
+        var cache = MontarComLimite(
+            r => r.RequestUri!.Query.Contains("cupom_mono", StringComparison.Ordinal)
+                ? Imagem(Png, tipo: "image/png", etag: ShaPng)
+                : Imagem(WebpNumero(Convert.ToInt32(r.RequestUri!.Segments[^1][^2..], 16))),
+            10);
+        var inicio = new DateTimeOffset(2026, 12, 1, 12, 0, 0, TimeSpan.Zero);
+        _relogio.Agora = inicio;
+        Assert.NotNull(await cache.ObterAsync(UrlCupom, ShaPng, VarianteImagem.CupomMono, Ct));
+        cache.MarcarLogotipo(ShaPng);
+        for (var n = 1; n <= 2; n++)
+        {
+            _relogio.Agora = inicio.AddMinutes(n);
+            Assert.NotNull(await cache.ObterAsync(UrlNumero(n), ShaNumero(n), Ct));
+        }
+
+        // O logotipo é o mais antigo, mas fica; a foto 1 sai.
+        Assert.Equal(
+            new[] { $"{ShaPng}.png", $"{ShaNumero(2)}.webp" }.Order(StringComparer.Ordinal),
+            Directory.GetFiles(_pasta).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal));
+
+        // Sem logotipo na loja, ele entra no descarte como qualquer imagem.
+        cache.MarcarLogotipo(null);
+        _relogio.Agora = inicio.AddMinutes(10);
+        Assert.NotNull(await cache.ObterAsync(UrlNumero(3), ShaNumero(3), Ct));
+        Assert.Equal([$"{ShaNumero(3)}.webp"], Directory.GetFiles(_pasta).Select(Path.GetFileName));
     }
 
     [Fact]

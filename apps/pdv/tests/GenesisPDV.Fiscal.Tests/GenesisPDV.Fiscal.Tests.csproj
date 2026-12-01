@@ -8,6 +8,9 @@
   <ItemGroup>
     <!-- Tabela única de casos dos validadores, a mesma do Vitest de packages/shared (MD 1.2). -->
     <None Include="..\..\..\..\packages\shared\src\validadores.casos.json" Link="validadores.casos.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- O logotipo do cupom (F3-B25): o PNG da cupom_mono gerado pela API e os pontos dele (arquivos.spec.ts da API). -->
+    <None Include="..\..\..\..\packages\shared\testes\imagens\logotipo.cupom_mono.png" Link="fixtures\imagens\logotipo.cupom_mono.png" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\..\packages\shared\testes\imagens\logotipo.cupom_mono.pontos.txt" Link="fixtures\imagens\logotipo.cupom_mono.pontos.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />
