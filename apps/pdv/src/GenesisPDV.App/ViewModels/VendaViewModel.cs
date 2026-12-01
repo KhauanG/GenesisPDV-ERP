@@ -219,6 +219,43 @@ public sealed partial class VendaViewModel : ViewModelBase
     [ObservableProperty]
     public partial string PainelDetalhe { get; set; } = string.Empty;
 
+    /// <summary>A origem do preço do item no painel ("Preço: ATACADO a partir de 12"; PDV 9.1; F3-B24); nula sem o recurso da onda.</summary>
+    [ObservableProperty]
+    public partial string? PainelOrigem { get; set; }
+
+    /// <summary>O lote do item no painel ("Lote L-B (val. 05/12/2026)"; F3-B24), com o destaque da validade.</summary>
+    [ObservableProperty]
+    public partial string? PainelLote { get; set; }
+
+    /// <summary>O lote do painel está vencido (vermelho; PDV 10.8).</summary>
+    [ObservableProperty]
+    public partial bool PainelLoteVencido { get; set; }
+
+    /// <summary>O lote do painel vence no prazo do aviso (âmbar; PDV 10.8).</summary>
+    [ObservableProperty]
+    public partial bool PainelLoteAVencer { get; set; }
+
+    /// <summary>"Estoque est.: 37 UN" ou "Combos montáveis: 4" (PDV 9.1, 29.1; com <c>pdv.exibe_estoque_busca</c>; F3-B24).</summary>
+    [ObservableProperty]
+    public partial string? PainelEstoque { get; set; }
+
+    /// <summary>A foto do produto (PDV 9.1; <c>pdv.exibe_foto_produto</c>; F3-B24); nula sem foto, com a chave desligada ou no placeholder.</summary>
+    [ObservableProperty]
+    public partial Avalonia.Media.Imaging.Bitmap? PainelFoto { get; set; }
+
+    /// <summary>
+    /// O produto tem foto, mas ela não está disponível (sem internet e fora do cache, falha no download, arquivo que não abre):
+    /// o placeholder no lugar dela, sem travar nada (SYNC 6.12).
+    /// </summary>
+    [ObservableProperty]
+    public partial bool PainelFotoPlaceholder { get; set; }
+
+    /// <summary>A consulta do painel em andamento: a resposta de um item que já não está selecionado é descartada.</summary>
+    private int _consultaPainel;
+
+    /// <summary>O sha256 da foto que o painel mostra (o mesmo item de novo não relê a imagem).</summary>
+    private string? _fotoPainelSha;
+
     [ObservableProperty]
     public partial string? Mensagem { get; set; }
 
@@ -1489,20 +1526,51 @@ public sealed partial class VendaViewModel : ViewModelBase
             throw new RegraNegocioException("Inclua itens antes de concluir a venda.");
         }
 
+        try
+        {
+            await AbrirPagamentoAsync(null);
+        }
+        catch (LimiteValorExigeLiberacaoException e)
+        {
+            PedirLiberacaoLimiteValor(e);
+        }
+    });
+
+    /// <summary>
+    /// F10 (16.1): vai ao pagamento — ou reabre a tela de pagamento da venda que já estava nele — passando antes pelo limite de
+    /// valor da venda (PDV 29.3; F3-B24) com a <paramref name="liberacaoLimite"/> do supervisor, quando houver.
+    /// </summary>
+    private async Task AbrirPagamentoAsync(LiberacaoConcedida? liberacaoLimite)
+    {
         if (ServicoVenda.Atual!.Status == StatusVenda.EmAndamento)
         {
-            await ServicoVenda.IniciarPagamentoAsync();
+            await ServicoVenda.IniciarPagamentoAsync(liberacaoLimite);
         }
         else
         {
             // A tela de pagamento reaberta (a liberação da forma negada a fechou) não mostra o "Falta" do preço parcelado sem
             // o pagamento parcelado: os preços voltam aos do F8 antes, com a auditoria (F3-B18).
             await ServicoVenda.VoltarDoPrecoParceladoAsync();
+            // A venda que voltou ao pagamento depois de uma queda (32.3) também passa pelo limite (F3-B24).
+            await ServicoVenda.ConferirLimiteValorAsync(liberacaoLimite);
             await ServicoVenda.CarregarRegrasPagamentoAsync();
         }
 
         AbrirDialogo(await DialogoPagamentoViewModel.CriarAsync(this));
-    });
+    }
+
+    /// <summary>
+    /// Venda acima de <c>pdv.limite_valor_venda</c> sem <c>pdv.venda.exceder_limite_valor</c> (PDV 29.3; D15; F3-B24): o
+    /// supervisor com a permissão libera (PIN e motivo), e o F10 segue para o pagamento com a liberação. Negada, a venda
+    /// continua na tela, como estava.
+    /// </summary>
+    public void PedirLiberacaoLimiteValor(LimiteValorExigeLiberacaoException e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        AtualizarTela();
+        MostrarMensagem(e.Message, erro: true);
+        PedirLiberacao(Core.Caixa.PermissoesPdv.ExcederLimiteValor, e.Acao, AbrirPagamentoAsync);
+    }
 
     /// <summary>F5 Cliente (PDV 14.1–14.2; O8 do dono): só quando o cliente pede; nada é perguntado no fluxo padrão.</summary>
     [RelayCommand]
@@ -2078,6 +2146,16 @@ public sealed partial class VendaViewModel : ViewModelBase
         {
             PainelDescricao = string.Empty;
             PainelDetalhe = string.Empty;
+            // O resto do painel sai depois: o AtualizarTela limpa a lista e seleciona de novo no mesmo passo, e a foto do
+            // mesmo item não pisca (a seleção nova cancela a limpeza).
+            var consulta = ++_consultaPainel;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (consulta == _consultaPainel)
+                {
+                    LimparPainel();
+                }
+            }, DispatcherPriority.Background);
             return;
         }
 
@@ -2086,6 +2164,109 @@ public sealed partial class VendaViewModel : ViewModelBase
             ? $"{value.Quantidade} no combo {value.Item.Kit!.Descricao}"
             : $"{value.Quantidade} x {value.Unitario}" + (value.Etiqueta is { } e ? $"  {e}" : string.Empty)
               + (value.Cancelado ? "  (CANCELADO)" : string.Empty);
+        _ = AtualizarPainelAsync(value);
+    }
+
+    /// <summary>
+    /// O resto do painel do item (PDV 9.1; F3-B24): a origem do preço, o lote, o estoque estimado (ou os combos montáveis) e a
+    /// foto, consultados sem travar a tela; a resposta de uma seleção já trocada é descartada. Uma falha (banco, disco) deixa o
+    /// painel só com a descrição, como antes.
+    /// </summary>
+    public async Task AtualizarPainelAsync(ItemLinhaViewModel linha)
+    {
+        ArgumentNullException.ThrowIfNull(linha);
+        var consulta = ++_consultaPainel;
+        var tituloCombo = linha.EhTituloCombo;
+        try
+        {
+            var painel = await ServicoVenda.PainelItemAsync(linha.Item, tituloCombo);
+            if (consulta != _consultaPainel)
+            {
+                return;
+            }
+
+            PainelOrigem = painel.Origem;
+            PainelLote = painel.Lote;
+            PainelLoteVencido = painel.SituacaoLote == SituacaoValidade.Vencido;
+            PainelLoteAVencer = painel.SituacaoLote == SituacaoValidade.AVencer;
+            PainelEstoque = painel.Estoque;
+
+            var foto = await ServicoVenda.FotoDoItemAsync(linha.Item, tituloCombo);
+            if (consulta != _consultaPainel)
+            {
+                return;
+            }
+
+            MostrarFoto(foto);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            if (consulta == _consultaPainel)
+            {
+                LimparPainel();
+            }
+        }
+    }
+
+    /// <summary>A foto do painel: a imagem do cache, o placeholder (tem foto e ela não abre) ou nada (sem foto, chave desligada).</summary>
+    private void MostrarFoto(FotoItem? foto)
+    {
+        if (foto is null)
+        {
+            TrocarFoto(null, null, placeholder: false);
+            return;
+        }
+
+        if (foto.Caminho is not null && foto.Sha256 == _fotoPainelSha && PainelFoto is not null)
+        {
+            ServicoVenda.MarcarFotoEmUso(foto.Sha256);
+            return;
+        }
+
+        var imagem = CarregarImagem(foto.Caminho);
+        TrocarFoto(imagem, imagem is null ? null : foto.Sha256, placeholder: imagem is null);
+    }
+
+    private void TrocarFoto(Avalonia.Media.Imaging.Bitmap? imagem, string? sha256, bool placeholder)
+    {
+        var anterior = PainelFoto;
+        PainelFoto = imagem;
+        PainelFotoPlaceholder = placeholder;
+        _fotoPainelSha = sha256;
+        ServicoVenda.MarcarFotoEmUso(sha256);
+        if (anterior is not null && !ReferenceEquals(anterior, imagem))
+        {
+            anterior.Dispose();
+        }
+    }
+
+    private void LimparPainel()
+    {
+        PainelOrigem = PainelLote = PainelEstoque = null;
+        PainelLoteVencido = PainelLoteAVencer = false;
+        TrocarFoto(null, null, placeholder: false);
+    }
+
+    /// <summary>
+    /// Abre a imagem do cache pela memória (o arquivo não fica preso: o descarte LRU pode apagá-lo); a que não abre (o
+    /// conteúdo confere com o sha256 mas não é uma imagem) vira nula, e a tela mostra o placeholder.
+    /// </summary>
+    public static Avalonia.Media.Imaging.Bitmap? CarregarImagem(string? caminho)
+    {
+        if (caminho is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            using var fluxo = new MemoryStream(File.ReadAllBytes(caminho));
+            return new Avalonia.Media.Imaging.Bitmap(fluxo);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            return null;
+        }
     }
 
     public void AtualizarTela(int? selecionar = null)

@@ -92,6 +92,9 @@ public static class CatalogoRotulosConfiguracao
         new(ChavesConfiguracao.AvisoVencimentoDias, "Aviso de vencimento + dias (lote a vencer em âmbar)", TipoRegraLoja.Inteiro, "30", AbaPdv),
         // F3-B23 (PDV 22.3, 29.3; D15): o máximo de vendas suspensas no caixa.
         new(ChavesConfiguracao.LimiteVendaEmAberto, "Limite de vendas em aberto (suspensas) por caixa", TipoRegraLoja.Inteiro, "null", AbaPdv, "sem limite"),
+        // F3-B24 (PDV 29.3, 9.1; D15, D101): o limite de valor da venda e a foto no painel do item.
+        new(ChavesConfiguracao.LimiteValorVenda, "Limite de valor de vendas PDV (acima pede supervisor)", TipoRegraLoja.Dinheiro, "null", AbaPdv, "sem limite"),
+        new(ChavesConfiguracao.ExibeFotoProduto, "Exibe foto do produto no PDV", TipoRegraLoja.Booleano, "false", AbaPdv),
         // F3-B21 (PDV 10.6): o layout da etiqueta de balança (Configurações › Geral, grupo Balança).
         new(ChavesConfiguracao.TipoBalanca, "Tipo de balança", TipoRegraLoja.Opcoes, "\"valor\"", AbaGeral, Opcoes: TiposBalanca),
         new(ChavesConfiguracao.BalancaPrefixo, "Prefixo do EAN de balança", TipoRegraLoja.Opcoes, "\"2\"", AbaGeral, Opcoes: PrefixosBalanca),

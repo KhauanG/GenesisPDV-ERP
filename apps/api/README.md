@@ -8264,6 +8264,16 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      recusado com o código 5 e aceito com o 6, o código menor que um PLU já cadastrado recusado na empresa e na loja, a
      edição com o PLU antigo; o layout 6 + 6 recusado na empresa e na loja com a outra herdada; o código interno fora da
      etiqueta e a sequência que ignora a etiqueta importada), `balanca.spec.ts` e `produtos.spec.ts` do shared.
+238. **`limite_valor` entre as ações de liberação que o caixa gera** (Fase 3, F3-B24; PDV 29.3; SYNC 9.7; D15 = F3-Q27 (A);
+     README do PDV › decisão 111; `packages/shared/src/sync/eventos.ts`, `testes/sync/eventos.conferencias.json`). O caixa
+     da R3 confere o total da venda contra `pdv.limite_valor_venda` no `F10` (e no preço parcelado, antes da maquininha);
+     acima dele, o operador sem `pdv.venda.exceder_limite_valor` passa pelo supervisor, e a liberação sobe com a ação
+     `limite_valor` (da venda toda: `item_venda_id` e `valor_pct` nulos). Ela sai de `ACOES_LIBERACAO_FASE3` (decisão 222)
+     e entra em `ACOES_LIBERACAO_VENDA`, como o `tipo_preco` (decisão 234). Nada muda no handler nem no contrato: o limite
+     é só do caixa (a nuvem não recusa venda acima dele, P6), a liberação vai no `depois` da auditoria `criar` da venda,
+     e a auditoria `limite_valor_liberado` (no catálogo desde o F3-B3) sobe no lote com o recurso da onda. Teste:
+     `venda-eventos.test.ts` (a venda v1 com a liberação `limite_valor`: aplica sem alerta, grava a liberação na auditoria
+     `criar` e baixa o estoque).
 
 ## O que ainda não foi feito (Fase 0)
 

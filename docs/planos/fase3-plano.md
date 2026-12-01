@@ -1232,6 +1232,16 @@ corpo do PR-17.
 - **Testes:** borda do limite (igual passa, um centavo acima pede), nulo, liberação negada; LRU; foto ausente, corrompida e offline.
 - **Pronto:** critério 29.4; foto e estoque com a chave ligada e nada com ela desligada.
 - **Depende de:** F3-B20, F3-B23.
+- [**Feito (F3-B24)** (README do PDV › decisão 111; README da API › decisão 238; PDV 9.1, 29.1, 29.3, 29.4; SYNC 6.12,
+  9.7): como descrito, sem migração (nem Drizzle nem EF) nem evento novo; a `limite_valor` passou às ações de liberação que
+  o caixa gera (shared e conferência). O limite confere também o total do preço parcelado antes da maquininha (o único
+  caminho que sobe o total na tela de pagamento) e a tela de pagamento reaberta; a liberação cobre a venda até o total
+  liberado. O painel mostra a origem do preço, o lote, o estoque estimado (com `pdv.exibe_estoque_busca`, a chave da
+  29.1) ou os combos montáveis, e a foto do produto com foto (placeholder sem ela); tudo isso e o limite só com o recurso
+  da onda R3. O LRU renova a data a cada uso e protege a imagem em uso e a recém-baixada; a imagem corrompida é baixada
+  de novo. A pré-carga das fotos em segundo plano (2 MB/s) fica fora: só sob demanda. O "ligar na Ice Beer" da D101 é do
+  dono, pelo ERP, depois da R3 (a chave continua com o padrão desligado). Os pontos em aberto estão na D138 (padrão até
+  a confirmação do dono).]
 
 #### F3-B25 – Logotipo da loja no cupom (SYNC 6.12)
 - **Tamanho:** M · **Rigor:** completo (envio de arquivo e endpoint)

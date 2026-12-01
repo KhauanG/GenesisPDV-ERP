@@ -79,6 +79,13 @@ public static class PermissoesPdv
     /// </summary>
     public const string PesoManual = "pdv.venda.peso_manual";
 
+    /// <summary>
+    /// Concluir a venda acima de <c>pdv.limite_valor_venda</c> (PDV 29.3; D15 = F3-Q27 (A); Fase 3, F3-B24): com ela, o
+    /// operador conclui sem PIN (a auditoria registra); sem ela (nos perfis padrão, o Operador de caixa), o PIN e o motivo
+    /// de quem tem <c>pdv.supervisor</c> e ela, e a liberação vira a linha <c>limite_valor</c> da venda.
+    /// </summary>
+    public const string ExcederLimiteValor = "pdv.venda.exceder_limite_valor";
+
     // Gestão de vendas e cancelamentos (Fase 1C, bloco C11b; PDV 13.2, 13.3, 22.1, 22.2; O6 do dono, roadmap D23).
 
     /// <summary>Cancelar a venda em andamento (13.2): fora do perfil do operador, pede o supervisor (O6).</summary>

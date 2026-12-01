@@ -228,7 +228,7 @@ export const ABA_PARAMETROS: RotuloConfiguracao[] = [
   // D15 (F3-Q27 = A, decidida pelo dono em 25/11/2026).
   r('pdv.limite_valor_venda', 'Limite de valor de vendas PDV', 'dinheiro', 'PDV', {
     ajuda:
-      'A venda com o total acima deste valor pede o supervisor ao concluir. Vazio = sem limite (o sugerido para a loja)',
+      'A venda com o total acima deste valor pede o supervisor ao concluir; igual ao limite passa. Vazio ou 0 = sem limite (o sugerido para a loja)',
   }),
   r('pdv.aviso_vencimento', 'Aviso de vencimento', 'bool', 'PDV'),
   r('pdv.aviso_vencimento_dias', 'Dias de aviso de vencimento', 'int', 'PDV'),

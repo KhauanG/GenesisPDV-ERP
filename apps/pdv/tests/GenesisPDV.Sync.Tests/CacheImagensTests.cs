@@ -113,6 +113,17 @@ public sealed class CacheImagensTests : IDisposable
 
     private static string UrlNumero(int n) => $"/sync/arquivos/{ArquivoNumero(n):D}?variante=pdv_256";
 
+    private CacheImagens MontarComLimite(Func<HttpRequestMessage, HttpResponseMessage> responder, long limite) =>
+        new(
+            new ClienteSyncHttp(
+                new HttpClient(new Handler(responder)) { BaseAddress = new Uri("https://api.exemplo/") },
+                new ConfiguracaoClienteSync("0.12.0", "windows_x64", "3f1c9a2e8b7d4c6f"),
+                _relogio,
+                new FonteTokenFixa(() => "token-de-teste")),
+            _pasta,
+            _relogio,
+            limiteCacheBytes: limite);
+
     private CacheImagens MontarPreso(HandlerPreso api) =>
         new(
             new ClienteSyncHttp(
@@ -316,5 +327,98 @@ public sealed class CacheImagensTests : IDisposable
         api.Liberar(ArquivoNumero(2));
         Assert.Equal(Path.Combine(_pasta, $"{ShaNumero(2)}.webp"), await outra.WaitAsync(TimeSpan.FromSeconds(10), Ct));
         Assert.Equal(2, api.Envios.Count);
+    }
+
+    [Fact]
+    public async Task Descarte_lru_apaga_a_menos_usada_e_preserva_a_em_uso_e_a_recem_baixada()
+    {
+        // Quatro imagens não cabem: o limite é uma a menos que as quatro juntas, e o descarte vai até 90% dele.
+        var tamanho = WebpNumero(1).Length;
+        var cache = MontarComLimite(r => Imagem(WebpNumero(Convert.ToInt32(r.RequestUri!.Segments[^1][^2..], 16))), (4 * tamanho) - 1);
+        var inicio = new DateTimeOffset(2026, 12, 1, 12, 0, 0, TimeSpan.Zero);
+        for (var n = 1; n <= 3; n++)
+        {
+            _relogio.Agora = inicio.AddMinutes(n);
+            Assert.NotNull(await cache.ObterAsync(UrlNumero(n), ShaNumero(n), Ct));
+        }
+
+        // A 1 é usada de novo (passa a ser a mais recente das três) e a 2, a mais antiga agora, está na tela.
+        _relogio.Agora = inicio.AddMinutes(10);
+        Assert.NotNull(await cache.ObterAsync(UrlNumero(1), ShaNumero(1), Ct));
+        cache.MarcarEmUso(ShaNumero(2));
+
+        _relogio.Agora = inicio.AddMinutes(20);
+        Assert.NotNull(await cache.ObterAsync(UrlNumero(4), ShaNumero(4), Ct));
+
+        // Sai só a 3 (a menos usada fora da tela): 3 imagens cabem em 90% do limite.
+        Assert.Equal(
+            new[] { 1, 2, 4 }.Select(n => $"{ShaNumero(n)}.webp").Order(StringComparer.Ordinal),
+            Directory.GetFiles(_pasta).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task Descarte_lru_nunca_apaga_a_imagem_em_uso_nem_a_recem_baixada_mesmo_acima_do_limite()
+    {
+        // Limite menor que uma imagem: depois do descarte, sobram só a da tela e a que acabou de chegar.
+        var cache = MontarComLimite(r => Imagem(WebpNumero(Convert.ToInt32(r.RequestUri!.Segments[^1][^2..], 16))), 10);
+        var inicio = new DateTimeOffset(2026, 12, 1, 12, 0, 0, TimeSpan.Zero);
+        for (var n = 1; n <= 3; n++)
+        {
+            _relogio.Agora = inicio.AddMinutes(n);
+            Assert.NotNull(await cache.ObterAsync(UrlNumero(n), ShaNumero(n), Ct));
+            if (n == 1)
+            {
+                cache.MarcarEmUso(ShaNumero(1));
+            }
+        }
+
+        Assert.Equal(
+            new[] { 1, 3 }.Select(n => $"{ShaNumero(n)}.webp").Order(StringComparer.Ordinal),
+            Directory.GetFiles(_pasta).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal));
+
+        // Fora da tela, a 1 sai no próximo descarte.
+        cache.MarcarEmUso(null);
+        _relogio.Agora = inicio.AddMinutes(10);
+        Assert.NotNull(await cache.ObterAsync(UrlNumero(2), ShaNumero(2), Ct));
+        Assert.Equal([$"{ShaNumero(2)}.webp"], Directory.GetFiles(_pasta).Select(Path.GetFileName));
+    }
+
+    [Fact]
+    public async Task Imagem_corrompida_no_disco_e_apagada_e_baixada_de_novo()
+    {
+        var (cache, api, _) = Montar(_ => Imagem(Webp));
+        Directory.CreateDirectory(_pasta);
+        var caminho = Path.Combine(_pasta, $"{Sha}.webp");
+        await File.WriteAllBytesAsync(caminho, [.. Webp.Take(50)], Ct);
+
+        Assert.Equal(caminho, await cache.ObterAsync(Url, Sha, Ct));
+        Assert.Equal(Webp, await File.ReadAllBytesAsync(caminho, Ct));
+        Assert.Single(api.Envios);
+    }
+
+    [Fact]
+    public async Task Imagem_corrompida_sem_internet_vira_nulo_e_nao_fica_no_disco()
+    {
+        var (cache, _, _) = Montar(_ => throw new HttpRequestException("sem rede"));
+        Directory.CreateDirectory(_pasta);
+        var caminho = Path.Combine(_pasta, $"{Sha}.webp");
+        await File.WriteAllBytesAsync(caminho, [0x00, 0x01], Ct);
+
+        Assert.Null(await cache.ObterAsync(Url, Sha, Ct));
+        Assert.False(File.Exists(caminho));
+    }
+
+    [Fact]
+    public async Task Usar_a_imagem_do_disco_renova_a_data_do_lru()
+    {
+        var (cache, _, _) = Montar(_ => Imagem(Webp));
+        var inicio = new DateTimeOffset(2026, 12, 1, 12, 0, 0, TimeSpan.Zero);
+        _relogio.Agora = inicio;
+        var caminho = await cache.ObterAsync(Url, Sha, Ct);
+        Assert.Equal(inicio.UtcDateTime, File.GetLastWriteTimeUtc(caminho!));
+
+        _relogio.Agora = inicio.AddDays(3);
+        Assert.Equal(caminho, await cache.ObterAsync(Url, Sha, Ct));
+        Assert.Equal(inicio.AddDays(3).UtcDateTime, File.GetLastWriteTimeUtc(caminho!));
     }
 }

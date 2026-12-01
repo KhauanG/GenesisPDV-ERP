@@ -22,14 +22,22 @@ namespace GenesisPDV.Sync.Cliente;
 /// <item><b>Offline-first:</b> <see cref="ObterAsync"/> nunca lança (salvo o cancelamento de quem chamou): sem rede, API
 /// antiga (404), imagem trocada ou corrompida, disco cheio — devolve nulo, a tela mostra o placeholder e a venda e a
 /// sincronização seguem. A falha de uma imagem espera <see cref="EsperaAposFalha"/> antes de tentar de novo.</item>
-/// <item>No máximo <see cref="DownloadsSimultaneos"/> downloads ao mesmo tempo (SYNC 6.12). O descarte LRU (500 MB) e a
-/// exibição da foto ficam para quando <c>pdv.exibe_foto_produto</c> for ligada (padrão <c>false</c>, fora da Fase 2).</item>
+/// <item>No máximo <see cref="DownloadsSimultaneos"/> downloads ao mesmo tempo (SYNC 6.12).</item>
+/// <item><b>Descarte LRU</b> (Fase 3, F3-B24; SYNC 6.12): a pasta fica em até <see cref="LimiteCacheBytes"/> (500 MB). Cada
+/// uso de uma imagem que já está no disco renova a data dela; passado o limite depois de um download, saem as menos usadas
+/// até 90% do limite, nunca a imagem em uso na tela (<see cref="MarcarEmUso"/>) nem a que acabou de chegar.</item>
+/// <item>A imagem do disco é conferida pelo sha256 a cada uso: a corrompida (disco, cópia pela metade) é apagada e baixada de
+/// novo. A que confere mas não abre como imagem fica com a tela, que mostra o placeholder.</item>
 /// </list>
 /// </summary>
-public sealed partial class CacheImagens(IClienteSync cliente, string pasta, IRelogio relogio, ILogger<CacheImagens>? log = null)
+public sealed partial class CacheImagens(
+    IClienteSync cliente, string pasta, IRelogio relogio, ILogger<CacheImagens>? log = null, long limiteCacheBytes = CacheImagens.LimiteCache)
 {
     /// <summary>Teto do download (a <c>pdv_256</c> tem 10–20 KB; o mesmo limite do endpoint na API).</summary>
     public const int LimiteBytes = 512 * 1024;
+
+    /// <summary>O tamanho máximo da pasta do cache (SYNC 6.12: 500 MB com descarte LRU).</summary>
+    public const long LimiteCache = 500L * 1024 * 1024;
 
     public const int DownloadsSimultaneos = 2;
 
@@ -40,8 +48,24 @@ public sealed partial class CacheImagens(IClienteSync cliente, string pasta, IRe
     private readonly ILogger _log = log ?? NullLogger<CacheImagens>.Instance;
     private readonly SemaphoreSlim _vagas = new(DownloadsSimultaneos, DownloadsSimultaneos);
     private readonly ConcurrentDictionary<string, DateTimeOffset> _falhas = new(StringComparer.Ordinal);
+    private readonly Lock _travaDescarte = new();
+
+    /// <summary>O total em disco conhecido (nulo = ainda não contado, ou a conta se perdeu e é refeita no próximo descarte).</summary>
+    private long? _bytesEmCache;
+
+    /// <summary>O sha256 da imagem que a tela mostra agora (<see cref="MarcarEmUso"/>): o descarte nunca a apaga.</summary>
+    private volatile string? _emUso;
 
     public string Pasta { get; } = pasta;
+
+    /// <summary>O limite da pasta (<see cref="LimiteCache"/>; menor nos testes).</summary>
+    public long LimiteCacheBytes { get; } = limiteCacheBytes > 0 ? limiteCacheBytes : LimiteCache;
+
+    /// <summary>
+    /// A imagem que a tela passou a mostrar (o painel do item, a consulta), ou nula quando nenhuma: o descarte LRU a preserva
+    /// enquanto ela estiver em uso.
+    /// </summary>
+    public void MarcarEmUso(string? sha256) => _emUso = sha256 is not null && FormatoSha256().IsMatch(sha256) ? sha256 : null;
 
     [GeneratedRegex("^/sync/arquivos/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\\?variante=pdv_256$", RegexOptions.CultureInvariant)]
     private static partial Regex FormatoUrl();
@@ -70,7 +94,7 @@ public sealed partial class CacheImagens(IClienteSync cliente, string pasta, IRe
             return null;
         }
 
-        if (File.Exists(destino))
+        if (await UsarDoDiscoAsync(destino, sha256!, ct).ConfigureAwait(false))
         {
             return destino;
         }
@@ -84,7 +108,7 @@ public sealed partial class CacheImagens(IClienteSync cliente, string pasta, IRe
         try
         {
             // Outro pedido da mesma imagem pode ter gravado enquanto este esperava a vaga.
-            if (File.Exists(destino))
+            if (await UsarDoDiscoAsync(destino, sha256!, ct).ConfigureAwait(false))
             {
                 return destino;
             }
@@ -106,6 +130,8 @@ public sealed partial class CacheImagens(IClienteSync cliente, string pasta, IRe
             try
             {
                 await File.WriteAllBytesAsync(temporario, conteudo, ct).ConfigureAwait(false);
+                // A data do LRU é a do relógio do caixa, a mesma da renovação a cada uso.
+                File.SetLastWriteTimeUtc(temporario, relogio.Agora.UtcDateTime);
                 File.Move(temporario, destino, overwrite: true);
             }
             finally
@@ -117,6 +143,7 @@ public sealed partial class CacheImagens(IClienteSync cliente, string pasta, IRe
             }
 
             _falhas.TryRemove(sha256!, out _);
+            DescartarSePassou(sha256!, conteudo.Length);
             return destino;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -132,6 +159,123 @@ public sealed partial class CacheImagens(IClienteSync cliente, string pasta, IRe
         {
             _vagas.Release();
         }
+    }
+
+    /// <summary>
+    /// A imagem já está no disco e confere com o sha256: renova a data dela (o "usado por último" do LRU) e devolve verdadeiro.
+    /// A que não confere (corrompida) é apagada, para ser baixada de novo. Nunca lança por disco (salvo o cancelamento).
+    /// </summary>
+    private async Task<bool> UsarDoDiscoAsync(string destino, string sha256, CancellationToken ct)
+    {
+        if (!File.Exists(destino))
+        {
+            return false;
+        }
+
+        try
+        {
+            var conteudo = await File.ReadAllBytesAsync(destino, ct).ConfigureAwait(false);
+            if (conteudo.Length > 0 && string.Equals(Convert.ToHexStringLower(SHA256.HashData(conteudo)), sha256, StringComparison.Ordinal))
+            {
+                File.SetLastWriteTimeUtc(destino, relogio.Agora.UtcDateTime);
+                return true;
+            }
+
+            _log.LogWarning("Imagem {Sha256} corrompida no cache: apagada para baixar de novo", sha256);
+            File.Delete(destino);
+            lock (_travaDescarte)
+            {
+                _bytesEmCache = null;
+            }
+
+            return false;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Sem conseguir ler ou renovar a data: a imagem que existe vale como está (a tela confere se ela abre).
+            return File.Exists(destino);
+        }
+    }
+
+    /// <summary>
+    /// Depois de um download (<paramref name="bytes"/> novos), o descarte LRU (SYNC 6.12): passado o
+    /// <see cref="LimiteCacheBytes"/>, apaga as imagens de data mais antiga até 90% dele, menos a <paramref name="recemBaixada"/>
+    /// e a em uso. A conta do total é feita uma vez e mantida pelos downloads; refeita a cada descarte.
+    /// </summary>
+    private void DescartarSePassou(string recemBaixada, long bytes)
+    {
+        lock (_travaDescarte)
+        {
+            try
+            {
+                if (_bytesEmCache is { } conhecido)
+                {
+                    _bytesEmCache = conhecido + bytes;
+                }
+                else
+                {
+                    _bytesEmCache = Imagens().Sum(f => f.Length);
+                }
+
+                if (_bytesEmCache <= LimiteCacheBytes)
+                {
+                    return;
+                }
+
+                var alvo = LimiteCacheBytes / 10 * 9;
+                var arquivos = Imagens().OrderBy(f => f.LastWriteTimeUtc).ThenBy(f => f.Name, StringComparer.Ordinal).ToList();
+                var total = arquivos.Sum(f => f.Length);
+                var emUso = _emUso;
+                var apagadas = 0;
+                foreach (var arquivo in arquivos)
+                {
+                    if (total <= alvo)
+                    {
+                        break;
+                    }
+
+                    var sha = Path.GetFileNameWithoutExtension(arquivo.Name);
+                    if (sha == recemBaixada || sha == emUso)
+                    {
+                        continue;
+                    }
+
+                    try
+                    {
+                        var tamanho = arquivo.Length;
+                        arquivo.Delete();
+                        total -= tamanho;
+                        apagadas++;
+                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        // Presa por outro processo: fica para o próximo descarte.
+                    }
+                }
+
+                _bytesEmCache = total;
+                _log.LogInformation("Cache de imagens passou de {Limite} bytes: {Apagadas} imagem(ns) menos usada(s) apagada(s), {Total} bytes agora",
+                    LimiteCacheBytes, apagadas, total);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                _bytesEmCache = null;
+                _log.LogInformation("Descarte do cache de imagens adiado ({Motivo})", e.Message);
+            }
+        }
+    }
+
+    /// <summary>As imagens da pasta (só os nomes <c>&lt;sha256&gt;.webp</c>: o temporário de um download em andamento fica).</summary>
+    private IEnumerable<FileInfo> Imagens()
+    {
+        var pasta = new DirectoryInfo(Pasta);
+        return pasta.Exists
+            ? pasta.EnumerateFiles("*" + Extensao).Where(f => FormatoSha256().IsMatch(Path.GetFileNameWithoutExtension(f.Name)))
+            : [];
     }
 
     private string? Falhou(string sha256, string motivo)

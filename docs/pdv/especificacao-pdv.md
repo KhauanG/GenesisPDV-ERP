@@ -1014,7 +1014,7 @@ Depois do login:
 | Barra de status (topo) | Sistema, loja, caixa, operador, vendedor da venda, indicador de conexão + contador de pendentes (seção 30.2), relógio | Alertas (certificado vencendo, sessão antiga, sangria necessária, contingência fiscal) aparecem como faixa colorida abaixo do topo |
 | Cabeçalho da venda | Número da venda, modo (Balcão/Comanda nº/Pedido nº/Delivery), tipo de preço, cliente/CPF | Vazio = "CAIXA LIVRE" em letras grandes |
 | Lista de itens | Sequência, código lido, descrição, quantidade com unidade, unitário, total; linhas de desconto/acréscimo do item; item cancelado riscado com quem/quando | Último item incluído fica selecionado e visível; setas ↑/↓ navegam; PgUp/PgDn paginam; `Home`/`End` |
-| Painel do item | Foto (se **Exibe foto do produto no PDV**), descrição, qtd × preço, origem do preço (ex.: "ATACADO a partir de 12"), estoque estimado (se **Exibe estoque na busca**), lote, alerta de vencimento | |
+| Painel do item | Foto (se **Exibe foto do produto no PDV**), descrição, qtd × preço, origem do preço (ex.: "ATACADO a partir de 12"), estoque estimado (se **Exibe estoque na busca**), lote, alerta de vencimento | No caixa desde o F3-B24 (0.14.0; README do PDV › decisão 111), só com o recurso da onda R3: a origem do preço (nenhuma no combo); o lote com ⚠ A VENCER (prazo de `pdv.aviso_vencimento_dias`) ou ⛔ VENCIDO; com **Exibe estoque na busca** (`pdv.exibe_estoque_busca`, terminal real) o estoque estimado da 29.1 ("Estoque est.: 29 UN") ou, na linha do combo, os **combos montáveis** (29.1); com `pdv.exibe_foto_produto` (D101), a foto do produto que tem foto (no combo, a do combo), do cache local (SYNC 6.12), e o placeholder "Foto indisponível" quando ela não está no cache sem internet, falhou ou não abre (nunca trava a venda); chave desligada ou produto sem foto, nada |
 | Totais | Itens (qtd de linhas não canceladas e soma das quantidades), subtotal, descontos, acréscimos, taxa de serviço/entrega, **TOTAL** em fonte grande | |
 | Campo de código | Entrada única de itens (seção 10.1); mostra o multiplicador pendente | Sempre com foco na tela de venda |
 | Rodapé de atalhos | Atalhos habilitados na ordem da tabela de atalhos (seção 28) | `F1` lista todos. Versão 0.9.1: **botões clicáveis** (padrão; `tela.barra_funcoes`, 6.8) |
@@ -4016,7 +4016,8 @@ saldo_estimado = saldos_estoque.quantidade (baixado, com versao V)
   - Serviço avulso e produtos sem controle de estoque nunca bloqueiam.
   - Offline: o saldo pode estar defasado; com `pdv.bloqueio_estoque_offline` (nuvem, padrão **desligado**) o bloqueio vale
     também offline; desligado, offline vira só aviso (evita parar a loja por saldo velho).
-- **Exibe estoque na busca**: coluna de estoque estimado na pesquisa (F2), na consulta de preço e no painel do item.
+- **Exibe estoque na busca**: coluna de estoque estimado na pesquisa (F2), na consulta de preço e no painel do item (no
+  painel desde o F3-B24, com os combos montáveis na linha do combo; a mesma conta da inclusão, com as suspensas).
 
 ### 29.2 Estoque mínimo
 
@@ -4027,7 +4028,7 @@ relatórios/alertas de reposição.
 
 | Limite | Origem | Regra no PDV | Fase |
 |---|---|---|---|
-| **Limite de Valor de Vendas PDV** | Parâmetros | Valor máximo do **total de uma venda**. Acima → ao concluir, exige liberação `pdv.venda.exceder_limite_valor`. 0/vazio = sem limite | PDV-2 |
+| **Limite de Valor de Vendas PDV** | Parâmetros | Valor máximo do **total de uma venda** (depois dos descontos, inclusive o dos cascos, e dos acréscimos; igual passa). Acima → ao concluir (`F10`), exige liberação `pdv.venda.exceder_limite_valor`: o operador com a permissão segue sem PIN (auditoria `limite_valor_liberado`); sem ela, o supervisor libera (linha `limite_valor` da venda toda). A liberação vale até o total liberado; o aumento acima dele (item novo, preço parcelado antes da maquininha) pede de novo. Chave `pdv.limite_valor_venda` (D15): 0/vazio = sem limite; no caixa desde o F3-B24 (0.14.0), só com o recurso da onda R3 | PDV-2 |
 | **Limite Venda em Aberto** | Parâmetros | Quantidade máxima de vendas **suspensas/em aberto** simultâneas neste terminal (seção 22.3). Ao atingir: "Limite de vendas em aberto (3) atingido — recupere ou cancele uma". Chave `pdv.limite_venda_em_aberto` (D15): nulo = sem limite (padrão), 0 = não deixa suspender; no caixa desde o F3-B23 (0.14.0) | PDV-2 |
 | **Valor limite para bloquear PDV e fazer sangria** | Parâmetros | Seção 20.4 | PDV-1 |
 | **Limite de Desconto %** | Usuário | Seção 12.3 | PDV-1 |
@@ -4044,7 +4045,8 @@ relatórios/alertas de reposição.
 - [ ] Com Bloqueia venda sem estoque ligada, saldo 2 e venda de 3 exige supervisor (online).
 - [ ] Duas vendas offline de 1 unidade baixam o saldo estimado local de 5 para 3 antes de sincronizar.
 - [ ] Após o push e o pull, o saldo estimado coincide com o saldo da nuvem.
-- [ ] Venda acima do Limite de Valor de Vendas PDV exige liberação ao concluir.
+- [x] Venda acima do Limite de Valor de Vendas PDV exige liberação ao concluir (F3-B24: `LimiteValorTests`,
+  `LimiteValorTelasTests`; igual ao limite passa, um centavo acima pede).
 
 ---
 

@@ -98,6 +98,8 @@ public static partial class DescritorAuditoria
         // sobem só com o recurso da onda.
         new("venda_suspensa", GrupoAuditoria.Vendas, "suspendeu uma venda", "Venda suspensa"),
         new("venda_recuperada", GrupoAuditoria.Vendas, "recuperou uma venda interrompida ou suspensa", "Venda recuperada"),
+        // F3-B24 (PDV 29.3): a venda acima do limite de valor concluída com a liberação ou a permissão, só com o recurso da onda.
+        new("limite_valor_liberado", GrupoAuditoria.Vendas, "concluiu uma venda acima do limite de valor", "Limite de valor liberado"),
         new("idade_confirmada", GrupoAuditoria.Vendas, "confirmou a idade do cliente", "Idade confirmada"),
         new("idade_recusada", GrupoAuditoria.Vendas, "recusou a venda pela idade", "Idade recusada"),
         new("horario_restrito_liberado", GrupoAuditoria.Vendas, "liberou um produto fora do horário", "Horário restrito liberado"),

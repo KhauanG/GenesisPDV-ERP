@@ -156,8 +156,8 @@ public static class Inicializacao
         servicos.AddSingleton<IConsultaOutrasLojas>(sp => new ConsultaOutrasLojasHttp(
             sp.GetRequiredService<IClienteSync>(), sp.GetRequiredService<IServicoSincronizacao>(),
             sp.GetRequiredService<ILogger<ConsultaOutrasLojasHttp>>()));
-        // Imagens do catálogo (F2-B45; SYNC 6.12): o cache local com o sha256 conferido, sob demanda; a exibição da foto
-        // (`pdv.exibe_foto_produto`, padrão desligado) e o descarte LRU entram depois.
+        // Imagens do catálogo (F2-B45; SYNC 6.12): o cache local com o sha256 conferido, sob demanda, e o descarte LRU de
+        // 500 MB; a foto no painel do item (`pdv.exibe_foto_produto`, padrão desligado) desde o F3-B24.
         servicos.AddSingleton(sp => new CacheImagens(
             sp.GetRequiredService<IClienteSync>(), caminhos.PastaCacheImagens, sp.GetRequiredService<IRelogio>(),
             sp.GetRequiredService<ILogger<CacheImagens>>()));

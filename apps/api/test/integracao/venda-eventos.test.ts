@@ -3410,6 +3410,45 @@ describe('lote do caixa na nuvem (F3-B20; PDV 10.8, 10.10; MD 3.6.9; D76)', () =
   });
 });
 
+describe('limite de valor da venda do caixa (F3-B24; PDV 29.3; D15)', () => {
+  it('v1 com a liberação limite_valor da venda toda: aplica sem alerta, grava a liberação na auditoria e baixa o estoque', async () => {
+    const p = await novoPonto();
+    const lata = await criarProduto({ nome: 'LATA F3B24', precoVenda: '3,49' });
+    await entrada([[lata, '20', '2']]);
+    // A venda acima de `pdv.limite_valor_venda` sobe como qualquer outra: o limite é do caixa, a nuvem só guarda quem
+    // liberou (item e % nulos).
+    const v = venda(p, [{ produto: lata, quantidade: '12.000', preco: '3.4900' }]);
+    const lib = {
+      acao: 'limite_valor',
+      item_venda_id: null,
+      valor_pct: null,
+      autorizado_por_id: operador,
+      motivo: 'Cliente conhecido, pedido grande',
+      ocorrido_em: agora(),
+    };
+    const [r] = await pushOk(p, [evento(p, 'venda.finalizada', { ...v, liberacoes: [lib] })]);
+    expect(r, JSON.stringify(r)).toMatchObject({ status: 'aplicado' });
+    expect((r as { resultado?: { alertas?: unknown } }).resultado?.alertas).toBeUndefined();
+    const [cab] = await consultar<{ total: string }>(
+      emp.nomeBanco,
+      'select total::text from vendas where id = $1',
+      [v.vendas.id],
+    );
+    expect(cab).toEqual({ total: '41.88' });
+    const [auditoria] = await consultar<{
+      depois: { liberacoes: Array<{ acao: string; item_venda_id: string | null; valor_pct: string | null }> };
+    }>(
+      emp.nomeBanco,
+      "select depois from auditoria where entidade = 'vendas' and acao = 'criar' and registro_id = $1",
+      [v.vendas.id],
+    );
+    expect(
+      auditoria!.depois.liberacoes.map((l) => ({ acao: l.acao, item: l.item_venda_id, pct: l.valor_pct })),
+    ).toEqual([{ acao: 'limite_valor', item: null, pct: null }]);
+    expect(await saldo(lata)).toBe(8);
+  });
+});
+
 describe('ordem de lançamento do razão (F2-B2)', () => {
   it('no fim da suíte, a cadeia de cada linha fecha por seq_lancamento e o replay repete o razão', async () => {
     expect(await conferirRazaoDasEmpresas(amb.bancoControle)).toBeGreaterThan(0);

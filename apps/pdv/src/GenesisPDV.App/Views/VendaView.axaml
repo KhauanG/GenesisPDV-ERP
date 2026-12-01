@@ -1612,9 +1612,26 @@
           <Border Classes="painel" Padding="14">
             <Panel>
               <StackPanel Spacing="6" IsVisible="{Binding UltimoCupom, Converter={x:Static ObjectConverters.IsNull}}">
+                <!-- Foto do produto (PDV 9.1; pdv.exibe_foto_produto; F3-B24): a do cache local ou, sem ela, o placeholder. -->
+                <Image x:Name="FotoPainel" Source="{Binding PainelFoto}" MaxHeight="160" MaxWidth="160" HorizontalAlignment="Center"
+                       IsVisible="{Binding PainelFoto, Converter={x:Static ObjectConverters.IsNotNull}}" AutomationProperties.Name="Foto do produto" />
+                <Border x:Name="FotoPainelPlaceholder" Width="160" Height="120" HorizontalAlignment="Center" CornerRadius="4"
+                        Background="{DynamicResource PincelPainelAlto}" IsVisible="{Binding PainelFotoPlaceholder}">
+                  <TextBlock Text="Foto indisponível" Classes="secundario" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
                 <TextBlock Text="Item" Classes="rotulo" />
                 <TextBlock Text="{Binding PainelDescricao}" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" />
                 <TextBlock Text="{Binding PainelDetalhe}" Classes="mono" FontSize="16" />
+                <!-- Origem do preço, lote e estoque estimado (PDV 9.1, 29.1; F3-B24): só com o recurso da onda R3. -->
+                <TextBlock x:Name="TextoPainelOrigem" Text="{Binding PainelOrigem}" Classes="secundario" TextWrapping="Wrap"
+                           IsVisible="{Binding PainelOrigem, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding PainelLote, Converter={x:Static ObjectConverters.IsNotNull}}">
+                  <TextBlock Text="⛔ VENCIDO" Foreground="{DynamicResource PincelErro}" FontWeight="Bold" IsVisible="{Binding PainelLoteVencido}" />
+                  <TextBlock Text="⚠ A VENCER" Foreground="{DynamicResource PincelAviso}" FontWeight="Bold" IsVisible="{Binding PainelLoteAVencer}" />
+                  <TextBlock x:Name="TextoPainelLote" Text="{Binding PainelLote}" TextWrapping="Wrap" />
+                </StackPanel>
+                <TextBlock x:Name="TextoPainelEstoque" Text="{Binding PainelEstoque}" FontSize="16" FontWeight="SemiBold"
+                           IsVisible="{Binding PainelEstoque, Converter={x:Static ObjectConverters.IsNotNull}}" />
               </StackPanel>
               <DockPanel IsVisible="{Binding UltimoCupom, Converter={x:Static ObjectConverters.IsNotNull}}">
                 <TextBlock DockPanel.Dock="Top" Text="Impressora simulada · último cupom" Classes="rotulo" Margin="0,0,0,6" />

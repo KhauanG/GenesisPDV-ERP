@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using GenesisPDV.Core.Comum;
 using GenesisPDV.Core.Vendas;
 using GenesisPDV.Data.Entidades;
@@ -83,11 +86,16 @@ public sealed class RepositorioVendas(IDbContextFactory<PdvDbContext> fabrica, I
         }
 
         var registro = await CarregarAsync(db, id, rastrear: false, ct);
-        return registro is not null && StatusVenda.Aberta(registro.Status)
-            ? MapeadorVenda.ParaDominio(
-                registro, await LiberacoesAsync(db, id, ct), await CobrancasAsync(db, id, ct), await FormasAsync(db, registro, ct),
-                await CascosDescontadosAsync(db, id, ct), await GeladosAsync(db, id, ct), estado.TipoPrecoAntesParcelado)
-            : null;
+        if (registro is null || !StatusVenda.Aberta(registro.Status))
+        {
+            return null;
+        }
+
+        var liberacoes = await LiberacoesAsync(db, id, ct);
+        return MapeadorVenda.ParaDominio(
+            registro, liberacoes, await CobrancasAsync(db, id, ct), await FormasAsync(db, registro, ct),
+            await CascosDescontadosAsync(db, id, ct), await GeladosAsync(db, id, ct), estado.TipoPrecoAntesParcelado,
+            await LimiteValorLiberadoAteAsync(db, id, liberacoes, ct));
     }
 
     public async Task<Venda?> ObterAsync(Guid id, CancellationToken ct = default)
@@ -101,10 +109,12 @@ public sealed class RepositorioVendas(IDbContextFactory<PdvDbContext> fabrica, I
 
         // O tipo do F8 de antes do parcelado (F3-B18) só existe para a venda atual (estado_operacao).
         var estado = await db.EstadoOperacao.AsNoTracking().FirstOrDefaultAsync(ct);
+        var liberacoes = await LiberacoesAsync(db, id, ct);
         return MapeadorVenda.ParaDominio(
-            registro, await LiberacoesAsync(db, id, ct), await CobrancasAsync(db, id, ct), await FormasAsync(db, registro, ct),
+            registro, liberacoes, await CobrancasAsync(db, id, ct), await FormasAsync(db, registro, ct),
             await CascosDescontadosAsync(db, id, ct), await GeladosAsync(db, id, ct),
-            estado?.VendaAtualId == id ? estado.TipoPrecoAntesParcelado : null);
+            estado?.VendaAtualId == id ? estado.TipoPrecoAntesParcelado : null,
+            await LimiteValorLiberadoAteAsync(db, id, liberacoes, ct));
     }
 
     public async Task<long> EncerrarAsync(Venda venda, EventoParaOutbox? evento, RegistroAuditoria? auditoria = null, CancellationToken ct = default)
@@ -462,6 +472,58 @@ public sealed class RepositorioVendas(IDbContextFactory<PdvDbContext> fabrica, I
 
     private static async Task<List<LiberacaoVendaLocal>> LiberacoesAsync(PdvDbContext db, Guid vendaId, CancellationToken ct) =>
         await db.LiberacoesVenda.AsNoTracking().Where(l => l.VendaId == vendaId).ToListAsync(ct);
+
+    /// <summary>
+    /// O total que o supervisor liberou acima do limite de valor (PDV 29.3; F3-B24): o maior <c>depois.total</c> das
+    /// auditorias <c>limite_valor_liberado</c> da venda com o supervisor (<c>autorizado_por_id</c>), gravadas no mesmo
+    /// commit da linha <c>limite_valor</c>. Só procura com a linha (a venda sem ela não lê a auditoria); sem a auditoria (a
+    /// venda reidratada da nuvem) ou com o <c>depois</c> ilegível, nulo: o <c>F10</c> pede o supervisor de novo, e nunca
+    /// a venda fica liberada até o total gravado agora (<see cref="Venda.LimiteValorLiberadoAte"/>).
+    /// </summary>
+    private static async Task<decimal?> LimiteValorLiberadoAteAsync(
+        PdvDbContext db, Guid vendaId, List<LiberacaoVendaLocal> liberacoes, CancellationToken ct)
+    {
+        if (!liberacoes.Any(l => l.Acao == AcaoLiberacao.LimiteValor))
+        {
+            return null;
+        }
+
+        var depois = await db.LogAuditoriaLocal.AsNoTracking()
+            .Where(a => a.Acao == Venda.AcaoAuditoriaLimiteValorLiberado && a.RegistroId == vendaId && a.AutorizadoPorId != null)
+            .Select(a => a.Depois)
+            .ToListAsync(ct);
+        decimal? liberado = null;
+        foreach (var json in depois)
+        {
+            if (TotalDoDepois(json) is { } total && total > (liberado ?? 0m))
+            {
+                liberado = total;
+            }
+        }
+
+        return liberado;
+    }
+
+    private static decimal? TotalDoDepois(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonNode.Parse(json)?["total"] is JsonValue valor
+                   && valor.TryGetValue<string>(out var texto)
+                   && decimal.TryParse(texto, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var total)
+                ? total
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 
     private static Task<VendaRegistro?> CarregarAsync(PdvDbContext db, Guid id, bool rastrear, CancellationToken ct)
     {

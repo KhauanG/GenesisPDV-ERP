@@ -3714,7 +3714,7 @@ sem estoque" nas alternativas do combo, o filtro `(Tab) Todos | Com estoque | Pr
 resto da 10.3 chegou no F2-B36, decisão 83), a venda de variações (até a Fase 3, o caixa recusa o produto com variações, decisão 81), a
 escolha do lote no caixa (Fase 3: a nuvem baixa o lote por FEFO, D48; a venda com complementos chegou no F3-B15,
 decisão 102; o preço digitado do "Produto genérico" e do "Solicita preço PDV", lacuna da Fase 1 que faltava nesta lista,
-o `Ctrl+F6` e o acréscimo no total, no F3-B16, decisão 103; o serviço avulso `Ctrl+S` fica no backlog, D77), a foto do produto na tela (`pdv.exibe_foto_produto`, decisão 86), agrupamento configurável (`pdv.agrupa_produtos`) e `pdv.desmembra_produto_kit`,
+o `Ctrl+F6` e o acréscimo no total, no F3-B16, decisão 103; o serviço avulso `Ctrl+S` fica no backlog, D77), a foto do produto na tela (`pdv.exibe_foto_produto`, decisão 86; no painel do item desde o F3-B24, decisão 111), agrupamento configurável (`pdv.agrupa_produtos`) e `pdv.desmembra_produto_kit`,
 na Central do PDV (Ctrl+Alt+C ou F11 › 8, aba 3: impressora, gaveta e "Restaurar backup", decisões 61, 63 e 68) o leitor serial, o
 TEF e a tela (a balança serial chegou no F3-B22, decisão 109), SQLCipher, AppImage e atualização automática (o instalador do Windows e o `.deb` chegaram na implantação I3, decisão 62; o `.deb` saiu da distribuição na decisão 80; a reimpressão e a gestão de vendas chegaram no C11b,
 decisão 55; o desconto pelo valor do casco, no C11c, decisão 56). A senha da forma
@@ -3988,7 +3988,7 @@ reimpresso continua o original, com o número do caixa.
       `EsperaAposFalha` (10 min) antes de outra tentativa; no máximo 2 downloads ao mesmo tempo (SYNC 6.12).
     - **Fora deste bloco** (plano, "Fora do escopo"): a exibição da foto no caixa e o descarte LRU de 500 MB, para quando
       `pdv.exibe_foto_produto` (padrão `false`) for ligada — o serviço já está registrado no app; ligar depois não exige
-      ressincronização, porque os campos já estão no espelho. O logotipo da loja no cupom (variante `cupom_mono`) segue
+      ressincronização, porque os campos já estão no espelho. (Os dois chegaram no F3-B24, decisão 111.) O logotipo da loja no cupom (variante `cupom_mono`) segue
       pendente (`docs/andamento.md`).
     - Testes: `CacheImagensTests` (Sync: a rota pelo id com o token, o sha256 conferido, o nome gerado sem temporário
       sobrando e o segundo pedido sem rede; as URLs fora do formato e os sha256 fora do formato sem rede nem pasta; o
@@ -5291,3 +5291,70 @@ reimpresso continua o original, com o número do caixa.
      coluna da pesquisa `F2`, a desativação e a restauração), `GeladaParceladoTelasTests` (a suspensão com o parcelado sem
      o pagamento parcelado, com a auditoria), `BackupLocalTests` (as suspensas contadas em cada banco na conferência da
      restauração), `UsabilidadeTelasTests` (a barra nova), `CatalogoRotulosConfiguracaoTests` (a chave na Central › 7 Parâmetros) e o `SuspensaE2ETests`.
+
+111. **Limite de valor da venda e o painel do item com estoque, lote e foto** (Fase 3, F3-B24; PDV 9.1, 29.1, 29.3, 29.4;
+     SYNC 6.12; D15 = F3-Q27 (A), D101 = F3-Q31 (A); os pontos em aberto na D138, padrão até a confirmação do dono). Sem
+     migração (nem Drizzle nem EF), sem evento novo, sem pacote NuGet novo e sem versão nova (vai às lojas na R3, 0.14.0).
+     - **Limite de valor** (`pdv.limite_valor_venda`; `ServicoVenda.LimiteValorVendaAsync`): o total da venda — depois dos
+       descontos (inclusive o dos cascos) e dos acréscimos — **acima** do limite pede `pdv.venda.exceder_limite_valor`;
+       igual passa, nulo e zero são "sem limite" (PDV 29.3). A conta é do Core (`Venda.AcimaDoLimite`,
+       `Venda.ExigeLiberacaoLimiteValor`, `Venda.LiberarLimiteValor`). O `F10` confere antes de abrir o pagamento
+       (`ServicoVenda.ConferirLimiteValorAsync`, também na tela de pagamento reaberta, a da venda que voltou de uma queda
+       nele): o operador com a permissão segue sem PIN, com a auditoria `limite_valor_liberado` ("concluída pelo operador
+       com a permissão", sem a linha da liberação); sem ela, a `LimiteValorExigeLiberacaoException` vira o pedido ao
+       supervisor (`VendaViewModel.PedirLiberacaoLimiteValor`; "Venda acima do limite de valor — R$ 12,92 (limite R$
+       12,91)"), que, liberado, grava a linha `limite_valor` da venda toda (item e % nulos; `AcaoLiberacao.LimiteValor`,
+       agora em `ACOES_LIBERACAO_VENDA` e na conferência dos dois lados, README da API › decisão 238), a auditoria
+       `limite_valor_liberado` (o total e o limite no `depois`) e a `liberacao`, num commit; negada, a venda fica na tela
+       como estava. A liberação **cobre a venda até o total liberado** (`Venda.LimiteValorLiberadoAte`): o F10 de novo
+       com o mesmo total (ou menor) não pede outra vez; um item novo que passa dele pede de novo. Sem coluna: a venda
+       relida do banco (a queda, a suspensa recuperada, o `VoltarAoGravado` de qualquer operação recusada) volta liberada
+       só com a linha `limite_valor` e **só até o total que o supervisor liberou** — o maior `depois.total` das auditorias
+       `limite_valor_liberado` dela com o supervisor (`RepositorioVendas`, lido só com a linha; `Venda.Restaurar`),
+       **nunca** até o total gravado agora: o Esc volta aos itens sem limpar a liberação, e o item incluído depois é
+       gravado na hora sem passar pelo limite (só o F10 confere), então o total gravado pode passar do liberado. Sem a
+       auditoria (a venda reidratada da nuvem) ou com o operador que tinha a permissão (sem a linha), nada fica liberado e
+       o F10 confere de novo. O **preço parcelado** (F3-B18), o único caminho que sobe o total na
+       tela de pagamento, passa pela mesma conferência com o total do parcelado **antes da maquininha**
+       (`AplicarPrecoParceladoAsync` com a liberação; `DialogoParcelasViewModel`): negada, volta à tela de pagamento no
+       varejo. A `limite_valor_liberado` é da Fase 3 (`AcoesAuditoriaFase3`): o limite inteiro fica atrás do recurso da onda
+       R3 — sem ele, o caixa conclui como o 0.13.0.
+     - **Painel do item** (PDV 9.1; `ServicoVenda.PainelItemAsync` e `FotoDoItemAsync`; `VendaViewModel.AtualizarPainelAsync`):
+       abaixo da descrição e da quantidade × preço, a **origem do preço** ("Preço: ATACADO a partir de 12", "MIX a partir
+       de 6", "PROMOCIONAL", "DIGITADO", "+ GELADA"…; nenhuma no combo, que tem o preço da regra dele), o **lote** com o
+       destaque da validade (⚠ A VENCER no prazo de `pdv.aviso_vencimento_dias`, ⛔ VENCIDO) e, com
+       `pdv.exibe_estoque_busca` (a mesma chave da coluna da pesquisa `F2`, PDV 29.1) no terminal real, o **estoque
+       estimado** ("Estoque est.: 29 UN": o espelho menos as vendas não refletidas, a venda da tela e as suspensas, a mesma
+       conta da inclusão) ou, na linha do combo, os **combos montáveis** (o menor ⌊estimado do componente ÷ quantidade dele
+       no combo⌋ entre as posições com saldo próprio, pelos componentes escolhidos na venda, já sem os desta venda). A
+       consulta não trava a tela (a resposta de uma seleção trocada é descartada; uma falha deixa só a descrição) e a
+       limpeza do painel espera a seleção nova, para a foto do mesmo item não piscar a cada atualização da lista.
+     - **Foto** (`pdv.exibe_foto_produto`, padrão desligada; D101: ligar na Ice Beer depois da R3, pelo ERP): só do produto
+       que tem foto (no combo, a do combo), do campo calculado do pull (`CatalogoLocal.FotoProdutoAsync`, fora do snapshot:
+       a foto é sempre a do cadastro atual) pelo `CacheImagens.ObterAsync`; aberta pela memória (o arquivo não fica preso).
+       Sem a imagem no cache e sem internet, com o download falhando ou com o arquivo que não abre, o **placeholder**
+       "Foto indisponível"; nunca trava a venda. Com a chave desligada ou no produto sem foto, nada (nem o placeholder).
+     - **Cache de imagens** (`CacheImagens`): o **descarte LRU de 500 MB** (`LimiteCache`): cada uso de uma imagem do disco
+       renova a data dela (pelo relógio do caixa, a mesma do download); passado o limite depois de um download, saem as de
+       data mais antiga até 90% dele, **nunca a imagem em uso** na tela (`MarcarEmUso`, que o painel chama) nem a que
+       acabou de chegar. A conta do total é feita uma vez e mantida pelos downloads. A imagem do disco é conferida pelo
+       sha256 a cada uso: a corrompida é apagada e baixada de novo (sem internet, o placeholder).
+     - **Portão da onda R3** (até o F3-B30): o limite e tudo o que é novo no painel (a origem, o lote, o estoque, os combos
+       e a foto) só com o recurso; sem ele, o painel do 0.13.0 (descrição e quantidade × preço).
+     - Chaves na Central › 7 Parâmetros (`CatalogoRotulosConfiguracao`): o limite de valor e a foto; o padrão da foto em
+       `ChavesConfiguracao.PadroesBool` (conferido contra o catálogo do shared).
+     Testes: `LimiteValorTests` (Core: a borda — igual passa, um centavo acima pede —, nulo e zero, o total depois do
+     acréscimo e do desconto, a linha do supervisor, a cobertura até o total liberado, o operador com a permissão sem a
+     linha, o total do parcelado liberado antes, as recusas, diminuir e voltar até o liberado, e a venda relida do banco
+     liberada só até o total liberado, nunca até o gravado), `LimiteValorTelasTests` (o F10 igual ao limite e um centavo
+     acima, a liberação negada e a concedida, a venda finalizada com a linha `limite_valor` no payload, o item novo
+     acima do liberado, a venda relida pela operação recusada, que segue liberada, e a suspensa recuperada com um item
+     incluído depois da liberação, que pede de novo, a tela de pagamento reaberta da venda que já estava nele, o
+     operador com a permissão, nulo, zero e sem o recurso, e o parcelado que passa do limite antes da maquininha, negado
+     e liberado), `PainelItemTelasTests` (o estoque estimado (com as suspensas), a origem do preço e os combos montáveis
+     (um mínimo só, e o combo × 2) com a chave ligada e nada com ela desligada, o lote a vencer e o vencido, a foto do
+     cache com a chave ligada e nada com ela desligada nem no produto sem foto, sem o recurso nada, e o placeholder da
+     foto ausente sem internet, da corrompida e da que não abre, com a venda seguindo), `CacheImagensTests` (o descarte
+     LRU que preserva a em uso e a recém-baixada, mesmo acima do limite; a data renovada a cada uso; a corrompida
+     baixada de novo e, sem internet, nula e apagada), `CatalogoRotulosConfiguracaoTests`/`CicloOnlineTests` (as chaves)
+     e o `ContratosEventosTests` (a `limite_valor` dos dois lados).

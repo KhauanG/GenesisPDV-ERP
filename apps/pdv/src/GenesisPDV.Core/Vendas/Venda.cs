@@ -225,6 +225,24 @@ public sealed class Venda
     /// <summary>Liberações de supervisor usadas na venda, na ordem (sobem em <c>liberacoes</c>, sincronizacao.md 9.7).</summary>
     public IReadOnlyList<LiberacaoVenda> Liberacoes => _liberacoes;
 
+    /// <summary>
+    /// O total até onde a venda está liberada acima de <c>pdv.limite_valor_venda</c> (PDV 29.3; Fase 3, F3-B24): o total
+    /// de quando o supervisor liberou (ou o operador com <c>pdv.venda.exceder_limite_valor</c> concluiu), ou o total
+    /// confirmado do preço parcelado. Não tem coluna: a venda relida do banco (a volta de uma queda, a suspensa recuperada,
+    /// a volta ao gravado depois de uma operação recusada) só fica liberada com a linha <c>limite_valor</c> e até o total
+    /// que o supervisor liberou (o <c>depois.total</c> da auditoria <see cref="AcaoAuditoriaLimiteValorLiberado"/> dele,
+    /// <see cref="Restaurar"/>), <b>nunca</b> até o total gravado agora: os itens incluídos depois da liberação (o Esc volta
+    /// aos itens) são gravados um a um sem passar pelo limite, que só é conferido no <c>F10</c>. Sem a auditoria (a venda
+    /// reidratada da nuvem), nulo: o <c>F10</c> pede o supervisor de novo. Nulo = nada liberado.
+    /// </summary>
+    public decimal? LimiteValorLiberadoAte { get; private set; }
+
+    /// <summary>
+    /// A auditoria da venda concluída acima do limite de valor (F3-B24): o <c>depois.total</c> dela é o total liberado. A do
+    /// supervisor (<c>autorizado_por_id</c> preenchido) é a que volta com a venda relida (<see cref="LimiteValorLiberadoAte"/>).
+    /// </summary>
+    public const string AcaoAuditoriaLimiteValorLiberado = "limite_valor_liberado";
+
     /// <summary><c>cobrancas_pix</c> da venda (PIX estático/manual, 16.7): uma por pagamento PIX lançado.</summary>
     public IReadOnlyList<CobrancaPixVenda> CobrancasPix => _cobrancasPix;
     public IEnumerable<ItemVenda> ItensAtivos => _itens.Where(i => !i.Cancelado);
@@ -286,7 +304,8 @@ public sealed class Venda
         bool usaPrecoVolume = false,
         IEnumerable<LiberacaoVenda>? liberacoes = null,
         IEnumerable<CobrancaPixVenda>? cobrancasPix = null,
-        IEnumerable<CascoDescontado>? cascosDescontados = null)
+        IEnumerable<CascoDescontado>? cascosDescontados = null,
+        decimal? limiteValorLiberadoAte = null)
     {
         var venda = new Venda(estado, fusoHorario, horaCorte, usaPrecoVolume);
         venda._itens.AddRange(itens.OrderBy(i => i.Sequencia));
@@ -298,6 +317,13 @@ public sealed class Venda
         venda._descontoTotalOperador = Math.Max(0m, estado.DescontoTotal - venda.DescontoCascos);
         venda.Recalcular();
         venda._avisos.Clear();
+        // A linha `limite_valor` (F3-B24) volta liberada só até o total que o supervisor liberou (a auditoria dele), nunca
+        // até o total gravado: o item incluído depois da liberação é gravado sem passar pelo limite (só o F10 confere).
+        if (limiteValorLiberadoAte is > 0m && venda._liberacoes.Any(l => l.Acao == AcaoLiberacao.LimiteValor))
+        {
+            venda.LimiteValorLiberadoAte = limiteValorLiberadoAte;
+        }
+
         return venda;
     }
 
@@ -2676,6 +2702,56 @@ public sealed class Venda
 
         OperadorId = operadorId;
         Status = StatusVenda.EmAndamento;
+    });
+
+    // ---------------------------------------------------------------- limite de valor (PDV 29.3; F3-B24)
+
+    /// <summary>
+    /// O <paramref name="total"/> passa de "Limite de Valor de Vendas PDV" (<c>pdv.limite_valor_venda</c>; PDV 29.3; D15 =
+    /// F3-Q27 (A)): o limite maior que zero e o total <b>acima</b> dele (igual passa). Nulo ou zero = sem limite.
+    /// </summary>
+    public static bool AcimaDoLimite(decimal total, decimal? limite) => limite is > 0m && total > limite.Value;
+
+    /// <summary>
+    /// A venda precisa da liberação do limite de valor para o <paramref name="total"/> (o <see cref="Total"/> quando nulo;
+    /// o do preço parcelado antes de aplicá-lo): acima do limite e acima do já liberado (<see cref="LimiteValorLiberadoAte"/>).
+    /// O total é o da venda: depois dos descontos (inclusive o dos cascos) e dos acréscimos.
+    /// </summary>
+    public bool ExigeLiberacaoLimiteValor(decimal? limite, decimal? total = null)
+    {
+        var valor = total ?? Total;
+        return AcimaDoLimite(valor, limite) && !(LimiteValorLiberadoAte is { } liberado && valor <= liberado);
+    }
+
+    /// <summary>
+    /// Libera a venda acima do limite de valor até <paramref name="total"/> (o <see cref="Total"/> de agora, ou o do preço
+    /// parcelado que vai ser aplicado; nunca abaixo do total de agora). Com a <paramref name="liberacao"/> do supervisor (o
+    /// motivo validado), grava a linha <c>limite_valor</c> da venda toda; sem ela (o operador com
+    /// <c>pdv.venda.exceder_limite_valor</c>), só o total liberado. Só na venda em andamento ou em pagamento.
+    /// </summary>
+    public void LiberarLimiteValor(decimal total, Liberacao? liberacao) => Atomico(() =>
+    {
+        if (Status is not (StatusVenda.EmAndamento or StatusVenda.EmPagamento))
+        {
+            throw new RegraNegocioException("Só a venda em andamento pode ser liberada acima do limite de valor.");
+        }
+
+        if (total < Total)
+        {
+            throw new RegraNegocioException("O total liberado não pode ser menor que o total da venda.");
+        }
+
+        if (liberacao is not null)
+        {
+            if (string.IsNullOrWhiteSpace(liberacao.Motivo) || liberacao.Motivo.Trim().Length > MotivoLiberacaoMaximo)
+            {
+                throw new RegraNegocioException($"Informe o motivo da liberação (até {MotivoLiberacaoMaximo} caracteres).");
+            }
+
+            RegistrarLiberacao(liberacao, AcaoLiberacao.LimiteValor, null, null);
+        }
+
+        LimiteValorLiberadoAte = Math.Max(total, LimiteValorLiberadoAte ?? 0m);
     });
 
     // ---------------------------------------------------------------- pagamento

@@ -46,6 +46,18 @@ public enum TipoResultadoEntrada
 }
 
 /// <summary>
+/// O painel do item (PDV 9.1; Fase 3, F3-B24): a origem do preço, o lote com a <paramref name="SituacaoLote"/> (âmbar a
+/// vencer, vermelho vencido) e o estoque estimado ou os combos montáveis. Tudo nulo sem o recurso da onda R3.
+/// </summary>
+public sealed record PainelItem(string? Origem, string? Lote, SituacaoValidade SituacaoLote, string? Estoque)
+{
+    public static readonly PainelItem Vazio = new(null, null, SituacaoValidade.Normal, null);
+}
+
+/// <summary>A foto do item no painel (F3-B24): o sha256 da variante e o arquivo do cache (nulo = placeholder).</summary>
+public sealed record FotoItem(string Sha256, string? Caminho);
+
+/// <summary>
 /// Os lotes que a tela mostra (PDV 10.8, 27.3; F3-B20): os da regra 8 em ordem, o estoque da loja (o desempate do lote
 /// digitado), o "hoje" no fuso da loja e o prazo do âmbar (<c>pdv.aviso_vencimento_dias</c>). O <see cref="Hoje"/> é o de
 /// quando a lista abriu, só para o destaque: o vencido do <c>Enter</c> é o de agora (<see cref="ServicoVenda.LoteVencido"/>).
@@ -143,7 +155,8 @@ public sealed class ServicoVenda(
     ConsultasVendaLocal consultas,
     RepositorioConfiguracoes configuracoes,
     RepositorioCaixa repositorioCaixa,
-    ServicoCaixa? caixa = null)
+    ServicoCaixa? caixa = null,
+    CacheImagens? imagens = null)
 {
     /// <summary>Forma Dinheiro do catálogo de demonstração (só existe nele; o terminal real usa as formas do espelho).</summary>
     public static readonly FormaPagamentoInfo Dinheiro = new(
@@ -1531,10 +1544,21 @@ public sealed class ServicoVenda(
     /// é o informado para o cartão em parcelas: o parcelado que não deixa valor para ele é recusado
     /// (<see cref="Venda.MotivoParceladoSemValor"/>).
     /// </summary>
-    public Task<ResultadoParcelado> AplicarPrecoParceladoAsync(int parcelas, decimal? valor = null, CancellationToken ct = default)
+    /// <param name="liberacaoLimite">
+    /// O supervisor que liberou o total do parcelado acima de <c>pdv.limite_valor_venda</c> (F3-B24): o total depois do
+    /// parcelado passa pela mesma conferência do <c>F10</c> antes de ir à maquininha
+    /// (<see cref="LimiteValorExigeLiberacaoException"/> sem a permissão nem a liberação).
+    /// </param>
+    public async Task<ResultadoParcelado> AplicarPrecoParceladoAsync(
+        int parcelas, decimal? valor = null, LiberacaoConcedida? liberacaoLimite = null, CancellationToken ct = default)
     {
+        if (Atual is { } atual && atual.PreverPrecoParcelado() is { Aplica: true } previa)
+        {
+            await ConferirLimiteValorAsync(liberacaoLimite, previa.TotalDepois, ct);
+        }
+
         var tipoAntes = Atual?.TipoPreco;
-        return ExecutarAsync(
+        return await ExecutarAsync(
             v => v.AplicarPrecoParcelado(valor),
             (v, r) => r.Aplica
                 ? [AuditoriaParcelado(v, tipoAntes, r.TotalAntes, r.TotalDepois,
@@ -1633,12 +1657,93 @@ public sealed class ServicoVenda(
             ct);
 
     /// <summary>F10: abre o pagamento e relê as regras dele (16.1, 16.7).</summary>
-    public async Task IniciarPagamentoAsync(CancellationToken ct = default)
+    public Task IniciarPagamentoAsync(CancellationToken ct = default) => IniciarPagamentoAsync(null, ct);
+
+    /// <summary>
+    /// F10: abre o pagamento e relê as regras dele (16.1, 16.7). Antes, o limite de valor da venda (PDV 29.3; F3-B24;
+    /// <see cref="ConferirLimiteValorAsync"/>): acima dele, sem a permissão, a <see cref="LimiteValorExigeLiberacaoException"/>,
+    /// e a tela volta aqui com a <paramref name="liberacaoLimite"/> do supervisor.
+    /// </summary>
+    public async Task IniciarPagamentoAsync(LiberacaoConcedida? liberacaoLimite, CancellationToken ct = default)
     {
         await ExigirSessaoDaVendaAsync(ct);
+        await ConferirLimiteValorAsync(liberacaoLimite, ct: ct);
         await CarregarRegrasPagamentoAsync(ct);
         await ExecutarAsync(v => v.IniciarPagamento(), ct);
     }
+
+    /// <summary>
+    /// "Limite de Valor de Vendas PDV" da loja (<c>pdv.limite_valor_venda</c>; PDV 29.3; D15 = F3-Q27 (A); F3-B24), só com o
+    /// recurso da onda R3 (a liberação grava a auditoria <c>limite_valor_liberado</c>, Padrões da Fase 3); sem ele, sem
+    /// limite, como o 0.13.0. Nulo ou zero = sem limite.
+    /// </summary>
+    public async Task<decimal?> LimiteValorVendaAsync(CancellationToken ct = default) =>
+        sessao.Identidade is { } identidade
+        && await RecursoDaOndaAsync(ct)
+        && await configuracoes.ObterDinheiroAsync(ChavesConfiguracao.LimiteValorVenda, identidade.LojaId, null, ct) is > 0m and var limite
+            ? limite
+            : null;
+
+    /// <summary>
+    /// Confere a venda contra o limite de valor (PDV 29.3; F3-B24) com o <paramref name="total"/> (o da venda quando nulo; o
+    /// do preço parcelado antes de aplicá-lo): igual ao limite passa; acima, o operador com
+    /// <c>pdv.venda.exceder_limite_valor</c> segue (a auditoria <c>limite_valor_liberado</c> registra), e sem ela a
+    /// <see cref="LimiteValorExigeLiberacaoException"/>, que a tela converte no pedido ao supervisor. Liberado, a venda guarda o
+    /// total coberto (<see cref="Venda.LimiteValorLiberadoAte"/>): até ele, nada é pedido de novo; o aumento acima dele pede
+    /// outra liberação. A liberação do supervisor vira a linha <c>limite_valor</c> da venda e a auditoria <c>liberacao</c>, no
+    /// mesmo commit.
+    /// </summary>
+    public async Task ConferirLimiteValorAsync(LiberacaoConcedida? liberacao = null, decimal? total = null, CancellationToken ct = default)
+    {
+        var venda = Atual ?? throw new RegraNegocioException("Não há venda em andamento.");
+        var limite = await LimiteValorVendaAsync(ct);
+        if (limite is null || !venda.ExigeLiberacaoLimiteValor(limite, total))
+        {
+            return;
+        }
+
+        var valor = Math.Max(total ?? venda.Total, venda.Total);
+        if (liberacao is null && !Operador.Tem(PermissoesPdv.ExcederLimiteValor))
+        {
+            throw new LimiteValorExigeLiberacaoException(valor, limite.Value);
+        }
+
+        if (liberacao is not null && !liberacao.Supervisor.Tem(PermissoesPdv.ExcederLimiteValor))
+        {
+            throw new RegraNegocioException($"{liberacao.Supervisor.Nome} não tem a permissão para liberar a venda acima do limite de valor.");
+        }
+
+        var core = liberacao is null
+            ? null
+            : new Liberacao(liberacao.Supervisor.Id, liberacao.Supervisor.LimiteDescontoPct, liberacao.Motivo, liberacao.ConcedidaEm,
+                liberacao.Supervisor.Master);
+        await ExecutarAsync(
+            v =>
+            {
+                v.LiberarLimiteValor(valor, core);
+                return true;
+            },
+            (v, _) =>
+            {
+                var texto = $"Venda {v.NumeroExibicao} de R$ {NumeroBr.Dinheiro(valor)} acima do limite de valor (R$ {NumeroBr.Dinheiro(limite.Value)})";
+                var depois = new JsonObject
+                {
+                    ["total"] = FormatoProtocolo.Dinheiro(valor),
+                    ["limite_valor_venda"] = FormatoProtocolo.Dinheiro(limite.Value),
+                }.ToJsonString();
+                var liberado = new RegistroAuditoria(Venda.AcaoAuditoriaLimiteValorLiberado, Operador.Id, "vendas", v.Id,
+                    texto + (liberacao is null ? " concluída pelo operador com a permissão" : $" liberada por {liberacao.Supervisor.Nome}"),
+                    liberacao?.Supervisor.Id, LocalizacaoLimiteValor, liberacao?.Motivo, Depois: depois);
+                return liberacao is null
+                    ? [liberado]
+                    : [liberado, new RegistroAuditoria("liberacao", Operador.Id, "vendas", v.Id, $"{texto} liberada pelo supervisor",
+                        liberacao.Supervisor.Id, LocalizacaoLimiteValor, liberacao.Motivo, Depois: depois)];
+            },
+            ct);
+    }
+
+    /// <summary>A <c>localizacao</c> das auditorias do limite de valor (F3-B24).</summary>
+    public const string LocalizacaoLimiteValor = "PDV › Limite de valor";
 
     public async Task CarregarRegrasPagamentoAsync(CancellationToken ct = default) =>
         RegrasPagamento = sessao.Identidade is { } identidade
@@ -2649,6 +2754,159 @@ public sealed class ServicoVenda(
             SemSaldoProprio = saldos is not null && !TemSaldoProprio(l.Produto),
         })
             .ToList();
+    }
+
+    // ---------------------------------------------------------------- painel do item (PDV 9.1, 29.1; F3-B24)
+
+    /// <summary>
+    /// O que o painel do item mostra além da descrição e da quantidade × preço (PDV 9.1; Fase 3, F3-B24), só com o recurso
+    /// da onda R3 (sem ele, o painel do 0.13.0): a origem do preço ("ATACADO a partir de 12"), o lote com o destaque da
+    /// validade e, com <c>pdv.exibe_estoque_busca</c> ligada (no terminal real), o estoque estimado (PDV 29.1, o mesmo da
+    /// inclusão: o espelho menos as vendas não refletidas, a venda da tela e as suspensas) ou, no combo, os combos
+    /// montáveis. A foto vem à parte (<see cref="FotoDoItemAsync"/>), porque pode ir à rede.
+    /// </summary>
+    public async Task<PainelItem> PainelItemAsync(ItemVenda item, bool tituloCombo, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        if (Atual is not { } venda || !await RecursoDaOndaAsync(ct))
+        {
+            return PainelItem.Vazio;
+        }
+
+        var origem = tituloCombo || item.Kit is not null ? null : TextoOrigemPreco(item);
+        string? lote = null;
+        var situacao = SituacaoValidade.Normal;
+        if (!tituloCombo && item.Lote is { } doItem)
+        {
+            lote = doItem.Texto;
+            situacao = RegrasLote.Situacao(doItem.Validade, Hoje, await DiasAvisoVencimentoAsync(ct));
+        }
+
+        string? estoque = null;
+        if (!item.Cancelado && sessao.IdentidadeReal && sessao.Identidade is { } identidade
+            && await configuracoes.ObterBoolAsync(ChavesConfiguracao.ExibeEstoqueBusca, identidade.LojaId, ct))
+        {
+            estoque = tituloCombo && item.Kit is { } kit
+                ? await TextoCombosMontaveisAsync(venda, kit, ct)
+                : await TextoEstoqueEstimadoAsync(venda, item, ct);
+        }
+
+        return new PainelItem(origem, lote, situacao, estoque);
+    }
+
+    /// <summary>
+    /// A foto do produto do item no painel (PDV 9.1; SYNC 6.12; D101 = F3-Q31 (A); F3-B24): só com
+    /// <c>pdv.exibe_foto_produto</c> ligada na loja e o recurso da onda R3, e só do produto que tem foto (no combo, a do
+    /// combo). O arquivo vem do cache local de imagens (<see cref="CacheImagens.ObterAsync"/>), baixado se faltar; sem ele
+    /// (offline, falha, corrompida), <see cref="FotoItem.Caminho"/> nulo e a tela mostra o placeholder. Nunca lança por rede
+    /// ou disco.
+    /// </summary>
+    public async Task<FotoItem?> FotoDoItemAsync(ItemVenda item, bool tituloCombo, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        if (imagens is null || sessao.Identidade is not { } identidade || !await RecursoDaOndaAsync(ct)
+            || !await configuracoes.ObterBoolAsync(ChavesConfiguracao.ExibeFotoProduto, identidade.LojaId, ct))
+        {
+            return null;
+        }
+
+        var produtoId = tituloCombo && item.Kit is { } kit ? kit.ProdutoId : item.ProdutoId;
+        var foto = await formas.FotoProdutoAsync(produtoId, ct);
+        if (!foto.Tem)
+        {
+            return null;
+        }
+
+        return new FotoItem(foto.Sha256!, await imagens.ObterAsync(foto.Url, foto.Sha256, ct));
+    }
+
+    /// <summary>A imagem que o painel mostra agora (o descarte LRU do cache não a apaga; F3-B24).</summary>
+    public void MarcarFotoEmUso(string? sha256) => imagens?.MarcarEmUso(sha256);
+
+    /// <summary>
+    /// A origem do preço do item no painel (PDV 9.1; os rótulos de <c>ROTULOS_ORIGEM_PRECO</c> do shared): "ATACADO a partir
+    /// de 12", "MIX a partir de 6", "PROMOCIONAL"…; nula no combo (o preço é o da regra dele).
+    /// </summary>
+    public static string? TextoOrigemPreco(ItemVenda item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        var aPartir = item.LimiarPreco is { } limiar ? $" a partir de {limiar.ToString("0.###", NumeroBr.Cultura)}" : string.Empty;
+        return item.OrigemPreco switch
+        {
+            OrigemPreco.Varejo => "Preço: VAREJO",
+            OrigemPreco.Loja => "Preço: DA LOJA",
+            OrigemPreco.Promocional => "Preço: PROMOCIONAL",
+            OrigemPreco.Atacado => "Preço: ATACADO" + aPartir,
+            OrigemPreco.Quantidade => "Preço: FAIXA POR QUANTIDADE" + aPartir,
+            OrigemPreco.GrupoMix => "Preço: MIX" + aPartir,
+            OrigemPreco.Parcelado => "Preço: PARCELADO",
+            OrigemPreco.Manual => "Preço: DIGITADO",
+            OrigemPreco.Balanca => "Preço: ETIQUETA DE BALANÇA",
+            OrigemPreco.Orcamento => "Preço: ORÇAMENTO",
+            OrigemPreco.Embalagem => "Preço: EMBALAGEM",
+            _ => null,
+        } + (item.Gelado ? " + GELADA" : string.Empty);
+    }
+
+    /// <summary>
+    /// "Estoque est.: 37 UN" do produto do item (PDV 29.1): o mesmo da inclusão, com a venda da tela e as suspensas; nulo
+    /// no produto sem saldo próprio (sem controle de estoque, produzido, serviço).
+    /// </summary>
+    private async Task<string?> TextoEstoqueEstimadoAsync(Venda venda, ItemVenda item, CancellationToken ct)
+    {
+        var produto = venda.ProdutosRegistrados.FirstOrDefault(p => p.Id == item.ProdutoId) ?? await catalogo.ObterAsync(item.ProdutoId, ct);
+        if (produto is null || !TemSaldoProprio(produto))
+        {
+            return null;
+        }
+
+        var estimados = await EstimadosAsync(venda, [produto.Id], ct);
+        return $"Estoque est.: {estimados.GetValueOrDefault(produto.Id).ToString("#,##0.###", NumeroBr.Cultura)} {produto.Unidade}";
+    }
+
+    /// <summary>
+    /// "Combos montáveis: 4" (PDV 29.1): o menor ⌊saldo estimado do componente ÷ quantidade dele no combo⌋ entre as posições
+    /// com saldo próprio, pelos componentes escolhidos nesta venda (com a troca, o da alternativa); nulo sem nenhuma posição
+    /// com saldo próprio. O estimado já tira esta venda: é quantos combos ainda se montam com o que sobra.
+    /// </summary>
+    private async Task<string?> TextoCombosMontaveisAsync(Venda venda, DadosKit kit, CancellationToken ct)
+    {
+        if (kit.Quantidade <= 0m)
+        {
+            return null;
+        }
+
+        var porComponente = new Dictionary<Guid, decimal>();
+        foreach (var linha in venda.LinhasDoCombo(kit.GrupoId))
+        {
+            var produto = venda.ProdutosRegistrados.FirstOrDefault(p => p.Id == linha.ProdutoId) ?? await catalogo.ObterAsync(linha.ProdutoId, ct);
+            if (produto is not null && TemSaldoProprio(produto))
+            {
+                porComponente[produto.Id] = porComponente.GetValueOrDefault(produto.Id) + (linha.Quantidade / kit.Quantidade);
+            }
+        }
+
+        if (porComponente.Count == 0)
+        {
+            return null;
+        }
+
+        var estimados = await EstimadosAsync(venda, porComponente.Keys.ToList(), ct);
+        var montaveis = porComponente
+            .Select(c => c.Value > 0m ? Math.Floor(Math.Max(0m, estimados.GetValueOrDefault(c.Key)) / c.Value) : decimal.MaxValue)
+            .Min();
+        return $"Combos montáveis: {montaveis.ToString("#,##0", NumeroBr.Cultura)}";
+    }
+
+    /// <summary>O estimado de cada produto (PDV 29.1; SYNC 15.2): o espelho − não refletidas − a venda da tela − as suspensas.</summary>
+    private async Task<Dictionary<Guid, decimal>> EstimadosAsync(Venda venda, IReadOnlyCollection<Guid> produtos, CancellationToken ct)
+    {
+        var saldos = await consultas.SaldosEstimadosAsync(produtos, ct);
+        var baixas = venda.BaixasEstimadas();
+        var suspensas = await BaixasDasSuspensasAsync(venda.Id, ct);
+        return produtos.ToDictionary(
+            p => p,
+            p => saldos.GetValueOrDefault(p) - baixas.GetValueOrDefault(p) - suspensas.GetValueOrDefault(p));
     }
 
     /// <summary>
