@@ -447,6 +447,10 @@ public sealed class ServicoVenda(
     /// tela pede o peso.
     /// </param>
     /// <param name="peso">O peso digitado já autorizado (a volta da tela depois do peso e da permissão; F3-B21).</param>
+    /// <param name="pesoDaBalanca">
+    /// A <paramref name="quantidade"/> é o peso estável lido na balança do caixa (PDV 10.7; F3-B22): não pede o peso de
+    /// novo nem a permissão, e o item entra com <c>origem_entrada = 'balanca'</c> e <c>peso_digitado = false</c>.
+    /// </param>
     public async Task<ResultadoEntrada> IncluirResolvidoAsync(
         ProdutoResolvido resolvido,
         decimal quantidade,
@@ -454,9 +458,25 @@ public sealed class ServicoVenda(
         string? origemEntrada = null,
         CancellationToken ct = default,
         bool quantidadeDigitada = false,
-        AutorizacaoPeso? peso = null)
+        AutorizacaoPeso? peso = null,
+        bool pesoDaBalanca = false)
     {
         ArgumentNullException.ThrowIfNull(resolvido);
+        if (pesoDaBalanca)
+        {
+            // O peso da balança vale só no pesável com o recurso da onda (o mesmo portão do diálogo) e na faixa do peso
+            // digitado (> 0, 3 casas, até 9.999,999; o mínimo da balança já ficou na pesagem); nunca junto do digitado.
+            if (peso is not null || origemEntrada != OrigemEntradaItem.Balanca || !await PedePesoAsync(resolvido.Produto, ct))
+            {
+                throw new RegraNegocioException("Peso da balança: só no produto pesado no caixa.");
+            }
+
+            if (RegrasPeso.MotivoPesoInvalido(quantidade) is { } motivo)
+            {
+                throw new RegraNegocioException(motivo);
+            }
+        }
+
         // F2-B34 (D44): o código de uma variação e o pai com variação ativa, pelo bipe e pela pesquisa, antes de abrir a venda.
         if (resolvido.ExigeVariacao && GuardaVariacoes.Motivo(resolvido, await RecusaProdutoComVariacoesAsync(ct)) is { } recusa)
         {
@@ -476,9 +496,10 @@ public sealed class ServicoVenda(
             return new ResultadoEntrada(TipoResultadoEntrada.ItemIncluido, linhas[0]);
         }
 
-        // PDV 10.7 (F3-B21): o produto pesável, com o recurso da onda, pede o peso antes dos outros diálogos (a quantidade
-        // deles é o peso) e a permissão do peso digitado; sem o recurso, entra com a quantidade do campo, como o 0.13.0.
-        if (peso is null && await PedePesoAsync(resolvido.Produto, ct))
+        // PDV 10.7 (F3-B21, F3-B22): o produto pesável, com o recurso da onda, pede o peso antes dos outros diálogos (a
+        // quantidade deles é o peso): o da balança do caixa ou, sem ela, o digitado com a permissão; sem o recurso, entra
+        // com a quantidade do campo, como o 0.13.0.
+        if (peso is null && !pesoDaBalanca && await PedePesoAsync(resolvido.Produto, ct))
         {
             return new ResultadoEntrada(TipoResultadoEntrada.InformarPeso, Multiplicador: quantidadeDigitada ? quantidade : null, Codigo: codigo,
                 Resolvido: resolvido);
@@ -550,8 +571,8 @@ public sealed class ServicoVenda(
     /// <summary>
     /// A inclusão pede o peso (PDV 10.7; 10.10, regras 5 e 6; F3-B21): o produto pesável (<c>balanca_tipo = 'peso'</c> com
     /// unidade fracionável), fora do combo, só com o recurso da onda R3 (a tela grava a auditoria <c>peso_digitado</c> e a
-    /// liberação <c>peso_manual</c>); sem ele, entra com a quantidade do campo, como o 0.13.0. A balança serial do caixa
-    /// fica fora pela D72: todo peso do pesável é digitado.
+    /// liberação <c>peso_manual</c>); sem ele, entra com a quantidade do campo, como o 0.13.0. Com a balança do caixa
+    /// configurada (F3-B22, D129), a tela lê o peso nela; sem ela ou com a falha de comunicação, o peso é digitado.
     /// </summary>
     public async Task<bool> PedePesoAsync(ProdutoVenda produto, CancellationToken ct = default)
     {

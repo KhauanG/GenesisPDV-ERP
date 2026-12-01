@@ -179,8 +179,8 @@ public static partial class DescritorAuditoria
 
     /// <summary>
     /// Os campos do antes/depois que podem aparecer (plano 4.4 e 5.4): as chaves exibíveis do terminal
-    /// (<see cref="ChavesExibiveis"/>: impressora, gaveta, tela, pasta do backup) e os campos de valor e de referência que o
-    /// caixa grava. Fora da lista não aparece, mesmo mascarado: o <c>login_informado</c> (pode ser um PIN digitado no
+    /// (<see cref="ChavesExibiveis"/>: impressora, gaveta, balança, tela, pasta do backup) e os campos de valor e de
+    /// referência que o caixa grava. Fora da lista não aparece, mesmo mascarado: o <c>login_informado</c> (pode ser um PIN digitado no
     /// campo errado), o nome do pagador do PIX, o <c>dinheiro_estimado</c> da sangria recusada (o esperado da gaveta, O3) e
     /// todo campo de outra versão.
     /// </summary>

@@ -694,12 +694,36 @@
         </Border.KeyBindings>
         <StackPanel Spacing="10">
           <TextBlock Text="{Binding Titulo}" Classes="titulo" TextWrapping="Wrap" />
+          <TextBlock x:Name="TextoAvisoPeso" Text="{Binding Aviso}" Foreground="{DynamicResource PincelAviso}" FontWeight="SemiBold" TextWrapping="Wrap"
+                     IsVisible="{Binding Aviso, Converter={x:Static ObjectConverters.IsNotNull}}" />
           <TextBlock Text="{Binding Dica}" Classes="rotulo" TextWrapping="Wrap" />
           <TextBox x:Name="CampoPeso" Text="{Binding Peso}" c:Foco.Inicial="True" AutomationProperties.Name="Peso em kg" />
           <TextBlock x:Name="TextoErroPeso" Text="{Binding Erro}" Classes="erro" TextWrapping="Wrap"
                      IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
           <WrapPanel Classes="botoes" HorizontalAlignment="Right">
             <Button Classes="acao" Content="Confirmar [Enter]" Command="{Binding ConfirmarCommand}" />
+            <Button Classes="acao" Content="Voltar sem incluir [Esc]" Command="{Binding CancelarCommand}" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+
+    <!-- Balança do caixa (PDV 10.7; F3-B22, D129): abre já lendo; Enter lê de novo, Esc volta sem incluir; a falha de
+         comunicação troca este diálogo pelo "Peso (kg)" digitado. Sem campo de texto: o foco fica no próprio quadro. -->
+    <DataTemplate DataType="vm:DialogoBalancaViewModel">
+      <Border Classes="dialogo" Width="560" Focusable="True" c:Foco.Inicial="True">
+        <Border.KeyBindings>
+          <KeyBinding Gesture="Enter" Command="{Binding ConfirmarCommand}" />
+          <KeyBinding Gesture="Escape" Command="{Binding CancelarCommand}" />
+        </Border.KeyBindings>
+        <StackPanel Spacing="10">
+          <TextBlock Text="{Binding Titulo}" Classes="titulo" TextWrapping="Wrap" />
+          <TextBlock x:Name="TextoSituacaoBalanca" Text="{Binding Situacao}" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" />
+          <TextBlock Text="{Binding Dica}" Classes="rotulo" TextWrapping="Wrap" />
+          <TextBlock x:Name="TextoErroBalanca" Text="{Binding Erro}" Classes="erro" TextWrapping="Wrap"
+                     IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <WrapPanel Classes="botoes" HorizontalAlignment="Right">
+            <Button Classes="acao" Content="Ler de novo [Enter]" Command="{Binding ConfirmarCommand}" IsEnabled="{Binding !Lendo}" />
             <Button Classes="acao" Content="Voltar sem incluir [Esc]" Command="{Binding CancelarCommand}" />
           </WrapPanel>
         </StackPanel>

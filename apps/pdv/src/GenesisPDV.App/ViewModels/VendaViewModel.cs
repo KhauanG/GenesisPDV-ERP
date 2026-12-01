@@ -699,19 +699,58 @@ public sealed partial class VendaViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// O peso do produto pesável (PDV 10.7; 10.10, regras 5 e 6; F3-B21): sem a quantidade digitada, o diálogo "Peso (kg)";
-    /// com ela (<c>0,750*código</c>, o multiplicador pendente), ela é o peso digitado e segue direto para a permissão.
+    /// O peso do produto pesável (PDV 10.7; 10.10, regras 5 e 6; F3-B21, F3-B22): com a quantidade digitada
+    /// (<c>0,750*código</c>, o multiplicador pendente), ela é o peso digitado e segue direto para a permissão, também com a
+    /// balança; sem ela, a balança do caixa (o diálogo "Coloque o produto na balança…", que já começa a ler) ou, sem
+    /// balança configurada (o padrão, D129), o diálogo "Peso (kg)".
     /// </summary>
-    public Task AbrirPesoAsync(ProdutoResolvido produto, decimal? peso, string? codigo, string? origemEntrada)
+    public async Task AbrirPesoAsync(ProdutoResolvido produto, decimal? peso, string? codigo, string? origemEntrada)
     {
         ArgumentNullException.ThrowIfNull(produto);
         if (peso is { } digitado)
         {
-            return ConfirmarPesoAsync(produto, digitado, codigo, origemEntrada);
+            await ConfirmarPesoAsync(produto, digitado, codigo, origemEntrada);
+            return;
+        }
+
+        if (_shell.Servico<BalancaDoTerminal>().Configurada)
+        {
+            // A leitura corre sem prender a entrada: o Esc no meio dela fecha o diálogo e o próximo bipe é aceito na hora.
+            var balanca = new DialogoBalancaViewModel(this, produto, codigo, origemEntrada);
+            AbrirDialogo(balanca);
+            balanca.Iniciar();
+            return;
         }
 
         AbrirDialogo(new DialogoPesoViewModel(this, produto, codigo, origemEntrada));
-        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// A falha de comunicação da balança (PDV 10.7; 10.10, os critérios da balança serial; F3-B22) cai no peso digitado
+    /// do F3-B21, com a mesma permissão: o diálogo "Peso (kg)" com o motivo no aviso.
+    /// </summary>
+    public void AbrirPesoDigitado(ProdutoResolvido produto, string? codigo, string? origemEntrada, string aviso) =>
+        AbrirDialogo(new DialogoPesoViewModel(this, produto, codigo, origemEntrada, aviso));
+
+    /// <summary>
+    /// O peso estável da balança do caixa (PDV 10.7; F3-B22): entra sem a permissão do peso digitado, com
+    /// <c>origem_entrada = 'balanca'</c> e <c>peso_digitado = false</c>; os diálogos seguintes (complementos, preço, lote)
+    /// levam o peso como a quantidade.
+    /// </summary>
+    public async Task IncluirComBalancaAsync(ProdutoResolvido produto, decimal peso, string? codigo)
+    {
+        ArgumentNullException.ThrowIfNull(produto);
+        var resultado = await ServicoVenda.IncluirResolvidoAsync(produto, peso, codigo, OrigemEntradaItem.Balanca, pesoDaBalanca: true);
+        MultiplicadorPendente = null;
+        LimparPosVenda();
+        if (await AbrirProximoDialogoAsync(resultado, OrigemEntradaItem.Balanca))
+        {
+            return;
+        }
+
+        var item = resultado.Item;
+        FecharDialogo(item?.Sequencia, item is null ? null : $"{item.Descricao} incluído: {NumeroBr.Quantidade(item.Quantidade)} {item.Unidade} (balança).");
+        AbrirCascosSeNecessario(item);
     }
 
     /// <summary>

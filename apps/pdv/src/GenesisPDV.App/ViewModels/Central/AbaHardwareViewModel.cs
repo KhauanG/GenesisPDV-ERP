@@ -6,6 +6,8 @@ using GenesisPDV.App.Servicos;
 using GenesisPDV.App.Servicos.Diagnostico;
 using GenesisPDV.Core.Caixa;
 using GenesisPDV.Core.Comum;
+using GenesisPDV.Core.Numeros;
+using GenesisPDV.Hardware.Balanca;
 using GenesisPDV.Hardware.Gaveta;
 using GenesisPDV.Hardware.Impressora;
 using Microsoft.Extensions.Logging;
@@ -19,9 +21,11 @@ namespace GenesisPDV.App.ViewModels.Central;
 /// antes); sem isso, a própria aba pede a liberação de quem a tem (usuário e PIN, PDV 31.3; o "Liberar" da Central não
 /// empresta permissão de ação), que vale só enquanto a aba fica aberta (<see cref="PorLiberacao"/>). Impressora (modelo, conexão, papel, corte,
 /// página de código, QR), gaveta (ligada, pino, pulso, nos movimentos) e a tela do caixa (barra de funções e pesquisa só
-/// por números, versão 0.9.1), com F5 Imprimir teste e F6 Abrir gaveta (teste) usando o que está na tela, F2 Salvar
-/// (grava e audita antes/depois), F7/F8 a fila de impressão (nova tentativa, descartar) e, só na Central aberta pelo
-/// login, F9 Restaurar backup (C17), que pede o PIN na hora na própria tela (plano 3.3). Esc volta ao menu da Central.
+/// por números, versão 0.9.1), a balança do caixa (PDV 6.5; F3-B22, D129: modelo, protocolo, porta, velocidade,
+/// paridade, bits, tempo de espera e peso mínimo; desligada por padrão), com F5 Imprimir teste, F6 Abrir gaveta (teste)
+/// e F4 Ler peso usando o que está na tela, F2 Salvar (grava e audita antes/depois), F7/F8 a fila de impressão (nova
+/// tentativa, descartar) e, só na Central aberta pelo login, F9 Restaurar backup (C17), que pede o PIN na hora na própria
+/// tela (plano 3.3). Esc volta ao menu da Central.
 /// </summary>
 public sealed partial class AbaHardwareViewModel : ViewModelBase
 {
@@ -56,6 +60,26 @@ public sealed partial class AbaHardwareViewModel : ViewModelBase
     public static IReadOnlyList<string> ModosQr { get; } = ["O do modelo", "Nativo da impressora", "Imagem"];
 
     public static IReadOnlyList<string> Pinos { get; } = ["Pino 2", "Pino 5"];
+
+    /// <summary>A ordem é a de <see cref="ModeloBalanca"/> (o índice da tela é o valor).</summary>
+    public static IReadOnlyList<string> ModelosBalanca { get; } =
+    [
+        "Nenhuma (o peso é digitado; padrão)",
+        "Toledo (Prix 3/4)",
+        "Filizola",
+        "Urano",
+        "Elgin DP",
+        "Genérica (pedido ENQ)",
+    ];
+
+    /// <summary>A ordem é a de <see cref="ProtocoloBalanca"/>.</summary>
+    public static IReadOnlyList<string> ProtocolosDaBalanca { get; } = [.. ProtocolosBalanca.Todas.Select(p => p.Nome)];
+
+    /// <summary>A ordem é a de <see cref="ParidadeSerial"/>.</summary>
+    public static IReadOnlyList<string> ParidadesBalanca { get; } = ["Nenhuma (N)", "Par (E)", "Ímpar (O)"];
+
+    /// <summary>0 = 8 bits (padrão); 1 = 7 bits.</summary>
+    public static IReadOnlyList<string> BitsBalanca { get; } = ["8 bits", "7 bits"];
 
     /// <summary>0 = botões clicáveis (padrão); 1 = só o texto das teclas (decisão 65).</summary>
     public static IReadOnlyList<string> BarrasFuncoes { get; } = ["Botões (padrão: mouse, toque e teclas F)", "Texto (só as teclas F)"];
@@ -92,6 +116,7 @@ public sealed partial class AbaHardwareViewModel : ViewModelBase
 
         var hardware = shell.Servico<ServicoHardware>();
         Preencher(hardware.Atual);
+        PreencherBalanca(hardware.Balanca);
         BarraFuncoesIndice = hardware.Preferencias.BarraBotoes ? 0 : 1;
         PesquisaSoNumeros = hardware.Preferencias.PesquisaSoNumeros;
     }
@@ -217,6 +242,45 @@ public sealed partial class AbaHardwareViewModel : ViewModelBase
     [ObservableProperty]
     public partial bool PesquisaSoNumeros { get; set; }
 
+    /// <summary>O modelo da balança (<see cref="ModelosBalanca"/>); trocar o modelo põe o protocolo dele.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(BalancaLigada))]
+    public partial int BalancaModeloIndice { get; set; }
+
+    public bool BalancaLigada => BalancaModeloIndice != (int)ModeloBalanca.Nenhuma;
+
+    [ObservableProperty]
+    public partial int BalancaProtocoloIndice { get; set; }
+
+    [ObservableProperty]
+    public partial string BalancaPorta { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string BalancaBaud { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial int BalancaParidadeIndice { get; set; }
+
+    [ObservableProperty]
+    public partial int BalancaBitsIndice { get; set; }
+
+    [ObservableProperty]
+    public partial string BalancaTimeoutMs { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string BalancaPesoMinimo { get; set; } = string.Empty;
+
+    private bool _preenchendoBalanca;
+
+    partial void OnBalancaModeloIndiceChanged(int value)
+    {
+        // "Conforme o modelo" (PDV 6.5): o protocolo de fábrica; a balança de outra marca que emula um deles troca depois.
+        if (!_preenchendoBalanca)
+        {
+            BalancaProtocoloIndice = (int)ConfiguracaoBalancaSerial.ProtocoloDoModelo((ModeloBalanca)Math.Clamp(value, 0, ModelosBalanca.Count - 1));
+        }
+    }
+
     /// <summary>As preferências da tela como estão na tela (sem gravar).</summary>
     public PreferenciasCaixa MontarPreferencias() => new(BarraFuncoesIndice != 1, PesquisaSoNumeros);
 
@@ -294,6 +358,51 @@ public sealed partial class AbaHardwareViewModel : ViewModelBase
         GavetaNosMovimentos = c.Gaveta.AbreNosMovimentos;
     }
 
+    private void PreencherBalanca(ConfiguracaoBalancaSerial b)
+    {
+        _preenchendoBalanca = true;
+        BalancaModeloIndice = (int)b.Modelo;
+        _preenchendoBalanca = false;
+        BalancaProtocoloIndice = (int)b.Protocolo;
+        BalancaPorta = b.Porta ?? string.Empty;
+        BalancaBaud = b.Baud.ToString(CultureInfo.InvariantCulture);
+        BalancaParidadeIndice = (int)b.Paridade;
+        BalancaBitsIndice = b.Bits == 7 ? 1 : 0;
+        BalancaTimeoutMs = b.TimeoutMs.ToString(CultureInfo.InvariantCulture);
+        BalancaPesoMinimo = NumeroBr.Quantidade(b.PesoMinimoKg);
+    }
+
+    /// <summary>A balança da tela (sem gravar); números inválidos viram a mensagem. Sem balança, os campos não importam.</summary>
+    public ConfiguracaoBalancaSerial MontarBalanca()
+    {
+        var modelo = (ModeloBalanca)Math.Clamp(BalancaModeloIndice, 0, ModelosBalanca.Count - 1);
+        if (modelo == ModeloBalanca.Nenhuma)
+        {
+            // Desligada: grava só o modelo, com os demais no padrão (nada para validar nem para ler).
+            return ConfiguracaoBalancaSerial.Padrao;
+        }
+
+        static int Inteiro(string texto, string campo) =>
+            int.TryParse(texto.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var n)
+                ? n
+                : throw new RegraNegocioException($"{campo}: informe um número.");
+
+        var balanca = new ConfiguracaoBalancaSerial
+        {
+            Modelo = modelo,
+            Protocolo = (ProtocoloBalanca)Math.Clamp(BalancaProtocoloIndice, 0, ProtocolosDaBalanca.Count - 1),
+            Porta = Vazio(BalancaPorta),
+            Baud = Inteiro(BalancaBaud, "Velocidade da balança"),
+            Paridade = (ParidadeSerial)Math.Clamp(BalancaParidadeIndice, 0, ParidadesBalanca.Count - 1),
+            Bits = BalancaBitsIndice == 1 ? 7 : 8,
+            TimeoutMs = Inteiro(BalancaTimeoutMs, "Tempo de espera da balança"),
+            PesoMinimoKg = NumeroBr.TentarLer(BalancaPesoMinimo, out var minimo)
+                ? minimo
+                : throw new RegraNegocioException("Peso mínimo da balança: informe em kg (por exemplo 0,010)."),
+        };
+        return balanca.Validar() is { } erro ? throw new RegraNegocioException(erro) : balanca;
+    }
+
     /// <summary>A configuração da tela (sem gravar); números inválidos viram a mensagem.</summary>
     public ConfiguracaoHardware Montar()
     {
@@ -360,8 +469,35 @@ public sealed partial class AbaHardwareViewModel : ViewModelBase
     private Task SalvarAsync() => Editar(async () =>
     {
         var nova = Montar();
-        await _shell.Servico<ServicoHardware>().GravarAsync(nova, MontarPreferencias(), _usuarioId, _autorizadoPorId);
-        Mensagem = MensagemSalva + (nova.Impressora.Configurada ? " Faça o teste (F5) com o papel na impressora." : " Sem impressora: o caixa vende sem imprimir.");
+        var balanca = MontarBalanca();
+        await _shell.Servico<ServicoHardware>().GravarAsync(nova, MontarPreferencias(), _usuarioId, _autorizadoPorId, balanca: balanca);
+        PreencherBalanca(balanca);
+        Mensagem = MensagemSalva + (nova.Impressora.Configurada ? " Faça o teste (F5) com o papel na impressora." : " Sem impressora: o caixa vende sem imprimir.") +
+                   (balanca.Configurada ? " Balança: faça o teste (F4) com um produto no prato." : string.Empty);
+    });
+
+    /// <summary>
+    /// F4 Ler peso (PDV 6.5; F3-B22): uma pesagem com a balança da tela, sem gravar, como a venda faria (2 leituras iguais
+    /// dentro do tempo de espera, acima do mínimo).
+    /// </summary>
+    [RelayCommand]
+    private Task LerPesoAsync() => Editar(async () =>
+    {
+        var balanca = MontarBalanca();
+        if (!balanca.Configurada)
+        {
+            throw new RegraNegocioException("Escolha o modelo da balança antes do teste (sem balança, o peso é digitado na venda).");
+        }
+
+        var resultado = await _shell.Servico<BalancaDoTerminal>().PesarAsync(balanca);
+        Mensagem = resultado.Estavel
+            ? $"Peso lido: {NumeroBr.Quantidade(resultado.PesoKg)} kg (estável), pelo protocolo {ProtocolosBalanca.De(balanca.Protocolo).Nome}."
+            : null;
+        Erro = resultado.Estavel
+            ? null
+            : resultado.Situacao == SituacaoPesagem.SemComunicacao
+                ? $"Sem comunicação com a balança: {resultado.Mensagem}"
+                : resultado.Mensagem;
     });
 
     [RelayCommand]

@@ -5,11 +5,13 @@
              x:DataType="vm:AbaHardwareViewModel"
              Focusable="True">
   <!-- Aba 3 da Central do PDV (bloco G3): a antiga configuração do terminal (PDV 6; implantação I4) — impressora, gaveta, a
-       tela do caixa (0.9.1), a fila de impressão e, só pela Central do login, o "Restaurar backup" (C17). -->
+       tela do caixa (0.9.1), a balança do caixa (PDV 6.5; F3-B22, D129), a fila de impressão e, só pela Central do login, o
+       "Restaurar backup" (C17). -->
   <UserControl.KeyBindings>
     <KeyBinding Gesture="Enter" Command="{Binding AvancarCommand}" />
     <KeyBinding Gesture="Escape" Command="{Binding VoltarCommand}" />
     <KeyBinding Gesture="F2" Command="{Binding SalvarCommand}" />
+    <KeyBinding Gesture="F4" Command="{Binding LerPesoCommand}" />
     <KeyBinding Gesture="F5" Command="{Binding TestarCommand}" />
     <KeyBinding Gesture="F6" Command="{Binding TestarGavetaCommand}" />
     <KeyBinding Gesture="F7" Command="{Binding ImprimirPendentesCommand}" />
@@ -94,6 +96,28 @@
               </CheckBox>
               <TextBlock Classes="secundario" TextWrapping="Wrap"
                          Text="Botões: o caixa só com teclado numérico usa o mouse nas funções. Só números: a pesquisa (F2) recusa letras." />
+              <TextBlock Text="Balança do caixa" Classes="titulo" Margin="0,12,0,0" />
+              <ComboBox x:Name="ListaModeloBalanca" ItemsSource="{x:Static vm:AbaHardwareViewModel.ModelosBalanca}" SelectedIndex="{Binding BalancaModeloIndice}"
+                        HorizontalAlignment="Stretch" AutomationProperties.Name="Modelo da balança" />
+              <StackPanel Spacing="6" IsVisible="{Binding BalancaLigada}">
+                <TextBlock Text="Protocolo (o do modelo; outra marca que emula um deles, troque aqui)" Classes="rotulo" TextWrapping="Wrap" />
+                <ComboBox x:Name="ListaProtocoloBalanca" ItemsSource="{x:Static vm:AbaHardwareViewModel.ProtocolosDaBalanca}"
+                          SelectedIndex="{Binding BalancaProtocoloIndice}" HorizontalAlignment="Stretch" AutomationProperties.Name="Protocolo da balança" />
+                <TextBlock Text="Porta serial (COM3, /dev/ttyUSB0) e velocidade (padrão 9600)" Classes="rotulo" TextWrapping="Wrap" />
+                <TextBox x:Name="CampoPortaBalanca" Text="{Binding BalancaPorta}" AutomationProperties.Name="Porta serial da balança" />
+                <TextBox x:Name="CampoBaudBalanca" Text="{Binding BalancaBaud}" AutomationProperties.Name="Velocidade da balança" />
+                <TextBlock Text="{Binding PortasSeriais}" Classes="secundario" TextWrapping="Wrap" />
+                <TextBlock Text="Paridade e bits de dados (padrão: nenhuma, 8)" Classes="rotulo" />
+                <ComboBox x:Name="ListaParidadeBalanca" ItemsSource="{x:Static vm:AbaHardwareViewModel.ParidadesBalanca}"
+                          SelectedIndex="{Binding BalancaParidadeIndice}" HorizontalAlignment="Stretch" AutomationProperties.Name="Paridade da balança" />
+                <ComboBox x:Name="ListaBitsBalanca" ItemsSource="{x:Static vm:AbaHardwareViewModel.BitsBalanca}"
+                          SelectedIndex="{Binding BalancaBitsIndice}" HorizontalAlignment="Stretch" AutomationProperties.Name="Bits de dados da balança" />
+                <TextBlock Text="Tempo de espera (ms, 200 a 5000) e peso mínimo (kg, 0,001 a 1)" Classes="rotulo" TextWrapping="Wrap" />
+                <TextBox x:Name="CampoTimeoutBalanca" Text="{Binding BalancaTimeoutMs}" AutomationProperties.Name="Tempo de espera da balança em milissegundos" />
+                <TextBox x:Name="CampoPesoMinimoBalanca" Text="{Binding BalancaPesoMinimo}" AutomationProperties.Name="Peso mínimo da balança em kg" />
+              </StackPanel>
+              <TextBlock Classes="secundario" TextWrapping="Wrap"
+                         Text="Com a balança, o produto pesável pede o peso a ela (2 leituras iguais); sem ela ou sem comunicação, o peso é digitado, com a permissão. F4 lê o peso com o que está na tela." />
               <TextBlock Text="Fila de impressão" Classes="titulo" Margin="0,12,0,0" />
               <TextBlock x:Name="TextoPendentesImpressao" Text="{Binding PendentesTexto}" TextWrapping="Wrap" />
             </StackPanel>
@@ -110,6 +134,7 @@
       <WrapPanel Classes="botoes">
         <Button Classes="acao accent" x:Name="BotaoSalvarConfig" Content="F2  Salvar" Command="{Binding SalvarCommand}" />
         <Button Classes="acao" x:Name="BotaoTesteImpressora" Content="F5  Imprimir teste" Command="{Binding TestarCommand}" />
+        <Button Classes="acao" x:Name="BotaoLerPeso" Content="F4  Ler peso" Command="{Binding LerPesoCommand}" />
         <Button Classes="acao" x:Name="BotaoTesteGaveta" Content="F6  Abrir gaveta (teste)" Command="{Binding TestarGavetaCommand}" />
         <Button Classes="acao" x:Name="BotaoImprimirPendentes" Content="F7  Imprimir pendentes" Command="{Binding ImprimirPendentesCommand}" />
         <Button Classes="acao" x:Name="BotaoDescartarPendentes" Content="F8  Descartar pendentes" Command="{Binding DescartarPendentesCommand}" />

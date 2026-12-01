@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using GenesisPDV.Core.Comum;
 using GenesisPDV.Data.Entidades;
 using GenesisPDV.Data.Repositorios;
+using GenesisPDV.Hardware.Balanca;
 using GenesisPDV.Hardware.Gaveta;
 using GenesisPDV.Hardware.Impressora;
 using Microsoft.Extensions.Logging;
@@ -9,10 +10,10 @@ using Microsoft.Extensions.Logging;
 namespace GenesisPDV.App.Servicos;
 
 /// <summary>
-/// Configuração local da impressora e da gaveta (PDV 6.2, 6.3; implantação I4, decisão 63 do README), lida de
-/// <c>configuracao_terminal</c> na abertura e regravada pela tela de configuração do terminal. Sem nenhuma chave, o
-/// build da loja fica **sem impressora** (o PDV vende e avisa) e o de desenvolvimento com a simulada; a gaveta, sempre
-/// desligada (dono, I4).
+/// Configuração local da impressora, da gaveta e da balança (PDV 6.2, 6.3, 6.5; implantação I4, decisão 63 do README;
+/// F3-B22, D129), lida de <c>configuracao_terminal</c> na abertura e regravada pela tela de configuração do terminal.
+/// Sem nenhuma chave, o build da loja fica **sem impressora** (o PDV vende e avisa) e o de desenvolvimento com a
+/// simulada; a gaveta, sempre desligada (dono, I4); a balança, desligada (D129: o pesável pede o peso digitado).
 /// </summary>
 public sealed class ServicoHardware(RepositorioTerminal terminal, ILogger<ServicoHardware> log)
 {
@@ -24,6 +25,9 @@ public sealed class ServicoHardware(RepositorioTerminal terminal, ILogger<Servic
 
     public ConfiguracaoHardware Atual { get; private set; } = Padrao;
 
+    /// <summary>A balança do caixa (PDV 6.5; F3-B22): sem as chaves, nenhuma (D129).</summary>
+    public ConfiguracaoBalancaSerial Balanca { get; private set; } = ConfiguracaoBalancaSerial.Padrao;
+
     /// <summary>Barra de funções e pesquisa só por números (decisão 65), das mesmas chaves do terminal.</summary>
     public PreferenciasCaixa Preferencias { get; private set; } = PreferenciasCaixa.Padrao;
 
@@ -34,35 +38,44 @@ public sealed class ServicoHardware(RepositorioTerminal terminal, ILogger<Servic
     {
         try
         {
-            var valores = await terminal.LerConfiguracoesAsync([.. ChavesHardware.Todas, .. ChavesPreferencias.Todas], ct);
+            var valores = await terminal.LerConfiguracoesAsync([.. ChavesHardware.Todas, .. ChavesPreferencias.Todas, .. ChavesBalanca.Todas], ct);
             Atual = ChavesHardware.Ler(valores, ConexaoPadrao);
             Preferencias = ChavesPreferencias.Ler(valores);
+            Balanca = ChavesBalanca.Ler(valores);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
             log.LogError(e, "Configuração da impressora ilegível; o caixa segue com a padrão");
             Atual = Padrao;
             Preferencias = PreferenciasCaixa.Padrao;
+            Balanca = ConfiguracaoBalancaSerial.Padrao;
         }
 
         Alterada?.Invoke(this, EventArgs.Empty);
     }
 
-    /// <summary>Só a impressora e a gaveta (as preferências da tela ficam como estão).</summary>
+    /// <summary>Só a impressora e a gaveta (as preferências da tela e a balança ficam como estão).</summary>
     public Task GravarAsync(ConfiguracaoHardware nova, Guid? usuarioId, Guid? autorizadoPorId, CancellationToken ct = default) =>
         GravarAsync(nova, Preferencias, usuarioId, autorizadoPorId, ct);
 
     /// <summary>
-    /// Grava as chaves (impressora, gaveta e as preferências da tela) e a auditoria <c>editar</c> de
+    /// Grava as chaves (impressora, gaveta, as preferências da tela e a balança) e a auditoria <c>editar</c> de
     /// <c>configuracao_terminal</c> (antes/depois; nada secreto) num commit e passa a usar a nova. Recusa a configuração
     /// inválida antes de gravar.
     /// </summary>
+    /// <param name="balanca">A balança do caixa (F3-B22); nula = fica a atual.</param>
     public async Task GravarAsync(
-        ConfiguracaoHardware nova, PreferenciasCaixa preferencias, Guid? usuarioId, Guid? autorizadoPorId, CancellationToken ct = default)
+        ConfiguracaoHardware nova,
+        PreferenciasCaixa preferencias,
+        Guid? usuarioId,
+        Guid? autorizadoPorId,
+        CancellationToken ct = default,
+        ConfiguracaoBalancaSerial? balanca = null)
     {
         ArgumentNullException.ThrowIfNull(nova);
         ArgumentNullException.ThrowIfNull(preferencias);
-        if ((nova.Impressora.Validar() ?? nova.Gaveta.Validar()) is { } erro)
+        balanca ??= Balanca;
+        if ((nova.Impressora.Validar() ?? nova.Gaveta.Validar() ?? balanca.Validar()) is { } erro)
         {
             throw new RegraNegocioException(erro);
         }
@@ -76,12 +89,13 @@ public sealed class ServicoHardware(RepositorioTerminal terminal, ILogger<Servic
             Localizacao = Localizacao,
             Descricao = $"Impressora e gaveta: {nova.Impressora.Perfil.Nome}, {nova.Impressora.DescricaoConexao}, " +
                         $"{nova.Impressora.Colunas} colunas; gaveta {(nova.Gaveta.Ligada ? $"ligada (pino {nova.Gaveta.Pino}, {nova.Gaveta.PulsoMs} ms)" : "desligada")}; " +
-                        $"barra de funções em {(preferencias.BarraBotoes ? "botões" : "texto")}; pesquisa {(preferencias.PesquisaSoNumeros ? "só por números" : "por nome e números")}",
-            Antes = Json(Atual, Preferencias),
-            Depois = Json(nova, preferencias),
+                        $"barra de funções em {(preferencias.BarraBotoes ? "botões" : "texto")}; pesquisa {(preferencias.PesquisaSoNumeros ? "só por números" : "por nome e números")}; " +
+                        $"balança {balanca.Descricao}",
+            Antes = Json(Atual, Preferencias, Balanca),
+            Depois = Json(nova, preferencias, balanca),
         };
         var chaves = new Dictionary<string, string>(ChavesHardware.Escrever(nova));
-        foreach (var (chave, valor) in ChavesPreferencias.Escrever(preferencias))
+        foreach (var (chave, valor) in ChavesPreferencias.Escrever(preferencias).Concat(ChavesBalanca.Escrever(balanca)))
         {
             chaves[chave] = valor;
         }
@@ -90,6 +104,7 @@ public sealed class ServicoHardware(RepositorioTerminal terminal, ILogger<Servic
         log.LogInformation("Configuração do terminal alterada: {Descricao}", auditoria.Descricao);
         Atual = nova;
         Preferencias = preferencias;
+        Balanca = balanca;
         Alterada?.Invoke(this, EventArgs.Empty);
         try
         {
@@ -104,10 +119,10 @@ public sealed class ServicoHardware(RepositorioTerminal terminal, ILogger<Servic
         }
     }
 
-    private static string Json(ConfiguracaoHardware c, PreferenciasCaixa p)
+    private static string Json(ConfiguracaoHardware c, PreferenciasCaixa p, ConfiguracaoBalancaSerial b)
     {
         var objeto = new JsonObject();
-        foreach (var (chave, valor) in ChavesHardware.Escrever(c).Concat(ChavesPreferencias.Escrever(p)))
+        foreach (var (chave, valor) in ChavesHardware.Escrever(c).Concat(ChavesPreferencias.Escrever(p)).Concat(ChavesBalanca.Escrever(b)))
         {
             objeto[chave] = JsonNode.Parse(valor);
         }

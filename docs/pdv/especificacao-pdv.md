@@ -741,6 +741,23 @@ Botão **Imprimir teste** por destino (imprime "TESTE – <nome do destino>" com
 Botão **Ler peso** para teste. A configuração do **código de barras de balança** (etiquetas impressas por balança
 etiquetadora) fica na nuvem, por empresa (seção 10.6), porque vale para todas as lojas.
 
+> **Fase 3, F3-B22 (D129, decisão do dono de 30/11/2026; README do PDV › decisão 109):** a parte **Balança do caixa** da
+> aba 3 da Central (Impressora e gaveta), com o **F4 Ler peso** (uma pesagem com o que está na tela, sem gravar) e o F2
+> Salvar (grava as chaves junto com a impressora, com a auditoria `editar` de `configuracao_terminal` antes/depois). A
+> balança fica **desligada por padrão** (Nenhuma: a loja não tem balança no caixa) e o caixa segue no peso digitado e na
+> etiqueta. O protocolo padrão é o **Toledo P03** (linha Prix; muitas marcas o emulam); Filizola, Urano, Elgin DP e o ENQ
+> genérico são variações de um leitor comum: todas recebem o ENQ (`05h`) e respondem o peso em ASCII, com o STX antes
+> (obrigatório na Toledo e na Filizola; opcional nas outras) e o fim do quadro do protocolo (o ETX na Toledo e na Filizola; o ETX ou o CR na Urano e na Elgin; o ETX, o CR ou o
+> LF no genérico), com 3 casas implícitas (`01234` = 1,234 kg) ou o separador decimal, e `IIIII`/`NNNNN`/`SSSSS` para o
+> instável, o negativo e a sobrecarga. Trocar o modelo põe o protocolo dele; a balança de outra marca troca o protocolo.
+> Chaves: `balanca.modelo` (`nenhuma`, `toledo`, `filizola`, `urano`, `elgin`, `generica`), `balanca.protocolo`,
+> `balanca.porta`, `balanca.baud` (2400 a 115200), `balanca.paridade` (`nenhuma`, `par`, `impar`), `balanca.bits` (7 ou 8),
+> `balanca.timeout_ms` e `balanca.peso_minimo_kg`; o valor fora da faixa volta ao padrão. A resposta fora do protocolo
+> (também o pedaço de um quadro cortado: o peso sem separador tem pelo menos 5 dígitos, e na Toledo e na Filizola o que
+> vem antes do STX é pulado), a porta ausente ou ocupada e a falta de resposta são **falha de comunicação** (10.7); a
+> balança fica configurada para responder só ao ENQ (sem a transmissão contínua). A balança de verdade fica no roteiro
+> manual `docs/implantacao/roteiro-balanca-serial.md` (não coberto na sessão).
+
 ### 6.6 Pinpad / TEF — Fase PDV-3
 
 | Campo | Origem | Regra |
@@ -1341,7 +1358,12 @@ Regras:
 - `<qtd>*<código>` com produto pesável: usa a quantidade digitada (mesma permissão e mesma marcação de peso manual).
 - Critérios de aceite, com o que é "pesável" (`balanca_tipo = 'peso'` e unidade fracionável) e as outras entradas de
   quantidade que contam como peso digitado (o multiplicador pendente, a pesquisa F2 e o `F3` que aumenta a linha):
-  seção 10.10 (F3-B19; D126). A balança serial fica fora da Fase 3 pela D72 (F3-Q1 (B)).
+  seção 10.10 (F3-B19; D126). A balança serial ficou fora pela D72 (F3-Q1 (B)) e entrou pela **D129** (F3-B22, 30/11/2026):
+  com ela configurada (6.5), o pesável incluído sem quantidade abre "Balança ─ <produto>", que já começa a ler (Enter lê de
+  novo, Esc volta sem incluir); o peso estável entra sem a permissão do peso digitado; a falha de comunicação abre o "Peso
+  (kg)" com o motivo no aviso. O tempo de espera do peso estável é o `balanca.timeout_ms` (com pelo menos duas leituras);
+  o prato parado no mínimo ou abaixo (o produto bipado antes de chegar ao prato) não encerra a pesagem: a leitura continua
+  e o produto posto dentro do tempo de espera entra sem Enter; só no fim dele volta a mensagem do mínimo.
 
 ### 10.8 Lote (Solicita Lote PDV) — Fase PDV-2
 
@@ -1496,8 +1518,8 @@ Produto `tipo = 'produzido'` com `usa_ficha_tecnica = true` e composição `prod
 
 Escritos no F3-B19 (começo do PR-20), antes do código, para os testes do PR-20: são os "critérios 10.10" da Definição
 de pronto da Fase 3 no roadmap. Cada grupo diz o bloco que o testa: o F3-B20 (lote, 10.8 e 27.3), o F3-B21 (etiqueta e
-peso digitado, 10.6 e 10.7) e o F3-B22 (balança serial, 6.5 e 10.7, condicional à F3-Q1 (C): **fora** pela D72, que
-escolheu a (B)). Tudo o que muda o caixa vale **só com o recurso da onda R3** (o `venda.finalizada` v2 anunciado no
+peso digitado, 10.6 e 10.7) e o F3-B22 (balança serial, 6.5 e 10.7: era condicional à F3-Q1 (C) e ficou fora pela D72,
+que escolheu a (B); entrou pela **D129**, de 30/11/2026, desligada por padrão). Tudo o que muda o caixa vale **só com o recurso da onda R3** (o `venda.finalizada` v2 anunciado no
 último handshake, SYNC 17.5; README do PDV › decisão 96): sem ele, o caixa vende como o 0.13.0 — o código de etiqueta
 sem código exato cai no "Produto não encontrado", o produto pesável entra com a quantidade do campo (1 sem
 multiplicador), sem diálogo de peso nem auditoria, e o "Solicita Lote PDV" não abre a lista (a nuvem baixa pelo FEFO,
@@ -1601,13 +1623,29 @@ código menor que um PLU já cadastrado também recusado.
   uma loja) é recusado no cadastro do produto (PLU 123456 com 5 dígitos); o "Gerar código interno" nunca devolve um
   código no formato da etiqueta (a parte do PLU, nos 6 dígitos depois do prefixo, é zero).
 
-**Balança serial (6.5, 10.7) — F3-B22, condicional à F3-Q1 (C); fora pela D72**
+**Balança serial (6.5, 10.7) — F3-B22, pela D129 (fora pela D72 até 30/11/2026)**
 
-- [ ] Peso estável = 2 leituras iguais seguidas; leitura instável até o `balanca.timeout_ms` → "Peso instável", com
+Cobertos pelos testes do F3-B22 (`BalancaSerialTests`: os protocolos com a porta simulada, a pesagem e as chaves;
+`BalancaSerialTelasTests`: o caixa e a Central com a `BalancaSimulada`), sobre a massa acima com a balança Toledo P03
+configurada; a balança de verdade, no roteiro manual `docs/implantacao/roteiro-balanca-serial.md` (não coberto na
+sessão). Sem balança configurada (o padrão da D129), valem os critérios do peso digitado acima. Os pontos que a 10.7 não
+fixava ficaram na decisão 109 do README do PDV: o tempo de espera conta com pelo menos duas leituras, o pedido do peso
+espera a pesagem largada pelo `Esc` (a porta é de um só), a sobrecarga (`SSSSS`) fica como o negativo (mensagem e nova
+leitura, na hora) e o quadro cortado nunca vira peso (o STX obrigatório na Toledo e na Filizola, 5 dígitos no mínimo).
+
+- [x] Peso estável = 2 leituras iguais seguidas; leitura instável até o `balanca.timeout_ms` → "Peso instável", com
   `Enter` para ler de novo ou `Esc`.
-- [ ] Peso menor ou igual a `balanca.peso_minimo_kg` (0,010) ou negativo → mensagem e nova leitura; o item lido grava
-  `origem_entrada = 'balanca'` e `peso_digitado = false`.
-- [ ] Falha de comunicação (porta ausente ou sem resposta) cai no peso digitado acima, com a mesma permissão.
+- [x] Peso menor ou igual a `balanca.peso_minimo_kg` (0,010) é o prato ainda vazio: a leitura continua e o produto posto
+  dentro do `balanca.timeout_ms` entra sozinho (0,000, 0,000, 0,795, 0,795 = 0,795 kg); no fim do tempo de espera, ou
+  com o peso negativo (na hora) → mensagem e nova leitura; o item lido grava
+  `origem_entrada = 'balanca'` e `peso_digitado = false` (0,795 kg do QUEIJO COALHO KG a R$ 31,72, sem a liberação nem a
+  auditoria `peso_digitado`, também pela lista dos lotes).
+- [x] Falha de comunicação (porta ausente ou sem resposta) cai no peso digitado acima, com a mesma permissão; a resposta
+  fora do protocolo (a velocidade, a paridade ou o protocolo errados) também.
+- [x] `0,750*<código>` com a balança configurada continua peso digitado (não lê a balança); sem o recurso da onda, a
+  balança não é lida (o pesável entra com a quantidade do campo, como o 0.13.0).
+- [x] Central (aba 3): sem balança, o `F4 Ler peso` pede o modelo; o modelo põe o protocolo dele; sem a porta, recusa; com a
+  balança, mostra o peso estável lido; o `F2` grava as chaves `balanca.*` e a auditoria com antes e depois.
 
 **Lote (10.8, 27.3; MD 3.6.9; D76) — F3-B20**
 

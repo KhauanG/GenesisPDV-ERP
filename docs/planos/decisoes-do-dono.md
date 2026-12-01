@@ -331,6 +331,7 @@ nos blocos F2-B22..B26; nada muda no código, só deixam de ser "padrão até a 
 
 - **D72 (F3-Q1) = (B)** — A loja usa balança? Qual modelo?
   - Fazer já a etiqueta de balança (código que começa com 2, impresso pela balança do açougue/petiscaria) e o peso digitado com permissão, e deixar a balança ligada no caixa para quando o dono disser o modelo.
+  - **Balança serial: substituída pela D129 (30/11/2026)** — o F3-B22 entra com o protocolo Toledo como padrão e as variantes, desligado por padrão (ver "Balança serial no caixa — PR-20").
 - **D73 (F3-Q2) = (A)** — No Nuvem3, o preço de atacado vale por quantidade, por escolha do operador ("Tipo de preço", F8) ou pelos dois? (PDV 35, item 3)
   - Os dois, como na especificação: o atacado por quantidade (já existe) continua, e o F8 troca a venda inteira para atacado com `pdv.venda.tipo_preco_atacado` ou liberação.
 - **D74 (F3-Q3) = (A)** — O preço parcelado (preço maior quando o cliente parcela no cartão) é usado?
@@ -443,3 +444,21 @@ código: só deixam de ser "padrão até a confirmação do dono" (roadmap §16)
 - **D125 = (A)** — Gelada e parcelado: o `Alt+G` marca a linha inteira do item; as parcelas são escolhidas antes da
   maquininha; o parcelado vale só nos produtos com "Preço parcelado" e a venda volta sozinha ao preço anterior se o cliente
   desistir ou pagar à vista. README do PDV › decisão 105.
+
+## Balança serial no caixa — PR-20 (30/11/2026)
+
+- **D129 = balança serial com o protocolo Toledo como padrão e as variantes, desligada por padrão** — mensagem do dono
+  (30/11/2026): "a loja não tem balança serial no caixa. Adicione ao PDV suporte a um modelo genérico padrão, bem
+  conhecido, e às variantes dele". **Substitui a D72 (F3-Q1 = (B)) só na balança serial**: o F3-B22 entra no PR-20 e deixa
+  de ser condicional; a etiqueta de balança e o peso digitado com permissão da D72 continuam como estão.
+  - Protocolo padrão: **Toledo P03** (o da linha Prix, o mais comum no Brasil, que muitas balanças de outras marcas
+    emulam). Variantes: **Filizola, Urano, Elgin DP e o ENQ genérico**, tratadas como variações de enquadramento e de
+    comando de um leitor comum (todas pedem o peso com o ENQ).
+  - A balança fica **desligada por padrão** (nenhum modelo configurado: a loja não tem balança no caixa); o caixa
+    continua no peso digitado e na etiqueta. Quando houver balança, ela é escolhida na Central do PDV (aba 3) com o
+    "Ler peso" para o teste.
+  - Falha de comunicação cai no peso digitado (F3-B21), com a mesma permissão. Os critérios de balança da PDV 10.10
+    (F3-B19) valem como escritos.
+  - O "Pronto" do plano (item pesado com o modelo da loja) vira: os protocolos conferidos com a porta simulada e a
+    `BalancaSimulada` nas telas, e o roteiro manual numerado para quando houver balança
+    (`docs/implantacao/roteiro-balanca-serial.md`; não coberto na sessão). README do PDV › decisão 109.
