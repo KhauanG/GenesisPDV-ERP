@@ -4904,6 +4904,26 @@ escolhida.
 
 O botão **Histórico** de cada formulário abre a mesma visão filtrada pelo registro (incluindo as sub-coleções).
 
+> **[adiantado no PR Relatórios do dia a dia, D131/D10; REL-B9, README da API › decisão 251, README do ERP › decisão 106;
+> escolhas na D159, padrão aplicado até a confirmação do dono]** Em Relatórios › Administração › Auditoria
+> (`auditoria.ver`; o item só aparece com ela). A tela **abre no dia de hoje** já gerada (no fuso de Brasília), da linha
+> mais recente para a mais antiga, paginada. **Período** até **92 dias** contando as pontas; com o **Registro e a
+> Entidade**, o período não vale (o histórico inteiro do registro). O **Registro** aceita o id ou o código: o código
+> interno do produto, da pessoa e do usuário, ou o **número da venda** como o caixa mostra (`L01-C02-000123`, que já traz
+> a loja); o código que não existe dá a lista vazia. A venda com o Registro (o id ou o número), em **Vendas** ou em
+> **Venda (caixa)**, traz a trilha inteira: as linhas do ERP e as que o caixa grava com a entidade `venda` (suspensa,
+> recuperada, cascos e desconto no total, cancelada no caixa). O filtro **Entidade** oferece também as entidades que o
+> caixa grava com nome próprio (o item da venda no caixa, os eventos enviados, o terminal e a configuração dele, a
+> Central e a tela do PDV). O filtro Usuário só com `usuarios.ver`. Colunas: as acima **mais a
+> Loja**; o **Liberado por** é o nome de quem liberou (`autorizado_por_id`); o **Registro** leva ao formulário quando a
+> entidade tem um no ERP e o usuário pode abri-lo; os nomes da ação, da origem e da entidade são os mesmos na tela e no
+> Excel. A **gaveta** mostra o antes × depois lado a lado, com os campos alterados, incluídos e removidos destacados (por
+> padrão só os que mudaram; "Mostrar os campos iguais" traz o resto), e o IP, o navegador (user agent), o evento do caixa
+> e a requisição, que só aparecem nela. O **Excel** (`relatorios.exportar`) sai com as mesmas linhas e textos da tela,
+> mais o IP, **sem o antes e o depois**, com a mesma visibilidade (lojas e usuários). O **Histórico** do formulário
+> ganhou o link "Abrir na Auditoria" (só com `auditoria.ver`). O Gerente não ganha `auditoria.ver` por padrão. Fora: o
+> filtro por sessão de caixa (a tabela não tem a sessão; exigiria migração de uma tabela particionada).
+
 **Quem tem lojas restritas** vê as linhas das lojas permitidas e as sem loja (cadastros da empresa), redigidas pelo
 que o cadastro esconderia (salário, custo, linhas de outras lojas). As linhas de **usuário, login e sessão do ERP**
 (`usuarios`, `login`, `sessoes_usuario`) seguem a visibilidade do usuário (11.1): só aparecem se o usuário da linha é

@@ -1,4 +1,5 @@
 import { AuditoriaService } from './auditoria/auditoria.service.js';
+import { provedorAuditoria } from './auditoria/exportacao.js';
 import { AuthService } from './auth/auth.service.js';
 import { PermissoesEfetivas } from './autorizacao/permissoes-efetivas.js';
 import type { Configuracao } from './config/configuracao.js';
@@ -220,6 +221,8 @@ export function criarServicos(config: Configuracao, opcoes: { executadoPor?: str
   exportacoes.registrar(provedorVendasFormaPagamento());
   exportacoes.registrar(provedorEvolucaoVendas());
   exportacoes.registrar(provedorProdutosClientes());
+  // REL-B9 (decisão 251): a tela de Auditoria (ERP 17.3), sem o antes/depois.
+  exportacoes.registrar(provedorAuditoria());
   // A exportação do catálogo de ida e volta (F2-B40, decisão 186): produtos e clientes, com o acesso do cadastro.
   exportacoes.registrar(provedorCatalogoProdutos());
   exportacoes.registrar(provedorCatalogoClientes());

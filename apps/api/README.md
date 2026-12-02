@@ -438,7 +438,8 @@ Divergências e lacunas encontradas nos documentos (precedência ADR > MD > SYNC
     `auditoria.registros`. `GET /api/auditoria`: linhas com `loja_id` só das lojas permitidas (as sem loja, para todos
     com `auditoria.ver`, menos as de usuário, login e sessão, que seguem a decisão 92 — decisão 207); filtros de período (padrão: hoje, no fuso `America/Sao_Paulo`, para a consulta tocar só a
     partição do mês — o histórico de um registro, com `registro_id`, não tem período padrão), usuário, entidade, ação,
-    origem, loja e texto. Partições de 3 meses atrás a 12 meses à frente na
+    origem, loja e texto (o período até 92 dias, o registro pelo código, o "Liberado por" e a exportação vieram com a
+    tela de Auditoria, decisão 251). Partições de 3 meses atrás a 12 meses à frente na
     migração; `db:particoes`/pós-migração mantêm 12 à frente; não há partição "default" (linha fora da faixa falha
     alto em vez de travar a criação de partições futuras). Append-only por privilégio (a role de runtime só tem
     `select, insert`) e também por trigger (contra a role dona).
@@ -8924,6 +8925,70 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      página; nenhum campo de documento; 401, 403 sem o relatório e da loja de fora, 422 da inexistente, do período e do
      cliente inválido; sem loja, só as permitidas; o CSV com os mesmos números, sem o CPF, só as lojas permitidas, 403
      sem `relatorios.exportar` e sem o relatório, 422 da loja inexistente; e o "só leitura".
+
+251. **A tela de Auditoria e a exportação dela** (PR "Relatórios do dia a dia", REL-B9; ERP 17.3; MD 3.1.7; D131, D10;
+     as escolhas na **D159**, padrão aplicado até a confirmação do dono). Sem migração, sem dependência nova e sem nada no
+     caixa. A `GET /auditoria` (decisão 15, `auditoria.ver`) passa a ler pela consulta de `src/auditoria/exportacao.ts`,
+     a mesma da exportação; o `Historico` dos formulários continua com a mesma chamada (`entidade`, `registro_id`,
+     `tamanho`) e a mesma resposta, com campos a mais.
+     - **shared** (`auditoria.ts`, novo): `filtroAuditoriaSchema`/`consultaAuditoriaSchema` (os filtros que a rota já
+       aceitava, com os nomes **snake_case** de sempre, agora no shared, mais `registro_codigo`), `LinhaAuditoria` (as
+       colunas de `auditoria` mais `autorizadoPorNome`, `lojaCodigo` e `lojaNome`), `RespostaAuditoria`,
+       `RELATORIO_AUDITORIA = 'auditoria'`, `PERIODO_MAXIMO_DIAS_AUDITORIA = 92`, `FUSO_AUDITORIA`, os rótulos da ação,
+       da origem e da entidade (`ROTULOS_*_AUDITORIA`, os mesmos na tela e no Excel; o valor fora da lista aparece como
+       foi gravado) e a regra pura `diferencaCampos(antes, depois, {iguais})` da gaveta do ERP (objetos achatados por
+       caminho, listas comparadas inteiras pelo JSON canônico, `"***"` como está e igual dos dois lados; incluído,
+       alterado, removido e, com `iguais`, igual).
+     - **Liberado por:** `left join usuarios` pelo `autorizado_por_id` (o nome; nulo sem liberação ou sem o usuário). A
+       **loja** da linha vem por `left join lojas` (código e nome).
+     - **Registro pelo código** (`registro_codigo` + `entidade`): o mapa fechado `CODIGO_POR_ENTIDADE` — o `codigo`
+       interno de `produtos`, `pessoas` e `usuarios` (o excluído incluído: a auditoria do registro apagado também vale) e
+       o número da venda como o caixa mostra (`L01-C02-000123`, sem distinguir maiúsculas: lido pela loja, o caixa e o
+       número, no índice `uq_vendas_numero`; fora desse formato, o `numero_exibicao` gravado). **Diferença com o
+       plano:** a venda não pede a loja, porque o número mostrado já traz o código da loja e o do caixa (MD 3.11.1). O
+       código vira a lista
+       de ids no `prepararAuditoria` (o código do usuário excluído pode se repetir); o que não existe dá a lista vazia, não
+       erro. Entidade fora do mapa, código que não é número (fora da venda), o código sem a entidade ou junto do
+       `registro_id`: 422 (no shared e, de novo, na API).
+     - **As duas entidades da venda:** o caixa grava a própria trilha da venda com `entidade = 'venda'`, no singular
+       (venda suspensa e recuperada, cascos descontados, desconto no total, cancelada no caixa), ao lado das linhas
+       `vendas` (a da API e as do cancelamento, da liberação, do tipo de preço e do acréscimo do caixa), sempre com o
+       `registro_id` = o id da venda; o `auditoria.registros` grava a entidade como veio, e o caixa instalado continua
+       assim. Por isso `venda` também aceita o número (`ENTIDADES_CODIGO_AUDITORIA`, o mesmo `CODIGO_POR_ENTIDADE`) e,
+       **com o registro** (o id ou o número), `vendas` e `venda` valem uma pela outra (`entidade in ('vendas','venda')`,
+       `entidadesDoRegistroAuditoria` do shared): a busca pelo número, em Vendas ou em Venda (caixa), e o `Historico` da
+       venda no ERP trazem a trilha inteira. Sem o registro, a Entidade continua exata (as duas são opções da tela).
+     - **Período:** máximo de **92 dias** contando as pontas (422 "O período vai até 92 dias"; `erroPeriodoAuditoria`):
+       com as duas pontas, no shared; só com o início, até hoje (o `prepararAuditoria` passa o dia de hoje). O fim antes
+       do início: 422. Continua o padrão "hoje" sem `de` e sem registro, e o registro (`registro_id` ou o código)
+       dispensa o período (o histórico inteiro). O fuso das datas sem hora e do "hoje" continua o de Brasília
+       (`FUSO_AUDITORIA`; uma empresa trabalha num fuso só). **Correção de passagem:** a data final sem hora (`ate`)
+       montava `$1::date + 1::timestamp` e dava erro 500; agora `(dia + 1)::timestamp`, com teste.
+     - **Escopo na SQL** (a tela e o arquivo pela mesma `condicoesAuditoria`): as linhas das lojas permitidas mais as
+       sem loja; as de usuário, login e sessão só com o usuário da linha visível (`usuarioDaLinhaVisivel`, decisões 92 e
+       207, movida para o `exportacao.ts`, de onde se importa); `loja_id` fora das permitidas 403 e
+       inexistente 422 (no `prepararAuditoria`, no pedido e de novo na tarefa). O `antes`/`depois` sai só na tela, pelo
+       `redigirParaVisao` de sempre (salário, custo e o ST retido, linhas de outras lojas).
+     - **Exportação** (`provedorAuditoria`, `GET /relatorios/auditoria/exportar`, `Relatorio_Auditoria`, entidade
+       `auditoria`, localização "Relatórios › Auditoria"; o acesso padrão `relatorios.exportar` + `auditoria.ver`):
+       Data/hora (na hora de Brasília), Usuário, Liberado por, Origem, Localização, Loja, Entidade, Registro (o id),
+       Ação, Descrição e IP, na ordem da tela (da mais recente para a mais antiga, com o id para a ordem estável).
+       **Sem o `antes`/`depois`**: é neles que a redação age, e uma planilha passa de mão em mão; a descrição sai como na
+       tela.
+     Testes: `auditoria.spec.ts` (a `diferencaCampos` com campo alterado, incluído, removido, aninhado, lista e
+     mascarado, a criação e a exclusão; o período de 92 e de 93 dias, sem o fim, o instante no fuso; o registro pelo
+     código, com a venda pelas duas entidades; os rótulos de toda ação do catálogo; toda entidade que o caixa grava,
+     lida do código do PDV, com rótulo) e `auditoria-tela.test.ts` (o "Liberado por" com o nome e a loja; com lojas
+     restritas, a linha da outra loja e a do usuário Master fora e a sem loja dentro, na tela **e no CSV**, com o status
+     200 e o administrador vendo a mesma linha no arquivo; o código do produto resolvido para o id, o inexistente vazio;
+     a venda `L01-C02-000123` achada pelo número (em minúsculas também, com uma isca de loja e caixa trocados), em
+     Vendas e em Venda (caixa), com a linha `vendas` e a `venda` do caixa, pelo id também, e no CSV; o número de outra
+     venda e os fora do formato vazios, sem erro; a entidade fora do mapa e o código
+     inválido 422; 92 dias 200, 93 dias 422, só o início longo 422, o fim antes do início 422, o registro sem período;
+     sem `produtos.ver_custo` o custo redigido no `antes`/`depois` da tela e fora do arquivo, sem colunas de antes/depois;
+     403 sem `relatorios.exportar`, sem `auditoria.ver` e com a loja de fora; a auditoria `exportar` gravada; e o
+     `Historico` com a mesma chamada). As suítes da `GET /auditoria` de antes (`autorizacao.test.ts`,
+     `revisao-acesso.test.ts`) continuam verdes sem mudança.
 
 ## O que ainda não foi feito (Fase 0)
 

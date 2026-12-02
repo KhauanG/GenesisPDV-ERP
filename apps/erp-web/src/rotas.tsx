@@ -12,6 +12,7 @@ import { Login } from './paginas/Login';
 import { MinhaConta } from './paginas/MinhaConta';
 import { Sair } from './paginas/Sair';
 import { TrocarSenha } from './paginas/TrocarSenha';
+import { Auditoria, ROTA_AUDITORIA } from './paginas/auditoria/Auditoria';
 import { Categorias } from './paginas/categorias/Categorias';
 import { Configuracoes } from './paginas/configuracoes/Configuracoes';
 import { Empresa } from './paginas/empresa/Empresa';
@@ -478,6 +479,15 @@ export const rotas: RouteObject[] = [
                 element: (
                   <ExigePermissao permissao="relatorios.produtos_clientes">
                     <ProdutosClientes />
+                  </ExigePermissao>
+                ),
+              },
+              // A tela de Auditoria (ERP 17.3; REL-B9): a mesma permissão da `GET /auditoria`.
+              {
+                path: ROTA_AUDITORIA,
+                element: (
+                  <ExigePermissao permissao="auditoria.ver">
+                    <Auditoria />
                   </ExigePermissao>
                 ),
               },

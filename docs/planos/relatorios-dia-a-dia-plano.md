@@ -1027,6 +1027,19 @@ com um uso real.
   de produto com os campos mudados destacados, e o Excel sai com as mesmas linhas e textos da tela (sem o
   antes/depois); o usuário sem `auditoria.ver` não vê o item.
 - **Depende de:** REL-B1 (o padrão de testes e o `garantirLojasExistem`).
+- [**Feito (REL-B9)** (README da API › decisão 251; README do ERP › decisão 106; ERP 17.3; D159, padrão aplicado até a
+  confirmação do dono): como descrito, com estes desvios e complementos. (1) **A venda pelo número** não pede a loja: o
+  `numero_exibicao` (`L01-C02-000123`) já traz o código da loja e o do caixa, então é único na empresa (sem distinguir
+  maiúsculas); o código que não existe dá a lista vazia, não erro. (2) **A loja inexistente** confere no próprio
+  `prepararAuditoria` (o campo é `loja_id`; o `garantirLojasExistem` responde pelo `lojaIds`). (3) **O período só com o
+  início** vai até hoje e também é limitado a 92 dias; o fim antes do início é 422. A data final sem hora dava 500
+  (`$1::date + 1::timestamp`, um erro da rota antiga que só o `ate` sem hora mostrava): corrigida, com teste. (4) **A
+  linha** traz também a loja (código e nome), e a Loja é coluna da tela, como no Excel; os rótulos da ação, da origem e
+  da entidade ficaram no shared (os mesmos na tela e no Excel), e o `Historico` passou a usá-los. (5) **A
+  `diferencaCampos`** ganhou a opção `iguais` (a situação `igual`), para a gaveta mostrar os campos que não mudaram sob
+  "Mostrar os campos iguais"; por padrão, só os que mudaram. (6) **Na tela**, com o Registro **e** a Entidade, as datas
+  ficam desabilitadas (o histórico inteiro do registro); só com o id, o período continua. O Registro mostra os 8
+  primeiros caracteres do id, com o id inteiro na dica. (7) A tela **abre gerada** no dia de hoje (`gerarAoAbrir`).]
 
 #### REL-B10 – Curva ABC por faturamento, quantidade e lucro bruto (ERP 16.17, nova; D10-2)
 - **Tamanho:** M · **Rigor:** completo (permissão nova no catálogo, lucro pelo custo gravado, regra de classificação)

@@ -617,3 +617,15 @@ uma por bloco, a partir da **D151**, como "padrão aplicado, até a confirmaçã
   diferentes); o **CPF/CNPJ do cliente não aparece** na tela nem no Excel (só o código e o nome); o filtro de Caixa (só
   com uma loja) como nos outros relatórios; o número da venda é o link "Visualizar venda" (só para quem vê as vendas).
   README da API › decisão 250; README do ERP › decisão 105.
+- **D159 (padrão aplicado)** — Escolhas do REL-B9 (tela de Auditoria, ERP 17.3): a tela abre no dia de hoje já
+  gerada; o período vai até **92 dias** (um trimestre); com o Registro e a Entidade escolhidos, o período não vale (o
+  histórico inteiro do registro, como o Histórico do formulário); o Registro aceita o id ou o **código** do produto, da
+  pessoa e do usuário, ou o **número da venda** como o caixa mostra (L01-C02-000123, que já traz a loja: não pede a loja),
+  em Vendas ou em Venda (caixa), com a trilha inteira (as linhas do ERP e as do caixa);
+  o detalhe abre numa gaveta com o antes × depois lado a lado e os campos alterados, incluídos e removidos destacados
+  (por padrão só os que mudaram, com a opção de mostrar os iguais), e o IP, o navegador e os ids técnicos só nela; o
+  Excel sai com as mesmas linhas e textos da tela, com a Loja e o IP, **sem o antes e o depois**; a Loja aparece também
+  na tela; o filtro Usuário só para quem vê os usuários; os nomes da ação, da origem e da entidade são os mesmos na tela
+  e no Excel; a Auditoria continua só do Administrador por padrão (o Gerente não ganha `auditoria.ver`); o Histórico de
+  cada formulário ganhou o link "Abrir na Auditoria" (só com a permissão). README da API › decisão 251; README do ERP ›
+  decisão 106.

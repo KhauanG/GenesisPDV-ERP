@@ -1984,9 +1984,44 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     e o nome do cliente no seletor; sem `pessoas.ver`, o filtro oculto com "Remover"; o vazio e o erro; o Exportar sem a
     página).
 
+106. **A tela de Auditoria** (PR "Relatórios do dia a dia", REL-B9; ERP 17.3; README da API › decisão 251; as escolhas
+    na **D159**, padrão aplicado até a confirmação do dono). `paginas/auditoria/Auditoria.tsx` em `/auditoria`, na
+    casca `<Relatorio>` (o nome `auditoria` é só a chave do cache), com a rota em `ExigePermissao
+    permissao="auditoria.ver"` e o item do menu (Relatórios › Administração › Auditoria) com `pronto: true` (sai do "Em
+    construção"; sem `auditoria.ver`, o item não aparece).
+    - **Abre gerada no dia de hoje** (`gerarAoAbrir`; "hoje" no fuso de Brasília, `FUSO_AUDITORIA`), paginada no
+      servidor (50 por página). **Filtros** da 17.3, todos na URL: Data inicial e final, Usuário (`SeletorUsuario` com
+      os inativos, só com `usuarios.ver`), Entidade (os rótulos do shared, com as entidades que o caixa grava com nome
+      próprio: a venda e o item da venda no caixa, os eventos enviados, o terminal, a configuração do terminal, a
+      Central e a tela do PDV), Ação (`ACOES_AUDITORIA`), Origem
+      (`ORIGENS_AUDITORIA`), Loja (as permitidas), **Registro** (o id ou o código: o UUID vai como `registro_id`, o
+      resto como `registro_codigo`, pela `filtrosParaApi`, na consulta e na exportação) e Texto (na descrição). Com o
+      Registro **e** a Entidade, as datas ficam desabilitadas e saem da consulta (o histórico inteiro do registro, como o
+      do formulário); só com o id, o período continua (a API leria todas as partições).
+    - **Colunas** da 17.3 mais a Loja: Data/hora (o botão que abre o detalhe), Usuário, Liberado por, Origem,
+      Localização, Loja, Entidade, Registro (os 8 primeiros caracteres do id, com o id inteiro na dica; o link para o
+      formulário pelo `entidades.ts`, só quando a entidade tem tela e o usuário tem a permissão de abri-la; a `venda`
+      do caixa leva à venda, como `vendas`), Ação e
+      Descrição. Os rótulos da ação, da origem e da entidade são os do shared, os mesmos do Excel.
+    - **Gaveta** (`GavetaAuditoria.tsx`, um `Drawer`): o cabeçalho da linha, o **antes × depois** lado a lado pela
+      `diferencaCampos` do shared, com os campos alterados, incluídos e removidos destacados por cor e por um selo (por
+      padrão só os que mudaram; "Mostrar os campos iguais" traz o resto), o aviso do `***` e da redação, e os dados
+      técnicos (IP, user agent, evento do caixa, requisição), que só aparecem aqui.
+    - **`Historico` dos formulários** (`componentes/FormularioEntidade.tsx`): o texto "chega com a tela de Auditoria, na
+      Fase 1" saiu e entrou o link **"Abrir na Auditoria"** (`/auditoria?entidade=…&registro_id=…`, pelo
+      `rotaAuditoriaDoRegistro`), que só aparece com `auditoria.ver`, como a própria linha do tempo; os rótulos das ações
+      passaram a ser os do shared. A chamada à API é a mesma.
+    - Exportação pela API (decisão 251), sem o antes/depois; a **nota** diz o escopo (as lojas, os usuários, a redação),
+      o período até 92 dias e que o Excel não leva o antes/depois.
+    Testes: `Auditoria.test.tsx` (abre gerada no dia de hoje, as colunas, o "Liberado por", a loja e os rótulos; o link
+    do registro com e sem a permissão de abrir; os filtros da URL na consulta, o código como `registro_codigo` sem o
+    período e o id com o período; a gaveta com os destaques, os dados técnicos e "Mostrar os campos iguais"; a linha sem
+    antes/depois; o Exportar com o código e sem a página; sem `relatorios.exportar`, sem o Exportar; o item do menu; e o
+    `Historico` com o link "Abrir na Auditoria" só com `auditoria.ver` e a mesma chamada).
+
 ## O que ainda não foi feito (Fase 0)
 
-Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois no Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76); "Mostrar
+Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar
 excluídos" e Restaurar; seletores que dependem de cadastros futuros (`<SeletorEstoque>`, `<ArvoreSelecao>`; o `<UploadArquivo>` chegou no
 F2-B43, decisão 77, e o `<SeletorPessoa>` chegou no F2-B13, decisão 55); no produto, as variações
 (fora da Fase 2, D43) e o uso fiscal da tributação (a validade/lotes chegou no F2-B17, decisão 57; a foto, no F2-B44, decisão 78; os complementos, no F2-B51, decisão 79; a tributação por UF e o ST retido só gravados, no F2-B52, decisão 80) (Fase 2/fiscal; relacionados e "Ajustar" vieram no F2-B12, decisão 54, e

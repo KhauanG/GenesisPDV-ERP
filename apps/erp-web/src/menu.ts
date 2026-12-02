@@ -354,12 +354,14 @@ export const MENU: GrupoMenu[] = [
       { ...rel('Vendas', 'Vendas geral', 'vendas-geral', 'Fase 5'), pronto: true },
       // REL-B6 (README do ERP › decisão 103): adiantado no PR "Relatórios do dia a dia" (D131, D10).
       { ...rel('Vendas', 'Por forma de pagamento', 'vendas-forma-pagamento', 'Fase 5'), pronto: true },
+      // REL-B9 (README do ERP › decisão 106): a tela de Auditoria (ERP 17.3), pela D10.
       {
         secao: 'Administração',
         rotulo: 'Auditoria',
         rota: '/auditoria',
         permissao: 'auditoria.ver',
         fase: 'Fase 1',
+        pronto: true,
       },
     ],
   },

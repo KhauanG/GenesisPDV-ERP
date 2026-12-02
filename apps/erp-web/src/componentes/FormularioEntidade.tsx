@@ -1,6 +1,8 @@
+import { rotuloAcaoAuditoria, type RespostaAuditoria } from '@genesis/shared';
 import {
   Accordion,
   Alert,
+  Anchor,
   Badge,
   Box,
   Button,
@@ -33,6 +35,7 @@ import { Link, useBlocker, useNavigate } from 'react-router';
 import { apiErp } from '../api/clientes';
 import { ErroRequisicao, query } from '../api/http';
 import { usePode } from '../auth/permissoes';
+import { rotaAuditoriaDoRegistro } from '../paginas/auditoria/entidades';
 import { formatarDataHora } from '../util/formato';
 import { rotaComFiltros } from './listagem/voltar';
 
@@ -92,30 +95,6 @@ export interface PropsFormularioEntidade {
   historico?: { entidade: string; registroId: string };
   acoesExtras?: ReactNode;
 }
-
-interface LinhaAuditoria {
-  id: string;
-  ocorridoEm: string;
-  acao: string;
-  usuarioNome: string | null;
-  origem: string;
-  descricao: string | null;
-}
-
-const ROTULOS_ACAO: Record<string, string> = {
-  criar: 'Criado',
-  editar: 'Alterado',
-  excluir: 'Excluído',
-  restaurar: 'Restaurado',
-  permissoes_alteradas: 'Permissões alteradas',
-  senha_alterada: 'Senha alterada',
-  senha_redefinida: 'Senha redefinida',
-  login: 'Login',
-  login_negado: 'Login negado',
-  logout: 'Saída',
-  bloqueio: 'Bloqueio',
-  conferir: 'Conferência',
-};
 
 /** Formulário padrão (ERP 3.2): cabeçalho, abas ou acordeão, Salvar (Ctrl+S), Voltar (Esc), Excluir, Histórico. */
 export function FormularioEntidade(p: PropsFormularioEntidade) {
@@ -418,16 +397,18 @@ function Acordeao({ abas, somenteLeitura }: { abas: AbaFormulario[]; somenteLeit
   );
 }
 
-/** Linha do tempo da auditoria do registro (ERP 1.4 "Histórico"); também nas consultas só de leitura (C12). */
+/**
+ * Linha do tempo da auditoria do registro (ERP 1.4 "Histórico"); também nas consultas só de leitura (C12). O link
+ * "Abrir na Auditoria" (REL-B9) leva à tela de Auditoria filtrada pelo registro, com o antes × depois de cada linha;
+ * aparece só com `auditoria.ver`, como a própria linha do tempo.
+ */
 export function Historico({ entidade, registroId }: { entidade: string; registroId: string }) {
   const pode = usePode();
   const permitido = pode('auditoria.ver');
   const r = useQuery({
     queryKey: ['auditoria', entidade, registroId],
     queryFn: () =>
-      apiErp.get<{ itens: LinhaAuditoria[] }>(
-        `/auditoria${query({ entidade, registro_id: registroId, tamanho: 50 })}`,
-      ),
+      apiErp.get<RespostaAuditoria>(`/auditoria${query({ entidade, registro_id: registroId, tamanho: 50 })}`),
     enabled: permitido,
   });
   if (!permitido) return <Text c="dimmed">Você não tem permissão para ver a auditoria (auditoria.ver).</Text>;
@@ -438,7 +419,7 @@ export function Historico({ entidade, registroId }: { entidade: string; registro
     <Stack gap="md">
       <Timeline bulletSize={14} lineWidth={2}>
         {r.data.itens.map((a) => (
-          <Timeline.Item key={a.id} title={ROTULOS_ACAO[a.acao] ?? a.acao}>
+          <Timeline.Item key={a.id} title={rotuloAcaoAuditoria(a.acao)}>
             <Text size="xs" c="dimmed">
               {formatarDataHora(a.ocorridoEm)} · {a.usuarioNome ?? a.origem}
             </Text>
@@ -446,9 +427,9 @@ export function Historico({ entidade, registroId }: { entidade: string; registro
           </Timeline.Item>
         ))}
       </Timeline>
-      <Text size="xs" c="dimmed">
-        A comparação campo a campo (antes × depois) chega com a tela de Auditoria, na Fase 1.
-      </Text>
+      <Anchor component={Link} to={rotaAuditoriaDoRegistro(entidade, registroId)} size="sm">
+        Abrir na Auditoria (o antes × depois de cada alteração)
+      </Anchor>
     </Stack>
   );
 }
