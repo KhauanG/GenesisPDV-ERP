@@ -8360,6 +8360,29 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      o vendedor que não existe); `consultas-vendas-caixa.test.ts` (o filtro, a coluna e o detalhe). A matriz
      `test/e2e-pdv/compatibilidade.sh pdv-v0.13.0` passou com o handler novo.
 
+242. **O anúncio do `venda.finalizada` v2: a release R3 (PDV 0.14.0)** (Fase 3, F3-B30; SYNC 17.5; plano da Fase 3 ›
+     "Anúncio no fim da onda"; README do PDV › decisão 117; D144, padrão até a confirmação do dono). Sem migração, sem
+     evento novo, sem versão nova de payload e sem mudança de handler: o `venda.finalizada` v2 (F3-B14: a baixa e o custo
+     do complemento; F3-B20: o lote; F3-B28: o vendedor e a comissão) perde o `anunciada: false` e o `GET /sync/estado`
+     passa a dizer `venda.finalizada: [1, 2]`. Os demais tipos continuam na v1.
+     - **Quem grava o quê.** O caixa 0.14.0 grava a v2 depois do primeiro handshake com esta API e abre as telas da onda
+       (o portão `RecursoDisponivel`, decisão 96 do PDV); o PDV instalado (0.13.0 e anteriores) só conhece a v1 e
+       continua gravando a v1, que a nuvem aplica pelo upcast identidade, com as regras de antes (os complementos sem baixa
+       nem custo). A v1 **nunca sai** da lista dentro da janela de 12 meses (o `contratos-eventos.spec.ts` confere, e
+       agora também que a única versão acima da v1 anunciada é a do `venda.finalizada`).
+     - **Ordem de publicação** (SYNC 17.2): esta API antes da 0.14.0 na página de download. Com a D119 o vigia implanta o
+       merge sozinho; o dono cria o release `pdv-v0.14.0` pelo site (D120) só depois do "ok" da implantação. A 0.14.0
+       diante de uma API antiga não vê a v2 e vende como a 0.13.0.
+     - **Ensaio** (`test/e2e-pdv`): o `servidor.ts` semeia um sexto caixa e o catálogo da R3 (a lata com a gelada da
+       loja e o atacado, a porção com o grupo "Molhos" e o barbecue vinculado, o iogurte com "Solicita Lote PDV" e o lote,
+       o queijo pesável com o PLU e o vendedor da loja; a chave `r3` do `estado.exemplo.json`, que as tags antigas
+       ignoram), e o `ReleaseR3E2ETests` do PDV faz uma venda que junta tudo isso e confere o detalhe do ERP (o atacado,
+       o vendedor, o lote, a etiqueta, o peso digitado), a baixa do molho e as auditorias da onda na nuvem. A matriz
+       `compatibilidade.sh pdv-v0.13.0` (o mais antigo em uso) roda contra a API com a v2 anunciada.
+     Testes: `contratos-eventos.spec.ts` (a v2 anunciada e nenhuma outra versão nova), `venda-eventos.test.ts` (o
+     catálogo com `[1, 2]`; a v1 do PDV instalado igual a antes com a v2 anunciada), `versoes-eventos.test.ts` (o
+     `/sync/estado` com `venda.finalizada: [1, 2]`).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

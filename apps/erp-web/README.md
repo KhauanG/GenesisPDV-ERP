@@ -1746,6 +1746,16 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     Testes: `Vendas.test.tsx` (a coluna com o nome, o filtro só com `usuarios.ver` mandando `vendedorId`, o vendedor
     no detalhe).
 
+97. **O ERP com a release R3 do caixa (PDV 0.14.0)** (Fase 3, F3-B30; README da API › decisão 242; README do PDV ›
+    decisão 117; D144). Nenhuma tela muda neste bloco: o que a onda trouxe ao ERP já estava pronto desde os blocos dela
+    (o filtro "Peso digitado" e a etiqueta no detalhe, decisão 93; o logotipo para o cupom, 94; o crachá, 95; o vendedor,
+    96; a conferência e o cancelamento pelo ERP, do PR-18). A versão que o ERP compara com a de cada caixa é a
+    `VERSAO_PDV_R3` = `VERSAO_PDV_LE_STATUS_VENDA` = **0.14.0** do shared (o aviso "caixa desatualizado" das chaves da
+    onda e o aviso do cancelamento pelo ERP), igual à `<Version>` do PDV desta release: as duas andam juntas. Com o
+    caixa da loja no 0.14.0 os avisos somem sozinhos (o heartbeat traz a versão), e o dono liga as chaves da onda: a
+    foto no caixa (D101) e o limite de 3 suspensas (D15), já decididas, e o resto quando quiser (as chaves do vendedor,
+    o limite de valor; `docs/implantacao/roteiro-release-r3.md` › 8).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois no Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76); "Mostrar

@@ -1891,13 +1891,14 @@ const dependenciaPessoa = (id: string): DependenciaEvento => ({ agregado_tipo: '
 export const HANDLERS_VENDA: CatalogoHandlers = {
   'venda.finalizada': {
     /**
-     * v2 (F3-B14; SYNC 17.5): a baixa e o custo do complemento. Aceita e **não anunciada** até a release R3 (F3-B30):
-     * o PDV instalado grava a v1, que chega aqui pelo upcast (identidade: a v1 não tem a `componentes_estoque` do
-     * complemento, que vira lista vazia) e, pela `versaoOrigem`, grava os complementos sem baixa, como antes.
+     * v2 (F3-B14; SYNC 17.5): a baixa e o custo do complemento, a regra do lote, o vendedor e a comissão (a onda da
+     * R3). Anunciada em `versoes_schema` desde a release R3 (F3-B30, PDV 0.14.0; até lá, aceita e fora da lista): o
+     * caixa 0.14.0 grava a v2 depois do primeiro handshake com esta API; o PDV instalado (0.13.0 e anteriores) continua
+     * gravando a v1, que chega aqui pelo upcast (identidade: a v1 não tem a `componentes_estoque` do complemento, que
+     * vira lista vazia) e, pela `versaoOrigem`, grava os complementos sem baixa, como antes. A v1 nunca sai da lista.
      */
     2: {
       schema: payloadVendaFinalizadaV2Schema,
-      anunciada: false,
       versoes: {
         1: { schema: payloadVendaFinalizadaSchema, upcast: (p: PayloadVendaFinalizada) => p },
       },

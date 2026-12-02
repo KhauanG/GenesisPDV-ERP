@@ -1,7 +1,7 @@
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
 using GenesisPDV.App.Servicos;
 using GenesisPDV.App.ViewModels;
-using GenesisPDV.Core.Vendas;
 using GenesisPDV.Data;
 using GenesisPDV.Data.Entidades;
 using GenesisPDV.Sync.Cliente;
@@ -17,9 +17,9 @@ namespace GenesisPDV.E2E.Tests;
 /// enviados. A nuvem aceita (a numeração só recusa o número muito <b>acima</b> do último conhecido, decisão 212 da API e o
 /// "número plausível" do SEG-B15) e o ERP mostra as três, sem evento com erro.
 /// <para>
-/// A onda R3 só é anunciada pela API no F3-B30: até lá o <c>Ctrl+Espaço</c> não existe contra a API de verdade, então o
-/// roteiro suspende pelo repositório (o mesmo commit da tecla) e recupera pela tela (recuperar não depende do recurso). Os
-/// "dias depois" são a hora da suspensão e da abertura de A recuadas no banco local.
+/// Desde a release R3 (F3-B30) a API anuncia a onda, e o roteiro suspende pelo <c>Ctrl+Espaço</c> da tela (até o F3-B29
+/// suspendia pelo repositório, o mesmo commit da tecla) e recupera pela lista. A auditoria <c>venda_suspensa</c> sobe com
+/// o recurso. Os "dias depois" são a hora da suspensão e da abertura de A recuadas no banco local.
 /// </para>
 /// </summary>
 public sealed class SuspensaE2ETests
@@ -42,14 +42,15 @@ public sealed class SuspensaE2ETests
         var sync = pdv.Servicos.GetRequiredService<IServicoSincronizacao>();
         var fabrica = pdv.Servicos.GetRequiredService<FabricaPdvDb>();
 
-        // 1. A venda A, suspensa (pelo repositório: a R3 ainda não é anunciada) e recuada três dias.
+        // 1. A venda A, suspensa pelo Ctrl+Espaço (a R3 anunciada no handshake) e recuada três dias.
+        await RoteiroE2E.EsperarOndaR3Async(pdv, venda);
+        Assert.True(await servico.SuspensaoDisponivelAsync());
         await RoteiroE2E.IncluirAsync(pdv, venda, c.Lata.Ean);
         var a = servico.Atual!;
-        a.Suspender();
-        await pdv.Servicos.GetRequiredService<IRepositorioVendas>().SuspenderAsync(
-            a, a.OperadorId, null, [new RegistroAuditoria("venda_suspensa", a.OperadorId, "venda", a.Id, "Venda suspensa (e2e)")]);
-        await venda.RecarregarDoBancoAsync();
-        Assert.True(venda.CaixaLivre);
+        pdv.Tecla(Key.Space, RawInputModifiers.Control);
+        await pdv.EsperarAsync(() => venda.CaixaLivre && venda.Mensagem?.Contains("suspensa", StringComparison.Ordinal) == true,
+            $"venda suspensa ({venda.Mensagem})");
+        Assert.False(venda.MensagemEhErro);
         var diasAntes = DateTimeOffset.UtcNow.AddDays(-3);
         await using (var db = fabrica.CreateDbContext())
         {
@@ -94,5 +95,8 @@ public sealed class SuspensaE2ETests
         Assert.Equal(3, vendas["totais"]!["quantidade"]!.GetValue<int>());
         Assert.Equal(0, (await erp.ObterAsync($"api/terminais/{terminal:D}/eventos-erro"))["total"]!.GetValue<int>());
         Assert.Equal(cNumero, (await erp.TerminalAsync(terminal))["vendaUltimoNumero"]!.GetValue<long>());
+        await RoteiroE2E.EnviarAuditoriaAsync(pdv);
+        Assert.True(await erp.AuditoriaAsync("venda_suspensa", "pdv") >= 1, "venda_suspensa na auditoria da nuvem");
+        Assert.True(await erp.AuditoriaAsync("venda_recuperada", "pdv") >= 1, "venda_recuperada na auditoria da nuvem");
     }
 }

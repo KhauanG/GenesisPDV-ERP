@@ -436,8 +436,8 @@ afterAll(async () => {
 });
 
 describe('catálogo (T13)', () => {
-  it('anuncia venda.finalizada v1 em versoes_schema', () => {
-    expect(versoesSchemaAceitas()).toMatchObject({ 'venda.finalizada': [1] });
+  it('anuncia venda.finalizada v1 e, desde a release R3 (F3-B30), a v2 em versoes_schema', () => {
+    expect(versoesSchemaAceitas()).toMatchObject({ 'venda.finalizada': [1, 2] });
   });
 });
 
@@ -2224,7 +2224,7 @@ describe('complementos na nuvem: baixa e custo (F3-B14; MD 3.6.8, 3.11.3; D43)',
     componentes_estoque: componentes,
   });
 
-  /** O evento na v2 (aceita e ainda não anunciada: o caixa da R3 grava, o teste manda direto). */
+  /** O evento na v2 (anunciada desde a R3, F3-B30: o caixa 0.14.0 grava, o teste manda direto). */
   const eventoV2 = (payload: Payload) => evento(p, 'venda.finalizada', payload, { versao_schema: 2 });
 
   /** Forma A do cancelamento pelo caixa (SYNC 9.9 A): o pagamento devolvido em dinheiro, o estorno do total na gaveta. */
@@ -2546,8 +2546,8 @@ describe('complementos na nuvem: baixa e custo (F3-B14; MD 3.6.8, 3.11.3; D43)',
     expect(contagem).toEqual({ n: 4 });
   });
 
-  it('o PDV instalado (v1): os complementos gravam como antes, sem baixa nem custo; a v2 não é anunciada', async () => {
-    expect(versoesSchemaAceitas()['venda.finalizada']).toEqual([1]);
+  it('o PDV instalado (v1): os complementos gravam como antes, sem baixa nem custo; a v1 continua anunciada com a v2', async () => {
+    expect(versoesSchemaAceitas()['venda.finalizada']).toEqual([1, 2]);
     const k = await porcaoComMolhos('B14C');
     const v = venda(p, [{ produto: k.porcao, quantidade: '2.000', preco: '30.0000' }]);
     const molhos = [complemento(v, 0, k.opCheddar, 'Cheddar', '1.000')].map(

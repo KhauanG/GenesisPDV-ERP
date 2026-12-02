@@ -447,7 +447,7 @@ dados.
 
 ### Gerar o instalador e publicar uma versão (desenvolvimento)
 
-- **Versão única:** a `<Version>` do `apps/pdv/Directory.Build.props` (hoje `0.13.0`: a `0.9.0` abriu o piloto, decisão 62; a `0.9.1` trouxe a usabilidade da decisão 65; a `0.10.0` traz a Central do PDV, decisões 66 a 79; a `0.11.0`, a R1 da Fase 2, decisões 81 a 84; a `0.12.0`, a R2 da Fase 2, decisões 85 e 86; a `0.13.0`, os reforços do caixa do PR-15 de segurança, decisões 88 a 90). A mesma aparece no
+- **Versão única:** a `<Version>` do `apps/pdv/Directory.Build.props` (hoje `0.14.0`: a `0.9.0` abriu o piloto, decisão 62; a `0.9.1` trouxe a usabilidade da decisão 65; a `0.10.0` traz a Central do PDV, decisões 66 a 79; a `0.11.0`, a R1 da Fase 2, decisões 81 a 84; a `0.12.0`, a R2 da Fase 2, decisões 85 e 86; a `0.13.0`, os reforços do caixa do PR-15 de segurança, decisões 88 a 90; a `0.14.0`, a R3 da Fase 3, o balcão, decisões 95 a 117). A mesma aparece no
   nome do instalador, no rodapé do login e do assistente e no `versao_app` que vai à nuvem.
 - **Windows** (SDK do .NET 10; o Inno Setup 6 vem pelo Chocolatey se faltar):
   `pwsh apps/pdv/instalador/windows/gerar-instalador.ps1 [-Versao X.Y.Z] [-UrlApi https://...]` →
@@ -5623,3 +5623,45 @@ reimpresso continua o original, com o número do caixa.
      cancelar ou trocar venda antiga com o caixa online (SYNC 16.3, "operações destrutivas … consultam a API"; sem
      endpoint ainda, entra com a troca, F3-B43/B47), o `vendas_cancelamento_pendente` no heartbeat (a nuvem já o lê) e o
      `status_fiscal` da projeção (3F).
+
+117. **Versão 0.14.0: a release R3 da Fase 3, o balcão** (02/12/2026, F3-B30, fechamento do PR-21; SYNC 17.2, 17.5;
+     README da API › decisão 242; README do ERP › decisão 97; os pontos em aberto na D144, padrão até a confirmação do
+     dono). A `<Version>` do `Directory.Build.props` passa de 0.13.0 para **0.14.0** (e os exemplos do `GenesisPDV.iss` e
+     do `gerar-instalador.ps1`): é a `VERSAO_PDV_R3` e a `VERSAO_PDV_LE_STATUS_VENDA` do shared, com que o ERP compara a
+     versão de cada caixa (as três andam juntas). Sobe o número do meio, como nas decisões 79 e 84.
+     - **O que vai às lojas:** as decisões 96 a 116 (o portão da onda, os atalhos, os complementos, o preço digitado e o
+       `Ctrl+F6`, o F8, a gelada e o parcelado, o lote, a etiqueta e o peso digitado, a balança serial desligada, as
+       suspensas, o limite de valor e o painel do item, o logotipo no cupom, a consulta e a tabela de preços, o crachá, o
+       vendedor e o status da nuvem no F12). As notas curtas para o operador e o dono estão em
+       `docs/implantacao/notas-versao-pdv-0.14.0.md`, e o roteiro manual (testes no Windows, instalação, a venda do
+       balcão, o logotipo, o crachá, o desempenho de referência) em `docs/implantacao/roteiro-release-r3.md`.
+     - **O anúncio:** a API desta release anuncia `venda.finalizada: [1, 2]` (README da API › decisão 242). O 0.14.0 abre
+       as telas da onda e grava a v2 depois do primeiro handshake com ela; antes dele (o caixa atualizado que abre sem
+       internet) ou diante de uma API antiga, vende como o 0.13.0 (decisão 96). O caixa atualizado por cima faz o
+       handshake na abertura do programa; o **terminal recém-ativado** só o faz na abertura seguinte (a carga inicial e
+       o login não passam pelo `/sync/estado`), então o roteiro manda fechar e abrir o programa uma vez depois de ativar
+       um caixa novo (D144, item 3). O 0.13.0 instalado continua gravando a v1, que a nuvem aplica como antes.
+     - **A atualização do banco local do 0.13.0:** as migrações EF da release rodam juntas na primeira abertura
+       (`FaseTres`, `ComplementosVenda`, `GeladoParcelado`, `VendasSuspensas`, `LogotipoLoja`; o backup antes da migração
+       continua, PDV 32.5) e os cursores do `catalogo`, do `pessoas`, do `operacao` e do `configuracao` voltam a 0 **uma
+       vez** (decisão 99 e a `LogotipoLoja`, decisão 112): a primeira sincronização demora um pouco mais.
+     - **Ensaio na sessão** (`GenesisPDV.E2E.Tests`, contra o `servidor.ts` desta árvore): o `ReleaseR3E2ETests` ativa um
+       sexto caixa, faz o handshake da abertura, escolhe o vendedor (F7 com o caixa livre), passa a lata gelada (`Alt+G`)
+       no atacado (F8), a porção com o molho (o diálogo dos complementos), o iogurte com o lote da lista, o queijo com o
+       peso digitado e a etiqueta por valor do mesmo queijo, paga, e confere a v2 confirmada no outbox, o detalhe do ERP
+       (atacado, vendedor, lote, peso digitado, etiqueta, os valores de cada item), a baixa do molho vinculado e as
+       auditorias `tipo_preco_alterado` e `peso_digitado` na nuvem. O `SuspensaE2ETests` passa a suspender pelo
+       `Ctrl+Espaço` da tela (até o F3-B29 suspendia pelo repositório) e confere `venda_suspensa`/`venda_recuperada` na
+       nuvem. Os auxiliares `RoteiroE2E.EsperarOndaR3Async` (o handshake da abertura) e `EnviarAuditoriaAsync` (o lote
+       de auditoria já, como na desativação, em vez dos 5 min). O PDV instalado diante da API nova é a matriz
+       `apps/api/test/e2e-pdv/compatibilidade.sh pdv-v0.13.0` (o 0.13.0 é o mais antigo em uso: um só caixa ativo).
+     - **Instalador:** pelo caminho atual (decisões 93 e 94: o Inno Setup no Wine, job `pdv-instalador` do
+       `scripts/verificar-local.sh`, e o release `pdv-v0.14.0` criado pelo dono no site com a pasta do
+       `preparar-release-manual.sh 0.14.0`); o Velopack fica para o PR-22 (0.14.1). **Ordem:** a API do PR-21 em produção
+       (o vigia, D119) antes de o dono criar o release (D120). Rodada na sessão em 02/12/2026: o instalador do 0.14.0
+       gerado no Wine e conferido pelo `testar-instalador.sh` (a atualização por cima do 0.13.0 publicado, o exe 0.14.0
+       com o mesmo .NET embutido, o `pdv.db` mantido na reinstalação); o `preparar-release-manual.sh 0.14.0` recusou o
+       instalador gerado com a árvore suja, como deve (a pasta do release sai depois do merge, com a árvore limpa).
+     - **A `ApiFalsa` dos testes** continua anunciando só a v1 por padrão: os testes que precisam da onda a anunciam no
+       `estado_conexao` (`ComplementosTelasTests.AnunciarV2Async` e os das telas da onda), e o comportamento do 0.13.0 sem
+       o anúncio continua coberto.

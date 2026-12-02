@@ -881,8 +881,8 @@ export type PayloadVendaFinalizada = z.infer<typeof payloadVendaFinalizadaSchema
  * `venda.finalizada` **v2** (onda da R3, SYNC 17.5; F3-B14): a v1 com a `componentes_estoque` na linha do complemento
  * (`itemVendaComplementoV2`). A semântica nova é da nuvem: só o evento que **nasceu** na v2 baixa o produto vinculado do
  * complemento e soma o custo dele ao item (a v1, convertida pelo upcast, grava os complementos como antes, sem baixa).
- * Aceita pela API e ainda **não anunciada** em `versoes_schema` (o anúncio é o F3-B30, release R3): o PDV instalado
- * continua gravando a v1.
+ * Anunciada em `versoes_schema` desde a release R3 (F3-B30, PDV 0.14.0; antes, só aceita): o caixa 0.14.0 grava a v2
+ * depois do primeiro handshake, e o PDV instalado (0.13.0 e anteriores) continua gravando a v1.
  */
 export const payloadVendaFinalizadaV2Schema = documentoVenda(z.literal('finalizada'))
   .extend({ itens_venda_complementos: z.array(itemVendaComplementoV2).default([]) })

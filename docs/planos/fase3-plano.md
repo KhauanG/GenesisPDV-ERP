@@ -1346,6 +1346,16 @@ corpo do PR-17.
 - **Pronto:** a API da onda em produção antes da página de download receber a 0.14.0; `verificar-local.sh` verde; D63 feita; o
   `dotnet test` do PDV rodado no Windows do dono; o roteiro manual registrado.
 - **Depende de:** F3-B13..B29 (os que entrarem).
+- [**Feito (F3-B30)** (README do PDV › decisão 117; README da API › decisão 242; README do ERP › decisão 97; SYNC 17.5):
+  a v2 do `venda.finalizada` anunciada (`[1, 2]`), a `<Version>` 0.14.0, as notas curtas
+  (`docs/implantacao/notas-versao-pdv-0.14.0.md`) e o roteiro manual (`docs/implantacao/roteiro-release-r3.md`), sem
+  migração nem handler novo. O ensaio é o `ReleaseR3E2ETests` (uma venda do PDV desta árvore contra a API desta árvore
+  com vendedor, lata gelada no atacado, porção com molho, lote, peso digitado e etiqueta; o detalhe do ERP, a baixa do
+  molho e as auditorias da onda na nuvem) mais a matriz `compatibilidade.sh pdv-v0.13.0` (o mais antigo em uso). O
+  instalador sai pelo Wine (job `pdv-instalador`); o release `pdv-v0.14.0` o dono cria pelo site depois do "ok" da API
+  (D119, D120). Ficam com o dono: o `dotnet test` no Windows e o roteiro manual. Os pontos em aberto estão na D144
+  (padrão até a confirmação do dono), entre eles o terminal recém-ativado que só abre a onda depois de reabrir o
+  programa.]
 
 ### PR-22 – Atualização automática e a passagem para o Velopack (condicional à F3-Q33 = A e aos critérios do F3-B8)
 
