@@ -50,6 +50,7 @@ import { NcmInvalidos, ROTA_NCM_INVALIDOS } from './paginas/relatorios/NcmInvali
 import { ProdutosGeral, ROTA_PRODUTOS_GERAL } from './paginas/relatorios/ProdutosGeral';
 import { ProdutosVendidos, ROTA_PRODUTOS_VENDIDOS } from './paginas/relatorios/ProdutosVendidos';
 import { ROTA_SANGRIA_REFORCO, SangriaReforco } from './paginas/relatorios/SangriaReforco';
+import { ROTA_VENDAS_FORMA_PAGAMENTO, VendasFormaPagamento } from './paginas/relatorios/VendasFormaPagamento';
 import { ROTA_VENDAS_GERAL, VendasGeral } from './paginas/relatorios/VendasGeral';
 import { CrachaUsuarioImpressao } from './paginas/usuarios/CrachaUsuario';
 import { FormularioUsuario } from './paginas/usuarios/FormularioUsuario';
@@ -451,6 +452,14 @@ export const rotas: RouteObject[] = [
                 element: (
                   <ExigePermissao permissao="relatorios.sangria_reforco">
                     <SangriaReforco />
+                  </ExigePermissao>
+                ),
+              },
+              {
+                path: ROTA_VENDAS_FORMA_PAGAMENTO,
+                element: (
+                  <ExigePermissao permissao="relatorios.vendas_forma_pagamento">
+                    <VendasFormaPagamento />
                   </ExigePermissao>
                 ),
               },

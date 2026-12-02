@@ -1892,6 +1892,38 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     com a dica e a data, os links por grupo; sem `movimentos_caixa.ver`, sem o Abrir; os filtros padrão na URL e na
     consulta; o tipo, o subtipo e a situação da URL; o subtipo de outro tipo fora da consulta; o Subtipo só com os do
     Tipo; o vazio, o erro e o Exportar pela rota do relatório).
+103. **O gráfico de barras próprio e a tela Vendas por forma de pagamento** (PR "Relatórios do dia a dia", REL-B6; ERP
+    16.16; README da API › decisão 248; as escolhas na **D156**, padrão aplicado até a confirmação do dono).
+    - **`componentes/relatorio/Graficos.tsx`** (o gráfico dos Padrões do plano: um componente próprio em SVG, **sem
+      biblioteca nova**; padrão até a confirmação do dono): o `GraficoBarras` desenha barras **horizontais** de uma série,
+      na ordem recebida, com o rótulo à esquerda (encurtado com "…" depois de 22 letras; o inteiro no `<title>`), o valor
+      formatado depois de cada barra (em reais de padrão, `reaisGrafico`; `formatar` troca), o eixo embaixo com os marcos
+      "redondos" (`marcosEixo`: passo 1, 2, 2,5 ou 5 × 10ⁿ, do zero até cobrir o maior; com valor negativo, cobre os dois
+      lados do zero, e tudo zero não divide por zero) e a grade tracejada. O valor negativo desenha a barra do zero para a
+      esquerda, em vermelho. `viewBox` fixo com `width="100%"` (escala na largura do contêiner, até 760 px), as cores do
+      tema pelas variáveis CSS do Mantine (`--mantine-primary-color-filled`, `--mantine-color-red-6`, o texto, o
+      apagado e a borda; funcionam no claro e no escuro) e o `print-color-adjust: exact` para sair na impressão e no PDF.
+      **Acessibilidade:** `role="img"` com o `aria-label` do resumo (o título e cada barra com o valor) e o `<title>` em
+      cada barra (o valor ao passar o mouse). Recebe os valores em **texto decimal** e só converte para `number` para
+      desenhar (nunca para somar). Sem barras, não desenha nada (a tabela diz "Nenhum dado"). A tabela com os números
+      fica sempre embaixo, no `<Relatorio>`. O `GraficoSeries` (duas séries) entra no REL-B7, no mesmo arquivo; se um dia
+      precisar de zoom ou legenda interativa, o `@mantine/charts` entra por cima do mesmo contrato.
+    - **A tela** `paginas/relatorios/VendasFormaPagamento.tsx` (`ROTA_VENDAS_FORMA_PAGAMENTO`), na casca `<Relatorio>`,
+      com a rota em `ExigePermissao permissao="relatorios.vendas_forma_pagamento"` e o item do menu (Relatórios › Vendas
+      › Por forma de pagamento) com `pronto: true`. **Filtros:** os comuns do `useFiltrosVendas` (período, lojas, caixa
+      com uma loja só e a loja de treino). **Gráfico** (o `grafico` da casca, entre os cards e a nota): o Total por
+      forma, do maior para o menor (a ordem da API). **Colunas:** Forma de pagamento (o nome atual), Vendas, Total, % do
+      total geral, Ticket médio, Taxa estimada e Líquido estimado; a **linha de Total geral** no rodapé (as vendas
+      distintas, o Σ, 100,00%, o ticket, a taxa e o líquido do período). **Cards:** Total geral, Vendas, Ticket médio e
+      Taxa estimada. **Sem paginação** (as formas são poucas). **Nota** fixa (`NOTA_VENDAS_FORMA_PAGAMENTO`): os
+      pagamentos aprovados das vendas finalizadas, o troco já abatido, a taxa de serviço e a de entrega no Total geral,
+      a venda paga em duas formas e a taxa pelo percentual gravado na venda. Exportação pela API (decisão 248).
+    Testes: `Graficos.test.tsx` (os marcos do eixo, com negativo e com tudo zero; zero, uma e várias barras, o
+    comprimento proporcional, o eixo em reais, o valor negativo do zero para a esquerda em vermelho, a barra zero, o
+    rótulo encurtado e o `aria-label`) e `VendasFormaPagamento.test.tsx` (o gráfico com as 3 barras e o resumo
+    acessível, a tabela com a linha de Total geral, os cards e a nota; os filtros padrão na URL e na consulta, sem
+    página; as lojas e o caixa da URL; o vazio sem gráfico, o erro; o Exportar pela rota do relatório; sem
+    `relatorios.exportar`, sem o botão).
 
 ## O que ainda não foi feito (Fase 0)
 

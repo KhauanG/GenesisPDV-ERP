@@ -13,6 +13,7 @@ import {
   filtrosVendasComunsSchema,
   filtrosProdutosVendidosSchema,
   filtrosSangriaReforcoSchema,
+  filtrosVendasFormaPagamentoSchema,
   GRUPO_SUBTIPO_SANGRIA_REFORCO,
   filtrosVendasGeralSchema,
   lucroPct,
@@ -23,6 +24,7 @@ import {
   ORDENACOES_FECHAMENTO_CAIXA_CEGO,
   percentual,
   regrasFiltrosVendas,
+  RELATORIO_VENDAS_FORMA_PAGAMENTO,
   SUBTIPOS_SANGRIA_REFORCO,
   ticketMedio,
   variacaoPct,
@@ -471,5 +473,33 @@ describe('Sangria/Reforço (REL-B5)', () => {
     expect(
       consultaSangriaReforcoSchema.safeParse({ ...base, tipo: 'sangria', subtipo: 'reforco' }).success,
     ).toBe(false);
+  });
+});
+
+describe('Vendas por forma de pagamento (REL-B6)', () => {
+  const base = { dataInicial: '2026-11-01', dataFinal: '2026-11-30' };
+  const erros = (v: Record<string, unknown>) => {
+    const r = filtrosVendasFormaPagamentoSchema.safeParse(v);
+    return r.success ? {} : z.flattenError(r.error).fieldErrors;
+  };
+
+  it('os filtros comuns: a loja de treino fora por padrão; sem página (a resposta vem inteira)', () => {
+    expect(RELATORIO_VENDAS_FORMA_PAGAMENTO).toBe('vendas-forma-pagamento');
+    expect(filtrosVendasFormaPagamentoSchema.parse(base)).toEqual({ ...base, treino: 'excluir' });
+    expect(filtrosVendasFormaPagamentoSchema.parse({ ...base, pagina: '2', tamanho: '20' })).toEqual({
+      ...base,
+      treino: 'excluir',
+    });
+  });
+
+  it('as regras comuns: o período até 366 dias, o caixa só com uma loja e as lojas em uuid', () => {
+    expect(erros({ dataInicial: '2026-01-01', dataFinal: '2027-01-02' }).dataFinal).toBeDefined();
+    expect(erros({ dataInicial: '2026-11-30', dataFinal: '2026-11-01' }).dataFinal).toBeDefined();
+    expect(erros({ dataFinal: '2026-11-30' }).dataInicial).toBeDefined();
+    expect(erros({ ...base, numeroCaixa: '2' }).numeroCaixa).toBeDefined();
+    expect(erros({ ...base, lojaIds: 'nao-e-uuid' }).lojaIds).toBeDefined();
+    expect(
+      filtrosVendasFormaPagamentoSchema.parse({ ...base, numeroCaixa: '2', lojaIds: id(1) }),
+    ).toMatchObject({ numeroCaixa: 2, lojaIds: [id(1)] });
   });
 });

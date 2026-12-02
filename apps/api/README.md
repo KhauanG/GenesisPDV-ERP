@@ -8736,6 +8736,62 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      da loja de fora, 422 da inexistente e do período; o CSV com os mesmos números (as horas na hora da loja, o dia
      operacional, a situação), só as lojas permitidas, 403 sem `relatorios.exportar` e sem o relatório, 422 da loja
      inexistente; e o "só leitura" (nada gravado além da auditoria `exportar`).
+248. **Vendas por forma de pagamento, com a taxa estimada** (PR "Relatórios do dia a dia", REL-B6; ERP 16.16; D131,
+     D10; as escolhas na **D156**, padrão aplicado até a confirmação do dono). Sem migração, sem dependência nova e sem
+     nada no caixa. `GET /relatorios/vendas-forma-pagamento` (`relatorios.vendas_forma_pagamento`) em
+     `src/relatorios/vendas-forma-pagamento.ts`, sobre as peças comuns da decisão 243.
+     - **shared** (`relatorios-vendas.ts`): `RELATORIO_VENDAS_FORMA_PAGAMENTO`, `filtrosVendasFormaPagamentoSchema` (os
+       comuns, `filtrosVendasComunsSchema`: período até 366 dias, lojas, treino, caixa com uma loja só; sem página),
+       `LinhaVendaFormaPagamento`, `TotalVendasFormaPagamento` e `RespostaVendasFormaPagamento` (`itens` e
+       `totalGeral`).
+     - **O que conta:** `pagamentos_venda pv join vendas v` com `VENDA_CONTA` e `PAGAMENTO_CONTA` (o aprovado): o
+       estornado pelo cancelamento sai com a venda, e o **cancelado ou pendente de uma venda finalizada** também. Esse
+       caso existe: o push confere só "aprovados = total" (`sync/handlers/vendas.ts`, os aprovados pelo `status ??
+       'aprovado'`) e aceita a venda com a tentativa recusada antes (o PIX cancelado e o dinheiro aprovado); o teste
+       grava uma pelo push real, então o `PAGAMENTO_CONTA` não é só defensivo.
+     - **As contas** (em `numeric`, `round(…, 2)::text`): **Total** = Σ `pv.valor` (já sem o troco: o "troco abatido do
+       dinheiro" da 16.16; com a parte `valor_taxa_servico`); **Quantidade** = vendas **distintas** com a forma (a paga
+       em duas formas conta nas duas); **Ticket médio** = Total ÷ Quantidade; **% do total geral** = Total ÷ Σ das formas
+       × 100 (`sum(…) over ()`), com 2 casas: as linhas podem somar 100,00 ± centavos de arredondamento, e a linha de
+       Total geral mostra 100,00; **Taxa estimada** = Σ `round(pv.valor × pv.taxa_pct ÷ 100, 2)`, arredondada
+       **pagamento a pagamento** (como a maquininha cobra cada transação; 2 × 1,00 a 2,5% = 0,06, não 0,05) pelo
+       percentual **gravado** no pagamento (o snapshot da forma na venda, não o de hoje); **Líquido estimado** = Total −
+       Taxa.
+     - **Total geral** (`totalGeral`, numa segunda ida): Σ das formas, que pela conferência do push é o Σ
+       `vendas.total` das vendas que contam (com a taxa de serviço e a de entrega, quando houver), igual ao Total do
+       Vendas geral; a quantidade é de vendas distintas do período (a paga em duas formas conta uma vez) e o ticket é
+       sobre ela; o percentual é `'100.00'` com algum valor e nulo no período sem vendas (o ticket também).
+     - **O rótulo** é a descrição **atual** da forma (`formas_pagamento.descricao`, por `left join`; a forma renomeada
+       depois da venda aparece com o nome novo, e a excluída logicamente mantém o nome); o `descricao_forma` gravado no
+       pagamento só vale sem a forma (defensiva: a FK `fk_pagamentos_venda_forma_pagamento_id` impede hoje). A linha
+       traz também o `tipoForma`.
+     - **Ordem e página:** do maior Total para o menor, a descrição sem acento e o id no desempate (a ordem do gráfico,
+       da tela e do arquivo); sem paginação (as formas são poucas: a resposta vem inteira).
+     - **Exportação** (`provedorVendasFormaPagamento`, `Relatorio_Vendas_Forma_Pagamento`, entidade `pagamentos_venda`,
+       localização "Relatórios › Vendas por forma de pagamento"): as formas na ordem da tela (Forma de pagamento,
+       Quantidade de vendas, Total, % do total geral, Ticket médio, Taxa estimada, Líquido estimado), o `preparar` com o
+       escopo das lojas, o caixa e a loja inexistente; **sem a linha de Total geral**, como os outros relatórios (a
+       planilha soma). Sem coluna de custo ou lucro (a taxa estimada não é lucro: não exige `vendas.ver_lucro`).
+     - **Desempenho** (`pnpm --filter api carga:relatorios-vendas`, que agora grava a taxa de 1,99% nos pagamentos do
+       débito; 1 ano de uma loja, 182.500 pagamentos, PostgreSQL 16 local, pior de 3): **380 ms** (meta do bloco: 1 s com
+       uma loja; 5 s com todas). Sem índice novo (o `count(distinct venda)` por forma e o Total geral em duas idas; o
+       levantamento do plano mediu ~80 ms só para a soma por forma).
+     - **Diferenças registradas** com o Nuvem3: Quantidade, Ticket médio, Taxa estimada e Líquido estimado novos (a
+       16.16 já os marcava "Novo"); as Lojas em multisseleção e a loja de treino fora por padrão.
+     Testes: `relatorios-vendas.spec.ts` (a constante do relatório, os filtros comuns sem página e as regras) e
+     `relatorio-vendas-forma-pagamento.test.ts`, na massa comum, nos dados extras de 12/11 (`carregarExtrasVendas`: a
+     venda paga em duas formas) e nos **dados extras das formas** (`carregarExtrasFormas` em
+     `massa-relatorios-vendas.ts`, em 16/11 na Loja Centro, pelo push real: o fardo com o PIX **cancelado** e o dinheiro
+     aprovado, e duas latas de 1,00 no débito a 2,5%; o `PagamentoMassa` ganhou o `status`): a Loja Centro em 10/11 em
+     texto exato (PIX 50,00 / 58,14%, Dinheiro 20,00 em 2 vendas / ticket 10,00 / 23,26%, Débito 16,00 / 18,60% / taxa
+     0,32 / líquido 15,68; Total geral 86,00, 4 vendas, ticket 21,50; as porcentagens somam 100,00); o troco da V1 e o
+     estorno da V4 fora; o Total geral igual ao do Vendas geral e cada forma igual ao agrupado por forma dele (10/11,
+     12/11 e 16/11); a venda em duas formas nas duas e uma vez no Total geral; o PIX não aprovado fora e a taxa
+     pagamento a pagamento; o período vazio; a V5 das 02:30 em 10/11; todas as lojas com a de treino fora (e incluída,
+     e só ela, e escolhida); o caixa (e o 422 sem uma loja); 401, 403 sem o relatório e da loja de fora, 422 da
+     inexistente e do período; sem loja, só as permitidas; o CSV com os mesmos números, só as lojas permitidas, 403 sem
+     `relatorios.exportar` e sem o relatório, 422 da loja inexistente; o "só leitura"; e a forma renomeada pelo
+     `PUT /formas-pagamento/:id` depois da venda, com o nome novo na tela e no arquivo.
 
 ## O que ainda não foi feito (Fase 0)
 

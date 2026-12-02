@@ -122,6 +122,8 @@ export interface PagamentoMassa {
   valorRecebido?: string;
   troco?: string;
   taxaPct?: string;
+  /** O status do pagamento (padrão `aprovado`): o `cancelado` é a tentativa recusada antes do aprovado (REL-B6). */
+  status?: 'cancelado' | 'pendente';
 }
 
 export interface DadosVenda {
@@ -354,7 +356,7 @@ export async function carregarMassaVendas(
     });
     const subtotal = d.itens.reduce((t, it) => t + Number(it.preco) * it.quantidade, 0);
     const total = subtotal - Number(d.descontoTotal ?? 0) + Number(d.acrescimoTotal ?? 0);
-    const troco = d.pagamentos.reduce((t, pg) => t + Number(pg.troco ?? 0), 0);
+    const troco = d.pagamentos.filter((pg) => !pg.status).reduce((t, pg) => t + Number(pg.troco ?? 0), 0);
     const pagamentos = d.pagamentos.map((pg, n) => ({
       id: uuidv7(),
       venda_id: id,
@@ -366,6 +368,7 @@ export async function carregarMassaVendas(
       valor: pg.valor,
       ...(pg.troco ? { valor_recebido: pg.valorRecebido, troco: pg.troco } : {}),
       ...(pg.taxaPct ? { taxa_pct: pg.taxaPct } : {}),
+      ...(pg.status ? { status: pg.status } : {}),
       lanca_quitada: pg.tipo === 'dinheiro',
     }));
     const payload: Payload = {
@@ -1197,4 +1200,74 @@ export async function carregarExtrasMovimentos(emp: EmpresaTeste, m: MassaVendas
       reforcoTreino,
     },
   };
+}
+
+/** O dia dos dados extras das formas de pagamento (REL-B6 em diante): fora de 10/11 a 15/11. */
+export const DIA_FORMAS = '2026-11-16';
+
+/**
+ * Os números de 16/11/2026 da Loja Centro (os dados extras das formas, `carregarExtrasFormas`), conferidos à mão: o
+ * fardo de 60,00 em dinheiro (o PIX de 60,00 recusado antes fica fora) e duas latas de 1,00 no débito a 2,5% (a taxa de
+ * cada pagamento, 0,025, arredonda para 0,03: 0,06 pagamento a pagamento, onde a soma antes de arredondar daria 0,05).
+ */
+export const ESPERADO_FORMAS_CENTRO_16_11 = {
+  dinheiro: { quantidade: 1, total: '60.00', taxa: '0.00' },
+  debito: { quantidade: 2, total: '2.00', taxa: '0.06', liquido: '1.94', ticket: '1.00' },
+  totalGeral: { quantidade: 3, total: '62.00', taxa: '0.06', liquido: '61.94', ticket: '20.67' },
+} as const;
+
+export interface ExtrasFormas {
+  vendas: {
+    /** 1 fardo às 10:00 de 16/11: um PIX de 60,00 **cancelado** (a tentativa recusada) e 60,00 em dinheiro aprovado. */
+    pixRecusado: VendaMassa;
+    /** 1 lata a 1,00 às 11:00, débito a 2,5%. */
+    debito1: VendaMassa;
+    /** 1 lata a 1,00 às 11:30, débito a 2,5%. */
+    debito2: VendaMassa;
+  };
+}
+
+/**
+ * Os dados extras das formas de pagamento (REL-B6 em diante; a regra dos dados extras da massa): na Loja Centro, em
+ * **16/11/2026**, uma venda finalizada com uma linha de pagamento **não aprovada** (o PIX cancelado antes do dinheiro:
+ * o push confere só os aprovados × total e aceita) e duas vendas no débito com a taxa de 2,5%, para a taxa estimada
+ * arredondada pagamento a pagamento. Não mudam os números dos outros dias.
+ */
+export async function carregarExtrasFormas(emp: EmpresaTeste, m: MassaVendas): Promise<ExtrasFormas> {
+  const c = m.pontos.centro;
+  const gravar = async (d: DadosVenda) => {
+    const v = m.venda(c, d);
+    await m.aplicar(c, 'venda.finalizada', v.payload);
+    return v.venda;
+  };
+  // Horas de Brasília (UTC−3): 10:00 = 13:00Z.
+  const pixRecusado = await gravar({
+    dia: DIA_FORMAS,
+    finalizadaEm: '2026-11-16T13:00:00.000Z',
+    itens: [{ produto: m.produtos.fardo, quantidade: 1, preco: '60.00' }],
+    pagamentos: [
+      { forma: m.formas.pix, tipo: 'pix', valor: '60.00', status: 'cancelado' },
+      { forma: m.formas.dinheiro, tipo: 'dinheiro', valor: '60.00' },
+    ],
+  });
+  const debito = (finalizadaEm: string) =>
+    gravar({
+      dia: DIA_FORMAS,
+      finalizadaEm,
+      itens: [{ produto: m.produtos.lata, quantidade: 1, preco: '1.00' }],
+      pagamentos: [{ forma: m.formas.debito, tipo: 'cartao_debito', valor: '1.00', taxaPct: '2.5000' }],
+    });
+  const debito1 = await debito('2026-11-16T14:00:00.000Z');
+  const debito2 = await debito('2026-11-16T14:30:00.000Z');
+  // O PIX recusado ficou gravado como cancelado na venda finalizada (o caso do `PAGAMENTO_CONTA` sozinho).
+  const status = await consultar<{ status: string; tipo: string }>(
+    emp.nomeBanco,
+    'select status, tipo_forma as tipo from pagamentos_venda where venda_id = $1 order by sequencia',
+    [pixRecusado.id],
+  );
+  expect(status).toEqual([
+    { status: 'cancelado', tipo: 'pix' },
+    { status: 'aprovado', tipo: 'dinheiro' },
+  ]);
+  return { vendas: { pixRecusado, debito1, debito2 } };
 }

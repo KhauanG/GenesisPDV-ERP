@@ -14,7 +14,8 @@
  * (2 por dia por loja, com o fechamento, 3 formas e a conferência em metade delas) e mede o Fechamento de caixa (**menos
  * de 1 s** com uma loja). O REL-B5 gera também os movimentos de cada sessão (o fundo de troco, um reforço, duas
  * sangrias, a sangria cancelada em 1 de cada 10 e a sangria do fechamento) e mede a Sangria/Reforço (**menos de 1 s**
- * com uma loja). O caso que passa da meta falha a carga (exit 1). Apaga os bancos no fim.
+ * com uma loja). O REL-B6 grava a taxa de 1,99% nos pagamentos do débito e mede as Vendas por forma de pagamento
+ * (**menos de 1 s** com uma loja). O caso que passa da meta falha a carga (exit 1). Apaga os bancos no fim.
  *
  * Opções: `--lojas=1`, `--dias=365`, `--vendas-dia=500`, `--saida=resultado.json`.
  */
@@ -50,6 +51,8 @@ const LIMITE_UMA_LOJA_PRODUTOS_VENDIDOS_MS = 2000;
 const LIMITE_UMA_LOJA_FECHAMENTO_CAIXA_MS = 1000;
 /** A meta da Sangria/Reforço com uma loja (REL-B5: 1 ano de uma loja, menos de 1 s). */
 const LIMITE_UMA_LOJA_SANGRIA_REFORCO_MS = 1000;
+/** A meta das Vendas por forma de pagamento com uma loja (REL-B6: 1 ano de uma loja, menos de 1 s). */
+const LIMITE_UMA_LOJA_FORMA_PAGAMENTO_MS = 1000;
 /** Sessões de caixa por dia por loja (a troca de turno e o fechamento). */
 const SESSOES_DIA = 2;
 const REPETICOES = 3;
@@ -127,8 +130,9 @@ async function gerarLoja(
   const [f0, f1, f2] = [...new Map(formas.rows.map((f) => [f.tipo_forma, f])).values()];
   await c.query(
     `insert into pagamentos_venda (venda_id, sequencia, forma_pagamento_id, descricao_forma, meio_pagamento_fiscal, tipo_forma,
-                                   valor, lanca_quitada)
-     select v.id, 1, f.id, f.nome, f.meio, f.tipo_forma, v.total, f.tipo_forma = 'dinheiro'
+                                   valor, lanca_quitada, taxa_pct)
+     select v.id, 1, f.id, f.nome, f.meio, f.tipo_forma, v.total, f.tipo_forma = 'dinheiro',
+            case when f.tipo_forma = 'cartao_debito' then 1.99 else 0 end
        from vendas v
        join (values (0, $2::uuid, $3, '01', $4), (1, $5::uuid, $6, '17', $7), (2, $8::uuid, $9, '04', $10))
             as f(n, id, nome, meio, tipo_forma) on f.n = v.numero % 3
@@ -401,6 +405,21 @@ async function principal(): Promise<void> {
       pagina: String(Math.ceil((n * movimentosPorLoja) / 50)),
     }));
     sangriaReforco('só os cancelados', () => ({ situacao: 'cancelados', tamanho: '50' }));
+    // REL-B6 (decisão 248): as Vendas por forma de pagamento (os pagamentos aprovados das vendas que contam, agrupados
+    // por forma com o `count(distinct venda)` e a taxa de cada pagamento, e o Total geral numa segunda ida), sem
+    // paginação. A meta: 1 s com uma loja e 5 s com todas.
+    casos.push({
+      nome: `Vendas por forma de pagamento: ${DIAS} dias, uma loja`,
+      rota: '/api/relatorios/vendas-forma-pagamento',
+      query: { ...periodo, lojaIds: lojas[0]! },
+      limiteMs: LIMITE_UMA_LOJA_FORMA_PAGAMENTO_MS,
+    });
+    if (LOJAS > 1)
+      casos.push({
+        nome: `Vendas por forma de pagamento: ${DIAS} dias, todas as ${LOJAS} lojas`,
+        rota: '/api/relatorios/vendas-forma-pagamento',
+        query: { ...periodo },
+      });
 
     const medidas = [];
     for (const caso of casos) {

@@ -350,7 +350,8 @@ export const MENU: GrupoMenu[] = [
       rel('Vendas', 'Recibos x Cupons', 'recibos-cupons', 'Fase 5'),
       // REL-B2 (README do ERP › decisão 99): adiantado no PR "Relatórios do dia a dia" (D131, D10).
       { ...rel('Vendas', 'Vendas geral', 'vendas-geral', 'Fase 5'), pronto: true },
-      rel('Vendas', 'Por forma de pagamento', 'vendas-forma-pagamento', 'Fase 5'),
+      // REL-B6 (README do ERP › decisão 103): adiantado no PR "Relatórios do dia a dia" (D131, D10).
+      { ...rel('Vendas', 'Por forma de pagamento', 'vendas-forma-pagamento', 'Fase 5'), pronto: true },
       {
         secao: 'Administração',
         rotulo: 'Auditoria',

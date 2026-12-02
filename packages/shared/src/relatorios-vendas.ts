@@ -942,3 +942,55 @@ export interface RespostaSangriaReforco {
   tamanho: number;
   resumo: ResumoSangriaReforco;
 }
+
+// ---------------------------------------------------------------- Vendas por forma de pagamento (ERP 16.16; REL-B6)
+
+/** Chave do relatório (rota `GET /relatorios/vendas-forma-pagamento` e a da exportação, `…/exportar`). */
+export const RELATORIO_VENDAS_FORMA_PAGAMENTO = 'vendas-forma-pagamento';
+
+/**
+ * Os filtros (ERP 16.16): o período, as lojas, a loja de treino e o caixa, os comuns (`filtrosVendasComunsSchema`).
+ * Sem página: as formas são poucas e a resposta vem inteira (a tela e o arquivo leem os mesmos filtros).
+ */
+export const filtrosVendasFormaPagamentoSchema = filtrosVendasComunsSchema;
+export type FiltrosVendasFormaPagamento = z.output<typeof filtrosVendasFormaPagamentoSchema>;
+
+/**
+ * Uma forma de pagamento no período: os pagamentos **aprovados** das vendas que contam (o estornado do cancelamento
+ * fica fora). Os valores em decimal (texto, 2 casas); os percentuais com 2 casas, nulos na divisão por zero.
+ */
+export interface LinhaVendaFormaPagamento {
+  formaPagamentoId: string;
+  /** A descrição **atual** da forma (`formas_pagamento.descricao`); a do pagamento (`descricao_forma`) sem a forma. */
+  descricao: string;
+  /** O tipo da forma (`dinheiro`, `pix`, `cartao_debito`…): o atual, ou o do pagamento sem a forma. */
+  tipoForma: string;
+  /** Vendas distintas com a forma (a venda paga em duas formas conta nas duas). */
+  quantidade: number;
+  /** Σ `pagamentos_venda.valor` (já sem o troco; com a parte da taxa de serviço, quando houver). */
+  total: string;
+  /** Total ÷ Total geral × 100. */
+  percentual: string | null;
+  /** Total ÷ Quantidade. */
+  ticketMedio: string | null;
+  /** Σ `round(valor × taxa_pct ÷ 100, 2)`, pelo percentual gravado em cada pagamento (o da maquininha na venda). */
+  taxaEstimada: string;
+  /** Total − Taxa estimada. */
+  liquidoEstimado: string;
+}
+
+/**
+ * A linha de **Total geral**: Σ das formas (= Σ `vendas.total` das vendas que contam, pela conferência do push); a
+ * quantidade é de vendas **distintas** (a paga em duas formas conta uma vez), e o ticket médio é sobre ela. O
+ * percentual é 100,00 com algum valor e nulo no período sem vendas.
+ */
+export type TotalVendasFormaPagamento = Omit<
+  LinhaVendaFormaPagamento,
+  'formaPagamentoId' | 'descricao' | 'tipoForma'
+>;
+
+export interface RespostaVendasFormaPagamento {
+  /** As formas, do maior total para o menor (o desempate é a descrição). */
+  itens: LinhaVendaFormaPagamento[];
+  totalGeral: TotalVendasFormaPagamento;
+}

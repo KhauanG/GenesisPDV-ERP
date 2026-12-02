@@ -24,6 +24,7 @@ import {
   consultaProdutosVendidosSchema,
   consultaSangriaReforcoSchema,
   consultaVendasGeralSchema,
+  filtrosVendasFormaPagamentoSchema,
   definirNcmLoteSchema,
   detalheHistoricoProdutoSchema,
   type DetalheHistoricoProduto,
@@ -35,6 +36,7 @@ import {
   type RespostaProdutosGeral,
   type RespostaProdutosVendidos,
   type RespostaSangriaReforco,
+  type RespostaVendasFormaPagamento,
   type RespostaVendasGeral,
   type ResultadoDefinirNcm,
   type RespostaEstoqueAtual,
@@ -60,6 +62,7 @@ import { definirNcmEmLote, paginaNcmInvalidos } from './ncm-invalidos.js';
 import { paginaProdutosGeral } from './produtos-geral.js';
 import { paginaProdutosVendidos } from './produtos-vendidos.js';
 import { paginaSangriaReforco } from './sangria-reforco.js';
+import { consultarVendasFormaPagamento } from './vendas-forma-pagamento.js';
 import { paginaVendasGeral } from './vendas-geral.js';
 
 /**
@@ -68,7 +71,8 @@ import { paginaVendasGeral } from './vendas-geral.js';
  * (MD 3.6.5; F2-B38, decisão 184), o Produtos geral e os NCMs inválidos com o "Definir NCM" em lote (16.1, 16.3;
  * F2-B41, decisão 187), o Histórico de produtos (16.2; F2-B42, decisão 188), o Vendas geral (16.15; REL-B2, decisão
  * 244), os Produtos vendidos (16.13; REL-B3, decisão 245), o Fechamento de caixa (16.7; REL-B4, decisão 246), a
- * Sangria/Reforço (16.8; REL-B5, decisão 247) e a exportação comum (ERP 3.5, 3.6; F2-B29, decisão 177): uma rota para
+ * Sangria/Reforço (16.8; REL-B5, decisão 247), as Vendas por forma de pagamento (16.16; REL-B6, decisão 248) e a
+ * exportação comum (ERP 3.5, 3.6; F2-B29, decisão 177): uma rota para
  * todos os relatórios registrados em `ExportacaoRelatorios` (`chave` do provedor). Até `LIMITE_EXPORTACAO` linhas
  * responde o arquivo (`200`); acima, `202` com a tarefa (`ExportacaoEmTarefa`), que o ERP acompanha no ícone Tarefas.
  * A permissão do relatório é conferida pelo provedor; aqui fica a comum.
@@ -291,6 +295,21 @@ export class RelatoriosController {
   ): Promise<RespostaSangriaReforco> {
     const q = validar(consultaSangriaReforcoSchema, query);
     return this.s.tenancy.cx().consulta((db) => paginaSangriaReforco(db, sessao, q));
+  }
+
+  /**
+   * Vendas por forma de pagamento (ERP 16.16; REL-B6, decisão 248): as formas do período (os pagamentos aprovados das
+   * vendas que contam) com a quantidade, o ticket, o % do total, a taxa e o líquido estimados, e a linha de Total geral;
+   * sem paginação. As lojas têm de estar entre as permitidas (403) e existir (422).
+   */
+  @Permissao('relatorios.vendas_forma_pagamento')
+  @Get('vendas-forma-pagamento')
+  async vendasFormaPagamento(
+    @Query() query: unknown,
+    @Sessao() sessao: SessaoErp,
+  ): Promise<RespostaVendasFormaPagamento> {
+    const f = validar(filtrosVendasFormaPagamentoSchema, query);
+    return this.s.tenancy.cx().consulta((db) => consultarVendasFormaPagamento(db, sessao, f));
   }
 
   @Permissao('relatorios.exportar')

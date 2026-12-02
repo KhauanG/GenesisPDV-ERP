@@ -588,3 +588,11 @@ uma por bloco, a partir da **D151**, como "padrão aplicado, até a confirmaçã
   Situação ("Somente cancelados") muda a lista, não os quadros; sem linha de totais (somar sangria com reforço não diz
   nada); a lista pela data e hora; o link para abrir o movimento (com o comprovante) só para quem vê as telas de
   Sangria e Reforço. README da API › decisão 247; README do ERP › decisão 102.
+- **D156 (padrão aplicado)** — Escolhas do REL-B6 (Vendas por forma de pagamento, ERP 16.16): o **gráfico** é um
+  componente próprio, desenhado no ERP sem biblioteca nova (sai igual na impressão e não pesa para abrir), com as barras
+  deitadas do maior para o menor e a tabela com os números sempre embaixo; entram só os pagamentos aprovados (o estornado
+  da venda cancelada e a tentativa recusada ficam fora); a coluna **Vendas** conta as vendas distintas de cada forma (a
+  venda paga em duas formas conta nas duas, e uma vez só no Total geral); a **taxa estimada** usa o percentual da
+  maquininha gravado em cada pagamento na hora da venda (não o de hoje), arredondada pagamento a pagamento; a forma
+  aparece com o **nome atual** (a renomeada depois aparece com o nome novo); sem paginação; o Excel sai sem a linha de
+  Total geral (a planilha soma). README da API › decisão 248; README do ERP › decisão 103.

@@ -855,6 +855,20 @@ com um uso real.
 - **Pronto:** `GET /api/relatorios/vendas-forma-pagamento` devolve os números acima; a tela abre pelo menu com o gráfico; o
   Excel confere.
 - **Depende de:** REL-B1.
+- [**Feito (REL-B6)** (README da API › decisão 248; README do ERP › decisão 103; ERP 16.16; D156, padrão aplicado até a
+  confirmação do dono): como descrito, com estes desvios e complementos. (1) **O contrato** reaproveita o
+  `filtrosVendasComunsSchema` (sem página) e a resposta é `{ itens, totalGeral }`; a linha traz também o `tipoForma`.
+  (2) **A quantidade** é de vendas distintas por forma e, no Total geral, das vendas distintas do período (a paga em duas
+  formas conta uma vez); o ticket do Total geral é sobre ela. (3) **A taxa estimada** é arredondada pagamento a
+  pagamento (o teste prova com 2 × 1,00 a 2,5% = 0,06). (4) **O `PAGAMENTO_CONTA` sozinho** é testado: o push aceita a
+  venda finalizada com uma linha de pagamento `cancelado` (confere só aprovados = total), e os dados extras de
+  16/11/2026 (`carregarExtrasFormas`, na Loja Centro) gravam uma pelo push real (o PIX recusado e o dinheiro aprovado);
+  o `PagamentoMassa` ganhou o `status`. (5) **O rótulo** é o nome atual por `left join` (a FK impede a forma inexistente;
+  o `descricao_forma` gravado é a defensiva); o teste renomeia a forma pelo `PUT /formas-pagamento/:id`. (6) **O Excel**
+  sai sem a linha de Total geral, como os outros relatórios. (7) **Na tela**, os cards Total geral, Vendas, Ticket médio
+  e Taxa estimada, e a linha de Total geral no rodapé da tabela. (8) **O `GraficoBarras`** encurta o rótulo longo (o
+  inteiro no `<title>`), escala na largura (`viewBox`) e calcula o eixo com marcos "redondos" (`marcosEixo`). (9)
+  **Carga:** a massa de carga grava a taxa de 1,99% nos pagamentos do débito; 1 ano de uma loja em 380 ms (meta de 1 s).]
 
 #### REL-B7 – Evolução de vendas, Ano 1 × Ano 2, com o gráfico (ERP 16.10)
 - **Tamanho:** M · **Rigor:** completo (dinheiro, variação %, dia operacional × hora local)

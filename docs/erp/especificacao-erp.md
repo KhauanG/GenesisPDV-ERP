@@ -4771,6 +4771,23 @@ Filtros: Data, Caixa, Loja. Colunas: Forma de pagamento, Total, % do Total geral
 **Taxa estimada**, **Líquido estimado** — Novo); linha de **Total geral**; **gráfico de barras** por forma. Troco
 abatido do dinheiro.
 
+> **[adiantado no PR Relatórios do dia a dia, D131/D10; REL-B6, README da API › decisão 248, README do ERP › decisão 103;
+> escolhas na D156, padrão aplicado até a confirmação do dono]** Entram os **pagamentos aprovados** das vendas
+> finalizadas do período, pelo **dia operacional** (D7): o pagamento estornado da venda cancelada e a tentativa
+> recusada (o PIX cancelado antes do dinheiro) ficam fora. Filtros: Data (período, até 366 dias), Lojas (multisseleção; a
+> de treino fora por padrão) e Caixa (só com uma loja). Colunas: Forma de pagamento (o **nome atual** da forma: a
+> renomeada depois da venda aparece com o nome novo), **Vendas** (as vendas distintas que usaram a forma: a paga em duas
+> formas conta nas duas), Total (o valor pago na forma, **já sem o troco**), % do total geral, **Ticket médio** (Total ÷
+> Vendas), **Taxa estimada** (pelo percentual da maquininha **gravado em cada pagamento** na hora da venda, arredondado
+> pagamento a pagamento) e **Líquido estimado** (Total − Taxa). A linha de **Total geral** soma as formas e é o total
+> das vendas (com a taxa de serviço e a de entrega, quando houver), igual ao Total do Vendas geral; as vendas dela são
+> as distintas do período (a paga em duas formas conta uma vez), e o % é 100,00 (as linhas podem somar 100,00 ±
+> centavos de arredondamento). Cards: Total geral, Vendas, Ticket médio e Taxa estimada. O **gráfico de barras**
+> (horizontal, SVG próprio, sem biblioteca nova) mostra o Total de cada forma, do maior para o menor, acima da tabela;
+> sai na impressão e no PDF. Sem paginação (as formas são poucas). No Excel, as formas na ordem da tela, sem a linha de
+> Total geral (a planilha soma). **Diferenças com o Nuvem3:** Vendas, Ticket médio, Taxa estimada e Líquido estimado
+> novos; as Lojas em multisseleção.
+
 ---
 
 ## 17. Auditoria
