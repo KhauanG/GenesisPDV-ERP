@@ -8275,7 +8275,7 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      `venda-eventos.test.ts` (a venda v1 com a liberação `limite_valor`: aplica sem alerta, grava a liberação na auditoria
      `criar` e baixa o estoque).
 239. **O logotipo da loja no cupom: a variante `cupom_mono`, os campos da loja no pull e o endpoint** (Fase 3, F3-B25;
-     SYNC 6.12; README do PDV › decisão 112; os pontos em aberto na D139, padrão até a confirmação do dono). Sem
+     SYNC 6.12; README do PDV › decisão 112; os pontos em aberto na D139, decidida pelo dono em 02/12/2026: (A)). Sem
      migração Drizzle (campos calculados) e sem evento novo.
      - **Variante** (`arquivos/imagens.ts`; `VARIANTES_ARQUIVO`, `LARGURA_CUPOM_MONO`/`ALTURA_MAXIMA_CUPOM_MONO` do
        shared): o envio do logotipo da loja (`loja_logotipo`) gera, além da `pdv_256`, a `cupom_mono` — a orientação do
@@ -8321,7 +8321,7 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      o sinal, e com o nome para o Master; o inativo só da loja 2; o da mesma loja com o nome; o próprio login e o
      excluído sem conflito; o `404` do Master para o gerente e o `403` sem `usuarios.ver`).
 241. **Vendedor do caixa e comissão prevista na nuvem** (Fase 3, F3-B28; PDV 15; SYNC 10.2; MD 3.11.3; D28/D81 = a loja
-     não usa vendedor, então tudo fica pronto e desligado; os pontos em aberto na D142, padrão até a confirmação do dono;
+     não usa vendedor, então tudo fica pronto e desligado; os pontos em aberto na D142, decidida pelo dono em 02/12/2026: (A);
      README do ERP › decisão 96; README do PDV › decisão 115). Sem migração (as colunas existem desde a 0012), sem
      evento novo e sem versão nova (o `venda.finalizada` passa a calcular a comissão quando traz vendedor válido; a v2,
      aceita e ainda não anunciada, é anunciada no F3-B30).
@@ -8361,7 +8361,7 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      `test/e2e-pdv/compatibilidade.sh pdv-v0.13.0` passou com o handler novo.
 
 242. **O anúncio do `venda.finalizada` v2: a release R3 (PDV 0.14.0)** (Fase 3, F3-B30; SYNC 17.5; plano da Fase 3 ›
-     "Anúncio no fim da onda"; README do PDV › decisão 117; D144, padrão até a confirmação do dono). Sem migração, sem
+     "Anúncio no fim da onda"; README do PDV › decisão 117; D144, decidida pelo dono em 02/12/2026: (A)). Sem migração, sem
      evento novo, sem versão nova de payload e sem mudança de handler: o `venda.finalizada` v2 (F3-B14: a baixa e o custo
      do complemento; F3-B20: o lote; F3-B28: o vendedor e a comissão) perde o `anunciada: false` e o `GET /sync/estado`
      passa a dizer `venda.finalizada: [1, 2]`. Os demais tipos continuam na v1.

@@ -3626,8 +3626,7 @@ sessão: o Del da lista, ou o `Ctrl+Del` do F12, a cancela direto, sem voltar à
 sem ele, o `Ctrl+Shift+Espaço` fica na barra enquanto houver suspensa. As suspensas saem do **saldo estimado** (29.1) na
 inclusão e na coluna da pesquisa `F2`. A desativação (SYNC 3.8) não espera por elas (só a venda da tela) e a tela avisa
 que a suspensa não sobe; a confirmação da restauração do backup (32.5) avisa que as suspensas do banco em uso ficam só no
-`antes-restauracao` e que as do backup voltam. Os pontos que esta seção não fixava estão na D137 (padrão até a
-confirmação do dono).
+`antes-restauracao` e que as do backup voltam. Os pontos que esta seção não fixava estão na D137 (decidida pelo dono em 02/12/2026: (A)).
 
 ### 22.4 Critérios de aceite – gestão de vendas e reimpressão
 

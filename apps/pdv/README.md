@@ -5208,7 +5208,7 @@ reimpresso continua o original, com o número do caixa.
      falha que cai no peso digitado com o supervisor; sem o recurso, nada é lido; a Central com o F4, o modelo que põe o
      protocolo, a porta obrigatória, a gravação e a auditoria), `ChavesTerminalTests` (as chaves `balanca.*` exibíveis).
 110. **Suspender e recuperar a venda, e o limite de vendas em aberto** (Fase 3, F3-B23; PDV 22.3, 29.3, 32.3, 21.2, 28.3;
-     D15 = F3-Q27 (A), D98 = F3-Q28 (A), D99 = F3-Q29 (A); os pontos em aberto na D137, padrão até a confirmação do dono).
+     D15 = F3-Q27 (A), D98 = F3-Q28 (A), D99 = F3-Q29 (A); os pontos em aberto na D137, decidida pelo dono em 02/12/2026: (A)).
      Sem migração Drizzle (nada muda na nuvem: a suspensa nunca sobe; sobe só a venda encerrada, como antes), sem evento
      novo, sem pacote NuGet novo e sem versão nova (vai às lojas na R3, 0.14.0). **Uma migração EF só local**,
      `VendasSuspensas` (`20261201155124`), sem volta de cursor: a tabela `vendas_suspensas_locais` (`venda_id` PK e FK de
@@ -5293,7 +5293,7 @@ reimpresso continua o original, com o número do caixa.
      restauração), `UsabilidadeTelasTests` (a barra nova), `CatalogoRotulosConfiguracaoTests` (a chave na Central › 7 Parâmetros) e o `SuspensaE2ETests`.
 
 111. **Limite de valor da venda e o painel do item com estoque, lote e foto** (Fase 3, F3-B24; PDV 9.1, 29.1, 29.3, 29.4;
-     SYNC 6.12; D15 = F3-Q27 (A), D101 = F3-Q31 (A); os pontos em aberto na D138, padrão até a confirmação do dono). Sem
+     SYNC 6.12; D15 = F3-Q27 (A), D101 = F3-Q31 (A); os pontos em aberto na D138, decidida pelo dono em 02/12/2026: (A)). Sem
      migração (nem Drizzle nem EF), sem evento novo, sem pacote NuGet novo e sem versão nova (vai às lojas na R3, 0.14.0).
      - **Limite de valor** (`pdv.limite_valor_venda`; `ServicoVenda.LimiteValorVendaAsync`): o total da venda — depois dos
        descontos (inclusive o dos cascos) e dos acréscimos — **acima** do limite pede `pdv.venda.exceder_limite_valor`;
@@ -5359,7 +5359,7 @@ reimpresso continua o original, com o número do caixa.
      baixada de novo e, sem internet, nula e apagada), `CatalogoRotulosConfiguracaoTests`/`CicloOnlineTests` (as chaves)
      e o `ContratosEventosTests` (a `limite_valor` dos dois lados).
 112. **Logotipo da loja no cupom** (Fase 3, F3-B25; SYNC 6.12; README da API › decisão 239; os pontos em aberto na D139,
-     padrão até a confirmação do dono). Migração EF `LogotipoLoja` (sem pacote NuGet novo; vai às lojas na R3, 0.14.0).
+     decidida pelo dono em 02/12/2026: (A)). Migração EF `LogotipoLoja` (sem pacote NuGet novo; vai às lojas na R3, 0.14.0).
      - **Espelho** (`LojaRegistro.LogotipoUrl`/`LogotipoSha256`; `Esquema.g.cs` regenerado): os campos calculados da loja
        no `configuracao`, com a variante `cupom_mono`. Não deu para levar a coluna à `FaseTres` (o plano pedia, mas ela e
        três migrações seguintes já estão commitadas com os Designer delas): a `LogotipoLoja` vai na mesma release, roda
@@ -5417,7 +5417,7 @@ reimpresso continua o original, com o número do caixa.
      que preserva o logotipo marcado) e `MigracaoLogotipoLojaTests` (sobre o 0.13.0 e sobre o banco com a `FaseTres`: a
      versão da loja e o cursor do `configuracao` a 0, os outros fluxos e a carga inicial como estavam).
 113. **Consulta de preço (`Ctrl+L`), tabela de preços (`Ctrl+P`) e o modo utilitário** (Fase 3, F3-B26; PDV 7.2, 27.1,
-     27.2 e os critérios 27.4; D100 = F3-Q30 (A), D101; os pontos em aberto na D140, padrão até a confirmação do dono).
+     27.2 e os critérios 27.4; D100 = F3-Q30 (A), D101; os pontos em aberto na D140, decidida pelo dono em 02/12/2026: (A)).
      Sem migração (nem Drizzle nem EF), sem evento novo, sem pacote NuGet novo e sem versão nova (vai às lojas na R3,
      0.14.0); o protocolo e os handlers da API não mudaram (a matriz de compatibilidade não roda).
      - **Core** (`Core/Precos/ConsultaPrecos.cs`): `PrecosProduto` (as colunas do cadastro da loja: o varejo, o preço da
@@ -5441,7 +5441,7 @@ reimpresso continua o original, com o número do caixa.
        `PesquisarAsync`, sem limite); sem o índice pronto, ou com a FTS5 falhando (marca a reconstrução), a mesma regra em
        memória. A categoria com as filhas (o `caminho` materializado, `like '<caminho>/%'`); a marca exata. Com a chave
        `pdv.recusa_produto_com_variacoes` ligada (o padrão), o pai "Com variações" com variação ativa fica fora (o caixa o
-       recusa; **padrão até a confirmação do dono**, D140 item 12); desligada, ele aparece e vende. As opções dos
+       recusa; **confirmado pelo dono em 02/12/2026**, D140 item 12); desligada, ele aparece e vende. As opções dos
        filtros (`CategoriasAsync`, `MarcasAsync`) e os detalhes de um produto (`DetalhesAsync`).
      - **Consulta de preço** (`ServicoConsultaPrecos.ConsultarAsync`, `ConsultaPrecoViewModel`): o código pela mesma
        resolução da venda (o de barras, o interno ou o numérico; com mais de um produto, o primeiro, com o aviso; sem
@@ -5486,7 +5486,7 @@ reimpresso continua o original, com o número do caixa.
      a tela; a confirmação acima de 200; a abertura do caixa e o modo utilitário; sem o recurso, as teclas bipando) e
      `UsabilidadeTelasTests`/`AtalhosTelasTests` (a barra com as duas ações). O desempenho no caixa da loja Treino com o
      catálogo de verdade e a impressão numa térmica de verdade ficam no roteiro manual da R3.
-114. **Crachá do supervisor** (Fase 3, F3-B27; PDV 31.3; os pontos em aberto na D141, padrão até a confirmação do dono).
+114. **Crachá do supervisor** (Fase 3, F3-B27; PDV 31.3; os pontos em aberto na D141, decidida pelo dono em 02/12/2026: (A)).
      Sem migração (nem Drizzle nem EF), sem evento novo, sem ação de auditoria nova, sem pacote NuGet novo e sem versão nova
      (vai às lojas na R3, 0.14.0); o protocolo e os handlers da API não mudaram (a matriz de compatibilidade não roda).
      - **O crachá** é o Code128 com o prefixo `U` e o código do usuário (`U12`; `usuarios.codigo` vai de 1 a 999.999):
@@ -5534,7 +5534,7 @@ reimpresso continua o original, com o número do caixa.
      leitor real (o "teclado" do leitor com o Enter no fim) e a leitura do Code128 impresso numa térmica e no A4 ficam no
      roteiro manual da R3.
 115. **Vendedor no caixa** (Fase 3, F3-B28; PDV 15; D28/D81 = a loja não usa vendedor: tudo pronto e desligado; os pontos
-     em aberto na D142, padrão até a confirmação do dono; README da API › decisão 241). Sem migração (nem Drizzle nem EF:
+     em aberto na D142, decidida pelo dono em 02/12/2026: (A); README da API › decisão 241). Sem migração (nem Drizzle nem EF:
      `vendas.vendedor_id` e o espelho `usuarios.vendedor` já existiam), sem evento novo, sem ação de auditoria nova (trocar
      o vendedor não grava auditoria: não muda valores), sem pacote NuGet novo e sem versão nova (vai às lojas na R3,
      0.14.0). Tudo atrás do **recurso da onda R3**: sem ele, o `F7` bipa, as chaves valem desligadas e a venda sobe com o
@@ -5577,7 +5577,7 @@ reimpresso continua o original, com o número do caixa.
      `PrecoManualTelasTests` ajustados (o F7 da demonstração, sem vendedor, fica desligado na loja) e
      `UsabilidadeTelasTests` com o `Ctrl+T` Troca no lugar do F7 como a ação que esta versão ainda não tem (da revisão). A escolha com o leitor de crachá e a impressão do cupom numa térmica real ficam no roteiro manual da R3.
 116. **Gestão de vendas (F12) com o status da nuvem** (Fase 3, F3-B29; SYNC 16.3; MD 3.11.9; os pontos em aberto na D143,
-     padrão até a confirmação do dono). Sem migração (nem Drizzle nem EF: o espelho `vendas_status_pdv` existe desde a
+     decidida pelo dono em 02/12/2026: (A)). Sem migração (nem Drizzle nem EF: o espelho `vendas_status_pdv` existe desde a
      `FaseTres` e desce no fluxo `operacao` desde o F3-B7), sem evento novo, sem ação de auditoria nova, sem pacote NuGet
      novo, sem mudança no protocolo nem nos handlers da API (a matriz de compatibilidade não roda) e sem versão nova (vai às
      lojas na R3, 0.14.0, a `VERSAO_PDV_LE_STATUS_VENDA` do ERP). **Não fica atrás do recurso da onda R3**: é só leitura de
@@ -5625,8 +5625,7 @@ reimpresso continua o original, com o número do caixa.
      `status_fiscal` da projeção (3F).
 
 117. **Versão 0.14.0: a release R3 da Fase 3, o balcão** (02/12/2026, F3-B30, fechamento do PR-21; SYNC 17.2, 17.5;
-     README da API › decisão 242; README do ERP › decisão 97; os pontos em aberto na D144, padrão até a confirmação do
-     dono). A `<Version>` do `Directory.Build.props` passa de 0.13.0 para **0.14.0** (e os exemplos do `GenesisPDV.iss` e
+     README da API › decisão 242; README do ERP › decisão 97; os pontos em aberto na D144, decidida pelo dono em 02/12/2026: (A)). A `<Version>` do `Directory.Build.props` passa de 0.13.0 para **0.14.0** (e os exemplos do `GenesisPDV.iss` e
      do `gerar-instalador.ps1`): é a `VERSAO_PDV_R3` e a `VERSAO_PDV_LE_STATUS_VENDA` do shared, com que o ERP compara a
      versão de cada caixa (as três andam juntas). Sobe o número do meio, como nas decisões 79 e 84.
      - **O que vai às lojas:** as decisões 96 a 116 (o portão da onda, os atalhos, os complementos, o preço digitado e o

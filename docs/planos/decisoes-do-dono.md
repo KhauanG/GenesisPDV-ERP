@@ -521,3 +521,29 @@ e "A" para a correção do teste intermitente da CI (`c56f0dc`) ir junto com o P
   volta de 15/01/2027. (Avisada ao dono como "D137" no canal; o número foi corrigido para D145 porque as D137 a D144 já
   eram os padrões aplicados dos blocos do PR-21.)
 
+
+## Caixa no balcão e a release R3 — PR-21 (02/12/2026)
+
+O PR-21 (F3-B23..B30, KhauanG/GenesisPDV-ERP#22) foi aberto em 02/12/2026 com as escolhas em aberto de cada bloco no
+padrão recomendado. O dono respondeu "1A, 2A" no canal e mandou, pelo cartão de aprovação, "Libero o merge do PR-21
+(#22) e confirmo as escolhas D137 a D144": o merge foi feito em 02/12/2026 (`0380acb`), e as oito ficam **(A)**, como
+estão no roadmap §16.
+
+- **D137 = (A)** — Suspender e recuperar a venda: a recuperada passa a ser de quem a recupera; a suspensa com dinheiro ou
+  vale lançado não muda de sessão de caixa e só se cancela; o caixa não fecha com suspensa. README do PDV › decisão 110.
+- **D138 = (A)** — Limite de valor e painel do item: quem tem a permissão passa do limite sem PIN, com a auditoria; a
+  liberação vale até o total liberado; "0" = sem limite; a foto e o estoque no painel pelas chaves do ERP. README do PDV
+  › decisão 111.
+- **D139 = (A)** — Logotipo no cupom: a variante `cupom_mono` em preto e branco, só no comprovante da venda; o logotipo
+  enviado antes precisa ser enviado de novo pelo ERP (Lojas › Anexos). README do PDV › decisão 112.
+- **D140 = (A)** — Consulta de preço e tabela de preços: a tabela mostra só o promocional vigente; o modo utilitário
+  entra com as duas consultas. README do PDV › decisão 113.
+- **D141 = (A)** — Crachá do supervisor: `U` + o código do usuário; só identifica, o PIN continua obrigatório; crachá
+  perdido, troca-se o PIN. README do PDV › decisão 114.
+- **D142 = (A)** — Vendedor e comissão: a nuvem aceita o vendedor inativo ou de outra loja (venda offline é fato
+  consumado; o caixa confere a loja no F7), inclusive o ponto de confiança baixa da revisão de segurança do PR-21; a
+  comissão é só prevista; tudo desligado, porque a loja não usa vendedor (D28, D81). README da API › decisão 241.
+- **D143 = (A)** — F12 com o status da nuvem: a venda cancelada ou devolvida no ERP não se cancela de novo no caixa e a
+  cancelada não se reimprime. README do PDV › decisão 116.
+- **D144 = (A)** — Release R3: nenhuma chave muda de padrão; o release `pdv-v0.14.0` só depois do merge e do "ok" da
+  implantação da API (D119, D120). README do PDV › decisão 117.
