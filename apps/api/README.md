@@ -8527,7 +8527,7 @@ automático e "Restaurar backup" já na 1C, sem cifra).
 
 245. **Produtos vendidos, considerando os descontos** (PR "Relatórios do dia a dia", REL-B3; ERP 16.13; D131, D10; as
      escolhas na **D153**, padrão aplicado até a confirmação do dono; a REL-Q1 e a REL-Q2 na ★(A), padrão até a
-     confirmação do dono, as respostas viram a D146 e a D147). Sem migração e sem nada no caixa.
+     confirmação do dono, as respostas viram a D146 e D147). Sem migração e sem nada no caixa.
      `GET /relatorios/produtos-vendidos` (`relatorios.produtos_vendidos`) em `src/relatorios/produtos-vendidos.ts`,
      sobre as peças comuns da decisão 243.
      - **shared** (`relatorios-vendas.ts`): `RELATORIO_PRODUTOS_VENDIDOS`, `filtrosProdutosVendidosSchema` e
@@ -8685,7 +8685,7 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      `relatorios.exportar` e sem o relatório, 422 da loja inexistente; e o "só leitura" (nada gravado além da auditoria
      `exportar`).
 247. **Sangria/Reforço: as sangrias e os reforços numa lista só** (PR "Relatórios do dia a dia", REL-B5; ERP 16.8;
-     MD 3.12.2; D131, D10; a **REL-Q4 na recomendada ★(A), padrão até a confirmação do dono** (a resposta vira a D149);
+     MD 3.12.2; D131, D10; a **REL-Q4 na (A), decidida pelo dono em 02/12/2026** (D149);
      as escolhas na **D155**, padrão aplicado até a confirmação do dono). Sem migração e sem nada no caixa.
      `GET /relatorios/sangria-reforco` (`relatorios.sangria_reforco`) em `src/relatorios/sangria-reforco.ts`, sobre as
      peças comuns da decisão 243 e o `from` das telas Reforços e Sangrias (`movimentos-caixa.controller.ts`, 15.2/15.3).
@@ -8866,7 +8866,7 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      29/02 vazio, só as lojas permitidas, 403 sem `relatorios.exportar` e sem o relatório, 422 da loja inexistente e do
      ano; e o "só leitura".
 250. **Produtos x Clientes** (PR "Relatórios do dia a dia", REL-B8; ERP 16.11; D131, D10; a REL-Q5 e a REL-Q1 na
-     recomendada, até a resposta do dono, que viram a D150 e a D146; as escolhas na **D158**, padrão aplicado até a
+     (A) do dono (02/12/2026), D150 e D146; as escolhas na **D158**, padrão aplicado até a
      confirmação do dono). Sem migração, sem dependência nova e sem nada no caixa. `GET /relatorios/produtos-clientes`
      (`relatorios.produtos_clientes`, a permissão que já existia no catálogo) em `src/relatorios/produtos-clientes.ts`,
      sobre as peças comuns da decisão 243.
@@ -8875,7 +8875,7 @@ automático e "Restaurar backup" já na 1C, sem cifra).
        opcionais), `consultaProdutosClientesSchema` (mais a página), `LinhaProdutoCliente`, `ResumoProdutosClientes`
        (clientes, vendas e Σ valor) e `RespostaProdutosClientes` (`itens`, `total` de linhas, a página, o `resumo` e as
        `referencias` do cliente e do produto filtrados, só com o código e o nome).
-     - **Quais vendas entram (REL-Q5 ★A, padrão até a confirmação do dono):** as que contam (`VENDA_CONTA`) **com
+     - **Quais vendas entram (REL-Q5 (A), decidida pelo dono em 02/12/2026, D150):** as que contam (`VENDA_CONTA`) **com
        `cliente_id`**; a venda só com o CPF ou o nome digitado na nota (`cpf_cnpj_nota`, `nome_nota`, sem cadastro) fica
        fora. O cliente é o `cliente_id` **gravado**, que o push já trocou pelo definitivo pelos `pessoas_aliases` (MD
        3.5.2): o cadastro rápido do caixa mesclado aparece como o cliente em que foi mesclado, e filtrar pelo id do

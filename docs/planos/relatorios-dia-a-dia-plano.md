@@ -201,6 +201,8 @@ dono responde "1A, 2A…". Cada resposta vira uma decisão (**D146 a D150**, na 
 `docs/planos/decisoes-do-dono.md` e na tabela do `docs/roadmap.md` §16. **Sem resposta, o bloco implementa a recomendada
 (★)** e registra no README como "padrão até a confirmação do dono".
 
+**Respondidas pelo dono em 02/12/2026: "1A 2A 3A 4A 5A"** (todas na ★; D146 a D150).
+
 | Código | Pergunta | Opções (★ = recomendada) | Na loja | Bloqueia |
 |---|---|---|---|---|
 | **REL-Q1** | Nos relatórios por produto (Produtos vendidos e Curva ABC), como aparece o combo? | **★(A)** Pelos produtos de dentro do combo (o que sai do estoque e tem custo): o "Combo churrasco" vendido aparece como as latas e o carvão dele. (B) Como o combo, numa linha só. (C) Os dois, com uma escolha "Ver por produto / por combo". | Com (A) a quantidade bate com a saída do estoque; com (B) o dono vê quantos combos vendeu, mas não quantas latas saíram por eles. | REL-B3, B10 |
@@ -594,7 +596,7 @@ com um uso real.
   além da auditoria `exportar`; `carga:relatorios-vendas` mostra 1 ano de uma loja abaixo de **1 s**.
 - **Depende de:** REL-B1; REL-Q3 (ou a ★).
 - [**Feito (REL-B2)** (README da API › decisão 244; README do ERP › decisão 99; ERP 16.15; D152, padrão aplicado até a
-  confirmação do dono; REL-Q3 na ★(A) até a resposta, D148): como descrito, com estes complementos. (1) A ordenação
+  confirmação do dono; REL-Q3 na opção (A), respondida pelo dono (02/12/2026), D148): como descrito, com estes complementos. (1) A ordenação
   (`ordenar`) é validada pela visão: `ORDENACOES_VENDAS_GERAL` por venda (padrão a data) e `…_AGRUPADO` com
   agrupamento (padrão `grupo`, a ordem natural do grupo); o desempate é sempre crescente pela data. (2) A resposta traz
   `referencias` (o nome do cliente e do produto filtrados, para o seletor reaberto pelo link, como a Movimentação) e o
@@ -676,7 +678,7 @@ com um uso real.
   Excel confere; `carga:relatorios-vendas`: 1 ano de uma loja abaixo de **2 s** (medido ~0,7 s).
 - **Depende de:** REL-B1; REL-Q1 e REL-Q2 (ou as ★).
 - [**Feito (REL-B3)** (README da API › decisão 245; README do ERP › decisão 100; ERP 16.13; D153, padrão aplicado até a
-  confirmação do dono; REL-Q1 e REL-Q2 na ★(A) até a resposta, D146 e D147): como descrito, com estes desvios e
+  confirmação do dono; REL-Q1 e REL-Q2 na opção (A), respondida pelo dono (02/12/2026), D146 e D147): como descrito, com estes desvios e
   complementos. (1) **O `preco_tabela` do componente do combo:** o caixa grava a parte do preço do combo rateada para
   ele (`Venda.cs`: `precoTabela = precoUnitario`; o `ComboTests` confere), não o preço avulso; a fixture
   `venda.finalizada.payload.json`, escrita à mão na versão inicial, traz o avulso e não mudou (o push não confere o
@@ -957,7 +959,7 @@ com um uso real.
   `carga:relatorios-vendas`: 100 linhas de 1 ano abaixo de **1 s** (medido ~18 ms).
 - **Depende de:** REL-B1; REL-Q5 (ou a ★).
 - [**Feito (REL-B8)** (README da API › decisão 250; README do ERP › decisão 105; ERP 16.11; D158, padrão aplicado até a
-  confirmação do dono; a REL-Q5 e a REL-Q1 na ★(A) até a resposta, D150 e D146): como descrito, com estes desvios e
+  confirmação do dono; a REL-Q5 e a REL-Q1 na opção (A), respondida pelo dono (02/12/2026), D150 e D146): como descrito, com estes desvios e
   complementos. (1) **A resposta** traz também o `resumo` do relatório inteiro (clientes e vendas distintos e Σ valor:
   os cards e a linha de totais, sem quantidade) e as `referencias` do cliente e do produto filtrados (só o código e o
   nome), como o Vendas geral; a linha traz a unidade gravada no item e o dia operacional. (2) **O caixa** (`numeroCaixa`,

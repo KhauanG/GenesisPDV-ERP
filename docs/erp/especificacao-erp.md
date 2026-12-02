@@ -4394,7 +4394,7 @@ sobre o Nuvem3.
 > | Custo e lucro | Pelo custo **gravado** na venda, nunca o atual; custo, lucro, lucro % e markup só com **`vendas.ver_lucro`** (na tela, nos cards, nos totais, no gráfico e no Excel; sem ela, os campos vêm nulos e ordenar ou classificar por eles dá 403). Não é o `produtos.ver_custo` do custo de cadastro (16.1–16.5). A venda ou o item sem custo gravado fica fora do lucro, e o de custo zero é contado na nota (lucro inflado) |
 > | Esperado do caixa | No Fechamento de caixa, o valor calculado (o esperado) e as diferenças exigem também **`fechamentos_caixa.ver`** (o fechamento cego); sem ela vêm nulos, na tela, nos totais e no Excel |
 > | "Considerar descontos" | Sim (o padrão) = o valor líquido do item (com os descontos e o rateio da venda); Não = quantidade × **preço de tabela da regra** no momento da venda (o atacado, a faixa e o promocional do cadastro incluídos), não o varejo da época, que não fica gravado. Produtos vendidos e Curva ABC |
-> | Combo | Nunca é linha própria: aparece pelos produtos de dentro dele (REL-Q1 ★(A), padrão até a confirmação do dono, D146) |
+> | Combo | Nunca é linha própria: aparece pelos produtos de dentro dele (REL-Q1 (A), decidida pelo dono em 02/12/2026, D146) |
 > | Dinheiro | Somado em decimal no banco, 2 casas com arredondamento "meio para longe do zero"; percentuais com 2 casas, divisão por zero "—" |
 > | Paginação e Excel | Os tamanhos de página do ERP (20, 25, 35, 50), sem "Todos": a lista inteira sai no Excel (até 50 mil linhas na hora, acima pela tarefa, 3.5/3.6), que exige `relatorios.exportar` e a permissão do relatório |
 
@@ -4659,7 +4659,7 @@ tipo de estoque nem a variação, então o link de cada linha do produto abre a 
 | Resumo | quantidade e total de **Sangria**; quantidade e total de **Reforço** (cancelados à parte) |
 
 > **[adiantado no PR Relatórios do dia a dia, D131/D10; REL-B5, README da API › decisão 247, README do ERP › decisão 102;
-> a REL-Q4 na recomendada até a resposta do dono (D149); escolhas na D155, padrão aplicado até a confirmação do dono]**
+> a REL-Q4 na opção (A), respondida pelo dono (02/12/2026, D149); escolhas na D155, padrão aplicado até a confirmação do dono]**
 > **Sangria** = a sangria avulsa e a **sangria do fechamento**; **Reforço** = o reforço avulso e o **fundo de troco da
 > abertura** (os mesmos tipos das telas 15.2 e 15.3); o estorno de venda e a devolução de troca ficam fora. A data é o
 > **dia operacional da sessão de caixa** (D7): a sangria do fechamento feito depois da meia-noite conta no dia em que o
@@ -4733,7 +4733,7 @@ Filtros: Cliente, Data, Lojas (+ **Produto (Novo)**). Colunas: Cliente, Data/Hor
 Valor. Ação: **Visualizar Venda**.
 
 > **[adiantado no PR Relatórios do dia a dia, D131/D10; REL-B8, README da API › decisão 250, README do ERP › decisão 105;
-> a REL-Q5 e a REL-Q1 na recomendada até a resposta do dono (D150, D146); escolhas na D158, padrão aplicado até a
+> a REL-Q5 e a REL-Q1 na opção (A), respondida pelo dono (02/12/2026, D150, D146); escolhas na D158, padrão aplicado até a
 > confirmação do dono]** Os itens das vendas **finalizadas com cliente cadastrado**, pelo **dia operacional** (D7: a
 > venda das 02:30 de 18/11 conta em 17/11); a venda só com o CPF ou o nome digitado na nota (sem cadastro) e a
 > cancelada ficam fora. O cliente é o **gravado na venda**: o cadastro rápido do caixa já mesclado aparece como o
@@ -4874,7 +4874,7 @@ abatido do dinheiro.
 exigem `vendas.ver_lucro`). Menu: Relatórios › Vendas › Curva ABC.
 
 > **[adiantado no PR Relatórios do dia a dia, D131/D10-2; REL-B10, README da API › decisão 252, README do ERP › decisão
-> 107; a REL-Q1 na recomendada até a resposta do dono (D146); escolhas na D160, padrão aplicado até a confirmação do
+> 107; a REL-Q1 na opção (A), respondida pelo dono (02/12/2026, D146); escolhas na D160, padrão aplicado até a confirmação do
 > dono]** Relatório novo (o Nuvem3 não tem; o dono o pediu na D10-2). Divide os produtos vendidos no período em **A**
 > (os que fazem os primeiros 80% do critério), **B** (até 95%) e **C** (o resto), para decidir compra e exposição.
 

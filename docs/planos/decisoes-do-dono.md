@@ -549,10 +549,20 @@ estão no roadmap §16.
   implantação da API (D119, D120). README do PDV › decisão 117.
 
 
-## Relatórios do dia a dia — PR-REL (padrões aplicados, até a confirmação do dono)
+## Relatórios do dia a dia — PR-REL (02/12/2026)
 
-As REL-Q1..Q5 foram mandadas ao dono em 02/12/2026 e as respostas viram as **D146 a D150** (reservadas, na ordem das
-perguntas); sem resposta, cada bloco segue a recomendada. As escolhas que o plano deixou como padrão sem pergunta ficam
+As REL-Q1..Q5 foram mandadas ao dono em 02/12/2026 e ele respondeu no mesmo dia "1A 2A 3A 4A 5A": as respostas são as
+**D146 a D150**, na ordem das perguntas, e confirmam o que os blocos já tinham feito pela recomendada.
+
+- **D146 (decidida, 02/12/2026)** — REL-Q1 (A): nos relatórios por produto (Produtos vendidos, Produtos x Clientes e
+  Curva ABC), o combo aparece pelos produtos de dentro dele (o que sai do estoque e tem custo), nunca como linha própria.
+- **D147 (decidida, 02/12/2026)** — REL-Q2 (A): Produtos vendidos com uma tabela e a escolha "Visão" (Mais vendidos,
+  Menos vendidos, Não vendidos, Todos).
+- **D148 (decidida, 02/12/2026)** — REL-Q3 (A): Vendas geral com "Agrupado por" mostra uma linha por grupo com as somas
+  e o botão "Ver vendas", que mostra as vendas daquele grupo na mesma tela.
+- **D149 (decidida, 02/12/2026)** — REL-Q4 (A): no Sangria/Reforço, o fundo de troco da abertura conta como Reforço e a
+  sangria do fechamento como Sangria, com a coluna "Tipo" e o filtro para separar.
+- **D150 (decidida, 02/12/2026)** — REL-Q5 (A): o Produtos x Clientes traz só as vendas com cliente cadastrado. As escolhas que o plano deixou como padrão sem pergunta ficam
 uma por bloco, a partir da **D151**, como "padrão aplicado, até a confirmação do dono" (o texto inteiro está no
 `docs/roadmap.md` §16).
 
@@ -561,13 +571,13 @@ uma por bloco, a partir da **D151**, como "padrão aplicado, até a confirmaçã
   caixa só com uma loja; só a venda finalizada conta; o lucro pelo custo gravado e só para quem tem "Vendas: ver lucro",
   também no Excel. README da API › decisão 243; README do ERP › decisão 98.
 - **D152 (padrão aplicado)** — Escolhas do REL-B2 (Vendas geral, ERP 16.15): o "Agrupado por" com o botão "Ver vendas"
-  (a REL-Q3 na recomendada, até a resposta, que vira a D148); no agrupado por forma, a venda paga em duas formas entra
+  (a REL-Q3 na opção (A), respondida pelo dono (02/12/2026), D148); no agrupado por forma, a venda paga em duas formas entra
   nas duas com o valor de cada uma e as outras somas ficam "—"; a venda sem custo gravado fica fora do custo e do lucro
   (o lucro % e o markup % sobre as vendas com custo); "Sem cliente" e "Sem vendedor" como filtros; a venda cancelada
   aparece no Tipo "Canceladas" com a forma estornada. README da API › decisão 244; README do ERP › decisão 99.
 - **D153 (padrão aplicado)** — Escolhas do REL-B3 (Produtos vendidos, ERP 16.13): o combo pelos produtos de dentro
-  dele (a REL-Q1 na recomendada, até a resposta, que vira a D146) e uma tabela com a escolha "Visão" (a REL-Q2 na
-  recomendada, até a resposta, que vira a D147); nos mais e nos menos vendidos o critério é o "Ordenado por" (a direção
+  dele (a REL-Q1 na opção (A), respondida pelo dono (02/12/2026), D146) e uma tabela com a escolha "Visão" (a REL-Q2 na
+  (A) do dono (02/12/2026), D147); nos mais e nos menos vendidos o critério é o "Ordenado por" (a direção
   vem da visão) e o nome só vale em "Todos os vendidos"; os não vendidos são os produtos ativos sem os combos e as
   matérias-primas, paginados e pelo nome; "Considerar descontos" com Sim de padrão, e o "Não" pelo preço de tabela da
   regra (no combo, a parte rateada); o custo pelos itens, com o lucro e a margem só dos itens com custo; os totais são da
@@ -582,7 +592,7 @@ uma por bloco, a partir da **D151**, como "padrão aplicado, até a confirmaçã
   formas erram mais que o total; o link para abrir a sessão. README da API › decisão 246; README do ERP › decisão 101.
 - **D155 (padrão aplicado)** — Escolhas do REL-B5 (Sangria/Reforço, ERP 16.8): o fundo de troco da abertura conta como
   Reforço e a sangria do fechamento como Sangria, com a coluna "Tipo" dizendo qual é e os filtros Tipo e Subtipo para
-  separar (a REL-Q4 na recomendada, até a resposta, que vira a D149); o estorno de venda e a devolução de troca ficam
+  separar (a REL-Q4 na opção (A), respondida pelo dono (02/12/2026), D149); o estorno de venda e a devolução de troca ficam
   fora; a data é o dia operacional da sessão de caixa (a sangria do fechamento depois da meia-noite conta no dia em que
   o caixa abriu); os quadros somam as sangrias e os reforços não cancelados e, à parte, os cancelados, e o filtro
   Situação ("Somente cancelados") muda a lista, não os quadros; sem linha de totais (somar sangria com reforço não diz
@@ -608,7 +618,7 @@ uma por bloco, a partir da **D151**, como "padrão aplicado, até a confirmaçã
   do dia operacional; a tabela mostra o período todo, mesmo sem venda; a **variação** fica "—" quando o Ano 1 não tem
   venda; sem paginação; o Excel sai sem a linha de totais. README da API › decisão 249; README do ERP › decisão 104.
 - **D158 (padrão aplicado)** — Escolhas do REL-B8 (Produtos x Clientes, ERP 16.11): só as vendas com **cliente
-  cadastrado** (a REL-Q5 na recomendada, até a resposta, que vira a D150): a venda só com o CPF ou o nome digitado na
+  cadastrado** (a REL-Q5 na opção (A), respondida pelo dono (02/12/2026), D150): a venda só com o CPF ou o nome digitado na
   nota fica fora; o cadastro rápido do caixa já mesclado aparece como o cliente em que foi mesclado; o combo pelos
   produtos de dentro dele, com o nome do combo ao lado (a REL-Q1 na recomendada, D146), e o filtro Produto com um combo
   traz os produtos vendidos por ele; uma linha por produto vendido, com o valor já com os descontos e acréscimos

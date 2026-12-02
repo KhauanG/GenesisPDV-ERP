@@ -1811,8 +1811,7 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     relatório) e `Relatorio.test.tsx` (o filtro oculto).
 
 100. **A tela Produtos vendidos** (PR "Relatórios do dia a dia", REL-B3; ERP 16.13; README da API › decisão 245; as
-    escolhas na **D153**, padrão aplicado até a confirmação do dono; a REL-Q1 e a REL-Q2 na ★(A), até a resposta, que
-    vira a D146 e a D147). `paginas/relatorios/ProdutosVendidos.tsx` (`ROTA_PRODUTOS_VENDIDOS`), na casca `<Relatorio>`,
+    escolhas na **D153**, padrão aplicado até a confirmação do dono; a REL-Q1 e a REL-Q2 na opção (A), respondida pelo dono (02/12/2026), D146 e D147). `paginas/relatorios/ProdutosVendidos.tsx` (`ROTA_PRODUTOS_VENDIDOS`), na casca `<Relatorio>`,
     com a rota em `ExigePermissao permissao="relatorios.produtos_vendidos"` e o item do menu com `pronto: true`.
     **Filtros** (os comuns do `useFiltrosVendas`, decisão 98, mais os da 16.13): período, lojas, caixa, **Visão**
     (Mais vendidos (30), Menos vendidos (10), Não vendidos, Todos os vendidos; padrão os mais vendidos), **Ordenado por**
@@ -1963,7 +1962,7 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     página; o "Ano inteiro" sem o mês, os anos, o tipo, as lojas e o caixa da URL; o erro; o Exportar sem o mês; sem
     `relatorios.exportar`, sem o botão; a nota de cada tipo, com a da semana no ano inteiro e com o mês).
 105. **A tela Produtos x Clientes** (PR "Relatórios do dia a dia", REL-B8; ERP 16.11; README da API › decisão 250; a
-    REL-Q5 e a REL-Q1 na recomendada até a resposta do dono; as escolhas na **D158**, padrão aplicado até a confirmação
+    REL-Q5 e a REL-Q1 na opção (A), respondida pelo dono (02/12/2026), D150 e D146; as escolhas na **D158**, padrão aplicado até a confirmação
     do dono). `paginas/relatorios/ProdutosClientes.tsx` (`ROTA_PRODUTOS_CLIENTES`), na casca `<Relatorio>`, com a rota
     em `ExigePermissao permissao="relatorios.produtos_clientes"` e o item do menu (Relatórios › Vendas › Produtos x
     Clientes) com `pronto: true`.
