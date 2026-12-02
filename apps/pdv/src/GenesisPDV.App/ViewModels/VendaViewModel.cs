@@ -1845,18 +1845,30 @@ public sealed partial class VendaViewModel : ViewModelBase
         PedirLiberacao(Core.Caixa.PermissoesPdv.ConsultarVendas, "Gestão de vendas", _ => Abrir());
     });
 
-    /// <summary>F11 › 4 (22.2): reimprime direto a última venda paga da sessão.</summary>
+    /// <summary>
+    /// F11 › 4 (22.2): reimprime direto a última venda paga da sessão (sem a cancelada no caixa ou no ERP; sem nenhuma, a
+    /// última encerrada, com a recusa dela; nunca a suspensa do topo, F3-B29).
+    /// </summary>
     public Task ReimprimirUltimaAsync() => AbrirGestaoVendasAsync(async lista =>
     {
-        lista.Selecionada = lista.Linhas.FirstOrDefault(l => l.Ativa) ?? lista.Selecionada;
-        await lista.ReimprimirCommand.ExecuteAsync(null);
+        if (lista.SelecionarUltimaEncerrada(l => l.Ativa))
+        {
+            await lista.ReimprimirCommand.ExecuteAsync(null);
+        }
     });
 
-    /// <summary>F11 › 5 (13.3): "Cancelar última venda" — a última venda paga da sessão, no diálogo do cancelamento.</summary>
+    /// <summary>
+    /// F11 › 5 (13.3): "Cancelar última venda" — a última venda paga da sessão, no diálogo do cancelamento (sem a cancelada
+    /// ou devolvida no ERP, F3-B29: essa não se cancela mais no caixa). Sem nenhuma cancelável, a última encerrada, para a
+    /// recusa dela aparecer ("já está cancelada", "teve devolução registrada no ERP"); nunca a suspensa do topo, que o
+    /// Ctrl+Del recuperaria para a tela.
+    /// </summary>
     public Task CancelarUltimaAsync() => AbrirGestaoVendasAsync(async lista =>
     {
-        lista.Selecionada = lista.Linhas.FirstOrDefault(l => l.Ativa) ?? lista.Selecionada;
-        await lista.CancelarSelecionadaCommand.ExecuteAsync(null);
+        if (lista.SelecionarUltimaEncerrada(l => l.Cancelavel))
+        {
+            await lista.CancelarSelecionadaCommand.ExecuteAsync(null);
+        }
     });
 
     /// <summary>Reimpressão (22.2): o comprovante aparece na impressora simulada, como o da venda.</summary>

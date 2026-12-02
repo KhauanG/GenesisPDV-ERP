@@ -5576,3 +5576,50 @@ reimpresso continua o original, com o número do caixa.
      a "Força escolha" sem vendedor na loja, em que o item não entra e o caixa aponta o ERP); `AtalhosTelasTests` e
      `PrecoManualTelasTests` ajustados (o F7 da demonstração, sem vendedor, fica desligado na loja) e
      `UsabilidadeTelasTests` com o `Ctrl+T` Troca no lugar do F7 como a ação que esta versão ainda não tem (da revisão). A escolha com o leitor de crachá e a impressão do cupom numa térmica real ficam no roteiro manual da R3.
+116. **Gestão de vendas (F12) com o status da nuvem** (Fase 3, F3-B29; SYNC 16.3; MD 3.11.9; os pontos em aberto na D143,
+     padrão até a confirmação do dono). Sem migração (nem Drizzle nem EF: o espelho `vendas_status_pdv` existe desde a
+     `FaseTres` e desce no fluxo `operacao` desde o F3-B7), sem evento novo, sem ação de auditoria nova, sem pacote NuGet
+     novo, sem mudança no protocolo nem nos handlers da API (a matriz de compatibilidade não roda) e sem versão nova (vai às
+     lojas na R3, 0.14.0, a `VERSAO_PDV_LE_STATUS_VENDA` do ERP). **Não fica atrás do recurso da onda R3**: é só leitura de
+     uma tabela que a própria nuvem enche, não sobe nada e só tira opções (cancelar, reimprimir) de uma venda que a nuvem
+     já cancelou ou devolveu; amarrá-la ao anúncio da v2 deixaria o cliente receber o dinheiro duas vezes enquanto a API
+     não anunciasse a onda.
+     - **Core** (`Core/Vendas/CancelamentoVenda.cs`): `StatusNuvemVenda` (a cópia de `status`, `devolucao`, `cancelada_em`
+       e `cancelamento_origem`; o `status_fiscal` fica para a 3F): `Selo` ("CANCELADA NO ERP"; "CANCELADA FORA DO CAIXA"
+       quando a origem não é o ERP; "DEVOLUÇÃO NO ERP" na total e "DEVOLUÇÃO PARCIAL NO ERP"; nulo quando a linha não muda
+       nada para o caixa) e `MotivoRecusaCancelamento` (a cancelada fora do caixa e a devolvida, parcial ou total, não se
+       cancelam mais no caixa: o cliente receberia duas vezes).
+     - **Data**: `VendaDaSessao.Nuvem` (o `left join` da projeção na página do F12 e da aba Vendas da Central, pelo id, só
+       as linhas com cancelamento ou devolução), `CanceladaEmAlgumLugar`, `Ativa` e `SeloNuvem`. **O que a projeção
+       acrescenta prevalece, o cancelamento local nunca volta atrás**: a linha que ainda diz `finalizada` de uma venda que
+       o caixa já cancelou (o `venda.cancelada` ainda não chegou à nuvem quando ela gravou a linha por outra mudança) não
+       desfaz o cancelamento. O filtro "Pagas" da Central tira a cancelada no ERP e o "Canceladas" a inclui (subconsulta
+       correlacionada pela chave primária da projeção, sem varrer nada: o teste das 120 mil vendas mede também as pagas com
+       a soma); a soma das pagas segue o filtro. `ConsultasVendaLocal.StatusNuvemAsync` (também num contexto aberto) e a
+       **reconferência dentro da transação** do `RepositorioCaixa.CancelarVendaFinalizadaAsync` (o pull pode trazer a linha
+       entre o preparo e o commit). O caixa **nunca** regrava a própria `vendas` com a projeção.
+     - **App**: o F12 (`LinhaVendaSessaoViewModel.Situacao`, `Ativa`, `RecusaNuvem`, `Cancelavel`) mostra o selo, o
+       `Ctrl+Del` recusa com a mensagem da nuvem antes da regra geral, o `F11 › 5` "Cancelar última venda" pula a cancelada
+       e a devolvida no ERP (como já pulava a cancelada aqui) e o `F11 › 4` pula também a cancelada no ERP; sem nenhuma
+       que atenda, os dois escolhem a encerrada mais nova (a recusa dela aparece), **nunca a suspensa do topo** (F3-B23: o
+       `Ctrl+Del` a recuperaria para a tela), e, sem venda encerrada, param em "Nenhuma venda encerrada nesta sessão."
+       (`DialogoGestaoVendasViewModel.SelecionarUltimaEncerrada`); o detalhe (Enter) leva o selo
+       no título e as linhas "Cancelada no ERP em dd/MM HH:mm." e "A devolução ao cliente foi feita lá: nada sai desta
+       gaveta." (ou "Devolução total/parcial registrada no ERP."); a aba Vendas da Central mostra o mesmo selo
+       (`TemSelo`), recusa o `Ctrl+Del` e o `Ctrl+R` da cancelada no ERP e mostra as mesmas linhas no detalhe. O
+       `ServicoVenda.PrepararCancelamentoAsync` recusa a venda cancelada ou devolvida fora do caixa e o `ReimprimirAsync`
+       recusa a cancelada no ERP (o comprovante não vale mais; a devolvida se reimprime). O fechamento do caixa não muda: a
+       devolução do cancelamento pelo ERP sai do cofre, não da gaveta (D112, F3-B11).
+     Testes: `StatusNuvemVendaTests` (Core: o selo e a recusa por status, devolução e origem; a linha só do status fiscal),
+     `ConsultasHistoricoLocalTests` (o selo e a projeção nas listas, os filtros e a soma das pagas, o cancelamento local que
+     a linha velha não desfaz, a linha só fiscal que não muda nada; as pagas com a projeção no volume de 120 mil vendas, sem
+     varredura), `CancelamentoFinalizadaDadosTests` (a recusa dentro da transação para a cancelada no ERP, a cancelada
+     fora do caixa e a devolução parcial e total, sem gravar nada; a linha só fiscal que não impede) e
+     `StatusNuvemVendasTelasTests` (o F12 com os selos, o `Ctrl+Del` e o `Ctrl+R` recusados, o detalhe, o `F11 › 5` que
+     abre a única cancelável e o serviço que recusa sem a tela, sem regravar a venda nem pôr nada no outbox; o `F11 › 4` e
+     o `F11 › 5` com uma suspensa no topo, que nunca a escolhem, pulam a cancelada no ERP e param na recusa sem venda
+     encerrada; o `ReimprimirAsync` chamado direto, com a liberação, que recusa a cancelada no ERP; a aba Vendas
+     da Central com os selos, as recusas e o filtro Pagas/Canceladas). Fora deste bloco: a consulta à API antes de
+     cancelar ou trocar venda antiga com o caixa online (SYNC 16.3, "operações destrutivas … consultam a API"; sem
+     endpoint ainda, entra com a troca, F3-B43/B47), o `vendas_cancelamento_pendente` no heartbeat (a nuvem já o lê) e o
+     `status_fiscal` da projeção (3F).

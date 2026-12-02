@@ -2282,7 +2282,9 @@ foi pago e a linha `estorno_venda` subtrai uma vez (20.4, 21.2) — menos o lan�
 forma (21.2). A cobrança PIX devolvida fica com `valor_devolvido` e `devolvida_em` (a hora do cancelamento), como a nuvem
 grava. Sem o `venda.cancelada` anunciado pela nuvem (T13), ou com o `venda.finalizada` da venda descartado no ERP
 (`resultado.descartado`: a nuvem não tem a venda e recusaria o cancelamento para sempre), o cancelamento não é
-oferecido. `tef_*`, `pix_devolvido_api`, `pix_devolucao_pendente` e `vale_restituido` não são
+oferecido; nem com a venda **cancelada ou devolvida fora do caixa** (no ERP ou em outro caixa: a projeção
+`vendas_status_pdv`, SYNC 16.3; F3-B29, D143), conferida no preparo e de novo dentro da transação local (o cliente
+receberia duas vezes; a devolução parcial também impede). `tef_*`, `pix_devolvido_api`, `pix_devolucao_pendente` e `vale_restituido` não são
 oferecidos na 1C (TEF na Fase 6, PIX pela API na PDV-2, vale na Fase 3).
 
 ### 13.4 Critérios de aceite – cancelamentos
@@ -3570,6 +3572,15 @@ chegam com as fases delas.
 > `Ctrl+R` 2ª via (sem `pdv.documento.reimprimir`, o supervisor libera na hora). **Venda de caixa fechado não se
 > cancela no PDV** (D23); a paga do caixa aberto, pelo `Ctrl+Del`, vai ao F12 da venda (o cancelamento de sempre).
 
+**Status da nuvem (Fase 3, F3-B29; SYNC 16.3; README do PDV › decisão 116; D143):** o F12 e a aba Vendas da Central leem
+a venda local junto com a projeção `vendas_status_pdv` (o que mudou fora do caixa). A linha da venda paga que o ERP
+cancelou mostra **"CANCELADA NO ERP"** (ou "CANCELADA FORA DO CAIXA", se a origem não for o ERP) e a devolvida
+**"DEVOLUÇÃO NO ERP"** ou "DEVOLUÇÃO PARCIAL NO ERP"; o detalhe (`Enter`) leva o selo no título e diz quando o ERP
+cancelou e que a devolução ao cliente foi feita lá (nada sai desta gaveta). O `Ctrl+Del` (e o `F11 › 5`, que pula essas
+vendas) não cancela a cancelada nem a devolvida fora do caixa; a cancelada no ERP também não se reimprime (`Ctrl+R`,
+`F11 › 4`) e, na Central, sai do filtro "Pagas" (e da soma) e entra no "Canceladas". A venda local nunca é regravada, e o
+cancelamento feito aqui nunca volta atrás por uma linha da projeção mais velha que ele.
+
 ### 22.2 Reimpressão — Fase PDV-1
 
 - Reimprime o mesmo conteúdo do original com a marca "**2ª VIA – REIMPRESSÃO** dd/mm hh:mm" (o DANFE NFC-e pode ser
@@ -3626,6 +3637,8 @@ confirmação do dono).
   `SuspensaoTelasTests`; no caixa de verdade, com a R3).
 - [x] Venda suspensa sobrevive a reinício do aplicativo (F3-B23: `SuspensaoDadosTests`, também sobre o banco de antes da
   migração `VendasSuspensas`).
+- [x] A venda cancelada ou devolvida no ERP aparece assim no F12 e não é oferecida para cancelar (F3-B29:
+  `StatusNuvemVendasTelasTests`, `CancelamentoFinalizadaDadosTests`; no caixa de verdade, com a R3).
 
 ---
 

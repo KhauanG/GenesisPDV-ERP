@@ -360,8 +360,8 @@ public sealed class RepositorioCaixa(IDbContextFactory<PdvDbContext> fabrica, IR
     /// <see cref="Venda.CancelarFinalizada"/> — só as colunas de cancelamento, o <c>estornado</c> dos pagamentos e a
     /// cobrança PIX devolvida mudam (o documento é imutável) —, as linhas <c>estorno_venda</c> da sessão do cancelamento
     /// (<paramref name="estornos"/>, uma por forma), o evento e a auditoria num commit. Recusado fora da sessão aberta,
-    /// com a venda de outra sessão (O6 do dono), que não está mais finalizada no banco ou com o <c>venda.finalizada</c>
-    /// descartado no ERP: nada fica gravado.
+    /// com a venda de outra sessão (O6 do dono), que não está mais finalizada no banco, com o <c>venda.finalizada</c>
+    /// descartado no ERP ou cancelada ou devolvida fora do caixa (<c>vendas_status_pdv</c>, F3-B29): nada fica gravado.
     /// </summary>
     public async Task<long> CancelarVendaFinalizadaAsync(
         Venda venda,
@@ -404,6 +404,13 @@ public sealed class RepositorioCaixa(IDbContextFactory<PdvDbContext> fabrica, IR
         if (await ConsultasVendaLocal.FinalizadaDescartadaAsync(db, venda.Id, ct))
         {
             throw new RegraNegocioException(Venda.MensagemCancelamentoDescartada);
+        }
+
+        // A venda cancelada ou devolvida fora do caixa (vendas_status_pdv, SYNC 16.3; F3-B29), que o pull pode ter trazido
+        // depois do preparo: o cliente receberia o dinheiro duas vezes.
+        if ((await ConsultasVendaLocal.StatusNuvemAsync(db, venda.Id, ct))?.MotivoRecusaCancelamento(linha.NumeroExibicao) is { } recusa)
+        {
+            throw new RegraNegocioException(recusa);
         }
 
         var agora = relogio.Agora;

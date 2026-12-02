@@ -2558,8 +2558,9 @@ public sealed class ServicoVenda(
     /// <summary>
     /// Antes do cancelamento da venda finalizada (Ctrl+Del na gestão de vendas ou F11 › 5; PDV 13.3): caixa livre, fora da
     /// confirmação da desativação (D22), o <c>venda.cancelada</c> anunciado pela nuvem (T13: o estorno não fica sem
-    /// evento, o dinheiro sai da gaveta), a venda paga **da sessão aberta** (O6 do dono) e o <c>venda.finalizada</c> dela
-    /// não descartado no ERP (a nuvem não tem a venda descartada e recusaria o cancelamento para sempre). Devolve os pagamentos com as
+    /// evento, o dinheiro sai da gaveta), a venda paga **da sessão aberta** (O6 do dono), o <c>venda.finalizada</c> dela
+    /// não descartado no ERP (a nuvem não tem a venda descartada e recusaria o cancelamento para sempre) e a venda não
+    /// cancelada nem devolvida fora do caixa (a projeção <c>vendas_status_pdv</c>, SYNC 16.3; F3-B29). Devolve os pagamentos com as
     /// formas de devolução (O22) e, com <c>pdv.cancelamento_devolve_vazios</c> (D29), os cascos vazios que voltam ao
     /// cliente.
     /// </summary>
@@ -2606,6 +2607,13 @@ public sealed class ServicoVenda(
         if (await consultas.FinalizadaDescartadaAsync(venda.Id, ct))
         {
             throw new RegraNegocioException(Venda.MensagemCancelamentoDescartada);
+        }
+
+        // SYNC 16.3 (F3-B29): a venda cancelada ou devolvida fora deste caixa (no ERP, em outro caixa) não se cancela aqui
+        // de novo; a transação do cancelamento confere outra vez (o pull pode trazer a linha no meio).
+        if ((await consultas.StatusNuvemAsync(venda.Id, ct))?.MotivoRecusaCancelamento(venda.NumeroExibicao) is { } recusa)
+        {
+            throw new RegraNegocioException(recusa);
         }
 
         var pagamentos = venda.Pagamentos.Where(p => p.Status == StatusPagamento.Aprovado)
@@ -2788,7 +2796,8 @@ public sealed class ServicoVenda(
         }
 
         var venda = await ObterVendaAsync(vendaId, ct);
-        if (venda.Status == StatusVenda.Cancelada)
+        // A cancelada no caixa ou no ERP (a projeção vendas_status_pdv, SYNC 16.3; F3-B29): o comprovante não vale mais.
+        if (venda.Status == StatusVenda.Cancelada || await consultas.StatusNuvemAsync(venda.Id, ct) is { Cancelada: true })
         {
             throw new RegraNegocioException(MensagemReimpressaoCancelada);
         }

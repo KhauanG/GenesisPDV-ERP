@@ -3774,7 +3774,8 @@ cancelar ou trocar uma venda já cancelada ou devolvida.
 - Desce no fluxo `operacao` (F3-B7) com filtro `caixa_id = caixa do terminal T` e `atualizado_em > now() − interval '90 days'`;
   a linha que passa dos 90 dias sem mudança não ganha versão nova e o PDV a purga no fim do pull de `operacao`. No PDV é um
   espelho (4.2) com o mesmo nome; a Gestão de vendas lê `vendas` local com `left join vendas_status_pdv` e, quando há
-  linha, as colunas da projeção prevalecem. O PDV nunca regrava a própria `vendas` com esses valores (a tabela de
+  linha, as colunas da projeção prevalecem (no que ela acrescenta: o cancelamento local nunca volta atrás por uma linha
+  mais velha; F3-B29, SYNC 16.3). O PDV nunca regrava a própria `vendas` com esses valores (a tabela de
   movimento continua imutável localmente).
 
 ---

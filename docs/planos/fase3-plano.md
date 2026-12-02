@@ -1327,6 +1327,13 @@ corpo do PR-17.
 - **Testes:** Core.Tests e TelasTests do F12 com a projeção; a venda cancelada no ERP não aparece como cancelável.
 - **Pronto:** o caixa novo fica sabendo do cancelamento feito no ERP.
 - **Depende de:** F3-B11.
+- [**Feito (F3-B29)** (README do PDV › decisão 116; SYNC 16.3; MD 3.11.9): como descrito, sem migração (nem Drizzle nem
+  EF), sem evento novo, sem versão nova e sem mudança no protocolo ou nos handlers (a matriz de compatibilidade não roda).
+  `StatusNuvemVenda` no `CancelamentoVenda.cs`; a projeção lida junto com a venda local na página do F12 e da aba Vendas da
+  Central (o filtro "Pagas"/"Canceladas" e a soma das pagas com ela); o cancelamento recusado no preparo e de novo dentro
+  da transação; a cancelada no ERP também não se reimprime. O cancelamento local nunca volta atrás por uma linha mais velha;
+  a leitura não fica atrás do recurso da onda R3 (só tira opções). Os pontos em aberto estão na D143 (padrão até a
+  confirmação do dono); a consulta à API antes de cancelar ou trocar venda antiga fica para a troca (F3-B43/B47).]
 
 #### F3-B30 – Release R3 (PDV 0.14.0): anúncio da v2, ensaio e notas
 - **Tamanho:** P · **Rigor:** enxuto (versão e documentação), mas com o ensaio completo

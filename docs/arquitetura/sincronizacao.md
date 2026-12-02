@@ -4137,6 +4137,14 @@ antiga, que prevalece no PDV, contradiria o que o caixa acabou de fazer: o ERP r
 cancelou). A venda sem terminal (do ERP, no caixa 0) não tem projeção. O `venda.cancelada` (A) chama com a origem do
 terminal; o cancelamento pelo ERP (F3-B11) e a troca em outro caixa (F3-B43), com a deles.
 
+No caixa, a leitura é do **F3-B29** (PDV 0.14.0, a `VERSAO_PDV_LE_STATUS_VENDA`; README do PDV › decisão 116; D143): o F12
+e a aba Vendas da Central leem a projeção junto com a venda local e mostram "CANCELADA NO ERP" ou "DEVOLUÇÃO NO ERP"
+(parcial ou total); o cancelamento no caixa (`Ctrl+Del`, `F11 › 5`) recusa a venda cancelada ou devolvida fora dele, no
+preparo e de novo dentro da transação local; a cancelada no ERP não se reimprime e sai do filtro "Pagas" da Central. "As
+colunas da projeção prevalecem" vale para o que ela **acrescenta**: o cancelamento local nunca volta atrás por uma linha
+mais velha que ele (a que ainda diz `finalizada` porque o `venda.cancelada` do caixa não tinha chegado). O `status_fiscal`
+fica para a 3F; a consulta à API antes de cancelar ou trocar venda antiga, para a troca (F3-B43/B47).
+
 ---
 
 ## 17. Versionamento do app, do protocolo e do banco local

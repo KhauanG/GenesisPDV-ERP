@@ -41,13 +41,22 @@ public sealed class LinhaVendaCentralViewModel(VendaDaSessao venda, TimeZoneInfo
     /// <summary>"aberto" ou o dia do fechamento do caixa da venda.</summary>
     public string Caixa => Venda.CaixaFechadoEm is { } f ? $"fech. {TimeZoneInfo.ConvertTime(f, fuso).ToString("dd/MM", NumeroBr.Cultura)}" : "aberto";
 
-    public bool Cancelada => Venda.Status == StatusVenda.Cancelada;
+    /// <summary>Cancelada no caixa ou no ERP (a projeção <c>vendas_status_pdv</c>, SYNC 16.3; F3-B29).</summary>
+    public bool Cancelada => Venda.CanceladaEmAlgumLugar;
 
-    /// <summary>CANCELADA, CANCELADA DEPOIS (do fechamento do caixa dela; nenhum caminho do PDV faz isso, D23) ou nada.</summary>
-    public string Selo => Venda.CanceladaDepois ? "CANCELADA DEPOIS" : Cancelada ? "CANCELADA" : string.Empty;
+    /// <summary>
+    /// CANCELADA, CANCELADA DEPOIS (do fechamento do caixa dela; nenhum caminho do PDV faz isso, D23), o selo da nuvem
+    /// (CANCELADA NO ERP, DEVOLUÇÃO NO ERP…, F3-B29) ou nada.
+    /// </summary>
+    public string Selo => Venda.CanceladaDepois ? "CANCELADA DEPOIS"
+        : Venda.Status == StatusVenda.Cancelada ? "CANCELADA"
+        : Venda.SeloNuvem ?? string.Empty;
 
-    /// <summary>Só a venda paga e não cancelada se reimprime (22.2).</summary>
-    public bool Ativa => Venda.Finalizada && !Cancelada;
+    /// <summary>A linha mostra o selo.</summary>
+    public bool TemSelo => Selo.Length > 0;
+
+    /// <summary>Só a venda paga e não cancelada (aqui nem no ERP) se reimprime (22.2).</summary>
+    public bool Ativa => Venda.Ativa;
 
     public string Leitura => $"Venda {Numero}, {DataHora}, {Operador}, R$ {Total}, {Formas}. {Selo}".Trim();
 
@@ -656,7 +665,7 @@ public sealed partial class AbaVendasViewModel : ViewModelBase
                               + (caixa.FechadaEm is { } f ? $"fechado em {Hora(f)}" : "ainda aberto"));
         }
 
-        foreach (var l in TextoDetalheVenda.Linhas(venda, _fuso))
+        foreach (var l in TextoDetalheVenda.Linhas(venda, _fuso, nuvem: linha.Venda.Nuvem))
         {
             LinhasDetalhe.Add(l);
         }
@@ -747,6 +756,12 @@ public sealed partial class AbaVendasViewModel : ViewModelBase
         }
 
         var linha = Alvo();
+        // A cancelada ou devolvida no ERP (F3-B29) com a mensagem dela, antes da regra geral.
+        if (linha.Venda.Status != StatusVenda.Cancelada && linha.Venda.Nuvem?.MotivoRecusaCancelamento(linha.Venda.NumeroExibicao) is { } recusa)
+        {
+            throw new RegraNegocioException(recusa);
+        }
+
         if (!linha.Ativa)
         {
             throw new RegraNegocioException(linha.Cancelada

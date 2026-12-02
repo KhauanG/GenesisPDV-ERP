@@ -329,8 +329,9 @@ public sealed class ConsultasHistoricoLocal(IDbContextFactory<PdvDbContext> fabr
         var vendas = await PaginaAsync(db, consulta, depois, tamanho + 1, fechadas, ct);
         var proxima = vendas.Count > tamanho ? new CursorVendas(vendas[tamanho - 1].Hora, vendas[tamanho - 1].Numero) : null;
         // A soma no C#: o total é INTEGER escalado (EscalaDecimal), e só os valores das pagas do filtro são lidos.
+        // As pagas da soma são as do filtro "Pagas": sem a cancelada no ERP (vendas_status_pdv, F3-B29).
         decimal? totalPagas = somarPagas && depois is null
-            ? (await consulta.Where(v => v.Status == StatusVenda.Finalizada).Select(v => v.Total).ToListAsync(ct)).Sum()
+            ? (await SoPagas(db, consulta).Select(v => v.Total).ToListAsync(ct)).Sum()
             : null;
         return new PaginaVendas(vendas.Take(tamanho).ToList(), quantidade, proxima, totalPagas);
     }
@@ -444,15 +445,54 @@ public sealed class ConsultasHistoricoLocal(IDbContextFactory<PdvDbContext> fabr
         }
     }
 
+    /// <summary>
+    /// As linhas da projeção <c>vendas_status_pdv</c> (F3-B29) com a venda cancelada na nuvem, para a subconsulta
+    /// correlacionada pelo id (a chave primária: cada venda da página faz uma busca no índice, nunca uma varredura).
+    /// </summary>
+    private static IQueryable<VendaStatusPdvRegistro> CanceladasNaNuvem(PdvDbContext db) =>
+        db.Set<VendaStatusPdvRegistro>().AsNoTracking().Where(s => s.ExcluidoEm == null && s.Status == StatusVenda.Cancelada);
+
+    /// <summary>As pagas: finalizadas no caixa e não canceladas na nuvem (F3-B29).</summary>
+    private static IQueryable<VendaRegistro> SoPagas(PdvDbContext db, IQueryable<VendaRegistro> consulta)
+    {
+        var canceladasNaNuvem = CanceladasNaNuvem(db);
+        return consulta.Where(v => v.Status == StatusVenda.Finalizada && !canceladasNaNuvem.Any(s => s.Id == v.Id));
+    }
+
+    /// <summary>
+    /// A projeção <c>vendas_status_pdv</c> (SYNC 16.3; F3-B29) das <paramref name="ids"/>, pelo id da venda: só as linhas
+    /// que mudam algo para o caixa (cancelada ou com devolução); a do status fiscal sozinho fica para a 3F.
+    /// </summary>
+    internal static async Task<Dictionary<Guid, StatusNuvemVenda>> StatusNuvemAsync(PdvDbContext db, IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    {
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+
+        var linhas = await db.Set<VendaStatusPdvRegistro>().AsNoTracking()
+            .Where(s => ids.Contains(s.Id) && s.ExcluidoEm == null)
+            .Select(s => new { s.Id, s.Status, s.Devolucao, s.CanceladaEm, s.CancelamentoOrigem })
+            .ToListAsync(ct);
+        return linhas
+            .Select(s => (s.Id, Status: new StatusNuvemVenda(s.Status, s.Devolucao, s.CanceladaEm, s.CancelamentoOrigem)))
+            .Where(s => s.Status.Selo is not null)
+            .ToDictionary(s => s.Id, s => s.Status);
+    }
+
     /// <summary>Os filtros no SQL sobre as vendas encerradas das <paramref name="sessoes"/>.</summary>
     private static async Task<IQueryable<VendaRegistro>> FiltrarAsync(PdvDbContext db, List<Guid?> sessoes, FiltroVendas filtro, CancellationToken ct)
     {
         var consulta = db.Vendas.AsNoTracking()
             .Where(v => sessoes.Contains(v.SessaoCaixaId) && v.ExcluidoEm == null);
+        // A situação com a projeção da nuvem (vendas_status_pdv, SYNC 16.3; F3-B29): a venda paga que o ERP cancelou
+        // está entre as canceladas, não entre as pagas (o cancelamento local continua valendo; README do PDV › decisão 116).
+        var canceladasNaNuvem = CanceladasNaNuvem(db);
         consulta = filtro.Situacao switch
         {
-            SituacaoFiltroVenda.Pagas => consulta.Where(v => v.Status == StatusVenda.Finalizada),
-            SituacaoFiltroVenda.Canceladas => consulta.Where(v => v.Status == StatusVenda.Cancelada),
+            SituacaoFiltroVenda.Pagas => SoPagas(db, consulta),
+            SituacaoFiltroVenda.Canceladas => consulta.Where(v => v.Status == StatusVenda.Cancelada
+                                                                  || (v.Status == StatusVenda.Finalizada && canceladasNaNuvem.Any(s => s.Id == v.Id))),
             _ => consulta.Where(v => v.Status == StatusVenda.Finalizada || v.Status == StatusVenda.Cancelada),
         };
         if (filtro.OperadorId is { } operador)
@@ -584,6 +624,7 @@ public sealed class ConsultasHistoricoLocal(IDbContextFactory<PdvDbContext> fabr
             .Where(e => e.Novo is not null)
             .GroupBy(e => e.AgregadoId)
             .ToDictionary(g => g.Key, g => g.First().Novo!.Value.Exibicao);
+        var nuvem = await StatusNuvemAsync(db, ids, ct);
         return linhas
             .Select(l =>
             {
@@ -605,7 +646,8 @@ public sealed class ConsultasHistoricoLocal(IDbContextFactory<PdvDbContext> fabr
                     fechadaEm,
                     // "Cancelada depois": cancelada depois do fechamento do caixa dela (D23: nenhum caminho do PDV faz isso;
                     // o selo só aparece se o dado chegar assim por outro caminho, sem recalcular nada).
-                    l.Status == StatusVenda.Cancelada && l.CanceladaEm is { } cancelada && fechadaEm is { } fechada && cancelada > fechada);
+                    l.Status == StatusVenda.Cancelada && l.CanceladaEm is { } cancelada && fechadaEm is { } fechada && cancelada > fechada,
+                    nuvem.GetValueOrDefault(l.Id));
             })
             .ToList();
     }

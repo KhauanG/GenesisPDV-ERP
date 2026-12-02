@@ -37,20 +37,35 @@ public sealed class LinhaVendaSessaoViewModel(VendaDaSessao venda, TimeZoneInfo 
 
     public string Formas => Venda.Finalizada ? Venda.Formas : Suspensa is not null ? "(suspensa: Enter recupera)" : "(em andamento)";
 
-    public bool Cancelada => Venda.Status == StatusVenda.Cancelada;
+    /// <summary>Cancelada no caixa ou no ERP (a projeção <c>vendas_status_pdv</c>, SYNC 16.3; F3-B29).</summary>
+    public bool Cancelada => Venda.CanceladaEmAlgumLugar;
 
     /// <summary>22.3: a suspensa há mais de 24 h aparece destacada.</summary>
     public bool SuspensaAntiga => Suspensa is { } s && agora is { } a && s.AntigaEm(a);
 
-    public string Situacao => Cancelada
+    /// <summary>
+    /// A cancelada aqui com o motivo; a paga cancelada ou devolvida fora do caixa com o selo da nuvem ("CANCELADA NO ERP",
+    /// "DEVOLUÇÃO NO ERP", F3-B29); a suspensa.
+    /// </summary>
+    public string Situacao => Venda.Status == StatusVenda.Cancelada
         ? $"CANCELADA: {Venda.MotivoCancelamento}"
+        : Venda.SeloNuvem is { } selo ? selo
         : Suspensa is not null ? "SUSPENSA" + (SuspensaAntiga ? " HÁ MAIS DE 24 H" : string.Empty) : string.Empty;
 
-    /// <summary>A linha mostra a situação (a cancelada e a suspensa).</summary>
+    /// <summary>A linha mostra a situação (a cancelada, a alterada no ERP e a suspensa).</summary>
     public bool TemSituacao => Situacao.Length > 0;
 
-    /// <summary>Só a venda paga e não cancelada se cancela ou se reimprime (13.3, 22.2).</summary>
-    public bool Ativa => Venda.Finalizada && !Cancelada;
+    /// <summary>Só a venda paga e não cancelada (aqui nem no ERP) se reimprime (13.3, 22.2).</summary>
+    public bool Ativa => Venda.Ativa;
+
+    /// <summary>
+    /// Por que a venda paga não se cancela mais no caixa: cancelada ou devolvida fora dele (SYNC 16.3; F3-B29). Nula quando
+    /// a projeção não impede.
+    /// </summary>
+    public string? RecusaNuvem => Venda.Status == StatusVenda.Cancelada ? null : Venda.Nuvem?.MotivoRecusaCancelamento(Venda.NumeroExibicao);
+
+    /// <summary>A venda que o Ctrl+Del (e o F11 › 5) oferece cancelar: a paga, sem cancelamento nem devolução em lugar nenhum.</summary>
+    public bool Cancelavel => Ativa && RecusaNuvem is null;
 }
 
 /// <summary>
@@ -147,7 +162,7 @@ public sealed partial class DialogoGestaoVendasViewModel(VendaViewModel venda) :
             return;
         }
 
-        var detalhe = new DialogoDetalheVendaViewModel(Venda, this, await Venda.ServicoVenda.ObterVendaAsync(linha.Venda.Id), _fuso);
+        var detalhe = new DialogoDetalheVendaViewModel(Venda, this, await Venda.ServicoVenda.ObterVendaAsync(linha.Venda.Id), _fuso, linha.Venda.Nuvem);
         Venda.AbrirDialogo(detalhe);
     }
 
@@ -191,6 +206,12 @@ public sealed partial class DialogoGestaoVendasViewModel(VendaViewModel venda) :
             return;
         }
 
+        // A cancelada ou devolvida no ERP (F3-B29) com a mensagem dela, antes da regra geral.
+        if (linha.RecusaNuvem is { } recusa)
+        {
+            throw new RegraNegocioException(recusa);
+        }
+
         if (!linha.Ativa)
         {
             throw new RegraNegocioException(linha.Cancelada
@@ -216,6 +237,28 @@ public sealed partial class DialogoGestaoVendasViewModel(VendaViewModel venda) :
         Aviso = aviso;
         Erro = null;
         Venda.AbrirDialogo(this);
+    }
+
+    /// <summary>Sem venda encerrada (só as suspensas, ou nenhuma), o F11 › 4 e o F11 › 5 param aqui.</summary>
+    public const string MensagemSemVendaEncerrada = "Nenhuma venda encerrada nesta sessão.";
+
+    /// <summary>
+    /// F11 › 4 e 5: seleciona a venda encerrada mais nova que <paramref name="preferida"/> aceita ou, sem nenhuma, a encerrada
+    /// mais nova (a recusa dela aparece). Nunca a suspensa do topo (F3-B23): a ação nela a recuperaria para a tela. Sem
+    /// venda encerrada, mostra <see cref="MensagemSemVendaEncerrada"/> e devolve <c>false</c>.
+    /// </summary>
+    public bool SelecionarUltimaEncerrada(Func<LinhaVendaSessaoViewModel, bool> preferida)
+    {
+        ArgumentNullException.ThrowIfNull(preferida);
+        var encerradas = Linhas.Where(l => l.Suspensa is null).ToList();
+        if ((encerradas.FirstOrDefault(preferida) ?? encerradas.FirstOrDefault()) is not { } linha)
+        {
+            Erro = MensagemSemVendaEncerrada;
+            return false;
+        }
+
+        Selecionada = linha;
+        return true;
     }
 
     private LinhaVendaSessaoViewModel Escolhida() =>
@@ -245,7 +288,11 @@ public static class TextoDetalheVenda
     /// Como o CPF/CNPJ da nota aparece (nulo = inteiro, como no F12 e na aba Vendas; a aba 4 Sincronização o mascara: é
     /// diagnóstico, e o documento não ajuda a resolver o envio).
     /// </param>
-    public static List<string> Linhas(Venda v, TimeZoneInfo fuso, Func<string, string>? documento = null)
+    /// <param name="nuvem">
+    /// O estado da venda alterado fora do caixa (<c>vendas_status_pdv</c>, SYNC 16.3; F3-B29): o cancelamento no ERP ou a
+    /// devolução, depois das linhas da venda local (que nunca muda com ele).
+    /// </param>
+    public static List<string> Linhas(Venda v, TimeZoneInfo fuso, Func<string, string>? documento = null, StatusNuvemVenda? nuvem = null)
     {
         string Hora(DateTimeOffset h) => TimeZoneInfo.ConvertTime(h, fuso).ToString("dd/MM HH:mm", NumeroBr.Cultura);
         var linhas = new List<string>();
@@ -277,17 +324,42 @@ public static class TextoDetalheVenda
             linhas.Add($"Cancelada em {Hora(c)}: {v.MotivoCancelamento}");
         }
 
+        if (nuvem is not null && v.Status != StatusVenda.Cancelada)
+        {
+            linhas.AddRange(LinhasNuvem(nuvem, Hora));
+        }
+
         return linhas;
+    }
+
+    /// <summary>O que a nuvem mudou na venda (F3-B29), em palavras para o operador.</summary>
+    private static IEnumerable<string> LinhasNuvem(StatusNuvemVenda nuvem, Func<DateTimeOffset, string> hora)
+    {
+        if (nuvem.Cancelada)
+        {
+            var onde = nuvem.CancelamentoOrigem == StatusNuvemVenda.OrigemErp ? "no ERP" : "fora deste caixa";
+            yield return nuvem.CanceladaEm is { } em ? $"Cancelada {onde} em {hora(em)}." : $"Cancelada {onde}.";
+            yield return "A devolução ao cliente foi feita lá: nada sai desta gaveta.";
+        }
+        else if (nuvem.Devolvida)
+        {
+            yield return nuvem.Devolucao == StatusNuvemVenda.DevolucaoTotal
+                ? "Devolução total registrada no ERP."
+                : "Devolução parcial registrada no ERP.";
+        }
     }
 }
 
 /// <summary>Detalhes da venda (Enter na gestão de vendas, 22.1): itens, pagamentos, liberações e o cancelamento. Esc volta.</summary>
-public sealed class DialogoDetalheVendaViewModel(VendaViewModel venda, DialogoGestaoVendasViewModel lista, Venda detalhe, TimeZoneInfo fuso)
+/// <param name="nuvem">O estado alterado fora do caixa (F3-B29): o selo no título e as linhas no fim.</param>
+public sealed class DialogoDetalheVendaViewModel(
+    VendaViewModel venda, DialogoGestaoVendasViewModel lista, Venda detalhe, TimeZoneInfo fuso, StatusNuvemVenda? nuvem = null)
     : DialogoViewModel(venda)
 {
-    public override string Titulo => $"Venda {detalhe.NumeroExibicao}" + (detalhe.Status == StatusVenda.Cancelada ? " · CANCELADA" : string.Empty);
+    public override string Titulo => $"Venda {detalhe.NumeroExibicao}"
+                                     + (detalhe.Status == StatusVenda.Cancelada ? " · CANCELADA" : nuvem?.Selo is { } selo ? $" · {selo}" : string.Empty);
 
-    public IReadOnlyList<string> Linhas { get; } = TextoDetalheVenda.Linhas(detalhe, fuso);
+    public IReadOnlyList<string> Linhas { get; } = TextoDetalheVenda.Linhas(detalhe, fuso, nuvem: nuvem);
 
     protected override Task AoConfirmarAsync() => AoCancelarAsync();
 

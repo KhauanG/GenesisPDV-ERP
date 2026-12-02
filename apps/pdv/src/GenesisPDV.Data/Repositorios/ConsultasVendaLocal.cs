@@ -46,6 +46,10 @@ public sealed record SituacaoOffline(DateTimeOffset? MaiorHoraVista, DateTimeOff
 /// Cancelada depois do fechamento do caixa dela (<c>cancelada_em &gt; fechada_em</c>, plano 4.3). Nenhum caminho do PDV
 /// faz isso (D23 mantida); o selo só aparece se o dado chegar assim.
 /// </param>
+/// <param name="Nuvem">
+/// O estado da venda alterado fora deste caixa (a projeção <c>vendas_status_pdv</c>, SYNC 16.3; F3-B29): cancelada no ERP
+/// ou com devolução. Nulo sem linha, ou com a linha que não muda nada para o caixa (só o status fiscal, 3F).
+/// </param>
 public sealed record VendaDaSessao(
     Guid Id,
     long Numero,
@@ -61,7 +65,21 @@ public sealed record VendaDaSessao(
     string? NumeroNuvem = null,
     Guid? SessaoCaixaId = null,
     DateTimeOffset? CaixaFechadoEm = null,
-    bool CanceladaDepois = false);
+    bool CanceladaDepois = false,
+    StatusNuvemVenda? Nuvem = null)
+{
+    /// <summary>
+    /// Cancelada no caixa ou na nuvem (F3-B29: o que a projeção acrescenta prevalece; o cancelamento local nunca volta atrás
+    /// por uma linha mais velha que ele).
+    /// </summary>
+    public bool CanceladaEmAlgumLugar => Status == StatusVenda.Cancelada || Nuvem is { Cancelada: true };
+
+    /// <summary>Paga e não cancelada em lugar nenhum: só ela se reimprime ou se cancela no caixa (13.3, 22.2).</summary>
+    public bool Ativa => Finalizada && !CanceladaEmAlgumLugar;
+
+    /// <summary>A venda paga ainda não cancelada aqui que a nuvem cancelou ou devolveu: o selo da projeção (F3-B29).</summary>
+    public string? SeloNuvem => Status == StatusVenda.Cancelada ? null : Nuvem?.Selo;
+}
 
 /// <summary>
 /// Consultas da venda real nos espelhos e no outbox (Fase 1C, C11a): cabeçalho do comprovante, cliente do F5, saldo
@@ -100,6 +118,23 @@ public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
             .Select(e => e.Resultado)
             .ToListAsync(ct);
         return resultados.Any(Descartado);
+    }
+
+    /// <summary>
+    /// O estado da venda alterado fora deste caixa (a projeção <c>vendas_status_pdv</c>, SYNC 16.3; F3-B29), quando ele muda
+    /// algo para o caixa (cancelada ou com devolução); nulo sem linha.
+    /// </summary>
+    public async Task<StatusNuvemVenda?> StatusNuvemAsync(Guid vendaId, CancellationToken ct = default)
+    {
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        return await StatusNuvemAsync(db, vendaId, ct);
+    }
+
+    /// <summary>A mesma leitura num contexto já aberto (a reconferência dentro da transação do cancelamento).</summary>
+    public static async Task<StatusNuvemVenda?> StatusNuvemAsync(PdvDbContext db, Guid vendaId, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        return (await ConsultasHistoricoLocal.StatusNuvemAsync(db, [vendaId], ct)).GetValueOrDefault(vendaId);
     }
 
     /// <summary>
