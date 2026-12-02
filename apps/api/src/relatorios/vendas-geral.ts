@@ -1,0 +1,620 @@
+/**
+ * Relatório **Vendas geral** (ERP 16.15; PR "Relatórios do dia a dia", REL-B2; README da API › decisão 244): as vendas
+ * do período com o subtotal, o desconto, o acréscimo, o total, o custo gravado e o lucro, os cards do período inteiro e,
+ * com "Agrupado por", uma linha por cliente, dia, hora, loja, caixa, vendedor ou forma de pagamento com as somas e os
+ * filtros que o "Ver vendas" aplica (REL-Q3 ★(A), padrão até a confirmação do dono: a tela troca para a lista das vendas
+ * do grupo com os filtros dele na URL; o "Voltar" do navegador volta ao agrupado).
+ *
+ * As regras são as comuns (`comum-vendas.ts`, decisão 243): a venda que conta (`VENDA_CONTA`; o Tipo "Canceladas" lista
+ * só as canceladas, com os totais delas), o período pelo dia operacional, as lojas permitidas (a de treino fora por
+ * padrão), o caixa com uma loja só e o lucro pelo custo **gravado** (`vendas.custo_total`), só com `vendas.ver_lucro`
+ * (sem ela, o custo, o lucro e as porcentagens saem nulos, inclusive do SQL e do arquivo, e ordenar por eles é 403). A
+ * venda sem custo gravado fica fora do custo e do lucro (o lucro % e o markup % sobre a mesma base) e é contada em
+ * `semCusto`; a de custo zero conta como zero e é contada em `custoZero` (o lucro dela está inflado).
+ *
+ * - **Hora** (o filtro do "Ver vendas" e o agrupado): a hora local de `finalizada_em` no fuso da loja; o agrupado começa
+ *   na hora de corte em vigor (`horaDeCorte`: a da loja com uma loja escolhida, a da empresa com nenhuma ou várias). A
+ *   Data/Hora e o "Cancelada em" da linha saem no mesmo fuso (`lojaFuso` na tela, `naHoraDoFuso` no arquivo).
+ * - **Produto:** a venda com um item que conta do produto, ou um componente vendido por um combo escolhido
+ *   (`kit_produto_id`), com os totais da venda inteira.
+ * - **Forma de pagamento:** a venda que usou a forma (um pagamento que conta); "Somente a forma" = sem pagamento de outra.
+ *   No agrupado por forma, a venda entra em cada forma que usou com o valor pago nela, e as demais somas vêm nulas; com
+ *   a forma filtrada, só ela vira grupo (o "Ver vendas" de outra forma perderia o filtro da tela e não somaria a linha).
+ * - **Pagamento que conta:** o aprovado nas vendas; nas canceladas, também o estornado pelo cancelamento (senão a venda
+ *   cancelada não teria forma nenhuma).
+ *
+ * Uma consulta por visão (`sqlVendasGeral`, a ordem estável) serve à exportação (o provedor da rota comum) e à tela, que
+ * lê a página, o total e, numa segunda ida, os cards. Só leitura.
+ */
+import {
+  ORDENACOES_VENDAS_GERAL_LUCRO,
+  RELATORIO_VENDAS_GERAL,
+  filtrosVendasGeralSchema,
+  type AgrupamentoVendasGeral,
+  type ConsultaVendasGeral,
+  type FiltrosVendasGeral,
+  type LinhaGrupoVendaGeral,
+  type LinhaVendaGeral,
+  type RespostaVendasGeral,
+  type ResumoVendasGeral,
+} from '@genesis/shared';
+import { sql, type SQL } from 'drizzle-orm';
+import type { SessaoErp } from '../auth/auth.service.js';
+import { erroCampo } from '../comum/cadastro.js';
+import { ErroApi } from '../comum/erros.js';
+import { naHoraDoFuso, type ColunaExportacao } from '../comum/exportacao.js';
+import type { ProvedorRelatorio } from '../tarefas/exportar-relatorio.js';
+import type { DbEmpresa } from '../tenancy/tenancy.js';
+import {
+  condicoesLojas,
+  garantirCaixaComUmaLoja,
+  garantirLojasExistem,
+  horaDeCorte,
+  ITEM_CONTA,
+  ordemDaHora,
+  PAGAMENTO_CONTA,
+  periodoVendas,
+  semColunasLucro,
+  semLucro,
+  VENDA_CONTA,
+  type ColunaVenda,
+} from './comum-vendas.js';
+
+/** Localização da auditoria da exportação. */
+export const LOCALIZACAO_VENDAS_GERAL = 'Relatórios › Vendas geral';
+
+/** Os filtros com a hora de corte lida no `preparar` (a ordem das horas do agrupado por Hora). */
+export type FiltrosVendasGeralPreparados = FiltrosVendasGeral & { corte: string };
+
+type Sessao = Pick<SessaoErp, 'lojas' | 'permissoes'>;
+
+/** A venda cancelada (o Tipo "Canceladas"), com o dia operacional, como a que conta. */
+const VENDA_CANCELADA = sql`(v.status = 'cancelada' and v.dia_operacional is not null)`;
+
+/** A hora local da venda (0–23) no fuso da loja (alias `l`); a cancelada sem finalização usa o início. */
+const HORA_LOCAL = sql`extract(hour from coalesce(v.finalizada_em, v.iniciada_em) at time zone l.fuso_horario)::int`;
+
+/** O pagamento que conta no Tipo (alias `pv`): o aprovado; nas canceladas, também o estornado pelo cancelamento. */
+const pagamentoDoTipo = (f: Pick<FiltrosVendasGeral, 'tipo'>): SQL =>
+  f.tipo === 'canceladas' ? sql`(pv.status in ('aprovado', 'estornado'))` : PAGAMENTO_CONTA;
+
+/**
+ * Confere a ordenação por custo e lucro (`vendas.ver_lucro`, 403), as lojas (entre as permitidas, 403; existentes,
+ * 422) e o caixa com uma loja só (422), e lê a hora de corte do agrupado por Hora. Roda no pedido e de novo na
+ * execução da tarefa (o `preparar` do provedor), com o acesso de agora.
+ */
+export async function prepararVendasGeral<F extends FiltrosVendasGeral>(
+  db: DbEmpresa,
+  sessao: Sessao,
+  f: F,
+): Promise<F & { corte: string }> {
+  const campo = f.ordenar?.split(':')[0];
+  if (campo && ORDENACOES_VENDAS_GERAL_LUCRO.includes(campo) && semLucro(sessao))
+    throw new ErroApi('SEM_PERMISSAO', 'Ordenar por custo ou lucro exige "Vendas: ver lucro".', {
+      campos: { ordenar: ['Ordenar por custo ou lucro exige "Vendas: ver lucro"'] },
+    });
+  condicoesLojas(sessao, f);
+  garantirCaixaComUmaLoja(f);
+  await garantirLojasExistem(db, f.lojaIds);
+  const corte = f.agruparPor === 'hora' ? await horaDeCorte(db, f.lojaIds) : '05:00';
+  return { ...f, corte };
+}
+
+/** As condições da venda (alias `v` = `vendas`, `l` = `lojas`), com o escopo das lojas da sessão. */
+function condicoes(sessao: Sessao, f: FiltrosVendasGeral): SQL[] {
+  const c: SQL[] = [f.tipo === 'canceladas' ? VENDA_CANCELADA : VENDA_CONTA, ...periodoVendas(f)];
+  c.push(...condicoesLojas(sessao, f));
+  if (f.numeroCaixa !== undefined) c.push(sql`v.numero_caixa = ${f.numeroCaixa}`);
+  if (f.operadorId) c.push(sql`v.operador_id = ${f.operadorId}`);
+  if (f.vendedorId) c.push(sql`v.vendedor_id = ${f.vendedorId}`);
+  if (f.semVendedor) c.push(sql`v.vendedor_id is null`);
+  if (f.clienteId) c.push(sql`v.cliente_id = ${f.clienteId}`);
+  if (f.semCliente) c.push(sql`v.cliente_id is null`);
+  if (f.hora !== undefined) c.push(sql`${HORA_LOCAL} = ${f.hora}`);
+  if (f.produtoId)
+    c.push(sql`exists (select 1 from itens_venda i where i.venda_id = v.id and ${ITEM_CONTA}
+                         and (i.produto_id = ${f.produtoId} or i.kit_produto_id = ${f.produtoId}))`);
+  if (f.formaPagamentoId) {
+    const pagamento = pagamentoDoTipo(f);
+    c.push(sql`exists (select 1 from pagamentos_venda pv where pv.venda_id = v.id and ${pagamento}
+                         and pv.forma_pagamento_id = ${f.formaPagamentoId})`);
+    if (f.somenteForma)
+      c.push(sql`not exists (select 1 from pagamentos_venda pv where pv.venda_id = v.id and ${pagamento}
+                               and pv.forma_pagamento_id <> ${f.formaPagamentoId})`);
+  }
+  return c;
+}
+
+const DE = sql`from vendas v join lojas l on l.id = v.loja_id`;
+
+/** O custo gravado da venda, ou nulo sem `vendas.ver_lucro` (o dado não sai do banco). */
+const custoVisivel = (sessao: Sessao): SQL => (semLucro(sessao) ? sql`null::numeric` : sql`v.custo_total`);
+
+/**
+ * Colunas da ordenação da visão por venda; o desempate é sempre a data, a hora e o id, em ordem crescente (na ordem
+ * pela data, na direção pedida).
+ */
+const ORDEM_VENDA: Record<string, SQL> = {
+  data: sql`v.dia_operacional`,
+  numero: sql`v.numero_exibicao`,
+  loja: sql`l.codigo * 1000 + v.numero_caixa`,
+  cliente: sql`lower(fn_unaccent(coalesce(p.nome, v.nome_nota, 'Consumidor')))`,
+  usuario: sql`lower(fn_unaccent(u.nome))`,
+  itens: sql`v.qtd_itens`,
+  subtotal: sql`v.subtotal_bruto`,
+  desconto: sql`(v.desconto_itens + v.desconto_total)`,
+  acrescimo: sql`v.acrescimo_total`,
+  custo: sql`v.custo_total`,
+  total: sql`v.total`,
+  lucro: sql`(v.total - v.custo_total)`,
+  lucro_pct: sql`((v.total - v.custo_total) / nullif(v.total, 0))`,
+};
+
+/** Colunas da ordenação do agrupado (`g` = o grupo já somado); o desempate é a ordem natural do grupo. */
+const ORDEM_GRUPO: Record<string, SQL> = {
+  grupo: sql`g.ordem`,
+  quantidade: sql`g.quantidade`,
+  subtotal: sql`g.subtotal`,
+  desconto: sql`g.desconto`,
+  acrescimo: sql`g.acrescimo`,
+  custo: sql`g.custo`,
+  total: sql`g.total`,
+  lucro: sql`g.lucro`,
+  lucro_pct: sql`(g.lucro / nullif(g.base_lucro, 0))`,
+};
+
+function ordenacao(f: FiltrosVendasGeral, sessao: Sessao, colunas: Record<string, SQL>, padrao: string) {
+  const [campo, direcao] = (f.ordenar ?? padrao).split(':') as [string, 'asc' | 'desc'];
+  const coluna = colunas[campo];
+  if (!coluna) throw erroCampo('ordenar', `Use um de: ${Object.keys(colunas).join(', ')}`);
+  // Defensiva: a tela e a tarefa passam antes pelo `prepararVendasGeral`, que já recusa.
+  if (ORDENACOES_VENDAS_GERAL_LUCRO.includes(campo) && semLucro(sessao))
+    throw ErroApi.semPermissao('Ordenar por custo ou lucro exige "Vendas: ver lucro".');
+  return { coluna, direcao: sql.raw(direcao === 'desc' ? 'desc' : 'asc') };
+}
+
+type Pagina = { limite: number; deslocamento: number } | null;
+
+/** A visão por venda: uma linha por venda, na ordem pedida com o desempate estável. */
+function sqlAnalitico(sessao: Sessao, f: FiltrosVendasGeral, pagina: Pagina): SQL {
+  const { coluna, direcao } = ordenacao(f, sessao, ORDEM_VENDA, 'data:asc');
+  const instante = sql`coalesce(v.finalizada_em, v.iniciada_em)`;
+  const ordem =
+    coluna === ORDEM_VENDA.data
+      ? sql`v.dia_operacional ${direcao}, ${instante} ${direcao}, v.id`
+      : sql`${coluna} ${direcao} nulls last, v.dia_operacional, ${instante}, v.id`;
+  const custo = custoVisivel(sessao);
+  return sql`
+    select v.id, v.numero_exibicao, l.id as loja_id, l.codigo as loja_codigo, l.nome as loja_nome, l.treino,
+           l.fuso_horario as loja_fuso, v.numero_caixa, v.cliente_id, coalesce(p.nome, v.nome_nota, 'Consumidor') as cliente_nome,
+           v.dia_operacional::text as dia,
+           to_char(v.finalizada_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as finalizada_em,
+           u.nome as operador_nome, uv.nome as vendedor_nome, v.qtd_itens,
+           v.subtotal_bruto::text as subtotal, (v.desconto_itens + v.desconto_total)::text as desconto,
+           v.acrescimo_total::text as acrescimo, v.total::text as total, ${custo}::text as custo,
+           (v.total - ${custo})::text as lucro,
+           round((v.total - ${custo}) / nullif(v.total, 0) * 100, 2)::text as lucro_pct,
+           coalesce((select string_agg(pv.descricao_forma, ' + ' order by pv.sequencia)
+                       from pagamentos_venda pv where pv.venda_id = v.id and ${pagamentoDoTipo(f)}), '') as formas,
+           to_char(v.cancelada_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as cancelada_em,
+           v.motivo_cancelamento
+      ${DE}
+      left join pessoas p on p.id = v.cliente_id
+      left join usuarios u on u.id = v.operador_id
+      left join usuarios uv on uv.id = v.vendedor_id
+     where ${sql.join(condicoes(sessao, f), sql` and `)}
+     order by ${ordem}
+     ${pagina ? sql`limit ${pagina.limite} offset ${pagina.deslocamento}` : sql``}`;
+}
+
+/**
+ * O grupo de cada agrupamento: a `chave` estável (da qual saem os filtros do "Ver vendas"), o `rotulo` e a `ordem`
+ * natural. Cliente e vendedor sem cadastro ficam por último ("Sem cliente", "Sem vendedor").
+ */
+function grupo(agruparPor: Exclude<AgrupamentoVendasGeral, 'nenhum'>, corte: string) {
+  switch (agruparPor) {
+    case 'cliente':
+      return {
+        junta: sql`left join pessoas p on p.id = v.cliente_id`,
+        chave: sql`coalesce(v.cliente_id::text, '')`,
+        rotulo: sql`coalesce(p.nome, 'Sem cliente')`,
+        ordem: sql`(case when v.cliente_id is null then '2' else '1' || lower(fn_unaccent(p.nome)) || ' ' || v.cliente_id::text end)`,
+      };
+    case 'vendedor':
+      return {
+        junta: sql`left join usuarios uv on uv.id = v.vendedor_id`,
+        chave: sql`coalesce(v.vendedor_id::text, '')`,
+        rotulo: sql`coalesce(uv.nome, 'Sem vendedor')`,
+        ordem: sql`(case when v.vendedor_id is null then '2' else '1' || lower(fn_unaccent(uv.nome)) || ' ' || v.vendedor_id::text end)`,
+      };
+    case 'data':
+      return {
+        junta: sql``,
+        chave: sql`v.dia_operacional::text`,
+        rotulo: sql`to_char(v.dia_operacional, 'DD/MM/YYYY')`,
+        ordem: sql`v.dia_operacional::text`,
+      };
+    case 'hora':
+      return {
+        junta: sql``,
+        chave: sql`${HORA_LOCAL}::text`,
+        rotulo: sql`lpad(${HORA_LOCAL}::text, 2, '0') || 'h'`,
+        ordem: sql`lpad(${ordemDaHora(HORA_LOCAL, corte)}::text, 2, '0')`,
+      };
+    case 'loja':
+      return {
+        junta: sql``,
+        chave: sql`l.id::text`,
+        rotulo: sql`l.codigo || ' - ' || l.nome`,
+        ordem: sql`lpad(l.codigo::text, 6, '0')`,
+      };
+    case 'caixa':
+      return {
+        junta: sql``,
+        chave: sql`l.id::text || ':' || v.numero_caixa`,
+        rotulo: sql`'Caixa ' || lpad(v.numero_caixa::text, 2, '0') || ' · ' || l.codigo || ' - ' || l.nome`,
+        ordem: sql`lpad(l.codigo::text, 6, '0') || lpad(v.numero_caixa::text, 3, '0')`,
+      };
+    case 'forma_pagamento':
+      return {
+        junta: sql``,
+        chave: sql`fp.id::text`,
+        rotulo: sql`fp.descricao`,
+        ordem: sql`lower(fn_unaccent(fp.descricao)) || ' ' || fp.id::text`,
+      };
+  }
+}
+
+/** Os grupos já somados em `g` (sem arredondar), com o total de linhas na janela. */
+function sqlGrupos(sessao: Sessao, f: FiltrosVendasGeralPreparados): SQL {
+  const agruparPor = f.agruparPor as Exclude<AgrupamentoVendasGeral, 'nenhum'>;
+  const g = grupo(agruparPor, f.corte);
+  const onde = sql.join(condicoes(sessao, f), sql` and `);
+  if (agruparPor === 'forma_pagamento') {
+    // A venda entra em cada forma que usou, com o valor pago nela; as demais somas não se aplicam. Com a forma
+    // filtrada, só ela vira grupo: a venda paga em Dinheiro + PIX daria também o grupo PIX, e o "Ver vendas" dele (que
+    // troca a forma da tela pela do grupo) listaria todas as vendas com PIX, não as da linha.
+    const soAForma = f.formaPagamentoId ? sql` and pv.forma_pagamento_id = ${f.formaPagamentoId}` : sql``;
+    return sql`
+      select ${g.chave} as chave, ${g.rotulo} as rotulo, ${g.ordem} as ordem,
+             count(distinct v.id)::int as quantidade, null::numeric as subtotal, null::numeric as desconto,
+             null::numeric as acrescimo, sum(pv.valor) as total, null::numeric as custo, null::numeric as lucro,
+             null::numeric as base_lucro
+        ${DE}
+        join pagamentos_venda pv on pv.venda_id = v.id and ${pagamentoDoTipo(f)}${soAForma}
+        join formas_pagamento fp on fp.id = pv.forma_pagamento_id
+       where ${onde}
+       group by 1, 2, 3`;
+  }
+  const custo = custoVisivel(sessao);
+  return sql`
+    select ${g.chave} as chave, ${g.rotulo} as rotulo, ${g.ordem} as ordem,
+           count(*)::int as quantidade, sum(v.subtotal_bruto) as subtotal,
+           sum(v.desconto_itens + v.desconto_total) as desconto, sum(v.acrescimo_total) as acrescimo,
+           sum(v.total) as total, sum(${custo}) as custo, sum(v.total - ${custo}) as lucro,
+           sum(v.total) filter (where ${custo} is not null) as base_lucro
+      ${DE}
+      ${g.junta}
+     where ${onde}
+     group by 1, 2, 3`;
+}
+
+/** A visão agrupada: uma linha por grupo, com as somas em texto (2 casas), na ordem pedida. */
+function sqlAgrupado(sessao: Sessao, f: FiltrosVendasGeralPreparados, pagina: Pagina): SQL {
+  const { coluna, direcao } = ordenacao(f, sessao, ORDEM_GRUPO, 'grupo:asc');
+  return sql`
+    select g.chave, g.rotulo, g.quantidade, round(g.subtotal, 2)::text as subtotal,
+           round(g.desconto, 2)::text as desconto, round(g.acrescimo, 2)::text as acrescimo,
+           round(g.total, 2)::text as total, round(g.custo, 2)::text as custo, round(g.lucro, 2)::text as lucro,
+           round(g.lucro / nullif(g.base_lucro, 0) * 100, 2)::text as lucro_pct
+      from (${sqlGrupos(sessao, f)}) g
+     order by ${coluna} ${direcao} nulls last, g.ordem, g.chave
+     ${pagina ? sql`limit ${pagina.limite} offset ${pagina.deslocamento}` : sql``}`;
+}
+
+/** A consulta inteira da visão escolhida (a exportação lê tudo pelo cursor; a tela, a página). */
+export function sqlVendasGeral(sessao: Sessao, f: FiltrosVendasGeralPreparados, pagina: Pagina = null): SQL {
+  return f.agruparPor === 'nenhum' ? sqlAnalitico(sessao, f, pagina) : sqlAgrupado(sessao, f, pagina);
+}
+
+/** Os cards do período inteiro (não da página), pelas mesmas condições. */
+function sqlResumo(sessao: Sessao, f: FiltrosVendasGeral): SQL {
+  const custo = custoVisivel(sessao);
+  // Sem venda, custo e lucro zerados; com vendas e nenhuma com custo gravado, nulos ("—").
+  const somaCusto = (expr: SQL) =>
+    sql`case when count(*) > 0 and count(${custo}) = 0 then null else coalesce(sum(${expr}), 0) end`;
+  return sql`
+    select count(*)::int as quantidade,
+           coalesce(sum(v.subtotal_bruto), 0)::numeric(15, 2)::text as subtotal,
+           coalesce(sum(v.acrescimo_total), 0)::numeric(15, 2)::text as acrescimos,
+           coalesce(sum(v.desconto_itens + v.desconto_total), 0)::numeric(15, 2)::text as descontos,
+           coalesce(sum(v.total), 0)::numeric(15, 2)::text as total,
+           round(${somaCusto(custo)}, 2)::text as custo,
+           round(${somaCusto(sql`v.total - ${custo}`)}, 2)::text as lucro,
+           round(sum(v.total - ${custo}) / nullif(sum(v.total) filter (where ${custo} is not null), 0) * 100, 2)::text as lucro_pct,
+           round(sum(v.total - ${custo}) / nullif(sum(${custo}), 0) * 100, 2)::text as markup_pct,
+           round(sum(v.total) / nullif(count(*), 0), 2)::text as ticket,
+           count(*) filter (where v.custo_total is null)::int as sem_custo,
+           count(*) filter (where v.custo_total = 0)::int as custo_zero
+      ${DE}
+     where ${sql.join(condicoes(sessao, f), sql` and `)}`;
+}
+
+/** O total de linhas da visão (vendas ou grupos). */
+function sqlContar(sessao: Sessao, f: FiltrosVendasGeralPreparados): SQL {
+  if (f.agruparPor === 'nenhum')
+    return sql`select count(*)::int as n ${DE} where ${sql.join(condicoes(sessao, f), sql` and `)}`;
+  return sql`select count(*)::int as n from (${sqlGrupos(sessao, f)}) g`;
+}
+
+interface LinhaBancoVenda {
+  id: string;
+  numero_exibicao: string;
+  loja_id: string;
+  loja_codigo: number;
+  loja_nome: string;
+  treino: boolean;
+  loja_fuso: string;
+  numero_caixa: number;
+  cliente_id: string | null;
+  cliente_nome: string;
+  dia: string;
+  finalizada_em: string | null;
+  operador_nome: string | null;
+  vendedor_nome: string | null;
+  qtd_itens: number;
+  subtotal: string;
+  desconto: string;
+  acrescimo: string;
+  total: string;
+  custo: string | null;
+  lucro: string | null;
+  lucro_pct: string | null;
+  formas: string;
+  cancelada_em: string | null;
+  motivo_cancelamento: string | null;
+  [k: string]: unknown;
+}
+
+interface LinhaBancoGrupo {
+  chave: string;
+  rotulo: string;
+  quantidade: number;
+  subtotal: string | null;
+  desconto: string | null;
+  acrescimo: string | null;
+  total: string;
+  custo: string | null;
+  lucro: string | null;
+  lucro_pct: string | null;
+  [k: string]: unknown;
+}
+
+type LinhaBanco = LinhaBancoVenda | LinhaBancoGrupo;
+
+const linhaVenda = (r: LinhaBancoVenda): LinhaVendaGeral => ({
+  id: r.id,
+  numeroExibicao: r.numero_exibicao,
+  lojaId: r.loja_id,
+  lojaCodigo: Number(r.loja_codigo),
+  lojaNome: r.loja_nome,
+  lojaTreino: r.treino,
+  lojaFuso: r.loja_fuso,
+  numeroCaixa: Number(r.numero_caixa),
+  clienteId: r.cliente_id,
+  clienteNome: r.cliente_nome,
+  diaOperacional: r.dia,
+  finalizadaEm: r.finalizada_em,
+  operadorNome: r.operador_nome,
+  vendedorNome: r.vendedor_nome,
+  itens: Number(r.qtd_itens),
+  subtotal: r.subtotal,
+  desconto: r.desconto,
+  acrescimo: r.acrescimo,
+  total: r.total,
+  custo: r.custo,
+  lucro: r.lucro,
+  lucroPct: r.lucro_pct,
+  formas: r.formas,
+  canceladaEm: r.cancelada_em,
+  motivoCancelamento: r.motivo_cancelamento,
+});
+
+/**
+ * Os filtros que o "Ver vendas" acrescenta aos da tela para listar as vendas do grupo (com `agruparPor=nenhum`). A
+ * soma das vendas listadas é a da linha do grupo (no agrupado por forma, o total da lista é o da venda inteira).
+ */
+export function filtrosDoGrupo(
+  agruparPor: Exclude<AgrupamentoVendasGeral, 'nenhum'>,
+  chave: string,
+): Record<string, string> {
+  switch (agruparPor) {
+    case 'cliente':
+      return chave ? { clienteId: chave } : { semCliente: 'true' };
+    case 'vendedor':
+      return chave ? { vendedorId: chave } : { semVendedor: 'true' };
+    case 'data':
+      return { dataInicial: chave, dataFinal: chave };
+    case 'hora':
+      return { hora: chave };
+    case 'loja':
+      return { lojaIds: chave };
+    case 'caixa': {
+      const [lojaId, numero] = chave.split(':') as [string, string];
+      return { lojaIds: lojaId, numeroCaixa: numero };
+    }
+    case 'forma_pagamento':
+      return { formaPagamentoId: chave };
+  }
+}
+
+const linhaGrupo = (
+  r: LinhaBancoGrupo,
+  agruparPor: Exclude<AgrupamentoVendasGeral, 'nenhum'>,
+): LinhaGrupoVendaGeral => ({
+  chave: r.chave,
+  rotulo: r.rotulo,
+  quantidade: Number(r.quantidade),
+  subtotal: r.subtotal,
+  desconto: r.desconto,
+  acrescimo: r.acrescimo,
+  total: r.total,
+  custo: r.custo,
+  lucro: r.lucro,
+  lucroPct: r.lucro_pct,
+  filtros: filtrosDoGrupo(agruparPor, r.chave),
+});
+
+/** Os nomes do cliente e do produto filtrados (para o seletor reaberto pelo link). */
+async function referencias(
+  db: DbEmpresa,
+  f: FiltrosVendasGeral,
+): Promise<RespostaVendasGeral['referencias']> {
+  const ler = async (tabela: 'pessoas' | 'produtos', id: string | undefined) => {
+    if (!id) return null;
+    const { rows } = await db.execute<{ id: string; codigo: number | string; nome: string }>(
+      sql`select id, codigo, nome from ${sql.identifier(tabela)} where id = ${id}`,
+    );
+    const r = rows[0];
+    return r ? { id: r.id, codigo: Number(r.codigo), nome: r.nome } : null;
+  };
+  const cliente = await ler('pessoas', f.clienteId);
+  const produto = await ler('produtos', f.produtoId);
+  return { cliente, produto };
+}
+
+/** A página da tela, o total de linhas e os cards do período inteiro. */
+export async function paginaVendasGeral(
+  db: DbEmpresa,
+  sessao: Sessao,
+  q: ConsultaVendasGeral,
+): Promise<RespostaVendasGeral> {
+  const f = await prepararVendasGeral(db, sessao, q);
+  const pagina = { limite: q.tamanho, deslocamento: (q.pagina - 1) * q.tamanho };
+  // Em sequência: a consulta tem uma conexão só, e o `pg` deixa de aceitar consultas paralelas no mesmo cliente.
+  const { rows } = await db.execute<LinhaBanco>(sqlVendasGeral(sessao, f, pagina));
+  const { rows: contagem } = await db.execute<{ n: number }>(sqlContar(sessao, f));
+  const { rows: resumo } = await db.execute<Record<string, string | number | null>>(sqlResumo(sessao, f));
+  const refs = await referencias(db, f);
+  const r = resumo[0]!;
+  const lucro = !semLucro(sessao);
+  const base = {
+    total: Number(contagem[0]!.n),
+    pagina: q.pagina,
+    tamanho: q.tamanho,
+    referencias: refs,
+    resumo: {
+      quantidade: Number(r.quantidade),
+      subtotal: r.subtotal as string,
+      acrescimos: r.acrescimos as string,
+      descontos: r.descontos as string,
+      total: r.total as string,
+      custo: lucro ? (r.custo as string | null) : null,
+      lucro: lucro ? (r.lucro as string | null) : null,
+      lucroPct: lucro ? (r.lucro_pct as string | null) : null,
+      markupPct: lucro ? (r.markup_pct as string | null) : null,
+      ticketMedio: r.ticket as string | null,
+      semCusto: lucro ? Number(r.sem_custo) : null,
+      custoZero: lucro ? Number(r.custo_zero) : null,
+    } satisfies ResumoVendasGeral,
+  };
+  if (f.agruparPor === 'nenhum')
+    return { ...base, agruparPor: 'nenhum', itens: (rows as LinhaBancoVenda[]).map(linhaVenda) };
+  const agruparPor = f.agruparPor;
+  return {
+    ...base,
+    agruparPor,
+    itens: (rows as LinhaBancoGrupo[]).map((g) => linhaGrupo(g, agruparPor)),
+  };
+}
+
+const numero = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+/** O instante na hora de parede do fuso da loja (a exportação mostra a hora de Brasília; `naHoraDoFuso`). */
+const instante = (v: unknown, fuso: string) => (v ? naHoraDoFuso(new Date(v as string), fuso) : null);
+
+/** As colunas do arquivo na visão por venda: as da tela, com o custo e o lucro marcados (`vendas.ver_lucro`). */
+function colunasAnalitico(f: FiltrosVendasGeral): ColunaVenda<LinhaBancoVenda>[] {
+  const colunas: ColunaVenda<LinhaBancoVenda>[] = [
+    { rotulo: 'Loja', valor: (r) => `${r.loja_codigo} - ${r.loja_nome}`, largura: 24 },
+    { rotulo: 'Caixa', valor: (r) => Number(r.numero_caixa) },
+    { rotulo: 'Venda', valor: (r) => r.numero_exibicao, largura: 18 },
+    { rotulo: 'Cliente', valor: (r) => r.cliente_nome, largura: 30 },
+    { rotulo: 'Dia operacional', valor: (r) => r.dia },
+    { rotulo: 'Data/hora', valor: (r) => instante(r.finalizada_em, r.loja_fuso) },
+    { rotulo: 'Usuário', valor: (r) => r.operador_nome },
+    { rotulo: 'Vendedor', valor: (r) => r.vendedor_nome },
+    { rotulo: 'Itens', valor: (r) => Number(r.qtd_itens) },
+    { rotulo: 'SubTotal', valor: (r) => numero(r.subtotal) },
+    { rotulo: 'Desconto', valor: (r) => numero(r.desconto) },
+    { rotulo: 'Acréscimo', valor: (r) => numero(r.acrescimo) },
+    { rotulo: 'Custo', valor: (r) => numero(r.custo), lucro: true },
+    { rotulo: 'Total', valor: (r) => numero(r.total) },
+    { rotulo: 'Lucro R$', valor: (r) => numero(r.lucro), lucro: true },
+    { rotulo: 'Lucro %', valor: (r) => numero(r.lucro_pct), lucro: true },
+    { rotulo: 'Formas de pagamento', valor: (r) => r.formas, largura: 30 },
+  ];
+  if (f.tipo === 'canceladas')
+    colunas.push(
+      { rotulo: 'Cancelada em', valor: (r) => instante(r.cancelada_em, r.loja_fuso) },
+      { rotulo: 'Motivo do cancelamento', valor: (r) => r.motivo_cancelamento, largura: 40 },
+    );
+  return colunas;
+}
+
+/** As colunas do arquivo na visão agrupada. */
+function colunasAgrupado(f: FiltrosVendasGeral): ColunaVenda<LinhaBancoGrupo>[] {
+  const agruparPor = f.agruparPor as Exclude<AgrupamentoVendasGeral, 'nenhum'>;
+  const rotulos: Record<typeof agruparPor, string> = {
+    cliente: 'Cliente',
+    data: 'Data (dia operacional)',
+    hora: 'Hora',
+    loja: 'Loja',
+    caixa: 'Caixa',
+    vendedor: 'Vendedor',
+    forma_pagamento: 'Forma de pagamento',
+  };
+  return [
+    { rotulo: rotulos[agruparPor], valor: (r) => r.rotulo, largura: 30 },
+    { rotulo: 'Qtd vendas', valor: (r) => Number(r.quantidade) },
+    { rotulo: 'SubTotal', valor: (r) => numero(r.subtotal) },
+    { rotulo: 'Desconto', valor: (r) => numero(r.desconto) },
+    { rotulo: 'Acréscimo', valor: (r) => numero(r.acrescimo) },
+    { rotulo: 'Custo', valor: (r) => numero(r.custo), lucro: true },
+    {
+      rotulo: agruparPor === 'forma_pagamento' ? 'Total pago na forma' : 'Total',
+      valor: (r) => numero(r.total),
+    },
+    { rotulo: 'Lucro R$', valor: (r) => numero(r.lucro), lucro: true },
+    { rotulo: 'Lucro %', valor: (r) => numero(r.lucro_pct), lucro: true },
+  ];
+}
+
+/**
+ * Provedor da exportação (`GET /relatorios/vendas-geral/exportar`, decisão 177): a visão escolhida (por venda ou
+ * agrupada), com as colunas de custo e lucro fora sem `vendas.ver_lucro` (`semColunasLucro`, decisão 243) e as lojas,
+ * o caixa e a ordenação conferidos de novo na execução da tarefa (`preparar`).
+ */
+export function provedorVendasGeral(): ProvedorRelatorio<
+  FiltrosVendasGeralPreparados,
+  LinhaBanco,
+  FiltrosVendasGeral
+> {
+  return {
+    chave: RELATORIO_VENDAS_GERAL,
+    nomeArquivo: 'Relatorio_Vendas_Geral',
+    permissao: 'relatorios.vendas_geral',
+    entidade: 'vendas',
+    localizacao: LOCALIZACAO_VENDAS_GERAL,
+    filtros: filtrosVendasGeralSchema,
+    preparar: (db, sessao, f) => prepararVendasGeral(db, sessao, f),
+    colunas: (sessao, f) =>
+      (f.agruparPor === 'nenhum'
+        ? semColunasLucro(colunasAnalitico(f), sessao)
+        : semColunasLucro(colunasAgrupado(f), sessao)) as ColunaExportacao<LinhaBanco>[],
+    consulta: (sessao, f) => sqlVendasGeral(sessao, f),
+    contar: async (db, sessao, f) => {
+      const { rows } = await db.execute<{ n: number }>(sqlContar(sessao, f));
+      return Number(rows[0]!.n);
+    },
+  };
+}

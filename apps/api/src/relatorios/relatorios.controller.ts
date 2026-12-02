@@ -20,6 +20,7 @@ import {
   consultaMovimentacaoSinteticaSchema,
   consultaNcmInvalidosSchema,
   consultaProdutosGeralSchema,
+  consultaVendasGeralSchema,
   definirNcmLoteSchema,
   detalheHistoricoProdutoSchema,
   type DetalheHistoricoProduto,
@@ -28,6 +29,7 @@ import {
   type RespostaHistoricoProdutos,
   type RespostaNcmInvalidos,
   type RespostaProdutosGeral,
+  type RespostaVendasGeral,
   type ResultadoDefinirNcm,
   type RespostaEstoqueAtual,
   type RespostaMovimentacaoEstoque,
@@ -49,12 +51,14 @@ import { detalheHistoricoProduto, paginaHistoricoProdutos } from './historico-pr
 import { paginaMovimentacao, paginaMovimentacaoSintetica } from './movimentacao.js';
 import { definirNcmEmLote, paginaNcmInvalidos } from './ncm-invalidos.js';
 import { paginaProdutosGeral } from './produtos-geral.js';
+import { paginaVendasGeral } from './vendas-geral.js';
 
 /**
  * Relatórios (ERP 16): o Estoque Atual com o modal de ajuste (16.4; F2-B31, README da API › decisão 178), a
  * Movimentação de Estoque analítica (16.5; F2-B32, decisão 179) e sintética (F2-B33, decisão 180), o EAN duplicado
  * (MD 3.6.5; F2-B38, decisão 184), o Produtos geral e os NCMs inválidos com o "Definir NCM" em lote (16.1, 16.3;
- * F2-B41, decisão 187), o Histórico de produtos (16.2; F2-B42, decisão 188) e a exportação comum (ERP 3.5, 3.6; F2-B29, decisão 177): uma rota para todos os relatórios registrados em
+ * F2-B41, decisão 187), o Histórico de produtos (16.2; F2-B42, decisão 188), o Vendas geral (16.15; REL-B2, decisão
+ * 244) e a exportação comum (ERP 3.5, 3.6; F2-B29, decisão 177): uma rota para todos os relatórios registrados em
  * `ExportacaoRelatorios` (`chave` do provedor). Até `LIMITE_EXPORTACAO` linhas responde o arquivo (`200`); acima,
  * `202` com a tarefa (`ExportacaoEmTarefa`), que o ERP acompanha no ícone Tarefas. A permissão do relatório é
  * conferida pelo provedor; aqui fica a comum.
@@ -219,6 +223,18 @@ export class RelatoriosController {
   ): Promise<RespostaHistoricoProdutos> {
     const q = validar(consultaHistoricoProdutosSchema, query);
     return this.s.tenancy.cx().consulta((db) => paginaHistoricoProdutos(db, sessao, q));
+  }
+
+  /**
+   * Vendas geral (ERP 16.15; REL-B2, decisão 244): as vendas do período (ou os grupos do "Agrupado por") com o total
+   * de linhas e os cards do período inteiro. Custo e lucro só com `vendas.ver_lucro`; as lojas têm de estar entre as
+   * permitidas (403) e existir (422).
+   */
+  @Permissao('relatorios.vendas_geral')
+  @Get('vendas-geral')
+  async vendasGeral(@Query() query: unknown, @Sessao() sessao: SessaoErp): Promise<RespostaVendasGeral> {
+    const q = validar(consultaVendasGeralSchema, query);
+    return this.s.tenancy.cx().consulta((db) => paginaVendasGeral(db, sessao, q));
   }
 
   @Permissao('relatorios.exportar')

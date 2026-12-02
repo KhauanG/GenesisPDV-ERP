@@ -4,7 +4,9 @@ import {
   camposLojasRelatorio,
   camposPaginaRelatorio,
   camposPeriodoVendas,
+  consultaVendasGeralSchema,
   filtrosVendasComunsSchema,
+  filtrosVendasGeralSchema,
   lucroPct,
   markupLucroPct,
   MAXIMO_DIAS_RELATORIO_VENDAS,
@@ -162,5 +164,84 @@ describe('regras puras das contas derivadas (REL-B1)', () => {
     expect(percentual(0.1, 0.3)).toBe('33.33');
     expect(lucroPct('0,1', '0,3')).toBe('33.33');
     expect(ticketMedio('1000000000000.03', 3)).toBe('333333333333.34');
+  });
+});
+
+describe('filtros do Vendas geral (REL-B2)', () => {
+  const base = { dataInicial: '2026-11-10', dataFinal: '2026-11-10' };
+  const erros = (v: Record<string, unknown>) => {
+    const r = filtrosVendasGeralSchema.safeParse({ ...base, ...v });
+    return r.success ? [] : r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`);
+  };
+
+  it('os padrões: Tipo Vendas, sem agrupamento, sem os "sem" e sem a forma exclusiva; vazio = ausente', () => {
+    expect(filtrosVendasGeralSchema.parse(base)).toEqual({
+      ...base,
+      treino: 'excluir',
+      semVendedor: false,
+      semCliente: false,
+      somenteForma: false,
+      tipo: 'vendas',
+      agruparPor: 'nenhum',
+    });
+    expect(
+      filtrosVendasGeralSchema.parse({
+        ...base,
+        clienteId: '',
+        hora: '',
+        tipo: '',
+        agruparPor: '',
+        ordenar: '',
+        semCliente: '',
+      }),
+    ).toMatchObject({ tipo: 'vendas', agruparPor: 'nenhum', semCliente: false });
+    expect(consultaVendasGeralSchema.parse(base)).toMatchObject({ pagina: 1, tamanho: 50 });
+  });
+
+  it('os booleanos da query, a hora de 0 a 23 e o Tipo sem "Trocas" (D131)', () => {
+    expect(
+      filtrosVendasGeralSchema.parse({ ...base, semCliente: 'true', semVendedor: '1', hora: '2' }),
+    ).toMatchObject({ semCliente: true, semVendedor: true, hora: 2 });
+    expect(filtrosVendasGeralSchema.parse({ ...base, hora: '0' }).hora).toBe(0);
+    expect(erros({ hora: '24' })).toEqual(['hora: Hora inválida']);
+    expect(erros({ hora: '-1' })).toEqual(['hora: Hora inválida']);
+    expect(erros({ hora: '2.5' })).toEqual(['hora: Hora inválida']);
+    expect(erros({ tipo: 'trocas' })).toHaveLength(1);
+    expect(erros({ agruparPor: 'produto' })).toHaveLength(1);
+    expect(erros({ semCliente: 'talvez' })).toEqual(['semCliente: Use true ou false']);
+  });
+
+  it('os pares que se excluem e a forma exigida pelo "Somente a forma selecionada"', () => {
+    expect(erros({ clienteId: id(1), semCliente: 'true' })).toEqual([
+      'semCliente: Escolha um cliente ou "Sem cliente"',
+    ]);
+    expect(erros({ vendedorId: id(2), semVendedor: 'true' })).toEqual([
+      'semVendedor: Escolha um vendedor ou "Sem vendedor"',
+    ]);
+    expect(erros({ somenteForma: 'true' })).toEqual([
+      'somenteForma: Escolha a forma de pagamento para "Somente a forma selecionada"',
+    ]);
+    expect(erros({ somenteForma: 'true', formaPagamentoId: id(3) })).toEqual([]);
+  });
+
+  it('a ordenação é a da visão: por venda sem agrupamento, pelo grupo com ele', () => {
+    expect(erros({ ordenar: 'lucro:desc' })).toEqual([]);
+    expect(erros({ ordenar: 'numero:asc' })).toEqual([]);
+    expect(erros({ ordenar: 'grupo:asc' })).toEqual([
+      'ordenar: Use um de: data, numero, loja, cliente, usuario, itens, subtotal, desconto, acrescimo, custo, total, lucro, lucro_pct',
+    ]);
+    expect(erros({ agruparPor: 'hora', ordenar: 'grupo:desc' })).toEqual([]);
+    expect(erros({ agruparPor: 'hora', ordenar: 'quantidade:asc' })).toEqual([]);
+    expect(erros({ agruparPor: 'hora', ordenar: 'numero:asc' })).toHaveLength(1);
+    expect(erros({ ordenar: 'total' })).toEqual(['ordenar: Use campo:asc ou campo:desc']);
+    expect(erros({ ordenar: 'total:asc; drop table vendas' })).toHaveLength(1);
+  });
+
+  it('as regras comuns continuam: o período até 366 dias e o caixa com uma loja só', () => {
+    expect(erros({ dataInicial: '2025-11-09' })).toEqual(['dataFinal: O período vai até 366 dias']);
+    expect(erros({ numeroCaixa: '1' })).toEqual([
+      'numeroCaixa: Escolha uma loja só para filtrar pelo caixa (o número se repete entre as lojas)',
+    ]);
+    expect(erros({ numeroCaixa: '1', lojaIds: id(4) })).toEqual([]);
   });
 });

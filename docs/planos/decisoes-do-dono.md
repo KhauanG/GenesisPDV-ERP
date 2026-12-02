@@ -560,3 +560,8 @@ uma por bloco, a partir da **D151**, como "padrão aplicado, até a confirmaçã
   dias, abrindo no mês corrente; lojas em multisseleção (vazio = todas as permitidas; a de treino fora por padrão); o
   caixa só com uma loja; só a venda finalizada conta; o lucro pelo custo gravado e só para quem tem "Vendas: ver lucro",
   também no Excel. README da API › decisão 243; README do ERP › decisão 98.
+- **D152 (padrão aplicado)** — Escolhas do REL-B2 (Vendas geral, ERP 16.15): o "Agrupado por" com o botão "Ver vendas"
+  (a REL-Q3 na recomendada, até a resposta, que vira a D148); no agrupado por forma, a venda paga em duas formas entra
+  nas duas com o valor de cada uma e as outras somas ficam "—"; a venda sem custo gravado fica fora do custo e do lucro
+  (o lucro % e o markup % sobre as vendas com custo); "Sem cliente" e "Sem vendedor" como filtros; a venda cancelada
+  aparece no Tipo "Canceladas" com a forma estornada. README da API › decisão 244; README do ERP › decisão 99.

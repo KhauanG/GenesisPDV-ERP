@@ -592,6 +592,25 @@ com um uso real.
   acima; a tela abre pelo menu Relatórios › Vendas › Vendas geral; o Excel tem os mesmos números; nada é gravado no banco
   além da auditoria `exportar`; `carga:relatorios-vendas` mostra 1 ano de uma loja abaixo de **1 s**.
 - **Depende de:** REL-B1; REL-Q3 (ou a ★).
+- [**Feito (REL-B2)** (README da API › decisão 244; README do ERP › decisão 99; ERP 16.15; D152, padrão aplicado até a
+  confirmação do dono; REL-Q3 na ★(A) até a resposta, D148): como descrito, com estes complementos. (1) A ordenação
+  (`ordenar`) é validada pela visão: `ORDENACOES_VENDAS_GERAL` por venda (padrão a data) e `…_AGRUPADO` com
+  agrupamento (padrão `grupo`, a ordem natural do grupo); o desempate é sempre crescente pela data. (2) A resposta traz
+  `referencias` (o nome do cliente e do produto filtrados, para o seletor reaberto pelo link, como a Movimentação) e o
+  agrupado traz a `chave` e o `rotulo` de cada grupo além dos `filtros`. (3) No Tipo "Canceladas", o pagamento que
+  conta inclui o estornado pelo cancelamento (senão a venda cancelada não teria forma). (4) Os pares que se excluem
+  (cliente e "Sem cliente", vendedor e "Sem vendedor") e "Somente a forma" sem a forma são 422 no shared, e o ERP
+  desabilita um campo pelo outro. (5) O `<Relatorio>` ganhou o filtro **oculto** da `<Listagem>` (o cliente, o vendedor,
+  o produto e a forma que chegam pelo "Ver vendas" a quem não tem a permissão da lista de onde o filtro é escolhido). (6)
+  A massa ganhou os **dados extras de 12/11** (`carregarExtrasVendas`, `ESPERADO_CENTRO_12_11`): o "Combo churrasco", o
+  "Brinde chaveiro" de custo zero, uma venda paga em dinheiro + PIX (para o "Somente a forma" e o agrupado por forma) e
+  a venda sem custo gravado, às 05:30, 06:30, 12:00 e 13:00 (a ordem das horas com o corte de 05:00 e de 06:00). (7)
+  Carga, 1 ano de uma loja: por venda 213 ms (1ª página) e 740 ms (última); agrupado por forma 737 ms, por hora 485 ms,
+  por cliente 215 ms (abaixo de 1 s); a carga confere a meta de cada caso (`limiteMs`: 1 s com uma loja, 5 s com
+  todas) e a última página é a do escopo do caso. (8) A Data/Hora e o "Cancelada em" (tela e arquivo) saem no fuso da
+  loja, como a Hora do filtro e do agrupado (`lojaFuso` na linha; `naHoraDoFuso` no arquivo). (9) No agrupado por
+  forma com a Forma filtrada, só ela vira grupo (o "Ver vendas" de outra forma perderia o filtro da tela). (10) No Tipo
+  "Canceladas", a nota tem o texto das canceladas.]
 
 #### REL-B3 – Produtos vendidos, considerando os descontos (ERP 16.13)
 - **Tamanho:** G · **Rigor:** completo (dinheiro com rateio, lucro pelo custo gravado)

@@ -123,3 +123,274 @@ export function variacaoPct(
   if (atual === null || atual === undefined || atual === '') return null;
   return razao(dec(atual).minus(dec(anterior)), anterior);
 }
+
+// ---------------------------------------------------------------- Vendas geral (ERP 16.15; REL-B2)
+
+/** Chave do relatório (rota `GET /relatorios/vendas-geral` e a da exportação, `…/exportar`). */
+export const RELATORIO_VENDAS_GERAL = 'vendas-geral';
+
+/**
+ * "Agrupado por" (ERP 16.15): `nenhum` = uma linha por venda (o analítico); os demais, uma linha por grupo com as somas
+ * e os filtros que o "Ver vendas" aplica (REL-Q3 ★(A), padrão até a confirmação do dono).
+ */
+export const AGRUPAMENTOS_VENDAS_GERAL = [
+  'nenhum',
+  'cliente',
+  'data',
+  'hora',
+  'loja',
+  'caixa',
+  'vendedor',
+  'forma_pagamento',
+] as const;
+export type AgrupamentoVendasGeral = (typeof AGRUPAMENTOS_VENDAS_GERAL)[number];
+export const ROTULOS_AGRUPAMENTO_VENDAS_GERAL: Record<AgrupamentoVendasGeral, string> = {
+  nenhum: 'Nenhum',
+  cliente: 'Cliente',
+  data: 'Data',
+  hora: 'Hora',
+  loja: 'Loja',
+  caixa: 'Caixa',
+  vendedor: 'Vendedor',
+  forma_pagamento: 'Forma de pagamento',
+};
+
+/** Tipo (ERP 16.15): as vendas que contam ou só as canceladas. Sem "Trocas" (D131: as trocas são do F3-B43). */
+export const TIPOS_VENDAS_GERAL = ['vendas', 'canceladas'] as const;
+export type TipoVendasGeral = (typeof TIPOS_VENDAS_GERAL)[number];
+export const ROTULOS_TIPO_VENDAS_GERAL: Record<TipoVendasGeral, string> = {
+  vendas: 'Vendas',
+  canceladas: 'Canceladas',
+};
+
+/** Ordenações da visão por venda (`agruparPor=nenhum`); o desempate é sempre a data, a hora e o id. */
+export const ORDENACOES_VENDAS_GERAL = [
+  'data',
+  'numero',
+  'loja',
+  'cliente',
+  'usuario',
+  'itens',
+  'subtotal',
+  'desconto',
+  'acrescimo',
+  'custo',
+  'total',
+  'lucro',
+  'lucro_pct',
+] as const;
+/** Ordenações da visão agrupada; `grupo` é a ordem natural do grupo (a data, a hora a partir do corte, o código…). */
+export const ORDENACOES_VENDAS_GERAL_AGRUPADO = [
+  'grupo',
+  'quantidade',
+  'subtotal',
+  'desconto',
+  'acrescimo',
+  'custo',
+  'total',
+  'lucro',
+  'lucro_pct',
+] as const;
+/** As ordenações que leem o custo da venda (exigem `vendas.ver_lucro`: 403 sem ela). */
+export const ORDENACOES_VENDAS_GERAL_LUCRO: readonly string[] = ['custo', 'lucro', 'lucro_pct'];
+
+const uuidOpcionalVendas = z.preprocess(vazioIndefinido, z.uuid().optional());
+
+/** Booleano da query (`true`/`1`/`on` e `false`/`0`); vazio = `false`. */
+const booleanoQueryVendas = z.preprocess(
+  (v) =>
+    v === 'true' || v === 'on' || v === '1' || v === true
+      ? true
+      : v === 'false' || v === '0' || v === false
+        ? false
+        : v === '' || v === null || v === undefined
+          ? undefined
+          : v,
+  z.boolean('Use true ou false').default(false),
+);
+
+const camposVendasGeral = {
+  ...camposPeriodoVendas,
+  ...camposLojasRelatorio,
+  /** O operador do caixa (Usuário PDV). */
+  operadorId: uuidOpcionalVendas,
+  /** O vendedor **da venda** (`vendas.vendedor_id`); `semVendedor` = as vendas sem vendedor. */
+  vendedorId: uuidOpcionalVendas,
+  semVendedor: booleanoQueryVendas,
+  /** O cliente cadastrado da venda; `semCliente` = as vendas sem cliente cadastrado (o CPF da nota não conta). */
+  clienteId: uuidOpcionalVendas,
+  semCliente: booleanoQueryVendas,
+  /** As vendas com o produto (um item que conta; o combo casa pelos componentes vendidos por ele), com o total inteiro. */
+  produtoId: uuidOpcionalVendas,
+  /** As vendas que usaram a forma; com `somenteForma`, só as pagas exclusivamente com ela. */
+  formaPagamentoId: uuidOpcionalVendas,
+  somenteForma: booleanoQueryVendas,
+  /** A hora local da venda (0–23, no fuso da loja): o filtro do "Ver vendas" do agrupado por Hora. */
+  hora: z.preprocess(
+    vazioIndefinido,
+    z.coerce
+      .number('Hora inválida')
+      .int('Hora inválida')
+      .min(0, 'Hora inválida')
+      .max(23, 'Hora inválida')
+      .optional(),
+  ),
+  tipo: z.preprocess(vazioIndefinido, z.enum(TIPOS_VENDAS_GERAL).default('vendas')),
+  agruparPor: z.preprocess(vazioIndefinido, z.enum(AGRUPAMENTOS_VENDAS_GERAL).default('nenhum')),
+  /**
+   * `campo:asc|desc`: de `ORDENACOES_VENDAS_GERAL` sem agrupamento (padrão `data:asc`) ou de
+   * `ORDENACOES_VENDAS_GERAL_AGRUPADO` com ele (padrão `grupo:asc`).
+   */
+  ordenar: z.preprocess(
+    vazioIndefinido,
+    z
+      .string()
+      .regex(/^[a-z_]+:(asc|desc)$/, 'Use campo:asc ou campo:desc')
+      .optional(),
+  ),
+};
+
+type EntradaRegrasVendasGeral = Parameters<typeof regrasFiltrosVendas>[0] & {
+  vendedorId?: string | undefined;
+  semVendedor?: boolean;
+  clienteId?: string | undefined;
+  semCliente?: boolean;
+  formaPagamentoId?: string | undefined;
+  somenteForma?: boolean;
+  agruparPor?: AgrupamentoVendasGeral;
+  ordenar?: string | undefined;
+};
+
+/** As regras comuns mais as do Vendas geral: os pares que se excluem, a forma exigida e a ordenação da visão. */
+function regrasVendasGeral(v: EntradaRegrasVendasGeral, ctx: z.RefinementCtx): void {
+  regrasFiltrosVendas(v, ctx);
+  if (v.vendedorId && v.semVendedor)
+    ctx.addIssue({ code: 'custom', path: ['semVendedor'], message: 'Escolha um vendedor ou "Sem vendedor"' });
+  if (v.clienteId && v.semCliente)
+    ctx.addIssue({ code: 'custom', path: ['semCliente'], message: 'Escolha um cliente ou "Sem cliente"' });
+  if (v.somenteForma && !v.formaPagamentoId)
+    ctx.addIssue({
+      code: 'custom',
+      path: ['somenteForma'],
+      message: 'Escolha a forma de pagamento para "Somente a forma selecionada"',
+    });
+  if (v.ordenar) {
+    const campo = v.ordenar.split(':')[0]!;
+    const validos: readonly string[] =
+      (v.agruparPor ?? 'nenhum') === 'nenhum' ? ORDENACOES_VENDAS_GERAL : ORDENACOES_VENDAS_GERAL_AGRUPADO;
+    if (!validos.includes(campo))
+      ctx.addIssue({ code: 'custom', path: ['ordenar'], message: `Use um de: ${validos.join(', ')}` });
+  }
+}
+
+/** Os filtros sem a página: os da exportação (`tarefas.parametros` guarda a entrada crua, validada de novo). */
+export const filtrosVendasGeralSchema = z.object(camposVendasGeral).superRefine(regrasVendasGeral);
+export type FiltrosVendasGeral = z.output<typeof filtrosVendasGeralSchema>;
+
+/** `GET /relatorios/vendas-geral`: os filtros e a página. */
+export const consultaVendasGeralSchema = z
+  .object({ ...camposVendasGeral, ...camposPaginaRelatorio })
+  .superRefine(regrasVendasGeral);
+export type ConsultaVendasGeral = z.output<typeof consultaVendasGeralSchema>;
+
+/**
+ * Uma venda do Vendas geral (o analítico). Valores em decimal (texto, 2 casas): SubTotal = `subtotal_bruto`, Desconto =
+ * `desconto_itens + desconto_total`, Acréscimo = `acrescimo_total`, Total = `total`, Custo = o `custo_total` gravado,
+ * Lucro = total − custo, Lucro % = lucro ÷ total × 100. Sem `vendas.ver_lucro`, o custo, o lucro e o lucro % vêm nulos;
+ * sem custo gravado também (o "—").
+ */
+export interface LinhaVendaGeral {
+  id: string;
+  numeroExibicao: string;
+  lojaId: string;
+  lojaCodigo: number;
+  lojaNome: string;
+  lojaTreino: boolean;
+  /**
+   * O fuso da loja (`lojas.fuso_horario`): a Data/Hora e o "Cancelada em" saem nele, como a Hora do filtro e do agrupado
+   * (a venda das 02:10 de Manaus aparece às 02:10 e cai no grupo "02h").
+   */
+  lojaFuso: string;
+  numeroCaixa: number;
+  clienteId: string | null;
+  /** O cliente cadastrado, ou o nome digitado na nota, ou "Consumidor". */
+  clienteNome: string;
+  diaOperacional: string;
+  /** `finalizada_em` (ISO, UTC); a tela e o arquivo mostram no fuso da loja (`lojaFuso`). */
+  finalizadaEm: string | null;
+  operadorNome: string | null;
+  vendedorNome: string | null;
+  /** Os itens vivos da venda (`qtd_itens`). */
+  itens: number;
+  subtotal: string;
+  desconto: string;
+  acrescimo: string;
+  total: string;
+  custo: string | null;
+  lucro: string | null;
+  lucroPct: string | null;
+  /** As formas dos pagamentos que contam, na ordem, separadas por " + " (ex.: "Dinheiro + PIX"). */
+  formas: string;
+  /** Só no Tipo "Canceladas". */
+  canceladaEm: string | null;
+  motivoCancelamento: string | null;
+}
+
+/**
+ * Uma linha do agrupado: o grupo (`chave` estável e `rotulo` para mostrar), as somas e os `filtros` que o "Ver vendas"
+ * acrescenta aos da tela (com `agruparPor=nenhum`) para listar as vendas do grupo. No agrupado por **Forma de
+ * pagamento**, a venda entra em cada forma que usou com o valor pago nela (`total` = Σ dos pagamentos da forma), e as
+ * demais somas vêm nulas (para não contar a venda duas vezes).
+ */
+export interface LinhaGrupoVendaGeral {
+  chave: string;
+  rotulo: string;
+  quantidade: number;
+  subtotal: string | null;
+  desconto: string | null;
+  acrescimo: string | null;
+  total: string;
+  custo: string | null;
+  lucro: string | null;
+  lucroPct: string | null;
+  filtros: Record<string, string>;
+}
+
+/** Os cards do período inteiro (não da página). */
+export interface ResumoVendasGeral {
+  quantidade: number;
+  subtotal: string;
+  acrescimos: string;
+  descontos: string;
+  total: string;
+  /** Custo e lucro só das vendas com custo gravado; o lucro % e o markup % sobre essa mesma base. Nulos sem `vendas.ver_lucro`. */
+  custo: string | null;
+  lucro: string | null;
+  lucroPct: string | null;
+  markupPct: string | null;
+  ticketMedio: string | null;
+  /** Vendas sem custo gravado (fora do custo e do lucro); nulo sem `vendas.ver_lucro`. */
+  semCusto: number | null;
+  /** Vendas com custo gravado zero (o lucro delas está inflado); nulo sem `vendas.ver_lucro`. */
+  custoZero: number | null;
+}
+
+interface RespostaVendasGeralBase {
+  /** O total de linhas (vendas ou grupos) com os filtros. */
+  total: number;
+  pagina: number;
+  tamanho: number;
+  resumo: ResumoVendasGeral;
+  /** Os nomes do cliente e do produto filtrados (o seletor reaberto pelo link mostra o nome). */
+  referencias: {
+    cliente: { id: string; codigo: number; nome: string } | null;
+    produto: { id: string; codigo: number; nome: string } | null;
+  };
+}
+
+export type RespostaVendasGeral =
+  | (RespostaVendasGeralBase & { agruparPor: 'nenhum'; itens: LinhaVendaGeral[] })
+  | (RespostaVendasGeralBase & {
+      agruparPor: Exclude<AgrupamentoVendasGeral, 'nenhum'>;
+      itens: LinhaGrupoVendaGeral[];
+    });

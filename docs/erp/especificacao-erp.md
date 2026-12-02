@@ -4677,6 +4677,27 @@ Totais por vendedor **(Novo)**.
 | Colunas | Cliente, Data/Hora, SubTotal, Desconto, Acréscimo, Usuário, Itens (quantidade), Preço de custo (custo gravado), Valor Total, Lucro R$, Lucro %, Forma Pagamento (várias separadas por "+"), Ações (**Detalhes da venda**: abre modal com itens, pagamentos e documento fiscal) |
 | Agrupamento | com "Agrupado por", a tabela mostra uma linha por grupo (mesmas métricas) com expansão para as vendas |
 
+> **[adiantado no PR Relatórios do dia a dia, D131/D10; REL-B2, README da API › decisão 244, README do ERP › decisão 99;
+> escolhas na D152, padrão aplicado até a confirmação do dono]** Só as vendas **finalizadas**, pelo **dia operacional**
+> (as canceladas só no Tipo "Canceladas", com a data e o motivo do cancelamento e os totais delas; o pedido pendente
+> fica fora). **Cliente** = o cadastrado, o nome digitado na nota ou "Consumidor"; o filtro Cliente é o cadastrado, e
+> "Sem cliente" lista as vendas sem cliente cadastrado (o CPF da nota não conta). **Produto** = as vendas com um item
+> do produto (o combo escolhido casa pelos componentes vendidos por ele), com o total da venda inteira. **Vendedor** é
+> sempre o da venda, com "Sem vendedor". **Hora** (o filtro do "Ver vendas") é a hora local da venda no fuso da loja,
+> e a Data/Hora e o "Cancelada em" (tela e Excel) saem no mesmo fuso. Desconto = desconto dos itens + desconto no total; Lucro R$ = total − custo gravado; Lucro % = lucro ÷ total; Markup %
+> = lucro ÷ custo; Ticket médio = total ÷ quantidade. A venda sem custo gravado fica fora do custo e do lucro (o lucro %
+> e o markup % sobre a mesma base) e é contada na nota, como a de custo zero (o lucro dela está inflado). Custo, lucro,
+> lucro %, markup % (colunas, cards, ordenação e Excel) só com `vendas.ver_lucro`. **Agrupado por (REL-Q3 ★(A), padrão
+> até a confirmação do dono):** em vez da expansão, uma linha por grupo com as somas e o botão **Ver vendas**, que mostra
+> as vendas do grupo na mesma tela com os filtros dele na URL (o "Voltar" do navegador volta ao agrupado). A ordem das
+> horas começa na hora de corte (a da loja escolhida; com nenhuma ou várias, a da empresa). **Por forma de pagamento**, a
+> venda paga em mais de uma forma entra em cada uma com o valor pago nela, e as demais somas ficam "—"; com a Forma de
+> pagamento filtrada, só ela vira grupo (o "Ver vendas" soma o mesmo que a linha). "Detalhes da
+> venda" é o link do número para o detalhe da venda (15.4.1), só com `vendas.ver`, sem modal novo e sem o documento
+> fiscal. **Diferenças com o Nuvem3:** sem o Tipo "Trocas" (D131: chega com as trocas, F3-B43) e sem a expansão do
+> grupo. **Diferença com a listagem de Vendas (15.4):** ela conta as canceladas na quantidade; os números conferem com
+> ela filtrando a situação "Finalizada".
+
 ### 16.16 Vendas por forma de pagamento
 
 **Rota**: `/relatorios/vendas-forma-pagamento` · **Permissão**: `relatorios.vendas_forma_pagamento`.

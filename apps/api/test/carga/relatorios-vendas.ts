@@ -8,8 +8,9 @@
  * Mede cada caso `REPETICOES` vezes e imprime o pior. No REL-B1 o caso é a **consulta base**: os cards do período de
  * 1 ano pelas peças comuns (`VENDA_CONTA`, `periodoVendas`, `condicoesLojas`), com uma loja e com todas, numa conexão
  * direta. Cada bloco de relatório acrescenta o seu caso pela rota de verdade (`GET /api/relatorios/<chave>`, com a API
- * no mesmo processo e a sessão do Administrador, `rota`) e a sua meta. Critério da Fase 5 (roadmap): **menos de 5 s**
- * para 12 meses de 3 lojas. Apaga os bancos no fim.
+ * no mesmo processo e a sessão do Administrador, `rota`) e a sua meta (`limiteMs` do caso; sem ela, `LIMITE_MS`). Critério
+ * da Fase 5 (roadmap): **menos de 5 s** para 12 meses de 3 lojas; o REL-B2 acrescenta **menos de 1 s** para 1 ano de
+ * uma loja no Vendas geral. O caso que passa da meta falha a carga (exit 1). Apaga os bancos no fim.
  *
  * Opções: `--lojas=1`, `--dias=365`, `--vendas-dia=500`, `--saida=resultado.json`.
  */
@@ -35,7 +36,10 @@ const VENDAS_DIA = numero('vendas-dia', 500);
 const ITENS_VENDA = 5;
 const PRODUTOS = 50;
 const SAIDA = argumentos.get('saida');
+/** A meta padrão de um caso: o critério da Fase 5 (12 meses de 3 lojas, menos de 5 s). */
 const LIMITE_MS = 5000;
+/** A meta do Vendas geral com uma loja (o "Pronto" do REL-B2: 1 ano de uma loja, menos de 1 s). */
+const LIMITE_UMA_LOJA_VENDAS_GERAL_MS = 1000;
 const REPETICOES = 3;
 /** O último dia da massa (fixo: a carga não depende do relógio). */
 const FIM = '2026-11-30';
@@ -44,12 +48,16 @@ const FIM = '2026-11-30';
 const diaAntes = (dias: number) =>
   new Date(Date.parse(`${FIM}T00:00:00Z`) - dias * 86_400_000).toISOString().slice(0, 10);
 
-/** Um caso medido: a consulta direta (`consulta`) ou a rota de verdade (`rota` + `query`). */
+/**
+ * Um caso medido: a consulta direta (`consulta`) ou a rota de verdade (`rota` + `query`), com a meta do bloco
+ * (`limiteMs`; sem ela, `LIMITE_MS`).
+ */
 interface Caso {
   nome: string;
   consulta?: SQL;
   rota?: string;
   query?: Record<string, string>;
+  limiteMs?: number;
 }
 
 /** Os cards do período pela consulta base (o que cada relatório de venda soma em cima do `VENDA_CONTA`). */
@@ -194,8 +202,33 @@ async function principal(): Promise<void> {
         nome: `Consulta base: cards de ${DIAS} dias, todas as ${LOJAS} lojas`,
         consulta: sqlCardsBase(administrador, filtrosVendasComunsSchema.parse(periodo)),
       });
-    // Os blocos de relatório acrescentam aqui os casos pela rota de verdade, ex.:
-    // { nome: 'Vendas geral, 1 ano, todas', rota: '/api/relatorios/vendas-geral', query: { ...periodo, tamanho: '50' } }
+    // Os blocos de relatório acrescentam aqui os casos pela rota de verdade (a página, o total e os cards).
+    // REL-B2 (decisão 244): o Vendas geral por venda (a última página: o `offset` mais caro) e os agrupados mais
+    // pesados (por forma, que junta os pagamentos, e por hora, que converte o fuso de cada venda). A meta: 1 s com uma
+    // loja (o "Pronto" do bloco) e a da Fase 5 (5 s) com todas. A `query` recebe o número de lojas do caso (a última
+    // página depende dele).
+    const vendasGeral = (rotulo: string, query: (lojas: number) => Record<string, string>) => {
+      casos.push({
+        nome: `Vendas geral, ${rotulo}: ${DIAS} dias, uma loja`,
+        rota: '/api/relatorios/vendas-geral',
+        query: { ...periodo, lojaIds: lojas[0]!, ...query(1) },
+        limiteMs: LIMITE_UMA_LOJA_VENDAS_GERAL_MS,
+      });
+      if (LOJAS > 1)
+        casos.push({
+          nome: `Vendas geral, ${rotulo}: ${DIAS} dias, todas as ${LOJAS} lojas`,
+          rota: '/api/relatorios/vendas-geral',
+          query: { ...periodo, ...query(LOJAS) },
+        });
+    };
+    vendasGeral('por venda (1ª página)', () => ({ tamanho: '50' }));
+    vendasGeral('por venda (última página)', (n) => ({
+      tamanho: '50',
+      pagina: String(Math.ceil((n * DIAS * VENDAS_DIA) / 50)),
+    }));
+    vendasGeral('agrupado por forma', () => ({ agruparPor: 'forma_pagamento' }));
+    vendasGeral('agrupado por hora', () => ({ agruparPor: 'hora' }));
+    vendasGeral('agrupado por cliente', () => ({ agruparPor: 'cliente' }));
 
     const medidas = [];
     for (const caso of casos) {
@@ -218,16 +251,18 @@ async function principal(): Promise<void> {
         }
         tempos.push(performance.now() - inicio);
       }
+      const limite = caso.limiteMs ?? LIMITE_MS;
       const medida = {
         caso: caso.nome,
         linhas,
         ms: tempos.map((t) => Math.round(t)),
         pior_ms: Math.round(Math.max(...tempos)),
+        meta_ms: limite,
       };
       console.log(JSON.stringify(medida));
       medidas.push(medida);
-      if (medida.pior_ms >= LIMITE_MS)
-        throw new Error(`${caso.nome}: ${medida.pior_ms} ms passou de ${LIMITE_MS} ms`);
+      if (medida.pior_ms >= limite)
+        throw new Error(`${caso.nome}: ${medida.pior_ms} ms passou de ${limite} ms`);
     }
     Object.assign(resultado, { medidas, total_s: Math.round((Date.now() - t0) / 1000) });
     if (SAIDA) writeFileSync(SAIDA, JSON.stringify(resultado, null, 2));

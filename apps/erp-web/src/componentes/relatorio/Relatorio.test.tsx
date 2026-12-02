@@ -543,6 +543,41 @@ describe('<Relatorio> o mínimo da casca do PR Relatórios do dia a dia (REL-B1)
   });
 });
 
+describe('<Relatorio> o filtro oculto (REL-B2)', () => {
+  it('vem só pela URL: vai à API, não tem campo, aparece com "Remover" e sai ao remover', async () => {
+    const usuario = userEvent.setup();
+    const { chamadas } = simularApi(...rotasSessao(), ({ url }) =>
+      url.pathname === '/api/relatorios/teste'
+        ? { corpo: { linhas: [{ id: 1, descricao: 'Produto 1' }], total: 1 } }
+        : undefined,
+    );
+    const config = configTeste('pagina', {
+      filtros: [
+        { campo: 'descricao', rotulo: 'Descrição', tipo: 'texto' },
+        {
+          campo: 'clienteId',
+          rotulo: 'Cliente',
+          tipo: 'texto',
+          oculto: true,
+          rotuloOculto: 'Filtrando por um cliente',
+        },
+      ],
+    });
+    const { router } = renderizarComSessao(
+      <Relatorio config={config} />,
+      '/relatorios/teste?gerado=1&clienteId=c-1',
+    );
+    expect(await screen.findByText('Produto 1')).toBeInTheDocument();
+    expect(pedidosRelatorio(chamadas).at(-1)).toEqual({ clienteId: 'c-1', pagina: '1', tamanho: '50' });
+    expect(screen.queryByLabelText('Cliente')).not.toBeInTheDocument();
+    expect(screen.getByTestId('filtro-oculto-clienteId')).toHaveTextContent('Filtrando por um cliente');
+    await usuario.click(screen.getByRole('button', { name: 'Remover o filtro Cliente' }));
+    await waitFor(() => expect(router.state.location.search).toBe('?gerado=1'));
+    await waitFor(() => expect(pedidosRelatorio(chamadas).at(-1)).toEqual({ pagina: '1', tamanho: '50' }));
+    expect(screen.queryByTestId('filtro-oculto-clienteId')).not.toBeInTheDocument();
+  });
+});
+
 function Autenticado({ children }: { children: ReactNode }) {
   const { estado } = useSessao();
   return estado.status === 'autenticado' ? children : <p>carregando sessão</p>;

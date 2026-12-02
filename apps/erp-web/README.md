@@ -1780,6 +1780,36 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     `filtrosVendas.test.tsx` (o padrão do período numa data fixa, o caixa, o operador e o vendedor só com `usuarios.ver`,
     a loja de treino, as colunas de lucro e o link da venda pelas permissões).
 
+99. **A tela Vendas geral e o filtro oculto no `<Relatorio>`** (PR "Relatórios do dia a dia", REL-B2; ERP 16.15; README
+    da API › decisão 244; D131, D10, D152; a REL-Q3 na ★(A), padrão até a confirmação do dono). `paginas/relatorios/
+    VendasGeral.tsx` (`/relatorios/vendas-geral`, `relatorios.vendas_geral`; o item do menu Relatórios › Vendas com
+    `pronto: true`) sobre o `<Relatorio>` paginado no servidor. Filtros na ordem da 16.15: o período, as lojas, o caixa
+    (os de `filtrosVendas.tsx`, decisão 98), o Cliente (o `SeletorPessoa` com `pessoas.ver`), "Sem cliente", Agrupado
+    por, Tipo (Vendas/Canceladas, sem "Trocas"), o Vendedor e o Usuário PDV (com `usuarios.ver`, decisão 96), "Sem
+    vendedor", o Produto (o `SeletorProduto` com `produtos.ver`; aceita o combo), a Forma de pagamento (com
+    `formas_pagamento.ver`), "Somente a forma selecionada" (desabilitado sem a forma), a Hora e a loja de treino; os
+    pares que se excluem desabilitam um ao outro. Os 8 cards (Qtd vendas, SubTotal, Acréscimos, Descontos, Total,
+    Markup % e Lucro R$ só com `vendas.ver_lucro`, Ticket médio), as colunas (o número com o link do detalhe da venda
+    só com `vendas.ver`, `LinkVenda`; Custo, Lucro R$ e Lucro % só com `vendas.ver_lucro`, `colunasLucro`; a Data/Hora
+    e o "Cancelada em" **no fuso da loja** da venda, o `lojaFuso` que a API manda, pelo `formatarDataHora(iso, fuso)`,
+    como a Hora do filtro e do agrupado; a data e o motivo no Tipo "Canceladas"), a linha de totais do período e a
+    **nota pelo resultado** (`notaVendasGeral`: a venda que conta e a diferença com a listagem de Vendas, ou, no Tipo
+    "Canceladas", o texto das canceladas; "N vendas sem custo gravado"; "N vendas com custo zero"; o
+    agrupado por forma; a ordem das horas). **Agrupado:** uma linha por grupo com as somas e o botão **Ver vendas**
+    (REL-Q3 ★(A)): troca `agruparPor` para nenhum e grava na URL os `filtros` do grupo que a API manda (inclusive
+    `hora`, `semCliente` e `semVendedor`), numa entrada nova do histórico, então o "Voltar" do navegador volta ao
+    agrupado. Cada visão monta a própria casca (`key`), para a linha de uma não passar pela coluna da outra enquanto a
+    nova página chega. **`<Relatorio>`** ganha o **filtro oculto** que a `<Listagem>` já tinha (`oculto`,
+    `rotuloOculto`): vai à API, não tem campo, aparece acima da tabela com "Remover" (que tira da URL e volta à primeira
+    página) e sai também com Limpar + Filtrar. Aqui ele leva o cliente, o vendedor, o produto e a forma que chegam pelo
+    "Ver vendas" a quem não tem a permissão de ver a lista de onde o filtro é escolhido. Testes: `VendasGeral.test.tsx`
+    (os 8 cards na ordem, com o Total, e os 6 sem `vendas.ver_lucro`, os totais formatados, as colunas de lucro e o
+    link pelas permissões, o Vendedor só com `usuarios.ver`,
+    a nota com o `semCusto` e o `custoZero`, os filtros na URL e na consulta, o "Ver vendas" do grupo "Sem cliente" e
+    do grupo das 02h, o filtro oculto com "Remover", o Tipo "Canceladas" com a nota dele, a Data/Hora no fuso da loja
+    (Manaus), o vazio, o erro e o Exportar pela rota do
+    relatório) e `Relatorio.test.tsx` (o filtro oculto).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois no Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76); "Mostrar

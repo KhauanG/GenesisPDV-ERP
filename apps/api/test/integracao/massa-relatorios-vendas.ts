@@ -106,6 +106,8 @@ export interface ItemMassa {
   origemPreco?: string;
   descontoRateado?: string;
   acrescimoRateado?: string;
+  /** Campos a mais do item no payload (ex.: os `kit_*` do componente de um combo). */
+  extra?: Payload;
 }
 
 export interface PagamentoMassa {
@@ -342,6 +344,7 @@ export async function carregarMassaVendas(
         valor_liquido: dinheiro2(liquido),
         incluido_em: d.finalizadaEm,
         componentes_estoque: [],
+        ...(it.extra ?? {}),
       };
     });
     const subtotal = d.itens.reduce((t, it) => t + Number(it.preco) * it.quantidade, 0);
@@ -487,4 +490,154 @@ export async function carregarMassaVendas(
     aplicar,
     venda,
   };
+}
+
+/** O dia dos dados extras (REL-B2 em diante): fora de 10/11, para não mudar os números da massa comum. */
+export const DIA_EXTRAS = '2026-11-12';
+
+/**
+ * Os números de 12/11/2026 da Loja Centro (os dados extras, `carregarExtrasVendas`), conferidos à mão: o combo (18,00,
+ * custo 10,00), o brinde de custo zero (2,00), a lata sem custo gravado (5,00, fora do custo e do lucro) e o fardo pago
+ * em duas formas (60,00 = 40,00 em dinheiro + 20,00 no PIX, custo 40,00).
+ */
+export const ESPERADO_CENTRO_12_11 = {
+  quantidade: 4,
+  subtotal: '85.00',
+  total: '85.00',
+  /** Só das vendas com custo gravado: 10 + 0 + 40. */
+  custo: '50.00',
+  /** (18 − 10) + (2 − 0) + (60 − 40). */
+  lucro: '30.00',
+  /** 30 ÷ 80 (o total das vendas com custo) × 100. */
+  lucroPct: '37.50',
+  /** 30 ÷ 50 × 100. */
+  markupPct: '60.00',
+  semCusto: 1,
+  custoZero: 1,
+} as const;
+
+export interface ExtrasVendas {
+  /** O "Combo churrasco" (tipo kit): 2 latas + 1 gelo por R$ 18,00. */
+  combo: ProdutoMassa;
+  /** O "Brinde chaveiro": R$ 2,00, custo zero (o caso real do produto sem custo cadastrado e sem baixa). */
+  brinde: ProdutoMassa;
+  vendas: {
+    /** O combo às 05:30 de 12/11 (hora de Brasília), dinheiro; custo 10,00. */
+    combo: VendaMassa;
+    /** O brinde às 06:30, PIX; custo 0,00. */
+    custoZero: VendaMassa;
+    /** 1 lata às 12:00, dinheiro; o `custo_total` apagado depois (o caso defensivo da venda sem custo gravado). */
+    semCusto: VendaMassa;
+    /** 1 fardo às 13:00, 40,00 em dinheiro + 20,00 no PIX; custo 40,00. */
+    mista: VendaMassa;
+  };
+}
+
+/**
+ * Os dados extras dos relatórios de venda (REL-B2 em diante; a regra dos dados extras da massa): na Loja Centro, em
+ * **12/11/2026**, a venda de um combo (o combo nunca é linha própria: os componentes vêm com o `kit_produto_id`), a de
+ * um produto de custo zero, uma venda paga em duas formas e uma venda sem custo gravado — a única exceção ao "só pelo push": o `update vendas set
+ * custo_total = null` (o `tg_vendas_imutavel` permite essa coluna). As horas (05:30 e 06:30) servem à ordem do agrupado
+ * por Hora com o corte de 05:00 e de 06:00.
+ */
+export async function carregarExtrasVendas(
+  amb: Ambiente,
+  emp: EmpresaTeste,
+  tokenAdmin: string,
+  m: MassaVendas,
+): Promise<ExtrasVendas> {
+  const banco = emp.nomeBanco;
+  const auth = { Authorization: `Bearer ${tokenAdmin}` };
+  const unidades = (await amb.http().get('/api/referencias/unidades').set(auth)).body as Array<{
+    id: string;
+    sigla: string;
+  }>;
+  const un = unidades.find((u) => u.sigla === 'UN')!.id;
+  const produto = async (corpo: Payload): Promise<ProdutoMassa> => {
+    const r = await amb
+      .http()
+      .post('/api/produtos')
+      .set(auth)
+      .send({ unidadeId: un, ...corpo });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    return { id: r.body.id as string, codigo: Number(r.body.codigo), nome: corpo.nome as string };
+  };
+  const { lata, gelo } = m.produtos;
+  const combo = await produto({
+    nome: 'Combo churrasco',
+    tipo: 'kit',
+    precoVenda: '18',
+    componentes: [
+      { tipo: 'kit', componenteId: lata.id, quantidade: '2' },
+      { tipo: 'kit', componenteId: gelo.id, quantidade: '1' },
+    ],
+  });
+  const brinde = await produto({ nome: 'Brinde chaveiro', precoVenda: '2', precoCusto: '0' });
+  const posicoes = await consultar<{ id: string; componente_id: string }>(
+    banco,
+    "select id, componente_id from produtos_componentes where produto_id = $1 and tipo = 'kit'",
+    [combo.id],
+  );
+  const posicao = (produtoId: string) => posicoes.find((x) => x.componente_id === produtoId)!.id;
+  const grupo = uuidv7();
+  const doCombo = (componente: string): Payload => ({
+    origem_preco: 'kit_rateio',
+    kit_grupo_id: grupo,
+    kit_produto_id: combo.id,
+    kit_descricao: 'COMBO CHURRASCO',
+    kit_quantidade: '1.000',
+    kit_preco_unitario: '18.0000',
+    kit_componente_id: posicao(componente),
+  });
+  const c = m.pontos.centro;
+  const gravar = async (d: DadosVenda) => {
+    const v = m.venda(c, d);
+    await m.aplicar(c, 'venda.finalizada', v.payload);
+    return v.venda;
+  };
+  // Horas de Brasília (UTC−3): 05:30 = 08:30Z.
+  const vendaCombo = await gravar({
+    dia: DIA_EXTRAS,
+    finalizadaEm: '2026-11-12T08:30:00.000Z',
+    itens: [
+      { produto: lata, quantidade: 2, preco: '4.00', extra: doCombo(lata.id) },
+      { produto: gelo, quantidade: 1, preco: '10.00', extra: doCombo(gelo.id) },
+    ],
+    pagamentos: [{ forma: m.formas.dinheiro, tipo: 'dinheiro', valor: '18.00' }],
+  });
+  const custoZero = await gravar({
+    dia: DIA_EXTRAS,
+    finalizadaEm: '2026-11-12T09:30:00.000Z',
+    itens: [{ produto: brinde, quantidade: 1, preco: '2.00' }],
+    pagamentos: [{ forma: m.formas.pix, tipo: 'pix', valor: '2.00' }],
+  });
+  const semCusto = await gravar({
+    dia: DIA_EXTRAS,
+    finalizadaEm: '2026-11-12T15:00:00.000Z',
+    itens: [{ produto: lata, quantidade: 1, preco: '5.00' }],
+    pagamentos: [{ forma: m.formas.dinheiro, tipo: 'dinheiro', valor: '5.00' }],
+  });
+  const mista = await gravar({
+    dia: DIA_EXTRAS,
+    finalizadaEm: '2026-11-12T16:00:00.000Z',
+    itens: [{ produto: m.produtos.fardo, quantidade: 1, preco: '60.00' }],
+    pagamentos: [
+      { forma: m.formas.dinheiro, tipo: 'dinheiro', valor: '40.00' },
+      { forma: m.formas.pix, tipo: 'pix', valor: '20.00' },
+    ],
+  });
+  // A única exceção ao "só pelo push" (escrita à parte): o caso defensivo da venda sem custo gravado.
+  await consultar(banco, 'update vendas set custo_total = null where id = $1', [semCusto.id]);
+  const custos = await consultar<{ id: string; custo: string | null }>(
+    banco,
+    'select id, custo_total::text as custo from vendas where id = any($1::uuid[])',
+    [[vendaCombo.id, custoZero.id, semCusto.id, mista.id]],
+  );
+  expect(Object.fromEntries(custos.map((r) => [r.id, r.custo]))).toEqual({
+    [vendaCombo.id]: '10.00',
+    [custoZero.id]: '0.00',
+    [semCusto.id]: null,
+    [mista.id]: '40.00',
+  });
+  return { combo, brinde, vendas: { combo: vendaCombo, custoZero, semCusto, mista } };
 }

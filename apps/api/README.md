@@ -8447,6 +8447,83 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      exportação sem as colunas de lucro sem `vendas.ver_lucro`, com elas sem `produtos.ver_custo`, o 403 da loja de fora
      e sem `relatorios.exportar`, o 422 do período e do caixa, e o Produtos geral ainda cortando o custo de cadastro).
 
+244. **Vendas geral: as vendas do período, os cards e o "Agrupado por"** (PR "Relatórios do dia a dia", REL-B2; ERP 16.15;
+     D131, D10; as escolhas na **D152**, padrão aplicado até a confirmação do dono; a REL-Q3 na ★(A), padrão até a
+     confirmação do dono, a resposta vira a D148). Sem migração e sem nada no caixa. `GET /relatorios/vendas-geral`
+     (`relatorios.vendas_geral`) em `src/relatorios/vendas-geral.ts`, sobre as peças comuns da decisão 243.
+     - **shared** (`relatorios-vendas.ts`): `RELATORIO_VENDAS_GERAL`, `filtrosVendasGeralSchema` e
+       `consultaVendasGeralSchema` (os campos comuns mais `operadorId`, `vendedorId`/`semVendedor`,
+       `clienteId`/`semCliente`, `produtoId`, `formaPagamentoId`/`somenteForma`, `hora` 0–23, `tipo` `vendas` |
+       `canceladas` — sem "Trocas", D131 —, `agruparPor` com as 8 opções da 16.15 e `ordenar`), com as regras: os pares
+       que se excluem (o cliente e "Sem cliente", o vendedor e "Sem vendedor": 422), "Somente a forma" exige a forma
+       (422) e a ordenação tem de ser da visão (`ORDENACOES_VENDAS_GERAL` por venda, `…_AGRUPADO` com agrupamento); as
+       respostas `LinhaVendaGeral`, `LinhaGrupoVendaGeral`, `ResumoVendasGeral` e `RespostaVendasGeral` (com
+       `referencias`: o nome do cliente e do produto filtrados, para o seletor reaberto pelo link).
+     - **Visão por venda:** Loja, Caixa, número, Cliente (o cadastrado, o nome da nota ou "Consumidor"), Data/Hora
+       (`finalizada_em`, mostrada **no fuso da loja**, como a Hora do filtro e do agrupado: a linha leva o `lojaFuso`
+       para a tela, e o arquivo desloca o instante com o `naHoraDoFuso` de `comum/exportacao.ts`, que tem a hora de
+       Brasília como a de parede; o "Cancelada em" igual), Usuário (o operador), Itens (`qtd_itens`), SubTotal (`subtotal_bruto`), Desconto
+       (`desconto_itens + desconto_total`), Acréscimo, Custo (o `custo_total` gravado), Total, Lucro R$ (total − custo),
+       Lucro % (lucro ÷ total) e as formas dos pagamentos que contam (`" + "`). Ordem padrão: o dia, a hora e o id; com
+       outra ordenação, o desempate continua crescente pela data.
+     - **Filtros:** Produto = a venda com um item que conta do produto **ou** um componente vendido pelo combo escolhido
+       (`kit_produto_id`; o combo nunca é linha própria), com o total da venda inteira; Forma = a venda com um pagamento
+       que conta da forma, e "Somente a forma" = sem pagamento de outra; Hora = a hora local de `finalizada_em` no fuso
+       da loja (`lojas.fuso_horario`); Cliente/Vendedor/Usuário PDV pelos campos da venda. **Pagamento que conta:** o
+       aprovado; no Tipo "Canceladas", também o estornado pelo cancelamento (senão a venda cancelada não teria forma).
+     - **Agrupado (REL-Q3 ★(A)):** uma linha por grupo com a `chave`, o `rotulo`, a quantidade, as somas e os `filtros`
+       que o "Ver vendas" aplica (Data → `dataInicial` = `dataFinal`; Hora → `hora`; Loja → `lojaIds`; Caixa → a loja e o
+       `numeroCaixa`; Cliente → `clienteId` ou `semCliente`; Vendedor → `vendedorId` ou `semVendedor`; Forma →
+       `formaPagamentoId`). A ordem natural (`grupo:asc`): a data; a hora **a partir do corte em vigor**
+       (`horaDeCorte`/`ordemDaHora`: o da loja com uma loja, o da empresa com nenhuma ou várias); o código da loja; a
+       loja e o número do caixa; o nome do cliente e do vendedor, com "Sem cliente"/"Sem vendedor" por último; o nome
+       da forma. **Por forma de pagamento**, a venda entra em cada forma que usou com a quantidade e o **valor pago
+       nela** (Σ `pv.valor`), e as demais somas vêm nulas, para não contar a venda duas vezes; **com a Forma filtrada,
+       só ela vira grupo** (a venda Dinheiro + PIX com o filtro Dinheiro daria também o grupo PIX, e o "Ver vendas"
+       dele, que põe a forma do grupo no lugar da da tela, listaria todas as vendas com PIX, não as da linha).
+     - **Cards** do período inteiro numa segunda ida: quantidade, subtotal, acréscimos, descontos, total, custo, lucro,
+       lucro %, markup %, ticket médio, `semCusto` (vendas sem `custo_total`) e `custoZero` (com custo zero). O custo e o
+       lucro são só das vendas **com** custo gravado, e o lucro % (lucro ÷ total) e o markup % (lucro ÷ custo) sobre essa
+       mesma base; sem nenhuma venda, zero; com vendas e nenhuma com custo, nulo. No agrupado, o lucro % de cada grupo
+       segue a mesma regra.
+     - **Lucro só com `vendas.ver_lucro`:** sem ela, o custo vira `null` já no SQL (não sai do banco nem para o arquivo),
+       os campos de custo, lucro, lucro %, markup %, `semCusto` e `custoZero` vêm nulos, e ordenar por custo, lucro ou
+       lucro % é 403 (no `prepararVendasGeral`, que roda no pedido e na tarefa, e de novo na montagem da consulta).
+     - **Exportação** (`provedorVendasGeral`, `Relatorio_Vendas_Geral`): a visão escolhida (por venda, com a data e o
+       motivo do cancelamento no Tipo "Canceladas"; ou agrupada, com "Total pago na forma" no agrupado por forma), as
+       colunas de custo e lucro marcadas `lucro: true` e cortadas pelo `semColunasLucro`, o `contar` próprio (as vendas
+       ou os grupos) e o `preparar` com o escopo das lojas, o caixa e a loja inexistente.
+     - **Desempenho** (`pnpm --filter api carga:relatorios-vendas`, 1 ano de uma loja, 182.500 vendas, PostgreSQL 16
+       local, pior de 3): por venda 1ª página 213 ms e última página 740 ms; agrupado por forma 737 ms, por hora
+       485 ms, por cliente 215 ms. Sem índice novo. A carga confere as metas: cada `Caso` tem o `limiteMs` dele (1 s nos
+       casos do Vendas geral com uma loja, o "Pronto" do bloco; 5 s, o critério da Fase 5, nos de todas as lojas e na
+       consulta base) e falha (exit 1) no caso que passa; a última página é a do escopo do caso (com `--lojas=3`, a
+       das vendas das 3 lojas).
+     - **Diferenças registradas:** com a listagem de Vendas (`GET /vendas`), que conta as canceladas na quantidade e soma
+       o `pedido_pendente`: os números conferem com a `GET /vendas?situacao=finalizada`. Com o Nuvem3: o "Agrupado por"
+       mostra o grupo com o botão "Ver vendas" em vez da expansão (REL-Q3); o "Detalhes da venda" é o link para o detalhe
+       que já existe (sem o documento fiscal); o Tipo não tem "Trocas" (D131).
+     Testes: `relatorios-vendas.spec.ts` (os padrões, os booleanos da query, a hora de 0 a 23, o Tipo sem "Trocas", os
+     pares que se excluem, a ordenação por visão, as regras comuns) e `relatorio-vendas-geral.test.ts`, na massa comum
+     mais os **dados extras de 12/11** (`carregarExtrasVendas` em `massa-relatorios-vendas.ts`: o combo, o brinde de
+     custo zero, a venda paga em duas formas e a sem custo gravado; `ESPERADO_CENTRO_12_11`): os cards da Loja Centro em
+     10/11 (4 vendas, 90,00; 5,00; 1,00; 86,00; custo 59,00; lucro 27,00; 31,40%; 45,76%; 21,50) em texto exato, a V5 no
+     dia 10, a V4 só no Tipo "Canceladas" (60,00), os agrupados por forma (Dinheiro 2 / 20,00, PIX 1 / 50,00, Débito
+     1 / 16,00; em 12/11 a venda mista nas duas), hora (a V5 nas 02h depois das outras; o corte de 05:00 e o de 06:00 da
+     loja; o da empresa com várias lojas), cliente ("Cliente Teste" 2 / 66,00 e "Sem cliente" 2 / 20,00), data, loja,
+     caixa e vendedor, com os filtros do "Ver vendas" de cada grupo somando o mesmo que a linha (também no agrupado por
+     forma com a forma filtrada, com e sem "Somente a forma": só o grupo dela); a página 2 (vazia, com o total) da
+     visão por venda e do agrupado; a loja em `America/Manaus` (a Hora do filtro e do grupo, o `lojaFuso` e a Data/hora
+     do CSV na hora dela, e a Loja Centro na de Brasília); o Produto (o Fardo = a
+     V2 com 50,00; o combo e a lata pelo combo), a Forma e o "Somente a forma", a hora, o cliente, o caixa (422 sem uma
+     loja); sem `vendas.ver_lucro` os nulos e o 403 da ordenação; a venda sem custo e a de custo zero; os totais iguais
+     aos da `GET /vendas?situacao=finalizada`; 401, 403 sem a permissão, 403 da loja de fora, 422 da inexistente e do
+     período, a loja de treino fora por padrão; e o CSV com os mesmos números, agrupado, com o motivo do cancelamento,
+     sem as colunas de lucro sem `vendas.ver_lucro`, 403 sem `relatorios.exportar`; e o **só leitura**: a consulta, os
+     agrupados e a exportação não mudam nenhuma tabela do banco da empresa (a contagem e o `xmin` de cada uma) além da
+     partição da auditoria, com a linha `exportar`. `exportacao.spec.ts` cobre o `naHoraDoFuso` (Manaus, Rio Branco,
+     Noronha, o fuso de Brasília e o inválido).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

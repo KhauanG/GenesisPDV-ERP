@@ -279,6 +279,16 @@ export function Relatorio<T>({ config }: { config: ConfigRelatorio<T> }) {
     setRascunho(padroes);
   }
 
+  // Filtros ocultos que estão valendo (vieram pela URL, ex.: o "Ver vendas" de um grupo, e diferem do padrão), como
+  // na `Listagem` (REL-B2): o aviso com "Remover" acima da tabela; saem também com Limpar + Filtrar.
+  const ocultosAtivos = config.filtros.filter(
+    (f) => f.oculto && aplicados[f.campo] && aplicados[f.campo] !== (padroes[f.campo] ?? ''),
+  );
+
+  function removerOculto(campo: string) {
+    atualizarUrl({ [campo]: null, pagina: null, cursor: null });
+  }
+
   async function exportarArquivo(formato: FormatoExportacao) {
     if (!config.exportar) return;
     setExportando(true);
@@ -455,18 +465,42 @@ export function Relatorio<T>({ config }: { config: ConfigRelatorio<T> }) {
             }}
           >
             <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="sm">
-              {config.filtros.map((f) => (
-                <CampoFiltro
-                  key={f.campo}
-                  filtro={f}
-                  valor={rascunho[f.campo] ?? ''}
-                  desabilitado={f.desabilitado?.(rascunho)}
-                  aoMudar={(v) =>
-                    setRascunho((r) => semDesabilitados(config.filtros, { ...r, [f.campo]: v }))
-                  }
-                />
-              ))}
+              {config.filtros
+                .filter((f) => !f.oculto)
+                .map((f) => (
+                  <CampoFiltro
+                    key={f.campo}
+                    filtro={f}
+                    valor={rascunho[f.campo] ?? ''}
+                    desabilitado={f.desabilitado?.(rascunho)}
+                    aoMudar={(v) =>
+                      setRascunho((r) => semDesabilitados(config.filtros, { ...r, [f.campo]: v }))
+                    }
+                  />
+                ))}
             </SimpleGrid>
+            {ocultosAtivos.map((f) => (
+              <Alert
+                key={f.campo}
+                mt="sm"
+                variant="light"
+                color="blue"
+                icon={<IconFilter size={16} />}
+                data-testid={`filtro-oculto-${f.campo}`}
+              >
+                <Group justify="space-between" wrap="nowrap" gap="xs">
+                  <Text size="sm">{f.rotuloOculto ?? `Filtrando por ${f.rotulo.toLowerCase()}`}</Text>
+                  <Button
+                    size="compact-xs"
+                    variant="subtle"
+                    aria-label={`Remover o filtro ${f.rotulo}`}
+                    onClick={() => removerOculto(f.campo)}
+                  >
+                    Remover
+                  </Button>
+                </Group>
+              </Alert>
+            ))}
             <Group justify="flex-end" mt="sm" gap="xs">
               <Button variant="default" onClick={limpar}>
                 Limpar
@@ -507,7 +541,7 @@ export function Relatorio<T>({ config }: { config: ConfigRelatorio<T> }) {
       {dados && (
         <>
           {dados.resumo && dados.resumo.length > 0 && (
-            <SimpleGrid cols={{ base: 1, xs: 2, md: 4 }} spacing="sm">
+            <SimpleGrid cols={{ base: 1, xs: 2, md: 4 }} spacing="sm" data-testid="cards-relatorio">
               {dados.resumo.map((r) => (
                 <Card key={r.rotulo} withBorder padding="sm">
                   <Text size="xs" c="dimmed">
