@@ -21,6 +21,7 @@ import { provedorCatalogoClientes, provedorCatalogoProdutos } from './produtos/e
 import { ExportacaoRelatorios } from './tarefas/exportar-relatorio.js';
 import { provedorEanDuplicado } from './relatorios/ean-duplicado.js';
 import { provedorEstoqueAtual } from './relatorios/estoque-atual.js';
+import { provedorFechamentoCaixa } from './relatorios/fechamento-caixa.js';
 import { provedorHistoricoProdutos } from './relatorios/historico-produtos.js';
 import { provedorMovimentacao } from './relatorios/movimentacao.js';
 import { provedorNcmInvalidos } from './relatorios/ncm-invalidos.js';
@@ -204,10 +205,11 @@ export function criarServicos(config: Configuracao, opcoes: { executadoPor?: str
   exportacoes.registrar(provedorProdutosGeral());
   exportacoes.registrar(provedorNcmInvalidos());
   exportacoes.registrar(provedorHistoricoProdutos());
-  // Os relatórios de venda do PR "Relatórios do dia a dia": o Vendas geral (REL-B2, decisão 244) e os Produtos
-  // vendidos (REL-B3, decisão 245).
+  // Os relatórios de venda do PR "Relatórios do dia a dia": o Vendas geral (REL-B2, decisão 244), os Produtos
+  // vendidos (REL-B3, decisão 245) e o Fechamento de caixa (REL-B4, decisão 246).
   exportacoes.registrar(provedorVendasGeral());
   exportacoes.registrar(provedorProdutosVendidos());
+  exportacoes.registrar(provedorFechamentoCaixa());
   // A exportação do catálogo de ida e volta (F2-B40, decisão 186): produtos e clientes, com o acesso do cadastro.
   exportacoes.registrar(provedorCatalogoProdutos());
   exportacoes.registrar(provedorCatalogoClientes());

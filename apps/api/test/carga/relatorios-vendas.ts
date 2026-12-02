@@ -10,7 +10,9 @@
  * direta. Cada bloco de relatório acrescenta o seu caso pela rota de verdade (`GET /api/relatorios/<chave>`, com a API
  * no mesmo processo e a sessão do Administrador, `rota`) e a sua meta (`limiteMs` do caso; sem ela, `LIMITE_MS`). Critério
  * da Fase 5 (roadmap): **menos de 5 s** para 12 meses de 3 lojas; o REL-B2 acrescenta **menos de 1 s** para 1 ano de
- * uma loja no Vendas geral, e o REL-B3, **menos de 2 s** nos Produtos vendidos. O caso que passa da meta falha a carga (exit 1). Apaga os bancos no fim.
+ * uma loja no Vendas geral, e o REL-B3, **menos de 2 s** nos Produtos vendidos. O REL-B4 gera também as sessões de caixa
+ * (2 por dia por loja, com o fechamento, 3 formas e a conferência em metade delas) e mede o Fechamento de caixa (**menos
+ * de 1 s** com uma loja). O caso que passa da meta falha a carga (exit 1). Apaga os bancos no fim.
  *
  * Opções: `--lojas=1`, `--dias=365`, `--vendas-dia=500`, `--saida=resultado.json`.
  */
@@ -42,6 +44,10 @@ const LIMITE_MS = 5000;
 const LIMITE_UMA_LOJA_VENDAS_GERAL_MS = 1000;
 /** A meta dos Produtos vendidos com uma loja (o "Pronto" do REL-B3: 1 ano de uma loja, menos de 2 s). */
 const LIMITE_UMA_LOJA_PRODUTOS_VENDIDOS_MS = 2000;
+/** A meta do Fechamento de caixa com uma loja (REL-B4: 1 ano de uma loja, menos de 1 s). */
+const LIMITE_UMA_LOJA_FECHAMENTO_CAIXA_MS = 1000;
+/** Sessões de caixa por dia por loja (a troca de turno e o fechamento). */
+const SESSOES_DIA = 2;
 const REPETICOES = 3;
 /** O último dia da massa (fixo: a carga não depende do relógio). */
 const FIM = '2026-11-30';
@@ -138,6 +144,66 @@ async function gerarLoja(
   );
 }
 
+/**
+ * Gera as sessões de caixa de uma loja (REL-B4): um terminal, `SESSOES_DIA` sessões por dia (a primeira com a troca de
+ * turno, a última com o fechamento), cada uma com 3 formas no fechamento (dinheiro com diferença em parte delas) e a
+ * conferência do gerente em metade (dados inventados, por `generate_series`).
+ */
+async function gerarCaixa(c: pg.Client, loja: string, caixa: string, operador: string): Promise<void> {
+  const inicio = diaAntes(DIAS - 1);
+  const terminal = await c.query<{ id: string }>(
+    "insert into terminais (loja_id, caixa_id, status, ativado_em) values ($1, $2, 'ativo', now()) returning id",
+    [loja, caixa],
+  );
+  await c.query(
+    `insert into sessoes_caixa (loja_id, caixa_id, numero_caixa, terminal_id, operador_id, status, dia_operacional,
+                                aberta_em, fechada_em)
+     select $1, $2, 1, $3, $4, 'fechada', d.dia, h.abertura, h.abertura + interval '6 hours'
+       from generate_series(0, $5::int * ${SESSOES_DIA} - 1) n
+       cross join lateral (select ($6::date + (n / ${SESSOES_DIA}))::date as dia) d
+       cross join lateral (select (d.dia + time '08:00' + (n % ${SESSOES_DIA}) * interval '7 hours')
+                                    at time zone 'America/Sao_Paulo' as abertura) h`,
+    [loja, caixa, terminal.rows[0]!.id, operador, DIAS, inicio],
+  );
+  // O fechamento: a última sessão do dia zera; as outras são a troca de turno. O dinheiro tem diferença em 1 de cada 4.
+  await c.query(
+    `insert into fechamentos_caixa (sessao_caixa_id, loja_id, caixa_id, terminal_id, numero_caixa, tipo, zera_caixa,
+                                    usuario_anterior_id, total_calculado, total_digitado, fechamento_cego, ocorrido_em,
+                                    dia_operacional)
+     select s.id, s.loja_id, s.caixa_id, s.terminal_id, 1, t.tipo, t.tipo = 'fechamento', s.operador_id,
+            1500.00, 1500.00 + case when s.n % 4 = 0 then -5.00 else 0 end, true, s.fechada_em, s.dia_operacional
+       from (select s.*, row_number() over (order by s.aberta_em) as n from sessoes_caixa s where s.loja_id = $1) s
+       cross join lateral (select case when s.n % ${SESSOES_DIA} = 0 then 'fechamento' else 'troca_turno' end as tipo) t`,
+    [loja],
+  );
+  const formas = await c.query<{ id: string; tipo_forma: string; nome: string }>(
+    `select distinct on (tipo_forma) id, tipo_forma, descricao as nome from formas_pagamento
+      where tipo_forma in ('dinheiro', 'pix', 'cartao_debito') and excluido_em is null order by tipo_forma, ordem`,
+  );
+  for (const f of formas.rows)
+    await c.query(
+      `insert into fechamentos_caixa_formas (fechamento_id, forma_pagamento_id, descricao_forma, tipo_forma,
+                                             valor_calculado, valor_digitado, quantidade_pagamentos)
+       select f.id, $2, $3, $4, 500.00, 500.00 + case when $5::boolean then f.diferenca else 0 end, 100
+         from fechamentos_caixa f where f.loja_id = $1`,
+      [loja, f.id, f.nome.slice(0, 40), f.tipo_forma, f.tipo_forma === 'dinheiro'],
+    );
+  await c.query(
+    `insert into conferencias_caixa (fechamento_id, conferido_por_id, conferido_em, situacao)
+     select f.id, $2, f.ocorrido_em + interval '1 day', case when f.diferenca = 0 then 'conferida' else 'divergente' end
+       from fechamentos_caixa f where f.loja_id = $1 and extract(day from f.dia_operacional)::int % 2 = 0`,
+    [loja, operador],
+  );
+  await c.query(
+    `insert into conferencias_caixa_formas (conferencia_id, forma_pagamento_id, valor_conferido, diferenca)
+     select cc.id, ff.forma_pagamento_id, ff.valor_digitado, ff.diferenca
+       from conferencias_caixa cc join fechamentos_caixa f on f.id = cc.fechamento_id
+       join fechamentos_caixa_formas ff on ff.fechamento_id = f.id
+      where f.loja_id = $1`,
+    [loja],
+  );
+}
+
 async function principal(): Promise<void> {
   const t0 = Date.now();
   const amb = await criarAmbiente();
@@ -177,13 +243,18 @@ async function principal(): Promise<void> {
         [loja],
       )) as [{ id: string }];
       await gerarLoja(c, { id: loja, codigo: n }, caixa, operador);
+      await gerarCaixa(c, loja, caixa, operador);
       lojas.push(loja);
       console.log(`  loja ${n}: ${(DIAS * VENDAS_DIA).toLocaleString('pt-BR')} vendas`);
     }
-    await c.query('analyze vendas; analyze itens_venda; analyze pagamentos_venda');
-    const contagem = await c.query<{ vendas: number; itens: number; pagamentos: number }>(
+    await c.query(
+      `analyze vendas; analyze itens_venda; analyze pagamentos_venda; analyze sessoes_caixa; analyze fechamentos_caixa;
+       analyze fechamentos_caixa_formas; analyze conferencias_caixa; analyze conferencias_caixa_formas`,
+    );
+    const contagem = await c.query<{ vendas: number; itens: number; pagamentos: number; sessoes: number }>(
       `select (select count(*) from vendas)::int as vendas, (select count(*) from itens_venda)::int as itens,
-              (select count(*) from pagamentos_venda)::int as pagamentos`,
+              (select count(*) from pagamentos_venda)::int as pagamentos,
+              (select count(*) from sessoes_caixa)::int as sessoes`,
     );
     resultado.massa = { ...contagem.rows[0], geracao_s: Math.round((Date.now() - tMassa) / 1000) };
     console.log(`Massa: ${JSON.stringify(resultado.massa)}`);
@@ -256,6 +327,24 @@ async function principal(): Promise<void> {
       tamanho: '50',
     });
     produtosVendidos('não vendidos', { visao: 'nao_vendidos', tamanho: '50' });
+    // REL-B4 (decisão 246): o Fechamento de caixa (a junção com a conferência e a soma das formas, os totais e as sessões
+    // sem fechamento) na primeira página e ordenado pela diferença. A meta: 1 s com uma loja e 5 s com todas.
+    const fechamentoCaixa = (rotulo: string, query: Record<string, string>) => {
+      casos.push({
+        nome: `Fechamento de caixa, ${rotulo}: ${DIAS} dias, uma loja`,
+        rota: '/api/relatorios/fechamento-caixa',
+        query: { ...periodo, lojaIds: lojas[0]!, ...query },
+        limiteMs: LIMITE_UMA_LOJA_FECHAMENTO_CAIXA_MS,
+      });
+      if (LOJAS > 1)
+        casos.push({
+          nome: `Fechamento de caixa, ${rotulo}: ${DIAS} dias, todas as ${LOJAS} lojas`,
+          rota: '/api/relatorios/fechamento-caixa',
+          query: { ...periodo, ...query },
+        });
+    };
+    fechamentoCaixa('1ª página', { tamanho: '50' });
+    fechamentoCaixa('pela diferença', { ordenar: 'diferenca:desc', tamanho: '50' });
 
     const medidas = [];
     for (const caso of casos) {

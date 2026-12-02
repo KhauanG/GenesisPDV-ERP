@@ -8621,6 +8621,68 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      totais do relatório inteiro) e o **custo arredondado só na soma** pelo push real (a "Bala avulsa" sem controle de
      estoque, custo 0,004, em 3 linhas de 1 em 14/11: o custo gravado 0,0040 por item, o relatório 0,01 =
      `custoProdutoRelatorio` dos itens gravados, onde arredondar por item daria 0,00).
+246. **Fechamento de caixa: os fechamentos, as diferenças e o fechamento cego** (PR "Relatórios do dia a dia", REL-B4;
+     ERP 16.7; MD 3.12.4; D131, D10; as escolhas na **D154**, padrão aplicado até a confirmação do dono). Sem migração e
+     sem nada no caixa. `GET /relatorios/fechamento-caixa` (`relatorios.fechamento_caixa`) em
+     `src/relatorios/fechamento-caixa.ts`, sobre as peças comuns da decisão 243 e as da tela de Fechamentos.
+     - **shared** (`relatorios-vendas.ts`): `RELATORIO_FECHAMENTO_CAIXA`, `filtrosFechamentoCaixaSchema` e
+       `consultaFechamentoCaixaSchema` (os campos comuns — período, lojas, treino, caixa com uma loja só — mais
+       `operadorId`, `situacao` (`fechada` = sem conferência, `conferida`, `divergente`; a sessão aberta não é fechamento:
+       422) e `ordenar`), as ordenações (`ORDENACOES_FECHAMENTO_CAIXA`: data, loja e caixa, operador, calculado,
+       digitado e diferença, pelo **valor absoluto**; as que leem o esperado em `…_CEGO`), `LinhaFechamentoCaixa`,
+       `ResumoFechamentoCaixa` e `RespostaFechamentoCaixa` (com `sessoesSemFechamento` e `verEsperado`).
+     - **A extração** (`src/vendas/sessoes-caixa-comum.ts`): o `from` das sessões com o fechamento, a conferência (a
+       soma das formas conferidas) e os usuários (`DE_SESSOES_CAIXA`), as colunas da listagem, o "Somente com diferença"
+       e a `situacaoSessao` saíram do `sessoes-caixa.controller.ts` sem mudar nada: o controller importa as mesmas
+       peças, e os testes da `GET /sessoes-caixa` (`consultas-vendas-caixa.test.ts`) continuam verdes.
+     - **Só as sessões com o fechamento do caixa** (`fechamentos_caixa`), pelo **dia operacional da sessão** (a mesma
+       data da tela 14.9). A aberta e a fechada pela nuvem sem o `caixa.fechado` não têm o que mostrar: contam em
+       `sessoesSemFechamento` (com as mesmas lojas, caixa e operador; sem a situação), para a nota. Colunas: Loja, Caixa,
+       Operador (quem abriu, `sessoes_caixa.operador_id`), Fechado por (`usuario_anterior_id`), Data (dia operacional),
+       Fechado em (`fechamentos_caixa.ocorrido_em`, no fuso da loja na tela e no arquivo), Zera caixa (Sim = fechamento,
+       Não = troca de turno), Valor calculado, Valor digitado, **Diferença** (digitado − calculado, a coluna gerada; a
+       resposta e o arquivo com o sinal, a tela sem ele e com a cor), **Diferença entre formas** (Σ |diferença| das formas
+       do fechamento, só quando passa da do total: −5 no dinheiro e +5 no PIX fecham o total e dão 10) e a conferência do
+       gerente (a situação e o Σ conferido das formas, F3-B9).
+     - **Totais do relatório inteiro:** Σ calculado, Σ digitado, **Σ |diferença| das sessões** (a linha de totais, sob a
+       coluna Diferença), **Σ |diferença| de cada forma de cada sessão** (as formas não se compensam, como na conferência
+       do F3-B9) e o **saldo líquido** Σ diferença (a falta e a sobra se compensam). O saldo e os dois totais de
+       calculado e digitado batem com os `totais` da `GET /sessoes-caixa` das mesmas lojas e período (a sessão sem
+       fechamento soma zero lá).
+     - **Fechamento cego (O3; D154):** o calculado e tudo que o revela exigem, além do relatório, a
+       `fechamentos_caixa.ver` (a mesma de quem vê o esperado na tela de Fechamentos). Sem ela, o **calculado**, a
+       **diferença**, a **diferença entre formas** e o **valor conferido** (com a situação "Conferida", o conferido diria o
+       calculado) saem `null` já do SQL, na linha e nos totais (`calculado`, `diferencaAbsoluta`, `diferencaFormas` e
+       `saldo`), `verEsperado` vem `false`, ordenar pelo calculado ou pela diferença é 403 (no `prepararFechamentoCaixa`,
+       no pedido e na tarefa, e de novo na montagem da consulta), e no arquivo essas quatro colunas saem
+       (`colunasFechamentoCaixa`). Continuam o digitado (o que o operador contou) e a situação da conferência (o estado,
+       sem o número). O Gerente e o Financeiro padrão têm as duas permissões.
+     - **Exportação** (`provedorFechamentoCaixa`, `Relatorio_Fechamento_Caixa`, entidade `fechamentos_caixa`): as mesmas
+       linhas e ordem da tela, a diferença com o sinal (para a conta da planilha somar o saldo), o `contar` próprio e o
+       `preparar` com o escopo das lojas, o caixa, a loja inexistente e a ordenação do fechamento cego.
+     - **Desempenho** (`pnpm --filter api carga:relatorios-vendas`, que agora gera também 2 sessões por dia por loja, com
+       o fechamento, 3 formas e a conferência em metade; 1 ano de uma loja, 730 sessões, PostgreSQL 16 local, pior de 3):
+       primeira página 26 ms, ordenada pela diferença 20 ms (meta do bloco: 1 s com uma loja; 5 s com todas). Sem índice
+       novo.
+     - **Diferenças registradas:** com o Nuvem3, Caixa, Operador, Fechado por, Fechado em, Diferença entre formas e
+       Conferido são novos, e o relatório mostra os totais por forma e o saldo à parte; com a tela de Fechamentos (14.9),
+       o relatório não lista a sessão aberta (só a conta na nota) e soma a diferença sem o sinal na linha de totais (a
+       tela soma com o sinal: é o saldo líquido daqui).
+     Testes: `relatorios-vendas.spec.ts` (os padrões, a situação, as regras comuns, a ordenação e a página) e
+     `relatorio-fechamento-caixa.test.ts`, na massa comum e nos **dados extras do caixa** (`carregarExtrasCaixa` em
+     `massa-relatorios-vendas.ts`, em 14/11, num caixa novo de cada loja pelo push real dos eventos `caixa.aberto` e
+     `caixa.fechado`, com a `novoPonto` da massa: na Loja Centro a falta de 5,00 (500,00 → 495,00), a sobra de 2,00 na
+     troca de turno da "Operadora Caixa" (300,00 → 302,00), o fechamento com −5,00 no dinheiro e +5,00 no PIX
+     (150,00 → 150,00) e a sessão aberta; um fechamento na Loja Bairro e um na loja de treino; e a conferência do gerente
+     pela `POST /sessoes-caixa/:id/conferir`): os totais em texto exato (calculado 950,00, digitado 947,00, Σ |diferença|
+     7,00, Σ por forma 17,00, saldo −3,00, uma sessão sem fechamento), as linhas, a conferida e a divergente com o valor
+     conferido, os totais iguais aos da `GET /sessoes-caixa`, a situação, o dia 10/11 só com a sessão aberta da massa
+     comum, todas as lojas com a de treino fora (e incluída, e só ela, e escolhida), o caixa, o operador (a sessão aberta
+     dele na nota), as ordenações e a página; o fechamento cego (os nulos, o digitado e a situação mantidos, o 403 das
+     duas ordenações); 401, 403 sem o relatório e da loja de fora, 422 da inexistente e do período; o CSV com os mesmos
+     números (a diferença com o sinal, o "Fechado em" na hora da loja), sem as quatro colunas no fechamento cego, 403 sem
+     `relatorios.exportar` e sem o relatório, 422 da loja inexistente; e o "só leitura" (nada gravado além da auditoria
+     `exportar`).
 
 ## O que ainda não foi feito (Fase 0)
 

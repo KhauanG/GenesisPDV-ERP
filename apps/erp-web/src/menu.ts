@@ -338,7 +338,8 @@ export const MENU: GrupoMenu[] = [
       // F2-B32 e F2-B33 (README do ERP › decisões 67 e 68): analítica, sintética, exportação e "Ver movimentação".
       { ...rel('Estoque', 'Movimentação', 'movimentacao-estoque', 'Fase 2'), pronto: true },
       rel('Financeiro', 'Financeiro geral', 'financeiro-geral', 'Fase 5'),
-      rel('Financeiro', 'Fechamento de caixa', 'fechamento-caixa', 'Fase 5'),
+      // REL-B4 (README do ERP › decisão 101): adiantado no PR "Relatórios do dia a dia" (D131, D10).
+      { ...rel('Financeiro', 'Fechamento de caixa', 'fechamento-caixa', 'Fase 5'), pronto: true },
       rel('Financeiro', 'Sangria/Reforço', 'sangria-reforco', 'Fase 5'),
       rel('Vendas', 'Comissão', 'comissao', 'Fase 5'),
       rel('Vendas', 'Evolução (gráfico)', 'evolucao-vendas', 'Fase 5'),

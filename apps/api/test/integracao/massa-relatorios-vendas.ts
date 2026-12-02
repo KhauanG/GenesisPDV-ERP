@@ -27,7 +27,7 @@ import { readFileSync } from 'node:fs';
 import { CONTRATOS_EVENTOS, jcs, respostaPushSchema, type Ativar } from '@genesis/shared';
 import { uuidv7 } from 'uuidv7';
 import { expect } from 'vitest';
-import { consultar, criarLoja, type Ambiente, type EmpresaTeste } from './ambiente.js';
+import { consultar, criarLoja, criarUsuario, type Ambiente, type EmpresaTeste } from './ambiente.js';
 
 const FIXTURES = new URL('../../../../packages/shared/testes/sync/', import.meta.url);
 const fixture = (nome: string) => readFileSync(new URL(nome, FIXTURES), 'utf8');
@@ -96,6 +96,11 @@ export interface MassaVendas {
   aplicar(p: PontoMassa, tipo: keyof typeof CONTRATOS_EVENTOS, payload: Payload): Promise<void>;
   /** Monta uma venda finalizada (o payload do `venda.finalizada`) no ponto; `aplicar` grava. */
   venda(p: PontoMassa, dados: DadosVenda): { payload: Payload; venda: VendaMassa };
+  /**
+   * Um caixa novo ativado na loja (o número seguinte da empresa), **sem** sessão aberta: para os dados extras que abrem
+   * e fecham as próprias sessões (o terminal só tem uma sessão aberta por vez, T11).
+   */
+  novoPonto(loja: string, codigoLoja: number): Promise<PontoMassa>;
 }
 
 export interface ItemMassa {
@@ -489,6 +494,7 @@ export async function carregarMassaVendas(
     vendaTreino,
     aplicar,
     venda,
+    novoPonto,
   };
 }
 
@@ -718,4 +724,213 @@ export async function carregarExtrasProdutos(
   });
   await m.aplicar(c, 'venda.finalizada', v.payload);
   return { marca, categorias: { pai, filha }, longNeck, inativo, insumo, venda: v.venda };
+}
+
+/** O dia dos dados extras do caixa (REL-B4 em diante): fora de 10/11, 12/11 e 13/11. */
+export const DIA_CAIXA = '2026-11-14';
+
+/**
+ * Os totais dos fechamentos de 14/11/2026 da Loja Centro (`carregarExtrasCaixa`), conferidos à mão: a falta de 5,00
+ * (500,00 → 495,00), a sobra de 2,00 na troca de turno (300,00 → 302,00) e o fechamento sem diferença no total com −5,00
+ * no dinheiro e +5,00 no PIX (150,00 → 150,00); mais a sessão aberta, sem fechamento.
+ */
+export const ESPERADO_CAIXA_CENTRO_14_11 = {
+  sessoes: 3,
+  /** 500 + 300 + 150. */
+  calculado: '950.00',
+  /** 495 + 302 + 150. */
+  digitado: '947.00',
+  /** |−5| + |+2| + |0|. */
+  diferencaAbsoluta: '7.00',
+  /** (5 + 0) + 2 + (5 + 5): as formas não se compensam. */
+  diferencaFormas: '17.00',
+  /** −5 + 2 + 0. */
+  saldo: '-3.00',
+  sessoesSemFechamento: 1,
+} as const;
+
+export interface SessaoMassa {
+  id: string;
+  fechamentoId: string | null;
+}
+
+export interface ExtrasCaixa {
+  /** "Operadora Caixa" (perfil Operador de caixa, Loja Centro e Loja Bairro): abre a troca de turno e a aberta. */
+  operadora: string;
+  pontos: { centro: PontoMassa; bairro: PontoMassa; treino: PontoMassa };
+  sessoes: {
+    /** Fechamento da Loja Centro: calculado 500,00 (dinheiro 300,00 + PIX 200,00), digitado 495,00 (falta 5,00). */
+    falta: SessaoMassa;
+    /** Troca de turno (Zera caixa "Não") da operadora: calculado 300,00 em dinheiro, digitado 302,00 (sobra 2,00). */
+    sobra: SessaoMassa;
+    /**
+     * Fechamento: dinheiro 100,00 → 95,00 e PIX 50,00 → 55,00; o total (150,00) sem diferença. Aberta pelo operador da
+     * massa e fechada pela operadora (o "Fechado por" diferente do Operador).
+     */
+    formas: SessaoMassa;
+    /** Aberta pela operadora, sem fechamento (só na nota). */
+    aberta: SessaoMassa;
+    /** Fechamento da Loja Bairro: calculado 100,00, digitado 99,00 (falta 1,00). */
+    bairro: SessaoMassa;
+    /** Loja Bairro, aberta pela operadora e fechada pela nuvem (revogação do terminal) sem o fechamento: só na nota. */
+    forcada: SessaoMassa;
+    /** Fechamento da loja de treino: 50,00 → 50,00 (fora por padrão). */
+    treino: SessaoMassa;
+  };
+}
+
+/** Uma forma do fechamento: a forma, o calculado pelo caixa e o digitado pelo operador. */
+type FormaCaixa = { forma: 'dinheiro' | 'pix'; calculado: string; digitado: string };
+
+const somar = (valores: string[]) => valores.reduce((t, v) => t + Number(v), 0).toFixed(2);
+
+/**
+ * Os dados extras do caixa (REL-B4 em diante; a regra dos dados extras da massa): em **14/11/2026**, num caixa novo de
+ * cada loja (o terminal da massa comum continua com a sessão de 10/11 aberta), as sessões abertas e fechadas pelos
+ * eventos `caixa.aberto` e `caixa.fechado` (o push real), sem venda, mais uma da Loja Bairro fechada pela nuvem (direto
+ * no banco, como a revogação do terminal): os números de 10/11 a 13/11 não mudam.
+ */
+export async function carregarExtrasCaixa(emp: EmpresaTeste, m: MassaVendas): Promise<ExtrasCaixa> {
+  const operadora = await criarUsuario(emp.nomeBanco, {
+    login: 'operadoracaixa',
+    nome: 'Operadora Caixa',
+    perfil: 'operador_caixa',
+    lojas: [m.lojas.centro, m.lojas.bairro],
+  });
+  const pontos = {
+    centro: await m.novoPonto(m.lojas.centro, 1),
+    bairro: await m.novoPonto(m.lojas.bairro, 2),
+    treino: await m.novoPonto(m.lojas.treino, 9),
+  };
+  const formaId = { dinheiro: m.formas.dinheiro, pix: m.formas.pix };
+  const descricao = { dinheiro: 'Dinheiro', pix: 'PIX' };
+
+  async function abrir(p: PontoMassa, operador: string, abertaEm: string): Promise<string> {
+    const id = uuidv7();
+    await m.aplicar(p, 'caixa.aberto', {
+      sessoes_caixa: {
+        id,
+        loja_id: p.loja,
+        caixa_id: p.caixa,
+        numero_caixa: p.numero,
+        terminal_id: p.terminal,
+        operador_id: operador,
+        status: 'aberta',
+        dia_operacional: DIA_CAIXA,
+        aberta_em: abertaEm,
+        abertura_automatica: false,
+        fundo_troco: '0.00',
+        sessao_anterior_id: null,
+        valor_recebido_anterior: null,
+        diferenca_recebimento: null,
+        fechada_em: null,
+      },
+      movimentos_caixa: [],
+      contagem_cedulas: null,
+    });
+    return id;
+  }
+
+  async function fechar(
+    p: PontoMassa,
+    sessao: string,
+    d: { tipo: 'fechamento' | 'troca_turno'; anterior: string; em: string; formas: FormaCaixa[] },
+  ): Promise<SessaoMassa> {
+    const fechamentoId = uuidv7();
+    const digitado = somar(d.formas.map((f) => f.digitado));
+    await m.aplicar(p, 'caixa.fechado', {
+      sessoes_caixa: { id: sessao, status: 'fechada', fechada_em: d.em },
+      fechamentos_caixa: {
+        id: fechamentoId,
+        sessao_caixa_id: sessao,
+        loja_id: p.loja,
+        caixa_id: p.caixa,
+        terminal_id: p.terminal,
+        numero_caixa: p.numero,
+        tipo: d.tipo,
+        zera_caixa: d.tipo === 'fechamento',
+        usuario_anterior_id: d.anterior,
+        usuario_subsequente_id: null,
+        valor_caixa: d.tipo === 'troca_turno' ? digitado : '0.00',
+        total_calculado: somar(d.formas.map((f) => f.calculado)),
+        total_digitado: digitado,
+        justificativa: null,
+        recontagem: false,
+        fechamento_cego: true,
+        ocorrido_em: d.em,
+        dia_operacional: DIA_CAIXA,
+        resumo: { ultima_sequencia_evento: p.seq + 1 },
+      },
+      fechamentos_caixa_formas: d.formas.map((f) => ({
+        id: uuidv7(),
+        fechamento_id: fechamentoId,
+        forma_pagamento_id: formaId[f.forma],
+        descricao_forma: descricao[f.forma],
+        tipo_forma: f.forma,
+        valor_calculado: f.calculado,
+        valor_digitado: f.digitado,
+        quantidade_pagamentos: 1,
+        preenchido_automatico: false,
+        valor_primeira_contagem: null,
+      })),
+      movimentos_caixa: [],
+    });
+    return { id: sessao, fechamentoId };
+  }
+
+  const c = pontos.centro;
+  // Horas de Brasília (UTC−3): 08:00 = 11:00Z.
+  const falta = await fechar(c, await abrir(c, m.operador, '2026-11-14T11:00:00.000Z'), {
+    tipo: 'fechamento',
+    anterior: m.operador,
+    em: '2026-11-14T15:00:00.000Z',
+    formas: [
+      { forma: 'dinheiro', calculado: '300.00', digitado: '295.00' },
+      { forma: 'pix', calculado: '200.00', digitado: '200.00' },
+    ],
+  });
+  const sobra = await fechar(c, await abrir(c, operadora, '2026-11-14T15:05:00.000Z'), {
+    tipo: 'troca_turno',
+    anterior: operadora,
+    em: '2026-11-14T18:00:00.000Z',
+    formas: [{ forma: 'dinheiro', calculado: '300.00', digitado: '302.00' }],
+  });
+  // Aberta pelo operador da massa e fechada pela operadora (quem estava no caixa no fechamento): o "Fechado por"
+  // (`usuario_anterior_id`) difere do Operador (quem abriu a sessão).
+  const formas = await fechar(c, await abrir(c, m.operador, '2026-11-14T18:05:00.000Z'), {
+    tipo: 'fechamento',
+    anterior: operadora,
+    em: '2026-11-14T23:00:00.000Z',
+    formas: [
+      { forma: 'dinheiro', calculado: '100.00', digitado: '95.00' },
+      { forma: 'pix', calculado: '50.00', digitado: '55.00' },
+    ],
+  });
+  const aberta = { id: await abrir(c, operadora, '2026-11-14T23:30:00.000Z'), fechamentoId: null };
+  const b = pontos.bairro;
+  const bairro = await fechar(b, await abrir(b, m.operador, '2026-11-14T12:00:00.000Z'), {
+    tipo: 'fechamento',
+    anterior: m.operador,
+    em: '2026-11-14T20:00:00.000Z',
+    formas: [{ forma: 'dinheiro', calculado: '100.00', digitado: '99.00' }],
+  });
+  // Aberta pela operadora depois do fechamento e fechada pela nuvem sem o `caixa.fechado`, como a revogação do
+  // terminal grava (`terminais/revogacao.ts`: `status = 'fechada'` com o `fechamento_forcado`): fora dos fechamentos,
+  // só na nota.
+  const forcada = { id: await abrir(b, operadora, '2026-11-14T21:00:00.000Z'), fechamentoId: null };
+  await consultar(
+    emp.nomeBanco,
+    `update sessoes_caixa set status = 'fechada', fechada_em = '2026-11-14T22:00:00.000Z',
+            fechamento_forcado = true, fechamento_forcado_motivo = 'revogacao_terminal'
+      where id = $1`,
+    [forcada.id],
+  );
+  const t = pontos.treino;
+  const treino = await fechar(t, await abrir(t, m.operador, '2026-11-14T12:00:00.000Z'), {
+    tipo: 'fechamento',
+    anterior: m.operador,
+    em: '2026-11-14T20:00:00.000Z',
+    formas: [{ forma: 'dinheiro', calculado: '50.00', digitado: '50.00' }],
+  });
+  return { operadora, pontos, sessoes: { falta, sobra, formas, aberta, bairro, forcada, treino } };
 }

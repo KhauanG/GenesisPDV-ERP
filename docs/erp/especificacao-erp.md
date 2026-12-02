@@ -4599,6 +4599,25 @@ tipo de estoque nem a variação, então o link de cada linha do produto abre a 
 | Totais | Total calculado, total digitado, soma das diferenças absolutas e saldo líquido de diferenças |
 | Ação | abrir a sessão (14.9) |
 
+> **[adiantado no PR Relatórios do dia a dia, D131/D10; REL-B4, README da API › decisão 246, README do ERP › decisão 101;
+> escolhas na D154, padrão aplicado até a confirmação do dono]** Só as sessões **com o fechamento do caixa**
+> (fechamento ou troca de turno), pelo **dia operacional da sessão** (a data da 14.9); a aberta e a fechada pela nuvem
+> sem o fechamento ficam fora, contadas na nota ("N sessões abertas ou fechadas pela nuvem sem o fechamento do caixa").
+> Filtros: Data (período, até 366 dias), Lojas (multisseleção; a de treino fora por padrão), Caixa (só com uma loja),
+> Operador (quem abriu a sessão), **Conferência (Novo)** (Não conferida, Conferida, Divergente) e **Ordenado por (Novo)**
+> (Data, Loja e caixa, Operador, Valor calculado, Valor digitado, Diferença — esta pelo valor sem o sinal). Colunas: Loja,
+> Caixa, Operador, **Fechado por (Novo)** (quem estava no caixa no fechamento), Data, **Fechado em (Novo)** (na hora da
+> loja), Zera caixa, Valor calculado, Valor digitado, **Diferença** (digitado − calculado; sem o sinal, vermelho falta e
+> azul sobra; no Excel, com o sinal), **Diferença entre formas (Novo)** (a soma das diferenças de cada forma, só quando
+> passa da do total: R$ 5,00 a menos no dinheiro e R$ 5,00 a mais no PIX fecham o total e dão R$ 10,00), Conferido (a
+> situação da conferência do gerente, 14.9, e o valor conferido) e o link **Abrir** a sessão. Totais do relatório
+> inteiro: total calculado, total digitado, a **soma das diferenças sem o sinal** (na linha de totais, sob a coluna) e,
+> em quadros, a **diferença por forma** (as formas não se compensam) e o **saldo líquido** (com o sinal: a falta e a
+> sobra se compensam). **Fechamento cego (O3):** o valor calculado, as diferenças e o valor conferido exigem também
+> `fechamentos_caixa.ver` (a de quem vê o esperado na 14.9); sem ela, ficam vazios na tela, nos quadros e no Excel, e
+> ordenar por eles é recusado; o link Abrir também exige a permissão. **Diferenças com a 14.9:** a sessão aberta não é
+> listada, e a linha de totais soma a diferença sem o sinal (a 14.9 soma com o sinal, o saldo líquido daqui).
+
 ### 16.8 Sangria/Reforço
 
 **Rota**: `/relatorios/sangria-reforco` · **Permissão**: `relatorios.sangria_reforco`.

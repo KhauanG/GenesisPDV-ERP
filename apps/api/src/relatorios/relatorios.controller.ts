@@ -16,6 +16,7 @@ import {
   consultaEanDuplicadoSchema,
   consultaHistoricoProdutosSchema,
   consultaEstoqueAtualSchema,
+  consultaFechamentoCaixaSchema,
   consultaMovimentacaoEstoqueSchema,
   consultaMovimentacaoSinteticaSchema,
   consultaNcmInvalidosSchema,
@@ -27,6 +28,7 @@ import {
   type DetalheHistoricoProduto,
   type ExportacaoEmTarefa,
   type RespostaEanDuplicado,
+  type RespostaFechamentoCaixa,
   type RespostaHistoricoProdutos,
   type RespostaNcmInvalidos,
   type RespostaProdutosGeral,
@@ -49,6 +51,7 @@ import { ajustarEstoqueDefinir, resumoEfetivacao } from '../estoques/acertos.js'
 import type { Servicos } from '../servicos.js';
 import { paginaEanDuplicado } from './ean-duplicado.js';
 import { LOCALIZACAO_ESTOQUE_ATUAL, paginaEstoqueAtual } from './estoque-atual.js';
+import { paginaFechamentoCaixa } from './fechamento-caixa.js';
 import { detalheHistoricoProduto, paginaHistoricoProdutos } from './historico-produtos.js';
 import { paginaMovimentacao, paginaMovimentacaoSintetica } from './movimentacao.js';
 import { definirNcmEmLote, paginaNcmInvalidos } from './ncm-invalidos.js';
@@ -61,7 +64,8 @@ import { paginaVendasGeral } from './vendas-geral.js';
  * Movimentação de Estoque analítica (16.5; F2-B32, decisão 179) e sintética (F2-B33, decisão 180), o EAN duplicado
  * (MD 3.6.5; F2-B38, decisão 184), o Produtos geral e os NCMs inválidos com o "Definir NCM" em lote (16.1, 16.3;
  * F2-B41, decisão 187), o Histórico de produtos (16.2; F2-B42, decisão 188), o Vendas geral (16.15; REL-B2, decisão
- * 244), os Produtos vendidos (16.13; REL-B3, decisão 245) e a exportação comum (ERP 3.5, 3.6; F2-B29, decisão 177): uma rota para todos os relatórios registrados em
+ * 244), os Produtos vendidos (16.13; REL-B3, decisão 245), o Fechamento de caixa (16.7; REL-B4, decisão 246) e a
+ * exportação comum (ERP 3.5, 3.6; F2-B29, decisão 177): uma rota para todos os relatórios registrados em
  * `ExportacaoRelatorios` (`chave` do provedor). Até `LIMITE_EXPORTACAO` linhas responde o arquivo (`200`); acima,
  * `202` com a tarefa (`ExportacaoEmTarefa`), que o ERP acompanha no ícone Tarefas. A permissão do relatório é
  * conferida pelo provedor; aqui fica a comum.
@@ -253,6 +257,22 @@ export class RelatoriosController {
   ): Promise<RespostaProdutosVendidos> {
     const q = validar(consultaProdutosVendidosSchema, query);
     return this.s.tenancy.cx().consulta((db) => paginaProdutosVendidos(db, sessao, q));
+  }
+
+  /**
+   * Fechamento de caixa (ERP 16.7; REL-B4, decisão 246): os fechamentos e as trocas de turno do período com o total de
+   * linhas, os totais do relatório inteiro e as sessões sem o fechamento do caixa. O esperado do fechamento cego (o
+   * calculado, as diferenças e o conferido) só com `fechamentos_caixa.ver`; as lojas têm de estar entre as permitidas
+   * (403) e existir (422).
+   */
+  @Permissao('relatorios.fechamento_caixa')
+  @Get('fechamento-caixa')
+  async fechamentoCaixa(
+    @Query() query: unknown,
+    @Sessao() sessao: SessaoErp,
+  ): Promise<RespostaFechamentoCaixa> {
+    const q = validar(consultaFechamentoCaixaSchema, query);
+    return this.s.tenancy.cx().consulta((db) => paginaFechamentoCaixa(db, sessao, q));
   }
 
   @Permissao('relatorios.exportar')

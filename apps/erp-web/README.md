@@ -1846,6 +1846,32 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     SubTotal e os centavos do custo) e a do custo pelo resultado; sem `vendas.ver_lucro`, a nota sem os centavos do
     custo; os não vendidos com as colunas deles, sem totais e com os dois campos
     desabilitados; o vazio, o erro e o Exportar pela rota do relatório).
+101. **A tela Fechamento de caixa e a `<Diferenca absoluto>`** (PR "Relatórios do dia a dia", REL-B4; ERP 16.7; README
+    da API › decisão 246; as escolhas na **D154**, padrão aplicado até a confirmação do dono).
+    `paginas/relatorios/FechamentoCaixa.tsx` (`ROTA_FECHAMENTO_CAIXA`), na casca `<Relatorio>`, com a rota em
+    `ExigePermissao permissao="relatorios.fechamento_caixa"` e o item do menu (Relatórios › Financeiro) com
+    `pronto: true`. **Filtros:** os comuns do `useFiltrosVendas` (período, lojas, caixa com uma loja só, Operador com
+    `usuarios.ver`, decisão 96, e a loja de treino no fim), **Conferência** (Não conferida, Conferida, Divergente) e
+    **Ordenado por** (Data, Loja e caixa, Operador em ordem crescente; Valor calculado, Valor digitado e Diferença do
+    maior para o menor; o calculado e a diferença só com `fechamentos_caixa.ver`, porque a API recusa; o link com uma delas,
+    aberto sem a permissão, volta à Data pelo `valorValido`, decisão 100). **Colunas:** Loja
+    (com a marca de treino), Caixa, Operador, Fechado por, Data, Fechado em (no fuso da loja), Zera caixa (Sim/Não),
+    Valor digitado, Conferido (a situação num selo e o valor conferido) e, com `fechamentos_caixa.ver`, Valor calculado,
+    **Diferença** (pela variante nova `<Diferenca absoluto>` de `paginas/vendas/comum.tsx`: o valor **sem o sinal**,
+    vermelho falta e azul sobra, com a dica "Falta"/"Sobra"; o `<Diferenca>` sem ela continua com o sinal, na tela de
+    Fechamentos), Diferença entre formas e o link **Abrir** para a sessão em
+    `/financeiro/fechamentos-caixa/:sessaoId` (fora da impressão). **Quadros:** Fechamentos e Total digitado e, com
+    `fechamentos_caixa.ver`, Total calculado, Soma das diferenças, Diferença por forma e Saldo líquido. **Linha de
+    totais** do relatório inteiro: "Total (N fechamentos)", o digitado e, com a permissão, o calculado e, sob a coluna
+    Diferença, a soma das diferenças sem o sinal. A tela decide o esperado pela permissão e também pelo `verEsperado` da
+    resposta. **Nota pelo resultado** (`notaFechamentoCaixa`): o dia operacional da sessão; com o esperado, como ler a
+    diferença sem o sinal, a linha de totais × o saldo líquido e a diferença entre formas; sem ele, o aviso do
+    fechamento cego; e "N sessões abertas ou fechadas pela nuvem sem o fechamento do caixa ficam fora". Exportação pela
+    API (decisão 246). Testes: `FechamentoCaixa.test.tsx` (as colunas, os quadros, a falta e a sobra sem o sinal e com a
+    dica, a troca de turno, a conferência, o "Fechado em" na hora da loja, o link Abrir, a linha de totais; sem
+    `fechamentos_caixa.ver`, sem as colunas, os quadros, o link e as ordenações do esperado, com a nota do fechamento
+    cego; o link ordenado pela diferença sem a permissão consultado pela data; a nota das sessões sem fechamento; os filtros na URL e na consulta; o vazio, o erro e o Exportar pela rota do
+    relatório) e o `<Diferenca>` com e sem `absoluto`.
 
 ## O que ainda não foi feito (Fase 0)
 

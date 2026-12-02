@@ -24,13 +24,24 @@ import type { FiltroListagem, OpcaoFiltro } from '../../componentes/listagem/Lis
 export const reais = (v: string | null | undefined) =>
   v === null || v === undefined ? '—' : `R$ ${formatarDecimal(Number(v), 2)}`;
 
-/** Valor com sinal em cor: negativo vermelho (falta), positivo azul (sobra), zero neutro. */
-export function Diferenca({ valor }: { valor: string | null }) {
+/**
+ * Valor com sinal em cor: negativo vermelho (falta), positivo azul (sobra), zero neutro. Com `absoluto` (o relatório
+ * Fechamento de caixa, ERP 16.7; REL-B4, decisão 101), o valor **sem** o sinal, com a mesma cor (a cor diz se é falta
+ * ou sobra, e a dica "Falta"/"Sobra"); o uso sem ele não muda.
+ */
+export function Diferenca({ valor, absoluto = false }: { valor: string | null; absoluto?: boolean }) {
   if (valor === null) return <>—</>;
   const n = Number(valor);
+  const texto = absoluto ? reais(valor.replace(/^-/, '')) : reais(valor);
   return (
-    <Text span size="sm" fw={n === 0 ? undefined : 600} c={n < 0 ? 'red' : n > 0 ? 'blue' : undefined}>
-      {reais(valor)}
+    <Text
+      span
+      size="sm"
+      fw={n === 0 ? undefined : 600}
+      c={n < 0 ? 'red' : n > 0 ? 'blue' : undefined}
+      title={absoluto && n !== 0 ? (n < 0 ? 'Falta' : 'Sobra') : undefined}
+    >
+      {texto}
     </Text>
   );
 }

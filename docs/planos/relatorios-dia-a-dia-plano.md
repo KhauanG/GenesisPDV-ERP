@@ -746,6 +746,21 @@ com um uso real.
 - **Pronto:** `GET /api/relatorios/fechamento-caixa` devolve os totais acima; a tela abre pelo menu Relatórios › Financeiro;
   o Excel confere; a tela operacional de Fechamentos continua igual.
 - **Depende de:** REL-B1.
+- [**Feito (REL-B4)** (README da API › decisão 246; README do ERP › decisão 101; ERP 16.7; D154, padrão aplicado até a
+  confirmação do dono): como descrito, com estes desvios e complementos. (1) **A extração** foi para
+  `apps/api/src/vendas/sessoes-caixa-comum.ts` (`DE_SESSOES_CAIXA`, `COLUNAS_SESSOES_CAIXA`,
+  `COM_DIFERENCA_SESSOES_CAIXA`, `situacaoSessao`); o controller importa as mesmas peças. (2) **O fechamento cego
+  esconde também o valor conferido** (com a situação "Conferida", o conferido diria o calculado); a situação e o
+  digitado continuam. No Excel, as colunas do esperado **saem** (o mesmo corte do `semColunasLucro`), em vez de irem
+  vazias. (3) **A ordenação** (`ordenar`, que o plano cita só pelo 403): data, loja e caixa, operador, calculado,
+  digitado e diferença, esta pelo valor absoluto; na tela, o "Ordenado por". (4) **A resposta traz `verEsperado`** e
+  o `lojaFuso` da linha (o "Fechado em" no fuso da loja). (5) **Os totais da massa** ficam em 14/11/2026
+  (`carregarExtrasCaixa`, num caixa novo de cada loja, pela `novoPonto` exposta na massa, porque o terminal da massa
+  comum continua com a sessão de 10/11 aberta): calculado 950,00 (500 + 300 + 150), digitado 947,00, Σ |diferença| 7,00,
+  Σ por forma 17,00, saldo −3,00 e uma sessão sem fechamento; a sessão 1 tem 2 formas (dinheiro com a falta e o PIX
+  certo), e a diferença entre formas dela (5,00) não aparece na linha porque é a mesma do total. (6) **Carga:** a massa
+  de carga ganhou 2 sessões por dia por loja (com o fechamento, 3 formas e a conferência em metade); 1 ano de uma loja,
+  26 ms (meta de 1 s).]
 
 #### REL-B5 – Sangria/Reforço (ERP 16.8; MD 3.12.3)
 - **Tamanho:** M · **Rigor:** completo (soma dinheiro; os cancelados à parte)

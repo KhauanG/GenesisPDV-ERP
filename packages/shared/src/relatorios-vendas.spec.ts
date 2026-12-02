@@ -4,9 +4,11 @@ import {
   camposLojasRelatorio,
   camposPaginaRelatorio,
   camposPeriodoVendas,
+  consultaFechamentoCaixaSchema,
   consultaProdutosVendidosSchema,
   consultaVendasGeralSchema,
   custoProdutoRelatorio,
+  filtrosFechamentoCaixaSchema,
   filtrosVendasComunsSchema,
   filtrosProdutosVendidosSchema,
   filtrosVendasGeralSchema,
@@ -14,6 +16,8 @@ import {
   markupLucroPct,
   MAXIMO_DIAS_RELATORIO_VENDAS,
   MAXIMO_LOJAS_FILTRO,
+  ORDENACOES_FECHAMENTO_CAIXA,
+  ORDENACOES_FECHAMENTO_CAIXA_CEGO,
   percentual,
   regrasFiltrosVendas,
   ticketMedio,
@@ -348,5 +352,51 @@ describe('custo por produto (REL-B3): Σ custo_unitario × quantidade, arredonda
   it('a diferença registrada com o custo da venda: 1,00 em 300 unidades → 0,0033 × 300 = 0,99 (1 centavo)', () => {
     // O push grava o custo da venda (1,00) e o do item dividido pela quantidade com 4 casas (0,0033).
     expect(custoProdutoRelatorio([{ quantidade: '300.000', custoUnitario: '0.0033' }])).toBe('0.99');
+  });
+});
+
+describe('Fechamento de caixa (REL-B4)', () => {
+  const base = { dataInicial: '2026-11-01', dataFinal: '2026-11-30' };
+  const erros = (v: Record<string, unknown>) => {
+    const r = filtrosFechamentoCaixaSchema.safeParse(v);
+    return r.success ? {} : z.flattenError(r.error).fieldErrors;
+  };
+
+  it('os padrões: a loja de treino fora, sem situação, sem ordenação', () => {
+    expect(filtrosFechamentoCaixaSchema.parse(base)).toEqual({ ...base, treino: 'excluir' });
+  });
+
+  it('a situação é uma das três do fechamento (a sessão aberta não entra no relatório)', () => {
+    for (const situacao of ['fechada', 'conferida', 'divergente'])
+      expect(filtrosFechamentoCaixaSchema.parse({ ...base, situacao }).situacao).toBe(situacao);
+    expect(erros({ ...base, situacao: 'aberta' }).situacao).toBeDefined();
+    expect(filtrosFechamentoCaixaSchema.parse({ ...base, situacao: '' }).situacao).toBeUndefined();
+  });
+
+  it('as regras comuns: o período até 366 dias e o caixa só com uma loja', () => {
+    expect(erros({ dataInicial: '2026-01-01', dataFinal: '2027-01-02' }).dataFinal).toBeDefined();
+    expect(erros({ ...base, numeroCaixa: '2' }).numeroCaixa).toBeDefined();
+    expect(erros({ ...base, numeroCaixa: '2', lojaIds: `${id(1)},${id(2)}` }).numeroCaixa).toBeDefined();
+    expect(filtrosFechamentoCaixaSchema.parse({ ...base, numeroCaixa: '2', lojaIds: id(1) })).toMatchObject({
+      numeroCaixa: 2,
+      lojaIds: [id(1)],
+    });
+    expect(erros({ ...base, operadorId: 'nao-e-uuid' }).operadorId).toBeDefined();
+  });
+
+  it('a ordenação: os campos conhecidos; o calculado e a diferença são os do fechamento cego', () => {
+    for (const campo of ORDENACOES_FECHAMENTO_CAIXA)
+      expect(filtrosFechamentoCaixaSchema.parse({ ...base, ordenar: `${campo}:desc` }).ordenar).toBe(
+        `${campo}:desc`,
+      );
+    expect(erros({ ...base, ordenar: 'conferido:asc' }).ordenar).toBeDefined();
+    expect(erros({ ...base, ordenar: 'data' }).ordenar).toBeDefined();
+    expect(erros({ ...base, ordenar: 'data:asc;drop' }).ordenar).toBeDefined();
+    expect(ORDENACOES_FECHAMENTO_CAIXA_CEGO).toEqual(['calculado', 'diferenca']);
+  });
+
+  it('a consulta com a página', () => {
+    expect(consultaFechamentoCaixaSchema.parse(base)).toMatchObject({ pagina: 1, tamanho: 50 });
+    expect(consultaFechamentoCaixaSchema.safeParse({ ...base, tamanho: '1000' }).success).toBe(false);
   });
 });

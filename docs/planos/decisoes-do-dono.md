@@ -573,3 +573,10 @@ uma por bloco, a partir da **D151**, como "padrão aplicado, até a confirmaçã
   regra (no combo, a parte rateada); o custo pelos itens, com o lucro e a margem só dos itens com custo; os totais são da
   lista inteira, sem a quantidade; o Excel leva sempre a lista completa. README da API › decisão 245; README do ERP ›
   decisão 100.
+- **D154 (padrão aplicado)** — Escolhas do REL-B4 (Fechamento de caixa, ERP 16.7): só as sessões com o fechamento do
+  caixa, pelo dia operacional da sessão (a aberta e a fechada pela nuvem sem o fechamento ficam numa nota); a diferença
+  sem o sinal na tela, com a cor (vermelho falta, azul sobra), e com o sinal no Excel; os totais com a soma das
+  diferenças sem o sinal (na linha de totais), a soma das diferenças de cada forma e o saldo líquido (com o sinal); o
+  fechamento cego: o valor calculado, as diferenças e o valor conferido só para quem tem "Fechamento de caixa: ver"
+  (sem ela, aparecem o valor digitado e a situação da conferência); a coluna "Diferença entre formas" só quando as
+  formas erram mais que o total; o link para abrir a sessão. README da API › decisão 246; README do ERP › decisão 101.

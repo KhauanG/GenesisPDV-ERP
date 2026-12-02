@@ -637,3 +637,160 @@ export function custoProdutoRelatorio(
     2,
   );
 }
+
+// ---------------------------------------------------------------- Fechamento de caixa (ERP 16.7; MD 3.12.4; REL-B4)
+
+/** Chave do relatório (rota `GET /relatorios/fechamento-caixa` e a da exportação, `…/exportar`). */
+export const RELATORIO_FECHAMENTO_CAIXA = 'fechamento-caixa';
+
+/**
+ * A situação do fechamento (MD 3.12.4; F3-B9): `fechada` = sem a conferência do gerente; `conferida` e `divergente`
+ * vêm de `conferencias_caixa`. O relatório só tem sessões **com** o fechamento do caixa (a aberta e a fechada pela nuvem
+ * sem o `caixa.fechado` ficam na nota, `sessoesSemFechamento`).
+ */
+export const SITUACOES_FECHAMENTO_CAIXA = ['fechada', 'conferida', 'divergente'] as const;
+export type SituacaoFechamentoCaixa = (typeof SITUACOES_FECHAMENTO_CAIXA)[number];
+export const ROTULOS_SITUACAO_FECHAMENTO_CAIXA: Record<SituacaoFechamentoCaixa, string> = {
+  fechada: 'Não conferida',
+  conferida: 'Conferida',
+  divergente: 'Divergente',
+};
+
+/**
+ * Ordenações (`campo:asc|desc`); o desempate é sempre o dia, a hora do fechamento e a sessão. `diferenca` ordena pelo
+ * valor absoluto (as maiores faltas e sobras juntas).
+ */
+export const ORDENACOES_FECHAMENTO_CAIXA = [
+  'data',
+  'loja',
+  'operador',
+  'calculado',
+  'digitado',
+  'diferenca',
+] as const;
+export type OrdenacaoFechamentoCaixa = (typeof ORDENACOES_FECHAMENTO_CAIXA)[number];
+export const ROTULOS_ORDENACAO_FECHAMENTO_CAIXA: Record<OrdenacaoFechamentoCaixa, string> = {
+  data: 'Data',
+  loja: 'Loja e caixa',
+  operador: 'Operador',
+  calculado: 'Valor calculado',
+  digitado: 'Valor digitado',
+  diferenca: 'Diferença',
+};
+/**
+ * As ordenações que leem o esperado do fechamento cego (O3): exigem `fechamentos_caixa.ver` além do relatório (403 sem
+ * ela), como o valor calculado e as diferenças, que vêm nulos.
+ */
+export const ORDENACOES_FECHAMENTO_CAIXA_CEGO: readonly string[] = ['calculado', 'diferenca'];
+
+const camposFechamentoCaixa = {
+  ...camposPeriodoVendas,
+  ...camposLojasRelatorio,
+  /** Quem abriu a sessão (`sessoes_caixa.operador_id`). */
+  operadorId: uuidOpcionalVendas,
+  situacao: z.preprocess(vazioIndefinido, z.enum(SITUACOES_FECHAMENTO_CAIXA).optional()),
+  /** `campo:asc|desc` de `ORDENACOES_FECHAMENTO_CAIXA` (padrão `data:asc`). */
+  ordenar: z.preprocess(
+    vazioIndefinido,
+    z
+      .string()
+      .regex(/^[a-z_]+:(asc|desc)$/, 'Use campo:asc ou campo:desc')
+      .optional(),
+  ),
+};
+
+type EntradaRegrasFechamentoCaixa = Parameters<typeof regrasFiltrosVendas>[0] & {
+  ordenar?: string | undefined;
+};
+
+/** As regras comuns mais a ordenação conhecida. */
+function regrasFechamentoCaixa(v: EntradaRegrasFechamentoCaixa, ctx: z.RefinementCtx): void {
+  regrasFiltrosVendas(v, ctx);
+  const campo = v.ordenar?.split(':')[0];
+  if (campo && !(ORDENACOES_FECHAMENTO_CAIXA as readonly string[]).includes(campo))
+    ctx.addIssue({
+      code: 'custom',
+      path: ['ordenar'],
+      message: `Use um de: ${ORDENACOES_FECHAMENTO_CAIXA.join(', ')}`,
+    });
+}
+
+/** Os filtros sem a página: os da exportação (`tarefas.parametros` guarda a entrada crua, validada de novo). */
+export const filtrosFechamentoCaixaSchema = z
+  .object(camposFechamentoCaixa)
+  .superRefine(regrasFechamentoCaixa);
+export type FiltrosFechamentoCaixa = z.output<typeof filtrosFechamentoCaixaSchema>;
+
+/** `GET /relatorios/fechamento-caixa`: os filtros e a página. */
+export const consultaFechamentoCaixaSchema = z
+  .object({ ...camposFechamentoCaixa, ...camposPaginaRelatorio })
+  .superRefine(regrasFechamentoCaixa);
+export type ConsultaFechamentoCaixa = z.output<typeof consultaFechamentoCaixaSchema>;
+
+/**
+ * Um fechamento ou troca de turno (uma sessão com `fechamentos_caixa`). Valores em decimal (texto, 2 casas): `diferenca`
+ * = digitado − calculado, **com sinal** (negativo = falta; a tela mostra o valor absoluto com a cor);
+ * `diferencaFormas` = Σ |diferença| das formas, só quando passa da do total (−5 no dinheiro e +5 no PIX somam zero,
+ * mas estão errados). **Fechamento cego (O3):** sem `fechamentos_caixa.ver`, o calculado, as diferenças e o conferido
+ * vêm nulos (o conferido, com a situação, contaria o esperado).
+ */
+export interface LinhaFechamentoCaixa {
+  sessaoId: string;
+  fechamentoId: string;
+  lojaId: string;
+  lojaCodigo: number;
+  lojaNome: string;
+  lojaTreino: boolean;
+  /** O fuso da loja (`lojas.fuso_horario`): o "Fechado em" sai nele, na tela e no arquivo. */
+  lojaFuso: string;
+  numeroCaixa: number;
+  /** Quem abriu a sessão. */
+  operadorNome: string | null;
+  /** Quem estava no caixa no fechamento (`usuario_anterior_id`). */
+  fechadoPorNome: string | null;
+  /** O dia operacional da sessão. */
+  diaOperacional: string;
+  /** `fechamentos_caixa.ocorrido_em` (ISO, UTC). */
+  fechadoEm: string;
+  tipo: 'fechamento' | 'troca_turno';
+  /** Sim = fechamento; Não = troca de turno (a gaveta passa adiante). */
+  zeraCaixa: boolean;
+  valorCalculado: string | null;
+  valorDigitado: string;
+  diferenca: string | null;
+  diferencaFormas: string | null;
+  situacao: SituacaoFechamentoCaixa;
+  /** Σ conferido pelo gerente (F3-B9); nulo sem conferência ou sem `fechamentos_caixa.ver`. */
+  valorConferido: string | null;
+}
+
+/**
+ * Os totais do relatório inteiro (todos os fechamentos com os filtros). `diferencaAbsoluta` = Σ |diferença| das sessões
+ * (a linha de totais, sob a coluna Diferença); `diferencaFormas` = Σ |diferença| de cada forma de cada sessão (as formas
+ * não se compensam, F3-B9); `saldo` = Σ diferença, com sinal (a falta e a sobra se compensam). Sem
+ * `fechamentos_caixa.ver`, os que leem o calculado vêm nulos.
+ */
+export interface ResumoFechamentoCaixa {
+  sessoes: number;
+  calculado: string | null;
+  digitado: string;
+  diferencaAbsoluta: string | null;
+  diferencaFormas: string | null;
+  saldo: string | null;
+}
+
+export interface RespostaFechamentoCaixa {
+  itens: LinhaFechamentoCaixa[];
+  /** O total de fechamentos com os filtros. */
+  total: number;
+  pagina: number;
+  tamanho: number;
+  resumo: ResumoFechamentoCaixa;
+  /**
+   * As sessões do período (com as mesmas lojas, caixa e operador) **sem** o fechamento do caixa: abertas ou fechadas
+   * pela nuvem sem o `caixa.fechado` (para a nota).
+   */
+  sessoesSemFechamento: number;
+  /** Se quem consulta vê o esperado (`fechamentos_caixa.ver`): sem ela, o calculado e as diferenças vêm nulos. */
+  verEsperado: boolean;
+}
