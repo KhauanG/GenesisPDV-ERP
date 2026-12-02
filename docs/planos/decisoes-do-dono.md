@@ -507,4 +507,17 @@ e "A" para a correção do teste intermitente da CI (`c56f0dc`) ir junto com o P
   TEF da Lojas, que é da Fase 6).
 - **D136 = (A)** — A loja usa crediário/caderneta, crédito de funcionário ou boleto: a Fase 4 inclui o crediário na
   nuvem e no caixa (estimativa de cerca de 33 blocos). A D8 e a D9 continuam para o início da Fase 4.
+- **D10 — respondida em 01/12/2026: "1A, 2B e D".**
+  - **D10-1 = (A)** — O PR "Relatórios do dia a dia" leva, nesta ordem: Vendas geral, Produtos vendidos (com os
+    descontos), Fechamento de caixa, Sangria/Reforço, Por forma de pagamento, Evolução (gráfico), Produtos x Clientes e
+    Auditoria. Comissão e Produtos x Vendedor ficam fora até a loja usar vendedor (D28). Recusadas a (B), os 8 mais os dois
+    de vendedor, e a (C), a lista do que ele abre no Nuvem3.
+  - **D10-2 = (B) e (D)** — Faltavam a **Curva ABC** e a **DRE**. A Curva ABC entra como o 9º relatório do PR "Relatórios do
+    dia a dia" (A, B e C por faturamento, por quantidade e por lucro bruto, com o custo já gravado em cada item vendido). A
+    DRE é a D145. Não marcou o Inventário (C) nem Outro (E).
+- **D145** — A DRE (resultado do mês) sai da Fase 8 e entra **depois da Fase 4**, junto do Financeiro geral: as despesas
+  só existem no Genesis com o Contas a Pagar e o plano de contas da Fase 4, e uma DRE antes disso mostraria só o lucro
+  bruto. As datas não mudam: os relatórios do dia a dia ficam por volta de 10/12/2026 e a DRE com o Financeiro geral por
+  volta de 15/01/2027. (Avisada ao dono como "D137" no canal; o número foi corrigido para D145 porque as D137 a D144 já
+  eram os padrões aplicados dos blocos do PR-21.)
 
