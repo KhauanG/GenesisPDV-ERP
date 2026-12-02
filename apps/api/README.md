@@ -8383,6 +8383,70 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      catálogo com `[1, 2]`; a v1 do PDV instalado igual a antes com a v2 anunciada), `versoes-eventos.test.ts` (o
      `/sync/estado` com `venda.finalizada: [1, 2]`).
 
+### Relatórios do dia a dia – PR-REL (API)
+
+243. **A base dos relatórios de venda: as peças comuns, a regra do lucro, o corte do lucro na exportação, a massa e a
+     carga** (PR "Relatórios do dia a dia", REL-B1; ERP 3.5, 16; MD 3.11; D131, D10; plano
+     `docs/planos/relatorios-dia-a-dia-plano.md`). Sem migração, sem rota nova e sem nada no caixa: o bloco deixa prontas as
+     peças que os nove relatórios da D10 usam, para cada um ser só a sua consulta e a sua tela.
+     - **shared** (`relatorios-vendas.ts`): os campos comuns dos filtros — `camposPeriodoVendas` (`dataInicial` e
+       `dataFinal` obrigatórios, pelo dia operacional), `camposLojasRelatorio` (`lojaIds` em lista, `a,b` ou repetido,
+       em minúsculas, a forma que o Postgres devolve, antes de tirar os repetidos, até 200 uuids; `treino` com `excluir` de padrão; `numeroCaixa` de 0 a 999) e
+       `camposPaginaRelatorio` (o `camposPagina` dos relatórios de produto, agora exportado) — e o `regrasFiltrosVendas`
+       (o período até 366 dias e o caixa com **exatamente uma** loja: 422 no `numeroCaixa`), com o
+       `filtrosVendasComunsSchema` que junta tudo. A regra do período saiu da Movimentação para o `conferirPeriodo` de
+       `relatorios.ts` (a Movimentação continua com o mesmo limite e a mesma mensagem, "O período vai até 366 dias"), e a
+       `listaDaQuery` passou a ser exportada. As regras puras em decimal — `percentual`, `lucroPct`, `markupLucroPct`,
+       `ticketMedio` e `variacaoPct` — dão 2 casas (meio para longe do zero) e `null` na divisão por zero ou com um lado
+       nulo; são a conta de referência dos testes (a API calcula em SQL). **Desvio do plano:** o markup ficou
+       `markupLucroPct(lucro, custo)`, porque `precos.ts` já exporta `markupPct(custo, venda)` (o do cadastro, em
+       `number`) e os dois nomes colidiam no `index.ts`.
+     - **API** (`src/relatorios/comum-vendas.ts`): `VENDA_CONTA` (`finalizada` com o dia operacional; o
+       `pedido_pendente`, o `rascunho` e a `cancelada` fora), `ITEM_CONTA` (o não cancelado, com a quantidade inteira: a
+       `quantidade_devolvida` é do F3-B43), `PAGAMENTO_CONTA` (o aprovado), `periodoVendas` (sobre o `dia_operacional`
+       gravado: a venda das 02:30 de 11/11 conta em 10/11; "todas as lojas" não converte nada, cada loja já grava o dia
+       no próprio fuso e com o próprio corte), `condicoesLojas` (a variante de `condicoesLoja` com lista: só SQL, alias
+       `l`; alguma loja fora das permitidas = 403 antes de ler; as escolhidas valem mesmo sendo de treino; sem loja, o
+       `treino` decide, fora por padrão), `garantirLojasExistem` (422 no `lojaIds` com a primeira que não existe,
+       depois do escopo, para não dizer a quem não pode ver se a loja de outro existe; chamado no `preparar` de cada
+       provedor, que roda no pedido e de novo na tarefa, e na rota da tela; a loja **excluída**, de exclusão lógica,
+       existe e vale no filtro, como vale em "Todas as lojas" do `condicoesLojas` e no `lojaId` da listagem de Vendas:
+       estes relatórios são histórico, não retrato do cadastro como o Produtos geral, que recusa a excluída), `garantirCaixaComUmaLoja` (a defensiva do
+       422 do caixa), `horaDeCorte` (a ordem das horas: o corte da loja com **uma** loja escolhida, o da empresa com
+       nenhuma ou várias; `ordemDaHora` põe a hora do corte primeiro), `semLucro` e `semColunasLucro`.
+     - **A regra única do lucro:** pelo custo **gravado**, nunca o atual. Por venda, `total − custo_total` (a conta do
+       detalhe da venda); por produto, Σ `custo_unitario × quantidade` arredondado só na soma (pode diferir do
+       `custo_total` em centavos: os testes que cruzam os dois aceitam até 1 centavo por item). Lucro % = lucro ÷ venda;
+       markup % = lucro ÷ custo. A venda ou o item sem custo gravado (caminho defensivo: o push sempre grava) fica fora
+       da soma do lucro e é contado na nota; o custo zero conta como zero, com o aviso de lucro inflado.
+     - **O corte do lucro na exportação, sem mudar a infraestrutura:** o custo, o lucro, o lucro % e o markup de venda
+       exigem `vendas.ver_lucro` (a 16.15 e o detalhe da venda), não `produtos.ver_custo` (o custo de **cadastro**, que
+       estes relatórios não mostram). Cada provedor marca essas colunas com `lucro: true` (`ColunaVenda`) e as passa pelo
+       `semColunasLucro(colunas, sessao)` dentro do próprio `colunas(sessao, …)`; o `colunasVisiveis` da exportação
+       continua cortando só o `custo: true`. Marcar o lucro de venda com `custo: true` cortaria também de quem tem
+       `vendas.ver_lucro` sem `produtos.ver_custo`.
+     - **Massa comum dos testes** (`test/integracao/massa-relatorios-vendas.ts`): semeada pelo **push real** com a chave
+       do terminal (as fixtures de `packages/shared/testes/sync/`), nunca por insert nas tabelas de venda: a Loja Centro,
+       a Loja Bairro e a de treino (inventadas), a Lata (R$ 5, custo 3), o Fardo (R$ 60, atacado 55, custo 40) e o Gelo
+       (R$ 10, custo 4), o "Cliente Teste" e, em 10/11/2026 na Loja Centro, a V1 (2 latas, dinheiro com troco), a V2 (o
+       fardo no atacado com 5,00 de desconto, PIX), a V3 (3 latas + 1,00 de acréscimo, débito com taxa), a V4 (o fardo,
+       cancelada depois de finalizada) e a V5 (o gelo às 02:30 de 11/11, no dia 10/11): 4 vendas, 86,00, custo 59,00,
+       lucro 27,00 (`ESPERADO_CENTRO_10_11`). Os dados extras de cada bloco ficam em outro dia ou na Loja Bairro.
+     - **Carga** (`test/carga/relatorios-vendas.ts`, `pnpm --filter api carga:relatorios-vendas`, fora do `pnpm test` e
+       do `verificar-local.sh`): num ambiente descartável, 1 ano por loja (182.500 vendas, 912.500 itens e 182.500
+       pagamentos, inventados, por `generate_series` direto nas tabelas: a massa de carga não passa pelo push, que
+       levaria horas) e, com `--lojas=3`, os 12 meses de 3 lojas; mede o pior de 3 repetições de cada caso, com a meta de
+       **5 s** (roadmap › Fase 5), e apaga os bancos no fim. No REL-B1 o caso é a consulta base (os cards de 1 ano pelas
+       peças comuns): **33 ms** numa loja (PostgreSQL 16 local). Cada bloco de relatório acrescenta o seu caso pela rota
+       de verdade.
+     Testes: `relatorios-vendas.spec.ts` do shared (os vetores das regras puras: 0 ÷ 0, negativo, 31,395 → 31,40, meio
+     centavo; os schemas: período invertido, 367 dias, o caixa com duas lojas, `lojaIds` repetido; a Movimentação com a
+     mesma mensagem) e `relatorios-vendas-comum.test.ts` (o `condicoesLojas` com uma, várias, nenhuma, fora das
+     permitidas e a de treino; o 422 da loja inexistente; a hora de corte com uma loja de corte 06:00 e com várias; a
+     massa conferida pela `GET /vendas?situacao=finalizada` da Loja Centro em 10/11; e, por um provedor de teste, a
+     exportação sem as colunas de lucro sem `vendas.ver_lucro`, com elas sem `produtos.ver_custo`, o 403 da loja de fora
+     e sem `relatorios.exportar`, o 422 do período e do caixa, e o Produtos geral ainda cortando o custo de cadastro).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

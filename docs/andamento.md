@@ -72,6 +72,29 @@ _Última atualização: 13/11/2026 (PR-9 juntado na `main` e implantado em 11/11
 | **PR-19 Caixa: atalhos, complementos e preços** | F3-B13..B18 | concluído (#20, juntado em 30/11/2026 com a liberação do dono, merge `91a8b4a`; verificação local completa verde, 9 jobs, 48 min, no head `f80bde7`; matriz de compatibilidade com o `pdv-v0.10.0` e o `pdv-v0.13.0` verde; revisão de segurança do PR inteiro, D63, em duas rodadas, com um revisor por área e o crítico de cobertura: nenhum achado); **em produção** desde 30/11/2026 14:50 UTC (`91a8b4a`, pelo vigia); sem migração da nuvem e sem versão nova do PDV (as migrações EF locais `ComplementosVenda` e `GeladoParcelado` vão às lojas na R3, PDV 0.14.0); D122..D125 decididas pelo dono em 30/11/2026, todas (A) |
 | **PR-20 Caixa: lote, etiqueta e peso** | F3-B19..B22 | concluído (#21, juntado em 01/12/2026 com a liberação do dono, merge `972c006`; verificação local completa verde, 9 jobs, 53 min, no head `fa34050`; matriz de compatibilidade com o `pdv-v0.10.0` e o `pdv-v0.13.0` verde; revisão de segurança do PR inteiro, D63, em duas rodadas (a segunda com a leitura completa do lote no caixa, do lote na nuvem e da trava do peso da balança), com um revisor por área e o crítico de cobertura: nenhum achado confirmado; o único ponto de confiança baixa (aumentar a quantidade da linha de lote vencido sem nova liberação) foi refutado por 2 de 3 céticos e virou pergunta ao dono; sem migração (Drizzle nem EF) e sem versão nova do PDV); **em produção** desde 01/12/2026 14:06 UTC (`972c006`, pelo vigia); a CI da `main` de `972c006` ficou vermelha só no PDV do Windows, num teste intermitente anterior ao PR (`Fts5_corrompida…`, do F2-B36: o `randomblob` dava `SQLITE_NOMEM` em ~4% dos sorteios), corrigido no `c56f0dc` (vai no próximo PR); D126..D128 e D130 decididas pelo dono em 01/12/2026, todas (A) ("1A, 2A, 3A") |
 
+### PR-REL — blocos (Relatórios do dia a dia)
+
+Plano `docs/planos/relatorios-dia-a-dia-plano.md` (REL-B1..REL-B11; D131, D10 = 1A/2B, D145, D135), no branch
+`claude/blissful-cray-cvroui` (a `main` `0380acb` mais os commits só de documentação `ca861b0`, `641f778` e o do plano,
+`288bad8`). As REL-Q1..Q5 foram mandadas ao dono em 02/12/2026 e ainda não têm resposta (viram as D146..D150): cada bloco
+segue a recomendada; as escolhas sem pergunta ficam uma por bloco a partir da D151. Nada fiscal e nada muda no caixa
+(nenhum evento, tabela espelhada ou `Esquema.g.cs` novo). Os portões do PR inteiro (D63, o `verificar-local.sh`
+completo e a carga de 3 lojas) são da sessão principal depois do REL-B11.
+
+| Bloco | Situação |
+|---|---|
+| REL-B1 base dos relatórios de venda (ERP 3.5, 16; MD 3.11; as escolhas na **D151**, padrão aplicado até a confirmação do dono; sem migração, sem rota nova, sem nada no caixa, sem dependência nova): shared — `relatorios-vendas.ts` (os campos comuns `camposPeriodoVendas`, `camposLojasRelatorio`, `camposPaginaRelatorio`, o `regrasFiltrosVendas` com o período até 366 dias e o caixa com uma loja só, e as regras puras `percentual`, `lucroPct`, `markupLucroPct`, `ticketMedio`, `variacaoPct`), o `conferirPeriodo` extraído da Movimentação e a `listaDaQuery`/`camposPagina` exportados; API — `src/relatorios/comum-vendas.ts` (`VENDA_CONTA`, `ITEM_CONTA`, `PAGAMENTO_CONTA`, `periodoVendas`, `condicoesLojas`, `garantirLojasExistem`, `garantirCaixaComUmaLoja`, `horaDeCorte`/`ordemDaHora`, `semLucro`/`semColunasLucro`); a massa comum pelo push real (`massa-relatorios-vendas.ts`) e a carga `pnpm --filter api carga:relatorios-vendas` (consulta base de 1 ano numa loja: 33 ms); ERP — a `nota` e a `paginacao` em função, o `extra` do resultado, o `desabilitado` do `FiltroListagem` e `paginas/relatorios/filtrosVendas.tsx` (README da API › decisão 243; README do ERP › decisão 98) | feito, verificado, aguardando o commit |
+| REL-B2 Vendas geral (ERP 16.15) | a fazer |
+| REL-B3 Produtos vendidos, considerando os descontos (ERP 16.13) | a fazer |
+| REL-B4 Fechamento de caixa (ERP 16.7) | a fazer |
+| REL-B5 Sangria/Reforço (ERP 16.8) | a fazer |
+| REL-B6 Vendas por forma de pagamento, com o gráfico de barras (ERP 16.16) | a fazer |
+| REL-B7 Evolução de vendas, Ano 1 × Ano 2 (ERP 16.10) | a fazer |
+| REL-B8 Produtos x Clientes (ERP 16.11) | a fazer |
+| REL-B9 Tela de Auditoria (ERP 17.3) | a fazer |
+| REL-B10 Curva ABC (ERP 16.17, nova) | a fazer |
+| REL-B11 Menu e documentação comum (enxuto) | a fazer |
+
 ### PR-21 — blocos (Fase 3: caixa, balcão e a release R3)
 
 Plano `docs/planos/fase3-plano.md` › PR-21 (F3-B23..B30; o F3-B30 é a release R3, PDV 0.14.0), no branch

@@ -414,6 +414,135 @@ describe('<Relatorio> paginado no servidor (F2-B30)', () => {
   });
 });
 
+describe('<Relatorio> o mínimo da casca do PR Relatórios do dia a dia (REL-B1)', () => {
+  /** Servidor que devolve 3 linhas e, no `extra`, quantas vendas ficaram sem custo (pelo filtro `semCusto`). */
+  const servidorComExtra = ({ url }: Requisicao): RespostaFalsa | undefined =>
+    url.pathname === '/api/relatorios/teste'
+      ? {
+          corpo: {
+            linhas: [1, 2, 3].map((id) => ({ id, descricao: `Produto ${id}` })),
+            total: 3,
+            extra: { semCusto: Number(url.searchParams.get('semCusto') ?? 0) },
+          },
+        }
+      : undefined;
+
+  it('a nota pelo resultado (com o extra); a nota vazia não aparece', async () => {
+    simularApi(...rotasSessao(), servidorComExtra);
+    const nota = (r: ResultadoRelatorio<LinhaTeste>) => {
+      const n = Number(r.extra?.semCusto ?? 0);
+      return n ? `${n} vendas sem custo gravado: o lucro delas fica de fora.` : null;
+    };
+    const config = configTeste('pagina', {
+      filtros: [{ campo: 'semCusto', rotulo: 'Sem custo', tipo: 'numero' }],
+      nota,
+    });
+    const r = renderizarComSessao(<Relatorio config={config} />, '/relatorios/teste?gerado=1&semCusto=2');
+    expect(await screen.findByTestId('nota-relatorio')).toHaveTextContent(
+      '2 vendas sem custo gravado: o lucro delas fica de fora.',
+    );
+    r.unmount();
+    renderizarComSessao(<Relatorio config={config} />, '/relatorios/teste?gerado=1');
+    expect(await screen.findByText('Produto 3')).toBeInTheDocument();
+    expect(screen.queryByTestId('nota-relatorio')).not.toBeInTheDocument();
+  });
+
+  it('a nota fixa continua valendo', async () => {
+    simularApi(...rotasSessao(), servidorComExtra);
+    renderizarComSessao(
+      <Relatorio config={configTeste('pagina', { nota: 'Saldo recalculado na ordem da data.' })} />,
+      '/relatorios/teste?gerado=1',
+    );
+    expect(await screen.findByTestId('nota-relatorio')).toHaveTextContent(
+      'Saldo recalculado na ordem da data.',
+    );
+  });
+
+  it('a paginação pelos filtros: sem paginação numa visão, por página na outra', async () => {
+    const { chamadas } = simularApi(...rotasSessao(), servidorComExtra);
+    const config = configTeste('pagina', {
+      filtros: [
+        {
+          campo: 'visao',
+          rotulo: 'Visão',
+          tipo: 'selecao',
+          padrao: 'mais',
+          opcoes: [
+            { value: 'mais', label: '30 mais vendidos' },
+            { value: 'todos', label: 'Todos os vendidos' },
+          ],
+        },
+      ],
+      paginacao: (p) => (p.visao === 'mais' ? undefined : 'pagina'),
+    });
+    const r = renderizarComSessao(<Relatorio config={config} />, '/relatorios/teste?gerado=1');
+    expect(await screen.findByText('Produto 3')).toBeInTheDocument();
+    expect(pedidosRelatorio(chamadas).at(-1)).toEqual({ visao: 'mais' });
+    expect(screen.queryByLabelText('Linhas por página')).not.toBeInTheDocument();
+    r.unmount();
+    renderizarComSessao(<Relatorio config={config} />, '/relatorios/teste?gerado=1&visao=todos&pagina=2');
+    expect(await screen.findByText('Produto 3')).toBeInTheDocument();
+    expect(pedidosRelatorio(chamadas).at(-1)).toEqual({ visao: 'todos', pagina: '2', tamanho: '50' });
+    expect(screen.getAllByLabelText('Linhas por página').length).toBeGreaterThan(0);
+  });
+
+  it('o campo desabilitado pelo valor de outro: o valor some ao desabilitar e não vai à API nem à URL', async () => {
+    const usuario = userEvent.setup();
+    const { chamadas } = simularApi(...rotasSessao(), servidorComExtra);
+    const config = configTeste('pagina', {
+      filtros: [
+        { campo: 'lojas', rotulo: 'Lojas (separadas por vírgula)', tipo: 'texto' },
+        {
+          campo: 'numeroCaixa',
+          rotulo: 'Caixa',
+          tipo: 'numero',
+          desabilitado: (v) => (v.lojas ?? '').split(',').filter(Boolean).length !== 1,
+        },
+      ],
+    });
+    const { router } = renderizarComSessao(<Relatorio config={config} />, '/relatorios/teste');
+    const caixa = await screen.findByLabelText('Caixa');
+    expect(caixa).toBeDisabled();
+    await usuario.type(screen.getByLabelText('Lojas (separadas por vírgula)'), 'a');
+    expect(caixa).toBeEnabled();
+    await usuario.type(caixa, '2');
+    expect(caixa).toHaveValue('2');
+    // Duas lojas: desabilita e limpa.
+    await usuario.type(screen.getByLabelText('Lojas (separadas por vírgula)'), ',b');
+    expect(caixa).toBeDisabled();
+    expect(caixa).toHaveValue('');
+    await usuario.click(screen.getByRole('button', { name: 'Filtrar' }));
+    await waitFor(() =>
+      expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual({
+        lojas: 'a,b',
+        gerado: '1',
+      }),
+    );
+    await waitFor(() =>
+      expect(pedidosRelatorio(chamadas).at(-1)).toEqual({ lojas: 'a,b', pagina: '1', tamanho: '50' }),
+    );
+  });
+
+  it('o link antigo com o valor de um campo hoje desabilitado não manda o valor', async () => {
+    const { chamadas } = simularApi(...rotasSessao(), servidorComExtra);
+    const config = configTeste('pagina', {
+      filtros: [
+        { campo: 'lojas', rotulo: 'Lojas', tipo: 'texto' },
+        {
+          campo: 'numeroCaixa',
+          rotulo: 'Caixa',
+          tipo: 'numero',
+          desabilitado: (v) => (v.lojas ?? '').split(',').filter(Boolean).length !== 1,
+        },
+      ],
+    });
+    renderizarComSessao(<Relatorio config={config} />, '/relatorios/teste?gerado=1&lojas=a,b&numeroCaixa=2');
+    expect(await screen.findByText('Produto 3')).toBeInTheDocument();
+    expect(pedidosRelatorio(chamadas).at(-1)).toEqual({ lojas: 'a,b', pagina: '1', tamanho: '50' });
+    expect(screen.getByLabelText('Caixa')).toBeDisabled();
+  });
+});
+
 function Autenticado({ children }: { children: ReactNode }) {
   const { estado } = useSessao();
   return estado.status === 'autenticado' ? children : <p>carregando sessão</p>;

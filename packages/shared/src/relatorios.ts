@@ -201,8 +201,11 @@ function diasEntre(inicial: string, final: string): number {
   return Math.round((Date.parse(`${final}T00:00:00Z`) - Date.parse(`${inicial}T00:00:00Z`)) / 86_400_000);
 }
 
-/** Lista da query (`a,b` ou `?t=a&t=b`), sem vazios nem repetidos. */
-const listaDaQuery = (v: unknown) => {
+/**
+ * Lista da query (`a,b` ou `?t=a&t=b`), sem vazios nem repetidos. Exportada (REL-B1) para os filtros de lojas dos
+ * relatórios de venda (`camposLojasRelatorio`, `relatorios-vendas.ts`).
+ */
+export const listaDaQuery = (v: unknown) => {
   if (v === undefined || v === null || v === '') return undefined;
   const itens = (Array.isArray(v) ? v : String(v).split(',')).map((s) => String(s).trim()).filter(Boolean);
   return itens.length ? [...new Set(itens)] : undefined;
@@ -234,21 +237,34 @@ const camposMovimentacao = {
   documentoNumero: z.preprocess(vazioIndefinido, z.string().trim().max(30).optional()),
 };
 
-function regrasMovimentacao(
-  v: { dataInicial: string; dataFinal: string; documentoTipo?: string; documentoNumero?: string },
+/**
+ * Regra comum do período `dataInicial`..`dataFinal` (`AAAA-MM-DD`, as pontas incluídas): o final não vem antes do
+ * inicial e o período vai até `maximoDias` dias. Os erros ficam no campo `dataFinal`. Extraída da Movimentação (REL-B1)
+ * para os relatórios de venda (`camposPeriodoVendas`), que usam o mesmo limite e a mesma mensagem.
+ */
+export function conferirPeriodo(
+  v: { dataInicial?: string | undefined; dataFinal?: string | undefined },
   ctx: z.RefinementCtx,
+  maximoDias: number = MAXIMO_DIAS_MOVIMENTACAO,
 ): void {
   // As datas inválidas já têm o erro do campo (o zod 4 roda o refinamento mesmo assim).
   const dias =
     dataExiste(v.dataInicial) && dataExiste(v.dataFinal) ? diasEntre(v.dataInicial, v.dataFinal) : 0;
   if (dias < 0)
     ctx.addIssue({ code: 'custom', path: ['dataFinal'], message: 'A data final é anterior à inicial' });
-  else if (dias + 1 > MAXIMO_DIAS_MOVIMENTACAO)
+  else if (dias + 1 > maximoDias)
     ctx.addIssue({
       code: 'custom',
       path: ['dataFinal'],
-      message: `O período vai até ${MAXIMO_DIAS_MOVIMENTACAO} dias`,
+      message: `O período vai até ${maximoDias} dias`,
     });
+}
+
+function regrasMovimentacao(
+  v: { dataInicial: string; dataFinal: string; documentoTipo?: string; documentoNumero?: string },
+  ctx: z.RefinementCtx,
+): void {
+  conferirPeriodo(v, ctx);
   if (v.documentoNumero && !v.documentoTipo)
     ctx.addIssue({ code: 'custom', path: ['documentoTipo'], message: 'Escolha o tipo do documento' });
   else if (v.documentoNumero && !(DOCUMENTOS_COM_NUMERO as readonly string[]).includes(v.documentoTipo ?? ''))

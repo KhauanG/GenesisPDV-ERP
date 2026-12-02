@@ -1756,6 +1756,30 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     foto no caixa (D101) e o limite de 3 suspensas (D15), já decididas, e o resto quando quiser (as chaves do vendedor,
     o limite de valor; `docs/implantacao/roteiro-release-r3.md` › 8).
 
+98. **O mínimo da casca dos relatórios de venda e os filtros comuns** (PR "Relatórios do dia a dia", REL-B1; ERP 3.5, 16;
+    README da API › decisão 243; D131, D10, D151). Nenhuma tela nova neste bloco: ficam prontas as peças que os nove
+    relatórios da D10 usam. **`<Relatorio>`** (`Relatorio.tsx`): a `nota` aceita também uma função do resultado (as
+    notas que dependem dos números, como "N vendas sem custo gravado"; `null`, `false` ou texto vazio = sem nota), o
+    `ResultadoRelatorio` ganha `extra` (os campos da resposta que a página usa para montar a nota; a casca não lê) e a
+    `paginacao` aceita uma função dos filtros aplicados (`undefined` = sem paginação; ex.: os Produtos vendidos sem
+    paginação nas visões de 30 e de 10). A nota fixa e a paginação fixa da Fase 2 continuam iguais. **`FiltroListagem`**
+    (`Listagem.tsx`): `desabilitado(valores)` desabilita o campo pelo valor dos outros filtros, ligado no `<Listagem>` e
+    no `<Relatorio>`: o campo fica cinza e o valor dele some do formulário na hora (`semDesabilitados`), não vai à URL no
+    Filtrar e, num link antigo que ainda o traga, não vai à API; o campo `componente` recebe o `desabilitado` no
+    `renderizar`. **`paginas/relatorios/filtrosVendas.tsx`**: `filtroPeriodo` (`dataInicial`/`dataFinal` do dia
+    operacional, padrão do primeiro dia do mês até hoje, `periodoPadrao`), `filtroLojas` (multisseleção `lojaIds` pelas
+    lojas permitidas, vazio = todas; o padrão é a loja de contexto do cabeçalho quando há uma, como os filtros de loja
+    de sempre, ERP 3.1), `filtroCaixa` (desabilitado sem exatamente uma loja: o número se repete entre as lojas, e a API
+    responde 422), `filtroOperador` e `filtroVendedor` (o vendedor da venda; os dois só com `usuarios.ver`, a regra da
+    listagem de Vendas, decisão 96), o `useFiltrosVendas` que junta tudo na ordem da tela (com a loja de treino do
+    `useFiltroTreino`), `colunasLucro(pode, colunas)` (as colunas de custo e lucro só com `vendas.ver_lucro`; a API
+    manda nulo sem ela) e `LinkVenda` (o número com o link para `/vendas/:id` só com `vendas.ver`). Testes:
+    `Relatorio.test.tsx` (a nota pelo resultado com o `extra` e a vazia que some, a nota fixa, a paginação pelos
+    filtros, o campo desabilitado que perde o valor e não vai à URL nem à API, o link antigo), `Listagem.test.tsx` (o
+    Caixa desabilitado com duas lojas e habilitado com uma, o valor que some, o da URL que não vai à API) e
+    `filtrosVendas.test.tsx` (o padrão do período numa data fixa, o caixa, o operador e o vendedor só com `usuarios.ver`,
+    a loja de treino, as colunas de lucro e o link da venda pelas permissões).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois no Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76); "Mostrar

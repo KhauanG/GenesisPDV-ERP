@@ -88,7 +88,14 @@ export interface FiltroListagem {
     filtro: FiltroListagem;
     valor: string;
     aoMudar: (valor: string) => void;
+    desabilitado?: boolean;
   }) => ReactNode;
+  /**
+   * Campo desabilitado pelo valor dos outros filtros (REL-B1; ex.: o Caixa sem exatamente uma loja escolhida). Recebe
+   * os valores do formulário (ou os da URL); enquanto desabilitado, o campo fica cinza e o valor dele some (não vai à
+   * API nem fica na URL, `semDesabilitados`).
+   */
+  desabilitado?: (valores: Record<string, string>) => boolean;
   /** O valor como aparece nos filtros usados da impressão (padrão: o rótulo da opção, ou o próprio valor). */
   descrever?: (valor: string) => string;
 }
@@ -132,6 +139,25 @@ export interface ConfigListagem<T> {
 }
 
 const TAMANHOS = [...TAMANHOS_PAGINA.map(String), 'todos'] as const;
+
+/**
+ * Os valores sem os dos filtros desabilitados pelos outros (`FiltroListagem.desabilitado`, REL-B1): o do formulário a
+ * cada mudança (o valor some ao desabilitar) e o da URL antes da consulta (um link antigo não manda o valor de um campo
+ * que hoje estaria desabilitado). Devolve o mesmo objeto quando nada muda.
+ */
+export function semDesabilitados(
+  filtros: readonly FiltroListagem[],
+  valores: Record<string, string>,
+): Record<string, string> {
+  let r = valores;
+  for (const f of filtros) {
+    if (f.desabilitado && valores[f.campo] && f.desabilitado(valores)) {
+      if (r === valores) r = { ...valores };
+      r[f.campo] = '';
+    }
+  }
+  return r;
+}
 const features = tableFeatures({ rowSortingFeature });
 
 function lerOrdenacao(valor: string): SortingState {
@@ -169,7 +195,7 @@ export function Listagem<T extends RowData>({
   const filtrosAplicados = useMemo(() => {
     const p: Record<string, string> = {};
     for (const f of config.filtros) p[f.campo] = params.get(f.campo) ?? padroes[f.campo] ?? '';
-    return p;
+    return semDesabilitados(config.filtros, p);
   }, [config.filtros, params, padroes]);
 
   const pagina = Math.max(1, Number(params.get('pagina')) || 1);
@@ -403,7 +429,10 @@ export function Listagem<T extends RowData>({
                     key={f.campo}
                     filtro={f}
                     valor={rascunho[f.campo] ?? ''}
-                    aoMudar={(v) => setRascunho((r) => ({ ...r, [f.campo]: v }))}
+                    desabilitado={f.desabilitado?.(rascunho)}
+                    aoMudar={(v) =>
+                      setRascunho((r) => semDesabilitados(config.filtros, { ...r, [f.campo]: v }))
+                    }
                   />
                 ))}
             </SimpleGrid>
@@ -665,13 +694,16 @@ export function CampoFiltro({
   filtro,
   valor,
   aoMudar,
+  desabilitado = false,
 }: {
   filtro: FiltroListagem;
   valor: string;
   aoMudar: (valor: string) => void;
+  /** Desabilitado pelo valor de outro filtro (`FiltroListagem.desabilitado`). */
+  desabilitado?: boolean;
 }) {
   if (filtro.tipo === 'componente' && filtro.renderizar)
-    return <>{filtro.renderizar({ filtro, valor, aoMudar })}</>;
+    return <>{filtro.renderizar({ filtro, valor, aoMudar, desabilitado })}</>;
   if (filtro.tipo === 'multisselecao') {
     return (
       <MultiSelect
@@ -681,6 +713,7 @@ export function CampoFiltro({
         value={valor ? valor.split(',') : []}
         clearable
         searchable
+        disabled={desabilitado}
         onChange={(v) => aoMudar(v.join(','))}
         comboboxProps={{ withinPortal: true }}
       />
@@ -695,6 +728,7 @@ export function CampoFiltro({
         value={valor || null}
         clearable={!filtro.padrao}
         searchable={(filtro.opcoes?.length ?? 0) > 8}
+        disabled={desabilitado}
         onChange={(v) => aoMudar(v ?? '')}
         comboboxProps={{ withinPortal: true }}
       />
@@ -707,6 +741,7 @@ export function CampoFiltro({
       value={valor}
       inputMode={filtro.tipo === 'numero' ? 'numeric' : undefined}
       type={filtro.tipo === 'data' ? 'date' : undefined}
+      disabled={desabilitado}
       onChange={(e) => aoMudar(e.currentTarget.value)}
     />
   );

@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ProvedorPermissoes } from '../../auth/permissoes';
 import { renderizarRotas } from '../../teste/utilidades';
 import { salvarArquivo } from '../../util/arquivos';
-import { Listagem, type ConfigListagem } from './Listagem';
+import { Listagem, semDesabilitados, type ConfigListagem, type FiltroListagem } from './Listagem';
 
 vi.mock('../../util/arquivos', () => ({ salvarArquivo: vi.fn() }));
 
@@ -30,7 +30,9 @@ function montar({
   permissoes = ['itens.criar'],
   buscar,
   exportar = vi.fn(async () => ({ blob: new Blob(['x']), nome: 'Itens.xlsx' })),
+  filtros,
 }: {
+  filtros?: FiltroListagem[];
   url?: string;
   total?: number;
   permissoes?: string[];
@@ -58,7 +60,7 @@ function montar({
     rotuloNovo: 'Novo item',
     rotaEdicao: (l) => `/itens/${l.id}`,
     chaveLinha: (l) => l.id,
-    filtros: [
+    filtros: filtros ?? [
       { campo: 'nome', rotulo: 'Nome', tipo: 'texto' },
       {
         campo: 'situacao',
@@ -248,5 +250,63 @@ describe('<Listagem>', () => {
       await screen.findByText('Nenhum registro encontrado com os filtros informados.'),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Limpar filtros' })).toBeInTheDocument();
+  });
+});
+
+describe('<Listagem> campo desabilitado por outro filtro (REL-B1)', () => {
+  /** O Caixa só com exatamente uma loja (o número se repete entre as lojas). */
+  const filtros: FiltroListagem[] = [
+    { campo: 'lojas', rotulo: 'Lojas', tipo: 'texto' },
+    {
+      campo: 'numeroCaixa',
+      rotulo: 'Caixa',
+      tipo: 'numero',
+      desabilitado: (v) => (v.lojas ?? '').split(',').filter(Boolean).length !== 1,
+    },
+  ];
+
+  it('desabilitado com duas lojas e habilitado com uma; o valor some ao desabilitar', async () => {
+    const usuario = userEvent.setup();
+    const { fonte, busca } = montar({ filtros });
+    await screen.findByText('Item 1');
+    const caixa = screen.getByLabelText('Caixa');
+    expect(caixa).toBeDisabled();
+    await usuario.type(screen.getByLabelText('Lojas'), 'centro');
+    expect(caixa).toBeEnabled();
+    await usuario.type(caixa, '3');
+    await usuario.type(screen.getByLabelText('Lojas'), '{Enter}');
+    await waitFor(() => expect(busca().get('numeroCaixa')).toBe('3'));
+    expect(fonte).toHaveBeenLastCalledWith(
+      expect.objectContaining({ lojas: 'centro', numeroCaixa: '3' }),
+      expect.anything(),
+    );
+    await usuario.type(screen.getByLabelText('Lojas'), ',bairro');
+    expect(caixa).toBeDisabled();
+    expect(caixa).toHaveValue('');
+    await usuario.type(screen.getByLabelText('Lojas'), '{Enter}');
+    await waitFor(() => expect(busca().get('lojas')).toBe('centro,bairro'));
+    expect(busca().get('numeroCaixa')).toBeNull();
+    expect(fonte.mock.lastCall?.[0]).not.toHaveProperty('numeroCaixa');
+  });
+
+  it('o valor de um campo desabilitado que vem pela URL não vai à API', async () => {
+    const { fonte } = montar({ filtros, url: '/itens?lojas=centro,bairro&numeroCaixa=3' });
+    await screen.findByText('Item 1');
+    expect(fonte.mock.lastCall?.[0]).toEqual({
+      pagina: '1',
+      tamanho: '20',
+      ordenar: 'nome:asc',
+      lojas: 'centro,bairro',
+    });
+    expect(screen.getByLabelText('Caixa')).toBeDisabled();
+  });
+
+  it('semDesabilitados devolve o mesmo objeto quando nada muda', () => {
+    const v = { lojas: 'centro', numeroCaixa: '3' };
+    expect(semDesabilitados(filtros, v)).toBe(v);
+    expect(semDesabilitados(filtros, { lojas: '', numeroCaixa: '3' })).toEqual({
+      lojas: '',
+      numeroCaixa: '',
+    });
   });
 });

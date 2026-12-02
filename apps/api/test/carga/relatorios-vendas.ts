@@ -1,0 +1,246 @@
+/**
+ * Carga dos relatórios de venda (PR "Relatórios do dia a dia", REL-B1; README da API › decisão 243). Fora do CI e do
+ * `verificar-local.sh`: `pnpm --filter api carga:relatorios-vendas`. Num ambiente descartável (`criarAmbiente`), gera
+ * 1 ano de vendas por loja — 500 vendas por dia de 5 itens e 1 pagamento: 182.500 vendas, 912.500 itens e 182.500
+ * pagamentos por loja, tudo inventado, por `generate_series` direto nas tabelas (a massa de carga não passa pelo push,
+ * que levaria horas; a regra "só pelo push" é da massa dos testes) — e, com `--lojas=3`, os 12 meses de 3 lojas.
+ *
+ * Mede cada caso `REPETICOES` vezes e imprime o pior. No REL-B1 o caso é a **consulta base**: os cards do período de
+ * 1 ano pelas peças comuns (`VENDA_CONTA`, `periodoVendas`, `condicoesLojas`), com uma loja e com todas, numa conexão
+ * direta. Cada bloco de relatório acrescenta o seu caso pela rota de verdade (`GET /api/relatorios/<chave>`, com a API
+ * no mesmo processo e a sessão do Administrador, `rota`) e a sua meta. Critério da Fase 5 (roadmap): **menos de 5 s**
+ * para 12 meses de 3 lojas. Apaga os bancos no fim.
+ *
+ * Opções: `--lojas=1`, `--dias=365`, `--vendas-dia=500`, `--saida=resultado.json`.
+ */
+import { writeFileSync } from 'node:fs';
+import { filtrosVendasComunsSchema, type FiltrosVendasComuns } from '@genesis/shared';
+import { sql, type SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
+import type pg from 'pg';
+import type { SessaoErp } from '../../src/auth/auth.service.js';
+import { condicoesLojas, periodoVendas, VENDA_CONTA } from '../../src/relatorios/comum-vendas.js';
+import { conectar, consultar, criarAmbiente, criarLoja } from '../integracao/ambiente.js';
+
+const argumentos = new Map(
+  process.argv.slice(2).map((a) => {
+    const [k, ...v] = a.replace(/^--/, '').split('=');
+    return [k!, v.length ? v.join('=') : 'true'] as const;
+  }),
+);
+const numero = (nome: string, padrao: number) => Number(argumentos.get(nome) ?? padrao);
+const LOJAS = numero('lojas', 1);
+const DIAS = numero('dias', 365);
+const VENDAS_DIA = numero('vendas-dia', 500);
+const ITENS_VENDA = 5;
+const PRODUTOS = 50;
+const SAIDA = argumentos.get('saida');
+const LIMITE_MS = 5000;
+const REPETICOES = 3;
+/** O último dia da massa (fixo: a carga não depende do relógio). */
+const FIM = '2026-11-30';
+
+/** `AAAA-MM-DD` de `FIM` menos `dias` (calendário, UTC). */
+const diaAntes = (dias: number) =>
+  new Date(Date.parse(`${FIM}T00:00:00Z`) - dias * 86_400_000).toISOString().slice(0, 10);
+
+/** Um caso medido: a consulta direta (`consulta`) ou a rota de verdade (`rota` + `query`). */
+interface Caso {
+  nome: string;
+  consulta?: SQL;
+  rota?: string;
+  query?: Record<string, string>;
+}
+
+/** Os cards do período pela consulta base (o que cada relatório de venda soma em cima do `VENDA_CONTA`). */
+function sqlCardsBase(sessao: Pick<SessaoErp, 'lojas'>, f: FiltrosVendasComuns): SQL {
+  return sql`
+    select count(*)::int as quantidade, sum(v.subtotal_bruto)::text as subtotal,
+           sum(v.desconto_itens + v.desconto_total)::text as descontos, sum(v.total)::text as total,
+           sum(v.custo_total)::text as custo, round(sum(v.total) / nullif(count(*), 0), 2)::text as ticket
+      from vendas v join lojas l on l.id = v.loja_id
+     where ${sql.join([VENDA_CONTA, ...periodoVendas(f), ...condicoesLojas(sessao, f)], sql` and `)}`;
+}
+
+/** Gera a massa de uma loja: as vendas, os itens e os pagamentos, por `generate_series` (dados inventados). */
+async function gerarLoja(
+  c: pg.Client,
+  loja: { id: string; codigo: number },
+  caixa: string,
+  operador: string,
+): Promise<void> {
+  const inicio = diaAntes(DIAS - 1);
+  // Item s da venda n: quantidade 1 + (n + s) % 3, preço R$ 10,00 + 0,50 × (s − 1), custo 60% do preço; a venda soma
+  // os 5 itens (subtotal = total, sem desconto) e grava o custo. Hora: das 09:00 às 23:00 de Brasília, espalhadas.
+  await c.query(
+    `insert into vendas (numero, numero_exibicao, loja_id, caixa_id, numero_caixa, tipo, status, operador_id, qtd_itens,
+                         subtotal_bruto, total, custo_total, iniciada_em, finalizada_em, dia_operacional)
+     select n + 1, 'L' || lpad($7::text, 2, '0') || '-C01-' || lpad((n + 1)::text, 6, '0'), $1, $2, 1, 'pdv',
+            'finalizada', $3, ${ITENS_VENDA},
+            x.total, x.total, round(x.total * 0.6, 2), h.instante, h.instante, h.dia
+       from generate_series(0, $4::int - 1) n
+       cross join lateral (select ($5::date + (n / $6::int))::date as dia) d
+       cross join lateral (select (d.dia + time '09:00' + ((n % $6::int) * (14 * 3600.0 / $6::int))::float8 * interval '1 second')
+                                    at time zone 'America/Sao_Paulo' as instante, d.dia) h
+       cross join lateral (select sum((1 + (n + s) % 3) * (10.00 + 0.50 * (s - 1)))::numeric(15, 2) as total
+                             from generate_series(1, ${ITENS_VENDA}) s) x`,
+    [loja.id, caixa, operador, DIAS * VENDAS_DIA, inicio, VENDAS_DIA, loja.codigo],
+  );
+  await c.query(
+    `insert into itens_venda (venda_id, sequencia, produto_id, descricao, unidade, quantidade, preco_tabela, preco_unitario,
+                              valor_bruto, valor_liquido, custo_unitario, incluido_em)
+     select v.id, s, ps.ids[k.n], ps.nomes[k.n], 'UN', q.qtd, q.preco, q.preco, q.qtd * q.preco, q.qtd * q.preco,
+            round(q.preco * 0.6, 4), v.finalizada_em
+       from vendas v
+       cross join (select array_agg(id order by codigo) as ids, array_agg(nome order by codigo) as nomes from produtos) ps
+       cross join generate_series(1, ${ITENS_VENDA}) s
+       cross join lateral (select 1 + ((v.numero * 7 + s) % cardinality(ps.ids))::int as n) k
+       cross join lateral (select (1 + (v.numero - 1 + s) % 3)::numeric(15, 3) as qtd,
+                                  (10.00 + 0.50 * (s - 1))::numeric(15, 4) as preco) q
+      where v.loja_id = $1`,
+    [loja.id],
+  );
+  const formas = await c.query<{ id: string; tipo_forma: string; nome: string }>(
+    `select id, tipo_forma, descricao as nome from formas_pagamento
+      where tipo_forma in ('dinheiro', 'pix', 'cartao_debito') and excluido_em is null order by tipo_forma, ordem`,
+  );
+  const [f0, f1, f2] = [...new Map(formas.rows.map((f) => [f.tipo_forma, f])).values()];
+  await c.query(
+    `insert into pagamentos_venda (venda_id, sequencia, forma_pagamento_id, descricao_forma, meio_pagamento_fiscal, tipo_forma,
+                                   valor, lanca_quitada)
+     select v.id, 1, f.id, f.nome, f.meio, f.tipo_forma, v.total, f.tipo_forma = 'dinheiro'
+       from vendas v
+       join (values (0, $2::uuid, $3, '01', $4), (1, $5::uuid, $6, '17', $7), (2, $8::uuid, $9, '04', $10))
+            as f(n, id, nome, meio, tipo_forma) on f.n = v.numero % 3
+      where v.loja_id = $1`,
+    [
+      loja.id,
+      f0!.id,
+      f0!.nome.slice(0, 40),
+      f0!.tipo_forma,
+      f1!.id,
+      f1!.nome.slice(0, 40),
+      f1!.tipo_forma,
+      f2!.id,
+      f2!.nome.slice(0, 40),
+      f2!.tipo_forma,
+    ],
+  );
+}
+
+async function principal(): Promise<void> {
+  const t0 = Date.now();
+  const amb = await criarAmbiente();
+  const resultado: Record<string, unknown> = { lojas: LOJAS, dias: DIAS, vendas_dia: VENDAS_DIA };
+  let c: pg.Client | null = null;
+  try {
+    const empresa = await amb.criarEmpresa();
+    console.log(`Empresa de carga: ${empresa.nomeBanco}`);
+    const token = await amb.entrar(empresa.codigo, 'admin', empresa.senha);
+    const unidades = (
+      await amb
+        .http()
+        .get('/api/referencias/unidades')
+        .set({ Authorization: `Bearer ${token}` })
+    ).body as Array<{ id: string; sigla: string }>;
+    const un = unidades.find((u) => u.sigla === 'UN')!.id;
+    for (let n = 1; n <= PRODUTOS; n++) {
+      const r = await amb
+        .http()
+        .post('/api/produtos')
+        .set({ Authorization: `Bearer ${token}` })
+        .send({ nome: `Produto de carga ${n}`, unidadeId: un, precoVenda: '10', precoCusto: '6' });
+      if (r.status !== 201) throw new Error(`produto ${n}: ${r.status} ${JSON.stringify(r.body)}`);
+    }
+    const [{ id: operador }] = (await consultar<{ id: string }>(
+      empresa.nomeBanco,
+      "select id from usuarios where login = 'admin'",
+    )) as [{ id: string }];
+    c = await conectar(empresa.nomeBanco);
+    const lojas: string[] = [];
+    const tMassa = Date.now();
+    for (let n = 1; n <= LOJAS; n++) {
+      const loja = await criarLoja(empresa.nomeBanco, n, `Loja de carga ${n}`);
+      const [{ id: caixa }] = (await consultar<{ id: string }>(
+        empresa.nomeBanco,
+        "insert into caixas (loja_id, numero, descricao) values ($1, 1, 'Caixa 01') returning id",
+        [loja],
+      )) as [{ id: string }];
+      await gerarLoja(c, { id: loja, codigo: n }, caixa, operador);
+      lojas.push(loja);
+      console.log(`  loja ${n}: ${(DIAS * VENDAS_DIA).toLocaleString('pt-BR')} vendas`);
+    }
+    await c.query('analyze vendas; analyze itens_venda; analyze pagamentos_venda');
+    const contagem = await c.query<{ vendas: number; itens: number; pagamentos: number }>(
+      `select (select count(*) from vendas)::int as vendas, (select count(*) from itens_venda)::int as itens,
+              (select count(*) from pagamentos_venda)::int as pagamentos`,
+    );
+    resultado.massa = { ...contagem.rows[0], geracao_s: Math.round((Date.now() - tMassa) / 1000) };
+    console.log(`Massa: ${JSON.stringify(resultado.massa)}`);
+
+    const periodo = { dataInicial: diaAntes(DIAS - 1), dataFinal: FIM };
+    const administrador = { lojas: null } as Pick<SessaoErp, 'lojas'>;
+    const casos: Caso[] = [
+      {
+        nome: `Consulta base: cards de ${DIAS} dias, uma loja`,
+        consulta: sqlCardsBase(
+          administrador,
+          filtrosVendasComunsSchema.parse({ ...periodo, lojaIds: lojas[0] }),
+        ),
+      },
+    ];
+    if (LOJAS > 1)
+      casos.push({
+        nome: `Consulta base: cards de ${DIAS} dias, todas as ${LOJAS} lojas`,
+        consulta: sqlCardsBase(administrador, filtrosVendasComunsSchema.parse(periodo)),
+      });
+    // Os blocos de relatório acrescentam aqui os casos pela rota de verdade, ex.:
+    // { nome: 'Vendas geral, 1 ano, todas', rota: '/api/relatorios/vendas-geral', query: { ...periodo, tamanho: '50' } }
+
+    const medidas = [];
+    for (const caso of casos) {
+      const tempos: number[] = [];
+      let linhas = 0;
+      for (let i = 0; i < REPETICOES; i++) {
+        const inicio = performance.now();
+        if (caso.consulta) {
+          const q = new PgDialect().sqlToQuery(caso.consulta);
+          const r = await c.query(q.sql, q.params as unknown[]);
+          linhas = Number((r.rows[0] as { quantidade?: number } | undefined)?.quantidade ?? r.rowCount);
+        } else {
+          const r = await amb
+            .http()
+            .get(caso.rota!)
+            .query(caso.query ?? {})
+            .set({ Authorization: `Bearer ${token}` });
+          if (r.status !== 200) throw new Error(`${caso.nome}: ${r.status} ${JSON.stringify(r.body)}`);
+          linhas = Number(r.body.total ?? r.body.itens?.length ?? 0);
+        }
+        tempos.push(performance.now() - inicio);
+      }
+      const medida = {
+        caso: caso.nome,
+        linhas,
+        ms: tempos.map((t) => Math.round(t)),
+        pior_ms: Math.round(Math.max(...tempos)),
+      };
+      console.log(JSON.stringify(medida));
+      medidas.push(medida);
+      if (medida.pior_ms >= LIMITE_MS)
+        throw new Error(`${caso.nome}: ${medida.pior_ms} ms passou de ${LIMITE_MS} ms`);
+    }
+    Object.assign(resultado, { medidas, total_s: Math.round((Date.now() - t0) / 1000) });
+    if (SAIDA) writeFileSync(SAIDA, JSON.stringify(resultado, null, 2));
+  } finally {
+    await c?.end();
+    await amb.fechar();
+  }
+}
+
+try {
+  await principal();
+} catch (e) {
+  console.error(e);
+  process.exitCode = 1;
+}
+process.exit(process.exitCode ?? 0);

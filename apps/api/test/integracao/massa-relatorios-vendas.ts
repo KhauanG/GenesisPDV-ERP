@@ -1,0 +1,490 @@
+/**
+ * Massa comum dos relatórios de venda (REL-B1; plano "Relatórios do dia a dia" › Padrões › Testes). Tudo inventado.
+ * Semeada pelo **push real** com a chave do terminal (`/sync/ativar` e `/sync/push`, as fixtures de
+ * `packages/shared/testes/sync/` como em `consultas-vendas-caixa.test.ts`), nunca por insert direto nas tabelas de
+ * venda. O custo de cada item é o que o push grava (sem saldo no estoque, o `preco_custo` do cadastro, SYNC 10.2).
+ *
+ * Lojas: "Loja Centro" (código 1), "Loja Bairro" (2) e a "Loja Treino" (9, marcada como treino). Produtos, todos em UN:
+ * "Lata 350 ml" (R$ 5,00, custo 3,00), "Fardo 12 latas" (R$ 60,00, atacado R$ 55,00, custo 40,00) e "Gelo 5 kg"
+ * (R$ 10,00, custo 4,00); o cliente cadastrado "Cliente Teste" (CPF de teste). Na Loja Centro, dia operacional
+ * **10/11/2026** (`ESPERADO_CENTRO_10_11`, conferido à mão):
+ * - **V1:** 2 Latas a 5,00 = 10,00; sem cliente; dinheiro, recebido 20,00, troco 10,00; custo 6,00;
+ * - **V2:** 1 Fardo no atacado (`preco_tabela` 55,00) = 55,00, desconto no total 5,00 = 50,00; Cliente Teste; PIX;
+ *   custo 40,00;
+ * - **V3:** 3 Latas = 15,00 + acréscimo 1,00 = 16,00; Cliente Teste; débito com taxa 1,99%; custo 9,00;
+ * - **V4:** 1 Fardo a 60,00 em dinheiro, **cancelada** depois de finalizada (forma A, dinheiro não devolvido);
+ * - **V5:** 1 Gelo 10,00 às **02:30 de 11/11** (hora de Brasília), dia operacional 10/11; dinheiro; custo 4,00;
+ * - mais 1 Lata (5,00) na Loja Bairro e 1 Gelo (10,00) na loja de treino, no mesmo dia, que não podem aparecer nos
+ *   casos com a Loja Centro.
+ *
+ * **Regra dos dados extras:** o que cada bloco acrescenta (a venda sem custo, o produto de custo zero, o combo, as
+ * sessões e os movimentos…) fica em **outro dia** (ex.: 12/11/2026) ou na Loja Bairro e **não muda** os números de
+ * 10/11 da Loja Centro. A única exceção ao "só pelo push" é o `update vendas set custo_total = null` do caso sem custo
+ * (o `tg_vendas_imutavel` permite essa coluna), escrito à parte por quem precisar.
+ */
+import { createHash, generateKeyPairSync, type KeyObject } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { CONTRATOS_EVENTOS, jcs, respostaPushSchema, type Ativar } from '@genesis/shared';
+import { uuidv7 } from 'uuidv7';
+import { expect } from 'vitest';
+import { consultar, criarLoja, type Ambiente, type EmpresaTeste } from './ambiente.js';
+
+const FIXTURES = new URL('../../../../packages/shared/testes/sync/', import.meta.url);
+const fixture = (nome: string) => readFileSync(new URL(nome, FIXTURES), 'utf8');
+const ATIVAR = JSON.parse(fixture('ativar.requisicao.json')) as Ativar;
+
+/** O dia operacional da massa. */
+export const DIA_MASSA = '2026-11-10';
+
+/** Os números de 10/11/2026 da Loja Centro (V1, V2, V3 e V5; a V4 cancelada fora), conferidos à mão. */
+export const ESPERADO_CENTRO_10_11 = {
+  quantidade: 4,
+  subtotalBruto: '90.00',
+  descontos: '5.00',
+  acrescimos: '1.00',
+  total: '86.00',
+  custo: '59.00',
+  lucro: '27.00',
+  /** 27 ÷ 86 × 100 = 31,3953… */
+  lucroPct: '31.40',
+  /** 27 ÷ 59 × 100 = 45,7627… */
+  markupPct: '45.76',
+  /** 86 ÷ 4. */
+  ticketMedio: '21.50',
+  canceladas: 1,
+  totalCanceladas: '60.00',
+} as const;
+
+type Payload = Record<string, unknown>;
+
+export interface PontoMassa {
+  loja: string;
+  codigoLoja: number;
+  caixa: string;
+  numero: number;
+  terminal: string;
+  token: string;
+  seq: number;
+  venda: number;
+  sessao: string;
+  ids: Record<string, string>;
+}
+
+export interface ProdutoMassa {
+  id: string;
+  codigo: number;
+  nome: string;
+}
+
+export interface VendaMassa {
+  id: string;
+  numeroExibicao: string;
+  pagamentos: string[];
+}
+
+export interface MassaVendas {
+  operador: string;
+  lojas: { centro: string; bairro: string; treino: string };
+  pontos: { centro: PontoMassa; bairro: PontoMassa; treino: PontoMassa };
+  produtos: { lata: ProdutoMassa; fardo: ProdutoMassa; gelo: ProdutoMassa };
+  cliente: { id: string; codigo: number };
+  formas: { dinheiro: string; pix: string; debito: string };
+  vendas: { v1: VendaMassa; v2: VendaMassa; v3: VendaMassa; v4: VendaMassa; v5: VendaMassa };
+  vendaBairro: VendaMassa;
+  vendaTreino: VendaMassa;
+  /** Aplica um evento pelo push real no caixa do ponto (para os dados extras de cada bloco). */
+  aplicar(p: PontoMassa, tipo: keyof typeof CONTRATOS_EVENTOS, payload: Payload): Promise<void>;
+  /** Monta uma venda finalizada (o payload do `venda.finalizada`) no ponto; `aplicar` grava. */
+  venda(p: PontoMassa, dados: DadosVenda): { payload: Payload; venda: VendaMassa };
+}
+
+export interface ItemMassa {
+  produto: ProdutoMassa;
+  quantidade: number;
+  /** O preço da regra (`preco_tabela`) e o cobrado (`preco_unitario`), em R$ com 2 casas. */
+  preco: string;
+  origemPreco?: string;
+  descontoRateado?: string;
+  acrescimoRateado?: string;
+}
+
+export interface PagamentoMassa {
+  forma: string;
+  tipo: 'dinheiro' | 'pix' | 'cartao_debito';
+  valor: string;
+  valorRecebido?: string;
+  troco?: string;
+  taxaPct?: string;
+}
+
+export interface DadosVenda {
+  dia: string;
+  /** `finalizada_em` (ISO, UTC). */
+  finalizadaEm: string;
+  itens: ItemMassa[];
+  pagamentos: PagamentoMassa[];
+  clienteId?: string | null;
+  descontoTotal?: string;
+  acrescimoTotal?: string;
+}
+
+const spki = (k: KeyObject) => k.export({ type: 'spki', format: 'der' }).toString('base64');
+const MEIO_FISCAL: Record<PagamentoMassa['tipo'], string> = {
+  dinheiro: '01',
+  pix: '17',
+  cartao_debito: '04',
+};
+const DESCRICAO_FORMA: Record<PagamentoMassa['tipo'], string> = {
+  dinheiro: 'Dinheiro',
+  pix: 'PIX',
+  cartao_debito: 'Cartão de débito',
+};
+const dinheiro2 = (n: number) => n.toFixed(2);
+
+function cabecalhos(tk?: string) {
+  return {
+    ...(tk ? { Authorization: `Bearer ${tk}` } : {}),
+    'X-Genesis-Protocolo': '1',
+    'X-Genesis-App-Versao': '1.0.0',
+    'X-Genesis-Plataforma': 'windows_x64',
+    'X-Requisicao-Id': uuidv7(),
+    'X-Genesis-Hora-Local': new Date().toISOString(),
+    'X-Genesis-Id-Hardware': ATIVAR.maquina.id_hardware,
+  };
+}
+
+/**
+ * Carrega a massa comum numa empresa de teste nova (as lojas, os produtos, o cliente, um caixa ativado por loja, a
+ * sessão aberta pela fixture e as vendas de 10/11/2026). `tokenAdmin` é o do `admin` da empresa.
+ */
+export async function carregarMassaVendas(
+  amb: Ambiente,
+  emp: EmpresaTeste,
+  tokenAdmin: string,
+): Promise<MassaVendas> {
+  const banco = emp.nomeBanco;
+  const centro = await criarLoja(banco, 1, 'Loja Centro');
+  const bairro = await criarLoja(banco, 2, 'Loja Bairro');
+  const treino = await criarLoja(banco, 9, 'Loja Treino');
+  await consultar(banco, 'update lojas set treino = true where id = $1', [treino]);
+  const [{ id: operador }] = (await consultar<{ id: string }>(
+    banco,
+    "select id from usuarios where login = 'admin'",
+  )) as [{ id: string }];
+  const forma = async (tipo: string) =>
+    (
+      (await consultar<{ id: string }>(
+        banco,
+        'select id from formas_pagamento where tipo_forma = $1 and excluido_em is null order by ordem limit 1',
+        [tipo],
+      )) as [{ id: string }]
+    )[0].id;
+  const formas = {
+    dinheiro: await forma('dinheiro'),
+    pix: await forma('pix'),
+    debito: await forma('cartao_debito'),
+  };
+  const post = (url: string, corpo: Payload) =>
+    amb.http().post(url).set('Authorization', `Bearer ${tokenAdmin}`).send(corpo);
+  const unidades = (
+    await amb.http().get('/api/referencias/unidades').set('Authorization', `Bearer ${tokenAdmin}`)
+  ).body as Array<{ id: string; sigla: string }>;
+  const un = unidades.find((u) => u.sigla === 'UN')!.id;
+  const produto = async (corpo: Payload): Promise<ProdutoMassa> => {
+    const r = await post('/api/produtos', { unidadeId: un, ...corpo });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    return { id: r.body.id as string, codigo: Number(r.body.codigo), nome: corpo.nome as string };
+  };
+  const lata = await produto({ nome: 'Lata 350 ml', precoVenda: '5', precoCusto: '3' });
+  const fardo = await produto({
+    nome: 'Fardo 12 latas',
+    precoVenda: '60',
+    precoAtacado: '55',
+    precoCusto: '40',
+  });
+  const gelo = await produto({ nome: 'Gelo 5 kg', precoVenda: '10', precoCusto: '4' });
+  const rc = await post('/api/pessoas', {
+    nome: 'Cliente Teste',
+    tipo: 'PF',
+    cpfCnpj: '12345678909',
+    categorias: ['cliente'],
+  });
+  expect(rc.status, JSON.stringify(rc.body)).toBe(201);
+  const cliente = { id: rc.body.id as string, codigo: Number(rc.body.codigo) };
+
+  let numeroCaixa = 0;
+  async function novoPonto(loja: string, codigoLoja: number): Promise<PontoMassa> {
+    const numero = ++numeroCaixa;
+    const [{ id: caixa }] = (await consultar<{ id: string }>(
+      banco,
+      'insert into caixas (loja_id, numero, descricao) values ($1, $2, $3) returning id',
+      [loja, numero, `Caixa ${String(numero).padStart(2, '0')}`],
+    )) as [{ id: string }];
+    const g = await post('/api/terminais/ativacoes', {
+      lojaId: loja,
+      caixaId: caixa,
+      descricao: 'PC do balcão',
+      validadeHoras: 24,
+    });
+    expect(g.status, JSON.stringify(g.body)).toBe(201);
+    const r = await amb
+      .http()
+      .post('/sync/ativar')
+      .set(cabecalhos())
+      .send({
+        ...ATIVAR,
+        codigo_empresa: emp.codigo,
+        codigo_ativacao: g.body.codigo,
+        requisicao_ativacao_id: uuidv7(),
+        chave_backup_publica: spki(generateKeyPairSync('x25519').publicKey),
+        chave_publica_terminal: { algoritmo: 'x25519', chave: spki(generateKeyPairSync('x25519').publicKey) },
+      });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    const sessao = uuidv7();
+    return {
+      loja,
+      codigoLoja,
+      caixa,
+      numero,
+      terminal: r.body.terminal_id,
+      token: r.body.token,
+      seq: 0,
+      venda: 0,
+      sessao,
+      // Os ids das fixtures → os deste ambiente; os demais ganham um novo na primeira vez.
+      ids: {
+        '01a18752-3782-7bda-ad3c-2d6d1a3d1fa7': loja,
+        '01a18752-c8a9-7970-9641-9f828b9d2434': caixa,
+        '01a18751-a521-7238-b924-56de3eb13b90': r.body.terminal_id,
+        '01a18755-98a1-7472-96da-1dac72ff5d2a': sessao,
+        '01a18754-76cb-7b74-b2e7-06298fadc1a6': operador,
+        '01a18755-09d1-76b6-8b81-48f6b38a088c': operador,
+        '01a1875e-a2ca-7299-9d65-a441d58842de': formas.dinheiro,
+        '01a1875f-3243-7ab8-b5a2-40ae5af30553': formas.pix,
+      },
+    };
+  }
+
+  /** A fixture com os ids do ponto, as horas na data fixa da massa e o número do caixa do ponto. */
+  function daFixture(p: PontoMassa, nome: string, hora: string): Payload {
+    const texto = fixture(nome)
+      .replace(
+        /01a18[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g,
+        (id) => (p.ids[id] ??= uuidv7()),
+      )
+      .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/g, hora)
+      .replace(/"dia_operacional": "\d{4}-\d{2}-\d{2}"/g, `"dia_operacional": "${DIA_MASSA}"`)
+      .replace(/"numero_caixa": 2/g, `"numero_caixa": ${p.numero}`);
+    expect(texto).not.toMatch(/01a18/);
+    return JSON.parse(texto) as Payload;
+  }
+
+  function evento(p: PontoMassa, tipo: keyof typeof CONTRATOS_EVENTOS, payload: Payload) {
+    const contrato = CONTRATOS_EVENTOS[tipo];
+    return {
+      evento_id: uuidv7(),
+      sequencia: ++p.seq,
+      tipo,
+      versao_schema: 1,
+      agregado_tipo: contrato.agregadoTipo,
+      agregado_id: (contrato.agregadoId as (x: unknown) => string)(payload),
+      dependencias: tipo.startsWith('venda.')
+        ? [{ agregado_tipo: 'sessao_caixa', agregado_id: p.sessao }]
+        : [],
+      ocorrido_em: new Date().toISOString(),
+      relogio_confiavel: true,
+      usuario_id: operador,
+      contexto: { loja_id: p.loja, caixa_id: p.caixa, numero_caixa: p.numero, versao_app: '1.0.0' },
+      payload,
+      payload_sha256: createHash('sha256').update(jcs(payload), 'utf8').digest('hex'),
+    };
+  }
+
+  async function aplicar(p: PontoMassa, tipo: keyof typeof CONTRATOS_EVENTOS, payload: Payload) {
+    const r = await amb
+      .http()
+      .post('/sync/push')
+      .set(cabecalhos(p.token))
+      .send({
+        lote_id: uuidv7(),
+        terminal_id: p.terminal,
+        enviado_em: new Date().toISOString(),
+        eventos: [evento(p, tipo, payload)],
+      });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    respostaPushSchema.parse(r.body);
+    expect(r.body.resultados[0], `${tipo}: ${JSON.stringify(r.body.resultados[0])}`).toMatchObject({
+      status: 'aplicado',
+    });
+  }
+
+  function venda(p: PontoMassa, d: DadosVenda): { payload: Payload; venda: VendaMassa } {
+    const id = uuidv7();
+    const numero = ++p.venda;
+    const numeroExibicao = `L${String(p.codigoLoja).padStart(2, '0')}-C${String(p.numero).padStart(2, '0')}-${String(numero).padStart(6, '0')}`;
+    const itens = d.itens.map((it, n) => {
+      const bruto = Number(it.preco) * it.quantidade;
+      const liquido = bruto - Number(it.descontoRateado ?? 0) + Number(it.acrescimoRateado ?? 0);
+      return {
+        id: uuidv7(),
+        venda_id: id,
+        sequencia: n + 1,
+        produto_id: it.produto.id,
+        descricao: it.produto.nome.toUpperCase(),
+        unidade: 'UN',
+        quantidade: `${it.quantidade}.000`,
+        preco_tabela: `${it.preco}00`,
+        preco_unitario: `${it.preco}00`,
+        origem_preco: it.origemPreco ?? 'varejo',
+        valor_bruto: dinheiro2(bruto),
+        desconto_rateado: it.descontoRateado ?? '0.00',
+        acrescimo_rateado: it.acrescimoRateado ?? '0.00',
+        valor_liquido: dinheiro2(liquido),
+        incluido_em: d.finalizadaEm,
+        componentes_estoque: [],
+      };
+    });
+    const subtotal = d.itens.reduce((t, it) => t + Number(it.preco) * it.quantidade, 0);
+    const total = subtotal - Number(d.descontoTotal ?? 0) + Number(d.acrescimoTotal ?? 0);
+    const troco = d.pagamentos.reduce((t, pg) => t + Number(pg.troco ?? 0), 0);
+    const pagamentos = d.pagamentos.map((pg, n) => ({
+      id: uuidv7(),
+      venda_id: id,
+      sequencia: n + 1,
+      forma_pagamento_id: pg.forma,
+      descricao_forma: DESCRICAO_FORMA[pg.tipo],
+      meio_pagamento_fiscal: MEIO_FISCAL[pg.tipo],
+      tipo_forma: pg.tipo,
+      valor: pg.valor,
+      ...(pg.troco ? { valor_recebido: pg.valorRecebido, troco: pg.troco } : {}),
+      ...(pg.taxaPct ? { taxa_pct: pg.taxaPct } : {}),
+      lanca_quitada: pg.tipo === 'dinheiro',
+    }));
+    const payload: Payload = {
+      vendas: {
+        id,
+        numero,
+        numero_exibicao: numeroExibicao,
+        loja_id: p.loja,
+        caixa_id: p.caixa,
+        numero_caixa: p.numero,
+        terminal_id: p.terminal,
+        sessao_caixa_id: p.sessao,
+        tipo: 'pdv',
+        status: 'finalizada',
+        dia_operacional: d.dia,
+        operador_id: operador,
+        cliente_id: d.clienteId ?? null,
+        qtd_itens: d.itens.length,
+        subtotal_bruto: dinheiro2(subtotal),
+        desconto_total: d.descontoTotal ?? '0.00',
+        ...(d.descontoTotal ? { desconto_total_origem: 'operador' } : {}),
+        acrescimo_total: d.acrescimoTotal ?? '0.00',
+        total: dinheiro2(total),
+        troco: dinheiro2(troco),
+        iniciada_em: d.finalizadaEm,
+        finalizada_em: d.finalizadaEm,
+      },
+      itens_venda: itens,
+      pagamentos_venda: pagamentos,
+      vasilhames: [],
+    };
+    return { payload, venda: { id, numeroExibicao, pagamentos: pagamentos.map((pg) => pg.id) } };
+  }
+
+  const pontos = {
+    centro: await novoPonto(centro, 1),
+    bairro: await novoPonto(bairro, 2),
+    treino: await novoPonto(treino, 9),
+  };
+  for (const p of Object.values(pontos))
+    await aplicar(p, 'caixa.aberto', daFixture(p, 'caixa.aberto.payload.json', '2026-11-10T11:00:00.000Z'));
+
+  const gravar = async (p: PontoMassa, d: DadosVenda) => {
+    const v = venda(p, d);
+    await aplicar(p, 'venda.finalizada', v.payload);
+    return v.venda;
+  };
+  const c = pontos.centro;
+  // Horas de Brasília (UTC−3): 14:00 = 17:00Z.
+  const v1 = await gravar(c, {
+    dia: DIA_MASSA,
+    finalizadaEm: '2026-11-10T17:00:00.000Z',
+    itens: [{ produto: lata, quantidade: 2, preco: '5.00' }],
+    pagamentos: [
+      { forma: formas.dinheiro, tipo: 'dinheiro', valor: '10.00', valorRecebido: '20.00', troco: '10.00' },
+    ],
+  });
+  const v2 = await gravar(c, {
+    dia: DIA_MASSA,
+    finalizadaEm: '2026-11-10T18:00:00.000Z',
+    clienteId: cliente.id,
+    itens: [
+      { produto: fardo, quantidade: 1, preco: '55.00', origemPreco: 'atacado', descontoRateado: '5.00' },
+    ],
+    descontoTotal: '5.00',
+    pagamentos: [{ forma: formas.pix, tipo: 'pix', valor: '50.00' }],
+  });
+  const v3 = await gravar(c, {
+    dia: DIA_MASSA,
+    finalizadaEm: '2026-11-10T21:30:00.000Z',
+    clienteId: cliente.id,
+    itens: [{ produto: lata, quantidade: 3, preco: '5.00', acrescimoRateado: '1.00' }],
+    acrescimoTotal: '1.00',
+    pagamentos: [{ forma: formas.debito, tipo: 'cartao_debito', valor: '16.00', taxaPct: '1.9900' }],
+  });
+  const v4 = await gravar(c, {
+    dia: DIA_MASSA,
+    finalizadaEm: '2026-11-10T23:00:00.000Z',
+    itens: [{ produto: fardo, quantidade: 1, preco: '60.00' }],
+    pagamentos: [{ forma: formas.dinheiro, tipo: 'dinheiro', valor: '60.00' }],
+  });
+  await aplicar(c, 'venda.cancelada', {
+    vendas: {
+      id: v4.id,
+      status: 'cancelada',
+      cancelada_em: '2026-11-10T23:10:00.000Z',
+      cancelada_por_id: operador,
+      cancelamento_autorizado_por_id: operador,
+      motivo_cancelamento: 'Cliente desistiu da compra',
+      cancelamento_origem: 'pdv',
+    },
+    sessao_caixa_cancelamento_id: c.sessao,
+    pagamentos_venda: [{ id: v4.pagamentos[0], status: 'estornado', estorno: 'dinheiro_nao_devolvido' }],
+    movimentos_caixa: [],
+    transacoes_tef: [],
+  });
+  // 02:30 de 11/11 em Brasília = 05:30Z: o dia operacional ainda é 10/11 (corte 05:00, D7).
+  const v5 = await gravar(c, {
+    dia: DIA_MASSA,
+    finalizadaEm: '2026-11-11T05:30:00.000Z',
+    itens: [{ produto: gelo, quantidade: 1, preco: '10.00' }],
+    pagamentos: [{ forma: formas.dinheiro, tipo: 'dinheiro', valor: '10.00' }],
+  });
+  const vendaBairro = await gravar(pontos.bairro, {
+    dia: DIA_MASSA,
+    finalizadaEm: '2026-11-10T17:30:00.000Z',
+    itens: [{ produto: lata, quantidade: 1, preco: '5.00' }],
+    pagamentos: [{ forma: formas.dinheiro, tipo: 'dinheiro', valor: '5.00' }],
+  });
+  const vendaTreino = await gravar(pontos.treino, {
+    dia: DIA_MASSA,
+    finalizadaEm: '2026-11-10T17:45:00.000Z',
+    itens: [{ produto: gelo, quantidade: 1, preco: '10.00' }],
+    pagamentos: [{ forma: formas.dinheiro, tipo: 'dinheiro', valor: '10.00' }],
+  });
+
+  return {
+    operador,
+    lojas: { centro, bairro, treino },
+    pontos,
+    produtos: { lata, fardo, gelo },
+    cliente,
+    formas,
+    vendas: { v1, v2, v3, v4, v5 },
+    vendaBairro,
+    vendaTreino,
+    aplicar,
+    venda,
+  };
+}

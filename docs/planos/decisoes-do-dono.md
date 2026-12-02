@@ -547,3 +547,16 @@ estão no roadmap §16.
   cancelada não se reimprime. README do PDV › decisão 116.
 - **D144 = (A)** — Release R3: nenhuma chave muda de padrão; o release `pdv-v0.14.0` só depois do merge e do "ok" da
   implantação da API (D119, D120). README do PDV › decisão 117.
+
+
+## Relatórios do dia a dia — PR-REL (padrões aplicados, até a confirmação do dono)
+
+As REL-Q1..Q5 foram mandadas ao dono em 02/12/2026 e as respostas viram as **D146 a D150** (reservadas, na ordem das
+perguntas); sem resposta, cada bloco segue a recomendada. As escolhas que o plano deixou como padrão sem pergunta ficam
+uma por bloco, a partir da **D151**, como "padrão aplicado, até a confirmação do dono" (o texto inteiro está no
+`docs/roadmap.md` §16).
+
+- **D151 (padrão aplicado)** — Escolhas do REL-B1 (a base dos relatórios de venda): período pelo dia operacional, até 366
+  dias, abrindo no mês corrente; lojas em multisseleção (vazio = todas as permitidas; a de treino fora por padrão); o
+  caixa só com uma loja; só a venda finalizada conta; o lucro pelo custo gravado e só para quem tem "Vendas: ver lucro",
+  também no Excel. README da API › decisão 243; README do ERP › decisão 98.

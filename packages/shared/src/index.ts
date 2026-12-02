@@ -29,6 +29,7 @@ export * from './produtos.js';
 export * from './recebimentos.js';
 export * from './relatorios.js';
 export * from './relatorios-produtos.js';
+export * from './relatorios-vendas.js';
 export * from './sync/contratos.js';
 export * from './sync/eventos.js';
 export * from './tarefas.js';

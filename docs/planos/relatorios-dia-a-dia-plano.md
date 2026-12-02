@@ -501,6 +501,20 @@ com um uso real.
   um provedor de venda sai sem as colunas de lucro para um usuário sem `vendas.ver_lucro`; os relatórios da Fase 2
   exportam e abrem igual a antes.
 - **Depende de:** o commit do plano (seção PRs › Antes do primeiro bloco).
+- [**Feito (REL-B1)** (README da API › decisão 243; README do ERP › decisão 98; ERP 3.5; D151, padrão aplicado até a
+  confirmação do dono): como descrito, com estes desvios e complementos. (1) O markup puro ficou `markupLucroPct(lucro,
+  custo)`: `precos.ts` já exporta `markupPct(custo, venda)` e os nomes colidiam no `index.ts` do shared. (2) A regra do
+  período extraída chama-se `conferirPeriodo` (em `relatorios.ts`, com o máximo como parâmetro) e o shared ganhou o
+  `regrasFiltrosVendas` e o `filtrosVendasComunsSchema` (os campos comuns juntos), mais o teto de 200 lojas no
+  `lojaIds`. (3) `horaDeCorte(db, lojaIds)` lê o banco (devolve `HH:MM`), e `ordemDaHora(hora, corte)` dá a posição da
+  hora no dia operacional, para o agrupado por Hora e a Evolução. (4) As colunas de lucro de um provedor são marcadas
+  com `lucro: true` (o tipo `ColunaVenda`) e o `semColunasLucro` as tira e devolve colunas comuns. (5) O
+  `garantirLojasExistem` roda depois do escopo (`condicoesLojas`, 403), para não dizer a quem não pode ver se a loja de
+  outro existe; a loja **excluída** (exclusão lógica) existe e vale no filtro, como vale em "Todas as lojas" (relatório
+  de histórico), e os `lojaIds` chegam em minúsculas (o id colado em maiúsculas é a mesma loja). (6) No ERP, o `filtroLojas` tem a loja de contexto do cabeçalho como padrão (ERP 3.1), o `useFiltrosVendas`
+  junta os filtros comuns na ordem da tela e o `semDesabilitados` também tira o valor desabilitado que chega por um link
+  antigo. (7) A carga mede, no REL-B1, a consulta base numa conexão direta (não há rota de relatório ainda); os blocos
+  acrescentam os casos pela rota. Medido: 33 ms para 1 ano de uma loja (182.500 vendas).]
 
 #### REL-B2 – Vendas geral (ERP 16.15)
 - **Tamanho:** G · **Rigor:** completo (dinheiro, lucro, agrupamentos)
