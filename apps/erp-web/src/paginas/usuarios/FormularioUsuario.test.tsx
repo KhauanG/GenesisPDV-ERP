@@ -214,3 +214,17 @@ describe('<FormularioUsuario> edição: estoques inativos e fora do alcance do e
     expect(screen.queryByLabelText('Estoques permitidos')).not.toBeInTheDocument();
   });
 });
+
+describe('<FormularioUsuario> crachá (F3-B27)', () => {
+  it('"Imprimir crachá" abre o crachá do usuário em aba nova', async () => {
+    const usuario = userEvent.setup();
+    const abrir = vi.spyOn(window, 'open').mockImplementation(() => null);
+    simularApi(...rotasSessao({ permissoes: ['usuarios.ver'], lojas: LOJAS }), ({ url }) =>
+      url.pathname === `/api/usuarios/${USUARIO_ID}` ? { corpo: usuarioDetalhe() } : undefined,
+    );
+    renderizarComSessao(<FormularioUsuario />, `/cadastros/usuarios/${USUARIO_ID}`, 'cadastros/usuarios/:id');
+    await usuario.click(await screen.findByRole('button', { name: 'Imprimir crachá' }));
+    expect(abrir).toHaveBeenCalledWith(`/cadastros/usuarios/${USUARIO_ID}/cracha?imprimir=1`, '_blank');
+    abrir.mockRestore();
+  });
+});

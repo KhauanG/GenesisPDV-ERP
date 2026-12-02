@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:GenesisPDV.App.Comportamentos"
              xmlns:vm="using:GenesisPDV.App.ViewModels"
              x:Class="GenesisPDV.App.Views.RestaurarBackupView"
              x:DataType="vm:RestaurarBackupViewModel"
@@ -32,7 +33,7 @@
         </StackPanel>
         <StackPanel Spacing="8" IsVisible="{Binding Liberando}">
           <TextBlock Text="Liberação: usuário e PIN de quem tem a permissão de configurar o terminal" Classes="rotulo" />
-          <TextBox x:Name="CampoUsuarioRestauracao" Text="{Binding Usuario}" AutomationProperties.Name="Usuário que libera" />
+          <TextBox x:Name="CampoUsuarioRestauracao" c:CampoCracha.Pin="{Binding #CampoPinRestauracao}" Text="{Binding Usuario}" AutomationProperties.Name="Usuário que libera" />
           <TextBox x:Name="CampoPinRestauracao" Text="{Binding Pin}" PasswordChar="●" AutomationProperties.Name="PIN de quem libera" />
         </StackPanel>
         <StackPanel Spacing="8" IsVisible="{Binding Confirmando}">

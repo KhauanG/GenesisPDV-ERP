@@ -61,6 +61,13 @@ public sealed class RepositorioCaixa(IDbContextFactory<PdvDbContext> fabrica, IR
     public async Task<bool> RecursoDisponivelAsync(string tipo, int versao, CancellationToken ct = default)
     {
         await using var db = await fabrica.CreateDbContextAsync(ct);
+        return await RecursoDisponivelAsync(db, tipo, versao, ct);
+    }
+
+    /// <summary>O mesmo portão no contexto de quem chama (o autenticador lê o crachá, F3-B27, na mesma conexão).</summary>
+    public static async Task<bool> RecursoDisponivelAsync(PdvDbContext db, string tipo, int versao, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(db);
         return await db.IdentidadeTerminal.AsNoTracking().AnyAsync(i => i.UrlApi == IdentidadeTerminal.UrlDemonstracao, ct)
                || await GravadorOutbox.RecursoDisponivelAsync(db, tipo, versao, ct);
     }

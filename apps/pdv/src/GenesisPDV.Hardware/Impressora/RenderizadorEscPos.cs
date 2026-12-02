@@ -15,6 +15,9 @@ public static class RenderizadorEscPos
     public const string MarcaQrCode = "[QR Code]";
     public const string MarcaImagem = "[imagem]";
 
+    /// <summary>O código de barras (<c>GS k</c>, F3-B27) com o texto legível dele.</summary>
+    public const string MarcaCodigoBarras = "[Code128 {0}]";
+
     public static IReadOnlyList<string> Renderizar(byte[] dados, int colunas = 48)
     {
         ArgumentNullException.ThrowIfNull(dados);
@@ -112,6 +115,18 @@ public static class RenderizadorEscPos
                             linhas.Add(imprimeQr ? MarcaQrCode : MarcaImagem);
                         }
 
+                        break;
+                    case 'k' when i + 2 < dados.Length && dados[i + 1] >= 65:
+                        var tamanhoBarras = dados[i + 2];
+                        var inicioBarras = Math.Min(dados.Length, i + 3);
+                        var conteudo = EscPos.TextoCode128(dados.AsSpan(inicioBarras, Math.Min(tamanhoBarras, dados.Length - inicioBarras)));
+                        i += 2 + tamanhoBarras;
+                        if (atual.Count > 0)
+                        {
+                            FecharLinha();
+                        }
+
+                        linhas.Add(string.Format(System.Globalization.CultureInfo.InvariantCulture, MarcaCodigoBarras, conteudo));
                         break;
                     case 'v' when i + 6 < dados.Length && dados[i + 1] == (byte)'0':
                         var bytesImagem = (dados[i + 3] | (dados[i + 4] << 8)) * (dados[i + 5] | (dados[i + 6] << 8));

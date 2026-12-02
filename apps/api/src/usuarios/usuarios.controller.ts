@@ -15,6 +15,8 @@ import {
   ajustesPermissoesSchema,
   alterarUsuarioSchema,
   calcularPermissoesEfetivas,
+  type ConferenciaCracha,
+  conteudoCracha,
   criarUsuarioSchema,
   definirPinSchema,
   type PermissoesUsuario,
@@ -275,6 +277,51 @@ export class UsuariosController {
       const d = await this.detalhe(db, usuarioId, sessao);
       if (!d) throw ErroApi.naoEncontrado('Usuário não encontrado.');
       return d;
+    });
+  }
+
+  /**
+   * O crachá do usuário e o conflito com o login de outro (F3-B27; decisão 240; README do ERP › decisão 95). O alvo
+   * segue a visibilidade de sempre (404 para quem não o vê); o conflito, não: o caixa recebe todos os usuários da
+   * empresa (SYNC 4.1) e procura o login antes do crachá, então o Master e o usuário só de outra loja também tomam o
+   * crachá. Desse outro, que a sessão não vê, só vai o sinal (`visivel: false`), sem nome nem login.
+   */
+  @Permissao('usuarios.ver')
+  @Get(':id/cracha')
+  async cracha(@Param('id') id: string, @Sessao() sessao: SessaoErp): Promise<ConferenciaCracha> {
+    const usuarioId = validar(z.uuid(), id);
+    return this.s.tenancy.cx().consulta(async (db) => {
+      const visivel = usuarioVisivel(sessao);
+      const [alvo] = await db
+        .select({ codigo: usuarios.codigo })
+        .from(usuarios)
+        .where(and(eq(usuarios.id, usuarioId), isNull(usuarios.excluidoEm), visivel));
+      if (!alvo) throw ErroApi.naoEncontrado('Usuário não encontrado.');
+      const conteudo = conteudoCracha(alvo.codigo);
+      // O login é único sem maiúsculas entre os não excluídos (`uq_usuarios_login`): no máximo um outro.
+      const [outro] = await db
+        .select({
+          nome: usuarios.nome,
+          login: usuarios.login,
+          visivel: visivel ? sql<boolean>`${visivel}` : sql<boolean>`true`,
+        })
+        .from(usuarios)
+        .where(
+          and(
+            isNull(usuarios.excluidoEm),
+            ne(usuarios.id, usuarioId),
+            sql`lower(${usuarios.login}) = lower(${conteudo})`,
+          ),
+        )
+        .limit(1);
+      return {
+        conteudo,
+        conflito: !outro
+          ? null
+          : outro.visivel
+            ? { visivel: true, nome: outro.nome, login: outro.login }
+            : { visivel: false },
+      };
     });
   }
 

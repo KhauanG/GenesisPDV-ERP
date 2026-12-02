@@ -2493,7 +2493,13 @@ Filtros: **Nome** (nome ou login), **Situação** (Ativos/Inativos/Todos) **(Nov
 | `observacoes` | Observações | texto longo | N | | — |
 
 Botões: **Novo**, **Gravar**, **Voltar**, **Excluir**, **Redefinir senha** (gera senha provisória exibida uma vez,
-permissão `usuarios.redefinir_senha`), **Desbloquear** (após tentativas falhas), **Histórico**.
+permissão `usuarios.redefinir_senha`), **Desbloquear** (após tentativas falhas), **Imprimir crachá** (Fase 3, F3-B27;
+PDV 31.3: em aba nova, um cartão de 85,6 × 54 mm em A4 pela impressão do navegador, com a empresa, o nome, o código, o
+perfil e o Code128 `U` + código que o caixa aceita no login e na liberação do supervisor; avisa o usuário inativo e o
+login de outro usuário da empresa igual ao texto do crachá, conferido pela API entre todos os usuários, inclusive os
+que a sessão não vê, e sem a impressão automática quando há esse conflito; o PIN continua obrigatório no caixa; README
+do ERP › decisão 95),
+**Histórico**.
 
 Criar usuário e Redefinir senha geram hash de senha: entram no limite por usuário das senhas geradas (10 por minuto,
 429 acima, como o PIN), conferido depois das regras do cadastro (login repetido, alvo inexistente, Master, lojas e

@@ -5486,3 +5486,50 @@ reimpresso continua o original, com o número do caixa.
      a tela; a confirmação acima de 200; a abertura do caixa e o modo utilitário; sem o recurso, as teclas bipando) e
      `UsabilidadeTelasTests`/`AtalhosTelasTests` (a barra com as duas ações). O desempenho no caixa da loja Treino com o
      catálogo de verdade e a impressão numa térmica de verdade ficam no roteiro manual da R3.
+114. **Crachá do supervisor** (Fase 3, F3-B27; PDV 31.3; os pontos em aberto na D141, padrão até a confirmação do dono).
+     Sem migração (nem Drizzle nem EF), sem evento novo, sem ação de auditoria nova, sem pacote NuGet novo e sem versão nova
+     (vai às lojas na R3, 0.14.0); o protocolo e os handlers da API não mudaram (a matriz de compatibilidade não roda).
+     - **O crachá** é o Code128 com o prefixo `U` e o código do usuário (`U12`; `usuarios.codigo` vai de 1 a 999.999):
+       `Core/Caixa/Cracha.cs` (`TentarLer`, `Conteudo`), o mesmo do `cracha.ts` do shared, conferido pelos vetores
+       `packages/shared/testes/sync/cracha.vetores.json` (`CrachaTests`). Aceita o `u` minúsculo (o leitor que "digita"
+       com o Caps Lock trocado), os espaços em volta e zeros à esquerda; só dígitos ASCII. **O crachá só identifica**: o PIN
+       continua obrigatório, com o mesmo bloqueio de 5 erros em 5 min do login (o erro conta no usuário do crachá, e o
+       bloqueio vale pelo login e pelo código também) e as mesmas regras de usuário inativo, loja e permissão.
+     - **Login e liberação** (`AutenticadorOffline`, regra 1): o login (sem maiúsculas), depois o código numérico, depois o
+       crachá — o login vem antes, então quem já entrava com um login como "u12" continua entrando (o ERP avisa no crachá
+       quando um login é igual ao texto dele). O crachá só vale com o **recurso da onda R3** (até o F3-B30; sem ele, "U12"
+       segue como um login que não existe, como no 0.13.0). Vale em todo campo de usuário que passa pelo autenticador: o
+       login, a liberação do supervisor (`PedidoLiberacaoView`), o desbloqueio da tela pelo supervisor, a Central (a
+       entrada e o "Liberar"), a liberação da aba Impressora e gaveta e a do Restaurar backup; o operador simulado da
+       demonstração também o aceita.
+     - **O foco no PIN** (`Comportamentos/CampoCracha.cs`, `c:CampoCracha.Pin="{Binding #CampoSenha}"` nos sete campos
+       de usuário): o leitor manda `U12` e o Enter; com o texto na forma do crachá e o PIN vazio, o Enter leva o foco ao PIN
+       em vez de tentar entrar sem ele (sem o "Usuário ou senha inválidos" e sem o `login_negado`); com o PIN já digitado,
+       ou outro texto, o Enter segue como antes. É uma `KeyBinding` de Enter no próprio campo com o `CanExecute` falso fora
+       disso: no Avalonia 12 as `KeyBindings` da tela rodam antes do túnel chegar ao campo, e as do campo focado vêm antes
+       das da tela. Não depende do recurso (é só o foco). Os rótulos dizem "login, código ou crachá".
+     - **Recusado na venda** (`ServicoVenda.ProcessarEntradaAsync`): o crachá lido no campo de código (que, por ter letra,
+       abriria a pesquisa F2 com ele) dá "Crachá não vende: passe o crachá no login ou na liberação do supervisor.", com o
+       bipe da mensagem de erro, sem item e sem pesquisa; sem o recurso da onda, abre a pesquisa como no 0.13.0.
+     - **Code128 na térmica** (`ConstrutorEscPos.Code128`, reusado pelo F3-B49 no vale): o comando nativo `GS k 73`
+       (conjunto B: `{B` antes dos dados, o `{` dos dados dobrado; a impressora calcula o dígito de controle), com `GS h 80`
+       (10 mm), `GS w 2` (módulo de 0,25 mm, cabe no 58 mm até o `U999999`), `GS H 2` (o texto embaixo) e `GS f 0`, iguais
+       na Epson e na Bematech em modo ESC/POS; só ASCII imprimível, até 253 bytes. O `AdaptadorEscPos` passa o `GS k m n
+       d1…dn` inteiro (o `n` abaixo de 0x20 não pode cair no descarte de controle solto) e o `RenderizadorEscPos` o mostra
+       como `[Code128 U12]`.
+     - **Imprimir crachá pela Central** (`LayoutCracha`; Central › 3 Impressora e gaveta, **F10 Imprimir meu crachá**): o
+       crachá de quem está na Central (a loja, o nome, o código, o Code128 e o lembrete do PIN), direto na impressora da
+       tela, como o teste (fora da fila e da reimpressão; sem auditoria, como o crachá A4 do ERP). Só com a aba editável
+       (a mesma regra do F5) e com o recurso da onda; sem ele, a mensagem diz que o crachá vale depois da atualização da
+       nuvem. Cada um imprime o próprio crachá (é preciso o PIN dele para entrar na Central); o de outro usuário sai pelo
+       ERP (Usuários › "Imprimir crachá", README do ERP › decisão 95).
+     Testes: `CrachaTests` (Core, os vetores), `LoginOfflineTests` (o crachá só com o recurso, o login igual vem antes, o
+     código inexistente sem contar erro de ninguém, o PIN errado que conta no bloqueio do dono do crachá; a liberação
+     pelo crachá, o inativo, o próprio operador e o bloqueio de 5
+     erros que vale pelo login e pelo código), `CrachaTelasTests` (o `U1` + Enter leva ao PIN sem o `login_negado` e entra;
+     o crachá recusado na venda e, sem o recurso, a pesquisa como antes; o supervisor libera o desconto passando o crachá e
+     digitando o PIN; com o PIN já digitado o Enter entra; o F10 da Central imprime o crachá do CARLOS e, sem o recurso
+     da onda, recusa com a `MensagemCrachaIndisponivel` sem imprimir) e
+     `Code128EscPosTests` (os bytes do `GS k`, as recusas, o adaptador nos quatro modelos e o layout). A velocidade do
+     leitor real (o "teclado" do leitor com o Enter no fim) e a leitura do Code128 impresso numa térmica e no A4 ficam no
+     roteiro manual da R3.

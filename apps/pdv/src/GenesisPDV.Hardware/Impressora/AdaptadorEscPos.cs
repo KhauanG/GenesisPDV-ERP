@@ -13,6 +13,8 @@ namespace GenesisPDV.Hardware.Impressora;
 /// <item>QR (<c>GS ( k</c>, <c>cn = 49</c>): nativo com o módulo do papel, ou imagem <c>GS v 0</c>.</item>
 /// <item>Logotipo (a marca do <see cref="LogotipoEscPos"/>, F3-B25): a imagem <c>GS v 0</c> do logotipo que veio em
 /// <c>logotipos</c>, reduzida à largura do papel de agora; sem ela (fora do cache), nada sai no lugar.</item>
+/// <item>Código de barras (<c>GS k m n</c>, o Code128 do crachá, F3-B27) e os ajustes dele (<c>GS h</c>, <c>GS w</c>,
+/// <c>GS H</c>, <c>GS f</c>): passam como vieram (a Epson e a Bematech em modo ESC/POS os têm iguais).</item>
 /// <item>Gaveta: todo <c>ESC p</c> do documento é retirado — o pulso só sai pela gaveta ligada (decisão 63).</item>
 /// <item>Bytes de controle soltos no texto (abaixo de 0x20, fora o LF; o construtor já os troca por espaço) são
 /// descartados: assim um <c>DLE DC4</c> (pulso da gaveta em tempo real) ou um <c>DLE EOT</c> de um trabalho antigo da fila
@@ -140,6 +142,13 @@ public static class AdaptadorEscPos
                     case '!' when i + 2 < canonico.Length:
                         saida.AddRange(canonico.AsSpan(i, 3));
                         i += 3;
+                        break;
+                    case 'k' when i + 3 < canonico.Length && canonico[i + 2] >= 65:
+                        // Código de barras com o tamanho (GS k m n d1…dn; o Code128 do crachá, F3-B27): passa inteiro
+                        // (o n abaixo de 0x20 não pode cair no descarte de controle solto).
+                        var fimBarras = Math.Min(canonico.Length, i + 4 + canonico[i + 3]);
+                        saida.AddRange(canonico.AsSpan(i, fimBarras - i));
+                        i = fimBarras;
                         break;
                     default:
                         var copia = Math.Min(3, canonico.Length - i);

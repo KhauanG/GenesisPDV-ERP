@@ -47,6 +47,7 @@ import { HistoricoProdutos, ROTA_HISTORICO_PRODUTOS } from './paginas/relatorios
 import { MovimentacaoEstoque, ROTA_MOVIMENTACAO_ESTOQUE } from './paginas/relatorios/MovimentacaoEstoque';
 import { NcmInvalidos, ROTA_NCM_INVALIDOS } from './paginas/relatorios/NcmInvalidos';
 import { ProdutosGeral, ROTA_PRODUTOS_GERAL } from './paginas/relatorios/ProdutosGeral';
+import { CrachaUsuarioImpressao } from './paginas/usuarios/CrachaUsuario';
 import { FormularioUsuario } from './paginas/usuarios/FormularioUsuario';
 import { DetalheFechamentoCaixa, ListaFechamentosCaixa } from './paginas/vendas/FechamentosCaixa';
 import {
@@ -203,6 +204,15 @@ export const rotas: RouteObject[] = [
                 element: (
                   <ExigePermissao permissao="usuarios.criar">
                     <FormularioUsuario />
+                  </ExigePermissao>
+                ),
+              },
+              // O crachá do supervisor (F3-B27) impresso pelo navegador: o segmento fixo `cracha`.
+              {
+                path: '/cadastros/usuarios/:id/cracha',
+                element: (
+                  <ExigePermissao permissao="usuarios.ver">
+                    {comId(<CrachaUsuarioImpressao />, '/cadastros/usuarios')}
                   </ExigePermissao>
                 ),
               },

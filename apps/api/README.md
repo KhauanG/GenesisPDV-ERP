@@ -8305,6 +8305,22 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      IHDR de 1 bit, o escopo com `404`, o logotipo sem a variante que não desce nem baixa, a troca com versão nova e o
      antigo em `404`, e sem logotipo os campos nulos).
 
+240. **A conferência do crachá do usuário: `GET /usuarios/:id/cracha`** (Fase 3, F3-B27; D141 (2); README do ERP ›
+     decisão 95; PDV 31.3). O caixa recebe a linha de todos os usuários da empresa (SYNC 4.1) e, no campo Usuário,
+     procura o login (sem maiúsculas) antes do crachá: um usuário com o login `u12` toma o crachá `U12` do usuário 12 (o
+     PIN é conferido contra o hash dele, e os erros contam no bloqueio dele). O aviso do ERP vinha da listagem, que
+     passa pelo `usuarioVisivel` (decisão 92) e esconde de quem tem lojas restritas o Master e os usuários só de outras
+     lojas — os casos em que o conflito existe no caixa. A rota nova (`usuarios.ver`, a mesma do detalhe) devolve
+     `ConferenciaCracha` (shared): o `conteudo` (`conteudoCracha`) e o `conflito` com outro usuário **não excluído,
+     ativo ou não**, de login igual ao texto do crachá sem maiúsculas (o `uq_usuarios_login` garante no máximo um),
+     procurado **sem** o filtro de visibilidade. Do outro que a sessão vê, `{ visivel: true, nome, login }`; do que ela
+     não vê, só `{ visivel: false }`, sem nome nem login (a decisão 92 continua: o dado pessoal não sai; o sinal de que
+     existe um login `u<código>` é o mínimo para o aviso). O próprio usuário segue a visibilidade de sempre (`404` para
+     quem não o vê, como o detalhe). Sem migração, sem evento e sem auditoria (é leitura). Teste: `usuarios.test.ts`
+     (sem conflito; o Master de login `U<código>` que a listagem esconde do gerente da loja 1 e que a rota acusa só com
+     o sinal, e com o nome para o Master; o inativo só da loja 2; o da mesma loja com o nome; o próprio login e o
+     excluído sem conflito; o `404` do Master para o gerente e o `403` sem `usuarios.ver`).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

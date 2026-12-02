@@ -846,7 +846,9 @@ pendências, carga de tabelas).
 - O **código da empresa não é digitado**: o terminal já está vinculado à empresa (ADR-02/ADR-08). O cabeçalho mostra
   loja e caixa para o operador conferir.
 - Campo *Usuário* aceita o `login` ou o `codigo` numérico do usuário (cadastro Usuários › Dados Gerais: Login,
-  Código).
+  Código) e, a partir do PDV 0.14.0 com a API da onda R3, o **crachá** (Code128 `U` + código, 31.3; F3-B27): nessa
+  ordem, o login primeiro. Com o crachá lido (o leitor manda `U12` e o Enter) e o PIN vazio, o Enter leva o foco ao PIN
+  em vez de tentar entrar; o PIN continua obrigatório.
 - Campo *PIN* aceita a senha numérica do PDV (`senha_pdv_hash`, **6 a 8 dígitos**; 4–5 só com `pdv.permite_pin_curto`;
   definida no ERP; facilita digitação no teclado numérico). É a **única** credencial validada offline.
 - **Senha do ERP no caixa (opcional, só online)**: com `pdv.login_aceita_senha_erp = true` (padrão `false`) e com
@@ -4425,7 +4427,13 @@ sequenceDiagram
   fica na auditoria `liberacao` com o `autorizado_por_id` (no desconto, também em `liberacoes` da venda,
   sincronizacao.md 9.7).
 - O supervisor não pode ser o próprio operador (se o operador tivesse a permissão, não pediria).
-- Cartão de supervisor (crachá com código de barras do usuário + PIN) é aceito no campo login (PDV-2).
+- **Crachá do supervisor** (Fase 3, F3-B27; D141; README do PDV › decisão 114): o Code128 com o prefixo `U` e o código
+  do usuário (`U12`; o `u` minúsculo vale), impresso pelo ERP (Usuários › "Imprimir crachá", A4 pelo navegador, ERP
+  11) ou pela térmica do caixa (Central › Impressora e gaveta › F10, o crachá de quem está na Central). É aceito no
+  campo Usuário do login e de toda liberação (o login vem antes: um login igual ao texto do crachá vence, e o ERP avisa
+  ao imprimir), leva o foco ao PIN e é **recusado no campo de código da venda** ("Crachá não vende…"). O crachá só
+  identifica: o **PIN continua obrigatório**, com o mesmo bloqueio de 5 erros (perder o crachá não basta). Só com o
+  recurso da onda R3 (até a R3, o caixa trata "U12" como um login que não existe).
 
 ---
 ## 32. Auditoria, erros, recuperação, backup, atualização, hardware, UX e acessibilidade

@@ -23,7 +23,7 @@ namespace GenesisPDV.App.ViewModels.Central;
 /// página de código, QR), gaveta (ligada, pino, pulso, nos movimentos) e a tela do caixa (barra de funções e pesquisa só
 /// por números, versão 0.9.1), a balança do caixa (PDV 6.5; F3-B22, D129: modelo, protocolo, porta, velocidade,
 /// paridade, bits, tempo de espera e peso mínimo; desligada por padrão), com F5 Imprimir teste, F6 Abrir gaveta (teste)
-/// e F4 Ler peso usando o que está na tela, F2 Salvar (grava e audita antes/depois), F7/F8 a fila de impressão (nova
+/// e F4 Ler peso usando o que está na tela, F10 Imprimir crachá (o de quem está na Central, F3-B27), F2 Salvar (grava e audita antes/depois), F7/F8 a fila de impressão (nova
 /// tentativa, descartar) e, só na Central aberta pelo login, F9 Restaurar backup (C17), que pede o PIN na hora na própria
 /// tela (plano 3.3). Esc volta ao menu da Central.
 /// </summary>
@@ -34,6 +34,8 @@ public sealed partial class AbaHardwareViewModel : ViewModelBase
 
     public const string MensagemSalva = "Configuração salva.";
     public const string MensagemTesteEnviado = "Teste enviado à impressora.";
+    public const string MensagemCrachaIndisponivel =
+        "O crachá vale depois que a nuvem for atualizada (o caixa ainda não aceita o crachá no login e na liberação).";
 
     /// <summary>A ordem das listas é a dos enums (o índice da tela é o valor).</summary>
     public static IReadOnlyList<string> Conexoes { get; } =
@@ -517,6 +519,33 @@ public sealed partial class AbaHardwareViewModel : ViewModelBase
         catch (FalhaImpressoraException e)
         {
             throw new RegraNegocioException($"O teste não saiu: {e.Message}");
+        }
+    });
+
+    /// <summary>
+    /// F10 Imprimir crachá (PDV 31.3; F3-B27): o crachá de quem está na Central (o nome, o código e o Code128 <c>U</c> +
+    /// código), direto na impressora da tela, como o teste. Só com o recurso da onda R3 (sem ele, o caixa não aceita o
+    /// crachá no login nem na liberação). O crachá só identifica: o PIN continua obrigatório.
+    /// </summary>
+    [RelayCommand]
+    private Task ImprimirCrachaAsync() => Editar(async () =>
+    {
+        if (!await _shell.Servico<Data.Repositorios.RepositorioCaixa>()
+                .RecursoDisponivelAsync(Sync.Push.RecursoNuvem.OndaR3.Tipo, Sync.Push.RecursoNuvem.OndaR3.Versao))
+        {
+            throw new RegraNegocioException(MensagemCrachaIndisponivel);
+        }
+
+        var c = Montar().Impressora;
+        try
+        {
+            await _shell.Servico<ImpressoraDoTerminal>().ImprimirAsync(
+                LayoutCracha.Gerar(c, _shell.Servico<SessaoTerminal>().NomeLoja, _usuario.Nome, _usuario.Codigo), c);
+            Mensagem = $"Crachá de {_usuario.Nome} enviado à impressora (código {Cracha.Conteudo(_usuario.Codigo)}).";
+        }
+        catch (FalhaImpressoraException e)
+        {
+            throw new RegraNegocioException($"O crachá não saiu: {e.Message}");
         }
     });
 

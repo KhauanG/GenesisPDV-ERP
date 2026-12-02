@@ -378,6 +378,12 @@ public sealed class ServicoVenda(
             throw reducao;
         }
 
+        // O crachá do supervisor (U + código, F3-B27) lido no campo da venda: recusado, em vez de abrir a pesquisa com ele.
+        if (entrada.Tipo == TipoEntrada.Pesquisa && Cracha.EhCracha(entrada.Codigo) && await RecursoDaOndaAsync(ct))
+        {
+            throw new RegraNegocioException(Cracha.MensagemNaVenda);
+        }
+
         switch (entrada.Tipo)
         {
             case TipoEntrada.Vazia:

@@ -1711,6 +1711,31 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     novo) e avisa só quando falta a `cupom_mono`: "Este logotipo foi enviado antes da atualização do sistema que o leva
     ao cupom e não sai no cupom do caixa: envie-o de novo". Nada mais muda na tela. Teste: `Lojas.test.tsx` (a dica
     nova; o aviso com o logotipo sem a `cupom_mono` e a falta dele com a variante ou logo depois do envio).
+95. **Imprimir crachá do usuário** (Fase 3, F3-B27; PDV 31.3; README do PDV › decisão 114; D141). Usuários › o
+    formulário de um usuário gravado ganha "Imprimir crachá", que abre em aba nova `/cadastros/usuarios/:id/cracha`
+    (`usuarios.ver`, a mesma de ver o usuário; o segmento fixo `cracha` vem antes do `:id/:aba?`) e chama a impressão do
+    navegador assim que os dados chegam e a conferência do login não acha conflito, como o comprovante de reforço
+    (decisão 89): um cartão de 85,6 × 54 mm (o
+    tamanho de um cartão de crédito) com a linha de corte, a empresa, o nome, o código e o perfil, e o **Code128** `U` +
+    código (`conteudoCracha` do shared) com o texto embaixo. **Sem biblioteca de código de barras**: o plano pedia uma
+    "com versão fixada", mas o Code128 do conjunto B é a tabela dos 107 símbolos e o dígito de controle módulo 103
+    (`packages/shared/src/code128.ts`, ~60 linhas), conferidos fora (a tabela e os símbolos de "U1", "U12", "Wikipedia"
+    e "{B}~ " batem com o Code128 do reportlab, nos vetores `cracha.vetores.json`; o teste confere também os 11 módulos
+    e a soma par das barras de cada símbolo), então nenhuma dependência nova entra no ERP. O SVG desenha um retângulo
+    por barra (`shape-rendering: crispEdges`), com 10 módulos de silêncio de cada lado e o módulo de 0,33 mm no papel
+    (a largura em milímetros: a impressão não estica). A tela avisa o **usuário inativo** (o caixa não deixa ele
+    entrar) e o **login de outro usuário igual ao texto do crachá**, sem maiúsculas (o caixa procura o login antes do
+    crachá e entenderia o crachá como esse outro). O conflito vem de `GET /usuarios/:id/cracha` (decisão 240 da API),
+    que confere entre **todos** os usuários não excluídos da empresa, como o caixa, e não da listagem: para quem tem
+    lojas restritas, ela esconde o Master e os usuários só de outras lojas (decisão 92 da API), justamente os que o
+    caixa recebe e que tomariam o crachá. Do outro que a sessão vê, o aviso diz o nome e o login; do que ela não vê,
+    só "outro usuário da empresa tem o login igual… peça ao administrador para trocar o login dele". Com o conflito, ou
+    sem conseguir conferir (aviso amarelo), a **impressão automática não sai** (o aviso fica fora do papel e ficaria
+    atrás do diálogo de impressão); o botão "Imprimir" continua para quem quiser imprimir assim mesmo. O crachá só
+    identifica: o PIN continua obrigatório no caixa. Testes: `CrachaUsuario.test.tsx` (o cartão, os módulos iguais aos
+    do shared, a conferência pela rota nova e não pela listagem, o aviso com o nome e o genérico; com `imprimir=1`, a
+    impressão uma vez só depois da conferência, e nenhuma com o conflito ou com a conferência em erro; o SVG) e
+    `FormularioUsuario.test.tsx` (o botão abre a aba nova).
 
 ## O que ainda não foi feito (Fase 0)
 

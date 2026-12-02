@@ -142,9 +142,12 @@ public sealed class AutenticadorOperadorSimulado : IAutenticadorOperador
     private ResultadoLogin Autenticar(string usuario, string senha, DateTimeOffset agora)
     {
         var u = (usuario ?? string.Empty).Trim();
+        // O crachá (U + código, F3-B27) vale também aqui: o terminal de demonstração tem sempre o recurso da onda.
+        var doCracha = Cracha.TentarLer(u, out var c) ? c : (int?)null;
         var encontrado = Usuarios.FirstOrDefault(x =>
             string.Equals(x.Operador.Login, u, StringComparison.OrdinalIgnoreCase)
-            || x.Operador.Codigo.ToString(System.Globalization.CultureInfo.InvariantCulture) == u);
+            || x.Operador.Codigo.ToString(System.Globalization.CultureInfo.InvariantCulture) == u
+            || x.Operador.Codigo == doCracha);
         if (encontrado.Operador is null)
         {
             return new ResultadoLogin(null, "Usuário ou senha inválidos");

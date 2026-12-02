@@ -490,6 +490,89 @@ describe('cadastro de usuários (ERP 11.1, 11.2)', () => {
   });
 });
 
+describe('GET /api/usuarios/:id/cracha (F3-B27; decisão 240)', () => {
+  it('o conflito com o login de outro vale entre todos os usuários; do que a sessão não vê, só o sinal', async () => {
+    const gid = await criarUsuario(emp.nomeBanco, {
+      login: 'chefe_cracha',
+      perfil: 'gerente',
+      lojas: [loja1],
+    });
+    await consultar(
+      emp.nomeBanco,
+      "insert into usuarios_permissoes (usuario_id, permissao, efeito) values ($1, 'usuarios.ver', 'conceder')",
+      [gid],
+    );
+    const token = await amb.entrar(emp.codigo, 'chefe_cracha', SENHA_TESTE);
+    const alvo = await criarUsuario(emp.nomeBanco, {
+      login: 'supervisor_cracha',
+      perfil: 'gerente',
+      lojas: [loja1],
+    });
+    const [{ codigo } = { codigo: 0 }] = await consultar<{ codigo: number }>(
+      emp.nomeBanco,
+      'select codigo from usuarios where id = $1',
+      [alvo],
+    );
+    const cracha = (t: string, id = alvo) => amb.http().get(`/api/usuarios/${id}/cracha`).set(bearer(t));
+
+    const livre = await cracha(token);
+    expect(livre.status).toBe(200);
+    expect(livre.body).toEqual({ conteudo: `U${codigo}`, conflito: null });
+
+    // O Master com o login "U<código>" (maiúsculas trocadas): a listagem o esconde do chefe, o caixa não.
+    const master = await criarUsuario(emp.nomeBanco, {
+      login: `U${codigo}`,
+      nome: 'MESTRE OCULTO',
+      master: true,
+    });
+    const lista = await amb.http().get(`/api/usuarios?nome=U${codigo}&situacao=todos`).set(bearer(token));
+    expect(lista.body.itens.map((u: { id: string }) => u.id)).not.toContain(master);
+    const oculto = await cracha(token);
+    expect(oculto.status).toBe(200);
+    expect(oculto.body).toEqual({ conteudo: `U${codigo}`, conflito: { visivel: false } });
+    expect(JSON.stringify(oculto.body)).not.toContain('MESTRE OCULTO');
+    // O crachá de quem a sessão não vê: 404, como o detalhe.
+    expect((await cracha(token, master)).status).toBe(404);
+    // O administrador (Master) vê o outro: o nome e o login no aviso.
+    expect((await cracha(tokenAdmin)).body.conflito).toEqual({
+      visivel: true,
+      nome: 'MESTRE OCULTO',
+      login: `U${codigo}`,
+    });
+
+    // O usuário só da outra loja, inativo: também conflita (o caixa procura entre todos os não excluídos).
+    await consultar(emp.nomeBanco, 'update usuarios set excluido_em = now() where id = $1', [master]);
+    const daOutraLoja = await criarUsuario(emp.nomeBanco, {
+      login: `u${codigo}`,
+      perfil: 'supervisor_caixa',
+      lojas: [loja2],
+    });
+    await consultar(emp.nomeBanco, 'update usuarios set ativo = false where id = $1', [daOutraLoja]);
+    expect((await cracha(token)).body.conflito).toEqual({ visivel: false });
+
+    // O da mesma loja, que o chefe vê: o nome e o login.
+    await consultar(emp.nomeBanco, 'insert into usuarios_lojas (usuario_id, loja_id) values ($1, $2)', [
+      daOutraLoja,
+      loja1,
+    ]);
+    expect((await cracha(token)).body.conflito).toEqual({
+      visivel: true,
+      nome: `U${codigo}`.toUpperCase(),
+      login: `u${codigo}`,
+    });
+
+    // O próprio login não é conflito; o excluído também não.
+    await consultar(emp.nomeBanco, 'update usuarios set excluido_em = now() where id = $1', [daOutraLoja]);
+    await consultar(emp.nomeBanco, 'update usuarios set login = $2 where id = $1', [alvo, `u${codigo}`]);
+    expect((await cracha(token)).body.conflito).toBeNull();
+
+    // Sem `usuarios.ver`, 403.
+    await criarUsuario(emp.nomeBanco, { login: 'vend_cracha', perfil: 'vendedor', lojas: [loja1] });
+    const tokenVendedor = await amb.entrar(emp.codigo, 'vend_cracha', SENHA_TESTE);
+    expect((await cracha(tokenVendedor)).status).toBe(403);
+  });
+});
+
 describe('hash de senha: checagens baratas antes e limite por usuário (decisão 204)', () => {
   it('404/409/422 (inclusive estoque inexistente) não gastam o limite; a 4ª senha gerada no minuto (limite 3) é 429, também ao criar', async () => {
     await criarUsuario(emp.nomeBanco, { login: 'mestre_hash', master: true });

@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:GenesisPDV.App.Comportamentos"
              xmlns:vm="using:GenesisPDV.App.ViewModels.Central"
              xmlns:v="using:GenesisPDV.App.Views.Central"
              x:Class="GenesisPDV.App.Views.Central.CentralPdvView"
@@ -63,8 +64,8 @@
       </Border.KeyBindings>
       <StackPanel Spacing="10">
         <TextBlock Text="⚙ Central do PDV" Classes="titulo" />
-        <TextBlock Text="Usuário (login ou código)" Classes="rotulo" />
-        <TextBox x:Name="CampoUsuarioCentral" Text="{Binding Usuario}" AutomationProperties.Name="Usuário da Central" />
+        <TextBlock Text="Usuário (login, código ou crachá)" Classes="rotulo" />
+        <TextBox x:Name="CampoUsuarioCentral" c:CampoCracha.Pin="{Binding #CampoPinCentral}" Text="{Binding Usuario}" AutomationProperties.Name="Usuário da Central" />
         <TextBlock Text="PIN (senha do PDV)" Classes="rotulo" />
         <TextBox x:Name="CampoPinCentral" Text="{Binding Pin}" PasswordChar="●" AutomationProperties.Name="PIN da Central" />
         <TextBlock x:Name="TextoErroCentral" Text="{Binding Erro}" Classes="erro"
@@ -193,8 +194,8 @@
           <TextBlock Text="{Binding TituloLiberacao}" Classes="titulo" TextWrapping="Wrap" />
           <TextBlock Classes="secundario" TextWrapping="Wrap"
                      Text="Usuário e PIN do supervisor: as abas de consulta que ele vê ficam abertas até sair da Central ou 5 min sem uso. Mudar a impressora, os parâmetros ou reimprimir continuam pedindo a liberação própria." />
-          <TextBlock Text="Supervisor (login ou código)" Classes="rotulo" />
-          <TextBox x:Name="CampoUsuarioLiberacaoCentral" Text="{Binding UsuarioLiberacao}" AutomationProperties.Name="Supervisor que libera" />
+          <TextBlock Text="Supervisor (login, código ou crachá)" Classes="rotulo" />
+          <TextBox x:Name="CampoUsuarioLiberacaoCentral" c:CampoCracha.Pin="{Binding #CampoPinLiberacaoCentral}" Text="{Binding UsuarioLiberacao}" AutomationProperties.Name="Supervisor que libera" />
           <TextBlock Text="PIN do supervisor" Classes="rotulo" />
           <TextBox x:Name="CampoPinLiberacaoCentral" Text="{Binding PinLiberacao}" PasswordChar="●" AutomationProperties.Name="PIN do supervisor" />
           <TextBlock x:Name="TextoErroLiberacaoCentral" Text="{Binding ErroLiberacao}" Classes="erro"

@@ -3,6 +3,7 @@ using GenesisPDV.Core.Caixa;
 using GenesisPDV.Data;
 using GenesisPDV.Data.Entidades;
 using GenesisPDV.Data.Repositorios;
+using GenesisPDV.Sync.Push;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -61,7 +62,7 @@ public sealed record ResultadoAutenticacao(UsuarioAutenticado? Usuario, string? 
 
 /// <summary>
 /// Login do operador pelo PIN do PDV, sempre local (PDV 7.2; SYNC 4): lê os espelhos do fluxo <c>acesso</c> e aplica as
-/// regras na ordem — 1 usuário existe (login ou código), 7 bloqueio local, 2 PIN confere com <c>senha_pdv_hash</c>
+/// regras na ordem — 1 usuário existe (login, código ou crachá), 7 bloqueio local, 2 PIN confere com <c>senha_pdv_hash</c>
 /// (argon2id, <see cref="VerificadorArgon2"/>), 3 ativo (a nuvem já desce <c>ativo = false</c> a partir da demissão,
 /// D19), 4 loja do terminal permitida ou Master, 5 <c>pdv.acesso.entrar</c> (negar do usuário vence conceder; Master
 /// tem tudo) e 6 não é totem. O bloqueio da regra 7 é <b>deste terminal</b> e persiste em <c>bloqueios_senha_local</c>:
@@ -98,7 +99,9 @@ public sealed class AutenticadorOffline(
             return ResultadoAutenticacao.Recusado(MensagemInvalido, MotivoRecusa.SenhaInvalida);
         }
 
-        // Regra 1: login (sem diferenciar maiúsculas) ou código numérico, entre os não excluídos.
+        // Regra 1: login (sem diferenciar maiúsculas), código numérico ou crachá (U + código, F3-B27), entre os não
+        // excluídos. O login vem antes: quem tem o login "u12" continua entrando como antes; o crachá só vale com o
+        // recurso da onda R3 (o portão das telas novas, F3-B4).
         UsuarioRegistro? u;
         await using (var db = await fabrica.CreateDbContextAsync(ct))
         {
@@ -107,6 +110,11 @@ public sealed class AutenticadorOffline(
             var vivos = await db.Usuarios.AsNoTracking().Where(x => x.ExcluidoEm == null).ToListAsync(ct);
             u = vivos.FirstOrDefault(x => string.Equals(x.Login, informado, StringComparison.OrdinalIgnoreCase))
                 ?? vivos.FirstOrDefault(x => porCodigo == x.Codigo);
+            if (u is null && Cracha.TentarLer(informado, out var doCracha)
+                && await RepositorioCaixa.RecursoDisponivelAsync(db, RecursoNuvem.OndaR3.Tipo, RecursoNuvem.OndaR3.Versao, ct))
+            {
+                u = vivos.FirstOrDefault(x => x.Codigo == doCracha);
+            }
         }
 
         if (u is null)

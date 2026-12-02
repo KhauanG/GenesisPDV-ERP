@@ -18,6 +18,36 @@ public static class EscPos
     public const int PaginaCodigo = 860;
     public const byte TabelaPc860 = 3;
 
+    /// <summary>O <c>m</c> do Code128 no <c>GS k m n d1…dn</c> (a forma com o tamanho, <c>m ≥ 65</c>; F3-B27).</summary>
+    public const byte Code128 = 73;
+
+    /// <summary>
+    /// O texto legível de um <c>GS k 73</c> (os dados sem a escolha do conjunto, <c>{A</c>/<c>{B</c>/<c>{C</c>, e com o
+    /// <c>{{</c> desdobrado), para o <see cref="RenderizadorEscPos"/> e os testes.
+    /// </summary>
+    public static string TextoCode128(ReadOnlySpan<byte> dados)
+    {
+        var texto = Encoding.ASCII.GetString(dados);
+        var saida = new StringBuilder(texto.Length);
+        for (var i = 0; i < texto.Length; i++)
+        {
+            if (texto[i] == '{' && i + 1 < texto.Length)
+            {
+                i++;
+                if (texto[i] == '{')
+                {
+                    saida.Append('{');
+                }
+
+                continue;
+            }
+
+            saida.Append(texto[i]);
+        }
+
+        return saida.ToString();
+    }
+
     private static readonly ConcurrentDictionary<int, Encoding> Codificacoes = new();
 
     public static Encoding Texto => Codificacao(PaginaCodigo);
@@ -220,6 +250,39 @@ public sealed class ConstrutorEscPos
         var marca = LogotipoEscPos.Marca(sha256);
         Alinhar(Alinhamento.Centro);
         _bytes.AddRange(marca);
+        return Alinhar(Alinhamento.Esquerda);
+    }
+
+    /// <summary>Altura das barras do Code128 em pontos (<c>GS h</c>; 80 pontos = 10 mm a 203 dpi).</summary>
+    public const int AlturaCode128 = 80;
+
+    /// <summary>Largura do módulo do Code128 em pontos (<c>GS w</c>; 2 = 0,25 mm, lido por qualquer leitor e cabe no 58 mm).</summary>
+    public const int ModuloCode128 = 2;
+
+    /// <summary>
+    /// Code128 centralizado com o texto legível embaixo (F3-B27, o crachá do supervisor; o F3-B49 o reusa no vale) pelo
+    /// comando nativo <c>GS k</c> (<c>m = 73</c>, conjunto B: <c>{B</c> antes dos dados; o <c>{</c> dos dados vai dobrado),
+    /// com <c>GS h</c> (altura), <c>GS w</c> (módulo), <c>GS H 2</c> (texto embaixo) e <c>GS f 0</c> (fonte A), iguais na
+    /// Epson e na Bematech em modo ESC/POS. A impressora calcula o dígito de controle. Só ASCII imprimível (o conjunto B).
+    /// </summary>
+    public ConstrutorEscPos Code128(string dados)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(dados);
+        if (dados.Any(c => c is < ' ' or > '~'))
+        {
+            throw new ArgumentException("O Code128 do caixa só leva ASCII imprimível (conjunto B).", nameof(dados));
+        }
+
+        var corpo = Encoding.ASCII.GetBytes("{B" + dados.Replace("{", "{{", StringComparison.Ordinal));
+        if (corpo.Length > byte.MaxValue)
+        {
+            throw new ArgumentException("Conteúdo grande demais para o Code128.", nameof(dados));
+        }
+
+        Alinhar(Alinhamento.Centro);
+        _bytes.AddRange([EscPos.Gs, (byte)'h', AlturaCode128, EscPos.Gs, (byte)'w', ModuloCode128, EscPos.Gs, (byte)'H', 2, EscPos.Gs, (byte)'f', 0]);
+        _bytes.AddRange([EscPos.Gs, (byte)'k', EscPos.Code128, (byte)corpo.Length, .. corpo]);
+        _bytes.Add(EscPos.Lf);
         return Alinhar(Alinhamento.Esquerda);
     }
 

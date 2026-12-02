@@ -1,0 +1,32 @@
+{
+  "descricao": "Vetores do crachá do supervisor (PDV 31.3; Fase 3, F3-B27): o conteúdo do Code128 (U + o código do usuário) e a leitura no campo Usuário do caixa. Conferidos pelo Vitest de packages/shared (cracha.spec.ts) e pelo CrachaTests do PDV (GenesisPDV.Core.Tests). Os símbolos do Code128 (só do ERP; a térmica desenha pelo GS k) foram conferidos fora da implementação (o Code128 do reportlab, conjunto B).",
+  "montar": [
+    { "codigo": 1, "conteudo": "U1" },
+    { "codigo": 12, "conteudo": "U12" },
+    { "codigo": 999999, "conteudo": "U999999" }
+  ],
+  "ler": [
+    { "descricao": "o crachá", "texto": "U12", "codigo": 12 },
+    { "descricao": "u minúsculo (Caps Lock trocado no leitor)", "texto": "u12", "codigo": 12 },
+    { "descricao": "espaços em volta", "texto": "  U7 ", "codigo": 7 },
+    { "descricao": "zeros à esquerda", "texto": "U000012", "codigo": 12 },
+    { "descricao": "o maior código", "texto": "U999999", "codigo": 999999 },
+    { "descricao": "código zero", "texto": "U0", "codigo": null },
+    { "descricao": "só o prefixo", "texto": "U", "codigo": null },
+    { "descricao": "sete dígitos", "texto": "U1234567", "codigo": null },
+    { "descricao": "sem o prefixo (o código numérico já entra como antes)", "texto": "12", "codigo": null },
+    { "descricao": "prefixo dobrado", "texto": "UU12", "codigo": null },
+    { "descricao": "letra no fim", "texto": "U12a", "codigo": null },
+    { "descricao": "outro prefixo (o vale é VC…)", "texto": "V12", "codigo": null },
+    { "descricao": "sinal", "texto": "U-1", "codigo": null },
+    { "descricao": "espaço no meio", "texto": "U 12", "codigo": null },
+    { "descricao": "dígitos de largura total", "texto": "U１２", "codigo": null },
+    { "descricao": "vazio", "texto": "", "codigo": null }
+  ],
+  "code128": [
+    { "texto": "U1", "simbolos": [104, 53, 17, 88, 106] },
+    { "texto": "U12", "simbolos": [104, 53, 17, 18, 39, 106] },
+    { "texto": "Wikipedia", "simbolos": [104, 55, 73, 75, 73, 80, 69, 68, 73, 65, 88, 106] },
+    { "texto": "{B}~ ", "simbolos": [104, 91, 34, 93, 94, 0, 94, 106] }
+  ]
+}

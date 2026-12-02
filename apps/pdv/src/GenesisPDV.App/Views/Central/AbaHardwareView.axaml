@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:GenesisPDV.App.Comportamentos"
              xmlns:vm="using:GenesisPDV.App.ViewModels.Central"
              x:Class="GenesisPDV.App.Views.Central.AbaHardwareView"
              x:DataType="vm:AbaHardwareViewModel"
@@ -17,6 +18,7 @@
     <KeyBinding Gesture="F7" Command="{Binding ImprimirPendentesCommand}" />
     <KeyBinding Gesture="F8" Command="{Binding DescartarPendentesCommand}" />
     <KeyBinding Gesture="F9" Command="{Binding RestaurarBackupCommand}" />
+    <KeyBinding Gesture="F10" Command="{Binding ImprimirCrachaCommand}" />
   </UserControl.KeyBindings>
   <Grid RowDefinitions="*,Auto">
     <ScrollViewer Grid.Row="0">
@@ -25,7 +27,7 @@
           <StackPanel Spacing="8" IsVisible="{Binding Liberando}">
             <TextBlock Text="3 Impressora e gaveta" Classes="titulo" />
             <TextBlock Text="Liberação: usuário e PIN de quem tem a permissão de configurar o terminal" Classes="rotulo" />
-            <TextBox x:Name="CampoUsuarioConfig" Text="{Binding Usuario}" AutomationProperties.Name="Usuário que libera" />
+            <TextBox x:Name="CampoUsuarioConfig" c:CampoCracha.Pin="{Binding #CampoPinConfig}" Text="{Binding Usuario}" AutomationProperties.Name="Usuário que libera" />
             <TextBox x:Name="CampoPinConfig" Text="{Binding Pin}" PasswordChar="●" AutomationProperties.Name="PIN de quem libera" />
             <WrapPanel Classes="botoes">
               <Button Classes="acao accent" x:Name="BotaoLiberarConfig" Content="Enter  Liberar" Command="{Binding AvancarCommand}" />
@@ -135,6 +137,8 @@
         <Button Classes="acao accent" x:Name="BotaoSalvarConfig" Content="F2  Salvar" Command="{Binding SalvarCommand}" />
         <Button Classes="acao" x:Name="BotaoTesteImpressora" Content="F5  Imprimir teste" Command="{Binding TestarCommand}" />
         <Button Classes="acao" x:Name="BotaoLerPeso" Content="F4  Ler peso" Command="{Binding LerPesoCommand}" />
+        <Button Classes="acao" x:Name="BotaoImprimirCracha" Content="F10  Imprimir meu crachá" Command="{Binding ImprimirCrachaCommand}"
+                ToolTip.Tip="O crachá de quem está na Central: passe no login ou na liberação e digite o PIN" />
         <Button Classes="acao" x:Name="BotaoTesteGaveta" Content="F6  Abrir gaveta (teste)" Command="{Binding TestarGavetaCommand}" />
         <Button Classes="acao" x:Name="BotaoImprimirPendentes" Content="F7  Imprimir pendentes" Command="{Binding ImprimirPendentesCommand}" />
         <Button Classes="acao" x:Name="BotaoDescartarPendentes" Content="F8  Descartar pendentes" Command="{Binding DescartarPendentesCommand}" />
