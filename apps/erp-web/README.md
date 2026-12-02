@@ -2019,6 +2019,38 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     antes/depois; o Exportar com o código e sem a página; sem `relatorios.exportar`, sem o Exportar; o item do menu; e o
     `Historico` com o link "Abrir na Auditoria" só com `auditoria.ver` e a mesma chamada).
 
+107. **A tela Curva ABC** (PR "Relatórios do dia a dia", REL-B10; ERP 16.17, nova; D10-2; README da API › decisão 252;
+    as escolhas na **D160**, padrão aplicado até a confirmação do dono). `paginas/relatorios/CurvaAbc.tsx` em
+    `/relatorios/curva-abc`, na casca `<Relatorio>`, com a rota em `ExigePermissao permissao="relatorios.curva_abc"` (a
+    permissão própria, nova no catálogo) e o item **Relatórios › Vendas › Curva ABC** no menu (`rel('Vendas', 'Curva
+    ABC', 'curva-abc', 'PR Relatórios do dia a dia')`, `pronto: true`; sem a permissão, o item não aparece).
+    - **Filtros**, todos na URL: o período, as lojas e o caixa comuns (`useFiltrosVendas`), **Critério** (Faturamento,
+      o padrão; Quantidade; Lucro bruto só com `vendas.ver_lucro`: sem ela, a opção some e um link com `criterio=lucro`
+      volta ao faturamento pelo `valorValido`, sem ir à API e levar o 403), **Corte da classe A (%)** e **Corte da classe
+      B (%)** (80 e 95 de padrão; a API recusa fora de 1 a 99 ou A ≥ B), Produto (o `SeletorProduto`, que aceita o combo;
+      com `produtos.ver`), Marca, Departamento (com os filhos) e a loja de treino.
+    - **Colunas:** Posição, Código, Produto, Unidade, Quantidade, Faturamento, Lucro bruto (vermelho quando negativo),
+      % do critério, % acumulado, **Classe** (o selo colorido do critério escolhido) e as três classes lado a lado
+      (Classe por faturamento, por quantidade e por lucro); o Lucro bruto e a Classe por lucro só com `vendas.ver_lucro`
+      (`colunasLucro`). Paginação no servidor (a API classifica a lista inteira e corta a página); a linha de totais com o
+      faturamento e o lucro do relatório inteiro, sem a quantidade (unidades misturadas).
+    - **Cards:** cada classe com os produtos e, no faturamento e no lucro, o % do critério ("2 produtos · 88,37%"); na
+      quantidade, só a contagem; mais o Faturamento e, com a permissão, o Lucro bruto.
+    - **Gráfico:** o `GraficoBarras` (decisão 103) acima da tabela, com o % do critério em A, B e C ("% do faturamento por
+      classe") ou, na quantidade, os produtos de cada classe ("Produtos por classe (quantidade)"); sem produtos, nenhum.
+    - **Nota pelo resultado** (`notaCurvaAbc`): a regra das classes com os cortes em vigor (o item que passa do corte fica
+      na classe de cima; o empate pelo código), o que entra (as finalizadas pelo dia operacional, o combo pelos produtos de
+      dentro, o faturamento com os descontos), na quantidade a curva por unidade (com as unidades quando há mais de uma),
+      no lucro a regra do lucro bruto e o lucro ≤ 0 em C, e as contagens: lucro zero ou negativo, custo zero (o lucro
+      cheio empurra o produto para A), item sem custo gravado e sem classe por lucro.
+    - Exportação pela API (decisão 252): o Excel com a lista inteira, na ordem da tela.
+    Testes: `CurvaAbc.test.tsx` (as colunas, as três classes, o lucro negativo, os totais, os cards, o gráfico com o
+    `aria-label`, a nota e a consulta com os padrões; sem `vendas.ver_lucro`, sem a coluna de lucro, a classe por lucro,
+    o card e a opção do critério, e o link com `criterio=lucro` indo com o faturamento; o critério e os cortes da URL na
+    consulta e a troca pelo formulário; na quantidade, o gráfico de contagens, os cards sem % e a nota por unidade; a nota
+    com as contagens; o vazio sem gráfico e o erro da API; o Exportar com o critério e sem a página) e `menu.test.ts` (o
+    item só com `relatorios.curva_abc`, a chave no catálogo, o Gerente com ele e o Financeiro sem).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

@@ -150,7 +150,8 @@ const DESCRICAO_FORMA: Record<PagamentoMassa['tipo'], string> = {
 };
 const dinheiro2 = (n: number) => n.toFixed(2);
 
-function cabecalhos(tk?: string) {
+/** Os cabeçalhos do protocolo do caixa (o `pull` do PDV no teste da Curva ABC, REL-B10, também usa). */
+export function cabecalhos(tk?: string) {
   return {
     ...(tk ? { Authorization: `Bearer ${tk}` } : {}),
     'X-Genesis-Protocolo': '1',
@@ -1555,4 +1556,57 @@ export async function carregarExtrasClientes(
       treino,
     },
   };
+}
+
+/** O dia dos dados extras da Curva ABC (REL-B10): fora de 10/11 a 17/11. */
+export const DIA_CURVA_ABC = '2026-11-19';
+
+export interface ExtrasCurvaAbc {
+  /** "Carvão kg" (unidade **KG**, R$ 4,00 o kg, custo 6,00 o kg): vendido abaixo do custo (lucro −4,00). */
+  carvao: ProdutoMassa;
+  /** Uma venda às 15:00 de 19/11 na Loja Centro, dinheiro 85,00: Fardo, 3 Latas, 2 kg de Carvão e o Brinde. */
+  venda: VendaMassa;
+}
+
+/**
+ * Os dados extras da Curva ABC (REL-B10; a regra dos dados extras da massa): em **19/11/2026**, na Loja Centro, pelo
+ * push real, uma venda com o Fardo (60,00, custo 40,00), 3 Latas (15,00, custo 9,00), 2 kg do "Carvão kg" (8,00, custo
+ * 12,00: o lucro negativo, que fica em C e fora da base) e o Brinde de custo zero do REL-B2 (2,00, `carregarExtrasVendas`).
+ * O Carvão é o único produto em **KG** da massa (a curva por quantidade é feita dentro de cada unidade). O item leva a
+ * unidade `UN` do payload da massa; o relatório usa a unidade do cadastro. Não mudam os números dos outros dias.
+ */
+export async function carregarExtrasCurvaAbc(
+  amb: Ambiente,
+  tokenAdmin: string,
+  m: MassaVendas,
+  brinde: ProdutoMassa,
+): Promise<ExtrasCurvaAbc> {
+  const auth = { Authorization: `Bearer ${tokenAdmin}` };
+  const unidades = (await amb.http().get('/api/referencias/unidades').set(auth)).body as Array<{
+    id: string;
+    sigla: string;
+  }>;
+  const kg = unidades.find((u) => u.sigla === 'KG')!.id;
+  const r = await amb
+    .http()
+    .post('/api/produtos')
+    .set(auth)
+    .send({ nome: 'Carvão kg', unidadeId: kg, precoVenda: '4', precoCusto: '6' });
+  expect(r.status, JSON.stringify(r.body)).toBe(201);
+  const carvao = { id: r.body.id as string, codigo: Number(r.body.codigo), nome: 'Carvão kg' };
+  const c = m.pontos.centro;
+  const v = m.venda(c, {
+    dia: DIA_CURVA_ABC,
+    // 15:00 de Brasília.
+    finalizadaEm: '2026-11-19T18:00:00.000Z',
+    itens: [
+      { produto: m.produtos.fardo, quantidade: 1, preco: '60.00' },
+      { produto: m.produtos.lata, quantidade: 3, preco: '5.00' },
+      { produto: carvao, quantidade: 2, preco: '4.00' },
+      { produto: brinde, quantidade: 1, preco: '2.00' },
+    ],
+    pagamentos: [{ forma: m.formas.dinheiro, tipo: 'dinheiro', valor: '85.00' }],
+  });
+  await m.aplicar(c, 'venda.finalizada', v.payload);
+  return { carvao, venda: v.venda };
 }

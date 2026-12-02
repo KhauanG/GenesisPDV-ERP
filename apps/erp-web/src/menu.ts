@@ -354,6 +354,8 @@ export const MENU: GrupoMenu[] = [
       { ...rel('Vendas', 'Vendas geral', 'vendas-geral', 'Fase 5'), pronto: true },
       // REL-B6 (README do ERP › decisão 103): adiantado no PR "Relatórios do dia a dia" (D131, D10).
       { ...rel('Vendas', 'Por forma de pagamento', 'vendas-forma-pagamento', 'Fase 5'), pronto: true },
+      // REL-B10 (README do ERP › decisão 107): a Curva ABC (ERP 16.17, nova; D10-2), com a permissão própria.
+      { ...rel('Vendas', 'Curva ABC', 'curva-abc', 'PR Relatórios do dia a dia'), pronto: true },
       // REL-B9 (README do ERP › decisão 106): a tela de Auditoria (ERP 17.3), pela D10.
       {
         secao: 'Administração',

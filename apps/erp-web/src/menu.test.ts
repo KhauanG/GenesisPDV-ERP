@@ -51,3 +51,26 @@ describe('menu: Produtos › Promoções (ERP 8.8; F3-B3)', () => {
       expect(CHAVES_PERMISSOES.has(item.permissao), item.rota).toBe(true);
   });
 });
+
+describe('menu: Relatórios › Vendas › Curva ABC (ERP 16.17; REL-B10)', () => {
+  it('a Curva ABC (REL-B10) aparece só com relatorios.curva_abc, a chave própria do catálogo', () => {
+    const item = MENU.flatMap((g) => g.itens).find((i) => i.rota === '/relatorios/curva-abc')!;
+    expect(item).toMatchObject({
+      secao: 'Vendas',
+      rotulo: 'Curva ABC',
+      permissao: 'relatorios.curva_abc',
+      pronto: true,
+    });
+    expect(CHAVES_PERMISSOES.has('relatorios.curva_abc')).toBe(true);
+    const tem = (permissoes: string[]) =>
+      menuVisivel(com(permissoes))
+        .flatMap((g) => g.itens)
+        .some((i) => i.rota === '/relatorios/curva-abc');
+    expect(tem(['relatorios.curva_abc'])).toBe(true);
+    expect(tem(['relatorios.produtos_vendidos', 'vendas.ver_lucro'])).toBe(false);
+    // O Gerente a recebe pelo prefixo `relatorios.`; o Financeiro, não.
+    const perfil = (c: string) => [...PERFIS_PADRAO.find((p) => p.chaveSistema === c)!.permissoes];
+    expect(tem(perfil('gerente'))).toBe(true);
+    expect(tem(perfil('financeiro'))).toBe(false);
+  });
+});

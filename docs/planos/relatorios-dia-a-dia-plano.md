@@ -37,9 +37,10 @@ meia-noite** (horário de Brasília; um merge nesse horário entra depois da mei
 vai implantar e acompanha com `scripts/acompanhar-implantacao.sh <commit do merge>` em segundo plano.
 
 **PDV:** nada muda no caixa. Nenhum evento novo, nenhuma tabela espelhada nova, nenhum `Esquema.g.cs` novo; o
-`verificar:esquema-pdv` continua igual. A única coisa nova que desce ao caixa é a linha da permissão
-`relatorios.curva_abc` no catálogo (`permissoes`), como desceram as de promoções no F3-B3; o REL-B10 confere que o PDV
-0.13.0/0.14.0 a recebe sem efeito.
+`verificar:esquema-pdv` continua igual. **Nada novo desce ao caixa** [corrigido no REL-B10: o texto antigo dizia que a
+linha da permissão `relatorios.curva_abc` descia]: a permissão é do módulo `erp`, e o fluxo `acesso` do pull só leva as
+permissões `pdv.%` (as de promoções do F3-B3 também ficaram na nuvem); o REL-B10 confere que o pull `acesso` do caixa
+continua 200, só com chaves `pdv.` e sem a nova.
 
 ---
 
@@ -1084,8 +1085,8 @@ com um uso real.
   curva-abc.ts, curva-abc.spec.ts, index.ts}`, `apps/api/src/relatorios/{curva-abc.ts, relatorios.controller.ts}`,
   `apps/api/src/servicos.ts`, `apps/api/test/integracao/relatorio-curva-abc.test.ts`,
   `apps/api/test/carga/relatorios-vendas.ts`, `apps/erp-web/src/paginas/relatorios/{CurvaAbc.tsx, CurvaAbc.test.tsx}`,
-  `rotas.tsx`, `menu.ts` (o `menu.test.ts` confere a chave no catálogo); os READMEs e o andamento. Sem mudança no PDV; o
-  PDV recebe a linha nova do catálogo.
+  `rotas.tsx`, `menu.ts` (o `menu.test.ts` confere a chave no catálogo); os READMEs e o andamento. Sem mudança no PDV,
+  e nada novo desce a ele [corrigido no REL-B10: a permissão é do ERP e o pull `acesso` só leva as `pdv.%`].
 - **Migrações:** nenhuma.
 - **Testes:**
   - shared: os vetores da classificação, inclusive os da massa (faturamento 50/26/10, quantidade 5/1/1 com o empate
@@ -1103,6 +1104,23 @@ com um uso real.
 - **Pronto:** `GET /api/relatorios/curva-abc?…&criterio=faturamento` devolve as classes acima; Relatórios › Vendas › Curva
   ABC abre para o Gerente; `carga:relatorios-vendas`: 1 ano de uma loja abaixo de **1 s** (medido ~0,1 s).
 - **Depende de:** REL-B3 (a agregação por produto); REL-B6 (o `GraficoBarras`); REL-Q1 (ou a ★).
+- [**Feito (REL-B10)** (README da API › decisão 252; README do ERP › decisão 107; ERP 16.17; D160, padrão aplicado até a
+  confirmação do dono): como descrito, com estes desvios e complementos. (1) **A permissão não desce ao caixa:** o fluxo
+  `acesso` do pull só leva as permissões `pdv.%` (`permissoes` com `modulo = 'pdv'`, e os vínculos dos perfis e dos
+  usuários com `pdv.%`), então a linha `relatorios.curva_abc` (módulo `erp`) nem chega ao PDV 0.13.0/0.14.0; o teste
+  confere o pull `acesso` 200, só com chaves `pdv.` e sem a nova (no F3-B3, a que desceu foi a `pdv.vasilhame.comodato`;
+  as de promoções, do ERP, também ficaram na nuvem). O seed é testado numa empresa "de antes" (sem a chave no catálogo
+  nem nos perfis), que o `posMigracaoEmpresa` acerta: só o Administrador e o Gerente a ganham. (2) **Os dados extras**
+  do lucro negativo ficaram num dia próprio, **19/11/2026** (`carregarExtrasCurvaAbc`: o Fardo, 3 Latas, 2 kg do "Carvão
+  kg", o único produto em KG, vendido abaixo do custo, e o Brinde de custo zero), e não em 12/11, para não mudar os
+  números de 12/11 dos outros blocos; a curva por quantidade com duas unidades (KG e UN) sai do mesmo dia. (3) **A
+  exportação** classifica no `preparar` (no pedido e de novo na tarefa) e a consulta do cursor só devolve as linhas
+  classificadas num parâmetro JSON, na ordem da tela, para o Excel sair pela mesma função da tela. (4) **Cards e nota:**
+  os cards também mostram o Faturamento e o Lucro bruto do período; a nota conta o lucro zero ou negativo, o custo zero,
+  o item sem custo e os sem classe. (5) **Tempo medido** (`carga:relatorios-vendas`, 1 ano de uma loja): faturamento 399
+  ms, quantidade 363 ms, lucro 354 ms, abaixo de 1 s, mas acima dos ~0,1 s previstos: a agregação reaproveitada do
+  REL-B3 calcula também o `count(distinct venda)`, a parte cara; ficou assim para a regra do valor e do lucro ser uma
+  só. (6) O menu leva a fase "PR Relatórios do dia a dia", como o plano pede.]
 
 #### REL-B11 – Menu e documentação comum (ERP 3.5, 16; roadmap Fase 5)
 - **Tamanho:** P · **Rigor:** enxuto (menu de textos, o texto da tela "Em construção" e documentação; nenhuma regra nova)
@@ -1170,7 +1188,7 @@ com um uso real.
 | Custo nulo em vendas antigas somado como zero | Venda/item sem custo fica fora da soma do lucro e é contado na `nota` (caminho defensivo, testado com o `update` explícito) |
 | Custo por produto diferente do `custo_total` em centavos | Regra única com o custo arredondado só na soma; a diferença registrada no README e na `nota`, e o teste com tolerância documentada |
 | Quantidade somando UN com KG | Sem total de quantidade nos Produtos vendidos; Itens do Vendas geral pelo `qtd_itens`; a curva por quantidade dentro de cada unidade |
-| A permissão nova da Curva ABC desce ao caixa e um PDV antigo estranha | O F3-B3 já fez o mesmo com as promoções; o REL-B10 testa o pull com a chave nova |
+| A permissão nova da Curva ABC desce ao caixa e um PDV antigo estranha | Não acontece [corrigido no REL-B10]: a permissão é do ERP e o pull `acesso` só leva as `pdv.%`; o REL-B10 testa o pull 200 sem a chave nova |
 | A Auditoria cara (5 anos de partições, `ilike` sem índice) | Período obrigatório, máximo 92 dias; o filtro por registro usa o índice `(entidade, registro_id, ocorrido_em)` |
 | Gráfico próprio com defeito de desenho que o vitest não vê | Componente pequeno, entregue com o primeiro uso real (REL-B6/B7), com testes do conteúdo e do `aria-label`; a tabela com os números sempre embaixo; o dono confere na primeira semana |
 | Agrupamento por forma contando a venda duas vezes | Nesse agrupamento só a quantidade e o total pago na forma; as outras métricas "—", com a `nota` |

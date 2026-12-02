@@ -629,3 +629,13 @@ uma por bloco, a partir da **D151**, como "padrão aplicado, até a confirmaçã
   e no Excel; a Auditoria continua só do Administrador por padrão (o Gerente não ganha `auditoria.ver`); o Histórico de
   cada formulário ganhou o link "Abrir na Auditoria" (só com a permissão). README da API › decisão 251; README do ERP ›
   decisão 106.
+- **D160 (padrão aplicado)** — Escolhas do REL-B10 (Curva ABC, ERP 16.17, nova; D10-2): uma **permissão própria**
+  "Relatório: Curva ABC", que o Administrador e o Gerente ganham sozinhos na implantação (nos cargos personalizados, o
+  dono liga quando quiser; ela é só do ERP e não vai para o caixa); os cortes de padrão **80% / 95%** (A, B, C),
+  ajustáveis na tela; o produto que passa do corte fica na classe de cima, o primeiro é sempre A e o **empate vai pelo
+  código**; o faturamento com os descontos e acréscimos rateados; o combo pelos produtos de dentro dele (a REL-Q1 na
+  recomendada, D146); na **quantidade**, uma curva para cada unidade (UN com UN, KG com KG), e os cards e o gráfico só
+  contam os produtos; o **lucro** só para quem tem "Vendas: ver lucro", com o produto de lucro zero ou negativo em C e
+  fora do 100% e a nota avisando dos produtos de custo zero; as três classes de cada produto lado a lado (por
+  faturamento, por quantidade e por lucro); o gráfico de barras com o % do critério em cada classe; acima de 20.000
+  produtos vendidos, o relatório pede para refinar os filtros. README da API › decisão 252; README do ERP › decisão 107.

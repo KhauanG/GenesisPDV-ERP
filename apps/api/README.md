@@ -8990,6 +8990,97 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      `Historico` com a mesma chamada). As suítes da `GET /auditoria` de antes (`autorizacao.test.ts`,
      `revisao-acesso.test.ts`) continuam verdes sem mudança.
 
+252. **Curva ABC** (PR "Relatórios do dia a dia", REL-B10; ERP 16.17, nova; D131, D10-2; a REL-Q1 na recomendada, até a
+     resposta do dono, que vira a D146; as escolhas na **D160**, padrão aplicado até a confirmação do dono). Sem migração,
+     sem dependência nova e sem nada no caixa. `GET /relatorios/curva-abc` em `src/relatorios/curva-abc.ts`, sobre as
+     peças comuns da decisão 243 e a agregação por produto dos Produtos vendidos (decisão 245).
+     - **Permissão própria** `relatorios.curva_abc` ("Relatório: Curva ABC", no grupo Relatórios do catálogo, módulo
+       `erp`): o Administrador (tudo) e o Gerente (o prefixo `relatorios.`) a recebem pelo catálogo e pelo seed
+       idempotente do pós-migração (`carregarReferencias` grava a linha em `permissoes`; `aplicarSeedEmpresa` acrescenta
+       aos perfis de sistema e incrementa a `permissoes_versao` de quem os usa; decisão 10), **sem migração**; o
+       Financeiro e os cargos personalizados ficam sem ela (o dono a liga quando quiser, como fez com o Estoque Atual).
+       **Diferença com o plano:** a linha **não desce ao caixa**: o fluxo `acesso` do pull só leva as permissões
+       `pdv.%` (`sync/fluxos.ts`, `permissoes` com `modulo = 'pdv'`, `perfis_permissoes` e `usuarios_permissoes` com
+       `pdv.%`), então o PDV 0.13.0/0.14.0 nem a vê; o teste confere que o pull continua 200 e sem ela.
+     - **shared:** `curva-abc.ts` (novo) com a regra pura `classificarCurvaAbc(itens, {corteA, corteB})` em decimal
+       (`CLASSES_CURVA_ABC`, `CORTES_CURVA_ABC_PADRAO` = 80/95): ordena pelo valor decrescente, o empate pelo **código**;
+       a base é Σ dos valores **positivos**; o % e o % acumulado (inclusive o próprio item) com 2 casas; a classe pelo
+       **acumulado anterior** (A enquanto `anterior × 100 < corteA × base`, B enquanto `< corteB × base`, C depois: a
+       comparação exata, sem dividir nem arredondar; o item que cruza o corte fica na classe de cima e o primeiro é
+       sempre A); valor ≤ 0 em C, fora da base, sem %; sem valor (no lucro, o produto sem nenhum item com custo, o
+       caminho defensivo) sem classe, no fim; devolve também a base, os produtos e o % de cada classe e quantos ficaram
+       sem classe. Em `relatorios-vendas.ts`: `RELATORIO_CURVA_ABC = 'curva-abc'`, `CRITERIOS_CURVA_ABC`
+       (`faturamento` padrão, `quantidade`, `lucro`) e os rótulos, `LIMITE_PRODUTOS_CURVA_ABC = 20.000`,
+       `filtrosCurvaAbcSchema`/`consultaCurvaAbcSchema` (o período, as lojas, a loja de treino e o caixa comuns,
+       `produtoId` (produto ou combo), `marcaId`, `categoriaId`, `criterio`, `corteA`/`corteB` inteiros de 1 a 99 com A <
+       B, vazio = o padrão), `LinhaCurvaAbc`, `ResumoCurvaAbc` e `RespostaCurvaAbc`.
+     - **Os números** vêm do `sqlItensVendidos` (decisão 245) "considerando descontos": faturamento = Σ `valor_liquido`
+       dos itens que contam; quantidade = Σ `quantidade` (3 casas); lucro bruto = Σ valor dos itens com custo gravado −
+       Σ `custo_unitario × quantidade` deles arredondado só na soma (a regra única dos relatórios por produto), nulo sem
+       item com custo. O combo pelos componentes (REL-Q1 ★A); o filtro Produto com um combo traz os componentes vendidos
+       por ele; marca e departamento (com as filhas) como nos Produtos vendidos. A unidade é a do cadastro do produto.
+     - **A classificação na memória da API**, pela função do shared, nos **três critérios** de uma vez (as classes lado a
+       lado: `classeFaturamento`, `classeQuantidade`, `classeLucro`); a lista sai na ordem do critério escolhido e a
+       página é cortada depois (a posição, o % e o acumulado são da curva inteira). Acima de **20.000** produtos vendidos
+       (a consulta lê um a mais), 422 "refine os filtros" (`REGRA_NEGOCIO`); os produtos vendidos de um ano de uma loja
+       ficam muito abaixo.
+     - **Quantidade:** uma curva **por unidade** (UN com UN, KG com KG; o % e o % acumulado também), porque as unidades
+       não se somam; a lista sai pela unidade (ordem alfabética) e, nela, pela posição; os cards só contam (sem %), e o
+       `resumo.unidades` diz quais unidades houve.
+     - **Lucro:** o critério lucro exige `vendas.ver_lucro` (403: a curva por lucro exige "Vendas: ver lucro"); sem ela, o
+       lucro e a classe por lucro saem nulos (o custo nem sai do banco, como nos Produtos vendidos) e as contagens do
+       custo também. O produto de lucro zero ou negativo fica em C, fora da base (`lucroNaoPositivo` conta); o de custo
+       zero entra com o lucro cheio (`custoZero` conta); o de item sem custo gravado, `semCusto`.
+     - **Cards** (`resumo.classes`): por classe do critério, quantos produtos e, no faturamento e no lucro, o % do
+       critério (Σ dos valores positivos da classe ÷ base); mais Σ faturamento e Σ lucro. O Σ lucro segue a regra única
+       (o `r_lucro` dos Produtos vendidos): Σ base − Σ custo dos produtos com custo, **o custo arredondado uma vez, na
+       soma**, e não a soma do lucro já arredondado de cada linha (que arredondaria o custo por produto e podia diferir
+       em centavos com o custo de 4 casas); o lucro do período é o mesmo nos dois relatórios com os mesmos filtros.
+     - **Escopo:** `conferirFiltros` (na rota e no `preparar`, no pedido e de novo na tarefa) confere o critério lucro
+       (403), as lojas permitidas (403), o caixa com uma loja só (422) e a loja inexistente (422); a consulta põe o
+       `condicoesLojas` (a de treino fora por padrão).
+     - **Exportação** (`provedorCurvaAbc`, `Relatorio_Curva_ABC`, entidade `itens_venda`, localização "Relatórios › Curva
+       ABC"): como a classificação é na memória, o **`preparar` classifica** (no pedido e de novo na execução da tarefa,
+       com o acesso de agora) e a consulta do cursor só devolve as linhas já classificadas, num parâmetro JSON
+       (`jsonb_array_elements … with ordinality`, na ordem da tela; o `contar` é o tamanho da lista): o Excel sai com os
+       mesmos números da tela, pela mesma função. Colunas: Posição, Código, Produto, Unidade, Quantidade, Faturamento,
+       Lucro bruto, % do critério (com o nome do critério), % acumulado, Classe (do critério), Classe por faturamento,
+       por quantidade e por lucro; o Lucro bruto e a Classe por lucro marcados `lucro: true` (`semColunasLucro`).
+     - **Desempenho** (`carga:relatorios-vendas`, 1 ano de uma loja, 182.500 vendas, 50 produtos, PostgreSQL 16 local,
+       pior de 3): faturamento **399 ms**, quantidade **363 ms**, lucro **354 ms** (meta do bloco: 1 s com uma loja; 5 s
+       com todas). O plano previa ~0,1 s: a agregação reaproveitada do REL-B3 calcula também o `count(distinct venda)`
+       (o Nº de vendas, que a curva não mostra), a parte cara; ficou assim para a regra do valor e do lucro ser uma só
+       nos dois relatórios.
+     - **Diferenças registradas:** a 16.17 é nova (o Nuvem3 não tem a Curva ABC; D10-2); os cortes ajustáveis e as três
+       classes lado a lado são escolhas deste bloco (D160).
+     Testes: `curva-abc.spec.ts` (os vetores da massa — faturamento 50/26/10, quantidade 5/1/1 com o empate pelo código,
+     lucro 11/10/6 — com os cortes 80/95 e 50/85; o anterior igual ao corte, o item que cruza o corte, a comparação exata
+     com o % arredondado em 80,00, um produto só, o empate, zero e negativo, tudo zero, sem valor, a lista vazia, a lista
+     recebida intacta, os cortes recusados; os filtros com os padrões, os cortes da query, A ≥ B, o critério fora da
+     lista, o período e o caixa), `permissoes.spec.ts` (a chave no grupo Relatórios; o Gerente e o Administrador com ela,
+     os outros perfis sem) e `relatorio-curva-abc.test.ts`, na massa comum, nos dados extras de 12/11 (o combo e o brinde
+     de custo zero) e nos **dados extras da Curva ABC** de 19/11/2026 (`carregarExtrasCurvaAbc`, pelo push real: o Fardo,
+     3 Latas, 2 kg do "Carvão kg", o único produto em KG, vendido abaixo do custo, e o Brinde): as classes da Loja Centro
+     em 10/11 pelos três critérios com 80/95 e 50/85 (os números do plano), conferidas também com a `classificarCurvaAbc`;
+     Σ = o total e o lucro do Vendas geral; a página depois de classificar (direto no `paginaCurvaAbc`, com o tamanho 1:
+     a 2ª página é a Lata na posição 2, 30,23% / 88,37%); em 19/11, o faturamento com A/A/B/C, o lucro
+     com o Carvão (−4,00) em C fora da base e a quantidade com a curva do KG e a do UN (o Brinde em B com o anterior igual
+     a 80%); em 12/11, o combo pelos componentes, o filtro do combo e o custo zero contado; sem `vendas.ver_lucro`, o
+     lucro e a classe por lucro nulos e o critério lucro 403; 401, 403 sem o relatório (um cargo personalizado com os
+     Produtos vendidos e sem a Curva ABC), 403 da loja de fora, 422 da inexistente, do período, do caixa sem uma loja, dos
+     cortes fora da ordem e do critério desconhecido; todas as lojas com a de treino fora (e incluída); o caixa e o
+     produto; o CSV com os números da tela (o % vazio no lucro negativo), sem as colunas de lucro sem a permissão, só as
+     lojas permitidas, 403 sem `relatorios.exportar`, sem o relatório, da loja de fora e do critério lucro sem a
+     permissão, 422 da loja inexistente; o limite de produtos (com 2, 422 "Refine os filtros"); num dia próprio,
+     20/11/2026 (a Lata e o Gelo com o custo de 4 casas 1,0050 e o Fardo sem custo gravado, postos por `update` com os
+     gatilhos desligados numa conexão própria), o Σ lucro 12,99 = o "Lucro" dos Produtos vendidos (e não 12,98, a soma
+     das linhas), o produto sem custo sem classe por lucro, no fim, fora da base, `semClasse` 1 só no critério lucro e
+     `semCusto` 1, classificado normalmente no faturamento e na quantidade; a empresa "de antes"
+     (sem a chave no catálogo nem nos perfis) que o pós-migração (`posMigracaoEmpresa`) acerta: a chave no catálogo e só
+     no Administrador e no Gerente, o Gerente com 403 antes e 200 depois, o cargo personalizado ainda 403; e o pull
+     `acesso` do caixa 200, só com chaves `pdv.` e sem a nova. O `cabecalhos` do protocolo do caixa da massa passou a ser
+     exportado (o teste do pull usa).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

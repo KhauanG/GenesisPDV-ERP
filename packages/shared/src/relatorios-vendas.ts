@@ -10,6 +10,7 @@
  * ADR-05) e `null` na divisão por zero ou com um dos lados nulo (o "—" da tela): sem custo gravado não há lucro.
  */
 import { z } from 'zod';
+import { CORTES_CURVA_ABC_PADRAO, type ClasseCurvaAbc, type ClasseResumoCurvaAbc } from './curva-abc.js';
 import { dec, decTexto, type Valor } from './decimal.js';
 import { camposPagina } from './relatorios-produtos.js';
 import { conferirPeriodo, listaDaQuery, MAXIMO_DIAS_MOVIMENTACAO } from './relatorios.js';
@@ -1379,4 +1380,147 @@ export interface RespostaProdutosClientes {
     cliente: { id: string; codigo: number; nome: string } | null;
     produto: { id: string; codigo: number; nome: string } | null;
   };
+}
+
+// ---------------------------------------------------------------- Curva ABC (ERP 16.17; REL-B10; D10-2)
+
+/** Chave do relatório (rota `GET /relatorios/curva-abc` e a da exportação, `…/exportar`). */
+export const RELATORIO_CURVA_ABC = 'curva-abc';
+
+/**
+ * O critério da curva: o **faturamento** (padrão; Σ do valor dos itens com os descontos e os acréscimos rateados, o
+ * "considerando descontos" dos Produtos vendidos), a **quantidade** (a curva dentro de cada unidade: UN com UN, KG com
+ * KG) ou o **lucro bruto** (pelo custo gravado; exige `vendas.ver_lucro`).
+ */
+export const CRITERIOS_CURVA_ABC = ['faturamento', 'quantidade', 'lucro'] as const;
+export type CriterioCurvaAbc = (typeof CRITERIOS_CURVA_ABC)[number];
+export const ROTULOS_CRITERIO_CURVA_ABC: Record<CriterioCurvaAbc, string> = {
+  faturamento: 'Faturamento',
+  quantidade: 'Quantidade',
+  lucro: 'Lucro bruto',
+};
+
+/**
+ * No máximo tantos produtos vendidos (a classificação é feita na memória da API, com a regra do shared; os produtos
+ * vendidos de um ano de uma loja ficam bem abaixo): acima, 422 "refine os filtros".
+ */
+export const LIMITE_PRODUTOS_CURVA_ABC = 20_000;
+
+/** Um corte em % inteiro da query (vazio = o padrão). */
+const corteCurvaAbc = (padrao: number) =>
+  z.preprocess(
+    vazioIndefinido,
+    z.coerce
+      .number('Use um número inteiro de 1 a 99')
+      .int('Use um número inteiro de 1 a 99')
+      .min(1, 'Use um número inteiro de 1 a 99')
+      .max(99, 'Use um número inteiro de 1 a 99')
+      .default(padrao),
+  );
+
+const camposCurvaAbc = {
+  ...camposPeriodoVendas,
+  ...camposLojasRelatorio,
+  /** Um produto, ou um combo: o combo escolhido traz os componentes vendidos por ele (REL-Q1 ★(A)). */
+  produtoId: uuidOpcionalVendas,
+  marcaId: uuidOpcionalVendas,
+  /** Departamento: a categoria e as filhas (árvore), como nos Produtos vendidos. */
+  categoriaId: uuidOpcionalVendas,
+  criterio: z.preprocess(vazioIndefinido, z.enum(CRITERIOS_CURVA_ABC).default('faturamento')),
+  /** O fim da classe A, em % do acumulado (padrão 80). */
+  corteA: corteCurvaAbc(CORTES_CURVA_ABC_PADRAO.corteA),
+  /** O fim da classe B, em % do acumulado (padrão 95); maior que o corte A. */
+  corteB: corteCurvaAbc(CORTES_CURVA_ABC_PADRAO.corteB),
+};
+
+/** As regras comuns mais os cortes em ordem (A < B). */
+function regrasCurvaAbc(
+  v: Parameters<typeof regrasFiltrosVendas>[0] & { corteA?: number; corteB?: number },
+  ctx: z.RefinementCtx,
+): void {
+  regrasFiltrosVendas(v, ctx);
+  if (v.corteA !== undefined && v.corteB !== undefined && v.corteA >= v.corteB)
+    ctx.addIssue({
+      code: 'custom',
+      path: ['corteB'],
+      message: 'O corte da classe B tem de ser maior que o da classe A',
+    });
+}
+
+/** Os filtros sem a página: os da exportação (`tarefas.parametros` guarda a entrada crua, validada de novo). */
+export const filtrosCurvaAbcSchema = z.object(camposCurvaAbc).superRefine(regrasCurvaAbc);
+export type FiltrosCurvaAbc = z.output<typeof filtrosCurvaAbcSchema>;
+
+/** `GET /relatorios/curva-abc`: os filtros e a página (a lista é classificada inteira e paginada na API). */
+export const consultaCurvaAbcSchema = z
+  .object({ ...camposCurvaAbc, ...camposPaginaRelatorio })
+  .superRefine(regrasCurvaAbc);
+export type ConsultaCurvaAbc = z.output<typeof consultaCurvaAbcSchema>;
+
+/**
+ * Um produto vendido no período com a classe nos três critérios (`classificarCurvaAbc`, as regras no `curva-abc.ts`).
+ * O componente do combo é o produto da linha (REL-Q1 ★(A)). `faturamento` = Σ `valor_liquido` dos itens que contam;
+ * `lucro` = Σ valor dos itens com custo gravado − o custo deles (o custo arredondado só na soma, a regra dos Produtos
+ * vendidos), nulo sem `vendas.ver_lucro` ou sem item com custo. `posicao`, `percentual`, `acumulado` e `classe` são do
+ * **critério escolhido** (na quantidade, dentro da unidade do produto); `classeFaturamento`, `classeQuantidade` e
+ * `classeLucro` são as três classes lado a lado (a de lucro nula sem `vendas.ver_lucro`).
+ */
+export interface LinhaCurvaAbc {
+  produtoId: string;
+  produtoCodigo: number;
+  produtoNome: string;
+  /** A sigla da unidade do cadastro do produto. */
+  unidade: string;
+  /** A posição na curva do critério (na quantidade, dentro da unidade). */
+  posicao: number;
+  quantidade: string;
+  faturamento: string;
+  lucro: string | null;
+  /** % do critério (2 casas); nulo no valor zero ou negativo e sem valor. */
+  percentual: string | null;
+  /** % acumulado até o produto, inclusive (2 casas); nulo no valor zero ou negativo e sem valor. */
+  acumulado: string | null;
+  /** A classe no critério escolhido; nula sem valor (o "—"). */
+  classe: ClasseCurvaAbc | null;
+  classeFaturamento: ClasseCurvaAbc | null;
+  classeQuantidade: ClasseCurvaAbc | null;
+  classeLucro: ClasseCurvaAbc | null;
+}
+
+/**
+ * Os cards (16.17): por classe do critério escolhido, quantos produtos e, no faturamento e no lucro, o % do critério
+ * (na quantidade, nulo: as unidades não se somam). Mais os totais e as contagens da `nota`.
+ */
+export interface ResumoCurvaAbc {
+  /** Quantos produtos venderam. */
+  produtos: number;
+  /** Σ faturamento. */
+  faturamento: string;
+  /** Σ lucro dos produtos com custo; nulo sem `vendas.ver_lucro` (ou sem nenhum custo gravado). */
+  lucro: string | null;
+  classes: ClasseResumoCurvaAbc[];
+  /** Produtos sem classe no critério (no lucro, sem nenhum item com custo gravado). */
+  semClasse: number;
+  /** Produtos com algum item sem custo gravado; nulo sem `vendas.ver_lucro`. */
+  semCusto: number | null;
+  /** Produtos com algum item de custo zero (o lucro deles sai cheio e os empurra para A); nulo sem `vendas.ver_lucro`. */
+  custoZero: number | null;
+  /** Produtos com lucro zero ou negativo (C, fora da base do lucro); nulo sem `vendas.ver_lucro`. */
+  lucroNaoPositivo: number | null;
+  /** As unidades da curva por quantidade (uma curva por unidade), em ordem alfabética. */
+  unidades: string[];
+}
+
+export interface RespostaCurvaAbc {
+  itens: LinhaCurvaAbc[];
+  /** O total de produtos (todas as linhas). */
+  total: number;
+  pagina: number;
+  tamanho: number;
+  criterio: CriterioCurvaAbc;
+  corteA: number;
+  corteB: number;
+  resumo: ResumoCurvaAbc;
+  /** O nome do produto filtrado (o seletor reaberto pelo link mostra o nome). */
+  referencias: { produto: { id: string; codigo: number; nome: string } | null };
 }

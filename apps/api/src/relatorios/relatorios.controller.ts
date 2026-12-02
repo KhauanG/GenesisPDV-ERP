@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common';
 import {
   ajusteEstoqueRelatorioSchema,
+  consultaCurvaAbcSchema,
   consultaEanDuplicadoSchema,
   consultaHistoricoProdutosSchema,
   consultaEstoqueAtualSchema,
@@ -31,6 +32,7 @@ import {
   detalheHistoricoProdutoSchema,
   type DetalheHistoricoProduto,
   type ExportacaoEmTarefa,
+  type RespostaCurvaAbc,
   type RespostaEanDuplicado,
   type RespostaEvolucaoVendas,
   type RespostaFechamentoCaixa,
@@ -57,6 +59,7 @@ import { validar } from '../comum/zod.js';
 import { z } from 'zod';
 import { ajustarEstoqueDefinir, resumoEfetivacao } from '../estoques/acertos.js';
 import type { Servicos } from '../servicos.js';
+import { paginaCurvaAbc } from './curva-abc.js';
 import { paginaEanDuplicado } from './ean-duplicado.js';
 import { consultarEvolucaoVendas } from './evolucao-vendas.js';
 import { LOCALIZACAO_ESTOQUE_ATUAL, paginaEstoqueAtual } from './estoque-atual.js';
@@ -78,7 +81,8 @@ import { paginaVendasGeral } from './vendas-geral.js';
  * F2-B41, decisão 187), o Histórico de produtos (16.2; F2-B42, decisão 188), o Vendas geral (16.15; REL-B2, decisão
  * 244), os Produtos vendidos (16.13; REL-B3, decisão 245), o Fechamento de caixa (16.7; REL-B4, decisão 246), a
  * Sangria/Reforço (16.8; REL-B5, decisão 247), as Vendas por forma de pagamento (16.16; REL-B6, decisão 248), a
- * Evolução de vendas (16.10; REL-B7, decisão 249), os Produtos x Clientes (16.11; REL-B8, decisão 250) e a exportação
+ * Evolução de vendas (16.10; REL-B7, decisão 249), os Produtos x Clientes (16.11; REL-B8, decisão 250), a Curva ABC
+ * (16.17; REL-B10, decisão 252) e a exportação
  * comum (ERP 3.5, 3.6; F2-B29, decisão 177): uma rota para todos os relatórios registrados em `ExportacaoRelatorios`
  * (`chave` do provedor). Até `LIMITE_EXPORTACAO` linhas responde o arquivo (`200`); acima, `202` com a tarefa
  * (`ExportacaoEmTarefa`), que o ERP acompanha no ícone Tarefas.
@@ -347,6 +351,19 @@ export class RelatoriosController {
   ): Promise<RespostaProdutosClientes> {
     const q = validar(consultaProdutosClientesSchema, query);
     return this.s.tenancy.cx().consulta((db) => paginaProdutosClientes(db, sessao, q));
+  }
+
+  /**
+   * Curva ABC (ERP 16.17; REL-B10, decisão 252): os produtos vendidos do período classificados em A, B e C pelo
+   * faturamento, pela quantidade (dentro de cada unidade) ou pelo lucro bruto, com as três classes lado a lado, o total
+   * de produtos e os cards por classe. O critério lucro e as colunas de lucro só com `vendas.ver_lucro`; as lojas têm de
+   * estar entre as permitidas (403) e existir (422); acima de 20.000 produtos vendidos, 422.
+   */
+  @Permissao('relatorios.curva_abc')
+  @Get('curva-abc')
+  async curvaAbc(@Query() query: unknown, @Sessao() sessao: SessaoErp): Promise<RespostaCurvaAbc> {
+    const q = validar(consultaCurvaAbcSchema, query);
+    return this.s.tenancy.cx().consulta((db) => paginaCurvaAbc(db, sessao, q));
   }
 
   @Permissao('relatorios.exportar')

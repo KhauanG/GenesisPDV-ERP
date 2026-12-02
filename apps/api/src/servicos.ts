@@ -20,6 +20,7 @@ import { AtivacaoTerminais } from './sync/ativacao.js';
 import { CRON_TAREFAS_INTERROMPIDAS, VarreduraTarefasInterrompidas } from './tarefas/interrompidas.js';
 import { provedorCatalogoClientes, provedorCatalogoProdutos } from './produtos/exportacao.js';
 import { ExportacaoRelatorios } from './tarefas/exportar-relatorio.js';
+import { provedorCurvaAbc } from './relatorios/curva-abc.js';
 import { provedorEanDuplicado } from './relatorios/ean-duplicado.js';
 import { provedorEstoqueAtual } from './relatorios/estoque-atual.js';
 import { provedorEvolucaoVendas } from './relatorios/evolucao-vendas.js';
@@ -223,6 +224,8 @@ export function criarServicos(config: Configuracao, opcoes: { executadoPor?: str
   exportacoes.registrar(provedorProdutosClientes());
   // REL-B9 (decisão 251): a tela de Auditoria (ERP 17.3), sem o antes/depois.
   exportacoes.registrar(provedorAuditoria());
+  // REL-B10 (decisão 252): a Curva ABC (ERP 16.17), classificada no `preparar`, com a mesma regra da tela.
+  exportacoes.registrar(provedorCurvaAbc());
   // A exportação do catálogo de ida e volta (F2-B40, decisão 186): produtos e clientes, com o acesso do cadastro.
   exportacoes.registrar(provedorCatalogoProdutos());
   exportacoes.registrar(provedorCatalogoClientes());

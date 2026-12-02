@@ -2598,7 +2598,7 @@ Ações padrão de recurso: `ver`, `criar`, `editar`, `excluir`, `exportar`.
 | Vendas | `orcamentos.ver/criar/editar/excluir`, `orcamentos.converter` | |
 | | `movimentos_caixa.ver`, `movimentos_caixa.imprimir` | sangrias e reforços |
 | | `vendas.ver/criar/editar/exportar`, `vendas.cancelar`, `vendas.desconto_acima_limite`, `vendas.ver_lucro`, `vendas.alterar_preco` | |
-| Relatórios | `relatorios.produtos_geral`, `relatorios.historico_produtos`, `relatorios.ncm_invalidos`, `relatorios.estoque_atual`, `relatorios.movimentacao_estoque`, `relatorios.financeiro_geral`, `relatorios.fechamento_caixa`, `relatorios.sangria_reforco`, `relatorios.comissao`, `relatorios.comissao_todos`, `relatorios.evolucao_vendas`, `relatorios.produtos_clientes`, `relatorios.produtos_vendedor`, `relatorios.produtos_vendidos`, `relatorios.recibos_cupons`, `relatorios.vendas_geral`, `relatorios.vendas_forma_pagamento`, `relatorios.exportar` | `comissao` sem `comissao_todos` = só a própria |
+| Relatórios | `relatorios.produtos_geral`, `relatorios.historico_produtos`, `relatorios.ncm_invalidos`, `relatorios.estoque_atual`, `relatorios.movimentacao_estoque`, `relatorios.financeiro_geral`, `relatorios.fechamento_caixa`, `relatorios.sangria_reforco`, `relatorios.comissao`, `relatorios.comissao_todos`, `relatorios.evolucao_vendas`, `relatorios.produtos_clientes`, `relatorios.produtos_vendedor`, `relatorios.produtos_vendidos`, `relatorios.recibos_cupons`, `relatorios.vendas_geral`, `relatorios.vendas_forma_pagamento`, `relatorios.curva_abc` (REL-B10; Gerente e Administrador pelo seed, D160), `relatorios.exportar` | `comissao` sem `comissao_todos` = só a própria |
 | Administração | `auditoria.ver` | |
 | PDV – Acesso e supervisão | `pdv.acesso.entrar`, `pdv.aplicativo.sair`, `pdv.supervisor`, `pdv.usuario.desbloquear`, `pdv.offline.estender` | `pdv.acesso.entrar` = logar no PDV; `pdv.supervisor` = pode digitar login/código + PIN do PDV para **liberar** ações de outro operador (PDV 31.3; o liberador precisa também da permissão da ação e limite suficiente); `pdv.aplicativo.sair` = fechar o aplicativo |
 | PDV – Caixa | `pdv.caixa.abrir`, `pdv.caixa.fechar` (fechamento e troca de turno), `pdv.caixa.ver_calculado_fechamento`, `pdv.caixa.sangria`, `pdv.caixa.reforco`, `pdv.caixa.cancelar_movimento`, `pdv.caixa.ignorar_limite_sangria`, `pdv.caixa.operar_de_outro`, `pdv.gaveta.abrir_avulsa`, `pdv.relatorio.resumo_diario` | |
@@ -4828,6 +4828,45 @@ abatido do dinheiro.
 > Total geral (a planilha soma). **Diferenças com o Nuvem3:** Vendas, Ticket médio, Taxa estimada e Líquido estimado
 > novos; as Lojas em multisseleção.
 
+### 16.17 Curva ABC (Novo)
+
+**Rota**: `/relatorios/curva-abc` · **Permissão**: `relatorios.curva_abc` (a coluna, a classe e o critério de lucro
+exigem `vendas.ver_lucro`). Menu: Relatórios › Vendas › Curva ABC.
+
+> **[adiantado no PR Relatórios do dia a dia, D131/D10-2; REL-B10, README da API › decisão 252, README do ERP › decisão
+> 107; a REL-Q1 na recomendada até a resposta do dono (D146); escolhas na D160, padrão aplicado até a confirmação do
+> dono]** Relatório novo (o Nuvem3 não tem; o dono o pediu na D10-2). Divide os produtos vendidos no período em **A**
+> (os que fazem os primeiros 80% do critério), **B** (até 95%) e **C** (o resto), para decidir compra e exposição.
+
+| Filtros | Data (período, até 366 dias, pelo dia operacional); Lojas (multisseleção; a de treino fora por padrão); Caixa (só com uma loja); Produto (um combo traz os produtos vendidos por ele); Marca; Departamento (com os filhos); **Critério** (Faturamento, padrão; Quantidade; Lucro bruto, só com `vendas.ver_lucro`); **Corte da classe A** (padrão 80%) e **Corte da classe B** (padrão 95%), inteiros de 1 a 99 com A < B |
+|---|---|
+| Colunas | Posição, Código, Produto, Unidade (a do cadastro), Quantidade, Faturamento, Lucro bruto*, % do critério, % acumulado, **Classe** (pelo critério escolhido) e as três classes lado a lado: por Faturamento, por Quantidade e por Lucro* |
+| Cards | por classe, quantos produtos e, no faturamento e no lucro, o % do critério; Faturamento e Lucro bruto* do período |
+| Gráfico | barras (o mesmo componente da 16.16) com o % do critério em A, B e C; na quantidade, quantos produtos em cada classe |
+| Totais | Faturamento e Lucro bruto* do relatório inteiro, sem total de quantidade (unidades misturadas) |
+| Exportar | a lista inteira classificada, na ordem da tela (sem as colunas de lucro sem `vendas.ver_lucro`) |
+
+\* só com `vendas.ver_lucro`.
+
+**Regras:**
+- **Valores** (a agregação por produto dos Produtos vendidos, 16.13, "considerando descontos"): só as vendas
+  **finalizadas**, pelo dia operacional, e os itens não cancelados; **faturamento** = Σ do valor do item com os descontos
+  e os acréscimos rateados da venda; **quantidade** = Σ das quantidades; **lucro bruto** = Σ do valor dos itens com custo
+  gravado − Σ do custo deles (o custo gravado na venda, não o atual; arredondado só na soma), "—" sem item com custo. O
+  **combo** aparece pelos produtos de dentro dele (REL-Q1 ★(A)).
+- **Classificação:** do maior valor para o menor; no **empate, o código** do produto; o % de cada produto e o %
+  acumulado (até ele, inclusive) sobre a soma dos valores positivos, com 2 casas; a classe pelo **acumulado anterior** ao
+  produto: A enquanto for menor que o corte A, B enquanto for menor que o corte B, C depois. O produto que cruza o
+  corte fica na classe de cima, e o primeiro é sempre A.
+- **Quantidade:** a curva é feita **dentro de cada unidade** (UN com UN, KG com KG; o % e o % acumulado também), porque
+  as unidades não se somam; a lista sai pela unidade e, nela, pela posição; os cards e o gráfico só contam os produtos.
+- **Lucro:** o produto com **lucro zero ou negativo** (vendido abaixo do custo) fica em **C**, fora do 100% e sem %; o de
+  **custo zero** entra com o lucro cheio e vai para A (a nota conta os dois); o produto sem nenhum custo gravado fica sem
+  classe por lucro ("—").
+- A lista inteira é classificada e depois paginada (20/25/35/50); acima de **20.000** produtos vendidos, o relatório
+  pede para refinar os filtros. A nota diz os cortes em vigor, a regra das classes, a curva por unidade (na quantidade) e
+  as contagens do lucro.
+
 ---
 
 ## 17. Auditoria
@@ -5483,7 +5522,7 @@ erDiagram
 | 9 | Evolution API é não oficial (risco de bloqueio do número). Aceitável ou preferir a API oficial do WhatsApp (Cloud API)? | 18.6 | adaptador permite trocar depois |
 | 10 | TEF: qual provedor/adquirente as lojas usam hoje (SiTef, PayGo, maquininha POS solta)? | 18.7 e P6 | até a P6, cartão registrado manualmente com bandeira e NSU opcional |
 | 11 | O **PDV mobile/comanda** precisa funcionar sem internet? | 18.9 | online na primeira versão — sem urgência: comandas são módulo [FUT] (D4), a Ice Beer não usa |
-| 12 | Quais **relatórios do Nuvem3 são usados de verdade** (para ordenar a P5)? Faltou algum (ex.: DRE, curva ABC, inventário)? | 16 | **respondida pelo dono em 01/12/2026 (roadmap D10, D145):** Vendas geral, Produtos vendidos, Fechamento de caixa, Sangria/Reforço, Por forma de pagamento, Evolução, Produtos x Clientes e Auditoria, mais a curva ABC; a DRE depois da Fase 4 |
+| 12 | Quais **relatórios do Nuvem3 são usados de verdade** (para ordenar a P5)? Faltou algum (ex.: DRE, curva ABC, inventário)? | 16 | **respondida pelo dono em 01/12/2026 (roadmap D10, D145):** Vendas geral, Produtos vendidos, Fechamento de caixa, Sangria/Reforço, Por forma de pagamento, Evolução, Produtos x Clientes e Auditoria, mais a curva ABC; a DRE depois da Fase 4 (a curva ABC especificada na **16.17**, REL-B10) |
 | 13 | Ordem de Serviço (aba 2 das Configurações) será usada pela Ice Beer? | Módulo futuro | fora das fases 1–5 |
 | 14 | Migração de dados do Nuvem3 (produtos, clientes, saldos) — via planilhas de Exportação do Nuvem3 + Importação nossa? | Implantação | layout de importação (8.6) aceita as colunas do export do Nuvem3 com mapeamento. **Decidida (dono, 04/11/2026; roadmap D46)**: os saldos entram pela exportação do Nuvem3 na virada (com a hora da contagem) e as contagens por setor corrigem depois; roteiro em `docs/implantacao/roteiro-inventario.md` e o fechamento da Fase 2 em `docs/implantacao/checklist-fechamento-fase2.md` |
 | 15 | Limites de plano: além de lojas e terminais, limitar usuários? Qual política comercial na suspensão — os PDVs param no próximo contato ou têm carência? | 19.3–19.4, sync 20.6 | usuários sem limite; **sem carência** (regra atual do modelo 2.3 e do sync 20.6: o PDV termina a venda e bloqueia novas; o push continua aceito). Carência exigiria `empresas.carencia_pdv_dias` e mudança no sync |

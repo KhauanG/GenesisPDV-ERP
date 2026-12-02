@@ -42,6 +42,7 @@ import { FormularioProduto } from './paginas/produtos/FormularioProduto';
 import { FormularioGrupoPreco, ListaGruposPreco } from './paginas/produtos/GruposPreco';
 import { ListaProdutos } from './paginas/produtos/ListaProdutos';
 import { FormularioRestricaoHorario, ListaRestricoesHorario } from './paginas/produtos/RestricoesHorario';
+import { CurvaAbc, ROTA_CURVA_ABC } from './paginas/relatorios/CurvaAbc';
 import { EanDuplicado, ROTA_EAN_DUPLICADO } from './paginas/relatorios/EanDuplicado';
 import { EstoqueAtual, ROTA_ESTOQUE_ATUAL } from './paginas/relatorios/EstoqueAtual';
 import { EvolucaoVendas, ROTA_EVOLUCAO_VENDAS } from './paginas/relatorios/EvolucaoVendas';
@@ -479,6 +480,14 @@ export const rotas: RouteObject[] = [
                 element: (
                   <ExigePermissao permissao="relatorios.produtos_clientes">
                     <ProdutosClientes />
+                  </ExigePermissao>
+                ),
+              },
+              {
+                path: ROTA_CURVA_ABC,
+                element: (
+                  <ExigePermissao permissao="relatorios.curva_abc">
+                    <CurvaAbc />
                   </ExigePermissao>
                 ),
               },

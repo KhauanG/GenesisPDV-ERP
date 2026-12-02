@@ -18,7 +18,8 @@
  * (**menos de 1 s** com uma loja). O REL-B7 mede a Evolução de vendas (os dois anos da massa, `FIM` e o anterior,
  * por hora e por dia; **menos de 1 s** com uma loja): com `--dias=730`, os dois anos inteiros. O REL-B8 cadastra 500
  * clientes, põe um deles em 1 de cada 5 vendas e mede os Produtos x Clientes (a 1ª página, a última e um cliente;
- * **menos de 1 s** com uma loja). O caso que passa da meta falha a carga (exit 1). Apaga os bancos no fim.
+ * **menos de 1 s** com uma loja). O REL-B10 mede a Curva ABC pelos três critérios (**menos de 1 s** com uma loja). O
+ * caso que passa da meta falha a carga (exit 1). Apaga os bancos no fim.
  *
  * Opções: `--lojas=1`, `--dias=365`, `--vendas-dia=500`, `--saida=resultado.json`.
  */
@@ -69,6 +70,8 @@ const LIMITE_UMA_LOJA_FORMA_PAGAMENTO_MS = 1000;
 const LIMITE_UMA_LOJA_EVOLUCAO_MS = 1000;
 /** A meta dos Produtos x Clientes com uma loja (REL-B8: a página de 1 ano de uma loja, menos de 1 s). */
 const LIMITE_UMA_LOJA_PRODUTOS_CLIENTES_MS = 1000;
+/** A meta da Curva ABC com uma loja (o "Pronto" do REL-B10: 1 ano de uma loja, menos de 1 s). */
+const LIMITE_UMA_LOJA_CURVA_ABC_MS = 1000;
 /** Os clientes cadastrados da massa (REL-B8) e de quantas em quantas vendas uma tem cliente. */
 const CLIENTES = 500;
 const VENDAS_POR_CLIENTE = 5;
@@ -496,6 +499,26 @@ async function principal(): Promise<void> {
       pagina: String(Math.ceil((n * linhasClientesPorLoja) / 50)),
     }));
     produtosClientes('um cliente', () => ({ tamanho: '50', clienteId: umCliente }));
+    // REL-B10 (decisão 252): a Curva ABC (a agregação por produto dos Produtos vendidos, "considerando descontos", e a
+    // classificação nos três critérios na memória da API) por faturamento, por quantidade e por lucro. A meta: 1 s com
+    // uma loja (o "Pronto" do bloco) e 5 s com todas.
+    const curvaAbc = (rotulo: string, query: Record<string, string>) => {
+      casos.push({
+        nome: `Curva ABC, ${rotulo}: ${PERIODO} dias, uma loja`,
+        rota: '/api/relatorios/curva-abc',
+        query: { ...periodo, lojaIds: lojas[0]!, ...query },
+        limiteMs: LIMITE_UMA_LOJA_CURVA_ABC_MS,
+      });
+      if (LOJAS > 1)
+        casos.push({
+          nome: `Curva ABC, ${rotulo}: ${PERIODO} dias, todas as ${LOJAS} lojas`,
+          rota: '/api/relatorios/curva-abc',
+          query: { ...periodo, ...query },
+        });
+    };
+    curvaAbc('por faturamento', { tamanho: '50' });
+    curvaAbc('por quantidade', { criterio: 'quantidade', tamanho: '50' });
+    curvaAbc('por lucro', { criterio: 'lucro', tamanho: '50' });
 
     const medidas = [];
     for (const caso of casos) {
