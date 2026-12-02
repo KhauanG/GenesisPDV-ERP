@@ -16,8 +16,9 @@
  * sangrias, a sangria cancelada em 1 de cada 10 e a sangria do fechamento) e mede a Sangria/Reforço (**menos de 1 s**
  * com uma loja). O REL-B6 grava a taxa de 1,99% nos pagamentos do débito e mede as Vendas por forma de pagamento
  * (**menos de 1 s** com uma loja). O REL-B7 mede a Evolução de vendas (os dois anos da massa, `FIM` e o anterior,
- * por hora e por dia; **menos de 1 s** com uma loja): com `--dias=730`, os dois anos inteiros. O caso que passa da meta
- * falha a carga (exit 1). Apaga os bancos no fim.
+ * por hora e por dia; **menos de 1 s** com uma loja): com `--dias=730`, os dois anos inteiros. O REL-B8 cadastra 500
+ * clientes, põe um deles em 1 de cada 5 vendas e mede os Produtos x Clientes (a 1ª página, a última e um cliente;
+ * **menos de 1 s** com uma loja). O caso que passa da meta falha a carga (exit 1). Apaga os bancos no fim.
  *
  * Opções: `--lojas=1`, `--dias=365`, `--vendas-dia=500`, `--saida=resultado.json`.
  */
@@ -66,6 +67,11 @@ const LIMITE_UMA_LOJA_SANGRIA_REFORCO_MS = 1000;
 const LIMITE_UMA_LOJA_FORMA_PAGAMENTO_MS = 1000;
 /** A meta da Evolução de vendas com uma loja (REL-B7: 2 anos por hora, menos de 1 s). */
 const LIMITE_UMA_LOJA_EVOLUCAO_MS = 1000;
+/** A meta dos Produtos x Clientes com uma loja (REL-B8: a página de 1 ano de uma loja, menos de 1 s). */
+const LIMITE_UMA_LOJA_PRODUTOS_CLIENTES_MS = 1000;
+/** Os clientes cadastrados da massa (REL-B8) e de quantas em quantas vendas uma tem cliente. */
+const CLIENTES = 500;
+const VENDAS_POR_CLIENTE = 5;
 /** Sessões de caixa por dia por loja (a troca de turno e o fechamento). */
 const SESSOES_DIA = 2;
 const REPETICOES = 3;
@@ -107,14 +113,18 @@ async function gerarLoja(
 ): Promise<void> {
   const inicio = diaAntes(DIAS - 1);
   // Item s da venda n: quantidade 1 + (n + s) % 3, preço R$ 10,00 + 0,50 × (s − 1), custo 60% do preço; a venda soma
-  // os 5 itens (subtotal = total, sem desconto) e grava o custo. Hora: das 09:00 às 23:00 de Brasília, espalhadas.
+  // os 5 itens (subtotal = total, sem desconto) e grava o custo. Hora: das 09:00 às 23:00 de Brasília, espalhadas. Uma
+  // venda em `VENDAS_POR_CLIENTE` tem cliente cadastrado (REL-B8), em rodízio pelos `CLIENTES` da massa.
   await c.query(
     `insert into vendas (numero, numero_exibicao, loja_id, caixa_id, numero_caixa, tipo, status, operador_id, qtd_itens,
-                         subtotal_bruto, total, custo_total, iniciada_em, finalizada_em, dia_operacional)
+                         subtotal_bruto, total, custo_total, iniciada_em, finalizada_em, dia_operacional, cliente_id)
      select n + 1, 'L' || lpad($7::text, 2, '0') || '-C01-' || lpad((n + 1)::text, 6, '0'), $1, $2, 1, 'pdv',
             'finalizada', $3, ${ITENS_VENDA},
-            x.total, x.total, round(x.total * 0.6, 2), h.instante, h.instante, h.dia
+            x.total, x.total, round(x.total * 0.6, 2), h.instante, h.instante, h.dia,
+            case when n % ${VENDAS_POR_CLIENTE} = 0
+                 then cl.ids[1 + (n / ${VENDAS_POR_CLIENTE}) % cardinality(cl.ids)] end
        from generate_series(0, $4::int - 1) n
+       cross join (select array_agg(id order by codigo) as ids from pessoas) cl
        cross join lateral (select ($5::date + (n / $6::int))::date as dia) d
        cross join lateral (select (d.dia + time '09:00' + ((n % $6::int) * (14 * 3600.0 / $6::int))::float8 * interval '1 second')
                                     at time zone 'America/Sao_Paulo' as instante, d.dia) h
@@ -275,6 +285,11 @@ async function principal(): Promise<void> {
       "select id from usuarios where login = 'admin'",
     )) as [{ id: string }];
     c = await conectar(empresa.nomeBanco);
+    // REL-B8: os clientes cadastrados (inventados) das vendas com cliente.
+    await c.query(
+      `insert into pessoas (nome) select 'Cliente de carga ' || lpad(n::text, 4, '0') from generate_series(1, $1::int) n`,
+      [CLIENTES],
+    );
     const lojas: string[] = [];
     const tMassa = Date.now();
     for (let n = 1; n <= LOJAS; n++) {
@@ -453,6 +468,34 @@ async function principal(): Promise<void> {
     };
     evolucao('por hora', 'hora');
     evolucao('por dia', 'dia');
+    // REL-B8 (decisão 250): os Produtos x Clientes (os itens das vendas com cliente, na ordem do cliente e da venda mais
+    // recente; a página, o total e os totais numa ida só; com o cliente, mais a leitura das referências) na 1ª página, na
+    // última e com um cliente. A meta: 1 s com uma loja e 5 s com todas.
+    const linhasClientesPorLoja = Math.ceil((PERIODO * VENDAS_DIA) / VENDAS_POR_CLIENTE) * ITENS_VENDA;
+    const [{ id: umCliente }] = (await consultar<{ id: string }>(
+      empresa.nomeBanco,
+      'select id from pessoas order by codigo limit 1',
+    )) as [{ id: string }];
+    const produtosClientes = (rotulo: string, query: (lojas: number) => Record<string, string>) => {
+      casos.push({
+        nome: `Produtos x Clientes, ${rotulo}: ${PERIODO} dias, uma loja`,
+        rota: '/api/relatorios/produtos-clientes',
+        query: { ...periodo, lojaIds: lojas[0]!, ...query(1) },
+        limiteMs: LIMITE_UMA_LOJA_PRODUTOS_CLIENTES_MS,
+      });
+      if (LOJAS > 1)
+        casos.push({
+          nome: `Produtos x Clientes, ${rotulo}: ${PERIODO} dias, todas as ${LOJAS} lojas`,
+          rota: '/api/relatorios/produtos-clientes',
+          query: { ...periodo, ...query(LOJAS) },
+        });
+    };
+    produtosClientes('1ª página', () => ({ tamanho: '50' }));
+    produtosClientes('última página', (n) => ({
+      tamanho: '50',
+      pagina: String(Math.ceil((n * linhasClientesPorLoja) / 50)),
+    }));
+    produtosClientes('um cliente', () => ({ tamanho: '50', clienteId: umCliente }));
 
     const medidas = [];
     for (const caso of casos) {

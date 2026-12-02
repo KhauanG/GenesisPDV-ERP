@@ -1294,3 +1294,89 @@ export interface RespostaEvolucaoVendas {
    */
   horaCorte: string;
 }
+
+// ---------------------------------------------------------------- Produtos x Clientes (ERP 16.11; REL-B8)
+
+/** Chave do relatório (rota `GET /relatorios/produtos-clientes` e a da exportação, `…/exportar`). */
+export const RELATORIO_PRODUTOS_CLIENTES = 'produtos-clientes';
+
+const camposProdutosClientes = {
+  ...camposPeriodoVendas,
+  ...camposLojasRelatorio,
+  /** O cliente cadastrado da venda (`vendas.cliente_id`, o definitivo que o push gravou: o mesclado vem por ele). */
+  clienteId: uuidOpcionalVendas,
+  /** Um produto, ou um combo: o combo escolhido traz os componentes vendidos por ele (REL-Q1 ★(A)). */
+  produtoId: uuidOpcionalVendas,
+};
+
+/** Os filtros sem a página: os da exportação (`tarefas.parametros` guarda a entrada crua, validada de novo). */
+export const filtrosProdutosClientesSchema = z
+  .object(camposProdutosClientes)
+  .superRefine(regrasFiltrosVendas);
+export type FiltrosProdutosClientes = z.output<typeof filtrosProdutosClientesSchema>;
+
+/** `GET /relatorios/produtos-clientes`: os filtros e a página. */
+export const consultaProdutosClientesSchema = z
+  .object({ ...camposProdutosClientes, ...camposPaginaRelatorio })
+  .superRefine(regrasFiltrosVendas);
+export type ConsultaProdutosClientes = z.output<typeof consultaProdutosClientesSchema>;
+
+/**
+ * Um item que conta de uma venda que conta **com cliente cadastrado** (REL-Q5 ★(A), padrão até a confirmação do dono: a
+ * venda só com o CPF ou o nome digitado na nota fica fora). O componente de combo é o produto da linha, com o nome do
+ * combo ao lado (`kitDescricao`, o gravado na venda; REL-Q1 ★(A)). **Sem o CPF/CNPJ** do cliente (só o código e o
+ * nome). `valor` = o `valor_liquido` do item (com o desconto do item, o da promoção e o rateio do desconto e do
+ * acréscimo da venda), decimal em texto com 2 casas; `quantidade` com 3.
+ */
+export interface LinhaProdutoCliente {
+  /** O item (`itens_venda.id`): a chave da linha. */
+  itemId: string;
+  vendaId: string;
+  numeroExibicao: string;
+  clienteId: string;
+  clienteCodigo: number;
+  clienteNome: string;
+  lojaId: string;
+  lojaCodigo: number;
+  lojaNome: string;
+  lojaTreino: boolean;
+  /** O fuso da loja (`lojas.fuso_horario`): a Data/Hora sai nele, na tela e no arquivo. */
+  lojaFuso: string;
+  diaOperacional: string;
+  /** `finalizada_em` (ISO, UTC); a tela e o arquivo mostram no fuso da loja (`lojaFuso`). */
+  finalizadaEm: string | null;
+  produtoId: string;
+  produtoCodigo: number;
+  /** O nome do cadastro do produto (o mesmo do filtro e dos outros relatórios). */
+  produtoNome: string;
+  /** A unidade gravada no item (a da venda). */
+  unidade: string;
+  /** O nome do combo gravado no item (`kit_descricao`), no componente de combo; nulo no item avulso. */
+  kitDescricao: string | null;
+  quantidade: string;
+  valor: string;
+}
+
+/** Os totais do relatório inteiro (todas as linhas com os filtros, não só a página). Sem total de quantidade (unidades misturadas). */
+export interface ResumoProdutosClientes {
+  /** Quantos clientes distintos. */
+  clientes: number;
+  /** Quantas vendas distintas. */
+  vendas: number;
+  /** Σ valor das linhas. */
+  valor: string;
+}
+
+export interface RespostaProdutosClientes {
+  itens: LinhaProdutoCliente[];
+  /** O total de linhas (itens) com os filtros. */
+  total: number;
+  pagina: number;
+  tamanho: number;
+  resumo: ResumoProdutosClientes;
+  /** Os nomes do cliente e do produto filtrados (o seletor reaberto pelo link mostra o nome). */
+  referencias: {
+    cliente: { id: string; codigo: number; nome: string } | null;
+    produto: { id: string; codigo: number; nome: string } | null;
+  };
+}

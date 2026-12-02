@@ -955,6 +955,22 @@ com um uso real.
 - **Pronto:** `GET /api/relatorios/produtos-clientes` devolve as 2 linhas acima; a tela abre pelo menu; o Excel confere;
   `carga:relatorios-vendas`: 100 linhas de 1 ano abaixo de **1 s** (medido ~18 ms).
 - **Depende de:** REL-B1; REL-Q5 (ou a ★).
+- [**Feito (REL-B8)** (README da API › decisão 250; README do ERP › decisão 105; ERP 16.11; D158, padrão aplicado até a
+  confirmação do dono; a REL-Q5 e a REL-Q1 na ★(A) até a resposta, D150 e D146): como descrito, com estes desvios e
+  complementos. (1) **A resposta** traz também o `resumo` do relatório inteiro (clientes e vendas distintos e Σ valor:
+  os cards e a linha de totais, sem quantidade) e as `referencias` do cliente e do produto filtrados (só o código e o
+  nome), como o Vendas geral; a linha traz a unidade gravada no item e o dia operacional. (2) **O caixa** (`numeroCaixa`,
+  só com uma loja) dos filtros comuns também vale aqui (na tela e na API). (3) **A ordem** é a do plano (o nome do
+  cliente, depois o código; a venda mais recente pelo dia operacional, a hora e o id; a sequência), mas pela **posição
+  do cliente** numa CTE `materialized`: a primeira versão, com o `fn_unaccent` por linha, levou 1,4 s na última página
+  de 1 ano de uma loja; agora a 1ª página 283 ms, a última 310 ms e um cliente 12 ms (meta de 1 s). A página e os totais
+  saem numa ida só. (4) **O mesclado:** o push já grava o definitivo (`pessoas_aliases`), e o teste prova com um alias
+  gravado à parte; filtrar pelo id do alias não acha nada. (5) **A massa:** os dados extras de 17/11/2026
+  (`carregarExtrasClientes`, pelo push real: a segunda cliente, o combo do REL-B2 vendido para o Cliente Teste, a venda
+  só com o CPF de teste na nota, o mesclado, a cancelada, a da madrugada, a da Loja Bairro e a da loja de treino), porque
+  o combo de 12/11 não tem cliente; a carga ganhou 500 clientes inventados em 1 de cada 5 vendas. (6) **Na tela**, o
+  número da venda é o link "Visualizar venda" (`LinkVenda`); sem `pessoas.ver`/`produtos.ver`, o filtro que chegou pelo
+  link fica oculto, com "Remover".]
 
 #### REL-B9 – Tela de Auditoria (ERP 17.3; MD 3.1.7)
 - **Tamanho:** G · **Rigor:** completo (dados sensíveis: redação de RH e custo, visibilidade de usuários, exportação nova)

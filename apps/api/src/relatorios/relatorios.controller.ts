@@ -20,6 +20,7 @@ import {
   consultaMovimentacaoEstoqueSchema,
   consultaMovimentacaoSinteticaSchema,
   consultaNcmInvalidosSchema,
+  consultaProdutosClientesSchema,
   consultaProdutosGeralSchema,
   consultaProdutosVendidosSchema,
   consultaSangriaReforcoSchema,
@@ -35,6 +36,7 @@ import {
   type RespostaFechamentoCaixa,
   type RespostaHistoricoProdutos,
   type RespostaNcmInvalidos,
+  type RespostaProdutosClientes,
   type RespostaProdutosGeral,
   type RespostaProdutosVendidos,
   type RespostaSangriaReforco,
@@ -62,6 +64,7 @@ import { paginaFechamentoCaixa } from './fechamento-caixa.js';
 import { detalheHistoricoProduto, paginaHistoricoProdutos } from './historico-produtos.js';
 import { paginaMovimentacao, paginaMovimentacaoSintetica } from './movimentacao.js';
 import { definirNcmEmLote, paginaNcmInvalidos } from './ncm-invalidos.js';
+import { paginaProdutosClientes } from './produtos-clientes.js';
 import { paginaProdutosGeral } from './produtos-geral.js';
 import { paginaProdutosVendidos } from './produtos-vendidos.js';
 import { paginaSangriaReforco } from './sangria-reforco.js';
@@ -75,10 +78,10 @@ import { paginaVendasGeral } from './vendas-geral.js';
  * F2-B41, decisão 187), o Histórico de produtos (16.2; F2-B42, decisão 188), o Vendas geral (16.15; REL-B2, decisão
  * 244), os Produtos vendidos (16.13; REL-B3, decisão 245), o Fechamento de caixa (16.7; REL-B4, decisão 246), a
  * Sangria/Reforço (16.8; REL-B5, decisão 247), as Vendas por forma de pagamento (16.16; REL-B6, decisão 248), a
- * Evolução de vendas (16.10; REL-B7, decisão 249) e a exportação comum (ERP 3.5, 3.6; F2-B29, decisão 177): uma rota
- * para todos os relatórios registrados em `ExportacaoRelatorios` (`chave` do provedor). Até `LIMITE_EXPORTACAO`
- * linhas responde o arquivo (`200`); acima, `202` com a tarefa (`ExportacaoEmTarefa`), que o ERP acompanha no ícone
- * Tarefas.
+ * Evolução de vendas (16.10; REL-B7, decisão 249), os Produtos x Clientes (16.11; REL-B8, decisão 250) e a exportação
+ * comum (ERP 3.5, 3.6; F2-B29, decisão 177): uma rota para todos os relatórios registrados em `ExportacaoRelatorios`
+ * (`chave` do provedor). Até `LIMITE_EXPORTACAO` linhas responde o arquivo (`200`); acima, `202` com a tarefa
+ * (`ExportacaoEmTarefa`), que o ERP acompanha no ícone Tarefas.
  * A permissão do relatório é conferida pelo provedor; aqui fica a comum.
  */
 @Controller('relatorios')
@@ -329,6 +332,21 @@ export class RelatoriosController {
   ): Promise<RespostaEvolucaoVendas> {
     const f = validar(filtrosEvolucaoVendasSchema, query);
     return this.s.tenancy.cx().consulta((db) => consultarEvolucaoVendas(db, sessao, f));
+  }
+
+  /**
+   * Produtos x Clientes (ERP 16.11; REL-B8, decisão 250): os itens das vendas com cliente cadastrado (REL-Q5 ★(A)), com o
+   * cliente (código e nome, sem o documento), a loja, a data, o produto (o combo ao lado), a quantidade e o valor, com o
+   * total de linhas e os totais do relatório inteiro. As lojas têm de estar entre as permitidas (403) e existir (422).
+   */
+  @Permissao('relatorios.produtos_clientes')
+  @Get('produtos-clientes')
+  async produtosClientes(
+    @Query() query: unknown,
+    @Sessao() sessao: SessaoErp,
+  ): Promise<RespostaProdutosClientes> {
+    const q = validar(consultaProdutosClientesSchema, query);
+    return this.s.tenancy.cx().consulta((db) => paginaProdutosClientes(db, sessao, q));
   }
 
   @Permissao('relatorios.exportar')

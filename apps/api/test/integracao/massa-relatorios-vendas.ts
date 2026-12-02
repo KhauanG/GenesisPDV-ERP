@@ -1349,3 +1349,210 @@ export async function carregarExtrasEvolucao(emp: EmpresaTeste, m: MassaVendas):
   );
   return { vendas: { anoAnterior, bissexto, reveillon } };
 }
+
+/** O dia dos dados extras dos Produtos x Clientes (REL-B8): fora dos dias dos outros blocos. */
+export const DIA_CLIENTES = '2026-11-17';
+
+/**
+ * As linhas de 17/11/2026 da Loja Centro nos Produtos x Clientes (`carregarExtrasClientes`), conferidas à mão, na ordem
+ * do relatório: a cliente "Ana Cliente Rel" primeiro (o nome), a venda mais recente primeiro (a das 02:30 de 18/11 no
+ * dia 17/11), o item na sequência; o cadastro rápido mesclado aparece como o "Cliente Teste"; a venda só com o CPF da
+ * nota e a cancelada fora.
+ */
+export const ESPERADO_CLIENTES_CENTRO_17_11 = {
+  linhas: 5,
+  clientes: 2,
+  vendas: 4,
+  /** 5 + 10 (Ana) + 5 + 8 + 10 (Cliente Teste). */
+  valor: '38.00',
+} as const;
+
+export interface ExtrasClientes {
+  /** A segunda cliente cadastrada, "Ana Cliente Rel" (vem antes do "Cliente Teste" na ordem do nome). */
+  ana: { id: string; codigo: number };
+  /** O id do cadastro rápido do caixa mesclado no "Cliente Teste" (`pessoas_aliases`). */
+  alias: string;
+  vendas: {
+    /** O "Combo churrasco" (2 latas a 4,00 + 1 gelo 10,00 = 18,00) do Cliente Teste às 10:00, na Loja Centro. */
+    combo: VendaMassa;
+    /** 1 Gelo (10,00) da Ana às 11:00, na Loja Centro. */
+    gelo: VendaMassa;
+    /** 1 Lata (5,00) só com o CPF e o nome digitados na nota, sem cadastro, às 12:00, na Loja Centro: fora. */
+    soNota: VendaMassa;
+    /** 1 Lata (5,00) com o id do cadastro rápido mesclado (o alias do Cliente Teste) às 13:00, na Loja Centro. */
+    mesclado: VendaMassa;
+    /** 1 Gelo (10,00) do Cliente Teste às 14:00, na Loja Centro, **cancelada**: fora. */
+    cancelada: VendaMassa;
+    /** 1 Lata (5,00) da Ana às **02:30 de 18/11** (hora de Brasília), dia operacional 17/11, na Loja Centro. */
+    madrugada: VendaMassa;
+    /** 1 Lata (5,00) do Cliente Teste às 13:30, na Loja Bairro. */
+    bairro: VendaMassa;
+    /** 1 Gelo (10,00) do Cliente Teste às 15:00, na loja de treino. */
+    treino: VendaMassa;
+  };
+}
+
+/**
+ * Os dados extras dos Produtos x Clientes (REL-B8; a regra dos dados extras da massa): em **17/11/2026**, pelo push
+ * real, as vendas da tabela de `ExtrasClientes` — a cliente "Ana Cliente Rel" (cadastrada pela API), o combo do REL-B2
+ * (`carregarExtrasVendas`) vendido para o Cliente Teste, a venda só com o CPF de teste e o nome na nota, a do cadastro
+ * rápido mesclado (o `pessoas_aliases` gravado à parte, como a mescla da MD 3.5.2 faria; o push resolve o definitivo),
+ * a cancelada, a da madrugada, a da Loja Bairro e a da loja de treino. Não mudam os números dos outros dias.
+ */
+export async function carregarExtrasClientes(
+  amb: Ambiente,
+  emp: EmpresaTeste,
+  tokenAdmin: string,
+  m: MassaVendas,
+  combo: ProdutoMassa,
+): Promise<ExtrasClientes> {
+  const banco = emp.nomeBanco;
+  const ra = await amb
+    .http()
+    .post('/api/pessoas')
+    .set({ Authorization: `Bearer ${tokenAdmin}` })
+    .send({ nome: 'Ana Cliente Rel', tipo: 'PF', categorias: ['cliente'] });
+  expect(ra.status, JSON.stringify(ra.body)).toBe(201);
+  const ana = { id: ra.body.id as string, codigo: Number(ra.body.codigo) };
+  const alias = uuidv7();
+  await consultar(
+    banco,
+    "insert into pessoas_aliases (alias_id, pessoa_id, motivo) values ($1, $2, 'mesclada_cpf')",
+    [alias, m.cliente.id],
+  );
+  const posicoes = await consultar<{ id: string; componente_id: string }>(
+    banco,
+    "select id, componente_id from produtos_componentes where produto_id = $1 and tipo = 'kit'",
+    [combo.id],
+  );
+  const grupo = uuidv7();
+  const doCombo = (componente: string): Payload => ({
+    origem_preco: 'kit_rateio',
+    kit_grupo_id: grupo,
+    kit_produto_id: combo.id,
+    kit_descricao: 'COMBO CHURRASCO',
+    kit_quantidade: '1.000',
+    kit_preco_unitario: '18.0000',
+    kit_componente_id: posicoes.find((x) => x.componente_id === componente)!.id,
+  });
+  const { lata, gelo } = m.produtos;
+  const c = m.pontos.centro;
+  const dinheiro = (valor: string): PagamentoMassa => ({ forma: m.formas.dinheiro, tipo: 'dinheiro', valor });
+  const gravar = async (d: DadosVenda, p = c, nota?: { cpf: string; nome: string }) => {
+    const v = m.venda(p, d);
+    if (nota) Object.assign(v.payload.vendas as Payload, { cpf_cnpj_nota: nota.cpf, nome_nota: nota.nome });
+    await m.aplicar(p, 'venda.finalizada', v.payload);
+    return v.venda;
+  };
+  // Horas de Brasília (UTC−3): 10:00 = 13:00Z.
+  const vendaCombo = await gravar({
+    dia: DIA_CLIENTES,
+    finalizadaEm: '2026-11-17T13:00:00.000Z',
+    clienteId: m.cliente.id,
+    itens: [
+      { produto: lata, quantidade: 2, preco: '4.00', extra: doCombo(lata.id) },
+      { produto: gelo, quantidade: 1, preco: '10.00', extra: doCombo(gelo.id) },
+    ],
+    pagamentos: [dinheiro('18.00')],
+  });
+  const vendaGelo = await gravar({
+    dia: DIA_CLIENTES,
+    finalizadaEm: '2026-11-17T14:00:00.000Z',
+    clienteId: ana.id,
+    itens: [{ produto: gelo, quantidade: 1, preco: '10.00' }],
+    pagamentos: [dinheiro('10.00')],
+  });
+  const soNota = await gravar(
+    {
+      dia: DIA_CLIENTES,
+      finalizadaEm: '2026-11-17T15:00:00.000Z',
+      itens: [{ produto: lata, quantidade: 1, preco: '5.00' }],
+      pagamentos: [dinheiro('5.00')],
+    },
+    c,
+    { cpf: '52998224725', nome: 'CONSUMIDOR DA NOTA' },
+  );
+  const mesclado = await gravar({
+    dia: DIA_CLIENTES,
+    finalizadaEm: '2026-11-17T16:00:00.000Z',
+    clienteId: alias,
+    itens: [{ produto: lata, quantidade: 1, preco: '5.00' }],
+    pagamentos: [dinheiro('5.00')],
+  });
+  const cancelada = await gravar({
+    dia: DIA_CLIENTES,
+    finalizadaEm: '2026-11-17T17:00:00.000Z',
+    clienteId: m.cliente.id,
+    itens: [{ produto: gelo, quantidade: 1, preco: '10.00' }],
+    pagamentos: [dinheiro('10.00')],
+  });
+  await m.aplicar(c, 'venda.cancelada', {
+    vendas: {
+      id: cancelada.id,
+      status: 'cancelada',
+      cancelada_em: '2026-11-17T17:10:00.000Z',
+      cancelada_por_id: m.operador,
+      cancelamento_autorizado_por_id: m.operador,
+      motivo_cancelamento: 'Cliente desistiu da compra',
+      cancelamento_origem: 'pdv',
+    },
+    sessao_caixa_cancelamento_id: c.sessao,
+    pagamentos_venda: [
+      { id: cancelada.pagamentos[0], status: 'estornado', estorno: 'dinheiro_nao_devolvido' },
+    ],
+    movimentos_caixa: [],
+    transacoes_tef: [],
+  });
+  // 02:30 de 18/11 em Brasília = 05:30Z: o dia operacional ainda é 17/11 (corte 05:00, D7).
+  const madrugada = await gravar({
+    dia: DIA_CLIENTES,
+    finalizadaEm: '2026-11-18T05:30:00.000Z',
+    clienteId: ana.id,
+    itens: [{ produto: lata, quantidade: 1, preco: '5.00' }],
+    pagamentos: [dinheiro('5.00')],
+  });
+  const bairro = await gravar(
+    {
+      dia: DIA_CLIENTES,
+      finalizadaEm: '2026-11-17T16:30:00.000Z',
+      clienteId: m.cliente.id,
+      itens: [{ produto: lata, quantidade: 1, preco: '5.00' }],
+      pagamentos: [dinheiro('5.00')],
+    },
+    m.pontos.bairro,
+  );
+  const treino = await gravar(
+    {
+      dia: DIA_CLIENTES,
+      finalizadaEm: '2026-11-17T18:00:00.000Z',
+      clienteId: m.cliente.id,
+      itens: [{ produto: gelo, quantidade: 1, preco: '10.00' }],
+      pagamentos: [dinheiro('10.00')],
+    },
+    m.pontos.treino,
+  );
+  // O push gravou o definitivo no lugar do alias, e a venda só com a nota ficou sem cliente.
+  const clientes = await consultar<{ id: string; cliente_id: string | null; cpf: string | null }>(
+    banco,
+    'select id, cliente_id, cpf_cnpj_nota as cpf from vendas where id = any($1::uuid[])',
+    [[mesclado.id, soNota.id]],
+  );
+  expect(Object.fromEntries(clientes.map((r) => [r.id, [r.cliente_id, r.cpf]]))).toEqual({
+    [mesclado.id]: [m.cliente.id, null],
+    [soNota.id]: [null, '52998224725'],
+  });
+  return {
+    ana,
+    alias,
+    vendas: {
+      combo: vendaCombo,
+      gelo: vendaGelo,
+      soNota,
+      mesclado,
+      cancelada,
+      madrugada,
+      bairro,
+      treino,
+    },
+  };
+}

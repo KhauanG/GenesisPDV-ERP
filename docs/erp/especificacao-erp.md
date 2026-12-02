@@ -4698,6 +4698,23 @@ tipo de estoque nem a variação, então o link de cada linha do produto abre a 
 Filtros: Cliente, Data, Lojas (+ **Produto (Novo)**). Colunas: Cliente, Data/Hora, Produto, **Quantidade (Novo)**,
 Valor. Ação: **Visualizar Venda**.
 
+> **[adiantado no PR Relatórios do dia a dia, D131/D10; REL-B8, README da API › decisão 250, README do ERP › decisão 105;
+> a REL-Q5 e a REL-Q1 na recomendada até a resposta do dono (D150, D146); escolhas na D158, padrão aplicado até a
+> confirmação do dono]** Os itens das vendas **finalizadas com cliente cadastrado**, pelo **dia operacional** (D7: a
+> venda das 02:30 de 18/11 conta em 17/11); a venda só com o CPF ou o nome digitado na nota (sem cadastro) e a
+> cancelada ficam fora. O cliente é o **gravado na venda**: o cadastro rápido do caixa já mesclado aparece como o
+> cliente em que foi mesclado. Filtros: Data (período, até 366 dias), Lojas (multisseleção; a de treino fora por
+> padrão), **Caixa (Novo)** (só com uma loja), Cliente e Produto (um combo traz os produtos vendidos por ele). Uma linha
+> por item: Cliente (código e nome), **Loja (Novo)**, Data/Hora (na hora da loja), Produto (código e nome do cadastro; o
+> **combo** aparece pelos produtos de dentro dele, com o nome do combo ao lado), Quantidade (na unidade gravada no item),
+> Valor (o do item com os descontos e os acréscimos rateados da venda) e o número da venda, que é o link **Visualizar
+> venda** (só com `vendas.ver`). A ordem: o nome do cliente e, dentro dele, a venda mais recente primeiro e o item na
+> sequência. **Cards** (do relatório inteiro): Clientes, Vendas e Valor total; a linha de totais só com o valor (sem
+> somar quantidades de unidades diferentes). **O CPF/CNPJ do cliente não aparece**, na tela nem no Excel. No Excel,
+> também o código do cliente, o dia operacional, o código do produto, o combo e a unidade. **Diferenças com o Nuvem3:**
+> paginação 20/25/35/50 (a lista inteira sai no Excel), Loja e Caixa novos, as Lojas em multisseleção, o combo ao lado e
+> a venda só com o CPF da nota fora.
+
 ### 16.12 Produtos x Vendedor
 
 **Rota**: `/relatorios/produtos-vendedor` · **Permissão**: `relatorios.produtos_vendedor`.

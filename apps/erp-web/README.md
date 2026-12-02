@@ -1962,6 +1962,27 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     dia da semana e em colunas; o 29/02 com "—"; por hora, a nota com o corte; os filtros padrão na consulta, sem
     página; o "Ano inteiro" sem o mês, os anos, o tipo, as lojas e o caixa da URL; o erro; o Exportar sem o mês; sem
     `relatorios.exportar`, sem o botão; a nota de cada tipo, com a da semana no ano inteiro e com o mês).
+105. **A tela Produtos x Clientes** (PR "Relatórios do dia a dia", REL-B8; ERP 16.11; README da API › decisão 250; a
+    REL-Q5 e a REL-Q1 na recomendada até a resposta do dono; as escolhas na **D158**, padrão aplicado até a confirmação
+    do dono). `paginas/relatorios/ProdutosClientes.tsx` (`ROTA_PRODUTOS_CLIENTES`), na casca `<Relatorio>`, com a rota
+    em `ExigePermissao permissao="relatorios.produtos_clientes"` e o item do menu (Relatórios › Vendas › Produtos x
+    Clientes) com `pronto: true`.
+    - **Filtros:** os comuns do `useFiltrosVendas` (período, lojas, caixa com uma loja só e a loja de treino, no fim), o
+      **Cliente** (`SeletorPessoa` da categoria cliente, com `pessoas.ver`) e o **Produto** (`SeletorProduto`, com
+      `produtos.ver`; um combo traz os produtos dele). Sem a permissão do cadastro, o filtro que chegou pelo link fica
+      **oculto**, com "Remover" (o mesmo padrão do Vendas geral, decisão 99). O seletor reaberto pelo link mostra o nome
+      pelas `referencias` da resposta.
+    - **Colunas:** Cliente (código e nome), Loja, Data/Hora (na hora da loja), Produto (código e nome, com "(combo …)"
+      ao lado no componente de combo), Quantidade (sem os zeros à direita, com a unidade gravada), Valor e a **Venda**:
+      o número é o link "Visualizar venda" para o detalhe (`LinkVenda`, `/vendas/:id`, só com `vendas.ver`; sem ela, só
+      o número). **Sem CPF/CNPJ.** **Cards:** Clientes, Vendas e Valor total; a **linha de totais** com o número de
+      itens e o valor (sem somar quantidades). Paginação por página; a **nota** fixa diz quais vendas entram (só com
+      cliente cadastrado; a só com o CPF da nota e a cancelada fora; o mesclado pelo definitivo), o combo, o valor e que
+      o documento não aparece. Exportação pela API (decisão 250).
+    Testes: `ProdutosClientes.test.tsx` (as colunas, os cards, a linha de totais, o combo ao lado, a hora da loja e o
+    link da venda; sem `vendas.ver`, sem o link; os filtros padrão na consulta; o cliente e o produto da URL na consulta
+    e o nome do cliente no seletor; sem `pessoas.ver`, o filtro oculto com "Remover"; o vazio e o erro; o Exportar sem a
+    página).
 
 ## O que ainda não foi feito (Fase 0)
 

@@ -6,6 +6,7 @@ import {
   camposPeriodoVendas,
   consultaFechamentoCaixaSchema,
   consultaProdutosVendidosSchema,
+  consultaProdutosClientesSchema,
   consultaSangriaReforcoSchema,
   consultaVendasGeralSchema,
   custoProdutoRelatorio,
@@ -13,6 +14,7 @@ import {
   filtrosEvolucaoVendasSchema,
   filtrosFechamentoCaixaSchema,
   filtrosVendasComunsSchema,
+  filtrosProdutosClientesSchema,
   filtrosProdutosVendidosSchema,
   filtrosSangriaReforcoSchema,
   filtrosVendasFormaPagamentoSchema,
@@ -28,6 +30,7 @@ import {
   periodosEvolucao,
   regrasFiltrosVendas,
   RELATORIO_EVOLUCAO_VENDAS,
+  RELATORIO_PRODUTOS_CLIENTES,
   RELATORIO_VENDAS_FORMA_PAGAMENTO,
   SUBTIPOS_SANGRIA_REFORCO,
   ticketMedio,
@@ -711,5 +714,46 @@ describe('Evolução de vendas (REL-B7)', () => {
     expect(seis[23]).toMatchObject({ chave: '05', hora: 5 });
     // Um corte inválido volta ao padrão (05:00), como o `horaDeCorte` da API.
     expect(periodosEvolucao({ ano1: 2025, ano2: 2026, tipo: 'hora' }, 'xx')[0]!.chave).toBe('05');
+  });
+});
+
+describe('Produtos x Clientes (REL-B8)', () => {
+  const base = { dataInicial: '2026-11-01', dataFinal: '2026-11-30' };
+  const erros = (v: Record<string, unknown>) => {
+    const r = filtrosProdutosClientesSchema.safeParse(v);
+    return r.success ? {} : z.flattenError(r.error).fieldErrors;
+  };
+
+  it('os filtros: o cliente e o produto opcionais (vazio = todos), a loja de treino fora por padrão', () => {
+    expect(RELATORIO_PRODUTOS_CLIENTES).toBe('produtos-clientes');
+    expect(filtrosProdutosClientesSchema.parse({ ...base, clienteId: '', produtoId: '' })).toEqual({
+      ...base,
+      treino: 'excluir',
+    });
+    expect(filtrosProdutosClientesSchema.parse({ ...base, clienteId: id(1), produtoId: id(2) })).toEqual({
+      ...base,
+      treino: 'excluir',
+      clienteId: id(1),
+      produtoId: id(2),
+    });
+    expect(erros({ ...base, clienteId: 'nao-e-uuid' }).clienteId).toBeDefined();
+    expect(erros({ ...base, produtoId: '123' }).produtoId).toBeDefined();
+  });
+
+  it('as regras comuns: o período até 366 dias, o caixa só com uma loja; a página com os tamanhos do ERP', () => {
+    expect(erros({ dataInicial: '2026-01-01', dataFinal: '2027-01-02' }).dataFinal).toBeDefined();
+    expect(erros({ dataFinal: '2026-11-30' }).dataInicial).toBeDefined();
+    expect(erros({ ...base, numeroCaixa: '2' }).numeroCaixa).toBeDefined();
+    expect(consultaProdutosClientesSchema.parse(base)).toMatchObject({ pagina: 1, tamanho: 50 });
+    expect(consultaProdutosClientesSchema.safeParse({ ...base, tamanho: '100' }).success).toBe(false);
+    expect(
+      consultaProdutosClientesSchema.parse({
+        ...base,
+        lojaIds: id(1),
+        numeroCaixa: '2',
+        pagina: '3',
+        tamanho: '20',
+      }),
+    ).toMatchObject({ lojaIds: [id(1)], numeroCaixa: 2, pagina: 3, tamanho: 20 });
   });
 });

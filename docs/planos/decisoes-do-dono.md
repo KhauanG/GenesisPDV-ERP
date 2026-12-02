@@ -607,3 +607,13 @@ uma por bloco, a partir da **D151**, como "padrão aplicado, até a confirmaçã
   linha com "—" no ano em que não existem; **por hora**, a hora da venda no fuso de cada loja, a partir da hora de corte
   do dia operacional; a tabela mostra o período todo, mesmo sem venda; a **variação** fica "—" quando o Ano 1 não tem
   venda; sem paginação; o Excel sai sem a linha de totais. README da API › decisão 249; README do ERP › decisão 104.
+- **D158 (padrão aplicado)** — Escolhas do REL-B8 (Produtos x Clientes, ERP 16.11): só as vendas com **cliente
+  cadastrado** (a REL-Q5 na recomendada, até a resposta, que vira a D150): a venda só com o CPF ou o nome digitado na
+  nota fica fora; o cadastro rápido do caixa já mesclado aparece como o cliente em que foi mesclado; o combo pelos
+  produtos de dentro dele, com o nome do combo ao lado (a REL-Q1 na recomendada, D146), e o filtro Produto com um combo
+  traz os produtos vendidos por ele; uma linha por produto vendido, com o valor já com os descontos e acréscimos
+  rateados da venda; a ordem pelo nome do cliente e, dentro dele, a venda mais recente primeiro; os cards com quantos
+  clientes, quantas vendas e o valor total, e a linha de totais só com o valor (sem somar quantidades de unidades
+  diferentes); o **CPF/CNPJ do cliente não aparece** na tela nem no Excel (só o código e o nome); o filtro de Caixa (só
+  com uma loja) como nos outros relatórios; o número da venda é o link "Visualizar venda" (só para quem vê as vendas).
+  README da API › decisão 250; README do ERP › decisão 105.

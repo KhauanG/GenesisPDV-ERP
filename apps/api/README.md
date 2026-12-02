@@ -8864,6 +8864,66 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      fora, sem ano, do mês e do tipo; sem loja, só as permitidas; o CSV por dia (com o dia da semana), por hora e com o
      29/02 vazio, só as lojas permitidas, 403 sem `relatorios.exportar` e sem o relatório, 422 da loja inexistente e do
      ano; e o "só leitura".
+250. **Produtos x Clientes** (PR "Relatórios do dia a dia", REL-B8; ERP 16.11; D131, D10; a REL-Q5 e a REL-Q1 na
+     recomendada, até a resposta do dono, que viram a D150 e a D146; as escolhas na **D158**, padrão aplicado até a
+     confirmação do dono). Sem migração, sem dependência nova e sem nada no caixa. `GET /relatorios/produtos-clientes`
+     (`relatorios.produtos_clientes`, a permissão que já existia no catálogo) em `src/relatorios/produtos-clientes.ts`,
+     sobre as peças comuns da decisão 243.
+     - **shared** (`relatorios-vendas.ts`): `RELATORIO_PRODUTOS_CLIENTES`, `filtrosProdutosClientesSchema` (o período,
+       as lojas, a loja de treino e o caixa comuns, com as regras do `regrasFiltrosVendas`; `clienteId` e `produtoId`
+       opcionais), `consultaProdutosClientesSchema` (mais a página), `LinhaProdutoCliente`, `ResumoProdutosClientes`
+       (clientes, vendas e Σ valor) e `RespostaProdutosClientes` (`itens`, `total` de linhas, a página, o `resumo` e as
+       `referencias` do cliente e do produto filtrados, só com o código e o nome).
+     - **Quais vendas entram (REL-Q5 ★A, padrão até a confirmação do dono):** as que contam (`VENDA_CONTA`) **com
+       `cliente_id`**; a venda só com o CPF ou o nome digitado na nota (`cpf_cnpj_nota`, `nome_nota`, sem cadastro) fica
+       fora. O cliente é o `cliente_id` **gravado**, que o push já trocou pelo definitivo pelos `pessoas_aliases` (MD
+       3.5.2): o cadastro rápido do caixa mesclado aparece como o cliente em que foi mesclado, e filtrar pelo id do
+       alias não acha nada (o filtro é pelo definitivo). O cliente excluído depois continua nas vendas dele.
+     - **Uma linha por item que conta** (`ITEM_CONTA`): Cliente (código e nome do cadastro), Loja, o dia operacional,
+       `finalizada_em` (a tela e o arquivo no fuso da loja), Produto (código e nome do **cadastro**, os do filtro), a
+       unidade **gravada no item** (a da venda), o combo ao lado no componente (`kit_descricao` gravado, só quando há
+       `kit_produto_id`; REL-Q1 ★A), Quantidade (3 casas), **Valor** = `valor_liquido` (2 casas: o desconto do item, o
+       da promoção e o rateio do desconto e do acréscimo da venda) e a venda (`vendaId`, `numeroExibicao`). O filtro
+       Produto com um combo casa `i.produto_id = X or i.kit_produto_id = X` (os componentes vendidos por ele).
+     - **Sem CPF/CNPJ:** a consulta não lê o documento; do cliente saem só o id, o código e o nome, na resposta, nas
+       `referencias` e no arquivo (o teste confere as chaves da linha e procura o CPF de teste na resposta e no CSV).
+     - **A ordem** (estável para a página): o nome do cliente sem acento nem caixa e o código, a venda mais recente
+       primeiro (o dia operacional, `finalizada_em` e o id, decrescentes) e o item na sequência. **Desempenho:** a
+       primeira versão ordenava as linhas por `lower(fn_unaccent(c.nome))` e levava **1,4 s** na última página de 1 ano
+       de uma loja (36.500 vendas com cliente, 182.500 itens); a consulta agora lê os itens que contam uma vez numa CTE
+       `materialized` (`b`, só as colunas da ordem e dos totais), calcula a **posição de cada cliente** (`k`, o
+       `row_number` pelo nome e pelo código, só dos clientes de `b`: o `fn_unaccent` roda uma vez por cliente) e ordena
+       pela posição, pelas datas e pela sequência; os detalhes (venda, loja, cliente, produto) entram só nas linhas da
+       página. A página, o total de linhas e os totais (`count(distinct)` de clientes e de vendas e Σ valor) saem numa
+       ida só (`sqlPagina`, o `r` com o `left join lateral` da página, como nos Produtos vendidos). `carga:relatorios-vendas`
+       (1 ano de uma loja, PostgreSQL 16 local, pior de 3): 1ª página **283 ms**, última página **310 ms**, um cliente
+       **12 ms** (meta do bloco: 1 s com uma loja; 5 s com todas). Sem índice novo (o `ix_vendas_cliente_id` já existe).
+       A massa de carga ganhou 500 clientes inventados e um deles em 1 de cada 5 vendas (o agrupado por Cliente do
+       Vendas geral passou a ter grupos de verdade: 268 ms).
+     - **Os totais** do relatório inteiro: quantos clientes e quantas vendas distintos e Σ valor; sem total de
+       quantidade (UN × KG).
+     - **Escopo:** `prepararProdutosClientes` (no pedido e de novo na tarefa) confere as lojas permitidas (403), o caixa
+       com uma loja só (422) e a loja inexistente (422); a consulta põe o `condicoesLojas` (a de treino fora por padrão).
+     - **Exportação** (`provedorProdutosClientes`, `Relatorio_Produtos_Clientes`, entidade `itens_venda`, localização
+       "Relatórios › Produtos x Clientes"): Código do cliente, Cliente, Loja, Dia operacional, Data/Hora (na hora da
+       loja), Venda, Código do produto, Produto, Combo, Unidade, Quantidade e Valor, na ordem da tela, sem a linha de
+       totais e **sem documento**. Sem coluna de custo ou lucro.
+     - **Diferenças registradas** com o Nuvem3: a Quantidade e o Produto (filtro) já eram "Novo" na 16.11; a Loja, o
+       Caixa (só com uma loja) e o combo ao lado são novos; as Lojas em multisseleção e a loja de treino fora por padrão;
+       a venda só com o CPF da nota fora (REL-Q5).
+     Testes: `relatorios-vendas.spec.ts` (os filtros vazios, os uuids, as regras comuns e a página) e
+     `relatorio-produtos-clientes.test.ts`, na massa comum, nos dados extras de 12/11 (o combo, `carregarExtrasVendas`) e
+     nos **dados extras dos clientes** de 17/11/2026 (`carregarExtrasClientes` em `massa-relatorios-vendas.ts`, pelo push
+     real: a cliente "Ana Cliente Rel", o combo vendido para o Cliente Teste, a venda só com o CPF de teste e o nome na
+     nota, a do cadastro rápido mesclado — o `pessoas_aliases` gravado à parte, como a mescla faria —, a cancelada, a da
+     madrugada de 18/11, a da Loja Bairro e a da loja de treino): as **2 linhas** de 10/11 (a Lata da V3, 3 un, 16,00, e o
+     Fardo da V2, 1, 50,00; a V1 e a V5 sem cliente fora); as 5 linhas de 17/11 na ordem (a Ana pela venda da madrugada
+     primeiro, o mesclado como o Cliente Teste, o combo com o nome ao lado) e os totais (2 clientes, 4 vendas, 38,00); o
+     filtro de cliente (e o do alias vazio), o de produto e o do combo (só os componentes; o combo de 12/11, sem cliente,
+     fora); todas as lojas com a de treino fora (e incluída, e só ela, e escolhida); o caixa (e o 422 sem uma loja); a
+     página; nenhum campo de documento; 401, 403 sem o relatório e da loja de fora, 422 da inexistente, do período e do
+     cliente inválido; sem loja, só as permitidas; o CSV com os mesmos números, sem o CPF, só as lojas permitidas, 403
+     sem `relatorios.exportar` e sem o relatório, 422 da loja inexistente; e o "só leitura".
 
 ## O que ainda não foi feito (Fase 0)
 
