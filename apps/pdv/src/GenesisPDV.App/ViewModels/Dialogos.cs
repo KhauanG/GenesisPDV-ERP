@@ -493,11 +493,15 @@ public sealed class DialogoAjudaViewModel : DialogoViewModel
         }
 
         // F3-B16: o Ctrl+F6 existe nesta versão e a nuvem anunciou o recurso da onda, mas a loja não o ligou (ERP ›
-        // Configurações › PDV › Altera preço no PDV). Sem o recurso, ele fica nas de uma próxima versão, acima.
+        // Configurações › PDV › Altera preço no PDV). Sem o recurso, ele fica nas de uma próxima versão, acima. F3-B28: o F7
+        // sem nenhum vendedor na loja (ERP › Usuários › "É vendedor").
         var desligadas = mapa.Atalhos.Where(a => a.Habilitado && venda.DesligadaNaLoja(a.Acao)).ToList();
         if (desligadas.Count > 0)
         {
-            linhas.Add($"Desligadas na loja: {string.Join("  ·  ", desligadas.Select(a => $"{a.Tecla} {a.Rotulo}"))} (ERP › Configurações › PDV)");
+            var onde = desligadas.All(a => a.Acao == AcoesAtalho.Vendedor) ? "ERP › Usuários › É vendedor"
+                : desligadas.Any(a => a.Acao == AcoesAtalho.Vendedor) ? "ERP › Configurações › PDV; o F7, ERP › Usuários › É vendedor"
+                : "ERP › Configurações › PDV";
+            linhas.Add($"Desligadas na loja: {string.Join("  ·  ", desligadas.Select(a => $"{a.Tecla} {a.Rotulo}"))} ({onde})");
         }
 
         var desabilitadas = mapa.Atalhos.Where(a => !a.Habilitado).ToList();

@@ -206,6 +206,31 @@ public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
             .ToList();
     }
 
+    /// <summary>
+    /// Os vendedores do <c>F7</c> (PDV 15; F3-B28): usuários do espelho ativos, não excluídos, com "É Vendedor" e a loja
+    /// do terminal nas lojas permitidas (o Master vale em todas, como no login). A busca e a ordem são do Core
+    /// (<see cref="RegrasVendedor.Filtrar"/>).
+    /// </summary>
+    public async Task<IReadOnlyList<VendedorLocal>> VendedoresAsync(Guid lojaId, CancellationToken ct = default)
+    {
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        var daLoja = db.UsuariosLojas.Where(l => l.LojaId == lojaId && l.ExcluidoEm == null).Select(l => l.UsuarioId);
+        return await db.Usuarios.AsNoTracking()
+            .Where(u => u.ExcluidoEm == null && u.Ativo && u.Vendedor && (u.Master || daLoja.Contains(u.Id)))
+            .Select(u => new VendedorLocal(u.Id, u.Codigo, u.Nome))
+            .ToListAsync(ct);
+    }
+
+    /// <summary>
+    /// O nome do usuário do espelho (o vendedor do cupom e da tela; F3-B28), mesmo o que deixou de ser vendedor ou foi
+    /// excluído depois de escolhido: a venda mostra quem atendeu. Nulo quando o espelho não o tem.
+    /// </summary>
+    public async Task<string?> NomeUsuarioAsync(Guid usuarioId, CancellationToken ct = default)
+    {
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        return await db.Usuarios.AsNoTracking().Where(u => u.Id == usuarioId).Select(u => u.Nome).FirstOrDefaultAsync(ct);
+    }
+
     public async Task<SituacaoOffline> SituacaoOfflineAsync(CancellationToken ct = default)
     {
         await using var db = await fabrica.CreateDbContextAsync(ct);

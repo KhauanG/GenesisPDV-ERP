@@ -8,6 +8,8 @@ namespace GenesisPDV.Fiscal;
 /// cupom leva só a referência (<see cref="Hardware.Impressora.LogotipoEscPos"/>), e a imagem entra na hora de imprimir;
 /// nulo = o cupom sai sem ele, igual ao de antes.
 /// </param>
+/// <param name="NomeVendedor">O vendedor da venda (PDV 15; F3-B28), na linha "Vendedor: X"; nulo = sem a linha.</param>
+/// <param name="RotuloVendedor">"Vendedor" ou "Atendente" (<c>pdv.atendente_ao_inves_vendedor</c>).</param>
 public sealed record CabecalhoDocumento(
     string NomeLoja,
     string RazaoSocial,
@@ -20,7 +22,9 @@ public sealed record CabecalhoDocumento(
     string TituloRecibo = "COMPROVANTE DE VENDA",
     string VersaoApp = "0.1.0",
     string FusoHorario = Core.Comum.DiaOperacional.FusoPadrao,
-    string? LogotipoSha256 = null);
+    string? LogotipoSha256 = null,
+    string? NomeVendedor = null,
+    string RotuloVendedor = "Vendedor");
 
 /// <param name="StatusFiscal">Valor para <c>vendas.status_fiscal</c>.</param>
 /// <param name="Impressao">Documento pronto para a impressora (ESC/POS), que vai para a <c>fila_impressao</c>.</param>

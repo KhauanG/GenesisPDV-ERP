@@ -1736,6 +1736,15 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     do shared, a conferência pela rota nova e não pela listagem, o aviso com o nome e o genérico; com `imprimir=1`, a
     impressão uma vez só depois da conferência, e nenhuma com o conflito ou com a conferência em erro; o SVG) e
     `FormularioUsuario.test.tsx` (o botão abre a aba nova).
+96. **Vendedor nas vendas** (Fase 3, F3-B28; PDV 15; D28/D81; D142; README da API › decisão 241). Vendas › a listagem
+    ganha a coluna **Vendedor** (o nome, "—" sem vendedor; sem ordenação: a loja não usa vendedor, D28, e a coluna serve
+    para conferir) e o filtro **Vendedor**, com a mesma lista do filtro Operador PDV (todos os usuários, com
+    `usuarios.ver`; sem ela, nenhum dos dois aparece), que manda `vendedorId` à API; o detalhe mostra o Vendedor no
+    bloco "Loja e caixa". O rótulo fica "Vendedor" mesmo com `pdv.atendente_ao_inves_vendedor` (a chave é por loja e
+    troca o texto do caixa e do cupom; nos relatórios, a Fase 5). A comissão prevista (`itens_venda.valor_comissao`)
+    não aparece nesta tela: é do relatório de Comissão (Fase 5), e trocar o vendedor de venda finalizada também (D81).
+    Testes: `Vendas.test.tsx` (a coluna com o nome, o filtro só com `usuarios.ver` mandando `vendedorId`, o vendedor
+    no detalhe).
 
 ## O que ainda não foi feito (Fase 0)
 

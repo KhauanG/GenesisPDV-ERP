@@ -8320,6 +8320,45 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      (sem conflito; o Master de login `U<código>` que a listagem esconde do gerente da loja 1 e que a rota acusa só com
      o sinal, e com o nome para o Master; o inativo só da loja 2; o da mesma loja com o nome; o próprio login e o
      excluído sem conflito; o `404` do Master para o gerente e o `403` sem `usuarios.ver`).
+241. **Vendedor do caixa e comissão prevista na nuvem** (Fase 3, F3-B28; PDV 15; SYNC 10.2; MD 3.11.3; D28/D81 = a loja
+     não usa vendedor, então tudo fica pronto e desligado; os pontos em aberto na D142, padrão até a confirmação do dono;
+     README do ERP › decisão 96; README do PDV › decisão 115). Sem migração (as colunas existem desde a 0012), sem
+     evento novo e sem versão nova (o `venda.finalizada` passa a calcular a comissão quando traz vendedor válido; a v2,
+     aceita e ainda não anunciada, é anunciada no F3-B30).
+     - **Vendedor que não vale** (`handlers/vendas.ts`, `conferirDocumentoVenda` → `DocumentoConferido.vendedores`): o
+       `vendedor_id` do cabeçalho e o de cada item só ficam gravados quando o usuário existe, não está excluído e tem
+       "É vendedor" **hoje**; o inativo continua valendo (a venda offline é um fato consumado) e a loja permitida não é
+       conferida na nuvem (o caixa já a confere na lista). O que não vale é gravado **nulo** (as duas colunas têm FK: o
+       23503 recusaria a venda inteira) e abre o alerta `VENDA_VENDEDOR_INVALIDO`, um aberto por vendedor
+       (`dados.registros` = a venda e os itens que o trazem); nunca recusa (P6). Vale para **toda versão** (o PDV até o
+       0.13 manda sempre nulo, então a v1 fica igual na prática) e para a forma B do `venda.cancelada`, que usa a mesma
+       conferência e o mesmo `montarLinhas`.
+     - **Reenvio** (SYNC 8.4): como o lote do F3-B14/F3-B20, o `vendedorId` sai da comparação da venda e dos itens e é
+       conferido à parte: o gravado é o que o caixa mandou ou nulo (`LinhasVenda.vendedoresDoCaixa`); o cadastro que
+       muda entre o envio e o reenvio (o usuário deixa ou passa a ser vendedor) não faz o reenvio divergir.
+     - **Comissão prevista** (`comissaoPrevista` do shared, `comissao.ts`; `comissoesDosItens`): `comissao_pct =
+       produtos.comissao_pct ?? usuarios.comissao_pct` (o % do produto prevalece **mesmo quando é zero**: zero é um %,
+       não a falta dele) e `valor_comissao = arred2(valor_liquido × pct ÷ 100)`, meio para longe do zero (`decimal.ts`),
+       entram no próprio `INSERT` (o item finalizado é imutável; nunca reescrita). O vendedor do item é o dele ou, sem
+       ele, o da venda (o caixa manda o da venda nos itens; o vendedor por item é da comanda). Ficam **nulas** sem
+       vendedor válido, no item cancelado e na venda de baixa interna (todos os pagamentos aprovados em forma
+       `consumo_interno` pelo cadastro; misturada com outra forma, comissiona, como a regra da baixa interna do F3-B51).
+       Em **qualquer versão** do evento (não só na v2): o caixa novo escolhe o vendedor ao abrir a venda e grava a v1 se
+       a API deixou de anunciar a v2 antes do F10 (a volta de versão que o `FabricaEventos.VendaFinalizada` prevê para
+       os complementos); com a trava da v2, essa venda ficaria com o vendedor e sem comissão para sempre (o item é
+       imutável). A v1 do caixa instalado, também no Reprocessar, tem o vendedor sempre nulo e segue com as duas colunas
+       nulas, como antes. O `%` e as formas são lidos no `preparar` (antes da trava 7300001), só quando há vendedor
+       válido. Cancelamentos e devoluções saem no relatório (Fase 5).
+     - **Consulta das vendas** (`vendas.controller.ts`): o filtro `vendedorId` (`filtroVendasSchema`), o `vendedorNome`
+       na listagem (`VendaResumo`) e `vendedorId`/`vendedorNome` no detalhe (`VendaDetalhe`).
+     Testes: `comissao.spec.ts` (shared: o % do produto, o zero que prevalece, o do vendedor, o arredondamento, nada sem
+     vendedor, cancelado e baixa interna); `venda-eventos.test.ts` (v2: o % do produto que prevalece, o 0,5075 → 0,51 e
+     o 0,005 → 0,01, o item cancelado sem; o reenvio que não recalcula depois de o % mudar e de o usuário deixar de ser
+     vendedor; o item sem vendedor com o da venda; a venda sem vendedor; a v1 com vendedor também com a comissão (o caixa novo que voltou a gravar a v1) e a v1 sem vendedor sem ela; a
+     baixa interna sem e a mistura com; o inexistente, o excluído e o não vendedor gravados nulos com um alerta por
+     vendedor e o reenvio aceito depois de ele passar a valer); `cancelamento-vasilhame-eventos.test.ts` (a forma B com
+     o vendedor que não existe); `consultas-vendas-caixa.test.ts` (o filtro, a coluna e o detalhe). A matriz
+     `test/e2e-pdv/compatibilidade.sh pdv-v0.13.0` passou com o handler novo.
 
 ## O que ainda não foi feito (Fase 0)
 

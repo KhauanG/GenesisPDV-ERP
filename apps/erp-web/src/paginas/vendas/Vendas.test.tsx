@@ -48,6 +48,7 @@ const PAGINA: PaginaVendas = {
       lojaTreino: false,
       numeroCaixa: 1,
       operadorNome: 'MARIA',
+      vendedorNome: 'JOAO VENDEDOR',
     },
   ],
   total: 1,
@@ -83,6 +84,58 @@ describe('<ListaVendas> (ERP 15.4.1, C12)', () => {
     expect(busca.url.searchParams.has('dataInicial')).toBe(false);
     // Sem `usuarios.ver` e `formas_pagamento.ver` os filtros de operador e de forma não aparecem.
     expect(screen.queryByRole('combobox', { name: 'Operador PDV' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Vendedor' })).not.toBeInTheDocument();
+  }, 30_000);
+
+  it('a coluna Vendedor e o filtro Vendedor (com usuarios.ver) mandam vendedorId à API (F3-B28; PDV 15)', async () => {
+    const u = userEvent.setup();
+    const JOAO = '01928f3a-0000-7000-8000-0000000000e1';
+    const { chamadas } = simularApi(
+      ...rotasSessao({ permissoes: ['vendas.ver', 'usuarios.ver'], lojas: [LOJAS[0]!], todasLojas: true }),
+      ({ url }) =>
+        url.pathname === '/api/usuarios'
+          ? {
+              corpo: {
+                itens: [
+                  {
+                    id: JOAO,
+                    codigo: 12,
+                    nome: 'JOAO VENDEDOR',
+                    login: 'joao',
+                    perfilId: null,
+                    perfilNome: null,
+                    master: false,
+                    ativo: true,
+                    ultimoLoginEm: null,
+                    versao: 1,
+                  },
+                ],
+                total: 1,
+                pagina: 1,
+                tamanho: 'todos',
+              },
+            }
+          : undefined,
+      ({ url }) => (url.pathname === '/api/vendas' ? { corpo: PAGINA } : undefined),
+    );
+    renderizarComSessao(<ListaVendas />, '/vendas');
+    const tabela = await screen.findByRole('table');
+    expect(await within(tabela).findByText('JOAO VENDEDOR')).toBeInTheDocument();
+    expect(within(tabela).getByRole('columnheader', { name: 'Vendedor' })).toBeInTheDocument();
+    await u.click(screen.getByRole('combobox', { name: 'Vendedor' }));
+    // O operador e o vendedor listam os mesmos usuários: a opção é a da lista aberta (a última montada).
+    await u.click(
+      (await screen.findAllByRole('option', { name: '12 - JOAO VENDEDOR', hidden: true })).at(-1)!,
+    );
+    await u.click(screen.getByRole('button', { name: 'Pesquisar' }));
+    await waitFor(() =>
+      expect(
+        chamadas
+          .filter((c) => c.url.pathname === '/api/vendas')
+          .at(-1)!
+          .url.searchParams.get('vendedorId'),
+      ).toBe(JOAO),
+    );
   }, 30_000);
 
   it('o filtro da sessão (link do fechamento) aparece como aviso e sai pelo Remover', async () => {
@@ -156,6 +209,7 @@ const DETALHE: VendaDetalhe = {
   terminalDescricao: 'PC do balcão',
   sessaoCaixaId: SESSAO,
   operadorId: 'u1',
+  vendedorId: 'u2',
   cpfCnpjNota: null,
   nomeNota: null,
   tipoPreco: 'varejo',
@@ -236,6 +290,7 @@ describe('<DetalheVenda> (ERP 15.4.2, C12)', () => {
     expect(screen.getByRole('table', { name: 'Itens da venda' })).toHaveTextContent(
       '7 - CERV BRAHMA LT 350ML',
     );
+    expect(screen.getByText('JOAO VENDEDOR')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Ver fechamento' })).toHaveAttribute(
       'href',
       `/financeiro/fechamentos-caixa/${SESSAO}`,

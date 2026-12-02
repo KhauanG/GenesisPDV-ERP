@@ -297,6 +297,7 @@ public sealed class ServicoVenda(
         }
 
         var vinculada = await VincularSessaoSeAusenteAsync(ct);
+        await ConhecerVendedorAsync(Atual, ct);
         log.LogWarning("Venda {Numero} recuperada após interrupção ({Itens} itens)", Atual.NumeroExibicao, Atual.QtdItens);
         await terminal.RegistrarAuditoriaAsync("venda_recuperada", Operador.Id, "venda", Atual.Id,
             $"Venda {Atual.NumeroExibicao} recuperada após interrupção" + (vinculada ? " e incluída na sessão de caixa aberta" : string.Empty), ct: ct);
@@ -1124,10 +1125,12 @@ public sealed class ServicoVenda(
             await caixa.GarantirLimiteParaNovaVendaAsync(ct);
         }
 
+        var vendedor = await VendedorDaVendaNovaAsync(ct);
         var numero = await repositorio.ReservarNumeroVendaAsync(ct);
         // O aviso do lote é da venda em andamento (F3-B20): a nova começa sem o da anterior.
         LimparAvisoLote();
-        Atual = Venda.Iniciar(IdGerador.Novo(), numero, sessao.Contexto(), Operador.Id, agora);
+        Atual = Venda.Iniciar(IdGerador.Novo(), numero, sessao.Contexto(), Operador.Id, agora, vendedor);
+        _vendedorEscolhido = null;
         AmarrarLiberacoesEstoque(Atual.Id, produtos);
     }
 
@@ -2003,6 +2006,148 @@ public sealed class ServicoVenda(
     public Task<IReadOnlyList<ClienteLocal>> BuscarClientesAsync(string texto, CancellationToken ct = default) =>
         consultas.BuscarClientesAsync(texto, ct);
 
+    // ---------------------------------------------------------------- vendedor (PDV 15; F3-B28)
+
+    /// <summary>
+    /// O vendedor escolhido no <c>F7</c> antes do primeiro item (ou pela "Força escolha"), para a venda que ainda vai começar,
+    /// com o login de quem escolheu: outro operador que entra no caixa não herda a escolha. Nulo depois que a venda começa.
+    /// </summary>
+    private (Guid Id, Operador Login)? _vendedorEscolhido;
+
+    /// <summary>Os nomes dos vendedores já vistos (a lista do F7 e o padrão), para o cabeçalho da tela sem ir ao banco.</summary>
+    private readonly Dictionary<Guid, string> _nomesVendedores = [];
+
+    /// <summary>"Vendedor" ou "Atendente" (<c>pdv.atendente_ao_inves_vendedor</c>), da última leitura das chaves.</summary>
+    public string RotuloVendedor { get; private set; } = ConfiguracaoVendedor.Desligada.Rotulo;
+
+    private Guid? VendedorEscolhido =>
+        _vendedorEscolhido is { } e && ReferenceEquals(e.Login, sessao.Operador) ? e.Id : null;
+
+    /// <summary>
+    /// As chaves do vendedor da loja (PDV 15; F3-B28). Sem o recurso da onda R3, todas desligadas: o <c>F7</c> e os pedidos
+    /// são telas novas da onda, e o PDV que ainda grava a v1 manda o vendedor nulo, como o 0.13.0.
+    /// </summary>
+    public async Task<ConfiguracaoVendedor> ConfiguracaoVendedorAsync(CancellationToken ct = default)
+    {
+        if (!await RecursoDaOndaAsync(ct))
+        {
+            RotuloVendedor = ConfiguracaoVendedor.Desligada.Rotulo;
+            return ConfiguracaoVendedor.Desligada;
+        }
+
+        var loja = sessao.Identidade?.LojaId;
+        async Task<bool> Ler(string chave) =>
+            loja is { } id ? await configuracoes.ObterBoolAsync(chave, id, ct) : ChavesConfiguracao.PadroesBool[chave];
+        var configuracao = new ConfiguracaoVendedor(
+            await Ler(ChavesConfiguracao.ForcaEscolhaVendedor),
+            await Ler(ChavesConfiguracao.SolicitaVendedorFinalizacao),
+            await Ler(ChavesConfiguracao.AtendenteAoInvesVendedor));
+        RotuloVendedor = configuracao.Rotulo;
+        return configuracao;
+    }
+
+    /// <summary>Os vendedores da loja para o <c>F7</c> (ativos, "É Vendedor", a loja permitida), com a busca por código ou nome.</summary>
+    public async Task<IReadOnlyList<VendedorLocal>> VendedoresAsync(string? busca = null, CancellationToken ct = default)
+    {
+        var todos = sessao.Identidade is { } identidade ? await consultas.VendedoresAsync(identidade.LojaId, ct) : [];
+        foreach (var v in todos)
+        {
+            _nomesVendedores[v.Id] = v.Nome;
+        }
+
+        return RegrasVendedor.Filtrar(todos, busca);
+    }
+
+    /// <summary>O vendedor da venda (ou o escolhido para a próxima, sem venda aberta), para marcar na lista do <c>F7</c>.</summary>
+    public Guid? VendedorAtual => VendaAberta ? Atual!.VendedorId : VendedorEscolhido;
+
+    /// <summary>O nome do vendedor (para o cabeçalho), dos já vistos; nulo quando a tela ainda não o conhece.</summary>
+    public string? NomeVendedor(Guid id) => _nomesVendedores.GetValueOrDefault(id);
+
+    /// <summary>
+    /// A inclusão do primeiro item espera a escolha do vendedor (PDV 15, "Força escolha"): sem venda aberta, com o recurso da
+    /// onda e a chave ligada, e sem o vendedor já escolhido no <c>F7</c>.
+    /// </summary>
+    public async Task<bool> VendedorAntesDoPrimeiroItemAsync(CancellationToken ct = default) =>
+        !VendaAberta && (await ConfiguracaoVendedorAsync(ct)).ExigeAntesDoPrimeiroItem(VendedorEscolhido);
+
+    /// <summary>O <c>F10</c> pede o vendedor (PDV 15, "Solicita vendedor na finalização" ou "Força escolha"): a venda está sem ele.</summary>
+    public async Task<bool> VendedorNaFinalizacaoAsync(CancellationToken ct = default) =>
+        VendaAberta && (await ConfiguracaoVendedorAsync(ct)).PedeNaFinalizacao(Atual!.VendedorId);
+
+    /// <summary>
+    /// <c>F7</c> (PDV 15; F3-B28): com a venda aberta, define ou troca o vendedor dela (nulo tira, salvo com a "Força
+    /// escolha"); sem venda, guarda para a próxima (a que o próximo item começa). Sem permissão especial.
+    /// </summary>
+    public async Task EscolherVendedorAsync(VendedorLocal? vendedor, CancellationToken ct = default)
+    {
+        var configuracao = await ConfiguracaoVendedorAsync(ct);
+        if (vendedor is null && configuracao.Obrigatorio)
+        {
+            throw new RegraNegocioException($"O {configuracao.Rotulo.ToLowerInvariant()} é obrigatório nesta loja: escolha outro em vez de tirar.");
+        }
+
+        if (vendedor is not null)
+        {
+            _nomesVendedores[vendedor.Id] = vendedor.Nome;
+        }
+
+        if (VendaAberta)
+        {
+            await ExecutarAsync(v => v.DefinirVendedor(vendedor?.Id), ct);
+            return;
+        }
+
+        _vendedorEscolhido = vendedor is null ? null : (vendedor.Id, Operador);
+    }
+
+    /// <summary>Esquece o vendedor escolhido para a próxima venda (<c>Ctrl+N</c> com o caixa livre, PDV 28.3).</summary>
+    public void EsquecerVendedorEscolhido() => _vendedorEscolhido = null;
+
+    /// <summary>
+    /// O vendedor da venda que vai começar (PDV 15): sem o recurso da onda, nenhum (a v1 sobe como no 0.13.0); com a "Força
+    /// escolha" e nada escolhido, <see cref="VendedorObrigatorioException"/> (o item não entra); senão o escolhido no
+    /// <c>F7</c> ou, sem ele, o próprio operador quando é vendedor da loja.
+    /// </summary>
+    private async Task<Guid?> VendedorDaVendaNovaAsync(CancellationToken ct)
+    {
+        if (!await RecursoDaOndaAsync(ct))
+        {
+            return null;
+        }
+
+        var configuracao = await ConfiguracaoVendedorAsync(ct);
+        if (configuracao.ExigeAntesDoPrimeiroItem(VendedorEscolhido))
+        {
+            throw new VendedorObrigatorioException(configuracao.Rotulo);
+        }
+
+        return RegrasVendedor.DaVendaNova(VendedorEscolhido, Operador.Id, await VendedoresAsync(ct: ct));
+    }
+
+    /// <summary>O vendedor da venda para o cupom ("Vendedor: JOÃO" ou "Atendente: JOÃO"), do espelho; nulo sem vendedor.</summary>
+    private async Task<(string? Nome, string Rotulo)> VendedorDoCupomAsync(Venda? venda, CancellationToken ct)
+    {
+        if (venda?.VendedorId is not { } id)
+        {
+            return (null, ConfiguracaoVendedor.Desligada.Rotulo);
+        }
+
+        var atendente = sessao.Identidade is { } identidade
+            && await configuracoes.ObterBoolAsync(ChavesConfiguracao.AtendenteAoInvesVendedor, identidade.LojaId, ct);
+        var nome = _nomesVendedores.GetValueOrDefault(id) ?? await consultas.NomeUsuarioAsync(id, ct);
+        return (nome, new ConfiguracaoVendedor(false, false, atendente).Rotulo);
+    }
+
+    /// <summary>O nome do vendedor da venda relida (a recuperada, a da queda) para o cabeçalho da tela.</summary>
+    private async Task ConhecerVendedorAsync(Venda? venda, CancellationToken ct)
+    {
+        if (venda?.VendedorId is { } id && !_nomesVendedores.ContainsKey(id) && await consultas.NomeUsuarioAsync(id, ct) is { } nome)
+        {
+            _nomesVendedores[id] = nome;
+        }
+    }
+
     /// <summary>Nome do cliente vinculado à venda atual (para a tela), do espelho.</summary>
     public async Task<string?> NomeClienteAsync(CancellationToken ct = default) =>
         Atual?.ClienteId is { } id ? (await consultas.ClienteAsync(id, ct))?.Nome : null;
@@ -2297,6 +2442,7 @@ public sealed class ServicoVenda(
         _semEstoqueLiberados.Clear();
         AvisoEstoque = null;
         LimparAvisoLote();
+        await ConhecerVendedorAsync(venda, ct);
         log.LogInformation("Venda suspensa {Numero} recuperada ({Itens} itens)", venda.NumeroExibicao, venda.QtdItens);
         return venda;
     }
@@ -2656,7 +2802,7 @@ public sealed class ServicoVenda(
         if (original is null)
         {
             await RegistrarProdutosAsync(venda, ct);
-            original = (await emissor.EmitirAsync(venda, await CabecalhoAsync(await NomeOperadorDaVendaAsync(venda, operador, ct), ct), ct)).Impressao;
+            original = (await emissor.EmitirAsync(venda, await CabecalhoAsync(await NomeOperadorDaVendaAsync(venda, operador, ct), ct, venda), ct)).Impressao;
         }
 
         var agora = relogio.Agora;
@@ -3048,7 +3194,7 @@ public sealed class ServicoVenda(
         DocumentoEmitido documento;
         try
         {
-            documento = await emissor.EmitirAsync(venda, await CabecalhoAsync(ct), ct);
+            documento = await emissor.EmitirAsync(venda, await CabecalhoAsync(Operador.Nome, ct, venda), ct);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -3085,9 +3231,11 @@ public sealed class ServicoVenda(
         : caixa is not null ? await caixa.NomeUsuarioAsync(venda.OperadorId, ct)
         : "outro operador";
 
-    private async Task<CabecalhoDocumento> CabecalhoAsync(string nomeOperador, CancellationToken ct)
+    /// <param name="venda">A venda do cupom: o vendedor dela entra na linha "Vendedor: X" (F3-B28); nula fora do cupom.</param>
+    private async Task<CabecalhoDocumento> CabecalhoAsync(string nomeOperador, CancellationToken ct, Venda? venda = null)
     {
         var loja = sessao.Identidade is { } identidade ? await consultas.DadosLojaAsync(identidade.LojaId, ct) : null;
+        var (nomeVendedor, rotuloVendedor) = await VendedorDoCupomAsync(venda, ct);
         if (loja is null)
         {
             return new CabecalhoDocumento(
@@ -3100,7 +3248,9 @@ public sealed class ServicoVenda(
                 NomeOperador: nomeOperador,
                 FraseRodape: FraseRodapePadrao,
                 VersaoApp: VersaoApp.Atual,
-                FusoHorario: sessao.FusoHorario);
+                FusoHorario: sessao.FusoHorario,
+                NomeVendedor: nomeVendedor,
+                RotuloVendedor: rotuloVendedor);
         }
 
         return new CabecalhoDocumento(
@@ -3114,7 +3264,9 @@ public sealed class ServicoVenda(
             FraseRodape: loja.FraseRodape ?? FraseRodapePadrao,
             VersaoApp: VersaoApp.Atual,
             FusoHorario: sessao.FusoHorario,
-            LogotipoSha256: await LogotipoDoCupomAsync(loja, ct));
+            LogotipoSha256: await LogotipoDoCupomAsync(loja, ct),
+            NomeVendedor: nomeVendedor,
+            RotuloVendedor: rotuloVendedor);
     }
 
     private Task<T> ExecutarAsync<T>(Func<Venda, T> acao, CancellationToken ct) => ExecutarAsync(acao, null, ct, null);

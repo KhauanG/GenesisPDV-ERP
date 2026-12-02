@@ -3467,9 +3467,9 @@ Venda do PDV (nasce no PDV, chega por evento) ou do ERP (Venda.aspx). Mesmas col
 | `vasilhame_item_origem_id` | `uuid` | sim | — | → `itens_venda`: item do produto cheio que originou a cobrança do casco faltante (PDV 10.12); cancelar o item cheio cancela este |
 | `item_comanda_id` | `uuid` | sim | — | → `itens_comanda` |
 | `item_orcamento_id` | `uuid` | sim | — | → `itens_orcamento` |
-| `vendedor_id` | `uuid` | sim | — | Vendedor por item (futuro) |
-| `comissao_pct` | `numeric(7,4)` | sim | — | Snapshot (produto ?? vendedor), gravado pela nuvem |
-| `valor_comissao` | `numeric(15,2)` | sim | — | Nuvem |
+| `vendedor_id` | `uuid` | sim | — | → `usuarios`. O caixa repete nele o `vendas.vendedor_id` (desde o F3-B28; vendedor diferente por item é da comanda); a comissão usa o do item e, sem ele, o da venda. O que não existe, foi excluído ou não é mais vendedor é gravado nulo pela nuvem, com o alerta `VENDA_VENDEDOR_INVALIDO` (SYNC 10.2; D142) |
+| `comissao_pct` | `numeric(7,4)` | sim | — | Snapshot (produto ?? vendedor; o % do produto prevalece mesmo zero), gravado pela nuvem no `INSERT` em qualquer versão do evento; nulo sem vendedor válido, no item cancelado e na venda paga só com formas `consumo_interno` (F3-B28; D142) |
+| `valor_comissao` | `numeric(15,2)` | sim | — | Nuvem: `arred2(valor_liquido × comissao_pct ÷ 100)`, meio para longe do zero; nulo quando o `comissao_pct` é nulo; nunca reescrito (o item finalizado é imutável) |
 | `custo_unitario` | `numeric(15,4)` | sim | — | Nuvem: Σ `custo_total` dos movimentos de estoque do item ÷ quantidade; item sem baixa (não controla estoque, serviço, produzido sem `componentes_estoque`) = `produtos.preco_custo` (Fase 1C, T22); item com `componentes_estoque` soma também o `preco_custo × quantidade` dos insumos que não controlam estoque (T22); item cancelado: nulo |
 | `cfop` | `varchar(4)` | sim | — | Snapshot fiscal (consultas) |
 | `ncm` | `varchar(8)` | sim | — | |

@@ -1618,6 +1618,46 @@ describe('venda.cancelada forma B (SYNC 9.9 B)', () => {
     expect(r3, JSON.stringify(r3)).toMatchObject({ status: 'aplicado', resultado: { em_andamento: true } });
     expect(await saldo(prod)).toBe(-1);
   });
+
+  it('F3-B28: o vendedor que não existe vira nulo na venda e nos itens, com o alerta (a FK recusaria)', async () => {
+    const p = await novoPonto();
+    const prod = await criarProduto({ nome: 'CERV FORMA B F3B28' });
+    const v = venda(p, [{ produto: prod, quantidade: '1.000' }]);
+    const inexistente = uuidv7();
+    const payload = {
+      ...v,
+      vendas: {
+        ...v.vendas,
+        vendedor_id: inexistente,
+        status: 'cancelada',
+        finalizada_em: null,
+        cancelada_em: agora(),
+        cancelada_por_id: operador,
+        motivo_cancelamento: 'Cliente desistiu antes de pagar',
+        cancelamento_origem: 'pdv',
+      },
+      itens_venda: v.itens_venda.map((i) => ({ ...i, vendedor_id: inexistente })),
+      pagamentos_venda: [],
+    };
+    const [r] = await pushOk(p, [evento(p, 'venda.cancelada', payload)]);
+    expect(r, JSON.stringify(r)).toMatchObject({
+      status: 'aplicado',
+      resultado: { em_andamento: true, alertas: ['VENDA_VENDEDOR_INVALIDO'] },
+    });
+    const [cab] = await consultar<{ vendedor_id: string | null }>(
+      emp.nomeBanco,
+      'select vendedor_id from vendas where id = $1',
+      [v.vendas.id],
+    );
+    const itens = await consultar<{ vendedor_id: string | null }>(
+      emp.nomeBanco,
+      'select vendedor_id from itens_venda where venda_id = $1',
+      [v.vendas.id],
+    );
+    expect({ cab, itens }).toEqual({ cab: { vendedor_id: null }, itens: [{ vendedor_id: null }] });
+    const [de] = await pushOk(p, [evento(p, 'venda.cancelada', payload)]);
+    expect(de, JSON.stringify(de)).toMatchObject({ status: 'aplicado', resultado: { ja_existia: true } });
+  });
 });
 
 describe('vasilhame.movimentado (SYNC 9.26)', () => {

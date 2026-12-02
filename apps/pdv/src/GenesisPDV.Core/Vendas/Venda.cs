@@ -265,7 +265,8 @@ public sealed class Venda
         $"L{lojaCodigo:00}-C{numeroCaixa:00}-{numero:000000}";
 
     /// <summary>Abre a venda no primeiro item (o número já foi reservado em <c>sequencias_locais</c>).</summary>
-    public static Venda Iniciar(Guid id, long numero, ContextoVenda contexto, Guid operadorId, DateTimeOffset agora)
+    /// <param name="vendedorId">O vendedor da venda nova (PDV 15; F3-B28): o escolhido antes do primeiro item ou o padrão.</param>
+    public static Venda Iniciar(Guid id, long numero, ContextoVenda contexto, Guid operadorId, DateTimeOffset agora, Guid? vendedorId = null)
     {
         ArgumentNullException.ThrowIfNull(contexto);
         if (numero <= 0)
@@ -290,7 +291,8 @@ public sealed class Venda
             DescontoTotal: 0m,
             DescontoTotalPct: null,
             AcrescimoTotal: 0m,
-            IniciadaEm: agora);
+            IniciadaEm: agora,
+            VendedorId: vendedorId);
         return new Venda(estado, contexto.FusoHorario, contexto.HoraCorteDiaOperacional, contexto.UsaPrecoVolume);
     }
 
@@ -3197,6 +3199,25 @@ public sealed class Venda
         CpfCnpjNota = documento;
         NomeNota = texto;
         ClienteId = clienteId;
+    });
+
+    /// <summary>
+    /// <c>F7</c> Vendedor (PDV 15; F3-B28): define ou troca o vendedor da venda em andamento (sem permissão especial; nulo
+    /// tira). Não muda valores: a comissão é da nuvem. Depois de finalizada, só no ERP (Fase 5).
+    /// </summary>
+    public void DefinirVendedor(Guid? vendedorId) => Atomico(() =>
+    {
+        if (!Aberta)
+        {
+            throw new RegraNegocioException("Não há venda em andamento para escolher o vendedor.");
+        }
+
+        if (vendedorId == Guid.Empty)
+        {
+            throw new ArgumentOutOfRangeException(nameof(vendedorId), "Vendedor sem id.");
+        }
+
+        VendedorId = vendedorId;
     });
 
     /// <summary>Tira o CPF/CNPJ e o cliente da venda (F5 › Del).</summary>

@@ -138,6 +138,8 @@ export const filtroVendasSchema = paginacaoQuerySchema.extend({
   situacao: z.preprocess(vazioIndefinido, z.enum(SITUACOES_FILTRO_VENDA).default('todas')),
   devolucao: z.preprocess(vazioIndefinido, z.enum(DEVOLUCOES_FILTRO_VENDA).default('todas')),
   operadorId: uuidOpcional,
+  /** Vendedor da venda (`vendas.vendedor_id`; PDV 15, F3-B28). */
+  vendedorId: uuidOpcional,
   formaPagamentoId: uuidOpcional,
   /** Link "vendas" do detalhe da sessão de caixa (14.9). */
   sessaoCaixaId: uuidOpcional,
@@ -175,6 +177,8 @@ export interface VendaResumo {
   lojaTreino: boolean;
   numeroCaixa: number;
   operadorNome: string | null;
+  /** Vendedor da venda (PDV 15; F3-B28); `null` sem vendedor (a loja não usa, D28) ou anulado pela nuvem. */
+  vendedorNome: string | null;
 }
 
 export interface PaginaVendas {
@@ -265,6 +269,9 @@ export interface VendaDetalhe {
   sessaoCaixaId: string | null;
   operadorId: string;
   operadorNome: string | null;
+  /** Vendedor da venda (PDV 15; F3-B28). */
+  vendedorId: string | null;
+  vendedorNome: string | null;
   clienteId: string | null;
   clienteNome: string | null;
   cpfCnpjNota: string | null;

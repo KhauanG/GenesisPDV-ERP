@@ -5533,3 +5533,46 @@ reimpresso continua o original, com o número do caixa.
      `Code128EscPosTests` (os bytes do `GS k`, as recusas, o adaptador nos quatro modelos e o layout). A velocidade do
      leitor real (o "teclado" do leitor com o Enter no fim) e a leitura do Code128 impresso numa térmica e no A4 ficam no
      roteiro manual da R3.
+115. **Vendedor no caixa** (Fase 3, F3-B28; PDV 15; D28/D81 = a loja não usa vendedor: tudo pronto e desligado; os pontos
+     em aberto na D142, padrão até a confirmação do dono; README da API › decisão 241). Sem migração (nem Drizzle nem EF:
+     `vendas.vendedor_id` e o espelho `usuarios.vendedor` já existiam), sem evento novo, sem ação de auditoria nova (trocar
+     o vendedor não grava auditoria: não muda valores), sem pacote NuGet novo e sem versão nova (vai às lojas na R3,
+     0.14.0). Tudo atrás do **recurso da onda R3**: sem ele, o `F7` bipa, as chaves valem desligadas e a venda sobe com o
+     vendedor nulo, como o 0.13.0 (sem vendedor, a nuvem não calcula comissão; com ele, calcula em qualquer versão do
+     evento, também na v1 que o caixa grava se a API deixou de anunciar a v2 antes do F10: README da API › decisão 241).
+     - **Core** (`Core/Vendas/Vendedor.cs`): `ConfiguracaoVendedor` (as três chaves: `ExigeAntesDoPrimeiroItem`,
+       `PedeNaFinalizacao`, `Obrigatorio`, `Rotulo` "Vendedor"/"Atendente"), `RegrasVendedor` (a lista do F7 com a busca
+       — vazia, todos por nome; o código exato primeiro; o nome com todas as palavras, sem acento —, até 50; e o padrão da
+       venda nova: o escolhido antes do primeiro item, senão o operador quando ele é vendedor da loja), `VendedorLocal` e
+       `VendedorObrigatorioException`; `Venda.DefinirVendedor` (na venda aberta, também na tela de pagamento; nulo tira;
+       não muda valores) e o `vendedorId` do `Venda.Iniciar`.
+     - **Data**: `ConsultasVendaLocal.VendedoresAsync` (o espelho `usuarios` ativos, não excluídos, com "É vendedor" e a
+       loja do terminal em `usuarios_lojas`; o Master vale em todas, como no login) e `NomeUsuarioAsync`; as chaves
+       `pdv.forca_escolha_vendedor`, `pdv.solicita_vendedor_finalizacao` e `pdv.atendente_ao_inves_vendedor` (padrão
+       desligadas) em `ChavesConfiguracao` e na Central › 7.
+     - **Sync**: o `vendedor_id` da venda vai também em cada item (o caixa não tem vendedor por item; ele é da comanda) e
+       na forma B do `venda.cancelada`.
+     - **App** (`ServicoVenda` › vendedor; `DialogosVendedor.cs`): o `F7` (com o recurso **e** com ao menos um vendedor na
+       loja; sem nenhum, fora da barra e no F1 em "Desligadas na loja", para não tirar outra ação da barra numa loja que
+       não usa vendedor) abre a lista (busca por código ou nome, ↑↓, Enter usa, `Ctrl+Del` tira, Esc volta); com o caixa
+       livre, a escolha vale para a próxima venda (guardada com o login de quem escolheu; o `Ctrl+N` e a venda que começa a
+       esquecem). **"Força escolha"**: o código lido (e o `F2`) espera a escolha antes do primeiro item, que entra logo
+       depois dela; o Esc descarta o item; o operador vendedor vem marcado na lista; o vendedor não sai da venda (sem o
+       `Ctrl+Del`); a guarda no `ServicoVenda` recusa a venda nova sem ele por qualquer outro caminho. **"Solicita na
+       finalização"** (e a "Força escolha" na venda que chegou ao F10 sem vendedor): o `F10` pede o vendedor antes do
+       pagamento; o Esc segue sem ele, salvo com a "Força escolha". **"Atendente ao invés de vendedor"**: o título da
+       lista, o cabeçalho da venda ("ATENDENTE: JOÃO") e o cupom. Sem as chaves, a venda começa com o operador quando ele
+       é vendedor. O cabeçalho mostra o vendedor; o cupom ganha a linha "Vendedor: JOÃO" depois do caixa e do operador
+       (`CabecalhoDocumento.NomeVendedor`/`RotuloVendedor`; sem vendedor, o cupom sai igual ao de antes, e a reimpressão
+       usa o nome do espelho).
+     Testes: `VendedorTests` (Core: as três chaves, a busca, o padrão, o `DefinirVendedor` e a venda encerrada) e
+     `VendedorTelasTests` (a "Força escolha" que abre a lista no primeiro item só com o vendedor da loja, inclui o item
+     depois do Enter, não deixa tirar, sobe o `vendedor_id` na venda e nos itens e imprime "Vendedor: JOÃO"; o Esc que
+     descarta o item e o F7 com o caixa livre para a próxima venda; o "Solicita na finalização" com o Esc que segue sem e o
+     "Atendente" no F10 e no cupom; o operador vendedor como padrão, a troca pela busca do código, o `Ctrl+Del`, o F7 na
+     barra só com vendedor na loja e, sem o recurso, o F7 que bipa e a venda sem vendedor; da revisão: o `F2` com a "Força
+     escolha" que espera o vendedor e abre a pesquisa depois dele, o `Ctrl+N` e outro login que esquecem o escolhido com o
+     caixa livre, o `F10` com a "Força escolha" na venda sem vendedor em que o Esc volta aos itens sem abrir o pagamento, e
+     a "Força escolha" sem vendedor na loja, em que o item não entra e o caixa aponta o ERP); `AtalhosTelasTests` e
+     `PrecoManualTelasTests` ajustados (o F7 da demonstração, sem vendedor, fica desligado na loja) e
+     `UsabilidadeTelasTests` com o `Ctrl+T` Troca no lugar do F7 como a ação que esta versão ainda não tem (da revisão). A escolha com o leitor de crachá e a impressão do cupom numa térmica real ficam no roteiro manual da R3.

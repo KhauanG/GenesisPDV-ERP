@@ -12,8 +12,11 @@
  * do "Definir" que já compensou vendas tardias; e a venda de 1200 itens gravada em blocos. F3-B14: a baixa e o custo
  * dos complementos na v2 (o vinculado, a ficha do Produzido, o livre e o sem controle), o cancelamento que os estorna,
  * a v1 do PDV instalado igual a antes e o `lote_id`/`promocao_id` que a nuvem não conhece. F3-B15: a fixture da venda
- * com complementos que o caixa gera (v2) aplicada com os ids do ambiente. Cada teste usa um caixa e um terminal só seus (`novoPonto`) e produtos próprios: roda sozinho (`-t`) e em qualquer
- * ordem.
+ * com complementos que o caixa gera (v2) aplicada com os ids do ambiente. F3-B28: a comissão prevista na v2 (o % do
+ * produto que prevalece, o arredondamento, o item cancelado, a baixa interna), a v1 com vendedor também com a
+ * comissão (o caixa novo que voltou a gravar a v1), o reenvio que não
+ * recalcula e o vendedor que não vale gravado nulo com o alerta. Cada teste usa um caixa e um terminal só seus
+ * (`novoPonto`) e produtos próprios: roda sozinho (`-t`) e em qualquer ordem.
  */
 import { createHash, generateKeyPairSync, type KeyObject } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -22,7 +25,14 @@ import { uuidv7 } from 'uuidv7';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { itemDerivadoDocumento } from '../../src/estoques/movimentos.js';
 import { versoesSchemaAceitas } from '../../src/sync/eventos.js';
-import { consultar, criarAmbiente, criarLoja, type Ambiente, type EmpresaTeste } from './ambiente.js';
+import {
+  consultar,
+  criarAmbiente,
+  criarLoja,
+  criarUsuario,
+  type Ambiente,
+  type EmpresaTeste,
+} from './ambiente.js';
 import { conferirRazaoDasEmpresas } from './razao.js';
 
 const FIXTURES = new URL('../../../../packages/shared/testes/sync/', import.meta.url);
@@ -3446,6 +3456,228 @@ describe('limite de valor da venda do caixa (F3-B24; PDV 29.3; D15)', () => {
       auditoria!.depois.liberacoes.map((l) => ({ acao: l.acao, item: l.item_venda_id, pct: l.valor_pct })),
     ).toEqual([{ acao: 'limite_valor', item: null, pct: null }]);
     expect(await saldo(lata)).toBe(8);
+  });
+});
+
+describe('vendedor do caixa e comissão prevista (F3-B28; PDV 15; SYNC 10.2; MD 3.11.3)', () => {
+  /** Um usuário vendedor (ou não), com o % de comissão do cadastro. */
+  async function vendedor(login: string, pct: string, ehVendedor = true): Promise<string> {
+    const id = await criarUsuario(emp.nomeBanco, { login, perfil: 'vendedor', lojas: [loja] });
+    await consultar(emp.nomeBanco, 'update usuarios set vendedor = $2, comissao_pct = $3 where id = $1', [
+      id,
+      ehVendedor,
+      pct,
+    ]);
+    return id;
+  }
+
+  const comVendedor = (v: Venda, id: string | null) => ({
+    ...v,
+    vendas: { ...v.vendas, vendedor_id: id },
+    itens_venda: v.itens_venda.map((i) => ({ ...i, vendedor_id: id })),
+  });
+
+  const gravados = async (vendaId: string) => ({
+    venda: (
+      await consultar<{ vendedor_id: string | null }>(
+        emp.nomeBanco,
+        'select vendedor_id from vendas where id = $1',
+        [vendaId],
+      )
+    )[0]!.vendedor_id,
+    itens: await consultar<{
+      vendedor_id: string | null;
+      comissao_pct: string | null;
+      valor_comissao: string | null;
+    }>(
+      emp.nomeBanco,
+      `select vendedor_id, comissao_pct::text, valor_comissao::text from itens_venda
+        where venda_id = $1 order by sequencia`,
+      [vendaId],
+    ),
+  });
+
+  it('v2: o % do produto prevalece, o do vendedor arredonda meio para longe do zero, o item cancelado fica sem', async () => {
+    const p = await novoPonto();
+    const joao = await vendedor('joao_f3b28', '5');
+    const comum = await criarProduto({ nome: 'CERVEJA F3B28' });
+    const especial = await criarProduto({ nome: 'WHISKY F3B28' });
+    await consultar(emp.nomeBanco, "update produtos set comissao_pct = '7.5' where id = $1", [especial]);
+    await entrada([
+      [comum, '10', '2'],
+      [especial, '10', '2'],
+    ]);
+    const v = comVendedor(
+      venda(p, [
+        // 10,15 × 5 % = 0,5075 → 0,51 (o bancário daria 0,51 também; o 0,10 abaixo separa os dois).
+        { produto: comum, quantidade: '1.000', preco: '10.1500' },
+        { produto: especial, quantidade: '2.000', preco: '10.0000' },
+        { produto: comum, quantidade: '1.000', preco: '0.1000' },
+        { produto: comum, quantidade: '1.000', extra: { cancelado: true, cancelado_em: agora() } },
+      ]),
+      joao,
+    );
+    const [r] = await pushOk(p, [evento(p, 'venda.finalizada', v, { versao_schema: 2 })]);
+    expect(r, JSON.stringify(r)).toMatchObject({ status: 'aplicado' });
+    expect((r as { resultado?: { alertas?: unknown } }).resultado?.alertas).toBeUndefined();
+    const g = await gravados(v.vendas.id);
+    expect(g.venda).toBe(joao);
+    expect(g.itens).toEqual([
+      { vendedor_id: joao, comissao_pct: '5.0000', valor_comissao: '0.51' },
+      { vendedor_id: joao, comissao_pct: '7.5000', valor_comissao: '1.50' },
+      // 0,10 × 5 % = 0,005 → 0,01 (meio para longe do zero; o bancário daria 0,00).
+      { vendedor_id: joao, comissao_pct: '5.0000', valor_comissao: '0.01' },
+      { vendedor_id: joao, comissao_pct: null, valor_comissao: null },
+    ]);
+
+    // Idempotência (SYNC 8.4): o reenvio não recalcula, nem depois de o % mudar e de o usuário deixar de ser vendedor.
+    await consultar(emp.nomeBanco, "update usuarios set comissao_pct = '9', vendedor = false where id = $1", [
+      joao,
+    ]);
+    const [de] = await pushOk(p, [evento(p, 'venda.finalizada', v, { versao_schema: 2 })]);
+    expect(de, JSON.stringify(de)).toMatchObject({ status: 'aplicado', resultado: { ja_existia: true } });
+    expect(await gravados(v.vendas.id)).toEqual(g);
+  });
+
+  it('o item sem vendedor usa o da venda; sem vendedor nenhum, a comissão fica nula', async () => {
+    const p = await novoPonto();
+    const maria = await vendedor('maria_f3b28', '2');
+    const prod = await criarProduto({ nome: 'REFRI F3B28' });
+    await entrada([[prod, '10', '2']]);
+    const base = venda(p, [{ produto: prod, quantidade: '1.000', preco: '25.0000' }]);
+    const v = { ...base, vendas: { ...base.vendas, vendedor_id: maria } };
+    const [r] = await pushOk(p, [evento(p, 'venda.finalizada', v, { versao_schema: 2 })]);
+    expect(r, JSON.stringify(r)).toMatchObject({ status: 'aplicado' });
+    expect((await gravados(v.vendas.id)).itens).toEqual([
+      { vendedor_id: null, comissao_pct: '2.0000', valor_comissao: '0.50' },
+    ]);
+
+    const sem = venda(p, [{ produto: prod, quantidade: '1.000', preco: '25.0000' }]);
+    const [r2] = await pushOk(p, [evento(p, 'venda.finalizada', sem, { versao_schema: 2 })]);
+    expect(r2, JSON.stringify(r2)).toMatchObject({ status: 'aplicado' });
+    expect(await gravados(sem.vendas.id)).toEqual({
+      venda: null,
+      itens: [{ vendedor_id: null, comissao_pct: null, valor_comissao: null }],
+    });
+  });
+
+  it('v1 com vendedor (o caixa novo que voltou a gravar a v1): grava o vendedor e calcula a comissão', async () => {
+    // O PDV novo escolhe o vendedor ao abrir a venda e grava a v1 se a API deixou de anunciar a v2 antes do F10. O item
+    // finalizado é imutável e a comissão nunca é reescrita: sem calcular aqui, a venda ficaria com o vendedor e sem a
+    // comissão para sempre. O caixa instalado (até o 0.13) manda o vendedor sempre nulo, então segue sem comissão.
+    const p = await novoPonto();
+    const ana = await vendedor('ana_f3b28', '4');
+    const prod = await criarProduto({ nome: 'AGUA F3B28' });
+    await entrada([[prod, '10', '2']]);
+    const v = comVendedor(venda(p, [{ produto: prod, quantidade: '1.000', preco: '10.0000' }]), ana);
+    const [r] = await pushOk(p, [evento(p, 'venda.finalizada', v)]);
+    expect(r, JSON.stringify(r)).toMatchObject({ status: 'aplicado' });
+    expect(await gravados(v.vendas.id)).toEqual({
+      venda: ana,
+      itens: [{ vendedor_id: ana, comissao_pct: '4.0000', valor_comissao: '0.40' }],
+    });
+
+    // A v1 sem vendedor (o caixa instalado) continua sem comissão, como antes.
+    const sem = venda(p, [{ produto: prod, quantidade: '1.000', preco: '10.0000' }]);
+    const [r2] = await pushOk(p, [evento(p, 'venda.finalizada', sem)]);
+    expect(r2, JSON.stringify(r2)).toMatchObject({ status: 'aplicado' });
+    expect(await gravados(sem.vendas.id)).toEqual({
+      venda: null,
+      itens: [{ vendedor_id: null, comissao_pct: null, valor_comissao: null }],
+    });
+  });
+
+  it('venda de baixa interna (só consumo_interno) fica sem comissão; misturada com dinheiro, comissiona', async () => {
+    const p = await novoPonto();
+    const leo = await vendedor('leo_f3b28', '10');
+    const prod = await criarProduto({ nome: 'GELO F3B28' });
+    await entrada([[prod, '10', '2']]);
+    const [{ id: avarias }] = (await consultar<{ id: string }>(
+      emp.nomeBanco,
+      "select id from formas_pagamento where tipo_forma = 'consumo_interno' and excluido_em is null order by ordem limit 1",
+    )) as [{ id: string }];
+    const base = comVendedor(venda(p, [{ produto: prod, quantidade: '1.000', preco: '10.0000' }]), leo);
+    const interna = {
+      ...base,
+      pagamentos_venda: base.pagamentos_venda.map((pg) => ({
+        ...pg,
+        forma_pagamento_id: avarias,
+        descricao_forma: 'Avarias',
+        tipo_forma: 'consumo_interno',
+        meio_pagamento_fiscal: '90',
+      })),
+    };
+    const [r] = await pushOk(p, [evento(p, 'venda.finalizada', interna, { versao_schema: 2 })]);
+    expect(r, JSON.stringify(r)).toMatchObject({ status: 'aplicado' });
+    expect((await gravados(interna.vendas.id)).itens).toEqual([
+      { vendedor_id: leo, comissao_pct: null, valor_comissao: null },
+    ]);
+
+    const outra = comVendedor(venda(p, [{ produto: prod, quantidade: '1.000', preco: '10.0000' }]), leo);
+    const [pg] = outra.pagamentos_venda;
+    const mista = {
+      ...outra,
+      pagamentos_venda: [
+        { ...pg!, valor: '4.00' },
+        {
+          ...pg!,
+          id: uuidv7(),
+          sequencia: 2,
+          forma_pagamento_id: avarias,
+          descricao_forma: 'Avarias',
+          tipo_forma: 'consumo_interno',
+          meio_pagamento_fiscal: '90',
+          valor: '6.00',
+        },
+      ],
+    };
+    const [r2] = await pushOk(p, [evento(p, 'venda.finalizada', mista, { versao_schema: 2 })]);
+    expect(r2, JSON.stringify(r2)).toMatchObject({ status: 'aplicado' });
+    expect((await gravados(mista.vendas.id)).itens).toEqual([
+      { vendedor_id: leo, comissao_pct: '10.0000', valor_comissao: '1.00' },
+    ]);
+  });
+
+  it('vendedor inexistente, excluído ou não vendedor: grava nulo, sem comissão, com um alerta por vendedor (nunca recusa)', async () => {
+    const p = await novoPonto();
+    const prod = await criarProduto({ nome: 'SALGADO F3B28' });
+    await entrada([[prod, '20', '2']]);
+    const naoVendedor = await vendedor('caixa_f3b28', '5', false);
+    const excluido = await vendedor('saiu_f3b28', '5');
+    await consultar(emp.nomeBanco, 'update usuarios set excluido_em = now() where id = $1', [excluido]);
+    const inexistente = uuidv7();
+    for (const id of [naoVendedor, excluido, inexistente]) {
+      const v = comVendedor(venda(p, [{ produto: prod, quantidade: '1.000', preco: '10.0000' }]), id);
+      const [r] = await pushOk(p, [evento(p, 'venda.finalizada', v, { versao_schema: 2 })]);
+      expect(r, JSON.stringify(r)).toMatchObject({
+        status: 'aplicado',
+        resultado: { alertas: ['VENDA_VENDEDOR_INVALIDO'] },
+      });
+      expect(await gravados(v.vendas.id)).toEqual({
+        venda: null,
+        itens: [{ vendedor_id: null, comissao_pct: null, valor_comissao: null }],
+      });
+      const [alerta] = await alertasAbertos('VENDA_VENDEDOR_INVALIDO', `venda_vendedor_invalido:${id}`);
+      expect(alerta?.dados).toMatchObject({
+        vendedor_id: id,
+        venda_id: v.vendas.id,
+        registros: [v.vendas.id, v.itens_venda[0]!.id],
+      });
+      // O reenvio depois de o usuário passar a valer: continua `ja_existia` (o gravado nulo é aceito).
+      if (id === naoVendedor) {
+        await consultar(emp.nomeBanco, 'update usuarios set vendedor = true where id = $1', [id]);
+        const [de] = await pushOk(p, [evento(p, 'venda.finalizada', v, { versao_schema: 2 })]);
+        expect(de, JSON.stringify(de)).toMatchObject({ status: 'aplicado', resultado: { ja_existia: true } });
+      }
+    }
+    // A segunda venda com o mesmo vendedor inválido não abre outro alerta (um aberto por vendedor).
+    const v = comVendedor(venda(p, [{ produto: prod, quantidade: '1.000', preco: '10.0000' }]), inexistente);
+    const [r] = await pushOk(p, [evento(p, 'venda.finalizada', v)]);
+    expect(r, JSON.stringify(r)).toMatchObject({ status: 'aplicado' });
+    expect((r as { resultado?: { alertas?: unknown } }).resultado?.alertas).toBeUndefined();
+    expect(
+      await alertasAbertos('VENDA_VENDEDOR_INVALIDO', `venda_vendedor_invalido:${inexistente}`),
+    ).toHaveLength(1);
   });
 });
 

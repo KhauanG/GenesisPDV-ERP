@@ -4,6 +4,7 @@ export * from './balanca.js';
 export * from './campos.js';
 export * from './catalogo.js';
 export * from './code128.js';
+export * from './comissao.js';
 export * from './conferencia.js';
 export * from './configuracoes.js';
 export * from './cracha.js';

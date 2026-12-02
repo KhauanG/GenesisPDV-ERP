@@ -6,6 +6,7 @@
              xmlns:servicos="using:GenesisPDV.App.Servicos"
              xmlns:ent="using:GenesisPDV.Data.Entidades"
              xmlns:repo="using:GenesisPDV.Data.Repositorios"
+             xmlns:vendas="using:GenesisPDV.Core.Vendas"
              x:Class="GenesisPDV.App.Views.VendaView"
              x:DataType="vm:VendaViewModel"
              Classes="tela">
@@ -394,6 +395,48 @@
             <Button Classes="acao" Content="Usar [Enter]" Command="{Binding ConfirmarCommand}" />
             <Button Classes="acao" Content="Remover a identificação [Ctrl+Del]" Command="{Binding RemoverCommand}" />
             <Button Classes="acao" Content="Voltar [Esc]" Command="{Binding CancelarCommand}" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+
+    <!-- F7 Vendedor (PDV 15; F3-B28): busca por código ou nome, ↑↓ escolhem, Enter usa, Ctrl+Del tira (sem a "Força
+         escolha"), Esc volta (antes do primeiro item, descarta o item; no F10, segue sem vendedor). -->
+    <DataTemplate DataType="vm:DialogoVendedorViewModel">
+      <Border Classes="dialogo" Width="560" x:Name="DialogoVendedor">
+        <Border.KeyBindings>
+          <KeyBinding Gesture="Enter" Command="{Binding ConfirmarCommand}" />
+          <KeyBinding Gesture="Escape" Command="{Binding CancelarCommand}" />
+          <KeyBinding Gesture="Ctrl+Delete" Command="{Binding TirarCommand}" />
+        </Border.KeyBindings>
+        <StackPanel Spacing="8">
+          <TextBlock Text="{Binding Titulo}" Classes="titulo" />
+          <TextBlock x:Name="TextoVendedorAtual" Text="{Binding Atual}" Classes="rotulo" />
+          <TextBlock Text="{Binding RotuloBusca}" Classes="rotulo" />
+          <TextBox x:Name="CampoBuscaVendedor" Text="{Binding Busca}" MaxLength="60" c:Foco.Inicial="True" AutomationProperties.Name="Buscar vendedor">
+            <TextBox.KeyBindings>
+              <KeyBinding Gesture="Up" Command="{Binding MoverCommand}" CommandParameter="acima" />
+              <KeyBinding Gesture="Down" Command="{Binding MoverCommand}" CommandParameter="abaixo" />
+            </TextBox.KeyBindings>
+          </TextBox>
+          <ListBox x:Name="ListaVendedores" ItemsSource="{Binding Resultados}" SelectedItem="{Binding Selecionado}" MaxHeight="260" Focusable="False"
+                   c:Comandos.DuploClique="{Binding ConfirmarCommand}">
+            <ListBox.ItemTemplate>
+              <DataTemplate DataType="vendas:VendedorLocal">
+                <Grid ColumnDefinitions="80,*">
+                  <TextBlock Text="{Binding Codigo}" Classes="mono" />
+                  <TextBlock Grid.Column="1" Text="{Binding Nome}" TextTrimming="CharacterEllipsis" />
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <TextBlock x:Name="TextoErroVendedor" Text="{Binding Erro}" Classes="erro" TextWrapping="Wrap"
+                     IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <TextBlock Text="[↑↓] ou clique escolhe (duplo clique usa)" Classes="tecla" />
+          <WrapPanel Classes="botoes" HorizontalAlignment="Right">
+            <Button Classes="acao" Content="Usar [Enter]" Command="{Binding ConfirmarCommand}" />
+            <Button Classes="acao" Content="Tirar [Ctrl+Del]" Command="{Binding TirarCommand}" IsVisible="{Binding PodeTirar}" />
+            <Button Classes="acao" Content="{Binding TextoEsc}" Command="{Binding CancelarCommand}" />
           </WrapPanel>
         </StackPanel>
       </Border>

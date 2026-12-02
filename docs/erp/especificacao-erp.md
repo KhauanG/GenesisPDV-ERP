@@ -4199,7 +4199,9 @@ cancelado), Financeiro (pagamentos com a situação — `estornado` no cancelame
 `vendas.ver_lucro`: `custo_total` gravado pela nuvem, lucro e margem), Documento fiscal (vazio até a 1D) e Histórico
 (auditoria `vendas`). **Fase 3 (F3-B21; PDV 10.7)**: o filtro **Peso digitado** ("Só com peso digitado": as vendas com
 algum item vivo de peso digitado no caixa) e, no detalhe, as marcas "Peso digitado" e "Etiqueta de balança" no item; o
-relatório "Vendas com peso digitado por operador" fica na Fase 5. Ficam fora: Vendedor (O24: sem vendedor na 1C), Documento fiscal e chave de acesso (1D), Nova
+relatório "Vendas com peso digitado por operador" fica na Fase 5. **Fase 3 (F3-B28; PDV 15; D142)**: a coluna **Vendedor**
+(sem ordenação), o filtro **Vendedor** (a mesma lista do Operador PDV, com `usuarios.ver`) e o vendedor no detalhe; a
+comissão prevista fica no relatório de Comissão (Fase 5). Ficam fora: Documento fiscal e chave de acesso (1D), Nova
 venda, Complementos, cancelar, devolução e NF-e (Fase 3/6) e o Exportar.
 
 | Filtro | Tipo | Padrão |
@@ -4227,6 +4229,7 @@ venda, Complementos, cancelar, devolução e NF-e (Fase 3/6) e o Exportar.
 | Total bruto | S |
 | Total líquido **(Novo)** | S |
 | Loja / Caixa **(Novo)** | S |
+| Vendedor **(Novo)** (F3-B28: o nome; `—` sem vendedor) | N |
 | Documento fiscal **(Novo)** (ícone + número) | N |
 
 Totalizadores no rodapé (quantidade, total bruto, descontos, total líquido). Botão **Nova venda** (venda ERP).

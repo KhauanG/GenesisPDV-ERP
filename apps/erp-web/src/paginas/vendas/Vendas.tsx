@@ -72,9 +72,9 @@ export function BadgeSituacaoVenda({ status }: { status: string }) {
 
 /**
  * Vendas (ERP 15.4.1), só leitura das vendas do PDV (Fase 1C, bloco C12): filtros pelo dia operacional (padrão
- * hoje, D7), loja de contexto, caixa, tipo, situação, devolução, operador, forma de pagamento e loja de treino (O10,
- * fora por padrão); totalizadores de todas as vendas do filtro, com as canceladas fora dos valores. A "Nova venda"
- * (venda ERP) é da Fase 3 e a coluna do documento fiscal, da 1D.
+ * hoje, D7), loja de contexto, caixa, tipo, situação, devolução, operador, vendedor (F3-B28), forma de pagamento e loja
+ * de treino (O10, fora por padrão), com a coluna Vendedor; totalizadores de todas as vendas do filtro, com as
+ * canceladas fora dos valores. A "Nova venda" (venda ERP) é da Fase 3 e a coluna do documento fiscal, da 1D.
  */
 export function ListaVendas() {
   const lojas = useOpcoesLojas();
@@ -114,8 +114,12 @@ export function ListaVendas() {
         })),
       },
     ];
-    if (operadores)
+    if (operadores) {
       filtros.push({ campo: 'operadorId', rotulo: 'Operador PDV', tipo: 'selecao', opcoes: operadores });
+      // F3-B28 (PDV 15): o vendedor da venda; a lista é a dos usuários, como a do operador (a loja sem vendedor, D28,
+      // só não acha nada).
+      filtros.push({ campo: 'vendedorId', rotulo: 'Vendedor', tipo: 'selecao', opcoes: operadores });
+    }
     if (formas)
       filtros.push({
         campo: 'formaPagamentoId',
@@ -203,6 +207,8 @@ export function ListaVendas() {
             </Group>
           ),
         },
+        // F3-B28 (PDV 15): o vendedor escolhido no caixa (F7); vazio sem vendedor (D28).
+        { campo: 'vendedor', rotulo: 'Vendedor', formato: (v) => v.vendedorNome ?? '—' },
       ],
       buscar: (params, sinal) => apiErp.get<PaginaVendas>(`/vendas${query(params)}`, { sinal }),
       rodape: (p) => {
@@ -331,6 +337,7 @@ export function DetalheVenda() {
                 <Campo rotulo="Caixa">{v.numeroCaixa}</Campo>
                 <Campo rotulo="Terminal">{v.terminalDescricao ?? '—'}</Campo>
                 <Campo rotulo="Operador">{v.operadorNome ?? '—'}</Campo>
+                <Campo rotulo="Vendedor">{v.vendedorNome ?? '—'}</Campo>
                 <Campo rotulo="Sessão de caixa">
                   {v.sessaoCaixaId && pode('fechamentos_caixa.ver') ? (
                     <Anchor

@@ -1308,6 +1308,15 @@ corpo do PR-17.
   v1 igual a antes, idempotência, vendedor inválido); vitest da coluna.
 - **Pronto:** com "Força escolha" ligada, o primeiro item abre o vendedor; o item tem `valor_comissao` na nuvem.
 - **Depende de:** F3-B4, F3-B13.
+- [**Feito (F3-B28)** (README do PDV › decisão 115; README da API › decisão 241; README do ERP › decisão 96; PDV 15;
+  SYNC 10.2; MD 3.11.3): como descrito, sem migração (nem Drizzle nem EF), sem evento novo nem versão nova e sem ação de
+  auditoria nova. A comissão prevista (`comissaoPrevista` do shared) em qualquer versão com vendedor válido (da revisão: a v1 do caixa
+  novo que voltou de versão também comissiona; a do instalado tem o vendedor sempre nulo); o vendedor que não vale
+  vira nulo com o alerta em toda versão e também na forma B do `venda.cancelada` (a FK recusaria a venda); o reenvio aceita
+  o gravado nulo. No caixa, tudo atrás do recurso da onda R3, e o F7 só com ao menos um vendedor na loja (para não tirar
+  outra ação da barra na loja que não usa vendedor, D81); o vendedor da venda vai também nos itens; o F7 com o caixa livre
+  escolhe o da próxima venda. No ERP, o vendedor também no detalhe. A matriz `compatibilidade.sh pdv-v0.13.0` passou. Os
+  pontos em aberto estão na D142 (padrão até a confirmação do dono).]
 
 #### F3-B29 – Gestão de vendas (F12) com o status da nuvem (SYNC 16.3)
 - **Tamanho:** P/M · **Rigor:** completo (cancelamento)

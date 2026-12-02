@@ -82,7 +82,8 @@ public class UsabilidadeTelasTests
         Assert.True(pdv.Controle<ItemsControl>("BarraFuncoes").IsVisible);
         Assert.False(pdv.Controle<StackPanel>("LegendaTeclas").IsVisible);
         // F3-B13: a barra sai do mapa de atalhos (as habilitadas que o caixa tem, pela ordem do padrão da nuvem, MD 7.8); as
-        // ações que esta versão ainda não tem (F7, Ctrl+T…) ficam fora dela. O F8 (F3-B17), o Alt+G (F3-B18) e o Alt+V
+        // ações que esta versão ainda não tem (Ctrl+T…) ficam fora dela, e o F7 Vendedor (F3-B28) também, porque a
+        // demonstração não tem vendedor na loja (D28: desligado na loja). O F8 (F3-B17), o Alt+G (F3-B18) e o Alt+V
         // (F3-B20) entram com o recurso da onda: a barra fica cheia (as duas linhas de 8) e, com o Alt+V na ordem do padrão
         // (depois do Ctrl+N), o Alt+G, o último pela ordem, fica só na tecla (e no F1). O Ctrl+Espaço e o Ctrl+Shift+Espaço
         // (F3-B23, ordens 30 e 31) também entram com o recurso e, pela ordem, tiram da barra o Ctrl+Alt+B e o Ctrl+Alt+S
@@ -102,14 +103,16 @@ public class UsabilidadeTelasTests
         await pdv.EsperarAsync(() => venda.Itens.Count == 2, "2 itens");
 
         // Função que esta versão ainda não tem (PDV 28.3): a tecla bipa com "Ação indisponível"; o foco fica no código e o
-        // próximo bipe entra.
-        pdv.Tecla(Key.F7);
+        // próximo bipe entra. O Ctrl+T Troca é de uma próxima versão (o F7 Vendedor já é desta, F3-B28, e só bipa porque a
+        // demonstração não tem vendedor na loja: VendedorTelasTests e AtalhosTelasTests).
+        pdv.Tecla(Key.T, RawInputModifiers.Control);
         await AmbienteUi.Pausa();
-        Assert.Equal("Ação indisponível (F7 Vendedor)", pdv.Texto("TextoMensagem"));
+        Assert.Equal("Ação indisponível (Ctrl+T Troca)", pdv.Texto("TextoMensagem"));
         Assert.Equal(1, pdv.Servicos.GetRequiredService<ServicoAtalhos>().Bipes);
+        Assert.Null(venda.Dialogo);
         await pdv.EsperarFocoAsync("CampoCodigo");
         await pdv.EntrarCodigoAsync("7896045506873");
-        await pdv.EsperarAsync(() => venda.Itens.Count == 3, "o bipe depois da tecla F7 entrou no campo de código");
+        await pdv.EsperarAsync(() => venda.Itens.Count == 3, "o bipe depois da tecla Ctrl+T entrou no campo de código");
 
         // Clique no Ctrl+L (F3-B26; decisão 65): a consulta de preço abre com o foco no campo dela; o Esc fecha e o foco volta
         // ao código (os botões da barra não tomam o foco), e o próximo bipe do leitor entra na venda.

@@ -2390,15 +2390,25 @@ Fase **PDV-2** (na PDV-1 o vendedor é sempre o operador, se ele for **É Vended
 | **Atendente ao invés de Vendedor** | Todos os rótulos do PDV e dos cupons trocam "Vendedor" por "Atendente" (só texto; mesma regra e mesmo campo `vendedor_id`) |
 | Nenhuma ligada | `F7` define/troca o vendedor opcionalmente; padrão = operador se ele for **É Vendedor** |
 
-- Lista de vendedores = usuários ativos com **É Vendedor** e a loja nas lojas permitidas; busca por código ou nome.
-- Trocar o vendedor de uma venda em andamento: `F7` (sem permissão especial). Depois de finalizada: só no ERP.
-- Comissão: o PDV só envia `vendedor_id`; a nuvem calcula com **Comissão %** do usuário/produto (relatório de
-  Comissão do ERP).
+- Lista de vendedores = usuários ativos com **É Vendedor** e a loja nas lojas permitidas (o Master em todas); busca por
+  código (o exato primeiro) ou nome (sem acento).
+- Trocar o vendedor de uma venda em andamento: `F7` (sem permissão especial; `Ctrl+Del` tira, salvo com Força Escolha).
+  Com o caixa livre, o `F7` escolhe o vendedor da próxima venda (`Ctrl+N` esquece). Depois de finalizada: só no ERP
+  (Fase 5, D81).
+- Comissão: o PDV só envia `vendedor_id` (da venda, repetido em cada item); a nuvem calcula com **Comissão %** do
+  usuário/produto (relatório de Comissão do ERP).
+- **Fase 3 (F3-B28; D81: a loja não usa vendedor, então as chaves ficam desligadas; os pontos em aberto na D142):** tudo
+  atrás do recurso da onda R3 (sem ele, o `F7` bipa e a venda sobe sem vendedor, como o 0.13.0). O `F7` só aparece com ao
+  menos um vendedor na loja (sem nenhum, fica fora da barra e o F1 o lista em "Desligadas na loja"). Com Força Escolha, o
+  primeiro item sempre espera a escolha (o operador vendedor vem marcado), o `Esc` descarta o item e o vendedor não sai
+  da venda; sem nenhuma chave, a venda começa com o operador quando ele é vendedor. O cabeçalho da venda mostra
+  "VENDEDOR: JOÃO" (ou "ATENDENTE: …") e o cupom, a linha "Vendedor: JOÃO" depois do caixa e do operador.
 
 Critérios de aceite:
-- [ ] Com Força Escolha ligada, o primeiro item bipado abre a escolha e é incluído após escolher.
-- [ ] Com Atendente ao invés de Vendedor, o cupom mostra "Atendente: JOÃO".
-- [ ] Usuário sem "É Vendedor" não aparece na lista.
+- [x] Com Força Escolha ligada, o primeiro item bipado abre a escolha e é incluído após escolher (F3-B28,
+  `VendedorTelasTests`).
+- [x] Com Atendente ao invés de Vendedor, o cupom mostra "Atendente: JOÃO" (F3-B28).
+- [x] Usuário sem "É Vendedor" não aparece na lista (F3-B28; também o de outra loja).
 
 ---
 ## 16. Pagamento

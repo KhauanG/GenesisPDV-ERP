@@ -2510,7 +2510,10 @@ igual → `ja_existia`, a mesma venda já gravada com outro conteúdo (finalizad
 Os ids dos itens que a nuvem não conhece seguem a regra do `venda.finalizada` (9.7, "Conferências sem recusa";
 F3-B14): o `lote_id` é gravado nulo e o `promocao_id` cru, e cada um abre o `LOTE_DESCONHECIDO` ou o
 `PROMOCAO_DESCONHECIDA` na gravação nova (o reenvio `ja_existia` não alerta de novo), com o texto da venda cancelada
-em andamento (sem baixa).
+em andamento (sem baixa). O `vendedor_id` da venda e dos itens segue a mesma conferência (F3-B28; D142): o que não
+existe, foi excluído ou não é mais vendedor é gravado nulo e abre o `VENDA_VENDEDOR_INVALIDO`
+(`'venda_vendedor_invalido:<vendedor_id>'`), também com o texto da venda cancelada em andamento; a forma B não tem
+comissão (não há venda finalizada).
 Na forma A, venda nunca recebida → `TRANSICAO_INVALIDA` (o `venda.finalizada` em `erro`/`retido` já reteve o evento
 pela dependência), de outro terminal → `ESCOPO_INVALIDO`, pagamento citado que não é da venda (ou citado duas vezes) e
 transação de `transacoes_tef` que não é a de cancelamento (`operacao` diferente de `cancelamento`) → `PAYLOAD_INVALIDO`;
@@ -3393,7 +3396,7 @@ Regras do estoque:
 | Idempotência | `uq_movimentos_estoque_idempotencia (documento_tipo, documento_item_id, produto_id, variacao_id, lote_id, tipo_estoque_id, tipo_movimento, compensa_movimento_id, estorno_de_id)` (as duas últimas desde a migração 0013, T23: compensações e estornos do mesmo item do acerto ficam distintos; `uq_movimentos_estoque_compensacao` garante uma compensação por movimento e por "Definir", só uma viva, desde a migração 0018, e `uq_movimentos_estoque_estorno` um estorno por movimento), segunda barreira depois de `eventos_recebidos` e do rollback da transação. Linhas com a mesma chave (o mesmo insumo duas vezes na ficha ou em `componentes_estoque` do item) viram **um** `BAIXA_INSUMO` com a soma; os movimentos do bloco `vasilhames`, sem item, levam `documento_item_id` = UUIDv5 de `<venda_id>:vasilhames` num namespace fixo (T4) |
 | Negativo | Permitido; `saldo_posterior < 0` → alerta `ESTOQUE_NEGATIVO` (`chave_deduplicacao = 'estoque_negativo:<estoque_id>:<produto_id>:<variacao_id>'`) |
 | Compensação | Movimento com `data_movimento` anterior à `data_contagem` de um "Definir" já efetivado da mesma linha → um `ACERTO_COMPENSACAO` de sinal oposto contra o último deles (15.3), na mesma data do fato e, se compensa uma saída, ao custo dela; `compensa_movimento_id` faz parte de `uq_movimentos_estoque_idempotencia` (Fase 1C, T23). Estornar o "Definir" (ERP 13.5) estorna também as compensações dele, e as vendas tardias passam a valer, salvo as anteriores à contagem de outro "Definir" efetivado, compensadas de novo contra ele (ERP 13.1.5 regra 7) |
-| Conferências sem recusa | Somas da 9.7 ("Fechamento das contas" e "Itens de combo") que não fecham → a venda grava como veio e cria `VENDA_INCONSISTENTE` (aviso, `registro_id` = venda, as diferenças em `dados.diferencas`, `chave_deduplicacao = 'venda_inconsistente:<venda_id>'`). Item não cancelado de produto excluído (`excluido_em`) ou inativo (`ativo = false`, com `atualizado_em` como o instante em que já estava inativo) antes de `finalizada_em` → `PRODUTO_INATIVO_VENDIDO` (16.2, conflito 28; `chave_deduplicacao = 'produto_inativo_vendido:<loja_id>:<produto_id>'`). Ids dos itens que a nuvem não conhece (F3-B14, toda versão): `lote_id` (tem FK) gravado nulo, com o texto e a validade do lote, e a baixa sem lote → `LOTE_DESCONHECIDO` (`'lote_desconhecido:<lote_id>'`); `promocao_id` (sem FK) gravado cru, porque o `ck_itens_venda_promocao` exige o id com `desconto_promocao` → `PROMOCAO_DESCONHECIDA` (`'promocao_desconhecida:<promocao_id>'`) |
+| Conferências sem recusa | Somas da 9.7 ("Fechamento das contas" e "Itens de combo") que não fecham → a venda grava como veio e cria `VENDA_INCONSISTENTE` (aviso, `registro_id` = venda, as diferenças em `dados.diferencas`, `chave_deduplicacao = 'venda_inconsistente:<venda_id>'`). Item não cancelado de produto excluído (`excluido_em`) ou inativo (`ativo = false`, com `atualizado_em` como o instante em que já estava inativo) antes de `finalizada_em` → `PRODUTO_INATIVO_VENDIDO` (16.2, conflito 28; `chave_deduplicacao = 'produto_inativo_vendido:<loja_id>:<produto_id>'`). Ids dos itens que a nuvem não conhece (F3-B14, toda versão): `lote_id` (tem FK) gravado nulo, com o texto e a validade do lote, e a baixa sem lote → `LOTE_DESCONHECIDO` (`'lote_desconhecido:<lote_id>'`); `promocao_id` (sem FK) gravado cru, porque o `ck_itens_venda_promocao` exige o id com `desconto_promocao` → `PROMOCAO_DESCONHECIDA` (`'promocao_desconhecida:<promocao_id>'`). `vendedor_id` da venda ou de um item que não existe, foi excluído ou não é mais vendedor (F3-B28, toda versão; D142): gravado nulo (tem FK), sem comissão → `VENDA_VENDEDOR_INVALIDO` (um por vendedor, `dados.registros` = a venda e os itens que o trazem; `'venda_vendedor_invalido:<vendedor_id>'`) |
 
 Regras do financeiro (ERP 14.10):
 
@@ -3415,7 +3418,13 @@ documento finalizado (decisão 132 do README da API); a liberação de `vendas.c
 3.11.2) não é usada por este fluxo.
 
 Fase 1C (dono, O24): não há vendedor nem comissão no balcão; o handler deixa `comissao_pct`/`valor_comissao` nulos e a
-regra acima entra com o vendedor (Fase 3). O financeiro desta seção é da Fase 4 (roadmap). Relevância `compra` do
+regra acima entra com o vendedor (Fase 3). **Fase 3 (F3-B28; D142):** a regra vale em qualquer versão do evento (a v1 do
+caixa instalado tem o vendedor sempre nulo e segue com as duas nulas; a do caixa novo que voltou a gravar a v1 traz o
+vendedor e comissiona), com o vendedor do item ou, sem ele, o da venda; o % do produto prevalece mesmo zero;
+ficam nulas sem vendedor, no item cancelado e na venda paga só com formas `consumo_interno`. Em toda versão, o
+`vendedor_id` (da venda e dos itens) que não existe, foi excluído ou não é mais vendedor é gravado nulo, com o alerta
+`VENDA_VENDEDOR_INVALIDO` (um por vendedor; nunca recusa); no reenvio, o gravado é o do caixa ou nulo (README da API ›
+decisão 241). O financeiro desta seção é da Fase 4 (roadmap). Relevância `compra` do
 `cliente_id` (MD 3.5.4): criada com o toque da pessoa; a que já existe só avança `ultima_ocorrencia_em` uma vez por dia
 (T15). Ver README da API › decisão 133.
 

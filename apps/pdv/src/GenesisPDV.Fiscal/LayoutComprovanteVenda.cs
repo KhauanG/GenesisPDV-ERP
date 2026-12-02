@@ -68,6 +68,12 @@ public static class LayoutComprovanteVenda
         p.Centro(c.TituloRecibo);
         p.Colunado($"Venda: {venda.NumeroExibicao}", quando.ToString("dd/MM/yyyy HH:mm", NumeroBr.Cultura));
         p.Linha($"Caixa: {venda.NumeroCaixa:00}  Operador: {c.NomeOperador.ToUpperInvariant()}");
+        if (c.NomeVendedor is { } vendedor)
+        {
+            // PDV 15 (F3-B28): "Vendedor: JOÃO" (ou "Atendente: JOÃO"); sem vendedor, o cupom sai igual ao de antes.
+            p.Linha($"{c.RotuloVendedor}: {vendedor.ToUpperInvariant()}");
+        }
+
         if (venda.CpfCnpjNota is { } doc)
         {
             p.Linha($"Cliente: {(doc.Length == 11 ? "CPF" : "CNPJ")} {doc}");
