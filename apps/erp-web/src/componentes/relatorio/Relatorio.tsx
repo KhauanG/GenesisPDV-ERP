@@ -473,6 +473,7 @@ export function Relatorio<T>({ config }: { config: ConfigRelatorio<T> }) {
                     filtro={f}
                     valor={rascunho[f.campo] ?? ''}
                     desabilitado={f.desabilitado?.(rascunho)}
+                    valores={rascunho}
                     aoMudar={(v) =>
                       setRascunho((r) => semDesabilitados(config.filtros, { ...r, [f.campo]: v }))
                     }

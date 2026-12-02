@@ -96,6 +96,13 @@ export interface FiltroListagem {
    * API nem fica na URL, `semDesabilitados`).
    */
   desabilitado?: (valores: Record<string, string>) => boolean;
+  /**
+   * Opção que só vale com certos valores dos outros filtros (REL-B3; ex.: o Nome do "Ordenado por" só em "Todos os
+   * vendidos"). A lista do campo mostra só as opções que valem com os valores do formulário, e o valor que deixou de
+   * valer (o outro filtro mudou, ou um link antigo) volta ao `padrao`, no formulário e na URL antes da consulta
+   * (`semDesabilitados`). Sem ela, toda opção vale.
+   */
+  valorValido?: (valor: string, valores: Record<string, string>) => boolean;
   /** O valor como aparece nos filtros usados da impressão (padrão: o rótulo da opção, ou o próprio valor). */
   descrever?: (valor: string) => string;
 }
@@ -141,9 +148,10 @@ export interface ConfigListagem<T> {
 const TAMANHOS = [...TAMANHOS_PAGINA.map(String), 'todos'] as const;
 
 /**
- * Os valores sem os dos filtros desabilitados pelos outros (`FiltroListagem.desabilitado`, REL-B1): o do formulário a
- * cada mudança (o valor some ao desabilitar) e o da URL antes da consulta (um link antigo não manda o valor de um campo
- * que hoje estaria desabilitado). Devolve o mesmo objeto quando nada muda.
+ * Os valores sem os dos filtros desabilitados pelos outros (`FiltroListagem.desabilitado`, REL-B1) e com o padrão no
+ * lugar do valor que deixou de valer (`FiltroListagem.valorValido`, REL-B3): o do formulário a cada mudança (o valor
+ * some ao desabilitar) e o da URL antes da consulta (um link antigo não manda o valor de um campo que hoje estaria
+ * desabilitado, nem uma opção que a API recusaria com os outros filtros). Devolve o mesmo objeto quando nada muda.
  */
 export function semDesabilitados(
   filtros: readonly FiltroListagem[],
@@ -151,9 +159,16 @@ export function semDesabilitados(
 ): Record<string, string> {
   let r = valores;
   for (const f of filtros) {
-    if (f.desabilitado && valores[f.campo] && f.desabilitado(valores)) {
+    const v = valores[f.campo];
+    if (!v) continue;
+    const novo = f.desabilitado?.(valores)
+      ? ''
+      : f.valorValido && !f.valorValido(v, valores)
+        ? (f.padrao ?? '')
+        : v;
+    if (novo !== v) {
       if (r === valores) r = { ...valores };
-      r[f.campo] = '';
+      r[f.campo] = novo;
     }
   }
   return r;
@@ -430,6 +445,7 @@ export function Listagem<T extends RowData>({
                     filtro={f}
                     valor={rascunho[f.campo] ?? ''}
                     desabilitado={f.desabilitado?.(rascunho)}
+                    valores={rascunho}
                     aoMudar={(v) =>
                       setRascunho((r) => semDesabilitados(config.filtros, { ...r, [f.campo]: v }))
                     }
@@ -695,13 +711,19 @@ export function CampoFiltro({
   valor,
   aoMudar,
   desabilitado = false,
+  valores,
 }: {
   filtro: FiltroListagem;
   valor: string;
   aoMudar: (valor: string) => void;
   /** Desabilitado pelo valor de outro filtro (`FiltroListagem.desabilitado`). */
   desabilitado?: boolean;
+  /** Os valores do formulário: as opções que valem com eles (`FiltroListagem.valorValido`). */
+  valores?: Record<string, string>;
 }) {
+  const valido = filtro.valorValido;
+  const opcoes =
+    valido && valores ? (filtro.opcoes ?? []).filter((o) => valido(o.value, valores)) : (filtro.opcoes ?? []);
   if (filtro.tipo === 'componente' && filtro.renderizar)
     return <>{filtro.renderizar({ filtro, valor, aoMudar, desabilitado })}</>;
   if (filtro.tipo === 'multisselecao') {
@@ -709,7 +731,7 @@ export function CampoFiltro({
       <MultiSelect
         label={filtro.rotulo}
         placeholder={valor ? undefined : (filtro.placeholder ?? 'Todos')}
-        data={filtro.opcoes ?? []}
+        data={opcoes}
         value={valor ? valor.split(',') : []}
         clearable
         searchable
@@ -724,10 +746,10 @@ export function CampoFiltro({
       <Select
         label={filtro.rotulo}
         placeholder={filtro.placeholder ?? 'Todos'}
-        data={filtro.opcoes ?? []}
+        data={opcoes}
         value={valor || null}
         clearable={!filtro.padrao}
-        searchable={(filtro.opcoes?.length ?? 0) > 8}
+        searchable={opcoes.length > 8}
         disabled={desabilitado}
         onChange={(v) => aoMudar(v ?? '')}
         comboboxProps={{ withinPortal: true }}

@@ -674,6 +674,25 @@ com um uso real.
 - **Pronto:** `GET /api/relatorios/produtos-vendidos` na massa comum devolve os números acima; a tela abre pelo menu; o
   Excel confere; `carga:relatorios-vendas`: 1 ano de uma loja abaixo de **2 s** (medido ~0,7 s).
 - **Depende de:** REL-B1; REL-Q1 e REL-Q2 (ou as ★).
+- [**Feito (REL-B3)** (README da API › decisão 245; README do ERP › decisão 100; ERP 16.13; D153, padrão aplicado até a
+  confirmação do dono; REL-Q1 e REL-Q2 na ★(A) até a resposta, D146 e D147): como descrito, com estes desvios e
+  complementos. (1) **O `preco_tabela` do componente do combo:** o caixa grava a parte do preço do combo rateada para
+  ele (`Venda.cs`: `precoTabela = precoUnitario`; o `ComboTests` confere), não o preço avulso; a fixture
+  `venda.finalizada.payload.json`, escrita à mão na versão inicial, traz o avulso e não mudou (o push não confere o
+  `preco_tabela`). A nota do "Não" diz isso. (2) **A ordenação pela visão:** nos mais e nos menos vendidos o campo do
+  `ordenar` é o critério e a direção vem da visão; o nome lá é 422; nos não vendidos só o nome (outro campo, 422). No
+  ERP, o "Ordenado por" mostra o Nome só na visão Todos e fica desabilitado nos não vendidos, como o "Considerar
+  descontos". (3) **Os não vendidos** levam a marca e o preço de venda do cadastro (sem custo) e a resposta deles vem
+  com `resumo` nulo (sem os totais dos vendidos); o filtro Produto, ali, é o próprio produto. (4) **Numa ida só ao
+  banco:** a agregação por produto é lida uma vez (`with g as materialized`, os totais e a página por `left join
+  lateral`); com os totais numa segunda ida, os mais vendidos levavam 1,3 s e os não vendidos 1,8 s; numa ida, 0,9 s e
+  0,8 s (pior caso, todos sem os descontos pelo lucro: 1.038 ms). (5) Os **dados extras dos relatórios por produto**
+  (`carregarExtrasProdutos`, em 13/11/2026, fora de 10/11 e 12/11): a marca, o departamento com a subcategoria, a
+  "Cerveja long neck" nela, o produto inativo e a matéria-prima (o REL-B10 reaproveita). (6) O item sem custo gravado
+  não pode ser montado pelo push (o push sempre grava o do item vivo, e o item finalizado não aceita UPDATE): o caso
+  fica no vetor do `custoProdutoRelatorio` do shared, com o da diferença de 1 centavo (custo 1,00 em 300 unidades); a
+  venda sem custo gravado da massa de 12/11 tem o custo nos itens e conta aqui. (7) Os totais `semCusto`/`custoZero` contam
+  **produtos** (com algum item sem custo ou de custo zero), e cada linha traz `itensSemCusto`/`itensCustoZero`.]
 
 #### REL-B4 – Fechamento de caixa (ERP 16.7; MD 3.12.4)
 - **Tamanho:** M · **Rigor:** completo (dinheiro: calculado × digitado × conferido; o esperado do fechamento cego)

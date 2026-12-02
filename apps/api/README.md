@@ -8524,6 +8524,104 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      partição da auditoria, com a linha `exportar`. `exportacao.spec.ts` cobre o `naHoraDoFuso` (Manaus, Rio Branco,
      Noronha, o fuso de Brasília e o inválido).
 
+245. **Produtos vendidos, considerando os descontos** (PR "Relatórios do dia a dia", REL-B3; ERP 16.13; D131, D10; as
+     escolhas na **D153**, padrão aplicado até a confirmação do dono; a REL-Q1 e a REL-Q2 na ★(A), padrão até a
+     confirmação do dono, as respostas viram a D146 e a D147). Sem migração e sem nada no caixa.
+     `GET /relatorios/produtos-vendidos` (`relatorios.produtos_vendidos`) em `src/relatorios/produtos-vendidos.ts`,
+     sobre as peças comuns da decisão 243.
+     - **shared** (`relatorios-vendas.ts`): `RELATORIO_PRODUTOS_VENDIDOS`, `filtrosProdutosVendidosSchema` e
+       `consultaProdutosVendidosSchema` (os campos comuns mais `operadorId`, `vendedorId` — o da venda —, `produtoId`,
+       `marcaId`, `categoriaId`, `considerarDescontos` com padrão `true`, `visao` e `ordenar`), as visões
+       (`VISOES_PRODUTOS_VENDIDOS`, `LIMITE_VISAO_PRODUTOS_VENDIDOS` com 30 e 10, `visaoSemPaginacao`), as 7 ordenações
+       da 16.13 (`ORDENACOES_PRODUTOS_VENDIDOS`; as de lucro em `…_LUCRO`), as respostas `LinhaProdutoVendido`,
+       `LinhaProdutoNaoVendido`, `ResumoProdutosVendidos` e `RespostaProdutosVendidos` (`resumo` nulo na visão dos não
+       vendidos) e a regra pura `custoProdutoRelatorio` (a mesma conta do custo por produto do SQL, com o vetor da
+       diferença; não é o `custoDosItens` do push, que grava o custo de cada item).
+     - **Visão (REL-Q2 ★(A)):** uma tabela com a escolha, no lugar das três do Nuvem3: **Mais vendidos** = os 30 primeiros
+       pelo campo do "Ordenado por", decrescente; **Menos vendidos** = os 10 últimos entre os vendidos, pelo mesmo campo,
+       crescente (nas duas, a direção vem da visão, e o nome não é critério: 422); **Todos os vendidos**, paginado, na
+       ordem pedida (padrão `quantidade:desc`); **Não vendidos**, paginado, pelo nome (outro campo: 422). O desempate é
+       sempre o nome e o código. As duas primeiras sem paginação (a tela não manda a página; a resposta traz `pagina` 1,
+       o `tamanho` da visão e o `total` das linhas devolvidas).
+     - **Por produto** (`sqlItensVendidos`, exportado para a Curva ABC do REL-B10): os itens que contam
+       (`ITEM_CONTA`, `VENDA_CONTA`), agrupados por `i.produto_id`. O **combo** (REL-Q1 ★(A)) nunca é linha: o
+       componente vendido por ele é o produto da linha, e o filtro Produto com um combo traz os componentes vendidos por
+       ele (`i.produto_id = X or i.kit_produto_id = X`). Quantidade (3 casas), Nº de vendas (`count(distinct v.id)`),
+       **valor** — Sim = Σ `valor_liquido`; Não = Σ `round(quantidade × preco_tabela, 2)`, o preço da **regra** no
+       momento da venda (atacado, faixa, mix, promoção; na linha com o preço alterado no caixa, `Ctrl+F6`, o preço de
+       tabela que ela levou, que sobre o atacado, a faixa, o mix ou a embalagem é o varejo:
+       `ItemVenda.PrecoTabelaParaPrecoManual`) —, valor unitário médio
+       (valor ÷ quantidade), **custo** = Σ `custo_unitario × quantidade` dos itens com custo, arredondado só na soma,
+       **lucro** = Σ valor dos itens com custo − o custo arredondado, **margem** = lucro ÷ esse mesmo valor × 100. A
+       unidade é a sigla do cadastro do produto. Marca pelo produto; Departamento com as filhas (o mesmo `caminho` do
+       Produtos geral); Caixa, Usuário PDV e Vendedor pela venda.
+     - **O preço de tabela do componente do combo:** conferido no `Venda.cs` do PDV (a inclusão do combo; o
+       `ComboTests` confere `PrecoTabela == PrecoUnitario`) e no `FabricaEventos` (manda o `PrecoTabela` do item): o
+       componente vem com `origem_preco = 'kit_rateio'` e `preco_tabela = preco_unitario`, a parte do preço do combo
+       rateada para ele (`RateioCombo.Distribuir` pelo preço base de cada componente), não o preço avulso. Então, sem os
+       descontos, o combo soma o preço dele (o "Combo churrasco" de 18,00: as 2 latas a 4,00 e o gelo a 10,00), e a nota
+       da tela diz isso. A fixture `packages/shared/testes/sync/venda.finalizada.payload.json` (escrita à mão na versão
+       inicial) traz o preço avulso no `preco_tabela` dos componentes; o push aceita os dois (o `preco_tabela` não é
+       conferido), e o relatório lê o que está gravado: com o caixa de hoje, o rateio. A fixture não muda neste bloco
+       (é a do contrato do evento, usada por outros testes).
+     - **Não vendidos:** os produtos ativos, não excluídos, que não são combo (`kit`) nem matéria-prima (o insumo), com
+       os filtros de produto (o próprio), marca e departamento, sem item que conta no período, nas lojas permitidas e
+       escolhidas, no caixa e do operador e do vendedor escolhidos (`not exists`). Colunas: código, produto, unidade,
+       marca e o preço de venda do cadastro (sem custo).
+     - **Totais do relatório inteiro** (todos os vendidos com os filtros, também nas visões de 30 e de 10): o número de
+       produtos, Σ valor, Σ custo (arredondado só no fim), Σ lucro e a margem sobre a base dos itens com custo, e
+       `semCusto`/`custoZero` (quantos **produtos** têm algum item sem custo ou de custo zero). **Sem total de
+       quantidade** (UN × KG). Sem venda, zero; com vendas e nenhum custo, custo e lucro nulos.
+     - **Numa ida só ao banco:** a agregação por produto (o `count(distinct venda)`, a parte cara) é lida uma vez por
+       página — `with g as materialized (…)`, os totais num `select` sobre `g` e as linhas da página ao lado num `left
+       join lateral` (que deixa a linha dos totais mesmo com a página vazia); os não vendidos também (o total e a página
+       sobre a mesma lista). A primeira versão, com os totais numa segunda ida (como o Vendas geral), media 1,3 s nos
+       mais vendidos e 1,8 s nos não vendidos (três idas); numa ida, 0,9 s e 0,8 s.
+     - **Lucro só com `vendas.ver_lucro`:** sem ela, o custo vira `null` já no SQL (a base do lucro também), os campos
+       de custo, lucro, margem, `itensSemCusto`, `itensCustoZero`, `semCusto` e `custoZero` vêm nulos, e ordenar por
+       `lucro`, `margem` ou `custo_total` é 403 (no `prepararProdutosVendidos`, no pedido e na tarefa, e de novo na
+       montagem da consulta).
+     - **Exportação** (`provedorProdutosVendidos`, `Relatorio_Produtos_Vendidos`, entidade `itens_venda`): sempre a
+       **lista completa** — a dos vendidos (nas visões de 30 e de 10, todos, na ordem do critério) ou, na visão Não
+       vendidos, a deles —, com "Total sem descontos (preço de tabela)" no "Não", as colunas de custo, lucro e margem
+       marcadas `lucro: true` e cortadas pelo `semColunasLucro`, o `contar` próprio e o `preparar` com o escopo das
+       lojas, o caixa e a loja inexistente.
+     - **Desempenho** (`pnpm --filter api carga:relatorios-vendas`, 1 ano de uma loja, 182.500 vendas e 912.500 itens,
+       PostgreSQL 16 local, pior de 3): mais vendidos 888 ms, todos sem os descontos pelo lucro 1.038 ms, não vendidos
+       756 ms (meta do bloco: 2 s com uma loja; 5 s com todas). Sem índice novo.
+     - **Diferenças registradas:** o custo por produto pode diferir do custo da venda (`vendas.custo_total`, o do Vendas
+       geral) em centavos, porque o `custo_unitario` é o custo do item ÷ a quantidade com 4 casas (custo 1,00 em 300
+       unidades → 0,0033 × 300 = 0,99). O valor com os descontos confere exato com o Total do Vendas geral sem taxa de
+       serviço ou de entrega fora do documento. O "Não" confere com o SubTotal (`subtotal_bruto` = Σ `valor_bruto`) **só
+       sem preço alterado no caixa e sem etiqueta de balança por valor**: no preço alterado, o "Não" mostra o preço de
+       tabela da linha, maior ou menor que o cobrado (lata de 5,00 cobrada a 4,00: 5,00 aqui, 4,00 no SubTotal); na
+       etiqueta por valor, a quantidade é o valor ÷ o preço com 3 casas e `round(quantidade × preco_tabela, 2)` pode
+       diferir do valor da etiqueta em centavos (10,00 a 49,90/kg: 0,200 kg → 9,98); no componente do combo e na
+       embalagem, o valor do item pode diferir 1 centavo de `arred2(quantidade × preço)`. A venda sem custo gravado na venda e com o custo nos itens (só o
+       caso artificial da massa) conta o custo dos itens aqui. Com o Nuvem3: uma tabela com a Visão em vez de três
+       (REL-Q2), os não vendidos paginados (o Nuvem3 mostra 400 na tela), "Considerar descontos" (Novo, padrão Sim).
+     Testes: `relatorios-vendas.spec.ts` (os padrões, o booleano com padrão Sim, as visões, a ordenação pela visão, as
+     regras comuns, o `custoProdutoRelatorio` com o item sem custo, o custo zero, o arredondamento só no fim — 3 linhas
+     de 0,0040 = 0,01, não 0,00 — e a diferença de 1 centavo) e `relatorio-produtos-vendidos.test.ts`, na massa comum, nos dados extras de 12/11 e nos **dados extras
+     dos relatórios por produto** (`carregarExtrasProdutos` em `massa-relatorios-vendas.ts`, em 13/11: a marca, o
+     departamento com a subcategoria, a "Cerveja long neck" nela, o produto inativo e a matéria-prima): a Loja Centro em
+     10/11 com os descontos (Lata 5 un, 2 vendas, 26,00, custo 15,00, lucro 11,00, margem 42,31; Fardo 50,00, custo
+     40,00; Gelo 10,00, custo 4,00; Σ 86,00 e 59,00 = o Vendas geral) e sem (Lata 25,00, Fardo 55,00 — o atacado —,
+     Gelo 10,00, Σ 90,00 = o SubTotal), em texto exato; os totais iguais aos do Vendas geral em 10/11 e 12/11; o combo
+     pelos componentes e o filtro com o combo (só a lata e o gelo dele; sem os descontos, 8,00 e 10,00, a parte
+     rateada); o custo zero do brinde; a marca e o departamento pela pai e pela filha; caixa, operador e vendedor; as
+     visões (os mais pela quantidade e pelo valor, os menos ao contrário, o nome recusado, Todos pela margem e paginado,
+     o dia sem venda com os totais zerados, os não vendidos sem o inativo, a matéria-prima e o combo, na Loja Bairro,
+     pelo departamento e com a página vazia); sem `vendas.ver_lucro` os nulos e o 403 das três ordenações; 401, 403 sem
+     a permissão, 403 da loja de fora, 422 da inexistente e do período, a loja de treino fora por padrão; o CSV com a
+     lista completa (também nos mais e nos menos vendidos), o rótulo do "Não", a lista dos não vendidos, sem as colunas
+     de lucro sem `vendas.ver_lucro`, 403 sem `relatorios.exportar` e 422 da loja inexistente; e, no fim do arquivo, o
+     **corte** das visões sem paginação no SQL (`paginaProdutosVendidos` chamada direto com um limite de 2, porque a
+     massa tem 3 produtos por dia: os 2 primeiros do critério nos mais vendidos, os 2 últimos, crescentes, nos menos, os
+     totais do relatório inteiro) e o **custo arredondado só na soma** pelo push real (a "Bala avulsa" sem controle de
+     estoque, custo 0,004, em 3 linhas de 1 em 14/11: o custo gravado 0,0040 por item, o relatório 0,01 =
+     `custoProdutoRelatorio` dos itens gravados, onde arredondar por item daria 0,00).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

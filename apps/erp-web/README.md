@@ -1810,6 +1810,43 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     (Manaus), o vazio, o erro e o Exportar pela rota do
     relatório) e `Relatorio.test.tsx` (o filtro oculto).
 
+100. **A tela Produtos vendidos** (PR "Relatórios do dia a dia", REL-B3; ERP 16.13; README da API › decisão 245; as
+    escolhas na **D153**, padrão aplicado até a confirmação do dono; a REL-Q1 e a REL-Q2 na ★(A), até a resposta, que
+    vira a D146 e a D147). `paginas/relatorios/ProdutosVendidos.tsx` (`ROTA_PRODUTOS_VENDIDOS`), na casca `<Relatorio>`,
+    com a rota em `ExigePermissao permissao="relatorios.produtos_vendidos"` e o item do menu com `pronto: true`.
+    **Filtros** (os comuns do `useFiltrosVendas`, decisão 98, mais os da 16.13): período, lojas, caixa, **Visão**
+    (Mais vendidos (30), Menos vendidos (10), Não vendidos, Todos os vendidos; padrão os mais vendidos), **Ordenado por**
+    (as opções da 16.13 como `campo:desc`, e o Nome como `nome:asc`; as de custo, lucro e margem só com
+    `vendas.ver_lucro`; o Nome só na visão Todos, a do formulário, porque nos mais e nos menos vendidos o critério é um
+    número e a API recusa o nome: o `FiltroListagem.valorValido` novo tira a opção da lista e devolve ao padrão, a
+    quantidade, o Nome escolhido em Todos quando a visão passa para os mais ou os menos vendidos, e também o de um link
+    antigo, antes da consulta, pelo `semDesabilitados`; desabilitado nos não vendidos, que saem pelo nome), Produto (`SeletorProduto`, que aceita o combo; sem
+    `produtos.ver`, o filtro oculto), Marca, Departamento (com as filhas), **Considerar descontos** (Sim, o padrão; Não =
+    preço de tabela; desabilitado nos não vendidos), Vendedor e Usuário PDV (com `usuarios.ver`, decisão 96) e a loja
+    de treino. **Paginação em função dos filtros** (decisão 98): os mais e os menos vendidos sem paginação (a consulta
+    vai sem a página e a tabela não tem o rodapé de páginas); Todos e Não vendidos paginados. **Colunas:** Código,
+    Produto, Unidade, Quantidade (sem os zeros à direita), Nº vendas, Valor unitário médio, Total e, com
+    `vendas.ver_lucro`, Custo, Lucro R$ e Margem % (negativos em vermelho); nos não vendidos, Código, Produto, Unidade,
+    Marca e Preço de venda, sem totais. **Linha de totais** do relatório inteiro (todos os vendidos, também nas visões de
+    30 e de 10): "Total (N produtos vendidos)", o valor e, com a permissão, o custo, o lucro e a margem; **sem total de
+    quantidade** (unidades misturadas). **Nota pelo resultado** (`notaProdutosVendidos`): a venda que conta e o combo
+    pelos produtos de dentro dele; nas visões de 30 e de 10, de quantos produtos vendidos a tabela mostra os primeiros;
+    com "Sim", que o total bate com o do Vendas geral sem taxas; com "Não", "Valores sem descontos (preço de tabela da
+    regra no momento da venda)", que no preço alterado no caixa sobre o atacado é o varejo, que no combo é a parte
+    rateada e que bate com o SubTotal do Vendas geral só sem preço alterado no caixa e sem etiqueta de balança por
+    valor; com as colunas de custo (`vendas.ver_lucro`), nos dois modos, que o custo pode diferir em centavos do Vendas
+    geral; "N produtos com item sem custo gravado" e "N produtos com custo zero". Cada lista (vendidos e não vendidos) monta a
+    própria casca (`key`), como as visões do Vendas geral. Exportação pela API: sempre a lista completa da visão
+    (decisão 245). Testes: `ProdutosVendidos.test.tsx` (as colunas, a quantidade e os reais formatados, o negativo, a
+    linha de totais sem a quantidade, a nota, a consulta sem a página nos mais vendidos e sem o rodapé de páginas; sem
+    `vendas.ver_lucro` sem as colunas, os totais e as opções de lucro; Vendedor e Usuário PDV só com `usuarios.ver`; a
+    troca para Todos grava a visão na URL, liga a paginação e mostra o Nome no "Ordenado por"; Todos com o Nome e a
+    volta para os mais vendidos, com o Nome fora das opções, a quantidade no campo e nenhuma consulta com o Nome fora de
+    Todos; o link com o Nome nos menos vendidos consultado com a quantidade; a nota do "Não" só com "Não" (com o
+    SubTotal e os centavos do custo) e a do custo pelo resultado; sem `vendas.ver_lucro`, a nota sem os centavos do
+    custo; os não vendidos com as colunas deles, sem totais e com os dois campos
+    desabilitados; o vazio, o erro e o Exportar pela rota do relatório).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois no Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76); "Mostrar

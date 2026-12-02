@@ -641,3 +641,81 @@ export async function carregarExtrasVendas(
   });
   return { combo, brinde, vendas: { combo: vendaCombo, custoZero, semCusto, mista } };
 }
+
+/** O dia dos dados extras dos relatórios por produto (REL-B3 em diante): fora de 10/11 e de 12/11. */
+export const DIA_PRODUTOS = '2026-11-13';
+
+export interface ExtrasProdutos {
+  /** A marca da long neck. */
+  marca: { id: string };
+  /** O departamento "Bebidas Rel" e a filha "Cervejas Rel" (a long neck está só na filha). */
+  categorias: { pai: string; filha: string };
+  /** "Cerveja long neck" (R$ 7,00, custo 4,50), na marca e na subcategoria; vendida em 13/11. */
+  longNeck: ProdutoMassa;
+  /** "Copo descartável": inativo, nunca vendido (fora dos não vendidos). */
+  inativo: ProdutoMassa;
+  /** "Malte (insumo)": matéria-prima ativa, nunca vendida (fora dos não vendidos). */
+  insumo: ProdutoMassa;
+  /** 2 long necks (14,00) às 15:00 de 13/11 na Loja Centro, dinheiro; custo 9,00. */
+  venda: VendaMassa;
+}
+
+/**
+ * Os dados extras dos relatórios por produto (REL-B3 em diante; a regra dos dados extras da massa): uma marca, um
+ * departamento com uma subcategoria, a "Cerveja long neck" nela (vendida em **13/11/2026** na Loja Centro), um produto
+ * inativo e uma matéria-prima, nunca vendidos. Não mudam os números de 10/11 nem os de 12/11.
+ */
+export async function carregarExtrasProdutos(
+  amb: Ambiente,
+  tokenAdmin: string,
+  m: MassaVendas,
+): Promise<ExtrasProdutos> {
+  const auth = { Authorization: `Bearer ${tokenAdmin}` };
+  const post = async (url: string, corpo: Payload) => {
+    const r = await amb.http().post(url).set(auth).send(corpo);
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    return r.body as Record<string, unknown>;
+  };
+  const unidades = (await amb.http().get('/api/referencias/unidades').set(auth)).body as Array<{
+    id: string;
+    sigla: string;
+  }>;
+  const un = unidades.find((u) => u.sigla === 'UN')!.id;
+  const produto = async (corpo: Payload): Promise<ProdutoMassa> => {
+    const b = await post('/api/produtos', { unidadeId: un, ...corpo });
+    return { id: b.id as string, codigo: Number(b.codigo), nome: corpo.nome as string };
+  };
+  const marca = { id: (await post('/api/marcas', { descricao: 'MARCA REL TESTE' })).id as string };
+  const pai = (await post('/api/categorias', { nome: 'BEBIDAS REL' })).id as string;
+  const filha = (await post('/api/categorias', { nome: 'CERVEJAS REL', categoriaPaiId: pai })).id as string;
+  const longNeck = await produto({
+    nome: 'Cerveja long neck',
+    precoVenda: '7',
+    precoCusto: '4.5',
+    marcaId: marca.id,
+    categorias: [filha],
+    categoriaPrincipalId: filha,
+  });
+  const inativo = await produto({
+    nome: 'Copo descartável',
+    precoVenda: '1',
+    precoCusto: '0.2',
+    ativo: false,
+  });
+  const insumo = await produto({
+    nome: 'Malte (insumo)',
+    tipo: 'materia_prima',
+    precoVenda: '0',
+    precoCusto: '8',
+  });
+  const c = m.pontos.centro;
+  const v = m.venda(c, {
+    dia: DIA_PRODUTOS,
+    // 15:00 de Brasília.
+    finalizadaEm: '2026-11-13T18:00:00.000Z',
+    itens: [{ produto: longNeck, quantidade: 2, preco: '7.00' }],
+    pagamentos: [{ forma: m.formas.dinheiro, tipo: 'dinheiro', valor: '14.00' }],
+  });
+  await m.aplicar(c, 'venda.finalizada', v.payload);
+  return { marca, categorias: { pai, filha }, longNeck, inativo, insumo, venda: v.venda };
+}

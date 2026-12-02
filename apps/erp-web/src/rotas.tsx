@@ -47,6 +47,7 @@ import { HistoricoProdutos, ROTA_HISTORICO_PRODUTOS } from './paginas/relatorios
 import { MovimentacaoEstoque, ROTA_MOVIMENTACAO_ESTOQUE } from './paginas/relatorios/MovimentacaoEstoque';
 import { NcmInvalidos, ROTA_NCM_INVALIDOS } from './paginas/relatorios/NcmInvalidos';
 import { ProdutosGeral, ROTA_PRODUTOS_GERAL } from './paginas/relatorios/ProdutosGeral';
+import { ProdutosVendidos, ROTA_PRODUTOS_VENDIDOS } from './paginas/relatorios/ProdutosVendidos';
 import { ROTA_VENDAS_GERAL, VendasGeral } from './paginas/relatorios/VendasGeral';
 import { CrachaUsuarioImpressao } from './paginas/usuarios/CrachaUsuario';
 import { FormularioUsuario } from './paginas/usuarios/FormularioUsuario';
@@ -424,6 +425,14 @@ export const rotas: RouteObject[] = [
                 element: (
                   <ExigePermissao permissao="relatorios.vendas_geral">
                     <VendasGeral />
+                  </ExigePermissao>
+                ),
+              },
+              {
+                path: ROTA_PRODUTOS_VENDIDOS,
+                element: (
+                  <ExigePermissao permissao="relatorios.produtos_vendidos">
+                    <ProdutosVendidos />
                   </ExigePermissao>
                 ),
               },

@@ -4654,6 +4654,33 @@ Totais por vendedor **(Novo)**.
 | Tabelas | **30 mais vendidos** (Produto, Quantidade, Unidade, Valor unitário médio, Total, Lucro*), **10 menos vendidos** (entre os vendidos), **Produtos não vendidos** (ativos sem venda no período; 400 primeiros na tela, todos no Excel) |
 | Exportar | lista completa de vendidos no Excel |
 
+> **[adiantado no PR Relatórios do dia a dia, D131/D10; REL-B3, README da API › decisão 245, README do ERP › decisão 100;
+> escolhas na D153, padrão aplicado até a confirmação do dono]** Só as vendas **finalizadas**, pelo **dia operacional**,
+> e os itens não cancelados. **Combo (REL-Q1 ★(A), padrão até a confirmação do dono):** aparece pelos produtos de dentro
+> dele (o que sai do estoque e tem custo), nunca numa linha própria; o filtro Produto com um combo traz os produtos
+> vendidos por ele. **Visão (REL-Q2 ★(A), padrão até a confirmação do dono):** uma tabela com a escolha **Mais vendidos**
+> (os 30 primeiros pelo "Ordenado por"), **Menos vendidos** (os 10 últimos entre os vendidos, pelo mesmo critério),
+> **Não vendidos** e **Todos os vendidos**, em vez das três tabelas; as duas primeiras sem paginação, as outras
+> paginadas; nos mais e nos menos vendidos o critério é um número (o Nome vale em Todos); os não vendidos saem pelo
+> nome. **Considerar descontos** Sim = o valor com os descontos (e os acréscimos) rateados nos itens; Não = quantidade ×
+> o **preço de tabela da regra** no momento da venda (o que valeu antes de qualquer alteração no caixa, já com o
+> atacado, a faixa, o mix ou a promoção; na linha com o preço alterado no caixa sobre o atacado, a faixa, o mix ou a
+> embalagem, o varejo), com o aviso "Valores sem descontos (preço
+> de tabela da regra no momento da venda)"; no produto de um combo, o preço de tabela é a parte do preço do combo
+> rateada para ele. Colunas: Código, Produto, Unidade (a do cadastro), Quantidade, Nº vendas, Valor unitário médio,
+> Total, e Custo, Lucro R$ e Margem % só com `vendas.ver_lucro` (custo = o gravado nos itens; lucro e margem só dos
+> itens com custo; margem = lucro ÷ valor). Linha de totais do relatório inteiro (valor, custo, lucro e margem), **sem
+> total de quantidade** (unidades misturadas); a nota conta os produtos com item sem custo e com custo zero. **Não
+> vendidos** = os produtos ativos (sem os combos e as matérias-primas) sem venda no período, nas lojas, no caixa e do
+> vendedor e do usuário escolhidos, com a marca e o preço de venda. Vendedor = o da venda. O Excel leva sempre a lista
+> completa (dos vendidos ou, nessa visão, dos não vendidos). **Diferenças com o Nuvem3:** uma tabela com a Visão em vez
+> de três; os não vendidos paginados (não os 400 primeiros). **Diferença com o Vendas geral:** com Sim, o valor confere
+> com o Total (sem taxa de serviço ou de entrega fora do documento); com Não, confere com o SubTotal só quando não houve
+> preço alterado no caixa nem etiqueta de balança por valor (com o preço alterado, o Não mostra o preço da regra, maior
+> ou menor que o cobrado; na etiqueta por valor, e no combo e na embalagem, pode diferir em centavos); nos dois, o custo
+> pode diferir em centavos (o custo do item é dividido pela quantidade com 4 casas), e a nota diz isso quando o custo
+> aparece.
+
 ### 16.14 Recibos x Cupons
 
 **Rota**: `/relatorios/recibos-cupons` · **Permissão**: `relatorios.recibos_cupons`.

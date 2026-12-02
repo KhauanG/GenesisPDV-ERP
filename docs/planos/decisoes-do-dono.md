@@ -565,3 +565,11 @@ uma por bloco, a partir da **D151**, como "padrão aplicado, até a confirmaçã
   nas duas com o valor de cada uma e as outras somas ficam "—"; a venda sem custo gravado fica fora do custo e do lucro
   (o lucro % e o markup % sobre as vendas com custo); "Sem cliente" e "Sem vendedor" como filtros; a venda cancelada
   aparece no Tipo "Canceladas" com a forma estornada. README da API › decisão 244; README do ERP › decisão 99.
+- **D153 (padrão aplicado)** — Escolhas do REL-B3 (Produtos vendidos, ERP 16.13): o combo pelos produtos de dentro
+  dele (a REL-Q1 na recomendada, até a resposta, que vira a D146) e uma tabela com a escolha "Visão" (a REL-Q2 na
+  recomendada, até a resposta, que vira a D147); nos mais e nos menos vendidos o critério é o "Ordenado por" (a direção
+  vem da visão) e o nome só vale em "Todos os vendidos"; os não vendidos são os produtos ativos sem os combos e as
+  matérias-primas, paginados e pelo nome; "Considerar descontos" com Sim de padrão, e o "Não" pelo preço de tabela da
+  regra (no combo, a parte rateada); o custo pelos itens, com o lucro e a margem só dos itens com custo; os totais são da
+  lista inteira, sem a quantidade; o Excel leva sempre a lista completa. README da API › decisão 245; README do ERP ›
+  decisão 100.

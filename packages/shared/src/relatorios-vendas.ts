@@ -394,3 +394,246 @@ export type RespostaVendasGeral =
       agruparPor: Exclude<AgrupamentoVendasGeral, 'nenhum'>;
       itens: LinhaGrupoVendaGeral[];
     });
+
+// ---------------------------------------------------------------- Produtos vendidos (ERP 16.13; REL-B3)
+
+/** Chave do relatório (rota `GET /relatorios/produtos-vendidos` e a da exportação, `…/exportar`). */
+export const RELATORIO_PRODUTOS_VENDIDOS = 'produtos-vendidos';
+
+/**
+ * A "Visão" dos Produtos vendidos (REL-Q2 ★(A), padrão até a confirmação do dono: uma tabela com a escolha, no lugar
+ * das três tabelas do Nuvem3): os 30 mais vendidos, os 10 menos vendidos (entre os vendidos), os produtos ativos que
+ * não venderam no período e todos os vendidos. As duas primeiras sem paginação; as outras paginadas. O Excel leva
+ * sempre a lista completa (dos vendidos ou, nessa visão, dos não vendidos).
+ */
+export const VISOES_PRODUTOS_VENDIDOS = ['mais_vendidos', 'menos_vendidos', 'nao_vendidos', 'todos'] as const;
+export type VisaoProdutosVendidos = (typeof VISOES_PRODUTOS_VENDIDOS)[number];
+export const ROTULOS_VISAO_PRODUTOS_VENDIDOS: Record<VisaoProdutosVendidos, string> = {
+  mais_vendidos: 'Mais vendidos (30)',
+  menos_vendidos: 'Menos vendidos (10)',
+  nao_vendidos: 'Não vendidos',
+  todos: 'Todos os vendidos',
+};
+/** Quantos produtos cada visão sem paginação mostra (ERP 16.13: os 30 mais e os 10 menos vendidos). */
+export const LIMITE_VISAO_PRODUTOS_VENDIDOS: Readonly<Partial<Record<VisaoProdutosVendidos, number>>> = {
+  mais_vendidos: 30,
+  menos_vendidos: 10,
+};
+/** As visões sem paginação (o ERP não manda a página; a API devolve só os primeiros do critério). */
+export const visaoSemPaginacao = (v: VisaoProdutosVendidos): boolean =>
+  LIMITE_VISAO_PRODUTOS_VENDIDOS[v] !== undefined;
+
+/**
+ * "Ordenado por" (ERP 16.13, as 7 opções): `campo:asc|desc`. Nas visões **Mais** e **Menos vendidos** o campo é o
+ * critério do corte e a direção vem da visão (decrescente nos mais, crescente nos menos), e o nome não serve de
+ * critério; em **Todos os vendidos** vale como pedido (padrão `quantidade:desc`); nos **Não vendidos** só o nome (a
+ * lista não tem números de venda).
+ */
+export const ORDENACOES_PRODUTOS_VENDIDOS = [
+  'quantidade',
+  'valor_total',
+  'nome',
+  'lucro',
+  'margem',
+  'custo_total',
+  'num_vendas',
+] as const;
+export type OrdenacaoProdutosVendidos = (typeof ORDENACOES_PRODUTOS_VENDIDOS)[number];
+export const ROTULOS_ORDENACAO_PRODUTOS_VENDIDOS: Record<OrdenacaoProdutosVendidos, string> = {
+  quantidade: 'Quantidade',
+  valor_total: 'Valor total',
+  nome: 'Nome',
+  lucro: 'Lucro R$',
+  margem: 'Margem %',
+  custo_total: 'Custo total',
+  num_vendas: 'Nº de vendas',
+};
+/** As ordenações que leem o custo gravado (exigem `vendas.ver_lucro`: 403 sem ela). */
+export const ORDENACOES_PRODUTOS_VENDIDOS_LUCRO: readonly string[] = ['lucro', 'margem', 'custo_total'];
+
+/** Booleano da query com padrão `true` (`considerarDescontos`): vazio = Sim. */
+const booleanoQuerySim = z.preprocess(
+  (v) =>
+    v === 'true' || v === 'on' || v === '1' || v === true
+      ? true
+      : v === 'false' || v === '0' || v === false
+        ? false
+        : v === '' || v === null || v === undefined
+          ? undefined
+          : v,
+  z.boolean('Use true ou false').default(true),
+);
+
+const camposProdutosVendidos = {
+  ...camposPeriodoVendas,
+  ...camposLojasRelatorio,
+  /** O operador do caixa (Usuário PDV), pela venda. */
+  operadorId: uuidOpcionalVendas,
+  /** O vendedor **da venda** (`vendas.vendedor_id`, não o do item). */
+  vendedorId: uuidOpcionalVendas,
+  /**
+   * Um produto, ou um combo: o combo escolhido traz os componentes vendidos por ele (REL-Q1 ★(A): o combo nunca é
+   * linha própria). Nos "Não vendidos", o próprio produto.
+   */
+  produtoId: uuidOpcionalVendas,
+  marcaId: uuidOpcionalVendas,
+  /** Departamento: a categoria e as filhas (árvore), como no Produtos geral. */
+  categoriaId: uuidOpcionalVendas,
+  /**
+   * Sim (padrão) = o valor com os descontos (`valor_liquido` do item, com o rateio do desconto e do acréscimo da
+   * venda); Não = quantidade × o preço de tabela da regra no momento da venda (`preco_tabela`, não o varejo).
+   */
+  considerarDescontos: booleanoQuerySim,
+  visao: z.preprocess(vazioIndefinido, z.enum(VISOES_PRODUTOS_VENDIDOS).default('mais_vendidos')),
+  /** `campo:asc|desc` de `ORDENACOES_PRODUTOS_VENDIDOS` (padrão `quantidade:desc`; nos não vendidos, `nome:asc`). */
+  ordenar: z.preprocess(
+    vazioIndefinido,
+    z
+      .string()
+      .regex(/^[a-z_]+:(asc|desc)$/, 'Use campo:asc ou campo:desc')
+      .optional(),
+  ),
+};
+
+type EntradaRegrasProdutosVendidos = Parameters<typeof regrasFiltrosVendas>[0] & {
+  visao?: VisaoProdutosVendidos;
+  ordenar?: string | undefined;
+};
+
+/** As regras comuns mais a ordenação pela visão. */
+function regrasProdutosVendidos(v: EntradaRegrasProdutosVendidos, ctx: z.RefinementCtx): void {
+  regrasFiltrosVendas(v, ctx);
+  if (!v.ordenar) return;
+  const campo = v.ordenar.split(':')[0]!;
+  if (!(ORDENACOES_PRODUTOS_VENDIDOS as readonly string[]).includes(campo)) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['ordenar'],
+      message: `Use um de: ${ORDENACOES_PRODUTOS_VENDIDOS.join(', ')}`,
+    });
+    return;
+  }
+  const visao = v.visao ?? 'mais_vendidos';
+  if (visao === 'nao_vendidos' && campo !== 'nome')
+    ctx.addIssue({
+      code: 'custom',
+      path: ['ordenar'],
+      message: 'Os produtos não vendidos saem em ordem de nome',
+    });
+  if (visaoSemPaginacao(visao) && campo === 'nome')
+    ctx.addIssue({
+      code: 'custom',
+      path: ['ordenar'],
+      message: 'Os mais e os menos vendidos usam um critério com número (quantidade, valor, lucro…)',
+    });
+}
+
+/** Os filtros sem a página: os da exportação (`tarefas.parametros` guarda a entrada crua, validada de novo). */
+export const filtrosProdutosVendidosSchema = z
+  .object(camposProdutosVendidos)
+  .superRefine(regrasProdutosVendidos);
+export type FiltrosProdutosVendidos = z.output<typeof filtrosProdutosVendidosSchema>;
+
+/** `GET /relatorios/produtos-vendidos`: os filtros e a página (ignorada nas visões sem paginação). */
+export const consultaProdutosVendidosSchema = z
+  .object({ ...camposProdutosVendidos, ...camposPaginaRelatorio })
+  .superRefine(regrasProdutosVendidos);
+export type ConsultaProdutosVendidos = z.output<typeof consultaProdutosVendidosSchema>;
+
+/**
+ * Um produto vendido no período (a soma dos itens que contam; o componente do combo é o produto da linha, REL-Q1
+ * ★(A)). Valores em decimal (texto, 2 casas; a quantidade com 3): `valorTotal` pela escolha "Considerar descontos";
+ * custo = Σ `custo_unitario × quantidade` dos itens com custo gravado, arredondado só na soma; lucro = Σ valor dos itens
+ * com custo − o custo; margem = lucro ÷ esse mesmo valor × 100. Sem `vendas.ver_lucro`, o custo, o lucro e a margem vêm
+ * nulos; sem item com custo gravado também (o "—").
+ */
+export interface LinhaProdutoVendido {
+  produtoId: string;
+  produtoCodigo: number;
+  produtoNome: string;
+  /** A sigla da unidade do cadastro do produto (não o snapshot do item). */
+  unidade: string;
+  quantidade: string;
+  /** Nº de vendas com o produto. */
+  numVendas: number;
+  /** Valor ÷ quantidade, 2 casas (nulo com quantidade zero). */
+  valorUnitarioMedio: string | null;
+  valorTotal: string;
+  custo: string | null;
+  lucro: string | null;
+  margem: string | null;
+  /** Itens do produto sem custo gravado (fora do custo e do lucro); nulo sem `vendas.ver_lucro`. */
+  itensSemCusto: number | null;
+  /** Itens do produto com custo gravado zero (o lucro deles está inflado); nulo sem `vendas.ver_lucro`. */
+  itensCustoZero: number | null;
+}
+
+/** Um produto ativo sem venda no período (com os mesmos filtros de loja, caixa, operador e vendedor). */
+export interface LinhaProdutoNaoVendido {
+  produtoId: string;
+  produtoCodigo: number;
+  produtoNome: string;
+  unidade: string;
+  marcaNome: string | null;
+  /** O preço de venda do cadastro (o do produto, sem o de loja). */
+  precoVenda: string;
+}
+
+/** Os totais do relatório inteiro (todos os vendidos com os filtros, não só a página ou a visão). Sem total de quantidade (unidades misturadas). */
+export interface ResumoProdutosVendidos {
+  /** Quantos produtos venderam. */
+  produtos: number;
+  valorTotal: string;
+  custo: string | null;
+  lucro: string | null;
+  margem: string | null;
+  /** Produtos com algum item sem custo gravado; nulo sem `vendas.ver_lucro`. */
+  semCusto: number | null;
+  /** Produtos com algum item de custo zero; nulo sem `vendas.ver_lucro`. */
+  custoZero: number | null;
+}
+
+interface RespostaProdutosVendidosBase {
+  /** O total de linhas da visão (nas sem paginação, as devolvidas). */
+  total: number;
+  pagina: number;
+  tamanho: number;
+  considerarDescontos: boolean;
+  /** O nome do produto filtrado (o seletor reaberto pelo link mostra o nome). */
+  referencias: { produto: { id: string; codigo: number; nome: string } | null };
+}
+
+export type RespostaProdutosVendidos =
+  | (RespostaProdutosVendidosBase & {
+      visao: Exclude<VisaoProdutosVendidos, 'nao_vendidos'>;
+      /** Os totais do relatório inteiro (todos os vendidos com os filtros). */
+      resumo: ResumoProdutosVendidos;
+      itens: LinhaProdutoVendido[];
+    })
+  | (RespostaProdutosVendidosBase & {
+      visao: 'nao_vendidos';
+      /** Sem os totais dos vendidos (a lista dos não vendidos não tem números de venda). */
+      resumo: null;
+      itens: LinhaProdutoNaoVendido[];
+    });
+
+/**
+ * O custo de um produto pela regra única dos relatórios por produto, a mesma conta do `sqlItensVendidos` da API (o
+ * teste de integração dos Produtos vendidos confere os dois num caso em que arredondar por item daria outro número): Σ
+ * `custo_unitario × quantidade` dos itens **com** custo gravado, arredondado só no fim (2 casas); nulo sem item com
+ * custo. Como o `custo_unitario` é o custo do item ÷ a quantidade com 4 casas, pode diferir do `vendas.custo_total` em
+ * centavos (custo 1,00 em 300 unidades → 0,0033 × 300 = 0,99): a diferença registrada com o Vendas geral. Não é o
+ * `custoDosItens` do push (`sync/handlers/vendas.ts`), que calcula o custo gravado em cada item.
+ */
+export function custoProdutoRelatorio(
+  itens: ReadonlyArray<{ quantidade: Valor; custoUnitario: Valor | null | undefined }>,
+): string | null {
+  const comCusto = itens.filter(
+    (i) => i.custoUnitario !== null && i.custoUnitario !== undefined && i.custoUnitario !== '',
+  );
+  if (!comCusto.length) return null;
+  return decTexto(
+    comCusto.reduce((t, i) => t.plus(dec(i.custoUnitario).times(dec(i.quantidade))), dec(0)),
+    2,
+  );
+}

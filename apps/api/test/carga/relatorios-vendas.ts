@@ -10,7 +10,7 @@
  * direta. Cada bloco de relatório acrescenta o seu caso pela rota de verdade (`GET /api/relatorios/<chave>`, com a API
  * no mesmo processo e a sessão do Administrador, `rota`) e a sua meta (`limiteMs` do caso; sem ela, `LIMITE_MS`). Critério
  * da Fase 5 (roadmap): **menos de 5 s** para 12 meses de 3 lojas; o REL-B2 acrescenta **menos de 1 s** para 1 ano de
- * uma loja no Vendas geral. O caso que passa da meta falha a carga (exit 1). Apaga os bancos no fim.
+ * uma loja no Vendas geral, e o REL-B3, **menos de 2 s** nos Produtos vendidos. O caso que passa da meta falha a carga (exit 1). Apaga os bancos no fim.
  *
  * Opções: `--lojas=1`, `--dias=365`, `--vendas-dia=500`, `--saida=resultado.json`.
  */
@@ -40,6 +40,8 @@ const SAIDA = argumentos.get('saida');
 const LIMITE_MS = 5000;
 /** A meta do Vendas geral com uma loja (o "Pronto" do REL-B2: 1 ano de uma loja, menos de 1 s). */
 const LIMITE_UMA_LOJA_VENDAS_GERAL_MS = 1000;
+/** A meta dos Produtos vendidos com uma loja (o "Pronto" do REL-B3: 1 ano de uma loja, menos de 2 s). */
+const LIMITE_UMA_LOJA_PRODUTOS_VENDIDOS_MS = 2000;
 const REPETICOES = 3;
 /** O último dia da massa (fixo: a carga não depende do relógio). */
 const FIM = '2026-11-30';
@@ -229,6 +231,31 @@ async function principal(): Promise<void> {
     vendasGeral('agrupado por forma', () => ({ agruparPor: 'forma_pagamento' }));
     vendasGeral('agrupado por hora', () => ({ agruparPor: 'hora' }));
     vendasGeral('agrupado por cliente', () => ({ agruparPor: 'cliente' }));
+    // REL-B3 (decisão 245): os Produtos vendidos (a agregação por produto com o `count(distinct venda)`, a mais cara, e
+    // os totais do relatório inteiro na mesma ida) nas visões dos mais vendidos, de todos (sem os descontos) e dos
+    // não vendidos (o `not exists` por produto). A meta: 2 s com uma loja (o "Pronto" do bloco) e 5 s com todas.
+    const produtosVendidos = (rotulo: string, query: Record<string, string>) => {
+      casos.push({
+        nome: `Produtos vendidos, ${rotulo}: ${DIAS} dias, uma loja`,
+        rota: '/api/relatorios/produtos-vendidos',
+        query: { ...periodo, lojaIds: lojas[0]!, ...query },
+        limiteMs: LIMITE_UMA_LOJA_PRODUTOS_VENDIDOS_MS,
+      });
+      if (LOJAS > 1)
+        casos.push({
+          nome: `Produtos vendidos, ${rotulo}: ${DIAS} dias, todas as ${LOJAS} lojas`,
+          rota: '/api/relatorios/produtos-vendidos',
+          query: { ...periodo, ...query },
+        });
+    };
+    produtosVendidos('mais vendidos', { visao: 'mais_vendidos' });
+    produtosVendidos('todos sem os descontos, pelo lucro', {
+      visao: 'todos',
+      considerarDescontos: 'false',
+      ordenar: 'lucro:desc',
+      tamanho: '50',
+    });
+    produtosVendidos('não vendidos', { visao: 'nao_vendidos', tamanho: '50' });
 
     const medidas = [];
     for (const caso of casos) {

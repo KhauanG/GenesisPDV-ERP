@@ -4,8 +4,11 @@ import {
   camposLojasRelatorio,
   camposPaginaRelatorio,
   camposPeriodoVendas,
+  consultaProdutosVendidosSchema,
   consultaVendasGeralSchema,
+  custoProdutoRelatorio,
   filtrosVendasComunsSchema,
+  filtrosProdutosVendidosSchema,
   filtrosVendasGeralSchema,
   lucroPct,
   markupLucroPct,
@@ -15,6 +18,7 @@ import {
   regrasFiltrosVendas,
   ticketMedio,
   variacaoPct,
+  visaoSemPaginacao,
 } from './relatorios-vendas.js';
 import { z } from 'zod';
 
@@ -243,5 +247,106 @@ describe('filtros do Vendas geral (REL-B2)', () => {
       'numeroCaixa: Escolha uma loja só para filtrar pelo caixa (o número se repete entre as lojas)',
     ]);
     expect(erros({ numeroCaixa: '1', lojaIds: id(4) })).toEqual([]);
+  });
+});
+
+describe('filtros dos Produtos vendidos (REL-B3)', () => {
+  const base = { dataInicial: '2026-11-10', dataFinal: '2026-11-10' };
+  const erros = (v: Record<string, unknown>) => {
+    const r = filtrosProdutosVendidosSchema.safeParse(v);
+    return r.success ? [] : r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`);
+  };
+
+  it('os padrões: considerar descontos (Sim), a visão dos mais vendidos e a loja de treino fora', () => {
+    expect(filtrosProdutosVendidosSchema.parse(base)).toEqual({
+      ...base,
+      treino: 'excluir',
+      considerarDescontos: true,
+      visao: 'mais_vendidos',
+    });
+    expect(filtrosProdutosVendidosSchema.parse({ ...base, considerarDescontos: 'false' })).toMatchObject({
+      considerarDescontos: false,
+    });
+    expect(filtrosProdutosVendidosSchema.parse({ ...base, considerarDescontos: '' })).toMatchObject({
+      considerarDescontos: true,
+    });
+    expect(erros({ ...base, considerarDescontos: 'talvez' })).toHaveLength(1);
+    expect(erros({ ...base, visao: 'tres_tabelas' })).toHaveLength(1);
+    expect(erros({ ...base, marcaId: 'x' })).toHaveLength(1);
+  });
+
+  it('as regras comuns valem (período, caixa com uma loja só)', () => {
+    expect(erros({ dataInicial: '2025-11-09', dataFinal: '2026-11-10' })).toEqual([
+      'dataFinal: O período vai até 366 dias',
+    ]);
+    expect(erros({ ...base, numeroCaixa: '1', lojaIds: `${id(1)},${id(2)}` })).toEqual([
+      'numeroCaixa: Escolha uma loja só para filtrar pelo caixa (o número se repete entre as lojas)',
+    ]);
+  });
+
+  it('a ordenação pela visão: os mais e os menos vendidos por um número; os não vendidos pelo nome', () => {
+    for (const c of ['quantidade', 'valor_total', 'lucro', 'margem', 'custo_total', 'num_vendas'])
+      expect(erros({ ...base, ordenar: `${c}:desc` })).toEqual([]);
+    expect(erros({ ...base, ordenar: 'preco:desc' })).toEqual([
+      'ordenar: Use um de: quantidade, valor_total, nome, lucro, margem, custo_total, num_vendas',
+    ]);
+    expect(erros({ ...base, ordenar: 'quantidade' })).toEqual(['ordenar: Use campo:asc ou campo:desc']);
+    expect(erros({ ...base, ordenar: 'nome:asc' })).toHaveLength(1);
+    expect(erros({ ...base, visao: 'menos_vendidos', ordenar: 'nome:asc' })).toHaveLength(1);
+    expect(erros({ ...base, visao: 'todos', ordenar: 'nome:desc' })).toEqual([]);
+    expect(erros({ ...base, visao: 'nao_vendidos', ordenar: 'nome:asc' })).toEqual([]);
+    expect(erros({ ...base, visao: 'nao_vendidos', ordenar: 'quantidade:desc' })).toEqual([
+      'ordenar: Os produtos não vendidos saem em ordem de nome',
+    ]);
+  });
+
+  it('a consulta com a página; só os mais e os menos vendidos ficam sem paginação', () => {
+    expect(consultaProdutosVendidosSchema.parse({ ...base, visao: 'todos' })).toMatchObject({
+      pagina: 1,
+      tamanho: 50,
+    });
+    expect(visaoSemPaginacao('mais_vendidos')).toBe(true);
+    expect(visaoSemPaginacao('menos_vendidos')).toBe(true);
+    expect(visaoSemPaginacao('todos')).toBe(false);
+    expect(visaoSemPaginacao('nao_vendidos')).toBe(false);
+  });
+});
+
+describe('custo por produto (REL-B3): Σ custo_unitario × quantidade, arredondado só na soma', () => {
+  it('os itens com custo somam; o sem custo fica fora; sem nenhum, nulo', () => {
+    expect(
+      custoProdutoRelatorio([
+        { quantidade: '2.000', custoUnitario: '3.0000' },
+        { quantidade: '3.000', custoUnitario: '3.0000' },
+      ]),
+    ).toBe('15.00');
+    // O item sem custo gravado (o caso defensivo) fica fora do custo (e do lucro, pela mesma base).
+    expect(
+      custoProdutoRelatorio([
+        { quantidade: '1.000', custoUnitario: '4.0000' },
+        { quantidade: '1.000', custoUnitario: null },
+      ]),
+    ).toBe('4.00');
+    expect(custoProdutoRelatorio([{ quantidade: '1.000', custoUnitario: null }])).toBeNull();
+    expect(custoProdutoRelatorio([])).toBeNull();
+    // Custo zero conta como zero (o lucro sai cheio).
+    expect(custoProdutoRelatorio([{ quantidade: '1.000', custoUnitario: '0.0000' }])).toBe('0.00');
+  });
+
+  it('arredonda só no fim: 3 × 0,3333 + 3 × 0,3333 = 1,9998 → 2,00', () => {
+    expect(
+      custoProdutoRelatorio([
+        { quantidade: '3.000', custoUnitario: '0.3333' },
+        { quantidade: '3.000', custoUnitario: '0.3333' },
+      ]),
+    ).toBe('2.00');
+    // Arredondar por item (ou o custo unitário antes de somar) daria 0,00: 3 × round(0,004, 2) = 0.
+    const tresLinhas = [1, 2, 3].map(() => ({ quantidade: '1.000', custoUnitario: '0.0040' }));
+    expect(custoProdutoRelatorio(tresLinhas)).toBe('0.01');
+  });
+
+  it('a diferença registrada com o custo da venda: 1,00 em 300 unidades → 0,0033 × 300 = 0,99 (1 centavo)', () => {
+    // O push grava o custo da venda (1,00) e o do item dividido pela quantidade com 4 casas (0,0033).
+    expect(custoProdutoRelatorio([{ quantidade: '300.000', custoUnitario: '0.0033' }])).toBe('0.99');
   });
 });

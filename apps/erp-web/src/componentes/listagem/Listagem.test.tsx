@@ -309,4 +309,26 @@ describe('<Listagem> campo desabilitado por outro filtro (REL-B1)', () => {
       numeroCaixa: '',
     });
   });
+
+  it('semDesabilitados devolve ao padrão o valor que deixou de valer (valorValido, REL-B3)', () => {
+    const comCriterio: FiltroListagem[] = [
+      { campo: 'visao', rotulo: 'Visão', tipo: 'selecao', padrao: 'mais' },
+      {
+        campo: 'ordenar',
+        rotulo: 'Ordenado por',
+        tipo: 'selecao',
+        padrao: 'quantidade:desc',
+        valorValido: (o, v) => o !== 'nome:asc' || v.visao === 'todos',
+      },
+    ];
+    const valido = { visao: 'todos', ordenar: 'nome:asc' };
+    expect(semDesabilitados(comCriterio, valido)).toBe(valido);
+    expect(semDesabilitados(comCriterio, { visao: 'mais', ordenar: 'nome:asc' })).toEqual({
+      visao: 'mais',
+      ordenar: 'quantidade:desc',
+    });
+    // O vazio continua vazio (o padrão já vale).
+    const vazio = { visao: 'mais', ordenar: '' };
+    expect(semDesabilitados(comCriterio, vazio)).toBe(vazio);
+  });
 });
