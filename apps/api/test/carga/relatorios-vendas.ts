@@ -15,12 +15,18 @@
  * de 1 s** com uma loja). O REL-B5 gera também os movimentos de cada sessão (o fundo de troco, um reforço, duas
  * sangrias, a sangria cancelada em 1 de cada 10 e a sangria do fechamento) e mede a Sangria/Reforço (**menos de 1 s**
  * com uma loja). O REL-B6 grava a taxa de 1,99% nos pagamentos do débito e mede as Vendas por forma de pagamento
- * (**menos de 1 s** com uma loja). O caso que passa da meta falha a carga (exit 1). Apaga os bancos no fim.
+ * (**menos de 1 s** com uma loja). O REL-B7 mede a Evolução de vendas (os dois anos da massa, `FIM` e o anterior,
+ * por hora e por dia; **menos de 1 s** com uma loja): com `--dias=730`, os dois anos inteiros. O caso que passa da meta
+ * falha a carga (exit 1). Apaga os bancos no fim.
  *
  * Opções: `--lojas=1`, `--dias=365`, `--vendas-dia=500`, `--saida=resultado.json`.
  */
 import { writeFileSync } from 'node:fs';
-import { filtrosVendasComunsSchema, type FiltrosVendasComuns } from '@genesis/shared';
+import {
+  filtrosVendasComunsSchema,
+  MAXIMO_DIAS_RELATORIO_VENDAS,
+  type FiltrosVendasComuns,
+} from '@genesis/shared';
 import { sql, type SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import type pg from 'pg';
@@ -37,6 +43,11 @@ const argumentos = new Map(
 const numero = (nome: string, padrao: number) => Number(argumentos.get(nome) ?? padrao);
 const LOJAS = numero('lojas', 1);
 const DIAS = numero('dias', 365);
+/**
+ * Os dias do período dos relatórios que têm datas (os últimos da massa): no máximo 366 (o limite da API). Com
+ * `--dias=730` (a Evolução com os dois anos inteiros), os outros relatórios medem o último ano.
+ */
+const PERIODO = Math.min(DIAS, MAXIMO_DIAS_RELATORIO_VENDAS);
 const VENDAS_DIA = numero('vendas-dia', 500);
 const ITENS_VENDA = 5;
 const PRODUTOS = 50;
@@ -53,6 +64,8 @@ const LIMITE_UMA_LOJA_FECHAMENTO_CAIXA_MS = 1000;
 const LIMITE_UMA_LOJA_SANGRIA_REFORCO_MS = 1000;
 /** A meta das Vendas por forma de pagamento com uma loja (REL-B6: 1 ano de uma loja, menos de 1 s). */
 const LIMITE_UMA_LOJA_FORMA_PAGAMENTO_MS = 1000;
+/** A meta da Evolução de vendas com uma loja (REL-B7: 2 anos por hora, menos de 1 s). */
+const LIMITE_UMA_LOJA_EVOLUCAO_MS = 1000;
 /** Sessões de caixa por dia por loja (a troca de turno e o fechamento). */
 const SESSOES_DIA = 2;
 const REPETICOES = 3;
@@ -296,11 +309,11 @@ async function principal(): Promise<void> {
     resultado.massa = { ...contagem.rows[0], geracao_s: Math.round((Date.now() - tMassa) / 1000) };
     console.log(`Massa: ${JSON.stringify(resultado.massa)}`);
 
-    const periodo = { dataInicial: diaAntes(DIAS - 1), dataFinal: FIM };
+    const periodo = { dataInicial: diaAntes(PERIODO - 1), dataFinal: FIM };
     const administrador = { lojas: null } as Pick<SessaoErp, 'lojas'>;
     const casos: Caso[] = [
       {
-        nome: `Consulta base: cards de ${DIAS} dias, uma loja`,
+        nome: `Consulta base: cards de ${PERIODO} dias, uma loja`,
         consulta: sqlCardsBase(
           administrador,
           filtrosVendasComunsSchema.parse({ ...periodo, lojaIds: lojas[0] }),
@@ -309,7 +322,7 @@ async function principal(): Promise<void> {
     ];
     if (LOJAS > 1)
       casos.push({
-        nome: `Consulta base: cards de ${DIAS} dias, todas as ${LOJAS} lojas`,
+        nome: `Consulta base: cards de ${PERIODO} dias, todas as ${LOJAS} lojas`,
         consulta: sqlCardsBase(administrador, filtrosVendasComunsSchema.parse(periodo)),
       });
     // Os blocos de relatório acrescentam aqui os casos pela rota de verdade (a página, o total e os cards).
@@ -319,14 +332,14 @@ async function principal(): Promise<void> {
     // página depende dele).
     const vendasGeral = (rotulo: string, query: (lojas: number) => Record<string, string>) => {
       casos.push({
-        nome: `Vendas geral, ${rotulo}: ${DIAS} dias, uma loja`,
+        nome: `Vendas geral, ${rotulo}: ${PERIODO} dias, uma loja`,
         rota: '/api/relatorios/vendas-geral',
         query: { ...periodo, lojaIds: lojas[0]!, ...query(1) },
         limiteMs: LIMITE_UMA_LOJA_VENDAS_GERAL_MS,
       });
       if (LOJAS > 1)
         casos.push({
-          nome: `Vendas geral, ${rotulo}: ${DIAS} dias, todas as ${LOJAS} lojas`,
+          nome: `Vendas geral, ${rotulo}: ${PERIODO} dias, todas as ${LOJAS} lojas`,
           rota: '/api/relatorios/vendas-geral',
           query: { ...periodo, ...query(LOJAS) },
         });
@@ -334,7 +347,7 @@ async function principal(): Promise<void> {
     vendasGeral('por venda (1ª página)', () => ({ tamanho: '50' }));
     vendasGeral('por venda (última página)', (n) => ({
       tamanho: '50',
-      pagina: String(Math.ceil((n * DIAS * VENDAS_DIA) / 50)),
+      pagina: String(Math.ceil((n * PERIODO * VENDAS_DIA) / 50)),
     }));
     vendasGeral('agrupado por forma', () => ({ agruparPor: 'forma_pagamento' }));
     vendasGeral('agrupado por hora', () => ({ agruparPor: 'hora' }));
@@ -344,14 +357,14 @@ async function principal(): Promise<void> {
     // não vendidos (o `not exists` por produto). A meta: 2 s com uma loja (o "Pronto" do bloco) e 5 s com todas.
     const produtosVendidos = (rotulo: string, query: Record<string, string>) => {
       casos.push({
-        nome: `Produtos vendidos, ${rotulo}: ${DIAS} dias, uma loja`,
+        nome: `Produtos vendidos, ${rotulo}: ${PERIODO} dias, uma loja`,
         rota: '/api/relatorios/produtos-vendidos',
         query: { ...periodo, lojaIds: lojas[0]!, ...query },
         limiteMs: LIMITE_UMA_LOJA_PRODUTOS_VENDIDOS_MS,
       });
       if (LOJAS > 1)
         casos.push({
-          nome: `Produtos vendidos, ${rotulo}: ${DIAS} dias, todas as ${LOJAS} lojas`,
+          nome: `Produtos vendidos, ${rotulo}: ${PERIODO} dias, todas as ${LOJAS} lojas`,
           rota: '/api/relatorios/produtos-vendidos',
           query: { ...periodo, ...query },
         });
@@ -368,14 +381,14 @@ async function principal(): Promise<void> {
     // sem fechamento) na primeira página e ordenado pela diferença. A meta: 1 s com uma loja e 5 s com todas.
     const fechamentoCaixa = (rotulo: string, query: Record<string, string>) => {
       casos.push({
-        nome: `Fechamento de caixa, ${rotulo}: ${DIAS} dias, uma loja`,
+        nome: `Fechamento de caixa, ${rotulo}: ${PERIODO} dias, uma loja`,
         rota: '/api/relatorios/fechamento-caixa',
         query: { ...periodo, lojaIds: lojas[0]!, ...query },
         limiteMs: LIMITE_UMA_LOJA_FECHAMENTO_CAIXA_MS,
       });
       if (LOJAS > 1)
         casos.push({
-          nome: `Fechamento de caixa, ${rotulo}: ${DIAS} dias, todas as ${LOJAS} lojas`,
+          nome: `Fechamento de caixa, ${rotulo}: ${PERIODO} dias, todas as ${LOJAS} lojas`,
           rota: '/api/relatorios/fechamento-caixa',
           query: { ...periodo, ...query },
         });
@@ -384,17 +397,17 @@ async function principal(): Promise<void> {
     fechamentoCaixa('pela diferença', { ordenar: 'diferenca:desc', tamanho: '50' });
     // REL-B5 (decisão 247): a Sangria/Reforço (a junção com a sessão pelo dia operacional e os quadros do relatório
     // inteiro na mesma ida) na primeira e na última página e só os cancelados. A meta: 1 s com uma loja e 5 s com todas.
-    const movimentosPorLoja = DIAS * SESSOES_DIA * 4 + DIAS;
+    const movimentosPorLoja = PERIODO * SESSOES_DIA * 4 + PERIODO;
     const sangriaReforco = (rotulo: string, query: (lojas: number) => Record<string, string>) => {
       casos.push({
-        nome: `Sangria/Reforço, ${rotulo}: ${DIAS} dias, uma loja`,
+        nome: `Sangria/Reforço, ${rotulo}: ${PERIODO} dias, uma loja`,
         rota: '/api/relatorios/sangria-reforco',
         query: { ...periodo, lojaIds: lojas[0]!, ...query(1) },
         limiteMs: LIMITE_UMA_LOJA_SANGRIA_REFORCO_MS,
       });
       if (LOJAS > 1)
         casos.push({
-          nome: `Sangria/Reforço, ${rotulo}: ${DIAS} dias, todas as ${LOJAS} lojas`,
+          nome: `Sangria/Reforço, ${rotulo}: ${PERIODO} dias, todas as ${LOJAS} lojas`,
           rota: '/api/relatorios/sangria-reforco',
           query: { ...periodo, ...query(LOJAS) },
         });
@@ -409,17 +422,37 @@ async function principal(): Promise<void> {
     // por forma com o `count(distinct venda)` e a taxa de cada pagamento, e o Total geral numa segunda ida), sem
     // paginação. A meta: 1 s com uma loja e 5 s com todas.
     casos.push({
-      nome: `Vendas por forma de pagamento: ${DIAS} dias, uma loja`,
+      nome: `Vendas por forma de pagamento: ${PERIODO} dias, uma loja`,
       rota: '/api/relatorios/vendas-forma-pagamento',
       query: { ...periodo, lojaIds: lojas[0]! },
       limiteMs: LIMITE_UMA_LOJA_FORMA_PAGAMENTO_MS,
     });
     if (LOJAS > 1)
       casos.push({
-        nome: `Vendas por forma de pagamento: ${DIAS} dias, todas as ${LOJAS} lojas`,
+        nome: `Vendas por forma de pagamento: ${PERIODO} dias, todas as ${LOJAS} lojas`,
         rota: '/api/relatorios/vendas-forma-pagamento',
         query: { ...periodo },
       });
+    // REL-B7 (decisão 249): a Evolução de vendas, Ano 1 × Ano 2 inteiros (o ano de `FIM` e o anterior), por hora (a
+    // hora local de cada venda no fuso da loja, a mais cara) e por dia (366 linhas). A meta: 1 s com uma loja e 5 s com
+    // todas. Com `--dias=730` a massa cobre os dois anos inteiros.
+    const evolucao = (rotulo: string, tipo: string) => {
+      const anos = { ano1: String(Number(FIM.slice(0, 4)) - 1), ano2: FIM.slice(0, 4), tipo };
+      casos.push({
+        nome: `Evolução de vendas, ${rotulo}: ${anos.ano1} × ${anos.ano2}, uma loja`,
+        rota: '/api/relatorios/evolucao-vendas',
+        query: { ...anos, lojaIds: lojas[0]! },
+        limiteMs: LIMITE_UMA_LOJA_EVOLUCAO_MS,
+      });
+      if (LOJAS > 1)
+        casos.push({
+          nome: `Evolução de vendas, ${rotulo}: ${anos.ano1} × ${anos.ano2}, todas as ${LOJAS} lojas`,
+          rota: '/api/relatorios/evolucao-vendas',
+          query: anos,
+        });
+    };
+    evolucao('por hora', 'hora');
+    evolucao('por dia', 'dia');
 
     const medidas = [];
     for (const caso of casos) {

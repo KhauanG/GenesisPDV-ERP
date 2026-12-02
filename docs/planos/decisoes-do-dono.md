@@ -596,3 +596,14 @@ uma por bloco, a partir da **D151**, como "padrão aplicado, até a confirmaçã
   maquininha gravado em cada pagamento na hora da venda (não o de hoje), arredondada pagamento a pagamento; a forma
   aparece com o **nome atual** (a renomeada depois aparece com o nome novo); sem paginação; o Excel sai sem a linha de
   Total geral (a planilha soma). README da API › decisão 248; README do ERP › decisão 103.
+- **D157 (padrão aplicado)** — Escolhas do REL-B7 (Evolução de vendas, ERP 16.10): o **gráfico de duas séries** é um
+  componente próprio, como o de barras (sem biblioteca nova), em linhas por dia e por semana e em colunas lado a lado por
+  mês e por hora; a tela abre no **mês atual** do ano passado × o atual, com a opção "Ano inteiro"; a **semana** é a
+  semana ISO inteira (segunda a domingo): no ano inteiro, as do ano ISO (os primeiros dias de janeiro podem ficar na
+  última semana do ano anterior e os últimos de dezembro na semana 1 do seguinte, então o total pode diferir do total do
+  ano; a nota avisa), e com um mês escolhido entram todas as semanas que tocam o mês, inteiras, sem deixar nenhum dia do
+  mês fora (a semana da virada do ano entra na ponta, como o Réveillon de 29 a 31/12/2025, da semana 1 de 2026; o total
+  pode passar do total do mês, nunca ficar abaixo); o **29/02**, o dia 31 de um mês de 30 e a semana 53 do ano de 52 semanas aparecem como
+  linha com "—" no ano em que não existem; **por hora**, a hora da venda no fuso de cada loja, a partir da hora de corte
+  do dia operacional; a tabela mostra o período todo, mesmo sem venda; a **variação** fica "—" quando o Ano 1 não tem
+  venda; sem paginação; o Excel sai sem a linha de totais. README da API › decisão 249; README do ERP › decisão 104.

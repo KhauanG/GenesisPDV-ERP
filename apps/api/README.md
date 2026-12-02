@@ -8792,6 +8792,78 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      inexistente e do período; sem loja, só as permitidas; o CSV com os mesmos números, só as lojas permitidas, 403 sem
      `relatorios.exportar` e sem o relatório, 422 da loja inexistente; o "só leitura"; e a forma renomeada pelo
      `PUT /formas-pagamento/:id` depois da venda, com o nome novo na tela e no arquivo.
+249. **Evolução de vendas, Ano 1 × Ano 2** (PR "Relatórios do dia a dia", REL-B7; ERP 16.10; D131, D10; as escolhas na
+     **D157**, padrão aplicado até a confirmação do dono). Sem migração, sem dependência nova e sem nada no caixa.
+     `GET /relatorios/evolucao-vendas` (`relatorios.evolucao_vendas`) em `src/relatorios/evolucao-vendas.ts`, sobre as
+     peças comuns da decisão 243.
+     - **shared** (`relatorios-vendas.ts`): `RELATORIO_EVOLUCAO_VENDAS`, `TIPOS_EVOLUCAO_VENDAS` (`dia`, `semana`, `mes`,
+       `hora`), `filtrosEvolucaoVendasSchema` (`ano1` e `ano2` obrigatórios entre 2000 e 2100; `mes` 1–12, vazio = "Ano
+       inteiro"; `tipo`, `dia` de padrão; as lojas, a loja de treino e o caixa com uma loja só, pelo
+       `regraCaixaComUmaLoja` agora exportado do `regrasFiltrosVendas`; sem o período comum, que aqui são os anos e o mês;
+       sem página), `MESES_CURTOS`, `DIAS_SEMANA_CURTOS`, a regra pura **`periodosEvolucao(f, corte)`** (as linhas, na
+       ordem, com o pedaço de cada ano) e `LinhaEvolucaoVendas`, `TotaisEvolucaoVendas` e `RespostaEvolucaoVendas`
+       (`itens`, `totais` e `horaCorte`).
+     - **As linhas** (`periodosEvolucao`): **dia** com mês = os dias 1 até o maior dos dois anos; **dia** no ano inteiro =
+       os 366 `dd/mm` de 01/01 a 31/12 (o 29/02 é uma linha própria); **semana** = a semana **ISO inteira** (segunda a
+       domingo): no ano inteiro, as do **ano ISO** de cada ano, a linha é o número (as do começo de janeiro que caem na
+       última semana do ano anterior ficam com ele, e as do fim de dezembro na semana 1 do seguinte também; o total
+       pode diferir do ano civil, e a nota avisa); com mês, **todas** as semanas que **tocam** o mês pelo calendário,
+       inteiras, e **nenhum dia do mês fica fora** (as das pontas trazem os dias do mês vizinho; o total pode passar do
+       total do mês, nunca ficar abaixo): a semana do ano ISO vizinho entra na ponta, na linha `00` em janeiro (a do
+       01/01 que é a 52 ou 53 do ano anterior) e na `53` em dezembro (a do 31/12 que é a semana 1 do seguinte; o ano
+       que a tem não tem a 53, porque a 53 sempre contém o 31/12), e o rótulo é o número ISO de cada ano ("01/53" em
+       dezembro de 2025 × 2026: o Réveillon de um contra o do outro); **mês** = os 12, ou o escolhido; **hora** = as 24
+       horas a partir da hora de corte em vigor (`horaDeCorte`: a da loja com uma loja, a da empresa com nenhuma ou
+       várias), cada uma com o período inteiro (o mês ou o ano). A resposta devolve essa hora de corte na `horaCorte`
+       em **todos** os tipos (só por hora ela muda as linhas). Cada
+       linha leva o intervalo de dias operacionais de cada ano; o ano em que a linha **não existe** (o 29/02 do ano não
+       bissexto, o dia 31 de um mês de 30, a semana 53 do ano de 52, a semana que não toca o mês naquele ano) fica
+       **nulo** (o "—" da tela), e o pedaço sem venda é `'0.00'`. Por dia, o dia da semana de cada ano (1 = segunda … 7
+       = domingo) vai junto. A tabela e o gráfico mostram o período todo, mesmo sem venda (o gráfico precisa da série
+       contínua).
+     - **A consulta** (`sqlEvolucaoVendas`, a mesma da tela e da exportação): as linhas entram como **um parâmetro
+       JSON** (`jsonb_to_recordset`, nada de SQL montado com texto); as vendas que contam (`VENDA_CONTA`, as lojas e o
+       caixa) são somadas uma vez por dia operacional (e pela hora local, no tipo hora) no intervalo de cada ano (o
+       `between` do dia operacional, com o índice), numa CTE `materialized`, e cada linha soma os dias do seu pedaço.
+       **Por hora**, a hora é a local de `finalizada_em` no fuso de **cada** loja (`lojas.fuso_horario`; a mesma
+       expressão do agrupado por Hora do Vendas geral), e o período continua pelo dia operacional: a V5 das 02:30 de
+       11/11 conta em 10/11 e cai na linha das 02h, depois da 23h.
+     - **As contas** (em `numeric`, `round(…, 2)::text`): o total = Σ `vendas.total`; **Variação %** = (Ano 2 − Ano 1) ÷
+       Ano 1 × 100, nula com o Ano 1 zero ou um dos lados nulo (a regra do `variacaoPct` do shared); **totais** = Σ das
+       linhas de cada ano (cada venda cai numa linha só, então é o total do período) e a variação deles, numa segunda
+       ida sobre a mesma consulta.
+     - **Exportação** (`provedorEvolucaoVendas`, `Relatorio_Evolucao_Vendas`, entidade `vendas`, localização "Relatórios ›
+       Evolução de vendas"): as linhas na ordem da tela, com o cabeçalho do período pelo tipo (Dia, Semana, Mês, Hora),
+       o **Dia da semana** só por dia ("seg / ter", "—" no dia que não existe), `Total <ano 1>`, `Total <ano 2>` e
+       Variação %; o nulo sai vazio; sem a linha de totais (a planilha soma). O `preparar` confere o escopo das lojas, o
+       caixa e a loja inexistente e lê a hora de corte de novo na tarefa. Sem coluna de custo ou lucro.
+     - **Desempenho** (`pnpm --filter api carga:relatorios-vendas --dias=730`, 2 anos de uma loja, 365.000 vendas,
+       PostgreSQL 16 local, pior de 3): por hora **407 ms**, por dia (366 linhas) **208 ms** (meta do bloco: 1 s com uma
+       loja; 5 s com todas). Sem índice novo. A carga ganhou o `PERIODO` (os outros relatórios medem os últimos 366 dias
+       mesmo com `--dias=730`, pelo limite da API).
+     - **Diferenças registradas** com o Nuvem3: a Variação % nova (a 16.10 já a marcava "Novo"); o gráfico em SVG próprio
+       no lugar do Highcharts; as Lojas em multisseleção e a loja de treino fora por padrão; o dia da semana dos dois
+       anos; a semana ISO.
+     Testes: `relatorios-vendas.spec.ts` (os filtros e as recusas; as linhas de cada tipo: o dia da semana de cada ano,
+     o 29/02 com o mês e no ano inteiro, as semanas ISO de 2025 × 2026 com a 53 só em 2026, as que tocam novembro, as
+     pontas de dezembro de 2025 × 2026 ("01/53") e de janeiro de 2026 × 2027 (a linha 00) e de 2027 × 2028 ("53/52"),
+     cada dia de cada mês de 2020 a 2030 numa semana só, os meses, as horas a partir do corte de 05:00 e de 06:00 e o corte inválido) e
+     `relatorio-evolucao-vendas.test.ts`, na massa comum, nos dados extras das formas de 16/11/2026
+     (`carregarExtrasFormas`) e nos **dados extras da Evolução** (`carregarExtrasEvolucao` em
+     `massa-relatorios-vendas.ts`, pelo push real na Loja Centro: 70,00 em 10/11/2025 e 5,00 em 29/02/2024; na Loja
+     Bairro, 40,00 em 31/12/2025; o push grava a auditoria da venda no mês de `finalizada_em`, e o teste cria antes as
+     três partições mensais antigas da
+     `auditoria`, como a tarefa `db:particoes`): a linha 10 de novembro com **70,00 × 86,00** e variação **22,86** (o
+     dia da semana seg / ter), o Ano 1 zero com a variação nula, os totais 70,00 × 148,00 (111,43) iguais aos cards do
+     Vendas geral de cada novembro; o ano inteiro de 2024 × 2025 com as 366 linhas e o 29/02 nulo no Ano 2; por hora, a
+     ordem a partir das 05h, a V5 na linha das 02h depois da 23h, a de 14h com −85,71, o corte de 06:00 da Loja Centro (e
+     o da empresa com duas lojas, e a `horaCorte` de 06:00 também por dia, semana e mês) e a hora da Loja Bairro em
+     Manaus; por semana, as semanas 44 a 49 com a 46 de 70,00 × 86,00 e a 49 nula em 2025, e dezembro de 2025 × 2026 na
+     Loja Bairro com o 31/12/2025 na linha "01/53" (40,00, o total do mês); por mês, novembro com tudo; todas as lojas com a de treino fora (e incluída, e só ela, e
+     escolhida); o caixa (e o 422 sem uma loja); 401, 403 sem o relatório e da loja de fora, 422 da inexistente, do ano
+     fora, sem ano, do mês e do tipo; sem loja, só as permitidas; o CSV por dia (com o dia da semana), por hora e com o
+     29/02 vazio, só as lojas permitidas, 403 sem `relatorios.exportar` e sem o relatório, 422 da loja inexistente e do
+     ano; e o "só leitura".
 
 ## O que ainda não foi feito (Fase 0)
 

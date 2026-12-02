@@ -907,6 +907,25 @@ com um uso real.
 - **Pronto:** `GET /api/relatorios/evolucao-vendas?ano1=2025&ano2=2026&mes=11&tipo=dia` devolve a linha 10 acima; a tela
   abre pelo menu com o gráfico; `carga:relatorios-vendas`: 2 anos por hora abaixo de **1 s**.
 - **Depende de:** REL-B1; REL-B6 (o `Graficos.tsx`).
+- [**Feito (REL-B7)** (README da API › decisão 249; README do ERP › decisão 104; ERP 16.10; D157, padrão aplicado até a
+  confirmação do dono): como descrito, com estes desvios e complementos. (1) **As linhas** saem da regra pura
+  `periodosEvolucao` do shared (testada sozinha) e entram na consulta como um parâmetro JSON (`jsonb_to_recordset`);
+  cada linha tem o intervalo de dias de cada ano, e o ano em que ela não existe fica **nulo** ("—"): o 29/02, o dia 31
+  de um mês de 30, a semana 53 do ano de 52 e a semana que não toca o mês. A tabela e o gráfico mostram o período todo,
+  com R$ 0,00 sem venda. (2) **A semana** é a ISO inteira (segunda a domingo); no ano inteiro, a do ano ISO (o total
+  pode diferir do ano civil; a nota avisa); com um mês, todas as semanas que tocam o mês, inteiras, sem deixar nenhum
+  dia do mês fora: a semana do ano ISO vizinho entra na ponta (a linha `00` em janeiro, a `53` em dezembro, com o
+  número ISO de cada ano no rótulo, como "01/53"); o total pode passar do do mês, nunca ficar abaixo (a nota avisa).
+  (3) **O `regraCaixaComUmaLoja`** saiu do `regrasFiltrosVendas` (a Evolução não tem o período comum). (4) **A
+  resposta** traz a `horaCorte` em todos os tipos (a nota por hora a mostra) e os `totais` (Σ das linhas e a variação).
+  (5) **O ERP** grava o "Ano inteiro" como `mes=ano` na URL (o campo de seleção com padrão não fica vazio) e tira o
+  mês antes da consulta e da exportação (`paraApi`); a tela abre no mês atual do ano passado × o atual; a Variação em
+  vermelho/verde. (6) **O Excel** tem o cabeçalho do período pelo tipo, o Dia da semana só por dia e o ano no
+  cabeçalho dos totais, sem a linha de totais. (7) **A massa:** os dados extras da Evolução (`carregarExtrasEvolucao`)
+  gravam pelo push real 70,00 em 10/11/2025 e 5,00 em 29/02/2024 (e 40,00 em 31/12/2025 na Loja Bairro, a ponta de
+  dezembro por semana); o push grava a auditoria da venda no mês dela, então o teste cria antes as três partições
+  antigas da `auditoria` (como a tarefa `db:particoes`). (8) **Carga:** com `--dias=730` (2 anos de uma loja), por hora 407 ms e por dia 208 ms (meta 1 s); os
+  outros casos medem os últimos 366 dias (`PERIODO`), pelo limite da API.]
 
 #### REL-B8 – Produtos x Clientes (ERP 16.11)
 - **Tamanho:** P · **Rigor:** completo (endpoint e exportação novos com escopo de loja e dado pessoal: o que cada cliente

@@ -4668,6 +4668,29 @@ tipo de estoque nem a variação, então o link de cada linha do produto abre a 
 | Tabela | Dia (ou semana/hora/mês), Dia da Semana, Total Ano 1, Total Ano 2, **Variação % (Novo)** |
 | Totais | total por ano e variação |
 
+> **[adiantado no PR Relatórios do dia a dia, D131/D10; REL-B7, README da API › decisão 249, README do ERP › decisão 104;
+> escolhas na D157, padrão aplicado até a confirmação do dono]** O total das **vendas finalizadas** (as canceladas
+> ficam fora) de dois anos, somando as lojas escolhidas. Filtros: **Ano 1** e **Ano 2** (o ano passado e o atual de
+> padrão; de 2000 a 2100), **Mês** (o atual de padrão, ou "Ano inteiro"), **Tipo** (Por dia, o padrão; Por semana; Por
+> mês; Por hora), Lojas (multisseleção; a de treino fora por padrão) e Caixa (só com uma loja). As linhas: **por dia**,
+> os dias do mês (ou os 366 dias do ano, com o **29/02 como linha própria**, "—" no ano não bissexto), pelo **dia
+> operacional** (D7: a venda das 02:30 de 11/11 conta em 10/11); **por semana**, a **semana ISO inteira** (segunda a
+> domingo: a semana 46 de 2025, 10 a 16/11, contra a 46 de 2026, 09 a 15/11; no ano inteiro, as semanas do ano ISO,
+> então os primeiros dias de janeiro podem ficar na última semana do ano anterior e os últimos de dezembro na semana 1
+> do seguinte, e o total pode diferir do total do ano), e com um mês **todas** as semanas que tocam o mês, inteiras,
+> sem deixar nenhum dia do mês fora (as das pontas trazem dias do mês vizinho e o total pode passar do do mês; a semana
+> da virada do ano entra na ponta, com o número dela: em dezembro de 2025 × 2026, a linha "01/53" é a semana 1 de 2026,
+> de 29/12/2025 a 04/01/2026, contra a 53 de 2026; a semana que não existe ou não toca o mês naquele ano fica "—");
+> **por mês**, os 12 meses (ou o escolhido); **por hora**, as 24 horas a partir da
+> **hora de corte** do dia operacional (a da loja com uma loja; a da empresa com várias), pela hora da venda **no fuso de
+> cada loja**, com o período (o mês ou o ano) pelo dia operacional. A tabela e o gráfico mostram o período todo, mesmo
+> sem venda (R$ 0,00). Colunas: o período, o **Dia da semana** (só por dia, dos dois anos: "seg / ter"), Total de cada
+> ano (com o ano no cabeçalho) e **Variação %** ((Ano 2 − Ano 1) ÷ Ano 1; "—" com o Ano 1 zero); a linha de totais e os
+> cards com o total de cada ano e a variação. O **gráfico** (SVG próprio, sem biblioteca nova, no lugar do Highcharts):
+> Ano 1 × Ano 2 em **linhas** por dia e por semana e em **colunas lado a lado** por mês e por hora, com a legenda; sai na
+> impressão e no PDF. Sem paginação (até 366 linhas). No Excel, as linhas na ordem da tela, sem a linha de totais.
+> **Diferenças com o Nuvem3:** a Variação %, o dia da semana dos dois anos e a semana ISO; as Lojas em multisseleção.
+
 ### 16.11 Produtos x Clientes
 
 **Rota**: `/relatorios/produtos-clientes` · **Permissão**: `relatorios.produtos_clientes`.

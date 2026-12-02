@@ -76,6 +76,17 @@ export function regrasFiltrosVendas(
   ctx: z.RefinementCtx,
 ): void {
   conferirPeriodo(v, ctx, MAXIMO_DIAS_RELATORIO_VENDAS);
+  regraCaixaComUmaLoja(v, ctx);
+}
+
+/**
+ * O caixa só com exatamente uma loja (o número se repete entre as lojas). Parte do `regrasFiltrosVendas`; sozinha no
+ * relatório sem o período comum (a Evolução, que tem os anos no lugar das datas; REL-B7).
+ */
+export function regraCaixaComUmaLoja(
+  v: { lojaIds?: string[] | undefined; numeroCaixa?: number | undefined },
+  ctx: z.RefinementCtx,
+): void {
   if (v.numeroCaixa !== undefined && v.lojaIds?.length !== 1)
     ctx.addIssue({
       code: 'custom',
@@ -993,4 +1004,293 @@ export interface RespostaVendasFormaPagamento {
   /** As formas, do maior total para o menor (o desempate é a descrição). */
   itens: LinhaVendaFormaPagamento[];
   totalGeral: TotalVendasFormaPagamento;
+}
+
+// ---------------------------------------------------------------- Evolução de vendas (ERP 16.10; REL-B7)
+
+/** Chave do relatório (rota `GET /relatorios/evolucao-vendas` e a da exportação, `…/exportar`). */
+export const RELATORIO_EVOLUCAO_VENDAS = 'evolucao-vendas';
+
+/**
+ * O "Tipo" (ERP 16.10): como as vendas dos dois anos se alinham numa linha — **dia** (o dia do mês com um mês escolhido;
+ * `dd/mm` no ano inteiro), **semana** (a semana ISO, de segunda a domingo), **mês** e **hora** (a hora local da venda).
+ */
+export const TIPOS_EVOLUCAO_VENDAS = ['dia', 'semana', 'mes', 'hora'] as const;
+export type TipoEvolucaoVendas = (typeof TIPOS_EVOLUCAO_VENDAS)[number];
+
+/** Os anos aceitos (folga larga para os dois lados; protege a conta das datas de um ano absurdo). */
+export const ANO_MINIMO_EVOLUCAO = 2000;
+export const ANO_MAXIMO_EVOLUCAO = 2100;
+
+/** Os meses (1 = janeiro) e os dias da semana (1 = segunda, ISO) como aparecem na tela e no arquivo. */
+export const MESES_CURTOS = [
+  'jan',
+  'fev',
+  'mar',
+  'abr',
+  'mai',
+  'jun',
+  'jul',
+  'ago',
+  'set',
+  'out',
+  'nov',
+  'dez',
+] as const;
+export const DIAS_SEMANA_CURTOS = ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'] as const;
+
+const anoEvolucao = (rotulo: string) =>
+  z.preprocess(
+    vazioIndefinido,
+    z.coerce
+      .number({ error: `Informe o ${rotulo}` })
+      .int(`${rotulo} inválido`)
+      .min(ANO_MINIMO_EVOLUCAO, `${rotulo} a partir de ${ANO_MINIMO_EVOLUCAO}`)
+      .max(ANO_MAXIMO_EVOLUCAO, `${rotulo} até ${ANO_MAXIMO_EVOLUCAO}`),
+  );
+
+/**
+ * Os filtros (ERP 16.10): `ano1` e `ano2` obrigatórios (2000–2100), o `mes` (1–12; vazio = "Ano inteiro"), o `tipo`
+ * (`dia` de padrão), as lojas, a loja de treino e o caixa (só com uma loja), os comuns sem o período: os anos e o mês
+ * são o período. Sem página: no máximo 366 linhas (o dia no ano inteiro), e a resposta vem inteira.
+ */
+export const filtrosEvolucaoVendasSchema = z
+  .object({
+    ano1: anoEvolucao('Ano 1'),
+    ano2: anoEvolucao('Ano 2'),
+    mes: z.preprocess(
+      vazioIndefinido,
+      z.coerce.number().int('Mês inválido').min(1, 'Mês inválido').max(12, 'Mês inválido').optional(),
+    ),
+    tipo: z.preprocess(vazioIndefinido, z.enum(TIPOS_EVOLUCAO_VENDAS).default('dia')),
+    ...camposLojasRelatorio,
+  })
+  .superRefine(regraCaixaComUmaLoja);
+export type FiltrosEvolucaoVendas = z.output<typeof filtrosEvolucaoVendasSchema>;
+
+/** O pedaço de um ano numa linha da Evolução: os dias operacionais (as pontas incluídas) e o dia da semana. */
+export interface IntervaloEvolucao {
+  /** `AAAA-MM-DD`. */
+  inicio: string;
+  fim: string;
+  /** Só por dia: 1 = segunda … 7 = domingo (ISO); nulo nos outros tipos. */
+  diaSemana: number | null;
+}
+
+/**
+ * Uma linha da Evolução antes da soma: a chave, o rótulo, a hora (só por hora) e o pedaço de cada ano. O ano em que a
+ * linha **não existe** fica nulo (o 29/02 do ano não bissexto, o dia 31 de um mês de 30, a semana 53 do ano de 52 ou a
+ * semana que não toca o mês escolhido naquele ano): a tela mostra "—", não zero.
+ */
+export interface PeriodoEvolucao {
+  /** A posição da linha (1, 2, …), a ordem da tela, do gráfico e do arquivo. */
+  ordem: number;
+  /**
+   * `MM-DD` (dia no ano inteiro), o dia do mês, a semana (com o mês, a posição: `00` e `53` nas pontas), o mês ou a
+   * hora, com 2 dígitos.
+   */
+  chave: string;
+  /** O que a tela mostra: `10/11`, `10`, `46` (ou `01/53` na ponta), `nov` ou `02h`. */
+  rotulo: string;
+  /** Só por hora: a hora local da venda (0–23); nulo nos outros tipos. */
+  hora: number | null;
+  ano1: IntervaloEvolucao | null;
+  ano2: IntervaloEvolucao | null;
+}
+
+const DIA_MS = 86_400_000;
+const dois = (n: number) => String(n).padStart(2, '0');
+/** O dia (UTC, sem hora) como `AAAA-MM-DD`. */
+const textoDia = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+const diaUtc = (ano: number, mes: number, dia: number) => Date.UTC(ano, mes - 1, dia);
+/** Dias do mês (fevereiro com 29 no ano bissexto). */
+const diasNoMes = (ano: number, mes: number) => new Date(Date.UTC(ano, mes, 0)).getUTCDate();
+/** 1 = segunda … 7 = domingo. */
+const diaSemanaIso = (ms: number) => ((new Date(ms).getUTCDay() + 6) % 7) + 1;
+/** A segunda-feira da semana ISO 1 do ano: a semana que contém o 04/01. */
+const segundaSemana1 = (ano: number) => {
+  const quatro = diaUtc(ano, 1, 4);
+  return quatro - (diaSemanaIso(quatro) - 1) * DIA_MS;
+};
+/** Semanas do ano ISO (52 ou 53): a do 28/12 é sempre a última. */
+const semanasNoAnoIso = (ano: number) =>
+  Math.floor((diaUtc(ano, 12, 28) - segundaSemana1(ano)) / (7 * DIA_MS)) + 1;
+
+/** O intervalo de um ano para o dia, o mês e a hora: o mês escolhido, ou o ano inteiro. */
+function periodoDoAno(ano: number, mes: number | undefined): IntervaloEvolucao {
+  return mes === undefined
+    ? { inicio: `${ano}-01-01`, fim: `${ano}-12-31`, diaSemana: null }
+    : {
+        inicio: `${ano}-${dois(mes)}-01`,
+        fim: `${ano}-${dois(mes)}-${dois(diasNoMes(ano, mes))}`,
+        diaSemana: null,
+      };
+}
+
+/** O dia `mes`/`dia` no ano, ou nulo quando ele não existe (29/02 do ano não bissexto, 31 de um mês de 30). */
+function diaDoAno(ano: number, mes: number, dia: number): IntervaloEvolucao | null {
+  if (dia > diasNoMes(ano, mes)) return null;
+  const ms = diaUtc(ano, mes, dia);
+  return { inicio: textoDia(ms), fim: textoDia(ms), diaSemana: diaSemanaIso(ms) };
+}
+
+/** A semana de um ano numa linha da Evolução: o pedaço e o número ISO dela (o do ano ISO a que ela pertence). */
+interface SemanaEvolucao {
+  intervalo: IntervaloEvolucao;
+  numero: number;
+}
+
+/**
+ * As semanas do ano, cada uma na sua linha (segunda a domingo, inteiras):
+ * - **no ano inteiro**, as semanas do **ano ISO** (1 a 52 ou 53): as do começo de janeiro que caem na última semana do
+ *   ano anterior ficam com ele, e as do fim de dezembro na semana 1 do seguinte também — o total é o do ano ISO;
+ * - **com o mês**, **todas** as semanas que tocam o mês pelo calendário (da semana do dia 1 à do último dia), inteiras:
+ *   as das pontas trazem dias do mês vizinho, e nenhum dia do mês fica fora. A semana do ano ISO vizinho entra na
+ *   ponta: em janeiro, a do 01/01 que é a última (52 ou 53) do ano anterior fica na linha 0, antes da semana 1; em
+ *   dezembro, a do 31/12 que é a semana 1 do ano seguinte fica na linha 53, depois da 52 (o ano que a tem não tem a
+ *   53: a 53 sempre contém o 31/12). A linha é a posição; o `numero` é o da semana ISO (o rótulo).
+ */
+function semanasDoAno(ano: number, mes: number | undefined): Map<number, SemanaEvolucao> {
+  const semanas = new Map<number, SemanaEvolucao>();
+  const intervalo = (inicio: number): IntervaloEvolucao => ({
+    inicio: textoDia(inicio),
+    fim: textoDia(inicio + 6 * DIA_MS),
+    diaSemana: null,
+  });
+  if (mes === undefined) {
+    const primeira = segundaSemana1(ano);
+    for (let s = 1; s <= semanasNoAnoIso(ano); s++)
+      semanas.set(s, { intervalo: intervalo(primeira + (s - 1) * 7 * DIA_MS), numero: s });
+    return semanas;
+  }
+  const dia1 = diaUtc(ano, mes, 1);
+  const ultimo = diaUtc(ano, mes, diasNoMes(ano, mes));
+  for (let inicio = dia1 - (diaSemanaIso(dia1) - 1) * DIA_MS; inicio <= ultimo; inicio += 7 * DIA_MS) {
+    // O ano ISO da semana é o da quinta-feira dela.
+    const anoIso = new Date(inicio + 3 * DIA_MS).getUTCFullYear();
+    const numero = Math.floor((inicio - segundaSemana1(anoIso)) / (7 * DIA_MS)) + 1;
+    const linha = anoIso < ano ? 0 : anoIso > ano ? semanasNoAnoIso(ano) + 1 : numero;
+    semanas.set(linha, { intervalo: intervalo(inicio), numero });
+  }
+  return semanas;
+}
+
+/**
+ * As linhas da Evolução (ERP 16.10; REL-B7), na ordem, com o pedaço de cada ano — a regra pura que a API usa para
+ * montar a consulta (e os testes, para conferir). `corte` é a hora de corte em vigor (`HH:MM`, D7): por hora, a
+ * primeira linha é a hora do corte.
+ * - **dia**: com mês, os dias 1 até o maior dos dois anos (o 29 de fevereiro no ano não bissexto fica nulo); no ano
+ *   inteiro, os 366 `dd/mm` de 01/01 a 31/12 (o 29/02 é uma linha própria, nula no ano não bissexto). O dia da semana
+ *   de cada ano vai junto.
+ * - **semana**: no ano inteiro, as semanas do ano ISO de cada ano (1–53; a linha é o número); com o mês, todas as que
+ *   tocam o mês pelo calendário, a do ano ISO vizinho nas pontas (a linha `00` em janeiro, a `53` em dezembro; o
+ *   rótulo é o número ISO, "01/53" quando os dois anos diferem). Cada ano tem a sua semana inteira (a semana que não
+ *   existe ou não toca o mês naquele ano fica nula).
+ * - **mes**: os 12 meses, ou o mês escolhido.
+ * - **hora**: as 24 horas a partir do corte, cada uma com o período inteiro (o mês ou o ano) dos dois anos.
+ */
+export function periodosEvolucao(
+  f: Pick<FiltrosEvolucaoVendas, 'ano1' | 'ano2' | 'mes' | 'tipo'>,
+  corte = '05:00',
+): PeriodoEvolucao[] {
+  const linhas: Omit<PeriodoEvolucao, 'ordem'>[] = [];
+  if (f.tipo === 'dia' && f.mes !== undefined) {
+    const mes = f.mes;
+    const ultimo = Math.max(diasNoMes(f.ano1, mes), diasNoMes(f.ano2, mes));
+    for (let d = 1; d <= ultimo; d++)
+      linhas.push({
+        chave: dois(d),
+        rotulo: dois(d),
+        hora: null,
+        ano1: diaDoAno(f.ano1, mes, d),
+        ano2: diaDoAno(f.ano2, mes, d),
+      });
+  } else if (f.tipo === 'dia') {
+    for (let mes = 1; mes <= 12; mes++)
+      for (let d = 1; d <= diasNoMes(2000, mes); d++)
+        linhas.push({
+          chave: `${dois(mes)}-${dois(d)}`,
+          rotulo: `${dois(d)}/${dois(mes)}`,
+          hora: null,
+          ano1: diaDoAno(f.ano1, mes, d),
+          ano2: diaDoAno(f.ano2, mes, d),
+        });
+  } else if (f.tipo === 'semana') {
+    const s1 = semanasDoAno(f.ano1, f.mes);
+    const s2 = semanasDoAno(f.ano2, f.mes);
+    const posicoes = [...new Set([...s1.keys(), ...s2.keys()])].sort((a, b) => a - b);
+    for (const s of posicoes) {
+      const a1 = s1.get(s);
+      const a2 = s2.get(s);
+      // O número ISO de cada ano: um só quando iguais; "01/53" quando a linha da ponta junta semanas de números
+      // diferentes (a semana 1 do ano seguinte de um × a 53 do outro).
+      const numeros = [...new Set([a1?.numero, a2?.numero].filter((n) => n !== undefined))];
+      linhas.push({
+        chave: dois(s),
+        rotulo: numeros.map(dois).join('/'),
+        hora: null,
+        ano1: a1?.intervalo ?? null,
+        ano2: a2?.intervalo ?? null,
+      });
+    }
+  } else if (f.tipo === 'mes') {
+    const meses = f.mes === undefined ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [f.mes];
+    for (const mes of meses)
+      linhas.push({
+        chave: dois(mes),
+        rotulo: MESES_CURTOS[mes - 1]!,
+        hora: null,
+        ano1: periodoDoAno(f.ano1, mes),
+        ano2: periodoDoAno(f.ano2, mes),
+      });
+  } else {
+    const inicio = Number(corte.slice(0, 2));
+    const primeira = Number.isInteger(inicio) && inicio >= 0 && inicio <= 23 ? inicio : 5;
+    for (let n = 0; n < 24; n++) {
+      const hora = (primeira + n) % 24;
+      linhas.push({
+        chave: dois(hora),
+        rotulo: `${dois(hora)}h`,
+        hora,
+        ano1: periodoDoAno(f.ano1, f.mes),
+        ano2: periodoDoAno(f.ano2, f.mes),
+      });
+    }
+  }
+  return linhas.map((l, i) => ({ ordem: i + 1, ...l }));
+}
+
+/**
+ * Uma linha da Evolução: o Σ `vendas.total` das vendas que contam no pedaço de cada ano (decimal em texto, 2 casas) e
+ * a variação. O total do ano em que a linha não existe (o 29/02 do ano não bissexto…) é nulo ("—"); o pedaço sem venda
+ * é `'0.00'`.
+ */
+export interface LinhaEvolucaoVendas {
+  chave: string;
+  rotulo: string;
+  /** Só por dia: o dia da semana de cada ano (1 = segunda … 7 = domingo, `DIAS_SEMANA_CURTOS`). */
+  diaSemanaAno1: number | null;
+  diaSemanaAno2: number | null;
+  totalAno1: string | null;
+  totalAno2: string | null;
+  /** (Ano 2 − Ano 1) ÷ Ano 1 × 100, com 2 casas; nula com o Ano 1 zero ou um dos dois nulo. */
+  variacao: string | null;
+}
+
+/** Os totais de cada ano (o Σ das linhas: cada venda cai numa linha só) e a variação entre eles. */
+export interface TotaisEvolucaoVendas {
+  totalAno1: string;
+  totalAno2: string;
+  variacao: string | null;
+}
+
+export interface RespostaEvolucaoVendas {
+  /** Todas as linhas do tipo, na ordem (com as de valor zero e as nulas: o gráfico e a tabela mostram o período todo). */
+  itens: LinhaEvolucaoVendas[];
+  totais: TotaisEvolucaoVendas;
+  /**
+   * A hora de corte em vigor (`HH:MM`; a da loja com uma loja, a da empresa com nenhuma ou várias), em todos os tipos;
+   * por hora, é a 1ª linha.
+   */
+  horaCorte: string;
 }

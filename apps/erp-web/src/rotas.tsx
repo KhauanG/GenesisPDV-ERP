@@ -43,6 +43,7 @@ import { ListaProdutos } from './paginas/produtos/ListaProdutos';
 import { FormularioRestricaoHorario, ListaRestricoesHorario } from './paginas/produtos/RestricoesHorario';
 import { EanDuplicado, ROTA_EAN_DUPLICADO } from './paginas/relatorios/EanDuplicado';
 import { EstoqueAtual, ROTA_ESTOQUE_ATUAL } from './paginas/relatorios/EstoqueAtual';
+import { EvolucaoVendas, ROTA_EVOLUCAO_VENDAS } from './paginas/relatorios/EvolucaoVendas';
 import { FechamentoCaixa, ROTA_FECHAMENTO_CAIXA } from './paginas/relatorios/FechamentoCaixa';
 import { HistoricoProdutos, ROTA_HISTORICO_PRODUTOS } from './paginas/relatorios/HistoricoProdutos';
 import { MovimentacaoEstoque, ROTA_MOVIMENTACAO_ESTOQUE } from './paginas/relatorios/MovimentacaoEstoque';
@@ -460,6 +461,14 @@ export const rotas: RouteObject[] = [
                 element: (
                   <ExigePermissao permissao="relatorios.vendas_forma_pagamento">
                     <VendasFormaPagamento />
+                  </ExigePermissao>
+                ),
+              },
+              {
+                path: ROTA_EVOLUCAO_VENDAS,
+                element: (
+                  <ExigePermissao permissao="relatorios.evolucao_vendas">
+                    <EvolucaoVendas />
                   </ExigePermissao>
                 ),
               },

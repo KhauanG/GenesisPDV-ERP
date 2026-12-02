@@ -342,7 +342,8 @@ export const MENU: GrupoMenu[] = [
       { ...rel('Financeiro', 'Fechamento de caixa', 'fechamento-caixa', 'Fase 5'), pronto: true },
       { ...rel('Financeiro', 'Sangria/Reforço', 'sangria-reforco', 'Fase 5'), pronto: true },
       rel('Vendas', 'Comissão', 'comissao', 'Fase 5'),
-      rel('Vendas', 'Evolução (gráfico)', 'evolucao-vendas', 'Fase 5'),
+      // REL-B7 (README do ERP › decisão 104): adiantado no PR "Relatórios do dia a dia" (D131, D10).
+      { ...rel('Vendas', 'Evolução (gráfico)', 'evolucao-vendas', 'Fase 5'), pronto: true },
       rel('Vendas', 'Produtos x Clientes', 'produtos-clientes', 'Fase 5'),
       rel('Vendas', 'Produtos x Vendedor', 'produtos-vendedor', 'Fase 5'),
       // REL-B3 (README do ERP › decisão 100): adiantado no PR "Relatórios do dia a dia" (D131, D10).

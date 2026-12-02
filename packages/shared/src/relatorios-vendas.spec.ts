@@ -9,6 +9,8 @@ import {
   consultaSangriaReforcoSchema,
   consultaVendasGeralSchema,
   custoProdutoRelatorio,
+  DIAS_SEMANA_CURTOS,
+  filtrosEvolucaoVendasSchema,
   filtrosFechamentoCaixaSchema,
   filtrosVendasComunsSchema,
   filtrosProdutosVendidosSchema,
@@ -23,7 +25,9 @@ import {
   ORDENACOES_FECHAMENTO_CAIXA,
   ORDENACOES_FECHAMENTO_CAIXA_CEGO,
   percentual,
+  periodosEvolucao,
   regrasFiltrosVendas,
+  RELATORIO_EVOLUCAO_VENDAS,
   RELATORIO_VENDAS_FORMA_PAGAMENTO,
   SUBTIPOS_SANGRIA_REFORCO,
   ticketMedio,
@@ -501,5 +505,211 @@ describe('Vendas por forma de pagamento (REL-B6)', () => {
     expect(
       filtrosVendasFormaPagamentoSchema.parse({ ...base, numeroCaixa: '2', lojaIds: id(1) }),
     ).toMatchObject({ numeroCaixa: 2, lojaIds: [id(1)] });
+  });
+});
+
+describe('Evolução de vendas (REL-B7)', () => {
+  const base = { ano1: '2025', ano2: '2026' };
+  const erros = (v: Record<string, unknown>) => {
+    const r = filtrosEvolucaoVendasSchema.safeParse(v);
+    return r.success ? {} : z.flattenError(r.error).fieldErrors;
+  };
+
+  it('os filtros: os dois anos obrigatórios, o mês vazio = ano inteiro, o tipo "dia" de padrão, sem página', () => {
+    expect(RELATORIO_EVOLUCAO_VENDAS).toBe('evolucao-vendas');
+    expect(filtrosEvolucaoVendasSchema.parse(base)).toEqual({
+      ano1: 2025,
+      ano2: 2026,
+      tipo: 'dia',
+      treino: 'excluir',
+    });
+    expect(
+      filtrosEvolucaoVendasSchema.parse({ ...base, mes: '11', tipo: 'hora', pagina: '2', dataInicial: 'x' }),
+    ).toEqual({ ano1: 2025, ano2: 2026, mes: 11, tipo: 'hora', treino: 'excluir' });
+    expect(filtrosEvolucaoVendasSchema.parse({ ...base, mes: '' }).mes).toBeUndefined();
+  });
+
+  it('as recusas: ano vazio ou fora de 2000–2100, mês fora de 1–12, tipo desconhecido, caixa sem uma loja', () => {
+    expect(erros({ ano2: '2026' }).ano1).toEqual(['Informe o Ano 1']);
+    expect(erros({ ano1: '2025', ano2: '' }).ano2).toEqual(['Informe o Ano 2']);
+    expect(erros({ ...base, ano1: '1999' }).ano1).toBeDefined();
+    expect(erros({ ...base, ano2: '2101' }).ano2).toBeDefined();
+    expect(erros({ ...base, ano1: '2025.5' }).ano1).toBeDefined();
+    expect(erros({ ...base, ano1: 'abc' }).ano1).toBeDefined();
+    expect(erros({ ...base, mes: '0' }).mes).toBeDefined();
+    expect(erros({ ...base, mes: '13' }).mes).toBeDefined();
+    expect(erros({ ...base, tipo: 'ano' }).tipo).toBeDefined();
+    expect(erros({ ...base, numeroCaixa: '2' }).numeroCaixa).toBeDefined();
+    expect(erros({ ...base, numeroCaixa: '2', lojaIds: `${id(1)},${id(2)}` }).numeroCaixa).toBeDefined();
+    expect(filtrosEvolucaoVendasSchema.parse({ ...base, numeroCaixa: '2', lojaIds: id(1) })).toMatchObject({
+      numeroCaixa: 2,
+      lojaIds: [id(1)],
+    });
+  });
+
+  it('por dia com mês: os dias do mês, com o dia da semana de cada ano (10/11/2025 seg, 10/11/2026 ter)', () => {
+    const p = periodosEvolucao({ ano1: 2025, ano2: 2026, mes: 11, tipo: 'dia' });
+    expect(p).toHaveLength(30);
+    expect(p[9]).toEqual({
+      ordem: 10,
+      chave: '10',
+      rotulo: '10',
+      hora: null,
+      ano1: { inicio: '2025-11-10', fim: '2025-11-10', diaSemana: 1 },
+      ano2: { inicio: '2026-11-10', fim: '2026-11-10', diaSemana: 2 },
+    });
+    expect(DIAS_SEMANA_CURTOS[0]).toBe('seg');
+    expect(DIAS_SEMANA_CURTOS[6]).toBe('dom');
+  });
+
+  it('por dia: o 29/02 é linha própria, nula no ano não bissexto (com o mês e no ano inteiro)', () => {
+    const fev = periodosEvolucao({ ano1: 2024, ano2: 2025, mes: 2, tipo: 'dia' });
+    expect(fev).toHaveLength(29);
+    expect(fev[28]).toMatchObject({ chave: '29', ano1: { inicio: '2024-02-29', diaSemana: 4 }, ano2: null });
+    const ano = periodosEvolucao({ ano1: 2024, ano2: 2025, tipo: 'dia' });
+    expect(ano).toHaveLength(366);
+    expect(ano[0]).toMatchObject({ chave: '01-01', rotulo: '01/01' });
+    expect(ano[59]).toMatchObject({ chave: '02-29', rotulo: '29/02', ano2: null });
+    expect(ano[59]!.ano1).toEqual({ inicio: '2024-02-29', fim: '2024-02-29', diaSemana: 4 });
+    expect(ano[365]).toMatchObject({ ordem: 366, chave: '12-31', ano2: { inicio: '2025-12-31' } });
+    // Dois anos sem 29/02: a linha existe e fica nula nos dois.
+    expect(periodosEvolucao({ ano1: 2025, ano2: 2026, tipo: 'dia' })[59]).toMatchObject({
+      ano1: null,
+      ano2: null,
+    });
+    // Fevereiro de dois anos não bissextos: 28 linhas.
+    expect(periodosEvolucao({ ano1: 2025, ano2: 2026, mes: 2, tipo: 'dia' })).toHaveLength(28);
+  });
+
+  it('por semana: as semanas ISO inteiras (segunda a domingo) de cada ano; a 53 só no ano que a tem', () => {
+    const ano = periodosEvolucao({ ano1: 2025, ano2: 2026, tipo: 'semana' });
+    expect(ano).toHaveLength(53);
+    // A semana 1 de 2025 começa em 30/12/2024, e a de 2026 em 29/12/2025 (os dias do fim de 2025 ficam em 2026).
+    expect(ano[0]).toMatchObject({
+      chave: '01',
+      ano1: { inicio: '2024-12-30', fim: '2025-01-05' },
+      ano2: { inicio: '2025-12-29', fim: '2026-01-04' },
+    });
+    expect(ano[45]).toMatchObject({
+      chave: '46',
+      rotulo: '46',
+      ano1: { inicio: '2025-11-10', fim: '2025-11-16', diaSemana: null },
+      ano2: { inicio: '2026-11-09', fim: '2026-11-15' },
+    });
+    expect(ano[52]).toMatchObject({
+      chave: '53',
+      ano1: null,
+      ano2: { inicio: '2026-12-28', fim: '2027-01-03' },
+    });
+    // Com o mês: as semanas que tocam novembro em cada ano (2025: 44 a 48; 2026: 44 a 49).
+    const nov = periodosEvolucao({ ano1: 2025, ano2: 2026, mes: 11, tipo: 'semana' });
+    expect(nov.map((l) => l.chave)).toEqual(['44', '45', '46', '47', '48', '49']);
+    expect(nov[0]).toMatchObject({
+      ano1: { inicio: '2025-10-27', fim: '2025-11-02' },
+      ano2: { inicio: '2026-10-26', fim: '2026-11-01' },
+    });
+    expect(nov[5]).toMatchObject({ ano1: null, ano2: { inicio: '2026-11-30', fim: '2026-12-06' } });
+    expect(nov.map((l) => l.rotulo)).toEqual(['44', '45', '46', '47', '48', '49']);
+  });
+
+  it('por semana com o mês: a semana do ano ISO vizinho entra na ponta, e nenhum dia do mês fica fora', () => {
+    // Dezembro de 2025 × 2026: 29 a 31/12/2025 são da semana 1 de 2026 (29/12/2025 a 04/01/2026), na linha 53, junto
+    // da semana 53 de 2026 (28/12/2026 a 03/01/2027): o Réveillon de um ano contra o do outro.
+    const dez = periodosEvolucao({ ano1: 2025, ano2: 2026, mes: 12, tipo: 'semana' });
+    expect(dez.map((l) => l.chave)).toEqual(['49', '50', '51', '52', '53']);
+    expect(dez.map((l) => l.rotulo)).toEqual(['49', '50', '51', '52', '01/53']);
+    expect(dez[0]).toMatchObject({
+      ano1: { inicio: '2025-12-01', fim: '2025-12-07' },
+      ano2: { inicio: '2026-11-30', fim: '2026-12-06' },
+    });
+    expect(dez[4]).toMatchObject({
+      ano1: { inicio: '2025-12-29', fim: '2026-01-04' },
+      ano2: { inicio: '2026-12-28', fim: '2027-01-03' },
+    });
+    // Janeiro de 2026 × 2027: 01 a 03/01/2027 são da semana 53 de 2026, na linha 00, antes da semana 1 (nula em 2026,
+    // cujo 01/01 já está na semana 1); a semana 5 de 2026 (26/01 a 01/02) toca janeiro, a de 2027 (01 a 07/02) não.
+    const jan = periodosEvolucao({ ano1: 2026, ano2: 2027, mes: 1, tipo: 'semana' });
+    expect(jan.map((l) => l.chave)).toEqual(['00', '01', '02', '03', '04', '05']);
+    expect(jan.map((l) => l.rotulo)).toEqual(['53', '01', '02', '03', '04', '05']);
+    expect(jan[0]).toMatchObject({ ano1: null, ano2: { inicio: '2026-12-28', fim: '2027-01-03' } });
+    expect(jan[1]).toMatchObject({
+      ano1: { inicio: '2025-12-29', fim: '2026-01-04' },
+      ano2: { inicio: '2027-01-04', fim: '2027-01-10' },
+    });
+    expect(jan[5]).toMatchObject({ ano1: { inicio: '2026-01-26', fim: '2026-02-01' }, ano2: null });
+    // Janeiro de 2027 × 2028: as duas pontas de números diferentes (53 de 2026 × 52 de 2027, que tem o 01 e 02/01/2028).
+    expect(periodosEvolucao({ ano1: 2027, ano2: 2028, mes: 1, tipo: 'semana' })[0]).toMatchObject({
+      chave: '00',
+      rotulo: '53/52',
+      ano1: { inicio: '2026-12-28' },
+      ano2: { inicio: '2027-12-27', fim: '2028-01-02' },
+    });
+    // Todo dia de todo mês cai em exatamente uma semana de cada ano (2020 a 2030).
+    for (let ano = 2020; ano <= 2030; ano++)
+      for (let mes = 1; mes <= 12; mes++) {
+        const linhas = periodosEvolucao({ ano1: ano, ano2: ano, mes, tipo: 'semana' });
+        const ultimo = new Date(Date.UTC(ano, mes, 0)).getUTCDate();
+        for (let d = 1; d <= ultimo; d++) {
+          const dia = `${ano}-${String(mes).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+          const cobrem = linhas.filter((l) => l.ano1 !== null && l.ano1.inicio <= dia && dia <= l.ano1.fim);
+          expect(cobrem, dia).toHaveLength(1);
+        }
+      }
+  });
+
+  it('por mês: os 12 meses (ou o escolhido), cada um com o mês inteiro de cada ano', () => {
+    const ano = periodosEvolucao({ ano1: 2024, ano2: 2025, tipo: 'mes' });
+    expect(ano.map((l) => l.rotulo)).toEqual([
+      'jan',
+      'fev',
+      'mar',
+      'abr',
+      'mai',
+      'jun',
+      'jul',
+      'ago',
+      'set',
+      'out',
+      'nov',
+      'dez',
+    ]);
+    expect(ano[1]).toMatchObject({
+      chave: '02',
+      ano1: { inicio: '2024-02-01', fim: '2024-02-29' },
+      ano2: { inicio: '2025-02-01', fim: '2025-02-28' },
+    });
+    expect(periodosEvolucao({ ano1: 2025, ano2: 2026, mes: 11, tipo: 'mes' })).toEqual([
+      {
+        ordem: 1,
+        chave: '11',
+        rotulo: 'nov',
+        hora: null,
+        ano1: { inicio: '2025-11-01', fim: '2025-11-30', diaSemana: null },
+        ano2: { inicio: '2026-11-01', fim: '2026-11-30', diaSemana: null },
+      },
+    ]);
+  });
+
+  it('por hora: as 24 horas a partir do corte (05:00 de padrão, 06:00), cada uma com o período inteiro', () => {
+    const padrao = periodosEvolucao({ ano1: 2025, ano2: 2026, mes: 11, tipo: 'hora' });
+    expect(padrao.map((l) => l.chave)).toEqual([
+      ...['05', '06', '07', '08', '09', '10', '11', '12', '13', '14', '15', '16'],
+      ...['17', '18', '19', '20', '21', '22', '23', '00', '01', '02', '03', '04'],
+    ]);
+    // A V5 (02:30) cai na hora 02, depois da 23.
+    expect(padrao.findIndex((l) => l.chave === '02')).toBeGreaterThan(
+      padrao.findIndex((l) => l.chave === '23'),
+    );
+    expect(padrao[0]).toMatchObject({
+      rotulo: '05h',
+      hora: 5,
+      ano1: { inicio: '2025-11-01', fim: '2025-11-30' },
+      ano2: { inicio: '2026-11-01', fim: '2026-11-30' },
+    });
+    const seis = periodosEvolucao({ ano1: 2025, ano2: 2026, tipo: 'hora' }, '06:00');
+    expect(seis[0]).toMatchObject({ chave: '06', ano1: { inicio: '2025-01-01', fim: '2025-12-31' } });
+    expect(seis[23]).toMatchObject({ chave: '05', hora: 5 });
+    // Um corte inválido volta ao padrão (05:00), como o `horaDeCorte` da API.
+    expect(periodosEvolucao({ ano1: 2025, ano2: 2026, tipo: 'hora' }, 'xx')[0]!.chave).toBe('05');
   });
 });

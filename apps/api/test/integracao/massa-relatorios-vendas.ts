@@ -599,9 +599,9 @@ export async function carregarExtrasVendas(
     kit_componente_id: posicao(componente),
   });
   const c = m.pontos.centro;
-  const gravar = async (d: DadosVenda) => {
-    const v = m.venda(c, d);
-    await m.aplicar(c, 'venda.finalizada', v.payload);
+  const gravar = async (d: DadosVenda, p = c) => {
+    const v = m.venda(p, d);
+    await m.aplicar(p, 'venda.finalizada', v.payload);
     return v.venda;
   };
   // Horas de Brasília (UTC−3): 05:30 = 08:30Z.
@@ -1235,9 +1235,9 @@ export interface ExtrasFormas {
  */
 export async function carregarExtrasFormas(emp: EmpresaTeste, m: MassaVendas): Promise<ExtrasFormas> {
   const c = m.pontos.centro;
-  const gravar = async (d: DadosVenda) => {
-    const v = m.venda(c, d);
-    await m.aplicar(c, 'venda.finalizada', v.payload);
+  const gravar = async (d: DadosVenda, p = c) => {
+    const v = m.venda(p, d);
+    await m.aplicar(p, 'venda.finalizada', v.payload);
     return v.venda;
   };
   // Horas de Brasília (UTC−3): 10:00 = 13:00Z.
@@ -1270,4 +1270,82 @@ export async function carregarExtrasFormas(emp: EmpresaTeste, m: MassaVendas): P
     { status: 'aprovado', tipo: 'dinheiro' },
   ]);
   return { vendas: { pixRecusado, debito1, debito2 } };
+}
+
+/** O dia de 2025 da Evolução (REL-B7): o mesmo 10/11 da massa comum, um ano antes. */
+export const DIA_EVOLUCAO_ANO_ANTERIOR = '2025-11-10';
+/** O 29/02 do ano bissexto da Evolução (REL-B7). */
+export const DIA_EVOLUCAO_BISSEXTO = '2024-02-29';
+/** O 31/12 da Evolução (REL-B7): da semana 1 de 2026 (29/12/2025 a 04/01/2026), a ponta de dezembro por semana. */
+export const DIA_EVOLUCAO_REVEILLON = '2025-12-31';
+
+export interface ExtrasEvolucao {
+  vendas: {
+    /** 7 Gelos = 70,00 às 14:00 de 10/11/2025 (hora de Brasília), na Loja Centro; dinheiro. */
+    anoAnterior: VendaMassa;
+    /** 1 Lata = 5,00 às 12:00 de 29/02/2024, na Loja Centro; dinheiro. */
+    bissexto: VendaMassa;
+    /** 4 Gelos = 40,00 às 20:00 de 31/12/2025, na Loja Bairro; dinheiro. */
+    reveillon: VendaMassa;
+  };
+}
+
+/**
+ * Os dados extras da Evolução de vendas (REL-B7; a regra dos dados extras da massa): na Loja Centro, uma venda de
+ * **70,00 em 10/11/2025** (o mesmo dia da massa comum, um ano antes: 70,00 × 86,00, variação 22,86) e uma de **5,00 em
+ * 29/02/2024** (a linha do 29/02 no ano inteiro de 2024 × 2025), e, na Loja Bairro, uma de **40,00 em 31/12/2025** (o
+ * Réveillon na semana 1 de 2026, por semana em dezembro), pelo push real no caixa da massa (o terminal aceita a venda
+ * de um dia operacional antigo na sessão aberta). Ficam em outros anos (e a de 31/12 fora da Loja Centro): não mudam
+ * os números de 2026 nem os da Loja Centro.
+ *
+ * O push grava a auditoria da venda no mês de `finalizada_em`, e a tabela `auditoria` é particionada por mês (MD 3.1.7)
+ * com as partições de 3 meses antes até 12 depois do provisionamento: as dos três meses antigos são criadas antes,
+ * como a tarefa mensal `db:particoes` faria (a estrutura do banco de teste, não dado de venda).
+ */
+export async function carregarExtrasEvolucao(emp: EmpresaTeste, m: MassaVendas): Promise<ExtrasEvolucao> {
+  for (const [nome, de, ate] of [
+    ['auditoria_2024_02', '2024-02-01', '2024-03-01'],
+    ['auditoria_2025_11', '2025-11-01', '2025-12-01'],
+    ['auditoria_2025_12', '2025-12-01', '2026-01-01'],
+  ] as const) {
+    const [{ existe }] = (await consultar<{ existe: boolean }>(
+      emp.nomeBanco,
+      'select to_regclass($1) is not null as existe',
+      [nome],
+    )) as [{ existe: boolean }];
+    if (!existe)
+      await consultar(
+        emp.nomeBanco,
+        `create table ${nome} partition of auditoria for values from ('${de} 00:00:00+00') to ('${ate} 00:00:00+00')`,
+      );
+  }
+  const c = m.pontos.centro;
+  const gravar = async (d: DadosVenda, p = c) => {
+    const v = m.venda(p, d);
+    await m.aplicar(p, 'venda.finalizada', v.payload);
+    return v.venda;
+  };
+  // Horas de Brasília (UTC−3): 14:00 = 17:00Z.
+  const anoAnterior = await gravar({
+    dia: DIA_EVOLUCAO_ANO_ANTERIOR,
+    finalizadaEm: '2025-11-10T17:00:00.000Z',
+    itens: [{ produto: m.produtos.gelo, quantidade: 7, preco: '10.00' }],
+    pagamentos: [{ forma: m.formas.dinheiro, tipo: 'dinheiro', valor: '70.00' }],
+  });
+  const bissexto = await gravar({
+    dia: DIA_EVOLUCAO_BISSEXTO,
+    finalizadaEm: '2024-02-29T15:00:00.000Z',
+    itens: [{ produto: m.produtos.lata, quantidade: 1, preco: '5.00' }],
+    pagamentos: [{ forma: m.formas.dinheiro, tipo: 'dinheiro', valor: '5.00' }],
+  });
+  const reveillon = await gravar(
+    {
+      dia: DIA_EVOLUCAO_REVEILLON,
+      finalizadaEm: '2025-12-31T23:00:00.000Z',
+      itens: [{ produto: m.produtos.gelo, quantidade: 4, preco: '10.00' }],
+      pagamentos: [{ forma: m.formas.dinheiro, tipo: 'dinheiro', valor: '40.00' }],
+    },
+    m.pontos.bairro,
+  );
+  return { vendas: { anoAnterior, bissexto, reveillon } };
 }

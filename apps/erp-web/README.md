@@ -1906,8 +1906,9 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
       **Acessibilidade:** `role="img"` com o `aria-label` do resumo (o título e cada barra com o valor) e o `<title>` em
       cada barra (o valor ao passar o mouse). Recebe os valores em **texto decimal** e só converte para `number` para
       desenhar (nunca para somar). Sem barras, não desenha nada (a tabela diz "Nenhum dado"). A tabela com os números
-      fica sempre embaixo, no `<Relatorio>`. O `GraficoSeries` (duas séries) entra no REL-B7, no mesmo arquivo; se um dia
-      precisar de zoom ou legenda interativa, o `@mantine/charts` entra por cima do mesmo contrato.
+      fica sempre embaixo, no `<Relatorio>`. O `GraficoSeries` (duas séries) entrou no REL-B7, no mesmo arquivo
+      (decisão 104); se um dia precisar de zoom ou legenda interativa, o `@mantine/charts` entra por cima do mesmo
+      contrato.
     - **A tela** `paginas/relatorios/VendasFormaPagamento.tsx` (`ROTA_VENDAS_FORMA_PAGAMENTO`), na casca `<Relatorio>`,
       com a rota em `ExigePermissao permissao="relatorios.vendas_forma_pagamento"` e o item do menu (Relatórios › Vendas
       › Por forma de pagamento) com `pronto: true`. **Filtros:** os comuns do `useFiltrosVendas` (período, lojas, caixa
@@ -1924,6 +1925,43 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     acessível, a tabela com a linha de Total geral, os cards e a nota; os filtros padrão na URL e na consulta, sem
     página; as lojas e o caixa da URL; o vazio sem gráfico, o erro; o Exportar pela rota do relatório; sem
     `relatorios.exportar`, sem o botão).
+104. **O gráfico de séries próprio e a tela Evolução de vendas** (PR "Relatórios do dia a dia", REL-B7; ERP 16.10; README
+    da API › decisão 249; as escolhas na **D157**, padrão aplicado até a confirmação do dono).
+    - **`GraficoSeries`** em `componentes/relatorio/Graficos.tsx` (o mesmo padrão do `GraficoBarras` da decisão 103: SVG
+      próprio, **sem biblioteca nova**, `viewBox` com `width="100%"`, as cores do tema pelas variáveis CSS do Mantine e o
+      `print-color-adjust: exact`): duas (ou mais) séries por categoria, em **linhas** (um trecho por sequência de
+      valores; o **nulo interrompe a linha**, e cada valor tem o seu ponto) ou em **colunas lado a lado** (a coluna do
+      nulo falta; o valor negativo desce do zero), com a **legenda** no topo (o quadrado na cor e o nome: `CORES_SERIES`,
+      o laranja para a 1ª série e a cor principal para a 2ª), o eixo dos valores à esquerda com os marcos "redondos" do
+      `marcosEixo` e as categorias embaixo (até 12 rótulos; com mais categorias, um a cada tantos, os outros no
+      `<title>`). **Acessibilidade:** `role="img"` com o `aria-label` do título, das séries e, até 31 categorias, de cada
+      categoria com os valores ("10 R$ 70,00 / R$ 86,00"; "—" no nulo); acima, só o resumo ("366 pontos de 01/01 a
+      31/12"); o `<title>` em cada ponto e em cada coluna ("10 · 2025: R$ 70,00"). Recebe os valores em texto decimal e
+      só converte para desenhar.
+    - **A tela** `paginas/relatorios/EvolucaoVendas.tsx` (`ROTA_EVOLUCAO_VENDAS`), na casca `<Relatorio>`, com a rota em
+      `ExigePermissao permissao="relatorios.evolucao_vendas"` e o item do menu (Relatórios › Vendas › Evolução (gráfico))
+      com `pronto: true`. **Filtros:** Ano 1 e Ano 2 (o ano passado e o atual do dia operacional de padrão), Mês (o mês
+      atual de padrão, ou **"Ano inteiro"**: como o campo de seleção com padrão não fica vazio, a escolha tem o valor
+      `ano` na URL, e o `paraApi` tira o mês antes da consulta e da exportação), Tipo (Por dia, padrão; Por semana; Por
+      mês; Por hora) e os comuns do `useFiltrosVendas` sem o período (lojas, caixa com uma loja só e a loja de treino).
+      **Gráfico** (o `grafico` da casca): Ano 1 × Ano 2 nas **linhas** por dia e por semana e nas **colunas lado a lado**
+      por mês e por hora. **Colunas:** o período (o cabeçalho pelo tipo: Dia, Semana, Mês, Hora), o **Dia da semana** só
+      por dia ("seg / ter", "—" no dia que não existe), `Total <ano 1>`, `Total <ano 2>` (os anos aplicados, da URL ou do
+      padrão; "—" na linha que não existe naquele ano) e a **Variação %** (vermelho quando caiu, verde quando subiu; "—"
+      com o Ano 1 zero); a **linha de totais** no rodapé. **Cards:** o total de cada ano e a variação. **Sem
+      paginação** (até 366 linhas). **Nota** pelo tipo (`notaEvolucaoVendas`): o que entra, a variação e o "—", e a
+      regra do tipo (o dia operacional; a semana ISO inteira: no ano inteiro, o total pode diferir do total do ano,
+      porque os primeiros dias de janeiro podem ficar no ano anterior e os últimos de dezembro no seguinte; com o mês,
+      nenhum dia dele fica fora, as pontas trazem dias do mês vizinho, e a semana da virada do ano entra na ponta, como
+      "01/53"; a hora no fuso de cada loja a partir da hora de corte em vigor, que a resposta traz). Exportação pela API
+      (decisão 249).
+    Testes: `Graficos.test.tsx` (o `GraficoSeries` sem categorias, em colunas lado a lado com a legenda, o `<title>`, o
+    `aria-label` e a coluna do nulo faltando, em linhas com o nulo interrompendo a linha, com 366 categorias até 12
+    rótulos e o resumo curto, o valor negativo descendo do zero e tudo nulo só com o eixo, sem coluna, ponto ou NaN) e `EvolucaoVendas.test.tsx` (por dia, a tabela com o
+    dia da semana, os totais, os cards e o gráfico em linhas com a legenda dos anos; por mês com os anos da URL, sem o
+    dia da semana e em colunas; o 29/02 com "—"; por hora, a nota com o corte; os filtros padrão na consulta, sem
+    página; o "Ano inteiro" sem o mês, os anos, o tipo, as lojas e o caixa da URL; o erro; o Exportar sem o mês; sem
+    `relatorios.exportar`, sem o botão; a nota de cada tipo, com a da semana no ano inteiro e com o mês).
 
 ## O que ainda não foi feito (Fase 0)
 
