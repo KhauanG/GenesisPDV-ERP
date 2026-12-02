@@ -796,6 +796,20 @@ com um uso real.
   - ERP: resumo, filtro de tipo e de situação na URL, link condicionado.
 - **Pronto:** `GET /api/relatorios/sangria-reforco` devolve o resumo acima; a tela abre pelo menu; o Excel confere.
 - **Depende de:** REL-B1; REL-Q4 (ou a ★).
+- [**Feito (REL-B5)** (README da API › decisão 247; README do ERP › decisão 102; ERP 16.8; a REL-Q4 na ★(A) até a
+  resposta, D149; D155, padrão aplicado até a confirmação do dono): como descrito, com estes desvios e complementos.
+  (1) **O contrato** ganhou `GRUPO_SUBTIPO_SANGRIA_REFORCO` (o grupo de cada subtipo) e a regra do subtipo dentro do
+  tipo escolhido (a abertura com Tipo Sangria é 422; na tela, o Subtipo mostra só os do Tipo); a situação usa os
+  valores de `SITUACOES_MOVIMENTO_CAIXA`, na ordem da 16.8 (Todos primeiro). (2) **A linha** traz também o grupo, o dia operacional, o fuso da loja (a Data/Hora e a do
+  cancelamento na hora da loja) e o motivo do cancelamento (na tela, na dica do "Sim"; no Excel, numa coluna). (3) **Sem
+  linha de totais e sem ordenação**: os quadros fazem o papel dos totais, e a lista sai pela data e hora. (4) **O Excel**
+  tem a coluna Sangria/Reforço antes do Tipo (para a planilha somar cada grupo) e o dia operacional. (5) **O link** vai ao
+  movimento em `/vendas/sangrias/:id` ou `/vendas/reforcos/:id` (a tela de lá tem o comprovante, com
+  `movimentos_caixa.imprimir`). (6) **Os dados extras** ficam em 15/11/2026 (`carregarExtrasMovimentos`, num caixa novo
+  de cada loja, com a venda cancelada para o estorno e a sangria do fechamento às 02:30 de 16/11), mais a sangria de
+  40,00 na Loja Bairro e o reforço de 15,00 na loja de treino; a abertura de 150,00 da fixture da massa comum aparece em
+  10/11. (7) **Carga:** a massa de carga ganhou os movimentos de cada sessão (3.285 em 1 ano de uma loja); primeira
+  página 17 ms, última 18 ms (meta de 1 s).]
 
 #### REL-B6 – Vendas por forma de pagamento, com o gráfico de barras (ERP 16.16)
 - **Tamanho:** M · **Rigor:** completo (dinheiro, taxa estimada, percentuais; o primeiro gráfico)

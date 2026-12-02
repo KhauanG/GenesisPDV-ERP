@@ -1872,6 +1872,26 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     `fechamentos_caixa.ver`, sem as colunas, os quadros, o link e as ordenações do esperado, com a nota do fechamento
     cego; o link ordenado pela diferença sem a permissão consultado pela data; a nota das sessões sem fechamento; os filtros na URL e na consulta; o vazio, o erro e o Exportar pela rota do
     relatório) e o `<Diferenca>` com e sem `absoluto`.
+102. **A tela Sangria/Reforço** (PR "Relatórios do dia a dia", REL-B5; ERP 16.8; README da API › decisão 247; a
+    REL-Q4 na recomendada ★(A), padrão até a confirmação do dono; as escolhas na **D155**, padrão aplicado até a
+    confirmação do dono). `paginas/relatorios/SangriaReforco.tsx` (`ROTA_SANGRIA_REFORCO`), na casca `<Relatorio>`, com a
+    rota em `ExigePermissao permissao="relatorios.sangria_reforco"` e o item do menu (Relatórios › Financeiro) com
+    `pronto: true`. **Filtros:** os comuns do `useFiltrosVendas` (período, lojas, caixa com uma loja só, Operador com
+    `usuarios.ver`, decisão 96, e a loja de treino no fim), **Tipo** (Todos de padrão, Sangria, Reforço), **Subtipo**
+    (Abertura, Reforço, Sangria, Sangria de fechamento; pelo `valorValido`, decisão 100, a lista mostra só os do Tipo
+    escolhido e o que deixou de valer some antes da consulta, porque a API recusaria) e **Situação** (Todos de padrão,
+    Não cancelados, Somente cancelados). **Colunas:** Tipo (o subtipo num selo, vermelho a sangria e azul o reforço),
+    Operador, Quem retira/entregou, Loja (com a marca de treino), Observação, Inf. adicionais, Caixa, Data/Hora (no fuso
+    da loja), Cancelado ("Sim" em vermelho, com o motivo na dica), Data do cancelamento, Valor (riscado no cancelado) e,
+    com `movimentos_caixa.ver`, o link **Abrir** para o movimento em `/vendas/sangrias/:id` ou `/vendas/reforcos/:id`
+    (pelo grupo; a tela de lá tem o comprovante), fora da impressão. **Quadros:** Sangrias, Total das sangrias, Reforços,
+    Total dos reforços, Cancelados e Total cancelado, do relatório inteiro e sem a Situação (a API manda assim). **Sem
+    linha de totais** (somar sangria com reforço não diz nada). **Nota** fixa (`NOTA_SANGRIA_REFORCO`): o que entra em
+    cada grupo, o dia operacional da sessão, o estorno fora e os quadros sem a Situação. Exportação pela API (decisão
+    247). Testes: `SangriaReforco.test.tsx` (as colunas, os quadros, os tipos, o malote, as horas da loja, o cancelado
+    com a dica e a data, os links por grupo; sem `movimentos_caixa.ver`, sem o Abrir; os filtros padrão na URL e na
+    consulta; o tipo, o subtipo e a situação da URL; o subtipo de outro tipo fora da consulta; o Subtipo só com os do
+    Tipo; o vazio, o erro e o Exportar pela rota do relatório).
 
 ## O que ainda não foi feito (Fase 0)
 

@@ -8683,6 +8683,59 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      números (a diferença com o sinal, o "Fechado em" na hora da loja), sem as quatro colunas no fechamento cego, 403 sem
      `relatorios.exportar` e sem o relatório, 422 da loja inexistente; e o "só leitura" (nada gravado além da auditoria
      `exportar`).
+247. **Sangria/Reforço: as sangrias e os reforços numa lista só** (PR "Relatórios do dia a dia", REL-B5; ERP 16.8;
+     MD 3.12.2; D131, D10; a **REL-Q4 na recomendada ★(A), padrão até a confirmação do dono** (a resposta vira a D149);
+     as escolhas na **D155**, padrão aplicado até a confirmação do dono). Sem migração e sem nada no caixa.
+     `GET /relatorios/sangria-reforco` (`relatorios.sangria_reforco`) em `src/relatorios/sangria-reforco.ts`, sobre as
+     peças comuns da decisão 243 e o `from` das telas Reforços e Sangrias (`movimentos-caixa.controller.ts`, 15.2/15.3).
+     - **shared** (`relatorios-vendas.ts`): `RELATORIO_SANGRIA_REFORCO`, `filtrosSangriaReforcoSchema` e
+       `consultaSangriaReforcoSchema` (os campos comuns — período, lojas, treino, caixa com uma loja só — mais
+       `operadorId`, `tipo` (`todos` padrão, `sangria`, `reforco`), `subtipo` opcional (`SUBTIPOS_SANGRIA_REFORCO`: os
+       quatro de `TIPOS_MOVIMENTO_REFORCO` e `TIPOS_MOVIMENTO_SANGRIA`; fora do tipo escolhido, 422) e `situacao`
+       (`todos` padrão, `ativos`, `cancelados`)), `GRUPO_SUBTIPO_SANGRIA_REFORCO`, `LinhaSangriaReforco`,
+       `ResumoSangriaReforco` e `RespostaSangriaReforco`.
+     - **Os tipos (REL-Q4 ★A):** Sangria = `sangria` + `sangria_fechamento`; Reforço = `reforco` + `abertura` (o fundo
+       de troco); o `estorno_venda` e a `devolucao_troca` ficam fora, em qualquer filtro. A linha traz o `grupo` e o
+       `tipo` (o subtipo).
+     - **A data** é o dia operacional **da sessão** (`sessoes_caixa.dia_operacional`; o movimento não tem o próprio),
+       como nas telas 15.2/15.3: a sangria do fechamento às 02:30 conta no dia em que o caixa abriu. A linha e a sessão
+       com `excluido_em` ficam fora (defensiva: hoje nenhum caminho apaga).
+     - **Colunas:** Tipo, Operador (`movimentos_caixa.operador_id`), Quem retira/entregou (`coalesce` do usuário e de
+       `quem_retira_nome`), Loja, Observação, Inf. adicionais, Caixa, Data/Hora (`ocorrido_em`, no fuso da loja na tela
+       e no arquivo), Cancelado, Data do cancelamento e Valor (sempre positivo; o grupo diz se entrou ou saiu), mais o dia
+       operacional e o motivo do cancelamento. Ordem fixa: dia operacional, hora e id (a estável do cursor); sem
+       `ordenar`.
+     - **Os quadros** (`resumo`, numa ida só com o total da lista): Sangrias e Reforços **não cancelados** e os
+       Cancelados dos dois, quantidade e Σ valor em `numeric` (texto, 2 casas), com todos os filtros **menos a
+       situação** (escolher "Somente cancelados" muda a lista e o `total`, não os quadros). Os dois primeiros batem com
+       os `totais` das `GET /movimentos-caixa/sangrias|reforcos` das mesmas lojas e período. Sem linha de totais (somar
+       sangria com reforço não diz nada).
+     - **Exportação** (`provedorSangriaReforco`, `Relatorio_Sangria_Reforco`, entidade `movimentos_caixa`, localização
+       "Relatórios › Sangria/Reforço"): as mesmas linhas e ordem da tela (com a situação), a coluna Sangria/Reforço (para
+       a planilha somar cada grupo), o Tipo pelo `ROTULOS_TIPO_MOVIMENTO_CAIXA`, o `contar` próprio e o `preparar` com o
+       escopo das lojas, o caixa e a loja inexistente. Sem coluna de custo ou lucro.
+     - **Desempenho** (`pnpm --filter api carga:relatorios-vendas`, que agora gera também os movimentos de cada sessão:
+       o fundo de troco, um reforço, duas sangrias com a segunda cancelada em 1 de cada 10 sessões e a sangria do
+       fechamento; 1 ano de uma loja, 3.285 movimentos, PostgreSQL 16 local, pior de 3): primeira página 17 ms, última
+       página 18 ms, só os cancelados 15 ms (meta do bloco: 1 s com uma loja; 5 s com todas). Sem índice novo (a junção
+       pela sessão usa o `ix_sessoes_caixa_loja_dia` e o `ix_movimentos_caixa_sessao_caixa_id`).
+     - **Diferenças registradas** com o Nuvem3: a paginação 20/25/35/50 (sem 100/200/500/Todos; a lista inteira sai no
+       Excel), o Operador, o Subtipo, a Situação (o "Somente cancelados" vira uma das três) e o link Abrir novos, e o
+       fundo de troco e a sangria do fechamento dentro dos grupos (REL-Q4).
+     Testes: `relatorios-vendas.spec.ts` (os padrões, a REL-Q4, o subtipo dentro do tipo, as regras comuns e a página) e
+     `relatorio-sangria-reforco.test.ts`, na massa comum e nos **dados extras dos movimentos** (`carregarExtrasMovimentos`
+     em `massa-relatorios-vendas.ts`, em 15/11, num caixa novo de cada loja pelo push real dos eventos `caixa.aberto` com
+     o fundo de troco, `caixa.reforco`, `caixa.sangria`, `caixa.movimento_cancelado`, a venda cancelada com o dinheiro
+     devolvido (o `estorno_venda`) e o `caixa.fechado` com a sangria do fechamento às 02:30 de 16/11; mais uma sangria na
+     Loja Bairro e um reforço na loja de treino): os quadros da Loja Centro em texto exato (Sangrias 3 / 350,00,
+     Reforços 2 / 170,00, Cancelados 1 / 30,00), iguais com a situação `cancelados` (que lista só a de 30,00) e
+     `ativos`; o estorno fora; as linhas (quem retira pelo usuário e pelo nome, o malote, o cancelamento com a data e o
+     motivo, a do fechamento no dia da sessão); os totais iguais aos das `GET /movimentos-caixa/sangrias|reforcos`; o
+     fundo de troco da massa comum em 10/11; o período vazio; o tipo e o subtipo (e o 422 fora do tipo); todas as lojas
+     com a de treino fora (e incluída, e só ela, e escolhida); o caixa e o operador; a página; 401, 403 sem o relatório e
+     da loja de fora, 422 da inexistente e do período; o CSV com os mesmos números (as horas na hora da loja, o dia
+     operacional, a situação), só as lojas permitidas, 403 sem `relatorios.exportar` e sem o relatório, 422 da loja
+     inexistente; e o "só leitura" (nada gravado além da auditoria `exportar`).
 
 ## O que ainda não foi feito (Fase 0)
 

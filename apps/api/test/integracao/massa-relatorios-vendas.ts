@@ -934,3 +934,267 @@ export async function carregarExtrasCaixa(emp: EmpresaTeste, m: MassaVendas): Pr
   });
   return { operadora, pontos, sessoes: { falta, sobra, formas, aberta, bairro, forcada, treino } };
 }
+
+/** O dia dos dados extras dos movimentos de caixa (REL-B5 em diante): fora de 10/11 a 14/11. */
+export const DIA_MOVIMENTOS = '2026-11-15';
+
+/**
+ * Os quadros da Sangria/Reforço de 15/11/2026 da Loja Centro (`carregarExtrasMovimentos`), conferidos à mão (REL-Q4
+ * ★(A): a abertura é reforço e a sangria do fechamento é sangria; o estorno de venda fica fora).
+ */
+export const ESPERADO_MOVIMENTOS_CENTRO_15_11 = {
+  /** 100 + 50 + 200 (a do fechamento); a de 30,00 cancelada fora. */
+  sangrias: { quantidade: 3, valor: '350.00' },
+  /** 150 (o fundo de troco da abertura) + 20. */
+  reforcos: { quantidade: 2, valor: '170.00' },
+  /** A sangria de 30,00. */
+  cancelados: { quantidade: 1, valor: '30.00' },
+} as const;
+
+export interface ExtrasMovimentos {
+  /** "Gerente Movimentos" (perfil Gerente, Loja Centro): quem retira a sangria de 100,00 (pelo usuário). */
+  gerente: string;
+  pontos: { centro: PontoMassa; bairro: PontoMassa; treino: PontoMassa };
+  movimentos: {
+    /** O fundo de troco da abertura (08:00): 150,00. */
+    abertura: string;
+    /** Reforço de 20,00 (09:00), entregue por "ENTREGADOR TESTE" (nome digitado), com a observação. */
+    reforco: string;
+    /** Sangria de 100,00 (10:00), retirada pelo gerente (usuário), "Depósito banco", malote "Malote 0001". */
+    sangria100: string;
+    /** Sangria de 50,00 (11:00), retirada por "MALOTEIRO TESTE" (nome digitado). */
+    sangria50: string;
+    /** Sangria de 30,00 (12:00), cancelada às 12:05 ("Valor digitado errado"). */
+    sangriaCancelada: string;
+    /** O estorno da venda cancelada (dinheiro devolvido), 10,00: não é sangria nem reforço (fora). */
+    estorno: string;
+    /** A sangria do fechamento, 200,00, às **02:30 de 16/11** (dia operacional 15/11, o da sessão). */
+    sangriaFechamento: string;
+    /** Sangria de 40,00 na Loja Bairro. */
+    sangriaBairro: string;
+    /** Reforço de 15,00 na loja de treino (fora por padrão). */
+    reforcoTreino: string;
+  };
+}
+
+/**
+ * Os dados extras dos movimentos de caixa (REL-B5 em diante; a regra dos dados extras da massa): em **15/11/2026**, num
+ * caixa novo de cada loja, pelo push real (`caixa.aberto` com o fundo de troco, `caixa.reforco`, `caixa.sangria`,
+ * `caixa.movimento_cancelado`, a venda cancelada com o dinheiro devolvido — o `estorno_venda` — e o `caixa.fechado` com a
+ * sangria do fechamento): os números de 10/11 a 14/11 não mudam.
+ */
+export async function carregarExtrasMovimentos(emp: EmpresaTeste, m: MassaVendas): Promise<ExtrasMovimentos> {
+  const gerente = await criarUsuario(emp.nomeBanco, {
+    login: 'gerentemovimentos',
+    nome: 'Gerente Movimentos',
+    perfil: 'gerente',
+    lojas: [m.lojas.centro],
+  });
+  const pontos = {
+    centro: await m.novoPonto(m.lojas.centro, 1),
+    bairro: await m.novoPonto(m.lojas.bairro, 2),
+    treino: await m.novoPonto(m.lojas.treino, 9),
+  };
+
+  /** Uma linha de `movimentos_caixa` do ponto (na sessão dele). */
+  const movimento = (
+    p: PontoMassa,
+    tipo: string,
+    valor: string,
+    em: string,
+    extra: Payload = {},
+  ): Payload & { id: string } => ({
+    id: uuidv7(),
+    sessao_caixa_id: p.sessao,
+    loja_id: p.loja,
+    caixa_id: p.caixa,
+    numero_caixa: p.numero,
+    terminal_id: p.terminal,
+    tipo,
+    forma_pagamento_id: null,
+    valor,
+    operador_id: m.operador,
+    quem_retira_usuario_id: null,
+    quem_retira_nome: null,
+    observacao: null,
+    inf_adicionais: null,
+    ocorrido_em: em,
+    autorizado_por_id: null,
+    troca_id: null,
+    cancelado: false,
+    ...extra,
+  });
+
+  /** Abre a sessão do ponto (`p.sessao`, a das vendas dele) com o fundo de troco (0,00 = sem o movimento). */
+  async function abrir(p: PontoMassa, fundo: string, em: string): Promise<string | null> {
+    const abertura = fundo === '0.00' ? null : movimento(p, 'abertura', fundo, em);
+    await m.aplicar(p, 'caixa.aberto', {
+      sessoes_caixa: {
+        id: p.sessao,
+        loja_id: p.loja,
+        caixa_id: p.caixa,
+        numero_caixa: p.numero,
+        terminal_id: p.terminal,
+        operador_id: m.operador,
+        status: 'aberta',
+        dia_operacional: DIA_MOVIMENTOS,
+        aberta_em: em,
+        abertura_automatica: false,
+        fundo_troco: fundo,
+        sessao_anterior_id: null,
+        valor_recebido_anterior: null,
+        diferenca_recebimento: null,
+        fechada_em: null,
+      },
+      movimentos_caixa: abertura ? [abertura] : [],
+      contagem_cedulas: null,
+    });
+    return abertura?.id ?? null;
+  }
+
+  async function avulso(
+    p: PontoMassa,
+    tipo: 'reforco' | 'sangria',
+    valor: string,
+    em: string,
+    extra: Payload,
+  ): Promise<string> {
+    const linha = movimento(p, tipo, valor, em, extra);
+    await m.aplicar(p, tipo === 'reforco' ? 'caixa.reforco' : 'caixa.sangria', {
+      movimentos_caixa: linha,
+      dinheiro_estimado_antes: null,
+      contagem_cedulas: null,
+    });
+    return linha.id;
+  }
+
+  const c = pontos.centro;
+  // Horas de Brasília (UTC−3): 08:00 = 11:00Z.
+  const abertura = (await abrir(c, '150.00', '2026-11-15T11:00:00.000Z'))!;
+  const reforco = await avulso(c, 'reforco', '20.00', '2026-11-15T12:00:00.000Z', {
+    quem_retira_nome: 'ENTREGADOR TESTE',
+    observacao: 'Troco em moedas',
+  });
+  const sangria100 = await avulso(c, 'sangria', '100.00', '2026-11-15T13:00:00.000Z', {
+    quem_retira_usuario_id: gerente,
+    observacao: 'Depósito banco',
+    inf_adicionais: 'Malote 0001',
+  });
+  const sangria50 = await avulso(c, 'sangria', '50.00', '2026-11-15T14:00:00.000Z', {
+    quem_retira_nome: 'MALOTEIRO TESTE',
+  });
+  const sangriaCancelada = await avulso(c, 'sangria', '30.00', '2026-11-15T15:00:00.000Z', {
+    quem_retira_nome: 'MALOTEIRO TESTE',
+  });
+  await m.aplicar(c, 'caixa.movimento_cancelado', {
+    movimentos_caixa: {
+      id: sangriaCancelada,
+      cancelado: true,
+      cancelado_em: '2026-11-15T15:05:00.000Z',
+      cancelado_por_id: m.operador,
+      autorizado_cancelamento_por_id: null,
+      motivo_cancelamento: 'Valor digitado errado',
+    },
+  });
+  // A venda cancelada com o dinheiro devolvido: o `estorno_venda` sai da gaveta, mas não é sangria (fica fora).
+  const v = m.venda(c, {
+    dia: DIA_MOVIMENTOS,
+    finalizadaEm: '2026-11-15T16:00:00.000Z',
+    itens: [{ produto: m.produtos.gelo, quantidade: 1, preco: '10.00' }],
+    pagamentos: [{ forma: m.formas.dinheiro, tipo: 'dinheiro', valor: '10.00' }],
+  });
+  await m.aplicar(c, 'venda.finalizada', v.payload);
+  const estorno = movimento(c, 'estorno_venda', '10.00', '2026-11-15T16:10:00.000Z', {
+    forma_pagamento_id: m.formas.dinheiro,
+    observacao: `Estorno da venda ${v.venda.numeroExibicao}`,
+  });
+  await m.aplicar(c, 'venda.cancelada', {
+    vendas: {
+      id: v.venda.id,
+      status: 'cancelada',
+      cancelada_em: '2026-11-15T16:10:00.000Z',
+      cancelada_por_id: m.operador,
+      cancelamento_autorizado_por_id: m.operador,
+      motivo_cancelamento: 'Cliente desistiu da compra',
+      cancelamento_origem: 'pdv',
+    },
+    sessao_caixa_cancelamento_id: c.sessao,
+    pagamentos_venda: [{ id: v.venda.pagamentos[0], status: 'estornado', estorno: 'dinheiro_devolvido' }],
+    movimentos_caixa: [estorno],
+    transacoes_tef: [],
+  });
+  // O fechamento às 02:30 de 16/11 (05:30Z): o dia operacional da sessão continua 15/11.
+  const fechamentoEm = '2026-11-16T05:30:00.000Z';
+  const sangriaFechamento = movimento(c, 'sangria_fechamento', '200.00', fechamentoEm, {
+    quem_retira_usuario_id: m.operador,
+    observacao: 'Fechamento',
+  });
+  const fechamentoId = uuidv7();
+  await m.aplicar(c, 'caixa.fechado', {
+    sessoes_caixa: { id: c.sessao, status: 'fechada', fechada_em: fechamentoEm },
+    fechamentos_caixa: {
+      id: fechamentoId,
+      sessao_caixa_id: c.sessao,
+      loja_id: c.loja,
+      caixa_id: c.caixa,
+      terminal_id: c.terminal,
+      numero_caixa: c.numero,
+      tipo: 'fechamento',
+      zera_caixa: true,
+      usuario_anterior_id: m.operador,
+      usuario_subsequente_id: null,
+      valor_caixa: '0.00',
+      // 150 + 20 − 100 − 50 + 10 − 10 (a sangria cancelada não conta) = 20,00 na gaveta antes da sangria do fechamento.
+      total_calculado: '20.00',
+      total_digitado: '20.00',
+      justificativa: null,
+      recontagem: false,
+      fechamento_cego: true,
+      ocorrido_em: fechamentoEm,
+      dia_operacional: DIA_MOVIMENTOS,
+      resumo: { ultima_sequencia_evento: c.seq + 1 },
+    },
+    fechamentos_caixa_formas: [
+      {
+        id: uuidv7(),
+        fechamento_id: fechamentoId,
+        forma_pagamento_id: m.formas.dinheiro,
+        descricao_forma: 'Dinheiro',
+        tipo_forma: 'dinheiro',
+        valor_calculado: '20.00',
+        valor_digitado: '20.00',
+        quantidade_pagamentos: 1,
+        preenchido_automatico: false,
+        valor_primeira_contagem: null,
+      },
+    ],
+    movimentos_caixa: [sangriaFechamento],
+  });
+
+  const b = pontos.bairro;
+  await abrir(b, '0.00', '2026-11-15T12:00:00.000Z');
+  const sangriaBairro = await avulso(b, 'sangria', '40.00', '2026-11-15T18:00:00.000Z', {
+    quem_retira_nome: 'MALOTEIRO TESTE',
+  });
+  const t = pontos.treino;
+  await abrir(t, '0.00', '2026-11-15T12:00:00.000Z');
+  const reforcoTreino = await avulso(t, 'reforco', '15.00', '2026-11-15T13:00:00.000Z', {
+    quem_retira_nome: 'ENTREGADOR TESTE',
+  });
+
+  return {
+    gerente,
+    pontos,
+    movimentos: {
+      abertura,
+      reforco,
+      sangria100,
+      sangria50,
+      sangriaCancelada,
+      estorno: estorno.id,
+      sangriaFechamento: sangriaFechamento.id,
+      sangriaBairro,
+      reforcoTreino,
+    },
+  };
+}

@@ -6,11 +6,14 @@ import {
   camposPeriodoVendas,
   consultaFechamentoCaixaSchema,
   consultaProdutosVendidosSchema,
+  consultaSangriaReforcoSchema,
   consultaVendasGeralSchema,
   custoProdutoRelatorio,
   filtrosFechamentoCaixaSchema,
   filtrosVendasComunsSchema,
   filtrosProdutosVendidosSchema,
+  filtrosSangriaReforcoSchema,
+  GRUPO_SUBTIPO_SANGRIA_REFORCO,
   filtrosVendasGeralSchema,
   lucroPct,
   markupLucroPct,
@@ -20,6 +23,7 @@ import {
   ORDENACOES_FECHAMENTO_CAIXA_CEGO,
   percentual,
   regrasFiltrosVendas,
+  SUBTIPOS_SANGRIA_REFORCO,
   ticketMedio,
   variacaoPct,
   visaoSemPaginacao,
@@ -398,5 +402,74 @@ describe('Fechamento de caixa (REL-B4)', () => {
   it('a consulta com a página', () => {
     expect(consultaFechamentoCaixaSchema.parse(base)).toMatchObject({ pagina: 1, tamanho: 50 });
     expect(consultaFechamentoCaixaSchema.safeParse({ ...base, tamanho: '1000' }).success).toBe(false);
+  });
+});
+
+describe('Sangria/Reforço (REL-B5)', () => {
+  const base = { dataInicial: '2026-11-01', dataFinal: '2026-11-30' };
+  const erros = (v: Record<string, unknown>) => {
+    const r = filtrosSangriaReforcoSchema.safeParse(v);
+    return r.success ? {} : z.flattenError(r.error).fieldErrors;
+  };
+
+  it('os padrões: todos os tipos, todas as situações, a loja de treino fora', () => {
+    expect(filtrosSangriaReforcoSchema.parse(base)).toEqual({
+      ...base,
+      treino: 'excluir',
+      tipo: 'todos',
+      situacao: 'todos',
+    });
+    expect(filtrosSangriaReforcoSchema.parse({ ...base, tipo: '', situacao: '', subtipo: '' })).toEqual({
+      ...base,
+      treino: 'excluir',
+      tipo: 'todos',
+      situacao: 'todos',
+    });
+  });
+
+  it('REL-Q4 ★(A): a abertura é reforço e a sangria do fechamento é sangria; estorno e troca ficam fora', () => {
+    expect(SUBTIPOS_SANGRIA_REFORCO).toEqual(['abertura', 'reforco', 'sangria', 'sangria_fechamento']);
+    expect(GRUPO_SUBTIPO_SANGRIA_REFORCO).toEqual({
+      abertura: 'reforco',
+      reforco: 'reforco',
+      sangria: 'sangria',
+      sangria_fechamento: 'sangria',
+    });
+    expect(erros({ ...base, subtipo: 'estorno_venda' }).subtipo).toBeDefined();
+    expect(erros({ ...base, subtipo: 'devolucao_troca' }).subtipo).toBeDefined();
+  });
+
+  it('o tipo, a situação e o subtipo dentro do tipo escolhido', () => {
+    expect(filtrosSangriaReforcoSchema.parse({ ...base, tipo: 'sangria' }).tipo).toBe('sangria');
+    expect(filtrosSangriaReforcoSchema.parse({ ...base, situacao: 'cancelados' }).situacao).toBe(
+      'cancelados',
+    );
+    expect(erros({ ...base, tipo: 'estorno' }).tipo).toBeDefined();
+    expect(erros({ ...base, situacao: 'somente' }).situacao).toBeDefined();
+    expect(filtrosSangriaReforcoSchema.parse({ ...base, subtipo: 'abertura' }).subtipo).toBe('abertura');
+    expect(filtrosSangriaReforcoSchema.parse({ ...base, tipo: 'reforco', subtipo: 'abertura' }).subtipo).toBe(
+      'abertura',
+    );
+    expect(erros({ ...base, tipo: 'sangria', subtipo: 'abertura' }).subtipo).toBeDefined();
+    expect(erros({ ...base, tipo: 'reforco', subtipo: 'sangria_fechamento' }).subtipo).toBeDefined();
+  });
+
+  it('as regras comuns: o período até 366 dias, o caixa só com uma loja e o operador', () => {
+    expect(erros({ dataInicial: '2026-01-01', dataFinal: '2027-01-02' }).dataFinal).toBeDefined();
+    expect(erros({ dataFinal: '2026-11-30' }).dataInicial).toBeDefined();
+    expect(erros({ ...base, numeroCaixa: '2' }).numeroCaixa).toBeDefined();
+    expect(filtrosSangriaReforcoSchema.parse({ ...base, numeroCaixa: '2', lojaIds: id(1) })).toMatchObject({
+      numeroCaixa: 2,
+      lojaIds: [id(1)],
+    });
+    expect(erros({ ...base, operadorId: 'nao-e-uuid' }).operadorId).toBeDefined();
+  });
+
+  it('a consulta com a página', () => {
+    expect(consultaSangriaReforcoSchema.parse(base)).toMatchObject({ pagina: 1, tamanho: 50 });
+    expect(consultaSangriaReforcoSchema.safeParse({ ...base, tamanho: '1000' }).success).toBe(false);
+    expect(
+      consultaSangriaReforcoSchema.safeParse({ ...base, tipo: 'sangria', subtipo: 'reforco' }).success,
+    ).toBe(false);
   });
 });

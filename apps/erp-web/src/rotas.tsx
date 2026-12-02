@@ -49,6 +49,7 @@ import { MovimentacaoEstoque, ROTA_MOVIMENTACAO_ESTOQUE } from './paginas/relato
 import { NcmInvalidos, ROTA_NCM_INVALIDOS } from './paginas/relatorios/NcmInvalidos';
 import { ProdutosGeral, ROTA_PRODUTOS_GERAL } from './paginas/relatorios/ProdutosGeral';
 import { ProdutosVendidos, ROTA_PRODUTOS_VENDIDOS } from './paginas/relatorios/ProdutosVendidos';
+import { ROTA_SANGRIA_REFORCO, SangriaReforco } from './paginas/relatorios/SangriaReforco';
 import { ROTA_VENDAS_GERAL, VendasGeral } from './paginas/relatorios/VendasGeral';
 import { CrachaUsuarioImpressao } from './paginas/usuarios/CrachaUsuario';
 import { FormularioUsuario } from './paginas/usuarios/FormularioUsuario';
@@ -442,6 +443,14 @@ export const rotas: RouteObject[] = [
                 element: (
                   <ExigePermissao permissao="relatorios.fechamento_caixa">
                     <FechamentoCaixa />
+                  </ExigePermissao>
+                ),
+              },
+              {
+                path: ROTA_SANGRIA_REFORCO,
+                element: (
+                  <ExigePermissao permissao="relatorios.sangria_reforco">
+                    <SangriaReforco />
                   </ExigePermissao>
                 ),
               },

@@ -13,7 +13,12 @@ import { z } from 'zod';
 import { dec, decTexto, type Valor } from './decimal.js';
 import { camposPagina } from './relatorios-produtos.js';
 import { conferirPeriodo, listaDaQuery, MAXIMO_DIAS_MOVIMENTACAO } from './relatorios.js';
-import { FILTROS_TREINO } from './vendas.js';
+import {
+  FILTROS_TREINO,
+  SITUACOES_MOVIMENTO_CAIXA,
+  TIPOS_MOVIMENTO_REFORCO,
+  TIPOS_MOVIMENTO_SANGRIA,
+} from './vendas.js';
 
 const vazioIndefinido = (v: unknown) => (v === '' || v === null ? undefined : v);
 
@@ -793,4 +798,147 @@ export interface RespostaFechamentoCaixa {
   sessoesSemFechamento: number;
   /** Se quem consulta vê o esperado (`fechamentos_caixa.ver`): sem ela, o calculado e as diferenças vêm nulos. */
   verEsperado: boolean;
+}
+
+// ---------------------------------------------------------------- Sangria/Reforço (ERP 16.8; MD 3.12.2; REL-B5)
+
+/** Chave do relatório (rota `GET /relatorios/sangria-reforco` e a da exportação, `…/exportar`). */
+export const RELATORIO_SANGRIA_REFORCO = 'sangria-reforco';
+
+/**
+ * O filtro "Tipo" (ERP 16.8): `todos` (padrão), `sangria` ou `reforco`. Pela REL-Q4 ★(A) (padrão até a confirmação do
+ * dono, D149), a **Sangria** é a sangria avulsa e a do fechamento (`TIPOS_MOVIMENTO_SANGRIA`) e o **Reforço** é o reforço
+ * avulso e o fundo de troco da abertura (`TIPOS_MOVIMENTO_REFORCO`), como nas telas Reforços e Sangrias (15.2, 15.3); o
+ * estorno de venda e a devolução de troca não são sangria nem reforço e ficam fora.
+ */
+export const TIPOS_SANGRIA_REFORCO = ['todos', 'sangria', 'reforco'] as const;
+export type TipoSangriaReforco = (typeof TIPOS_SANGRIA_REFORCO)[number];
+export const ROTULOS_TIPO_SANGRIA_REFORCO: Record<TipoSangriaReforco, string> = {
+  todos: 'Todos',
+  sangria: 'Sangria',
+  reforco: 'Reforço',
+};
+
+/** O grupo do relatório: Sangria ou Reforço. */
+export type GrupoSangriaReforco = Exclude<TipoSangriaReforco, 'todos'>;
+
+/** Os tipos de `movimentos_caixa` do relatório (o "Subtipo"): os das telas Reforços e Sangrias. */
+export const SUBTIPOS_SANGRIA_REFORCO = [...TIPOS_MOVIMENTO_REFORCO, ...TIPOS_MOVIMENTO_SANGRIA] as const;
+export type SubtipoSangriaReforco = (typeof SUBTIPOS_SANGRIA_REFORCO)[number];
+
+/** O grupo de cada subtipo (a abertura é reforço; a sangria do fechamento é sangria). */
+export const GRUPO_SUBTIPO_SANGRIA_REFORCO: Record<SubtipoSangriaReforco, GrupoSangriaReforco> = {
+  abertura: 'reforco',
+  reforco: 'reforco',
+  sangria: 'sangria',
+  sangria_fechamento: 'sangria',
+};
+
+/**
+ * "Situação": `todos` (padrão), `ativos` ou `cancelados` (o "Somente cancelados" do Nuvem3). Os valores das telas
+ * Reforços e Sangrias (`SITUACOES_MOVIMENTO_CAIXA`), mas na ordem da 16.8, com o padrão primeiro (a das opções).
+ */
+export const SITUACOES_SANGRIA_REFORCO = [
+  'todos',
+  'ativos',
+  'cancelados',
+] as const satisfies readonly (typeof SITUACOES_MOVIMENTO_CAIXA)[number][];
+export type SituacaoSangriaReforco = (typeof SITUACOES_SANGRIA_REFORCO)[number];
+export const ROTULOS_SITUACAO_SANGRIA_REFORCO: Record<SituacaoSangriaReforco, string> = {
+  todos: 'Todos',
+  ativos: 'Não cancelados',
+  cancelados: 'Somente cancelados',
+};
+
+const camposSangriaReforco = {
+  ...camposPeriodoVendas,
+  ...camposLojasRelatorio,
+  /** O operador do caixa no movimento (`movimentos_caixa.operador_id`). */
+  operadorId: uuidOpcionalVendas,
+  tipo: z.preprocess(vazioIndefinido, z.enum(TIPOS_SANGRIA_REFORCO).default('todos')),
+  subtipo: z.preprocess(vazioIndefinido, z.enum(SUBTIPOS_SANGRIA_REFORCO).optional()),
+  situacao: z.preprocess(vazioIndefinido, z.enum(SITUACOES_SANGRIA_REFORCO).default('todos')),
+};
+
+type EntradaRegrasSangriaReforco = Parameters<typeof regrasFiltrosVendas>[0] & {
+  tipo?: TipoSangriaReforco;
+  subtipo?: SubtipoSangriaReforco | undefined;
+};
+
+/** As regras comuns mais o subtipo dentro do tipo escolhido (a abertura não é sangria). */
+function regrasSangriaReforco(v: EntradaRegrasSangriaReforco, ctx: z.RefinementCtx): void {
+  regrasFiltrosVendas(v, ctx);
+  if (v.subtipo && v.tipo && v.tipo !== 'todos' && GRUPO_SUBTIPO_SANGRIA_REFORCO[v.subtipo] !== v.tipo)
+    ctx.addIssue({
+      code: 'custom',
+      path: ['subtipo'],
+      message: `O subtipo não é do tipo ${ROTULOS_TIPO_SANGRIA_REFORCO[v.tipo]}`,
+    });
+}
+
+/** Os filtros sem a página: os da exportação (`tarefas.parametros` guarda a entrada crua, validada de novo). */
+export const filtrosSangriaReforcoSchema = z.object(camposSangriaReforco).superRefine(regrasSangriaReforco);
+export type FiltrosSangriaReforco = z.output<typeof filtrosSangriaReforcoSchema>;
+
+/** `GET /relatorios/sangria-reforco`: os filtros e a página. */
+export const consultaSangriaReforcoSchema = z
+  .object({ ...camposSangriaReforco, ...camposPaginaRelatorio })
+  .superRefine(regrasSangriaReforco);
+export type ConsultaSangriaReforco = z.output<typeof consultaSangriaReforcoSchema>;
+
+/**
+ * Um movimento de sangria ou de reforço (`movimentos_caixa`), pelo dia operacional **da sessão** (D7). `valor` em
+ * decimal (texto, 2 casas), sempre positivo (o `grupo` diz se entrou ou saiu da gaveta).
+ */
+export interface LinhaSangriaReforco {
+  id: string;
+  grupo: GrupoSangriaReforco;
+  tipo: SubtipoSangriaReforco;
+  lojaId: string;
+  lojaCodigo: number;
+  lojaNome: string;
+  lojaTreino: boolean;
+  /** O fuso da loja (`lojas.fuso_horario`): a Data/Hora e a do cancelamento saem nele, na tela e no arquivo. */
+  lojaFuso: string;
+  numeroCaixa: number;
+  /** O operador do caixa no movimento. */
+  operadorNome: string | null;
+  /** Quem retirou (sangria) ou entregou (reforço): o usuário ou o nome digitado. */
+  quemRetira: string | null;
+  observacao: string | null;
+  infAdicionais: string | null;
+  /** O dia operacional da sessão (o do filtro). */
+  diaOperacional: string;
+  /** `movimentos_caixa.ocorrido_em` (ISO, UTC). */
+  ocorridoEm: string;
+  cancelado: boolean;
+  /** ISO, UTC; nulo no não cancelado. */
+  canceladoEm: string | null;
+  motivoCancelamento: string | null;
+  valor: string;
+}
+
+/** Quantidade e soma (decimal, texto). */
+export interface SomaSangriaReforco {
+  quantidade: number;
+  valor: string;
+}
+
+/**
+ * Os quadros do relatório (16.8): as **Sangrias** e os **Reforços** não cancelados e os **Cancelados** (dos dois
+ * grupos), com todos os filtros **menos** a situação: escolher "Somente cancelados" muda a lista, não os quadros.
+ */
+export interface ResumoSangriaReforco {
+  sangrias: SomaSangriaReforco;
+  reforcos: SomaSangriaReforco;
+  cancelados: SomaSangriaReforco;
+}
+
+export interface RespostaSangriaReforco {
+  itens: LinhaSangriaReforco[];
+  /** O total de movimentos com os filtros (com a situação). */
+  total: number;
+  pagina: number;
+  tamanho: number;
+  resumo: ResumoSangriaReforco;
 }

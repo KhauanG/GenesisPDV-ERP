@@ -27,6 +27,7 @@ import { provedorMovimentacao } from './relatorios/movimentacao.js';
 import { provedorNcmInvalidos } from './relatorios/ncm-invalidos.js';
 import { provedorProdutosGeral } from './relatorios/produtos-geral.js';
 import { provedorProdutosVendidos } from './relatorios/produtos-vendidos.js';
+import { provedorSangriaReforco } from './relatorios/sangria-reforco.js';
 import { provedorVendasGeral } from './relatorios/vendas-geral.js';
 import { TarefasSegundoPlano } from './tarefas/tarefas.js';
 import { FilaDecisao } from './terminais/fila-decisao.js';
@@ -206,10 +207,12 @@ export function criarServicos(config: Configuracao, opcoes: { executadoPor?: str
   exportacoes.registrar(provedorNcmInvalidos());
   exportacoes.registrar(provedorHistoricoProdutos());
   // Os relatórios de venda do PR "Relatórios do dia a dia": o Vendas geral (REL-B2, decisão 244), os Produtos
-  // vendidos (REL-B3, decisão 245) e o Fechamento de caixa (REL-B4, decisão 246).
+  // vendidos (REL-B3, decisão 245), o Fechamento de caixa (REL-B4, decisão 246) e a Sangria/Reforço (REL-B5,
+  // decisão 247).
   exportacoes.registrar(provedorVendasGeral());
   exportacoes.registrar(provedorProdutosVendidos());
   exportacoes.registrar(provedorFechamentoCaixa());
+  exportacoes.registrar(provedorSangriaReforco());
   // A exportação do catálogo de ida e volta (F2-B40, decisão 186): produtos e clientes, com o acesso do cadastro.
   exportacoes.registrar(provedorCatalogoProdutos());
   exportacoes.registrar(provedorCatalogoClientes());

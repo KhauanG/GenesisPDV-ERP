@@ -22,6 +22,7 @@ import {
   consultaNcmInvalidosSchema,
   consultaProdutosGeralSchema,
   consultaProdutosVendidosSchema,
+  consultaSangriaReforcoSchema,
   consultaVendasGeralSchema,
   definirNcmLoteSchema,
   detalheHistoricoProdutoSchema,
@@ -33,6 +34,7 @@ import {
   type RespostaNcmInvalidos,
   type RespostaProdutosGeral,
   type RespostaProdutosVendidos,
+  type RespostaSangriaReforco,
   type RespostaVendasGeral,
   type ResultadoDefinirNcm,
   type RespostaEstoqueAtual,
@@ -57,6 +59,7 @@ import { paginaMovimentacao, paginaMovimentacaoSintetica } from './movimentacao.
 import { definirNcmEmLote, paginaNcmInvalidos } from './ncm-invalidos.js';
 import { paginaProdutosGeral } from './produtos-geral.js';
 import { paginaProdutosVendidos } from './produtos-vendidos.js';
+import { paginaSangriaReforco } from './sangria-reforco.js';
 import { paginaVendasGeral } from './vendas-geral.js';
 
 /**
@@ -64,11 +67,11 @@ import { paginaVendasGeral } from './vendas-geral.js';
  * Movimentação de Estoque analítica (16.5; F2-B32, decisão 179) e sintética (F2-B33, decisão 180), o EAN duplicado
  * (MD 3.6.5; F2-B38, decisão 184), o Produtos geral e os NCMs inválidos com o "Definir NCM" em lote (16.1, 16.3;
  * F2-B41, decisão 187), o Histórico de produtos (16.2; F2-B42, decisão 188), o Vendas geral (16.15; REL-B2, decisão
- * 244), os Produtos vendidos (16.13; REL-B3, decisão 245), o Fechamento de caixa (16.7; REL-B4, decisão 246) e a
- * exportação comum (ERP 3.5, 3.6; F2-B29, decisão 177): uma rota para todos os relatórios registrados em
- * `ExportacaoRelatorios` (`chave` do provedor). Até `LIMITE_EXPORTACAO` linhas responde o arquivo (`200`); acima,
- * `202` com a tarefa (`ExportacaoEmTarefa`), que o ERP acompanha no ícone Tarefas. A permissão do relatório é
- * conferida pelo provedor; aqui fica a comum.
+ * 244), os Produtos vendidos (16.13; REL-B3, decisão 245), o Fechamento de caixa (16.7; REL-B4, decisão 246), a
+ * Sangria/Reforço (16.8; REL-B5, decisão 247) e a exportação comum (ERP 3.5, 3.6; F2-B29, decisão 177): uma rota para
+ * todos os relatórios registrados em `ExportacaoRelatorios` (`chave` do provedor). Até `LIMITE_EXPORTACAO` linhas
+ * responde o arquivo (`200`); acima, `202` com a tarefa (`ExportacaoEmTarefa`), que o ERP acompanha no ícone Tarefas.
+ * A permissão do relatório é conferida pelo provedor; aqui fica a comum.
  */
 @Controller('relatorios')
 export class RelatoriosController {
@@ -273,6 +276,21 @@ export class RelatoriosController {
   ): Promise<RespostaFechamentoCaixa> {
     const q = validar(consultaFechamentoCaixaSchema, query);
     return this.s.tenancy.cx().consulta((db) => paginaFechamentoCaixa(db, sessao, q));
+  }
+
+  /**
+   * Sangria/Reforço (ERP 16.8; REL-B5, decisão 247): as sangrias (com a do fechamento) e os reforços (com o fundo de
+   * troco da abertura) do período, com o total de linhas e os quadros de cada grupo e dos cancelados (sem a situação).
+   * As lojas têm de estar entre as permitidas (403) e existir (422).
+   */
+  @Permissao('relatorios.sangria_reforco')
+  @Get('sangria-reforco')
+  async sangriaReforco(
+    @Query() query: unknown,
+    @Sessao() sessao: SessaoErp,
+  ): Promise<RespostaSangriaReforco> {
+    const q = validar(consultaSangriaReforcoSchema, query);
+    return this.s.tenancy.cx().consulta((db) => paginaSangriaReforco(db, sessao, q));
   }
 
   @Permissao('relatorios.exportar')

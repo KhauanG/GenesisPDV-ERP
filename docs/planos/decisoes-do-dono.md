@@ -580,3 +580,11 @@ uma por bloco, a partir da **D151**, como "padrão aplicado, até a confirmaçã
   fechamento cego: o valor calculado, as diferenças e o valor conferido só para quem tem "Fechamento de caixa: ver"
   (sem ela, aparecem o valor digitado e a situação da conferência); a coluna "Diferença entre formas" só quando as
   formas erram mais que o total; o link para abrir a sessão. README da API › decisão 246; README do ERP › decisão 101.
+- **D155 (padrão aplicado)** — Escolhas do REL-B5 (Sangria/Reforço, ERP 16.8): o fundo de troco da abertura conta como
+  Reforço e a sangria do fechamento como Sangria, com a coluna "Tipo" dizendo qual é e os filtros Tipo e Subtipo para
+  separar (a REL-Q4 na recomendada, até a resposta, que vira a D149); o estorno de venda e a devolução de troca ficam
+  fora; a data é o dia operacional da sessão de caixa (a sangria do fechamento depois da meia-noite conta no dia em que
+  o caixa abriu); os quadros somam as sangrias e os reforços não cancelados e, à parte, os cancelados, e o filtro
+  Situação ("Somente cancelados") muda a lista, não os quadros; sem linha de totais (somar sangria com reforço não diz
+  nada); a lista pela data e hora; o link para abrir o movimento (com o comprovante) só para quem vê as telas de
+  Sangria e Reforço. README da API › decisão 247; README do ERP › decisão 102.

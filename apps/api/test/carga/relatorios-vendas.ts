@@ -12,7 +12,9 @@
  * da Fase 5 (roadmap): **menos de 5 s** para 12 meses de 3 lojas; o REL-B2 acrescenta **menos de 1 s** para 1 ano de
  * uma loja no Vendas geral, e o REL-B3, **menos de 2 s** nos Produtos vendidos. O REL-B4 gera também as sessões de caixa
  * (2 por dia por loja, com o fechamento, 3 formas e a conferência em metade delas) e mede o Fechamento de caixa (**menos
- * de 1 s** com uma loja). O caso que passa da meta falha a carga (exit 1). Apaga os bancos no fim.
+ * de 1 s** com uma loja). O REL-B5 gera também os movimentos de cada sessão (o fundo de troco, um reforço, duas
+ * sangrias, a sangria cancelada em 1 de cada 10 e a sangria do fechamento) e mede a Sangria/Reforço (**menos de 1 s**
+ * com uma loja). O caso que passa da meta falha a carga (exit 1). Apaga os bancos no fim.
  *
  * Opções: `--lojas=1`, `--dias=365`, `--vendas-dia=500`, `--saida=resultado.json`.
  */
@@ -46,6 +48,8 @@ const LIMITE_UMA_LOJA_VENDAS_GERAL_MS = 1000;
 const LIMITE_UMA_LOJA_PRODUTOS_VENDIDOS_MS = 2000;
 /** A meta do Fechamento de caixa com uma loja (REL-B4: 1 ano de uma loja, menos de 1 s). */
 const LIMITE_UMA_LOJA_FECHAMENTO_CAIXA_MS = 1000;
+/** A meta da Sangria/Reforço com uma loja (REL-B5: 1 ano de uma loja, menos de 1 s). */
+const LIMITE_UMA_LOJA_SANGRIA_REFORCO_MS = 1000;
 /** Sessões de caixa por dia por loja (a troca de turno e o fechamento). */
 const SESSOES_DIA = 2;
 const REPETICOES = 3;
@@ -202,6 +206,27 @@ async function gerarCaixa(c: pg.Client, loja: string, caixa: string, operador: s
       where f.loja_id = $1`,
     [loja],
   );
+  // REL-B5: os movimentos de cada sessão — o fundo de troco na abertura, um reforço, duas sangrias (a segunda cancelada
+  // em 1 de cada 10 sessões) e, no fechamento, a sangria do fechamento: 4 a 5 movimentos por sessão.
+  await c.query(
+    `insert into movimentos_caixa (sessao_caixa_id, loja_id, caixa_id, numero_caixa, terminal_id, tipo, valor,
+                                   operador_id, quem_retira_nome, inf_adicionais, ocorrido_em, cancelado, cancelado_em,
+                                   motivo_cancelamento)
+     select s.id, s.loja_id, s.caixa_id, 1, s.terminal_id, m.tipo, m.valor, s.operador_id,
+            case when m.tipo = 'sangria' then 'MALOTEIRO' end, case when m.tipo = 'sangria' then 'Malote' end,
+            s.aberta_em + m.depois, m.cancelado, case when m.cancelado then s.aberta_em + m.depois end,
+            case when m.cancelado then 'Valor digitado errado' end
+       from (select s.*, row_number() over (order by s.aberta_em) as n from sessoes_caixa s where s.loja_id = $1) s
+       join fechamentos_caixa f on f.sessao_caixa_id = s.id
+       cross join lateral (values
+         ('abertura', 150.00, interval '0 hours', false),
+         ('reforco', 20.00, interval '1 hour', false),
+         ('sangria', 100.00, interval '2 hours', false),
+         ('sangria', 50.00, interval '3 hours', s.n % 10 = 0),
+         ('sangria_fechamento', 200.00, interval '6 hours', false)) m(tipo, valor, depois, cancelado)
+      where m.tipo <> 'sangria_fechamento' or f.zera_caixa`,
+    [loja],
+  );
 }
 
 async function principal(): Promise<void> {
@@ -249,12 +274,20 @@ async function principal(): Promise<void> {
     }
     await c.query(
       `analyze vendas; analyze itens_venda; analyze pagamentos_venda; analyze sessoes_caixa; analyze fechamentos_caixa;
-       analyze fechamentos_caixa_formas; analyze conferencias_caixa; analyze conferencias_caixa_formas`,
+       analyze fechamentos_caixa_formas; analyze conferencias_caixa; analyze conferencias_caixa_formas;
+       analyze movimentos_caixa`,
     );
-    const contagem = await c.query<{ vendas: number; itens: number; pagamentos: number; sessoes: number }>(
+    const contagem = await c.query<{
+      vendas: number;
+      itens: number;
+      pagamentos: number;
+      sessoes: number;
+      movimentos: number;
+    }>(
       `select (select count(*) from vendas)::int as vendas, (select count(*) from itens_venda)::int as itens,
               (select count(*) from pagamentos_venda)::int as pagamentos,
-              (select count(*) from sessoes_caixa)::int as sessoes`,
+              (select count(*) from sessoes_caixa)::int as sessoes,
+              (select count(*) from movimentos_caixa)::int as movimentos`,
     );
     resultado.massa = { ...contagem.rows[0], geracao_s: Math.round((Date.now() - tMassa) / 1000) };
     console.log(`Massa: ${JSON.stringify(resultado.massa)}`);
@@ -345,6 +378,29 @@ async function principal(): Promise<void> {
     };
     fechamentoCaixa('1ª página', { tamanho: '50' });
     fechamentoCaixa('pela diferença', { ordenar: 'diferenca:desc', tamanho: '50' });
+    // REL-B5 (decisão 247): a Sangria/Reforço (a junção com a sessão pelo dia operacional e os quadros do relatório
+    // inteiro na mesma ida) na primeira e na última página e só os cancelados. A meta: 1 s com uma loja e 5 s com todas.
+    const movimentosPorLoja = DIAS * SESSOES_DIA * 4 + DIAS;
+    const sangriaReforco = (rotulo: string, query: (lojas: number) => Record<string, string>) => {
+      casos.push({
+        nome: `Sangria/Reforço, ${rotulo}: ${DIAS} dias, uma loja`,
+        rota: '/api/relatorios/sangria-reforco',
+        query: { ...periodo, lojaIds: lojas[0]!, ...query(1) },
+        limiteMs: LIMITE_UMA_LOJA_SANGRIA_REFORCO_MS,
+      });
+      if (LOJAS > 1)
+        casos.push({
+          nome: `Sangria/Reforço, ${rotulo}: ${DIAS} dias, todas as ${LOJAS} lojas`,
+          rota: '/api/relatorios/sangria-reforco',
+          query: { ...periodo, ...query(LOJAS) },
+        });
+    };
+    sangriaReforco('1ª página', () => ({ tamanho: '50' }));
+    sangriaReforco('última página', (n) => ({
+      tamanho: '50',
+      pagina: String(Math.ceil((n * movimentosPorLoja) / 50)),
+    }));
+    sangriaReforco('só os cancelados', () => ({ situacao: 'cancelados', tamanho: '50' }));
 
     const medidas = [];
     for (const caso of casos) {

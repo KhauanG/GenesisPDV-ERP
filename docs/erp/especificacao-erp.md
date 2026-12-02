@@ -4628,6 +4628,25 @@ tipo de estoque nem a variação, então o link de cada linha do produto abre a 
 | Paginação | 100 / 200 / 500 / Todos (como no Nuvem3) |
 | Resumo | quantidade e total de **Sangria**; quantidade e total de **Reforço** (cancelados à parte) |
 
+> **[adiantado no PR Relatórios do dia a dia, D131/D10; REL-B5, README da API › decisão 247, README do ERP › decisão 102;
+> a REL-Q4 na recomendada até a resposta do dono (D149); escolhas na D155, padrão aplicado até a confirmação do dono]**
+> **Sangria** = a sangria avulsa e a **sangria do fechamento**; **Reforço** = o reforço avulso e o **fundo de troco da
+> abertura** (os mesmos tipos das telas 15.2 e 15.3); o estorno de venda e a devolução de troca ficam fora. A data é o
+> **dia operacional da sessão de caixa** (D7): a sangria do fechamento feito depois da meia-noite conta no dia em que o
+> caixa abriu. Filtros: Data (período, até 366 dias), Lojas (multisseleção; a de treino fora por padrão), Caixa (só com
+> uma loja), **Operador (Novo)**, Tipo (Todos, Sangria, Reforço), **Subtipo (Novo)** (Abertura, Reforço, Sangria, Sangria
+> de fechamento; só os do Tipo escolhido) e **Situação** (Todos, Não cancelados, Somente cancelados: o "Somente
+> Cancelados" do Nuvem3). Colunas: **Tipo** (o subtipo, num selo vermelho para a sangria e azul para o reforço),
+> Operador, Quem retira/entregou (o usuário ou o nome digitado), Loja, Observação, Inf. adicionais (o malote), Caixa,
+> Data/Hora (na hora da loja), Cancelado (com o motivo na dica), Data do cancelamento, Valor (riscado no cancelado) e o
+> link **Abrir** o movimento na 15.2/15.3 (com o comprovante; só com `movimentos_caixa.ver`). **Quadros:** Sangrias e
+> Reforços (quantidade e total dos não cancelados) e Cancelados (quantidade e total dos dois grupos), com todos os
+> filtros **menos a Situação** (a Situação muda a lista, não os quadros); os totais batem com os das telas 15.2 e 15.3.
+> **Sem linha de totais** (somar sangria com reforço não diz nada). No Excel, também a coluna Sangria/Reforço, o dia
+> operacional e o motivo do cancelamento. **Diferenças com o Nuvem3:** paginação 20/25/35/50 (sem 100/200/500/Todos; a
+> lista inteira sai no Excel), Operador, Subtipo, Situação e Ações novos, e o fundo de troco e a sangria do fechamento
+> dentro dos grupos.
+
 ### 16.9 Comissão
 
 **Rota**: `/relatorios/comissao` · **Permissão**: `relatorios.comissao` (só as próprias) / `relatorios.comissao_todos`.
