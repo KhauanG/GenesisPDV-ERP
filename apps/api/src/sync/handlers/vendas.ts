@@ -3,7 +3,7 @@
  * itens, complementos, pagamentos, parcelas, TEF e PIX), lança o estoque com o motor do documento (C6a,
  * `lancarDocumento`) **antes** do `INSERT` da venda, para o custo de cada item já entrar nele, e atualiza
  * `numeracoes`, os alertas e a relevância `compra` do cliente. O financeiro (contas a receber, consolidação, vale,
- * crédito) é da Fase 4; a comissão não existe no balcão (O24 do dono, `vendedor_id` nulo).
+ * crédito) é da Fase 4.
  *
  * Regras do estoque (SYNC 10.2, com as decisões da 1C, README da API › decisão 133):
  * - estoque = `contexto.estoque_id` do envelope se ainda for válido e da loja do terminal (o atual ou um que ela já
@@ -41,6 +41,17 @@
  * o texto do lote mantido e o alerta `LOTE_DESCONHECIDO`; o `promocao_id` (sem FK) fica cru, porque o
  * `ck_itens_venda_promocao` exige o id quando há desconto da promoção, e abre `PROMOCAO_DESCONHECIDA`.
  *
+ * Vendedor e comissão (F3-B28; PDV 15; SYNC 10.2; MD 3.11.3): o `vendedor_id` da venda e o de cada item só ficam gravados
+ * quando o usuário existe, não está excluído e é vendedor (`usuarios.vendedor`) **hoje**; senão o id vira nulo (a coluna
+ * tem FK) e abre o `VENDA_VENDEDOR_INVALIDO`, sem recusar (P6; corrida offline: o caixa vendeu antes de receber a
+ * exclusão). Vale para toda versão (o PDV até o 0.13 manda sempre nulo) e para a forma B do `venda.cancelada`. A
+ * comissão prevista (`comissaoPrevista` do shared: o % do produto ?? o do vendedor, arred2 do líquido) entra no
+ * `INSERT` sempre que há vendedor válido, **em qualquer versão**: o caixa novo que volta a gravar a v1 (a API deixou de
+ * anunciar a v2 entre abrir e finalizar a venda) manda o vendedor e não pode ficar sem comissão para sempre (o item é
+ * imutável); a v1 do caixa instalado, também no Reprocessar, tem o vendedor sempre nulo e segue sem comissão, como
+ * antes. O vendedor do item é o dele ou, sem ele, o da venda; o item cancelado e a venda paga só com `consumo_interno`
+ * (baixa interna) ficam sem comissão. Nunca reescrita.
+ *
  * Lote (F3-B20; PDV 10.8, 10.10; MD 3.6.9; D76, D126): o item com o `lote_id` baixa desse lote, se ele é do produto,
  * da variação e do estoque do movimento (ou sem estoque); senão (outro estoque, outro produto) o `lote_id` vira nulo no
  * item, como o desconhecido do F3-B14 (o texto e a validade do lote ficam: o que o caixa mostrou e imprimiu), e a baixa
@@ -55,6 +66,7 @@
 import {
   CODIGO_NUMERO_VENDA_IMPLAUSIVEL,
   CODIGO_RENUMERACAO_SEM_NUMERO,
+  comissaoPrevista,
   dec,
   decTexto,
   escolherLotePeloTexto,
@@ -123,6 +135,11 @@ export const ALERTA_LOTE_DESCONHECIDO = 'LOTE_DESCONHECIDO';
  * como veio (anular quebraria o `ck_itens_venda_promocao` do item com desconto da promoção). Um aberto por promoção.
  */
 export const ALERTA_PROMOCAO_DESCONHECIDA = 'PROMOCAO_DESCONHECIDA';
+/**
+ * F3-B28 (padrões da Fase 3): a venda ou o item traz um `vendedor_id` que não existe, foi excluído ou não é vendedor. A
+ * coluna tem FK: o id é gravado nulo (sem comissão) e a venda é aceita. Um aberto por vendedor.
+ */
+export const ALERTA_VENDA_VENDEDOR_INVALIDO = 'VENDA_VENDEDOR_INVALIDO';
 
 /** Tipos de produto sem saldo próprio: o combo baixa os componentes (itens), o produzido a ficha, o serviço nada. */
 const TIPOS_SEM_BAIXA_PROPRIA: readonly string[] = ['kit', 'produzido', 'servico'];
@@ -290,6 +307,16 @@ export interface DocumentoConferido {
    * `INSERT` recusava a venda inteira. O de outro produto, variação ou estoque também (F3-B20; `loteDoItem`).
    */
   lotes: Map<string, LoteNuvem>;
+  /**
+   * Os `vendedor_id` citados (cabeçalho e itens) que valem hoje: o usuário existe, não está excluído e é vendedor
+   * (F3-B28), com o % de comissão dele. O resto é gravado nulo (a coluna tem FK), com o alerta.
+   */
+  vendedores: Map<string, VendedorNuvem>;
+}
+
+/** O vendedor como a nuvem o tem hoje (F3-B28): o % de comissão do cadastro (`usuarios.comissao_pct`). */
+export interface VendedorNuvem {
+  comissaoPct: string;
 }
 
 /** O lote como a nuvem o tem (MD 3.6.9; F3-B20): o produto, a variação e o estoque (nulo = sem estoque), em minúsculas. */
@@ -312,6 +339,8 @@ export interface IdsDesconhecidos {
   promocoesDesconhecidas: Map<string, string[]>;
   /** `lote_id` que a nuvem não conhece → os itens que o trazem (minúsculas). */
   lotesDesconhecidos: Map<string, string[]>;
+  /** `vendedor_id` que não vale (F3-B28) → os registros que o trazem (o id da venda e os dos itens, minúsculas). */
+  vendedoresInvalidos: Map<string, string[]>;
 }
 
 interface VendaPreparada extends DocumentoConferido, IdsDesconhecidos {
@@ -328,6 +357,11 @@ interface VendaPreparada extends DocumentoConferido, IdsDesconhecidos {
    * (`lotesPeloTexto`). O item sem lote igual fica fora (a baixa cai no FEFO).
    */
   lotesPeloTexto: Map<string, string>;
+  /**
+   * F3-B28 (com algum vendedor válido, em qualquer versão): o `comissao_pct` de cada produto dos itens
+   * (minúsculas; nulo = sem o % próprio, vale o do vendedor) e se a venda é de baixa interna (sem comissão).
+   */
+  comissao: { produtos: Map<string, string | null>; consumoInterno: boolean } | null;
 }
 
 /** O produto com variações que o caixa vendeu sem a variação (F2-B34; SYNC 15.1): o primeiro item que o mostrou. */
@@ -500,7 +534,38 @@ export async function conferirDocumentoVenda(
       tx,
       p.itens_venda.flatMap((i) => (i.lote_id ? [i.lote_id] : [])),
     ),
+    vendedores: await vendedoresValidos(tx, vendedoresCitados(p)),
   };
+}
+
+/** Os `vendedor_id` do cabeçalho e dos itens (F3-B28), na ordem em que aparecem (com repetição). */
+const vendedoresCitados = (p: DocumentoVendaCaixa): string[] =>
+  [p.vendas.vendedor_id, ...p.itens_venda.map((i) => i.vendedor_id)].flatMap((id) => (id ? [id] : []));
+
+/**
+ * Os vendedores citados que valem hoje (F3-B28; padrões da Fase 3): existe, não está excluído e é vendedor. O inativo
+ * continua valendo (a venda offline é um fato consumado; quem não pode vender é barrado no caixa). Só lê.
+ */
+async function vendedoresValidos(
+  tx: DbEmpresa,
+  citados: readonly string[],
+): Promise<Map<string, VendedorNuvem>> {
+  const ids = [...new Set(citados.map(minusculo))];
+  if (!ids.length) return new Map();
+  const { rows } = await tx.execute<{ id: string; comissao_pct: string }>(sql`
+    select id::text, comissao_pct::text from usuarios
+     where id = any(${`{${ids.join(',')}}`}::uuid[]) and excluido_em is null and vendedor`);
+  return new Map(rows.map((r) => [r.id, { comissaoPct: r.comissao_pct }]));
+}
+
+/** O `vendedor_id` que a linha grava (minúsculas), ou nulo quando ele não vale (F3-B28; a FK recusaria a venda). */
+export function vendedorDaLinha(
+  prep: Pick<DocumentoConferido, 'vendedores'>,
+  id: string | null | undefined,
+): string | null {
+  if (!id) return null;
+  const v = minusculo(id);
+  return prep.vendedores.has(v) ? v : null;
 }
 
 /** Os `lote_id` citados que existem em `produtos_lotes` (em qualquer estoque), com o dono de cada um. Só lê. */
@@ -588,7 +653,7 @@ function desconhecidosPorItem(
 export async function idsDesconhecidos(
   tx: DbEmpresa,
   p: DocumentoVendaCaixa,
-  conferido: Pick<DocumentoConferido, 'lotes'>,
+  conferido: Pick<DocumentoConferido, 'lotes' | 'vendedores'>,
 ): Promise<IdsDesconhecidos> {
   const promocoes = await idsConhecidos(
     tx,
@@ -598,13 +663,31 @@ export async function idsDesconhecidos(
   return {
     promocoesDesconhecidas: desconhecidosPorItem(p.itens_venda, (i) => i.promocao_id, promocoes),
     lotesDesconhecidos: desconhecidosPorItem(p.itens_venda, (i) => i.lote_id, conferido.lotes),
+    vendedoresInvalidos: vendedoresInvalidos(p, conferido.vendedores),
   };
+}
+
+/** Os `vendedor_id` que não valem (F3-B28) → o id da venda (quando é o do cabeçalho) e os dos itens que o trazem. */
+function vendedoresInvalidos(
+  p: DocumentoVendaCaixa,
+  validos: Pick<ReadonlyMap<string, VendedorNuvem>, 'has'>,
+): Map<string, string[]> {
+  const saida = new Map<string, string[]>();
+  for (const [id, registro] of [
+    [p.vendas.vendedor_id, p.vendas.id] as const,
+    ...p.itens_venda.map((i) => [i.vendedor_id, i.id] as const),
+  ]) {
+    if (!id || validos.has(minusculo(id))) continue;
+    agruparEm(saida, minusculo(id), minusculo(registro));
+  }
+  return saida;
 }
 
 /**
  * Abre um alerta por `promocao_id` e um por `lote_id` que a nuvem não conhece (F3-B14; padrões da Fase 3: o id é
- * anulado ou fica como veio, com o alerta), deduplicado pelo id. Na venda cancelada em andamento (forma B do
- * `venda.cancelada`) não houve baixa nem desconto cobrado, e o texto diz isso. Devolve os tipos dos alertas novos.
+ * anulado ou fica como veio, com o alerta) e um por `vendedor_id` que não vale (F3-B28: anulado), deduplicado pelo id.
+ * Na venda cancelada em andamento (forma B do `venda.cancelada`) não houve baixa nem desconto cobrado, e o texto diz
+ * isso. Devolve os tipos dos alertas novos.
  */
 export async function alertarIdsDesconhecidos(
   ctx: Pick<ContextoHandler, 'tx' | 'terminal'>,
@@ -619,9 +702,34 @@ export async function alertarIdsDesconhecidos(
   for (const [tipo, mapa, chave] of [
     [ALERTA_PROMOCAO_DESCONHECIDA, desconhecidos.promocoesDesconhecidas, 'promocao'],
     [ALERTA_LOTE_DESCONHECIDO, desconhecidos.lotesDesconhecidos, 'lote'],
+    [ALERTA_VENDA_VENDEDOR_INVALIDO, desconhecidos.vendedoresInvalidos, 'vendedor'],
   ] as const) {
     let novos = 0;
     for (const [id, itens] of mapa) {
+      if (chave === 'vendedor') {
+        // F3-B28: o vendedor excluído, que nunca existiu ou que deixou de ser vendedor (corrida offline, P6).
+        const novo = await gravarAlerta(tx, {
+          tipo,
+          severidade: 'aviso',
+          titulo: emAndamento
+            ? `Venda ${v.numero_exibicao} cancelada em andamento com um vendedor que não vale`
+            : `Venda ${v.numero_exibicao} com um vendedor que não vale`,
+          mensagem:
+            (emAndamento
+              ? `O caixa ${caixa} cancelou em andamento uma venda com um vendedor que não existe no ERP, foi ` +
+                'excluído ou não é mais vendedor. A venda cancelada foi registrada sem o vendedor. '
+              : `O caixa ${caixa} vendeu com um vendedor que não existe no ERP, foi excluído ou não é mais ` +
+                'vendedor. A venda foi aceita sem o vendedor e sem comissão. ') +
+            'Confira o cadastro do usuário ("É vendedor") e a sincronização do terminal.',
+          lojaId: terminal.lojaId,
+          entidade: 'vendas',
+          registroId: v.id,
+          dados: { vendedor_id: id, venda_id: minusculo(v.id), registros: itens },
+          chaveDeduplicacao: `${tipo.toLowerCase()}:${id}`,
+        });
+        if (novo) novos++;
+        continue;
+      }
       const qual = chave === 'promocao' ? 'uma promoção' : 'um lote';
       const novo = await gravarAlerta(tx, {
         tipo,
@@ -796,7 +904,55 @@ async function prepararVenda(ctx: ContextoHandler, p: PayloadVendaFinalizadaV2):
     semVariacao: await produtosSemVariacao(tx, p, cadastros),
     ...(await idsDesconhecidos(tx, p, conferido)),
     lotesPeloTexto: await lotesPeloTexto(tx, p, estoque.estoqueId),
+    // F3-B28: em qualquer versão (a v1 do caixa novo também traz o vendedor; a do instalado, nunca).
+    comissao: conferido.vendedores.size ? await dadosComissao(tx, p) : null,
   };
+}
+
+/**
+ * O que a comissão prevista lê (F3-B28): o `comissao_pct` dos produtos dos itens e o `tipo_forma` das formas dos
+ * pagamentos aprovados. A venda é de baixa interna (sem comissão, MD 3.10.1) quando **todos** os pagamentos aprovados
+ * são de forma `consumo_interno`; misturada, é venda comum (padrões da Fase 3). Só lê.
+ */
+async function dadosComissao(
+  tx: DbEmpresa,
+  p: PayloadVendaFinalizadaV2,
+): Promise<NonNullable<VendaPreparada['comissao']>> {
+  const produtos = [...new Set(p.itens_venda.map((i) => minusculo(i.produto_id)))];
+  const { rows } = await tx.execute<{ id: string; comissao_pct: string | null }>(sql`
+    select id::text, comissao_pct::text from produtos where id = any(${`{${produtos.join(',')}}`}::uuid[])`);
+  const aprovados = p.pagamentos_venda.filter((pg) => (pg.status ?? 'aprovado') === 'aprovado');
+  const formas = [...new Set(aprovados.map((pg) => minusculo(pg.forma_pagamento_id)))];
+  let consumoInterno = false;
+  if (formas.length) {
+    const { rows: tipos } = await tx.execute<{ id: string; tipo_forma: string }>(sql`
+      select id::text, tipo_forma from formas_pagamento where id = any(${`{${formas.join(',')}}`}::uuid[])`);
+    const tipo = new Map(tipos.map((t) => [t.id, t.tipo_forma]));
+    consumoInterno = formas.every((f) => tipo.get(f) === 'consumo_interno');
+  }
+  return { produtos: new Map(rows.map((r) => [r.id, r.comissao_pct])), consumoInterno };
+}
+
+/**
+ * A comissão prevista de cada item (F3-B28; `comissaoPrevista`), na ordem dos itens, com o vendedor já conferido na
+ * linha (o do item ou, sem ele, o da venda). Sem `prep.comissao` (nenhum vendedor válido), tudo nulo.
+ */
+export function comissoesDosItens(
+  itens: readonly ItemVenda[],
+  linhas: Pick<LinhasVenda, 'venda' | 'itens'>,
+  prep: Pick<VendaPreparada, 'vendedores' | 'comissao'>,
+): Array<{ comissaoPct: string | null; valorComissao: string | null }> {
+  return itens.map((item, n) => {
+    const vendedor = (linhas.itens[n]?.vendedorId ?? linhas.venda.vendedorId ?? null) as string | null;
+    if (!prep.comissao || !vendedor) return { comissaoPct: null, valorComissao: null };
+    return comissaoPrevista({
+      valorLiquido: item.valor_liquido,
+      pctProduto: prep.comissao.produtos.get(minusculo(item.produto_id)) ?? null,
+      pctVendedor: prep.vendedores.get(vendedor)?.comissaoPct ?? null,
+      cancelado: item.cancelado,
+      consumoInterno: prep.comissao.consumoInterno,
+    });
+  });
 }
 
 /**
@@ -854,6 +1010,12 @@ export interface LinhasVenda {
    * estoque, e a resposta pode mudar com o cadastro ou o estoque da loja de hoje).
    */
   lotesDoCaixa: Map<string, string | null>;
+  /**
+   * O `vendedor_id` que o caixa mandou no cabeçalho e em cada item (pelo id da venda ou do item, minúsculas; nulo sem
+   * ele), fora do `INSERT`: no reenvio, o gravado é esse ou nulo (F3-B28: o vendedor que deixou de valer é anulado, e
+   * a resposta pode mudar com o cadastro de hoje).
+   */
+  vendedoresDoCaixa: Map<string, string | null>;
   complementos: Linha[];
   pagamentos: Linha[];
   parcelas: Linha[];
@@ -868,7 +1030,7 @@ export interface LinhasVenda {
 export function montarLinhas(
   ctx: ContextoHandler,
   p: DocumentoVendaCaixa,
-  prep: DocumentoConferido,
+  prep: Pick<DocumentoConferido, 'clienteId' | 'pessoas' | 'complementos' | 'lotes' | 'vendedores'>,
   estoqueId: string | null,
 ): LinhasVenda {
   const vendaId = minusculo(p.vendas.id);
@@ -878,6 +1040,8 @@ export function montarLinhas(
       // A venda do caixa é sempre do terminal dono (o cabeçalho anulável é da venda do ERP).
       terminalId: ctx.terminal.terminalId,
       clienteId: prep.clienteId,
+      // F3-B28: o vendedor que não vale hoje (FK) vira nulo, com o alerta.
+      vendedorId: vendedorDaLinha(prep, p.vendas.vendedor_id),
       // T5: hora não confirmada no ERP quando o PDV finalizou sem relógio confiável (SYNC 12.4).
       relogioConfiavel: ctx.evento.relogio_confiavel ?? true,
     },
@@ -886,9 +1050,16 @@ export function montarLinhas(
       // F3-B14: `lote_id` tem FK; o que a nuvem não conhece vira nulo (o texto do lote fica); F3-B20: o de outro produto,
       // variação ou estoque também. O `promocao_id`, sem FK, fica como veio (`ck_itens_venda_promocao`).
       ...(i.lote_id ? { loteId: loteDoItem(prep, i, estoqueId) } : {}),
+      vendedorId: vendedorDaLinha(prep, i.vendedor_id),
     })),
     lotesDoCaixa: new Map(
       p.itens_venda.map((i) => [minusculo(i.id), i.lote_id ? minusculo(i.lote_id) : null]),
+    ),
+    vendedoresDoCaixa: new Map(
+      [
+        [p.vendas.id, p.vendas.vendedor_id] as const,
+        ...p.itens_venda.map((i) => [i.id, i.vendedor_id] as const),
+      ].map(([id, vendedor]) => [minusculo(id), vendedor ? minusculo(vendedor) : null]),
     ),
     complementos: p.itens_venda_complementos.map((c) => ({
       ...paraColunas(itensVendaComplementos, c),
@@ -929,6 +1100,18 @@ export function loteDoItem(
     lote.variacaoId === (item.variacao_id ? minusculo(item.variacao_id) : null) &&
     (estoqueId === null || lote.estoqueId === null || lote.estoqueId === minusculo(estoqueId));
   return valido ? id : null;
+}
+
+/** O `vendedor_id` gravado é o que o caixa mandou na linha ou nulo (F3-B28); outro → `AGREGADO_DIVERGENTE`. */
+function conferirVendedorGravado(
+  tabela: string,
+  g: Linha & { id: string },
+  l: Pick<LinhasVenda, 'vendedoresDoCaixa'>,
+): void {
+  const gravado = (g.vendedorId ?? null) as string | null;
+  if (gravado !== null && gravado !== l.vendedoresDoCaixa.get(minusculo(g.id))) {
+    throw agregadoDivergente(tabela, g.id, ['vendedorId']);
+  }
 }
 
 /** Colunas que a nuvem preenche ou que mudam depois da finalização (cancelamento, fiscal, devolução): fora do reenvio. */
@@ -978,11 +1161,14 @@ export async function conferirVendaGravada(
     pagamento: IGNORAR_PAGAMENTO_FINALIZADA,
   },
 ): Promise<void> {
-  const divergentes = colunasDivergentes(gravada, l.venda, ignorar.venda);
+  const divergentes = colunasDivergentes(gravada, l.venda, [...ignorar.venda, 'vendedorId']);
   if (divergentes.length) throw agregadoDivergente('vendas', gravada.id, divergentes);
+  // O vendedor (F3-B28), como o lote: o gravado é o que o caixa mandou ou nulo (anulado por não valer na gravação).
+  conferirVendedorGravado('vendas', gravada, l);
   const id = gravada.id;
   const itens = await tx.select().from(itensVenda).where(eq(itensVenda.vendaId, id));
-  conferirConjunto('itens_venda', itens, l.itens, [...IGNORAR_ITEM, 'loteId']);
+  conferirConjunto('itens_venda', itens, l.itens, [...IGNORAR_ITEM, 'loteId', 'vendedorId']);
+  for (const g of itens) conferirVendedorGravado('itens_venda', g, l);
   // O lote do item (F3-B14, F3-B20): o gravado é o que o caixa mandou ou nulo (a nuvem anulou o desconhecido ou o de
   // outro estoque). Recalcular pelo cadastro de hoje faria o reenvio divergir quando a loja troca de estoque ou o
   // lote passa a existir; o texto e a validade do lote continuam conferidos acima.
@@ -1501,7 +1687,13 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
     custoDosComplementos(complementos, prep.cadastros, doc.custoPorItem),
   );
   const custo = custos.total;
-  const itens = linhas.itens.map((linha, n) => ({ ...linha, custoUnitario: custos.unitarios[n] ?? null }));
+  // F3-B28: a comissão prevista entra no próprio INSERT (o item finalizado é imutável), em qualquer versão com vendedor.
+  const comissoes = comissoesDosItens(p.itens_venda, linhas, prep);
+  const itens = linhas.itens.map((linha, n) => ({
+    ...linha,
+    custoUnitario: custos.unitarios[n] ?? null,
+    ...comissoes[n],
+  }));
   await gravarLinhasVenda(tx, { ...linhas, venda: { ...linhas.venda, custoTotal: custo }, itens });
   // O número que o PDV usou, mesmo na venda renumerada (a faixa da renumeração fica fora de `numeracoes`), salvo o
   // que estava acima da margem do caixa (decisão 212).
@@ -1699,13 +1891,14 @@ const dependenciaPessoa = (id: string): DependenciaEvento => ({ agregado_tipo: '
 export const HANDLERS_VENDA: CatalogoHandlers = {
   'venda.finalizada': {
     /**
-     * v2 (F3-B14; SYNC 17.5): a baixa e o custo do complemento. Aceita e **não anunciada** até a release R3 (F3-B30):
-     * o PDV instalado grava a v1, que chega aqui pelo upcast (identidade: a v1 não tem a `componentes_estoque` do
-     * complemento, que vira lista vazia) e, pela `versaoOrigem`, grava os complementos sem baixa, como antes.
+     * v2 (F3-B14; SYNC 17.5): a baixa e o custo do complemento, a regra do lote, o vendedor e a comissão (a onda da
+     * R3). Anunciada em `versoes_schema` desde a release R3 (F3-B30, PDV 0.14.0; até lá, aceita e fora da lista): o
+     * caixa 0.14.0 grava a v2 depois do primeiro handshake com esta API; o PDV instalado (0.13.0 e anteriores) continua
+     * gravando a v1, que chega aqui pelo upcast (identidade: a v1 não tem a `componentes_estoque` do complemento, que
+     * vira lista vazia) e, pela `versaoOrigem`, grava os complementos sem baixa, como antes. A v1 nunca sai da lista.
      */
     2: {
       schema: payloadVendaFinalizadaV2Schema,
-      anunciada: false,
       versoes: {
         1: { schema: payloadVendaFinalizadaSchema, upcast: (p: PayloadVendaFinalizada) => p },
       },

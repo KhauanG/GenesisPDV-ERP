@@ -89,7 +89,7 @@
                 <TextBlock Grid.Column="3" Text="{Binding Total}" Classes="mono" HorizontalAlignment="Right" Margin="0,0,16,0" />
                 <StackPanel Grid.Column="4">
                   <TextBlock Text="{Binding Formas}" TextTrimming="CharacterEllipsis" />
-                  <TextBlock Text="{Binding Selo}" Foreground="{DynamicResource PincelErro}" FontWeight="SemiBold" IsVisible="{Binding Cancelada}" />
+                  <TextBlock Text="{Binding Selo}" Foreground="{DynamicResource PincelErro}" FontWeight="SemiBold" IsVisible="{Binding TemSelo}" />
                 </StackPanel>
                 <StackPanel Grid.Column="5">
                   <TextBlock Text="{Binding Documento}" Classes="mono" />

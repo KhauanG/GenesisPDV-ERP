@@ -44,10 +44,10 @@ const lista = (valores: readonly string[]) =>
 
 /**
  * Vendas (ERP 15.4), as vendas do PDV (Fase 1C, bloco C12): listagem com os filtros pelo dia operacional (D7), loja
- * (sem a loja de treino por padrão, O10), caixa, tipo, situação, devolução, operador, forma de pagamento e sessão de
- * caixa, e os totalizadores; detalhe com Dados gerais, itens, pagamentos e o lucro (`vendas.ver_lucro`). Desde o
- * F3-B11, o cancelamento pelo ERP (`vendas.cancelar`, `cancelamento-erp.ts`), com a prévia do modal. A venda ERP e a
- * devolução são de blocos seguintes da Fase 3; o documento fiscal, da fase fiscal.
+ * (sem a loja de treino por padrão, O10), caixa, tipo, situação, devolução, operador, vendedor (F3-B28), forma de
+ * pagamento e sessão de caixa, e os totalizadores; detalhe com Dados gerais, itens, pagamentos e o lucro
+ * (`vendas.ver_lucro`). Desde o F3-B11, o cancelamento pelo ERP (`vendas.cancelar`, `cancelamento-erp.ts`), com a
+ * prévia do modal. A venda ERP e a devolução são de blocos seguintes da Fase 3; o documento fiscal, da fase fiscal.
  */
 @Controller('vendas')
 export class VendasController {
@@ -81,6 +81,7 @@ export class VendasController {
     if (q.situacao !== 'todas') c.push(sql`v.status = ${q.situacao}`);
     if (q.devolucao !== 'todas') c.push(sql`v.devolucao = ${q.devolucao}`);
     if (q.operadorId) c.push(sql`v.operador_id = ${q.operadorId}`);
+    if (q.vendedorId) c.push(sql`v.vendedor_id = ${q.vendedorId}`);
     if (q.sessaoCaixaId) c.push(sql`v.sessao_caixa_id = ${q.sessaoCaixaId}`);
     // F3-B21 (PDV 10.7): "Peso digitado", as vendas com algum item vivo de peso digitado no caixa.
     if (q.pesoDigitado)
@@ -100,8 +101,8 @@ export class VendasController {
                v.finalizada_em, v.canal, v.status, v.devolucao, v.status_fiscal, v.subtotal_bruto::text as bruto,
                (v.desconto_itens + v.desconto_total)::text as descontos, v.total::text as total,
                l.id as loja_id, l.codigo as loja_codigo, l.nome as loja_nome, l.treino, v.numero_caixa,
-               u.nome as operador_nome
-          ${de} left join usuarios u on u.id = v.operador_id
+               u.nome as operador_nome, uv.nome as vendedor_nome
+          ${de} left join usuarios u on u.id = v.operador_id left join usuarios uv on uv.id = v.vendedor_id
          where ${onde}
          order by ${sql.join(ordem, sql`, `)}
          limit ${limite} offset ${deslocamento}`);
@@ -136,6 +137,7 @@ export class VendasController {
           lojaTreino: r.treino as boolean,
           numeroCaixa: r.numero_caixa as number,
           operadorNome: texto(r.operador_nome),
+          vendedorNome: texto(r.vendedor_nome),
         })),
         total: t.n as number,
         pagina: q.pagina,
@@ -161,13 +163,14 @@ export class VendasController {
       const { rows } = await db.execute<Record<string, unknown>>(sql`
         select v.*, v.dia_operacional::text as dia, l.codigo as loja_codigo, l.nome as loja_nome, l.treino,
                t.descricao as terminal_descricao, u.nome as operador_nome, coalesce(p.nome, v.nome_nota) as cliente_nome,
-               uc.nome as cancelada_por_nome, ua.nome as cancelamento_autorizado_por_nome,
+               uc.nome as cancelada_por_nome, ua.nome as cancelamento_autorizado_por_nome, uv.nome as vendedor_nome,
                v.subtotal_bruto::text as subtotal_bruto, v.desconto_itens::text as desconto_itens,
                v.desconto_total::text as desconto_total, v.acrescimo_total::text as acrescimo_total,
                v.total::text as total, v.troco::text as troco, v.custo_total::text as custo_total
           from vendas v join lojas l on l.id = v.loja_id
           left join terminais t on t.id = v.terminal_id
           left join usuarios u on u.id = v.operador_id
+          left join usuarios uv on uv.id = v.vendedor_id
           left join pessoas p on p.id = v.cliente_id
           left join usuarios uc on uc.id = v.cancelada_por_id
           left join usuarios ua on ua.id = v.cancelamento_autorizado_por_id
@@ -218,6 +221,8 @@ export class VendasController {
         sessaoCaixaId: texto(v.sessao_caixa_id),
         operadorId: v.operador_id as string,
         operadorNome: texto(v.operador_nome),
+        vendedorId: texto(v.vendedor_id),
+        vendedorNome: texto(v.vendedor_nome),
         clienteId: texto(v.cliente_id),
         clienteNome: texto(v.cliente_nome),
         cpfCnpjNota: texto(v.cpf_cnpj_nota),

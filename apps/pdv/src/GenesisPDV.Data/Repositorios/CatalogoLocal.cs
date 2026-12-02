@@ -354,6 +354,21 @@ public sealed class CatalogoLocal(IDbContextFactory<PdvDbContext> fabrica, ILogg
         return porId.GetValueOrDefault(produtoId);
     }
 
+    /// <summary>
+    /// Os campos calculados da foto do produto no espelho (<c>foto_url</c>, <c>foto_sha256</c>; SYNC 6.12; F2-B45), para o
+    /// painel do item (Fase 3, F3-B24). Fora do <see cref="ProdutoVenda"/> (e do snapshot da venda): a foto é sempre a do
+    /// cadastro atual. Nulos sem foto ou sem o produto.
+    /// </summary>
+    public async Task<FotoProduto> FotoProdutoAsync(Guid produtoId, CancellationToken ct = default)
+    {
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        var foto = await db.Produtos.AsNoTracking()
+            .Where(p => p.Id == produtoId && p.ExcluidoEm == null)
+            .Select(p => new FotoProduto(p.FotoUrl, p.FotoSha256))
+            .FirstOrDefaultAsync(ct);
+        return foto ?? new FotoProduto(null, null);
+    }
+
     /// <summary>Vários produtos de uma vez (venda recuperada após queda).</summary>
     public async Task<IReadOnlyList<ProdutoVenda>> ObterVariosAsync(IEnumerable<Guid> produtoIds, CancellationToken ct = default)
     {
@@ -679,4 +694,10 @@ public sealed class RepositorioEspelhos(IDbContextFactory<PdvDbContext> fabrica)
         await using var db = await fabrica.CreateDbContextAsync(ct);
         return !await db.Produtos.AnyAsync(ct);
     }
+}
+
+/// <summary>A foto do produto no espelho (SYNC 6.12): o caminho estável da variante <c>pdv_256</c> e o sha256 dela.</summary>
+public sealed record FotoProduto(string? Url, string? Sha256)
+{
+    public bool Tem => !string.IsNullOrEmpty(Url) && !string.IsNullOrEmpty(Sha256);
 }

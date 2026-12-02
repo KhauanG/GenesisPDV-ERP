@@ -145,6 +145,37 @@ public static class ChavesConfiguracao
     public const int AvisoVencimentoDiasPadrao = 30;
 
     /// <summary>
+    /// "Limite Venda em Aberto" (PDV 29.3; D15 = F3-Q27 (A); Fase 3, F3-B23): o máximo de vendas suspensas ao mesmo tempo
+    /// neste caixa. Nulo (o padrão) = sem limite; 0 = não deixa suspender.
+    /// </summary>
+    public const string LimiteVendaEmAberto = "pdv.limite_venda_em_aberto";
+
+    /// <summary>
+    /// "Limite de Valor de Vendas PDV" (PDV 29.3; D15 = F3-Q27 (A); Fase 3, F3-B24): o total da venda acima deste valor
+    /// pede <c>pdv.venda.exceder_limite_valor</c> ao concluir. Nulo (o padrão) ou zero = sem limite.
+    /// </summary>
+    public const string LimiteValorVenda = "pdv.limite_valor_venda";
+
+    /// <summary>
+    /// "Exibe foto do produto no PDV" (PDV 9.1; SYNC 6.12; D101 = F3-Q31 (A); padrão desligada): ligada, o painel do item
+    /// mostra a foto do produto que tem foto (Fase 3, F3-B24), do cache local de imagens; sem a imagem no cache e sem
+    /// internet, o placeholder.
+    /// </summary>
+    public const string ExibeFotoProduto = "pdv.exibe_foto_produto";
+
+    /// <summary>
+    /// "Força Escolha do Vendedor" (PDV 15; MD 3.1.2, por loja; padrão desligada pela D28 = F3-Q10 (A)): ligada, o primeiro
+    /// item da venda espera a escolha do vendedor (Fase 3, F3-B28).
+    /// </summary>
+    public const string ForcaEscolhaVendedor = "pdv.forca_escolha_vendedor";
+
+    /// <summary>"Solicita Vendedor na Finalização" (PDV 15; padrão desligada): o <c>F10</c> da venda sem vendedor pede o vendedor.</summary>
+    public const string SolicitaVendedorFinalizacao = "pdv.solicita_vendedor_finalizacao";
+
+    /// <summary>"Atendente ao invés de Vendedor" (PDV 15; padrão desligada): só o rótulo, no caixa e no cupom.</summary>
+    public const string AtendenteAoInvesVendedor = "pdv.atendente_ao_inves_vendedor";
+
+    /// <summary>
     /// "Tipo de Balança" (PDV 10.6; padrão <c>valor</c>): o valor da etiqueta de balança é R$ com 2 casas (<c>valor</c>) ou
     /// kg com 3 casas (<c>peso</c>). Com <see cref="BalancaPrefixo"/>, <see cref="BalancaTamanhoCodigo"/> e
     /// <see cref="BalancaTamanhoValor"/>, o layout da etiqueta em vigor na loja (Fase 3, F3-B21).
@@ -182,6 +213,10 @@ public static class ChavesConfiguracao
         [ConsultaOutrasLojas] = true,
         [ExibeEstoqueBusca] = true,
         [AlteraPrecoPdv] = false,
+        [ExibeFotoProduto] = false,
+        [ForcaEscolhaVendedor] = false,
+        [SolicitaVendedorFinalizacao] = false,
+        [AtendenteAoInvesVendedor] = false,
     };
 
     public const decimal ToleranciaPadrao = 0m;

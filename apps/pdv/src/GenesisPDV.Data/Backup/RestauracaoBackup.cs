@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using GenesisPDV.Core.Comum;
+using GenesisPDV.Core.Vendas;
 using GenesisPDV.Data.Convencoes;
 using GenesisPDV.Data.Entidades;
 using GenesisPDV.Data.Repositorios;
@@ -37,8 +38,12 @@ public sealed record ResultadoRestauracao(string Arquivo, string? BancoAnterior,
 /// O backup escolhido conferido antes de parar o caixa (<see cref="RestauracaoBackup.ConferirAsync"/>): o terminal, a
 /// sequência de eventos do arquivo e quantos eventos o banco em uso ainda não enviou (nulo: banco em uso ilegível). Esses
 /// eventos não estão no backup e a nuvem não os tem: depois da troca, só o <c>antes-restauracao</c> os guarda.
+/// <paramref name="SuspensasEmUso"/> e <paramref name="SuspensasBackup"/> (F3-B23; PDV 22.3): as vendas suspensas de cada
+/// banco (nulo: ilegível). A suspensa não sobe à nuvem: depois da troca valem as do backup, e as do banco em uso ficam só
+/// no <c>antes-restauracao</c>.
 /// </summary>
-public sealed record ConferenciaRestauracao(string Arquivo, Guid TerminalId, long SequenciaBackup, int? EventosPendentesEmUso);
+public sealed record ConferenciaRestauracao(
+    string Arquivo, Guid TerminalId, long SequenciaBackup, int? EventosPendentesEmUso, int? SuspensasEmUso = null, int? SuspensasBackup = null);
 
 /// <summary>
 /// "Restaurar backup" (PDV 32.5; SYNC 22.1; Fase 1C, C17; O12 do dono): ação explícita — Ctrl+Alt+C › Restaurar backup,
@@ -81,7 +86,8 @@ public sealed class RestauracaoBackup(FabricaPdvDb fabrica, CaminhosPdv caminhos
         try
         {
             var (restaurado, emUso, _) = await ExtrairEConferirAsync(arquivo, temporario, ct);
-            return new ConferenciaRestauracao(arquivo, restaurado.TerminalId!.Value, restaurado.SequenciaEvento, emUso?.EventosPendentes);
+            return new ConferenciaRestauracao(
+                arquivo, restaurado.TerminalId!.Value, restaurado.SequenciaEvento, emUso?.EventosPendentes, emUso?.Suspensas, restaurado.Suspensas);
         }
         finally
         {
@@ -168,7 +174,8 @@ public sealed class RestauracaoBackup(FabricaPdvDb fabrica, CaminhosPdv caminhos
         int? EventosPendentes,
         bool SoOIndiceCorrompido = false,
         string? Status = null,
-        DateTimeOffset? MaiorHoraVista = null);
+        DateTimeOffset? MaiorHoraVista = null,
+        int? Suspensas = null);
 
     /// <summary>
     /// Nulo se o banco não é do PDV ou não sai; com <paramref name="conferir"/>, também se não passa no
@@ -209,6 +216,7 @@ public sealed class RestauracaoBackup(FabricaPdvDb fabrica, CaminhosPdv caminhos
             string? pendente = null;
             long evento = 0;
             int? aEnviar = null;
+            int? suspensas = null;
             DateTimeOffset? maiorHora = null;
             try
             {
@@ -217,6 +225,10 @@ public sealed class RestauracaoBackup(FabricaPdvDb fabrica, CaminhosPdv caminhos
                 aEnviar = Tabela(c, "eventos_saida")
                     ? (int)(long)Escalar(c,
                         $"SELECT count(*) FROM eventos_saida WHERE status IN ('{StatusEventoSaida.Pendente}', '{StatusEventoSaida.Enviando}', '{StatusEventoSaida.ErroTemporario}');")!
+                    : null;
+                // As vendas suspensas (F3-B23): só locais, a confirmação da restauração as avisa.
+                suspensas = Tabela(c, "vendas")
+                    ? (int)(long)Escalar(c, $"SELECT count(*) FROM vendas WHERE status = '{StatusVenda.Suspensa}' AND excluido_em IS NULL;")!
                     : null;
             }
             catch (SqliteException) when (!conferir)
@@ -235,7 +247,7 @@ public sealed class RestauracaoBackup(FabricaPdvDb fabrica, CaminhosPdv caminhos
                 // Sem ela, o arquivo restaurado fica com a própria (o relógio de alta-água só não avança por esta).
             }
 
-            return new BancoLido(terminal, token, pendente, evento, ultimoBackup, aEnviar, soOIndice, status, maiorHora);
+            return new BancoLido(terminal, token, pendente, evento, ultimoBackup, aEnviar, soOIndice, status, maiorHora, suspensas);
         }
         catch (Exception e) when (e is SqliteException || (!conferir && e is FormatException or InvalidCastException))
         {

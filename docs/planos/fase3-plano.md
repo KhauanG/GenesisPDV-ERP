@@ -1214,6 +1214,13 @@ corpo do PR-17.
   decisão 212 e pela regra do "número plausível" do SEG-B15); TelasTests.
 - **Pronto:** critérios 22.4; duas vendas em paralelo no mesmo caixa; nada muda na nuvem.
 - **Depende de:** F3-B13.
+- [**Feito (F3-B23)** (README do PDV › decisão 110; PDV 22.3, 21.2, 28.3, 29.3, 32.3; MD 4.4.15, 4.5): como descrito, sem
+  migração Drizzle nem evento novo; a migração EF só local é a `VendasSuspensas` (a tabela `vendas_suspensas_locais`, sem
+  volta de cursor). O "a ação no F12" virou as suspensas no topo da gestão de vendas (Enter recupera, `Ctrl+Del` cancela),
+  e o "aviso na desativação" é aviso, não espera: a desativação continua esperando só a venda da tela. Recuperar não
+  depende do recurso da onda (suspender, sim). O e2e da suspensa finalizada dias depois (`SuspensaE2ETests`) roda num
+  quinto caixa do `servidor.ts` e suspende pelo repositório até a R3 ser anunciada (F3-B30). Os pontos em aberto estão na
+  D137 (padrão até a confirmação do dono).]
 
 #### F3-B24 – Limite de valor da venda, painel do item com estoque, lote e foto (PDV 9.1, 29.1, 29.3; SYNC 6.12)
 - **Tamanho:** M · **Rigor:** completo (dinheiro)
@@ -1225,6 +1232,16 @@ corpo do PR-17.
 - **Testes:** borda do limite (igual passa, um centavo acima pede), nulo, liberação negada; LRU; foto ausente, corrompida e offline.
 - **Pronto:** critério 29.4; foto e estoque com a chave ligada e nada com ela desligada.
 - **Depende de:** F3-B20, F3-B23.
+- [**Feito (F3-B24)** (README do PDV › decisão 111; README da API › decisão 238; PDV 9.1, 29.1, 29.3, 29.4; SYNC 6.12,
+  9.7): como descrito, sem migração (nem Drizzle nem EF) nem evento novo; a `limite_valor` passou às ações de liberação que
+  o caixa gera (shared e conferência). O limite confere também o total do preço parcelado antes da maquininha (o único
+  caminho que sobe o total na tela de pagamento) e a tela de pagamento reaberta; a liberação cobre a venda até o total
+  liberado. O painel mostra a origem do preço, o lote, o estoque estimado (com `pdv.exibe_estoque_busca`, a chave da
+  29.1) ou os combos montáveis, e a foto do produto com foto (placeholder sem ela); tudo isso e o limite só com o recurso
+  da onda R3. O LRU renova a data a cada uso e protege a imagem em uso e a recém-baixada; a imagem corrompida é baixada
+  de novo. A pré-carga das fotos em segundo plano (2 MB/s) fica fora: só sob demanda. O "ligar na Ice Beer" da D101 é do
+  dono, pelo ERP, depois da R3 (a chave continua com o padrão desligado). Os pontos em aberto estão na D138 (padrão até
+  a confirmação do dono).]
 
 #### F3-B25 – Logotipo da loja no cupom (SYNC 6.12)
 - **Tamanho:** M · **Rigor:** completo (envio de arquivo e endpoint)
@@ -1243,6 +1260,16 @@ corpo do PR-17.
   sem a imagem, o cupom sai igual a hoje.
 - **Pronto:** o cupom do caixa de teste sai com o logotipo da loja, inclusive offline depois do primeiro download.
 - **Depende de:** F3-B7.
+- [**Feito no F3-B25** (README da API › decisão 239, do PDV › 112, do ERP › 94): a `cupom_mono` é **uma variante só**, de
+  até 576 × 288 px (o papel de 58 mm reduz na hora de imprimir, no adaptador), PNG de paleta de 1 bit com a
+  transparência em branco e o limiar 128 sem pontilhado; os campos calculados da loja descem no `configuracao`. A coluna
+  nova do espelho não foi para a `FaseTres` (ela e três migrações seguintes já estavam commitadas): entrou na migração EF
+  `LogotipoLoja`, da mesma release, que zera a versão da loja e o cursor do `configuracao` (na atualização do 0.13.0 as
+  duas rodam juntas, então a volta do cursor continua uma só). "Antes de liberar vendas" é ao abrir a tela da venda,
+  esperando no máximo 3 s; o cupom lê só do disco e a fila de impressão guarda só a referência ao logotipo (o sha256),
+  trocada pela imagem na hora de imprimir, como o QR. O PDV lê o PNG de 1 bit sem biblioteca nova (`ImagemMonocromatica`). O
+  logotipo enviado antes do bloco é enviado de novo pelo ERP (a tela avisa quando o logotipo gravado não tem a
+  `cupom_mono`). A matriz `compatibilidade.sh` com o `pdv-v0.13.0` rodou (o pull da loja mudou). Os pontos em aberto estão na D139 (padrão até a confirmação do dono).]
 
 #### F3-B26 – Consulta de preço (Ctrl+L) e tabela de preços (Ctrl+P) (PDV 27.1, 27.2)
 - **Tamanho:** M · **Rigor:** enxuto (consulta só de leitura)
@@ -1281,6 +1308,15 @@ corpo do PR-17.
   v1 igual a antes, idempotência, vendedor inválido); vitest da coluna.
 - **Pronto:** com "Força escolha" ligada, o primeiro item abre o vendedor; o item tem `valor_comissao` na nuvem.
 - **Depende de:** F3-B4, F3-B13.
+- [**Feito (F3-B28)** (README do PDV › decisão 115; README da API › decisão 241; README do ERP › decisão 96; PDV 15;
+  SYNC 10.2; MD 3.11.3): como descrito, sem migração (nem Drizzle nem EF), sem evento novo nem versão nova e sem ação de
+  auditoria nova. A comissão prevista (`comissaoPrevista` do shared) em qualquer versão com vendedor válido (da revisão: a v1 do caixa
+  novo que voltou de versão também comissiona; a do instalado tem o vendedor sempre nulo); o vendedor que não vale
+  vira nulo com o alerta em toda versão e também na forma B do `venda.cancelada` (a FK recusaria a venda); o reenvio aceita
+  o gravado nulo. No caixa, tudo atrás do recurso da onda R3, e o F7 só com ao menos um vendedor na loja (para não tirar
+  outra ação da barra na loja que não usa vendedor, D81); o vendedor da venda vai também nos itens; o F7 com o caixa livre
+  escolhe o da próxima venda. No ERP, o vendedor também no detalhe. A matriz `compatibilidade.sh pdv-v0.13.0` passou. Os
+  pontos em aberto estão na D142 (padrão até a confirmação do dono).]
 
 #### F3-B29 – Gestão de vendas (F12) com o status da nuvem (SYNC 16.3)
 - **Tamanho:** P/M · **Rigor:** completo (cancelamento)
@@ -1291,6 +1327,13 @@ corpo do PR-17.
 - **Testes:** Core.Tests e TelasTests do F12 com a projeção; a venda cancelada no ERP não aparece como cancelável.
 - **Pronto:** o caixa novo fica sabendo do cancelamento feito no ERP.
 - **Depende de:** F3-B11.
+- [**Feito (F3-B29)** (README do PDV › decisão 116; SYNC 16.3; MD 3.11.9): como descrito, sem migração (nem Drizzle nem
+  EF), sem evento novo, sem versão nova e sem mudança no protocolo ou nos handlers (a matriz de compatibilidade não roda).
+  `StatusNuvemVenda` no `CancelamentoVenda.cs`; a projeção lida junto com a venda local na página do F12 e da aba Vendas da
+  Central (o filtro "Pagas"/"Canceladas" e a soma das pagas com ela); o cancelamento recusado no preparo e de novo dentro
+  da transação; a cancelada no ERP também não se reimprime. O cancelamento local nunca volta atrás por uma linha mais velha;
+  a leitura não fica atrás do recurso da onda R3 (só tira opções). Os pontos em aberto estão na D143 (padrão até a
+  confirmação do dono); a consulta à API antes de cancelar ou trocar venda antiga fica para a troca (F3-B43/B47).]
 
 #### F3-B30 – Release R3 (PDV 0.14.0): anúncio da v2, ensaio e notas
 - **Tamanho:** P · **Rigor:** enxuto (versão e documentação), mas com o ensaio completo
@@ -1303,6 +1346,16 @@ corpo do PR-17.
 - **Pronto:** a API da onda em produção antes da página de download receber a 0.14.0; `verificar-local.sh` verde; D63 feita; o
   `dotnet test` do PDV rodado no Windows do dono; o roteiro manual registrado.
 - **Depende de:** F3-B13..B29 (os que entrarem).
+- [**Feito (F3-B30)** (README do PDV › decisão 117; README da API › decisão 242; README do ERP › decisão 97; SYNC 17.5):
+  a v2 do `venda.finalizada` anunciada (`[1, 2]`), a `<Version>` 0.14.0, as notas curtas
+  (`docs/implantacao/notas-versao-pdv-0.14.0.md`) e o roteiro manual (`docs/implantacao/roteiro-release-r3.md`), sem
+  migração nem handler novo. O ensaio é o `ReleaseR3E2ETests` (uma venda do PDV desta árvore contra a API desta árvore
+  com vendedor, lata gelada no atacado, porção com molho, lote, peso digitado e etiqueta; o detalhe do ERP, a baixa do
+  molho e as auditorias da onda na nuvem) mais a matriz `compatibilidade.sh pdv-v0.13.0` (o mais antigo em uso). O
+  instalador sai pelo Wine (job `pdv-instalador`); o release `pdv-v0.14.0` o dono cria pelo site depois do "ok" da API
+  (D119, D120). Ficam com o dono: o `dotnet test` no Windows e o roteiro manual. Os pontos em aberto estão na D144
+  (padrão até a confirmação do dono), entre eles o terminal recém-ativado que só abre a onda depois de reabrir o
+  programa.]
 
 ### PR-22 – Atualização automática e a passagem para o Velopack (condicional à F3-Q33 = A e aos critérios do F3-B8)
 

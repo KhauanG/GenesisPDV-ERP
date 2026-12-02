@@ -358,6 +358,28 @@ public class GeladaParceladoTelasTests
     }
 
     [AvaloniaFact]
+    public async Task Suspender_com_o_parcelado_sem_pagamento_volta_os_precos_com_a_auditoria_no_mesmo_commit()
+    {
+        using var pdv = await AmbienteUi.IniciarAsync();
+        await pdv.AtivarDemonstracaoELogarAsync();
+        await CadastrarAsync(pdv);
+        var servico = pdv.Servicos.GetRequiredService<ServicoVenda>();
+        await pdv.EntrarCodigoAsync("2*0420");
+        await servico.IniciarPagamentoAsync(Ct);
+        Assert.True((await servico.AplicarPrecoParceladoAsync(3, ct: Ct)).Aplica);
+        var vendaId = servico.Atual!.Id;
+
+        // A suspensão (Ctrl+Espaço, ou a do 32.3 no login de outro operador) desfaz o parcelado: a saída fica na trilha (F3-B18).
+        await servico.SuspenderAsync(Ct);
+        var saida = (await AuditoriaAsync(pdv, "tipo_preco_alterado")).Single(a => a.Descricao!.Contains("(suspensa sem o pagamento parcelado)", StringComparison.Ordinal));
+        Assert.Contains("R$ 7,38 para R$ 6,98", saida.Descricao, StringComparison.Ordinal);
+        Assert.Single(await AuditoriaAsync(pdv, "venda_suspensa"));
+        await using var banco = Banco(pdv);
+        var v = await banco.Vendas.AsNoTracking().SingleAsync(x => x.Id == vendaId, Ct);
+        Assert.Equal((StatusVenda.Suspensa, "varejo", 6.98m), (v.Status, v.TipoPreco, v.Total));
+    }
+
+    [AvaloniaFact]
     public async Task Del_no_cartao_parcelado_e_Esc_do_pagamento_voltam_os_precos_com_a_auditoria()
     {
         using var pdv = await AmbienteUi.IniciarAsync();

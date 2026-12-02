@@ -9,7 +9,8 @@ namespace GenesisPDV.E2E.Tests;
 /// <summary>
 /// Estado gravado pelo servidor do e2e (<c>apps/api/test/e2e-pdv/servidor.ts</c>) em <c>GENESIS_E2E_ESTADO</c>: URL da
 /// API, empresa, credenciais do ERP, operador e gerente com PIN, os ids de loja (a "Treino" do piloto, O10), estoque,
-/// caixas e produto, e o catálogo do caixa da Fase 1C (lata com fardo, retornável com casco e combo).
+/// caixas e produto, o catálogo do caixa da Fase 1C (lata com fardo, retornável com casco e combo) e o do ensaio da
+/// release R3 (F3-B30).
 /// </summary>
 public sealed record EstadoE2E(
     [property: JsonPropertyName("api")] string Api,
@@ -21,7 +22,8 @@ public sealed record EstadoE2E(
     [property: JsonPropertyName("estoqueId")] Guid EstoqueId,
     [property: JsonPropertyName("caixas")] IReadOnlyList<Guid> Caixas,
     [property: JsonPropertyName("produto")] ProdutoE2E Produto,
-    [property: JsonPropertyName("catalogo")] CatalogoE2E Catalogo)
+    [property: JsonPropertyName("catalogo")] CatalogoE2E Catalogo,
+    [property: JsonPropertyName("r3")] CatalogoR3E2E? R3 = null)
 {
     public const string VariavelApi = "GENESIS_E2E_API";
     public const string VariavelEstado = "GENESIS_E2E_ESTADO";
@@ -90,6 +92,34 @@ public sealed record LataE2E(
 public sealed record CodigoE2E(
     [property: JsonPropertyName("id")] Guid Id,
     [property: JsonPropertyName("ean")] string? Ean = null);
+
+/// <summary>
+/// Catálogo do ensaio da release R3 (F3-B30) criado no servidor do e2e: a lata com a gelada da loja e o preço de atacado
+/// (F8), a porção com o grupo "Molhos" (o barbecue vinculado, que baixa na nuvem), o iogurte com "Solicita Lote PDV" e o
+/// lote, o queijo pesável com o PLU (peso digitado e a etiqueta por valor) e o vendedor da loja.
+/// </summary>
+public sealed record CatalogoR3E2E(
+    [property: JsonPropertyName("lata")] CodigoE2E Lata,
+    [property: JsonPropertyName("porcao")] CodigoE2E Porcao,
+    [property: JsonPropertyName("molho")] CodigoE2E Molho,
+    [property: JsonPropertyName("iogurte")] ProdutoLoteE2E Iogurte,
+    [property: JsonPropertyName("queijo")] ProdutoBalancaE2E Queijo,
+    [property: JsonPropertyName("vendedor")] VendedorE2E Vendedor);
+
+public sealed record ProdutoLoteE2E(
+    [property: JsonPropertyName("id")] Guid Id,
+    [property: JsonPropertyName("ean")] string Ean,
+    [property: JsonPropertyName("lote")] string Lote);
+
+/// <summary>O pesável: o EAN pede o peso; a etiqueta é a de balança por valor (prefixo 2, PLU de 5 e valor de 6).</summary>
+public sealed record ProdutoBalancaE2E(
+    [property: JsonPropertyName("id")] Guid Id,
+    [property: JsonPropertyName("ean")] string Ean,
+    [property: JsonPropertyName("etiqueta")] string Etiqueta);
+
+public sealed record VendedorE2E(
+    [property: JsonPropertyName("id")] Guid Id,
+    [property: JsonPropertyName("nome")] string Nome);
 
 /// <summary>O que o gerente faz no ERP durante o roteiro, pelas mesmas rotas da tela PDVs/Terminais e do cadastro de produto.</summary>
 public sealed class ErpE2E : IDisposable

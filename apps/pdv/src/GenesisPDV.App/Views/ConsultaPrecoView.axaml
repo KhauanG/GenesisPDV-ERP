@@ -1,0 +1,57 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:GenesisPDV.App.ViewModels"
+             xmlns:c="using:GenesisPDV.App.Comportamentos"
+             x:Class="GenesisPDV.App.Views.ConsultaPrecoView"
+             x:DataType="vm:ConsultaPrecoViewModel">
+  <!-- Ctrl+L Consulta de preço (PDV 27.1; F3-B26): Enter consulta (vazio sai), Ins inclui na venda (só na venda), Esc sai. -->
+  <Border Classes="dialogo" Width="760" x:Name="DialogoConsultaPreco">
+    <Border.KeyBindings>
+      <KeyBinding Gesture="Enter" Command="{Binding ConfirmarCommand}" />
+      <KeyBinding Gesture="Escape" Command="{Binding FecharCommand}" />
+      <KeyBinding Gesture="Insert" Command="{Binding IncluirCommand}" />
+    </Border.KeyBindings>
+    <StackPanel Spacing="10">
+      <TextBlock Text="{Binding Titulo}" Classes="titulo" />
+      <TextBlock x:Name="TextoDicaConsultaPreco" Text="{Binding Dica}" Classes="rotulo" TextWrapping="Wrap" />
+      <TextBox x:Name="CampoConsultaPreco" Text="{Binding Codigo}" c:Foco.Inicial="True" FontSize="20" MaxLength="60"
+               AutomationProperties.Name="Código do produto a consultar" />
+      <TextBlock x:Name="TextoErroConsultaPreco" Text="{Binding Erro}" Classes="erro" TextWrapping="Wrap"
+                 IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding TemResultado}">
+        <StackPanel Spacing="6">
+          <TextBlock x:Name="TextoDescricaoConsulta" Text="{Binding Descricao}" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" />
+          <TextBlock x:Name="TextoPrecoConsulta" Text="{Binding PrecoPrincipal}" FontSize="28" FontWeight="Bold"
+                     Foreground="{DynamicResource PincelTotalTexto}" />
+          <TextBlock x:Name="TextoAvisoConsulta" Text="{Binding Aviso}" Foreground="{DynamicResource PincelAviso}" FontWeight="SemiBold"
+                     TextWrapping="Wrap" IsVisible="{Binding Aviso, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <ItemsControl x:Name="ListaConsultaPreco" ItemsSource="{Binding Linhas}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="vm:LinhaConsultaPreco">
+                <Grid ColumnDefinitions="140,*" Margin="0,1">
+                  <TextBlock Text="{Binding Rotulo}" Classes="rotulo" />
+                  <TextBlock Grid.Column="1" Text="{Binding Valor}" Classes="mono" TextWrapping="Wrap" />
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+        <!-- A foto (pdv.exibe_foto_produto; D101): a do cache local ou, sem ela, o placeholder. -->
+        <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Top">
+          <Image x:Name="FotoConsultaPreco" Source="{Binding Foto}" MaxHeight="180" MaxWidth="180"
+                 IsVisible="{Binding Foto, Converter={x:Static ObjectConverters.IsNotNull}}" AutomationProperties.Name="Foto do produto" />
+          <Border x:Name="FotoConsultaPlaceholder" Width="180" Height="120" CornerRadius="4" Background="{DynamicResource PincelPainelAlto}"
+                  IsVisible="{Binding FotoPlaceholder}">
+            <TextBlock Text="Foto indisponível" Classes="secundario" HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+        </StackPanel>
+      </Grid>
+      <WrapPanel Classes="botoes" HorizontalAlignment="Right">
+        <Button Classes="acao" Content="Consultar [Enter]" Command="{Binding ConfirmarCommand}" />
+        <Button Classes="acao" Content="Incluir na venda [Ins]" Command="{Binding IncluirCommand}" IsVisible="{Binding PodeIncluir}"
+                x:Name="BotaoIncluirConsulta" />
+        <Button Classes="acao" Content="Voltar [Esc]" Command="{Binding FecharCommand}" />
+      </WrapPanel>
+    </StackPanel>
+  </Border>
+</UserControl>

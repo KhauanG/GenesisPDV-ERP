@@ -3467,9 +3467,9 @@ Venda do PDV (nasce no PDV, chega por evento) ou do ERP (Venda.aspx). Mesmas col
 | `vasilhame_item_origem_id` | `uuid` | sim | — | → `itens_venda`: item do produto cheio que originou a cobrança do casco faltante (PDV 10.12); cancelar o item cheio cancela este |
 | `item_comanda_id` | `uuid` | sim | — | → `itens_comanda` |
 | `item_orcamento_id` | `uuid` | sim | — | → `itens_orcamento` |
-| `vendedor_id` | `uuid` | sim | — | Vendedor por item (futuro) |
-| `comissao_pct` | `numeric(7,4)` | sim | — | Snapshot (produto ?? vendedor), gravado pela nuvem |
-| `valor_comissao` | `numeric(15,2)` | sim | — | Nuvem |
+| `vendedor_id` | `uuid` | sim | — | → `usuarios`. O caixa repete nele o `vendas.vendedor_id` (desde o F3-B28; vendedor diferente por item é da comanda); a comissão usa o do item e, sem ele, o da venda. O que não existe, foi excluído ou não é mais vendedor é gravado nulo pela nuvem, com o alerta `VENDA_VENDEDOR_INVALIDO` (SYNC 10.2; D142) |
+| `comissao_pct` | `numeric(7,4)` | sim | — | Snapshot (produto ?? vendedor; o % do produto prevalece mesmo zero), gravado pela nuvem no `INSERT` em qualquer versão do evento; nulo sem vendedor válido, no item cancelado e na venda paga só com formas `consumo_interno` (F3-B28; D142) |
+| `valor_comissao` | `numeric(15,2)` | sim | — | Nuvem: `arred2(valor_liquido × comissao_pct ÷ 100)`, meio para longe do zero; nulo quando o `comissao_pct` é nulo; nunca reescrito (o item finalizado é imutável) |
 | `custo_unitario` | `numeric(15,4)` | sim | — | Nuvem: Σ `custo_total` dos movimentos de estoque do item ÷ quantidade; item sem baixa (não controla estoque, serviço, produzido sem `componentes_estoque`) = `produtos.preco_custo` (Fase 1C, T22); item com `componentes_estoque` soma também o `preco_custo × quantidade` dos insumos que não controlam estoque (T22); item cancelado: nulo |
 | `cfop` | `varchar(4)` | sim | — | Snapshot fiscal (consultas) |
 | `ncm` | `varchar(8)` | sim | — | |
@@ -3774,7 +3774,8 @@ cancelar ou trocar uma venda já cancelada ou devolvida.
 - Desce no fluxo `operacao` (F3-B7) com filtro `caixa_id = caixa do terminal T` e `atualizado_em > now() − interval '90 days'`;
   a linha que passa dos 90 dias sem mudança não ganha versão nova e o PDV a purga no fim do pull de `operacao`. No PDV é um
   espelho (4.2) com o mesmo nome; a Gestão de vendas lê `vendas` local com `left join vendas_status_pdv` e, quando há
-  linha, as colunas da projeção prevalecem. O PDV nunca regrava a própria `vendas` com esses valores (a tabela de
+  linha, as colunas da projeção prevalecem (no que ela acrescenta: o cancelamento local nunca volta atrás por uma linha
+  mais velha; F3-B29, SYNC 16.3). O PDV nunca regrava a própria `vendas` com esses valores (a tabela de
   movimento continua imutável localmente).
 
 ---
@@ -4758,6 +4759,15 @@ para a venda recuperada manter o agrupamento (gelado e natural não se agrupam) 
 reimpressão; espelha os itens gelados da venda e não é apagada no encerramento. Migração EF `GeladoParcelado`, sem volta
 de cursor.
 
+#### 4.4.15 `vendas_suspensas_locais`
+
+Quando e por quem a venda foi suspensa (PDV 22.3; Fase 3, F3-B23; README do PDV › decisão 110): `venda_id TEXT PK`
+(→ `vendas`, cascata), `suspensa_em TEXT`, `suspensa_por_id TEXT`. A linha existe enquanto `vendas.status = 'suspensa'`:
+a recuperação e o encerramento (finalizada ou cancelada) a apagam, no mesmo commit. Só local e fora do `Esquema.g.cs`: a
+venda suspensa nunca sobe (sobe só a encerrada, com o `venda.finalizada` ou o `venda.cancelada` de sempre). Serve à lista
+das suspensas (o destaque acima de 24 h) e ao limite `pdv.limite_venda_em_aberto` (D15), que conta as vendas com o
+status, na transação da suspensão. Migração EF `VendasSuspensas`, sem volta de cursor.
+
 ### 4.5 Estimativas locais (saldo de estoque, crédito e vale)
 
 Um fato local está **refletido** na linha baixada da nuvem quando o evento que o levou foi confirmado **e**
@@ -4774,6 +4784,8 @@ saldo_estimado(produto, variação) =
   − Σ quantidade de itens_venda (não cancelados, vendas finalizadas)    ┐ de eventos não refletidos
   + Σ quantidade de itens de vendas canceladas depois de enviadas       │ (combo: as linhas já são os componentes;
   + Σ quantidade de itens_troca com destino 'estoque'                    ┘  produzido: insumos da ficha técnica)
+  − Σ quantidade de itens das vendas suspensas deste caixa (F3-B23; a mercadoria separada no balcão, pela mesma conta da
+                                                                      venda em andamento)
 
 credito_em_aberto(pessoa) = saldos_credito_pessoas.saldo_aberto
                           + Σ pagamentos a prazo/crédito funcionário/boleto não refletidos
@@ -5076,7 +5088,7 @@ X = loja do terminal; E = `lojas.estoque_id` de X; T = o terminal. "Todas" = sem
 | Tabela | Filtro no servidor | Colunas que **não** descem / observação |
 |---|---|---|
 | `empresa` | todas (1 linha) | — |
-| `lojas` | `id = X` | Segredos (`*_cifrado`) descem como `{cifrado_para_terminal, versao_segredo}` (ECIES para `terminais_pdv.chave_publica_terminal`), uma vez por `versao_segredo` com `auditoria` `segredo_entregue`, e `null` com `HARDWARE_ALTERADO` pendente (1.10); `treino` (loja de treino, O10) não desce: só filtra as consultas do ERP |
+| `lojas` | `id = X` | Segredos (`*_cifrado`) descem como `{cifrado_para_terminal, versao_segredo}` (ECIES para `terminais_pdv.chave_publica_terminal`), uma vez por `versao_segredo` com `auditoria` `segredo_entregue`, e `null` com `HARDWARE_ALTERADO` pendente (1.10); `treino` (loja de treino, O10) não desce: só filtra as consultas do ERP; `logotipo_arquivo_id` → campos calculados `logotipo_url`/`logotipo_sha256` da variante `cupom_mono` (o logotipo do cupom, F3-B25, sincronizacao.md 6.12) |
 | `lojas_banners` | `loja_id = X and exibir_em = 'pdv_espera'` | — |
 | `caixas` | `loja_id = X` | — |
 | `estoques` | `id = E` | — |

@@ -818,8 +818,11 @@ public sealed class AplicadorPullTests
     {
         using var amb = await AmbienteSync.CriarAsync();
         await amb.Aplicador.AplicarAsync(Pagina("catalogo", 10, ("produtos", 10, ProdutoLinha("CERVEJA", "4.9900"))), ct: Ct);
-        // A estrutura da FTS5 vira lixo: qualquer escrita nela falha ("database disk image is malformed").
-        amb.Escalar("update produtos_busca_data set block = randomblob(50) where id > 1");
+        // A estrutura da FTS5 vira lixo: qualquer escrita nela falha ("database disk image is malformed",
+        // SQLITE_CORRUPT_VTAB). O lixo é fixo (zeros), não aleatório: cerca de 4% dos blocos do randomblob viram um tamanho
+        // absurdo e a escrita falha com SQLITE_NOMEM, que desfaz a transação inteira (o outro caminho, o da falha que
+        // derruba a transação, coberto pelo IndiceBuscaProdutosTests) e deixava este teste intermitente.
+        amb.Escalar("update produtos_busca_data set block = zeroblob(50) where id > 1");
 
         var r = await amb.Aplicador.AplicarAsync(Pagina("catalogo", 20, ("produtos", 20, ProdutoLinha("CERVEJA NOVA", "5.4900"))), ct: Ct);
 

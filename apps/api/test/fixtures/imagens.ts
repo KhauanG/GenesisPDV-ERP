@@ -25,6 +25,30 @@ export async function imagemTeste(
     .toBuffer();
 }
 
+/**
+ * Um logotipo inventado de 640 × 240 com fundo transparente (F3-B25): moldura e listras diagonais pretas, um quadrado
+ * cinza-escuro (120, vira preto no cupom) e um cinza-claro (136, vira branco). A fonte da fixture compartilhada
+ * `packages/shared/testes/imagens/logotipo.cupom_mono.png`, que o PDV lê.
+ */
+export async function logotipoInventado(): Promise<Buffer> {
+  const largura = 640;
+  const altura = 240;
+  const bruto = Buffer.alloc(largura * altura * 4);
+  const pintar = (x: number, y: number, cinza: number) =>
+    bruto.set([cinza, cinza, cinza, 255], (y * largura + x) * 4);
+  for (let y = 0; y < altura; y++)
+    for (let x = 0; x < largura; x++) {
+      const moldura = x < 12 || x >= largura - 12 || y < 12 || y >= altura - 12;
+      const listra = x > 40 && x < 300 && y > 40 && y < 200 && (x + y) % 40 < 14;
+      if (moldura || listra) pintar(x, y, 0);
+      else if (x >= 340 && x < 460 && y >= 60 && y < 180) pintar(x, y, 120);
+      else if (x >= 480 && x < 600 && y >= 60 && y < 180) pintar(x, y, 136);
+    }
+  return sharp(bruto, { raw: { width: largura, height: altura, channels: 4 } })
+    .png()
+    .toBuffer();
+}
+
 function pedacoPng(tipo: string, dados: Buffer): Buffer {
   const t = Buffer.from(tipo, 'ascii');
   const tamanho = Buffer.alloc(4);

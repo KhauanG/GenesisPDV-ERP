@@ -11,6 +11,12 @@ public static class PermissoesPdv
     /// <summary>Papel de liberador (31.3): digita login e PIN para liberar a ação de outro operador. Sem liberação.</summary>
     public const string Supervisor = "pdv.supervisor";
 
+    /// <summary>
+    /// Vender no caixa (PDV 31.2). Sem ela, o usuário com "Usa PDV como utilitário" entra no modo utilitário (PDV 7.2;
+    /// F3-B26): só as consultas, sem abrir o caixa.
+    /// </summary>
+    public const string Vender = "pdv.venda.vender";
+
     public const string AbrirCaixa = "pdv.caixa.abrir";
     public const string FecharCaixa = "pdv.caixa.fechar";
 
@@ -78,6 +84,13 @@ public static class PermissoesPdv
     /// caixa, o Encarregado, o Gerente e o Administrador).
     /// </summary>
     public const string PesoManual = "pdv.venda.peso_manual";
+
+    /// <summary>
+    /// Concluir a venda acima de <c>pdv.limite_valor_venda</c> (PDV 29.3; D15 = F3-Q27 (A); Fase 3, F3-B24): com ela, o
+    /// operador conclui sem PIN (a auditoria registra); sem ela (nos perfis padrão, o Operador de caixa), o PIN e o motivo
+    /// de quem tem <c>pdv.supervisor</c> e ela, e a liberação vira a linha <c>limite_valor</c> da venda.
+    /// </summary>
+    public const string ExcederLimiteValor = "pdv.venda.exceder_limite_valor";
 
     // Gestão de vendas e cancelamentos (Fase 1C, bloco C11b; PDV 13.2, 13.3, 22.1, 22.2; O6 do dono, roadmap D23).
 

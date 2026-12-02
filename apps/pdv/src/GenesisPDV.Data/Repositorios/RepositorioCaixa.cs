@@ -26,6 +26,16 @@ public sealed class RepositorioCaixa(IDbContextFactory<PdvDbContext> fabrica, IR
     public const string MensagemMovimentoNaoCancelavel = "Só sangria e reforço se cancelam pelo caixa.";
     public const string MensagemVendaAberta = "Finalize ou cancele a venda atual antes de fechar o caixa.";
 
+    /// <summary>
+    /// F3-Q28 = (A) (PDV 21.2; F3-B23): as suspensas da sessão bloqueiam o fechamento e a troca de turno; a tela as lista
+    /// para recuperar (e finalizar) ou cancelar. <paramref name="tecla"/> é a de <c>recuperar_venda</c> no mapa da loja
+    /// (F3-B13: o ERP a troca ou a desliga), que só a camada da tela conhece; nula, a mensagem sai sem a dica.
+    /// </summary>
+    public static string MensagemVendasSuspensas(int quantidade, string? tecla = null) => (quantidade == 1
+        ? "Há 1 venda suspensa neste caixa: recupere (e finalize) ou cancele antes de fechar"
+        : $"Há {quantidade} vendas suspensas neste caixa: recupere (e finalize) ou cancele cada uma antes de fechar")
+        + (tecla is null ? "." : $" ({tecla}).");
+
     private readonly GravadorOutbox _gravador = gravador ?? new GravadorOutbox(new RelogioOutboxLocal(relogio));
 
     /// <summary>A sessão aberta (<c>status &lt;&gt; 'fechada'</c>) deste terminal, se houver.</summary>
@@ -51,6 +61,13 @@ public sealed class RepositorioCaixa(IDbContextFactory<PdvDbContext> fabrica, IR
     public async Task<bool> RecursoDisponivelAsync(string tipo, int versao, CancellationToken ct = default)
     {
         await using var db = await fabrica.CreateDbContextAsync(ct);
+        return await RecursoDisponivelAsync(db, tipo, versao, ct);
+    }
+
+    /// <summary>O mesmo portão no contexto de quem chama (o autenticador lê o crachá, F3-B27, na mesma conexão).</summary>
+    public static async Task<bool> RecursoDisponivelAsync(PdvDbContext db, string tipo, int versao, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(db);
         return await db.IdentidadeTerminal.AsNoTracking().AnyAsync(i => i.UrlApi == IdentidadeTerminal.UrlDemonstracao, ct)
                || await GravadorOutbox.RecursoDisponivelAsync(db, tipo, versao, ct);
     }
@@ -226,7 +243,8 @@ public sealed class RepositorioCaixa(IDbContextFactory<PdvDbContext> fabrica, IR
         // contagem (VendaPendenteAsync); aqui fica a guarda do commit.
         if (await VendaPendenteAsync(db, sessao.Id, ct))
         {
-            throw new RegraNegocioException(MensagemVendaAberta);
+            var suspensas = await SuspensasDaSessaoAsync(db, sessao.Id, ct);
+            throw new RegraNegocioException(suspensas > 0 && !await VendaNaTelaAsync(db, sessao.Id, ct) ? MensagemVendasSuspensas(suspensas) : MensagemVendaAberta);
         }
 
         sessao.Status = StatusSessaoCaixa.Fechada;
@@ -342,8 +360,8 @@ public sealed class RepositorioCaixa(IDbContextFactory<PdvDbContext> fabrica, IR
     /// <see cref="Venda.CancelarFinalizada"/> — só as colunas de cancelamento, o <c>estornado</c> dos pagamentos e a
     /// cobrança PIX devolvida mudam (o documento é imutável) —, as linhas <c>estorno_venda</c> da sessão do cancelamento
     /// (<paramref name="estornos"/>, uma por forma), o evento e a auditoria num commit. Recusado fora da sessão aberta,
-    /// com a venda de outra sessão (O6 do dono), que não está mais finalizada no banco ou com o <c>venda.finalizada</c>
-    /// descartado no ERP: nada fica gravado.
+    /// com a venda de outra sessão (O6 do dono), que não está mais finalizada no banco, com o <c>venda.finalizada</c>
+    /// descartado no ERP ou cancelada ou devolvida fora do caixa (<c>vendas_status_pdv</c>, F3-B29): nada fica gravado.
     /// </summary>
     public async Task<long> CancelarVendaFinalizadaAsync(
         Venda venda,
@@ -386,6 +404,13 @@ public sealed class RepositorioCaixa(IDbContextFactory<PdvDbContext> fabrica, IR
         if (await ConsultasVendaLocal.FinalizadaDescartadaAsync(db, venda.Id, ct))
         {
             throw new RegraNegocioException(Venda.MensagemCancelamentoDescartada);
+        }
+
+        // A venda cancelada ou devolvida fora do caixa (vendas_status_pdv, SYNC 16.3; F3-B29), que o pull pode ter trazido
+        // depois do preparo: o cliente receberia o dinheiro duas vezes.
+        if ((await ConsultasVendaLocal.StatusNuvemAsync(db, venda.Id, ct))?.MotivoRecusaCancelamento(linha.NumeroExibicao) is { } recusa)
+        {
+            throw new RegraNegocioException(recusa);
         }
 
         var agora = relogio.Agora;
@@ -478,6 +503,27 @@ public sealed class RepositorioCaixa(IDbContextFactory<PdvDbContext> fabrica, IR
         db.Vendas.AsNoTracking().AnyAsync(
             v => v.SessaoCaixaId == sessaoCaixaId && v.ExcluidoEm == null
                  && (v.Status == StatusVenda.EmAndamento || v.Status == StatusVenda.EmPagamento || v.Status == StatusVenda.Suspensa), ct);
+
+    /// <summary>As vendas suspensas da sessão (F3-B23): a mensagem do fechamento bloqueado as conta (F3-Q28 = (A)).</summary>
+    public async Task<int> SuspensasDaSessaoAsync(Guid sessaoCaixaId, CancellationToken ct = default)
+    {
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        return await SuspensasDaSessaoAsync(db, sessaoCaixaId, ct);
+    }
+
+    /// <summary>Venda em andamento ou em pagamento da sessão (a da tela, ou a deixada por uma queda).</summary>
+    public async Task<bool> VendaNaTelaAsync(Guid sessaoCaixaId, CancellationToken ct = default)
+    {
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        return await VendaNaTelaAsync(db, sessaoCaixaId, ct);
+    }
+
+    private static Task<int> SuspensasDaSessaoAsync(PdvDbContext db, Guid sessaoCaixaId, CancellationToken ct) =>
+        db.Vendas.AsNoTracking().CountAsync(v => v.SessaoCaixaId == sessaoCaixaId && v.ExcluidoEm == null && v.Status == StatusVenda.Suspensa, ct);
+
+    private static Task<bool> VendaNaTelaAsync(PdvDbContext db, Guid sessaoCaixaId, CancellationToken ct) =>
+        db.Vendas.AsNoTracking().AnyAsync(
+            v => v.SessaoCaixaId == sessaoCaixaId && v.ExcluidoEm == null && (v.Status == StatusVenda.EmAndamento || v.Status == StatusVenda.EmPagamento), ct);
 
     /// <summary><c>vasilhame.movimentado</c> (SYNC 9.26): devolução avulsa de cascos na sessão aberta.</summary>
     public async Task<long> RegistrarVasilhameAsync(MovimentoVasilhameRegistro movimento, EventoParaOutbox evento, CancellationToken ct = default)

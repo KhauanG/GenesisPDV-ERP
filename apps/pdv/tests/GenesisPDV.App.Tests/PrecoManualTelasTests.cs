@@ -202,7 +202,8 @@ public class PrecoManualTelasTests
 
         // Com o recurso da onda (na demonstração, sempre) e a chave desligada, o F1 aponta a loja, não uma próxima versão.
         var ajuda = await AjudaAsync(pdv, venda);
-        Assert.Contains(ajuda, l => l.StartsWith("Desligadas na loja: Ctrl+F6 Alterar preço", StringComparison.Ordinal) && l.EndsWith("(ERP › Configurações › PDV)", StringComparison.Ordinal));
+        // (O F7 Vendedor, F3-B28, também: a demonstração não tem vendedor na loja.)
+        Assert.Contains(ajuda, l => l.StartsWith("Desligadas na loja: Ctrl+F6 Alterar preço", StringComparison.Ordinal) && l.Contains("(ERP › Configurações › PDV", StringComparison.Ordinal));
         Assert.DoesNotContain(ajuda, l => l.StartsWith("Chegam numa próxima versão:", StringComparison.Ordinal) && l.Contains("Ctrl+F6", StringComparison.Ordinal));
 
         await ConfigurarAsync(pdv, ChavesConfiguracao.AlteraPrecoPdv, "true");

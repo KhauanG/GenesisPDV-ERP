@@ -275,6 +275,74 @@ public class ConsultasHistoricoLocalTests
         Assert.Equal((string.Empty, false), (semPagamento.Formas, semPagamento.Finalizada));
     }
 
+    /// <summary>Uma linha da projeção <c>vendas_status_pdv</c> como o pull a grava (F3-B29).</summary>
+    private static VendaStatusPdvRegistro StatusNuvem(VendaRegistro venda, string status, string devolucao = "nenhuma", string? origem = null,
+        DateTimeOffset? canceladaEm = null, string statusFiscal = "nao_aplicavel") => new()
+        {
+            Id = venda.Id,
+            CaixaId = Caixa,
+            TerminalId = venda.TerminalId ?? Terminal,
+            Status = status,
+            StatusFiscal = statusFiscal,
+            Devolucao = devolucao,
+            CanceladaEm = canceladaEm,
+            CancelamentoOrigem = origem,
+            CriadoEm = Agora,
+            AtualizadoEm = Agora,
+            Versao = 7,
+        };
+
+    [Fact]
+    public async Task Status_da_nuvem_mostra_cancelada_e_devolucao_no_erp_e_entra_nos_filtros_sem_mudar_a_venda_local()
+    {
+        using var banco = new BancoTemporario();
+        var c = await CenarioAsync(banco);
+        var cancelarNoErp = c.De(c.TresDias, 100m);
+        var devolvida = c.De(c.TresDias, 30m);
+        var parcial = c.De(c.Aberta, 50m);
+        var soFiscal = c.De(c.Aberta, 12.90m);
+        // A cancelada aqui cuja linha ainda diz "finalizada" (o venda.cancelada do caixa não chegou à nuvem quando ela
+        // gravou a linha por outra mudança): o cancelamento local continua valendo.
+        var canceladaAqui = c.De(c.Aberta, 8m);
+        await GravarAsync(banco,
+            StatusNuvem(cancelarNoErp, StatusVenda.Cancelada, origem: "erp", canceladaEm: Agora.AddDays(-1)),
+            StatusNuvem(devolvida, StatusVenda.Finalizada, devolucao: "total"),
+            StatusNuvem(parcial, StatusVenda.Finalizada, devolucao: "parcial"),
+            StatusNuvem(soFiscal, StatusVenda.Finalizada, statusFiscal: "autorizada"),
+            StatusNuvem(canceladaAqui, StatusVenda.Finalizada));
+        var consultas = new ConsultasHistoricoLocal(banco.Fabrica);
+        var todas = (await consultas.VendasAsync(Terminal, Desde, new FiltroVendas(), ct: Ct)).Vendas.ToDictionary(v => v.Total);
+
+        var erp = todas[100m];
+        Assert.Equal((StatusVenda.Finalizada, "CANCELADA NO ERP", true, false), (erp.Status, erp.SeloNuvem, erp.CanceladaEmAlgumLugar, erp.Ativa));
+        Assert.Equal(Agora.AddDays(-1), erp.Nuvem!.CanceladaEm);
+        Assert.Contains("já foi cancelada no ERP", erp.Nuvem.MotivoRecusaCancelamento(erp.NumeroExibicao));
+        // A devolvida continua paga (reimprime), mas não se cancela no caixa.
+        Assert.Equal(("DEVOLUÇÃO NO ERP", true), (todas[30m].SeloNuvem, todas[30m].Ativa));
+        Assert.Contains("devolução registrada no ERP", todas[30m].Nuvem!.MotivoRecusaCancelamento("X"));
+        Assert.Equal("DEVOLUÇÃO PARCIAL NO ERP", todas[50m].SeloNuvem);
+        // Só o status fiscal (3F): nada muda para o caixa.
+        Assert.Equal((null, null, true), (todas[12.90m].Nuvem, todas[12.90m].SeloNuvem, todas[12.90m].Ativa));
+        // A cancelada aqui não volta a ser paga pela linha velha, e o selo é o local.
+        Assert.Equal((StatusVenda.Cancelada, true, false, null), (todas[8m].Status, todas[8m].CanceladaEmAlgumLugar, todas[8m].Ativa, todas[8m].SeloNuvem));
+
+        // Os filtros e a soma das pagas com a projeção: a cancelada no ERP sai das pagas e entra nas canceladas.
+        async Task<List<decimal>> TotaisAsync(SituacaoFiltroVenda situacao) =>
+            (await consultas.VendasAsync(Terminal, Desde, new FiltroVendas(Situacao: situacao), ct: Ct)).Vendas.Select(v => v.Total).ToList();
+        Assert.Equal([50m, 12.90m, 30m, 77m], await TotaisAsync(SituacaoFiltroVenda.Pagas));
+        Assert.Equal([0m, 8m, 100m, 45m], await TotaisAsync(SituacaoFiltroVenda.Canceladas));
+        Assert.Equal(169.90m, (await consultas.VendasAsync(Terminal, Desde, new FiltroVendas(), somarPagas: true, ct: Ct)).TotalPagas);
+
+        // O F12 da sessão lê a mesma projeção; a venda local nunca é regravada (a tabela de movimento é imutável aqui).
+        var sessao = await consultas.VendasDaSessaoAsync(c.Aberta.Id, ct: Ct);
+        Assert.Equal("DEVOLUÇÃO PARCIAL NO ERP", sessao.Single(v => v.Total == 50m).SeloNuvem);
+        await using var db = banco.Fabrica.CreateDbContext();
+        Assert.Equal(StatusVenda.Finalizada, (await db.Vendas.SingleAsync(v => v.Id == cancelarNoErp.Id, Ct)).Status);
+        Assert.Equal(new StatusNuvemVenda(StatusVenda.Cancelada, "nenhuma", Agora.AddDays(-1), "erp"),
+            await new ConsultasVendaLocal(banco.Fabrica).StatusNuvemAsync(cancelarNoErp.Id, Ct));
+        Assert.Null(await new ConsultasVendaLocal(banco.Fabrica).StatusNuvemAsync(soFiscal.Id, Ct));
+    }
+
     [Fact]
     public async Task Cursor_percorre_tudo_sem_repetir_nem_pular_tambem_com_a_mesma_hora()
     {
@@ -332,6 +400,7 @@ public class ConsultasHistoricoLocalTests
                 ("@loja", (object)Loja.ToString()), ("@caixa", (object)Caixa.ToString()), ("@maria", (object)Maria.ToString()), ("@joao", (object)Joao.ToString()));
             Executar(conexao, Sql.Pagamentos, ("@dinheiro", (object)Dinheiro.ToString()), ("@debito", (object)Debito.ToString()));
             Executar(conexao, Sql.Eventos, ("@renumerada", (object)RenumeradaACada), ("@pendentes", (object)EventosPendentes));
+            Executar(conexao, Sql.StatusNuvem, ("@caixa", (object)Caixa.ToString()), ("@terminal", (object)Terminal.ToString()));
             Executar(conexao, "analyze");
         }
 
@@ -369,6 +438,9 @@ public class ConsultasHistoricoLocalTests
             ["operador + forma + valor"] = await MedirAsync(() =>
                 consultas.VendasAsync(Terminal, Desde, new FiltroVendas(OperadorId: Joao, FormaPagamentoId: Debito, ValorMinimo: 10m, ValorMaximo: 20m), ct: Ct)),
             ["canceladas"] = await MedirAsync(() => consultas.VendasAsync(Terminal, Desde, new FiltroVendas(Situacao: SituacaoFiltroVenda.Canceladas), ct: Ct)),
+            // A soma das pagas e o filtro "Pagas" com a projeção da nuvem (F3-B29): a subconsulta pela chave da projeção.
+            ["pagas com a soma"] = await MedirAsync(() =>
+                consultas.VendasAsync(Terminal, Desde, new FiltroVendas(Situacao: SituacaoFiltroVenda.Pagas), somarPagas: true, ct: Ct)),
             ["nada encontrado"] = await MedirAsync(() => consultas.VendasAsync(Terminal, Desde, new FiltroVendas(Texto: "98765432100"), ct: Ct)),
             ["forma que ninguém usou"] = await MedirAsync(() => consultas.VendasAsync(Terminal, Desde, new FiltroVendas(FormaPagamentoId: Guid.CreateVersion7()), ct: Ct)),
             ["caixas"] = await MedirAsync(() => consultas.CaixasAsync(Terminal, Desde, Ct)),
@@ -528,6 +600,19 @@ public class ConsultasHistoricoLocalTests
                 100 + (i % 5000), 0, 0, @terminal, 'pdv', 'varejo', 100 + (i % 5000), 0, 0, 1,
                 case when i % 97 = 0 then printf('%011d', i) end, date(h, 'unixepoch')
             from v
+            """;
+
+        /// <summary>
+        /// A projeção <c>vendas_status_pdv</c> (F3-B29): uma venda paga em 500 cancelada no ERP e uma em 700 com devolução
+        /// parcial (o ERP cancela pouco; a linha só existe para a venda alterada fora do caixa).
+        /// </summary>
+        public static readonly string StatusNuvem = """
+            insert into vendas_status_pdv (id, caixa_id, terminal_id, status, status_fiscal, devolucao, cancelada_em, cancelamento_origem,
+                criado_em, atualizado_em, versao)
+            select id, @caixa, @terminal, case when numero % 500 = 1 then 'cancelada' else 'finalizada' end, 'nao_aplicavel',
+                case when numero % 500 = 1 then 'nenhuma' else 'parcial' end,
+                case when numero % 500 = 1 then finalizada_em end, case when numero % 500 = 1 then 'erp' end, finalizada_em, finalizada_em, 1
+            from vendas where status = 'finalizada' and (numero % 500 = 1 or numero % 700 = 3)
             """;
 
         public static readonly string Pagamentos = """

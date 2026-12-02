@@ -151,7 +151,7 @@ public sealed class Venda
     public string Status { get; private set; }
     public string StatusFiscal { get; private set; }
     public DateOnly? DiaOperacional { get; private set; }
-    public Guid OperadorId { get; }
+    public Guid OperadorId { get; private set; }
     public Guid? VendedorId { get; private set; }
     public Guid? ClienteId { get; private set; }
     public string? CpfCnpjNota { get; private set; }
@@ -225,6 +225,24 @@ public sealed class Venda
     /// <summary>Liberações de supervisor usadas na venda, na ordem (sobem em <c>liberacoes</c>, sincronizacao.md 9.7).</summary>
     public IReadOnlyList<LiberacaoVenda> Liberacoes => _liberacoes;
 
+    /// <summary>
+    /// O total até onde a venda está liberada acima de <c>pdv.limite_valor_venda</c> (PDV 29.3; Fase 3, F3-B24): o total
+    /// de quando o supervisor liberou (ou o operador com <c>pdv.venda.exceder_limite_valor</c> concluiu), ou o total
+    /// confirmado do preço parcelado. Não tem coluna: a venda relida do banco (a volta de uma queda, a suspensa recuperada,
+    /// a volta ao gravado depois de uma operação recusada) só fica liberada com a linha <c>limite_valor</c> e até o total
+    /// que o supervisor liberou (o <c>depois.total</c> da auditoria <see cref="AcaoAuditoriaLimiteValorLiberado"/> dele,
+    /// <see cref="Restaurar"/>), <b>nunca</b> até o total gravado agora: os itens incluídos depois da liberação (o Esc volta
+    /// aos itens) são gravados um a um sem passar pelo limite, que só é conferido no <c>F10</c>. Sem a auditoria (a venda
+    /// reidratada da nuvem), nulo: o <c>F10</c> pede o supervisor de novo. Nulo = nada liberado.
+    /// </summary>
+    public decimal? LimiteValorLiberadoAte { get; private set; }
+
+    /// <summary>
+    /// A auditoria da venda concluída acima do limite de valor (F3-B24): o <c>depois.total</c> dela é o total liberado. A do
+    /// supervisor (<c>autorizado_por_id</c> preenchido) é a que volta com a venda relida (<see cref="LimiteValorLiberadoAte"/>).
+    /// </summary>
+    public const string AcaoAuditoriaLimiteValorLiberado = "limite_valor_liberado";
+
     /// <summary><c>cobrancas_pix</c> da venda (PIX estático/manual, 16.7): uma por pagamento PIX lançado.</summary>
     public IReadOnlyList<CobrancaPixVenda> CobrancasPix => _cobrancasPix;
     public IEnumerable<ItemVenda> ItensAtivos => _itens.Where(i => !i.Cancelado);
@@ -247,7 +265,8 @@ public sealed class Venda
         $"L{lojaCodigo:00}-C{numeroCaixa:00}-{numero:000000}";
 
     /// <summary>Abre a venda no primeiro item (o número já foi reservado em <c>sequencias_locais</c>).</summary>
-    public static Venda Iniciar(Guid id, long numero, ContextoVenda contexto, Guid operadorId, DateTimeOffset agora)
+    /// <param name="vendedorId">O vendedor da venda nova (PDV 15; F3-B28): o escolhido antes do primeiro item ou o padrão.</param>
+    public static Venda Iniciar(Guid id, long numero, ContextoVenda contexto, Guid operadorId, DateTimeOffset agora, Guid? vendedorId = null)
     {
         ArgumentNullException.ThrowIfNull(contexto);
         if (numero <= 0)
@@ -272,7 +291,8 @@ public sealed class Venda
             DescontoTotal: 0m,
             DescontoTotalPct: null,
             AcrescimoTotal: 0m,
-            IniciadaEm: agora);
+            IniciadaEm: agora,
+            VendedorId: vendedorId);
         return new Venda(estado, contexto.FusoHorario, contexto.HoraCorteDiaOperacional, contexto.UsaPrecoVolume);
     }
 
@@ -286,7 +306,8 @@ public sealed class Venda
         bool usaPrecoVolume = false,
         IEnumerable<LiberacaoVenda>? liberacoes = null,
         IEnumerable<CobrancaPixVenda>? cobrancasPix = null,
-        IEnumerable<CascoDescontado>? cascosDescontados = null)
+        IEnumerable<CascoDescontado>? cascosDescontados = null,
+        decimal? limiteValorLiberadoAte = null)
     {
         var venda = new Venda(estado, fusoHorario, horaCorte, usaPrecoVolume);
         venda._itens.AddRange(itens.OrderBy(i => i.Sequencia));
@@ -298,6 +319,13 @@ public sealed class Venda
         venda._descontoTotalOperador = Math.Max(0m, estado.DescontoTotal - venda.DescontoCascos);
         venda.Recalcular();
         venda._avisos.Clear();
+        // A linha `limite_valor` (F3-B24) volta liberada só até o total que o supervisor liberou (a auditoria dele), nunca
+        // até o total gravado: o item incluído depois da liberação é gravado sem passar pelo limite (só o F10 confere).
+        if (limiteValorLiberadoAte is > 0m && venda._liberacoes.Any(l => l.Acao == AcaoLiberacao.LimiteValor))
+        {
+            venda.LimiteValorLiberadoAte = limiteValorLiberadoAte;
+        }
+
         return venda;
     }
 
@@ -2599,6 +2627,135 @@ public sealed class Venda
         SessaoCaixaId = sessaoCaixaId;
     }
 
+    // ---------------------------------------------------------------- suspensão (PDV 22.3; F3-B23)
+
+    /// <summary>A suspensão com pagamento eletrônico lançado (22.3): o cliente já pagou fora do caixa.</summary>
+    public const string MensagemSuspensaoComEletronico =
+        "Há pagamento em cartão ou PIX lançado: conclua a venda (ou remova o pagamento) antes de suspender.";
+
+    /// <summary>A venda sem item ativo não se suspende: não há o que retomar.</summary>
+    public const string MensagemSuspensaoSemItens = "Inclua ao menos um item antes de suspender a venda.";
+
+    /// <summary>
+    /// A suspensa com pagamento lançado (dinheiro, vale de papel) é de outra sessão: o valor está na gaveta daquela sessão,
+    /// e recuperá-la aqui o contaria no fechamento errado.
+    /// </summary>
+    public const string MensagemRecuperarComPagamentoDeOutraSessao =
+        "Esta venda suspensa tem pagamento lançado em outra sessão de caixa: ela não passa para esta sessão. Cancele-a pela lista (Del).";
+
+    /// <summary>A venda está suspensa (PDV 22.3): fora da tela, à espera do <see cref="Recuperar"/>.</summary>
+    public bool Suspensa => Status == StatusVenda.Suspensa;
+
+    /// <summary>
+    /// Suspende a venda em andamento (PDV 22.3; F3-B23): ela sai da tela com os itens, os descontos e os pagamentos não
+    /// eletrônicos lançados, e o caixa fica livre para outro cliente. Recusada com pagamento eletrônico ativo (cartão ou
+    /// PIX, aprovado ou pendente: o cliente já pagou fora do caixa) e sem item ativo. Na tela de pagamento, o preço
+    /// parcelado confirmado sem o pagamento parcelado volta aos preços do <c>F8</c> antes (o tipo de antes do parcelado só
+    /// existe para a venda da tela). O preço dos itens não muda: a recuperada segue como estava (F3-Q29 = (A)).
+    /// </summary>
+    public void Suspender() => Atomico(() =>
+    {
+        if (Status is not (StatusVenda.EmAndamento or StatusVenda.EmPagamento))
+        {
+            throw new RegraNegocioException("Só a venda em andamento pode ser suspensa.");
+        }
+
+        if (!ItensAtivos.Any())
+        {
+            throw new RegraNegocioException(MensagemSuspensaoSemItens);
+        }
+
+        if (PagamentosAtivos.Any(p => p.Eletronico))
+        {
+            throw new RegraNegocioException(MensagemSuspensaoComEletronico);
+        }
+
+        _ = VoltarDoPrecoParcelado();
+        Status = StatusVenda.Suspensa;
+    });
+
+    /// <summary>A suspensa é de outra sessão de caixa que não <paramref name="sessaoCaixaId"/> (a recuperação pede a confirmação, 22.3).</summary>
+    public bool DeOutraSessao(Guid? sessaoCaixaId) => sessaoCaixaId is { } sessao && SessaoCaixaId != sessao;
+
+    /// <summary>
+    /// Recupera a venda suspensa (PDV 22.3; F3-B23): volta à tela em andamento (o operador vai de novo ao <c>F10</c>), com
+    /// os preços de quando foi suspensa (F3-Q29 = (A)). Passa a ser de quem recupera (<paramref name="operadorId"/>: quem
+    /// conclui responde pela venda e pelo dinheiro) e, quando é de outra sessão, da sessão atual (22.3: a tela confirma
+    /// antes) — só sem pagamento lançado, que é da gaveta da outra sessão
+    /// (<see cref="MensagemRecuperarComPagamentoDeOutraSessao"/>). <paramref name="sessaoCaixaId"/> nulo (terminal sem
+    /// caixa, demonstração) não muda a sessão.
+    /// </summary>
+    public void Recuperar(Guid operadorId, Guid? sessaoCaixaId) => Atomico(() =>
+    {
+        if (Status != StatusVenda.Suspensa)
+        {
+            throw new RegraNegocioException("Esta venda não está suspensa.");
+        }
+
+        if (DeOutraSessao(sessaoCaixaId) && PagamentosAtivos.Any())
+        {
+            throw new RegraNegocioException(MensagemRecuperarComPagamentoDeOutraSessao);
+        }
+
+        if (sessaoCaixaId is { } sessao)
+        {
+            SessaoCaixaId = sessao;
+        }
+
+        OperadorId = operadorId;
+        Status = StatusVenda.EmAndamento;
+    });
+
+    // ---------------------------------------------------------------- limite de valor (PDV 29.3; F3-B24)
+
+    /// <summary>
+    /// O <paramref name="total"/> passa de "Limite de Valor de Vendas PDV" (<c>pdv.limite_valor_venda</c>; PDV 29.3; D15 =
+    /// F3-Q27 (A)): o limite maior que zero e o total <b>acima</b> dele (igual passa). Nulo ou zero = sem limite.
+    /// </summary>
+    public static bool AcimaDoLimite(decimal total, decimal? limite) => limite is > 0m && total > limite.Value;
+
+    /// <summary>
+    /// A venda precisa da liberação do limite de valor para o <paramref name="total"/> (o <see cref="Total"/> quando nulo;
+    /// o do preço parcelado antes de aplicá-lo): acima do limite e acima do já liberado (<see cref="LimiteValorLiberadoAte"/>).
+    /// O total é o da venda: depois dos descontos (inclusive o dos cascos) e dos acréscimos.
+    /// </summary>
+    public bool ExigeLiberacaoLimiteValor(decimal? limite, decimal? total = null)
+    {
+        var valor = total ?? Total;
+        return AcimaDoLimite(valor, limite) && !(LimiteValorLiberadoAte is { } liberado && valor <= liberado);
+    }
+
+    /// <summary>
+    /// Libera a venda acima do limite de valor até <paramref name="total"/> (o <see cref="Total"/> de agora, ou o do preço
+    /// parcelado que vai ser aplicado; nunca abaixo do total de agora). Com a <paramref name="liberacao"/> do supervisor (o
+    /// motivo validado), grava a linha <c>limite_valor</c> da venda toda; sem ela (o operador com
+    /// <c>pdv.venda.exceder_limite_valor</c>), só o total liberado. Só na venda em andamento ou em pagamento.
+    /// </summary>
+    public void LiberarLimiteValor(decimal total, Liberacao? liberacao) => Atomico(() =>
+    {
+        if (Status is not (StatusVenda.EmAndamento or StatusVenda.EmPagamento))
+        {
+            throw new RegraNegocioException("Só a venda em andamento pode ser liberada acima do limite de valor.");
+        }
+
+        if (total < Total)
+        {
+            throw new RegraNegocioException("O total liberado não pode ser menor que o total da venda.");
+        }
+
+        if (liberacao is not null)
+        {
+            if (string.IsNullOrWhiteSpace(liberacao.Motivo) || liberacao.Motivo.Trim().Length > MotivoLiberacaoMaximo)
+            {
+                throw new RegraNegocioException($"Informe o motivo da liberação (até {MotivoLiberacaoMaximo} caracteres).");
+            }
+
+            RegistrarLiberacao(liberacao, AcaoLiberacao.LimiteValor, null, null);
+        }
+
+        LimiteValorLiberadoAte = Math.Max(total, LimiteValorLiberadoAte ?? 0m);
+    });
+
     // ---------------------------------------------------------------- pagamento
 
     /// <summary>F10 Concluir venda: abre a tela de pagamento (precisa de ao menos um item não cancelado).</summary>
@@ -3042,6 +3199,25 @@ public sealed class Venda
         CpfCnpjNota = documento;
         NomeNota = texto;
         ClienteId = clienteId;
+    });
+
+    /// <summary>
+    /// <c>F7</c> Vendedor (PDV 15; F3-B28): define ou troca o vendedor da venda em andamento (sem permissão especial; nulo
+    /// tira). Não muda valores: a comissão é da nuvem. Depois de finalizada, só no ERP (Fase 5).
+    /// </summary>
+    public void DefinirVendedor(Guid? vendedorId) => Atomico(() =>
+    {
+        if (!Aberta)
+        {
+            throw new RegraNegocioException("Não há venda em andamento para escolher o vendedor.");
+        }
+
+        if (vendedorId == Guid.Empty)
+        {
+            throw new ArgumentOutOfRangeException(nameof(vendedorId), "Vendedor sem id.");
+        }
+
+        VendedorId = vendedorId;
     });
 
     /// <summary>Tira o CPF/CNPJ e o cliente da venda (F5 › Del).</summary>

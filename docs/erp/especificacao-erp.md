@@ -1784,14 +1784,14 @@ Organizada em sub-blocos recolhíveis.
 | Bloqueia venda sem estoque | `pdv.bloqueia_venda_sem_estoque` | booleano | Não | S | S | Sim = PDV bloqueia item com saldo estimado < 0 após a inclusão (liberação `pdv.venda.vender_sem_estoque`). `vendas.valida_estoque` (9.10) também liga esse bloqueio no PDV (PDV 29.1) |
 | Recusa produto com variações no caixa **(Novo)** | `pdv.recusa_produto_com_variacoes` | booleano | Sim | S | S | Sim = o PDV recusa o código de uma variação e o produto "Com variações" com variação ativa ("Produto com variações: venda disponível na próxima versão") enquanto o caixa não escolhe a variação (Fase 3); Não = vende o produto pai com o preço e o saldo dele. O pai sem variação ativa e o "Com complementos" sempre vendem (PDV 10.2; F2-B34, roadmap D44, decidida pelo dono em 05/11/2026) |
 | Consulta do estoque das outras lojas no caixa (F4) **(Novo)** | `pdv.consulta_outras_lojas` | booleano | Sim | S | S | Sim = na pesquisa F2 do PDV, o `F4` mostra online a quantidade vendável do produto nas outras lojas reais e no CD (sem a loja de treino, sem custo), para qualquer operador; Não = o `F4` avisa que a consulta está desligada (PDV 10.3; F2-B35, roadmap D53, vale a recomendação sem resposta explícita do dono) |
-| Limite de valor de vendas PDV | `pdv.limite_valor_venda` | dinheiro | nulo (sem limite) | S | S | venda com total acima do valor pede o supervisor ao concluir (liberação `pdv.venda.exceder_limite_valor`); D15 = F3-Q27 (A), decidida pelo dono em 25/11/2026 (sugestão para a Ice Beer: vazio) |
+| Limite de valor de vendas PDV | `pdv.limite_valor_venda` | dinheiro | nulo (sem limite) | S | S | venda com total acima do valor pede o supervisor ao concluir (liberação `pdv.venda.exceder_limite_valor`); D15 = F3-Q27 (A), decidida pelo dono em 25/11/2026 (sugestão para a Ice Beer: vazio); no caixa desde o F3-B24 (0.14.0): igual ao limite passa, 0 = sem limite |
 | Aviso de vencimento | `pdv.aviso_vencimento` | booleano | Não | S | S | alerta lotes vencendo ao vender e no Dashboard |
 | Dias de aviso de vencimento | `pdv.aviso_vencimento_dias` | inteiro 1–365 | 30 | S | S | antecedência do aviso |
 | Limite de venda em aberto | `pdv.limite_venda_em_aberto` | inteiro | nulo (sem limite) | S | S | **máximo de vendas suspensas/em aberto por terminal** (PDV 22.3, 29.3); 0 = não deixa suspender (D15 = F3-Q27 (A), decidida pelo dono em 25/11/2026; sugestão para a Ice Beer: 3). Não é limite de crédito: o limite padrão do cliente é `financeiro.limite_credito_padrao` (9.7) |
 | Imprime sangria automaticamente | `pdv.imprime_sangria_automaticamente` | booleano | Sim | S | S | imprime comprovante (2 vias) ao confirmar sangria, reforço e abertura |
 | Valor limite para bloquear PDV e fazer sangria | `pdv.valor_limite_sangria` | dinheiro | nulo (desligado) | S | S | dinheiro estimado na gaveta acima do valor: PDV avisa a 80% e bloqueia novas vendas até registrar sangria (liberação `pdv.caixa.ignorar_limite_sangria`) |
 | Impressoras de cozinha **[FUT]** | — (não é chave: tabela `impressoras_destino`) | lista: `nome`, `descricao`, `loja_id` (vazio = todas), `ordem`, `ativo` | — | por `loja_id` | S | módulo opcional (comandas/pedidos); **destinos lógicos** de impressão de itens de comanda/pedido (8.2.6 "Impressora destino"). O mapeamento para a impressora física (tipo `rede`/`usb`/`compartilhada`, endereço, modelo, colunas 32/42/48, cópias) é configuração local de cada terminal (`configuracao_terminal`, chave `impressao.destino.<id>`, PDV 6) |
-| Exibe foto do produto no PDV | `pdv.exibe_foto_produto` | booleano | Não | S | S | mostra a foto do último item lançado |
+| Exibe foto do produto no PDV | `pdv.exibe_foto_produto` | booleano | Não | S | S | mostra a foto do item selecionado no painel do caixa, só do produto com foto (no caixa desde o F3-B24, 0.14.0; D101: ligar na Ice Beer depois da R3) |
 
 **Faixas, versão do PDV e trava (Fase 3, F3-B12; README da API › decisão 230, README do ERP › decisão 91).** As faixas
 de `pdv.dias_validade_cupom_troca`, `pdv.fonte_*`, `pdv.vale_compra_validade_dias` e `pdv.aviso_vencimento_dias` são as
@@ -2329,8 +2329,11 @@ F2-B43: o documento dizia 500 KB, o plano usa 1 MB no logotipo),
 criada, com o `<UploadArquivo>` dos dois campos (PNG, JPG ou WebP; o logotipo até 1 MB, a foto até 2 MB; o tipo
 conferido pelo conteúdo, na tela e na API). Arrastar a imagem para o quadro ou escolhê-la a envia
 (`POST /api/arquivos?destino=loja_logotipo` ou `loja_foto`, com a loja) e mostra a miniatura `pdv_256`; o id vai com a
-loja no Salvar. A API só aceita, em cada campo, um envio daquele destino e da própria loja. O caixa ainda **não
-imprime** o logotipo (a variante `cupom_mono` e a descida ao PDV ficam para depois; a dica da tela avisa).
+loja no Salvar. A API só aceita, em cada campo, um envio daquele destino e da própria loja. **Fase 3 (F3-B25; README do
+ERP › decisão 94, da API › 239):** o envio do logotipo gera também a variante `cupom_mono` (preto e branco, até 576 px),
+que desce à loja do terminal e sai no cupom do caixa (PDV 0.14.0, PDV 19.2). O logotipo enviado antes da atualização do
+sistema (a API) que gera a variante não a tem e precisa ser enviado de novo para sair no cupom; a tela lê as variantes do
+logotipo gravado e avisa só nesse caso.
 
 #### 10.3.5 Aparência [P6]
 
@@ -2490,7 +2493,13 @@ Filtros: **Nome** (nome ou login), **Situação** (Ativos/Inativos/Todos) **(Nov
 | `observacoes` | Observações | texto longo | N | | — |
 
 Botões: **Novo**, **Gravar**, **Voltar**, **Excluir**, **Redefinir senha** (gera senha provisória exibida uma vez,
-permissão `usuarios.redefinir_senha`), **Desbloquear** (após tentativas falhas), **Histórico**.
+permissão `usuarios.redefinir_senha`), **Desbloquear** (após tentativas falhas), **Imprimir crachá** (Fase 3, F3-B27;
+PDV 31.3: em aba nova, um cartão de 85,6 × 54 mm em A4 pela impressão do navegador, com a empresa, o nome, o código, o
+perfil e o Code128 `U` + código que o caixa aceita no login e na liberação do supervisor; avisa o usuário inativo e o
+login de outro usuário da empresa igual ao texto do crachá, conferido pela API entre todos os usuários, inclusive os
+que a sessão não vê, e sem a impressão automática quando há esse conflito; o PIN continua obrigatório no caixa; README
+do ERP › decisão 95),
+**Histórico**.
 
 Criar usuário e Redefinir senha geram hash de senha: entram no limite por usuário das senhas geradas (10 por minuto,
 429 acima, como o PIN), conferido depois das regras do cadastro (login repetido, alvo inexistente, Master, lojas e
@@ -4190,7 +4199,9 @@ cancelado), Financeiro (pagamentos com a situação — `estornado` no cancelame
 `vendas.ver_lucro`: `custo_total` gravado pela nuvem, lucro e margem), Documento fiscal (vazio até a 1D) e Histórico
 (auditoria `vendas`). **Fase 3 (F3-B21; PDV 10.7)**: o filtro **Peso digitado** ("Só com peso digitado": as vendas com
 algum item vivo de peso digitado no caixa) e, no detalhe, as marcas "Peso digitado" e "Etiqueta de balança" no item; o
-relatório "Vendas com peso digitado por operador" fica na Fase 5. Ficam fora: Vendedor (O24: sem vendedor na 1C), Documento fiscal e chave de acesso (1D), Nova
+relatório "Vendas com peso digitado por operador" fica na Fase 5. **Fase 3 (F3-B28; PDV 15; D142)**: a coluna **Vendedor**
+(sem ordenação), o filtro **Vendedor** (a mesma lista do Operador PDV, com `usuarios.ver`) e o vendedor no detalhe; a
+comissão prevista fica no relatório de Comissão (Fase 5). Ficam fora: Documento fiscal e chave de acesso (1D), Nova
 venda, Complementos, cancelar, devolução e NF-e (Fase 3/6) e o Exportar.
 
 | Filtro | Tipo | Padrão |
@@ -4218,6 +4229,7 @@ venda, Complementos, cancelar, devolução e NF-e (Fase 3/6) e o Exportar.
 | Total bruto | S |
 | Total líquido **(Novo)** | S |
 | Loja / Caixa **(Novo)** | S |
+| Vendedor **(Novo)** (F3-B28: o nome; `—` sem vendedor) | N |
 | Documento fiscal **(Novo)** (ícone + número) | N |
 
 Totalizadores no rodapé (quantidade, total bruto, descontos, total líquido). Botão **Nova venda** (venda ERP).
@@ -5307,7 +5319,7 @@ erDiagram
 | 9 | Evolution API é não oficial (risco de bloqueio do número). Aceitável ou preferir a API oficial do WhatsApp (Cloud API)? | 18.6 | adaptador permite trocar depois |
 | 10 | TEF: qual provedor/adquirente as lojas usam hoje (SiTef, PayGo, maquininha POS solta)? | 18.7 e P6 | até a P6, cartão registrado manualmente com bandeira e NSU opcional |
 | 11 | O **PDV mobile/comanda** precisa funcionar sem internet? | 18.9 | online na primeira versão — sem urgência: comandas são módulo [FUT] (D4), a Ice Beer não usa |
-| 12 | Quais **relatórios do Nuvem3 são usados de verdade** (para ordenar a P5)? Faltou algum (ex.: DRE, curva ABC, inventário)? | 16 | ordem recomendada pelo levantamento |
+| 12 | Quais **relatórios do Nuvem3 são usados de verdade** (para ordenar a P5)? Faltou algum (ex.: DRE, curva ABC, inventário)? | 16 | **respondida pelo dono em 01/12/2026 (roadmap D10, D145):** Vendas geral, Produtos vendidos, Fechamento de caixa, Sangria/Reforço, Por forma de pagamento, Evolução, Produtos x Clientes e Auditoria, mais a curva ABC; a DRE depois da Fase 4 |
 | 13 | Ordem de Serviço (aba 2 das Configurações) será usada pela Ice Beer? | Módulo futuro | fora das fases 1–5 |
 | 14 | Migração de dados do Nuvem3 (produtos, clientes, saldos) — via planilhas de Exportação do Nuvem3 + Importação nossa? | Implantação | layout de importação (8.6) aceita as colunas do export do Nuvem3 com mapeamento. **Decidida (dono, 04/11/2026; roadmap D46)**: os saldos entram pela exportação do Nuvem3 na virada (com a hora da contagem) e as contagens por setor corrigem depois; roteiro em `docs/implantacao/roteiro-inventario.md` e o fechamento da Fase 2 em `docs/implantacao/checklist-fechamento-fase2.md` |
 | 15 | Limites de plano: além de lojas e terminais, limitar usuários? Qual política comercial na suspensão — os PDVs param no próximo contato ou têm carência? | 19.3–19.4, sync 20.6 | usuários sem limite; **sem carência** (regra atual do modelo 2.3 e do sync 20.6: o PDV termina a venda e bloqueia novas; o push continua aceito). Carência exigiria `empresas.carencia_pdv_dias` e mudança no sync |

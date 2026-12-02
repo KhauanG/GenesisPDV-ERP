@@ -6,6 +6,7 @@ using GenesisPDV.App.Tests;
 using GenesisPDV.App.ViewModels;
 using GenesisPDV.Data.Repositorios;
 using GenesisPDV.Sync.Cliente;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 // Um roteiro por vez contra a mesma API: o tempo da trava, o preço trocado e as revogações de um não pesam no outro.
@@ -124,6 +125,53 @@ internal static class RoteiroE2E
         pagamento.ValorRecebido = pagamento.FaltaTexto;
         pdv.Tecla(Key.Enter);
         await pdv.EsperarAsync(() => venda.Dialogo is null && venda.CaixaLivre, $"venda finalizada ({pagamento.Erro} valor '{pagamento.ValorRecebido}' falta {pagamento.FaltaTexto} total {pagamento.TotalTexto})");
+    }
+
+    /// <summary>
+    /// O handshake da abertura do programa (o <see cref="ShellViewModel"/> o faz ao abrir o caixa já ativado; o terminal
+    /// recém-ativado só o faz na próxima abertura) grava o anúncio do <c>venda.finalizada</c> v2 da API desta árvore (a
+    /// onda da R3, F3-B30), e a tela relê os atalhos, como depois de um pull: as telas novas da onda abrem.
+    /// </summary>
+    public static async Task EsperarOndaR3Async(AmbienteUi pdv, VendaViewModel venda)
+    {
+        var servico = pdv.Servicos.GetRequiredService<App.Servicos.ServicoVenda>();
+        var resultado = await pdv.Servicos.GetRequiredService<IServicoSincronizacao>().HandshakeAsync();
+        Assert.True(resultado.Desfecho == DesfechoHandshake.Liberado, $"handshake: {resultado.Desfecho} {resultado.Mensagem}");
+        Assert.True(await servico.RecursoDaOndaAsync(), "a API desta árvore anuncia o venda.finalizada v2 (onda R3)");
+        await venda.RecarregarAtalhosAsync();
+    }
+
+    /// <summary>
+    /// Sobe já o lote <c>auditoria.registros</c> (o de produção sai a cada 5 min ou 200 registros, SYNC 18.2), como na
+    /// desativação, e espera a nuvem confirmar todos os lotes de auditoria. O retorno da geração forçada não se confere:
+    /// num roteiro lento (mais de 5 min desde o primeiro registro) o ciclo de fundo já montou o lote, e não sobra nada
+    /// pendente; basta haver ao menos um lote e nenhum registro sem lote.
+    /// </summary>
+    public static async Task EnviarAuditoriaAsync(AmbienteUi pdv)
+    {
+        var outbox = pdv.Servicos.GetRequiredService<Sync.Push.OutboxSync>();
+        await outbox.GerarAuditoriaAsync(forcar: true);
+        var sync = pdv.Servicos.GetRequiredService<IServicoSincronizacao>();
+        var fabrica = pdv.Servicos.GetRequiredService<Data.FabricaPdvDb>();
+        await EsperarAsync(async () =>
+        {
+            if (await outbox.AuditoriaPendenteAsync() > 0)
+            {
+                await outbox.GerarAuditoriaAsync(forcar: true);
+                return false;
+            }
+
+            await using var db = fabrica.CreateDbContext();
+            var lotes = await db.EventosSaida.AsNoTracking().Where(e => e.Tipo == Sync.Push.OutboxSync.TipoAuditoria)
+                .Select(e => e.Status).ToListAsync();
+            if (lotes.Count > 0 && lotes.All(s => s == Data.Entidades.StatusEventoSaida.Confirmado))
+            {
+                return true;
+            }
+
+            sync.SincronizarAgora();
+            return false;
+        }, "lote de auditoria confirmado pela nuvem", TimeSpan.FromMinutes(2));
     }
 
     /// <summary>F11 › 1: sangria com quem retira pelo nome (O5: o operador faz sozinho, limitada ao estimado da gaveta).</summary>

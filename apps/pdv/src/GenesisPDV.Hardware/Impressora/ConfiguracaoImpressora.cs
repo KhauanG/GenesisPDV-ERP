@@ -93,6 +93,12 @@ public sealed record ConfiguracaoImpressora
     /// </summary>
     public int LarguraQrPontos => Papel == LarguraPapel.Mm58 ? 300 : 360;
 
+    /// <summary>
+    /// Largura de impressão do papel em pontos (<see cref="ImagemMonocromatica.LarguraPontos"/>): o adaptador reduz a ela o
+    /// logotipo do cupom na hora de imprimir (F3-B25).
+    /// </summary>
+    public int LarguraImpressaoPontos => ImagemMonocromatica.LarguraPontos(Colunas);
+
     /// <summary>Módulo do QR nativo, em pontos.</summary>
     public int ModuloQrNativo => Papel == LarguraPapel.Mm58 ? 4 : 6;
 

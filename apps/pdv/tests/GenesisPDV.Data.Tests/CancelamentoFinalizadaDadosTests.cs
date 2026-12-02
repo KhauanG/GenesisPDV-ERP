@@ -405,6 +405,79 @@ public class CancelamentoFinalizadaDadosTests
         Assert.Equal(115m, await caixa.DinheiroGavetaAsync(sessao.Id, Ct));
     }
 
+    [Theory]
+    [InlineData("cancelada", "nenhuma", "erp", "já foi cancelada no ERP")]
+    [InlineData("cancelada", "nenhuma", "pdv", "já foi cancelada fora deste caixa")]
+    [InlineData("finalizada", "parcial", null, "devolução registrada no ERP")]
+    [InlineData("finalizada", "total", null, "devolução registrada no ERP")]
+    public async Task Venda_cancelada_ou_devolvida_fora_do_caixa_nao_cancela_na_transacao(string status, string devolucao, string? origem, string mensagem)
+    {
+        // SYNC 16.3 (F3-B29): o pull pode trazer a linha da projeção entre o preparo e o commit; a transação confere de novo.
+        var (banco, sessao, caixa) = await PrepararAsync();
+        using var _ = banco;
+        var venda = await VendaComAsync(banco, sessao.Id, 15m, (Dinheiro, 15m));
+        var agora = banco.Relogio.Agora;
+        await using (var db = banco.Fabrica.CreateDbContext())
+        {
+            db.Set<VendaStatusPdvRegistro>().Add(new VendaStatusPdvRegistro
+            {
+                Id = venda.Id,
+                CaixaId = Guid.CreateVersion7(),
+                TerminalId = Terminal,
+                Status = status,
+                StatusFiscal = "nao_aplicavel",
+                Devolucao = devolucao,
+                CanceladaEm = origem is null ? null : agora,
+                CancelamentoOrigem = origem,
+                CriadoEm = agora,
+                AtualizadoEm = agora,
+                Versao = 3,
+            });
+            await db.SaveChangesAsync(Ct);
+        }
+
+        var recusa = await Assert.ThrowsAsync<RegraNegocioException>(() => CancelarAsync(caixa, sessao, venda, agora));
+        Assert.Contains(mensagem, recusa.Message);
+        Assert.Contains(venda.NumeroExibicao, recusa.Message);
+        await using var banco2 = banco.Fabrica.CreateDbContext();
+        Assert.Equal(StatusVenda.Finalizada, (await banco2.Vendas.SingleAsync(Ct)).Status);
+        Assert.Equal(0, await banco2.MovimentosCaixa.CountAsync(m => m.Tipo == TipoMovimentoCaixa.EstornoVenda, Ct));
+        Assert.Equal(0, await banco2.EventosSaida.CountAsync(e => e.Tipo == "venda.cancelada", Ct));
+        Assert.Equal(115m, await caixa.DinheiroGavetaAsync(sessao.Id, Ct));
+    }
+
+    [Fact]
+    public async Task So_o_status_fiscal_na_projecao_nao_impede_o_cancelamento()
+    {
+        // A linha só com o status fiscal (3F) ou ainda "finalizada" sem devolução não muda nada para o caixa.
+        var (banco, sessao, caixa) = await PrepararAsync();
+        using var _ = banco;
+        var venda = await VendaComAsync(banco, sessao.Id, 15m, (Dinheiro, 15m));
+        var agora = banco.Relogio.Agora;
+        await using (var db = banco.Fabrica.CreateDbContext())
+        {
+            db.Set<VendaStatusPdvRegistro>().Add(new VendaStatusPdvRegistro
+            {
+                Id = venda.Id,
+                CaixaId = Guid.CreateVersion7(),
+                TerminalId = Terminal,
+                Status = StatusVenda.Finalizada,
+                StatusFiscal = "autorizada",
+                Devolucao = "nenhuma",
+                CriadoEm = agora,
+                AtualizadoEm = agora,
+                Versao = 2,
+            });
+            await db.SaveChangesAsync(Ct);
+        }
+
+        await CancelarAsync(caixa, sessao, venda, agora);
+        await using var banco2 = banco.Fabrica.CreateDbContext();
+        Assert.Equal(StatusVenda.Cancelada, (await banco2.Vendas.SingleAsync(Ct)).Status);
+        // A projeção não é tocada pelo caixa (é espelho da nuvem).
+        Assert.Equal(StatusVenda.Finalizada, (await banco2.Set<VendaStatusPdvRegistro>().SingleAsync(Ct)).Status);
+    }
+
     [Fact]
     public async Task Filtro_da_gestao_casa_o_numero_inteiro_e_o_novo_numero_da_nuvem()
     {

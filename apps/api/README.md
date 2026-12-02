@@ -8264,6 +8264,124 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      recusado com o código 5 e aceito com o 6, o código menor que um PLU já cadastrado recusado na empresa e na loja, a
      edição com o PLU antigo; o layout 6 + 6 recusado na empresa e na loja com a outra herdada; o código interno fora da
      etiqueta e a sequência que ignora a etiqueta importada), `balanca.spec.ts` e `produtos.spec.ts` do shared.
+238. **`limite_valor` entre as ações de liberação que o caixa gera** (Fase 3, F3-B24; PDV 29.3; SYNC 9.7; D15 = F3-Q27 (A);
+     README do PDV › decisão 111; `packages/shared/src/sync/eventos.ts`, `testes/sync/eventos.conferencias.json`). O caixa
+     da R3 confere o total da venda contra `pdv.limite_valor_venda` no `F10` (e no preço parcelado, antes da maquininha);
+     acima dele, o operador sem `pdv.venda.exceder_limite_valor` passa pelo supervisor, e a liberação sobe com a ação
+     `limite_valor` (da venda toda: `item_venda_id` e `valor_pct` nulos). Ela sai de `ACOES_LIBERACAO_FASE3` (decisão 222)
+     e entra em `ACOES_LIBERACAO_VENDA`, como o `tipo_preco` (decisão 234). Nada muda no handler nem no contrato: o limite
+     é só do caixa (a nuvem não recusa venda acima dele, P6), a liberação vai no `depois` da auditoria `criar` da venda,
+     e a auditoria `limite_valor_liberado` (no catálogo desde o F3-B3) sobe no lote com o recurso da onda. Teste:
+     `venda-eventos.test.ts` (a venda v1 com a liberação `limite_valor`: aplica sem alerta, grava a liberação na auditoria
+     `criar` e baixa o estoque).
+239. **O logotipo da loja no cupom: a variante `cupom_mono`, os campos da loja no pull e o endpoint** (Fase 3, F3-B25;
+     SYNC 6.12; README do PDV › decisão 112; os pontos em aberto na D139, padrão até a confirmação do dono). Sem
+     migração Drizzle (campos calculados) e sem evento novo.
+     - **Variante** (`arquivos/imagens.ts`; `VARIANTES_ARQUIVO`, `LARGURA_CUPOM_MONO`/`ALTURA_MAXIMA_CUPOM_MONO` do
+       shared): o envio do logotipo da loja (`loja_logotipo`) gera, além da `pdv_256`, a `cupom_mono` — a orientação do
+       EXIF aplicada, a transparência em branco (o papel), cinza cortado no limiar 128 sem pontilhado (o logotipo é traço e
+       texto), até 576 × 288 px sem ampliar, PNG de paleta com 2 cores e 1 bit por ponto, sem EXIF —, gravada como as
+       outras em `arquivos.variantes` com o próprio sha256. Os outros destinos não a geram. O logotipo enviado **antes**
+       não a ganha sozinho (gerá-la exige o original e o sharp, fora de uma migração SQL): o dono o envia de novo pelo
+       ERP (Lojas › Anexos: a tela avisa quando o logotipo gravado não tem a `cupom_mono`, pelas `variantes` do
+       `GET /api/arquivos/:id`); até lá os campos descem nulos e o cupom sai sem o logotipo.
+     - **Pull** (`sync/arquivos.ts` › `camposLogotipoLoja`; `fluxos.ts`): `logotipo_url` (`/sync/arquivos/{id}?variante=
+       cupom_mono`) e `logotipo_sha256` na linha da loja do `configuracao`, só do logotipo vivo da própria loja
+       (`arquivos.loja_id = t.id`, categoria `logotipo`, entidade `lojas`) com a variante; nulos sem ela. Trocar o
+       logotipo troca o id na linha, que ganha versão nova e desce. O `Esquema.g.cs` lista os dois como projetados e
+       anuláveis; o PDV 0.13.0 descarta a coluna desconhecida sem travar o cursor (a matriz `compatibilidade.sh` com o
+       `pdv-v0.13.0`).
+     - **Endpoint** (`ArquivosSync.variante`; `arquivoSyncQuerySchema`): `?variante=cupom_mono` só para o logotipo **da
+       loja do terminal** — o `lojas.logotipo_arquivo_id` vivo dela, com `arquivos.loja_id` igual —, com o `Content-Type`
+       fixo `image/png` e o nome `<id>.cupom_mono.png`; o mesmo limite de 512 KB, o `ETag`/`304`, o limite por terminal
+       e o 403 do terminal em desativação da `pdv_256` (a mensagem diz "não baixa imagens", sem "do catálogo": vale também
+       para o logotipo; o que o caixa já tem no cache segue no cupom). O logotipo
+       de outra loja, o enviado e não ligado, o antigo (trocado), a foto e o logotipo da marca nessa variante e o logotipo
+       da loja na `pdv_256` dão `404` (como a decisão 192: não confirma que o id existe). Outra variante, `400`.
+     Testes: `arquivos.spec.ts` (a `cupom_mono` de 1 bit e paleta, a transparência em branco, 576 × 192, 96 × 288 e sem
+     ampliar; a fixture compartilhada `packages/shared/testes/imagens/logotipo.cupom_mono.png` igual, ponto a ponto, à
+     saída do logotipo inventado, com os pontos em hexadecimal que o PDV confere) e `sync-arquivos.test.ts` (o envio com a
+     variante, os campos no pull da loja e nulos na loja sem logotipo, o download pelo terminal da loja com o `304` e o
+     IHDR de 1 bit, o escopo com `404`, o logotipo sem a variante que não desce nem baixa, a troca com versão nova e o
+     antigo em `404`, e sem logotipo os campos nulos).
+
+240. **A conferência do crachá do usuário: `GET /usuarios/:id/cracha`** (Fase 3, F3-B27; D141 (2); README do ERP ›
+     decisão 95; PDV 31.3). O caixa recebe a linha de todos os usuários da empresa (SYNC 4.1) e, no campo Usuário,
+     procura o login (sem maiúsculas) antes do crachá: um usuário com o login `u12` toma o crachá `U12` do usuário 12 (o
+     PIN é conferido contra o hash dele, e os erros contam no bloqueio dele). O aviso do ERP vinha da listagem, que
+     passa pelo `usuarioVisivel` (decisão 92) e esconde de quem tem lojas restritas o Master e os usuários só de outras
+     lojas — os casos em que o conflito existe no caixa. A rota nova (`usuarios.ver`, a mesma do detalhe) devolve
+     `ConferenciaCracha` (shared): o `conteudo` (`conteudoCracha`) e o `conflito` com outro usuário **não excluído,
+     ativo ou não**, de login igual ao texto do crachá sem maiúsculas (o `uq_usuarios_login` garante no máximo um),
+     procurado **sem** o filtro de visibilidade. Do outro que a sessão vê, `{ visivel: true, nome, login }`; do que ela
+     não vê, só `{ visivel: false }`, sem nome nem login (a decisão 92 continua: o dado pessoal não sai; o sinal de que
+     existe um login `u<código>` é o mínimo para o aviso). O próprio usuário segue a visibilidade de sempre (`404` para
+     quem não o vê, como o detalhe). Sem migração, sem evento e sem auditoria (é leitura). Teste: `usuarios.test.ts`
+     (sem conflito; o Master de login `U<código>` que a listagem esconde do gerente da loja 1 e que a rota acusa só com
+     o sinal, e com o nome para o Master; o inativo só da loja 2; o da mesma loja com o nome; o próprio login e o
+     excluído sem conflito; o `404` do Master para o gerente e o `403` sem `usuarios.ver`).
+241. **Vendedor do caixa e comissão prevista na nuvem** (Fase 3, F3-B28; PDV 15; SYNC 10.2; MD 3.11.3; D28/D81 = a loja
+     não usa vendedor, então tudo fica pronto e desligado; os pontos em aberto na D142, padrão até a confirmação do dono;
+     README do ERP › decisão 96; README do PDV › decisão 115). Sem migração (as colunas existem desde a 0012), sem
+     evento novo e sem versão nova (o `venda.finalizada` passa a calcular a comissão quando traz vendedor válido; a v2,
+     aceita e ainda não anunciada, é anunciada no F3-B30).
+     - **Vendedor que não vale** (`handlers/vendas.ts`, `conferirDocumentoVenda` → `DocumentoConferido.vendedores`): o
+       `vendedor_id` do cabeçalho e o de cada item só ficam gravados quando o usuário existe, não está excluído e tem
+       "É vendedor" **hoje**; o inativo continua valendo (a venda offline é um fato consumado) e a loja permitida não é
+       conferida na nuvem (o caixa já a confere na lista). O que não vale é gravado **nulo** (as duas colunas têm FK: o
+       23503 recusaria a venda inteira) e abre o alerta `VENDA_VENDEDOR_INVALIDO`, um aberto por vendedor
+       (`dados.registros` = a venda e os itens que o trazem); nunca recusa (P6). Vale para **toda versão** (o PDV até o
+       0.13 manda sempre nulo, então a v1 fica igual na prática) e para a forma B do `venda.cancelada`, que usa a mesma
+       conferência e o mesmo `montarLinhas`.
+     - **Reenvio** (SYNC 8.4): como o lote do F3-B14/F3-B20, o `vendedorId` sai da comparação da venda e dos itens e é
+       conferido à parte: o gravado é o que o caixa mandou ou nulo (`LinhasVenda.vendedoresDoCaixa`); o cadastro que
+       muda entre o envio e o reenvio (o usuário deixa ou passa a ser vendedor) não faz o reenvio divergir.
+     - **Comissão prevista** (`comissaoPrevista` do shared, `comissao.ts`; `comissoesDosItens`): `comissao_pct =
+       produtos.comissao_pct ?? usuarios.comissao_pct` (o % do produto prevalece **mesmo quando é zero**: zero é um %,
+       não a falta dele) e `valor_comissao = arred2(valor_liquido × pct ÷ 100)`, meio para longe do zero (`decimal.ts`),
+       entram no próprio `INSERT` (o item finalizado é imutável; nunca reescrita). O vendedor do item é o dele ou, sem
+       ele, o da venda (o caixa manda o da venda nos itens; o vendedor por item é da comanda). Ficam **nulas** sem
+       vendedor válido, no item cancelado e na venda de baixa interna (todos os pagamentos aprovados em forma
+       `consumo_interno` pelo cadastro; misturada com outra forma, comissiona, como a regra da baixa interna do F3-B51).
+       Em **qualquer versão** do evento (não só na v2): o caixa novo escolhe o vendedor ao abrir a venda e grava a v1 se
+       a API deixou de anunciar a v2 antes do F10 (a volta de versão que o `FabricaEventos.VendaFinalizada` prevê para
+       os complementos); com a trava da v2, essa venda ficaria com o vendedor e sem comissão para sempre (o item é
+       imutável). A v1 do caixa instalado, também no Reprocessar, tem o vendedor sempre nulo e segue com as duas colunas
+       nulas, como antes. O `%` e as formas são lidos no `preparar` (antes da trava 7300001), só quando há vendedor
+       válido. Cancelamentos e devoluções saem no relatório (Fase 5).
+     - **Consulta das vendas** (`vendas.controller.ts`): o filtro `vendedorId` (`filtroVendasSchema`), o `vendedorNome`
+       na listagem (`VendaResumo`) e `vendedorId`/`vendedorNome` no detalhe (`VendaDetalhe`).
+     Testes: `comissao.spec.ts` (shared: o % do produto, o zero que prevalece, o do vendedor, o arredondamento, nada sem
+     vendedor, cancelado e baixa interna); `venda-eventos.test.ts` (v2: o % do produto que prevalece, o 0,5075 → 0,51 e
+     o 0,005 → 0,01, o item cancelado sem; o reenvio que não recalcula depois de o % mudar e de o usuário deixar de ser
+     vendedor; o item sem vendedor com o da venda; a venda sem vendedor; a v1 com vendedor também com a comissão (o caixa novo que voltou a gravar a v1) e a v1 sem vendedor sem ela; a
+     baixa interna sem e a mistura com; o inexistente, o excluído e o não vendedor gravados nulos com um alerta por
+     vendedor e o reenvio aceito depois de ele passar a valer); `cancelamento-vasilhame-eventos.test.ts` (a forma B com
+     o vendedor que não existe); `consultas-vendas-caixa.test.ts` (o filtro, a coluna e o detalhe). A matriz
+     `test/e2e-pdv/compatibilidade.sh pdv-v0.13.0` passou com o handler novo.
+
+242. **O anúncio do `venda.finalizada` v2: a release R3 (PDV 0.14.0)** (Fase 3, F3-B30; SYNC 17.5; plano da Fase 3 ›
+     "Anúncio no fim da onda"; README do PDV › decisão 117; D144, padrão até a confirmação do dono). Sem migração, sem
+     evento novo, sem versão nova de payload e sem mudança de handler: o `venda.finalizada` v2 (F3-B14: a baixa e o custo
+     do complemento; F3-B20: o lote; F3-B28: o vendedor e a comissão) perde o `anunciada: false` e o `GET /sync/estado`
+     passa a dizer `venda.finalizada: [1, 2]`. Os demais tipos continuam na v1.
+     - **Quem grava o quê.** O caixa 0.14.0 grava a v2 depois do primeiro handshake com esta API e abre as telas da onda
+       (o portão `RecursoDisponivel`, decisão 96 do PDV); o PDV instalado (0.13.0 e anteriores) só conhece a v1 e
+       continua gravando a v1, que a nuvem aplica pelo upcast identidade, com as regras de antes (os complementos sem baixa
+       nem custo). A v1 **nunca sai** da lista dentro da janela de 12 meses (o `contratos-eventos.spec.ts` confere, e
+       agora também que a única versão acima da v1 anunciada é a do `venda.finalizada`).
+     - **Ordem de publicação** (SYNC 17.2): esta API antes da 0.14.0 na página de download. Com a D119 o vigia implanta o
+       merge sozinho; o dono cria o release `pdv-v0.14.0` pelo site (D120) só depois do "ok" da implantação. A 0.14.0
+       diante de uma API antiga não vê a v2 e vende como a 0.13.0.
+     - **Ensaio** (`test/e2e-pdv`): o `servidor.ts` semeia um sexto caixa e o catálogo da R3 (a lata com a gelada da
+       loja e o atacado, a porção com o grupo "Molhos" e o barbecue vinculado, o iogurte com "Solicita Lote PDV" e o lote,
+       o queijo pesável com o PLU e o vendedor da loja; a chave `r3` do `estado.exemplo.json`, que as tags antigas
+       ignoram), e o `ReleaseR3E2ETests` do PDV faz uma venda que junta tudo isso e confere o detalhe do ERP (o atacado,
+       o vendedor, o lote, a etiqueta, o peso digitado), a baixa do molho e as auditorias da onda na nuvem. A matriz
+       `compatibilidade.sh pdv-v0.13.0` (o mais antigo em uso) roda contra a API com a v2 anunciada.
+     Testes: `contratos-eventos.spec.ts` (a v2 anunciada e nenhuma outra versão nova), `venda-eventos.test.ts` (o
+     catálogo com `[1, 2]`; a v1 do PDV instalado igual a antes com a v2 anunciada), `versoes-eventos.test.ts` (o
+     `/sync/estado` com `venda.finalizada: [1, 2]`).
 
 ## O que ainda não foi feito (Fase 0)
 

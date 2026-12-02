@@ -322,6 +322,11 @@ describe('versões por tipo e upcasters (SYNC 17.5; F3-B4)', () => {
     const anunciadas = versoesSchemaAceitas();
     expect(anunciadas['venda.finalizada']).toContain(1);
     expect(anunciadas['vasilhame.movimentado']).toContain(1);
+    // A onda da R3 (F3-B30, PDV 0.14.0): o `venda.finalizada` v2 anunciado junto com a v1, e nenhuma outra versão nova.
+    expect(anunciadas['venda.finalizada']).toEqual([1, 2]);
+    expect(Object.entries(anunciadas).filter(([, versoes]) => versoes.some((v) => v > 1))).toEqual([
+      ['venda.finalizada', [1, 2]],
+    ]);
     // O formato do `GET /sync/estado` não muda: tipo → versões inteiras em ordem, e os da 1B continuam na v1.
     for (const [tipo, versoes] of Object.entries(anunciadas)) {
       expect({ tipo, versoes }).toEqual({ tipo, versoes: [...versoes].sort((a, b) => a - b) });

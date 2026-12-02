@@ -40,11 +40,20 @@ export function detectarTipoArquivo(bytes: Uint8Array): TipoArquivo | null {
 /** Bytes que bastam para `detectarTipoArquivo` (a tela lê só o começo do arquivo para avisar antes de enviar). */
 export const BYTES_DETECCAO_TIPO = 16;
 
-export const VARIANTES_ARQUIVO = ['pdv_256'] as const;
+export const VARIANTES_ARQUIVO = ['pdv_256', 'cupom_mono'] as const;
 export type VarianteArquivo = (typeof VARIANTES_ARQUIVO)[number];
 
 /** Lado máximo da `pdv_256` (SYNC 6.12: WebP 256 px, ~10–20 KB). */
 export const LADO_VARIANTE_PDV = 256;
+
+/**
+ * A `cupom_mono` (SYNC 6.12; Fase 3, F3-B25): o logotipo da loja para o cupom, PNG de 1 bit (preto e branco, sem
+ * transparência) com até 576 px de largura (a largura de impressão do papel de 80 mm, 48 colunas) e até 288 px de
+ * altura (36 mm de papel), sem ampliar. A largura de 384 px do papel de 58 mm (32 colunas) sai da mesma imagem,
+ * reduzida pelo caixa na hora de imprimir (README do PDV › decisão 112).
+ */
+export const LARGURA_CUPOM_MONO = 576;
+export const ALTURA_MAXIMA_CUPOM_MONO = 288;
 
 const MB = 1024 * 1024;
 
@@ -100,7 +109,8 @@ export const DESTINOS_ARQUIVO = {
     tipos: TIPOS_IMAGEM,
     limiteBytes: 1 * MB,
     daLoja: true,
-    variantes: ['pdv_256'],
+    // A `cupom_mono` vai ao cupom do caixa (F3-B25); a `pdv_256` é a miniatura do ERP.
+    variantes: ['pdv_256', 'cupom_mono'],
     rotulo: 'Logotipo da loja',
   },
   loja_foto: {

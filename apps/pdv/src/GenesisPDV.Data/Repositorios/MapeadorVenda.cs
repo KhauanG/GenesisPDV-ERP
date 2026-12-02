@@ -238,6 +238,9 @@ internal static class MapeadorVenda
     /// </param>
     /// <param name="gelados">A marca local do gelado (F3-B18): o acréscimo por unidade de cada item gelado.</param>
     /// <param name="tipoPrecoAntesParcelado">O tipo do F8 da venda no parcelado (<c>estado_operacao</c>, F3-B18).</param>
+    /// <param name="limiteValorLiberadoAte">
+    /// O total que o supervisor liberou acima do limite de valor (F3-B24; a auditoria dele, sem coluna na venda).
+    /// </param>
     public static Venda ParaDominio(
         VendaRegistro r,
         IEnumerable<LiberacaoVendaLocal>? liberacoes = null,
@@ -245,7 +248,8 @@ internal static class MapeadorVenda
         IReadOnlyDictionary<Guid, FormaPagamentoRegistro>? formas = null,
         IEnumerable<CascoDescontadoVendaLocal>? cascosDescontados = null,
         IEnumerable<ItemVendaGeladoLocal>? gelados = null,
-        string? tipoPrecoAntesParcelado = null)
+        string? tipoPrecoAntesParcelado = null,
+        decimal? limiteValorLiberadoAte = null)
     {
         var acrescimosGelada = (gelados ?? []).ToDictionary(g => g.ItemVendaId, g => g.AcrescimoUnitario);
         var estado = new EstadoVenda(
@@ -361,6 +365,7 @@ internal static class MapeadorVenda
             new CobrancaPixVenda(c.Id, c.Txid, c.Valor, c.QrcodePayload, c.PagaEm, c.PagadorNome, c.PagamentoVendaId, c.Status, c.Tipo));
         var cascos = (cascosDescontados ?? []).Select(c =>
             new CascoDescontado(c.ProdutoVasilhameId, c.Descricao, c.Quantidade, c.PrecoUnitario, c.RegistradoEm));
-        return Venda.Restaurar(estado, itens, pagamentos, liberacoes: usadas, cobrancasPix: pix, cascosDescontados: cascos);
+        return Venda.Restaurar(estado, itens, pagamentos, liberacoes: usadas, cobrancasPix: pix, cascosDescontados: cascos,
+            limiteValorLiberadoAte: limiteValorLiberadoAte);
     }
 }

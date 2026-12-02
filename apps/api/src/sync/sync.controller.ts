@@ -19,7 +19,7 @@ import { Req, type RequisicaoGenesis } from '../comum/requisicao.js';
 import { SERVICOS } from '../comum/tokens-nest.js';
 import type { Servicos } from '../servicos.js';
 import { z } from 'zod';
-import { TIPO_VARIANTE_PDV } from './arquivos.js';
+import { VARIANTES_SYNC } from './arquivos.js';
 import {
   arquivoSyncQuerySchema,
   ativarSchema,
@@ -175,8 +175,9 @@ export class SyncController {
 
   /**
    * Imagem de um cadastro do catálogo para o caixa (Fase 2, F2-B45; SYNC 6.12; README da API › decisão 192): a variante
-   * `pdv_256` do produto, da categoria ou da marca que desce ao terminal (`arquivos.ts`); fora disso, `404`. Sai com o
-   * `Content-Type` fixo `image/webp`, `nosniff`, uma CSP que não roda nada, o nome gerado e o `ETag` com o sha256 (o
+   * `pdv_256` do produto, da categoria ou da marca que desce ao terminal (`arquivos.ts`), ou a `cupom_mono` do logotipo
+   * da loja do terminal (F3-B25; decisão 239); fora disso, `404`. Sai com o `Content-Type` fixo da variante
+   * (`image/webp` ou `image/png`), `nosniff`, uma CSP que não roda nada, o nome gerado e o `ETag` com o sha256 (o
    * `If-None-Match` igual responde `304` sem corpo). O PDV confere o sha256 antes de gravar no cache.
    */
   @Get('arquivos/:id')
@@ -189,12 +190,14 @@ export class SyncController {
     // O id inválido é o mesmo 404 do arquivo fora do escopo, mas só depois de o terminal autenticar.
     const id = z.uuid().safeParse(String(idBruto).toLowerCase());
     const seNaoCorresponder = req.headers['if-none-match'];
+    let variante: keyof typeof VARIANTES_SYNC = 'pdv_256';
     const r = await this.noTerminal(req, res, 'arquivos', (t) => {
-      validarSync(arquivoSyncQuerySchema, query);
+      variante = validarSync(arquivoSyncQuerySchema, query).variante;
       if (!id.success) throw new ErroSync('NAO_ENCONTRADO', 'Imagem não encontrada.');
       return this.s.arquivosSync.variante(
         t,
         id.data,
+        variante,
         typeof seNaoCorresponder === 'string' ? seNaoCorresponder : undefined,
       );
     });
@@ -206,10 +209,11 @@ export class SyncController {
       res.status(304);
       return undefined;
     }
+    const { tipoMime, extensao } = VARIANTES_SYNC[variante];
     return new StreamableFile(r.conteudo, {
-      type: TIPO_VARIANTE_PDV,
+      type: tipoMime,
       length: r.conteudo.length,
-      disposition: `inline; filename="${id.data!}.pdv_256.webp"`,
+      disposition: `inline; filename="${id.data!}.${variante}.${extensao}"`,
     });
   }
 }

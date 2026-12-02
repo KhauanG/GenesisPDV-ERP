@@ -20,6 +20,8 @@
         <TextBlock x:Name="TituloDesativacao" Text="{Binding Titulo}" Classes="titulo" Foreground="{DynamicResource PincelAviso}" TextWrapping="Wrap"
                    AutomationProperties.Name="Desativação" />
         <TextBlock Text="{Binding Detalhe}" TextWrapping="Wrap" FontSize="16" />
+        <TextBlock x:Name="AvisoSuspensasDesativacao" Text="{Binding AvisoSuspensas}" TextWrapping="Wrap" FontSize="16" FontWeight="SemiBold"
+                   Foreground="{DynamicResource PincelAviso}" IsVisible="{Binding AvisoSuspensas, Converter={x:Static ObjectConverters.IsNotNull}}" />
         <Border Background="{DynamicResource PincelErroFundo}" CornerRadius="4" Padding="12,8"
                 IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}">
           <TextBlock x:Name="TextoErroDesativacao" Text="{Binding Erro}" TextWrapping="Wrap" />

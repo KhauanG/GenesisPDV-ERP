@@ -58,6 +58,13 @@ public static class AcaoLiberacao
     /// <c>pdv.venda.peso_manual</c>: o operador sem a permissão. Com o item, % nulo; quem tem a permissão não gera a linha.
     /// </summary>
     public const string PesoManual = "peso_manual";
+
+    /// <summary>
+    /// Venda acima de <c>pdv.limite_valor_venda</c> (PDV 29.3; Fase 3, F3-B24) liberada pelo PIN de quem tem
+    /// <c>pdv.supervisor</c> e <c>pdv.venda.exceder_limite_valor</c> ao concluir (<c>F10</c>) ou ao confirmar o preço
+    /// parcelado. Da venda toda (item e % nulos); o operador que tem a permissão não gera a linha.
+    /// </summary>
+    public const string LimiteValor = "limite_valor";
 }
 
 /// <summary>Valores de <c>itens_venda.origem_entrada</c> (modelo 3.11.3, <c>ck_itens_venda_origem_entrada</c>; PDV 6.4, 10.7).</summary>

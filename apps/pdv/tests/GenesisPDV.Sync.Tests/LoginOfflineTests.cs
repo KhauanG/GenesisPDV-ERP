@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using GenesisPDV.Sync.Acesso;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace GenesisPDV.Sync.Tests;
@@ -250,5 +251,85 @@ public sealed class LoginOfflineTests
         Assert.Equal(1L, amb.Escalar("select count(*) from log_auditoria_local where acao = 'hash_fora_dos_limites'"));
         Assert.Equal(1L, amb.Escalar("select count(*) from log_local where nivel = 'aviso'"));
         Assert.Equal(0L, amb.Contar("bloqueios_senha_local"));
+    }
+
+    /// <summary>O handshake da API da onda R3 (o <c>venda.finalizada</c> v2 anunciado; F3-B4): o portão do crachá.</summary>
+    private static async Task AnunciarOndaR3Async(AmbienteSync amb)
+    {
+        await using var db = amb.Fabrica.CreateDbContext();
+        await db.EstadoConexao.ExecuteUpdateAsync(e => e.SetProperty(x => x.VersoesSchemaNuvem, """{"venda.finalizada":[1,2]}"""), Ct);
+    }
+
+    [Fact]
+    public async Task Cracha_entra_pelo_codigo_so_com_o_recurso_da_onda_e_o_login_igual_vem_antes()
+    {
+        // F3-B27 (PDV 31.3): o crachá é U + o código; o PIN continua obrigatório.
+        var (pin, hash) = PinDaApi();
+        var maria = Guid.Empty;
+        using var amb = await TerminalComUsuariosAsync(api =>
+        {
+            maria = api.PublicarUsuario("maria", 7, hash);
+            api.PublicarUsuario("u9", 8, hash);
+            api.PublicarUsuario("joao", 9, hash);
+        });
+        var agora = amb.Relogio.Agora;
+
+        // Sem o handshake da API nova, o crachá não é reconhecido (como no 0.13.0): "Usuário ou senha inválidos", sem
+        // contar erro de ninguém.
+        var antes = await amb.Autenticador.AutenticarAsync("U7", pin, ApiFalsa.LojaId, agora, Ct);
+        Assert.Equal((AutenticadorOffline.MensagemInvalido, "senha_invalida", (Guid?)null), (antes.Erro, antes.Motivo, antes.UsuarioId));
+
+        await AnunciarOndaR3Async(amb);
+        Assert.Equal("maria", (await amb.Autenticador.AutenticarAsync("U7", pin, ApiFalsa.LojaId, agora, Ct)).Usuario?.Login);
+        Assert.Equal("maria", (await amb.Autenticador.AutenticarAsync("u7", pin, ApiFalsa.LojaId, agora, Ct)).Usuario?.Login);
+        // O crachá sem o PIN certo não entra: a regra 1 achou a maria pelo crachá e o erro conta no bloqueio dela (o
+        // crachá sem PIN nenhum é o CampoCracha da tela, no CrachaTelasTests; o PIN vazio volta antes da regra 1).
+        var pinErrado = await amb.Autenticador.AutenticarAsync("U7", "000000", ApiFalsa.LojaId, agora, Ct);
+        Assert.Equal((AutenticadorOffline.MensagemInvalido, "senha_invalida", (Guid?)maria), (pinErrado.Erro, pinErrado.Motivo, pinErrado.UsuarioId));
+        await using (var db = amb.Fabrica.CreateDbContext())
+        {
+            Assert.Equal(1, (await db.BloqueiosSenhaLocal.SingleAsync(b => b.RegistroId == maria, Ct)).Tentativas);
+        }
+
+        // O login igual ao texto do crachá vem antes (quem já entrava com ele continua entrando): "U9" é o "u9" (código
+        // 8), não o código 9.
+        Assert.Equal("u9", (await amb.Autenticador.AutenticarAsync("U9", pin, ApiFalsa.LojaId, agora, Ct)).Usuario?.Login);
+        // Crachá de código que não existe: ninguém achado, nenhum erro contado.
+        var inexistente = await amb.Autenticador.AutenticarAsync("U99", pin, ApiFalsa.LojaId, agora, Ct);
+        Assert.Equal((AutenticadorOffline.MensagemInvalido, (Guid?)null), (inexistente.Erro, inexistente.UsuarioId));
+    }
+
+    [Fact]
+    public async Task Cracha_na_liberacao_com_o_bloqueio_de_5_erros_e_o_usuario_inativo()
+    {
+        var (pin, hash) = PinDaApi();
+        Guid operador = Guid.Empty;
+        using var amb = await TerminalComUsuariosAsync(api =>
+        {
+            operador = api.PublicarUsuario("maria", 7, hash);
+            api.PublicarUsuario("fiscal", 8, hash, permissoes: [.. Core.Caixa.PermissoesPdv.PerfilOperador, "pdv.supervisor", "pdv.caixa.operar_de_outro"]);
+            api.PublicarUsuario("inativo", 11, hash, ativo: false, permissoes: ["pdv.acesso.entrar", "pdv.supervisor", "pdv.caixa.operar_de_outro"]);
+        });
+        await AnunciarOndaR3Async(amb);
+        var agora = amb.Relogio.Agora;
+        Task<ResultadoLiberacao> Liberar(string quem, string pinDigitado) =>
+            amb.Autenticador.LiberarAsync(quem, pinDigitado, ApiFalsa.LojaId, "pdv.caixa.operar_de_outro", operador, agora, Ct);
+
+        // O supervisor libera passando o crachá e digitando o PIN.
+        Assert.Equal("fiscal", (await Liberar("U8", pin)).Supervisor?.Login);
+        Assert.StartsWith(AutenticadorOffline.MensagemLiberacaoNegada + ": " + AutenticadorOffline.MensagemInativo, (await Liberar("U11", pin)).Erro);
+        Assert.Equal(AutenticadorOffline.MensagemLiberadorProprio, (await Liberar("U7", pin)).Erro);
+
+        // O crachá não é atalho para tentar PINs: os erros contam no mesmo bloqueio do login (5 em 5 min) e o bloqueio
+        // vale pelo login e pelo código também.
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.Equal(AutenticadorOffline.MensagemLiberacaoNegada, (await Liberar("U8", "000000")).Erro);
+        }
+
+        Assert.Equal(AutenticadorOffline.MensagemLiberacaoNegada + ": " + AutenticadorOffline.MensagemBloqueado, (await Liberar("U8", "000000")).Erro);
+        Assert.Equal(AutenticadorOffline.MensagemLiberacaoNegada + ": " + AutenticadorOffline.MensagemBloqueado, (await Liberar("U8", pin)).Erro);
+        Assert.Equal(AutenticadorOffline.MensagemBloqueado, (await amb.Autenticador.AutenticarAsync("fiscal", pin, ApiFalsa.LojaId, agora, Ct)).Erro);
+        Assert.Equal(AutenticadorOffline.MensagemBloqueado, (await amb.Autenticador.AutenticarAsync("8", pin, ApiFalsa.LojaId, agora, Ct)).Erro);
     }
 }

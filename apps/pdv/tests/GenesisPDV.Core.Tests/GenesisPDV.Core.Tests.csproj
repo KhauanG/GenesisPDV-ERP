@@ -19,6 +19,8 @@
     <None Include="..\..\..\..\packages\shared\testes\precos\regra-preco.vetores.json" Link="fixtures\precos\regra-preco.vetores.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- A escolha do lote digitado (estoque.spec.ts do shared, escolherLotePeloTexto; F3-B20). -->
     <None Include="..\..\..\..\packages\shared\testes\sync\lote.texto.vetores.json" Link="fixtures\sync\lote.texto.vetores.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- O crachá do supervisor (cracha.spec.ts do shared; F3-B27). -->
+    <None Include="..\..\..\..\packages\shared\testes\sync\cracha.vetores.json" Link="fixtures\sync\cracha.vetores.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\..\apps\api\src\database\seed\dados\tabelas-md.ts" Link="fixtures\api\tabelas-md.ts" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

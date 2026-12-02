@@ -1702,6 +1702,59 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     regra da API). **Vendas** (`Vendas.tsx`): o filtro "Peso digitado" ("Só com peso digitado", `pesoDigitado=true`) e,
     no detalhe, as marcas "Peso digitado" e "Etiqueta de balança" no item. Testes: `Vendas.test.tsx` (o filtro e as
     marcas), `Produtos.test.tsx` (o PLU com o código 5), `Configuracoes.test.tsx` (o 6 + 6 sem gravar e o 6 + 5 gravado).
+94. **A dica do logotipo da loja diz que ele sai no cupom** (Fase 3, F3-B25; SYNC 6.12; README da API › decisão 239,
+    README do PDV › decisão 112; D139). Lojas › Anexos: a dica do Logotipo deixa de dizer que "a impressão no caixa
+    entra numa próxima versão" e passa a dizer que ele sai no cupom do caixa em preto e branco (PDV 0.14.0 ou mais
+    novo). Quem gera a variante `cupom_mono` é a API, no envio: o marco é a atualização do sistema (a API), não a versão
+    do caixa, e o logotipo enviado antes dela não a tem. Em vez de uma frase fixa na dica, a tela lê as `variantes` do
+    logotipo gravado (`GET /api/arquivos/:id`, `useInfoArquivo`; o envio pela tela já guarda a resposta, sem pedir de
+    novo) e avisa só quando falta a `cupom_mono`: "Este logotipo foi enviado antes da atualização do sistema que o leva
+    ao cupom e não sai no cupom do caixa: envie-o de novo". Nada mais muda na tela. Teste: `Lojas.test.tsx` (a dica
+    nova; o aviso com o logotipo sem a `cupom_mono` e a falta dele com a variante ou logo depois do envio).
+95. **Imprimir crachá do usuário** (Fase 3, F3-B27; PDV 31.3; README do PDV › decisão 114; D141). Usuários › o
+    formulário de um usuário gravado ganha "Imprimir crachá", que abre em aba nova `/cadastros/usuarios/:id/cracha`
+    (`usuarios.ver`, a mesma de ver o usuário; o segmento fixo `cracha` vem antes do `:id/:aba?`) e chama a impressão do
+    navegador assim que os dados chegam e a conferência do login não acha conflito, como o comprovante de reforço
+    (decisão 89): um cartão de 85,6 × 54 mm (o
+    tamanho de um cartão de crédito) com a linha de corte, a empresa, o nome, o código e o perfil, e o **Code128** `U` +
+    código (`conteudoCracha` do shared) com o texto embaixo. **Sem biblioteca de código de barras**: o plano pedia uma
+    "com versão fixada", mas o Code128 do conjunto B é a tabela dos 107 símbolos e o dígito de controle módulo 103
+    (`packages/shared/src/code128.ts`, ~60 linhas), conferidos fora (a tabela e os símbolos de "U1", "U12", "Wikipedia"
+    e "{B}~ " batem com o Code128 do reportlab, nos vetores `cracha.vetores.json`; o teste confere também os 11 módulos
+    e a soma par das barras de cada símbolo), então nenhuma dependência nova entra no ERP. O SVG desenha um retângulo
+    por barra (`shape-rendering: crispEdges`), com 10 módulos de silêncio de cada lado e o módulo de 0,33 mm no papel
+    (a largura em milímetros: a impressão não estica). A tela avisa o **usuário inativo** (o caixa não deixa ele
+    entrar) e o **login de outro usuário igual ao texto do crachá**, sem maiúsculas (o caixa procura o login antes do
+    crachá e entenderia o crachá como esse outro). O conflito vem de `GET /usuarios/:id/cracha` (decisão 240 da API),
+    que confere entre **todos** os usuários não excluídos da empresa, como o caixa, e não da listagem: para quem tem
+    lojas restritas, ela esconde o Master e os usuários só de outras lojas (decisão 92 da API), justamente os que o
+    caixa recebe e que tomariam o crachá. Do outro que a sessão vê, o aviso diz o nome e o login; do que ela não vê,
+    só "outro usuário da empresa tem o login igual… peça ao administrador para trocar o login dele". Com o conflito, ou
+    sem conseguir conferir (aviso amarelo), a **impressão automática não sai** (o aviso fica fora do papel e ficaria
+    atrás do diálogo de impressão); o botão "Imprimir" continua para quem quiser imprimir assim mesmo. O crachá só
+    identifica: o PIN continua obrigatório no caixa. Testes: `CrachaUsuario.test.tsx` (o cartão, os módulos iguais aos
+    do shared, a conferência pela rota nova e não pela listagem, o aviso com o nome e o genérico; com `imprimir=1`, a
+    impressão uma vez só depois da conferência, e nenhuma com o conflito ou com a conferência em erro; o SVG) e
+    `FormularioUsuario.test.tsx` (o botão abre a aba nova).
+96. **Vendedor nas vendas** (Fase 3, F3-B28; PDV 15; D28/D81; D142; README da API › decisão 241). Vendas › a listagem
+    ganha a coluna **Vendedor** (o nome, "—" sem vendedor; sem ordenação: a loja não usa vendedor, D28, e a coluna serve
+    para conferir) e o filtro **Vendedor**, com a mesma lista do filtro Operador PDV (todos os usuários, com
+    `usuarios.ver`; sem ela, nenhum dos dois aparece), que manda `vendedorId` à API; o detalhe mostra o Vendedor no
+    bloco "Loja e caixa". O rótulo fica "Vendedor" mesmo com `pdv.atendente_ao_inves_vendedor` (a chave é por loja e
+    troca o texto do caixa e do cupom; nos relatórios, a Fase 5). A comissão prevista (`itens_venda.valor_comissao`)
+    não aparece nesta tela: é do relatório de Comissão (Fase 5), e trocar o vendedor de venda finalizada também (D81).
+    Testes: `Vendas.test.tsx` (a coluna com o nome, o filtro só com `usuarios.ver` mandando `vendedorId`, o vendedor
+    no detalhe).
+
+97. **O ERP com a release R3 do caixa (PDV 0.14.0)** (Fase 3, F3-B30; README da API › decisão 242; README do PDV ›
+    decisão 117; D144). Nenhuma tela muda neste bloco: o que a onda trouxe ao ERP já estava pronto desde os blocos dela
+    (o filtro "Peso digitado" e a etiqueta no detalhe, decisão 93; o logotipo para o cupom, 94; o crachá, 95; o vendedor,
+    96; a conferência e o cancelamento pelo ERP, do PR-18). A versão que o ERP compara com a de cada caixa é a
+    `VERSAO_PDV_R3` = `VERSAO_PDV_LE_STATUS_VENDA` = **0.14.0** do shared (o aviso "caixa desatualizado" das chaves da
+    onda e o aviso do cancelamento pelo ERP), igual à `<Version>` do PDV desta release: as duas andam juntas. Com o
+    caixa da loja no 0.14.0 os avisos somem sozinhos (o heartbeat traz a versão), e o dono liga as chaves da onda: a
+    foto no caixa (D101) e o limite de 3 suspensas (D15), já decididas, e o resto quando quiser (as chaves do vendedor,
+    o limite de valor; `docs/implantacao/roteiro-release-r3.md` › 8).
 
 ## O que ainda não foi feito (Fase 0)
 

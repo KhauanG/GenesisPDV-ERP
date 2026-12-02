@@ -12,8 +12,8 @@
     </Border.KeyBindings>
     <StackPanel Spacing="10">
       <TextBlock Text="{Binding Titulo}" Classes="titulo" TextWrapping="Wrap" />
-      <TextBlock Text="Supervisor (login ou código)" Classes="rotulo" />
-      <TextBox x:Name="CampoSupervisor" Text="{Binding Usuario}" c:Foco.Inicial="True" AutomationProperties.Name="Supervisor" />
+      <TextBlock Text="Supervisor (login, código ou crachá)" Classes="rotulo" />
+      <TextBox x:Name="CampoSupervisor" c:CampoCracha.Pin="{Binding #CampoPinSupervisor}" Text="{Binding Usuario}" c:Foco.Inicial="True" AutomationProperties.Name="Supervisor" />
       <TextBlock Text="PIN do supervisor" Classes="rotulo" />
       <TextBox x:Name="CampoPinSupervisor" Text="{Binding Pin}" PasswordChar="●" AutomationProperties.Name="PIN do supervisor" />
       <TextBlock Text="Motivo" Classes="rotulo" />

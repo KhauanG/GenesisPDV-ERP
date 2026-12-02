@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using GenesisPDV.Core.Comum;
 using GenesisPDV.Core.Vendas;
 using GenesisPDV.Data.Entidades;
@@ -83,11 +86,16 @@ public sealed class RepositorioVendas(IDbContextFactory<PdvDbContext> fabrica, I
         }
 
         var registro = await CarregarAsync(db, id, rastrear: false, ct);
-        return registro is not null && StatusVenda.Aberta(registro.Status)
-            ? MapeadorVenda.ParaDominio(
-                registro, await LiberacoesAsync(db, id, ct), await CobrancasAsync(db, id, ct), await FormasAsync(db, registro, ct),
-                await CascosDescontadosAsync(db, id, ct), await GeladosAsync(db, id, ct), estado.TipoPrecoAntesParcelado)
-            : null;
+        if (registro is null || !StatusVenda.Aberta(registro.Status))
+        {
+            return null;
+        }
+
+        var liberacoes = await LiberacoesAsync(db, id, ct);
+        return MapeadorVenda.ParaDominio(
+            registro, liberacoes, await CobrancasAsync(db, id, ct), await FormasAsync(db, registro, ct),
+            await CascosDescontadosAsync(db, id, ct), await GeladosAsync(db, id, ct), estado.TipoPrecoAntesParcelado,
+            await LimiteValorLiberadoAteAsync(db, id, liberacoes, ct));
     }
 
     public async Task<Venda?> ObterAsync(Guid id, CancellationToken ct = default)
@@ -101,10 +109,12 @@ public sealed class RepositorioVendas(IDbContextFactory<PdvDbContext> fabrica, I
 
         // O tipo do F8 de antes do parcelado (F3-B18) só existe para a venda atual (estado_operacao).
         var estado = await db.EstadoOperacao.AsNoTracking().FirstOrDefaultAsync(ct);
+        var liberacoes = await LiberacoesAsync(db, id, ct);
         return MapeadorVenda.ParaDominio(
-            registro, await LiberacoesAsync(db, id, ct), await CobrancasAsync(db, id, ct), await FormasAsync(db, registro, ct),
+            registro, liberacoes, await CobrancasAsync(db, id, ct), await FormasAsync(db, registro, ct),
             await CascosDescontadosAsync(db, id, ct), await GeladosAsync(db, id, ct),
-            estado?.VendaAtualId == id ? estado.TipoPrecoAntesParcelado : null);
+            estado?.VendaAtualId == id ? estado.TipoPrecoAntesParcelado : null,
+            await LimiteValorLiberadoAteAsync(db, id, liberacoes, ct));
     }
 
     public async Task<long> EncerrarAsync(Venda venda, EventoParaOutbox? evento, RegistroAuditoria? auditoria = null, CancellationToken ct = default)
@@ -128,8 +138,10 @@ public sealed class RepositorioVendas(IDbContextFactory<PdvDbContext> fabrica, I
         await GravarAsync(db, venda, ct);
         AdicionarAuditoria(db, auditoria, venda.SessaoCaixaId);
 
-        // Venda encerrada não é mais recuperada: o snapshot da primeira inclusão já não é necessário.
+        // Venda encerrada não é mais recuperada: o snapshot da primeira inclusão já não é necessário, nem a marca da
+        // suspensão (a suspensa cancelada pela lista, F3-B23).
         await db.ProdutosVendaSnapshot.Where(s => s.VendaId == venda.Id).ExecuteDeleteAsync(ct);
+        await db.VendasSuspensas.Where(s => s.VendaId == venda.Id).ExecuteDeleteAsync(ct);
         long sequencia = 0;
         if (evento is not null)
         {
@@ -151,6 +163,142 @@ public sealed class RepositorioVendas(IDbContextFactory<PdvDbContext> fabrica, I
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return sequencia;
+    }
+
+    /// <summary>"0 = não deixa suspender" (<c>pdv.limite_venda_em_aberto</c>, D15 = F3-Q27 (A)).</summary>
+    public const string MensagemSuspensaoDesligada =
+        "Suspender venda está desligado nesta loja (ERP › Configurações › PDV › Limite de vendas em aberto = 0).";
+
+    /// <summary>A outra venda aberta na tela impede a recuperação (a suspensa voltaria por cima dela).</summary>
+    public const string MensagemOutraVendaNaTela = "Finalize, suspenda ou cancele a venda atual antes de recuperar outra.";
+
+    /// <summary>
+    /// PDV 29.3: "Limite de vendas em aberto (3) atingido — recupere ou cancele uma". <paramref name="tecla"/> é a de
+    /// <c>recuperar_venda</c> no mapa da loja (F3-B13: o ERP a troca ou a desliga), que só a tela conhece; nula, a
+    /// mensagem sai sem a dica.
+    /// </summary>
+    public static string MensagemLimiteSuspensas(int limite, string? tecla = null) =>
+        $"Limite de vendas em aberto ({limite}) atingido — recupere ou cancele uma" + (tecla is null ? "." : $" ({tecla}).");
+
+    public async Task SuspenderAsync(
+        Venda venda, Guid suspensaPorId, int? limite, IReadOnlyList<RegistroAuditoria>? auditoria, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(venda);
+        if (!venda.Suspensa)
+        {
+            throw new InvalidOperationException("Só a venda suspensa (Venda.Suspender) é gravada como suspensa.");
+        }
+
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (limite is { } maximo)
+        {
+            if (maximo <= 0)
+            {
+                throw new RegraNegocioException(MensagemSuspensaoDesligada);
+            }
+
+            // Contado no mesmo commit: duas suspensões seguidas não passam do limite.
+            var outras = await db.Vendas.AsNoTracking()
+                .CountAsync(v => v.Status == StatusVenda.Suspensa && v.ExcluidoEm == null && v.Id != venda.Id, ct);
+            if (outras >= maximo)
+            {
+                throw new LimiteSuspensasException(maximo);
+            }
+        }
+
+        await GravarAsync(db, venda, ct);
+        var linha = await db.VendasSuspensas.FirstOrDefaultAsync(l => l.VendaId == venda.Id, ct);
+        if (linha is null)
+        {
+            db.VendasSuspensas.Add(new VendaSuspensaLocal { VendaId = venda.Id, SuspensaEm = relogio.Agora, SuspensaPorId = suspensaPorId });
+        }
+        else
+        {
+            linha.SuspensaEm = relogio.Agora;
+            linha.SuspensaPorId = suspensaPorId;
+        }
+
+        foreach (var registro in auditoria ?? [])
+        {
+            AdicionarAuditoria(db, registro, venda.SessaoCaixaId);
+        }
+
+        var estado = await ObterEstadoOperacaoAsync(db, ct);
+        if (estado.VendaAtualId == venda.Id)
+        {
+            estado.VendaAtualId = null;
+            estado.TipoPrecoAntesParcelado = null;
+        }
+
+        estado.Modo = "balcao";
+        estado.AtualizadoEm = relogio.Agora;
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+    }
+
+    public async Task RecuperarSuspensaAsync(Venda venda, RegistroAuditoria? auditoria, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(venda);
+        if (!venda.Aberta)
+        {
+            throw new InvalidOperationException("Só a venda recuperada (Venda.Recuperar) volta à tela.");
+        }
+
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var status = await db.Vendas.AsNoTracking().Where(v => v.Id == venda.Id).Select(v => v.Status).FirstOrDefaultAsync(ct);
+        if (status != StatusVenda.Suspensa)
+        {
+            throw new RegraNegocioException($"A venda {venda.NumeroExibicao} não está mais suspensa.");
+        }
+
+        var estado = await ObterEstadoOperacaoAsync(db, ct);
+        if (estado.VendaAtualId is { } atual && atual != venda.Id
+            && await db.Vendas.AsNoTracking().AnyAsync(v => v.Id == atual && (v.Status == StatusVenda.EmAndamento || v.Status == StatusVenda.EmPagamento), ct))
+        {
+            throw new RegraNegocioException(MensagemOutraVendaNaTela);
+        }
+
+        await GravarAsync(db, venda, ct);
+        await db.VendasSuspensas.Where(l => l.VendaId == venda.Id).ExecuteDeleteAsync(ct);
+        AdicionarAuditoria(db, auditoria, venda.SessaoCaixaId);
+        estado.VendaAtualId = venda.Id;
+        estado.TipoPrecoAntesParcelado = null;
+        estado.OperadorId = venda.OperadorId;
+        estado.Modo = "balcao";
+        estado.AtualizadoEm = relogio.Agora;
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<VendaSuspensaResumo>> SuspensasAsync(CancellationToken ct = default)
+    {
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        var linhas = await db.Vendas.AsNoTracking()
+            .Where(v => v.Status == StatusVenda.Suspensa && v.ExcluidoEm == null)
+            .Select(v => new
+            {
+                v.Id,
+                v.Numero,
+                v.NumeroExibicao,
+                v.Total,
+                v.QtdItens,
+                v.OperadorId,
+                v.SessaoCaixaId,
+                v.AtualizadoEm,
+                v.CpfCnpjNota,
+                Local = db.VendasSuspensas.Where(l => l.VendaId == v.Id).Select(l => new { l.SuspensaEm, l.SuspensaPorId }).FirstOrDefault(),
+                TemPagamento = db.PagamentosVenda.Any(p => p.VendaId == v.Id && (p.Status == StatusPagamento.Aprovado || p.Status == StatusPagamento.Pendente)),
+            })
+            .ToListAsync(ct);
+        return linhas
+            .Select(v => new VendaSuspensaResumo(
+                v.Id, v.Numero, v.NumeroExibicao, v.Total, v.QtdItens, v.OperadorId, v.SessaoCaixaId,
+                v.Local?.SuspensaEm ?? v.AtualizadoEm, v.Local?.SuspensaPorId, v.CpfCnpjNota, v.TemPagamento))
+            .OrderBy(v => v.SuspensaEm)
+            .ThenBy(v => v.Numero)
+            .ToList();
     }
 
     public async Task<IReadOnlyList<ProdutoRegistrado>> ObterSnapshotsAsync(Guid vendaId, CancellationToken ct = default)
@@ -231,7 +379,8 @@ public sealed class RepositorioVendas(IDbContextFactory<PdvDbContext> fabrica, I
         }
         else
         {
-            if (!StatusVenda.Aberta(registro.Status))
+            // A suspensa (F3-B23) muda de novo na recuperação e no cancelamento dela; finalizada e cancelada, nunca.
+            if (!StatusVenda.Aberta(registro.Status) && registro.Status != StatusVenda.Suspensa)
             {
                 throw new InvalidOperationException($"Venda {registro.NumeroExibicao} já está {registro.Status} e é imutável.");
             }
@@ -324,6 +473,58 @@ public sealed class RepositorioVendas(IDbContextFactory<PdvDbContext> fabrica, I
     private static async Task<List<LiberacaoVendaLocal>> LiberacoesAsync(PdvDbContext db, Guid vendaId, CancellationToken ct) =>
         await db.LiberacoesVenda.AsNoTracking().Where(l => l.VendaId == vendaId).ToListAsync(ct);
 
+    /// <summary>
+    /// O total que o supervisor liberou acima do limite de valor (PDV 29.3; F3-B24): o maior <c>depois.total</c> das
+    /// auditorias <c>limite_valor_liberado</c> da venda com o supervisor (<c>autorizado_por_id</c>), gravadas no mesmo
+    /// commit da linha <c>limite_valor</c>. Só procura com a linha (a venda sem ela não lê a auditoria); sem a auditoria (a
+    /// venda reidratada da nuvem) ou com o <c>depois</c> ilegível, nulo: o <c>F10</c> pede o supervisor de novo, e nunca
+    /// a venda fica liberada até o total gravado agora (<see cref="Venda.LimiteValorLiberadoAte"/>).
+    /// </summary>
+    private static async Task<decimal?> LimiteValorLiberadoAteAsync(
+        PdvDbContext db, Guid vendaId, List<LiberacaoVendaLocal> liberacoes, CancellationToken ct)
+    {
+        if (!liberacoes.Any(l => l.Acao == AcaoLiberacao.LimiteValor))
+        {
+            return null;
+        }
+
+        var depois = await db.LogAuditoriaLocal.AsNoTracking()
+            .Where(a => a.Acao == Venda.AcaoAuditoriaLimiteValorLiberado && a.RegistroId == vendaId && a.AutorizadoPorId != null)
+            .Select(a => a.Depois)
+            .ToListAsync(ct);
+        decimal? liberado = null;
+        foreach (var json in depois)
+        {
+            if (TotalDoDepois(json) is { } total && total > (liberado ?? 0m))
+            {
+                liberado = total;
+            }
+        }
+
+        return liberado;
+    }
+
+    private static decimal? TotalDoDepois(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonNode.Parse(json)?["total"] is JsonValue valor
+                   && valor.TryGetValue<string>(out var texto)
+                   && decimal.TryParse(texto, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var total)
+                ? total
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     private static Task<VendaRegistro?> CarregarAsync(PdvDbContext db, Guid id, bool rastrear, CancellationToken ct)
     {
         var consulta = db.Vendas.Include(v => v.Itens).ThenInclude(i => i.Complementos).Include(v => v.Pagamentos).AsSplitQuery();
@@ -355,4 +556,13 @@ public sealed class RepositorioVendas(IDbContextFactory<PdvDbContext> fabrica, I
         sequencia.AtualizadoEm = relogio.Agora;
         return sequencia.UltimoValor;
     }
+}
+
+/// <summary>
+/// O limite <c>pdv.limite_venda_em_aberto</c> atingido (PDV 29.3; F3-B23): a tela troca a mensagem pela que tem a tecla de
+/// <c>recuperar_venda</c> do mapa da loja (<see cref="RepositorioVendas.MensagemLimiteSuspensas"/>).
+/// </summary>
+public sealed class LimiteSuspensasException(int limite) : RegraNegocioException(RepositorioVendas.MensagemLimiteSuspensas(limite))
+{
+    public int Limite { get; } = limite;
 }

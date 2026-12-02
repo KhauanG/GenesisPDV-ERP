@@ -310,9 +310,22 @@ public sealed partial class DialogoParcelasViewModel(VendaViewModel venda, Dialo
     {
         if (Confirmacao is not null)
         {
-            var aplicado = await Venda.ServicoVenda.AplicarPrecoParceladoAsync(_parcelas, valor);
-            pagamento.Recarregar();
-            Venda.AbrirDialogo(new DialogoPosViewModel(Venda, pagamento, forma, valor + aplicado.Diferenca, _parcelas, aplicado.Aplica));
+            try
+            {
+                await AplicarEPassarCartaoAsync(null);
+            }
+            catch (LimiteValorExigeLiberacaoException e)
+            {
+                // O parcelado sobe o total acima do limite de valor da venda (PDV 29.3; F3-B24): o supervisor libera antes da
+                // maquininha; negada, volta à tela de pagamento sem o parcelado.
+                Venda.PedirLiberacao(Core.Caixa.PermissoesPdv.ExcederLimiteValor, e.Acao, AplicarEPassarCartaoAsync, () =>
+                {
+                    pagamento.Recarregar();
+                    Venda.AbrirDialogo(pagamento);
+                    return Task.CompletedTask;
+                });
+            }
+
             return;
         }
 
@@ -338,6 +351,14 @@ public sealed partial class DialogoParcelasViewModel(VendaViewModel venda, Dialo
         }
 
         Venda.AbrirDialogo(new DialogoPosViewModel(Venda, pagamento, forma, valor, parcelas));
+    }
+
+    /// <summary>Aplica o preço parcelado confirmado (com a liberação do limite de valor, quando pedida) e vai à maquininha.</summary>
+    private async Task AplicarEPassarCartaoAsync(LiberacaoConcedida? liberacaoLimite)
+    {
+        var aplicado = await Venda.ServicoVenda.AplicarPrecoParceladoAsync(_parcelas, valor, liberacaoLimite);
+        pagamento.Recarregar();
+        Venda.AbrirDialogo(new DialogoPosViewModel(Venda, pagamento, forma, valor + aplicado.Diferenca, _parcelas, aplicado.Aplica));
     }
 
     protected override Task AoCancelarAsync()

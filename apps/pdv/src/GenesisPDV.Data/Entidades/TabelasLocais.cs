@@ -464,6 +464,20 @@ public class ItemVendaGeladoLocal
 }
 
 /// <summary>
+/// <c>vendas_suspensas_locais</c> (só local, não sobe; PDV 22.3; Fase 3, F3-B23; README › decisão 110): quando e por quem a
+/// venda foi suspensa (<c>vendas.status = 'suspensa'</c>). Fora do <c>Esquema.g.cs</c>: a nuvem não conhece a venda suspensa
+/// (ela só sobe finalizada ou cancelada, Padrões da Fase 3). A linha existe enquanto a venda está suspensa: a recuperação e
+/// o encerramento a apagam. Serve à lista do <c>Ctrl+Shift+Espaço</c> (o destaque acima de 24 h) e ao limite
+/// <c>pdv.limite_venda_em_aberto</c>, que conta as vendas com o status.
+/// </summary>
+public class VendaSuspensaLocal
+{
+    public Guid VendaId { get; set; }
+    public DateTimeOffset SuspensaEm { get; set; }
+    public Guid SuspensaPorId { get; set; }
+}
+
+/// <summary>
 /// <c>bloqueios_senha_local</c> (4.4.11): erros de senha <b>neste terminal</b>, sem depender da nuvem. PK
 /// <c>(tipo, registro_id)</c>. Usuário: 5 erros seguidos em até 5 min bloqueiam o PIN por 5 min (PDV 7.2 regra 7);
 /// cliente (crediário): 5 erros, 30 min. Acerto zera a linha.

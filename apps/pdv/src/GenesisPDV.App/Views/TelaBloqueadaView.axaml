@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:GenesisPDV.App.Comportamentos"
              xmlns:vm="using:GenesisPDV.App.ViewModels"
              x:Class="GenesisPDV.App.Views.TelaBloqueadaView"
              x:DataType="vm:TelaBloqueadaViewModel"
@@ -28,8 +29,8 @@
           <TextBox x:Name="CampoPinDesbloqueio" Text="{Binding Pin}" PasswordChar="●" AutomationProperties.Name="PIN do operador" />
         </StackPanel>
         <StackPanel Spacing="6" IsVisible="{Binding PeloSupervisor}">
-          <TextBlock Text="Supervisor (login ou código)" Classes="rotulo" />
-          <TextBox x:Name="CampoSupervisorDesbloqueio" Text="{Binding UsuarioSupervisor}" AutomationProperties.Name="Supervisor que desbloqueia" />
+          <TextBlock Text="Supervisor (login, código ou crachá)" Classes="rotulo" />
+          <TextBox x:Name="CampoSupervisorDesbloqueio" c:CampoCracha.Pin="{Binding #CampoPinSupervisorDesbloqueio}" Text="{Binding UsuarioSupervisor}" AutomationProperties.Name="Supervisor que desbloqueia" />
           <TextBlock Text="PIN do supervisor" Classes="rotulo" />
           <TextBox x:Name="CampoPinSupervisorDesbloqueio" Text="{Binding PinSupervisor}" PasswordChar="●" AutomationProperties.Name="PIN do supervisor" />
         </StackPanel>

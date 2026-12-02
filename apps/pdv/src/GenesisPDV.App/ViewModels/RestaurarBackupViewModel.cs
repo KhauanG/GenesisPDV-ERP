@@ -111,7 +111,20 @@ public sealed partial class RestaurarBackupViewModel : ViewModelBase
             $"Atenção: o banco em uso tem {n} evento(s) ainda não enviado(s) à nuvem (vendas, caixa). Eles não estão no backup: depois da troca ficam só no arquivo guardado (antes-restauracao) e o supervisor declara a lacuna. "),
         null => "O banco em uso não pôde ser lido: o que ele não enviou à nuvem não é recuperado (o arquivo fica guardado ao lado). ",
         _ => string.Empty,
-    }) + $"Digite {PalavraExigida} e Enter para confirmar. Depois o aplicativo reabre e só libera as vendas depois de conferir com a nuvem.";
+    }) + AvisoSuspensas(_conferido) + $"Digite {PalavraExigida} e Enter para confirmar. Depois o aplicativo reabre e só libera as vendas depois de conferir com a nuvem.";
+
+    /// <summary>
+    /// As vendas suspensas (PDV 22.3; F3-B23): não sobem à nuvem, então a restauração troca as do banco em uso pelas do
+    /// backup. Vazio quando nenhum dos dois tem suspensa.
+    /// </summary>
+    public static string AvisoSuspensas(ConferenciaRestauracao? conferido) => conferido switch
+    {
+        { SuspensasEmUso: > 0 and var emUso } => string.Create(CultureInfo.GetCultureInfo("pt-BR"),
+            $"O banco em uso tem {emUso} venda(s) suspensa(s), que não sobem à nuvem: depois da troca valem as do backup ({conferido.SuspensasBackup ?? 0}), e as de agora ficam só no arquivo guardado (antes-restauracao). "),
+        { SuspensasBackup: > 0 and var doBackup } => string.Create(CultureInfo.GetCultureInfo("pt-BR"),
+            $"O backup tem {doBackup} venda(s) suspensa(s) da época dele: elas voltam à lista das vendas suspensas para recuperar ou cancelar. "),
+        _ => string.Empty,
+    };
 
     public string Rodape => Etapa switch
     {

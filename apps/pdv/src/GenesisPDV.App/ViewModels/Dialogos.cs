@@ -493,11 +493,15 @@ public sealed class DialogoAjudaViewModel : DialogoViewModel
         }
 
         // F3-B16: o Ctrl+F6 existe nesta versão e a nuvem anunciou o recurso da onda, mas a loja não o ligou (ERP ›
-        // Configurações › PDV › Altera preço no PDV). Sem o recurso, ele fica nas de uma próxima versão, acima.
+        // Configurações › PDV › Altera preço no PDV). Sem o recurso, ele fica nas de uma próxima versão, acima. F3-B28: o F7
+        // sem nenhum vendedor na loja (ERP › Usuários › "É vendedor").
         var desligadas = mapa.Atalhos.Where(a => a.Habilitado && venda.DesligadaNaLoja(a.Acao)).ToList();
         if (desligadas.Count > 0)
         {
-            linhas.Add($"Desligadas na loja: {string.Join("  ·  ", desligadas.Select(a => $"{a.Tecla} {a.Rotulo}"))} (ERP › Configurações › PDV)");
+            var onde = desligadas.All(a => a.Acao == AcoesAtalho.Vendedor) ? "ERP › Usuários › É vendedor"
+                : desligadas.Any(a => a.Acao == AcoesAtalho.Vendedor) ? "ERP › Configurações › PDV; o F7, ERP › Usuários › É vendedor"
+                : "ERP › Configurações › PDV";
+            linhas.Add($"Desligadas na loja: {string.Join("  ·  ", desligadas.Select(a => $"{a.Tecla} {a.Rotulo}"))} ({onde})");
         }
 
         var desabilitadas = mapa.Atalhos.Where(a => !a.Habilitado).ToList();
@@ -521,14 +525,24 @@ public sealed class DialogoAjudaViewModel : DialogoViewModel
 }
 
 /// <summary>
-/// Ctrl+N Nova venda com a venda em andamento (PDV 28.3): C cancela a atual (o mesmo do Shift+F4: o motivo e, sem a
-/// permissão, o supervisor), Esc ou Enter voltam à venda. O "Suspender (S)" entra com o F3-B23.
+/// Ctrl+N Nova venda com a venda em andamento (PDV 28.3): S suspende a atual (F3-B23, só com o recurso da onda:
+/// <paramref name="podeSuspender"/>), C cancela a atual (o mesmo do Shift+F4: o motivo e, sem a permissão, o supervisor),
+/// Esc ou Enter voltam à venda.
 /// </summary>
-public sealed partial class DialogoNovaVendaViewModel(VendaViewModel venda, string numero, decimal total) : DialogoViewModel(venda)
+public sealed partial class DialogoNovaVendaViewModel(VendaViewModel venda, string numero, decimal total, bool podeSuspender = false)
+    : DialogoViewModel(venda)
 {
     public override string Titulo => "Nova venda";
 
-    public string Mensagem => $"A venda {numero} (R$ {NumeroBr.Dinheiro(total)}) está em andamento. Para começar outra, cancele esta.";
+    public bool PodeSuspender => podeSuspender;
+
+    public string Mensagem => podeSuspender
+        ? $"A venda {numero} (R$ {NumeroBr.Dinheiro(total)}) está em andamento. Para começar outra, suspenda ou cancele esta."
+        : $"A venda {numero} (R$ {NumeroBr.Dinheiro(total)}) está em andamento. Para começar outra, cancele esta.";
+
+    /// <summary>S: suspende a atual (22.3); sem o recurso da onda, a tecla não faz nada.</summary>
+    [RelayCommand]
+    private Task SuspenderAtual() => podeSuspender ? Venda.SuspenderAtualAsync() : Task.CompletedTask;
 
     /// <summary>Enter não cancela nada: volta à venda (o cancelamento só pelo C).</summary>
     protected override Task AoConfirmarAsync()

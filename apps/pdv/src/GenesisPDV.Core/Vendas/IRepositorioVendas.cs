@@ -49,6 +49,29 @@ public sealed record RegistroAuditoria(
     string? Antes = null,
     string? Depois = null);
 
+/// <summary>
+/// Uma venda suspensa deste caixa (PDV 22.3; F3-B23), para a lista do <c>Ctrl+Shift+Espaço</c>, o F12 e o fechamento.
+/// <paramref name="SuspensaPorId"/> nulo só na suspensa sem a linha local (banco restaurado de antes dela).
+/// </summary>
+public sealed record VendaSuspensaResumo(
+    Guid Id,
+    long Numero,
+    string NumeroExibicao,
+    decimal Total,
+    int Itens,
+    Guid OperadorId,
+    Guid? SessaoCaixaId,
+    DateTimeOffset SuspensaEm,
+    Guid? SuspensaPorId,
+    string? CpfCnpjNota,
+    bool TemPagamento)
+{
+    /// <summary>22.3: suspensa há mais de 24 h aparece destacada.</summary>
+    public static readonly TimeSpan Antiga = TimeSpan.FromHours(24);
+
+    public bool AntigaEm(DateTimeOffset agora) => agora - SuspensaEm > Antiga;
+}
+
 /// <summary>Persistência da venda no banco local. Cada chamada é uma transação comitada (PDV 32.3).</summary>
 public interface IRepositorioVendas
 {
@@ -82,4 +105,21 @@ public interface IRepositorioVendas
     /// a sequência devolvida é 0.
     /// </summary>
     Task<long> EncerrarAsync(Venda venda, EventoParaOutbox? evento, RegistroAuditoria? auditoria = null, CancellationToken ct = default);
+
+    /// <summary>
+    /// Grava a venda já suspensa (<c>Venda.Suspender</c>; PDV 22.3; F3-B23) com a linha de <c>vendas_suspensas_locais</c> e
+    /// a auditoria num commit, e libera a tela. Com <paramref name="limite"/> (<c>pdv.limite_venda_em_aberto</c>), conta as
+    /// outras suspensas dentro da mesma transação e recusa no limite (0 = não deixa suspender); nulo = sem limite. A
+    /// <paramref name="auditoria"/> vai na ordem dada (a saída do preço parcelado antes da <c>venda_suspensa</c>, F3-B18).
+    /// </summary>
+    Task SuspenderAsync(Venda venda, Guid suspensaPorId, int? limite, IReadOnlyList<RegistroAuditoria>? auditoria, CancellationToken ct = default);
+
+    /// <summary>
+    /// Grava a venda recuperada (<c>Venda.Recuperar</c>), apaga a linha local da suspensão e a marca como a venda da tela,
+    /// com a auditoria, num commit. Recusa com outra venda aberta na tela ou com a venda que não está mais suspensa no banco.
+    /// </summary>
+    Task RecuperarSuspensaAsync(Venda venda, RegistroAuditoria? auditoria, CancellationToken ct = default);
+
+    /// <summary>As vendas suspensas deste caixa, da mais antiga à mais nova (PDV 22.3).</summary>
+    Task<IReadOnlyList<VendaSuspensaResumo>> SuspensasAsync(CancellationToken ct = default);
 }

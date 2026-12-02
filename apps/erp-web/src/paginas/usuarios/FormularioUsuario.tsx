@@ -36,6 +36,7 @@ import { notifications } from '@mantine/notifications';
 import {
   IconCopy,
   IconDeviceFloppy,
+  IconId,
   IconInfoCircle,
   IconKey,
   IconLockOpen,
@@ -61,6 +62,7 @@ import { FormularioEntidade } from '../../componentes/FormularioEntidade';
 import { errosDaApi, errosDoZod } from '../../util/erros';
 import { formatarDataHora } from '../../util/formato';
 import { NaoEncontrado } from '../Erros';
+import { urlCracha } from './CrachaUsuario';
 import { ROTA_USUARIOS, usePerfis } from './ListaUsuarios';
 
 interface Valores extends ValoresEndereco {
@@ -716,6 +718,13 @@ function AcoesUsuario({
   });
   return (
     <>
+      <Button
+        variant="default"
+        leftSection={<IconId size={16} />}
+        onClick={() => window.open(urlCracha(usuario.id), '_blank')}
+      >
+        Imprimir crachá
+      </Button>
       {!proprio && pode('usuarios.redefinir_senha') && (
         <Button
           variant="default"

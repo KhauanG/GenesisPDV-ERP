@@ -11,6 +11,10 @@ namespace GenesisPDV.Hardware.Impressora;
 /// <item>Corte: <c>ESC d</c> com as linhas de avanço e <c>GS V 1</c> (parcial), <c>GS V 0</c> (total) ou nada (sem
 /// corte). A função A do <c>GS V</c> é a que a Epson e a Bematech em modo ESC/POS aceitam igual.</item>
 /// <item>QR (<c>GS ( k</c>, <c>cn = 49</c>): nativo com o módulo do papel, ou imagem <c>GS v 0</c>.</item>
+/// <item>Logotipo (a marca do <see cref="LogotipoEscPos"/>, F3-B25): a imagem <c>GS v 0</c> do logotipo que veio em
+/// <c>logotipos</c>, reduzida à largura do papel de agora; sem ela (fora do cache), nada sai no lugar.</item>
+/// <item>Código de barras (<c>GS k m n</c>, o Code128 do crachá, F3-B27) e os ajustes dele (<c>GS h</c>, <c>GS w</c>,
+/// <c>GS H</c>, <c>GS f</c>): passam como vieram (a Epson e a Bematech em modo ESC/POS os têm iguais).</item>
 /// <item>Gaveta: todo <c>ESC p</c> do documento é retirado — o pulso só sai pela gaveta ligada (decisão 63).</item>
 /// <item>Bytes de controle soltos no texto (abaixo de 0x20, fora o LF; o construtor já os troca por espaço) são
 /// descartados: assim um <c>DLE DC4</c> (pulso da gaveta em tempo real) ou um <c>DLE EOT</c> de um trabalho antigo da fila
@@ -20,7 +24,11 @@ namespace GenesisPDV.Hardware.Impressora;
 /// </summary>
 public static class AdaptadorEscPos
 {
-    public static byte[] Adaptar(byte[] canonico, ConfiguracaoImpressora configuracao)
+    /// <param name="logotipos">
+    /// As imagens dos logotipos que o documento referencia, pelo sha256 (<see cref="LogotipoEscPos.Referencias"/>); a marca
+    /// sem imagem aqui não imprime nada.
+    /// </param>
+    public static byte[] Adaptar(byte[] canonico, ConfiguracaoImpressora configuracao, IReadOnlyDictionary<string, ImagemMonocromatica>? logotipos = null)
     {
         ArgumentNullException.ThrowIfNull(canonico);
         ArgumentNullException.ThrowIfNull(configuracao);
@@ -111,6 +119,13 @@ public static class AdaptadorEscPos
                                     break;
                             }
                         }
+                        else if (LogotipoEscPos.ShaDoCorpo(corpo) is { } sha)
+                        {
+                            if (logotipos?.GetValueOrDefault(sha) is { } logotipo)
+                            {
+                                saida.AddRange(logotipo.Reduzir(configuracao.LarguraImpressaoPontos).ParaEscPos());
+                            }
+                        }
                         else
                         {
                             saida.AddRange(canonico.AsSpan(i, fim - i));
@@ -127,6 +142,13 @@ public static class AdaptadorEscPos
                     case '!' when i + 2 < canonico.Length:
                         saida.AddRange(canonico.AsSpan(i, 3));
                         i += 3;
+                        break;
+                    case 'k' when i + 3 < canonico.Length && canonico[i + 2] >= 65:
+                        // Código de barras com o tamanho (GS k m n d1…dn; o Code128 do crachá, F3-B27): passa inteiro
+                        // (o n abaixo de 0x20 não pode cair no descarte de controle solto).
+                        var fimBarras = Math.Min(canonico.Length, i + 4 + canonico[i + 3]);
+                        saida.AddRange(canonico.AsSpan(i, fimBarras - i));
+                        i = fimBarras;
                         break;
                     default:
                         var copia = Math.Min(3, canonico.Length - i);

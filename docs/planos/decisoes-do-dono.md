@@ -483,3 +483,41 @@ deixam de ser "padrão até a confirmação do dono" (roadmap §16).
   vencido vale para a linha inteira; aumentar a quantidade dela pelo `F3`, pela janela do item ou pelo `+` não pede outra
   liberação (o evento leva a quantidade final, o lote e quem liberou). Recusada a (B): pedir a liberação a cada aumento,
   como no peso digitado. README do PDV › decisão 107.
+
+## Relatórios adiantados e o ERP sem "Em construção" (01/12/2026)
+
+O dono pediu a estimativa de quando o ERP fica inteiro funcional, sem tela "Em construção", com ênfase nos relatórios. O
+levantamento (20 telas no menu, o ritmo medido no git e as faixas de data) foi mandado em 01/12/2026, com as perguntas
+abaixo; o dono respondeu "Tudo recomendado, 8A" (a 8 dele = a pergunta do crediário), junto com "1A" para começar o PR-21
+e "A" para a correção do teste intermitente da CI (`c56f0dc`) ir junto com o PR-21.
+
+- **D131 = (B)** — Adiantar relatórios: um PR "Relatórios do dia a dia" **logo depois do PR-21**, com os relatórios que
+  dependem só de dados que já existem (Vendas geral sem o Tipo "Trocas", Produtos vendidos, Fechamento de caixa,
+  Sangria/Reforço, Por forma de pagamento, Evolução, Produtos x Clientes e a Auditoria; Comissão e Produtos x Vendedor
+  depois do F3-B28, conforme a D10). Muda a ordem 2 → 3 → 4 → 5 só nesses relatórios: o Financeiro geral continua depois
+  da Fase 4, e o que só a Fase 3 grava (trocas, vales, venda no ERP) entra no relatório quando o bloco da Fase 3 chegar.
+  Recusadas a (A), seguir a ordem, e a (C), um relatório por PR da Fase 3.
+- **D132 = (A)** — A D10 ("quais relatórios do Nuvem3 são usados de verdade? falta algum?") é perguntada já, e não no
+  fim da Fase 4: a resposta ordena e corta o PR "Relatórios do dia a dia" e a Fase 5.
+- **D133 = (A)** — Recibos x Cupons (ERP 16.14) passa para a Fase 3F (sem a NFC-e não há cupom fiscal para comparar).
+- **D134 = (A)** — Cadastros › Integrações sai do menu até a Fase 7 (a rota continua, sem o item no menu).
+- **D135 = (A)** — Entram já, num PR enxuto: a tela de Auditoria (ERP 17.3; a API já existe), a aba Acessos dos
+  Usuários (sessões ativas com "Encerrar sessão", últimos logins e terminais) e os textos desatualizados (o título
+  "Em construção · Fase 1" do usuário ainda não gravado, a "NFC-e com a Fase 1D" das Vendas, as abas de Configurações e o
+  TEF da Lojas, que é da Fase 6).
+- **D136 = (A)** — A loja usa crediário/caderneta, crédito de funcionário ou boleto: a Fase 4 inclui o crediário na
+  nuvem e no caixa (estimativa de cerca de 33 blocos). A D8 e a D9 continuam para o início da Fase 4.
+- **D10 — respondida em 01/12/2026: "1A, 2B e D".**
+  - **D10-1 = (A)** — O PR "Relatórios do dia a dia" leva, nesta ordem: Vendas geral, Produtos vendidos (com os
+    descontos), Fechamento de caixa, Sangria/Reforço, Por forma de pagamento, Evolução (gráfico), Produtos x Clientes e
+    Auditoria. Comissão e Produtos x Vendedor ficam fora até a loja usar vendedor (D28). Recusadas a (B), os 8 mais os dois
+    de vendedor, e a (C), a lista do que ele abre no Nuvem3.
+  - **D10-2 = (B) e (D)** — Faltavam a **Curva ABC** e a **DRE**. A Curva ABC entra como o 9º relatório do PR "Relatórios do
+    dia a dia" (A, B e C por faturamento, por quantidade e por lucro bruto, com o custo já gravado em cada item vendido). A
+    DRE é a D145. Não marcou o Inventário (C) nem Outro (E).
+- **D145** — A DRE (resultado do mês) sai da Fase 8 e entra **depois da Fase 4**, junto do Financeiro geral: as despesas
+  só existem no Genesis com o Contas a Pagar e o plano de contas da Fase 4, e uma DRE antes disso mostraria só o lucro
+  bruto. As datas não mudam: os relatórios do dia a dia ficam por volta de 10/12/2026 e a DRE com o Financeiro geral por
+  volta de 15/01/2027. (Avisada ao dono como "D137" no canal; o número foi corrigido para D145 porque as D137 a D144 já
+  eram os padrões aplicados dos blocos do PR-21.)
+

@@ -447,7 +447,7 @@ dados.
 
 ### Gerar o instalador e publicar uma versão (desenvolvimento)
 
-- **Versão única:** a `<Version>` do `apps/pdv/Directory.Build.props` (hoje `0.13.0`: a `0.9.0` abriu o piloto, decisão 62; a `0.9.1` trouxe a usabilidade da decisão 65; a `0.10.0` traz a Central do PDV, decisões 66 a 79; a `0.11.0`, a R1 da Fase 2, decisões 81 a 84; a `0.12.0`, a R2 da Fase 2, decisões 85 e 86; a `0.13.0`, os reforços do caixa do PR-15 de segurança, decisões 88 a 90). A mesma aparece no
+- **Versão única:** a `<Version>` do `apps/pdv/Directory.Build.props` (hoje `0.14.0`: a `0.9.0` abriu o piloto, decisão 62; a `0.9.1` trouxe a usabilidade da decisão 65; a `0.10.0` traz a Central do PDV, decisões 66 a 79; a `0.11.0`, a R1 da Fase 2, decisões 81 a 84; a `0.12.0`, a R2 da Fase 2, decisões 85 e 86; a `0.13.0`, os reforços do caixa do PR-15 de segurança, decisões 88 a 90; a `0.14.0`, a R3 da Fase 3, o balcão, decisões 95 a 117). A mesma aparece no
   nome do instalador, no rodapé do login e do assistente e no `versao_app` que vai à nuvem.
 - **Windows** (SDK do .NET 10; o Inno Setup 6 vem pelo Chocolatey se faltar):
   `pwsh apps/pdv/instalador/windows/gerar-instalador.ps1 [-Versao X.Y.Z] [-UrlApi https://...]` →
@@ -3714,7 +3714,7 @@ sem estoque" nas alternativas do combo, o filtro `(Tab) Todos | Com estoque | Pr
 resto da 10.3 chegou no F2-B36, decisão 83), a venda de variações (até a Fase 3, o caixa recusa o produto com variações, decisão 81), a
 escolha do lote no caixa (Fase 3: a nuvem baixa o lote por FEFO, D48; a venda com complementos chegou no F3-B15,
 decisão 102; o preço digitado do "Produto genérico" e do "Solicita preço PDV", lacuna da Fase 1 que faltava nesta lista,
-o `Ctrl+F6` e o acréscimo no total, no F3-B16, decisão 103; o serviço avulso `Ctrl+S` fica no backlog, D77), a foto do produto na tela (`pdv.exibe_foto_produto`, decisão 86), agrupamento configurável (`pdv.agrupa_produtos`) e `pdv.desmembra_produto_kit`,
+o `Ctrl+F6` e o acréscimo no total, no F3-B16, decisão 103; o serviço avulso `Ctrl+S` fica no backlog, D77), a foto do produto na tela (`pdv.exibe_foto_produto`, decisão 86; no painel do item desde o F3-B24, decisão 111), agrupamento configurável (`pdv.agrupa_produtos`) e `pdv.desmembra_produto_kit`,
 na Central do PDV (Ctrl+Alt+C ou F11 › 8, aba 3: impressora, gaveta e "Restaurar backup", decisões 61, 63 e 68) o leitor serial, o
 TEF e a tela (a balança serial chegou no F3-B22, decisão 109), SQLCipher, AppImage e atualização automática (o instalador do Windows e o `.deb` chegaram na implantação I3, decisão 62; o `.deb` saiu da distribuição na decisão 80; a reimpressão e a gestão de vendas chegaram no C11b,
 decisão 55; o desconto pelo valor do casco, no C11c, decisão 56). A senha da forma
@@ -3988,7 +3988,7 @@ reimpresso continua o original, com o número do caixa.
       `EsperaAposFalha` (10 min) antes de outra tentativa; no máximo 2 downloads ao mesmo tempo (SYNC 6.12).
     - **Fora deste bloco** (plano, "Fora do escopo"): a exibição da foto no caixa e o descarte LRU de 500 MB, para quando
       `pdv.exibe_foto_produto` (padrão `false`) for ligada — o serviço já está registrado no app; ligar depois não exige
-      ressincronização, porque os campos já estão no espelho. O logotipo da loja no cupom (variante `cupom_mono`) segue
+      ressincronização, porque os campos já estão no espelho. (Os dois chegaram no F3-B24, decisão 111.) O logotipo da loja no cupom (variante `cupom_mono`) segue
       pendente (`docs/andamento.md`).
     - Testes: `CacheImagensTests` (Sync: a rota pelo id com o token, o sha256 conferido, o nome gerado sem temporário
       sobrando e o segundo pedido sem rede; as URLs fora do formato e os sha256 fora do formato sem rede nem pasta; o
@@ -5207,3 +5207,461 @@ reimpresso continua o original, com o número do caixa.
      que não lê a balança; o peso pela lista dos lotes; o Esc no meio da leitura e o bipe seguinte que espera a porta; a
      falha que cai no peso digitado com o supervisor; sem o recurso, nada é lido; a Central com o F4, o modelo que põe o
      protocolo, a porta obrigatória, a gravação e a auditoria), `ChavesTerminalTests` (as chaves `balanca.*` exibíveis).
+110. **Suspender e recuperar a venda, e o limite de vendas em aberto** (Fase 3, F3-B23; PDV 22.3, 29.3, 32.3, 21.2, 28.3;
+     D15 = F3-Q27 (A), D98 = F3-Q28 (A), D99 = F3-Q29 (A); os pontos em aberto na D137, padrão até a confirmação do dono).
+     Sem migração Drizzle (nada muda na nuvem: a suspensa nunca sobe; sobe só a venda encerrada, como antes), sem evento
+     novo, sem pacote NuGet novo e sem versão nova (vai às lojas na R3, 0.14.0). **Uma migração EF só local**,
+     `VendasSuspensas` (`20261201155124`), sem volta de cursor: a tabela `vendas_suspensas_locais` (`venda_id` PK e FK de
+     `vendas`, `suspensa_em`, `suspensa_por_id`), **fora do `Esquema.g.cs`** (o `EsquemaNuvemTests` só compara as tabelas
+     dos dois lados). O status `suspensa` já estava no `ck_vendas_status` desde a migração inicial e ninguém o usava.
+     - **Core** (`Venda`): `Suspender()` — da venda em andamento ou em pagamento, com item ativo e **sem pagamento
+       eletrônico** ativo (cartão ou PIX, aprovado ou pendente: o cliente já pagou fora do caixa); o dinheiro e o vale de
+       papel lançados ficam na venda. O preço parcelado confirmado sem o pagamento parcelado volta aos preços do `F8` antes
+       (o tipo de antes do parcelado só existe para a venda da tela). `Recuperar(operador, sessão)` — volta a
+       `em_andamento` (o operador vai de novo ao `F10`), **passa a ser de quem recupera** (o `OperadorId`) e, de outra
+       sessão, da sessão atual — só sem pagamento lançado (o valor está na gaveta da outra sessão). A suspensa não é
+       "aberta" (`StatusVenda.Aberta`): nada a altera, e o `Cancelar` já a aceitava.
+     - **Data** (`RepositorioVendas`): `SuspenderAsync` grava a venda, a linha local e a auditoria num commit e libera a
+       tela (`estado_operacao.venda_atual_id` e o tipo de antes do parcelado vão a nulo); com `pdv.limite_venda_em_aberto`,
+       **conta as outras suspensas na mesma transação** e recusa no limite ("Limite de vendas em aberto (N) atingido —
+       recupere ou cancele uma (Ctrl+Shift+Espaço)"; 0 = "Suspender venda está desligado nesta loja…"; nulo, o padrão, sem
+       limite). A tecla da dica é a de `recuperar_venda` no mapa da loja (F3-B13: o ERP a troca ou a desliga), que só a
+       tela conhece: o repositório lança a `LimiteSuspensasException` sem ela e a tela a troca pela mensagem com a tecla
+       (`ServicoAtalhos.TeclaRecuperarVenda`; desligada, sem a dica); a do fechamento bloqueado e a do `F11 › 3` também.
+       O `SuspenderAsync` grava as auditorias na ordem dada: o preço parcelado confirmado sem o pagamento parcelado que o
+       `Venda.Suspender` desfaz leva a `tipo_preco_alterado` ("suspensa sem o pagamento parcelado") antes da
+       `venda_suspensa`, no mesmo commit, como toda saída do parcelado (F3-B18). `RecuperarSuspensaAsync` confere no banco que a venda **ainda está suspensa** e que não há outra aberta na
+       tela, grava, apaga a linha local e a marca como a venda da tela. O `GravarAsync` aceita regravar a suspensa (a
+       recuperação e o cancelamento dela); finalizada e cancelada continuam imutáveis. O encerramento apaga a linha local,
+       e a reidratação pela nuvem (o documento de uma venda encerrada) também. `SuspensasAsync`: as suspensas do caixa,
+       da mais antiga à mais nova, com o total, os itens, a sessão, quem e quando suspendeu (sem a linha local, a hora da
+       última gravação) e se há pagamento. O snapshot da primeira inclusão (`produtos_venda_snapshot`) fica com a suspensa:
+       a recuperada sai com os preços de quando foi suspensa (F3-Q29 = (A)), como a venda recuperada depois de uma queda.
+     - **App**: `Ctrl+Espaço` (`suspender_venda`) e o **"Suspender (S)"** do `Ctrl+N` com itens (28.3) suspendem pelo
+       `ServicoVenda.SuspenderAsync` (auditoria `venda_suspensa`, com o número, o total e os itens); `Ctrl+Shift+Espaço`
+       (`recuperar_venda`) abre **"Vendas suspensas"** (`DialogoVendasSuspensasViewModel`): ↑/↓, **Enter recupera**, **Del
+       recupera e abre o cancelamento da venda inteira** (o mesmo do `Shift+F4`: motivo e, sem a permissão, o supervisor),
+       Esc fecha; a de **mais de 24 h aparece destacada** ("HÁ MAIS DE 24 H", em vermelho), a de outra sessão e a com
+       pagamento, marcadas. A de **outra sessão** só volta depois da confirmação (S/N: "Ela passa para a sessão atual");
+       o serviço recusa transferir sem ela (`MensagemConfirmarOutraSessao`). A de outra sessão **com pagamento lançado** não
+       volta (o Enter avisa, sem a confirmação): o **Del** a cancela direto, sem voltar à tela
+       (`ServicoVenda.CancelarSuspensaDeOutraSessaoAsync`; `suspensa → cancelada`, MD 4.x), com o motivo e, sem a
+       permissão, o supervisor, como o `Shift+F4` da venda fora da sessão aberta (T13): sem o `venda.cancelada` (a nuvem
+       recusaria o documento fora da sessão) e com a auditoria `cancelar`. É o caso da venda da 1B sem sessão (D18)
+       suspensa no login pelo 32.3 e da suspensa de uma sessão já fechada que a restauração trouxe de volta. O **F12** mostra as suspensas no topo (o
+       filtro por número ou CPF/CNPJ vale para elas): Enter recupera, `Ctrl+Del` cancela como o Del da lista (22.1). A
+       recuperação exige o caixa livre, a sessão aberta e fora da conferência mostrada (decisão 89); auditoria
+       `venda_recuperada` ("suspensa recuperada", "passada para a sessão de caixa aberta", "por outro operador").
+       As duas auditorias são da Fase 3 (`AcoesAuditoriaFase3`): sobem no lote só com o recurso da onda.
+     - **Fechamento** (F3-Q28 = (A); 21.2): as suspensas da sessão bloqueiam o fechamento e a troca de turno. O `F11 › 3`
+       abre a lista com o motivo ("Há N venda(s) suspensa(s) neste caixa: recupere (e finalize) ou cancele…"), e o
+       `PrepararFechamentoAsync` e o commit do fechamento recusam com a mesma mensagem (a venda da tela tem a mensagem de
+       sempre; a de outro operador, a da troca de turno, que já dizia "em andamento ou suspensa").
+     - **32.3, outro operador**: a venda da queda que o login de **outro operador** encontra (a troca de turno recusada, o
+       "Operar no caixa de…") **fica suspensa** no `ServicoVenda.RecuperarAsync`, fora do limite (ela não se perde), com a
+       auditoria `venda_suspensa` ("ao entrar outro operador no caixa") e o aviso na tela ("A venda … do operador
+       anterior ficou suspensa: Ctrl+Shift+Espaço ou F12 para recuperar"). A que não se suspende (pagamento eletrônico,
+       nenhum item) e a suspensão recusada (a trava da desativação, o banco) reabrem na tela como antes.
+     - **Saldo estimado** (29.1; SYNC 15.2): as suspensas do caixa seguram a mercadoria no balcão e **saem do estimado**
+       na inclusão (o aviso âmbar e, com o bloqueio ligado, a liberação) e na coluna de estoque da pesquisa `F2`, pela
+       mesma conta da venda da tela (`Venda.BaixasEstimadas` com o snapshot).
+     - **Desativação e restauração**: a tela da desativação avisa as suspensas ("venda suspensa não sobe à nuvem e a
+       desativação não espera por ela"; com dinheiro lançado, "confira a gaveta com o gerente"): a confirmação da
+       desativação continua esperando só a venda da tela. A confirmação da restauração do backup conta as suspensas dos
+       dois bancos (`ConferenciaRestauracao.SuspensasEmUso`/`SuspensasBackup`): as de agora ficam só no
+       `antes-restauracao`, e as do backup voltam à lista.
+     - **Portão da onda R3** (até o F3-B30): suspender (o `Ctrl+Espaço`, o S do `Ctrl+N`, o 32.3) só com o recurso;
+       **recuperar não depende dele** — a suspensa bloqueia o fechamento, então ela sempre volta (a API que volta de
+       versão com vendas suspensas): o `Ctrl+Shift+Espaço` fica na barra sem o recurso enquanto houver suspensa, e o F12 a
+       mostra sempre. Na barra (até 15 por ordem, decisão 101), o `Ctrl+Espaço` (ordem 30) e o `Ctrl+Shift+Espaço` (31)
+       entram com o recurso e, no padrão da nuvem, tiram dela o `Ctrl+Alt+B` e o `Ctrl+Alt+S` (33 e 34), que continuam na
+       tecla, no F1 e no `F11 › 7` (bloquear) e no ⇅ da barra (sincronizar); o ERP reordena se a loja quiser.
+     - **E2E** (`SuspensaE2ETests`, no quinto caixa do `servidor.ts`): a suspensa finalizada **três dias depois**, com o
+       número menor que os já enviados, é aceita pela nuvem (decisão 212 da API: só o número muito acima do último
+       conhecido é recusado, o "número plausível" do SEG-B15) e a numeração do caixa na nuvem não volta. Sem a R3
+       anunciada (F3-B30), o roteiro suspende pelo repositório e recupera pela tela.
+     Testes: `SuspensaoTests` (Core: as transições, a recusa com o eletrônico e sem item, o dinheiro que fica, a outra
+     sessão com e sem pagamento, quem recupera), `SuspensaoDadosTests` (Data: o commit, o reinício, o limite na transação
+     e o zero, a recuperação recusada com outra venda na tela e com a venda já resolvida, a linha local apagada no
+     encerramento, a migração sobre o banco da `FaseTres`/`GeladoParcelado` com a suspensa sem a linha local),
+     `SuspensaoTelasTests` (duas vendas em paralelo no mesmo caixa com o preço de quando foi suspensa; o limite e o zero;
+     a tecla da dica trocada e desligada no ERP; o S do `Ctrl+N` e o F12; o `Ctrl+Del` do F12; o fechamento bloqueado
+     com a lista e o Del; o 32.3 com o CARLOS, mesmo com o limite 0; a outra sessão com a confirmação; a outra sessão com
+     pagamento, recusada no Enter e cancelada pelo Del sem evento; sem o recurso; o saldo estimado na inclusão e na
+     coluna da pesquisa `F2`, a desativação e a restauração), `GeladaParceladoTelasTests` (a suspensão com o parcelado sem
+     o pagamento parcelado, com a auditoria), `BackupLocalTests` (as suspensas contadas em cada banco na conferência da
+     restauração), `UsabilidadeTelasTests` (a barra nova), `CatalogoRotulosConfiguracaoTests` (a chave na Central › 7 Parâmetros) e o `SuspensaE2ETests`.
+
+111. **Limite de valor da venda e o painel do item com estoque, lote e foto** (Fase 3, F3-B24; PDV 9.1, 29.1, 29.3, 29.4;
+     SYNC 6.12; D15 = F3-Q27 (A), D101 = F3-Q31 (A); os pontos em aberto na D138, padrão até a confirmação do dono). Sem
+     migração (nem Drizzle nem EF), sem evento novo, sem pacote NuGet novo e sem versão nova (vai às lojas na R3, 0.14.0).
+     - **Limite de valor** (`pdv.limite_valor_venda`; `ServicoVenda.LimiteValorVendaAsync`): o total da venda — depois dos
+       descontos (inclusive o dos cascos) e dos acréscimos — **acima** do limite pede `pdv.venda.exceder_limite_valor`;
+       igual passa, nulo e zero são "sem limite" (PDV 29.3). A conta é do Core (`Venda.AcimaDoLimite`,
+       `Venda.ExigeLiberacaoLimiteValor`, `Venda.LiberarLimiteValor`). O `F10` confere antes de abrir o pagamento
+       (`ServicoVenda.ConferirLimiteValorAsync`, também na tela de pagamento reaberta, a da venda que voltou de uma queda
+       nele): o operador com a permissão segue sem PIN, com a auditoria `limite_valor_liberado` ("concluída pelo operador
+       com a permissão", sem a linha da liberação); sem ela, a `LimiteValorExigeLiberacaoException` vira o pedido ao
+       supervisor (`VendaViewModel.PedirLiberacaoLimiteValor`; "Venda acima do limite de valor — R$ 12,92 (limite R$
+       12,91)"), que, liberado, grava a linha `limite_valor` da venda toda (item e % nulos; `AcaoLiberacao.LimiteValor`,
+       agora em `ACOES_LIBERACAO_VENDA` e na conferência dos dois lados, README da API › decisão 238), a auditoria
+       `limite_valor_liberado` (o total e o limite no `depois`) e a `liberacao`, num commit; negada, a venda fica na tela
+       como estava. A liberação **cobre a venda até o total liberado** (`Venda.LimiteValorLiberadoAte`): o F10 de novo
+       com o mesmo total (ou menor) não pede outra vez; um item novo que passa dele pede de novo. Sem coluna: a venda
+       relida do banco (a queda, a suspensa recuperada, o `VoltarAoGravado` de qualquer operação recusada) volta liberada
+       só com a linha `limite_valor` e **só até o total que o supervisor liberou** — o maior `depois.total` das auditorias
+       `limite_valor_liberado` dela com o supervisor (`RepositorioVendas`, lido só com a linha; `Venda.Restaurar`),
+       **nunca** até o total gravado agora: o Esc volta aos itens sem limpar a liberação, e o item incluído depois é
+       gravado na hora sem passar pelo limite (só o F10 confere), então o total gravado pode passar do liberado. Sem a
+       auditoria (a venda reidratada da nuvem) ou com o operador que tinha a permissão (sem a linha), nada fica liberado e
+       o F10 confere de novo. O **preço parcelado** (F3-B18), o único caminho que sobe o total na
+       tela de pagamento, passa pela mesma conferência com o total do parcelado **antes da maquininha**
+       (`AplicarPrecoParceladoAsync` com a liberação; `DialogoParcelasViewModel`): negada, volta à tela de pagamento no
+       varejo. A `limite_valor_liberado` é da Fase 3 (`AcoesAuditoriaFase3`): o limite inteiro fica atrás do recurso da onda
+       R3 — sem ele, o caixa conclui como o 0.13.0.
+     - **Painel do item** (PDV 9.1; `ServicoVenda.PainelItemAsync` e `FotoDoItemAsync`; `VendaViewModel.AtualizarPainelAsync`):
+       abaixo da descrição e da quantidade × preço, a **origem do preço** ("Preço: ATACADO a partir de 12", "MIX a partir
+       de 6", "PROMOCIONAL", "DIGITADO", "+ GELADA"…; nenhuma no combo, que tem o preço da regra dele), o **lote** com o
+       destaque da validade (⚠ A VENCER no prazo de `pdv.aviso_vencimento_dias`, ⛔ VENCIDO) e, com
+       `pdv.exibe_estoque_busca` (a mesma chave da coluna da pesquisa `F2`, PDV 29.1) no terminal real, o **estoque
+       estimado** ("Estoque est.: 29 UN": o espelho menos as vendas não refletidas, a venda da tela e as suspensas, a mesma
+       conta da inclusão) ou, na linha do combo, os **combos montáveis** (o menor ⌊estimado do componente ÷ quantidade dele
+       no combo⌋ entre as posições com saldo próprio, pelos componentes escolhidos na venda, já sem os desta venda). A
+       consulta não trava a tela (a resposta de uma seleção trocada é descartada; uma falha deixa só a descrição) e a
+       limpeza do painel espera a seleção nova, para a foto do mesmo item não piscar a cada atualização da lista.
+     - **Foto** (`pdv.exibe_foto_produto`, padrão desligada; D101: ligar na Ice Beer depois da R3, pelo ERP): só do produto
+       que tem foto (no combo, a do combo), do campo calculado do pull (`CatalogoLocal.FotoProdutoAsync`, fora do snapshot:
+       a foto é sempre a do cadastro atual) pelo `CacheImagens.ObterAsync`; aberta pela memória (o arquivo não fica preso).
+       Sem a imagem no cache e sem internet, com o download falhando ou com o arquivo que não abre, o **placeholder**
+       "Foto indisponível"; nunca trava a venda. Com a chave desligada ou no produto sem foto, nada (nem o placeholder).
+     - **Cache de imagens** (`CacheImagens`): o **descarte LRU de 500 MB** (`LimiteCache`): cada uso de uma imagem do disco
+       renova a data dela (pelo relógio do caixa, a mesma do download); passado o limite depois de um download, saem as de
+       data mais antiga até 90% dele, **nunca a imagem em uso** na tela (`MarcarEmUso`, que o painel chama) nem a que
+       acabou de chegar. A conta do total é feita uma vez e mantida pelos downloads. A imagem do disco é conferida pelo
+       sha256 a cada uso: a corrompida é apagada e baixada de novo (sem internet, o placeholder).
+     - **Portão da onda R3** (até o F3-B30): o limite e tudo o que é novo no painel (a origem, o lote, o estoque, os combos
+       e a foto) só com o recurso; sem ele, o painel do 0.13.0 (descrição e quantidade × preço).
+     - Chaves na Central › 7 Parâmetros (`CatalogoRotulosConfiguracao`): o limite de valor e a foto; o padrão da foto em
+       `ChavesConfiguracao.PadroesBool` (conferido contra o catálogo do shared).
+     Testes: `LimiteValorTests` (Core: a borda — igual passa, um centavo acima pede —, nulo e zero, o total depois do
+     acréscimo e do desconto, a linha do supervisor, a cobertura até o total liberado, o operador com a permissão sem a
+     linha, o total do parcelado liberado antes, as recusas, diminuir e voltar até o liberado, e a venda relida do banco
+     liberada só até o total liberado, nunca até o gravado), `LimiteValorTelasTests` (o F10 igual ao limite e um centavo
+     acima, a liberação negada e a concedida, a venda finalizada com a linha `limite_valor` no payload, o item novo
+     acima do liberado, a venda relida pela operação recusada, que segue liberada, e a suspensa recuperada com um item
+     incluído depois da liberação, que pede de novo, a tela de pagamento reaberta da venda que já estava nele, o
+     operador com a permissão, nulo, zero e sem o recurso, e o parcelado que passa do limite antes da maquininha, negado
+     e liberado), `PainelItemTelasTests` (o estoque estimado (com as suspensas), a origem do preço e os combos montáveis
+     (um mínimo só, e o combo × 2) com a chave ligada e nada com ela desligada, o lote a vencer e o vencido, a foto do
+     cache com a chave ligada e nada com ela desligada nem no produto sem foto, sem o recurso nada, e o placeholder da
+     foto ausente sem internet, da corrompida e da que não abre, com a venda seguindo), `CacheImagensTests` (o descarte
+     LRU que preserva a em uso e a recém-baixada, mesmo acima do limite; a data renovada a cada uso; a corrompida
+     baixada de novo e, sem internet, nula e apagada), `CatalogoRotulosConfiguracaoTests`/`CicloOnlineTests` (as chaves)
+     e o `ContratosEventosTests` (a `limite_valor` dos dois lados).
+112. **Logotipo da loja no cupom** (Fase 3, F3-B25; SYNC 6.12; README da API › decisão 239; os pontos em aberto na D139,
+     padrão até a confirmação do dono). Migração EF `LogotipoLoja` (sem pacote NuGet novo; vai às lojas na R3, 0.14.0).
+     - **Espelho** (`LojaRegistro.LogotipoUrl`/`LogotipoSha256`; `Esquema.g.cs` regenerado): os campos calculados da loja
+       no `configuracao`, com a variante `cupom_mono`. Não deu para levar a coluna à `FaseTres` (o plano pedia, mas ela e
+       três migrações seguintes já estão commitadas com os Designer delas): a `LogotipoLoja` vai na mesma release, roda
+       junto na atualização do 0.13.0 e zera a versão local da loja e o cursor do `configuracao` (o PDV anterior descartou
+       a coluna e a linha não ganha versão nova só por ela, como a `FaseDois` fez com as marcas). Na prática, a volta do
+       cursor do `configuracao` continua uma só (a da `FaseTres` é a mesma).
+     - **Download** (`CacheImagens`, `VarianteImagem`; `IClienteSync.BaixarArquivoAsync` agora com a variante): a
+       `cupom_mono` pela rota montada do id (`?variante=cupom_mono`, só se a URL da linha for dessa variante), `Content-Type`
+       fixo `image/png`, o sha256 conferido antes de gravar `<sha256>.png` na mesma pasta das fotos. **Antes de liberar
+       vendas**: a tela da venda, ao abrir (`ShellViewModel.IrParaVendaAsync` → `ServicoVenda.PrepararLogotipoAsync`),
+       confere o logotipo do espelho; no cache (o mesmo sha256), nada vai à rede; mudou ou falta, baixa, esperando no
+       máximo 3 s (`EsperaLogotipo`; o download segue em segundo plano). Sem internet, com a API recusando ou passado o
+       prazo, a tela abre sem esperar mais: nunca bloqueia. O descarte LRU conta o PNG e **nunca apaga o logotipo**
+       marcado (`MarcarLogotipo`).
+     - **Cupom** (`LayoutComprovanteVenda`; `CabecalhoDocumento.LogotipoSha256`): o logotipo vem **só do disco**
+       (`LogotiposCupom`, pelo `CacheImagens.NoDiscoAsync`), nunca esperando a rede, e sai centralizado acima do nome da
+       loja. **O canônico da fila leva só a referência**, como o QR (`GS ( k`, expandido na hora de imprimir): a marca do
+       `LogotipoEscPos` (um `GS ( k` de `cn` privado `0xE0`, `fn` `L`, com o sha256 em 64 hexadecimais; 77 bytes com o
+       alinhamento) no lugar dos pontos. Assim a `fila_impressao`, que guarda cada cupom para a reimpressão e não tem
+       purga (a retenção de 7 dias da MD 4.4.8 não foi implementada), não cresce os ~14–20 KB de raster por cupom (uns 7 MB
+       por dia a 500 vendas, ~2,5 GB por ano no `pdv.db` e em cada backup); o cupom continua com ~1–1,5 KB. Na impressora
+       real (`ImpressoraDoTerminal` → `ImpressoraEscPos`), o `AdaptadorEscPos` troca a marca pela imagem raster `GS v 0`
+       do cache, em blocos de 128 linhas, **na largura do papel da impressora de agora**
+       (`ConfiguracaoImpressora.LarguraImpressaoPontos`: a reimpressão depois de trocar o papel sai certa); sem a imagem
+       no cache (o logotipo antigo que o descarte LRU apagou depois de uma troca), o cupom sai sem ele. A impressora
+       simulada grava o canônico, e a visualização mostra `[imagem]` no lugar da marca. A marca só entra no cupom quando a
+       imagem já está no disco e abre; fora do disco (o logotipo mudou durante o dia, ou o download antes da venda
+       falhou), o cupom sai sem ela e o download começa para o próximo. Sem logotipo, sem o recurso ou sem a imagem, os
+       bytes do cupom são os de antes. Só o comprovante da venda (a reimpressão repete o original, com o logotipo do
+       sha256 gravado nele); abertura, fechamento, sangria, reforço, o QR do PIX e os recibos seguem sem ele.
+     - **Leitura em memória** (`LogotiposCupom`, singleton): guarda só o resultado definitivo do último sha256 — a imagem
+       lida, ou o PNG fora do formato (`FormatException`, que não muda relendo). A falha passageira de leitura
+       (`IOException`/`UnauthorizedAccessException`: o antivírus ou o indexador do Windows segurando o arquivo) não fica
+       guardada: aquele cupom sai sem o logotipo e o próximo lê de novo.
+     - **PNG de 1 bit sem biblioteca** (`ImagemMonocromatica`, no Hardware): lê só o formato da `cupom_mono` — 1 bit por
+       ponto, cinza (0 = preto) ou paleta de até 2 cores (a de luminância abaixo da metade é preta), sem entrelaçamento,
+       os 5 filtros de linha do PNG, até 576 × 576 pontos, os dados descomprimidos só até o tamanho esperado; qualquer
+       outra coisa é `FormatException` (o cupom sai sem o logotipo e o log registra). O CRC não é conferido: a
+       integridade é o sha256 do cache. **Larguras**: a variante tem até 576 pontos (80 mm, 48 colunas); no papel de
+       58 mm (32 colunas, 384 pontos), na TM-T88 (42/30 colunas, 512/360 pontos), a imagem é reduzida na proporção, cada
+       ponto novo preto quando pelo menos metade da área que ele cobre era preta (`Reduzir`), na hora de imprimir.
+     - **Portão da onda R3** (até o F3-B30): o download e a impressão só com o recurso; sem ele, o cupom do 0.13.0.
+     Testes: `LogotipoCupomTests` (Fiscal: a fixture da API `packages/shared/testes/imagens/logotipo.cupom_mono.png` lida
+     ponto a ponto igual aos pontos que o sharp lê dela; os 5 filtros em cinza e em paleta; as recusas — 8 bits,
+     entrelaçado, filtro 5, 577 de largura ou de altura, paleta ausente, dados cortados —; a redução a 384 e os blocos
+     `GS v 0`; o cupom com só a marca no topo — 77 bytes a mais, nenhum ponto — e, sem ela, com os mesmos bytes de antes;
+     o adaptador que troca a marca pela imagem na largura do papel de agora, 80 ou 58 mm, e por nada sem a imagem),
+     `LogotipoCupomTelasTests` (o download ao abrir a tela da venda e o cupom com o logotipo sem internet depois do
+     primeiro download; o ERP tirando o logotipo com o PNG ainda no cache e já impresso: o cupom de antes; sem internet e
+     sem cache, a tela abre e o cupom sai sem ele; sem logotipo na loja, nada a baixar; a impressora de rede no papel de
+     58 mm recebendo a imagem de 384 pontos com a fila guardando só a marca; sem o recurso da onda, nem download nem
+     logotipo, mesmo no cache), `LogotiposCupomTests` (a falha passageira de leitura não guardada e o próximo cupom
+     lendo de novo; o PNG fora do formato guardado), `CacheImagensTests` (a
+     `cupom_mono` em PNG, o disco que atende o cupom sem rede, a variante da URL e o tipo da variante conferidos, o LRU
+     que preserva o logotipo marcado) e `MigracaoLogotipoLojaTests` (sobre o 0.13.0 e sobre o banco com a `FaseTres`: a
+     versão da loja e o cursor do `configuracao` a 0, os outros fluxos e a carga inicial como estavam).
+113. **Consulta de preço (`Ctrl+L`), tabela de preços (`Ctrl+P`) e o modo utilitário** (Fase 3, F3-B26; PDV 7.2, 27.1,
+     27.2 e os critérios 27.4; D100 = F3-Q30 (A), D101; os pontos em aberto na D140, padrão até a confirmação do dono).
+     Sem migração (nem Drizzle nem EF), sem evento novo, sem pacote NuGet novo e sem versão nova (vai às lojas na R3,
+     0.14.0); o protocolo e os handlers da API não mudaram (a matriz de compatibilidade não roda).
+     - **Core** (`Core/Precos/ConsultaPrecos.cs`): `PrecosProduto` (as colunas do cadastro da loja: o varejo, o preço da
+       loja, o `preco_promocional` com a vigência, o atacado com a quantidade mínima, as faixas, o mix e as embalagens; a
+       promoção do motor entra no F3-B36) e `RegrasConsultaPreco`: as faixas que valem na loja (`FaixasDaLoja`: os trechos
+       de quantidade em que o próprio `MotorPreco.Faixa` escolhe cada faixa, avaliado em cada início, em cada fim e entre
+       eles — a da loja prevalece só nas quantidades que ela cobre, e acima do fim dela a geral volta a valer: a geral
+       "6+: 4,60" com a da loja "6 a 11: 4,50" sai "6 a 11: 4,50; 12+: 4,60"; entre as que se tocam no limite, a de maior
+       início; a de outra loja fica fora. O trecho cortado vira o inteiro seguinte quando a quantidade da venda é sempre
+       inteira — o produto que não fraciona, fora da balança e fora do mix do modo "produto", `QuantidadeInteira` — e, fora
+       disso (o KG, a soma de um mix), aparece como é: "acima de 11", "1 a menos de 6"), sem faixas e sem as do mix sem `pdv.usa_preco_volume` (a venda não as
+       usa), o grupo inativo fora, a embalagem sem preço próprio pelo fator × o varejo da loja (a conta da pesquisa F2), o
+       promocional da tabela só vigente e menor que o varejo da loja (o que a venda cobraria), a vigência no fuso da loja
+       ("de … a … (vigente)", "ainda não começou", "encerrada") e os textos das colunas (`LinhaTabelaPrecos`), **os mesmos
+       na tela e na impressão**. `PermissoesPdv.Vender`.
+     - **Data** (`ConsultasPrecoLocal`): a tabela por SQL direto (o catálogo inteiro tem de voltar em menos de 300 ms): os
+       produtos vivos, ativos e ativos na loja, fora a matéria-prima e o insumo, por nome, só com as colunas da tabela (a
+       categoria, a marca e a localização ficam para a consulta de um produto: cada coluna lida custa nas 50 mil linhas),
+       numa passada só, síncrona, fora da thread da interface (`ServicoConsultaPrecos.TabelaAsync`); as faixas, os grupos
+       (as faixas de cada mix calculadas uma vez) e as embalagens antes, de uma vez. O texto pela FTS5 da pesquisa F2 (`IndiceBuscaProdutos.FiltroPorTexto`, as mesmas regras do
+       `PesquisarAsync`, sem limite); sem o índice pronto, ou com a FTS5 falhando (marca a reconstrução), a mesma regra em
+       memória. A categoria com as filhas (o `caminho` materializado, `like '<caminho>/%'`); a marca exata. Com a chave
+       `pdv.recusa_produto_com_variacoes` ligada (o padrão), o pai "Com variações" com variação ativa fica fora (o caixa o
+       recusa; **padrão até a confirmação do dono**, D140 item 12); desligada, ele aparece e vende. As opções dos
+       filtros (`CategoriasAsync`, `MarcasAsync`) e os detalhes de um produto (`DetalhesAsync`).
+     - **Consulta de preço** (`ServicoConsultaPrecos.ConsultarAsync`, `ConsultaPrecoViewModel`): o código pela mesma
+       resolução da venda (o de barras, o interno ou o numérico; com mais de um produto, o primeiro, com o aviso; sem
+       nenhum deles, a **etiqueta de balança** da loja pelo PLU — `ServicoVenda.LerEtiquetaAsync`, o layout em vigor e o
+       mesmo portão da onda —, com a linha "Etiqueta lida" (o valor ou o peso e o PLU) e a recusa "ilegível" no DV errado); o
+       pai "Com variações" com variação ativa aparece com o aviso da recusa da venda (`GuardaVariacoes`, pela chave
+       `pdv.recusa_produto_com_variacoes`, D44), como o inativo; o preço
+       em destaque é o varejo da loja ou, no código de uma embalagem, o dela inteira; o estoque estimado só com
+       `pdv.exibe_estoque_busca` (o mesmo da coluna da pesquisa F2: o espelho menos as vendas não refletidas e as
+       suspensas, sem a venda em andamento; `ServicoVenda.ColunasDaPesquisaAsync`); a foto com `pdv.exibe_foto_produto`
+       (D101; `ServicoVenda.FotoDoProdutoAsync`, o mesmo cache e o mesmo placeholder do painel do item); o produto inativo
+       aparece, com o aviso. O campo esvazia a cada consulta: o próximo bipe consulta o próximo, o Enter vazio ou o Esc
+       sai. **Nunca mexe na venda**; o `Ins` (só na venda) fecha a consulta e inclui o código consultado como se digitado
+       no campo (o multiplicador pendente vale; os diálogos da inclusão abrem como no bipe).
+     - **Tabela de preços** (`TabelaPrecosViewModel`): abre com todos os produtos da loja (a lista é virtualizada); o texto
+       aplica no Enter, a categoria e a marca ao escolher; as colunas Código, Descrição, Un., Varejo, Loja, Promo., Atacado
+       e "Faixas · Mix · Embalagens". O `Ctrl+P` imprime **só a lista da tela** (a do último filtro aplicado) na impressora
+       do caixa, pela fila (`fila_impressao.tipo = tabela_precos`; a falha fica cancelada, fora da nova tentativa do F7, e
+       o operador imprime de novo pela tela); acima de 200 produtos o primeiro `Ctrl+P` só avisa e o segundo imprime (o
+       Esc desfaz a confirmação). **Layout** (`LayoutTabelaPrecos`, na largura do papel; 48 colunas no 80 mm): o cabeçalho
+       (loja, caixa, operador, hora, filtro, quantos produtos) e, por produto, o código e a descrição numa linha e, abaixo,
+       recuadas, as colunas preenchidas da tela ("UN Varejo 3,49  Atac 3,19 (12+)  Emb FD 12: 37,90"), quebradas entre elas.
+     - **Onde vale** (PDV 27.1: "também no modo utilitário e sem caixa aberto"): na venda (as teclas do mapa de atalhos,
+       que agora tem as duas ações na barra e no F1: pela ordem do padrão, 15 e 27, e com a barra cheia o `Ctrl+Espaço` e o
+       `Ctrl+Shift+Espaço` saem dela e ficam na tecla, no F1 e no `Ctrl+N` › S; a loja reordena no ERP); na **abertura do caixa** (as mesmas teclas do mapa, ligadas na tela,
+       menos a que cair no F2 dela; a consulta abre por cima e o Esc volta ao fundo de troco, sem o `Ins`); e no **modo
+       utilitário** (`UtilitarioViewModel`): o usuário com "Usa PDV como utilitário" e sem `pdv.venda.vender` entra numa
+       tela própria depois do login, sem abrir caixa nem vender, só com as duas consultas; o Esc sai (volta ao login). As
+       demais funções do utilitário da 7.2 (vencidos, gestão de vendas, reimpressão, comandas, pedidos) chegam com os
+       blocos delas.
+     - **Portão da onda R3** (até o F3-B30): as duas telas e o modo utilitário só com o recurso; sem ele, o `Ctrl+L` e o
+       `Ctrl+P` bipam ("Ação indisponível") e o usuário utilitário entra como no 0.13.0.
+     Testes: `ConsultaPrecosTests` (Core: a faixa da loja sobre a geral e a de outra loja fora, a geral que volta a valer
+     acima do fim da da loja, conferida quantidade a quantidade com o `MotorPreco.Faixa`, inteira e fracionada, sem preço por volume, o
+     grupo inativo, a embalagem pelo fator, o atacado e o zero, o promocional e a vigência no fuso, as colunas da linha),
+     `ConsultasPrecoLocalTests` (Data: os vendáveis da loja por nome com as colunas, os filtros pelo índice e sem ele com o
+     mesmo resultado, a categoria com as filhas, a faixa geral cortada pela da loja, o pai com variações fora da tabela com a
+     chave, e os **50 mil produtos** — a tabela inteira e um filtro de texto, a mediana
+     de 5 — abaixo do teto de 300 ms da `ColecaoVolumeSintetico`), `ConsultaPrecoTelasTests` (o `Ctrl+L` na venda com o
+     atacado, o mix, as faixas, a embalagem lida, o engradado sem preço, o não encontrado e o inativo, a venda igual depois
+     e o `Ins` incluindo; a etiqueta de balança e o aviso do pai com variações; o `Ctrl+P` filtrando e imprimindo a lista da tela em até 48 colunas, conferida linha a linha com
+     a tela; a confirmação acima de 200; a abertura do caixa e o modo utilitário; sem o recurso, as teclas bipando) e
+     `UsabilidadeTelasTests`/`AtalhosTelasTests` (a barra com as duas ações). O desempenho no caixa da loja Treino com o
+     catálogo de verdade e a impressão numa térmica de verdade ficam no roteiro manual da R3.
+114. **Crachá do supervisor** (Fase 3, F3-B27; PDV 31.3; os pontos em aberto na D141, padrão até a confirmação do dono).
+     Sem migração (nem Drizzle nem EF), sem evento novo, sem ação de auditoria nova, sem pacote NuGet novo e sem versão nova
+     (vai às lojas na R3, 0.14.0); o protocolo e os handlers da API não mudaram (a matriz de compatibilidade não roda).
+     - **O crachá** é o Code128 com o prefixo `U` e o código do usuário (`U12`; `usuarios.codigo` vai de 1 a 999.999):
+       `Core/Caixa/Cracha.cs` (`TentarLer`, `Conteudo`), o mesmo do `cracha.ts` do shared, conferido pelos vetores
+       `packages/shared/testes/sync/cracha.vetores.json` (`CrachaTests`). Aceita o `u` minúsculo (o leitor que "digita"
+       com o Caps Lock trocado), os espaços em volta e zeros à esquerda; só dígitos ASCII. **O crachá só identifica**: o PIN
+       continua obrigatório, com o mesmo bloqueio de 5 erros em 5 min do login (o erro conta no usuário do crachá, e o
+       bloqueio vale pelo login e pelo código também) e as mesmas regras de usuário inativo, loja e permissão.
+     - **Login e liberação** (`AutenticadorOffline`, regra 1): o login (sem maiúsculas), depois o código numérico, depois o
+       crachá — o login vem antes, então quem já entrava com um login como "u12" continua entrando (o ERP avisa no crachá
+       quando um login é igual ao texto dele). O crachá só vale com o **recurso da onda R3** (até o F3-B30; sem ele, "U12"
+       segue como um login que não existe, como no 0.13.0). Vale em todo campo de usuário que passa pelo autenticador: o
+       login, a liberação do supervisor (`PedidoLiberacaoView`), o desbloqueio da tela pelo supervisor, a Central (a
+       entrada e o "Liberar"), a liberação da aba Impressora e gaveta e a do Restaurar backup; o operador simulado da
+       demonstração também o aceita.
+     - **O foco no PIN** (`Comportamentos/CampoCracha.cs`, `c:CampoCracha.Pin="{Binding #CampoSenha}"` nos sete campos
+       de usuário): o leitor manda `U12` e o Enter; com o texto na forma do crachá e o PIN vazio, o Enter leva o foco ao PIN
+       em vez de tentar entrar sem ele (sem o "Usuário ou senha inválidos" e sem o `login_negado`); com o PIN já digitado,
+       ou outro texto, o Enter segue como antes. É uma `KeyBinding` de Enter no próprio campo com o `CanExecute` falso fora
+       disso: no Avalonia 12 as `KeyBindings` da tela rodam antes do túnel chegar ao campo, e as do campo focado vêm antes
+       das da tela. Não depende do recurso (é só o foco). Os rótulos dizem "login, código ou crachá".
+     - **Recusado na venda** (`ServicoVenda.ProcessarEntradaAsync`): o crachá lido no campo de código (que, por ter letra,
+       abriria a pesquisa F2 com ele) dá "Crachá não vende: passe o crachá no login ou na liberação do supervisor.", com o
+       bipe da mensagem de erro, sem item e sem pesquisa; sem o recurso da onda, abre a pesquisa como no 0.13.0.
+     - **Code128 na térmica** (`ConstrutorEscPos.Code128`, reusado pelo F3-B49 no vale): o comando nativo `GS k 73`
+       (conjunto B: `{B` antes dos dados, o `{` dos dados dobrado; a impressora calcula o dígito de controle), com `GS h 80`
+       (10 mm), `GS w 2` (módulo de 0,25 mm, cabe no 58 mm até o `U999999`), `GS H 2` (o texto embaixo) e `GS f 0`, iguais
+       na Epson e na Bematech em modo ESC/POS; só ASCII imprimível, até 253 bytes. O `AdaptadorEscPos` passa o `GS k m n
+       d1…dn` inteiro (o `n` abaixo de 0x20 não pode cair no descarte de controle solto) e o `RenderizadorEscPos` o mostra
+       como `[Code128 U12]`.
+     - **Imprimir crachá pela Central** (`LayoutCracha`; Central › 3 Impressora e gaveta, **F10 Imprimir meu crachá**): o
+       crachá de quem está na Central (a loja, o nome, o código, o Code128 e o lembrete do PIN), direto na impressora da
+       tela, como o teste (fora da fila e da reimpressão; sem auditoria, como o crachá A4 do ERP). Só com a aba editável
+       (a mesma regra do F5) e com o recurso da onda; sem ele, a mensagem diz que o crachá vale depois da atualização da
+       nuvem. Cada um imprime o próprio crachá (é preciso o PIN dele para entrar na Central); o de outro usuário sai pelo
+       ERP (Usuários › "Imprimir crachá", README do ERP › decisão 95).
+     Testes: `CrachaTests` (Core, os vetores), `LoginOfflineTests` (o crachá só com o recurso, o login igual vem antes, o
+     código inexistente sem contar erro de ninguém, o PIN errado que conta no bloqueio do dono do crachá; a liberação
+     pelo crachá, o inativo, o próprio operador e o bloqueio de 5
+     erros que vale pelo login e pelo código), `CrachaTelasTests` (o `U1` + Enter leva ao PIN sem o `login_negado` e entra;
+     o crachá recusado na venda e, sem o recurso, a pesquisa como antes; o supervisor libera o desconto passando o crachá e
+     digitando o PIN; com o PIN já digitado o Enter entra; o F10 da Central imprime o crachá do CARLOS e, sem o recurso
+     da onda, recusa com a `MensagemCrachaIndisponivel` sem imprimir) e
+     `Code128EscPosTests` (os bytes do `GS k`, as recusas, o adaptador nos quatro modelos e o layout). A velocidade do
+     leitor real (o "teclado" do leitor com o Enter no fim) e a leitura do Code128 impresso numa térmica e no A4 ficam no
+     roteiro manual da R3.
+115. **Vendedor no caixa** (Fase 3, F3-B28; PDV 15; D28/D81 = a loja não usa vendedor: tudo pronto e desligado; os pontos
+     em aberto na D142, padrão até a confirmação do dono; README da API › decisão 241). Sem migração (nem Drizzle nem EF:
+     `vendas.vendedor_id` e o espelho `usuarios.vendedor` já existiam), sem evento novo, sem ação de auditoria nova (trocar
+     o vendedor não grava auditoria: não muda valores), sem pacote NuGet novo e sem versão nova (vai às lojas na R3,
+     0.14.0). Tudo atrás do **recurso da onda R3**: sem ele, o `F7` bipa, as chaves valem desligadas e a venda sobe com o
+     vendedor nulo, como o 0.13.0 (sem vendedor, a nuvem não calcula comissão; com ele, calcula em qualquer versão do
+     evento, também na v1 que o caixa grava se a API deixou de anunciar a v2 antes do F10: README da API › decisão 241).
+     - **Core** (`Core/Vendas/Vendedor.cs`): `ConfiguracaoVendedor` (as três chaves: `ExigeAntesDoPrimeiroItem`,
+       `PedeNaFinalizacao`, `Obrigatorio`, `Rotulo` "Vendedor"/"Atendente"), `RegrasVendedor` (a lista do F7 com a busca
+       — vazia, todos por nome; o código exato primeiro; o nome com todas as palavras, sem acento —, até 50; e o padrão da
+       venda nova: o escolhido antes do primeiro item, senão o operador quando ele é vendedor da loja), `VendedorLocal` e
+       `VendedorObrigatorioException`; `Venda.DefinirVendedor` (na venda aberta, também na tela de pagamento; nulo tira;
+       não muda valores) e o `vendedorId` do `Venda.Iniciar`.
+     - **Data**: `ConsultasVendaLocal.VendedoresAsync` (o espelho `usuarios` ativos, não excluídos, com "É vendedor" e a
+       loja do terminal em `usuarios_lojas`; o Master vale em todas, como no login) e `NomeUsuarioAsync`; as chaves
+       `pdv.forca_escolha_vendedor`, `pdv.solicita_vendedor_finalizacao` e `pdv.atendente_ao_inves_vendedor` (padrão
+       desligadas) em `ChavesConfiguracao` e na Central › 7.
+     - **Sync**: o `vendedor_id` da venda vai também em cada item (o caixa não tem vendedor por item; ele é da comanda) e
+       na forma B do `venda.cancelada`.
+     - **App** (`ServicoVenda` › vendedor; `DialogosVendedor.cs`): o `F7` (com o recurso **e** com ao menos um vendedor na
+       loja; sem nenhum, fora da barra e no F1 em "Desligadas na loja", para não tirar outra ação da barra numa loja que
+       não usa vendedor) abre a lista (busca por código ou nome, ↑↓, Enter usa, `Ctrl+Del` tira, Esc volta); com o caixa
+       livre, a escolha vale para a próxima venda (guardada com o login de quem escolheu; o `Ctrl+N` e a venda que começa a
+       esquecem). **"Força escolha"**: o código lido (e o `F2`) espera a escolha antes do primeiro item, que entra logo
+       depois dela; o Esc descarta o item; o operador vendedor vem marcado na lista; o vendedor não sai da venda (sem o
+       `Ctrl+Del`); a guarda no `ServicoVenda` recusa a venda nova sem ele por qualquer outro caminho. **"Solicita na
+       finalização"** (e a "Força escolha" na venda que chegou ao F10 sem vendedor): o `F10` pede o vendedor antes do
+       pagamento; o Esc segue sem ele, salvo com a "Força escolha". **"Atendente ao invés de vendedor"**: o título da
+       lista, o cabeçalho da venda ("ATENDENTE: JOÃO") e o cupom. Sem as chaves, a venda começa com o operador quando ele
+       é vendedor. O cabeçalho mostra o vendedor; o cupom ganha a linha "Vendedor: JOÃO" depois do caixa e do operador
+       (`CabecalhoDocumento.NomeVendedor`/`RotuloVendedor`; sem vendedor, o cupom sai igual ao de antes, e a reimpressão
+       usa o nome do espelho).
+     Testes: `VendedorTests` (Core: as três chaves, a busca, o padrão, o `DefinirVendedor` e a venda encerrada) e
+     `VendedorTelasTests` (a "Força escolha" que abre a lista no primeiro item só com o vendedor da loja, inclui o item
+     depois do Enter, não deixa tirar, sobe o `vendedor_id` na venda e nos itens e imprime "Vendedor: JOÃO"; o Esc que
+     descarta o item e o F7 com o caixa livre para a próxima venda; o "Solicita na finalização" com o Esc que segue sem e o
+     "Atendente" no F10 e no cupom; o operador vendedor como padrão, a troca pela busca do código, o `Ctrl+Del`, o F7 na
+     barra só com vendedor na loja e, sem o recurso, o F7 que bipa e a venda sem vendedor; da revisão: o `F2` com a "Força
+     escolha" que espera o vendedor e abre a pesquisa depois dele, o `Ctrl+N` e outro login que esquecem o escolhido com o
+     caixa livre, o `F10` com a "Força escolha" na venda sem vendedor em que o Esc volta aos itens sem abrir o pagamento, e
+     a "Força escolha" sem vendedor na loja, em que o item não entra e o caixa aponta o ERP); `AtalhosTelasTests` e
+     `PrecoManualTelasTests` ajustados (o F7 da demonstração, sem vendedor, fica desligado na loja) e
+     `UsabilidadeTelasTests` com o `Ctrl+T` Troca no lugar do F7 como a ação que esta versão ainda não tem (da revisão). A escolha com o leitor de crachá e a impressão do cupom numa térmica real ficam no roteiro manual da R3.
+116. **Gestão de vendas (F12) com o status da nuvem** (Fase 3, F3-B29; SYNC 16.3; MD 3.11.9; os pontos em aberto na D143,
+     padrão até a confirmação do dono). Sem migração (nem Drizzle nem EF: o espelho `vendas_status_pdv` existe desde a
+     `FaseTres` e desce no fluxo `operacao` desde o F3-B7), sem evento novo, sem ação de auditoria nova, sem pacote NuGet
+     novo, sem mudança no protocolo nem nos handlers da API (a matriz de compatibilidade não roda) e sem versão nova (vai às
+     lojas na R3, 0.14.0, a `VERSAO_PDV_LE_STATUS_VENDA` do ERP). **Não fica atrás do recurso da onda R3**: é só leitura de
+     uma tabela que a própria nuvem enche, não sobe nada e só tira opções (cancelar, reimprimir) de uma venda que a nuvem
+     já cancelou ou devolveu; amarrá-la ao anúncio da v2 deixaria o cliente receber o dinheiro duas vezes enquanto a API
+     não anunciasse a onda.
+     - **Core** (`Core/Vendas/CancelamentoVenda.cs`): `StatusNuvemVenda` (a cópia de `status`, `devolucao`, `cancelada_em`
+       e `cancelamento_origem`; o `status_fiscal` fica para a 3F): `Selo` ("CANCELADA NO ERP"; "CANCELADA FORA DO CAIXA"
+       quando a origem não é o ERP; "DEVOLUÇÃO NO ERP" na total e "DEVOLUÇÃO PARCIAL NO ERP"; nulo quando a linha não muda
+       nada para o caixa) e `MotivoRecusaCancelamento` (a cancelada fora do caixa e a devolvida, parcial ou total, não se
+       cancelam mais no caixa: o cliente receberia duas vezes).
+     - **Data**: `VendaDaSessao.Nuvem` (o `left join` da projeção na página do F12 e da aba Vendas da Central, pelo id, só
+       as linhas com cancelamento ou devolução), `CanceladaEmAlgumLugar`, `Ativa` e `SeloNuvem`. **O que a projeção
+       acrescenta prevalece, o cancelamento local nunca volta atrás**: a linha que ainda diz `finalizada` de uma venda que
+       o caixa já cancelou (o `venda.cancelada` ainda não chegou à nuvem quando ela gravou a linha por outra mudança) não
+       desfaz o cancelamento. O filtro "Pagas" da Central tira a cancelada no ERP e o "Canceladas" a inclui (subconsulta
+       correlacionada pela chave primária da projeção, sem varrer nada: o teste das 120 mil vendas mede também as pagas com
+       a soma); a soma das pagas segue o filtro. `ConsultasVendaLocal.StatusNuvemAsync` (também num contexto aberto) e a
+       **reconferência dentro da transação** do `RepositorioCaixa.CancelarVendaFinalizadaAsync` (o pull pode trazer a linha
+       entre o preparo e o commit). O caixa **nunca** regrava a própria `vendas` com a projeção.
+     - **App**: o F12 (`LinhaVendaSessaoViewModel.Situacao`, `Ativa`, `RecusaNuvem`, `Cancelavel`) mostra o selo, o
+       `Ctrl+Del` recusa com a mensagem da nuvem antes da regra geral, o `F11 › 5` "Cancelar última venda" pula a cancelada
+       e a devolvida no ERP (como já pulava a cancelada aqui) e o `F11 › 4` pula também a cancelada no ERP; sem nenhuma
+       que atenda, os dois escolhem a encerrada mais nova (a recusa dela aparece), **nunca a suspensa do topo** (F3-B23: o
+       `Ctrl+Del` a recuperaria para a tela), e, sem venda encerrada, param em "Nenhuma venda encerrada nesta sessão."
+       (`DialogoGestaoVendasViewModel.SelecionarUltimaEncerrada`); o detalhe (Enter) leva o selo
+       no título e as linhas "Cancelada no ERP em dd/MM HH:mm." e "A devolução ao cliente foi feita lá: nada sai desta
+       gaveta." (ou "Devolução total/parcial registrada no ERP."); a aba Vendas da Central mostra o mesmo selo
+       (`TemSelo`), recusa o `Ctrl+Del` e o `Ctrl+R` da cancelada no ERP e mostra as mesmas linhas no detalhe. O
+       `ServicoVenda.PrepararCancelamentoAsync` recusa a venda cancelada ou devolvida fora do caixa e o `ReimprimirAsync`
+       recusa a cancelada no ERP (o comprovante não vale mais; a devolvida se reimprime). O fechamento do caixa não muda: a
+       devolução do cancelamento pelo ERP sai do cofre, não da gaveta (D112, F3-B11).
+     Testes: `StatusNuvemVendaTests` (Core: o selo e a recusa por status, devolução e origem; a linha só do status fiscal),
+     `ConsultasHistoricoLocalTests` (o selo e a projeção nas listas, os filtros e a soma das pagas, o cancelamento local que
+     a linha velha não desfaz, a linha só fiscal que não muda nada; as pagas com a projeção no volume de 120 mil vendas, sem
+     varredura), `CancelamentoFinalizadaDadosTests` (a recusa dentro da transação para a cancelada no ERP, a cancelada
+     fora do caixa e a devolução parcial e total, sem gravar nada; a linha só fiscal que não impede) e
+     `StatusNuvemVendasTelasTests` (o F12 com os selos, o `Ctrl+Del` e o `Ctrl+R` recusados, o detalhe, o `F11 › 5` que
+     abre a única cancelável e o serviço que recusa sem a tela, sem regravar a venda nem pôr nada no outbox; o `F11 › 4` e
+     o `F11 › 5` com uma suspensa no topo, que nunca a escolhem, pulam a cancelada no ERP e param na recusa sem venda
+     encerrada; o `ReimprimirAsync` chamado direto, com a liberação, que recusa a cancelada no ERP; a aba Vendas
+     da Central com os selos, as recusas e o filtro Pagas/Canceladas). Fora deste bloco: a consulta à API antes de
+     cancelar ou trocar venda antiga com o caixa online (SYNC 16.3, "operações destrutivas … consultam a API"; sem
+     endpoint ainda, entra com a troca, F3-B43/B47), o `vendas_cancelamento_pendente` no heartbeat (a nuvem já o lê) e o
+     `status_fiscal` da projeção (3F).
+
+117. **Versão 0.14.0: a release R3 da Fase 3, o balcão** (02/12/2026, F3-B30, fechamento do PR-21; SYNC 17.2, 17.5;
+     README da API › decisão 242; README do ERP › decisão 97; os pontos em aberto na D144, padrão até a confirmação do
+     dono). A `<Version>` do `Directory.Build.props` passa de 0.13.0 para **0.14.0** (e os exemplos do `GenesisPDV.iss` e
+     do `gerar-instalador.ps1`): é a `VERSAO_PDV_R3` e a `VERSAO_PDV_LE_STATUS_VENDA` do shared, com que o ERP compara a
+     versão de cada caixa (as três andam juntas). Sobe o número do meio, como nas decisões 79 e 84.
+     - **O que vai às lojas:** as decisões 96 a 116 (o portão da onda, os atalhos, os complementos, o preço digitado e o
+       `Ctrl+F6`, o F8, a gelada e o parcelado, o lote, a etiqueta e o peso digitado, a balança serial desligada, as
+       suspensas, o limite de valor e o painel do item, o logotipo no cupom, a consulta e a tabela de preços, o crachá, o
+       vendedor e o status da nuvem no F12). As notas curtas para o operador e o dono estão em
+       `docs/implantacao/notas-versao-pdv-0.14.0.md`, e o roteiro manual (testes no Windows, instalação, a venda do
+       balcão, o logotipo, o crachá, o desempenho de referência) em `docs/implantacao/roteiro-release-r3.md`.
+     - **O anúncio:** a API desta release anuncia `venda.finalizada: [1, 2]` (README da API › decisão 242). O 0.14.0 abre
+       as telas da onda e grava a v2 depois do primeiro handshake com ela; antes dele (o caixa atualizado que abre sem
+       internet) ou diante de uma API antiga, vende como o 0.13.0 (decisão 96). O caixa atualizado por cima faz o
+       handshake na abertura do programa; o **terminal recém-ativado** só o faz na abertura seguinte (a carga inicial e
+       o login não passam pelo `/sync/estado`), então o roteiro manda fechar e abrir o programa uma vez depois de ativar
+       um caixa novo (D144, item 3). O 0.13.0 instalado continua gravando a v1, que a nuvem aplica como antes.
+     - **A atualização do banco local do 0.13.0:** as migrações EF da release rodam juntas na primeira abertura
+       (`FaseTres`, `ComplementosVenda`, `GeladoParcelado`, `VendasSuspensas`, `LogotipoLoja`; o backup antes da migração
+       continua, PDV 32.5) e os cursores do `catalogo`, do `pessoas`, do `operacao` e do `configuracao` voltam a 0 **uma
+       vez** (decisão 99 e a `LogotipoLoja`, decisão 112): a primeira sincronização demora um pouco mais.
+     - **Ensaio na sessão** (`GenesisPDV.E2E.Tests`, contra o `servidor.ts` desta árvore): o `ReleaseR3E2ETests` ativa um
+       sexto caixa, faz o handshake da abertura, escolhe o vendedor (F7 com o caixa livre), passa a lata gelada (`Alt+G`)
+       no atacado (F8), a porção com o molho (o diálogo dos complementos), o iogurte com o lote da lista, o queijo com o
+       peso digitado e a etiqueta por valor do mesmo queijo, paga, e confere a v2 confirmada no outbox, o detalhe do ERP
+       (atacado, vendedor, lote, peso digitado, etiqueta, os valores de cada item), a baixa do molho vinculado e as
+       auditorias `tipo_preco_alterado` e `peso_digitado` na nuvem. O `SuspensaE2ETests` passa a suspender pelo
+       `Ctrl+Espaço` da tela (até o F3-B29 suspendia pelo repositório) e confere `venda_suspensa`/`venda_recuperada` na
+       nuvem. Os auxiliares `RoteiroE2E.EsperarOndaR3Async` (o handshake da abertura) e `EnviarAuditoriaAsync` (o lote
+       de auditoria já, como na desativação, em vez dos 5 min). O PDV instalado diante da API nova é a matriz
+       `apps/api/test/e2e-pdv/compatibilidade.sh pdv-v0.13.0` (o 0.13.0 é o mais antigo em uso: um só caixa ativo).
+     - **Instalador:** pelo caminho atual (decisões 93 e 94: o Inno Setup no Wine, job `pdv-instalador` do
+       `scripts/verificar-local.sh`, e o release `pdv-v0.14.0` criado pelo dono no site com a pasta do
+       `preparar-release-manual.sh 0.14.0`); o Velopack fica para o PR-22 (0.14.1). **Ordem:** a API do PR-21 em produção
+       (o vigia, D119) antes de o dono criar o release (D120). Rodada na sessão em 02/12/2026: o instalador do 0.14.0
+       gerado no Wine e conferido pelo `testar-instalador.sh` (a atualização por cima do 0.13.0 publicado, o exe 0.14.0
+       com o mesmo .NET embutido, o `pdv.db` mantido na reinstalação); o `preparar-release-manual.sh 0.14.0` recusou o
+       instalador gerado com a árvore suja, como deve (a pasta do release sai depois do merge, com a árvore limpa).
+     - **A `ApiFalsa` dos testes** continua anunciando só a v1 por padrão: os testes que precisam da onda a anunciam no
+       `estado_conexao` (`ComplementosTelasTests.AnunciarV2Async` e os das telas da onda), e o comportamento do 0.13.0 sem
+       o anúncio continua coberto.

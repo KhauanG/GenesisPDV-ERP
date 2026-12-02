@@ -482,12 +482,21 @@ public sealed partial class ShellViewModel(IServiceProvider servicos, ILogger<Sh
     }
 
     /// <summary>
-    /// Depois do login (PDV 7.2, 8.1; Fase 1C, C10a): sessão do mesmo operador → venda; de outro → diálogo da troca de
-    /// turno; sem sessão → abertura (ou a abertura automática com a chave desligada).
+    /// Depois do login (PDV 7.2, 8.1; Fase 1C, C10a): o modo utilitário (F3-B26); sessão do mesmo operador → venda; de outro
+    /// → diálogo da troca de turno; sem sessão → abertura (ou a abertura automática com a chave desligada).
     /// </summary>
     public async Task AposLoginAsync()
     {
         await Servico<SessaoTerminal>().CarregarConfiguracoesAsync(Servico<RepositorioConfiguracoes>());
+        // Modo utilitário (PDV 7.2; F3-B26): "Usa PDV como utilitário" sem pdv.venda.vender não abre caixa nem vende, só
+        // consulta. Só com o recurso da onda R3; sem ele, segue como no 0.13.0.
+        if (Servico<SessaoTerminal>().Operador is { } operador && UtilitarioViewModel.Entra(operador)
+            && await Servico<ServicoVenda>().RecursoDaOndaAsync())
+        {
+            PaginaAtual = new UtilitarioViewModel(this);
+            return;
+        }
+
         var r = await Servico<ServicoCaixa>().AposLoginAsync();
         switch (r.Situacao)
         {
@@ -537,6 +546,8 @@ public sealed partial class ShellViewModel(IServiceProvider servicos, ILogger<Sh
         await Servico<SessaoTerminal>().CarregarConfiguracoesAsync(Servico<RepositorioConfiguracoes>());
         await Servico<SessaoTerminal>().CarregarSessaoCaixaAsync(Servico<RepositorioCaixa>());
         await Servico<ServicoCaixa>().CarregarRegrasAsync();
+        // O logotipo do cupom antes de liberar vendas (SYNC 6.12; F3-B25): do cache, ou baixado esperando no máximo 3 s.
+        await Servico<ServicoVenda>().PrepararLogotipoAsync();
         var venda = new VendaViewModel(this);
         PaginaAtual = venda;
         await venda.CarregarAsync(mensagem);

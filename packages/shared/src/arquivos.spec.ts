@@ -41,6 +41,11 @@ describe('destinos', () => {
       expect(d.tipos).toEqual(['png', 'jpeg', 'webp']);
       expect(d.variantes).toContain('pdv_256');
     }
+    // A `cupom_mono` (F3-B25) só no logotipo da loja: é o único que vai ao cupom do caixa.
+    const comCupom = Object.entries(DESTINOS_ARQUIVO)
+      .filter(([, d]) => (d.variantes as readonly string[]).includes('cupom_mono'))
+      .map(([nome]) => nome);
+    expect(comCupom).toEqual(['loja_logotipo']);
     expect(DESTINOS_ARQUIVO.marca_logotipo.limiteBytes).toBe(1024 * 1024);
     expect(DESTINOS_ARQUIVO.loja_logotipo.limiteBytes).toBe(1024 * 1024);
     expect(DESTINOS_ARQUIVO.produto_foto.limiteBytes).toBe(2 * 1024 * 1024);

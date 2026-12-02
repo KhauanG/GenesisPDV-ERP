@@ -272,12 +272,13 @@ describe('tipo com duas versões (SYNC 17.5)', () => {
     ]);
     // O `/sync/estado` monta o `versoes_schema` pelo `versoesSchemaAceitas` do catálogo de verdade, que não tem o tipo
     // de teste: a regra do `anunciada: false` se confere na mesma função, com o catálogo do teste (a v2 aceita fica
-    // fora; a v1 que ela converte continua anunciada). No endpoint, a v1 dos tipos da 1C continua anunciada.
+    // fora; a v1 que ela converte continua anunciada). No endpoint, a v1 dos tipos da 1C continua anunciada, e o
+    // `venda.finalizada` v2 entra desde a release R3 (F3-B30).
     expect(versoesSchemaAceitas(catalogo)['teste.versionado']).toEqual([1]);
     expect(versoesSchemaAceitas(catalogo)['teste.ligado']).toEqual([1, 2]);
     const estado = await amb.http().get('/sync/estado').set(cabecalhos(token));
     expect(estado.status).toBe(200);
-    expect(estado.body.versoes_schema['venda.finalizada']).toContain(1);
+    expect(estado.body.versoes_schema['venda.finalizada']).toEqual([1, 2]);
     expect(estado.body.versoes_schema['vasilhame.movimentado']).toContain(1);
   });
 

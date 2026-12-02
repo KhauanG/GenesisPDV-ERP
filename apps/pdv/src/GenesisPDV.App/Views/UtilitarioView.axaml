@@ -1,0 +1,33 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:GenesisPDV.App.ViewModels"
+             xmlns:c="using:GenesisPDV.App.Comportamentos"
+             x:Class="GenesisPDV.App.Views.UtilitarioView"
+             x:DataType="vm:UtilitarioViewModel"
+             Classes="tela" Focusable="True" c:Foco.Inicial="True">
+  <!-- Modo utilitário (PDV 7.2; F3-B26): sem caixa, sem venda; as teclas das consultas vêm do mapa de atalhos (code-behind). -->
+  <UserControl.KeyBindings>
+    <KeyBinding Gesture="Escape" Command="{Binding SairCommand}" />
+  </UserControl.KeyBindings>
+  <Grid>
+    <Grid RowDefinitions="Auto,*">
+      <Border Grid.Row="0" Classes="barra" Padding="20,10">
+        <TextBlock Text="GenesisPDV · Modo utilitário" FontWeight="SemiBold" FontSize="16" />
+      </Border>
+      <Border Grid.Row="1" Classes="painel" Width="620" Padding="32" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <StackPanel Spacing="10">
+          <TextBlock x:Name="TituloUtilitario" Text="Modo utilitário" Classes="titulo" />
+          <TextBlock Text="{Binding Cabecalho}" FontWeight="SemiBold" TextWrapping="Wrap" />
+          <TextBlock Text="Este usuário usa o PDV como utilitário: consulta preços, sem abrir o caixa nem vender." Classes="secundario"
+                     TextWrapping="Wrap" />
+          <TextBlock x:Name="TextoErroUtilitario" Text="{Binding Erro}" Classes="erro" TextWrapping="Wrap"
+                     IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <TextBlock x:Name="TextoTeclasUtilitario" Text="{Binding LegendaConsultas, StringFormat='{}{0}   [Esc] Sair'}" Classes="tecla" TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
+    </Grid>
+    <Border Background="{DynamicResource PincelVeu}" IsVisible="{Binding Consulta, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <ContentControl Content="{Binding Consulta}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+    </Border>
+  </Grid>
+</UserControl>

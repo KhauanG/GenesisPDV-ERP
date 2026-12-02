@@ -635,7 +635,9 @@ Botões: **Imprimir teste** (cabeçalho da loja, acentos `ÁÉÍÓÚÇÃÕ`, QR,
 > é oferecido (nenhum dos três o tem em modo ESC/POS). QR: nativo (`GS ( k`, modelo 2, correção M) na Epson; imagem
 > (`GS v 0`) na Bematech (o `GS ( k` dela em modo ESC/POS só tem PDF417) e na Genérica. O documento da
 > `fila_impressao` fica num formato único (CP860) e é adaptado ao modelo **na hora de imprimir**. `imprime_logotipo`,
-> código de barras no teste e `vias_comprovante_tef` ficam para depois (sem logotipo nem TEF no piloto). As chaves
+> código de barras no teste e `vias_comprovante_tef` ficam para depois (sem logotipo nem TEF no piloto; o logotipo da
+> loja sai no cupom desde o F3-B25, 19.2, sempre que a loja tem um, e o adaptador reduz a imagem mais larga que o papel da
+> impressora de agora). As chaves
 > novas são `impressora.nome_spooler`, `impressora.ip` + `impressora.porta_rede` (9100) e `impressora.porta` (COM,
 > `/dev/ttyUSBx` ou o dispositivo). O dispositivo só vale no Linux e só dentro de `/dev` (`usb/lpN`, `lpN`, `ttyUSBN`,
 > `ttyACMN`, o link pelo destino): um arquivo comum (o `pdv.db`, um backup) é recusado ao salvar e de novo antes de abrir.
@@ -844,7 +846,9 @@ pendências, carga de tabelas).
 - O **código da empresa não é digitado**: o terminal já está vinculado à empresa (ADR-02/ADR-08). O cabeçalho mostra
   loja e caixa para o operador conferir.
 - Campo *Usuário* aceita o `login` ou o `codigo` numérico do usuário (cadastro Usuários › Dados Gerais: Login,
-  Código).
+  Código) e, a partir do PDV 0.14.0 com a API da onda R3, o **crachá** (Code128 `U` + código, 31.3; F3-B27): nessa
+  ordem, o login primeiro. Com o crachá lido (o leitor manda `U12` e o Enter) e o PIN vazio, o Enter leva o foco ao PIN
+  em vez de tentar entrar; o PIN continua obrigatório.
 - Campo *PIN* aceita a senha numérica do PDV (`senha_pdv_hash`, **6 a 8 dígitos**; 4–5 só com `pdv.permite_pin_curto`;
   definida no ERP; facilita digitação no teclado numérico). É a **única** credencial validada offline.
 - **Senha do ERP no caixa (opcional, só online)**: com `pdv.login_aceita_senha_erp = true` (padrão `false`) e com
@@ -1014,7 +1018,7 @@ Depois do login:
 | Barra de status (topo) | Sistema, loja, caixa, operador, vendedor da venda, indicador de conexão + contador de pendentes (seção 30.2), relógio | Alertas (certificado vencendo, sessão antiga, sangria necessária, contingência fiscal) aparecem como faixa colorida abaixo do topo |
 | Cabeçalho da venda | Número da venda, modo (Balcão/Comanda nº/Pedido nº/Delivery), tipo de preço, cliente/CPF | Vazio = "CAIXA LIVRE" em letras grandes |
 | Lista de itens | Sequência, código lido, descrição, quantidade com unidade, unitário, total; linhas de desconto/acréscimo do item; item cancelado riscado com quem/quando | Último item incluído fica selecionado e visível; setas ↑/↓ navegam; PgUp/PgDn paginam; `Home`/`End` |
-| Painel do item | Foto (se **Exibe foto do produto no PDV**), descrição, qtd × preço, origem do preço (ex.: "ATACADO a partir de 12"), estoque estimado (se **Exibe estoque na busca**), lote, alerta de vencimento | |
+| Painel do item | Foto (se **Exibe foto do produto no PDV**), descrição, qtd × preço, origem do preço (ex.: "ATACADO a partir de 12"), estoque estimado (se **Exibe estoque na busca**), lote, alerta de vencimento | No caixa desde o F3-B24 (0.14.0; README do PDV › decisão 111), só com o recurso da onda R3: a origem do preço (nenhuma no combo); o lote com ⚠ A VENCER (prazo de `pdv.aviso_vencimento_dias`) ou ⛔ VENCIDO; com **Exibe estoque na busca** (`pdv.exibe_estoque_busca`, terminal real) o estoque estimado da 29.1 ("Estoque est.: 29 UN") ou, na linha do combo, os **combos montáveis** (29.1); com `pdv.exibe_foto_produto` (D101), a foto do produto que tem foto (no combo, a do combo), do cache local (SYNC 6.12), e o placeholder "Foto indisponível" quando ela não está no cache sem internet, falhou ou não abre (nunca trava a venda); chave desligada ou produto sem foto, nada |
 | Totais | Itens (qtd de linhas não canceladas e soma das quantidades), subtotal, descontos, acréscimos, taxa de serviço/entrega, **TOTAL** em fonte grande | |
 | Campo de código | Entrada única de itens (seção 10.1); mostra o multiplicador pendente | Sempre com foco na tela de venda |
 | Rodapé de atalhos | Atalhos habilitados na ordem da tabela de atalhos (seção 28) | `F1` lista todos. Versão 0.9.1: **botões clicáveis** (padrão; `tela.barra_funcoes`, 6.8) |
@@ -2278,7 +2282,9 @@ foi pago e a linha `estorno_venda` subtrai uma vez (20.4, 21.2) — menos o lan�
 forma (21.2). A cobrança PIX devolvida fica com `valor_devolvido` e `devolvida_em` (a hora do cancelamento), como a nuvem
 grava. Sem o `venda.cancelada` anunciado pela nuvem (T13), ou com o `venda.finalizada` da venda descartado no ERP
 (`resultado.descartado`: a nuvem não tem a venda e recusaria o cancelamento para sempre), o cancelamento não é
-oferecido. `tef_*`, `pix_devolvido_api`, `pix_devolucao_pendente` e `vale_restituido` não são
+oferecido; nem com a venda **cancelada ou devolvida fora do caixa** (no ERP ou em outro caixa: a projeção
+`vendas_status_pdv`, SYNC 16.3; F3-B29, D143), conferida no preparo e de novo dentro da transação local (o cliente
+receberia duas vezes; a devolução parcial também impede). `tef_*`, `pix_devolvido_api`, `pix_devolucao_pendente` e `vale_restituido` não são
 oferecidos na 1C (TEF na Fase 6, PIX pela API na PDV-2, vale na Fase 3).
 
 ### 13.4 Critérios de aceite – cancelamentos
@@ -2386,15 +2392,25 @@ Fase **PDV-2** (na PDV-1 o vendedor é sempre o operador, se ele for **É Vended
 | **Atendente ao invés de Vendedor** | Todos os rótulos do PDV e dos cupons trocam "Vendedor" por "Atendente" (só texto; mesma regra e mesmo campo `vendedor_id`) |
 | Nenhuma ligada | `F7` define/troca o vendedor opcionalmente; padrão = operador se ele for **É Vendedor** |
 
-- Lista de vendedores = usuários ativos com **É Vendedor** e a loja nas lojas permitidas; busca por código ou nome.
-- Trocar o vendedor de uma venda em andamento: `F7` (sem permissão especial). Depois de finalizada: só no ERP.
-- Comissão: o PDV só envia `vendedor_id`; a nuvem calcula com **Comissão %** do usuário/produto (relatório de
-  Comissão do ERP).
+- Lista de vendedores = usuários ativos com **É Vendedor** e a loja nas lojas permitidas (o Master em todas); busca por
+  código (o exato primeiro) ou nome (sem acento).
+- Trocar o vendedor de uma venda em andamento: `F7` (sem permissão especial; `Ctrl+Del` tira, salvo com Força Escolha).
+  Com o caixa livre, o `F7` escolhe o vendedor da próxima venda (`Ctrl+N` esquece). Depois de finalizada: só no ERP
+  (Fase 5, D81).
+- Comissão: o PDV só envia `vendedor_id` (da venda, repetido em cada item); a nuvem calcula com **Comissão %** do
+  usuário/produto (relatório de Comissão do ERP).
+- **Fase 3 (F3-B28; D81: a loja não usa vendedor, então as chaves ficam desligadas; os pontos em aberto na D142):** tudo
+  atrás do recurso da onda R3 (sem ele, o `F7` bipa e a venda sobe sem vendedor, como o 0.13.0). O `F7` só aparece com ao
+  menos um vendedor na loja (sem nenhum, fica fora da barra e o F1 o lista em "Desligadas na loja"). Com Força Escolha, o
+  primeiro item sempre espera a escolha (o operador vendedor vem marcado), o `Esc` descarta o item e o vendedor não sai
+  da venda; sem nenhuma chave, a venda começa com o operador quando ele é vendedor. O cabeçalho da venda mostra
+  "VENDEDOR: JOÃO" (ou "ATENDENTE: …") e o cupom, a linha "Vendedor: JOÃO" depois do caixa e do operador.
 
 Critérios de aceite:
-- [ ] Com Força Escolha ligada, o primeiro item bipado abre a escolha e é incluído após escolher.
-- [ ] Com Atendente ao invés de Vendedor, o cupom mostra "Atendente: JOÃO".
-- [ ] Usuário sem "É Vendedor" não aparece na lista.
+- [x] Com Força Escolha ligada, o primeiro item bipado abre a escolha e é incluído após escolher (F3-B28,
+  `VendedorTelasTests`).
+- [x] Com Atendente ao invés de Vendedor, o cupom mostra "Atendente: JOÃO" (F3-B28).
+- [x] Usuário sem "É Vendedor" não aparece na lista (F3-B28; também o de outra loja).
 
 ---
 ## 16. Pagamento
@@ -3180,6 +3196,17 @@ R$ 0,00 Municipal - Fonte: IBPT/empresometro 26.1.A
            GenesisPDV v1.4.2
 ```
 
+**[LOGO]** (Fase 3, F3-B25; sincronizacao.md 6.12; README do PDV › decisão 112; D139): o logotipo da loja (ERP › Lojas ›
+Anexos), na variante `cupom_mono` (preto e branco, 1 bit por ponto), centralizado acima do nome da loja por imagem raster
+`GS v 0`; com até 576 pontos de largura no papel de 80 mm e reduzido na proporção aos 384 pontos do de 58 mm (e aos 512
+e 360 da TM-T88). O caixa o baixa ao abrir a tela da venda (antes de liberar vendas; espera no máximo 3 s, nunca
+bloqueia) e o guarda no cache de imagens; o cupom só o lê do disco, então sai com o logotipo também offline depois do
+primeiro download. Sem logotipo na loja, sem ele no cache ou com o arquivo que não abre, o cupom sai sem a linha, igual ao
+de antes. O cupom gravado na fila de impressão leva só a referência ao logotipo (o sha256), como o QR, e a imagem entra
+na hora de imprimir, na largura do papel da impressora de agora: a fila não cresce com o raster de cada cupom. Só no
+comprovante da venda (a reimpressão repete o original); o logotipo da empresa no lugar do da loja e a
+chave local `impressora.imprime_logotipo` (6.2) ficam para depois: o logotipo sai sempre que a loja tem um.
+
 Itens cancelados não aparecem (configurável `pdv.imprime_itens_cancelados`, padrão `false`). Preço de atacado, faixa
 ou mix aparece abaixo do item ("ATACADO 12+ (varejo 3,49)", "MIX LATAS 350ML 12+") e a economia depois do total (11.3.1);
 casco cobrado é uma linha própria e os cascos devolvidos saem como linha informativa (10.12); o combo (kit) sai como
@@ -3359,7 +3386,7 @@ sai da gaveta por uma forma **não dinheiro** com Permite Troco (ex.: vale-alime
 | Pendência | Tratamento |
 |---|---|
 | Venda em andamento | Bloqueia: "Finalize ou cancele a venda atual" |
-| Vendas suspensas | Bloqueia: listar e retomar/cancelar |
+| Vendas suspensas | Bloqueia: listar e retomar/cancelar (D98 = F3-Q28 (A); F3-B23: o `F11 › 3` abre a lista com o motivo) |
 | Transação TEF pendente | Bloqueia até resolver |
 | Comandas abertas | Avisa (comandas pertencem à loja, não ao turno) |
 | NFC-e em contingência não transmitida | Avisa com a quantidade e o prazo |
@@ -3545,6 +3572,15 @@ chegam com as fases delas.
 > `Ctrl+R` 2ª via (sem `pdv.documento.reimprimir`, o supervisor libera na hora). **Venda de caixa fechado não se
 > cancela no PDV** (D23); a paga do caixa aberto, pelo `Ctrl+Del`, vai ao F12 da venda (o cancelamento de sempre).
 
+**Status da nuvem (Fase 3, F3-B29; SYNC 16.3; README do PDV › decisão 116; D143):** o F12 e a aba Vendas da Central leem
+a venda local junto com a projeção `vendas_status_pdv` (o que mudou fora do caixa). A linha da venda paga que o ERP
+cancelou mostra **"CANCELADA NO ERP"** (ou "CANCELADA FORA DO CAIXA", se a origem não for o ERP) e a devolvida
+**"DEVOLUÇÃO NO ERP"** ou "DEVOLUÇÃO PARCIAL NO ERP"; o detalhe (`Enter`) leva o selo no título e diz quando o ERP
+cancelou e que a devolução ao cliente foi feita lá (nada sai desta gaveta). O `Ctrl+Del` (e o `F11 › 5`, que pula essas
+vendas) não cancela a cancelada nem a devolvida fora do caixa; a cancelada no ERP também não se reimprime (`Ctrl+R`,
+`F11 › 4`) e, na Central, sai do filtro "Pagas" (e da soma) e entra no "Canceladas". A venda local nunca é regravada, e o
+cancelamento feito aqui nunca volta atrás por uma linha da projeção mais velha que ele.
+
 ### 22.2 Reimpressão — Fase PDV-1
 
 - Reimprime o mesmo conteúdo do original com a marca "**2ª VIA – REIMPRESSÃO** dd/mm hh:mm" (o DANFE NFC-e pode ser
@@ -3575,12 +3611,34 @@ chegam com as fases delas.
 - Suspensas há mais de 24 h aparecem destacadas; não podem passar para outra sessão de caixa sem confirmação
   (a venda é transferida para a sessão atual ao ser recuperada).
 
+**Como o caixa aplica (Fase 3, F3-B23; README do PDV › decisão 110), a partir do PDV 0.14.0:** suspender (o `Ctrl+Espaço` e o
+"Suspender (S)" do `Ctrl+N`, 28.3) só com o recurso da onda R3; recusado com pagamento em cartão ou PIX lançado (aprovado
+ou pendente), sem item ativo e no limite (29.3: nulo, o padrão, sem limite; 0 = não deixa suspender; contado na
+transação). O dinheiro e o vale de papel lançados ficam na venda. A suspensa sai da tela e o caixa fica livre; a auditoria
+`venda_suspensa` sobe no lote com o recurso. `Ctrl+Shift+Espaço` abre a lista (da mais antiga à mais nova; a de mais de
+24 h em destaque, a de outra sessão e a com pagamento marcadas): **Enter recupera**, **Del recupera e abre o
+cancelamento** da venda inteira (o do `Shift+F4`), Esc fecha. O F12 mostra as suspensas no topo (Enter recupera,
+`Ctrl+Del` cancela). Recuperar: com o caixa livre e a sessão aberta; a venda volta **com os preços de quando foi
+suspensa** (D99 = F3-Q29 (A)), em andamento (o operador vai de novo ao `F10`), **passa a ser de quem recupera** e, a de
+outra sessão, da sessão atual depois da confirmação (S/N) — só sem pagamento lançado (o valor está na gaveta da outra
+sessão: o Del da lista, ou o `Ctrl+Del` do F12, a cancela direto, sem voltar à tela, com o motivo e o supervisor do
+`Shift+F4` e sem o `venda.cancelada`, como a venda fora da sessão aberta). Recuperar **não depende do recurso** da onda (a suspensa bloqueia o fechamento, 21.2):
+sem ele, o `Ctrl+Shift+Espaço` fica na barra enquanto houver suspensa. As suspensas saem do **saldo estimado** (29.1) na
+inclusão e na coluna da pesquisa `F2`. A desativação (SYNC 3.8) não espera por elas (só a venda da tela) e a tela avisa
+que a suspensa não sobe; a confirmação da restauração do backup (32.5) avisa que as suspensas do banco em uso ficam só no
+`antes-restauracao` e que as do backup voltam. Os pontos que esta seção não fixava estão na D137 (padrão até a
+confirmação do dono).
+
 ### 22.4 Critérios de aceite – gestão de vendas e reimpressão
 
 - [ ] A gestão de vendas lista as vendas da sessão atual offline, com filtros por número, cliente e status.
 - [ ] A reimpressão sai com a marca "2ª VIA – REIMPRESSÃO" e gera registro de auditoria.
-- [ ] Ao atingir o Limite Venda em Aberto, uma nova suspensão é recusada.
-- [ ] Venda suspensa sobrevive a reinício do aplicativo.
+- [x] Ao atingir o Limite Venda em Aberto, uma nova suspensão é recusada (F3-B23: `SuspensaoDadosTests`,
+  `SuspensaoTelasTests`; no caixa de verdade, com a R3).
+- [x] Venda suspensa sobrevive a reinício do aplicativo (F3-B23: `SuspensaoDadosTests`, também sobre o banco de antes da
+  migração `VendasSuspensas`).
+- [x] A venda cancelada ou devolvida no ERP aparece assim no F12 e não é oferecida para cancelar (F3-B29:
+  `StatusNuvemVendasTelasTests`, `CancelamentoFinalizadaDadosTests`; no caixa de verdade, com a R3).
 
 ---
 
@@ -3820,6 +3878,21 @@ atual.
 `Ctrl+P` (ação **Tabela de preços**). Lista filtrável (categoria, marca, texto) com todas as colunas de preço da loja;
 imprime a lista filtrada (para o balcão). Somente leitura.
 
+> **Implementado no F3-B26** (Fase 3; README do PDV › decisão 113; D100, D101 e os pontos em aberto na D140), só com o
+> recurso da onda R3 (sem ele, as teclas bipam). **Consulta (`Ctrl+L`)**: a mesma resolução do código da venda (10.2,
+> inclusive a etiqueta de balança pelo PLU, passo 3); o varejo (ou o preço da embalagem lida) em destaque, o preço da
+> loja, o `preco_promocional` do cadastro com a vigência no fuso da loja, o atacado com a quantidade mínima, as faixas
+> que valem na loja (os trechos em que a venda aplica cada uma: a da loja sobre a geral só nas quantidades que ela cobre;
+> só com "Usa produto preço volume"), o mix, as embalagens, o estoque estimado (com **Exibe estoque na busca**, o mesmo da pesquisa F2), a foto (com
+> `pdv.exibe_foto_produto`), a localização, a categoria e a marca; o aviso quando a venda recusa o código (o inativo e o
+> pai "Com variações" com variação ativa, D44); o campo esvazia a cada consulta e o Enter vazio sai. A
+> promoção do motor (`promocoes`) entra no F3-B36. **Tabela (`Ctrl+P`)**: os produtos ativos e vendáveis da loja por nome
+> (fora o pai "Com variações" com variação ativa enquanto o caixa o recusa, D140),
+> com o texto pela FTS5 da pesquisa F2 (Enter), a categoria com as filhas e a marca; o `Ctrl+P` dentro dela imprime só a
+> lista da tela na impressora do caixa, pela fila, com a confirmação (outro `Ctrl+P`) acima de 200 produtos, em 48 colunas
+> no 80 mm, com o mesmo texto das colunas da tela. As duas valem também na **abertura do caixa** (sem caixa aberto) e no
+> **modo utilitário** (7.2: uma tela própria, só com as consultas por enquanto).
+
 ### 27.3 Produtos vencidos — Fase PDV-2
 
 `Alt+V` (ação **Produtos vencidos**). Lista de `produtos_lotes` do estoque da loja (com saldo de `saldos_lote`): lote,
@@ -3834,8 +3907,13 @@ venda (âmbar, ou vermelho no vencido).
 
 ### 27.4 Critérios de aceite – consultas
 
-- [ ] A consulta de preço funciona sem caixa aberto e no modo utilitário, e não altera a venda em andamento.
-- [ ] A consulta mostra o preço de atacado com a quantidade mínima e as faixas de preço por quantidade da loja.
+- [x] A consulta de preço funciona sem caixa aberto e no modo utilitário, e não altera a venda em andamento (F3-B26,
+  `ConsultaPrecoTelasTests`).
+- [x] A consulta mostra o preço de atacado com a quantidade mínima e as faixas de preço por quantidade da loja (F3-B26,
+  `ConsultaPrecoTelasTests`, `ConsultaPrecosTests`).
+- [x] A tabela de preços impressa confere com a tela (só a lista filtrada, 48 colunas; F3-B26, `ConsultaPrecoTelasTests`);
+  50 mil produtos em menos de 300 ms como medida de referência (`ConsultasPrecoLocalTests`; repetida no caixa da Treino
+  no roteiro da R3).
 - [x] Produtos vencidos lista os lotes vencidos e os que vencem dentro do prazo de Aviso de vencimento (F3-B20,
   `LoteTelasTests`).
 
@@ -3944,7 +4022,9 @@ e o `8` chegaram na implantação I4; o `8` abre a Central do PDV desde o bloco 
   aberto, as teclas da venda (exceto bloquear e sincronizar) ficam com o diálogo; no campo de código, `Ctrl+A/C/V/X/Z/Y`
   de uma ação sem efeito continuam editando o texto. O `Ctrl+Alt+C` do login é fixo. **Nova venda** com o caixa livre
   limpa o troco e o cupom na tela, o multiplicador e o código digitado (o vendedor e o tipo de preço entram com os blocos
-  deles); com itens, "Cancelar (C) / Voltar (Esc)" (o "Suspender (S)" com o F3-B23), e o C é o cancelamento do Shift+F4.
+  deles); com itens, "Suspender (S) / Cancelar (C) / Voltar (Esc)" (o S com o recurso da onda R3, F3-B23, 22.3), e o C é o
+cancelamento do Shift+F4. O `Ctrl+Espaço` e o `Ctrl+Shift+Espaço` (ordens 30 e 31) entram na barra com o recurso; no
+padrão da nuvem, tiram dela o `Ctrl+Alt+B` e o `Ctrl+Alt+S`, que seguem na tecla, no F1, no `F11 › 7` e no ⇅ da barra.
 
 ### 28.4 Critérios de aceite – atalhos
 
@@ -3994,7 +4074,8 @@ saldo_estimado = saldos_estoque.quantidade (baixado, com versao V)
   - Serviço avulso e produtos sem controle de estoque nunca bloqueiam.
   - Offline: o saldo pode estar defasado; com `pdv.bloqueio_estoque_offline` (nuvem, padrão **desligado**) o bloqueio vale
     também offline; desligado, offline vira só aviso (evita parar a loja por saldo velho).
-- **Exibe estoque na busca**: coluna de estoque estimado na pesquisa (F2), na consulta de preço e no painel do item.
+- **Exibe estoque na busca**: coluna de estoque estimado na pesquisa (F2), na consulta de preço e no painel do item (no
+  painel desde o F3-B24, com os combos montáveis na linha do combo; a mesma conta da inclusão, com as suspensas).
 
 ### 29.2 Estoque mínimo
 
@@ -4005,8 +4086,8 @@ relatórios/alertas de reposição.
 
 | Limite | Origem | Regra no PDV | Fase |
 |---|---|---|---|
-| **Limite de Valor de Vendas PDV** | Parâmetros | Valor máximo do **total de uma venda**. Acima → ao concluir, exige liberação `pdv.venda.exceder_limite_valor`. 0/vazio = sem limite | PDV-2 |
-| **Limite Venda em Aberto** | Parâmetros | Quantidade máxima de vendas **suspensas/em aberto** simultâneas neste terminal (seção 22.3). Ao atingir: "Limite de vendas em aberto (3) atingido — recupere ou cancele uma" | PDV-2 |
+| **Limite de Valor de Vendas PDV** | Parâmetros | Valor máximo do **total de uma venda** (depois dos descontos, inclusive o dos cascos, e dos acréscimos; igual passa). Acima → ao concluir (`F10`), exige liberação `pdv.venda.exceder_limite_valor`: o operador com a permissão segue sem PIN (auditoria `limite_valor_liberado`); sem ela, o supervisor libera (linha `limite_valor` da venda toda). A liberação vale até o total liberado; o aumento acima dele (item novo, preço parcelado antes da maquininha) pede de novo. Chave `pdv.limite_valor_venda` (D15): 0/vazio = sem limite; no caixa desde o F3-B24 (0.14.0), só com o recurso da onda R3 | PDV-2 |
+| **Limite Venda em Aberto** | Parâmetros | Quantidade máxima de vendas **suspensas/em aberto** simultâneas neste terminal (seção 22.3). Ao atingir: "Limite de vendas em aberto (3) atingido — recupere ou cancele uma". Chave `pdv.limite_venda_em_aberto` (D15): nulo = sem limite (padrão), 0 = não deixa suspender; no caixa desde o F3-B23 (0.14.0) | PDV-2 |
 | **Valor limite para bloquear PDV e fazer sangria** | Parâmetros | Seção 20.4 | PDV-1 |
 | **Limite de Desconto %** | Usuário | Seção 12.3 | PDV-1 |
 | **Limite de Compras** | Pessoa | Crediário / crédito funcionário (seções 16.8, 16.9) | PDV-2 |
@@ -4022,7 +4103,8 @@ relatórios/alertas de reposição.
 - [ ] Com Bloqueia venda sem estoque ligada, saldo 2 e venda de 3 exige supervisor (online).
 - [ ] Duas vendas offline de 1 unidade baixam o saldo estimado local de 5 para 3 antes de sincronizar.
 - [ ] Após o push e o pull, o saldo estimado coincide com o saldo da nuvem.
-- [ ] Venda acima do Limite de Valor de Vendas PDV exige liberação ao concluir.
+- [x] Venda acima do Limite de Valor de Vendas PDV exige liberação ao concluir (F3-B24: `LimiteValorTests`,
+  `LimiteValorTelasTests`; igual ao limite passa, um centavo acima pede).
 
 ---
 
@@ -4368,7 +4450,13 @@ sequenceDiagram
   fica na auditoria `liberacao` com o `autorizado_por_id` (no desconto, também em `liberacoes` da venda,
   sincronizacao.md 9.7).
 - O supervisor não pode ser o próprio operador (se o operador tivesse a permissão, não pediria).
-- Cartão de supervisor (crachá com código de barras do usuário + PIN) é aceito no campo login (PDV-2).
+- **Crachá do supervisor** (Fase 3, F3-B27; D141; README do PDV › decisão 114): o Code128 com o prefixo `U` e o código
+  do usuário (`U12`; o `u` minúsculo vale), impresso pelo ERP (Usuários › "Imprimir crachá", A4 pelo navegador, ERP
+  11) ou pela térmica do caixa (Central › Impressora e gaveta › F10, o crachá de quem está na Central). É aceito no
+  campo Usuário do login e de toda liberação (o login vem antes: um login igual ao texto do crachá vence, e o ERP avisa
+  ao imprimir), leva o foco ao PIN e é **recusado no campo de código da venda** ("Crachá não vende…"). O crachá só
+  identifica: o **PIN continua obrigatório**, com o mesmo bloqueio de 5 erros (perder o crachá não basta). Só com o
+  recurso da onda R3 (até a R3, o caixa trata "U12" como um login que não existe).
 
 ---
 ## 32. Auditoria, erros, recuperação, backup, atualização, hardware, UX e acessibilidade
@@ -4494,7 +4582,9 @@ supervisor"), nunca código técnico sozinho (o código fica no log).
   4. Venda com `status = finalizada` e documento fiscal `pendente`/`transmitindo` → consulta pela chave e conclui.
   5. Venda `em_andamento`/`em_pagamento` → reabre na tela com faixa azul "Venda recuperada após interrupção",
      exatamente como estava (itens, descontos, pagamentos não eletrônicos lançados). O operador continua ou cancela.
-- Se outro operador logar, a venda recuperada fica **suspensa** (não se perde) e aparece na gestão de vendas.
+- Se outro operador logar, a venda recuperada fica **suspensa** (não se perde) e aparece na gestão de vendas. A partir
+  do PDV 0.14.0 (F3-B23, com o recurso da onda R3): fora do limite de vendas em aberto, com a auditoria `venda_suspensa`
+  e o aviso na tela; a que não se suspende (pagamento eletrônico lançado, nenhum item ativo) reabre como antes.
 
 ### 32.4 Desempenho (metas)
 

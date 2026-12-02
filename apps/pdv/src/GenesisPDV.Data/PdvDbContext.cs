@@ -51,6 +51,7 @@ public class PdvDbContext(DbContextOptions<PdvDbContext> options) : DbContext(op
     public DbSet<LiberacaoVendaLocal> LiberacoesVenda => Set<LiberacaoVendaLocal>();
     public DbSet<CascoDescontadoVendaLocal> CascosDescontadosVenda => Set<CascoDescontadoVendaLocal>();
     public DbSet<ItemVendaGeladoLocal> ItensVendaGelados => Set<ItemVendaGeladoLocal>();
+    public DbSet<VendaSuspensaLocal> VendasSuspensas => Set<VendaSuspensaLocal>();
     public DbSet<BloqueioSenhaLocal> BloqueiosSenhaLocal => Set<BloqueioSenhaLocal>();
     public DbSet<ComandoRecebido> ComandosRecebidos => Set<ComandoRecebido>();
     public DbSet<UsuarioRegistro> Usuarios => Set<UsuarioRegistro>();
@@ -339,6 +340,14 @@ public class PdvDbContext(DbContextOptions<PdvDbContext> options) : DbContext(op
                 .HasConstraintName("fk_itens_venda_gelados_venda_id").OnDelete(DeleteBehavior.Cascade);
             e.HasOne<ItemVendaRegistro>().WithMany().HasForeignKey(x => x.ItemVendaId)
                 .HasConstraintName("fk_itens_venda_gelados_item_venda_id").OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<VendaSuspensaLocal>(e =>
+        {
+            e.ToTable("vendas_suspensas_locais");
+            e.HasKey(x => x.VendaId);
+            e.HasOne<VendaRegistro>().WithMany().HasForeignKey(x => x.VendaId)
+                .HasConstraintName("fk_vendas_suspensas_locais_venda_id").OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<BloqueioSenhaLocal>(e =>

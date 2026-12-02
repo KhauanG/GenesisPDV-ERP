@@ -35,6 +35,7 @@ let loja: string;
 let lojaTreino: string;
 let tokenAdmin: string;
 let tokenVendedor: string;
+let vendedor: string;
 let operador: string;
 let dinheiro: string;
 let credito: string;
@@ -324,7 +325,9 @@ beforeAll(async () => {
   [dinheiro, credito, pix] = await Promise.all([forma('dinheiro'), forma('cartao_credito'), forma('pix')]);
   const unidades = (await get('/api/referencias/unidades')).body as Array<{ id: string; sigla: string }>;
   un = unidades.find((u) => u.sigla === 'UN')!.id;
-  await criarUsuario(emp.nomeBanco, { login: 'vendedor1', perfil: 'vendedor', lojas: [loja] });
+  vendedor = await criarUsuario(emp.nomeBanco, { login: 'vendedor1', perfil: 'vendedor', lojas: [loja] });
+  // F3-B28: "É vendedor", para o caixa poder escolhê-lo (a venda v3 sai com ele).
+  await consultar(emp.nomeBanco, 'update usuarios set vendedor = true where id = $1', [vendedor]);
   tokenVendedor = await amb.entrar(emp.codigo, 'vendedor1', SENHA_TESTE);
 }, 120_000);
 
@@ -403,7 +406,11 @@ describe('turno aplicado pelas fixtures do C4', () => {
     p1.ids['01a18788-f3a1-7c5e-8d24-6b7a8c9d0e12'] = v2.pagamentos_venda[1]!.id;
     p1.ids['01a18789-2b4c-7d6e-9f80-a1b2c3d4e5f6'] = v2.pagamentos_venda[2]!.id;
     await aplicar(p1, 'venda.cancelada', daFixture(p1, 'venda.cancelada.finalizada.payload.json', agora()));
-    v3 = venda(p1, produto, 2, { pagamentos: [{ forma: pix, tipo: 'pix', valor: '10.00' }], dia: hoje });
+    v3 = venda(p1, produto, 2, {
+      pagamentos: [{ forma: pix, tipo: 'pix', valor: '10.00' }],
+      dia: hoje,
+      extra: { vendedor_id: vendedor },
+    });
     await aplicar(p1, 'venda.finalizada', v3);
 
     const fechado = daFixture<{
@@ -476,6 +483,19 @@ describe('turno aplicado pelas fixtures do C4', () => {
       expect(await ids({ numeroCaixa: p1.numero, dataInicial: hoje })).toEqual([v3.vendas.id]);
       expect(await ids({ tipo: 'venda' })).toEqual([]);
       expect((await ids({ tipo: 'pdv', operadorId: operador })).length).toBe(3);
+      // F3-B28: o vendedor da venda (coluna e filtro).
+      expect(await ids({ vendedorId: vendedor, dataInicial: hoje })).toEqual([v3.vendas.id]);
+      expect(await ids({ vendedorId: operador })).toEqual([]);
+      const [comVendedor] = (await getOk('/api/vendas', { vendedorId: vendedor, dataInicial: hoje })).itens;
+      expect(comVendedor).toMatchObject({ vendedorNome: 'VENDEDOR1' });
+      expect(await getOk(`/api/vendas/${v3.vendas.id}`)).toMatchObject({
+        vendedorId: vendedor,
+        vendedorNome: 'VENDEDOR1',
+      });
+      expect(await getOk(`/api/vendas/${v1.vendas.id}`)).toMatchObject({
+        vendedorId: null,
+        vendedorNome: null,
+      });
       expect(await ids({ devolucao: 'parcial' })).toEqual([]);
       const ordem = await get('/api/vendas', { ordenar: 'lucro:asc' });
       expect(ordem.status).toBe(422);

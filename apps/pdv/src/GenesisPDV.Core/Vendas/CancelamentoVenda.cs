@@ -119,3 +119,68 @@ public sealed record CancelamentoFinalizada(
     /// <summary>Quanto sai da gaveta (as linhas na forma Dinheiro).</summary>
     public decimal SaiDaGaveta => Estornos.Where(e => EstornoPagamento.SaiDaGaveta(e.Estorno)).Sum(e => e.Valor);
 }
+
+/// <summary>
+/// O estado da venda deste caixa alterado <b>fora dele</b>, como a nuvem o devolve na projeção <c>vendas_status_pdv</c>
+/// (SYNC 16.3; MD 3.11.9; F3-B29): o cancelamento pelo ERP (F3-B11), a devolução registrada no ERP (F3-B59) ou em outro
+/// caixa (F3-B43). O caixa nunca regrava a própria <c>vendas</c> com esses valores (a tabela de movimento continua
+/// imutável localmente): a Gestão de vendas (F12), a aba Vendas da Central e o cancelamento leem a venda local junto com
+/// esta linha. O que a projeção <b>acrescenta</b> prevalece (a venda paga cancelada no ERP passa a ser cancelada); o
+/// cancelamento local nunca volta atrás por uma linha mais velha que ele (o <c>venda.cancelada</c> do caixa ainda não
+/// chegou à nuvem e a linha ainda diz <c>finalizada</c>). O <c>status_fiscal</c> fica de fora até a fase fiscal (3F).
+/// </summary>
+/// <param name="Status">A cópia de <c>vendas.status</c> na nuvem (<c>finalizada</c>, <c>cancelada</c>…).</param>
+/// <param name="Devolucao">A cópia de <c>vendas.devolucao</c>: <c>nenhuma</c>, <c>parcial</c> ou <c>total</c>.</param>
+/// <param name="CanceladaEm">Quando a nuvem cancelou a venda (nulo sem cancelamento).</param>
+/// <param name="CancelamentoOrigem"><c>erp</c> ou <c>pdv</c> (nulo sem cancelamento).</param>
+public sealed record StatusNuvemVenda(string Status, string Devolucao, DateTimeOffset? CanceladaEm, string? CancelamentoOrigem)
+{
+    /// <summary>Os valores de <c>vendas.devolucao</c> (<c>DEVOLUCOES_VENDA</c> da API).</summary>
+    public const string SemDevolucao = "nenhuma";
+
+    public const string DevolucaoParcial = "parcial";
+
+    public const string DevolucaoTotal = "total";
+
+    /// <summary>A origem do cancelamento pelo ERP (<c>ORIGENS_CANCELAMENTO_VENDA</c>).</summary>
+    public const string OrigemErp = "erp";
+
+    /// <summary>A nuvem tem a venda cancelada.</summary>
+    public bool Cancelada => Status == StatusVenda.Cancelada;
+
+    /// <summary>A nuvem registrou devolução (parcial ou total) da venda.</summary>
+    public bool Devolvida => Devolucao is DevolucaoParcial or DevolucaoTotal;
+
+    /// <summary>
+    /// O selo da linha no F12 e na aba Vendas ("Cancelada no ERP" ou "Devolução no ERP", como o plano pede); nulo quando a
+    /// projeção não muda nada para o caixa (a linha só do status fiscal, que a 3F mostra). A devolução de outro caixa
+    /// (F3-B43) usa o mesmo selo da do ERP: a projeção não guarda a origem da devolução, e para o operador o efeito é o
+    /// mesmo (a venda não se cancela mais aqui).
+    /// </summary>
+    public string? Selo => Cancelada
+        ? CancelamentoOrigem == OrigemErp ? "CANCELADA NO ERP" : "CANCELADA FORA DO CAIXA"
+        : Devolucao switch
+        {
+            DevolucaoTotal => "DEVOLUÇÃO NO ERP",
+            DevolucaoParcial => "DEVOLUÇÃO PARCIAL NO ERP",
+            _ => null,
+        };
+
+    /// <summary>
+    /// A mensagem da recusa do cancelamento no caixa (PDV 13.3; SYNC 16.3): a venda cancelada ou devolvida fora dele não
+    /// se cancela de novo (o cliente receberia o dinheiro duas vezes). Nula quando a projeção não impede o cancelamento.
+    /// </summary>
+    public string? MotivoRecusaCancelamento(string numeroExibicao)
+    {
+        if (Cancelada)
+        {
+            return CancelamentoOrigem == OrigemErp
+                ? $"A venda {numeroExibicao} já foi cancelada no ERP: não se cancela de novo no caixa."
+                : $"A venda {numeroExibicao} já foi cancelada fora deste caixa: não se cancela de novo aqui.";
+        }
+
+        return Devolvida
+            ? $"A venda {numeroExibicao} teve devolução registrada no ERP: não se cancela mais no caixa (o que falta devolver, pelo ERP)."
+            : null;
+    }
+}

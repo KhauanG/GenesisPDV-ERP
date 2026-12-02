@@ -10,7 +10,9 @@
     "01a1905a-929a-7c7b-924d-89641d10a751",
     "01a1905a-929c-7e8d-b7a7-798ac1cea68a",
     "01a1905a-929e-7a40-9d0b-3c71f5a2e0c4",
-    "01a1905a-92a0-7b51-8e1c-4d82a6b3f1d5"
+    "01a1905a-92a0-7b51-8e1c-4d82a6b3f1d5",
+    "01a1905a-92a2-7c62-9f2d-5e93b7c4a2e6",
+    "01a1905a-92a4-7d73-a03e-6fa4c8d5b3f7"
   ],
   "produto": { "id": "01a1905a-9421-70f9-bc9e-44187ac5dab2", "ean": "7891149103102", "preco": "4.99" },
   "catalogo": {
@@ -23,6 +25,18 @@
       "01a1905a-9436-7066-8fb3-7256d183afc6",
       "01a1905a-9438-7177-a0c4-8367e294b0d7"
     ]
+  },
+  "r3": {
+    "lata": { "id": "01a1905a-9440-7288-b1d5-9478f3a5c1e8", "ean": "7891991030007" },
+    "porcao": { "id": "01a1905a-9441-7399-82e6-a589046d2f19", "ean": "7891991030014" },
+    "molho": { "id": "01a1905a-9442-74aa-93f7-b69a157e302a" },
+    "iogurte": { "id": "01a1905a-9443-75bb-a408-c7ab268f413b", "ean": "7891991030021", "lote": "L-E2E-R3" },
+    "queijo": {
+      "id": "01a1905a-9444-76cc-b519-d8bc379a524c",
+      "ean": "7891991030038",
+      "etiqueta": "2001230015909"
+    },
+    "vendedor": { "id": "01a1905a-9445-77dd-862a-e9cd48ab635d", "nome": "JOAO VENDEDOR R3" }
   },
   "bancoControle": "genesis_e2epdv_x_ctl",
   "nomeBanco": "genesis_emp_600001"

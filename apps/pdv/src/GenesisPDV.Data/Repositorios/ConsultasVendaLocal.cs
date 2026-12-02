@@ -10,6 +10,8 @@ namespace GenesisPDV.Data.Repositorios;
 
 /// <summary>Cabeçalho do comprovante (PDV 19.2) e recebedor do PIX estático (16.7), dos espelhos <c>lojas</c> e <c>empresa</c>.</summary>
 /// <param name="Endereco">"Rua X, 123 - Centro - Curitiba/PR", montado da loja.</param>
+/// <param name="LogotipoUrl">O <c>logotipo_url</c> do espelho (a <c>cupom_mono</c>, F3-B25), nulo sem logotipo.</param>
+/// <param name="LogotipoSha256">O <c>logotipo_sha256</c> do espelho, a chave do cache local de imagens.</param>
 public sealed record DadosLojaVenda(
     string NomeLoja,
     string RazaoSocial,
@@ -20,7 +22,9 @@ public sealed record DadosLojaVenda(
     string? FraseRodape,
     string? ChavePix,
     string? PixNomeRecebedor,
-    string? PixCidadeRecebedor);
+    string? PixCidadeRecebedor,
+    string? LogotipoUrl = null,
+    string? LogotipoSha256 = null);
 
 /// <summary>Cliente do espelho <c>pessoas</c> para o F5 (PDV 14.2): só os relevantes para a loja descem (D19).</summary>
 public sealed record ClienteLocal(Guid Id, int Codigo, string Nome, string? Apelido, string? CpfCnpj, bool Ativa);
@@ -42,6 +46,10 @@ public sealed record SituacaoOffline(DateTimeOffset? MaiorHoraVista, DateTimeOff
 /// Cancelada depois do fechamento do caixa dela (<c>cancelada_em &gt; fechada_em</c>, plano 4.3). Nenhum caminho do PDV
 /// faz isso (D23 mantida); o selo só aparece se o dado chegar assim.
 /// </param>
+/// <param name="Nuvem">
+/// O estado da venda alterado fora deste caixa (a projeção <c>vendas_status_pdv</c>, SYNC 16.3; F3-B29): cancelada no ERP
+/// ou com devolução. Nulo sem linha, ou com a linha que não muda nada para o caixa (só o status fiscal, 3F).
+/// </param>
 public sealed record VendaDaSessao(
     Guid Id,
     long Numero,
@@ -57,7 +65,21 @@ public sealed record VendaDaSessao(
     string? NumeroNuvem = null,
     Guid? SessaoCaixaId = null,
     DateTimeOffset? CaixaFechadoEm = null,
-    bool CanceladaDepois = false);
+    bool CanceladaDepois = false,
+    StatusNuvemVenda? Nuvem = null)
+{
+    /// <summary>
+    /// Cancelada no caixa ou na nuvem (F3-B29: o que a projeção acrescenta prevalece; o cancelamento local nunca volta atrás
+    /// por uma linha mais velha que ele).
+    /// </summary>
+    public bool CanceladaEmAlgumLugar => Status == StatusVenda.Cancelada || Nuvem is { Cancelada: true };
+
+    /// <summary>Paga e não cancelada em lugar nenhum: só ela se reimprime ou se cancela no caixa (13.3, 22.2).</summary>
+    public bool Ativa => Finalizada && !CanceladaEmAlgumLugar;
+
+    /// <summary>A venda paga ainda não cancelada aqui que a nuvem cancelou ou devolveu: o selo da projeção (F3-B29).</summary>
+    public string? SeloNuvem => Status == StatusVenda.Cancelada ? null : Nuvem?.Selo;
+}
 
 /// <summary>
 /// Consultas da venda real nos espelhos e no outbox (Fase 1C, C11a): cabeçalho do comprovante, cliente do F5, saldo
@@ -96,6 +118,23 @@ public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
             .Select(e => e.Resultado)
             .ToListAsync(ct);
         return resultados.Any(Descartado);
+    }
+
+    /// <summary>
+    /// O estado da venda alterado fora deste caixa (a projeção <c>vendas_status_pdv</c>, SYNC 16.3; F3-B29), quando ele muda
+    /// algo para o caixa (cancelada ou com devolução); nulo sem linha.
+    /// </summary>
+    public async Task<StatusNuvemVenda?> StatusNuvemAsync(Guid vendaId, CancellationToken ct = default)
+    {
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        return await StatusNuvemAsync(db, vendaId, ct);
+    }
+
+    /// <summary>A mesma leitura num contexto já aberto (a reconferência dentro da transação do cancelamento).</summary>
+    public static async Task<StatusNuvemVenda?> StatusNuvemAsync(PdvDbContext db, Guid vendaId, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        return (await ConsultasHistoricoLocal.StatusNuvemAsync(db, [vendaId], ct)).GetValueOrDefault(vendaId);
     }
 
     /// <summary>
@@ -151,7 +190,9 @@ public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
             FraseRodape: string.IsNullOrWhiteSpace(loja.FraseRodapeCupom) ? null : loja.FraseRodapeCupom.Trim(),
             ChavePix: string.IsNullOrWhiteSpace(loja.ChavePix) ? null : loja.ChavePix.Trim(),
             PixNomeRecebedor: loja.PixNomeRecebedor ?? loja.RazaoSocial,
-            PixCidadeRecebedor: loja.PixCidadeRecebedor ?? municipio);
+            PixCidadeRecebedor: loja.PixCidadeRecebedor ?? municipio,
+            LogotipoUrl: loja.LogotipoUrl,
+            LogotipoSha256: loja.LogotipoSha256);
     }
 
     /// <summary>A pessoa do espelho com o documento (sem máscara), para vincular o CPF da nota ao cadastro (14.1).</summary>
@@ -198,6 +239,31 @@ public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
             .Take(LimiteBuscaClientes)
             .Select(Cliente)
             .ToList();
+    }
+
+    /// <summary>
+    /// Os vendedores do <c>F7</c> (PDV 15; F3-B28): usuários do espelho ativos, não excluídos, com "É Vendedor" e a loja
+    /// do terminal nas lojas permitidas (o Master vale em todas, como no login). A busca e a ordem são do Core
+    /// (<see cref="RegrasVendedor.Filtrar"/>).
+    /// </summary>
+    public async Task<IReadOnlyList<VendedorLocal>> VendedoresAsync(Guid lojaId, CancellationToken ct = default)
+    {
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        var daLoja = db.UsuariosLojas.Where(l => l.LojaId == lojaId && l.ExcluidoEm == null).Select(l => l.UsuarioId);
+        return await db.Usuarios.AsNoTracking()
+            .Where(u => u.ExcluidoEm == null && u.Ativo && u.Vendedor && (u.Master || daLoja.Contains(u.Id)))
+            .Select(u => new VendedorLocal(u.Id, u.Codigo, u.Nome))
+            .ToListAsync(ct);
+    }
+
+    /// <summary>
+    /// O nome do usuário do espelho (o vendedor do cupom e da tela; F3-B28), mesmo o que deixou de ser vendedor ou foi
+    /// excluído depois de escolhido: a venda mostra quem atendeu. Nulo quando o espelho não o tem.
+    /// </summary>
+    public async Task<string?> NomeUsuarioAsync(Guid usuarioId, CancellationToken ct = default)
+    {
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        return await db.Usuarios.AsNoTracking().Where(u => u.Id == usuarioId).Select(u => u.Nome).FirstOrDefaultAsync(ct);
     }
 
     public async Task<SituacaoOffline> SituacaoOfflineAsync(CancellationToken ct = default)

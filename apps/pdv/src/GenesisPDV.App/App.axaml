@@ -97,6 +97,17 @@
     <DataTemplate DataType="vm:RestaurarBackupViewModel">
       <v:RestaurarBackupView />
     </DataTemplate>
+    <!-- Consulta de preço, tabela de preços e o modo utilitário (PDV 7.2, 27.1, 27.2; F3-B26): na venda, na abertura do caixa e
+         no utilitário. -->
+    <DataTemplate DataType="vm:ConsultaPrecoViewModel">
+      <v:ConsultaPrecoView />
+    </DataTemplate>
+    <DataTemplate DataType="vm:TabelaPrecosViewModel">
+      <v:TabelaPrecosView />
+    </DataTemplate>
+    <DataTemplate DataType="vm:UtilitarioViewModel">
+      <v:UtilitarioView />
+    </DataTemplate>
     <!-- Central do PDV, a engrenagem (bloco G3): a aba 3 é a antiga configuração do terminal (implantação I4; PDV 6). -->
     <DataTemplate DataType="vmc:CentralPdvViewModel">
       <vc:CentralPdvView />

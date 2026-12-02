@@ -1,16 +1,18 @@
 /**
  * API para o e2e PDV ↔ API da Fase 1B (`apps/pdv/tests/GenesisPDV.E2E.Tests`): banco de controle próprio, faixa de
- * códigos de empresa 600000–699999 (separada da 700000 do e2e do ERP e da 800000+ da integração), uma empresa com
- * loja, quatro caixas (o quarto é o da recuperação do backup de 2 h, C17), um operador com PIN definido pela rota do
- * ERP e um produto com EAN, e a API escutando em `E2E_PORTA_API` (padrão 3399). Fase 1C (C13): a loja é a "Treino"
- * do piloto (O10 do dono: `lojas.treino`, não fiscal), com o gerente que libera o cancelamento da venda paga (O6), e o
- * catálogo do caixa da Ice Beer no ERP — lata com o DUN do fardo de 12, cerveja retornável com o casco e o combo de
- * whisky com a troca do energético —, com saldo por um acerto de Entrada. O estado (URL, empresa, credenciais do ERP,
- * PIN, ids) vai para `E2E_ESTADO` só depois que tudo está pronto: o teste do PDV espera o arquivo aparecer, com o
- * formato conferido contra o exemplo versionado `estado.exemplo.json` (o mesmo que o `EstadoE2ETests` do PDV lê). O
- * bloco de 1.000 códigos fica sob uma trava consultiva até o fim do processo; ao receber SIGINT/SIGTERM, ou se o
- * preparo falhar no meio, apaga os bancos e as roles que criou. Restos de um processo morto à força (`kill -9`) saem
- * com `pnpm --filter api test:limpar`.
+ * códigos de empresa 600000–699999 (separada da 700000 do e2e do ERP e da 800000+ da integração), uma empresa com loja,
+ * seis caixas (o quarto é o da recuperação do backup de 2 h, C17; o quinto, o da venda suspensa, F3-B23; o sexto, o do
+ * ensaio da release R3, F3-B30), um operador
+ * com PIN definido pela rota do ERP e um produto com EAN, e a API escutando em `E2E_PORTA_API` (padrão 3399). Fase 1C
+ * (C13): a loja é a "Treino" do piloto (O10 do dono: `lojas.treino`, não fiscal), com o gerente que libera o
+ * cancelamento da venda paga (O6), e o catálogo do caixa da Ice Beer no ERP — lata com o DUN do fardo de 12, cerveja
+ * retornável com o casco e o combo de whisky com a troca do energético —, com saldo por um acerto de Entrada, e o
+ * catálogo do ensaio da R3 (F3-B30: porção com molho, lote, pesável com PLU, gelada e atacado, vendedor). O estado
+ * (URL, empresa, credenciais do ERP, PIN, ids) vai para `E2E_ESTADO` só depois que tudo está pronto: o teste do PDV
+ * espera o arquivo aparecer, com o formato conferido contra o exemplo versionado `estado.exemplo.json` (o mesmo que o
+ * `EstadoE2ETests` do PDV lê). O bloco de 1.000 códigos fica sob uma trava consultiva até o fim do processo; ao receber
+ * SIGINT/SIGTERM, ou se o preparo falhar no meio, apaga os bancos e as roles que criou. Restos de um processo morto à
+ * força (`kill -9`) saem com `pnpm --filter api test:limpar`.
  *
  * Uso: `pnpm --filter api e2e:pdv:servidor` (ou `tsx test/e2e-pdv/servidor.ts`), com `DATABASE_URL` do servidor local.
  */
@@ -147,7 +149,8 @@ async function preparar(): Promise<void> {
   const caixas = await consultar<{ id: string }>(
     empresa.nomeBanco,
     `insert into caixas (loja_id, numero, descricao)
-     values ($1, 1, 'Caixa 01'), ($1, 2, 'Caixa 02'), ($1, 3, 'Caixa 03'), ($1, 4, 'Caixa 04') returning id`,
+     values ($1, 1, 'Caixa 01'), ($1, 2, 'Caixa 02'), ($1, 3, 'Caixa 03'), ($1, 4, 'Caixa 04'), ($1, 5, 'Caixa 05'),
+            ($1, 6, 'Caixa 06') returning id`,
     [lojaId],
   );
   // O10 do dono (D39): o piloto roda na loja "Treino" dentro da empresa real, não fiscal. O e2e confere pelo ERP que as
@@ -193,6 +196,7 @@ async function preparar(): Promise<void> {
   );
   const un = unidades.find((u) => u.sigla === 'UN')!.id;
   const fd = unidades.find((u) => u.sigla === 'FD')!.id;
+  const kg = unidades.find((u) => u.sigla === 'KG')!.id;
   const criarProduto = async (corpo: Record<string, unknown>) =>
     (
       await chamar<{ id: string }>(
@@ -294,6 +298,73 @@ async function preparar(): Promise<void> {
   // uma venda de terminal e fica na integração (`sync-fluxos-fase3.test.ts`).
   await semearFase3(empresa.nomeBanco, lojaId, produto.id);
 
+  // Ensaio da release R3 (F3-B30; plano da Fase 3 › F3-B30): uma venda do PDV desta árvore que junta complemento, lote,
+  // etiqueta de balança, peso digitado, gelada, o F8 (atacado) e o vendedor, gravada na v2 do `venda.finalizada`. Os
+  // produtos pelo ERP (as mesmas validações da tela); o grupo de complementos, o lote e o vendedor por SQL, como a
+  // integração. Inventados e só usados pelo `ReleaseR3E2ETests` (o PDV das tags antigas não os vende).
+  const r3 = {
+    lata: { ean: gtin('789199103000') },
+    porcao: { ean: gtin('789199103001') },
+    iogurte: { ean: gtin('789199103002'), lote: 'L-E2E-R3' },
+    queijo: { ean: gtin('789199103003'), plu: 123, etiqueta: gtin('200123001590') },
+  };
+  const lataR3 = await criarProduto({
+    nome: 'CERV R3 LT 350ML',
+    precoVenda: '5.00',
+    precoAtacado: '4.50',
+    precoCusto: '2',
+    codigosBarras: [{ codigo: r3.lata.ean, principal: true }],
+    lojas: [{ lojaId, acrescimoGelada: '1.00' }],
+  });
+  const porcao = await criarProduto({
+    nome: 'PORCAO FRITAS R3',
+    tipo: 'com_complementos',
+    precoVenda: '25.00',
+    precoCusto: '8',
+    codigosBarras: [{ codigo: r3.porcao.ean, principal: true }],
+  });
+  const molho = await criarProduto({ nome: 'MOLHO BARBECUE R3', tipo: 'materia_prima', precoCusto: '0.40' });
+  const iogurte = await criarProduto({
+    nome: 'IOGURTE NATURAL R3 170G',
+    precoVenda: '3.50',
+    solicitaLotePdv: true,
+    codigosBarras: [{ codigo: r3.iogurte.ean, principal: true }],
+  });
+  const queijo = await criarProduto({
+    nome: 'QUEIJO COALHO R3 KG',
+    unidadeId: kg,
+    permiteFracao: true,
+    precoVenda: '39.90',
+    precoCusto: '20',
+    balancaTipo: 'peso',
+    balancaPlu: r3.queijo.plu,
+    codigosBarras: [{ codigo: r3.queijo.ean, principal: true }],
+  });
+  const vendedor = await semearR3(empresa.nomeBanco, lojaId, estoqueId, {
+    porcao,
+    molho,
+    iogurte,
+    lote: r3.iogurte.lote,
+  });
+  const acertoR3 = await chamar<{ id: string }>(
+    'POST',
+    '/api/acertos',
+    {
+      estoqueId,
+      tipoAjuste: 'entrada',
+      dataContagem: new Date(Date.now() - 3_600_000).toISOString(),
+      motivo: 'Saldo inicial do ensaio da R3',
+      itens: [lataR3, porcao, molho, queijo].map((produtoId) => ({
+        produtoId,
+        quantidade: '5000',
+        custoUnitario: '2',
+      })),
+    },
+    admin,
+  );
+  const lidoR3 = await chamar<{ versao: number }>('GET', `/api/acertos/${acertoR3.id}`, undefined, admin);
+  await chamar('POST', `/api/acertos/${acertoR3.id}/efetivar`, { versao: lidoR3.versao }, admin);
+
   const estado = {
     api: `${base}/`,
     codigoEmpresa: empresa.codigo,
@@ -310,6 +381,14 @@ async function preparar(): Promise<void> {
       casco: { id: cascoId },
       combo: { id: comboId, ean: combo.ean },
       componentesCombo: [whisky, redBull, gelo],
+    },
+    r3: {
+      lata: { id: lataR3, ean: r3.lata.ean },
+      porcao: { id: porcao, ean: r3.porcao.ean },
+      molho: { id: molho },
+      iogurte: { id: iogurte, ean: r3.iogurte.ean, lote: r3.iogurte.lote },
+      queijo: { id: queijo, ean: r3.queijo.ean, etiqueta: r3.queijo.etiqueta },
+      vendedor,
     },
     bancoControle,
     nomeBanco: empresa.nomeBanco,
@@ -357,6 +436,45 @@ async function semearFase3(banco: string, lojaId: string, produtoId: string): Pr
      values ($1, 1, $2, 'CERV BRAHMA LT 350ML', 'UN', '10.000', '4.9900', '49.90')`,
     [orcamento, produtoId],
   );
+}
+
+/**
+ * O resto do catálogo do ensaio da R3 (F3-B30), por SQL como a integração: o grupo "Molhos" da porção (obrigatório, uma
+ * opção: o barbecue vinculado, com baixa de 1 por porção e R$ 2,00 a mais), o lote do iogurte (sem validade vencida: a
+ * lista do caixa oferece só ele) e o vendedor da loja, com a comissão de 2% (sem PIN: só aparece no F7).
+ */
+async function semearR3(
+  banco: string,
+  lojaId: string,
+  estoqueId: string,
+  r3: { porcao: string; molho: string; iogurte: string; lote: string },
+): Promise<{ id: string; nome: string }> {
+  const [{ id: grupo }] = (await consultar<{ id: string }>(
+    banco,
+    `insert into produtos_grupos_complementos (produto_id, nome, minimo, maximo, obrigatorio)
+     values ($1, 'Molhos', 1, 1, true) returning id`,
+    [r3.porcao],
+  )) as [{ id: string }];
+  await consultar(
+    banco,
+    `insert into produtos_complementos (grupo_id, produto_id, preco_adicional, baixa_estoque, quantidade_baixa, ordem)
+     values ($1, $2, '2.0000', true, '1.000', 1)`,
+    [grupo, r3.molho],
+  );
+  await consultar(
+    banco,
+    'insert into produtos_lotes (produto_id, lote, validade, estoque_id) values ($1, $2, current_date + 60, $3)',
+    [r3.iogurte, r3.lote, estoqueId],
+  );
+  const nome = 'JOAO VENDEDOR R3';
+  const [{ id }] = (await consultar<{ id: string }>(
+    banco,
+    `insert into usuarios (nome, login, perfil_id, vendedor, comissao_pct)
+     values ($1, 'vendedor_r3', (select id from perfis where chave_sistema = 'vendedor'), true, '2.0000') returning id`,
+    [nome],
+  )) as [{ id: string }];
+  await consultar(banco, 'insert into usuarios_lojas (usuario_id, loja_id) values ($1, $2)', [id, lojaId]);
+  return { id, nome };
 }
 
 let encerrando = false;

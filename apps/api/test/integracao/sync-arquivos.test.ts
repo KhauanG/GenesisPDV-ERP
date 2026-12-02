@@ -7,7 +7,9 @@
  * Também: o download com o `Content-Type` fixo, `nosniff`, o `ETag` com o sha256 e o `304`; o terminal de outra loja
  * da mesma empresa baixa a foto do produto (o catálogo desce a todas), o de outra empresa recebe 404; o envio solto,
  * o de outra categoria (logotipo da loja), o do produto excluído, o id inválido e o desconhecido 404; a variante
- * ausente ou outra 400; sem token 401; o terminal em desativação 403; o limite por terminal 429. E os complementos:
+ * ausente ou outra 400; sem token 401; o terminal em desativação 403; o limite por terminal 429. O logotipo da loja no
+ * cupom (F3-B25; README da API › decisão 239): `logotipo_url`/`logotipo_sha256` na loja do pull `configuracao`, com a
+ * `cupom_mono` (PNG de 1 bit), que só o terminal da própria loja baixa. E os complementos:
  * os CHECKs da MD 3.6.8, a exclusão física recusada (DELETE e TRUNCATE), a inativação que desce como tombstone e as
  * duas tabelas no pull com todas as colunas.
  */
@@ -111,13 +113,14 @@ interface Alteracao {
 async function puxarCatalogo(
   tk: string,
   desde = 0,
+  fluxo: 'catalogo' | 'configuracao' = 'catalogo',
 ): Promise<{ alteracoes: Alteracao[]; novo_cursor: number }> {
   const alteracoes: Alteracao[] = [];
   let cursor = desde;
   for (;;) {
     const r = await amb
       .http()
-      .get(`/sync/pull?fluxo=catalogo&desde=${cursor}&limite=500`)
+      .get(`/sync/pull?fluxo=${fluxo}&desde=${cursor}&limite=500`)
       .set(cabecalhos(tk));
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     alteracoes.push(...(r.body.alteracoes as Alteracao[]));
@@ -352,7 +355,7 @@ describe('GET /sync/arquivos/{id}?variante=pdv_256 (SYNC 6.12)', () => {
   });
 
   it('sem a variante do caixa → 400; sem token → 401', async () => {
-    for (const q of ['', '?variante=original', '?variante=cupom_mono']) {
+    for (const q of ['', '?variante=original', '?variante=pdv_256,cupom_mono']) {
       const x = await baixar(ponto.token, foto.id, {}, q);
       expect(x.status, q).toBe(400);
       expect(erroDe(x).codigo).toBe('REQUISICAO_INVALIDA');
@@ -390,6 +393,135 @@ describe('GET /sync/arquivos/{id}?variante=pdv_256 (SYNC 6.12)', () => {
     const x = await baixar(p.token, foto.id);
     expect(x.status).toBe(403);
     expect(erroDe(x).codigo).toBe('ESCOPO_INVALIDO');
+  });
+});
+
+describe('logotipo da loja no cupom (F3-B25; SYNC 6.12)', () => {
+  const puxarConfiguracao = (tk: string, desde = 0) => puxarCatalogo(tk, desde, 'configuracao');
+  const cupom = '?variante=cupom_mono';
+
+  async function ligarLogotipo(loja: string, arquivo: string | null) {
+    const atual = await amb
+      .http()
+      .get(`/api/lojas/${loja}`)
+      .set({ Authorization: `Bearer ${a.tokenAdmin}` });
+    expect(atual.status).toBe(200);
+    const r = await amb
+      .http()
+      .put(`/api/lojas/${loja}`)
+      .set({ Authorization: `Bearer ${a.tokenAdmin}` })
+      .send({ ...atual.body, logotipoArquivoId: arquivo });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+  }
+
+  let logoLoja: ArquivoInfo;
+  let logoLoja2: ArquivoInfo;
+
+  beforeAll(async () => {
+    logoLoja = await enviar(a, `destino=loja_logotipo&lojaId=${loja1}`);
+    logoLoja2 = await enviar(a, `destino=loja_logotipo&lojaId=${loja2}`);
+    await ligarLogotipo(loja1, logoLoja.id);
+  });
+
+  it('o envio do logotipo da loja gera a cupom_mono (PNG de 1 bit) além da pdv_256', () => {
+    expect(logoLoja.variantes.cupom_mono).toMatchObject({ tipoMime: 'image/png' });
+    expect(logoLoja.variantes.cupom_mono!.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(logoLoja.variantes.pdv_256).toBeDefined();
+    // A foto do produto e o logotipo da marca não ganham a variante do cupom.
+    expect(foto.variantes.cupom_mono).toBeUndefined();
+    expect(logo.variantes.cupom_mono).toBeUndefined();
+  });
+
+  it('o pull configuracao traz logotipo_url/logotipo_sha256 na loja do terminal; sem logotipo, nulos', async () => {
+    const { alteracoes } = await puxarConfiguracao(ponto.token);
+    expect(linhaDe(alteracoes, 'lojas', loja1)).toMatchObject({
+      logotipo_arquivo_id: logoLoja.id,
+      logotipo_url: `/sync/arquivos/${logoLoja.id}?variante=cupom_mono`,
+      logotipo_sha256: logoLoja.variantes.cupom_mono!.sha256,
+    });
+    // A loja 2 tem o envio, mas não o ligou ao cadastro: nada desce.
+    const outra = await puxarConfiguracao(pontoLoja2.token);
+    expect(linhaDe(outra.alteracoes, 'lojas', loja2)).toMatchObject({
+      logotipo_url: null,
+      logotipo_sha256: null,
+    });
+    expect(linhaDe(outra.alteracoes, 'lojas', loja1)).toBeUndefined();
+  });
+
+  it('o terminal da loja baixa a cupom_mono: image/png fixo, ETag com o sha256, 304 e 1 bit por ponto', async () => {
+    const r = await baixar(ponto.token, logoLoja.id, {}, cupom);
+    expect(r.status).toBe(200);
+    expect(r.headers['content-type']).toBe('image/png');
+    expect(r.headers['x-content-type-options']).toBe('nosniff');
+    expect(r.headers['etag']).toBe(`"${logoLoja.variantes.cupom_mono!.sha256}"`);
+    expect(r.headers['content-disposition']).toBe(`inline; filename="${logoLoja.id}.cupom_mono.png"`);
+    const corpo = r.body as Buffer;
+    expect(sha(corpo)).toBe(logoLoja.variantes.cupom_mono!.sha256);
+    // IHDR: profundidade 1, paleta (tipo de cor 3).
+    expect([corpo[24], corpo[25]]).toEqual([1, 3]);
+    const n = await baixar(
+      ponto.token,
+      logoLoja.id,
+      { 'If-None-Match': `"${logoLoja.variantes.cupom_mono!.sha256}"` },
+      cupom,
+    );
+    expect(n.status).toBe(304);
+  });
+
+  it('escopo: o logotipo de outra loja, o não ligado, a pdv_256 do logotipo e a cupom_mono do catálogo → 404', async () => {
+    for (const [tk, id, q] of [
+      [pontoLoja2.token, logoLoja.id, cupom], // da loja 1, pelo caixa da loja 2
+      [pontoLoja2.token, logoLoja2.id, cupom], // enviado para a loja 2, mas fora do cadastro dela
+      [ponto.token, logoLoja2.id, cupom], // da loja 2, pelo caixa da loja 1
+      [ponto.token, logoLoja.id, '?variante=pdv_256'], // o logotipo da loja só na variante do cupom
+      [ponto.token, foto.id, cupom], // a foto do produto não tem cupom_mono
+      [ponto.token, logo.id, cupom], // nem o logotipo da marca
+      [pontoOutra.token, logoLoja.id, cupom], // outra empresa
+    ] as const) {
+      const x = await baixar(tk, id, {}, q);
+      expect(x.status, `${id} ${q}`).toBe(404);
+      expect(erroDe(x).codigo).toBe('NAO_ENCONTRADO');
+    }
+  });
+
+  it('o logotipo enviado antes da cupom_mono não desce nem baixa (cupom sem logo até enviar de novo)', async () => {
+    const antigo = await enviar(a, `destino=loja_logotipo&lojaId=${loja2}`);
+    await consultar(
+      a.emp.nomeBanco,
+      `update arquivos set variantes = variantes - 'cupom_mono' where id = $1`,
+      [antigo.id],
+    );
+    await ligarLogotipo(loja2, antigo.id);
+    const { alteracoes } = await puxarConfiguracao(pontoLoja2.token);
+    expect(linhaDe(alteracoes, 'lojas', loja2)).toMatchObject({
+      logotipo_arquivo_id: antigo.id,
+      logotipo_url: null,
+      logotipo_sha256: null,
+    });
+    expect((await baixar(pontoLoja2.token, antigo.id, {}, cupom)).status).toBe(404);
+  });
+
+  it('trocar o logotipo dá versão nova à loja com o novo sha256; o antigo deixa de baixar', async () => {
+    const { novo_cursor, alteracoes } = await puxarConfiguracao(ponto.token);
+    const antes = linhaDe(alteracoes, 'lojas', loja1)!;
+    const novo = await enviar(a, `destino=loja_logotipo&lojaId=${loja1}`);
+    await ligarLogotipo(loja1, novo.id);
+    const depois = await puxarConfiguracao(ponto.token, novo_cursor);
+    const linha = linhaDe(depois.alteracoes, 'lojas', loja1)!;
+    expect(Number(linha.versao)).toBeGreaterThan(Number(antes.versao));
+    expect(linha).toMatchObject({
+      logotipo_url: `/sync/arquivos/${novo.id}?variante=cupom_mono`,
+      logotipo_sha256: novo.variantes.cupom_mono!.sha256,
+    });
+    expect((await baixar(ponto.token, novo.id, {}, cupom)).status).toBe(200);
+    expect((await baixar(ponto.token, logoLoja.id, {}, cupom)).status).toBe(404);
+    // Sem logotipo, os dois campos voltam nulos.
+    await ligarLogotipo(loja1, null);
+    const sem = await puxarConfiguracao(ponto.token, depois.novo_cursor);
+    expect(linhaDe(sem.alteracoes, 'lojas', loja1)).toMatchObject({
+      logotipo_url: null,
+      logotipo_sha256: null,
+    });
   });
 });
 

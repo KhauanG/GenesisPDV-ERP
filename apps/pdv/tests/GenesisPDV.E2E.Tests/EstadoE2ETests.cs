@@ -17,7 +17,7 @@ public sealed class EstadoE2ETests
         var json = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "estado.exemplo.json"));
         var estado = JsonSerializer.Deserialize<EstadoE2E>(json)!;
         Assert.Equal("http://127.0.0.1:3399/", estado.Api);
-        Assert.Equal((600001, "caixa1", "258036", 4), (estado.CodigoEmpresa, estado.Operador.Login, estado.Operador.Pin, estado.Caixas.Count));
+        Assert.Equal((600001, "caixa1", "258036", 6), (estado.CodigoEmpresa, estado.Operador.Login, estado.Operador.Pin, estado.Caixas.Count));
         Assert.Equal(("gerente1", "369147"), (estado.Gerente.Login, estado.Gerente.Pin));
         Assert.Equal(("7891991013000", "17891991013007"), (estado.Catalogo.Lata.Ean, estado.Catalogo.Lata.Dun));
         Assert.False(string.IsNullOrEmpty(estado.Catalogo.Retornavel.Ean));
@@ -31,5 +31,9 @@ public sealed class EstadoE2ETests
         Assert.NotEqual(Guid.Empty, estado.Produto.Id);
         Assert.DoesNotContain(Guid.Empty, estado.Caixas);
         Assert.False(string.IsNullOrEmpty(estado.Operador.Nome));
+        var r3 = estado.R3!;
+        Assert.Equal(("2001230015909", "L-E2E-R3", "JOAO VENDEDOR R3"), (r3.Queijo.Etiqueta, r3.Iogurte.Lote, r3.Vendedor.Nome));
+        Assert.DoesNotContain(Guid.Empty, new[] { r3.Lata.Id, r3.Porcao.Id, r3.Molho.Id, r3.Iogurte.Id, r3.Queijo.Id, r3.Vendedor.Id });
+        Assert.All(new[] { r3.Lata.Ean, r3.Porcao.Ean, r3.Iogurte.Ean, r3.Queijo.Ean }, ean => Assert.Equal(13, ean!.Length));
     }
 }

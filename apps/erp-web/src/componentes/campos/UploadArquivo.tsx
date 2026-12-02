@@ -13,7 +13,7 @@ import {
 } from '@genesis/shared';
 import { Button, Center, FileButton, Group, Image, Input, Paper, Stack, Text } from '@mantine/core';
 import { IconPhoto, IconTrash, IconUpload } from '@tabler/icons-react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type DragEvent } from 'react';
 import { segmento } from '../../api/caminho';
 import { apiErp } from '../../api/clientes';
@@ -89,6 +89,20 @@ export function useMiniaturaArquivo(id: string | null) {
 }
 
 /**
+ * O cadastro do arquivo (`GET /api/arquivos/:id`): o tipo, o tamanho e as variantes geradas no envio. O envio pela
+ * tela já guarda a resposta nesta mesma chave (sem pedir de novo). Usado nos Anexos da loja para avisar quando o
+ * logotipo não tem a `cupom_mono` (F3-B25; README do ERP › decisão 94).
+ */
+export function useInfoArquivo(id: string | null) {
+  return useQuery({
+    queryKey: ['arquivos', id, 'info'],
+    queryFn: () => apiErp.get<ArquivoInfo>(`/arquivos/${segmento(id)}`),
+    enabled: !!id,
+    staleTime: Infinity,
+  });
+}
+
+/**
  * Envio de imagem de um cadastro (F2-B43; README do ERP › decisão 77): a foto do produto, a imagem da categoria, o
  * logotipo da marca e os Anexos da loja. Arrastar o arquivo para o quadro da miniatura ou escolhê-lo no botão já o
  * envia (`POST /api/arquivos`) e devolve o id ao formulário, que o grava com o cadastro no Salvar; "Remover" só tira
@@ -100,6 +114,7 @@ export function UploadArquivo(p: PropsUploadArquivo) {
   const miniatura = useMiniaturaArquivo(p.valor);
   const [problema, setProblema] = useState<string | null>(null);
   const [arrastando, setArrastando] = useState(false);
+  const cliente = useQueryClient();
   const envio = useMutation({
     mutationFn: (f: File) => {
       const corpo = new FormData();
@@ -108,6 +123,7 @@ export function UploadArquivo(p: PropsUploadArquivo) {
     },
     onSuccess: (a) => {
       setProblema(null);
+      cliente.setQueryData(['arquivos', a.id, 'info'], a);
       p.aoMudar(a.id);
     },
     onError: (e) =>

@@ -121,7 +121,8 @@ public sealed class ServicoCaixa(
     ServicoBackup? backupLocal = null,
     MedidorDisco? disco = null,
     OpcoesSaude? opcoesSaude = null,
-    TimeProvider? tempo = null)
+    TimeProvider? tempo = null,
+    ServicoAtalhos? atalhos = null)
 {
     public const string MensagemSemPermissao = "Operação exige permissão ou liberação do supervisor.";
     public const string MensagemSemFormaDinheiro =
@@ -383,9 +384,13 @@ public sealed class ServicoCaixa(
         var nomeOperadorSessao = await NomeUsuarioAsync(aberta.OperadorId, ct);
         if (await caixa.VendaPendenteAsync(aberta.Id, ct))
         {
-            throw new RegraNegocioException(aberta.OperadorId == operador.Id
-                ? RepositorioCaixa.MensagemVendaAberta
-                : MensagemVendaAbertaDeOutro(nomeOperadorSessao));
+            // F3-Q28 = (A) (F3-B23): só suspensas (nenhuma na tela) dizem quantas são; a tela as lista para resolver.
+            var suspensas = await caixa.SuspensasDaSessaoAsync(aberta.Id, ct);
+            throw new RegraNegocioException(aberta.OperadorId != operador.Id
+                ? MensagemVendaAbertaDeOutro(nomeOperadorSessao)
+                : suspensas > 0 && !await caixa.VendaNaTelaAsync(aberta.Id, ct)
+                    ? RepositorioCaixa.MensagemVendasSuspensas(suspensas, atalhos?.TeclaRecuperarVenda)
+                    : RepositorioCaixa.MensagemVendaAberta);
         }
 
         var dados = await caixa.ApurarAsync(aberta.Id, ct);

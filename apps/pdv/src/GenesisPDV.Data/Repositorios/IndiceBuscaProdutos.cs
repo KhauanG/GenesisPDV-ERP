@@ -177,6 +177,43 @@ public static class IndiceBuscaProdutos
     }
 
     /// <summary>
+    /// O filtro das <paramref name="palavras"/> (já normalizadas) como uma condição sobre <c>&lt;alias&gt;.id</c> para outra
+    /// consulta, sem limite (a tabela de preços, F3-B26): as mesmas regras do <see cref="PesquisarAsync"/> — cada palavra de 3
+    /// ou mais letras como trecho no <c>MATCH</c> da FTS5, as curtas por <c>instr</c> no texto. Os parâmetros vão no
+    /// <paramref name="cmd"/>. Sem palavras, nada a filtrar (<c>1 = 1</c>).
+    /// </summary>
+    public static string FiltroPorTexto(SqliteCommand cmd, IReadOnlyList<string> palavras, string alias)
+    {
+        ArgumentNullException.ThrowIfNull(cmd);
+        ArgumentNullException.ThrowIfNull(palavras);
+        if (palavras.Count == 0)
+        {
+            return "1 = 1";
+        }
+
+        var longas = palavras.Where(p => p.Length >= TamanhoMinimoMatch).ToList();
+        var curtas = palavras.Where(p => p.Length < TamanhoMinimoMatch).ToList();
+        var sql = new StringBuilder(alias).Append(".id in (select t.produto_id from ");
+        if (longas.Count > 0)
+        {
+            sql.Append(Tabela).Append(" b join ").Append(TabelaTexto).Append(" t on t.id = b.rowid where ").Append(Tabela).Append(" match $filtro_match");
+            cmd.Parameters.AddWithValue("$filtro_match", string.Join(' ', longas.Select(p => $"\"{p.Replace("\"", "\"\"", StringComparison.Ordinal)}\"")));
+        }
+        else
+        {
+            sql.Append(TabelaTexto).Append(" t where 1 = 1");
+        }
+
+        for (var i = 0; i < curtas.Count; i++)
+        {
+            sql.Append(CultureInfo.InvariantCulture, $" and instr(t.texto, $filtro_curta{i}) > 0");
+            cmd.Parameters.AddWithValue($"$filtro_curta{i}", curtas[i]);
+        }
+
+        return sql.Append(')').ToString();
+    }
+
+    /// <summary>
     /// Recalcula, na transação de quem chama, o texto dos <paramref name="produtos"/> e dos produtos das
     /// <paramref name="marcas"/> e <paramref name="categorias"/> (ids no texto do espelho, <c>D</c> minúsculo). O produto
     /// que não está mais no espelho sai do índice. Sem a estrutura (banco anterior à migração, ou descartada), não faz

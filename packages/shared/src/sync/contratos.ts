@@ -676,11 +676,12 @@ export const saldosOutrasLojasQuerySchema = z.object({
 export type SaldosOutrasLojasQuery = z.infer<typeof saldosOutrasLojasQuerySchema>;
 
 /**
- * `GET /sync/arquivos/{id}?variante=pdv_256` (Fase 2, F2-B45; SYNC 6.12): a imagem de um cadastro que desce ao caixa.
- * Só a variante do caixa; o id vai no caminho (o mesmo do `foto_url`, `imagem_url` e `logotipo_url` do pull).
+ * `GET /sync/arquivos/{id}?variante=` (Fase 2, F2-B45; SYNC 6.12): a imagem de um cadastro que desce ao caixa. Só as
+ * variantes do caixa; o id vai no caminho (o mesmo do `foto_url`, `imagem_url` e `logotipo_url` do pull).
  */
 export const arquivoSyncQuerySchema = z.object({
-  variante: z.literal('pdv_256', 'Variante inválida: o caixa baixa só a pdv_256'),
+  // A `pdv_256` das imagens do catálogo (F2-B45) e a `cupom_mono` do logotipo da loja no cupom (F3-B25).
+  variante: z.enum(['pdv_256', 'cupom_mono'], 'Variante inválida: o caixa baixa só a pdv_256 e a cupom_mono'),
 });
 export type ArquivoSyncQuery = z.infer<typeof arquivoSyncQuerySchema>;
 

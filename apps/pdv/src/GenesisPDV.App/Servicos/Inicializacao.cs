@@ -72,6 +72,8 @@ public static class Inicializacao
         servicos.AddSingleton<RepositorioImpressao>();
         servicos.AddSingleton<CatalogoLocal>();
         servicos.AddSingleton<ConsultasVendaLocal>();
+        // Tabela de preços do caixa (Ctrl+P, PDV 27.2; F3-B26): o catálogo inteiro por SQL direto, com a FTS5 da pesquisa.
+        servicos.AddSingleton<ConsultasPrecoLocal>();
         servicos.AddSingleton<ConsultasHistoricoLocal>();
         servicos.AddSingleton<ConsultasSincronizacaoLocal>();
         servicos.AddSingleton<ICatalogoProdutos>(sp => sp.GetRequiredService<CatalogoLocal>());
@@ -156,11 +158,13 @@ public static class Inicializacao
         servicos.AddSingleton<IConsultaOutrasLojas>(sp => new ConsultaOutrasLojasHttp(
             sp.GetRequiredService<IClienteSync>(), sp.GetRequiredService<IServicoSincronizacao>(),
             sp.GetRequiredService<ILogger<ConsultaOutrasLojasHttp>>()));
-        // Imagens do catálogo (F2-B45; SYNC 6.12): o cache local com o sha256 conferido, sob demanda; a exibição da foto
-        // (`pdv.exibe_foto_produto`, padrão desligado) e o descarte LRU entram depois.
+        // Imagens do catálogo (F2-B45; SYNC 6.12): o cache local com o sha256 conferido, sob demanda, e o descarte LRU de
+        // 500 MB; a foto no painel do item (`pdv.exibe_foto_produto`, padrão desligado) desde o F3-B24.
         servicos.AddSingleton(sp => new CacheImagens(
             sp.GetRequiredService<IClienteSync>(), caminhos.PastaCacheImagens, sp.GetRequiredService<IRelogio>(),
             sp.GetRequiredService<ILogger<CacheImagens>>()));
+        // O logotipo da loja no cupom (F3-B25): lido do cache para a marca do cupom e para a impressão.
+        servicos.AddSingleton<LogotiposCupom>();
         servicos.AddSingleton<SessaoTerminal>();
         // Central do PDV (bloco G2): quem está nela, a liberação de 5 min e a auditoria do acesso.
         servicos.AddSingleton<Diagnostico.AcessoCentral>();
@@ -185,6 +189,8 @@ public static class Inicializacao
         servicos.AddSingleton<Diagnostico.MonitorSaude>();
         // Os fatos da venda (iniciada_em, finalizada_em…) usam a hora corrigida, a mesma do envelope (SYNC 12.3).
         servicos.AddSingleton(sp => ActivatorUtilities.CreateInstance<ServicoVenda>(sp, (IRelogio)sp.GetRequiredService<RelogioCorrigido>()));
+        // Consulta de preço (Ctrl+L) e tabela de preços (Ctrl+P), PDV 27.1/27.2 (F3-B26): só leitura, na venda e sem caixa aberto.
+        servicos.AddSingleton(sp => ActivatorUtilities.CreateInstance<ServicoConsultaPrecos>(sp, (IRelogio)sp.GetRequiredService<RelogioCorrigido>()));
         // Os fatos do caixa (aberta_em, ocorrido_em…) também (Fase 1C, C10a).
         servicos.AddSingleton(sp => ActivatorUtilities.CreateInstance<ServicoCaixa>(sp, (IRelogio)sp.GetRequiredService<RelogioCorrigido>()));
         // Aba Vendas da Central (bloco G5): o caixa aberto e os fechados dos últimos 30 dias, pelo dia operacional.

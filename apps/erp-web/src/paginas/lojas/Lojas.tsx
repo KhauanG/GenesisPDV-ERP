@@ -45,7 +45,7 @@ import {
   enderecoParaForm,
   type ValoresEndereco,
 } from '../../componentes/campos/CamposEndereco';
-import { tiposELimiteArquivo, UploadArquivo } from '../../componentes/campos/UploadArquivo';
+import { tiposELimiteArquivo, UploadArquivo, useInfoArquivo } from '../../componentes/campos/UploadArquivo';
 import { FormularioEntidade } from '../../componentes/FormularioEntidade';
 import { Listagem, type ConfigListagem } from '../../componentes/listagem/Listagem';
 import { CamposConfiguracoes } from '../configuracoes/CamposConfiguracoes';
@@ -308,6 +308,8 @@ export function FormularioLoja() {
     queryFn: () => apiErp.get<Pagina<EstoqueResumo>>('/estoques?situacao=ativos&tamanho=todos'),
     enabled: pode('estoques.ver'),
   });
+  // As variantes do logotipo atual: sem a `cupom_mono`, ele não sai no cupom do caixa (Anexos, abaixo).
+  const infoLogotipo = useInfoArquivo(form.getValues().logotipoArquivoId);
   if (c.naoEncontrado) return <NaoEncontrado inicio={ROTA_LOJAS} />;
   const l = c.registro.data;
   const v = form.getValues();
@@ -604,15 +606,18 @@ export function FormularioLoja() {
 
   // Anexos (ERP 10.3.4; F2-B43): o logotipo (cupom e DANFE) e a foto da fachada (menu digital). Escolher a imagem a
   // envia; o id vai com a loja no Salvar. Os tipos e o limite da dica vêm do shared (`tiposELimiteArquivo`), os mesmos
-  // da validação. O caixa ainda não imprime o logotipo (a variante `cupom_mono` e a descida ao PDV ficam pendentes;
-  // docs/andamento.md), e a dica diz isso em vez de prometer a impressão.
+  // da validação. O caixa imprime o logotipo no cupom desde o PDV 0.14.0 (F3-B25; README do ERP › decisão 94). Quem
+  // gera a variante `cupom_mono` (preto e branco) é a API, no envio: o marco é a atualização do sistema, não a versão
+  // do caixa. O logotipo enviado antes dela não a tem, e a tela avisa só nesse caso, pelas `variantes` do arquivo.
+  const semCupomMono =
+    !!v.logotipoArquivoId && !!infoLogotipo.data && !infoLogotipo.data.variantes.cupom_mono;
   const anexos = l && (
     <Grid>
       <Grid.Col span={{ base: 12, sm: 6 }}>
         <UploadArquivo
           rotulo="Logotipo"
           descricao={
-            'Para o cupom e o DANFE (a impressão no caixa entra numa próxima versão). PNG monocromático ' +
+            'Sai no cupom do caixa em preto e branco (PDV 0.14.0 ou mais novo) e vai ao DANFE. PNG de fundo branco ' +
             `recomendado; ${tiposELimiteArquivo('loja_logotipo')}`
           }
           destino="loja_logotipo"
@@ -622,6 +627,12 @@ export function FormularioLoja() {
           somenteLeitura={somenteLeitura}
           erro={form.errors.logotipoArquivoId as string | undefined}
         />
+        {semCupomMono && (
+          <Alert variant="light" color="yellow" icon={<IconInfoCircle size={18} />} mt="sm">
+            Este logotipo foi enviado antes da atualização do sistema que o leva ao cupom e não sai no cupom
+            do caixa: envie-o de novo.
+          </Alert>
+        )}
       </Grid.Col>
       <Grid.Col span={{ base: 12, sm: 6 }}>
         <UploadArquivo

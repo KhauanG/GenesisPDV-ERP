@@ -6,6 +6,7 @@
              xmlns:servicos="using:GenesisPDV.App.Servicos"
              xmlns:ent="using:GenesisPDV.Data.Entidades"
              xmlns:repo="using:GenesisPDV.Data.Repositorios"
+             xmlns:vendas="using:GenesisPDV.Core.Vendas"
              x:Class="GenesisPDV.App.Views.VendaView"
              x:DataType="vm:VendaViewModel"
              Classes="tela">
@@ -399,6 +400,48 @@
       </Border>
     </DataTemplate>
 
+    <!-- F7 Vendedor (PDV 15; F3-B28): busca por código ou nome, ↑↓ escolhem, Enter usa, Ctrl+Del tira (sem a "Força
+         escolha"), Esc volta (antes do primeiro item, descarta o item; no F10, segue sem vendedor). -->
+    <DataTemplate DataType="vm:DialogoVendedorViewModel">
+      <Border Classes="dialogo" Width="560" x:Name="DialogoVendedor">
+        <Border.KeyBindings>
+          <KeyBinding Gesture="Enter" Command="{Binding ConfirmarCommand}" />
+          <KeyBinding Gesture="Escape" Command="{Binding CancelarCommand}" />
+          <KeyBinding Gesture="Ctrl+Delete" Command="{Binding TirarCommand}" />
+        </Border.KeyBindings>
+        <StackPanel Spacing="8">
+          <TextBlock Text="{Binding Titulo}" Classes="titulo" />
+          <TextBlock x:Name="TextoVendedorAtual" Text="{Binding Atual}" Classes="rotulo" />
+          <TextBlock Text="{Binding RotuloBusca}" Classes="rotulo" />
+          <TextBox x:Name="CampoBuscaVendedor" Text="{Binding Busca}" MaxLength="60" c:Foco.Inicial="True" AutomationProperties.Name="Buscar vendedor">
+            <TextBox.KeyBindings>
+              <KeyBinding Gesture="Up" Command="{Binding MoverCommand}" CommandParameter="acima" />
+              <KeyBinding Gesture="Down" Command="{Binding MoverCommand}" CommandParameter="abaixo" />
+            </TextBox.KeyBindings>
+          </TextBox>
+          <ListBox x:Name="ListaVendedores" ItemsSource="{Binding Resultados}" SelectedItem="{Binding Selecionado}" MaxHeight="260" Focusable="False"
+                   c:Comandos.DuploClique="{Binding ConfirmarCommand}">
+            <ListBox.ItemTemplate>
+              <DataTemplate DataType="vendas:VendedorLocal">
+                <Grid ColumnDefinitions="80,*">
+                  <TextBlock Text="{Binding Codigo}" Classes="mono" />
+                  <TextBlock Grid.Column="1" Text="{Binding Nome}" TextTrimming="CharacterEllipsis" />
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <TextBlock x:Name="TextoErroVendedor" Text="{Binding Erro}" Classes="erro" TextWrapping="Wrap"
+                     IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <TextBlock Text="[↑↓] ou clique escolhe (duplo clique usa)" Classes="tecla" />
+          <WrapPanel Classes="botoes" HorizontalAlignment="Right">
+            <Button Classes="acao" Content="Usar [Enter]" Command="{Binding ConfirmarCommand}" />
+            <Button Classes="acao" Content="Tirar [Ctrl+Del]" Command="{Binding TirarCommand}" IsVisible="{Binding PodeTirar}" />
+            <Button Classes="acao" Content="{Binding TextoEsc}" Command="{Binding CancelarCommand}" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+
     <!-- Pesquisa F2 (PDV 10.3; F2-B36): código, EAN, descrição, marca, localização, estoque estimado (com a chave
          pdv.exibe_estoque_busca), unidade, varejo, atacado e o promocional vigente destacado. As colunas são um DockPanel
          de larguras fixas (o cabeçalho e a linha iguais): a do estoque some inteira com a chave desligada. -->
@@ -750,6 +793,11 @@
       </Border>
     </DataTemplate>
 
+    <!-- Ctrl+L Consulta de preço e Ctrl+P Tabela de preços (PDV 27.1, 27.2; F3-B26): o conteúdo traz as próprias teclas. -->
+    <DataTemplate DataType="vm:DialogoConsultaViewModel">
+      <ContentControl Content="{Binding Conteudo}" />
+    </DataTemplate>
+
     <!-- Alt+V Produtos vencidos (PDV 27.3; F3-B20): os lotes da loja; V vencidos, P a vencer no prazo, T todos; Enter e Esc voltam. -->
     <DataTemplate DataType="vm:DialogoProdutosVencidosViewModel">
       <Border Classes="dialogo" Width="900" Focusable="True" c:Foco.Inicial="True" x:Name="DialogoProdutosVencidos">
@@ -819,10 +867,12 @@
       </Border>
     </DataTemplate>
 
-    <!-- Ctrl+N com a venda em andamento (PDV 28.3; F3-B13): C cancela a atual pelo Shift+F4; Enter e Esc voltam. -->
+    <!-- Ctrl+N com a venda em andamento (PDV 28.3; F3-B13): S suspende (F3-B23, com o recurso da onda), C cancela a atual
+         pelo Shift+F4; Enter e Esc voltam. -->
     <DataTemplate DataType="vm:DialogoNovaVendaViewModel">
       <Border Classes="dialogo" Focusable="True" c:Foco.Inicial="True" x:Name="DialogoNovaVenda">
         <Border.KeyBindings>
+          <KeyBinding Gesture="S" Command="{Binding SuspenderAtualCommand}" />
           <KeyBinding Gesture="C" Command="{Binding CancelarAtualCommand}" />
           <KeyBinding Gesture="Enter" Command="{Binding ConfirmarCommand}" />
           <KeyBinding Gesture="Escape" Command="{Binding CancelarCommand}" />
@@ -832,6 +882,8 @@
           <TextBlock Text="{Binding Mensagem}" FontSize="17" TextWrapping="Wrap" x:Name="TextoNovaVenda" />
           <TextBlock Text="{Binding Erro}" Classes="erro" IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
           <WrapPanel Classes="botoes" HorizontalAlignment="Right">
+            <Button Classes="acao" Content="Suspender a venda [S]" Command="{Binding SuspenderAtualCommand}" IsVisible="{Binding PodeSuspender}"
+                    x:Name="BotaoSuspenderNovaVenda" />
             <Button Classes="acao" Content="Cancelar a venda [C]" Command="{Binding CancelarAtualCommand}" />
             <Button Classes="acao" Content="Voltar [Esc]" Command="{Binding CancelarCommand}" />
           </WrapPanel>
@@ -1098,7 +1150,7 @@
                   <TextBlock Grid.Column="2" Text="{Binding Total}" Classes="mono" HorizontalAlignment="Right" Margin="0,0,16,0" />
                   <StackPanel Grid.Column="3">
                     <TextBlock Text="{Binding Formas}" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{Binding Situacao}" Foreground="{DynamicResource PincelErro}" TextWrapping="Wrap" IsVisible="{Binding Cancelada}" />
+                    <TextBlock Text="{Binding Situacao}" Foreground="{DynamicResource PincelErro}" TextWrapping="Wrap" IsVisible="{Binding TemSituacao}" />
                   </StackPanel>
                 </Grid>
               </DataTemplate>
@@ -1114,6 +1166,49 @@
             <Button Classes="acao" Content="Reimprimir [Ctrl+R]" Command="{Binding ReimprimirCommand}" x:Name="BotaoReimprimirVenda" />
             <Button Classes="acao" Content="Cancelar venda [Ctrl+Del]" Command="{Binding CancelarSelecionadaCommand}" />
             <Button Classes="acao" x:Name="BotaoCaixasAnteriores" Content="Caixas anteriores [F3]" Command="{Binding CaixasAnterioresCommand}" />
+            <Button Classes="acao" Content="Fechar [Esc]" Command="{Binding CancelarCommand}" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+
+    <!-- Ctrl+Shift+Espaço (PDV 22.3; F3-B23): as vendas suspensas, a de mais de 24 h destacada; Enter recupera, Del cancela. -->
+    <DataTemplate DataType="vm:DialogoVendasSuspensasViewModel">
+      <Border Classes="dialogo" Width="760" Focusable="True" c:Foco.Inicial="True" x:Name="DialogoVendasSuspensas">
+        <Border.KeyBindings>
+          <KeyBinding Gesture="Up" Command="{Binding MoverCommand}" CommandParameter="acima" />
+          <KeyBinding Gesture="Down" Command="{Binding MoverCommand}" CommandParameter="abaixo" />
+          <KeyBinding Gesture="Enter" Command="{Binding ConfirmarCommand}" />
+          <KeyBinding Gesture="Delete" Command="{Binding CancelarSelecionadaCommand}" />
+          <KeyBinding Gesture="Escape" Command="{Binding CancelarCommand}" />
+        </Border.KeyBindings>
+        <StackPanel Spacing="8">
+          <TextBlock Text="{Binding Titulo}" Classes="titulo" />
+          <TextBlock x:Name="TextoAvisoSuspensas" Text="{Binding Aviso}" Foreground="{DynamicResource PincelAviso}" FontWeight="SemiBold" TextWrapping="Wrap"
+                     IsVisible="{Binding Aviso, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <ListBox x:Name="ListaVendasSuspensas" ItemsSource="{Binding Linhas}" SelectedItem="{Binding Selecionada}" MaxHeight="340" Focusable="False"
+                   c:Comandos.DuploClique="{Binding ConfirmarCommand}">
+            <ListBox.ItemTemplate>
+              <DataTemplate DataType="vm:LinhaSuspensaViewModel">
+                <Grid ColumnDefinitions="110,220,110,90,*">
+                  <TextBlock Text="{Binding Quando}" Classes="mono" />
+                  <TextBlock Grid.Column="1" Text="{Binding Numero}" Classes="mono" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Grid.Column="2" Text="{Binding Total}" Classes="mono" HorizontalAlignment="Right" Margin="0,0,16,0" />
+                  <TextBlock Grid.Column="3" Text="{Binding Itens}" />
+                  <TextBlock Grid.Column="4" Text="{Binding Situacao}" FontWeight="SemiBold" TextWrapping="Wrap"
+                             Foreground="{DynamicResource PincelErro}" IsVisible="{Binding Antiga}" />
+                  <TextBlock Grid.Column="4" Text="{Binding Situacao}" TextWrapping="Wrap"
+                             Foreground="{DynamicResource PincelAviso}" IsVisible="{Binding !Antiga}" />
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <TextBlock x:Name="TextoErroSuspensas" Text="{Binding Erro}" Classes="erro" TextWrapping="Wrap"
+                     IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <TextBlock Text="[↑↓] ou clique escolhe (duplo clique recupera)" Classes="tecla" />
+          <WrapPanel Classes="botoes" HorizontalAlignment="Right">
+            <Button Classes="acao" Content="Recuperar [Enter]" Command="{Binding ConfirmarCommand}" x:Name="BotaoRecuperarSuspensa" />
+            <Button Classes="acao" Content="Cancelar a venda [Del]" Command="{Binding CancelarSelecionadaCommand}" />
             <Button Classes="acao" Content="Fechar [Esc]" Command="{Binding CancelarCommand}" />
           </WrapPanel>
         </StackPanel>
@@ -1565,9 +1660,26 @@
           <Border Classes="painel" Padding="14">
             <Panel>
               <StackPanel Spacing="6" IsVisible="{Binding UltimoCupom, Converter={x:Static ObjectConverters.IsNull}}">
+                <!-- Foto do produto (PDV 9.1; pdv.exibe_foto_produto; F3-B24): a do cache local ou, sem ela, o placeholder. -->
+                <Image x:Name="FotoPainel" Source="{Binding PainelFoto}" MaxHeight="160" MaxWidth="160" HorizontalAlignment="Center"
+                       IsVisible="{Binding PainelFoto, Converter={x:Static ObjectConverters.IsNotNull}}" AutomationProperties.Name="Foto do produto" />
+                <Border x:Name="FotoPainelPlaceholder" Width="160" Height="120" HorizontalAlignment="Center" CornerRadius="4"
+                        Background="{DynamicResource PincelPainelAlto}" IsVisible="{Binding PainelFotoPlaceholder}">
+                  <TextBlock Text="Foto indisponível" Classes="secundario" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
                 <TextBlock Text="Item" Classes="rotulo" />
                 <TextBlock Text="{Binding PainelDescricao}" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" />
                 <TextBlock Text="{Binding PainelDetalhe}" Classes="mono" FontSize="16" />
+                <!-- Origem do preço, lote e estoque estimado (PDV 9.1, 29.1; F3-B24): só com o recurso da onda R3. -->
+                <TextBlock x:Name="TextoPainelOrigem" Text="{Binding PainelOrigem}" Classes="secundario" TextWrapping="Wrap"
+                           IsVisible="{Binding PainelOrigem, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding PainelLote, Converter={x:Static ObjectConverters.IsNotNull}}">
+                  <TextBlock Text="⛔ VENCIDO" Foreground="{DynamicResource PincelErro}" FontWeight="Bold" IsVisible="{Binding PainelLoteVencido}" />
+                  <TextBlock Text="⚠ A VENCER" Foreground="{DynamicResource PincelAviso}" FontWeight="Bold" IsVisible="{Binding PainelLoteAVencer}" />
+                  <TextBlock x:Name="TextoPainelLote" Text="{Binding PainelLote}" TextWrapping="Wrap" />
+                </StackPanel>
+                <TextBlock x:Name="TextoPainelEstoque" Text="{Binding PainelEstoque}" FontSize="16" FontWeight="SemiBold"
+                           IsVisible="{Binding PainelEstoque, Converter={x:Static ObjectConverters.IsNotNull}}" />
               </StackPanel>
               <DockPanel IsVisible="{Binding UltimoCupom, Converter={x:Static ObjectConverters.IsNotNull}}">
                 <TextBlock DockPanel.Dock="Top" Text="Impressora simulada · último cupom" Classes="rotulo" Margin="0,0,0,6" />

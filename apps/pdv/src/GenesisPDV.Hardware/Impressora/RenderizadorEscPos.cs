@@ -5,7 +5,8 @@ namespace GenesisPDV.Hardware.Impressora;
 /// <summary>
 /// Converte bytes ESC/POS em texto (como sairia no papel), para a impressora simulada em arquivo/tela e para testes.
 /// Comandos desconhecidos são ignorados; centro e direita são aplicados na largura de colunas da impressora. Lê também
-/// o documento já adaptado (<see cref="AdaptadorEscPos"/>): a página do <c>ESC t</c>, o QR nativo e a imagem.
+/// o documento já adaptado (<see cref="AdaptadorEscPos"/>): a página do <c>ESC t</c>, o QR nativo e a imagem. A marca do
+/// logotipo do canônico (<see cref="LogotipoEscPos"/>) aparece como <see cref="MarcaImagem"/>.
 /// </summary>
 public static class RenderizadorEscPos
 {
@@ -13,6 +14,9 @@ public static class RenderizadorEscPos
     public const string MarcaGaveta = "[gaveta aberta]";
     public const string MarcaQrCode = "[QR Code]";
     public const string MarcaImagem = "[imagem]";
+
+    /// <summary>O código de barras (<c>GS k</c>, F3-B27) com o texto legível dele.</summary>
+    public const string MarcaCodigoBarras = "[Code128 {0}]";
 
     public static IReadOnlyList<string> Renderizar(byte[] dados, int colunas = 48)
     {
@@ -98,17 +102,31 @@ public static class RenderizadorEscPos
                     case '(' when i + 3 < dados.Length && dados[i + 1] == (byte)'k':
                         var tamanho = dados[i + 2] | (dados[i + 3] << 8);
                         var imprimeQr = tamanho >= 2 && i + 5 < dados.Length && dados[i + 4] == QrCodeEscPos.SimboloQr && dados[i + 5] == 81;
+                        // A marca do logotipo (F3-B25; LogotipoEscPos) aparece como a imagem que o adaptador põe no lugar.
+                        var logotipo = i + 4 + tamanho <= dados.Length && LogotipoEscPos.ShaDoCorpo(dados.AsSpan(i + 4, tamanho)) is not null;
                         i += 3 + tamanho;
-                        if (imprimeQr)
+                        if (imprimeQr || logotipo)
                         {
                             if (atual.Count > 0)
                             {
                                 FecharLinha();
                             }
 
-                            linhas.Add(MarcaQrCode);
+                            linhas.Add(imprimeQr ? MarcaQrCode : MarcaImagem);
                         }
 
+                        break;
+                    case 'k' when i + 2 < dados.Length && dados[i + 1] >= 65:
+                        var tamanhoBarras = dados[i + 2];
+                        var inicioBarras = Math.Min(dados.Length, i + 3);
+                        var conteudo = EscPos.TextoCode128(dados.AsSpan(inicioBarras, Math.Min(tamanhoBarras, dados.Length - inicioBarras)));
+                        i += 2 + tamanhoBarras;
+                        if (atual.Count > 0)
+                        {
+                            FecharLinha();
+                        }
+
+                        linhas.Add(string.Format(System.Globalization.CultureInfo.InvariantCulture, MarcaCodigoBarras, conteudo));
                         break;
                     case 'v' when i + 6 < dados.Length && dados[i + 1] == (byte)'0':
                         var bytesImagem = (dados[i + 3] | (dados[i + 4] << 8)) * (dados[i + 5] | (dados[i + 6] << 8));

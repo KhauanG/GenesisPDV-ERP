@@ -11,7 +11,8 @@ namespace GenesisPDV.App.Tests;
 /// o ENCARREGADO (PC-8), supervisor que vê os caixas fechados e o diagnóstico e cancela a venda paga do caixa aberto (dono,
 /// 05/11/2026; decisão 78), mas não vê o Histórico de uso; o CONFERENTE, um perfil personalizado que vê as vendas do caixa
 /// aberto e os fechamentos e reimprime, sem o histórico de vendas nem o calculado; e o SUPERVISOR, o Supervisor de caixa
-/// que libera a venda em andamento, mas não a paga. As mesmas regras do <see cref="AutenticadorOffline.LiberarAsync"/>; o resto vai para o
+/// que libera a venda em andamento, mas não a paga; e o UTILITARIO, com "Usa PDV como utilitário" e sem
+/// <c>pdv.venda.vender</c> (o modo utilitário da PDV 7.2, F3-B26). As mesmas regras do <see cref="AutenticadorOffline.LiberarAsync"/>; o resto vai para o
 /// autenticador de verdade.
 /// </summary>
 internal sealed class AutenticadorComExtras(IAutenticadorOperador real) : IAutenticadorOperador
@@ -20,6 +21,7 @@ internal sealed class AutenticadorComExtras(IAutenticadorOperador real) : IAuten
     public const string PinEncarregado = "6666";
     public const string PinConferente = "7777";
     public const string PinSupervisor = "8888";
+    public const string PinUtilitario = "4444";
 
     public static readonly Operador Tecnico = new(
         Guid.Parse("019a0003-0000-7000-8000-000000000003"), 3, "tecnico", "TECNICO", 0m,
@@ -47,8 +49,15 @@ internal sealed class AutenticadorComExtras(IAutenticadorOperador real) : IAuten
             PermissoesPdv.Entrar, PermissoesPdv.Supervisor, PermissoesPdv.CancelarVendaAberta, PermissoesPdv.CancelarItem,
         });
 
+    public static readonly Operador Utilitario = new(
+        Guid.Parse("019a0003-0000-7000-8000-000000000007"), 7, "utilitario", "UTILITARIO", 0m, PdvUtilitario: true,
+        Permissoes: new HashSet<string>(StringComparer.Ordinal) { PermissoesPdv.Entrar });
+
     private static readonly (Operador Operador, string Pin)[] Extras =
-        [(Tecnico, PinTecnico), (Encarregado, PinEncarregado), (Conferente, PinConferente), (SupervisorCaixa, PinSupervisor)];
+    [
+        (Tecnico, PinTecnico), (Encarregado, PinEncarregado), (Conferente, PinConferente), (SupervisorCaixa, PinSupervisor),
+        (Utilitario, PinUtilitario),
+    ];
 
     /// <summary>Troca o <see cref="IAutenticadorOperador"/> pelo <c>ajustar</c> do <see cref="AmbienteUi"/>.</summary>
     public static void Registrar(IServiceCollection servicos) =>

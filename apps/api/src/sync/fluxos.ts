@@ -13,7 +13,7 @@ import { CHAVES_CONFIGURACAO_PDV, CONFIGURACOES_POR_CHAVE, type Fluxo } from '@g
 import { sql, type SQL } from 'drizzle-orm';
 import { getTableConfig, type PgTable } from 'drizzle-orm/pg-core';
 import { hojeNaEmpresa } from '../comum/fuso.js';
-import { camposImagemPdv, type CampoCalculado } from './arquivos.js';
+import { camposImagemPdv, camposLogotipoLoja, type CampoCalculado } from './arquivos.js';
 import {
   atalhosPdv,
   atributosVariacao,
@@ -108,7 +108,8 @@ export interface TabelaFluxo {
   /**
    * Campos calculados (MD 6.2): descem na linha sem existir na tabela, depois das colunas, e o gerador do
    * `Esquema.g.cs` os lista como colunas projetadas e anuláveis. Hoje só as imagens do catálogo (`sync/arquivos.ts`,
-   * F2-B45). Precisam depender só de colunas da própria linha que versionam (trocar a imagem troca o id na linha).
+   * F2-B45) e o logotipo da loja no cupom (F3-B25). Precisam depender só de colunas da própria linha que versionam
+   * (trocar a imagem troca o id na linha).
    */
   calculadas?: Record<string, CampoCalculado>;
 }
@@ -221,6 +222,8 @@ export const REGISTRO_FLUXOS: Readonly<Record<Fluxo, readonly TabelaFluxo[]>> = 
       },
       // Marca de loja de treino (O10): só filtra as consultas e o dashboard do ERP; o caixa não usa.
       omitir: ['treino'],
+      // O logotipo do cupom (F3-B25; SYNC 6.12): a variante `cupom_mono` do logotipo da própria loja.
+      calculadas: camposLogotipoLoja(),
     },
     {
       tabela: lojasBanners,

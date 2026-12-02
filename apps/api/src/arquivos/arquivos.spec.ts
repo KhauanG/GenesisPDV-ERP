@@ -1,6 +1,7 @@
+import { readFileSync } from 'node:fs';
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
-import { imagemTeste, pngBomba } from '../../test/fixtures/imagens.js';
+import { imagemTeste, logotipoInventado, pngBomba } from '../../test/fixtures/imagens.js';
 import { chaveArquivo, chaveVariante } from '../infra/armazenamento.js';
 import { nomeOriginalSeguro } from './arquivos.js';
 import { ImagemRecusada, processarImagem } from './imagens.js';
@@ -35,6 +36,63 @@ describe('processarImagem', () => {
     expect(g.variantes.pdv_256).toMatchObject({ largura: 128, altura: 256 });
     const pequena = await processarImagem(await imagemTeste(40, 30, 'webp'), 'webp', ['pdv_256']);
     expect(pequena.variantes.pdv_256).toMatchObject({ largura: 40, altura: 30 });
+  });
+
+  it('gera a cupom_mono do logotipo: PNG de 1 bit, até 576 × 288 sem ampliar, a transparência em branco', async () => {
+    // Um logotipo inventado, pixel a pixel (o leitor de SVG está bloqueado no processo): retângulo cinza-escuro sobre
+    // fundo transparente (PNG com alfa).
+    const bruto = Buffer.alloc(1200 * 400 * 4);
+    for (let y = 100; y < 300; y++)
+      for (let x = 200; x < 1000; x++) bruto.set([0x20, 0x20, 0x20, 255], (y * 1200 + x) * 4);
+    const png = await sharp(bruto, { raw: { width: 1200, height: 400, channels: 4 } })
+      .png()
+      .toBuffer();
+    const r = await processarImagem(png, 'png', ['pdv_256', 'cupom_mono']);
+    const v = r.variantes.cupom_mono!;
+    expect(v).toMatchObject({ tipoMime: 'image/png', extensao: 'png', largura: 576, altura: 192 });
+    // IHDR: largura, altura, profundidade 1 e paleta (tipo de cor 3), sem entrelaçamento.
+    expect(v.conteudo.readUInt32BE(16)).toBe(576);
+    expect(v.conteudo.readUInt32BE(20)).toBe(192);
+    expect([v.conteudo[24], v.conteudo[25], v.conteudo[28]]).toEqual([1, 3, 0]);
+    // Só preto e branco: o fundo transparente vira branco (o papel) e o retângulo, preto.
+    const { data, info } = await sharp(v.conteudo).greyscale().raw().toBuffer({ resolveWithObject: true });
+    expect(new Set(data)).toEqual(new Set([0, 255]));
+    expect(data[0]).toBe(255);
+    expect(data[Math.floor(info.height / 2) * info.width + Math.floor(info.width / 2)]).toBe(0);
+    expect(r.variantes.pdv_256).toMatchObject({ tipoMime: 'image/webp' });
+
+    // A imagem alta cabe em 288 de altura; a pequena não é ampliada.
+    const alta = await processarImagem(await imagemTeste(300, 900, 'jpeg'), 'jpeg', ['cupom_mono']);
+    expect(alta.variantes.cupom_mono).toMatchObject({ largura: 96, altura: 288 });
+    const pequena = await processarImagem(await imagemTeste(120, 40, 'webp'), 'webp', ['cupom_mono']);
+    expect(pequena.variantes.cupom_mono).toMatchObject({ largura: 120, altura: 40 });
+    expect(pequena.variantes.pdv_256).toBeUndefined();
+  });
+
+  it('a fixture do logotipo que o PDV lê é a saída da cupom_mono (os mesmos pontos, linha a linha)', async () => {
+    // packages/shared/testes/imagens: o PNG da `cupom_mono` do logotipo inventado e os pontos dele em hexadecimal (o
+    // formato do `GS v 0`, 1 = preto), que o `LogotipoCupomTests` do PDV compara com o que o leitor de PNG dele lê. Se o
+    // sharp mudar a saída, gere os dois de novo pelo `processarImagem(await logotipoInventado(), 'png', ['cupom_mono'])`.
+    const pasta = new URL('../../../../packages/shared/testes/imagens/', import.meta.url);
+    const fixture = readFileSync(new URL('logotipo.cupom_mono.png', pasta));
+    const esperado = readFileSync(new URL('logotipo.cupom_mono.pontos.txt', pasta), 'utf8')
+      .trimEnd()
+      .split('\n');
+    const pontos = async (png: Buffer) => {
+      const { data, info } = await sharp(png).greyscale().raw().toBuffer({ resolveWithObject: true });
+      const linhas: string[] = [];
+      for (let y = 0; y < info.height; y++) {
+        const b = Buffer.alloc(Math.ceil(info.width / 8));
+        for (let x = 0; x < info.width; x++)
+          if (data[y * info.width + x] === 0) b[x >> 3]! |= 0x80 >> (x & 7);
+        linhas.push(b.toString('hex'));
+      }
+      return linhas;
+    };
+    const r = await processarImagem(await logotipoInventado(), 'png', ['cupom_mono']);
+    expect(r.variantes.cupom_mono).toMatchObject({ largura: 576, altura: 216 });
+    expect(await pontos(r.variantes.cupom_mono!.conteudo)).toEqual(esperado);
+    expect(await pontos(fixture)).toEqual(esperado);
   });
 
   it('recusa a bomba pelo cabeçalho, o formato trocado e o conteúdo que não decodifica', async () => {
