@@ -1154,6 +1154,18 @@ com um uso real.
 - **Pronto:** o menu Relatórios abre os 9 relatórios (8 em Relatórios e a Auditoria em Administração) sem "Em
   construção", e os 4 de fora mostram o aviso com a fase certa numa frase que faz sentido; nenhum item de DRE no menu.
 - **Depende de:** REL-B1..B10.
+- [**Feito (REL-B11)** (README do ERP › decisão 108; ERP 3.5, 16, 16.6, 16.9, 16.12, 16.14; roadmap › Fase 5; sem
+  decisão do dono nova, sem decisão da API, sem migração, sem nada no caixa): (1) o menu com os 9 da D10 prontos e os 4 de
+  fora com a previsão do plano ("Depois da Fase 4", "Quando a loja usar vendedor" duas vezes, "Fase 3F"), sem item de DRE;
+  (2) **desvio pequeno:** o `fase` dos 9 prontos passou a ser o mesmo, `PR_RELATORIOS` ("PR Relatórios do dia a dia",
+  como a Curva ABC já tinha): antes uns diziam "Fase 5" e a Auditoria "Fase 1"; não aparece na tela, mas o `menu.test.ts`
+  usa a constante para conferir que são exatamente os 9; (3) o `EmConstrucao` com "Previsão: **{fase}**." (o selo "Em
+  construção · {fase}" igual), testado pela rota real; (4) a nota de abertura do ERP 16 ganhou a tabela das regras comuns
+  (venda que conta, item e pagamento, período, lojas, treino, caixa, custo e lucro, esperado do caixa, "Considerar
+  descontos", combo, dinheiro, paginação e Excel); a 3.5 ganhou as linhas "Gráfico" e "Tela ainda não entregue"; (5) o
+  roadmap › Fase 5 marca o que o PR-REL adiantou e o que continua aberto, e a Definição de pronto aponta a carga
+  `carga:relatorios-vendas` (o pior caso de 1 loja foi o Produtos vendidos sem os descontos pelo lucro, ~1,04 s, REL-B3);
+  (6) o `docs/andamento.md` com o "Próximo passo" do dono depois da implantação.]
 
 ---
 

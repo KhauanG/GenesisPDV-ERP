@@ -2051,6 +2051,25 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     com as contagens; o vazio sem gráfico e o erro da API; o Exportar com o critério e sem a página) e `menu.test.ts` (o
     item só com `relatorios.curva_abc`, a chave no catálogo, o Gerente com ele e o Financeiro sem).
 
+108. **O menu de Relatórios e a previsão do "Em construção"** (PR "Relatórios do dia a dia", REL-B11; ERP 3.5, 16,
+    16.6, 16.9, 16.12, 16.14; D10, D131, D133, D145, D28; sem decisão do dono nova: as fases vêm do plano). Fecha o
+    menu do PR: os **9 relatórios da D10** (os 8 de Relatórios — Vendas geral, Produtos vendidos, Fechamento de caixa,
+    Sangria/Reforço, Por forma de pagamento, Evolução, Produtos x Clientes e Curva ABC — e a Auditoria, em Relatórios ›
+    Administração) com `pronto: true`, cada um ligado pelo próprio bloco (decisões 99 a 107), e com o `fase` igual a
+    `PR_RELATORIOS` ("PR Relatórios do dia a dia", a constante exportada do `menu.ts`; antes uns diziam "Fase 5" e a
+    Auditoria "Fase 1", o que não aparece na tela, mas não era verdade). Os **4 de fora** ficam no menu, com a
+    permissão de sempre, e mostram o "Em construção" com a previsão certa: **Financeiro geral** "Depois da Fase 4" (D145;
+    a **DRE** vai junto e **não** tem item no menu, para não ser mais uma tela "Em construção"), **Comissão** e
+    **Produtos x Vendedor** "Quando a loja usar vendedor" (D10-1 (A), D28) e **Recibos x Cupons** "Fase 3F" (D133).
+    - **`paginas/EmConstrucao.tsx`:** o texto "chega na **{fase}** do roadmap" virou "Esta tela ainda está sendo
+      construída. Previsão: **{fase}**.", que cabe numa fase ("Fase 5", "Fase 3F") e numa condição ("Depois da Fase 4",
+      "Quando a loja usar vendedor"); o selo "Em construção · {fase}" ficou igual. O `fase` do `ItemMenu` passou a ser
+      documentado como essa previsão.
+    Testes: `menu.test.ts` (os 9 da D10 prontos, com a fase do PR, 8 em Relatórios e a Auditoria em Administração; os 4
+    de fora com a previsão de cada um; nenhum item de DRE; as permissões do grupo no catálogo e o Administrador vendo o
+    grupo inteiro) e `EmConstrucao.test.tsx` (pela rota real: o Financeiro geral com "Previsão: Depois da Fase 4." sem o
+    "do roadmap" e a Comissão com "Quando a loja usar vendedor"; todo item não entregue com a previsão preenchida).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

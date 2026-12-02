@@ -1,7 +1,7 @@
 /**
- * Árvore de menus e rotas do ERP (ERP 5.4). `fase` = fase do roadmap em que a tela é entregue; enquanto ela não
- * existe, a rota mostra o aviso "Em construção". Item sem a permissão de acesso não aparece; grupo sem itens
- * visíveis também não (ERP 5.1).
+ * Árvore de menus e rotas do ERP (ERP 5.4). `fase` = quando a tela é entregue (a fase do roadmap, o PR que a
+ * adiantou ou a condição de que ela depende); enquanto ela não existe, a rota mostra o aviso "Em construção" com a
+ * previsão. Item sem a permissão de acesso não aparece; grupo sem itens visíveis também não (ERP 5.1).
  */
 export interface ItemMenu {
   rotulo: string;
@@ -10,6 +10,7 @@ export interface ItemMenu {
   permissao: string;
   /** Acesso que não cabe numa permissão só (ex.: a Exportação, de produtos ou de clientes): vale no lugar de `permissao`. */
   acesso?: (pode: (chave: string) => boolean) => boolean;
+  /** A previsão do "Em construção" ("Previsão: {fase}."): "Fase 5", "Depois da Fase 4", "Quando a loja usar vendedor". */
   fase: string;
   /** Rótulo do subgrupo dentro de RELATÓRIOS. */
   secao?: string;
@@ -46,6 +47,14 @@ const rel = (secao: string, rotulo: string, nome: string, fase: string): ItemMen
   permissao: `relatorios.${nome.replace(/-/g, '_')}`,
   fase,
 });
+
+/**
+ * Os relatórios da D10 (os 8 de Relatórios e a Auditoria) entregues no PR "Relatórios do dia a dia" (D131; REL-B11,
+ * README do ERP › decisão 108). O `fase` dos itens que ficam no "Em construção" é a previsão que a tela mostra
+ * ("Previsão: …"), não só o número de uma fase.
+ */
+export const PR_RELATORIOS = 'PR Relatórios do dia a dia';
+const QUANDO_USAR_VENDEDOR = 'Quando a loja usar vendedor';
 
 export const MENU: GrupoMenu[] = [
   {
@@ -337,32 +346,36 @@ export const MENU: GrupoMenu[] = [
       { ...rel('Estoque', 'Estoque Atual', 'estoque-atual', 'Fase 2'), pronto: true },
       // F2-B32 e F2-B33 (README do ERP › decisões 67 e 68): analítica, sintética, exportação e "Ver movimentação".
       { ...rel('Estoque', 'Movimentação', 'movimentacao-estoque', 'Fase 2'), pronto: true },
-      rel('Financeiro', 'Financeiro geral', 'financeiro-geral', 'Fase 5'),
+      // D145: o Financeiro geral (e a DRE, que não entra no menu) dependem das despesas da Fase 4.
+      rel('Financeiro', 'Financeiro geral', 'financeiro-geral', 'Depois da Fase 4'),
       // REL-B4 (README do ERP › decisão 101): adiantado no PR "Relatórios do dia a dia" (D131, D10).
-      { ...rel('Financeiro', 'Fechamento de caixa', 'fechamento-caixa', 'Fase 5'), pronto: true },
-      { ...rel('Financeiro', 'Sangria/Reforço', 'sangria-reforco', 'Fase 5'), pronto: true },
-      rel('Vendas', 'Comissão', 'comissao', 'Fase 5'),
+      { ...rel('Financeiro', 'Fechamento de caixa', 'fechamento-caixa', PR_RELATORIOS), pronto: true },
+      // REL-B5 (README do ERP › decisão 102).
+      { ...rel('Financeiro', 'Sangria/Reforço', 'sangria-reforco', PR_RELATORIOS), pronto: true },
+      // D10-1 (A) e D28: a loja não usa vendedor; a Comissão e o Produtos x Vendedor esperam por isso.
+      rel('Vendas', 'Comissão', 'comissao', QUANDO_USAR_VENDEDOR),
       // REL-B7 (README do ERP › decisão 104): adiantado no PR "Relatórios do dia a dia" (D131, D10).
-      { ...rel('Vendas', 'Evolução (gráfico)', 'evolucao-vendas', 'Fase 5'), pronto: true },
+      { ...rel('Vendas', 'Evolução (gráfico)', 'evolucao-vendas', PR_RELATORIOS), pronto: true },
       // REL-B8 (README do ERP › decisão 105): adiantado no PR "Relatórios do dia a dia" (D131, D10).
-      { ...rel('Vendas', 'Produtos x Clientes', 'produtos-clientes', 'Fase 5'), pronto: true },
-      rel('Vendas', 'Produtos x Vendedor', 'produtos-vendedor', 'Fase 5'),
+      { ...rel('Vendas', 'Produtos x Clientes', 'produtos-clientes', PR_RELATORIOS), pronto: true },
+      rel('Vendas', 'Produtos x Vendedor', 'produtos-vendedor', QUANDO_USAR_VENDEDOR),
       // REL-B3 (README do ERP › decisão 100): adiantado no PR "Relatórios do dia a dia" (D131, D10).
-      { ...rel('Vendas', 'Produtos vendidos', 'produtos-vendidos', 'Fase 5'), pronto: true },
-      rel('Vendas', 'Recibos x Cupons', 'recibos-cupons', 'Fase 5'),
+      { ...rel('Vendas', 'Produtos vendidos', 'produtos-vendidos', PR_RELATORIOS), pronto: true },
+      // D133: sem a NFC-e não há cupom fiscal para comparar.
+      rel('Vendas', 'Recibos x Cupons', 'recibos-cupons', 'Fase 3F'),
       // REL-B2 (README do ERP › decisão 99): adiantado no PR "Relatórios do dia a dia" (D131, D10).
-      { ...rel('Vendas', 'Vendas geral', 'vendas-geral', 'Fase 5'), pronto: true },
+      { ...rel('Vendas', 'Vendas geral', 'vendas-geral', PR_RELATORIOS), pronto: true },
       // REL-B6 (README do ERP › decisão 103): adiantado no PR "Relatórios do dia a dia" (D131, D10).
-      { ...rel('Vendas', 'Por forma de pagamento', 'vendas-forma-pagamento', 'Fase 5'), pronto: true },
+      { ...rel('Vendas', 'Por forma de pagamento', 'vendas-forma-pagamento', PR_RELATORIOS), pronto: true },
       // REL-B10 (README do ERP › decisão 107): a Curva ABC (ERP 16.17, nova; D10-2), com a permissão própria.
-      { ...rel('Vendas', 'Curva ABC', 'curva-abc', 'PR Relatórios do dia a dia'), pronto: true },
+      { ...rel('Vendas', 'Curva ABC', 'curva-abc', PR_RELATORIOS), pronto: true },
       // REL-B9 (README do ERP › decisão 106): a tela de Auditoria (ERP 17.3), pela D10.
       {
         secao: 'Administração',
         rotulo: 'Auditoria',
         rota: '/auditoria',
         permissao: 'auditoria.ver',
-        fase: 'Fase 1',
+        fase: PR_RELATORIOS,
         pronto: true,
       },
     ],

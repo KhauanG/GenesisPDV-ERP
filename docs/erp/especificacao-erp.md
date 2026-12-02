@@ -401,6 +401,7 @@ Usada em Acerto, Recebimento manual, Transferência, Orçamento, Venda, Cadastro
 | Rota | `/relatorios/<nome>` |
 | Filtros | Bloco no topo + botão **Filtrar**; filtros na URL |
 | Resultado | Cards de resumo (quando houver), tabela, gráfico (quando houver) |
+| Gráfico | [adiantado no PR Relatórios do dia a dia; REL-B6/B7, README do ERP › decisões 103 e 104; a escolha na D156] Componente **próprio em SVG** (`componentes/relatorio/Graficos.tsx`: `GraficoBarras` e `GraficoSeries`, com colunas lado a lado ou linhas), sem biblioteca nova: sai igual na impressão e não pesa para abrir; tem `aria-label` com o resumo, e a tabela com os números fica sempre embaixo. Recursos a mais (zoom, legenda interativa) entram depois por cima do mesmo contrato |
 | Exportar | **Excel (.xlsx)**, **CSV** (F2-B30: os dois gerados pela API com os mesmos filtros, sem a página — `exportarPelaApi`), **PDF** (layout de impressão com cabeçalho da empresa, filtros usados, data/hora e usuário) e **Imprimir** |
 | Lojas | Sempre limitado às lojas permitidas do usuário |
 | Volume | Relatórios que passam de 50.000 linhas ou 30 s rodam como tarefa em segundo plano (3.6). Na Fase 2 (F2-B29) a regra é só pelo número de linhas, contado no pedido (o tempo não se sabe antes de rodar): até 50.000 o arquivo baixa na hora; acima, a exportação vira a tarefa `exportar_relatorio` (`GET /api/relatorios/<nome>/exportar?formato=xlsx\|csv` responde `202` com a tarefa), que gera o `.xlsx` (ou o `.csv`) em streaming e deixa o link no ícone Tarefas; acima de 5.000.000 de linhas pede para refinar os filtros. O `.xlsx` passa para uma aba nova a cada 1.048.575 linhas (o limite do Excel). Exportar exige `relatorios.exportar` e a permissão do relatório; sem `produtos.ver_custo` as colunas de custo não saem |
@@ -409,7 +410,8 @@ Usada em Acerto, Recebimento manual, Transferência, Orçamento, Venda, Cadastro
 | Exportação na hora | Cada usuário tem 1 exportação na hora em andamento e cada empresa 3 (listagens e relatórios); outra no meio volta 429 "Já há uma exportação sua em andamento…" na hora, sem ler nada (README da API › decisão 204) |
 | Exportação em tarefa | Quando a exportação vira tarefa (`202`), a tela mostra o aviso com as linhas e o andamento e, no fim, o link do arquivo; a mesma tarefa fica no ícone Tarefas (3.6) |
 | Leitura | Consultas de relatório podem usar réplica de leitura do PostgreSQL quando existir |
-| Relatórios de venda | [adiantado no PR Relatórios do dia a dia, D131/D10; REL-B1, README da API › decisão 243, README do ERP › decisão 98] Filtros comuns com os nomes da API: período pelo **dia operacional** (`dataInicial`/`dataFinal`, obrigatório, até 366 dias contando as pontas; padrão o mês corrente até hoje), **lojas** em multisseleção (`lojaIds`; vazio = todas as permitidas; padrão a loja de contexto; loja fora das permitidas 403, inexistente 422), **loja de treino** fora por padrão, **caixa** só com exatamente uma loja (desabilitado com nenhuma ou várias e o valor some; 422 na API), operador e vendedor da venda com `usuarios.ver`. Custo, lucro, lucro % e markup de venda só com `vendas.ver_lucro`, na tela e no Excel (pelo custo gravado; não é o `produtos.ver_custo` do custo de cadastro). A casca aceita a nota calculada pelo resultado, a paginação escolhida pelos filtros e o campo desabilitado pelo valor de outro filtro |
+| Relatórios de venda | [adiantado no PR Relatórios do dia a dia, D131/D10; REL-B1, README da API › decisão 243, README do ERP › decisão 98] Filtros comuns com os nomes da API: período pelo **dia operacional** (`dataInicial`/`dataFinal`, obrigatório, até 366 dias contando as pontas; padrão o mês corrente até hoje), **lojas** em multisseleção (`lojaIds`; vazio = todas as permitidas; padrão a loja de contexto; loja fora das permitidas 403, inexistente 422), **loja de treino** fora por padrão, **caixa** só com exatamente uma loja (desabilitado com nenhuma ou várias e o valor some; 422 na API), operador e vendedor da venda com `usuarios.ver`. Custo, lucro, lucro % e markup de venda só com `vendas.ver_lucro`, na tela e no Excel (pelo custo gravado; não é o `produtos.ver_custo` do custo de cadastro). A casca aceita a nota calculada pelo resultado, a paginação escolhida pelos filtros e o campo desabilitado pelo valor de outro filtro (o mínimo feito no PR; o `<Relatorio>` completo, com agrupamento em árvore, várias tabelas, PDF gerado em arquivo e réplica de leitura, continua na Fase 5) |
+| Tela ainda não entregue | O item do menu existe e respeita a permissão; a rota mostra "Em construção" com a **previsão** ("Previsão: Fase 5.", "Previsão: Depois da Fase 4.", "Previsão: Quando a loja usar vendedor."; REL-B11, README do ERP › decisão 108) |
 
 ### 3.6 Tarefas em segundo plano
 
@@ -4372,6 +4374,30 @@ Regras comuns de valores de venda: **dia operacional** (`geral.dia_operacional_h
 "Lucro" usa o `custo_unitario` gravado nos movimentos de estoque (13.1.2), não o custo atual do produto — melhoria
 sobre o Nuvem3.
 
+> **[adiantado no PR Relatórios do dia a dia, D131/D10; REL-B1..REL-B11, `docs/planos/relatorios-dia-a-dia-plano.md`
+> › Padrões; README da API › decisões 243–252; README do ERP › decisões 98–108]** Os 9 relatórios da D10 (na ordem:
+> Vendas geral 16.15, Produtos vendidos 16.13, Fechamento de caixa 16.7, Sangria/Reforço 16.8, Por forma de pagamento
+> 16.16, Evolução 16.10, Produtos x Clientes 16.11, Auditoria 17.3 e Curva ABC 16.17) foram entregues antes da Fase 5,
+> com as regras comuns abaixo; cada 16.x diz as próprias e as diferenças com o Nuvem3. Ficam de fora, no menu com a
+> previsão ("Previsão: …" do "Em construção", 3.5): o Financeiro geral (16.6, depois da Fase 4, D145; a **DRE** vai junto
+> e não tem item no menu), a Comissão (16.9) e o Produtos x Vendedor (16.12), quando a loja usar vendedor (D10-1, D28), e
+> o Recibos x Cupons (16.14, Fase 3F, D133).
+>
+> | Regra | Como ficou |
+> |---|---|
+> | Venda que conta | Só a **finalizada** com o dia operacional gravado (`pedido_pendente` e rascunho fora); a **cancelada** (no caixa ou pelo ERP) fica fora dos totais, salvo o Tipo "Canceladas" do Vendas geral, que lista só elas, com os totais à parte. A venda feita no ERP (Fase 3, PR-28) entra sozinha pela mesma regra |
+> | Item e pagamento | O item não cancelado, com a quantidade inteira (a devolução, `quantidade_devolvida`, ainda não é lida: o abatimento e o Tipo "Trocas" vêm com o F3-B43); o pagamento **aprovado** (o estornado fica fora) |
+> | Período | Sempre pelo **dia operacional** gravado (a venda das 02:30 conta no dia anterior); obrigatório, **até 366 dias** contando as pontas (422 acima); padrão do mês corrente até hoje. Evolução: dois anos inteiros; Auditoria: até **92 dias** |
+> | Lojas | Multisseleção pelas lojas permitidas (vazio = todas as permitidas; padrão a loja de contexto); loja fora das permitidas 403, inexistente 422; o mesmo escopo na tela e no Excel |
+> | Loja de treino | Fora por padrão, com o filtro "Loja de treino" (excluir, incluir, somente), mesmo quando a 16.x não o cita |
+> | Caixa | O número do caixa só vale com **uma** loja escolhida (o número se repete entre as lojas): com nenhuma ou várias, o campo fica desabilitado e a API responde 422 |
+> | Custo e lucro | Pelo custo **gravado** na venda, nunca o atual; custo, lucro, lucro % e markup só com **`vendas.ver_lucro`** (na tela, nos cards, nos totais, no gráfico e no Excel; sem ela, os campos vêm nulos e ordenar ou classificar por eles dá 403). Não é o `produtos.ver_custo` do custo de cadastro (16.1–16.5). A venda ou o item sem custo gravado fica fora do lucro, e o de custo zero é contado na nota (lucro inflado) |
+> | Esperado do caixa | No Fechamento de caixa, o valor calculado (o esperado) e as diferenças exigem também **`fechamentos_caixa.ver`** (o fechamento cego); sem ela vêm nulos, na tela, nos totais e no Excel |
+> | "Considerar descontos" | Sim (o padrão) = o valor líquido do item (com os descontos e o rateio da venda); Não = quantidade × **preço de tabela da regra** no momento da venda (o atacado, a faixa e o promocional do cadastro incluídos), não o varejo da época, que não fica gravado. Produtos vendidos e Curva ABC |
+> | Combo | Nunca é linha própria: aparece pelos produtos de dentro dele (REL-Q1 ★(A), padrão até a confirmação do dono, D146) |
+> | Dinheiro | Somado em decimal no banco, 2 casas com arredondamento "meio para longe do zero"; percentuais com 2 casas, divisão por zero "—" |
+> | Paginação e Excel | Os tamanhos de página do ERP (20, 25, 35, 50), sem "Todos": a lista inteira sai no Excel (até 50 mil linhas na hora, acima pela tarefa, 3.5/3.6), que exige `relatorios.exportar` e a permissão do relatório |
+
 ### 16.1 Produtos geral [P2]
 
 **Rota**: `/relatorios/produtos-geral` · **Permissão**: `relatorios.produtos_geral` (colunas de custo/lucro exigem `produtos.ver_custo`).
@@ -4580,6 +4606,10 @@ tipo de estoque nem a variação, então o link de cada linha do produto abre a 
 
 **Rota**: `/relatorios/financeiro-geral` · **Permissão**: `relatorios.financeiro_geral`.
 
+> **Previsão: depois da Fase 4** (D145; D131): o resumo e o detalhamento precisam das despesas e do plano de contas que
+> só o Contas a Pagar da Fase 4 grava. A **DRE** gerencial (D10-2) entra junto dele e não tem item no menu até lá; o item
+> Financeiro geral fica no menu com o "Em construção" e a previsão "Depois da Fase 4" (REL-B11).
+
 | Filtros | Período (S); Plano de contas (árvore); **Loja (Novo)**; **Regime (Novo)**: Caixa (por data de pagamento, só baixas) / Competência (por competência) / Previsto (por vencimento, inclui em aberto); **Conta corrente (Novo)** |
 |---|---|
 
@@ -4651,6 +4681,10 @@ tipo de estoque nem a variação, então o link de cada linha do produto abre a 
 
 **Rota**: `/relatorios/comissao` · **Permissão**: `relatorios.comissao` (só as próprias) / `relatorios.comissao_todos`.
 
+> **Previsão: quando a loja usar vendedor** (D10-1 (A), D28): a Ice Beer não usa vendedor hoje. A comissão prevista já é
+> gravada pela nuvem quando há vendedor (F3-B28, D142), então o relatório entra quando o dono pedir; até lá o item fica no
+> menu com o "Em construção" e a previsão "Quando a loja usar vendedor" (REL-B11).
+
 | Filtros | Vendedor; Data (período); Tipo (**Sintético** / **Analítico**); Loja — botões **Filtrar**, **Exportar** |
 |---|---|
 | Colunas (analítico) | Vendedor, Data/hora (da venda), Valor (base: líquido dos itens), % comissão (do item: produto ou vendedor), Comissão a receber, link da venda |
@@ -4719,6 +4753,9 @@ Valor. Ação: **Visualizar Venda**.
 
 **Rota**: `/relatorios/produtos-vendedor` · **Permissão**: `relatorios.produtos_vendedor`.
 
+> **Previsão: quando a loja usar vendedor** (D10-1 (A), D28), como a Comissão (16.9); o item fica no menu com o "Em
+> construção" e a previsão "Quando a loja usar vendedor" (REL-B11).
+
 Filtros: Produto, Data, Vendedor (+ **Loja (Novo)**). Colunas: Produto, Vendedor, Data Compra, Quantidade, Valor.
 Totais por vendedor **(Novo)**.
 
@@ -4762,6 +4799,9 @@ Totais por vendedor **(Novo)**.
 ### 16.14 Recibos x Cupons
 
 **Rota**: `/relatorios/recibos-cupons` · **Permissão**: `relatorios.recibos_cupons`.
+
+> **Previsão: Fase 3F** (D133): sem a NFC-e não há cupom fiscal para comparar. O item fica no menu com o "Em construção"
+> e a previsão "Fase 3F" (REL-B11).
 
 > Página com erro no levantamento; conteúdo projetado por nós: compara vendas com documento **não fiscal (recibo)** e
 > com **cupom fiscal (NFC-e/SAT)**.

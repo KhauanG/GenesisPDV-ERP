@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CHAVES_PERMISSOES, PERFIS_PADRAO } from '@genesis/shared';
-import { MENU, menuVisivel, podeAbrirExportacao } from './menu';
+import { MENU, PR_RELATORIOS, menuVisivel, podeAbrirExportacao } from './menu';
 
 const com = (permissoes: string[]) => (chave: string) => permissoes.includes(chave);
 const temExportacao = (permissoes: string[]) =>
@@ -72,5 +72,58 @@ describe('menu: Relatórios › Vendas › Curva ABC (ERP 16.17; REL-B10)', () =
     const perfil = (c: string) => [...PERFIS_PADRAO.find((p) => p.chaveSistema === c)!.permissoes];
     expect(tem(perfil('gerente'))).toBe(true);
     expect(tem(perfil('financeiro'))).toBe(false);
+  });
+});
+
+describe('menu: Relatórios do dia a dia (D10, D131; REL-B11, README do ERP › decisão 108)', () => {
+  const relatorios = MENU.find((g) => g.chave === 'relatorios')!.itens;
+  /** Os 9 da D10, na ordem: os 8 de Relatórios e a Auditoria (em Relatórios › Administração). */
+  const DA_D10 = [
+    '/relatorios/vendas-geral',
+    '/relatorios/produtos-vendidos',
+    '/relatorios/fechamento-caixa',
+    '/relatorios/sangria-reforco',
+    '/relatorios/vendas-forma-pagamento',
+    '/relatorios/evolucao-vendas',
+    '/relatorios/produtos-clientes',
+    '/auditoria',
+    '/relatorios/curva-abc',
+  ];
+
+  it('os 9 relatórios da D10 estão prontos, com a fase do PR', () => {
+    for (const rota of DA_D10) {
+      const item = relatorios.find((i) => i.rota === rota);
+      expect(item, rota).toBeDefined();
+      expect(item!.pronto, rota).toBe(true);
+      expect(item!.fase, rota).toBe(PR_RELATORIOS);
+    }
+    expect(
+      relatorios
+        .filter((i) => i.fase === PR_RELATORIOS)
+        .map((i) => i.rota)
+        .sort(),
+    ).toEqual([...DA_D10].sort());
+    expect(relatorios.find((i) => i.rota === '/auditoria')!.secao).toBe('Administração');
+    expect(relatorios.filter((i) => i.secao !== 'Administração' && DA_D10.includes(i.rota))).toHaveLength(8);
+  });
+
+  it('os 4 de fora mostram o aviso com a fase certa, e nenhum item de DRE', () => {
+    const naoProntos = relatorios.filter((i) => !i.pronto);
+    expect(Object.fromEntries(naoProntos.map((i) => [i.rota, i.fase]))).toEqual({
+      '/relatorios/financeiro-geral': 'Depois da Fase 4', // D145
+      '/relatorios/comissao': 'Quando a loja usar vendedor', // D10-1 (A), D28
+      '/relatorios/produtos-vendedor': 'Quando a loja usar vendedor',
+      '/relatorios/recibos-cupons': 'Fase 3F', // D133
+    });
+    // D145: a DRE fica só no roadmap (um item sem `pronto` seria mais uma tela "Em construção").
+    const todos = MENU.flatMap((g) => g.itens);
+    expect(todos.filter((i) => /\bdre\b|resultado do m/i.test(`${i.rota} ${i.rotulo}`))).toEqual([]);
+  });
+
+  it('as permissões dos relatórios existem no catálogo, e o Administrador vê o grupo inteiro', () => {
+    for (const item of relatorios) expect(CHAVES_PERMISSOES.has(item.permissao), item.rota).toBe(true);
+    const admin = [...PERFIS_PADRAO.find((p) => p.chaveSistema === 'administrador')!.permissoes];
+    const visiveis = menuVisivel(com(admin)).find((g) => g.chave === 'relatorios')!.itens;
+    expect(visiveis.map((i) => i.rota)).toEqual(relatorios.map((i) => i.rota));
   });
 });
