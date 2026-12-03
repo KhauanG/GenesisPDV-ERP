@@ -176,11 +176,19 @@ function entidadesGravadasPeloPdv(): Set<string> {
     /\bEntidade\s*=\s*"([a-z_]+)"/g,
   ];
   const achadas = new Set<string>();
-  for (const arquivo of readdirSync(raiz, { recursive: true, encoding: 'utf8' })) {
-    if (!arquivo.endsWith('.cs') || /(^|[\\/])(bin|obj)[\\/]/.test(arquivo)) continue;
-    const texto = readFileSync(new URL(arquivo.replaceAll('\\', '/'), raiz), 'utf8');
-    for (const p of padroes) for (const m of texto.matchAll(p)) achadas.add(m[1]!);
-  }
+  // Desce pelas pastas sem entrar nas `bin` e `obj` da compilação: listadas inteiras e filtradas depois, elas faziam a
+  // leitura passar dos 5 s do teste com o PDV compilando ao lado (a verificação local completa).
+  const percorrer = (pasta: URL) => {
+    for (const e of readdirSync(pasta, { withFileTypes: true })) {
+      if (e.isDirectory()) {
+        if (e.name !== 'bin' && e.name !== 'obj') percorrer(new URL(`${e.name}/`, pasta));
+      } else if (e.name.endsWith('.cs')) {
+        const texto = readFileSync(new URL(e.name, pasta), 'utf8');
+        for (const p of padroes) for (const m of texto.matchAll(p)) achadas.add(m[1]!);
+      }
+    }
+  };
+  percorrer(raiz);
   return achadas;
 }
 
