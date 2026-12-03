@@ -283,10 +283,12 @@ Plano `docs/planos/operacao-sem-actions-plano.md` (D70, 24/11/2026: a cota do Ac
 ## Próximo passo
 
 **PR-REL "Relatórios do dia a dia" (REL-B1..REL-B11, 02/12/2026):** os 11 blocos feitos no branch
-`claude/blissful-cray-cvroui`. **Sessão, agora:** o Fechamento do PR (seção PRs do plano): a revisão de segurança do PR
-inteiro (D63; achados no REL-SEG), o `scripts/verificar-local.sh` completo em segundo plano e a carga com 3 lojas
-(`pnpm --filter api carga:relatorios-vendas --lojas=3`), as tabelas no corpo do PR; depois abrir o PR e esperar a
-liberação do dono. As REL-Q1..Q5 foram respondidas pelo dono em 02/12/2026: todas (A), D146..D150, o que já estava feito. **Dono, depois do merge e da
+`claude/blissful-cray-cvroui`. **PR aberto em 03/12/2026: [#23](https://github.com/KhauanG/GenesisPDV-ERP/pull/23)**,
+esperando a liberação do merge pelo dono e a confirmação das escolhas D151..D160. Fechamento do PR feito: a revisão de
+segurança do PR inteiro (D63; achados no REL-SEG), a carga com 3 lojas (todos dentro da meta depois da correção de
+desempenho `0474d00`: o pior caso com todas as lojas, Produtos vendidos, 4,4 s de 5 s), a matriz de compatibilidade
+(caixa 0.14.0 e 0.13.0) e o `scripts/verificar-local.sh` completo verde no `600ffbf` (52:02); as tabelas estão no corpo
+do PR. As REL-Q1..Q5 foram respondidas pelo dono em 02/12/2026: todas (A), D146..D150, o que já estava feito. **Dono, depois do merge e da
 implantação (o vigia implanta fora das 17h à meia-noite; nada muda no caixa, sem release do PDV):**
 1. Em Cadastros › Perfis de acesso, nos **perfis personalizados**, ligar as permissões dos relatórios que cada perfil deve ver:
    `relatorios.vendas_geral`, `relatorios.produtos_vendidos`, `relatorios.fechamento_caixa`,
