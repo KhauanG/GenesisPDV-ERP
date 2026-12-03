@@ -8500,6 +8500,26 @@ automático e "Restaurar backup" já na 1C, sem cifra).
        casos do Vendas geral com uma loja, o "Pronto" do bloco; 5 s, o critério da Fase 5, nos de todas as lojas e na
        consulta base) e falha (exit 1) no caso que passa; a última página é a do escopo do caso (com `--lojas=3`, a
        das vendas das 3 lojas).
+     - **Revisão do desempenho com 3 lojas no banco** (`carga:relatorios-vendas --lojas=3`, antes do PR): três casos
+       de uma loja passavam de 1 s. Corrigidos sem mudar nenhum resultado:
+       - **Visão por venda paginada:** a ordem e o `offset` rodam numa CTE materializada só com os ids da venda (a
+         `pagina`, com as mesmas condições e as junções da ordenação), e as colunas da tela (as formas de pagamento por
+         subconsulta, os nomes, as datas formatadas) se montam só nas linhas da página. Montadas antes do `offset`, elas
+         rodavam em cada venda pulada: última página de 1.403 ms para 275 ms.
+       - **Agrupado:** a soma corre pela chave crua (`k1`/`k2`: o id do cliente, do vendedor, da loja ou da forma, o
+         dia, a hora em inteiro, a loja e o número do caixa), e o cadastro do grupo (o nome, o rótulo, a ordem com o
+         `fn_unaccent`) entra por fora, só nas linhas já somadas. Antes, cada venda do período era ordenada pelo texto.
+         A página traz também o total de grupos (`count(*) over ()`, `total_linhas`), e a tela deixou de somar tudo de
+         novo só para contar. A página além do fim, sem linhas, conta à parte. Agrupado por forma: de 1.337 ms para
+         349 ms; por cliente, de 556 ms para 221 ms.
+       - **Pior de 3, 1 ano, PostgreSQL 16 local, com 3 lojas no banco:**
+         - uma loja: por venda 271 ms (1ª página) e 259 ms (última); agrupado por forma 349 ms, por hora 281 ms e por
+           cliente 221 ms;
+         - as 3 lojas: no máximo 898 ms.
+
+       O teste `relatorio-vendas-geral.test.ts` confere que as páginas juntam igual à lista inteira:
+       - na visão por venda, em cada ordenação e direção;
+       - no agrupado, em cada agrupamento, Tipo e ordenação, com o total de grupos em cada página.
      - **Diferenças registradas:** com a listagem de Vendas (`GET /vendas`), que conta as canceladas na quantidade e soma
        o `pedido_pendente`: os números conferem com a `GET /vendas?situacao=finalizada`. Com o Nuvem3: o "Agrupado por"
        mostra o grupo com o botão "Ver vendas" em vez da expansão (REL-Q3); o "Detalhes da venda" é o link para o detalhe
@@ -8842,6 +8862,22 @@ automático e "Restaurar backup" já na 1C, sem cifra).
        PostgreSQL 16 local, pior de 3): por hora **407 ms**, por dia (366 linhas) **208 ms** (meta do bloco: 1 s com uma
        loja; 5 s com todas). Sem índice novo. A carga ganhou o `PERIODO` (os outros relatórios medem os últimos 366 dias
        mesmo com `--dias=730`, pelo limite da API).
+     - **Revisão do desempenho com 3 lojas no banco** (`carga:relatorios-vendas --lojas=3`, antes do PR): por hora,
+       1 ano de uma loja levava 1.691 ms. Dois motivos:
+       - o PostgreSQL ligava o JIT, porque o custo estimado das somas por linha passava do limite, e gastava 1,1 s
+         compilando para 0,2 s de consulta;
+       - os totais vinham de uma segunda consulta igual à das linhas.
+
+       A correção:
+       - a tela lê numa transação só de leitura com `set local jit = off`, como o Estoque Atual (decisão 178), e o
+         provedor da exportação ganhou `semJit: true`;
+       - os totais (a Σ das linhas já arredondadas e a variação) saem na mesma consulta, como colunas de janela
+         (`soma_ano1`, `soma_ano2`, `variacao_total`);
+       - a `t` ficou materializada, então a soma de cada linha não se refaz em cada coluna que a lê.
+
+       Os números não mudam: os testes de integração conferem os mesmos totais. Pior de 3, com 3 lojas no banco:
+       - por hora: 219 ms com uma loja e 611 ms com as 3;
+       - por dia: 112 ms e 132 ms.
      - **Diferenças registradas** com o Nuvem3: a Variação % nova (a 16.10 já a marcava "Novo"); o gráfico em SVG próprio
        no lugar do Highcharts; as Lojas em multisseleção e a loja de treino fora por padrão; o dia da semana dos dois
        anos; a semana ISO.

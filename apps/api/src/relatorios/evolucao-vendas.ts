@@ -85,9 +85,12 @@ function extremos(datas: Array<{ inicio: string; fim: string } | null>): [string
 }
 
 /**
- * As linhas com o total de cada ano e a variação, na ordem. As linhas (`k`) vêm do `periodosEvolucao` como um JSON (um
- * parâmetro, não SQL montado); as vendas (`s`) são somadas por dia (e por hora local, no tipo hora) uma vez só, no
- * intervalo de cada ano, e cada linha soma os dias do seu pedaço.
+ * As linhas com o total de cada ano e a variação, na ordem, e em cada linha os totais (Σ das linhas de cada ano, já
+ * arredondadas) e a variação deles (`soma_ano1`, `soma_ano2`, `variacao_total`, a janela sobre todas as linhas). As
+ * linhas (`k`) vêm do `periodosEvolucao` como um JSON (um parâmetro, não SQL montado); as vendas (`s`) são somadas por
+ * dia (e por hora local, no tipo hora) uma vez só, no intervalo de cada ano, e cada linha soma os dias do seu pedaço,
+ * uma vez só (`t` materializada: a variação e os totais leem a soma pronta). Os totais vinham de uma segunda consulta
+ * igual à das linhas, e a soma de cada linha se refazia em cada coluna que a lia.
  */
 export function sqlEvolucaoVendas(sessao: Sessao, f: FiltrosEvolucaoVendasPreparados): SQL {
   const periodos = periodosEvolucao(f, f.corte);
@@ -130,27 +133,23 @@ export function sqlEvolucaoVendas(sessao: Sessao, f: FiltrosEvolucaoVendasPrepar
        where ${sql.join(c, sql` and `)}
        group by 1, 2
     ),
-    t as (
+    t as materialized (
       select k.ordem, k.chave, k.rotulo, k.dia_semana1, k.dia_semana2,
              ${soma(sql`k.inicio1`, sql`k.fim1`)} as total1,
              ${soma(sql`k.inicio2`, sql`k.fim2`)} as total2
         from k
+    ),
+    r as (
+      select t.*, coalesce(sum(round(total1, 2)) over (), 0) as soma1, coalesce(sum(round(total2, 2)) over (), 0) as soma2
+        from t
     )
     select ordem, chave, rotulo, dia_semana1, dia_semana2,
            round(total1, 2)::text as total_ano1, round(total2, 2)::text as total_ano2,
-           round((total2 - total1) / nullif(total1, 0) * 100, 2)::text as variacao
-      from t
+           round((total2 - total1) / nullif(total1, 0) * 100, 2)::text as variacao,
+           soma1::numeric(15, 2)::text as soma_ano1, soma2::numeric(15, 2)::text as soma_ano2,
+           round((soma2 - soma1) / nullif(soma1, 0) * 100, 2)::text as variacao_total
+      from r
      order by ordem`;
-}
-
-/** Os totais de cada ano (Σ das linhas) e a variação, sobre a mesma consulta. */
-function sqlTotais(sessao: Sessao, f: FiltrosEvolucaoVendasPreparados): SQL {
-  return sql`
-    with r as (${sqlEvolucaoVendas(sessao, f)}),
-    t as (select coalesce(sum(total_ano1::numeric), 0) as total1, coalesce(sum(total_ano2::numeric), 0) as total2 from r)
-    select total1::numeric(15, 2)::text as total_ano1, total2::numeric(15, 2)::text as total_ano2,
-           round((total2 - total1) / nullif(total1, 0) * 100, 2)::text as variacao
-      from t`;
 }
 
 interface LinhaBanco {
@@ -162,13 +161,9 @@ interface LinhaBanco {
   total_ano1: string | null;
   total_ano2: string | null;
   variacao: string | null;
-  [k: string]: unknown;
-}
-
-interface TotaisBanco {
-  total_ano1: string;
-  total_ano2: string;
-  variacao: string | null;
+  soma_ano1: string;
+  soma_ano2: string;
+  variacao_total: string | null;
   [k: string]: unknown;
 }
 
@@ -189,13 +184,25 @@ export async function consultarEvolucaoVendas(
   filtros: FiltrosEvolucaoVendas,
 ): Promise<RespostaEvolucaoVendas> {
   const f = await prepararEvolucaoVendas(db, sessao, filtros);
-  // Em sequência: a consulta tem uma conexão só, e o `pg` deixa de aceitar consultas paralelas no mesmo cliente.
-  const { rows } = await db.execute<LinhaBanco>(sqlEvolucaoVendas(sessao, f));
-  const { rows: totais } = await db.execute<TotaisBanco>(sqlTotais(sessao, f));
-  const t = totais[0]!;
+  // Uma transação só de leitura com o JIT desligado (como o Estoque Atual, decisão 178): o custo estimado das somas por
+  // linha passa do limite do JIT, e o PostgreSQL levava mais tempo compilando do que somando (1,1 s de 1,4 s por hora,
+  // 1 ano de uma loja com 3 lojas no banco).
+  const rows = await db.transaction(
+    async (tx) => {
+      await tx.execute(sql`set local jit = off`);
+      return (await tx.execute<LinhaBanco>(sqlEvolucaoVendas(sessao, f))).rows;
+    },
+    { accessMode: 'read only' },
+  );
+  // Os totais vêm em cada linha (a janela); sem linha nenhuma, zero e sem variação.
+  const t = rows[0];
   return {
     itens: rows.map(linha),
-    totais: { totalAno1: t.total_ano1, totalAno2: t.total_ano2, variacao: t.variacao },
+    totais: {
+      totalAno1: t?.soma_ano1 ?? '0.00',
+      totalAno2: t?.soma_ano2 ?? '0.00',
+      variacao: t?.variacao_total ?? null,
+    },
     horaCorte: f.corte,
   };
 }
@@ -251,5 +258,7 @@ export function provedorEvolucaoVendas(): ProvedorRelatorio<
     preparar: (db, sessao, f) => prepararEvolucaoVendas(db, sessao, f),
     colunas: (_sessao, f) => colunasEvolucaoVendas(f),
     consulta: (sessao, f) => sqlEvolucaoVendas(sessao, f),
+    // O cursor da exportação sem o JIT, como a tela (decisão 178).
+    semJit: true,
   };
 }

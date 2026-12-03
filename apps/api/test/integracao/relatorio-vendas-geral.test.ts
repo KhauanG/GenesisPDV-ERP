@@ -10,7 +10,16 @@
  * a Data/Hora e a Hora no fuso da loja (uma loja em `America/Manaus`), a exportação com os mesmos números, sem as colunas
  * de lucro sem `vendas.ver_lucro`, e o "só leitura" (nada gravado além da auditoria `exportar`).
  */
-import { lucroPct, markupLucroPct, ticketMedio } from '@genesis/shared';
+import {
+  AGRUPAMENTOS_VENDAS_GERAL,
+  filtrosVendasGeralSchema,
+  lucroPct,
+  markupLucroPct,
+  ORDENACOES_VENDAS_GERAL,
+  ticketMedio,
+} from '@genesis/shared';
+import type { SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   consultar,
@@ -30,6 +39,8 @@ import {
   type ExtrasVendas,
   type MassaVendas,
 } from './massa-relatorios-vendas.js';
+import type { SessaoErp } from '../../src/auth/auth.service.js';
+import { sqlVendasGeral } from '../../src/relatorios/vendas-geral.js';
 
 let amb: Ambiente;
 let emp: EmpresaTeste;
@@ -304,6 +315,73 @@ describe('a visão por venda e os cards', () => {
     expect(grupos2).toMatchObject({ total: 2, pagina: 2, itens: [] });
     const r = await relatorio(admin, { ...centro10(), ordenar: 'grupo:asc' });
     expect(r.status).toBe(422);
+  });
+
+  it('a página (a CTE só com os ids) junta igual à lista inteira, em cada ordenação e nas duas direções', async () => {
+    // Paginada, a ordem e o `offset` rodam sobre os ids e as colunas só nas linhas da página; sem página (a exportação),
+    // é a consulta única. Páginas de 3 sobre as vendas da massa têm de juntar, na ordem, a lista inteira.
+    const sessaoAdmin = { lojas: null, permissoes: new Set(['vendas.ver_lucro']) } as unknown as SessaoErp;
+    const executar = async (consulta: SQL) => {
+      const q = new PgDialect().sqlToQuery(consulta);
+      return consultar<{ id: string }>(emp.nomeBanco, q.sql, q.params as unknown[]);
+    };
+    const f = {
+      ...filtrosVendasGeralSchema.parse({ dataInicial: DIA_MASSA, dataFinal: DIA_EXTRAS }),
+      corte: '05:00',
+    };
+    for (const campo of ORDENACOES_VENDAS_GERAL)
+      for (const direcao of ['asc', 'desc'])
+        for (const tipo of ['vendas', 'canceladas'] as const) {
+          const fo = { ...f, tipo, ordenar: `${campo}:${direcao}` };
+          const inteira = (await executar(sqlVendasGeral(sessaoAdmin, fo))).map((l) => l.id);
+          expect(inteira.length, `${campo}:${direcao} ${tipo}`).toBeGreaterThan(0);
+          const paginas: string[] = [];
+          for (let deslocamento = 0; deslocamento < inteira.length + 3; deslocamento += 3)
+            paginas.push(
+              ...(await executar(sqlVendasGeral(sessaoAdmin, fo, { limite: 3, deslocamento }))).map(
+                (l) => l.id,
+              ),
+            );
+          expect(paginas, `${campo}:${direcao} ${tipo}`).toEqual(inteira);
+        }
+  });
+
+  it('o agrupado paginado traz o total de grupos na própria página e junta igual à lista inteira', async () => {
+    // A soma pela chave crua e o cadastro do grupo por fora; a página traz o total de grupos (`total_linhas`, a janela
+    // antes do `limit`). Em cada agrupamento, ordenação e Tipo: páginas de 1 juntam a lista inteira, na ordem, e cada
+    // uma diz quantos grupos há.
+    const sessaoAdmin = { lojas: null, permissoes: new Set(['vendas.ver_lucro']) } as unknown as SessaoErp;
+    const executar = async (consulta: SQL) => {
+      const q = new PgDialect().sqlToQuery(consulta);
+      return consultar<{ chave: string; rotulo: string; total_linhas?: number }>(
+        emp.nomeBanco,
+        q.sql,
+        q.params as unknown[],
+      );
+    };
+    const f = {
+      ...filtrosVendasGeralSchema.parse({ dataInicial: DIA_MASSA, dataFinal: DIA_EXTRAS }),
+      corte: '05:00',
+    };
+    for (const agruparPor of AGRUPAMENTOS_VENDAS_GERAL.filter((a) => a !== 'nenhum'))
+      for (const ordenar of ['grupo:asc', 'total:desc', 'quantidade:asc'])
+        for (const tipo of ['vendas', 'canceladas'] as const) {
+          const rotulo = `${agruparPor} ${ordenar} ${tipo}`;
+          const fo = { ...f, agruparPor, tipo, ordenar };
+          const inteira = await executar(sqlVendasGeral(sessaoAdmin, fo));
+          expect(inteira.length, rotulo).toBeGreaterThan(0);
+          expect(new Set(inteira.map((g) => g.chave)).size, rotulo).toBe(inteira.length);
+          const paginas: Array<{ chave: string; rotulo: string }> = [];
+          for (let deslocamento = 0; deslocamento < inteira.length; deslocamento++) {
+            const pagina = await executar(sqlVendasGeral(sessaoAdmin, fo, { limite: 1, deslocamento }));
+            expect(
+              pagina.map((g) => Number(g.total_linhas)),
+              rotulo,
+            ).toEqual([inteira.length]);
+            paginas.push(...pagina.map(({ chave, rotulo: r }) => ({ chave, rotulo: r })));
+          }
+          expect(paginas, rotulo).toEqual(inteira.map(({ chave, rotulo: r }) => ({ chave, rotulo: r })));
+        }
   });
 });
 

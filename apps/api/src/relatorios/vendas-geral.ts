@@ -175,7 +175,15 @@ function ordenacao(f: FiltrosVendasGeral, sessao: Sessao, colunas: Record<string
 
 type Pagina = { limite: number; deslocamento: number } | null;
 
-/** A visão por venda: uma linha por venda, na ordem pedida com o desempate estável. */
+/**
+ * A visão por venda: uma linha por venda, na ordem pedida com o desempate estável.
+ *
+ * Paginada, a ordem e o `offset` rodam primeiro só sobre o id da venda (a CTE `pagina`, com as mesmas condições e as
+ * junções que a ordenação usa) e as colunas da tela (as formas de pagamento por subconsulta, os nomes, as datas
+ * formatadas) se montam só nas linhas da página. Montadas antes do `offset`, elas rodavam em cada venda pulada: a
+ * última página de 1 ano de uma loja passava de 1 s com 3 lojas no banco (`carga:relatorios-vendas --lojas=3`).
+ * A ordem de fora repete a de dentro sobre as mesmas junções, com o desempate pelo id, então sai igual.
+ */
 function sqlAnalitico(sessao: Sessao, f: FiltrosVendasGeral, pagina: Pagina): SQL {
   const { coluna, direcao } = ordenacao(f, sessao, ORDEM_VENDA, 'data:asc');
   const instante = sql`coalesce(v.finalizada_em, v.iniciada_em)`;
@@ -183,8 +191,22 @@ function sqlAnalitico(sessao: Sessao, f: FiltrosVendasGeral, pagina: Pagina): SQ
     coluna === ORDEM_VENDA.data
       ? sql`v.dia_operacional ${direcao}, ${instante} ${direcao}, v.id`
       : sql`${coluna} ${direcao} nulls last, v.dia_operacional, ${instante}, v.id`;
+  const onde = sql.join(condicoes(sessao, f), sql` and `);
+  // As junções que a ordenação pode usar (`p` no cliente, `u` no usuário, `l` na loja); `uv` só aparece na coluna.
+  const juncoesOrdem = sql`
+      left join pessoas p on p.id = v.cliente_id
+      left join usuarios u on u.id = v.operador_id`;
+  const origem = pagina
+    ? sql`
+      with pagina as materialized (
+        select v.id ${DE} ${juncoesOrdem}
+         where ${onde}
+         order by ${ordem}
+         limit ${pagina.limite} offset ${pagina.deslocamento}
+      )`
+    : sql``;
   const custo = custoVisivel(sessao);
-  return sql`
+  return sql`${origem}
     select v.id, v.numero_exibicao, l.id as loja_id, l.codigo as loja_codigo, l.nome as loja_nome, l.treino,
            l.fuso_horario as loja_fuso, v.numero_caixa, v.cliente_id, coalesce(p.nome, v.nome_nota, 'Consumidor') as cliente_nome,
            v.dia_operacional::text as dia,
@@ -198,66 +220,76 @@ function sqlAnalitico(sessao: Sessao, f: FiltrosVendasGeral, pagina: Pagina): SQ
                        from pagamentos_venda pv where pv.venda_id = v.id and ${pagamentoDoTipo(f)}), '') as formas,
            to_char(v.cancelada_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as cancelada_em,
            v.motivo_cancelamento
-      ${DE}
-      left join pessoas p on p.id = v.cliente_id
-      left join usuarios u on u.id = v.operador_id
+      ${pagina ? sql`from pagina pg join vendas v on v.id = pg.id join lojas l on l.id = v.loja_id` : DE}
+      ${juncoesOrdem}
       left join usuarios uv on uv.id = v.vendedor_id
-     where ${sql.join(condicoes(sessao, f), sql` and `)}
-     order by ${ordem}
-     ${pagina ? sql`limit ${pagina.limite} offset ${pagina.deslocamento}` : sql``}`;
+     ${pagina ? sql`` : sql`where ${onde}`}
+     order by ${ordem}`;
 }
 
 /**
- * O grupo de cada agrupamento: a `chave` estável (da qual saem os filtros do "Ver vendas"), o `rotulo` e a `ordem`
- * natural. Cliente e vendedor sem cadastro ficam por último ("Sem cliente", "Sem vendedor").
+ * O grupo de cada agrupamento. As vendas se somam primeiro pela `bruta` (a chave crua: o id, o dia, a hora em inteiro,
+ * sem texto), na consulta de dentro (alias `v`, `l` e, na forma, `pv`); o cadastro do grupo (`junta`, alias `a` = a
+ * soma de dentro, com `k1` e `k2`) entra depois, só nas linhas já somadas, e dá a `chave` estável (da qual saem os
+ * filtros do "Ver vendas"), o `rotulo` e a `ordem` natural. Somar pelo texto (o nome, o `fn_unaccent`, a hora
+ * formatada) ordenava por ele cada venda do período: o agrupado por forma de 1 ano de uma loja passava de 1 s com 3
+ * lojas no banco (`carga:relatorios-vendas --lojas=3`). Cliente e vendedor sem cadastro ficam por último ("Sem
+ * cliente", "Sem vendedor").
  */
 function grupo(agruparPor: Exclude<AgrupamentoVendasGeral, 'nenhum'>, corte: string) {
   switch (agruparPor) {
     case 'cliente':
       return {
-        junta: sql`left join pessoas p on p.id = v.cliente_id`,
-        chave: sql`coalesce(v.cliente_id::text, '')`,
+        bruta: [sql`v.cliente_id`],
+        junta: sql`left join pessoas p on p.id = a.k1`,
+        chave: sql`coalesce(a.k1::text, '')`,
         rotulo: sql`coalesce(p.nome, 'Sem cliente')`,
-        ordem: sql`(case when v.cliente_id is null then '2' else '1' || lower(fn_unaccent(p.nome)) || ' ' || v.cliente_id::text end)`,
+        ordem: sql`(case when a.k1 is null then '2' else '1' || lower(fn_unaccent(p.nome)) || ' ' || a.k1::text end)`,
       };
     case 'vendedor':
       return {
-        junta: sql`left join usuarios uv on uv.id = v.vendedor_id`,
-        chave: sql`coalesce(v.vendedor_id::text, '')`,
+        bruta: [sql`v.vendedor_id`],
+        junta: sql`left join usuarios uv on uv.id = a.k1`,
+        chave: sql`coalesce(a.k1::text, '')`,
         rotulo: sql`coalesce(uv.nome, 'Sem vendedor')`,
-        ordem: sql`(case when v.vendedor_id is null then '2' else '1' || lower(fn_unaccent(uv.nome)) || ' ' || v.vendedor_id::text end)`,
+        ordem: sql`(case when a.k1 is null then '2' else '1' || lower(fn_unaccent(uv.nome)) || ' ' || a.k1::text end)`,
       };
     case 'data':
       return {
+        bruta: [sql`v.dia_operacional`],
         junta: sql``,
-        chave: sql`v.dia_operacional::text`,
-        rotulo: sql`to_char(v.dia_operacional, 'DD/MM/YYYY')`,
-        ordem: sql`v.dia_operacional::text`,
+        chave: sql`a.k1::text`,
+        rotulo: sql`to_char(a.k1, 'DD/MM/YYYY')`,
+        ordem: sql`a.k1::text`,
       };
     case 'hora':
       return {
+        bruta: [HORA_LOCAL],
         junta: sql``,
-        chave: sql`${HORA_LOCAL}::text`,
-        rotulo: sql`lpad(${HORA_LOCAL}::text, 2, '0') || 'h'`,
-        ordem: sql`lpad(${ordemDaHora(HORA_LOCAL, corte)}::text, 2, '0')`,
+        chave: sql`a.k1::text`,
+        rotulo: sql`lpad(a.k1::text, 2, '0') || 'h'`,
+        ordem: sql`lpad(${ordemDaHora(sql`a.k1`, corte)}::text, 2, '0')`,
       };
     case 'loja':
       return {
-        junta: sql``,
-        chave: sql`l.id::text`,
-        rotulo: sql`l.codigo || ' - ' || l.nome`,
-        ordem: sql`lpad(l.codigo::text, 6, '0')`,
+        bruta: [sql`v.loja_id`],
+        junta: sql`join lojas lg on lg.id = a.k1`,
+        chave: sql`lg.id::text`,
+        rotulo: sql`lg.codigo || ' - ' || lg.nome`,
+        ordem: sql`lpad(lg.codigo::text, 6, '0')`,
       };
     case 'caixa':
       return {
-        junta: sql``,
-        chave: sql`l.id::text || ':' || v.numero_caixa`,
-        rotulo: sql`'Caixa ' || lpad(v.numero_caixa::text, 2, '0') || ' · ' || l.codigo || ' - ' || l.nome`,
-        ordem: sql`lpad(l.codigo::text, 6, '0') || lpad(v.numero_caixa::text, 3, '0')`,
+        bruta: [sql`v.loja_id`, sql`v.numero_caixa`],
+        junta: sql`join lojas lg on lg.id = a.k1`,
+        chave: sql`lg.id::text || ':' || a.k2`,
+        rotulo: sql`'Caixa ' || lpad(a.k2::text, 2, '0') || ' · ' || lg.codigo || ' - ' || lg.nome`,
+        ordem: sql`lpad(lg.codigo::text, 6, '0') || lpad(a.k2::text, 3, '0')`,
       };
     case 'forma_pagamento':
       return {
-        junta: sql``,
+        bruta: [sql`pv.forma_pagamento_id`],
+        junta: sql`join formas_pagamento fp on fp.id = a.k1`,
         chave: sql`fp.id::text`,
         rotulo: sql`fp.descricao`,
         ordem: sql`lower(fn_unaccent(fp.descricao)) || ' ' || fp.id::text`,
@@ -265,41 +297,53 @@ function grupo(agruparPor: Exclude<AgrupamentoVendasGeral, 'nenhum'>, corte: str
   }
 }
 
-/** Os grupos já somados em `g` (sem arredondar), com o total de linhas na janela. */
+/** Os grupos já somados em `g` (sem arredondar): a soma pela chave crua e, por fora, o cadastro do grupo. */
 function sqlGrupos(sessao: Sessao, f: FiltrosVendasGeralPreparados): SQL {
   const agruparPor = f.agruparPor as Exclude<AgrupamentoVendasGeral, 'nenhum'>;
   const g = grupo(agruparPor, f.corte);
   const onde = sql.join(condicoes(sessao, f), sql` and `);
+  const chaves = sql.join(
+    g.bruta.map((k, i) => sql`${k} as ${sql.raw(`k${i + 1}`)}`),
+    sql`, `,
+  );
+  const porChave = sql.raw(g.bruta.map((_, i) => String(i + 1)).join(', '));
+  let somas: SQL;
   if (agruparPor === 'forma_pagamento') {
     // A venda entra em cada forma que usou, com o valor pago nela; as demais somas não se aplicam. Com a forma
     // filtrada, só ela vira grupo: a venda paga em Dinheiro + PIX daria também o grupo PIX, e o "Ver vendas" dele (que
     // troca a forma da tela pela do grupo) listaria todas as vendas com PIX, não as da linha.
     const soAForma = f.formaPagamentoId ? sql` and pv.forma_pagamento_id = ${f.formaPagamentoId}` : sql``;
-    return sql`
-      select ${g.chave} as chave, ${g.rotulo} as rotulo, ${g.ordem} as ordem,
-             count(distinct v.id)::int as quantidade, null::numeric as subtotal, null::numeric as desconto,
-             null::numeric as acrescimo, sum(pv.valor) as total, null::numeric as custo, null::numeric as lucro,
-             null::numeric as base_lucro
+    somas = sql`
+      select ${chaves}, count(distinct v.id)::int as quantidade, null::numeric as subtotal,
+             null::numeric as desconto, null::numeric as acrescimo, sum(pv.valor) as total, null::numeric as custo,
+             null::numeric as lucro, null::numeric as base_lucro
         ${DE}
         join pagamentos_venda pv on pv.venda_id = v.id and ${pagamentoDoTipo(f)}${soAForma}
-        join formas_pagamento fp on fp.id = pv.forma_pagamento_id
        where ${onde}
-       group by 1, 2, 3`;
+       group by ${porChave}`;
+  } else {
+    const custo = custoVisivel(sessao);
+    somas = sql`
+      select ${chaves}, count(*)::int as quantidade, sum(v.subtotal_bruto) as subtotal,
+             sum(v.desconto_itens + v.desconto_total) as desconto, sum(v.acrescimo_total) as acrescimo,
+             sum(v.total) as total, sum(${custo}) as custo, sum(v.total - ${custo}) as lucro,
+             sum(v.total) filter (where ${custo} is not null) as base_lucro
+        ${DE}
+       where ${onde}
+       group by ${porChave}`;
   }
-  const custo = custoVisivel(sessao);
   return sql`
-    select ${g.chave} as chave, ${g.rotulo} as rotulo, ${g.ordem} as ordem,
-           count(*)::int as quantidade, sum(v.subtotal_bruto) as subtotal,
-           sum(v.desconto_itens + v.desconto_total) as desconto, sum(v.acrescimo_total) as acrescimo,
-           sum(v.total) as total, sum(${custo}) as custo, sum(v.total - ${custo}) as lucro,
-           sum(v.total) filter (where ${custo} is not null) as base_lucro
-      ${DE}
-      ${g.junta}
-     where ${onde}
-     group by 1, 2, 3`;
+    select ${g.chave} as chave, ${g.rotulo} as rotulo, ${g.ordem} as ordem, a.quantidade, a.subtotal, a.desconto,
+           a.acrescimo, a.total, a.custo, a.lucro, a.base_lucro
+      from (${somas}) a
+      ${g.junta}`;
 }
 
-/** A visão agrupada: uma linha por grupo, com as somas em texto (2 casas), na ordem pedida. */
+/**
+ * A visão agrupada: uma linha por grupo, com as somas em texto (2 casas), na ordem pedida. Paginada, traz também o
+ * total de grupos (`total_linhas`, a janela sobre todos os grupos, antes do `limit`): a tela não soma tudo de novo só
+ * para contar.
+ */
 function sqlAgrupado(sessao: Sessao, f: FiltrosVendasGeralPreparados, pagina: Pagina): SQL {
   const { coluna, direcao } = ordenacao(f, sessao, ORDEM_GRUPO, 'grupo:asc');
   return sql`
@@ -307,6 +351,7 @@ function sqlAgrupado(sessao: Sessao, f: FiltrosVendasGeralPreparados, pagina: Pa
            round(g.desconto, 2)::text as desconto, round(g.acrescimo, 2)::text as acrescimo,
            round(g.total, 2)::text as total, round(g.custo, 2)::text as custo, round(g.lucro, 2)::text as lucro,
            round(g.lucro / nullif(g.base_lucro, 0) * 100, 2)::text as lucro_pct
+           ${pagina ? sql`, count(*) over ()::int as total_linhas` : sql``}
       from (${sqlGrupos(sessao, f)}) g
      order by ${coluna} ${direcao} nulls last, g.ordem, g.chave
      ${pagina ? sql`limit ${pagina.limite} offset ${pagina.deslocamento}` : sql``}`;
@@ -387,6 +432,8 @@ interface LinhaBancoGrupo {
   custo: string | null;
   lucro: string | null;
   lucro_pct: string | null;
+  /** Só na página da tela: o total de grupos (a janela antes do `limit`). */
+  total_linhas?: number;
   [k: string]: unknown;
 }
 
@@ -493,13 +540,18 @@ export async function paginaVendasGeral(
   const pagina = { limite: q.tamanho, deslocamento: (q.pagina - 1) * q.tamanho };
   // Em sequência: a consulta tem uma conexão só, e o `pg` deixa de aceitar consultas paralelas no mesmo cliente.
   const { rows } = await db.execute<LinhaBanco>(sqlVendasGeral(sessao, f, pagina));
-  const { rows: contagem } = await db.execute<{ n: number }>(sqlContar(sessao, f));
+  // O agrupado traz o total de grupos na própria página (`total_linhas`); a visão por venda e a página além do fim
+  // (sem linhas, sem a janela) contam à parte.
+  const total =
+    f.agruparPor !== 'nenhum' && (rows.length || pagina.deslocamento === 0)
+      ? Number((rows[0] as LinhaBancoGrupo | undefined)?.total_linhas ?? 0)
+      : Number((await db.execute<{ n: number }>(sqlContar(sessao, f))).rows[0]!.n);
   const { rows: resumo } = await db.execute<Record<string, string | number | null>>(sqlResumo(sessao, f));
   const refs = await referencias(db, f);
   const r = resumo[0]!;
   const lucro = !semLucro(sessao);
   const base = {
-    total: Number(contagem[0]!.n),
+    total,
     pagina: q.pagina,
     tamanho: q.tamanho,
     referencias: refs,
