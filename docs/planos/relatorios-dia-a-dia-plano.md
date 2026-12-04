@@ -504,8 +504,7 @@ com um uso real.
   um provedor de venda sai sem as colunas de lucro para um usuário sem `vendas.ver_lucro`; os relatórios da Fase 2
   exportam e abrem igual a antes.
 - **Depende de:** o commit do plano (seção PRs › Antes do primeiro bloco).
-- [**Feito (REL-B1)** (README da API › decisão 243; README do ERP › decisão 98; ERP 3.5; D151, padrão aplicado até a
-  confirmação do dono): como descrito, com estes desvios e complementos. (1) O markup puro ficou `markupLucroPct(lucro,
+- [**Feito (REL-B1)** (README da API › decisão 243; README do ERP › decisão 98; ERP 3.5; D151, confirmada pelo dono em 04/12/2026 (A)): como descrito, com estes desvios e complementos. (1) O markup puro ficou `markupLucroPct(lucro,
   custo)`: `precos.ts` já exporta `markupPct(custo, venda)` e os nomes colidiam no `index.ts` do shared. (2) A regra do
   período extraída chama-se `conferirPeriodo` (em `relatorios.ts`, com o máximo como parâmetro) e o shared ganhou o
   `regrasFiltrosVendas` e o `filtrosVendasComunsSchema` (os campos comuns juntos), mais o teto de 200 lojas no
@@ -595,8 +594,7 @@ com um uso real.
   acima; a tela abre pelo menu Relatórios › Vendas › Vendas geral; o Excel tem os mesmos números; nada é gravado no banco
   além da auditoria `exportar`; `carga:relatorios-vendas` mostra 1 ano de uma loja abaixo de **1 s**.
 - **Depende de:** REL-B1; REL-Q3 (ou a ★).
-- [**Feito (REL-B2)** (README da API › decisão 244; README do ERP › decisão 99; ERP 16.15; D152, padrão aplicado até a
-  confirmação do dono; REL-Q3 na opção (A), respondida pelo dono (02/12/2026), D148): como descrito, com estes complementos. (1) A ordenação
+- [**Feito (REL-B2)** (README da API › decisão 244; README do ERP › decisão 99; ERP 16.15; D152, confirmada pelo dono em 04/12/2026 (A); REL-Q3 na opção (A), respondida pelo dono (02/12/2026), D148): como descrito, com estes complementos. (1) A ordenação
   (`ordenar`) é validada pela visão: `ORDENACOES_VENDAS_GERAL` por venda (padrão a data) e `…_AGRUPADO` com
   agrupamento (padrão `grupo`, a ordem natural do grupo); o desempate é sempre crescente pela data. (2) A resposta traz
   `referencias` (o nome do cliente e do produto filtrados, para o seletor reaberto pelo link, como a Movimentação) e o
@@ -677,8 +675,7 @@ com um uso real.
 - **Pronto:** `GET /api/relatorios/produtos-vendidos` na massa comum devolve os números acima; a tela abre pelo menu; o
   Excel confere; `carga:relatorios-vendas`: 1 ano de uma loja abaixo de **2 s** (medido ~0,7 s).
 - **Depende de:** REL-B1; REL-Q1 e REL-Q2 (ou as ★).
-- [**Feito (REL-B3)** (README da API › decisão 245; README do ERP › decisão 100; ERP 16.13; D153, padrão aplicado até a
-  confirmação do dono; REL-Q1 e REL-Q2 na opção (A), respondida pelo dono (02/12/2026), D146 e D147): como descrito, com estes desvios e
+- [**Feito (REL-B3)** (README da API › decisão 245; README do ERP › decisão 100; ERP 16.13; D153, confirmada pelo dono em 04/12/2026 (A); REL-Q1 e REL-Q2 na opção (A), respondida pelo dono (02/12/2026), D146 e D147): como descrito, com estes desvios e
   complementos. (1) **O `preco_tabela` do componente do combo:** o caixa grava a parte do preço do combo rateada para
   ele (`Venda.cs`: `precoTabela = precoUnitario`; o `ComboTests` confere), não o preço avulso; a fixture
   `venda.finalizada.payload.json`, escrita à mão na versão inicial, traz o avulso e não mudou (o push não confere o
@@ -749,8 +746,7 @@ com um uso real.
 - **Pronto:** `GET /api/relatorios/fechamento-caixa` devolve os totais acima; a tela abre pelo menu Relatórios › Financeiro;
   o Excel confere; a tela operacional de Fechamentos continua igual.
 - **Depende de:** REL-B1.
-- [**Feito (REL-B4)** (README da API › decisão 246; README do ERP › decisão 101; ERP 16.7; D154, padrão aplicado até a
-  confirmação do dono): como descrito, com estes desvios e complementos. (1) **A extração** foi para
+- [**Feito (REL-B4)** (README da API › decisão 246; README do ERP › decisão 101; ERP 16.7; D154, confirmada pelo dono em 04/12/2026 (A)): como descrito, com estes desvios e complementos. (1) **A extração** foi para
   `apps/api/src/vendas/sessoes-caixa-comum.ts` (`DE_SESSOES_CAIXA`, `COLUNAS_SESSOES_CAIXA`,
   `COM_DIFERENCA_SESSOES_CAIXA`, `situacaoSessao`); o controller importa as mesmas peças. (2) **O fechamento cego
   esconde também o valor conferido** (com a situação "Conferida", o conferido diria o calculado); a situação e o
@@ -800,7 +796,7 @@ com um uso real.
 - **Pronto:** `GET /api/relatorios/sangria-reforco` devolve o resumo acima; a tela abre pelo menu; o Excel confere.
 - **Depende de:** REL-B1; REL-Q4 (ou a ★).
 - [**Feito (REL-B5)** (README da API › decisão 247; README do ERP › decisão 102; ERP 16.8; a REL-Q4 na ★(A) até a
-  resposta, D149; D155, padrão aplicado até a confirmação do dono): como descrito, com estes desvios e complementos.
+  resposta, D149; D155, confirmada pelo dono em 04/12/2026 (A)): como descrito, com estes desvios e complementos.
   (1) **O contrato** ganhou `GRUPO_SUBTIPO_SANGRIA_REFORCO` (o grupo de cada subtipo) e a regra do subtipo dentro do
   tipo escolhido (a abertura com Tipo Sangria é 422; na tela, o Subtipo mostra só os do Tipo); a situação usa os
   valores de `SITUACOES_MOVIMENTO_CAIXA`, na ordem da 16.8 (Todos primeiro). (2) **A linha** traz também o grupo, o dia operacional, o fuso da loja (a Data/Hora e a do
@@ -858,8 +854,7 @@ com um uso real.
 - **Pronto:** `GET /api/relatorios/vendas-forma-pagamento` devolve os números acima; a tela abre pelo menu com o gráfico; o
   Excel confere.
 - **Depende de:** REL-B1.
-- [**Feito (REL-B6)** (README da API › decisão 248; README do ERP › decisão 103; ERP 16.16; D156, padrão aplicado até a
-  confirmação do dono): como descrito, com estes desvios e complementos. (1) **O contrato** reaproveita o
+- [**Feito (REL-B6)** (README da API › decisão 248; README do ERP › decisão 103; ERP 16.16; D156, confirmada pelo dono em 04/12/2026 (A)): como descrito, com estes desvios e complementos. (1) **O contrato** reaproveita o
   `filtrosVendasComunsSchema` (sem página) e a resposta é `{ itens, totalGeral }`; a linha traz também o `tipoForma`.
   (2) **A quantidade** é de vendas distintas por forma e, no Total geral, das vendas distintas do período (a paga em duas
   formas conta uma vez); o ticket do Total geral é sobre ela. (3) **A taxa estimada** é arredondada pagamento a
@@ -910,8 +905,7 @@ com um uso real.
 - **Pronto:** `GET /api/relatorios/evolucao-vendas?ano1=2025&ano2=2026&mes=11&tipo=dia` devolve a linha 10 acima; a tela
   abre pelo menu com o gráfico; `carga:relatorios-vendas`: 2 anos por hora abaixo de **1 s**.
 - **Depende de:** REL-B1; REL-B6 (o `Graficos.tsx`).
-- [**Feito (REL-B7)** (README da API › decisão 249; README do ERP › decisão 104; ERP 16.10; D157, padrão aplicado até a
-  confirmação do dono): como descrito, com estes desvios e complementos. (1) **As linhas** saem da regra pura
+- [**Feito (REL-B7)** (README da API › decisão 249; README do ERP › decisão 104; ERP 16.10; D157, confirmada pelo dono em 04/12/2026 (A)): como descrito, com estes desvios e complementos. (1) **As linhas** saem da regra pura
   `periodosEvolucao` do shared (testada sozinha) e entram na consulta como um parâmetro JSON (`jsonb_to_recordset`);
   cada linha tem o intervalo de dias de cada ano, e o ano em que ela não existe fica **nulo** ("—"): o 29/02, o dia 31
   de um mês de 30, a semana 53 do ano de 52 e a semana que não toca o mês. A tabela e o gráfico mostram o período todo,
@@ -958,8 +952,7 @@ com um uso real.
 - **Pronto:** `GET /api/relatorios/produtos-clientes` devolve as 2 linhas acima; a tela abre pelo menu; o Excel confere;
   `carga:relatorios-vendas`: 100 linhas de 1 ano abaixo de **1 s** (medido ~18 ms).
 - **Depende de:** REL-B1; REL-Q5 (ou a ★).
-- [**Feito (REL-B8)** (README da API › decisão 250; README do ERP › decisão 105; ERP 16.11; D158, padrão aplicado até a
-  confirmação do dono; a REL-Q5 e a REL-Q1 na opção (A), respondida pelo dono (02/12/2026), D150 e D146): como descrito, com estes desvios e
+- [**Feito (REL-B8)** (README da API › decisão 250; README do ERP › decisão 105; ERP 16.11; D158, confirmada pelo dono em 04/12/2026 (A); a REL-Q5 e a REL-Q1 na opção (A), respondida pelo dono (02/12/2026), D150 e D146): como descrito, com estes desvios e
   complementos. (1) **A resposta** traz também o `resumo` do relatório inteiro (clientes e vendas distintos e Σ valor:
   os cards e a linha de totais, sem quantidade) e as `referencias` do cliente e do produto filtrados (só o código e o
   nome), como o Vendas geral; a linha traz a unidade gravada no item e o dia operacional. (2) **O caixa** (`numeroCaixa`,
@@ -1030,8 +1023,7 @@ com um uso real.
   de produto com os campos mudados destacados, e o Excel sai com as mesmas linhas e textos da tela (sem o
   antes/depois); o usuário sem `auditoria.ver` não vê o item.
 - **Depende de:** REL-B1 (o padrão de testes e o `garantirLojasExistem`).
-- [**Feito (REL-B9)** (README da API › decisão 251; README do ERP › decisão 106; ERP 17.3; D159, padrão aplicado até a
-  confirmação do dono): como descrito, com estes desvios e complementos. (1) **A venda pelo número** não pede a loja: o
+- [**Feito (REL-B9)** (README da API › decisão 251; README do ERP › decisão 106; ERP 17.3; D159, confirmada pelo dono em 04/12/2026 (A)): como descrito, com estes desvios e complementos. (1) **A venda pelo número** não pede a loja: o
   `numero_exibicao` (`L01-C02-000123`) já traz o código da loja e o do caixa, então é único na empresa (sem distinguir
   maiúsculas); o código que não existe dá a lista vazia, não erro. (2) **A loja inexistente** confere no próprio
   `prepararAuditoria` (o campo é `loja_id`; o `garantirLojasExistem` responde pelo `lojaIds`). (3) **O período só com o
@@ -1106,8 +1098,7 @@ com um uso real.
 - **Pronto:** `GET /api/relatorios/curva-abc?…&criterio=faturamento` devolve as classes acima; Relatórios › Vendas › Curva
   ABC abre para o Gerente; `carga:relatorios-vendas`: 1 ano de uma loja abaixo de **1 s** (medido ~0,1 s).
 - **Depende de:** REL-B3 (a agregação por produto); REL-B6 (o `GraficoBarras`); REL-Q1 (ou a ★).
-- [**Feito (REL-B10)** (README da API › decisão 252; README do ERP › decisão 107; ERP 16.17; D160, padrão aplicado até a
-  confirmação do dono): como descrito, com estes desvios e complementos. (1) **A permissão não desce ao caixa:** o fluxo
+- [**Feito (REL-B10)** (README da API › decisão 252; README do ERP › decisão 107; ERP 16.17; D160, confirmada pelo dono em 04/12/2026 (A)): como descrito, com estes desvios e complementos. (1) **A permissão não desce ao caixa:** o fluxo
   `acesso` do pull só leva as permissões `pdv.%` (`permissoes` com `modulo = 'pdv'`, e os vínculos dos perfis e dos
   usuários com `pdv.%`), então a linha `relatorios.curva_abc` (módulo `erp`) nem chega ao PDV 0.13.0/0.14.0; o teste
   confere o pull `acesso` 200, só com chaves `pdv.` e sem a nova (no F3-B3, a que desceu foi a `pdv.vasilhame.comodato`;

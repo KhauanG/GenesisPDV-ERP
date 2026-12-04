@@ -564,18 +564,19 @@ As REL-Q1..Q5 foram mandadas ao dono em 02/12/2026 e ele respondeu no mesmo dia 
   sangria do fechamento como Sangria, com a coluna "Tipo" e o filtro para separar.
 - **D150 (decidida, 02/12/2026)** — REL-Q5 (A): o Produtos x Clientes traz só as vendas com cliente cadastrado. As escolhas que o plano deixou como padrão sem pergunta ficam
 uma por bloco, a partir da **D151**, como "padrão aplicado, até a confirmação do dono" (o texto inteiro está no
-`docs/roadmap.md` §16).
+`docs/roadmap.md` §16). O PR-REL (KhauanG/GenesisPDV-ERP#23) foi aberto em 03/12/2026 e o dono respondeu em 04/12/2026
+"1A e 2A": libera o merge do PR #23 e confirma as escolhas D151 a D160, que ficam **(A)**, como estão no roadmap §16.
 
-- **D151 (padrão aplicado)** — Escolhas do REL-B1 (a base dos relatórios de venda): período pelo dia operacional, até 366
+- **D151 = (A)** (confirmada pelo dono, 04/12/2026) — Escolhas do REL-B1 (a base dos relatórios de venda): período pelo dia operacional, até 366
   dias, abrindo no mês corrente; lojas em multisseleção (vazio = todas as permitidas; a de treino fora por padrão); o
   caixa só com uma loja; só a venda finalizada conta; o lucro pelo custo gravado e só para quem tem "Vendas: ver lucro",
   também no Excel. README da API › decisão 243; README do ERP › decisão 98.
-- **D152 (padrão aplicado)** — Escolhas do REL-B2 (Vendas geral, ERP 16.15): o "Agrupado por" com o botão "Ver vendas"
+- **D152 = (A)** (confirmada pelo dono, 04/12/2026) — Escolhas do REL-B2 (Vendas geral, ERP 16.15): o "Agrupado por" com o botão "Ver vendas"
   (a REL-Q3 na opção (A), respondida pelo dono (02/12/2026), D148); no agrupado por forma, a venda paga em duas formas entra
   nas duas com o valor de cada uma e as outras somas ficam "—"; a venda sem custo gravado fica fora do custo e do lucro
   (o lucro % e o markup % sobre as vendas com custo); "Sem cliente" e "Sem vendedor" como filtros; a venda cancelada
   aparece no Tipo "Canceladas" com a forma estornada. README da API › decisão 244; README do ERP › decisão 99.
-- **D153 (padrão aplicado)** — Escolhas do REL-B3 (Produtos vendidos, ERP 16.13): o combo pelos produtos de dentro
+- **D153 = (A)** (confirmada pelo dono, 04/12/2026) — Escolhas do REL-B3 (Produtos vendidos, ERP 16.13): o combo pelos produtos de dentro
   dele (a REL-Q1 na opção (A), respondida pelo dono (02/12/2026), D146) e uma tabela com a escolha "Visão" (a REL-Q2 na
   (A) do dono (02/12/2026), D147); nos mais e nos menos vendidos o critério é o "Ordenado por" (a direção
   vem da visão) e o nome só vale em "Todos os vendidos"; os não vendidos são os produtos ativos sem os combos e as
@@ -583,14 +584,14 @@ uma por bloco, a partir da **D151**, como "padrão aplicado, até a confirmaçã
   regra (no combo, a parte rateada); o custo pelos itens, com o lucro e a margem só dos itens com custo; os totais são da
   lista inteira, sem a quantidade; o Excel leva sempre a lista completa. README da API › decisão 245; README do ERP ›
   decisão 100.
-- **D154 (padrão aplicado)** — Escolhas do REL-B4 (Fechamento de caixa, ERP 16.7): só as sessões com o fechamento do
+- **D154 = (A)** (confirmada pelo dono, 04/12/2026) — Escolhas do REL-B4 (Fechamento de caixa, ERP 16.7): só as sessões com o fechamento do
   caixa, pelo dia operacional da sessão (a aberta e a fechada pela nuvem sem o fechamento ficam numa nota); a diferença
   sem o sinal na tela, com a cor (vermelho falta, azul sobra), e com o sinal no Excel; os totais com a soma das
   diferenças sem o sinal (na linha de totais), a soma das diferenças de cada forma e o saldo líquido (com o sinal); o
   fechamento cego: o valor calculado, as diferenças e o valor conferido só para quem tem "Fechamento de caixa: ver"
   (sem ela, aparecem o valor digitado e a situação da conferência); a coluna "Diferença entre formas" só quando as
   formas erram mais que o total; o link para abrir a sessão. README da API › decisão 246; README do ERP › decisão 101.
-- **D155 (padrão aplicado)** — Escolhas do REL-B5 (Sangria/Reforço, ERP 16.8): o fundo de troco da abertura conta como
+- **D155 = (A)** (confirmada pelo dono, 04/12/2026) — Escolhas do REL-B5 (Sangria/Reforço, ERP 16.8): o fundo de troco da abertura conta como
   Reforço e a sangria do fechamento como Sangria, com a coluna "Tipo" dizendo qual é e os filtros Tipo e Subtipo para
   separar (a REL-Q4 na opção (A), respondida pelo dono (02/12/2026), D149); o estorno de venda e a devolução de troca ficam
   fora; a data é o dia operacional da sessão de caixa (a sangria do fechamento depois da meia-noite conta no dia em que
@@ -598,7 +599,7 @@ uma por bloco, a partir da **D151**, como "padrão aplicado, até a confirmaçã
   Situação ("Somente cancelados") muda a lista, não os quadros; sem linha de totais (somar sangria com reforço não diz
   nada); a lista pela data e hora; o link para abrir o movimento (com o comprovante) só para quem vê as telas de
   Sangria e Reforço. README da API › decisão 247; README do ERP › decisão 102.
-- **D156 (padrão aplicado)** — Escolhas do REL-B6 (Vendas por forma de pagamento, ERP 16.16): o **gráfico** é um
+- **D156 = (A)** (confirmada pelo dono, 04/12/2026) — Escolhas do REL-B6 (Vendas por forma de pagamento, ERP 16.16): o **gráfico** é um
   componente próprio, desenhado no ERP sem biblioteca nova (sai igual na impressão e não pesa para abrir), com as barras
   deitadas do maior para o menor e a tabela com os números sempre embaixo; entram só os pagamentos aprovados (o estornado
   da venda cancelada e a tentativa recusada ficam fora); a coluna **Vendas** conta as vendas distintas de cada forma (a
@@ -606,7 +607,7 @@ uma por bloco, a partir da **D151**, como "padrão aplicado, até a confirmaçã
   maquininha gravado em cada pagamento na hora da venda (não o de hoje), arredondada pagamento a pagamento; a forma
   aparece com o **nome atual** (a renomeada depois aparece com o nome novo); sem paginação; o Excel sai sem a linha de
   Total geral (a planilha soma). README da API › decisão 248; README do ERP › decisão 103.
-- **D157 (padrão aplicado)** — Escolhas do REL-B7 (Evolução de vendas, ERP 16.10): o **gráfico de duas séries** é um
+- **D157 = (A)** (confirmada pelo dono, 04/12/2026) — Escolhas do REL-B7 (Evolução de vendas, ERP 16.10): o **gráfico de duas séries** é um
   componente próprio, como o de barras (sem biblioteca nova), em linhas por dia e por semana e em colunas lado a lado por
   mês e por hora; a tela abre no **mês atual** do ano passado × o atual, com a opção "Ano inteiro"; a **semana** é a
   semana ISO inteira (segunda a domingo): no ano inteiro, as do ano ISO (os primeiros dias de janeiro podem ficar na
@@ -617,7 +618,7 @@ uma por bloco, a partir da **D151**, como "padrão aplicado, até a confirmaçã
   linha com "—" no ano em que não existem; **por hora**, a hora da venda no fuso de cada loja, a partir da hora de corte
   do dia operacional; a tabela mostra o período todo, mesmo sem venda; a **variação** fica "—" quando o Ano 1 não tem
   venda; sem paginação; o Excel sai sem a linha de totais. README da API › decisão 249; README do ERP › decisão 104.
-- **D158 (padrão aplicado)** — Escolhas do REL-B8 (Produtos x Clientes, ERP 16.11): só as vendas com **cliente
+- **D158 = (A)** (confirmada pelo dono, 04/12/2026) — Escolhas do REL-B8 (Produtos x Clientes, ERP 16.11): só as vendas com **cliente
   cadastrado** (a REL-Q5 na opção (A), respondida pelo dono (02/12/2026), D150): a venda só com o CPF ou o nome digitado na
   nota fica fora; o cadastro rápido do caixa já mesclado aparece como o cliente em que foi mesclado; o combo pelos
   produtos de dentro dele, com o nome do combo ao lado (a REL-Q1 na recomendada, D146), e o filtro Produto com um combo
@@ -627,7 +628,7 @@ uma por bloco, a partir da **D151**, como "padrão aplicado, até a confirmaçã
   diferentes); o **CPF/CNPJ do cliente não aparece** na tela nem no Excel (só o código e o nome); o filtro de Caixa (só
   com uma loja) como nos outros relatórios; o número da venda é o link "Visualizar venda" (só para quem vê as vendas).
   README da API › decisão 250; README do ERP › decisão 105.
-- **D159 (padrão aplicado)** — Escolhas do REL-B9 (tela de Auditoria, ERP 17.3): a tela abre no dia de hoje já
+- **D159 = (A)** (confirmada pelo dono, 04/12/2026) — Escolhas do REL-B9 (tela de Auditoria, ERP 17.3): a tela abre no dia de hoje já
   gerada; o período vai até **92 dias** (um trimestre); com o Registro e a Entidade escolhidos, o período não vale (o
   histórico inteiro do registro, como o Histórico do formulário); o Registro aceita o id ou o **código** do produto, da
   pessoa e do usuário, ou o **número da venda** como o caixa mostra (L01-C02-000123, que já traz a loja: não pede a loja),
@@ -639,7 +640,7 @@ uma por bloco, a partir da **D151**, como "padrão aplicado, até a confirmaçã
   e no Excel; a Auditoria continua só do Administrador por padrão (o Gerente não ganha `auditoria.ver`); o Histórico de
   cada formulário ganhou o link "Abrir na Auditoria" (só com a permissão). README da API › decisão 251; README do ERP ›
   decisão 106.
-- **D160 (padrão aplicado)** — Escolhas do REL-B10 (Curva ABC, ERP 16.17, nova; D10-2): uma **permissão própria**
+- **D160 = (A)** (confirmada pelo dono, 04/12/2026) — Escolhas do REL-B10 (Curva ABC, ERP 16.17, nova; D10-2): uma **permissão própria**
   "Relatório: Curva ABC", que o Administrador e o Gerente ganham sozinhos na implantação (nos cargos personalizados, o
   dono liga quando quiser; ela é só do ERP e não vai para o caixa); os cortes de padrão **80% / 95%** (A, B, C),
   ajustáveis na tela; o produto que passa do corte fica na classe de cima, o primeiro é sempre A e o **empate vai pelo
