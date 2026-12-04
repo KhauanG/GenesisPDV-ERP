@@ -12,6 +12,7 @@ import { Login } from './paginas/Login';
 import { MinhaConta } from './paginas/MinhaConta';
 import { Sair } from './paginas/Sair';
 import { TrocarSenha } from './paginas/TrocarSenha';
+import { Auditoria, ROTA_AUDITORIA } from './paginas/auditoria/Auditoria';
 import { Categorias } from './paginas/categorias/Categorias';
 import { Configuracoes } from './paginas/configuracoes/Configuracoes';
 import { Empresa } from './paginas/empresa/Empresa';
@@ -41,12 +42,20 @@ import { FormularioProduto } from './paginas/produtos/FormularioProduto';
 import { FormularioGrupoPreco, ListaGruposPreco } from './paginas/produtos/GruposPreco';
 import { ListaProdutos } from './paginas/produtos/ListaProdutos';
 import { FormularioRestricaoHorario, ListaRestricoesHorario } from './paginas/produtos/RestricoesHorario';
+import { CurvaAbc, ROTA_CURVA_ABC } from './paginas/relatorios/CurvaAbc';
 import { EanDuplicado, ROTA_EAN_DUPLICADO } from './paginas/relatorios/EanDuplicado';
 import { EstoqueAtual, ROTA_ESTOQUE_ATUAL } from './paginas/relatorios/EstoqueAtual';
+import { EvolucaoVendas, ROTA_EVOLUCAO_VENDAS } from './paginas/relatorios/EvolucaoVendas';
+import { FechamentoCaixa, ROTA_FECHAMENTO_CAIXA } from './paginas/relatorios/FechamentoCaixa';
 import { HistoricoProdutos, ROTA_HISTORICO_PRODUTOS } from './paginas/relatorios/HistoricoProdutos';
 import { MovimentacaoEstoque, ROTA_MOVIMENTACAO_ESTOQUE } from './paginas/relatorios/MovimentacaoEstoque';
 import { NcmInvalidos, ROTA_NCM_INVALIDOS } from './paginas/relatorios/NcmInvalidos';
+import { ProdutosClientes, ROTA_PRODUTOS_CLIENTES } from './paginas/relatorios/ProdutosClientes';
 import { ProdutosGeral, ROTA_PRODUTOS_GERAL } from './paginas/relatorios/ProdutosGeral';
+import { ProdutosVendidos, ROTA_PRODUTOS_VENDIDOS } from './paginas/relatorios/ProdutosVendidos';
+import { ROTA_SANGRIA_REFORCO, SangriaReforco } from './paginas/relatorios/SangriaReforco';
+import { ROTA_VENDAS_FORMA_PAGAMENTO, VendasFormaPagamento } from './paginas/relatorios/VendasFormaPagamento';
+import { ROTA_VENDAS_GERAL, VendasGeral } from './paginas/relatorios/VendasGeral';
 import { CrachaUsuarioImpressao } from './paginas/usuarios/CrachaUsuario';
 import { FormularioUsuario } from './paginas/usuarios/FormularioUsuario';
 import { DetalheFechamentoCaixa, ListaFechamentosCaixa } from './paginas/vendas/FechamentosCaixa';
@@ -415,6 +424,79 @@ export const rotas: RouteObject[] = [
                 element: (
                   <ExigePermissao permissao="produtos.ver">
                     <EanDuplicado />
+                  </ExigePermissao>
+                ),
+              },
+              {
+                path: ROTA_VENDAS_GERAL,
+                element: (
+                  <ExigePermissao permissao="relatorios.vendas_geral">
+                    <VendasGeral />
+                  </ExigePermissao>
+                ),
+              },
+              {
+                path: ROTA_PRODUTOS_VENDIDOS,
+                element: (
+                  <ExigePermissao permissao="relatorios.produtos_vendidos">
+                    <ProdutosVendidos />
+                  </ExigePermissao>
+                ),
+              },
+              {
+                path: ROTA_FECHAMENTO_CAIXA,
+                element: (
+                  <ExigePermissao permissao="relatorios.fechamento_caixa">
+                    <FechamentoCaixa />
+                  </ExigePermissao>
+                ),
+              },
+              {
+                path: ROTA_SANGRIA_REFORCO,
+                element: (
+                  <ExigePermissao permissao="relatorios.sangria_reforco">
+                    <SangriaReforco />
+                  </ExigePermissao>
+                ),
+              },
+              {
+                path: ROTA_VENDAS_FORMA_PAGAMENTO,
+                element: (
+                  <ExigePermissao permissao="relatorios.vendas_forma_pagamento">
+                    <VendasFormaPagamento />
+                  </ExigePermissao>
+                ),
+              },
+              {
+                path: ROTA_EVOLUCAO_VENDAS,
+                element: (
+                  <ExigePermissao permissao="relatorios.evolucao_vendas">
+                    <EvolucaoVendas />
+                  </ExigePermissao>
+                ),
+              },
+              {
+                path: ROTA_PRODUTOS_CLIENTES,
+                element: (
+                  <ExigePermissao permissao="relatorios.produtos_clientes">
+                    <ProdutosClientes />
+                  </ExigePermissao>
+                ),
+              },
+              {
+                path: ROTA_CURVA_ABC,
+                element: (
+                  <ExigePermissao permissao="relatorios.curva_abc">
+                    <CurvaAbc />
+                  </ExigePermissao>
+                ),
+              },
+              // A tela de Auditoria (ERP 17.3; REL-B9): a mesma permissão da `GET /auditoria`.
+              {
+                path: ROTA_AUDITORIA,
+                element: (
+                  <ExigePermissao permissao="auditoria.ver">
+                    <Auditoria />
                   </ExigePermissao>
                 ),
               },

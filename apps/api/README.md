@@ -438,7 +438,8 @@ Divergências e lacunas encontradas nos documentos (precedência ADR > MD > SYNC
     `auditoria.registros`. `GET /api/auditoria`: linhas com `loja_id` só das lojas permitidas (as sem loja, para todos
     com `auditoria.ver`, menos as de usuário, login e sessão, que seguem a decisão 92 — decisão 207); filtros de período (padrão: hoje, no fuso `America/Sao_Paulo`, para a consulta tocar só a
     partição do mês — o histórico de um registro, com `registro_id`, não tem período padrão), usuário, entidade, ação,
-    origem, loja e texto. Partições de 3 meses atrás a 12 meses à frente na
+    origem, loja e texto (o período até 92 dias, o registro pelo código, o "Liberado por" e a exportação vieram com a
+    tela de Auditoria, decisão 251). Partições de 3 meses atrás a 12 meses à frente na
     migração; `db:particoes`/pós-migração mantêm 12 à frente; não há partição "default" (linha fora da faixa falha
     alto em vez de travar a criação de partições futuras). Append-only por privilégio (a role de runtime só tem
     `select, insert`) e também por trigger (contra a role dona).
@@ -8275,7 +8276,7 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      `venda-eventos.test.ts` (a venda v1 com a liberação `limite_valor`: aplica sem alerta, grava a liberação na auditoria
      `criar` e baixa o estoque).
 239. **O logotipo da loja no cupom: a variante `cupom_mono`, os campos da loja no pull e o endpoint** (Fase 3, F3-B25;
-     SYNC 6.12; README do PDV › decisão 112; os pontos em aberto na D139, padrão até a confirmação do dono). Sem
+     SYNC 6.12; README do PDV › decisão 112; os pontos em aberto na D139, decidida pelo dono em 02/12/2026: (A)). Sem
      migração Drizzle (campos calculados) e sem evento novo.
      - **Variante** (`arquivos/imagens.ts`; `VARIANTES_ARQUIVO`, `LARGURA_CUPOM_MONO`/`ALTURA_MAXIMA_CUPOM_MONO` do
        shared): o envio do logotipo da loja (`loja_logotipo`) gera, além da `pdv_256`, a `cupom_mono` — a orientação do
@@ -8321,7 +8322,7 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      o sinal, e com o nome para o Master; o inativo só da loja 2; o da mesma loja com o nome; o próprio login e o
      excluído sem conflito; o `404` do Master para o gerente e o `403` sem `usuarios.ver`).
 241. **Vendedor do caixa e comissão prevista na nuvem** (Fase 3, F3-B28; PDV 15; SYNC 10.2; MD 3.11.3; D28/D81 = a loja
-     não usa vendedor, então tudo fica pronto e desligado; os pontos em aberto na D142, padrão até a confirmação do dono;
+     não usa vendedor, então tudo fica pronto e desligado; os pontos em aberto na D142, decidida pelo dono em 02/12/2026: (A);
      README do ERP › decisão 96; README do PDV › decisão 115). Sem migração (as colunas existem desde a 0012), sem
      evento novo e sem versão nova (o `venda.finalizada` passa a calcular a comissão quando traz vendedor válido; a v2,
      aceita e ainda não anunciada, é anunciada no F3-B30).
@@ -8361,7 +8362,7 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      `test/e2e-pdv/compatibilidade.sh pdv-v0.13.0` passou com o handler novo.
 
 242. **O anúncio do `venda.finalizada` v2: a release R3 (PDV 0.14.0)** (Fase 3, F3-B30; SYNC 17.5; plano da Fase 3 ›
-     "Anúncio no fim da onda"; README do PDV › decisão 117; D144, padrão até a confirmação do dono). Sem migração, sem
+     "Anúncio no fim da onda"; README do PDV › decisão 117; D144, decidida pelo dono em 02/12/2026: (A)). Sem migração, sem
      evento novo, sem versão nova de payload e sem mudança de handler: o `venda.finalizada` v2 (F3-B14: a baixa e o custo
      do complemento; F3-B20: o lote; F3-B28: o vendedor e a comissão) perde o `anunciada: false` e o `GET /sync/estado`
      passa a dizer `venda.finalizada: [1, 2]`. Os demais tipos continuam na v1.
@@ -8382,6 +8383,739 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      Testes: `contratos-eventos.spec.ts` (a v2 anunciada e nenhuma outra versão nova), `venda-eventos.test.ts` (o
      catálogo com `[1, 2]`; a v1 do PDV instalado igual a antes com a v2 anunciada), `versoes-eventos.test.ts` (o
      `/sync/estado` com `venda.finalizada: [1, 2]`).
+
+### Relatórios do dia a dia – PR-REL (API)
+
+243. **A base dos relatórios de venda: as peças comuns, a regra do lucro, o corte do lucro na exportação, a massa e a
+     carga** (PR "Relatórios do dia a dia", REL-B1; ERP 3.5, 16; MD 3.11; D131, D10; plano
+     `docs/planos/relatorios-dia-a-dia-plano.md`). Sem migração, sem rota nova e sem nada no caixa: o bloco deixa prontas as
+     peças que os nove relatórios da D10 usam, para cada um ser só a sua consulta e a sua tela.
+     - **shared** (`relatorios-vendas.ts`): os campos comuns dos filtros — `camposPeriodoVendas` (`dataInicial` e
+       `dataFinal` obrigatórios, pelo dia operacional), `camposLojasRelatorio` (`lojaIds` em lista, `a,b` ou repetido,
+       em minúsculas, a forma que o Postgres devolve, antes de tirar os repetidos, até 200 uuids; `treino` com `excluir` de padrão; `numeroCaixa` de 0 a 999) e
+       `camposPaginaRelatorio` (o `camposPagina` dos relatórios de produto, agora exportado) — e o `regrasFiltrosVendas`
+       (o período até 366 dias e o caixa com **exatamente uma** loja: 422 no `numeroCaixa`), com o
+       `filtrosVendasComunsSchema` que junta tudo. A regra do período saiu da Movimentação para o `conferirPeriodo` de
+       `relatorios.ts` (a Movimentação continua com o mesmo limite e a mesma mensagem, "O período vai até 366 dias"), e a
+       `listaDaQuery` passou a ser exportada. As regras puras em decimal — `percentual`, `lucroPct`, `markupLucroPct`,
+       `ticketMedio` e `variacaoPct` — dão 2 casas (meio para longe do zero) e `null` na divisão por zero ou com um lado
+       nulo; são a conta de referência dos testes (a API calcula em SQL). **Desvio do plano:** o markup ficou
+       `markupLucroPct(lucro, custo)`, porque `precos.ts` já exporta `markupPct(custo, venda)` (o do cadastro, em
+       `number`) e os dois nomes colidiam no `index.ts`.
+     - **API** (`src/relatorios/comum-vendas.ts`): `VENDA_CONTA` (`finalizada` com o dia operacional; o
+       `pedido_pendente`, o `rascunho` e a `cancelada` fora), `ITEM_CONTA` (o não cancelado, com a quantidade inteira: a
+       `quantidade_devolvida` é do F3-B43), `PAGAMENTO_CONTA` (o aprovado), `periodoVendas` (sobre o `dia_operacional`
+       gravado: a venda das 02:30 de 11/11 conta em 10/11; "todas as lojas" não converte nada, cada loja já grava o dia
+       no próprio fuso e com o próprio corte), `condicoesLojas` (a variante de `condicoesLoja` com lista: só SQL, alias
+       `l`; alguma loja fora das permitidas = 403 antes de ler; as escolhidas valem mesmo sendo de treino; sem loja, o
+       `treino` decide, fora por padrão), `garantirLojasExistem` (422 no `lojaIds` com a primeira que não existe,
+       depois do escopo, para não dizer a quem não pode ver se a loja de outro existe; chamado no `preparar` de cada
+       provedor, que roda no pedido e de novo na tarefa, e na rota da tela; a loja **excluída**, de exclusão lógica,
+       existe e vale no filtro, como vale em "Todas as lojas" do `condicoesLojas` e no `lojaId` da listagem de Vendas:
+       estes relatórios são histórico, não retrato do cadastro como o Produtos geral, que recusa a excluída), `garantirCaixaComUmaLoja` (a defensiva do
+       422 do caixa), `horaDeCorte` (a ordem das horas: o corte da loja com **uma** loja escolhida, o da empresa com
+       nenhuma ou várias; `ordemDaHora` põe a hora do corte primeiro), `semLucro` e `semColunasLucro`.
+     - **A regra única do lucro:** pelo custo **gravado**, nunca o atual. Por venda, `total − custo_total` (a conta do
+       detalhe da venda); por produto, Σ `custo_unitario × quantidade` arredondado só na soma (pode diferir do
+       `custo_total` em centavos: os testes que cruzam os dois aceitam até 1 centavo por item). Lucro % = lucro ÷ venda;
+       markup % = lucro ÷ custo. A venda ou o item sem custo gravado (caminho defensivo: o push sempre grava) fica fora
+       da soma do lucro e é contado na nota; o custo zero conta como zero, com o aviso de lucro inflado.
+     - **O corte do lucro na exportação, sem mudar a infraestrutura:** o custo, o lucro, o lucro % e o markup de venda
+       exigem `vendas.ver_lucro` (a 16.15 e o detalhe da venda), não `produtos.ver_custo` (o custo de **cadastro**, que
+       estes relatórios não mostram). Cada provedor marca essas colunas com `lucro: true` (`ColunaVenda`) e as passa pelo
+       `semColunasLucro(colunas, sessao)` dentro do próprio `colunas(sessao, …)`; o `colunasVisiveis` da exportação
+       continua cortando só o `custo: true`. Marcar o lucro de venda com `custo: true` cortaria também de quem tem
+       `vendas.ver_lucro` sem `produtos.ver_custo`.
+     - **Massa comum dos testes** (`test/integracao/massa-relatorios-vendas.ts`): semeada pelo **push real** com a chave
+       do terminal (as fixtures de `packages/shared/testes/sync/`), nunca por insert nas tabelas de venda: a Loja Centro,
+       a Loja Bairro e a de treino (inventadas), a Lata (R$ 5, custo 3), o Fardo (R$ 60, atacado 55, custo 40) e o Gelo
+       (R$ 10, custo 4), o "Cliente Teste" e, em 10/11/2026 na Loja Centro, a V1 (2 latas, dinheiro com troco), a V2 (o
+       fardo no atacado com 5,00 de desconto, PIX), a V3 (3 latas + 1,00 de acréscimo, débito com taxa), a V4 (o fardo,
+       cancelada depois de finalizada) e a V5 (o gelo às 02:30 de 11/11, no dia 10/11): 4 vendas, 86,00, custo 59,00,
+       lucro 27,00 (`ESPERADO_CENTRO_10_11`). Os dados extras de cada bloco ficam em outro dia ou na Loja Bairro.
+     - **Carga** (`test/carga/relatorios-vendas.ts`, `pnpm --filter api carga:relatorios-vendas`, fora do `pnpm test` e
+       do `verificar-local.sh`): num ambiente descartável, 1 ano por loja (182.500 vendas, 912.500 itens e 182.500
+       pagamentos, inventados, por `generate_series` direto nas tabelas: a massa de carga não passa pelo push, que
+       levaria horas) e, com `--lojas=3`, os 12 meses de 3 lojas; mede o pior de 3 repetições de cada caso, com a meta de
+       **5 s** (roadmap › Fase 5), e apaga os bancos no fim. No REL-B1 o caso é a consulta base (os cards de 1 ano pelas
+       peças comuns): **33 ms** numa loja (PostgreSQL 16 local). Cada bloco de relatório acrescenta o seu caso pela rota
+       de verdade.
+     Testes: `relatorios-vendas.spec.ts` do shared (os vetores das regras puras: 0 ÷ 0, negativo, 31,395 → 31,40, meio
+     centavo; os schemas: período invertido, 367 dias, o caixa com duas lojas, `lojaIds` repetido; a Movimentação com a
+     mesma mensagem) e `relatorios-vendas-comum.test.ts` (o `condicoesLojas` com uma, várias, nenhuma, fora das
+     permitidas e a de treino; o 422 da loja inexistente; a hora de corte com uma loja de corte 06:00 e com várias; a
+     massa conferida pela `GET /vendas?situacao=finalizada` da Loja Centro em 10/11; e, por um provedor de teste, a
+     exportação sem as colunas de lucro sem `vendas.ver_lucro`, com elas sem `produtos.ver_custo`, o 403 da loja de fora
+     e sem `relatorios.exportar`, o 422 do período e do caixa, e o Produtos geral ainda cortando o custo de cadastro).
+
+244. **Vendas geral: as vendas do período, os cards e o "Agrupado por"** (PR "Relatórios do dia a dia", REL-B2; ERP 16.15;
+     D131, D10; as escolhas na **D152**, padrão aplicado até a confirmação do dono; a REL-Q3 na ★(A), padrão até a
+     confirmação do dono, a resposta vira a D148). Sem migração e sem nada no caixa. `GET /relatorios/vendas-geral`
+     (`relatorios.vendas_geral`) em `src/relatorios/vendas-geral.ts`, sobre as peças comuns da decisão 243.
+     - **shared** (`relatorios-vendas.ts`): `RELATORIO_VENDAS_GERAL`, `filtrosVendasGeralSchema` e
+       `consultaVendasGeralSchema` (os campos comuns mais `operadorId`, `vendedorId`/`semVendedor`,
+       `clienteId`/`semCliente`, `produtoId`, `formaPagamentoId`/`somenteForma`, `hora` 0–23, `tipo` `vendas` |
+       `canceladas` — sem "Trocas", D131 —, `agruparPor` com as 8 opções da 16.15 e `ordenar`), com as regras: os pares
+       que se excluem (o cliente e "Sem cliente", o vendedor e "Sem vendedor": 422), "Somente a forma" exige a forma
+       (422) e a ordenação tem de ser da visão (`ORDENACOES_VENDAS_GERAL` por venda, `…_AGRUPADO` com agrupamento); as
+       respostas `LinhaVendaGeral`, `LinhaGrupoVendaGeral`, `ResumoVendasGeral` e `RespostaVendasGeral` (com
+       `referencias`: o nome do cliente e do produto filtrados, para o seletor reaberto pelo link).
+     - **Visão por venda:** Loja, Caixa, número, Cliente (o cadastrado, o nome da nota ou "Consumidor"), Data/Hora
+       (`finalizada_em`, mostrada **no fuso da loja**, como a Hora do filtro e do agrupado: a linha leva o `lojaFuso`
+       para a tela, e o arquivo desloca o instante com o `naHoraDoFuso` de `comum/exportacao.ts`, que tem a hora de
+       Brasília como a de parede; o "Cancelada em" igual), Usuário (o operador), Itens (`qtd_itens`), SubTotal (`subtotal_bruto`), Desconto
+       (`desconto_itens + desconto_total`), Acréscimo, Custo (o `custo_total` gravado), Total, Lucro R$ (total − custo),
+       Lucro % (lucro ÷ total) e as formas dos pagamentos que contam (`" + "`). Ordem padrão: o dia, a hora e o id; com
+       outra ordenação, o desempate continua crescente pela data.
+     - **Filtros:** Produto = a venda com um item que conta do produto **ou** um componente vendido pelo combo escolhido
+       (`kit_produto_id`; o combo nunca é linha própria), com o total da venda inteira; Forma = a venda com um pagamento
+       que conta da forma, e "Somente a forma" = sem pagamento de outra; Hora = a hora local de `finalizada_em` no fuso
+       da loja (`lojas.fuso_horario`); Cliente/Vendedor/Usuário PDV pelos campos da venda. **Pagamento que conta:** o
+       aprovado; no Tipo "Canceladas", também o estornado pelo cancelamento (senão a venda cancelada não teria forma).
+     - **Agrupado (REL-Q3 ★(A)):** uma linha por grupo com a `chave`, o `rotulo`, a quantidade, as somas e os `filtros`
+       que o "Ver vendas" aplica (Data → `dataInicial` = `dataFinal`; Hora → `hora`; Loja → `lojaIds`; Caixa → a loja e o
+       `numeroCaixa`; Cliente → `clienteId` ou `semCliente`; Vendedor → `vendedorId` ou `semVendedor`; Forma →
+       `formaPagamentoId`). A ordem natural (`grupo:asc`): a data; a hora **a partir do corte em vigor**
+       (`horaDeCorte`/`ordemDaHora`: o da loja com uma loja, o da empresa com nenhuma ou várias); o código da loja; a
+       loja e o número do caixa; o nome do cliente e do vendedor, com "Sem cliente"/"Sem vendedor" por último; o nome
+       da forma. **Por forma de pagamento**, a venda entra em cada forma que usou com a quantidade e o **valor pago
+       nela** (Σ `pv.valor`), e as demais somas vêm nulas, para não contar a venda duas vezes; **com a Forma filtrada,
+       só ela vira grupo** (a venda Dinheiro + PIX com o filtro Dinheiro daria também o grupo PIX, e o "Ver vendas"
+       dele, que põe a forma do grupo no lugar da da tela, listaria todas as vendas com PIX, não as da linha).
+     - **Cards** do período inteiro numa segunda ida: quantidade, subtotal, acréscimos, descontos, total, custo, lucro,
+       lucro %, markup %, ticket médio, `semCusto` (vendas sem `custo_total`) e `custoZero` (com custo zero). O custo e o
+       lucro são só das vendas **com** custo gravado, e o lucro % (lucro ÷ total) e o markup % (lucro ÷ custo) sobre essa
+       mesma base; sem nenhuma venda, zero; com vendas e nenhuma com custo, nulo. No agrupado, o lucro % de cada grupo
+       segue a mesma regra.
+     - **Lucro só com `vendas.ver_lucro`:** sem ela, o custo vira `null` já no SQL (não sai do banco nem para o arquivo),
+       os campos de custo, lucro, lucro %, markup %, `semCusto` e `custoZero` vêm nulos, e ordenar por custo, lucro ou
+       lucro % é 403 (no `prepararVendasGeral`, que roda no pedido e na tarefa, e de novo na montagem da consulta).
+     - **Exportação** (`provedorVendasGeral`, `Relatorio_Vendas_Geral`): a visão escolhida (por venda, com a data e o
+       motivo do cancelamento no Tipo "Canceladas"; ou agrupada, com "Total pago na forma" no agrupado por forma), as
+       colunas de custo e lucro marcadas `lucro: true` e cortadas pelo `semColunasLucro`, o `contar` próprio (as vendas
+       ou os grupos) e o `preparar` com o escopo das lojas, o caixa e a loja inexistente.
+     - **Desempenho** (`pnpm --filter api carga:relatorios-vendas`, 1 ano de uma loja, 182.500 vendas, PostgreSQL 16
+       local, pior de 3): por venda 1ª página 213 ms e última página 740 ms; agrupado por forma 737 ms, por hora
+       485 ms, por cliente 215 ms. Sem índice novo. A carga confere as metas: cada `Caso` tem o `limiteMs` dele (1 s nos
+       casos do Vendas geral com uma loja, o "Pronto" do bloco; 5 s, o critério da Fase 5, nos de todas as lojas e na
+       consulta base) e falha (exit 1) no caso que passa; a última página é a do escopo do caso (com `--lojas=3`, a
+       das vendas das 3 lojas).
+     - **Revisão do desempenho com 3 lojas no banco** (`carga:relatorios-vendas --lojas=3`, antes do PR): três casos
+       de uma loja passavam de 1 s. Corrigidos sem mudar nenhum resultado:
+       - **Visão por venda paginada:** a ordem e o `offset` rodam numa CTE materializada só com os ids da venda (a
+         `pagina`, com as mesmas condições e as junções da ordenação), e as colunas da tela (as formas de pagamento por
+         subconsulta, os nomes, as datas formatadas) se montam só nas linhas da página. Montadas antes do `offset`, elas
+         rodavam em cada venda pulada: última página de 1.403 ms para 275 ms.
+       - **Agrupado:** a soma corre pela chave crua (`k1`/`k2`: o id do cliente, do vendedor, da loja ou da forma, o
+         dia, a hora em inteiro, a loja e o número do caixa), e o cadastro do grupo (o nome, o rótulo, a ordem com o
+         `fn_unaccent`) entra por fora, só nas linhas já somadas. Antes, cada venda do período era ordenada pelo texto.
+         A página traz também o total de grupos (`count(*) over ()`, `total_linhas`), e a tela deixou de somar tudo de
+         novo só para contar. A página além do fim, sem linhas, conta à parte. Agrupado por forma: de 1.337 ms para
+         349 ms; por cliente, de 556 ms para 221 ms.
+       - **Pior de 3, 1 ano, PostgreSQL 16 local, com 3 lojas no banco:**
+         - uma loja: por venda 271 ms (1ª página) e 259 ms (última); agrupado por forma 349 ms, por hora 281 ms e por
+           cliente 221 ms;
+         - as 3 lojas: no máximo 898 ms.
+
+       O teste `relatorio-vendas-geral.test.ts` confere que as páginas juntam igual à lista inteira:
+       - na visão por venda, em cada ordenação e direção;
+       - no agrupado, em cada agrupamento, Tipo e ordenação, com o total de grupos em cada página.
+     - **Diferenças registradas:** com a listagem de Vendas (`GET /vendas`), que conta as canceladas na quantidade e soma
+       o `pedido_pendente`: os números conferem com a `GET /vendas?situacao=finalizada`. Com o Nuvem3: o "Agrupado por"
+       mostra o grupo com o botão "Ver vendas" em vez da expansão (REL-Q3); o "Detalhes da venda" é o link para o detalhe
+       que já existe (sem o documento fiscal); o Tipo não tem "Trocas" (D131).
+     Testes: `relatorios-vendas.spec.ts` (os padrões, os booleanos da query, a hora de 0 a 23, o Tipo sem "Trocas", os
+     pares que se excluem, a ordenação por visão, as regras comuns) e `relatorio-vendas-geral.test.ts`, na massa comum
+     mais os **dados extras de 12/11** (`carregarExtrasVendas` em `massa-relatorios-vendas.ts`: o combo, o brinde de
+     custo zero, a venda paga em duas formas e a sem custo gravado; `ESPERADO_CENTRO_12_11`): os cards da Loja Centro em
+     10/11 (4 vendas, 90,00; 5,00; 1,00; 86,00; custo 59,00; lucro 27,00; 31,40%; 45,76%; 21,50) em texto exato, a V5 no
+     dia 10, a V4 só no Tipo "Canceladas" (60,00), os agrupados por forma (Dinheiro 2 / 20,00, PIX 1 / 50,00, Débito
+     1 / 16,00; em 12/11 a venda mista nas duas), hora (a V5 nas 02h depois das outras; o corte de 05:00 e o de 06:00 da
+     loja; o da empresa com várias lojas), cliente ("Cliente Teste" 2 / 66,00 e "Sem cliente" 2 / 20,00), data, loja,
+     caixa e vendedor, com os filtros do "Ver vendas" de cada grupo somando o mesmo que a linha (também no agrupado por
+     forma com a forma filtrada, com e sem "Somente a forma": só o grupo dela); a página 2 (vazia, com o total) da
+     visão por venda e do agrupado; a loja em `America/Manaus` (a Hora do filtro e do grupo, o `lojaFuso` e a Data/hora
+     do CSV na hora dela, e a Loja Centro na de Brasília); o Produto (o Fardo = a
+     V2 com 50,00; o combo e a lata pelo combo), a Forma e o "Somente a forma", a hora, o cliente, o caixa (422 sem uma
+     loja); sem `vendas.ver_lucro` os nulos e o 403 da ordenação; a venda sem custo e a de custo zero; os totais iguais
+     aos da `GET /vendas?situacao=finalizada`; 401, 403 sem a permissão, 403 da loja de fora, 422 da inexistente e do
+     período, a loja de treino fora por padrão; e o CSV com os mesmos números, agrupado, com o motivo do cancelamento,
+     sem as colunas de lucro sem `vendas.ver_lucro`, 403 sem `relatorios.exportar`; e o **só leitura**: a consulta, os
+     agrupados e a exportação não mudam nenhuma tabela do banco da empresa (a contagem e o `xmin` de cada uma) além da
+     partição da auditoria, com a linha `exportar`. `exportacao.spec.ts` cobre o `naHoraDoFuso` (Manaus, Rio Branco,
+     Noronha, o fuso de Brasília e o inválido).
+
+245. **Produtos vendidos, considerando os descontos** (PR "Relatórios do dia a dia", REL-B3; ERP 16.13; D131, D10; as
+     escolhas na **D153**, padrão aplicado até a confirmação do dono; a REL-Q1 e a REL-Q2 na ★(A), padrão até a
+     confirmação do dono, as respostas viram a D146 e D147). Sem migração e sem nada no caixa.
+     `GET /relatorios/produtos-vendidos` (`relatorios.produtos_vendidos`) em `src/relatorios/produtos-vendidos.ts`,
+     sobre as peças comuns da decisão 243.
+     - **shared** (`relatorios-vendas.ts`): `RELATORIO_PRODUTOS_VENDIDOS`, `filtrosProdutosVendidosSchema` e
+       `consultaProdutosVendidosSchema` (os campos comuns mais `operadorId`, `vendedorId` — o da venda —, `produtoId`,
+       `marcaId`, `categoriaId`, `considerarDescontos` com padrão `true`, `visao` e `ordenar`), as visões
+       (`VISOES_PRODUTOS_VENDIDOS`, `LIMITE_VISAO_PRODUTOS_VENDIDOS` com 30 e 10, `visaoSemPaginacao`), as 7 ordenações
+       da 16.13 (`ORDENACOES_PRODUTOS_VENDIDOS`; as de lucro em `…_LUCRO`), as respostas `LinhaProdutoVendido`,
+       `LinhaProdutoNaoVendido`, `ResumoProdutosVendidos` e `RespostaProdutosVendidos` (`resumo` nulo na visão dos não
+       vendidos) e a regra pura `custoProdutoRelatorio` (a mesma conta do custo por produto do SQL, com o vetor da
+       diferença; não é o `custoDosItens` do push, que grava o custo de cada item).
+     - **Visão (REL-Q2 ★(A)):** uma tabela com a escolha, no lugar das três do Nuvem3: **Mais vendidos** = os 30 primeiros
+       pelo campo do "Ordenado por", decrescente; **Menos vendidos** = os 10 últimos entre os vendidos, pelo mesmo campo,
+       crescente (nas duas, a direção vem da visão, e o nome não é critério: 422); **Todos os vendidos**, paginado, na
+       ordem pedida (padrão `quantidade:desc`); **Não vendidos**, paginado, pelo nome (outro campo: 422). O desempate é
+       sempre o nome e o código. As duas primeiras sem paginação (a tela não manda a página; a resposta traz `pagina` 1,
+       o `tamanho` da visão e o `total` das linhas devolvidas).
+     - **Por produto** (`sqlItensVendidos`, exportado para a Curva ABC do REL-B10): os itens que contam
+       (`ITEM_CONTA`, `VENDA_CONTA`), agrupados por `i.produto_id`. O **combo** (REL-Q1 ★(A)) nunca é linha: o
+       componente vendido por ele é o produto da linha, e o filtro Produto com um combo traz os componentes vendidos por
+       ele (`i.produto_id = X or i.kit_produto_id = X`). Quantidade (3 casas), Nº de vendas (`count(distinct v.id)`),
+       **valor** — Sim = Σ `valor_liquido`; Não = Σ `round(quantidade × preco_tabela, 2)`, o preço da **regra** no
+       momento da venda (atacado, faixa, mix, promoção; na linha com o preço alterado no caixa, `Ctrl+F6`, o preço de
+       tabela que ela levou, que sobre o atacado, a faixa, o mix ou a embalagem é o varejo:
+       `ItemVenda.PrecoTabelaParaPrecoManual`) —, valor unitário médio
+       (valor ÷ quantidade), **custo** = Σ `custo_unitario × quantidade` dos itens com custo, arredondado só na soma,
+       **lucro** = Σ valor dos itens com custo − o custo arredondado, **margem** = lucro ÷ esse mesmo valor × 100. A
+       unidade é a sigla do cadastro do produto. Marca pelo produto; Departamento com as filhas (o mesmo `caminho` do
+       Produtos geral); Caixa, Usuário PDV e Vendedor pela venda.
+     - **O preço de tabela do componente do combo:** conferido no `Venda.cs` do PDV (a inclusão do combo; o
+       `ComboTests` confere `PrecoTabela == PrecoUnitario`) e no `FabricaEventos` (manda o `PrecoTabela` do item): o
+       componente vem com `origem_preco = 'kit_rateio'` e `preco_tabela = preco_unitario`, a parte do preço do combo
+       rateada para ele (`RateioCombo.Distribuir` pelo preço base de cada componente), não o preço avulso. Então, sem os
+       descontos, o combo soma o preço dele (o "Combo churrasco" de 18,00: as 2 latas a 4,00 e o gelo a 10,00), e a nota
+       da tela diz isso. A fixture `packages/shared/testes/sync/venda.finalizada.payload.json` (escrita à mão na versão
+       inicial) traz o preço avulso no `preco_tabela` dos componentes; o push aceita os dois (o `preco_tabela` não é
+       conferido), e o relatório lê o que está gravado: com o caixa de hoje, o rateio. A fixture não muda neste bloco
+       (é a do contrato do evento, usada por outros testes).
+     - **Não vendidos:** os produtos ativos, não excluídos, que não são combo (`kit`) nem matéria-prima (o insumo), com
+       os filtros de produto (o próprio), marca e departamento, sem item que conta no período, nas lojas permitidas e
+       escolhidas, no caixa e do operador e do vendedor escolhidos (`not exists`). Colunas: código, produto, unidade,
+       marca e o preço de venda do cadastro (sem custo).
+     - **Totais do relatório inteiro** (todos os vendidos com os filtros, também nas visões de 30 e de 10): o número de
+       produtos, Σ valor, Σ custo (arredondado só no fim), Σ lucro e a margem sobre a base dos itens com custo, e
+       `semCusto`/`custoZero` (quantos **produtos** têm algum item sem custo ou de custo zero). **Sem total de
+       quantidade** (UN × KG). Sem venda, zero; com vendas e nenhum custo, custo e lucro nulos.
+     - **Numa ida só ao banco:** a agregação por produto (o `count(distinct venda)`, a parte cara) é lida uma vez por
+       página — `with g as materialized (…)`, os totais num `select` sobre `g` e as linhas da página ao lado num `left
+       join lateral` (que deixa a linha dos totais mesmo com a página vazia); os não vendidos também (o total e a página
+       sobre a mesma lista). A primeira versão, com os totais numa segunda ida (como o Vendas geral), media 1,3 s nos
+       mais vendidos e 1,8 s nos não vendidos (três idas); numa ida, 0,9 s e 0,8 s.
+     - **Lucro só com `vendas.ver_lucro`:** sem ela, o custo vira `null` já no SQL (a base do lucro também), os campos
+       de custo, lucro, margem, `itensSemCusto`, `itensCustoZero`, `semCusto` e `custoZero` vêm nulos, e ordenar por
+       `lucro`, `margem` ou `custo_total` é 403 (no `prepararProdutosVendidos`, no pedido e na tarefa, e de novo na
+       montagem da consulta).
+     - **Exportação** (`provedorProdutosVendidos`, `Relatorio_Produtos_Vendidos`, entidade `itens_venda`): sempre a
+       **lista completa** — a dos vendidos (nas visões de 30 e de 10, todos, na ordem do critério) ou, na visão Não
+       vendidos, a deles —, com "Total sem descontos (preço de tabela)" no "Não", as colunas de custo, lucro e margem
+       marcadas `lucro: true` e cortadas pelo `semColunasLucro`, o `contar` próprio e o `preparar` com o escopo das
+       lojas, o caixa e a loja inexistente.
+     - **Desempenho** (`pnpm --filter api carga:relatorios-vendas`, 1 ano de uma loja, 182.500 vendas e 912.500 itens,
+       PostgreSQL 16 local, pior de 3): mais vendidos 888 ms, todos sem os descontos pelo lucro 1.038 ms, não vendidos
+       756 ms (meta do bloco: 2 s com uma loja; 5 s com todas). Sem índice novo.
+     - **Diferenças registradas:** o custo por produto pode diferir do custo da venda (`vendas.custo_total`, o do Vendas
+       geral) em centavos, porque o `custo_unitario` é o custo do item ÷ a quantidade com 4 casas (custo 1,00 em 300
+       unidades → 0,0033 × 300 = 0,99). O valor com os descontos confere exato com o Total do Vendas geral sem taxa de
+       serviço ou de entrega fora do documento. O "Não" confere com o SubTotal (`subtotal_bruto` = Σ `valor_bruto`) **só
+       sem preço alterado no caixa e sem etiqueta de balança por valor**: no preço alterado, o "Não" mostra o preço de
+       tabela da linha, maior ou menor que o cobrado (lata de 5,00 cobrada a 4,00: 5,00 aqui, 4,00 no SubTotal); na
+       etiqueta por valor, a quantidade é o valor ÷ o preço com 3 casas e `round(quantidade × preco_tabela, 2)` pode
+       diferir do valor da etiqueta em centavos (10,00 a 49,90/kg: 0,200 kg → 9,98); no componente do combo e na
+       embalagem, o valor do item pode diferir 1 centavo de `arred2(quantidade × preço)`. A venda sem custo gravado na venda e com o custo nos itens (só o
+       caso artificial da massa) conta o custo dos itens aqui. Com o Nuvem3: uma tabela com a Visão em vez de três
+       (REL-Q2), os não vendidos paginados (o Nuvem3 mostra 400 na tela), "Considerar descontos" (Novo, padrão Sim).
+     Testes: `relatorios-vendas.spec.ts` (os padrões, o booleano com padrão Sim, as visões, a ordenação pela visão, as
+     regras comuns, o `custoProdutoRelatorio` com o item sem custo, o custo zero, o arredondamento só no fim — 3 linhas
+     de 0,0040 = 0,01, não 0,00 — e a diferença de 1 centavo) e `relatorio-produtos-vendidos.test.ts`, na massa comum, nos dados extras de 12/11 e nos **dados extras
+     dos relatórios por produto** (`carregarExtrasProdutos` em `massa-relatorios-vendas.ts`, em 13/11: a marca, o
+     departamento com a subcategoria, a "Cerveja long neck" nela, o produto inativo e a matéria-prima): a Loja Centro em
+     10/11 com os descontos (Lata 5 un, 2 vendas, 26,00, custo 15,00, lucro 11,00, margem 42,31; Fardo 50,00, custo
+     40,00; Gelo 10,00, custo 4,00; Σ 86,00 e 59,00 = o Vendas geral) e sem (Lata 25,00, Fardo 55,00 — o atacado —,
+     Gelo 10,00, Σ 90,00 = o SubTotal), em texto exato; os totais iguais aos do Vendas geral em 10/11 e 12/11; o combo
+     pelos componentes e o filtro com o combo (só a lata e o gelo dele; sem os descontos, 8,00 e 10,00, a parte
+     rateada); o custo zero do brinde; a marca e o departamento pela pai e pela filha; caixa, operador e vendedor; as
+     visões (os mais pela quantidade e pelo valor, os menos ao contrário, o nome recusado, Todos pela margem e paginado,
+     o dia sem venda com os totais zerados, os não vendidos sem o inativo, a matéria-prima e o combo, na Loja Bairro,
+     pelo departamento e com a página vazia); sem `vendas.ver_lucro` os nulos e o 403 das três ordenações; 401, 403 sem
+     a permissão, 403 da loja de fora, 422 da inexistente e do período, a loja de treino fora por padrão; o CSV com a
+     lista completa (também nos mais e nos menos vendidos), o rótulo do "Não", a lista dos não vendidos, sem as colunas
+     de lucro sem `vendas.ver_lucro`, 403 sem `relatorios.exportar` e 422 da loja inexistente; e, no fim do arquivo, o
+     **corte** das visões sem paginação no SQL (`paginaProdutosVendidos` chamada direto com um limite de 2, porque a
+     massa tem 3 produtos por dia: os 2 primeiros do critério nos mais vendidos, os 2 últimos, crescentes, nos menos, os
+     totais do relatório inteiro) e o **custo arredondado só na soma** pelo push real (a "Bala avulsa" sem controle de
+     estoque, custo 0,004, em 3 linhas de 1 em 14/11: o custo gravado 0,0040 por item, o relatório 0,01 =
+     `custoProdutoRelatorio` dos itens gravados, onde arredondar por item daria 0,00).
+246. **Fechamento de caixa: os fechamentos, as diferenças e o fechamento cego** (PR "Relatórios do dia a dia", REL-B4;
+     ERP 16.7; MD 3.12.4; D131, D10; as escolhas na **D154**, padrão aplicado até a confirmação do dono). Sem migração e
+     sem nada no caixa. `GET /relatorios/fechamento-caixa` (`relatorios.fechamento_caixa`) em
+     `src/relatorios/fechamento-caixa.ts`, sobre as peças comuns da decisão 243 e as da tela de Fechamentos.
+     - **shared** (`relatorios-vendas.ts`): `RELATORIO_FECHAMENTO_CAIXA`, `filtrosFechamentoCaixaSchema` e
+       `consultaFechamentoCaixaSchema` (os campos comuns — período, lojas, treino, caixa com uma loja só — mais
+       `operadorId`, `situacao` (`fechada` = sem conferência, `conferida`, `divergente`; a sessão aberta não é fechamento:
+       422) e `ordenar`), as ordenações (`ORDENACOES_FECHAMENTO_CAIXA`: data, loja e caixa, operador, calculado,
+       digitado e diferença, pelo **valor absoluto**; as que leem o esperado em `…_CEGO`), `LinhaFechamentoCaixa`,
+       `ResumoFechamentoCaixa` e `RespostaFechamentoCaixa` (com `sessoesSemFechamento` e `verEsperado`).
+     - **A extração** (`src/vendas/sessoes-caixa-comum.ts`): o `from` das sessões com o fechamento, a conferência (a
+       soma das formas conferidas) e os usuários (`DE_SESSOES_CAIXA`), as colunas da listagem, o "Somente com diferença"
+       e a `situacaoSessao` saíram do `sessoes-caixa.controller.ts` sem mudar nada: o controller importa as mesmas
+       peças, e os testes da `GET /sessoes-caixa` (`consultas-vendas-caixa.test.ts`) continuam verdes.
+     - **Só as sessões com o fechamento do caixa** (`fechamentos_caixa`), pelo **dia operacional da sessão** (a mesma
+       data da tela 14.9). A aberta e a fechada pela nuvem sem o `caixa.fechado` não têm o que mostrar: contam em
+       `sessoesSemFechamento` (com as mesmas lojas, caixa e operador; sem a situação), para a nota. Colunas: Loja, Caixa,
+       Operador (quem abriu, `sessoes_caixa.operador_id`), Fechado por (`usuario_anterior_id`), Data (dia operacional),
+       Fechado em (`fechamentos_caixa.ocorrido_em`, no fuso da loja na tela e no arquivo), Zera caixa (Sim = fechamento,
+       Não = troca de turno), Valor calculado, Valor digitado, **Diferença** (digitado − calculado, a coluna gerada; a
+       resposta e o arquivo com o sinal, a tela sem ele e com a cor), **Diferença entre formas** (Σ |diferença| das formas
+       do fechamento, só quando passa da do total: −5 no dinheiro e +5 no PIX fecham o total e dão 10) e a conferência do
+       gerente (a situação e o Σ conferido das formas, F3-B9).
+     - **Totais do relatório inteiro:** Σ calculado, Σ digitado, **Σ |diferença| das sessões** (a linha de totais, sob a
+       coluna Diferença), **Σ |diferença| de cada forma de cada sessão** (as formas não se compensam, como na conferência
+       do F3-B9) e o **saldo líquido** Σ diferença (a falta e a sobra se compensam). O saldo e os dois totais de
+       calculado e digitado batem com os `totais` da `GET /sessoes-caixa` das mesmas lojas e período (a sessão sem
+       fechamento soma zero lá).
+     - **Fechamento cego (O3; D154):** o calculado e tudo que o revela exigem, além do relatório, a
+       `fechamentos_caixa.ver` (a mesma de quem vê o esperado na tela de Fechamentos). Sem ela, o **calculado**, a
+       **diferença**, a **diferença entre formas** e o **valor conferido** (com a situação "Conferida", o conferido diria o
+       calculado) saem `null` já do SQL, na linha e nos totais (`calculado`, `diferencaAbsoluta`, `diferencaFormas` e
+       `saldo`), `verEsperado` vem `false`, ordenar pelo calculado ou pela diferença é 403 (no `prepararFechamentoCaixa`,
+       no pedido e na tarefa, e de novo na montagem da consulta), e no arquivo essas quatro colunas saem
+       (`colunasFechamentoCaixa`). Continuam o digitado (o que o operador contou) e a situação da conferência (o estado,
+       sem o número). O Gerente e o Financeiro padrão têm as duas permissões.
+     - **Exportação** (`provedorFechamentoCaixa`, `Relatorio_Fechamento_Caixa`, entidade `fechamentos_caixa`): as mesmas
+       linhas e ordem da tela, a diferença com o sinal (para a conta da planilha somar o saldo), o `contar` próprio e o
+       `preparar` com o escopo das lojas, o caixa, a loja inexistente e a ordenação do fechamento cego.
+     - **Desempenho** (`pnpm --filter api carga:relatorios-vendas`, que agora gera também 2 sessões por dia por loja, com
+       o fechamento, 3 formas e a conferência em metade; 1 ano de uma loja, 730 sessões, PostgreSQL 16 local, pior de 3):
+       primeira página 26 ms, ordenada pela diferença 20 ms (meta do bloco: 1 s com uma loja; 5 s com todas). Sem índice
+       novo.
+     - **Diferenças registradas:** com o Nuvem3, Caixa, Operador, Fechado por, Fechado em, Diferença entre formas e
+       Conferido são novos, e o relatório mostra os totais por forma e o saldo à parte; com a tela de Fechamentos (14.9),
+       o relatório não lista a sessão aberta (só a conta na nota) e soma a diferença sem o sinal na linha de totais (a
+       tela soma com o sinal: é o saldo líquido daqui).
+     Testes: `relatorios-vendas.spec.ts` (os padrões, a situação, as regras comuns, a ordenação e a página) e
+     `relatorio-fechamento-caixa.test.ts`, na massa comum e nos **dados extras do caixa** (`carregarExtrasCaixa` em
+     `massa-relatorios-vendas.ts`, em 14/11, num caixa novo de cada loja pelo push real dos eventos `caixa.aberto` e
+     `caixa.fechado`, com a `novoPonto` da massa: na Loja Centro a falta de 5,00 (500,00 → 495,00), a sobra de 2,00 na
+     troca de turno da "Operadora Caixa" (300,00 → 302,00), o fechamento com −5,00 no dinheiro e +5,00 no PIX
+     (150,00 → 150,00) e a sessão aberta; um fechamento na Loja Bairro e um na loja de treino; e a conferência do gerente
+     pela `POST /sessoes-caixa/:id/conferir`): os totais em texto exato (calculado 950,00, digitado 947,00, Σ |diferença|
+     7,00, Σ por forma 17,00, saldo −3,00, uma sessão sem fechamento), as linhas, a conferida e a divergente com o valor
+     conferido, os totais iguais aos da `GET /sessoes-caixa`, a situação, o dia 10/11 só com a sessão aberta da massa
+     comum, todas as lojas com a de treino fora (e incluída, e só ela, e escolhida), o caixa, o operador (a sessão aberta
+     dele na nota), as ordenações e a página; o fechamento cego (os nulos, o digitado e a situação mantidos, o 403 das
+     duas ordenações); 401, 403 sem o relatório e da loja de fora, 422 da inexistente e do período; o CSV com os mesmos
+     números (a diferença com o sinal, o "Fechado em" na hora da loja), sem as quatro colunas no fechamento cego, 403 sem
+     `relatorios.exportar` e sem o relatório, 422 da loja inexistente; e o "só leitura" (nada gravado além da auditoria
+     `exportar`).
+247. **Sangria/Reforço: as sangrias e os reforços numa lista só** (PR "Relatórios do dia a dia", REL-B5; ERP 16.8;
+     MD 3.12.2; D131, D10; a **REL-Q4 na (A), decidida pelo dono em 02/12/2026** (D149);
+     as escolhas na **D155**, padrão aplicado até a confirmação do dono). Sem migração e sem nada no caixa.
+     `GET /relatorios/sangria-reforco` (`relatorios.sangria_reforco`) em `src/relatorios/sangria-reforco.ts`, sobre as
+     peças comuns da decisão 243 e o `from` das telas Reforços e Sangrias (`movimentos-caixa.controller.ts`, 15.2/15.3).
+     - **shared** (`relatorios-vendas.ts`): `RELATORIO_SANGRIA_REFORCO`, `filtrosSangriaReforcoSchema` e
+       `consultaSangriaReforcoSchema` (os campos comuns — período, lojas, treino, caixa com uma loja só — mais
+       `operadorId`, `tipo` (`todos` padrão, `sangria`, `reforco`), `subtipo` opcional (`SUBTIPOS_SANGRIA_REFORCO`: os
+       quatro de `TIPOS_MOVIMENTO_REFORCO` e `TIPOS_MOVIMENTO_SANGRIA`; fora do tipo escolhido, 422) e `situacao`
+       (`todos` padrão, `ativos`, `cancelados`)), `GRUPO_SUBTIPO_SANGRIA_REFORCO`, `LinhaSangriaReforco`,
+       `ResumoSangriaReforco` e `RespostaSangriaReforco`.
+     - **Os tipos (REL-Q4 ★A):** Sangria = `sangria` + `sangria_fechamento`; Reforço = `reforco` + `abertura` (o fundo
+       de troco); o `estorno_venda` e a `devolucao_troca` ficam fora, em qualquer filtro. A linha traz o `grupo` e o
+       `tipo` (o subtipo).
+     - **A data** é o dia operacional **da sessão** (`sessoes_caixa.dia_operacional`; o movimento não tem o próprio),
+       como nas telas 15.2/15.3: a sangria do fechamento às 02:30 conta no dia em que o caixa abriu. A linha e a sessão
+       com `excluido_em` ficam fora (defensiva: hoje nenhum caminho apaga).
+     - **Colunas:** Tipo, Operador (`movimentos_caixa.operador_id`), Quem retira/entregou (`coalesce` do usuário e de
+       `quem_retira_nome`), Loja, Observação, Inf. adicionais, Caixa, Data/Hora (`ocorrido_em`, no fuso da loja na tela
+       e no arquivo), Cancelado, Data do cancelamento e Valor (sempre positivo; o grupo diz se entrou ou saiu), mais o dia
+       operacional e o motivo do cancelamento. Ordem fixa: dia operacional, hora e id (a estável do cursor); sem
+       `ordenar`.
+     - **Os quadros** (`resumo`, numa ida só com o total da lista): Sangrias e Reforços **não cancelados** e os
+       Cancelados dos dois, quantidade e Σ valor em `numeric` (texto, 2 casas), com todos os filtros **menos a
+       situação** (escolher "Somente cancelados" muda a lista e o `total`, não os quadros). Os dois primeiros batem com
+       os `totais` das `GET /movimentos-caixa/sangrias|reforcos` das mesmas lojas e período. Sem linha de totais (somar
+       sangria com reforço não diz nada).
+     - **Exportação** (`provedorSangriaReforco`, `Relatorio_Sangria_Reforco`, entidade `movimentos_caixa`, localização
+       "Relatórios › Sangria/Reforço"): as mesmas linhas e ordem da tela (com a situação), a coluna Sangria/Reforço (para
+       a planilha somar cada grupo), o Tipo pelo `ROTULOS_TIPO_MOVIMENTO_CAIXA`, o `contar` próprio e o `preparar` com o
+       escopo das lojas, o caixa e a loja inexistente. Sem coluna de custo ou lucro.
+     - **Desempenho** (`pnpm --filter api carga:relatorios-vendas`, que agora gera também os movimentos de cada sessão:
+       o fundo de troco, um reforço, duas sangrias com a segunda cancelada em 1 de cada 10 sessões e a sangria do
+       fechamento; 1 ano de uma loja, 3.285 movimentos, PostgreSQL 16 local, pior de 3): primeira página 17 ms, última
+       página 18 ms, só os cancelados 15 ms (meta do bloco: 1 s com uma loja; 5 s com todas). Sem índice novo (a junção
+       pela sessão usa o `ix_sessoes_caixa_loja_dia` e o `ix_movimentos_caixa_sessao_caixa_id`).
+     - **Diferenças registradas** com o Nuvem3: a paginação 20/25/35/50 (sem 100/200/500/Todos; a lista inteira sai no
+       Excel), o Operador, o Subtipo, a Situação (o "Somente cancelados" vira uma das três) e o link Abrir novos, e o
+       fundo de troco e a sangria do fechamento dentro dos grupos (REL-Q4).
+     Testes: `relatorios-vendas.spec.ts` (os padrões, a REL-Q4, o subtipo dentro do tipo, as regras comuns e a página) e
+     `relatorio-sangria-reforco.test.ts`, na massa comum e nos **dados extras dos movimentos** (`carregarExtrasMovimentos`
+     em `massa-relatorios-vendas.ts`, em 15/11, num caixa novo de cada loja pelo push real dos eventos `caixa.aberto` com
+     o fundo de troco, `caixa.reforco`, `caixa.sangria`, `caixa.movimento_cancelado`, a venda cancelada com o dinheiro
+     devolvido (o `estorno_venda`) e o `caixa.fechado` com a sangria do fechamento às 02:30 de 16/11; mais uma sangria na
+     Loja Bairro e um reforço na loja de treino): os quadros da Loja Centro em texto exato (Sangrias 3 / 350,00,
+     Reforços 2 / 170,00, Cancelados 1 / 30,00), iguais com a situação `cancelados` (que lista só a de 30,00) e
+     `ativos`; o estorno fora; as linhas (quem retira pelo usuário e pelo nome, o malote, o cancelamento com a data e o
+     motivo, a do fechamento no dia da sessão); os totais iguais aos das `GET /movimentos-caixa/sangrias|reforcos`; o
+     fundo de troco da massa comum em 10/11; o período vazio; o tipo e o subtipo (e o 422 fora do tipo); todas as lojas
+     com a de treino fora (e incluída, e só ela, e escolhida); o caixa e o operador; a página; 401, 403 sem o relatório e
+     da loja de fora, 422 da inexistente e do período; o CSV com os mesmos números (as horas na hora da loja, o dia
+     operacional, a situação), só as lojas permitidas, 403 sem `relatorios.exportar` e sem o relatório, 422 da loja
+     inexistente; e o "só leitura" (nada gravado além da auditoria `exportar`).
+248. **Vendas por forma de pagamento, com a taxa estimada** (PR "Relatórios do dia a dia", REL-B6; ERP 16.16; D131,
+     D10; as escolhas na **D156**, padrão aplicado até a confirmação do dono). Sem migração, sem dependência nova e sem
+     nada no caixa. `GET /relatorios/vendas-forma-pagamento` (`relatorios.vendas_forma_pagamento`) em
+     `src/relatorios/vendas-forma-pagamento.ts`, sobre as peças comuns da decisão 243.
+     - **shared** (`relatorios-vendas.ts`): `RELATORIO_VENDAS_FORMA_PAGAMENTO`, `filtrosVendasFormaPagamentoSchema` (os
+       comuns, `filtrosVendasComunsSchema`: período até 366 dias, lojas, treino, caixa com uma loja só; sem página),
+       `LinhaVendaFormaPagamento`, `TotalVendasFormaPagamento` e `RespostaVendasFormaPagamento` (`itens` e
+       `totalGeral`).
+     - **O que conta:** `pagamentos_venda pv join vendas v` com `VENDA_CONTA` e `PAGAMENTO_CONTA` (o aprovado): o
+       estornado pelo cancelamento sai com a venda, e o **cancelado ou pendente de uma venda finalizada** também. Esse
+       caso existe: o push confere só "aprovados = total" (`sync/handlers/vendas.ts`, os aprovados pelo `status ??
+       'aprovado'`) e aceita a venda com a tentativa recusada antes (o PIX cancelado e o dinheiro aprovado); o teste
+       grava uma pelo push real, então o `PAGAMENTO_CONTA` não é só defensivo.
+     - **As contas** (em `numeric`, `round(…, 2)::text`): **Total** = Σ `pv.valor` (já sem o troco: o "troco abatido do
+       dinheiro" da 16.16; com a parte `valor_taxa_servico`); **Quantidade** = vendas **distintas** com a forma (a paga
+       em duas formas conta nas duas); **Ticket médio** = Total ÷ Quantidade; **% do total geral** = Total ÷ Σ das formas
+       × 100 (`sum(…) over ()`), com 2 casas: as linhas podem somar 100,00 ± centavos de arredondamento, e a linha de
+       Total geral mostra 100,00; **Taxa estimada** = Σ `round(pv.valor × pv.taxa_pct ÷ 100, 2)`, arredondada
+       **pagamento a pagamento** (como a maquininha cobra cada transação; 2 × 1,00 a 2,5% = 0,06, não 0,05) pelo
+       percentual **gravado** no pagamento (o snapshot da forma na venda, não o de hoje); **Líquido estimado** = Total −
+       Taxa.
+     - **Total geral** (`totalGeral`, numa segunda ida): Σ das formas, que pela conferência do push é o Σ
+       `vendas.total` das vendas que contam (com a taxa de serviço e a de entrega, quando houver), igual ao Total do
+       Vendas geral; a quantidade é de vendas distintas do período (a paga em duas formas conta uma vez) e o ticket é
+       sobre ela; o percentual é `'100.00'` com algum valor e nulo no período sem vendas (o ticket também).
+     - **O rótulo** é a descrição **atual** da forma (`formas_pagamento.descricao`, por `left join`; a forma renomeada
+       depois da venda aparece com o nome novo, e a excluída logicamente mantém o nome); o `descricao_forma` gravado no
+       pagamento só vale sem a forma (defensiva: a FK `fk_pagamentos_venda_forma_pagamento_id` impede hoje). A linha
+       traz também o `tipoForma`.
+     - **Ordem e página:** do maior Total para o menor, a descrição sem acento e o id no desempate (a ordem do gráfico,
+       da tela e do arquivo); sem paginação (as formas são poucas: a resposta vem inteira).
+     - **Exportação** (`provedorVendasFormaPagamento`, `Relatorio_Vendas_Forma_Pagamento`, entidade `pagamentos_venda`,
+       localização "Relatórios › Vendas por forma de pagamento"): as formas na ordem da tela (Forma de pagamento,
+       Quantidade de vendas, Total, % do total geral, Ticket médio, Taxa estimada, Líquido estimado), o `preparar` com o
+       escopo das lojas, o caixa e a loja inexistente; **sem a linha de Total geral**, como os outros relatórios (a
+       planilha soma). Sem coluna de custo ou lucro (a taxa estimada não é lucro: não exige `vendas.ver_lucro`).
+     - **Desempenho** (`pnpm --filter api carga:relatorios-vendas`, que agora grava a taxa de 1,99% nos pagamentos do
+       débito; 1 ano de uma loja, 182.500 pagamentos, PostgreSQL 16 local, pior de 3): **380 ms** (meta do bloco: 1 s com
+       uma loja; 5 s com todas). Sem índice novo (o `count(distinct venda)` por forma e o Total geral em duas idas; o
+       levantamento do plano mediu ~80 ms só para a soma por forma).
+     - **Diferenças registradas** com o Nuvem3: Quantidade, Ticket médio, Taxa estimada e Líquido estimado novos (a
+       16.16 já os marcava "Novo"); as Lojas em multisseleção e a loja de treino fora por padrão.
+     Testes: `relatorios-vendas.spec.ts` (a constante do relatório, os filtros comuns sem página e as regras) e
+     `relatorio-vendas-forma-pagamento.test.ts`, na massa comum, nos dados extras de 12/11 (`carregarExtrasVendas`: a
+     venda paga em duas formas) e nos **dados extras das formas** (`carregarExtrasFormas` em
+     `massa-relatorios-vendas.ts`, em 16/11 na Loja Centro, pelo push real: o fardo com o PIX **cancelado** e o dinheiro
+     aprovado, e duas latas de 1,00 no débito a 2,5%; o `PagamentoMassa` ganhou o `status`): a Loja Centro em 10/11 em
+     texto exato (PIX 50,00 / 58,14%, Dinheiro 20,00 em 2 vendas / ticket 10,00 / 23,26%, Débito 16,00 / 18,60% / taxa
+     0,32 / líquido 15,68; Total geral 86,00, 4 vendas, ticket 21,50; as porcentagens somam 100,00); o troco da V1 e o
+     estorno da V4 fora; o Total geral igual ao do Vendas geral e cada forma igual ao agrupado por forma dele (10/11,
+     12/11 e 16/11); a venda em duas formas nas duas e uma vez no Total geral; o PIX não aprovado fora e a taxa
+     pagamento a pagamento; o período vazio; a V5 das 02:30 em 10/11; todas as lojas com a de treino fora (e incluída,
+     e só ela, e escolhida); o caixa (e o 422 sem uma loja); 401, 403 sem o relatório e da loja de fora, 422 da
+     inexistente e do período; sem loja, só as permitidas; o CSV com os mesmos números, só as lojas permitidas, 403 sem
+     `relatorios.exportar` e sem o relatório, 422 da loja inexistente; o "só leitura"; e a forma renomeada pelo
+     `PUT /formas-pagamento/:id` depois da venda, com o nome novo na tela e no arquivo.
+249. **Evolução de vendas, Ano 1 × Ano 2** (PR "Relatórios do dia a dia", REL-B7; ERP 16.10; D131, D10; as escolhas na
+     **D157**, padrão aplicado até a confirmação do dono). Sem migração, sem dependência nova e sem nada no caixa.
+     `GET /relatorios/evolucao-vendas` (`relatorios.evolucao_vendas`) em `src/relatorios/evolucao-vendas.ts`, sobre as
+     peças comuns da decisão 243.
+     - **shared** (`relatorios-vendas.ts`): `RELATORIO_EVOLUCAO_VENDAS`, `TIPOS_EVOLUCAO_VENDAS` (`dia`, `semana`, `mes`,
+       `hora`), `filtrosEvolucaoVendasSchema` (`ano1` e `ano2` obrigatórios entre 2000 e 2100; `mes` 1–12, vazio = "Ano
+       inteiro"; `tipo`, `dia` de padrão; as lojas, a loja de treino e o caixa com uma loja só, pelo
+       `regraCaixaComUmaLoja` agora exportado do `regrasFiltrosVendas`; sem o período comum, que aqui são os anos e o mês;
+       sem página), `MESES_CURTOS`, `DIAS_SEMANA_CURTOS`, a regra pura **`periodosEvolucao(f, corte)`** (as linhas, na
+       ordem, com o pedaço de cada ano) e `LinhaEvolucaoVendas`, `TotaisEvolucaoVendas` e `RespostaEvolucaoVendas`
+       (`itens`, `totais` e `horaCorte`).
+     - **As linhas** (`periodosEvolucao`): **dia** com mês = os dias 1 até o maior dos dois anos; **dia** no ano inteiro =
+       os 366 `dd/mm` de 01/01 a 31/12 (o 29/02 é uma linha própria); **semana** = a semana **ISO inteira** (segunda a
+       domingo): no ano inteiro, as do **ano ISO** de cada ano, a linha é o número (as do começo de janeiro que caem na
+       última semana do ano anterior ficam com ele, e as do fim de dezembro na semana 1 do seguinte também; o total
+       pode diferir do ano civil, e a nota avisa); com mês, **todas** as semanas que **tocam** o mês pelo calendário,
+       inteiras, e **nenhum dia do mês fica fora** (as das pontas trazem os dias do mês vizinho; o total pode passar do
+       total do mês, nunca ficar abaixo): a semana do ano ISO vizinho entra na ponta, na linha `00` em janeiro (a do
+       01/01 que é a 52 ou 53 do ano anterior) e na `53` em dezembro (a do 31/12 que é a semana 1 do seguinte; o ano
+       que a tem não tem a 53, porque a 53 sempre contém o 31/12), e o rótulo é o número ISO de cada ano ("01/53" em
+       dezembro de 2025 × 2026: o Réveillon de um contra o do outro); **mês** = os 12, ou o escolhido; **hora** = as 24
+       horas a partir da hora de corte em vigor (`horaDeCorte`: a da loja com uma loja, a da empresa com nenhuma ou
+       várias), cada uma com o período inteiro (o mês ou o ano). A resposta devolve essa hora de corte na `horaCorte`
+       em **todos** os tipos (só por hora ela muda as linhas). Cada
+       linha leva o intervalo de dias operacionais de cada ano; o ano em que a linha **não existe** (o 29/02 do ano não
+       bissexto, o dia 31 de um mês de 30, a semana 53 do ano de 52, a semana que não toca o mês naquele ano) fica
+       **nulo** (o "—" da tela), e o pedaço sem venda é `'0.00'`. Por dia, o dia da semana de cada ano (1 = segunda … 7
+       = domingo) vai junto. A tabela e o gráfico mostram o período todo, mesmo sem venda (o gráfico precisa da série
+       contínua).
+     - **A consulta** (`sqlEvolucaoVendas`, a mesma da tela e da exportação): as linhas entram como **um parâmetro
+       JSON** (`jsonb_to_recordset`, nada de SQL montado com texto); as vendas que contam (`VENDA_CONTA`, as lojas e o
+       caixa) são somadas uma vez por dia operacional (e pela hora local, no tipo hora) no intervalo de cada ano (o
+       `between` do dia operacional, com o índice), numa CTE `materialized`, e cada linha soma os dias do seu pedaço.
+       **Por hora**, a hora é a local de `finalizada_em` no fuso de **cada** loja (`lojas.fuso_horario`; a mesma
+       expressão do agrupado por Hora do Vendas geral), e o período continua pelo dia operacional: a V5 das 02:30 de
+       11/11 conta em 10/11 e cai na linha das 02h, depois da 23h.
+     - **As contas** (em `numeric`, `round(…, 2)::text`): o total = Σ `vendas.total`; **Variação %** = (Ano 2 − Ano 1) ÷
+       Ano 1 × 100, nula com o Ano 1 zero ou um dos lados nulo (a regra do `variacaoPct` do shared); **totais** = Σ das
+       linhas de cada ano (cada venda cai numa linha só, então é o total do período) e a variação deles, numa segunda
+       ida sobre a mesma consulta.
+     - **Exportação** (`provedorEvolucaoVendas`, `Relatorio_Evolucao_Vendas`, entidade `vendas`, localização "Relatórios ›
+       Evolução de vendas"): as linhas na ordem da tela, com o cabeçalho do período pelo tipo (Dia, Semana, Mês, Hora),
+       o **Dia da semana** só por dia ("seg / ter", "—" no dia que não existe), `Total <ano 1>`, `Total <ano 2>` e
+       Variação %; o nulo sai vazio; sem a linha de totais (a planilha soma). O `preparar` confere o escopo das lojas, o
+       caixa e a loja inexistente e lê a hora de corte de novo na tarefa. Sem coluna de custo ou lucro.
+     - **Desempenho** (`pnpm --filter api carga:relatorios-vendas --dias=730`, 2 anos de uma loja, 365.000 vendas,
+       PostgreSQL 16 local, pior de 3): por hora **407 ms**, por dia (366 linhas) **208 ms** (meta do bloco: 1 s com uma
+       loja; 5 s com todas). Sem índice novo. A carga ganhou o `PERIODO` (os outros relatórios medem os últimos 366 dias
+       mesmo com `--dias=730`, pelo limite da API).
+     - **Revisão do desempenho com 3 lojas no banco** (`carga:relatorios-vendas --lojas=3`, antes do PR): por hora,
+       1 ano de uma loja levava 1.691 ms. Dois motivos:
+       - o PostgreSQL ligava o JIT, porque o custo estimado das somas por linha passava do limite, e gastava 1,1 s
+         compilando para 0,2 s de consulta;
+       - os totais vinham de uma segunda consulta igual à das linhas.
+
+       A correção:
+       - a tela lê numa transação só de leitura com `set local jit = off`, como o Estoque Atual (decisão 178), e o
+         provedor da exportação ganhou `semJit: true`;
+       - os totais (a Σ das linhas já arredondadas e a variação) saem na mesma consulta, como colunas de janela
+         (`soma_ano1`, `soma_ano2`, `variacao_total`);
+       - a `t` ficou materializada, então a soma de cada linha não se refaz em cada coluna que a lê.
+
+       Os números não mudam: os testes de integração conferem os mesmos totais. Pior de 3, com 3 lojas no banco:
+       - por hora: 219 ms com uma loja e 611 ms com as 3;
+       - por dia: 112 ms e 132 ms.
+     - **Diferenças registradas** com o Nuvem3: a Variação % nova (a 16.10 já a marcava "Novo"); o gráfico em SVG próprio
+       no lugar do Highcharts; as Lojas em multisseleção e a loja de treino fora por padrão; o dia da semana dos dois
+       anos; a semana ISO.
+     Testes: `relatorios-vendas.spec.ts` (os filtros e as recusas; as linhas de cada tipo: o dia da semana de cada ano,
+     o 29/02 com o mês e no ano inteiro, as semanas ISO de 2025 × 2026 com a 53 só em 2026, as que tocam novembro, as
+     pontas de dezembro de 2025 × 2026 ("01/53") e de janeiro de 2026 × 2027 (a linha 00) e de 2027 × 2028 ("53/52"),
+     cada dia de cada mês de 2020 a 2030 numa semana só, os meses, as horas a partir do corte de 05:00 e de 06:00 e o corte inválido) e
+     `relatorio-evolucao-vendas.test.ts`, na massa comum, nos dados extras das formas de 16/11/2026
+     (`carregarExtrasFormas`) e nos **dados extras da Evolução** (`carregarExtrasEvolucao` em
+     `massa-relatorios-vendas.ts`, pelo push real na Loja Centro: 70,00 em 10/11/2025 e 5,00 em 29/02/2024; na Loja
+     Bairro, 40,00 em 31/12/2025; o push grava a auditoria da venda no mês de `finalizada_em`, e o teste cria antes as
+     três partições mensais antigas da
+     `auditoria`, como a tarefa `db:particoes`): a linha 10 de novembro com **70,00 × 86,00** e variação **22,86** (o
+     dia da semana seg / ter), o Ano 1 zero com a variação nula, os totais 70,00 × 148,00 (111,43) iguais aos cards do
+     Vendas geral de cada novembro; o ano inteiro de 2024 × 2025 com as 366 linhas e o 29/02 nulo no Ano 2; por hora, a
+     ordem a partir das 05h, a V5 na linha das 02h depois da 23h, a de 14h com −85,71, o corte de 06:00 da Loja Centro (e
+     o da empresa com duas lojas, e a `horaCorte` de 06:00 também por dia, semana e mês) e a hora da Loja Bairro em
+     Manaus; por semana, as semanas 44 a 49 com a 46 de 70,00 × 86,00 e a 49 nula em 2025, e dezembro de 2025 × 2026 na
+     Loja Bairro com o 31/12/2025 na linha "01/53" (40,00, o total do mês); por mês, novembro com tudo; todas as lojas com a de treino fora (e incluída, e só ela, e
+     escolhida); o caixa (e o 422 sem uma loja); 401, 403 sem o relatório e da loja de fora, 422 da inexistente, do ano
+     fora, sem ano, do mês e do tipo; sem loja, só as permitidas; o CSV por dia (com o dia da semana), por hora e com o
+     29/02 vazio, só as lojas permitidas, 403 sem `relatorios.exportar` e sem o relatório, 422 da loja inexistente e do
+     ano; e o "só leitura".
+250. **Produtos x Clientes** (PR "Relatórios do dia a dia", REL-B8; ERP 16.11; D131, D10; a REL-Q5 e a REL-Q1 na
+     (A) do dono (02/12/2026), D150 e D146; as escolhas na **D158**, padrão aplicado até a
+     confirmação do dono). Sem migração, sem dependência nova e sem nada no caixa. `GET /relatorios/produtos-clientes`
+     (`relatorios.produtos_clientes`, a permissão que já existia no catálogo) em `src/relatorios/produtos-clientes.ts`,
+     sobre as peças comuns da decisão 243.
+     - **shared** (`relatorios-vendas.ts`): `RELATORIO_PRODUTOS_CLIENTES`, `filtrosProdutosClientesSchema` (o período,
+       as lojas, a loja de treino e o caixa comuns, com as regras do `regrasFiltrosVendas`; `clienteId` e `produtoId`
+       opcionais), `consultaProdutosClientesSchema` (mais a página), `LinhaProdutoCliente`, `ResumoProdutosClientes`
+       (clientes, vendas e Σ valor) e `RespostaProdutosClientes` (`itens`, `total` de linhas, a página, o `resumo` e as
+       `referencias` do cliente e do produto filtrados, só com o código e o nome).
+     - **Quais vendas entram (REL-Q5 (A), decidida pelo dono em 02/12/2026, D150):** as que contam (`VENDA_CONTA`) **com
+       `cliente_id`**; a venda só com o CPF ou o nome digitado na nota (`cpf_cnpj_nota`, `nome_nota`, sem cadastro) fica
+       fora. O cliente é o `cliente_id` **gravado**, que o push já trocou pelo definitivo pelos `pessoas_aliases` (MD
+       3.5.2): o cadastro rápido do caixa mesclado aparece como o cliente em que foi mesclado, e filtrar pelo id do
+       alias não acha nada (o filtro é pelo definitivo). O cliente excluído depois continua nas vendas dele.
+     - **Uma linha por item que conta** (`ITEM_CONTA`): Cliente (código e nome do cadastro), Loja, o dia operacional,
+       `finalizada_em` (a tela e o arquivo no fuso da loja), Produto (código e nome do **cadastro**, os do filtro), a
+       unidade **gravada no item** (a da venda), o combo ao lado no componente (`kit_descricao` gravado, só quando há
+       `kit_produto_id`; REL-Q1 ★A), Quantidade (3 casas), **Valor** = `valor_liquido` (2 casas: o desconto do item, o
+       da promoção e o rateio do desconto e do acréscimo da venda) e a venda (`vendaId`, `numeroExibicao`). O filtro
+       Produto com um combo casa `i.produto_id = X or i.kit_produto_id = X` (os componentes vendidos por ele).
+     - **Sem CPF/CNPJ:** a consulta não lê o documento; do cliente saem só o id, o código e o nome, na resposta, nas
+       `referencias` e no arquivo (o teste confere as chaves da linha e procura o CPF de teste na resposta e no CSV).
+     - **A ordem** (estável para a página): o nome do cliente sem acento nem caixa e o código, a venda mais recente
+       primeiro (o dia operacional, `finalizada_em` e o id, decrescentes) e o item na sequência. **Desempenho:** a
+       primeira versão ordenava as linhas por `lower(fn_unaccent(c.nome))` e levava **1,4 s** na última página de 1 ano
+       de uma loja (36.500 vendas com cliente, 182.500 itens); a consulta agora lê os itens que contam uma vez numa CTE
+       `materialized` (`b`, só as colunas da ordem e dos totais), calcula a **posição de cada cliente** (`k`, o
+       `row_number` pelo nome e pelo código, só dos clientes de `b`: o `fn_unaccent` roda uma vez por cliente) e ordena
+       pela posição, pelas datas e pela sequência; os detalhes (venda, loja, cliente, produto) entram só nas linhas da
+       página. A página, o total de linhas e os totais (`count(distinct)` de clientes e de vendas e Σ valor) saem numa
+       ida só (`sqlPagina`, o `r` com o `left join lateral` da página, como nos Produtos vendidos). `carga:relatorios-vendas`
+       (1 ano de uma loja, PostgreSQL 16 local, pior de 3): 1ª página **283 ms**, última página **310 ms**, um cliente
+       **12 ms** (meta do bloco: 1 s com uma loja; 5 s com todas). Sem índice novo (o `ix_vendas_cliente_id` já existe).
+       A massa de carga ganhou 500 clientes inventados e um deles em 1 de cada 5 vendas (o agrupado por Cliente do
+       Vendas geral passou a ter grupos de verdade: 268 ms).
+     - **Os totais** do relatório inteiro: quantos clientes e quantas vendas distintos e Σ valor; sem total de
+       quantidade (UN × KG).
+     - **Escopo:** `prepararProdutosClientes` (no pedido e de novo na tarefa) confere as lojas permitidas (403), o caixa
+       com uma loja só (422) e a loja inexistente (422); a consulta põe o `condicoesLojas` (a de treino fora por padrão).
+     - **Exportação** (`provedorProdutosClientes`, `Relatorio_Produtos_Clientes`, entidade `itens_venda`, localização
+       "Relatórios › Produtos x Clientes"): Código do cliente, Cliente, Loja, Dia operacional, Data/Hora (na hora da
+       loja), Venda, Código do produto, Produto, Combo, Unidade, Quantidade e Valor, na ordem da tela, sem a linha de
+       totais e **sem documento**. Sem coluna de custo ou lucro.
+     - **Diferenças registradas** com o Nuvem3: a Quantidade e o Produto (filtro) já eram "Novo" na 16.11; a Loja, o
+       Caixa (só com uma loja) e o combo ao lado são novos; as Lojas em multisseleção e a loja de treino fora por padrão;
+       a venda só com o CPF da nota fora (REL-Q5).
+     Testes: `relatorios-vendas.spec.ts` (os filtros vazios, os uuids, as regras comuns e a página) e
+     `relatorio-produtos-clientes.test.ts`, na massa comum, nos dados extras de 12/11 (o combo, `carregarExtrasVendas`) e
+     nos **dados extras dos clientes** de 17/11/2026 (`carregarExtrasClientes` em `massa-relatorios-vendas.ts`, pelo push
+     real: a cliente "Ana Cliente Rel", o combo vendido para o Cliente Teste, a venda só com o CPF de teste e o nome na
+     nota, a do cadastro rápido mesclado — o `pessoas_aliases` gravado à parte, como a mescla faria —, a cancelada, a da
+     madrugada de 18/11, a da Loja Bairro e a da loja de treino): as **2 linhas** de 10/11 (a Lata da V3, 3 un, 16,00, e o
+     Fardo da V2, 1, 50,00; a V1 e a V5 sem cliente fora); as 5 linhas de 17/11 na ordem (a Ana pela venda da madrugada
+     primeiro, o mesclado como o Cliente Teste, o combo com o nome ao lado) e os totais (2 clientes, 4 vendas, 38,00); o
+     filtro de cliente (e o do alias vazio), o de produto e o do combo (só os componentes; o combo de 12/11, sem cliente,
+     fora); todas as lojas com a de treino fora (e incluída, e só ela, e escolhida); o caixa (e o 422 sem uma loja); a
+     página; nenhum campo de documento; 401, 403 sem o relatório e da loja de fora, 422 da inexistente, do período e do
+     cliente inválido; sem loja, só as permitidas; o CSV com os mesmos números, sem o CPF, só as lojas permitidas, 403
+     sem `relatorios.exportar` e sem o relatório, 422 da loja inexistente; e o "só leitura".
+
+251. **A tela de Auditoria e a exportação dela** (PR "Relatórios do dia a dia", REL-B9; ERP 17.3; MD 3.1.7; D131, D10;
+     as escolhas na **D159**, padrão aplicado até a confirmação do dono). Sem migração, sem dependência nova e sem nada no
+     caixa. A `GET /auditoria` (decisão 15, `auditoria.ver`) passa a ler pela consulta de `src/auditoria/exportacao.ts`,
+     a mesma da exportação; o `Historico` dos formulários continua com a mesma chamada (`entidade`, `registro_id`,
+     `tamanho`) e a mesma resposta, com campos a mais.
+     - **shared** (`auditoria.ts`, novo): `filtroAuditoriaSchema`/`consultaAuditoriaSchema` (os filtros que a rota já
+       aceitava, com os nomes **snake_case** de sempre, agora no shared, mais `registro_codigo`), `LinhaAuditoria` (as
+       colunas de `auditoria` mais `autorizadoPorNome`, `lojaCodigo` e `lojaNome`), `RespostaAuditoria`,
+       `RELATORIO_AUDITORIA = 'auditoria'`, `PERIODO_MAXIMO_DIAS_AUDITORIA = 92`, `FUSO_AUDITORIA`, os rótulos da ação,
+       da origem e da entidade (`ROTULOS_*_AUDITORIA`, os mesmos na tela e no Excel; o valor fora da lista aparece como
+       foi gravado) e a regra pura `diferencaCampos(antes, depois, {iguais})` da gaveta do ERP (objetos achatados por
+       caminho, listas comparadas inteiras pelo JSON canônico, `"***"` como está e igual dos dois lados; incluído,
+       alterado, removido e, com `iguais`, igual).
+     - **Liberado por:** `left join usuarios` pelo `autorizado_por_id` (o nome; nulo sem liberação ou sem o usuário). A
+       **loja** da linha vem por `left join lojas` (código e nome).
+     - **Registro pelo código** (`registro_codigo` + `entidade`): o mapa fechado `CODIGO_POR_ENTIDADE` — o `codigo`
+       interno de `produtos`, `pessoas` e `usuarios` (o excluído incluído: a auditoria do registro apagado também vale) e
+       o número da venda como o caixa mostra (`L01-C02-000123`, sem distinguir maiúsculas: lido pela loja, o caixa e o
+       número, no índice `uq_vendas_numero`; fora desse formato, o `numero_exibicao` gravado). **Diferença com o
+       plano:** a venda não pede a loja, porque o número mostrado já traz o código da loja e o do caixa (MD 3.11.1). O
+       código vira a lista
+       de ids no `prepararAuditoria` (o código do usuário excluído pode se repetir); o que não existe dá a lista vazia, não
+       erro. Entidade fora do mapa, código que não é número (fora da venda), o código sem a entidade ou junto do
+       `registro_id`: 422 (no shared e, de novo, na API).
+     - **As duas entidades da venda:** o caixa grava a própria trilha da venda com `entidade = 'venda'`, no singular
+       (venda suspensa e recuperada, cascos descontados, desconto no total, cancelada no caixa), ao lado das linhas
+       `vendas` (a da API e as do cancelamento, da liberação, do tipo de preço e do acréscimo do caixa), sempre com o
+       `registro_id` = o id da venda; o `auditoria.registros` grava a entidade como veio, e o caixa instalado continua
+       assim. Por isso `venda` também aceita o número (`ENTIDADES_CODIGO_AUDITORIA`, o mesmo `CODIGO_POR_ENTIDADE`) e,
+       **com o registro** (o id ou o número), `vendas` e `venda` valem uma pela outra (`entidade in ('vendas','venda')`,
+       `entidadesDoRegistroAuditoria` do shared): a busca pelo número, em Vendas ou em Venda (caixa), e o `Historico` da
+       venda no ERP trazem a trilha inteira. Sem o registro, a Entidade continua exata (as duas são opções da tela).
+     - **Período:** máximo de **92 dias** contando as pontas (422 "O período vai até 92 dias"; `erroPeriodoAuditoria`):
+       com as duas pontas, no shared; só com o início, até hoje (o `prepararAuditoria` passa o dia de hoje). O fim antes
+       do início: 422. Continua o padrão "hoje" sem `de` e sem registro, e o registro (`registro_id` ou o código)
+       dispensa o período (o histórico inteiro). O fuso das datas sem hora e do "hoje" continua o de Brasília
+       (`FUSO_AUDITORIA`; uma empresa trabalha num fuso só). **Correção de passagem:** a data final sem hora (`ate`)
+       montava `$1::date + 1::timestamp` e dava erro 500; agora `(dia + 1)::timestamp`, com teste.
+     - **Escopo na SQL** (a tela e o arquivo pela mesma `condicoesAuditoria`): as linhas das lojas permitidas mais as
+       sem loja; as de usuário, login e sessão só com o usuário da linha visível (`usuarioDaLinhaVisivel`, decisões 92 e
+       207, movida para o `exportacao.ts`, de onde se importa); `loja_id` fora das permitidas 403 e
+       inexistente 422 (no `prepararAuditoria`, no pedido e de novo na tarefa). O `antes`/`depois` sai só na tela, pelo
+       `redigirParaVisao` de sempre (salário, custo e o ST retido, linhas de outras lojas).
+     - **Exportação** (`provedorAuditoria`, `GET /relatorios/auditoria/exportar`, `Relatorio_Auditoria`, entidade
+       `auditoria`, localização "Relatórios › Auditoria"; o acesso padrão `relatorios.exportar` + `auditoria.ver`):
+       Data/hora (na hora de Brasília), Usuário, Liberado por, Origem, Localização, Loja, Entidade, Registro (o id),
+       Ação, Descrição e IP, na ordem da tela (da mais recente para a mais antiga, com o id para a ordem estável).
+       **Sem o `antes`/`depois`**: é neles que a redação age, e uma planilha passa de mão em mão; a descrição sai como na
+       tela.
+     Testes: `auditoria.spec.ts` (a `diferencaCampos` com campo alterado, incluído, removido, aninhado, lista e
+     mascarado, a criação e a exclusão; o período de 92 e de 93 dias, sem o fim, o instante no fuso; o registro pelo
+     código, com a venda pelas duas entidades; os rótulos de toda ação do catálogo; toda entidade que o caixa grava,
+     lida do código do PDV, com rótulo) e `auditoria-tela.test.ts` (o "Liberado por" com o nome e a loja; com lojas
+     restritas, a linha da outra loja e a do usuário Master fora e a sem loja dentro, na tela **e no CSV**, com o status
+     200 e o administrador vendo a mesma linha no arquivo; o código do produto resolvido para o id, o inexistente vazio;
+     a venda `L01-C02-000123` achada pelo número (em minúsculas também, com uma isca de loja e caixa trocados), em
+     Vendas e em Venda (caixa), com a linha `vendas` e a `venda` do caixa, pelo id também, e no CSV; o número de outra
+     venda e os fora do formato vazios, sem erro; a entidade fora do mapa e o código
+     inválido 422; 92 dias 200, 93 dias 422, só o início longo 422, o fim antes do início 422, o registro sem período;
+     sem `produtos.ver_custo` o custo redigido no `antes`/`depois` da tela e fora do arquivo, sem colunas de antes/depois;
+     403 sem `relatorios.exportar`, sem `auditoria.ver` e com a loja de fora; a auditoria `exportar` gravada; e o
+     `Historico` com a mesma chamada). As suítes da `GET /auditoria` de antes (`autorizacao.test.ts`,
+     `revisao-acesso.test.ts`) continuam verdes sem mudança.
+
+252. **Curva ABC** (PR "Relatórios do dia a dia", REL-B10; ERP 16.17, nova; D131, D10-2; a REL-Q1 na recomendada, até a
+     resposta do dono, que vira a D146; as escolhas na **D160**, padrão aplicado até a confirmação do dono). Sem migração,
+     sem dependência nova e sem nada no caixa. `GET /relatorios/curva-abc` em `src/relatorios/curva-abc.ts`, sobre as
+     peças comuns da decisão 243 e a agregação por produto dos Produtos vendidos (decisão 245).
+     - **Permissão própria** `relatorios.curva_abc` ("Relatório: Curva ABC", no grupo Relatórios do catálogo, módulo
+       `erp`): o Administrador (tudo) e o Gerente (o prefixo `relatorios.`) a recebem pelo catálogo e pelo seed
+       idempotente do pós-migração (`carregarReferencias` grava a linha em `permissoes`; `aplicarSeedEmpresa` acrescenta
+       aos perfis de sistema e incrementa a `permissoes_versao` de quem os usa; decisão 10), **sem migração**; o
+       Financeiro e os cargos personalizados ficam sem ela (o dono a liga quando quiser, como fez com o Estoque Atual).
+       **Diferença com o plano:** a linha **não desce ao caixa**: o fluxo `acesso` do pull só leva as permissões
+       `pdv.%` (`sync/fluxos.ts`, `permissoes` com `modulo = 'pdv'`, `perfis_permissoes` e `usuarios_permissoes` com
+       `pdv.%`), então o PDV 0.13.0/0.14.0 nem a vê; o teste confere que o pull continua 200 e sem ela.
+     - **shared:** `curva-abc.ts` (novo) com a regra pura `classificarCurvaAbc(itens, {corteA, corteB})` em decimal
+       (`CLASSES_CURVA_ABC`, `CORTES_CURVA_ABC_PADRAO` = 80/95): ordena pelo valor decrescente, o empate pelo **código**;
+       a base é Σ dos valores **positivos**; o % e o % acumulado (inclusive o próprio item) com 2 casas; a classe pelo
+       **acumulado anterior** (A enquanto `anterior × 100 < corteA × base`, B enquanto `< corteB × base`, C depois: a
+       comparação exata, sem dividir nem arredondar; o item que cruza o corte fica na classe de cima e o primeiro é
+       sempre A); valor ≤ 0 em C, fora da base, sem %; sem valor (no lucro, o produto sem nenhum item com custo, o
+       caminho defensivo) sem classe, no fim; devolve também a base, os produtos e o % de cada classe e quantos ficaram
+       sem classe. Em `relatorios-vendas.ts`: `RELATORIO_CURVA_ABC = 'curva-abc'`, `CRITERIOS_CURVA_ABC`
+       (`faturamento` padrão, `quantidade`, `lucro`) e os rótulos, `LIMITE_PRODUTOS_CURVA_ABC = 20.000`,
+       `filtrosCurvaAbcSchema`/`consultaCurvaAbcSchema` (o período, as lojas, a loja de treino e o caixa comuns,
+       `produtoId` (produto ou combo), `marcaId`, `categoriaId`, `criterio`, `corteA`/`corteB` inteiros de 1 a 99 com A <
+       B, vazio = o padrão), `LinhaCurvaAbc`, `ResumoCurvaAbc` e `RespostaCurvaAbc`.
+     - **Os números** vêm do `sqlItensVendidos` (decisão 245) "considerando descontos": faturamento = Σ `valor_liquido`
+       dos itens que contam; quantidade = Σ `quantidade` (3 casas); lucro bruto = Σ valor dos itens com custo gravado −
+       Σ `custo_unitario × quantidade` deles arredondado só na soma (a regra única dos relatórios por produto), nulo sem
+       item com custo. O combo pelos componentes (REL-Q1 ★A); o filtro Produto com um combo traz os componentes vendidos
+       por ele; marca e departamento (com as filhas) como nos Produtos vendidos. A unidade é a do cadastro do produto.
+     - **A classificação na memória da API**, pela função do shared, nos **três critérios** de uma vez (as classes lado a
+       lado: `classeFaturamento`, `classeQuantidade`, `classeLucro`); a lista sai na ordem do critério escolhido e a
+       página é cortada depois (a posição, o % e o acumulado são da curva inteira). Acima de **20.000** produtos vendidos
+       (a consulta lê um a mais), 422 "refine os filtros" (`REGRA_NEGOCIO`); os produtos vendidos de um ano de uma loja
+       ficam muito abaixo.
+     - **Quantidade:** uma curva **por unidade** (UN com UN, KG com KG; o % e o % acumulado também), porque as unidades
+       não se somam; a lista sai pela unidade (ordem alfabética) e, nela, pela posição; os cards só contam (sem %), e o
+       `resumo.unidades` diz quais unidades houve.
+     - **Lucro:** o critério lucro exige `vendas.ver_lucro` (403: a curva por lucro exige "Vendas: ver lucro"); sem ela, o
+       lucro e a classe por lucro saem nulos (o custo nem sai do banco, como nos Produtos vendidos) e as contagens do
+       custo também. O produto de lucro zero ou negativo fica em C, fora da base (`lucroNaoPositivo` conta); o de custo
+       zero entra com o lucro cheio (`custoZero` conta); o de item sem custo gravado, `semCusto`.
+     - **Cards** (`resumo.classes`): por classe do critério, quantos produtos e, no faturamento e no lucro, o % do
+       critério (Σ dos valores positivos da classe ÷ base); mais Σ faturamento e Σ lucro. O Σ lucro segue a regra única
+       (o `r_lucro` dos Produtos vendidos): Σ base − Σ custo dos produtos com custo, **o custo arredondado uma vez, na
+       soma**, e não a soma do lucro já arredondado de cada linha (que arredondaria o custo por produto e podia diferir
+       em centavos com o custo de 4 casas); o lucro do período é o mesmo nos dois relatórios com os mesmos filtros.
+     - **Escopo:** `conferirFiltros` (na rota e no `preparar`, no pedido e de novo na tarefa) confere o critério lucro
+       (403), as lojas permitidas (403), o caixa com uma loja só (422) e a loja inexistente (422); a consulta põe o
+       `condicoesLojas` (a de treino fora por padrão).
+     - **Exportação** (`provedorCurvaAbc`, `Relatorio_Curva_ABC`, entidade `itens_venda`, localização "Relatórios › Curva
+       ABC"): como a classificação é na memória, o **`preparar` classifica** (no pedido e de novo na execução da tarefa,
+       com o acesso de agora) e a consulta do cursor só devolve as linhas já classificadas, num parâmetro JSON
+       (`jsonb_array_elements … with ordinality`, na ordem da tela; o `contar` é o tamanho da lista): o Excel sai com os
+       mesmos números da tela, pela mesma função. Colunas: Posição, Código, Produto, Unidade, Quantidade, Faturamento,
+       Lucro bruto, % do critério (com o nome do critério), % acumulado, Classe (do critério), Classe por faturamento,
+       por quantidade e por lucro; o Lucro bruto e a Classe por lucro marcados `lucro: true` (`semColunasLucro`).
+     - **Desempenho** (`carga:relatorios-vendas`, 1 ano de uma loja, 182.500 vendas, 50 produtos, PostgreSQL 16 local,
+       pior de 3): faturamento **399 ms**, quantidade **363 ms**, lucro **354 ms** (meta do bloco: 1 s com uma loja; 5 s
+       com todas). O plano previa ~0,1 s: a agregação reaproveitada do REL-B3 calcula também o `count(distinct venda)`
+       (o Nº de vendas, que a curva não mostra), a parte cara; ficou assim para a regra do valor e do lucro ser uma só
+       nos dois relatórios.
+     - **Diferenças registradas:** a 16.17 é nova (o Nuvem3 não tem a Curva ABC; D10-2); os cortes ajustáveis e as três
+       classes lado a lado são escolhas deste bloco (D160).
+     Testes: `curva-abc.spec.ts` (os vetores da massa — faturamento 50/26/10, quantidade 5/1/1 com o empate pelo código,
+     lucro 11/10/6 — com os cortes 80/95 e 50/85; o anterior igual ao corte, o item que cruza o corte, a comparação exata
+     com o % arredondado em 80,00, um produto só, o empate, zero e negativo, tudo zero, sem valor, a lista vazia, a lista
+     recebida intacta, os cortes recusados; os filtros com os padrões, os cortes da query, A ≥ B, o critério fora da
+     lista, o período e o caixa), `permissoes.spec.ts` (a chave no grupo Relatórios; o Gerente e o Administrador com ela,
+     os outros perfis sem) e `relatorio-curva-abc.test.ts`, na massa comum, nos dados extras de 12/11 (o combo e o brinde
+     de custo zero) e nos **dados extras da Curva ABC** de 19/11/2026 (`carregarExtrasCurvaAbc`, pelo push real: o Fardo,
+     3 Latas, 2 kg do "Carvão kg", o único produto em KG, vendido abaixo do custo, e o Brinde): as classes da Loja Centro
+     em 10/11 pelos três critérios com 80/95 e 50/85 (os números do plano), conferidas também com a `classificarCurvaAbc`;
+     Σ = o total e o lucro do Vendas geral; a página depois de classificar (direto no `paginaCurvaAbc`, com o tamanho 1:
+     a 2ª página é a Lata na posição 2, 30,23% / 88,37%); em 19/11, o faturamento com A/A/B/C, o lucro
+     com o Carvão (−4,00) em C fora da base e a quantidade com a curva do KG e a do UN (o Brinde em B com o anterior igual
+     a 80%); em 12/11, o combo pelos componentes, o filtro do combo e o custo zero contado; sem `vendas.ver_lucro`, o
+     lucro e a classe por lucro nulos e o critério lucro 403; 401, 403 sem o relatório (um cargo personalizado com os
+     Produtos vendidos e sem a Curva ABC), 403 da loja de fora, 422 da inexistente, do período, do caixa sem uma loja, dos
+     cortes fora da ordem e do critério desconhecido; todas as lojas com a de treino fora (e incluída); o caixa e o
+     produto; o CSV com os números da tela (o % vazio no lucro negativo), sem as colunas de lucro sem a permissão, só as
+     lojas permitidas, 403 sem `relatorios.exportar`, sem o relatório, da loja de fora e do critério lucro sem a
+     permissão, 422 da loja inexistente; o limite de produtos (com 2, 422 "Refine os filtros"); num dia próprio,
+     20/11/2026 (a Lata e o Gelo com o custo de 4 casas 1,0050 e o Fardo sem custo gravado, postos por `update` com os
+     gatilhos desligados numa conexão própria), o Σ lucro 12,99 = o "Lucro" dos Produtos vendidos (e não 12,98, a soma
+     das linhas), o produto sem custo sem classe por lucro, no fim, fora da base, `semClasse` 1 só no critério lucro e
+     `semCusto` 1, classificado normalmente no faturamento e na quantidade; a empresa "de antes"
+     (sem a chave no catálogo nem nos perfis) que o pós-migração (`posMigracaoEmpresa`) acerta: a chave no catálogo e só
+     no Administrador e no Gerente, o Gerente com 403 antes e 200 depois, o cargo personalizado ainda 403; e o pull
+     `acesso` do caixa 200, só com chaves `pdv.` e sem a nova. O `cabecalhos` do protocolo do caixa da massa passou a ser
+     exportado (o teste do pull usa).
 
 ## O que ainda não foi feito (Fase 0)
 

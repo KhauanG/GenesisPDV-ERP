@@ -266,6 +266,29 @@ describe('Fase 3 (F3-B3): promoções, comodato e a matriz dos perfis que libera
   });
 });
 
+describe('Curva ABC (REL-B10; ERP 16.17): a permissão própria no grupo Relatórios', () => {
+  const porChave = (c: string) => PERFIS_PADRAO.find((p) => p.chaveSistema === c)!.permissoes;
+
+  it('existe no grupo Relatórios do ERP, sem liberação no caixa (fica só no ERP: não desce ao PDV)', () => {
+    const p = PERMISSOES.find((x) => x.chave === 'relatorios.curva_abc');
+    expect(p).toMatchObject({ modulo: 'erp', grupo: 'Relatórios', descricao: 'Relatório: Curva ABC' });
+  });
+
+  it('o Gerente a recebe pelo prefixo relatorios. e o Administrador por tudo; o Financeiro e os do caixa, não', () => {
+    expect(porChave('gerente')).toContain('relatorios.curva_abc');
+    expect(porChave('administrador')).toContain('relatorios.curva_abc');
+    for (const c of [
+      'financeiro',
+      'estoquista',
+      'vendedor',
+      'operador_caixa',
+      'supervisor_caixa',
+      'encarregado',
+    ])
+      expect(porChave(c), c).not.toContain('relatorios.curva_abc');
+  });
+});
+
 describe('calcularPermissoesEfetivas', () => {
   it('negar vence conceder', () => {
     const r = calcularPermissoesEfetivas({

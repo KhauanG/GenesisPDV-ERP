@@ -1,4 +1,5 @@
 import { AuditoriaService } from './auditoria/auditoria.service.js';
+import { provedorAuditoria } from './auditoria/exportacao.js';
 import { AuthService } from './auth/auth.service.js';
 import { PermissoesEfetivas } from './autorizacao/permissoes-efetivas.js';
 import type { Configuracao } from './config/configuracao.js';
@@ -19,12 +20,20 @@ import { AtivacaoTerminais } from './sync/ativacao.js';
 import { CRON_TAREFAS_INTERROMPIDAS, VarreduraTarefasInterrompidas } from './tarefas/interrompidas.js';
 import { provedorCatalogoClientes, provedorCatalogoProdutos } from './produtos/exportacao.js';
 import { ExportacaoRelatorios } from './tarefas/exportar-relatorio.js';
+import { provedorCurvaAbc } from './relatorios/curva-abc.js';
 import { provedorEanDuplicado } from './relatorios/ean-duplicado.js';
 import { provedorEstoqueAtual } from './relatorios/estoque-atual.js';
+import { provedorEvolucaoVendas } from './relatorios/evolucao-vendas.js';
+import { provedorFechamentoCaixa } from './relatorios/fechamento-caixa.js';
 import { provedorHistoricoProdutos } from './relatorios/historico-produtos.js';
 import { provedorMovimentacao } from './relatorios/movimentacao.js';
 import { provedorNcmInvalidos } from './relatorios/ncm-invalidos.js';
+import { provedorProdutosClientes } from './relatorios/produtos-clientes.js';
 import { provedorProdutosGeral } from './relatorios/produtos-geral.js';
+import { provedorProdutosVendidos } from './relatorios/produtos-vendidos.js';
+import { provedorSangriaReforco } from './relatorios/sangria-reforco.js';
+import { provedorVendasFormaPagamento } from './relatorios/vendas-forma-pagamento.js';
+import { provedorVendasGeral } from './relatorios/vendas-geral.js';
 import { TarefasSegundoPlano } from './tarefas/tarefas.js';
 import { FilaDecisao } from './terminais/fila-decisao.js';
 import { CRON_MANUTENCAO_TERMINAIS, ManutencaoTerminais } from './terminais/manutencao.js';
@@ -202,6 +211,21 @@ export function criarServicos(config: Configuracao, opcoes: { executadoPor?: str
   exportacoes.registrar(provedorProdutosGeral());
   exportacoes.registrar(provedorNcmInvalidos());
   exportacoes.registrar(provedorHistoricoProdutos());
+  // Os relatórios de venda do PR "Relatórios do dia a dia": o Vendas geral (REL-B2, decisão 244), os Produtos
+  // vendidos (REL-B3, decisão 245), o Fechamento de caixa (REL-B4, decisão 246), a Sangria/Reforço (REL-B5,
+  // decisão 247), as Vendas por forma de pagamento (REL-B6, decisão 248), a Evolução de vendas (REL-B7, decisão 249) e
+  // os Produtos x Clientes (REL-B8, decisão 250).
+  exportacoes.registrar(provedorVendasGeral());
+  exportacoes.registrar(provedorProdutosVendidos());
+  exportacoes.registrar(provedorFechamentoCaixa());
+  exportacoes.registrar(provedorSangriaReforco());
+  exportacoes.registrar(provedorVendasFormaPagamento());
+  exportacoes.registrar(provedorEvolucaoVendas());
+  exportacoes.registrar(provedorProdutosClientes());
+  // REL-B9 (decisão 251): a tela de Auditoria (ERP 17.3), sem o antes/depois.
+  exportacoes.registrar(provedorAuditoria());
+  // REL-B10 (decisão 252): a Curva ABC (ERP 16.17), classificada no `preparar`, com a mesma regra da tela.
+  exportacoes.registrar(provedorCurvaAbc());
   // A exportação do catálogo de ida e volta (F2-B40, decisão 186): produtos e clientes, com o acesso do cadastro.
   exportacoes.registrar(provedorCatalogoProdutos());
   exportacoes.registrar(provedorCatalogoClientes());

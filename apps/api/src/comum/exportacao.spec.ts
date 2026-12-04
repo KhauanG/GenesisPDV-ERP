@@ -1,13 +1,21 @@
 /**
  * Planilha em streaming (F2-B29, README da API › decisão 177): as abas do `.xlsx` acima do teto, texto que parece
  * fórmula continua texto, a data na hora de Brasília, o `.csv` com as regras do síncrono e a pressão de volta (o lote
- * seguinte espera o destino esvaziar e, no `.xlsx`, a entrada do zip). Também o corte das colunas de custo.
+ * seguinte espera o destino esvaziar e, no `.xlsx`, a entrada do zip). Também o corte das colunas de custo e a hora de
+ * parede no fuso de uma loja (`naHoraDoFuso`).
  */
 import { PassThrough, Writable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import ExcelJS from 'exceljs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { abrirEscritorPlanilha, colunasVisiveis, entradaDoZip, type ColunaExportacao } from './exportacao.js';
+import {
+  abrirEscritorPlanilha,
+  colunasVisiveis,
+  dataHoraBr,
+  entradaDoZip,
+  naHoraDoFuso,
+  type ColunaExportacao,
+} from './exportacao.js';
 
 interface Linha {
   n: number;
@@ -192,5 +200,27 @@ describe('colunasVisiveis', () => {
       'Ativo',
     ]);
     expect(colunasVisiveis(COLUNAS, { permissoes: new Set(['produtos.ver_custo']) })).toHaveLength(5);
+  });
+});
+
+describe('naHoraDoFuso', () => {
+  it('a exportação (hora de Brasília) mostra a hora de parede do fuso da loja', () => {
+    // 06:10 UTC = 02:10 em Manaus (UTC−4) e 03:10 em Brasília.
+    const d = new Date('2026-11-11T06:10:00.000Z');
+    expect(dataHoraBr(d)).toBe('11/11/2026 03:10');
+    expect(dataHoraBr(naHoraDoFuso(d, 'America/Manaus'))).toBe('11/11/2026 02:10');
+    // Do outro lado da meia-noite: 02:30 UTC = 21:30 do dia anterior em Rio Branco (UTC−5); Noronha é UTC−2.
+    expect(dataHoraBr(naHoraDoFuso(new Date('2026-11-11T02:30:00.000Z'), 'America/Rio_Branco'))).toBe(
+      '10/11/2026 21:30',
+    );
+    expect(dataHoraBr(naHoraDoFuso(new Date('2026-11-11T12:00:00.000Z'), 'America/Noronha'))).toBe(
+      '11/11/2026 10:00',
+    );
+  });
+
+  it('no fuso de Brasília e no fuso inválido, o instante sem deslocar', () => {
+    const d = new Date('2026-11-11T06:10:00.000Z');
+    expect(naHoraDoFuso(d, 'America/Sao_Paulo')).toBe(d);
+    expect(naHoraDoFuso(d, 'Fuso/Inexistente').getTime()).toBe(d.getTime());
   });
 });

@@ -521,3 +521,132 @@ e "A" para a correção do teste intermitente da CI (`c56f0dc`) ir junto com o P
   volta de 15/01/2027. (Avisada ao dono como "D137" no canal; o número foi corrigido para D145 porque as D137 a D144 já
   eram os padrões aplicados dos blocos do PR-21.)
 
+
+## Caixa no balcão e a release R3 — PR-21 (02/12/2026)
+
+O PR-21 (F3-B23..B30, KhauanG/GenesisPDV-ERP#22) foi aberto em 02/12/2026 com as escolhas em aberto de cada bloco no
+padrão recomendado. O dono respondeu "1A, 2A" no canal e mandou, pelo cartão de aprovação, "Libero o merge do PR-21
+(#22) e confirmo as escolhas D137 a D144": o merge foi feito em 02/12/2026 (`0380acb`), e as oito ficam **(A)**, como
+estão no roadmap §16.
+
+- **D137 = (A)** — Suspender e recuperar a venda: a recuperada passa a ser de quem a recupera; a suspensa com dinheiro ou
+  vale lançado não muda de sessão de caixa e só se cancela; o caixa não fecha com suspensa. README do PDV › decisão 110.
+- **D138 = (A)** — Limite de valor e painel do item: quem tem a permissão passa do limite sem PIN, com a auditoria; a
+  liberação vale até o total liberado; "0" = sem limite; a foto e o estoque no painel pelas chaves do ERP. README do PDV
+  › decisão 111.
+- **D139 = (A)** — Logotipo no cupom: a variante `cupom_mono` em preto e branco, só no comprovante da venda; o logotipo
+  enviado antes precisa ser enviado de novo pelo ERP (Lojas › Anexos). README do PDV › decisão 112.
+- **D140 = (A)** — Consulta de preço e tabela de preços: a tabela mostra só o promocional vigente; o modo utilitário
+  entra com as duas consultas. README do PDV › decisão 113.
+- **D141 = (A)** — Crachá do supervisor: `U` + o código do usuário; só identifica, o PIN continua obrigatório; crachá
+  perdido, troca-se o PIN. README do PDV › decisão 114.
+- **D142 = (A)** — Vendedor e comissão: a nuvem aceita o vendedor inativo ou de outra loja (venda offline é fato
+  consumado; o caixa confere a loja no F7), inclusive o ponto de confiança baixa da revisão de segurança do PR-21; a
+  comissão é só prevista; tudo desligado, porque a loja não usa vendedor (D28, D81). README da API › decisão 241.
+- **D143 = (A)** — F12 com o status da nuvem: a venda cancelada ou devolvida no ERP não se cancela de novo no caixa e a
+  cancelada não se reimprime. README do PDV › decisão 116.
+- **D144 = (A)** — Release R3: nenhuma chave muda de padrão; o release `pdv-v0.14.0` só depois do merge e do "ok" da
+  implantação da API (D119, D120). README do PDV › decisão 117.
+
+
+## Relatórios do dia a dia — PR-REL (02/12/2026)
+
+As REL-Q1..Q5 foram mandadas ao dono em 02/12/2026 e ele respondeu no mesmo dia "1A 2A 3A 4A 5A": as respostas são as
+**D146 a D150**, na ordem das perguntas, e confirmam o que os blocos já tinham feito pela recomendada.
+
+- **D146 (decidida, 02/12/2026)** — REL-Q1 (A): nos relatórios por produto (Produtos vendidos, Produtos x Clientes e
+  Curva ABC), o combo aparece pelos produtos de dentro dele (o que sai do estoque e tem custo), nunca como linha própria.
+- **D147 (decidida, 02/12/2026)** — REL-Q2 (A): Produtos vendidos com uma tabela e a escolha "Visão" (Mais vendidos,
+  Menos vendidos, Não vendidos, Todos).
+- **D148 (decidida, 02/12/2026)** — REL-Q3 (A): Vendas geral com "Agrupado por" mostra uma linha por grupo com as somas
+  e o botão "Ver vendas", que mostra as vendas daquele grupo na mesma tela.
+- **D149 (decidida, 02/12/2026)** — REL-Q4 (A): no Sangria/Reforço, o fundo de troco da abertura conta como Reforço e a
+  sangria do fechamento como Sangria, com a coluna "Tipo" e o filtro para separar.
+- **D150 (decidida, 02/12/2026)** — REL-Q5 (A): o Produtos x Clientes traz só as vendas com cliente cadastrado. As escolhas que o plano deixou como padrão sem pergunta ficam
+uma por bloco, a partir da **D151**, como "padrão aplicado, até a confirmação do dono" (o texto inteiro está no
+`docs/roadmap.md` §16). O PR-REL (KhauanG/GenesisPDV-ERP#23) foi aberto em 03/12/2026 e o dono respondeu em 04/12/2026
+"1A e 2A": libera o merge do PR #23 e confirma as escolhas D151 a D160, que ficam **(A)**, como estão no roadmap §16.
+
+- **D151 = (A)** (confirmada pelo dono, 04/12/2026) — Escolhas do REL-B1 (a base dos relatórios de venda): período pelo dia operacional, até 366
+  dias, abrindo no mês corrente; lojas em multisseleção (vazio = todas as permitidas; a de treino fora por padrão); o
+  caixa só com uma loja; só a venda finalizada conta; o lucro pelo custo gravado e só para quem tem "Vendas: ver lucro",
+  também no Excel. README da API › decisão 243; README do ERP › decisão 98.
+- **D152 = (A)** (confirmada pelo dono, 04/12/2026) — Escolhas do REL-B2 (Vendas geral, ERP 16.15): o "Agrupado por" com o botão "Ver vendas"
+  (a REL-Q3 na opção (A), respondida pelo dono (02/12/2026), D148); no agrupado por forma, a venda paga em duas formas entra
+  nas duas com o valor de cada uma e as outras somas ficam "—"; a venda sem custo gravado fica fora do custo e do lucro
+  (o lucro % e o markup % sobre as vendas com custo); "Sem cliente" e "Sem vendedor" como filtros; a venda cancelada
+  aparece no Tipo "Canceladas" com a forma estornada. README da API › decisão 244; README do ERP › decisão 99.
+- **D153 = (A)** (confirmada pelo dono, 04/12/2026) — Escolhas do REL-B3 (Produtos vendidos, ERP 16.13): o combo pelos produtos de dentro
+  dele (a REL-Q1 na opção (A), respondida pelo dono (02/12/2026), D146) e uma tabela com a escolha "Visão" (a REL-Q2 na
+  (A) do dono (02/12/2026), D147); nos mais e nos menos vendidos o critério é o "Ordenado por" (a direção
+  vem da visão) e o nome só vale em "Todos os vendidos"; os não vendidos são os produtos ativos sem os combos e as
+  matérias-primas, paginados e pelo nome; "Considerar descontos" com Sim de padrão, e o "Não" pelo preço de tabela da
+  regra (no combo, a parte rateada); o custo pelos itens, com o lucro e a margem só dos itens com custo; os totais são da
+  lista inteira, sem a quantidade; o Excel leva sempre a lista completa. README da API › decisão 245; README do ERP ›
+  decisão 100.
+- **D154 = (A)** (confirmada pelo dono, 04/12/2026) — Escolhas do REL-B4 (Fechamento de caixa, ERP 16.7): só as sessões com o fechamento do
+  caixa, pelo dia operacional da sessão (a aberta e a fechada pela nuvem sem o fechamento ficam numa nota); a diferença
+  sem o sinal na tela, com a cor (vermelho falta, azul sobra), e com o sinal no Excel; os totais com a soma das
+  diferenças sem o sinal (na linha de totais), a soma das diferenças de cada forma e o saldo líquido (com o sinal); o
+  fechamento cego: o valor calculado, as diferenças e o valor conferido só para quem tem "Fechamento de caixa: ver"
+  (sem ela, aparecem o valor digitado e a situação da conferência); a coluna "Diferença entre formas" só quando as
+  formas erram mais que o total; o link para abrir a sessão. README da API › decisão 246; README do ERP › decisão 101.
+- **D155 = (A)** (confirmada pelo dono, 04/12/2026) — Escolhas do REL-B5 (Sangria/Reforço, ERP 16.8): o fundo de troco da abertura conta como
+  Reforço e a sangria do fechamento como Sangria, com a coluna "Tipo" dizendo qual é e os filtros Tipo e Subtipo para
+  separar (a REL-Q4 na opção (A), respondida pelo dono (02/12/2026), D149); o estorno de venda e a devolução de troca ficam
+  fora; a data é o dia operacional da sessão de caixa (a sangria do fechamento depois da meia-noite conta no dia em que
+  o caixa abriu); os quadros somam as sangrias e os reforços não cancelados e, à parte, os cancelados, e o filtro
+  Situação ("Somente cancelados") muda a lista, não os quadros; sem linha de totais (somar sangria com reforço não diz
+  nada); a lista pela data e hora; o link para abrir o movimento (com o comprovante) só para quem vê as telas de
+  Sangria e Reforço. README da API › decisão 247; README do ERP › decisão 102.
+- **D156 = (A)** (confirmada pelo dono, 04/12/2026) — Escolhas do REL-B6 (Vendas por forma de pagamento, ERP 16.16): o **gráfico** é um
+  componente próprio, desenhado no ERP sem biblioteca nova (sai igual na impressão e não pesa para abrir), com as barras
+  deitadas do maior para o menor e a tabela com os números sempre embaixo; entram só os pagamentos aprovados (o estornado
+  da venda cancelada e a tentativa recusada ficam fora); a coluna **Vendas** conta as vendas distintas de cada forma (a
+  venda paga em duas formas conta nas duas, e uma vez só no Total geral); a **taxa estimada** usa o percentual da
+  maquininha gravado em cada pagamento na hora da venda (não o de hoje), arredondada pagamento a pagamento; a forma
+  aparece com o **nome atual** (a renomeada depois aparece com o nome novo); sem paginação; o Excel sai sem a linha de
+  Total geral (a planilha soma). README da API › decisão 248; README do ERP › decisão 103.
+- **D157 = (A)** (confirmada pelo dono, 04/12/2026) — Escolhas do REL-B7 (Evolução de vendas, ERP 16.10): o **gráfico de duas séries** é um
+  componente próprio, como o de barras (sem biblioteca nova), em linhas por dia e por semana e em colunas lado a lado por
+  mês e por hora; a tela abre no **mês atual** do ano passado × o atual, com a opção "Ano inteiro"; a **semana** é a
+  semana ISO inteira (segunda a domingo): no ano inteiro, as do ano ISO (os primeiros dias de janeiro podem ficar na
+  última semana do ano anterior e os últimos de dezembro na semana 1 do seguinte, então o total pode diferir do total do
+  ano; a nota avisa), e com um mês escolhido entram todas as semanas que tocam o mês, inteiras, sem deixar nenhum dia do
+  mês fora (a semana da virada do ano entra na ponta, como o Réveillon de 29 a 31/12/2025, da semana 1 de 2026; o total
+  pode passar do total do mês, nunca ficar abaixo); o **29/02**, o dia 31 de um mês de 30 e a semana 53 do ano de 52 semanas aparecem como
+  linha com "—" no ano em que não existem; **por hora**, a hora da venda no fuso de cada loja, a partir da hora de corte
+  do dia operacional; a tabela mostra o período todo, mesmo sem venda; a **variação** fica "—" quando o Ano 1 não tem
+  venda; sem paginação; o Excel sai sem a linha de totais. README da API › decisão 249; README do ERP › decisão 104.
+- **D158 = (A)** (confirmada pelo dono, 04/12/2026) — Escolhas do REL-B8 (Produtos x Clientes, ERP 16.11): só as vendas com **cliente
+  cadastrado** (a REL-Q5 na opção (A), respondida pelo dono (02/12/2026), D150): a venda só com o CPF ou o nome digitado na
+  nota fica fora; o cadastro rápido do caixa já mesclado aparece como o cliente em que foi mesclado; o combo pelos
+  produtos de dentro dele, com o nome do combo ao lado (a REL-Q1 na recomendada, D146), e o filtro Produto com um combo
+  traz os produtos vendidos por ele; uma linha por produto vendido, com o valor já com os descontos e acréscimos
+  rateados da venda; a ordem pelo nome do cliente e, dentro dele, a venda mais recente primeiro; os cards com quantos
+  clientes, quantas vendas e o valor total, e a linha de totais só com o valor (sem somar quantidades de unidades
+  diferentes); o **CPF/CNPJ do cliente não aparece** na tela nem no Excel (só o código e o nome); o filtro de Caixa (só
+  com uma loja) como nos outros relatórios; o número da venda é o link "Visualizar venda" (só para quem vê as vendas).
+  README da API › decisão 250; README do ERP › decisão 105.
+- **D159 = (A)** (confirmada pelo dono, 04/12/2026) — Escolhas do REL-B9 (tela de Auditoria, ERP 17.3): a tela abre no dia de hoje já
+  gerada; o período vai até **92 dias** (um trimestre); com o Registro e a Entidade escolhidos, o período não vale (o
+  histórico inteiro do registro, como o Histórico do formulário); o Registro aceita o id ou o **código** do produto, da
+  pessoa e do usuário, ou o **número da venda** como o caixa mostra (L01-C02-000123, que já traz a loja: não pede a loja),
+  em Vendas ou em Venda (caixa), com a trilha inteira (as linhas do ERP e as do caixa);
+  o detalhe abre numa gaveta com o antes × depois lado a lado e os campos alterados, incluídos e removidos destacados
+  (por padrão só os que mudaram, com a opção de mostrar os iguais), e o IP, o navegador e os ids técnicos só nela; o
+  Excel sai com as mesmas linhas e textos da tela, com a Loja e o IP, **sem o antes e o depois**; a Loja aparece também
+  na tela; o filtro Usuário só para quem vê os usuários; os nomes da ação, da origem e da entidade são os mesmos na tela
+  e no Excel; a Auditoria continua só do Administrador por padrão (o Gerente não ganha `auditoria.ver`); o Histórico de
+  cada formulário ganhou o link "Abrir na Auditoria" (só com a permissão). README da API › decisão 251; README do ERP ›
+  decisão 106.
+- **D160 = (A)** (confirmada pelo dono, 04/12/2026) — Escolhas do REL-B10 (Curva ABC, ERP 16.17, nova; D10-2): uma **permissão própria**
+  "Relatório: Curva ABC", que o Administrador e o Gerente ganham sozinhos na implantação (nos cargos personalizados, o
+  dono liga quando quiser; ela é só do ERP e não vai para o caixa); os cortes de padrão **80% / 95%** (A, B, C),
+  ajustáveis na tela; o produto que passa do corte fica na classe de cima, o primeiro é sempre A e o **empate vai pelo
+  código**; o faturamento com os descontos e acréscimos rateados; o combo pelos produtos de dentro dele (a REL-Q1 na
+  recomendada, D146); na **quantidade**, uma curva para cada unidade (UN com UN, KG com KG), e os cards e o gráfico só
+  contam os produtos; o **lucro** só para quem tem "Vendas: ver lucro", com o produto de lucro zero ou negativo em C e
+  fora do 100% e a nota avisando dos produtos de custo zero; as três classes de cada produto lado a lado (por
+  faturamento, por quantidade e por lucro); o gráfico de barras com o % do critério em cada classe; acima de 20.000
+  produtos vendidos, o relatório pede para refinar os filtros. README da API › decisão 252; README do ERP › decisão 107.

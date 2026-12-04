@@ -85,8 +85,7 @@ export async function comVagaExportacao<T>(
 }
 
 const FUSO = 'America/Sao_Paulo';
-const partesDataHora = new Intl.DateTimeFormat('pt-BR', {
-  timeZone: FUSO,
+const OPCOES_PARTES: Intl.DateTimeFormatOptions = {
   year: 'numeric',
   month: '2-digit',
   day: '2-digit',
@@ -94,11 +93,45 @@ const partesDataHora = new Intl.DateTimeFormat('pt-BR', {
   minute: '2-digit',
   second: '2-digit',
   hourCycle: 'h23',
-});
+};
+const partesDataHora = new Intl.DateTimeFormat('pt-BR', { ...OPCOES_PARTES, timeZone: FUSO });
 
-function partes(d: Date): Record<'day' | 'month' | 'year' | 'hour' | 'minute' | 'second', string> {
-  const p = Object.fromEntries(partesDataHora.formatToParts(d).map((x) => [x.type, x.value]));
-  return p as Record<'day' | 'month' | 'year' | 'hour' | 'minute' | 'second', string>;
+type PartesDataHora = Record<'day' | 'month' | 'year' | 'hour' | 'minute' | 'second', string>;
+
+function partes(d: Date, formato = partesDataHora): PartesDataHora {
+  const p = Object.fromEntries(formato.formatToParts(d).map((x) => [x.type, x.value]));
+  return p as PartesDataHora;
+}
+
+/** As partes de parede como um instante UTC (a conta do deslocamento de um fuso). */
+const paredeUtc = (p: PartesDataHora) =>
+  Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
+
+/** Os formatadores dos fusos das lojas (poucos: um por fuso usado). */
+const formatosPorFuso = new Map<string, Intl.DateTimeFormat>();
+
+/**
+ * O instante que a exportação (que mostra a hora de Brasília, `dataHoraBr`/`horaDeParede`) mostra com a hora de parede
+ * de `d` no `fuso` (o de uma loja, `lojas.fuso_horario`): a venda das 02:10 de Manaus sai 02:10 no arquivo. O fuso
+ * inválido devolve o instante sem deslocar (a hora de Brasília).
+ */
+export function naHoraDoFuso(d: Date, fuso: string): Date {
+  if (fuso === FUSO) return d;
+  let formato = formatosPorFuso.get(fuso);
+  if (!formato) {
+    try {
+      formato = new Intl.DateTimeFormat('pt-BR', { ...OPCOES_PARTES, timeZone: fuso });
+    } catch {
+      return d;
+    }
+    formatosPorFuso.set(fuso, formato);
+  }
+  const parede = paredeUtc(partes(d, formato));
+  // O instante t com a hora de Brasília igual à parede: t = parede − deslocamento de Brasília em t (duas voltas
+  // acertam a borda de um eventual horário de verão).
+  let t = parede;
+  for (let i = 0; i < 2; i++) t = parede - (paredeUtc(partes(new Date(t))) - t);
+  return new Date(t);
 }
 
 /** `dd/mm/aaaa hh:mm` no fuso da empresa (ERP 1.5). */
@@ -112,8 +145,7 @@ export function dataHoraBr(d: Date): string {
  * Brasília, e não a UTC.
  */
 function horaDeParede(d: Date): Date {
-  const p = partes(d);
-  return new Date(Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second));
+  return new Date(paredeUtc(partes(d)));
 }
 
 /**

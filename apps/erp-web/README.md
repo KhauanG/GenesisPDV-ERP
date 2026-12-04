@@ -1756,9 +1756,322 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     foto no caixa (D101) e o limite de 3 suspensas (D15), já decididas, e o resto quando quiser (as chaves do vendedor,
     o limite de valor; `docs/implantacao/roteiro-release-r3.md` › 8).
 
+98. **O mínimo da casca dos relatórios de venda e os filtros comuns** (PR "Relatórios do dia a dia", REL-B1; ERP 3.5, 16;
+    README da API › decisão 243; D131, D10, D151). Nenhuma tela nova neste bloco: ficam prontas as peças que os nove
+    relatórios da D10 usam. **`<Relatorio>`** (`Relatorio.tsx`): a `nota` aceita também uma função do resultado (as
+    notas que dependem dos números, como "N vendas sem custo gravado"; `null`, `false` ou texto vazio = sem nota), o
+    `ResultadoRelatorio` ganha `extra` (os campos da resposta que a página usa para montar a nota; a casca não lê) e a
+    `paginacao` aceita uma função dos filtros aplicados (`undefined` = sem paginação; ex.: os Produtos vendidos sem
+    paginação nas visões de 30 e de 10). A nota fixa e a paginação fixa da Fase 2 continuam iguais. **`FiltroListagem`**
+    (`Listagem.tsx`): `desabilitado(valores)` desabilita o campo pelo valor dos outros filtros, ligado no `<Listagem>` e
+    no `<Relatorio>`: o campo fica cinza e o valor dele some do formulário na hora (`semDesabilitados`), não vai à URL no
+    Filtrar e, num link antigo que ainda o traga, não vai à API; o campo `componente` recebe o `desabilitado` no
+    `renderizar`. **`paginas/relatorios/filtrosVendas.tsx`**: `filtroPeriodo` (`dataInicial`/`dataFinal` do dia
+    operacional, padrão do primeiro dia do mês até hoje, `periodoPadrao`), `filtroLojas` (multisseleção `lojaIds` pelas
+    lojas permitidas, vazio = todas; o padrão é a loja de contexto do cabeçalho quando há uma, como os filtros de loja
+    de sempre, ERP 3.1), `filtroCaixa` (desabilitado sem exatamente uma loja: o número se repete entre as lojas, e a API
+    responde 422), `filtroOperador` e `filtroVendedor` (o vendedor da venda; os dois só com `usuarios.ver`, a regra da
+    listagem de Vendas, decisão 96), o `useFiltrosVendas` que junta tudo na ordem da tela (com a loja de treino do
+    `useFiltroTreino`), `colunasLucro(pode, colunas)` (as colunas de custo e lucro só com `vendas.ver_lucro`; a API
+    manda nulo sem ela) e `LinkVenda` (o número com o link para `/vendas/:id` só com `vendas.ver`). Testes:
+    `Relatorio.test.tsx` (a nota pelo resultado com o `extra` e a vazia que some, a nota fixa, a paginação pelos
+    filtros, o campo desabilitado que perde o valor e não vai à URL nem à API, o link antigo), `Listagem.test.tsx` (o
+    Caixa desabilitado com duas lojas e habilitado com uma, o valor que some, o da URL que não vai à API) e
+    `filtrosVendas.test.tsx` (o padrão do período numa data fixa, o caixa, o operador e o vendedor só com `usuarios.ver`,
+    a loja de treino, as colunas de lucro e o link da venda pelas permissões).
+
+99. **A tela Vendas geral e o filtro oculto no `<Relatorio>`** (PR "Relatórios do dia a dia", REL-B2; ERP 16.15; README
+    da API › decisão 244; D131, D10, D152; a REL-Q3 na ★(A), padrão até a confirmação do dono). `paginas/relatorios/
+    VendasGeral.tsx` (`/relatorios/vendas-geral`, `relatorios.vendas_geral`; o item do menu Relatórios › Vendas com
+    `pronto: true`) sobre o `<Relatorio>` paginado no servidor. Filtros na ordem da 16.15: o período, as lojas, o caixa
+    (os de `filtrosVendas.tsx`, decisão 98), o Cliente (o `SeletorPessoa` com `pessoas.ver`), "Sem cliente", Agrupado
+    por, Tipo (Vendas/Canceladas, sem "Trocas"), o Vendedor e o Usuário PDV (com `usuarios.ver`, decisão 96), "Sem
+    vendedor", o Produto (o `SeletorProduto` com `produtos.ver`; aceita o combo), a Forma de pagamento (com
+    `formas_pagamento.ver`), "Somente a forma selecionada" (desabilitado sem a forma), a Hora e a loja de treino; os
+    pares que se excluem desabilitam um ao outro. Os 8 cards (Qtd vendas, SubTotal, Acréscimos, Descontos, Total,
+    Markup % e Lucro R$ só com `vendas.ver_lucro`, Ticket médio), as colunas (o número com o link do detalhe da venda
+    só com `vendas.ver`, `LinkVenda`; Custo, Lucro R$ e Lucro % só com `vendas.ver_lucro`, `colunasLucro`; a Data/Hora
+    e o "Cancelada em" **no fuso da loja** da venda, o `lojaFuso` que a API manda, pelo `formatarDataHora(iso, fuso)`,
+    como a Hora do filtro e do agrupado; a data e o motivo no Tipo "Canceladas"), a linha de totais do período e a
+    **nota pelo resultado** (`notaVendasGeral`: a venda que conta e a diferença com a listagem de Vendas, ou, no Tipo
+    "Canceladas", o texto das canceladas; "N vendas sem custo gravado"; "N vendas com custo zero"; o
+    agrupado por forma; a ordem das horas). **Agrupado:** uma linha por grupo com as somas e o botão **Ver vendas**
+    (REL-Q3 ★(A)): troca `agruparPor` para nenhum e grava na URL os `filtros` do grupo que a API manda (inclusive
+    `hora`, `semCliente` e `semVendedor`), numa entrada nova do histórico, então o "Voltar" do navegador volta ao
+    agrupado. Cada visão monta a própria casca (`key`), para a linha de uma não passar pela coluna da outra enquanto a
+    nova página chega. **`<Relatorio>`** ganha o **filtro oculto** que a `<Listagem>` já tinha (`oculto`,
+    `rotuloOculto`): vai à API, não tem campo, aparece acima da tabela com "Remover" (que tira da URL e volta à primeira
+    página) e sai também com Limpar + Filtrar. Aqui ele leva o cliente, o vendedor, o produto e a forma que chegam pelo
+    "Ver vendas" a quem não tem a permissão de ver a lista de onde o filtro é escolhido. Testes: `VendasGeral.test.tsx`
+    (os 8 cards na ordem, com o Total, e os 6 sem `vendas.ver_lucro`, os totais formatados, as colunas de lucro e o
+    link pelas permissões, o Vendedor só com `usuarios.ver`,
+    a nota com o `semCusto` e o `custoZero`, os filtros na URL e na consulta, o "Ver vendas" do grupo "Sem cliente" e
+    do grupo das 02h, o filtro oculto com "Remover", o Tipo "Canceladas" com a nota dele, a Data/Hora no fuso da loja
+    (Manaus), o vazio, o erro e o Exportar pela rota do
+    relatório) e `Relatorio.test.tsx` (o filtro oculto).
+
+100. **A tela Produtos vendidos** (PR "Relatórios do dia a dia", REL-B3; ERP 16.13; README da API › decisão 245; as
+    escolhas na **D153**, padrão aplicado até a confirmação do dono; a REL-Q1 e a REL-Q2 na opção (A), respondida pelo dono (02/12/2026), D146 e D147). `paginas/relatorios/ProdutosVendidos.tsx` (`ROTA_PRODUTOS_VENDIDOS`), na casca `<Relatorio>`,
+    com a rota em `ExigePermissao permissao="relatorios.produtos_vendidos"` e o item do menu com `pronto: true`.
+    **Filtros** (os comuns do `useFiltrosVendas`, decisão 98, mais os da 16.13): período, lojas, caixa, **Visão**
+    (Mais vendidos (30), Menos vendidos (10), Não vendidos, Todos os vendidos; padrão os mais vendidos), **Ordenado por**
+    (as opções da 16.13 como `campo:desc`, e o Nome como `nome:asc`; as de custo, lucro e margem só com
+    `vendas.ver_lucro`; o Nome só na visão Todos, a do formulário, porque nos mais e nos menos vendidos o critério é um
+    número e a API recusa o nome: o `FiltroListagem.valorValido` novo tira a opção da lista e devolve ao padrão, a
+    quantidade, o Nome escolhido em Todos quando a visão passa para os mais ou os menos vendidos, e também o de um link
+    antigo, antes da consulta, pelo `semDesabilitados`; desabilitado nos não vendidos, que saem pelo nome), Produto (`SeletorProduto`, que aceita o combo; sem
+    `produtos.ver`, o filtro oculto), Marca, Departamento (com as filhas), **Considerar descontos** (Sim, o padrão; Não =
+    preço de tabela; desabilitado nos não vendidos), Vendedor e Usuário PDV (com `usuarios.ver`, decisão 96) e a loja
+    de treino. **Paginação em função dos filtros** (decisão 98): os mais e os menos vendidos sem paginação (a consulta
+    vai sem a página e a tabela não tem o rodapé de páginas); Todos e Não vendidos paginados. **Colunas:** Código,
+    Produto, Unidade, Quantidade (sem os zeros à direita), Nº vendas, Valor unitário médio, Total e, com
+    `vendas.ver_lucro`, Custo, Lucro R$ e Margem % (negativos em vermelho); nos não vendidos, Código, Produto, Unidade,
+    Marca e Preço de venda, sem totais. **Linha de totais** do relatório inteiro (todos os vendidos, também nas visões de
+    30 e de 10): "Total (N produtos vendidos)", o valor e, com a permissão, o custo, o lucro e a margem; **sem total de
+    quantidade** (unidades misturadas). **Nota pelo resultado** (`notaProdutosVendidos`): a venda que conta e o combo
+    pelos produtos de dentro dele; nas visões de 30 e de 10, de quantos produtos vendidos a tabela mostra os primeiros;
+    com "Sim", que o total bate com o do Vendas geral sem taxas; com "Não", "Valores sem descontos (preço de tabela da
+    regra no momento da venda)", que no preço alterado no caixa sobre o atacado é o varejo, que no combo é a parte
+    rateada e que bate com o SubTotal do Vendas geral só sem preço alterado no caixa e sem etiqueta de balança por
+    valor; com as colunas de custo (`vendas.ver_lucro`), nos dois modos, que o custo pode diferir em centavos do Vendas
+    geral; "N produtos com item sem custo gravado" e "N produtos com custo zero". Cada lista (vendidos e não vendidos) monta a
+    própria casca (`key`), como as visões do Vendas geral. Exportação pela API: sempre a lista completa da visão
+    (decisão 245). Testes: `ProdutosVendidos.test.tsx` (as colunas, a quantidade e os reais formatados, o negativo, a
+    linha de totais sem a quantidade, a nota, a consulta sem a página nos mais vendidos e sem o rodapé de páginas; sem
+    `vendas.ver_lucro` sem as colunas, os totais e as opções de lucro; Vendedor e Usuário PDV só com `usuarios.ver`; a
+    troca para Todos grava a visão na URL, liga a paginação e mostra o Nome no "Ordenado por"; Todos com o Nome e a
+    volta para os mais vendidos, com o Nome fora das opções, a quantidade no campo e nenhuma consulta com o Nome fora de
+    Todos; o link com o Nome nos menos vendidos consultado com a quantidade; a nota do "Não" só com "Não" (com o
+    SubTotal e os centavos do custo) e a do custo pelo resultado; sem `vendas.ver_lucro`, a nota sem os centavos do
+    custo; os não vendidos com as colunas deles, sem totais e com os dois campos
+    desabilitados; o vazio, o erro e o Exportar pela rota do relatório).
+101. **A tela Fechamento de caixa e a `<Diferenca absoluto>`** (PR "Relatórios do dia a dia", REL-B4; ERP 16.7; README
+    da API › decisão 246; as escolhas na **D154**, padrão aplicado até a confirmação do dono).
+    `paginas/relatorios/FechamentoCaixa.tsx` (`ROTA_FECHAMENTO_CAIXA`), na casca `<Relatorio>`, com a rota em
+    `ExigePermissao permissao="relatorios.fechamento_caixa"` e o item do menu (Relatórios › Financeiro) com
+    `pronto: true`. **Filtros:** os comuns do `useFiltrosVendas` (período, lojas, caixa com uma loja só, Operador com
+    `usuarios.ver`, decisão 96, e a loja de treino no fim), **Conferência** (Não conferida, Conferida, Divergente) e
+    **Ordenado por** (Data, Loja e caixa, Operador em ordem crescente; Valor calculado, Valor digitado e Diferença do
+    maior para o menor; o calculado e a diferença só com `fechamentos_caixa.ver`, porque a API recusa; o link com uma delas,
+    aberto sem a permissão, volta à Data pelo `valorValido`, decisão 100). **Colunas:** Loja
+    (com a marca de treino), Caixa, Operador, Fechado por, Data, Fechado em (no fuso da loja), Zera caixa (Sim/Não),
+    Valor digitado, Conferido (a situação num selo e o valor conferido) e, com `fechamentos_caixa.ver`, Valor calculado,
+    **Diferença** (pela variante nova `<Diferenca absoluto>` de `paginas/vendas/comum.tsx`: o valor **sem o sinal**,
+    vermelho falta e azul sobra, com a dica "Falta"/"Sobra"; o `<Diferenca>` sem ela continua com o sinal, na tela de
+    Fechamentos), Diferença entre formas e o link **Abrir** para a sessão em
+    `/financeiro/fechamentos-caixa/:sessaoId` (fora da impressão). **Quadros:** Fechamentos e Total digitado e, com
+    `fechamentos_caixa.ver`, Total calculado, Soma das diferenças, Diferença por forma e Saldo líquido. **Linha de
+    totais** do relatório inteiro: "Total (N fechamentos)", o digitado e, com a permissão, o calculado e, sob a coluna
+    Diferença, a soma das diferenças sem o sinal. A tela decide o esperado pela permissão e também pelo `verEsperado` da
+    resposta. **Nota pelo resultado** (`notaFechamentoCaixa`): o dia operacional da sessão; com o esperado, como ler a
+    diferença sem o sinal, a linha de totais × o saldo líquido e a diferença entre formas; sem ele, o aviso do
+    fechamento cego; e "N sessões abertas ou fechadas pela nuvem sem o fechamento do caixa ficam fora". Exportação pela
+    API (decisão 246). Testes: `FechamentoCaixa.test.tsx` (as colunas, os quadros, a falta e a sobra sem o sinal e com a
+    dica, a troca de turno, a conferência, o "Fechado em" na hora da loja, o link Abrir, a linha de totais; sem
+    `fechamentos_caixa.ver`, sem as colunas, os quadros, o link e as ordenações do esperado, com a nota do fechamento
+    cego; o link ordenado pela diferença sem a permissão consultado pela data; a nota das sessões sem fechamento; os filtros na URL e na consulta; o vazio, o erro e o Exportar pela rota do
+    relatório) e o `<Diferenca>` com e sem `absoluto`.
+102. **A tela Sangria/Reforço** (PR "Relatórios do dia a dia", REL-B5; ERP 16.8; README da API › decisão 247; a
+    REL-Q4 na recomendada ★(A), padrão até a confirmação do dono; as escolhas na **D155**, padrão aplicado até a
+    confirmação do dono). `paginas/relatorios/SangriaReforco.tsx` (`ROTA_SANGRIA_REFORCO`), na casca `<Relatorio>`, com a
+    rota em `ExigePermissao permissao="relatorios.sangria_reforco"` e o item do menu (Relatórios › Financeiro) com
+    `pronto: true`. **Filtros:** os comuns do `useFiltrosVendas` (período, lojas, caixa com uma loja só, Operador com
+    `usuarios.ver`, decisão 96, e a loja de treino no fim), **Tipo** (Todos de padrão, Sangria, Reforço), **Subtipo**
+    (Abertura, Reforço, Sangria, Sangria de fechamento; pelo `valorValido`, decisão 100, a lista mostra só os do Tipo
+    escolhido e o que deixou de valer some antes da consulta, porque a API recusaria) e **Situação** (Todos de padrão,
+    Não cancelados, Somente cancelados). **Colunas:** Tipo (o subtipo num selo, vermelho a sangria e azul o reforço),
+    Operador, Quem retira/entregou, Loja (com a marca de treino), Observação, Inf. adicionais, Caixa, Data/Hora (no fuso
+    da loja), Cancelado ("Sim" em vermelho, com o motivo na dica), Data do cancelamento, Valor (riscado no cancelado) e,
+    com `movimentos_caixa.ver`, o link **Abrir** para o movimento em `/vendas/sangrias/:id` ou `/vendas/reforcos/:id`
+    (pelo grupo; a tela de lá tem o comprovante), fora da impressão. **Quadros:** Sangrias, Total das sangrias, Reforços,
+    Total dos reforços, Cancelados e Total cancelado, do relatório inteiro e sem a Situação (a API manda assim). **Sem
+    linha de totais** (somar sangria com reforço não diz nada). **Nota** fixa (`NOTA_SANGRIA_REFORCO`): o que entra em
+    cada grupo, o dia operacional da sessão, o estorno fora e os quadros sem a Situação. Exportação pela API (decisão
+    247). Testes: `SangriaReforco.test.tsx` (as colunas, os quadros, os tipos, o malote, as horas da loja, o cancelado
+    com a dica e a data, os links por grupo; sem `movimentos_caixa.ver`, sem o Abrir; os filtros padrão na URL e na
+    consulta; o tipo, o subtipo e a situação da URL; o subtipo de outro tipo fora da consulta; o Subtipo só com os do
+    Tipo; o vazio, o erro e o Exportar pela rota do relatório).
+103. **O gráfico de barras próprio e a tela Vendas por forma de pagamento** (PR "Relatórios do dia a dia", REL-B6; ERP
+    16.16; README da API › decisão 248; as escolhas na **D156**, padrão aplicado até a confirmação do dono).
+    - **`componentes/relatorio/Graficos.tsx`** (o gráfico dos Padrões do plano: um componente próprio em SVG, **sem
+      biblioteca nova**; padrão até a confirmação do dono): o `GraficoBarras` desenha barras **horizontais** de uma série,
+      na ordem recebida, com o rótulo à esquerda (encurtado com "…" depois de 22 letras; o inteiro no `<title>`), o valor
+      formatado depois de cada barra (em reais de padrão, `reaisGrafico`; `formatar` troca), o eixo embaixo com os marcos
+      "redondos" (`marcosEixo`: passo 1, 2, 2,5 ou 5 × 10ⁿ, do zero até cobrir o maior; com valor negativo, cobre os dois
+      lados do zero, e tudo zero não divide por zero) e a grade tracejada. O valor negativo desenha a barra do zero para a
+      esquerda, em vermelho. `viewBox` fixo com `width="100%"` (escala na largura do contêiner, até 760 px), as cores do
+      tema pelas variáveis CSS do Mantine (`--mantine-primary-color-filled`, `--mantine-color-red-6`, o texto, o
+      apagado e a borda; funcionam no claro e no escuro) e o `print-color-adjust: exact` para sair na impressão e no PDF.
+      **Acessibilidade:** `role="img"` com o `aria-label` do resumo (o título e cada barra com o valor) e o `<title>` em
+      cada barra (o valor ao passar o mouse). Recebe os valores em **texto decimal** e só converte para `number` para
+      desenhar (nunca para somar). Sem barras, não desenha nada (a tabela diz "Nenhum dado"). A tabela com os números
+      fica sempre embaixo, no `<Relatorio>`. O `GraficoSeries` (duas séries) entrou no REL-B7, no mesmo arquivo
+      (decisão 104); se um dia precisar de zoom ou legenda interativa, o `@mantine/charts` entra por cima do mesmo
+      contrato.
+    - **A tela** `paginas/relatorios/VendasFormaPagamento.tsx` (`ROTA_VENDAS_FORMA_PAGAMENTO`), na casca `<Relatorio>`,
+      com a rota em `ExigePermissao permissao="relatorios.vendas_forma_pagamento"` e o item do menu (Relatórios › Vendas
+      › Por forma de pagamento) com `pronto: true`. **Filtros:** os comuns do `useFiltrosVendas` (período, lojas, caixa
+      com uma loja só e a loja de treino). **Gráfico** (o `grafico` da casca, entre os cards e a nota): o Total por
+      forma, do maior para o menor (a ordem da API). **Colunas:** Forma de pagamento (o nome atual), Vendas, Total, % do
+      total geral, Ticket médio, Taxa estimada e Líquido estimado; a **linha de Total geral** no rodapé (as vendas
+      distintas, o Σ, 100,00%, o ticket, a taxa e o líquido do período). **Cards:** Total geral, Vendas, Ticket médio e
+      Taxa estimada. **Sem paginação** (as formas são poucas). **Nota** fixa (`NOTA_VENDAS_FORMA_PAGAMENTO`): os
+      pagamentos aprovados das vendas finalizadas, o troco já abatido, a taxa de serviço e a de entrega no Total geral,
+      a venda paga em duas formas e a taxa pelo percentual gravado na venda. Exportação pela API (decisão 248).
+    Testes: `Graficos.test.tsx` (os marcos do eixo, com negativo e com tudo zero; zero, uma e várias barras, o
+    comprimento proporcional, o eixo em reais, o valor negativo do zero para a esquerda em vermelho, a barra zero, o
+    rótulo encurtado e o `aria-label`) e `VendasFormaPagamento.test.tsx` (o gráfico com as 3 barras e o resumo
+    acessível, a tabela com a linha de Total geral, os cards e a nota; os filtros padrão na URL e na consulta, sem
+    página; as lojas e o caixa da URL; o vazio sem gráfico, o erro; o Exportar pela rota do relatório; sem
+    `relatorios.exportar`, sem o botão).
+104. **O gráfico de séries próprio e a tela Evolução de vendas** (PR "Relatórios do dia a dia", REL-B7; ERP 16.10; README
+    da API › decisão 249; as escolhas na **D157**, padrão aplicado até a confirmação do dono).
+    - **`GraficoSeries`** em `componentes/relatorio/Graficos.tsx` (o mesmo padrão do `GraficoBarras` da decisão 103: SVG
+      próprio, **sem biblioteca nova**, `viewBox` com `width="100%"`, as cores do tema pelas variáveis CSS do Mantine e o
+      `print-color-adjust: exact`): duas (ou mais) séries por categoria, em **linhas** (um trecho por sequência de
+      valores; o **nulo interrompe a linha**, e cada valor tem o seu ponto) ou em **colunas lado a lado** (a coluna do
+      nulo falta; o valor negativo desce do zero), com a **legenda** no topo (o quadrado na cor e o nome: `CORES_SERIES`,
+      o laranja para a 1ª série e a cor principal para a 2ª), o eixo dos valores à esquerda com os marcos "redondos" do
+      `marcosEixo` e as categorias embaixo (até 12 rótulos; com mais categorias, um a cada tantos, os outros no
+      `<title>`). **Acessibilidade:** `role="img"` com o `aria-label` do título, das séries e, até 31 categorias, de cada
+      categoria com os valores ("10 R$ 70,00 / R$ 86,00"; "—" no nulo); acima, só o resumo ("366 pontos de 01/01 a
+      31/12"); o `<title>` em cada ponto e em cada coluna ("10 · 2025: R$ 70,00"). Recebe os valores em texto decimal e
+      só converte para desenhar.
+    - **A tela** `paginas/relatorios/EvolucaoVendas.tsx` (`ROTA_EVOLUCAO_VENDAS`), na casca `<Relatorio>`, com a rota em
+      `ExigePermissao permissao="relatorios.evolucao_vendas"` e o item do menu (Relatórios › Vendas › Evolução (gráfico))
+      com `pronto: true`. **Filtros:** Ano 1 e Ano 2 (o ano passado e o atual do dia operacional de padrão), Mês (o mês
+      atual de padrão, ou **"Ano inteiro"**: como o campo de seleção com padrão não fica vazio, a escolha tem o valor
+      `ano` na URL, e o `paraApi` tira o mês antes da consulta e da exportação), Tipo (Por dia, padrão; Por semana; Por
+      mês; Por hora) e os comuns do `useFiltrosVendas` sem o período (lojas, caixa com uma loja só e a loja de treino).
+      **Gráfico** (o `grafico` da casca): Ano 1 × Ano 2 nas **linhas** por dia e por semana e nas **colunas lado a lado**
+      por mês e por hora. **Colunas:** o período (o cabeçalho pelo tipo: Dia, Semana, Mês, Hora), o **Dia da semana** só
+      por dia ("seg / ter", "—" no dia que não existe), `Total <ano 1>`, `Total <ano 2>` (os anos aplicados, da URL ou do
+      padrão; "—" na linha que não existe naquele ano) e a **Variação %** (vermelho quando caiu, verde quando subiu; "—"
+      com o Ano 1 zero); a **linha de totais** no rodapé. **Cards:** o total de cada ano e a variação. **Sem
+      paginação** (até 366 linhas). **Nota** pelo tipo (`notaEvolucaoVendas`): o que entra, a variação e o "—", e a
+      regra do tipo (o dia operacional; a semana ISO inteira: no ano inteiro, o total pode diferir do total do ano,
+      porque os primeiros dias de janeiro podem ficar no ano anterior e os últimos de dezembro no seguinte; com o mês,
+      nenhum dia dele fica fora, as pontas trazem dias do mês vizinho, e a semana da virada do ano entra na ponta, como
+      "01/53"; a hora no fuso de cada loja a partir da hora de corte em vigor, que a resposta traz). Exportação pela API
+      (decisão 249).
+    Testes: `Graficos.test.tsx` (o `GraficoSeries` sem categorias, em colunas lado a lado com a legenda, o `<title>`, o
+    `aria-label` e a coluna do nulo faltando, em linhas com o nulo interrompendo a linha, com 366 categorias até 12
+    rótulos e o resumo curto, o valor negativo descendo do zero e tudo nulo só com o eixo, sem coluna, ponto ou NaN) e `EvolucaoVendas.test.tsx` (por dia, a tabela com o
+    dia da semana, os totais, os cards e o gráfico em linhas com a legenda dos anos; por mês com os anos da URL, sem o
+    dia da semana e em colunas; o 29/02 com "—"; por hora, a nota com o corte; os filtros padrão na consulta, sem
+    página; o "Ano inteiro" sem o mês, os anos, o tipo, as lojas e o caixa da URL; o erro; o Exportar sem o mês; sem
+    `relatorios.exportar`, sem o botão; a nota de cada tipo, com a da semana no ano inteiro e com o mês).
+105. **A tela Produtos x Clientes** (PR "Relatórios do dia a dia", REL-B8; ERP 16.11; README da API › decisão 250; a
+    REL-Q5 e a REL-Q1 na opção (A), respondida pelo dono (02/12/2026), D150 e D146; as escolhas na **D158**, padrão aplicado até a confirmação
+    do dono). `paginas/relatorios/ProdutosClientes.tsx` (`ROTA_PRODUTOS_CLIENTES`), na casca `<Relatorio>`, com a rota
+    em `ExigePermissao permissao="relatorios.produtos_clientes"` e o item do menu (Relatórios › Vendas › Produtos x
+    Clientes) com `pronto: true`.
+    - **Filtros:** os comuns do `useFiltrosVendas` (período, lojas, caixa com uma loja só e a loja de treino, no fim), o
+      **Cliente** (`SeletorPessoa` da categoria cliente, com `pessoas.ver`) e o **Produto** (`SeletorProduto`, com
+      `produtos.ver`; um combo traz os produtos dele). Sem a permissão do cadastro, o filtro que chegou pelo link fica
+      **oculto**, com "Remover" (o mesmo padrão do Vendas geral, decisão 99). O seletor reaberto pelo link mostra o nome
+      pelas `referencias` da resposta.
+    - **Colunas:** Cliente (código e nome), Loja, Data/Hora (na hora da loja), Produto (código e nome, com "(combo …)"
+      ao lado no componente de combo), Quantidade (sem os zeros à direita, com a unidade gravada), Valor e a **Venda**:
+      o número é o link "Visualizar venda" para o detalhe (`LinkVenda`, `/vendas/:id`, só com `vendas.ver`; sem ela, só
+      o número). **Sem CPF/CNPJ.** **Cards:** Clientes, Vendas e Valor total; a **linha de totais** com o número de
+      itens e o valor (sem somar quantidades). Paginação por página; a **nota** fixa diz quais vendas entram (só com
+      cliente cadastrado; a só com o CPF da nota e a cancelada fora; o mesclado pelo definitivo), o combo, o valor e que
+      o documento não aparece. Exportação pela API (decisão 250).
+    Testes: `ProdutosClientes.test.tsx` (as colunas, os cards, a linha de totais, o combo ao lado, a hora da loja e o
+    link da venda; sem `vendas.ver`, sem o link; os filtros padrão na consulta; o cliente e o produto da URL na consulta
+    e o nome do cliente no seletor; sem `pessoas.ver`, o filtro oculto com "Remover"; o vazio e o erro; o Exportar sem a
+    página).
+
+106. **A tela de Auditoria** (PR "Relatórios do dia a dia", REL-B9; ERP 17.3; README da API › decisão 251; as escolhas
+    na **D159**, padrão aplicado até a confirmação do dono). `paginas/auditoria/Auditoria.tsx` em `/auditoria`, na
+    casca `<Relatorio>` (o nome `auditoria` é só a chave do cache), com a rota em `ExigePermissao
+    permissao="auditoria.ver"` e o item do menu (Relatórios › Administração › Auditoria) com `pronto: true` (sai do "Em
+    construção"; sem `auditoria.ver`, o item não aparece).
+    - **Abre gerada no dia de hoje** (`gerarAoAbrir`; "hoje" no fuso de Brasília, `FUSO_AUDITORIA`), paginada no
+      servidor (50 por página). **Filtros** da 17.3, todos na URL: Data inicial e final, Usuário (`SeletorUsuario` com
+      os inativos, só com `usuarios.ver`), Entidade (os rótulos do shared, com as entidades que o caixa grava com nome
+      próprio: a venda e o item da venda no caixa, os eventos enviados, o terminal, a configuração do terminal, a
+      Central e a tela do PDV), Ação (`ACOES_AUDITORIA`), Origem
+      (`ORIGENS_AUDITORIA`), Loja (as permitidas), **Registro** (o id ou o código: o UUID vai como `registro_id`, o
+      resto como `registro_codigo`, pela `filtrosParaApi`, na consulta e na exportação) e Texto (na descrição). Com o
+      Registro **e** a Entidade, as datas ficam desabilitadas e saem da consulta (o histórico inteiro do registro, como o
+      do formulário); só com o id, o período continua (a API leria todas as partições).
+    - **Colunas** da 17.3 mais a Loja: Data/hora (o botão que abre o detalhe), Usuário, Liberado por, Origem,
+      Localização, Loja, Entidade, Registro (os 8 primeiros caracteres do id, com o id inteiro na dica; o link para o
+      formulário pelo `entidades.ts`, só quando a entidade tem tela e o usuário tem a permissão de abri-la; a `venda`
+      do caixa leva à venda, como `vendas`), Ação e
+      Descrição. Os rótulos da ação, da origem e da entidade são os do shared, os mesmos do Excel.
+    - **Gaveta** (`GavetaAuditoria.tsx`, um `Drawer`): o cabeçalho da linha, o **antes × depois** lado a lado pela
+      `diferencaCampos` do shared, com os campos alterados, incluídos e removidos destacados por cor e por um selo (por
+      padrão só os que mudaram; "Mostrar os campos iguais" traz o resto), o aviso do `***` e da redação, e os dados
+      técnicos (IP, user agent, evento do caixa, requisição), que só aparecem aqui.
+    - **`Historico` dos formulários** (`componentes/FormularioEntidade.tsx`): o texto "chega com a tela de Auditoria, na
+      Fase 1" saiu e entrou o link **"Abrir na Auditoria"** (`/auditoria?entidade=…&registro_id=…`, pelo
+      `rotaAuditoriaDoRegistro`), que só aparece com `auditoria.ver`, como a própria linha do tempo; os rótulos das ações
+      passaram a ser os do shared. A chamada à API é a mesma.
+    - Exportação pela API (decisão 251), sem o antes/depois; a **nota** diz o escopo (as lojas, os usuários, a redação),
+      o período até 92 dias e que o Excel não leva o antes/depois.
+    Testes: `Auditoria.test.tsx` (abre gerada no dia de hoje, as colunas, o "Liberado por", a loja e os rótulos; o link
+    do registro com e sem a permissão de abrir; os filtros da URL na consulta, o código como `registro_codigo` sem o
+    período e o id com o período; a gaveta com os destaques, os dados técnicos e "Mostrar os campos iguais"; a linha sem
+    antes/depois; o Exportar com o código e sem a página; sem `relatorios.exportar`, sem o Exportar; o item do menu; e o
+    `Historico` com o link "Abrir na Auditoria" só com `auditoria.ver` e a mesma chamada).
+
+107. **A tela Curva ABC** (PR "Relatórios do dia a dia", REL-B10; ERP 16.17, nova; D10-2; README da API › decisão 252;
+    as escolhas na **D160**, padrão aplicado até a confirmação do dono). `paginas/relatorios/CurvaAbc.tsx` em
+    `/relatorios/curva-abc`, na casca `<Relatorio>`, com a rota em `ExigePermissao permissao="relatorios.curva_abc"` (a
+    permissão própria, nova no catálogo) e o item **Relatórios › Vendas › Curva ABC** no menu (`rel('Vendas', 'Curva
+    ABC', 'curva-abc', 'PR Relatórios do dia a dia')`, `pronto: true`; sem a permissão, o item não aparece).
+    - **Filtros**, todos na URL: o período, as lojas e o caixa comuns (`useFiltrosVendas`), **Critério** (Faturamento,
+      o padrão; Quantidade; Lucro bruto só com `vendas.ver_lucro`: sem ela, a opção some e um link com `criterio=lucro`
+      volta ao faturamento pelo `valorValido`, sem ir à API e levar o 403), **Corte da classe A (%)** e **Corte da classe
+      B (%)** (80 e 95 de padrão; a API recusa fora de 1 a 99 ou A ≥ B), Produto (o `SeletorProduto`, que aceita o combo;
+      com `produtos.ver`), Marca, Departamento (com os filhos) e a loja de treino.
+    - **Colunas:** Posição, Código, Produto, Unidade, Quantidade, Faturamento, Lucro bruto (vermelho quando negativo),
+      % do critério, % acumulado, **Classe** (o selo colorido do critério escolhido) e as três classes lado a lado
+      (Classe por faturamento, por quantidade e por lucro); o Lucro bruto e a Classe por lucro só com `vendas.ver_lucro`
+      (`colunasLucro`). Paginação no servidor (a API classifica a lista inteira e corta a página); a linha de totais com o
+      faturamento e o lucro do relatório inteiro, sem a quantidade (unidades misturadas).
+    - **Cards:** cada classe com os produtos e, no faturamento e no lucro, o % do critério ("2 produtos · 88,37%"); na
+      quantidade, só a contagem; mais o Faturamento e, com a permissão, o Lucro bruto.
+    - **Gráfico:** o `GraficoBarras` (decisão 103) acima da tabela, com o % do critério em A, B e C ("% do faturamento por
+      classe") ou, na quantidade, os produtos de cada classe ("Produtos por classe (quantidade)"); sem produtos, nenhum.
+    - **Nota pelo resultado** (`notaCurvaAbc`): a regra das classes com os cortes em vigor (o item que passa do corte fica
+      na classe de cima; o empate pelo código), o que entra (as finalizadas pelo dia operacional, o combo pelos produtos de
+      dentro, o faturamento com os descontos), na quantidade a curva por unidade (com as unidades quando há mais de uma),
+      no lucro a regra do lucro bruto e o lucro ≤ 0 em C, e as contagens: lucro zero ou negativo, custo zero (o lucro
+      cheio empurra o produto para A), item sem custo gravado e sem classe por lucro.
+    - Exportação pela API (decisão 252): o Excel com a lista inteira, na ordem da tela.
+    Testes: `CurvaAbc.test.tsx` (as colunas, as três classes, o lucro negativo, os totais, os cards, o gráfico com o
+    `aria-label`, a nota e a consulta com os padrões; sem `vendas.ver_lucro`, sem a coluna de lucro, a classe por lucro,
+    o card e a opção do critério, e o link com `criterio=lucro` indo com o faturamento; o critério e os cortes da URL na
+    consulta e a troca pelo formulário; na quantidade, o gráfico de contagens, os cards sem % e a nota por unidade; a nota
+    com as contagens; o vazio sem gráfico e o erro da API; o Exportar com o critério e sem a página) e `menu.test.ts` (o
+    item só com `relatorios.curva_abc`, a chave no catálogo, o Gerente com ele e o Financeiro sem).
+
+108. **O menu de Relatórios e a previsão do "Em construção"** (PR "Relatórios do dia a dia", REL-B11; ERP 3.5, 16,
+    16.6, 16.9, 16.12, 16.14; D10, D131, D133, D145, D28; sem decisão do dono nova: as fases vêm do plano). Fecha o
+    menu do PR: os **9 relatórios da D10** (os 8 de Relatórios — Vendas geral, Produtos vendidos, Fechamento de caixa,
+    Sangria/Reforço, Por forma de pagamento, Evolução, Produtos x Clientes e Curva ABC — e a Auditoria, em Relatórios ›
+    Administração) com `pronto: true`, cada um ligado pelo próprio bloco (decisões 99 a 107), e com o `fase` igual a
+    `PR_RELATORIOS` ("PR Relatórios do dia a dia", a constante exportada do `menu.ts`; antes uns diziam "Fase 5" e a
+    Auditoria "Fase 1", o que não aparece na tela, mas não era verdade). Os **4 de fora** ficam no menu, com a
+    permissão de sempre, e mostram o "Em construção" com a previsão certa: **Financeiro geral** "Depois da Fase 4" (D145;
+    a **DRE** vai junto e **não** tem item no menu, para não ser mais uma tela "Em construção"), **Comissão** e
+    **Produtos x Vendedor** "Quando a loja usar vendedor" (D10-1 (A), D28) e **Recibos x Cupons** "Fase 3F" (D133).
+    - **`paginas/EmConstrucao.tsx`:** o texto "chega na **{fase}** do roadmap" virou "Esta tela ainda está sendo
+      construída. Previsão: **{fase}**.", que cabe numa fase ("Fase 5", "Fase 3F") e numa condição ("Depois da Fase 4",
+      "Quando a loja usar vendedor"); o selo "Em construção · {fase}" ficou igual. O `fase` do `ItemMenu` passou a ser
+      documentado como essa previsão.
+    Testes: `menu.test.ts` (os 9 da D10 prontos, com a fase do PR, 8 em Relatórios e a Auditoria em Administração; os 4
+    de fora com a previsão de cada um; nenhum item de DRE; as permissões do grupo no catálogo e o Administrador vendo o
+    grupo inteiro) e `EmConstrucao.test.tsx` (pela rota real: o Financeiro geral com "Previsão: Depois da Fase 4." sem o
+    "do roadmap" e a Comissão com "Quando a loja usar vendedor"; todo item não entregue com a previsão preenchida).
+
 ## O que ainda não foi feito (Fase 0)
 
-Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois no Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76); "Mostrar
+Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar
 excluídos" e Restaurar; seletores que dependem de cadastros futuros (`<SeletorEstoque>`, `<ArvoreSelecao>`; o `<UploadArquivo>` chegou no
 F2-B43, decisão 77, e o `<SeletorPessoa>` chegou no F2-B13, decisão 55); no produto, as variações
 (fora da Fase 2, D43) e o uso fiscal da tributação (a validade/lotes chegou no F2-B17, decisão 57; a foto, no F2-B44, decisão 78; os complementos, no F2-B51, decisão 79; a tributação por UF e o ST retido só gravados, no F2-B52, decisão 80) (Fase 2/fiscal; relacionados e "Ajustar" vieram no F2-B12, decisão 54, e
