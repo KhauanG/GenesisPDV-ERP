@@ -52,7 +52,7 @@ e se anuncia ao Traefik por labels.
 | `implantar-sem-actions.sh` | Implantação pela própria VPS, sem o GitHub Actions (D70): baixa o commit da `main`, monta as imagens na VPS e roda o `instalar.sh` e o `implantar.sh` ([Implantar sem o GitHub Actions](#implantar-sem-o-github-actions-d70)) |
 | `vigia/` | Vigia da implantação (D70, OP-B4 e OP-B7): `vigia-implantacao.sh` (uma rodada: a tag de pedido do dono, a ponta nova da `main` fora da janela ou o release novo do PDV → `implantar-sem-actions.sh`), `genesis-vigia.service` + `genesis-vigia.timer` (a cada 2 minutos) e `instalar-vigia.sh` (instalar, `--estado`, `--desligar` e o `--autoatualizar` que o vigia roda depois de cada `ok`, OP-B9; uma cópia dele fica em `/opt/genesis/vigia`) ([Vigia da implantação](#vigia-da-implantação-d70-op-b4-e-op-b7)) |
 | `backup/` | Imagem do `genesis-backup` (`Dockerfile`), o script `genesis-backup.sh` (agendar, agora, estado, listar, restaurar) e os testes de unidade dele (`testar-genesis-backup.sh`, sem Docker; rodam no CI) |
-| `teste/` | Teste local da stack (override com PostgreSQL 18, Traefik e S3 locais, `testar-local.sh`; com `--sem-actions`, também o ensaio do `implantar-sem-actions.sh`) e os testes de unidade dos logs guardados pelo `implantar.sh` (`testar-implantar-logs.sh`), do `genesis-servicos.env` do `instalar.sh` (`testar-instalar.sh`), do `implantar-sem-actions.sh` (`testar-implantar-sem-actions.sh`) e do vigia da implantação (`testar-vigia-implantacao.sh`), sem Docker; rodam no CI e no `scripts/verificar-local.sh` |
+| `teste/` | Teste local da stack (override com PostgreSQL 18, Traefik e S3 locais, `testar-local.sh`; com `--sem-actions`, também o ensaio do `implantar-sem-actions.sh`) e os testes de unidade dos logs guardados pelo `implantar.sh` (`testar-implantar-logs.sh`), do `genesis-servicos.env` do `instalar.sh` (`testar-instalar.sh`), do `implantar.sh migrar-banco` (`testar-migrar-banco.sh`), do `implantar-sem-actions.sh` (`testar-implantar-sem-actions.sh`) e do vigia da implantação (`testar-vigia-implantacao.sh`), sem Docker; rodam no CI e no `scripts/verificar-local.sh` |
 
 Na VPS fica assim (o workflow cria tudo, menos os segredos do Google):
 
@@ -68,6 +68,12 @@ Na VPS fica assim (o workflow cria tudo, menos os segredos do Google):
                            # implantar-sem-actions.sh, repo.git (clone parcial da main), vistos, main-tratados,
                            # pdv-tratados, janela (600), vigia.log e ultima-implantacao.log
   versoes/atual, anterior, historico
+  versoes/migracao-banco   # o registro do fim da migração do Cloud SQL (gravado pelo implantar.sh migrar-banco ao
+                           # terminar; não apague): sem ele e com o genesis-servicos.env ainda marcado (a migração
+                           # pela metade), toda implantação recusa
+  .migrar-banco/           # dono 70, 700: a pasta de preparo das cópias do migrar-banco (some no fim)
+  .origem-copia.*          # 600: as ORIGEM_* e a saída da cópia dos arquivos do migrar-banco (somem no fim)
+  .saida-copia.*
   logs/                    # root 700: api-<AAAAMMDDTHHMMSSZ>-<versão>.log (600), o log da API guardado antes de
                            # cada troca do container: o trecho em volta do último reinício pelo Docker (se houve)
                            # e as últimas 5.000 linhas (20 arquivos no máximo, até 30 dias)
@@ -81,7 +87,8 @@ Na VPS fica assim (o workflow cria tudo, menos os segredos do Google):
   segredos/                # root, 700; todos os arquivos 600 (instalar.sh)
     genesis-servicos.env     # DATABASE_URL e ARMAZENAMENTO_* (o banco e os arquivos na VPS): a API, a tarefa e o
                              # backup (instalar.sh numa instalação nova; implantar.sh migrar-banco na saída do
-                             # Cloud SQL)
+                             # Cloud SQL: a marca na primeira linha e o dia das cópias na segunda enquanto ela não
+                             # termina; no fim, a primeira linha diz "concluída em")
     genesis-postgres.env     # POSTGRES_PASSWORD, o superusuário do genesis-postgres (instalar.sh)
     genesis-armazenamento.env  # RUSTFS_ACCESS_KEY e RUSTFS_SECRET_KEY, as chaves do genesis-armazenamento
                              # (instalar.sh)
@@ -964,8 +971,9 @@ avulso da imagem da versão: cria o bucket, liga o versionamento e as regras de 
 
 | Quando | Mensagem | O que fazer |
 |---|---|---|
-| Falta o `genesis-servicos.env` e existe o `genesis-google.env` | `migração do banco pendente` | A migração do Cloud SQL: `bash /opt/genesis/releases/<versão>/implantar.sh migrar-banco <pasta das cópias do dia>` (BV-B3). É o que acontece de propósito no primeiro merge com o banco na VPS: o vigia implanta e recusa |
+| Falta o `genesis-servicos.env` e existe o `genesis-google.env` | `migração do banco pendente` | A migração do Cloud SQL: `bash /opt/genesis/releases/<versão>/implantar.sh migrar-banco <pasta das cópias do dia>` ([Migração do Cloud SQL para a VPS](#migração-do-cloud-sql-para-a-vps)). É o que acontece de propósito no primeiro merge com o banco na VPS: o vigia implanta e recusa |
 | Falta o `genesis-servicos.env` e não existe o `genesis-google.env` | `rode antes o instalar.sh desta versão` | `bash /opt/genesis/releases/<versão>/instalar.sh` numa instalação nova (se ele acabou de criar o `.env`, confira os domínios e rode de novo). Se a VPS já tem o banco, o `instalar.sh` recusa (`o volume genesis-postgres-dados já tem um banco`): restaure o `genesis-servicos.env` do cofre de senhas |
+| O `genesis-servicos.env` é o do `migrar-banco` e a migração não terminou (falta o `/opt/genesis/versoes/migracao-banco`) | `migração do banco pela metade` | Rodar de novo o mesmo `migrar-banco`: continua de onde parou ([Migração do Cloud SQL para a VPS](#migração-do-cloud-sql-para-a-vps)). **Numa VPS refeita** (ou com a pasta `versoes` perdida) com um `genesis-servicos.env` do cofre ainda marcado (uma cópia guardada antes do fim da migração; a do fim já sai sem a marca): se a migração terminou de verdade (o ERP abria com todas as empresas), recrie o registro, `mkdir -p /opt/genesis/versoes && echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) registro refeito à mão" > /opt/genesis/versoes/migracao-banco`, e implante de novo |
 | O `genesis_control` não existe no `genesis-postgres` | `banco vazio` | Saindo do Cloud SQL: o `migrar-banco`. Instalação nova de verdade (nenhum dado a restaurar): `GENESIS_BANCO_NOVO=1 bash /opt/genesis/releases/<versão>/implantar.sh implantar <versão>` |
 | A versão pedida no `implantar` ou no `voltar` é do tempo do Cloud SQL (o compose dela não tem o `genesis-postgres`) | `a versão X ainda usa o Cloud SQL` | Implantar uma versão nova. O `voltar` logo depois da migração cai aqui (a anterior é a do Cloud SQL) |
 | O commit pedido ao `implantar-sem-actions.sh` (o pedido por tag `implantar/...` do vigia, ou à mão) é do tempo do Cloud SQL, numa VPS que já tem o banco na VPS (o `genesis-servicos.env` ou o volume `genesis-postgres-dados`) | `a versão X ainda usa o Cloud SQL` (na etapa 1, antes de montar as imagens) | Pedir um commit com o banco na VPS. A trava fica no `implantar-sem-actions.sh` (sempre a cópia da `main`) porque a etapa 6 roda o `instalar.sh` e o `implantar.sh` **do commit pedido**, e os de antes do banco na VPS não têm a recusa |
@@ -989,6 +997,130 @@ migração está pendente. Um `psql` no banco: `bash /opt/genesis/implantar.sh b
 fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
 echo '/swapfile none swap sw 0 0' >> /etc/fstab   # continua depois de reiniciar a VPS
 free -h                                           # Swap: 2.0Gi
+```
+
+## Migração do Cloud SQL para a VPS
+
+Uma vez só, na saída do Cloud SQL (banco-na-vps BV-B3): `implantar.sh migrar-banco` leva a produção para o
+`genesis-postgres` e o `genesis-armazenamento` a partir da **pasta das cópias resgatadas** do bucket do Google
+(`/root/genesis-resgate/AAAA-MM-DD/`, com o `manifesto.json`, o `genesis_control.dump` e um
+`genesis_emp_<codigo>.dump` por empresa) e termina com a versão nova no ar e o primeiro backup local feito. Pode ser
+rodado de novo se parar no meio: continua de onde parou.
+
+**Antes** (já acontece sozinho): o merge com o banco na VPS chega à `main`, o vigia monta a versão nova, roda o
+`instalar.sh` dela (cria os volumes, o `genesis-postgres.env` e o `genesis-armazenamento.env` e avisa "migração do
+banco pendente") e o `implantar` recusa com `migração do banco pendente`. O `estado.json` público fica `falhou` para
+esse commit: é o esperado. Nada mudou na VPS além disso; a API continua como estava (sem banco, com o Google
+suspenso).
+
+### Passo a passo do dono (no terminal da VPS, como root)
+
+1. **Descubra a versão nova**: são os 12 primeiros caracteres do commit do merge (a sessão manda). Para conferir,
+   `ls -t /opt/genesis/releases | head -n 1` mostra a pasta mais nova.
+2. **Rode a migração** com a pasta do dia mais recente do resgate (ou a pasta-mãe `/root/genesis-resgate`: aí ele usa
+   o dia mais recente que tem o `manifesto.json` e diz qual):
+
+   ```bash
+   bash /opt/genesis/releases/<versão>/implantar.sh migrar-banco /root/genesis-resgate/2026-12-03
+   ```
+
+   Leva alguns minutos (o tempo de restaurar os bancos e copiar as fotos e os XMLs). Não feche o terminal; se a
+   conexão cair, rode o mesmo comando de novo.
+3. **O que aparece**, passo a passo (cada passo termina com linhas `OK:`; um `ERRO:` para ali e diz o que fazer):
+
+   | Passo | O que faz | O que você vê |
+   |---|---|---|
+   | 1/9 Conferências | Confere tudo **sem mudar nada**: root, a versão (arquivos e imagens), os segredos do `instalar.sh`, o `genesis-google.env`, a pasta (o manifesto lido pela imagem do backup, o nome e o sha256 de cada dump, o backup do dia sem falhas e com o `genesis_control`) | `pasta ... (dia 2026-12-03): N banco(s), X bytes, cada dump com o nome e o sha256 do manifesto` |
+   | 2/9 O `genesis-servicos.env` | Gera o arquivo a partir do `genesis-google.env`: a **mesma senha** de antes, o host `genesis-postgres`, o armazenamento da VPS e o endereço público dos downloads (`https://<ERP_DOMINIO>`), com o dia das cópias anotado (rodar de novo continua só com esse dia). O `genesis-google.env` não muda | `genesis-servicos.env gerado (... valores não exibidos)` |
+   | 3/9 A API e o backup antigos fora | Guarda o log da API antiga, para a API e o backup antigos e sobe o banco e o armazenamento da VPS, com o usuário `genesis` e o bucket `genesis-arquivos` | `genesis-api parado`, `role genesis criada`, `bucket genesis-arquivos criado` |
+   | 4/9 Restauração | Banco a banco, o `genesis_control` primeiro, das cópias do dia | uma linha `OK: <banco> restaurado` por banco |
+   | 5/9 O host do banco | No controle, a linha que apontava para o proxy do Cloud SQL passa a apontar para o `genesis-postgres`. Se sobrar outro servidor ativo com outro host, para aqui (veja "Se parar no meio") | `servidores_banco: 1 linha(s) de genesis-cloudsql-proxy passaram para genesis-postgres:5432` |
+   | 6/9 Os arquivos | Copia as fotos dos produtos, os XMLs e as exportações do bucket do Google para o armazenamento da VPS (a origem só é lida) | `cópia concluída: N copiado(s) ...`. Com o Google fora: um `ATENÇÃO` e segue |
+   | 7/9 A implantação | A implantação normal da versão: migrações do controle e das empresas, API, ERP e backup no ar; grava o fim da migração (`/opt/genesis/versoes/migracao-banco`) e troca a marca da primeira linha do `genesis-servicos.env` pela da migração concluída | os passos 1/4 a 4/4 de sempre e `migração registrada` |
+   | 8/9 O primeiro backup | O backup do dia no armazenamento da VPS | `primeiro backup local feito` e o estado do backup |
+   | 9/9 Resumo | Os bancos com o tamanho, os restaurados agora e os que já estavam, os arquivos copiados e os próximos passos | — |
+
+4. **Depois**, confira:
+   - Entre no ERP: as empresas, os produtos e as vendas até o dia das cópias. **O que foi feito no ERP depois da cópia
+     (a madrugada do dia da pasta) se perdeu** e precisa ser refeito.
+   - Em **Terminais** e **Alertas**, os caixas voltam a aparecer: eles guardaram as vendas e reenviam sozinhos (nenhuma
+     venda do caixa se perde).
+   - `bash /opt/genesis/implantar.sh estado`: os containers (com `genesis-postgres` e `genesis-armazenamento`), o
+     backup e `Migração do Cloud SQL: concluída em ...`.
+   - **Guarde** a pasta `/root/genesis-resgate` como está e baixe para o seu computador uma cópia dela e do
+     `/opt/genesis/segredos/genesis-servicos.env` (no cofre de senhas, ao lado do `genesis-app.env`).
+   - O `estado.json` do vigia continua `falhou` para o commit do merge até o próximo merge (é o esperado: a
+     implantação foi feita à mão, pelo `migrar-banco`). O próximo merge implanta sozinho, como antes.
+   - O `voltar` logo depois recusa (`a versão X ainda usa o Cloud SQL`): a anterior é a do tempo do Cloud SQL.
+
+**Se parar no meio** (um `ERRO:`, a conexão caiu, Ctrl+C): corrija a causa que a mensagem diz e rode **o mesmo
+comando** de novo. Ele não gera outro `genesis-servicos.env` (o da execução anterior tem uma marca na primeira linha),
+pula os bancos que já estão restaurados por inteiro ("restaurado numa execução anterior": um banco só ganha o nome
+final no último instante da restauração, então um banco com o nome final está completo) e refaz o resto. Uma
+restauração que parou pode deixar o banco temporário `<banco>__rest`: a execução seguinte o apaga antes de recomeçar
+aquele banco. Enquanto a migração não termina, o `implantar` (e o vigia) recusam com `migração do banco pela
+metade`, para ninguém implantar por cima de uma restauração incompleta. Depois que ela termina, rodar o
+`migrar-banco` de novo só diz que já foi concluída.
+
+- **Sempre as cópias do mesmo dia.** A primeira execução anota o dia das cópias no `genesis-servicos.env`. Rodar de
+  novo com a pasta de outro dia recusa sem mudar nada (`esta migração começou com as cópias de AAAA-MM-DD`): os bancos
+  já restaurados ficariam do primeiro dia e os outros viriam do segundo, com o controle (usuários, empresas) de um dia
+  e parte das empresas de outro. Com a pasta-mãe `/root/genesis-resgate`, ele escolhe sozinho o dia anotado, mesmo
+  que exista um mais novo.
+- **Recomeçar com as cópias de outro dia** (só se as do primeiro dia não servem, por exemplo um dump que passa no
+  sha256 e não restaura): os bancos restaurados com o primeiro dia têm de ser apagados antes. A API está fora do ar
+  durante toda a migração, então nada foi gravado neles; as cópias originais continuam na pasta do resgate. Para ver
+  quais existem e apagar cada um:
+
+  ```bash
+  echo "select datname from pg_database where datname like 'genesis%' order by 1" | docker exec -i genesis-postgres psql -U postgres -At
+  echo 'drop database "genesis_control" with (force)' | docker exec -i genesis-postgres psql -U postgres   # um por banco
+  bash /opt/genesis/releases/<versão>/implantar.sh migrar-banco /root/genesis-resgate/<outro dia> --recomecar-outro-dia
+  ```
+
+  Com a opção, o passo 4 confere que não sobrou o `genesis_control` nem um `genesis_emp_*` (se sobrou, recusa e diz
+  quais, sem restaurar nada) e só então anota o dia novo e restaura tudo dele. Um `<banco>__rest` que sobrou não
+  precisa ser apagado à mão.
+- **Outro servidor ativo em `servidores_banco`** (`servidores_banco tem servidor(es) ativo(s) fora do
+  genesis-postgres`): o passo 5 troca o host só das linhas que apontavam para o host do `DATABASE_URL` antigo
+  (normalmente `genesis-cloudsql-proxy`). Se sobrar outra linha ativa (um servidor cadastrado à mão, ou a linha
+  `padrao` com outro host), a migração para ali, antes dos arquivos e da implantação: no passo 7 a migração das
+  empresas pararia nas empresas desse servidor (o host não existe na VPS) e ela ficaria pela metade a cada execução.
+  Neste momento o `genesis-backup` está parado e o `/opt/genesis/implantar.sh` ainda é o da versão do Cloud SQL, então
+  fale direto com o `genesis-postgres`:
+
+  ```bash
+  echo "select nome, host, porta from servidores_banco where excluido_em is null" | docker exec -i genesis-postgres psql -U postgres -d genesis_control
+  # se as empresas dele estão nas cópias (os genesis_emp_<codigo>.dump da pasta), aponte-o para o banco da VPS:
+  echo "update servidores_banco set host = 'genesis-postgres', porta = 5432 where nome = '<nome>' and excluido_em is null" | docker exec -i genesis-postgres psql -U postgres -d genesis_control
+  ```
+
+  e rode o mesmo comando de novo. Se o servidor é mesmo outro (outro PostgreSQL, alcançável da VPS) e deve continuar
+  assim, rode com `--manter-outros-servidores`: aí o passo 5 só avisa.
+
+**`--sem-arquivos`**: pula a cópia dos arquivos (o passo 6). Use se o bucket do Google não responde e você não quer
+esperar; sem ele, a migração tenta, avisa se o Google não responder e segue do mesmo jeito.
+
+**Recusas do passo 1** (nada muda): a pasta sem o `manifesto.json` (nem numa subpasta `AAAA-MM-DD`), um dump com o
+sha256 diferente do manifesto (cortado na cópia ou de outro dia), um nome de arquivo com caminho, o backup do dia com
+falhas (use a pasta de outro dia), sem o `genesis_control`, a pasta de um dia com o manifesto de outro, numa execução
+seguinte a pasta de um dia diferente do anotado na primeira (veja "Sempre as cópias do mesmo dia"), sem o
+`genesis-google.env`, um `genesis-servicos.env` que não veio do `migrar-banco` (a VPS já está no banco local), o
+volume do banco já com um banco e sem o `genesis-servicos.env` (restaure o arquivo do cofre), sem os segredos do
+`instalar.sh` (rode o `instalar.sh` da versão), o script rodado de fora da pasta da versão ou a versão do tempo do
+Cloud SQL.
+
+### Copiar os arquivos depois
+
+Se o passo 6 avisou (o Google não respondeu, ou algum arquivo falhou) e o bucket do Google voltar a responder, a
+cópia se repete à mão; ela pula o que já está no destino com o mesmo tamanho. As `ORIGEM_*` vão por um arquivo 600,
+nunca na linha de comando:
+
+```bash
+cd /opt/genesis
+(umask 077; sed -n 's/^ARMAZENAMENTO_/ORIGEM_/p' segredos/genesis-google.env > /root/origem-copia.env)
+docker compose run --rm --no-deps -T --env-from-file /root/origem-copia.env genesis-backup copiar-bucket
+rm -f /root/origem-copia.env
 ```
 
 ## Backup (I1b)
@@ -1933,6 +2065,135 @@ ficaram com o faturamento suspenso, para containers na VPS).
   vida), o mesmo com `GENESIS_BANCO_NOVO=1` (passou ao passo 2/4) e com o `genesis_control` criado (a role mantida, o
   bucket "já existe"), o `estado` com os volumes, e o `instalar.sh` numa VPS do tempo do Cloud SQL (só o aviso da
   migração pendente). O `testar-local.sh` (a stack inteira) é do BV-B6.
+
+### BV-B3 — `implantar.sh migrar-banco`: a saída do Cloud SQL de uma vez (23/12/2026)
+
+- **Uma ação do `implantar.sh`, com a trava o tempo todo.** O `migrar-banco` roda sob o `flock` do fim do script (o
+  mesmo das implantações) e termina pelo `implantar_com_trava` do BV-B2, sem soltar a trava no meio: o vigia que
+  acorde durante a migração encontra a trava ocupada. A versão é a da pasta do próprio script
+  (`readlink -f` do `BASH_SOURCE` tem de ser `/opt/genesis/releases/<versão>`): rodar o link `/opt/genesis/implantar.sh`
+  (que ainda aponta para a versão do Cloud SQL) ou uma cópia de fora recusa com o comando certo.
+- **Nada muda antes do fim do passo 1.** Root, `conferir_versao` e `conferir_banco_local` (arquivos, imagens e o
+  `genesis-postgres` no compose), a migração já concluída, o `genesis-servicos.env` (marcado: continua; sem marca:
+  recusa), o `genesis-google.env`, o volume do banco já com um cluster sem o `genesis-servicos.env` (o mesmo teste do
+  `instalar.sh`), o `DATABASE_URL` antigo (`postgres://usuario:senha@host[:porta]/genesis_control`), os volumes, os
+  segredos do `instalar.sh` e o `ERP_DOMINIO` só então; e a pasta inteira. Só depois disso alguma coisa para, sobe ou
+  é gravada.
+- **A pasta: a do dia ou a mãe.** A pasta com o `manifesto.json` é a do dia; sem ele, as subpastas `AAAA-MM-DD` com o
+  manifesto e a mais recente delas (a ordem do glob é a cronológica), dita na saída. O manifesto é lido pelo `jq` da
+  **imagem do backup da versão** (`docker run --rm -i --network none --read-only --cap-drop ALL
+  --security-opt no-new-privileges:true --entrypoint jq`, o arquivo pela entrada padrão; a VPS não depende de `jq`)
+  e sai em linhas `@tsv`. Cada banco: nome `^[a-z_][a-z0-9_]{0,56}$` (o `<banco>__rest` cabe nos 63 do PostgreSQL),
+  sem repetir, `arquivo` exatamente `<banco>.dump`, sha256 em hexadecimal, arquivo comum (não link) e o `sha256sum`
+  do host igual. O dia do manifesto tem de ser o nome da pasta (quando ela tem esse formato), o `status` `ok` sem
+  `falhas` e o `genesis_control` presente. **O backup do dia com falha recusa**: o banco que faltou só apareceria
+  no fim, na migração das empresas, com a API já fora do ar e o resto restaurado; melhor escolher outro dia antes de
+  mudar algo.
+- **O `genesis-servicos.env` marcado.** A primeira linha é `# genesis-servicos.env gerado pelo implantar.sh
+  migrar-banco em <data>`: é como a execução seguinte sabe que pode continuar com ele (e o `instalar.sh` o aceita
+  como qualquer outro: as mesmas chaves). O `DATABASE_URL` leva o `usuario:senha` **como está escrito** no
+  `genesis-google.env` (sem decodificar nem codificar de novo: a role nasce da mesma decodificação que a API faz, e o
+  controle guarda a mesma senha cifrada), o banco `genesis_control`, o host `genesis-postgres:5432` e os parâmetros
+  de antes menos o `sslmode` (o `genesis-postgres` fala sem TLS, só na rede interna). As `ARMAZENAMENTO_*` são as do
+  RustFS com as chaves do `genesis-armazenamento.env`, e o `ARMAZENAMENTO_ENDPOINT_PUBLICO` é `https://<ERP_DOMINIO>`
+  (a API passa a usá-lo no BV-B4). Gravado por rename, root 600 (o `gravar_segredo` encadeia a escrita, o `chmod` e
+  o `mv` com `&&`: uma escrita que falha não troca o arquivo). O `genesis-google.env` nunca é escrito. A segunda
+  linha, `# dia das cópias: AAAA-MM-DD`, é o dia da primeira execução (veja a retomada abaixo).
+- **`versoes/migracao-banco` é o fim da migração.** Gravado logo depois de o `implantar_com_trava` terminar bem (antes
+  do primeiro backup, que pode falhar sem desfazer nada). Enquanto o `genesis-servicos.env` é o marcado e esse
+  arquivo não existe, o `exigir_servicos` do `implantar` (e o vigia, que chama o `implantar`) recusa com `migração
+  do banco pela metade`: um `implantar` normal subiria a API sobre um banco com metade das empresas, e uma migração das
+  empresas criaria as que faltam vazias. A variável interna `MIGRANDO` (zerada no começo do script, não vem do
+  ambiente) libera só o `implantar_com_trava` chamado pelo próprio `migrar-banco`. Com o arquivo, o `migrar-banco`
+  recusa ("já foi concluída") e o `estado` diz quando foi. **Logo depois do registro, a marca sai do
+  `genesis-servicos.env`**: a primeira linha passa a `# genesis-servicos.env da migração do Cloud SQL (implantar.sh
+  migrar-banco), concluída em <data>, com as cópias de <dia>.` (o resto do arquivo fica igual, lido inteiro antes de
+  gravar). A trava dependia de um arquivo que só existe naquela VPS (`versoes/migracao-banco`) e de uma marca que ia
+  para o cofre; numa VPS refeita com o arquivo do cofre, o `implantar` recusaria para sempre. Agora a cópia que o
+  resumo manda guardar já sai sem a marca; para uma cópia guardada antes do fim, a tabela de Travas diz como recriar o
+  registro. A ordem (registro, depois a marca) deixa uma parada entre os dois no estado já liberado.
+- **Retomada pelo nome final.** O `restaurar` do BV-B1 só cria o nome final no `RENAME` do fim; o banco que existe
+  com esse nome foi restaurado por inteiro, e é pulado (pela consulta ao `pg_database` ou pela saída 4 do
+  `restaurar`). O `<banco>__rest` de uma execução morta não conta: o próprio `restaurar` o apaga e recomeça. Qualquer
+  outra saída para a migração com o comando para rodar de novo e a saída do `restaurar`; a mensagem não afirma o
+  estado do `__rest` (ele sobra quando o container morre por SIGKILL, como no limite de memória de 64 MB, ou quando o
+  `genesis-backup` não consegue apagá-lo): diz que um que tenha sobrado é apagado pela execução seguinte, e nas saídas
+  137 e 143 que o container foi encerrado à força. O `genesis_control` vai primeiro (é o que o resto confere), depois
+  as empresas na ordem do manifesto.
+- **A retomada só com as cópias do mesmo dia.** Os bancos prontos são pulados pelo nome, sem olhar de que dia vieram;
+  uma retomada com outra pasta (o README oferece a pasta-mãe, e um dump que passa no sha256 e não restaura empurra
+  para outro dia) juntaria o controle e parte das empresas de um dia com as outras empresas de outro, sem aviso. O dia
+  da primeira execução vai na segunda linha do `genesis-servicos.env` marcado (o arquivo que já diz "migração em
+  andamento"; gravado com ele, no passo 2); na retomada, o passo 1 recusa outro dia sem mudar nada, e a pasta-mãe
+  escolhe o dia anotado antes do mais recente. Recomeçar de outro dia é explícito: `--recomecar-outro-dia` passa no
+  passo 1, e o passo 4 (com o banco no ar) recusa enquanto existir o `genesis_control` ou um `genesis_emp_*` (o dono
+  os apaga antes, README › Se parar no meio; nada foi gravado neles, a API está fora durante a migração) e só então
+  troca o dia anotado. Um `genesis-servicos.env` marcado sem a linha (editado à mão) só avisa, e o passo 2 a grava.
+- **A pasta de preparo.** A pasta do resgate é do root, 700/600, e o container do backup roda como 70: a do dia é
+  copiada para `/opt/genesis/.migrar-banco/<dia>/` (umask 077, depois `chown -R 70:70`, 700/600), montada só leitura
+  num container avulso da imagem da versão (`compose run --rm --no-deps -T -v <preparo>:/resgate:ro genesis-backup
+  restaurar <dia> <banco> --pasta /resgate`) e apagada no fim por um `trap EXIT` (sucesso ou falha: a execução
+  seguinte prepara de novo). A pasta do resgate fica intacta.
+- **O host do controle: o do `DATABASE_URL` antigo.** `update servidores_banco set host = 'genesis-postgres', porta
+  = 5432 where host = '<host antigo>' and excluido_em is null` (a linha `padrao` nasceu do `DATABASE_URL`; o host sai
+  da URL do `genesis-google.env`, normalmente `genesis-cloudsql-proxy`), pelo superusuário dentro do container, com a
+  contagem; o gatilho `fn_versao_local` cuida de `versao` e `atualizado_em` (conferido no esquema de verdade do
+  controle, as migrações 0000 a 0002 num PostgreSQL local: a linha ativa trocou e ganhou versão nova, a excluída
+  ficou). Rodar de novo acha 0 linhas. **Um servidor ativo que sobra com outro host para a migração no passo 5**,
+  antes dos arquivos e da implantação, com o nome, o host e a porta de cada um: no passo 7 o `migrar-empresas` falharia
+  nas empresas dele (sai com 1), o `implantar_com_trava` pararia sem gravar o `versoes/migracao-banco`, e cada nova
+  execução repetiria a falha (o `update` já não acha nada). A mensagem traz um comando que funciona nesse momento
+  (`docker exec -i genesis-postgres psql -U postgres -d genesis_control`, o SQL pela entrada padrão): o
+  `genesis-backup` foi parado no passo 3 (o `docker inspect` do `backup` passaria e o `docker exec` falharia) e o
+  `/opt/genesis/implantar.sh` ainda é o link da versão do Cloud SQL até o passo 7. `--manter-outros-servidores`, para
+  um servidor que é mesmo outro e que a VPS alcança, troca a recusa por um aviso. Só acontece com um servidor
+  cadastrado à mão (a API só cria a `padrao`, no `garantirPadrao`).
+- **As `ORIGEM_*` da cópia por arquivo, nunca na linha de comando.** Saem das `ARMAZENAMENTO_*` do
+  `genesis-google.env` (o texto como está escrito, lido depois pelo mesmo leitor de `env_file` do Compose que o lia
+  antes) para um `mktemp` 600 em `/opt/genesis`, lido pelo `compose run --env-from-file` (conferido no `run --help`;
+  existe no Compose da VPS; a ajuda é lida inteira antes do `grep`, porque com o `pipefail` o `grep -q` que sai no
+  primeiro achado mata o Compose com SIGPIPE e o pipe "falharia" mesmo com a opção) e apagado logo depois (e no
+  `trap`). No Compose sem a opção, pelo ambiente de um subshell
+  (`-e NOME` sem o valor: o Compose pega do ambiente dele). A saída 3 (a origem não respondeu) e a 1 (algum objeto
+  falhou) só avisam: as fotos e os XMLs se enviam de novo pelo ERP, e a cópia se repete à mão depois (README ›
+  Copiar os arquivos depois). O resumo vem da linha "cópia concluída" do `copiar-bucket`.
+- **A API e o backup antigos param antes de subir o banco** (o log da API antiga guardado antes, como em toda troca);
+  o `up` do banco e do armazenamento, a role e o bucket são as funções do passo 1/4 do BV-B2 (`subir_banco_local`,
+  separado do `preparar_banco_local`, que confere o `genesis_control` depois).
+- **Testes:** `testar-migrar-banco.sh` (dublês de `docker`, `id` e `chown`; o dublê guarda os bancos de um
+  `genesis-postgres` de mentira, confere a pasta de preparo montada, responde ao `jq` da imagem do backup com o `jq`
+  do host e registra o que a cópia recebeu): as recusas do passo 1 sem mudar nada (sem pasta, não root, fora da
+  release, a versão do Cloud SQL, pasta sem manifesto, sha256 errado pela pasta-mãe, `arquivo` com caminho, backup
+  com falhas, sem o controle, a pasta de um dia com o manifesto de outro, manifesto fora do formato, sem o
+  `genesis-google.env`, o `genesis-servicos.env` de outra origem, o volume com um cluster, sem o
+  `genesis-armazenamento.env`, sem os volumes); a falha na restauração de uma empresa (o `genesis-servicos.env` com a
+  marca, a URL de antes com a senha difícil como estava escrita, o host novo, sem o `sslmode` e com o outro parâmetro,
+  600; o `genesis-google.env` intacto; a ordem até ali; a role com a senha decodificada; a pasta de preparo apagada;
+  o `implantar` e o `estado` com a migração pela metade, inclusive com `MIGRANDO=1` no ambiente); a segunda execução
+  (pela pasta-mãe com um dia mais novo: continua pelo dia anotado; o resto do `genesis-servicos.env` igual, os
+  bancos prontos pulados, o `__rest` restaurado de novo, o host, a cópia com as `ORIGEM_*` por arquivo 600 e a saída 1
+  só avisando, as migrações, a troca, o registro, a marca trocada pela da migração concluída, o primeiro backup, o
+  resumo); entre as duas, a retomada com a pasta de outro dia (recusa sem mudar nada); a migração concluída (recusa;
+  o `implantar` volta ao normal; sem o `versoes/migracao-banco`, como numa VPS refeita com o arquivo do cofre, nada
+  trava e o `migrar-banco` recusa); a pasta do dia com `--sem-arquivos` e outro host no `DATABASE_URL` (o `update` e
+  a mensagem com ele, não com o padrão); o Compose sem o `--env-from-file` com a origem fora (as `ORIGEM_*` pelo
+  ambiente); outro servidor ativo em `servidores_banco` (para no passo 5 a cada execução, sem copiar nem implantar,
+  com o comando do `genesis-postgres`; com `--manter-outros-servidores` só avisa, e a origem fora pelo
+  `--env-from-file` só avisa); e o recomeço de outro dia (o `restaurar` morto com a saída 137 e a mensagem sem afirmar
+  o `__rest`; `--recomecar-outro-dia` recusa com o `genesis_control` da primeira execução e, sem ele, restaura tudo
+  do outro dia e o anota). Em todos, nenhuma senha ou chave na saída nem nas chamadas ao
+  Docker. **Ensaio real** (23/12/2026, na sessão, Docker 29 e Compose 5.8.1, com o `genesis-backup` da versão
+  montado e uma API de mentira): um "Cloud SQL" num PostgreSQL 18.7 à parte (o `genesis_control` com
+  `servidores_banco`, duas empresas com `pg_trgm`, índice GIN e nomes acentuados, bancos com o ICU `pt-BR`), os dumps
+  do `pg_dump` num resgate `AAAA-MM-DD` com o manifesto, um "bucket do Google" no próprio RustFS com uma foto de nome
+  acentuado e o `backups/estado.json`. Com um dump cortado (e o sha256 do manifesto refeito para passar o passo 1),
+  a migração restaurou o controle e a primeira empresa e parou na segunda com a mensagem de rodar de novo, sem sobrar
+  `__rest`; o `implantar` recusou com a migração pela metade. Com o dump certo, a segunda execução pulou os dois
+  bancos prontos, restaurou o que faltava, trocou o host só da linha ativa (a excluída ficou), copiou a foto (o
+  `estado.json` pulado), implantou, registrou e fez o primeiro backup no RustFS. Conferido depois: a ordem do ICU nos
+  nomes, as extensões, a role `genesis` sem SUPERUSER, a foto com o `Content-Type` e a pasta de preparo e os
+  temporários apagados; a terceira execução recusou ("já foi concluída"). O ensaio com a API de verdade e a stack
+  inteira é o do BV-B6.
 
 ## Pendências
 

@@ -454,6 +454,7 @@ job_imagens() {
   passo 'Script do backup (testes de unidade)' bash infra/producao/backup/testar-genesis-backup.sh || return 1
   passo 'Logs do implantar.sh (testes de unidade)' bash infra/producao/teste/testar-implantar-logs.sh || return 1
   passo 'instalar.sh (testes de unidade)' bash infra/producao/teste/testar-instalar.sh || return 1
+  passo 'migrar-banco do implantar.sh (testes de unidade)' bash infra/producao/teste/testar-migrar-banco.sh || return 1
   passo 'Implantação sem o Actions (testes de unidade)' bash infra/producao/teste/testar-implantar-sem-actions.sh ||
     return 1
   passo 'Vigia da implantação (testes de unidade e systemd-analyze verify)' \

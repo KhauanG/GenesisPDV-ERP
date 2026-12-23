@@ -21,6 +21,12 @@
 #                                     # foi publicado") (README › Página de download do PDV)
 #   implantar.sh logs [guardar]       # logs da API guardados antes de cada troca do container (e os reinícios do
 #                                     # atual); `guardar` guarda agora (README › A API reiniciou sozinha)
+#   implantar.sh migrar-banco <pasta das cópias do dia> [--sem-arquivos] [--recomecar-outro-dia]
+#                [--manter-outros-servidores]
+#                                     # a saída do Cloud SQL, de uma vez: restaura as cópias resgatadas no banco da
+#                                     # VPS, copia os arquivos do bucket do Google e implanta esta versão; rodar de
+#                                     # novo continua de onde parou, com as cópias do mesmo dia (README › Migração do
+#                                     # Cloud SQL para a VPS)
 #
 # Ordem do `implantar`: banco e arquivos na VPS no ar (genesis-postgres e genesis-armazenamento, o usuário `genesis`,
 # o bucket e as travas) → migração do controle → migração das empresas (canário, depois lotes) → nova API, novo ERP e
@@ -32,6 +38,13 @@
 # genesis_control não existe no genesis-postgres (banco vazio: a migração do controle criaria um controle novo, sem
 # dados, e a API subiria "saudável"), salvo GENESIS_BANCO_NOVO=1 (instalação nova de verdade); o `implantar` e o
 # `voltar` recusam a versão do tempo do Cloud SQL (o compose dela não tem o genesis-postgres).
+# Migração do Cloud SQL (banco-na-vps BV-B3; README › Migração do Cloud SQL para a VPS): o `migrar-banco` gera o
+# genesis-servicos.env a partir do genesis-google.env (a mesma senha; marcado na primeira linha, com o dia das cópias
+# na segunda), restaura banco a banco as cópias da pasta do resgate, corrige o host em servidores_banco, copia os
+# arquivos do bucket do Google e termina pelo fluxo do `implantar`, com a trava das implantações o tempo todo. Enquanto
+# ele não termina (o genesis-servicos.env marcado e sem o versoes/migracao-banco), o `implantar` recusa: a migração
+# pela metade (o controle restaurado, uma empresa não, ou o host ainda do proxy) subiria uma API "saudável" sem parte
+# dos dados. No fim, a marca dá lugar à linha da migração concluída (a cópia do cofre já sai sem ela).
 # Antes de recriar o genesis-api (implantar, voltar, volta automática, token-monitor), o log dele vai para $PASTA/logs
 # (as últimas linhas e, se o Docker o reiniciou, o trecho em volta do último reinício): o `docker logs` some com o
 # container (a causa do reinício de 04/11/2026 se perdeu assim).
@@ -62,7 +75,26 @@ LOGS_DIAS=30
 SEGREDOS=$PASTA/segredos
 SERVICOS_ENV=$SEGREDOS/genesis-servicos.env
 GOOGLE_ENV=$SEGREDOS/genesis-google.env
+POSTGRES_ENV=$SEGREDOS/genesis-postgres.env
+ARMAZENAMENTO_ENV=$SEGREDOS/genesis-armazenamento.env
 VOLUMES_DADOS=(genesis-postgres-dados genesis-objetos)
+# Migração do Cloud SQL (banco-na-vps BV-B3): a primeira linha do genesis-servicos.env que ela gera (rodar de novo
+# continua com ele), a linha dele com o dia das cópias da primeira execução (a retomada recusa outro dia), a primeira
+# linha que troca a marca no fim (o arquivo deixa de ser o da migração pela metade, mesmo sem o registro), o registro
+# da migração concluída (depois dele o `implantar` volta ao normal e o `migrar-banco` recusa), a pasta de preparo das
+# cópias (dentro de $PASTA, dono 70: o usuário do genesis-backup lê) e o que o genesis-servicos.env aponta (os nomes
+# dos serviços na rede genesis-interna, os mesmos do instalar.sh).
+MARCA_MIGRACAO='# genesis-servicos.env gerado pelo implantar.sh migrar-banco'
+LINHA_DIA_COPIAS='# dia das cópias: '
+MARCA_CONCLUIDA='# genesis-servicos.env da migração do Cloud SQL (implantar.sh migrar-banco), concluída em'
+MIGRACAO_CONCLUIDA=$VERSOES/migracao-banco
+PREPARO=$PASTA/.migrar-banco
+UID_BACKUP=70
+HOST_BANCO=genesis-postgres
+ENDPOINT_ARMAZENAMENTO=http://genesis-armazenamento:9000
+BUCKET_ARQUIVOS=genesis-arquivos
+# Só o `migrar-banco` liga (o `implantar` do fim dele passa pela trava da migração pela metade); nunca do ambiente.
+MIGRANDO=
 
 passo() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
 ok() { printf '\033[1;32mOK:\033[0m %s\n' "$*"; }
@@ -259,7 +291,14 @@ limpar() {
 # (e recusa gerar outro se o volume do banco já tem um banco: aí o arquivo volta do cofre de senhas).
 exigir_servicos() {
   local script=$1
-  [ -s "$SERVICOS_ENV" ] && return 0
+  if [ -s "$SERVICOS_ENV" ]; then
+    # O arquivo da migração que ainda não terminou: o controle pode estar restaurado e uma empresa não (ou o host de
+    # servidores_banco ainda o do proxy); a migração do controle passaria e a API subiria sem parte dos dados.
+    if [ -z "$MIGRANDO" ] && servicos_da_migracao && [ ! -s "$MIGRACAO_CONCLUIDA" ]; then
+      erro "migração do banco pela metade: o $SERVICOS_ENV foi gerado pelo migrar-banco, que ainda não terminou. Nada foi mudado. Na VPS, rode de novo: bash $script migrar-banco <pasta das cópias do dia> (continua de onde parou; README › Migração do Cloud SQL para a VPS)."
+    fi
+    return 0
+  fi
   if [ -e "$GOOGLE_ENV" ]; then
     erro "migração do banco pendente: falta $SERVICOS_ENV (esta VPS tinha o banco no Cloud SQL). Nada foi mudado. Na VPS: bash $script migrar-banco <pasta das cópias do dia> (README › Banco e arquivos na VPS)."
   fi
@@ -267,10 +306,13 @@ exigir_servicos() {
 }
 
 # psql do superusuário `postgres` dentro do genesis-postgres, pelo socket local (sem senha e sem rede): o SQL vem
-# da entrada padrão, nunca da linha de comando (que o `ps` do host mostra).
-psql_postgres() {
-  docker exec -i genesis-postgres psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres "$@"
+# da entrada padrão, nunca da linha de comando (que o `ps` do host mostra). psql_banco: no banco $1.
+psql_banco() {
+  local banco=$1
+  shift
+  docker exec -i genesis-postgres psql -X -q -v ON_ERROR_STOP=1 -U postgres -d "$banco" "$@"
 }
+psql_postgres() { psql_banco postgres "$@"; }
 
 # Decodifica só as sequências %XX da URL, como o pg-connection-string da API (decodeURIComponent da userinfo) e o
 # decodificar_url do genesis-backup: `+` continua `+` e a barra invertida é literal; um `%` que não abre um %XX válido
@@ -349,20 +391,33 @@ exigir_controle() {
   fi
 }
 
-# Passo 1/4 da implantação: o genesis-servicos.env e os volumes externos, banco e arquivos no ar, a role `genesis`, o
-# bucket (genesis-backup garantir-bucket, num container avulso da imagem da versão) e a trava do banco vazio.
-preparar_banco_local() {
-  local versao=$1 script=$2 volume
-  exigir_servicos "$script"
+# Os volumes externos dos dados existem (o instalar.sh cria).
+exigir_volumes() {
+  local script=$1 volume
   for volume in "${VOLUMES_DADOS[@]}"; do
     docker volume inspect "$volume" >/dev/null 2>&1 ||
       erro "falta o volume $volume: rode antes o instalar.sh desta versão (bash ${script%/*}/instalar.sh). Nada foi mudado."
   done
+}
+
+# O genesis-servicos.env e os volumes externos, banco e arquivos no ar, a role `genesis` e o bucket (genesis-backup
+# garantir-bucket, num container avulso da imagem da versão). O passo 1/4 da implantação e o passo 3 do migrar-banco
+# (que ainda não tem o genesis_control: ele vem da restauração).
+subir_banco_local() {
+  local versao=$1 script=$2
+  exigir_servicos "$script"
+  exigir_volumes "$script"
   compose "$versao" up -d --wait --wait-timeout "$ESPERA" genesis-postgres genesis-armazenamento ||
     erro "o banco e os arquivos na VPS não ficaram saudáveis em ${ESPERA}s (nada foi migrado nem trocado). Confira na VPS com bash $script estado."
   garantir_usuario_genesis
   compose "$versao" run --rm --no-deps -T genesis-backup garantir-bucket ||
     erro "não deu para garantir o bucket no genesis-armazenamento (nada foi migrado nem trocado; a mensagem do genesis-backup está acima)."
+}
+
+# Passo 1/4 da implantação: subir_banco_local e a trava do banco vazio.
+preparar_banco_local() {
+  local versao=$1 script=$2
+  subir_banco_local "$versao" "$script"
   exigir_controle "$script"
   ok "banco e arquivos na VPS no ar"
 }
@@ -469,10 +524,14 @@ estado() {
   atual=$(ler_versao atual)
   if [ ! -s "$SERVICOS_ENV" ]; then
     if [ -e "$GOOGLE_ENV" ]; then
-      aviso "migração do banco pendente (falta $SERVICOS_ENV): as implantações recusam até o migrar-banco (README › Banco e arquivos na VPS)."
+      aviso "migração do banco pendente (falta $SERVICOS_ENV): as implantações recusam até o migrar-banco (README › Migração do Cloud SQL para a VPS)."
     else
       aviso "falta $SERVICOS_ENV: rode o instalar.sh (README › Banco e arquivos na VPS)."
     fi
+  elif servicos_da_migracao && [ ! -s "$MIGRACAO_CONCLUIDA" ]; then
+    aviso "migração do banco pela metade (o migrar-banco começou e não terminou): as implantações recusam até ele terminar; rode-o de novo (README › Migração do Cloud SQL para a VPS)."
+  elif [ -s "$MIGRACAO_CONCLUIDA" ]; then
+    echo "Migração do Cloud SQL: concluída em $(cut -d' ' -f1 "$MIGRACAO_CONCLUIDA")"
   fi
   estado_curto
   estado_volumes
@@ -707,6 +766,520 @@ pdv() {
   esac
 }
 
+# --- Migração do Cloud SQL para a VPS (banco-na-vps BV-B3; README › Migração do Cloud SQL para a VPS) ---------------
+
+# Valor de uma chave num arquivo KEY=valor (a última linha), sem imprimir.
+valor() { sed -n "s/^$2=//p" "$1" | tail -n 1; }
+
+# Grava a entrada padrão em $1 de uma vez (root 600, por rename: nunca um arquivo de segredo pela metade).
+gravar_segredo() {
+  local destino=$1
+  (
+    umask 077
+    cat >"$destino.novo" && chmod 600 "$destino.novo" && mv -f "$destino.novo" "$destino"
+  )
+}
+
+# O genesis-servicos.env foi gerado pelo migrar-banco (a marca na primeira linha).
+servicos_da_migracao() {
+  [ -s "$SERVICOS_ENV" ] && [ "$(head -c ${#MARCA_MIGRACAO} "$SERVICOS_ENV")" = "$MARCA_MIGRACAO" ]
+}
+
+# O dia das cópias gravado no genesis-servicos.env marcado (vazio se ele não diz).
+dia_da_migracao() {
+  sed -n "s/^$LINHA_DIA_COPIAS\([0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}\).*/\1/p" "$SERVICOS_ENV" | head -n 1
+}
+
+# Grava (ou troca) no genesis-servicos.env marcado a linha do dia das cópias (DIA), logo depois da marca; o resto fica
+# como está. O conteúdo é lido inteiro antes de gravar (uma leitura que falha não vira um arquivo cortado).
+gravar_dia_servicos() {
+  local resto
+  resto=$(tail -n +2 "$SERVICOS_ENV" | sed "/^$LINHA_DIA_COPIAS/d") || erro "não deu para ler o $SERVICOS_ENV."
+  {
+    head -n 1 "$SERVICOS_ENV"
+    echo "$LINHA_DIA_COPIAS$DIA (uma execução seguinte do migrar-banco continua só com as cópias deste dia)"
+    printf '%s\n' "$resto"
+  } | gravar_segredo "$SERVICOS_ENV"
+}
+
+# No fim da migração: a marca da primeira linha dá lugar à da migração concluída; o resto fica como está. Assim o
+# arquivo deixa de travar as implantações mesmo numa VPS sem o versoes/migracao-banco (refeita, com o arquivo do cofre).
+desmarcar_servicos() {
+  local resto
+  resto=$(tail -n +2 "$SERVICOS_ENV") || erro "não deu para ler o $SERVICOS_ENV."
+  {
+    echo "$MARCA_CONCLUIDA $(date -u +%Y-%m-%dT%H:%M:%SZ), com as cópias de $DIA."
+    printf '%s\n' "$resto"
+  } | gravar_segredo "$SERVICOS_ENV"
+}
+
+# O volume do banco já tem um banco (o PG_VERSION de um cluster, até 3 níveis; o mesmo teste do instalar.sh).
+volume_com_banco() {
+  local ponto
+  ponto=$(docker volume inspect -f '{{.Mountpoint}}' "$1" 2>/dev/null) || return 1
+  [ -n "$ponto" ] && [ -d "$ponto" ] || return 1
+  [ -n "$(find "$ponto" -maxdepth 3 -name PG_VERSION -type f -print -quit 2>/dev/null)" ]
+}
+
+# O banco $1 (nome conferido) existe no genesis-postgres.
+banco_existe() {
+  local n
+  n=$(echo "select count(*) from pg_database where datname = '$1';" | psql_postgres -At) ||
+    erro "não deu para consultar o genesis-postgres (ele está no ar?). Rode de novo o migrar-banco: ele continua de onde parou."
+  [ "$n" = 1 ]
+}
+
+# A pasta do dia em DIA_DIR: a pasta dada, se tem o manifesto.json, ou, na pasta-mãe do resgate
+# (/root/genesis-resgate/AAAA-MM-DD/...), a do dia $2 (o da primeira execução da migração, numa retomada) se ela tem o
+# manifesto.json, senão a do dia mais recente com o manifesto.json (dizendo qual).
+pasta_do_dia() {
+  local pasta=$1 preferido=${2:-} d escolhida=''
+  [ "$pasta" = / ] || pasta=${pasta%/}
+  [ -d "$pasta" ] || erro "a pasta $1 não existe (ou não é uma pasta). Nada foi mudado."
+  if [ -f "$pasta/manifesto.json" ]; then
+    DIA_DIR=$pasta
+    return 0
+  fi
+  if [ -n "$preferido" ] && [ -f "$pasta/$preferido/manifesto.json" ]; then
+    DIA_DIR=$pasta/$preferido
+    ok "pasta do resgate $pasta: usando a do dia $preferido (o da primeira execução desta migração)"
+    return 0
+  fi
+  # O glob vem em ordem alfabética, que para AAAA-MM-DD é a cronológica: o último com manifesto é o mais recente.
+  for d in "$pasta"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]; do
+    [ -f "$d/manifesto.json" ] && escolhida=$d
+  done
+  [ -n "$escolhida" ] ||
+    erro "sem manifesto: $pasta não tem o manifesto.json nem uma pasta AAAA-MM-DD com o manifesto.json dentro (o resgate: <pasta>/AAAA-MM-DD/manifesto.json e os .dump). Nada foi mudado."
+  DIA_DIR=$escolhida
+  ok "pasta do resgate $pasta: usando a do dia ${escolhida##*/} (a mais recente com o manifesto.json)"
+}
+
+# O manifesto ($1) lido pelo jq da imagem do backup da versão $2 (a VPS não depende de jq), sem rede e só leitura:
+# uma linha por campo, separada por TAB (@tsv): "dia", "status", "falhas" (os bancos com falha, separados por espaço)
+# e uma "banco" por banco (nome, arquivo, sha256, tamanho). Fora do formato: "invalido".
+ler_manifesto() {
+  # shellcheck disable=SC2016 # o filtro do jq, não do shell.
+  docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+    --entrypoint jq "genesis-backup:$2" -r '
+    if type == "object" and (.bancos | type) == "array" and all(.bancos[]; type == "object") then
+      (["dia", (.dia // "" | tostring)],
+       ["status", (.status // "" | tostring)],
+       ["falhas", ((.falhas // []) | if type == "array" then map(if type == "object" then (.banco // "?") else "?" end | tostring) | join(" ") else "?" end)],
+       (.bancos[] | ["banco", (.banco // "" | tostring), (.arquivo // "" | tostring), (.sha256 // "" | tostring), (.tamanho_bytes // "" | tostring)]))
+      | @tsv
+    else "invalido" end' <"$1"
+}
+
+# Confere a pasta do dia (DIA_DIR) sem mudar nada: o manifesto do genesis-backup, sem falhas, com o genesis_control; o
+# arquivo de cada banco exatamente `<banco>.dump` (sem caminho, nem link), presente e com o sha256 do manifesto
+# (sha256sum do host). Deixa DIA (do manifesto), BANCOS_MIGRAR (o genesis_control primeiro, depois as empresas na ordem
+# do manifesto) e TAMANHO_DUMPS.
+conferir_resgate() {
+  local versao=$1 linhas tipo a b c d nome status='' falhas='' controle='' calculado
+  local -A vistos=()
+  DIA=''
+  BANCOS_MIGRAR=()
+  TAMANHO_DUMPS=0
+  [ -r "$DIA_DIR/manifesto.json" ] || erro "o manifesto $DIA_DIR/manifesto.json não pode ser lido. Nada foi mudado."
+  linhas=$(ler_manifesto "$DIA_DIR/manifesto.json" "$versao") && [ "$linhas" != invalido ] ||
+    erro "o $DIA_DIR/manifesto.json não é um manifesto do genesis-backup (JSON com a lista bancos). Nada foi mudado."
+  while IFS=$'\t' read -r tipo a b c d; do
+    case "$tipo" in
+      dia) DIA=$a ;;
+      status) status=$a ;;
+      falhas) falhas=$a ;;
+      banco)
+        [[ $a =~ ^[a-z_][a-z0-9_]{0,56}$ ]] ||
+          erro "nome de banco inválido no manifesto de $DIA_DIR (só letras minúsculas, dígitos e _, até 57). Nada foi mudado."
+        [ -z "${vistos[$a]+x}" ] || erro "o banco $a aparece duas vezes no manifesto de $DIA_DIR. Nada foi mudado."
+        vistos[$a]=1
+        [ "$b" = "$a.dump" ] ||
+          erro "o manifesto aponta o arquivo '$b' para o banco $a: só '$a.dump', sem caminho. Nada foi mudado."
+        [[ $c =~ ^[0-9a-f]{64}$ ]] || erro "o manifesto não tem o sha256 do banco $a. Nada foi mudado."
+        [ -f "$DIA_DIR/$b" ] && [ ! -L "$DIA_DIR/$b" ] && [ -r "$DIA_DIR/$b" ] ||
+          erro "falta o dump $DIA_DIR/$b (ou ele não é um arquivo comum, ou não pode ser lido). Nada foi mudado."
+        calculado=$(sha256sum "$DIA_DIR/$b" | cut -d' ' -f1)
+        [ "$calculado" = "$c" ] ||
+          erro "sha256 de $DIA_DIR/$b não confere com o manifesto (arquivo corrompido, cortado na cópia, ou de outro dia?). Nada foi mudado."
+        TAMANHO_DUMPS=$((TAMANHO_DUMPS + $(stat -c %s "$DIA_DIR/$b")))
+        if [ "$a" = genesis_control ]; then controle=1; else BANCOS_MIGRAR+=("$a"); fi
+        ;;
+      *) erro "resposta inesperada ao ler o manifesto de $DIA_DIR. Nada foi mudado." ;;
+    esac
+  done <<<"$linhas"
+  [[ $DIA =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || erro "o manifesto de $DIA_DIR não diz o dia (AAAA-MM-DD). Nada foi mudado."
+  nome=${DIA_DIR##*/}
+  if [[ $nome =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && [ "$nome" != "$DIA" ]; then
+    erro "a pasta $DIA_DIR é do dia $nome, mas o manifesto dela é de $DIA (cópias misturadas?). Nada foi mudado."
+  fi
+  # Um banco com falha no backup do dia não está na pasta: a migração das empresas falharia nele no fim (com o resto já
+  # restaurado e a API fora do ar). Melhor saber agora, sem mudar nada, e escolher outro dia.
+  [ "$status" = ok ] && [ -z "$falhas" ] ||
+    erro "o backup de $DIA teve falhas (status '$status'${falhas:+; bancos: $falhas}): ele não traz todos os bancos. Use a pasta de outro dia do resgate. Nada foi mudado."
+  [ -n "$controle" ] || erro "o backup de $DIA não tem o genesis_control. Nada foi mudado."
+  BANCOS_MIGRAR=(genesis_control "${BANCOS_MIGRAR[@]}")
+  ok "pasta $DIA_DIR (dia $DIA): ${#BANCOS_MIGRAR[@]} banco(s), $TAMANHO_DUMPS bytes, cada dump com o nome e o sha256 do manifesto"
+}
+
+# O DATABASE_URL do genesis-google.env, sem decodificar: deixa URL_USUARIO_SENHA (o `usuario:senha` como está escrito),
+# URL_CONSULTA (os parâmetros menos o sslmode: o genesis-postgres fala sem TLS, só na rede interna) e HOST_ANTIGO (o
+# do proxy, que a linha `padrao` de servidores_banco guarda). Nada é impresso.
+ler_url_antiga() {
+  local url par
+  local re='^postgres(ql)?://(.+)@([A-Za-z0-9._-]+)(:([0-9]+))?(/[^?]*)?(\?(.*))?$'
+  local -a pares
+  url=$(valor "$GOOGLE_ENV" DATABASE_URL)
+  [[ $url =~ $re ]] ||
+    erro "DATABASE_URL de $GOOGLE_ENV fora do formato postgres://usuario:senha@host:porta/genesis_control (valor não exibido). Nada foi mudado."
+  URL_USUARIO_SENHA=${BASH_REMATCH[2]}
+  HOST_ANTIGO=${BASH_REMATCH[3]}
+  [ "${BASH_REMATCH[6]}" = /genesis_control ] ||
+    erro "o DATABASE_URL de $GOOGLE_ENV não aponta para o banco genesis_control (o das cópias). Nada foi mudado."
+  [[ $URL_USUARIO_SENHA == ?*:?* ]] || erro "o DATABASE_URL de $GOOGLE_ENV não tem usuário e senha. Nada foi mudado."
+  URL_CONSULTA=''
+  IFS='&' read -r -a pares <<<"${BASH_REMATCH[8]}"
+  for par in "${pares[@]}"; do
+    case "$par" in
+      '' | sslmode=*) ;;
+      *) URL_CONSULTA+=${URL_CONSULTA:+&}$par ;;
+    esac
+  done
+}
+
+# Passo 2: o genesis-servicos.env a partir do genesis-google.env (que não muda), com a marca e o dia das cópias (DIA)
+# nas primeiras linhas: o DATABASE_URL com o usuário, a senha e o banco como estão escritos e só o host trocado (a
+# role nasce dessa senha e o controle guarda a mesma, cifrada), as ARMAZENAMENTO_* do RustFS (as chaves do
+# genesis-armazenamento.env) e o endpoint público dos downloads do ERP.
+gerar_servicos_migracao() {
+  local dominio acesso secreta
+  dominio=$(valor "$PASTA/.env" ERP_DOMINIO)
+  acesso=$(valor "$ARMAZENAMENTO_ENV" RUSTFS_ACCESS_KEY)
+  secreta=$(valor "$ARMAZENAMENTO_ENV" RUSTFS_SECRET_KEY)
+  {
+    echo "$MARCA_MIGRACAO em $(date -u +%Y-%m-%dT%H:%M:%SZ), a partir do genesis-google.env (a saída do Cloud SQL)."
+    echo "$LINHA_DIA_COPIAS$DIA (uma execução seguinte do migrar-banco continua só com as cópias deste dia)"
+    echo "# A senha do DATABASE_URL é a de antes: o controle guarda a mesma, cifrada (servidores_banco). NUNCA troque à mão."
+    echo "# Guarde uma cópia deste arquivo no cofre de senhas, ao lado do genesis-app.env. Segredo."
+    echo "DATABASE_URL=postgres://$URL_USUARIO_SENHA@$HOST_BANCO:5432/genesis_control${URL_CONSULTA:+?$URL_CONSULTA}"
+    echo "ARMAZENAMENTO_ENDPOINT=$ENDPOINT_ARMAZENAMENTO"
+    echo "ARMAZENAMENTO_REGIAO=us-east-1"
+    echo "ARMAZENAMENTO_BUCKET=$BUCKET_ARQUIVOS"
+    echo "ARMAZENAMENTO_CHAVE_ACESSO=$acesso"
+    echo "ARMAZENAMENTO_CHAVE_SECRETA=$secreta"
+    echo "ARMAZENAMENTO_CAMINHO=true"
+    echo "# URL pública das URLs assinadas (downloads do ERP), pela rota do Traefik em https://<ERP_DOMINIO>/$BUCKET_ARQUIVOS/."
+    echo "ARMAZENAMENTO_ENDPOINT_PUBLICO=https://$dominio"
+  } | gravar_segredo "$SERVICOS_ENV"
+}
+
+# A cópia do dia para a pasta de preparo ($PREPARO/<dia>/), que o container do backup monta só leitura: dono 70 (o
+# usuário do genesis-backup), pastas 700 e arquivos 600 (a pasta do resgate é do root, 700/600, e fica como está).
+preparar_copia() {
+  local banco
+  rm -rf "$PREPARO"
+  (
+    umask 077
+    mkdir -p "$PREPARO/$DIA"
+    cp -- "$DIA_DIR/manifesto.json" "$PREPARO/$DIA/manifesto.json"
+    for banco in "${BANCOS_MIGRAR[@]}"; do
+      cp -- "$DIA_DIR/$banco.dump" "$PREPARO/$DIA/$banco.dump"
+    done
+  ) || erro "não deu para copiar as cópias do dia para $PREPARO (disco cheio?). Rode de novo o migrar-banco depois de corrigir."
+  chown -R "$UID_BACKUP:$UID_BACKUP" "$PREPARO" &&
+    chmod 700 "$PREPARO" "$PREPARO/$DIA" &&
+    chmod 600 "$PREPARO/$DIA"/* ||
+    erro "não deu para acertar o dono e as permissões de $PREPARO."
+}
+
+# Passo 4: banco a banco, o genesis_control primeiro, pelo `genesis-backup restaurar <dia> <banco> --pasta` num
+# container avulso da imagem da versão. O banco que já existe com o nome final foi restaurado por inteiro numa execução
+# anterior (o restaurar só cria o nome final no RENAME do fim; um <banco>__rest que sobrou não conta e é apagado por
+# ele): é pulado. A saída 4 do restaurar (o banco já existe, nada feito) também é pulo; qualquer outra para aqui.
+restaurar_bancos() {
+  local versao=$1 script=$2 pasta=$3 banco r
+  RESTAURADOS=()
+  PULADOS=()
+  preparar_copia
+  for banco in "${BANCOS_MIGRAR[@]}"; do
+    if banco_existe "$banco"; then
+      ok "$banco já existe no genesis-postgres (restaurado numa execução anterior): pulado"
+      PULADOS+=("$banco")
+      continue
+    fi
+    r=0
+    compose "$versao" run --rm --no-deps -T -v "$PREPARO:/resgate:ro" genesis-backup restaurar "$DIA" "$banco" --pasta /resgate || r=$?
+    case "$r" in
+      0)
+        ok "$banco restaurado"
+        RESTAURADOS+=("$banco")
+        ;;
+      4)
+        ok "$banco já existe no genesis-postgres (restaurado numa execução anterior): pulado"
+        PULADOS+=("$banco")
+        ;;
+      *)
+        local causa="a mensagem do genesis-backup está acima"
+        # 137/143: o container morreu por SIGKILL (a memória do limite acabou, ou um kill) ou SIGTERM, sem a limpeza.
+        case "$r" in
+          137 | 143) causa="o container do restaurar foi encerrado à força (saída $r: a memória do limite acabou, ou foi parado); a última mensagem dele está acima" ;;
+        esac
+        erro "a restauração de $banco falhou (saída $r; $causa). Os bancos já restaurados ficam; se sobrou o banco temporário ${banco}__rest, a próxima execução o apaga antes de recomeçar. Corrija a causa e rode de novo o mesmo comando (bash $script migrar-banco $pasta): ele continua por $banco."
+        ;;
+    esac
+  done
+}
+
+# Passo 5: a linha de servidores_banco que apontava para o proxy do Cloud SQL (a `padrao`, nascida do DATABASE_URL de
+# antes) passa a apontar para o genesis-postgres; as roles das empresas e a migração delas usam esse host. Pelo
+# superusuário, dentro do container. Rodar de novo não acha mais nada (0 linhas).
+# Um servidor ativo que sobra com outro host (cadastrado à mão; a API só cria a `padrao`) para a migração aqui, antes
+# dos arquivos e da implantação: no passo 7 a migração das empresas pararia nas empresas dele (o host não existe na
+# VPS) e a migração ficaria pela metade a cada execução. Os comandos da mensagem falam direto com o genesis-postgres:
+# nesse momento o genesis-backup está parado e o /opt/genesis/implantar.sh ainda é o da versão do Cloud SQL. Com
+# --manter-outros-servidores (um servidor que é mesmo outro e que a VPS alcança), só avisa.
+corrigir_host() {
+  local manter=$1 n outros
+  n=$(echo "with corrigidas as (update servidores_banco set host = '$HOST_BANCO', porta = 5432 where host = '$HOST_ANTIGO' and excluido_em is null returning 1) select count(*) from corrigidas;" |
+    psql_banco genesis_control -At) || erro "não deu para corrigir o host em servidores_banco (rode de novo o migrar-banco)."
+  ok "servidores_banco: $n linha(s) de $HOST_ANTIGO passaram para $HOST_BANCO:5432"
+  outros=$(echo "select nome || ' (' || host || ':' || porta || ')' from servidores_banco where excluido_em is null and host <> '$HOST_BANCO' order by nome;" |
+    psql_banco genesis_control -At) || erro "não deu para conferir os servidores de servidores_banco (rode de novo o migrar-banco)."
+  [ -n "$outros" ] || return 0
+  outros=$(paste -sd',' <<<"$outros" | sed 's/,/, /g')
+  if [ -n "$manter" ]; then
+    aviso "servidores_banco mantém servidor(es) ativo(s) fora do $HOST_BANCO (--manter-outros-servidores): $outros. As empresas deles continuam lá; a migração das empresas do passo 7 precisa alcançá-los da VPS, senão ela para."
+    return 0
+  fi
+  erro "servidores_banco tem servidor(es) ativo(s) fora do $HOST_BANCO: $outros. A migração parou aqui, antes dos arquivos e da implantação: no passo 7 a migração das empresas pararia nas empresas deles (o host não existe na VPS) e ela ficaria pela metade a cada execução. Os bancos restaurados ficam. Para ver: echo \"select nome, host, porta from servidores_banco where excluido_em is null\" | docker exec -i genesis-postgres psql -U postgres -d genesis_control. Corrija o host (README › Migração do Cloud SQL para a VPS › Se parar no meio) e rode de novo o mesmo comando; se o servidor é mesmo outro e a VPS o alcança, rode-o com --manter-outros-servidores."
+}
+
+# Passo 6: os arquivos do bucket do Google para o genesis-armazenamento (genesis-backup copiar-bucket). As ORIGEM_*
+# saem das ARMAZENAMENTO_* do genesis-google.env (o texto como está escrito, lido pelo mesmo leitor de env_file do
+# Compose que o lia antes) num arquivo 600 que o `compose run --env-from-file` lê, nunca na linha de comando (que o
+# `ps` mostra); no Compose sem essa opção, pelo ambiente do próprio `docker compose` (`-e NOME` sem o valor). A origem
+# que não responde (saída 3) e o objeto que falhou (saída 1) só avisam: as fotos e os XMLs se enviam de novo pelo ERP.
+ORIGEM_ENV=
+SAIDA_COPIA=
+copiar_arquivos() {
+  local versao=$1 sem_arquivos=$2 chave v r=0 linha ajuda
+  local -a nomes=()
+  ARQUIVOS_RESUMO=''
+  if [ -n "$sem_arquivos" ]; then
+    ok "cópia dos arquivos pulada (--sem-arquivos)"
+    ARQUIVOS_RESUMO='não copiados (--sem-arquivos)'
+    return 0
+  fi
+  if [ ! -s "$GOOGLE_ENV" ]; then
+    aviso "sem o $GOOGLE_ENV, os arquivos do bucket do Google ficam de fora: as fotos dos produtos e os XMLs antigos ficam para enviar de novo pelo ERP."
+    ARQUIVOS_RESUMO='não copiados (sem o genesis-google.env)'
+    return 0
+  fi
+  for chave in ENDPOINT BUCKET CHAVE_ACESSO CHAVE_SECRETA; do
+    if [ -z "$(valor "$GOOGLE_ENV" "ARMAZENAMENTO_$chave")" ]; then
+      aviso "falta ARMAZENAMENTO_$chave no $GOOGLE_ENV: os arquivos do bucket do Google ficam de fora (as fotos e os XMLs antigos se enviam de novo pelo ERP)."
+      ARQUIVOS_RESUMO="não copiados (falta ARMAZENAMENTO_$chave no genesis-google.env)"
+      return 0
+    fi
+  done
+  ORIGEM_ENV=$(mktemp "$PASTA/.origem-copia.XXXXXX")
+  SAIDA_COPIA=$(mktemp "$PASTA/.saida-copia.XXXXXX")
+  chmod 600 "$ORIGEM_ENV" "$SAIDA_COPIA"
+  for chave in ENDPOINT REGIAO BUCKET CHAVE_ACESSO CHAVE_SECRETA CAMINHO; do
+    v=$(valor "$GOOGLE_ENV" "ARMAZENAMENTO_$chave")
+    [ -z "$v" ] || printf 'ORIGEM_%s=%s\n' "$chave" "$v"
+  done >"$ORIGEM_ENV"
+  while IFS= read -r linha; do nomes+=(-e "${linha%%=*}"); done <"$ORIGEM_ENV"
+  # A ajuda lida inteira antes do grep: com o pipefail, o `grep -q` que sai no primeiro achado mata o Compose com
+  # SIGPIPE no meio da ajuda, e o pipe "falharia" mesmo com a opção.
+  ajuda=$(compose "$versao" run --help 2>/dev/null) || ajuda=''
+  if grep -q -- '--env-from-file' <<<"$ajuda"; then
+    compose "$versao" run --rm --no-deps -T --env-from-file "$ORIGEM_ENV" genesis-backup copiar-bucket 2>&1 |
+      tee "$SAIDA_COPIA" || r=${PIPESTATUS[0]}
+  else
+    (
+      while IFS= read -r linha; do export "${linha%%=*}=${linha#*=}"; done <"$ORIGEM_ENV"
+      compose "$versao" run --rm --no-deps -T "${nomes[@]}" genesis-backup copiar-bucket 2>&1 | tee "$SAIDA_COPIA"
+    ) || r=$?
+  fi
+  rm -f "$ORIGEM_ENV"
+  ARQUIVOS_RESUMO=$(sed -n 's/.*cópia concluída: //p' "$SAIDA_COPIA" | tail -n 1)
+  rm -f "$SAIDA_COPIA"
+  case "$r" in
+    0) ok "arquivos do bucket do Google copiados para o genesis-armazenamento" ;;
+    3)
+      aviso "o bucket do Google não respondeu: as fotos dos produtos e os XMLs antigos ficam para enviar de novo pelo ERP (o resto da migração segue; se o Google voltar, a cópia se repete à mão: README › Migração do Cloud SQL para a VPS › Copiar os arquivos depois)."
+      ARQUIVOS_RESUMO='não copiados (o bucket do Google não respondeu)'
+      ;;
+    *)
+      aviso "a cópia dos arquivos terminou com falha (saída $r; o motivo de cada um está acima). O resto da migração segue; a cópia se repete depois, à mão, e pula o que já foi copiado (README › Migração do Cloud SQL para a VPS › Copiar os arquivos depois)."
+      ;;
+  esac
+  [ -n "$ARQUIVOS_RESUMO" ] || ARQUIVOS_RESUMO='sem o resumo da cópia (veja as linhas acima)'
+}
+
+# Apaga a pasta de preparo e os temporários da cópia ao sair (sucesso ou falha: rodar de novo prepara outra vez).
+limpar_migracao() {
+  rm -rf "$PREPARO"
+  [ -z "$ORIGEM_ENV" ] || rm -f "$ORIGEM_ENV"
+  [ -z "$SAIDA_COPIA" ] || rm -f "$SAIDA_COPIA"
+}
+
+# `implantar.sh migrar-banco <pasta> [opções]`: a saída do Cloud SQL, com a trava das implantações o tempo todo (o
+# flock do fim deste script). A versão é a da pasta deste script (/opt/genesis/releases/<versão>). Cada passo diz o
+# que fez; uma falha para ali, e rodar de novo continua: o genesis-servicos.env marcado não é gerado outra vez, os
+# bancos que já existem com o nome final são pulados e as cópias têm de ser do dia gravado nele na primeira execução
+# (outro dia misturaria o controle e parte das empresas de um dia com as outras de outro); recomeçar de outro dia é o
+# --recomecar-outro-dia, com os bancos já restaurados apagados antes (conferido no passo 4).
+USO_MIGRAR='implantar.sh migrar-banco <pasta das cópias do dia> [--sem-arquivos] [--recomecar-outro-dia] [--manter-outros-servidores]'
+migrar_banco() {
+  local pasta='' sem_arquivos='' outro_dia='' manter_servidores='' arg dir versao script atual tamanhos
+  local dia_gravado='' recomecar='' existentes
+  for arg in "$@"; do
+    case "$arg" in
+      --sem-arquivos) sem_arquivos=1 ;;
+      --recomecar-outro-dia) outro_dia=1 ;;
+      --manter-outros-servidores) manter_servidores=1 ;;
+      -*) erro "opção desconhecida: $arg (uso: $USO_MIGRAR)" ;;
+      *)
+        [ -z "$pasta" ] || erro "uso: $USO_MIGRAR"
+        pasta=$arg
+        ;;
+    esac
+  done
+  [ -n "$pasta" ] || erro "uso: $USO_MIGRAR (ex.: /root/genesis-resgate/2026-12-03)"
+
+  passo "migrar-banco 1/9 Conferências (nada muda)"
+  [ "$(id -u)" -eq 0 ] || erro "rode como root (sudo): os segredos e a pasta do resgate são do root."
+  dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+  versao=${dir##*/}
+  [ "$(readlink -f "$PASTA/releases/$versao" 2>/dev/null)" = "$dir" ] ||
+    erro "rode o implantar.sh da pasta da versão nova: bash $PASTA/releases/<versão>/implantar.sh migrar-banco $pasta (este está em $dir)."
+  script=$PASTA/releases/$versao/implantar.sh
+  conferir_versao "$versao"
+  conferir_banco_local "$versao"
+  if [ -s "$MIGRACAO_CONCLUIDA" ]; then
+    erro "a migração do Cloud SQL já foi concluída ($(cat "$MIGRACAO_CONCLUIDA")): nada a fazer. As implantações seguem pelo implantar (README › Migração do Cloud SQL para a VPS)."
+  fi
+  if servicos_da_migracao; then
+    ok "o $SERVICOS_ENV é de uma execução anterior desta migração: continuando com ele (não é gerado de novo)"
+    dia_gravado=$(dia_da_migracao)
+  elif [ -s "$SERVICOS_ENV" ]; then
+    erro "o $SERVICOS_ENV já existe e não foi gerado pelo migrar-banco: esta VPS já tem o banco na VPS (instalação nova, ou o arquivo do cofre). Nada a migrar; nada foi mudado."
+  elif [ ! -s "$GOOGLE_ENV" ]; then
+    erro "falta o $GOOGLE_ENV (o DATABASE_URL e o bucket do tempo do Cloud SQL): sem ele não há a senha de antes do usuário genesis. Nada foi mudado (numa instalação nova: o instalar.sh)."
+  elif volume_com_banco genesis-postgres-dados; then
+    erro "o volume genesis-postgres-dados já tem um banco e falta o $SERVICOS_ENV: restaure o arquivo do cofre de senhas antes (README › Banco e arquivos na VPS). Nada foi mudado."
+  fi
+  [ ! -e "$GOOGLE_ENV" ] || ler_url_antiga
+  HOST_ANTIGO=${HOST_ANTIGO:-genesis-cloudsql-proxy}
+  exigir_volumes "$script"
+  [ -n "$(valor "$POSTGRES_ENV" POSTGRES_PASSWORD 2>/dev/null)" ] &&
+    [ -n "$(valor "$ARMAZENAMENTO_ENV" RUSTFS_ACCESS_KEY 2>/dev/null)" ] &&
+    [ -n "$(valor "$ARMAZENAMENTO_ENV" RUSTFS_SECRET_KEY 2>/dev/null)" ] ||
+    erro "faltam o genesis-postgres.env ou o genesis-armazenamento.env: rode antes bash $PASTA/releases/$versao/instalar.sh (ele avisa a migração pendente e não muda o genesis-google.env). Nada foi mudado."
+  if ! servicos_da_migracao; then
+    [[ $(valor "$PASTA/.env" ERP_DOMINIO) =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] ||
+      erro "ERP_DOMINIO de $PASTA/.env vazio ou fora do formato de domínio (o endpoint público dos downloads do ERP sai dele). Nada foi mudado."
+  fi
+  if [ -n "$outro_dia" ]; then pasta_do_dia "$pasta"; else pasta_do_dia "$pasta" "$dia_gravado"; fi
+  conferir_resgate "$versao"
+  # A retomada continua só com as cópias do dia da primeira execução: os bancos já restaurados são pulados sem olhar o
+  # dia, então outro dia juntaria o controle (e parte das empresas) de um dia com as outras empresas de outro.
+  if [ -n "$dia_gravado" ] && [ "$DIA" != "$dia_gravado" ]; then
+    [ -n "$outro_dia" ] ||
+      erro "esta migração começou com as cópias de $dia_gravado (gravado no $SERVICOS_ENV) e a pasta $DIA_DIR é de $DIA: continuar com outro dia juntaria o controle e parte das empresas de um dia com as outras empresas de outro. Nada foi mudado. Rode com a pasta daquele dia (bash $script migrar-banco <pasta do resgate>/$dia_gravado, ou a pasta-mãe, que a escolhe) ou, para recomeçar com as cópias de $DIA, veja o README › Migração do Cloud SQL para a VPS › Se parar no meio (--recomecar-outro-dia)."
+    recomecar=1
+    ok "recomeçando com as cópias de $DIA (a primeira execução usou as de $dia_gravado; --recomecar-outro-dia): o passo 4 confere que os bancos restaurados antes foram apagados"
+  elif [ -n "$outro_dia" ]; then
+    aviso "--recomecar-outro-dia não muda nada aqui: não há uma execução anterior desta migração com as cópias de outro dia."
+  elif servicos_da_migracao && [ -z "$dia_gravado" ]; then
+    aviso "o $SERVICOS_ENV não diz o dia das cópias da primeira execução: confira que $DIA é o mesmo dia (o passo 2 grava este)."
+  fi
+  ok "versão $versao, pasta $DIA_DIR e segredos conferidos"
+
+  # Daqui em diante a migração muda a VPS: a pasta de preparo e os temporários saem no fim, com sucesso ou não.
+  MIGRANDO=1
+  trap limpar_migracao EXIT
+
+  passo "migrar-banco 2/9 O genesis-servicos.env (a senha de antes, o host novo)"
+  if servicos_da_migracao; then
+    ok "já gerado numa execução anterior; mantido"
+    if [ -z "$dia_gravado" ]; then
+      gravar_dia_servicos
+      ok "o dia das cópias ($DIA) gravado no $SERVICOS_ENV"
+    fi
+  else
+    gerar_servicos_migracao
+    ok "$SERVICOS_ENV gerado (o DATABASE_URL do genesis-google.env com o host $HOST_BANCO, as ARMAZENAMENTO_* do genesis-armazenamento e o endpoint público; valores não exibidos). O $GOOGLE_ENV não mudou."
+  fi
+
+  passo "migrar-banco 3/9 A API e o backup antigos fora; banco e arquivos na VPS no ar"
+  guardar_logs_api "migrar-banco $versao (a API do tempo do Cloud SQL sai do ar)"
+  for arg in genesis-api genesis-backup; do
+    if docker inspect "$arg" >/dev/null 2>&1; then
+      docker stop "$arg" >/dev/null || erro "não deu para parar o $arg."
+      ok "$arg parado"
+    fi
+  done
+  subir_banco_local "$versao" "$script"
+  ok "genesis-postgres e genesis-armazenamento no ar, com a role e o bucket"
+
+  passo "migrar-banco 4/9 Restauração das cópias de $DIA (o genesis_control primeiro)"
+  if [ -n "$recomecar" ]; then
+    existentes=$(echo "select datname from pg_database where datname = 'genesis_control' or datname ~ '^genesis_emp_[0-9]+\$' order by datname;" |
+      psql_postgres -At) ||
+      erro "não deu para consultar o genesis-postgres (ele está no ar?). Rode de novo o migrar-banco: ele continua de onde parou."
+    [ -z "$existentes" ] ||
+      erro "para recomeçar com as cópias de $DIA, os bancos restaurados com as de $dia_gravado têm de ser apagados antes: $(paste -sd' ' <<<"$existentes"). Nada foi restaurado (README › Migração do Cloud SQL para a VPS › Se parar no meio)."
+    gravar_dia_servicos
+    ok "nenhum banco da primeira execução no genesis-postgres; o $SERVICOS_ENV agora diz as cópias de $DIA"
+  fi
+  restaurar_bancos "$versao" "$script" "$pasta"
+
+  passo "migrar-banco 5/9 O host do banco no controle (servidores_banco)"
+  corrigir_host "$manter_servidores"
+
+  passo "migrar-banco 6/9 Os arquivos (do bucket do Google para o genesis-armazenamento)"
+  copiar_arquivos "$versao" "$sem_arquivos"
+
+  passo "migrar-banco 7/9 A implantação da versão $versao (migrações, API, ERP e backup)"
+  atual=$(ler_versao atual)
+  implantar_com_trava "$versao"
+  mkdir -p "$VERSOES"
+  echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) versão $versao, cópias de $DIA" >"$MIGRACAO_CONCLUIDA"
+  # Depois do registro (uma parada entre os dois deixa o registro, que já basta): a marca sai do genesis-servicos.env,
+  # e a cópia que vai para o cofre no fim já não traria a trava para uma VPS refeita.
+  desmarcar_servicos
+  ok "migração registrada em $MIGRACAO_CONCLUIDA e no $SERVICOS_ENV (sem a marca da migração pela metade): as implantações voltam ao normal"
+
+  passo "migrar-banco 8/9 O primeiro backup na VPS"
+  if docker exec genesis-backup genesis-backup agora; then
+    ok "primeiro backup local feito"
+  else
+    aviso "o primeiro backup local falhou (o motivo está acima). A migração está feita; tente de novo: bash $script backup agora"
+  fi
+  docker exec genesis-backup genesis-backup estado 2>&1 | sed 's/^/  /' || true
+  rm -rf "$PREPARO"
+
+  passo "migrar-banco 9/9 Resumo"
+  tamanhos=$(echo "select datname || '  ' || pg_size_pretty(pg_database_size(datname)) from pg_database where datname = 'genesis_control' or datname ~ '^genesis_emp_[0-9]+\$' order by datname = 'genesis_control' desc, length(datname), datname;" |
+    psql_postgres -At 2>/dev/null) || tamanhos='(não deu para ler os tamanhos)'
+  echo "Versão no ar: $versao (antes: ${atual:-nenhuma}). Cópias de $DIA, de $DIA_DIR."
+  echo "Bancos no genesis-postgres:"
+  sed 's/^/  /' <<<"$tamanhos"
+  echo "  restaurados agora: ${RESTAURADOS[*]:-nenhum}; já estavam de uma execução anterior: ${PULADOS[*]:-nenhum}"
+  echo "Arquivos: $ARQUIVOS_RESUMO"
+  echo
+  echo "Próximos passos (README › Migração do Cloud SQL para a VPS):"
+  echo "  1. Entre no ERP e confira as empresas, os produtos e as vendas até $DIA; o que foi feito no ERP depois da"
+  echo "     cópia (madrugada de $DIA) se perdeu. Em Terminais e Alertas, os caixas voltam a aparecer: eles reenviam"
+  echo "     sozinhos as vendas guardadas."
+  echo "  2. Guarde a pasta $pasta como está e baixe para o seu computador uma cópia dela e do $SERVICOS_ENV (cofre)."
+  echo "  3. O estado público do vigia continua 'falhou' para este commit até o próximo merge (é o esperado)."
+  [ -z "$atual" ] || echo "  4. A versão anterior ($atual) é do tempo do Cloud SQL: o voltar recusa voltar para ela."
+}
+
 # `logs` só lê (ou guarda um arquivo novo): não espera a trava, para dar para olhar durante uma implantação.
 if [ "${1:-}" = logs ]; then
   shift
@@ -729,8 +1302,9 @@ case "$acao" in
   backup) backup "$@" ;;
   token-monitor) token_monitor "$@" ;;
   pdv) pdv "$@" ;;
+  migrar-banco) migrar_banco "$@" ;;
   *)
-    sed -n '5,23p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '5,29p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

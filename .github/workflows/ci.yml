@@ -233,6 +233,13 @@ jobs:
       - name: instalar.sh (testes de unidade)
         run: bash infra/producao/teste/testar-instalar.sh
 
+      # Sem Docker nem root (dublês de docker, id e chown): o `implantar.sh migrar-banco` (banco-na-vps BV-B3) — as
+      # recusas antes de mudar algo, o genesis-servicos.env gerado do genesis-google.env, a ordem dos passos, a falha
+      # no meio e a execução seguinte que continua, as ORIGEM_* da cópia dos arquivos por arquivo, nunca na linha de
+      # comando, e a trava do implantar com a migração pela metade.
+      - name: migrar-banco do implantar.sh (testes de unidade)
+        run: bash infra/producao/teste/testar-migrar-banco.sh
+
       # Sem Docker nem rede (dublês de docker, curl, df, id, nice e ionice; git de verdade num repositório local): a
       # implantação pela VPS sem o Actions (D70-Q1, OP-B2): formato e ancestralidade do commit, recusas, a ordem das
       # etapas, --simular e o --publicar-pdv com sha256 certo e errado.

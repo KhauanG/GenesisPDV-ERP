@@ -188,7 +188,7 @@ descreve o `--pasta`.
 
 ### BV-B2 — Compose, instalar e implantar: o banco e os arquivos na VPS, com as travas
 
-**Estado:** feito e verificado em 23/12/2026, aguardando o commit (testes de `infra/producao` com os dublês,
+**Estado:** feito e verificado em 23/12/2026, commitado em `1147bee` (testes de `infra/producao` com os dublês,
 `shellcheck` e `compose config` de verdade verdes, soma 3136 MiB; ensaio real com o Docker da sessão: `instalar.sh`
 duas vezes, o passo 1/4 do `implantar` com PostgreSQL 18.7 e RustFS 1.0.4 — volumes externos com o dono 70 e 10001 no
 primeiro uso, a role `genesis` com a senha difícil, o bucket, o banco vazio recusado e o `GENESIS_BANCO_NOVO=1`;
@@ -258,11 +258,29 @@ README de `infra/producao` descreve o banco local, os segredos novos e as travas
 
 ### BV-B3 — `implantar.sh migrar-banco`: a mudança do Cloud SQL para a VPS, de uma vez
 
+**Estado:** feito e verificado em 23/12/2026, aguardando o commit (`testar-migrar-banco.sh` novo, no CI e na
+verificação local, com os outros testes de `infra/producao` e o `shellcheck` verdes; ensaio real com o Docker da
+sessão — PostgreSQL 18.7, RustFS 1.0.4 e o `genesis-backup` da versão: a parada na restauração com um dump cortado,
+a retomada, a troca do host, a cópia de uma foto, a implantação, o primeiro backup e a recusa depois de concluída;
+decisões no README de `infra/producao` › Decisões técnicas (banco na VPS) › BV-B3, e o passo a passo do dono em
+"Migração do Cloud SQL para a VPS"). Além do plano: a trava `migração do banco pela metade` (o `implantar` e o
+vigia recusam enquanto o `genesis-servicos.env` é o marcado e falta o `versoes/migracao-banco`, gravado
+quando a implantação do passo 7 termina), a recusa do backup do dia com falhas e da pasta de um dia com o manifesto
+de outro, a pasta-mãe do resgate (o dia mais recente com manifesto) e o host antigo lido do `DATABASE_URL` do
+`genesis-google.env`. Depois da revisão: o dia das cópias gravado no `genesis-servicos.env` marcado (a retomada
+recusa outro dia, que misturaria o controle e parte das empresas de um dia com as outras de outro; recomeçar de outro
+dia é o `--recomecar-outro-dia`, com os bancos já restaurados apagados antes), a marca trocada pela da migração
+concluída no fim (o arquivo do cofre não trava uma VPS refeita), um servidor ativo com outro host em
+`servidores_banco` que para a migração no passo 5 (antes dos arquivos e da implantação; `--manter-outros-servidores`
+para um servidor que é mesmo outro) e a mensagem da restauração que falhou sem afirmar o estado do `<banco>__rest`.
+O teste com a API de verdade é o do BV-B6; a rota pública dos downloads, a do BV-B4.
+
 **Objetivo.** Um comando só, para o dono rodar na VPS depois do merge, que leva a produção do Cloud SQL para o banco
 local a partir da pasta das cópias resgatadas, e pode ser rodado de novo se parar no meio.
 
 **Uso.** `bash /opt/genesis/releases/<versão>/implantar.sh migrar-banco <pasta do dia> [--sem-arquivos]` (a versão é a
-da pasta do próprio script; a pasta do dia tem o `manifesto.json` e os `.dump`).
+da pasta do próprio script; a pasta do dia tem o `manifesto.json` e os `.dump`). Feito, com mais duas opções:
+`--recomecar-outro-dia` e `--manter-outros-servidores` (README de `infra/producao` › Migração do Cloud SQL para a VPS).
 
 **Passos** (com a trava da implantação o tempo todo; cada passo diz o que fez):
 1. Conferências sem mudar nada: root; a versão com os arquivos e as imagens (`conferir_versao`, `conferir_banco_local`);
