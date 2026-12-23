@@ -656,19 +656,19 @@ uma por bloco, a partir da **D151**, como "padrão aplicado, até a confirmaçã
 O Cloud SQL (instância de teste grátis) foi suspenso por volta de 03/12/2026 e a API ficou fora do ar. Pelo canal
 "status-genesis", em 23/12/2026, o dono perguntou "O A, cabe na nossa vps?", respondeu "Vamos de A" e perguntou "Sera um
 container novo pra isso? Ou não precisa? Para separar do restante dos projetos que rodam la". Plano:
-`docs/planos/banco-na-vps-plano.md` (BV-B1..BV-B7).
+`docs/planos/banco-na-vps-plano.md` (BV-B1..BV-B7). Às quatro perguntas (BV-Q1..Q4, com a (A) recomendada em todas), o dono
+respondeu no mesmo canal, em 23/12/2026: "Se isso for o recomendado, tem meu OK" — as quatro ficam **(A)**. Isso não
+libera o merge nem o comando da mudança na VPS, que serão pedidos à parte.
 
 - **D161 = (A)** (decidida pelo dono, 23/12/2026) — Sair do Cloud SQL suspenso e levar o banco do Genesis para a VPS da
   Hostinger, num **container próprio** (PostgreSQL 18, separado dos outros projetos da VPS, com volume e limite de
   memória próprios e sem porta aberta na internet), restaurando as cópias diárias de 03/12/2026, sem custo novo. O
   backup passa a ser nosso. Nada pago é ativado no Google Cloud e a instância e o bucket não são alterados nem apagados.
-- **D162 (BV-Q1)** — Fotos, XMLs e exportações também na VPS (RustFS, um segundo container separado), com a cópia do que
-  está no Google se ele ainda deixar ler. **Padrão aplicado (A), até a resposta do dono** (pergunta mandada em
-  23/12/2026).
-- **D163 (BV-Q2)** — Cópia diária do banco fora da VPS: Backblaze B2 recomendado (grátis até 10 GB). **Sem padrão
-  aplicado:** fica para o PR seguinte, depois da resposta; até lá, o backup vai para a própria VPS.
-- **D164 (BV-Q3)** — O código entra no PR-REL ([#23](https://github.com/KhauanG/GenesisPDV-ERP/pull/23)), o mesmo
-  branch; o merge passa a pedir um novo "ok". **Padrão aplicado (A), até a resposta do dono.**
-- **D165 (BV-Q4)** — O teto de memória do Genesis na VPS passa de 2,5 GB para ~3,1 GB (3136 MiB: o banco 512 MB e o
-  armazenamento 256 MB; sai o proxy de 192 MB), com um swap de 2 GB recomendado. **Padrão aplicado (A), até a resposta
-  do dono.**
+- **D162 = (A)** (decidida pelo dono, 23/12/2026; BV-Q1) — Fotos, XMLs e exportações também na VPS (RustFS, um segundo container separado), com a cópia do que
+  está no Google se ele ainda deixar ler.
+- **D163 = (A)** (decidida pelo dono, 23/12/2026; BV-Q2) — Cópia diária do banco fora da VPS: Backblaze B2 (grátis até 10 GB, S3 compatível; o dono cria a
+  conta e grava a chave direto na VPS). Entra no PR seguinte (BV-B5); até lá, o backup vai para a própria VPS.
+- **D164 = (A)** (decidida pelo dono, 23/12/2026; BV-Q3) — O código entra no PR-REL ([#23](https://github.com/KhauanG/GenesisPDV-ERP/pull/23)), o mesmo
+  branch; o merge passa a pedir um novo "ok".
+- **D165 = (A)** (decidida pelo dono, 23/12/2026; BV-Q4) — O teto de memória do Genesis na VPS passa de 2,5 GB para ~3,1 GB (3136 MiB: o banco 512 MB e o
+  armazenamento 256 MB; sai o proxy de 192 MB), com um swap de 2 GB na VPS.
