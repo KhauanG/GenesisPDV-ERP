@@ -2177,6 +2177,16 @@ ficaram com o faturamento suspenso, para containers na VPS).
   antes de começar, com o `drop` comum, que recusa se alguém estiver conectado nele (o `pg_restore` órfão de um
   SIGKILL, ou outra restauração): aí a restauração recusa e explica. Ensaiado com o PostgreSQL 16 da sessão (TERM, INT,
   HUP e KILL no meio de um `pg_restore` de 1,5 milhão de linhas, também com uma role sem superusuário, só `CREATEDB`).
+  Depois de cada banco, INT, TERM e HUP voltam a como estavam antes (o `trap -p` guardado), e não ao padrão: num bash
+  que começou com o SIGINT ignorado (um `&` de script não interativo, como o passo do `verificar-local.sh`), o trap do
+  INT não pega (POSIX), mas o `trap -` o punha no padrão (bash 5.2), e no `todos` um SIGINT no segundo banco matava a
+  restauração sem trap (o temporário e o `pg_restore` ficavam). No container (o `compose run` do migrar-banco, o
+  `docker exec` do `implantar.sh backup restaurar`) o processo é criado pelo Docker e não herda o SIGINT ignorado de
+  quem chamou. O teste de unidade cobre os dois jeitos e, recebendo o SIGINT ignorado, recomeça com ele no padrão
+  (`env --default-signal=INT`) para os casos do trap. Com o SIGINT ignorado, um Ctrl+C no grupo inteiro ainda para o
+  `pg_restore` (ele põe o próprio tratador): a restauração sai pela falha (saída 1, o temporário apagado), não pela
+  interrupção. Um sinal que chega durante o psql do RENAME só roda o trap quando ele termina, com o destino já criado
+  e completo: o trap confere isso, não apaga nada e diz que o banco ficou (saída 128 + sinal).
 - **Banco que já existe: saída 4, e o `todos` diz o que falta.** O destino que existe é recusado antes de criar ou
   baixar qualquer coisa, sem tocar nele, com a saída `SAIDA_BANCO_EXISTE` (4), diferente da falha (1). No `todos`, os
   bancos já restaurados ficam no servidor (de propósito); o log da falha e a recusa de um `todos` repetido listam os

@@ -26,6 +26,17 @@
 # repositório instaladas (pnpm install), confere também a senha contra o pg-connection-string de verdade.
 set -euo pipefail
 
+# Os casos de INT da restauração precisam do SIGINT no padrão. Um bash que começa com ele ignorado (este teste num `&`
+# de script não interativo, como o passo do verificar-local) não deixa pôr trap nele (POSIX): o teste recomeça com o
+# SIGINT no padrão. O caso do SIGINT ignorado desde o início tem teste próprio (restaurar_pasta_sigint_ignorado).
+if [ -n "$(trap -p INT)" ]; then
+  [ -z "${GENESIS_TESTE_SIGINT_PADRAO:-}" ] || {
+    echo 'FALHOU: o SIGINT continua ignorado depois do env --default-signal=INT' >&2
+    exit 1
+  }
+  GENESIS_TESTE_SIGINT_PADRAO=1 exec env --default-signal=INT bash "${BASH_SOURCE[0]}" "$@"
+fi
+
 AQUI=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 RAIZ=$(cd "$AQUI/../../.." && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/genesis-backup-unidade.XXXXXX")
@@ -388,13 +399,32 @@ pg_dump() {
 
 # Servidor PostgreSQL dublê: um banco é uma pasta em $T/servidor (com o `comentario`, o `CREATE DATABASE` usado em
 # `criacao`, os `ajustes` e o `conteudo` restaurado: o sha256 do dump). FALHA_PG_RESTORE=<banco> faz o pg_restore de
-# dados falhar nele (deixando um conteúdo parcial); SINAL_PG_RESTORE=<banco>:<sinal> faz o pg_restore mandar o sinal
-# ao processo da restauração ($PID_RESTAURACAO) no meio dos dados e seguir "restaurando" (até ser parado);
-# FALHA_DROP=1 faz o DROP DATABASE falhar.
+# dados falhar nele (deixando um conteúdo parcial); SINAL_PG_RESTORE=<banco>:<sinal>[+<sinal>...] faz o pg_restore
+# mandar o(s) sinal(is), na ordem e com 0,2 s entre eles, ao processo da restauração ($PID_RESTAURACAO) no meio dos
+# dados e seguir "restaurando" (até ser parado); com CONFERIR_SIGINT_IGNORADO=1, ele grava antes em
+# $T/sigint-no-pg_restore se o SIGINT daquele processo estava ignorado;
+# SINAL_RENAME=<banco>:<sinal> faz o RENAME para <banco> mandar o sinal ao mesmo processo logo depois de renomear (o
+# trap roda com o RENAME feito, como com um sinal que chega durante o psql dele); FALHA_DROP=1 faz o DROP DATABASE falhar.
 SERVIDOR=$T/servidor
 FALHA_PG_RESTORE=''
 SINAL_PG_RESTORE=''
+SINAL_RENAME=''
+CONFERIR_SIGINT_IGNORADO=''
 FALHA_DROP=''
+# sigint_ignorado PID: "ignorado" se o SIGINT do processo está ignorado (a máscara 0x2 do SigIgn de /proc). Até 50
+# leituras: no `wait`, o bash troca o tratador do SIGINT por um instante antes de voltar ao de antes.
+sigint_ignorado() {
+  local mascara
+  for _ in $(seq 50); do
+    mascara=$(awk '/^SigIgn:/ { print $2 }' "/proc/$1/status")
+    if ((16#$mascara & 2)); then
+      echo ignorado
+      return 0
+    fi
+    sleep 0.02
+  done
+  echo 'não ignorado'
+}
 nome_entre_aspas() { sed -n 's/^[^"]*"\([^"]*\)".*/\1/p' <<<"$1"; }
 sql() {
   local banco=$1 consulta=$2 nome='' n
@@ -442,6 +472,7 @@ sql() {
         return 3
       }
       mv "$SERVIDOR/$(nome_entre_aspas "$consulta")" "$SERVIDOR/$n"
+      [ -z "${SINAL_RENAME:-}" ] || [ "$n" != "${SINAL_RENAME%%:*}" ] || kill -s "${SINAL_RENAME#*:}" "$PID_RESTAURACAO"
       ;;
     'drop database "'* | 'drop database if exists "'*)
       [ -z "$FALHA_DROP" ] || {
@@ -457,7 +488,7 @@ sql() {
 }
 
 pg_restore() {
-  local arquivo=${!#} destino=''
+  local arquivo=${!#} destino='' sinais sinal i
   printf 'pg_restore %s\n' "$*" >>"$T/pg_restore"
   case "$1" in
     --create) # --create --schema-only -f ESQUEMA ARQUIVO
@@ -480,8 +511,16 @@ pg_restore() {
       # O banco pedido no teste é o de destino: a restauração escreve no temporário <destino>__rest.
       if [ "${destino%"$SUFIXO_RESTAURACAO"}" = "${SINAL_PG_RESTORE%%:*}" ]; then
         echo parcial >"$SERVIDOR/$destino/conteudo"
-        kill -s "${SINAL_PG_RESTORE#*:}" "$PID_RESTAURACAO"
-        for _ in $(seq 100); do sleep 0.1; done
+        [ -z "$CONFERIR_SIGINT_IGNORADO" ] || sigint_ignorado "$PID_RESTAURACAO" >"$T/sigint-no-pg_restore"
+        sinais=${SINAL_PG_RESTORE#*:}
+        for sinal in ${sinais//+/ }; do
+          kill -s "$sinal" "$PID_RESTAURACAO"
+          [ "$sinal" = "${sinais##*+}" ] || sleep 0.2 8>&-
+        done
+        # Este processo (o "pg_restore") segura a trava (fd 8) como o de verdade, mas os filhos dele não: o trap mata
+        # só ele, e um `sleep` (ou o `$(seq)`) que ficasse órfão com o fd 8 seguraria a trava por até 0,1 s, e o caso
+        # seguinte, numa máquina carregada, sairia com "outro backup (ou restauração) em andamento".
+        for ((i = 0; i < 100; i++)); do sleep 0.1 8>&-; done
         echo terminou >"$T/pg_restore-terminou"
         return 0
       fi
@@ -909,6 +948,54 @@ for sinal in TERM INT HUP; do
   [ ! -e "$T/pg_restore-terminou" ] || falha "$sinal: o pg_restore não foi parado"
 done
 confere "INT, TERM e HUP no meio do pg_restore: ele é parado, o temporário apagado (DROP WITH FORCE), o já restaurado fica e o nome final não aparece (saída 128 + sinal)"
+
+# O sinal durante o psql do RENAME só roda o trap quando ele termina: o destino já existe, completo. O log não pode
+# dizer que o temporário foi apagado e o destino não foi criado; o banco fica (e a saída é a do sinal).
+servidor_vazio
+r=0
+SINAL_RENAME=genesis_emp_1001:TERM restaurar_pasta "$DIA" todos --pasta "$T/resgate" || r=$?
+[ "$r" = 143 ] || falha "TERM no RENAME deveria sair 143 (saiu $r): $(cat "$T/log")"
+grep -q 'restauração interrompida (TERM) logo depois do RENAME: o banco genesis_emp_1001 já estava completo no servidor e fica' "$T/log" &&
+  ! grep -q 'o banco de destino não foi criado' "$T/log" || falha "TERM no RENAME: log: $(cat "$T/log")"
+! grep -q 'drop database if exists "genesis_emp_1001__rest"' "$T/sql" || falha "TERM no RENAME: DROP sem motivo: $(grep drop "$T/sql")"
+[ "$(bancos_no_servidor)" = 'genesis_control genesis_emp_1001 ' ] &&
+  [ "$(cat "$SERVIDOR/genesis_emp_1001/conteudo")" = "$(sha_de "$T/resgate/$DIA/genesis_emp_1001.dump")" ] &&
+  [ ! -e "$SERVIDOR/genesis_emp_1001/comentario" ] || falha "TERM no RENAME: bancos: $(bancos_no_servidor)"
+confere "sinal durante o RENAME: o trap vê o destino já completo, não diz que ele não foi criado e não apaga nada (saída 128 + sinal)"
+
+# A restauração num bash que começou com o SIGINT ignorado (num `&` de script não interativo): o trap do INT não pega
+# e o SIGINT tem de continuar ignorado do primeiro banco ao último. Com o `trap -` no fim do genesis_control, o bash
+# 5.2 o punha no padrão, e o SIGINT no genesis_emp_1001 matava a restauração sem trap (saída 130, sem log, o temporário
+# e o pg_restore ficavam). No genesis_emp_1001, o SIGINT tem de estar ignorado (o /proc do processo); depois chegam um
+# INT (ignorado) e um TERM (o trap): sai 143 e apaga o temporário.
+restaurar_pasta_sigint_ignorado() { # argumentos do restaurar → código de saída; log em $T/log
+  local r=0
+  # Um processo novo (o ignorado desde o início não se reproduz num subshell): o script e os dublês de novo.
+  env --ignore-signal=INT DUBLES="$(declare -f falha sql nome_entre_aspas sigint_ignorado pg_restore restaurar_pasta)" \
+    T="$T" SERVIDOR="$SERVIDOR" SINAL_PG_RESTORE="$SINAL_PG_RESTORE" CONFERIR_SIGINT_IGNORADO=1 \
+    bash -c 'set -euo pipefail
+      source "$1"
+      shift
+      eval "$DUBLES"
+      FALHA_PG_RESTORE="" FALHA_DROP=""
+      [ -n "$(trap -p INT)" ] || falha "o SIGINT deveria começar ignorado neste processo"
+      preparar_banco
+      restaurar_pasta "$@"' _ "$AQUI/genesis-backup.sh" "$@" || r=$?
+  return "$r"
+}
+servidor_vazio
+rm -f "$T/pg_restore-terminou" "$T/sigint-no-pg_restore"
+r=0
+SINAL_PG_RESTORE=genesis_emp_1001:INT+TERM restaurar_pasta_sigint_ignorado "$DIA" todos --pasta "$T/resgate" || r=$?
+[ "$(cat "$T/sigint-no-pg_restore" 2>/dev/null)" = ignorado ] ||
+  falha "SIGINT ignorado desde o início: no genesis_emp_1001 (depois do genesis_control) ele deveria continuar ignorado: $(cat "$T/sigint-no-pg_restore" 2>/dev/null), saída $r, $(cat "$T/log")"
+[ "$r" = 143 ] || falha "SIGINT ignorado desde o início: deveria sair 143 pelo TERM (saiu $r): $(cat "$T/log")"
+grep -q 'restauração interrompida (TERM): o banco temporário genesis_emp_1001__rest foi apagado' "$T/log" ||
+  falha "SIGINT ignorado desde o início: sem o log da interrupção: $(cat "$T/log")"
+! grep -q 'restauração interrompida (INT)' "$T/log" || falha "SIGINT ignorado desde o início: o INT não deveria ter trap: $(cat "$T/log")"
+[ "$(bancos_no_servidor)" = 'genesis_control ' ] || falha "SIGINT ignorado desde o início: bancos: $(bancos_no_servidor)"
+[ ! -e "$T/pg_restore-terminou" ] || falha "SIGINT ignorado desde o início: o pg_restore não foi parado"
+confere "restauração num bash que começou com o SIGINT ignorado: ele continua ignorado depois do primeiro banco (nada de trap - que o volte ao padrão); o TERM ainda para o pg_restore e apaga o temporário"
 
 servidor_vazio
 r=0

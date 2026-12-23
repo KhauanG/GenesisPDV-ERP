@@ -986,14 +986,34 @@ preencher_banco() {
 # próxima chamada (com o DROP comum, que recusa se alguém estiver conectado nele: outra restauração em andamento).
 PID_PG_RESTORE=''
 BANCO_TEMPORARIO=''
+BANCO_DESTINO=''
+SINAIS_ANTES_RESTAURACAO=''
+# restaurar_sinais: INT, TERM e HUP voltam a como estavam antes da restauração (o `trap -p` guardado em
+# SINAIS_ANTES_RESTAURACAO), e não ao padrão com `trap -`. Num bash que começou com o sinal ignorado (um `&` de script
+# não interativo ignora o SIGINT; o `nohup`, o HUP), o trap da restauração não pega (o sinal continua ignorado, como
+# manda o POSIX), mas o `trap -` o põe no padrão (bash 5.2): depois do primeiro banco do `todos`, o próximo SIGINT
+# mataria o processo sem trap nenhum, deixando o temporário e o pg_restore rodando (a próxima restauração recusaria
+# o DROP enquanto ele estivesse conectado). Um sinal ignorado continua ignorado; o resto volta ao que era.
+restaurar_sinais() {
+  local s
+  for s in INT TERM HUP; do
+    [[ $'\n'$SINAIS_ANTES_RESTAURACAO$'\n' == *" SIG$s"$'\n'* ]] || trap - "$s"
+  done
+  eval "$SINAIS_ANTES_RESTAURACAO"
+}
 interromper_restauracao() { # código_de_saída sinal
-  trap - INT TERM HUP
+  restaurar_sinais
   if [ -n "$PID_PG_RESTORE" ]; then
     kill -TERM "$PID_PG_RESTORE" 2>/dev/null || true
     wait "$PID_PG_RESTORE" 2>/dev/null || true
   fi
+  # O sinal que chega durante o psql do RENAME (ou logo depois dele) só roda o trap quando o psql termina: aí o RENAME
+  # já foi feito e o destino existe, completo (a marca saiu antes dele; ele não existia no começo e a trava impede
+  # outra restauração ao mesmo tempo). Nada a apagar, e o log não pode dizer que o destino não foi criado.
+  if [ -n "$BANCO_TEMPORARIO" ] && [ -n "$BANCO_DESTINO" ] && existe_banco "$BANCO_DESTINO"; then
+    log "restauração interrompida ($2) logo depois do RENAME: o banco $BANCO_DESTINO já estava completo no servidor e fica (o temporário $BANCO_TEMPORARIO virou ele); no todos, os bancos depois dele não foram restaurados"
   # WITH (FORCE): a sessão do pg_restore parado pode ainda estar terminando no servidor; o banco é desta chamada.
-  if [ -n "$BANCO_TEMPORARIO" ] && sql postgres "drop database if exists \"$BANCO_TEMPORARIO\" with (force)"; then
+  elif [ -n "$BANCO_TEMPORARIO" ] && sql postgres "drop database if exists \"$BANCO_TEMPORARIO\" with (force)"; then
     log "restauração interrompida ($2): o banco temporário $BANCO_TEMPORARIO foi apagado; o banco de destino não foi criado"
   elif [ -n "$BANCO_TEMPORARIO" ]; then
     log "restauração interrompida ($2): o banco temporário $BANCO_TEMPORARIO NÃO pôde ser apagado agora; a próxima restauração o apaga antes de começar"
@@ -1024,6 +1044,8 @@ restaurar_banco() { # arquivo banco_original banco_destino
   ajustes=${ajustes//"ALTER DATABASE $original "/"ALTER DATABASE $tmp "}
   # Daqui em diante o temporário é desta chamada: um sinal (antes, durante ou depois do CREATE) o apaga.
   BANCO_TEMPORARIO=$tmp
+  BANCO_DESTINO=$destino
+  SINAIS_ANTES_RESTAURACAO=$(trap -p INT TERM HUP)
   trap 'interromper_restauracao 130 INT' INT
   trap 'interromper_restauracao 143 TERM' TERM
   trap 'interromper_restauracao 129 HUP' HUP
@@ -1038,12 +1060,12 @@ restaurar_banco() { # arquivo banco_original banco_destino
     else
       log "restauração de $original falhou e o banco temporário $tmp NÃO pôde ser apagado agora: a próxima restauração o apaga antes de começar ($destino não foi criado)"
     fi
-    trap - INT TERM HUP
-    BANCO_TEMPORARIO=''
+    restaurar_sinais
+    BANCO_TEMPORARIO='' BANCO_DESTINO=''
     return 1
   fi
-  trap - INT TERM HUP
-  BANCO_TEMPORARIO=''
+  restaurar_sinais
+  BANCO_TEMPORARIO='' BANCO_DESTINO=''
 }
 
 # conferir_pasta PASTA_DO_DIA MANIFESTO BANCOS: antes de criar qualquer banco, o arquivo de cada banco pedido tem de
