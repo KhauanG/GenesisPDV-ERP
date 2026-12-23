@@ -78,7 +78,10 @@ Fatos que o plano usa (com fonte):
 - Apagar a instância ou o bucket do Google, ou mexer no faturamento (do dono, quando quiser).
 - O vigia não muda (o `estado.json` mostra "falhou" no merge que chega antes da migração; ver BV-B3).
 
-## Perguntas ao dono (mandadas em 23/12/2026; a recomendada é o padrão aplicado até a resposta)
+## Perguntas ao dono (mandadas em 23/12/2026)
+
+**Respondidas em 23/12/2026:** "Se isso for o recomendado, tem meu OK" — as quatro na **(A)** (D162..D165). A cópia
+fora da VPS (D163, Backblaze B2) continua no PR seguinte (BV-B5).
 
 - **BV-Q1 → D162. Fotos, XMLs e exportações:** **(A, recomendada)** também para a VPS, num segundo container separado
   (RustFS), com a cópia do que está no Google se o Google ainda deixar ler; (B) deixar no Google (exige pagar).
@@ -139,6 +142,13 @@ mudança de infra e o roteiro, e um novo pedido de "ok" ao dono para o merge (o 
 
 ### BV-B1 — genesis-backup: restaurar de uma pasta, desfazer a restauração pela metade, criar o bucket, copiar de outro bucket
 
+**Estado:** feito e verificado em 23/12/2026, aguardando o commit (testes do backup e `shellcheck` verdes; ensaio
+real com PostgreSQL 18.7 e RustFS 1.0.4; decisões no README de `infra/producao` › Decisões técnicas (banco na VPS)).
+Na revisão, o item 2 ficou mais forte que o pedido: a restauração acontece num temporário `<destino>__rest` e o nome
+final só aparece no `RENAME` do fim, então **um banco com o nome final é sempre um banco restaurado por inteiro**
+(inclusive depois de Ctrl+C, `docker stop`, sessão caída ou processo morto à força); o banco que já existe sai com o
+código 4, e o `todos` que falha diz os bancos que faltam e o comando de cada um.
+
 **Objetivo.** O backup aprende o que a migração precisa, sem mudar o que já faz.
 
 **Arquivos.** `infra/producao/backup/genesis-backup.sh`, `infra/producao/backup/testar-genesis-backup.sh` (e o
@@ -153,7 +163,9 @@ Dockerfile só se faltar ferramenta).
    `AAAA-MM-DD`. Mensagens claras para pasta, manifesto ou dump ausentes.
 2. `restaurar_banco`: se falhar **depois** de criar o banco de destino (o `CREATE DATABASE` desta chamada), apaga esse
    banco (`drop database` do que acabou de criar, e só dele), avisa e sai com erro, para uma nova tentativa poder
-   recomeçar. Um banco que já existia nunca é tocado (a recusa de hoje continua antes de tudo).
+   recomeçar. Um banco que já existia nunca é tocado (a recusa de hoje continua antes de tudo). *Como ficou:* tudo
+   num temporário `<destino>__rest`, renomeado no fim (atômico); falha ou INT/TERM/HUP apagam o temporário; o que
+   sobrar de um processo morto à força é apagado pela próxima chamada; o destino que já existe sai com o código 4.
 3. `garantir-bucket`: `HEAD` no bucket; `404` → `PUT` (cria); depois liga o versionamento (`PUT ?versioning`) quando o
    endpoint não é o do Google. Idempotente; erro claro com o código HTTP (sem imprimir chave).
 4. `copiar-bucket`: copia todos os objetos **atuais** de um bucket de origem (variáveis `ORIGEM_ENDPOINT`,
@@ -253,8 +265,12 @@ da pasta do próprio script; a pasta do dia tem o `manifesto.json` e os `.dump`)
 4. Restaura banco a banco, o `genesis_control` primeiro: copia o dia para uma pasta de preparo dentro de
    `/opt/genesis` (dono 70, 700/600, para o usuário do backup ler) e roda o `restaurar <dia> <banco> --pasta` num
    container avulso da imagem do backup (`compose run --rm --no-deps -T -v <preparo>:/resgate:ro genesis-backup`);
-   banco que já existe é pulado com aviso ("restaurado numa execução anterior": o BV-B1 garante que uma restauração
-   pela metade não deixa banco).
+   banco que já existe com o nome final é pulado com aviso ("restaurado numa execução anterior"): o BV-B1 só cria o
+   nome final no `RENAME` do fim da restauração (até ali tudo acontece no temporário `<banco>__rest`), então um banco
+   com o nome final é um banco restaurado por inteiro, mesmo depois de Ctrl+C, queda do SSH ou container parado no
+   meio. Não pular pelo `__rest`: o temporário que sobrou de uma execução morta é apagado pelo próprio `restaurar` (se
+   não der, ele recusa com a explicação e a migração para ali). A existência pode vir da consulta ao `pg_database` ou
+   do código de saída 4 do `restaurar` (banco que já existe, nada feito), diferente da falha (1).
 5. Corrige o host: `update servidores_banco set host = 'genesis-postgres', porta = 5432 where host =
    'genesis-cloudsql-proxy' and excluido_em is null` (pelo superusuário, dentro do container), e mostra quantas linhas.
 6. Arquivos (sem `--sem-arquivos`): `copiar-bucket` do bucket do Google (as `ORIGEM_*` vindas do `genesis-google.env`,
@@ -268,7 +284,8 @@ da pasta do próprio script; a pasta do dia tem o `manifesto.json` e os `.dump`)
    computador; o `estado.json` do vigia continua "falhou" para este commit até o próximo merge).
 
 **Testes.** Os dublês do implantar cobrem a ordem dos passos, a retomada (rodar de novo depois de parar no passo 4) e as
-recusas (pasta sem manifesto, sha256 errado, sem `genesis-google.env` e sem `genesis-servicos.env`). O teste de
+recusas (pasta sem manifesto, sha256 errado, sem `genesis-google.env` e sem `genesis-servicos.env`); na retomada,
+um `<banco>__rest` deixado pela execução parada não conta como restaurado (o banco é restaurado de novo). O teste de
 verdade, com PostgreSQL e RustFS, é o do BV-B6.
 
 **Pronto quando** os testes, o `shellcheck` e a seção nova do README ("Migração do Cloud SQL para a VPS") estão prontos.
@@ -332,7 +349,7 @@ comandos que o dono roda, na ordem, com o que ele deve ver em cada passo.
 | Risco | Como o plano trata |
 |---|---|
 | O vigia implanta o merge antes da migração e cria um banco vazio | A trava do BV-B2 (sem `genesis-servicos.env` ou sem `genesis_control`, recusa) |
-| A rotina para no meio | Rodar de novo continua (o `genesis-servicos.env` marcado, bancos já restaurados pulados, banco pela metade apagado pelo BV-B1) |
+| A rotina para no meio | Rodar de novo continua (o `genesis-servicos.env` marcado, bancos já restaurados pulados; o BV-B1 só dá o nome final ao banco restaurado por inteiro, e o temporário `<banco>__rest` de uma restauração interrompida é apagado por ela mesma: na falha e no INT/TERM/HUP na hora, num processo morto à força na próxima chamada) |
 | A senha do `genesis` diferente da cifrada no controle | O `genesis-servicos.env` copia a URL como está escrita e a role nasce dela |
 | Memória da VPS (8 GB, pico de 6,8 GB na última semana) | Limites por container (BV-Q4), swap recomendado, o PostgreSQL pequeno (o banco tem poucos MB) |
 | Um `down -v` ou um `voltar` antigo leva o banco | Volumes externos e a recusa do `voltar` para a versão do Cloud SQL |

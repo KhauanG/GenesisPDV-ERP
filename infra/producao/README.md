@@ -980,8 +980,15 @@ colação ICU `pt-BR` do original, lidas do próprio dump), confere o sha256 do 
 As extensões do provedor que o servidor de destino não oferece ficam de fora, com um aviso no log: o Cloud SQL cria
 a `google_vacuum_mgmt` (esquema e extensão) em todo banco, o `pg_dump` a leva para o backup e o próprio Cloud SQL não
 deixa recriá-la ("Could not open extension control file"); sem esse filtro a restauração parava no primeiro erro
-(achado no primeiro ensaio de restauração, 04/11/2026). Se uma restauração falhar no meio, o banco de destino fica
-criado pela metade: apague-o (`backup psql postgres -c 'drop database <nome>'`) antes de tentar de novo.
+(achado no primeiro ensaio de restauração, 04/11/2026). **O banco com o nome pedido só aparece quando a restauração
+terminou:** ela restaura num banco temporário `<nome>__rest` (com um comentário de "restauração em andamento") e, no
+fim, o renomeia de uma vez. Se ela falha no meio, ou é interrompida (Ctrl+C, `docker stop`, sessão SSH caída), para
+o `pg_restore`, apaga o temporário e diz isso no log; se o processo for morto à força (VPS reiniciada) ou o `drop`
+falhar, o temporário que sobrou é apagado pela próxima restauração antes de começar (o sufixo `__rest` é reservado a
+ela). Um banco que já existia nunca é tocado: a restauração recusa e sai com o código 4. Para tentar de novo, corrija
+a causa e **peça só o que faltou**: com um banco, o mesmo comando; com `todos`, os que já terminaram ficam no servidor
+e repetir o `todos` é recusado neles, então o log da falha lista os bancos que faltam e o comando de cada um
+(`backup restaurar <dia> <banco> [--pasta ...]`).
 É preciso o `segredos/genesis-app.env` original: a `CHAVE_MESTRA` decifra a senha das roles das empresas guardada no
 `genesis_control` (por isso a cópia dele no cofre de senhas, Passo 5).
 
@@ -1018,6 +1025,40 @@ cd /opt/genesis && docker compose up -d --wait
 Perde-se o que foi feito no ERP desde o backup da madrugada; as vendas dos caixas sobem de novo. Este roteiro
 inteiro (servidor vazio → `restaurar todos` → contagens de linhas e colação iguais às de antes → `migrar-empresas` →
 login no ERP) roda a cada `testar-local.sh` ([Teste local da stack](#teste-local-da-stack)).
+
+**De uma pasta (`--pasta`, banco-na-vps BV-B1).** Quando o bucket não responde (o Google com o faturamento suspenso),
+a restauração lê as cópias baixadas antes numa pasta, no formato do bucket: `<pasta>/<AAAA-MM-DD>/manifesto.json` e
+os `<banco>.dump` ao lado. Com `--pasta` o bucket não é usado (nem as `ARMAZENAMENTO_*`): a pasta é lida no lugar,
+pode ser só leitura e nada nela é copiado, mudado ou apagado. Antes de criar o primeiro banco, a restauração confere
+**todos** os dumps pedidos: o `arquivo` de cada banco no manifesto tem de ser exatamente `<banco>.dump` (sem caminho),
+o arquivo tem de existir e o sha256 tem de ser o do manifesto; qualquer diferença para tudo com "Nada foi restaurado."
+A pasta precisa estar montada no container do backup e legível pelo usuário dele (uid 70); o `implantar.sh
+migrar-banco` (BV-B3) prepara a do resgate. À mão:
+`cd /opt/genesis && docker compose run --rm -v <pasta>:/resgate:ro genesis-backup restaurar <dia> todos --pasta /resgate`.
+
+```bash
+# a pasta /resgate com 2026-12-03/manifesto.json, genesis_control.dump e genesis_emp_<codigo>.dump
+genesis-backup restaurar 2026-12-03 todos --pasta /resgate
+genesis-backup restaurar 2026-12-03 genesis_emp_1001 --como genesis_emp_1001_restauro --pasta /resgate
+```
+
+### Criar o bucket e copiar de outro bucket (banco-na-vps BV-B1)
+
+- **`genesis-backup garantir-bucket`**: confere o bucket das `ARMAZENAMENTO_*` (`HEAD`) e o cria se faltar. Fora do
+  Google (o armazenamento S3 da VPS), liga o versionamento e aplica as regras de ciclo de vida: versões antigas saem
+  com 90 dias (1 dia em `backups/`) e o envio em partes abandonado com 1 dia, as do bucket do Google menos a que vence
+  os dumps atuais com 30 dias (a retenção de 14 dias do próprio backup já apaga os dias vencidos). Pode rodar sempre:
+  o que já está certo fica como está. No Google, só confere (o bucket e as regras são do console). A chave sem acesso
+  ao bucket sai como erro com o código (`HTTP 403`), nunca com a chave; o ciclo de vida recusado é só um aviso.
+- **`genesis-backup copiar-bucket`**: copia os objetos **atuais** de um bucket de origem (as variáveis `ORIGEM_ENDPOINT`,
+  `ORIGEM_REGIAO`, `ORIGEM_BUCKET`, `ORIGEM_CHAVE_ACESSO`, `ORIGEM_CHAVE_SECRETA` e `ORIGEM_CAMINHO`, com os padrões
+  das `ARMAZENAMENTO_*`) para o bucket das `ARMAZENAMENTO_*`, um por vez por `/trabalho/copia.tmp`, com o mesmo
+  `Content-Type` e o sha256 dos metadados. Pula o objeto que já está no destino com o mesmo tamanho (rodar de novo
+  continua de onde parou) e o `backups/estado.json` (o do destino é o que vale). Nunca escreve nem apaga nada na
+  origem. Termina com "cópia concluída: N copiado(s) (X bytes), M pulado(s), K com falha" e sai com **0** (tudo
+  copiado ou já lá), **1** (algum objeto falhou, ou o destino) ou **3** ("o bucket de origem não respondeu (HTTP …)":
+  403, 404 ou sem rede; nada copiado). O `implantar.sh migrar-banco` (BV-B3) usa o 3 para avisar e seguir sem os
+  arquivos.
 
 ## Monitoramento (Hermes, I1b)
 
@@ -1612,6 +1653,90 @@ sudo TESTE_IMAGEM_NODE=<node com a CA> TESTE_IMAGEM_ALPINE=<alpine:3.24 com a CA
   `/opt/genesis/vigia`; a transição com o vigia do OP-B7 de verdade, o do `e539ed0`, quando o histórico o tem; nada
   no `estado.json`). Decisão
   219 do `apps/api/README.md`. Vale na VPS a partir da primeira implantação de um commit com o OP-B9 pelo vigia.
+
+## Decisões técnicas (banco na VPS)
+
+Plano `docs/planos/banco-na-vps-plano.md` (D161: o banco e os arquivos saem do Cloud SQL e do bucket do Google, que
+ficaram com o faturamento suspenso, para containers na VPS).
+
+### BV-B1 — o backup aprende o que a migração precisa (23/12/2026)
+
+- **`restaurar --pasta` não toca no bucket.** Sem as `ARMAZENAMENTO_*` e sem o `preparar_bucket`: na migração o
+  bucket do Google pode estar fora, e o destino novo ainda não existe. A pasta é lida no lugar (sem cópia em
+  `/trabalho`: os dumps de 03/12 já estão no disco da VPS) e pode ser montada só leitura; nada nela é apagado, nem o
+  manifesto (no modo bucket o manifesto baixado é um temporário).
+- **Tudo conferido antes do primeiro `CREATE DATABASE`.** O manifesto tem de ser um objeto com a lista `bancos`, do dia
+  pedido (`.dia`); cada nome de banco no formato `^[a-z_][a-z0-9_]{0,62}$`; o `arquivo` de cada banco pedido igual a
+  `<banco>.dump` (casando com `^[a-z0-9_]+\.dump$`: um manifesto adulterado não aponta para fora da pasta); o arquivo
+  presente e legível; o sha256 igual ao do manifesto. Um dump corrompido no meio da lista não deixa metade dos bancos
+  restaurados.
+- **O nome final só aparece no fim (banco com o nome final = restaurado por inteiro).** A restauração cria
+  `<destino>__rest` (com o comentário `MARCA_RESTAURACAO`, para quem o vir no `\l+`), faz os ajustes e o `pg_restore`
+  nele, tira a marca e só então `ALTER DATABASE <destino>__rest RENAME TO <destino>`, que é atômico. Por isso a
+  migração do BV-B3 pode pular, sem conferir mais nada, os bancos que já existem com o nome final. Uma marca no banco
+  final não bastaria: o processo pode morrer entre o `CREATE DATABASE` e o `COMMENT` (dois comandos; o `CREATE
+  DATABASE` não roda em transação), e sobraria um banco vazio, sem marca, com o nome final. O destino tem até 57
+  caracteres (o temporário cabe nos 63 do PostgreSQL).
+- **Falha e interrupção apagam o temporário.** Se um passo falha, ou chega INT, TERM ou HUP (Ctrl+C, o SIGTERM que o
+  tini repassa no `docker stop` ou no `compose run` encerrado, a sessão caída), a restauração para o `pg_restore` e
+  apaga o temporário com `drop database ... with (force)` (a sessão do `pg_restore` parado pode ainda estar terminando
+  no servidor; o banco é desta chamada). O `pg_restore` roda em segundo plano com `wait`: em primeiro plano, o bash só
+  rodaria o trap quando ele terminasse, depois do prazo do `docker stop` (e aí viria o SIGKILL). O que sobrar de um
+  processo morto à força (SIGKILL, VPS reiniciada, ou o `drop` que também falhou) é apagado pela restauração seguinte
+  antes de começar, com o `drop` comum, que recusa se alguém estiver conectado nele (o `pg_restore` órfão de um
+  SIGKILL, ou outra restauração): aí a restauração recusa e explica. Ensaiado com o PostgreSQL 16 da sessão (TERM, INT,
+  HUP e KILL no meio de um `pg_restore` de 1,5 milhão de linhas, também com uma role sem superusuário, só `CREATEDB`).
+- **Banco que já existe: saída 4, e o `todos` diz o que falta.** O destino que existe é recusado antes de criar ou
+  baixar qualquer coisa, sem tocar nele, com a saída `SAIDA_BANCO_EXISTE` (4), diferente da falha (1). No `todos`, os
+  bancos já restaurados ficam no servidor (de propósito); o log da falha e a recusa de um `todos` repetido listam os
+  que faltam e o comando de cada um. Pular sozinho os bancos que existem no `todos` mudaria a regra de nunca tocar num
+  banco existente sem o dono pedir; fica para o migrar-banco do BV-B3, que pula por banco.
+- **`garantir-bucket`: versionamento e ciclo de vida só fora do Google.** No GCS o bucket e as regras são do console
+  (o `configurar-genesis.sh` e a seção Backup), feitos uma vez pelo dono. No S3 da VPS
+  o versionamento é o que guarda a versão anterior de um arquivo trocado, e o ciclo de vida é o do Google menos a regra
+  que vence os dumps atuais com 30 dias: na VPS o bucket é a única cópia até a cópia diária fora dela (D163), e a
+  retenção do backup já cuida dos dias. O versionamento recusado é erro (é a proteção contra o arquivo trocado ou apagado
+  por engano, e as regras de versão antiga dependem dele); o ciclo de vida recusado é aviso (o bucket funciona, as versões antigas só ocupam disco). O `PUT ?lifecycle` leva o
+  `Content-MD5` (o S3 exige); a configuração vai por `--data-binary` (o `-T` do curl anexa o nome do arquivo à URL sem
+  caminho do estilo virtual). A criação leva a `LocationConstraint` fora da `us-east-1`/`auto`.
+- **`copiar-bucket`: ListObjectsV2 paginado, chave codificada por trecho.** A listagem usa o `continuation-token` (o
+  GCS aceita pela API XML com a HMAC) e desfaz as entidades XML da chave (`&amp;` por último; no bash 5.2 o `&` da troca
+  vai entre aspas, por causa do `patsub_replacement`). Na URL, cada trecho entre barras é codificado e as barras ficam:
+  com a barra como `%2F`, a assinatura SigV4 do curl não confere com a do RustFS (403 `SignatureDoesNotMatch`, achado
+  no ensaio de 23/12/2026). O objeto vai por um arquivo comum (com `-T /dev/null` o curl manda em partes e o RustFS
+  responde 411, também do ensaio), com o `Content-Type` da origem (conferido; o inválido vira
+  `application/octet-stream`) e o sha256 dos metadados (`x-amz-meta-sha256` ou `x-goog-meta-sha256`), que a API usa
+  para conferir o arquivo. "Igual" é a mesma chave com o mesmo tamanho: o ETag não serve entre provedores (envio em
+  partes) e baixar para comparar seria copiar de novo. O `backups/estado.json` não é copiado: o do destino é o do
+  backup que roda ali.
+- **Código de saída 3 para a origem fora.** 403, 404 ou rede na listagem da origem: nada foi copiado e quem chama (o
+  `migrar-banco`, BV-B3) sabe que é a origem, não o destino, e pode seguir sem os arquivos com um aviso. Um objeto que
+  falha não para os outros (sai 1 no fim, com a contagem); o destino que não responde é erro comum (1). A origem e o
+  destino iguais são recusados antes de tudo.
+- **As chaves das duas pontas ficam em arquivos 600 do `curl -K`** em `/tmp` (tmpfs), como a do bucket de sempre;
+  nenhuma mensagem leva chave (os testes conferem que os segredos não aparecem no log).
+- **Testes:** `testar-genesis-backup.sh` (dublês do `s3`, do `psql`, do `pg_restore` e do `pg_dump`, sem Docker):
+  restaurar de pasta só leitura (nada criado, mudado ou apagado nela; cada banco no temporário e renomeado no fim, sem
+  a marca), o `--como`, as recusas sem criar nenhum banco (sha256 errado, `arquivo` com caminho ou com outro nome,
+  nome de banco ruim ou longo demais para o temporário, pasta, dia, manifesto ou dump ausentes, manifesto de outro
+  dia), o `pg_restore` que falha (o temporário apagado, o nome final nunca aparece, o já restaurado fica, o `todos`
+  diz o que falta, repeti-lo sai com 4 sem tocar em nada, a segunda tentativa funciona), o banco que já existia (saída
+  4, nunca tocado), o `drop` que também falha (sobra só o temporário, apagado pela seguinte), o temporário deixado por
+  um processo morto (marcado e pela metade, ou vazio sem marca; o que não sai é recusado), TERM, INT e HUP no meio do
+  `pg_restore` (parado, temporário apagado, saída 128 + sinal), o modo bucket igual; `garantir-bucket` (cria, com a
+  `LocationConstraint` fora da `us-east-1`/`auto`, idempotente, o `Content-MD5` certo, o Google só com o `HEAD`, 403,
+  rede, criação, versionamento e ciclo de vida recusados); `copiar-bucket` (paginado, chave com espaço, acento, `+` e
+  `&`, metadados com o sha256 em `x-goog-` ou `x-amz-meta-sha256`, o `Content-Type` inválido como
+  `application/octet-stream`, a pasta vazia pulada sem GET nem PUT, pula o igual e o `estado.json`, nada escrito na
+  origem, segunda rodada sem cópia, origem em 403/404/rede com saída 3, objeto que falha na origem ou no destino com
+  saída 1). O dia da restauração nos testes é o do backup que acabou de rodar (o teste não quebra se passar a
+  meia-noite de Brasília no meio). **Ensaio real** (23/12/2026, na
+  sessão): PostgreSQL 18.7 e RustFS 1.0.4 em containers, com a imagem do backup: `garantir-bucket` duas vezes, backup,
+  `restaurar --pasta` de uma montagem `:ro` sem as `ARMAZENAMENTO_*` (colação `pt-BR` conferida), o dump truncado
+  (banco apagado, segunda tentativa certa), o banco marcado recusado (na versão anterior à do temporário; a do
+  temporário foi ensaiada com o PostgreSQL 16 da sessão, acima), e `copiar-bucket` de 1006 objetos (mais de uma
+  página, chaves com espaço, acento, `+` e `&`, um objeto de 0 byte) em ~41 s, a segunda rodada sem cópia, e a origem
+  sem bucket, com a chave errada e sem DNS saindo com 3.
 
 ## Pendências
 
