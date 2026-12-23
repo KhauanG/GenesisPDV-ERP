@@ -15,7 +15,11 @@
 #     o banco que já existe com a saída 4 e o `todos` repetido dizendo os que faltam, o `garantir-bucket` (criação,
 #     com a região no corpo, versionamento, ciclo de vida, idempotente) e o `copiar-bucket` (paginação, chaves com
 #     espaço e acento, Content-Type inválido, sha256 em x-amz ou x-goog, pastas vazias, pula o igual, a origem em 403
-#     ou sem rede com a saída 3, nada escrito na origem).
+#     ou sem rede com a saída 3, nada escrito na origem);
+#   - banco-na-vps BV-B8 (a API de administração do RustFS e a chave da API como dublês): a chave raiz das RUSTFS_*
+#     no lugar das ARMAZENAMENTO_*, a política genesis-api (o que deixa e o que nega), o usuário com o segredo fora
+#     da linha de comando e do log, a conferência com a chave da API e as recusas (a chave da API igual à raiz, o
+#     RustFS que recusa, a política que não pegou).
 #
 #   bash infra/producao/backup/testar-genesis-backup.sh
 # Precisa de bash, jq, awk, flock e coreutils (o CI roda no ubuntu-latest). Com o node e as dependências do
@@ -116,9 +120,66 @@ por_objeto() { # raiz chave conteúdo [tipo] [sha256] [x-goog|x-amz]
   printf '%s\t%s\t%s\n' "${4:-application/octet-stream}" "${5:-}" "${6:-x-goog}" >"$1.meta/$2"
 }
 
+# Um pedido assinado com a chave da API (o CURL_CFG_API do garantir_usuario_api, BV-B8), como o RustFS com a política
+# genesis-api responde: HEAD num objeto de emp/ que não existe = 404; qualquer outro = 403. API_CODIGOS troca a
+# resposta: "MÉTODO|glob da chave|consulta|código" separados por espaço (a política que não pegou, a chave errada).
+API_CODIGOS=''
+s3_como_api() {
+  local metodo=$1 chave=$2 consulta=${3:-} w='' codigo f resto
+  shift 3 || shift $#
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -w) w=$2 && shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  grep -q '^user = "genesis-api:segredo-da-api-de-teste"$' "$CURL_CFG" || falha "pedido como a API sem a chave da API: $(cat "$CURL_CFG")"
+  echo "API $metodo $chave${consulta:+?$consulta}" >>"$T/chamadas"
+  case "$metodo:$chave" in
+    HEAD:emp/*) codigo=404 ;;
+    *) codigo=403 ;;
+  esac
+  for f in $API_CODIGOS; do
+    resto=${f#*|}
+    # shellcheck disable=SC2053 # o padrão é um glob de propósito.
+    [ "${f%%|*}" = "$metodo" ] && [[ $chave == ${resto%%|*} ]] && [ "$(cut -d'|' -f3 <<<"$f")" = "$consulta" ] || continue
+    codigo=${f##*|}
+  done
+  [ -z "$w" ] || printf '%s' "$codigo"
+  [ "$codigo" -lt 400 ] || return 22
+}
+
+# A API de administração do RustFS (BV-B8): registra a operação e guarda o corpo em $T/admin-<operação>. ADMIN_FALHA
+# ("operação|código") faz a operação falhar. O segredo da API nunca pode ir na linha de comando.
+ADMIN_FALHA=''
+admin() {
+  local metodo=$1 operacao=$2 nome
+  shift 2
+  [[ "$operacao $*" != *segredo-da-api-de-teste* && "$operacao $*" != *segredo-raiz-de-teste* ]] ||
+    falha "segredo na linha de comando da API de administração: $operacao $*"
+  grep -q '^user = "raizteste:segredo-raiz-de-teste"$' "$CURL_CFG" || falha "administração sem a chave raiz: $(cat "$CURL_CFG")"
+  echo "ADMIN $metodo $operacao" >>"$T/chamadas"
+  nome=${operacao%%\?*}
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --data-binary) cp "${2#@}" "$T/admin-$nome" && shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  MOTIVO_BUCKET=''
+  if [ -n "$ADMIN_FALHA" ] && [ "${ADMIN_FALHA%|*}" = "$nome" ]; then
+    MOTIVO_BUCKET="HTTP ${ADMIN_FALHA#*|} InvalidArgument: recusado (dublê)"
+    return 1
+  fi
+}
+
 s3() {
   local metodo=$1 chave consulta=${3:-} saida=- envio='' w='' codigo=200 corpo='' f despejo='' dados='' tipo=''
   local sha='' md5='' rotulo='' fonte=''
+  if [ "${CURL_CFG:-}" = "$CURL_CFG_API" ]; then
+    s3_como_api "$@"
+    return
+  fi
   # A chave chega codificada na URL (uri_chave): o bucket guarda a decodificada; a chamada fica registrada como veio.
   chave=$(decodificar_url "$2")
   if [ -n "${ORIGEM_BASE:-}" ] && [ "$BASE" = "$ORIGEM_BASE" ]; then
@@ -936,6 +997,114 @@ FALHAS='PUT|?lifecycle|501' rodar_garantir || r=$?
   falha "ciclo de vida falho: saída $r, $(cat "$T/log")"
 segredos_fora_do_log
 confere "garantir-bucket: 403 e sem rede no HEAD, criação e versionamento falhos = erro com o motivo (sem a chave); ciclo de vida recusado = aviso"
+
+# --- O usuário da API no RustFS (BV-B8) -------------------------------------------------------------------------------
+
+# usar_chave_raiz: com as RUSTFS_*, a chave raiz vira a do bucket e a do genesis-servicos.env fica como a da API.
+(
+  ARMAZENAMENTO_CHAVE_ACESSO=genesis-api ARMAZENAMENTO_CHAVE_SECRETA=segredo-da-api-de-teste
+  RUSTFS_ACCESS_KEY=raizteste RUSTFS_SECRET_KEY=segredo-raiz-de-teste
+  usar_chave_raiz
+  [ "$ARMAZENAMENTO_CHAVE_ACESSO:$ARMAZENAMENTO_CHAVE_SECRETA" = raizteste:segredo-raiz-de-teste ] &&
+    [ "$API_CHAVE_ACESSO:$API_CHAVE_SECRETA" = genesis-api:segredo-da-api-de-teste ] && [ "$CHAVE_RAIZ" = 1 ] ||
+    falha "usar_chave_raiz com as RUSTFS_*: $ARMAZENAMENTO_CHAVE_ACESSO $API_CHAVE_ACESSO ${CHAVE_RAIZ:-}"
+  unset RUSTFS_ACCESS_KEY
+  ARMAZENAMENTO_CHAVE_ACESSO=genesis-api ARMAZENAMENTO_CHAVE_SECRETA=segredo-da-api-de-teste
+  usar_chave_raiz
+  [ "$ARMAZENAMENTO_CHAVE_ACESSO" = genesis-api ] && [ -z "$CHAVE_RAIZ" ] || falha "usar_chave_raiz sem a RUSTFS_ACCESS_KEY: $ARMAZENAMENTO_CHAVE_ACESSO"
+) || exit 1
+confere "usar_chave_raiz: com RUSTFS_ACCESS_KEY e RUSTFS_SECRET_KEY o bucket usa a chave raiz e a do genesis-servicos.env fica para o usuário da API; sem uma delas, nada muda"
+
+rodar_garantir_raiz() { # → código de saída; log em $T/log
+  local r=0
+  (
+    # shellcheck disable=SC2030,SC2031 # de propósito: as chaves do teste só valem dentro deste subshell.
+    ARMAZENAMENTO_ENDPOINT=http://genesis-armazenamento:9000
+    ARMAZENAMENTO_CHAVE_ACESSO=${API_ACESSO_TESTE-genesis-api}
+    ARMAZENAMENTO_CHAVE_SECRETA=${API_SECRETA_TESTE-segredo-da-api-de-teste}
+    RUSTFS_ACCESS_KEY=raizteste RUSTFS_SECRET_KEY=segredo-raiz-de-teste
+    usar_chave_raiz
+    preparar_bucket
+    garantir_bucket
+  ) >"$T/log" 2>&1 || r=$?
+  return "$r"
+}
+sem_segredo_da_api() {
+  segredos_fora_do_log
+  ! grep -qF -e segredo-da-api-de-teste -e segredo-raiz-de-teste "$T/log" || falha "segredo no log: $(cat "$T/log")"
+  [ ! -e "$T/tmp/genesis-backup.usuario-api.json" ] || falha "sobrou o corpo com o segredo da API no tmpfs"
+}
+
+: >"$T/chamadas"
+rm -f "$T"/admin-*
+rodar_garantir_raiz || falha "garantir-bucket com o usuário da API: $(cat "$T/log")"
+[ "$(cat "$T/chamadas")" = "HEAD 
+PUT ?versioning
+PUT ?lifecycle
+ADMIN PUT add-canned-policy?name=genesis-api
+ADMIN PUT add-user?accessKey=genesis-api
+ADMIN PUT set-user-or-group-policy?policyName=genesis-api&userOrGroup=genesis-api&isGroup=false
+API HEAD emp/.genesis-conferencia-da-politica
+API HEAD backups/.genesis-conferencia-da-politica
+API GET ?versioning" ] || falha "chamadas do garantir-bucket com o usuário da API: $(cat "$T/chamadas")"
+jq -e '.Version == "2012-10-17" and
+  (.Statement | map(select(.Effect == "Allow")) | map(.Resource[]) | sort) == ["arn:aws:s3:::teste/backups/estado.json", "arn:aws:s3:::teste/emp/*"] and
+  (.Statement[] | select(.Sid == "ArquivosDaApi") | .Action | sort) == ["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:GetObject", "s3:PutObject"] and
+  (.Statement[] | select(.Sid == "EstadoDoBackup") | .Action) == ["s3:GetObject"] and
+  (.Statement[] | select(.Sid == "NadaNosBackups") | .Effect == "Deny" and .Resource == ["arn:aws:s3:::teste/backups/*"] and
+    (.Action | index("s3:PutObject") and index("s3:DeleteObject") and index("s3:DeleteObjectVersion"))) and
+  (.Statement[] | select(.Sid == "NadaNoBucket") | .Effect == "Deny" and .Resource == ["arn:aws:s3:::teste", "arn:aws:s3:::teste/*"] and
+    (.Action | index("s3:PutBucketVersioning") and index("s3:PutBucketLifecycle") and index("s3:PutBucketPolicy") and index("s3:DeleteObjectVersion")))' \
+  "$T/admin-add-canned-policy" >/dev/null || falha "política genesis-api: $(cat "$T/admin-add-canned-policy")"
+! jq -e '[.Statement[] | select(.Effect == "Allow") | .Action[]] | index("s3:ListBucket") or index("s3:DeleteObjectVersion") or index("s3:*")' \
+  "$T/admin-add-canned-policy" >/dev/null || falha "a política da API não pode listar o bucket nem apagar versões"
+jq -e '. == {secretKey: "segredo-da-api-de-teste", status: "enabled"}' "$T/admin-add-user" >/dev/null ||
+  falha "corpo do add-user: $(jq -c 'del(.secretKey)' "$T/admin-add-user")"
+grep -q 'usuário da API (genesis-api) com a política genesis-api' "$T/log" || falha "log: $(cat "$T/log")"
+[ ! -e "$T/tmp/genesis-backup.curl-api" ] || falha "sobrou a configuração do curl com a chave da API"
+sem_segredo_da_api
+: >"$T/chamadas"
+rodar_garantir_raiz || falha "garantir-bucket com o usuário da API de novo: $(cat "$T/log")"
+[ "$(grep -c '^ADMIN ' "$T/chamadas")" = 3 ] && [ "$(grep -c '^API ' "$T/chamadas")" = 3 ] ||
+  falha "garantir-bucket de novo, com o usuário da API: $(cat "$T/chamadas")"
+confere "garantir-bucket no RustFS com a chave raiz: política genesis-api (emp/* e só o backups/estado.json; negados backups/*, as versões, o versionamento, o ciclo de vida e a política do bucket), o usuário com o segredo do genesis-servicos.env (num arquivo, fora da linha de comando e do log), o vínculo e a conferência com a chave da API; de novo: o mesmo (idempotente)"
+
+r=0
+API_ACESSO_TESTE=raizteste rodar_garantir_raiz || r=$?
+[ "$r" = 1 ] && grep -q 'ainda são a chave raiz do RustFS' "$T/log" || falha "chave da API = raiz: saída $r, $(cat "$T/log")"
+r=0
+API_SECRETA_TESTE=segredo-raiz-de-teste rodar_garantir_raiz || r=$?
+[ "$r" = 1 ] && grep -q 'ainda são a chave raiz do RustFS' "$T/log" || falha "segredo da API = raiz: saída $r, $(cat "$T/log")"
+r=0
+API_ACESSO_TESTE='genesis api' rodar_garantir_raiz || r=$?
+[ "$r" = 1 ] && grep -q 'ARMAZENAMENTO_CHAVE_ACESSO do genesis-servicos.env fora do formato' "$T/log" || falha "nome inválido: saída $r, $(cat "$T/log")"
+r=0
+API_SECRETA_TESTE='' rodar_garantir_raiz || r=$?
+[ "$r" = 1 ] && grep -q 'faltam as ARMAZENAMENTO_CHAVE_\* (a chave da API)' "$T/log" || falha "sem o segredo da API: saída $r, $(cat "$T/log")"
+: >"$T/chamadas"
+r=0
+ADMIN_FALHA='add-user|400' rodar_garantir_raiz || r=$?
+[ "$r" = 1 ] && grep -q 'o RustFS não aceitou o usuário da API genesis-api (HTTP 400 InvalidArgument' "$T/log" ||
+  falha "add-user recusado: saída $r, $(cat "$T/log")"
+! grep -q '^API \|set-user-or-group-policy' "$T/chamadas" || falha "seguiu depois do add-user recusado: $(cat "$T/chamadas")"
+sem_segredo_da_api
+r=0
+ADMIN_FALHA='add-canned-policy|500' rodar_garantir_raiz || r=$?
+[ "$r" = 1 ] && grep -q 'o RustFS não aceitou a política genesis-api (HTTP 500' "$T/log" || falha "política recusada: saída $r, $(cat "$T/log")"
+r=0
+API_CODIGOS='HEAD|backups/*||404' rodar_garantir_raiz || r=$?
+[ "$r" = 1 ] && grep -q 'a política genesis-api não está valendo: a chave da API chega a backups/ (HEAD: HTTP 404' "$T/log" ||
+  falha "política sem efeito em backups/: saída $r, $(cat "$T/log")"
+r=0
+API_CODIGOS='GET||versioning|200' rodar_garantir_raiz || r=$?
+[ "$r" = 1 ] && grep -q 'lê a configuração do bucket (GET ?versioning: HTTP 200' "$T/log" || falha "versionamento legível: saída $r, $(cat "$T/log")"
+r=0
+API_CODIGOS='HEAD|emp/*||403' rodar_garantir_raiz || r=$?
+[ "$r" = 1 ] && grep -q 'a chave da API não lê os arquivos dela no RustFS (HEAD em emp/: HTTP 403' "$T/log" ||
+  falha "chave da API errada: saída $r, $(cat "$T/log")"
+[ ! -e "$T/tmp/genesis-backup.curl-api" ] || falha "a conferência que falhou deixou a configuração do curl com a chave da API"
+sem_segredo_da_api
+confere "garantir-bucket com o usuário da API: a chave da API igual à raiz (nome ou segredo), fora do formato ou ausente, a política ou o usuário recusados pelo RustFS e a conferência que falha (a chave da API chega a backups/ ou ao versionamento, ou não lê emp/) = erro com o motivo, sem segredo no log"
 
 # --- copiar-bucket --------------------------------------------------------------------------------------------------
 

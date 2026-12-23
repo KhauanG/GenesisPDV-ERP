@@ -10,8 +10,10 @@
 #   genesis-servicos.env de outra origem, o volume do banco já com um banco, os segredos do instalar.sh ausentes);
 # - a pasta-mãe do resgate (o dia mais recente com manifesto, dito na saída) e a pasta do dia;
 # - o genesis-servicos.env gerado do genesis-google.env (o usuário, a senha e o banco como estão escritos, o host
-#   trocado, o sslmode fora e os outros parâmetros mantidos, as ARMAZENAMENTO_* do RustFS, o endpoint público, a marca
-#   na primeira linha, 600) e o genesis-google.env intacto;
+#   trocado, o sslmode fora e os outros parâmetros mantidos, as ARMAZENAMENTO_* do RustFS com a chave própria da API e
+#   não a raiz (BV-B8), o endpoint público, a marca na primeira linha, 600) e o genesis-google.env intacto;
+# - a retomada de uma migração começada antes do BV-B8 (o genesis-servicos.env com a chave raiz do RustFS): troca só as
+#   duas linhas das chaves pela chave própria da API, sem o segredo na saída;
 # - a ordem dos passos (a API e o backup antigos parados, banco e arquivos no ar, a role com a senha de antes, o bucket,
 #   o genesis_control primeiro, o host de servidores_banco no genesis_control, a cópia dos arquivos, as migrações, a
 #   troca, o primeiro backup) e a pasta de preparo apagada;
@@ -67,6 +69,8 @@ confere() { printf '\033[1;32m✓\033[0m %s\n' "$*"; }
 # escrita nele (1 se vazio), e sobra o <banco>__rest, como uma execução parada. Os servidores ativos fora do
 # genesis-postgres (a consulta do passo 5): as linhas de $DUBLE/outros-servidores (nenhum, sem ele). `copiar-bucket`: guarda as ORIGEM_* recebidas (do --env-from-file ou do
 # ambiente) em $DUBLE/origem-recebida, a permissão do arquivo em $DUBLE/origem-modo e sai com $DUBLE/copia-saida (0).
+# `garantir-bucket`: o nome da chave da API do genesis-servicos.env naquele momento, uma linha por chamada, em
+# $DUBLE/chave-no-bucket (a migração o chama no passo 3 e de novo na implantação do fim: o teste confere a primeira).
 # `run --help` mostra o --env-from-file, salvo $DUBLE/sem-env-from-file. `docker run ... genesis-backup:<v> <filtro>`
 # (o jq da imagem do backup): o jq do host.
 cat >"$T/bin/docker" <<'DUBLE'
@@ -192,6 +196,11 @@ case "$1" in
             echo 'genesis-backup: cópia concluída: 3 copiado(s) (300 bytes), 1 pulado(s) (já no destino com o mesmo tamanho, pastas vazias e o estado.json do backup), 0 com falha'
             exit "$(cat "$DUBLE/copia-saida" 2>/dev/null || echo 0)"
             ;;
+          # O nome da chave da API no genesis-servicos.env no momento do garantir-bucket (a troca da chave raiz vem
+          # antes dele; só o nome, nunca o segredo).
+          *' genesis-backup garantir-bucket ')
+            sed -n 's/^ARMAZENAMENTO_CHAVE_ACESSO=//p' "$GENESIS_PASTA/segredos/genesis-servicos.env" >>"$DUBLE/chave-no-bucket"
+            ;;
         esac
         ;;
     esac
@@ -287,7 +296,8 @@ migrar() { rodar "$P/releases/v2/implantar.sh" migrar-banco "$@"; }
 # Nenhuma senha ou chave na saída nem nas chamadas ao Docker ($1: a descrição).
 sem_segredo() {
   local s
-  for s in "$SENHA_URL" 's%2Bn' "s+n+h" "$SECRETA_GOOGLE" "$ACESSO_GOOGLE" "$SECRETA_RUSTFS" fedcba9876543210; do
+  for s in "$SENHA_URL" 's%2Bn' "s+n+h" "$SECRETA_GOOGLE" "$ACESSO_GOOGLE" "$SECRETA_RUSTFS" fedcba9876543210 \
+    $(sed -n 's/^ARMAZENAMENTO_CHAVE_SECRETA=//p' "$SERVICOS" 2>/dev/null); do
     ! grep -qF -- "$s" <<<"$SAIDA" || falha "$1: um segredo apareceu na saída: $SAIDA"
     ! grep -qF -- "$s" "$DUBLE/chamadas" || falha "$1: um segredo foi para a linha de comando do Docker: $(grep -F -- "$s" "$DUBLE/chamadas")"
   done
@@ -399,11 +409,15 @@ esperado="postgres://genesis:$SENHA_URL@genesis-postgres:5432/genesis_control?ap
 [ "$(sed -n 's/^DATABASE_URL=//p' "$SERVICOS")" = "$esperado" ] ||
   falha "o DATABASE_URL deveria ser o de antes (como escrito) com o host genesis-postgres e sem o sslmode: $(sed -n 's/^DATABASE_URL=//p' "$SERVICOS")"
 for linha in ARMAZENAMENTO_ENDPOINT=http://genesis-armazenamento:9000 ARMAZENAMENTO_REGIAO=us-east-1 \
-  ARMAZENAMENTO_BUCKET=genesis-arquivos ARMAZENAMENTO_CHAVE_ACESSO=genesis0011223344556677 \
-  "ARMAZENAMENTO_CHAVE_SECRETA=$SECRETA_RUSTFS" ARMAZENAMENTO_CAMINHO=true \
+  ARMAZENAMENTO_BUCKET=genesis-arquivos ARMAZENAMENTO_CHAVE_ACESSO=genesis-api ARMAZENAMENTO_CAMINHO=true \
   ARMAZENAMENTO_ENDPOINT_PUBLICO=https://erp.exemplo.com.br; do
   grep -qxF "$linha" "$SERVICOS" || falha "o genesis-servicos.env sem '${linha%%=*}' certo"
 done
+# BV-B8: a chave própria da API (um segredo novo), nunca a chave raiz do RustFS.
+SECRETA_API=$(sed -n 's/^ARMAZENAMENTO_CHAVE_SECRETA=//p' "$SERVICOS")
+[[ $SECRETA_API =~ ^[0-9a-f]{64}$ ]] && [ "$SECRETA_API" != "$SECRETA_RUSTFS" ] ||
+  falha "o genesis-servicos.env deveria ter a chave própria da API, não a raiz do RustFS"
+! grep -q genesis0011223344556677 "$SERVICOS" || falha "o genesis-servicos.env levou a chave raiz do RustFS"
 ! grep -q -e CLOUDSQL -e googleapis "$SERVICOS" || falha "o genesis-servicos.env levou algo do Google"
 [ "$(sha "$GOOGLE")" = "$SHA_GOOGLE" ] || falha "a migração mudou o genesis-google.env"
 SHA_SERVICOS=$(sha "$SERVICOS")
@@ -425,7 +439,7 @@ grep -qF "create role \"genesis\" login createdb createrole password 's+n+h\\a''
 [ -e "$DUBLE/bancos/genesis_control" ] && [ -e "$DUBLE/bancos/genesis_emp_1001" ] && [ -e "$DUBLE/bancos/genesis_emp_1002__rest" ] ||
   falha "o estado do banco depois da falha: $(ls "$DUBLE/bancos")"
 [ "$(cat "$P/versoes/atual")" = v1 ] && [ ! -e "$P/versoes/migracao-banco" ] || falha "a falha registrou versão ou migração"
-confere "falha no meio: o genesis-servicos.env (a marca, a URL de antes com o host novo, sem o sslmode, o RustFS, o endpoint público, 600) e o genesis-google.env intacto; a API e o backup antigos parados, banco no ar, a role com a senha de antes, o bucket, o controle primeiro; para na empresa que falhou, com a instrução"
+confere "falha no meio: o genesis-servicos.env (a marca, a URL de antes com o host novo, sem o sslmode, o RustFS com a chave própria da API, o endpoint público, 600) e o genesis-google.env intacto; a API e o backup antigos parados, banco no ar, a role com a senha de antes, o bucket, o controle primeiro; para na empresa que falhou, com a instrução"
 
 # O `implantar` recusa a migração pela metade (o MIGRANDO do ambiente não fura a trava) e o `estado` avisa.
 rodar "$P/releases/v2/implantar.sh" implantar v2
@@ -460,11 +474,16 @@ confere "a retomada com as cópias de outro dia recusa sem mudar nada, com o dia
 
 # --- A segunda execução continua ------------------------------------------------------------------------------------
 # Pela pasta-mãe (com o dia 2026-12-04 mais novo) e com a cópia dos arquivos que termina com falha (saída 1) no caminho
-# do --env-from-file (o da VPS).
+# do --env-from-file (o da VPS). E como uma migração começada pela versão de antes do BV-B8, que gravou no
+# genesis-servicos.env a chave raiz do RustFS: a retomada (passo 3) troca só essas duas linhas pela chave própria da API.
+sed -i -e 's/^ARMAZENAMENTO_CHAVE_ACESSO=.*/ARMAZENAMENTO_CHAVE_ACESSO=genesis0011223344556677/' \
+  -e "s/^ARMAZENAMENTO_CHAVE_SECRETA=.*/ARMAZENAMENTO_CHAVE_SECRETA=$SECRETA_RUSTFS/" "$SERVICOS"
+RESTO_SEM_CHAVES=$(tail -n +2 "$SERVICOS" | grep -v '^ARMAZENAMENTO_CHAVE_')
 : >"$DUBLE/sql"
 : >"$DUBLE/sql-bancos"
 : >"$DUBLE/restauracoes"
 echo 1 >"$DUBLE/copia-saida"
+rm -f "$DUBLE/chave-no-bucket"
 migrar "$RESGATE"
 [ "$CODIGO" = 0 ] || falha "a segunda execução deveria terminar: $SAIDA"
 sem_segredo "a segunda execução"
@@ -473,7 +492,20 @@ grep -qF "o $SERVICOS é de uma execução anterior desta migração: continuand
 grep -qF "pasta do resgate $RESGATE: usando a do dia 2026-12-03 (o da primeira execução desta migração)" <<<"$SAIDA" ||
   falha "a pasta-mãe deveria continuar pelo dia da primeira execução, não pelo mais novo: $SAIDA"
 ! grep -q ' restaurar 2026-12-04 ' "$DUBLE/chamadas" || falha "a segunda execução usou as cópias do dia mais novo"
-[ "$(tail -n +2 "$SERVICOS")" = "$RESTO_SERVICOS" ] || falha "a segunda execução mudou o genesis-servicos.env além da primeira linha"
+[ "$(tail -n +2 "$SERVICOS" | grep -v '^ARMAZENAMENTO_CHAVE_')" = "$RESTO_SEM_CHAVES" ] &&
+  [ "$(tail -n +2 "$SERVICOS" | grep -v '^ARMAZENAMENTO_CHAVE_')" = "$(grep -v '^ARMAZENAMENTO_CHAVE_' <<<"$RESTO_SERVICOS")" ] ||
+  falha "a segunda execução mudou o genesis-servicos.env além da primeira linha e das chaves da API"
+grep -qF "as ARMAZENAMENTO_CHAVE_* do $SERVICOS eram a chave raiz do RustFS: agora são a chave própria da API (genesis-api" <<<"$SAIDA" ||
+  falha "a retomada de uma migração de antes do BV-B8 deveria trocar a chave raiz pela da API: $SAIDA"
+SECRETA_API2=$(sed -n 's/^ARMAZENAMENTO_CHAVE_SECRETA=//p' "$SERVICOS")
+grep -qx 'ARMAZENAMENTO_CHAVE_ACESSO=genesis-api' "$SERVICOS" && [[ $SECRETA_API2 =~ ^[0-9a-f]{64}$ ]] &&
+  [ "$SECRETA_API2" != "$SECRETA_RUSTFS" ] && [ "$(grep -c '^ARMAZENAMENTO_CHAVE_' "$SERVICOS")" = 2 ] ||
+  falha "a retomada deveria deixar a chave própria da API no genesis-servicos.env"
+! grep -qF -e "$SECRETA_API" -e "$SECRETA_API2" <<<"$SAIDA" || falha "o segredo da API apareceu na saída"
+# A troca vem antes do bucket (o garantir-bucket cria o usuário da API com o segredo novo): o arquivo que ele lê já
+# tem a chave própria da API, não a raiz.
+grep -q 'garantir-bucket$' "$DUBLE/chamadas" && [ "$(head -n 1 "$DUBLE/chave-no-bucket" 2>/dev/null)" = genesis-api ] ||
+  falha "a segunda execução deveria garantir o bucket com a chave própria da API já no genesis-servicos.env (a troca antes do garantir-bucket), não com: $(head -n 1 "$DUBLE/chave-no-bucket" 2>/dev/null)"
 # No fim, a marca dá lugar à linha da migração concluída (a cópia do cofre não traz a trava para uma VPS refeita).
 head -n 1 "$SERVICOS" | grep -q '^# genesis-servicos.env da migração do Cloud SQL (implantar.sh migrar-banco), concluída em .*, com as cópias de 2026-12-03\.$' ||
   falha "o genesis-servicos.env deveria trocar a marca pela migração concluída: $(head -n 1 "$SERVICOS")"
@@ -514,7 +546,7 @@ grep -qF "restaurados agora: genesis_emp_1002; já estavam de uma execução ant
   falha "o resumo sem os bancos: $SAIDA"
 grep -qF "genesis_emp_1001  8 MB" <<<"$SAIDA" || falha "o resumo sem os tamanhos: $SAIDA"
 grep -qF "último backup: ok" <<<"$SAIDA" || falha "sem o estado do backup no fim: $SAIDA"
-confere "a segunda execução continua: o mesmo genesis-servicos.env, os bancos prontos pulados (o __rest não conta), o host do controle, a cópia com as ORIGEM_* por arquivo 600 (apagado depois), as migrações, a troca, o registro, o primeiro backup e o resumo"
+confere "a segunda execução continua: o mesmo genesis-servicos.env (a chave raiz de uma migração de antes do BV-B8 trocada pela da API, só essas duas linhas), os bancos prontos pulados (o __rest não conta), o host do controle, a cópia com as ORIGEM_* por arquivo 600 (apagado depois), as migrações, a troca, o registro, o primeiro backup e o resumo"
 
 # --- Concluída ------------------------------------------------------------------------------------------------------
 migrar "$RESGATE"

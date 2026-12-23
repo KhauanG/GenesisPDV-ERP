@@ -10,7 +10,8 @@
 #    os CLIs no container de tarefa (admin e empresas), pelo Traefik com os domínios de produção (/saude, o ERP, a
 #    página de download e a publicação do instalador do PDV, o estado do vigia, o /sync roteado, o login com o cookie
 #    Secure), o download do relatório de uma importação pela URL assinada (Traefik → nginx do ERP → RustFS) e as
-#    recusas da rota, o backup (agora, listar, estado, a retenção no bucket versionado, a chave errada), o token de
+#    recusas da rota, o backup (agora, listar, estado, a retenção no bucket versionado, a chave errada), a chave
+#    própria da API no RustFS (BV-B8: emp/ e o backups/estado.json, nada dos dumps, das versões nem do bucket), o token de
 #    monitoramento e o /api/saude/detalhada, o ensaio de desastre (os bancos apagados, `restaurar todos` do bucket,
 #    contagens de linhas e colação iguais às de antes), a memória (a soma do compose de produção = 3136 MiB, os picos
 #    da tarefa com 4 empresas, o banco e os arquivos sem estourar os limites) e uma segunda versão seguida de `voltar`.
@@ -25,7 +26,8 @@
 #    restaurados iguais aos de antes (contagens e colação), o implantar recusa ("pela metade"), a retomada termina, e
 #    a conferência: a API no ar lendo o banco restaurado (login nas duas empresas, a lista de clientes, a detalhada),
 #    servidores_banco no genesis-postgres, os órfãos fora, o relatório copiado do "Google" baixado pela URL assinada, o
-#    backup novo no RustFS da VPS, o `voltar` para a versão do Cloud SQL recusado e o migrar-banco concluído recusado.
+#    backup novo no RustFS da VPS, a chave própria da API (BV-B8), o `voltar` para a versão do Cloud SQL recusado e o
+#    migrar-banco concluído recusado.
 #
 # Como root (sudo), como o instalar.sh na VPS. Recusa rodar numa máquina com o Genesis instalado (os volumes
 # genesis-postgres-dados e genesis-objetos, ou os containers genesis-*): os nomes dos containers, das redes e dos
@@ -300,6 +302,49 @@ esperar_tarefa() { # token tarefa → a tarefa concluída (GET /api/tarefas/:id)
   done
   falha "a tarefa $2 não concluiu em 90 s: $(head -c 300 <<<"$r")"
 }
+# As funções do genesis-backup no próprio container (source = só as funções), para olhar e mexer no bucket, com a
+# chave raiz do RustFS (usar_chave_raiz, como o próprio genesis-backup: a da API não lista nem mexe em backups/).
+bib() { docker exec -i genesis-backup bash -c "source /usr/local/bin/genesis-backup && usar_chave_raiz && preparar_bucket && $1"; }
+
+# BV-B8: a API e a tarefa entram no RustFS com a chave própria (o usuário genesis-api, as ARMAZENAMENTO_CHAVE_* do
+# genesis-servicos.env), nunca com a raiz (só no genesis-armazenamento e no genesis-backup). Com a chave da API (pelas
+# funções do genesis-backup no container dele, sem o usar_chave_raiz): grava, lê e apaga em emp/ e lê o
+# backups/estado.json (o /api/saude/detalhada); não lê, não grava nem apaga os dumps de backups/ (nem uma versão), não
+# lista o bucket e não lê nem muda o versionamento, o ciclo de vida e a política. $1: o dia do backup no bucket.
+conferir_chave_api() {
+  local dia=$1 c
+  docker exec genesis-api sh -c '[ "$ARMAZENAMENTO_CHAVE_ACESSO" = genesis-api ] && [ -z "${RUSTFS_ACCESS_KEY:-}${RUSTFS_SECRET_KEY:-}" ]' ||
+    falha "a API deveria entrar no RustFS com a chave genesis-api e sem as RUSTFS_*"
+  docker exec genesis-armazenamento sh -c '[ "$RUSTFS_ACCESS_KEY" != genesis-api ]' || falha "a chave raiz do RustFS não pode ser a da API"
+  docker exec genesis-backup sh -c '[ -n "$RUSTFS_ACCESS_KEY" ] && [ "$RUSTFS_ACCESS_KEY" != "$ARMAZENAMENTO_CHAVE_ACESSO" ] &&
+    [ "$RUSTFS_SECRET_KEY" != "$ARMAZENAMENTO_CHAVE_SECRETA" ]' || falha "o backup deveria ter a chave raiz (RUSTFS_*) e a da API, diferentes"
+  local versao
+  # A versão atual do estado.json, lida com a chave raiz (a da API não lista as versões).
+  versao=$(bib 'listar_versoes backups/estado.json' | awk -F'\t' '$1 == "backups/estado.json" && $3 == "true" { print $2; exit }')
+  [ -n "$versao" ] || falha "sem a versão do backups/estado.json para a conferência da chave da API"
+  # shellcheck disable=SC2016 # expande dentro do container.
+  c=$(docker exec -i -e DIA="$dia" -e V="$versao" genesis-backup bash -c '
+    source /usr/local/bin/genesis-backup && preparar_bucket || exit 1
+    k() { local m=$1 ch=$2 q=${3:-} r; shift 3 || shift $#; r=$(s3 "$m" "$ch" "$q" -o /dev/null -w "%{http_code}" "$@" 2>/dev/null) || true; printf "%s" "${r:-000}"; }
+    printf x >/tmp/api-teste
+    printf "%s " "$(k PUT emp/0/bv8/teste "" -T /tmp/api-teste)" "$(k GET emp/0/bv8/teste)" "$(k DELETE emp/0/bv8/teste)" \
+      "$(k GET backups/estado.json)" \
+      "$(k GET "backups/$DIA/genesis_control.dump")" "$(k PUT "backups/$DIA/genesis_control.dump" "" -T /tmp/api-teste)" \
+      "$(k DELETE "backups/$DIA/genesis_control.dump")" "$(k DELETE backups/estado.json)" \
+      "$(k GET "" list-type=2)" "$(k GET "" versions)" "$(k GET "" versioning)" \
+      "$(k PUT "" versioning --data-binary "<VersioningConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Status>Suspended</Status></VersioningConfiguration>")" \
+      "$(k DELETE "" policy)" "$(k PUT x.txt "" -T /tmp/api-teste)" "$(k DELETE backups/estado.json "versionId=$V")"
+    rm -f /tmp/api-teste') || falha "conferência da chave da API: $c"
+  # A ordem: emp/ (PUT 200, GET 200, DELETE 204), estado.json 200, os dumps (GET, PUT, DELETE) 403, estado.json
+  # DELETE 403, listar 403, versões 403, versionamento (GET, PUT) 403, a política 403, fora de emp/ 403 e a versão 403.
+  [[ $c =~ ^200\ 200\ 204\ 200(\ 403){11}\ $ ]] ||
+    falha "a chave da API (genesis-api) no RustFS: $c (esperado: 200 200 204 200 e o resto 403)"
+  bib 's3 GET "" versioning= | grep -q "<Status>Enabled</Status>"' || falha "o versionamento mudou depois da conferência da chave da API"
+  bib "listar_chaves backups/$dia/" | grep -q genesis_control.dump || falha "o dump do dia sumiu depois da conferência da chave da API"
+  bib 'listar_versoes backups/estado.json' | grep -qF "$versao" || falha "a versão do estado.json sumiu depois da conferência da chave da API"
+  confere "a API entra no RustFS com a chave própria (genesis-api, sem as RUSTFS_*): grava, lê e apaga em emp/ e lê o backups/estado.json; não lê, grava nem apaga os dumps de backups/ (nem uma versão do estado.json), não lista o bucket nem as versões, não lê nem muda o versionamento, não apaga a política, não grava fora de emp/ (403); o versionamento e o dump intactos"
+}
+
 # O link assinado do relatório da tarefa ($2), pela API (GET /api/tarefas/:id), baixado pelo domínio público do ERP:
 # Traefik → nginx do genesis-web → RustFS (rede arquivos). Confere o conteúdo com o sha256 gravado pela API (arquivos
 # no banco $4 do container $3) e as recusas da rota (método, sem a consulta, sem a assinatura). O link nunca é
@@ -428,9 +473,15 @@ testar_instalacao_nova() {
     falha "genesis-armazenamento sem o volume externo genesis-objetos"
   [ "$(docker exec genesis-postgres stat -c %u /var/lib/postgresql/18/docker)" = 70 ] || falha "PGDATA sem o dono 70"
   [ "$(docker exec genesis-armazenamento stat -c %u /data)" = 10001 ] || falha "/data do RustFS sem o dono 10001"
+  # BV-B8: o log do RustFS no stdout (girado pelo json-file), nada em /logs (sem o tmpfs que pedidos forjados enchiam).
+  docker logs genesis-armazenamento 2>&1 | grep -q 'logs outputs to stdout' ||
+    falha "o RustFS deveria mandar o log para o stdout (RUSTFS_OBS_LOG_DIRECTORY vazio)"
+  ! docker inspect -f '{{json .HostConfig.Tmpfs}}' genesis-armazenamento | grep -q '"/logs"' || falha "o RustFS ainda com o tmpfs /logs"
+  [ "$(docker inspect -f '{{.HostConfig.LogConfig.Type}} {{index .HostConfig.LogConfig.Config "max-size"}} {{index .HostConfig.LogConfig.Config "max-file"}}' genesis-armazenamento)" = 'json-file 10m 5' ] ||
+    falha "o log do RustFS sem a rotação do json-file (10m × 5)"
   [ "$(pg_em genesis-postgres postgres -c "select rolcanlogin and rolcreatedb and rolcreaterole and not rolsuper from pg_roles where rolname = 'genesis'")" = t ] ||
     falha "a role genesis sem LOGIN, CREATEDB e CREATEROLE (ou com SUPERUSER)"
-  confere "banco e arquivos nos volumes externos (donos 70 e 10001 copiados da imagem no primeiro uso), role genesis sem SUPERUSER, genesis-backup no ar (healthy)"
+  confere "banco e arquivos nos volumes externos (donos 70 e 10001 copiados da imagem no primeiro uso), o log do RustFS no stdout com a rotação do json-file (sem /logs), role genesis sem SUPERUSER, genesis-backup no ar (healthy)"
 
   passo "CLIs no container de tarefa"
   local senha_admin saida_empresa codigo senha_empresa
@@ -497,8 +548,7 @@ testar_instalacao_nova() {
   [ "$pico_backup" -lt $((64 * 1048576)) ] || falha "pico do backup $((pico_backup / 1048576)) MiB (limite 64 MiB)"
   docker inspect -f '{{.Config.User}}' genesis-backup | grep -qx postgres || falha "backup não roda como postgres"
   confere "backup do dia $dia no bucket (genesis_control + genesis_emp_$codigo), pico $((pico_backup / 1048576)) MiB (limite 64 MiB), usuário postgres"
-  # As funções do script no próprio container (source = só as funções), para olhar e mexer no bucket.
-  bib() { docker exec -i genesis-backup bash -c "source /usr/local/bin/genesis-backup && preparar_bucket && $1"; }
+  # As funções do script no próprio container (bib, acima), para olhar e mexer no bucket.
   antigas() { bib "listar_versoes ${1:-backups/}" | awk -F'\t' '$3 != "true"' | grep -c . || true; }
   bib 's3 GET "" versioning= | grep -q "<Status>Enabled</Status>"' || falha "o bucket genesis-arquivos sem versionamento (garantir-bucket)"
   bkp agora >/dev/null || falha "segundo backup agora no mesmo dia"
@@ -520,11 +570,14 @@ testar_instalacao_nova() {
   [ "$(bkp listar | grep -c .)" = 1 ] || falha "dias falsos sobraram: $(bkp listar)"
   confere "retenção no bucket versionado: os dias vencidos saem com todas as versões, o 14º mais recente fica, nenhuma versão antiga sobra"
   r=0
-  saida=$(docker exec -e ARMAZENAMENTO_CHAVE_SECRETA=errada genesis-backup genesis-backup estado 2>&1) || r=$?
+  # O backup entra no bucket com a chave raiz (as RUSTFS_* do genesis-armazenamento.env, BV-B8): é ela que vai errada.
+  saida=$(docker exec -e RUSTFS_SECRET_KEY=errada genesis-backup genesis-backup estado 2>&1) || r=$?
   if [ "$r" = 0 ] || ! grep -q '^bucket indisponível: HTTP 403' <<<"$saida" || grep -q 'nenhum backup' <<<"$saida"; then
     falha "estado com a chave errada deveria dizer bucket indisponível (saiu $r): $saida"
   fi
   confere "backup estado com a chave errada: bucket indisponível (HTTP 403), não \"nenhum backup registrado\""
+
+  conferir_chave_api "$dia"
 
   testar_monitoramento "$VERSAO_A"
 
@@ -1046,6 +1099,8 @@ EOF
   grep -q '^ARMAZENAMENTO_ENDPOINT=http://genesis-armazenamento:9000$' "$P/segredos/genesis-servicos.env" ||
     falha "o backup não aponta para o RustFS da VPS"
   confere "backup novo (3 bancos) no RustFS da VPS (genesis-armazenamento)"
+  # O genesis-servicos.env do migrar-banco: a chave própria da API, criada no RustFS pelo garantir-bucket do passo 3.
+  conferir_chave_api "$dia"
   testar_monitoramento "$VERSAO_A"
 
   passo "Depois da migração: voltar para a versão do Cloud SQL e migrar de novo recusam"

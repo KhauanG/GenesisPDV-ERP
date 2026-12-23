@@ -1,4 +1,4 @@
-# Banco e arquivos na VPS — plano (BV-B1 a BV-B7)
+# Banco e arquivos na VPS — plano (BV-B1 a BV-B8)
 
 > **Versão 1 (23/12/2026).** Montada a partir de um levantamento só de leitura de `infra/producao` (o backup, o
 > implantar, o instalar, o vigia, o teste local, a CI e a verificação local) e do código da API que liga as empresas ao
@@ -416,7 +416,7 @@ de `infra/producao`) e este plano (estado dos blocos).
 **Pronto quando** os textos não citam mais o Cloud SQL como banco em uso (só como histórico) e o roteiro tem todos os
 comandos que o dono roda, na ordem, com o que ele deve ver em cada passo.
 
-**Estado:** feito e verificado em 23/12/2026, aguardando o commit. README de `infra/producao`: o título, a introdução e
+**Estado:** feito e verificado em 23/12/2026, commitado em `e681b3b`. README de `infra/producao`: o título, a introdução e
 o desenho com o banco e os arquivos na VPS; o Passo 1 sem o Cloud Shell (o que o `instalar.sh` gera e como conferir); a
 seção da migração reescrita como o roteiro de produção (o vigia e o `falhou` esperado, a versão pelo log do vigia, as
 conferências com `free -h` no lugar de criar swap, o comando com a pasta-mãe `/root/genesis-resgate`, a tabela dos 9
@@ -432,6 +432,73 @@ não no `banco vazio`); o `grep` do passo 1 procura `ERRO: migração do banco p
 código; a cópia fora da VPS separa o bucket fora do ar (saída 1) do dia que não existe (saída 2); Restaurar › Tudo
 renomeia o banco estragado para `_antigo` em vez de apagá-lo antes; e o Passo 1 explica o `gcp-conta-servico.json`
 antigo com `root 65532 640`.
+
+### BV-B8 — Correções da revisão de segurança do PR inteiro (D63)
+
+**Origem.** A revisão D63 do PR #23 (23/12/2026, revisores por área com verificação adversarial e crítico de
+cobertura) confirmou dois achados, os dois introduzidos por este PR:
+1. **(média) A API tem a chave raiz do RustFS.** O `instalar.sh` (o `genesis-servicos.env` da instalação nova) e o
+   `gerar_servicos_migracao` do `implantar.sh` copiam `RUSTFS_ACCESS_KEY`/`RUSTFS_SECRET_KEY` para as
+   `ARMAZENAMENTO_CHAVE_*`, que o compose entrega à `genesis-api`, à tarefa e ao backup. Quem executar código na API
+   (o container exposto à internet e à rede `proxy` dos outros projetos) apaga de vez cada versão em `backups/`,
+   desliga o versionamento e troca o ciclo de vida. No tempo do Google, o soft delete de 7 dias do GCS segurava os
+   dumps contra a chave HMAC da API; aqui nada substitui essa rede até o BV-B5.
+2. **(baixa) O log do RustFS enche e cega.** A rota pública faz chegar ao RustFS pedidos com assinatura inventada (o
+   nginx só exige `X-Amz-Signature` não vazio); cada recusa grava ~1 KB em `/logs/rustfs.log`, um tmpfs de 16 MB sem
+   rotação: em menos de um minuto o log para de gravar até o reinício, e os 16 MB contam na memória do container. O
+   README manda olhar o `docker logs genesis-armazenamento`, onde esse log não aparece.
+
+**O que fazer.**
+1. **Chaves separadas.** A API e a tarefa passam a usar um usuário próprio do RustFS, sem poder sobre `backups/` nem
+   sobre o bucket: só `GetObject`/`PutObject`/`DeleteObject` (e o `ListBucket` só se a API de fato listar; confira no
+   código) nos objetos de `genesis-arquivos` fora de `backups/`; negados `backups/*`, `DeleteObjectVersion`,
+   `PutBucketVersioning`, `PutBucketLifecycle(Configuration)`, `PutBucketPolicy` e afins. A chave raiz fica só no
+   `genesis-armazenamento.env` (RustFS) e no backup (que grava `backups/`, faz a retenção e o `garantir-bucket`); o
+   backup não está na rede `proxy`. Confira na prática o que o RustFS 1.0.4 oferece (a API de administração compatível
+   com a do MinIO: usuário, política e vínculo, assinada com SigV4 pelo `curl --aws-sigv4` que o `genesis-backup.sh`
+   já usa) e ensaie com a imagem real que a política nega o que deve negar e deixa o que a API precisa (upload da
+   importação, download pela URL assinada pelo nginx do ERP, as exportações da tarefa, apagar o arquivo de uma tarefa).
+   Criação idempotente (o `garantir-bucket`, ou um subcomando novo do backup chamado no passo 1/4 do `implantar` e no
+   `migrar-banco`), segredo da API gerado pelo `instalar.sh` sem nunca sair na tela; o compose dá ao backup a chave
+   raiz e à API e à tarefa a chave do usuário (sem mudar o nome das variáveis que a API lê). Cuide da VPS que já fez a
+   migração com a chave raiz no `genesis-servicos.env` (hoje nenhuma, mas o `instalar.sh`/`implantar` têm de migrar
+   esse arquivo sozinhos, sem trocar a senha do banco), da instalação nova, da retomada do `migrar-banco` e da VPS
+   refeita (o cofre e o "A VPS perdida" do README, que hoje recria o `genesis-armazenamento.env` a partir das
+   `ARMAZENAMENTO_CHAVE_*`: deixa de valer). Se o RustFS 1.0.4 não tiver como separar, a segunda opção é o object lock
+   em modo compliance em `backups/` (que nem a raiz apaga antes do prazo); se nenhuma das duas existir, pare e
+   registre como pergunta ao dono, com o risco aceito explícito no README até o BV-B5.
+2. **Log do RustFS.** Mandar o log para o stdout (onde vale a rotação json-file do compose) ou limitar o total abaixo
+   do tmpfs pelas variáveis `RUSTFS_OBS_LOG_*` conferidas na imagem 1.0.4; opcional um `limit_req` por IP na rota
+   `/genesis-arquivos/` do nginx do ERP (sem atrapalhar o download normal nem o Range). Corrigir o README e o comentário
+   do `arquivos.conf` que mandam olhar o `docker logs genesis-armazenamento`.
+3. Testes: os dublês (`testar-instalar.sh`, `testar-migrar-banco.sh`, `testar-genesis-backup.sh`,
+   `testar-implantar-logs.sh`) e o `testar-local.sh` (instalação nova e ensaio da migração) conferindo que a API não
+   apaga nem lê `backups/`, não muda o versionamento e que o download, o upload e a exportação continuam; o teto de
+   memória continua 3136 MiB. README (Banco e arquivos na VPS, Backup, cofre, A VPS perdida, Decisões técnicas › BV-B8),
+   plano, andamento.
+
+**Pronto quando** a chave que a API recebe não apaga, não lê e não altera `backups/` nem as configurações do bucket
+(ensaiado com o RustFS real), o log do RustFS não cega com pedidos forjados, e todos os testes de `infra/producao`, o
+`testar-local.sh` e os checks do CLAUDE.md passam.
+
+**Estado:** feito e verificado em 23/12/2026, aguardando o commit. **Opção 1** (usuário com política): ensaiada com o
+RustFS 1.0.4 real (a API de administração em `/rustfs/admin/v3`, assinada com SigV4, corpo em JSON simples), então o
+object lock não foi preciso. O `genesis-backup garantir-bucket` (com a chave raiz, que o backup recebe pelo
+`genesis-armazenamento.env` no `env_file` dele; o script troca as `ARMAZENAMENTO_CHAVE_*` pelas `RUSTFS_*` no começo,
+`usar_chave_raiz`) grava a política `genesis-api` (`Get`/`Put`/`DeleteObject` e `AbortMultipartUpload` em `emp/*`, o
+`GetObject` só do `backups/estado.json` para o `/api/saude/detalhada`; `Deny` em `backups/*` e nas configurações do
+bucket; sem `ListBucket`, que a API não usa), cria o usuário `genesis-api` com o segredo do `genesis-servicos.env`
+(fora da linha de comando e do log), vincula e confere com a chave da API (404 em `emp/`, 403 em `backups/` e no
+`?versioning`; senão a implantação para antes de migrar). O `instalar.sh` e o `migrar-banco` geram a chave da API
+(`genesis-api` + `openssl rand -hex 32`); um `genesis-servicos.env` com a chave raiz (instalação ou migração de antes,
+inclusive a retomada) tem só as duas linhas trocadas pelo `instalar.sh` e pelo passo 1/4 (também o passo 3 do
+`migrar-banco`), sem mexer no `DATABASE_URL`. O log do RustFS vai para o stdout (`RUSTFS_OBS_LOG_DIRECTORY` vazio,
+girado pelo json-file 10m × 5) e o tmpfs `/logs` saiu; sem `limit_req` (atrás do Traefik sem `real_ip`, seria um
+limite global). README: Banco e arquivos na VPS (as chaves), Backup, o cofre, a cópia fora da VPS (`usar_chave_raiz`),
+"A VPS perdida" (sem recriar o `genesis-armazenamento.env` das `ARMAZENAMENTO_CHAVE_*`), o Teste local e "Decisões
+técnicas (banco na VPS) › BV-B8"; o comentário do `arquivos.conf`. Testes: os quatro com dublês e o `testar-local.sh`
+(a chave da API na instalação nova e depois da migração; o log no stdout). Nenhuma mudança na API, no ERP (só o
+comentário do nginx), no PDV ou no teto de 3136 MiB.
 
 ## Riscos
 

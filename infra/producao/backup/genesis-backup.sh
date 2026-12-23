@@ -13,7 +13,8 @@
 #   genesis-backup psql <banco> [argumentos do psql...]
 #                                                # psql no servidor do DATABASE_URL (conferir uma restauração)
 #   genesis-backup garantir-bucket               # cria o bucket se faltar; fora do Google, liga o versionamento
-#                                                # e as regras de ciclo de vida (idempotente)
+#                                                # e as regras de ciclo de vida e, no RustFS da VPS, o usuário
+#                                                # da API com a política genesis-api (idempotente)
 #   genesis-backup copiar-bucket                 # copia os objetos atuais do bucket ORIGEM_* para o bucket de
 #                                                # destino (pula o que já está lá com o mesmo tamanho)
 #   genesis-backup saude                         # healthcheck do container
@@ -41,8 +42,16 @@
 # o mesmo Content-Type. Nunca escreve nem apaga nada na origem. Saída: 0 = tudo copiado ou já presente; 1 = algum
 # objeto falhou (ou o destino); 3 = a origem não respondeu (nada copiado).
 #
+# Chaves do RustFS da VPS (banco-na-vps BV-B8): o container recebe também o genesis-armazenamento.env, e com
+# RUSTFS_ACCESS_KEY e RUSTFS_SECRET_KEY (a chave raiz) é com elas que fala com o bucket (o backup grava e apaga em
+# backups/ e configura o bucket). As ARMAZENAMENTO_CHAVE_* do genesis-servicos.env são as da API: o garantir-bucket
+# cria (ou acerta) com elas o usuário da API no RustFS, com a política genesis-api (os arquivos da API em emp/, só a
+# leitura do backups/estado.json; negados o resto de backups/, as versões e as configurações do bucket), e confere
+# a política com a chave da API. Sem as RUSTFS_* (o Google, os testes), as ARMAZENAMENTO_* servem para tudo.
+#
 # Variáveis: DATABASE_URL, ARMAZENAMENTO_ENDPOINT, ARMAZENAMENTO_REGIAO, ARMAZENAMENTO_BUCKET,
 # ARMAZENAMENTO_CHAVE_ACESSO, ARMAZENAMENTO_CHAVE_SECRETA, ARMAZENAMENTO_CAMINHO (as de genesis-servicos.env);
+# RUSTFS_ACCESS_KEY e RUSTFS_SECRET_KEY (as de genesis-armazenamento.env, na VPS);
 # BACKUP_HORARIO (padrão 04:30), BACKUP_RETENCAO_DIAS (14), BACKUP_PREFIXO (backups), TZ (America/Sao_Paulo);
 # só no copiar-bucket, ORIGEM_ENDPOINT, ORIGEM_REGIAO, ORIGEM_BUCKET, ORIGEM_CHAVE_ACESSO, ORIGEM_CHAVE_SECRETA e
 # ORIGEM_CAMINHO (com os mesmos padrões das ARMAZENAMENTO_*);
@@ -62,6 +71,7 @@ BATIMENTO=$TMP_BACKUP/genesis-backup.batimento
 TRAVA=$TMP_BACKUP/genesis-backup.trava
 CURL_CFG=$TMP_BACKUP/genesis-backup.curl
 CURL_CFG_ORIGEM=$TMP_BACKUP/genesis-backup.curl-origem
+CURL_CFG_API=$TMP_BACKUP/genesis-backup.curl-api
 export PGPASSFILE=$TMP_BACKUP/genesis-backup.pgpass
 export PGCONNECT_TIMEOUT=15
 FORMATO_MANIFESTO=1
@@ -74,6 +84,10 @@ MARCA_RESTAURACAO='genesis-backup: restauracao em andamento (banco temporario; s
 SAIDA_BANCO_EXISTE=4
 # Saída do copiar-bucket quando a origem não responde (o migrar-banco avisa e segue sem os arquivos).
 SAIDA_ORIGEM_FORA=3
+# A política da API no RustFS (BV-B8; garantir_usuario_api) e o prefixo das chaves que a API grava (chaveArquivo e
+# chaveXmlFiscal de apps/api/src/infra/armazenamento.ts: sempre emp/<código da empresa>/...).
+POLITICA_API=genesis-api
+PREFIXO_API=emp
 
 agora_utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 log() { printf '%s genesis-backup: %s\n' "$(agora_utc)" "$*"; }
@@ -188,6 +202,20 @@ e_google() {
     *://storage.googleapis.com | *://*.storage.googleapis.com) return 0 ;;
     *) return 1 ;;
   esac
+}
+
+# A chave raiz do RustFS (BV-B8): com RUSTFS_ACCESS_KEY e RUSTFS_SECRET_KEY (o genesis-armazenamento.env, só no
+# container do backup), elas passam a ser as ARMAZENAMENTO_CHAVE_* deste processo, e as do genesis-servicos.env (a
+# chave da API) ficam em API_CHAVE_ACESSO e API_CHAVE_SECRETA, só para o garantir-bucket criar o usuário da API.
+usar_chave_raiz() {
+  API_CHAVE_ACESSO=${ARMAZENAMENTO_CHAVE_ACESSO:-}
+  API_CHAVE_SECRETA=${ARMAZENAMENTO_CHAVE_SECRETA:-}
+  CHAVE_RAIZ=''
+  if [ -n "${RUSTFS_ACCESS_KEY:-}" ] && [ -n "${RUSTFS_SECRET_KEY:-}" ]; then
+    ARMAZENAMENTO_CHAVE_ACESSO=$RUSTFS_ACCESS_KEY
+    ARMAZENAMENTO_CHAVE_SECRETA=$RUSTFS_SECRET_KEY
+    CHAVE_RAIZ=1
+  fi
 }
 
 preparar_bucket() {
@@ -673,6 +701,111 @@ garantir_bucket() {
     log "ATENÇÃO: as regras de ciclo de vida não foram aceitas ($MOTIVO_BUCKET): as versões antigas fora de $PREFIXO/ ficam no disco até alguém apagar"
   fi
   rm -f "$corpo"
+  garantir_usuario_api
+}
+
+# --- O usuário da API no RustFS (banco-na-vps BV-B8) ---------------------------------------------------------------
+
+# A política genesis-api: a API lê, grava e apaga (e aborta o envio em partes) só os objetos dela (emp/...) e lê só o
+# backups/estado.json (o /api/saude/detalhada mostra o último backup); nada de listar o bucket. As negações explícitas
+# valem mesmo que alguém alargue as permissões depois: nada de gravar, apagar ou reter em backups/, nem apagar versões
+# ou mexer no versionamento, no ciclo de vida, na política, no object lock e na replicação do bucket. Os nomes das
+# ações são os que o RustFS 1.0.4 aceita (o s3:PutBucketLifecycle do MinIO; o PutLifecycleConfiguration ele recusa).
+politica_api() {
+  jq -cn --arg b "$ARMAZENAMENTO_BUCKET" --arg api "$PREFIXO_API" --arg p "$PREFIXO" '{
+    Version: "2012-10-17",
+    Statement: [
+      {Sid: "ArquivosDaApi", Effect: "Allow",
+       Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"],
+       Resource: ["arn:aws:s3:::\($b)/\($api)/*"]},
+      {Sid: "EstadoDoBackup", Effect: "Allow", Action: ["s3:GetObject"],
+       Resource: ["arn:aws:s3:::\($b)/\($p)/estado.json"]},
+      {Sid: "NadaNosBackups", Effect: "Deny",
+       Action: ["s3:PutObject", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:AbortMultipartUpload",
+                "s3:PutObjectRetention", "s3:PutObjectLegalHold", "s3:BypassGovernanceRetention"],
+       Resource: ["arn:aws:s3:::\($b)/\($p)/*"]},
+      {Sid: "NadaNoBucket", Effect: "Deny",
+       Action: ["s3:DeleteObjectVersion", "s3:PutBucketVersioning", "s3:PutBucketLifecycle", "s3:PutBucketPolicy",
+                "s3:DeleteBucketPolicy", "s3:PutBucketObjectLockConfiguration", "s3:PutReplicationConfiguration",
+                "s3:DeleteBucket"],
+       Resource: ["arn:aws:s3:::\($b)", "arn:aws:s3:::\($b)/*"]}
+    ]}'
+}
+
+# admin MÉTODO OPERAÇÃO_E_CONSULTA [argumentos do curl...]: a API de administração do RustFS (/rustfs/admin/v3/...,
+# assinada com a chave raiz como um pedido S3; nesse caminho o corpo vai em JSON puro, sem a cifra do /minio/admin).
+# Código HTTP na saída; falha (≠ 0) em HTTP ≥ 400 ou sem resposta, com o motivo curto em $MOTIVO_BUCKET (nunca a chave).
+admin() {
+  local metodo=$1 operacao=$2 codigo resposta=$TRABALHO/admin-resposta.xml erro=$TMP_BACKUP/genesis-backup.erro-curl
+  shift 2
+  MOTIVO_BUCKET=''
+  if codigo=$(curl -sS --fail-with-body --retry 3 --retry-delay 5 --connect-timeout 20 --max-time 120 -K "$CURL_CFG" \
+    --aws-sigv4 "aws:amz:$REGIAO:s3" -X "$metodo" "$@" -o "$resposta" -w '%{http_code}' \
+    "$ENDPOINT/rustfs/admin/v3/$operacao" 2>"$erro"); then
+    rm -f "$resposta" "$erro"
+    return 0
+  fi
+  motivo_falha "$codigo" "$resposta" "$erro"
+  rm -f "$resposta" "$erro"
+  return 1
+}
+
+# codigo_como_api MÉTODO CHAVE [CONSULTA]: o código HTTP de um pedido ao bucket assinado com a chave da API (sem corpo).
+codigo_como_api() {
+  local CURL_CFG=$CURL_CFG_API codigo cabeca=()
+  [ "$1" != HEAD ] || cabeca=(-I)
+  codigo=$(s3 "$1" "$2" "${3:-}" "${cabeca[@]}" -o /dev/null -w '%{http_code}' 2>/dev/null) || true
+  printf '%s' "${codigo:-000}"
+}
+
+# garantir_usuario_api: no RustFS da VPS (com a chave raiz), a política genesis-api, o usuário da API (o nome e o
+# segredo das ARMAZENAMENTO_CHAVE_* do genesis-servicos.env; criado, ou com o segredo acertado, a cada chamada) e o
+# vínculo dos dois; depois confere com a chave da API que a política vale (ler um objeto dela: 404, não 403; ler
+# backups/ e o versionamento: 403). O segredo vai num arquivo 600 do tmpfs, nunca na linha de comando nem no log.
+garantir_usuario_api() {
+  local corpo=$TMP_BACKUP/genesis-backup.usuario-api.json acesso_uri codigo
+  if [ -z "${CHAVE_RAIZ:-}" ]; then
+    log "ATENÇÃO: sem a chave raiz do RustFS (RUSTFS_ACCESS_KEY e RUSTFS_SECRET_KEY, do genesis-armazenamento.env), o usuário da API não foi conferido"
+    return 0
+  fi
+  [ -n "$API_CHAVE_ACESSO" ] && [ -n "$API_CHAVE_SECRETA" ] ||
+    erro "faltam as ARMAZENAMENTO_CHAVE_* (a chave da API) no genesis-servicos.env."
+  [ "$API_CHAVE_ACESSO" != "$RUSTFS_ACCESS_KEY" ] && [ "$API_CHAVE_SECRETA" != "$RUSTFS_SECRET_KEY" ] ||
+    erro "as ARMAZENAMENTO_CHAVE_* do genesis-servicos.env ainda são a chave raiz do RustFS (a do genesis-armazenamento.env): a API não pode tê-la. Rode o instalar.sh desta versão (ele dá à API uma chave própria, sem mexer no DATABASE_URL) e implante de novo."
+  [[ $API_CHAVE_ACESSO =~ ^[A-Za-z0-9._-]{3,64}$ ]] ||
+    erro "ARMAZENAMENTO_CHAVE_ACESSO do genesis-servicos.env fora do formato (3 a 64 letras, dígitos, ponto, hífen ou _)."
+  [ "${#API_CHAVE_SECRETA}" -ge 8 ] || erro "ARMAZENAMENTO_CHAVE_SECRETA do genesis-servicos.env curta demais (o RustFS pede 8 ou mais)."
+  [[ $ARMAZENAMENTO_BUCKET =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] ||
+    erro "ARMAZENAMENTO_BUCKET fora do formato de nome de bucket: '$ARMAZENAMENTO_BUCKET'."
+  mkdir -p "$TRABALHO"
+  politica_api >"$corpo"
+  admin PUT "add-canned-policy?name=$POLITICA_API" --data-binary "@$corpo" -H 'Content-Type: application/json' || {
+    rm -f "$corpo"
+    erro "o RustFS não aceitou a política $POLITICA_API ($MOTIVO_BUCKET)."
+  }
+  jq -cn --arg s "$API_CHAVE_SECRETA" '{secretKey: $s, status: "enabled"}' >"$corpo"
+  acesso_uri=$(uri "$API_CHAVE_ACESSO")
+  admin PUT "add-user?accessKey=$acesso_uri" --data-binary "@$corpo" -H 'Content-Type: application/json' || {
+    rm -f "$corpo"
+    erro "o RustFS não aceitou o usuário da API $API_CHAVE_ACESSO ($MOTIVO_BUCKET)."
+  }
+  rm -f "$corpo"
+  admin PUT "set-user-or-group-policy?policyName=$POLITICA_API&userOrGroup=$acesso_uri&isGroup=false" ||
+    erro "o RustFS não vinculou a política $POLITICA_API ao usuário $API_CHAVE_ACESSO ($MOTIVO_BUCKET)."
+  # A conferência, com a chave da API: um objeto dela que não existe é 404 (a política deixa ler; 403 seria a chave
+  # ou a política erradas); um objeto de backups/ (fora o estado.json) e o versionamento do bucket são 403.
+  # A configuração do curl com a chave da API sai do tmpfs antes de qualquer erro.
+  gravar_credencial "$API_CHAVE_ACESSO" "$API_CHAVE_SECRETA" "$CURL_CFG_API"
+  codigo="$(codigo_como_api HEAD "$PREFIXO_API/.genesis-conferencia-da-politica") $(codigo_como_api HEAD "$PREFIXO/.genesis-conferencia-da-politica") $(codigo_como_api GET '' versioning)"
+  rm -f "$CURL_CFG_API"
+  [ "${codigo%% *}" = 404 ] ||
+    erro "a chave da API não lê os arquivos dela no RustFS (HEAD em $PREFIXO_API/: HTTP ${codigo%% *}, esperado 404): confira as ARMAZENAMENTO_CHAVE_* do genesis-servicos.env."
+  codigo=${codigo#* }
+  [ "${codigo%% *}" = 403 ] ||
+    erro "a política $POLITICA_API não está valendo: a chave da API chega a backups/ (HEAD: HTTP ${codigo%% *}, esperado 403)."
+  [ "${codigo#* }" = 403 ] ||
+    erro "a política $POLITICA_API não está valendo: a chave da API lê a configuração do bucket (GET ?versioning: HTTP ${codigo#* }, esperado 403)."
+  log "usuário da API ($API_CHAVE_ACESSO) com a política $POLITICA_API: lê, grava e apaga só em $PREFIXO_API/, lê só o $PREFIXO/estado.json; sem acesso aos dumps, às versões e às configurações do bucket (a chave raiz fica só no backup)"
 }
 
 # copiar_objeto CHAVE TAMANHO: baixa da origem para /trabalho/copia.tmp (conferindo o tamanho da listagem) e envia
@@ -1097,6 +1230,7 @@ saude() {
 
 acao=${1:-agendar}
 shift || true
+usar_chave_raiz
 case "$acao" in
   saude) saude ;;
   agendar | agora | estado | listar | psql)

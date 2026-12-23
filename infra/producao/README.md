@@ -100,8 +100,8 @@ Cloud SQL e ficam só como registro):
                              # Cloud SQL: a marca na primeira linha e o dia das cópias na segunda enquanto ela não
                              # termina; no fim, a primeira linha diz "concluída em")
     genesis-postgres.env     # POSTGRES_PASSWORD, o superusuário do genesis-postgres (instalar.sh)
-    genesis-armazenamento.env  # RUSTFS_ACCESS_KEY e RUSTFS_SECRET_KEY, as chaves do genesis-armazenamento
-                             # (instalar.sh)
+    genesis-armazenamento.env  # RUSTFS_ACCESS_KEY e RUSTFS_SECRET_KEY, a chave raiz do genesis-armazenamento:
+                             # só ele e o genesis-backup a recebem (instalar.sh; a API tem a chave própria, BV-B8)
     genesis-app.env          # JWT_SEGREDO, JWT_SEGREDO_PLATAFORMA, CHAVE_MESTRA (instalar.sh) e o
                              # MONITOR_TOKEN_SHA256 (implantar.sh token-monitor)
     genesis-google.env       # do tempo do Cloud SQL (gerado no Cloud Shell): fica como registro e como origem da
@@ -151,9 +151,11 @@ existe): é o esperado.
 
 **Guarde no cofre de senhas, fora da VPS,** o `genesis-app.env`, o `genesis-servicos.env` e o
 `genesis-armazenamento.env` (sem a `CHAVE_MESTRA` e a senha do `DATABASE_URL`, um backup não volta a funcionar numa VPS
-nova; sem as chaves do `genesis-armazenamento.env` iguais às `ARMAZENAMENTO_CHAVE_*` do `genesis-servicos.env`, a API e
-o backup não entram nos arquivos da VPS refeita): `cat` de cada um no seu terminal e copie para o cofre; nunca cole em
-chat nem e-mail. **Nunca** troque à mão a senha do `DATABASE_URL` nem apague um desses arquivos:
+nova; sem a chave raiz do `genesis-armazenamento.env`, ninguém administra o RustFS que já tem os arquivos): `cat` de
+cada um no seu terminal e copie para o cofre; nunca cole em chat nem e-mail. Desde o BV-B8 as
+`ARMAZENAMENTO_CHAVE_*` do `genesis-servicos.env` são a chave própria da API (`genesis-api`), diferente da raiz; numa
+VPS de antes dele, a primeira implantação troca essas duas linhas (e avisa): guarde de novo a cópia do
+`genesis-servicos.env` no cofre depois dela. **Nunca** troque à mão a senha do `DATABASE_URL` nem apague um desses arquivos:
 o `instalar.sh` recusa gerar outro `genesis-servicos.env` com o banco já com dados, e o arquivo certo volta do cofre
 ([Banco e arquivos na VPS](#banco-e-arquivos-na-vps)).
 
@@ -953,7 +955,9 @@ saída para a internet), só com o `genesis-web`, para a rota pública das URLs 
 - **`genesis-armazenamento`** (RustFS 1.0.4, um S3 como o do Google): fotos dos produtos, XMLs de fornecedor,
   exportações e os backups, no bucket `genesis-arquivos` (com versionamento: um arquivo trocado ou apagado por engano
   fica como versão antiga por 90 dias). Os dados ficam no volume externo `genesis-objetos`. Console desligado. A API,
-  as tarefas e o backup falam com ele pela rede interna (`http://genesis-armazenamento:9000`). O navegador só chega
+  as tarefas e o backup falam com ele pela rede interna (`http://genesis-armazenamento:9000`), **cada um com a sua
+  chave** (BV-B8, abaixo): a API e as tarefas com o usuário `genesis-api`, o backup com a chave raiz. O log dele vai
+  para o `docker logs genesis-armazenamento` (girado pelo Docker: 10 MB × 5). O navegador só chega
   nele pela **rota pública das URLs assinadas** (BV-B4): o download do resultado de uma tarefa no ERP (exportações,
   relatórios em Excel, o relatório de erros da importação) é um link
   `https://<ERP_DOMINIO>/genesis-arquivos/<chave>?X-Amz-…&X-Amz-Signature=…`, que vale até 7 dias (nunca além da
@@ -981,9 +985,22 @@ existe):
 
 | Arquivo | O que tem | Quem lê |
 |---|---|---|
-| `genesis-servicos.env` | `DATABASE_URL` (`postgres://genesis:<senha>@genesis-postgres:5432/genesis_control`) e `ARMAZENAMENTO_*` (o RustFS: `http://genesis-armazenamento:9000`, `us-east-1`, `genesis-arquivos`, as chaves, estilo caminho) e o `ARMAZENAMENTO_ENDPOINT_PUBLICO` (`https://<ERP_DOMINIO>`) | API, tarefa e backup |
+| `genesis-servicos.env` | `DATABASE_URL` (`postgres://genesis:<senha>@genesis-postgres:5432/genesis_control`) e `ARMAZENAMENTO_*` (o RustFS: `http://genesis-armazenamento:9000`, `us-east-1`, `genesis-arquivos`, a **chave própria da API** — `ARMAZENAMENTO_CHAVE_ACESSO=genesis-api` e um segredo de 64 caracteres —, estilo caminho) e o `ARMAZENAMENTO_ENDPOINT_PUBLICO` (`https://<ERP_DOMINIO>`) | API, tarefa e backup |
 | `genesis-postgres.env` | `POSTGRES_PASSWORD` (o superusuário; só vale na criação do banco, no primeiro uso do volume) | `genesis-postgres` |
-| `genesis-armazenamento.env` | `RUSTFS_ACCESS_KEY` e `RUSTFS_SECRET_KEY` (as mesmas `ARMAZENAMENTO_CHAVE_*` do `genesis-servicos.env`) | `genesis-armazenamento` |
+| `genesis-armazenamento.env` | `RUSTFS_ACCESS_KEY` e `RUSTFS_SECRET_KEY` (a **chave raiz** do RustFS: pode tudo, inclusive apagar os backups e desligar o versionamento) | `genesis-armazenamento` e `genesis-backup` (nunca a API nem a tarefa) |
+
+**As chaves do RustFS (BV-B8).** A API e as tarefas entram com o usuário `genesis-api`, que só pode ler, gravar e
+apagar os arquivos dela (tudo em `emp/<código da empresa>/...`) e ler o `backups/estado.json` (o "último backup" do
+`/api/saude/detalhada`). Ela **não** lê, grava nem apaga os dumps de `backups/`, não apaga versões antigas, não lista
+o bucket e não lê nem muda o versionamento, o ciclo de vida ou a política (o RustFS responde `403`). Assim, quem
+tomasse a API (ou lesse o ambiente dela) não chegaria aos backups nem desligaria o versionamento. Quem cria o usuário
+e a política `genesis-api` é o `genesis-backup garantir-bucket`, com a chave raiz, em **toda** implantação (no passo
+1/4, abaixo): ele grava a política, cria o usuário com o segredo do `genesis-servicos.env` (ou troca o segredo, se o
+arquivo mudou) e confere com a chave da API que ela lê `emp/` e leva `403` em `backups/` e no versionamento; se não,
+a implantação para antes de migrar. O segredo da API nunca aparece na saída nem na linha de comando de um processo.
+Numa VPS de antes do BV-B8, com a chave raiz também nas `ARMAZENAMENTO_CHAVE_*`, o `instalar.sh` e o passo 1/4 da
+implantação trocam **só essas duas linhas** pela chave própria da API (o `DATABASE_URL` e o resto do arquivo não
+mudam) e avisam: guarde a cópia nova do `genesis-servicos.env` no cofre.
 
 O `genesis-servicos.env` nasce de dois jeitos: numa **instalação nova** (sem o `genesis-google.env`), o
 `instalar.sh` gera com uma senha nova do `genesis`; na **saída do Cloud SQL**, o `implantar.sh migrar-banco` (BV-B3)
@@ -994,15 +1011,19 @@ desse `.env`, que vem com o domínio da produção da Ice Beer): ela avisa, e o 
 de novo, depois de conferidos os domínios. E o `instalar.sh` **recusa** gerar um arquivo novo quando o volume
 `genesis-postgres-dados` já tem um banco (o `PG_VERSION` de um cluster): a senha nova não seria a da role `genesis`
 nem a que o controle guarda; o arquivo certo volta do cofre de senhas. Se ele existe, o `instalar.sh` confere as
-chaves e avisa se o banco não é o `genesis-postgres`, se o endpoint não é o do RustFS, se as chaves do bucket não são
-as do `genesis-armazenamento.env` ou se o `ARMAZENAMENTO_ENDPOINT_PUBLICO` não é `https://<ERP_DOMINIO do .env>` (o
-domínio trocado depois: corrija só essa linha à mão). Nunca troque a senha do `DATABASE_URL` à mão. O `genesis-google.env` e o
+chaves e avisa se o banco não é o `genesis-postgres`, se o endpoint não é o do RustFS ou se o
+`ARMAZENAMENTO_ENDPOINT_PUBLICO` não é `https://<ERP_DOMINIO do .env>` (o domínio trocado depois: corrija só essa
+linha à mão); se as `ARMAZENAMENTO_CHAVE_*` ainda são a chave raiz, troca as duas pela chave própria da API (acima), e
+recusa se só o segredo for igual ao da raiz (troque à mão a linha `ARMAZENAMENTO_CHAVE_SECRETA` por outra, `openssl
+rand -hex 32`). Nunca troque a senha do `DATABASE_URL` à mão. O `genesis-google.env` e o
 `gcp-conta-servico.json` do tempo do Cloud SQL ficam como estavam: nenhum container os lê.
 
-**O passo 1/4 da implantação** ("Banco e arquivos na VPS"): confere o `genesis-servicos.env` e os volumes, sobe
+**O passo 1/4 da implantação** ("Banco e arquivos na VPS"): confere o `genesis-servicos.env` (e, se ele ainda tem a
+chave raiz do RustFS, troca pela chave própria da API, BV-B8) e os volumes, sobe
 `genesis-postgres` e `genesis-armazenamento` e espera ficarem saudáveis, cria a role do `DATABASE_URL` (o `genesis`)
 se ela não existe (uma que já existe não é tocada), garante o bucket (`genesis-backup garantir-bucket`, num container
-avulso da imagem da versão: cria o bucket, liga o versionamento e as regras de ciclo de vida) e confere que o
+avulso da imagem da versão, com a chave raiz: cria o bucket, liga o versionamento e as regras de ciclo de vida e
+garante o usuário `genesis-api` com a política dele, conferida com a chave da API) e confere que o
 `genesis_control` existe. Só então vêm as migrações, a troca de API, ERP e backup, como antes.
 
 **Travas** (a implantação recusa com saída 1 e **nada muda**; o vigia publica `falhou` para esse commit):
@@ -1120,7 +1141,7 @@ VPS além disso; a API continua como estava (sem banco). A sessão acompanha e a
    |---|---|---|
    | 1/9 Conferências (nada muda) | Root, a versão (os arquivos e as imagens), os segredos e os volumes do `instalar.sh`, o `genesis-google.env`, a pasta (o manifesto lido pela imagem do backup, o nome e o sha256 de cada dump, o backup do dia sem falhas e com o `genesis_control`) | `OK: pasta do resgate /root/genesis-resgate: usando a do dia 2026-12-03 ...`, `OK: pasta /root/genesis-resgate/2026-12-03 (dia 2026-12-03): N banco(s), X bytes, cada dump com o nome e o sha256 do manifesto` e `OK: versão <versão>, pasta ... e segredos conferidos` |
    | 2/9 O `genesis-servicos.env` | Gera o arquivo a partir do `genesis-google.env`: a **mesma senha** de antes, o host `genesis-postgres`, o armazenamento da VPS e o endereço público dos downloads (`https://<ERP_DOMINIO>`), com o dia das cópias anotado. O `genesis-google.env` não muda | `OK: /opt/genesis/segredos/genesis-servicos.env gerado (... valores não exibidos). O ... genesis-google.env não mudou.` Numa retomada: `OK: já gerado numa execução anterior; mantido` |
-   | 3/9 A API e o backup antigos fora | Guarda o log da API antiga, para a API e o backup antigos e sobe o banco e o armazenamento da VPS (as linhas do Docker `Container genesis-postgres ... Healthy`), com o usuário `genesis` e o bucket `genesis-arquivos` | `OK: log da API (...) guardado em /opt/genesis/logs/...`, `OK: genesis-api parado`, `OK: genesis-backup parado`, `OK: role genesis criada no genesis-postgres (...)`, `genesis-backup: bucket genesis-arquivos criado`, `versionamento ligado`, `regras de ciclo de vida aplicadas` e `OK: genesis-postgres e genesis-armazenamento no ar, com a role e o bucket` |
+   | 3/9 A API e o backup antigos fora | Guarda o log da API antiga, para a API e o backup antigos e sobe o banco e o armazenamento da VPS (as linhas do Docker `Container genesis-postgres ... Healthy`), com o usuário `genesis` e o bucket `genesis-arquivos` | `OK: log da API (...) guardado em /opt/genesis/logs/...`, `OK: genesis-api parado`, `OK: genesis-backup parado`, `OK: role genesis criada no genesis-postgres (...)`, `genesis-backup: bucket genesis-arquivos criado`, `versionamento ligado`, `regras de ciclo de vida aplicadas`, `usuário da API (genesis-api) com a política genesis-api: ...` e `OK: genesis-postgres e genesis-armazenamento no ar, com a role e o bucket` |
    | 4/9 Restauração | Banco a banco, o `genesis_control` primeiro, das cópias do dia | Para cada banco, as linhas do `genesis-backup` (o sha256 conferido, a restauração) e `OK: <banco> restaurado`. Numa retomada, `OK: <banco> já existe no genesis-postgres (restaurado numa execução anterior): pulado`. **Ignore** o "Próximo passo: implantar.sh tarefa migrar-empresas" que o `genesis-backup` imprime: o passo 7 faz isso |
    | 5/9 O host do banco | No controle, a linha que apontava para o proxy do Cloud SQL passa a apontar para o `genesis-postgres` | `OK: servidores_banco: 1 linha(s) de genesis-cloudsql-proxy passaram para genesis-postgres:5432` (numa retomada, `0 linha(s)`). Se sobrar outro servidor ativo, para aqui (tabela abaixo) |
    | 6/9 Os arquivos | Copia as fotos dos produtos, os XMLs e as exportações do bucket do Google para o armazenamento da VPS (a origem só é lida; o que já está lá com o mesmo tamanho é pulado) | `genesis-backup: cópia concluída: N copiado(s) (X bytes), M pulado(s), K com falha` e `OK: arquivos do bucket do Google copiados para o genesis-armazenamento`. Com o Google fora: `ATENÇÃO: o bucket do Google não respondeu: ...` e segue (as fotos e os XMLs antigos ficam para "Copiar os arquivos depois") |
@@ -1267,8 +1288,11 @@ rm -f /root/origem-copia.env
 ## Backup (I1b)
 
 O container `genesis-backup` faz um **backup lógico diário** de todos os bancos e guarda no bucket `genesis-arquivos`
-do `genesis-armazenamento` (o S3 da própria VPS; as chaves do `genesis-servicos.env`), separado dos arquivos da
-aplicação pelo prefixo `backups/`. É a cópia dos dados que temos (o PostgreSQL da VPS não tem outra), e por enquanto
+do `genesis-armazenamento` (o S3 da própria VPS), separado dos arquivos da aplicação pelo prefixo `backups/`. Desde
+o BV-B8 o backup entra com a **chave raiz** do RustFS (as `RUSTFS_*` do `genesis-armazenamento.env`, que o Compose
+passa só a ele e ao próprio RustFS), e a API com a chave dela, que **não** lê, grava nem apaga nada em `backups/`
+além de ler o `backups/estado.json` ([Banco e arquivos na VPS](#banco-e-arquivos-na-vps)): uma API comprometida não
+apaga os backups nem desliga o versionamento. É a cópia dos dados que temos (o PostgreSQL da VPS não tem outra), e por enquanto
 ela fica **na mesma VPS**: a cópia diária fora dela (Backblaze B2, D163) entra no PR seguinte (banco-na-vps BV-B5); até
 lá, [baixe uma cópia de vez em quando](#baixar-uma-cópia-para-fora-da-vps). Até o banco na VPS, o banco era o Cloud SQL
 (a instância de teste grátis recusou os backups automáticos) e o bucket era o do Google Cloud Storage, com a chave HMAC
@@ -1329,7 +1353,7 @@ pasta do root e de lá para o seu computador. No terminal da VPS, como root:
 D=$(docker exec genesis-backup date +%F)
 install -d -m 700 /root/genesis-copias && install -d -m 700 -o 70 -g 70 /root/genesis-copias/$D
 cd /opt/genesis && docker compose run --rm --no-deps -T -v /root/genesis-copias/$D:/saida -e DIA=$D \
-  --entrypoint bash genesis-backup -c 'source /usr/local/bin/genesis-backup && preparar_bucket || exit 1
+  --entrypoint bash genesis-backup -c 'source /usr/local/bin/genesis-backup && usar_chave_raiz && preparar_bucket || exit 1
   chaves=$(listar_chaves "backups/$DIA/") || { echo "ERRO: o bucket não respondeu (mensagem acima)." >&2; exit 1; }
   [ -n "$chaves" ] || { echo "ERRO: o dia $DIA não está no bucket." >&2; exit 2; }
   for k in $chaves; do baixar "$k" "/saida/${k##*/}" || exit 1; done && echo "OK: dia $DIA baixado."'
@@ -1337,7 +1361,8 @@ chown -R root:root /root/genesis-copias/$D && ls -l /root/genesis-copias/$D
 ```
 
 O certo: a linha `OK: dia <dia> baixado.` e a pasta com o `manifesto.json` e um `.dump` por banco (o mesmo formato do
-resgate, que o `restaurar --pasta` lê). O `D` é o dia de hoje: antes das 04:30, troque pelo de ontem
+resgate, que o `restaurar --pasta` lê). O `usar_chave_raiz` faz o comando ler com a chave raiz do RustFS, como o
+próprio backup (desde o BV-B8 a chave do `genesis-servicos.env` é a da API, que não lê `backups/`). O `D` é o dia de hoje: antes das 04:30, troque pelo de ontem
 (`bash /opt/genesis/implantar.sh backup listar` mostra os dias guardados). Os dois jeitos de dar errado são diferentes:
 
 - `ERRO: o dia <dia> não está no bucket.` (a pasta fica vazia): o dia escolhido não tem backup; escolha outro pela
@@ -1424,25 +1449,16 @@ da stack](#teste-local-da-stack)); a restauração num servidor vazio (o `genesi
 caminho não é ensaiado de ponta a ponta. Ele usa o que ficou fora da VPS: os segredos do cofre (`genesis-app.env`,
 `genesis-servicos.env` e `genesis-armazenamento.env`, de volta em `/opt/genesis/segredos`, root 600, **antes** do
 `instalar.sh`, que então não gera outros) e a última cópia baixada ([Baixar uma cópia para fora da VPS](#baixar-uma-cópia-para-fora-da-vps)).
-O `genesis-armazenamento.env` tem de voltar junto: sem ele, o `instalar.sh` gera chaves novas para o
-`genesis-armazenamento` (o RustFS nasce com elas no volume `genesis-objetos` novo), diferentes das
-`ARMAZENAMENTO_CHAVE_*` do `genesis-servicos.env` do cofre, e só avisa (`as ARMAZENAMENTO_CHAVE_* ... não são as chaves
-de ... genesis-armazenamento.env`); a implantação então para no `garantir-bucket` com `não deu para garantir o bucket`
-(o RustFS recusa as chaves antigas), e a API e o backup não entram nos arquivos. Se o cofre não tem o
-`genesis-armazenamento.env`, recrie-o **antes** do `instalar.sh` a partir das chaves do `genesis-servicos.env` (os
-valores não aparecem na tela):
-
-```bash
-install -d -m 700 /opt/genesis/segredos && cd /opt/genesis/segredos
-( umask 077
-  echo "RUSTFS_ACCESS_KEY=$(sed -n 's/^ARMAZENAMENTO_CHAVE_ACESSO=//p' genesis-servicos.env | tail -n 1)"
-  echo "RUSTFS_SECRET_KEY=$(sed -n 's/^ARMAZENAMENTO_CHAVE_SECRETA=//p' genesis-servicos.env | tail -n 1)"
-) > genesis-armazenamento.env && chmod 600 genesis-armazenamento.env
-```
-
-Com as chaves iguais (o `instalar.sh` não mostra o aviso delas), a primeira implantação sobe o banco e o
-armazenamento, cria a role `genesis` e o bucket e só então recusa com `banco vazio`; aí a restauração da pasta
-(`--pasta`, abaixo, com a pasta do dia montada no container do backup) e a implantação de novo.
+O `genesis-armazenamento.env` (a chave raiz do RustFS) volta junto quando existe no cofre. Com o volume
+`genesis-objetos` **novo** (vazio), ele também pode faltar: o `instalar.sh` gera uma chave raiz nova, o RustFS nasce
+com ela, e a primeira implantação cria o bucket e o usuário `genesis-api` com o segredo do `genesis-servicos.env` do
+cofre (o `garantir-bucket`, desde o BV-B8; a API não usa a chave raiz). **Não** recrie o `genesis-armazenamento.env`
+a partir das `ARMAZENAMENTO_CHAVE_*` do `genesis-servicos.env`, como este roteiro mandava até o BV-B8: a chave raiz
+seria a da API, e o `garantir-bucket` recusa (`as ARMAZENAMENTO_CHAVE_* ... ainda são a chave raiz do RustFS`). Se o
+volume `genesis-objetos` sobreviveu e só o `genesis-armazenamento.env` se perdeu, chame a sessão antes de gerar outro
+(o RustFS desse volume foi criado com a chave antiga). Com os segredos no lugar, a primeira implantação sobe o banco e
+o armazenamento, cria a role `genesis`, o bucket e o usuário da API e só então recusa com `banco vazio`; aí a
+restauração da pasta (`--pasta`, abaixo, com a pasta do dia montada no container do backup) e a implantação de novo.
 
 **De uma pasta (`--pasta`, banco-na-vps BV-B1).** Quando o bucket não responde (o Google com o faturamento suspenso),
 a restauração lê as cópias baixadas antes numa pasta, no formato do bucket: `<pasta>/<AAAA-MM-DD>/manifesto.json` e
@@ -1595,6 +1611,11 @@ externos `genesis-postgres-dados` e `genesis-objetos` de produção, criados pel
 - o backup (I1b) no bucket `genesis-arquivos` do RustFS da VPS: `agora`, `listar` e `estado`, o pico dentro dos
   64 MiB, o versionamento ligado pelo `garantir-bucket`, a retenção no bucket versionado (os dias vencidos saem com
   todas as versões) e a chave errada (bucket indisponível, HTTP 403);
+- a **chave própria da API** no RustFS (BV-B8): a API com a `genesis-api` e sem as `RUSTFS_*`, o backup com as duas e
+  diferentes; com a chave da API, `emp/` grava, lê e apaga e o `backups/estado.json` é lido, e os dumps (ler, gravar,
+  apagar), uma versão do `estado.json`, a listagem, as versões, o versionamento (ler e suspender), a política e uma
+  chave fora de `emp/` levam 403 (o versionamento e o dump conferidos intactos depois, com a chave raiz); e o log do
+  RustFS no stdout com a rotação do json-file, sem o tmpfs `/logs`;
 - o `token-monitor` (recusas, só o hash no `genesis-app.env`, a troca invalida o anterior) e o
   `/api/saude/detalhada` (401 sem token, 200 nos dois domínios com o banco, o último backup e a memória de 1984 MiB);
 - o **ensaio de desastre**: API parada, backup, os bancos apagados, `restaurar todos` do bucket, contagens de linhas
@@ -1635,7 +1656,7 @@ Cloud Shell, com valores de teste (a senha do `genesis` com `+`, `%2B` e `\`, co
 - depois: `servidores_banco` só no `genesis-postgres`, o login nas duas empresas (a empresa certa; a senha trocada no
   tempo do Cloud SQL vale), a lista de clientes importados antes da migração, o relatório daquela importação, copiado
   do "Google", baixado pela URL assinada (Traefik → nginx → RustFS) com o sha256 da API, o backup novo no RustFS da
-  VPS, o `token-monitor` e a detalhada, o `voltar` para a versão do Cloud SQL recusado ("ainda usa o Cloud SQL") e o
+  VPS, a chave própria da API (a mesma conferência da instalação nova, BV-B8), o `token-monitor` e a detalhada, o `voltar` para a versão do Cloud SQL recusado ("ainda usa o Cloud SQL") e o
   `migrar-banco` de novo recusado ("já foi concluída"); os picos do banco e dos arquivos dentro dos limites.
 
 A sincronização com o PDV não entra no ensaio (o teste local não simula um caixa; ela é coberta pelo e2e do PDV e
@@ -2218,7 +2239,8 @@ ficaram com o faturamento suspenso, para containers na VPS).
   (`max_connections=100`, `shared_buffers=128MB`, `effective_cache_size=256MB`, `work_mem=4MB`,
   `maintenance_work_mem=64MB`, `password_encryption=scram-sha-256`) pela linha de comando, sem arquivo de
   configuração montado. O RustFS escreve o log em `/logs` (`RUSTFS_OBS_LOG_DIRECTORY` da imagem, nível `warn`; 2,7 KB
-  na subida): tmpfs de 16 MB, que conta no limite; o stdout dele só diz que subiu.
+  na subida): tmpfs de 16 MB, que conta no limite; o stdout dele só diz que subiu. (O BV-B8 trocou isso: o log vai
+  para o stdout, sem o tmpfs `/logs`; ver BV-B8.)
 - **O healthcheck do banco é pela rede** (`pg_isready -h 127.0.0.1`), não pelo socket: na primeira subida, o
   entrypoint da imagem cria o cluster com um servidor temporário só no socket, e o socket diria "pronto" antes da
   hora (o `up --wait` seguiria e a role falharia). `start_period` de 60 s com `start_interval` de 2 s.
@@ -2619,7 +2641,8 @@ ficaram com o faturamento suspenso, para containers na VPS).
   Ubuntu (`System restart required`) vai depois da migração, numa hora calma e longe do backup das 04:30, com o vigia
   parado; os containers do Genesis voltam sozinhos (`restart: unless-stopped`).
 - **A cópia fora da VPS, até o BV-B5, é à mão** (Backup › Baixar uma cópia para fora da VPS): o comando roda o
-  `genesis-backup` da versão com as funções do próprio script (`preparar_bucket`, `listar_chaves`, `baixar`, as mesmas
+  `genesis-backup` da versão com as funções do próprio script (`preparar_bucket`, `listar_chaves`, `baixar`, e desde o
+  BV-B8 o `usar_chave_raiz`, as mesmas
   que o teste local usa para o resgate) e grava na pasta montada com o dono 70 (o usuário do container, sem root), que
   volta para root no fim; o resultado tem o formato que o `restaurar --pasta` lê. Ensaiado na sessão com a imagem do
   backup e o RustFS 1.0.4 (o manifesto e o dump baixados iguais, a pasta 700). Nenhum segredo aparece na linha de
@@ -2634,7 +2657,8 @@ ficaram com o faturamento suspenso, para containers na VPS).
   `genesis-armazenamento.env` antes de olhar o `genesis-servicos.env` e, com este já presente, só avisa quando as
   chaves não batem; numa VPS refeita sem ele, o RustFS novo nasceria com chaves que o `genesis-servicos.env` do cofre
   não tem e a implantação pararia no `garantir-bucket`, antes da recusa `banco vazio`. Sem a cópia, o README mostra
-  como recriá-lo a partir das `ARMAZENAMENTO_CHAVE_*` (sem imprimir os valores). O `genesis-postgres.env` não precisa
+  como recriá-lo a partir das `ARMAZENAMENTO_CHAVE_*` (sem imprimir os valores; o BV-B8 tirou isso: a chave da API não
+  é mais a raiz, e com o volume `genesis-objetos` novo uma chave raiz nova serve). O `genesis-postgres.env` não precisa
   de cofre: a senha do superusuário só vale na criação do volume, e a role `genesis` nasce da senha do `DATABASE_URL`.
 - **Restaurar › Tudo renomeia, não apaga:** o banco estragado que ainda existe vai para `<nome>_antigo` (`alter
   database ... rename` como superusuário, com a API parada) antes do `restaurar todos`, e só é apagado depois de
@@ -2645,6 +2669,94 @@ ficaram com o faturamento suspenso, para containers na VPS).
 - **O `armazenamento.spec.ts` da API fica como está:** ele já lê os blocos `map` da allowlist do
   `apps/erp-web/nginx/genesis.conf` e a rota do `arquivos.conf` (o `if ($genesis_arquivos_aceito = 0)`, as `location`
   e os logs) direto dos arquivos, sem cópia; uma mudança na allowlist do nginx quebra o teste da API. Nada a mudar.
+
+### BV-B8 — as correções da revisão de segurança do PR (D63) (23/12/2026)
+
+- **A API não recebe mais a chave raiz do RustFS (achado médio).** Até aqui o `instalar.sh` e o `migrar-banco`
+  copiavam as `RUSTFS_*` para as `ARMAZENAMENTO_CHAVE_*` do `genesis-servicos.env`, e a API e a tarefa tinham a chave
+  que pode tudo: apagar os dumps e as versões de `backups/`, desligar o versionamento, trocar o ciclo de vida e a
+  política. Uma falha na API (ou o ambiente dela lido) levaria os backups junto. Agora são duas chaves: a raiz fica no
+  `genesis-armazenamento.env`, que o Compose passa só ao `genesis-armazenamento` e ao `genesis-backup` (o `env_file`
+  dele ganhou o arquivo; o script troca as `ARMAZENAMENTO_CHAVE_*` pelas `RUSTFS_*` no começo de cada comando,
+  `usar_chave_raiz`); a API e a tarefa entram com o usuário **`genesis-api`** do RustFS (nome fixo, segredo
+  `openssl rand -hex 32` gerado pelo `instalar.sh` ou pelo `migrar-banco`, nunca impresso).
+- **A política `genesis-api`** (gravada pelo `garantir-bucket` a cada implantação, `add-canned-policy`): permite
+  `GetObject`, `PutObject`, `DeleteObject` e `AbortMultipartUpload` em `genesis-arquivos/emp/*` (toda chave que a
+  API grava sai de `chaveArquivo`, `chaveVariante` e `chaveXmlFiscal`, todas em `emp/<código>/...`; o envio em partes
+  do relatório grande usa as mesmas ações) e só o `GetObject` do `backups/estado.json` (o `/api/saude/detalhada` lê o
+  "último backup" dele: a única leitura fora de `emp/`, e só desse arquivo, sem dado de empresa). Nega explicitamente
+  (`Deny`, que vence qualquer `Allow`) a escrita, o apagar, o apagar versão, a retenção, o *legal hold* e o
+  `BypassGovernanceRetention` em `backups/*`, e no bucket o `DeleteObjectVersion`, o `PutBucketVersioning`, o
+  `PutBucketLifecycle`, a política (`Put`/`DeleteBucketPolicy`), o object lock, a replicação e o `DeleteBucket`. Sem
+  `ListBucket`: a API nunca lista (o `garantirBucket` da API só roda no desenvolvimento e nos testes). Os nomes das
+  ações são os que o RustFS 1.0.4 aceita (o `s3:PutLifecycleConfiguration` da AWS é recusado como "invalid action"; o
+  certo nele é `s3:PutBucketLifecycle`).
+- **Opção 1 (usuário com política) e não a 2 (object lock):** a política funcionou no RustFS 1.0.4, ensaiada na
+  sessão num container da mesma imagem com a API de administração (`/rustfs/admin/v3/add-canned-policy`, `add-user`,
+  `set-user-or-group-policy`, assinadas com SigV4 como um pedido S3, corpo em JSON simples). Com a chave da API:
+  `PUT`/`GET`/`HEAD` em `emp/` 200, o envio em partes (criar, parte, abortar) 200/200/204, o `GET` do `estado.json`
+  200 e o de uma chave que não existe 404; `403 AccessDenied` no `GET`/`PUT`/`DELETE` dos dumps, no `PUT`/`DELETE` do
+  `estado.json`, no `DELETE` com `versionId`, na listagem (`list-type=2` e `?versions`), no `GET`/`PUT ?versioning`
+  (`Enabled` e `Suspended`), no `PUT ?lifecycle`, no `PUT ?policy`, no `DELETE` do bucket, em criar outro bucket, no
+  `ListBuckets`, em gravar fora de `emp/`, nas tags, na retenção, no `CopyObject` a partir de `backups/` e nas APIs de
+  administração (listar usuários, gravar política, vincular `consoleAdmin`, criar conta de serviço). A URL assinada
+  com a chave da API (pelo SDK da API) baixa de `emp/` e leva 403 nos dumps. O `add-user` com outro segredo troca o
+  segredo (o antigo passa a `SignatureDoesNotMatch`) e mantém o vínculo da política; o `add-user` recusa o nome da
+  chave raiz (400). O object lock ficou de fora: exigiria recriar o bucket (só se liga na criação) e não impediria a
+  API de desligar o versionamento.
+- **O `garantir-bucket` cria e confere o usuário a cada implantação** (passo 1/4 e passo 3 do `migrar-banco`, num
+  container avulso do backup, com a chave raiz): a política, o usuário (o corpo com o segredo num arquivo 600 no tmpfs
+  do container, apagado logo depois; nunca na linha de comando nem no log) e o vínculo; depois, com a chave da API, o
+  `HEAD` de um objeto inexistente em `emp/` tem de dar 404, o de `backups/` 403 e o `GET ?versioning` 403. Qualquer
+  diferença (o RustFS que recusa a política, a chave da API que chega a `backups/`) para a implantação antes de
+  migrar, com o motivo. É idempotente e segue o `genesis-servicos.env`: um segredo novo nele vira o segredo do usuário
+  na implantação seguinte. Recusa também uma chave da API igual à raiz (no nome ou no segredo) ou fora do formato.
+  Sem as `RUSTFS_*` (o bucket do Google, o `garantir-bucket` do ensaio da migração), só avisa e não cria usuário.
+- **A VPS de antes do BV-B8 se acerta sozinha** (o `genesis-servicos.env` com a chave raiz, de uma instalação nova ou
+  de um `migrar-banco` começado antes, inclusive pela metade): o `instalar.sh` e o passo 1/4 (`subir_banco_local`, o
+  mesmo do passo 3 do `migrar-banco`) comparam as `ARMAZENAMENTO_CHAVE_ACESSO` com a `RUSTFS_ACCESS_KEY` e, se iguais,
+  reescrevem **só essas duas linhas** (linha a linha no bash, sem o segredo na linha de comando; 600, por rename),
+  antes do `garantir-bucket`. O `DATABASE_URL`, as marcas da migração e o dia das cópias ficam como estão, então a
+  retomada do `migrar-banco` continua reconhecendo o arquivo. O `instalar.sh` recusa o caso torto (só o segredo igual
+  ao da raiz). A cópia do cofre deve ser trocada depois (os avisos dizem isso). O `voltar` para uma versão entre o
+  BV-B2 e o BV-B7 não existe em produção (é tudo o mesmo PR, ainda sem merge), então nenhuma versão antiga vai ler o
+  arquivo novo.
+- **A VPS perdida:** o roteiro que recriava o `genesis-armazenamento.env` a partir das `ARMAZENAMENTO_CHAVE_*` saiu
+  (faria da chave da API a raiz, e o `garantir-bucket` recusa). Com o volume `genesis-objetos` novo, uma chave raiz
+  nova (o `instalar.sh` gera) serve: o usuário da API nasce na primeira implantação, com o segredo do
+  `genesis-servicos.env` do cofre. Quem seguir o roteiro antigo (impresso ou numa cópia) fica com a
+  `RUSTFS_ACCESS_KEY=genesis-api`: o `instalar.sh` (no passo do `genesis-armazenamento.env`) e o `separar_chave_api`
+  do `implantar.sh` (antes de subir o banco) recusam uma chave raiz com o nome do usuário da API, com o motivo e o
+  caminho (o arquivo do cofre, ou um novo do `instalar.sh` com o volume `genesis-objetos` vazio), sem mexer no
+  `genesis-servicos.env`. Sem essa recusa a troca entrava num ciclo sem saída: o nome continuava igual ao da raiz, um
+  segredo novo a cada execução (a cópia do cofre sempre velha), o aviso "agora são a chave própria da API" falso e o
+  `garantir-bucket` recusando sempre.
+- **O log do RustFS vai para o stdout (achado baixo).** Pedidos com assinatura inventada pela rota pública
+  (`/genesis-arquivos/...?X-Amz-Signature=...`, que o nginx deixa passar e o RustFS recusa) escreviam ~775 bytes cada
+  no arquivo de log em `/logs`, um tmpfs de 16 MB sem rotação: em menos de um minuto ele enchia e o RustFS parava de
+  registrar até reiniciar. Com `RUSTFS_OBS_LOG_DIRECTORY` vazio (o entrypoint da imagem e o `rustfs_obs` tratam o
+  vazio como não configurado: "logs outputs to stdout"), o log vai para o stdout, que o `docker logs
+  genesis-armazenamento` mostra e o json-file do `x-logs` gira (10 MB × 5, em disco, fora da memória do container); o
+  tmpfs `/logs` saiu. Ensaiado com a imagem 1.0.4 e a raiz só leitura: 300 pedidos forjados somaram ~232 KB ao
+  `docker logs`, nada em `/logs`, 88 MiB de memória (limite 256). O que sobra: uma enxurrada pode empurrar para fora
+  da rotação os logs mais antigos (50 MB), mas o log nunca para. O teto somado dos limites continua 3136 MiB.
+- **Sem `limit_req` no nginx:** o `genesis-web` fica atrás do Traefik sem `real_ip`, então o `$remote_addr` é o do
+  Traefik e um limite "por IP" valeria para todos os usuários: um atacante derrubaria os downloads legítimos. Fica
+  anotado no `apps/erp-web/nginx/arquivos.conf`.
+- **Testes:** os dublês do `testar-genesis-backup.sh` (a API de administração e a chave da API como dublês: a
+  política, o corpo do usuário, a ordem, a idempotência e as recusas, sem segredo no log), do `testar-instalar.sh` (a
+  chave da API numa instalação nova e a troca das duas linhas), do `testar-migrar-banco.sh` (o arquivo gerado com a
+  chave da API e a retomada de uma migração de antes do BV-B8) e do `testar-implantar-logs.sh` (a troca no passo 1/4).
+  A ordem troca → `garantir-bucket` é conferida pelo que o dublê do `docker` lê: ele guarda o nome da
+  `ARMAZENAMENTO_CHAVE_ACESSO` do `genesis-servicos.env` no momento do `garantir-bucket`, e os dois testes exigem
+  `genesis-api` (com a troca depois dele, o de verdade recusaria a chave raiz e o passo pararia). A chave raiz
+  chamada `genesis-api` recusa, duas vezes seguidas, sem trocar nada (`testar-instalar.sh` e
+  `testar-implantar-logs.sh`).
+  O `testar-local.sh` confere na stack de verdade, na instalação nova e depois da migração, que a API tem a
+  `genesis-api` e não as `RUSTFS_*`, grava, lê e apaga em `emp/`, lê o `estado.json` e leva 403 nos dumps, numa versão
+  do `estado.json`, na listagem, no versionamento, na política e fora de `emp/` (o versionamento e o dump intactos
+  depois); o download pela URL assinada, a importação e a exportação continuam nos passos de antes; e o log do RustFS
+  no stdout com a rotação, sem `/logs`.
 
 ## Pendências
 

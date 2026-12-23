@@ -93,6 +93,9 @@ UID_BACKUP=70
 HOST_BANCO=genesis-postgres
 ENDPOINT_ARMAZENAMENTO=http://genesis-armazenamento:9000
 BUCKET_ARQUIVOS=genesis-arquivos
+# O usuário da API no RustFS (BV-B8): as ARMAZENAMENTO_CHAVE_* do genesis-servicos.env são a chave dele (nunca a raiz,
+# que fica no genesis-armazenamento.env, só do RustFS e do backup); o garantir-bucket o cria com a política genesis-api.
+USUARIO_API=genesis-api
 # Só o `migrar-banco` liga (o `implantar` do fim dele passa pela trava da migração pela metade); nunca do ambiente.
 MIGRANDO=
 
@@ -400,18 +403,22 @@ exigir_volumes() {
   done
 }
 
-# O genesis-servicos.env e os volumes externos, banco e arquivos no ar, a role `genesis` e o bucket (genesis-backup
-# garantir-bucket, num container avulso da imagem da versão). O passo 1/4 da implantação e o passo 3 do migrar-banco
-# (que ainda não tem o genesis_control: ele vem da restauração).
+# O genesis-servicos.env (com a chave própria da API: separar_chave_api) e os volumes externos, banco e arquivos no
+# ar, a role `genesis`, o bucket e o usuário da API no RustFS (genesis-backup garantir-bucket, num container avulso da
+# imagem da versão, com a chave raiz). O passo 1/4 da implantação e o passo 3 do migrar-banco (que ainda não tem o
+# genesis_control: ele vem da restauração).
 subir_banco_local() {
   local versao=$1 script=$2
   exigir_servicos "$script"
+  if separar_chave_api; then
+    ok "as ARMAZENAMENTO_CHAVE_* do $SERVICOS_ENV eram a chave raiz do RustFS: agora são a chave própria da API ($USUARIO_API; o DATABASE_URL e o resto do arquivo não mudaram). Guarde a cópia nova do arquivo no cofre."
+  fi
   exigir_volumes "$script"
   compose "$versao" up -d --wait --wait-timeout "$ESPERA" genesis-postgres genesis-armazenamento ||
     erro "o banco e os arquivos na VPS não ficaram saudáveis em ${ESPERA}s (nada foi migrado nem trocado). Confira na VPS com bash $script estado."
   garantir_usuario_genesis
   compose "$versao" run --rm --no-deps -T genesis-backup garantir-bucket ||
-    erro "não deu para garantir o bucket no genesis-armazenamento (nada foi migrado nem trocado; a mensagem do genesis-backup está acima)."
+    erro "não deu para garantir o bucket e o usuário da API no genesis-armazenamento (nada foi migrado nem trocado; a mensagem do genesis-backup está acima)."
 }
 
 # Passo 1/4 da implantação: subir_banco_local e a trava do banco vazio.
@@ -780,6 +787,33 @@ gravar_segredo() {
   )
 }
 
+# BV-B8: até o BV-B8, o genesis-servicos.env dava à API (e à tarefa) a chave raiz do RustFS como ARMAZENAMENTO_CHAVE_*
+# (o do instalar.sh de uma instalação nova e o do migrar-banco, inclusive o de uma migração pela metade). Se ainda é
+# assim, troca só essas duas linhas pela chave própria da API ($USUARIO_API e um segredo novo); todas as outras (o
+# DATABASE_URL, as marcas da migração, os comentários) ficam como estão. Linha a linha no bash, sem o segredo na linha
+# de comando de nenhum processo. Sai com 0 se trocou, 1 se não era preciso. (O mesmo no instalar.sh.) Uma chave raiz
+# com o nome do usuário da API (um genesis-armazenamento.env recriado à mão a partir do genesis-servicos.env de depois
+# do BV-B8) recusa antes: a troca deixaria o nome igual ao da raiz, trocaria o segredo a cada execução e o
+# garantir-bucket recusaria sempre, sem saída.
+separar_chave_api() {
+  local raiz linha secreta conteudo=''
+  raiz=$(valor "$ARMAZENAMENTO_ENV" RUSTFS_ACCESS_KEY 2>/dev/null) || return 1
+  [ "$raiz" != "$USUARIO_API" ] ||
+    erro "a RUSTFS_ACCESS_KEY de $ARMAZENAMENTO_ENV é $USUARIO_API, o nome do usuário próprio da API: a chave raiz do RustFS não pode ter esse nome (um genesis-armazenamento.env recriado a partir do genesis-servicos.env?). Nada foi mudado. Chame a sessão antes de mexer: o genesis-armazenamento.env certo volta do cofre de senhas, ou, com o volume genesis-objetos novo (vazio), um novo gerado pelo instalar.sh (README › Backup › Restaurar, \"A VPS perdida\")."
+  [ -n "$raiz" ] && [ "$(valor "$SERVICOS_ENV" ARMAZENAMENTO_CHAVE_ACESSO)" = "$raiz" ] || return 1
+  secreta=$(openssl rand -hex 32)
+  [ ${#secreta} -eq 64 ] || erro "não deu para gerar a chave da API (openssl rand). Nada foi mudado."
+  while IFS= read -r linha || [ -n "$linha" ]; do
+    case "$linha" in
+      ARMAZENAMENTO_CHAVE_ACESSO=*) linha=ARMAZENAMENTO_CHAVE_ACESSO=$USUARIO_API ;;
+      ARMAZENAMENTO_CHAVE_SECRETA=*) linha=ARMAZENAMENTO_CHAVE_SECRETA=$secreta ;;
+    esac
+    conteudo+=$linha$'\n'
+  done <"$SERVICOS_ENV" || erro "não deu para ler o $SERVICOS_ENV. Nada foi mudado."
+  printf '%s' "$conteudo" | gravar_segredo "$SERVICOS_ENV"
+  return 0
+}
+
 # O genesis-servicos.env foi gerado pelo migrar-banco (a marca na primeira linha).
 servicos_da_migracao() {
   [ -s "$SERVICOS_ENV" ] && [ "$(head -c ${#MARCA_MIGRACAO} "$SERVICOS_ENV")" = "$MARCA_MIGRACAO" ]
@@ -949,13 +983,14 @@ ler_url_antiga() {
 
 # Passo 2: o genesis-servicos.env a partir do genesis-google.env (que não muda), com a marca e o dia das cópias (DIA)
 # nas primeiras linhas: o DATABASE_URL com o usuário, a senha e o banco como estão escritos e só o host trocado (a
-# role nasce dessa senha e o controle guarda a mesma, cifrada), as ARMAZENAMENTO_* do RustFS (as chaves do
-# genesis-armazenamento.env) e o endpoint público dos downloads do ERP.
+# role nasce dessa senha e o controle guarda a mesma, cifrada), as ARMAZENAMENTO_* do RustFS (com a chave própria da
+# API, $USUARIO_API e um segredo novo: o garantir-bucket do passo 3 cria o usuário; BV-B8) e o endpoint público dos
+# downloads do ERP.
 gerar_servicos_migracao() {
-  local dominio acesso secreta
+  local dominio secreta_api
   dominio=$(valor "$PASTA/.env" ERP_DOMINIO)
-  acesso=$(valor "$ARMAZENAMENTO_ENV" RUSTFS_ACCESS_KEY)
-  secreta=$(valor "$ARMAZENAMENTO_ENV" RUSTFS_SECRET_KEY)
+  secreta_api=$(openssl rand -hex 32)
+  [ ${#secreta_api} -eq 64 ] || erro "não deu para gerar a chave da API (openssl rand). Nada foi mudado."
   {
     echo "$MARCA_MIGRACAO em $(date -u +%Y-%m-%dT%H:%M:%SZ), a partir do genesis-google.env (a saída do Cloud SQL)."
     echo "$LINHA_DIA_COPIAS$DIA (uma execução seguinte do migrar-banco continua só com as cópias deste dia)"
@@ -965,8 +1000,10 @@ gerar_servicos_migracao() {
     echo "ARMAZENAMENTO_ENDPOINT=$ENDPOINT_ARMAZENAMENTO"
     echo "ARMAZENAMENTO_REGIAO=us-east-1"
     echo "ARMAZENAMENTO_BUCKET=$BUCKET_ARQUIVOS"
-    echo "ARMAZENAMENTO_CHAVE_ACESSO=$acesso"
-    echo "ARMAZENAMENTO_CHAVE_SECRETA=$secreta"
+    echo "# A chave própria da API no RustFS (não a raiz, que fica no genesis-armazenamento.env): o genesis-backup"
+    echo "# garantir-bucket cria o usuário com a política $USUARIO_API (só os arquivos da API, nada de backups/)."
+    echo "ARMAZENAMENTO_CHAVE_ACESSO=$USUARIO_API"
+    echo "ARMAZENAMENTO_CHAVE_SECRETA=$secreta_api"
     echo "ARMAZENAMENTO_CAMINHO=true"
     echo "# URL pública das URLs assinadas (downloads do ERP), pelo nginx do ERP em https://<ERP_DOMINIO>/$BUCKET_ARQUIVOS/ (BV-B4)."
     echo "ARMAZENAMENTO_ENDPOINT_PUBLICO=https://$dominio"
@@ -1211,7 +1248,7 @@ migrar_banco() {
     fi
   else
     gerar_servicos_migracao
-    ok "$SERVICOS_ENV gerado (o DATABASE_URL do genesis-google.env com o host $HOST_BANCO, as ARMAZENAMENTO_* do genesis-armazenamento e o endpoint público; valores não exibidos). O $GOOGLE_ENV não mudou."
+    ok "$SERVICOS_ENV gerado (o DATABASE_URL do genesis-google.env com o host $HOST_BANCO, as ARMAZENAMENTO_* do genesis-armazenamento com a chave própria da API e o endpoint público; valores não exibidos). O $GOOGLE_ENV não mudou."
   fi
 
   passo "migrar-banco 3/9 A API e o backup antigos fora; banco e arquivos na VPS no ar"

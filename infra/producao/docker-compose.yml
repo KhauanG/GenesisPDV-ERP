@@ -12,8 +12,9 @@
 #   docker compose run --rm genesis-tarefa ...   # migrações e comandos da API (perfil "tarefa")
 # Variáveis de interpolação (domínios, versão) vêm do /opt/genesis/.env (compose.env.exemplo); as da aplicação, de
 # genesis.env (não secretas) e de segredos/*.env (root, 600; nunca no repositório): genesis-servicos.env (DATABASE_URL
-# e ARMAZENAMENTO_*, da API, da tarefa e do backup), genesis-app.env (JWT e CHAVE_MESTRA, da API e da tarefa),
-# genesis-postgres.env (a senha do superusuário) e genesis-armazenamento.env (as chaves do RustFS).
+# e ARMAZENAMENTO_*, da API, da tarefa e do backup; as ARMAZENAMENTO_CHAVE_* são a chave própria da API no RustFS),
+# genesis-app.env (JWT e CHAVE_MESTRA, da API e da tarefa), genesis-postgres.env (a senha do superusuário) e
+# genesis-armazenamento.env (a chave raiz do RustFS: só do RustFS e do backup, BV-B8).
 #
 # Memória (decisão do dono, 03/11/2026, e BV-Q4 → D165, 23/12/2026): ~3,1 GB somados — API 1984 MB (heap do Node
 # 1,5 GB), ERP 128 MB, banco 512 MB, arquivos 256 MB, backup 64 MB e o container de tarefa (192 MB, só enquanto roda;
@@ -98,13 +99,16 @@ services:
   # local) no lugar do bucket do Google: fotos dos produtos, XMLs de fornecedor, exportações e os backups, no bucket
   # genesis-arquivos (o implantar.sh o cria com `genesis-backup garantir-bucket`, com versionamento). Dados no volume
   # EXTERNO genesis-objetos (instalar.sh); no primeiro uso o Docker copia para ele o dono da pasta /data da imagem
-  # (o usuário rustfs, 10001). Chaves em genesis-armazenamento.env (RUSTFS_ACCESS_KEY e RUSTFS_SECRET_KEY, as mesmas
-  # das ARMAZENAMENTO_* de genesis-servicos.env). Console desligado. A API, a tarefa e o backup falam com ele pela
-  # rede interna. O navegador só chega nele pela rota pública das URLs assinadas (BV-B4, decisão 253 da API: o
-  # download do resultado de uma tarefa, como exportações e relatórios em Excel), servida pelo nginx do genesis-web
-  # (apps/erp-web/nginx/arquivos.conf: só GET e HEAD, só um objeto do bucket, só com a assinatura na consulta) pela
-  # rede arquivos, só dos dois. Fora da rede proxy (dividida com os outros projetos da VPS) e sem labels do Traefik:
-  # nenhum outro container fala com a API S3 dele (README › Decisões técnicas (banco na VPS) › BV-B4).
+  # (o usuário rustfs, 10001). A chave raiz em genesis-armazenamento.env (RUSTFS_ACCESS_KEY e RUSTFS_SECRET_KEY), que
+  # só ele e o backup recebem; a API e a tarefa entram com a chave própria (as ARMAZENAMENTO_CHAVE_* de
+  # genesis-servicos.env: o usuário genesis-api, com a política que o `genesis-backup garantir-bucket` cria, só os
+  # arquivos da API e nada de backups/ nem das configurações do bucket; BV-B8). Console desligado. A API, a tarefa e o
+  # backup falam com ele pela rede interna. O navegador só chega nele pela rota pública das URLs assinadas (BV-B4,
+  # decisão 253 da API: o download do resultado de uma tarefa, como exportações e relatórios em Excel), servida pelo
+  # nginx do genesis-web (apps/erp-web/nginx/arquivos.conf: só GET e HEAD, só um objeto do bucket, só com a assinatura
+  # na consulta) pela rede arquivos, só dos dois. Fora da rede proxy (dividida com os outros projetos da VPS) e sem
+  # labels do Traefik: nenhum outro container fala com a API S3 dele (README › Decisões técnicas (banco na VPS) ›
+  # BV-B4 e BV-B8).
   genesis-armazenamento:
     image: rustfs/rustfs:1.0.4
     container_name: genesis-armazenamento
@@ -114,6 +118,11 @@ services:
       RUSTFS_VOLUMES: /data
       RUSTFS_ADDRESS: 0.0.0.0:9000
       RUSTFS_CONSOLE_ENABLE: 'false'
+      # O log no stdout (BV-B8): vazio, o RustFS não grava em /logs (o RUSTFS_OBS_LOG_DIRECTORY=/logs da imagem, um
+      # arquivo sem rotação que pedidos com assinatura inventada pela rota pública enchiam em menos de um minuto, e
+      # o log parava até o reinício) e escreve no stdout, que o `docker logs genesis-armazenamento` mostra e o
+      # json-file do x-logs gira (10 MB × 5, fora da memória do container).
+      RUSTFS_OBS_LOG_DIRECTORY: ''
     volumes:
       - genesis-objetos:/data
     networks: [interna, arquivos]
@@ -128,8 +137,7 @@ services:
     mem_limit: 256m
     memswap_limit: 256m
     read_only: true
-    # O RustFS escreve o log dele em /logs (RUSTFS_OBS_LOG_DIRECTORY da imagem): tmpfs pequeno (conta no limite).
-    tmpfs: ['/logs:size=16m,uid=10001,gid=10001', '/tmp:size=16m']
+    tmpfs: ['/tmp:size=16m']
     cap_drop: [ALL]
     security_opt: ['no-new-privileges:true']
     restart: unless-stopped
@@ -223,16 +231,18 @@ services:
 
   # Backup lógico diário (I1b; README › Backup): pg_dump do genesis_control e de cada genesis_emp_* no genesis-postgres,
   # todo dia às BACKUP_HORARIO (Brasília), para o bucket do genesis-armazenamento em backups/AAAA-MM-DD/ (14 dias no
-  # bucket, com as versões apagadas). Só os segredos do banco e do bucket (genesis-servicos.env); nenhum segredo da
-  # aplicação. Os dumps passam por /trabalho (volume em disco, não tmpfs: o tmpfs contaria no limite de memória) e são
-  # apagados depois do envio. Até a cópia diária fora da VPS (BV-Q2 → D163, PR seguinte), os backups ficam no mesmo
-  # disco dos bancos: o README manda baixar uma cópia de vez em quando.
+  # bucket, com as versões apagadas). Só os segredos do banco e do bucket: genesis-servicos.env e a chave raiz do RustFS
+  # (genesis-armazenamento.env: o backup grava e apaga em backups/, configura o bucket e cria o usuário da API, com o
+  # garantir-bucket; BV-B8); nenhum segredo da aplicação. Os dumps passam por /trabalho (volume em disco, não tmpfs:
+  # o tmpfs contaria no limite de memória) e são apagados depois do envio. Até a cópia diária fora da VPS (BV-Q2 →
+  # D163, PR seguinte), os backups ficam no mesmo disco dos bancos: o README manda baixar uma cópia de vez em quando.
   genesis-backup:
     image: genesis-backup:${GENESIS_VERSAO:?defina GENESIS_VERSAO (o implantar.sh define)}
     container_name: genesis-backup
     init: true
     env_file:
       - path: ${GENESIS_SEGREDOS:-/opt/genesis/segredos}/genesis-servicos.env
+      - path: ${GENESIS_SEGREDOS:-/opt/genesis/segredos}/genesis-armazenamento.env
     environment:
       BACKUP_HORARIO: ${BACKUP_HORARIO:-04:30}
       BACKUP_RETENCAO_DIAS: ${BACKUP_RETENCAO_DIAS:-14}

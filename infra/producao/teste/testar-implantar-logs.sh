@@ -11,7 +11,8 @@
 # instruções apontando o script da release nova (o link $PASTA/implantar.sh ainda é o da anterior, ou nem existe).
 # E as travas do banco na VPS (banco-na-vps BV-B2; README › Banco e arquivos na VPS): a ordem do passo 1/4 (banco e
 # arquivos no ar, a role `genesis` com a senha do DATABASE_URL decodificada e escapada, o bucket, o genesis_control),
-# a recusa sem o genesis-servicos.env (a migração pendente), a do banco vazio (no `implantar` e no `tarefa`) e o
+# a troca da chave raiz do RustFS pela chave própria da API num genesis-servicos.env de antes do BV-B8, a recusa sem o
+# genesis-servicos.env (a migração pendente), a do banco vazio (no `implantar` e no `tarefa`) e o
 # GENESIS_BANCO_NOVO=1, a recusa da versão do tempo do Cloud SQL (no `implantar` e no `voltar`) e a falta de volta
 # automática para ela.
 #
@@ -41,7 +42,8 @@ confere() { printf '\033[1;32m✓\033[0m %s\n' "$*"; }
 # `compose up` da versão não fica saudável; $DUBLE/banco-falha: o `compose up` do banco e dos arquivos (o passo 1/4)
 # não fica saudável; $DUBLE/sem-controle: o genesis_control não existe no genesis-postgres; $DUBLE/role-existe: a role
 # do DATABASE_URL já existe ('existe true'); $DUBLE/role-resposta: o que o psql responde no lugar ('existe false' ou
-# algo inesperado); $DUBLE/sem-volume: os volumes externos não existem; $DUBLE/chamadas: os argumentos de
+# algo inesperado); $DUBLE/sem-volume: os volumes externos não existem; $DUBLE/chave-no-bucket: o nome da chave da API
+# do genesis-servicos.env no momento de cada `garantir-bucket` (uma linha por chamada); $DUBLE/chamadas: os argumentos de
 # cada chamada; $DUBLE/sql: o SQL que chega ao psql do genesis-postgres pela entrada padrão. O `compose up` com o genesis-api recria o container na
 # versão dele (log novo, sem reinícios), como o de verdade. O `compose logs`, o `compose ps` e o `stats` imprimem como
 # os de verdade, para a conferência da saída do `implantar` pegar quem volte a chamá-los.
@@ -109,6 +111,13 @@ case "$1" in
         *) break ;;
       esac
     done
+    # O nome da chave da API no genesis-servicos.env no momento do garantir-bucket (a troca da chave raiz vem antes
+    # dele; só o nome, nunca o segredo).
+    case " $* " in
+      *' genesis-backup garantir-bucket ')
+        sed -n 's/^ARMAZENAMENTO_CHAVE_ACESSO=//p' "$GENESIS_PASTA/segredos/genesis-servicos.env" >>"$DUBLE/chave-no-bucket"
+        ;;
+    esac
     case "$1" in
       logs) cut -c3- "$DUBLE/log"; exit 0 ;;
       ps) echo "genesis-api  $(cat "$DUBLE/imagem" 2>/dev/null)  Up 2 hours (healthy)"; exit 0 ;;
@@ -405,6 +414,56 @@ done
 rm -f "$DUBLE/role-resposta"
 implantar implantar v3 >/dev/null 2>&1 || falha "implantar v3 de novo"
 confere "passo 1/4: banco e arquivos no ar, a role genesis (senha com %2B, +, \\ e aspas, só pela entrada padrão; a que existe fica, pelo \\if :criar do psql; sem os atributos, avisa; resposta inesperada, recusa sem migrar), o bucket num container avulso e o genesis_control, antes das migrações"
+
+# BV-B8: o genesis-servicos.env de antes, com a chave raiz do RustFS nas ARMAZENAMENTO_CHAVE_* (a VPS já implantada
+# com o B2..B7): o passo 1/4 troca só essas duas linhas pela chave própria da API, antes do garantir-bucket (que cria o
+# usuário com ela), sem o segredo na saída nem na linha de comando; de novo, nada muda.
+RAIZ_SECRETA=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+printf 'RUSTFS_ACCESS_KEY=genesisraiz0011\nRUSTFS_SECRET_KEY=%s\n' "$RAIZ_SECRETA" >"$T/pasta/segredos/genesis-armazenamento.env"
+URL_ANTES=$(sed -n 's/^DATABASE_URL=//p' "$SERVICOS")
+printf '# comentário\nARMAZENAMENTO_BUCKET=genesis-arquivos\nARMAZENAMENTO_CHAVE_ACESSO=genesisraiz0011\nARMAZENAMENTO_CHAVE_SECRETA=%s\nARMAZENAMENTO_CAMINHO=true\n' \
+  "$RAIZ_SECRETA" >>"$SERVICOS"
+chmod 600 "$SERVICOS"
+: >"$DUBLE/chamadas"
+rm -f "$DUBLE/chave-no-bucket"
+saida=$(implantar implantar v2 2>&1) || falha "implantar v2 com a chave raiz no genesis-servicos.env: $saida"
+grep -qF "as ARMAZENAMENTO_CHAVE_* do $SERVICOS eram a chave raiz do RustFS: agora são a chave própria da API (genesis-api" <<<"$saida" ||
+  falha "a chave raiz no genesis-servicos.env deveria virar a da API: $saida"
+nova=$(sed -n 's/^ARMAZENAMENTO_CHAVE_SECRETA=//p' "$SERVICOS")
+grep -qx 'ARMAZENAMENTO_CHAVE_ACESSO=genesis-api' "$SERVICOS" && [[ $nova =~ ^[0-9a-f]{64}$ ]] && [ "$nova" != "$RAIZ_SECRETA" ] ||
+  falha "o genesis-servicos.env deveria ter a chave própria da API"
+[ "$(sed -n 's/^DATABASE_URL=//p' "$SERVICOS")" = "$URL_ANTES" ] && grep -qx '# comentário' "$SERVICOS" &&
+  grep -qx 'ARMAZENAMENTO_CAMINHO=true' "$SERVICOS" && [ "$(wc -l <"$SERVICOS")" = 6 ] ||
+  falha "a troca da chave mudou outra linha do genesis-servicos.env"
+[ "$(stat -c %a "$SERVICOS")" = 600 ] && [ ! -e "$SERVICOS.novo" ] || falha "o genesis-servicos.env reescrito sem 600 (ou sobrou o .novo)"
+! grep -qF -e "$RAIZ_SECRETA" -e "$nova" <<<"$saida" || falha "um segredo do RustFS apareceu na saída"
+! grep -qF -e "$RAIZ_SECRETA" -e "$nova" "$DUBLE/chamadas" || falha "um segredo do RustFS foi para a linha de comando do docker"
+grep -q 'garantir-bucket$' "$DUBLE/chamadas" && grep -q 'migrar-controle' "$DUBLE/chamadas" || falha "a implantação não seguiu depois da troca"
+# A troca vem antes do garantir-bucket: o arquivo que ele lê já tem a chave própria da API (com a raiz, o de verdade
+# recusa e o passo 1/4 para).
+[ "$(head -n 1 "$DUBLE/chave-no-bucket" 2>/dev/null)" = genesis-api ] ||
+  falha "o garantir-bucket deveria rodar com a chave própria da API já no genesis-servicos.env (a troca antes dele), não com: $(head -n 1 "$DUBLE/chave-no-bucket" 2>/dev/null)"
+antes=$(sha256sum "$SERVICOS")
+saida=$(implantar implantar v3 2>&1) || falha "implantar v3 depois da troca: $saida"
+[ "$(sha256sum "$SERVICOS")" = "$antes" ] && ! grep -q 'eram a chave raiz' <<<"$saida" || falha "a implantação seguinte trocou a chave da API de novo"
+# A chave raiz com o nome do usuário da API (um genesis-armazenamento.env recriado à mão a partir do
+# genesis-servicos.env de depois do BV-B8): recusa antes de subir o banco, sem trocar a chave (a troca deixaria o nome
+# igual ao da raiz e geraria um segredo novo a cada implantação, e o garantir-bucket recusaria sempre).
+printf 'RUSTFS_ACCESS_KEY=genesis-api\nRUSTFS_SECRET_KEY=%s\n' "$RAIZ_SECRETA" >"$T/pasta/segredos/genesis-armazenamento.env"
+for vez in 1 2; do
+  : >"$DUBLE/chamadas"
+  saida=$(implantar implantar v2 2>&1) && falha "a chave raiz chamada genesis-api deveria recusar (vez $vez)"
+  grep -qF "ERRO: a RUSTFS_ACCESS_KEY de $T/pasta/segredos/genesis-armazenamento.env é genesis-api, o nome do usuário próprio da API" <<<"$saida" &&
+    ! grep -q 'eram a chave raiz' <<<"$saida" ||
+    falha "a chave raiz chamada genesis-api (vez $vez) sem o motivo, ou com a troca: $saida"
+  [ "$(sha256sum "$SERVICOS")" = "$antes" ] || falha "a chave raiz chamada genesis-api (vez $vez) mexeu no genesis-servicos.env"
+  ! grep -q -E '^compose |^exec ' "$DUBLE/chamadas" || falha "a chave raiz chamada genesis-api (vez $vez) subiu algo: $(cat "$DUBLE/chamadas")"
+  ! grep -qF -e "$RAIZ_SECRETA" -e "$nova" <<<"$saida" || falha "um segredo do RustFS apareceu na recusa"
+done
+[ "$(cat "$T/pasta/versoes/atual")" = v3 ] || falha "a recusa da chave raiz chamada genesis-api mudou a versão"
+rm -f "$T/pasta/segredos/genesis-armazenamento.env"
+unset RAIZ_SECRETA URL_ANTES nova antes vez
+confere "passo 1/4 com o genesis-servicos.env de antes do BV-B8 (a chave raiz do RustFS): troca só as duas linhas pela chave própria da API (600, sem o segredo na saída nem no docker) antes do garantir-bucket (que já lê a chave da API); de novo, nada muda; a chave raiz chamada genesis-api: recusa antes de subir o banco, sem trocar nada, também na segunda vez"
 
 # Sem o genesis-servicos.env: recusa antes de tudo, com o comando da migração (com o genesis-google.env) ou o do
 # instalar.sh (sem ele).
