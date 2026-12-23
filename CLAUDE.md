@@ -73,7 +73,8 @@ Leia também **`docs/andamento.md`** (o estado atual: o que está pronto, PRs e 
 - `packages/shared` — contratos zod e regras puras compartilhadas (API e ERP).
 - `apps/pdv` — PDV C#/.NET 10 + Avalonia + EF Core SQLite, offline-first (outbox/sync). Decisões em `apps/pdv/README.md`.
   O PDV instalado nas lojas precisa continuar funcionando com a API nova (compatibilidade retroativa, `versoes_schema`).
-- `infra/producao` — VPS Hostinger (docker compose + Traefik), Cloud SQL (PG 18), backup. Ver o README da pasta.
+- `infra/producao` — VPS Hostinger (docker compose + Traefik), o banco (PostgreSQL 18) e os arquivos (RustFS) em
+  containers na própria VPS, backup. Ver o README da pasta.
 - `docs/` — `roadmap.md` (fases e decisões §16), especificações: `arquitetura/modelo-de-dados.md` (MD),
   `arquitetura/sincronizacao.md` (SYNC), `erp/especificacao-erp.md` (ERP), `pdv/especificacao-pdv.md` (PDV);
   `planos/` (planos detalhados por bloco e as decisões do dono); `implantacao/` (roteiros do piloto e do inventário).

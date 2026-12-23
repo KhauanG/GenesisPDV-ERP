@@ -91,8 +91,8 @@ fora da VPS (D163, Backblaze B2) continua no PR seguinte (BV-B5).
   (precisa da permissão para um branch novo).
 - **BV-Q4 → D165. Memória:** **(A, recomendada)** o teto do Genesis passa de 2,5 GB para ~3,1 GB (o banco ganha 512 MB e
   o armazenamento 256 MB; sai o proxy de 192 MB), com um **swap** de 2 GB na VPS (o dono confere com `free -h` e cria
-  se não houver, roteiro no README); (B) manter 2,5 GB tirando 576 MB da API (o heap de 1,5 GB cai para ~1 GB: risco nas
-  exportações grandes).
+  se não houver, roteiro no README; a de produção já tem 8 GB); (B) manter 2,5 GB tirando 576 MB da API (o heap de
+  1,5 GB cai para ~1 GB: risco nas exportações grandes).
 
 ## Padrões aplicados sem pergunta (registrar no README de `infra/producao` e no roadmap §16)
 
@@ -140,8 +140,10 @@ mudança de infra e o roteiro, e um novo pedido de "ok" ao dono para o merge (o 
 **Depois do merge** (o roteiro do BV-B7, para o dono):
 1. O vigia monta a versão nova e a implantação **recusa de propósito** ("migração do banco pendente"): o `estado.json`
    fica "falhou" para esse commit, nada muda na VPS.
-2. O dono roda na VPS `bash /opt/genesis/releases/<versão>/implantar.sh migrar-banco /root/genesis-resgate/2026-12-03`
-   (o BV-B3 faz tudo e termina com a versão nova no ar e o primeiro backup local).
+2. O dono roda na VPS `bash /opt/genesis/releases/<versão>/implantar.sh migrar-banco /root/genesis-resgate` (a
+   pasta-mãe: o BV-B3 usa o dia mais recente com o manifesto, 03/12, faz tudo e termina com a versão nova no ar e o
+   primeiro backup local); o roteiro completo, com o que ele vê em cada passo e o que fazer se der errado, está no
+   README de `infra/producao` › Migração do Cloud SQL para a VPS (BV-B7).
 3. A sessão confere pelas URLs públicas (`/saude` da API) e o dono confere o login no ERP, Terminais e Alertas.
 
 ## Blocos
@@ -264,7 +266,7 @@ README de `infra/producao` descreve o banco local, os segredos novos e as travas
 
 ### BV-B3 — `implantar.sh migrar-banco`: a mudança do Cloud SQL para a VPS, de uma vez
 
-**Estado:** feito e verificado em 23/12/2026, aguardando o commit (`testar-migrar-banco.sh` novo, no CI e na
+**Estado:** feito e verificado em 23/12/2026, commitado em `c1dc7ef` (`testar-migrar-banco.sh` novo, no CI e na
 verificação local, com os outros testes de `infra/producao` e o `shellcheck` verdes; ensaio real com o Docker da
 sessão — PostgreSQL 18.7, RustFS 1.0.4 e o `genesis-backup` da versão: a parada na restauração com um dump cortado,
 a retomada, a troca do host, a cópia de uma foto, a implantação, o primeiro backup e a recusa depois de concluída;
@@ -329,7 +331,7 @@ verdade, com PostgreSQL e RustFS, é o do BV-B6.
 
 ### BV-B4 — API: o endpoint público das URLs assinadas e a rota pelo nginx do ERP
 
-**Estado:** feito e verificado em 23/12/2026, com o retrabalho da revisão, aguardando o commit. A rota pública
+**Estado:** feito e verificado em 23/12/2026, com o retrabalho da revisão, commitado em `e226974`. A rota pública
 passou do Traefik para o nginx do ERP (padrão 4): a primeira versão punha o `genesis-armazenamento` na rede `proxy`
 com uma regra do Traefik, e a revisão confirmou que ali a API S3 inteira do RustFS ficava ao alcance de qualquer
 container dessa rede (os outros projetos da VPS), protegida só pelas chaves. Agora o RustFS fica fora da `proxy` e
@@ -389,7 +391,7 @@ dados do banco e do RustFS em tmpfs, para o teste não depender de volumes exter
 **Pronto quando** o `testar-local.sh` roda verde do começo ao fim nesta sessão (em segundo plano) e o README
 (Teste local da stack) está atualizado.
 
-**Estado:** feito e verificado em 23/12/2026, aguardando o commit. O `testar-local.sh` simula duas VPS, uma depois da
+**Estado:** feito e verificado em 23/12/2026, commitado em `b8a5711`. O `testar-local.sh` simula duas VPS, uma depois da
 outra: a instalação nova (o compose de produção sem mudança e o `docker-compose.teste.yml` só com o Traefik de
 teste) e o ensaio da migração (a release do commit `0380acb`, tirada do git, com o `docker-compose.teste-cloudsql.yml`:
 o "Cloud SQL de mentira" no lugar do proxy e um RustFS no papel do Google; o `initdb/` fica para ele). Desvio do
@@ -413,6 +415,23 @@ de `infra/producao`) e este plano (estado dos blocos).
 
 **Pronto quando** os textos não citam mais o Cloud SQL como banco em uso (só como histórico) e o roteiro tem todos os
 comandos que o dono roda, na ordem, com o que ele deve ver em cada passo.
+
+**Estado:** feito e verificado em 23/12/2026, aguardando o commit. README de `infra/producao`: o título, a introdução e
+o desenho com o banco e os arquivos na VPS; o Passo 1 sem o Cloud Shell (o que o `instalar.sh` gera e como conferir); a
+seção da migração reescrita como o roteiro de produção (o vigia e o `falhou` esperado, a versão pelo log do vigia, as
+conferências com `free -h` no lugar de criar swap, o comando com a pasta-mãe `/root/genesis-resgate`, a tabela dos 9
+passos com as mensagens reais, o que conferir depois, o reinício da VPS numa hora calma, as cópias fora da VPS e a
+tabela "Se der errado"); Backup e Restaurar sem o Google como banco em uso, com a subseção nova "Baixar uma cópia para
+fora da VPS" (ensaiada na sessão com a imagem do backup e o RustFS); Pendências; "Decisões técnicas (banco na VPS) ›
+BV-B7". O comentário do `genesis-servicos.env` gerado pelo `migrar-banco` passa a citar o nginx do ERP. O
+`armazenamento.spec.ts` já lia a allowlist do nginx do próprio arquivo: nada a mudar. Achados da revisão corrigidos:
+o `genesis-armazenamento.env` entra no cofre (Passo 1, passo 7, "A VPS perdida", com o jeito de recriá-lo das
+`ARMAZENAMENTO_CHAVE_*`) e a sequência da VPS refeita fica a real (sem as chaves iguais, a parada é no `garantir-bucket`,
+não no `banco vazio`); o `grep` do passo 1 procura `ERRO: migração do banco pendente` (o aviso `ATENÇÃO:` do
+`instalar.sh` vem antes no mesmo log) e a introdução diz que as conferências do vigia foram conferidas só contra o
+código; a cópia fora da VPS separa o bucket fora do ar (saída 1) do dia que não existe (saída 2); Restaurar › Tudo
+renomeia o banco estragado para `_antigo` em vez de apagá-lo antes; e o Passo 1 explica o `gcp-conta-servico.json`
+antigo com `root 65532 640`.
 
 ## Riscos
 

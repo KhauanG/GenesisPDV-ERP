@@ -671,4 +671,6 @@ libera o merge nem o comando da mudança na VPS, que serão pedidos à parte.
 - **D164 = (A)** (decidida pelo dono, 23/12/2026; BV-Q3) — O código entra no PR-REL ([#23](https://github.com/KhauanG/GenesisPDV-ERP/pull/23)), o mesmo
   branch; o merge passa a pedir um novo "ok".
 - **D165 = (A)** (decidida pelo dono, 23/12/2026; BV-Q4) — O teto de memória do Genesis na VPS passa de 2,5 GB para ~3,1 GB (3136 MiB: o banco 512 MB e o
-  armazenamento 256 MB; sai o proxy de 192 MB), com um swap de 2 GB na VPS.
+  armazenamento 256 MB; sai o proxy de 192 MB), com um swap de 2 GB na VPS. (A VPS de produção já tem 8 GB de swap,
+  conferido pelo dono em dezembro de 2026: nada a criar, só conferir com `free -h`; README de `infra/producao` ›
+  Banco e arquivos na VPS.)

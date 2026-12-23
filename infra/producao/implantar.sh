@@ -968,7 +968,7 @@ gerar_servicos_migracao() {
     echo "ARMAZENAMENTO_CHAVE_ACESSO=$acesso"
     echo "ARMAZENAMENTO_CHAVE_SECRETA=$secreta"
     echo "ARMAZENAMENTO_CAMINHO=true"
-    echo "# URL pública das URLs assinadas (downloads do ERP), pela rota do Traefik em https://<ERP_DOMINIO>/$BUCKET_ARQUIVOS/."
+    echo "# URL pública das URLs assinadas (downloads do ERP), pelo nginx do ERP em https://<ERP_DOMINIO>/$BUCKET_ARQUIVOS/ (BV-B4)."
     echo "ARMAZENAMENTO_ENDPOINT_PUBLICO=https://$dominio"
   } | gravar_segredo "$SERVICOS_ENV"
 }
