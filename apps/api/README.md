@@ -162,6 +162,7 @@ Todas estão em `.env.example` com comentário. As essenciais:
 | `ARGON2_ESPERA_MAXIMA_S` / `ARGON2_FILA_MAXIMA` | 20 / 16 | Espera máxima na fila do argon2 (login e gestão) e quantos hashes fora do login podem esperar ao mesmo tempo; acima, 503 `SISTEMA_OCUPADO` com `Retry-After`. Os hashes fora do login usam no máximo `ARGON2_CONCORRENCIA` − 1 vagas: sobra uma para o login (decisão 204) |
 | `EXPORTACAO_CONCORRENCIA` / `EXPORTACOES_PENDENTES_POR_USUARIO` | 2 / 2 | Gerações de arquivo de exportação simultâneas no processo (listagens, relatório da importação e a exportação de relatório em tarefa; mínimo 2, para sempre sobrar vaga a quem baixa na hora) e exportações em tarefa na fila ou executando por usuário, 422 acima (decisões 93 e 177) |
 | `EXPORTACOES_SIMULTANEAS_USUARIO` / `EXPORTACOES_SIMULTANEAS_EMPRESA` | 1 / 3 | Exportações na hora em andamento por usuário e por empresa, conferidas antes de ler as linhas; 429 `LIMITE_TAXA` com `Retry-After` acima (decisão 204) |
+| `ARMAZENAMENTO_ENDPOINT_PUBLICO` | vazio (assina com o `ARMAZENAMENTO_ENDPOINT`) | Origem pública (http/https, sem caminho) usada **só para assinar** as URLs de download e de envio direto; a API continua falando com o armazenamento pelo `ARMAZENAMENTO_ENDPOINT`. Exige `ARMAZENAMENTO_CAMINHO=true`. Na VPS, `https://<ERP_DOMINIO>` (decisão 253) |
 | `ARMAZENAMENTO_INATIVIDADE_MS` | 120000 | Inatividade máxima da conexão de um pedido ao armazenamento: sem nenhum byte indo ou vindo, o pedido falha e o SDK repete (3 tentativas); conexão: 10 s (decisão 177) |
 | `IMAGENS_CONCORRENCIA` / `IMAGENS_LIMITE_PIXELS` | 1 / 36000000 | Imagens decodificadas ao mesmo tempo no processo (o sharp, uma thread do libvips cada) e o teto de pixels (largura × altura) aceito no envio, conferido pelo cabeçalho antes de decodificar (decisão 189) |
 | `ARQUIVOS_ENVIOS_SIMULTANEOS` / `ARQUIVOS_ENVIOS_SIMULTANEOS_USUARIO` / `ARQUIVOS_ENVIOS_POR_MINUTO` | 4 / 2 / 30 | Envios de arquivo (`POST /api/arquivos`) sendo processados ao mesmo tempo no processo (a vaga é pega com o corpo já lido; o seguinte espera), ao mesmo tempo por usuário (contados desde antes da leitura, 429 acima) e por usuário por minuto, 429 acima (decisão 189) |
@@ -182,6 +183,11 @@ VPS (passo a passo e modelos em `infra/producao/README.md`):
 | `segredos/genesis-google.env` (root, 600) | `DATABASE_URL` (usuário `genesis` em `genesis-cloudsql-proxy:5432/genesis_control`), `ARMAZENAMENTO_ENDPOINT=https://storage.googleapis.com`, `ARMAZENAMENTO_REGIAO=auto`, `ARMAZENAMENTO_BUCKET`, `ARMAZENAMENTO_CHAVE_ACESSO`/`_SECRETA` (HMAC do GCS), `ARMAZENAMENTO_CAMINHO=true` | `configurar-genesis.sh` no Cloud Shell |
 | `segredos/genesis-app.env` (root, 600) | `JWT_SEGREDO`, `JWT_SEGREDO_PLATAFORMA`, `CHAVE_MESTRA`, `CHAVE_MESTRA_VERSAO=1`; `SMTP_URL` quando houver; `MONITOR_TOKEN_SHA256` (I1b) | `infra/producao/instalar.sh` (openssl, uma vez; nunca troca); o hash do token, `implantar.sh token-monitor` |
 | `genesis.env` | `TRUST_PROXY=1` (o Traefik), `CORS_ORIGENS` e `ERP_URL` = `https://erp.grupoicebeer.com.br`, `COOKIE_SEGURO=true`, `EMPRESAS_ICU_LOCALE=pt-BR`, `FILA_TRABALHADOR=true`, `EMAIL_REMETENTE`, `LOG_NIVEL=info` | `infra/producao/genesis.env.exemplo` |
+
+Desde o banco-na-vps (D161), o banco e os arquivos ficam na VPS e o `genesis-google.env` dá lugar ao
+`segredos/genesis-servicos.env` (o `DATABASE_URL` no `genesis-postgres`, as `ARMAZENAMENTO_*` do RustFS em
+`http://genesis-armazenamento:9000` e o `ARMAZENAMENTO_ENDPOINT_PUBLICO=https://<ERP_DOMINIO>`, decisão 253); o
+`infra/producao/README.md` › Banco e arquivos na VPS descreve os arquivos novos.
 
 O compose ainda define `NODE_OPTIONS=--max-old-space-size=1536` (container de 1984 MB desde o OP-B5, decisão 216) e
 `PORTA=3000`. Os CLIs rodam compilados na mesma imagem (`node dist/cli/<comando>.js`, pelo `implantar.sh tarefa
@@ -9116,6 +9122,54 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      no Administrador e no Gerente, o Gerente com 403 antes e 200 depois, o cargo personalizado ainda 403; e o pull
      `acesso` do caixa 200, só com chaves `pdv.` e sem a nova. O `cabecalhos` do protocolo do caixa da massa passou a ser
      exportado (o teste do pull usa).
+
+### Banco e arquivos na VPS – banco-na-vps (API)
+
+253. **O endpoint público das URLs assinadas** (banco-na-vps BV-B4; D161, D162; plano
+     `docs/planos/banco-na-vps-plano.md`, padrão 4). Sem migração, sem dependência nova e sem nada no caixa. Com os
+     arquivos no RustFS da VPS (`genesis-armazenamento`, sem porta publicada no host, alcançável só pelas redes do
+     Docker só do Genesis: a interna e a `genesis-web-arquivos`, só com o nginx do ERP), a API grava e lê por
+     `ARMAZENAMENTO_ENDPOINT=http://genesis-armazenamento:9000`, mas a URL assinada que o navegador abre (o download do
+     resultado de uma tarefa: exportações, relatórios em Excel, o relatório de erros da importação) tem de levar um
+     host público.
+     - **`ARMAZENAMENTO_ENDPOINT_PUBLICO`** (opcional, `configuracao.ts`): só a origem, `http` ou `https`, sem caminho,
+       consulta, fragmento nem usuário (a barra do fim sai), e só com `ARMAZENAMENTO_CAMINHO=true` (no estilo virtual o
+       bucket iria para o nome do host, fora da rota do nginx do ERP); fora disso a subida recusa com o nome da variável.
+       Vazia ou ausente = `armazenamento.endpointPublico` nulo, tudo como antes. Na VPS, `https://<ERP_DOMINIO>`, gravada
+       no `segredos/genesis-servicos.env` pelo `instalar.sh` (instalação nova) ou pelo `migrar-banco` (saída do Cloud
+       SQL).
+     - **Um segundo `S3Client` só para assinar** (`infra/armazenamento.ts`, `assinador`): o mesmo bucket, região,
+       credenciais, `forcePathStyle` e opções do cliente principal (as do construtor ficaram numa função), com o
+       endpoint público; o `urlDownload` e o `urlUpload` assinam com ele, e todo o resto (gravar, ler, multipart,
+       excluir, garantir o bucket) continua no cliente interno. Sem o endpoint público, o assinador **é** o cliente de
+       sempre. O `getSignedUrl` só calcula (nenhum pedido sai pelo assinador); o `destruir` fecha os dois. Assinar com o
+       interno e trocar o host depois não serve: a assinatura SigV4 cobre o host (`X-Amz-SignedHeaders=host`).
+     - **A rota pública** é do nginx do ERP (`apps/erp-web/nginx/arquivos.conf`): o Traefik manda
+       `erp.<domínio>/genesis-arquivos/…` ao `genesis-web` como o resto do domínio, e o nginx leva ao RustFS, pela
+       rede `genesis-web-arquivos`, só o GET e o HEAD de um objeto com `X-Amz-Signature` e só os parâmetros de uma URL
+       de download, com o `Host` igual (a assinatura cobre o host); o RustFS confere a assinatura. Os logs do nginx
+       nessa rota nunca guardam a consulta (a assinatura: o link vale até 7 dias): o de acesso só com o caminho, o de
+       erro em `crit`. O RustFS fica fora da
+       rede `proxy` do Traefik, dividida com os outros projetos da VPS (a primeira versão deste bloco o punha lá, com
+       uma regra do Traefik, e a revisão a trocou: ali a API S3 inteira ficava ao alcance de qualquer container dessa
+       rede, protegida só pelas chaves). O `urlUpload` assina com o host público, mas a rota não aceita PUT: o upload
+       direto pela VPS (que a API não usa hoje; os envios vão pelo `POST /api/arquivos`) precisaria de outra. README
+       de `infra/producao` › Decisões técnicas (banco na VPS) › BV-B4.
+     Testes: `armazenamento.spec.ts` (novo; o `getSignedUrl` de verdade, sem rede): com o endpoint público, a URL de
+     download com o host público, o caminho `/<bucket>/<chave>`, a assinatura de 64 hex, `X-Amz-SignedHeaders=host`, a
+     validade pedida, a credencial e o `response-content-disposition`, e nenhum vestígio do host interno; a chave com
+     espaço e acento codificada no caminho; o upload direto com o host público; no mesmo instante (o relógio fixado), a
+     assinatura com o host público diferente da com o interno; os mapas `$genesis_arquivos_*` lidos de
+     `apps/erp-web/nginx/genesis.conf` e aplicados como o nginx: as URLs de download assinadas (com e sem o nome do
+     arquivo, chave acentuada, a foto `.pdv_256.webp`) passam, e a raiz do bucket, os sub-recursos (`list-type`,
+     `versioning` com e sem `=`, `%76ersioning`, `versionId`, `acl`, `uploads`), a assinatura ausente ou vazia e os
+     caminhos estranhos (`/./`, `..`, segmento oculto, ponto, barra, barra invertida e NUL codificados, `//`) são
+     recusados (um parâmetro novo do SDK ou um nome tirado do mapa quebram o teste antes dos downloads na VPS); sem
+     a variável, as duas URLs com o endpoint interno, como antes; e a configuração lida do ambiente (a barra do fim
+     sai).
+     `configuracao.spec.ts`: ausente e vazia = nula, a origem aceita (também em produção), as recusadas (sem esquema,
+     `ftp`, com caminho, consulta, fragmento e usuário) e a recusa sem o estilo caminho. O download de ponta a ponta (Traefik v3.7.10, a imagem do ERP e o RustFS
+     1.0.4) foi ensaiado na sessão (README de `infra/producao`, BV-B4); o teste local da stack é do BV-B6.
 
 ## O que ainda não foi feito (Fase 0)
 

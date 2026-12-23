@@ -22,9 +22,9 @@ Internet ──443──▶ Traefik v3 (rede "proxy")
 | Container | Imagem | Memória (teto) | Observação |
 |---|---|---|---|
 | `genesis-api` | `genesis-api:<versão>` (apps/api/Dockerfile) | 1984 MB (heap do Node 1,5 GB) | Usuário `node`, sistema de arquivos só leitura, healthcheck em `/saude` |
-| `genesis-web` | `genesis-web:<versão>` (apps/erp-web/Dockerfile) | 128 MB | nginx sem root (uid 101), ERP estático e a página de download (o instalador do PDV vem de uma pasta do host, só leitura) |
+| `genesis-web` | `genesis-web:<versão>` (apps/erp-web/Dockerfile) | 128 MB | nginx sem root (uid 101), ERP estático e a página de download (o instalador do PDV vem de uma pasta do host, só leitura); leva ao `genesis-armazenamento` só o download por URL assinada (`/genesis-arquivos/`, BV-B4). Redes `proxy` e `genesis-web-arquivos`, fora da interna (não alcança o banco) |
 | `genesis-postgres` | `postgres:18.7-alpine3.25` | 512 MB | Banco na VPS (banco-na-vps BV-B2, D161): usuário `postgres` (70), sistema de arquivos só leitura, sem capacidades, só na rede interna, dados no volume externo `genesis-postgres-dados`; healthcheck `pg_isready` ([Banco e arquivos na VPS](#banco-e-arquivos-na-vps)) |
-| `genesis-armazenamento` | `rustfs/rustfs:1.0.4` | 256 MB | Arquivos na VPS (S3 do RustFS, D162): usuário `rustfs` (10001), só leitura, sem capacidades, console desligado, dados no volume externo `genesis-objetos`, bucket `genesis-arquivos`; healthcheck `/health/live` |
+| `genesis-armazenamento` | `rustfs/rustfs:1.0.4` | 256 MB | Arquivos na VPS (S3 do RustFS, D162): usuário `rustfs` (10001), só leitura, sem capacidades, console desligado, dados no volume externo `genesis-objetos`, bucket `genesis-arquivos`; healthcheck `/health/live`; fora da rede `proxy` e sem labels do Traefik: o navegador só chega nele pelo nginx do `genesis-web` (`erp.<domínio>/genesis-arquivos/…`, só o GET/HEAD assinado de um objeto), pela rede `genesis-web-arquivos`, só dos dois (BV-B4) |
 | `genesis-backup` | `genesis-backup:<versão>` (backup/Dockerfile) | 64 MB | Usuário `postgres` (70), clientes do PostgreSQL 18; `pg_dump` diário às 04:30 para o bucket |
 | `genesis-tarefa` | a mesma da API | 192 MB (heap do Node 128 MB), só enquanto roda | Migrações na implantação e comandos (`admin-criar`, `empresa-criar`...); sem o healthcheck da imagem |
 
@@ -919,8 +919,11 @@ correção com versão maior.
 ## Banco e arquivos na VPS
 
 Desde o banco-na-vps (D161, plano `docs/planos/banco-na-vps-plano.md`), o banco e os arquivos ficam na própria VPS,
-em dois containers só do Genesis, separados dos outros projetos, só na rede interna `genesis-interna` (nenhuma porta
-publicada no host):
+em dois containers só do Genesis, separados dos outros projetos, na rede interna `genesis-interna` (nenhuma porta
+publicada no host) e **fora** da rede `proxy` do Traefik (a que os outros projetos da VPS dividem). O
+`genesis-postgres` fica só nela; o `genesis-armazenamento` também está na rede `genesis-web-arquivos` (`internal`, sem
+saída para a internet), só com o `genesis-web`, para a rota pública das URLs assinadas (abaixo;
+[BV-B4](#bv-b4--o-endpoint-público-das-urls-assinadas-e-a-rota-pelo-nginx-do-erp-23122026)):
 
 - **`genesis-postgres`** (PostgreSQL 18.7): o `genesis_control` e os `genesis_emp_<codigo>`. Os dados ficam no volume
   Docker **externo** `genesis-postgres-dados`. A API, as tarefas e o backup entram com o usuário `genesis` (LOGIN,
@@ -929,8 +932,23 @@ publicada no host):
   `docker exec -i genesis-postgres psql -U postgres` (sem senha na linha de comando).
 - **`genesis-armazenamento`** (RustFS 1.0.4, um S3 como o do Google): fotos dos produtos, XMLs de fornecedor,
   exportações e os backups, no bucket `genesis-arquivos` (com versionamento: um arquivo trocado ou apagado por engano
-  fica como versão antiga por 90 dias). Os dados ficam no volume externo `genesis-objetos`. Console desligado. A rota
-  pública dos downloads do ERP (URLs assinadas pelo Traefik) entra no BV-B4.
+  fica como versão antiga por 90 dias). Os dados ficam no volume externo `genesis-objetos`. Console desligado. A API,
+  as tarefas e o backup falam com ele pela rede interna (`http://genesis-armazenamento:9000`). O navegador só chega
+  nele pela **rota pública das URLs assinadas** (BV-B4): o download do resultado de uma tarefa no ERP (exportações,
+  relatórios em Excel, o relatório de erros da importação) é um link
+  `https://<ERP_DOMINIO>/genesis-arquivos/<chave>?X-Amz-…&X-Amz-Signature=…`, que vale até 7 dias (nunca além da
+  retenção do arquivo) e que a API assina com o `ARMAZENAMENTO_ENDPOINT_PUBLICO` do `genesis-servicos.env`. Os logs
+  do nginx não guardam a consulta (a assinatura). O Traefik manda esse caminho ao `genesis-web`, como o
+  resto do domínio do ERP, e o nginx dele (`apps/erp-web/nginx/arquivos.conf`) leva ao RustFS só o **GET e o HEAD de
+  um objeto com assinatura** na consulta: outro método responde `405`; sem assinatura, a raiz do bucket (a listagem),
+  um sub-recurso (`?versioning`, `?acl`, `?versionId=`, `?uploads`, `?list-type=2`...) ou um caminho estranho (`..`,
+  `//`, codificado) respondem `404`, e nenhum desses chega ao RustFS. O RustFS confere a assinatura (feita com o host
+  público, que o Traefik e o nginx repassam igual) e recusa a errada ou vencida (`403`). As respostas levam os
+  cabeçalhos de segurança do ERP, uma CSP que não deixa nada rodar (`default-src 'none'; sandbox`) e
+  `Cache-Control: private, no-store`; com o RustFS fora do ar, o download responde `503` e o ERP continua no ar.
+  **Conferir** depois de uma implantação: gere uma exportação no ERP e baixe; um `curl -sI
+  https://<ERP_DOMINIO>/genesis-arquivos/x` (sem assinatura) responde `404` do nginx (com a CSP `sandbox`), sem
+  chegar ao RustFS.
 
 **Volumes externos.** O `instalar.sh` cria os dois volumes se faltarem (`docker volume create`, com o label
 `br.com.grupoicebeer.genesis.dados`). O Compose nunca os cria nem apaga: um `docker compose down -v` não leva os
@@ -2195,6 +2213,100 @@ ficaram com o faturamento suspenso, para containers na VPS).
   temporários apagados; a terceira execução recusou ("já foi concluída"). O ensaio com a API de verdade e a stack
   inteira é o do BV-B6.
 
+### BV-B4 — o endpoint público das URLs assinadas e a rota pelo nginx do ERP (23/12/2026)
+
+- **A API fala por dentro e assina por fora.** O `ARMAZENAMENTO_ENDPOINT` continua o interno
+  (`http://genesis-armazenamento:9000`); o `ARMAZENAMENTO_ENDPOINT_PUBLICO=https://<ERP_DOMINIO>` (que o `instalar.sh`
+  já grava desde o BV-B2) só entra num segundo cliente do S3 que **assina** as URLs (o `getSignedUrl` não faz pedido
+  nenhum). A assinatura SigV4 cobre o host: assinar com o interno e trocar o host depois invalidaria a URL, e expor o
+  interno não funcionaria de fora. Sem a variável, tudo igual a antes (decisão 253 do README da API).
+- **No domínio do ERP, não num subdomínio novo.** `erp.<domínio>/genesis-arquivos/…` não pede DNS nem certificado
+  novos (o do ERP serve) e é a mesma origem do ERP. O caminho é o do bucket no estilo caminho (`/<bucket>/<chave>`),
+  então o nome `genesis-arquivos` não pode ser usado pelo ERP como rota (não é).
+- **Retrabalho da revisão: o RustFS fora da rede `proxy`.** A primeira versão deste bloco punha o
+  `genesis-armazenamento` na rede `proxy` com uma regra do Traefik (só GET/HEAD no caminho do bucket, com a
+  assinatura na consulta). A revisão confirmou o problema: a `proxy` é externa e dividida com os
+  outros projetos da VPS (as stacks icebeer e n8n), o Docker não filtra porta entre containers da mesma rede, e
+  qualquer container dela falaria direto com `http://genesis-armazenamento:9000`, com a API S3 inteira (gravar,
+  apagar, listar, versões, a administração), protegida só pelas chaves; e o RustFS é software novo, com histórico de
+  falhas de autenticação. Por defesa em profundidade, o RustFS voltou a ficar fora da `proxy` e sem labels do Traefik
+  (`traefik.enable: 'false'`), e a rota pública passou para o nginx do `genesis-web`, que já recebe todo o domínio do
+  ERP (o Traefik não mudou: o router do ERP leva `/genesis-arquivos/` como o resto).
+- **A rede `genesis-web-arquivos`** (`arquivos` no compose): só o `genesis-web` e o `genesis-armazenamento`,
+  `internal: true` (sem saída para a internet). O `genesis-web` **não** entra na `interna` (não alcança o banco); o
+  RustFS fica na `interna` (API, tarefa e backup) e na `arquivos`. O que fica exposto a quem está na `proxy` é o nginx
+  do ERP, que só serve arquivos estáticos e, nesta rota, só deixa passar o download.
+- **A rota** (`apps/erp-web/nginx/arquivos.conf`, incluída no server do ERP; os mapas no `genesis.conf`):
+  `location ^~ /genesis-arquivos/`, que olha o pedido **cru** (`$request_uri` e `$args`, o que segue para o RustFS),
+  não o caminho já normalizado:
+  - só **GET e HEAD** (o resto `405`, sem chegar ao RustFS);
+  - só **um objeto**: `/genesis-arquivos/<chave>`, nunca a raiz do bucket, e nada de segmento começando com ponto,
+    `..`, `//`, nem ponto, barra, barra invertida ou NUL codificados (as chaves são todas da API); sem a barra
+    (`/genesis-arquivos`), `404` em vez do redirecionamento do nginx;
+  - só os **parâmetros de uma URL de download** do SDK da API: os `X-Amz-*` da assinatura (`Algorithm`,
+    `Content-Sha256`, `Credential`, `Date`, `Expires`, `Signature`, `SignedHeaders`), o `x-id` e o
+    `response-content-disposition`/`-type`, com `X-Amz-Signature` não vazia. Uma lista do que passa, não do que se
+    barra: `list-type`, `versioning`, `versions`, `versionId`, `uploads`, `uploadId`, `partNumber`, `acl`, `tagging`,
+    `policy`, `lifecycle`, `attributes` ou um nome sem `=` ficam de fora sem precisar de nome a nome, e um nome
+    codificado (`%76ersioning`) também. Um teste da API (`armazenamento.spec.ts`) lê os mapas do `genesis.conf`, os
+    aplica como o nginx (a primeira expressão que casa, senão o `default`) às URLs assinadas pelo
+    `ArmazenamentoObjetos` (com e sem o nome do arquivo, chave acentuada, a foto `.pdv_256.webp`) e confere que todas
+    passam, e que as recusas do ensaio (a raiz, `list-type`, `versioning` com e sem `=`, `%76ersioning`, `versionId`,
+    `acl`, `uploads`, sem assinatura ou com ela vazia, `/./`, `..`, segmento oculto, `%2e`, `%2F`, `%5c`, `\`, `%00`
+    e `//`) continuam recusadas: um parâmetro novo do SDK ou um nome tirado do mapa quebram o teste antes de quebrar
+    os downloads na VPS;
+  - **cabeçalhos do cliente**: só o `Host` (igual; a assinatura cobre o host, e o Traefik repassa o público do ERP),
+    o `Range` e as condicionais (`If-*`) seguem, e nenhum corpo. O `Authorization`, os `x-amz-*`, os `X-Forwarded-*` e
+    os `x-rustfs-*` que o RustFS lê do pedido (`x-rustfs-include-deleted`, por exemplo) ficam no nginx;
+  - o RustFS é **procurado na hora do pedido** (o DNS do Docker, `127.0.0.11`, resposta guardada por 10 s, e o
+    `proxy_pass` com variável): o nginx sobe e serve o ERP sem ele (o e2e e o teste local sobem o ERP sozinho) e, com
+    ele fora, o download responde `503` em texto com `Retry-After`, em vez da página do 502;
+  - **downloads grandes** sem arquivo temporário (`proxy_max_temp_file_size 0`, buffers de 8 × 16 KB em memória: o
+    container é só leitura, com `/tmp` de 16 MB, e o limite de 128 MB) e sem o gzip do ERP (mudaria o tamanho e o
+    `Range`); sem nenhum byte por 2 min, a conexão cai (o mesmo `ARMAZENAMENTO_INATIVIDADE_MS` da API);
+  - **cabeçalhos da resposta**: os de segurança do ERP (`cabecalhos.conf`), a CSP `default-src 'none'; sandbox` (o
+    arquivo sai da origem do ERP: um HTML ou SVG aberto no navegador não vira script dessa origem; os downloads da API
+    já vêm com `Content-Disposition: attachment`, que a assinatura protege) e `Cache-Control: private, no-store`
+    (`cabecalhos-arquivos.conf`); os internos do RustFS somem (`X-Request-Id`, `X-Amz-Request-Id`,
+    `X-Amz-Version-Id`, `X-Amz-Meta-Sha256`, `X-Rustfs-Readiness-Pending`..., e o `Server`, que o nginx já não
+    repassa).
+- **Logs sem a assinatura**: a URL assinada inteira é um link que baixa o arquivo sem login enquanto não vence (até
+  7 dias), e o formato `main` da imagem do nginx (o `$request`) a deixaria no `docker logs genesis-web`. Nesta rota o
+  log de acesso usa o formato `genesis_arquivos` (`genesis.conf`: o método e o caminho já normalizado, `$uri`, sem a
+  consulta) e o de erro fica em `crit` (toda linha de erro do nginx traz o pedido inteiro, com a consulta, por
+  exemplo com o RustFS fora); o RustFS fora se vê pelo `503` e pelo `docker logs genesis-armazenamento`. Conferido
+  num nginx da mesma imagem: GET assinado, recusas `404`/`405` e o `503` sem o RustFS gravam só o caminho, e nenhuma
+  linha de erro. O Traefik da VPS é do projeto icebeer, não deste compose: se o log de acesso dele estiver ligado, ele
+  grava a mesma URL (o pedido com a consulta); deixe-o desligado ou sem a consulta (`accesslog.fields.names`,
+  `RequestPath: drop`) antes de usar os downloads na VPS.
+- **O Traefik na frente também limpa**: ele normaliza o caminho antes de repassar (`..`, `%2e%2e` e `//` chegam ao
+  nginx já resolvidos), e as travas de caminho do nginx valem para quem chega direto nele pela rede `proxy`.
+- **O upload direto pelo navegador não passa** (a rota só aceita GET e HEAD): a API não usa o `urlUpload` hoje (os
+  envios vão pela API, `POST /api/arquivos`); se um dia usar, precisa de outra rota.
+- **Memória**: nada muda (o RustFS continua com 256 MB e o `genesis-web` com 128 MB; no ensaio, o nginx ficou em
+  ~5 MiB depois de servir 40 MiB); a soma continua 3136 MiB.
+- **Ensaio real** (23/12/2026, na sessão, depois do retrabalho): a imagem do ERP construída pelo
+  `apps/erp-web/Dockerfile`, o Traefik v3.7.10 e o RustFS 1.0.4 em redes de teste como as do compose (o Traefik e o
+  ERP numa `proxy`; o ERP e o RustFS numa `arquivos` `internal`; o RustFS também numa `interna`), os dois só leitura,
+  sem capacidades e com os limites de memória do compose, o objeto gravado pela API pelo endpoint interno e as URLs
+  assinadas pelo `ArmazenamentoObjetos` de verdade com o host público. Os pedidos que chegam ao RustFS contados no log
+  dele. Pelo Traefik: GET assinado `200` com o conteúdo, o `Content-Disposition`, os cabeçalhos de segurança, a CSP e
+  o `Cache-Control`, sem os cabeçalhos internos; HEAD assinado para HEAD `200`; HEAD com a URL do GET, `403` do RustFS
+  (o método entra na assinatura); `Range` `206`; um GET assinado com `Authorization`, `X-Forwarded-Host` e
+  `x-rustfs-include-deleted` inventados, `200` (descartados); 40 MiB baixados inteiros, sem arquivo temporário; um
+  HTML sem `Content-Disposition` com a CSP `sandbox`; assinatura com um caractere trocado, `403
+  SignatureDoesNotMatch` do RustFS. Recusados **sem chegar ao RustFS**: POST, PUT (com a URL de upload assinada),
+  DELETE e OPTIONS (`405`); sem assinatura, sem o `X-Amz-Signature`, com ele vazio, a raiz do bucket, a raiz com
+  `?list-type=2`, e o objeto com `list-type`, `versioning`, `acl`, `versionId`, `uploads`, `tagging`, `attributes`,
+  `%76ersioning` e `%2F` no caminho (`404`); `/genesis-arquivos` sem a barra (`404`). Direto no nginx, de um container
+  na `proxy` (sem o Traefik): `/../`, `/./`, `%2e%2e`, `//`, `%5c` e `/x/../genesis-arquivos/…` recusados (`404`, sem
+  chegar ao RustFS); o Host de outro domínio, `403` do RustFS. O container avulso só na `proxy` **não alcança** o
+  RustFS: o nome não resolve e os dois IPs dele (na `interna` e na `arquivos`) não respondem. O ERP igual: `/` e as
+  rotas do SPA com o `index.html` sem cache, `/assets/*` com o cache de 1 ano, `/saude-web` `200`. Com o RustFS
+  parado, o download `503` com `Retry-After` (logo depois e depois dos 10 s do DNS); o nginx recriado sem o RustFS
+  sobe saudável e serve o ERP; o RustFS de volta é achado sem reiniciar o nginx. Tudo apagado no fim. O download de
+  ponta a ponta pelo ERP é do teste local (BV-B6).
+
 ## Pendências
 
 - **Cópia do backup fora do Google** (outro provedor ou outra conta): hoje o dump fica no mesmo projeto do banco.
@@ -2204,8 +2316,9 @@ ficaram com o faturamento suspenso, para containers na VPS).
   houver, a página de download explica o aviso do SmartScreen.
 - SMTP real (e-mail da Hostinger): sem ele, os e-mails (ex.: “esqueci a senha”) falham na fila e o resto funciona.
 - `Content-Security-Policy` do ERP: fica para depois de conferida com o ERP de verdade no navegador (Mantine usa
-  estilos inline; a URL assinada do armazenamento é de outro domínio; a miniatura do `<UploadArquivo>` é uma imagem
-  `data:`, então `img-src 'self' data:`, README do ERP › decisão 77).
+  estilos inline; a URL assinada do armazenamento sai da mesma origem do ERP, `/genesis-arquivos/`, servida pelo
+  nginx do `genesis-web` com CSP própria, `default-src 'none'; sandbox`, e não pede exceção na do ERP; a miniatura do
+  `<UploadArquivo>` é uma imagem `data:`, então `img-src 'self' data:`, README do ERP › decisão 77).
 - Converter a instância de teste grátis do Cloud SQL em paga antes do fim do período de teste (~03/12/2026) e, nela,
   ligar backups automáticos e PITR (aí o dump do I1b vira a segunda cópia, fora do Cloud SQL).
 - Apagar os arquivos com `retencao_ate` vencida (exportações, 7 dias; relatório da importação, 30): hoje ninguém os

@@ -48,7 +48,7 @@ BV-B6 roda o teste local da stack inteira (em segundo plano, como root, com o Do
 | Arquivos e backups | Bucket do GCS por chave HMAC (`segredos/genesis-google.env`) | `genesis-armazenamento` (RustFS 1.0.4, o S3 do dev e do teste local), volume externo `genesis-objetos`, bucket `genesis-arquivos` |
 | Segredos | `genesis-google.env` (DATABASE_URL + ARMAZENAMENTO_* + CLOUDSQL_INSTANCIA), `gcp-conta-servico.json` | `genesis-servicos.env` (DATABASE_URL + ARMAZENAMENTO_*), `genesis-postgres.env` (senha do superusuário), `genesis-armazenamento.env` (chaves do RustFS). O `genesis-google.env` antigo fica como estava (registro e origem da cópia dos arquivos) |
 | Restaurar | Só do bucket | Também de uma pasta local (`--pasta`), lida só para leitura |
-| Downloads grandes do ERP (resultado de tarefa: exportações, relatórios em Excel) | URL assinada do GCS (pública) | URL assinada com o endpoint público `https://<ERP_DOMINIO>/genesis-arquivos/…`, uma rota do Traefik só GET/HEAD com assinatura |
+| Downloads grandes do ERP (resultado de tarefa: exportações, relatórios em Excel) | URL assinada do GCS (pública) | URL assinada com o endpoint público `https://<ERP_DOMINIO>/genesis-arquivos/…`, levada ao RustFS pelo nginx do ERP só no GET/HEAD de um objeto com assinatura (BV-B4) |
 | Memória (limites somados, com a tarefa) | 2560 MiB (D13: 1984 + 128 + 192 + 64 + 192) | 3136 MiB (1984 + 128 + **512** + **256** + 64 + 192): BV-Q4 |
 
 Fatos que o plano usa (com fonte):
@@ -103,11 +103,17 @@ fora da VPS (D163, Backblaze B2) continua no PR seguinte (BV-B5).
    `max_connections=100`, `shared_buffers=128MB`, `effective_cache_size=256MB`, `work_mem=4MB`,
    `maintenance_work_mem=64MB`, `password_encryption=scram-sha-256`; healthcheck `pg_isready`. Sem porta publicada.
 3. RustFS: `rustfs/rustfs:1.0.4`, `read_only`, `cap_drop: [ALL]`, tmpfs em `/logs` e `/tmp`, console desligado,
-   healthcheck `curl -fsS http://127.0.0.1:9000/health/live`, 256 MB; nas redes `interna` e `proxy` (a rota pública só
-   das URLs assinadas).
-4. Rota pública das URLs assinadas: `Host(ERP_DOMINIO) && PathPrefix(/genesis-arquivos/) && (Method(GET) ||
-   Method(HEAD)) && QueryRegexp(X-Amz-Signature, .+)`, prioridade 200, com os cabeçalhos de segurança da API. A API
-   assina com `ARMAZENAMENTO_ENDPOINT_PUBLICO=https://<ERP_DOMINIO>` e fala com o RustFS pelo endpoint interno.
+   healthcheck `curl -fsS http://127.0.0.1:9000/health/live`, 256 MB; nas redes `interna` e `arquivos` (esta só com o
+   `genesis-web`, `internal`), **fora da `proxy`** e sem labels do Traefik (retrabalho do BV-B4, padrão 4).
+4. Rota pública das URLs assinadas: `erp.<domínio>/genesis-arquivos/…`, que o Traefik já manda ao `genesis-web` (o
+   router do ERP); o nginx dele (`apps/erp-web/nginx/arquivos.conf`) leva ao RustFS, pela rede `arquivos`, só o GET e
+   o HEAD de **um objeto** (nunca a raiz do bucket), com `X-Amz-Signature` não vazia e só os parâmetros de uma URL de
+   download (nada de `list-type`, `versioning`, `versionId`, `acl`, `uploads`...), sem os cabeçalhos do cliente salvo
+   o `Host`, o `Range` e as condicionais; o resto, 405 ou 404 sem chegar ao RustFS. Cabeçalhos de segurança do ERP,
+   CSP `default-src 'none'; sandbox` e `Cache-Control: private, no-store`. A API assina com
+   `ARMAZENAMENTO_ENDPOINT_PUBLICO=https://<ERP_DOMINIO>` e fala com o RustFS pelo endpoint interno. (A primeira
+   versão do BV-B4 punha o RustFS na rede `proxy` com uma regra do Traefik; a revisão a trocou por esta: na `proxy`,
+   dividida com os outros projetos da VPS, a API S3 inteira ficava ao alcance de qualquer container dela.)
 5. A rede `interna` continua sem `internal: true` (a API sai para CEP e SMTP; a cópia fora da VPS do PR seguinte).
 6. Uma implantação recusa (sai com 1, nada muda) quando: falta o `genesis-servicos.env` (migração pendente); o
    `genesis_control` não existe no `genesis-postgres` (banco vazio), salvo `GENESIS_BANCO_NOVO=1` (instalação nova de
@@ -193,7 +199,7 @@ descreve o `--pasta`.
 duas vezes, o passo 1/4 do `implantar` com PostgreSQL 18.7 e RustFS 1.0.4 — volumes externos com o dono 70 e 10001 no
 primeiro uso, a role `genesis` com a senha difícil, o bucket, o banco vazio recusado e o `GENESIS_BANCO_NOVO=1`;
 decisões no README de `infra/producao` › Decisões técnicas (banco na VPS) › BV-B2). O genesis-armazenamento fica só
-na rede interna (a rota pública e os labels do Traefik são do BV-B4); o fluxo da implantação ficou no
+na rede interna (a rota pública é do BV-B4); o fluxo da implantação ficou no
 `implantar_com_trava`, que o `migrar-banco` (BV-B3) chama com a trava na mão; o `testar-local.sh` e o
 `docker-compose.teste.yml` ficam para o BV-B6. Na revisão: a recusa da versão do tempo do Cloud SQL também no
 `implantar-sem-actions.sh` (o pedido por tag de um commit antigo roda o `instalar.sh` e o `implantar.sh` dele, sem a
@@ -321,7 +327,26 @@ verdade, com PostgreSQL e RustFS, é o do BV-B6.
 
 **Pronto quando** os testes, o `shellcheck` e a seção nova do README ("Migração do Cloud SQL para a VPS") estão prontos.
 
-### BV-B4 — API: o endpoint público das URLs assinadas e a rota do Traefik
+### BV-B4 — API: o endpoint público das URLs assinadas e a rota pelo nginx do ERP
+
+**Estado:** feito e verificado em 23/12/2026, com o retrabalho da revisão, aguardando o commit. A rota pública
+passou do Traefik para o nginx do ERP (padrão 4): a primeira versão punha o `genesis-armazenamento` na rede `proxy`
+com uma regra do Traefik, e a revisão confirmou que ali a API S3 inteira do RustFS ficava ao alcance de qualquer
+container dessa rede (os outros projetos da VPS), protegida só pelas chaves. Agora o RustFS fica fora da `proxy` e
+sem labels, numa rede `arquivos` (`internal`) só com o `genesis-web`, e o nginx dele leva ao RustFS só o GET/HEAD
+assinado de um objeto (`apps/erp-web/nginx/arquivos.conf`). Testes unitários da API, typecheck, lint, `format:check`,
+os testes e o build do ERP e o `compose config` de produção verdes, soma 3136 MiB; ensaio real na sessão com a imagem
+do ERP construída, Traefik v3.7.10 e RustFS 1.0.4 nas redes como no compose (URL assinada pelo `ArmazenamentoObjetos`
+de verdade): GET assinado 200 com o conteúdo e o `Content-Disposition`, HEAD assinado 200, Range 206, 40 MiB sem
+arquivo temporário; POST, PUT, DELETE, OPTIONS, sem assinatura, assinatura vazia, raiz do bucket, `list-type`,
+`versioning`, `acl`, `versionId`, `uploads`, `tagging`, caminho com `..`, `//` ou codificado recusados sem chegar ao
+RustFS; assinatura errada 403 do RustFS; um container só na `proxy` não alcança o RustFS; o ERP igual; o nginx sobe
+e responde `/saude-web` com o RustFS fora (o download, 503). Decisões no README da API (253) e no de
+`infra/producao` › Decisões técnicas (banco na VPS) › BV-B4. Além do pedido: a variável aceita só a origem e exige o
+estilo caminho; um teste da API lê os mapas do nginx (`genesis.conf`) e confere que as URLs assinadas passam por
+eles e que as recusas do ensaio continuam recusadas (um parâmetro novo do SDK ou um nome tirado do mapa quebram o
+teste antes dos downloads na VPS); os logs do nginx nessa rota não guardam a consulta (a assinatura: o link vale até
+7 dias), o de acesso só com o caminho e o de erro em `crit`.
 
 **Objetivo.** O download do resultado de uma tarefa (exportações, relatórios em Excel, relatório de erros da
 importação) continua funcionando com o armazenamento dentro da VPS.
@@ -329,11 +354,11 @@ importação) continua funcionando com o armazenamento dentro da VPS.
 **Arquivos.** `apps/api/src/config/configuracao.ts` (variável opcional `ARMAZENAMENTO_ENDPOINT_PUBLICO`, URL),
 `apps/api/src/infra/armazenamento.ts` (um segundo `S3Client` só para assinar, com o endpoint público, quando a variável
 existe; o upload direto, se usado, também), teste unitário da assinatura (o host da URL é o público e o caminho é
-`/<bucket>/<chave>`), README da API (decisão 253), e no compose os labels do Traefik do `genesis-armazenamento`
-(padrão 4).
+`/<bucket>/<chave>`), README da API (decisão 253), e a rota pública (padrão 4; no retrabalho, o nginx do ERP e a rede
+`arquivos` no compose, em vez dos labels do Traefik no `genesis-armazenamento`).
 
 **Pronto quando** os testes da API (unitários) e o typecheck estão verdes; o BV-B6 confere o download de ponta a ponta
-pelo Traefik de teste.
+pelo Traefik de teste e o nginx do ERP.
 
 ### BV-B5 — (reservado: cópia fora da VPS, PR seguinte, depois da BV-Q2)
 
@@ -350,7 +375,7 @@ dados do banco e do RustFS em tmpfs, para o teste não depender de volumes exter
 1. `instalar.sh` duas vezes (os segredos novos gerados uma vez, permissões, volumes); `compose config` sem override.
 2. Banco vazio: `implantar` recusa sem `GENESIS_BANCO_NOVO=1`; com ele, implanta; CLIs, Traefik, login, backup,
    retenção e detalhada como hoje (com os números novos de memória).
-3. Download por URL assinada pela rota pública do Traefik de teste (GET 200; POST, PUT e GET sem assinatura recusados).
+3. Download por URL assinada pelo Traefik de teste e o nginx do ERP (GET 200; POST, PUT e GET sem assinatura recusados).
 4. **Ensaio da migração:** com dados (2 empresas), a linha `padrao` de `servidores_banco` com o host
    `genesis-cloudsql-proxy` (como no Cloud SQL), `backup agora`, os arquivos do dia copiados do bucket para uma pasta
    do host (como o resgate), um segundo bucket no RustFS fazendo o papel do Google (com uma "foto"), um
@@ -385,7 +410,7 @@ comandos que o dono roda, na ordem, com o que ele deve ver em cada passo.
 | Memória da VPS (8 GB, pico de 6,8 GB na última semana) | Limites por container (BV-Q4), swap recomendado, o PostgreSQL pequeno (o banco tem poucos MB) |
 | Um `down -v` ou um `voltar` antigo leva o banco | Volumes externos e a recusa do `voltar` para a versão do Cloud SQL |
 | Tudo numa VPS só | O PR seguinte (cópia fora, BV-Q2); até lá, o roteiro manda baixar uma cópia de vez em quando |
-| A rota pública do RustFS | Só GET/HEAD, só o caminho do bucket, só com assinatura; o RustFS recusa sem chave; sem console |
+| A rota pública do RustFS | Pelo nginx do ERP: só GET/HEAD, só um objeto do bucket, só com assinatura e os parâmetros de download; o RustFS fora da rede `proxy` (numa rede só com o ERP) e recusa sem chave; sem console |
 
 ## Decisões e documentos que este plano atualiza
 

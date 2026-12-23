@@ -157,6 +157,27 @@ const esquema = z
     ARMAZENAMENTO_CHAVE_SECRETA: z.string().optional(),
     ARMAZENAMENTO_CAMINHO: booleano.default(true),
     /**
+     * Endereço público do armazenamento, só para **assinar** as URLs que o navegador abre (decisão 253; banco-na-vps
+     * BV-B4): na VPS a API fala com o RustFS pela rede interna (`ARMAZENAMENTO_ENDPOINT=http://genesis-armazenamento:9000`)
+     * e assina com `https://<ERP_DOMINIO>`, que o nginx do ERP leva ao RustFS só no GET/HEAD de um objeto de
+     * `/genesis-arquivos/…` com assinatura. Só a origem (http/https, sem caminho, consulta nem fragmento): o caminho `/<bucket>/<chave>` é do
+     * estilo caminho. Ausente = assina com o `ARMAZENAMENTO_ENDPOINT`, como antes.
+     */
+    ARMAZENAMENTO_ENDPOINT_PUBLICO: z
+      .url({ protocol: /^https?$/ })
+      .refine(
+        (v) => {
+          // A regra roda mesmo quando o `z.url` já recusou: sem o `canParse`, o `new URL` estouraria sem o nome da variável.
+          const u = URL.canParse(v) ? new URL(v) : null;
+          return !u || (u.pathname === '/' && !u.search && !u.hash && !u.username && !u.password);
+        },
+        {
+          message:
+            'só a origem (ex.: https://erp.exemplo.com.br), sem caminho, consulta, fragmento nem usuário',
+        },
+      )
+      .optional(),
+    /**
      * Inatividade máxima (ms) da conexão de um pedido ao armazenamento: passou sem nenhum byte indo ou vindo, o pedido
      * falha (e o SDK repete). Sem isso uma parte do envio pendurada na rede esperaria para sempre (decisão 177).
      */
@@ -189,6 +210,14 @@ const esquema = z
         code: 'custom',
         path: ['VERIFICACAO_RAZAO_CRON'],
         message: `cron inválido (5 campos em UTC, ex.: "41 6 * * *"): ${erroVerificacao}`,
+      });
+    }
+    if (v.ARMAZENAMENTO_ENDPOINT_PUBLICO && !v.ARMAZENAMENTO_CAMINHO) {
+      // No estilo virtual o bucket iria no nome do host (`<bucket>.<domínio>`), fora da rota do nginx do ERP.
+      ctx.addIssue({
+        code: 'custom',
+        path: ['ARMAZENAMENTO_ENDPOINT_PUBLICO'],
+        message: 'exige ARMAZENAMENTO_CAMINHO=true (o bucket no caminho da URL, como a rota pública espera)',
       });
     }
     if (v.JWT_SEGREDO && v.JWT_SEGREDO_PLATAFORMA && v.JWT_SEGREDO === v.JWT_SEGREDO_PLATAFORMA) {
@@ -283,6 +312,11 @@ export interface Configuracao {
     chaveAcesso: string | null;
     chaveSecreta: string | null;
     estiloCaminho: boolean;
+    /**
+     * Origem usada só para assinar as URLs de download e de envio (`ARMAZENAMENTO_ENDPOINT_PUBLICO`, decisão 253);
+     * `null` = assina com o `endpoint`.
+     */
+    endpointPublico: string | null;
     /** Inatividade máxima da conexão de um pedido (`ARMAZENAMENTO_INATIVIDADE_MS`). */
     inatividadeMs: number;
   };
@@ -379,6 +413,8 @@ export function carregarConfiguracao(env: Record<string, string | undefined> = p
       chaveAcesso: v.ARMAZENAMENTO_CHAVE_ACESSO ?? (ehLocal(v.AMBIENTE) ? 'genesis' : null),
       chaveSecreta: v.ARMAZENAMENTO_CHAVE_SECRETA ?? (ehLocal(v.AMBIENTE) ? 'genesis_dev_minio' : null),
       estiloCaminho: v.ARMAZENAMENTO_CAMINHO,
+      // Sem a barra do fim: o SDK monta `<origem>/<bucket>/<chave>`.
+      endpointPublico: v.ARMAZENAMENTO_ENDPOINT_PUBLICO?.replace(/\/+$/, '') ?? null,
       inatividadeMs: v.ARMAZENAMENTO_INATIVIDADE_MS,
     },
     fila: { trabalhador: v.FILA_TRABALHADOR, verificacaoRazaoCron: v.VERIFICACAO_RAZAO_CRON || null },

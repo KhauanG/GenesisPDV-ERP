@@ -2,8 +2,10 @@
 # Projeto Compose próprio (`genesis`), separado do `icebeer`: nunca publica porta no host. O Traefik que já roda na VPS
 # (dono das portas 80/443) acha os containers pela rede externa `proxy` e pelos labels abaixo (mesmo padrão do n8n).
 # O banco e os arquivos ficam na própria VPS (banco-na-vps, D161): o PostgreSQL 18 (genesis-postgres) e o S3 do
-# RustFS (genesis-armazenamento), só nesta rede interna, com os dados em volumes externos (instalar.sh). Até o
-# BV-B2 eram o Cloud SQL, pelo Cloud SQL Auth Proxy, e o bucket do Google.
+# RustFS (genesis-armazenamento), na rede interna, com os dados em volumes externos (instalar.sh). Nenhum dos dois
+# fica na rede proxy: do RustFS, só o GET/HEAD com URL assinada de um objeto do bucket chega de fora, pelo nginx do
+# ERP (erp.<domínio>/genesis-arquivos/…, BV-B4), numa rede só dos dois (arquivos). Até o BV-B2 eram o Cloud SQL, pelo
+# Cloud SQL Auth Proxy, e o bucket do Google.
 #
 # Uso (o implantar.sh faz isso; à mão, sempre de /opt/genesis):
 #   docker compose up -d --wait                  # banco, arquivos, API, ERP e backup
@@ -97,8 +99,12 @@ services:
   # genesis-arquivos (o implantar.sh o cria com `genesis-backup garantir-bucket`, com versionamento). Dados no volume
   # EXTERNO genesis-objetos (instalar.sh); no primeiro uso o Docker copia para ele o dono da pasta /data da imagem
   # (o usuário rustfs, 10001). Chaves em genesis-armazenamento.env (RUSTFS_ACCESS_KEY e RUSTFS_SECRET_KEY, as mesmas
-  # das ARMAZENAMENTO_* de genesis-servicos.env). Console desligado. Só na rede interna por enquanto (a rota pública
-  # das URLs assinadas pelo Traefik é do BV-B4).
+  # das ARMAZENAMENTO_* de genesis-servicos.env). Console desligado. A API, a tarefa e o backup falam com ele pela
+  # rede interna. O navegador só chega nele pela rota pública das URLs assinadas (BV-B4, decisão 253 da API: o
+  # download do resultado de uma tarefa, como exportações e relatórios em Excel), servida pelo nginx do genesis-web
+  # (apps/erp-web/nginx/arquivos.conf: só GET e HEAD, só um objeto do bucket, só com a assinatura na consulta) pela
+  # rede arquivos, só dos dois. Fora da rede proxy (dividida com os outros projetos da VPS) e sem labels do Traefik:
+  # nenhum outro container fala com a API S3 dele (README › Decisões técnicas (banco na VPS) › BV-B4).
   genesis-armazenamento:
     image: rustfs/rustfs:1.0.4
     container_name: genesis-armazenamento
@@ -110,7 +116,7 @@ services:
       RUSTFS_CONSOLE_ENABLE: 'false'
     volumes:
       - genesis-objetos:/data
-    networks: [interna]
+    networks: [interna, arquivos]
     healthcheck:
       test: ['CMD', 'curl', '-fsS', '-o', '/dev/null', 'http://127.0.0.1:9000/health/live']
       interval: 10s
@@ -190,7 +196,9 @@ services:
     volumes:
       - ./download/pdv:/srv/download/pdv:ro
       - ./download/implantacao:/srv/download/implantacao:ro
-    networks: [proxy]
+    # proxy: o Traefik. arquivos: o RustFS, para a rota das URLs assinadas (BV-B4; o nginx o procura na hora do pedido
+    # e sobe sem ele). Fora da interna: o ERP não alcança o banco.
+    networks: [proxy, arquivos]
     mem_limit: 128m
     memswap_limit: 128m
     read_only: true
@@ -303,6 +311,12 @@ networks:
   # fora da VPS do PR seguinte, D163, sai por ela).
   interna:
     name: genesis-interna
+  # Só o ERP (genesis-web) e os arquivos (genesis-armazenamento), para a rota das URLs assinadas (BV-B4): o nginx leva
+  # ao RustFS só o GET/HEAD assinado de um objeto, e o RustFS fica fora da rede proxy, que os outros projetos da VPS
+  # dividem. `internal`: sem saída para a internet (o ERP sai só pela proxy, para responder ao Traefik).
+  arquivos:
+    name: genesis-web-arquivos
+    internal: true
   proxy:
     external: true
     name: ${REDE_PROXY:-proxy}

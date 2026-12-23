@@ -261,7 +261,8 @@ else
     echo "ARMAZENAMENTO_CHAVE_ACESSO=$chave_acesso"
     echo "ARMAZENAMENTO_CHAVE_SECRETA=$chave_secreta"
     echo "ARMAZENAMENTO_CAMINHO=true"
-    echo "# URL pública das URLs assinadas (downloads do ERP), pela rota do Traefik em https://<ERP_DOMINIO>/$BUCKET_ARQUIVOS/."
+    echo "# Origem pública só para assinar as URLs de download do ERP: o nginx do ERP (genesis-web) leva"
+    echo "# https://<ERP_DOMINIO>/$BUCKET_ARQUIVOS/... ao RustFS, só o GET/HEAD assinado (apps/erp-web/nginx/arquivos.conf)."
     echo "ARMAZENAMENTO_ENDPOINT_PUBLICO=https://$dominio"
   } | gravar_segredo "$SERVICOS_ENV"
   unset chave_acesso chave_secreta
