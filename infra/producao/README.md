@@ -52,7 +52,7 @@ e se anuncia ao Traefik por labels.
 | `implantar-sem-actions.sh` | Implantação pela própria VPS, sem o GitHub Actions (D70): baixa o commit da `main`, monta as imagens na VPS e roda o `instalar.sh` e o `implantar.sh` ([Implantar sem o GitHub Actions](#implantar-sem-o-github-actions-d70)) |
 | `vigia/` | Vigia da implantação (D70, OP-B4 e OP-B7): `vigia-implantacao.sh` (uma rodada: a tag de pedido do dono, a ponta nova da `main` fora da janela ou o release novo do PDV → `implantar-sem-actions.sh`), `genesis-vigia.service` + `genesis-vigia.timer` (a cada 2 minutos) e `instalar-vigia.sh` (instalar, `--estado`, `--desligar` e o `--autoatualizar` que o vigia roda depois de cada `ok`, OP-B9; uma cópia dele fica em `/opt/genesis/vigia`) ([Vigia da implantação](#vigia-da-implantação-d70-op-b4-e-op-b7)) |
 | `backup/` | Imagem do `genesis-backup` (`Dockerfile`), o script `genesis-backup.sh` (agendar, agora, estado, listar, restaurar) e os testes de unidade dele (`testar-genesis-backup.sh`, sem Docker; rodam no CI) |
-| `teste/` | Teste local da stack (override com PostgreSQL 18, Traefik e S3 locais, `testar-local.sh`; com `--sem-actions`, também o ensaio do `implantar-sem-actions.sh`) e os testes de unidade dos logs guardados pelo `implantar.sh` (`testar-implantar-logs.sh`), do `genesis-servicos.env` do `instalar.sh` (`testar-instalar.sh`), do `implantar.sh migrar-banco` (`testar-migrar-banco.sh`), do `implantar-sem-actions.sh` (`testar-implantar-sem-actions.sh`) e do vigia da implantação (`testar-vigia-implantacao.sh`), sem Docker; rodam no CI e no `scripts/verificar-local.sh` |
+| `teste/` | Teste local da stack (`testar-local.sh`: a instalação nova com o compose de produção e um Traefik local, `docker-compose.teste.yml`, e o ensaio da migração do Cloud SQL com a versão daquele tempo, `docker-compose.teste-cloudsql.yml`; com `--sem-actions`, também o ensaio do `implantar-sem-actions.sh`) e os testes de unidade dos logs guardados pelo `implantar.sh` (`testar-implantar-logs.sh`), do `genesis-servicos.env` do `instalar.sh` (`testar-instalar.sh`), do `implantar.sh migrar-banco` (`testar-migrar-banco.sh`), do `implantar-sem-actions.sh` (`testar-implantar-sem-actions.sh`) e do vigia da implantação (`testar-vigia-implantacao.sh`), sem Docker; rodam no CI e no `scripts/verificar-local.sh` |
 
 Na VPS fica assim (o workflow cria tudo, menos os segredos do Google):
 
@@ -1386,52 +1386,104 @@ venda e nenhum segredo aparecem na resposta (teste de integração `apps/api/tes
 
 ## Teste local da stack
 
-`infra/producao/teste/testar-local.sh` sobe o `docker-compose.yml` de produção **sem mudança**, com o override
-`teste/docker-compose.teste.yml`:
+`infra/producao/teste/testar-local.sh` simula duas VPS, uma depois da outra, cada uma numa pasta temporária, e passa
+pelos mesmos scripts da VPS (`instalar.sh` e `implantar.sh`). Desde o banco-na-vps BV-B6, a topologia é a nova: o
+banco no `genesis-postgres` e os arquivos no `genesis-armazenamento`, sem o `genesis-cloudsql-proxy`.
 
-- `genesis-cloudsql-proxy` vira um **PostgreSQL 18** com o mesmo nome na rede interna e o usuário `genesis` com os
-  privilégios do Cloud SQL (`CREATEDB` e `CREATEROLE`, **sem SUPERUSER**); o `genesis_control` não existe antes
-  (a migração cria, como em produção); os dados ficam num tmpfs, que conta na memória do container (1536 MiB);
-- um **Traefik v3** local (imagem com a versão fixada no override) na porta `127.0.0.1:18443`, lendo os mesmos labels;
-- um **S3 local** (RustFS, o mesmo do desenvolvimento) no lugar do bucket do GCS, com a mesma assinatura (I1b).
+**1. Instalação nova.** O `docker-compose.yml` de produção **sem mudança** (os limites de memória e os volumes
+externos `genesis-postgres-dados` e `genesis-objetos` de produção, criados pelo `instalar.sh`), mais o override
+`teste/docker-compose.teste.yml`, que só acrescenta um **Traefik v3** local (versão fixada) na porta
+`127.0.0.1:18443`, lendo os mesmos labels. Confere:
 
-E passa pelos scripts da VPS numa pasta temporária: `instalar.sh` duas vezes (a segunda não troca nenhum segredo;
-permissões 700/600/640), `docker compose config`, `implantar.sh implantar` (migrações no container de tarefa,
-`up --wait`), `admin-criar` e `empresa-criar` no container de tarefa, `migrar-empresas` de novo, e confere pelo
-Traefik com os domínios de produção: `/saude` nos domínios da API e do ERP, o ERP (rotas do SPA caem no
-`index.html`, HSTS), a página de download (CSP, `/pdv/atual.json` 404 sem instalador; `implantar.sh pdv publicar`
-com instaladores de mentira: download inteiro com `attachment`, `.sha256`, recusa de sha256 errado sem tocar na página
-nem deixar temporário, e a retenção da atual e da anterior), `/sync/*` só no domínio da API, o login no ERP pela origem do ERP com o cookie
-`Secure` + `SameSite=Strict`, os limites de memória (a soma do compose de produção com a tarefa ≤ 2560 MiB; a tarefa
-sem o healthcheck da imagem e o pico de cada comando dela no limite de 192 MiB — `migrar-controle`, três
-`empresa-criar` até 4 empresas, o lote das migrações, `migrar-empresas`, `referencias` e `particoes`; OP-B5), os
-usuários sem root, uma segunda versão seguida de `voltar` e o bloco
-do Cloud Shell colado de novo (o `estado` avisa da chave `root:root 600`; o `instalar.sh` devolve `root:65532 640`).
-Do I1b: o `genesis-backup` healthy e sem root; `backup agora`/`listar`/`estado` com os dois bancos no bucket e o pico
-de memória dentro dos 64 MiB; o `token-monitor` (recusa sem terminal, grava só o hash, a troca invalida o anterior) e
-o `/api/saude/detalhada` (401 sem token, 200 nos dois domínios com o último backup e a memória de 1984 MiB do
-container); o **ensaio de desastre** (API parada, backup, o PostgreSQL trocado por um vazio, `restaurar todos`,
-contagens de linhas de todas as tabelas e a colação iguais às de antes, `--como` ao lado, recusa por cima,
-`migrar-empresas` e o login no ERP); e o pico do Cloud SQL Auth Proxy de verdade com 192 MiB (sem o Google: só a
-subida e conexões recusadas). No fim remove containers, redes, volumes, imagens de teste e a pasta.
+- o `instalar.sh` três vezes: a primeira cria o `.env` e adia o `genesis-servicos.env` (os domínios a conferir), a
+  segunda o gera, a terceira não troca nenhum segredo; pastas e segredos 700/600 do root, os volumes com o label do
+  `instalar.sh`, o `DATABASE_URL` no `genesis-postgres` e o endpoint público no domínio do ERP; o `docker compose
+  config` de produção sem override;
+- a trava do banco vazio: sem `GENESIS_BANCO_NOVO=1` o `implantar` recusa ("banco vazio") sem registrar versão, criar
+  banco ou subir a API; com ele, implanta (migrações no container de tarefa, `up --wait`); os donos dos dados nos
+  volumes (70 e 10001, copiados da imagem no primeiro uso) e a role `genesis` sem SUPERUSER;
+- `admin-criar`, `empresa-criar` e `migrar-empresas` no container de tarefa, com `servidores_banco` no
+  `genesis-postgres`;
+- pelo Traefik com os domínios de produção: `/saude` nos domínios da API e do ERP, o ERP (rotas do SPA caem no
+  `index.html`, HSTS), a página de download (CSP, `/pdv/atual.json` 404 sem instalador; `implantar.sh pdv publicar`
+  com instaladores de mentira: download inteiro com `attachment`, `.sha256`, recusa de sha256 errado sem tocar na
+  página nem deixar temporário, a retenção da atual e da anterior, `pdv retirar`), o `estado.json` do vigia,
+  `/sync/*` só no domínio da API, o login no ERP pela origem do ERP com o cookie `Secure` + `SameSite=Strict`;
+- o **download pela URL assinada** (BV-B4): uma importação de clientes pelo ERP (a planilha e o relatório gravados
+  pela API no RustFS), o link da tarefa saindo por `https://<ERP_DOMINIO>/genesis-arquivos/...` e baixado pelo
+  Traefik → nginx do ERP → RustFS, com o sha256 que a API gravou, `attachment`, a CSP `sandbox`, `no-store` e sem os
+  cabeçalhos internos do RustFS; POST, PUT e DELETE recusados (405), e o GET sem a consulta, com a assinatura vazia e
+  a lista do bucket recusados (404). O link nunca é impresso (só o caminho);
+- o backup (I1b) no bucket `genesis-arquivos` do RustFS da VPS: `agora`, `listar` e `estado`, o pico dentro dos
+  64 MiB, o versionamento ligado pelo `garantir-bucket`, a retenção no bucket versionado (os dias vencidos saem com
+  todas as versões) e a chave errada (bucket indisponível, HTTP 403);
+- o `token-monitor` (recusas, só o hash no `genesis-app.env`, a troca invalida o anterior) e o
+  `/api/saude/detalhada` (401 sem token, 200 nos dois domínios com o banco, o último backup e a memória de 1984 MiB);
+- o **ensaio de desastre**: API parada, backup, os bancos apagados, `restaurar todos` do bucket, contagens de linhas
+  de todas as tabelas e a colação iguais às de antes, a recusa por cima, `--como` ao lado, `migrar-empresas` e o
+  login no ERP;
+- a memória (BV-Q4 → D165): no ar, API 1984 + ERP 128 + banco 512 + arquivos 256 + backup 64 = 2944 MiB; a soma do
+  compose de produção com a tarefa = **3136 MiB**; a tarefa sem o healthcheck da imagem e o pico de cada comando
+  dela no limite de 192 MiB com 4 empresas (OP-B5); e o pico do `genesis-postgres` e do `genesis-armazenamento`
+  (o `memory.peak` do cgroup v2 ou o `memory.max_usage_in_bytes` do v1, com o cache, só informativo) dentro dos 512
+  e 256 MiB, sem OOM nem reinício (a falha é o OOM);
+- os usuários sem root, uma segunda versão seguida de `voltar` (os logs da API guardados antes de cada troca) e o
+  `implantar.sh estado` com os volumes e o backup.
 
-Roda **como root** (`sudo`), como na VPS: o `instalar.sh` exige root e põe a chave da conta de serviço no grupo
-65532 (`chown`). Estar no grupo `docker` não basta; o script recusa logo no começo, antes do build.
+**2. Ensaio da migração do Cloud SQL** (BV-B3, de ponta a ponta com a API de verdade). A VPS do tempo do Cloud SQL é
+a release de um commit daquele tempo, tirada do git (`TESTE_COMMIT_CLOUDSQL`; padrão: o merge do PR-21, a versão em
+produção quando o Cloud SQL foi suspenso): o `docker-compose.yml` com o `genesis-cloudsql-proxy`, o `instalar.sh`, o
+`implantar.sh` e a imagem do `genesis-backup` de então (a API e o ERP são os da versão nova: o esquema do banco não
+muda neste plano). O override `teste/docker-compose.teste-cloudsql.yml` põe um **PostgreSQL 18** no lugar do proxy (o
+"Cloud SQL de mentira", com o usuário `genesis` sem SUPERUSER, como o `cloudsqlsuperuser`, e os dados num tmpfs), um
+**RustFS no papel do bucket do Google** (`genesis-google-teste`) e o mesmo Traefik. O `genesis-google.env` é o do
+Cloud Shell, com valores de teste (a senha do `genesis` com `+`, `%2B` e `\`, como uma senha em base64). Confere:
+
+- a versão do Cloud SQL no ar, com dados criados pela própria API: duas empresas e uma importação de clientes na
+  primeira (a planilha e o relatório no "Google"); a linha `padrao` de `servidores_banco` com o host
+  `genesis-cloudsql-proxy`, e um segundo servidor ativo cadastrado à mão (para a parada no passo 5);
+- o backup do dia pelo `genesis-backup` antigo (3 bancos), com a API parada; a pasta do dia baixada do "Google" para
+  uma pasta de resgate (root, pastas 700 e arquivos 600, como o `/root/genesis-resgate/<dia>` do README); o "Cloud
+  SQL" fora do ar (a suspensão);
+- a release nova chega: o `instalar.sh` cria os volumes e os segredos do banco e dos arquivos, avisa a migração
+  pendente, não gera o `genesis-servicos.env` e não muda o `genesis-google.env`; o `implantar` recusa ("migração do
+  banco pendente"), também com `GENESIS_BANCO_NOVO=1`, sem mudar a versão, a API nem subir o `genesis-postgres`;
+- o `implantar.sh migrar-banco <pasta-mãe do resgate>` (1ª execução): escolhe o dia, gera o `genesis-servicos.env`
+  marcado (a senha de antes, o host novo, 600), restaura os 3 bancos no `genesis-postgres` com as contagens de linhas
+  e a colação iguais às do "Cloud SQL" e para no passo 5 (o segundo servidor); o `implantar` recusa ("pela metade");
+- a retomada (2ª execução, depois de corrigir o servidor como o README manda): os bancos pulados, os arquivos
+  copiados do "Google", a implantação, o registro (`versoes/migracao-banco`, a marca trocada), o preparo apagado, o
+  resgate intacto e os órfãos (`genesis-cloudsql-proxy` e o "Google") fora;
+- depois: `servidores_banco` só no `genesis-postgres`, o login nas duas empresas (a empresa certa; a senha trocada no
+  tempo do Cloud SQL vale), a lista de clientes importados antes da migração, o relatório daquela importação, copiado
+  do "Google", baixado pela URL assinada (Traefik → nginx → RustFS) com o sha256 da API, o backup novo no RustFS da
+  VPS, o `token-monitor` e a detalhada, o `voltar` para a versão do Cloud SQL recusado ("ainda usa o Cloud SQL") e o
+  `migrar-banco` de novo recusado ("já foi concluída"); os picos do banco e dos arquivos dentro dos limites.
+
+A sincronização com o PDV não entra no ensaio (o teste local não simula um caixa; ela é coberta pelo e2e do PDV e
+pelo roteiro do primeiro caixa). No fim remove containers, redes, volumes (os de produção só se o teste os criou),
+imagens de teste e a pasta.
+
+Os nomes dos containers, das redes e dos volumes são os de produção: o script **recusa rodar** numa máquina com os
+volumes `genesis-postgres-dados` ou `genesis-objetos`, ou com os containers `genesis-*`, e diz como apagar as sobras
+de uma execução interrompida. Roda **como root** (`sudo`), como na VPS: o `instalar.sh` exige root. Estar no grupo
+`docker` não basta; o script recusa logo no começo, antes do build.
 
 ```bash
 sudo infra/producao/teste/testar-local.sh                 # builda as imagens genesis-*:teste-local
 sudo infra/producao/teste/testar-local.sh --manter        # deixa a stack no ar para olhar
 sudo infra/producao/teste/testar-local.sh --sem-actions   # e o ensaio do implantar-sem-actions.sh (D70)
+sudo infra/producao/teste/testar-local.sh --so-nova       # só a instalação nova (ou --so-migracao: só o ensaio)
 ```
 
-Com `--sem-actions`, depois da volta atrás, o `implantar-sem-actions.sh` implanta o commit atual (`HEAD`, numa `main`
-local no lugar do repositório público; o que não foi commitado não entra): `--simular` primeiro (nada muda), depois
-o build das 3 imagens pelo script, a troca pelo `implantar.sh` (as migrações de verdade), as URLs públicas pelo Traefik
-local (os domínios de produção levados a `127.0.0.1`), a API no ar com a versão do commit
+Com `--sem-actions`, na instalação nova, depois da volta atrás, o `implantar-sem-actions.sh` implanta o commit atual
+(`HEAD`, numa `main` local no lugar do repositório público; o que não foi commitado não entra): `--simular` primeiro
+(nada muda), depois o build das 3 imagens pelo script, a troca pelo `implantar.sh` (as migrações de verdade), as URLs
+públicas pelo Traefik local (os domínios de produção levados a `127.0.0.1`), a API no ar com a versão do commit
 (`/api/saude/detalhada`) e o `voltar` para a `teste-local`. As opções de build (`TESTE_BUILD_OPCOES` e as imagens
-base) valem também para ele.
+base) valem também para ele e para a imagem do backup do tempo do Cloud SQL.
 
-Precisa de `docker`, `openssl`, `curl` e `jq` na máquina. Atrás de um proxy corporativo com CA própria, passe imagens
+Precisa de `docker`, `openssl`, `curl`, `jq` e `git` (o ensaio da migração tira a versão do Cloud SQL do histórico) na máquina. Atrás de um proxy corporativo com CA própria, passe imagens
 base que confiem nela e, se o build só sai pelo proxy, as opções do `docker build`:
 
 ```bash
@@ -2306,6 +2358,61 @@ ficaram com o faturamento suspenso, para containers na VPS).
   parado, o download `503` com `Retry-After` (logo depois e depois dos 10 s do DNS); o nginx recriado sem o RustFS
   sobe saudável e serve o ERP; o RustFS de volta é achado sem reiniciar o nginx. Tudo apagado no fim. O download de
   ponta a ponta pelo ERP é do teste local (BV-B6).
+
+### BV-B6 — o teste local da stack com a topologia nova e o ensaio da migração (23/12/2026)
+
+- **Duas VPS simuladas no mesmo script**, uma depois da outra, cada uma na sua pasta: a instalação nova (o compose de
+  produção sem mudança e o Traefik de teste) e o ensaio da migração (a versão do tempo do Cloud SQL e depois a nova).
+  `--so-nova` e `--so-migracao` rodam só uma. Entre as duas, tudo da primeira sai (containers, volumes, redes), e as
+  duas usam os nomes de produção.
+- **Os volumes externos de produção, não tmpfs** (o plano previa tmpfs no override): um tmpfs conta na memória do
+  container, e o banco e os arquivos teriam de passar dos 512 e 256 MiB de produção no teste (era assim com o "Cloud
+  SQL de mentira", com 1536 MiB), o que tiraria o sentido da conferência dos picos; e os volumes de verdade testam o
+  `instalar.sh` criando-os (com o label) e a cópia dos donos da imagem no primeiro uso (70 e 10001). Em troca, o
+  script **recusa rodar** numa máquina com os volumes `genesis-postgres-dados` ou `genesis-objetos`, ou com os
+  containers `genesis-*`, e só apaga no fim os volumes que ele criou. É uma escolha técnica do teste (não muda nada
+  na loja nem na VPS), não uma pergunta ao dono.
+- **A versão do tempo do Cloud SQL sai do git** (`TESTE_COMMIT_CLOUDSQL`, padrão o merge do PR-21, `0380acb`, a versão
+  em produção quando o Cloud SQL foi suspenso): o compose com o proxy, o `instalar.sh`, o `implantar.sh` e a imagem do
+  `genesis-backup` daquele commit (o backup antigo gera as cópias do resgate de verdade: o formato do manifesto e dos
+  dumps que o `migrar-banco` lê é o dele). A API e o ERP são as imagens da versão nova, com a tag da antiga: o esquema
+  do banco não muda neste plano. As imagens novas ficam guardadas com outro nome (`genesis-teste-guarda:*`) enquanto
+  a versão antiga está no ar, porque a limpeza das implantações (o `limpar` do `implantar.sh`) tira as tags que não
+  são a atual nem a anterior. Com `--sem-build` as imagens `teste-local` são de quem roda e ficam: a limpeza do
+  teste devolve essa tag a partir da guarda antes de apagá-la, mesmo quando o teste falha no meio do ensaio.
+- **A pasta do resgate** nasce 700 (a do dia é do `postgres` da imagem do backup, uid 70, só enquanto ele baixa) e
+  termina do root, com os arquivos em 600 por `find -type f` (o `chmod` com um glob seguiria um link simbólico):
+  nenhuma pasta aberta para todos, onde outro usuário da máquina plantaria um link ou um dump que o `migrar-banco`
+  restauraria como superusuário.
+- **Os dados do ensaio vêm da API**: duas empresas pelo `empresa-criar` da versão antiga, a troca da senha
+  provisória e uma importação de clientes pelo ERP (a planilha e o relatório gravados pela API no "Google": o arquivo
+  de uma tarefa, que depois da migração se baixa pela URL assinada). A importação faz o papel da "foto" do plano: o
+  caminho é o mesmo (o objeto gravado pela API, copiado pelo `copiar-bucket` e servido pela rota do nginx). O link do
+  download da instalação nova também é o de uma importação: as exportações só viram tarefa acima de milhares de
+  linhas.
+- **A parada no meio do `migrar-banco` é a do passo 5** (um segundo servidor ativo em `servidores_banco`, cadastrado
+  à mão no "Cloud SQL"): é a parada em que os bancos já estão restaurados, então o ensaio confere o retrato
+  (contagens e colação) igual ao de antes e o `implantar` recusando "pela metade" antes da retomada, que é a do
+  README (o host corrigido e o mesmo comando de novo). O "banco esvaziado" do plano é o "Cloud SQL" parado (a
+  suspensão): a migração não pode depender dele.
+- **A memória do banco e dos arquivos**: o pico do cgroup conta o cache de arquivos e a memória compartilhada do
+  PostgreSQL (o `shared_buffers`), e chega ao limite sem que isso seja falha (o kernel devolve o cache). O teste falha
+  só com o OOM (OOMKilled, reinício, o `oom_kill` do cgroup): quando a memória que o kernel não devolve chega ao
+  limite, é o OOM do cgroup que dispara. O pico (`memory.peak` no cgroup v2, `memory.max_usage_in_bytes` no v1, o
+  desta sessão) e a memória própria dos processos (o `anon` do `memory.stat` no v2, o `total_rss` no v1) saem só
+  como informação: a memória dos processos é a da hora da leitura, depois de tudo, não um pico.
+- **Fora:** a sincronização com o PDV (o teste local não simula um caixa; fica com o e2e do PDV e o roteiro do
+  primeiro caixa), o bloco do Cloud Shell e o pico do Cloud SQL Auth Proxy (o proxy saiu da produção nova).
+- **Resultado (23/12/2026, nesta sessão, como root, com o Docker 29 e o Compose 5.8):** verde do começo ao fim,
+  com `--sem-actions` (46 conferências, cerca de 5 minutos com as imagens já montadas), e tudo apagado no fim. Na
+  instalação nova: a tarefa com o maior pico de 143 MiB de 192 (o `referencias` com 4 empresas), o backup com 13 MiB
+  de 64; o banco com o pico de 512 MiB de 512 contando o cache e a memória compartilhada (a memória própria dos
+  processos na leitura do fim, 14 MiB), os arquivos com 254 de 256 (130 dos processos), sem OOM nem reinício. No ensaio: os 3 bancos
+  restaurados com as contagens de todas as tabelas e a colação iguais às do "Cloud SQL", a retomada pulando os 3, o
+  relatório copiado do "Google" baixado pela URL assinada com o sha256 da API, o backup novo no RustFS da VPS; o banco
+  com o pico de 276 MiB e os arquivos com 120, sem OOM. Nenhum defeito achado na API, no ERP nem nos scripts da VPS;
+  os acertos foram do próprio teste (a resposta de `GET /api/tarefas/:id` é a tarefa, não uma lista; a comparação do
+  `DATABASE_URL` com `\` na senha como texto fixo, `grep -F`; a memória lida também do cgroup v1).
 
 ## Pendências
 

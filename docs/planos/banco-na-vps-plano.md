@@ -389,6 +389,20 @@ dados do banco e do RustFS em tmpfs, para o teste não depender de volumes exter
 **Pronto quando** o `testar-local.sh` roda verde do começo ao fim nesta sessão (em segundo plano) e o README
 (Teste local da stack) está atualizado.
 
+**Estado:** feito e verificado em 23/12/2026, aguardando o commit. O `testar-local.sh` simula duas VPS, uma depois da
+outra: a instalação nova (o compose de produção sem mudança e o `docker-compose.teste.yml` só com o Traefik de
+teste) e o ensaio da migração (a release do commit `0380acb`, tirada do git, com o `docker-compose.teste-cloudsql.yml`:
+o "Cloud SQL de mentira" no lugar do proxy e um RustFS no papel do Google; o `initdb/` fica para ele). Desvio do
+plano: os dados ficam nos **volumes externos de produção** que o `instalar.sh` cria, não em tmpfs (o tmpfs conta na
+memória do container e obrigaria a passar dos 512/256 MiB no teste, tirando o sentido do item 6); em troca o script
+recusa rodar numa máquina com esses volumes ou com os containers `genesis-*` e só apaga os que criou (escolha técnica
+do teste, não pergunta ao dono: não muda nada na loja nem na VPS). A "foto" do item 4 é o relatório de uma importação de clientes pelo ERP (o arquivo de uma
+tarefa, gravado pela API no "Google"); a parada no meio é a do passo 5 (um segundo servidor em `servidores_banco`); o
+"banco esvaziado" é o "Cloud SQL" parado. Sem sincronização do PDV (o teste não simula um caixa). Rodou verde do
+começo ao fim nesta sessão, com `--sem-actions` (46 conferências); os picos e os números ficaram no README de
+`infra/producao` › Decisões técnicas (banco na VPS) › BV-B6. Nenhum defeito achado na API, no ERP nem nos scripts da
+VPS.
+
 ### BV-B7 — Documentação e roteiro do dono
 
 **Arquivos.** `infra/producao/README.md` (o título e o diagrama; "Passo 1" novo, sem Cloud Shell; seções "Banco e

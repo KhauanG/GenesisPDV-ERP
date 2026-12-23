@@ -1,0 +1,63 @@
+# Override da VPS do tempo do Cloud SQL no ensaio da migração do teste local (testar-local.sh; README › Teste local da
+# stack). NUNCA usar na VPS. Vale só para o docker-compose.yml da versão antiga (o do commit TESTE_COMMIT_CLOUDSQL,
+# com o genesis-cloudsql-proxy), tirado do git pelo teste.
+# - genesis-cloudsql-proxy vira o "Cloud SQL de mentira": um PostgreSQL 18 com o mesmo nome na rede interna, e a API, a
+#   tarefa e o backup da versão antiga conectam em genesis-cloudsql-proxy:5432 como em produção. O usuário `genesis` é
+#   criado como no Cloud SQL (cloudsqlsuperuser: CREATEDB e CREATEROLE, sem SUPERUSER; initdb/), e o genesis_control
+#   nasce da migração do controle. Os dados ficam num tmpfs (este container é só o servidor de onde saem as cópias:
+#   os limites de memória que o teste confere são os da versão nova).
+# - genesis-google-teste: um S3 local (RustFS) no papel do bucket do Google, na rede interna: o genesis-backup antigo
+#   envia os dumps para ele (a mesma assinatura SigV4 do GCS), a API antiga grava nele os arquivos, e o migrar-banco
+#   da versão nova copia dele (copiar-bucket). A versão nova o tira do ar como órfão, como o proxy, na implantação.
+# - traefik-teste: o mesmo do docker-compose.teste.yml (o mesmo container nas duas versões).
+services:
+  genesis-cloudsql-proxy:
+    image: postgres:18.7-alpine3.25
+    command: !override ['postgres', '-c', 'max_connections=100']
+    environment: !override
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${TESTE_SENHA_POSTGRES:?}
+      POSTGRES_DB: postgres
+      GENESIS_SENHA_TESTE: ${TESTE_SENHA_GENESIS:?}
+    volumes: !override
+      - ${TESTE_INITDB:?}:/docker-entrypoint-initdb.d:ro
+    tmpfs: ['/var/lib/postgresql:size=1g', '/var/run/postgresql', '/tmp']
+    healthcheck: !override
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d postgres -h 127.0.0.1']
+      interval: 2s
+      timeout: 3s
+      start_period: 10s
+      retries: 30
+    # O entrypoint do postgres troca de usuário (root → postgres): precisa das capacidades padrão.
+    cap_drop: !reset []
+    # Os dados ficam no tmpfs (até 1 GB), que conta no limite do container.
+    mem_limit: !override 1536m
+    memswap_limit: !override 1536m
+
+  traefik-teste:
+    image: traefik:v3.7.10
+    container_name: genesis-traefik-teste
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedByDefault=false
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.websecure.http.tls=true
+      - --log.level=WARN
+    ports:
+      - '127.0.0.1:${TESTE_PORTA_HTTPS:-18443}:443'
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [proxy]
+
+  genesis-google-teste:
+    image: rustfs/rustfs:1.0.4
+    container_name: genesis-google-teste
+    environment:
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ENABLE: 'false'
+      RUSTFS_ACCESS_KEY: googleteste
+      RUSTFS_SECRET_KEY: ${TESTE_SENHA_GOOGLE:?}
+    # O RustFS roda como o usuário rustfs (10001).
+    tmpfs: ['/data:size=512m,uid=10001,gid=10001']
+    networks: [interna]
