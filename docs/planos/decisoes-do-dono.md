@@ -650,3 +650,25 @@ uma por bloco, a partir da **D151**, como "padrão aplicado, até a confirmaçã
   fora do 100% e a nota avisando dos produtos de custo zero; as três classes de cada produto lado a lado (por
   faturamento, por quantidade e por lucro); o gráfico de barras com o % do critério em cada classe; acima de 20.000
   produtos vendidos, o relatório pede para refinar os filtros. README da API › decisão 252; README do ERP › decisão 107.
+
+## Banco e arquivos na VPS — saída do Cloud SQL (23/12/2026)
+
+O Cloud SQL (instância de teste grátis) foi suspenso por volta de 03/12/2026 e a API ficou fora do ar. Pelo canal
+"status-genesis", em 23/12/2026, o dono perguntou "O A, cabe na nossa vps?", respondeu "Vamos de A" e perguntou "Sera um
+container novo pra isso? Ou não precisa? Para separar do restante dos projetos que rodam la". Plano:
+`docs/planos/banco-na-vps-plano.md` (BV-B1..BV-B7).
+
+- **D161 = (A)** (decidida pelo dono, 23/12/2026) — Sair do Cloud SQL suspenso e levar o banco do Genesis para a VPS da
+  Hostinger, num **container próprio** (PostgreSQL 18, separado dos outros projetos da VPS, com volume e limite de
+  memória próprios e sem porta aberta na internet), restaurando as cópias diárias de 03/12/2026, sem custo novo. O
+  backup passa a ser nosso. Nada pago é ativado no Google Cloud e a instância e o bucket não são alterados nem apagados.
+- **D162 (BV-Q1)** — Fotos, XMLs e exportações também na VPS (RustFS, um segundo container separado), com a cópia do que
+  está no Google se ele ainda deixar ler. **Padrão aplicado (A), até a resposta do dono** (pergunta mandada em
+  23/12/2026).
+- **D163 (BV-Q2)** — Cópia diária do banco fora da VPS: Backblaze B2 recomendado (grátis até 10 GB). **Sem padrão
+  aplicado:** fica para o PR seguinte, depois da resposta; até lá, o backup vai para a própria VPS.
+- **D164 (BV-Q3)** — O código entra no PR-REL ([#23](https://github.com/KhauanG/GenesisPDV-ERP/pull/23)), o mesmo
+  branch; o merge passa a pedir um novo "ok". **Padrão aplicado (A), até a resposta do dono.**
+- **D165 (BV-Q4)** — O teto de memória do Genesis na VPS passa de 2,5 GB para ~3,1 GB (3136 MiB: o banco 512 MB e o
+  armazenamento 256 MB; sai o proxy de 192 MB), com um swap de 2 GB recomendado. **Padrão aplicado (A), até a resposta
+  do dono.**
