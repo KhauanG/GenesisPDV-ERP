@@ -4,6 +4,7 @@
 #
 #   implantar.sh implantar <versao>   # migra e sobe a versão (imagens genesis-api, genesis-web e genesis-backup
 #                                     # :<versao> já carregadas; arquivos em /opt/genesis/releases/<versao>)
+#                                     # (GENESIS_BANCO_NOVO=1: instalação nova, cria o banco vazio)
 #   implantar.sh voltar               # volta para a versão anterior (sem desfazer migrações)
 #   implantar.sh estado               # versões, containers e saúde
 #   implantar.sh tarefa <comando> [argumentos...]
@@ -21,10 +22,16 @@
 #   implantar.sh logs [guardar]       # logs da API guardados antes de cada troca do container (e os reinícios do
 #                                     # atual); `guardar` guarda agora (README › A API reiniciou sozinha)
 #
-# Ordem do `implantar`: proxy do banco no ar → migração do controle → migração das empresas (canário, depois lotes)
-# → nova API, novo ERP e novo backup (`up --wait`, healthchecks). As migrações seguem o padrão expandir/contrair: a
-# API anterior continua funcionando com o schema novo, então uma falha antes da troca deixa a versão anterior no ar,
-# e uma falha depois da troca volta sozinha para ela.
+# Ordem do `implantar`: banco e arquivos na VPS no ar (genesis-postgres e genesis-armazenamento, o usuário `genesis`,
+# o bucket e as travas) → migração do controle → migração das empresas (canário, depois lotes) → nova API, novo ERP e
+# novo backup (`up --wait`, healthchecks). As migrações seguem o padrão expandir/contrair: a API anterior continua
+# funcionando com o schema novo, então uma falha antes da troca deixa a versão anterior no ar, e uma falha depois da
+# troca volta sozinha para ela.
+# Travas do banco na VPS (banco-na-vps BV-B2; README › Banco e arquivos na VPS): o `implantar` (e o `tarefa`) recusa,
+# sem mudar nada, quando falta o segredos/genesis-servicos.env (a migração do Cloud SQL pendente) e quando o
+# genesis_control não existe no genesis-postgres (banco vazio: a migração do controle criaria um controle novo, sem
+# dados, e a API subiria "saudável"), salvo GENESIS_BANCO_NOVO=1 (instalação nova de verdade); o `implantar` e o
+# `voltar` recusam a versão do tempo do Cloud SQL (o compose dela não tem o genesis-postgres).
 # Antes de recriar o genesis-api (implantar, voltar, volta automática, token-monitor), o log dele vai para $PASTA/logs
 # (as últimas linhas e, se o Docker o reiniciou, o trecho em volta do último reinício): o `docker logs` some com o
 # container (a causa do reinício de 04/11/2026 se perdeu assim).
@@ -50,6 +57,12 @@ LOGS_QUEDA_ANTES_MIN=30
 LOGS_QUEDA_DEPOIS_MIN=2
 LOGS_MANTER=20
 LOGS_DIAS=30
+# Banco e arquivos na VPS (banco-na-vps BV-B2): o segredo que a API, a tarefa e o backup leem (DATABASE_URL e
+# ARMAZENAMENTO_*) e o do tempo do Cloud SQL (a presença dele, sem o primeiro, é a migração pendente).
+SEGREDOS=$PASTA/segredos
+SERVICOS_ENV=$SEGREDOS/genesis-servicos.env
+GOOGLE_ENV=$SEGREDOS/genesis-google.env
+VOLUMES_DADOS=(genesis-postgres-dados genesis-objetos)
 
 passo() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
 ok() { printf '\033[1;32mOK:\033[0m %s\n' "$*"; }
@@ -77,9 +90,24 @@ imagens_da_versao() {
   grep -q 'image: genesis-backup:' "$PASTA/releases/$1/docker-compose.yml" && echo genesis-backup || true
 }
 
+# A versão tem o banco na VPS (o serviço genesis-postgres no docker-compose.yml dela; banco-na-vps BV-B2).
+tem_banco_local() { grep -qE '^ {2}genesis-postgres:' "$PASTA/releases/$1/docker-compose.yml"; }
+
 servicos_da_versao() {
+  if tem_banco_local "$1"; then
+    echo genesis-postgres genesis-armazenamento genesis-api genesis-web genesis-backup
+    return 0
+  fi
+  # A lista do tempo do Cloud SQL: só para mensagens (conferir_banco_local recusa subir essas versões).
   echo genesis-cloudsql-proxy genesis-api genesis-web
   grep -q 'image: genesis-backup:' "$PASTA/releases/$1/docker-compose.yml" && echo genesis-backup || true
+}
+
+# Recusa a versão do tempo do Cloud SQL ($1), no `implantar` e no `voltar`: subir o compose dela tiraria o banco e os
+# arquivos da VPS do ar (o --remove-orphans do `subir`) e a API ficaria apontando para um proxy sem banco.
+conferir_banco_local() {
+  tem_banco_local "$1" ||
+    erro "a versão $1 ainda usa o Cloud SQL, que não existe mais (o docker-compose.yml dela não tem o genesis-postgres); implante uma versão nova."
 }
 
 conferir_versao() {
@@ -110,7 +138,7 @@ registrar() {
   ln -sfn "releases/$nova/implantar.sh" "$PASTA/implantar.sh"
 }
 
-# Sobe proxy, API, ERP e backup da versão e espera os healthchecks.
+# Sobe banco, arquivos, API, ERP e backup da versão e espera os healthchecks.
 subir() {
   local versao=$1
   # shellcheck disable=SC2046 # lista de serviços de uma palavra cada
@@ -223,21 +251,143 @@ limpar() {
   docker image prune -f >/dev/null || true
 }
 
+# --- Banco e arquivos na VPS (banco-na-vps BV-B2; README › Banco e arquivos na VPS) ---------------------------------
+
+# Sem o genesis-servicos.env a implantação recusa antes de tudo ($1: o implantar.sh da release, para as instruções).
+# Com o genesis-google.env do tempo do Cloud SQL, é a migração pendente (o vigia implanta o merge antes dela: a recusa
+# é de propósito e nada muda); sem nenhum dos dois, falta rodar o instalar.sh, que gera o arquivo numa instalação nova
+# (e recusa gerar outro se o volume do banco já tem um banco: aí o arquivo volta do cofre de senhas).
+exigir_servicos() {
+  local script=$1
+  [ -s "$SERVICOS_ENV" ] && return 0
+  if [ -e "$GOOGLE_ENV" ]; then
+    erro "migração do banco pendente: falta $SERVICOS_ENV (esta VPS tinha o banco no Cloud SQL). Nada foi mudado. Na VPS: bash $script migrar-banco <pasta das cópias do dia> (README › Banco e arquivos na VPS)."
+  fi
+  erro "falta $SERVICOS_ENV: rode antes o instalar.sh desta versão (bash ${script%/*}/instalar.sh), que gera o arquivo numa instalação nova. Se esta VPS já tem o banco (o volume genesis-postgres-dados com dados), restaure o arquivo do cofre de senhas: um arquivo novo teria outra senha, que a role genesis não conhece. Nada foi mudado."
+}
+
+# psql do superusuário `postgres` dentro do genesis-postgres, pelo socket local (sem senha e sem rede): o SQL vem
+# da entrada padrão, nunca da linha de comando (que o `ps` do host mostra).
+psql_postgres() {
+  docker exec -i genesis-postgres psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres "$@"
+}
+
+# Decodifica só as sequências %XX da URL, como o pg-connection-string da API (decodeURIComponent da userinfo) e o
+# decodificar_url do genesis-backup: `+` continua `+` e a barra invertida é literal; um `%` que não abre um %XX válido
+# fica como está.
+decodificar_url() {
+  local resto=$1 saida='' byte
+  while [[ $resto == *%* ]]; do
+    saida+=${resto%%\%*}
+    resto=${resto#*%}
+    if [[ $resto =~ ^[0-9A-Fa-f]{2} ]]; then
+      # shellcheck disable=SC2059 # o formato é só o escape \xHH (dois dígitos hexadecimais conferidos acima).
+      printf -v byte "\\x${resto:0:2}"
+      saida+=$byte
+      resto=${resto:2}
+    else
+      saida+=%
+    fi
+  done
+  printf '%s' "$saida$resto"
+}
+
+# Cria no genesis-postgres a role do DATABASE_URL de genesis-servicos.env (o `genesis`), com LOGIN, CREATEDB e
+# CREATEROLE e sem SUPERUSER (como no Cloud SQL: ela cria os bancos e as roles das empresas) e a senha da URL,
+# decodificada como a API decodifica. Se a role já existe, não mexe nela (só avisa se faltar um dos três atributos).
+# A senha vai só no SQL pela entrada padrão (as aspas simples dobradas; a barra invertida é literal com o
+# standard_conforming_strings), e o log_min_error_statement = panic da sessão impede que um erro leve o comando, com a
+# senha, para o log do PostgreSQL.
+garantir_usuario_genesis() {
+  local url usuario senha resultado
+  local re='^postgres(ql)?://([^:@/]+):([^@]*)@([^:/?]+)(:([0-9]+))?(/[^?]*)?(\?.*)?$'
+  url=$(sed -n 's/^DATABASE_URL=//p' "$SERVICOS_ENV" | tail -n 1)
+  [[ $url =~ $re ]] ||
+    erro "DATABASE_URL de $SERVICOS_ENV fora do formato postgres://usuario:senha@genesis-postgres:5432/genesis_control (valor não exibido)."
+  usuario=$(decodificar_url "${BASH_REMATCH[2]}")
+  senha=$(decodificar_url "${BASH_REMATCH[3]}")
+  [[ $usuario =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || erro "o usuário do DATABASE_URL de $SERVICOS_ENV não é um nome simples de role (ex.: genesis)."
+  [ "$usuario" != postgres ] || erro "o DATABASE_URL de $SERVICOS_ENV usa o superusuário postgres: a API entra com o genesis, sem SUPERUSER."
+  [ -n "$senha" ] || erro "o DATABASE_URL de $SERVICOS_ENV não tem senha."
+  resultado=$(
+    {
+      echo 'set log_min_error_statement = panic;'
+      echo 'set log_statement = none;'
+      echo "select count(*) = 0 as criar from pg_roles where rolname = '$usuario' \\gset"
+      echo '\if :criar'
+      printf "create role \"%s\" login createdb createrole password '%s';\n" "$usuario" "${senha//\'/\'\'}"
+      echo '\echo criada'
+      echo '\else'
+      echo "select 'existe ' || (rolcanlogin and rolcreatedb and rolcreaterole and not rolsuper) from pg_roles where rolname = '$usuario';"
+      echo '\endif'
+    } | psql_postgres -At 2>&1
+  ) || erro "não deu para garantir a role $usuario no genesis-postgres (nada foi migrado nem trocado)."
+  case "$resultado" in
+    criada) ok "role $usuario criada no genesis-postgres (LOGIN, CREATEDB, CREATEROLE; senha do DATABASE_URL)" ;;
+    # A senha da role que já existe não é conferida aqui: se não for a do DATABASE_URL, a migração do controle falha
+    # na autenticação (nada é escrito) e o arquivo certo é o do cofre de senhas.
+    'existe true') ok "role $usuario já existia no genesis-postgres; mantida (com a senha de quando nasceu: se não for a do DATABASE_URL, a migração do controle recusa na autenticação)" ;;
+    'existe false') aviso "a role $usuario já existia no genesis-postgres sem LOGIN, CREATEDB ou CREATEROLE (ou com SUPERUSER); mantida como está (README › Banco e arquivos na VPS)." ;;
+    *) erro "resposta inesperada do genesis-postgres ao garantir a role $usuario (nada foi migrado nem trocado)." ;;
+  esac
+}
+
+# Trava do banco vazio ($1: o implantar.sh da release, para as instruções): o genesis_control tem de existir no
+# genesis-postgres, salvo GENESIS_BANCO_NOVO=1 (instalação nova de verdade). Sem ela, a migração do controle criaria
+# um controle novo e vazio (num servidor esperando a restauração das cópias do Cloud SQL), depois disso o `restaurar`
+# recusaria (nunca escreve por cima) e a API subiria "saudável" sem dados.
+exigir_controle() {
+  local script=$1 n
+  n=$(echo "select count(*) from pg_database where datname = 'genesis_control';" | psql_postgres -At 2>/dev/null) ||
+    erro "não deu para consultar o genesis-postgres (ele está no ar? bash $script estado). Nada foi migrado nem trocado."
+  if [ "$n" = 1 ]; then
+    ok "genesis_control presente no genesis-postgres"
+  elif [ "${GENESIS_BANCO_NOVO:-}" = 1 ]; then
+    aviso "GENESIS_BANCO_NOVO=1: o genesis_control não existe no genesis-postgres e a migração do controle vai criá-lo vazio (instalação nova)."
+  else
+    erro "banco vazio: o genesis_control não existe no genesis-postgres; a implantação recusa para não criar um controle novo, sem dados (nada foi migrado nem trocado). Saindo do Cloud SQL: bash $script migrar-banco <pasta das cópias do dia>. Instalação nova de verdade: GENESIS_BANCO_NOVO=1 bash $script implantar <versão> (README › Banco e arquivos na VPS)."
+  fi
+}
+
+# Passo 1/4 da implantação: o genesis-servicos.env e os volumes externos, banco e arquivos no ar, a role `genesis`, o
+# bucket (genesis-backup garantir-bucket, num container avulso da imagem da versão) e a trava do banco vazio.
+preparar_banco_local() {
+  local versao=$1 script=$2 volume
+  exigir_servicos "$script"
+  for volume in "${VOLUMES_DADOS[@]}"; do
+    docker volume inspect "$volume" >/dev/null 2>&1 ||
+      erro "falta o volume $volume: rode antes o instalar.sh desta versão (bash ${script%/*}/instalar.sh). Nada foi mudado."
+  done
+  compose "$versao" up -d --wait --wait-timeout "$ESPERA" genesis-postgres genesis-armazenamento ||
+    erro "o banco e os arquivos na VPS não ficaram saudáveis em ${ESPERA}s (nada foi migrado nem trocado). Confira na VPS com bash $script estado."
+  garantir_usuario_genesis
+  compose "$versao" run --rm --no-deps -T genesis-backup garantir-bucket ||
+    erro "não deu para garantir o bucket no genesis-armazenamento (nada foi migrado nem trocado; a mensagem do genesis-backup está acima)."
+  exigir_controle "$script"
+  ok "banco e arquivos na VPS no ar"
+}
+
 implantar() {
   local nova=${1:-}
   [ -n "$nova" ] || erro "uso: implantar.sh implantar <versao>"
   conferir_versao "$nova"
-  local atual
+  conferir_banco_local "$nova"
+  implantar_com_trava "$nova"
+}
+
+# O fluxo da implantação da versão $1 (já conferida com conferir_versao e conferir_banco_local). Quem chama já tem a
+# trava das implantações (o flock do fim deste script, pego uma vez para qualquer ação): o `implantar` e o
+# `migrar-banco` (BV-B3), que termina a migração por aqui sem soltar a trava no meio.
+implantar_com_trava() {
+  local nova=$1 atual
   atual=$(ler_versao atual)
   # As instruções das mensagens apontam o script da release nova: o link $PASTA/implantar.sh só muda no `registrar`
   # (até lá é o da versão anterior, que pode não ter o `logs`, e na primeira instalação nem existe).
   local script=$PASTA/releases/$nova/implantar.sh
   passo "Implantando $nova (em produção: ${atual:-nenhuma})"
 
-  passo "1/4 Proxy do Cloud SQL"
-  compose "$nova" up -d --wait --wait-timeout "$ESPERA" genesis-cloudsql-proxy ||
-    erro "o proxy do Cloud SQL não ficou saudável em ${ESPERA}s (nada foi migrado nem trocado). Confira na VPS com bash $script estado."
-  ok "proxy no ar"
+  passo "1/4 Banco e arquivos na VPS"
+  preparar_banco_local "$nova" "$script"
 
   passo "2/4 Migração do banco de controle"
   compose "$nova" run --rm -T genesis-tarefa node dist/cli/migrar-controle.js ||
@@ -253,10 +403,14 @@ implantar() {
   # containers ou uso de memória na saída. O log da API que não subiu fica guardado na VPS (logs/, 700/600) e o
   # estado se vê lá (o `logs` e o `estado` do $script).
   if ! subir "$nova"; then
-    if [ -n "$atual" ] && [ "$atual" != "$nova" ]; then
+    if [ -n "$atual" ] && [ "$atual" != "$nova" ] && tem_banco_local "$atual"; then
       aviso "a versão $nova não ficou saudável em ${ESPERA}s; voltando para $atual."
       guardar_logs_api "volta automática de $nova para $atual (a $nova não ficou saudável)"
       subir "$atual" || aviso "a versão $atual também não subiu: confira na VPS com bash $script estado."
+    elif [ -n "$atual" ] && [ "$atual" != "$nova" ]; then
+      # A anterior é do tempo do Cloud SQL: subir o compose dela tiraria o banco e os arquivos da VPS do ar.
+      aviso "a versão $nova não ficou saudável em ${ESPERA}s; sem volta automática: a $atual é do tempo do Cloud SQL."
+      guardar_logs_api "implantação de $nova que não ficou saudável em ${ESPERA}s (sem volta: a $atual usa o Cloud SQL)"
     else
       guardar_logs_api "implantação de $nova que não ficou saudável em ${ESPERA}s"
     fi
@@ -273,6 +427,7 @@ voltar() {
   anterior=$(ler_versao anterior)
   [ -n "$anterior" ] || erro "não há versão anterior registrada em $VERSOES/anterior."
   conferir_versao "$anterior"
+  conferir_banco_local "$anterior"
   passo "Voltando de ${atual:-?} para $anterior (as migrações não são desfeitas: expandir/contrair)"
   guardar_logs_api "voltar de ${atual:-?} para $anterior"
   subir "$anterior" || erro "a versão $anterior não ficou saudável; confira com implantar.sh estado."
@@ -287,20 +442,40 @@ estado_curto() {
   [ -n "$atual" ] || return 0
   compose "$atual" ps --format 'table {{.Name}}\t{{.Image}}\t{{.Status}}'
   docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' \
-    genesis-api genesis-web genesis-cloudsql-proxy genesis-backup 2>/dev/null || true
+    genesis-api genesis-web genesis-postgres genesis-armazenamento genesis-backup 2>/dev/null || true
+}
+
+# Espaço dos volumes dos dados (o du da pasta do volume no host; estado) e o disco livre onde eles estão.
+estado_volumes() {
+  local volume ponto livre=''
+  echo
+  echo "Banco e arquivos na VPS (volumes externos):"
+  for volume in "${VOLUMES_DADOS[@]}"; do
+    ponto=$(docker volume inspect -f '{{.Mountpoint}}' "$volume" 2>/dev/null || true)
+    if [ -n "$ponto" ] && [ -d "$ponto" ]; then
+      printf '  %-24s %s\n' "$volume" "$(du -sh "$ponto" 2>/dev/null | cut -f1)"
+      livre=$(df -h --output=avail "$ponto" 2>/dev/null | tail -n 1 | tr -d ' ')
+    else
+      printf '  %-24s %s\n' "$volume" "não existe (rode o instalar.sh)"
+    fi
+  done
+  [ -z "$livre" ] || echo "  disco livre: $livre"
 }
 
 estado() {
   echo "Em produção: $(ler_versao atual)"
   echo "Anterior:    $(ler_versao anterior)"
-  local atual chave=$PASTA/segredos/gcp-conta-servico.json
+  local atual
   atual=$(ler_versao atual)
-  # Colar de novo o bloco do Cloud Shell recria a chave como root:root 600: o proxy (65532) segue com a cópia que
-  # já abriu e só falha na próxima reinicialização (README › Passo 1).
-  if [ -f "$chave" ] && [ "$(stat -c %a:%g "$chave")" != 640:65532 ]; then
-    aviso "$chave está $(stat -c '%U:%G %a' "$chave"): o proxy do banco (uid 65532) não consegue ler e não sobe na próxima reinicialização. Corrija: bash $PASTA/releases/${atual:-<versão>}/instalar.sh && docker restart genesis-cloudsql-proxy"
+  if [ ! -s "$SERVICOS_ENV" ]; then
+    if [ -e "$GOOGLE_ENV" ]; then
+      aviso "migração do banco pendente (falta $SERVICOS_ENV): as implantações recusam até o migrar-banco (README › Banco e arquivos na VPS)."
+    else
+      aviso "falta $SERVICOS_ENV: rode o instalar.sh (README › Banco e arquivos na VPS)."
+    fi
   fi
   estado_curto
+  estado_volumes
   [ -n "$atual" ] || return 0
   echo
   echo "Backup (genesis-backup):"
@@ -328,6 +503,9 @@ tarefa() {
   local atual
   atual=$(ler_versao atual)
   [ -n "$atual" ] || erro "nenhuma versão implantada ainda."
+  # A trava do banco vazio também aqui (um `tarefa migrar-controle` criaria o controle vazio), salvo
+  # GENESIS_BANCO_NOVO=1.
+  [ "${GENESIS_BANCO_NOVO:-}" = 1 ] || exigir_controle "$PASTA/releases/$atual/implantar.sh"
   # Sem -T quando há terminal (o admin-criar pode ler a senha da entrada padrão com --senha-stdin).
   local tty=-T
   [ -t 0 ] && [ -t 1 ] && tty=
@@ -552,7 +730,7 @@ case "$acao" in
   token-monitor) token_monitor "$@" ;;
   pdv) pdv "$@" ;;
   *)
-    sed -n '5,21p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '5,23p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

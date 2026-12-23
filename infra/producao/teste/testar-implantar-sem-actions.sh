@@ -13,7 +13,8 @@
 # implantação e das URLs com o resumo, a limpeza
 # das imagens (também a atual depois de implantações que falharam) e a execução fora do terminal (o terminal morto
 # por SIGHUP/SIGKILL no meio do implantar.sh não interrompe a implantação; o log e o --acompanhar), com o log mostrado
-# até a última linha (OP-B6: o processo zumbi, a ordem ruim forçada e muitas rodadas).
+# até a última linha (OP-B6: o processo zumbi, a ordem ruim forçada e muitas rodadas). E a recusa do commit do tempo
+# do Cloud SQL numa VPS com o banco na VPS (banco-na-vps BV-B2).
 # O ensaio de ponta a ponta, com o Docker e a stack de verdade, é o `testar-local.sh --sem-actions`.
 #
 #   bash infra/producao/teste/testar-implantar-sem-actions.sh
@@ -52,7 +53,8 @@ confere() { printf '\033[1;32m✓\033[0m %s\n' "$*"; }
 # sem-imagem (o `docker image inspect` falha),
 # pagina-versao (o atual.json servido), url-falha (o /saude público não responde), pagina-falha (a raiz da página de
 # download não responde), implantar-espera (o implantar.sh
-# implantar espera o arquivo sumir, com implantar-esperando criado) e retirar-sem-efeito (o pdv retirar não tira).
+# implantar espera o arquivo sumir, com implantar-esperando criado), retirar-sem-efeito (o pdv retirar não tira) e
+# volume-banco (o `docker volume inspect` acha o volume do banco na VPS).
 cat >"$T/bin/docker" <<'DUBLE'
 #!/usr/bin/env bash
 printf 'docker %s\n' "$*" >>"$DUBLE/ordem"
@@ -60,6 +62,7 @@ case "$1" in
   info) [ "${2:-}" != -f ] || echo "$DUBLE/raiz-docker" ;;
   buildx | builder) ;;
   build) [ ! -e "$DUBLE/build-falha" ] ;;
+  volume) [ "$2" = inspect ] && [ -e "$DUBLE/volume-banco" ] ;;
   run)
     # docker run ... --entrypoint jq <imagem> <argumentos do jq>
     while [ "$1" != --entrypoint ]; do shift; done
@@ -849,5 +852,42 @@ GENESIS_SEM_ACTIONS_LOG=$T/forjado.log rodar --sem-conferir-url "$V1"
 recusa "execução desacoplada sem a trava" "execução desacoplada sem a trava"
 nao_chamou '^git |^docker build ' "execução desacoplada sem a trava"
 confere "fora do terminal: o terminal morto (SIGHUP e SIGKILL) no meio do implantar.sh não para a implantação; --acompanhar até o fim e depois; log 600 com os 10 últimos; sem a trava herdada, recusa"
+
+# --- O commit do tempo do Cloud SQL numa VPS com o banco na VPS (banco-na-vps BV-B2) --------------------------------
+# Os commits de teste não têm o genesis-postgres no docker-compose.yml (os do tempo do Cloud SQL): numa VPS sem o
+# banco na VPS passam (o resto deste teste); com o genesis-servicos.env ou o volume do banco, a recusa vem antes de
+# montar, copiar, instalar ou implantar, também no --simular (o pedido por tag de voltar a um commit antigo roda o
+# instalar.sh e o implantar.sh dele, sem a trava do implantar.sh novo).
+novo_cenario
+mkdir -p "$GENESIS_PASTA/segredos"
+: >"$GENESIS_PASTA/segredos/genesis-servicos.env"
+rodar --sem-conferir-url "$V1"
+recusa "commit do Cloud SQL com o genesis-servicos.env" "a versão $V1 ainda usa o Cloud SQL, que não existe mais"
+[ "$CODIGO" = 1 ] || falha "commit do Cloud SQL: deveria sair com 1, saiu $CODIGO"
+nao_chamou '^docker build |^nice |^instalar\.sh|^implantar\.sh|^curl ' "commit do Cloud SQL com o genesis-servicos.env"
+[ ! -e "$GENESIS_PASTA/releases" ] && [ ! -e "$GENESIS_PASTA/versoes" ] || falha "commit do Cloud SQL: criou releases ou versoes"
+rodar --simular "$V1"
+recusa "--simular do commit do Cloud SQL" "a versão $V1 ainda usa o Cloud SQL"
+rm -f "$GENESIS_PASTA/segredos/genesis-servicos.env"
+touch "$DUBLE/volume-banco"
+rodar --sem-conferir-url --publicar-pdv "$V2"
+recusa "commit do Cloud SQL com o volume do banco" "a versão $V2 ainda usa o Cloud SQL"
+chamou '^docker volume inspect genesis-postgres-dados$' || falha "o volume do banco não foi consultado: $(cat "$DUBLE/ordem")"
+nao_chamou '^docker build |^nice |^instalar\.sh|^implantar\.sh|^curl ' "commit do Cloud SQL com o volume do banco"
+# Um commit da main com o serviço genesis-postgres passa (o nome só num comentário, ou com outro recuo, não conta).
+printf '# genesis-postgres: num comentário não conta\nservices:\n  genesis-postgres:\n    image: postgres\n' \
+  >"$R/infra/producao/docker-compose.yml"
+"$GIT_REAL" -C "$R" commit -q -am 'banco na VPS'
+C4=$("$GIT_REAL" -C "$R" rev-parse HEAD)
+rodar --sem-conferir-url "${C4:0:12}"
+sucesso "commit com o banco na VPS"
+chamou "^implantar\.sh implantar ${C4:0:12}$" || falha "o commit com o banco na VPS não foi implantado: $(cat "$DUBLE/ordem")"
+printf 'services:\n    genesis-postgres:\n      image: postgres\n# genesis-postgres:\n' >"$R/infra/producao/docker-compose.yml"
+"$GIT_REAL" -C "$R" commit -q -am 'só no recuo errado e no comentário'
+C5=$("$GIT_REAL" -C "$R" rev-parse HEAD)
+rodar --simular "${C5:0:12}"
+recusa "genesis-postgres só no comentário e no recuo errado" "ainda usa o Cloud SQL"
+rm -f "$DUBLE/volume-banco"
+confere "com o banco na VPS (o genesis-servicos.env ou o volume), o commit sem o genesis-postgres no compose é recusado antes de montar, também no --simular; o com ele passa"
 
 printf '\n\033[1;32mimplantar-sem-actions.sh OK.\033[0m\n'

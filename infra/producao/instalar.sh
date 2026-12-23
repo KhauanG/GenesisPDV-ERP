@@ -1,36 +1,55 @@
 #!/usr/bin/env bash
-# Genesis: preparação da VPS (Implantação do piloto, I1). Idempotente: pode rodar quantas vezes quiser — o workflow
-# de implantação roda antes de cada deploy. Nunca imprime segredos e nunca troca um segredo que já existe (trocar a
-# CHAVE_MESTRA tornaria ilegível o que já foi cifrado com ela).
+# Genesis: preparação da VPS (Implantação do piloto, I1; banco e arquivos na VPS, banco-na-vps BV-B2). Idempotente:
+# pode rodar quantas vezes quiser — a implantação roda antes de cada deploy. Nunca imprime segredos e nunca troca um
+# segredo que já existe (trocar a CHAVE_MESTRA tornaria ilegível o que já foi cifrado com ela; trocar a senha do
+# banco ou as chaves do armazenamento deixaria a API sem acesso aos dados).
 #
 #   sudo bash instalar.sh            # na VPS, a partir da pasta com os arquivos de infra/producao
 #
 # O que faz:
-#   1. Confere os pré-requisitos: root, Docker com Compose v2, rede externa do Traefik, segredos do Google em
-#      /opt/genesis/segredos (gerados no Cloud Shell) com as chaves esperadas.
-#   2. Gera /opt/genesis/segredos/genesis-app.env (JWT_SEGREDO, JWT_SEGREDO_PLATAFORMA, CHAVE_MESTRA) com openssl,
-#      se ainda não existir.
-#   3. Ajusta permissões: pasta de segredos 700; arquivos 600; a chave da conta de serviço root:65532 640 (o usuário
-#      do Cloud SQL Auth Proxy, uid/gid 65532, precisa ler).
-#   4. Cria /opt/genesis/.env (interpolação do Compose) e /opt/genesis/genesis.env (configuração não secreta) a partir
+#   1. Confere os pré-requisitos: root, Docker com Compose v2.24+ (a forma longa do `env_file` do docker-compose.yml),
+#      openssl, rede externa do Traefik.
+#   2. Cria /opt/genesis/.env (interpolação do Compose) e /opt/genesis/genesis.env (configuração não secreta) a partir
 #      dos modelos, se ainda não existirem.
-#   5. Cria a pasta do instalador do PDV da página de download (/opt/genesis/download/pdv, root:101 750, arquivos 640:
+#   3. Gera /opt/genesis/segredos/genesis-app.env (JWT_SEGREDO, JWT_SEGREDO_PLATAFORMA, CHAVE_MESTRA) com openssl,
+#      se ainda não existir.
+#   4. Banco e arquivos na VPS (README › Banco e arquivos na VPS): cria os volumes externos genesis-postgres-dados e
+#      genesis-objetos, se faltarem; gera, se faltarem, genesis-postgres.env (POSTGRES_PASSWORD, o superusuário do
+#      genesis-postgres) e genesis-armazenamento.env (RUSTFS_ACCESS_KEY e RUSTFS_SECRET_KEY, as chaves do
+#      genesis-armazenamento); e o genesis-servicos.env (DATABASE_URL e ARMAZENAMENTO_*, o que a API, a tarefa e o
+#      backup leem): numa instalação nova (sem o genesis-google.env do tempo do Cloud SQL), gera com uma senha nova do
+#      usuário `genesis` — mas não na execução que acabou de criar o .env a partir do modelo (o endpoint público sai
+#      do ERP_DOMINIO dele: confira os domínios e rode de novo) e nunca com o volume do banco já com um banco (a senha
+#      nova não seria a da role `genesis`: recusa e manda restaurar o arquivo do cofre); com o genesis-google.env, só
+#      avisa que falta a migração do banco (`implantar.sh migrar-banco`, que gera o arquivo com a senha de antes); se
+#      já existe, confere as chaves e o endpoint público.
+#   5. Ajusta permissões: pasta de segredos 700; arquivos .env 600, root.
+#   6. Cria a pasta do instalador do PDV da página de download (/opt/genesis/download/pdv, root:101 750, arquivos 640:
 #      o nginx do genesis-web, uid/gid 101, só lê; README › Página de download do PDV) e a do estado público do vigia
 #      da implantação (/opt/genesis/download/implantacao, as mesmas permissões; README › Vigia da implantação).
 # Variáveis (só para o teste local da stack, que também roda como root): GENESIS_PASTA (padrão /opt/genesis),
 # REDE_PROXY (padrão: a do .env ou `proxy`).
-# Rodar de novo depois de colar outra vez o bloco do Cloud Shell (README › Passo 1): o bloco recria a chave da conta
-# de serviço como root:root 600, que o proxy (65532) não lê; este script devolve root:65532 640.
 set -euo pipefail
 umask 077
 
 AQUI=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PASTA=${GENESIS_PASTA:-/opt/genesis}
 SEGREDOS=$PASTA/segredos
-GOOGLE_ENV=$SEGREDOS/genesis-google.env
-CONTA_SERVICO=$SEGREDOS/gcp-conta-servico.json
 APP_ENV=$SEGREDOS/genesis-app.env
-UID_PROXY=65532
+POSTGRES_ENV=$SEGREDOS/genesis-postgres.env
+ARMAZENAMENTO_ENV=$SEGREDOS/genesis-armazenamento.env
+SERVICOS_ENV=$SEGREDOS/genesis-servicos.env
+# O do tempo do Cloud SQL (gerado no Cloud Shell): nunca alterado por este script; a presença dele diz que a VPS
+# tinha o banco no Cloud SQL e espera a migração (BV-B3).
+GOOGLE_ENV=$SEGREDOS/genesis-google.env
+# Volumes externos dos dados (docker-compose.yml › volumes) e o label que os identifica (não é o label do Compose:
+# o Compose não cria, não adota e não apaga um volume externo).
+VOLUMES_DADOS=(genesis-postgres-dados genesis-objetos)
+LABEL_VOLUME=br.com.grupoicebeer.genesis.dados
+# O que o genesis-servicos.env de uma instalação nova aponta (os nomes dos serviços na rede genesis-interna).
+HOST_BANCO=genesis-postgres
+ENDPOINT_ARMAZENAMENTO=http://genesis-armazenamento:9000
+BUCKET_ARQUIVOS=genesis-arquivos
 GID_NGINX=101
 
 passo() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
@@ -44,16 +63,45 @@ erro() {
 # Valor de uma chave num arquivo KEY=valor, sem imprimir.
 valor() { sed -n "s/^$2=//p" "$1" | tail -n 1; }
 
-passo "1/5 Pré-requisitos"
+# O volume do banco já tem um banco: o PG_VERSION de um cluster (o PGDATA da imagem 18 é <volume>/18/docker; a busca
+# vai até 3 níveis para valer também para outro PGDATA). Volume novo, vazio ou ilegível: não.
+volume_com_banco() {
+  local ponto
+  ponto=$(docker volume inspect -f '{{.Mountpoint}}' "$1" 2>/dev/null) || return 1
+  [ -n "$ponto" ] && [ -d "$ponto" ] || return 1
+  [ -n "$(find "$ponto" -maxdepth 3 -name PG_VERSION -type f -print -quit 2>/dev/null)" ]
+}
+
+# Grava a entrada padrão em $1 de uma vez (root 600, por rename: nunca um arquivo de segredo pela metade).
+gravar_segredo() {
+  local destino=$1
+  cat >"$destino.novo"
+  chmod 600 "$destino.novo"
+  mv -f "$destino.novo" "$destino"
+}
+
+passo "1/6 Pré-requisitos"
 if [ "$(id -u)" -ne 0 ]; then
   erro "rode como root (sudo bash $0): os segredos ficam em $SEGREDOS com dono root."
 fi
 command -v docker >/dev/null || erro "Docker não encontrado."
 docker info >/dev/null 2>&1 || erro "o Docker não respondeu (o serviço está rodando?)."
 docker compose version >/dev/null 2>&1 || erro "Docker Compose v2 (docker compose) não encontrado."
+# A forma longa do env_file (`- path: ...`) do docker-compose.yml é do Compose 2.24.
+versao_compose=$(docker compose version --short 2>/dev/null || true)
+versao_compose=${versao_compose#v}
+if [[ $versao_compose =~ ^([0-9]+)\.([0-9]+) ]]; then
+  maior=${BASH_REMATCH[1]}
+  menor=${BASH_REMATCH[2]}
+  if [ "$maior" -lt 2 ] || { [ "$maior" -eq 2 ] && [ "$menor" -lt 24 ]; }; then
+    erro "Docker Compose $versao_compose: o docker-compose.yml precisa do 2.24 ou mais novo (apt-get install -y docker-compose-plugin)."
+  fi
+else
+  erro "não deu para ler a versão do Docker Compose (docker compose version --short)."
+fi
 command -v openssl >/dev/null || erro "openssl não encontrado (apt-get install -y openssl)."
-# Sem versões nem nomes de container na saída: no GitHub Actions ela vai para um log público (D60).
-ok "Docker e Docker Compose v2 respondendo"
+# Sem versões nem nomes de container na saída: ela pode ir para um log (D60).
+ok "Docker e Docker Compose v2.24+ respondendo"
 
 REDE=${REDE_PROXY:-}
 [ -z "$REDE" ] && [ -f "$PASTA/.env" ] && REDE=$(valor "$PASTA/.env" REDE_PROXY)
@@ -67,22 +115,35 @@ else
   aviso "nenhum container do Traefik rodando: a API e o ERP sobem, mas não ficam acessíveis pelos domínios."
 fi
 
-[ -d "$SEGREDOS" ] || erro "$SEGREDOS não existe. Cole na VPS o bloco gerado pelo configurar-genesis.sh no Cloud Shell (README › Passo 1)."
-[ -s "$GOOGLE_ENV" ] || erro "$GOOGLE_ENV não existe ou está vazio (bloco do Cloud Shell, README › Passo 1)."
-[ -s "$CONTA_SERVICO" ] || erro "$CONTA_SERVICO não existe ou está vazio (bloco do Cloud Shell, README › Passo 1)."
-for chave in CLOUDSQL_INSTANCIA DATABASE_URL ARMAZENAMENTO_ENDPOINT ARMAZENAMENTO_BUCKET ARMAZENAMENTO_CHAVE_ACESSO \
-  ARMAZENAMENTO_CHAVE_SECRETA; do
-  [ -n "$(valor "$GOOGLE_ENV" "$chave")" ] || erro "falta $chave em $GOOGLE_ENV."
-done
-case "$(valor "$GOOGLE_ENV" DATABASE_URL)" in
-  postgres://*@genesis-cloudsql-proxy:5432/genesis_control) ;;
-  *) aviso "DATABASE_URL de $GOOGLE_ENV não aponta para genesis-cloudsql-proxy:5432/genesis_control." ;;
-esac
-grep -q '"type": *"service_account"' "$CONTA_SERVICO" ||
-  erro "$CONTA_SERVICO não parece uma chave de conta de serviço do Google."
-ok "segredos do Google em $SEGREDOS (valores não exibidos)"
+passo "2/6 Arquivos de configuração em $PASTA"
+(
+  umask 022
+  mkdir -p "$PASTA/releases"
+)
+env_criado=
+if [ -f "$PASTA/.env" ]; then
+  ok ".env já existia; mantido"
+else
+  env_criado=1
+  [ -f "$AQUI/compose.env.exemplo" ] || erro "modelo compose.env.exemplo não encontrado ao lado do instalar.sh."
+  sed -e "s|^REDE_PROXY=.*|REDE_PROXY=$REDE|" \
+    -e "s|^GENESIS_SEGREDOS=.*|GENESIS_SEGREDOS=$SEGREDOS|" \
+    "$AQUI/compose.env.exemplo" >"$PASTA/.env"
+  chmod 644 "$PASTA/.env"
+  ok ".env criado (domínios do modelo e a rede do Traefik; confira em $PASTA/.env)"
+fi
+if [ -f "$PASTA/genesis.env" ]; then
+  ok "genesis.env já existia; mantido"
+else
+  [ -f "$AQUI/genesis.env.exemplo" ] || erro "modelo genesis.env.exemplo não encontrado ao lado do instalar.sh."
+  cp "$AQUI/genesis.env.exemplo" "$PASTA/genesis.env"
+  chmod 644 "$PASTA/genesis.env"
+  ok "genesis.env criado a partir do modelo (confira os domínios em CORS_ORIGENS e ERP_URL)"
+fi
 
-passo "2/5 Segredos da aplicação ($APP_ENV)"
+passo "3/6 Segredos da aplicação ($APP_ENV)"
+mkdir -p "$SEGREDOS"
+chmod 700 "$SEGREDOS"
 if [ -s "$APP_ENV" ]; then
   for chave in JWT_SEGREDO JWT_SEGREDO_PLATAFORMA CHAVE_MESTRA; do
     [ -n "$(valor "$APP_ENV" "$chave")" ] || erro "falta $chave em $APP_ENV (o arquivo existe; corrija à mão, sem apagar a CHAVE_MESTRA)."
@@ -100,42 +161,126 @@ else
     echo "# SMTP real (opcional por enquanto), quando existir:"
     echo "# SMTP_URL=smtps://usuario:senha@smtp.hostinger.com:465"
     echo "# MONITOR_TOKEN_SHA256 (hash do token do /api/saude/detalhada): gerado por implantar.sh token-monitor."
-  } >"$APP_ENV.novo"
-  mv "$APP_ENV.novo" "$APP_ENV"
+  } | gravar_segredo "$APP_ENV"
   ok "gerado (JWT_SEGREDO, JWT_SEGREDO_PLATAFORMA, CHAVE_MESTRA; valores não exibidos)"
 fi
 
-passo "3/5 Permissões"
+passo "4/6 Banco e arquivos na VPS (volumes e segredos)"
+for volume in "${VOLUMES_DADOS[@]}"; do
+  if docker volume inspect "$volume" >/dev/null 2>&1; then
+    ok "volume $volume já existia; mantido"
+  else
+    docker volume create --label "$LABEL_VOLUME=$volume" "$volume" >/dev/null ||
+      erro "não deu para criar o volume $volume (docker volume create)."
+    ok "volume $volume criado (externo: o Compose não o apaga, nem com down -v)"
+  fi
+done
+
+# Senhas e chaves só com [0-9a-f] (openssl rand -hex): vão sem escape na URL do banco e no formato KEY=valor do
+# env_file do Compose.
+if [ -s "$POSTGRES_ENV" ]; then
+  [ -n "$(valor "$POSTGRES_ENV" POSTGRES_PASSWORD)" ] || erro "falta POSTGRES_PASSWORD em $POSTGRES_ENV (o arquivo existe; corrija à mão)."
+  ok "genesis-postgres.env já existia; mantido"
+else
+  {
+    echo "# Gerado pelo instalar.sh em $(date -u +%Y-%m-%dT%H:%M:%SZ). Senha do superusuário \`postgres\` do genesis-postgres."
+    echo "# Só vale na criação do banco (o primeiro uso do volume genesis-postgres-dados); depois o superusuário é usado"
+    echo "# só de dentro do container, pelo socket (README › Banco e arquivos na VPS). Segredo: não copie para chat."
+    echo "POSTGRES_PASSWORD=$(openssl rand -hex 32)"
+  } | gravar_segredo "$POSTGRES_ENV"
+  ok "genesis-postgres.env gerado (POSTGRES_PASSWORD; valor não exibido)"
+fi
+if [ -s "$ARMAZENAMENTO_ENV" ]; then
+  for chave in RUSTFS_ACCESS_KEY RUSTFS_SECRET_KEY; do
+    [ -n "$(valor "$ARMAZENAMENTO_ENV" "$chave")" ] || erro "falta $chave em $ARMAZENAMENTO_ENV (o arquivo existe; corrija à mão)."
+  done
+  ok "genesis-armazenamento.env já existia; mantido"
+else
+  {
+    echo "# Gerado pelo instalar.sh em $(date -u +%Y-%m-%dT%H:%M:%SZ). Chaves do genesis-armazenamento (RustFS): as mesmas"
+    echo "# ARMAZENAMENTO_CHAVE_ACESSO e ARMAZENAMENTO_CHAVE_SECRETA do genesis-servicos.env. Segredo: não copie para chat."
+    echo "RUSTFS_ACCESS_KEY=genesis$(openssl rand -hex 8)"
+    echo "RUSTFS_SECRET_KEY=$(openssl rand -hex 32)"
+  } | gravar_segredo "$ARMAZENAMENTO_ENV"
+  ok "genesis-armazenamento.env gerado (RUSTFS_ACCESS_KEY, RUSTFS_SECRET_KEY; valores não exibidos)"
+fi
+
+servicos_gerado=
+migracao_pendente=
+env_pendente=
+if [ -s "$SERVICOS_ENV" ]; then
+  for chave in DATABASE_URL ARMAZENAMENTO_ENDPOINT ARMAZENAMENTO_BUCKET ARMAZENAMENTO_CHAVE_ACESSO \
+    ARMAZENAMENTO_CHAVE_SECRETA; do
+    [ -n "$(valor "$SERVICOS_ENV" "$chave")" ] || erro "falta $chave em $SERVICOS_ENV (o arquivo existe; corrija à mão)."
+  done
+  case "$(valor "$SERVICOS_ENV" DATABASE_URL)" in
+    postgres://*@"$HOST_BANCO":5432/genesis_control | postgres://*@"$HOST_BANCO":5432/genesis_control\?*) ;;
+    *) aviso "DATABASE_URL de $SERVICOS_ENV não aponta para $HOST_BANCO:5432/genesis_control (o banco na VPS)." ;;
+  esac
+  [ "$(valor "$SERVICOS_ENV" ARMAZENAMENTO_ENDPOINT)" = "$ENDPOINT_ARMAZENAMENTO" ] ||
+    aviso "ARMAZENAMENTO_ENDPOINT de $SERVICOS_ENV não é o $ENDPOINT_ARMAZENAMENTO (os arquivos na VPS)."
+  # As chaves do bucket têm de ser as do RustFS (comparadas sem imprimir).
+  if [ "$(valor "$SERVICOS_ENV" ARMAZENAMENTO_CHAVE_ACESSO)" != "$(valor "$ARMAZENAMENTO_ENV" RUSTFS_ACCESS_KEY)" ] ||
+    [ "$(valor "$SERVICOS_ENV" ARMAZENAMENTO_CHAVE_SECRETA)" != "$(valor "$ARMAZENAMENTO_ENV" RUSTFS_SECRET_KEY)" ]; then
+    aviso "as ARMAZENAMENTO_CHAVE_* de $SERVICOS_ENV não são as chaves de $ARMAZENAMENTO_ENV: a API e o backup não entram no genesis-armazenamento."
+  fi
+  # O endpoint público (as URLs assinadas dos downloads do ERP) tem de ser o domínio do ERP do .env: quem trocou o
+  # ERP_DOMINIO depois de gerar o arquivo fica sabendo (sem o valor na saída; só se a chave existe).
+  publico=$(valor "$SERVICOS_ENV" ARMAZENAMENTO_ENDPOINT_PUBLICO)
+  dominio=$(valor "$PASTA/.env" ERP_DOMINIO)
+  if [ -n "$publico" ] && [ "$publico" != "https://$dominio" ]; then
+    aviso "ARMAZENAMENTO_ENDPOINT_PUBLICO de $SERVICOS_ENV não é https://<ERP_DOMINIO de $PASTA/.env>: os downloads do ERP apontariam para outro domínio. Corrija à mão a linha ARMAZENAMENTO_ENDPOINT_PUBLICO (sem mexer no resto do arquivo)."
+  fi
+  unset publico dominio
+  ok "genesis-servicos.env já existia; mantido (valores não exibidos)"
+elif [ -e "$GOOGLE_ENV" ]; then
+  migracao_pendente=1
+  aviso "migração do banco pendente: esta VPS tinha o banco no Cloud SQL ($GOOGLE_ENV) e ainda não tem o $SERVICOS_ENV. A implantação recusa até a migração: bash $AQUI/implantar.sh migrar-banco <pasta das cópias do dia> (README › Banco e arquivos na VPS)."
+elif volume_com_banco genesis-postgres-dados; then
+  erro "o volume genesis-postgres-dados já tem um banco e falta o $SERVICOS_ENV: restaure o arquivo do cofre de senhas (a senha do DATABASE_URL tem de ser a da role genesis do banco e a que o controle guarda cifrada em servidores_banco). Gerar outro traria uma senha nova que o banco não conhece; nada foi gerado (README › Banco e arquivos na VPS)."
+elif [ -n "$env_criado" ]; then
+  # O endpoint público sai do ERP_DOMINIO do .env, que acabou de nascer do modelo (os domínios da produção da Ice
+  # Beer): gerar agora gravaria esse domínio sem ninguém ter conferido. A implantação recusa até a próxima execução
+  # (falta o genesis-servicos.env: rode o instalar.sh).
+  env_pendente=1
+  aviso "genesis-servicos.env ainda não gerado: o $PASTA/.env acabou de ser criado a partir do modelo. Confira os domínios nele (ERP_DOMINIO: o endpoint público dos downloads do ERP sai dele) e rode o instalar.sh de novo."
+else
+  dominio=$(valor "$PASTA/.env" ERP_DOMINIO)
+  [[ $dominio =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] ||
+    erro "ERP_DOMINIO de $PASTA/.env vazio ou fora do formato de domínio: confira e rode de novo."
+  chave_acesso=$(valor "$ARMAZENAMENTO_ENV" RUSTFS_ACCESS_KEY)
+  chave_secreta=$(valor "$ARMAZENAMENTO_ENV" RUSTFS_SECRET_KEY)
+  {
+    echo "# Gerado pelo instalar.sh em $(date -u +%Y-%m-%dT%H:%M:%SZ) (instalação nova). O banco e os arquivos na VPS: o"
+    echo "# implantar.sh cria o usuário genesis com esta senha no genesis-postgres e o bucket no genesis-armazenamento."
+    echo "# NUNCA troque a senha do DATABASE_URL à mão: o controle guarda a mesma, cifrada (servidores_banco). Segredo."
+    echo "DATABASE_URL=postgres://genesis:$(openssl rand -hex 32)@$HOST_BANCO:5432/genesis_control"
+    echo "ARMAZENAMENTO_ENDPOINT=$ENDPOINT_ARMAZENAMENTO"
+    echo "ARMAZENAMENTO_REGIAO=us-east-1"
+    echo "ARMAZENAMENTO_BUCKET=$BUCKET_ARQUIVOS"
+    echo "ARMAZENAMENTO_CHAVE_ACESSO=$chave_acesso"
+    echo "ARMAZENAMENTO_CHAVE_SECRETA=$chave_secreta"
+    echo "ARMAZENAMENTO_CAMINHO=true"
+    echo "# URL pública das URLs assinadas (downloads do ERP), pela rota do Traefik em https://<ERP_DOMINIO>/$BUCKET_ARQUIVOS/."
+    echo "ARMAZENAMENTO_ENDPOINT_PUBLICO=https://$dominio"
+  } | gravar_segredo "$SERVICOS_ENV"
+  unset chave_acesso chave_secreta
+  servicos_gerado=1
+  ok "genesis-servicos.env gerado (instalação nova: DATABASE_URL e ARMAZENAMENTO_*; valores não exibidos)"
+fi
+
+passo "5/6 Permissões"
 chmod 700 "$SEGREDOS"
-chmod 600 "$GOOGLE_ENV" "$APP_ENV"
-chown root:root "$SEGREDOS" "$GOOGLE_ENV" "$APP_ENV"
-chown root:"$UID_PROXY" "$CONTA_SERVICO"
-chmod 640 "$CONTA_SERVICO"
-ok "$SEGREDOS 700; *.env 600; gcp-conta-servico.json 640 (grupo $UID_PROXY, o usuário do Cloud SQL Auth Proxy)"
+chown root:root "$SEGREDOS"
+for f in "$SEGREDOS"/*.env; do
+  [ -e "$f" ] || continue
+  chown root:root "$f"
+  chmod 600 "$f"
+done
+ok "$SEGREDOS 700; *.env 600, root"
 
-passo "4/5 Arquivos de configuração em $PASTA"
+passo "6/6 Pastas da página de download ($PASTA/download/pdv e implantacao)"
 umask 022
-mkdir -p "$PASTA/releases"
-if [ -f "$PASTA/.env" ]; then
-  ok ".env já existia; mantido"
-else
-  [ -f "$AQUI/compose.env.exemplo" ] || erro "modelo compose.env.exemplo não encontrado ao lado do instalar.sh."
-  INSTANCIA=$(valor "$GOOGLE_ENV" CLOUDSQL_INSTANCIA)
-  sed -e "s|^CLOUDSQL_INSTANCIA=.*|CLOUDSQL_INSTANCIA=$INSTANCIA|" \
-    -e "s|^REDE_PROXY=.*|REDE_PROXY=$REDE|" \
-    -e "s|^GENESIS_SEGREDOS=.*|GENESIS_SEGREDOS=$SEGREDOS|" \
-    "$AQUI/compose.env.exemplo" >"$PASTA/.env"
-  ok ".env criado (instância do Cloud SQL do bloco do Cloud Shell e a rede do Traefik; confira em $PASTA/.env)"
-fi
-if [ -f "$PASTA/genesis.env" ]; then
-  ok "genesis.env já existia; mantido"
-else
-  [ -f "$AQUI/genesis.env.exemplo" ] || erro "modelo genesis.env.exemplo não encontrado ao lado do instalar.sh."
-  cp "$AQUI/genesis.env.exemplo" "$PASTA/genesis.env"
-  ok "genesis.env criado a partir do modelo (confira os domínios em CORS_ORIGENS e ERP_URL)"
-fi
-
-passo "5/5 Pastas da página de download ($PASTA/download/pdv e implantacao)"
 # download/ (root 755) guarda o pdv/, montado só leitura no genesis-web, e os temporários do `implantar.sh pdv
 # publicar` (.recebendo.*, root 700, fora da montagem e no mesmo disco: a troca é um `mv`, nunca um arquivo pela
 # metade). Rodar de novo devolve as permissões, sem apagar nada.
@@ -160,4 +305,12 @@ if ! grep -q '^MONITOR_TOKEN_SHA256=.' "$APP_ENV"; then
   aviso "sem token de monitoramento: o /api/saude/detalhada responde 401. Depois da implantação, no terminal da VPS: $PASTA/implantar.sh token-monitor (README › Monitoramento)."
 fi
 
-printf '\n\033[1;32mVPS pronta para o Genesis.\033[0m Próximo passo: implantar (README › Passo 5).\n'
+if [ -n "$env_pendente" ]; then
+  printf '\n\033[1;33mVPS quase pronta para o Genesis.\033[0m Próximo passo: conferir os domínios em %s e rodar o instalar.sh de novo (gera o genesis-servicos.env).\n' "$PASTA/.env"
+elif [ -n "$migracao_pendente" ]; then
+  printf '\n\033[1;32mVPS pronta para o Genesis.\033[0m Próximo passo: a migração do banco (implantar.sh migrar-banco; README › Banco e arquivos na VPS).\n'
+elif [ -n "$servicos_gerado" ]; then
+  printf '\n\033[1;32mVPS pronta para o Genesis.\033[0m A primeira implantação de uma instalação nova cria o banco vazio só com GENESIS_BANCO_NOVO=1 (README › Banco e arquivos na VPS).\n'
+else
+  printf '\n\033[1;32mVPS pronta para o Genesis.\033[0m Próximo passo: implantar (README › Passo 5).\n'
+fi

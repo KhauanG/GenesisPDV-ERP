@@ -35,10 +35,11 @@
 #   3. imagens genesis-api, genesis-web e genesis-backup :<versão>, com os mesmos Dockerfiles, sob nice/ionice;
 #   4. arquivos da versão em /opt/genesis/releases/<versão>;
 #   5. (--publicar-pdv) o instalador do último GitHub Release, baixado e conferido antes da troca de versão;
-#   6. instalar.sh e implantar.sh implantar <versão> (proxy do Cloud SQL, migrações, troca, saúde, volta automática);
+#   6. instalar.sh e implantar.sh implantar <versão> (banco e arquivos na VPS, migrações, troca, saúde, volta automática);
 #   7. (--publicar-pdv) implantar.sh pdv publicar (ou pdv retirar, sem release publicado);
 #   8. conferência pelas URLs públicas; depois, a limpeza das imagens antigas e o resumo.
-# Recusa sem root, com o commit fora da main, com menos de GENESIS_ESPACO_MINIMO_GB livres no disco do Docker ou do
+# Recusa sem root, com o commit fora da main, com o commit do tempo do Cloud SQL numa VPS com o banco na VPS
+# (banco-na-vps BV-B2: conferir_banco_local), com menos de GENESIS_ESPACO_MINIMO_GB livres no disco do Docker ou do
 # /opt/genesis e com outra implantação em andamento (a trava do implantar.sh ou outra execução deste script). A
 # recusa pela trava sai com o código 75 (EX_TEMPFAIL: "tente de novo depois"), o arquivo inválido do release do PDV
 # (sha256 que não confere, .sha256 fora do formato) com 65 (EX_DATAERR) e as outras falhas com 1: o vigia da
@@ -75,6 +76,11 @@ TENTATIVAS=${GENESIS_CONFERIR_TENTATIVAS:-20}
 INTERVALO=${GENESIS_CONFERIR_INTERVALO:-6}
 # O que o workflow envia para releases/<versão> (o passo "Envio dos arquivos da versão").
 ARQUIVOS_DA_VERSAO=(docker-compose.yml implantar.sh instalar.sh compose.env.exemplo genesis.env.exemplo)
+# O banco e os arquivos na VPS (banco-na-vps BV-B2): o genesis-servicos.env (do instalar.sh numa instalação nova ou do
+# implantar.sh migrar-banco) e o volume externo do banco. Com um deles na VPS, o commit do tempo do Cloud SQL é
+# recusado (conferir_banco_local).
+SERVICOS_ENV=$PASTA/segredos/genesis-servicos.env
+VOLUME_BANCO=genesis-postgres-dados
 # Saída da execução fora do terminal (desacoplar): um arquivo por execução, o link para a última e o processo dela.
 LOGS=$PASTA/logs
 LOG_ULTIMO=$LOGS/implantar-sem-actions.log
@@ -311,6 +317,24 @@ acompanhar() {
 # repositório é público.
 git_fonte() { GIT_TERMINAL_PROMPT=0 git -c credential.helper= -C "$FONTE" "$@"; }
 
+# A trava do commit do tempo do Cloud SQL (banco-na-vps BV-B2), que só este script pode dar: a etapa 6 roda o
+# instalar.sh e o implantar.sh do commit pedido, e os de um commit de antes do banco na VPS não têm a recusa do
+# implantar.sh novo (conferir_banco_local). Num pedido por tag para voltar a um commit antigo, o instalar.sh antigo
+# passaria (o genesis-google.env e a chave da conta de serviço continuam na VPS) e o implantar.sh antigo migraria no
+# Cloud SQL e subiria o compose antigo com --remove-orphans: o genesis-postgres e o genesis-armazenamento sairiam do
+# ar e a API apontaria para os dados velhos do Cloud SQL, se ele voltasse a responder. Com o banco na VPS (o
+# genesis-servicos.env ou o volume do banco), recusa antes de montar qualquer coisa o commit cujo docker-compose.yml
+# não tem o serviço genesis-postgres (o mesmo critério do tem_banco_local do implantar.sh).
+conferir_banco_local() {
+  local compose
+  [ -e "$SERVICOS_ENV" ] || docker volume inspect "$VOLUME_BANCO" >/dev/null 2>&1 || return 0
+  # Lido inteiro antes do grep (um `git show | grep -q` com o pipefail falharia pelo SIGPIPE do git).
+  compose=$(git_fonte show "$SHA:infra/producao/docker-compose.yml") ||
+    erro "não foi possível ler o docker-compose.yml do commit $VERSAO (rede da VPS ou o GitHub fora do ar?); tente de novo."
+  grep -qE '^ {2}genesis-postgres:' <<<"$compose" ||
+    erro "a versão $VERSAO ainda usa o Cloud SQL, que não existe mais (o docker-compose.yml dela não tem o genesis-postgres); implante uma versão nova. Nada foi mudado."
+}
+
 preparar_fonte() {
   passo "1/8 Commit da main (fonte em $FONTE)"
   mkdir -p "$FONTE"
@@ -341,6 +365,7 @@ preparar_fonte() {
     [ -n "$(git_fonte ls-tree --name-only "$SHA" -- "$f")" ] ||
       erro "o commit $VERSAO não tem $f: este script implanta só commits com as 3 imagens (desde o I1b). Para voltar à versão anterior, use $PASTA/implantar.sh voltar."
   done
+  conferir_banco_local
   if [ -n "$COMMIT" ]; then
     ok "commit $SHA está na main (informado: $COMMIT)"
   else
@@ -578,7 +603,7 @@ implantar_versao() {
   passo "6/8 Preparação da VPS (instalar.sh) e implantação (implantar.sh implantar $VERSAO)"
   if [ "$SIMULAR" = 1 ]; then
     simulado "bash $release/instalar.sh"
-    simulado "bash $release/implantar.sh implantar $VERSAO (proxy do Cloud SQL, migrações, troca de versão, saúde e volta automática)"
+    simulado "bash $release/implantar.sh implantar $VERSAO (banco e arquivos na VPS, migrações, troca de versão, saúde e volta automática)"
     return 0
   fi
   bash "$release/instalar.sh" ||

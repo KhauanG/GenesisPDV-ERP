@@ -142,7 +142,7 @@ mudança de infra e o roteiro, e um novo pedido de "ok" ao dono para o merge (o 
 
 ### BV-B1 — genesis-backup: restaurar de uma pasta, desfazer a restauração pela metade, criar o bucket, copiar de outro bucket
 
-**Estado:** feito e verificado em 23/12/2026, aguardando o commit (testes do backup e `shellcheck` verdes; ensaio
+**Estado:** feito e verificado em 23/12/2026, commitado em `ed896f5` (testes do backup e `shellcheck` verdes; ensaio
 real com PostgreSQL 18.7 e RustFS 1.0.4; decisões no README de `infra/producao` › Decisões técnicas (banco na VPS)).
 Na revisão, o item 2 ficou mais forte que o pedido: a restauração acontece num temporário `<destino>__rest` e o nome
 final só aparece no `RENAME` do fim, então **um banco com o nome final é sempre um banco restaurado por inteiro**
@@ -187,6 +187,19 @@ pula o igual e trata a origem em 403.
 descreve o `--pasta`.
 
 ### BV-B2 — Compose, instalar e implantar: o banco e os arquivos na VPS, com as travas
+
+**Estado:** feito e verificado em 23/12/2026, aguardando o commit (testes de `infra/producao` com os dublês,
+`shellcheck` e `compose config` de verdade verdes, soma 3136 MiB; ensaio real com o Docker da sessão: `instalar.sh`
+duas vezes, o passo 1/4 do `implantar` com PostgreSQL 18.7 e RustFS 1.0.4 — volumes externos com o dono 70 e 10001 no
+primeiro uso, a role `genesis` com a senha difícil, o bucket, o banco vazio recusado e o `GENESIS_BANCO_NOVO=1`;
+decisões no README de `infra/producao` › Decisões técnicas (banco na VPS) › BV-B2). O genesis-armazenamento fica só
+na rede interna (a rota pública e os labels do Traefik são do BV-B4); o fluxo da implantação ficou no
+`implantar_com_trava`, que o `migrar-banco` (BV-B3) chama com a trava na mão; o `testar-local.sh` e o
+`docker-compose.teste.yml` ficam para o BV-B6. Na revisão: a recusa da versão do tempo do Cloud SQL também no
+`implantar-sem-actions.sh` (o pedido por tag de um commit antigo roda o `instalar.sh` e o `implantar.sh` dele, sem a
+trava), o `genesis-servicos.env` adiado na execução que criou o `.env` a partir do modelo, o aviso do
+`ARMAZENAMENTO_ENDPOINT_PUBLICO` diferente do `ERP_DOMINIO`, a recusa de gerar outro com o volume do banco já com um
+banco (restaure do cofre) e o `testar-instalar.sh` novo.
 
 **Objetivo.** A stack de produção passa a ter `genesis-postgres` e `genesis-armazenamento` no lugar do proxy e do
 bucket, sem que uma implantação consiga criar banco vazio.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # genesis-backup: backup lógico diário dos bancos do Genesis para o bucket (Implantação do piloto, I1b; README de
-# infra/producao › Backup). Roda no container `genesis-backup`, no servidor do DATABASE_URL (o Cloud SQL pelo
-# genesis-cloudsql-proxy; com o banco na VPS, o genesis-postgres: docs/planos/banco-na-vps-plano.md).
+# infra/producao › Backup). Roda no container `genesis-backup`, no servidor do DATABASE_URL (o genesis-postgres da
+# VPS desde o banco-na-vps BV-B2; antes, o Cloud SQL pelo genesis-cloudsql-proxy: docs/planos/banco-na-vps-plano.md).
 #
 #   genesis-backup agendar                       # padrão do container: todo dia às BACKUP_HORARIO (Brasília)
 #   genesis-backup agora                         # um backup já (o mesmo do agendado)
@@ -20,7 +20,7 @@
 #
 # Cada backup: pg_dump (formato custom, cliente do PostgreSQL 18) do genesis_control e de cada genesis_emp_*, um por
 # vez, em /trabalho (volume, não tmpfs: o tmpfs contaria no limite de memória); envia para
-# <bucket>/backups/AAAA-MM-DD/<banco>.dump (S3 do GCS com a chave HMAC de genesis-google.env), grava o
+# <bucket>/backups/AAAA-MM-DD/<banco>.dump (o S3 do genesis-armazenamento; antes, o do GCS com a chave HMAC), grava o
 # manifesto.json do dia (tamanho e sha256 de cada arquivo) e o backups/estado.json (lido pelo /api/saude/detalhada).
 # Retenção: depois de um backup sem falha, apaga (todas as versões) os dias que estão ao mesmo tempo fora dos
 # BACKUP_RETENCAO_DIAS mais recentes guardados e fora dos últimos BACKUP_RETENCAO_DIAS dias do calendário (uma
@@ -42,7 +42,7 @@
 # objeto falhou (ou o destino); 3 = a origem não respondeu (nada copiado).
 #
 # Variáveis: DATABASE_URL, ARMAZENAMENTO_ENDPOINT, ARMAZENAMENTO_REGIAO, ARMAZENAMENTO_BUCKET,
-# ARMAZENAMENTO_CHAVE_ACESSO, ARMAZENAMENTO_CHAVE_SECRETA, ARMAZENAMENTO_CAMINHO (as de genesis-google.env);
+# ARMAZENAMENTO_CHAVE_ACESSO, ARMAZENAMENTO_CHAVE_SECRETA, ARMAZENAMENTO_CAMINHO (as de genesis-servicos.env);
 # BACKUP_HORARIO (padrão 04:30), BACKUP_RETENCAO_DIAS (14), BACKUP_PREFIXO (backups), TZ (America/Sao_Paulo);
 # só no copiar-bucket, ORIGEM_ENDPOINT, ORIGEM_REGIAO, ORIGEM_BUCKET, ORIGEM_CHAVE_ACESSO, ORIGEM_CHAVE_SECRETA e
 # ORIGEM_CAMINHO (com os mesmos padrões das ARMAZENAMENTO_*);
@@ -89,7 +89,10 @@ batimento() { : >"$BATIMENTO"; }
 exigir() { # variáveis... (vazia = falta)
   local v
   for v in "$@"; do
-    [ -n "${!v:-}" ] || erro "falta a variável $v (segredos/genesis-google.env)."
+    case "$v" in
+      ORIGEM_*) [ -n "${!v:-}" ] || erro "falta a variável $v (o bucket de origem do copiar-bucket)." ;;
+      *) [ -n "${!v:-}" ] || erro "falta a variável $v (segredos/genesis-servicos.env)." ;;
+    esac
   done
 }
 

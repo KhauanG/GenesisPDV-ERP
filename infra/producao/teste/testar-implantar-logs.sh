@@ -9,6 +9,11 @@
 # automática da implantação que não ficou saudável e o token-monitor), cada uma com o motivo no cabeçalho. E a saída
 # do `implantar`, que vai para o log público do Actions (D60): sem log da API, lista de containers nem memória, com as
 # instruções apontando o script da release nova (o link $PASTA/implantar.sh ainda é o da anterior, ou nem existe).
+# E as travas do banco na VPS (banco-na-vps BV-B2; README › Banco e arquivos na VPS): a ordem do passo 1/4 (banco e
+# arquivos no ar, a role `genesis` com a senha do DATABASE_URL decodificada e escapada, o bucket, o genesis_control),
+# a recusa sem o genesis-servicos.env (a migração pendente), a do banco vazio (no `implantar` e no `tarefa`) e o
+# GENESIS_BANCO_NOVO=1, a recusa da versão do tempo do Cloud SQL (no `implantar` e no `voltar`) e a falta de volta
+# automática para ela.
 #
 #   bash infra/producao/teste/testar-implantar-logs.sh
 # Precisa de bash, coreutils e findutils (o CI roda no ubuntu-latest).
@@ -33,8 +38,11 @@ confere() { printf '\033[1;32m✓\033[0m %s\n' "$*"; }
 # $DUBLE/existe: o container genesis-api existe; $DUBLE/imagem, $DUBLE/iniciado e $DUBLE/reinicios: o .Config.Image,
 # o .State.StartedAt e o .RestartCount dele; $DUBLE/log: o log, uma linha por linha do container ("<1|2> <data>
 # <texto>", 1 = stdout, 2 = stderr); $DUBLE/logs-falha: o `logs` sai com erro; $DUBLE/up-falha-<versão>: o
-# `compose up` da versão não fica saudável; $DUBLE/proxy-falha: o `compose up` do proxy do Cloud SQL não fica
-# saudável; $DUBLE/chamadas: os argumentos de cada chamada. O `compose up` com o genesis-api recria o container na
+# `compose up` da versão não fica saudável; $DUBLE/banco-falha: o `compose up` do banco e dos arquivos (o passo 1/4)
+# não fica saudável; $DUBLE/sem-controle: o genesis_control não existe no genesis-postgres; $DUBLE/role-existe: a role
+# do DATABASE_URL já existe ('existe true'); $DUBLE/role-resposta: o que o psql responde no lugar ('existe false' ou
+# algo inesperado); $DUBLE/sem-volume: os volumes externos não existem; $DUBLE/chamadas: os argumentos de
+# cada chamada; $DUBLE/sql: o SQL que chega ao psql do genesis-postgres pela entrada padrão. O `compose up` com o genesis-api recria o container na
 # versão dele (log novo, sem reinícios), como o de verdade. O `compose logs`, o `compose ps` e o `stats` imprimem como
 # os de verdade, para a conferência da saída do `implantar` pegar quem volte a chamá-los.
 cat >"$T/bin/docker" <<'DUBLE'
@@ -74,7 +82,25 @@ case "$1" in
       }' "$DUBLE/log"
     ;;
   stats) echo 'genesis-api  412MiB / 1GiB  3.10%' ;;
-  image | exec) exit 0 ;;
+  image) exit 0 ;;
+  volume) [ ! -e "$DUBLE/sem-volume" ] ;;
+  exec)
+    case " $* " in *' genesis-postgres psql '*) ;; *) exit 0 ;; esac
+    sql=$(cat)
+    printf '%s\n' "$sql" >>"$DUBLE/sql"
+    case "$sql" in
+      *pg_database*) [ -e "$DUBLE/sem-controle" ] && echo 0 || echo 1 ;;
+      *pg_roles*)
+        if [ -e "$DUBLE/role-resposta" ]; then
+          cat "$DUBLE/role-resposta"
+        elif [ -e "$DUBLE/role-existe" ]; then
+          echo 'existe true'
+        else
+          echo criada
+        fi
+        ;;
+    esac
+    ;;
   compose)
     shift
     while [ $# -gt 0 ]; do
@@ -89,8 +115,8 @@ case "$1" in
       up) ;;
       *) exit 0 ;;
     esac
-    # O passo 1/4 sobe só o proxy; o `subir` sobe tudo (o proxy junto).
-    case " $* " in *' genesis-api '*) ;; *' genesis-cloudsql-proxy '*) [ ! -e "$DUBLE/proxy-falha" ]; exit ;; *) exit 0 ;; esac
+    # O passo 1/4 sobe só o banco e os arquivos; o `subir` sobe tudo (o banco junto).
+    case " $* " in *' genesis-api '*) ;; *' genesis-postgres '*) [ ! -e "$DUBLE/banco-falha" ]; exit ;; *) exit 0 ;; esac
     touch "$DUBLE/existe"
     echo "genesis-api:$GENESIS_VERSAO" >"$DUBLE/imagem"
     date -u +%Y-%m-%dT%H:%M:%S.000000000Z >"$DUBLE/iniciado"
@@ -244,13 +270,17 @@ confere "retenção: nada com mais de 30 dias e só os 20 mais recentes"
 # A implantação de verdade com o dublê (migrações e `up` respondem 0; o `up` recria o container na versão nova).
 rm -rf "$LOGS"
 mkdir -p "$T/pasta/versoes" "$T/pasta/segredos"
-for v in v1 v2 v3; do
-  mkdir -p "$T/pasta/releases/$v"
-  echo 'services: {}' >"$T/pasta/releases/$v/docker-compose.yml"
-done
+# O compose de uma versão com o banco na VPS (o serviço genesis-postgres; banco-na-vps BV-B2).
+compose_banco_local() {
+  mkdir -p "$T/pasta/releases/$1"
+  printf 'services:\n  genesis-postgres:\n    image: postgres\n  genesis-api:\n    image: genesis-api:%s\n' "$1" \
+    >"$T/pasta/releases/$1/docker-compose.yml"
+}
+for v in v1 v2 v3; do compose_banco_local "$v"; done
 echo v1 >"$T/pasta/versoes/atual"
 : >"$T/pasta/.env"
 echo 'JWT_SEGREDO=x' >"$T/pasta/segredos/genesis-app.env"
+echo 'DATABASE_URL=postgres://genesis:x@genesis-postgres:5432/genesis_control' >"$T/pasta/segredos/genesis-servicos.env"
 container_padrao v1
 : >"$DUBLE/chamadas"
 saida=$(implantar implantar v2 2>&1) || falha "implantar v2: $saida"
@@ -279,7 +309,7 @@ guardado_de v1 'token-monitor'
 confere "implantar, voltar, a volta automática (o container que não ficou saudável) e o token-monitor guardam o log, com o motivo no cabeçalho"
 confere "a saída do implantar (no ar e com volta automática) sem log da API, containers nem memória, e o erro aponta o script da release nova"
 
-# --- Primeira instalação que não fica saudável (sem versão anterior) e proxy que não sobe --------------------------
+# --- Primeira instalação que não fica saudável (sem versão anterior) e banco e arquivos que não sobem ---
 rm -rf "$LOGS" "$T/pasta/versoes"
 mkdir -p "$T/pasta/versoes"
 : >"$DUBLE/chamadas"
@@ -294,15 +324,154 @@ f=$(find "$LOGS" -maxdepth 1 -name 'api-*-v3.log')
 head -n 1 "$f" | grep -qF 'antes de: implantação de v3 que não ficou saudável em ' || falha "cabeçalho da primeira implantação: $(head -n 1 "$f")"
 grep -q '"versao":"v3"' "$f" || falha "o log da v3 da primeira implantação não foi guardado"
 rm -f "$DUBLE/up-falha-v3"
-touch "$DUBLE/proxy-falha"
+touch "$DUBLE/banco-falha"
 : >"$DUBLE/chamadas"
-saida=$(implantar implantar v2 2>&1) && falha "implantar com o proxy fora do ar deveria falhar"
-grep -qF "ERRO: o proxy do Cloud SQL não ficou saudável" <<<"$saida" || falha "proxy fora do ar sem a mensagem ERRO: $saida"
-grep -qF "bash $T/pasta/releases/v2/implantar.sh estado" <<<"$saida" || falha "o erro do proxy deveria apontar o script da release nova: $saida"
-! grep -q 'migrar-' "$DUBLE/chamadas" || falha "com o proxy fora do ar não deveria migrar"
-[ ! -e "$T/pasta/versoes/atual" ] || falha "o proxy fora do ar registrou a versão"
-rm -f "$DUBLE/proxy-falha"
-confere "primeira instalação que não fica saudável: guarda o log com o motivo, não registra versão nem volta; proxy fora do ar: ERRO sem migrar"
+saida=$(implantar implantar v2 2>&1) && falha "implantar com o banco fora do ar deveria falhar"
+grep -qF "ERRO: o banco e os arquivos na VPS não ficaram saudáveis" <<<"$saida" || falha "banco fora do ar sem a mensagem ERRO: $saida"
+grep -qF "bash $T/pasta/releases/v2/implantar.sh estado" <<<"$saida" || falha "o erro do banco deveria apontar o script da release nova: $saida"
+! grep -q 'migrar-' "$DUBLE/chamadas" || falha "com o banco fora do ar não deveria migrar"
+[ ! -e "$T/pasta/versoes/atual" ] || falha "o banco fora do ar registrou a versão"
+rm -f "$DUBLE/banco-falha"
+confere "primeira instalação que não fica saudável: guarda o log com o motivo, não registra versão nem volta; banco fora do ar: ERRO sem migrar"
+
+# --- Banco e arquivos na VPS: o passo 1/4 e as travas (banco-na-vps BV-B2) ------------------------------------------
+# Daqui em diante a v1 está no ar (registrada) e as versões têm o banco na VPS, salvo a "nuvem" (do tempo do Cloud SQL).
+rm -rf "$LOGS" "$T/pasta/versoes"
+mkdir -p "$T/pasta/versoes"
+echo v1 >"$T/pasta/versoes/atual"
+container_padrao v1
+mkdir -p "$T/pasta/releases/nuvem"
+printf 'services:\n  genesis-cloudsql-proxy:\n    image: proxy\n  genesis-api:\n    image: genesis-api:nuvem\n' \
+  >"$T/pasta/releases/nuvem/docker-compose.yml"
+SERVICOS=$T/pasta/segredos/genesis-servicos.env
+GOOGLE=$T/pasta/segredos/genesis-google.env
+# Uma senha com o que a URL e o SQL precisam tratar: %2B (o "+" codificado), "+" literal, barra invertida, aspas simples
+# (%27 e literal) e dois-pontos (%3A). Decodificada: a+b+c\d'e'f:g.
+echo "DATABASE_URL=postgres://genesis:a%2Bb+c\\d%27e'f%3Ag@genesis-postgres:5432/genesis_control" >"$SERVICOS"
+: >"$DUBLE/chamadas"
+: >"$DUBLE/sql"
+saida=$(implantar implantar v2 2>&1) || falha "implantar v2 com o banco na VPS: $saida"
+[ "$(cat "$T/pasta/versoes/atual")" = v2 ] || falha "implantar v2 não registrou a versão"
+# A ordem: banco e arquivos no ar, a role, o bucket, o genesis_control, as migrações e só então o resto.
+ordem=$(grep -n -E '^compose .*up -d --wait --wait-timeout [0-9]+ genesis-postgres genesis-armazenamento$|^exec -i genesis-postgres psql |garantir-bucket$|migrar-controle|migrar-empresas|--remove-orphans genesis-postgres genesis-armazenamento genesis-api genesis-web genesis-backup$' \
+  "$DUBLE/chamadas" | sed -E 's/^([0-9]+):(compose .* up -d --wait --wait-timeout [0-9]+ genesis-postgres genesis-armazenamento)$/\1:subir-banco/; s/^([0-9]+):exec .*/\1:psql/; s/^([0-9]+):.*garantir-bucket$/\1:bucket/; s/^([0-9]+):.*migrar-controle.*/\1:migrar-controle/; s/^([0-9]+):.*migrar-empresas.*/\1:migrar-empresas/; s/^([0-9]+):.*--remove-orphans.*/\1:subir-tudo/' |
+  cut -d: -f2 | paste -sd' ')
+[ "$ordem" = 'subir-banco psql bucket psql migrar-controle migrar-empresas subir-tudo' ] ||
+  falha "ordem do implantar com o banco na VPS: $ordem"
+grep -q -- 'run --rm --no-deps -T genesis-backup garantir-bucket$' "$DUBLE/chamadas" ||
+  falha "o bucket deveria ser garantido num container avulso do backup (run --rm --no-deps -T): $(grep garantir-bucket "$DUBLE/chamadas")"
+grep -qF "create role \"genesis\" login createdb createrole password 'a+b+c\\d''e''f:g';" "$DUBLE/sql" ||
+  falha "a role deveria nascer com a senha decodificada e as aspas simples dobradas: $(grep 'create role' "$DUBLE/sql")"
+grep -qx 'set log_min_error_statement = panic;' "$DUBLE/sql" || falha "o SQL da role deveria tirar o comando do log de erro do PostgreSQL"
+! grep -q -e 'a+b+c' -e 'a%2Bb' <<<"$saida" || falha "a senha do banco apareceu na saída: $saida"
+! grep -q -e 'a+b+c' -e 'a%2Bb' -e "e'f" "$DUBLE/chamadas" || falha "a senha do banco foi para a linha de comando do docker"
+grep -q 'role genesis criada no genesis-postgres' <<<"$saida" || falha "sem o aviso da role criada: $saida"
+saida_sem_vazamento "implantar v2 (banco na VPS)" "$saida"
+touch "$DUBLE/role-existe"
+: >"$DUBLE/sql"
+saida=$(implantar implantar v3 2>&1) || falha "implantar v3 com a role já existente: $saida"
+# Quem decide é o `\if` do próprio psql (conferido com o PostgreSQL de verdade no ensaio do BV-B2; o teste local é do
+# BV-B6): aqui, a resposta e a forma do SQL — a contagem com o `\gset` na variável `criar`, o `\if :criar` e o create
+# role só entre ele e o `\else` (fora dele, a role que já existe faria o psql dar erro em toda implantação).
+grep -q 'role genesis já existia no genesis-postgres; mantida' <<<"$saida" || falha "a role que já existe: $saida"
+grep -qxF "select count(*) = 0 as criar from pg_roles where rolname = 'genesis' \gset" "$DUBLE/sql" ||
+  falha "o SQL da role sem a contagem com o \\gset em criar: $(cat "$DUBLE/sql")"
+forma=$(awk '
+  $0 == "\\if :criar" { print "if" }
+  /^create role / { print "create" }
+  $0 == "\\else" { print "else" }
+  /^select .existe . \|\| / { print "existe" }
+  $0 == "\\endif" { print "endif" }' "$DUBLE/sql" | paste -sd' ')
+[ "$forma" = 'if create else existe endif' ] || falha "o create role deveria ficar só dentro do \\if :criar: $forma"
+rm -f "$DUBLE/role-existe"
+# A role que existe sem os atributos (ou com SUPERUSER): avisa e segue; uma resposta inesperada: recusa sem migrar.
+echo 'existe false' >"$DUBLE/role-resposta"
+: >"$DUBLE/chamadas"
+saida=$(implantar implantar v2 2>&1) || falha "implantar v2 com a role sem os atributos deveria seguir: $saida"
+grep -q 'ATENÇÃO: a role genesis já existia no genesis-postgres sem LOGIN, CREATEDB ou CREATEROLE (ou com SUPERUSER)' <<<"$saida" ||
+  falha "a role sem os atributos sem o aviso: $saida"
+grep -q 'migrar-controle' "$DUBLE/chamadas" && [ "$(cat "$T/pasta/versoes/atual")" = v2 ] ||
+  falha "a role sem os atributos deveria migrar e registrar a v2"
+for resposta in 'algo inesperado' 'existe' 'existe true extra' ''; do
+  printf '%s\n' "$resposta" >"$DUBLE/role-resposta"
+  : >"$DUBLE/chamadas"
+  saida=$(implantar implantar v3 2>&1) && falha "a resposta '$resposta' do psql deveria recusar"
+  grep -qF "ERRO: resposta inesperada do genesis-postgres ao garantir a role genesis" <<<"$saida" ||
+    falha "a resposta '$resposta' sem o ERRO: $saida"
+  ! grep -q -e 'migrar-' -e 'remove-orphans' -e 'garantir-bucket' "$DUBLE/chamadas" ||
+    falha "a resposta '$resposta': não deveria garantir o bucket, migrar nem trocar a versão"
+  [ "$(cat "$T/pasta/versoes/atual")" = v2 ] || falha "a resposta '$resposta' mudou a versão"
+done
+rm -f "$DUBLE/role-resposta"
+implantar implantar v3 >/dev/null 2>&1 || falha "implantar v3 de novo"
+confere "passo 1/4: banco e arquivos no ar, a role genesis (senha com %2B, +, \\ e aspas, só pela entrada padrão; a que existe fica, pelo \\if :criar do psql; sem os atributos, avisa; resposta inesperada, recusa sem migrar), o bucket num container avulso e o genesis_control, antes das migrações"
+
+# Sem o genesis-servicos.env: recusa antes de tudo, com o comando da migração (com o genesis-google.env) ou o do
+# instalar.sh (sem ele).
+mv "$SERVICOS" "$SERVICOS.guardado"
+echo 'DATABASE_URL=postgres://genesis:x@genesis-cloudsql-proxy:5432/genesis_control' >"$GOOGLE"
+: >"$DUBLE/chamadas"
+saida=$(implantar implantar v2 2>&1) && falha "sem o genesis-servicos.env a implantação deveria recusar"
+grep -qF "migração do banco pendente" <<<"$saida" && grep -qF "bash $T/pasta/releases/v2/implantar.sh migrar-banco" <<<"$saida" ||
+  falha "sem o genesis-servicos.env (com o genesis-google.env) deveria dizer a migração pendente e o comando: $saida"
+! grep -q -E '^compose |^exec ' "$DUBLE/chamadas" || falha "a recusa da migração pendente mexeu em algo: $(cat "$DUBLE/chamadas")"
+[ "$(cat "$T/pasta/versoes/atual")" = v3 ] || falha "a recusa da migração pendente mudou a versão"
+rm -f "$GOOGLE"
+saida=$(implantar implantar v2 2>&1) && falha "sem o genesis-servicos.env e sem o genesis-google.env deveria recusar"
+grep -qF "bash $T/pasta/releases/v2/instalar.sh" <<<"$saida" || falha "sem os dois arquivos deveria mandar rodar o instalar.sh: $saida"
+mv "$SERVICOS.guardado" "$SERVICOS"
+touch "$DUBLE/sem-volume"
+: >"$DUBLE/chamadas"
+saida=$(implantar implantar v2 2>&1) && falha "sem os volumes externos deveria recusar"
+grep -qF "falta o volume genesis-postgres-dados" <<<"$saida" || falha "sem os volumes: $saida"
+! grep -q '^compose ' "$DUBLE/chamadas" || falha "sem os volumes não deveria subir nada"
+rm -f "$DUBLE/sem-volume"
+confere "sem o genesis-servicos.env (migração pendente, ou o instalar.sh) e sem os volumes: recusa sem subir nada"
+
+# Banco vazio: recusa sem migrar (no implantar e no tarefa); com GENESIS_BANCO_NOVO=1, implanta e roda.
+touch "$DUBLE/sem-controle"
+: >"$DUBLE/chamadas"
+saida=$(implantar implantar v2 2>&1) && falha "banco vazio: a implantação deveria recusar"
+grep -qF "banco vazio: o genesis_control não existe no genesis-postgres" <<<"$saida" ||
+  falha "banco vazio sem a mensagem: $saida"
+grep -qF "GENESIS_BANCO_NOVO=1 bash $T/pasta/releases/v2/implantar.sh implantar" <<<"$saida" ||
+  falha "banco vazio deveria dizer como implantar uma instalação nova: $saida"
+! grep -q -e 'migrar-' -e 'remove-orphans' "$DUBLE/chamadas" || falha "banco vazio: não deveria migrar nem trocar a versão"
+[ "$(cat "$T/pasta/versoes/atual")" = v3 ] || falha "banco vazio mudou a versão"
+saida=$(implantar tarefa migrar-controle 2>&1) && falha "banco vazio: o tarefa deveria recusar"
+grep -qF "banco vazio" <<<"$saida" || falha "tarefa com o banco vazio sem a mensagem: $saida"
+! grep -q 'genesis-tarefa' "$DUBLE/chamadas" || falha "banco vazio: o tarefa rodou a tarefa"
+: >"$DUBLE/chamadas"
+saida=$(GENESIS_BANCO_NOVO=1 implantar implantar v2 2>&1) || falha "GENESIS_BANCO_NOVO=1 deveria implantar: $saida"
+grep -q 'GENESIS_BANCO_NOVO=1: o genesis_control não existe' <<<"$saida" || falha "GENESIS_BANCO_NOVO=1 sem o aviso: $saida"
+grep -q 'migrar-controle' "$DUBLE/chamadas" && [ "$(cat "$T/pasta/versoes/atual")" = v2 ] ||
+  falha "GENESIS_BANCO_NOVO=1 deveria migrar e registrar a v2"
+GENESIS_BANCO_NOVO=1 implantar tarefa particoes >/dev/null 2>&1 || falha "GENESIS_BANCO_NOVO=1: o tarefa deveria rodar"
+grep -q 'genesis-tarefa node dist/cli/particoes.js' "$DUBLE/chamadas" || falha "GENESIS_BANCO_NOVO=1: o tarefa não rodou"
+rm -f "$DUBLE/sem-controle"
+implantar tarefa particoes >/dev/null 2>&1 || falha "com o genesis_control o tarefa deveria rodar"
+confere "banco vazio: implantar e tarefa recusam sem migrar; GENESIS_BANCO_NOVO=1 implanta e roda a tarefa"
+
+# A versão do tempo do Cloud SQL: o implantar e o voltar recusam sem subir nada; e a falha de uma versão nova com a
+# anterior do Cloud SQL não volta para ela.
+: >"$DUBLE/chamadas"
+saida=$(implantar implantar nuvem 2>&1) && falha "implantar uma versão do Cloud SQL deveria recusar"
+grep -qF "a versão nuvem ainda usa o Cloud SQL" <<<"$saida" || falha "implantar nuvem sem a mensagem: $saida"
+echo nuvem >"$T/pasta/versoes/anterior"
+saida=$(implantar voltar 2>&1) && falha "voltar para uma versão do Cloud SQL deveria recusar"
+grep -qF "a versão nuvem ainda usa o Cloud SQL" <<<"$saida" || falha "voltar para nuvem sem a mensagem: $saida"
+! grep -q '^compose ' "$DUBLE/chamadas" || falha "a recusa da versão do Cloud SQL subiu algo: $(grep '^compose ' "$DUBLE/chamadas")"
+[ "$(cat "$T/pasta/versoes/atual")" = v2 ] || falha "a recusa do voltar mudou a versão"
+echo nuvem >"$T/pasta/versoes/atual"
+touch "$DUBLE/up-falha-v3"
+: >"$DUBLE/chamadas"
+saida=$(implantar implantar v3 2>&1) && falha "a v3 que não fica saudável deveria falhar"
+grep -qF "sem volta automática: a nuvem é do tempo do Cloud SQL" <<<"$saida" || falha "sem o aviso da volta impossível: $saida"
+# Um `subir` só (o da v3): o da volta automática tiraria do ar o banco e os arquivos (o --remove-orphans).
+[ "$(grep -c -- '--remove-orphans' "$DUBLE/chamadas")" = 1 ] || falha "a volta automática para a versão do Cloud SQL não deveria subir nada"
+[ "$(cat "$T/pasta/versoes/atual")" = nuvem ] || falha "a falha da v3 mudou a versão registrada"
+rm -f "$DUBLE/up-falha-v3"
+confere "versão do tempo do Cloud SQL: implantar e voltar recusam sem subir nada; a nova que falha não volta para ela"
 
 # --- Uso ------------------------------------------------------------------------------------------------------------
 implantar logs outra >/dev/null 2>&1 && falha "logs com subcomando desconhecido deveria falhar"

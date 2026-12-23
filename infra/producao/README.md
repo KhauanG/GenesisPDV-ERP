@@ -23,35 +23,36 @@ Internet ──443──▶ Traefik v3 (rede "proxy")
 |---|---|---|---|
 | `genesis-api` | `genesis-api:<versão>` (apps/api/Dockerfile) | 1984 MB (heap do Node 1,5 GB) | Usuário `node`, sistema de arquivos só leitura, healthcheck em `/saude` |
 | `genesis-web` | `genesis-web:<versão>` (apps/erp-web/Dockerfile) | 128 MB | nginx sem root (uid 101), ERP estático e a página de download (o instalador do PDV vem de uma pasta do host, só leitura) |
-| `genesis-cloudsql-proxy` | `gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.21.0-alpine` | 192 MB | Usuário nonroot (65532), healthcheck em `/readiness` |
+| `genesis-postgres` | `postgres:18.7-alpine3.25` | 512 MB | Banco na VPS (banco-na-vps BV-B2, D161): usuário `postgres` (70), sistema de arquivos só leitura, sem capacidades, só na rede interna, dados no volume externo `genesis-postgres-dados`; healthcheck `pg_isready` ([Banco e arquivos na VPS](#banco-e-arquivos-na-vps)) |
+| `genesis-armazenamento` | `rustfs/rustfs:1.0.4` | 256 MB | Arquivos na VPS (S3 do RustFS, D162): usuário `rustfs` (10001), só leitura, sem capacidades, console desligado, dados no volume externo `genesis-objetos`, bucket `genesis-arquivos`; healthcheck `/health/live` |
 | `genesis-backup` | `genesis-backup:<versão>` (backup/Dockerfile) | 64 MB | Usuário `postgres` (70), clientes do PostgreSQL 18; `pg_dump` diário às 04:30 para o bucket |
 | `genesis-tarefa` | a mesma da API | 192 MB (heap do Node 128 MB), só enquanto roda | Migrações na implantação e comandos (`admin-criar`, `empresa-criar`...); sem o healthcheck da imagem |
 
-Soma dos limites: **2,5 GB** (decisão do dono, 03/11/2026: limite somado dos containers), contando a tarefa — ela
-roda com a API no ar (na implantação, a versão anterior continua no ar durante as migrações): 1984 + 128 + 192 + 64 +
-192 = 2560 MiB. No I1 o proxy tinha 256 MB; no I1b ele cedeu 64 MB ao backup (o pico medido do proxy é de dezenas de
-MB; [Decisões técnicas (I1b)](#decisões-técnicas-i1b)). A API tinha 2 GB; no OP-B5 ela cedeu 64 MB à tarefa, que
+Soma dos limites: **3136 MiB** (decisão do dono, 03/11/2026: limite somado dos containers; e BV-Q4 → D165, 23/12/2026,
+com o banco e os arquivos na VPS), contando a tarefa — ela roda com a API no ar (na implantação, a versão anterior
+continua no ar durante as migrações): 1984 + 128 + 512 + 256 + 64 + 192 = 3136 MiB (o CI e a verificação local
+conferem). Até o banco na VPS eram **2,5 GB** (2560 MiB), com o proxy do Cloud SQL (192 MB), que saiu; o banco ganhou
+512 MB e os arquivos 256 MB. No I1 o proxy tinha 256 MB; no I1b ele cedeu 64 MB ao backup
+([Decisões técnicas (I1b)](#decisões-técnicas-i1b)). A API tinha 2 GB; no OP-B5 ela cedeu 64 MB à tarefa, que
 passava dos 128 MB ao migrar 4 empresas
-([Decisões técnicas (memória da tarefa, OP-B5)](#decisões-técnicas-memória-da-tarefa-op-b5-24112026)); só na primeira
-implantação depois dele (e na seguinte a um `voltar` para uma versão anterior ao OP-B5) a soma passa por alguns
-minutos a 2624 MiB, porque as migrações rodam com a tarefa nova enquanto a API antiga, de 2 GB, continua no ar. Sem
-swap além do limite: se um container estourar, ele reinicia (`restart: unless-stopped`; a tarefa só falha) em vez de
-deixar a VPS lenta. Nenhuma porta é publicada no host e nada do projeto `icebeer` é tocado; o Genesis só entra na rede `proxy`
+([Decisões técnicas (memória da tarefa, OP-B5)](#decisões-técnicas-memória-da-tarefa-op-b5-24112026)). Sem swap além
+do limite: se um container estourar, ele reinicia (`restart: unless-stopped`; a tarefa só falha) em vez de deixar a
+VPS lenta. O swap de 2 GB da VPS (D165) é a folga do sistema, não dos containers. Nenhuma porta é publicada no host e nada do projeto `icebeer` é tocado; o Genesis só entra na rede `proxy`
 e se anuncia ao Traefik por labels.
 
 ## Arquivos desta pasta
 
 | Arquivo | Para quê |
 |---|---|
-| `docker-compose.yml` | Projeto Compose `genesis` (os cinco serviços acima, labels do Traefik, limites, logs com rotação) |
-| `compose.env.exemplo` | Modelo do `/opt/genesis/.env`: domínios, rede do Traefik, instância do Cloud SQL, versão em produção |
+| `docker-compose.yml` | Projeto Compose `genesis` (os seis serviços acima, labels do Traefik, limites, logs com rotação, os volumes externos dos dados) |
+| `compose.env.exemplo` | Modelo do `/opt/genesis/.env`: domínios, rede do Traefik, pasta dos segredos, horário do backup, versão em produção |
 | `genesis.env.exemplo` | Modelo do `/opt/genesis/genesis.env`: configuração **não secreta** da API (AMBIENTE, TRUST_PROXY, CORS...) |
-| `instalar.sh` | Preparação da VPS, idempotente: confere pré-requisitos, gera os segredos da aplicação, acerta permissões |
+| `instalar.sh` | Preparação da VPS, idempotente: confere pré-requisitos, cria os volumes dos dados, gera os segredos (aplicação, banco e arquivos), acerta permissões |
 | `implantar.sh` | `implantar <versão>`, `voltar`, `estado`, `tarefa <comando>`, `backup <...>`, `token-monitor`, `pdv <atual\|publicar\|retirar>`, `logs [guardar]` |
 | `implantar-sem-actions.sh` | Implantação pela própria VPS, sem o GitHub Actions (D70): baixa o commit da `main`, monta as imagens na VPS e roda o `instalar.sh` e o `implantar.sh` ([Implantar sem o GitHub Actions](#implantar-sem-o-github-actions-d70)) |
 | `vigia/` | Vigia da implantação (D70, OP-B4 e OP-B7): `vigia-implantacao.sh` (uma rodada: a tag de pedido do dono, a ponta nova da `main` fora da janela ou o release novo do PDV → `implantar-sem-actions.sh`), `genesis-vigia.service` + `genesis-vigia.timer` (a cada 2 minutos) e `instalar-vigia.sh` (instalar, `--estado`, `--desligar` e o `--autoatualizar` que o vigia roda depois de cada `ok`, OP-B9; uma cópia dele fica em `/opt/genesis/vigia`) ([Vigia da implantação](#vigia-da-implantação-d70-op-b4-e-op-b7)) |
 | `backup/` | Imagem do `genesis-backup` (`Dockerfile`), o script `genesis-backup.sh` (agendar, agora, estado, listar, restaurar) e os testes de unidade dele (`testar-genesis-backup.sh`, sem Docker; rodam no CI) |
-| `teste/` | Teste local da stack (override com PostgreSQL 18, Traefik e S3 locais, `testar-local.sh`; com `--sem-actions`, também o ensaio do `implantar-sem-actions.sh`) e os testes de unidade dos logs guardados pelo `implantar.sh` (`testar-implantar-logs.sh`), do `implantar-sem-actions.sh` (`testar-implantar-sem-actions.sh`) e do vigia da implantação (`testar-vigia-implantacao.sh`), sem Docker; rodam no CI e no `scripts/verificar-local.sh` |
+| `teste/` | Teste local da stack (override com PostgreSQL 18, Traefik e S3 locais, `testar-local.sh`; com `--sem-actions`, também o ensaio do `implantar-sem-actions.sh`) e os testes de unidade dos logs guardados pelo `implantar.sh` (`testar-implantar-logs.sh`), do `genesis-servicos.env` do `instalar.sh` (`testar-instalar.sh`), do `implantar-sem-actions.sh` (`testar-implantar-sem-actions.sh`) e do vigia da implantação (`testar-vigia-implantacao.sh`), sem Docker; rodam no CI e no `scripts/verificar-local.sh` |
 
 Na VPS fica assim (o workflow cria tudo, menos os segredos do Google):
 
@@ -77,15 +78,22 @@ Na VPS fica assim (o workflow cria tudo, menos os segredos do Google):
     implantacao/             # root:101 750: estado.json do vigia (640), montada só leitura no genesis-web
                              # (/srv/download/implantacao): a única saída pública da VPS (D70)
     .recebendo.*/            # temporários do `implantar.sh pdv publicar` (root 700; somem no fim)
-  segredos/                # root, 700
-    genesis-google.env       # banco e armazenamento (gerado no Cloud Shell), 600
-    gcp-conta-servico.json   # chave da conta de serviço genesis-vps, root:65532 640
+  segredos/                # root, 700; todos os arquivos 600 (instalar.sh)
+    genesis-servicos.env     # DATABASE_URL e ARMAZENAMENTO_* (o banco e os arquivos na VPS): a API, a tarefa e o
+                             # backup (instalar.sh numa instalação nova; implantar.sh migrar-banco na saída do
+                             # Cloud SQL)
+    genesis-postgres.env     # POSTGRES_PASSWORD, o superusuário do genesis-postgres (instalar.sh)
+    genesis-armazenamento.env  # RUSTFS_ACCESS_KEY e RUSTFS_SECRET_KEY, as chaves do genesis-armazenamento
+                             # (instalar.sh)
     genesis-app.env          # JWT_SEGREDO, JWT_SEGREDO_PLATAFORMA, CHAVE_MESTRA (instalar.sh) e o
-                             # MONITOR_TOKEN_SHA256 (implantar.sh token-monitor), 600
+                             # MONITOR_TOKEN_SHA256 (implantar.sh token-monitor)
+    genesis-google.env       # do tempo do Cloud SQL (gerado no Cloud Shell): fica como registro e como origem da
+    gcp-conta-servico.json   # cópia dos arquivos do bucket do Google; nenhum container os lê mais
 ```
 
-E um volume Docker, `genesis-backup-trabalho`, onde o backup escreve cada dump antes de enviar (apagado depois do
-envio). Os backups em si ficam no bucket, em `backups/`.
+E três volumes Docker: `genesis-backup-trabalho`, onde o backup escreve cada dump antes de enviar (apagado depois do
+envio), e os **externos** `genesis-postgres-dados` (o banco) e `genesis-objetos` (os arquivos e os backups, no bucket
+`genesis-arquivos`), criados pelo `instalar.sh` ([Banco e arquivos na VPS](#banco-e-arquivos-na-vps)).
 
 ---
 
@@ -417,7 +425,7 @@ VPS, o que leva alguns minutos e usa a CPU e o disco dela (a versão em produç�
 | Etapa | O que faz |
 |---|---|
 | Conferências | Recusa se não for `root`, se o commit não tiver o formato do workflow (7 a 40 caracteres hexadecimais), se houver menos de **5 GB livres** no disco do Docker ou do `/opt/genesis` (`GENESIS_ESPACO_MINIMO_GB`) ou se outra implantação estiver rodando (a trava do `implantar.sh` ou outra execução deste script) |
-| 1. Commit | Clona (na primeira vez) ou atualiza o repositório público em `/opt/genesis/fonte` (root, 700; sem token: o repositório é público) e confere que o commit está no histórico da `main` (commit de outro branch ou de PR é recusado) |
+| 1. Commit | Clona (na primeira vez) ou atualiza o repositório público em `/opt/genesis/fonte` (root, 700; sem token: o repositório é público) e confere que o commit está no histórico da `main` (commit de outro branch ou de PR é recusado) e, numa VPS com o banco na VPS, que o `docker-compose.yml` dele tem o `genesis-postgres` (o commit do tempo do Cloud SQL é recusado: [Banco e arquivos na VPS](#banco-e-arquivos-na-vps) › Travas) |
 | 2. Versão | O commit em 12 caracteres, como no workflow: a tag das imagens e o nome da release |
 | 3. Imagens | `genesis-api`, `genesis-web` e `genesis-backup` `:<versão>`, com os mesmos Dockerfiles do workflow, montadas na VPS (no lugar do `docker save \| ssh docker load`), com `nice`/`ionice` |
 | 4. Arquivos | `docker-compose.yml`, `implantar.sh`, `instalar.sh` e os dois modelos do commit em `/opt/genesis/releases/<versão>` |
@@ -900,6 +908,88 @@ correção com versão maior.
 - **`voltar` não mexe na página**: o instalador publicado continua. Voltar para uma versão anterior a esta mudança
   (sem a montagem) deixa a página dizendo "ainda não foi publicado" até a próxima implantação.
 - **Memória**: nada muda nos limites (o `genesis-web` continua com 128 MB; o nginx só serve o arquivo do disco).
+
+## Banco e arquivos na VPS
+
+Desde o banco-na-vps (D161, plano `docs/planos/banco-na-vps-plano.md`), o banco e os arquivos ficam na própria VPS,
+em dois containers só do Genesis, separados dos outros projetos, só na rede interna `genesis-interna` (nenhuma porta
+publicada no host):
+
+- **`genesis-postgres`** (PostgreSQL 18.7): o `genesis_control` e os `genesis_emp_<codigo>`. Os dados ficam no volume
+  Docker **externo** `genesis-postgres-dados`. A API, as tarefas e o backup entram com o usuário `genesis` (LOGIN,
+  CREATEDB e CREATEROLE, **sem** SUPERUSER, como era no Cloud SQL), cuja senha está no `DATABASE_URL` do
+  `genesis-servicos.env`. O superusuário `postgres` só é usado de dentro do container, pelo socket:
+  `docker exec -i genesis-postgres psql -U postgres` (sem senha na linha de comando).
+- **`genesis-armazenamento`** (RustFS 1.0.4, um S3 como o do Google): fotos dos produtos, XMLs de fornecedor,
+  exportações e os backups, no bucket `genesis-arquivos` (com versionamento: um arquivo trocado ou apagado por engano
+  fica como versão antiga por 90 dias). Os dados ficam no volume externo `genesis-objetos`. Console desligado. A rota
+  pública dos downloads do ERP (URLs assinadas pelo Traefik) entra no BV-B4.
+
+**Volumes externos.** O `instalar.sh` cria os dois volumes se faltarem (`docker volume create`, com o label
+`br.com.grupoicebeer.genesis.dados`). O Compose nunca os cria nem apaga: um `docker compose down -v` não leva os
+dados, e sem os volumes o `up` falha em vez de subir um banco vazio. **Nunca** rode `docker volume rm` neles nem
+`docker volume prune -a` na VPS. No primeiro uso o Docker copia para o volume vazio o dono da pasta da imagem (o
+usuário 70 do PostgreSQL, o 10001 do RustFS), e por isso os containers rodam sem root e sem nenhuma capacidade.
+
+**Segredos novos** (em `/opt/genesis/segredos`, root, 600; o `instalar.sh` gera só o que falta e nunca troca um que
+existe):
+
+| Arquivo | O que tem | Quem lê |
+|---|---|---|
+| `genesis-servicos.env` | `DATABASE_URL` (`postgres://genesis:<senha>@genesis-postgres:5432/genesis_control`) e `ARMAZENAMENTO_*` (o RustFS: `http://genesis-armazenamento:9000`, `us-east-1`, `genesis-arquivos`, as chaves, estilo caminho) e o `ARMAZENAMENTO_ENDPOINT_PUBLICO` (`https://<ERP_DOMINIO>`) | API, tarefa e backup |
+| `genesis-postgres.env` | `POSTGRES_PASSWORD` (o superusuário; só vale na criação do banco, no primeiro uso do volume) | `genesis-postgres` |
+| `genesis-armazenamento.env` | `RUSTFS_ACCESS_KEY` e `RUSTFS_SECRET_KEY` (as mesmas `ARMAZENAMENTO_CHAVE_*` do `genesis-servicos.env`) | `genesis-armazenamento` |
+
+O `genesis-servicos.env` nasce de dois jeitos: numa **instalação nova** (sem o `genesis-google.env`), o
+`instalar.sh` gera com uma senha nova do `genesis`; na **saída do Cloud SQL**, o `implantar.sh migrar-banco` (BV-B3)
+gera a partir do `genesis-google.env`, com a **mesma senha** de antes (o controle guarda a senha cifrada em
+`servidores_banco`) e o host trocado para `genesis-postgres`. Na instalação nova, a execução que acabou de criar o
+`/opt/genesis/.env` a partir do modelo **não** gera o arquivo (o `ARMAZENAMENTO_ENDPOINT_PUBLICO` sai do `ERP_DOMINIO`
+desse `.env`, que vem com o domínio da produção da Ice Beer): ela avisa, e o arquivo nasce quando o `instalar.sh` roda
+de novo, depois de conferidos os domínios. E o `instalar.sh` **recusa** gerar um arquivo novo quando o volume
+`genesis-postgres-dados` já tem um banco (o `PG_VERSION` de um cluster): a senha nova não seria a da role `genesis`
+nem a que o controle guarda; o arquivo certo volta do cofre de senhas. Se ele existe, o `instalar.sh` confere as
+chaves e avisa se o banco não é o `genesis-postgres`, se o endpoint não é o do RustFS, se as chaves do bucket não são
+as do `genesis-armazenamento.env` ou se o `ARMAZENAMENTO_ENDPOINT_PUBLICO` não é `https://<ERP_DOMINIO do .env>` (o
+domínio trocado depois: corrija só essa linha à mão). Nunca troque a senha do `DATABASE_URL` à mão. O `genesis-google.env` e o
+`gcp-conta-servico.json` do tempo do Cloud SQL ficam como estavam: nenhum container os lê.
+
+**O passo 1/4 da implantação** ("Banco e arquivos na VPS"): confere o `genesis-servicos.env` e os volumes, sobe
+`genesis-postgres` e `genesis-armazenamento` e espera ficarem saudáveis, cria a role do `DATABASE_URL` (o `genesis`)
+se ela não existe (uma que já existe não é tocada), garante o bucket (`genesis-backup garantir-bucket`, num container
+avulso da imagem da versão: cria o bucket, liga o versionamento e as regras de ciclo de vida) e confere que o
+`genesis_control` existe. Só então vêm as migrações, a troca de API, ERP e backup, como antes.
+
+**Travas** (a implantação recusa com saída 1 e **nada muda**; o vigia publica `falhou` para esse commit):
+
+| Quando | Mensagem | O que fazer |
+|---|---|---|
+| Falta o `genesis-servicos.env` e existe o `genesis-google.env` | `migração do banco pendente` | A migração do Cloud SQL: `bash /opt/genesis/releases/<versão>/implantar.sh migrar-banco <pasta das cópias do dia>` (BV-B3). É o que acontece de propósito no primeiro merge com o banco na VPS: o vigia implanta e recusa |
+| Falta o `genesis-servicos.env` e não existe o `genesis-google.env` | `rode antes o instalar.sh desta versão` | `bash /opt/genesis/releases/<versão>/instalar.sh` numa instalação nova (se ele acabou de criar o `.env`, confira os domínios e rode de novo). Se a VPS já tem o banco, o `instalar.sh` recusa (`o volume genesis-postgres-dados já tem um banco`): restaure o `genesis-servicos.env` do cofre de senhas |
+| O `genesis_control` não existe no `genesis-postgres` | `banco vazio` | Saindo do Cloud SQL: o `migrar-banco`. Instalação nova de verdade (nenhum dado a restaurar): `GENESIS_BANCO_NOVO=1 bash /opt/genesis/releases/<versão>/implantar.sh implantar <versão>` |
+| A versão pedida no `implantar` ou no `voltar` é do tempo do Cloud SQL (o compose dela não tem o `genesis-postgres`) | `a versão X ainda usa o Cloud SQL` | Implantar uma versão nova. O `voltar` logo depois da migração cai aqui (a anterior é a do Cloud SQL) |
+| O commit pedido ao `implantar-sem-actions.sh` (o pedido por tag `implantar/...` do vigia, ou à mão) é do tempo do Cloud SQL, numa VPS que já tem o banco na VPS (o `genesis-servicos.env` ou o volume `genesis-postgres-dados`) | `a versão X ainda usa o Cloud SQL` (na etapa 1, antes de montar as imagens) | Pedir um commit com o banco na VPS. A trava fica no `implantar-sem-actions.sh` (sempre a cópia da `main`) porque a etapa 6 roda o `instalar.sh` e o `implantar.sh` **do commit pedido**, e os de antes do banco na VPS não têm a recusa |
+
+O `tarefa` também recusa com o banco vazio (um `tarefa migrar-controle` criaria o controle vazio), salvo
+`GENESIS_BANCO_NOVO=1`. Sem essas travas, o vigia, que implanta sozinho cada merge da `main`, subiria o banco vazio e
+a migração do controle criaria um `genesis_control` novo e sem dados por cima da restauração que faltava; depois
+disso o `restaurar` recusaria (nunca escreve por cima) e a API subiria "saudável" sem nada. Uma implantação nova que
+não fica saudável não volta sozinha para uma anterior do tempo do Cloud SQL (subir o compose dela tiraria o banco e os
+arquivos do ar).
+
+**Conferir** (no terminal da VPS): `bash /opt/genesis/implantar.sh estado` mostra os containers (com
+`genesis-postgres` e `genesis-armazenamento`), a memória, o espaço dos dois volumes e o disco livre, e avisa se a
+migração está pendente. Um `psql` no banco: `bash /opt/genesis/implantar.sh backup psql genesis_control` (como o
+`genesis`) ou, como superusuário, `docker exec -it genesis-postgres psql -U postgres`.
+
+**Swap (D165).** O teto somado dos containers subiu para 3136 MiB; a recomendação do dono (BV-Q4) inclui um swap de
+2 GB na VPS, como folga do sistema. Para conferir: `free -h` (a linha `Swap:`). Se ela mostrar `0B`:
+
+```bash
+fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+echo '/swapfile none swap sw 0 0' >> /etc/fstab   # continua depois de reiniciar a VPS
+free -h                                           # Swap: 2.0Gi
+```
 
 ## Backup (I1b)
 
@@ -1737,6 +1827,112 @@ ficaram com o faturamento suspenso, para containers na VPS).
   temporário foi ensaiada com o PostgreSQL 16 da sessão, acima), e `copiar-bucket` de 1006 objetos (mais de uma
   página, chaves com espaço, acento, `+` e `&`, um objeto de 0 byte) em ~41 s, a segunda rodada sem cópia, e a origem
   sem bucket, com a chave errada e sem DNS saindo com 3.
+
+### BV-B2 — o banco e os arquivos na VPS, com as travas (23/12/2026)
+
+- **Dois containers, os mesmos padrões dos outros.** `genesis-postgres` (`postgres:18.7-alpine3.25`, `user: 70:70`)
+  e `genesis-armazenamento` (`rustfs/rustfs:1.0.4`, o usuário 10001 da imagem), os dois `read_only`, `cap_drop:
+  [ALL]`, `no-new-privileges`, logs com rotação, `restart: unless-stopped`, `traefik.enable: 'false'` e só na rede
+  interna. O PostgreSQL tem tmpfs em `/var/run/postgresql` e `/tmp`, `shm_size: 128m`, `stop_grace_period: 60s` (o
+  checkpoint antes de sair; o padrão de 10 s pode virar SIGKILL e recuperação na subida) e os ajustes do plano
+  (`max_connections=100`, `shared_buffers=128MB`, `effective_cache_size=256MB`, `work_mem=4MB`,
+  `maintenance_work_mem=64MB`, `password_encryption=scram-sha-256`) pela linha de comando, sem arquivo de
+  configuração montado. O RustFS escreve o log em `/logs` (`RUSTFS_OBS_LOG_DIRECTORY` da imagem, nível `warn`; 2,7 KB
+  na subida): tmpfs de 16 MB, que conta no limite; o stdout dele só diz que subiu.
+- **O healthcheck do banco é pela rede** (`pg_isready -h 127.0.0.1`), não pelo socket: na primeira subida, o
+  entrypoint da imagem cria o cluster com um servidor temporário só no socket, e o socket diria "pronto" antes da
+  hora (o `up --wait` seguiria e a role falharia). `start_period` de 60 s com `start_interval` de 2 s.
+- **Volumes externos, com o dono certo sem root.** O `instalar.sh` cria `genesis-postgres-dados` e `genesis-objetos`
+  com `docker volume create` e um label próprio (`br.com.grupoicebeer.genesis.dados`, não o
+  `com.docker.compose.project`: o Compose não adota nem apaga volume externo, e o label dele confundiria quem filtra
+  por projeto). O volume do banco vai em `/var/lib/postgresql` (o `VOLUME` da imagem 18; o PGDATA é
+  `/var/lib/postgresql/18/docker`): no primeiro uso o Docker copia para o volume vazio o dono e o modo da pasta da
+  imagem (70, 1777; o do RustFS, 10001, 750), então nenhum `chown` nem container com root é preciso. Conferido no
+  ensaio: o PGDATA nasceu 70:70 700 e o `/data` 10001:10001 750; o `down -v` não apagou nenhum dos dois.
+- **Senhas e chaves só em hexadecimal** (`openssl rand -hex`): vão sem escape no `DATABASE_URL` e no formato
+  `KEY=valor` do `env_file` do Compose (que trata aspas e `#` de um jeito próprio). A chave de acesso do RustFS é
+  `genesis<16 hex>` e a secreta, 64 hex. Gravadas por rename (`.novo` e `mv`), 600, root: nunca um arquivo de
+  segredo pela metade.
+- **`genesis-servicos.env` só nasce do `instalar.sh` numa instalação nova** (sem o `genesis-google.env`). Com o
+  `genesis-google.env` e sem o `genesis-servicos.env`, o `instalar.sh` só avisa (não falha: o vigia roda o
+  `instalar.sh` antes do `implantar.sh`, e a recusa tem de vir com a mensagem da migração); quem gera, com a senha de
+  antes, é o `migrar-banco` (BV-B3). O `ARMAZENAMENTO_ENDPOINT_PUBLICO` já vai no arquivo da instalação nova (a API o
+  ignora até o BV-B4: o zod da configuração descarta variável desconhecida).
+- **A role `genesis` nasce da senha do `DATABASE_URL`, decodificada como a API decodifica** (só os `%XX`, como o
+  `decodificar_url` do backup: `+` é `+` e a barra invertida é literal), com as aspas simples dobradas, num SQL que
+  vai pela entrada padrão do `docker exec -i genesis-postgres psql -U postgres` (nada na linha de comando, que o `ps`
+  do host mostra). A sessão liga `log_min_error_statement = panic`: um erro no `create role` não leva o comando, com a
+  senha, para o log do PostgreSQL. Quem decide criar é o `\if` do próprio psql (a role que já existe não é tocada; o
+  `implantar.sh` só avisa se ela não tiver LOGIN, CREATEDB e CREATEROLE ou tiver SUPERUSER). O usuário da URL tem de
+  ser um nome simples e não pode ser o `postgres`. Conferido no ensaio com a senha `p%2Bq+r\s%27t'u%3Av` na URL: a role
+  nasceu com LOGIN, CREATEDB e CREATEROLE, o login pela rede com a senha decodificada entrou, o com a senha errada
+  não, e o log do PostgreSQL não tinha a senha.
+- **A ordem do passo 1/4:** o `genesis-servicos.env` e os volumes antes de tudo (sem eles, nada sobe); `up -d --wait`
+  só do banco e dos arquivos; a role; o bucket (`compose run --rm --no-deps -T genesis-backup garantir-bucket`: a
+  imagem da versão nova, sem subir o backup antigo nem o novo); e o `genesis_control` por último, a trava que mais
+  importa, antes de qualquer migração. Subir o banco e criar a role e o bucket numa implantação que depois recusa não
+  cria banco nenhum, e o `migrar-banco` faz o mesmo antes de restaurar.
+- **`GENESIS_BANCO_NOVO=1` é por execução**, nunca gravado em arquivo: a instalação nova de verdade passa por ele uma
+  vez (o `implantar` com o aviso, depois o `tarefa` se precisar); dali em diante o `genesis_control` existe e a trava
+  nunca mais pesa.
+- **A versão do tempo do Cloud SQL é a que não tem `genesis-postgres` no compose** (`^  genesis-postgres:`), conferida
+  no `implantar` e no `voltar` antes de qualquer `up` (o `--remove-orphans` do `subir` tiraria o banco e os arquivos do
+  ar e a API apontaria para um proxy sem banco). Pelo mesmo motivo a volta automática de uma implantação que não
+  ficou saudável não acontece quando a anterior é dessa época (avisa e para).
+- **A mesma trava no `implantar-sem-actions.sh`, para o pedido por tag de um commit antigo.** O vigia (e o comando à
+  mão) roda a cópia da `main` do `implantar-sem-actions.sh`, mas a etapa 6 roda o `instalar.sh` e o `implantar.sh` do
+  commit pedido: num commit de antes do BV-B2 eles não têm a recusa, o `instalar.sh` antigo passaria (o
+  `genesis-google.env` e a chave continuam na VPS) e o `implantar.sh` antigo migraria no Cloud SQL e subiria o compose
+  antigo, tirando o banco e os arquivos da VPS do ar (se o Cloud SQL voltasse a responder, a produção subiria
+  "saudável" com os dados velhos). Por isso o `implantar-sem-actions.sh` lê o `docker-compose.yml` do commit (`git
+  show`, lido inteiro antes do `grep`: com o `pipefail`, um `git show | grep -q` poderia falhar pelo SIGPIPE) e
+  recusa, na etapa 1 (antes de montar as imagens; no `--simular` também), o commit sem o `genesis-postgres` quando a
+  VPS já tem o banco na VPS: o `genesis-servicos.env` **ou** o volume `genesis-postgres-dados` (que o `instalar.sh`
+  novo cria mesmo com a migração pendente; numa VPS assim, voltar ao Cloud SQL suspenso também não serve). Numa VPS
+  sem nenhum dos dois (antes do primeiro `instalar.sh` novo), o commit antigo continua passando, como antes.
+- **O `genesis-servicos.env` de uma instalação nova não nasce na execução que criou o `.env`** a partir do modelo:
+  o `ARMAZENAMENTO_ENDPOINT_PUBLICO` sai do `ERP_DOMINIO` desse `.env`, que vem com o domínio da produção da Ice Beer,
+  e uma VPS de teste ou homologação ficaria com as URLs assinadas apontando para a produção, sem aviso. A execução
+  avisa e termina com o próximo passo (conferir os domínios e rodar de novo; a implantação recusa até lá pela falta
+  do arquivo). E o arquivo que existe é conferido contra o `.env`: o `ARMAZENAMENTO_ENDPOINT_PUBLICO` diferente de
+  `https://<ERP_DOMINIO>` avisa (sem os valores, sem mexer no arquivo; sem a chave, não avisa).
+- **Um banco no volume sem o `genesis-servicos.env`: o `instalar.sh` recusa em vez de inventar uma senha.** Sem o
+  arquivo e sem o `genesis-google.env`, ele confere o volume `genesis-postgres-dados` (o `.Mountpoint` do driver
+  local) e, se acha o `PG_VERSION` de um cluster (até 3 níveis: o PGDATA da imagem 18 é `18/docker`), para com a
+  mensagem de restaurar o arquivo do cofre: um arquivo novo teria uma senha que a role `genesis` e o
+  `servidores_banco` do controle não conhecem, e a implantação seguinte diria "role mantida" e só falharia na
+  autenticação da migração do controle, com a causa escondida. O volume vazio (ou só com pastas) é instalação nova.
+  A mensagem do `implantar.sh` sem o arquivo diz o mesmo, e a da role que já existe diz que a senha não é conferida
+  ali (a migração do controle recusa na autenticação, sem escrever nada).
+- **O fluxo da implantação ficou no `implantar_com_trava`**, separado do `implantar` (que só confere a versão e
+  chama). A trava (`flock` do `.implantacao.lock`) é pega uma vez, no fim do script, para qualquer ação: o
+  `migrar-banco` do BV-B3 termina pelo `implantar_com_trava` sem soltar a trava no meio.
+- **`estado`:** sai a conferência da chave do proxy (65532); o `docker stats` lista os containers novos; o espaço dos
+  dois volumes vem do `du` da pasta do volume no host (o driver `local`), mais o disco livre; avisa a migração
+  pendente.
+- **Memória:** 512 MB para o banco (no ensaio, ~78 MiB logo depois de subir) e 256 MB para o RustFS (~87 MiB logo
+  depois de subir; ~73 MB em repouso no ensaio do plano); soma com a tarefa 3136 MiB, conferida no CI e no
+  `compose_producao` do `scripts/verificar-local.sh` (com os quatro arquivos de segredo vazios).
+- **Testes:** `testar-implantar-logs.sh` (o dublê do Docker responde ao `volume inspect` e ao `exec ... psql` do
+  `genesis-postgres`, guardando o SQL): a ordem do passo 1/4 até as migrações, a senha com `%2B`, `+`, barra
+  invertida, aspas e `%3A` decodificada e escapada no SQL e nunca na saída nem na linha de comando do Docker, a role
+  que já existe, a recusa sem o `genesis-servicos.env` (com o comando da migração, ou o do `instalar.sh`) e sem os
+  volumes, sem subir nada; o banco vazio recusado no `implantar` e no `tarefa`, sem migrar, e o `GENESIS_BANCO_NOVO=1`;
+  a versão do tempo do Cloud SQL recusada no `implantar` e no `voltar`, sem subir nada, e a falta de volta automática
+  para ela; a forma do SQL da role (a contagem com o `\gset`, o `\if :criar` e o `create role` só dentro dele), a
+  role sem os atributos (avisa e segue) e a resposta inesperada do `psql` (recusa sem garantir o bucket nem migrar);
+  os cenários de antes (logs guardados, volta automática, saída sem dados da VPS) com as versões novas.
+  `testar-instalar.sh` (dublês de `docker`, `id` e `chown`; no CI e na verificação local): o `genesis-servicos.env`
+  adiado na execução que criou o `.env`, gerado na seguinte com o domínio conferido e nunca trocado depois, o aviso
+  do endpoint público com o domínio trocado, a recusa com o `PG_VERSION` no volume, o volume sem cluster e a VPS do
+  tempo do Cloud SQL, sem segredo na saída. `testar-implantar-sem-actions.sh`: o commit sem o `genesis-postgres`
+  recusado antes de montar (com o `genesis-servicos.env` ou o volume; no `--simular` também), o com ele implantado.
+  **Ensaio real** (23/12/2026, na sessão, com o Docker 29 e o Compose 5.8.1): o `instalar.sh` duas vezes numa pasta
+  temporária (os segredos iguais na segunda, 700/600, os volumes com o label), o `implantar` de verdade até o passo
+  1/4 com o banco vazio (recusado, com os dois containers saudáveis, a role e o bucket com versionamento e ciclo de
+  vida), o mesmo com `GENESIS_BANCO_NOVO=1` (passou ao passo 2/4) e com o `genesis_control` criado (a role mantida, o
+  bucket "já existe"), o `estado` com os volumes, e o `instalar.sh` numa VPS do tempo do Cloud SQL (só o aviso da
+  migração pendente). O `testar-local.sh` (a stack inteira) é do BV-B6.
 
 ## Pendências
 

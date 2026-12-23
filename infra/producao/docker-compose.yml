@@ -1,22 +1,25 @@
 # Genesis em produção na VPS da Hostinger (Implantação do piloto, I1; README desta pasta).
 # Projeto Compose próprio (`genesis`), separado do `icebeer`: nunca publica porta no host. O Traefik que já roda na VPS
 # (dono das portas 80/443) acha os containers pela rede externa `proxy` e pelos labels abaixo (mesmo padrão do n8n).
-# O banco é o Cloud SQL (PostgreSQL 18), alcançado só pelo Cloud SQL Auth Proxy nesta rede interna.
+# O banco e os arquivos ficam na própria VPS (banco-na-vps, D161): o PostgreSQL 18 (genesis-postgres) e o S3 do
+# RustFS (genesis-armazenamento), só nesta rede interna, com os dados em volumes externos (instalar.sh). Até o
+# BV-B2 eram o Cloud SQL, pelo Cloud SQL Auth Proxy, e o bucket do Google.
 #
 # Uso (o implantar.sh faz isso; à mão, sempre de /opt/genesis):
-#   docker compose up -d --wait                  # proxy do banco, API, ERP e backup
+#   docker compose up -d --wait                  # banco, arquivos, API, ERP e backup
 #   docker compose run --rm genesis-tarefa ...   # migrações e comandos da API (perfil "tarefa")
-# Variáveis de interpolação (domínios, versão, instância do Cloud SQL) vêm do /opt/genesis/.env (compose.env.exemplo);
-# as da aplicação, de genesis.env (não secretas) e de segredos/*.env (root, 600; nunca no repositório).
+# Variáveis de interpolação (domínios, versão) vêm do /opt/genesis/.env (compose.env.exemplo); as da aplicação, de
+# genesis.env (não secretas) e de segredos/*.env (root, 600; nunca no repositório): genesis-servicos.env (DATABASE_URL
+# e ARMAZENAMENTO_*, da API, da tarefa e do backup), genesis-app.env (JWT e CHAVE_MESTRA, da API e da tarefa),
+# genesis-postgres.env (a senha do superusuário) e genesis-armazenamento.env (as chaves do RustFS).
 #
-# Memória (decisão do dono, 03/11/2026): 2,5 GB somados — API 1984 MB (heap do Node 1,5 GB), ERP 128 MB, proxy
-# 192 MB, backup 64 MB e o container de tarefa (192 MB, só enquanto roda; ele roda com a API no ar). Soma dos limites,
-# com a tarefa: 1984 + 128 + 192 + 64 + 192 = 2560 MiB (o CI e o teste local conferem). O proxy era 256 MB no I1 e
-# cedeu 64 MB ao backup (I1b); a API era 2048 MB e cedeu 64 MB à tarefa (OP-B5; README › Decisões técnicas).
-# Exceção transitória: na primeira implantação com este compose (e na seguinte a um `voltar` para uma versão
-# anterior ao OP-B5) as migrações já rodam nesta tarefa com a API antiga, de 2048 MB, no ar: por alguns minutos,
-# 2624 MiB. Sem swap além do limite (memswap = mem): estourar reinicia o container (ou derruba só a tarefa) em vez
-# de deixar a VPS lenta.
+# Memória (decisão do dono, 03/11/2026, e BV-Q4 → D165, 23/12/2026): ~3,1 GB somados — API 1984 MB (heap do Node
+# 1,5 GB), ERP 128 MB, banco 512 MB, arquivos 256 MB, backup 64 MB e o container de tarefa (192 MB, só enquanto roda;
+# ele roda com a API no ar). Soma dos limites, com a tarefa: 1984 + 128 + 512 + 256 + 64 + 192 = 3136 MiB (o CI e a
+# verificação local conferem). Antes do banco na VPS eram 2560 MiB (com o proxy do Cloud SQL, 192 MB, que saiu); o
+# proxy era 256 MB no I1 e cedeu 64 MB ao backup (I1b); a API era 2048 MB e cedeu 64 MB à tarefa (OP-B5; README ›
+# Decisões técnicas). Sem swap além do limite (memswap = mem): estourar reinicia o container (ou derruba só a tarefa)
+# em vez de deixar a VPS lenta. O swap de 2 GB da VPS (D165) é a folga do sistema, não dos containers.
 name: genesis
 
 x-logs: &logs
@@ -26,41 +29,101 @@ x-logs: &logs
     max-file: '5'
 
 x-env-api: &env-api
-  - path: ${GENESIS_SEGREDOS:-/opt/genesis/segredos}/genesis-google.env
+  - path: ${GENESIS_SEGREDOS:-/opt/genesis/segredos}/genesis-servicos.env
   - path: ${GENESIS_SEGREDOS:-/opt/genesis/segredos}/genesis-app.env
   - path: ./genesis.env
 
 services:
-  genesis-cloudsql-proxy:
-    # Variante alpine: tem `wget` para o healthcheck (a distroless não tem shell). Usuário nonroot (uid/gid 65532).
-    image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.21.0-alpine
-    container_name: genesis-cloudsql-proxy
+  # Banco de dados (banco-na-vps BV-B2, D161): o PostgreSQL 18 do genesis_control e dos genesis_emp_*, só na rede
+  # interna (sem porta publicada no host). Os dados ficam no volume EXTERNO genesis-postgres-dados, criado pelo
+  # instalar.sh: um `docker compose down -v` não o apaga. O PGDATA da imagem 18 é /var/lib/postgresql/18/docker; o
+  # volume vai em /var/lib/postgresql (o lugar que a imagem declara), e no primeiro uso o Docker copia para ele o dono
+  # da pasta da imagem (o usuário postgres, 70). O superusuário `postgres` (senha em genesis-postgres.env) só é usado
+  # de dentro do container, pelo socket (`docker exec -i genesis-postgres psql -U postgres`, SQL pela entrada padrão);
+  # a API, as tarefas e o backup entram como `genesis` (LOGIN, CREATEDB e CREATEROLE, sem SUPERUSER, como no Cloud
+  # SQL), criado pelo implantar.sh com a senha do DATABASE_URL de genesis-servicos.env.
+  genesis-postgres:
+    image: postgres:18.7-alpine3.25
+    container_name: genesis-postgres
+    user: '70:70'
+    # Ajustes para a VPS (o banco tem poucos MB; o teto do container é 512 MB): o cache do sistema operacional faz o
+    # resto. O teto de conexões da API (10 do controle + 4 do pg-boss + 5 por empresa) fica bem abaixo de 100.
     command:
-      - --address=0.0.0.0
-      - --port=5432
-      - --credentials-file=/segredos/gcp-conta-servico.json
-      - --health-check
-      - --http-address=127.0.0.1
-      - --http-port=9090
-      - --structured-logs
-      - --max-sigterm-delay=20s
-      - --exit-zero-on-sigterm
-    environment:
-      CSQL_PROXY_INSTANCE_CONNECTION_NAME: ${CLOUDSQL_INSTANCIA:?defina CLOUDSQL_INSTANCIA no /opt/genesis/.env}
+      - postgres
+      - -c
+      - max_connections=100
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - effective_cache_size=256MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - password_encryption=scram-sha-256
+    env_file:
+      - path: ${GENESIS_SEGREDOS:-/opt/genesis/segredos}/genesis-postgres.env
     volumes:
-      # root:65532 e 640 (instalar.sh): só o root e o usuário do proxy leem a chave da conta de serviço.
-      - ${GENESIS_SEGREDOS:-/opt/genesis/segredos}/gcp-conta-servico.json:/segredos/gcp-conta-servico.json:ro
+      - genesis-postgres-dados:/var/lib/postgresql
     networks: [interna]
+    # Pela rede (-h 127.0.0.1), não pelo socket: na primeira subida, o entrypoint da imagem roda um servidor
+    # temporário só no socket enquanto cria o cluster, e o socket diria "pronto" antes da hora.
     healthcheck:
-      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:9090/readiness']
+      test: ['CMD', 'pg_isready', '-q', '-U', 'postgres', '-d', 'postgres', '-h', '127.0.0.1']
       interval: 10s
       timeout: 5s
-      start_period: 20s
+      start_period: 60s
+      start_interval: 2s
       retries: 6
-    # 192 MB (I1b): o proxy é um processo Go que só repassa conexões; 64 MB dos 256 do I1 foram para o backup.
-    mem_limit: 192m
-    memswap_limit: 192m
+    # 512 MB (BV-Q4 → D165): shared_buffers de 128 MB, até 100 conexões com work_mem de 4 MB e a manutenção.
+    mem_limit: 512m
+    memswap_limit: 512m
+    shm_size: 128m
     read_only: true
+    tmpfs: ['/var/run/postgresql', '/tmp']
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    restart: unless-stopped
+    # O PostgreSQL termina as conexões e grava o checkpoint antes de sair (o padrão de 10 s pode virar SIGKILL e uma
+    # recuperação na subida seguinte).
+    stop_grace_period: 60s
+    logging: *logs
+    labels:
+      traefik.enable: 'false'
+
+  # Arquivos (banco-na-vps BV-B2, BV-Q1 → D162): o S3 do RustFS (o mesmo do ambiente de desenvolvimento e do teste
+  # local) no lugar do bucket do Google: fotos dos produtos, XMLs de fornecedor, exportações e os backups, no bucket
+  # genesis-arquivos (o implantar.sh o cria com `genesis-backup garantir-bucket`, com versionamento). Dados no volume
+  # EXTERNO genesis-objetos (instalar.sh); no primeiro uso o Docker copia para ele o dono da pasta /data da imagem
+  # (o usuário rustfs, 10001). Chaves em genesis-armazenamento.env (RUSTFS_ACCESS_KEY e RUSTFS_SECRET_KEY, as mesmas
+  # das ARMAZENAMENTO_* de genesis-servicos.env). Console desligado. Só na rede interna por enquanto (a rota pública
+  # das URLs assinadas pelo Traefik é do BV-B4).
+  genesis-armazenamento:
+    image: rustfs/rustfs:1.0.4
+    container_name: genesis-armazenamento
+    env_file:
+      - path: ${GENESIS_SEGREDOS:-/opt/genesis/segredos}/genesis-armazenamento.env
+    environment:
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ENABLE: 'false'
+    volumes:
+      - genesis-objetos:/data
+    networks: [interna]
+    healthcheck:
+      test: ['CMD', 'curl', '-fsS', '-o', '/dev/null', 'http://127.0.0.1:9000/health/live']
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      start_interval: 2s
+      retries: 6
+    # 256 MB (BV-Q4 → D165): ~73 MB em repouso no ensaio do plano e ~87 MiB logo depois de subir no do BV-B2 (23/12/2026).
+    mem_limit: 256m
+    memswap_limit: 256m
+    read_only: true
+    # O RustFS escreve o log dele em /logs (RUSTFS_OBS_LOG_DIRECTORY da imagem): tmpfs pequeno (conta no limite).
+    tmpfs: ['/logs:size=16m,uid=10001,gid=10001', '/tmp:size=16m']
     cap_drop: [ALL]
     security_opt: ['no-new-privileges:true']
     restart: unless-stopped
@@ -78,7 +141,9 @@ services:
       NODE_OPTIONS: --max-old-space-size=1536
       PORTA: '3000'
     depends_on:
-      genesis-cloudsql-proxy:
+      genesis-postgres:
+        condition: service_healthy
+      genesis-armazenamento:
         condition: service_healthy
     networks: [interna, proxy]
     # 1984 MB (OP-B5): 64 MB dos 2 GB do I1 foram para a tarefa; o heap de 1,5 GB continua com 448 MB de folga para
@@ -148,23 +213,26 @@ services:
       traefik.http.routers.genesis-download.service: genesis-web
       traefik.http.services.genesis-web.loadbalancer.server.port: '8080'
 
-  # Backup lógico diário (I1b; README › Backup): pg_dump do genesis_control e de cada genesis_emp_* pelo proxy, todo
-  # dia às BACKUP_HORARIO (Brasília), para o bucket do GCS em backups/AAAA-MM-DD/ (14 dias no bucket, com as versões
-  # apagadas; mais o soft delete do GCS). Só os segredos do Google
-  # (banco e bucket); nenhum segredo da aplicação. Os dumps passam por /trabalho (volume em disco, não tmpfs: o tmpfs
-  # contaria no limite de memória) e são apagados depois do envio.
+  # Backup lógico diário (I1b; README › Backup): pg_dump do genesis_control e de cada genesis_emp_* no genesis-postgres,
+  # todo dia às BACKUP_HORARIO (Brasília), para o bucket do genesis-armazenamento em backups/AAAA-MM-DD/ (14 dias no
+  # bucket, com as versões apagadas). Só os segredos do banco e do bucket (genesis-servicos.env); nenhum segredo da
+  # aplicação. Os dumps passam por /trabalho (volume em disco, não tmpfs: o tmpfs contaria no limite de memória) e são
+  # apagados depois do envio. Até a cópia diária fora da VPS (BV-Q2 → D163, PR seguinte), os backups ficam no mesmo
+  # disco dos bancos: o README manda baixar uma cópia de vez em quando.
   genesis-backup:
     image: genesis-backup:${GENESIS_VERSAO:?defina GENESIS_VERSAO (o implantar.sh define)}
     container_name: genesis-backup
     init: true
     env_file:
-      - path: ${GENESIS_SEGREDOS:-/opt/genesis/segredos}/genesis-google.env
+      - path: ${GENESIS_SEGREDOS:-/opt/genesis/segredos}/genesis-servicos.env
     environment:
       BACKUP_HORARIO: ${BACKUP_HORARIO:-04:30}
       BACKUP_RETENCAO_DIAS: ${BACKUP_RETENCAO_DIAS:-14}
       TZ: America/Sao_Paulo
     depends_on:
-      genesis-cloudsql-proxy:
+      genesis-postgres:
+        condition: service_healthy
+      genesis-armazenamento:
         condition: service_healthy
     volumes:
       - backup-trabalho:/trabalho
@@ -183,7 +251,7 @@ services:
 
   # Container de tarefa (perfil "tarefa": nunca sobe com o `up`): migrações na implantação e os comandos da API
   # (admin-criar, empresa-criar, particoes...) com a imagem da versão atual. Roda ao lado da API (na implantação, a
-  # versão anterior continua no ar durante as migrações), então entra no teto de 2,5 GB: 192 MB, heap do Node 128 MB
+  # versão anterior continua no ar durante as migrações), então entra no teto somado (3136 MiB): 192 MB, heap do Node 128 MB
   # (OP-B5). Picos medidos (24/11/2026, cgroup do container, imagem de produção, PostgreSQL 18, sem o healthcheck):
   # migrar-controle 95 MiB, particoes 97, admin-criar 110, empresa-criar 120, migrar-empresas e referencias 137 com 4
   # ou mais empresas (o lote de 4 migra em paralelo; com 31 empresas, o mesmo). Só carregar o grafo de serviços da API
@@ -199,7 +267,7 @@ services:
       USER: implantacao
     command: ['node', 'dist/cli/migrar-controle.js']
     depends_on:
-      genesis-cloudsql-proxy:
+      genesis-postgres:
         condition: service_healthy
     networks: [interna]
     # O HEALTHCHECK da imagem é o da API (um `node` que pede o /saude a cada 5 s no início, 15 s depois): aqui não há
@@ -221,10 +289,18 @@ volumes:
   # Pasta de trabalho do backup (dumps só até o envio ao bucket).
   backup-trabalho:
     name: genesis-backup-trabalho
+  # Dados do banco e dos arquivos: EXTERNOS (o instalar.sh cria com `docker volume create`, se faltarem). O Compose
+  # nunca os cria nem apaga (nem com `down -v`); sem eles, o `up` falha em vez de subir um banco vazio num volume novo.
+  genesis-postgres-dados:
+    external: true
+    name: genesis-postgres-dados
+  genesis-objetos:
+    external: true
+    name: genesis-objetos
 
 networks:
-  # Rede só do Genesis (sem porta publicada). Não é `internal`: o proxy precisa sair para o Google e a API para o
-  # armazenamento (GCS), a consulta de CEP e o SMTP.
+  # Rede só do Genesis (sem porta publicada). Não é `internal`: a API sai para a consulta de CEP e o SMTP (e a cópia
+  # fora da VPS do PR seguinte, D163, sai por ela).
   interna:
     name: genesis-interna
   proxy:
