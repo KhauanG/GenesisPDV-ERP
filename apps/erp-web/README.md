@@ -2076,6 +2076,25 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     grupo inteiro) e `EmConstrucao.test.tsx` (pela rota real: o Financeiro geral com "Previsão: Depois da Fase 4." sem o
     "do roadmap" e a Comissão com "Quando a loja usar vendedor"; todo item não entregue com a previsão preenchida).
 
+109. **Tela de Promoções** (Fase 3, F3-B34; ERP 8.8; README da API › decisão 254; D166, padrão até a confirmação do
+    dono; `src/paginas/produtos/Promocoes.tsx`). Listagem com Nome, Tipo (e a regra numa frase: "Leve 3, pague 2"),
+    Situação, Vigência, Dias e horário, Lojas, Prioridade e Acumulativa; o "Ativo" da especificação é a situação
+    "Inativa".
+    - **Formulário:** os campos mudam com o tipo (leve e pague; o % único ou por quantidade; o preço; a forma e o %; a
+      forma gravada que depois ficou inativa ou saiu do caixa continua no campo, marcada, sem ser oferecida às outras);
+      "Todas as lojas" é uma chave própria, e desligada pede ao menos uma loja. A grade tem produtos e categorias; o
+      papel e a quantidade não aparecem, porque só valem no combo promocional, que ficou para depois (D78). A
+      "Acumulativa" é gravada com o aviso de que ainda não tem efeito (D79).
+    - **Somente leitura com o motivo:** com o preço travado (`alteraPreco` do `GET /promocoes/opcoes`) e na promoção que
+      também vale em loja fora do acesso, a tela diz por quê e não mostra Salvar nem Excluir; a API recusa igual.
+    - **Aviso "desligadas nos caixas"** com as lojas em que `pdv.promocoes` está Não, na listagem e no formulário: a
+      promoção gravada não dá desconto lá. A chave fica em Configurações › Parâmetros › PDV › Avançado, com o aviso de
+      versão e a trava do F3-B12.
+    - **No produto,** Preços complementares mostra as promoções vigentes que o atingem, com o motivo (o produto, a
+      categoria ou todos), só com `promocoes.ver`.
+    Testes: `Promocoes.test.tsx` (listagem e aviso, o corpo por tipo, os erros no campo, a ida e volta do registro, os
+    dois motivos de somente leitura, o bloco do produto com e sem a permissão).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

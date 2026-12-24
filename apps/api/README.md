@@ -8071,7 +8071,7 @@ automático e "Restaurar backup" já na 1C, sem cifra).
        lista por chave (com a mesma regra de visibilidade) e a mensagem no campo; nada é gravado. Na empresa, contam as
        lojas sem valor próprio válido; na loja, só ela, inclusive o "Herdar" que traz a empresa ligada. Desligar, e
        regravar o que já estava ligado, sempre passa. Só chaves booleanas têm trava (o `configuracoes.spec.ts`
-       confere) e hoje é só `pdv.vasilhame_comodato` (R4): a chave das promoções nasce com o F3-B34, e o vale como
+       confere): `pdv.vasilhame_comodato` e, desde o F3-B34 (decisão 254), `pdv.promocoes`, as duas na R4; o vale como
        pagamento e a baixa interna são formas de pagamento (os blocos delas decidem a trava). Fica de fora, de
        propósito: o terminal ativado **depois** com um PDV antigo (a versão mínima do canal é quem segura a ativação),
        e por isso o ERP mostra o aviso também com a chave ligada.
@@ -9170,6 +9170,48 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      `configuracao.spec.ts`: ausente e vazia = nula, a origem aceita (também em produção), as recusadas (sem esquema,
      `ftp`, com caminho, consulta, fragmento e usuário) e a recusa sem o estilo caminho. O download de ponta a ponta (Traefik v3.7.10, a imagem do ERP e o RustFS
      1.0.4) foi ensaiado na sessão (README de `infra/producao`, BV-B4); o teste local da stack é do BV-B6.
+
+254. **Cadastro de promoções** (Fase 3, F3-B34; ERP 8.8; MD 3.6.11; PDV 11.4; D78, D79, D80; escolhas na D166, padrão
+     até a confirmação do dono; `src/produtos/promocoes.controller.ts`, `promocoes-auditoria.ts`, `permissao-preco.ts`;
+     `packages/shared/src/promocoes.ts`). Sem migração: as tabelas são da 0030 e as permissões da 0031.
+     - **`parametros` por tipo:** gravado no formato do shared (`PARAMETROS_PROMOCAO`), que é o que desce ao caixa no
+       `catalogo` e o motor do F3-B35 lê: `{leve, pague}` inteiros; `{pct}` **ou** `{faixas: [{qtd, pct}]}` em ordem de
+       quantidade, sem repetir; `{preco}`; `{forma_pagamento_id, pct}` (uma forma por promoção). Dinheiro, percentual e
+       quantidade em texto com as casas fixas (`"9.90"`, `"10.0000"`, `"6.000"`). O percentual fica entre 0 e 100 e o
+       preço a partir de R$ 0,01: nenhuma promoção zera o item.
+     - **O ERP só aceita o que o caixa aplica:** o combo promocional tem o contrato, mas é recusado (a D78 o deixou para
+       depois); o papel `brinde` e a quantidade por item só têm conta no combo, então os outros tipos gravam só gatilho
+       com quantidade 1; combo (kit), casco e matéria-prima não entram como item (`TIPOS_PRODUTO_SEM_PROMOCAO`); sem
+       item, só o desconto por forma de pagamento vale (a venda inteira). A lista de lojas vazia é 422, e não "todas"
+       (`null`): quem desmarca a última loja não liga a promoção na empresa inteira sem querer.
+     - **Rotas:** `GET /promocoes` (nome, tipo, situação, loja), `GET /promocoes/:id`, `POST`, `PUT` (com a versão do
+       cadastro inteiro, a promoção e os itens, os excluídos inclusive, como na decisão 47: 409) e `DELETE` (exclusão
+       lógica da promoção e dos itens). Os itens não têm id no corpo: são casados pelo alvo e o papel, o que continua
+       fica com o mesmo id e só ganha versão se mudar. `GET /promocoes/opcoes` dá à tela as formas do caixa (e, com
+       `noCaixa` falso, as que uma promoção gravada cita e saíram dele ou foram excluídas), as lojas com `pdv.promocoes`
+       desligada e se a sessão muda preço, sem exigir `formas_pagamento.ver` nem `configuracoes.ver`, que
+       o Estoquista não tem. `GET /promocoes/do-produto/:id` lista as vigentes que atingem o produto (por ele, pela
+       categoria e as acima dela, ou por não ter item).
+     - **Trava de preço** (o que a decisão 222 pediu): com `geral.altera_preco_produto_erp` = Não, criar, editar **e
+       excluir** exigem `produtos.alterar_preco` (403), em todos os tipos (`TIPOS_PROMOCAO_MUDAM_PRECO`), inclusive para
+       só inativar: encerrar uma promoção sobe o preço cobrado. A leitura da chave é a mesma do produto
+       (`podeAlterarPreco`, que o `garantirAlterarPreco` passou a usar).
+     - **Lojas:** a de todas as lojas é vista e alterada por quem tem a permissão, como as restrições de horário; a de
+       algumas, só por quem tem acesso a ao menos uma, com as outras na contagem `outrasLojas`. Alterar ou excluir a que
+       também vale em loja fora do acesso é 403 (a regra é uma só para todas); mandar uma loja não permitida também.
+     - **O que já estava gravado e deixou de poder** (produto ou categoria excluídos, forma inativada) não é conferido
+       de novo na edição: não pode impedir alguém de inativar a promoção.
+     - **`pdv.promocoes`** (booleano, padrão Não, empresa e loja, desce ao PDV): liga as promoções no caixa, na R4
+       (0.15.0), com a **trava dura** da decisão 230 pelo `VERSAO_PDV_DA_CHAVE`. O caixa 0.13.0/0.14.0 recebe as linhas
+       desde o F3-B7 e não as aplica.
+     - **Auditoria:** `criar`, `editar` e `excluir` com os nomes no lugar dos ids e, na `descricao`, o que mudou
+       ("Regra: 10% → 15%; Itens incluídos: Categoria BEBIDAS; Lojas alteradas"). O nome das lojas fica só em
+       `antes`/`depois`, que a leitura filtra pelas lojas de quem consulta.
+     Testes: `packages/shared/src/promocoes.spec.ts` (o formato e as recusas por tipo, vigência, horário, itens, lojas,
+     situação e textos) e `test/integracao/promocoes.test.ts` (CRUD com o id do item mantido e o 409, filtros,
+     referências, produto excluído depois, auditoria, permissões, loja não permitida e a mista, a trava de preço com o
+     Estoquista e o Gerente nos quatro tipos, a promoção do produto, a descida no `catalogo` com a exclusão, a trava da
+     chave). O e2e do PDV (`test/e2e-pdv/servidor.ts`) cria a promoção por esta API e o caixa a encontra no SQLite.
 
 ## O que ainda não foi feito (Fase 0)
 

@@ -41,6 +41,7 @@ import { Exportacao, ROTA_EXPORTACAO } from './paginas/produtos/Exportacao';
 import { FormularioProduto } from './paginas/produtos/FormularioProduto';
 import { FormularioGrupoPreco, ListaGruposPreco } from './paginas/produtos/GruposPreco';
 import { ListaProdutos } from './paginas/produtos/ListaProdutos';
+import { FormularioPromocao, ListaPromocoes } from './paginas/produtos/Promocoes';
 import { FormularioRestricaoHorario, ListaRestricoesHorario } from './paginas/produtos/RestricoesHorario';
 import { CurvaAbc, ROTA_CURVA_ABC } from './paginas/relatorios/CurvaAbc';
 import { EanDuplicado, ROTA_EAN_DUPLICADO } from './paginas/relatorios/EanDuplicado';
@@ -249,6 +250,7 @@ export const rotas: RouteObject[] = [
                 <ListaRestricoesHorario />,
                 <FormularioRestricaoHorario />,
               ),
+              ...cadastro('/produtos/promocoes', 'promocoes', <ListaPromocoes />, <FormularioPromocao />),
               ...cadastro('/produtos/marcas', 'marcas', <ListaMarcas />, <FormularioMarca />),
               // A ficha impressa da marca (F2-B44; o segmento fixo `ficha` ganha do `:id/:aba?` do cadastro). A API
               // exige também `produtos.ver`.

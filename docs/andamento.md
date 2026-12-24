@@ -4,7 +4,7 @@
 > merge/implantação: o que mudou, o que está aberto e o próximo passo. As regras estão no `CLAUDE.md`; o histórico das
 > decisões técnicas fica nos READMEs; as respostas do dono, em `docs/planos/decisoes-do-dono.md`.
 
-_Última atualização: 24/12/2026 (banco na VPS BV-B1..B4 e B6..B8 feitos e commitados no branch do PR #23, com o PR-REL; a revisão de segurança D63 feita e os achados corrigidos no BV-B8; a correção do BV-B1 achada pela verificação local; a verificação local completa verde no `98c2e67`; falta o novo ok do dono para o merge, e depois a migração pelo roteiro do dono. Histórico das atualizações anteriores nas seções abaixo.)_
+_Última atualização: 24/12/2026 (PR-23 Promoções: F3-B34 feito, verificado e commitado no branch local, com a D166 aguardando a confirmação do dono; próximo, F3-B35; antes: banco na VPS BV-B1..B4 e B6..B8 feitos e commitados no branch do PR #23, com o PR-REL; a revisão de segurança D63 feita e os achados corrigidos no BV-B8; a correção do BV-B1 achada pela verificação local; a verificação local completa verde no `98c2e67`; falta o novo ok do dono para o merge, e depois a migração pelo roteiro do dono. Histórico das atualizações anteriores nas seções abaixo.)_
 
 ## Repositório
 
@@ -71,6 +71,17 @@ _Última atualização: 24/12/2026 (banco na VPS BV-B1..B4 e B6..B8 feitos e com
 | **PR-18 ERP: conferência, cancelamento e parâmetros** | F3-B9..B12 | concluído (#19, juntado em 27/11/2026 com a liberação do dono, merge `23b5bfe`; verificação local completa verde, 9 jobs, 45 min, no head `5cb8d67`; matriz de compatibilidade com o `pdv-v0.10.0` e o `pdv-v0.13.0` verde; revisão de segurança do PR inteiro, D63, com um revisor por área e o crítico de cobertura: nenhum achado); **em produção** desde 27/11/2026 11:36 UTC (`23b5bfe`, pelo vigia); sem migração e sem versão nova do PDV |
 | **PR-19 Caixa: atalhos, complementos e preços** | F3-B13..B18 | concluído (#20, juntado em 30/11/2026 com a liberação do dono, merge `91a8b4a`; verificação local completa verde, 9 jobs, 48 min, no head `f80bde7`; matriz de compatibilidade com o `pdv-v0.10.0` e o `pdv-v0.13.0` verde; revisão de segurança do PR inteiro, D63, em duas rodadas, com um revisor por área e o crítico de cobertura: nenhum achado); **em produção** desde 30/11/2026 14:50 UTC (`91a8b4a`, pelo vigia); sem migração da nuvem e sem versão nova do PDV (as migrações EF locais `ComplementosVenda` e `GeladoParcelado` vão às lojas na R3, PDV 0.14.0); D122..D125 decididas pelo dono em 30/11/2026, todas (A) |
 | **PR-20 Caixa: lote, etiqueta e peso** | F3-B19..B22 | concluído (#21, juntado em 01/12/2026 com a liberação do dono, merge `972c006`; verificação local completa verde, 9 jobs, 53 min, no head `fa34050`; matriz de compatibilidade com o `pdv-v0.10.0` e o `pdv-v0.13.0` verde; revisão de segurança do PR inteiro, D63, em duas rodadas (a segunda com a leitura completa do lote no caixa, do lote na nuvem e da trava do peso da balança), com um revisor por área e o crítico de cobertura: nenhum achado confirmado; o único ponto de confiança baixa (aumentar a quantidade da linha de lote vencido sem nova liberação) foi refutado por 2 de 3 céticos e virou pergunta ao dono; sem migração (Drizzle nem EF) e sem versão nova do PDV); **em produção** desde 01/12/2026 14:06 UTC (`972c006`, pelo vigia); a CI da `main` de `972c006` ficou vermelha só no PDV do Windows, num teste intermitente anterior ao PR (`Fts5_corrompida…`, do F2-B36: o `randomblob` dava `SQLITE_NOMEM` em ~4% dos sorteios), corrigido no `c56f0dc` (vai no próximo PR); D126..D128 e D130 decididas pelo dono em 01/12/2026, todas (A) ("1A, 2A, 3A") |
+| **PR-23 Promoções** | F3-B34..B36 | em andamento, no branch local `claude/fase3-pr23-promocoes`: F3-B34 feito, verificado e commitado; faltam o motor (F3-B35) e a aplicação no caixa (F3-B36) |
+
+### PR-23 — blocos (Fase 3: promoções)
+
+Plano `docs/planos/fase3-plano.md` (F3-B34..B36; D78, D79, D80), no branch local `claude/fase3-pr23-promocoes`. Nada
+fiscal; os caixas 0.13.0 e 0.14.0 seguem vendendo sem mudança (a chave `pdv.promocoes` nasce desligada e só liga com
+todos os caixas na 0.15.0).
+
+| Bloco | Situação |
+|---|---|
+| F3-B34 cadastro de promoções no ERP (ERP 8.8; MD 3.6.11; README da API › decisão 254; README do ERP › decisão 109; as escolhas na **D166**, padrão até a confirmação do dono; sem migração, sem nada no código do caixa, sem dependência nova): shared — `promocoes.ts` (os `parametros` por tipo, o cadastro, a situação e os textos) e a chave `pdv.promocoes` com a trava dura; API — `/promocoes` (CRUD com versão, trava de preço, lojas, auditoria legível), `/promocoes/opcoes` e `/promocoes/do-produto/:id`; ERP — Produtos › Promoções e as promoções vigentes no produto; e2e — a promoção criada pela API chega ao SQLite do caixa | feito, verificado, commitado |
 
 ### Banco na VPS — blocos (D161: saída do Cloud SQL suspenso)
 

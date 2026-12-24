@@ -354,7 +354,7 @@ const modalidadeBcstCampo = z.preprocess(
 );
 const mvaCampo = opcional(decimal({ min: 0, max: 999, casas: 4, mensagem: 'MVA inválida' }));
 
-const dataHoraOpcional = z.preprocess(
+export const dataHoraOpcional = z.preprocess(
   vazioParaNulo,
   z
     .string()
@@ -1955,13 +1955,25 @@ export function promocaoVigente(
 
 // ---------------------------------------------------------------- Restrições de horário de venda (8.9)
 
-const hora = z
+/** Hora do dia `HH:MM` (ou com segundos) → `HH:MM:SS`, no formato do `time` do banco. */
+export const horaCampo = z
   .string()
   .trim()
   .regex(/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/, 'Hora no formato HH:MM')
   .transform((v) => (v.length === 5 ? `${v}:00` : v));
 
 export const DIAS_SEMANA = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'] as const;
+
+/** Dias da semana (0 = domingo), sem repetir e em ordem; lista vazia = `null` = todos os dias. */
+export const diasSemanaCampo = z.preprocess(
+  (v) => (Array.isArray(v) && v.length === 0 ? null : v),
+  z
+    .array(z.coerce.number().int().min(0).max(6))
+    .max(7)
+    .transform((d) => [...new Set(d)].sort((a, b) => a - b))
+    .nullable()
+    .default(null),
+);
 
 export const filtroRestricoesHorarioSchema = paginacaoQuerySchema.extend({
   descricao: z.string().trim().max(100).optional(),
@@ -1977,17 +1989,9 @@ const camposRestricao = z.object({
     (v) => (v === '' || v === undefined ? null : v),
     z.coerce.number().int().min(1).max(99).nullable().default(null),
   ),
-  diasSemana: z.preprocess(
-    (v) => (Array.isArray(v) && v.length === 0 ? null : v),
-    z
-      .array(z.coerce.number().int().min(0).max(6))
-      .max(7)
-      .transform((d) => [...new Set(d)].sort((a, b) => a - b))
-      .nullable()
-      .default(null),
-  ),
-  horaInicio: hora,
-  horaFim: hora,
+  diasSemana: diasSemanaCampo,
+  horaInicio: horaCampo,
+  horaFim: horaCampo,
   dataEspecifica: z.preprocess(
     vazioParaNulo,
     z

@@ -1457,6 +1457,10 @@ corpo do PR-17.
 - **Testes:** zod; integração do CRUD (403, loja não permitida), da trava de preço (com a chave = Não, o Estoquista
   recebe 403 ao criar e ao editar a promoção; com `produtos.alterar_preco`, grava) e do pull; vitest.
 - **Pronto:** promoção cadastrada chega ao SQLite do caixa novo; os caixas antigos seguem vendendo.
+- [**Feito, verificado, commitado (F3-B34)** (README da API › decisão 254; README do ERP › decisão 109; roadmap §16, D166, padrão até a
+  confirmação do dono): o contrato dos cinco tipos, com o combo promocional ainda não gravável (D78) e, por isso, a
+  grade só com gatilhos de quantidade 1; a API `/promocoes`, com a trava de preço também no excluir; a tela, o bloco no
+  produto e a chave `pdv.promocoes` com a trava dura. O e2e do PDV cria a promoção pela API e a confere no SQLite.]
 - **Depende de:** F3-B7, F3-B12.
 
 #### F3-B35 – Motor de promoções puro no PDV (PDV 11.4)

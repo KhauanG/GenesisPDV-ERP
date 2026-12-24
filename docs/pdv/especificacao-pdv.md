@@ -2005,6 +2005,10 @@ smallint`, `acumulativa boolean` (pode somar com outras), `ativo boolean`.
 `promocoes_itens`: CP, `promocao_id`, `produto_id` ou `categoria_id`, `quantidade numeric(15,3)`, `papel`
 (`gatilho`, `brinde`).
 
+O formato exato de `parametros` é o do cadastro no ERP (F3-B34; `packages/shared/src/promocoes.ts`): `leve` e `pague`
+inteiros; dinheiro com 2 casas, percentual com 4 e quantidade com 3, sempre em texto; as faixas em ordem crescente de
+`qtd`; `forma_pagamento` com uma forma só. O caixa só aplica com `pdv.promocoes` ligada (ERP 9.3).
+
 | Tipo | Exemplo | Cálculo |
 |---|---|---|
 | `leve_pague` | Leve 3 pague 2 (latas) | A cada `leve` unidades dos itens gatilho, desconto = (`leve − pague`) × menor preço unitário entre elas |

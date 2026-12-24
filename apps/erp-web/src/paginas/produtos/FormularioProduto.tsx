@@ -100,6 +100,7 @@ import {
 import { BlocoComplementos, resumoComplementos } from './Complementos';
 import { ModalHistoricoPrecos } from './HistoricoPrecos';
 import { ROTA_PRODUTOS } from './ListaProdutos';
+import { PromocoesDoProduto } from './Promocoes';
 import {
   camposStSemCusto,
   decimalParaTela,
@@ -433,7 +434,10 @@ export function FormularioProduto() {
     bloco(
       'precos',
       'Preços complementares',
-      <PrecosComplementares form={form} />,
+      <>
+        <PrecosComplementares form={form} />
+        {!c.novo && id && <PromocoesDoProduto produtoId={id} />}
+      </>,
       [
         v.precoAtacado &&
           `Atacado R$ ${v.precoAtacado}${v.qtdMinimaAtacado ? ` a partir de ${v.qtdMinimaAtacado}` : ''}`,

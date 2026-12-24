@@ -163,6 +163,9 @@ const LINHAS: Linha[] = [
   ['pdv.taxa_servico_no_documento_fiscal', bool, false, LP],
   // O20 (dono, 31/10/2026): o caixa não pede confirmação de maioridade (`vendas.idade_confirmada_por_id` fica nulo).
   ['pdv.confirmacao_idade', umDe(['por_venda', 'por_item', 'desligado']), 'desligado', LP],
+  // Fase 3, F3-B34 (ERP 8.8; PDV 11.4): o caixa aplica as promoções cadastradas (o motor do F3-B35 e B36, na R4). Nasce
+  // desligada e com a trava dura do F3-B12. Escrita por extenso (= `CHAVE_PROMOCOES`), como as outras.
+  ['pdv.promocoes', bool, false, LP],
   ['pdv.vasilhame_comodato', bool, false, LP],
   // Fase 3, F3-B3 (D84, a recomendação da F3-Q13): cascos em comodato por cliente que o operador com
   // `pdv.vasilhame.comodato` empresta sozinho (o saldo do cliente depois do empréstimo); acima, o supervisor libera
@@ -424,7 +427,7 @@ const aviso = (versao: string): VersaoPdvDaChave => ({ versao, trava: false });
  * já valem desde antes do PDV mais antigo em uso (0.13.0, conferido pelo dono em 26/11/2026), ou são lidas pela
  * nuvem, ou não têm efeito em versão nenhuma ainda (o ERP as marca, README do ERP › decisão 91). Conferido contra as
  * tags `pdv-v0.10.0`..`pdv-v0.13.0` (chaves lidas pelo `ChavesConfiguracao` e pelos serviços do caixa) e contra os
- * blocos do plano que as passam a ler. Os blocos seguintes acrescentam as suas (a das promoções, F3-B34, com trava).
+ * blocos do plano que as passam a ler. Os blocos seguintes acrescentam as suas.
  */
 export const VERSAO_PDV_DA_CHAVE: Readonly<Record<string, VersaoPdvDaChave>> = {
   // Fase 2 (F2-B34, F2-B35): a guarda das variações, o F4 "Outras lojas" e o saldo na busca chegaram no 0.11.0.
@@ -448,8 +451,10 @@ export const VERSAO_PDV_DA_CHAVE: Readonly<Record<string, VersaoPdvDaChave>> = {
   'pdv.forca_escolha_vendedor': aviso(VERSAO_PDV_R3),
   'pdv.solicita_vendedor_finalizacao': aviso(VERSAO_PDV_R3),
   'pdv.atendente_ao_inves_vendedor': aviso(VERSAO_PDV_R3),
-  // R4 (PR-23 a PR-27): comodato (F3-B40, com a trava: o empréstimo muda o que o cliente leva e paga), cliente criado no
-  // caixa (F3-B38), trocas e vales (F3-B45 a B49).
+  // R4 (PR-23 a PR-27): promoções (F3-B34 a B36, com a trava: o caixa antigo cobraria sem o desconto), comodato (F3-B40,
+  // com a trava: o empréstimo muda o que o cliente leva e paga), cliente criado no caixa (F3-B38), trocas e vales
+  // (F3-B45 a B49).
+  'pdv.promocoes': { versao: VERSAO_PDV_R4, trava: true },
   'pdv.vasilhame_comodato': { versao: VERSAO_PDV_R4, trava: true },
   'pdv.vasilhame_comodato_max_por_cliente': aviso(VERSAO_PDV_R4),
   'pdv.limite_padrao_cliente_pdv': aviso(VERSAO_PDV_R4),

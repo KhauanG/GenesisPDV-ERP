@@ -27,6 +27,7 @@ import {
 import { CHAVE_ASSINATURA_INVALIDA, MODOS_ASSINATURA_INVALIDA } from './notas-entrada.js';
 import { BASES_CUSTO_MARGEM, CHAVE_CUSTO_BASE_MARGEM } from './precos.js';
 import { CHAVE_RECUSA_PRODUTO_COM_VARIACOES, VERSAO_PDV_GUARDA_VARIACOES } from './produtos.js';
+import { CHAVE_PROMOCOES } from './promocoes.js';
 import { CHAVE_CONSULTA_OUTRAS_LOJAS, NUMERO_VENDA_MAXIMO } from './sync/contratos.js';
 import { CHAVE_TRANSFERENCIA_ALERTA_DIAS, TRANSFERENCIA_ALERTA_DIAS_PADRAO } from './transferencias.js';
 
@@ -189,7 +190,15 @@ describe('catálogo de configurações (MD 3.1.2)', () => {
     });
     // Padrões da Fase 3: o comodato muda o que o cliente leva e paga, e só liga com todos os caixas na R4.
     expect(VERSAO_PDV_DA_CHAVE['pdv.vasilhame_comodato']).toEqual({ versao: VERSAO_PDV_R4, trava: true });
-    expect(Object.values(VERSAO_PDV_DA_CHAVE).filter((v) => v.trava)).toHaveLength(1);
+    // F3-B34: as promoções também (o caixa antigo cobraria sem o desconto), e nascem desligadas.
+    expect(CHAVE_PROMOCOES).toBe('pdv.promocoes');
+    expect(VERSAO_PDV_DA_CHAVE[CHAVE_PROMOCOES]).toEqual({ versao: VERSAO_PDV_R4, trava: true });
+    expect(CONFIGURACOES_POR_CHAVE.get(CHAVE_PROMOCOES)).toMatchObject({
+      padrao: false,
+      loja: true,
+      pdv: true,
+    });
+    expect(Object.values(VERSAO_PDV_DA_CHAVE).filter((v) => v.trava)).toHaveLength(2);
   });
 
   it('F3-B12: a consulta de terminais desatualizados aceita só chaves com versão', () => {

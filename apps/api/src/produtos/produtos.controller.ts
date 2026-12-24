@@ -120,6 +120,7 @@ import {
   vincularImagensProduto,
   type ProdutoAntes,
 } from './gravacao.js';
+import { MENSAGEM_ALTERAR_PRECO, podeAlterarPreco } from './permissao-preco.js';
 import { mudancasDePreco } from './trava-preco.js';
 import { CorpoGrande } from '../comum/corpo-json.js';
 
@@ -1037,8 +1038,7 @@ async function garantirAlterarPreco(
   antes: ProdutoDetalhe,
   d: CriarProduto,
 ): Promise<void> {
-  if (sessao.permissoes.has('produtos.alterar_preco')) return;
-  if ((await lerConfiguracao<boolean>(tx, 'geral.altera_preco_produto_erp')) !== false) return;
+  if (await podeAlterarPreco(tx, sessao)) return;
   const ativas = await tx
     .select({ id: lojas.id })
     .from(lojas)
@@ -1075,7 +1075,7 @@ async function garantirAlterarPreco(
     lojaAtiva: (lojaId) => lojasAtivas.has(lojaId),
     excluidas: { codigosBarras, complementos, alternativas },
   });
-  if (mudou.length) throw ErroApi.semPermissao('Alterar preço no ERP exige "Produtos: Alterar preço".');
+  if (mudou.length) throw ErroApi.semPermissao(MENSAGEM_ALTERAR_PRECO);
 }
 
 /**

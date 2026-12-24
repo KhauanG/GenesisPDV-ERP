@@ -297,6 +297,20 @@ async function preparar(): Promise<void> {
   // antigas, `compatibilidade.sh`) descartá-las com o cursor avançando. O status de venda (`vendas_status_pdv`) precisa de
   // uma venda de terminal e fica na integração (`sync-fluxos-fase3.test.ts`).
   await semearFase3(empresa.nomeBanco, lojaId, produto.id);
+  // A promoção pelo cadastro do ERP (F3-B34), inativa: desce ao SQLite do caixa e não mexe no roteiro.
+  await chamar(
+    'POST',
+    '/api/promocoes',
+    {
+      nome: 'E2E LEVE 3 PAGUE 2',
+      tipo: 'leve_pague',
+      parametros: { leve: 3, pague: 2 },
+      lojas: [lojaId],
+      ativo: false,
+      itens: [{ produtoId: produto.id }],
+    },
+    admin,
+  );
 
   // Ensaio da release R3 (F3-B30; plano da Fase 3 › F3-B30): uma venda do PDV desta árvore que junta complemento, lote,
   // etiqueta de balança, peso digitado, gelada, o F8 (atacado) e o vendedor, gravada na v2 do `venda.finalizada`. Os
@@ -401,23 +415,12 @@ async function preparar(): Promise<void> {
   console.log(`e2e PDV: API em ${base}, empresa ${empresa.codigo}; estado em ${estadoArquivo}`);
 }
 
-/** Linhas da Fase 3 que descem (F3-B7), inventadas e inofensivas ao roteiro: promoção inativa, vale e orçamento. */
+/** Linhas da Fase 3 que descem (F3-B7) e ainda não têm tela, inventadas e inofensivas ao roteiro: vale e orçamento. */
 async function semearFase3(banco: string, lojaId: string, produtoId: string): Promise<void> {
   const [{ id: admin }] = (await consultar<{ id: string }>(
     banco,
     "select id from usuarios where login = 'admin'",
   )) as [{ id: string }];
-  const [{ id: promocao }] = (await consultar<{ id: string }>(
-    banco,
-    `insert into promocoes (nome, tipo, parametros, lojas, ativo)
-     values ('E2E LEVE 3 PAGUE 2', 'leve_pague', '{"leve":3,"pague":2}', array[$1]::uuid[], false) returning id`,
-    [lojaId],
-  )) as [{ id: string }];
-  await consultar(
-    banco,
-    "insert into promocoes_itens (promocao_id, produto_id, papel) values ($1, $2, 'gatilho')",
-    [promocao, produtoId],
-  );
   await consultar(
     banco,
     `insert into vales (codigo, tipo, loja_emissao_id, valor_original, saldo, validade, origem_tipo, emitido_em, emitido_por_id)

@@ -27,6 +27,7 @@ export * from './pessoas.js';
 export * from './plataforma.js';
 export * from './precos.js';
 export * from './produtos.js';
+export * from './promocoes.js';
 export * from './recebimentos.js';
 export * from './relatorios.js';
 export * from './relatorios-produtos.js';
