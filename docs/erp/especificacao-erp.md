@@ -717,12 +717,17 @@ Rotas fora do menu: `/login`, `/minha-conta`, `/minha-conta/senha`, `/tarefas`, 
 | Validade | lotes vencendo nos próximos N dias (N = Configurações › Parâmetros › Aviso de vencimento) | `estoque_saldos.ver` |
 | Contas vencendo hoje | parcelas a pagar e a receber de hoje | `contas_pagar.ver` / `contas_receber.ver` |
 
+**Alertas da Fase 3 (F3-B50, D231)**: vale com saldo negativo e vale inválido usado entram no painel dos críticos, para quem tem
+`vendas.ver`, com o link para o vale; a venda trocada e depois cancelada inteira (D216) e a baixa interna misturada com outra forma
+(`BAIXA_INTERNA_MISTURADA`, F3-B51, D233) também, com o link para a venda.
+
 **Regras**: valores calculados no servidor (`GET /api/dashboard?mes=2026-10&loja_id=…`), cache de 60 s por
-(empresa, loja, mês); vendas pelo **dia operacional**; cancelamentos e devoluções abatem do total.
+(empresa, loja, mês); vendas pelo **dia operacional**; cancelamentos abatem do total, e as devoluções abatem no dia operacional da troca, mostradas à
+parte ("Devolvido"; D221, F3-B50A). A venda só de baixa interna (10.2) fica fora (F3-B52b).
 
 **Fase 1C (bloco C12)**: o card "Vendas no mês", a tabela de vendas do dia e do mês por loja e a série por dia
 (`vendasPorDia`, com o mesmo dia do mês anterior, para o gráfico da Fase 5) leem `vendas` com `status = 'finalizada'`
-pelo `dia_operacional` gravado pelo PDV (D7) — a venda cancelada sai do total; devoluções na Fase 3. O "hoje" de cada
+pelo `dia_operacional` gravado pelo PDV (D7) — a venda cancelada sai do total; devoluções no F3-B50A (D221). O "hoje" de cada
 loja é o dia operacional corrente dela: hora local no `fuso_horario` da loja menos a hora de corte efetiva
 (`geral.dia_operacional_hora_corte`, loja ?? empresa ?? 05:00). A **loja de treino** (`lojas.treino`, O10) fica fora das
 vendas e do "Estoque abaixo do mínimo" por padrão (`treino=excluir`; o filtro "Incluir loja de treino" aparece só
@@ -858,10 +863,10 @@ compra, produto mais comprado, total devolvido, total em aberto, maior atraso em
 |---|---|
 | Duplicidade | CPF/CNPJ único (não excluídos). Sem CPF/CNPJ, alerta (não bloqueia) se houver outra pessoa com mesmo nome + telefone |
 | Consulta CNPJ **(Novo)** | Botão ao lado do CNPJ preenche razão social, fantasia, endereço e telefone por serviço público (BrasilAPI) |
-| Exclusão | Bloqueada se a pessoa tiver parcelas em aberto, venda a prazo não quitada ou documento fiscal emitido nos últimos 5 anos; nesses casos, apenas inativar |
+| Exclusão | Bloqueada se a pessoa tiver parcelas em aberto, cascos em comodato (saldo maior que zero; F3-B39, D204), venda a prazo não quitada ou documento fiscal emitido nos últimos 5 anos; nesses casos, apenas inativar |
 | Inativa | Não aparece no `<SeletorPessoa>` de documentos novos; continua nos relatórios |
 | Clientes criados no PDV | Chegam pelo evento `pessoa.criada_no_caixa` (sync 9.18) com `origem = 'pdv'`; se já existir pessoa com o mesmo CPF/CNPJ, a nuvem **mescla** (mantém o cadastro da nuvem, vincula o UUID do PDV como alias em `pessoas_aliases` para as vendas apontarem certo) e registra auditoria |
-| Sincronização | O que desce e com quais colunas segue o **modelo 6.2** e a projeção de relevância do **modelo 3.5.4** (minimização, LGPD): o fluxo `pessoas` leva para a loja X **só** as pessoas (ativas ou inativas) com linha não excluída em `pessoas_relevancia_loja` com `loja_id = X` ou `loja_id` nulo — motivos `crediario`, `funcionario`, `compra`, `delivery`, `manual` —, e as filhas `pessoas_categorias`, `pessoas_enderecos`, `pessoas_telefones`, `saldos_credito_pessoas`, `parcelas_credito_pessoas`, `saldos_vasilhame_pessoas` (pela pessoa), sem `observacoes`, `inscricao_municipal`, `busca`, `origem*`, `anonimizada_em`, e `pessoas_aliases` (todas as lojas, só ids, modelo 6.2). As relevâncias `compra`/`delivery` expiram depois de `pdv.pessoas_meses_relevancia` meses sem ocorrência (9.9) e o PDV purga a pessoa local quando a linha é excluída. As demais pessoas são buscadas **online** pelo PDV (`GET /pessoas/busca?q=` por nome, CPF/CNPJ ou telefone, até 20 resultados, sem `senha_hash`) e, se usadas numa venda, passam a descer (relevância `compra`). O PDV filtra localmente categoria e `ativa`. O saldo em aberto de cada cliente relevante desce em `saldos_credito_pessoas` |
+| Sincronização | O que desce e com quais colunas segue o **modelo 6.2** e a projeção de relevância do **modelo 3.5.4** (minimização, LGPD): o fluxo `pessoas` leva para a loja X **só** as pessoas (ativas ou inativas) com linha não excluída em `pessoas_relevancia_loja` com `loja_id = X` ou `loja_id` nulo — motivos `crediario`, `funcionario`, `compra`, `delivery`, `manual`, `comodato` —, e as filhas `pessoas_categorias`, `pessoas_enderecos`, `pessoas_telefones`, `saldos_credito_pessoas`, `parcelas_credito_pessoas`, `saldos_vasilhame_pessoas` (pela pessoa), sem `observacoes`, `inscricao_municipal`, `busca`, `origem*`, `anonimizada_em`, e `pessoas_aliases` (todas as lojas, só ids, modelo 6.2). As relevâncias `compra`/`delivery` expiram depois de `pdv.pessoas_meses_relevancia` meses sem ocorrência (9.9) e o PDV purga a pessoa local quando a linha é excluída. As demais entram pelo cadastro rápido do caixa, mesclado por CPF/CNPJ, e passam a descer (relevância `compra`). O PDV filtra localmente categoria e `ativa`. O saldo em aberto de cada cliente relevante desce em `saldos_credito_pessoas` |
 | LGPD | Botão **Anonimizar** (permissão `pessoas.anonimizar`): substitui dados pessoais por "ANONIMIZADO", mantendo documentos fiscais exigidos por lei; auditado |
 
 **Entidades**: `pessoas`, `pessoas_categorias` (pessoa_id, categoria enum), `pessoas_enderecos`, `pessoas_telefones`,
@@ -1804,8 +1809,9 @@ válido (a linha conta como alteração: gravar o valor exibido, o padrão ou o 
 abas, a chave que o caixa instalado pode não ler mostra "Tem efeito a partir do PDV x.y; N caixas desatualizados: …"
 (com o nome de cada caixa para quem tem "PDVs/Terminais: Ver" ou "Configurações: Editar"; só a contagem para os outros;
 `VERSAO_PDV_DA_CHAVE` do shared e `GET /configuracoes/terminais-desatualizados?chave=`); a que nenhum caixa nem a nuvem lê ainda leva o selo "sem efeito
-ainda"; e as que mudam o preço ou o pagamento (hoje `pdv.vasilhame_comodato`; as das promoções, do vale como pagamento e
-da baixa interna entram com os blocos delas) têm **trava dura**: ligar é recusado (422, com a lista dos caixas) enquanto
+ainda"; e as que mudam o preço ou o pagamento (hoje `pdv.vasilhame_comodato`; as das promoções entram com
+o bloco delas; na baixa interna a trava é na própria forma, 10.2; o vale como pagamento não tem chave: vale o "usa no PDV" da
+forma, D225) têm **trava dura**: ligar é recusado (422, com a lista dos caixas) enquanto
 houver terminal ativo abaixo da versão numa loja em que a chave passa a valer; desligar sempre pode.
 
 #### 9.3.2 iFood Mercado [P6]
@@ -1931,9 +1937,12 @@ Editor de templates de orçamento (`templates_documentos`, modelo 3.1.3, com `ti
 | Tipo (o "uso" do Nuvem3) | enum `orcamento_logado` (impressão/envio pelo usuário do ERP ou PDV) / `orcamento_nao_logado` (página pública do orçamento aberta pelo cliente pelo link) | coluna `tipo` |
 | Descrição | texto(255) | coluna `descricao`; `nome` = nome curto do template |
 | Assunto | texto(150) | assunto do e-mail ao enviar o orçamento; aceita variáveis |
-| Conteúdo | editor de texto rico (Tiptap/Mantine RichTextEditor, no lugar do CKEditor do Nuvem3), `formato = 'html'` | variáveis `{{empresa.*}}`, `{{loja.*}}`, `{{orcamento.numero}}`, `{{orcamento.validade}}`, `{{cliente.*}}`, `{{itens}}`, `{{totais.*}}`, `{{condicoes_pagamento}}` |
+| Conteúdo | editor de texto rico (Tiptap/Mantine RichTextEditor, no lugar do CKEditor do Nuvem3), `formato = 'html'` | variáveis do catálogo único do shared (F3-B55): `{{empresa.*}}`, `{{loja.*}}`, `{{cliente.*}}`, `{{orcamento.codigo}}` (ou `{{orcamento.numero}}`), `{{orcamento.validade}}`, `{{orcamento.itens}}` (ou `{{itens}}`), `{{orcamento.total}}`, `{{totais.*}}`, `{{condicoes_pagamento}}`; os nomes dos templates já gravados e os desta tabela são sinônimos; variável desconhecida é recusada ao gravar |
 | Loja | →`lojas` ou vazio (todas) | coluna `loja_id` |
 | Padrão | booleano | um padrão por (tipo, loja) — `uq_templates_documentos_padrao`; é o template usado (não há chave de configuração) |
+
+O formato é definido pelo tipo (D251): `recibo_venda`, `vale_compra` e `cupom_*` são sempre `texto` (impressora térmica, editor
+de texto simples); os demais, `html`. A loja não muda depois de gravada.
 
 Botões: **Gravar**, **Pré-visualizar** (com um orçamento de exemplo), **Excluir template**.
 
@@ -1998,7 +2007,7 @@ Seed (modelo 7.11, `loja_id` e `fornecedor_id` vazios): 5102→1102, 5101→1102
 | Rótulo | Chave | Tipo | Padrão | Loja | PDV | Efeito |
 |---|---|---|---|---|---|---|
 | Usa PDV | `pdv.usa_pdv` | booleano | Sim | S | S | valor efetivo (loja ?? empresa) AND `lojas.usa_pdv` (10.3.1): ativação, pull/heartbeat e novas sessões de terminais só com **os dois** = Sim (sync 3.3 #5; recusa `403 PDV_DESABILITADO`/`LOJA_INATIVA`); o push nunca é recusado |
-| Orçamento PDV | `pdv.orcamento_pdv` | booleano | Não | S | S | PDV cria e importa orçamentos |
+| Orçamento PDV | `pdv.orcamento_pdv` | booleano | Não | S | S | PDV cria e importa orçamentos; ligar também liga o `F9` na tabela de atalhos da empresa (D259) |
 | Altera Preço no PDV | `pdv.altera_preco_pdv` | booleano | Não | S | S | operador com `pdv.venda.alterar_preco` (ou com liberação de supervisor) pode alterar o preço unitário do item |
 | Pedido PDV | `pdv.pedido_pdv` | booleano | Não | S | S | PDV registra pedidos (delivery/retirada) que viram venda depois — **[FUT]** módulo opcional (PDV 26) |
 | Agrupa produtos | `pdv.agrupa_produtos` | booleano | Não | S | S | lançar o mesmo produto soma na linha existente |
@@ -2090,9 +2099,9 @@ botão **Restaurar padrão**.
 | Usa Remessa | `vendas.usa_remessa` | booleano | Não | N | N | habilita vendas do tipo remessa (consignação/vendedor externo) com CFOP de remessa |
 | Usa Recibo | `vendas.usa_recibo` | booleano | Sim | N | S | imprime recibo não fiscal quando a venda não tem documento fiscal |
 | 4 casas decimais | `vendas.quatro_casas_decimais` | booleano | Não | N | S | preço unitário exibido/digitado com 4 casas |
-| Exige Tipo de Frete | `vendas.exige_tipo_frete` | booleano | Não | N | N | venda ERP não grava sem modalidade de frete |
-| Valida Estoque | `vendas.valida_estoque` | booleano | Não | N | S | venda ERP bloqueia item sem saldo; no PDV equivale a **Bloqueia venda sem estoque** (PDV 29.1; liberação `pdv.venda.vender_sem_estoque`) |
-| Solicita Id do Orçamento | `vendas.solicita_id_orcamento` | booleano | Não | N | S | PDV pergunta o número do orçamento ao iniciar a venda, antes do primeiro item (PDV 24.1) |
+| Exige Tipo de Frete | `vendas.exige_tipo_frete` | booleano | Não | N | N | venda ERP não **finaliza** sem modalidade de frete (o rascunho grava) |
+| Valida Estoque | `vendas.valida_estoque` | booleano | Não | N | S | venda ERP bloqueia item sem saldo; no PDV equivale a **Bloqueia venda sem estoque** (PDV 29.1; liberação `pdv.venda.vender_sem_estoque`). Vale para a venda do ERP e para **todos os caixas**: ligar pensando só no ERP bloqueia também o balcão |
+| Solicita Id do Orçamento | `vendas.solicita_id_orcamento` | booleano | Não | N | S | PDV pergunta o número do orçamento ao iniciar a venda, antes do primeiro item (PDV 24.1); só tem efeito com Orçamento PDV ligado (D260) |
 | Numeração Própria | `vendas.numeracao_propria` | booleano | Não | N | N | Sim = o número das vendas do ERP de cada loja pode ser definido em "Nº da próxima venda" (abaixo); Não = segue a sequência a partir de 1 |
 | Nº da próxima venda | — (não é chave) | inteiro, por loja | — | por loja | N | editado sobre `numeracoes` `tipo = 'venda'` do **caixa 0** da loja (dono `nuvem`): grava `ultimo_numero = valor − 1`; só com Numeração Própria = Sim; não pode ser ≤ último número usado (o contador ou a maior venda do caixa 0); a linha do contador fica travada (`for update`) na gravação; auditado. `GET`/`PUT /lojas/:id/numeracao-venda-erp` (`configuracoes.ver`/`configuracoes.editar` e a loja permitida; F3-B12) |
 | Permite produtos iguais | `vendas.permite_produtos_iguais` | booleano | Sim | N | N | só documentos do ERP (`<GradeItens>`, 3.3): Não = o mesmo produto não pode aparecer em duas linhas; no PDV vale **Agrupa produtos** (9.9) |
@@ -2105,8 +2114,8 @@ botão **Restaurar padrão**.
 | Título do recibo | `vendas.titulo_recibo` | texto(60) | `COMPROVANTE DE VENDA` | S | S | título do comprovante não fiscal (PDV 19.2) |
 
 Na tela (Fase 3, F3-B12): Usa Remessa, Bloqueia PF fora do estado e Valida volumes NFe aparecem desabilitadas, com o selo
-"Fase 6" (NF-e); as que só valem para a venda do ERP (que ainda não existe) ou que o caixa ainda não lê levam "sem efeito
-ainda". Os dois templates entram com a tela de templates.
+"Fase 6" (NF-e); as que nem o caixa nem a nuvem leem levam "sem efeito ainda"; as da venda do ERP passam a valer no PR-28
+(F3-B56 a B58), e os dois templates são escolhidos aqui (F3-B55).
 
 ---
 
@@ -2226,12 +2235,14 @@ receber falsas, receita inexistente e saída de estoque com tipo `VENDA_PDV`. No
 
 | Regra | Detalhe |
 |---|---|
-| Documento fiscal | nunca entra em NFC-e/NF-e: o PDV finaliza a baixa como não fiscal (`status_fiscal = 'nao_aplicavel'`), mesmo em loja NFC-e. É a **única exceção explícita** à regra do modelo 3.6.3 e do PDV 17.2 ("em loja NFC-e não existe venda finalizada sem nota"): não é venda a consumidor nem operação de circulação para terceiro, só baixa de mercadoria da própria loja, por isso não entra na regra de que todo item vendido em loja NFC-e vai para a nota (9.4). A exceção vale só quando **todos** os pagamentos da venda são `consumo_interno` — o PDV não aceita misturar `consumo_interno` com outra forma na mesma venda —, e o registro fica fora dos relatórios de vendas, lucro e Dashboard. O `meio_pagamento_fiscal` é 90 (Sem pagamento) só porque a coluna é obrigatória. A exceção já está no modelo 3.6.3 (exceção (c)); **pendente de propagação**: escrevê-la no PDV 17.2, e o fluxo de baixa interna no PDV (seleção da forma, motivo, liberação `pdv.pagamento.consumo_interno`) precisa de seção própria na especificação do PDV |
-| Financeiro | `lanca_quitada = true` obrigatório; não gera conta a receber nem receita: a nuvem lança uma **despesa** já quitada no plano de contas da forma (`plano_contas_id` obrigatório, despesa analítica; seed "Avarias e perdas" e "Uso e consumo", em Despesas variáveis) pelo **custo** dos itens, sem movimento de dinheiro |
-| Estoque | a saída vai para o tipo de movimento `BAIXA_INTERNA` (novo no seed `tipos_movimento_estoque`, sinal −1, `documento_tipo = 'venda'`) em vez de `VENDA_PDV`, no estoque vinculado; aparece separada na Movimentação (16.5) e fora dos relatórios de vendas, lucro e Dashboard |
-| Comissão | nenhuma (`valor_comissao = 0`) |
+| Documento fiscal | nunca entra em NFC-e/NF-e: o PDV finaliza a baixa como não fiscal (`status_fiscal = 'nao_aplicavel'`), mesmo em loja NFC-e. É a **única exceção explícita** à regra do modelo 3.6.3 e do PDV 17.2 ("em loja NFC-e não existe venda finalizada sem nota"): não é venda a consumidor nem operação de circulação para terceiro, só baixa de mercadoria da própria loja, por isso não entra na regra de que todo item vendido em loja NFC-e vai para a nota (9.4). A exceção vale só quando **todos** os pagamentos da venda são `consumo_interno` — o PDV não aceita misturar `consumo_interno` com outra forma na mesma venda —, e o registro fica fora dos relatórios de vendas, lucro e Dashboard. O `meio_pagamento_fiscal` é 90 (Sem pagamento) só porque a coluna é obrigatória. A exceção já está no modelo 3.6.3 (exceção (c)); o fluxo no caixa está na PDV 16.14 |
+| Financeiro | `lanca_quitada = true` obrigatório; não gera conta a receber nem receita: a nuvem lança uma **despesa** já quitada no plano de contas da forma (`plano_contas_id` obrigatório, despesa analítica; seed "Avarias e perdas" e "Uso e consumo", em Despesas variáveis) pelo **custo** dos itens, sem movimento de dinheiro (Fase 4, também para as baixas gravadas antes dela; D236) |
+| Estoque | a saída vai para o tipo de movimento `BAIXA_INTERNA` (novo no seed `tipos_movimento_estoque`, sinal −1, `documento_tipo = 'venda'`) em vez de `VENDA_PDV`, `VASILHAME_VENDIDO` e `BAIXA_INSUMO`, no estoque vinculado; aparece separada na Movimentação (16.5) e fora dos relatórios de vendas, lucro e Dashboard |
+| Comissão | nenhuma (`comissao_pct` e `valor_comissao` nulos, D142) |
 | Uso no PDV | exige permissão `pdv.pagamento.consumo_interno` (liberação de supervisor) e motivo; `exige_pessoa = false`, `permite_troco = false`, `abrir_gaveta = false` |
-| Seed | duas formas inativas por padrão: "Avarias" e "Baixas de utilização em loja" (`tipo_forma = 'consumo_interno'`), para a Ice Beer ativar se confirmar o uso |
+| Seed | duas formas inativas por padrão: "Avarias" e "Baixas de utilização em loja" (`tipo_forma = 'consumo_interno'`), que o dono ativa no ERP (uso confirmado, D102) depois de todos os caixas na 0.15.0 |
+| Ativação | ativar com uso no PDV, ou acrescentar loja, é recusado com 422 `TERMINAIS_DESATUALIZADOS` enquanto houver terminal ativo abaixo da 0.15.0 nas lojas da forma (F3-B51, D237) |
+| Tipo da forma | o `tipo_forma` de qualquer forma já usada em venda não muda (422; D238) |
 | Alternativa | quem não quiser registrar no caixa usa um **Acerto de saída** no ERP (13.5, motivos "Avaria"/"Consumo interno"), que já não gera financeiro |
 
 O uso real dessas formas no Nuvem3 e como migrar o histórico delas ficam na questão 20 (seção 23.2). No modelo:
@@ -2733,7 +2744,7 @@ sequenceDiagram
 | Bloco | Conteúdo |
 |---|---|
 | Identificação | loja, caixa, descrição (editável com `terminais.gerenciar`), nome do computador, SO, id de hardware, IP do último contato, ativado em/por |
-| Sincronização | último heartbeat, último pull (cursor `versao`), último push, eventos pendentes, eventos com erro, relógio (diferença entre hora do PDV e da nuvem, como a coluna da 12.2; alerta > 2 min, crítico > 5 min por causa da NFC-e) |
+| Sincronização | último heartbeat, último pull (cursor `versao`), último push, eventos pendentes, evento pendente mais antigo e o ritmo das pendências entre as leituras da tela (F3-B66, D266), eventos com erro, relógio (diferença entre hora do PDV e da nuvem, como a coluna da 12.2; alerta > 2 min, crítico > 5 min por causa da NFC-e) |
 | Fiscal | tipo de emissão, série, último número NFC-e, NFC-e em contingência (quantidade e a mais antiga), validade do certificado no PDV |
 | Caixa | sessão aberta (operador, abertura, valor estimado em dinheiro) |
 | Saúde do computador **(Novo, Central do PDV G15)** | bloco na largura toda, depois de Identificação, Sincronização, Fiscal e Caixa; do último heartbeat (sync 21.1, 21.2): disco livre (< 1 GB selo âmbar "pouco espaço", < 200 MB vermelho "quase cheio": abrir caixa novo fica bloqueado até o supervisor liberar por 1 h; os limites e as frases do Painel de saúde do PDV, PDV 32.2: apagar arquivos que não são do caixa, como downloads, fotos e vídeos, ou chamar o suporte), tamanho do banco do caixa (só o arquivo `pdv.db`, sem o WAL: pode ser menor que o do Sobre do PDV; sem cor) e fila de impressão (comprovantes que esperam ou que falharam, "N não impressos": âmbar com "imprima de novo na Central do PDV › 3 Impressora e gaveta (F7)"); o que fazer vem escrito embaixo do campo, e a última linha diz de quando são os números ("Fila do último heartbeat (há 3 min); disco e banco da última medida": um heartbeat que não mediu o disco não apaga o anterior); sem heartbeat há mais de 24 h, os selos ficam cinza com "Dado antigo" no lugar do que fazer; no revogado, os últimos valores sem cor |
@@ -2749,7 +2760,7 @@ Ações:
 | Terminal revogado com eventos tardios | — | um terminal Revogado recebe **401** em tudo, inclusive no push; eventos que ficaram nele só entram pela **recuperação assistida** (sync 22.3): ação **Gerar código de recuperação** abaixo, usado no PDV substituto |
 | **Gerar código de recuperação** **(Novo)** | `terminais.gerenciar` | código de uso único (24 h, vinculado ao `terminal_id` antigo, auditado) para o PDV novo importar o backup do antigo: eventos não enviados, NFC-e em contingência e inutilizações pendentes (sync 22.3) |
 | **Substituir terminal** | `terminais.ativar` + `terminais.revogar` (PDV 5.2) | gera código de ativação para o **mesmo caixa** com a escolha "Série atual / Série nova" (12.3); ao ativar o novo, o antigo vai para `Desativando`. Regra de numeração do sync 13.1–13.3, a mesma de qualquer código gerado para um caixa que já teve terminal (`caixas.terminal_anterior_id`, com ou sem substituição): antigo com desativação **confirmada** (`estado_local = 'desativando_confirmado'` com números finais que a nuvem recebeu) → venda, NFC-e e vale continuam em `greatest(numeracoes.ultimo_numero, números finais confirmados) + 1` na série atual; sem confirmação (mesmo com heartbeat recente "em dia") → **salto de segurança** na venda e no vale (`base + 1000`, configurável na plataforma; o ERP mostra "Números 000501–001500 do Caixa 02 reservados ao terminal antigo") e **série NFC-e nova obrigatória**. Se o código foi gerado para "Série atual" e a confirmação deixou de valer até a ativação (ex.: chegou evento do antigo depois dela), a ativação falha com `CAIXA_OCUPADO` ("gere novo código com série nova") |
-| **Ressincronizar** | `terminais.gerenciar` | comando `ressincronizar` (todos os fluxos) ou `ressincronizar_fluxo {fluxo}`: o PDV refaz o fluxo **em sombra** (sync 6.11) sem parar o caixa e sem zerar o espelho, a outbox nem `sequencias_locais` |
+| **Ressincronizar** | `terminais.gerenciar` | comando `ressincronizar` (todos os fluxos) ou `ressincronizar_fluxo {fluxo}`: o PDV refaz o fluxo sem parar o caixa (**em sombra**, sync 6.11, a partir do PDV 0.17.0; nas versões anteriores, baixa de novo do cursor 0 por cima do espelho) e sem zerar o espelho, a outbox nem `sequencias_locais` |
 | **Renovar token** **(Novo)** | `terminais.gerenciar` | o próximo heartbeat traz `renovar_token: true` (sync 3.7); o token anterior continua aceito por 7 dias |
 | **Solicitar logs** | `terminais.gerenciar` | comando `enviar_logs`: o PDV envia o pacote de diagnóstico (`arquivos`, categoria `logs_terminal`); link aparece no histórico |
 | **Renomear** | `terminais.gerenciar` | descrição |
@@ -2911,7 +2922,8 @@ movimento.
 | `VASILHAME_DEVOLVIDO` | Devolução de vasilhame vazio | + | bloco `vasilhames` do `venda.finalizada` ou `vasilhame.movimentado` (devolução avulsa, `movimentos_vasilhame`); entra no tipo de estoque Vasilhame vazio (PDV 10.12) — **novo no seed** |
 | `ESTORNO_VASILHAME_DEVOLVIDO` | Estorno de devolução de vasilhame | − | cancelamento da venda finalizada (`venda.cancelada` forma A) com `pdv.cancelamento_devolve_vazios` (ligada por padrão, decisão do dono D29): os vazios trazidos voltam ao cliente, saem de Vasilhame vazio com `estorno_de_id` — **novo no seed** |
 | `VASILHAME_VENDIDO` | Venda de vasilhame (casco) | − | casco faltante cobrado na venda (substitui o `VENDA_PDV` do item de casco) — **novo no seed** |
-| `VASILHAME_EMPRESTADO` | Empréstimo de vasilhame (comodato) | − | sai de Vasilhame vazio e soma em `saldos_vasilhame_pessoas` (`pdv.vasilhame_comodato`) — **novo no seed** |
+| `VASILHAME_EMPRESTADO` | Empréstimo de vasilhame (comodato) | − | sai do tipo de estoque padrão, como o casco cobrado, e soma em `saldos_vasilhame_pessoas` (`pdv.vasilhame_comodato`; D200) — **novo no seed** |
+| `ESTORNO_VASILHAME_EMPRESTADO` | Estorno de empréstimo de vasilhame (comodato) | + | cancelamento da venda, pelo caixa ou pelo ERP: volta ao tipo de estoque de onde saiu, sempre (D85, D203) |
 | `VENDA_ERP` | Venda pelo ERP | − | venda finalizada no ERP |
 | `CANC_VENDA_ERP` | Cancelamento de venda ERP | + | |
 | `VENDA_INTEGRACAO` | Venda por integração (iFood, 99Food, e-commerce) | − | 18.x |
@@ -4077,13 +4089,13 @@ Colunas: **Cód** (link), **Nome**, **Data**, **Total bruto**, **Respondido?** (
 | `desconto_tipo` + `desconto_valor` | Desconto (R$ ou %) | enum + número | N | respeita limite de desconto do usuário (`orcamentos` usa `vendas.desconto_acima_limite`) | 0 |
 | `condicoes_pagamento` | Condições de pagamento | texto(500) | N | | — |
 | `observacoes` | Observações | texto | N | | — |
-| `respondido` (+ `respondido_em`, `resposta_observacao`) | Respondido? | varchar(10) `nao`/`aprovado`/`recusado` (`ck_orcamentos_respondido`) | — | marcada manualmente (**Marcar resposta**) ou pelo cliente no link público (com comentário opcional em `resposta_observacao`, até 500); "Respondido?" da listagem = `respondido <> 'nao'`; revisar um orçamento recusado volta `respondido` a `nao` | `nao` |
+| `respondido` (+ `respondido_em`, `resposta_observacao`) | Respondido? | varchar(10) `nao`/`aprovado`/`recusado` (`ck_orcamentos_respondido`) | — | marcada manualmente (**Marcar resposta**) ou pelo cliente no link público (adiado, D116; com comentário opcional em `resposta_observacao`, até 500); "Respondido?" da listagem = `respondido <> 'nao'`; revisar um orçamento recusado volta `respondido` a `nao` | `nao` |
 | `status` | Status | `aberto`/`convertido`/`cancelado` | — | por ações (Converter, Cancelar); a resposta não muda o status; a Situação exibida é derivada (filtro acima) | `aberto` |
 | Totais | Total bruto (`subtotal_bruto`), desconto (`desconto_valor`), total líquido (`total`) | exibição | — | | — |
 
-**Botões**: **Novo**, **Gravar**, **Voltar**, **Excluir**, **Imprimir/PDF** (template `orcamento_logado`, 9.6), **Enviar**
-(e-mail com o template; WhatsApp P6), **Copiar link público** (página com template `orcamento_nao_logado`, onde o cliente pode
-**Aprovar** ou **Recusar**), **Marcar resposta**, **Converter em venda**, **Duplicar**, **Histórico**.
+**Botões**: **Novo**, **Gravar**, **Voltar**, **Excluir**, **Imprimir/PDF** (template `orcamento_logado`, 9.6), **Copiar
+texto** (para colar no WhatsApp), **Liberar reserva** (`vendas.cancelar`, motivo e auditoria; D256), **Marcar resposta**, **Converter em venda**, **Duplicar**, **Histórico**. **Enviar** por e-mail (com o template) e **Copiar link público** (página com
+template `orcamento_nao_logado`, onde o cliente aprova ou recusa) ficam para depois (D116).
 
 ```mermaid
 stateDiagram-v2
@@ -4097,6 +4109,7 @@ stateDiagram-v2
   [*] --> Aberto
   Aberto --> Convertido: Converter em venda (ERP ou PDV); se expirado (valido_ate < hoje), com confirmação
   Aberto --> Cancelado: Cancelar
+  Convertido --> Aberto: rascunho da venda ERP excluído (sem outra venda do orçamento)
   Convertido --> [*]
   Cancelado --> [*]
 ```
@@ -4109,15 +4122,17 @@ cancelado.
 
 | Regra | Detalhe |
 |---|---|
-| Converter no ERP | Cria uma venda ERP em **rascunho** (15.4) com cliente, itens, desconto e observações; pergunta "Manter preços do orçamento" ou "Atualizar para os preços atuais"; orçamento vira Convertido com link para a venda |
+| Converter no ERP | Cria uma venda ERP em **rascunho** (15.4) com cliente, itens, desconto e observações; pergunta "Manter preços do orçamento" ou "Atualizar para os preços atuais"; orçamento vira Convertido com link para a venda. Excluir o rascunho devolve o orçamento a Aberto, salvo se um caixa o converteu no meio-tempo; cancelar a venda finalizada não o reabre (usa-se Duplicar; D257) |
 | Converter no PDV | Com Configurações › PDV › "Orçamento PDV" (`pdv.orcamento_pdv`) = Sim, o PDV busca o orçamento pelo Id (online, com reserva `reservado_terminal_id`/`reservado_ate`) ou na cópia local — os orçamentos descem pelo fluxo `operacao` com o filtro do **modelo 6.2** (`loja_id` = loja do terminal; o PDV escolhe localmente os `aberto` e não expirados); a venda gerada leva `orcamento_id` e o evento `orcamento.convertido` marca o orçamento como Convertido |
 | Conversão dupla | Se dois caixas converterem o mesmo orçamento offline, a primeira venda que chegar converte; a segunda é aceita normalmente (a venda é fato consumado) e gera alerta "Orçamento convertido duas vezes" na auditoria e no Dashboard |
 | Expirado | Converter um expirado exige confirmação; preços são recalculados por padrão |
 | Estoque | Orçamento não reserva estoque |
+| Reserva | Com um caixa usando o orçamento (reserva de 2 h), editar, cancelar, excluir e converter são recusados; Liberar reserva a solta (D255, D256) |
+| Excluir | Exclusão lógica; convertido não se exclui (D252) |
 
 **Entidades**: `orcamentos`, `itens_orcamento`, `templates_documentos`. **API**: `/api/orcamentos`,
 `POST /api/orcamentos/:id/converter`, `POST /api/orcamentos/:id/enviar`, `GET /publico/orcamentos/:token` (página
-pública, token aleatório de 32 bytes, expira com a validade).
+pública, token aleatório de 32 bytes, expira com a validade); os dois últimos adiados (D116).
 
 ### 15.2 Reforço de caixa (e abertura)
 
@@ -4204,8 +4219,10 @@ cancelado), Financeiro (pagamentos com a situação — `estornado` no cancelame
 algum item vivo de peso digitado no caixa) e, no detalhe, as marcas "Peso digitado" e "Etiqueta de balança" no item; o
 relatório "Vendas com peso digitado por operador" fica na Fase 5. **Fase 3 (F3-B28; PDV 15; D142)**: a coluna **Vendedor**
 (sem ordenação), o filtro **Vendedor** (a mesma lista do Operador PDV, com `usuarios.ver`) e o vendedor no detalhe; a
-comissão prevista fica no relatório de Comissão (Fase 5). Ficam fora: Documento fiscal e chave de acesso (1D), Nova
-venda, Complementos, cancelar, devolução e NF-e (Fase 3/6) e o Exportar.
+comissão prevista fica no relatório de Comissão (Fase 5). Ficam fora: Documento fiscal e chave de acesso (1D)
+e NF-e (Fase 6). **Fase 3 (PR-28)**: Nova venda, Rascunho, Complementos, Devolução e Exportar (`vendas.exportar` ou
+`relatorios.exportar`, com `vendas.ver`; custo e lucro só com `vendas.ver_lucro`). **Fase 3 (F3-B52b, D235)**: a venda paga só
+com `consumo_interno` (baixa interna, 10.2) aparece marcada, com filtro próprio, e fica fora dos totais.
 
 | Filtro | Tipo | Padrão |
 |---|---|---|
@@ -4215,7 +4232,7 @@ venda, Complementos, cancelar, devolução e NF-e (Fase 3/6) e o Exportar.
 | Num. caixa | inteiro | — |
 | Loja | seleção | loja de contexto |
 | Tipo **(Novo)** | Venda (ERP) / PDV / Integração — derivado de `canal` (`erp` → Venda; `pdv`, `totem` → PDV; `ifood`, `99food`, `woocommerce`, `nuvemshop`, `menu_digital` → Integração) | — |
-| Situação **(Novo)** | `status`: Rascunho (`rascunho`) / Finalizada (OK) / Cancelada / Pedido pendente | todas exceto Rascunho |
+| Situação **(Novo)** | `status`: Rascunho (`rascunho`) / Finalizada (OK) / Cancelada / Pedido pendente; com Rascunho, o período vale sobre `iniciada_em` (o rascunho não tem dia operacional; D249) | todas exceto Rascunho |
 | Devolução **(Novo)** | `devolucao`: Todas / Sem devolução / Parcial / Total (independente da situação, como no PDV 34.1) | Todas |
 | Vendedor, Operador PDV **(Novo)** | usuário | — |
 | Forma de pagamento **(Novo)** | seleção | — |
@@ -4276,7 +4293,7 @@ pesos dos produtos), `transportadora_id` (→`pessoas` categoria Transportadora)
 | `desconto_total` (+ `desconto_total_pct`) | Desconto | dinheiro ou % (o % fica em `desconto_total_pct`) | rateado nos itens (`desconto_rateado`); `desconto_total_origem` = `operador`, `cliente` (desconto padrão da pessoa, 7.2) ou `orcamento` |
 | `endereco_faturamento_id` | Endereço de faturamento | →`pessoas_enderecos` | padrão: principal |
 | `qtd_parcelas` | Qtd. de parcelas | inteiro | com "Gera datas de parcelamento", gera vencimentos mensais |
-| Pagamentos **(Novo)** | grade: Forma de pagamento, Valor, Parcelas, Vencimentos | | soma = total líquido; formas com "Exige Pessoa" pedem cliente; limite de crédito do cliente validado para formas a prazo; lançar pagamento em forma com Permite Parcelar e Parcelas > 1 aplica o preço parcelado nos itens (8.2.2, mostra o novo total para confirmar) e removê-lo volta os preços |
+| Pagamentos **(Novo)** | grade: Forma de pagamento, Valor, Parcelas, Vencimentos | | soma = total líquido; formas com "Exige Pessoa" pedem cliente; limite de crédito do cliente nas formas a prazo: só aviso até a Fase 4 (sem contas a receber para somar), bloqueio depois; não aceita `vale`, `consumo_interno` nem forma com `integracao` `tef` ou `pix_dinamico` (D246); lançar pagamento em forma com Permite Parcelar e Parcelas > 1 aplica o preço parcelado nos itens (8.2.2, mostra o novo total para confirmar) e removê-lo volta os preços |
 | Totais | subtotal, acréscimo, desconto, frete, **total** | exibição | |
 | Lucro **(Novo)** | custo (soma do custo médio dos itens), lucro R$, margem % | exibição só com `vendas.ver_lucro` | |
 
@@ -4311,11 +4328,12 @@ stateDiagram-v2
 
 | Regra | Detalhe |
 |---|---|
-| Finalizar (ERP) | Numa transação: confirma o número reservado no rascunho (caixa 0 da loja, `numeracoes` `venda`, dono `nuvem`), grava `finalizada_em`/`dia_operacional`, gera `VENDA_ERP` (e `BAIXA_INSUMO`/componentes de kit) no estoque vinculado da loja com custo gravado, gera contas a receber (14.10) e grava a comissão prevista por item em `itens_venda.comissao_pct` e `itens_venda.valor_comissao` (não há tabela de comissões). Depois de finalizada, itens, valores, cliente e pagamentos ficam somente leitura (Complementos e observações continuam editáveis enquanto não houver NF-e autorizada) |
+| Finalizar (ERP) | Numa transação: confirma o número reservado no rascunho (caixa 0 da loja, `numeracoes` `venda`, dono `nuvem`), grava `finalizada_em`/`dia_operacional`, gera `VENDA_ERP` (e `BAIXA_INSUMO`/componentes de kit) no estoque vinculado da loja com custo gravado, gera contas a receber (14.10) e grava a comissão prevista por item em `itens_venda.comissao_pct` e `itens_venda.valor_comissao` (não há tabela de comissões). Depois de finalizada, itens, valores, cliente e pagamentos ficam somente leitura (data de entrega, observações, modalidade e tipo do frete, volumes e transportadora continuam editáveis enquanto a venda não for cancelada nem tiver NF-e autorizada; o **valor do frete não**, porque entra no total; D247). Contas a receber só na Fase 4 (D111). Permissão: `vendas.editar`, ou `vendas.criar` no rascunho do próprio usuário (D244) |
 | Vendas do PDV | Chegam pelo evento `venda.finalizada` (sync 9.7: itens, complementos, pagamentos, parcelas, TEF, PIX, operador, vendedor, sessão); o **documento fiscal** chega em eventos próprios `nfce.*` (`nfce.autorizada`, `nfce.contingencia`, `nfce.rejeitada`, `nfce.cancelada`, sync 9.10–9.14), que atualizam `documentos_fiscais` e `vendas.status_fiscal`. São **somente leitura** no ERP. Se a venda referir cliente criado no caixa (`pessoa.criada_no_caixa`), aplica 7.2 (mescla por CPF/CNPJ via `pessoas_aliases`) |
 | Cancelar venda | Exige motivo (15–255 caracteres), `vendas.cancelar` e `vendas.ver` (a gravação devolve o detalhe). **Prevenção (venda de PDV, sync 10.4)**: antes de cancelar, o ERP consulta o terminal de origem em `terminais` — se o último heartbeat informou a venda em `terminais.vendas_cancelamento_pendente` (o PDV ainda não envia o campo), **bloqueia** ("o caixa já cancelou esta venda; aguarde a sincronização"), e bloqueia também quando o `venda.cancelada` do caixa já chegou e parou na fila (`eventos_recebidos` em `recebido`, `erro` ou `retido`: "resolva-o na aba Eventos com erro do terminal"); se o terminal está offline (`ultimo_contato_em` antigo) ou com `eventos_pendentes > 0`, **avisa** ("o caixa está offline com N eventos pendentes; um cancelamento feito lá ainda pode chegar") e exige confirmação. Venda com **NFC-e/NF-e autorizada**: só dentro do prazo legal de cancelamento (10.3.3; NF-e 24 h), e a nuvem envia o evento de cancelamento à SEFAZ [P6] (`documentos_fiscais_eventos`, `origem = 'erp'`) — sem autorização do evento, a venda não é cancelada. Fora do prazo: bloqueado, com orientação para devolução. Efeitos: `CANC_VENDA_*` no estoque, cancelamento/estorno das contas a receber (14.10), estorno de comissão, `cancelamento_origem = 'erp'`. **`vendas` não desce ao PDV** (modelo 6.2): o cancelamento chega ao terminal de origem pela **projeção de status das vendas** do fluxo `operacao` (sync 16.3, ajuste M13), que impede troca/reimpressão da venda cancelada |
-| Cancelamento de venda de sessão fechada | Pede a **forma de devolução ao cliente** (dinheiro do cofre → saída na conta corrente escolhida; estorno no cartão → informativo; vale compra → gera vale) |
-| Cancelar venda do PDV na Fase 3 (F3-B11; D112, D113) | `GET /vendas/:id/cancelamento` (a prévia do modal) e `POST /vendas/:id/cancelar` (`vendas.cancelar`, motivo de 15 a 255). **Sessão ainda aberta: bloqueado** com "cancele no caixa" (D112: o dinheiro está na gaveta e o fechamento ficaria errado). **Sessão fechada** com valor: escolher a forma de devolução — dinheiro do cofre, estorno no cartão ou devolução por PIX (o vale aparece desabilitado até os vales, F3-B50) —, **só registrada** até a Fase 4 (na auditoria do cancelamento e no detalhe da venda; nenhum movimento de caixa nem conta corrente) (D113). Bloqueados também: venda com troca ("cancele a troca primeiro"), venda com documento fiscal (fase fiscal) e a venda que o caixa já cancelou e ainda não sincronizou. O caixa de origem offline ou com eventos pendentes pede o "Estou ciente"; o caixa abaixo do PDV 0.14.0 é só avisado de que não verá o cancelamento até atualizar. Efeitos: o estoque volta ao custo da venda (`CANC_VENDA_PDV`, os vazios conforme `pdv.cancelamento_devolve_vazios`), os pagamentos ficam `estornado`, `cancelamento_origem = 'erp'` e a projeção `vendas_status_pdv` desce ao caixa (sync 16.3). README da API › decisão 229 |
+| Cancelamento de venda de sessão fechada | Pede a **forma de devolução ao cliente** (dinheiro do cofre → saída na conta corrente escolhida; estorno no cartão → informativo; vale compra → gera vale, a partir do anúncio da v3, na R4: emitido pelo caixa `00`, com os 4 dígitos mostrados uma vez, pelo total menos a parte paga com vale; D230) |
+| Cancelar venda do PDV na Fase 3 (F3-B11; D112, D113) | `GET /vendas/:id/cancelamento` (a prévia do modal) e `POST /vendas/:id/cancelar` (`vendas.cancelar`, motivo de 15 a 255). **Sessão ainda aberta: bloqueado** com "cancele no caixa" (D112: o dinheiro está na gaveta e o fechamento ficaria errado). **Sessão fechada** com valor: escolher a forma de devolução — dinheiro do cofre, estorno no cartão ou devolução por PIX (o vale aparece desabilitado até o anúncio da v3, na R4; F3-B50, D230) —, **só registrada** até a Fase 4 (na auditoria do cancelamento e no detalhe da venda; nenhum movimento de caixa nem conta corrente) (D113). Bloqueados também: venda com troca ("cancele a troca primeiro"), venda com documento fiscal (fase fiscal) e a venda que o caixa já cancelou e ainda não sincronizou. O caixa de origem offline ou com eventos pendentes pede o "Estou ciente"; o caixa abaixo do PDV 0.14.0 é só avisado de que não verá o cancelamento até atualizar. Efeitos: o estoque volta ao custo da venda (`CANC_VENDA_PDV`, os vazios conforme `pdv.cancelamento_devolve_vazios`), os pagamentos ficam `estornado`, `cancelamento_origem = 'erp'` e a projeção `vendas_status_pdv` desce ao caixa (sync 16.3). Na venda paga com vale, o valor em vale volta ao vale e a forma de devolução vale só para o resto; paga só com vale, não pede forma (D215). A baixa interna também não pede forma de devolução (D235). A prévia avisa "recolher N cascos do cliente" na venda com comodato (F3-B39). README da API › decisão 229 |
+| Cancelar venda do ERP (F3-B57, D248) | O mesmo endpoint: sem terminal nem sessão, `CANC_VENDA_ERP` e `ESTORNO_BAIXA_INSUMO`; pede a forma de devolução ao cliente quando o total é maior que zero, só registrada até a Fase 4 |
 | Devolução (Novo) | Seleciona itens/quantidades devolvidos de uma venda finalizada e grava uma **troca** com `trocas.origem = 'erp'` (abaixo); NF-e de devolução de venda com NF-e em P6 |
 | Emitir NF-e [P6] | Para vendas finalizadas tipo `venda`, ou tipo `pdv` **sem** documento fiscal (cliente pediu nota depois). Venda com NFC-e autorizada não pode receber NF-e (duplicidade). Validações: cliente com CPF/CNPJ e endereço completo, indicador de IE, "Bloqueia PF fora do estado", itens com NCM/CFOP/CST/origem, volumes se "Valida volumes NFe"; CFOP dentro/fora do estado escolhido pela UF do destinatário; transmissão pela API com o certificado A1 da loja; contingência SVC-AN/SVC-RS quando a SEFAZ autorizadora estiver fora. Situações: Processando → Autorizada / Rejeitada (mostra motivo; corrigir e reenviar com o mesmo número) / Denegada. Ações: DANFE, XML, e-mail ao cliente (e-mails com "recebe documentos"), **Carta de correção** (até 20 por nota, 15–1.000 caracteres), **Cancelar NF-e** |
 | Comissão | Base = valor líquido do item (após rateio de descontos); % do produto prevalece sobre o % do vendedor (snapshot em `itens_venda.comissao_pct`, valor em `itens_venda.valor_comissao`); cancelamentos e devoluções estornam |
@@ -4329,34 +4347,39 @@ com estas diferenças (modelo 3.13.1 e seed 7.3): `trocas.origem = 'erp'` (`erp`
 
 | Item | Regra |
 |---|---|
+| Quando | venda do PDV só com a sessão **fechada** (aberta: "faça a troca no caixa"; D245); os mesmos bloqueios e avisos do cancelamento; `vendas.cancelar` e `vendas.ver` (D244); motivo de 15 a 255 |
 | Origem | venda finalizada (do ERP, do PDV ou de integração), `venda_origem_id` obrigatório; quantidades ≤ `quantidade − quantidade_devolvida` de cada item |
 | Estoque | `DEVOLUCAO_ERP` (+) por item no estoque vinculado da loja, ao `itens_venda.custo_unitario` do item de origem; `itens_troca.destino = 'avaria'` entra no tipo de estoque Avaria |
 | Venda de origem | atualiza `itens_venda.quantidade_devolvida` e `vendas.devolucao` (`parcial`/`total`); o terminal de origem fica sabendo pela projeção de status (sync 16.3) |
-| Resolução (`trocas.resolucao`) | `vale_troca` (gera `vales` + `movimentos_vale` `emissao`, código `VC` do caixa 0, sync 13.4) ou `dinheiro` (estorno: cancela parcelas em aberto / saída na conta corrente escolhida). `troca_imediata` não existe no ERP (faça uma venda nova) |
-| Cancelamento | `trocas.status = 'cancelada'` + `ESTORNO_DEVOLUCAO_ERP`; bloqueado se o vale gerado já foi utilizado |
+| Resolução (`trocas.resolucao`) | `vale_troca` (gera `vales` + `movimentos_vale` `emissao`, código `VC` do caixa 0, sync 13.4) ou `dinheiro` (estorno: cancela parcelas em aberto / saída na conta corrente escolhida). `troca_imediata` não existe no ERP (faça uma venda nova). Até a Fase 4 o dinheiro só fica registrado (D115); o código de conferência do vale aparece uma única vez, na emissão (D230) |
+| Cancelamento | `POST /api/vendas/:id/devolucoes/:trocaId/cancelar`, com motivo: `trocas.status = 'cancelada'`, `ESTORNO_DEVOLUCAO_ERP` e o vale cancelado; 409 se o vale já foi utilizado ou tem reserva ativa |
 
-#### 15.4.4 Vales compra / créditos de cliente (Novo — consulta)
+#### 15.4.4 Vales compra / créditos de cliente (Novo)
 
 **Rota**: `/vendas/vales` · **Permissão**: `vendas.ver`. Listagem de `vales` (modelo 3.13.2) gerados em trocas/devoluções
 (PDV ou ERP) e emissões avulsas: código (`VC` + 12 dígitos), tipo (`vale_troca`/`vale_compra`), cliente, loja de
 emissão, valor original, saldo (projeção de `movimentos_vale`), validade (emissão + `pdv.vale_compra_validade_dias`),
-situação (`ativo`, `utilizado`, `expirado`, `cancelado`) e o extrato de `movimentos_vale`.
+situação (`ativo`, `utilizado`, `expirado`, `cancelado`) e, no detalhe `/vendas/vales/:id`, o extrato de `movimentos_vale`.
 
-Regra de uso (a do **PDV 16.11 / sync 14.4**): online, o PDV confirma o saldo na nuvem e **reserva** o valor; offline,
-aceita qualquer vale **conhecido localmente**, ativo, dentro da validade e com saldo estimado suficiente — e recusa se
+Regra de uso (a do **PDV 16.11 / sync 14.4**): online, o PDV confirma o saldo na nuvem e **reserva** o valor, pelas
+rotas `/sync/consultas/vales/*` (o ERP usa `/api/vales`), com os 4 dígitos conferidos na reserva (D214); offline, aceita qualquer vale **conhecido localmente**, ativo, dentro da validade e com saldo estimado suficiente — e recusa se
 `pdv.vale_exige_online` estiver ligado. Uso do mesmo vale offline em dois caixas é aceito pela nuvem, deixa o saldo
-negativo e gera o alerta `VALE_SALDO_NEGATIVO`.
+negativo e gera o alerta `VALE_SALDO_NEGATIVO`. O **Ciente** dos alertas de vale é de quem pode cancelar venda (D231).
 
 **Cancelar vale** (`vendas.cancelar` + motivo): grava `movimentos_vale` `tipo = 'cancelamento'` (zera o saldo),
 `vales.status = 'cancelado'` e as colunas de cancelamento; o vale cancelado desce aos PDVs (fluxo `pessoas`). Se um
-caixa offline ainda o utilizar depois, a nuvem aplica e gera o alerta `VALE_INVALIDO_UTILIZADO` (sync 14.4).
+caixa offline ainda o utilizar depois, a nuvem aplica e gera o alerta `VALE_INVALIDO_UTILIZADO` (sync 14.4). **Liberar reserva** (`vendas.cancelar` + motivo) solta a
+reserva presa de um caixa parado, com auditoria.
 
 **Entidades (Vendas)** (modelo 3.11, 3.13, 3.14): `vendas`, `itens_venda`, `itens_venda_complementos`,
 `pagamentos_venda`, `parcelas_venda`, `transacoes_tef`, `cobrancas_pix`, `documentos_fiscais`,
 `documentos_fiscais_eventos`, `trocas`, `itens_troca`, `vales`, `movimentos_vale`, `numeracoes`, `movimentos_estoque`,
 `contas_financeiras`, `alertas`. **API**: `/api/vendas`, `POST /api/vendas/:id/finalizar`, `POST /api/vendas/:id/cancelar`,
 `POST /api/vendas/:id/devolucoes`, `POST /api/vendas/:id/nfe`, `POST /api/documentos-fiscais/:id/cancelar`,
-`POST /api/documentos-fiscais/:id/carta-correcao`, `GET /api/documentos-fiscais/:id/danfe`, `GET /api/vales`.
+`POST /api/documentos-fiscais/:id/carta-correcao`, `GET /api/documentos-fiscais/:id/danfe`, `GET /api/vales`,
+`GET /api/vales/:id`, `POST /api/vales/:id/cancelar`, `POST /api/vales/:id/liberar-reserva`, `PUT` e `DELETE /api/vendas/:id`,
+`PUT /api/vendas/:id/complementos`, `GET /api/vendas/:id/devolucoes/previa`,
+`POST /api/vendas/:id/devolucoes/:trocaId/cancelar`.
 
 ---
 
@@ -4385,8 +4408,8 @@ sobre o Nuvem3.
 >
 > | Regra | Como ficou |
 > |---|---|
-> | Venda que conta | Só a **finalizada** com o dia operacional gravado (`pedido_pendente` e rascunho fora); a **cancelada** (no caixa ou pelo ERP) fica fora dos totais, salvo o Tipo "Canceladas" do Vendas geral, que lista só elas, com os totais à parte. A venda feita no ERP (Fase 3, PR-28) entra sozinha pela mesma regra |
-> | Item e pagamento | O item não cancelado, com a quantidade inteira (a devolução, `quantidade_devolvida`, ainda não é lida: o abatimento e o Tipo "Trocas" vêm com o F3-B43); o pagamento **aprovado** (o estornado fica fora) |
+> | Venda que conta | Só a **finalizada** com o dia operacional gravado (`pedido_pendente` e rascunho fora); a **cancelada** (no caixa ou pelo ERP) fica fora dos totais, salvo o Tipo "Canceladas" do Vendas geral, que lista só elas, com os totais à parte. A venda feita no ERP (Fase 3, PR-28) entra sozinha pela mesma regra, com "ERP" na coluna Caixa; fica fora do Fechamento de caixa (16.7), por não ter sessão (D250). A venda paga só com `consumo_interno` (baixa interna, 10.2) fica fora de todos (F3-B52b, D235) |
+> | Item e pagamento | O item não cancelado, com a quantidade inteira; o pagamento **aprovado** (o estornado fica fora). **Devolução (F3-B50A, D221; até lá não é lida):** abate no **dia operacional da troca**, em linha ou coluna própria, com a quantidade, o valor e o custo, sem mudar o dia da venda original; Por forma de pagamento não muda |
 > | Período | Sempre pelo **dia operacional** gravado (a venda das 02:30 conta no dia anterior); obrigatório, **até 366 dias** contando as pontas (422 acima); padrão do mês corrente até hoje. Evolução: dois anos inteiros; Auditoria: até **92 dias** |
 > | Lojas | Multisseleção pelas lojas permitidas (vazio = todas as permitidas; padrão a loja de contexto); loja fora das permitidas 403, inexistente 422; o mesmo escopo na tela e no Excel |
 > | Loja de treino | Fora por padrão, com o filtro "Loja de treino" (excluir, incluir, somente), mesmo quando a 16.x não o cita |
@@ -4747,7 +4770,7 @@ Valor. Ação: **Visualizar Venda**.
 > somar quantidades de unidades diferentes). **O CPF/CNPJ do cliente não aparece**, na tela nem no Excel. No Excel,
 > também o código do cliente, o dia operacional, o código do produto, o combo e a unidade. **Diferenças com o Nuvem3:**
 > paginação 20/25/35/50 (a lista inteira sai no Excel), Loja e Caixa novos, as Lojas em multisseleção, o combo ao lado e
-> a venda só com o CPF da nota fora.
+> a venda só com o CPF da nota fora. **Desde o F3-B50A (D221)**, líquido do devolvido no período da troca.
 
 ### 16.12 Produtos x Vendedor
 
@@ -4794,7 +4817,7 @@ Totais por vendedor **(Novo)**.
 > preço alterado no caixa nem etiqueta de balança por valor (com o preço alterado, o Não mostra o preço da regra, maior
 > ou menor que o cobrado; na etiqueta por valor, e no combo e na embalagem, pode diferir em centavos); nos dois, o custo
 > pode diferir em centavos (o custo do item é dividido pela quantidade com 4 casas), e a nota diz isso quando o custo
-> aparece.
+> aparece. **Desde o F3-B50A (D221)**, líquido do devolvido no período da troca (o produto só devolvido sai negativo).
 
 ### 16.14 Recibos x Cupons
 
@@ -4839,7 +4862,9 @@ Totais por vendedor **(Novo)**.
 > venda paga em mais de uma forma entra em cada uma com o valor pago nela, e as demais somas ficam "—"; com a Forma de
 > pagamento filtrada, só ela vira grupo (o "Ver vendas" soma o mesmo que a linha). "Detalhes da
 > venda" é o link do número para o detalhe da venda (15.4.1), só com `vendas.ver`, sem modal novo e sem o documento
-> fiscal. **Diferenças com o Nuvem3:** sem o Tipo "Trocas" (D131: chega com as trocas, F3-B43) e sem a expansão do
+> fiscal. **Tipo "Trocas" e "Devolvido" (F3-B50A, D221; até lá, ausentes):** o Tipo lista
+> uma linha por troca registrada no período, com a venda de origem, a resolução, o valor devolvido e os totais à parte; no Tipo
+> "Vendas", o período ganha o "Devolvido" e o líquido (vendas − devolvido). **Diferenças com o Nuvem3:** sem a expansão do
 > grupo. **Diferença com a listagem de Vendas (15.4):** ela conta as canceladas na quantidade; os números conferem com
 > ela filtrando a situação "Finalizada".
 
@@ -4893,7 +4918,8 @@ exigem `vendas.ver_lucro`). Menu: Relatórios › Vendas › Curva ABC.
   **finalizadas**, pelo dia operacional, e os itens não cancelados; **faturamento** = Σ do valor do item com os descontos
   e os acréscimos rateados da venda; **quantidade** = Σ das quantidades; **lucro bruto** = Σ do valor dos itens com custo
   gravado − Σ do custo deles (o custo gravado na venda, não o atual; arredondado só na soma), "—" sem item com custo. O
-  **combo** aparece pelos produtos de dentro dele (REL-Q1 ★(A)).
+  **combo** aparece pelos produtos de dentro dele (REL-Q1 ★(A)). Desde o F3-B50A (D221), líquido do devolvido no período da
+  troca; o produto com valor negativo fica em C, fora do 100%.
 - **Classificação:** do maior valor para o menor; no **empate, o código** do produto; o % de cada produto e o %
   acumulado (até ele, inclusive) sobre a soma dos valores positivos, com 2 casas; a classe pelo **acumulado anterior** ao
   produto: A enquanto for menor que o corte A, B enquanto for menor que o corte B, C depois. O produto que cruza o

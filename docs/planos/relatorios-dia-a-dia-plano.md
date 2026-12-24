@@ -183,7 +183,7 @@ fica para quando houver muitas lojas).
 | Financeiro geral (16.6) | D131/D145: depende do financeiro da Fase 4. Continua no menu com o aviso da fase certa (REL-B11) |
 | Comissão (16.9) e Produtos x Vendedor (16.12) | D10-1 (A) e D28: a loja não usa vendedor. Ficam no menu com o aviso |
 | Recibos x Cupons (16.14) | D133: sem a NFC-e não há cupom fiscal para comparar; vai para a 3F |
-| Tipo "Trocas" do Vendas geral e **toda** a regra da devolução (`quantidade_devolvida`) | D131: as trocas e a `quantidade_devolvida` só são gravadas pela Fase 3 (F3-B43), e hoje a coluna é sempre 0. Este PR **não lê** a `quantidade_devolvida` (um abatimento pela metade, só da quantidade, seria pior que nenhum, e um teste com o valor 0 não provaria nada); o F3-B43 acrescenta o abatimento coerente (quantidade, valor e custo) e o Tipo "Trocas", com teste de um item devolvido |
+| Tipo "Trocas" do Vendas geral e **toda** a regra da devolução (`quantidade_devolvida`) | D131: as trocas e a `quantidade_devolvida` só são gravadas pela Fase 3 (F3-B43), e hoje a coluna é sempre 0. Este PR **não lê** a `quantidade_devolvida` (um abatimento pela metade, só da quantidade, seria pior que nenhum, e um teste com o valor 0 não provaria nada); o **F3-B50A** (D221; antes previsto para o F3-B43) acrescenta o abatimento coerente (quantidade, valor e custo), no dia operacional da troca, e o Tipo "Trocas", com teste de um item devolvido |
 | Venda feita no ERP (canal `erp`) | Fase 3 (PR-28). As consultas filtram `status = 'finalizada'` com `dia_operacional` não nulo, então uma venda do ERP entra sozinha quando existir |
 | Aba Acessos dos Usuários, Integrações fora do menu (D134) e os textos desatualizados | PR enxuto da D135, depois deste. Exceção: o texto do `Historico` sobre a Auditoria, que este PR torna verdadeiro (REL-B9) |
 | `<Relatorio>` completo da Fase 5 (agrupamento em árvore, várias tabelas, PDF gerado em arquivo, réplica de leitura, agregados diários) | Roadmap › Fase 5. Este PR usa a casca que existe, com o mínimo descrito no REL-B1 (nota pelo resultado, paginação pelos filtros, campo desabilitado por outro filtro) |
@@ -238,7 +238,7 @@ dono responde "1A, 2A…". Cada resposta vira uma decisão (**D146 a D150**, na 
   `pedido_pendente` (que hoje nenhum caminho grava na nuvem); a comparação dos testes usa a `GET /vendas` com
   `situacao=finalizada`, e a `nota`/README do Vendas geral diz isso.
 - **Item que conta:** `not i.cancelado`, com a `quantidade` inteira. A `quantidade_devolvida` **não é lida** neste PR
-  (hoje é sempre 0; a regra inteira da devolução é do F3-B43, "Fora do escopo").
+  (hoje é sempre 0; a regra inteira da devolução é do F3-B50A, "Fora do escopo").
 - **Pagamento que conta:** `pv.status = 'aprovado'` (o estorno do cancelamento deixa `estornado`, que fica fora). Como o
   push confere "pagamentos aprovados × total", uma venda finalizada com pagamento não aprovado só existe se o push a
   aceitar: o teste usa uma, se a fixture permitir; senão, a regra fica registrada como defensiva.
@@ -309,7 +309,7 @@ dono responde "1A, 2A…". Cada resposta vira uma decisão (**D146 a D150**, na 
   cliente e já está no rateio. **Complementos:** dentro do item (não viram linha). **Variações:** somadas no produto
   (D43/D44 tiraram as variações da Fase 3).
 - **Forma `consumo_interno`:** hoje nenhuma venda a usa (a baixa interna é o PR-27, que "não conta como venda", F3-Q32);
-  os relatórios a tratam como qualquer forma, e o PR-27 ajusta se a baixa virar venda.
+  os relatórios a tratam como qualquer forma, e o PR-27 ajusta se a baixa virar venda (ajustado no F3-B52b, D235).
 - **Vendedor:** o filtro Vendedor é sempre o **da venda** (`v.vendedor_id`, não o `itens_venda.vendedor_id`) e aparece no
   ERP com a regra da listagem de Vendas (README do ERP › decisão 96): com `usuarios.ver`, com a mesma lista do filtro
   Operador PDV (sem ela, nenhum dos dois aparece). O agrupamento por Vendedor fica sempre disponível (com a loja sem
