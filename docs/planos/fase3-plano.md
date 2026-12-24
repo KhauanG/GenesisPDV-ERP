@@ -1220,7 +1220,7 @@ corpo do PR-17.
   e o "aviso na desativação" é aviso, não espera: a desativação continua esperando só a venda da tela. Recuperar não
   depende do recurso da onda (suspender, sim). O e2e da suspensa finalizada dias depois (`SuspensaE2ETests`) roda num
   quinto caixa do `servidor.ts` e suspende pelo repositório até a R3 ser anunciada (F3-B30). Os pontos em aberto estão na
-  D137 (padrão até a confirmação do dono).]
+  D137 (decidida pelo dono em 02/12/2026: (A)).]
 
 #### F3-B24 – Limite de valor da venda, painel do item com estoque, lote e foto (PDV 9.1, 29.1, 29.3; SYNC 6.12)
 - **Tamanho:** M · **Rigor:** completo (dinheiro)
@@ -1240,8 +1240,7 @@ corpo do PR-17.
   29.1) ou os combos montáveis, e a foto do produto com foto (placeholder sem ela); tudo isso e o limite só com o recurso
   da onda R3. O LRU renova a data a cada uso e protege a imagem em uso e a recém-baixada; a imagem corrompida é baixada
   de novo. A pré-carga das fotos em segundo plano (2 MB/s) fica fora: só sob demanda. O "ligar na Ice Beer" da D101 é do
-  dono, pelo ERP, depois da R3 (a chave continua com o padrão desligado). Os pontos em aberto estão na D138 (padrão até
-  a confirmação do dono).]
+  dono, pelo ERP, depois da R3 (a chave continua com o padrão desligado). Os pontos em aberto estão na D138 (decidida pelo dono em 02/12/2026: (A)).]
 
 #### F3-B25 – Logotipo da loja no cupom (SYNC 6.12)
 - **Tamanho:** M · **Rigor:** completo (envio de arquivo e endpoint)
@@ -1269,7 +1268,7 @@ corpo do PR-17.
   esperando no máximo 3 s; o cupom lê só do disco e a fila de impressão guarda só a referência ao logotipo (o sha256),
   trocada pela imagem na hora de imprimir, como o QR. O PDV lê o PNG de 1 bit sem biblioteca nova (`ImagemMonocromatica`). O
   logotipo enviado antes do bloco é enviado de novo pelo ERP (a tela avisa quando o logotipo gravado não tem a
-  `cupom_mono`). A matriz `compatibilidade.sh` com o `pdv-v0.13.0` rodou (o pull da loja mudou). Os pontos em aberto estão na D139 (padrão até a confirmação do dono).]
+  `cupom_mono`). A matriz `compatibilidade.sh` com o `pdv-v0.13.0` rodou (o pull da loja mudou). Os pontos em aberto estão na D139 (decidida pelo dono em 02/12/2026: (A)).]
 
 #### F3-B26 – Consulta de preço (Ctrl+L) e tabela de preços (Ctrl+P) (PDV 27.1, 27.2)
 - **Tamanho:** M · **Rigor:** enxuto (consulta só de leitura)
@@ -1316,7 +1315,7 @@ corpo do PR-17.
   o gravado nulo. No caixa, tudo atrás do recurso da onda R3, e o F7 só com ao menos um vendedor na loja (para não tirar
   outra ação da barra na loja que não usa vendedor, D81); o vendedor da venda vai também nos itens; o F7 com o caixa livre
   escolhe o da próxima venda. No ERP, o vendedor também no detalhe. A matriz `compatibilidade.sh pdv-v0.13.0` passou. Os
-  pontos em aberto estão na D142 (padrão até a confirmação do dono).]
+  pontos em aberto estão na D142 (decidida pelo dono em 02/12/2026: (A)).]
 
 #### F3-B29 – Gestão de vendas (F12) com o status da nuvem (SYNC 16.3)
 - **Tamanho:** P/M · **Rigor:** completo (cancelamento)
@@ -1332,8 +1331,7 @@ corpo do PR-17.
   `StatusNuvemVenda` no `CancelamentoVenda.cs`; a projeção lida junto com a venda local na página do F12 e da aba Vendas da
   Central (o filtro "Pagas"/"Canceladas" e a soma das pagas com ela); o cancelamento recusado no preparo e de novo dentro
   da transação; a cancelada no ERP também não se reimprime. O cancelamento local nunca volta atrás por uma linha mais velha;
-  a leitura não fica atrás do recurso da onda R3 (só tira opções). Os pontos em aberto estão na D143 (padrão até a
-  confirmação do dono); a consulta à API antes de cancelar ou trocar venda antiga fica para a troca (F3-B43/B47).]
+  a leitura não fica atrás do recurso da onda R3 (só tira opções). Os pontos em aberto estão na D143 (decidida pelo dono em 02/12/2026: (A)); a consulta à API antes de cancelar ou trocar venda antiga fica para a troca (F3-B43/B47).]
 
 #### F3-B30 – Release R3 (PDV 0.14.0): anúncio da v2, ensaio e notas
 - **Tamanho:** P · **Rigor:** enxuto (versão e documentação), mas com o ensaio completo
@@ -1354,7 +1352,7 @@ corpo do PR-17.
   molho e as auditorias da onda na nuvem) mais a matriz `compatibilidade.sh pdv-v0.13.0` (o mais antigo em uso). O
   instalador sai pelo Wine (job `pdv-instalador`); o release `pdv-v0.14.0` o dono cria pelo site depois do "ok" da API
   (D119, D120). Ficam com o dono: o `dotnet test` no Windows e o roteiro manual. Os pontos em aberto estão na D144
-  (padrão até a confirmação do dono), entre eles o terminal recém-ativado que só abre a onda depois de reabrir o
+  (decidida pelo dono em 02/12/2026: (A)), entre eles o terminal recém-ativado que só abre a onda depois de reabrir o
   programa.]
 
 ### PR-22 – Atualização automática e a passagem para o Velopack (condicional à F3-Q33 = A e aos critérios do F3-B8)

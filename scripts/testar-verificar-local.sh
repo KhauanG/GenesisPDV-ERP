@@ -50,6 +50,7 @@ printf 'ARG IMAGEM_ALPINE=alpine:teste\nFROM ${IMAGEM_ALPINE}\n' >"$RAIZ/infra/p
 echo 'services: {}' >"$RAIZ/infra/producao/docker-compose.yml"
 : >"$RAIZ/infra/producao/genesis.env.exemplo"
 for s in infra/producao/backup/testar-genesis-backup.sh infra/producao/teste/testar-implantar-logs.sh \
+  infra/producao/teste/testar-instalar.sh infra/producao/teste/testar-migrar-banco.sh \
   infra/producao/teste/testar-implantar-sem-actions.sh infra/producao/teste/testar-vigia-implantacao.sh \
   scripts/testar-verificar-local.sh scripts/testar-acompanhar-implantacao.sh \
   apps/pdv/instalador/linux-wine/gerar-instalador.sh apps/pdv/instalador/linux-wine/testar-instalador.sh \
@@ -175,7 +176,8 @@ em_ordem 'pnpm install --frozen-lockfile' 'pnpm format:check' 'pnpm lint' 'pnpm 
   'docker build -f apps/erp-web/Dockerfile -t genesis-web:verificacao-local .' \
   'docker build -f infra/producao/backup/Dockerfile -t genesis-backup:verificacao-local infra/producao/backup' \
   'shellcheck -x -S warning infra/producao/' "infra/producao/backup/testar-genesis-backup.sh $RAIZ" \
-  "infra/producao/teste/testar-implantar-logs.sh $RAIZ" "infra/producao/teste/testar-implantar-sem-actions.sh $RAIZ" \
+  "infra/producao/teste/testar-implantar-logs.sh $RAIZ" "infra/producao/teste/testar-instalar.sh $RAIZ" \
+  "infra/producao/teste/testar-migrar-banco.sh $RAIZ" "infra/producao/teste/testar-implantar-sem-actions.sh $RAIZ" \
   "infra/producao/teste/testar-vigia-implantacao.sh $RAIZ" \
   'docker compose --project-directory . -f docker-compose.yml config -q' \
   "dotnet restore GenesisPDV.slnx --locked-mode | cwd=$RAIZ/apps/pdv" \

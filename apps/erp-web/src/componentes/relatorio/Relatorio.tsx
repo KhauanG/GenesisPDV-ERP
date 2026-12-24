@@ -50,7 +50,7 @@ import { useEu } from '../../auth/sessao';
 import { useLojaContexto } from '../../layout/lojaContexto';
 import { salvarArquivo } from '../../util/arquivos';
 import { formatarDataHora, formatarInteiro } from '../../util/formato';
-import { CampoFiltro, type FiltroListagem } from '../listagem/Listagem';
+import { CampoFiltro, semDesabilitados, type FiltroListagem } from '../listagem/Listagem';
 import { AndamentoTarefa, DownloadTarefa } from '../tarefas/AndamentoTarefa';
 import { CHAVE_LISTA_TAREFAS, useTarefa } from '../tarefas/tarefas';
 
@@ -72,6 +72,11 @@ export interface ResultadoRelatorio<T> {
   total?: number;
   /** Paginação `cursor`: o cursor da próxima página; `null` (ou ausente) na última. */
   proximoCursor?: string | null;
+  /**
+   * Campos da resposta que a página usa para montar a `nota` (REL-B1; ex.: `semCusto`, o número de vendas sem custo
+   * gravado). A casca não lê.
+   */
+  extra?: Record<string, unknown>;
 }
 
 /**
@@ -101,7 +106,11 @@ export interface ConfigRelatorio<T> {
   chaveLinha: (linha: T, indice: number) => string;
   /** Recebe os filtros e, com `paginacao`, `pagina`/`tamanho` ou `cursor`/`tamanho`. */
   buscar: (params: Record<string, string>, sinal: AbortSignal) => Promise<ResultadoRelatorio<T>>;
-  paginacao?: PaginacaoRelatorio;
+  /**
+   * Fixa, ou pelos filtros aplicados (REL-B1; ex.: os Produtos vendidos sem paginação nas visões de 30 e de 10 e
+   * paginados nas outras): `undefined` = sem paginação.
+   */
+  paginacao?: PaginacaoRelatorio | ((params: Record<string, string>) => PaginacaoRelatorio | undefined);
   /** Tamanho da página quando a URL não diz (padrão 50). */
   tamanhoPadrao?: TamanhoPaginaRelatorio;
   /** Seleção de linhas (da página aberta) com as ações em lote. */
@@ -113,8 +122,11 @@ export interface ConfigRelatorio<T> {
   exportar?: (params: Record<string, string>, formato: FormatoExportacao) => Promise<RespostaExportacao>;
   /** Gráfico opcional abaixo dos cards. */
   grafico?: (resultado: ResultadoRelatorio<T>) => ReactNode;
-  /** Nota sobre os números (ex.: o saldo recalculado da Movimentação), acima da tabela; também na impressão. */
-  nota?: ReactNode;
+  /**
+   * Nota sobre os números (ex.: o saldo recalculado da Movimentação), acima da tabela; também na impressão. Fixa, ou
+   * pelo resultado (REL-B1; ex.: "N vendas sem custo gravado", com os campos do `extra`).
+   */
+  nota?: ReactNode | ((resultado: ResultadoRelatorio<T>) => ReactNode);
   /** Relatório leve: gera ao abrir. Os demais só geram depois do Filtrar (ou com filtros na URL). */
   gerarAoAbrir?: boolean;
 }
@@ -169,7 +181,7 @@ export function Relatorio<T>({ config }: { config: ConfigRelatorio<T> }) {
   const aplicados = useMemo(() => {
     const p: Record<string, string> = {};
     for (const f of config.filtros) p[f.campo] = params.get(f.campo) ?? padroes[f.campo] ?? '';
-    return p;
+    return semDesabilitados(config.filtros, p);
   }, [config.filtros, params, padroes]);
 
   const [rascunho, setRascunho] = useState(aplicados);
@@ -201,7 +213,14 @@ export function Relatorio<T>({ config }: { config: ConfigRelatorio<T> }) {
     );
   }, [descartarPosicao, temPosicao, setParams]);
 
-  const paginacao = config.paginacao;
+  /** Só os filtros: o que a exportação recebe (o arquivo é do relatório inteiro, não da página). */
+  const consultaFiltros = useMemo(() => {
+    const q: Record<string, string> = {};
+    for (const [k, v] of Object.entries(aplicados)) if (v) q[k] = v;
+    return q;
+  }, [aplicados]);
+  const paginacao =
+    typeof config.paginacao === 'function' ? config.paginacao(consultaFiltros) : config.paginacao;
   const tamanho =
     TAMANHOS_PAGINA.find((t) => String(t) === params.get('tamanho')) ?? config.tamanhoPadrao ?? 50;
   const pagina = descartarPosicao ? 1 : Math.max(1, Math.trunc(Number(params.get('pagina'))) || 1);
@@ -209,12 +228,6 @@ export function Relatorio<T>({ config }: { config: ConfigRelatorio<T> }) {
   // Cursores das páginas já vistas (o "Anterior" da paginação por cursor), da entrada do histórico.
   const anteriores = descartarPosicao ? [] : cursoresAnteriores(location.state);
 
-  /** Só os filtros: o que a exportação recebe (o arquivo é do relatório inteiro, não da página). */
-  const consultaFiltros = useMemo(() => {
-    const q: Record<string, string> = {};
-    for (const [k, v] of Object.entries(aplicados)) if (v) q[k] = v;
-    return q;
-  }, [aplicados]);
   const consulta = useMemo(() => {
     if (paginacao === 'pagina')
       return { ...consultaFiltros, pagina: String(pagina), tamanho: String(tamanho) };
@@ -264,6 +277,16 @@ export function Relatorio<T>({ config }: { config: ConfigRelatorio<T> }) {
 
   function limpar() {
     setRascunho(padroes);
+  }
+
+  // Filtros ocultos que estão valendo (vieram pela URL, ex.: o "Ver vendas" de um grupo, e diferem do padrão), como
+  // na `Listagem` (REL-B2): o aviso com "Remover" acima da tabela; saem também com Limpar + Filtrar.
+  const ocultosAtivos = config.filtros.filter(
+    (f) => f.oculto && aplicados[f.campo] && aplicados[f.campo] !== (padroes[f.campo] ?? ''),
+  );
+
+  function removerOculto(campo: string) {
+    atualizarUrl({ [campo]: null, pagina: null, cursor: null });
   }
 
   async function exportarArquivo(formato: FormatoExportacao) {
@@ -345,6 +368,7 @@ export function Relatorio<T>({ config }: { config: ConfigRelatorio<T> }) {
     atualizarUrl({ tamanho: t, pagina: null, cursor: null });
   }
 
+  const nota = dados && (typeof config.nota === 'function' ? config.nota(dados) : config.nota);
   const linhasPagina = dados?.linhas ?? [];
   const chaves = linhasPagina.map((l, i) => config.chaveLinha(l, i));
   const marcadasNaPagina = chaves.filter((c) => selecionadas.has(c)).length;
@@ -441,15 +465,43 @@ export function Relatorio<T>({ config }: { config: ConfigRelatorio<T> }) {
             }}
           >
             <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="sm">
-              {config.filtros.map((f) => (
-                <CampoFiltro
-                  key={f.campo}
-                  filtro={f}
-                  valor={rascunho[f.campo] ?? ''}
-                  aoMudar={(v) => setRascunho((r) => ({ ...r, [f.campo]: v }))}
-                />
-              ))}
+              {config.filtros
+                .filter((f) => !f.oculto)
+                .map((f) => (
+                  <CampoFiltro
+                    key={f.campo}
+                    filtro={f}
+                    valor={rascunho[f.campo] ?? ''}
+                    desabilitado={f.desabilitado?.(rascunho)}
+                    valores={rascunho}
+                    aoMudar={(v) =>
+                      setRascunho((r) => semDesabilitados(config.filtros, { ...r, [f.campo]: v }))
+                    }
+                  />
+                ))}
             </SimpleGrid>
+            {ocultosAtivos.map((f) => (
+              <Alert
+                key={f.campo}
+                mt="sm"
+                variant="light"
+                color="blue"
+                icon={<IconFilter size={16} />}
+                data-testid={`filtro-oculto-${f.campo}`}
+              >
+                <Group justify="space-between" wrap="nowrap" gap="xs">
+                  <Text size="sm">{f.rotuloOculto ?? `Filtrando por ${f.rotulo.toLowerCase()}`}</Text>
+                  <Button
+                    size="compact-xs"
+                    variant="subtle"
+                    aria-label={`Remover o filtro ${f.rotulo}`}
+                    onClick={() => removerOculto(f.campo)}
+                  >
+                    Remover
+                  </Button>
+                </Group>
+              </Alert>
+            ))}
             <Group justify="flex-end" mt="sm" gap="xs">
               <Button variant="default" onClick={limpar}>
                 Limpar
@@ -490,7 +542,7 @@ export function Relatorio<T>({ config }: { config: ConfigRelatorio<T> }) {
       {dados && (
         <>
           {dados.resumo && dados.resumo.length > 0 && (
-            <SimpleGrid cols={{ base: 1, xs: 2, md: 4 }} spacing="sm">
+            <SimpleGrid cols={{ base: 1, xs: 2, md: 4 }} spacing="sm" data-testid="cards-relatorio">
               {dados.resumo.map((r) => (
                 <Card key={r.rotulo} withBorder padding="sm">
                   <Text size="xs" c="dimmed">
@@ -504,9 +556,9 @@ export function Relatorio<T>({ config }: { config: ConfigRelatorio<T> }) {
             </SimpleGrid>
           )}
           {config.grafico?.(dados)}
-          {config.nota && (
+          {nota != null && nota !== false && nota !== '' && (
             <Text size="xs" c="dimmed" data-testid="nota-relatorio">
-              {config.nota}
+              {nota}
             </Text>
           )}
           {config.selecao && selecionadas.size > 0 && (

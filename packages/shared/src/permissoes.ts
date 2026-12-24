@@ -198,6 +198,7 @@ const GRUPOS: Array<{ grupo: string; modulo: ModuloPermissao; itens: Entrada[] }
       ['relatorios.recibos_cupons', 'Relatório: Recibos e cupons'],
       ['relatorios.vendas_geral', 'Relatório: Vendas geral'],
       ['relatorios.vendas_forma_pagamento', 'Relatório: Vendas por forma de pagamento'],
+      ['relatorios.curva_abc', 'Relatório: Curva ABC'],
       ['relatorios.exportar', 'Relatórios: Exportar'],
     ],
   },

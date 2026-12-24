@@ -227,6 +227,19 @@ jobs:
       - name: Logs do implantar.sh (testes de unidade)
         run: bash infra/producao/teste/testar-implantar-logs.sh
 
+      # Sem Docker nem root (dublês de docker, id e chown): o genesis-servicos.env do instalar.sh (banco-na-vps BV-B2) —
+      # adiado na execução que criou o .env a partir do modelo, o aviso do endpoint público, a recusa de gerar outro com
+      # o volume do banco já com um banco e a VPS do tempo do Cloud SQL.
+      - name: instalar.sh (testes de unidade)
+        run: bash infra/producao/teste/testar-instalar.sh
+
+      # Sem Docker nem root (dublês de docker, id e chown): o `implantar.sh migrar-banco` (banco-na-vps BV-B3) — as
+      # recusas antes de mudar algo, o genesis-servicos.env gerado do genesis-google.env, a ordem dos passos, a falha
+      # no meio e a execução seguinte que continua, as ORIGEM_* da cópia dos arquivos por arquivo, nunca na linha de
+      # comando, e a trava do implantar com a migração pela metade.
+      - name: migrar-banco do implantar.sh (testes de unidade)
+        run: bash infra/producao/teste/testar-migrar-banco.sh
+
       # Sem Docker nem rede (dublês de docker, curl, df, id, nice e ionice; git de verdade num repositório local): a
       # implantação pela VPS sem o Actions (D70-Q1, OP-B2): formato e ancestralidade do commit, recusas, a ordem das
       # etapas, --simular e o --publicar-pdv com sha256 certo e errado.
@@ -239,22 +252,24 @@ jobs:
       - name: Vigia da implantação (testes de unidade)
         run: bash infra/producao/teste/testar-vigia-implantacao.sh
 
-      - name: Compose de produção válido (e dentro dos 2,5 GB somados, com o backup e o container de tarefa)
+      - name: Compose de produção válido (e dentro dos 3136 MiB somados, com o banco, os arquivos, o backup e a tarefa)
         run: |
           cd infra/producao
-          export GENESIS_VERSAO=ci CLOUDSQL_INSTANCIA=projeto:regiao:instancia ERP_DOMINIO=erp.exemplo.invalid \
+          export GENESIS_VERSAO=ci ERP_DOMINIO=erp.exemplo.invalid \
             API_DOMINIO=api.exemplo.invalid DOWNLOAD_DOMINIO=download.exemplo.invalid GENESIS_SEGREDOS=/tmp/segredos
           # O Compose do runner exige que os env_file existam mesmo com --no-env-resolution: arquivos vazios de
           # mentira (a VPS tem os de verdade em /opt/genesis/segredos e /opt/genesis/genesis.env).
           mkdir -p /tmp/segredos
-          touch /tmp/segredos/genesis-google.env /tmp/segredos/genesis-app.env /tmp/segredos/gcp-conta-servico.json
+          touch /tmp/segredos/genesis-servicos.env /tmp/segredos/genesis-app.env /tmp/segredos/genesis-postgres.env \
+            /tmp/segredos/genesis-armazenamento.env
           [ -e genesis.env ] || cp genesis.env.exemplo genesis.env
           docker compose --project-directory . -f docker-compose.yml config -q --no-env-resolution --no-path-resolution
-          # Decisão do dono (03/11/2026): 2,5 GB de RAM no limite somado dos containers; a tarefa roda com a API no ar.
+          # Decisão do dono (03/11/2026, e BV-Q4 → D165, 23/12/2026): o limite somado dos containers é de 3136 MiB
+          # (o banco e os arquivos na VPS); a tarefa roda com a API no ar.
           soma=$(docker compose --project-directory . -f docker-compose.yml --profile tarefa config --format json \
             --no-env-resolution --no-path-resolution | jq '[.services[].mem_limit | tonumber] | add / 1048576')
-          echo "Soma dos limites de memória (API + ERP + proxy + backup + tarefa): $soma MiB"
-          [ "$soma" -le 2560 ] || { echo "::error::limites de memória somam $soma MiB (teto: 2560)"; exit 1; }
+          echo "Soma dos limites de memória (API + ERP + banco + arquivos + backup + tarefa): $soma MiB"
+          [ "$soma" -le 3136 ] || { echo "::error::limites de memória somam $soma MiB (teto: 3136)"; exit 1; }
 
   # Desde 05/11/2026 (decisão do dono, economia de minutos; README do PDV › decisão 80): o PDV na CI roda só no
   # Windows, o sistema dos caixas das lojas (D21). O Linux do PDV era só de testes: sem .deb e sem build/teste do PDV

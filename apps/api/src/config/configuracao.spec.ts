@@ -106,4 +106,37 @@ describe('carregarConfiguracao', () => {
       /VERIFICACAO_RAZAO_CRON/,
     );
   });
+
+  it('ARMAZENAMENTO_ENDPOINT_PUBLICO: ausente = null; só a origem http/https; exige o estilo caminho (decisão 253)', () => {
+    expect(carregarConfiguracao({}).armazenamento.endpointPublico).toBeNull();
+    expect(
+      carregarConfiguracao({ ARMAZENAMENTO_ENDPOINT_PUBLICO: '' }).armazenamento.endpointPublico,
+    ).toBeNull();
+    expect(
+      carregarConfiguracao({ ARMAZENAMENTO_ENDPOINT_PUBLICO: 'https://erp.exemplo.com.br' }).armazenamento
+        .endpointPublico,
+    ).toBe('https://erp.exemplo.com.br');
+    expect(
+      carregarConfiguracao({ ...producao, ARMAZENAMENTO_ENDPOINT_PUBLICO: 'https://erp.exemplo.com.br/' })
+        .armazenamento.endpointPublico,
+    ).toBe('https://erp.exemplo.com.br');
+    for (const url of [
+      'erp.exemplo.com.br',
+      'ftp://erp.exemplo.com.br',
+      'https://erp.exemplo.com.br/genesis-arquivos',
+      'https://erp.exemplo.com.br/?x=1',
+      'https://erp.exemplo.com.br/#a',
+      'https://usuario:senha@erp.exemplo.com.br',
+    ]) {
+      expect(() => carregarConfiguracao({ ARMAZENAMENTO_ENDPOINT_PUBLICO: url }), url).toThrow(
+        /ARMAZENAMENTO_ENDPOINT_PUBLICO/,
+      );
+    }
+    expect(() =>
+      carregarConfiguracao({
+        ARMAZENAMENTO_ENDPOINT_PUBLICO: 'https://erp.exemplo.com.br',
+        ARMAZENAMENTO_CAMINHO: 'false',
+      }),
+    ).toThrow(/ARMAZENAMENTO_ENDPOINT_PUBLICO.*ARMAZENAMENTO_CAMINHO=true/s);
+  });
 });

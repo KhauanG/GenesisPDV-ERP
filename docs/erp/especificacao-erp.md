@@ -401,6 +401,7 @@ Usada em Acerto, Recebimento manual, Transferência, Orçamento, Venda, Cadastro
 | Rota | `/relatorios/<nome>` |
 | Filtros | Bloco no topo + botão **Filtrar**; filtros na URL |
 | Resultado | Cards de resumo (quando houver), tabela, gráfico (quando houver) |
+| Gráfico | [adiantado no PR Relatórios do dia a dia; REL-B6/B7, README do ERP › decisões 103 e 104; a escolha na D156] Componente **próprio em SVG** (`componentes/relatorio/Graficos.tsx`: `GraficoBarras` e `GraficoSeries`, com colunas lado a lado ou linhas), sem biblioteca nova: sai igual na impressão e não pesa para abrir; tem `aria-label` com o resumo, e a tabela com os números fica sempre embaixo. Recursos a mais (zoom, legenda interativa) entram depois por cima do mesmo contrato |
 | Exportar | **Excel (.xlsx)**, **CSV** (F2-B30: os dois gerados pela API com os mesmos filtros, sem a página — `exportarPelaApi`), **PDF** (layout de impressão com cabeçalho da empresa, filtros usados, data/hora e usuário) e **Imprimir** |
 | Lojas | Sempre limitado às lojas permitidas do usuário |
 | Volume | Relatórios que passam de 50.000 linhas ou 30 s rodam como tarefa em segundo plano (3.6). Na Fase 2 (F2-B29) a regra é só pelo número de linhas, contado no pedido (o tempo não se sabe antes de rodar): até 50.000 o arquivo baixa na hora; acima, a exportação vira a tarefa `exportar_relatorio` (`GET /api/relatorios/<nome>/exportar?formato=xlsx\|csv` responde `202` com a tarefa), que gera o `.xlsx` (ou o `.csv`) em streaming e deixa o link no ícone Tarefas; acima de 5.000.000 de linhas pede para refinar os filtros. O `.xlsx` passa para uma aba nova a cada 1.048.575 linhas (o limite do Excel). Exportar exige `relatorios.exportar` e a permissão do relatório; sem `produtos.ver_custo` as colunas de custo não saem |
@@ -409,6 +410,8 @@ Usada em Acerto, Recebimento manual, Transferência, Orçamento, Venda, Cadastro
 | Exportação na hora | Cada usuário tem 1 exportação na hora em andamento e cada empresa 3 (listagens e relatórios); outra no meio volta 429 "Já há uma exportação sua em andamento…" na hora, sem ler nada (README da API › decisão 204) |
 | Exportação em tarefa | Quando a exportação vira tarefa (`202`), a tela mostra o aviso com as linhas e o andamento e, no fim, o link do arquivo; a mesma tarefa fica no ícone Tarefas (3.6) |
 | Leitura | Consultas de relatório podem usar réplica de leitura do PostgreSQL quando existir |
+| Relatórios de venda | [adiantado no PR Relatórios do dia a dia, D131/D10; REL-B1, README da API › decisão 243, README do ERP › decisão 98] Filtros comuns com os nomes da API: período pelo **dia operacional** (`dataInicial`/`dataFinal`, obrigatório, até 366 dias contando as pontas; padrão o mês corrente até hoje), **lojas** em multisseleção (`lojaIds`; vazio = todas as permitidas; padrão a loja de contexto; loja fora das permitidas 403, inexistente 422), **loja de treino** fora por padrão, **caixa** só com exatamente uma loja (desabilitado com nenhuma ou várias e o valor some; 422 na API), operador e vendedor da venda com `usuarios.ver`. Custo, lucro, lucro % e markup de venda só com `vendas.ver_lucro`, na tela e no Excel (pelo custo gravado; não é o `produtos.ver_custo` do custo de cadastro). A casca aceita a nota calculada pelo resultado, a paginação escolhida pelos filtros e o campo desabilitado pelo valor de outro filtro (o mínimo feito no PR; o `<Relatorio>` completo, com agrupamento em árvore, várias tabelas, PDF gerado em arquivo e réplica de leitura, continua na Fase 5) |
+| Tela ainda não entregue | O item do menu existe e respeita a permissão; a rota mostra "Em construção" com a **previsão** ("Previsão: Fase 5.", "Previsão: Depois da Fase 4.", "Previsão: Quando a loja usar vendedor."; REL-B11, README do ERP › decisão 108) |
 
 ### 3.6 Tarefas em segundo plano
 
@@ -2597,7 +2600,7 @@ Ações padrão de recurso: `ver`, `criar`, `editar`, `excluir`, `exportar`.
 | Vendas | `orcamentos.ver/criar/editar/excluir`, `orcamentos.converter` | |
 | | `movimentos_caixa.ver`, `movimentos_caixa.imprimir` | sangrias e reforços |
 | | `vendas.ver/criar/editar/exportar`, `vendas.cancelar`, `vendas.desconto_acima_limite`, `vendas.ver_lucro`, `vendas.alterar_preco` | |
-| Relatórios | `relatorios.produtos_geral`, `relatorios.historico_produtos`, `relatorios.ncm_invalidos`, `relatorios.estoque_atual`, `relatorios.movimentacao_estoque`, `relatorios.financeiro_geral`, `relatorios.fechamento_caixa`, `relatorios.sangria_reforco`, `relatorios.comissao`, `relatorios.comissao_todos`, `relatorios.evolucao_vendas`, `relatorios.produtos_clientes`, `relatorios.produtos_vendedor`, `relatorios.produtos_vendidos`, `relatorios.recibos_cupons`, `relatorios.vendas_geral`, `relatorios.vendas_forma_pagamento`, `relatorios.exportar` | `comissao` sem `comissao_todos` = só a própria |
+| Relatórios | `relatorios.produtos_geral`, `relatorios.historico_produtos`, `relatorios.ncm_invalidos`, `relatorios.estoque_atual`, `relatorios.movimentacao_estoque`, `relatorios.financeiro_geral`, `relatorios.fechamento_caixa`, `relatorios.sangria_reforco`, `relatorios.comissao`, `relatorios.comissao_todos`, `relatorios.evolucao_vendas`, `relatorios.produtos_clientes`, `relatorios.produtos_vendedor`, `relatorios.produtos_vendidos`, `relatorios.recibos_cupons`, `relatorios.vendas_geral`, `relatorios.vendas_forma_pagamento`, `relatorios.curva_abc` (REL-B10; Gerente e Administrador pelo seed, D160), `relatorios.exportar` | `comissao` sem `comissao_todos` = só a própria |
 | Administração | `auditoria.ver` | |
 | PDV – Acesso e supervisão | `pdv.acesso.entrar`, `pdv.aplicativo.sair`, `pdv.supervisor`, `pdv.usuario.desbloquear`, `pdv.offline.estender` | `pdv.acesso.entrar` = logar no PDV; `pdv.supervisor` = pode digitar login/código + PIN do PDV para **liberar** ações de outro operador (PDV 31.3; o liberador precisa também da permissão da ação e limite suficiente); `pdv.aplicativo.sair` = fechar o aplicativo |
 | PDV – Caixa | `pdv.caixa.abrir`, `pdv.caixa.fechar` (fechamento e troca de turno), `pdv.caixa.ver_calculado_fechamento`, `pdv.caixa.sangria`, `pdv.caixa.reforco`, `pdv.caixa.cancelar_movimento`, `pdv.caixa.ignorar_limite_sangria`, `pdv.caixa.operar_de_outro`, `pdv.gaveta.abrir_avulsa`, `pdv.relatorio.resumo_diario` | |
@@ -4371,6 +4374,30 @@ Regras comuns de valores de venda: **dia operacional** (`geral.dia_operacional_h
 "Lucro" usa o `custo_unitario` gravado nos movimentos de estoque (13.1.2), não o custo atual do produto — melhoria
 sobre o Nuvem3.
 
+> **[adiantado no PR Relatórios do dia a dia, D131/D10; REL-B1..REL-B11, `docs/planos/relatorios-dia-a-dia-plano.md`
+> › Padrões; README da API › decisões 243–252; README do ERP › decisões 98–108]** Os 9 relatórios da D10 (na ordem:
+> Vendas geral 16.15, Produtos vendidos 16.13, Fechamento de caixa 16.7, Sangria/Reforço 16.8, Por forma de pagamento
+> 16.16, Evolução 16.10, Produtos x Clientes 16.11, Auditoria 17.3 e Curva ABC 16.17) foram entregues antes da Fase 5,
+> com as regras comuns abaixo; cada 16.x diz as próprias e as diferenças com o Nuvem3. Ficam de fora, no menu com a
+> previsão ("Previsão: …" do "Em construção", 3.5): o Financeiro geral (16.6, depois da Fase 4, D145; a **DRE** vai junto
+> e não tem item no menu), a Comissão (16.9) e o Produtos x Vendedor (16.12), quando a loja usar vendedor (D10-1, D28), e
+> o Recibos x Cupons (16.14, Fase 3F, D133).
+>
+> | Regra | Como ficou |
+> |---|---|
+> | Venda que conta | Só a **finalizada** com o dia operacional gravado (`pedido_pendente` e rascunho fora); a **cancelada** (no caixa ou pelo ERP) fica fora dos totais, salvo o Tipo "Canceladas" do Vendas geral, que lista só elas, com os totais à parte. A venda feita no ERP (Fase 3, PR-28) entra sozinha pela mesma regra |
+> | Item e pagamento | O item não cancelado, com a quantidade inteira (a devolução, `quantidade_devolvida`, ainda não é lida: o abatimento e o Tipo "Trocas" vêm com o F3-B43); o pagamento **aprovado** (o estornado fica fora) |
+> | Período | Sempre pelo **dia operacional** gravado (a venda das 02:30 conta no dia anterior); obrigatório, **até 366 dias** contando as pontas (422 acima); padrão do mês corrente até hoje. Evolução: dois anos inteiros; Auditoria: até **92 dias** |
+> | Lojas | Multisseleção pelas lojas permitidas (vazio = todas as permitidas; padrão a loja de contexto); loja fora das permitidas 403, inexistente 422; o mesmo escopo na tela e no Excel |
+> | Loja de treino | Fora por padrão, com o filtro "Loja de treino" (excluir, incluir, somente), mesmo quando a 16.x não o cita |
+> | Caixa | O número do caixa só vale com **uma** loja escolhida (o número se repete entre as lojas): com nenhuma ou várias, o campo fica desabilitado e a API responde 422 |
+> | Custo e lucro | Pelo custo **gravado** na venda, nunca o atual; custo, lucro, lucro % e markup só com **`vendas.ver_lucro`** (na tela, nos cards, nos totais, no gráfico e no Excel; sem ela, os campos vêm nulos e ordenar ou classificar por eles dá 403). Não é o `produtos.ver_custo` do custo de cadastro (16.1–16.5). A venda ou o item sem custo gravado fica fora do lucro, e o de custo zero é contado na nota (lucro inflado) |
+> | Esperado do caixa | No Fechamento de caixa, o valor calculado (o esperado) e as diferenças exigem também **`fechamentos_caixa.ver`** (o fechamento cego); sem ela vêm nulos, na tela, nos totais e no Excel |
+> | "Considerar descontos" | Sim (o padrão) = o valor líquido do item (com os descontos e o rateio da venda); Não = quantidade × **preço de tabela da regra** no momento da venda (o atacado, a faixa e o promocional do cadastro incluídos), não o varejo da época, que não fica gravado. Produtos vendidos e Curva ABC |
+> | Combo | Nunca é linha própria: aparece pelos produtos de dentro dele (REL-Q1 (A), decidida pelo dono em 02/12/2026, D146) |
+> | Dinheiro | Somado em decimal no banco, 2 casas com arredondamento "meio para longe do zero"; percentuais com 2 casas, divisão por zero "—" |
+> | Paginação e Excel | Os tamanhos de página do ERP (20, 25, 35, 50), sem "Todos": a lista inteira sai no Excel (até 50 mil linhas na hora, acima pela tarefa, 3.5/3.6), que exige `relatorios.exportar` e a permissão do relatório |
+
 ### 16.1 Produtos geral [P2]
 
 **Rota**: `/relatorios/produtos-geral` · **Permissão**: `relatorios.produtos_geral` (colunas de custo/lucro exigem `produtos.ver_custo`).
@@ -4579,6 +4606,10 @@ tipo de estoque nem a variação, então o link de cada linha do produto abre a 
 
 **Rota**: `/relatorios/financeiro-geral` · **Permissão**: `relatorios.financeiro_geral`.
 
+> **Previsão: depois da Fase 4** (D145; D131): o resumo e o detalhamento precisam das despesas e do plano de contas que
+> só o Contas a Pagar da Fase 4 grava. A **DRE** gerencial (D10-2) entra junto dele e não tem item no menu até lá; o item
+> Financeiro geral fica no menu com o "Em construção" e a previsão "Depois da Fase 4" (REL-B11).
+
 | Filtros | Período (S); Plano de contas (árvore); **Loja (Novo)**; **Regime (Novo)**: Caixa (por data de pagamento, só baixas) / Competência (por competência) / Previsto (por vencimento, inclui em aberto); **Conta corrente (Novo)** |
 |---|---|
 
@@ -4598,6 +4629,25 @@ tipo de estoque nem a variação, então o link de cada linha do produto abre a 
 | Totais | Total calculado, total digitado, soma das diferenças absolutas e saldo líquido de diferenças |
 | Ação | abrir a sessão (14.9) |
 
+> **[adiantado no PR Relatórios do dia a dia, D131/D10; REL-B4, README da API › decisão 246, README do ERP › decisão 101;
+> escolhas na D154, padrão aplicado até a confirmação do dono]** Só as sessões **com o fechamento do caixa**
+> (fechamento ou troca de turno), pelo **dia operacional da sessão** (a data da 14.9); a aberta e a fechada pela nuvem
+> sem o fechamento ficam fora, contadas na nota ("N sessões abertas ou fechadas pela nuvem sem o fechamento do caixa").
+> Filtros: Data (período, até 366 dias), Lojas (multisseleção; a de treino fora por padrão), Caixa (só com uma loja),
+> Operador (quem abriu a sessão), **Conferência (Novo)** (Não conferida, Conferida, Divergente) e **Ordenado por (Novo)**
+> (Data, Loja e caixa, Operador, Valor calculado, Valor digitado, Diferença — esta pelo valor sem o sinal). Colunas: Loja,
+> Caixa, Operador, **Fechado por (Novo)** (quem estava no caixa no fechamento), Data, **Fechado em (Novo)** (na hora da
+> loja), Zera caixa, Valor calculado, Valor digitado, **Diferença** (digitado − calculado; sem o sinal, vermelho falta e
+> azul sobra; no Excel, com o sinal), **Diferença entre formas (Novo)** (a soma das diferenças de cada forma, só quando
+> passa da do total: R$ 5,00 a menos no dinheiro e R$ 5,00 a mais no PIX fecham o total e dão R$ 10,00), Conferido (a
+> situação da conferência do gerente, 14.9, e o valor conferido) e o link **Abrir** a sessão. Totais do relatório
+> inteiro: total calculado, total digitado, a **soma das diferenças sem o sinal** (na linha de totais, sob a coluna) e,
+> em quadros, a **diferença por forma** (as formas não se compensam) e o **saldo líquido** (com o sinal: a falta e a
+> sobra se compensam). **Fechamento cego (O3):** o valor calculado, as diferenças e o valor conferido exigem também
+> `fechamentos_caixa.ver` (a de quem vê o esperado na 14.9); sem ela, ficam vazios na tela, nos quadros e no Excel, e
+> ordenar por eles é recusado; o link Abrir também exige a permissão. **Diferenças com a 14.9:** a sessão aberta não é
+> listada, e a linha de totais soma a diferença sem o sinal (a 14.9 soma com o sinal, o saldo líquido daqui).
+
 ### 16.8 Sangria/Reforço
 
 **Rota**: `/relatorios/sangria-reforco` · **Permissão**: `relatorios.sangria_reforco`.
@@ -4608,9 +4658,32 @@ tipo de estoque nem a variação, então o link de cada linha do produto abre a 
 | Paginação | 100 / 200 / 500 / Todos (como no Nuvem3) |
 | Resumo | quantidade e total de **Sangria**; quantidade e total de **Reforço** (cancelados à parte) |
 
+> **[adiantado no PR Relatórios do dia a dia, D131/D10; REL-B5, README da API › decisão 247, README do ERP › decisão 102;
+> a REL-Q4 na opção (A), respondida pelo dono (02/12/2026, D149); escolhas na D155, padrão aplicado até a confirmação do dono]**
+> **Sangria** = a sangria avulsa e a **sangria do fechamento**; **Reforço** = o reforço avulso e o **fundo de troco da
+> abertura** (os mesmos tipos das telas 15.2 e 15.3); o estorno de venda e a devolução de troca ficam fora. A data é o
+> **dia operacional da sessão de caixa** (D7): a sangria do fechamento feito depois da meia-noite conta no dia em que o
+> caixa abriu. Filtros: Data (período, até 366 dias), Lojas (multisseleção; a de treino fora por padrão), Caixa (só com
+> uma loja), **Operador (Novo)**, Tipo (Todos, Sangria, Reforço), **Subtipo (Novo)** (Abertura, Reforço, Sangria, Sangria
+> de fechamento; só os do Tipo escolhido) e **Situação** (Todos, Não cancelados, Somente cancelados: o "Somente
+> Cancelados" do Nuvem3). Colunas: **Tipo** (o subtipo, num selo vermelho para a sangria e azul para o reforço),
+> Operador, Quem retira/entregou (o usuário ou o nome digitado), Loja, Observação, Inf. adicionais (o malote), Caixa,
+> Data/Hora (na hora da loja), Cancelado (com o motivo na dica), Data do cancelamento, Valor (riscado no cancelado) e o
+> link **Abrir** o movimento na 15.2/15.3 (com o comprovante; só com `movimentos_caixa.ver`). **Quadros:** Sangrias e
+> Reforços (quantidade e total dos não cancelados) e Cancelados (quantidade e total dos dois grupos), com todos os
+> filtros **menos a Situação** (a Situação muda a lista, não os quadros); os totais batem com os das telas 15.2 e 15.3.
+> **Sem linha de totais** (somar sangria com reforço não diz nada). No Excel, também a coluna Sangria/Reforço, o dia
+> operacional e o motivo do cancelamento. **Diferenças com o Nuvem3:** paginação 20/25/35/50 (sem 100/200/500/Todos; a
+> lista inteira sai no Excel), Operador, Subtipo, Situação e Ações novos, e o fundo de troco e a sangria do fechamento
+> dentro dos grupos.
+
 ### 16.9 Comissão
 
 **Rota**: `/relatorios/comissao` · **Permissão**: `relatorios.comissao` (só as próprias) / `relatorios.comissao_todos`.
+
+> **Previsão: quando a loja usar vendedor** (D10-1 (A), D28): a Ice Beer não usa vendedor hoje. A comissão prevista já é
+> gravada pela nuvem quando há vendedor (F3-B28, D142), então o relatório entra quando o dono pedir; até lá o item fica no
+> menu com o "Em construção" e a previsão "Quando a loja usar vendedor" (REL-B11).
 
 | Filtros | Vendedor; Data (período); Tipo (**Sintético** / **Analítico**); Loja — botões **Filtrar**, **Exportar** |
 |---|---|
@@ -4629,6 +4702,29 @@ tipo de estoque nem a variação, então o link de cada linha do produto abre a 
 | Tabela | Dia (ou semana/hora/mês), Dia da Semana, Total Ano 1, Total Ano 2, **Variação % (Novo)** |
 | Totais | total por ano e variação |
 
+> **[adiantado no PR Relatórios do dia a dia, D131/D10; REL-B7, README da API › decisão 249, README do ERP › decisão 104;
+> escolhas na D157, padrão aplicado até a confirmação do dono]** O total das **vendas finalizadas** (as canceladas
+> ficam fora) de dois anos, somando as lojas escolhidas. Filtros: **Ano 1** e **Ano 2** (o ano passado e o atual de
+> padrão; de 2000 a 2100), **Mês** (o atual de padrão, ou "Ano inteiro"), **Tipo** (Por dia, o padrão; Por semana; Por
+> mês; Por hora), Lojas (multisseleção; a de treino fora por padrão) e Caixa (só com uma loja). As linhas: **por dia**,
+> os dias do mês (ou os 366 dias do ano, com o **29/02 como linha própria**, "—" no ano não bissexto), pelo **dia
+> operacional** (D7: a venda das 02:30 de 11/11 conta em 10/11); **por semana**, a **semana ISO inteira** (segunda a
+> domingo: a semana 46 de 2025, 10 a 16/11, contra a 46 de 2026, 09 a 15/11; no ano inteiro, as semanas do ano ISO,
+> então os primeiros dias de janeiro podem ficar na última semana do ano anterior e os últimos de dezembro na semana 1
+> do seguinte, e o total pode diferir do total do ano), e com um mês **todas** as semanas que tocam o mês, inteiras,
+> sem deixar nenhum dia do mês fora (as das pontas trazem dias do mês vizinho e o total pode passar do do mês; a semana
+> da virada do ano entra na ponta, com o número dela: em dezembro de 2025 × 2026, a linha "01/53" é a semana 1 de 2026,
+> de 29/12/2025 a 04/01/2026, contra a 53 de 2026; a semana que não existe ou não toca o mês naquele ano fica "—");
+> **por mês**, os 12 meses (ou o escolhido); **por hora**, as 24 horas a partir da
+> **hora de corte** do dia operacional (a da loja com uma loja; a da empresa com várias), pela hora da venda **no fuso de
+> cada loja**, com o período (o mês ou o ano) pelo dia operacional. A tabela e o gráfico mostram o período todo, mesmo
+> sem venda (R$ 0,00). Colunas: o período, o **Dia da semana** (só por dia, dos dois anos: "seg / ter"), Total de cada
+> ano (com o ano no cabeçalho) e **Variação %** ((Ano 2 − Ano 1) ÷ Ano 1; "—" com o Ano 1 zero); a linha de totais e os
+> cards com o total de cada ano e a variação. O **gráfico** (SVG próprio, sem biblioteca nova, no lugar do Highcharts):
+> Ano 1 × Ano 2 em **linhas** por dia e por semana e em **colunas lado a lado** por mês e por hora, com a legenda; sai na
+> impressão e no PDF. Sem paginação (até 366 linhas). No Excel, as linhas na ordem da tela, sem a linha de totais.
+> **Diferenças com o Nuvem3:** a Variação %, o dia da semana dos dois anos e a semana ISO; as Lojas em multisseleção.
+
 ### 16.11 Produtos x Clientes
 
 **Rota**: `/relatorios/produtos-clientes` · **Permissão**: `relatorios.produtos_clientes`.
@@ -4636,9 +4732,29 @@ tipo de estoque nem a variação, então o link de cada linha do produto abre a 
 Filtros: Cliente, Data, Lojas (+ **Produto (Novo)**). Colunas: Cliente, Data/Hora, Produto, **Quantidade (Novo)**,
 Valor. Ação: **Visualizar Venda**.
 
+> **[adiantado no PR Relatórios do dia a dia, D131/D10; REL-B8, README da API › decisão 250, README do ERP › decisão 105;
+> a REL-Q5 e a REL-Q1 na opção (A), respondida pelo dono (02/12/2026, D150, D146); escolhas na D158, padrão aplicado até a
+> confirmação do dono]** Os itens das vendas **finalizadas com cliente cadastrado**, pelo **dia operacional** (D7: a
+> venda das 02:30 de 18/11 conta em 17/11); a venda só com o CPF ou o nome digitado na nota (sem cadastro) e a
+> cancelada ficam fora. O cliente é o **gravado na venda**: o cadastro rápido do caixa já mesclado aparece como o
+> cliente em que foi mesclado. Filtros: Data (período, até 366 dias), Lojas (multisseleção; a de treino fora por
+> padrão), **Caixa (Novo)** (só com uma loja), Cliente e Produto (um combo traz os produtos vendidos por ele). Uma linha
+> por item: Cliente (código e nome), **Loja (Novo)**, Data/Hora (na hora da loja), Produto (código e nome do cadastro; o
+> **combo** aparece pelos produtos de dentro dele, com o nome do combo ao lado), Quantidade (na unidade gravada no item),
+> Valor (o do item com os descontos e os acréscimos rateados da venda) e o número da venda, que é o link **Visualizar
+> venda** (só com `vendas.ver`). A ordem: o nome do cliente e, dentro dele, a venda mais recente primeiro e o item na
+> sequência. **Cards** (do relatório inteiro): Clientes, Vendas e Valor total; a linha de totais só com o valor (sem
+> somar quantidades de unidades diferentes). **O CPF/CNPJ do cliente não aparece**, na tela nem no Excel. No Excel,
+> também o código do cliente, o dia operacional, o código do produto, o combo e a unidade. **Diferenças com o Nuvem3:**
+> paginação 20/25/35/50 (a lista inteira sai no Excel), Loja e Caixa novos, as Lojas em multisseleção, o combo ao lado e
+> a venda só com o CPF da nota fora.
+
 ### 16.12 Produtos x Vendedor
 
 **Rota**: `/relatorios/produtos-vendedor` · **Permissão**: `relatorios.produtos_vendedor`.
+
+> **Previsão: quando a loja usar vendedor** (D10-1 (A), D28), como a Comissão (16.9); o item fica no menu com o "Em
+> construção" e a previsão "Quando a loja usar vendedor" (REL-B11).
 
 Filtros: Produto, Data, Vendedor (+ **Loja (Novo)**). Colunas: Produto, Vendedor, Data Compra, Quantidade, Valor.
 Totais por vendedor **(Novo)**.
@@ -4653,9 +4769,39 @@ Totais por vendedor **(Novo)**.
 | Tabelas | **30 mais vendidos** (Produto, Quantidade, Unidade, Valor unitário médio, Total, Lucro*), **10 menos vendidos** (entre os vendidos), **Produtos não vendidos** (ativos sem venda no período; 400 primeiros na tela, todos no Excel) |
 | Exportar | lista completa de vendidos no Excel |
 
+> **[adiantado no PR Relatórios do dia a dia, D131/D10; REL-B3, README da API › decisão 245, README do ERP › decisão 100;
+> escolhas na D153, padrão aplicado até a confirmação do dono]** Só as vendas **finalizadas**, pelo **dia operacional**,
+> e os itens não cancelados. **Combo (REL-Q1 ★(A), padrão até a confirmação do dono):** aparece pelos produtos de dentro
+> dele (o que sai do estoque e tem custo), nunca numa linha própria; o filtro Produto com um combo traz os produtos
+> vendidos por ele. **Visão (REL-Q2 ★(A), padrão até a confirmação do dono):** uma tabela com a escolha **Mais vendidos**
+> (os 30 primeiros pelo "Ordenado por"), **Menos vendidos** (os 10 últimos entre os vendidos, pelo mesmo critério),
+> **Não vendidos** e **Todos os vendidos**, em vez das três tabelas; as duas primeiras sem paginação, as outras
+> paginadas; nos mais e nos menos vendidos o critério é um número (o Nome vale em Todos); os não vendidos saem pelo
+> nome. **Considerar descontos** Sim = o valor com os descontos (e os acréscimos) rateados nos itens; Não = quantidade ×
+> o **preço de tabela da regra** no momento da venda (o que valeu antes de qualquer alteração no caixa, já com o
+> atacado, a faixa, o mix ou a promoção; na linha com o preço alterado no caixa sobre o atacado, a faixa, o mix ou a
+> embalagem, o varejo), com o aviso "Valores sem descontos (preço
+> de tabela da regra no momento da venda)"; no produto de um combo, o preço de tabela é a parte do preço do combo
+> rateada para ele. Colunas: Código, Produto, Unidade (a do cadastro), Quantidade, Nº vendas, Valor unitário médio,
+> Total, e Custo, Lucro R$ e Margem % só com `vendas.ver_lucro` (custo = o gravado nos itens; lucro e margem só dos
+> itens com custo; margem = lucro ÷ valor). Linha de totais do relatório inteiro (valor, custo, lucro e margem), **sem
+> total de quantidade** (unidades misturadas); a nota conta os produtos com item sem custo e com custo zero. **Não
+> vendidos** = os produtos ativos (sem os combos e as matérias-primas) sem venda no período, nas lojas, no caixa e do
+> vendedor e do usuário escolhidos, com a marca e o preço de venda. Vendedor = o da venda. O Excel leva sempre a lista
+> completa (dos vendidos ou, nessa visão, dos não vendidos). **Diferenças com o Nuvem3:** uma tabela com a Visão em vez
+> de três; os não vendidos paginados (não os 400 primeiros). **Diferença com o Vendas geral:** com Sim, o valor confere
+> com o Total (sem taxa de serviço ou de entrega fora do documento); com Não, confere com o SubTotal só quando não houve
+> preço alterado no caixa nem etiqueta de balança por valor (com o preço alterado, o Não mostra o preço da regra, maior
+> ou menor que o cobrado; na etiqueta por valor, e no combo e na embalagem, pode diferir em centavos); nos dois, o custo
+> pode diferir em centavos (o custo do item é dividido pela quantidade com 4 casas), e a nota diz isso quando o custo
+> aparece.
+
 ### 16.14 Recibos x Cupons
 
 **Rota**: `/relatorios/recibos-cupons` · **Permissão**: `relatorios.recibos_cupons`.
+
+> **Previsão: Fase 3F** (D133): sem a NFC-e não há cupom fiscal para comparar. O item fica no menu com o "Em construção"
+> e a previsão "Fase 3F" (REL-B11).
 
 > Página com erro no levantamento; conteúdo projetado por nós: compara vendas com documento **não fiscal (recibo)** e
 > com **cupom fiscal (NFC-e/SAT)**.
@@ -4676,6 +4822,27 @@ Totais por vendedor **(Novo)**.
 | Colunas | Cliente, Data/Hora, SubTotal, Desconto, Acréscimo, Usuário, Itens (quantidade), Preço de custo (custo gravado), Valor Total, Lucro R$, Lucro %, Forma Pagamento (várias separadas por "+"), Ações (**Detalhes da venda**: abre modal com itens, pagamentos e documento fiscal) |
 | Agrupamento | com "Agrupado por", a tabela mostra uma linha por grupo (mesmas métricas) com expansão para as vendas |
 
+> **[adiantado no PR Relatórios do dia a dia, D131/D10; REL-B2, README da API › decisão 244, README do ERP › decisão 99;
+> escolhas na D152, padrão aplicado até a confirmação do dono]** Só as vendas **finalizadas**, pelo **dia operacional**
+> (as canceladas só no Tipo "Canceladas", com a data e o motivo do cancelamento e os totais delas; o pedido pendente
+> fica fora). **Cliente** = o cadastrado, o nome digitado na nota ou "Consumidor"; o filtro Cliente é o cadastrado, e
+> "Sem cliente" lista as vendas sem cliente cadastrado (o CPF da nota não conta). **Produto** = as vendas com um item
+> do produto (o combo escolhido casa pelos componentes vendidos por ele), com o total da venda inteira. **Vendedor** é
+> sempre o da venda, com "Sem vendedor". **Hora** (o filtro do "Ver vendas") é a hora local da venda no fuso da loja,
+> e a Data/Hora e o "Cancelada em" (tela e Excel) saem no mesmo fuso. Desconto = desconto dos itens + desconto no total; Lucro R$ = total − custo gravado; Lucro % = lucro ÷ total; Markup %
+> = lucro ÷ custo; Ticket médio = total ÷ quantidade. A venda sem custo gravado fica fora do custo e do lucro (o lucro %
+> e o markup % sobre a mesma base) e é contada na nota, como a de custo zero (o lucro dela está inflado). Custo, lucro,
+> lucro %, markup % (colunas, cards, ordenação e Excel) só com `vendas.ver_lucro`. **Agrupado por (REL-Q3 ★(A), padrão
+> até a confirmação do dono):** em vez da expansão, uma linha por grupo com as somas e o botão **Ver vendas**, que mostra
+> as vendas do grupo na mesma tela com os filtros dele na URL (o "Voltar" do navegador volta ao agrupado). A ordem das
+> horas começa na hora de corte (a da loja escolhida; com nenhuma ou várias, a da empresa). **Por forma de pagamento**, a
+> venda paga em mais de uma forma entra em cada uma com o valor pago nela, e as demais somas ficam "—"; com a Forma de
+> pagamento filtrada, só ela vira grupo (o "Ver vendas" soma o mesmo que a linha). "Detalhes da
+> venda" é o link do número para o detalhe da venda (15.4.1), só com `vendas.ver`, sem modal novo e sem o documento
+> fiscal. **Diferenças com o Nuvem3:** sem o Tipo "Trocas" (D131: chega com as trocas, F3-B43) e sem a expansão do
+> grupo. **Diferença com a listagem de Vendas (15.4):** ela conta as canceladas na quantidade; os números conferem com
+> ela filtrando a situação "Finalizada".
+
 ### 16.16 Vendas por forma de pagamento
 
 **Rota**: `/relatorios/vendas-forma-pagamento` · **Permissão**: `relatorios.vendas_forma_pagamento`.
@@ -4683,6 +4850,62 @@ Totais por vendedor **(Novo)**.
 Filtros: Data, Caixa, Loja. Colunas: Forma de pagamento, Total, % do Total geral (+ **Quantidade**, **Ticket médio**,
 **Taxa estimada**, **Líquido estimado** — Novo); linha de **Total geral**; **gráfico de barras** por forma. Troco
 abatido do dinheiro.
+
+> **[adiantado no PR Relatórios do dia a dia, D131/D10; REL-B6, README da API › decisão 248, README do ERP › decisão 103;
+> escolhas na D156, padrão aplicado até a confirmação do dono]** Entram os **pagamentos aprovados** das vendas
+> finalizadas do período, pelo **dia operacional** (D7): o pagamento estornado da venda cancelada e a tentativa
+> recusada (o PIX cancelado antes do dinheiro) ficam fora. Filtros: Data (período, até 366 dias), Lojas (multisseleção; a
+> de treino fora por padrão) e Caixa (só com uma loja). Colunas: Forma de pagamento (o **nome atual** da forma: a
+> renomeada depois da venda aparece com o nome novo), **Vendas** (as vendas distintas que usaram a forma: a paga em duas
+> formas conta nas duas), Total (o valor pago na forma, **já sem o troco**), % do total geral, **Ticket médio** (Total ÷
+> Vendas), **Taxa estimada** (pelo percentual da maquininha **gravado em cada pagamento** na hora da venda, arredondado
+> pagamento a pagamento) e **Líquido estimado** (Total − Taxa). A linha de **Total geral** soma as formas e é o total
+> das vendas (com a taxa de serviço e a de entrega, quando houver), igual ao Total do Vendas geral; as vendas dela são
+> as distintas do período (a paga em duas formas conta uma vez), e o % é 100,00 (as linhas podem somar 100,00 ±
+> centavos de arredondamento). Cards: Total geral, Vendas, Ticket médio e Taxa estimada. O **gráfico de barras**
+> (horizontal, SVG próprio, sem biblioteca nova) mostra o Total de cada forma, do maior para o menor, acima da tabela;
+> sai na impressão e no PDF. Sem paginação (as formas são poucas). No Excel, as formas na ordem da tela, sem a linha de
+> Total geral (a planilha soma). **Diferenças com o Nuvem3:** Vendas, Ticket médio, Taxa estimada e Líquido estimado
+> novos; as Lojas em multisseleção.
+
+### 16.17 Curva ABC (Novo)
+
+**Rota**: `/relatorios/curva-abc` · **Permissão**: `relatorios.curva_abc` (a coluna, a classe e o critério de lucro
+exigem `vendas.ver_lucro`). Menu: Relatórios › Vendas › Curva ABC.
+
+> **[adiantado no PR Relatórios do dia a dia, D131/D10-2; REL-B10, README da API › decisão 252, README do ERP › decisão
+> 107; a REL-Q1 na opção (A), respondida pelo dono (02/12/2026, D146); escolhas na D160, padrão aplicado até a confirmação do
+> dono]** Relatório novo (o Nuvem3 não tem; o dono o pediu na D10-2). Divide os produtos vendidos no período em **A**
+> (os que fazem os primeiros 80% do critério), **B** (até 95%) e **C** (o resto), para decidir compra e exposição.
+
+| Filtros | Data (período, até 366 dias, pelo dia operacional); Lojas (multisseleção; a de treino fora por padrão); Caixa (só com uma loja); Produto (um combo traz os produtos vendidos por ele); Marca; Departamento (com os filhos); **Critério** (Faturamento, padrão; Quantidade; Lucro bruto, só com `vendas.ver_lucro`); **Corte da classe A** (padrão 80%) e **Corte da classe B** (padrão 95%), inteiros de 1 a 99 com A < B |
+|---|---|
+| Colunas | Posição, Código, Produto, Unidade (a do cadastro), Quantidade, Faturamento, Lucro bruto*, % do critério, % acumulado, **Classe** (pelo critério escolhido) e as três classes lado a lado: por Faturamento, por Quantidade e por Lucro* |
+| Cards | por classe, quantos produtos e, no faturamento e no lucro, o % do critério; Faturamento e Lucro bruto* do período |
+| Gráfico | barras (o mesmo componente da 16.16) com o % do critério em A, B e C; na quantidade, quantos produtos em cada classe |
+| Totais | Faturamento e Lucro bruto* do relatório inteiro, sem total de quantidade (unidades misturadas) |
+| Exportar | a lista inteira classificada, na ordem da tela (sem as colunas de lucro sem `vendas.ver_lucro`) |
+
+\* só com `vendas.ver_lucro`.
+
+**Regras:**
+- **Valores** (a agregação por produto dos Produtos vendidos, 16.13, "considerando descontos"): só as vendas
+  **finalizadas**, pelo dia operacional, e os itens não cancelados; **faturamento** = Σ do valor do item com os descontos
+  e os acréscimos rateados da venda; **quantidade** = Σ das quantidades; **lucro bruto** = Σ do valor dos itens com custo
+  gravado − Σ do custo deles (o custo gravado na venda, não o atual; arredondado só na soma), "—" sem item com custo. O
+  **combo** aparece pelos produtos de dentro dele (REL-Q1 ★(A)).
+- **Classificação:** do maior valor para o menor; no **empate, o código** do produto; o % de cada produto e o %
+  acumulado (até ele, inclusive) sobre a soma dos valores positivos, com 2 casas; a classe pelo **acumulado anterior** ao
+  produto: A enquanto for menor que o corte A, B enquanto for menor que o corte B, C depois. O produto que cruza o
+  corte fica na classe de cima, e o primeiro é sempre A.
+- **Quantidade:** a curva é feita **dentro de cada unidade** (UN com UN, KG com KG; o % e o % acumulado também), porque
+  as unidades não se somam; a lista sai pela unidade e, nela, pela posição; os cards e o gráfico só contam os produtos.
+- **Lucro:** o produto com **lucro zero ou negativo** (vendido abaixo do custo) fica em **C**, fora do 100% e sem %; o de
+  **custo zero** entra com o lucro cheio e vai para A (a nota conta os dois); o produto sem nenhum custo gravado fica sem
+  classe por lucro ("—").
+- A lista inteira é classificada e depois paginada (20/25/35/50); acima de **20.000** produtos vendidos, o relatório
+  pede para refinar os filtros. A nota diz os cortes em vigor, a regra das classes, a curva por unidade (na quantidade) e
+  as contagens do lucro.
 
 ---
 
@@ -4759,6 +4982,26 @@ escolhida.
 | Exportar | Excel |
 
 O botão **Histórico** de cada formulário abre a mesma visão filtrada pelo registro (incluindo as sub-coleções).
+
+> **[adiantado no PR Relatórios do dia a dia, D131/D10; REL-B9, README da API › decisão 251, README do ERP › decisão 106;
+> escolhas na D159, padrão aplicado até a confirmação do dono]** Em Relatórios › Administração › Auditoria
+> (`auditoria.ver`; o item só aparece com ela). A tela **abre no dia de hoje** já gerada (no fuso de Brasília), da linha
+> mais recente para a mais antiga, paginada. **Período** até **92 dias** contando as pontas; com o **Registro e a
+> Entidade**, o período não vale (o histórico inteiro do registro). O **Registro** aceita o id ou o código: o código
+> interno do produto, da pessoa e do usuário, ou o **número da venda** como o caixa mostra (`L01-C02-000123`, que já traz
+> a loja); o código que não existe dá a lista vazia. A venda com o Registro (o id ou o número), em **Vendas** ou em
+> **Venda (caixa)**, traz a trilha inteira: as linhas do ERP e as que o caixa grava com a entidade `venda` (suspensa,
+> recuperada, cascos e desconto no total, cancelada no caixa). O filtro **Entidade** oferece também as entidades que o
+> caixa grava com nome próprio (o item da venda no caixa, os eventos enviados, o terminal e a configuração dele, a
+> Central e a tela do PDV). O filtro Usuário só com `usuarios.ver`. Colunas: as acima **mais a
+> Loja**; o **Liberado por** é o nome de quem liberou (`autorizado_por_id`); o **Registro** leva ao formulário quando a
+> entidade tem um no ERP e o usuário pode abri-lo; os nomes da ação, da origem e da entidade são os mesmos na tela e no
+> Excel. A **gaveta** mostra o antes × depois lado a lado, com os campos alterados, incluídos e removidos destacados (por
+> padrão só os que mudaram; "Mostrar os campos iguais" traz o resto), e o IP, o navegador (user agent), o evento do caixa
+> e a requisição, que só aparecem nela. O **Excel** (`relatorios.exportar`) sai com as mesmas linhas e textos da tela,
+> mais o IP, **sem o antes e o depois**, com a mesma visibilidade (lojas e usuários). O **Histórico** do formulário
+> ganhou o link "Abrir na Auditoria" (só com `auditoria.ver`). O Gerente não ganha `auditoria.ver` por padrão. Fora: o
+> filtro por sessão de caixa (a tabela não tem a sessão; exigiria migração de uma tabela particionada).
 
 **Quem tem lojas restritas** vê as linhas das lojas permitidas e as sem loja (cadastros da empresa), redigidas pelo
 que o cadastro esconderia (salário, custo, linhas de outras lojas). As linhas de **usuário, login e sessão do ERP**
@@ -5319,7 +5562,7 @@ erDiagram
 | 9 | Evolution API é não oficial (risco de bloqueio do número). Aceitável ou preferir a API oficial do WhatsApp (Cloud API)? | 18.6 | adaptador permite trocar depois |
 | 10 | TEF: qual provedor/adquirente as lojas usam hoje (SiTef, PayGo, maquininha POS solta)? | 18.7 e P6 | até a P6, cartão registrado manualmente com bandeira e NSU opcional |
 | 11 | O **PDV mobile/comanda** precisa funcionar sem internet? | 18.9 | online na primeira versão — sem urgência: comandas são módulo [FUT] (D4), a Ice Beer não usa |
-| 12 | Quais **relatórios do Nuvem3 são usados de verdade** (para ordenar a P5)? Faltou algum (ex.: DRE, curva ABC, inventário)? | 16 | **respondida pelo dono em 01/12/2026 (roadmap D10, D145):** Vendas geral, Produtos vendidos, Fechamento de caixa, Sangria/Reforço, Por forma de pagamento, Evolução, Produtos x Clientes e Auditoria, mais a curva ABC; a DRE depois da Fase 4 |
+| 12 | Quais **relatórios do Nuvem3 são usados de verdade** (para ordenar a P5)? Faltou algum (ex.: DRE, curva ABC, inventário)? | 16 | **respondida pelo dono em 01/12/2026 (roadmap D10, D145):** Vendas geral, Produtos vendidos, Fechamento de caixa, Sangria/Reforço, Por forma de pagamento, Evolução, Produtos x Clientes e Auditoria, mais a curva ABC; a DRE depois da Fase 4 (a curva ABC especificada na **16.17**, REL-B10) |
 | 13 | Ordem de Serviço (aba 2 das Configurações) será usada pela Ice Beer? | Módulo futuro | fora das fases 1–5 |
 | 14 | Migração de dados do Nuvem3 (produtos, clientes, saldos) — via planilhas de Exportação do Nuvem3 + Importação nossa? | Implantação | layout de importação (8.6) aceita as colunas do export do Nuvem3 com mapeamento. **Decidida (dono, 04/11/2026; roadmap D46)**: os saldos entram pela exportação do Nuvem3 na virada (com a hora da contagem) e as contagens por setor corrigem depois; roteiro em `docs/implantacao/roteiro-inventario.md` e o fechamento da Fase 2 em `docs/implantacao/checklist-fechamento-fase2.md` |
 | 15 | Limites de plano: além de lojas e terminais, limitar usuários? Qual política comercial na suspensão — os PDVs param no próximo contato ou têm carência? | 19.3–19.4, sync 20.6 | usuários sem limite; **sem carência** (regra atual do modelo 2.3 e do sync 20.6: o PDV termina a venda e bloqueia novas; o push continua aceito). Carência exigiria `empresas.carencia_pdv_dias` e mudança no sync |

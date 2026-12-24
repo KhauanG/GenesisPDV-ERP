@@ -25,8 +25,11 @@ const booleanoQuery = (padrao: boolean) =>
     z.boolean('Use true ou false').default(padrao),
   );
 
-/** A página dos dois relatórios (`tamanho` de `TAMANHOS_PAGINA`, padrão 50). */
-const camposPagina = {
+/**
+ * A página dos relatórios (`tamanho` de `TAMANHOS_PAGINA`, padrão 50). Exportada (REL-B1) como a página comum dos
+ * relatórios de venda (`camposPaginaRelatorio`, `relatorios-vendas.ts`).
+ */
+export const camposPagina = {
   pagina: z.preprocess(vazioIndefinido, z.coerce.number().int().min(1).default(1)),
   tamanho: z.preprocess(
     vazioIndefinido,

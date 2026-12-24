@@ -19,7 +19,7 @@
 #                    fim mesmo com falha ou Ctrl+C), com as variáveis do job integracao-pg18
 #   imagens          build das 3 imagens Docker (sem push), shellcheck, testes do backup, dos logs do implantar.sh,
 #                    do implantar-sem-actions.sh e do vigia da implantação (com o systemd-analyze verify das
-#                    unidades) e o compose de produção (com o teto somado de 2,5 GB)
+#                    unidades) e o compose de produção (com o teto somado de 3136 MiB)
 #   pdv              PDV no Linux: restore --locked-mode, build Release e testes (os que exigem Windows ficam pulados)
 #   pdv-formatacao   dotnet format --verify-no-changes
 #   pdv-instalador   só local (OP-B3): o instalador do Windows gerado pelo Wine (apps/pdv/instalador/linux-wine/
@@ -415,21 +415,23 @@ compose_producao() {
   cp -r infra/producao/. "$temporario/"
   (
     cd "$temporario" || exit 1
-    export GENESIS_VERSAO=ci CLOUDSQL_INSTANCIA=projeto:regiao:instancia ERP_DOMINIO=erp.exemplo.invalid \
+    export GENESIS_VERSAO=ci ERP_DOMINIO=erp.exemplo.invalid \
       API_DOMINIO=api.exemplo.invalid DOWNLOAD_DOMINIO=download.exemplo.invalid GENESIS_SEGREDOS="$temporario/segredos"
     mkdir -p segredos
-    touch segredos/genesis-google.env segredos/genesis-app.env segredos/gcp-conta-servico.json
+    touch segredos/genesis-servicos.env segredos/genesis-app.env segredos/genesis-postgres.env \
+      segredos/genesis-armazenamento.env
     [ -e genesis.env ] || cp genesis.env.exemplo genesis.env
     docker compose --project-directory . -f docker-compose.yml config -q --no-env-resolution --no-path-resolution || exit 1
     soma=$(docker compose --project-directory . -f docker-compose.yml --profile tarefa config --format json \
       --no-env-resolution --no-path-resolution | jq '[.services[].mem_limit | tonumber] | add / 1048576') || exit 1
-    echo "Soma dos limites de memória (API + ERP + proxy + backup + tarefa): $soma MiB"
+    echo "Soma dos limites de memória (API + ERP + banco + arquivos + backup + tarefa): $soma MiB"
     [[ $soma =~ ^[0-9]+$ ]] || {
       echo "soma dos limites ilegível: $soma"
       exit 1
     }
-    [ "$soma" -le 2560 ] || {
-      echo "limites de memória somam $soma MiB (teto: 2560)"
+    # O teto somado (decisão do dono, 03/11/2026, e BV-Q4 → D165): 3136 MiB, com o banco e os arquivos na VPS.
+    [ "$soma" -le 3136 ] || {
+      echo "limites de memória somam $soma MiB (teto: 3136)"
       exit 1
     }
   ) || status=$?
@@ -451,11 +453,13 @@ job_imagens() {
     return 1
   passo 'Script do backup (testes de unidade)' bash infra/producao/backup/testar-genesis-backup.sh || return 1
   passo 'Logs do implantar.sh (testes de unidade)' bash infra/producao/teste/testar-implantar-logs.sh || return 1
+  passo 'instalar.sh (testes de unidade)' bash infra/producao/teste/testar-instalar.sh || return 1
+  passo 'migrar-banco do implantar.sh (testes de unidade)' bash infra/producao/teste/testar-migrar-banco.sh || return 1
   passo 'Implantação sem o Actions (testes de unidade)' bash infra/producao/teste/testar-implantar-sem-actions.sh ||
     return 1
   passo 'Vigia da implantação (testes de unidade e systemd-analyze verify)' \
     bash infra/producao/teste/testar-vigia-implantacao.sh || return 1
-  passo 'Compose de produção válido (e dentro dos 2,5 GB somados)' compose_producao || return 1
+  passo 'Compose de produção válido (e dentro dos 3136 MiB somados)' compose_producao || return 1
 }
 
 job_pdv() {

@@ -15,6 +15,7 @@ import {
   HeadBucketCommand,
   PutObjectCommand,
   S3Client,
+  type S3ClientConfig,
   UploadPartCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -65,29 +66,47 @@ export function chaveXmlFiscal(codigoEmpresa: number, xml: Buffer): string {
   return `emp/${codigoEmpresa}/xml/${createHash('sha256').update(xml).digest('hex')}.xml`;
 }
 
+/** As opções do `S3Client` com o endpoint dado (o interno, ou o público que só assina URLs). */
+function opcoesCliente(
+  config: Configuracao['armazenamento'],
+  endpoint: string | null,
+): S3ClientConfig {
+  return {
+    region: config.regiao,
+    ...(endpoint ? { endpoint } : {}),
+    forcePathStyle: config.estiloCaminho,
+    // O SDK não tem limite de tempo nenhum por padrão: uma parte do envio pendurada (conexão meio aberta) esperaria
+    // para sempre, com a exportação em tarefa parada segurando a transação do cursor, a vaga do semáforo e a fila
+    // (decisão 177). Limite de **inatividade** (nenhum byte indo ou vindo), não de duração: o envio lento que anda
+    // continua; o parado falha, o SDK repete (3 tentativas) e depois o envio é abortado.
+    requestHandler: { connectionTimeout: CONEXAO_ARMAZENAMENTO_MS, socketTimeout: config.inatividadeMs },
+    // Checksums "flexíveis" só quando o serviço exige: compatível com MinIO e outros S3 não AWS.
+    requestChecksumCalculation: 'WHEN_REQUIRED',
+    responseChecksumValidation: 'WHEN_REQUIRED',
+    ...(config.chaveAcesso && config.chaveSecreta
+      ? { credentials: { accessKeyId: config.chaveAcesso, secretAccessKey: config.chaveSecreta } }
+      : {}),
+  };
+}
+
 export class ArmazenamentoObjetos {
   private readonly s3: S3Client;
+  /**
+   * Cliente só para assinar URLs (decisão 253): com o `endpointPublico`, a URL que o navegador abre leva o host
+   * público (`https://<ERP_DOMINIO>/<bucket>/<chave>?X-Amz-…`), assinado com ele; o nginx do ERP a leva ao RustFS
+   * com o mesmo `Host`, e a assinatura confere. Nunca faz pedido nenhum (o `getSignedUrl` só calcula). Sem o endpoint
+   * público, é o próprio `s3`.
+   */
+  private readonly assinador: S3Client;
   readonly bucket: string;
 
   constructor(config: Configuracao['armazenamento']) {
     // Sem chaves explícitas vale a cadeia padrão de credenciais do SDK (variáveis AWS_*, perfil, papel da instância).
     this.bucket = config.bucket;
-    this.s3 = new S3Client({
-      region: config.regiao,
-      ...(config.endpoint ? { endpoint: config.endpoint } : {}),
-      forcePathStyle: config.estiloCaminho,
-      // O SDK não tem limite de tempo nenhum por padrão: uma parte do envio pendurada (conexão meio aberta) esperaria
-      // para sempre, com a exportação em tarefa parada segurando a transação do cursor, a vaga do semáforo e a fila
-      // (decisão 177). Limite de **inatividade** (nenhum byte indo ou vindo), não de duração: o envio lento que anda
-      // continua; o parado falha, o SDK repete (3 tentativas) e depois o envio é abortado.
-      requestHandler: { connectionTimeout: CONEXAO_ARMAZENAMENTO_MS, socketTimeout: config.inatividadeMs },
-      // Checksums "flexíveis" só quando o serviço exige: compatível com MinIO e outros S3 não AWS.
-      requestChecksumCalculation: 'WHEN_REQUIRED',
-      responseChecksumValidation: 'WHEN_REQUIRED',
-      ...(config.chaveAcesso && config.chaveSecreta
-        ? { credentials: { accessKeyId: config.chaveAcesso, secretAccessKey: config.chaveSecreta } }
-        : {}),
-    });
+    this.s3 = new S3Client(opcoesCliente(config, config.endpoint));
+    this.assinador = config.endpointPublico
+      ? new S3Client(opcoesCliente(config, config.endpointPublico))
+      : this.s3;
   }
 
   /** Cria o bucket se não existir (desenvolvimento e testes; em produção ele é provisionado fora da API). */
@@ -208,7 +227,7 @@ export class ArmazenamentoObjetos {
   /** URL assinada de download; `nomeArquivo` vira o `Content-Disposition` da resposta. */
   urlDownload(chave: string, opcoes: { nomeArquivo?: string; validadeS?: number } = {}): Promise<string> {
     return getSignedUrl(
-      this.s3,
+      this.assinador,
       new GetObjectCommand({
         Bucket: this.bucket,
         Key: chave,
@@ -222,10 +241,13 @@ export class ArmazenamentoObjetos {
     );
   }
 
-  /** URL assinada de upload direto (o navegador envia o arquivo sem passar pela API). */
+  /**
+   * URL assinada de upload direto (o navegador envia o arquivo sem passar pela API). Com o endpoint público, a URL leva
+   * o host público, mas a rota do nginx do ERP só aceita GET e HEAD: o upload direto pela VPS precisaria de outra.
+   */
   urlUpload(chave: string, tipoMime: string, validadeS = VALIDADE_URL_S): Promise<string> {
     return getSignedUrl(
-      this.s3,
+      this.assinador,
       new PutObjectCommand({ Bucket: this.bucket, Key: chave, ContentType: tipoMime }),
       {
         expiresIn: validadeS,
@@ -235,5 +257,6 @@ export class ArmazenamentoObjetos {
 
   destruir(): void {
     this.s3.destroy();
+    if (this.assinador !== this.s3) this.assinador.destroy();
   }
 }

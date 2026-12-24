@@ -4,7 +4,8 @@
 # Build estático do Vite servido por um nginx sem root (porta 8080). A API fica na MESMA origem: o Traefik manda
 # `erp.<domínio>/api/*` e `/saude` para a API (cookie de refresh SameSite=Strict em /api/auth, sem CORS), e o resto
 # para este container. O mesmo nginx atende `download.<domínio>` (a página em /srv/download; o instalador do PDV fica
-# fora da imagem, numa pasta do host montada só leitura em /srv/download/pdv pelo docker-compose.yml de produção).
+# fora da imagem, numa pasta do host montada só leitura em /srv/download/pdv pelo docker-compose.yml de produção). E leva
+# ao RustFS os downloads por URL assinada de `erp.<domínio>/genesis-arquivos/` (nginx/arquivos.conf; banco-na-vps BV-B4).
 ARG IMAGEM_NODE=node:22.23.4-bookworm-slim
 ARG IMAGEM_NGINX=nginxinc/nginx-unprivileged:1.29.8-alpine
 
@@ -38,6 +39,8 @@ RUN rm -f /etc/nginx/conf.d/default.conf /docker-entrypoint.d/*.sh
 COPY apps/erp-web/nginx/genesis.conf /etc/nginx/conf.d/genesis.conf
 COPY apps/erp-web/nginx/cabecalhos.conf /etc/nginx/genesis-cabecalhos.conf
 COPY apps/erp-web/nginx/cabecalhos-download.conf /etc/nginx/genesis-cabecalhos-download.conf
+COPY apps/erp-web/nginx/arquivos.conf /etc/nginx/genesis-arquivos.conf
+COPY apps/erp-web/nginx/cabecalhos-arquivos.conf /etc/nginx/genesis-cabecalhos-arquivos.conf
 COPY apps/erp-web/nginx/download/ /srv/download/
 COPY --from=build /repo/apps/erp-web/dist/ /usr/share/nginx/html/
 RUN printf '%s\n' "${VERSAO}" > /usr/share/nginx/html/versao.txt

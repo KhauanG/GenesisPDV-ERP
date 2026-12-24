@@ -50,11 +50,11 @@ commit.
   no lugar dela, com a tabela no corpo do PR: [Sem o GitHub Actions](#sem-o-github-actions-d70)): formatação, lint, tipos, testes unitários, a integração da API
   no PostgreSQL 18 (o do Cloud SQL de produção, job em paralelo; desde 05/11/2026 só nele, não mais também no 16, decidido
   pelo dono, roadmap D59), conferência schema Drizzle × migrações, build, o build das imagens Docker de
-  produção (API, ERP e backup) com o `docker compose config` de `infra/producao` (e a soma dos limites de memória ≤ 2,5
-  GB), o `shellcheck` dos scripts de `infra/producao` e os testes de unidade do script de backup
+  produção (API, ERP e backup) com o `docker compose config` de `infra/producao` (e a soma dos limites de memória ≤
+  3136 MiB), o `shellcheck` dos scripts de `infra/producao` e os testes de unidade do script de backup
   (`infra/producao/backup/testar-genesis-backup.sh`) e dos logs guardados pelo `implantar.sh`
-  (`infra/producao/teste/testar-implantar-logs.sh`) e da implantação sem o Actions
-  (`infra/producao/teste/testar-implantar-sem-actions.sh`),
+  (`infra/producao/teste/testar-implantar-logs.sh`), do `instalar.sh` (`infra/producao/teste/testar-instalar.sh`), da
+  migração do Cloud SQL (`infra/producao/teste/testar-migrar-banco.sh`) e da implantação sem o Actions (`infra/producao/teste/testar-implantar-sem-actions.sh`),
   o PDV no Windows (build, testes, impressora de teste do spooler e o instalador instalado, aberto e desinstalado de
   verdade), a formatação do C# (`dotnet format`) num job leve no Linux e o e2e PDV ↔ API. Cada job só roda
   quando muda algo que ele confere ([CI: o que roda quando](#ci-o-que-roda-quando)).
