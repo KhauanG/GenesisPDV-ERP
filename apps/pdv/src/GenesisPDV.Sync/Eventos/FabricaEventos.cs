@@ -24,8 +24,17 @@ public static class FabricaEventos
     /// </summary>
     public const int VersaoVendaFinalizadaComplementos = 2;
 
+    /// <summary>
+    /// <c>venda.finalizada</c> v3 (onda da R4, SYNC 17.5; F3-B39 na nuvem, F3-B40 no caixa): o schema da v2 com o comodato
+    /// (<c>vasilhames[].emprestados &gt; 0</c>, com a pessoa). É também o recurso que libera o "Emprestar cascos"
+    /// (<c>RecursoDisponivel("venda.finalizada", 3)</c>). Fica fora do anúncio da nuvem até o F3-B53: até lá o caixa grava
+    /// a v2 (ou a v1), como antes.
+    /// </summary>
+    public const int VersaoVendaFinalizadaComodato = 3;
+
     /// <summary>As versões do <c>venda.finalizada</c> que o caixa sabe montar (a escolha é a maior comum anunciada, F3-B4).</summary>
-    public static readonly IReadOnlyCollection<int> VersoesVendaFinalizada = [VersaoSchemaVenda, VersaoVendaFinalizadaComplementos];
+    public static readonly IReadOnlyCollection<int> VersoesVendaFinalizada =
+        [VersaoSchemaVenda, VersaoVendaFinalizadaComplementos, VersaoVendaFinalizadaComodato];
 
     /// <param name="versao">
     /// A versão a gravar (<c>GravadorOutbox.VersaoParaGravar</c> com <see cref="VersoesVendaFinalizada"/>). A v1 leva os
@@ -47,6 +56,13 @@ public static class FabricaEventos
         if (!VersoesVendaFinalizada.Contains(versao))
         {
             throw new ArgumentOutOfRangeException(nameof(versao), versao, "Versão do venda.finalizada que o caixa não monta.");
+        }
+
+        if (versao < VersaoVendaFinalizadaComodato && venda.TotalEmprestados > 0)
+        {
+            // A nuvem recusaria pela versão (F3-B39), e a v1/v2 não pode mandá-los como devolvidos: o serviço confere a
+            // versão antes de concluir (a venda volta aos itens para cobrar os cascos).
+            throw new InvalidOperationException("Cascos emprestados (comodato) só sobem no venda.finalizada v3.");
         }
 
         return Montar("venda.finalizada", venda, eventoId, venda.FinalizadaEm.Value, venda.OperadorId, versao, clienteLocal);
@@ -250,7 +266,7 @@ public static class FabricaEventos
 
     /// <param name="versao">
     /// 1: o documento da v1 (também o do <c>venda.cancelada</c> forma B); 2: com a <c>componentes_estoque</c> em cada
-    /// linha de <c>itens_venda_complementos</c> (só payload; SYNC 9.7).
+    /// linha de <c>itens_venda_complementos</c> (só payload; SYNC 9.7); 3: o da v2 com os <c>emprestados</c> do comodato.
     /// </param>
     public static JsonObject PayloadVenda(Venda v, int versao = VersaoSchemaVenda)
     {
@@ -436,7 +452,7 @@ public static class FabricaEventos
             ["transacoes_tef"] = new JsonArray(),
             ["cobrancas_pix"] = CobrancasPix(v),
             ["liberacoes"] = Liberacoes(v),
-            ["vasilhames"] = Vasilhames(v),
+            ["vasilhames"] = Vasilhames(v, versao),
 
             // NF-e para PJ contribuinte (PDV 14.4) é da 1D.
             ["nfe_solicitada"] = false,
@@ -558,20 +574,29 @@ public static class FabricaEventos
 
     /// <summary>
     /// Bloco <c>vasilhames</c> (só payload, PDV 10.12): cascos trazidos e cobrados por casco; os descontados na venda
-    /// (C11c) vão nos <c>devolvidos</c>, e o valor deles no <c>desconto_total</c>.
+    /// (C11c) vão nos <c>devolvidos</c>, e o valor deles no <c>desconto_total</c>. Os emprestados em comodato (F3-B40) só
+    /// na v3, com a pessoa; abaixo dela (a forma B do <c>venda.cancelada</c>, sempre v1: a venda cancelada em andamento não
+    /// empresta nada) saem com 0 e a pessoa nula, e a linha que fica sem nada não vai.
     /// </summary>
-    private static JsonArray Vasilhames(Venda v)
+    private static JsonArray Vasilhames(Venda v, int versao)
     {
         var lista = new JsonArray();
+        var comodato = versao >= VersaoVendaFinalizadaComodato;
         foreach (var r in v.ResumoVasilhames())
         {
+            var emprestados = comodato ? (int)r.Emprestados : 0;
+            if (r.Devolvidos <= 0m && r.Vendidos <= 0m && emprestados <= 0)
+            {
+                continue;
+            }
+
             lista.Add(new JsonObject
             {
                 ["produto_vasilhame_id"] = F.Uuid(r.ProdutoVasilhameId),
                 ["devolvidos"] = (int)r.Devolvidos,
                 ["vendidos"] = (int)r.Vendidos,
-                ["emprestados"] = (int)r.Emprestados,
-                ["pessoa_id"] = F.Uuid(r.PessoaId),
+                ["emprestados"] = emprestados,
+                ["pessoa_id"] = emprestados > 0 ? F.Uuid(r.PessoaId) : null,
             });
         }
 

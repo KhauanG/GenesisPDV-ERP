@@ -56,7 +56,8 @@ public sealed record ReidratacaoPendente(long Desde, bool Regressao, DateTimeOff
 /// Linha parcial (o fechamento da sessão, o cancelamento do movimento ou da venda finalizada) só atualiza a linha que
 /// existe: sem a linha, nada é criado (falta o evento que a criou, que é o caso da lacuna). O documento de venda
 /// (<c>venda.finalizada</c>, <c>venda.cancelada</c> forma B) substitui as linhas filhas da venda em andamento que o backup
-/// tinha. Ficam de fora a auditoria (os registros já estão na nuvem), os cascos descontados na venda (tabela só local, sem
+/// tinha; os cascos emprestados em comodato (F3-B40) voltam do bloco <c>vasilhames</c>, sem o item. Ficam de fora a
+/// auditoria (os registros já estão na nuvem), os cascos descontados na venda (tabela só local, sem
 /// payload próprio: a reimpressão da venda recuperada sai sem a linha do desconto pelos cascos) e o snapshot dos produtos.
 /// </summary>
 public sealed class ReidratacaoLocal(IClienteSync cliente, IDbContextFactory<PdvDbContext> fabrica, IRelogio relogio, ILogger log)
@@ -371,6 +372,8 @@ public sealed class ReidratacaoLocal(IClienteSync cliente, IDbContextFactory<Pdv
             await db.ItensVendaComplementos.Where(c => db.ItensVenda.Any(i => i.Id == c.ItemVendaId && i.VendaId == id)).ExecuteDeleteAsync(ct);
             // A marca local do gelado (F3-B18) não está no documento: as linhas novas dos itens voltam sem ela.
             await db.ItensVendaGelados.Where(g => g.VendaId == id).ExecuteDeleteAsync(ct);
+            // Os cascos emprestados (F3-B40) voltam do bloco vasilhames, sem o item (abaixo).
+            await db.CascosEmprestadosVenda.Where(c => c.VendaId == id).ExecuteDeleteAsync(ct);
             await db.ItensVenda.Where(i => i.VendaId == id).ExecuteDeleteAsync(ct);
             await db.LiberacoesVenda.Where(l => l.VendaId == id).ExecuteDeleteAsync(ct);
             await db.ProdutosVendaSnapshot.Where(s => s.VendaId == id).ExecuteDeleteAsync(ct);
@@ -427,6 +430,30 @@ public sealed class ReidratacaoLocal(IClienteSync cliente, IDbContextFactory<Pdv
                 OcorridoEm = l["ocorrido_em"] is JsonValue quando ? DataHora(quando.GetValue<string>()) : agora.AddTicks(ordem),
             });
             ordem++;
+        }
+
+        // Comodato (F3-B40): os emprestados do bloco vasilhames voltam a cascos_emprestados_venda, uma linha por casco e sem
+        // o item (o payload não liga o casco ao item cheio), para o saldo estimado do cliente e a venda recuperada não os
+        // mandarem como devolvidos. O valor de referência é o preço do casco no espelho (0 sem ele: só o termo o usa).
+        foreach (var x in (payload["vasilhames"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            var emprestados = x["emprestados"] is JsonValue e ? e.GetValue<int>() : 0;
+            if (emprestados <= 0)
+            {
+                continue;
+            }
+
+            var casco = Guid.ParseExact(x["produto_vasilhame_id"]!.GetValue<string>(), "D");
+            var preco = await db.Produtos.AsNoTracking().Where(p => p.Id == casco).Select(p => (decimal?)p.PrecoVenda).FirstOrDefaultAsync(ct);
+            db.CascosEmprestadosVenda.Add(new CascoEmprestadoVendaLocal
+            {
+                Id = IdGerador.Novo(),
+                VendaId = vid,
+                ItemVendaId = null,
+                ProdutoVasilhameId = casco,
+                Quantidade = emprestados,
+                ValorReferencia = Math.Max(0m, preco ?? 0m),
+            });
         }
 
         // A venda em andamento do backup que a nuvem já tem encerrada não volta para a tela (PDV 32.3).

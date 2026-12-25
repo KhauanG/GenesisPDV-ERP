@@ -8,6 +8,7 @@ using GenesisPDV.Core.Comum;
 using GenesisPDV.Core.Numeros;
 using GenesisPDV.Data;
 using GenesisPDV.Data.Entidades;
+using GenesisPDV.Data.Repositorios;
 using GenesisPDV.Sync.Cliente;
 using Microsoft.EntityFrameworkCore;
 
@@ -698,9 +699,13 @@ public sealed partial class DialogoStatusSyncViewModel(VendaViewModel venda, ISe
 
 /// <summary>
 /// Vasilhames (F11 › V, PDV 10.12): devolução avulsa de cascos vazios. ↑/↓ escolhem o casco, a quantidade é inteira;
-/// Enter registra, Esc volta. Com o caixa livre, só a entrada dos vazios (O14 do dono; C10b). Com a venda em andamento
+/// Enter registra, Esc volta. Com o caixa livre, a entrada dos vazios (O14 do dono; C10b). Com a venda em andamento
 /// (C11c), F3 alterna o destino: <b>descontar na venda</b> (o padrão: quantidade × preço do casco sai do total; a
 /// quantidade substitui a já descontada do casco e 0 tira o desconto) ou só a entrada dos vazios, sem mexer na venda.
+/// Com a chave e o recurso da onda R4 (F3-B40), o F3 chega também à <b>baixa do comodato</b>: até o saldo do cliente no
+/// casco (o estimado, MD 4.5); o excedente entra como devolução comum. Com a venda, a baixa é do cliente cadastrado dela
+/// e só aparece quando ele tem cascos em comodato; com o caixa livre (o cliente veio só devolver os cascos emprestados),
+/// o operador busca o cliente no próprio diálogo (nome, CPF/CNPJ ou código; ↑/↓ no campo escolhem entre os achados).
 /// </summary>
 public sealed partial class DialogoVasilhamesViewModel(VendaViewModel venda) : DialogoViewModel(venda)
 {
@@ -717,6 +722,42 @@ public sealed partial class DialogoVasilhamesViewModel(VendaViewModel venda) : D
     [NotifyPropertyChangedFor(nameof(DestinoTexto), nameof(TeclasTexto), nameof(RotuloQuantidade))]
     public partial bool Descontar { get; set; }
 
+    /// <summary>O destino é a baixa do comodato do cliente (o da venda ou, com o caixa livre, o buscado aqui; F3-B40).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DestinoTexto), nameof(TeclasTexto), nameof(RotuloQuantidade), nameof(BuscaClienteVisivel))]
+    public partial bool BaixarComodato { get; set; }
+
+    /// <summary>O comodato estimado do cliente por casco; vazio sem a baixa disponível ou sem o cliente escolhido.</summary>
+    public IReadOnlyDictionary<Guid, int> ComodatoCliente { get; private set; } = new Dictionary<Guid, int>();
+
+    /// <summary>A baixa do comodato está ligada neste caixa (a chave e o recurso da onda R4).</summary>
+    public bool BaixaHabilitada { get; private set; }
+
+    /// <summary>
+    /// A baixa do comodato entra no F3: com a venda, só quando o cliente dela tem saldo; com o caixa livre, sempre que
+    /// habilitada (o cliente se busca no diálogo).
+    /// </summary>
+    public bool BaixaDisponivel => ComVenda ? ComodatoCliente.Count > 0 : BaixaHabilitada;
+
+    /// <summary>O F3 tem para onde ir: a venda (desconto e entrada) ou, com o caixa livre, a baixa do comodato.</summary>
+    public bool PodeAlternar => ComVenda || BaixaHabilitada;
+
+    /// <summary>O campo de busca do cliente (a baixa com o caixa livre).</summary>
+    public bool BuscaClienteVisivel => !ComVenda && BaixarComodato;
+
+    /// <summary>A busca do cliente da baixa com o caixa livre (a mesma do F5: nome, apelido, CPF/CNPJ ou código).</summary>
+    [ObservableProperty]
+    public partial string BuscaCliente { get; set; } = string.Empty;
+
+    public ObservableCollection<ClienteLocal> ClientesAchados { get; } = [];
+
+    /// <summary>O cliente da baixa com o caixa livre; nulo até a busca achar.</summary>
+    [ObservableProperty]
+    public partial ClienteLocal? ClienteBaixa { get; set; }
+
+    /// <summary>A última busca pedida: a resposta de uma busca anterior que chega depois não troca o cliente.</summary>
+    private int _buscaAtual;
+
     [ObservableProperty]
     public partial ProdutoRegistro? Selecionado { get; set; }
 
@@ -727,23 +768,48 @@ public sealed partial class DialogoVasilhamesViewModel(VendaViewModel venda) : D
     [ObservableProperty]
     public partial string? DescontadoTexto { get; set; }
 
-    public string? DestinoTexto => !ComVenda
+    public string? DestinoTexto => !ComVenda && !BaixaHabilitada
         ? null
-        : Descontar
-            ? "Destino: DESCONTAR NA VENDA pelo valor do casco (cascos além dos devidos pelos itens)"
-            : "Destino: SÓ A ENTRADA dos vazios, sem desconto (a venda não muda)";
+        : BaixarComodato
+            ? "Destino: BAIXA DO COMODATO do cliente (os cascos que ele levou emprestados; o que passar do saldo entra como devolução)"
+            : Descontar
+                ? "Destino: DESCONTAR NA VENDA pelo valor do casco (cascos além dos devidos pelos itens)"
+                : ComVenda
+                    ? "Destino: SÓ A ENTRADA dos vazios, sem desconto (a venda não muda)"
+                    : "Destino: SÓ A ENTRADA dos vazios (devolução comum, sem cliente)";
 
-    public string RotuloQuantidade => ComVenda && Descontar ? "Cascos a descontar (0 tira o desconto do casco)" : "Cascos devolvidos";
+    public string RotuloQuantidade => BaixarComodato
+        ? "Cascos devolvidos do comodato"
+        : ComVenda && Descontar ? "Cascos a descontar (0 tira o desconto do casco)" : "Cascos devolvidos";
 
-    public string TeclasTexto => ComVenda
-        ? $"[↑↓] Casco   [F3] {(Descontar ? "Só a entrada" : "Descontar na venda")}   [Enter] {(Descontar ? "Descontar" : "Registrar a entrada")}   [Esc] Voltar"
+    /// <summary>
+    /// O destino a que o F3 leva: com a venda, descontar → só a entrada → baixa do comodato (com saldo) → descontar; com o
+    /// caixa livre, só a entrada ↔ baixa do comodato.
+    /// </summary>
+    private string ProximoDestino => ComVenda
+        ? Descontar ? "Só a entrada" : !BaixarComodato && BaixaDisponivel ? "Baixa do comodato" : "Descontar na venda"
+        : BaixarComodato ? "Só a entrada" : "Baixa do comodato";
+
+    public string TeclasTexto => PodeAlternar
+        ? $"[↑↓] Casco   [F3] {ProximoDestino}   [Enter] {(BaixarComodato ? "Dar baixa" : Descontar ? "Descontar" : "Registrar a entrada")}   [Esc] Voltar"
+          + (BuscaClienteVisivel ? "   [Tab] Cliente (↑↓ nos achados)" : string.Empty)
         : "[↑↓] Casco   [Enter] Registrar a entrada   [Esc] Voltar";
 
     public async Task AtualizarAsync()
     {
         ComVenda = Venda.ServicoVenda.VendaAberta;
         Descontar = ComVenda;
+        BaixarComodato = false;
+        BaixaHabilitada = ComVenda
+            ? await Venda.ServicoVenda.BaixaComodatoDisponivelAsync()
+            : await Venda.ServicoVenda.BaixaComodatoHabilitadaAsync();
+        ComodatoCliente = ComVenda && BaixaHabilitada
+            ? await Venda.ServicoVenda.ComodatoClienteAsync()
+            : new Dictionary<Guid, int>();
         OnPropertyChanged(nameof(ComVenda));
+        OnPropertyChanged(nameof(BaixaHabilitada));
+        OnPropertyChanged(nameof(PodeAlternar));
+        OnPropertyChanged(nameof(BuscaClienteVisivel));
         OnPropertyChanged(nameof(Titulo));
         OnPropertyChanged(nameof(DestinoTexto));
         OnPropertyChanged(nameof(TeclasTexto));
@@ -762,9 +828,74 @@ public sealed partial class DialogoVasilhamesViewModel(VendaViewModel venda) : D
 
     partial void OnDescontarChanged(bool value) => MostrarDescontado();
 
+    partial void OnBaixarComodatoChanged(bool value) => MostrarDescontado();
+
+    partial void OnBuscaClienteChanged(string value) => _ = BuscarClienteAsync();
+
+    partial void OnClienteBaixaChanged(ClienteLocal? value) => _ = CarregarComodatoAsync(value);
+
+    /// <summary>A busca do cliente da baixa com o caixa livre: o primeiro ativo achado fica escolhido.</summary>
+    public async Task BuscarClienteAsync()
+    {
+        var pedido = ++_buscaAtual;
+        var lista = string.IsNullOrWhiteSpace(BuscaCliente) ? [] : await Venda.ServicoVenda.BuscarClientesAsync(BuscaCliente);
+        if (pedido != _buscaAtual)
+        {
+            return;
+        }
+
+        ClientesAchados.Clear();
+        foreach (var c in lista)
+        {
+            ClientesAchados.Add(c);
+        }
+
+        ClienteBaixa = ClientesAchados.FirstOrDefault(c => c.Ativa) ?? ClientesAchados.FirstOrDefault();
+    }
+
+    /// <summary>O comodato estimado do cliente escolhido com o caixa livre (vazio até escolher).</summary>
+    private async Task CarregarComodatoAsync(ClienteLocal? cliente)
+    {
+        var comodato = cliente is null ? new Dictionary<Guid, int>() : await Venda.ServicoVenda.ComodatoDoClienteAsync(cliente.Id);
+        if (!ReferenceEquals(cliente, ClienteBaixa))
+        {
+            return;
+        }
+
+        ComodatoCliente = comodato;
+        MostrarDescontado();
+    }
+
+    [RelayCommand]
+    private void MoverCliente(string direcao)
+    {
+        if (ClientesAchados.Count == 0)
+        {
+            return;
+        }
+
+        var i = ClienteBaixa is null ? -1 : ClientesAchados.IndexOf(ClienteBaixa);
+        ClienteBaixa = ClientesAchados[direcao == "acima" ? Math.Max(0, i - 1) : Math.Min(ClientesAchados.Count - 1, i + 1)];
+    }
+
     /// <summary>O casco já descontado aparece com a quantidade dele, para alterar ou tirar (0).</summary>
     private void MostrarDescontado()
     {
+        if (BaixarComodato)
+        {
+            if (!ComVenda && ClienteBaixa is null)
+            {
+                DescontadoTexto = "Busque o cliente que devolve os cascos (nome, CPF/CNPJ ou código).";
+                return;
+            }
+
+            var saldo = Selecionado is { } escolhido ? ComodatoCliente.GetValueOrDefault(escolhido.Id) : 0;
+            var quem = ComVenda ? "o cliente" : $"{ClienteBaixa!.Nome} ({ClienteBaixa.CodigoExibido})";
+            DescontadoTexto = $"Em comodato com {quem}: {saldo} deste casco (o estimado). Acima disso, a devolução é comum.";
+            Quantidade = Math.Max(1, saldo).ToString(CultureInfo.InvariantCulture);
+            return;
+        }
+
         var atual = ComVenda && Descontar && Selecionado is { } casco
             ? Venda.ServicoVenda.Atual?.CascosDescontados.FirstOrDefault(c => c.ProdutoVasilhameId == casco.Id)
             : null;
@@ -789,9 +920,31 @@ public sealed partial class DialogoVasilhamesViewModel(VendaViewModel venda) : D
     [RelayCommand]
     private void AlternarDestino()
     {
+        if (!ComVenda && BaixaHabilitada)
+        {
+            // Caixa livre (F3-B40): só a entrada ↔ baixa do comodato do cliente buscado aqui.
+            BaixarComodato = !BaixarComodato;
+            Erro = null;
+            return;
+        }
+
         if (ComVenda)
         {
-            Descontar = !Descontar;
+            // Descontar → só a entrada → baixa do comodato (só com saldo do cliente, F3-B40) → descontar.
+            if (Descontar)
+            {
+                Descontar = false;
+            }
+            else if (!BaixarComodato && BaixaDisponivel)
+            {
+                BaixarComodato = true;
+            }
+            else
+            {
+                BaixarComodato = false;
+                Descontar = true;
+            }
+
             Erro = null;
         }
     }
@@ -824,6 +977,16 @@ public sealed partial class DialogoVasilhamesViewModel(VendaViewModel venda) : D
         }
 
         var quantidade = LerNumero(Quantidade, ServicoCaixa.MensagemQuantidadeCascos);
+        if (BaixarComodato)
+        {
+            var cliente = ComVenda ? null : ClienteBaixa ?? throw new RegraNegocioException(ServicoVenda.MensagemBaixaSemCliente);
+            var baixa = await Venda.ServicoVenda.BaixarComodatoAsync(casco.Id, quantidade, cliente?.Id);
+            Venda.FecharDialogo(mensagem: $"Baixa do comodato: {baixa.Baixados:0} casco(s) {casco.Nome} devolvido(s) pelo cliente"
+                                          + (cliente is null ? "." : $" {cliente.Nome}.")
+                                          + (baixa.Excedente > 0m ? $" {baixa.Excedente:0} a mais entraram como devolução comum." : string.Empty));
+            return;
+        }
+
         await Venda.ServicoCaixa.DevolverVasilhamesAsync(casco.Id, quantidade);
         Venda.FecharDialogo(mensagem: $"Devolução de {quantidade:0} casco(s) {casco.Nome} registrada.");
     }

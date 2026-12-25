@@ -221,6 +221,22 @@ internal static class MapeadorVenda
         RegistradoEm = agora,
     };
 
+    /// <summary>Linha local do empréstimo em comodato de um item cheio (F3-B40).</summary>
+    public static CascoEmprestadoVendaLocal ParaLinha(Guid vendaId, CascoEmprestado c) => new()
+    {
+        Id = c.Id,
+        VendaId = vendaId,
+        ItemVendaId = c.ItemVendaId,
+        ProdutoVasilhameId = c.ProdutoVasilhameId,
+        Quantidade = c.Quantidade,
+        ValorReferencia = c.ValorReferencia,
+        SaldoLiberadoAte = c.SaldoLiberadoAte,
+    };
+
+    /// <summary>O empréstimo gravado de volta ao Core (F3-B40).</summary>
+    public static CascoEmprestado ParaDominio(CascoEmprestadoVendaLocal l) =>
+        new(l.Id, l.ItemVendaId, l.ProdutoVasilhameId, l.Quantidade, l.ValorReferencia, l.SaldoLiberadoAte);
+
     /// <summary>Linha local do casco descontado na venda (C11c).</summary>
     public static CascoDescontadoVendaLocal ParaLinha(Guid vendaId, CascoDescontado c) => new()
     {
@@ -241,6 +257,7 @@ internal static class MapeadorVenda
     /// <param name="limiteValorLiberadoAte">
     /// O total que o supervisor liberou acima do limite de valor (F3-B24; a auditoria dele, sem coluna na venda).
     /// </param>
+    /// <param name="cascosEmprestados">Os cascos emprestados em comodato (F3-B40; <c>cascos_emprestados_venda</c>).</param>
     public static Venda ParaDominio(
         VendaRegistro r,
         IEnumerable<LiberacaoVendaLocal>? liberacoes = null,
@@ -249,7 +266,8 @@ internal static class MapeadorVenda
         IEnumerable<CascoDescontadoVendaLocal>? cascosDescontados = null,
         IEnumerable<ItemVendaGeladoLocal>? gelados = null,
         string? tipoPrecoAntesParcelado = null,
-        decimal? limiteValorLiberadoAte = null)
+        decimal? limiteValorLiberadoAte = null,
+        IEnumerable<CascoEmprestadoVendaLocal>? cascosEmprestados = null)
     {
         var acrescimosGelada = (gelados ?? []).ToDictionary(g => g.ItemVendaId, g => g.AcrescimoUnitario);
         var estado = new EstadoVenda(
@@ -366,6 +384,6 @@ internal static class MapeadorVenda
         var cascos = (cascosDescontados ?? []).Select(c =>
             new CascoDescontado(c.ProdutoVasilhameId, c.Descricao, c.Quantidade, c.PrecoUnitario, c.RegistradoEm));
         return Venda.Restaurar(estado, itens, pagamentos, liberacoes: usadas, cobrancasPix: pix, cascosDescontados: cascos,
-            limiteValorLiberadoAte: limiteValorLiberadoAte);
+            limiteValorLiberadoAte: limiteValorLiberadoAte, cascosEmprestados: (cascosEmprestados ?? []).Select(ParaDominio));
     }
 }

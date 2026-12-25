@@ -50,6 +50,7 @@ public class PdvDbContext(DbContextOptions<PdvDbContext> options) : DbContext(op
     public DbSet<ProdutoVendaSnapshot> ProdutosVendaSnapshot => Set<ProdutoVendaSnapshot>();
     public DbSet<LiberacaoVendaLocal> LiberacoesVenda => Set<LiberacaoVendaLocal>();
     public DbSet<CascoDescontadoVendaLocal> CascosDescontadosVenda => Set<CascoDescontadoVendaLocal>();
+    public DbSet<CascoEmprestadoVendaLocal> CascosEmprestadosVenda => Set<CascoEmprestadoVendaLocal>();
     public DbSet<ItemVendaGeladoLocal> ItensVendaGelados => Set<ItemVendaGeladoLocal>();
     public DbSet<VendaSuspensaLocal> VendasSuspensas => Set<VendaSuspensaLocal>();
     public DbSet<PessoaLocalRegistro> PessoasLocais => Set<PessoaLocalRegistro>();
@@ -330,6 +331,23 @@ public class PdvDbContext(DbContextOptions<PdvDbContext> options) : DbContext(op
             e.Property(x => x.Descricao).HasMaxLength(120);
             e.HasOne<VendaRegistro>().WithMany().HasForeignKey(x => x.VendaId)
                 .HasConstraintName("fk_cascos_descontados_venda_venda_id").OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // F3-B40 (MD 4.4.16): só local, um por item cheio; a venda reidratada tem o item nulo (uma linha por casco).
+        modelBuilder.Entity<CascoEmprestadoVendaLocal>(e =>
+        {
+            e.ToTable("cascos_emprestados_venda", t =>
+            {
+                t.HasCheckConstraint("ck_cascos_emprestados_venda_quantidade", "quantidade between 1 and 9999");
+                t.HasCheckConstraint("ck_cascos_emprestados_venda_valor", "valor_referencia >= 0");
+                t.HasCheckConstraint("ck_cascos_emprestados_venda_saldo_liberado", "saldo_liberado_ate is null or saldo_liberado_ate >= 0");
+            });
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.VendaId).HasDatabaseName("ix_cascos_emprestados_venda_venda_id");
+            e.HasIndex(x => x.ItemVendaId).IsUnique().HasFilter("item_venda_id is not null")
+                .HasDatabaseName("uq_cascos_emprestados_venda_item_venda_id");
+            e.HasOne<VendaRegistro>().WithMany().HasForeignKey(x => x.VendaId)
+                .HasConstraintName("fk_cascos_emprestados_venda_venda_id").OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<ItemVendaGeladoLocal>(e =>

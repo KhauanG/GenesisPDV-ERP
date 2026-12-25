@@ -95,7 +95,7 @@ public sealed class RepositorioVendas(IDbContextFactory<PdvDbContext> fabrica, I
         return MapeadorVenda.ParaDominio(
             registro, liberacoes, await CobrancasAsync(db, id, ct), await FormasAsync(db, registro, ct),
             await CascosDescontadosAsync(db, id, ct), await GeladosAsync(db, id, ct), estado.TipoPrecoAntesParcelado,
-            await LimiteValorLiberadoAteAsync(db, id, liberacoes, ct));
+            await LimiteValorLiberadoAteAsync(db, id, liberacoes, ct), await CascosEmprestadosAsync(db, id, ct));
     }
 
     public async Task<Venda?> ObterAsync(Guid id, CancellationToken ct = default)
@@ -114,7 +114,7 @@ public sealed class RepositorioVendas(IDbContextFactory<PdvDbContext> fabrica, I
             registro, liberacoes, await CobrancasAsync(db, id, ct), await FormasAsync(db, registro, ct),
             await CascosDescontadosAsync(db, id, ct), await GeladosAsync(db, id, ct),
             estado?.VendaAtualId == id ? estado.TipoPrecoAntesParcelado : null,
-            await LimiteValorLiberadoAteAsync(db, id, liberacoes, ct));
+            await LimiteValorLiberadoAteAsync(db, id, liberacoes, ct), await CascosEmprestadosAsync(db, id, ct));
     }
 
     public async Task<long> EncerrarAsync(Venda venda, EventoParaOutbox? evento, RegistroAuditoria? auditoria = null, CancellationToken ct = default)
@@ -423,6 +423,27 @@ public sealed class RepositorioVendas(IDbContextFactory<PdvDbContext> fabrica, I
 
         db.CascosDescontadosVenda.RemoveRange(cascos.Values);
 
+        // Cascos emprestados em comodato (F3-B40): espelham a lista do Core pelo id — a quantidade muda, e o desfeito sai. A
+        // venda que nunca teve empréstimo não tem linha (nem consulta a tabela).
+        if (venda.TeveCascosEmprestados)
+        {
+            var emprestados = await db.CascosEmprestadosVenda.Where(c => c.VendaId == venda.Id).ToDictionaryAsync(c => c.Id, ct);
+            foreach (var emprestado in venda.CascosEmprestados)
+            {
+                if (emprestados.Remove(emprestado.Id, out var linha))
+                {
+                    linha.Quantidade = emprestado.Quantidade;
+                    linha.ValorReferencia = emprestado.ValorReferencia;
+                    linha.SaldoLiberadoAte = emprestado.SaldoLiberadoAte;
+                    continue;
+                }
+
+                db.CascosEmprestadosVenda.Add(MapeadorVenda.ParaLinha(venda.Id, emprestado));
+            }
+
+            db.CascosEmprestadosVenda.RemoveRange(emprestados.Values);
+        }
+
         // A marca do gelado (F3-B18): espelha os itens gelados — o acréscimo muda com o Alt+G, e o gelado tirado sai.
         var gelados = await db.ItensVendaGelados.Where(g => g.VendaId == venda.Id).ToDictionaryAsync(g => g.ItemVendaId, ct);
         foreach (var item in venda.Itens.Where(i => i.Gelado))
@@ -466,6 +487,9 @@ public sealed class RepositorioVendas(IDbContextFactory<PdvDbContext> fabrica, I
 
     private static async Task<List<CascoDescontadoVendaLocal>> CascosDescontadosAsync(PdvDbContext db, Guid vendaId, CancellationToken ct) =>
         await db.CascosDescontadosVenda.AsNoTracking().Where(c => c.VendaId == vendaId).ToListAsync(ct);
+
+    private static async Task<List<CascoEmprestadoVendaLocal>> CascosEmprestadosAsync(PdvDbContext db, Guid vendaId, CancellationToken ct) =>
+        await db.CascosEmprestadosVenda.AsNoTracking().Where(c => c.VendaId == vendaId).ToListAsync(ct);
 
     private static async Task<List<ItemVendaGeladoLocal>> GeladosAsync(PdvDbContext db, Guid vendaId, CancellationToken ct) =>
         await db.ItensVendaGelados.AsNoTracking().Where(g => g.VendaId == vendaId).ToListAsync(ct);

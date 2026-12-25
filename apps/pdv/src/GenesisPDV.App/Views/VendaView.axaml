@@ -968,6 +968,12 @@
           <TextBlock x:Name="TextoCascosJaDescontados" Text="{Binding AvisoDescontados}" Classes="rotulo" TextWrapping="Wrap"
                      IsVisible="{Binding AvisoDescontados, Converter={x:Static ObjectConverters.IsNotNull}}" />
           <TextBox x:Name="CampoCascosTrazidos" Text="{Binding Valor}" c:Foco.Inicial="True" FontSize="24" AutomationProperties.Name="Cascos trazidos" />
+          <!-- Comodato (PDV 10.12 [PDV-2]; F3-B40): só com a chave, o recurso da onda R4 e o cliente cadastrado; Tab chega aqui. -->
+          <StackPanel Spacing="6" IsVisible="{Binding ComodatoDisponivel}">
+            <TextBlock x:Name="TextoComodatoCliente" Text="{Binding ComodatoTexto}" Classes="rotulo" TextWrapping="Wrap" />
+            <TextBlock Text="Emprestar ao cliente (comodato), dos que ele não trouxe" Classes="rotulo" />
+            <TextBox x:Name="CampoCascosEmprestados" Text="{Binding Emprestados}" FontSize="24" AutomationProperties.Name="Cascos emprestados" />
+          </StackPanel>
           <TextBlock Text="{Binding Erro}" Classes="erro" IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
           <WrapPanel Classes="botoes" HorizontalAlignment="Right">
             <Button Classes="acao" Content="Confirmar [Enter]" Command="{Binding ConfirmarCommand}" />
@@ -1497,7 +1503,8 @@
     </DataTemplate>
 
     <!-- F11 › V (PDV 10.12): devolução avulsa de cascos — a entrada dos vazios (O14) e, com a venda em andamento, o
-         desconto nela pelo valor do casco (C11c; F3 alterna o destino). -->
+         desconto nela pelo valor do casco (C11c; F3 alterna o destino). A baixa do comodato (F3-B40) é do cliente da
+         venda ou, com o caixa livre, do cliente buscado no próprio diálogo. -->
     <DataTemplate DataType="vm:DialogoVasilhamesViewModel">
       <Border Classes="dialogo" Width="600" x:Name="DialogoVasilhames">
         <Border.KeyBindings>
@@ -1518,6 +1525,27 @@
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>
+          <StackPanel Spacing="4" IsVisible="{Binding BuscaClienteVisivel}">
+            <TextBlock Text="Cliente que devolve (nome, CPF/CNPJ ou código)" Classes="rotulo" />
+            <TextBox x:Name="CampoClienteBaixa" Text="{Binding BuscaCliente}" MaxLength="60" AutomationProperties.Name="Cliente da baixa do comodato">
+              <TextBox.KeyBindings>
+                <KeyBinding Gesture="Up" Command="{Binding MoverClienteCommand}" CommandParameter="acima" />
+                <KeyBinding Gesture="Down" Command="{Binding MoverClienteCommand}" CommandParameter="abaixo" />
+              </TextBox.KeyBindings>
+            </TextBox>
+            <ListBox x:Name="ListaClientesBaixa" ItemsSource="{Binding ClientesAchados}" SelectedItem="{Binding ClienteBaixa}" MaxHeight="120" Focusable="False">
+              <ListBox.ItemTemplate>
+                <DataTemplate DataType="repo:ClienteLocal">
+                  <Grid ColumnDefinitions="70,*,140,80">
+                    <TextBlock Text="{Binding CodigoExibido}" Classes="mono" />
+                    <TextBlock Grid.Column="1" Text="{Binding Nome}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Column="2" Text="{Binding CpfCnpj}" Classes="mono" />
+                    <TextBlock Grid.Column="3" Text="inativo" Foreground="{DynamicResource PincelErro}" IsVisible="{Binding !Ativa}" />
+                  </Grid>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+          </StackPanel>
           <TextBlock x:Name="TextoDescontadoVasilhames" Text="{Binding DescontadoTexto}" TextWrapping="Wrap"
                      IsVisible="{Binding DescontadoTexto, Converter={x:Static ObjectConverters.IsNotNull}}" />
           <TextBlock Text="{Binding RotuloQuantidade}" Classes="rotulo" />
@@ -1528,7 +1556,7 @@
           <TextBlock Text="{Binding TeclasTexto}" Classes="tecla" TextWrapping="Wrap" />
           <WrapPanel Classes="botoes" HorizontalAlignment="Right">
             <Button Classes="acao" Content="Confirmar [Enter]" Command="{Binding ConfirmarCommand}" />
-            <Button Classes="acao" Content="Alternar destino [F3]" Command="{Binding AlternarDestinoCommand}" IsVisible="{Binding ComVenda}" />
+            <Button Classes="acao" Content="Alternar destino [F3]" Command="{Binding AlternarDestinoCommand}" IsVisible="{Binding PodeAlternar}" />
             <Button Classes="acao" Content="Voltar [Esc]" Command="{Binding CancelarCommand}" />
           </WrapPanel>
         </StackPanel>

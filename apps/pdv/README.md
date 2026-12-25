@@ -5896,3 +5896,91 @@ reimpresso continua o original, com o número do caixa.
      teclado, o documento repetido, o inativo, a cidade fora do espelho, a liberação do supervisor com a auditoria e o
      supervisor sem a permissão, a dependência na Central, e sem handshake ou contra a API antiga o "Novo cliente" não
      abre).
+129. **Comodato no caixa: emprestar, termo em 2 vias e baixa** (Fase 3, F3-B40; PDV 10.12 [PDV-2] e 19.3; MD 4.4.16 e
+     4.5; D84 = F3-Q13 (B), D200, D201, D209, D210). Migração EF só local (`20261225171413_CascosEmprestados`), sem volta de
+     cursor e sem pacote novo; nada na API nem no ERP (a nuvem é do F3-B39). No shared, a liberação `comodato` passou de
+     `ACOES_LIBERACAO_FASE3` para `ACOES_LIBERACAO_VENDA` (e para `eventos.conferencias.json`, que o
+     `ContratosEventosTests` confere com o `AcaoLiberacao`): o campo continua texto livre, então nada muda para o PDV
+     instalado.
+     - **O empréstimo não é item:** fica em `cascos_emprestados_venda` (uma linha por item cheio: casco, quantidade, valor de
+       referência do casco no momento e o saldo até o qual o supervisor liberou), gravada no commit da venda. A conta do
+       item passa a devidos = trazidos + cobrados + emprestados (`Venda.Cascos`); sem a tabela, a venda recuperada mandaria
+       os emprestados como devolvidos. O `ResumoVasilhame` leva os emprestados e a pessoa (o cliente da venda). A venda que
+       nunca teve empréstimo não consulta a tabela (`Venda.TeveCascosEmprestados`). O desconto pelos cascos (C11c,
+       `Venda.DescontarCascos`) é recusado com o mesmo casco emprestado na venda, como já era com ele cobrado: descontar os
+       vazios e emprestar o mesmo casco na mesma venda daria o desconto e o empréstimo pelos mesmos cascos (e travaria a
+       troca do cliente, que volta os emprestados a cobrados); os vazios trazidos se informam no item.
+     - **O empréstimo acompanha a venda:** responder os cascos de novo substitui o do item (o mesmo id e o valor de
+       referência); mudar a quantidade do cheio limita o empréstimo aos devidos e pergunta de novo; cancelar o item o
+       desfaz; **trocar ou retirar o cliente volta os emprestados a cascos cobrados** (D209), com o aviso "Cliente trocado
+       ou retirado: N casco(s) emprestado(s) passaram a cobrados (+R$ X)…"; na venda em pagamento a troca é recusada com a
+       orientação de voltar aos itens. O casco sem preço não se empresta (o termo leva o valor de referência).
+     - **Portão:** o campo "Emprestar" do diálogo dos cascos só aparece com `pdv.vasilhame_comodato` ligada (padrão
+       desligada; D210: depois do ok do contador), `RecursoDisponivel("venda.finalizada", 3)` (a onda R4, F3-B53; o
+       terminal de demonstração sempre) e o cliente **cadastrado** na venda (o CPF na nota sem cadastro não basta). Sem
+       isso, o diálogo é o de antes. A baixa exige a chave e o `RecursoNuvem.ComodatoR4` (`vasilhame.movimentado` v2).
+       Contra a API de hoje (nada anunciado) o caixa grava as versões de antes.
+     - **Limite e liberação** (D84): o saldo do cliente **depois** do empréstimo (o estimado, somando todos os cascos, mais
+       os emprestados da venda) até `pdv.vasilhame_comodato_max_por_cliente` (padrão 6; 0 = sempre o supervisor) passa
+       com `pdv.vasilhame.comodato`; acima, ou sem a permissão, o supervisor com ela libera (liberação `comodato` com o item
+       cheio e % nulo, e a auditoria `liberacao`). O saldo liberado fica na linha: o mesmo empréstimo conferido de novo não
+       pede outra vez. O empréstimo grava `comodato_emprestado` (sobe com a onda R4, `CatalogoNuvem.AcoesAuditoriaFase3`).
+       O F10 e a conclusão conferem de novo a chave, o recurso, a versão que vai ser gravada e o limite (o estimado pode ter
+       crescido com outra venda do mesmo cliente): recusada, a mensagem manda voltar aos itens e responder os cascos de
+       novo, cobrando-os ou com a liberação.
+     - **Versões (SYNC 17.5):** o `venda.finalizada` v3 (mesmo contrato da v2) é a única versão que leva `emprestados`; a
+       fábrica recusa montar a v1 ou a v2 com empréstimo, e a v1/v2 sai com `emprestados` 0 e sem a pessoa (a linha que
+       fica vazia não sai). A forma B do `venda.cancelada` (sempre v1) também sai sem eles. Na demonstração, sem handshake,
+       a venda com empréstimo grava a v3. A baixa é o `vasilhame.movimentado` v2 com o destino `baixa_comodato` e a pessoa;
+       a `entrada` comum continua na v1.
+     - **Termo** (`LayoutsCaixa.TermoComodato`; PDV 19.3): "Termo de empréstimo de vasilhame" pela `FilaImpressao`, tipo
+       `vasilhame_termo`, `Vias = 2` (a do cliente e a da loja, cada uma com o corte), depois do cupom da venda finalizada:
+       loja, venda, data, cliente, **documento mascarado** (`***.456.789-**`, o CNPJ `**.345.678/0001-**`), **o código só
+       do cliente da nuvem** (o do cadastro rápido ainda não tem), os cascos com a quantidade e o valor de referência, o
+       compromisso de devolver ou pagar o valor de referência, o operador, a assinatura e "Documento não fiscal". A falha
+       da impressora deixa o termo na fila (F7), como o cupom.
+     - **Saldo estimado** (`ConsultasVendaLocal.ComodatoEstimadoAsync`; MD 4.5): o espelho `saldos_vasilhame_pessoas` mais
+       os emprestados dos `venda.finalizada` v3 não refletidos e não cancelados, menos as baixas (`vasilhame.movimentado` v2,
+       `baixa_comodato`) não refletidas, menos os emprestados já na nuvem das vendas canceladas cujo cancelamento não se
+       refletiu; o descartado não conta. Agrupado pelo **id definitivo** (o `pessoa_id_final` do cadastro rápido ou o
+       alias), mostrado no mínimo 0 e por casco. A venda suspensa não entra (o empréstimo dela só vale na conclusão). A
+       `eventos_saida` não é purgada e, com a v3 anunciada, toda venda é v3: a consulta corta no SQL o que já está
+       refletido (o confirmado com `versao_nuvem_fim` até o cursor do fluxo `pessoas`, como o saldo estimado do estoque),
+       menos as finalizadas das vendas com o cancelamento ainda não refletido, e só lê os payloads com algum emprestado
+       (`GLOB` em `"emprestados":` seguido de 1 a 9) e só as baixas `baixa_comodato`.
+     - **Baixa** (`F11` › `V`): com a venda do cliente cadastrado com saldo, o `F3` passa por descontar → só a entrada →
+       **baixa do comodato**. Com o **caixa livre** (a devolução avulsa da PDV 10.12: o cliente veio só devolver os cascos
+       emprestados, sem comprar), o `F3` alterna só a entrada ↔ baixa do comodato sempre que a chave e o recurso estão
+       ligados, e o diálogo mostra a busca do cliente (a do F5: nome, apelido, CPF/CNPJ ou código; ↑/↓ no campo escolhem
+       entre os achados), sem exigir uma venda; sem o cliente escolhido, o Enter pede a busca. Com a venda em andamento, a
+       baixa é só do cliente dela (`ServicoVenda.BaixarComodatoAsync` recusa outro). A quantidade sugerida é o saldo do
+       casco. Até o saldo, o movimento `baixa_comodato`; o que passar, um
+       movimento `entrada` separado (devolução comum, sem a pessoa), os dois num commit
+       (`RepositorioCaixa.RegistrarVasilhamesAsync`), com a dependência da pessoa quando o cliente é local.
+     - **Cancelamento:** a gestão de vendas (F12) lista "Recolha do cliente N casco(s) … emprestado(s) em comodato" junto
+       dos vazios; a nuvem desfaz o comodato pelo `venda.cancelada` (F3-B39).
+     - **Reidratação** (`ReidratacaoLocal`): a tabela volta do bloco `vasilhames`, uma linha por casco **sem o item cheio**
+       (o payload não o traz), com o valor de referência do espelho do casco (0 sem ele). Na venda reidratada, o empréstimo
+       sem item se reparte pelos itens cheios ativos do mesmo casco (na ordem, até os não cobrados de cada um) e sai dos
+       trazidos deles (`Venda.Cascos` e `ResumoVasilhames`): sem isso, o cancelamento no F12 mandaria devolver ao cliente
+       os emprestados como vazios e, ao mesmo tempo, recolhê-los. O que não cabe nos cheios entra pelo casco.
+     - **Fora do bloco:** o anúncio da v3 e do `vasilhame.movimentado` v2 e a versão 0.15.0 com a trava da chave (F3-B53;
+       as versões ficam fora do anúncio e a `pdv.vasilhame_comodato` segue com a trava dura no 0.15.0); o e2e-sync com
+       empréstimo e baixa contra a API de verdade: a API já aplica a v3 e o vasilhame v2 sem o anúncio (`anunciada: false`
+       só os tira do `versoes_schema`), mas com o handshake de verdade o caixa só grava a v3 anunciada, e o ensaio
+       `ReleaseR4E2ETests` do F3-B53 (o PDV desta árvore contra a API desta árvore, com o comodato e a baixa) é o que cobre
+       o contrato ponta a ponta; o
+       tratamento fiscal da remessa em comodato (com o contador, D210; nada fiscal é emitido).
+     Testes: `ComodatoTests` (Core: em parte e todos, recusas, liberação, quantidade e cancelamento do item, cliente trocado
+     e retirado, venda restaurada, empréstimo sem item, o empréstimo sem item da venda reidratada com os cheios fora dos
+     trazidos, o desconto de cascos recusado com o casco emprestado, operação recusada desfeita), `ComodatoDadosTests`
+     (Data: gravação e recuperação, o estimado com o evento pendente, confirmado e refletido, a baixa, o cancelamento antes
+     e depois de refletir, o descartado, o cadastro rápido incorporado e a pessoa fundida, o refletido fora da leitura e o
+     payload com inteiros), `ContratosEventosTests` e
+     `RecuperacaoTests` (Sync: a v3 com a pessoa, a v1/v2 recusadas, a baixa v2, a reidratação sem duplicar) e
+     `ComodatoTelasTests` (App: o campo escondido sem a chave ou sem o cliente, o empréstimo até o limite com o termo em 2
+     vias, acima dele o supervisor, o cliente retirado que cobra os emprestados, a baixa com o excedente, a queda e a
+     suspensa recuperada com os 2 emprestados, o termo do cliente local sem código; a baixa com o caixa livre buscando o
+     cliente; a conferência no F10 e na conclusão, com a chave desligada, o limite que caiu e o liberado pelo supervisor;
+     o cliente do cadastro rápido com o termo pelo serviço, mesclado, pedindo o supervisor antes e depois do pull; a
+     orientação de recolher os emprestados no cancelamento).

@@ -920,6 +920,74 @@ public sealed class ServicoCaixa(
         return movimento;
     }
 
+    /// <summary>
+    /// Baixa do comodato no F11 › V (PDV 10.12 [PDV-2]; Fase 3, F3-B40): o cliente devolve cascos que levou emprestados.
+    /// Até o <paramref name="saldoEstimado"/> do cliente naquele casco, o movimento <c>baixa_comodato</c> (com a pessoa, no
+    /// <c>vasilhame.movimentado</c> v2); o que passa dele é devolução comum, um movimento <c>entrada</c> separado (v1). Os
+    /// dois num commit. Sem dinheiro, como a devolução avulsa. O portão (a chave, o recurso da onda R4, o cliente) é do
+    /// <see cref="ServicoVenda.BaixarComodatoAsync"/>.
+    /// </summary>
+    /// <param name="pessoaLocal">O cliente é do cadastro rápido deste caixa: os eventos declaram a pessoa (SYNC 8.5).</param>
+    public async Task<IReadOnlyList<MovimentoVasilhameRegistro>> BaixarComodatoAsync(
+        Guid produtoVasilhameId, decimal quantidade, Guid pessoaId, int saldoEstimado, bool pessoaLocal, CancellationToken ct = default)
+    {
+        var operador = Operador;
+        GarantirForaDaConfirmacao();
+        var aberta = sessao.SessaoCaixa ?? throw new RegraNegocioException(RepositorioCaixa.MensagemSemSessao);
+        if (quantidade is < 1m or > 9_999m || decimal.Truncate(quantidade) != quantidade)
+        {
+            throw new RegraNegocioException(MensagemQuantidadeCascos);
+        }
+
+        if ((await VasilhamesAsync(ct)).All(v => v.Id != produtoVasilhameId))
+        {
+            throw new RegraNegocioException(MensagemVasilhameInvalido);
+        }
+
+        if (saldoEstimado <= 0)
+        {
+            throw new RegraNegocioException("O cliente não tem cascos deste tipo em comodato: use \"Só a entrada\" (F3).");
+        }
+
+        var baixa = Math.Min(quantidade, saldoEstimado);
+        var excedente = quantidade - baixa;
+        if (!await caixa.TipoAceitoAsync("vasilhame.movimentado", FabricaEventosCaixa.VersaoVasilhameComodato, ct)
+            || (excedente > 0m && !await caixa.TipoAceitoAsync("vasilhame.movimentado", FabricaEventosCaixa.VersaoSchema, ct)))
+        {
+            throw new RegraNegocioException(GravadorOutbox.MensagemTipoNaoAnunciado("vasilhame.movimentado", FabricaEventosCaixa.VersaoVasilhameComodato));
+        }
+
+        var agora = relogio.Agora;
+        MovimentoVasilhameRegistro Movimento(decimal qtd, string destino, Guid? pessoa) => new()
+        {
+            Id = IdGerador.Novo(),
+            SessaoCaixaId = aberta.Id,
+            LojaId = aberta.LojaId,
+            CaixaId = aberta.CaixaId,
+            TerminalId = aberta.TerminalId,
+            OperadorId = operador.Id,
+            PessoaId = pessoa,
+            ProdutoVasilhameId = produtoVasilhameId,
+            Quantidade = qtd,
+            Destino = destino,
+            OcorridoEm = agora,
+        };
+        var movimentos = new List<(MovimentoVasilhameRegistro, EventoParaOutbox)>();
+        var deBaixa = Movimento(baixa, "baixa_comodato", pessoaId);
+        movimentos.Add((deBaixa, FabricaEventosCaixa.VasilhameMovimentado(deBaixa, IdGerador.Novo(), pessoaLocal)));
+        if (excedente > 0m)
+        {
+            // O excedente é devolução comum (sem a pessoa, como a do F11 › V "Só a entrada").
+            var entrada = Movimento(excedente, "entrada", null);
+            movimentos.Add((entrada, FabricaEventosCaixa.VasilhameMovimentado(entrada, IdGerador.Novo())));
+        }
+
+        await caixa.RegistrarVasilhamesAsync(movimentos, ct);
+        log.LogInformation("Baixa do comodato: {Baixa} casco(s) {Produto}, excedente {Excedente}", baixa, produtoVasilhameId, excedente);
+        await sincronizacao.AcordarAsync(ct);
+        return [.. movimentos.Select(m => m.Item1)];
+    }
+
     /// <summary>Fuso, hora de corte e dia operacional de agora (padrão do filtro do resumo diário, 21.6).</summary>
     public (TimeZoneInfo Fuso, TimeOnly HoraCorte, DateOnly Hoje) DiaOperacionalAtual()
     {

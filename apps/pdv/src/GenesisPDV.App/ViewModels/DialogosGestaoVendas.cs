@@ -427,7 +427,13 @@ public sealed partial class DialogoCancelarVendaFinalizadaViewModel : DialogoVie
             Pagamentos[0].Selecionada = true;
         }
 
-        Vazios = [.. preparado.Vazios.Select(v => $"Devolva ao cliente {v.Quantidade:0.###} casco(s) de {v.Descricao}.")];
+        // F3-B40: os cascos emprestados em comodato nesta venda voltam à loja (o cancelamento desfaz o empréstimo).
+        Vazios =
+        [
+            .. preparado.Vazios.Select(v => $"Devolva ao cliente {v.Quantidade:0.###} casco(s) de {v.Descricao}."),
+            .. (preparado.Emprestados ?? []).Select(e =>
+                $"Recolha do cliente {e.Quantidade:0.###} casco(s) de {e.Descricao} emprestado(s) em comodato: o cancelamento desfaz o empréstimo."),
+        ];
     }
 
     public override string Titulo =>
@@ -435,7 +441,10 @@ public sealed partial class DialogoCancelarVendaFinalizadaViewModel : DialogoVie
 
     public ObservableCollection<LinhaEstornoViewModel> Pagamentos { get; }
 
-    /// <summary>"Devolva ao cliente N cascos de …" (D29, <c>pdv.cancelamento_devolve_vazios</c>); vazio com a chave desligada.</summary>
+    /// <summary>
+    /// "Devolva ao cliente N cascos de …" (D29, <c>pdv.cancelamento_devolve_vazios</c>; vazio com a chave desligada) e
+    /// "Recolha do cliente N cascos … emprestados em comodato" (F3-B40).
+    /// </summary>
     public IReadOnlyList<string> Vazios { get; }
 
     public bool TemVazios => Vazios.Count > 0;

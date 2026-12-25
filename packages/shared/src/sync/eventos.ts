@@ -215,7 +215,9 @@ export const TIPOS_ALERTA_CADASTRO = [
  * digitado do produto pesável liberado pelo PIN de quem tem `pdv.supervisor` e `pdv.venda.peso_manual`; com o item, %
  * nulo; PDV 10.10, regra 6) e, desde o F3-B24, `limite_valor` (a venda acima de `pdv.limite_valor_venda` liberada pelo PIN
  * de quem tem `pdv.supervisor` e `pdv.venda.exceder_limite_valor`, no F10 ou no preço parcelado; da venda toda, item e %
- * nulos; PDV 29.3). O campo é texto livre no contrato: uma ação nova num PDV mais novo não pode recusar a venda
+ * nulos; PDV 29.3) e, desde o F3-B40, `comodato` (o empréstimo de cascos acima de
+ * `pdv.vasilhame_comodato_max_por_cliente`, ou sem `pdv.vasilhame.comodato`, liberado pelo PIN de quem tem as duas; com o
+ * item cheio, % nulo; PDV 10.12 [PDV-2]). O campo é texto livre no contrato: uma ação nova num PDV mais novo não pode recusar a venda
  * inteira (é só registro, não muda estoque nem valor).
  */
 export const ACOES_LIBERACAO_VENDA = [
@@ -229,20 +231,20 @@ export const ACOES_LIBERACAO_VENDA = [
   'lote_vencido',
   'peso_manual',
   'limite_valor',
+  'comodato',
 ] as const;
 
 /**
  * Ações de `liberacoes` que o caixa da Fase 3 vai gerar (F3-B3; plano da Fase 3 › Padrões): só constantes, para o PDV e
  * a API usarem o mesmo texto. O campo continua texto livre no contrato (acima), então nenhuma delas muda o
  * `venda.finalizada` v1 nem recusa a venda do PDV instalado. Ficam fora de `ACOES_LIBERACAO_VENDA` (as que o PDV já
- * gera, conferidas pelos dois lados) até o bloco que as gera: `consumo_interno` (F3-B52), `comodato` (F3-B40, acima de
- * `pdv.vasilhame_comodato_max_por_cliente`), `troca_fora_prazo`, `troca_dinheiro` e `vale_avulso` (F3-B47, F3-B48;
- * ligadas à troca ou ao vale, não à venda). README da API › decisão 222. A `lote_vencido` passou às que o PDV gera no
- * F3-B20, a `peso_manual` no F3-B21 e a `limite_valor` no F3-B24.
+ * gera, conferidas pelos dois lados) até o bloco que as gera: `consumo_interno` (F3-B52), `troca_fora_prazo`,
+ * `troca_dinheiro` e `vale_avulso` (F3-B47, F3-B48; ligadas à troca ou ao vale, não à venda). README da API › decisão
+ * 222. A `lote_vencido` passou às que o PDV gera no F3-B20, a `peso_manual` no F3-B21, a `limite_valor` no F3-B24 e a
+ * `comodato` no F3-B40.
  */
 export const ACOES_LIBERACAO_FASE3 = [
   'consumo_interno',
-  'comodato',
   'troca_fora_prazo',
   'troca_dinheiro',
   'vale_avulso',

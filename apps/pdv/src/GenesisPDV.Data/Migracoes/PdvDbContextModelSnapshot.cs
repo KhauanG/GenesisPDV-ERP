@@ -388,6 +388,61 @@ namespace GenesisPDV.Data.Migracoes
                         });
                 });
 
+            modelBuilder.Entity("GenesisPDV.Data.Entidades.CascoEmprestadoVendaLocal", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("id");
+
+                    b.Property<string>("ItemVendaId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("item_venda_id");
+
+                    b.Property<string>("ProdutoVasilhameId")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("produto_vasilhame_id");
+
+                    b.Property<int>("Quantidade")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("quantidade");
+
+                    b.Property<int?>("SaldoLiberadoAte")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("saldo_liberado_ate");
+
+                    b.Property<long>("ValorReferencia")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("valor_referencia");
+
+                    b.Property<string>("VendaId")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("venda_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_cascos_emprestados_venda");
+
+                    b.HasIndex("ItemVendaId")
+                        .IsUnique()
+                        .HasDatabaseName("uq_cascos_emprestados_venda_item_venda_id")
+                        .HasFilter("item_venda_id is not null");
+
+                    b.HasIndex("VendaId")
+                        .HasDatabaseName("ix_cascos_emprestados_venda_venda_id");
+
+                    b.ToTable("cascos_emprestados_venda", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_cascos_emprestados_venda_id_uuid", "length(id) = 36");
+
+                            t.HasCheckConstraint("ck_cascos_emprestados_venda_quantidade", "quantidade between 1 and 9999");
+
+                            t.HasCheckConstraint("ck_cascos_emprestados_venda_saldo_liberado", "saldo_liberado_ate is null or saldo_liberado_ate >= 0");
+
+                            t.HasCheckConstraint("ck_cascos_emprestados_venda_valor", "valor_referencia >= 0");
+                        });
+                });
+
             modelBuilder.Entity("GenesisPDV.Data.Entidades.CategoriaRegistro", b =>
                 {
                     b.Property<string>("Id")
@@ -9080,6 +9135,16 @@ namespace GenesisPDV.Data.Migracoes
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_cascos_descontados_venda_venda_id");
+                });
+
+            modelBuilder.Entity("GenesisPDV.Data.Entidades.CascoEmprestadoVendaLocal", b =>
+                {
+                    b.HasOne("GenesisPDV.Data.Entidades.VendaRegistro", null)
+                        .WithMany()
+                        .HasForeignKey("VendaId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_cascos_emprestados_venda_venda_id");
                 });
 
             modelBuilder.Entity("GenesisPDV.Data.Entidades.CobrancaPixRegistro", b =>

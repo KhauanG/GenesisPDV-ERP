@@ -191,7 +191,7 @@ public class ContratosEventosTests
         Assert.Equal(1, v1.VersaoSchema);
         Assert.Equal(4, semBaixa.Count);
         Assert.All(semBaixa, l => Assert.Null(l!.AsObject()["componentes_estoque"]));
-        Assert.Throws<ArgumentOutOfRangeException>(() => FabricaEventos.VendaFinalizada(venda, Guid.CreateVersion7(), 3));
+        Assert.Throws<ArgumentOutOfRangeException>(() => FabricaEventos.VendaFinalizada(venda, Guid.CreateVersion7(), 4));
     }
 
     [Fact]
@@ -337,6 +337,42 @@ public class ContratosEventosTests
         Assert.Null(payload["pessoas_locais"]!["telefone"]);
         Assert.Equal("1990-03-05", payload["nascimento"]!.GetValue<string>());
         Assert.Equal("cliente", payload["categoria"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void Comodato_sobe_so_na_v3_com_a_pessoa_e_a_baixa_no_vasilhame_v2()
+    {
+        // F3-B40 (PDV 10.12 [PDV-2]; D200, D201): os 2 vazios da fixture dos cascos com 1 emprestado ao cliente. A v3 leva os
+        // emprestados e a pessoa; a v1 e a v2 com empréstimo não se montam (a nuvem as recusaria); o cancelamento forma B
+        // (sempre v1) leva os vazios sem os emprestados.
+        var cliente = Guid.Parse("01a187b9-0000-7000-8000-0000000000c1");
+        var garrafa = Guid.Parse("01a1875d-11aa-7b2c-9d3e-4f5a6b7c8d04");
+        var emprestado = new CascoEmprestado(Guid.CreateVersion7(), Guid.Parse("01a187b1-2e3f-7041-9b52-6c7d8e9f0a13"), garrafa, 1, 2.50m);
+        var venda = VendaComCascos(cliente, [emprestado]);
+
+        var v3 = FabricaEventos.VendaFinalizada(venda, venda.EventoFinalizacaoId!.Value, FabricaEventos.VersaoVendaFinalizadaComodato);
+        Assert.Equal(3, v3.VersaoSchema);
+        var linha = Assert.Single(JsonNode.Parse(v3.Payload)!["vasilhames"]!.AsArray())!;
+        Assert.Equal((1, cliente.ToString()), (linha["emprestados"]!.GetValue<int>(), linha["pessoa_id"]!.GetValue<string>()));
+        Assert.Throws<InvalidOperationException>(() => FabricaEventos.VendaFinalizada(venda, venda.EventoFinalizacaoId!.Value, 2));
+        Assert.Throws<InvalidOperationException>(() => FabricaEventos.VendaFinalizada(venda, venda.EventoFinalizacaoId!.Value));
+
+        // Sem empréstimo, a v3 tem o payload da v2 (mesmo contrato, D200).
+        var semEmprestimo = VendaComCascos();
+        Assert.Equal(
+            FabricaEventos.VendaFinalizada(semEmprestimo, semEmprestimo.EventoFinalizacaoId!.Value, FabricaEventos.VersaoVendaFinalizadaComplementos).Payload,
+            FabricaEventos.VendaFinalizada(semEmprestimo, semEmprestimo.EventoFinalizacaoId!.Value, FabricaEventos.VersaoVendaFinalizadaComodato).Payload);
+
+        // A baixa do comodato: v2 com a pessoa; sem a pessoa, não se monta; a entrada comum continua na v1.
+        var baixa = CaixaDaFixture.DevolucaoAvulsa();
+        (baixa.Destino, baixa.PessoaId) = ("baixa_comodato", cliente);
+        var evento = FabricaEventosCaixa.VasilhameMovimentado(baixa, Guid.CreateVersion7());
+        Assert.Equal(FabricaEventosCaixa.VersaoVasilhameComodato, evento.VersaoSchema);
+        var movimento = JsonNode.Parse(evento.Payload)!["movimentos_vasilhame"]!;
+        Assert.Equal(("baixa_comodato", cliente.ToString()), (movimento["destino"]!.GetValue<string>(), movimento["pessoa_id"]!.GetValue<string>()));
+        baixa.PessoaId = null;
+        Assert.Throws<InvalidOperationException>(() => FabricaEventosCaixa.VasilhameMovimentado(baixa, Guid.CreateVersion7()));
+        Assert.Equal(1, FabricaEventosCaixa.VasilhameMovimentado(CaixaDaFixture.DevolucaoAvulsa(), Guid.CreateVersion7()).VersaoSchema);
     }
 
     [Fact]
@@ -729,7 +765,7 @@ public class ContratosEventosTests
     /// A venda da fixture <c>venda.finalizada.cascos.payload.json</c> (C11c): 2 CERV BRAHMA 600ML retornáveis com os 2
     /// cascos trazidos, 6 latas e 3 GARRAFA 600ML descontadas a 2,50 (R$ 7,50); R$ 33,24 em dinheiro, com troco de 40,00.
     /// </summary>
-    private static Venda VendaComCascos()
+    private static Venda VendaComCascos(Guid? clienteId = null, IReadOnlyList<CascoEmprestado>? emprestados = null)
     {
         var garrafa = new ProdutoVenda(Guid.Parse("01a1875d-11aa-7b2c-9d3e-4f5a6b7c8d04"), 601, null, "GARRAFA 600ML", "UN", 2.50m)
         {
@@ -758,9 +794,9 @@ public class ContratosEventosTests
             SessaoCaixaId: Sessao, Modo: "balcao", Status: StatusVenda.Finalizada, StatusFiscal: StatusFiscal.NaoAplicavel, OperadorId: Maria,
             TipoPreco: "varejo", DescontoTotal: 7.50m, DescontoTotalPct: null, AcrescimoTotal: 0m, IniciadaEm: Inicio, FinalizadaEm: finalizadaEm,
             DiaOperacional: new DateOnly(2026, 10, 29), DescontoTotalOrigem: Venda.OrigemDescontoCliente,
-            EventoFinalizacaoId: Guid.Parse("01a187b4-5162-7374-8e85-9f0a1b2c3d46"));
+            EventoFinalizacaoId: Guid.Parse("01a187b4-5162-7374-8e85-9f0a1b2c3d46"), ClienteId: clienteId);
         var cascos = new[] { new CascoDescontado(garrafa.Id, garrafa.Descricao, 3, 2.50m, Inicio.AddSeconds(40)) };
-        var venda = Venda.Restaurar(estado, itens, pagamentos, cascosDescontados: cascos);
+        var venda = Venda.Restaurar(estado, itens, pagamentos, cascosDescontados: cascos, cascosEmprestados: emprestados);
         venda.RegistrarProdutos([new ProdutoRegistrado(brahma600, false)], null, Inicio);
         return venda;
     }

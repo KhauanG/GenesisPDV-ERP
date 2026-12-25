@@ -203,6 +203,22 @@ public static class ChavesConfiguracao
     /// <summary>Dígitos do valor ou do peso na etiqueta (PDV 10.6; 5 ou 6, padrão 6).</summary>
     public const string BalancaTamanhoValor = "geral.balanca_tamanho_valor";
 
+    /// <summary>
+    /// "Comodato de vasilhame" (PDV 10.12 [PDV-2]; D84 = F3-Q13 (B); D210; padrão desligada, trava dura no 0.15.0): ligada,
+    /// o caixa empresta cascos ao cliente identificado (Fase 3, F3-B40), com o termo em 2 vias e a baixa no F11 › V. Só
+    /// com o recurso da onda R4 anunciado (o <c>venda.finalizada</c> v3); o dono liga depois do ok do contador (D210).
+    /// </summary>
+    public const string VasilhameComodato = "pdv.vasilhame_comodato";
+
+    /// <summary>
+    /// Cascos em comodato por cliente que o operador com <c>pdv.vasilhame.comodato</c> empresta sozinho (D84; padrão 6): o
+    /// saldo do cliente depois do empréstimo, somando todos os cascos; acima, o supervisor libera (liberação
+    /// <c>comodato</c>). 0 = todo empréstimo pede o supervisor.
+    /// </summary>
+    public const string VasilhameComodatoMaxPorCliente = "pdv.vasilhame_comodato_max_por_cliente";
+
+    public const int VasilhameComodatoMaxPorClientePadrao = 6;
+
     /// <summary>Padrões booleanos do catálogo das chaves de caixa.</summary>
     public static readonly IReadOnlyDictionary<string, bool> PadroesBool = new Dictionary<string, bool>(StringComparer.Ordinal)
     {
@@ -230,6 +246,7 @@ public static class ChavesConfiguracao
         [ForcaEscolhaVendedor] = false,
         [SolicitaVendedorFinalizacao] = false,
         [AtendenteAoInvesVendedor] = false,
+        [VasilhameComodato] = false,
     };
 
     public const decimal ToleranciaPadrao = 0m;

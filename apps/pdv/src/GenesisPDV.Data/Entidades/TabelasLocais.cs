@@ -449,6 +449,28 @@ public class CascoDescontadoVendaLocal
 }
 
 /// <summary>
+/// <c>cascos_emprestados_venda</c> (só local, não sobe como tabela; MD 4.4.16; PDV 10.12 [PDV-2]; Fase 3, F3-B40; README ›
+/// decisão 129): os cascos emprestados em comodato num item cheio da venda (<c>CascoEmprestado</c> do Core), um por item
+/// cheio, gravados no mesmo commit da operação. Na nuvem viram os <c>emprestados</c> do bloco <c>vasilhames</c> (com a
+/// pessoa) e o <c>movimentos_comodato</c>; aqui existem para a venda recuperada depois de uma queda ou da suspensão não
+/// mandar os emprestados como devolvidos ("trazidos = devidos − cobrados"), para o termo de empréstimo e para o saldo
+/// estimado do cliente. <c>ItemVendaId</c> é o item cheio (nulo na venda reidratada: o payload não liga o casco ao item;
+/// sem chave estrangeira, como o <c>vasilhame_item_origem_id</c>); <c>ValorReferencia</c>, o preço do casco por unidade
+/// (o do termo); <c>SaldoLiberadoAte</c>, o saldo do cliente até o qual o supervisor liberou (a liberação <c>comodato</c>).
+/// Espelha a lista do Core (o empréstimo desfeito sai) e não é apagada no encerramento.
+/// </summary>
+public class CascoEmprestadoVendaLocal
+{
+    public Guid Id { get; set; }
+    public Guid VendaId { get; set; }
+    public Guid? ItemVendaId { get; set; }
+    public Guid ProdutoVasilhameId { get; set; }
+    public int Quantidade { get; set; }
+    [Escala(Escalas.Preco)] public decimal ValorReferencia { get; set; }
+    public int? SaldoLiberadoAte { get; set; }
+}
+
+/// <summary>
 /// <c>itens_venda_gelados</c> (só local, não sobe; PDV 11.4; Fase 3, F3-B18; README › decisão 105): a marca "gelado" do
 /// item (o <c>Alt+G</c>), com o acréscimo por unidade que foi somado ao <c>preco_unitario</c> e ao <c>preco_tabela</c>. A nuvem
 /// não guarda a marca (nenhuma coluna nova nas tabelas de movimento, Padrões da Fase 3): ela existe para a venda recuperada

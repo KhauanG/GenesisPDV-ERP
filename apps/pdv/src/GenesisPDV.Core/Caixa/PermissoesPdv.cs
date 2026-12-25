@@ -162,6 +162,12 @@ public static class PermissoesPdv
     /// </summary>
     public const string ParametrosLocais = "pdv.config.parametros_locais";
 
+    /// <summary>
+    /// Emprestar cascos em comodato ao cliente identificado (PDV 10.12 [PDV-2]; D84; Fase 3, F3-B40): até
+    /// <c>pdv.vasilhame_comodato_max_por_cliente</c> sozinho; acima, ou sem ela, o supervisor com ela libera.
+    /// </summary>
+    public const string VasilhameComodato = "pdv.vasilhame.comodato";
+
     /// <summary>As que não admitem liberação por supervisor (<c>semLiberacao</c> no catálogo).</summary>
     public static readonly IReadOnlySet<string> SemLiberacao =
         new HashSet<string>(StringComparer.Ordinal) { Supervisor, VerCalculadoFechamento, ConfigFiscal };

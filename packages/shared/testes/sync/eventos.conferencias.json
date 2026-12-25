@@ -27,7 +27,8 @@
     "tipo_preco",
     "lote_vencido",
     "peso_manual",
-    "limite_valor"
+    "limite_valor",
+    "comodato"
   ],
   "movimentos_caixa_cancelaveis": ["reforco", "sangria"],
   "payload_sha256": {

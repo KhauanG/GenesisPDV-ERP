@@ -1727,6 +1727,17 @@ corpo do PR-17.
   bloco, porque o recurso nasce desligado e nada fiscal é emitido; o roteiro da R4 (F3-B53) diz que o dono só liga
   `pdv.vasilhame_comodato` depois do "ok" dele, com todos os caixas na 0.15.0 e a mínima marcada.
 - **Depende de:** F3-B39, F3-B38.
+- **[Feito (F3-B40)]** README do PDV › decisão 129; migração EF `20261225171413_CascosEmprestados` (só local, com a coluna
+  `saldo_liberado_ate`: o saldo até o qual o supervisor liberou, para a conferência da conclusão não pedir de novo). Na
+  demonstração, sem handshake, a venda com empréstimo grava a v3. A venda que nunca teve empréstimo não consulta a tabela. A
+  baixa sugere o saldo do casco e manda o excedente como `entrada` sem a pessoa. No shared, a liberação `comodato` passou às
+  que o PDV gera (`ACOES_LIBERACAO_VENDA` e a conferência). A baixa do `F11` › `V` também com o caixa livre (a devolução
+  avulsa: o diálogo busca o cliente, sem exigir a venda). Testes de tela também da conferência no F10 e na conclusão, do
+  termo do cliente local pelo serviço, do cliente criado offline com 6 emprestados, mesclado e pedindo o supervisor antes e
+  depois do pull, e da orientação de recolher no cancelamento. Fica para o F3-B53 o e2e-sync com empréstimo e baixa contra
+  a API: a API já aplica a v3 e o vasilhame v2 sem o anúncio (`anunciada: false` só os tira do `versoes_schema`), mas com o
+  handshake de verdade o caixa só grava a v3 anunciada; o ensaio `ReleaseR4E2ETests` do F3-B53 cobre o contrato ponta a
+  ponta, com o anúncio, a 0.15.0 e a trava da chave.
 
 ### PR-25 – Vales e trocas: nuvem
 

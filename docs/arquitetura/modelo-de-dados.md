@@ -4825,9 +4825,13 @@ status, na transação da suspensão. Migração EF `VendasSuspensas`, sem volta
 
 Entram com os blocos delas (o número da subseção se confere na hora), só locais, fora do `Esquema.g.cs` e sem volta de cursor:
 
-- **`cascos_emprestados_venda`** (F3-B40): os cascos emprestados da venda em andamento, para ela sobreviver à queda e à
-  suspensão: `id TEXT PK`, `venda_id TEXT` (→ `vendas`, cascata), `item_venda_id TEXT` (o item cheio; nulo na venda
-  reidratada), `produto_vasilhame_id TEXT`, `quantidade` (inteira, > 0), `valor_referencia`.
+- **`cascos_emprestados_venda`** (F3-B40, **feito**: migração EF `CascosEmprestados`; README do PDV › decisão 129): os
+  cascos emprestados em comodato da venda, para ela sobreviver à queda e à suspensão e para o termo e o cancelamento
+  saberem o que o cliente levou: `id TEXT PK`, `venda_id TEXT` (→ `vendas`, cascata), `item_venda_id TEXT` (o item cheio,
+  único quando preenchido; nulo na venda reidratada, que o payload não liga ao item), `produto_vasilhame_id TEXT`,
+  `quantidade INTEGER` (1 a 9.999), `valor_referencia` (preço escalado, ≥ 0: o preço do casco no empréstimo) e
+  `saldo_liberado_ate INTEGER` (o saldo do cliente até o qual o supervisor liberou; nulo sem liberação). Espelha a lista
+  da venda a cada gravação; a encerrada mantém as linhas.
 - **`vales_tentativas`** (F3-B46): erros seguidos dos 4 dígitos de conferência (D96, D227); zera no acerto: `vale_id TEXT PK`,
   `erros INTEGER`, `bloqueado_ate TEXT`, `atualizado_em TEXT`.
 - **`vendas_orcamento_locais`** (F3-B63): a venda da tela encerrada como orçamento (PDV 24.2): `venda_id TEXT PK`
@@ -4866,7 +4870,11 @@ comodato_estimado(cliente, casco) = max(0, saldos_vasilhame_pessoas.quantidade
 O vale emitido no caixa entra em `vales` com `saldo` 0 local: a emissão conta só pelo `movimentos_vale` (o payload leva o
 `saldo` do documento). O fluxo do vale é o `pessoas`. O comodato agrupa pelo **id definitivo** do cliente:
 `pessoas_locais.pessoa_id_final`, senão `pessoas_aliases`, senão o próprio id. O cancelamento de venda já trocada devolve ao
-estimado só o vendido menos o devolvido.
+estimado só o vendido menos o devolvido. No comodato (F3-B40; `ConsultasVendaLocal.ComodatoEstimadoAsync`): os
+emprestados vêm do bloco `vasilhames` dos `venda.finalizada` v3 (a única versão que empresta, D200) com a pessoa do grupo, e
+as baixas dos `vasilhame.movimentado` v2 com o destino `baixa_comodato`; o fluxo do "refletido" é o `pessoas` (o de
+`saldos_vasilhame_pessoas`). A venda suspensa não entra (o empréstimo dela só existe na conclusão) e o caixa mostra e
+confere o resultado por casco e somado (o limite por cliente conta todos os cascos).
 
 Um `crediario.recebimento_cancelado` ainda não refletido devolve o valor ao saldo em aberto (o recebimento cancelado
 sai da subtração acima).

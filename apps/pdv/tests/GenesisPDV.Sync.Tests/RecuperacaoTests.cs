@@ -180,6 +180,37 @@ public class RecuperacaoTests
     }
 
     [Fact]
+    public async Task Venda_v3_reidratada_recria_os_cascos_emprestados_sem_o_item_e_sem_duplicar()
+    {
+        // F3-B40: o payload não diz de que item cheio veio o empréstimo; a linha volta sem o item, com o valor de referência
+        // do casco no espelho (0 sem ele), para o cancelamento e o termo saberem o que o cliente levou.
+        using var amb = await AtivadoAsync();
+        var venda = Payload("venda.finalizada.cascos.payload.json");
+        var cliente = Guid.Parse("01a187b9-0000-7000-8000-0000000000c1");
+        var linha = venda["vasilhames"]!.AsArray()[0]!.AsObject();
+        linha["emprestados"] = 2;
+        linha["pessoa_id"] = cliente.ToString("D");
+        var vendaId = Guid.Parse(venda["vendas"]!["id"]!.GetValue<string>());
+        NaNuvem(amb, 1, "caixa.aberto", "sessao_caixa", Sessao, Payload("caixa.aberto.payload.json"));
+        NaNuvem(amb, 2, "venda.finalizada", "venda", vendaId, venda, versao: 3);
+        using var ciclo = amb.CriarCiclo();
+
+        var h = await ciclo.HandshakeAsync(Ct);
+
+        Assert.True(h.Desfecho == DesfechoHandshake.Liberado, string.Join("\n", amb.Log.Linhas.Where(l => l.StartsWith("Error", StringComparison.Ordinal))));
+        await using (var db = amb.Fabrica.CreateDbContext())
+        {
+            var gravada = await db.CascosEmprestadosVenda.AsNoTracking().SingleAsync(Ct);
+            Assert.Equal((vendaId, (Guid?)null, Guid.Parse(linha["produto_vasilhame_id"]!.GetValue<string>()), 2),
+                (gravada.VendaId, gravada.ItemVendaId, gravada.ProdutoVasilhameId, gravada.Quantidade));
+        }
+
+        var de_novo = await Reidratacao(amb).ExecutarAsync(0, Ct);
+        Assert.Equal((0, 2), (de_novo.Recriados, de_novo.JaExistiam));
+        Assert.Equal(1L, amb.Escalar("select count(*) from cascos_emprestados_venda"));
+    }
+
+    [Fact]
     public async Task Cadastro_rapido_reidratado_volta_incorporado_e_a_venda_do_cliente_acha_o_nome()
     {
         // F3-B38: o banco perdeu a linha de pessoas_locais; o pessoa.criada_no_caixa da nuvem a recria (pela fixture) e a

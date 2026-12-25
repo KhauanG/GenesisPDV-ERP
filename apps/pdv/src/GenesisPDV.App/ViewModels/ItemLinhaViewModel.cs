@@ -153,7 +153,8 @@ public sealed class ItemLinhaViewModel
 
             if (_cascos is { } c)
             {
-                partes.Add($"Cascos: {c.Devidos:0} devidos · {c.Trazidos:0} trazidos · {c.Cobrados:0} cobrados");
+                partes.Add($"Cascos: {c.Devidos:0} devidos · {c.Trazidos:0} trazidos · {c.Cobrados:0} cobrados"
+                          + (c.Emprestados > 0m ? $" · {c.Emprestados:0} emprestados" : string.Empty));
             }
 
             return partes.Count == 0 ? null : "└ " + string.Join("  ·  ", partes);

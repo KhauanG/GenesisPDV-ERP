@@ -559,6 +559,161 @@ public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
         return linhas.ToDictionary(l => l.Id, l => (l.Produto, l.QuantidadeBaixa));
     }
 
+    /// <summary>
+    /// Comodato estimado do cliente por casco (MD 4.5; PDV 10.12 [PDV-2]; F3-B40), sem a venda em andamento:
+    /// <c>max(0, saldos_vasilhame_pessoas.quantidade + Σ emprestados de vendas finalizadas e não canceladas, não refletidos −
+    /// Σ baixas de comodato não refletidas − Σ emprestados já na nuvem, de vendas canceladas com o cancelamento não
+    /// refletido)</c>. Agrupa pelo id definitivo do cliente (<c>pessoas_locais.pessoa_id_final</c>, senão
+    /// <c>pessoas_aliases</c>, senão o próprio id): o cliente criado neste caixa, já incorporado, soma o que emprestou com o
+    /// id local e o saldo da definitiva. Refletido = evento confirmado e (a linha do saldo com versão acima da
+    /// <c>versao_nuvem</c>, ou o cursor do fluxo <c>pessoas</c> ≥ <c>versao_nuvem_fim</c>); o rejeitado continua contando
+    /// (a venda aconteceu), o descartado não. As vendas suspensas não contam (o empréstimo só acontece na conclusão).
+    /// </summary>
+    public async Task<IReadOnlyDictionary<Guid, int>> ComodatoEstimadoAsync(Guid pessoaId, CancellationToken ct = default)
+    {
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        var definitivo = await IdDefinitivoAsync(db, pessoaId, ct);
+        var grupo = new HashSet<Guid> { pessoaId, definitivo };
+        grupo.UnionWith(await db.PessoasLocais.AsNoTracking().Where(l => l.PessoaIdFinal == definitivo).Select(l => l.Id).ToListAsync(ct));
+        grupo.UnionWith(await db.Set<PessoaAliasRegistro>().AsNoTracking()
+            .Where(a => a.PessoaId == definitivo && a.ExcluidoEm == null).Select(a => a.AliasId).ToListAsync(ct));
+
+        var resultado = new Dictionary<Guid, decimal>();
+        var versaoLinha = new Dictionary<Guid, long>();
+        foreach (var l in await db.Set<SaldoVasilhamePessoaRegistro>().AsNoTracking()
+                     .Where(s => s.PessoaId == definitivo && s.ExcluidoEm == null).ToListAsync(ct))
+        {
+            resultado[l.ProdutoVasilhameId] = resultado.GetValueOrDefault(l.ProdutoVasilhameId) + l.Quantidade;
+            versaoLinha[l.ProdutoVasilhameId] = Math.Max(versaoLinha.GetValueOrDefault(l.ProdutoVasilhameId), l.Versao);
+        }
+
+        var cursor = await db.EstadoSincronizacao.AsNoTracking().Where(e => e.Fluxo == "pessoas").Select(e => (long?)e.Cursor).FirstOrDefaultAsync(ct) ?? 0;
+        bool Refletido(string status, long? versaoNuvem, long? versaoNuvemFim, Guid casco) =>
+            status == StatusEventoSaida.Confirmado
+            && ((versaoNuvem is { } v && versaoLinha.GetValueOrDefault(casco) > v) || (versaoNuvemFim is { } fim && cursor >= fim));
+
+        // Pré-filtro de custo no SQL (como o saldo estimado do estoque; a eventos_saida não é purgada e, com a v3 anunciada,
+        // toda venda é v3): o evento confirmado com versao_nuvem_fim até o cursor do fluxo pessoas já está refletido (o
+        // Refletido abaixo dá true para ele), então não precisa ser lido. Ficam os não refletidos, e as finalizadas (mesmo
+        // refletidas) das vendas com o cancelamento ainda não refletido, que tiram do saldo o empréstimo já na nuvem. Só os
+        // payloads com algum emprestado (o JCS grava "emprestados":N sem espaço; o texto decimal "N.000"
+        // também passa) e só as baixas de comodato são lidos.
+        var cancelamentosPendentes = (await db.EventosSaida.AsNoTracking()
+                .Where(e => e.Tipo == "venda.cancelada"
+                            && (e.Status != StatusEventoSaida.Confirmado || e.VersaoNuvemFim == null || e.VersaoNuvemFim > cursor))
+                .Select(e => new { e.AgregadoId, e.Resultado })
+                .ToListAsync(ct))
+            .Where(c => !Descartado(c.Resultado))
+            .Select(c => c.AgregadoId)
+            .Distinct()
+            .ToList();
+
+        var finalizadas = await db.EventosSaida.AsNoTracking()
+            .Where(e => e.Tipo == "venda.finalizada" && e.VersaoSchema >= 3
+                        && (e.Status != StatusEventoSaida.Confirmado || e.VersaoNuvemFim == null || e.VersaoNuvemFim > cursor
+                            || cancelamentosPendentes.Contains(e.AgregadoId))
+                        && (EF.Functions.Glob(e.Payload, "*\"emprestados\":[1-9]*")
+                            || EF.Functions.Glob(e.Payload, "*\"emprestados\":\"[1-9]*")))
+            .Select(e => new { e.AgregadoId, e.Status, e.VersaoNuvem, e.VersaoNuvemFim, e.Payload, e.Resultado })
+            .ToListAsync(ct);
+
+        // Os cancelamentos não descartados dessas vendas: a venda cancelada não empresta; o empréstimo dela que já estava
+        // na nuvem sai do saldo até o cancelamento se refletir.
+        var agregados = finalizadas.Select(f => f.AgregadoId).Distinct().ToList();
+        var cancelamentos = agregados.Count == 0
+            ? []
+            : (await db.EventosSaida.AsNoTracking()
+                    .Where(e => e.Tipo == "venda.cancelada" && agregados.Contains(e.AgregadoId))
+                    .Select(e => new { e.AgregadoId, e.Status, e.VersaoNuvem, e.VersaoNuvemFim, e.Resultado })
+                    .ToListAsync(ct))
+                .Where(c => !Descartado(c.Resultado))
+                .GroupBy(c => c.AgregadoId)
+                .ToDictionary(g => g.Key, g => g.First());
+
+        foreach (var f in finalizadas.Where(f => !Descartado(f.Resultado)))
+        {
+            foreach (var (casco, quantidade) in EmprestadosDoPayload(f.Payload, grupo))
+            {
+                var refletida = Refletido(f.Status, f.VersaoNuvem, f.VersaoNuvemFim, casco);
+                if (!cancelamentos.TryGetValue(f.AgregadoId, out var c))
+                {
+                    if (!refletida)
+                    {
+                        resultado[casco] = resultado.GetValueOrDefault(casco) + quantidade;
+                    }
+                }
+                else if (refletida && !Refletido(c.Status, c.VersaoNuvem, c.VersaoNuvemFim, casco))
+                {
+                    resultado[casco] = resultado.GetValueOrDefault(casco) - quantidade;
+                }
+            }
+        }
+
+        var baixas = await db.EventosSaida.AsNoTracking()
+            .Where(e => e.Tipo == "vasilhame.movimentado" && e.VersaoSchema >= 2
+                        && (e.Status != StatusEventoSaida.Confirmado || e.VersaoNuvemFim == null || e.VersaoNuvemFim > cursor)
+                        && e.Payload.Contains("\"baixa_comodato\""))
+            .Select(e => new { e.Status, e.VersaoNuvem, e.VersaoNuvemFim, e.Payload, e.Resultado })
+            .ToListAsync(ct);
+        foreach (var b in baixas.Where(b => !Descartado(b.Resultado)))
+        {
+            using var doc = JsonDocument.Parse(b.Payload);
+            if (!doc.RootElement.TryGetProperty("movimentos_vasilhame", out var m) || m.ValueKind != JsonValueKind.Object
+                || !m.TryGetProperty("destino", out var destino) || destino.GetString() != "baixa_comodato"
+                || !m.TryGetProperty("pessoa_id", out var pessoa) || pessoa.ValueKind != JsonValueKind.String
+                || !grupo.Contains(Guid.Parse(pessoa.GetString()!)))
+            {
+                continue;
+            }
+
+            var casco = Guid.Parse(m.GetProperty("produto_vasilhame_id").GetString()!);
+            if (!Refletido(b.Status, b.VersaoNuvem, b.VersaoNuvemFim, casco))
+            {
+                resultado[casco] = resultado.GetValueOrDefault(casco) - Decimal(m.GetProperty("quantidade"));
+            }
+        }
+
+        return resultado
+            .Select(r => (Casco: r.Key, Saldo: (int)Math.Max(0m, Math.Floor(r.Value))))
+            .Where(r => r.Saldo > 0)
+            .ToDictionary(r => r.Casco, r => r.Saldo);
+    }
+
+    /// <summary>
+    /// O id definitivo da pessoa (MD 4.5): a <c>pessoa_id_final</c> do cadastro rápido deste caixa já incorporado, senão o
+    /// destino do alias (a pessoa fundida na nuvem), senão o próprio id.
+    /// </summary>
+    private static async Task<Guid> IdDefinitivoAsync(PdvDbContext db, Guid pessoaId, CancellationToken ct)
+    {
+        var final = await db.PessoasLocais.AsNoTracking().Where(l => l.Id == pessoaId).Select(l => l.PessoaIdFinal).FirstOrDefaultAsync(ct);
+        var id = final ?? pessoaId;
+        var alias = await db.Set<PessoaAliasRegistro>().AsNoTracking()
+            .Where(a => a.AliasId == id && a.ExcluidoEm == null).Select(a => (Guid?)a.PessoaId).FirstOrDefaultAsync(ct);
+        return alias ?? id;
+    }
+
+    /// <summary>Os <c>emprestados</c> do bloco <c>vasilhames</c> de um <c>venda.finalizada</c> v3 para as pessoas do grupo.</summary>
+    private static IEnumerable<(Guid Casco, decimal Quantidade)> EmprestadosDoPayload(string payload, HashSet<Guid> grupo)
+    {
+        using var doc = JsonDocument.Parse(payload);
+        if (!doc.RootElement.TryGetProperty("vasilhames", out var lista) || lista.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        var linhas = new List<(Guid, decimal)>();
+        foreach (var x in lista.EnumerateArray())
+        {
+            if (x.TryGetProperty("emprestados", out var e) && Decimal(e) > 0m
+                && x.TryGetProperty("pessoa_id", out var p) && p.ValueKind == JsonValueKind.String && grupo.Contains(Guid.Parse(p.GetString()!)))
+            {
+                linhas.Add((Guid.Parse(x.GetProperty("produto_vasilhame_id").GetString()!), Decimal(e)));
+            }
+        }
+
+        return linhas;
+    }
+
     private static decimal Decimal(JsonElement e) =>
         e.ValueKind == JsonValueKind.String ? decimal.Parse(e.GetString()!, CultureInfo.InvariantCulture) : e.GetDecimal();
 
