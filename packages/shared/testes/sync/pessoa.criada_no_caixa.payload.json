@@ -1,0 +1,25 @@
+{
+  "pessoas_locais": {
+    "id": "01a1876f-9033-7e02-b8db-0672f42d47cc",
+    "tipo": "PF",
+    "nome": "JOAO DA SILVA",
+    "cpf_cnpj": "52998224725",
+    "ddd": "11",
+    "telefone": "987654321",
+    "email": "joao@example.com",
+    "endereco": {
+      "cep": "01001000",
+      "logradouro": "PRACA DA SE",
+      "numero": "100",
+      "complemento": null,
+      "bairro": "SE",
+      "municipio_ibge": 3550308,
+      "uf": "SP",
+      "referencia": "Ao lado da banca"
+    },
+    "criado_em": "2026-10-29T16:40:12.000Z",
+    "criado_por_id": "01a18754-76cb-7b74-b2e7-06298fadc1a6"
+  },
+  "nascimento": null,
+  "categoria": "cliente"
+}

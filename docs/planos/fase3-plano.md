@@ -1601,6 +1601,13 @@ corpo do PR-17.
   limite padrão 0 e acima de 0 (a relevância `crediario`); repetição; venda retida pela pessoa e liberada depois com o cliente
   definitivo; o alias desce no `pessoas`; **o tipo não aparece em `versoes_schema`**.
 - **Pronto:** a venda de um cliente criado no caixa aparece no ERP ligada à pessoa definitiva.
+- [**Feito (F3-B37)** (README da API › decisão 264; README do ERP › decisão 117; SYNC 9.18; D83, D205, D206): como descrito.
+  A higienização (`higienizarPessoaCaixa`) fica num ponto só e lista os campos mexidos no resultado e na auditoria; o
+  município de outra UF ou fora dos 7 dígitos do IBGE tira o endereço inteiro; o autor só entra se existir em
+  `usuarios`. A `relevanciaCompra` da venda passou a receber a data (o `criado_em` do caixa, com o teto do relógio); o
+  `textoBusca` do ERP foi para `pessoas/busca.ts`, para o caixa gravar o mesmo `busca`. "Ganha os aliases" virou o bloco
+  "Cadastros do caixa juntados a este cliente" na aba Vendas e Financeiro (a loja, o caixa e a data, sem o id local). O
+  `servidor.ts` do e2e semeia um cliente com um alias.]
 - **Depende de:** F3-B4, F3-B37A.
 
 #### F3-B38 – Cadastro rápido no caixa (F5 › Ins) e `pessoas_locais` (PDV 14.3)

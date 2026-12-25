@@ -1823,7 +1823,9 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
   }
 
   const relevancia =
-    prep.clienteId && prep.clienteVivo ? await relevanciaCompra(ctx, prep.clienteId, v) : null;
+    prep.clienteId && prep.clienteVivo
+      ? await relevanciaCompra(ctx, prep.clienteId, v.finalizada_em ?? null)
+      : null;
   await registrarAuditoriaPdv(ctx, {
     entidade: 'vendas',
     registroId: v.id,
@@ -1857,22 +1859,23 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
 }
 
 /**
- * Relevância `compra` do cliente na loja da venda (MD 3.5.4; D19): linha nova toca a pessoa e as filhas para descerem
- * aos PDVs da loja; a que já existe só avança `ultima_ocorrencia_em` uma vez por dia (T15). Devolve o que fez.
+ * Relevância `compra` do cliente na loja do terminal (MD 3.5.4; D19): linha nova toca a pessoa e as filhas para
+ * descerem aos PDVs da loja; a que já existe só avança `ultima_ocorrencia_em` uma vez por dia (T15). Devolve o que fez.
+ * A venda passa a `finalizada_em`; o cadastro rápido do caixa (F3-B37, `handlers/pessoas.ts`), o `criado_em` dele.
  *
- * A data vem do relógio do caixa (`finalizada_em`) e marca o prazo de retenção da LGPD, então nunca fica no futuro:
- * `least` com o `now()` (o caixa com a BIOS em 2028, SYNC 12.3, não segura o cliente no espelho até 2029). A linha
+ * A data vem do relógio do caixa e marca o prazo de retenção da LGPD, então nunca fica no futuro: `least` com o `now()`
+ * (o caixa com a BIOS em 2028, SYNC 12.3, não segura o cliente no espelho até 2029; sem data, vale o `now()`). A linha
  * que já está no futuro, gravada antes deste teto, volta para a data da venda nova, mesmo que mais velha. O teto vale
  * só para o prazo: as datas do movimento seguem a do caixa (SYNC 12.4).
  */
-async function relevanciaCompra(
-  { tx, terminal }: ContextoHandler,
+export async function relevanciaCompra(
+  { tx, terminal }: Pick<ContextoHandler, 'tx' | 'terminal'>,
   pessoaId: string,
-  v: PayloadVendaFinalizada['vendas'],
+  quando: string | null,
 ): Promise<'criada' | 'atualizada' | null> {
   const { rows } = await tx.execute<{ nova: boolean }>(sql`
     insert into pessoas_relevancia_loja (pessoa_id, loja_id, motivo, ultima_ocorrencia_em)
-    values (${pessoaId}, ${terminal.lojaId}, 'compra', least(${v.finalizada_em}::timestamptz, now()))
+    values (${pessoaId}, ${terminal.lojaId}, 'compra', least(${quando}::timestamptz, now()))
     on conflict (pessoa_id, loja_id, motivo) where excluido_em is null
     do update set ultima_ocorrencia_em = excluded.ultima_ocorrencia_em
      where pessoas_relevancia_loja.ultima_ocorrencia_em

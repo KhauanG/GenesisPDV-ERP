@@ -2995,6 +2995,16 @@ vazios, grava `pessoas_aliases (alias_id = id local, motivo 'mesclada_cpf')`. O 
 pessoa **excluída** → pessoa nova, sem alias; a auditoria registra que existia uma excluída, sem dados dela (D205). A leitura
 e a gravação do documento ficam sob a trava de versão (8.3).
 
+Na nuvem (F3-B37, README da API › decisão 264): o documento é normalizado como o do fornecedor rápido e, depois da trava
+de versão, a trava `genesis:pessoa_documento:<doc>` e a leitura com `for update` decidem o caminho; o `INSERT` vai num
+SAVEPOINT, e o 23505 do documento (um escritor concorrente) volta a ele e funde. O `motivo` é `criada` (cadastro novo, com
+ou sem documento) ou `mesclada_cpf`. **Dado inválido é higienizado, nunca recusado** (a venda que cita o cliente ficaria
+retida atrás do evento): CPF/CNPJ com dígito errado → cadastro sem documento; telefone, e-mail, nascimento e endereço
+inválidos ou incompletos (inclusive o município de outra UF ou fora dos 7 dígitos do IBGE) ficam de fora; nome vazio →
+"CLIENTE CADASTRADO NO CAIXA"; a categoria é sempre `cliente`. Os campos mexidos vão em `resultado.higienizados` (só os nomes). A pessoa final ganha a
+relevância `compra` da loja do terminal; o alias desce a todos os caixas no fluxo `pessoas`. Repetição do mesmo id local →
+o mesmo resultado com `ja_existia`. O tipo fica fora de `versoes_schema` até o F3-B53.
+
 ### 9.19 `orcamento.criado_no_caixa` e `orcamento.convertido`
 
 ```json

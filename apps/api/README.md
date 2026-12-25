@@ -9315,6 +9315,62 @@ pela recomendação, aval do dono de 24/12/2026).
      desta árvore, e a conferência na ordem da lista com a versão de cada tag; a API derrubada no fim), é escolhido
      pela saída `e2e` do `--mudancas` (e pulado sem ela) e, com uma tag apagada do clone, sai `FALHOU` sem subir a
      API nem rodar o PDV, com o `git fetch` na tela. A matriz de verdade, com as duas tags, verde na sessão.
+264. **O cadastro rápido do caixa chega à nuvem, com a junção pelo CPF** (Fase 3, F3-B37; SYNC 9.18; MD 3.5.2, 4.4.9;
+     PDV 14.3; D83, D205, D206, com o aval do dono de 24/12/2026; `sync/handlers/pessoas.ts`, `pessoas/busca.ts`;
+     decisões 134 e 254). O `pessoa.criada_no_caixa` v1 tem contrato (`payloadPessoaCriadaNoCaixaSchema`, fixture com
+     CPF de teste) e handler, **fora de `versoes_schema`** (`anunciada: false`) até o F3-B53: o PDV instalado (0.13.0,
+     0.14.0, 0.14.1) nunca o grava, e o caixa 0.15.0 só abre o cadastro com o recurso anunciado. Sem migração.
+     - **Três caminhos pelo documento normalizado** (`normalizarCnpj`, o mesmo do fornecedor rápido). Documento novo ou
+       sem documento: cria `pessoas` com o `id` local, `origem = 'pdv'`, o `origem_terminal_id`, o código da sequência,
+       o `busca` do ERP (`textoBusca`, agora em `pessoas/busca.ts`), o limite de `pdv.limite_padrao_cliente_pdv` da loja
+       do terminal (D206; o valor ilegível vale R$ 0,00) e a categoria Cliente, com o telefone, o e-mail e o endereço.
+       Documento de uma pessoa viva: junta (D83): o cadastro da nuvem fica, só o vazio é preenchido (o nascimento nulo;
+       o telefone, o e-mail e o endereço principal quando não há nenhum; a categoria Cliente quando falta), **nunca** o
+       nome, o tipo, o limite ou a situação, e `pessoas_aliases (alias_id = id local, terminal_id, 'mesclada_cpf')`
+       grava o elo: a venda com o id local cai na pessoa definitiva pelo `resolverAliases` que já existia. Documento só
+       de uma excluída: pessoa nova **sem alias** (D205): o alias levaria o histórico da excluída, talvez apagado a
+       pedido dela, ao cadastro novo; a auditoria anota `documento_de_pessoa_excluida: true` e uma frase, sem o id nem
+       dado dela.
+     - **Concorrência.** A trava `genesis:pessoa_documento:<doc>` (`pg_advisory_xact_lock(hashtextextended(...))`, a do
+       fornecedor rápido) e a leitura da pessoa do documento com `for update` ficam no `aplicar`, depois da 7300001,
+       nunca no `preparar` (antes dela: inverteria a ordem do ERP, deadlock, ou leria um cadastro velho). O `POST
+       /pessoas` e a edição não pegam a trava do documento: a 7300001 já os põe em fila com o caixa. O `INSERT` vai num
+       SAVEPOINT (`savepoint pessoa_do_caixa`): o 23505 do `uq_pessoas_cpf_cnpj` (um escritor que escapou das duas
+       travas) volta só a ele, relê e junta; nunca `erro`.
+     - **Higienizar, nunca recusar** (`higienizarPessoaCaixa`, pura): a venda que cita o cliente ficaria retida para
+       sempre atrás do evento em `erro`. O CPF/CNPJ com dígito errado vira cadastro sem documento; o tipo segue o
+       documento válido (sem ele, o que veio, ou PF); o nome é aparado e cortado em 150 (vazio: "CLIENTE CADASTRADO NO
+       CAIXA"); o telefone separa o DDD do número quando vem junto e cai fora se não passa nos CHECKs; o e-mail vai em
+       minúsculas ou cai fora; o endereço só entra completo (CEP de 8 dígitos, logradouro, número, bairro, UF e
+       município, cortados no tamanho das colunas) e com o município daquela UF, de 7 dígitos (o contrato aceita
+       qualquer inteiro, e um código acima de `integer` estouraria a conferência com 22003, o evento em `erro`); o
+       nascimento só entre 1900 e hoje (o hoje em UTC, a mesma borda do cadastro do ERP); a categoria é sempre
+       Cliente. O autor (`criado_por_id` do payload, senão o `usuario_id` do envelope) só entra se existir em
+       `usuarios`. Os campos mexidos vão no resultado e na auditoria (`higienizados`), nunca o valor.
+     - **Relevância.** A pessoa final ganha a `compra` da loja do terminal (`relevanciaCompra`, exportada da venda com a
+       data como parâmetro: o `criado_em` do caixa, com o teto `least(..., now())`) e o `recalcularRelevancia` (com o
+       limite padrão acima de zero, a `crediario`); assim desce aos caixas da loja. O alias desce a todos pelo fluxo
+       `pessoas`.
+     - **Repetição** (SYNC 8.4): o mesmo id local já aplicado devolve o resultado (`ja_existia`): o alias → a junção; a
+       pessoa do mesmo terminal com `origem = 'pdv'` → o cadastro; de outra origem ou terminal → `AGREGADO_DIVERGENTE`.
+     - **Resultado** `{pessoa_id_final, mesclada, codigo, motivo: 'criada' | 'mesclada_cpf'}` (mais `relevancia_compra`
+       e `higienizados` quando houver). A auditoria é `criar` (o cadastro, sem senha) ou `editar` (o alias e os campos
+       preenchidos), com a localização "PDV › Cadastro rápido de cliente".
+     - **Fila de decisão:** o resumo é "Cadastro de cliente", com o nome só para quem gerencia terminais
+       (`incluirPessoais`); o CPF/CNPJ nunca. **ERP:** o detalhe da pessoa traz `cadastrosCaixa` (a loja, o caixa e a
+       data de cada alias, sem o id local; README do ERP › decisão 117).
+     - **Fora:** a consulta online de pessoas (D208; se voltar, depois do F3-B45, em `/sync/consultas/pessoas`).
+     Testes: `handlers/pessoas.spec.ts` (a higienização campo a campo); `contratos-eventos.spec.ts` (o tipo no catálogo
+     e fora de `versoes_schema`); `fila-decisao.spec.ts` (o resumo); `test/integracao/pessoa-caixa-eventos.test.ts` (o
+     CPF novo com as filhas, a relevância, a auditoria e a repetição; sem CPF, CPF com dígito errado, endereço
+     incompleto, município de outra UF e fora dos 7 dígitos (acima de `integer`); o autor que não existe em `usuarios`
+     (o do envelope, senão nulo); o id local de uma pessoa do ERP ou de outro caixa (`AGREGADO_DIVERGENTE`); o limite
+     padrão ilegível (R$ 0,00), 0 e R$ 150,00 com a `crediario`; a junção com o alias, o limite intocado, o detalhe do
+     ERP e a repetição; dois caixas com o mesmo CPF ao mesmo tempo; o caixa contra o `POST /pessoas` e contra o
+     fornecedor rápido ao mesmo tempo; o 23505 forçado pela `gravarPessoaCaixa` sem a leitura; o CPF da excluída com o
+     Produtos x Clientes igual; a venda retida pela pessoa e liberada pelo reprocessamento com o cliente definitivo; a
+     venda ligada à pessoa criada; o alias no pull do fluxo `pessoas`). O e2e do PDV (`servidor.ts`, `semearFase3`)
+     semeia um cliente com um alias, para as tags do portão o receberem.
 
 ## O que ainda não foi feito (Fase 0)
 

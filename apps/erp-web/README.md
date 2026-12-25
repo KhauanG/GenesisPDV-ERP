@@ -2138,6 +2138,13 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
       categoria ou todos), só com `promocoes.ver`.
     Testes: `Promocoes.test.tsx` (listagem e aviso, o corpo por tipo, os erros no campo, a ida e volta do registro, os
     dois motivos de somente leitura, o bloco do produto com e sem a permissão).
+117. **Os cadastros do caixa juntados aparecem na pessoa** (Fase 3, F3-B37; MD 3.5.2; README da API › decisão 264; D83;
+    `src/paginas/pessoas/Pessoas.tsx`). Na aba "Vendas e Financeiro", ao lado do selo "Cadastrada no caixa", o bloco
+    "Cadastros do caixa juntados a este cliente" lista cada cadastro rápido que a nuvem juntou a esta pessoa pelo
+    CPF/CNPJ (`cadastrosCaixa` do detalhe): a data, a loja e o caixa do terminal ("Caixa não identificado" sem ele) e
+    "juntado à mão" no alias manual. Só leitura e sem o id local; some quando não há nenhum. É o que explica, para quem
+    olha o cadastro, por que as vendas feitas no caixa com aquele cadastro caem neste cliente.
+    Testes: `Pessoas.test.tsx` (o selo e os dois cadastros, o automático e o manual sem caixa).
 
 ## O que ainda não foi feito (Fase 0)
 

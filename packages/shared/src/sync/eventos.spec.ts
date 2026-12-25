@@ -19,6 +19,7 @@ import {
   payloadCaixaMovimentoCanceladoSchema,
   payloadCaixaReforcoSchema,
   payloadCaixaSangriaSchema,
+  payloadPessoaCriadaNoCaixaSchema,
   payloadVasilhameMovimentadoSchema,
   payloadVendaCanceladaEmAndamentoSchema,
   payloadVendaCanceladaFinalizadaSchema,
@@ -93,6 +94,11 @@ const FIXTURES: Record<string, { tipo: TipoEventoContratado; schema: z.ZodType; 
     schema: payloadVasilhameMovimentadoSchema,
   },
   'alerta.cadastro.payload.json': { tipo: 'alerta.cadastro', schema: payloadAlertaCadastroSchema },
+  // F3-B37: o cadastro rápido de cliente (SYNC 9.18), com o CPF de teste; a fábrica do PDV chega no F3-B38.
+  'pessoa.criada_no_caixa.payload.json': {
+    tipo: 'pessoa.criada_no_caixa',
+    schema: payloadPessoaCriadaNoCaixaSchema,
+  },
 };
 const DE_EVENTO = Object.entries(FIXTURES);
 

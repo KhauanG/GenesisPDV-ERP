@@ -1042,6 +1042,50 @@ export const payloadAlertaCadastroSchema = z.object({
 export type PayloadAlertaCadastro = z.infer<typeof payloadAlertaCadastroSchema>;
 
 // ---------------------------------------------------------------------------------------------------------------
+// Pessoa criada no caixa
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Texto do cadastro rápido: a nuvem higieniza (apara, corta no tamanho da coluna, descarta o inválido), nunca recusa. */
+const textoCaixa = z.string().nullable().optional();
+
+/**
+ * `pessoa.criada_no_caixa` v1 (SYNC 9.18; MD 4.4.9; F3-B37): o cadastro rápido do caixa (F5 › Ins, PDV 14.3), agregado
+ * `pessoa` com o id local (o futuro `pessoas_aliases.alias_id` se a nuvem juntar pelo CPF/CNPJ). A chave é a tabela
+ * local `pessoas_locais`, não uma tabela da nuvem: os campos são texto livre que a nuvem **higieniza** (o CPF com dígito
+ * errado vira cadastro sem documento, o telefone e o e-mail inválidos e o endereço incompleto ficam de fora) em vez de
+ * recusar, porque a venda que cita o cliente ficaria retida para sempre atrás do evento em `erro`. Só a forma (o id,
+ * os tipos) é do contrato. `nascimento` e `categoria` ficam fora de `pessoas_locais`, como na SYNC 9.18.
+ */
+export const payloadPessoaCriadaNoCaixaSchema = z.object({
+  pessoas_locais: z.object({
+    id: uuid,
+    tipo: textoCaixa,
+    nome: textoCaixa,
+    cpf_cnpj: textoCaixa,
+    ddd: textoCaixa,
+    telefone: textoCaixa,
+    email: textoCaixa,
+    endereco: anulavel(
+      z.object({
+        cep: textoCaixa,
+        logradouro: textoCaixa,
+        numero: textoCaixa,
+        complemento: textoCaixa,
+        bairro: textoCaixa,
+        municipio_ibge: anulavel(z.number().int()),
+        uf: textoCaixa,
+        referencia: textoCaixa,
+      }),
+    ),
+    criado_em: anulavel(instante),
+    criado_por_id: anulavel(uuid),
+  }),
+  nascimento: textoCaixa,
+  categoria: textoCaixa,
+});
+export type PayloadPessoaCriadaNoCaixa = z.infer<typeof payloadPessoaCriadaNoCaixaSchema>;
+
+// ---------------------------------------------------------------------------------------------------------------
 // Catálogo
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -1055,9 +1099,10 @@ export interface ContratoEvento {
 }
 
 /**
- * Tipos de evento de caixa, venda, vasilhame e alerta com contrato fixado (Fase 1C). Contrato aqui não é handler: a
- * nuvem só anuncia o tipo em `versoes_schema` (`/sync/estado`) quando o handler existe (`HANDLERS` da API), e o PDV
- * só grava o tipo anunciado (T13).
+ * Tipos de evento de caixa, venda, vasilhame e alerta com contrato fixado (Fase 1C), e o cadastro rápido de cliente
+ * (F3-B37). Contrato aqui não é handler: a nuvem só anuncia o tipo em `versoes_schema` (`/sync/estado`) quando o
+ * handler existe (`HANDLERS` da API) e não está marcado `anunciada: false` (o `pessoa.criada_no_caixa` fica fora até
+ * o F3-B53), e o PDV só grava o tipo anunciado (T13).
  */
 export const CONTRATOS_EVENTOS = {
   'caixa.aberto': {
@@ -1104,6 +1149,11 @@ export const CONTRATOS_EVENTOS = {
     agregadoTipo: 'produto',
     versoes: { 1: payloadAlertaCadastroSchema },
     agregadoId: (p: PayloadAlertaCadastro) => p.produto_id,
+  },
+  'pessoa.criada_no_caixa': {
+    agregadoTipo: 'pessoa',
+    versoes: { 1: payloadPessoaCriadaNoCaixaSchema },
+    agregadoId: (p: PayloadPessoaCriadaNoCaixa) => p.pessoas_locais.id,
   },
 } as const satisfies Record<string, ContratoEvento>;
 export type TipoEventoContratado = keyof typeof CONTRATOS_EVENTOS;
