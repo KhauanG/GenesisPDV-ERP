@@ -85,7 +85,9 @@ public sealed class Venda
 
     /// <summary>
     /// Teto (%) do desconto no total em R$ dado pelo operador: o limite dele ou o % já aceito (liberado), o que for maior.
-    /// Um recálculo de preço (atacado, mix) que faça o mesmo R$ passar desse % reduz o desconto (decisão 27).
+    /// Um recálculo de preço (atacado, mix) que faça o mesmo R$ passar desse % reduz o desconto (decisão 27). Vale também
+    /// para o desconto em %: a promoção encolhe a base dele e não conta no limite, então o mesmo % pode passar do teto
+    /// quando a base volta a crescer (decisão 119).
     /// </summary>
     private decimal? _tetoDescontoTotalPct;
 
@@ -364,7 +366,7 @@ public sealed class Venda
     /// desses produtos ficam com o preço fixo (não são recalculadas), para o cliente nunca pagar o preço novo por elas.
     /// </param>
     /// <param name="usaPrecoVolume"><c>pdv.usa_preco_volume</c> da loja (a venda gravada não guarda a chave).</param>
-    /// <param name="limiteOperadorPct">Limite de desconto do operador: teto dos descontos em R$ já aceitos (decisão 27).</param>
+    /// <param name="limiteOperadorPct">Limite de desconto do operador: teto dos descontos já aceitos (decisões 27 e 119).</param>
     public void RegistrarProdutos(
         IEnumerable<ProdutoRegistrado> snapshots,
         IEnumerable<ProdutoVenda>? semSnapshot,
@@ -430,9 +432,11 @@ public sealed class Venda
             item.TetoDescontoPct ??= Math.Max(limite, MedidaItem(item).Percentual);
         }
 
-        if (DescontoTotalPct is null && DescontoTotalDoOperador > 0m)
+        if (DescontoTotalDoOperador > 0m)
         {
-            _tetoDescontoTotalPct ??= Math.Max(limite, MedidaVenda().Percentual);
+            _tetoDescontoTotalPct ??= DescontoTotalPct is null
+                ? Math.Max(limite, MedidaVenda().Percentual)
+                : TetoDoPercentual(MedidaDoPercentual(ItensAtivos.ToList()), limite);
         }
     }
 
@@ -1117,7 +1121,8 @@ public sealed class Venda
         item.ValorBruto = novoBruto;
         LimitarCascosAoDevido(item);
         AbaterDescontadosPelosDevidos(item, devidosAntes);
-        Recalcular(ajustarDescontoTotalAoTeto: aumentou, promocoes: aumentou ? ModoPromocoes.Agora : ModoPromocoes.UltimaInclusao);
+        Recalcular(ajustarDescontoTotalAoTeto: aumentou, promocoes: aumentou ? ModoPromocoes.Agora : ModoPromocoes.UltimaInclusao,
+            limiteConferidoDepois: !aumentou);
         ExigirTotalNaoReduzidoComPagamento(totalAntes, "alterar a quantidade");
         ExigirLimiteMantido(antes, item, limiteOperadorPct, "diminuir a quantidade");
         if (pesoDigitado is not null)
@@ -1214,7 +1219,7 @@ public sealed class Venda
                 MarcarCancelado(linha, operadorId, agora, motivo, autorizadoPorId);
             }
 
-            Recalcular();
+            Recalcular(limiteConferidoDepois: true);
             ExigirLimiteMantido(antesKit, null, limiteOperadorPct, "cancelar o combo");
             return null;
         }
@@ -1291,7 +1296,7 @@ public sealed class Venda
             _itens.Add(restante);
         }
 
-        Recalcular();
+        Recalcular(limiteConferidoDepois: true);
         ExigirLimiteMantido(antes, restante, limiteOperadorPct, "cancelar o item");
         return restante;
     }
@@ -1992,7 +1997,7 @@ public sealed class Venda
             item.DescontoItem = valor;
             item.DescontoItemPct = desconto.Tipo == TipoDesconto.Percentual ? desconto.Valor : null;
             item.TetoDescontoPct = Math.Max(limiteOperadorPct, medidaItem.Percentual);
-            AceitarNoTetoDoTotal(medidaVenda);
+            AceitarNoTetoDoTotal(medidaVenda, limiteOperadorPct, resultado.PorLiberacao);
             if (resultado.PorLiberacao)
             {
                 item.AutorizadoPorId = liberacao!.SupervisorId;
@@ -2008,14 +2013,23 @@ public sealed class Venda
         return resultado;
     }
 
-    /// <summary>Um desconto de item aceito (no limite ou liberado) também passa a valer no teto do desconto no total em R$.</summary>
-    private void AceitarNoTetoDoTotal(MedidaDesconto medidaVenda)
+    /// <summary>Um desconto de item aceito (no limite ou liberado) também passa a valer no teto do desconto no total.</summary>
+    private void AceitarNoTetoDoTotal(MedidaDesconto medidaVenda, decimal limiteOperadorPct, bool porLiberacao)
     {
         if (_tetoDescontoTotalPct is { } teto)
         {
-            _tetoDescontoTotalPct = Math.Max(teto, medidaVenda.Percentual);
+            _tetoDescontoTotalPct = Math.Max(teto, DescontoTotalPct is null ? medidaVenda.Percentual
+                : porLiberacao ? medidaVenda.PercentualComFolga
+                : limiteOperadorPct);
         }
     }
+
+    /// <summary>
+    /// Teto do desconto no total em %: o limite do operador quando a medida cabe nele, senão o % liberado. A folga do
+    /// arredondamento não vira teto de quem está no limite (13% de R$ 0,15 cabe em 10%, mas não em uma venda grande).
+    /// </summary>
+    private static decimal TetoDoPercentual(MedidaDesconto medida, decimal limiteOperadorPct) =>
+        medida.CabeEm(limiteOperadorPct) ? limiteOperadorPct : Math.Max(limiteOperadorPct, medida.PercentualComFolga);
 
     public void RemoverDescontoItem(int sequencia) => Atomico(() =>
     {
@@ -2116,7 +2130,7 @@ public sealed class Venda
             item.QuantidadeReferenciaPreco = null;
             item.LimiarPreco = null;
             item.NomeGrupoPreco = null;
-            AceitarNoTetoDoTotal(medidaVenda);
+            AceitarNoTetoDoTotal(medidaVenda, limiteOperadorPct, resultado.PorLiberacao);
             if (resultado.PorLiberacao)
             {
                 item.AutorizadoPorId = liberacao!.SupervisorId;
@@ -2452,7 +2466,7 @@ public sealed class Venda
         Atomico(() =>
         {
             var partes = Rateio.Distribuir(bases, valor, TipoRateio.Desconto);
-            AceitarNoTetoDoTotal(medidaVenda);
+            AceitarNoTetoDoTotal(medidaVenda, limiteOperadorPct, resultado.PorLiberacao);
             foreach (var linha in linhas)
             {
                 linha.DescontoItem = partes[linha.Sequencia];
@@ -2515,7 +2529,9 @@ public sealed class Venda
         {
             _descontoTotalOperador = valor;
             DescontoTotalPct = desconto.Tipo == TipoDesconto.Percentual ? desconto.Valor : null;
-            _tetoDescontoTotalPct = Math.Max(limiteOperadorPct, medida.Percentual);
+            _tetoDescontoTotalPct = desconto.Tipo == TipoDesconto.Percentual
+                ? TetoDoPercentual(medida, limiteOperadorPct)
+                : Math.Max(limiteOperadorPct, medida.Percentual);
             Recalcular();
             if (resultado.PorLiberacao)
             {
@@ -3582,12 +3598,17 @@ public sealed class Venda
     /// Inclusão ou aumento de quantidade (decisão 27): o desconto no total em R$ é reduzido ao teto aceito se o preço das
     /// linhas cair (atacado, mix). Ao diminuir/cancelar, o % que sobe é recusado (decisão 11), não ajustado.
     /// </param>
+    /// <param name="limiteConferidoDepois">
+    /// Diminuir ou cancelar: quem chama recusa a operação que passa do limite (<see cref="ExigirLimiteMantido"/>), então o
+    /// desconto no total em % não é ajustado aqui. Nos demais recálculos ele nunca passa do teto (decisão 119).
+    /// </param>
     /// <param name="promocoes">O instante das promoções (<see cref="ModoPromocoes"/>).</param>
     /// <param name="forma">A forma que paga a venda inteira e o instante dela; só no <see cref="ModoPromocoes.UltimaInclusao"/>.</param>
     private void Recalcular(
         bool ajustarDescontoTotalAoTeto = false,
         ModoPromocoes promocoes = ModoPromocoes.UltimaInclusao,
-        FormaDaVendaInteira? forma = null)
+        FormaDaVendaInteira? forma = null,
+        bool limiteConferidoDepois = false)
     {
         if (promocoes == ModoPromocoes.Agora)
         {
@@ -3639,6 +3660,10 @@ public sealed class Venda
             if (DescontoTotalPct is { } pct)
             {
                 _descontoTotalOperador = Arredondamento.ValorDoPercentual(bases.Sum(b => b.Base), pct);
+                if (!limiteConferidoDepois)
+                {
+                    AjustarPercentualAoTeto(ativos, pct);
+                }
             }
             else if (ajustarDescontoTotalAoTeto && _descontoTotalOperador > 0m && _tetoDescontoTotalPct is { } teto)
             {
@@ -3696,6 +3721,35 @@ public sealed class Venda
     }
 
     /// <summary>
+    /// O desconto no total em % é aceito sobre a base que a promoção deixou, mas medido sobre a tabela: quando a base cresce
+    /// (item sem promoção, promoção vencida, preço digitado, a promoção da forma que sai), o mesmo % pode passar do teto
+    /// aceito. Aí o desconto fica no que cabe e vira valor em R$: o % não descreve mais o desconto, e a venda relida do
+    /// banco não o refaz.
+    /// </summary>
+    private void AjustarPercentualAoTeto(List<ItemVenda> ativos, decimal pct)
+    {
+        var medida = MedidaDoPercentual(ativos);
+        if (_descontoTotalOperador <= 0m || _tetoDescontoTotalPct is not { } teto || medida.CabeEm(teto))
+        {
+            return;
+        }
+
+        var outros = medida.Desconto - _descontoTotalOperador;
+        _descontoTotalOperador = Math.Max(0m, Arredondamento.Truncar2((medida.Base * teto / 100m) - outros));
+        DescontoTotalPct = null;
+        _avisos.Add(_descontoTotalOperador > 0m
+            ? $"Desconto no total de {NumeroBr.Percentual(pct)}% ajustado para R$ {NumeroBr.Dinheiro(_descontoTotalOperador)}: os itens mudaram e o desconto passaria do seu limite."
+            : $"Desconto no total de {NumeroBr.Percentual(pct)}% removido: os itens mudaram e o desconto passaria do seu limite.");
+    }
+
+    /// <summary>
+    /// A medida da venda para o teto do desconto no total em %. O preço digitado acima da tabela conta pelo digitado: subir
+    /// o preço não é desconto (10.5) e não pode, sozinho, tirar o % aceito.
+    /// </summary>
+    private MedidaDesconto MedidaDoPercentual(List<ItemVenda> ativos) =>
+        MedidaVenda() with { Base = ativos.Sum(i => Math.Max(i.ValorTabela, i.ValorBruto)) };
+
+    /// <summary>
     /// Os cascos descontados saíram da venda (C11c): o cliente fica com os vazios, que só voltam como desconto (F11 › V)
     /// ou como entrada sem desconto.
     /// </summary>
@@ -3710,6 +3764,9 @@ public sealed class Venda
     private readonly record struct MedidaDesconto(decimal Desconto, decimal Base, int Arredondamentos)
     {
         public decimal Percentual => Base <= 0m ? 0m : Desconto / Base * 100m;
+
+        /// <summary>O maior % que pode ter dado este desconto antes do arredondamento.</summary>
+        public decimal PercentualComFolga => Base <= 0m ? 0m : (Desconto + (Arredondamento.Centavo / 2m * Arredondamentos)) / Base * 100m;
 
         public bool CabeEm(decimal limitePct) =>
             Desconto <= 0m || Desconto <= (Base * limitePct / 100m) + (Arredondamento.Centavo / 2m * Arredondamentos);

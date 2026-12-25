@@ -205,6 +205,159 @@ public class PromocaoVendaTests
         ConferirSomas(venda);
     }
 
+    // D63 do PR-23: a promoção encolhe a base do desconto em % e não conta na medida; o % aceito ali não pode crescer
+    // sozinho além do limite quando a base volta.
+
+    private static Promocao VodkaA4(DateTimeOffset? fim = null) =>
+        new(Guid.CreateVersion7(), "VODKA A 4", new RegraPromocao.PrecoFixo(4m)) { Produtos = new HashSet<Guid> { Vodka.Id }, Fim = fim };
+
+    /// <summary>Vodka de R$ 40,00 por R$ 4,00 e 90% no total: R$ 3,60, 9% da tabela, dentro do limite de 10%.</summary>
+    private static Venda Com90PorCento(Promocao promocao)
+    {
+        var venda = Nova(promocao);
+        venda.AdicionarItem(Lido(Vodka), 1m, "1", Agora);
+        Assert.True(venda.AplicarDescontoTotal(Desconto.EmPercentual(90m), Limite).Aplicado);
+        Assert.Equal(3.60m, venda.DescontoTotal);
+        return venda;
+    }
+
+    private static void ConferirAjustado(Venda venda, decimal desconto)
+    {
+        Assert.Equal(desconto, venda.DescontoTotal);
+        Assert.Null(venda.DescontoTotalPct);
+        Assert.True(venda.DescontoTotal <= venda.ItensAtivos.Sum(i => i.ValorTabela) * Limite / 100m);
+        Assert.Empty(venda.Liberacoes);
+        Assert.Contains(venda.ConsumirAvisos(), a => a.StartsWith("Desconto no total de 90", StringComparison.Ordinal) && a.Contains("ajustado", StringComparison.Ordinal));
+        ConferirSomas(venda);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void O_percentual_no_total_nao_passa_do_limite_com_a_inclusao_sem_promocao(bool relida)
+    {
+        var promocao = VodkaA4();
+        var venda = Com90PorCento(promocao);
+        if (relida)
+        {
+            venda = Reler(venda, Limite);
+            venda.RetomarPromocoes(new PromocoesDaVenda([promocao], venda.UltimaInclusaoEm));
+            Assert.Equal(3.60m, venda.DescontoTotal);
+        }
+
+        venda.AdicionarItem(Lido(Lata), 100m, "1", Agora);
+
+        // 10% de (40,00 + 349,00), e não 90% de 353,00.
+        ConferirAjustado(venda, 38.90m);
+        Assert.Equal(314.10m, venda.Total);
+
+        // Ajustado, o valor fica em R$: a venda relida não volta aos 90%.
+        Assert.Equal(38.90m, Reler(venda, Limite).DescontoTotal);
+    }
+
+    [Fact]
+    public void O_percentual_no_total_nao_passa_do_limite_com_a_quantidade_maior()
+    {
+        var venda = Com90PorCento(VodkaA4());
+        var bala = venda.AdicionarItem(Lido(Produto("BALA", 0.10m)), 1m, "2", Agora);
+        Assert.Equal(90m, venda.DescontoTotalPct);
+
+        venda.AlterarQuantidade(bala.Sequencia, 100m, Limite);
+
+        ConferirAjustado(venda, 5.00m);
+    }
+
+    [Fact]
+    public void O_percentual_no_total_nao_passa_do_limite_com_a_promocao_vencida()
+    {
+        var promocao = VodkaA4(Agora.AddMinutes(1));
+        var venda = Com90PorCento(promocao);
+        var depois = Agora.AddMinutes(5);
+        venda.DefinirPromocoes(new PromocoesDaVenda([promocao], depois));
+
+        venda.AdicionarItem(Lido(Lata), 1m, "2", depois);
+
+        Assert.Equal(0m, venda.DescontoPromocoes);
+        ConferirAjustado(venda, 4.34m);
+    }
+
+    [Fact]
+    public void O_percentual_no_total_nao_passa_do_limite_com_o_preco_digitado()
+    {
+        var venda = Com90PorCento(VodkaA4());
+
+        // Subir o preço não pede liberação, mas tira a promoção da linha.
+        Assert.True(venda.AlterarPrecoItem(1, 40.01m, Limite).Aplicado);
+
+        Assert.Equal(0m, venda.DescontoPromocoes);
+        ConferirAjustado(venda, 4.00m);
+    }
+
+    [Fact]
+    public void O_percentual_no_total_segue_o_teto_quando_o_pagamento_da_forma_sai()
+    {
+        // O desconto dado antes da forma volta inteiro quando o pagamento dela é removido.
+        var venda = Nova(NoPix(50m));
+        venda.AdicionarItem(Lido(Vodka), 1m, "1", Agora);
+        Assert.True(venda.AplicarDescontoTotal(Desconto.EmPercentual(10m), Limite).Aplicado);
+        venda.IniciarPagamento();
+        venda.LancarPagamento(Pix, 18m, Agora, pix: PixConfirmado, oferta: venda.PreverPromocaoDaForma(Pix, Agora));
+        Assert.Equal(2m, venda.DescontoTotal);
+
+        venda.RemoverPagamento(1);
+
+        Assert.Equal(4m, venda.DescontoTotal);
+        Assert.Equal(10m, venda.DescontoTotalPct);
+        Assert.Empty(venda.ConsumirAvisos());
+    }
+
+    [Fact]
+    public void Diminuir_ou_cancelar_acima_do_limite_continua_recusado()
+    {
+        var venda = Nova(LevePague(Vodka.Id, 2, 1));
+        var item = venda.AdicionarItem(Lido(Vodka), 2m, "1", Agora);
+        Assert.True(venda.AplicarDescontoTotal(Desconto.EmPercentual(20m), Limite).Aplicado);
+
+        Assert.Throws<RegraNegocioException>(() => venda.CancelarItem(item.Sequencia, Operador, Agora, Limite, quantidade: 1m));
+    }
+
+    [Fact]
+    public void O_percentual_dentro_do_limite_ou_liberado_acompanha_a_venda_sem_ajuste()
+    {
+        // 10% e os 15% liberados de 3,49 arredondam para baixo do % (0,35 e 0,52): a venda que cresce mantém o %.
+        var venda = Nova();
+        venda.AdicionarItem(Lido(Lata), 1m, "1", Agora);
+        Assert.True(venda.AplicarDescontoTotal(Desconto.EmPercentual(10m), Limite).Aplicado);
+        venda.AdicionarItem(Lido(Lata), 100m, "1", Agora);
+        Assert.Equal(35.25m, venda.DescontoTotal);
+
+        var liberada = Nova();
+        liberada.AdicionarItem(Lido(Lata), 1m, "1", Agora);
+        var supervisor = new Liberacao(Guid.CreateVersion7(), 20m, "Cliente antigo", Agora);
+        Assert.True(liberada.AplicarDescontoTotal(Desconto.EmPercentual(15m), Limite, supervisor).Aplicado);
+        liberada.AdicionarItem(Lido(Lata), 100m, "1", Agora);
+
+        Assert.Equal(15m, liberada.DescontoTotalPct);
+        Assert.Equal(52.87m, liberada.DescontoTotal);
+        Assert.Empty(venda.ConsumirAvisos());
+        Assert.Empty(liberada.ConsumirAvisos());
+    }
+
+    [Fact]
+    public void A_folga_do_arredondamento_nao_vira_teto_da_venda_grande()
+    {
+        // 16% de R$ 0,15 vira R$ 0,02 e cabe na folga do meio centavo; na venda grande, vale o limite.
+        var bala = Produto("BALA", 0.15m);
+        var venda = Nova();
+        venda.AdicionarItem(Lido(bala), 1m, "1", Agora);
+        Assert.True(venda.AplicarDescontoTotal(Desconto.EmPercentual(16m), Limite).Aplicado);
+
+        venda.AdicionarItem(Lido(Vodka), 10m, "2", Agora);
+
+        Assert.Equal(40.01m, venda.DescontoTotal);
+        Assert.Null(venda.DescontoTotalPct);
+    }
+
     [Fact]
     public void O_preco_digitado_tira_a_promocao_da_linha()
     {
@@ -501,15 +654,15 @@ public class PromocaoVendaTests
         Assert.Equal(40m, relida.Total);
     }
 
-    private static Venda Reler(Venda v)
+    private static Venda Reler(Venda v, decimal? limite = null)
     {
         var estado = new EstadoVenda(v.Id, v.Numero, v.NumeroExibicao, v.LojaId, v.CaixaId, v.NumeroCaixa, v.TerminalId, null, v.Modo, v.Status,
-            v.StatusFiscal, v.OperadorId, v.TipoPreco, 0m, null, 0m, v.IniciadaEm);
+            v.StatusFiscal, v.OperadorId, v.TipoPreco, v.DescontoTotal, v.DescontoTotalPct, 0m, v.IniciadaEm);
         var itens = v.Itens.Select(i => new ItemVenda(
             i.Id, i.Sequencia, i.ProdutoId, i.CodigoLido, null, i.Descricao, i.Unidade, i.Fracionavel, i.Quantidade, i.PrecoTabela, i.PrecoUnitario,
             i.OrigemPreco, i.ValorBruto, i.DescontoItem, i.IncluidoEm, cancelado: i.Cancelado, descontoPromocao: i.DescontoPromocao, promocaoId: i.PromocaoId));
         var relida = Venda.Restaurar(estado, itens, v.Pagamentos);
-        relida.RegistrarProdutos(v.Snapshots.Select(s => s.Value), null, Agora);
+        relida.RegistrarProdutos(v.Snapshots.Select(s => s.Value), null, Agora, limiteOperadorPct: limite);
         return relida;
     }
 }

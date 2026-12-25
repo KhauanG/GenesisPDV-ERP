@@ -5736,6 +5736,13 @@ reimpresso continua o original, com o número do caixa.
      - **Fora do limite do operador:** a promoção é aplicada antes do desconto no item e do rateio do desconto no total; o
        limite (12.3) só conta o que o operador deu, e o máximo do item é `ValorBruto − DescontoPromocao`. O preço digitado
        (`Ctrl+F6`) tira a promoção do item.
+     - **Teto do desconto no total em %** (revisão de segurança D63 do PR-23): o % é aplicado sobre o que a promoção deixou,
+       mas medido sobre a tabela, então 90% de uma vodka de R$ 40,00 por R$ 4,00 são R$ 3,60 (9%) e cabem no limite de 10%.
+       Quando a base volta a crescer (inclusão, aumento da quantidade, promoção vencida, `Ctrl+F6`, tipo de preço, gelado,
+       pagamento da forma removido), o `Recalcular` segura o desconto no teto aceito (o limite do operador ou o % liberado,
+       com o meio centavo do arredondamento), avisa, e ele vira **valor em R$** (`desconto_total_pct` nulo): a venda relida
+       do banco não volta ao % de antes. Diminuir e cancelar continuam recusados acima do limite (decisão 11). Numa venda
+       relida, o teto do desconto liberado é o % que ele tem naquele momento: se cair na volta, o supervisor libera de novo.
      - **Forma de pagamento** (D80; `Venda.PreverPromocaoDaForma`, `DialogoOfertaFormaViewModel`): ao confirmar o valor da
        forma, o caixa oferece "Pagar tudo em PIX com 5%: total passa de R$ 20,00 para R$ 19,00". Enter lança o total novo (o
        QR e a maquininha já com ele; no crédito, à vista) e o desconto entra **no mesmo commit do pagamento**; `S` segue com o
