@@ -1058,7 +1058,8 @@ cliente só vai para `nome_original`.
 
 Trilha de tudo (ADR-09; evolução do "Histórico de produtos" do Nuvem3, cuja legenda G = Gravação, E = Exclusão
 corresponde a `acao = criar/editar` e `excluir`). **Particionada por mês** em `ocorrido_em`
-(`partition by range (ocorrido_em)`; partições criadas por tarefa mensal), PK `(id, ocorrido_em)`.
+(`partition by range (ocorrido_em)`; partições criadas por tarefa mensal), PK `(id, ocorrido_em)`. A linha vinda do PDV
+com a data fora das partições fica com a hora do recebimento e a do caixa em `depois.ocorrido_em_caixa` (D190).
 
 | Coluna | Tipo | Nulo | Padrão | Descrição |
 |---|---|---|---|---|
@@ -2710,7 +2711,7 @@ movimentação muda nos cadastros que descem (`saldos_estoque`, `saldos_lote`, `
   `RECEB_MANUAL` por item no estoque × tipo de destino, com `quantidade_estoque`, o custo final, o fator, a unidade de
   compra, o fornecedor em `pessoa_id` e o lote (o texto digitado é achado ou criado em `produtos_lotes` com
   `estoque_id` nulo); o motor atualiza o custo médio, `saldos_lote` e a última compra de `saldos_estoque` (3.7.3).
-  Também: `produtos.preco_custo` = o custo final do último item do produto, conforme
+  Também: `produtos.preco_custo` = o custo da compra do produto (ponderado pelas linhas dele no documento, D191), conforme
   `estoque.compra_atualiza_preco_custo` (D49; com `perguntar`, a resposta só vale de quem tem `produtos.ver_custo`);
   `produtos_fornecedores` (último custo e última compra pela data do
   documento, sem voltar para trás; unidade e fator só no vínculo sem código; sem vínculo, cria um); e o preço de venda

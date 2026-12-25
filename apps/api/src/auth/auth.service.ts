@@ -17,6 +17,7 @@ import { historicoLogins, lojas, sessoesUsuario, usuarios } from '../database/em
 import type { AssinadorJwt } from '../seguranca/jwt.js';
 import { gerarHashSenha, verificarSenha } from '../seguranca/senhas.js';
 import { gerarSegredo, sha256Hex } from '../seguranca/tokens.js';
+import { demitido, usuarioPodeEntrar } from './acesso.js';
 import { invalidarRedefinicoesPendentes } from './redefinicao-senha.js';
 import type { ContextoEmpresa } from '../tenancy/contexto.js';
 import type { EmpresaResolvida, ResolvedorEmpresas } from '../tenancy/resolvedor.js';
@@ -160,8 +161,7 @@ export class AuthService {
             return negar('senha_invalida', invalido, u);
           }
           if (!u.ativo || u.totem) return negar('usuario_inativo', invalido, u);
-          if (u.demissao && u.demissao <= new Date().toISOString().slice(0, 10))
-            return negar('demitido', invalido, u);
+          if (await demitido(tx, u)) return negar('demitido', invalido, u);
 
           // Só depois de credenciais válidas a empresa suspensa é informada (ERP 4.1).
           try {
@@ -269,7 +269,7 @@ export class AuthService {
           return new FalhaLogin(ErroApi.naoAutenticado());
         }
         const [u] = await tx.select().from(usuarios).where(eq(usuarios.id, s.usuarioId));
-        if (!u || !this.usuarioPodeEntrar(u)) {
+        if (!u || !(await usuarioPodeEntrar(tx, u))) {
           await tx
             .update(sessoesUsuario)
             .set({ encerradaEm: new Date(), motivoEncerramento: 'encerrada_admin' })
@@ -462,11 +462,6 @@ export class AuthService {
       lojas: sessao.lojas === null ? comEstoque : comEstoque.filter((l) => sessao.lojas!.includes(l.id)),
       todasLojas: sessao.lojas === null,
     };
-  }
-
-  usuarioPodeEntrar(u: LinhaUsuario): boolean {
-    if (!u.ativo || u.excluidoEm || u.totem) return false;
-    return !(u.demissao && u.demissao <= new Date().toISOString().slice(0, 10));
   }
 
   /**

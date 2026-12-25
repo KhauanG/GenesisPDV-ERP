@@ -355,6 +355,120 @@ describe('cadastro de usuários (ERP 11.1, 11.2)', () => {
     expect(aud).toEqual({ n: 1 });
   });
 
+  it('Master que deixaria de entrar por totem ou demissão conta como o último; loja excluída não trava o cadastro', async () => {
+    const lerUsuario = async (id: string, token = tokenAdmin) => {
+      const r = await amb.http().get(`/api/usuarios/${id}`).set(bearer(token));
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      const { id: _id, versao, ...corpo } = r.body;
+      return { versao, corpo };
+    };
+    const gravar = async (id: string, mudar: Record<string, unknown>, token = tokenAdmin) => {
+      const { versao, corpo } = await lerUsuario(id, token);
+      return amb
+        .http()
+        .put(`/api/usuarios/${id}`)
+        .set(bearer(token))
+        .send({ ...corpo, versao, ...mudar });
+    };
+    const [admin] = await consultar<{ id: string }>(
+      emp.nomeBanco,
+      "select id from usuarios where login = 'admin'",
+    );
+    const dia = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+    // Os dois campos que trancam o login entram no "próprio acesso".
+    for (const mudar of [{ demissao: dia(-2) }, { demissao: dia(30) }, { totem: true }])
+      expect((await gravar(admin!.id, mudar)).status, JSON.stringify(mudar)).toBe(403);
+    // O único outro Master é um totem (não entra): o admin não pode sair.
+    const outro = await criarUsuario(emp.nomeBanco, { login: 'master_totem', perfil: 'gerente' });
+    await consultar(emp.nomeBanco, 'update usuarios set master = true, totem = true where id = $1', [outro]);
+    expect((await gravar(admin!.id, { ativo: false })).status).toBe(422);
+    // O outro volta a entrar e abre a sessão; o admin já tem a demissão marcada: demitir o outro deixaria a empresa sem ninguém.
+    await consultar(emp.nomeBanco, 'update usuarios set totem = false where id = $1', [outro]);
+    await consultar(emp.nomeBanco, 'update usuarios set demissao = $2 where id = $1', [admin!.id, dia(30)]);
+    const marcada = await gravar(outro, { demissao: dia(60) });
+    expect(marcada.status, JSON.stringify(marcada.body)).toBe(422);
+    expect(marcada.body.mensagem).toContain('pelo menos um usuário Master');
+    // Na ordem inversa também: o admin, com a demissão marcada, não tira o outro de nenhum jeito.
+    for (const mudar of [
+      { ativo: false },
+      { totem: true },
+      { demissao: dia(-2) },
+      { master: false, perfilId: perfilAdministrador, lojas: [loja1] },
+    ])
+      expect((await gravar(outro, mudar)).status, JSON.stringify(mudar)).toBe(422);
+    expect((await amb.http().delete(`/api/usuarios/${outro}`).set(bearer(tokenAdmin))).status).toBe(422);
+    // O Master sozinho com a demissão marcada não a muda, mas a limpa: ninguém mais poderia.
+    await consultar(emp.nomeBanco, 'update usuarios set ativo = false where id = $1', [outro]);
+    expect((await gravar(admin!.id, { demissao: dia(60) })).status).toBe(403);
+    const limpa = await gravar(admin!.id, { demissao: null });
+    expect(limpa.status, JSON.stringify(limpa.body)).toBe(200);
+    expect(limpa.body.usuario.demissao).toBeNull();
+    await consultar(emp.nomeBanco, 'update usuarios set ativo = true where id = $1', [outro]);
+    // Sem demissão no admin, a do outro (hoje ou depois) é livre.
+    expect((await gravar(outro, { demissao: dia(60) })).status).toBe(200);
+    expect((await gravar(outro, { demissao: dia(-2) })).status).toBe(200);
+    expect((await amb.http().delete(`/api/usuarios/${outro}`).set(bearer(tokenAdmin))).status).toBe(204);
+
+    // Loja excluída (decisão 259): sai das lojas do usuário, que volta a gravar pelo formulário.
+    const antiga = await criarLoja(emp.nomeBanco, 77, 'Loja Antiga');
+    const daAntiga = await criarUsuario(emp.nomeBanco, {
+      login: 'da_antiga',
+      perfil: 'vendedor',
+      lojas: [loja1, antiga],
+    });
+    expect((await amb.http().delete(`/api/lojas/${antiga}`).set(bearer(tokenAdmin))).status).toBe(204);
+    const vinculos = await consultar(
+      emp.nomeBanco,
+      'select loja_id from usuarios_lojas where usuario_id = $1 and excluido_em is null',
+      [daAntiga],
+    );
+    expect(vinculos).toEqual([{ loja_id: loja1 }]);
+    // A loja excluída antes desta versão deixou a linha viva: a leitura a ignora.
+    await consultar(emp.nomeBanco, 'insert into usuarios_lojas (usuario_id, loja_id) values ($1, $2)', [
+      daAntiga,
+      antiga,
+    ]);
+    expect((await lerUsuario(daAntiga)).corpo.lojas).toEqual([loja1]);
+    const inativar = await gravar(daAntiga, { ativo: false });
+    expect(inativar.status, JSON.stringify(inativar.body)).toBe(200);
+  });
+
+  it('a demissão vale no dia da empresa, não no de UTC (decisão 258)', async () => {
+    const id = await criarUsuario(emp.nomeBanco, {
+      login: 'demitido_fuso',
+      perfil: 'gerente',
+      lojas: [loja1],
+    });
+    const [antes] = await consultar<{ fuso_horario: string }>(
+      emp.nomeBanco,
+      'select fuso_horario from empresa',
+    );
+    const dia = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+    // Um fuso em que o dia de agora não é o de UTC: o de trás até as 12:00 UTC, o da frente depois.
+    const atrasado = new Date().getUTCHours() < 11;
+    const entrar = () =>
+      amb
+        .http()
+        .post('/api/auth/login')
+        .send({ codigoEmpresa: emp.codigo, login: 'demitido_fuso', senha: SENHA_TESTE });
+    const token = await amb.entrar(emp.codigo, 'demitido_fuso', SENHA_TESTE);
+    const eu = () => amb.http().get('/api/auth/eu').set(bearer(token));
+    try {
+      await consultar(emp.nomeBanco, 'update empresa set fuso_horario = $1', [
+        atrasado ? 'Etc/GMT+12' : 'Pacific/Kiritimati',
+      ]);
+      const [hoje, amanha] = atrasado ? [dia(-1), dia(0)] : [dia(1), dia(2)];
+      await consultar(emp.nomeBanco, 'update usuarios set demissao = $2 where id = $1', [id, amanha]);
+      expect((await entrar()).status).toBe(200);
+      expect((await eu()).status).toBe(200);
+      await consultar(emp.nomeBanco, 'update usuarios set demissao = $2 where id = $1', [id, hoje]);
+      expect((await entrar()).status).toBe(401);
+      expect((await eu()).status).toBe(401);
+    } finally {
+      await consultar(emp.nomeBanco, 'update empresa set fuso_horario = $1', [antes!.fuso_horario]);
+    }
+  });
+
   it('quem não é Master não escala: nem perfil com mais permissões, nem lojas que não tem, nem Master', async () => {
     // Gerente não tem usuarios.*: concede usuarios.ver/criar/editar individualmente.
     const gid = await criarUsuario(emp.nomeBanco, { login: 'chefe', perfil: 'gerente', lojas: [loja1] });

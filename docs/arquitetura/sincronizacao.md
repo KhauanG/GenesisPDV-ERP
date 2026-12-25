@@ -3524,7 +3524,7 @@ inteira (CPF, nome, telefone…), e `resultado` continua na linha depois que o `
 | `23505` em `uq_vendas_numero` | `NUMERO_VENDA_DUPLICADO` |
 | `23505` em outra unicidade (chave primária ou chave de negócio da camada 2 de 8.4) | `AGREGADO_DIVERGENTE`. O mesmo conteúdo já gravado não chega aqui: o handler confere antes e responde `ja_existia` |
 | `23503` (chave estrangeira) | `REFERENCIA_INEXISTENTE`. O `cliente_id` passa por `pessoas_aliases` antes |
-| `23514` (CHECK, inclusive partição de `auditoria` inexistente para a data) | `PAYLOAD_INVALIDO` |
+| `23514` (CHECK) | `PAYLOAD_INVALIDO`. A data fora das partições mensais de `auditoria` não chega aqui: a linha de auditoria é gravada com a hora do recebimento e a do caixa em `depois.ocorrido_em_caixa` (12.4) |
 | Classe `22` (valor que não cabe na coluna: `22003` numérico acima da precisão, `22001` texto longo, `22P02`, `22008`…) | `PAYLOAD_INVALIDO`: a rejeição daquele evento, sem as duas tentativas que param o lote |
 | `40P01`, `40001` | `CONCORRENCIA_BANCO` (transitório) |
 | Classe `08`, `57P01`–`57P03`; sem SQLSTATE, a conexão perdida no driver (`ECONNRESET`, `ECONNREFUSED`, `ETIMEDOUT`, `EPIPE`, "Connection terminated") | `BANCO_INDISPONIVEL` (transitório) |
@@ -3670,6 +3670,10 @@ desvio  = mediana das últimas 5 amostras válidas → estado_conexao.desvio_rel
 | `ocorrido_em` menor que o do evento anterior do terminal | Aplica. Com `relogio_regrediu = true` é esperado (o PDV deixou de forçar a monotonicidade, 12.3): alerta `RELOGIO_SUSPEITO` informativo, uma vez por regressão. Sem a flag e com diferença > 1 s → alerta (bug do PDV). A ordem de aplicação é sempre a de `sequencia_terminal` |
 | `relogio_confiavel = false` | O campo vai no envelope, fora do `payload` (junto com `desvio_relogio_ms` e `relogio_regrediu`), e fica guardado em `eventos_recebidos.envelope` para auditoria (MD 3.15.2). No `venda.finalizada` o handler copia o valor para `vendas.relogio_confiavel` (MD 3.11.2; decisão técnica T5 da Fase 1C), e é dessa coluna que o ERP lê o ícone "hora não confirmada" na listagem e no detalhe da venda (nunca do envelope) |
 | `desvio_relogio_ms` do heartbeat | `terminais.desvio_relogio_ms`; > 2 min aviso, > 5 min crítico (ERP 12.4): alerta `RELOGIO_DESVIO` no terminal (abaixo) e a coluna "Relógio" da listagem (21.2) |
+
+A linha de `auditoria` do evento usa a hora do caixa. Quando o mês dela não tem partição (relógio anos atrasado ou
+adiantado), a linha fica com a hora em que a nuvem aplicou e leva a do caixa em `depois.ocorrido_em_caixa`; o evento é
+aplicado do mesmo jeito, e a venda, o caixa e o estoque ficam com a hora do caixa (D190).
 
 O atraso de entrega `recebido_em − ocorrido_em` é métrica de observabilidade (21.4), não regra.
 

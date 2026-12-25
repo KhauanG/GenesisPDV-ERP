@@ -145,7 +145,7 @@ function colunasDaChave(detail: string | undefined): string[] | null {
  *   (chave primária ou chave de negócio) → `AGREGADO_DIVERGENTE`. O mesmo conteúdo já gravado nunca chega aqui: o
  *   handler confere antes e responde sem efeito (`ja_existia`);
  * - 23503 (FK) → `REFERENCIA_INEXISTENTE`;
- * - 23514 (CHECK, inclusive partição inexistente) → `PAYLOAD_INVALIDO`;
+ * - 23514 (CHECK) → `PAYLOAD_INVALIDO`;
  * - classe 22 (dado fora do que a coluna aceita: 22003 valor numérico acima da precisão, 22001 texto longo demais,
  *   22P02 texto que não é do tipo, 22008 data fora da faixa…) → `PAYLOAD_INVALIDO`: o valor do evento não cabe;
  * - `ErroLimiteEstoque` do motor de estoque (o saldo ou o custo passaria do limite, README da API › decisão 210) →

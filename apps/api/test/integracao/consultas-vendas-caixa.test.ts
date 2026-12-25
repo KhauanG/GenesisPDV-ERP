@@ -474,6 +474,29 @@ describe('turno aplicado pelas fixtures do C4', () => {
       expect(await ids({ codigo: 'l01-c01-000003' })).toEqual([v3.vendas.id]);
       expect(await ids({ codigo: '3', lojaId: loja })).toEqual([v3.vendas.id]);
       expect(await ids({ formaPagamentoId: credito })).toEqual([v2.vendas.id]);
+      // O pagamento removido no caixa sobe `cancelado` e não põe a venda na forma dele (decisão 260).
+      const comPix = { formaPagamentoId: pix, dataInicial: DIA, dataFinal: DIA };
+      const totaisPix = (await getOk('/api/vendas', comPix)).totais;
+      await consultar(
+        emp.nomeBanco,
+        `insert into pagamentos_venda (id, venda_id, sequencia, forma_pagamento_id, descricao_forma,
+                                       meio_pagamento_fiscal, tipo_forma, valor, status, lanca_quitada)
+         values ($1, $2, 2, $3, 'PIX', '17', 'pix', '50.00', 'cancelado', false)`,
+        [uuidv7(), v1.vendas.id, pix],
+      );
+      try {
+        expect(await ids(comPix)).toEqual([v2.vendas.id]);
+        expect((await getOk('/api/vendas', comPix)).totais).toEqual(totaisPix);
+        expect(await ids({ formaPagamentoId: dinheiro, dataInicial: DIA, dataFinal: DIA })).toContain(
+          v1.vendas.id,
+        );
+      } finally {
+        await consultar(
+          emp.nomeBanco,
+          "delete from pagamentos_venda where venda_id = $1 and status = 'cancelado'",
+          [v1.vendas.id],
+        );
+      }
       expect((await ids({ sessaoCaixaId: p1.sessao, ordenar: 'total:asc' })).length).toBe(3);
       expect(await ids({ sessaoCaixaId: p1.sessao, ordenar: 'total:asc' })).toEqual([
         v3.vendas.id,

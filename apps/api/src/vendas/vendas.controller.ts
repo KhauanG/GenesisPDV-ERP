@@ -88,9 +88,12 @@ export class VendasController {
       c.push(
         sql`exists (select 1 from itens_venda iv where iv.venda_id = v.id and iv.peso_digitado and not iv.cancelado)`,
       );
+    // Só o pagamento que vale: o removido na tela de pagamento do caixa sobe `cancelado` e não pagou a venda. O
+    // `estornado` fica, para a venda cancelada continuar na forma em que foi paga (os totais já a deixam de fora).
     if (q.formaPagamentoId)
       c.push(
-        sql`exists (select 1 from pagamentos_venda pg where pg.venda_id = v.id and pg.forma_pagamento_id = ${q.formaPagamentoId})`,
+        sql`exists (select 1 from pagamentos_venda pg where pg.venda_id = v.id
+          and pg.forma_pagamento_id = ${q.formaPagamentoId} and pg.status in ('aprovado', 'estornado'))`,
       );
     const onde = sql.join(c, sql` and `);
     const de = sql`from vendas v join lojas l on l.id = v.loja_id left join pessoas p on p.id = v.cliente_id`;

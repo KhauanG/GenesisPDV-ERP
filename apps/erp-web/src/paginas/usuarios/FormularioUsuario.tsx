@@ -284,6 +284,8 @@ export function FormularioUsuario() {
   }
   const lojasOcultas = (u?.lojas ?? []).filter((l) => !eu.lojas.some((x) => x.id === l)).length;
   const values = form.getValues();
+  // No próprio cadastro a demissão é travada, menos para o Master limpar a que já está marcada (decisão 258 da API).
+  const limpaPropriaDemissao = proprio && !!u?.master && !!u.demissao;
   // Estoques permitidos (decisão 149 do README da API): o seletor lista só os que o editor vê (a API filtra). Os
   // ativos são as opções; o inativo entra só se o usuário já o tem, marcado "(inativo)", para poder ficar ou sair. Os
   // do usuário que a API não devolve ao editor ficam preservados na gravação e são só contados aqui.
@@ -435,7 +437,12 @@ export function FormularioUsuario() {
             valueFormat="DD/MM/YYYY"
             clearable
             locale="pt-br"
-            description="A partir desta data o login é bloqueado"
+            description={
+              limpaPropriaDemissao
+                ? 'No seu cadastro só dá para limpar a data'
+                : 'A partir desta data o login é bloqueado'
+            }
+            disabled={proprio && !limpaPropriaDemissao}
             {...form.getInputProps('demissao')}
           />
         </Grid.Col>
@@ -479,6 +486,7 @@ export function FormularioUsuario() {
           <Group gap="lg">
             <Checkbox
               label="É totem (dispositivo de autoatendimento)"
+              disabled={proprio}
               {...form.getInputProps('totem', { type: 'checkbox' })}
             />
             <Checkbox label="É vendedor" {...form.getInputProps('vendedor', { type: 'checkbox' })} />

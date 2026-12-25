@@ -207,6 +207,45 @@ describe('<FormularioUsuario> edição: estoques inativos e fora do alcance do e
     ]);
   });
 
+  it('no próprio cadastro, a demissão e o totem ficam travados (a API recusa: trancariam o próprio acesso)', async () => {
+    simular(usuarioDetalhe({ totem: false }));
+    const { unmount } = renderizarComSessao(
+      <FormularioUsuario />,
+      `/cadastros/usuarios/${USUARIO_ID}`,
+      'cadastros/usuarios/:id',
+    );
+    await screen.findByDisplayValue('JOAO CAIXA');
+    expect(screen.getByLabelText(/É totem/)).toBeEnabled();
+    unmount();
+    const eu = '01928f3a-7c1e-7b2d-9a40-5e2f1c3d4b5a';
+    const abrirProprio = async (parcial: Partial<UsuarioDetalhe>) => {
+      simularApi(
+        ...rotasSessao({ permissoes: ['usuarios.editar'], lojas: LOJAS, todasLojas: true }),
+        ({ url }) =>
+          url.pathname === `/api/usuarios/${eu}`
+            ? { corpo: usuarioDetalhe({ id: eu, totem: false, ...parcial }) }
+            : undefined,
+      );
+      const tela = renderizarComSessao(
+        <FormularioUsuario />,
+        `/cadastros/usuarios/${eu}`,
+        'cadastros/usuarios/:id',
+      );
+      await screen.findByDisplayValue('JOAO CAIXA');
+      expect(screen.getByLabelText(/É totem/)).toBeDisabled();
+      return tela;
+    };
+    for (const parcial of [{}, { master: true }, { demissao: '2027-01-31' }]) {
+      const tela = await abrirProprio(parcial);
+      expect(screen.getByLabelText('Demissão')).toBeDisabled();
+      tela.unmount();
+    }
+    // O Master com a demissão marcada pode limpá-la (se for o único, ninguém mais poderia).
+    await abrirProprio({ master: true, demissao: '2027-01-31' });
+    expect(screen.getByLabelText('Demissão')).toBeEnabled();
+    expect(screen.getByText('No seu cadastro só dá para limpar a data')).toBeInTheDocument();
+  });
+
   it('o Master não tem o campo (vê todos os estoques)', async () => {
     simular(usuarioDetalhe({ master: true, totem: false }));
     renderizarComSessao(<FormularioUsuario />, `/cadastros/usuarios/${USUARIO_ID}`, 'cadastros/usuarios/:id');

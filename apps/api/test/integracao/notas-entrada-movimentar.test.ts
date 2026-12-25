@@ -756,6 +756,45 @@ describe('movimentar (ERP 13.4): custo, fator, preço e vínculo aprendido', () 
     // Estornada para não pesar nos saldos dos testes seguintes (o vínculo aprendido fica).
     expect((await estornar(id, 'Teste do vínculo aprendido')).status).toBe(200);
   });
+
+  it('o mesmo cProd em duas linhas (a compra e a bonificação): o vínculo e o preço de custo levam o ponderado (decisão 255)', async () => {
+    const variante = variarFixtureNfe('01-icms-st.xml', {
+      nNF: '12402',
+      cNF: '10203102',
+      nProt: '135260000000202',
+      itens: (base) => {
+        // O preço alto só para o total cobrir as duplicatas fixas da nota de teste.
+        const agua = {
+          ...base.find((i) => i.cProd === 'AGUA-500')!,
+          cProd: 'BONIF-1',
+          vUnCom: '200.0000000000',
+        };
+        return [agua, { ...agua, vUnCom: '0.0100000000' }];
+      },
+    });
+    const id = await importar('01-bonificada.xml', variante.xml);
+    const p = await produto('AGUA BONIFICADA 500ML');
+    const d = await nota(id);
+    await vincular(
+      id,
+      d.itens.map((i) => ({ id: i.id, produtoId: p, fator: '1', fatorConfirmado: true })),
+    );
+    const r = await movimentar(id, { atualizarPrecoCusto: true });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const [compra, bonificada] = (r.body as Nota).itens.map((i) => Number(i.custoUnitario));
+    expect(bonificada!).toBeLessThan(compra! / 2);
+    // As duas linhas têm a mesma quantidade: o ponderado é a média das duas.
+    const ponderado = (compra! + bonificada!) / 2;
+    const [vinculo] = await vinculos(p);
+    expect(vinculo).toMatchObject({ codigo_fornecedor: 'BONIF-1' });
+    expect(Math.abs(Number(vinculo!.ultimo_custo) - ponderado)).toBeLessThan(0.0002);
+    const [c] = await consultar<{ preco_custo: string }>(
+      emp.nomeBanco,
+      'select preco_custo::text from produtos where id = $1',
+      [p],
+    );
+    expect(c!.preco_custo).toBe(vinculo!.ultimo_custo);
+  });
 });
 
 describe('estornar (ERP 13.4; D56 com aviso)', () => {

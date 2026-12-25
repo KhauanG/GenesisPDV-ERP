@@ -455,7 +455,7 @@ describe('erros do PostgreSQL → códigos da SYNC 11.2 (T14)', () => {
     expect(JSON.stringify(linhas)).not.toContain(caixa1);
   });
 
-  it('auditoria com data sem partição vira PAYLOAD_INVALIDO na 1ª vez (README 127; SYNC 11.2)', async () => {
+  it('auditoria com data sem partição: aplica com a hora de agora e a do caixa em `depois` (README 254; SYNC 12.4)', async () => {
     const antigo = '2001-01-15T12:00:00.000Z';
     const config = evento(
       'terminal.configuracao_alterada',
@@ -466,27 +466,29 @@ describe('erros do PostgreSQL → códigos da SYNC 11.2 (T14)', () => {
       { ocorrido_em: antigo, ocorrido_em_local: antigo },
     );
     const r1 = await push([config]);
-    expect(r1.body.resultados[0]).toMatchObject({
-      status: 'rejeitado',
-      erro: { codigo: 'PAYLOAD_INVALIDO' },
-    });
-    const registros = evento('auditoria.registros', {
-      registros: [{ id: uuidv7(), ocorrido_em: antigo, acao: 'gaveta_aberta', entidade: 'pdv' }],
-      logins: [],
-    });
+    expect(r1.body.resultados[0]).toMatchObject({ status: 'aplicado' });
+    const recente = new Date().toISOString();
+    const doCaixa = [
+      { id: uuidv7(), ocorrido_em: antigo, acao: 'gaveta_aberta', entidade: 'pdv' },
+      { id: uuidv7(), ocorrido_em: recente, acao: 'gaveta_aberta', entidade: 'pdv', depois: { a: 1 } },
+    ];
+    const lote = () => evento('auditoria.registros', { registros: doCaixa, logins: [] });
+    const registros = lote();
     const r2 = await push([registros]);
-    expect(r2.body.resultados[0]).toMatchObject({
-      status: 'rejeitado',
-      erro: { codigo: 'PAYLOAD_INVALIDO' },
-    });
-    const linhas = await consultar(
+    expect(r2.body.resultados[0]).toMatchObject({ status: 'aplicado', resultado: { registros: 2 } });
+    // O mesmo registro local num evento gerado de novo não vira uma segunda linha, embora a hora gravada seja a de agora.
+    const r3 = await push([lote()]);
+    expect(r3.body.resultados[0]).toMatchObject({ status: 'aplicado', resultado: { registros: 0 } });
+    const linhas = await consultar<{ acao: string; atual: boolean; depois: unknown }>(
       emp.nomeBanco,
-      'select status, erro_codigo, tentativas from eventos_recebidos where evento_id = any($1) order by sequencia_terminal',
+      `select acao, ocorrido_em > now() - interval '5 minutes' as atual, depois from auditoria
+        where evento_id = any($1) order by evento_id, depois->>'a' nulls first`,
       [[config.evento_id, registros.evento_id]],
     );
     expect(linhas).toEqual([
-      { status: 'erro', erro_codigo: 'PAYLOAD_INVALIDO', tentativas: 1 },
-      { status: 'erro', erro_codigo: 'PAYLOAD_INVALIDO', tentativas: 1 },
+      { acao: 'editar', atual: true, depois: { 'pdv.tema': 'claro', ocorrido_em_caixa: antigo } },
+      { acao: 'gaveta_aberta', atual: true, depois: { ocorrido_em_caixa: antigo } },
+      { acao: 'gaveta_aberta', atual: true, depois: { a: 1 } },
     ]);
   });
 });

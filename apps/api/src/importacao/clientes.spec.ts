@@ -1,6 +1,11 @@
 import { mapearColunas } from '@genesis/shared';
 import { describe, expect, it } from 'vitest';
-import { analisarClientes, type EstadoCliente, type ReferenciasClientes } from './clientes.js';
+import {
+  analisarClientes,
+  documentoPlanilha,
+  type EstadoCliente,
+  type ReferenciasClientes,
+} from './clientes.js';
 import type { LinhaPlanilha } from './planilha.js';
 
 const MARIA = '0190a000-0000-7000-8000-0000000000b1';
@@ -127,5 +132,95 @@ describe('analisarClientes: "Sem alteração" e "O que muda" (decisão 103, F2-B
     // A gravação ainda acha o cadastro (o id não sai da prévia: `paraPrevia`); com "Pessoas: Ver", o nome aparece.
     expect(porDoc.registroId).toBe(MARIA);
     expect(so('CPF/CNPJ', '529.982.247-25', true).descricao).toBe(ATUAL.nome);
+  });
+});
+
+describe('analisarClientes: quem é a pessoa da linha (decisão 256)', () => {
+  const COM_CODIGO: ReferenciasClientes = {
+    ...REF,
+    porCodigo: new Map([[7, { id: MARIA, nome: ATUAL.nome }]]),
+    porDocumento: new Map([['52998224725', { id: MARIA, nome: ATUAL.nome }]]),
+  };
+  const linhas = (cabecalho: string[], valores: Array<Array<string | number>>, verPessoas = true) =>
+    analisarClientes(
+      valores.map((v, i) => ({ numero: i + 2, valores: v })),
+      mapearColunas(cabecalho, 'clientes').indices,
+      COM_CODIGO,
+      { editarCredito: true, verPessoas },
+    );
+
+  it('o código de outra pessoa não troca o cadastro dela: outro nome é erro; outro nome e outro CPF, pessoa nova', () => {
+    const [outroNome] = linhas(['Código', 'Nome'], [[7, 'JOÃO PEREIRA']]);
+    expect(outroNome!.acao).toBe('ignorar');
+    expect(outroNome!.erros[0]).toContain('com outro nome');
+    // O primeiro nome igual não basta.
+    expect(linhas(['Código', 'Nome'], [[7, 'MARIA SOUZA']])[0]!.acao).toBe('ignorar');
+    const [nova] = linhas(['Código', 'Nome', 'CPF'], [[7, 'JOÃO PEREIRA', '111.444.777-35']]);
+    expect(nova).toMatchObject({ acao: 'criar', registroId: null, erros: [] });
+    expect(nova!.avisos.map((a) => a.codigo)).toEqual(['codigo_conflito']);
+    // O mesmo nome com outro CPF pode ser a correção do CPF ou um homônimo: quem importa decide (pelo Id).
+    const [mesmoNome] = linhas(['Código', 'Nome', 'CPF'], [[7, 'Maria da Silva', '111.444.777-35']]);
+    expect(mesmoNome!.acao).toBe('ignorar');
+    expect(mesmoNome!.erros[0]).toContain('com outro CPF/CNPJ');
+  });
+
+  it('o código com o mesmo nome continua achando a pessoa', () => {
+    const [l] = linhas(['Código', 'Nome', 'E-mail'], [[7, 'Maria Silva', 'novo@exemplo.com']]);
+    expect(l).toMatchObject({ acao: 'atualizar', registroId: MARIA, erros: [] });
+  });
+
+  it('sem "Pessoas: Ver" a resposta é a mesma com qualquer nome (não serve para adivinhar o cadastro)', () => {
+    const erros = [ATUAL.nome, 'JOÃO PEREIRA'].map(
+      (nome) => linhas(['Código', 'Nome'], [[7, nome]], false)[0]!,
+    );
+    expect(erros[0]!.acao).toBe('ignorar');
+    expect(erros[0]!.erros).toEqual(erros[1]!.erros);
+    expect(JSON.stringify(erros[1])).not.toContain('MARIA');
+  });
+
+  it('o número do cliente do Nuvem3 (IdPessoa, Cod cliente) não é lido como o código daqui', () => {
+    for (const c of ['IdPessoa', 'Id Pessoa', 'Cod cliente', 'Id cliente']) {
+      const m = mapearColunas([c, 'Nome'], 'clientes');
+      expect(m.indices).toEqual({ nome: 1 });
+      expect(m.ignoradas[0]).toContain('outro sistema');
+    }
+  });
+
+  it('duas linhas no mesmo cadastro: a segunda é erro', () => {
+    const [a, b] = linhas(
+      ['Código', 'Nome', 'CPF', 'E-mail'],
+      [
+        ['', 'Maria Silva', '529.982.247-25', 'a@exemplo.com'],
+        [7, 'Maria Silva', '', 'b@exemplo.com'],
+      ],
+    );
+    expect(a!.acao).toBe('atualizar');
+    expect(b!.erros).toEqual([
+      'Pessoa já identificada pela linha 2: duas linhas não podem alterar o mesmo cadastro',
+    ]);
+  });
+
+  it('CPF/CNPJ numérico do Excel volta a ter os zeros da esquerda, só com o dígito verificador certo (decisão 257)', () => {
+    expect(documentoPlanilha('1234567890', null)).toBe('01234567890');
+    expect(documentoPlanilha('1234567890', 'PF')).toBe('01234567890');
+    // Dígito que não confere, curto demais e pontuado: ficam como vieram.
+    expect(documentoPlanilha('1234567891', null)).toBe('1234567891');
+    expect(documentoPlanilha('191', 'PJ')).toBe('191');
+    expect(documentoPlanilha('529.982.247-25', null)).toBe('52998224725');
+    // CNPJ de teste 01.234.567/0001-95.
+    expect(documentoPlanilha('1234567000195', null)).toBe('01234567000195');
+    expect(documentoPlanilha('1234567000195', 'PF')).toBe('1234567000195');
+    // 11 dígitos com o final errado: é um CPF inválido, não o CNPJ 00.052.998/2240-17; só o Tipo PJ o completa.
+    expect(documentoPlanilha('52998224017', null)).toBe('52998224017');
+    expect(documentoPlanilha('52998224017', 'PF')).toBe('52998224017');
+    expect(documentoPlanilha('52998224017', 'PJ')).toBe('00052998224017');
+
+    const ref: ReferenciasClientes = {
+      ...REF,
+      porDocumento: new Map([['01234567890', { id: MARIA, nome: ATUAL.nome }]]),
+    };
+    const mapa = mapearColunas(['Nome', 'CPF'], 'clientes');
+    const [l] = analisarClientes([{ numero: 2, valores: ['MARIA', 1234567890] }], mapa.indices, ref);
+    expect(l).toMatchObject({ acao: 'atualizar', registroId: MARIA, avisos: [] });
   });
 });

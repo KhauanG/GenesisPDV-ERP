@@ -674,3 +674,19 @@ libera o merge nem o comando da mudança na VPS, que serão pedidos à parte.
   armazenamento 256 MB; sai o proxy de 192 MB), com um swap de 2 GB na VPS. (A VPS de produção já tem 8 GB de swap,
   conferido pelo dono em dezembro de 2026: nada a criar, só conferir com `free -h`; README de `infra/producao` ›
   Banco e arquivos na VPS.)
+
+## Correções dos defeitos achados na caça (24/12/2026)
+
+Escolhas de comportamento das correções, com a opção mais conservadora (padrão pela recomendação, aval do dono de
+24/12/2026). Se o dono preferir outra, basta responder com o número.
+
+- **D190 = (A)** — Caixa com a data do computador muito errada: as vendas entram no ERP com a hora do caixa e o alerta do
+  relógio; só a linha da auditoria fica com a hora em que chegaram, com a do caixa ao lado. (README da API › decisão 254)
+- **D191 = (A)** — Produto em mais de uma linha da compra (ex.: bonificação): o preço de custo e o último custo do
+  fornecedor são os da compra inteira, ponderados pela quantidade. (decisão 255)
+- **D192 = (A)** — Importação de clientes: o código da planilha só acha o cadastro quando o nome também é o dele; com
+  outro nome a linha é recusada (ou vira pessoa nova, se o CPF/CNPJ também é outro). O número do cliente do Nuvem3 não é
+  usado. (decisão 256)
+- **D193 = (A)** — Ninguém marca demissão ou totem no próprio cadastro, e a empresa sempre fica com um Master que
+  consegue entrar, também no dia de uma demissão marcada para depois: para tirar um Master, precisa sobrar outro sem
+  demissão marcada. Só o Master pode limpar a própria demissão. (decisão 258)

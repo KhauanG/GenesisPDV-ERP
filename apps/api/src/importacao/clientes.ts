@@ -12,6 +12,7 @@ import {
   formatarCpfCnpj,
   lerCodigoPlanilha,
   lerNumeroPlanilha,
+  nomesDaMesmaPessoa,
   normalizarCnpj,
   ROTULOS_CATEGORIA_PESSOA,
   somenteDigitos,
@@ -98,6 +99,37 @@ const CATEGORIA_POR_NOME = new Map<string, CategoriaPessoa>([
   ),
 ]);
 
+/** O tipo da coluna Tipo: `null` = vazia; `false` = texto desconhecido. */
+function tipoPlanilha(v: Celula | undefined): 'PF' | 'PJ' | null | false {
+  const t = texto(v);
+  if (!t) return null;
+  const chave = chaveNome(t).toUpperCase();
+  if (/^(PF|F|FISICA|PESSOA FISICA)/.test(chave)) return 'PF';
+  if (/^(PJ|J|JURIDICA|PESSOA JURIDICA)/.test(chave)) return 'PJ';
+  return false;
+}
+
+/** Menos dígitos que isto não é um CPF/CNPJ que só perdeu os zeros da esquerda. */
+const MINIMO_DIGITOS_DOCUMENTO = 7;
+
+/**
+ * CPF/CNPJ da planilha. O Excel guarda a coluna numérica sem os zeros à esquerda (`012.345.678-90` chega como
+ * `1234567890`): o número curto é completado até 11 (CPF) ou 14 (CNPJ) dígitos, pelo Tipo quando a planilha o traz, e só
+ * quando os dígitos verificadores conferem. Com 11 dígitos e sem Tipo não há zero perdido, é um CPF digitado errado (1% deles
+ * passaria como CNPJ de outra empresa). Sem conferir, fica como veio (e a linha avisa "CPF inválido").
+ */
+export function documentoPlanilha(bruto: string | null, tipo: 'PF' | 'PJ' | null): string {
+  if (!bruto) return '';
+  const doc = normalizarCnpj(bruto);
+  if (!/^\d+$/.test(bruto.trim()) || doc.length < MINIMO_DIGITOS_DOCUMENTO || doc.length >= 14) return doc;
+  const cpf = doc.padStart(11, '0');
+  if (tipo !== 'PJ' && doc.length <= 11 && validarCpf(cpf)) return cpf;
+  if (tipo === null && doc.length === 11) return doc;
+  const cnpj = doc.padStart(14, '0');
+  if (tipo !== 'PF' && validarCnpj(cnpj)) return cnpj;
+  return doc;
+}
+
 export async function carregarReferenciasClientes(
   db: DbEmpresa,
   linhas: readonly LinhaPlanilha[],
@@ -109,7 +141,17 @@ export async function carregarReferenciasClientes(
       : linhas.map((l) => lerCodigoPlanilha(l.valores[indices[chave]!])).filter((v): v is string => !!v);
   const arr = (v: string[]) => `{${[...new Set(v)].map((x) => `"${x.replace(/["\\]/g, '')}"`).join(',')}}`;
   const ids = coluna('id').filter((v) => /^[0-9a-f-]{36}$/i.test(v));
-  const docs = coluna('cpf_cnpj').map(normalizarCnpj).filter(Boolean);
+  const docs =
+    indices.cpf_cnpj === undefined
+      ? []
+      : linhas
+          .map((l) =>
+            documentoPlanilha(
+              lerCodigoPlanilha(l.valores[indices.cpf_cnpj!]),
+              tipoPlanilha(indices.tipo === undefined ? undefined : l.valores[indices.tipo]) || null,
+            ),
+          )
+          .filter(Boolean);
   const codigos = coluna('codigo')
     .map(Number)
     .filter((n) => Number.isInteger(n) && n > 0);
@@ -233,6 +275,7 @@ function* linhasAnalisadasClientes(
 ): Generator<LinhaCliente, void, undefined> {
   const tem = (chave: string) => indices[chave] !== undefined;
   const documentos = new Map<string, number>();
+  const pessoasNaPlanilha = new Map<string, number>();
   const analisarLinha = (l: LinhaPlanilha): LinhaCliente => {
     const cel = (chave: string): Celula | undefined => (tem(chave) ? l.valores[indices[chave]!] : undefined);
     const erros: string[] = [];
@@ -241,7 +284,11 @@ function* linhasAnalisadasClientes(
 
     const id = lerCodigoPlanilha(cel('id'));
     const docBruto = lerCodigoPlanilha(cel('cpf_cnpj'));
-    const doc = docBruto ? normalizarCnpj(docBruto) : '';
+    const tipoLido = tipoPlanilha(cel('tipo'));
+    const doc = documentoPlanilha(docBruto, tipoLido || null);
+    const docValido =
+      !!doc && ((tipoLido || (doc.length > 11 ? 'PJ' : 'PF')) === 'PJ' ? validarCnpj : validarCpf)(doc);
+    const nome = texto(cel('nome'));
     const codigo = lerNumeroPlanilha(cel('codigo'));
     let existente: { id: string; nome: string } | null = null;
     if (id) {
@@ -249,27 +296,51 @@ function* linhasAnalisadasClientes(
       if (!existente) erros.push(`Id ${id} não encontrado (apague a coluna Id para cadastrar como novo)`);
     }
     if (!existente && !erros.length && doc) existente = ref.porDocumento.get(doc) ?? null;
-    if (!existente && !erros.length && codigo !== null && Number.isInteger(codigo))
+    if (!existente && !erros.length && codigo !== null && Number.isInteger(codigo)) {
       existente = ref.porCodigo.get(codigo) ?? null;
+      // Só o código não basta quando a linha diz quem é a pessoa (decisão 256; D192): numa planilha de outro sistema o
+      // mesmo número é de outra, e a gravação trocaria os dados das duas.
+      if (existente && (nome || docValido)) {
+        if (!pode.verPessoas) {
+          // Uma resposta só, sem comparar: a comparação serviria para adivinhar o nome e o CPF do cadastro (D63).
+          erros.push(
+            `O código ${codigo} sozinho não confirma a pessoa: informe o Id ou o CPF/CNPJ do cadastro (ou apague o código para cadastrar como novo)`,
+          );
+          existente = null;
+        } else {
+          const atual = ref.atuais.get(existente.id);
+          const mesmoNome =
+            !nome ||
+            nomesDaMesmaPessoa(nome, existente.nome) ||
+            (!!atual?.apelido && nomesDaMesmaPessoa(nome, atual.apelido));
+          const outroDocumento = docValido && !!atual?.cpfCnpj && atual.cpfCnpj !== doc;
+          if (outroDocumento && !mesmoNome) {
+            avisos.push({
+              codigo: 'codigo_conflito',
+              campo: 'codigo',
+              mensagem: `O código ${codigo} é de "${existente.nome}", com outro nome e outro CPF/CNPJ: a linha é cadastrada como pessoa nova, com outro código`,
+            });
+            existente = null;
+          } else if (outroDocumento || !mesmoNome)
+            erros.push(
+              `O código ${codigo} é de "${existente.nome}", com ${outroDocumento ? 'outro CPF/CNPJ' : 'outro nome'}: informe o Id para alterar esse cadastro ou apague o código para cadastrar como novo`,
+            );
+        }
+      }
+    }
 
-    const nome = texto(cel('nome'));
     if (nome) dados.nome = nome.slice(0, 150);
     else if (!existente) erros.push('Informe o nome');
 
     // Tipo: coluna ou pelo tamanho do documento.
-    const tipoTexto = texto(cel('tipo'))?.toUpperCase() ?? null;
-    let tipo: 'PF' | 'PJ' | null = null;
-    if (tipoTexto) {
-      if (/^(PF|F|FISICA|PESSOA FISICA)/.test(chaveNome(tipoTexto).toUpperCase())) tipo = 'PF';
-      else if (/^(PJ|J|JURIDICA|PESSOA JURIDICA)/.test(chaveNome(tipoTexto).toUpperCase())) tipo = 'PJ';
-      else erros.push(`Tipo "${tipoTexto}" desconhecido (use PF ou PJ)`);
-    }
+    if (tipoLido === false)
+      erros.push(`Tipo "${texto(cel('tipo'))!.toUpperCase()}" desconhecido (use PF ou PJ)`);
+    let tipo = tipoLido || null;
     if (!tipo && doc) tipo = doc.length > 11 ? 'PJ' : 'PF';
     if (tipo) dados.tipo = tipo;
 
     if (doc) {
-      const valido = (tipo ?? 'PF') === 'PJ' ? validarCnpj(doc) : validarCpf(doc);
-      if (!valido) {
+      if (!docValido) {
         avisos.push({
           codigo: 'documento_invalido',
           campo: 'cpf_cnpj',
@@ -281,6 +352,16 @@ function* linhasAnalisadasClientes(
         else documentos.set(doc, l.numero);
         dados.cpfCnpj = doc;
       }
+    }
+
+    // Duas linhas no mesmo cadastro: a segunda desfaria a primeira (como nos produtos).
+    if (existente && !erros.length) {
+      const anterior = pessoasNaPlanilha.get(existente.id);
+      if (anterior !== undefined)
+        erros.push(
+          `Pessoa já identificada pela linha ${anterior}: duas linhas não podem alterar o mesmo cadastro`,
+        );
+      else pessoasNaPlanilha.set(existente.id, l.numero);
     }
 
     const apelido = texto(cel('apelido'));
