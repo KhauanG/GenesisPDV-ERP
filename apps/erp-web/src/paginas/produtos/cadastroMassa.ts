@@ -11,8 +11,8 @@ import {
   type MarcaResumo,
   type ProdutoEanCadastroMassa,
 } from '@genesis/shared';
-import { textoDecimal } from '../../componentes/grade/decimal';
-import { decimalParaTela, novaChave } from './valores';
+import { erroNumero, textoDecimal } from '../../componentes/grade/decimal';
+import { decimalParaTela, novaChave, precoParaTela } from './valores';
 
 export type SituacaoLinhaMassa = 'novo' | 'atualizacao' | 'duplicado' | 'variacao';
 
@@ -101,15 +101,6 @@ const chaveNome = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').trim(
 export const marcaPeloNome = (marcas: readonly MarcaResumo[], nome: string) =>
   nome.trim() ? marcas.find((m) => chaveNome(m.descricao) === chaveNome(nome)) : undefined;
 
-const PRECO_GRAVADO = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
-
-/** Preço gravado (`numeric(15,4)`) para a tela sem cortar casas: "3.4567" → "3,4567", "5.9900" → "5,99". */
-function precoGravadoParaTela(v: string | null): string {
-  if (v === null || v === '') return '';
-  const n = Number(v);
-  return Number.isFinite(n) ? PRECO_GRAVADO.format(n).replace(/\./g, '') : '';
-}
-
 /** Os valores do produto achado como a Atualização os mostra (custo e preço com as 4 casas gravadas). */
 export const valoresGravados = (p: ProdutoEanCadastroMassa): ValoresGravadosMassa => ({
   nome: p.nome,
@@ -117,9 +108,9 @@ export const valoresGravados = (p: ProdutoEanCadastroMassa): ValoresGravadosMass
   ncm: p.ncm ?? '',
   marca: p.marcaNome ?? '',
   categoriaId: p.categoriaId ?? '',
-  precoCusto: precoGravadoParaTela(p.precoCusto),
+  precoCusto: precoParaTela(p.precoCusto),
   markupPct: decimalParaTela(p.markupPct, 4),
-  precoVenda: precoGravadoParaTela(p.precoVenda),
+  precoVenda: precoParaTela(p.precoVenda),
   estoqueMinimo: decimalParaTela(p.estoqueMinimo, 3),
 });
 
@@ -235,14 +226,15 @@ export function errosLinhaMassa(
   const marcaGravada = atualizacao && l.gravados !== null && l.marca === l.gravados.marca;
   if (!marcaGravada && l.marca.trim() && !marcaPeloNome(ctx.marcas, l.marca) && !ctx.podeCriarMarca)
     e.marca = 'Marca inexistente (criar marca exige "Marcas: Criar")';
-  if (!decimalValido(l.precoCusto)) e.precoCusto = 'Valor inválido';
-  if (!decimalValido(l.markupPct)) e.markupPct = 'Valor inválido';
+  if (!decimalValido(l.precoCusto)) e.precoCusto = erroNumero(l.precoCusto, 'Valor inválido');
+  if (!decimalValido(l.markupPct)) e.markupPct = erroNumero(l.markupPct, 'Valor inválido');
   const venda = textoDecimal(l.precoVenda);
   if ((!atualizacao || l.precoVenda.trim()) && !(venda !== null && Number(venda) > 0))
-    e.precoVenda = 'Informe o preço de venda';
+    e.precoVenda = erroNumero(l.precoVenda, 'Informe o preço de venda');
   const estoque = textoDecimal(l.estoque);
   if (l.estoque.trim()) {
-    if (estoque === null || !(Number(estoque) > 0)) e.estoque = 'Quantidade maior que zero';
+    if (estoque === null || !(Number(estoque) > 0))
+      e.estoque = erroNumero(l.estoque, 'Quantidade maior que zero');
     else if (atualizacao && !l.produtos[0]!.temEstoqueProprio)
       e.estoque = 'O produto não tem estoque próprio';
     else {
@@ -253,7 +245,8 @@ export function errosLinhaMassa(
   if (l.estoqueMinimo.trim()) {
     const min = textoDecimal(l.estoqueMinimo);
     if (!ctx.estoqueTemLoja) e.estoqueMinimo = 'O estoque não é de uma loja: o mínimo é por loja';
-    else if (min === null || Number(min) < 0) e.estoqueMinimo = 'Quantidade inválida';
+    else if (min === null || Number(min) < 0)
+      e.estoqueMinimo = erroNumero(l.estoqueMinimo, 'Quantidade inválida');
   }
   return e;
 }

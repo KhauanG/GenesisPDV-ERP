@@ -1,6 +1,8 @@
 import {
   corpoProdutoRapido,
   criarProdutoSchema,
+  mensagemMilharAmbiguo,
+  milharAmbiguo,
   validarGtin,
   type CriarProdutoEntrada,
   type ProdutoDetalhe,
@@ -138,6 +140,11 @@ export function CadastroRapidoProduto({
 
   async function gravar(confirmarEanDuplicado = false) {
     setErro(null);
+    // O preço digitado é o único decimal da tela (o custo vem do documento, em decimal com ponto).
+    if (milharAmbiguo(v.precoVenda)) {
+      form.setErrors({ precoVenda: mensagemMilharAmbiguo(v.precoVenda) });
+      return;
+    }
     const dados = corpo(confirmarEanDuplicado);
     const r = criarProdutoSchema.safeParse(dados);
     if (!r.success) {

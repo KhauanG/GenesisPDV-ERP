@@ -178,13 +178,16 @@ modelo de dados, 1.3).
 - Todo `GET /<recurso>/:id` devolve `versao`. O `PUT` envia a `versao` lida. Se a versão no banco for diferente, a API
   responde **409 – Registro alterado por outro usuário** com o nome de quem alterou e quando; o formulário oferece
   "Recarregar (perde suas alterações)" ou "Ver diferenças" (compara campo a campo com o estado atual).
+- Um registro relido com o formulário em edição não apaga o que foi digitado: se os campos gravados são os mesmos, o
+  Salvar usa a versão nova; se mudaram, a tela avisa e o Salvar leva o 409 (README do ERP › decisão 111).
 
 ### 1.5 Dinheiro, quantidades, datas e fuso
 
 | Item | Regra |
 |---|---|
 | Dinheiro | `numeric(15,2)`; trafega como **string** na API (`"1234.50"`); cálculo com `decimal.js` no front (ADR-05) |
-| Preço unitário e custo | `numeric(15,4)`; a tela mostra 2 casas, ou 4 se Configurações › Vendas › "4 casas decimais" estiver ligado |
+| Preço unitário e custo | `numeric(15,4)`; a tela mostra 2 casas, ou 4 se Configurações › Vendas › "4 casas decimais" estiver ligado; o campo de edição mostra sempre as casas gravadas (2 a 4), para o Salvar não arredondar |
+| Número digitado no ERP | Vírgula ou ponto como decimal; o milhar só com ponto e sem vírgula ("1.000") é **recusado**, com a mensagem de como escrever (1000 ou 1,000), porque não dá para saber qual dos dois é (D194) |
 | Quantidade | `numeric(15,3)`; produtos com unidade KG/G/L/ML/M aceitam fração; demais unidades exigem inteiro, salvo produto marcado "Permite fração" |
 | Arredondamento | Meio para cima (ROUND_HALF_UP) em 2 casas no total de cada item; rateios de desconto/acréscimo distribuem o resto de centavos no maior item |
 | Data/hora | `timestamptz` em UTC; exibida no **fuso da loja** do registro (`lojas.fuso_horario`, padrão `America/Sao_Paulo`); registros sem loja usam o fuso da empresa (`empresa.fuso_horario`, 10.1) |
@@ -360,7 +363,7 @@ permissões).
 | Organização | **Abas** (Pessoas, Lojas, Usuários, Vendas, Configurações) ou **acordeão** (Produto), como no Nuvem3 |
 | Botões | **Novo** (limpa para novo registro), **Gravar/Salvar** (Ctrl+S), **Voltar** (Esc; volta à listagem com os filtros), **Excluir** (com confirmação), **Histórico**, e ações específicas (Imprimir, Emitir NF-e…) |
 | Validação | Mesmo schema `zod` no front e na API. Erros por campo abaixo do campo; a aba/bloco com erro recebe um marcador vermelho e abre automaticamente |
-| Alterações não salvas | Sair com alterações pendentes pede confirmação ("Descartar alterações?") |
+| Alterações não salvas | Sair com alterações pendentes pede confirmação ("Descartar alterações?"); trocar de aba no mesmo registro mantém a edição e não pergunta |
 | Gravação | Botão desabilitado e indicador durante o envio; sucesso = notificação verde "Registro gravado" e permanece no formulário (com a URL atualizada para `/:id` quando era novo) |
 | Somente leitura | Sem permissão de editar, ou documento imutável: todos os campos desabilitados e só Voltar/Histórico/Imprimir |
 | Id na URL | O `:id` da rota de um registro (formulário, detalhe, impressão) só abre a tela quando é um id de registro (UUID); fora disso a tela é "Página não encontrada" e nada é pedido à API. O id entra no caminho da API como um segmento codificado, e o cliente HTTP não envia caminho com segmento de ponto (`.`, `..`, também com `%2E`), barra invertida ou `%2F`/`%5C` (o mesmo para o `:codigo` da empresa no painel, 6 dígitos) |
@@ -1396,7 +1399,9 @@ novo, `produtos.editar` para a Atualização que muda o cadastro, `marcas.criar`
 não aparecem o custo nem o markup.
 
 **API**: `POST /api/produtos/cadastro-em-massa/pesquisar-ean` (`{ estoqueId, codigos }`) e
-`POST /api/produtos/cadastro-em-massa` (`{ estoqueId, linhas, confirmarEanDuplicado }`, uma transação).
+`POST /api/produtos/cadastro-em-massa` (`{ gravacaoId, estoqueId, linhas, confirmarEanDuplicado }`, uma transação). O
+`gravacaoId` (uuid da grade, opcional) faz o reenvio da mesma gravação devolver o resultado já gravado, sem somar o
+estoque de novo; com a grade mexida, 409 (D196).
 
 ### 8.4 Categorias
 
@@ -1699,7 +1704,8 @@ decisões 88 e 207); descem ao PDV no fluxo
 
 > Tela em [P1]; cada aba tem a prioridade da funcionalidade que ela configura (indicada no título da aba).
 
-**Objetivo**: parâmetros da empresa em **10 abas**, cada uma com seu botão **Gravar** (como no Nuvem3).
+**Objetivo**: parâmetros da empresa em **10 abas**, cada uma com seu botão **Gravar** (como no Nuvem3). Trocar de
+aba ou sair com algo por gravar pergunta antes ("Descartar alterações?"; D198).
 
 **Rota**: `/cadastros/configuracoes/:aba` (`geral`, `ordem-servico`, `parametros`, `fiscal`, `tributacao`, `orcamentos`,
 `financeiro`, `cfops`, `pdv`, `vendas`) · **Permissões**: `configuracoes.ver`, `configuracoes.editar`;
@@ -2389,7 +2395,8 @@ empresa** (mostra o valor herdado), **Personalizar** (campo editável). Desde a 
 catálogo; as das fases fiscal (9.4), financeira (9.7) e de alertas (9.3.7) aparecem desabilitadas, com a fase, e o aviso
 da versão do PDV conta só os caixas da loja. Ex.: a Loja 3 pode ter "Valor limite para
 bloquear PDV e fazer sangria" = R$ 800,00 enquanto a empresa usa R$ 1.500,00. As taxas de entrega por bairro do
-delivery não são chaves: ficam na aba própria **Taxas de entrega** (10.3.11).
+delivery não são chaves: ficam na aba própria **Taxas de entrega** (10.3.11). A aba tem o
+próprio Gravar, e o **Salvar** da loja grava também os parâmetros alterados (D198).
 
 #### 10.3.10 Caixas (Novo) [P3]
 
@@ -2468,7 +2475,8 @@ Filtros: **Nome** (nome ou login), **Situação** (Ativos/Inativos/Todos) **(Nov
 ### 11.2 Usuários – formulário
 
 **Rota**: `/cadastros/usuarios/novo`, `/cadastros/usuarios/:id/:aba` · Abas: **Dados Gerais** · **Menus do sistema** ·
-**Permissões Gerais** · **Acessos (Novo)**.
+**Permissões Gerais** · **Acessos (Novo)**. O **Salvar** grava os dados e os ajustes de permissão das abas Menus e
+Permissões (D195).
 
 #### Aba Dados Gerais
 
@@ -3289,6 +3297,9 @@ destino na aba Dados da nota. As abas desta fase são **Dados da nota**, **Dupli
 | Conversão de CFOP | CFOP da nota → CFOP de entrada por item (regras de 9.8); itens sem regra ficam em vermelho com botão **Adicionar Conversão CFOP** |
 | Financeiro | Duplicatas (`cobr/dup`: número, vencimento, valor) → parcelas da conta a pagar (editáveis); checkbox **Gerar financeiro** (padrão Sim se houver duplicatas); plano de contas (padrão "Compra de mercadorias"); se não houver duplicatas, condição manual como em 13.3 |
 | XML / DANFE | visualização do XML e geração do DANFE em PDF |
+
+Com a vinculação ou o destino alterados e não salvos, o **Movimentar** fica desligado e diz o que falta salvar, e sair da
+nota pergunta antes; salvar o destino não desfaz a vinculação em edição (D197).
 
 #### 13.4.1 Vinculação de itens
 

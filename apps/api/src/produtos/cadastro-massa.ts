@@ -13,9 +13,12 @@
  *   agora); o estoque mínimo vai para `produtos_lojas` da loja do estoque; o histórico de preços grava a origem
  *   `cadastro_massa`.
  *
+ * Com `gravacaoId`, a mesma gravação entra uma vez só (`gravarCadastroMassa`; D196; decisão 261).
+ *
  * A validação junta os erros de todas as linhas (`linhas.N.campo`) antes de gravar; o que só aparece na gravação
  * (raro: a 7300001 serializa os outros escritores) volta com a linha na mensagem e desfaz tudo.
  */
+import { createHash } from 'node:crypto';
 import { Body, Controller, HttpCode, Inject, Post } from '@nestjs/common';
 import {
   MOTIVO_CADASTRO_MASSA,
@@ -34,7 +37,7 @@ import {
   type ResultadoCadastroMassa,
   type TipoProduto,
 } from '@genesis/shared';
-import { sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import type { OrigemAcao } from '../auditoria/auditoria.service.js';
 import type { SessaoErp } from '../auth/auth.service.js';
@@ -45,6 +48,7 @@ import { origemDaRequisicao, Req, Sessao, type RequisicaoGenesis } from '../comu
 import { SERVICOS } from '../comum/tokens-nest.js';
 import { validar } from '../comum/zod.js';
 import { lerConfiguracao } from '../configuracoes/valores.js';
+import { auditoria } from '../database/empresa/auditoria.js';
 import { acertosEstoque, marcas } from '../database/empresa/schema/index.js';
 import {
   TIPOS_SEM_ESTOQUE,
@@ -259,11 +263,71 @@ async function resolverMarcasNovas(
   return { ids, criadas };
 }
 
+/** A entidade da auditoria que guarda o resultado de cada `gravacaoId` (não há tabela própria). */
+const ENTIDADE_GRAVACAO = 'cadastro_massa';
+
+/** Resumo do que a grade pede (sem a confirmação do EAN, que muda entre as tentativas da mesma gravação). */
+const resumoDaGrade = (d: CadastroMassa) =>
+  createHash('sha256')
+    .update(JSON.stringify({ estoqueId: d.estoqueId, linhas: d.linhas }))
+    .digest('hex');
+
+/**
+ * Grava a grade **uma vez por `gravacaoId`** (D196; decisão 261): a resposta que se perdeu na rede faz a tela reenviar a
+ * mesma gravação, e a linha que só soma estoque não muda a versão do produto, então entraria em dobro. O resultado fica
+ * na auditoria, na mesma transação; a repetição igual devolve esse resultado e a com a grade mexida é recusada (409),
+ * sem gravar nada. A trava 7300001 (`travaVersao`) põe as tentativas simultâneas em fila.
+ */
+export async function gravarCadastroMassa(
+  s: Pick<Servicos, 'auditoria' | 'custoCombos'>,
+  tx: DbEmpresa,
+  sessao: SessaoErp,
+  origem: OrigemAcao,
+  d: CadastroMassa,
+): Promise<ResultadoCadastroMassa> {
+  if (!d.gravacaoId) return gravarGrade(s, tx, sessao, origem, d);
+  const resumo = resumoDaGrade(d);
+  const [anterior] = await tx
+    .select({ depois: auditoria.depois })
+    .from(auditoria)
+    .where(
+      and(
+        eq(auditoria.entidade, ENTIDADE_GRAVACAO),
+        eq(auditoria.registroId, d.gravacaoId),
+        eq(auditoria.usuarioId, sessao.usuarioId),
+      ),
+    )
+    .limit(1);
+  if (anterior) {
+    const { resumo: gravado, resultado } = anterior.depois as {
+      resumo: string;
+      resultado: ResultadoCadastroMassa;
+    };
+    if (gravado === resumo) return resultado;
+    throw new ErroApi(
+      'CONFLITO',
+      `Esta grade já tinha sido gravada (a resposta não chegou à tela)${
+        resultado.acerto ? `, com o acerto de estoque Nº ${resultado.acerto.codigo}` : ''
+      }. O que mudou depois não foi gravado: confira os produtos, limpe a grade e lance só o que falta.`,
+    );
+  }
+  const resultado = await gravarGrade(s, tx, sessao, origem, d);
+  await s.auditoria.registrar(tx, origem, {
+    acao: 'criar',
+    entidade: ENTIDADE_GRAVACAO,
+    registroId: d.gravacaoId,
+    localizacao: LOCALIZACAO_CADASTRO_MASSA,
+    descricao: `Cadastro em massa: ${resultado.criados} criado(s) e ${resultado.atualizados} atualizado(s)`,
+    depois: { resumo, resultado },
+  });
+  return resultado;
+}
+
 /**
  * Grava a grade (na transação de quem chama, com `travaVersao`): confere tudo, junta os erros por linha, grava os
  * produtos na ordem da grade e lança o acerto de Entrada do estoque somado.
  */
-export async function gravarCadastroMassa(
+async function gravarGrade(
   s: Pick<Servicos, 'auditoria' | 'custoCombos'>,
   tx: DbEmpresa,
   sessao: SessaoErp,

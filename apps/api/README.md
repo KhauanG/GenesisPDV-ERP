@@ -9228,6 +9228,12 @@ pela recomendação, aval do dono de 24/12/2026).
      caixa sobe `cancelado` e punha a venda (e o total dela) na forma em que não foi paga; o filtro passou a exigir
      `aprovado` ou `estornado` (o `estornado` mantém a venda cancelada na forma em que foi paga; os totais já a deixam de
      fora). Teste: `consultas-vendas-caixa.test.ts`.
+261. **O cadastro em massa entra uma vez por gravação** (D196; ERP 8.3; decisão 185). A tela que perdia a resposta (rede,
+     tempo esgotado) mandava a grade de novo, e a Atualização somava o estoque outra vez. O corpo ganhou `gravacaoId`
+     (uuid, opcional: a tela de antes, sem ele, grava sempre): a gravação registra na `auditoria`, na mesma transação, a
+     linha `cadastro_massa` com esse id, o resumo do corpo e o resultado. O mesmo id, do mesmo usuário, com o mesmo
+     corpo devolve o resultado gravado, sem gravar nada; com outro corpo é 409, dizendo o acerto da primeira. O reenvio
+     simultâneo espera a primeira; a gravação recusada não gasta o id. Sem migração. Teste: `cadastro-massa.test.ts`.
 
 ## O que ainda não foi feito (Fase 0)
 

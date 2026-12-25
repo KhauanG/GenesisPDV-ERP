@@ -15,6 +15,7 @@ import {
   type AjusteEstoqueProduto,
   markupPct,
   montarArvoreCategorias,
+  validarDigitado,
   type CategoriaArvore,
   type CategoriaNo,
   type EstoqueResumo,
@@ -597,7 +598,7 @@ export function ModalAjustarEstoque({
     // Sem tipo, a API usaria o padrão: com o da linha inativo, o tipo tem de ser escolhido.
     if (tipoInicialInativo && !tipo) return setErros({ tipoEstoqueId: 'Escolha o tipo de estoque' });
     const data = new Date(dataContagem);
-    const r = ajusteEstoqueProdutoSchema.safeParse({
+    const r = validarDigitado(ajusteEstoqueProdutoSchema, {
       estoqueId: estoque ?? '',
       tipoEstoqueId: tipo,
       quantidade,

@@ -59,15 +59,18 @@ export function erroAcaoNota(e: unknown, nota: Pick<NotaEntradaDetalhe, 'itens'>
  * pergunta com o atual e o novo; "Estornar" (com `notas_entrada.estornar`, na movimentada) pede o motivo e, quando o
  * estorno deixaria saldo negativo e quem estorna pode deixar (D56 com aviso), mostra a lista e pede a confirmação,
  * que devolve a lista mostrada (as duas perguntas são as do recebimento, `ConfirmacoesEntrada`). A movimentação usa o
- * que está **gravado** na aba de itens. O erro da ação (sem permissão de preço, lote, conflito de versão, rede) vai
+ * que está **gravado**: com a vinculação ou o destino por salvar (`pendencia`), fica desabilitado com o motivo. O erro da ação (sem permissão de preço, lote, conflito de versão, rede) vai
  * para `aoErro` com a mensagem de cada item apontado pela API (`erroAcaoNota`): a tela mostra abaixo do cabeçalho, com
  * o número do item, e a aba de itens destaca as linhas.
  */
 export function AcoesMovimentacaoNota({
   nota,
+  pendencia,
   aoErro,
 }: {
   nota: NotaEntradaDetalhe;
+  /** O que a tela ainda não salvou ("a vinculação dos itens", "o destino"); `null` = nada. */
+  pendencia: string | null;
   aoErro: (erro: ErroAcaoNota | null) => void;
 }) {
   const pode = usePode();
@@ -145,13 +148,17 @@ export function AcoesMovimentacaoNota({
       <Group gap="xs">
         {podeMovimentar && (
           <Tooltip
-            label="Vincule (com o fator confirmado) ou ignore todos os itens na aba Itens e vinculação"
-            disabled={nota.status === 'pronta'}
+            label={
+              pendencia
+                ? `Salve ${pendencia} antes de movimentar`
+                : 'Vincule (com o fator confirmado) ou ignore todos os itens na aba Itens e vinculação'
+            }
+            disabled={nota.status === 'pronta' && !pendencia}
           >
             <Button
               color="green"
               leftSection={<IconCircleCheck size={16} />}
-              disabled={nota.status !== 'pronta'}
+              disabled={nota.status !== 'pronta' || !!pendencia}
               loading={processando}
               onClick={() => setConfirmando(true)}
             >

@@ -59,7 +59,7 @@ import { usePode } from '../../auth/permissoes';
 import { useEu } from '../../auth/sessao';
 import { useCadastro } from '../../componentes/cadastro';
 import { FormularioEntidade } from '../../componentes/FormularioEntidade';
-import { formatarDecimal, lerDecimal } from '../../componentes/grade/decimal';
+import { erroNumero, formatarDecimal, lerDecimal } from '../../componentes/grade/decimal';
 import { GradeItens, type ColunaGrade } from '../../componentes/grade/GradeItens';
 import { Listagem, type ConfigListagem } from '../../componentes/listagem/Listagem';
 import { SeletorProduto } from '../../componentes/seletores/SeletorProduto';
@@ -466,9 +466,13 @@ export function FormularioAcerto() {
     else if (api('produtoId')) e.produto = api('produtoId');
     const q = lerDecimal(l.quantidade);
     if (q === null || q < 0 || (tipo !== 'definir' && q === 0))
-      e.quantidade = tipo === 'definir' ? 'Quantidade contada ≥ 0' : 'Quantidade maior que zero';
+      e.quantidade = erroNumero(
+        l.quantidade,
+        tipo === 'definir' ? 'Quantidade contada ≥ 0' : 'Quantidade maior que zero',
+      );
     else if (api('quantidade')) e.quantidade = api('quantidade');
-    if (l.custoUnitario.trim() && lerDecimal(l.custoUnitario) === null) e.custoUnitario = 'Custo inválido';
+    if (l.custoUnitario.trim() && lerDecimal(l.custoUnitario) === null)
+      e.custoUnitario = erroNumero(l.custoUnitario, 'Custo inválido');
     return e;
   };
 
@@ -691,7 +695,7 @@ export function FormularioAcerto() {
 
   const depoisDaAcao = (d: AcertoDetalhe, mensagem: string) => {
     setErroAcao(null);
-    queryClient.setQueryData(['estoque_acertos', d.id], d);
+    c.aplicar(d);
     void queryClient.invalidateQueries({ queryKey: ['listagem', 'estoque_acertos'] });
     void queryClient.invalidateQueries({ queryKey: ['acerto-saldos'] });
     void queryClient.invalidateQueries({ queryKey: ['listagem', 'estoque_saldos'] });
@@ -707,7 +711,7 @@ export function FormularioAcerto() {
     } else setErroAcao((e as Error).message);
   };
   const efetivar = useMutation({
-    mutationFn: () => apiErp.post<AcertoDetalhe>(`/acertos/${segmento(id)}/efetivar`, { versao: a!.versao }),
+    mutationFn: () => apiErp.post<AcertoDetalhe>(`/acertos/${segmento(id)}/efetivar`, { versao: c.versao }),
     onSuccess: (d) => depoisDaAcao(d, 'Acerto efetivado: estoque atualizado'),
     onError: aoErroAcao,
   });

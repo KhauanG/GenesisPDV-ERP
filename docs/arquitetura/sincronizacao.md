@@ -4363,6 +4363,9 @@ outbox (não existe `terminal.heartbeat`).
   backoff de um `erro_temporario`/`fora_de_ordem` por evento continua crescendo; só as tentativas que falharam no
   transporte durante a queda saem do expoente desse backoff.
 - `429` e `503`: usa `Retry-After` (nunca menos que o informado).
+- Falha **local** inesperada (o banco do caixa ocupado, uma página do pull que não grava): o ciclo não para. O passo que
+  falhou é registrado e espera o mesmo backoff, os outros seguem, e no pull o fluxo que não grava (cursor intacto) não
+  segura os demais (PDV 0.14.1; README do PDV › decisão 123).
 - Ao voltar de um período offline: handshake (se > 1 h) → push até esvaziar → pull de `acesso` → `configuracao` →
   `estoque` → `catalogo` → `pessoas` → `operacao` → `referencia` → imagens.
 

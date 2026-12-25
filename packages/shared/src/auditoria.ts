@@ -271,6 +271,7 @@ export const ROTULOS_ENTIDADE_AUDITORIA: Readonly<Record<string, string>> = {
   ativacoes_pdv: 'Ativações de PDV',
   atalhos_pdv: 'Atalhos do PDV',
   auditoria: 'Auditoria',
+  cadastro_massa: 'Cadastro em massa',
   caixas: 'Caixas',
   categorias: 'Categorias',
   central_pdv: 'Central do PDV',

@@ -38,6 +38,7 @@ import { usePode } from '../../auth/permissoes';
 import { useEu } from '../../auth/sessao';
 import { abaDoErro, useCadastro } from '../../componentes/cadastro';
 import { FormularioEntidade } from '../../componentes/FormularioEntidade';
+import { semAmbiguidade } from '../../componentes/grade/decimal';
 import { Listagem, type ConfigListagem } from '../../componentes/listagem/Listagem';
 import { NaoEncontrado } from '../Erros';
 import { badgeAtivo, OPCOES_SITUACAO } from '../estoques/Estoques';
@@ -239,7 +240,8 @@ const paraCorpo = (v: Valores) => ({
   ordem: Number(v.ordem || 0),
   diasRecebimento: Number(v.diasRecebimento || 0),
   parcelasMaximo: Number(v.parcelasMaximo || 1),
-  taxaPct: String(v.taxaPct === '' ? 0 : v.taxaPct),
+  // O NumberInput já resolveu a vírgula: 1,255% chega como 1.255, que não é mil (README, decisão 109).
+  taxaPct: semAmbiguidade(String(v.taxaPct === '' ? 0 : v.taxaPct)),
   parcelaValorMinimo: v.parcelaValorMinimo === '' ? null : String(v.parcelaValorMinimo),
 });
 

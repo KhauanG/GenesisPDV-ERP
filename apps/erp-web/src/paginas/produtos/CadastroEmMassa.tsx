@@ -36,6 +36,7 @@ import { usePode } from '../../auth/permissoes';
 import { GradeItens, errosDaGrade, type ColunaGrade } from '../../componentes/grade/GradeItens';
 import { useLojaContexto } from '../../layout/lojaContexto';
 import { formatarInteiro } from '../../util/formato';
+import { novoUuid } from '../../util/uuid';
 import { ROTA_ACERTOS } from '../estoques/Acertos';
 import {
   aplicarPesquisa,
@@ -107,6 +108,9 @@ export function CadastroEmMassa() {
   const [mostrarErros, setMostrarErros] = useState(false);
   const [errosApi, setErrosApi] = useState<Record<string, Partial<Record<string, string>>>>({});
   const [erro, setErro] = useState<string | null>(null);
+  // A gravação desta grade (README do ERP › decisão 114): a resposta que se perdeu na rede não diz se gravou, e o
+  // "Gravar" de novo vai com o mesmo id para a API não somar o estoque outra vez. Só muda com a grade nova.
+  const [gravacaoId, setGravacaoId] = useState(novoUuid);
   const [gravando, setGravando] = useState(false);
   const [pesquisando, setPesquisando] = useState(false);
   const [resultado, setResultado] = useState<ResultadoCadastroMassa | null>(null);
@@ -211,6 +215,7 @@ export function CadastroEmMassa() {
   function limpar() {
     const executar = () => {
       setLinhas([novaLinhaMassa(un)]);
+      setGravacaoId(novoUuid());
       setErrosApi({});
       setMostrarErros(false);
       setErro(null);
@@ -243,6 +248,7 @@ export function CadastroEmMassa() {
       return;
     }
     const corpo: CadastroMassaEntrada = {
+      gravacaoId,
       estoqueId,
       linhas: preenchidas.map((l) => linhaParaApi(l, ctx)),
       confirmarEanDuplicado,
@@ -253,6 +259,7 @@ export function CadastroEmMassa() {
       const r = await apiErp.post<ResultadoCadastroMassa>('/produtos/cadastro-em-massa', corpo);
       setResultado({ ...r, produtos: r.produtos.map((p) => ({ ...p, linha: posicao(p.linha) })) });
       setLinhas([novaLinhaMassa(un)]);
+      setGravacaoId(novoUuid());
       setErrosApi({});
       setMostrarErros(false);
       notifications.show({

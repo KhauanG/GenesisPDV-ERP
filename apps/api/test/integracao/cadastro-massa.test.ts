@@ -813,6 +813,52 @@ describe('cadastro em massa (F2-B39; ERP 8.3)', () => {
     expect(await saldo(estoqueLoja, id)).toEqual({ quantidade: '24.000', custo_medio: '3.4567' });
   });
 
+  it('a mesma gravação reenviada (a resposta se perdeu) não soma o estoque de novo; com a grade mexida, 409 sem gravar', async () => {
+    const codigo = ean(970);
+    const id = await produto('MASSA REENVIO TESTE', { codigosBarras: [{ codigo, principal: true }] });
+    const achado = ((await pesquisar(estoqueLoja, [codigo])).body as RespostaPesquisaEanCadastroMassa)
+      .itens[0]!.produtos[0]!;
+    const linhas = [{ produtoId: id, versao: achado.versao, ean: codigo, estoque: '24' }];
+    const gravacaoId = uuidv7();
+    const corpo = { gravacaoId, estoqueId: estoqueLoja, linhas };
+    const acertos = await contarAcertosMassa();
+    // Duas ao mesmo tempo (o clique repetido) e mais uma depois: um acerto só, e a mesma resposta.
+    const [a, b] = await Promise.all([gravar(corpo), gravar(corpo)]);
+    const c = await gravar({ ...corpo, confirmarEanDuplicado: true });
+    for (const r of [a, b, c]) {
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      expect(r.body).toEqual(a.body);
+    }
+    expect(a.body).toMatchObject({ atualizados: 1, acerto: { itens: 1 } });
+    expect((await saldo(estoqueLoja, id))!.quantidade).toBe('24.000');
+    expect(await contarAcertosMassa()).toBe(acertos + 1);
+
+    const mexida = await gravar({ ...corpo, linhas: [{ ...linhas[0]!, estoque: '30' }] });
+    expect(mexida.status).toBe(409);
+    expect(mexida.body.mensagem).toContain(`Nº ${a.body.acerto.codigo}`);
+    expect((await saldo(estoqueLoja, id))!.quantidade).toBe('24.000');
+
+    // Outro id é outra gravação; sem id (a tela de antes), grava sempre. O id é de quem gravou.
+    expect((await gravar({ ...corpo, gravacaoId: uuidv7() })).status).toBe(201);
+    expect((await gravar({ estoqueId: estoqueLoja, linhas })).status).toBe(201);
+    expect((await gravar(corpo, tokenGerenteLoja)).status).toBe(201);
+    expect((await saldo(estoqueLoja, id))!.quantidade).toBe('96.000');
+  }, 60_000);
+
+  it('a gravação recusada não gasta o id: corrigida, entra com o mesmo', async () => {
+    const gravacaoId = uuidv7();
+    const linha = { ean: ean(971), nome: 'MASSA CORRIGIDA TESTE', precoVenda: '2', estoque: '1' };
+    const recusada = await gravar({
+      gravacaoId,
+      estoqueId: cd,
+      linhas: [{ ...linha, unidadeId: uuidv7() }],
+    });
+    expect(recusada.status).toBe(422);
+    const r = await gravar({ gravacaoId, estoqueId: cd, linhas: [{ ...linha, unidadeId: un }] });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(await contarProdutos('MASSA CORRIGIDA')).toBe(1);
+  });
+
   it('concorrência com o push do PDV: 10 gravações somando 2 junto de 10 vendas de 1, todas terminam e o saldo fecha', async () => {
     const codigo = ean(950);
     const id = await produto('MASSA CONCORRENCIA TESTE', { codigosBarras: [{ codigo, principal: true }] });

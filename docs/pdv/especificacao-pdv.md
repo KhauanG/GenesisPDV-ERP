@@ -2167,6 +2167,8 @@ os totais `ICMSTot` batem com a soma dos itens.
 
 - Atalho `F4` (ação **Remover Item**). Abre "Cancelar item nº: [__]" com o item selecionado pré-preenchido; aceita
   digitar a sequência. `Enter` confirma.
+- A linha do **casco** cobrado não se cancela sozinha (PDV 0.14.1; README do PDV › decisão 121): "Item de casco: informe
+  os cascos trazidos no item do produto cheio"; ela sai com o item cheio ou com a nova resposta dos cascos (10.12).
 - Permissão `pdv.venda.cancelar_item`; se a configuração `pdv.cancelar_item_exige_supervisor` (nuvem, padrão `false`)
   estiver ligada, sempre pede liberação.
 
@@ -2515,7 +2517,9 @@ FISCAL):
 - Armazenamento: o pagamento em dinheiro grava `valor_recebido` (ex.: 50,00), `troco` (4,82) e `valor = recebido −
   troco` (45,18), de modo que **Σ valor = total da venda** sempre. Na NFC-e: `vPag` = recebido e `vTroco` = troco.
 - Troco acima de `pdv.troco_maximo` (nuvem, padrão R$ 500,00) pede confirmação "Troco de R$ 650,00. Confirma?"
-  (prevenção de valor digitado errado).
+  (prevenção de valor digitado errado), só com a tecla `S`: o Enter não confirma, porque o leitor manda Enter. Troco
+  acima de R$ 99.999,99 é sempre recusado (um código de barras lido no campo do valor). Vale a partir do PDV 0.14.1
+  (README do PDV › decisão 119).
 - A tela de troco final mostra **TROCO R$ 4,82** em fonte gigante até a próxima tecla/leitura (não bloqueia a próxima
   venda: bipar inicia a próxima).
 
@@ -2523,6 +2527,9 @@ FISCAL):
 
 - Forma sem Tipo de Pin Pad. Fluxo: operador lança valor → diálogo "Passe o cartão na maquininha. Aprovado? [Enter]
   Sim / [Esc] Não".
+- A forma com "Exige supervisor" pede a liberação **antes** da maquininha, e a que exige cliente é recusada antes dela (PDV
+  0.14.1; README do PDV › decisão 124): negada depois, o cartão já estaria cobrado. No crédito que parcela, as parcelas e o
+  preço parcelado vêm antes da liberação, para o supervisor autorizar o valor que a maquininha vai cobrar.
 - Campos opcionais configuráveis por forma (`exige_dados_pos`, nuvem): bandeira (lista), **NSU/CV** (até 12
   dígitos), **código de autorização** (6), parcelas (se Permite Parcelar). Na Fase FISCAL, o grupo `card` vai com
   `tpIntegra=2`; CNPJ da credenciadora e bandeira quando informados.
@@ -4581,6 +4588,8 @@ supervisor"), nunca código técnico sozinho (o código fica no log).
   4. Venda com `status = finalizada` e documento fiscal `pendente`/`transmitindo` → consulta pela chave e conclui.
   5. Venda `em_andamento`/`em_pagamento` → reabre na tela com faixa azul "Venda recuperada após interrupção",
      exatamente como estava (itens, descontos, pagamentos não eletrônicos lançados). O operador continua ou cancela.
+     A que voltou já paga (a queda entre o último pagamento e a finalização) diz isso na faixa, e o `F10` a finaliza sem
+     cobrar de novo (PDV 0.14.1; README do PDV › decisão 120).
 - Se outro operador logar, a venda recuperada fica **suspensa** (não se perde) e aparece na gestão de vendas. A partir
   do PDV 0.14.0 (F3-B23, com o recurso da onda R3): fora do limite de vendas em aberto, com a auditoria `venda_suspensa`
   e o aviso na tela; a que não se suspende (pagamento eletrônico lançado, nenhum item ativo) reabre como antes.
@@ -4608,7 +4617,8 @@ no PIX, a liberação do gerente), p50 0,59 s e p95 1,6 s; outbox vazio 0,5 s de
 - Backup do SQLite pela **API de backup online** do SQLite (consistente com o banco em uso), compactado:
   a cada **fechamento de caixa**, a cada **2 horas** com caixa aberto, antes de toda **migração/atualização** e
   ao fechar o aplicativo.
-- Retenção: últimos 7 dias + 1 por semana nas últimas 4 semanas; pasta `backup/`. Opcional: segunda pasta
+- Retenção: últimos 7 dias + 1 por semana nas últimas 4 semanas (semanas do calendário, de segunda a domingo, PDV
+  0.14.1; README do PDV › decisão 122); pasta `backup/`. Opcional: segunda pasta
   (`backup.pasta_secundaria`, ex.: pendrive/rede) configurada localmente.
 - Backups cifrados (AES-256) porque contêm hashes de PIN e dados de clientes. A **chave de backup** é gerada pela
   nuvem na ativação e devolvida cifrada para a `chave_backup_publica` efêmera (5.3); no PDV fica em
@@ -4744,7 +4754,8 @@ Critérios de aceite – atualização, backup e recuperação:
 
 - Toda tela tem foco inicial definido; `Enter` confirma, `Esc` volta, sempre. Nenhum diálogo sem tecla de saída.
 - Ordem de tabulação lógica; campos numéricos aceitam vírgula **e** ponto como separador decimal (tecla `.` do teclado
-  numérico vira vírgula).
+  numérico vira vírgula). Em campo de **dinheiro**, o ponto seguido de três dígitos sem vírgula ("1.500") é recusado,
+  dizendo como digitar: podia ser R$ 1,50 ou R$ 1.500,00 (PDV 0.14.1; README do PDV › decisão 118).
 - Listas: setas, `PgUp/PgDn`, `Home/End`, digitação inicia filtro.
 - Menus numerados (1–9, 0) em todos os diálogos de escolha.
 - Confirmações perigosas (cancelar venda, cancelar NFC-e, restaurar backup) exigem tecla explícita (`S`), nunca só
