@@ -2164,6 +2164,17 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     "Reprocessar todos com o código" avisa, no `VALE_CODIGO_DUPLICADO`, que reprocessar não resolve. Testes:
     `Terminais.test.tsx` (o item só no `VALE_CODIGO_DUPLICADO`: ausente no erro comum e no `NUMERO_VENDA_DUPLICADO`;
     sem o "Aplicar com novo número" no vale; a confirmação e o diálogo com o código novo).
+120. **Cancelar venda paga com vale: o que volta ao vale e o que se devolve** (Fase 3, F3-B42; SYNC 10.4; D215;
+    README da API › decisão 268; `src/paginas/vendas/CancelarVenda.tsx`). A prévia traz `valorVoltaAoVale` (os
+    pagamentos em vale da venda que nasceu na v3) e `valorADevolver` (o total menos ele). Com valor no vale, o modal
+    mostra o aviso azul "R$ X voltam ao vale do cliente: o valor pago com vale volta ao saldo dele e só o resto (R$ Y)
+    é devolvido de outra forma." (ou "…, e não há nada a devolver de outra forma." na venda paga só com vale), e a
+    descrição da forma de devolução passa a dizer "Devolver R$ Y ao cliente: …" com o resto, não o total. A venda paga
+    só com vale não pede a forma (`exigeFormaDevolucao` falso: o modal não mostra as opções e grava com
+    `formaDevolucao: null`). Hoje nenhuma venda tem pagamento em vale (o caixa só paga com vale a partir do F3-B48, com
+    a v3 anunciada no F3-B53): até lá o aviso nunca aparece e o texto mostra o total, como antes. Testes:
+    `Vendas.test.tsx` (a venda mista com o aviso e a forma para o resto; a paga só com vale sem a forma, com o corpo do
+    POST; sem vale, sem o aviso).
 
 ## O que ainda não foi feito (Fase 0)
 

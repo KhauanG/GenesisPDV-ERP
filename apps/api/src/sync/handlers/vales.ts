@@ -25,6 +25,7 @@ import {
   ALERTA_VALE_INVALIDO_UTILIZADO,
   ALERTA_VALE_SALDO_NEGATIVO,
   CAIXA_ERP,
+  centavosVale,
   conferirCodigoVale,
   montarCodigoVale,
   payloadValeCanceladoSchema,
@@ -37,7 +38,7 @@ import {
   type PayloadValeEmitido,
   type PayloadValeUtilizado,
 } from '@genesis/shared';
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import {
   alertas,
@@ -128,7 +129,7 @@ export interface MovimentoComSaldoLocal {
  * mais, é do F3-B50. Chamar com a linha do vale já travada (`travarVales`).
  */
 export async function recalcularSaldoVale(
-  ctx: ContextoHandler,
+  ctx: Pick<ContextoHandler, 'tx'>,
   valeId: string,
   ultimo?: MovimentoComSaldoLocal,
 ): Promise<SaldoVale> {
@@ -320,7 +321,7 @@ export interface UtilizacoesLancadas {
  * As utilizações que chegaram antes do vale (D212): quem insere o vale chama aqui, **na mesma transação** e com a linha
  * do vale travada, e depois recalcula o saldo. Duas fontes:
  *
- * - os pagamentos com o `vale_id` (`ix_pagamentos_venda_vale_id`, migração 0033) das vendas não canceladas que
+ * - os pagamentos aprovados com o `vale_id` (`ix_pagamentos_venda_vale_id`, migração 0033) das vendas não canceladas que
  *   nasceram na v3 do `venda.finalizada` (`eventos_recebidos.versao_schema` do evento da finalização; a v1 e a v2 não
  *   tinham o vale como pagamento de saldo) e que ainda não têm a utilização (`uq_movimentos_vale_pagamento`);
  * - os resgates guardados em `dados` dos `VALE_DESCONHECIDO` de origem `resgate`, também os fechados à mão (o
@@ -355,6 +356,8 @@ export async function lancarUtilizacoesPendentes(
                        and e.tipo = 'venda.finalizada' and e.status = 'aplicado'
                      order by e.sequencia_terminal limit 1) er on true
      where pv.vale_id = ${valeId}
+       and pv.tipo_forma = 'vale'
+       and pv.status = 'aprovado'
        and pv.excluido_em is null and v.excluido_em is null
        and v.status <> 'cancelada'
        and er.versao_schema >= 3
@@ -421,6 +424,445 @@ export async function lancarUtilizacoesPendentes(
        and resolvido_em is null and excluido_em is null
     returning id`);
   return { lancadas, alertasFechados: fechados.length, alertas: [...tipos] };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// O vale como pagamento da venda v3 e o estorno no cancelamento (SYNC 10.1, 10.4, 14.4; F3-B42; D212, D215)
+
+/** Resolução do `VALE_DESCONHECIDO` da venda cancelada antes de o vale chegar (`estornarValesDaVenda`). */
+const RESOLUCAO_VENDA_CANCELADA = 'Venda cancelada antes de o vale chegar: nenhuma utilização a lançar.';
+
+/**
+ * A versão do `venda.finalizada` que gravou a venda `v` (o primeiro aplicado do terminal dela, pelo
+ * `ix_eventos_recebidos_agregado`), como subconsulta: nula na venda do ERP. A baixa do vale é só da venda que nasceu na
+ * v3 (a v1 e a v2 gravam o pagamento em vale sem baixar nada, F3-B42), também no Reprocessar e nas utilizações
+ * pendentes (`lancarUtilizacoesPendentes`, a mesma regra).
+ */
+export const versaoDaVendaSql = (v: SQL) => sql`(
+  select e.versao_schema from eventos_recebidos e
+   where e.terminal_id = ${v}.terminal_id and e.agregado_tipo = 'venda' and e.agregado_id = ${v}.id
+     and e.tipo = 'venda.finalizada' and e.status = 'aplicado'
+   order by e.sequencia_terminal limit 1)`;
+
+/** A venda nasceu na v3 do `venda.finalizada` (`versaoDaVendaSql`): o pagamento em vale dela baixou (ou baixará) o vale. */
+export async function vendaNasceuNaV3(tx: DbEmpresa, vendaId: string): Promise<boolean> {
+  const { rows } = await tx.execute<{ v3: boolean }>(sql`
+    select coalesce(${versaoDaVendaSql(sql.raw('v'))} >= 3, false) as v3 from vendas v where v.id = ${vendaId}`);
+  return rows[0]?.v3 === true;
+}
+
+/** Um pagamento em vale da venda v3 (`venda.finalizada`, F3-B42). */
+export interface PagamentoComVale {
+  pagamentoVendaId: string;
+  valeId: string;
+  valor: string;
+  /** "Cancelar e refazer" (PDV 18.3): o pagamento da venda cancelada cuja baixa passa para este. */
+  transferidoDeId: string | null;
+}
+
+/** Os pagamentos aprovados em vale (`tipo_forma = 'vale'` com o `vale_id`) do payload, só na venda que nasceu na v3. */
+export function pagamentosComVale(
+  ctx: Pick<ContextoHandler, 'versaoOrigem'>,
+  pagamentos: ReadonlyArray<{
+    id: string;
+    tipo_forma: string;
+    valor: string;
+    status?: string;
+    vale_id?: string | null;
+    transferido_de_id?: string | null;
+  }>,
+): PagamentoComVale[] {
+  if (ctx.versaoOrigem < 3) return [];
+  return pagamentos
+    .filter((pg) => pg.tipo_forma === 'vale' && pg.vale_id && (pg.status ?? 'aprovado') === 'aprovado')
+    .map((pg) => ({
+      pagamentoVendaId: minusculo(pg.id),
+      valeId: minusculo(pg.vale_id!),
+      valor: pg.valor,
+      transferidoDeId: pg.transferido_de_id ? minusculo(pg.transferido_de_id) : null,
+    }));
+}
+
+/**
+ * Conferência dos pagamentos da venda v3 (F3-B42; SYNC 9.7, 10.4; D215), só leitura, no `preparar` (a v1 e a v2 não
+ * baixam vale e continuam como estão):
+ *
+ * - um critério só para o pagamento que baixa o vale, o de `pagamentosComVale`, do estorno e do ERP: `tipo_forma =
+ *   'vale'` com o `vale_id`. O aprovado em vale sem o `vale_id` (não baixaria nada e, no cancelamento, sairia da
+ *   gaveta em dinheiro) e o `vale_id` em pagamento de outra forma (baixaria o vale quando ele chegasse, e o
+ *   cancelamento devolveria ao vale e em dinheiro) são `PAYLOAD_INVALIDO`;
+ * - o `transferido_de_id` ("Cancelar e refazer", PDV 18.3): o pagamento citado é de uma venda **cancelada** do mesmo
+ *   caixa, da mesma forma e, no vale, com o mesmo `vale_id` e o mesmo valor, e nenhum outro pagamento (deste payload
+ *   ou de outra venda) o cita. Sem isso, a utilização de um pagamento qualquer (de outra loja, de uma venda que
+ *   continua finalizada) voltaria ao vale sem cancelamento nenhum. Quem cancelou com `vale_restituido` já devolveu:
+ *   a transferência não acha utilização a estornar (`utilizacoesSemEstorno`) e o vale não volta duas vezes.
+ */
+export async function conferirPagamentosV3(
+  { tx, terminal }: Pick<ContextoHandler, 'tx' | 'terminal'>,
+  vendaId: string,
+  pagamentos: ReadonlyArray<{
+    id: string;
+    tipo_forma: string;
+    valor: string;
+    status?: string;
+    vale_id?: string | null;
+    transferido_de_id?: string | null;
+  }>,
+): Promise<void> {
+  const semVale = pagamentos.filter(
+    (pg) => pg.tipo_forma === 'vale' && !pg.vale_id && (pg.status ?? 'aprovado') === 'aprovado',
+  );
+  if (semVale.length) {
+    throw new ErroRegraEvento('PAYLOAD_INVALIDO', 'Pagamento em vale sem o vale_id no venda.finalizada v3.', {
+      pagamentos: semVale.map((pg) => minusculo(pg.id)),
+    });
+  }
+  const foraDoVale = pagamentos.filter((pg) => pg.vale_id && pg.tipo_forma !== 'vale');
+  if (foraDoVale.length) {
+    throw new ErroRegraEvento('PAYLOAD_INVALIDO', 'vale_id em pagamento que não é da forma vale.', {
+      pagamentos: foraDoVale.map((pg) => ({ id: minusculo(pg.id), tipo_forma: pg.tipo_forma })),
+    });
+  }
+  const transferidos = pagamentos.filter((pg) => pg.transferido_de_id);
+  if (!transferidos.length) return;
+  const origens = transferidos.map((pg) => minusculo(pg.transferido_de_id!));
+  const { rows } = await tx.execute<{
+    id: string;
+    tipo_forma: string;
+    valor: string;
+    vale_id: string | null;
+    venda_status: string;
+    caixa_id: string | null;
+    citado_por_outra: boolean;
+  }>(sql`
+    select pv.id, pv.tipo_forma, pv.valor::text as valor, pv.vale_id, v.status as venda_status, v.caixa_id,
+           exists (select 1 from pagamentos_venda o
+                    where o.transferido_de_id = pv.id and o.venda_id <> ${minusculo(vendaId)}) as citado_por_outra
+      from pagamentos_venda pv
+      join vendas v on v.id = pv.venda_id
+     where pv.id = any(${`{${origens.join(',')}}`}::uuid[])`);
+  const gravados = new Map(rows.map((r) => [r.id, r]));
+  const vistos = new Set<string>();
+  const invalidos: Array<{ pagamento_venda_id: string; transferido_de_id: string; motivo: string }> = [];
+  for (const pg of transferidos) {
+    const origem = minusculo(pg.transferido_de_id!);
+    const g = gravados.get(origem);
+    const motivo = vistos.has(origem)
+      ? 'pagamento de origem citado duas vezes'
+      : !g
+        ? 'pagamento de origem inexistente'
+        : g.caixa_id !== terminal.caixaId
+          ? 'pagamento de origem de outro caixa'
+          : g.venda_status !== 'cancelada'
+            ? 'a venda do pagamento de origem não está cancelada'
+            : g.tipo_forma !== pg.tipo_forma
+              ? 'pagamento de origem de outra forma'
+              : g.citado_por_outra
+                ? 'pagamento de origem já transferido para outra venda'
+                : pg.tipo_forma === 'vale' && g.vale_id !== minusculo(pg.vale_id ?? '')
+                  ? 'pagamento de origem de outro vale'
+                  : pg.tipo_forma === 'vale' && centavosVale(g.valor) !== centavosVale(pg.valor)
+                    ? 'pagamento de origem com outro valor'
+                    : null;
+    vistos.add(origem);
+    if (motivo) invalidos.push({ pagamento_venda_id: minusculo(pg.id), transferido_de_id: origem, motivo });
+  }
+  if (invalidos.length) {
+    throw new ErroRegraEvento('PAYLOAD_INVALIDO', 'Pagamento transferido de um pagamento que não pode ser.', {
+      pagamentos: invalidos,
+    });
+  }
+}
+
+/** As utilizações ainda não estornadas dos pagamentos dados (o estorno do cancelamento e da transferência). */
+async function utilizacoesSemEstorno(
+  tx: DbEmpresa,
+  pagamentoIds: readonly string[],
+): Promise<Array<{ valeId: string; pagamentoVendaId: string; vendaId: string | null; valor: string }>> {
+  if (!pagamentoIds.length) return [];
+  const { rows } = await tx.execute<{
+    vale_id: string;
+    pagamento_venda_id: string;
+    venda_id: string | null;
+    valor: string;
+  }>(sql`
+    select mv.vale_id, mv.pagamento_venda_id, mv.venda_id, mv.valor::text as valor
+      from movimentos_vale mv
+     where mv.tipo = 'utilizacao'
+       and mv.pagamento_venda_id = any(${`{${pagamentoIds.join(',')}}`}::uuid[])
+       and not exists (select 1 from movimentos_vale e
+                        where e.pagamento_venda_id = mv.pagamento_venda_id and e.tipo = 'estorno_utilizacao')
+     order by mv.vale_id, mv.pagamento_venda_id`);
+  return rows.map((r) => ({
+    valeId: r.vale_id,
+    pagamentoVendaId: r.pagamento_venda_id,
+    vendaId: r.venda_id,
+    valor: r.valor,
+  }));
+}
+
+/** Quem estorna o vale: a data, o usuário, o terminal e o evento (nulos no cancelamento pelo ERP). */
+export interface OrigemEstornoVale {
+  ocorridoEm: Date;
+  usuarioId: string | null;
+  terminalId: string | null;
+  eventoId: string | null;
+}
+
+/** O que `estornarValesDaVenda` fez. */
+export interface ValesEstornados {
+  /** Estornos lançados agora (`estorno_utilizacao`), e a soma deles. */
+  estornados: number;
+  valor: string;
+  /** `VALE_DESCONHECIDO` da venda fechados (a utilização pendente que não será lançada). */
+  pendentesFechados: number;
+  alertas: string[];
+}
+
+/**
+ * O valor pago em vale volta ao vale (SYNC 10.4; D215): um `estorno_utilizacao` (+valor) por pagamento que baixou o
+ * vale e ainda não tem estorno (`uq_movimentos_vale_pagamento`, com o mesmo `pagamento_venda_id`: o cancelamento do
+ * caixa, o do ERP e o `CANCELAMENTO_DUPLO` nunca devolvem duas vezes), com o saldo recalculado pela soma. O pagamento
+ * cuja utilização ainda está pendente (o vale não chegou) não lança nada: o `VALE_DESCONHECIDO` dos pagamentos de
+ * `fecharPendentes` (por padrão, os mesmos) fecha, e `lancarUtilizacoesPendentes` pula a venda cancelada. Trava os vales
+ * (por id) antes de gravar: chamar antes das outras escritas do cancelamento (a ordem das travas, 14.4). Também é o
+ * estorno da baixa que passa para a venda refeita ("Cancelar e refazer", `transferido_de_id`, sem fechar alerta).
+ */
+export async function estornarValesDaVenda(
+  tx: DbEmpresa,
+  pagamentoIds: readonly string[],
+  origem: OrigemEstornoVale,
+  fecharPendentes: readonly string[] = pagamentoIds,
+): Promise<ValesEstornados> {
+  const ids = [...new Set(pagamentoIds.map(minusculo))];
+  const pendentes = [...new Set(fecharPendentes.map(minusculo))];
+  const usos = await utilizacoesSemEstorno(tx, ids);
+  await travarVales(
+    tx,
+    usos.map((u) => u.valeId),
+  );
+  let estornados = 0;
+  let centavos = BigInt(0);
+  const recalcular = new Set<string>();
+  for (const u of usos) {
+    const valor = u.valor.replace('-', '');
+    const r = await tx
+      .insert(movimentosVale)
+      .values({
+        valeId: u.valeId,
+        tipo: 'estorno_utilizacao',
+        valor,
+        vendaId: u.vendaId,
+        pagamentoVendaId: u.pagamentoVendaId,
+        trocaId: null,
+        terminalId: origem.terminalId,
+        usuarioId: origem.usuarioId,
+        ocorridoEm: origem.ocorridoEm,
+        eventoId: origem.eventoId,
+      })
+      .onConflictDoNothing()
+      .returning({ id: movimentosVale.id });
+    if (!r.length) continue;
+    estornados++;
+    centavos += centavosVale(valor);
+    recalcular.add(u.valeId);
+  }
+  const tipos = new Set<string>();
+  for (const valeId of [...recalcular].sort()) {
+    for (const t of (await recalcularSaldoVale({ tx }, valeId)).alertas) tipos.add(t);
+  }
+  const { rows: fechados } = pendentes.length
+    ? await tx.execute<{ id: string }>(sql`
+        update alertas
+           set resolvido_em = now(), resolucao = ${RESOLUCAO_VENDA_CANCELADA}
+         where tipo = ${ALERTA_VALE_DESCONHECIDO}
+           and chave_deduplicacao = any(${`{${pendentes.map((id) => `vale_desconhecido:${id}`).join(',')}}`}::text[])
+           and resolvido_em is null and excluido_em is null
+        returning id`)
+    : { rows: [] };
+  return {
+    estornados,
+    valor: centavosParaTexto(centavos),
+    pendentesFechados: fechados.length,
+    alertas: [...tipos],
+  };
+}
+
+const centavosParaTexto = (c: bigint) => {
+  const negativo = c < BigInt(0);
+  const abs = (negativo ? -c : c).toString().padStart(3, '0');
+  return `${negativo ? '-' : ''}${abs.slice(0, -2)}.${abs.slice(-2)}`;
+};
+
+/** O que `lancarValesDaVenda` fez. */
+export interface ValesDaVenda {
+  /** Utilizações lançadas agora. */
+  utilizacoes: number;
+  /** Pagamentos de vale que a nuvem ainda não tem (cada um com o seu `VALE_DESCONHECIDO`). */
+  pendentes: number;
+  reservasConsumidas: number;
+  /** Baixas que passaram da venda cancelada para esta ("Cancelar e refazer"). */
+  transferidas: number;
+  alertas: string[];
+}
+
+/**
+ * Os vales que o `lancarValesDaVenda` vai mexer, travados em ordem de id **antes** das outras escritas da venda (o
+ * estoque; a ordem das travas, 14.4): o de cada pagamento e o da baixa que passa para ele (`transferido_de_id`).
+ */
+export async function travarValesDaVenda(
+  tx: DbEmpresa,
+  pagamentos: readonly PagamentoComVale[],
+): Promise<Map<string, LinhaValeGravada>> {
+  if (!pagamentos.length) return new Map();
+  const transferidos = await utilizacoesSemEstorno(
+    tx,
+    pagamentos.flatMap((pg) => (pg.transferidoDeId ? [pg.transferidoDeId] : [])),
+  );
+  return travarVales(tx, [...pagamentos.map((pg) => pg.valeId), ...transferidos.map((u) => u.valeId)]);
+}
+
+/**
+ * A venda v3 paga com vale (SYNC 10.2, 14.4; F3-B42), com os vales já travados (`travarValesDaVenda`):
+ *
+ * - vale conhecido: a `utilizacao` (−valor) pelo `uq_movimentos_vale_pagamento` (o reenvio e o Reprocessar não baixam
+ *   duas vezes), com o `VALE_INVALIDO_UTILIZADO` do vale cancelado ou vencido e o saldo pela soma (o
+ *   `VALE_SALDO_NEGATIVO` do vale usado em dois caixas offline); a reserva do mesmo pagamento passa a `consumida`;
+ * - vale desconhecido (D212): o pagamento fica gravado sem o movimento e abre o `VALE_DESCONHECIDO` dele
+ *   (`vale_desconhecido:<pagamento_venda_id>`, com o vale, o valor, a hora, o usuário e o evento); quem inserir o vale
+ *   lança a utilização (`lancarUtilizacoesPendentes`);
+ * - `transferido_de_id` ("Cancelar e refazer", PDV 18.3; SYNC 10.4): a baixa do pagamento da venda cancelada passa para
+ *   este (o estorno dela e a utilização deste), sem baixar duas vezes.
+ */
+export async function lancarValesDaVenda(
+  ctx: ContextoHandler,
+  venda: { id: string; numeroExibicao: string; operadorId: string; ocorridoEm: Date },
+  pagamentos: readonly PagamentoComVale[],
+  travados: ReadonlyMap<string, LinhaValeGravada>,
+): Promise<ValesDaVenda> {
+  const { tx, terminal } = ctx;
+  const vendaId = minusculo(venda.id);
+  const tipos = new Set<string>();
+  const recalcular = new Set<string>();
+  let utilizacoes = 0;
+  let pendentes = 0;
+  let reservasConsumidas = 0;
+  let transferidas = 0;
+  const caixa = caixa2(terminal.numeroCaixa);
+  for (const pg of pagamentos) {
+    if (pg.transferidoDeId) {
+      const t = await estornarValesDaVenda(
+        tx,
+        [pg.transferidoDeId],
+        {
+          ocorridoEm: venda.ocorridoEm,
+          usuarioId: venda.operadorId,
+          terminalId: terminal.terminalId,
+          eventoId: ctx.evento.evento_id,
+        },
+        [],
+      );
+      transferidas += t.estornados;
+    }
+    const vale = travados.get(pg.valeId);
+    if (!vale) {
+      const novo = await gravarAlerta(tx, {
+        tipo: ALERTA_VALE_DESCONHECIDO,
+        severidade: 'aviso',
+        titulo: `Venda paga com vale desconhecido no caixa ${caixa}`.slice(0, 150),
+        mensagem:
+          `A venda ${venda.numeroExibicao} do caixa ${caixa} foi paga (${reais(pg.valor)}) com um vale que a nuvem ` +
+          'ainda não tem: o evento do vale não chegou (outro caixa sem internet) ou se perdeu numa restauração do ' +
+          'caixa. Quando o vale chegar, o valor entra no saldo e o alerta se fecha sozinho.',
+        lojaId: terminal.lojaId,
+        entidade: 'vendas',
+        registroId: vendaId,
+        dados: {
+          origem: 'venda',
+          vale_id: pg.valeId,
+          venda_id: vendaId,
+          pagamento_venda_id: pg.pagamentoVendaId,
+          valor: pg.valor,
+          ocorrido_em: venda.ocorridoEm.toISOString(),
+          usuario_id: minusculo(venda.operadorId),
+          terminal_id: terminal.terminalId,
+          evento_id: ctx.evento.evento_id,
+        },
+        chaveDeduplicacao: `vale_desconhecido:${pg.pagamentoVendaId}`,
+      });
+      pendentes++;
+      if (novo) tipos.add(ALERTA_VALE_DESCONHECIDO);
+      continue;
+    }
+    const u: UtilizacaoConferida = {
+      movimentoValeId: uuidv7(),
+      valor: `-${pg.valor}`,
+      ocorridoEm: venda.ocorridoEm,
+      terminalId: terminal.terminalId,
+      usuarioId: minusculo(venda.operadorId),
+      vendaId,
+      pagamentoVendaId: pg.pagamentoVendaId,
+    };
+    const r = await tx
+      .insert(movimentosVale)
+      .values({
+        id: u.movimentoValeId,
+        valeId: pg.valeId,
+        tipo: 'utilizacao',
+        valor: u.valor,
+        vendaId,
+        pagamentoVendaId: pg.pagamentoVendaId,
+        trocaId: null,
+        terminalId: terminal.terminalId,
+        usuarioId: u.usuarioId,
+        ocorridoEm: venda.ocorridoEm,
+        eventoId: ctx.evento.evento_id,
+      })
+      .onConflictDoNothing()
+      .returning({ id: movimentosVale.id });
+    if (r.length) {
+      utilizacoes++;
+      recalcular.add(pg.valeId);
+      if (await alertarValeInvalido(ctx, vale, u)) tipos.add(ALERTA_VALE_INVALIDO_UTILIZADO);
+    }
+    // 14.4: a reserva do caixa online para este pagamento (também a vencida, que deixou de segurar o saldo) é
+    // consumida pela venda; o vale já está travado (o vale antes da reserva).
+    const { rows: consumidas } = await tx.execute<{ id: string }>(sql`
+      update reservas_vale set status = 'consumida', consumida_em = now(), atualizado_em = now()
+       where pagamento_venda_id = ${pg.pagamentoVendaId} and status in ('ativa', 'expirada')
+      returning id`);
+    reservasConsumidas += consumidas.length;
+  }
+  for (const valeId of [...recalcular].sort()) {
+    for (const t of (await recalcularSaldoVale(ctx, valeId)).alertas) tipos.add(t);
+  }
+  return { utilizacoes, pendentes, reservasConsumidas, transferidas, alertas: [...tipos] };
+}
+
+/**
+ * A venda em andamento cancelada (`venda.cancelada` forma B; SYNC 10.1, 14.4): as reservas ativas dela (pela venda e
+ * pelos pagamentos do payload) passam a `liberada`, com os vales travados antes (a ordem das travas).
+ */
+export async function liberarReservasDaVenda(
+  tx: DbEmpresa,
+  vendaId: string,
+  pagamentoIds: readonly string[],
+): Promise<number> {
+  const ids = `{${pagamentoIds.map(minusculo).join(',')}}`;
+  const filtro = sql`status = 'ativa' and (venda_id = ${minusculo(vendaId)} or pagamento_venda_id = any(${ids}::uuid[]))`;
+  const { rows: reservas } = await tx.execute<{ vale_id: string }>(
+    sql`select distinct vale_id from reservas_vale where ${filtro}`,
+  );
+  if (!reservas.length) return 0;
+  await travarVales(
+    tx,
+    reservas.map((r) => r.vale_id),
+  );
+  const { rows } = await tx.execute<{ id: string }>(sql`
+    update reservas_vale set status = 'liberada', liberada_em = now(), atualizado_em = now()
+     where ${filtro}
+    returning id`);
+  return rows.length;
 }
 
 /**

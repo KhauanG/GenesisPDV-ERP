@@ -9,6 +9,7 @@ import {
   avisosCancelamento,
   bloqueioCancelamento,
   exigeFormaDevolucao,
+  valorADevolver,
   type TerminalDaVenda,
   type VendaParaCancelar,
 } from './cancelamento-erp.js';
@@ -30,6 +31,7 @@ const venda = (extra: Partial<VendaParaCancelar> = {}): VendaParaCancelar => ({
   statusFiscal: 'nao_aplicavel',
   cancelamentoOrigem: null,
   total: '25.90',
+  valorVale: '0.00',
   ...extra,
 });
 
@@ -104,11 +106,20 @@ describe('bloqueioCancelamento', () => {
   });
 });
 
-describe('exigeFormaDevolucao (D113)', () => {
+describe('exigeFormaDevolucao (D113, D215)', () => {
   it('venda de caixa fechado com valor pede a forma; sem valor, não', () => {
     expect(exigeFormaDevolucao(venda())).toBe(true);
     expect(exigeFormaDevolucao(venda({ total: '0.00' }))).toBe(false);
     expect(exigeFormaDevolucao(venda({ sessaoStatus: null }))).toBe(false);
+  });
+
+  it('D215: a forma vale só para o total menos o que volta ao vale; a paga só com vale não pede', () => {
+    expect(valorADevolver(venda({ valorVale: '10.00' }))).toBe('15.90');
+    expect(exigeFormaDevolucao(venda({ valorVale: '10.00' }))).toBe(true);
+    expect(valorADevolver(venda({ valorVale: '25.90' }))).toBe('0.00');
+    expect(exigeFormaDevolucao(venda({ valorVale: '25.90' }))).toBe(false);
+    // Nunca abaixo de zero (o vale não devolve dinheiro).
+    expect(valorADevolver(venda({ valorVale: '30.00' }))).toBe('0.00');
   });
 });
 

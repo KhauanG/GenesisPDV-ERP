@@ -133,6 +133,55 @@ describe('estornosInvalidos (SYNC 9.9)', () => {
       },
     ]);
   });
+
+  it('vale (F3-B42; D215): vale_restituido só na forma vale; o vale da venda v3 só volta ao vale (ou transferido)', () => {
+    const p = fixture();
+    const [pgDinheiro, pgVale] = p.pagamentos_venda.map((pg) => pg.id) as [string, string, string];
+    const comVale = (valeDaV3: boolean) =>
+      new Map<string, PagamentoConferido>([
+        [pgDinheiro, { tipoForma: 'dinheiro' }],
+        [pgVale, { tipoForma: 'vale', valeDaV3 }],
+      ]);
+    const citados = (estornoDinheiro: string, estornoVale: string) =>
+      [
+        { id: pgDinheiro, status: 'estornado', estorno: estornoDinheiro },
+        { id: pgVale, status: 'estornado', estorno: estornoVale },
+      ] as PayloadVendaCanceladaFinalizada['pagamentos_venda'];
+    const dinheiro = new Set(['dinheiro']);
+    // O vale restituído na forma vale e o pagamento em dinheiro devolvido: confere, na v3 e fora dela.
+    expect(
+      estornosInvalidos(citados('dinheiro_devolvido', 'vale_restituido'), comVale(true), dinheiro),
+    ).toEqual([]);
+    expect(estornosInvalidos(citados('dinheiro_devolvido', 'transferido'), comVale(true), dinheiro)).toEqual(
+      [],
+    );
+    // O vale nunca volta também em dinheiro: o vale da v3 devolvido em dinheiro é recusado.
+    expect(
+      estornosInvalidos(citados('dinheiro_devolvido', 'devolvido_em_dinheiro'), comVale(true), dinheiro),
+    ).toEqual([
+      {
+        pagamento_venda_id: pgVale,
+        estorno: 'devolvido_em_dinheiro',
+        motivo: 'estorno incompatível com a forma',
+        tipo_forma: 'vale',
+      },
+    ]);
+    // A v1 e a v2 continuam como antes (a forma vale não baixou o vale): o devolvido em dinheiro passa.
+    expect(
+      estornosInvalidos(citados('dinheiro_devolvido', 'devolvido_em_dinheiro'), comVale(false), dinheiro),
+    ).toEqual([]);
+    // vale_restituido fora da forma vale (o dinheiro "restituído a um vale" que não existe).
+    expect(
+      estornosInvalidos(citados('vale_restituido', 'vale_restituido'), comVale(false), dinheiro),
+    ).toEqual([
+      {
+        pagamento_venda_id: pgDinheiro,
+        estorno: 'vale_restituido',
+        motivo: 'estorno incompatível com a forma',
+        tipo_forma: 'dinheiro',
+      },
+    ]);
+  });
 });
 
 describe('estornosDaVenda (SYNC 10.4; T20, D29)', () => {

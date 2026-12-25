@@ -2,8 +2,13 @@
  * Handler do `venda.finalizada` (SYNC 9.7, 10.2; bloco C6b da 1C): grava a venda inteira que veio do caixa (cabeçalho,
  * itens, complementos, pagamentos, parcelas, TEF e PIX), lança o estoque com o motor do documento (C6a,
  * `lancarDocumento`) **antes** do `INSERT` da venda, para o custo de cada item já entrar nele, e atualiza
- * `numeracoes`, os alertas e a relevância `compra` do cliente. O financeiro (contas a receber, consolidação, vale,
- * crédito) é da Fase 4.
+ * `numeracoes`, os alertas e a relevância `compra` do cliente. O financeiro (contas a receber, consolidação,
+ * crédito) é da Fase 4. O vale (F3-B42; SYNC 10.2, 14.4): só na venda que nasceu na v3, o pagamento `tipo_forma = vale`
+ * baixa o vale (`utilizacao`, pelo `uq_movimentos_vale_pagamento`) e consome a reserva do mesmo pagamento, com o vale
+ * travado antes de qualquer outra escrita; o vale que a nuvem não tem abre o `VALE_DESCONHECIDO` e é lançado quando
+ * chegar (D212; `handlers/vales.ts`). A v3 recusa o pagamento em vale sem o `vale_id`, o `vale_id` em outra forma e o
+ * `transferido_de_id` que não é de uma venda cancelada do caixa (`conferirPagamentosV3`). A v1 e a v2 com pagamento em
+ * vale gravam o pagamento sem baixar vale nenhum.
  *
  * Regras do estoque (SYNC 10.2, com as decisões da 1C, README da API › decisão 133):
  * - estoque = `contexto.estoque_id` do envelope se ainda for válido e da loja do terminal (o atual ou um que ela já
@@ -123,6 +128,13 @@ import {
   type ContextoHandler,
   type DependenciaEvento,
 } from './comum.js';
+import {
+  conferirPagamentosV3,
+  lancarValesDaVenda,
+  pagamentosComVale,
+  travarValesDaVenda,
+  type ValesDaVenda,
+} from './vales.js';
 
 /** SYNC 10.2: o estoque do contexto do envelope não vale (ou não é da loja); a venda baixou do estoque atual da loja. */
 export const ALERTA_ESTOQUE_CONTEXTO_INVALIDO = 'ESTOQUE_CONTEXTO_INVALIDO';
@@ -854,6 +866,9 @@ async function prepararVenda(ctx: ContextoHandler, p: PayloadVendaFinalizadaV2):
       { produtos_vasilhame: comodato.map((x) => x.produto_vasilhame_id), versao_origem: ctx.versaoOrigem },
     );
   }
+  // F3-B42: o pagamento que baixa o vale (a forma vale com o `vale_id`) e o `transferido_de_id` conferidos; a v1 e a v2,
+  // que não baixam vale, continuam como estão.
+  if (ctx.versaoOrigem >= 3) await conferirPagamentosV3(ctx, p.vendas.id, p.pagamentos_venda);
   if (ctx.versaoOrigem >= 2) {
     // F3-B14: o movimento do complemento leva o id da linha dele como `documento_item_id` (T4). Com o id de um item da
     // venda, os dois somariam no mesmo movimento e o custo do complemento entraria duas vezes no item.
@@ -1735,6 +1750,10 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
     return { venda_id: gravada.id, ja_existia: true };
   }
 
+  // F3-B42 (SYNC 14.4): os vales dos pagamentos em vale da venda v3 travados antes de qualquer outra escrita (o vale
+  // antes do estoque e da reserva); a v1 e a v2 não baixam vale (`pagamentosComVale` vazio).
+  const comVale = pagamentosComVale(ctx, p.pagamentos_venda);
+  const valesTravados = await travarValesDaVenda(tx, comVale);
   // Estoque antes do documento (C6a): o custo de cada item já entra no INSERT, sem UPDATE na venda finalizada.
   const complementos = complementosDaVenda(ctx, p, prep);
   const doc = await lancarDocumento(tx, montarMovimentos(ctx, p, prep, complementos));
@@ -1760,9 +1779,23 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
   // que estava acima da margem do caixa (decisão 212).
   if (!renumeracao || renumeracao.original.avancaNumeracao)
     await avancarNumeracao(ctx, original.vendas.numero);
+  // F3-B42: a utilização de cada vale (ou o `VALE_DESCONHECIDO`), a reserva consumida e o saldo pela soma.
+  const valesDaVenda = comVale.length
+    ? await lancarValesDaVenda(
+        ctx,
+        {
+          id: v.id,
+          numeroExibicao: v.numero_exibicao,
+          operadorId: v.operador_id,
+          ocorridoEm: new Date(v.finalizada_em ?? v.iniciada_em),
+        },
+        comVale,
+        valesTravados,
+      )
+    : null;
 
   const caixa = String(terminal.numeroCaixa).padStart(2, '0');
-  const alertasGerados: string[] = [];
+  const alertasGerados: string[] = [...(valesDaVenda?.alertas ?? [])];
   if (
     await alertarEstoqueContexto(ctx, prep, { entidade: 'vendas', registroId: v.id, documento: 'vendeu' })
   ) {
@@ -1906,6 +1939,7 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
       movimentos_estoque: doc.movimentos.length,
       compensacoes: compensacoes.length,
       ...(comodato.lancados ? { comodato: comodato.lancados } : {}),
+      ...(valesDaVenda ? { vales: resumoValesDaVenda(valesDaVenda) } : {}),
       estoque_id: prep.estoqueId,
       liberacoes: p.liberacoes,
       ...resultadoRenumeracao(renumeracao),
@@ -1918,8 +1952,19 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
     movimentos: doc.movimentos.length,
     ...(compensacoes.length ? { compensacoes: compensacoes.length } : {}),
     ...(comodato.lancados ? { comodato: comodato.lancados } : {}),
+    ...(valesDaVenda ? { vales: resumoValesDaVenda(valesDaVenda) } : {}),
     ...(relevancia ? { relevancia_compra: relevancia } : {}),
     ...(alertasGerados.length ? { alertas: alertasGerados } : {}),
+  };
+}
+
+/** O que a venda fez com os vales (F3-B42), para o resultado e a auditoria: só os números que não são zero. */
+function resumoValesDaVenda(r: ValesDaVenda) {
+  return {
+    ...(r.utilizacoes ? { utilizacoes: r.utilizacoes } : {}),
+    ...(r.pendentes ? { pendentes: r.pendentes } : {}),
+    ...(r.reservasConsumidas ? { reservas_consumidas: r.reservasConsumidas } : {}),
+    ...(r.transferidas ? { transferidas: r.transferidas } : {}),
   };
 }
 
@@ -1969,10 +2014,11 @@ function dependenciasDaVenda(p: PayloadVendaFinalizadaV2): DependenciaEvento[] {
 export const HANDLERS_VENDA: CatalogoHandlers = {
   'venda.finalizada': {
     /**
-     * v3 (F3-B39; SYNC 17.5): o comodato (`vasilhames[].emprestados > 0`), a onda da R4. O mesmo schema da v2 (só a
-     * semântica muda), **fora** de `versoes_schema` até o F3-B53 (`anunciada: false`): o caixa instalado (0.13.0,
-     * 0.14.0, 0.14.1) continua gravando a v1 ou a v2, que chegam aqui pelo upcast (identidade) e, pela `versaoOrigem`,
-     * continuam recusando o empréstimo. A v1 e a v2 continuam anunciadas.
+     * v3 (F3-B39; SYNC 17.5): o comodato (`vasilhames[].emprestados > 0`) e (F3-B42) o pagamento em vale que baixa o
+     * vale, a onda da R4. O mesmo schema da v2 (só a semântica muda), **fora** de `versoes_schema` até o F3-B53
+     * (`anunciada: false`): o caixa instalado (0.13.0, 0.14.0, 0.14.1) continua gravando a v1 ou a v2, que chegam aqui
+     * pelo upcast (identidade) e, pela `versaoOrigem` (também no Reprocessar), continuam recusando o empréstimo e sem
+     * baixar vale. A v1 e a v2 continuam anunciadas.
      */
     3: {
       schema: payloadVendaFinalizadaV3Schema,

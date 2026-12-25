@@ -4153,7 +4153,10 @@ cada movimento, e o `status` deriva dele (`cancelado` com `cancelado_em`; `utili
 se já estava, porque a nuvem não vence nem zera vale sozinha, F3-Q17 A; senão `ativo`). O vale é travado por id (`for update`)
 antes de qualquer outra escrita do evento, e o saldo só é lido depois; a reserva (14.4) trava a mesma linha. As utilizações pendentes da venda saem de
 `pagamentos_venda.vale_id`, com o índice parcial `ix_pagamentos_venda_vale_id (vale_id) where vale_id is not null`
-(migração 0033).
+(migração 0033). **Desde o F3-B42** (sincronizacao.md 10.4, 14.4; README da API › decisão 268), a venda que nasceu na
+v3 grava a `utilizacao` de cada pagamento em vale (um por pagamento, pelo `uq_movimentos_vale_pagamento`) e consome a
+reserva do mesmo `pagamento_venda_id`; o cancelamento (caixa ou ERP) grava o `estorno_utilizacao` com o mesmo
+`pagamento_venda_id` (o índice garante um só), e a forma B libera as reservas ativas da venda.
 
 `reservas_vale` (C, —) — reservas de saldo feitas por caixas **online** antes de lançar o pagamento com vale
 (sincronizacao.md 14.4). Várias reservas ativas por vale (uso parcial em caixas diferentes).

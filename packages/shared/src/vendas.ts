@@ -344,7 +344,7 @@ export const VERSAO_PDV_LE_STATUS_VENDA = '0.14.0';
 
 /**
  * `POST /vendas/:id/cancelar` (`vendas.ver` e `vendas.cancelar`, porque devolve o detalhe): o motivo (15 a 255
- * caracteres sem os espaços das pontas, a mesma regra do caixa, O6), a forma de devolução (obrigatória na venda de caixa fechado com total acima de zero, D113) e
+ * caracteres sem os espaços das pontas, a mesma regra do caixa, O6), a forma de devolução (obrigatória na venda de caixa fechado com valor a devolver fora do vale, D113, D215) e
  * `confirmarAvisos` (o caixa de origem offline ou com eventos pendentes: um cancelamento feito lá ainda pode chegar,
  * SYNC 10.4; sem a confirmação, 409 com os avisos).
  */
@@ -401,9 +401,19 @@ export interface AvisoCancelamentoVenda {
 export interface PreviaCancelamentoVenda {
   podeCancelar: boolean;
   bloqueio: { codigo: BloqueioCancelamentoVenda; mensagem: string } | null;
-  /** A venda de caixa fechado com total acima de zero pede a forma de devolução (D113). */
+  /**
+   * A venda de caixa fechado com valor a devolver fora do vale pede a forma de devolução (D113, D215): a paga só com
+   * vale não pede, e a mista pede só para o resto (`valorADevolver`).
+   */
   exigeFormaDevolucao: boolean;
   formasDevolucao: FormaDevolucaoCancelamento[];
+  /**
+   * O valor pago em vale que volta ao vale com o cancelamento (F3-B42; D215): os pagamentos em vale da venda que nasceu
+   * na v3 do `venda.finalizada`. `"0.00"` sem vale.
+   */
+  valorVoltaAoVale: string;
+  /** O que se devolve ao cliente fora do vale: o total menos `valorVoltaAoVale` (D215). */
+  valorADevolver: string;
   /** `pdv.cancelamento_devolve_vazios` da loja (D29): os vazios trazidos na venda voltam ao cliente. */
   devolveVazios: boolean;
   /**

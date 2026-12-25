@@ -12,6 +12,17 @@
  * numeração `vale` do caixa andando com a emissão; e, no fim, o saldo de todo vale igual à soma dos movimentos (com
  * vales próprios do teste, mais os dos outros quando rodam antes). Cada teste usa caixas e vales próprios: roda sozinho
  * (`-t`) e em qualquer ordem.
+ *
+ * O vale como pagamento (F3-B42; SYNC 10.4, 14.4; D212, D215; README da API › decisão 268): o uso parcial e o total
+ * pela venda v3 (a reserva consumida, o reenvio sem baixa em dobro); o mesmo vale em dois caixas offline (saldo
+ * negativo e o alerta com as duas vendas); a venda antes do vale (um `VALE_DESCONHECIDO` por pagamento, lançado quando o
+ * vale chega; a cancelada antes, não); o pagamento num `vale.utilizado` forjado recusado; a v1 e a v2 que não baixam,
+ * também pelo "Aplicar com novo número"; o cancelamento no caixa que devolve ao vale uma vez só (o vale em dinheiro e o
+ * `vale_restituido` fora do vale recusados); a forma B que libera as reservas; e o cancelamento pelo ERP da venda mista
+ * e da paga só com vale (a prévia, a forma, a auditoria), com o do caixa depois sem devolver de novo. Da revisão: o
+ * critério único do pagamento que baixa o vale (a v3 recusa o vale sem `vale_id` e o `vale_id` em outra forma; o
+ * gravado fora dele não baixa nem sai em dinheiro), cada recusa do `transferido_de_id`, o `VALE_INVALIDO_UTILIZADO` da
+ * venda, a reserva `expirada` consumida, a v1/v2 cancelada no caixa e na prévia do ERP, e o ERP com o vale desconhecido.
  */
 import { createHash, generateKeyPairSync, type KeyObject } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -418,7 +429,7 @@ const numeracaoVale = async (caixa: string) =>
 beforeAll(async () => {
   amb = await criarAmbiente();
   emp = await amb.criarEmpresa();
-  await consultar(amb.bancoControle, 'update empresas set limite_terminais = 40 where codigo = $1', [
+  await consultar(amb.bancoControle, 'update empresas set limite_terminais = 60 where codigo = $1', [
     emp.codigo,
   ]);
   loja = await criarLoja(emp.nomeBanco, 1, 'Loja 1 - Centro');
@@ -944,6 +955,833 @@ describe('vales avulsos pelo push (F3-B41; SYNC 9.17)', () => {
       'select count(*)::int as n from vales',
     )) as [{ n: number }];
     expect(n).toBeGreaterThan(0);
+    const divergentes = await consultar<{ id: string }>(
+      emp.nomeBanco,
+      `select v.id from vales v
+        where v.saldo <> coalesce((select sum(m.valor) from movimentos_vale m where m.vale_id = v.id), 0)`,
+    );
+    expect(divergentes).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// F3-B42: o vale como pagamento da venda v3 e o estorno no cancelamento (SYNC 10.1, 10.4, 14.4; D212, D215)
+
+/** Centavos de um decimal com 2 casas e de volta (os totais das vendas de teste). */
+const centavos = (v: string) => Math.round(Number(v) * 100);
+const decimal = (c: number) => (c / 100).toFixed(2);
+
+/** Um pagamento da venda de teste: com `valeId`, na forma vale; sem, em dinheiro. */
+interface PagamentoTeste {
+  valor: string;
+  valeId?: string;
+}
+
+/** Venda finalizada de 1 unidade paga com os pagamentos dados (o total é a soma deles). */
+function vendaPaga(p: Ponto, produto: string, pagamentos: PagamentoTeste[]) {
+  const id = uuidv7();
+  const numero = ++p.venda;
+  const finalizada = horasAtras(0.5);
+  const total = decimal(pagamentos.reduce((t, pg) => t + centavos(pg.valor), 0));
+  return {
+    vendas: {
+      id,
+      numero,
+      numero_exibicao: `L01-C${String(p.numero).padStart(2, '0')}-${String(numero).padStart(6, '0')}`,
+      ...linhaDoPonto(p),
+      sessao_caixa_id: p.sessao,
+      tipo: 'pdv',
+      status: 'finalizada',
+      dia_operacional: '2026-12-24',
+      operador_id: operador,
+      cliente_id: null,
+      subtotal_bruto: total,
+      total,
+      iniciada_em: finalizada,
+      finalizada_em: finalizada as string | null,
+    },
+    itens_venda: [
+      {
+        id: uuidv7(),
+        venda_id: id,
+        sequencia: 1,
+        produto_id: produto,
+        descricao: 'PRODUTO DO VALE',
+        unidade: 'UN',
+        quantidade: '1.000',
+        preco_tabela: `${total}00`,
+        preco_unitario: `${total}00`,
+        valor_bruto: total,
+        valor_liquido: total,
+        incluido_em: finalizada,
+        componentes_estoque: [],
+      },
+    ],
+    pagamentos_venda: pagamentos.map((pg, n) => ({
+      id: uuidv7(),
+      venda_id: id,
+      sequencia: n + 1,
+      forma_pagamento_id: dinheiro,
+      descricao_forma: pg.valeId ? 'Vale' : 'Dinheiro',
+      meio_pagamento_fiscal: pg.valeId ? '99' : '01',
+      tipo_forma: pg.valeId ? 'vale' : 'dinheiro',
+      valor: pg.valor,
+      lanca_quitada: true,
+      vale_id: pg.valeId ?? null,
+    })),
+    vasilhames: [],
+  };
+}
+
+type VendaTeste = ReturnType<typeof vendaPaga>;
+
+/**
+ * `venda.cancelada` forma A da venda: o estorno de cada pagamento (pela ordem dos pagamentos) e, com `devolvido`, o
+ * `estorno_venda` desse valor na forma Dinheiro.
+ */
+function cancelamentoA(p: Ponto, v: VendaTeste, estornos: string[], devolvido?: string) {
+  const em = agora();
+  return {
+    vendas: {
+      id: v.vendas.id,
+      status: 'cancelada',
+      cancelada_em: em,
+      cancelada_por_id: operador,
+      cancelamento_autorizado_por_id: operador,
+      motivo_cancelamento: 'Cliente desistiu da compra depois de pagar',
+      cancelamento_origem: 'pdv',
+    },
+    sessao_caixa_cancelamento_id: p.sessao,
+    pagamentos_venda: v.pagamentos_venda.map((pg, n) => ({
+      id: pg.id,
+      status: 'estornado',
+      estorno: estornos[n]!,
+    })),
+    movimentos_caixa: devolvido
+      ? [
+          {
+            id: uuidv7(),
+            sessao_caixa_id: p.sessao,
+            ...linhaDoPonto(p),
+            tipo: 'estorno_venda',
+            forma_pagamento_id: dinheiro,
+            valor: devolvido,
+            operador_id: operador,
+            quem_retira_usuario_id: null,
+            quem_retira_nome: null,
+            observacao: null,
+            inf_adicionais: null,
+            ocorrido_em: em,
+            autorizado_por_id: operador,
+            troca_id: null,
+          },
+        ]
+      : [],
+  };
+}
+
+/** A reserva do caixa online (14.4, F3-B45) gravada direto, como a rota vai gravar. */
+const reservar = (valeId: string, p: Ponto, vendaId: string, pagamentoId: string, valor: string) =>
+  consultar(
+    emp.nomeBanco,
+    `insert into reservas_vale (vale_id, terminal_id, venda_id, pagamento_venda_id, valor, expira_em)
+     values ($1, $2, $3, $4, $5, now() + interval '10 minutes')`,
+    [valeId, p.terminal, vendaId, pagamentoId, valor],
+  );
+
+const statusReserva = async (pagamentoId: string) =>
+  (
+    await consultar<{ status: string; consumida_em: Date | null; liberada_em: Date | null }>(
+      emp.nomeBanco,
+      'select status, consumida_em, liberada_em from reservas_vale where pagamento_venda_id = $1',
+      [pagamentoId],
+    )
+  )[0];
+
+describe('o vale como pagamento da venda v3 e o estorno (F3-B42; SYNC 10.4, 14.4)', () => {
+  it('uso parcial e total: a utilização pela venda, a reserva consumida, e o reenvio não baixa duas vezes', async () => {
+    const p = await novoPonto();
+    const produto = await criarProduto('PRODUTO PAGO COM VALE B42');
+    const e = emissao(p, '30.00');
+    const valeId = e.vales[0]!.id;
+    await pushOk(p, [evento(p, 'vale.emitido', e)]);
+    const parcial = vendaPaga(p, produto, [{ valor: '12.00', valeId }]);
+    const pg = parcial.pagamentos_venda[0]!.id;
+    await reservar(valeId, p, parcial.vendas.id, pg, '12.00');
+    const ev = evento(p, 'venda.finalizada', parcial, 3);
+    const [r] = await pushOk(p, [ev]);
+    expect(r, JSON.stringify(r)).toMatchObject({
+      status: 'aplicado',
+      resultado: { vales: { utilizacoes: 1, reservas_consumidas: 1 } },
+    });
+    expect(await vale(valeId)).toMatchObject({ saldo: '18.00', status: 'ativo' });
+    expect(await statusReserva(pg)).toMatchObject({ status: 'consumida', consumida_em: expect.any(Date) });
+    expect((await movimentos(valeId)).filter((m) => m.tipo === 'utilizacao')).toEqual([
+      {
+        id: expect.any(String),
+        tipo: 'utilizacao',
+        valor: '-12.00',
+        pagamento_venda_id: pg,
+        evento_id: ev.evento_id,
+      },
+    ]);
+    // O PDV gera o evento de novo: a venda já existe, nada é baixado outra vez.
+    const [de_novo] = await pushOk(p, [evento(p, 'venda.finalizada', parcial, 3)]);
+    expect(de_novo).toMatchObject({ status: 'aplicado', resultado: { ja_existia: true } });
+    expect(await vale(valeId)).toMatchObject({ saldo: '18.00' });
+    // O resto do vale numa venda mista: o vale zera e fica utilizado.
+    const total = vendaPaga(p, produto, [{ valor: '18.00', valeId }, { valor: '2.50' }]);
+    const [r2] = await pushOk(p, [evento(p, 'venda.finalizada', total, 3)]);
+    expect(r2).toMatchObject({ status: 'aplicado', resultado: { vales: { utilizacoes: 1 } } });
+    expect(await vale(valeId)).toMatchObject({ saldo: '0.00', status: 'utilizado' });
+    expect(await alertasDoVale('VALE_SALDO_NEGATIVO', valeId)).toEqual([]);
+  });
+
+  it('o mesmo vale em dois caixas offline: as duas vendas entram, o saldo fica negativo e o alerta tem as duas', async () => {
+    const p1 = await novoPonto();
+    const p2 = await novoPonto();
+    const produto = await criarProduto('PRODUTO VALE EM DOIS CAIXAS');
+    const e = emissao(p1, '20.00');
+    const valeId = e.vales[0]!.id;
+    await pushOk(p1, [evento(p1, 'vale.emitido', e)]);
+    // Os dois caixas viam os 20,00 do vale e venderam 15,00 cada um sem internet.
+    const v1 = vendaPaga(p1, produto, [{ valor: '15.00', valeId }]);
+    const v2 = vendaPaga(p2, produto, [{ valor: '15.00', valeId }]);
+    const [a, b] = await Promise.all([
+      pushOk(p1, [evento(p1, 'venda.finalizada', v1, 3)]),
+      pushOk(p2, [evento(p2, 'venda.finalizada', v2, 3)]),
+    ]);
+    expect([a![0]!.status, b![0]!.status]).toEqual(['aplicado', 'aplicado']);
+    expect(await vale(valeId)).toMatchObject({ saldo: '-10.00', status: 'utilizado' });
+    const [alerta] = await alertasDoVale('VALE_SALDO_NEGATIVO', valeId);
+    expect(alerta).toMatchObject({ severidade: 'critico', dados: { saldo: '-10.00' } });
+    const usos = (alerta!.dados.utilizacoes as Array<{ venda_id: string; terminal_id: string }>).map((u) => [
+      u.venda_id,
+      u.terminal_id,
+    ]);
+    expect(usos.sort()).toEqual(
+      [
+        [v1.vendas.id, p1.terminal],
+        [v2.vendas.id, p2.terminal],
+      ].sort(),
+    );
+  });
+
+  it('a venda antes do vale: um VALE_DESCONHECIDO por pagamento; a cancelada antes de o vale chegar não é lançada', async () => {
+    const emissor = await novoPonto();
+    const p = await novoPonto();
+    const produto = await criarProduto('PRODUTO VENDA ANTES DO VALE');
+    const e = emissao(emissor, '40.00');
+    const valeId = e.vales[0]!.id;
+    const fica = vendaPaga(p, produto, [{ valor: '10.00', valeId }]);
+    const cancelada = vendaPaga(p, produto, [{ valor: '5.00', valeId }]);
+    const res = await pushOk(p, [
+      evento(p, 'venda.finalizada', fica, 3),
+      evento(p, 'venda.finalizada', cancelada, 3),
+    ]);
+    expect(res).toMatchObject([
+      { status: 'aplicado', resultado: { vales: { pendentes: 1 } } },
+      { status: 'aplicado', resultado: { vales: { pendentes: 1 } } },
+    ]);
+    for (const r of res) expect(r.resultado!.alertas).toContain('VALE_DESCONHECIDO');
+    const abertos = await alertasDoVale('VALE_DESCONHECIDO', valeId);
+    expect(abertos.map((a) => a.chave_deduplicacao).sort()).toEqual(
+      [fica, cancelada].map((v) => `vale_desconhecido:${v.pagamentos_venda[0]!.id}`).sort(),
+    );
+    expect(abertos[0]).toMatchObject({
+      severidade: 'aviso',
+      resolvido_em: null,
+      dados: { origem: 'venda', terminal_id: p.terminal, usuario_id: operador },
+    });
+    // O caixa cancela uma delas antes de o vale chegar: o alerta dela fecha e nada é lançado.
+    const [c] = await pushOk(p, [
+      evento(p, 'venda.cancelada', cancelamentoA(p, cancelada, ['vale_restituido'])),
+    ]);
+    expect(c, JSON.stringify(c)).toMatchObject({
+      status: 'aplicado',
+      resultado: { vales_pendentes_fechados: 1 },
+    });
+    const [emitido] = await pushOk(emissor, [evento(emissor, 'vale.emitido', e)]);
+    expect(emitido).toMatchObject({
+      status: 'aplicado',
+      resultado: { saldo: '30.00', utilizacoes_pendentes: 1 },
+    });
+    expect((await movimentos(valeId)).map((m) => [m.tipo, m.valor, m.pagamento_venda_id])).toEqual([
+      ['emissao', '40.00', null],
+      ['utilizacao', '-10.00', fica.pagamentos_venda[0]!.id],
+    ]);
+    const depois = await alertasDoVale('VALE_DESCONHECIDO', valeId);
+    expect(depois.every((a) => a.resolvido_em !== null)).toBe(true);
+    expect(depois.map((a) => a.resolucao).sort()).toEqual(
+      [
+        'Vale recebido: a utilização foi lançada no saldo.',
+        'Venda cancelada antes de o vale chegar: nenhuma utilização a lançar.',
+      ].sort(),
+    );
+  });
+
+  it('o pagamento da venda num vale.utilizado forjado é recusado: o vale baixa uma vez só', async () => {
+    const p = await novoPonto();
+    const produto = await criarProduto('PRODUTO VALE FORJADO');
+    const e = emissao(p, '20.00');
+    const valeId = e.vales[0]!.id;
+    const v = vendaPaga(p, produto, [{ valor: '15.00', valeId }]);
+    await pushOk(p, [evento(p, 'vale.emitido', e), evento(p, 'venda.finalizada', v, 3)]);
+    expect(await vale(valeId)).toMatchObject({ saldo: '5.00' });
+    const forjado: Payload = resgate(p, valeId, '15.00', '20.00');
+    const [mov] = forjado.movimentos_vale as Payload[];
+    forjado.movimentos_vale = [
+      { ...mov, venda_id: v.vendas.id, pagamento_venda_id: v.pagamentos_venda[0]!.id },
+    ];
+    const [r] = await pushOk(p, [evento(p, 'vale.utilizado', forjado)]);
+    expect(r).toMatchObject({ status: 'rejeitado', erro: { codigo: 'PAYLOAD_INVALIDO' } });
+    expect(await vale(valeId)).toMatchObject({ saldo: '5.00' });
+    expect((await movimentos(valeId)).filter((m) => m.tipo === 'utilizacao')).toHaveLength(1);
+  });
+
+  it('a v1 e a v2 com pagamento em vale não baixam, nem pelo "Aplicar com novo número"; a v3, sim, uma vez', async () => {
+    const p = await novoPonto();
+    const produto = await criarProduto('PRODUTO VALE VERSOES');
+    const e = emissao(p, '50.00');
+    const valeId = e.vales[0]!.id;
+    const ocupa = vendaPaga(p, produto, [{ valor: '1.00' }]);
+    await pushOk(p, [evento(p, 'vale.emitido', e), evento(p, 'venda.finalizada', ocupa, 3)]);
+    // Direto: a v1 grava o pagamento em vale sem baixar (a forma é indisponível no caixa instalado).
+    const v1 = vendaPaga(p, produto, [{ valor: '4.00', valeId }]);
+    const [direta] = await pushOk(p, [evento(p, 'venda.finalizada', v1, 1)]);
+    expect(direta).toMatchObject({ status: 'aplicado' });
+    expect(direta!.resultado).not.toHaveProperty('vales');
+    // As três versões com o número de uma venda já gravada (caixa restaurado): erro e o Reprocessar com novo número.
+    const colidem = [1, 2, 3].map((versao) => {
+      const v = vendaPaga(p, produto, [{ valor: `${versao}.00`, valeId }]);
+      v.vendas.numero = ocupa.vendas.numero;
+      v.vendas.numero_exibicao = ocupa.vendas.numero_exibicao;
+      return { v, ev: evento(p, 'venda.finalizada', v, versao) };
+    });
+    const res = await pushOk(
+      p,
+      colidem.map((c) => c.ev),
+    );
+    expect(res.map((x) => x.erro?.codigo)).toEqual([
+      'NUMERO_VENDA_DUPLICADO',
+      'NUMERO_VENDA_DUPLICADO',
+      'NUMERO_VENDA_DUPLICADO',
+    ]);
+    for (const { ev } of colidem) {
+      const linha = await statusDoEvento(ev.evento_id);
+      const r = await amb.http().post(`/api/eventos-recebidos/${linha.id}/aplicar-novo-numero`).set(bearer());
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body).toMatchObject({ status: 'aplicado' });
+    }
+    // Só a v3 baixou: 50 − 3.
+    expect((await movimentos(valeId)).filter((m) => m.tipo === 'utilizacao')).toMatchObject([
+      { valor: '-3.00', pagamento_venda_id: colidem[2]!.v.pagamentos_venda[0]!.id },
+    ]);
+    expect(await vale(valeId)).toMatchObject({ saldo: '47.00' });
+  });
+
+  it('cancelamento no caixa: o vale volta (uma vez só); devolver o vale em dinheiro e o vale_restituido fora dele, recusados', async () => {
+    const p = await novoPonto();
+    const produto = await criarProduto('PRODUTO VALE CANCELA CAIXA');
+    const e = emissao(p, '30.00');
+    const valeId = e.vales[0]!.id;
+    const v = vendaPaga(p, produto, [{ valor: '12.00', valeId }, { valor: '8.00' }]);
+    // Uma venda igual para cada recusa (o cancelamento recusado retém os seguintes da mesma venda, SYNC 8.5).
+    const r1 = vendaPaga(p, produto, [{ valor: '1.00', valeId }, { valor: '8.00' }]);
+    const r2 = vendaPaga(p, produto, [{ valor: '1.00', valeId }, { valor: '8.00' }]);
+    await pushOk(p, [
+      evento(p, 'vale.emitido', e),
+      evento(p, 'venda.finalizada', v, 3),
+      evento(p, 'venda.finalizada', r1, 3),
+      evento(p, 'venda.finalizada', r2, 3),
+    ]);
+    expect(await vale(valeId)).toMatchObject({ saldo: '16.00' });
+    const emDinheiro = cancelamentoA(p, r1, ['devolvido_em_dinheiro', 'dinheiro_devolvido'], '9.00');
+    const foraDoVale = cancelamentoA(p, r2, ['vale_restituido', 'vale_restituido']);
+    const recusados = await pushOk(p, [
+      evento(p, 'venda.cancelada', emDinheiro),
+      evento(p, 'venda.cancelada', foraDoVale),
+    ]);
+    expect(recusados.map((x) => [x.status, x.erro?.codigo])).toEqual([
+      ['rejeitado', 'PAYLOAD_INVALIDO'],
+      ['rejeitado', 'PAYLOAD_INVALIDO'],
+    ]);
+    expect(await vale(valeId)).toMatchObject({ saldo: '16.00' });
+    const certo = cancelamentoA(p, v, ['vale_restituido', 'dinheiro_devolvido'], '8.00');
+    const [r] = await pushOk(p, [evento(p, 'venda.cancelada', certo)]);
+    expect(r, JSON.stringify(r)).toMatchObject({
+      status: 'aplicado',
+      resultado: { vales_estornados: 1, valor_volta_ao_vale: '12.00' },
+    });
+    expect(await vale(valeId)).toMatchObject({ saldo: '28.00', status: 'ativo' });
+    expect(
+      (await movimentos(valeId))
+        .filter((m) => m.pagamento_venda_id === v.pagamentos_venda[0]!.id)
+        .map((m) => [m.tipo, m.valor]),
+    ).toEqual([
+      ['utilizacao', '-12.00'],
+      ['estorno_utilizacao', '12.00'],
+    ]);
+    // O mesmo cancelamento de novo: já existe, o vale não volta duas vezes.
+    const [de_novo] = await pushOk(p, [evento(p, 'venda.cancelada', certo)]);
+    expect(de_novo).toMatchObject({ status: 'aplicado', resultado: { ja_existia: true } });
+    expect(await vale(valeId)).toMatchObject({ saldo: '28.00' });
+  });
+
+  it('"Cancelar e refazer" (transferido): o vale não volta no cancelamento e a baixa passa para a venda refeita', async () => {
+    const p = await novoPonto();
+    const produto = await criarProduto('PRODUTO VALE TRANSFERIDO');
+    const e = emissao(p, '30.00');
+    const valeId = e.vales[0]!.id;
+    const antiga = vendaPaga(p, produto, [{ valor: '10.00', valeId }]);
+    await pushOk(p, [evento(p, 'vale.emitido', e), evento(p, 'venda.finalizada', antiga, 3)]);
+    const [c] = await pushOk(p, [evento(p, 'venda.cancelada', cancelamentoA(p, antiga, ['transferido']))]);
+    expect(c, JSON.stringify(c)).toMatchObject({ status: 'aplicado' });
+    expect(c!.resultado).not.toHaveProperty('vales_estornados');
+    expect(await vale(valeId)).toMatchObject({ saldo: '20.00' });
+    const refeita = vendaPaga(p, produto, [{ valor: '10.00', valeId }]);
+    const pagamento: Payload = refeita.pagamentos_venda[0]!;
+    pagamento.transferido_de_id = antiga.pagamentos_venda[0]!.id;
+    const [r] = await pushOk(p, [evento(p, 'venda.finalizada', refeita, 3)]);
+    expect(r, JSON.stringify(r)).toMatchObject({
+      status: 'aplicado',
+      resultado: { vales: { utilizacoes: 1, transferidas: 1 } },
+    });
+    // A baixa passou de um pagamento para o outro: o saldo não muda.
+    expect(await vale(valeId)).toMatchObject({ saldo: '20.00' });
+    // (Ordenados: o estorno e a utilização nova têm a mesma hora, a da venda refeita.)
+    const linhas = (await movimentos(valeId)).map((m) => [m.tipo, m.valor, m.pagamento_venda_id ?? '']);
+    expect(linhas.sort()).toEqual(
+      [
+        ['emissao', '30.00', ''],
+        ['utilizacao', '-10.00', antiga.pagamentos_venda[0]!.id],
+        ['estorno_utilizacao', '10.00', antiga.pagamentos_venda[0]!.id],
+        ['utilizacao', '-10.00', refeita.pagamentos_venda[0]!.id],
+      ].sort(),
+    );
+  });
+
+  it('forma B: a venda em andamento cancelada libera as reservas ativas dela, sem mexer no saldo', async () => {
+    const p = await novoPonto();
+    const produto = await criarProduto('PRODUTO VALE FORMA B');
+    const e = emissao(p, '25.00');
+    const valeId = e.vales[0]!.id;
+    await pushOk(p, [evento(p, 'vale.emitido', e)]);
+    const b = vendaPaga(p, produto, [{ valor: '10.00', valeId }]);
+    const pg = b.pagamentos_venda[0]!.id;
+    const removido = uuidv7();
+    const deOutraVenda = uuidv7();
+    await reservar(valeId, p, b.vendas.id, pg, '10.00');
+    // O pagamento removido antes do cancelamento (não vem no payload) e a reserva de outra venda.
+    await reservar(valeId, p, b.vendas.id, removido, '3.00');
+    await reservar(valeId, p, uuidv7(), deOutraVenda, '2.00');
+    const emAndamento = {
+      ...b,
+      vendas: {
+        ...b.vendas,
+        status: 'cancelada',
+        finalizada_em: null,
+        cancelada_em: agora(),
+        cancelada_por_id: operador,
+        cancelamento_autorizado_por_id: operador,
+        motivo_cancelamento: 'Cliente desistiu antes de pagar a compra',
+        cancelamento_origem: 'pdv',
+      },
+    };
+    const [r] = await pushOk(p, [evento(p, 'venda.cancelada', emAndamento)]);
+    expect(r, JSON.stringify(r)).toMatchObject({
+      status: 'aplicado',
+      resultado: { em_andamento: true, reservas_vale_liberadas: 2 },
+    });
+    expect(await statusReserva(pg)).toMatchObject({ status: 'liberada', liberada_em: expect.any(Date) });
+    expect(await statusReserva(removido)).toMatchObject({ status: 'liberada' });
+    expect(await statusReserva(deOutraVenda)).toMatchObject({ status: 'ativa' });
+    expect(await vale(valeId)).toMatchObject({ saldo: '25.00' });
+    expect(await movimentos(valeId)).toHaveLength(1);
+  });
+
+  it('cancelamento pelo ERP: a venda mista e a paga só com vale (prévia, forma, auditoria); o do caixa depois não devolve de novo', async () => {
+    const p = await novoPonto();
+    const produto = await criarProduto('PRODUTO VALE CANCELA ERP');
+    const e = emissao(p, '100.00');
+    const valeId = e.vales[0]!.id;
+    const mista = vendaPaga(p, produto, [{ valor: '30.00', valeId }, { valor: '20.00' }]);
+    const soVale = vendaPaga(p, produto, [{ valor: '25.00', valeId }]);
+    await pushOk(p, [
+      evento(p, 'vale.emitido', e),
+      evento(p, 'venda.finalizada', mista, 3),
+      evento(p, 'venda.finalizada', soVale, 3),
+    ]);
+    expect(await vale(valeId)).toMatchObject({ saldo: '45.00' });
+    // A sessão fechada (a venda de caixa fechado é a que o ERP cancela, D112).
+    await consultar(
+      emp.nomeBanco,
+      "update sessoes_caixa set status = 'fechada', fechada_em = now() where id = $1",
+      [p.sessao],
+    );
+    const previa = (vendaId: string) => amb.http().get(`/api/vendas/${vendaId}/cancelamento`).set(bearer());
+    const cancelar = (vendaId: string, corpo: Payload) =>
+      amb
+        .http()
+        .post(`/api/vendas/${vendaId}/cancelar`)
+        .set(bearer())
+        .send({ motivo: 'Venda registrada com erro no caixa', confirmarAvisos: true, ...corpo });
+    const auditoria = async (vendaId: string) =>
+      (
+        await consultar<{ descricao: string; depois: Payload }>(
+          emp.nomeBanco,
+          `select descricao, depois from auditoria
+            where entidade = 'vendas' and registro_id = $1 and acao = 'cancelar' and origem = 'erp'`,
+          [vendaId],
+        )
+      )[0]!;
+
+    // Mista: R$ 30 voltam ao vale e a forma vale só para os R$ 20.
+    const pm = await previa(mista.vendas.id);
+    expect(pm.status, JSON.stringify(pm.body)).toBe(200);
+    expect(pm.body).toMatchObject({
+      podeCancelar: true,
+      exigeFormaDevolucao: true,
+      valorVoltaAoVale: '30.00',
+      valorADevolver: '20.00',
+    });
+    const semForma = await cancelar(mista.vendas.id, {});
+    expect(semForma.status).toBe(422);
+    expect(semForma.body.campos).toHaveProperty('formaDevolucao');
+    const rm = await cancelar(mista.vendas.id, { formaDevolucao: 'dinheiro_cofre' });
+    expect(rm.status, JSON.stringify(rm.body)).toBe(200);
+    expect(await vale(valeId)).toMatchObject({ saldo: '75.00' });
+    const am = await auditoria(mista.vendas.id);
+    expect(am.descricao).toContain('R$ 30,00 voltam ao vale');
+    expect(am.descricao).toContain('devolução ao cliente de R$ 20,00: Dinheiro do cofre');
+    expect(am.depois).toMatchObject({
+      forma_devolucao: 'dinheiro_cofre',
+      valor_volta_ao_vale: '30.00',
+      valor_a_devolver: '20.00',
+      vales_estornados: 1,
+      pendente_fase_4: { forma_devolucao: 'dinheiro_cofre', valor: '20.00' },
+    });
+
+    // Paga só com vale: não pede a forma, e o vale volta inteiro.
+    const ps = await previa(soVale.vendas.id);
+    expect(ps.body).toMatchObject({
+      podeCancelar: true,
+      exigeFormaDevolucao: false,
+      valorVoltaAoVale: '25.00',
+      valorADevolver: '0.00',
+    });
+    const rs = await cancelar(soVale.vendas.id, {});
+    expect(rs.status, JSON.stringify(rs.body)).toBe(200);
+    expect(await vale(valeId)).toMatchObject({ saldo: '100.00', status: 'ativo' });
+    expect((await auditoria(soVale.vendas.id)).depois).toMatchObject({
+      forma_devolucao: null,
+      valor_volta_ao_vale: '25.00',
+      valor_a_devolver: '0.00',
+      pendente_fase_4: { forma_devolucao: null, valor: null },
+    });
+    const estornos = (await movimentos(valeId)).filter((m) => m.tipo === 'estorno_utilizacao');
+    expect(estornos.map((m) => [m.valor, m.evento_id])).toEqual([
+      ['30.00', null],
+      ['25.00', null],
+    ]);
+
+    // O caixa também cancelou a mista (offline): CANCELAMENTO_DUPLO, e o vale não volta de novo.
+    const [duplo] = await pushOk(p, [
+      evento(
+        p,
+        'venda.cancelada',
+        cancelamentoA(p, mista, ['vale_restituido', 'dinheiro_devolvido'], '20.00'),
+      ),
+    ]);
+    expect(duplo, JSON.stringify(duplo)).toMatchObject({
+      status: 'aplicado',
+      resultado: { cancelamento_duplo: true },
+    });
+    expect(await vale(valeId)).toMatchObject({ saldo: '100.00' });
+    expect((await movimentos(valeId)).filter((m) => m.tipo === 'estorno_utilizacao')).toHaveLength(2);
+  });
+
+  it('a v3 recusa o pagamento em vale sem o vale_id e o vale_id em outra forma; a v2 continua gravando como hoje', async () => {
+    const p = await novoPonto();
+    const produto = await criarProduto('PRODUTO VALE CRITERIO UNICO');
+    const e = emissao(p, '50.00');
+    const valeId = e.vales[0]!.id;
+    await pushOk(p, [evento(p, 'vale.emitido', e)]);
+    /** O pagamento em vale sem o `vale_id` e o `vale_id` num pagamento em dinheiro. */
+    const foraDoCriterio = () => {
+      const semId = vendaPaga(p, produto, [{ valor: '50.00', valeId }]);
+      (semId.pagamentos_venda[0] as Payload).vale_id = null;
+      const emDinheiro = vendaPaga(p, produto, [{ valor: '50.00' }]);
+      (emDinheiro.pagamentos_venda[0] as Payload).vale_id = valeId;
+      return [semId, emDinheiro];
+    };
+    const v3 = foraDoCriterio().map((v) => evento(p, 'venda.finalizada', v, 3));
+    const res = await pushOk(p, v3);
+    expect(res.map((x) => [x.status, x.erro?.codigo])).toEqual([
+      ['rejeitado', 'PAYLOAD_INVALIDO'],
+      ['rejeitado', 'PAYLOAD_INVALIDO'],
+    ]);
+    expect((await statusDoEvento(v3[1]!.evento_id)).resultado).toMatchObject({
+      detalhes: { pagamentos: [{ tipo_forma: 'dinheiro' }] },
+    });
+    // A v2 (o caixa instalado) grava as duas como antes, sem baixar o vale.
+    const v2 = await pushOk(
+      p,
+      foraDoCriterio().map((v) => evento(p, 'venda.finalizada', v, 2)),
+    );
+    expect(v2.map((x) => x.status)).toEqual(['aplicado', 'aplicado']);
+    expect(await vale(valeId)).toMatchObject({ saldo: '50.00' });
+    expect(await movimentos(valeId)).toHaveLength(1);
+  });
+
+  it('o pagamento gravado fora do critério: não baixa o vale que chega depois, e o vale da v3 sem o vale_id não sai em dinheiro', async () => {
+    // Vendas gravadas antes da conferência da v3 (o pagamento mudado direto no banco): a mesma regra pela forma.
+    const emissor = await novoPonto();
+    const p = await novoPonto();
+    const produto = await criarProduto('PRODUTO VALE GRAVADO FORA');
+    const e = emissao(emissor, '40.00');
+    const valeId = e.vales[0]!.id;
+    const antes = vendaPaga(p, produto, [{ valor: '10.00', valeId }]);
+    const [r] = await pushOk(p, [evento(p, 'venda.finalizada', antes, 3)]);
+    expect(r).toMatchObject({ status: 'aplicado', resultado: { vales: { pendentes: 1 } } });
+    await consultar(emp.nomeBanco, "update pagamentos_venda set tipo_forma = 'dinheiro' where id = $1", [
+      antes.pagamentos_venda[0]!.id,
+    ]);
+    await pushOk(emissor, [evento(emissor, 'vale.emitido', e)]);
+    expect(await vale(valeId)).toMatchObject({ saldo: '40.00' });
+    expect((await movimentos(valeId)).map((m) => m.tipo)).toEqual(['emissao']);
+    // A venda v3 paga com vale e o pagamento sem o `vale_id`: o vale não volta em dinheiro (D215).
+    const semId = vendaPaga(p, produto, [{ valor: '5.00', valeId }]);
+    await pushOk(p, [evento(p, 'venda.finalizada', semId, 3)]);
+    await consultar(emp.nomeBanco, 'update pagamentos_venda set vale_id = null where id = $1', [
+      semId.pagamentos_venda[0]!.id,
+    ]);
+    const [c] = await pushOk(p, [
+      evento(p, 'venda.cancelada', cancelamentoA(p, semId, ['devolvido_em_dinheiro'], '5.00')),
+    ]);
+    expect(c).toMatchObject({ status: 'rejeitado', erro: { codigo: 'PAYLOAD_INVALIDO' } });
+  });
+
+  it('"Cancelar e refazer": o transferido_de_id que não é de uma venda cancelada do caixa, no mesmo vale e valor, é recusado', async () => {
+    const p = await novoPonto();
+    const outraLoja = await novoPonto(loja2, 2);
+    const produto = await criarProduto('PRODUTO VALE TRANSFERIDO RECUSADO');
+    const e = emissao(p, '100.00');
+    const outro = emissao(p, '100.00');
+    const valeId = e.vales[0]!.id;
+    const outroVale = outro.vales[0]!.id;
+    const finalizada = vendaPaga(p, produto, [{ valor: '10.00', valeId }]);
+    const cancelada = vendaPaga(p, produto, [{ valor: '10.00', valeId }]);
+    const emDinheiro = vendaPaga(p, produto, [{ valor: '10.00' }]);
+    await pushOk(p, [
+      evento(p, 'vale.emitido', e),
+      evento(p, 'vale.emitido', outro),
+      evento(p, 'venda.finalizada', finalizada, 3),
+      evento(p, 'venda.finalizada', cancelada, 3),
+      evento(p, 'venda.finalizada', emDinheiro, 3),
+    ]);
+    const cancelamentos = await pushOk(p, [
+      evento(p, 'venda.cancelada', cancelamentoA(p, cancelada, ['transferido'])),
+      evento(p, 'venda.cancelada', cancelamentoA(p, emDinheiro, ['dinheiro_devolvido'], '10.00')),
+    ]);
+    expect(cancelamentos.map((x) => x.status)).toEqual(['aplicado', 'aplicado']);
+    expect(await vale(valeId)).toMatchObject({ saldo: '80.00' });
+    const origem = cancelada.pagamentos_venda[0]!.id;
+    /** A venda refeita no `ponto` com um pagamento por item de `pagamentos`, cada um transferido do seu. */
+    const refeita = (ponto: Ponto, pagamentos: Array<PagamentoTeste & { de: string }>) => {
+      const v = vendaPaga(ponto, produto, pagamentos);
+      v.pagamentos_venda.forEach((pg, n) => ((pg as Payload).transferido_de_id = pagamentos[n]!.de));
+      return v;
+    };
+    const casos: Array<[string, Ponto, VendaTeste]> = [
+      ['pagamento de origem inexistente', p, refeita(p, [{ valor: '10.00', valeId, de: uuidv7() }])],
+      [
+        'a venda do pagamento de origem não está cancelada',
+        p,
+        refeita(p, [{ valor: '10.00', valeId, de: finalizada.pagamentos_venda[0]!.id }]),
+      ],
+      [
+        'pagamento de origem de outro caixa',
+        outraLoja,
+        refeita(outraLoja, [{ valor: '10.00', valeId, de: origem }]),
+      ],
+      [
+        'pagamento de origem de outra forma',
+        p,
+        refeita(p, [{ valor: '10.00', valeId, de: emDinheiro.pagamentos_venda[0]!.id }]),
+      ],
+      [
+        'pagamento de origem de outro vale',
+        p,
+        refeita(p, [{ valor: '10.00', valeId: outroVale, de: origem }]),
+      ],
+      ['pagamento de origem com outro valor', p, refeita(p, [{ valor: '9.00', valeId, de: origem }])],
+      [
+        'pagamento de origem citado duas vezes',
+        p,
+        refeita(p, [
+          { valor: '10.00', valeId, de: origem },
+          { valor: '10.00', valeId, de: origem },
+        ]),
+      ],
+    ];
+    for (const [motivo, ponto, v] of casos) {
+      const ev = evento(ponto, 'venda.finalizada', v, 3);
+      const [r] = await pushOk(ponto, [ev]);
+      expect(r, motivo).toMatchObject({ status: 'rejeitado', erro: { codigo: 'PAYLOAD_INVALIDO' } });
+      expect((await statusDoEvento(ev.evento_id)).resultado, motivo).toMatchObject({
+        detalhes: { pagamentos: expect.arrayContaining([expect.objectContaining({ motivo })]) },
+      });
+    }
+    // Nenhuma das recusadas mexeu nos vales: o pagamento da venda que continua finalizada não voltou ao vale.
+    expect(await vale(valeId)).toMatchObject({ saldo: '80.00' });
+    expect(await vale(outroVale)).toMatchObject({ saldo: '100.00' });
+    // A certa passa a baixa; outra venda que cite o mesmo pagamento depois é recusada.
+    const [certa] = await pushOk(p, [
+      evento(p, 'venda.finalizada', refeita(p, [{ valor: '10.00', valeId, de: origem }]), 3),
+    ]);
+    expect(certa).toMatchObject({ status: 'aplicado', resultado: { vales: { transferidas: 1 } } });
+    const deNovo = evento(p, 'venda.finalizada', refeita(p, [{ valor: '10.00', valeId, de: origem }]), 3);
+    const [recusada] = await pushOk(p, [deNovo]);
+    expect(recusada).toMatchObject({ status: 'rejeitado', erro: { codigo: 'PAYLOAD_INVALIDO' } });
+    expect((await statusDoEvento(deNovo.evento_id)).resultado).toMatchObject({
+      detalhes: { pagamentos: [{ motivo: 'pagamento de origem já transferido para outra venda' }] },
+    });
+    expect(await vale(valeId)).toMatchObject({ saldo: '80.00' });
+  });
+
+  it('a venda v3 paga com o vale cancelado abre o VALE_INVALIDO_UTILIZADO pela hora da finalização, com a utilização lançada', async () => {
+    const p = await novoPonto();
+    const produto = await criarProduto('PRODUTO VALE CANCELADO NA VENDA');
+    const e = emissao(p, '20.00');
+    const valeId = e.vales[0]!.id;
+    await pushOk(p, [
+      evento(p, 'vale.emitido', e),
+      evento(p, 'vale.cancelado', cancelamento(p, valeId, '20.00')),
+    ]);
+    // Iniciada antes do cancelamento do vale (há 1,5 h) e finalizada depois: vale a hora da finalização.
+    const v = vendaPaga(p, produto, [{ valor: '5.00', valeId }]);
+    v.vendas.iniciada_em = horasAtras(3);
+    const [r] = await pushOk(p, [evento(p, 'venda.finalizada', v, 3)]);
+    expect(r, JSON.stringify(r)).toMatchObject({
+      status: 'aplicado',
+      resultado: { vales: { utilizacoes: 1 } },
+    });
+    expect(r!.resultado!.alertas).toContain('VALE_INVALIDO_UTILIZADO');
+    expect(await alertasDoVale('VALE_INVALIDO_UTILIZADO', valeId)).toMatchObject([
+      {
+        severidade: 'critico',
+        dados: {
+          vale_id: valeId,
+          motivo: 'cancelado',
+          valor: '-5.00',
+          ocorrido_em: v.vendas.finalizada_em,
+          terminal_id: p.terminal,
+        },
+      },
+    ]);
+    expect((await movimentos(valeId)).filter((m) => m.tipo === 'utilizacao')).toMatchObject([
+      { valor: '-5.00', pagamento_venda_id: v.pagamentos_venda[0]!.id },
+    ]);
+    expect(await vale(valeId)).toMatchObject({ saldo: '-5.00', status: 'cancelado' });
+  });
+
+  it('a reserva que venceu antes de a venda chegar também passa a consumida', async () => {
+    const p = await novoPonto();
+    const produto = await criarProduto('PRODUTO VALE RESERVA VENCIDA');
+    const e = emissao(p, '30.00');
+    const valeId = e.vales[0]!.id;
+    await pushOk(p, [evento(p, 'vale.emitido', e)]);
+    const v = vendaPaga(p, produto, [{ valor: '12.00', valeId }]);
+    const pg = v.pagamentos_venda[0]!.id;
+    await reservar(valeId, p, v.vendas.id, pg, '12.00');
+    await consultar(
+      emp.nomeBanco,
+      "update reservas_vale set status = 'expirada', expira_em = now() - interval '1 minute' where pagamento_venda_id = $1",
+      [pg],
+    );
+    const [r] = await pushOk(p, [evento(p, 'venda.finalizada', v, 3)]);
+    expect(r, JSON.stringify(r)).toMatchObject({
+      status: 'aplicado',
+      resultado: { vales: { utilizacoes: 1, reservas_consumidas: 1 } },
+    });
+    expect(await statusReserva(pg)).toMatchObject({ status: 'consumida', consumida_em: expect.any(Date) });
+  });
+
+  it('a v1 e a v2 com pagamento em vale: o caixa cancela devolvendo em dinheiro e a prévia do ERP não conta o vale', async () => {
+    const p = await novoPonto();
+    const fechado = await novoPonto();
+    const produto = await criarProduto('PRODUTO VALE V1 V2 CANCELA');
+    const e = emissao(p, '50.00');
+    const valeId = e.vales[0]!.id;
+    const v1 = vendaPaga(p, produto, [{ valor: '6.00', valeId }]);
+    const v2 = vendaPaga(fechado, produto, [{ valor: '7.00', valeId }, { valor: '3.00' }]);
+    await pushOk(p, [evento(p, 'vale.emitido', e), evento(p, 'venda.finalizada', v1, 1)]);
+    await pushOk(fechado, [evento(fechado, 'venda.finalizada', v2, 2)]);
+    // No caixa (0.14.x): o vale da v1 nunca baixou, e a devolução em dinheiro continua aceita.
+    const [c] = await pushOk(p, [
+      evento(p, 'venda.cancelada', cancelamentoA(p, v1, ['devolvido_em_dinheiro'], '6.00')),
+    ]);
+    expect(c, JSON.stringify(c)).toMatchObject({ status: 'aplicado' });
+    expect(c!.resultado).not.toHaveProperty('vales_estornados');
+    // Pelo ERP (a sessão fechada): nada volta ao vale, e a forma de devolução vale para o total.
+    await consultar(
+      emp.nomeBanco,
+      "update sessoes_caixa set status = 'fechada', fechada_em = now() where id = $1",
+      [fechado.sessao],
+    );
+    const previa = await amb.http().get(`/api/vendas/${v2.vendas.id}/cancelamento`).set(bearer());
+    expect(previa.status, JSON.stringify(previa.body)).toBe(200);
+    expect(previa.body).toMatchObject({
+      podeCancelar: true,
+      exigeFormaDevolucao: true,
+      valorVoltaAoVale: '0.00',
+      valorADevolver: '10.00',
+    });
+    expect(await vale(valeId)).toMatchObject({ saldo: '50.00' });
+    expect((await movimentos(valeId)).map((m) => m.tipo)).toEqual(['emissao']);
+  });
+
+  it('cancelamento pelo ERP da venda v3 com o vale desconhecido: a prévia conta o vale, o alerta fecha e o vale chega cheio', async () => {
+    const emissor = await novoPonto();
+    const p = await novoPonto();
+    const produto = await criarProduto('PRODUTO VALE DESCONHECIDO ERP');
+    const e = emissao(emissor, '40.00');
+    const valeId = e.vales[0]!.id;
+    const v = vendaPaga(p, produto, [{ valor: '15.00', valeId }, { valor: '5.00' }]);
+    const [r] = await pushOk(p, [evento(p, 'venda.finalizada', v, 3)]);
+    expect(r).toMatchObject({ status: 'aplicado', resultado: { vales: { pendentes: 1 } } });
+    await consultar(
+      emp.nomeBanco,
+      "update sessoes_caixa set status = 'fechada', fechada_em = now() where id = $1",
+      [p.sessao],
+    );
+    const previa = await amb.http().get(`/api/vendas/${v.vendas.id}/cancelamento`).set(bearer());
+    expect(previa.status, JSON.stringify(previa.body)).toBe(200);
+    expect(previa.body).toMatchObject({
+      exigeFormaDevolucao: true,
+      valorVoltaAoVale: '15.00',
+      valorADevolver: '5.00',
+    });
+    const cancelada = await amb.http().post(`/api/vendas/${v.vendas.id}/cancelar`).set(bearer()).send({
+      motivo: 'Venda registrada com erro no caixa',
+      confirmarAvisos: true,
+      formaDevolucao: 'dinheiro_cofre',
+    });
+    expect(cancelada.status, JSON.stringify(cancelada.body)).toBe(200);
+    expect(await alertasDoVale('VALE_DESCONHECIDO', valeId)).toMatchObject([
+      {
+        chave_deduplicacao: `vale_desconhecido:${v.pagamentos_venda[0]!.id}`,
+        resolvido_em: expect.any(Date),
+        resolucao: 'Venda cancelada antes de o vale chegar: nenhuma utilização a lançar.',
+      },
+    ]);
+    const [emitido] = await pushOk(emissor, [evento(emissor, 'vale.emitido', e)]);
+    expect(emitido).toMatchObject({ status: 'aplicado', resultado: { saldo: '40.00' } });
+    expect((await movimentos(valeId)).map((m) => m.tipo)).toEqual(['emissao']);
+  });
+
+  it('depois das vendas e dos cancelamentos, o saldo de todo vale continua a soma dos movimentos', async () => {
     const divergentes = await consultar<{ id: string }>(
       emp.nomeBanco,
       `select v.id from vales v

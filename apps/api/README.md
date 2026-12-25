@@ -9553,6 +9553,86 @@ pela recomendação, aval do dono de 24/12/2026).
      `VALE_CODIGO_DUPLICADO`, o Aplicar com novo código pulando o código do caixa 00 já usado e o resgate retido
      liberado; o código de outra loja, de outro caixa e com o dígito errado, e o Aplicar com novo código recusado
      (422) nesse erro; o saldo igual à soma em todos os vales, com vales próprios do teste).
+268. **O vale como pagamento na v3 e o estorno no cancelamento** (Fase 3, F3-B42; SYNC 10.1, 10.2, 10.4, 14.4;
+     MD 3.13.2; D212, D215; sem migração; `sync/handlers/{vales.ts,vendas.ts,cancelamento.ts}`,
+     `vendas/cancelamento-erp.ts`; `PreviaCancelamentoVenda` em `packages/shared/src/vendas.ts`).
+     - **A baixa só na venda que nasceu na v3.** O `venda.finalizada` com `ctx.versaoOrigem >= 3` (também no
+       Reprocessar e no "Aplicar com novo número", que reaplicam pela versão em que o evento nasceu) baixa o vale de
+       cada pagamento aprovado com `tipo_forma = 'vale'` e `vale_id` (`pagamentosComVale`). A v1 e a v2 com pagamento em
+       vale continuam como antes: gravam o pagamento e não baixam nada (a forma é indisponível no 0.14.x e anteriores).
+       A v3 segue fora de `versoes_schema` até o F3-B53: nenhum caixa instalado chega a este caminho.
+     - **Um critério só para o pagamento que baixa o vale** (achado da revisão do F3-B42): a forma vale **com** o
+       `vale_id`, em todo lugar: a baixa da venda (`pagamentosComVale`), as utilizações pendentes
+       (`lancarUtilizacoesPendentes`, que antes olhava só o `vale_id`), o estorno do caixa e o do ERP e o `valor_vale`
+       da prévia. A v3 confere no `preparar` (`conferirPagamentosV3`): o pagamento aprovado em vale sem o `vale_id`
+       (não baixaria nada e, no cancelamento, sairia da gaveta em dinheiro) e o `vale_id` em pagamento de outra forma
+       (baixaria o vale quando ele chegasse, e o cancelamento devolveria ao vale e em dinheiro) são `PAYLOAD_INVALIDO`,
+       como o código fora do formato do F3-B41. No cancelamento do caixa, o "vale da v3" é a forma vale da venda que
+       nasceu na v3, com ou sem o `vale_id` (a venda gravada antes da conferência também não devolve o vale em
+       dinheiro). A v1 e a v2 continuam aceitando os dois casos, como hoje.
+     - **A ordem das travas (14.4).** Logo depois da conferência da venda já gravada (o `ja_existia` não trava nada),
+       `travarValesDaVenda` trava em ordem de id os vales dos pagamentos e o da baixa transferida, antes do estoque e de
+       qualquer outra escrita; a reserva vem depois do vale. O cancelamento do caixa (7300001 → venda → vales), o do ERP
+       (7300001 → venda → vales) e o push da venda (7300001 → vales) nunca invertem a ordem, e a reserva online do
+       F3-B45 só pega o vale e a reserva.
+     - **Vale conhecido.** A `utilizacao` (−valor, a hora da finalização, o operador, o terminal e o evento) entra pelo
+       `uq_movimentos_vale_pagamento` (o reenvio e a reaplicação não baixam duas vezes), com o `VALE_INVALIDO_UTILIZADO`
+       do vale cancelado ou vencido (a regra do F3-B41) e o saldo pela soma: o mesmo vale em dois caixas offline fica
+       negativo e abre o `VALE_SALDO_NEGATIVO` com as duas vendas nas utilizações. A reserva do mesmo
+       `pagamento_venda_id` passa a `consumida` (também a `expirada`, que já não segurava o saldo). O pagamento de venda
+       nunca chega por um `vale.utilizado` (o contrato recusa o movimento com venda ou pagamento: `PAYLOAD_INVALIDO`).
+     - **Vale desconhecido (D212).** O pagamento é gravado sem o movimento (a FK) e abre o `VALE_DESCONHECIDO` dele
+       (aviso, `vale_desconhecido:<pagamento_venda_id>`, com `origem: 'venda'`, o vale, a venda, o pagamento, o valor, a
+       hora, o usuário, o terminal e o evento); o `lancarUtilizacoesPendentes` do F3-B41 lança quando o vale chegar, agora
+       só os pagamentos aprovados.
+     - **"Cancelar e refazer" (`transferido_de_id`, PDV 18.3).** O cancelamento com `estorno = 'transferido'` não
+       devolve o vale; a venda refeita, com o pagamento em vale que aponta para o antigo, estorna a utilização dele e
+       lança a sua (o saldo não muda, e cada pagamento fica com o seu par utilização/estorno). Hoje o PDV nunca manda o
+       campo (Fase 6); a regra fica pronta para não baixar em dobro. A v3 confere o pagamento citado no `preparar`
+       (`conferirPagamentosV3`, achado da revisão): ele existe, é de uma venda **cancelada** do mesmo caixa, da mesma
+       forma e, no vale, do mesmo `vale_id` e com o mesmo valor, e nenhum outro pagamento (do mesmo payload ou de outra
+       venda) o cita; senão `PAYLOAD_INVALIDO` com o motivo de cada um em `detalhes.pagamentos`. Sem isso, um terminal
+       (com defeito ou com a credencial vazada) devolveria ao vale a utilização de qualquer pagamento, de outra loja ou
+       de uma venda que continua finalizada, sem cancelamento nem alerta. A venda cancelada com `vale_restituido` já
+       devolveu: a transferência não acha utilização sem estorno e o vale não volta duas vezes.
+     - **Cancelamento no caixa (forma A).** `estornoCombina`: `vale_restituido` só na forma vale, e o pagamento em vale
+       da venda que nasceu na v3 (`vendaNasceuNaV3`, pelo primeiro `venda.finalizada` aplicado) só aceita
+       `vale_restituido` ou `transferido` (`PAYLOAD_INVALIDO`: o vale nunca volta também em dinheiro; na v1 e na v2 a
+       forma vale continua como antes). Antes do estoque, `estornarValesDaVenda` lança um `estorno_utilizacao` (+valor)
+       por pagamento que baixou o vale e ainda não tem estorno (o mesmo índice único por pagamento e tipo: o reenvio e o
+       `CANCELAMENTO_DUPLO`, que não chama o estorno, nunca devolvem duas vezes), recalcula o saldo e fecha o
+       `VALE_DESCONHECIDO` da utilização ainda pendente ("Venda cancelada antes de o vale chegar: nenhuma utilização a
+       lançar."; a venda cancelada já ficava fora do `lancarUtilizacoesPendentes`). O resultado e a auditoria levam
+       `vales_estornados`, `valor_volta_ao_vale` e `vales_pendentes_fechados`.
+     - **Cancelamento em andamento (forma B).** `liberarReservasDaVenda`: as reservas `ativa` da venda (pelo `venda_id`,
+       também a do pagamento removido antes do cancelamento) e dos pagamentos do payload passam a `liberada`, com os
+       vales travados antes; o saldo não muda (`reservas_vale_liberadas` no resultado e na auditoria).
+     - **Cancelamento pelo ERP (D215).** O mesmo `estornarValesDaVenda` (sem terminal nem evento) antes do estoque.
+       `VendaParaCancelar.valorVale` = os pagamentos aprovados em vale da venda v3 ainda sem estorno; `valorADevolver` =
+       total − `valorVale` (nunca abaixo de zero); `exigeFormaDevolucao` passa a olhar o resto (a venda paga só com vale
+       não pede forma, a mista pede só para o resto). A prévia ganha `valorVoltaAoVale` e `valorADevolver` (README do ERP
+       › decisão 120); a auditoria grava `valor_volta_ao_vale`, `valor_a_devolver`, `vales_estornados` e
+       `pendente_fase_4.valor` = o valor a devolver (era o total: a Fase 4 herdaria a devolução em dobro), e a descrição
+       diz "R$ X voltam ao vale" e "devolução ao cliente de R$ Y" (sem vale, o texto de antes).
+     - **Fora:** o caixa que paga e cancela com vale (F3-B46, F3-B48), o `troca.registrada` e o `trocas.venda_nova_id`
+       (F3-B43), as rotas online das reservas (F3-B45), o painel e o fechamento automático do `VALE_SALDO_NEGATIVO` quando
+       o saldo volta a zero (F3-B50) e o anúncio da v3 (F3-B53).
+     Testes: `cancelamento.spec.ts` (o `vale_restituido` só na forma vale; o vale da v3 só volta ao vale ou é
+     transferido; a v1/v2 como antes); `cancelamento-erp.spec.ts` (o `valorADevolver` e a forma só para o resto);
+     `test/integracao/vales-eventos.test.ts` (o uso parcial e o total com a reserva consumida e o reenvio; o mesmo vale
+     em dois caixas offline, com o saldo negativo e as duas vendas no alerta; a venda antes do vale, com um alerta por
+     pagamento, lançada quando o vale chega, e a cancelada antes não; o `vale.utilizado` forjado com o pagamento
+     recusado; a v1 direta e a v1, a v2 e a v3 pelo "Aplicar com novo número", só a v3 baixando; o cancelamento no caixa
+     que devolve uma vez só e as recusas do vale em dinheiro e do `vale_restituido` fora do vale; o "Cancelar e refazer";
+     a forma B liberando as reservas da venda e não a de outra; o cancelamento pelo ERP da venda mista e da paga só com
+     vale, com a prévia, a forma, a auditoria e o do caixa depois sem devolver de novo; e, da revisão, a v3 recusando o
+     vale sem `vale_id` e o `vale_id` em dinheiro (a v2 aceitando), o pagamento gravado fora do critério que não baixa o
+     vale que chega nem sai em dinheiro, cada recusa do `transferido_de_id` (inexistente, venda não cancelada, outro
+     caixa, outra forma, outro vale, outro valor, citado duas vezes, já transferido), o `VALE_INVALIDO_UTILIZADO` da
+     venda paga com vale cancelado pela hora da finalização, a reserva `expirada` consumida, a v1 cancelada no caixa em
+     dinheiro e a prévia do ERP da v2 sem contar o vale, e o cancelamento pelo ERP com o vale desconhecido; o saldo igual
+     à soma);
+     `cancelamento-erp.test.ts` (a prévia com os campos novos).
 
 ## O que ainda não foi feito (Fase 0)
 
