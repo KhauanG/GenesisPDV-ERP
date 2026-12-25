@@ -196,6 +196,8 @@ jobs:
           file: apps/erp-web/Dockerfile
           tags: genesis-web:ci
           push: false
+          # Carregada no Docker do runner para o teste dos domínios do download (abaixo).
+          load: true
           provenance: false
           cache-from: type=gha,scope=genesis-web
 
@@ -256,6 +258,12 @@ jobs:
       # estado.json só com os campos permitidos, a autoatualização, o instalar-vigia.sh e o systemd-analyze verify.
       - name: Vigia da implantação (testes de unidade)
         run: bash infra/producao/teste/testar-vigia-implantacao.sh
+
+      # OP-B10 (D281): os dois routers do download no compose de produção (com e sem DOWNLOAD_DOMINIO_ALTERNATIVO) e,
+      # na imagem do ERP, os nomes que o nginx atende como download (download. e downloadgenesis.) e os que continuam
+      # no ERP.
+      - name: Domínios do download (compose e nginx da imagem do ERP)
+        run: bash infra/producao/teste/testar-dominios-download.sh --imagem genesis-web:ci
 
       - name: Compose de produção válido (e dentro dos 3136 MiB somados, com o banco, os arquivos, o backup e a tarefa)
         run: |

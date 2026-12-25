@@ -462,6 +462,10 @@ job_imagens() {
   passo 'Vigia da implantação (testes de unidade e systemd-analyze verify)' \
     bash infra/producao/teste/testar-vigia-implantacao.sh || return 1
   passo 'Compose de produção válido (e dentro dos 3136 MiB somados)' compose_producao || return 1
+  # OP-B10 (D281): os dois routers do download no compose (com e sem a variável nova) e, na imagem recém-montada, os
+  # nomes que o nginx atende como download (download. e downloadgenesis.) e os que continuam no ERP.
+  passo 'Domínios do download (compose e nginx da imagem do ERP)' \
+    bash infra/producao/teste/testar-dominios-download.sh --imagem genesis-web:verificacao-local || return 1
 }
 
 job_pdv() {

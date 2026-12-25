@@ -297,3 +297,40 @@ roteiro do Windows do dono passar:
 - **Pronto:** testes verdes; README de `infra/producao` › Vigia da implantação (a reinstalação do PR-16b é a última
   feita à mão; quando ainda é preciso o comando: só se o vigia parou ou foi desligado), README da API › decisões,
   CLAUDE.md; nada muda na API, no ERP, no PDV nem nas migrações.
+
+### OP-B10 — A página de download do PDV também em `downloadgenesis.grupoicebeer.com.br` (D281)
+
+- **Pedido do dono (25/12/2026):** "Hospede essa versão do pdv e as próximas em downloadgenesis.grupoicebeer.com.br".
+  O registro A `downloadgenesis` no DNS da Hostinger, apontando para a mesma VPS, é criado fora do repositório (pelo
+  dono ou pela sessão do canal, sem mexer nos outros registros).
+- **Objetivo:** a mesma página de download (a página, `/pdv/atual.json`, o instalador em `/pdv/` e o
+  `/implantacao/estado.json`) responde, com certificado próprio do Let's Encrypt, em `downloadgenesis.<domínio>`, sem
+  tirar o `download.<domínio>` (D281: os dois ficam; o antigo continua sendo o do `estado.json`, do
+  `implantar-sem-actions.sh`, do `acompanhar-implantacao.sh` e das conferências do release; o novo é o que se passa às
+  lojas). Nenhum comando novo na VPS: o `.env` que existe lá não muda, e o endereço novo sai de um padrão no
+  `docker-compose.yml` (variável opcional, por exemplo `DOWNLOAD_DOMINIO_ALTERNATIVO`, com o padrão
+  `downloadgenesis.grupoicebeer.com.br`, documentada no `compose.env.exemplo`).
+- **Como:**
+  - Traefik: um **router próprio** para o endereço novo (por exemplo `genesis-download-alternativo`), com o mesmo
+    entrypoint, o mesmo certresolver e o mesmo serviço `genesis-web`, e não um `Host(a) || Host(b)` no router que existe:
+    assim o certificado do endereço novo é pedido à parte, e um DNS ainda sem propagar ou uma falha do Let's Encrypt no
+    novo não mexe no certificado nem na renovação do `download.` (os labels dos dois routers no mesmo container).
+  - nginx (`apps/erp-web/nginx/genesis.conf`): o `server` do download passa a atender os dois nomes (hoje
+    `server_name ~^download\.;`, que não casa com `downloadgenesis.`; por exemplo `~^download(genesis)?\.`), com os
+    mesmos cabeçalhos e a mesma CSP; qualquer outro host continua caindo no ERP (o `default_server`). Nada do ERP muda.
+  - A página (`nginx/download/`) não pode ter o endereço antigo fixo (conferir `index.html` e `pagina.js`: os links
+    são relativos).
+- **Fora do escopo:** tirar o `download.`; mudar o que o vigia publica ou de onde (continua o último GitHub Release
+  `pdv-vX.Y.Z`, D120: a sessão não escreve no GitHub, então cada versão nova do PDV continua dependendo de o dono criar o
+  release pelo site); mexer no DNS pelo repositório.
+- **Teste:** onde o roteamento por host já é testado (o teste da imagem do ERP/nginx no job `imagens`, o
+  `infra/producao/teste/testar-local.sh` com o Traefik local e o compose de produção, e o que o
+  `scripts/verificar-local.sh` roda): o host `downloadgenesis.<domínio de teste>` recebe a página de download, o
+  `/pdv/atual.json` e os cabeçalhos do download (a CSP do download, não a do ERP); `download.` continua igual; um host
+  qualquer (`downloadx.`, `genesis.`, o do ERP) continua no ERP; o compose de produção valida (`docker compose config`)
+  com e sem a variável nova no `.env`, e os dois routers têm o certresolver.
+- **Pronto:** testes verdes; README de `infra/producao` (o desenho dos domínios, a tabela das variáveis, a conferência
+  do DNS com `getent hosts`, a Página de download do PDV: os dois endereços e qual passar às lojas), README do PDV
+  (Instalar na loja: o endereço novo; as conferências da sessão continuam no antigo), `docs/arquitetura/visao-geral.md`
+  (domínios), README da API › decisões (se o `estado.json` for citado), D281 em `docs/planos/decisoes-do-dono.md` e no
+  `docs/roadmap.md` §16, `docs/andamento.md`; nada muda na API, no banco, no PDV nem nas migrações.

@@ -52,11 +52,12 @@ echo 'services: {}' >"$RAIZ/infra/producao/docker-compose.yml"
 for s in infra/producao/backup/testar-genesis-backup.sh infra/producao/backup/testar-preparar-b2.sh infra/producao/teste/testar-implantar-logs.sh \
   infra/producao/teste/testar-instalar.sh infra/producao/teste/testar-migrar-banco.sh \
   infra/producao/teste/testar-implantar-sem-actions.sh infra/producao/teste/testar-vigia-implantacao.sh \
-  scripts/testar-verificar-local.sh scripts/testar-acompanhar-implantacao.sh \
+  infra/producao/teste/testar-dominios-download.sh scripts/testar-verificar-local.sh scripts/testar-acompanhar-implantacao.sh \
   apps/pdv/instalador/linux-wine/gerar-instalador.sh apps/pdv/instalador/linux-wine/testar-instalador.sh \
   apps/pdv/instalador/linux-wine/teste/testar-gerar-instalador.sh \
   apps/pdv/instalador/linux-wine/teste/testar-publicar-release.sh; do
-  printf '#!/usr/bin/env bash\necho "%s $(pwd)" >>"$REGISTRO"\n' "$s" >"$RAIZ/$s"
+  # Registra também os argumentos (o --imagem do testar-dominios-download.sh decide se a metade do nginx roda).
+  printf '#!/usr/bin/env bash\necho "%s ${*:+$* }$(pwd)" >>"$REGISTRO"\n' "$s" >"$RAIZ/$s"
 done
 cat >"$RAIZ/apps/api/test/e2e-pdv/rodar.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -181,6 +182,7 @@ em_ordem 'pnpm install --frozen-lockfile' 'pnpm format:check' 'pnpm lint' 'pnpm 
   "infra/producao/teste/testar-migrar-banco.sh $RAIZ" "infra/producao/teste/testar-implantar-sem-actions.sh $RAIZ" \
   "infra/producao/teste/testar-vigia-implantacao.sh $RAIZ" \
   'docker compose --project-directory . -f docker-compose.yml config -q' \
+  "infra/producao/teste/testar-dominios-download.sh --imagem genesis-web:verificacao-local $RAIZ" \
   "dotnet restore GenesisPDV.slnx --locked-mode | cwd=$RAIZ/apps/pdv" \
   "dotnet build GenesisPDV.slnx --no-restore -c Release | cwd=$RAIZ/apps/pdv" \
   "dotnet test --solution GenesisPDV.slnx --no-build -c Release | cwd=$RAIZ/apps/pdv TETO=800" \
