@@ -60,6 +60,7 @@ import {
   pessoasEmails,
   pessoasEnderecos,
   pessoasTelefones,
+  saldosVasilhamePessoas,
   usuarios,
 } from '../database/empresa/schema/index.js';
 import { garantirMunicipio } from '../lojas/municipio.js';
@@ -369,7 +370,10 @@ export class PessoasController {
     return (await this.s.tenancy.cx().consulta((db) => detalhe(db, id)))!;
   }
 
-  /** ERP 7.2: com parcelas em aberto só inativar. Vendas a prazo e documentos fiscais entram com as fases deles. */
+  /**
+   * ERP 7.2: com parcelas em aberto ou cascos em comodato (saldo maior que zero, F3-B39) só inativar. Vendas a prazo e
+   * documentos fiscais entram com as fases deles.
+   */
   @Permissao('pessoas.excluir')
   @Delete(':id')
   @HttpCode(204)
@@ -401,6 +405,23 @@ export class PessoasController {
           throw new ErroApi(
             'REGRA_NEGOCIO',
             'A pessoa tem parcelas em aberto: inative o cadastro em vez de excluir.',
+          );
+        }
+        // F3-B39: quem está com cascos da loja em comodato continua no cadastro (o caixa precisa achá-lo para a baixa).
+        const [comodato] = await tx
+          .select({ n: count() })
+          .from(saldosVasilhamePessoas)
+          .where(
+            and(
+              eq(saldosVasilhamePessoas.pessoaId, id),
+              gt(saldosVasilhamePessoas.quantidade, '0'),
+              isNull(saldosVasilhamePessoas.excluidoEm),
+            ),
+          );
+        if ((comodato?.n ?? 0) > 0) {
+          throw new ErroApi(
+            'REGRA_NEGOCIO',
+            'A pessoa tem cascos em comodato: inative o cadastro em vez de excluir.',
           );
         }
         const [usuario] = await tx

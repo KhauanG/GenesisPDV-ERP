@@ -20,7 +20,11 @@
  *   desconhecido e o do item cancelado não baixam; o vinculado sem saldo próprio entra só no custo, pelo de referência;
  * - o casco cobrado (`vasilhame_item_origem_id`) sai como `VASILHAME_VENDIDO` no lugar do `VENDA_PDV`; os cascos
  *   trazidos (`vasilhames[].devolvidos`) entram como `VASILHAME_DEVOLVIDO` no tipo `vasilhame_vazio`, com o
- *   `documento_item_id` derivado da venda (T4); `emprestados` > 0 (comodato) é da Fase 3 e recusa o evento;
+ *   `documento_item_id` derivado da venda (T4); `emprestados` > 0 (comodato, só no evento que nasceu na v3, F3-B39):
+ *   `VASILHAME_EMPRESTADO` (−) no tipo **padrão**, como o casco cobrado, e não no `vasilhame_vazio` (D200), com o mesmo
+ *   item derivado, fora do `custo_total`; e o empréstimo em `movimentos_comodato` para a pessoa (alias resolvido),
+ *   também do casco que não controla estoque (`estoques/comodato.ts`). Na v1 e na v2 o empréstimo recusa o evento,
+ *   também no Reprocessar (`versaoOrigem`);
  * - quantidade na unidade base (o PDV já multiplica o fardo), com `unidade_documento`/`fator` do código lido;
  *   `data_movimento = finalizada_em`; saldo negativo nunca recusa (15.1, O15 do dono): vira um `ESTOQUE_NEGATIVO`
  *   deduplicado por estoque, produto e variação;
@@ -73,14 +77,17 @@ import {
   NUMERO_VENDA_MAXIMO,
   payloadVendaFinalizadaSchema,
   payloadVendaFinalizadaV2Schema,
+  payloadVendaFinalizadaV3Schema,
   type Dec,
   type PayloadVendaCanceladaEmAndamento,
   type PayloadVendaFinalizada,
   type PayloadVendaFinalizadaV2,
+  type PayloadVendaFinalizadaV3,
 } from '@genesis/shared';
 import { eq, getTableColumns, inArray, sql } from 'drizzle-orm';
 import type { PgTable } from 'drizzle-orm/pg-core';
 import { agruparEm } from '../../comum/colecoes.js';
+import { lancarComodato } from '../../estoques/comodato.js';
 import { compensarDefinir } from '../../estoques/compensacao.js';
 import {
   itemDerivadoDocumento,
@@ -838,11 +845,14 @@ export async function escolherEstoque(
 async function prepararVenda(ctx: ContextoHandler, p: PayloadVendaFinalizadaV2): Promise<VendaPreparada> {
   const { tx } = ctx;
   const comodato = p.vasilhames.filter((x) => x.emprestados > 0);
-  if (comodato.length) {
-    // `VASILHAME_EMPRESTADO` e `saldos_vasilhame_pessoas` são do comodato (Fase 3, O14 do dono).
-    throw new ErroRegraEvento('PAYLOAD_INVALIDO', 'Cascos emprestados (comodato) ainda não são aceitos.', {
-      produtos_vasilhame: comodato.map((x) => x.produto_vasilhame_id),
-    });
+  if (comodato.length && ctx.versaoOrigem < 3) {
+    // F3-B39: o comodato é da v3 (a onda da R4). A v1 e a v2 com cascos emprestados continuam recusadas pela versão em
+    // que o evento nasceu, para um evento parado em `erro` não virar comodato no Reprocessar.
+    throw new ErroRegraEvento(
+      'PAYLOAD_INVALIDO',
+      'Cascos emprestados (comodato) só são aceitos no venda.finalizada v3.',
+      { produtos_vasilhame: comodato.map((x) => x.produto_vasilhame_id), versao_origem: ctx.versaoOrigem },
+    );
   }
   if (ctx.versaoOrigem >= 2) {
     // F3-B14: o movimento do complemento leva o id da linha dele como `documento_item_id` (T4). Com o id de um item da
@@ -1277,6 +1287,37 @@ function complementosDaVenda(
   });
 }
 
+/**
+ * A pessoa do empréstimo de cascos (F3-B39): a da linha do `vasilhames`, que o contrato exige com `emprestados > 0`
+ * (desde a v1), com o alias resolvido para a definitiva (MD 3.5.2; o cliente mesclado no ERP).
+ */
+const pessoaDoComodato = (prep: VendaPreparada, x: { pessoa_id?: string | null }): string =>
+  resolverPessoa(prep, x.pessoa_id)!;
+
+/**
+ * Os empréstimos de cascos da venda em `movimentos_comodato` (F3-B39; D201): um por pessoa e casco (o mesmo casco
+ * repetido no bloco soma no `lancarComodato`), também do casco que não controla estoque, com a loja e o terminal do
+ * caixa e a data da venda.
+ */
+function emprestimosDaVenda(ctx: ContextoHandler, p: PayloadVendaFinalizadaV2, prep: VendaPreparada) {
+  const v = p.vendas;
+  return p.vasilhames
+    .filter((x) => x.emprestados > 0)
+    .map((x) => ({
+      pessoaId: pessoaDoComodato(prep, x),
+      produtoVasilhameId: minusculo(x.produto_vasilhame_id),
+      lojaId: ctx.terminal.lojaId,
+      quantidade: decTexto(x.emprestados, 3),
+      tipo: 'emprestimo' as const,
+      documentoTipo: 'venda' as const,
+      documentoId: minusculo(v.id),
+      terminalId: ctx.terminal.terminalId,
+      operadorId: v.operador_id,
+      eventoId: ctx.evento.evento_id,
+      ocorridoEm: new Date(v.finalizada_em!),
+    }));
+}
+
 /** As linhas de movimento do documento (antes de somar as iguais e travar, `lancarDocumento`). */
 function montarMovimentos(
   ctx: ContextoHandler,
@@ -1386,6 +1427,24 @@ function montarMovimentos(
   }
   for (const x of p.vasilhames) {
     const casco = cad.produtos.get(minusculo(x.produto_vasilhame_id))!;
+    if (x.emprestados > 0 && casco.controlaEstoque) {
+      // F3-B39 (D200): o casco emprestado sai da loja junto com o cheio, do tipo padrão (o do casco cobrado), e não da
+      // pilha de vazios; ao custo médio da linha, sem entrar no custo da venda (item derivado, como os vazios).
+      linhas.push({
+        ...base,
+        produtoId: x.produto_vasilhame_id,
+        variacaoId: null,
+        tipoEstoqueId: precisaTipo(cad.tipoEstoquePadraoId, 'padrão'),
+        tipoMovimento: 'VASILHAME_EMPRESTADO',
+        quantidade: decTexto(dec(x.emprestados).neg(), 3),
+        custoUnitario: null,
+        custoReferencia: casco.precoCusto,
+        precoVenda: null,
+        documentoItemId: itemDerivadoDocumento(v.id, 'vasilhames'),
+        pessoaId: pessoaDoComodato(prep, x),
+        unidadeDocumento: casco.sigla,
+      });
+    }
     if (x.devolvidos <= 0 || !casco.controlaEstoque) continue;
     linhas.push({
       ...base,
@@ -1680,6 +1739,8 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
   const complementos = complementosDaVenda(ctx, p, prep);
   const doc = await lancarDocumento(tx, montarMovimentos(ctx, p, prep, complementos));
   const compensacoes = await compensarDefinir(tx, doc.movimentos);
+  // F3-B39: o empréstimo de cascos no saldo do cliente (o alerta do comodato negativo e a relevância `comodato` juntos).
+  const comodato = await lancarComodato(tx, emprestimosDaVenda(ctx, p, prep));
   const custos = custoDosItens(
     p.itens_venda,
     prep.cadastros,
@@ -1739,6 +1800,8 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
     if (novo) negativos++;
   }
   if (negativos) alertasGerados.push(ALERTA_ESTOQUE_NEGATIVO);
+  // O comodato negativo e o da pessoa excluída (F3-B39).
+  alertasGerados.push(...comodato.tiposAlertas);
 
   // SYNC 16.2 (conflito 28): o produto excluído ou inativado no ERP antes da venda é aceito, com aviso.
   const finalizadaEm = new Date(v.finalizada_em!).getTime();
@@ -1842,6 +1905,7 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
       itens: p.itens_venda.length,
       movimentos_estoque: doc.movimentos.length,
       compensacoes: compensacoes.length,
+      ...(comodato.lancados ? { comodato: comodato.lancados } : {}),
       estoque_id: prep.estoqueId,
       liberacoes: p.liberacoes,
       ...resultadoRenumeracao(renumeracao),
@@ -1853,6 +1917,7 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
     custo_total: custo,
     movimentos: doc.movimentos.length,
     ...(compensacoes.length ? { compensacoes: compensacoes.length } : {}),
+    ...(comodato.lancados ? { comodato: comodato.lancados } : {}),
     ...(relevancia ? { relevancia_compra: relevancia } : {}),
     ...(alertasGerados.length ? { alertas: alertasGerados } : {}),
   };
@@ -1891,8 +1956,37 @@ export async function relevanciaCompra(
 
 const dependenciaPessoa = (id: string): DependenciaEvento => ({ agregado_tipo: 'pessoa', agregado_id: id });
 
+/** SYNC 9.7, 8.5: a sessão e as pessoas que o caixa pode ter criado (cadastro rápido, 1D) ficam como dependência. */
+function dependenciasDaVenda(p: PayloadVendaFinalizadaV2): DependenciaEvento[] {
+  const v = p.vendas;
+  const pessoas = new Set(pessoasDaVenda(p).map(minusculo));
+  return [
+    ...(v.sessao_caixa_id ? [{ agregado_tipo: 'sessao_caixa', agregado_id: v.sessao_caixa_id }] : []),
+    ...[...pessoas].map(dependenciaPessoa),
+  ];
+}
+
 export const HANDLERS_VENDA: CatalogoHandlers = {
   'venda.finalizada': {
+    /**
+     * v3 (F3-B39; SYNC 17.5): o comodato (`vasilhames[].emprestados > 0`), a onda da R4. O mesmo schema da v2 (só a
+     * semântica muda), **fora** de `versoes_schema` até o F3-B53 (`anunciada: false`): o caixa instalado (0.13.0,
+     * 0.14.0, 0.14.1) continua gravando a v1 ou a v2, que chegam aqui pelo upcast (identidade) e, pela `versaoOrigem`,
+     * continuam recusando o empréstimo. A v1 e a v2 continuam anunciadas.
+     */
+    3: {
+      schema: payloadVendaFinalizadaV3Schema,
+      anunciada: false,
+      versoes: {
+        1: { schema: payloadVendaFinalizadaSchema, upcast: (p: PayloadVendaFinalizada) => p },
+        2: { schema: payloadVendaFinalizadaV2Schema, upcast: (p: PayloadVendaFinalizadaV2) => p },
+      },
+      async dependencias(_ctx, p: PayloadVendaFinalizadaV3) {
+        return dependenciasDaVenda(p);
+      },
+      preparar: prepararVenda,
+      aplicar: aplicarVenda,
+    },
     /**
      * v2 (F3-B14; SYNC 17.5): a baixa e o custo do complemento, a regra do lote, o vendedor e a comissão (a onda da
      * R3). Anunciada em `versoes_schema` desde a release R3 (F3-B30, PDV 0.14.0; até lá, aceita e fora da lista): o
@@ -1905,14 +1999,8 @@ export const HANDLERS_VENDA: CatalogoHandlers = {
       versoes: {
         1: { schema: payloadVendaFinalizadaSchema, upcast: (p: PayloadVendaFinalizada) => p },
       },
-      // SYNC 9.7, 8.5: a sessão e as pessoas que o caixa pode ter criado (cadastro rápido, 1D) ficam como dependência.
       async dependencias(_ctx, p: PayloadVendaFinalizadaV2) {
-        const v = p.vendas;
-        const pessoas = new Set(pessoasDaVenda(p).map(minusculo));
-        return [
-          ...(v.sessao_caixa_id ? [{ agregado_tipo: 'sessao_caixa', agregado_id: v.sessao_caixa_id }] : []),
-          ...[...pessoas].map(dependenciaPessoa),
-        ];
+        return dependenciasDaVenda(p);
       },
       preparar: prepararVenda,
       aplicar: aplicarVenda,

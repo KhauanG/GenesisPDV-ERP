@@ -94,6 +94,8 @@ export const TABELAS_FN_VERSAO_LOCAL = [
   // Fase 3: a conferência do fechamento pelo gerente (MD 3.12.4, F3-B2) não sai da nuvem (—)
   'conferencias_caixa',
   'conferencias_caixa_formas',
+  // Fase 3: o registro do comodato (MD 3.5.7, F3-B39) não sai da nuvem (—); o saldo do cliente desce pelo `pessoas`
+  'movimentos_comodato',
 ] as const;
 
 /** Tabelas com bloco AU (`criado_por_id`, `atualizado_por_id` → usuarios). */

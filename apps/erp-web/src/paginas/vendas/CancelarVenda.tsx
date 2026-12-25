@@ -113,6 +113,13 @@ export function ModalCancelarVenda({
             {p.devolveVazios ? ', e os cascos vazios que o cliente trouxe voltam para ele' : ''}. O caixa de
             origem fica sabendo pela sincronização.
           </Text>
+          {p.cascosARecolher > 0 && (
+            <Alert color="yellow" icon={<IconInfoCircle size={16} />} p="xs" data-testid="cascos-a-recolher">
+              Recolher {p.cascosARecolher.toLocaleString('pt-BR')}{' '}
+              {p.cascosARecolher === 1 ? 'casco emprestado' : 'cascos emprestados'} do cliente: o empréstimo
+              (comodato) volta com o cancelamento e o saldo de cascos dele é abatido.
+            </Alert>
+          )}
           {p.avisos.map((a) => (
             <Alert
               key={a.codigo}

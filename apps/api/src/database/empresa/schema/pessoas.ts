@@ -272,7 +272,15 @@ export const saldosCreditoPessoas = pgTable(
   ],
 );
 
-export const MOTIVOS_RELEVANCIA_LOJA = ['crediario', 'funcionario', 'compra', 'delivery', 'manual'] as const;
+/** `comodato` (F3-B39; D204): saldo de cascos diferente de zero, com `loja_id` nulo (o cliente devolve em qualquer loja). */
+export const MOTIVOS_RELEVANCIA_LOJA = [
+  'crediario',
+  'funcionario',
+  'compra',
+  'delivery',
+  'manual',
+  'comodato',
+] as const;
 
 /** P: quais pessoas descem para cada loja (minimização LGPD, MD 3.5.4). */
 export const pessoasRelevanciaLoja = pgTable(

@@ -143,6 +143,7 @@ describe('expiração da relevância (MD 3.5.4)', () => {
       compra: 2,
       delivery: 1,
       crediario: 3,
+      comodato: 0,
       datasFuturasCorrigidas: 0,
       lotes: 4,
       falhas: [],

@@ -101,6 +101,25 @@ function linhasCsv(codigo: number, r: RelatorioRecalculo): string[] {
         .join(';'),
     );
   }
+  for (const p of r.comodato) {
+    // F3-B39: o saldo de comodato do cliente (pessoa no lugar do estoque, casco no do produto).
+    linhas.push(
+      [
+        codigo,
+        p.saldoId ? 'comodato_divergente' : 'comodato_sem_linha',
+        '',
+        p.produtoVasilhameId,
+        '',
+        '',
+        `saldos_vasilhame_pessoas.quantidade (pessoa ${p.pessoaId})`,
+        p.gravado,
+        p.recalculado,
+        p.diferenca,
+      ]
+        .map(csv)
+        .join(';'),
+    );
+  }
   for (const p of r.custoProdutos) {
     linhas.push(
       [
@@ -127,7 +146,7 @@ function imprimir(codigo: number, r: RelatorioRecalculo): void {
   if (projecaoIdentica(r)) console.log(`${codigo}: idêntico (${base})`);
   else {
     console.log(
-      `${codigo}: ${r.divergencias.length} linha(s) de saldo e ${r.custoProdutos.length} custo(s) médio(s) de produto divergentes (${base})`,
+      `${codigo}: ${r.divergencias.length} linha(s) de saldo, ${r.custoProdutos.length} custo(s) médio(s) de produto e ${r.comodato.length} saldo(s) de comodato divergentes (${base})`,
     );
   }
   for (const d of r.divergencias.slice(0, NO_TERMINAL)) {
@@ -150,6 +169,11 @@ function imprimir(codigo: number, r: RelatorioRecalculo): void {
   for (const p of r.custoProdutos.slice(0, NO_TERMINAL)) {
     console.log(`  [custo do produto] ${p.produtoId}: ${p.gravado} → ${p.recalculado} (${p.diferenca})`);
   }
+  for (const p of r.comodato.slice(0, NO_TERMINAL)) {
+    console.log(
+      `  [comodato] pessoa ${p.pessoaId} casco ${p.produtoVasilhameId}: ${p.gravado ?? '—'} → ${p.recalculado} (${p.diferenca})`,
+    );
+  }
   if (r.razaoInconsistente.length) {
     console.log(
       `  aviso: ${r.razaoInconsistente.length} linha(s) com a projeção certa e o razão inconsistente em si (cadeia quebrada ou movimento que o replay não repete; histórico, o razão não é alterado)`,
@@ -158,8 +182,9 @@ function imprimir(codigo: number, r: RelatorioRecalculo): void {
 }
 
 /**
- * `db:recalcular-saldos` (Fase 2, F2-B3; README da API › decisões 147 e 151): refaz `saldos_estoque` (desde o F2-B6
- * também `saldos_lote` e a última compra) e confere `produtos.custo_medio` pelo razão, empresa por empresa, com a role
+ * `db:recalcular-saldos` (Fase 2, F2-B3; README da API › decisões 147, 151 e 265): refaz `saldos_estoque` (desde o F2-B6
+ * também `saldos_lote` e a última compra; desde o F3-B39 o saldo de comodato pelos lançamentos do comodato) e confere
+ * `produtos.custo_medio` pelo razão, empresa por empresa, com a role
  * dona, como o `db:migrate:empresas`. Sem `--corrigir`, só relata (código de saída 2 se algo diverge); com
  * `--corrigir`, regrava as linhas divergentes sob a trava 7300001, em blocos, sem alterar movimento, e a versão das
  * linhas sobe (o saldo certo desce ao PDV); depois resolve os alertas `RAZAO_CADEIA_QUEBRADA` das linhas
@@ -218,7 +243,7 @@ await executarCli(async (s) => {
             executadoPor: `cli:${process.env.USER ?? 'desconhecido'}`,
           });
           console.log(
-            `${e.codigo}: corrigidas ${r.corrigidas} linha(s) de saldo e ${r.custoProdutos} custo(s) médio(s) de produto (${r.jaCertas} já estavam certas sob a trava; ${r.transacoes} transação(ões)); rode de novo sem --corrigir para conferir`,
+            `${e.codigo}: corrigidas ${r.corrigidas} linha(s) de saldo, ${r.custoProdutos} custo(s) médio(s) de produto e ${r.comodato} saldo(s) de comodato (${r.jaCertas} já estavam certas sob a trava; ${r.transacoes} transação(ões)); rode de novo sem --corrigir para conferir`,
           );
         }
         const resolvidos = await resolverAlertasCadeia(c, filtro);

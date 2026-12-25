@@ -890,6 +890,17 @@ export const payloadVendaFinalizadaV2Schema = documentoVenda(z.literal('finaliza
 export type PayloadVendaFinalizadaV2 = z.infer<typeof payloadVendaFinalizadaV2Schema>;
 
 /**
+ * `venda.finalizada` **v3** (onda da R4, SYNC 17.5; F3-B39): o mesmo documento da v2, com a semântica nova da nuvem para
+ * os `emprestados` do bloco `vasilhames` (comodato, PDV 10.12; D200, D201): só o evento que **nasceu** na v3 empresta
+ * (`VASILHAME_EMPRESTADO` no tipo de estoque padrão e o `movimentos_comodato` do cliente). A v1 e a v2 com `emprestados >
+ * 0` continuam recusadas, também no Reprocessar (pela versão de origem). Aceita e **fora** de `versoes_schema` até o
+ * F3-B53 (o anúncio da R4): nenhum caixa a grava antes; os campos da forma de pagamento `vale` da v3 (F3-B42) entram
+ * na mesma versão, sem mudar o schema.
+ */
+export const payloadVendaFinalizadaV3Schema = payloadVendaFinalizadaV2Schema;
+export type PayloadVendaFinalizadaV3 = PayloadVendaFinalizadaV2;
+
+/**
  * `venda.cancelada` v1 forma B (SYNC 9.9 B): a venda em andamento cancelada, documento completo, sem estoque nem
  * financeiro. É por ela que os números reservados e não finalizados aparecem no ERP. O motivo é o mesmo campo da forma
  * A (obrigatório, aparado antes de contar e de gravar), no lugar do `texto(255)` anulável do cabeçalho.
@@ -1031,6 +1042,32 @@ export const payloadVasilhameMovimentadoSchema = z
   });
 export type PayloadVasilhameMovimentado = z.infer<typeof payloadVasilhameMovimentadoSchema>;
 
+/**
+ * `vasilhame.movimentado` **v2** (onda da R4, SYNC 9.26, 17.5; F3-B39): o contrato fechado com os **três** destinos, para
+ * não precisar de outra versão. `entrada` como na v1; `baixa_comodato` (F3-B39) dá a mesma entrada dos vazios e abate o
+ * comodato do cliente; `vale` (F3-B49) leva o vale emitido pelo crédito do casco **no mesmo payload**: exatamente uma
+ * linha em `vales` com o id do `vale_id` e ao menos uma em `movimentos_vale`. As colunas dessas linhas são as das
+ * tabelas (`COLUNAS_FORA_DO_PAYLOAD`), conferidas pelo handler do destino `vale` com o schema do vale (F3-B41); aqui só
+ * a forma. Fora do destino `vale` as duas listas ficam vazias. Aceita e **fora** de `versoes_schema` até o F3-B53.
+ */
+export const payloadVasilhameMovimentadoV2Schema = payloadVasilhameMovimentadoSchema.superRefine((p, ctx) => {
+  const m = p.movimentos_vasilhame;
+  if (m.destino !== 'vale') {
+    if (p.vales.length || p.movimentos_vale.length) {
+      ctx.addIssue({ code: 'custom', path: ['vales'], message: 'vale só no destino vale' });
+    }
+    return;
+  }
+  const idsVale = p.vales.map((v) => (typeof v.id === 'string' ? v.id.toLowerCase() : null));
+  if (idsVale.length !== 1 || idsVale[0] !== m.vale_id?.toLowerCase()) {
+    ctx.addIssue({ code: 'custom', path: ['vales'], message: 'um vale, o do vale_id' });
+  }
+  if (!p.movimentos_vale.length) {
+    ctx.addIssue({ code: 'custom', path: ['movimentos_vale'], message: 'o movimento de emissão do vale' });
+  }
+});
+export type PayloadVasilhameMovimentadoV2 = z.infer<typeof payloadVasilhameMovimentadoV2Schema>;
+
 /** `alerta.cadastro` v1 (SYNC 9.24): agregado `produto`; vira `alertas` com `chave_deduplicacao`. */
 export const payloadAlertaCadastroSchema = z.object({
   tipo_alerta: z.enum(TIPOS_ALERTA_CADASTRO),
@@ -1132,7 +1169,11 @@ export const CONTRATOS_EVENTOS = {
   },
   'venda.finalizada': {
     agregadoTipo: 'venda',
-    versoes: { 1: payloadVendaFinalizadaSchema, 2: payloadVendaFinalizadaV2Schema },
+    versoes: {
+      1: payloadVendaFinalizadaSchema,
+      2: payloadVendaFinalizadaV2Schema,
+      3: payloadVendaFinalizadaV3Schema,
+    },
     agregadoId: (p: PayloadVendaFinalizada) => p.vendas.id,
   },
   'venda.cancelada': {
@@ -1142,7 +1183,7 @@ export const CONTRATOS_EVENTOS = {
   },
   'vasilhame.movimentado': {
     agregadoTipo: 'movimento_vasilhame',
-    versoes: { 1: payloadVasilhameMovimentadoSchema },
+    versoes: { 1: payloadVasilhameMovimentadoSchema, 2: payloadVasilhameMovimentadoV2Schema },
     agregadoId: (p: PayloadVasilhameMovimentado) => p.movimentos_vasilhame.id,
   },
   'alerta.cadastro': {

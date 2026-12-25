@@ -2145,6 +2145,11 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     "juntado à mão" no alias manual. Só leitura e sem o id local; some quando não há nenhum. É o que explica, para quem
     olha o cadastro, por que as vendas feitas no caixa com aquele cadastro caem neste cliente.
     Testes: `Pessoas.test.tsx` (o selo e os dois cadastros, o automático e o manual sem caixa).
+118. **Cancelar venda com cascos emprestados avisa o que recolher** (Fase 3, F3-B39; D85, D203; README da API ›
+    decisão 265; `src/paginas/vendas/CancelarVenda.tsx`). Quando a prévia traz `cascosARecolher > 0`, o modal mostra
+    o aviso amarelo "Recolher N cascos emprestados do cliente: o empréstimo (comodato) volta com o cancelamento e o
+    saldo de cascos dele é abatido." (no singular com 1). O empréstimo volta sempre, com a chave dos vazios ligada ou
+    desligada; sem empréstimo o aviso não aparece. Testes: `Vendas.test.tsx` (com 2 cascos emprestados e sem).
 
 ## O que ainda não foi feito (Fase 0)
 

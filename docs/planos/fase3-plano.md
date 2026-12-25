@@ -1687,6 +1687,13 @@ corpo do PR-17.
     F3-B37A com o cliente de comodato no `servidor.ts`.
 - **Pronto:** a Definição de pronto do comodato do lado da nuvem.
 - **Depende de:** F3-B4, F3-B2, F3-B11, F3-B37 (o alias).
+- **[Feito (F3-B39)]** README da API › decisão 265 e README do ERP › decisão 118; migração `0032_comodato`. A v3 da venda é
+  o mesmo schema da v2 (o contrato já pedia a pessoa com `emprestados > 0`): só o handler muda, pela `versaoOrigem`. A v2 do
+  vasilhame confere só a forma do vale (o conteúdo das linhas fica para o F3-B49). O `VASILHAME_EMPRESTADO` só sai com o casco
+  que controla estoque; o comodato é gravado sempre. A relevância `comodato` fica com o saldo diferente de zero (o negativo
+  também); a exclusão só trava com o saldo maior que zero. O empréstimo que chega depois da exclusão (a venda parada num caixa
+  sem internet, que a nuvem não enxerga) entra e abre o alerta `VASILHAME_COMODATO_PESSOA_EXCLUIDA`, que se fecha sozinho com o
+  saldo ≤ 0. O `recalcular-saldos` não confere o comodato com `--estoque`. A 0032 tem o teste próprio (`migracao-comodato.test.ts`).
 
 #### F3-B40 – Comodato no caixa: emprestar, termo em 2 vias e baixa — conforme a F3-Q13
 - **Tamanho:** M · **Rigor:** completo (migração local, sincronização)

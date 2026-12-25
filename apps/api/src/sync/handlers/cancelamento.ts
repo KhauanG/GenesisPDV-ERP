@@ -10,7 +10,9 @@
  *   cancelamento e o estorno do estoque. Cada saída da venda (`VENDA_PDV` e o `VASILHAME_VENDIDO` do casco cobrado →
  *   `CANC_VENDA_PDV`; `BAIXA_INSUMO` → `ESTORNO_BAIXA_INSUMO`) volta com `estorno_de_id`, a mesma quantidade com sinal
  *   oposto, ao **custo da saída original** (motor do C6a, T20) e `data_movimento = cancelada_em`, no mesmo estoque,
- *   tipo, lote e item. Os vazios trazidos (`VASILHAME_DEVOLVIDO` do bloco `vasilhames`) voltam ao cliente com a
+ *   tipo, lote e item. O casco emprestado em comodato (`VASILHAME_EMPRESTADO` → `ESTORNO_VASILHAME_EMPRESTADO`, no tipo
+ *   padrão de onde saiu) volta sempre, com o saldo do cliente abatido (`movimentos_comodato`, F3-B39; D85, D203). Os
+ *   vazios trazidos (`VASILHAME_DEVOLVIDO` do bloco `vasilhames`) voltam ao cliente com a
  *   venda (`ESTORNO_VASILHAME_DEVOLVIDO`, saída do `vasilhame_vazio` ao custo médio da linha) quando a loja tem
  *   `pdv.cancelamento_devolve_vazios` (ligada por padrão, decisão do dono D29; desligada, os vazios ficam na
  *   loja, a T24 original). O estorno anterior à contagem de um "Definir" ganha a compensação (15.3), como a venda.
@@ -63,6 +65,7 @@ import {
   movimentosParaEstornar,
   quantidadesDevolvidas,
   type MovimentoDaVenda,
+  type OrigemEstorno,
   type QuantidadesItem,
 } from '../../vendas/estorno-venda.js';
 import { ErroRegraEvento } from '../erros.js';
@@ -320,18 +323,22 @@ export function estornosDaVenda(
   movimentos: readonly MovimentoDaVenda[],
   devolvidos?: ReadonlyMap<string, QuantidadesItem>,
 ): NovoMovimento[] {
+  return linhasDeEstorno(movimentos, origemDoEstorno(ctx, p), devolvidos);
+}
+
+/** Quem estorna no cancelamento do caixa: a data, quem cancelou, o terminal e o evento (o estoque e o comodato). */
+function origemDoEstorno(
+  ctx: Pick<ContextoHandler, 'terminal' | 'evento'>,
+  p: PayloadVendaCanceladaFinalizada,
+): OrigemEstorno {
   const c = p.vendas;
-  return linhasDeEstorno(
-    movimentos,
-    {
-      documentoId: c.id,
-      dataMovimento: new Date(c.cancelada_em),
-      usuarioId: c.cancelada_por_id,
-      terminalId: ctx.terminal.terminalId,
-      eventoId: ctx.evento.evento_id,
-    },
-    devolvidos,
-  );
+  return {
+    documentoId: c.id,
+    dataMovimento: new Date(c.cancelada_em),
+    usuarioId: c.cancelada_por_id,
+    terminalId: ctx.terminal.terminalId,
+    eventoId: ctx.evento.evento_id,
+  };
 }
 
 /** As colunas de cancelamento como o handler grava (motivo já aparado pelo contrato, ids em minúsculas). */
@@ -479,7 +486,12 @@ async function aplicarFinalizada(
 
   // O devolvido lido com a venda travada (a troca do F3-B43 muda com a mesma trava); hoje é sempre 0.
   const devolvidos = await quantidadesDevolvidas(tx, vendaId);
-  const doc = await estornarEstoqueDaVenda(tx, estornosDaVenda(ctx, p, prep.movimentos, devolvidos));
+  // F3-B39 (D85, D203): o empréstimo de cascos volta junto, sempre, com o saldo do cliente abatido.
+  const doc = await estornarEstoqueDaVenda(
+    tx,
+    estornosDaVenda(ctx, p, prep.movimentos, devolvidos),
+    origemDoEstorno(ctx, p),
+  );
   const compensacoes = doc.compensacoes;
   await tx
     .update(vendas)
@@ -523,7 +535,7 @@ async function aplicarFinalizada(
       })
       .where(and(inArray(cobrancasPix.id, pixOriginais), ne(cobrancasPix.status, 'devolvida')));
   }
-  const alertasGerados: string[] = [];
+  const alertasGerados: string[] = [...doc.comodato.tiposAlertas];
   const pendentes = p.pagamentos_venda.filter((pg) => ESTORNOS_PENDENTES.includes(pg.estorno));
   if (pendentes.length) {
     const novo = await gravarAlerta(tx, {
@@ -562,6 +574,7 @@ async function aplicarFinalizada(
       devolve_vazios: prep.devolveVazios,
       movimentos_estoque: doc.movimentos.length,
       compensacoes: compensacoes.length,
+      ...(doc.comodato.lancados ? { comodato_estornado: doc.comodato.lancados } : {}),
     },
   });
   // O próprio terminal cancelou: a projeção só é regravada se a nuvem já tinha mudado a venda (SYNC 16.3; senão a
@@ -572,6 +585,7 @@ async function aplicarFinalizada(
     movimentos: doc.movimentos.length,
     movimentos_caixa: movimentosCaixaGravados,
     ...(compensacoes.length ? { compensacoes: compensacoes.length } : {}),
+    ...(doc.comodato.lancados ? { comodato_estornado: doc.comodato.lancados } : {}),
     ...(alertasGerados.length ? { alertas: alertasGerados } : {}),
   };
 }

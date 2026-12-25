@@ -406,6 +406,11 @@ export interface PreviaCancelamentoVenda {
   formasDevolucao: FormaDevolucaoCancelamento[];
   /** `pdv.cancelamento_devolve_vazios` da loja (D29): os vazios trazidos na venda voltam ao cliente. */
   devolveVazios: boolean;
+  /**
+   * Cascos emprestados em comodato na venda que voltam no cancelamento (F3-B39; D85, D203): o saldo do cliente é
+   * abatido e o modal pede para recolher os cascos com ele. Sempre, qualquer que seja o `devolveVazios`; 0 sem comodato.
+   */
+  cascosARecolher: number;
   avisos: AvisoCancelamentoVenda[];
 }
 

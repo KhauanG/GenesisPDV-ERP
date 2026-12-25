@@ -455,6 +455,93 @@ export const saldosVasilhamePessoas = pgTable(
   ],
 );
 
+/**
+ * Tipo do lançamento do comodato (MD 3.5.7): o empréstimo na venda (+), a baixa pela devolução avulsa (−) e o estorno
+ * do empréstimo no cancelamento da venda (−).
+ */
+export const TIPOS_MOVIMENTO_COMODATO = ['emprestimo', 'baixa', 'estorno_emprestimo'] as const;
+/** Documento de origem do lançamento do comodato: a venda (empréstimo e estorno) ou a devolução avulsa (baixa). */
+export const DOCUMENTOS_MOVIMENTO_COMODATO = ['venda', 'vasilhame'] as const;
+
+/**
+ * D (—): cada empréstimo, baixa e estorno de casco em comodato (MD 3.5.7; F3-B39, D201; migração 0032). O saldo do
+ * cliente (`saldos_vasilhame_pessoas`) é a soma dela, gravada **mesmo quando o casco não controla estoque** (aí não há
+ * movimento de estoque de onde estornar). Única por documento, pessoa, casco e tipo (o mesmo evento reaplicado não
+ * lança de novo) e um estorno por lançamento; imutável e sem exclusão física (0032); não desce ao caixa
+ * (`fn_versao_local`). `documento_id` sem FK (a venda ou o movimento avulso, como o `movimentos_estoque`); terminal,
+ * operador e evento nulos no cancelamento pelo ERP.
+ */
+export const movimentosComodato = pgTable(
+  'movimentos_comodato',
+  {
+    ...colunasPadrao(),
+    pessoaId: uuid('pessoa_id').notNull(),
+    produtoVasilhameId: uuid('produto_vasilhame_id').notNull(),
+    lojaId: uuid('loja_id').notNull(),
+    quantidade: quantidade('quantidade').notNull(),
+    tipo: varchar('tipo', { length: 20 }).notNull(),
+    documentoTipo: varchar('documento_tipo', { length: 20 }).notNull(),
+    documentoId: uuid('documento_id').notNull(),
+    terminalId: uuid('terminal_id'),
+    operadorId: uuid('operador_id'),
+    eventoId: uuid('evento_id'),
+    ocorridoEm: timestamptz('ocorrido_em').notNull(),
+    estornoDeId: uuid('estorno_de_id'),
+  },
+  (t) => [
+    primaryKey({ name: 'pk_movimentos_comodato', columns: [t.id] }),
+    foreignKey({
+      name: 'fk_movimentos_comodato_pessoa_id',
+      columns: [t.pessoaId],
+      foreignColumns: [pessoas.id],
+    }),
+    foreignKey({
+      name: 'fk_movimentos_comodato_produto_vasilhame_id',
+      columns: [t.produtoVasilhameId],
+      foreignColumns: [produtos.id],
+    }),
+    foreignKey({ name: 'fk_movimentos_comodato_loja_id', columns: [t.lojaId], foreignColumns: [lojas.id] }),
+    foreignKey({
+      name: 'fk_movimentos_comodato_terminal_id',
+      columns: [t.terminalId],
+      foreignColumns: [terminais.id],
+    }),
+    foreignKey({
+      name: 'fk_movimentos_comodato_operador_id',
+      columns: [t.operadorId],
+      foreignColumns: [usuarios.id],
+    }),
+    foreignKey({
+      name: 'fk_movimentos_comodato_estorno_de_id',
+      columns: [t.estornoDeId],
+      foreignColumns: [t.id],
+    }),
+    uniqueIndex('uq_movimentos_comodato_documento').on(
+      t.documentoTipo,
+      t.documentoId,
+      t.pessoaId,
+      t.produtoVasilhameId,
+      t.tipo,
+    ),
+    uniqueIndex('uq_movimentos_comodato_estorno')
+      .on(t.estornoDeId)
+      .where(sql`estorno_de_id is not null`),
+    index('ix_movimentos_comodato_pessoa_casco').on(t.pessoaId, t.produtoVasilhameId),
+    index('ix_movimentos_comodato_produto_vasilhame_id').on(t.produtoVasilhameId),
+    index('ix_movimentos_comodato_loja_id').on(t.lojaId),
+    index('ix_movimentos_comodato_terminal_id').on(t.terminalId),
+    index('ix_movimentos_comodato_operador_id').on(t.operadorId),
+    check('ck_movimentos_comodato_tipo', sql`tipo in (${listaSql(TIPOS_MOVIMENTO_COMODATO)})`),
+    check(
+      'ck_movimentos_comodato_documento_tipo',
+      sql`documento_tipo in (${listaSql(DOCUMENTOS_MOVIMENTO_COMODATO)})`,
+    ),
+    check('ck_movimentos_comodato_quantidade', sql`quantidade <> 0`),
+    check('ck_movimentos_comodato_sinal', sql`(tipo = 'emprestimo') = (quantidade > 0)`),
+    check('ck_movimentos_comodato_estorno', sql`(tipo = 'estorno_emprestimo') = (estorno_de_id is not null)`),
+  ],
+);
+
 // ---------------------------------------------------------------------------------------------------------------
 // Transferência entre estoques em duas etapas (MD 3.7.6; ERP 13.7; Fase 2, F2-B22; README da API › decisão 170).
 // Não desce ao PDV (`fn_versao_local`): o que ela muda nos saldos desce pelo fluxo `estoque`. A sequência do

@@ -1883,13 +1883,15 @@ controla estoque; o extrato da ficha da pessoa sai daqui. Não desce ao caixa.
 | `tipo` | `varchar(20)` | não | — | `emprestimo` (+), `baixa` (−), `estorno_emprestimo` (−) |
 | `documento_tipo` | `varchar(20)` | não | — | `venda`, `vasilhame` |
 | `documento_id` | `uuid` | não | — | A venda ou o movimento avulso (sem FK) |
-| `terminal_id`, `operador_id`, `evento_id` | `uuid` | sim | — | Nulos no cancelamento pelo ERP |
+| `terminal_id`, `operador_id`, `evento_id` | `uuid` | sim | — | O `terminal_id` e o `evento_id` nulos no cancelamento pelo ERP (o `operador_id` é quem cancelou) |
 | `ocorrido_em` | `timestamptz` | não | — | Hora do fato |
 | `estorno_de_id` | `uuid` | sim | — | → `movimentos_comodato` |
 
 - Únicas `(documento_tipo, documento_id, pessoa_id, produto_vasilhame_id, tipo)` e
   `(estorno_de_id) where estorno_de_id is not null`; CHECK `quantidade <> 0` e do sinal conforme o `tipo`; índice
-  `(pessoa_id, produto_vasilhame_id)`; `fn_versao_local`; imutável e sem exclusão física.
+  `(pessoa_id, produto_vasilhame_id)`; `fn_versao_local`; imutável e sem exclusão física. Migração `0032_comodato`; o
+  `saldos_vasilhame_pessoas` é recalculado pela soma a cada lançamento, e o `recalcular-saldos` o confere (README da API ›
+  decisão 265).
 
 ---
 
