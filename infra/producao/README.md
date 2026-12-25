@@ -3027,6 +3027,11 @@ ficaram com o faturamento suspenso, para containers na VPS).
   O mês é conferido inteiro (o manifesto e todos os dumps), e não mais pelo metadado.
 - **Rodízio (D189):** a cada rodada, a mensal conferida há mais tempo e 20 arquivos voltam e o sha256 é comparado com o
   registro: pega o que mudou no lugar, sem versão nova. É tráfego de saída, dentro do grátis do B2 (3× o guardado por mês).
+  O que foi **reenviado na mesma rodada** (a chave de abrir trocada, um mês refeito, um arquivo com outro tamanho na VPS)
+  só entra no rodízio da seguinte: a lista da rodada é lida no começo e ainda tem o sha256 do envio anterior, e comparar
+  com ele acusava de invasão a própria cópia recém-enviada. Desses, continuam virando aviso o que estava lá fora
+  com um tamanho diferente do registrado (pela lista de versões) e o dump de uma mensal que não confere na hora de refazer
+  o mês.
 - **Sem registro** (a primeira rodada numa VPS refeita, ou outro bucket), o que já está lá entra como herdado: uma linha
   `ATENÇÃO` no log, sem falha, mas também sem confiança (os dias da VPS e o mês vão de novo). O `baixar-arquivos` registra
   o que devolveu, para as fotos não irem todas outra vez. Se já havia registro e ele sumiu, é aviso (e o

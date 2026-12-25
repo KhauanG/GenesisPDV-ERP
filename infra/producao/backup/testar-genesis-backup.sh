@@ -1440,8 +1440,8 @@ confere "restaurar: o CREATE DATABASE e os ajustes do dump só num formato fecha
 # --- Cópia fora da VPS (BV-B5) ---------------------------------------------------------------------------------------
 
 # O `age` dublê: 184 bytes de cabeçalho (com o destinatário) + o conteúdo + 16 por bloco de 64 KiB, o tamanho do age de
-# verdade com um destinatário (conferido com o age 1.3 e um RustFS no testar-local.sh). A chave privada de teste
-# abre só o que a pública dela fechou.
+# verdade com um destinatário (conferido com o age 1.3 e um RustFS no testar-local.sh). Como nele, cifrar o mesmo
+# conteúdo de novo dá outros bytes. A chave privada de teste abre só o que a pública dela fechou.
 PUBLICA=age1$(printf 'q%.0s' $(seq 58))
 PRIVADA=AGE-SECRET-KEY-1$(printf 'Q%.0s' $(seq 58))
 OUTRA=AGE-SECRET-KEY-1$(printf 'P%.0s' $(seq 58))
@@ -1476,7 +1476,7 @@ age() {
   n=$(stat -c %s "$5")
   b=$(((n + 65535) / 65536))
   [ "$b" -ge 1 ] || b=1
-  { printf '%-184s' "DUBLE $2 " && cat "$5" && head -c "$((16 * b))" /dev/zero; } >"$4"
+  { printf '%-184s' "DUBLE $2 $(od -An -N8 -tx1 /dev/urandom | tr -d ' ')" && cat "$5" && head -c "$((16 * b))" /dev/zero; } >"$4"
 }
 
 export COPIA_EXTERNA_ENDPOINT=https://s3.us-east-005.backblazeb2.com COPIA_EXTERNA_BUCKET=copia-de-teste
@@ -2179,6 +2179,71 @@ for n in 1 2 3; do rodar_externa agora || { r=$?; break; }; done
 [ "$r" = 1 ] && externo .alerta.texto | grep -q "a cópia mensais/.*genesis_control.*não é mais a que foi enviada" || falha "a mensal mudada no lugar passou por 3 rodadas: $(externo .)"
 confere "rodízio: uma cópia mensal e alguns arquivos voltam a cada rodada e são comparados com o registro; o que mudou no lugar vira aviso e vai de novo"
 
+# O reenvio na mesma rodada do rodízio não é troca: o que está lá fora é o novo, e o registro lido no começo diz o de antes.
+# A vez no rodízio é forçada pela data da última conferência no registro, para não depender do relógio.
+vez_no_rodizio() { # chave: a conferida há mais tempo
+  awk -F'\t' -v OFS='\t' -v c="$1" -v d="$(command date -u -d '-1 hour' +%Y-%m-%dT%H:%M:%SZ)" '$2 == c { $8 = d } { print }' \
+    "$T/bucket/backups/copia-externa-registro.tsv" >"$T/registro"
+  cp "$T/registro" "$T/bucket/backups/copia-externa-registro.tsv"
+}
+zerar_buckets
+por_dia $D4
+por_objeto "$T/bucket" emp/1001/f1.jpg 'foto 1' image/jpeg
+rodar_externa agora || falha "$(cat "$T/log")"
+k=mensais/${D4%-*}/manifesto.json.age
+vez_no_rodizio "$k"
+COPIA_EXTERNA_DESTINATARIO=$PUBLICA2 rodar_externa agora || falha "a troca da chave de abrir virou aviso de invasão: $(cat "$T/log")"
+puts_fora mensais/ | grep -q "$k" || falha "a mensal não foi de novo com a chave nova: $(puts_fora .)"
+rodar_externa agora || falha "a volta à chave de antes: $(cat "$T/log")"
+# Um dump da mensal que falta: ela vai inteira outra vez, com outro manifesto.
+apagar_fora "mensais/${D4%-*}/genesis_control"
+vez_no_rodizio "$k"
+rodar_externa agora || falha "a mensal refeita virou aviso de invasão: $(cat "$T/log")"
+# Um arquivo que mudou de tamanho na VPS.
+por_objeto "$T/bucket" emp/1001/f1.jpg 'foto 1 maior' image/jpeg
+rodar_externa agora || falha "o arquivo com outro tamanho na VPS virou aviso de invasão: $(cat "$T/log")"
+# E o reenviado volta ao rodízio na rodada seguinte: mudado no lugar, é aviso; também quando mudou de tamanho lá fora (aí
+# ele vai de novo antes do rodízio).
+printf 'DUBLE lixo' | dd of="$T/externa/$k" conv=notrunc status=none
+vez_no_rodizio "$k"
+avisou "a cópia $k lá fora não é mais a que foi enviada"
+printf 'DUBLE lixo' | dd of="$T/externa/arquivos/$IMP/emp/1001/f1.jpg.age" conv=notrunc status=none
+avisou "a cópia arquivos/$IMP/emp/1001/f1.jpg.age lá fora não é mais a que foi enviada"
+printf x >>"$T/externa/arquivos/$IMP/emp/1001/f1.jpg.age"
+avisou "1 cópia(s) mudaram de tamanho lá fora, sem versão nova (arquivos/$IMP/emp/1001/f1.jpg.age)"
+# O aviso do tamanho sai também se a rodada para antes do rodízio (o bom já foi por cima: a próxima não saberia).
+printf x >>"$T/externa/arquivos/$IMP/emp/1001/f1.jpg.age"
+for n in 1 2 3; do por_objeto "$T/bucket" "emp/1001/g$n.jpg" "foto g$n" image/jpeg; done
+r=0
+FALHAS_EXTERNAS='PUT|arquivos/*/g1.jpg.age|503 PUT|arquivos/*/g2.jpg.age|503 PUT|arquivos/*/g3.jpg.age|503' rodar_externa agora || r=$?
+[ "$r" = 1 ] && [ "$(externo .arquivos_pendentes)" = 3 ] && grep -q 'ATENÇÃO: 1 cópia(s) mudaram de tamanho lá fora' "$T/log" || falha "a rodada parada perdeu o aviso: $r $(cat "$T/log")"
+rodar_externa agora || falha "depois da rodada parada: $(cat "$T/log")"
+# Um dump da mensal mudado no lugar, com o mesmo tamanho, num mês que vai de novo na mesma rodada.
+kd=$(cd "$T/externa" && echo "mensais/${D4%-*}"/genesis_control.*.dump.age)
+apagar_fora "$k"
+printf 'DUBLE lixo' | dd of="$T/externa/$kd" conv=notrunc status=none
+vez_no_rodizio "mensais/${D4%-*}/$(cd "$T/externa/mensais/${D4%-*}" && echo genesis_emp_1001.*.dump.age)"
+avisou "a cópia $kd lá fora não é mais a que foi enviada"
+# O reenvio que chega lá sem a resposta voltar: a rodada falha por isso, e não por invasão.
+apagar_fora "mensais/${D4%-*}/genesis_control"
+vez_no_rodizio "$k"
+r=0
+(
+  eval "s3_duble() $(declare -f s3 | tail -n +2)"
+  s3() {
+    if [ "$1 $2" = "PUT $k" ] && [ "$BASE" = "$EXTERNA_BASE" ]; then
+      s3_duble "$@" >/dev/null
+      printf 000
+      return 28
+    fi
+    s3_duble "$@"
+  }
+  rodar_externa agora
+) || r=$?
+[ "$r" = 1 ] && grep -q "FALHOU dia $D4: " "$T/log" && ! grep -q 'Se a VPS foi invadida' "$T/log" || falha "o reenvio sem resposta virou aviso de invasão: $r $(cat "$T/log")"
+rodar_externa agora || falha "depois do reenvio sem resposta: $(cat "$T/log")"
+confere "rodízio: o que foi reenviado na mesma rodada (chave de abrir trocada, mês refeito, arquivo com outro tamanho, envio sem resposta) não vira aviso de invasão, e o que mudou no lugar antes ou depois dele, vira"
+
 # O s3 de verdade (o curl dublê): o teto em todo pedido ao bucket de fora, também nas listagens; `.` e `..` na chave.
 cat >"$T/s3-real.sh" <<'FIM'
 source "$1"
@@ -2203,11 +2268,11 @@ r=0
 (copia_externa agora) >"$T/log" 2>&1 || r=$?
 [ "$r" = 1 ] && grep -q 'outra cópia fora da VPS em andamento' "$T/log" || falha "duas cópias: $r $(cat "$T/log")"
 exec 9>&-
-(flock -n 9 && command sleep 3) 9>"$T/tmp/genesis-backup.trava" &
+(flock 9 && command sleep 3) 9>"$T/tmp/genesis-backup.trava" &
 for _ in $(seq 1 50); do ! flock -n "$T/tmp/genesis-backup.trava" true || { command sleep 0.05 && continue; }; break; done
 rodar_backup && grep -q 'esperando ele terminar' "$T/log" || falha "o backup não esperou a trava: $(cat "$T/log")"
 wait
-(flock -n 9 && command sleep 5) 9>"$T/tmp/genesis-backup.trava" &
+(flock 9 && command sleep 5) 9>"$T/tmp/genesis-backup.trava" &
 for _ in $(seq 1 50); do ! flock -n "$T/tmp/genesis-backup.trava" true || { command sleep 0.05 && continue; }; break; done
 r=0
 BACKUP_ESPERA_TRAVA=0 rodar_backup || r=$?
