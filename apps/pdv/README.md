@@ -5664,3 +5664,50 @@ reimpresso continua o original, com o número do caixa.
      - **A `ApiFalsa` dos testes** continua anunciando só a v1 por padrão: os testes que precisam da onda a anunciam no
        `estado_conexao` (`ComplementosTelasTests.AnunciarV2Async` e os das telas da onda), e o comportamento do 0.13.0 sem
        o anúncio continua coberto.
+
+118. **Motor de promoções** (Fase 3, F3-B35; PDV 11.4; MD 3.6.11; D78, D79, D80; escolhas na D167, padrão até a
+     confirmação do dono; `Core/Precos/MotorPromocao.cs` e `Promocao.cs`). Puro, sem banco e sem relógio: recebe as linhas
+     com o preço já resolvido, as promoções e o contexto (hora corrigida, fuso, loja e a forma que paga a venda inteira) e
+     devolve o desconto e a promoção de cada linha, e o total de cada promoção (o cupom). **Nada o chama ainda**: quem
+     carrega o espelho, confere `pdv.promocoes` e grava `desconto_promocao`/`promocao_id` é o F3-B36.
+     - **Regra lida do espelho** (`RegraPromocao.Ler`): o formato que o ERP grava (README da API › decisão 254). O combo
+       (D78), um tipo futuro ou um parâmetro fora do formato dão nulo, e a promoção é ignorada: a venda não trava nem ganha um
+       desconto adivinhado.
+     - **Quando vale** (`Promocao.ValeEm`): início e fim inclusive, como o promocional do produto; dia e horário no fuso da
+       loja. A faixa do dia acaba **ao chegar** no fim (às 19:00 o happy hour das 17:00 às 19:00 já acabou) e, com o fim menor
+       que o início, atravessa a meia-noite: a madrugada pertence ao dia em que a faixa começou.
+     - **Quem recebe** (`LinhaPromocao.De`): não entram o cancelado, o componente de combo, o casco, o item de orçamento e o
+       preço manual, nem o produto dos tipos do `TIPOS_PRODUTO_SEM_PROMOCAO` do shared (combo, vasilhame e matéria-prima): o
+       casco vendido avulso, bipado, só se reconhece pelo tipo, por isso o `De` o exige de quem chama. O atacado, o mix, o
+       fardo, o parcelado e a etiqueta de balança entram. A categoria inclui as
+       subcategorias, pelo `categorias.caminho` (`CategoriasDosCaminhos`). Quem carregar os itens deixa de fora só a linha de
+       `promocoes_itens` excluída, nunca a do produto ou da categoria excluídos: sem itens, a de forma de pagamento valeria
+       para a venda inteira.
+     - **Uma promoção por linha, a de maior desconto** (D79). % no item, preço fixo e forma de pagamento se decidem linha a
+       linha, comparando em centavos; no empate, a maior prioridade e depois o menor id (a mais antiga). O "leve N pague M"
+       junta linhas: as unidades vão do maior preço para o menor, de N em N, e cada grupo dá (N − M) × o menor preço dele (o
+       agrupamento de maior desconto); só unidades inteiras de cada linha contam. O motor escolhe **exatamente** o conjunto de
+       linhas em que ele mais supera as promoções por linha, em linhas × N passos (programação dinâmica sobre o resto da
+       divisão por N), sem abrir a quantidade unidade por unidade. Com vários "leve e pague" disputando as mesmas linhas, entra
+       primeiro o de maior ganho e os outros são refeitos com o que sobrou; com até quatro na disputa, as outras ordens de
+       aplicação também são conferidas e vale a de maior total. Mesmo assim não é o ótimo garantido: cada um escolhe as
+       linhas dele sem olhar os seguintes, e com cinco ou mais vale só a ordem do maior ganho.
+     - **A linha que completou o grupo está usada**, mesmo que a parte dela no rateio dê R$ 0,00 (a bala de R$ 0,50 com a
+       garrafa de R$ 60,00): ela não volta a receber outra promoção.
+     - **Centavos:** o "leve e pague" e a forma de pagamento são arredondados uma vez, no total da promoção, e repartidos pelo
+       mesmo `Rateio` do desconto no total (12.4): Σ exata e nenhuma linha abaixo de R$ 0,01 (líquido mínimo, contando o
+       desconto que o operador já deu); o que não couber não é dado. No "leve e pague" isso vale **por grupo**: o desconto de um
+       grupo sai só das linhas que têm unidade nele, e o que não cabe numa linha já descontada pelo operador não passa para as
+       linhas de outro grupo. A escolha das linhas já conta esse limite. Com o mesmo preço, o agrupamento segue a ordem da
+       venda, mesmo que outro coubesse mais; e, para limitar o tempo, a escolha guarda até 8 alternativas por resto nesse caso
+       (com muitas linhas quase zeradas pelo operador, ela pode não ser a melhor). Na forma de pagamento, por linha, 5% em
+       dez balas de R$ 0,09 daria zero. O % no item segue a fórmula da 11.4, `arred2(valor_bruto × pct)` por linha.
+     - **Tempo:** medido na sessão, 100 linhas com 100 "leve e pague" sobre as mesmas linhas e 100 promoções de % levam de 30 a
+       45 ms; com 4 "leve e pague" (todas as ordens), cerca de 8 ms. Com desconto do operador de 50% ou mais em **todas** as
+       linhas, 20 linhas e 4 "leve e pague" levam de 1 a 7 ms, e 100 linhas, de 30 a 130 ms. A medida da inclusão de item
+       inteira é do F3-B36.
+     Testes: `MotorPromocaoTests`, com os 58 vetores de `packages/shared/testes/precos/promocoes.vetores.json` (o
+     `promocoes.spec.ts` do shared confere que o ERP grava cada promoção deles com aqueles parâmetros), 3.000 vendas
+     sorteadas (Σ exata, líquido mínimo, o mesmo resultado em qualquer ordem), 8.000 de até sete linhas comparadas por força
+     bruta com todas as escolhas possíveis de um "leve e pague" (com itens de centavos junto dos caros e com desconto do
+     operador: o total do motor é sempre o maior) e 1.000 com dois a quatro "leve e pague" em disputa.

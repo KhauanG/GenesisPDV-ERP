@@ -2025,6 +2025,25 @@ Regras:
 - O desconto por forma de pagamento é recalculado ao lançar o pagamento e o cupom/DANFE imprime "Desconto PIX à vista:
   −R$ 3,76" (a lei exige informar a diferença de preço por forma de pagamento).
 - O cupom lista cada promoção aplicada ("LEVE 3 PAGUE 2 – CERV BRAHMA −3,49").
+
+  Como o motor calcula (Fase 3, F3-B35; README do PDV › decisão 118; roadmap §16, D167, padrão até a confirmação do dono):
+  - **Faixas do % no item:** contam as unidades de todos os itens gatilho somadas (3 de um vinho e 3 de outro = 6), e o % da
+    maior faixa alcançada vale para todas elas.
+  - **Leve e pague:** as unidades são agrupadas do maior preço para o menor e as que sobram (as mais baratas) ficam sem
+    desconto; por peso, só os quilos inteiros de cada linha contam. O desconto do grupo é repartido entre as linhas dele, sem
+    deixar nenhuma abaixo de R$ 0,01: o que não cabe (o operador já descontou quase tudo) não passa para outro grupo. Ele
+    só entra nas linhas em que dá mais que as outras promoções delas, e a unidade que completou o grupo não recebe outra.
+  - **Dois ou mais "leve e pague" sobre os mesmos itens:** com até quatro, o caixa confere todas as ordens de aplicação e fica
+    com a de maior desconto; com mais, entra primeiro o de maior desconto e os outros valem no que sobrou. Em combinações
+    raras o total pode não ser o maior possível.
+  - **Preço fixo:** é o preço final da unidade, com os adicionais dos complementos e o gelado dentro (a fórmula da tabela).
+  - **Forma de pagamento:** o % incide sobre os itens já com o desconto do operador no item, arredondado uma vez no total.
+    Só com a venda inteira paga na forma (D80); o item com outra promoção maior fica com ela.
+  - **Horário:** a faixa acaba ao chegar na hora final (19:00 já está fora de 17:00–19:00) e, se atravessa a meia-noite, a
+    madrugada conta como o dia em que ela começou.
+  - **Não recebem promoção:** componente de combo, casco (cobrado junto do produto ou vendido avulso), item de orçamento e preço manual. Empate de desconto e de
+    prioridade: a promoção mais antiga.
+
 - **Gelada × natural**: o mesmo SKU tem preço adicional quando vendido gelado (`produtos_lojas.acrescimo_gelada`). Com o
   item selecionado, `Alt+G` "Gelada" (configurável, 28.2) soma o acréscimo ao `preco_unitario`
   (`origem_preco` mantém a origem e `preco_tabela` inclui o acréscimo). Não é acréscimo da venda (não vai a `vOutro`).

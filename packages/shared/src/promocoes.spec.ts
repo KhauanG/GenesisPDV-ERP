@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   alterarPromocaoSchema,
@@ -205,5 +206,49 @@ describe('situação e textos', () => {
     expect(quandoPromocao({ diasSemana: [5, 6], horaInicio: '17:00', horaFim: '19:00' })).toBe(
       'Sex, Sáb · 17:00–19:00',
     );
+  });
+});
+
+/** O mesmo arquivo do `MotorPromocaoTests` do PDV (GenesisPDV.Core.Tests; F3-B35), que confere o desconto de cada linha. */
+interface PromocaoVetor extends Record<string, unknown> {
+  tipo: string;
+  parametros: Record<string, unknown>;
+  itens: Array<{ produto?: string; categoria?: string }>;
+  lojas?: string[];
+}
+const V = JSON.parse(
+  readFileSync(new URL('../testes/precos/promocoes.vetores.json', import.meta.url), 'utf8'),
+) as { casos: Array<{ nome: string; promocoes: PromocaoVetor[] }> };
+
+describe('promocoes.vetores.json: o motor do caixa é conferido com promoções que o ERP grava', () => {
+  it('os casos têm nomes únicos e cobrem os quatro tipos gravados', () => {
+    expect(new Set(V.casos.map((c) => c.nome)).size).toBe(V.casos.length);
+    const tipos = new Set(V.casos.flatMap((c) => c.promocoes.map((p) => p.tipo)));
+    expect([...tipos].sort()).toEqual([...TIPOS_PROMOCAO_DISPONIVEIS].sort());
+  });
+
+  it.each(V.casos)('$nome', (c) => {
+    // Os apelidos viram ids: um por apelido, só para o cadastro aceitar.
+    const ids = new Map<string, string>();
+    const id = (apelido: string) => {
+      if (!ids.has(apelido))
+        ids.set(apelido, `0190a000-0000-7000-8000-${String(ids.size + 1).padStart(12, '0')}`);
+      return ids.get(apelido)!;
+    };
+    for (const p of c.promocoes) {
+      const parametros =
+        'forma_pagamento_id' in p.parametros
+          ? { ...p.parametros, forma_pagamento_id: id(p.parametros.forma_pagamento_id as string) }
+          : p.parametros;
+      const gravada = criarPromocaoSchema.parse({
+        ...p,
+        parametros,
+        lojas: p.lojas?.map(id) ?? null,
+        itens: p.itens.map((i) =>
+          i.produto ? { produtoId: id(i.produto) } : { categoriaId: id(i.categoria!) },
+        ),
+      });
+      expect(gravada.parametros).toEqual(parametros);
+    }
   });
 });

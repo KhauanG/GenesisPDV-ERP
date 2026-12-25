@@ -1471,6 +1471,10 @@ corpo do PR-17.
 - **Migrações:** nenhuma.
 - **Testes:** de propriedade (Σ exata, líquido mínimo, determinístico); vigência, horário e dia; prioridade; vetores JSON.
 - **Pronto:** o motor isolado passa todos os vetores.
+- [**Feito, verificado, commitado (F3-B35)** (README do PDV › decisão 118; PDV 11.4 › "Como o motor calcula"; roadmap §16,
+  D167, padrão até a confirmação do dono): `MotorPromocao.cs` e `Promocao.cs`, os vetores em
+  `packages/shared/testes/precos/promocoes.vetores.json` e os testes de propriedade. Nada no caixa o chama até o F3-B36, que
+  carrega o espelho, confere `pdv.promocoes`, informa a forma que paga a venda inteira e grava o desconto nos itens.]
 - **Depende de:** F3-B34.
 
 #### F3-B36 – Promoções na venda, no pagamento, no cupom e na consulta

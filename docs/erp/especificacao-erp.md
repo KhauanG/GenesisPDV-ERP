@@ -1641,6 +1641,7 @@ confirmação do dono):
 - **Caixas:** a chave `pdv.promocoes` (9.3, padrão Não) liga o desconto no caixa, com a trava dura da 9.3.1 (só com todos
   os caixas na 0.15.0); a tela avisa as lojas em que está desligada.
 - **No produto** (8.2, Preços complementares): as promoções vigentes que o atingem, com `promocoes.ver`.
+- **O cálculo no caixa** (faixas somadas entre os itens, horário, empates): PDV 11.4, "Como o motor calcula" (F3-B35, D167).
 
 ### 8.9 Restrições de horário de venda (Novo) [P2 — entregue na Fase 1 do roadmap]
 
