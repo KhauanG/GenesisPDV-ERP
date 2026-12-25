@@ -145,7 +145,7 @@ describe('GET /configuracoes/terminais-desatualizados (F3-B12)', () => {
     expect(JSON.stringify(r.body)).not.toContain('Loja 2');
     expect((await consultarChaves(gerente, COMODATO, loja2)).status).toBe(403);
     expect((await consultarChaves(estoquista, COMODATO)).status).toBe(403);
-    expect((await consultarChaves(admin, 'pdv.troco_maximo')).status).toBe(422);
+    expect((await consultarChaves(admin, 'pdv.imprime_qr_pix')).status).toBe(422);
     // O que vem do protótipo do objeto não é chave com versão: 422, não 500 na comparação de versões.
     for (const c of ['toString', 'constructor', '__proto__', `${COMODATO},hasOwnProperty`])
       expect((await consultarChaves(admin, c)).status, c).toBe(422);

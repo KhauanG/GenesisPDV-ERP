@@ -80,7 +80,7 @@ Branch `claude/correcoes-defeitos-producao` (da `main` `bb7d007`); sem migraçã
 | Grupo | Situação |
 |---|---|
 | api (sync, estoque/custo, vendas, acesso e importação de clientes) | feito, verificado, commitado: corrigidos os 8 defeitos (README da API › decisões 254 a 260; D190..D193). Depois da implantação: "Reprocessar" na fila de decisão os eventos parados por "ocorrido_em fora do período aceito" |
-| erp (números digitados, preços, permissões do usuário, NF-e, cadastro em massa, configurações) | feito, ainda sem commit: corrigidos os 9 defeitos (README do ERP › decisões 109 a 115; README da API › decisão 261; D194..D198). Sem migração; a API nova aceita a tela antiga aberta no navegador |
+| erp (números digitados, preços, permissões do usuário, NF-e, cadastro em massa, configurações) | feito, verificado, commitado: corrigidos os 9 defeitos (README do ERP › decisões 109 a 115; README da API › decisão 261; D194..D198). Sem migração; a API nova aceita a tela antiga aberta no navegador |
 | pdv (dinheiro digitado, troco, venda já paga, casco, cartão com supervisor, sincronização e backup) | feito, verificado, commitado: corrigidos os defeitos do caixa (README do PDV › decisões 118 a 125; D199 e D275..D279), versão **0.14.1** só de correções (`docs/implantacao/notas-versao-pdv-0.14.1.md`). Sem protocolo novo e sem migração (nuvem ou caixa). Falta: gerar o instalador depois do merge e o dono publicar o release e atualizar os caixas. A passagem para o Velopack (PR-22) usa o número seguinte |
 
 ### Banco na VPS — blocos (D161: saída do Cloud SQL suspenso)
