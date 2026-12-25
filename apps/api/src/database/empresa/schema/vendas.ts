@@ -646,7 +646,8 @@ export const pagamentosVenda = pgTable(
     tefTransacaoId: uuid('tef_transacao_id'),
     pixCobrancaId: uuid('pix_cobranca_id'),
     // → `vales` (0029, F3-B1) sem FK: o PDV envia o id, e a ordem entre terminais não é garantida (um 23503
-    // recusaria um fato consumado); o handler da venda confere e abre alerta (padrões da Fase 3, decisão 220).
+    // recusaria um fato consumado); o handler da venda confere e abre alerta (padrões da Fase 3, decisão 220; o vale
+    // desconhecido, D212, decisão 267: `ix_pagamentos_venda_vale_id`, 0033).
     // `contas_financeiras` (Fase 4): FK quando a tabela existir.
     valeId: uuid('vale_id'),
     transferidoDeId: uuid('transferido_de_id'),
@@ -694,6 +695,11 @@ export const pagamentosVenda = pgTable(
     index('ix_pagamentos_venda_pix_cobranca_id').on(t.pixCobrancaId),
     index('ix_pagamentos_venda_transferido_de_id').on(t.transferidoDeId),
     index('ix_pagamentos_venda_autorizado_por_id').on(t.autorizadoPorId),
+    // F3-B41 (migração 0033): as utilizações pendentes de um vale que chega depois da venda (D212,
+    // `lancarUtilizacoesPendentes`) são lidas por aqui; parcial, porque quase todo pagamento não é vale.
+    index('ix_pagamentos_venda_vale_id')
+      .on(t.valeId)
+      .where(sql`vale_id is not null`),
     check(
       'ck_pagamentos_venda_valor',
       sql`valor > 0 and troco >= 0 and valor_taxa_servico between 0 and valor`,

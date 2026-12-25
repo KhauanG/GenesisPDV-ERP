@@ -1,0 +1,39 @@
+{
+  "movimentos_vale": [
+    {
+      "id": "01a187b1-5b2c-7d3e-9f4a-5b6c7d8e9f01",
+      "vale_id": "01a187b0-4a1b-7c2d-8e3f-4a5b6c7d8e01",
+      "tipo": "utilizacao",
+      "valor": "-25.00",
+      "venda_id": null,
+      "pagamento_venda_id": null,
+      "troca_id": null,
+      "terminal_id": "01a18751-a521-7238-b924-56de3eb13b90",
+      "usuario_id": "01a18754-76cb-7b74-b2e7-06298fadc1a6",
+      "ocorrido_em": "2026-10-29T17:40:00.000Z"
+    }
+  ],
+  "movimentos_caixa": [
+    {
+      "id": "01a187b1-5b2c-7d3e-9f4a-5b6c7d8e9f02",
+      "sessao_caixa_id": "01a18755-98a1-7472-96da-1dac72ff5d2a",
+      "loja_id": "01a18752-3782-7bda-ad3c-2d6d1a3d1fa7",
+      "caixa_id": "01a18752-c8a9-7970-9641-9f828b9d2434",
+      "numero_caixa": 2,
+      "terminal_id": "01a18751-a521-7238-b924-56de3eb13b90",
+      "tipo": "devolucao_troca",
+      "forma_pagamento_id": null,
+      "valor": "25.00",
+      "operador_id": "01a18754-76cb-7b74-b2e7-06298fadc1a6",
+      "quem_retira_usuario_id": null,
+      "quem_retira_nome": null,
+      "observacao": "Resgate do vale VC010200000080",
+      "inf_adicionais": null,
+      "ocorrido_em": "2026-10-29T17:40:00.000Z",
+      "autorizado_por_id": "01a18755-09d1-76b6-8b81-48f6b38a088c",
+      "troca_id": null,
+      "cancelado": false
+    }
+  ],
+  "saldo_local_antes": "25.00"
+}

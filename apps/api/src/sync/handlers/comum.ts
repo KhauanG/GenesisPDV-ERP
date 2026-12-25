@@ -28,6 +28,12 @@ export interface ContextoHandler {
    */
   novoNumero?: boolean;
   /**
+   * "Aplicar com novo código" da fila de decisão (SYNC 11.2, 9.17; F3-B41): o vale emitido no caixa cujo código já é de
+   * outro vale (`VALE_CODIGO_DUPLICADO`) é gravado com o mesmo id e o próximo código do caixa `00` da loja, sem a
+   * conferência (`gravarValeEmitido`, `handlers/vales.ts`). Falso no push.
+   */
+  novoCodigo?: boolean;
+  /**
    * `versao_schema` com que o evento chegou (SYNC 17.5; F3-B4). O handler recebe o payload já convertido para a versão
    * dele (`upcast` encadeado), e é por aqui que as regras de recusa da versão de origem continuam valendo: um
    * `venda.finalizada` v1 com `emprestados > 0`, recusado na v1, não passa a ser aceito como comodato só porque o

@@ -529,6 +529,23 @@ export const CODIGO_NUMERO_VENDA_IMPLAUSIVEL = 'NUMERO_VENDA_IMPLAUSIVEL';
 export const CODIGO_RENUMERACAO_SEM_NUMERO = 'RENUMERACAO_SEM_NUMERO';
 
 /**
+ * `erro_codigo` que aceita "Aplicar com novo código" (SYNC 11.2, 9.17; F3-B41, D213): o código do vale emitido no caixa
+ * já é de outro vale na nuvem (o caixa restaurado de um backup, com a sequência dos vales atrasada). O 23505 de
+ * `uq_vales_codigo` também vira este código (`UNICIDADES_COM_CODIGO` da API), nunca `AGREGADO_DIVERGENTE`.
+ */
+export const CODIGO_VALE_CODIGO_DUPLICADO = 'VALE_CODIGO_DUPLICADO';
+/**
+ * Os eventos que emitem vale no caixa (SYNC 9.16, 9.17, 9.26): o `vale.emitido` (F3-B41), o `troca.registrada` com o
+ * vale da troca (F3-B43) e o `vasilhame.movimentado` v2 com destino `vale` (F3-B49). Os dois últimos só passam a
+ * chegar com o código duplicado quando os handlers deles gravarem o vale.
+ */
+export const TIPOS_EVENTO_EMITEM_VALE = [
+  'vale.emitido',
+  'troca.registrada',
+  'vasilhame.movimentado',
+] as const;
+
+/**
  * Tipos críticos da fila (SYNC 11.3, 11.4): o `EVENTO_COM_ERRO` deles é `critico` (os outros, `aviso`) e o descarte
  * exige a confirmação digitando o número.
  */
@@ -545,6 +562,19 @@ export function aceitaNovoNumero(e: { status: string; erroCodigo: string | null;
     e.status === 'erro' &&
     (e.erroCodigo === CODIGO_NUMERO_VENDA_DUPLICADO || e.erroCodigo === CODIGO_NUMERO_VENDA_IMPLAUSIVEL) &&
     e.tipo.startsWith('venda.')
+  );
+}
+
+/**
+ * "Aplicar com novo código" (SYNC 11.2; F3-B41, D213): só o `erro` `VALE_CODIGO_DUPLICADO` de um evento que emite vale.
+ * A nuvem grava o vale com o mesmo id e o próximo código do caixa `00` da loja (sem a conferência do caixa); a tela
+ * manda entregar o código novo ao cliente.
+ */
+export function aceitaNovoCodigo(e: { status: string; erroCodigo: string | null; tipo: string }): boolean {
+  return (
+    e.status === 'erro' &&
+    e.erroCodigo === CODIGO_VALE_CODIGO_DUPLICADO &&
+    (TIPOS_EVENTO_EMITEM_VALE as readonly string[]).includes(e.tipo)
   );
 }
 
@@ -605,12 +635,17 @@ export interface DesfechoReprocessamento {
   erro: string | null;
 }
 
-/** Resposta de Reprocessar e de Aplicar com novo número. */
+/** Resposta de Reprocessar, de Aplicar com novo número e de Aplicar com novo código. */
 export interface ResultadoReprocessamento extends DesfechoReprocessamento {
   /** Retidos que dependiam dele, reaplicados em seguida em ordem de sequência (SYNC 8.5). */
   dependentes: DesfechoReprocessamento[];
   /** Aplicar com novo número: o número do caixa e o que a nuvem gravou. */
   numero: { original: string; novo: string } | null;
+  /**
+   * Aplicar com novo código (F3-B41): o código do vale impresso pelo caixa e o que a nuvem gravou (o cliente recebe o
+   * novo). Ausente ou nulo nas outras ações.
+   */
+  codigoVale?: { original: string; novo: string } | null;
 }
 
 /** Resposta do Descartar: os retidos que dependiam dele e foram a `erro` `DEPENDENCIA_DESCARTADA` (SYNC 8.5). */

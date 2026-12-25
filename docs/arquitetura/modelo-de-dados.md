@@ -1007,7 +1007,9 @@ dono é `sequencias_locais` (4.4.6).
   `ck_numeracoes_tipo` (`tipo in ('venda','nfce','vale','nfe','comanda')`).
 - Terminal: na ativação recebe `ultimo_numero` de `venda`, `nfce` e `vale` do seu caixa e passa a ser o dono local
   (`sequencias_locais`). Eventos atualizam `ultimo_numero = greatest(ultimo_numero, numero recebido)` (para `vale`, o
-  sequencial extraído do código do vale emitido na troca, na venda ou no `vale.emitido`). Substituição de terminal: o
+  sequencial extraído do código do vale emitido na troca, na venda ou no `vale.emitido`), só dentro da
+  margem `NUMERACAO_MARGEM_CAIXA` acima do último conhecido (sincronizacao.md 13.3; README da API › decisões 212 e
+  267): acima dela, a venda espera na fila de decisão e o vale entra sem mover a numeração. Substituição de terminal: o
   novo começa em `ultimo_numero + 1` (com salto de segurança/série nova quando o antigo não está em dia,
   sincronizacao.md 13).
 
@@ -3627,7 +3629,7 @@ mesmo nome guarda as linhas com o item (migração EF `ComplementosVenda`), `qua
 | `conta_financeira_id` | `uuid` | sim | — | Conta a receber gerada pela nuvem |
 
 - `uq_pagamentos_venda_sequencia (venda_id, sequencia)`; `ix_pagamentos_venda_forma_pagamento_id`; `ix_pagamentos_venda_nsu`;
-  `ix_pagamentos_venda_vale_id (vale_id) where vale_id is not null` (migração do F3-B41);
+  `ix_pagamentos_venda_vale_id (vale_id) where vale_id is not null` (migração 0033, F3-B41);
   `ck_pagamentos_venda_valor (valor > 0 and troco >= 0 and valor_taxa_servico between 0 and valor)`; `ck_pagamentos_venda_status`; `ck_pagamentos_venda_parcelas (parcelas >= 1)`;
   `ck_pagamentos_venda_tipo_integracao (tipo_integracao is null or tipo_integracao in (1,2))`,
   `ck_pagamentos_venda_indicador (indicador_pagamento in (0,1))`,
@@ -4145,6 +4147,13 @@ emitidos no ERP usam o caixa `00` (dono `nuvem`).
 `venda_id`, `pagamento_venda_id` e `troca_id` sem FK (documento de outro evento). Imutável e sem exclusão física (0029):
 a correção é um movimento novo (`ajuste`). Como `vale_id` tem FK, o uso de um vale que a nuvem ainda não tem fica sem
 movimento (alerta `VALE_DESCONHECIDO`) até o vale chegar (D212).
+
+**Na nuvem desde o F3-B41** (sincronizacao.md 9.17; README da API › decisão 267): o `saldo` é recalculado pela soma a
+cada movimento, e o `status` deriva dele (`cancelado` com `cancelado_em`; `utilizado` com o saldo ≤ 0; `expirado` só
+se já estava, porque a nuvem não vence nem zera vale sozinha, F3-Q17 A; senão `ativo`). O vale é travado por id (`for update`)
+antes de qualquer outra escrita do evento, e o saldo só é lido depois; a reserva (14.4) trava a mesma linha. As utilizações pendentes da venda saem de
+`pagamentos_venda.vale_id`, com o índice parcial `ix_pagamentos_venda_vale_id (vale_id) where vale_id is not null`
+(migração 0033).
 
 `reservas_vale` (C, —) — reservas de saldo feitas por caixas **online** antes de lançar o pagamento com vale
 (sincronizacao.md 14.4). Várias reservas ativas por vale (uso parcial em caixas diferentes).

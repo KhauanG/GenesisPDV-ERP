@@ -1,0 +1,11 @@
+-- Vales na nuvem (F3-B41; MD 3.11.4, 3.13.2; SYNC 9.17, 14.4; D212, D213; README da API › decisão 267): o índice das
+-- utilizações pendentes. Quando um vale chega à nuvem depois da venda que o usou (outro caixa, ainda não sincronizado;
+-- ou perdido numa restauração do banco), quem insere o vale (`lancarUtilizacoesPendentes`, `sync/handlers/vales.ts`)
+-- procura os pagamentos com aquele `vale_id`; sem o índice, cada vale novo leria `pagamentos_venda` inteira dentro da
+-- trava 7300001. Parcial (`vale_id is not null`): quase todo pagamento não é vale, e o índice fica pequeno.
+--
+-- Compatibilidade: nenhuma coluna nova e nenhuma tabela nova (o `Esquema.g.cs` não muda); o PDV instalado (0.13.0,
+-- 0.14.0, 0.14.1) não vê diferença. Nenhum dado muda. O `create index` comum segura a escrita em `pagamentos_venda`
+-- enquanto o índice é montado (segundos numa tabela de anos de vendas): o merge é liberado depois das 17h, para o vigia
+-- implantar depois da meia-noite, com as lojas fechadas (plano da Fase 3 › PR-25).
+CREATE INDEX "ix_pagamentos_venda_vale_id" ON "pagamentos_venda" USING btree ("vale_id") WHERE vale_id is not null;

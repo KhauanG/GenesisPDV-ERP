@@ -20,6 +20,9 @@ import {
   payloadCaixaReforcoSchema,
   payloadCaixaSangriaSchema,
   payloadPessoaCriadaNoCaixaSchema,
+  payloadValeCanceladoSchema,
+  payloadValeEmitidoSchema,
+  payloadValeUtilizadoSchema,
   payloadVasilhameMovimentadoSchema,
   payloadVasilhameMovimentadoV2Schema,
   payloadVendaCanceladaEmAndamentoSchema,
@@ -101,6 +104,10 @@ const FIXTURES: Record<string, { tipo: TipoEventoContratado; schema: z.ZodType; 
     tipo: 'pessoa.criada_no_caixa',
     schema: payloadPessoaCriadaNoCaixaSchema,
   },
+  // F3-B41: os vales avulsos (SYNC 9.17); a fábrica do PDV chega no F3-B48.
+  'vale.emitido.payload.json': { tipo: 'vale.emitido', schema: payloadValeEmitidoSchema },
+  'vale.utilizado.payload.json': { tipo: 'vale.utilizado', schema: payloadValeUtilizadoSchema },
+  'vale.cancelado.payload.json': { tipo: 'vale.cancelado', schema: payloadValeCanceladoSchema },
 };
 const DE_EVENTO = Object.entries(FIXTURES);
 
@@ -626,5 +633,86 @@ describe('comodato: venda.finalizada v3 e vasilhame.movimentado v2 (F3-B39; SYNC
     expect(problemas(payloadVasilhameMovimentadoV2Schema, outroVale)).toEqual([
       'vales: um vale, o do vale_id',
     ]);
+  });
+});
+
+describe('vales avulsos: vale.emitido, vale.utilizado e vale.cancelado v1 (F3-B41; SYNC 9.17)', () => {
+  it('uma versão cada, agregado vale pelo id do vale', () => {
+    for (const [tipo, nome] of [
+      ['vale.emitido', 'vale.emitido.payload.json'],
+      ['vale.utilizado', 'vale.utilizado.payload.json'],
+      ['vale.cancelado', 'vale.cancelado.payload.json'],
+    ] as const) {
+      const contrato = CONTRATOS_EVENTOS[tipo];
+      expect(Object.keys(contrato.versoes)).toEqual(['1']);
+      expect(contrato.agregadoTipo).toBe('vale');
+      const p = contrato.versoes[1].parse(ler(nome));
+      expect((contrato.agregadoId as (p: unknown) => string)(p)).toBe('01a187b0-4a1b-7c2d-8e3f-4a5b6c7d8e01');
+    }
+  });
+
+  it('vale.emitido: só a emissão avulsa, com o movimento do valor original e o formato do código e do resumo', () => {
+    const nome = 'vale.emitido.payload.json';
+    const recusa = (mudar: Parameters<typeof com>[1]) =>
+      expect(payloadValeEmitidoSchema.safeParse(com(nome, mudar)).success).toBe(false);
+    recusa((p) => (p.vales[0].origem_tipo = 'troca'));
+    recusa((p) => (p.vales[0].origem_id = '01a187b0-4a1b-7c2d-8e3f-4a5b6c7d8e09'));
+    recusa((p) => (p.vales[0].codigo = 'VC01020000008'));
+    recusa((p) => (p.vales[0].conferencia_hash = '1234'));
+    recusa(
+      (p) => (p.vales[0].conferencia_hash = 'pbkdf2-sha256$999$AAECAwQFBgcICQoLDA0ODw$' + 'a'.repeat(43)),
+    );
+    recusa((p) => (p.vales[0].valor_original = '0.00'));
+    recusa((p) => (p.movimentos_vale[0].valor = '20.00'));
+    recusa((p) => (p.movimentos_vale[0].vale_id = '01a187b0-4a1b-7c2d-8e3f-4a5b6c7d8e09'));
+    recusa((p) => (p.movimentos_vale[0].tipo = 'utilizacao'));
+    recusa((p) => (p.movimentos_vale[0].venda_id = '01a187b0-4a1b-7c2d-8e3f-4a5b6c7d8e09'));
+    recusa((p) => p.vales.push(p.vales[0]));
+    recusa((p) => (p.movimentos_vale = []));
+    // Sem a conferência (o vale da nuvem, ou o caixa sem a chave ligada): aceito.
+    expect(
+      payloadValeEmitidoSchema.safeParse(com(nome, (p) => (p.vales[0].conferencia_hash = null))).success,
+    ).toBe(true);
+  });
+
+  it('vale.utilizado: só o resgate em dinheiro, sem venda nem troca, com a saída da gaveta do mesmo valor', () => {
+    const nome = 'vale.utilizado.payload.json';
+    const recusa = (mudar: Parameters<typeof com>[1]) =>
+      expect(payloadValeUtilizadoSchema.safeParse(com(nome, mudar)).success).toBe(false);
+    recusa((p) => (p.movimentos_vale[0].valor = '25.00'));
+    recusa((p) => (p.movimentos_vale[0].pagamento_venda_id = '01a187b0-4a1b-7c2d-8e3f-4a5b6c7d8e09'));
+    recusa((p) => (p.movimentos_vale[0].troca_id = '01a187b0-4a1b-7c2d-8e3f-4a5b6c7d8e09'));
+    recusa((p) => (p.movimentos_caixa[0].tipo = 'sangria'));
+    recusa((p) => (p.movimentos_caixa[0].troca_id = '01a187b0-4a1b-7c2d-8e3f-4a5b6c7d8e09'));
+    recusa((p) => (p.movimentos_caixa[0].valor = '20.00'));
+    recusa((p) => delete p.saldo_local_antes);
+    // O caixa enxergava outro saldo (até negativo): é só registro, aceito.
+    expect(
+      payloadValeUtilizadoSchema.safeParse(com(nome, (p) => (p.saldo_local_antes = '-3.50'))).success,
+    ).toBe(true);
+  });
+
+  it('vale.cancelado: só as colunas de cancelamento e o movimento que zera o saldo local', () => {
+    const nome = 'vale.cancelado.payload.json';
+    const recusa = (mudar: Parameters<typeof com>[1]) =>
+      expect(payloadValeCanceladoSchema.safeParse(com(nome, mudar)).success).toBe(false);
+    recusa((p) => (p.vales.status = 'ativo'));
+    recusa((p) => (p.vales.motivo_cancelamento = '   '));
+    recusa((p) => (p.saldo_local_antes = '20.00'));
+    recusa((p) => (p.movimentos_vale[0].vale_id = '01a187b0-4a1b-7c2d-8e3f-4a5b6c7d8e09'));
+    recusa((p) => (p.movimentos_vale[0].tipo = 'utilizacao'));
+    // Saldo local zerado: sem movimento (`ck_movimentos_vale_valor` não aceita zero).
+    expect(
+      payloadValeCanceladoSchema.safeParse(
+        com(nome, (p) => {
+          p.saldo_local_antes = '0.00';
+          p.movimentos_vale = [];
+        }),
+      ).success,
+    ).toBe(true);
+    recusa((p) => {
+      p.saldo_local_antes = '0.00';
+      p.movimentos_vale[0].valor = '0.00';
+    });
   });
 });

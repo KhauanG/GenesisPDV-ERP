@@ -121,7 +121,7 @@ ERP (prefixo `/api`, token `Authorization: Bearer`): `POST /auth/login`, `POST /
 `GET /referencias/unidades|cfops`, `GET /referencias/ufs|municipios|paises`,
 `GET /utilitarios/cep/:cep`, `GET /auditoria`, `GET /terminais`, `GET /terminais/:id`, `PATCH /terminais/:id`,
 `GET /terminais/:id/eventos-erro`, `POST /terminais/:id/revogar|ressincronizar|mensagem|hardware/confirmar`,
-`POST /eventos-recebidos/:id/reprocessar|aplicar-novo-numero|descartar`, `POST /eventos-recebidos/reprocessar-lote`,
+`POST /eventos-recebidos/:id/reprocessar|aplicar-novo-numero|aplicar-novo-codigo|descartar`, `POST /eventos-recebidos/reprocessar-lote`,
 `GET|POST /terminais/ativacoes`, `DELETE /terminais/ativacoes/:id`, `POST /terminais/ativacoes/liberar`,
 `GET /tarefas`, `GET /tarefas/:id`.
 Painel (`/api/plataforma`, token de audiência `plataforma`): `POST /auth/login|refresh|logout`, `GET /auth/eu`,
@@ -9467,6 +9467,92 @@ pela recomendação, aval do dono de 24/12/2026).
      física e o TRUNCATE proibidos, as chaves únicas do documento e do estorno); `relevancia-expiracao.test.ts`
      (o `comodato` no resumo). O e2e do PDV (`servidor.ts`, `semearFase3`) semeia um cliente de comodato (o lançamento,
      o saldo e a relevância de loja nula), para as tags do portão receberem o saldo e o motivo novo.
+267. **Vales na nuvem: `vale.*`, o saldo pela soma e os alertas** (Fase 3, F3-B41; SYNC 9.17, 11.2, 14.4; MD 3.13.2;
+     D212, D213, F3-Q17 (A), F3-Q26 (A); migração `0033_vales_eventos`; `sync/handlers/vales.ts`,
+     `terminais/fila-decisao.ts`; contratos em `packages/shared/src/sync/eventos.ts`).
+     - **Contratos v1 fora do anúncio até o F3-B53.** `vale.emitido` (só a emissão avulsa: um vale `origem_tipo =
+       'manual'`, `origem_id` nulo, e o movimento `emissao` dele com o `valor_original`), `vale.utilizado` (só o resgate em
+       dinheiro: um movimento `utilizacao` sem venda, pagamento nem troca e o `devolucao_troca` com `troca_id` nulo e o
+       valor oposto) e `vale.cancelado` (o vale do próprio terminal: as colunas de cancelamento e no máximo um movimento
+       `cancelamento` de −`saldo_local_antes`), o resgate e o cancelamento com `saldo_local_antes` (a emissão, sem: não
+       há saldo anterior), em `CONTRATOS_EVENTOS`, com as fixtures
+       `vale.*.payload.json` (hash no `eventos.conferencias.json`, conferido também pelo `ContratosEventosTests` do PDV,
+       sem gerador até o F3-B48). Os handlers ficam com `anunciada: false`: `versoes_schema` não muda e o PDV instalado
+       (0.13.0, 0.14.0, 0.14.1) não vê nada novo.
+     - **Código e conferência.** O código tem de passar no `conferirCodigoVale` (formato e dígito) e ser da loja e do
+       caixa do terminal: senão `PAYLOAD_INVALIDO`, com o motivo nos detalhes. A `conferencia_hash` só no formato do
+       resumo (`resumoConferenciaValeValido`; o código de 4 dígitos nunca chega). O `terminal_emissao_id` e o
+       `terminal_id` dos movimentos, quando vêm, são o do terminal (`ESCOPO_INVALIDO`). O `uq_vales_codigo` entrou em
+       `UNICIDADES_COM_CODIGO` (`VALE_CODIGO_DUPLICADO`, com a mensagem "Código de vale já usado por outro vale."), e o
+       handler confere antes do INSERT, para o erro sair com o código e a orientação de usar o
+       "Aplicar com novo código" na fila de decisão.
+     - **Saldo e status.** `recalcularSaldoVale` grava `saldo` = Σ `movimentos_vale.valor` e o status derivado num UPDATE
+       só (`cancelado` com `cancelado_em`; `utilizado` com o saldo ≤ 0; `expirado` mantido se já estava; senão
+       `ativo`): comutativo, então qualquer ordem de chegada dá o mesmo saldo, e o teste final confere a soma de todos
+       os vales. A nuvem não vence nem zera vale sozinha (F3-Q17 A): o `expirado` automático não existe.
+     - **A ordem das travas (14.4).** O push pega a `push:<terminal>` e a 7300001 antes do `aplicar` (SYNC 8.1); no
+       `aplicar`, `travarVales` faz o `select … for update` das linhas dos vales em ordem de id antes de qualquer outra
+       escrita do handler, e o saldo só é lido aí. A reserva online do F3-B45 trava só a linha do vale (a
+       `reservas_vale` e o `movimentos_vale` usam o `fn_versao_local`, sem a 7300001): ninguém
+       segura o vale esperando a 7300001, então não há ciclo. Até o F3-B45, o teste usa uma transação que trava o vale,
+       grava uma reserva e um ajuste e muda a linha do vale (sem o trigger de versão, que pegaria a 7300001): o push
+       espera, lê o vale depois e não há deadlock. Dois pushes de terminais diferentes no mesmo vale entram os dois, com
+       o saldo negativo (esses passam em fila pela 7300001).
+     - **Os alertas (só gravados aqui).** `VALE_SALDO_NEGATIVO` (crítico, `vale_saldo_negativo:<vale>`, atualizado
+       enquanto aberto, com até 50 utilizações em `dados` e, no resgate e no cancelamento, o `ultimo_movimento`: o
+       movimento, o terminal, o `saldo_local_antes` que o caixa via e o saldo da nuvem antes dele; a atualização mescla
+       as chaves, então um recálculo sem movimento do caixa mantém o anterior); `VALE_INVALIDO_UTILIZADO` (crítico,
+       `vale_invalido_utilizado:<movimento>`, com o motivo `cancelado`, quando `cancelado_em ≤ ocorrido_em`, ou
+       `vencido`, pela data no `lojas.fuso_horario` da loja do terminal que usou o vale: o vencido entra mesmo que o
+       supervisor tenha liberado no caixa, para o dono ver). O alerta sai na loja e com o número do caixa de quem usou
+       (`caixaDaUtilizacao`): na utilização pendente, lançada pelo `vale.emitido` de outro caixa (talvez de outra loja),
+       é o terminal da venda ou do resgate, não o do emissor, e `dados.evento_id` é o evento do uso (o da emissão vai em
+       `evento_lancamento_id`). `VALE_DESCONHECIDO` (aviso). O painel do Início e o fechamento automático do saldo
+       negativo são do F3-B50.
+     - **O vale desconhecido (D212).** No resgate, a saída da gaveta é gravada, o movimento do vale não (a FK levaria o
+       evento a `erro`), e abre um `VALE_DESCONHECIDO` por resgate (`vale_desconhecido:<movimento_vale_id>`), com tudo
+       que falta em `dados`. Quem insere o vale chama `lancarUtilizacoesPendentes` na mesma transação: os pagamentos com
+       `vale_id` das vendas não canceladas que nasceram na v3 (o evento `venda.finalizada` aplicado do terminal da venda,
+       pelo `ix_eventos_recebidos_agregado`; o `ix_pagamentos_venda_vale_id` novo acha os pagamentos), com um id novo e
+       a idempotência do `uq_movimentos_vale_pagamento`, e os resgates dos `dados` dos alertas, mesmo dos fechados à
+       mão, com o id do movimento do caixa; depois fecha os abertos ("Vale recebido: a utilização foi lançada no
+       saldo."). O F3-B42 abre o alerta da venda (`vale_desconhecido:<pagamento_venda_id>`), e o `troca.registrada`
+       e o vasilhame v2 com destino `vale` (F3-B43, F3-B49) usam o mesmo `gravarValeEmitido`.
+     - **Aplicar com novo código (D213).** Nova ação da fila de decisão (`POST /api/eventos-recebidos/:id/aplicar-novo-codigo`,
+       `terminais.gerenciar`), só para `VALE_CODIGO_DUPLICADO` de um tipo que emite vale (`aceitaNovoCodigo`, no
+       shared; `TIPOS_EVENTO_EMITEM_VALE`). Reaplica com `novoCodigo`: o mesmo id e o próximo código livre do caixa `00`
+       da loja (`numeracoes` tipo `vale`, travada; criada pelo `garantirNumeracoesLoja` se faltar), sem a
+       `conferencia_hash` (o código de 4 dígitos impresso era do código velho). O código original vai no `resultado`
+       (`codigo_vale_original`), na auditoria do vale e na `evento_reprocessado` (modo `novo_codigo`, "entregue o código
+       novo ao cliente"), e volta no `codigoVale` do `ResultadoReprocessamento` (README do ERP › decisão 119). Os
+       retidos que dependem do vale são liberados em seguida, como no Reprocessar. O reenvio do mesmo evento pelo
+       caixa (com o código velho) volta `ja_existia`.
+     - **Numeração do caixa (MD 3.1.4).** O sequencial do código do vale emitido no caixa move a `numeracoes` `vale`
+       do caixa do terminal (`avancarNumeracaoVale`: `greatest`, cria a linha se faltar, por último, depois das travas
+       dos vales), como o número da venda, só dentro da margem da decisão 212 acima do último conhecido: o vale fora
+       dela entra do mesmo jeito (a unicidade é do `uq_vales_codigo`), mas não leva a base da ativação seguinte nem a
+       margem do heartbeat. O vale renumerado move só a do caixa `00` (no `proximoCodigoNuvem`).
+     - **Repetição e divergência.** O mesmo vale ou movimento num evento novo volta `ja_existia` sem lançar; o mesmo id
+       com outro conteúdo é `AGREGADO_DIVERGENTE`. O cancelamento só do terminal que emitiu (`ESCOPO_INVALIDO`), e o do
+       vale nunca recebido é `REFERENCIA_INEXISTENTE`.
+     - **Migração 0033** só com o índice parcial `ix_pagamentos_venda_vale_id (vale_id) where vale_id is not null`, sem
+       mudar dados (merge depois das 17h, por causa do `CREATE INDEX`).
+     - **Fora:** o vale como pagamento na v3 e o estorno (F3-B42), o `troca.registrada` (F3-B43), as consultas e as
+       reservas online (F3-B45), o caixa (F3-B48), o vale do vasilhame (F3-B49), o painel, o extrato e o fechamento
+       automático dos alertas (F3-B50) e o anúncio (F3-B53).
+     Testes: `eventos.spec.ts` (as fixtures e as recusas dos três contratos); `contratos-eventos.spec.ts` (as colunas
+     de `vales` e `movimentos_vale`, os CHECKs e as listas iguais às do esquema, os `vale.*` fora do anúncio);
+     `erros.spec.ts`; `fila-decisao.spec.ts` (o resumo e o `aceitaNovoCodigo`); `test/integracao/vales-eventos.test.ts`
+     (o índice da 0033; a emissão com o reenvio, a divergência e a numeração do caixa, dentro e fora da margem; o
+     resgate sem débito em dobro; o cancelamento, o de outro terminal recusado e o vale cancelado usado com os dois
+     alertas e o `ultimo_movimento`; o vencido; push × reserva sem leitura velha nem deadlock: a transação de teste
+     muda a linha do vale, e só a trava dá o `saldo_nuvem_antes` novo; dois terminais ao mesmo tempo (a soma
+     comutativa, em fila pela 7300001); o resgate antes da emissão com os dois alertas, um fechado à mão, e os dois
+     lançados; o resgate vencido de outra loja que chega antes da emissão, com o alerta no caixa, na loja e no fuso de
+     quem usou; a venda v3 pendente lançada, e a v2 e a v3 cancelada não; o caixa restaurado com o
+     `VALE_CODIGO_DUPLICADO`, o Aplicar com novo código pulando o código do caixa 00 já usado e o resgate retido
+     liberado; o código de outra loja, de outro caixa e com o dígito errado, e o Aplicar com novo código recusado
+     (422) nesse erro; o saldo igual à soma em todos os vales, com vales próprios do teste).
 
 ## O que ainda não foi feito (Fase 0)
 

@@ -1,4 +1,4 @@
-import { aceitaNovoNumero, eventoCritico } from '@genesis/shared';
+import { aceitaNovoCodigo, aceitaNovoNumero, eventoCritico } from '@genesis/shared';
 import { describe, expect, it } from 'vitest';
 import { confirmacaoConfere, confirmacaoDescarte, resumoDoAgregado, vendaDoPayload } from './fila-decisao.js';
 
@@ -45,6 +45,14 @@ describe('resumo do agregado (ERP 12.5)', () => {
     expect(resumoDoAgregado('pessoa.criada_no_caixa', cliente, null, true)).toBe(
       'Cadastro de cliente · JOAO DA SILVA',
     );
+    // F3-B41: os vales avulsos.
+    expect(
+      resumoDoAgregado('vale.emitido', { vales: [{ codigo: 'VC010200000080', valor_original: '25.00' }] }),
+    ).toBe('Emissão do vale VC010200000080 · R$ 25,00');
+    expect(resumoDoAgregado('vale.utilizado', { movimentos_caixa: [{ valor: '25.00' }] })).toBe(
+      'Resgate de vale em dinheiro · R$ 25,00',
+    );
+    expect(resumoDoAgregado('vale.cancelado', { vales: {} })).toBe('Cancelamento de vale');
     expect(resumoDoAgregado('auditoria.registros', { registros: [] })).toBeNull();
     expect(resumoDoAgregado('venda.finalizada', null)).toBeNull();
     expect(resumoDoAgregado('venda.finalizada', [] as never)).toBeNull();
@@ -95,5 +103,17 @@ describe('aplicar com novo número (SYNC 11.2)', () => {
     expect(aceitaNovoNumero({ ...base, status: 'retido' })).toBe(false);
     expect(aceitaNovoNumero({ ...base, erroCodigo: 'PAYLOAD_INVALIDO' })).toBe(false);
     expect(aceitaNovoNumero({ ...base, tipo: 'caixa.aberto' })).toBe(false);
+  });
+});
+
+describe('aplicar com novo código (SYNC 11.2; F3-B41)', () => {
+  it('só o erro VALE_CODIGO_DUPLICADO de um evento que emite vale', () => {
+    const base = { status: 'erro', erroCodigo: 'VALE_CODIGO_DUPLICADO', tipo: 'vale.emitido' };
+    expect(aceitaNovoCodigo(base)).toBe(true);
+    expect(aceitaNovoCodigo({ ...base, tipo: 'troca.registrada' })).toBe(true);
+    expect(aceitaNovoCodigo({ ...base, tipo: 'vasilhame.movimentado' })).toBe(true);
+    expect(aceitaNovoCodigo({ ...base, tipo: 'vale.utilizado' })).toBe(false);
+    expect(aceitaNovoCodigo({ ...base, status: 'retido' })).toBe(false);
+    expect(aceitaNovoCodigo({ ...base, erroCodigo: 'AGREGADO_DIVERGENTE' })).toBe(false);
   });
 });

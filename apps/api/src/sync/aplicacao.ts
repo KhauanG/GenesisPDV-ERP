@@ -218,6 +218,11 @@ export interface OpcoesAplicacao {
    * com o próximo número da faixa de renumeração do caixa no lugar do número do PDV (`ContextoHandler.novoNumero`).
    */
   novoNumero?: boolean;
+  /**
+   * "Aplicar com novo código" (SYNC 11.2, 9.17; fila de decisão, F3-B41): o handler que emite vale grava o vale com o
+   * próximo código do caixa `00` da loja no lugar do código do PDV (`ContextoHandler.novoCodigo`).
+   */
+  novoCodigo?: boolean;
 }
 
 /**
@@ -257,6 +262,7 @@ export async function aplicarEvento(
     evento: ev,
     terminal,
     novoNumero: opcoes.novoNumero === true,
+    novoCodigo: opcoes.novoCodigo === true,
     versaoOrigem: ev.versao_schema,
   };
   const dependencias = unirDependencias(

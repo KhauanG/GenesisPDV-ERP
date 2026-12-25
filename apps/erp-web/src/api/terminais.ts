@@ -111,6 +111,12 @@ export function useAcoesFila() {
         apiErp.post<ResultadoReprocessamento>(`/eventos-recebidos/${segmento(id)}/aplicar-novo-numero`),
       onSettled: atualizar,
     }),
+    // F3-B41: o vale com `VALE_CODIGO_DUPLICADO` ganha o próximo código do caixa 00 da loja.
+    aplicarNovoCodigo: useMutation({
+      mutationFn: (id: string) =>
+        apiErp.post<ResultadoReprocessamento>(`/eventos-recebidos/${segmento(id)}/aplicar-novo-codigo`),
+      onSettled: atualizar,
+    }),
     descartar: useMutation({
       mutationFn: ({ id, ...corpo }: DescartarEventoEntrada & { id: string }) =>
         apiErp.post<ResultadoDescarte>(`/eventos-recebidos/${segmento(id)}/descartar`, corpo),

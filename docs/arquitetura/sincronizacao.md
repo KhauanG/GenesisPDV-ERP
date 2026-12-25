@@ -2948,11 +2948,52 @@ são para operações de vale **fora** de venda/troca:
 }
 ```
 
-`saldo_local_antes` (só payload): saldo que o PDV enxergava (modelo 4.5) — usado no alerta se a nuvem tiver outro.
+`saldo_local_antes` (só payload): saldo que o PDV enxergava (modelo 4.5) — vai para o resultado, para a auditoria e,
+quando o saldo fica negativo, para o alerta (`VALE_SALDO_NEGATIVO`, `dados.ultimo_movimento`, ao lado do saldo que a
+nuvem tinha).
 
 Vale que a nuvem não conhece (D212): o `movimentos_caixa` do resgate é gravado sem `movimentos_vale` e abre
 `VALE_DESCONHECIDO` (um por uso); quem insere o vale lança as utilizações pendentes na mesma transação e fecha os alertas
 (F3-B41).
+
+**Aplicação na nuvem (F3-B41; README da API › decisão 267).** Os três tipos nascem na v1 fora de `versoes_schema` até o
+F3-B53 (o caixa só os gera com a onda da R4, F3-B48).
+
+- **Contrato v1.** `vale.emitido`: exatamente um vale `origem_tipo = 'manual'` (sem `origem_id`) e um movimento
+  `emissao` do mesmo vale com o `valor_original`. `vale.utilizado`: um movimento `utilizacao` (negativo, sem venda,
+  pagamento nem troca) e um `movimentos_caixa` `devolucao_troca` com `troca_id` nulo e o valor oposto.
+  `vale.cancelado`: o objeto `vales` com só o id, `status = 'cancelado'` e as colunas de cancelamento; no máximo um
+  movimento `cancelamento`, cujo valor é −`saldo_local_antes` (sem movimento com o saldo local zerado). O
+  `vale.utilizado` e o `vale.cancelado` levam `saldo_local_antes`; o `vale.emitido`, não (na emissão não há saldo
+  anterior: o saldo é o `valor_original`).
+- **Código e conferência.** O `codigo` tem de ser válido (formato e dígito, `vale.codigo.vetores.json`) e da loja e do
+  caixa do terminal; senão `PAYLOAD_INVALIDO`. O mesmo código com outro id é `VALE_CODIGO_DUPLICADO` (11.2). A
+  `conferencia_hash` é só o resumo `pbkdf2-sha256$…` (MD 3.13.2); fora desse formato, `PAYLOAD_INVALIDO`.
+- **Saldo e status.** `vales.saldo` = Σ `movimentos_vale.valor`, recalculado a cada movimento (comutativo: qualquer ordem
+  de chegada dá o mesmo saldo). O status deriva: `cancelado` com `cancelado_em`; `utilizado` com o saldo ≤ 0;
+  `expirado` só se já estava (a nuvem não vence nem zera vale sozinha, F3-Q17 A); senão `ativo`.
+- **Travas (14.4).** Depois da `push:<terminal>` e da 7300001 (8.1), o `aplicar` trava a linha do vale (`select … for
+  update`, por id, em ordem) antes de qualquer outra escrita, e só então lê o saldo. A reserva online (F3-B45) trava só a
+  linha do vale, sem a 7300001: push e reserva no mesmo vale se esperam, sem leitura velha nem deadlock.
+- **Numeração.** O sequencial do código do vale emitido no caixa move a numeração `vale` do caixa do terminal
+  (`numeracoes.ultimo_numero = greatest(...)`, MD 3.1.4), como o número da venda, só dentro da margem
+  `NUMERACAO_MARGEM_CAIXA` acima do último conhecido (13.3; README da API › decisão 212): o vale fora dela entra, mas
+  não leva a base da ativação seguinte. O vale renumerado pela ação **Aplicar com novo código** move só a do caixa `00`.
+- **Alertas** (só gravados aqui; o painel e o fechamento automático são do F3-B50): `VALE_SALDO_NEGATIVO` (crítico,
+  chave `vale_saldo_negativo:<vale_id>`, com até 50 utilizações em `dados` e, no resgate e no cancelamento, o
+  `ultimo_movimento` com o `saldo_local_antes` e o saldo da nuvem antes dele); `VALE_INVALIDO_UTILIZADO` (crítico, chave
+  `vale_invalido_utilizado:<movimento_vale_id>`, vale cancelado antes do uso ou vencido pela data da loja de quem usou;
+  o alerta fica na loja e com o número do caixa de quem usou, também na utilização pendente lançada pela emissão de
+  outro caixa);
+  `VALE_DESCONHECIDO` (aviso, chave `vale_desconhecido:<movimento_vale_id>` no resgate e
+  `vale_desconhecido:<pagamento_venda_id>` na venda, F3-B42). Quem insere o vale (`vale.emitido`, e depois o
+  `troca.registrada` e o vasilhame v2 com destino `vale`) lança as utilizações pendentes: os pagamentos com `vale_id`
+  das vendas não canceladas que nasceram na v3 e os resgates dos `dados` dos alertas, mesmo dos fechados à mão; e
+  fecha os abertos.
+- **Cancelamento.** Só o terminal que emitiu (`ESCOPO_INVALIDO`); o vale nunca recebido é `REFERENCIA_INEXISTENTE`.
+- **Repetição.** O mesmo vale ou movimento num evento novo volta `ja_existia`, sem lançar de novo; o mesmo id com outro
+  conteúdo é `AGREGADO_DIVERGENTE`. O vale renumerado pela ação **Aplicar com novo código** aceita o reenvio com o
+  código antigo.
 
 ### 9.18 `pessoa.criada_no_caixa`
 
@@ -3550,7 +3591,7 @@ decisão 241). O financeiro desta seção é da Fase 4 (roadmap). Relevância `c
 | `AGREGADO_DIVERGENTE` | permanente | O agregado já existe com conteúdo diferente (ex.: fechamento diferente para a mesma sessão) | Comparar os dois documentos; **Descartar** o errado |
 | `EVENTO_DIVERGENTE` | permanente | Mesmo `evento_id`, `payload_sha256` diferente | Suporte (corrupção) |
 | `NUMERO_VENDA_DUPLICADO` | permanente | `uq_vendas_numero` com outra venda (13.1) | Ação **Aplicar com novo número**: a nuvem grava a venda com `numero` = próximo livre da **faixa de renumeração** do caixa (a partir de 9.000.001, T27 da 1C: o próximo logo acima do último usado é a próxima venda do terminal ativo e colidiria de novo) e guarda o original em `auditoria`/`observacao` e no `resultado` |
-| `VALE_CODIGO_DUPLICADO` | permanente | `uq_vales_codigo` com outro vale (caixa restaurado de backup, com a sequência atrasada), no `vale.emitido`, no `troca.registrada` ou no `vasilhame.movimentado` v2 com destino `vale` (9.26) | Ação **Aplicar com novo código**: grava o vale com o mesmo id e o próximo código do caixa `00` da loja, sem `conferencia_hash`; o original fica na `auditoria` e no `resultado` (D213) |
+| `VALE_CODIGO_DUPLICADO` | permanente | `uq_vales_codigo` com outro vale (caixa restaurado de backup, com a sequência atrasada), no `vale.emitido`, no `troca.registrada` ou no `vasilhame.movimentado` v2 com destino `vale` (9.26) | Ação **Aplicar com novo código** (`POST /api/eventos-recebidos/:id/aplicar-novo-codigo`, `terminais.gerenciar`; desde o F3-B41): grava o vale com o mesmo id e o próximo código do caixa `00` da loja (`numeracoes` tipo `vale`), sem `conferencia_hash`; o original fica na `auditoria` e no `resultado` (`codigo_vale_original`); a tela manda entregar o código novo ao cliente; os retidos que dependem dele são reaplicados em seguida (D213) |
 | `NUMERO_VENDA_IMPLAUSIVEL` | permanente | `vendas.numero` da venda (ou da cancelada em andamento) acima de `numeracoes.ultimo_numero` do caixa + a margem `NUMERACAO_MARGEM_CAIXA` (padrão 100.000; `resultado.detalhes`: `numero`, `ultimo_numero_conhecido`, `margem`); `numeracoes` não muda (13.1; README da API › decisão 212) | **Aplicar com novo número** em cada venda da fila: grava na faixa de renumeração, como no duplicado, sem avançar a numeração do caixa. Reprocessar (um ou o lote) não resolve, e as vendas seguintes do mesmo terminal também caem neste código, porque o PDV continua contando a partir do número alto: para normalizar o caixa, **substituir o terminal** (a ativação descarta o contador acima da margem, 13.3, e o PDV recomeça da base da nuvem) |
 | `RENUMERACAO_SEM_NUMERO` | permanente | "Aplicar com novo número" sem número que caiba: a faixa de renumeração do caixa passou do limite do número da venda (`resultado.detalhes`: `proximo_numero`, `numero_maximo`) ou o número exibido renumerado passaria de 20 caracteres (`proximo_numero`, `numero_exibicao`); nada é gravado (README da API › decisão 212) | Suporte; não aceita "Aplicar com novo número" de novo (falharia sempre). **Reprocessar** refaz a conferência original; **Descartar** com justificativa se a venda não puder ser gravada |
 | `LIMITE_ESTOQUE` | permanente | O lançamento do evento deixaria o saldo de uma linha (ou de um lote) acima de 99.999.999.999,999 em módulo, ou o custo do movimento acima da coluna (README da API › decisão 210). O lançamento que aproxima de zero uma linha já acima do limite passa (a isenção é só do saldo: o custo tem de caber) | Conferir a linha (`resultado.detalhes`: `estoque_id`, `produto_id`, `variacao_id`, `tipo_estoque_id` e, no lote, `lote_id`), corrigir no ERP pelo "Definir" (a linha enorme com custo alto, cuja diferença × o custo não cabe, em partes: Entradas ou Saídas de acerto menores antes do "Definir") e **Reprocessar** |
@@ -3625,7 +3666,7 @@ O resultado volta ao PDV no próximo heartbeat (`eventos_resolvidos`), que tira 
 
 | Ponto | Regra |
 |---|---|
-| Rotas | `POST /api/eventos-recebidos/:id/reprocessar`, `…/aplicar-novo-numero`, `…/descartar {justificativa, confirmacao?}` e `POST /api/eventos-recebidos/reprocessar-lote {terminalId, codigo}` (`:id` = `eventos_recebidos.id`); a lista é `GET /api/terminais/:id/eventos-erro?status=&codigo=&pagina=&tamanho=`, com `resumo` do agregado (sem dado pessoal para quem não tem `terminais.gerenciar`: o nome digitado de quem retira a sangria só vai com o payload, D19), `confirmacaoDescarte` e os códigos com a quantidade. O id de venda do payload fora do formato UUID não vai à consulta do número (o evento fica com a sequência na confirmação) |
+| Rotas | `POST /api/eventos-recebidos/:id/reprocessar`, `…/aplicar-novo-numero`, `…/aplicar-novo-codigo` (F3-B41), `…/descartar {justificativa, confirmacao?}` e `POST /api/eventos-recebidos/reprocessar-lote {terminalId, codigo}` (`:id` = `eventos_recebidos.id`); a lista é `GET /api/terminais/:id/eventos-erro?status=&codigo=&pagina=&tamanho=`, com `resumo` do agregado (sem dado pessoal para quem não tem `terminais.gerenciar`: o nome digitado de quem retira a sangria só vai com o payload, D19), `confirmacaoDescarte` e os códigos com a quantidade. O id de venda do payload fora do formato UUID não vai à consulta do número (o evento fica com a sequência na confirmação) |
 | Transação de evento | Toda ação pega `push:<terminal>` primeiro (8.1) e relê a linha sob ela: o evento já resolvido (outra pessoa, o push) → 409, nada muda. A situação em que a ação foi decidida também é conferida sob a trava: o retido da cadeia precisa continuar `retido` (o que foi a `erro` `DEPENDENCIA_DESCARTADA` no meio espera a decisão humana), o "Aplicar com novo número" precisa continuar `NUMERO_VENDA_DUPLICADO` e o lote, com o código pedido; senão 409 (no lote e na cadeia, pulado). Funciona com o terminal em qualquer status (D20, revogado ou substituído) |
 | Reprocessar | `tentativas + 1`, o envelope da linha (`envelope` + colunas, T1) e a aplicação comum (`aplicarEvento`); o `payload_sha256` não é conferido de novo (o hash divergente é diagnóstico do serializador). Erro de regra ou exceção → `erro` gravado em transação nova (a exceção já vira `ERRO_INTERNO`); transitório (`SCHEMA_DESCONHECIDO`, banco) → 409, nada muda. Aplicado → os retidos dependentes, em ordem (8.5). Auditoria `evento_reprocessado` por evento reaplicado (T9) |
 | Descartar | Justificativa de 15 a 500 caracteres. Confirmação (T28): o número exibido da venda (do payload; na forma A do cancelamento, o da venda gravada) ou, no evento de caixa e no payload ilegível, a **sequência do evento**; confere sem maiúsculas e espaços, e o número da venda também só pelos dígitos do fim. Os retidos dependentes → `erro` `DEPENDENCIA_DESCARTADA`, cada um com o seu `EVENTO_COM_ERRO`. Alerta crítico `EVENTO_DESCARTADO` (`evento_descartado:<evento_id>`); auditoria `evento_descartado` |

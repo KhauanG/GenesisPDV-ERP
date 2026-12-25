@@ -11,6 +11,7 @@
  * até o ack, SYNC 21.1). Permissão `terminais.gerenciar` (no controller) e a loja do evento entre as do usuário.
  */
 import {
+  aceitaNovoCodigo,
   aceitaNovoNumero,
   eventoCritico,
   type DescartarEvento,
@@ -165,6 +166,17 @@ export function resumoDoAgregado(
       const m = objeto(p.movimentos_vasilhame);
       return partes('Devolução de cascos', texto(m?.quantidade) ? `${Number(m!.quantidade)} un.` : null);
     }
+    case 'vale.emitido': {
+      // F3-B41: o código impresso é o que o cliente tem na mão (o do "Aplicar com novo código" vem no resultado).
+      const v = Array.isArray(p.vales) ? objeto(p.vales[0]) : null;
+      return partes(`Emissão do vale ${texto(v?.codigo) ?? ''}`.trim(), reais(v?.valor_original));
+    }
+    case 'vale.utilizado': {
+      const c = Array.isArray(p.movimentos_caixa) ? objeto(p.movimentos_caixa[0]) : null;
+      return partes('Resgate de vale em dinheiro', reais(c?.valor));
+    }
+    case 'vale.cancelado':
+      return 'Cancelamento de vale';
     case 'pessoa.criada_no_caixa': {
       // F3-B37: o nome digitado no caixa é dado pessoal (só com `incluirPessoais`); o CPF/CNPJ nunca entra.
       const l = objeto(p.pessoas_locais);
@@ -255,6 +267,9 @@ const retido: Precondicao = (l) => l.status === 'retido';
 /** "Aplicar com novo número": `NUMERO_VENDA_DUPLICADO` ou `NUMERO_VENDA_IMPLAUSIVEL` (`aceitaNovoNumero`). */
 const aceitaNumeroNovo: Precondicao = (l) =>
   aceitaNovoNumero({ status: l.status, erroCodigo: l.erroCodigo, tipo: l.tipo });
+/** "Aplicar com novo código" (F3-B41): `VALE_CODIGO_DUPLICADO` de um evento que emite vale (`aceitaNovoCodigo`). */
+const aceitaCodigoNovo: Precondicao = (l) =>
+  aceitaNovoCodigo({ status: l.status, erroCodigo: l.erroCodigo, tipo: l.tipo });
 const comCodigo =
   (codigo: string): Precondicao =>
   (l) =>
@@ -293,6 +308,8 @@ interface OrigemLote {
 
 interface OpcoesReaplicar {
   novoNumero?: boolean;
+  /** "Aplicar com novo código" (F3-B41): o vale ganha o próximo código do caixa `00` da loja. */
+  novoCodigo?: boolean;
   /** Além de `erro`/`retido`, o que precisa valer sob a trava (a situação em que a ação foi decidida). */
   precondicao?: Precondicao;
   /** Retido reaplicado em seguida ao bloqueador (SYNC 8.5): a auditoria diz de quem. */
@@ -305,10 +322,16 @@ interface OpcoesReaplicar {
 
 type DesfechoInterno = DesfechoReprocessamento & {
   numero: ResultadoReprocessamento['numero'];
+  codigoVale: NonNullable<ResultadoReprocessamento['codigoVale']> | null;
   terminalId: string;
 };
 
-const publico = ({ numero: _n, terminalId: _t, ...d }: DesfechoInterno): DesfechoReprocessamento => d;
+const publico = ({
+  numero: _n,
+  codigoVale: _c,
+  terminalId: _t,
+  ...d
+}: DesfechoInterno): DesfechoReprocessamento => d;
 
 /** O retido que o push segurou por este bloqueador (`dependencias` ganha `{evento_id_bloqueador}`, SYNC 8.5). */
 const bloqueadoPor = (eventoId: string): SQL =>
@@ -480,6 +503,29 @@ export class FilaDecisao {
     return this.reprocessarComDependentes(l.eventoId, origem, {
       novoNumero: true,
       precondicao: aceitaNumeroNovo,
+    });
+  }
+
+  /**
+   * Aplicar com novo código (SYNC 11.2, 9.17; F3-B41, D213): só o `erro` `VALE_CODIGO_DUPLICADO` de um evento que emite
+   * vale. O vale é gravado com o mesmo id e o próximo código do caixa `00` da loja, sem a conferência; o código do
+   * caixa vai na auditoria e no `resultado`, e os retidos que dependiam dele são reaplicados em seguida (SYNC 8.5).
+   */
+  async aplicarNovoCodigo(
+    sessao: SessaoErp,
+    id: string,
+    origem: OrigemAcao,
+  ): Promise<ResultadoReprocessamento> {
+    const l = await this.carregar(sessao, id);
+    if (!aceitaNovoCodigo({ status: l.status, erroCodigo: l.erroCodigo, tipo: l.tipo })) {
+      throw new ErroApi(
+        'REGRA_NEGOCIO',
+        '"Aplicar com novo código" só vale para o evento que emite vale com erro VALE_CODIGO_DUPLICADO.',
+      );
+    }
+    return this.reprocessarComDependentes(l.eventoId, origem, {
+      novoCodigo: true,
+      precondicao: aceitaCodigoNovo,
     });
   }
 
@@ -794,7 +840,12 @@ export class FilaDecisao {
   ): Promise<ResultadoReprocessamento> {
     const principal = await this.reaplicar(eventoId, origem, opcoes);
     const dependentes: DesfechoReprocessamento[] = [];
-    const resposta = () => ({ ...publico(principal), numero: principal.numero, dependentes });
+    const resposta = () => ({
+      ...publico(principal),
+      numero: principal.numero,
+      codigoVale: principal.codigoVale,
+      dependentes,
+    });
     if (principal.status !== 'aplicado') return resposta();
     const aplicados = [principal.eventoId];
     const vistos = [eventoId];
@@ -864,12 +915,18 @@ export class FilaDecisao {
         const ev = envelopeDaLinha(l, terminal);
         const a = await aplicarEvento(tx, c, terminal, ev, {
           novoNumero: opcoes.novoNumero,
+          novoCodigo: opcoes.novoCodigo,
           handlers: this.handlers,
         });
         const resultado = a.status === 'aplicado' ? a.resultado : null;
         const numero =
           resultado && typeof resultado.numero_exibicao_original === 'string'
             ? { original: resultado.numero_exibicao_original, novo: String(resultado.numero_exibicao) }
+            : null;
+        // F3-B41: o vale gravado com outro código ("Aplicar com novo código", `gravarValeEmitido`).
+        const codigoVale =
+          resultado && typeof resultado.codigo_vale_original === 'string'
+            ? { original: resultado.codigo_vale_original, novo: String(resultado.codigo_vale) }
             : null;
         await resolverAlertaEventoComErro(
           tx,
@@ -885,6 +942,7 @@ export class FilaDecisao {
           erroCodigo: a.status === 'retido' ? a.codigo : null,
           erro: a.status === 'retido' ? a.mensagem : null,
           numero,
+          codigoVale,
           terminalId: l.terminalId,
         };
         await this.auditarReprocessamento(tx, origem, l, terminal, desfecho, opcoes);
@@ -977,6 +1035,7 @@ export class FilaDecisao {
         erroCodigo: codigo,
         erro: mensagem,
         numero: null,
+        codigoVale: null,
         terminalId: l.terminalId,
       };
       await this.auditarReprocessamento(tx, origem, l, terminal, desfecho, opcoes);
@@ -1007,15 +1066,18 @@ export class FilaDecisao {
   ): Promise<void> {
     const modo = opcoes.novoNumero
       ? 'novo_numero'
-      : opcoes.porSequencia !== undefined
-        ? 'dependente'
-        : opcoes.lote
-          ? 'lote'
-          : opcoes.lacuna !== undefined
-            ? 'lacuna'
-            : 'manual';
+      : opcoes.novoCodigo
+        ? 'novo_codigo'
+        : opcoes.porSequencia !== undefined
+          ? 'dependente'
+          : opcoes.lote
+            ? 'lote'
+            : opcoes.lacuna !== undefined
+              ? 'lacuna'
+              : 'manual';
     const como = {
       novo_numero: 'aplicado com novo número',
+      novo_codigo: 'aplicado com novo código de vale',
       dependente: `reprocessado em seguida ao evento nº ${opcoes.porSequencia}`,
       lote: `reprocessado no lote do código ${opcoes.lote}`,
       lacuna: `reprocessado depois da lacuna recuperada a partir do evento nº ${opcoes.lacuna}`,
@@ -1025,7 +1087,9 @@ export class FilaDecisao {
       d.status === 'aplicado'
         ? d.numero
           ? `aplicado como ${d.numero.novo} (número do caixa ${d.numero.original})`
-          : 'aplicado'
+          : d.codigoVale
+            ? `aplicado com o vale ${d.codigoVale.novo} (código do caixa ${d.codigoVale.original}; entregue o código novo ao cliente)`
+            : 'aplicado'
         : d.status === 'retido'
           ? 'continua retido'
           : `erro ${d.erroCodigo}`;
@@ -1043,6 +1107,9 @@ export class FilaDecisao {
         erro_codigo: d.erroCodigo,
         modo,
         ...(d.numero ? { numero_original: d.numero.original, numero_novo: d.numero.novo } : {}),
+        ...(d.codigoVale
+          ? { codigo_vale_original: d.codigoVale.original, codigo_vale_novo: d.codigoVale.novo }
+          : {}),
       },
     });
   }

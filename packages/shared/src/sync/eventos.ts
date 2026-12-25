@@ -21,6 +21,7 @@
  */
 import { z } from 'zod';
 import { TIPOS_FORMA_PAGAMENTO } from '../formas-pagamento.js';
+import { PADRAO_CODIGO_VALE_REGEX, resumoConferenciaValeValido } from '../vales.js';
 import { NUMERO_VENDA_MAXIMO } from './contratos.js';
 
 const uuid = z.uuid();
@@ -1125,6 +1126,203 @@ export const payloadPessoaCriadaNoCaixaSchema = z.object({
 export type PayloadPessoaCriadaNoCaixa = z.infer<typeof payloadPessoaCriadaNoCaixaSchema>;
 
 // ---------------------------------------------------------------------------------------------------------------
+// Vales (MD 3.13.2; SYNC 9.16, 9.17, 9.26; F3-B41)
+// ---------------------------------------------------------------------------------------------------------------
+
+/** `ck_vales_tipo`, `ck_vales_status`, `ck_vales_origem_tipo` e `ck_movimentos_vale_tipo` (0029). */
+export const TIPOS_VALE = ['vale_troca', 'vale_compra'] as const;
+export const STATUS_VALE = ['ativo', 'utilizado', 'expirado', 'cancelado'] as const;
+export const ORIGENS_VALE = ['troca', 'manual', 'venda'] as const;
+export const TIPOS_MOVIMENTO_VALE = [
+  'emissao',
+  'utilizacao',
+  'estorno_utilizacao',
+  'cancelamento',
+  'expiracao',
+  'ajuste',
+] as const;
+
+/**
+ * Linha de `vales` que o caixa emite (MD 3.13.2): a mesma no `vale.emitido` (9.17), no `troca.registrada` (9.16,
+ * F3-B43) e no `vasilhame.movimentado` v2 com destino `vale` (9.26, F3-B49). O formato do código e do resumo da
+ * conferência (D96) é conferido aqui: fora dele é defeito do caixa (`PAYLOAD_INVALIDO`); o dígito verificador, a loja
+ * e o caixa do código são do handler (dependem do terminal). `saldo` e `status` vão no payload, mas a nuvem não os
+ * grava: o saldo é a soma dos movimentos e o status, derivado dele (F3-Q17).
+ */
+export const linhaValeSchema = z.object({
+  id: uuid,
+  codigo: z.string().regex(PADRAO_CODIGO_VALE_REGEX, 'código do vale: VC + 12 dígitos'),
+  tipo: z.enum(TIPOS_VALE),
+  pessoa_id: anulavel(uuid),
+  loja_emissao_id: uuid,
+  terminal_emissao_id: anulavel(uuid),
+  valor_original: maiorQueZero(dinheiro),
+  saldo: dinheiroComSinal,
+  validade: data,
+  status: z.enum(STATUS_VALE),
+  origem_tipo: z.enum(ORIGENS_VALE),
+  origem_id: anulavel(uuid),
+  conferencia_hash: anulavel(
+    z.string().refine(resumoConferenciaValeValido, 'resumo da conferência fora do formato'),
+  ),
+  emitido_em: instante,
+  emitido_por_id: uuid,
+});
+export type LinhaVale = z.infer<typeof linhaValeSchema>;
+
+/**
+ * Linha de `movimentos_vale` (MD 3.13.2). O sinal do `ck_movimentos_vale_sinal` e o `valor <> 0` ficam no payload
+ * (`conferirMovimentosVale`), porque uma linha com refinamento não aceita o `extend` do tipo de cada evento.
+ */
+export const linhaMovimentoValeSchema = z.object({
+  id: uuid,
+  vale_id: uuid,
+  tipo: z.enum(TIPOS_MOVIMENTO_VALE),
+  valor: dinheiroComSinal,
+  venda_id: anulavel(uuid),
+  pagamento_venda_id: anulavel(uuid),
+  troca_id: anulavel(uuid),
+  terminal_id: anulavel(uuid),
+  usuario_id: anulavel(uuid),
+  ocorrido_em: instante,
+});
+export type LinhaMovimentoVale = z.infer<typeof linhaMovimentoValeSchema>;
+
+/** Centavos exatos de um decimal com 2 casas já validado (`"-15.00"` → `-1500n`). */
+export const centavosVale = (valor: string): bigint => BigInt(valor.replace('.', ''));
+
+/**
+ * `ck_movimentos_vale_valor` e `ck_movimentos_vale_sinal` (0029) em cada movimento: valor diferente de zero, emissão e
+ * estorno da utilização positivos, utilização negativa (o cancelamento, a expiração e o ajuste ficam livres). Também
+ * recusa o movimento avulso (`vale.*`) que aponta para venda, pagamento ou troca: esses só nascem nos eventos deles.
+ */
+function conferirMovimentosVale(
+  movimentos: readonly LinhaMovimentoVale[],
+  ctx: z.RefinementCtx,
+  opcoes: { avulso: boolean },
+): void {
+  movimentos.forEach((m, i) => {
+    const c = centavosVale(m.valor);
+    const positivo = m.tipo === 'emissao' || m.tipo === 'estorno_utilizacao';
+    if (c === BigInt(0) || (positivo && c < BigInt(0)) || (m.tipo === 'utilizacao' && c > BigInt(0))) {
+      ctx.addIssue({ code: 'custom', path: ['movimentos_vale', i, 'valor'], message: 'sinal do movimento' });
+    }
+    if (opcoes.avulso && (m.venda_id || m.pagamento_venda_id || m.troca_id)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['movimentos_vale', i],
+        message: 'movimento avulso sem venda, pagamento nem troca',
+      });
+    }
+  });
+}
+
+/**
+ * `vale.emitido` v1 (SYNC 9.17; F3-B41): a **emissão avulsa** (`pdv.vale.emitir`; ex.: crédito por reclamação),
+ * agregado `vale`. Exatamente o vale (`origem_tipo = 'manual'`, sem origem) e o movimento de emissão dele, com o valor
+ * original. O vale da troca e o da devolução de cascos sobem nos eventos deles, nunca aqui (evita a emissão em
+ * dobro). Sem `saldo_local_antes`: na emissão não há saldo anterior (só o `vale.utilizado` e o `vale.cancelado` o
+ * levam). Aceito e **fora** de `versoes_schema` até o F3-B53.
+ */
+export const payloadValeEmitidoSchema = z
+  .object({
+    vales: z.array(linhaValeSchema.extend({ origem_tipo: z.literal('manual') })).length(1),
+    movimentos_vale: z.array(linhaMovimentoValeSchema.extend({ tipo: z.literal('emissao') })).length(1),
+  })
+  .superRefine((p, ctx) => {
+    const v = p.vales[0];
+    const m = p.movimentos_vale[0];
+    if (!v || !m) return;
+    if (v.origem_id != null) {
+      ctx.addIssue({ code: 'custom', path: ['vales', 0, 'origem_id'], message: 'emissão avulsa sem origem' });
+    }
+    if (m.vale_id.toLowerCase() !== v.id.toLowerCase()) {
+      ctx.addIssue({ code: 'custom', path: ['movimentos_vale', 0, 'vale_id'], message: 'outro vale' });
+    }
+    if (centavosVale(m.valor) !== centavosVale(v.valor_original)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['movimentos_vale', 0, 'valor'],
+        message: 'a emissão é o valor original do vale',
+      });
+    }
+    conferirMovimentosVale(p.movimentos_vale, ctx, { avulso: true });
+  });
+export type PayloadValeEmitido = z.infer<typeof payloadValeEmitidoSchema>;
+
+/**
+ * `vale.utilizado` v1 (SYNC 9.17; F3-B41): só o **resgate do saldo em dinheiro** (`pdv.troca.devolver_dinheiro`),
+ * agregado `vale` (o vale resgatado). O uso do vale como pagamento de venda nunca vem aqui: é o `venda.finalizada` v3
+ * (F3-B42). Exatamente o movimento de utilização (negativo) e a saída da gaveta (`devolucao_troca` sem `troca_id`) do
+ * mesmo valor. `saldo_local_antes` (só payload) é o saldo que o caixa enxergava (MD 4.5): vai para o resultado, para a
+ * auditoria e, quando o saldo fica negativo, para o `VALE_SALDO_NEGATIVO` (`dados.ultimo_movimento`, ao lado do saldo
+ * da nuvem). Aceito e **fora** de `versoes_schema` até o F3-B53.
+ */
+export const payloadValeUtilizadoSchema = z
+  .object({
+    movimentos_vale: z.array(linhaMovimentoValeSchema.extend({ tipo: z.literal('utilizacao') })).length(1),
+    movimentos_caixa: z.array(movimentoDoTipo('devolucao_troca')).length(1),
+    saldo_local_antes: dinheiroComSinal,
+  })
+  .superRefine((p, ctx) => {
+    const m = p.movimentos_vale[0];
+    const c = p.movimentos_caixa[0];
+    if (!m || !c) return;
+    conferirMovimentosVale(p.movimentos_vale, ctx, { avulso: true });
+    if (c.troca_id != null) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['movimentos_caixa', 0, 'troca_id'],
+        message: 'resgate sem troca',
+      });
+    }
+    if (centavosVale(c.valor) !== -centavosVale(m.valor)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['movimentos_caixa', 0, 'valor'],
+        message: 'a saída da gaveta é o valor resgatado',
+      });
+    }
+  });
+export type PayloadValeUtilizado = z.infer<typeof payloadValeUtilizadoSchema>;
+
+/**
+ * `vale.cancelado` v1 (SYNC 9.17; F3-B41): o cancelamento do vale emitido **neste terminal**, na sessão aberta
+ * (`pdv.troca.realizar`), agregado `vale`. Só as colunas de cancelamento (como o `caixa.movimento_cancelado`) e o
+ * movimento `cancelamento` de −saldo do caixa (`saldo_local_antes`); com o saldo local zerado, sem movimento
+ * (`ck_movimentos_vale_valor` não aceita zero). Aceito e **fora** de `versoes_schema` até o F3-B53.
+ */
+export const payloadValeCanceladoSchema = z
+  .object({
+    vales: z.object({
+      id: uuid,
+      status: z.literal('cancelado'),
+      cancelado_em: instante,
+      cancelado_por_id: uuid,
+      motivo_cancelamento: textoPreenchido(255),
+    }),
+    movimentos_vale: z.array(linhaMovimentoValeSchema.extend({ tipo: z.literal('cancelamento') })).max(1),
+    saldo_local_antes: dinheiroComSinal,
+  })
+  .superRefine((p, ctx) => {
+    conferirMovimentosVale(p.movimentos_vale, ctx, { avulso: true });
+    p.movimentos_vale.forEach((m, i) => {
+      if (m.vale_id.toLowerCase() !== p.vales.id.toLowerCase()) {
+        ctx.addIssue({ code: 'custom', path: ['movimentos_vale', i, 'vale_id'], message: 'outro vale' });
+      }
+    });
+    const soma = p.movimentos_vale.reduce((t, m) => t + centavosVale(m.valor), BigInt(0));
+    if (soma !== -centavosVale(p.saldo_local_antes)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['movimentos_vale'],
+        message: 'o cancelamento zera o saldo local do vale',
+      });
+    }
+  });
+export type PayloadValeCancelado = z.infer<typeof payloadValeCanceladoSchema>;
+
+// ---------------------------------------------------------------------------------------------------------------
 // Catálogo
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -1138,10 +1336,10 @@ export interface ContratoEvento {
 }
 
 /**
- * Tipos de evento de caixa, venda, vasilhame e alerta com contrato fixado (Fase 1C), e o cadastro rápido de cliente
- * (F3-B37). Contrato aqui não é handler: a nuvem só anuncia o tipo em `versoes_schema` (`/sync/estado`) quando o
- * handler existe (`HANDLERS` da API) e não está marcado `anunciada: false` (o `pessoa.criada_no_caixa` fica fora até
- * o F3-B53), e o PDV só grava o tipo anunciado (T13).
+ * Tipos de evento de caixa, venda, vasilhame e alerta com contrato fixado (Fase 1C), o cadastro rápido de cliente
+ * (F3-B37) e os `vale.*` (F3-B41). Contrato aqui não é handler: a nuvem só anuncia o tipo em `versoes_schema`
+ * (`/sync/estado`) quando o handler existe (`HANDLERS` da API) e não está marcado `anunciada: false` (o
+ * `pessoa.criada_no_caixa` e os `vale.*` ficam fora até o F3-B53), e o PDV só grava o tipo anunciado (T13).
  */
 export const CONTRATOS_EVENTOS = {
   'caixa.aberto': {
@@ -1198,6 +1396,21 @@ export const CONTRATOS_EVENTOS = {
     versoes: { 1: payloadPessoaCriadaNoCaixaSchema },
     agregadoId: (p: PayloadPessoaCriadaNoCaixa) => p.pessoas_locais.id,
   },
+  'vale.emitido': {
+    agregadoTipo: 'vale',
+    versoes: { 1: payloadValeEmitidoSchema },
+    agregadoId: (p: PayloadValeEmitido) => p.vales[0]!.id,
+  },
+  'vale.utilizado': {
+    agregadoTipo: 'vale',
+    versoes: { 1: payloadValeUtilizadoSchema },
+    agregadoId: (p: PayloadValeUtilizado) => p.movimentos_vale[0]!.vale_id,
+  },
+  'vale.cancelado': {
+    agregadoTipo: 'vale',
+    versoes: { 1: payloadValeCanceladoSchema },
+    agregadoId: (p: PayloadValeCancelado) => p.vales.id,
+  },
 } as const satisfies Record<string, ContratoEvento>;
 export type TipoEventoContratado = keyof typeof CONTRATOS_EVENTOS;
 
@@ -1246,9 +1459,9 @@ export const COLUNAS_FORA_DO_PAYLOAD = {
     nuvem: ['cancelado', 'cancelado_em', 'cancelado_por_id', 'motivo_cancelamento'],
     erp: [],
   },
-  // Tabelas da Fase 3 que sobem por evento (F3-B3; SYNC 9.16, 9.17, 9.19; migrações 0029 e 0030). Os contratos dos
-  // eventos que as levam (`troca.registrada`, `vale.*`, `orcamento.*`) vêm nos F3-B41 a B44 e no F3-B60 em diante, e o
-  // `contratos-eventos.spec.ts` passa a conferi-las quando cada um entrar; até lá ele confere só que estas colunas
+  // Tabelas da Fase 3 que sobem por evento (F3-B3; SYNC 9.16, 9.17, 9.19; migrações 0029 e 0030). `vales` e
+  // `movimentos_vale` têm contrato desde o F3-B41 (`vale.*`) e o `contratos-eventos.spec.ts` as confere; os de
+  // `troca.registrada` e `orcamento.*` vêm no F3-B43 e no F3-B60 em diante, e até lá ele confere só que estas colunas
   // existem nas tabelas.
   trocas: {
     /** `codigo` pela sequência da nuvem; `origem` = 'pdv' (o padrão) no que vem do caixa; o cancelamento não tem evento do caixa (SYNC 9.16). */

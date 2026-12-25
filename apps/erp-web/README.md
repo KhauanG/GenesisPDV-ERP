@@ -2153,6 +2153,17 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     o aviso amarelo "Recolher N cascos emprestados do cliente: o empréstimo (comodato) volta com o cancelamento e o
     saldo de cascos dele é abatido." (no singular com 1). O empréstimo volta sempre, com a chave dos vazios ligada ou
     desligada; sem empréstimo o aviso não aparece. Testes: `Vendas.test.tsx` (com 2 cascos emprestados e sem).
+119. **Aplicar com novo código na fila de decisão** (Fase 3, F3-B41; SYNC 11.2; D213; README da API › decisão 267;
+    `src/paginas/terminais/FilaDecisao.tsx`, `src/api/terminais.ts`). No menu de ações do evento com
+    `VALE_CODIGO_DUPLICADO` de um tipo que emite vale (`aceitaNovoCodigo` do shared: `vale.emitido`, e depois o
+    `troca.registrada` e o `vasilhame.movimentado`), o item "Aplicar com novo código" abre a confirmação, que explica
+    que o vale ganha o próximo código do caixa 00 da loja e que o impresso (com o código de conferência de 4 dígitos)
+    deixa de valer. Aplicado, abre o diálogo "Entregue o código novo ao cliente", com o código novo em destaque e a
+    frase do desfecho (o código impresso e os dependentes reaplicados); nos outros desfechos, a notificação de
+    sempre. O `mensagemReprocessamento` diz o código novo e o impresso quando o resultado traz `codigoVale`. O
+    "Reprocessar todos com o código" avisa, no `VALE_CODIGO_DUPLICADO`, que reprocessar não resolve. Testes:
+    `Terminais.test.tsx` (o item só no `VALE_CODIGO_DUPLICADO`: ausente no erro comum e no `NUMERO_VENDA_DUPLICADO`;
+    sem o "Aplicar com novo número" no vale; a confirmação e o diálogo com o código novo).
 
 ## O que ainda não foi feito (Fase 0)
 

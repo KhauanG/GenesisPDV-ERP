@@ -295,3 +295,22 @@ export async function conferirCodigoConferenciaVale(
   for (let i = 0; i < alvo.length; i++) diferenca |= alvo[i]! ^ calculado[i]!;
   return diferenca === 0;
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Alertas do vale na nuvem (SYNC 9.17, 10.2, 14.4; F3-B41, D212). Gravados pelos handlers dos eventos; a entrada no
+// painel Início, o link, a permissão e o fechamento pela tela são do F3-B50.
+
+/**
+ * Crítico: o saldo do vale ficou negativo (o mesmo vale usado em dois caixas sem a reserva, ou a reserva expirada). Um
+ * por vale (`vale_saldo_negativo:<vale_id>`), com o saldo e as utilizações em `dados`.
+ */
+export const ALERTA_VALE_SALDO_NEGATIVO = 'VALE_SALDO_NEGATIVO';
+/** Crítico: utilização de um vale cancelado ou vencido (o caixa offline não sabia), com o motivo em `dados`. */
+export const ALERTA_VALE_INVALIDO_UTILIZADO = 'VALE_INVALIDO_UTILIZADO';
+/**
+ * Aviso: o caixa usou um vale que a nuvem ainda não tem (o evento do vale não chegou, ou se perdeu numa restauração).
+ * Um por fato: `vale_desconhecido:<pagamento_venda_id>` (venda, F3-B42) ou `vale_desconhecido:<movimento_vale_id>`
+ * (resgate), com o vale, o valor, a hora, o usuário e o `evento_id` em `dados`. Quem grava o vale depois lança essas
+ * utilizações e fecha os alertas (`lancarUtilizacoesPendentes` da API).
+ */
+export const ALERTA_VALE_DESCONHECIDO = 'VALE_DESCONHECIDO';

@@ -1,0 +1,35 @@
+{
+  "vales": [
+    {
+      "id": "01a187b0-4a1b-7c2d-8e3f-4a5b6c7d8e01",
+      "codigo": "VC010200000080",
+      "tipo": "vale_compra",
+      "pessoa_id": null,
+      "loja_emissao_id": "01a18752-3782-7bda-ad3c-2d6d1a3d1fa7",
+      "terminal_emissao_id": "01a18751-a521-7238-b924-56de3eb13b90",
+      "valor_original": "25.00",
+      "saldo": "25.00",
+      "validade": "2027-04-27",
+      "status": "ativo",
+      "origem_tipo": "manual",
+      "origem_id": null,
+      "conferencia_hash": "pbkdf2-sha256$100000$AAECAwQFBgcICQoLDA0ODw$ikJeRxkRQc7UOPfs4DsxnbzhKgJRKFj4QIXFxhkGzJY",
+      "emitido_em": "2026-10-29T16:05:00.000Z",
+      "emitido_por_id": "01a18754-76cb-7b74-b2e7-06298fadc1a6"
+    }
+  ],
+  "movimentos_vale": [
+    {
+      "id": "01a187b0-4a1b-7c2d-8e3f-4a5b6c7d8e02",
+      "vale_id": "01a187b0-4a1b-7c2d-8e3f-4a5b6c7d8e01",
+      "tipo": "emissao",
+      "valor": "25.00",
+      "venda_id": null,
+      "pagamento_venda_id": null,
+      "troca_id": null,
+      "terminal_id": "01a18751-a521-7238-b924-56de3eb13b90",
+      "usuario_id": "01a18754-76cb-7b74-b2e7-06298fadc1a6",
+      "ocorrido_em": "2026-10-29T16:05:00.000Z"
+    }
+  ]
+}

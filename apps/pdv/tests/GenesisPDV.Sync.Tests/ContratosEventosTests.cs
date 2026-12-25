@@ -21,7 +21,8 @@ public class ContratosEventosTests
     /// Fixtures de payload. As de venda saem da <see cref="FabricaEventos"/> e as de caixa e vasilhame da
     /// <see cref="FabricaEventosCaixa"/> (testes abaixo, Fase 1C, C9), e a forma A do cancelamento da
     /// <see cref="FabricaEventos.VendaCanceladaFinalizada"/> (C11b), e o alerta da <see cref="FabricaEventos.AlertaCadastro"/>
-    /// (F3-B21), e o cadastro rápido de cliente da <see cref="FabricaEventos.PessoaCriadaNoCaixa"/> (F3-B38).
+    /// (F3-B21), e o cadastro rápido de cliente da <see cref="FabricaEventos.PessoaCriadaNoCaixa"/> (F3-B38). As de
+    /// <c>vale.*</c> (F3-B41) ainda não têm gerador (o caixa emite e resgata vale no F3-B48): aqui só o hash do JCS.
     /// </summary>
     public static readonly string[] Payloads =
     [
@@ -34,6 +35,9 @@ public class ContratosEventosTests
         "caixa.reforco.payload.json",
         "caixa.sangria.payload.json",
         "pessoa.criada_no_caixa.payload.json",
+        "vale.cancelado.payload.json",
+        "vale.emitido.payload.json",
+        "vale.utilizado.payload.json",
         "vasilhame.movimentado.payload.json",
         "venda.cancelada.em_andamento.payload.json",
         "venda.cancelada.finalizada.payload.json",
