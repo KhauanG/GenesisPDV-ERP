@@ -875,3 +875,25 @@ determinou em 24/12/2026 que **toda dúvida segue a recomendação**. Cada item 
 - **D270** — **Dia de operação da loja piloto:** um caixa, num dia fraco, com a NFC-e lançada no Nuvem3 na hora da venda e os totais conferidos no fim do dia. **Falta o dono informar** a loja, a data e quem lança a NFC-e.
 - **D271** — **Lista única do que ligar na loja** (`docs/implantacao/checklist-ligar-fase3.md`), preenchida a cada release e entrada obrigatória do dia de operação.
 - **D272** — **Merge do PR-30 liberado depois das 17h**, para o vigia implantar os índices depois da meia-noite.
+
+## Merges da Fase 3 e o endereço novo da página de download (25/12/2026)
+
+- **D280** — **Liberação dos merges da Fase 3.** Palavras do dono (25/12/2026, 09h41 de Brasília): "Libero o merge na
+  main do PR #27 e de cada próximo PR da Fase 3, depois que a verificação completa e a revisão de segurança passarem,
+  e o vigia pode implantar cada um." A sessão junta cada PR da Fase 3 sem perguntar de novo, só depois da
+  verificação local completa verde (`scripts/verificar-local.sh`, com a tabela no corpo do PR) e da revisão de
+  segurança do PR inteiro (D63), e acompanha cada implantação. O PR com mudança de banco segue a janela do vigia
+  (fora das 17h à meia-noite) e o que o plano pedir (a D272). Não vale para PR fora da Fase 3, que continua pedindo
+  a liberação do dono.
+- **D281** — **A página de download do PDV também em `downloadgenesis.grupoicebeer.com.br`.** Palavras do dono
+  (25/12/2026, 09h45 de Brasília): "Hospede essa versão do pdv e as próximas em downloadgenesis.grupoicebeer.com.br".
+  Aplicado pela recomendação do plano (OP-B10, `docs/planos/operacao-sem-actions-plano.md`): os dois endereços ficam
+  no ar, com a mesma página, o mesmo instalador e o mesmo `estado.json`; o antigo (`download.grupoicebeer.com.br`)
+  continua nas conferências (a do release, a do `implantar-sem-actions.sh`, o `scripts/acompanhar-implantacao.sh`) e
+  no `estado.json` do vigia; o novo é o que se passa às lojas (README do PDV › Instalar na loja). Cada versão nova do
+  PDV continua vindo do GitHub Release `pdv-vX.Y.Z` criado pelo dono pelo site (D120): o vigia publica nos dois
+  endereços ao mesmo tempo. O registro A `downloadgenesis` no DNS da Hostinger, para a mesma VPS, é criado fora do
+  repositório (criado em 25/12/2026). README de `infra/producao` › Página de download do PDV; README da API › decisão 263.
+  Merge liberado pelo dono (25/12/2026, 10h18 de Brasília): "Libero o merge na main do PR do endereço
+  downloadgenesis.grupoicebeer.com.br (OP-B10), depois que a verificação completa e a revisão de segurança passarem,
+  e o vigia pode implantar."

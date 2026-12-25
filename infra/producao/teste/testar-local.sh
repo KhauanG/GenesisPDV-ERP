@@ -237,6 +237,9 @@ ler_dominios() {
   ERP=$(dominio ERP_DOMINIO)
   API=$(dominio API_DOMINIO)
   DOWNLOAD=$(dominio DOWNLOAD_DOMINIO)
+  # O segundo endereço da página (D281, OP-B10): o do .env, ou o padrão do docker-compose.yml sem a linha.
+  DOWNLOAD_ALT=$(dominio DOWNLOAD_DOMINIO_ALTERNATIVO)
+  DOWNLOAD_ALT=${DOWNLOAD_ALT:-downloadgenesis.grupoicebeer.com.br}
 }
 req() {
   local host=$1
@@ -522,6 +525,14 @@ testar_instalacao_nova() {
   [ "$(req "$DOWNLOAD" -o /dev/null -w '%{http_code}' "$(url "$DOWNLOAD" /pdv/atual.json)")" = 404 ] ||
     falha "download: /pdv/atual.json deveria ser 404 sem instalador publicado"
   confere "$DOWNLOAD: página com CSP; sem instalador publicado, /pdv/atual.json 404 (a página diz que não foi publicado)"
+  # O segundo endereço (D281, OP-B10): router próprio no Traefik, o mesmo server do nginx.
+  grep -q 'instalador do caixa ainda não foi publicado' <<<"$(req "$DOWNLOAD_ALT" "$(url "$DOWNLOAD_ALT" /)")" ||
+    falha "$DOWNLOAD_ALT: a página de download não veio"
+  req "$DOWNLOAD_ALT" -D - -o /dev/null "$(url "$DOWNLOAD_ALT" /)" | grep -qi "^content-security-policy: default-src 'none'" ||
+    falha "$DOWNLOAD_ALT: sem a CSP do download"
+  [ "$(req "$DOWNLOAD_ALT" -o /dev/null -w '%{http_code}' "$(url "$DOWNLOAD_ALT" /pdv/atual.json)")" = 404 ] ||
+    falha "$DOWNLOAD_ALT: /pdv/atual.json deveria ser 404 sem instalador publicado"
+  confere "$DOWNLOAD_ALT: a mesma página de download, com a CSP do download"
 
   testar_pagina_download
 
@@ -741,6 +752,14 @@ testar_pagina_download() {
   [ "$(impl $VERSAO_A pdv atual)" = "$sha1" ] || falha "implantar.sh pdv atual sem o sha256 publicado"
   [ "$(stat -c %a:%g "$P/download/pdv/atual.json")" = 640:101 ] || falha "atual.json sem 640 e grupo 101"
   confere "instalador 0.0.1 publicado: atual.json, download inteiro (attachment) e .sha256; pdv atual devolve o sha256"
+  # O mesmo instalador pelo segundo endereço (D281, OP-B10).
+  req "$DOWNLOAD_ALT" "$(url "$DOWNLOAD_ALT" /pdv/atual.json)" | grep -q "\"sha256\": \"$sha1\"" ||
+    falha "$DOWNLOAD_ALT: atual.json sem o instalador publicado"
+  cabecalhos=$(req "$DOWNLOAD_ALT" -D - -o "$P/pdv-teste/baixado-alt.exe" "$(url "$DOWNLOAD_ALT" /pdv/GenesisPDV-Setup-0.0.1.exe)")
+  [ "$(sha256sum "$P/pdv-teste/baixado-alt.exe" | cut -d' ' -f1)" = "$sha1" ] || falha "$DOWNLOAD_ALT: instalador baixado diferente"
+  grep -qi '^content-disposition: attachment; filename="GenesisPDV-Setup-0.0.1.exe"' <<<"$cabecalhos" ||
+    falha "$DOWNLOAD_ALT: instalador sem Content-Disposition attachment"
+  confere "$DOWNLOAD_ALT: o mesmo atual.json e o mesmo instalador (attachment)"
   # Um .sha256 que não confere é recusado e a página continua na versão publicada.
   cp "$P/pdv-teste/GenesisPDV-Setup-0.0.1.exe" "$P/pdv-teste/GenesisPDV-Setup-0.0.9.exe"
   echo "$(printf '0%.0s' $(seq 1 64))  GenesisPDV-Setup-0.0.9.exe" >"$P/pdv-teste/GenesisPDV-Setup-0.0.9.exe.sha256"
@@ -801,6 +820,8 @@ testar_pagina_download() {
     [ "$(req "$DOWNLOAD" -o /dev/null -w '%{http_code}' "$(url "$DOWNLOAD" "$caminho")")" = 404 ] ||
       falha "download: $caminho deveria ser 404"
   done
+  req "$DOWNLOAD_ALT" "$(url "$DOWNLOAD_ALT" /implantacao/estado.json)" | grep -q '"resultado": "ok"' ||
+    falha "$DOWNLOAD_ALT: estado.json não servido"
   rm -f "$P/download/implantacao/estado.json" "$P/download/implantacao/.estado.temporario"
   confere "estado do vigia: /implantacao/estado.json 404 sem pedido, servido como JSON sem cache; outros nomes em /implantacao são 404"
 }

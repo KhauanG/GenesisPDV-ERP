@@ -11,8 +11,9 @@ VPS](#migração-do-cloud-sql-para-a-vps), feita uma vez. Sem cota do GitHub Act
 implantado pelo **vigia da VPS** ([Vigia da implantação](#vigia-da-implantação-d70-op-b4-e-op-b7)), que monta as
 imagens na própria VPS ([Implantar sem o GitHub Actions](#implantar-sem-o-github-actions-d70)). Um container de backup
 faz o `pg_dump` diário de todos os bancos para o armazenamento da VPS ([Backup](#backup-i1b)) e a API tem um painel
-para o monitoramento, protegido por token ([Monitoramento](#monitoramento-hermes-i1b)). A página `download.<domínio>`
-oferece o instalador do PDV do último GitHub Release ([Página de download do PDV](#página-de-download-do-pdv)).
+para o monitoramento, protegido por token ([Monitoramento](#monitoramento-hermes-i1b)). A página de download oferece
+o instalador do PDV do último GitHub Release em dois endereços, `download.<domínio>` e, desde a D281 (25/12/2026),
+`downloadgenesis.<domínio>`, o que se passa às lojas ([Página de download do PDV](#página-de-download-do-pdv)).
 
 ```
 Internet ──443──▶ Traefik v3 (rede "proxy")
@@ -22,9 +23,9 @@ Internet ──443──▶ Traefik v3 (rede "proxy")
                    │                                                             └─▶ genesis-armazenamento :9000
                    │                                                                   (volume genesis-objetos)     ▲
                    ├─ erp.grupoicebeer.com.br (resto) ───────▶ genesis-web :8080 ───────────────────────────────────┘
-                   └─ download.grupoicebeer.com.br ─────────▶ genesis-web :8080   /genesis-arquivos/: só o GET/HEAD
-                                                                                    assinado de um objeto, pela rede
-                                                                                    genesis-web-arquivos (BV-B4)
+                   ├─ download.grupoicebeer.com.br ─────────▶ genesis-web :8080   /genesis-arquivos/: só o GET/HEAD
+                   └─ downloadgenesis.grupoicebeer.com.br ──▶ genesis-web :8080     assinado de um objeto, pela rede
+                      (a mesma página de download, D281)                            genesis-web-arquivos (BV-B4)
 genesis-backup (04:30): pg_dump do genesis-postgres ──▶ genesis-armazenamento, bucket genesis-arquivos/backups/AAAA-MM-DD/
 ```
 
@@ -54,14 +55,14 @@ ao Traefik por labels.
 | Arquivo | Para quê |
 |---|---|
 | `docker-compose.yml` | Projeto Compose `genesis` (os seis serviços acima, labels do Traefik, limites, logs com rotação, os volumes externos dos dados) |
-| `compose.env.exemplo` | Modelo do `/opt/genesis/.env`: domínios, rede do Traefik, pasta dos segredos, horário do backup, versão em produção |
+| `compose.env.exemplo` | Modelo do `/opt/genesis/.env`: domínios (com o segundo endereço da página de download, `DOWNLOAD_DOMINIO_ALTERNATIVO`, opcional: D281), rede do Traefik, pasta dos segredos, horário do backup, versão em produção |
 | `genesis.env.exemplo` | Modelo do `/opt/genesis/genesis.env`: configuração **não secreta** da API (AMBIENTE, TRUST_PROXY, CORS...) |
 | `instalar.sh` | Preparação da VPS, idempotente: confere pré-requisitos, cria os volumes dos dados, gera os segredos (aplicação, banco e arquivos), acerta permissões |
 | `implantar.sh` | `implantar <versão>`, `voltar`, `estado`, `tarefa <comando>`, `backup <...>`, `copia-externa <...>`, `token-monitor`, `pdv <atual\|publicar\|retirar>`, `logs [guardar]` |
 | `implantar-sem-actions.sh` | Implantação pela própria VPS, sem o GitHub Actions (D70): baixa o commit da `main`, monta as imagens na VPS e roda o `instalar.sh` e o `implantar.sh` ([Implantar sem o GitHub Actions](#implantar-sem-o-github-actions-d70)) |
 | `vigia/` | Vigia da implantação (D70, OP-B4 e OP-B7): `vigia-implantacao.sh` (uma rodada: a tag de pedido do dono, a ponta nova da `main` fora da janela ou o release novo do PDV → `implantar-sem-actions.sh`), `genesis-vigia.service` + `genesis-vigia.timer` (a cada 2 minutos) e `instalar-vigia.sh` (instalar, `--estado`, `--desligar` e o `--autoatualizar` que o vigia roda depois de cada `ok`, OP-B9; uma cópia dele fica em `/opt/genesis/vigia`) ([Vigia da implantação](#vigia-da-implantação-d70-op-b4-e-op-b7)) |
 | `backup/` | Imagem do `genesis-backup` (`Dockerfile`), o script `genesis-backup.sh` (agendar, agora, estado, listar, restaurar, copia-externa) e os testes de unidade dele (`testar-genesis-backup.sh`, sem Docker; rodam no CI); e o `preparar-b2.ps1`, que o dono roda uma vez no computador dele para criar o bucket e a chave limitada no Backblaze ([Cópia fora da VPS](#cópia-fora-da-vps)), com o teste dele (`testar-preparar-b2.sh`) |
-| `teste/` | Teste local da stack (`testar-local.sh`: a instalação nova com o compose de produção e um Traefik local, `docker-compose.teste.yml`, e o ensaio da migração do Cloud SQL com a versão daquele tempo, `docker-compose.teste-cloudsql.yml`; com `--sem-actions`, também o ensaio do `implantar-sem-actions.sh`) e os testes de unidade dos logs guardados pelo `implantar.sh` (`testar-implantar-logs.sh`), do `genesis-servicos.env` do `instalar.sh` (`testar-instalar.sh`), do `implantar.sh migrar-banco` (`testar-migrar-banco.sh`), do `implantar-sem-actions.sh` (`testar-implantar-sem-actions.sh`) e do vigia da implantação (`testar-vigia-implantacao.sh`), sem Docker; rodam no CI e no `scripts/verificar-local.sh` |
+| `teste/` | Teste local da stack (`testar-local.sh`: a instalação nova com o compose de produção e um Traefik local, `docker-compose.teste.yml`, e o ensaio da migração do Cloud SQL com a versão daquele tempo, `docker-compose.teste-cloudsql.yml`; com `--sem-actions`, também o ensaio do `implantar-sem-actions.sh`) e os testes de unidade dos logs guardados pelo `implantar.sh` (`testar-implantar-logs.sh`), do `genesis-servicos.env` do `instalar.sh` (`testar-instalar.sh`), do `implantar.sh migrar-banco` (`testar-migrar-banco.sh`), do `implantar-sem-actions.sh` (`testar-implantar-sem-actions.sh`) e do vigia da implantação (`testar-vigia-implantacao.sh`), sem Docker; e o dos domínios da página de download (`testar-dominios-download.sh`: os dois routers no compose, com e sem a variável nova, e os nomes que o nginx da imagem do ERP atende como download; OP-B10), com o Docker; rodam no CI e no `scripts/verificar-local.sh` |
 
 Na VPS fica assim (o `instalar.sh`, o `implantar.sh` e o vigia criam tudo; os dois arquivos do Google são do tempo do
 Cloud SQL e ficam só como registro):
@@ -286,17 +287,22 @@ GitHub (o backup usa o `genesis-servicos.env` da VPS; o token do monitoramento �
 
 ### Passo 4. DNS (já feito, 03/11/2026)
 
-No painel do domínio `grupoicebeer.com.br`, três registros **A** para o IP da VPS (TTL 300), criados em 03/11/2026:
+No painel do domínio `grupoicebeer.com.br`, registros **A** para o IP da VPS (TTL 300): os três primeiros criados em
+03/11/2026; o `downloadgenesis` (D281, 25/12/2026: o segundo endereço da página de download, o que se passa às lojas)
+criado no painel da Hostinger fora do repositório, pelo dono ou pela sessão do canal, sem mexer nos outros:
 
 | Nome | Tipo | Valor |
 |---|---|---|
 | `erp` | A | `<IP_DA_VPS>` |
 | `api` | A | `<IP_DA_VPS>` |
 | `download` | A | `<IP_DA_VPS>` |
+| `downloadgenesis` | A | `<IP_DA_VPS>` |
 
-Para conferir: `getent hosts erp.grupoicebeer.com.br api.grupoicebeer.com.br download.grupoicebeer.com.br` (os
-três com `<IP_DA_VPS>`). O Traefik pede o certificado ao Let's Encrypt no primeiro acesso de cada domínio (alguns
-segundos). Com o DNS no ar, deixe **“Conferir a API e o ERP pelos domínios públicos” marcado** (o padrão) em toda
+Para conferir: `getent hosts erp.grupoicebeer.com.br api.grupoicebeer.com.br download.grupoicebeer.com.br
+downloadgenesis.grupoicebeer.com.br` (os quatro com `<IP_DA_VPS>`). O Traefik pede o certificado ao Let's Encrypt assim
+que o router de cada domínio entra no ar (alguns segundos); o do `downloadgenesis` é pedido à parte (router próprio): com o
+DNS dele ainda sem propagar, só ele falha (o Traefik tenta de novo depois), e o `download.` e a renovação dele não
+mudam. Com o DNS no ar, deixe **“Conferir a API e o ERP pelos domínios públicos” marcado** (o padrão) em toda
 implantação: é a conferência de ponta a ponta (DNS, certificado, Traefik e `/saude`). Desmarcar só faz sentido se o
 DNS for refeito.
 
@@ -841,6 +847,20 @@ instalação na loja (os avisos do navegador e do SmartScreen para um instalador
 Windows pede e a ativação pelo código gerado no ERP). Sem release publicado, a página diz que o instalador ainda não
 foi publicado.
 
+**Dois endereços, a mesma página (D281, 25/12/2026).** Pedido do dono: "Hospede essa versão do pdv e as próximas em
+downloadgenesis.grupoicebeer.com.br". A página, o `/pdv/atual.json`, o instalador em `/pdv/` e o
+`/implantacao/estado.json` respondem igual nos dois:
+
+| Endereço | Variável no `/opt/genesis/.env` | Para quem |
+|---|---|---|
+| `https://downloadgenesis.grupoicebeer.com.br` | `DOWNLOAD_DOMINIO_ALTERNATIVO` (opcional: sem a linha, ou com ela vazia, vale `downloadgenesis.grupoicebeer.com.br`, o padrão do `docker-compose.yml`) | **O que se passa às lojas** (README do PDV › Instalar na loja) |
+| `https://download.grupoicebeer.com.br` | `DOWNLOAD_DOMINIO` (obrigatória) | Continua no ar para quem já tem o link, e é o das conferências: o `estado.json` do vigia que a sessão acompanha (`scripts/acompanhar-implantacao.sh`), a conferência pública do `implantar-sem-actions.sh` e a do release (`preparar-release-manual.sh --conferir`) |
+
+Nenhum comando novo na VPS: o `.env` que já existe lá não tem a linha e fica como está; o endereço novo entra na
+primeira implantação de um commit com o OP-B10 (o vigia recria o `genesis-web` com os labels novos). Só falta o
+registro A do `downloadgenesis` no DNS ([Passo 4](#passo-4-dns-já-feito-03112026)). Cada versão nova do PDV continua
+vindo do GitHub Release `pdv-vX.Y.Z` que o dono cria pelo site (D120): os dois endereços mostram sempre a mesma.
+
 **Como funciona.**
 
 - A página (`apps/erp-web/nginx/download/`: `index.html`, `estilo.css` e `pagina.js`) vai na imagem do `genesis-web`.
@@ -851,6 +871,10 @@ foi publicado.
   `atual.json`, `GenesisPDV-Setup-X.Y.Z.exe` (sempre como download, `Content-Disposition: attachment`, com `Range`
   para retomar) e o `.sha256` em texto; qualquer outro nome é 404. A página tem CSP fechada
   (`cabecalhos-download.conf`: nada inline, só a própria origem) além dos cabeçalhos de sempre.
+- Os dois endereços (D281): no Traefik, um router para cada um (`genesis-download` e `genesis-download-alternativo`),
+  com o mesmo entrypoint, o mesmo certresolver e o mesmo serviço `genesis-web`; no nginx, o mesmo `server` atende
+  `download.` e `downloadgenesis.` (`server_name ~^download(?:genesis)?\.`), e qualquer outro nome cai no ERP. Os
+  links da página são relativos (`/estilo.css`, `/pagina.js`, `/pdv/atual.json`): nada nela aponta para um dos dois.
 - O `atual.json` (gravado pelo `implantar.sh`, um campo por linha):
 
   ```json
@@ -898,7 +922,8 @@ foi publicado.
    decisão 62). O resumo da execução lembra que a página só muda na próxima implantação.
 2. **Actions › Implantação › Run workflow** (branch `main`, campos padrão): a implantação publica o release novo na
    página (ou espere a próxima implantação automática, se ela estiver ligada).
-3. Confira `https://download.grupoicebeer.com.br` (versão e sha256) ou, na VPS, `cat /opt/genesis/download/pdv/atual.json`.
+3. Confira `https://download.grupoicebeer.com.br` (versão e sha256; o `https://downloadgenesis.grupoicebeer.com.br`,
+   o das lojas, mostra a mesma) ou, na VPS, `cat /opt/genesis/download/pdv/atual.json`.
 
 Sem cota do Actions (D70), o passo 1 é da sessão do Claude Code (`apps/pdv/instalador/linux-wine/gerar-instalador.sh`,
 `testar-instalador.sh`: README do PDV › decisão 93; desde a D120, o release o dono cria pelo site do GitHub com a pasta
@@ -939,6 +964,8 @@ correção com versão maior.
 - **`voltar` não mexe na página**: o instalador publicado continua. Voltar para uma versão anterior a esta mudança
   (sem a montagem) deixa a página dizendo "ainda não foi publicado" até a próxima implantação.
 - **Memória**: nada muda nos limites (o `genesis-web` continua com 128 MB; o nginx só serve o arquivo do disco).
+- **Dois endereços, um router para cada** (D281; [Decisões técnicas (a página de download em dois
+  endereços)](#decisões-técnicas-a-página-de-download-em-dois-endereços-op-b10-25122026)).
 
 ## Banco e arquivos na VPS
 
@@ -1813,7 +1840,8 @@ externos `genesis-postgres-dados` e `genesis-objetos` de produção, criados pel
 - pelo Traefik com os domínios de produção: `/saude` nos domínios da API e do ERP, o ERP (rotas do SPA caem no
   `index.html`, HSTS), a página de download (CSP, `/pdv/atual.json` 404 sem instalador; `implantar.sh pdv publicar`
   com instaladores de mentira: download inteiro com `attachment`, `.sha256`, recusa de sha256 errado sem tocar na
-  página nem deixar temporário, a retenção da atual e da anterior, `pdv retirar`), o `estado.json` do vigia,
+  página nem deixar temporário, a retenção da atual e da anterior, `pdv retirar`), a mesma página, o mesmo
+  instalador e o mesmo `estado.json` no segundo endereço (`downloadgenesis.`, D281), o `estado.json` do vigia,
   `/sync/*` só no domínio da API, o login no ERP pela origem do ERP com o cookie `Secure` + `SameSite=Strict`;
 - o **download pela URL assinada** (BV-B4): uma importação de clientes pelo ERP (a planilha e o relatório gravados
   pela API no RustFS), o link da tarefa saindo por `https://<ERP_DOMINIO>/genesis-arquivos/...` e baixado pelo
@@ -2360,6 +2388,39 @@ sudo TESTE_IMAGEM_NODE=<node com a CA> TESTE_IMAGEM_ALPINE=<alpine:3.24 com a CA
   `/opt/genesis/vigia`; a transição com o vigia do OP-B7 de verdade, o do `e539ed0`, quando o histórico o tem; nada
   no `estado.json`). Decisão
   219 do `apps/api/README.md`. Vale na VPS a partir da primeira implantação de um commit com o OP-B9 pelo vigia.
+
+## Decisões técnicas (a página de download em dois endereços, OP-B10, 25/12/2026)
+
+Plano `docs/planos/operacao-sem-actions-plano.md` › OP-B10; D281 (`docs/planos/decisoes-do-dono.md`), com as
+palavras do dono: "Hospede essa versão do pdv e as próximas em downloadgenesis.grupoicebeer.com.br". Aplicado pela
+recomendação do plano (o pedido não disse mais nada): os dois endereços ficam; o antigo continua nas conferências e
+no `estado.json`; o novo é o das lojas; cada versão nova do PDV continua vindo do GitHub Release criado pelo dono
+(D120).
+
+- **Um router próprio, não `Host(a) || Host(b)`.** O label novo (`genesis-download-alternativo`) usa o mesmo
+  entrypoint, o mesmo certresolver e o mesmo serviço do `genesis-download`, no mesmo container. Com uma regra só para
+  os dois nomes, o Traefik pediria um certificado só com os dois: o `downloadgenesis` ainda sem DNS (ou uma falha do
+  Let's Encrypt nele) poderia travar a emissão e a renovação do certificado do `download.`, que é o das conferências
+  e o do `estado.json`. Com dois routers, cada um tem o seu.
+- **Sem comando novo na VPS.** O endereço sai de `${DOWNLOAD_DOMINIO_ALTERNATIVO:-downloadgenesis.grupoicebeer.com.br}`
+  no `docker-compose.yml`: o `.env` de produção, que o `instalar.sh` não sobrescreve, continua valendo sem a linha, e
+  a primeira implantação pelo vigia já põe o endereço no ar. O `compose.env.exemplo` traz a linha, para a instalação
+  nova e para quem precisar trocar o nome (com o `:-`, a linha vazia também dá o padrão: não há como desligar o
+  segundo endereço pelo `.env`; o Traefik pede o certificado dele assim que o router sobe).
+- **nginx: o mesmo `server`, um nome a mais.** `server_name ~^download(?:genesis)?\.` (antes `~^download\.`, que não
+  casava com `downloadgenesis.`): os mesmos `location`, cabeçalhos e CSP; grupo sem captura, para o `$1` do
+  `Content-Disposition` do instalador continuar o do `location`. `downloadx.`, `meudownload.`, `genesis.`, o do ERP ou
+  um nome sem ponto continuam no `default_server` do ERP. Nada do ERP muda.
+- **As conferências continuam no `download.`** (o `implantar-sem-actions.sh`, o `scripts/acompanhar-implantacao.sh`,
+  o `preparar-release-manual.sh --conferir` e o `estado.json`): é o endereço com o certificado que já existe e o que
+  o vigia e a sessão sabem acompanhar; mudar seria trocar o que já funciona sem ganho.
+- **Testes:** `teste/testar-dominios-download.sh` (job `imagens` do CI e do `scripts/verificar-local.sh`): o compose
+  de produção sem a variável, com ela vazia, com ela num `.env` e com o `compose.env.exemplo` como `.env`, sempre com
+  os dois routers separados, com o certresolver, o entrypoint e o serviço, e o router antigo igual; e, na imagem do
+  ERP montada, `download.` e `downloadgenesis.` (também em maiúsculas) com a página, o `atual.json`, o instalador
+  (`attachment` com o nome certo), o `.sha256`, o `estado.json` e a CSP do download, e oito nomes parecidos no ERP. O
+  `testar-local.sh` confere o segundo endereço pelo Traefik local (a página, o instalador publicado e o
+  `estado.json`). Decisão 263 do `apps/api/README.md`. Sem migração; API, banco e PDV sem mudança.
 
 ## Decisões técnicas (banco na VPS)
 

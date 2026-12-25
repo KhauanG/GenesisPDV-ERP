@@ -56,6 +56,8 @@ commit.
   (`infra/producao/backup/testar-preparar-b2.sh`; sem o `pwsh`, só o formato do arquivo) e dos logs guardados pelo `implantar.sh`
   (`infra/producao/teste/testar-implantar-logs.sh`), do `instalar.sh` (`infra/producao/teste/testar-instalar.sh`), da
   migração do Cloud SQL (`infra/producao/teste/testar-migrar-banco.sh`) e da implantação sem o Actions (`infra/producao/teste/testar-implantar-sem-actions.sh`),
+  e o dos dois endereços da página de download (`infra/producao/teste/testar-dominios-download.sh`: os routers no
+  compose e os nomes que o nginx da imagem do ERP atende; OP-B10),
   o PDV no Windows (build, testes, impressora de teste do spooler e o instalador instalado, aberto e desinstalado de
   verdade), a formatação do C# (`dotnet format`) num job leve no Linux e o e2e PDV ↔ API. Cada job só roda
   quando muda algo que ele confere ([CI: o que roda quando](#ci-o-que-roda-quando)).

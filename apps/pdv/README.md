@@ -249,8 +249,11 @@ Claude Code, que gera o mesmo instalador no Linux pelo Wine e o confere (decisã
 o release, desde a D120, o dono cria pelo site do GitHub com os arquivos que a sessão prepara (decisão 94 e "Release
 pelo site do GitHub", abaixo). Desde 05/11/2026 não há pacote para Linux (decisão 80).
 
-**Na loja, baixe sempre pela página de download: <https://download.grupoicebeer.com.br>.** É o endereço que a loja
-conhece (sem procurar o arquivo certo no GitHub); a página oferece o instalador do release `pdv-vX.Y.Z` mais novo
+**Na loja, baixe sempre pela página de download: <https://downloadgenesis.grupoicebeer.com.br>.** É o endereço que se
+passa à loja desde a D281 (25/12/2026; sem procurar o arquivo certo no GitHub). A mesma página continua em
+<https://download.grupoicebeer.com.br>, para quem já tem esse link, e é por ele que a sessão confere o release e a
+implantação (`preparar-release-manual.sh --conferir`, o `estado.json` do vigia; infra/producao/README.md › Página de
+download do PDV); a página oferece o instalador do release `pdv-vX.Y.Z` mais novo
 publicado, com a versão, o tamanho, o sha256 e estas instruções resumidas. Ela só passa a oferecer uma versão nova **depois da
 próxima implantação**: publique com **Actions › PDV release** e depois rode **Actions › Implantação**
 (infra/producao/README.md › Página de download do PDV); sem o Actions, o dono cria o release pelo site ("Release pelo
@@ -263,7 +266,7 @@ funciona offline). Recomendado: 8 GB, SSD, cabo de rede e **nobreak**.
 
 ### Windows, passo a passo
 
-1. **Baixe o instalador** no próprio PC do caixa: abra <https://download.grupoicebeer.com.br> e clique em **Baixar o
+1. **Baixe o instalador** no próprio PC do caixa: abra <https://downloadgenesis.grupoicebeer.com.br> e clique em **Baixar o
    instalador** (`GenesisPDV-Setup-X.Y.Z.exe`; a página mostra a versão, o tamanho e o sha256). Enquanto o
    instalador não for assinado, o navegador pode segurar o download: no Edge, "GenesisPDV-Setup-X.Y.Z.exe não é
    baixado com frequência", e o arquivo só vai para Downloads depois de **"..." › Manter › Mostrar mais › Manter
