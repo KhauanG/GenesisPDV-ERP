@@ -4,18 +4,22 @@
 > vales, operação do caixa, ERP, e API e sincronização) e revisada por duas críticas, uma de completude e outra de viabilidade
 > e risco, conferidas no código. Base: `main` em `d97eb34` (D70).
 >
+> **Revisão de 24/12/2026 (PR-24 a PR-30):** as seções desses PRs foram auditadas contra a `main` em `bb7d007` (com o PR-REL e o banco na
+> VPS) e reescritas. As escolhas novas seguem a recomendação, com o aval do dono de 24/12/2026, e são a **D200 a D272** (roadmap §16 e
+> `docs/planos/decisoes-do-dono.md`). Blocos novos: F3-B37A, B50A, B52b, B52c e B71; o F3-B64 não entra (D116). Os textos de antes que
+> falam em implantação à mão, Cloud SQL ou Velopack antes da R4 valem como histórico.
+>
 > **Versão do PDV nas lojas:** o **0.13.0** está na página de download desde 17/11/2026, mas o `docs/andamento.md` registra
 > "falta atualizar os caixas" desde o PR-8. Os caixas podem estar no 0.10, 0.11, 0.12 ou 0.13. O **primeiro passo do PR-17** é o
 > dono conferir no ERP › Terminais a versão de cada caixa ativo. Daqui em diante, "o PDV mais antigo em uso" é a versão mais
 > baixa dessa lista, e toda matriz de compatibilidade usa ela, com as tags `pdv-v0.10.0` a `pdv-v0.13.0` que já existem. Se algum
 > caixa estiver abaixo do 0.10 (sem tag para compilar), ele é atualizado antes da R3, pelo roteiro atual.
 >
-> A última migração de empresa é a `0028_complementos` e a do controle é a `0006`. **Toda numeração abaixo é provisória e precisa
-> ser conferida no merge:**
-> - migrações: empresa `0029` em diante, controle `0007` em diante (cada bloco traz a sua linha "Migrações");
-> - decisões técnicas: API a partir da **215** (a 214 já está ocupada no working tree pelo OP-B1), ERP a partir da **86**,
->   PDV a partir da **93**;
-> - decisões do dono: **D72** em diante;
+> **Numeração:** migrações (empresa, controle e EF) e decisões técnicas (READMEs da API, do ERP e do PDV) usam **a próxima livre na hora do
+> bloco, conferida** no journal e no README, porque vários branches correm em paralelo. Em 24/12/2026, na `main` `bb7d007`: última migração
+> de empresa `0031` e do controle `0006`; última decisão da API 253, do ERP 108 e do PDV 117. Os números nos blocos já feitos (PR-17 a
+> PR-21) são os que eles usaram.
+> - decisões do dono: conferir no roadmap §16 (a D166 a D199 estão reservadas a outros branches; esta revisão usou a D200 a D272);
 > - PRs: a Fase 3 começa no **PR-17**, porque o PR-16 está reservado para a operação sem o Actions (OP-B1..B3).
 
 **Restrição do dono:** tudo funcional, **sem a parte fiscal**. Nada de NFC-e, NF-e, SEFAZ, certificado A1/A3 nem DF-e até a 3F.
@@ -181,7 +185,7 @@ O que as Fases 1 e 2 já entregaram e que a Fase 3 usa, e o que falta, por área
 | Comandas, taxa de serviço, faixas de numeração de comanda (SYNC 13.5), pedidos e delivery (`comanda.*`, `pedido.*`), cardápio interno, impressoras de produção, taxas de entrega | D4: fluxo de balcão; módulos FUT na Fase 8. |
 | Crediário, crédito de funcionário, boleto, cartão integrado (TEF) e PIX dinâmico (`cobrancas_pix`) | Fora da PDV-2 (roadmap); TEF e PIX dinâmico na Fase 6. |
 | Lançamentos financeiros: contas a receber da venda ERP e do parcelado, despesa da baixa interna pelo custo, quebra e sobra da conferência, saída de conta na devolução em dinheiro e no resgate de vale | Fase 4. Nesta fase os valores ficam gravados, com `conta_financeira_id` nulo. |
-| Relatórios de comissão, Produtos × Vendedor, trocas, promoções e peso digitado; o **Relatório Geral de Vendas com o Tipo "Trocas"** (critério 23.3 nº 4) | Fase 5 (o menu já os marca). A Fase 3 grava os dados e mostra no detalhe da venda, na listagem de Vendas (filtro "Com devolução") e na Movimentação de estoque. O critério 23.3 nº 4 recebe a nota "relatório na Fase 5". |
+| Relatórios de comissão, Produtos × Vendedor, promoções e peso digitado | Fase 5 (o menu já os marca). A Fase 3 grava os dados e mostra no detalhe da venda e na Movimentação de estoque. As **trocas** nos relatórios de venda e o Tipo "Trocas" do Vendas geral (critério 23.3 nº 4) entraram na fase, no F3-B50A, porque os relatórios de venda foram adiantados pelo PR-REL (D131). |
 | **Variações na venda** (PDV 10.2) e a grade F2-B48..B50 | D43 e D44 (complementos sim, variações não; confirmadas em 05/11/2026): o roadmap é corrigido (não é pergunta). |
 | **Pré-venda de balcão** (PDV 24.2, modo utilitário) | Pela recomendação da F3-Q47: depende de um terminal "utilitário" na loja e de internet entre os terminais. O roadmap e o critério PDV-2 do Objetivo são corrigidos; volta ao plano se o dono responder (B). |
 | Serviço avulso `Ctrl+S` (PDV 10.4) | Pela recomendação da F3-Q6: as lojas são obrigadas à NFC-e (D1), onde o serviço avulso fica bloqueado por padrão (PDV 10.4). Fica no backlog; `geral.utiliza_servico_avulso` continua desligada. |
@@ -241,7 +245,7 @@ Em cada pergunta, "na loja" diz o que muda para quem está no balcão.
 | **F3-Q11** | Cadastro rápido de cliente no caixa: CPF obrigatório? | **★(A)** Obrigatório para pessoa física: evita cliente duplicado e permite juntar automaticamente com o cadastro da nuvem (sem CPF, o operador usa só "nome na nota"). (B) Opcional, como na especificação (risco de duplicados). | O operador cadastra o cliente no balcão, mesmo sem internet. | F3-B38 |
 | **F3-Q12** | O cliente criado no caixa tem o CPF de um cliente que já existe: | **★(A)** A nuvem junta automaticamente (mantém o cadastro da nuvem, preenche só o que estava vazio e guarda o apelido); sem tela de mescla manual no ERP por ora. (B) Junta, mas abre um alerta para alguém conferir o nome. (C) Não junta; o ERP mostra o duplicado e ganha a tela "Mesclar pessoas". | Com (A), o cliente nunca aparece duas vezes. | F3-B37 |
 | **F3-Q13** | A Ice Beer **empresta cascos em comodato** a clientes identificados (PDV 35, item 4)? Se sim, quem pode emprestar e com que limite? | (A) Não empresta: o comodato sai da fase e o item da Definição de pronto vira "não se aplica". **★(B)** Empresta (ou pode vir a emprestar): o recurso fica pronto, desligado em `pdv.vasilhame_comodato` até o dono ligar; com permissão nova `pdv.vasilhame.comodato` e limite por cliente (`pdv.vasilhame_comodato_max_por_cliente`, ex.: 6 cascos); acima, o supervisor libera. (C) Empresta, qualquer operador, sem limite. (D) Empresta, só o supervisor. **Com o contador:** o tratamento fiscal da remessa em comodato (PDV 35, item 4). | O cliente leva o casco emprestado com o termo assinado em 2 vias. | F3-B39, B40 |
-| **F3-Q14** | Venda com cascos emprestados é cancelada: os cascos voltam? | **★(A)** Sim: o cancelamento devolve o empréstimo (os vazios voltam ao estoque e saem do saldo do cliente), como a D29 faz com os cascos trazidos; o caixa orienta recolher os cascos. (B) Não: o empréstimo continua com o cliente. | Com (A), o saldo de cascos do cliente fica certo. | F3-B39 |
+| **F3-Q14** | Venda com cascos emprestados é cancelada: os cascos voltam? | **★(A)** Sim: o cancelamento devolve o empréstimo (os vazios voltam ao estoque e saem do saldo do cliente), como a D29 faz com os cascos trazidos; o caixa orienta recolher os cascos. (B) Não: o empréstimo continua com o cliente. **Precisado pela D200:** o casco emprestado volta ao tipo de estoque de onde saiu (o padrão), não aos vazios. | Com (A), o saldo de cascos do cliente fica certo. | F3-B39 |
 | **F3-Q15** | O cliente devolve cascos que comprou e leva crédito em vale? | **★(A)** Sim, pelo preço atual do casco, com o mesmo teto e liberação da D38 (R$ 50,00 por operação sem supervisor). (B) Só o desconto na venda do momento (como hoje), sem vale. | Com (A), o cliente leva um vale impresso com o código. | F3-B49 |
 
 ### Trocas e vales
@@ -249,11 +253,11 @@ Em cada pergunta, "na loja" diz o que muda para quem está no balcão.
 | Código | Pergunta | Opções (★ = recomendada) | Na loja | Bloqueia |
 |---|---|---|---|---|
 | **F3-Q16** | Prazo da troca e validade do vale: | **★(A)** 30 dias para trocar (`pdv.dias_validade_cupom_troca`) e vale válido por 90 dias (`pdv.vale_compra_validade_dias`), os padrões atuais. (B) Outros números (informar). | O cupom de troca e o vale mostram as datas. | — |
-| **F3-Q17** | Vale vencido com saldo: | **★(A)** O saldo continua registrado e aparece no extrato; o caixa recusa o vale vencido, e o supervisor pode liberar (`pdv.troca.fora_prazo`); a nuvem não zera nada sozinha. (B) Uma tarefa diária zera o saldo dos vencidos (sem volta). (C) O vale não vence. | Com (A), o dono ou o Encarregado decide caso a caso. | F3-B41, B50 |
+| **F3-Q17** | Vale vencido com saldo: | **★(A)** O saldo continua registrado e aparece no extrato; o caixa recusa o vale vencido, e o supervisor pode liberar (`pdv.troca.fora_prazo`); a nuvem não zera nada sozinha. (B) Uma tarefa diária zera o saldo dos vencidos (sem volta). (C) O vale não vence. **Precisado pela D224:** quem libera é o Encarregado, o Gerente ou o Administrador; o perfil Supervisor de caixa não tem `pdv.troca.fora_prazo`. | Com (A), o dono ou o Encarregado decide caso a caso. | F3-B41, B50 |
 | **F3-Q18** | O caixa pode aceitar vale sem internet? | **★(A)** Sim (`pdv.vale_exige_online` = Não): aceita o vale que o caixa conhece; se o mesmo vale for usado em dois caixas sem internet, o saldo fica negativo e o alerta aparece no Dashboard. (B) Só com internet acima de um valor (chave nova `pdv.vale_offline_ate`). (C) Sempre com internet. | Com (A), a queda da internet não para o balcão. O vale emitido agora num caixa sem internet só vale nos outros caixas depois que ele subir para a nuvem. | F3-B46 |
 | **F3-Q19** | Quais vales ficam guardados em cada caixa? | **★(A)** Os ativos e os que mudaram nos últimos 90 dias; o caixa apaga sozinho os que saíram da janela (vencidos ou zerados há mais de 90 dias); online, o caixa consulta qualquer vale. (B) Todos, sempre (o texto atual da MD 6.2). (C) Só os da própria loja. | Com (A), o caixa não acumula vales antigos para sempre. | F3-B7 |
 | **F3-Q20** | Devolução em dinheiro na troca (e o resgate do vale em dinheiro): | **★(A)** Só com `pdv.troca.devolver_dinheiro`, que nos perfis de sistema fica com o Administrador (o dono) e o Encarregado (PC-8); o operador pede a liberação, e hoje quem libera é o dono com o PIN. (B) Qualquer operador com `pdv.troca.realizar`. (C) Nunca dinheiro, só vale ou troca imediata. | Com (A), todo dinheiro que sai da gaveta por troca passa pelo PIN do dono ou do Encarregado e entra na conferência do fechamento. | F3-B47, B48 |
-| **F3-Q21** | Troca sem a venda de origem (cliente sem cupom, ou o caixa offline e a venda de outro caixa): | **★(A)** Só com o supervisor (`pdv.troca.fora_prazo`), pelo preço de venda atual como teto, e só como vale (sem dinheiro); a mercadoria volta ao estoque pelo custo médio atual. (B) Permitida em qualquer resolução com supervisor. (C) Proibida. | Com (A), a troca sem cupom é possível sem virar saída de dinheiro. | F3-B44, B47 |
+| **F3-Q21** | Troca sem a venda de origem (cliente sem cupom, ou o caixa offline e a venda de outro caixa): | **★(A)** Só com o supervisor (`pdv.troca.fora_prazo`), pelo preço de venda atual como teto, e só como vale (sem dinheiro); a mercadoria volta ao estoque pelo custo médio atual. (B) Permitida em qualquer resolução com supervisor. (C) Proibida. **Precisado pela D224:** quem libera é o Encarregado, o Gerente ou o Administrador; o perfil Supervisor de caixa não tem `pdv.troca.fora_prazo`. | Com (A), a troca sem cupom é possível sem virar saída de dinheiro. | F3-B44, B47 |
 | **F3-Q22** | Para onde vai o produto devolvido? | **★(A)** O operador escolhe "volta ao estoque" ou "avaria" (padrão "volta ao estoque"); drink ou porção feitos na loja (ficha técnica) nunca voltam ao estoque. (B) Tudo para avaria, e o dono reclassifica no ERP. | Com (A), a lata fechada volta para a venda e a amassada vai para avaria. | F3-B43 |
 | **F3-Q23** | Troca de uma venda feita em outra loja? | **★(A)** Sim, com internet (busca da venda na empresa toda, com os limites de privacidade do F3-B45); a mercadoria entra no estoque da loja que recebeu a troca. (B) Só na loja da venda. | — | F3-B45 |
 | **F3-Q24** | Cupom de troca (comprovante sem preços para o cliente trocar depois): | **★(A)** Só a pedido (Ctrl+Shift+T logo após a venda ou pela Gestão de vendas), com `pdv.imprime_cupom_troca` = Não. (B) Automático em toda venda. | Com (A), não gasta papel em toda venda. | F3-B49 |
@@ -275,7 +279,7 @@ Em cada pergunta, "na loja" diz o que muda para quem está no balcão.
 
 | Código | Pergunta | Opções (★ = recomendada) | Na loja | Bloqueia |
 |---|---|---|---|---|
-| **F3-Q33** | Como atualizar os caixas? | **★(A)** Velopack por usuário do Windows. A R3 (0.14.0, com as funções novas) sai ainda pelo instalador atual; depois, uma versão **sem nenhuma mudança de venda** (0.14.1) faz a passagem, com **uma** instalação manual em cada caixa, caixa por caixa; daí em diante as versões chegam sozinhas, sem senha de administrador, só com o caixa livre (no login ou depois do fechamento). (B) Manter o instalador atual e atualizar por um serviço do Windows (pede administrador na instalação e roda com privilégio). (C) Continuar manual, só com o aviso de versão. **Com (B) ou (C),** o item da Definição de pronto sobre a atualização muda no roadmap (o PR-22 não é feito). | Com (A), ninguém precisa ir a cada loja a cada versão; um problema da passagem não se mistura com um defeito de venda. | F3-B31..B33 |
+| **F3-Q33** | Como atualizar os caixas? | **★(A)** Velopack por usuário do Windows. A R3 (0.14.0, com as funções novas) sai ainda pelo instalador atual; depois, uma versão **sem nenhuma mudança de venda** (0.14.1) faz a passagem, com **uma** instalação manual em cada caixa, caixa por caixa; daí em diante as versões chegam sozinhas, sem senha de administrador, só com o caixa livre (no login ou depois do fechamento). (B) Manter o instalador atual e atualizar por um serviço do Windows (pede administrador na instalação e roda com privilégio). (C) Continuar manual, só com o aviso de versão. **Revisto em 24/12/2026 (D268):** a passagem é a versão seguinte à que estiver nas lojas, não a 0.14.1; sem o roteiro do Velopack rodado até a R5, a pergunta volta ao dono. **Com (B) ou (C),** o item da Definição de pronto sobre a atualização muda no roadmap (o PR-22 não é feito). | Com (A), ninguém precisa ir a cada loja a cada versão; um problema da passagem não se mistura com um defeito de venda. | F3-B31..B33 |
 | **F3-Q34** | Canal "beta" (versão de teste antes de todos): | **★(A)** O canal da empresa (já existe) mais uma exceção por terminal no ERP: a Ice Beer é uma empresa só, então sem a exceção o "beta" atualizaria todos os caixas; o beta vai primeiro ao caixa da loja Treino. (B) Só por empresa (ERP 19.3). | Com (A), só o caixa de teste recebe a versão nova primeiro. | F3-B31 |
 | **F3-Q35** | Assinatura das atualizações e do instalador: | **(a) Atualizações: ★(A)** uma chave de assinatura própria, gerada e guardada **no PC do dono** (nunca na VPS nem na sessão); a parte pública vai dentro do PDV e o caixa recusa pacote sem a assinatura certa. Sem custo. (B) Confiar só no HTTPS e no sha256 (não recomendado). **(b) Certificado Authenticode (o "selo" do Windows):** ★ conferir antes se algum PC de caixa tem o "Controle Inteligente de Aplicativos" (Smart App Control) ligado; se tiver, (A) comprar um certificado OV (hoje só vem em token USB ou em nuvem; não existe mais arquivo `.pfx`) e assinar no PC do dono; se não tiver, (C) não comprar por ora, e o roadmap troca "instalador assinado" por "atualização com assinatura própria; Authenticode quando houver Smart App Control". | Sem a assinatura (a), quem invadir o servidor de download poderia mandar um programa falso a todos os caixas. | F3-B32, B33 |
 | **F3-Q36** | O servidor da Oracle (ARM Ampere, 2 CPU, 12 GB) que o dono ofereceu de novo ("quer testar por lá?"). A D70 já o deixou "como opção de homologação na Fase 3"; a pergunta agora é **como**. | **★(A)** Usar como **homologação**, operado por **roteiros que o dono cola no terminal do servidor** (como o OP-B2): um roteiro monta o ambiente (API, ERP e PostgreSQL 18 com dados inventados, TLS e um nome separado, ex.: `homolog.<domínio>`), outro busca o branch e roda os checks, a carga do F3-B66 e o teste de dois caixas do F3-B70 e imprime **só a tabela de resultado**, que o dono cola no chat. A sessão **nunca** recebe chave nem senha. (B) Como (A), mas a sessão opera o servidor pelo **Remote Control** (o dono compartilha uma pasta de trabalho e aprova a conexão): mais rápido, porém pode não estar disponível num servidor Linux sem o aplicativo do Claude; conferir antes. (C) Não usar; tudo na sessão. **Em qualquer caso:** nada de runner do GitHub Actions nele (repositório público); nenhum segredo da produção; Postgres sem porta pública; abrir a porta 443 na "security list" da Oracle **e** no `iptables` da imagem Ubuntu; tudo recriável por roteiro, porque a Oracle pode recuperar uma instância gratuita ociosa por 7 dias. O que ele **não** prova: nada do Windows (instalador, Velopack, impressora, balança, desempenho do caixa). | Com (A), o dono vê o sistema novo funcionando com dados de teste antes de ir à produção. | F3-B66, B70 (opcional) |
@@ -293,7 +297,7 @@ Em cada pergunta, "na loja" diz o que muda para quem está no balcão.
 | **F3-Q43** | Venda de **caixa já fechado** cancelada no ERP: como registrar a devolução ao cliente? | **★(A)** Escolher a forma (dinheiro do cofre, estorno no cartão ou PIX, ou vale), só registrada até a Fase 4; o vale vira vale de verdade quando os vales entrarem. (B) Só por vale. | Resolve as vendas "registradas com erro" desde a 1C (PC-1/D23), que hoje não se cancelam em lugar nenhum. | F3-B11 |
 | **F3-Q44** | Conferência do fechamento: tolerância e correção (PDV 35, item 7). | **★(A)** "Conferida" quando a diferença de cada forma está dentro de `pdv.tolerancia_diferenca_caixa`, senão "Divergente"; quem tem `fechamentos_caixa.conferir` pode refazer, com auditoria. **Atenção:** o padrão é R$ 0,00, e aí qualquer centavo deixa a sessão "Divergente"; se o dono preferir, informar outro valor (ex.: R$ 0,05). (B) A conferência é definitiva. | O dono confere o envelope de cada caixa pelo ERP. | F3-B9 |
 | **F3-Q45** | Devolução no ERP com "dinheiro" antes da Fase 4: | **★(A)** Registrada como "devolvido em dinheiro" (informativo, sem saída de conta). (B) No ERP, só vale-troca até a Fase 4. | — | F3-B59 |
-| **F3-Q46** | Orçamentos: até onde ir? | **★(A)** Orçamento no ERP com impressão/PDF pelo navegador, importado no caixa (F9 ou "ORC" + código) e criado no caixa; sem e-mail e sem link público por ora (o texto se copia para o WhatsApp à mão). (B) Também e-mail e link público para o cliente aprovar. (C) A Ice Beer não usa orçamento: só no backlog. | O atendente monta o orçamento, o cliente volta e o caixa puxa pelo código. | F3-B60..B64 |
+| **F3-Q46** | Orçamentos: até onde ir? | **★(A)** Orçamento no ERP com impressão/PDF pelo navegador, importado no caixa (F9 ou "ORC" + código) e criado no caixa; sem e-mail e sem link público por ora (o texto se copia para o WhatsApp à mão). (B) Também e-mail e link público para o cliente aprovar. (C) A Ice Beer não usa orçamento: só no backlog. | O atendente monta o orçamento, o cliente volta e o caixa puxa pelo código. | F3-B60..B63 (o F3-B64 só com a (B)) |
 | **F3-Q47** | Pré-venda (o atendente monta a venda num computador e o caixa recebe pelo código): | **★(A)** Não agora (depende de um terminal "utilitário" na loja e de internet entre os terminais); sai do roadmap da Fase 3 e vai para o backlog. (B) Sim. | — | — |
 | **F3-Q48** | Orçamento criado **no caixa sem internet**: o número do orçamento (`ORC00321`) é dado pela nuvem só quando o caixa sobe o orçamento (SYNC 9.19), então a impressão feita offline sairia sem número. | **★(A)** "Salvar como orçamento" só com internet: o caixa sobe na hora e imprime com o número; offline, a tecla avisa "requer conexão". (B) Imprimir um número provisório do caixa (loja + caixa + sequência + dígito, como o vale) e a importação aceitar os dois números. | Com (A), o cliente sempre leva um número que o outro caixa e o ERP acham. | F3-B63 |
 
@@ -304,7 +308,8 @@ Em cada pergunta, "na loja" diz o que muda para quem está no balcão.
   da anterior e o payload original sempre gravado. Planejado:
   - `venda.finalizada` **v2** (onda da R3): baixa do complemento, regra do lote (F3-Q5), vendedor e comissão;
   - `venda.finalizada` **v3** e `vasilhame.movimentado` **v2** (onda da R4): vale como pagamento, comodato, baixa do comodato,
-    crédito em vale e baixa interna;
+    crédito em vale e baixa interna. A lista anunciada passa a `[1, 2, 3]`: a v2 continua, porque o 0.14.0 só abre as telas da R3 com
+    ela na lista (D242);
   - os tipos novos (`troca.registrada`, `vale.*`, `pessoa.criada_no_caixa`, `orcamento.*`) entram em v1 e são protegidos pelo T13.
 - **Regras do upcaster:**
   - é **puro** (não lê o banco), para o Reprocessar dar sempre o mesmo resultado;
@@ -322,10 +327,18 @@ Em cada pergunta, "na loja" diz o que muda para quem está no balcão.
   está disponível (item acima); (2) a API passa a gravar uma ação desconhecida **vinda do PDV** como `acao_desconhecida`, com o texto
   original (limitado) e um alerta, em vez de recusar o lote inteiro. As ações **reservadas ao servidor** (SEG-B10) continuam
   recusadas. Isso protege também as versões futuras.
-- **Ordem de publicação:** a API sempre antes do PDV (SYNC 17.2). Com a D70 o dono implanta à mão; o corpo de cada PR de release diz
-  "implantar a API do PR-x antes de publicar o PDV".
-- **Chaves que mudam o preço ou o pagamento** (promoções, comodato, vale como pagamento, baixa interna, preço parcelado) têm **trava
-  dura** no ERP: só ligam com **0 terminais ativos** abaixo da versão que as entende (lista do F3-B12). O PDV instalado só avisa
+- **Ordem de publicação:** a API sempre antes do PDV (SYNC 17.2). **O merge é a implantação** (D119): o vigia da VPS põe cada commit novo
+  da `main` no ar sozinho, menos das 17h à meia-noite. Por isso:
+  - PR com migração, índice ou ressincronização pede ao dono, no corpo, para liberar o merge **depois das 17h**: a implantação sai depois da
+    meia-noite, com as lojas fechadas;
+  - todo PR com mudança na nuvem traz a linha **"o que muda no ERP e no caixa instalado no dia do merge"**, com o teste de que nenhum menu,
+    chave ou tipo novo fica utilizável antes da hora;
+  - o release do PDV só é criado depois do "ok" da API da onda.
+- **Chaves que mudam o preço ou o pagamento** (promoções, comodato, preço parcelado) têm **trava
+  dura** no ERP: só ligam com **0 terminais ativos** abaixo da versão que as entende (lista do F3-B12). A **baixa interna** é uma forma de
+  pagamento, e a trava é na própria forma (F3-B51, D237). O **vale como pagamento** não tem chave nem trava: aparece com a v3 anunciada e o
+  "usa no PDV" da forma, e o caixa antigo já o esconde (D225). Depois de ligar, a versão mínima marcada pelo `implantar.sh pdv minima` impede
+  a ativação de um caixa antigo (F3-B52c, D239). O PDV instalado só avisa
   quando está abaixo da mínima (`LoginViewModel.cs:61-73`) e não atualiza sozinho, então a "mínima" não basta: com as promoções
   ligadas e um caixa antigo, cada caixa cobraria um preço. As demais chaves só mostram o aviso "N caixas desatualizados".
 - **Uma volta de cursor por release do PDV.** O custo para o caixa é a volta de cursor (migração EF), não o número de arquivos SQL na
@@ -348,7 +361,8 @@ Em cada pergunta, "na loja" diz o que muda para quem está no balcão.
   terminal nem reter o `caixa.fechado` da sessão.
 - **Ações novas de auditoria** (`peso_digitado`, `preco_alterado`, `tipo_preco_alterado`, `lote_vencido_liberado`,
   `venda_suspensa`, `venda_recuperada`, `limite_valor_liberado`, `comodato_emprestado`, …) entram todas em `ACOES_AUDITORIA` no
-  F3-B3, antes de qualquer PDV que as grave.
+  F3-B3, antes de qualquer PDV que as grave. Da revisão de 24/12/2026: `vale_conferencia_bloqueada` (caixa, F3-B46), e
+  `vale_conferencia_recusada` e `consulta_cliente` (só do servidor, F3-B45).
 - **Ações novas de liberação** (`limite_valor`, `consumo_interno`, `alterar_preco`, `tipo_preco`, `lote_vencido`, `peso_manual`,
   `comodato`, `troca_fora_prazo`, `troca_dinheiro`, `vale_avulso`) só entram como constantes: o campo `liberacoes.acao` é texto livre.
 - **Consultas e reservas online** ficam dentro de `/sync/consultas/*` (precedente da decisão 182), com o token do terminal e a
@@ -392,9 +406,11 @@ Em cada pergunta, "na loja" diz o que muda para quem está no balcão.
 - Devolução parcial repetida: a devolução que zera o item leva o restante (`valor_liquido − Σ devolvido`); nenhuma passa do líquido.
 - **Troca × cancelamento da mesma venda:** troca sobre venda já cancelada aplica a parte financeira (vale ou dinheiro, fato consumado),
   **não** dá a entrada da quantidade que o estorno já devolveu e abre `TROCA_DE_VENDA_CANCELADA`. No sentido inverso, cancelar uma venda
-  com `quantidade_devolvida > 0` estorna só o vendido menos o devolvido; o ERP bloqueia com "cancele a troca primeiro".
+  com `quantidade_devolvida > 0` estorna só o vendido menos o devolvido; o ERP bloqueia com "cancele a troca primeiro", e o caixa novo
+  também não a cancela (D228). O caixa desatualizado ou sem internet que cancelar inteira aplica e abre o
+  `CANCELAMENTO_DE_VENDA_COM_TROCA`, crítico (D216).
 - **Saldo do comodato:** projeção comutativa (Σ dos movimentos, na ordem que chegarem), que pode ficar negativa por um tempo, com o
-  alerta `VASILHAME_COMODATO_NEGATIVO`, como o vale. O caixa mostra no mínimo 0. (Limitar a 0 na chegada daria um saldo final errado
+  alerta `VASILHAME_COMODATO_NEGATIVO`, que se fecha sozinho (D202), como o vale. O caixa mostra no mínimo 0. (Limitar a 0 na chegada daria um saldo final errado
   quando a baixa de um caixa chega antes do empréstimo de outro.)
 - Vendedor inexistente, excluído ou não vendedor: gravado nulo, alerta `VENDA_VENDEDOR_INVALIDO`.
 - Código do cupom de troca: `CT` + loja(2) + caixa(2) + número da venda (12 dígitos, o limite do SEG-B15) + DV Luhn, para um erro de
@@ -405,12 +421,14 @@ Em cada pergunta, "na loja" diz o que muda para quem está no balcão.
 - **`vale.utilizado` só para o resgate em dinheiro** (SYNC 9.17), nunca para pagamento de venda; o pagamento baixa pelo
   `venda.finalizada` com o `pagamento_venda_id`, e o `uq_movimentos_vale_pagamento` barra a repetição.
 - Cancelamento de troca: só pelo ERP (a SYNC não tem o evento do caixa), com `ESTORNO_TROCA_PDV`, bloqueado se o vale já foi usado.
-- Produzido (ficha técnica) devolvido: só o valor, sem volta dos insumos.
+- Produzido (ficha técnica) e complemento devolvidos: só o valor, sem volta dos insumos (D93, D218). O casco cobrado não entra na troca
+  (D219).
+- **Dia da devolução nos relatórios:** o dia operacional da troca, em linha própria; o dia da venda original não muda (D221, F3-B50A).
 - Comodato e saldo de cascos no ERP: só leitura nesta fase.
 
 **Caixa e ERP**
 - As vendas suspensas contam no saldo estimado do caixa ("reservado em venda suspensa").
-- **Baixa interna:** valor integral, sem desconto nem acréscimo, sem troco nem gaveta; fora dos totais de venda e dentro da Movimentação
+- **Baixa interna:** valor integral, sem desconto nem acréscimo manual (a promoção automática é aceita, D234), sem troco nem gaveta; fora dos totais de venda e dentro da Movimentação
   de estoque. A nuvem decide pela forma **do pagamento recebido** e, se vier misturada com forma comum ou com forma divergente do
   cadastro, **aplica como venda comum** com o alerta `BAIXA_INTERNA_MISTURADA` (nunca recusa). Para o Reprocessar dar sempre o mesmo
   resultado, o ERP **não deixa mudar o `tipo_forma`** de uma forma que já foi usada em alguma venda.
@@ -432,8 +450,10 @@ Em cada pergunta, "na loja" diz o que muda para quem está no balcão.
 - Todo endpoint novo do ERP testa a permissão (403) e a **loja não permitida**.
 - Todo bloco que move estoque (inclusive o cancelamento e a devolução pelo ERP e a venda ERP) termina com `recalcular-saldos`
   **idêntico** ao saldo incremental.
-- Os blocos do PDV que mudam a sincronização rodam a matriz de compatibilidade com **o PDV mais antigo em uso** (tag compilada contra a
-  API nova, `test/e2e-pdv`).
+- Todo PR que muda `apps/api`, uma migração ou o `packages/shared`, mesmo só de nuvem, e todo bloco do PDV que muda a sincronização roda a
+  matriz de compatibilidade com **o PDV mais antigo em uso** (tag compilada contra a API nova, `test/e2e-pdv`): é o job `compatibilidade`
+  do `scripts/verificar-local.sh`, criado no F3-B37A (D211), e o resultado vai na tabela do corpo do PR. O PR que faz descer uma linha nova
+  a acrescenta ao `servidor.ts`.
 
 ---
 ## O que a sessão não testa (D70) e como cobrir
@@ -449,7 +469,7 @@ Em cada pergunta, "na loja" diz o que muda para quem está no balcão.
 
 **Como cobrir:**
 - tudo o que é lógica fica atrás de interfaces (`IUpdateManager`, `IPortaSerial`, `IImpressora`) testadas com dublês na sessão;
-- cada release (R3, 0.14.1, R4, R5, R6) traz um **roteiro manual numerado**, que o dono roda no caixa da loja Treino ou no PC
+- cada release (R3, R4, R5, R6 e a passagem para o Velopack, se sair) traz um **roteiro manual numerado**, que o dono roda no caixa da loja Treino ou no PC
   Windows dele, com a tabela "coberto na sessão / coberto no roteiro / não coberto" no corpo do PR;
 - antes da R3, da R4 e da R5, o dono roda também o `dotnet test` do PDV no Windows dele (a CI Windows está parada pela D70), pelo
   roteiro do OP-B3;
@@ -457,9 +477,8 @@ Em cada pergunta, "na loja" diz o que muda para quem está no balcão.
 - nenhum item da Definição de pronto que dependa do Windows é marcado como feito sem o roteiro **executado e registrado**.
 
 **Servidor da Oracle** (pela F3-Q36): ver a pergunta. Resumo das ressalvas que entram nos blocos que o usam (F3-B66, F3-B70):
-- a produção usa o Cloud SQL, acessado pela rede a partir da VPS, e a trava 7300001 fica presa durante cada ida e volta. Com o
-  Postgres local a medida sai otimista; o F3-B66 mede antes a latência VPS → Cloud SQL (pelo dono, na VPS, sem imprimir nada da VPS
-  no repositório) e a injeta no servidor de homologação (`tc netem` ou toxiproxy);
+- a produção usa um PostgreSQL 18 num container de 512 MB na própria VPS (D161, D165): a carga roda com o mesmo limite e a mesma
+  configuração, sem latência injetada; o servidor da Oracle é **opcional** (D267);
 - o ARM de 2 núcleos não equivale à CPU da VPS: os números das duas máquinas são registrados e não se comparam em valor absoluto;
 - as imagens Docker são montadas para arm64 no próprio servidor (o `sharp` e o `argon2` têm binários arm64); a produção é x86.
 
@@ -468,7 +487,8 @@ Em cada pergunta, "na loja" diz o que muda para quem está no balcão.
 ## PRs
 
 Cada PR termina com a revisão de segurança do PR inteiro (D63) e o `scripts/verificar-local.sh` completo verde (D70), com a tabela no
-corpo. Merge só com a liberação do dono. A API do PR vai à produção **antes** da release do PDV que a usa.
+corpo. Merge só com a liberação do dono, e o merge entra em produção sozinho (D119; Padrões › Ordem de publicação). A API do PR vai à
+produção **antes** da release do PDV que a usa.
 
 | PR | Blocos | Conteúdo | Release do PDV |
 |---|---|---|---|
@@ -477,15 +497,16 @@ corpo. Merge só com a liberação do dono. A API do PR vai à produção **ante
 | **PR-19 "Caixa: atalhos, complementos e preços"** | F3-B13..B18 | Atalhos configuráveis e Nova venda, complementos (nuvem e caixa), preço digitado, alteração de preço, acréscimo, F8, gelada, parcelado | R3 |
 | **PR-20 "Caixa: lote, etiqueta e peso"** | F3-B19..B22 | Critérios escritos, lote e vencidos, etiqueta de balança e peso digitado, balança serial (pela D129: Toledo P03 e as variantes, desligada por padrão) | R3 |
 | **PR-21 "Caixa: balcão" + release R3** | F3-B23..B30 | Suspender, limites, painel com estoque e foto, logotipo no cupom, consulta e tabela de preços, crachá, vendedor, F12 com o status da nuvem; anúncio da v2; **PDV 0.14.0 pelo instalador atual** | **R3 = 0.14.0** |
-| **PR-22 "Atualização automática" + passagem** | F3-B31..B33 | Canal por terminal e carência, atualizador com manifesto assinado, empacotamento e a passagem do Inno para o Velopack (condicional à F3-Q33 = A) | **0.14.1** (só a passagem) |
+| **PR-22 "Atualização automática" + passagem** | F3-B31..B33 | Canal por terminal e carência, atualizador com manifesto assinado, empacotamento e a passagem do Inno para o Velopack (condicional à F3-Q33 = A); **sai do caminho das releases**: entra quando o roteiro do Windows for rodado | a versão seguinte à que estiver nas lojas (só a passagem) |
 | **PR-23 "Promoções"** | F3-B34..B36 | Cadastro no ERP, motor puro no PDV, promoções na venda, no pagamento, no cupom e na consulta de preço | R4 |
-| **PR-24 "Cliente no caixa e comodato"** | F3-B37..B40 | `pessoa.criada_no_caixa` com mescla, cadastro rápido, comodato na nuvem e no caixa | R4 |
-| **PR-25 "Vales e trocas: nuvem"** | F3-B41..B45 | `vale.*` e saldo, vale como pagamento e estorno, `troca.registrada` (origem conhecida; origem desconhecida e venda cancelada), consultas e reservas online | — (API primeiro) |
-| **PR-26 "Vales e trocas: caixa e ERP"** | F3-B46..B50 | Vale como pagamento, Ctrl+T, operações avulsas de vale, impressões e crédito do casco, tela de Vales e alertas | R4 |
-| **PR-27 "Baixa interna" + release R4** | F3-B51..B53 | Baixa interna (condicional à F3-Q32), anúncio da v3; **PDV 0.15.0** | **R4 = 0.15.0** |
-| **PR-28 "Venda no ERP e devolução"** | F3-B54..B59 | Cálculo decimal no shared, templates, rascunho, finalizar, telas, devolução no ERP | — |
-| **PR-29 "Orçamentos" + release R5** | F3-B60..B65 | Orçamentos na nuvem, no ERP, conversão, F9 no caixa, envio (condicional); **PDV 0.16.0** | **R5 = 0.16.0** |
-| **PR-30 "Escala, ressincronização e fechamento"** | F3-B66..B70 | Catálogos grandes e longo offline (com a meta de 150 ms), ressincronização em sombra (nuvem e caixa, **PDV 0.17.0**, ou junto da R5 se o dono preferir), material de treinamento, teste com dois caixas e fechamento da fase | R6 = 0.17.0 |
+| **PR-24 "Cliente no caixa e comodato"** | F3-B37A, F3-B37..B40 | Matriz de compatibilidade no portão local, `pessoa.criada_no_caixa` com mescla, cadastro rápido, comodato na nuvem e no caixa | R4 (tem migração: merge depois das 17h) |
+| **PR-25 "Vales e trocas: nuvem"** | F3-B41..B45 | `vale.*` e saldo, vale como pagamento e estorno, `troca.registrada` (origem conhecida; origem desconhecida e venda cancelada), consultas e reservas online | — (API primeiro; tem migração: merge depois das 17h) |
+| **PR-26 "Vales e trocas: caixa e ERP"** | F3-B46..B50, F3-B50A | Vale como pagamento, Ctrl+T, operações avulsas de vale, impressões e crédito do casco, tela de Vales e alertas, trocas nos relatórios de venda | R4 |
+| **"Banco restaurado"** (PR próprio e pequeno, antes da R4) | F3-B71 | `db:pos-restauracao` e o caixa que se recupera (seção do PR-30) | R4 (a parte do caixa) |
+| **PR-27 "Baixa interna" + release R4** | F3-B51, B52, B52b, B52c, B53 | Baixa interna na nuvem e no caixa e fora das vendas no ERP, versão mínima e volta de uma migração que falha, anúncio da v3; **PDV 0.15.0** | **R4 = 0.15.0** |
+| **PR-28 "Venda no ERP e devolução"** | F3-B54..B59 | Cálculo decimal no shared, templates, rascunho, finalizar, telas, devolução no ERP | — (tem migração: merge depois das 17h) |
+| **PR-29 "Orçamentos" + release R5** | F3-B60..B63, F3-B65 | Orçamentos na nuvem, no ERP, conversão, F9 no caixa (envio por e-mail e link público fora, D116: o F3-B64 não entra); **PDV 0.16.0** | **R5 = 0.16.0** |
+| **PR-30 "Escala, ressincronização e fechamento"** | F3-B66..B70 | Catálogos grandes e longo offline (com a meta de 150 ms), ressincronização pela migração e em sombra (**PDV 0.17.0**), treinamento e lista do que ligar, teste com dois caixas e fechamento da fase | R6 = 0.17.0 (merge depois das 17h) |
 
 **Por que esta ordem:**
 - O PR-17 tira do caminho tudo o que mexe em protocolo e em esquema, para que os PRs seguintes sejam funcionais e o caixa instalado
@@ -493,9 +514,12 @@ corpo. Merge só com a liberação do dono. A API do PR vai à produção **ante
   `requisicoes_terminal` do F3-B1).
 - O PR-18 entrega cedo o que o dono espera desde a 1C (cancelar venda de caixa fechado, PC-1/D23) e não depende do caixa novo.
 - O PR-19 começa pelos atalhos configuráveis: todas as teclas novas da fase passam por eles.
-- A R3 sai pelo **instalador atual** (o Inno, montado pelo OP-B3 ou no PC Windows do dono). A passagem para o Velopack (PR-22) é uma
-  versão **sem nenhuma mudança de venda** (0.14.1), feita caixa por caixa: um problema de instalação não se confunde com um defeito
-  de venda, e o PR-22 sai do caminho crítico da R3. Sem o PR-22 (F3-Q33 B ou C), a R4 em diante continuam pelo instalador atual.
+- A R3 saiu pelo **instalador atual** (o Inno, montado pelo OP-B3), e a R4, a R5 e a R6 seguem por ele. A passagem para o Velopack
+  (PR-22) é uma versão **sem nenhuma mudança de venda**, feita caixa por caixa, para um problema de instalação não se confundir com um
+  defeito de venda. Ela entra quando o dono rodar o roteiro do Windows, com o número seguinte ao que estiver nas lojas (D268): nenhuma
+  release a espera. O que não podia esperar (versão mínima e volta de uma migração que falha) saiu do PR-22 para o F3-B52c.
+- O F3-B71 (banco restaurado) sai num PR próprio antes da R4: daí em diante a nuvem guarda vales, vendas e devoluções que o caixa não
+  reenvia, e a cópia do banco fora da VPS (BV-B5) também é pré-requisito dela.
 - Vales e trocas na nuvem (PR-25) entram antes do caixa (PR-26), e a v3 só é anunciada no fim da onda (F3-B53).
 - A venda no ERP (PR-28) vem depois dos vales, porque a devolução no ERP emite vale; os orçamentos (PR-29) dependem do rascunho da
   venda ERP para a conversão.
@@ -1357,12 +1381,23 @@ corpo do PR-17.
 
 ### PR-22 – Atualização automática e a passagem para o Velopack (condicional à F3-Q33 = A e aos critérios do F3-B8)
 
+> **Revisto em 24/12/2026 (D268):**
+> - **Quando:** depois que o dono rodar o roteiro do F3-B8 no Windows. Nenhuma release o espera: a R4, a R5 e a R6 saem pelo instalador
+>   atual. Se o roteiro não for rodado até a R5, a F3-Q33 volta ao dono, e o F3-B70 remove o protótipo e corrige o roadmap.
+> - **Número:** a passagem é a **versão seguinte à que estiver nas lojas** (ex.: 0.15.1), com o mesmo código dela. A "0.14.1" do texto
+>   antigo seria menor que a instalada, e o caixa recusaria o banco já migrado.
+> - **Publicação:** a sessão não cria release (D120) e o vigia já publica para todos o release mais novo (D119). O dono cria o release pelo
+>   site, e o **canal** passa a ser decidido no vigia; onde os blocos falam em rascunho criado pela sessão ou em publicar pelo OP-B2, vale
+>   isto.
+> - **O que já vem do F3-B52c:** a gravação em `versoes_app_pdv` com a mínima (`implantar.sh pdv minima`) e a volta automática do banco
+>   quando a migração local falha. Aqui ficam o canal, a carência, a tela 19.5 e a volta automática do **programa**.
+
 #### F3-B31 – Exceção de canal por terminal, carência e a tela de versões (ERP 19.3, 19.5; SYNC 17.3)
 - **Tamanho:** M · **Rigor:** completo (migração do controle, protocolo)
 - **Objetivo:** só o que falta: o filtro pelo canal da empresa **já existe** no heartbeat e na tela de Terminais
   (`heartbeat.ts:466-478`, `terminais.service.ts:973-984`).
 - **Entregas:**
-  - migração do controle `0007`: `terminais_pdv.canal_pdv` nulo (exceção por terminal, F3-Q34; nulo = canal da empresa) e
+  - migração do controle (a próxima livre): `terminais_pdv.canal_pdv` nulo (exceção por terminal, F3-Q34; nulo = canal da empresa) e
     `terminais_pdv.abaixo_minima_desde`;
   - heartbeat: o canal efetivo (o do terminal, se houver, senão o da empresa) e `atualizar_ate` = publicação da mínima + 3 dias (o push
     nunca é bloqueado); `canal` no `app` (contrato e fixtures);
@@ -1374,7 +1409,7 @@ corpo do PR-17.
     mínima permitida igual ou acima da versão publicada (senão o caixa perde a volta automática dessa versão);]
   - ERP: a exceção de canal na tela Terminais e a tela 19.5 mínima (lista e marcar a mínima); o canal da empresa no painel da plataforma
     só se ainda não estiver lá.
-- **Migrações:** controle `0007` (provisória).
+- **Migrações:** controle, a próxima livre na hora do bloco, conferida.
 - **Testes:** integração do heartbeat com a exceção por terminal e sem ela; carência (mínima publicada há 1 e há 4 dias); o PDV mais
   antigo em uso e o 0.13.0 lendo o `app` novo sem erro (JSON do teste de contrato do PDV); shellcheck do `implantar.sh`; PostgreSQL 16 e 18.
 - **Pronto:** a versão publicada no beta aparece só para o terminal com a exceção beta.
@@ -1413,14 +1448,15 @@ corpo do PR-17.
 - **Pronto:** o critério da Definição de pronto de atualização passa no roteiro manual **executado e registrado**.
 - **Depende de:** F3-B31.
 
-#### F3-B33 – Empacotamento Velopack, assinatura e a passagem 0.14.1
+#### F3-B33 – Empacotamento Velopack, assinatura e a versão da passagem
 - **Tamanho:** M · **Rigor:** completo (toca a instalação de todas as lojas)
 - **Entregas:**
-  - `apps/pdv/instalador/velopack/gerar-pacote.sh` na sessão: gera o pacote e um release **em rascunho** com o sha256;
-  - **logística da assinatura (D70):** o dono baixa o rascunho no PC Windows, confere o sha256, assina o manifesto (e o Authenticode, se
-    a F3-Q35 b pedir) com a chave que só existe no PC dele, e publica pelo comando do OP-B2; na mesma ida ao PC, roda o `dotnet test` do
+  - `apps/pdv/instalador/velopack/gerar-pacote.sh` na sessão: gera o pacote e o sha256, com a pasta e o passo a passo para o dono criar o
+    release pelo site (D120), como na `preparar-release-manual.sh`;
+  - **logística da assinatura (D70):** o dono baixa o pacote no PC Windows, confere o sha256, assina o manifesto (e o Authenticode, se
+    a F3-Q35 b pedir) com a chave que só existe no PC dele, e publica o release pelo site; na mesma ida ao PC, roda o `dotnet test` do
     PDV e os itens do roteiro que só o Windows cobre;
-  - a versão **0.14.1**: o mesmo código da 0.14.0, só com o atualizador e o empacotamento novos;
+  - a **versão da passagem**, a seguinte à que estiver nas lojas (ex.: 0.15.1): o mesmo código dela, só com o atualizador e o empacotamento novos;
   - roteiro de instalação única por caixa, caixa por caixa: desinstalar o Inno sem apagar o `%ProgramData%`, instalar o Velopack com a
     conta do caixa, conferir a venda e a sincronização antes do caixa seguinte;
   - página de download atualizada; a mínima só sobe depois de todos os caixas migrados (senão a ativação recebe 426);
@@ -1434,7 +1470,7 @@ corpo do PR-17.
     publicada, e é um valor separado do `versao_minima` do heartbeat (o roteiro de publicação diz os dois).]
 - **Migrações:** nenhuma.
 - **Testes:** shellcheck; conteúdo do pacote (lista de arquivos, versão, sha256); roteiro manual no Windows registrado.
-- **Pronto:** todos os caixas na 0.14.1 pelo Velopack; a R4 sai por este caminho.
+- **Pronto:** todos os caixas na versão da passagem pelo Velopack; as releases seguintes saem por este caminho.
 - **Depende de:** F3-B32, F3-B30; OP-B3.
 
 ### PR-23 – Promoções
@@ -1496,455 +1532,1376 @@ corpo do PR-17.
 
 ### PR-24 – Cliente no caixa e comodato
 
+- **Numeração e branch:** o branch sai do PR-23 (ou da `main`, com ele juntado), porque os dois mexem em `packages/shared/src/configuracoes.ts`
+  e no `VERSAO_PDV_DA_CHAVE`. As decisões técnicas da API, do ERP e do PDV e as migrações de empresa e EF usam **a próxima livre na hora
+  do bloco, conferida** no README e na pasta de migrações (na `main` em `bb7d007`: API 253, ERP 108, PDV 117, empresa `0031`, EF
+  `20261201192335_LogotipoLoja`; o PR-23 consome as seguintes).
+- **O dia do merge (D119):** o merge na `main` é a implantação. O PR leva migração (F3-B39), então o corpo dele pede ao dono para liberar
+  o merge **depois das 17h**, e o vigia implanta após a meia-noite. **O que muda nesse dia:** no ERP, só a recusa de excluir quem está
+  com cascos e, na prévia do cancelamento, os cascos a recolher (hoje nenhuma venda tem); no caixa instalado (0.13.0 e 0.14.0), nada: a
+  v1 e a v2 da venda continuam anunciadas, os tipos e as versões novas ficam **fora** do anúncio até o F3-B53 e a chave
+  `pdv.vasilhame_comodato` continua com a trava dura na 0.15.0 (`VERSAO_PDV_DA_CHAVE`).
+- **Para ligar depois (F3-B53, F3-B69):** o corpo do PR traz as linhas do cadastro rápido e do comodato da lista única de "o que ligar"
+  (tela, valor sugerido, versão mínima, permissões `pdv.cliente.cadastro_rapido` e `pdv.vasilhame.comodato`, teste no balcão).
+- **Ordem:** F3-B37A → F3-B37 → F3-B38 → F3-B39 → F3-B40.
+- **Decisões desta revisão:** D200 a D211 (roadmap §16; `docs/planos/decisoes-do-dono.md`).
+
+#### F3-B37A – Matriz de compatibilidade no portão local
+- **Tamanho:** P · **Rigor:** enxuto
+- **Entregas:** job `compatibilidade` no `scripts/verificar-local.sh` (`JOBS`, `DESCRICAO`, `SAIDA_MUDANCAS` pela saída `e2e` do
+  `.github/scripts/mudancas.sh` e o texto de uso), que roda o `apps/api/test/e2e-pdv/compatibilidade.sh`; é obrigatório quando mudam
+  `apps/api` (as migrações inclusive) ou `packages/shared`, e a linha dele entra na tabela do corpo do PR. As tags ficam **num só arquivo**,
+  `apps/api/test/e2e-pdv/tags-compatibilidade.txt` (hoje `pdv-v0.13.0`, o mais antigo em uso, e `pdv-v0.14.0`), no lugar do padrão fixo
+  `pdv-v0.10.0 pdv-v0.13.0` do script; tag ausente no clone **falha** com o comando para buscá-la, nunca "pulado". A partir daqui, cada PR
+  que faz descer linha nova a acrescenta ao `servidor.ts`; este PR acrescenta o cliente com saldo de comodato, a relevância de motivo
+  `comodato` e um alias (nos blocos que os criam). `CLAUDE.md`, CONTRIBUTING e os Padrões (Testes) citam o job.
+- **Migrações:** nenhuma.
+- **Testes:** `scripts/testar-verificar-local.sh` (o job aparece, roda com `--so compatibilidade`, é escolhido pelo `--mudancas` e falha
+  sem a tag); a matriz verde com as duas tags; o tempo medido vai no CONTRIBUTING.
+- **Pronto:** nenhum PR de nuvem fica verde no portão sem o caixa instalado ter vendido contra a API nova.
+- **Depende de:** nada.
+
 #### F3-B37 – `pessoa.criada_no_caixa` na nuvem, com mescla por CPF (SYNC 9.18; MD 3.5.2, 4.4.9)
 - **Tamanho:** M · **Rigor:** completo (sincronização, LGPD)
-- **Entregas:** contrato v1 (fixture com CPF de teste) e entrada em `CONTRATOS_EVENTOS`; handler `sync/handlers/pessoas.ts`: CPF novo
-  ou sem CPF cria `pessoas` com `id` = id local, `origem = 'pdv'`, `origem_terminal_id`, `codigo`, `limite_compras =
-  pdv.limite_padrao_cliente_pdv`, as filhas (endereço só completo); CPF existente funde pela F3-Q12 (só os vazios, alias
-  `mesclada_cpf`); **a mesma trava do ERP** (`genesis:pessoa_documento:<doc>`, `pessoas/fornecedores.ts:99`, com o documento
-  normalizado do mesmo jeito), para a corrida ERP × caixa e caixa × caixa; um 23505 do `uq_pessoas_cpf_cnpj` vira nova leitura e
-  mescla, nunca `erro`; CPF de uma pessoa **excluída** cria uma pessoa nova (o índice só vale para as não excluídas) e guarda o alias
-  para a excluída; relevância da loja para a pessoa e o alias descerem; dado inválido higienizado (nunca recusado: a venda dependente
-  ficaria retida para sempre); `resultado {pessoa_id_final, mesclada, codigo, motivo}`; opcional `GET /sync/consultas/pessoas?q=`
-  (até 20, sem `senha_hash`, CPF mascarado, limite de taxa e auditoria, como no F3-B45); ERP mostra a origem "Caixa" e os aliases.
+- **Entregas:**
+  - contrato v1 (fixture com CPF de teste) e entrada em `CONTRATOS_EVENTOS`; handler `sync/handlers/pessoas.ts` com **`anunciada:
+    false`** (o padrão do catálogo é anunciar, `handlers/comum.ts`; quem liga é o F3-B53);
+  - CPF/CNPJ novo, ou sem documento: cria `pessoas` com `id` = id local, `origem = 'pdv'`, `origem_terminal_id`, `codigo`,
+    `limite_compras` = `pdv.limite_padrao_cliente_pdv` da loja (padrão R$ 0,00) e as filhas (endereço só completo, pelo
+    `ck_pessoas_enderecos_completo`);
+  - documento existente: funde pela F3-Q12 (D83): só os campos vazios, nunca o limite de compras, e o alias `mesclada_cpf`;
+  - **CPF de uma pessoa excluída:** cria uma pessoa nova, **sem alias**, e a auditoria só registra que existia uma excluída com o mesmo
+    documento, sem copiar dado dela. O alias diz "este id virou aquele" e levaria o histórico da excluída (talvez a pedido, LGPD) para o
+    cadastro novo;
+  - **concorrência:** a trava `genesis:pessoa_documento:<doc>` (hoje só no cadastro rápido de fornecedor, `pessoas/fornecedores.ts`; o
+    documento normalizado do mesmo jeito) e a leitura do documento com `for update` ficam no **`aplicar`**, depois da 7300001 — nunca no
+    `preparar`, que roda antes dela e inverteria a ordem do ERP (deadlock) ou leria um cadastro velho. O `POST /pessoas`, a edição e a
+    importação não usam essa trava: quem os põe em fila é a 7300001. O `INSERT` vai num **SAVEPOINT**: um 23505 do
+    `uq_pessoas_cpf_cnpj` volta a ele, lê de novo e mescla, nunca `erro`;
+  - relevância `compra` da loja do terminal (a regra da `relevanciaCompra` de `handlers/vendas.ts`, com o teto do relógio) e
+    `recalcularRelevancia` (com o limite padrão acima de zero a pessoa tem crediário e ganha a `crediario`), para a pessoa descer; o alias
+    já desce a todos;
+  - dado inválido higienizado (nunca recusado: a venda dependente ficaria retida para sempre); `resultado {pessoa_id_final, mesclada,
+    codigo, motivo}`; resumo legível em `terminais/fila-decisao.ts`; o ERP já mostra o selo "Cadastrada no caixa" e ganha os aliases.
+  - **Fora do bloco:** a consulta online de pessoas. A mescla por CPF já resolve o cliente que não está no espelho e nenhum bloco do
+    caixa a usaria; se voltar, é depois do F3-B45, em `/sync/consultas/pessoas`, com as mesmas regras de privacidade.
 - **Migrações:** nenhuma.
-- **Testes:** CPF novo, CPF existente (mescla e alias), dois eventos com o mesmo CPF ao mesmo tempo, **o ERP e o caixa ao mesmo tempo**,
-  CPF de pessoa excluída, sem CPF, endereço incompleto, repetição; venda retida pela pessoa e liberada depois com o cliente
-  definitivo; o alias desce no `pessoas`.
+- **Testes:** CPF novo; CPF existente (mescla e alias; limite do cadastro intocado); dois eventos com o mesmo CPF ao mesmo tempo; **o
+  caixa contra o `POST /pessoas` e contra o fornecedor rápido ao mesmo tempo** (sem deadlock, uma pessoa só) e o 23505 forçado; CPF de
+  pessoa excluída (**pessoa nova, nenhum alias, o histórico da excluída não muda** no Produtos x Clientes); sem CPF; endereço incompleto;
+  limite padrão 0 e acima de 0 (a relevância `crediario`); repetição; venda retida pela pessoa e liberada depois com o cliente
+  definitivo; o alias desce no `pessoas`; **o tipo não aparece em `versoes_schema`**.
 - **Pronto:** a venda de um cliente criado no caixa aparece no ERP ligada à pessoa definitiva.
-- **Depende de:** F3-B4.
+- **Depende de:** F3-B4, F3-B37A.
 
 #### F3-B38 – Cadastro rápido no caixa (F5 › Ins) e `pessoas_locais` (PDV 14.3)
 - **Tamanho:** M · **Rigor:** completo
-- **Entregas:** tabela local `pessoas_locais` (MD 4.4.9; migração EF só local); diálogo com `pdv.cliente.cadastro_rapido`, os campos e as
-  validações da 14.3 e a F3-Q11; busca sobre `pessoas ∪ pessoas_locais pendentes`; CPF único local; o resultado do push marca
-  `incorporada` e o `pessoa_id_final`; as vendas continuam com o id local (a nuvem resolve pelo alias).
-- **Migrações:** EF só local.
-- **Testes:** Core e Data (DV, campos, CPF único); fluxo offline → push → incorporada; TelasTests.
+- **Entregas:**
+  - tabela local `pessoas_locais` (MD 4.4.9, **com a coluna `nascimento`**: a tela pede e o evento leva);
+  - diálogo "Novo cliente" com `pdv.cliente.cadastro_rapido`, os campos e as validações da 14.3 e a F3-Q11 (D82): **CPF obrigatório para
+    pessoa física e CNPJ obrigatório para pessoa jurídica**; só abre com `RecursoDisponivel("pessoa.criada_no_caixa", 1)`, **nunca** com
+    `TipoAceito` (sem handshake, a v1 de qualquer tipo conta como aceita, `GravadorOutbox.TipoAnunciado`);
+  - documento único local, contra `pessoas` e `pessoas_locais`: se já existe, o caixa oferece usar o cliente achado;
+  - busca do F5 sobre `pessoas` ∪ `pessoas_locais`, **um só resultado por cliente**: a local aparece enquanto `pendente` e também depois
+    de `incorporada`, até a pessoa de `pessoa_id_final` chegar ao espelho (o intervalo entre o resultado do push e o próximo pull);
+  - o resultado do push marca `incorporada` e o `pessoa_id_final`; as vendas continuam com o id local (a nuvem resolve pelo alias);
+  - **dependência visível:** `FabricaEventos` (venda e a forma B do cancelamento) e `FabricaEventosCaixa.VasilhameMovimentado` declaram a
+    `pessoa` no envelope quando o cliente é de `pessoas_locais` (hoje declaram só a sessão; a nuvem já recalcula, mas a Central mostra a
+    local), e a Central ganha os nomes "Cadastro de cliente" e "cliente" em `TiposEvento.Rotulo` e `RotuloAgregado`.
+- **Migrações:** EF só local, sem volta de cursor.
+- **Testes:** Core e Data (DV, campos, PF sem CPF e PJ sem CNPJ recusadas, documento único); sem handshake e com a API antiga o "Novo
+  cliente" não abre; fluxo offline → push → incorporada, com um só resultado na busca antes, entre e depois do pull; a venda retida mostra
+  na Central que espera o cadastro; TelasTests.
 - **Pronto:** critério 14.5 "cliente criado offline aparece no ERP após o push; se o CPF já existia, não duplica".
 - **Depende de:** F3-B37.
 
 #### F3-B39 – Comodato na nuvem: empréstimo, baixa do comodato e estorno (PDV 10.12; MD 3.5.6, 7.3) — conforme a F3-Q13
-- **Tamanho:** M · **Rigor:** completo (estoque)
-- **Entregas:** `venda.finalizada` **v3** (aceita e não anunciada): `emprestados > 0` exige a pessoa, gera `VASILHAME_EMPRESTADO` (− no
-  `vasilhame_vazio`) e soma em `saldos_vasilhame_pessoas` (upsert com trava, pela pessoa resolvida pelo alias); `vasilhame.movimentado`
-  **v2**: `baixa_comodato` com a entrada `VASILHAME_DEVOLVIDO` e o abatimento **comutativo** (o saldo pode ficar negativo por um tempo,
-  alerta `VASILHAME_COMODATO_NEGATIVO`, Padrões); cancelamento pela F3-Q14 (`ESTORNO_VASILHAME_EMPRESTADO` e a volta do saldo); o v1 com
-  `emprestados > 0` continua recusado como hoje (regra da versão de origem); MD 3.5.6, 4.5, 7.3 e SYNC 10.1/10.4 atualizadas.
-- **Migrações:** nenhuma (o CHECK saiu no F3-B2).
-- **Testes:** 2 emprestados → saldo 2 no pull de `pessoas` e −2 vazios; baixa de 2 → 0; **ordem inversa entre dois caixas** (a baixa chega
-  antes do empréstimo: saldo final 0, com o alerta enquanto esteve negativo); cancelamento devolve; cliente mesclado; duas baixas
-  concorrentes; compensação do Definir; **a conta da loja** (com a D29: o estoque de vazios bate com a contagem física, sem contar duas
-  vezes o casco que sai com a venda do cheio); `recalcular-saldos` idêntico, inclusive o saldo do comodato.
+- **Tamanho:** G · **Rigor:** completo (estoque, migração)
+- **Entregas:**
+  - **o estoque certo (D200):** o casco emprestado sai da loja junto com o cheio, não da pilha de vazios. O `VASILHAME_EMPRESTADO` (−) sai do
+    **tipo de estoque padrão**, o mesmo do casco cobrado (`VASILHAME_VENDIDO`), e **não mexe no `vasilhame_vazio`**; a baixa entra como
+    `VASILHAME_DEVOLVIDO` no `vasilhame_vazio`; o estorno volta ao tipo de onde saiu. Fora do `custo_total` da venda, como os vazios;
+  - **o documento do comodato:** tabela só da nuvem `movimentos_comodato` (pessoa resolvida pelo alias, casco, loja, `quantidade` com
+    sinal, `tipo` `emprestimo` | `baixa` | `estorno_emprestimo`, `documento_tipo` `venda` | `vasilhame`, `documento_id`, terminal,
+    operador, evento, `ocorrido_em`, `estorno_de_id`; única por documento, pessoa, casco e tipo; um estorno por lançamento; imutável),
+    gravada **mesmo quando o casco não controla estoque** (aí não há movimento de estoque de onde estornar). O `saldos_vasilhame_pessoas` é
+    a soma dela; o cancelamento, o `recalcular-saldos` e o extrato do F3-B50 leem dela;
+  - `venda.finalizada` **v3** (`anunciada: false`; as `versoes` 1 e 2 continuam anunciadas): `emprestados > 0` exige a pessoa, lança o
+    movimento e o comodato. **A v1 e a v2 com `emprestados > 0` continuam recusadas** (`versaoOrigem < 3`, no lugar da recusa de hoje no
+    `prepararVenda`, que não olha a versão), para um evento parado em `erro` não virar comodato no Reprocessar;
+  - `vasilhame.movimentado` **v2** (`anunciada: false`): `baixa_comodato` com a entrada dos vazios e o abatimento **comutativo**; a v1 com
+    `baixa_comodato` continua recusada. O contrato da v2 já nasce com os **três** destinos (`entrada`, `baixa_comodato`, `vale`), para não
+    precisar de outra versão; o handler recusa o `vale` até o F3-B49;
+  - **alerta** `VASILHAME_COMODATO_NEGATIVO` (o nome que vale, no lugar do `VASILHAME_COMODATO_DIVERGENTE`), um aberto por pessoa e casco;
+    abre com o saldo abaixo de 0 e **se fecha sozinho** quando ele volta a ≥ 0;
+  - **cancelamento** pela F3-Q14 (D85) **no núcleo** (`vendas/estorno-venda.ts`): `VASILHAME_EMPRESTADO` → `ESTORNO_VASILHAME_EMPRESTADO`
+    no `ESTORNO_DO_MOVIMENTO` e o abatimento do saldo da pessoa junto do `estornarEstoqueDaVenda`, para o `venda.cancelada` forma A
+    (`sync/handlers/cancelamento.ts`) e o cancelamento pelo ERP (`vendas/cancelamento-erp.ts`) usarem a mesma regra. O empréstimo volta
+    **sempre** (D203): a `pdv.cancelamento_devolve_vazios` só vale para os vazios trazidos. A forma B não gera comodato. A prévia do ERP
+    (`PreviaCancelamentoVenda`, `CancelarVenda.tsx`) avisa "recolher N cascos do cliente";
+  - **o devedor não some do caixa:** motivo novo `comodato` em `MOTIVOS_RELEVANCIA_LOJA`, com `loja_id` nulo (o cliente devolve em
+    qualquer loja), mantido pelo `recalcularRelevancia` enquanto houver saldo diferente de zero, com a rede de segurança no
+    `expirarRelevancias`; a `compra` pode expirar sem levar a pessoa. O espelho do PDV não tem CHECK do motivo: o caixa antigo aceita a linha;
+  - `DELETE /pessoas/:id` recusa quem tem saldo de comodato **maior que zero** ("inative o cadastro"), como já faz com as parcelas;
+  - `recalcular-saldos` confere também `saldos_vasilhame_pessoas` contra a soma de `movimentos_comodato` (e a corrige com `--corrigir`);
+  - especificações: MD 3.5.4, 3.5.6, 7.3, a tabela de eventos e a tabela nova; SYNC 9.26, 10.1, 10.2, 10.4 e a lista de alertas; PDV
+    10.12; ERP 7.2 e a tabela dos tipos de movimento.
+- **Migrações:** empresa, **a próxima livre na hora do bloco, conferida** (nome sugerido `comodato`): `movimentos_comodato` com
+  `fn_versao_local` e `fn_protege_imutavel` (não desce, fora do `Esquema.g.cs`) e o `ck_pessoas_relevancia_loja_motivo` com `comodato`.
+  Leve: tabela vazia e um CHECK.
+- **Testes:**
+  - **a conta da loja:** 6 cheias, 4 cascos trazidos e 2 emprestados → vazios +4 (**o empréstimo não muda os vazios**), casco no tipo
+    padrão −2, saldo do cliente 2 no pull de `pessoas`; a baixa dos 2 → vazios +6 e saldo 0, igual à contagem física;
+  - **ordem inversa entre dois caixas** (a baixa chega antes do empréstimo: saldo final 0, o alerta aberto enquanto negativo e fechado
+    depois); duas baixas concorrentes; repetição do evento não lança de novo;
+  - **cancelamento pelo caixa e pelo ERP, com a chave dos vazios ligada e desligada**: o empréstimo volta nos quatro casos; cancelar depois
+    da baixa deixa o saldo negativo com o alerta;
+  - casco que **não controla estoque**: o saldo sobe, desce e volta no cancelamento; cliente mesclado; compensação do Definir;
+  - v1 e v2 com `emprestados > 0` recusadas no push **e no Reprocessar**; as duas versões novas fora de `versoes_schema`;
+  - relevância: a `compra` com mais de 12 meses expira e a pessoa com saldo continua descendo, inclusive na **loja 2**, onde nunca
+    comprou; com o saldo 0 a linha `comodato` sai; exclusão recusada com saldo e aceita sem;
+  - `recalcular-saldos` idêntico, inclusive o saldo do comodato, e a divergência forçada corrigida; PostgreSQL 16 e 18; a matriz do
+    F3-B37A com o cliente de comodato no `servidor.ts`.
 - **Pronto:** a Definição de pronto do comodato do lado da nuvem.
-- **Depende de:** F3-B4, F3-B2.
+- **Depende de:** F3-B4, F3-B2, F3-B11, F3-B37 (o alias).
 
 #### F3-B40 – Comodato no caixa: emprestar, termo em 2 vias e baixa — conforme a F3-Q13
-- **Tamanho:** M · **Rigor:** completo
-- **Entregas:** "Emprestar cascos" no diálogo de cascos, com cliente, `pdv.vasilhame_comodato` e a F3-Q13; "Termo de empréstimo de
-  vasilhame" em 2 vias (PDV 19.3, `FilaImpressao` tipo `vasilhame_termo`); F11 › V com "baixa do comodato" quando o cliente tem saldo;
-  saldo estimado local (fórmula nova na MD 4.5, mostrado no mínimo 0) que continua descontando o movimento local enquanto a `versao` da
-  linha no espelho for menor que a devolvida no resultado do push; tudo só com a v3 anunciada.
-- **Migrações:** nenhuma.
-- **Testes:** Core (faltantes → emprestados, recusa sem cliente, limite); impressão das 2 vias; o estimado com evento aplicado e ainda
-  não puxado.
+- **Tamanho:** M · **Rigor:** completo (migração local, sincronização)
+- **Entregas:**
+  - tabela local `cascos_emprestados_venda` (venda, item cheio, casco, quantidade, valor de referência). Hoje o caixa calcula "trazidos =
+    devidos − cobrados" (`Venda.Cascos`): sem gravar o empréstimo, a venda recuperada mandaria os 2 emprestados como **devolvidos**.
+    A conta passa a ser devidos = trazidos + cobrados + emprestados, e o `ResumoVasilhame` leva os emprestados e o cliente;
+  - "Emprestar cascos" no diálogo de cascos, para os faltantes (todos ou parte), com cliente identificado, `pdv.vasilhame_comodato`,
+    `pdv.vasilhame.comodato` e o limite da F3-Q13 (acima, liberação `comodato`), conferido ao emprestar e de novo ao concluir a venda;
+    auditoria `comodato_emprestado`;
+  - **o empréstimo acompanha a venda:** mudar a quantidade do item cheio pergunta de novo; cancelar o item o desfaz; **trocar ou retirar o
+    cliente volta o empréstimo a casco cobrado**, com aviso; no cancelamento o caixa orienta recolher os cascos;
+  - "Termo de empréstimo de vasilhame" (PDV 19.3) pela `FilaImpressao`, tipo `vasilhame_termo`, `Vias = 2`: nome, CPF mascarado
+    (`***.456.789-**`), código do cliente só quando já veio da nuvem, cascos, valor de referência, assinatura e a linha "Documento não
+    fiscal";
+  - `F11` › `V` com "baixa do comodato" quando o cliente tem saldo, até o saldo estimado; o que passar entra à parte, no destino `entrada`;
+  - **saldo estimado** (fórmula nova na MD 4.5, com a regra "refletido" de lá, mostrado no mínimo 0), **agrupado pelo id definitivo** do
+    cliente (`pessoas_locais.pessoa_id_final` ou `pessoas_aliases`): o recém-criado no caixa que a nuvem mesclou não volta a zero;
+  - `Sync/Recuperacao/ReidratacaoLocal.cs` repõe a tabela pelo bloco `vasilhames` (uma linha por casco, sem o item cheio, que o payload
+    não traz);
+  - tudo só com a v3 anunciada: emprestar com `RecursoDisponivel("venda.finalizada", 3)` e a baixa com `RecursoNuvem.ComodatoR4`
+    (`vasilhame.movimentado` v2); sem elas, o caixa grava as versões de hoje.
+- **Migrações:** **EF só local** (`cascos_emprestados_venda`), sem volta de cursor.
+- **Testes:** Core (faltantes → emprestados, em parte e todos; recusa sem cliente; limite e liberação); **queda no meio da venda e suspender
+  e recuperar** com 2 emprestados (o evento sobe com `emprestados` 2 e `devolvidos` certos); quantidade do item cheio mudada, item
+  cancelado, cliente trocado e retirado; impressão das 2 vias, com cliente local e da nuvem; o estimado com evento aplicado e ainda não
+  puxado; **criar o cliente offline, emprestar 6, mesclar e tentar emprestar mais** (pede o supervisor antes e depois do pull); reidratação;
+  sem a v3 anunciada a opção não aparece; e2e-sync com empréstimo e baixa.
 - **Pronto:** os critérios [PDV-2] da 10.12 num caixa de teste.
-- **Depende de:** F3-B39, F3-B38 (recomendado).
+- **Antes de ligar na loja:** o tratamento fiscal da remessa em comodato segue **com o contador** (F3-Q13; PDV 35, item 4). Não impede o
+  bloco, porque o recurso nasce desligado e nada fiscal é emitido; o roteiro da R4 (F3-B53) diz que o dono só liga
+  `pdv.vasilhame_comodato` depois do "ok" dele, com todos os caixas na 0.15.0 e a mínima marcada.
+- **Depende de:** F3-B39, F3-B38.
 
 ### PR-25 – Vales e trocas: nuvem
 
+**Vale para o PR inteiro** (revisão de 24/12/2026):
+- **Ordem:** depois do PR-24, por causa da v3 do `venda.finalizada` (F3-B39). Se o PR-25 passar na frente, o F3-B42 cria a v3 vazia
+  (schema, upcast da v2 e `anunciada: false`) e o F3-B39 a completa.
+- **Nada fica utilizável no caixa:** os handlers de `vale.*` e `troca.registrada` e a v3 entram com `anunciada: false` até o F3-B53; o
+  0.13.0 e o 0.14.0 não lançam a forma `vale` nem gravam os tipos novos.
+- **O que muda no dia do merge** (o merge é a implantação, D119; vai no corpo do PR): no ERP, só o texto do cancelamento da venda com
+  pagamento em vale, que ainda não existe; nenhum menu nem chave nova; no caixa atual, nada. O PR tem migração (índice em
+  `pagamentos_venda`): o merge se libera **depois das 17h**, para o vigia implantar após a meia-noite.
+- **Migração e decisões:** uma migração só, com o número livre na hora do bloco, conferido no `apps/api/drizzle/empresa`; as decisões dos
+  READMEs, idem.
+- **Compatibilidade:** além dos checks, o job `compatibilidade` do `scripts/verificar-local.sh` (F3-B37A; sem ele, o
+  `test/e2e-pdv/compatibilidade.sh pdv-v0.13.0 pdv-v0.14.0` à mão). O `test/e2e-pdv/servidor.ts` já semeia um vale ativo; ganha um com
+  saldo negativo, um cancelado e uma venda do caixa com `devolucao = 'parcial'` em `vendas_status_pdv`, para provar que o caixa
+  instalado recebe as linhas novas e segue vendendo. O resultado vai na tabela do corpo do PR.
+- **Decisões desta revisão:** D212 a D223 (roadmap §16; `docs/planos/decisoes-do-dono.md`).
+
 #### F3-B41 – Vales: `vale.*`, saldo e alertas (SYNC 9.17; MD 3.13.2)
-- **Tamanho:** M/G · **Rigor:** completo (dinheiro, concorrência)
-- **Entregas:** contratos v1 `vale.emitido` (só a **emissão avulsa**, `origem_tipo = 'manual'`), `vale.utilizado` (só o **resgate em
-  dinheiro**, com `devolucao_troca` sem `troca_id`; nunca pagamento de venda) e `vale.cancelado` (vale do próprio terminal na sessão
-  aberta), com `saldo_local_antes`; `vales.saldo` = Σ movimentos e `status` derivado (F3-Q17); **`select … for update` na linha do
-  vale** antes de inserir o movimento e recalcular o saldo (os pushes de terminais diferentes rodam em paralelo; a trava do push é por
-  terminal, `aplicacao.ts:102`); conferência do código contra a loja e o caixa; o código de conferência (F3-Q25) guardado como resumo;
-  vale desconhecido mantém o id e abre `VALE_DESCONHECIDO`; alertas `VALE_SALDO_NEGATIVO` (com as vendas) e `VALE_INVALIDO_UTILIZADO`,
-  no painel da D40.
-- **Arquivos:** `apps/api/src/sync/handlers/{vales.ts (novo),alertas.ts}`, `packages/shared/src/sync/eventos.ts`.
-- **Migrações:** nenhuma.
-- **Testes:** emissão avulsa; resgate em dinheiro; cancelamento; **dois pushes simultâneos de terminais diferentes no mesmo vale** (saldo
-  certo); vale cancelado usado; reaplicar não baixa duas vezes; recálculo do saldo = Σ.
-- **Pronto:** o saldo do vale é a soma dos movimentos em qualquer ordem e em qualquer concorrência.
+- **Tamanho:** G · **Rigor:** completo (dinheiro, concorrência, migração)
+- **Entregas:**
+  - contratos v1 `vale.emitido` (só a **emissão avulsa**, `origem_tipo = 'manual'`), `vale.utilizado` (só o **resgate em dinheiro**, com
+    `devolucao_troca` sem `troca_id`; nunca pagamento de venda) e `vale.cancelado` (vale do próprio terminal na sessão aberta), com
+    `saldo_local_antes`, em `CONTRATOS_EVENTOS` e nas fixtures; handlers com `anunciada: false`;
+  - `vales.saldo` = Σ movimentos e `status` derivado (F3-Q17); o código de conferência (F3-Q25) guardado só como resumo
+    (`conferencia_hash`; fora do formato do `resumoConferenciaValeValido`, `PAYLOAD_INVALIDO`);
+  - **trava do vale:** `select … for update` na linha do vale antes de inserir o movimento e recalcular o saldo. A gravação dos eventos já
+    é em fila (todo evento pega a 7300001 da empresa antes do `aplicar`, `aplicarEvento` em `sync/aplicacao.ts`); quem corre com ela são
+    as **rotas online** (F3-B45), que gravam `reservas_vale`, que não desce, e não pegam a 7300001. Regras: o saldo e o status do vale só
+    se leem no `aplicar`, com a linha travada, nunca no `preparar` (que roda fora da trava); a ordem é sempre **o vale antes da reserva**,
+    e com mais de um vale na venda, pela ordem do id;
+  - **vale desconhecido** (de outro terminal, ainda não chegado, ou perdido numa restauração do banco): o fato é gravado (o pagamento da
+    venda no F3-B42, o `movimentos_caixa` no resgate) **sem** `movimentos_vale`, cuja FK para `vales` levaria o evento a `erro`, e abre
+    `VALE_DESCONHECIDO` (aviso), **um por fato** (`vale_desconhecido:<pagamento_venda_id>`; no resgate,
+    `vale_desconhecido:<movimento_vale_id>`), com o vale, o valor, a hora, o usuário e o `evento_id` em `dados`. Quem insere o vale
+    (`vale.emitido`, `troca.registrada` e, no F3-B49, o `vasilhame.movimentado` v2) chama
+    `lancarUtilizacoesPendentes` na mesma transação: lança as utilizações pendentes, recalcula o saldo e fecha os alertas. Os pagamentos
+    saem de `pagamentos_venda.vale_id` (só os de venda não cancelada que nasceu na v3, pela `eventos_recebidos.versao_schema`); os
+    resgates, dos `dados` do alerta, mesmo já fechado à mão;
+  - **código do vale:** formato ou dígito verificador errado, ou loja e caixa diferentes dos do terminal, é defeito do caixa:
+    `PAYLOAD_INVALIDO`. Código já usado por **outro id** (caixa restaurado de um backup, com a sequência atrasada): erro próprio
+    `VALE_CODIGO_DUPLICADO` (`uq_vales_codigo` em `UNICIDADES_COM_CODIGO`), nunca `AGREGADO_DIVERGENTE`, com a ação **"Aplicar com novo
+    código"** na fila de decisão: grava o vale com o mesmo id e o próximo código do caixa `00` da loja (`numeracoes` tipo `vale`), sem
+    `conferencia_hash` (o resumo é do código antigo), com o código original na auditoria e no `resultado`; a tela diz para entregar ao
+    cliente o código novo. Vale também para o `troca.registrada` (F3-B43) e para o
+    `vasilhame.movimentado` v2 com destino `vale` (F3-B49), que senão parariam inteiros e reteriam o que depende deles;
+  - alertas só **gravados** aqui: `VALE_SALDO_NEGATIVO` (com as vendas) e `VALE_INVALIDO_UTILIZADO`, **críticos**, e
+    `VALE_DESCONHECIDO`, aviso. A entrada dos críticos no painel do Início (`TIPOS_ALERTA_PAINEL`), o link para
+    `/vendas/vales`, a permissão (`vendas.ver`, e não `terminais.ver`) e o fechamento pela tela são do **F3-B50**; até a R4 nenhum caixa gera
+    vale, então nada se perde.
+- **Arquivos:** `apps/api/src/sync/handlers/vales.ts` (novo) e o catálogo de handlers, `apps/api/src/sync/erros.ts`,
+  `apps/api/src/terminais/fila-decisao.ts`, `apps/erp-web/src/paginas/terminais/FilaDecisao.tsx`,
+  `packages/shared/src/{terminais.ts,sync/eventos.ts}`, `apps/api/src/database/empresa/schema/vendas.ts`.
+- **Migrações:** uma, a próxima livre na hora do bloco, conferida: índice parcial `ix_pagamentos_venda_vale_id` em
+  `pagamentos_venda (vale_id) where vale_id is not null` (nenhuma coluna nova: o `Esquema.g.cs` não muda).
+- **Testes:** emissão avulsa; resgate em dinheiro; cancelamento; **push × reserva ao mesmo tempo no mesmo vale** (nenhuma das duas lê o
+  saldo velho, sem deadlock; a rota usada é a função da reserva do F3-B45 ou, até lá, uma transação de teste com a mesma ordem) e dois
+  pushes simultâneos de terminais diferentes; **resgate antes da emissão** (dois resgates do mesmo vale desconhecido: dois alertas; o vale
+  chega, os dois são lançados e os alertas fecham, também com um deles fechado à mão); **caixa restaurado de backup com a sequência do
+  vale atrasada** (`VALE_CODIGO_DUPLICADO`, "Aplicar com novo código", os eventos dependentes liberados); código de outra loja recusado;
+  vale cancelado usado; reaplicar não baixa duas vezes; recálculo do saldo = Σ.
+- **Pronto:** o saldo do vale é a soma dos movimentos em qualquer ordem de chegada e em qualquer concorrência.
 - **Depende de:** F3-B4, F3-B5, F3-B1.
 
 #### F3-B42 – Vale como pagamento na v3 e o estorno no cancelamento (SYNC 10.1, 10.4, 14.4)
-- **Tamanho:** M · **Rigor:** completo (dinheiro)
-- **Entregas:** v3 do `venda.finalizada`: pagamento `tipo_forma = vale` gera `utilizacao` (−) pelo `uq_movimentos_vale_pagamento` e
-  consome a reserva; `venda.cancelada` (A e B) e o cancelamento pelo ERP (F3-B11): `estorno_utilizacao` e liberação das reservas; o v1
-  com pagamento `vale` continua como hoje (a forma é indisponível no caixa antigo).
-- **Arquivos:** `apps/api/src/sync/handlers/{vendas.ts,cancelamento.ts}`, `apps/api/src/vendas/estorno-venda.ts`.
+- **Tamanho:** M/G · **Rigor:** completo (dinheiro)
+- **Entregas:**
+  - v3 do `venda.finalizada` (a versão é criada no F3-B39): pagamento `tipo_forma = vale` gera `utilizacao` (−) pelo
+    `uq_movimentos_vale_pagamento` e consome a reserva; com o vale desconhecido, a regra do F3-B41. **A v1 e a v2 com pagamento `vale`
+    continuam como hoje** (gravam o pagamento e não baixam vale nenhum: a forma é indisponível no 0.14.0 e nos anteriores); a baixa só com
+    `ctx.versaoOrigem >= 3`, inclusive no Reprocessar;
+  - `venda.cancelada` **forma A** e o cancelamento pelo ERP (F3-B11): `estorno_utilizacao` por pagamento (na utilização ainda pendente, o
+    alerta fecha e nada é lançado); **forma B** (venda em andamento cancelada): só libera as reservas ativas dos pagamentos da venda; o
+    `CANCELAMENTO_DUPLO` não devolve o vale duas vezes;
+  - **cancelamento no caixa:** o pagamento em vale da venda v3 só aceita `estorno = 'vale_restituido'` (ou `transferido`), e
+    `vale_restituido` só vale na forma `vale` (`estornoCombina`): o vale nunca volta também em dinheiro;
+  - **cancelamento pelo ERP:** a forma de devolução passa a valer só para **o total menos os pagamentos em vale** (`exigeFormaDevolucao`):
+    a venda paga só com vale não pede forma, e a mista pede só para o resto. A prévia ganha o valor que volta ao vale e o valor a devolver,
+    e o modal mostra "R$ X voltam ao vale" e "Devolver R$ Y ao cliente"; a auditoria grava os dois. Sem isso o registro diria que o cliente
+    recebeu o total e também o vale, e a Fase 4 herdaria a devolução em dobro.
+- **Arquivos:** `apps/api/src/sync/handlers/{vendas.ts,cancelamento.ts,vales.ts}`,
+  `apps/api/src/vendas/{cancelamento-erp.ts,estorno-venda.ts}`, `packages/shared/src/vendas.ts` (`PreviaCancelamentoVenda`),
+  `apps/erp-web/src/paginas/vendas/CancelarVenda.tsx`.
 - **Migrações:** nenhuma.
-- **Testes:** uso parcial e total; **o mesmo vale em dois caixas offline: saldo negativo e o alerta (Definição de pronto)**; o mesmo
-  pagamento chegando pela venda e por um `vale.utilizado` forjado baixa uma vez só; cancelamento devolve (caixa A, B e ERP); reaplicar
-  não baixa duas vezes.
+- **Testes:** uso parcial e total; **o mesmo vale em dois caixas offline: saldo negativo e o alerta (Definição de pronto)**; a venda
+  chegando **antes** do vale (o movimento é lançado quando ele chega; se a venda foi cancelada antes, nada é lançado); o mesmo pagamento
+  chegando pela venda e por um `vale.utilizado` forjado baixa uma vez só; a v1 e a v2 com pagamento em vale, pelo upcast e pelo
+  Reprocessar, não baixam; cancelamento devolve (caixa A e ERP) e a forma B libera a reserva; **venda mista e venda paga só com vale
+  canceladas pelo ERP** (prévia, forma pedida ou não, auditoria); vale devolvido em dinheiro recusado; reaplicar não baixa duas vezes;
+  vitest do modal.
 - **Pronto:** o cenário da Definição de pronto "vale em dois caixas offline" passa em integração com dois terminais.
-- **Depende de:** F3-B41, F3-B11.
+- **Depende de:** F3-B41, F3-B11, F3-B39 (a v3).
 
 #### F3-B43 – `troca.registrada` com a venda de origem conhecida (SYNC 9.16, 10.1; PDV 23; MD 3.13.1)
-- **Tamanho:** M/G · **Rigor:** completo (estoque, dinheiro)
-- **Entregas:** contrato v1 e fixtures das 3 resoluções; handler `trocas.ts`: `trocas`/`itens_troca`; o vale da troca **dentro** do
-  evento (vale-troca e troca imediata; nunca `vale.emitido`); `devolucao_troca` em `movimentos_caixa`; `TROCA_PDV` pelo
-  `lancarDocumento` no tipo vendável ou no `avaria` (F3-Q22, sem entrada seguida de saída), ao custo do item de origem e no lote da
-  origem (Padrões; com a saída dividida em FEFO, o lote que `partesDevolvidas` do F3-B10 dá a mais com o devolvido
-  acumulado, para o cancelamento estornar os lotes que a troca não devolveu); `quantidade_devolvida` limitada com `TROCA_ACIMA_DO_VENDIDO`; `vendas.devolucao`; `registrarStatusPdv` quando a venda
-  é de outro terminal; `trocas.venda_nova_id` preenchida pelo handler da venda que paga com o vale da troca; dependências (sessão;
-  venda de origem do mesmo terminal); regra do restante na devolução parcial.
+- **Tamanho:** G · **Rigor:** completo (estoque, dinheiro)
+- **Entregas:**
+  - contrato v1 e fixtures das 3 resoluções; handler `trocas.ts` (`anunciada: false`): `trocas`/`itens_troca`; o vale da troca **dentro**
+    do evento (vale-troca e troca imediata; nunca `vale.emitido`), gravado pela mesma função do F3-B41 (código, conferência, utilizações
+    pendentes); `devolucao_troca` em `movimentos_caixa`;
+  - `TROCA_PDV` pelo `lancarDocumento` no tipo vendável ou no `avaria` (F3-Q22, sem entrada seguida de saída), ao custo do item de origem e
+    no lote da origem (Padrões; com a saída dividida em FEFO, o lote que `partesDevolvidas` do F3-B10 dá a mais com o devolvido acumulado,
+    para o cancelamento estornar os lotes que a troca não devolveu);
+  - **complemento do item devolvido:** só o valor (está no preço do item); os insumos e o vinculado do complemento **não voltam** ao
+    estoque, como a ficha técnica (D93);
+  - **casco cobrado não entra na troca** (D219): a devolução de casco segue pelo `F11` › V, em dinheiro ou vale (D86,
+    F3-B49). O caixa não oferece a linha (F3-B47); se a nuvem receber uma, aplica, com a entrada no `vasilhame_vazio` (o que voltou é um
+    vazio, não mercadoria), e abre `TROCA_COM_CASCO`;
+  - `quantidade_devolvida` limitada com `TROCA_ACIMA_DO_VENDIDO`; `vendas.devolucao`; `registrarStatusPdv` quando a venda é de outro
+    terminal; `trocas.venda_nova_id` preenchida pelo handler da venda que paga com o vale da troca; dependências (sessão; venda de origem
+    do mesmo terminal); regra do restante na devolução parcial;
+  - **relatórios:** este bloco só grava os dados. O abatimento das devoluções e o Tipo "Trocas" (Vendas geral, Produtos vendidos, Produtos
+    x Clientes, Curva ABC, Evolução, lucro e Início), que a ERP 16 dava a este bloco, saem no **F3-B50A** (PR-26),
+    **antes da R4** (D221), com a devolução no **dia operacional da troca** (o da sessão; no ERP, o de `ocorrida_em` pelo corte da loja), em linha
+    própria, sem mexer no dia da venda original. Até lá nenhum caixa registra troca, e os relatórios continuam certos.
+- **Arquivos:** `apps/api/src/sync/handlers/trocas.ts` (novo), `apps/api/src/sync/handlers/vendas.ts`,
+  `packages/shared/src/sync/eventos.ts`, `packages/shared/testes/sync/`.
 - **Migrações:** nenhuma.
-- **Testes:** troca total e parcial com desconto rateado; avaria; combo; duas trocas concorrentes do mesmo item; venda do caixa 1 trocada
-  no caixa 2; dinheiro com a apuração nos vetores `caixa.apuracao.vetores.json`; troca imediata com o vale usado na venda seguinte e o
-  **restante como saldo do mesmo vale** (nenhuma emissão em dobro); **troca com vale-troca e uso do vale em outra loja (Definição de
-  pronto)**; `recalcular-saldos` idêntico.
+- **Testes:** troca total e parcial com desconto rateado; avaria; combo; **item com complemento** (o complemento não volta); linha de casco
+  forjada (vazio e alerta); duas trocas concorrentes do mesmo item; venda do caixa 1 trocada no caixa 2; dinheiro com a apuração nos
+  vetores `caixa.apuracao.vetores.json`; troca imediata com o vale usado na venda seguinte e o **restante como saldo do mesmo vale**
+  (nenhuma emissão em dobro); troca com o código do vale repetido (`VALE_CODIGO_DUPLICADO` e a resolução na fila); **troca com vale-troca
+  e uso do vale em outra loja (Definição de pronto)**; `recalcular-saldos` idêntico.
 - **Pronto:** a Definição de pronto "troca com vale-troca e uso do vale em outra loja; estoque e caixa corretos" passa em integração.
-- **Depende de:** F3-B42, F3-B10.
+- **Depende de:** F3-B42, F3-B10, F3-B14.
 
 #### F3-B44 – Troca: origem desconhecida, venda cancelada e o acerto posterior
-- **Tamanho:** M · **Rigor:** completo (estoque)
-- **Entregas:** origem de outro terminal ainda desconhecida: aplica com `TROCA_ORIGEM_DESCONHECIDA` (custo médio atual, sem lote) e a
-  `quantidade_devolvida` é acertada quando a venda chegar; **troca de venda cancelada** (pelo ERP ou pelo caixa): aplica a parte
-  financeira, não dá a entrada já devolvida pelo estorno e abre `TROCA_DE_VENDA_CANCELADA`; **cancelamento de venda com troca** (caixa,
-  forma A/B): estorna só o vendido menos o devolvido (núcleo do F3-B10); troca sem venda de origem pela F3-Q21.
+- **Tamanho:** M/G · **Rigor:** completo (estoque, dinheiro)
+- **Entregas:**
+  - **origem de outro terminal ainda desconhecida:** aplica com `TROCA_ORIGEM_DESCONHECIDA` (custo médio atual, sem lote); quando a venda
+    chega, a `quantidade_devolvida` e o `vendas.devolucao` são acertados e o `registrarStatusPdv` avisa o caixa dela. **A diferença por
+    lote é aceita** (D217): se essa venda for cancelada depois, o total do produto fecha, mas um lote pode ficar baixado
+    com a entrada equivalente sem lote; o alerta explica e diz para corrigir o lote por acerto no ERP; sem reclassificação automática;
+  - **troca de venda cancelada** (pelo ERP ou pelo caixa): aplica a parte financeira, não dá a entrada já devolvida pelo estorno e abre
+    `TROCA_DE_VENDA_CANCELADA`;
+  - **cancelamento de venda com troca** (caixa, **forma A**; a B nunca foi finalizada e não tem troca nem estoque): estorna só o vendido
+    menos o devolvido (núcleo do F3-B10). O caixa que não lê o `vendas_status_pdv` (0.13.0 e anteriores), ou o 0.14.0 que ainda não o
+    recebeu, cancela a venda **inteira** e devolve 100% a quem já ficou com o vale ou o dinheiro da troca: o `venda.cancelada` com
+    `quantidade_devolvida > 0` aplica e abre `CANCELAMENTO_DE_VENDA_COM_TROCA` (**crítico**), com o valor que o caixa devolveu, a troca e o
+    vale. Prevenção: a consulta do F3-B45 antes de cancelar, no 0.15.0, e **todos os caixas da loja no 0.14.0 ou acima antes da primeira
+    troca**, no roteiro da R4 (F3-B53);
+  - **complemento no núcleo do estorno:** `quantidadesDevolvidas` passa a trazer também cada `itens_venda_complementos.id` com o vendido e o
+    devolvido do **item pai**; hoje ela só conhece o id do item, e o complemento (cujo movimento leva o id da linha dele) voltaria inteiro
+    ao estoque no cancelamento do item já trocado;
+  - **troca sem venda de origem** (F3-Q21, D92: só vale): o bloqueio do dinheiro é do caixa (F3-B47); a nuvem que receber uma em dinheiro
+    aplica (o dinheiro já saiu da gaveta) e abre `TROCA_SEM_ORIGEM_EM_DINHEIRO`, nunca recusa.
+- **Arquivos:** `apps/api/src/sync/handlers/{trocas.ts,vendas.ts,cancelamento.ts}`, `apps/api/src/vendas/estorno-venda.ts`.
 - **Migrações:** nenhuma.
-- **Testes:** troca antes da venda de outro caixa; essa venda chegando e **depois** sendo cancelada; troca chegando depois do
-  cancelamento pelo ERP; cancelamento pelo caixa de venda já trocada (os dois sentidos); `recalcular-saldos` idêntico.
-- **Pronto:** nenhuma ordem de chegada dá entrada dupla no estoque.
+- **Testes:** troca antes da venda de outro caixa; essa venda chegando e **depois** sendo cancelada, conferindo `saldos_lote` além do total
+  do produto (o desvio aceito, com o alerta); troca chegando depois do cancelamento pelo ERP; cancelamento pelo caixa de venda já trocada
+  (os dois sentidos), com o **payload do 0.13.0**, e o alerta crítico com os valores; **item com complemento trocado, parcial e total, e
+  depois cancelado**; troca sem origem em dinheiro aplicada com o alerta; `recalcular-saldos` idêntico em todos.
+- **Pronto:** nenhuma ordem de chegada dá entrada dupla no estoque, e toda devolução em dobro ao cliente abre alerta.
 - **Depende de:** F3-B43.
 
 #### F3-B45 – Consultas e reservas online de vale, e a busca da venda para a troca (SYNC 14.4, 1.4)
-- **Tamanho:** M · **Rigor:** completo (concorrência, dinheiro, LGPD)
-- **Entregas:** `GET /sync/consultas/vales/:codigo` (saldo e disponível), `POST /sync/consultas/vales/:id/reservar` (`for update`, 409
-  `SALDO_INSUFICIENTE`), `PUT …/reservas/:pagamento_venda_id/em-uso` (até `pdv.dias_max_offline`, 7 dias se nula — D35),
-  `DELETE …/reservas/:pagamento_venda_id`, todos com o F3-B6 e limite de taxa; tarefa por minuto que expira as reservas (TTL 10 min);
-  `reservas_vale_em_uso` opcional no heartbeat; `GET /sync/consultas/vendas/busca?codigo_ct=|numero=|cpf=` na empresa (F3-Q23), só os
-  campos da troca, sem custo; **limites de privacidade** em toda consulta por cliente: só a janela de `pdv.dias_validade_cupom_troca`,
-  no máximo 20 resultados, CPF mascarado na resposta, limite de taxa por terminal, auditoria da consulta com o operador informado pelo
-  caixa (só como registro, sem autoridade); contratos no zod e no `Protocolo/Contratos.cs`; SYNC 14.4, PDV 16.11 e ERP 15.4.4
-  corrigidas para as rotas; **o prazo de cada tentativa das reservas no balcão** (pendência do F3-B6: hoje o
-  `ChamadaOnline` usa o `TemposLimiteSync.Outras`, 30 s, e o pior caso das 3 tentativas é ≈ 91 s), com um teste que o fixe; as
-  rotas que gravam tabela que desce declaram `travaVersao` no `atenderOnline` (a 7300001 antes da linha de
-  `requisicoes_terminal`, decisão 225 da API).
-- **Migrações:** nenhuma.
-- **Testes:** duas reservas de R$ 3 num vale de R$ 4,50 (a segunda 409); reserva sem em-uso vence (relógio injetado); em-uso pelo
-  heartbeat; repetição com o mesmo `X-Requisicao-Id` (em sequência e ao mesmo tempo); outra empresa recusada; busca por CPF fora da
-  janela vazia, acima do limite de taxa 429, CPF mascarado; 404 numa API antiga tratado no Sync.Tests.
-- **Pronto:** critério 23.3 "vale-troca do caixa 1 aceito no caixa 2 online, saldo parcial" do lado da API.
-- **Depende de:** F3-B6, F3-B41.
+- **Tamanho:** G · **Rigor:** completo (concorrência, dinheiro, LGPD)
+- **Entregas:**
+  - **vale:** `GET /sync/consultas/vales/:codigo` (id, status, saldo, disponível, validade, `versao` e `exige_conferencia`; **nunca** o
+    `conferencia_hash`), `POST /sync/consultas/vales/:id/reservar` (`for update` no vale, 409 `SALDO_INSUFICIENTE`),
+    `PUT …/reservas/:pagamento_venda_id/em-uso` (até `pdv.dias_max_offline`, 7 dias se nula — D35) e
+    `DELETE …/reservas/:pagamento_venda_id`; os três que gravam com o F3-B6 e o limite de taxa. Eles travam o vale antes da reserva e
+    **não** declaram `travaVersao`, porque só gravam `reservas_vale`, que não desce (rota futura que grave tabela que desce declara, e a
+    7300001 vem antes da linha de `requisicoes_terminal`, decisão 225 da API); tarefa por minuto que expira as reservas (TTL 10 min);
+    `reservas_vale_em_uso` opcional no heartbeat;
+  - **conferência no uso online** (D96): o `POST …/reservar` recebe `conferencia` e a API a confere (`conferirCodigoConferenciaVale`, antes
+    de travar o vale) quando `pdv.vale_exige_conferencia` vale na loja do terminal e o vale tem `conferencia_hash`; ausente ou errada, 422
+    `CONFERENCIA_INVALIDA`, sem reserva. São só 10.000 combinações: **5 erros por vale e 10 por terminal em 15 min** → 429 `LIMITE_TAXA`
+    com `Retry-After`, conferido antes do resumo. O erro desfaz a transação da idempotência, então o contador (na memória da instância,
+    como os outros limites) e a auditoria `vale_conferencia_recusada` (reservada ao servidor) são gravados **fora** dela;
+  - **estado da venda antes de cancelar ou trocar** (D143, item 6): `GET /sync/consultas/vendas/:id/estado`, só de venda **do próprio
+    caixa** do terminal (outra ou ainda não recebida: 404 `NAO_ENCONTRADO` com `detalhes.venda_id`, para não se confundir com a rota que a
+    API antiga não tem): status, `devolucao` e a `quantidade_devolvida` por item, sem dado de cliente, com o prazo de 3 s do
+    `TemposLimiteSync.Consulta`. O F3-B47 a usa antes de trocar **e** de cancelar; sem resposta, segue pelo que o caixa sabe;
+  - **busca da venda para a troca:** `GET /sync/consultas/vendas/busca?codigo_ct=` | `loja=&caixa=&numero=` | `cpf=` na empresa (F3-Q23), só
+    os campos da troca, sem custo. O número só é único por loja e caixa: `numero` **exige** os dois (o CT já traz os três). O CPF acha tanto
+    o `cpf_cnpj_nota` quanto a venda do cliente cadastrado com ele;
+  - **limites de privacidade** em toda consulta por cliente: só a janela de `pdv.dias_validade_cupom_troca`, no máximo 20 resultados, CPF
+    mascarado na resposta, limite de taxa por terminal, e a auditoria `consulta_cliente` (ação nova, em `ACOES_AUDITORIA_SO_SERVIDOR`,
+    com o rótulo em `ROTULOS_ACAO_AUDITORIA`), com o CPF **mascarado** e o operador informado pelo caixa (só como registro, sem
+    autoridade); os links de `vales` e `trocas` na tela de Auditoria são do F3-B50;
+  - **custo da busca:** a consulta por CPF parte da janela de dias pelo `ix_vendas_loja_finalizada`, loja a loja, e é medida na massa de
+    carga dos relatórios (`carga:relatorios-vendas`); a meta é p95 até 1 s, com folga no prazo de 3 s do caixa. Acima dela, índice parcial
+    em `vendas (cpf_cnpj_nota, finalizada_em) where cpf_cnpj_nota is not null`;
+  - contratos no zod e no `Protocolo/Contratos.cs`, os códigos novos em `CODIGOS_SYNC`; SYNC 1.4, 14.4, 20.4 e 21.1, MD 3.13.2, PDV 16.11 e
+    23.1 e ERP 15.4.4 corrigidas para as rotas; **o prazo de cada tentativa das reservas no balcão** (pendência do F3-B6: hoje o
+    `ChamadaOnline` usa o `TemposLimiteSync.Outras`, 30 s, e o pior caso das 3 tentativas é ≈ 91 s), com um teste que o fixe.
+- **Arquivos:** `apps/api/src/sync/{consultas.ts,sync.controller.ts,erros.ts,heartbeat.ts,online/}`,
+  `packages/shared/src/{enums.ts,auditoria.ts,sync/contratos.ts}`, `apps/pdv/src/GenesisPDV.Sync/{Cliente,Protocolo}/`.
+- **Migrações:** nenhuma de saída; se a medição pedir o índice do CPF, ele entra **na mesma migração do F3-B41**, refeita pelo drizzle-kit
+  (o PR ainda não foi à produção).
+- **Testes:** duas reservas de R$ 3 num vale de R$ 4,50 (a segunda 409); reserva ao mesmo tempo que o push de uma venda com o vale; reserva
+  sem em-uso vence (relógio injetado); em-uso pelo heartbeat; repetição com o mesmo `X-Requisicao-Id` (em sequência e ao mesmo tempo);
+  **conferência** ausente e errada, limite estourado por vale e por terminal (com a auditoria gravada e a reserva não), vale sem hash e
+  chave desligada; o hash fora de toda resposta; estado da venda do próprio caixa, de outro caixa e ainda não recebida; outra empresa
+  recusada; `numero` sem loja e caixa 400; busca por CPF da nota e do cliente cadastrado, fora da janela vazia, acima do limite de taxa
+  429, CPF mascarado na resposta e na auditoria; 404 numa API antiga tratado no Sync.Tests.
+- **Pronto:** critério 23.3 "vale-troca do caixa 1 aceito no caixa 2 online, saldo parcial" do lado da API, com os 4 dígitos conferidos.
+- **Depende de:** F3-B6, F3-B41, F3-B43 (o devolvido por item).
 
 ### PR-26 – Vales e trocas: caixa e ERP
 
-#### F3-B46 – Vale como pagamento no caixa (PDV 16.11; MD 4.5)
-- **Tamanho:** G · **Rigor:** completo (dinheiro)
-- **Entregas:** `vale` em `TiposDaFase` só com a v3 anunciada; leitura `VC…` com o Luhn (vetores do F3-B5) e o código de conferência
-  (F3-Q25); saldo estimado local (MD 4.5) que **continua descontando** a utilização local enquanto a `versao` do vale no espelho for
-  menor que a versão devolvida no resultado do push (a janela entre o ack e o pull); reserva online com o fallback offline e a F3-Q18;
-  pagamento ≤ saldo e ≤ falta, sem troco; "Saldo restante do vale" no cupom; espelhos locais de `trocas`, `itens_troca` e
-  `movimentos_vale` como movimento (migração EF só local, se precisar).
-- **Migrações:** EF só local, se precisar.
-- **Testes:** Core (limites, sem troco, conferência errada recusada); Sync (reserva, 409, timeout, repetição); **o estimado com o evento
-  aplicado e ainda não puxado** não aceita de novo o valor já usado; TelasTests.
-- **Pronto:** um vale emitido pela API de teste paga parte de uma venda online e offline, e o saldo restante sai no cupom.
-- **Depende de:** F3-B45.
+> **Antes de começar:** o PR-24 (comodato) e o PR-25 (vales e trocas na nuvem) na base do branch: os blocos abaixo usam o
+> `vasilhame.movimentado` v2, os `vale.*`, o `troca.registrada`, a v3 do `venda.finalizada` e as reservas online.
+> **No dia do merge** (o vigia implanta sozinho, D119) nada novo aparece no caixa instalado (0.13.0 e 0.14.0): a v3 e os tipos
+> novos só são anunciados no F3-B53, e os dois já escondem a forma `vale` (fora do `RegrasFormaPagamento.TiposDaFase`). A v1 da
+> devolução de cascos e a v1 e a v2 da venda não mudam no servidor. No ERP entram a tela de Vales, as trocas na venda e nos
+> relatórios; a emissão de vale pelo ERP fica desabilitada até o anúncio da v3 (F3-B50). O corpo do PR diz isso, com um teste de que
+> nenhuma opção nova fica utilizável antes da hora. A matriz de compatibilidade (`apps/api/test/e2e-pdv/compatibilidade.sh`) ganha
+> no `servidor.ts` um vale na janela da D90, para provar que o caixa antigo segue vendendo com ele no espelho.
+> **Migrações:** onde o bloco tem migração EF, a data dela é posterior às dos PR-23 e PR-24; se algum bloco precisar de uma migração
+> Drizzle, usa a próxima livre na hora do bloco, conferida.
+> **Decisões desta revisão:** D224 a D231, com a D214, a D215 e a D221 do PR-25 (roadmap §16;
+> `docs/planos/decisoes-do-dono.md`).
 
-#### F3-B47 – Troca e devolução no caixa (Ctrl+T) (PDV 23)
-- **Tamanho:** G · **Rigor:** completo (dinheiro, estoque)
-- **Entregas:** `Core/Vendas/Troca.cs`: localizar por CT (com o DV), número, chave ou cliente (local, depois online; offline e sem a
-  venda, só "sem venda de origem" pela F3-Q21); prazo `pdv.dias_validade_cupom_troca`; quantidade devolvível (local, projeção e online;
-  venda cancelada fora do caixa não aparece, F3-B29); valor líquido com a regra do restante; kit inteiro ou parcial
-  (`pdv.troca_kit_parcial`); destino (F3-Q22); resolução troca imediata, vale ou dinheiro (F3-Q20, saída da gaveta);
-  `pdv.vale_exige_cliente_acima`; código do vale com `sequencias_locais['vale']`; `troca.registrada` com o vale dentro; a troca imediata
-  abre a venda nova pagando com o mesmo vale (dependência `{troca}`) e imprime o restante como o saldo desse vale; **o estoque estimado do
-  caixa** soma as devoluções locais com destino "estoque" ainda não refletidas (PDV 29.1, MD 4.5).
-- **Migrações:** nenhuma.
-- **Testes:** Core (critério 23.3 do valor líquido com desconto, item já devolvido recusado, prazo e liberação, sem origem com
-  supervisor); a gaveta no fechamento; ordem do outbox; o estoque estimado depois da troca; TelasTests.
-- **Pronto:** os critérios 23.3 nº 1 a 3 num caixa de teste (o nº 4, do relatório, fica para a Fase 5).
-- **Depende de:** F3-B46, F3-B44.
+#### F3-B46 – Vale como pagamento no caixa (PDV 13.3, 16.11; MD 4.3, 4.4.12, 4.5; SYNC 14.4, 22.2)
+- **Tamanho:** G (o maior do PR; se crescer demais, o corte é em dois commits, cada um com a sua verificação: primeiro a base local,
+  depois o pagamento e o cancelamento) · **Rigor:** completo (dinheiro, migração, sincronização)
+- **Entregas – base local:**
+  - **migração EF `TrocasVales`, só local e sem volta de cursor:** as tabelas de movimento `trocas`, `itens_troca` e `movimentos_vale`
+    (entram em `TABELAS_MOVIMENTO_PDV`, com o `Esquema.g.cs` regenerado e o `migracao-vales-trocas.test.ts` invertido: hoje ele exige que
+    fiquem fora), a `alteracoes_adiadas` (MD 4.4.12, que ainda não existe no caixa) e a `vales_tentativas` (só local, abaixo);
+  - `movimentos_vale.evento_id` preenchido no caixa com o id do evento do outbox que leva o movimento (o mesmo id do
+    `eventos_recebidos`; fora do payload, como já está nas `COLUNAS_FORA_DO_PAYLOAD`): é a junção única do saldo estimado, da purga
+    e da linha adiada, seja o agregado a venda, a troca, o vale ou a devolução de cascos. Pagamento de venda ainda sem evento conta como não
+    refletido;
+  - **saldo estimado do vale:** a regra de "refletido" da MD 4.5, a mesma do `ConsultasVendaLocal.SaldosEstimadosAsync`: confirmado **e**
+    (`vales.versao` > `versao_nuvem` **ou** cursor do fluxo `pessoas` ≥ `versao_nuvem_fim`); o `rejeitado` continua descontando e o
+    descartado deixa de descontar. O vale emitido no caixa entra em `vales` com `saldo` 0 local, `versao` 0 e
+    `criado_localmente = 1`: a emissão conta só pelo `movimentos_vale`, nunca duas vezes (o payload leva o `saldo` da SYNC 9.16);
+  - **purga e recarga** (`PurgaJanelas.PurgarValesAsync` e `DescartarCopiaAsync`): não apagam o vale com `movimentos_vale` de evento ainda
+    não refletido (hoje só olham o evento cujo agregado é o próprio vale); **linha adiada:** o `AplicadorPull` guarda em
+    `alteracoes_adiadas` a linha de `vales` com evento local pendente e a aplica quando ele é confirmado ou descartado;
+  - **recuperação do caixa:** `trocas`, `itens_troca`, `movimentos_vale` e a linha local de `vales` entram no `ReidratacaoLocal.Tabelas`, na
+    ordem das chaves, com o `venda.finalizada` v3 recriando a utilização do vale. Cada evento novo entra na reidratação no bloco que o cria
+    (F3-B47, F3-B48, F3-B49).
+- **Entregas – portão e evento:** `RecursoNuvem.OndaR4` (`venda.finalizada` v3) e recursos próprios para `troca.registrada` v1 e `vale.*`
+  v1 (o casco usa o `ComodatoR4`, que já existe); a 3 em `FabricaEventos.VersoesVendaFinalizada`, com o `vale_id` do pagamento preenchido
+  (hoje fixo em nulo); a forma `vale` liberada **por parâmetro** no `RegrasFormaPagamento.Fluxo` (um fluxo próprio, conferido antes da
+  integração da forma), sem entrar no conjunto fixo `TiposDaFase`. **Sem chave nova** para ligar o vale: ele aparece com a v3 anunciada e a
+  forma ativa e com "usa no PDV" (desligar a forma na loja desliga o vale), e o ERP mostra o aviso de caixas desatualizados.
+- **Entregas – pagamento:** leitura `VC…` pelo `CodigoVale.ConferirVale` (vetores do F3-B5) e os 4 dígitos (F3-Q25), com
+  `pdv.vale_exige_conferencia`: o vale que está no espelho é conferido no caixa contra o `conferencia_hash`; o que não está só se usa
+  online, e quem confere é a nuvem, na reserva do F3-B45, que recebe os dígitos e **nunca devolve o resumo** (D214; com ele, os 10.000
+  códigos se testariam no próprio caixa). Com internet, a reserva leva sempre os dígitos digitados; reserva online com o fallback offline e a
+  F3-Q18 (sem resposta, só o vale do espelho); vale vencido com `pdv.troca.fora_prazo` ou liberação (F3-Q17); pagamento ≤ saldo e ≤ falta, sem troco; "Saldo restante do vale"
+  no cupom; `VC…` com DV certo lido no **campo de venda** é interceptado como o crachá (`ServicoVenda.ProcessarEntradaAsync`, antes da
+  pesquisa), com "Vale: use no pagamento (F10)", só com o recurso da onda.
+- **Entregas – limite de tentativas** (pendência da decisão 224 da API: são só 10.000 combinações): 5 erros seguidos dos 4 dígitos no mesmo
+  vale bloqueiam o vale neste caixa por 15 minutos, ou até a liberação de quem tem `pdv.troca.realizar` (nos perfis padrão, o Supervisor e
+  acima); o contador fica na `vales_tentativas`, resiste à reabertura do app e zera no acerto; o `CONFERENCIA_INVALIDA` da nuvem conta como erro também aqui; ação de auditoria nova
+  `vale_conferencia_bloqueada` (o vale, nunca os dígitos), em `ACOES_AUDITORIA_FASE3` e no `CatalogosNuvem.AcoesAuditoriaFase3` pela
+  `OndaR4`.
+- **Entregas – cancelamento da venda paga com vale (PDV 13.3):** `EstornoPagamento.ValeRestituido` e, no `RegrasEstorno.Opcoes`, opção
+  **única** para `tipo_forma = 'vale'`: "Devolver o saldo ao vale (nada sai da gaveta)". Sem isso o caixa ofereceria primeiro "Devolver em
+  dinheiro" (a forma é semeada com `lancaQuitada`), e a nuvem ainda devolveria o saldo. Sem `estorno_venda`; `SaiDoCalculado` verdadeiro; o
+  `estorno_utilizacao` local em `movimentos_vale` (só para o estimado: a nuvem cria o dela pelo `vale_restituido`, F3-B42). Vale só com
+  `vale_restituido`, e `vale_restituido` só com vale, nos dois lados.
+- **Entregas – fechamento:** a linha da forma `vale` sai preenchida sozinha com o calculado (`preenchido_automatico`) e o operador não a
+  digita nem vê o valor no fechamento cego: o sistema sabe o valor com certeza, e no uso parcial o papel continua com o cliente.
+- **Arquivos:** `apps/pdv/src/GenesisPDV.Core/Vendas/{PagamentoVenda,CancelamentoVenda}.cs`, `GenesisPDV.Data/{PdvDbContext.cs,Migracoes/,
+  Manutencao/PurgaJanelas.cs,Repositorios/{ConsultasVendaLocal,RepositorioCaixa}.cs}`, `GenesisPDV.Sync/{Push/OutboxSync.cs,
+  Eventos/FabricaEventos.cs,Pull/AplicadorPull.cs,Recuperacao/ReidratacaoLocal.cs}`, `GenesisPDV.App/Servicos/{ServicoVenda,ServicoCaixa}.cs`,
+  `apps/api/src/database/esquema-pdv.ts`, `packages/shared/src/enums.ts`.
+- **Migrações:** EF local **obrigatória** (`TrocasVales`), sem volta de cursor. Drizzle: nenhuma.
+- **Testes:** Core (limites, sem troco, conferência errada recusada, a 5ª tentativa bloqueia e o bloqueio resiste à reabertura; opção única
+  de estorno do vale); Sync (reserva com os 4 dígitos, 422 e 429 da conferência, 409, timeout, repetição; vale fora do espelho sem
+  internet recusado; sem o anúncio, a forma continua escondida e a venda sai na v2);
+  **o estimado nos quatro estados** (pendente, confirmado e ainda não puxado, rejeitado, descartado) não aceita de novo o valor já
+  usado; caixa parado além da janela com a venda paga em vale por enviar não perde o vale; reidratação do `venda.finalizada` v3; migração a
+  partir de um banco da 0.13 e da 0.14, com venda pendente na fila; venda paga com vale cancelada: nada sai da gaveta, o saldo volta uma
+  vez só e o fechamento bate; `verificar:esquema-pdv`; TelasTests.
+- **Pronto:** um vale emitido pela API de teste paga parte de uma venda online e offline, o saldo restante sai no cupom, e cancelar essa
+  venda devolve o saldo ao vale sem tirar dinheiro da gaveta.
+- **Depende de:** F3-B41, F3-B42, F3-B45.
+
+#### F3-B47 – Troca e devolução no caixa (Ctrl+T) e o vale impresso (PDV 19.3, 23)
+- **Tamanho:** G · **Rigor:** completo (dinheiro, estoque, permissões)
+- **Entregas – vale impresso (primeiro, porque os 4 dígitos só existem na emissão):** `LayoutVale.cs` ao lado do `LayoutCracha.cs`
+  (`GenesisPDV.Hardware/Impressora`), com o Code128 do `VC…` (`ConstrutorEscPos.Code128`), valor, saldo, validade, os 4 dígitos
+  (`ConferenciaVale.Gerar`, guardado só o `Resumir`) e as frases `vendas.vale_frase_bloqueio` e `vendas.vale_rodape`; trabalho `vale` na
+  `fila_impressao`. **Falha da impressora:** a reimpressão sai da fila, com os mesmos dígitos e a marca "2ª via" (`pdv.documento.reimprimir`,
+  auditoria `reimpressao`). O `conteudo` do trabalho `vale` impresso é apagado quando a sessão de caixa fecha, e em até 7 dias no que não
+  saiu; os dígitos nunca vão a log, auditoria, evento nem pacote de suporte (que hoje já leva só os dados da fila, sem o conteúdo). **Vale
+  perdido:** não há "gerar novos dígitos": cancela-se o vale (no caixa, F3-B48, ou no ERP, F3-B50) e emite-se um avulso com o saldo, com
+  motivo e liberação.
+- **Entregas – troca:** `Core/Vendas/Troca.cs`: localizar por CT (com o DV, `CodigoVale.ConferirCupomTroca`), número, chave ou cliente
+  (local, depois online; offline e sem a venda, só "sem venda de origem" pela F3-Q21); `CT…` lido no campo de venda recebe "Cupom de troca:
+  use Ctrl+T"; prazo `pdv.dias_validade_cupom_troca`; quantidade devolvível (local, projeção e online; venda cancelada fora do caixa não
+  aparece, F3-B29); valor líquido com a regra do restante; kit inteiro ou parcial (`pdv.troca_kit_parcial`); destino (F3-Q22); resolução
+  troca imediata, vale ou dinheiro (F3-Q20, saída da gaveta); `pdv.vale_exige_cliente_acima`; código do vale com
+  `sequencias_locais['vale']`; `troca.registrada` com o vale dentro (o `conferencia_hash` junto); a troca imediata abre a venda nova
+  pagando com o mesmo vale (dependência `{troca}`), sem pedir os dígitos (o caixa acabou de gerá-los e os manda ele mesmo, se reservar
+  online), e imprime o restante como o saldo desse vale; se a venda nova não
+  for concluída, o vale sai impresso com o saldo inteiro (com queda de energia antes da impressão, vale a regra do vale perdido). O `Ctrl+T`
+  fica "Ação indisponível" até o anúncio, como hoje.
+- **Entregas – o que o caixa barra na troca:** antes de trocar **e** de cancelar uma venda do próprio caixa, com internet, pergunta à nuvem o
+  estado dela (`GET /sync/consultas/vendas/:id/estado`, F3-B45, D222; 3 s; sem resposta, segue com o que sabe); a linha de casco cobrado não
+  é oferecida ("devolva pelo F11 › V", D219); sem a venda de origem, só vale: a resolução em dinheiro fica desabilitada (D92, D220).
+- **Entregas – permissão (D224):** `pdv.troca.fora_prazo` (troca fora do prazo, sem a venda de origem, vale vencido) passa a ser também do
+  **Encarregado** (`PDV_ENCARREGADO` do `perfis-padrao.ts` e a matriz do `permissoes.spec.ts`); o Supervisor de caixa continua sem ela, e o
+  PIN dele dá "Liberação negada". O seed do pós-migração leva a permissão às empresas que já existem e sobe a `permissoes_versao`, como o
+  F3-B3 fez com a devolução em dinheiro (D91); a permissão que a empresa tirou do perfil não volta.
+- **Entregas – estoque estimado e cancelamento:** o `ConsultasVendaLocal.SaldosEstimadosAsync`, que hoje só lê `venda.finalizada` e
+  `venda.cancelada`, soma os itens de `troca.registrada` com destino "estoque" ainda não refletidos (nunca avaria nem produzido; PDV 29.1,
+  MD 4.5). A venda com troca (local, na projeção `vendas_status_pdv` ou online) **não se cancela no caixa**: "Esta venda já teve
+  troca", como o bloqueio `com_troca` do ERP; se o cancelamento chegar mesmo assim (outro caixa, offline), o estimado devolve só o
+  vendido menos o devolvido, a regra do F3-B44.
+- **Entregas – fechamento e recuperação:** `qtd_trocas` e `total_vales_emitidos` (o vale-troca) no `Resumo` do `ServicoCaixa` (hoje fixos em
+  zero), no resumo diário e no comprovante de fechamento; na troca imediata, o vale conta uma vez, pelo restante impresso; o
+  `troca.registrada` na reidratação.
+- **Migrações:** nenhuma (as tabelas são do F3-B46; a permissão entra pelo seed).
+- **Testes:** Core (critério 23.3 do valor líquido com desconto, item já devolvido recusado, prazo e liberação, sem origem com o
+  Encarregado, o Supervisor negado; sem origem, o dinheiro barrado; a linha de casco ausente); a consulta do estado com resposta, sem
+  resposta e numa API antiga (404); a gaveta e o resumo no `caixa.fechado`; ordem do outbox; o estoque estimado depois da troca, com
+  avaria e com o cancelamento da venda trocada; vale da troca ainda não confirmado não é purgado; reidratação da troca com o vale e com
+  dinheiro; layout do vale em 48 e 32 colunas; a falha de impressão reimprime os mesmos dígitos, e os dígitos não aparecem em log, evento nem
+  pacote de suporte; o seed numa empresa existente; TelasTests.
+- **Pronto:** os critérios 23.3 nº 1 a 3 num caixa de teste, com o vale impresso usado na venda seguinte (o nº 4, do relatório, é do
+  F3-B50A).
+- **Depende de:** F3-B43, F3-B44, F3-B45, F3-B46.
 
 #### F3-B48 – Operações de vale avulsas no caixa (SYNC 9.17) — conforme a F3-Q26
 - **Tamanho:** M · **Rigor:** completo (dinheiro)
-- **Entregas:** F11 › "Vales": emitir vale avulso (`pdv.vale.emitir`, motivo, `pdv.vale_exige_cliente_acima`, impressão); resgatar o
-  saldo em dinheiro (`pdv.troca.devolver_dinheiro` ou liberação, saída da gaveta como `devolucao_troca`); cancelar um vale emitido neste
-  terminal na sessão aberta (`pdv.troca.realizar`); os eventos `vale.emitido`, `vale.utilizado` e `vale.cancelado` do F3-B41, só com
-  os tipos anunciados.
+- **Entregas:** F11 › "Vales" (tecla `C`, livre na PDV 28.2): emitir vale avulso (`pdv.vale.emitir`, motivo,
+  `pdv.vale_exige_cliente_acima`, impresso pelo layout do F3-B47); resgatar o saldo em dinheiro (`pdv.troca.devolver_dinheiro` ou
+  liberação, os 4 dígitos com o limite de tentativas do F3-B46, saída da gaveta como `devolucao_troca`); cancelar um vale emitido neste
+  terminal na sessão aberta (`pdv.troca.realizar`); os eventos `vale.emitido`, `vale.utilizado` e `vale.cancelado` do F3-B41, só com os
+  tipos anunciados (cada um pelo próprio recurso); o vale avulso em `total_vales_emitidos` no `Resumo` do `ServicoCaixa` (o cancelado na
+  sessão sai da soma); os três eventos na reidratação.
 - **Migrações:** nenhuma.
-- **Testes:** Core das três operações e das permissões; a gaveta no fechamento com o resgate; o vale cancelado recusado no uso seguinte;
-  TelasTests.
-- **Pronto:** as três operações num caixa de teste, com o saldo certo na nuvem.
-- **Depende de:** F3-B46.
+- **Testes:** Core das três operações e das permissões; a gaveta e o resumo no fechamento com o resgate; o vale cancelado recusado no uso
+  seguinte; reidratação dos três eventos; TelasTests.
+- **Pronto:** as três operações num caixa de teste, com o saldo certo na nuvem; um vale perdido é cancelado e trocado por um avulso com o
+  saldo.
+- **Depende de:** F3-B41, F3-B46, F3-B47 (o layout do vale).
 
-#### F3-B49 – Impressão do vale e do cupom de troca, e crédito do casco em vale (PDV 19.3, 16.11)
+#### F3-B49 – Cupom de troca, comprovante da troca e crédito do casco em vale (PDV 19.3, 16.11, 10.12; SYNC 9.26)
 - **Tamanho:** M · **Rigor:** completo (dinheiro no crédito do casco)
-- **Entregas:** Code128 do `VC…`/`CT…` (do F3-B27) no `RenderizadorEscPos`; layouts do vale (frases `vendas.vale_frase_bloqueio` e
-  `vendas.vale_rodape`, o código de conferência da F3-Q25), do cupom de troca sem preços ("Válido para troca até") e do comprovante da
-  troca; Ctrl+Shift+T e a F3-Q24; F11 › V destino `vale` (quantidade × preço do casco, teto e liberação da F3-Q15) e, na nuvem, o
-  `vasilhame.movimentado` v2 com o destino `vale` (emite o vale dentro do evento).
-- **Arquivos:** `apps/pdv/src/GenesisPDV.App/Impressao/`, `GenesisPDV.Core/Vasilhames/`, `apps/api/src/sync/handlers/vasilhame.ts`.
+- **Entregas:** layouts do cupom de troca sem preços (Code128 do `CT…`, "Válido para troca até") e do comprovante da troca; Ctrl+Shift+T
+  ("Ação indisponível" até o anúncio) e a F3-Q24; F11 › V destino `vale` (quantidade × preço do casco, teto e liberação da F3-Q15), com o
+  vale impresso pelo layout do F3-B47 e somado em `total_vales_emitidos`; no caixa, o `FabricaEventosCaixa.VasilhameMovimentado`
+  monta a v2 com `vales` e `movimentos_vale` só com o `ComodatoR4` anunciado; na nuvem, o `vasilhame.movimentado` v2 com o destino `vale`
+  (emite o vale dentro do evento, pela função do F3-B41, que também chama a `lancarUtilizacoesPendentes`; código
+  repetido dá `VALE_CODIGO_DUPLICADO`, e o "Aplicar com novo código" da fila passa a aceitar este evento, D213). O contrato da v2 é um só, com os três destinos (`entrada`, `baixa_comodato`, `vale`), fechado no F3-B39;
+  aqui entra a aplicação do destino `vale`. A v1 continua recusando o que não é `entrada`, igual para os caixas 0.13 e 0.14. O evento v2
+  entra na reidratação.
+- **Arquivos:** `apps/pdv/src/GenesisPDV.App/Servicos/{LayoutsCaixa.cs,ServicoCaixa.cs}`, `GenesisPDV.App/ViewModels/DialogosCaixa.cs`,
+  `GenesisPDV.Hardware/Impressora/EscPos.cs` (só uso do `ConstrutorEscPos.Code128`), `GenesisPDV.Sync/Eventos/FabricaEventosCaixa.cs`,
+  `apps/api/src/sync/handlers/vasilhame.ts`, `apps/api/src/terminais/fila-decisao.ts`.
 - **Migrações:** nenhuma.
-- **Testes:** layouts na impressora simulada (48/32 colunas); o código lido de volta pelo `EntradaCodigo`; liberação acima do teto;
-  integração do crédito do casco em vale (o vale aparece e o estoque de vazios entra).
+- **Testes:** layouts na impressora simulada (48/32 colunas); o código impresso conferido pelo `CodigoVale.ConferirVale` e
+  `ConferirCupomTroca` nos diálogos (o `EntradaCodigo` só reconhece dígitos); liberação acima do teto; integração do crédito do casco em vale
+  (o vale aparece e o estoque de vazios entra) e do **mesmo evento reaplicado sem emitir o vale duas vezes**; **código do vale
+  repetido na devolução de cascos** (caixa restaurado de backup): `VALE_CODIGO_DUPLICADO` sem gravar nada e, com "Aplicar com novo código",
+  um vale só com o código novo e uma entrada só dos vazios; a v1 com destino `vale`
+  continua recusada; o resumo do fechamento com o crédito do casco.
 - **Pronto:** o cupom de troca impresso é lido no Ctrl+T e acha a venda; o casco devolvido vira vale.
-- **Depende de:** F3-B47.
+- **Depende de:** F3-B39, F3-B41, F3-B47.
 
-#### F3-B50 – ERP: vales, trocas na venda, comodato na pessoa e alertas (ERP 15.4.4)
-- **Tamanho:** M · **Rigor:** completo (o "Cancelar vale" e o "Liberar reserva" gravam; o resto é leitura)
-- **Entregas:** `GET /vales` com filtros (código, cliente, loja, situação derivada pela F3-Q17), `GET /vales/:id` com o extrato,
+#### F3-B50 – ERP: vales, trocas na venda, comodato na pessoa, alertas e o vale no cancelamento (ERP 15.4.3, 15.4.4)
+- **Tamanho:** M/G · **Rigor:** completo (dinheiro: emite e cancela vale e libera reserva)
+- **Entregas – vales:** `GET /vales` com filtros (código, cliente, loja, situação derivada pela F3-Q17), `GET /vales/:id` com o extrato,
   `POST /vales/:id/cancelar` (`vendas.cancelar` e motivo, como a ERP 15.4.4; movimento `cancelamento`; desce aos caixas) e
   `POST /vales/:id/liberar-reserva` (`vendas.cancelar`, motivo e auditoria: a reserva "em uso" de um caixa quebrado prende o saldo até
-  7 dias); tela `/vendas/vales` com o menu; bloco "Trocas" no detalhe da venda e o filtro "Com devolução" na listagem de Vendas; cascos
-  em comodato e o extrato na ficha da pessoa; os alertas novos no painel do Dashboard (D40); o vale passa a valer na forma de devolução
-  do F3-B11.
+  7 dias), com a loja permitida conferida pela loja de emissão; tela `/vendas/vales` e o **item de menu novo "Vales"** no grupo Vendas do
+  `menu.ts`, com `vendas.ver`; nenhuma resposta leva o `conferencia_hash`.
+- **Entregas – venda e pessoa:** bloco "Trocas" no detalhe da venda; o filtro "Devolução" da listagem de Vendas já existe
+  (`DEVOLUCOES_FILTRO_VENDA`: sem devolução, parcial, total): só conferir com vendas trocadas; cascos em comodato e o extrato (lido de
+  `movimentos_comodato`, F3-B39) na ficha da pessoa.
+- **Entregas – o vale na forma de devolução do cancelamento (F3-B11):** o ERP emite o vale na mesma transação: código por
+  `montarCodigoVale(loja, CAIXA_ERP, sequencial)` com a `numeracoes` `vale` do caixa 0 (já existe), `origem_tipo = 'venda'`, a loja da venda,
+  validade por `pdv.vale_compra_validade_dias`, cliente obrigatório acima de `pdv.vale_exige_cliente_acima` (o da venda, ou escolhido no
+  modal), movimento `emissao` e, com `pdv.vale_exige_conferencia`, o resumo dos 4 dígitos (`gerarCodigoConferenciaVale`,
+  `resumirCodigoConferenciaVale`). O valor é o total **menos a parte que foi paga com vale**, que volta ao próprio vale pelo
+  `estorno_utilizacao` do F3-B42 (senão o cliente receberia duas vezes). Os 4 dígitos voltam **uma única vez** na resposta, para o vale
+  impresso pelo navegador, e nunca vão a log nem à auditoria; fechou sem imprimir, cancela-se o vale e emite-se um avulso no caixa. A opção só
+  fica disponível (na prévia `GET /vendas/:id/cancelamento` e na gravação) com a v3 do `venda.finalizada` anunciada no
+  `versoesSchemaAceitas()`: antes disso nenhum caixa aceita vale. Trocar os testes que hoje fixam a recusa (`vendas.spec.ts`,
+  `cancelamento-erp.test.ts`, `Vendas.test.tsx`). O F3-B59 (devolução no ERP) reusa a emissão.
+- **Entregas – alertas no painel do Dashboard (D40):** `VALE_SALDO_NEGATIVO` e `VALE_INVALIDO_UTILIZADO` gravados como **críticos** e em
+  `TIPOS_ALERTA_PAINEL`, com o link para `/vendas/vales/:id` (o `AlertaCriticoDashboard` ganha o vale e a venda) e visíveis a quem tem `vendas.ver` (os
+  dos terminais continuam com `terminais.ver`; a chave do cache passa a separar os dois). "Ciente" na tela do vale, com `vendas.cancelar` e
+  auditoria; o do saldo negativo fecha sozinho quando o saldo volta a zero ou mais. O `CANCELAMENTO_DE_VENDA_COM_TROCA` (F3-B44, dinheiro
+  em dobro) também é **crítico** e entra no painel, com o link e o "Ciente" na venda. Os demais alertas de troca são **avisos** no
+  detalhe da venda, fora do painel; o `VALE_DESCONHECIDO` (aviso) aparece na tela de Vales, com "Ciente". As entidades `vales` e `trocas`
+  entram na tela de Auditoria (`apps/erp-web/src/paginas/auditoria/entidades.ts`).
 - **Migrações:** nenhuma.
-- **Testes:** integração do cancelamento (o vale cancelado desce; usado depois abre `VALE_INVALIDO_UTILIZADO`) e da liberação da
-  reserva; 403 e loja não permitida; vitest das telas.
-- **Pronto:** o alerta do vale negativo aparece no Dashboard; o dono acha qualquer vale pelo código.
-- **Depende de:** F3-B42, F3-B43.
+- **Testes:** integração do cancelamento do vale (o cancelado desce; usado depois abre `VALE_INVALIDO_UTILIZADO`) e da liberação da
+  reserva; venda cancelada com vale: o vale emitido paga uma venda no caixa de teste com os 4 dígitos, a venda paga em parte com vale emite só
+  o restante, a repetição do pedido não emite outro, dois cancelamentos ao mesmo tempo não repetem o código, e os dígitos não aparecem
+  no log nem na auditoria; sem a v3 anunciada, 422; Dashboard com só `vendas.ver`, só `terminais.ver` e os dois; o alerta fecha com o saldo
+  em zero; 403 e loja não permitida; vitest das telas.
+- **Pronto:** o alerta do vale negativo aparece no Dashboard e leva ao vale; o dono acha qualquer vale pelo código; o vale emitido no
+  cancelamento pelo ERP é aceito no caixa.
+- **Depende de:** F3-B11, F3-B39, F3-B42, F3-B43, F3-B45.
+
+#### F3-B50A – Trocas e devoluções nos relatórios de venda (ERP 16.11, 16.13, 16.15, 16.17; D131)
+- **Tamanho:** M · **Rigor:** completo (dinheiro; muda números que o dono já usa)
+- **Entregas:** o que o PR-REL deixou para as trocas (D131; plano dos relatórios › fora do escopo), pela **D221**: a devolução abate no
+  **dia operacional da troca** (o da sessão do caixa; na feita no ERP, o de `ocorrida_em` pelo corte da loja), em linha própria, e o dia da
+  venda original, talvez já fechado e conferido, **nunca muda**:
+  - Tipo **"Trocas"** no Vendas geral (`TIPOS_VENDAS_GERAL`): uma linha por troca registrada (não cancelada), do caixa ou do ERP, com a
+    loja, o caixa, o cliente, a venda de origem (ou "sem venda de origem"), a resolução e o valor devolvido, com os totais à parte, como o
+    "Canceladas"; tela e Excel iguais;
+  - **a regra da devolução** numa peça comum no `comum-vendas.ts`: Σ `itens_troca.valor_total` das trocas registradas no período, com a
+    quantidade e o custo da entrada (inclusive na avaria; no produzido e no complemento, os insumos não voltam, então o custo fica inteiro);
+  - **Produtos vendidos, Produtos x Clientes e Curva ABC:** a devolução entra como linha ou coluna "Devolvido" do produto no período da
+    troca, e os totais, o custo e o lucro saem líquidos dela. O produto devolvido e não vendido no período aparece com o valor negativo;
+    na Curva ABC ele fica em C, fora do 100%, como o de lucro negativo (D160). O Produtos x Clientes usa o cliente da venda de origem
+    (senão o da troca);
+  - **Vendas geral (Tipo "Vendas"), Evolução e Dashboard:** a venda continua com o total cobrado, o período ganha "Devolvido" e o total
+    líquido é vendas − devolvido. Sem isso, a troca imediata contaria a mercadoria duas vezes: na venda original e na venda nova paga com o
+    vale. **Por forma de pagamento** não muda: mostra o que foi recebido em cada forma, e a nota explica a diferença.
+- **Migrações:** nenhuma (se a carga pedir um índice, a próxima livre na hora do bloco, conferida, com o merge depois das 17h).
+- **Testes:** a massa comum ganha troca parcial, total, com avaria, de produzido, sem origem, cancelada e **feita num dia posterior ao da
+  venda**, com conta à mão: o dia da venda original com os mesmos números de antes da troca; no período da troca, o mesmo líquido em Vendas
+  geral, Produtos vendidos, Evolução, Curva ABC e Dashboard; a troca imediata sem contar a mercadoria duas vezes; sem troca, os números de
+  hoje não mudam; sem `vendas.ver_lucro`, custo e lucro nulos; tela × Excel; carga; vitest.
+- **Pronto:** o critério 23.3 nº 4 ("o ERP mostra a troca no Relatório Geral de Vendas") passa em integração e na tela.
+- **Depende de:** F3-B43, F3-B44, F3-B50.
 
 ### PR-27 – Baixa interna e a release R4 (PDV 0.15.0)
 
-#### F3-B51 – Baixa interna na nuvem (PDV 16.14; MD 7.3, 7.7) — condicional à F3-Q32 (A)
-- **Tamanho:** M · **Rigor:** completo (estoque)
-- **Entregas:** v3 do `venda.finalizada`: venda paga **só** com formas `consumo_interno` vira `BAIXA_INTERNA` no lugar de `VENDA_PDV`
-  (componentes do kit e insumos também como `BAIXA_INTERNA`, registrado no README); mistura com forma comum ou forma divergente do
-  cadastro **aplica como venda comum** com `BAIXA_INTERNA_MISTURADA` (nunca recusa, Padrões); comissão 0; cancelamento com
-  `ESTORNO_BAIXA_INTERNA` ao custo original; a marca dos relatórios sai dos `pagamentos_venda` por junção (**sem**
-  `vendas.baixa_interna`); o ERP recusa mudar o `tipo_forma` de uma forma já usada; MD 7.3 atualizada.
-- **Migrações:** nenhuma.
-- **Testes:** integração nos PostgreSQL 16 e 18: FEFO por lote, custo médio, cancelamento ao custo original, mistura aplicada como venda
-  com o alerta, a forma editada depois da venda e o Reprocessar dando o mesmo resultado, o v1 do caixa antigo igual;
-  `recalcular-saldos` idêntico.
-- **Pronto:** critério 16.14 "o ERP mostra `BAIXA_INTERNA` na Movimentação e nada em vendas".
-- **Depende de:** F3-B4, F3-B1.
+A baixa interna deixou de ser condicional: a F3-Q32 foi decidida (A) na **D102**. Os blocos F3-B52b e F3-B52c nasceram na revisão do
+plano de 24/12/2026: o primeiro porque os relatórios do PR-REL e o Dashboard passaram a contar toda venda finalizada; o segundo porque,
+sem o PR-22, a R4 sairia sem versão mínima e sem volta de uma migração local que falha. Ordem: F3-B51, B52, B52b, B52c, B53. Decisões
+desta revisão: D232 a D243 (roadmap §16; `docs/planos/decisoes-do-dono.md`).
 
-#### F3-B52 – Baixa interna no caixa e no ERP
+**No dia do merge** (o vigia implanta sozinho, D119): os caixas instalados (0.13.0 e 0.14.0) continuam iguais; no ERP, as formas de
+baixa interna continuam inativas e não se deixam ativar (a trava do F3-B51) até todos os caixas estarem na 0.15.0; os relatórios dão os
+mesmos números, porque ainda não há baixa interna. O PR não tem migração, então o merge não precisa esperar a noite.
+
+#### F3-B51 – Baixa interna na nuvem (PDV 16.14; ERP 10.2; MD 7.3; SYNC 10.1, 10.2, 10.4) — D102
+- **Tamanho:** M/G · **Rigor:** completo (estoque)
+- **Entregas:**
+  - **uma detecção só**, no lugar da que hoje vive dentro do `dadosComissao` e só roda com vendedor válido: a venda é baixa interna
+    quando há pagamento aprovado e **todos** têm `tipo_forma = 'consumo_interno'` no evento **e** no cadastro da forma. Roda em toda
+    venda e serve à comissão, ao tipo de movimento e ao alerta;
+  - **estoque**, só no evento que nasceu na v3 (`versaoOrigem >= 3`): `BAIXA_INTERNA` no lugar de `VENDA_PDV`, `VASILHAME_VENDIDO` e
+    `BAIXA_INSUMO`, isto é, no item, no componente do combo, no casco cobrado, no insumo da ficha técnica e no complemento (próprio ou
+    por ficha). A v1 e a v2 continuam com os movimentos de hoje, também no Reprocessar;
+  - **vasilhames**: o caixa não aceita a forma com casco emprestado nem vazio trazido (F3-B52). Se o evento chegar assim mesmo, aplica:
+    os `VASILHAME_DEVOLVIDO` e `VASILHAME_EMPRESTADO` do bloco `vasilhames` ficam com o tipo próprio;
+  - **mistura** com forma comum, ou `tipo_forma` do evento diferente do cadastro: aplica como venda comum (nunca recusa, Padrões), com o
+    alerta crítico `BAIXA_INTERNA_MISTURADA` (deduplicação `baixa_interna_misturada:<venda_id>`), no painel da D40 (`TIPOS_ALERTA_PAINEL`)
+    com o texto "Venda <número> do caixa <n>: baixa interna misturada com outra forma; entrou como venda. Confira e, se for o caso,
+    cancele." e o link para a venda. Fecha com o cancelamento da venda ou pelo "Ciente" do F3-B50;
+  - **cancelamento** (caixa e ERP): `BAIXA_INTERNA: 'ESTORNO_BAIXA_INTERNA'` no mapa `ESTORNO_DO_MOVIMENTO`, ao custo da saída original.
+    Sem essa linha o cancelamento não devolve nada ao estoque e não dá erro;
+  - **comissão:** nada a fazer; o F3-B28 já grava `comissao_pct` e `valor_comissao` **nulos** (D142), não 0. A detecção nova não muda isso;
+  - **`tipo_forma` de forma usada não muda:** `PUT /formas-pagamento/:id` recusa com 422 no campo `tipoForma` quando existe pagamento com
+    a forma (`ix_pagamentos_venda_forma_pagamento_id`), e a tela desabilita o campo com a explicação. Vale para todas as formas: a
+    comissão e o tipo do movimento leem o `tipo_forma`. Contra a corrida com a primeira venda, o handler relê o `tipo_forma` depois do
+    `INSERT` dos pagamentos (a FK já segura a linha da forma): mudou no meio, a transação do evento é refeita;
+  - **trava por versão na forma** (a baixa interna é uma forma, não uma chave, e o `VERSAO_PDV_DA_CHAVE` não a cobre): no `POST` e no
+    `PUT`, a gravação que passa a oferecer uma forma `consumo_interno` (ativa e com `usa_pdv`) numa loja é recusada com 422
+    `TERMINAIS_DESATUALIZADOS` enquanto houver terminal ativo abaixo da `VERSAO_PDV_R4` nessa loja (forma sem loja = todas). Reusa
+    `terminaisAtivos`, `abaixoDaVersao` e a regra de detalhes de `configuracoes/versao-pdv.ts`, com o mapa `VERSAO_PDV_DA_FORMA` no
+    shared. Desativar, tirar loja e regravar o que já valia sempre pode;
+  - a marca dos relatórios sai dos pagamentos (**sem** `vendas.baixa_interna`, Padrões); a condição é do F3-B52b.
+- **Arquivos:** `apps/api/src/sync/handlers/{vendas.ts,cancelamento.ts,alertas.ts}` (`dadosComissao`, `montarMovimentos`),
+  `apps/api/src/vendas/estorno-venda.ts`, `apps/api/src/formas-pagamento/formas-pagamento.controller.ts`,
+  `apps/api/src/configuracoes/versao-pdv.ts`, `apps/api/src/dashboard/dashboard.controller.ts`, `packages/shared/src/configuracoes.ts`,
+  `apps/erp-web/src/paginas/formas-pagamento/FormasPagamento.tsx`.
+- **Migrações:** nenhuma (os tipos de movimento vieram na 0029 e a permissão na 0031).
+- **Testes:** integração nos PostgreSQL 16 e 18:
+  - FEFO por lote, custo médio, combo, ficha técnica, complemento e casco cobrado, todos como `BAIXA_INTERNA`; vazio trazido e casco
+    emprestado forjados mantêm o tipo próprio;
+  - cancelamento pelo **caixa** e pelo **ERP** devolvendo tudo ao custo original, com combo, ficha técnica e complemento;
+  - mistura e forma divergente aplicadas como venda, com um alerta só no reenvio; a detecção sem vendedor na venda;
+  - a **v1 e a v2** iguais a hoje (o 0.14.0 grava a v2); o Reprocessar dando o mesmo resultado;
+  - `tipo_forma` de forma usada recusado; a primeira venda chegando ao mesmo tempo que a edição, nas duas ordens;
+  - a trava: ativar, acrescentar loja, criar já ativa, terminal de outra loja, desativar; loja não permitida e 403;
+  - `recalcular-saldos` idêntico; vitest da tela Formas de pagamento.
+- **Pronto:** a parte da Movimentação do critério 16.14 ("o ERP mostra a saída como `BAIXA_INTERNA`"); a despesa quitada pelo custo é da
+  **Fase 4** (F3-B52b).
+- **Depende de:** F3-B39 e F3-B42 (criam e completam a v3), F3-B10 e F3-B11 (o núcleo de estorno e o cancelamento pelo ERP), F3-B50
+  (a baixa do alerta).
+
+#### F3-B52 – Baixa interna no caixa (PDV 16.14, 13.3, 21.2, 21.6)
 - **Tamanho:** M · **Rigor:** completo (dinheiro)
-- **Entregas:** `consumo_interno` em `TiposDaFase` só com a v3; valor integral, sem mistura (o caixa impede na origem), liberação e motivo
-  de 3 a 255 caracteres em `vendas.observacao`, comprovante "BAIXA INTERNA — NÃO É DOCUMENTO FISCAL", sem gaveta e sem troco; fora da
-  contagem do fechamento (`ApuracaoCaixa`) e separada no resumo diário; `RegrasEstorno` só com `credito_cancelado`; no ERP, "Baixa
-  interna" marcada e filtrada em Vendas, fora dos totais.
+- **Entregas:**
+  - **a forma no pagamento:** `consumo_interno` liberada no `RegrasFormaPagamento.Fluxo` só com a v3 do `venda.finalizada` anunciada
+    (`RecursoNuvem.OndaR4`, do F3-B46); sem ela, `Indisponivel`, como hoje. Valor sempre o total, sem mistura nos dois sentidos, sem
+    troco, sem gaveta, sem CPF na nota nem cliente obrigatório;
+  - **recusas com o motivo na tela:** desconto ou acréscimo **manual** ("Remova o desconto (ou o acréscimo) para lançar a baixa
+    interna"), casco emprestado, vazio trazido e crédito de casco. A **promoção automática** é aceita e não mexe no preço: a baixa vale
+    pelo custo e fica fora das vendas;
+  - **sem vendedor e sem limite de valor:** a forma já pede o supervisor. Hoje as duas perguntas saem no F10, antes da forma; com uma
+    forma `consumo_interno` oferecida na loja, a `pdv.solicita_vendedor_finalizacao` e o `ConferirLimiteValorAsync` passam para o
+    lançamento do primeiro pagamento que não seja baixa. Sem a forma oferecida, nada muda;
+  - **liberação:** `pdv.pagamento.consumo_interno` no `PermissoesParaLancar` (soma com a de forma com senha); a ação `consumo_interno`
+    passa de `ACOES_LIBERACAO_FASE3` para `ACOES_LIBERACAO_VENDA` no shared e entra no `AcaoLiberacao` do PDV
+    (`testes/sync/eventos.conferencias.json`). Quem já tem a permissão não gera a linha de liberação, mas **também** informa o motivo;
+  - **motivo** de 3 a 255 caracteres (sem os espaços das pontas), por uma operação nova na `Venda` que grava a `Observacao` (hoje com
+    `set` privado) junto com o pagamento e a limpa se o pagamento for removido; o `FabricaEventos` já envia a coluna;
+  - **comprovante** "BAIXA INTERNA — NÃO É DOCUMENTO FISCAL" (1 via: itens, quantidades, motivo, operador, quem liberou, data e hora);
+  - **fechamento:** `consumo_interno` fora das `oferecidas` do `PrepararFechamentoAsync` **e** dos pagamentos do `ApurarAsync` e do
+    `ApuracaoCaixa.Calcular`, para a forma não aparecer na contagem nem com zero; no resumo diário (`ResumoDiario`), linha própria
+    "Baixa interna" (quantidade e valor de venda), fora do total e do ticket;
+  - **cancelamento:** caso próprio no `RegrasEstorno.Opcoes` só com `credito_cancelado` ("Cancelar a baixa (nada sai da gaveta)"). Hoje a
+    forma quitada cai em "Devolver em dinheiro" como padrão, e o caixa devolveria um dinheiro que nunca entrou.
+- **Arquivos:** `apps/pdv/src/GenesisPDV.Core/Vendas/{PagamentoVenda.cs,CancelamentoVenda.cs,Constantes.cs,Venda.cs}`,
+  `GenesisPDV.Core/Caixa/{ApuracaoCaixa.cs,ResumoDiario.cs,PermissoesPdv.cs}`, `GenesisPDV.Data/Repositorios/RepositorioCaixa.cs`,
+  `GenesisPDV.App/Servicos/{ServicoVenda.cs,ServicoCaixa.cs}`, `GenesisPDV.App/ViewModels/VendaViewModel.cs`,
+  `GenesisPDV.Fiscal/LayoutComprovanteVenda.cs`, `packages/shared/src/sync/eventos.ts`.
 - **Migrações:** nenhuma.
-- **Testes:** critérios 16.14; o fechamento não pede a contagem da forma; o cancelamento não tira dinheiro da gaveta; com a v3 não
-  anunciada, a forma fica escondida; vitest.
+- **Testes:** os critérios 16.14 do caixa (o da loja NFC-e fica para a 3F e o da despesa para a Fase 4); mistura recusada nas duas ordens;
+  cada recusa; promoção automática aceita; limite e vendedor pedidos só na venda comum; motivo (bordas, remoção do pagamento); a forma
+  ausente do fechamento pelas **duas origens** (oferecidas e pagamentos), com e sem baixa na sessão; o cancelamento não tira dinheiro da
+  gaveta; com a v3 não anunciada, a forma fica escondida; a venda recuperada da nuvem mantém o motivo; TelasTests.
+- **Pronto:** "Avarias" lançada num caixa de teste com supervisor e motivo, sem dinheiro no fechamento, e cancelada sem mexer na gaveta.
+- **Depende de:** F3-B51, F3-B46, F3-B24, F3-B28, F3-B36.
+
+#### F3-B52b – Baixa interna fora das vendas no ERP: relatórios, Dashboard, caixa e cancelamento (ERP 10.2, 15.4, 16)
+- **Tamanho:** M · **Rigor:** completo (dinheiro)
+- **Entregas:**
+  - **uma condição só** em `relatorios/comum-vendas.ts`, com a regra do F3-B51: a venda tem pagamento e todos (aprovados, ou estornados
+    na cancelada) são `consumo_interno` no pagamento e na forma. O pagamento já guarda o `tipo_forma`, e o do cadastro não muda depois
+    de usado, então o resultado de um período fechado não muda;
+  - aplicada em: `VENDA_CONTA` (Vendas geral, Produtos vendidos, Vendas por forma de pagamento, Evolução, Produtos x Clientes e Curva
+    ABC), `VENDA_CANCELADA` do Vendas geral, as **duas** consultas de venda do Dashboard, o resumo de vendas do detalhe
+    da sessão (`sessoes-caixa.controller.ts`) e os totais da listagem de Vendas. O relatório Fechamento de caixa não muda: ele não soma
+    vendas, e a forma não chega à contagem (F3-B52);
+  - o resumo da sessão ganha "Baixas internas: N", para a quantidade de vendas do caixa e a do ERP não parecerem divergentes;
+  - **tela Vendas:** a baixa aparece na lista com a marca "Baixa interna", fora dos totais, e o filtro "Baixa interna" (todas, só elas,
+    sem elas); no detalhe, a marca e o motivo;
+  - **cancelar pelo ERP:** `exigeFormaDevolucao` falso na baixa interna (não houve pagamento de cliente), e o modal troca o texto de
+    devolução por "A mercadoria volta ao estoque; não há dinheiro a devolver.";
+  - na nuvem, o `devolvido_em_dinheiro` de um `consumo_interno` cancelado **não** é recusado (fato consumado): aplica, como hoje;
+  - **o que fica para a Fase 4**, escrito no roadmap: a despesa já quitada pelo custo (PDV 16.14, item 8), gerada **também para as baixas
+    gravadas antes dela**, a partir do `custo_total` da venda e do `plano_contas_id` da forma, sem as canceladas.
+- **Arquivos:** `apps/api/src/relatorios/{comum-vendas.ts,vendas-geral.ts}`, `apps/api/src/dashboard/dashboard.controller.ts`,
+  `apps/api/src/vendas/{vendas.controller.ts,sessoes-caixa.controller.ts,cancelamento-erp.ts}`,
+  `apps/erp-web/src/paginas/vendas/{Vendas.tsx,CancelarVenda.tsx,FechamentosCaixa.tsx}`, o texto da base dos relatórios.
+- **Migrações:** nenhuma; se a carga pedir um índice, a próxima livre na hora do bloco, conferida (e o merge depois das 17h, para o
+  vigia implantar de madrugada).
+- **Testes:** uma baixa interna, uma cancelada e uma venda misturada na `massa-relatorios-vendas.ts`, com um teste em **cada** relatório,
+  no Dashboard, no resumo da sessão e nos totais da listagem: a baixa fora, a misturada dentro, e o mesmo total em todos; a prévia do
+  cancelamento sem a forma de devolução; `pnpm --filter api carga:relatorios-vendas` refeito com baixas na massa, dentro das metas do
+  PR-REL (a condição pesa nas consultas otimizadas lá); vitest das telas.
+- **Pronto:** a parte "nada aparece no relatório de vendas" do critério 16.14; uma avaria não muda nenhum número de faturamento, lucro ou
+  quantidade de vendas.
 - **Depende de:** F3-B51.
 
-#### F3-B53 – Release R4 (PDV 0.15.0): anúncio da v3 e ensaio
-- **Tamanho:** P · **Rigor:** enxuto
-- **Entregas:** ligar o anúncio de `venda.finalizada` v3 e `vasilhame.movimentado` v2 (e dos tipos `troca.registrada`, `vale.*`,
-  `pessoa.criada_no_caixa`); versão 0.15.0; READMEs; ensaio 0.15 × API nova e o mais antigo em uso, o 0.13 e o 0.14 × API nova com
-  promoção, cliente novo, comodato, vale, troca e baixa interna; publicação pelo canal beta (caixa da Treino) e depois estável (pelo
-  Velopack, ou pelo instalador atual sem o PR-22); as chaves das promoções, do comodato, do vale como pagamento e da baixa interna só
-  ligam com a **trava dura** (0 terminais ativos abaixo da 0.15); roteiro manual e nota de versão.
+#### F3-B52c – Versão mínima do caixa e a volta de uma atualização que falha, sem o Velopack (SYNC 17.3, 17.4; PDV 32.5, 32.6)
+- **Tamanho:** M · **Rigor:** completo (banco do caixa, ativação)
+- **Objetivo:** a parte do PR-22 que a R4 não pode esperar. Hoje nada grava em `versoes_app_pdv`, então a trava só confere os caixas na
+  hora de ligar o recurso: um caixa reinstalado depois com um instalador antigo entraria e cobraria outro preço. E a migração local que
+  falha deixa o caixa numa tela de erro sem saída.
+- **Entregas:**
+  - **versão mínima:** `implantar.sh pdv minima <X.Y.Z>` na VPS, que lê o instalador **publicado** na página de download (arquivo,
+    tamanho, sha256) e chama o comando novo `dist/cli/pdv-versao.js` para gravar a versão em `versoes_app_pdv` (`windows_x64`,
+    `estavel`) com `versao_minima = true`. Recusa versão que não é a publicada e, sem `--forcar`, enquanto houver terminal ativo abaixo
+    dela em alguma empresa (mostra só a contagem); `--desfazer` tira a marca. Sem tabela nova: o heartbeat (aviso no login) e a ativação
+    (426) já leem a tabela;
+  - **alerta no ERP** quando um terminal ativo fica abaixo da versão de um recurso com trava **já ligado** (chave do
+    `VERSAO_PDV_DA_CHAVE` com `trava`, ou forma do `VERSAO_PDV_DA_FORMA` oferecida na loja): aviso na linha do terminal e no Dashboard, com
+    o recurso e a versão pedida; fecha quando o caixa atualiza ou o recurso é desligado;
+  - **migração local que falha:** o `InicializadorBanco` fecha as conexões, devolve o banco pela cópia `antes-migracao` que ele mesmo
+    acabou de fazer (arquivo temporário conferido e troca do arquivo, sem `-wal` nem `-shm`) e lança uma exceção própria; o
+    `ShellViewModel` mostra "A atualização do caixa não deu certo. Nada foi perdido: instale de novo a versão anterior e avise o
+    suporte", com o endereço dos instaladores. Abrir de novo a versão nova tenta outra vez, com a mesma volta. Nenhuma venda se perde: a
+    falha acontece antes do login. O fato vai para o log do dia;
+  - **volta depois de atualizar bem** (defeito achado em uso): em Restaurar backup, a cópia "antes de atualizar o banco" ganha "Voltar à
+    versão anterior", que restaura e **fecha** o programa em vez de reabrir (reabrir migraria de novo). Só com a fila de envio vazia, ou
+    com a confirmação do suporte: as vendas já enviadas voltam da nuvem pela re-hidratação (SYNC 22.2); as não enviadas ficam na cópia
+    `antes-restauracao`. O caminho preferido continua sendo uma versão corrigida por cima;
+  - o roteiro da volta em `docs/implantacao/roteiro-volta-versao-pdv.md` (as duas situações, o instalador anterior no GitHub Release e o
+    que acontece com as vendas feitas depois), com a ordem: com a mínima já marcada, `--desfazer` antes de voltar um caixa.
+- **Arquivos:** `apps/api/src/cli/pdv-versao.ts` (novo), `infra/producao/implantar.sh`, `apps/api/src/configuracoes/versao-pdv.ts`,
+  `apps/api/src/terminais/`, `apps/api/src/dashboard/dashboard.controller.ts`, `apps/pdv/src/GenesisPDV.Data/InicializadorBanco.cs`,
+  `apps/pdv/src/GenesisPDV.Data/Backup/RestauracaoBackup.cs`, `apps/pdv/src/GenesisPDV.App/ViewModels/{ShellViewModel.cs,RestaurarBackupViewModel.cs}`.
 - **Migrações:** nenhuma.
-- **Pronto:** a API da onda em produção antes da 0.15.0; `dotnet test` do PDV no Windows do dono; roteiro registrado.
-- **Depende de:** F3-B34..B52.
+- **Testes:** integração do comando (publicada, não publicada, terminal abaixo, desfazer) e da **ativação com versão antiga com o recurso
+  ligado** (426); o heartbeat com a mínima lido pelo 0.13.0 e pelo 0.14.0 sem erro; o alerta abre e fecha; o dublê do `implantar.sh` e o
+  shellcheck; PDV com uma migração que **falha de propósito** (na primeira e no meio de várias): o banco volta igual ao
+  da cópia, com a fila pendente, e a versão anterior o abre; a volta depois de vendas enviadas, com o PDV da tag `pdv-v0.14.0` e os
+  eventos v3 que ele não conhece (não pode travar a re-hidratação nem repetir número de venda).
+- **Pronto:** "falha de migração com o banco intacto" da Definição de pronto demonstrada sem o PR-22; "canal beta e atualização
+  automática" continua pendente do PR-22.
+- **Depende de:** F3-B51 (a trava da forma), F3-B12.
+
+#### F3-B53 – Release R4 (PDV 0.15.0): anúncio da v3 e ensaio
+- **Tamanho:** M · **Rigor:** enxuto (versão e documentação), mas com o ensaio completo
+- **Pré-requisitos:**
+  - o **roteiro da R3** rodado e registrado pelo dono. Se a loja for direto do 0.13.0 para a 0.15.0, o roteiro da R4 leva também os itens
+    da R3 (gelada, F8, complementos, lote, etiqueta, logotipo, crachá);
+  - a **cópia do banco fora da VPS** (BV-B5, D163) em produção, com uma restauração ensaiada a partir dela: da R4 em diante a nuvem guarda
+    o que o caixa não consegue reenviar (vale emitido ou cancelado no ERP);
+  - o **F3-B71** (PR próprio) em produção: sem o `db:pos-restauracao`, um banco restaurado deixaria os caixas com o cadastro velho.
+- **Entregas:**
+  - **anúncio:** `venda.finalizada` passa a **[1, 2, 3]** e `vasilhame.movimentado` a [1, 2], mais os tipos novos em v1
+    (`troca.registrada`, `vale.*`, `pessoa.criada_no_caixa`). A **v2 não sai**: o 0.14.0 só abre as telas da onda R3 com a versão 2 exata
+    na lista (`RecursoNuvem.OndaR3`); com [1, 3], perderia complementos, gelada, F8, lote e suspensão e voltaria a gravar a v1;
+  - versão 0.15.0 no `Directory.Build.props`; READMEs (API, ERP, PDV);
+  - **ensaio** `ReleaseR4E2ETests` (PDV desta árvore × API desta árvore) com promoção, cliente novo, comodato, vale, troca, baixa interna e
+    o cancelamento dela; mais a **atualização direta de um banco da 0.13.0** (e da 0.14.0) para a 0.15.0, com venda pendente na fila;
+  - **matriz de compatibilidade:** o 0.13.0 e o 0.14.0 das tags contra a API nova **vendendo normalmente**, com os dados novos descendo no
+    pull (promoções, vales, formas `consumo_interno` inativas e ativas). Eles não têm troca, vale nem baixa: o ensaio não pede isso deles.
+    A lista de tags é a do job `compatibilidade` (PR-24); conferir antes, no ERP › Terminais, a versão de cada caixa em uso;
+  - **publicação, sem canal beta** (o canal por terminal é do PR-22): com a API da onda no ar, o dono cria o release `pdv-v0.15.0` marcado
+    como **pre-release** (o vigia e a página de download o ignoram) e instala só no caixa da **Treino**, pelo arquivo do release; roteiro
+    aprovado, desmarca o pre-release, e o vigia publica para todos. O `preparar-release-manual.sh --conferir`, que hoje recusa o
+    pre-release, ganha a opção `--pre-release` (confere os arquivos e a tag e diz que ainda não está na página); o `PASSO-A-PASSO.txt` traz
+    os dois momentos;
+  - **mínima:** com **todos** os caixas na 0.15.0, o dono roda `implantar.sh pdv minima 0.15.0` (F3-B52c) e só depois liga os recursos;
+  - **o que o dono liga, e com qual trava:** promoções e comodato pela chave (`VERSAO_PDV_DA_CHAVE`, trava dura); "Avarias" e "Baixas de
+    utilização em loja" ativadas em ERP › Formas de pagamento (a trava do F3-B51), sem migração que as ative sozinha; o vale como
+    pagamento **sem chave nem trava** (D225): aparece com a v3 anunciada e a forma "Vale Compra" ativa e com "usa no PDV". O comodato só depois do "ok" do contador, e a primeira troca só com todos os caixas da loja na
+    0.14.0 ou mais nova;
+  - **documentos:** `docs/implantacao/notas-versao-pdv-0.15.0.md` (com "as formas de baixa interna só se ativam com todos os caixas na
+    0.15.0") e `docs/implantacao/roteiro-release-r4.md` (instalação, promoção, cliente, comodato, vale, troca, **uma baixa interna e o
+    cancelamento dela** na Treino, fechamento sem a forma na contagem, volta de versão), com a tabela "coberto na sessão / no roteiro /
+    não coberto"; a parte da R4 do `docs/implantacao/checklist-ligar-fase3.md` (F3-B69: recurso, tela, valor sugerido, versão mínima,
+    permissões, teste no balcão), criada aqui se ainda não existir; a frase da trava no `roteiro-release-r3.md` conferida.
+- **Arquivos:** `apps/api/src/sync/handlers/` (os `anunciada: false` da onda), `apps/api/src/sync/contratos-eventos.spec.ts`,
+  `apps/api/test/integracao/versoes-eventos.test.ts`, `apps/pdv/tests/GenesisPDV.E2E.Tests/`,
+  `apps/pdv/instalador/linux-wine/{preparar-release-manual.sh,publicar-release.sh,teste/}`, `docs/implantacao/`.
+- **Migrações:** nenhuma.
+- **Testes:** a lista exata de versões anunciadas (`contratos-eventos.spec.ts` e `versoes-eventos.test.ts`) com a **v2 exigida**; a matriz
+  com o `pdv-v0.13.0` e o `pdv-v0.14.0`, este ainda com as telas da R3 abertas e gravando a v2; o dublê do `--conferir --pre-release`.
+- **Pronto:** a API da onda em produção antes do release; `verificar-local.sh` verde com a matriz na tabela do PR; D63 feita; `dotnet test`
+  do PDV no Windows do dono; o roteiro da Treino registrado **antes** de desmarcar o pre-release.
+- **Depende de:** F3-B34..B52c, inclusive o B37A e o B50A; F3-B71; BV-B5.
 
 ### PR-28 – Venda no ERP e devolução
 
+**Regras do PR inteiro (revisão de 24/12/2026):**
+- **Dependências de `main`:** começa com os PR-23 a PR-27 juntados. O PR-24 (comodato), o PR-25 (vale e troca) e o PR-27 (baixa
+  interna) ainda mudam o `montarMovimentos`, e a extração do F3-B57 parte da versão final dele.
+- **Numeração:** a migração, as decisões técnicas (API, ERP, PDV) e as do dono usam **o próximo número livre na hora do bloco,
+  conferido** no journal do Drizzle, nos READMEs e no roadmap §16. A única migração do PR é a do F3-B56. Nenhuma migração EF, nenhum
+  evento novo e nenhuma mudança em `versoes_schema`.
+- **O merge é a implantação** (D119). Este PR recria um trigger da `vendas`: o corpo do PR pede a liberação do merge **depois das 17h**,
+  para o vigia implantar depois da meia-noite, com as lojas fechadas.
+- **O que muda no dia do merge** (vai no corpo do PR): no ERP, quem tem `vendas.criar` passa a ver "Nova venda", e quem tem
+  `vendas.cancelar` e `vendas.ver`, "Devolução"; quem edita as configurações vê o editor de templates. Nos caixas instalados, nada: eles
+  recebem o template que o dono editar, mas nenhuma versão até o 0.14.0 lê templates, e só a partir do 0.14.0 mostram a devolução feita
+  no ERP. A tela só aparece no menu com o PR inteiro (nenhum bloco é juntado sozinho).
+- **Matriz de compatibilidade obrigatória**, embora o PR seja só de nuvem: mexe no handler do `venda.finalizada`, nas tabelas que descem
+  (`vales`, `vendas_status_pdv`, `templates_documentos`) e na `packages/shared`. Roda o `apps/api/test/e2e-pdv/compatibilidade.sh` (o job
+  `compatibilidade` do `verificar-local.sh`, do PR-24) com um vale emitido no ERP e uma venda devolvida no ERP descendo, e o resultado
+  vai na tabela do PR.
+- **Dado que só existe na nuvem:** o caixa não consegue reenviar a venda, a devolução e o vale feitos no ERP. A cópia do banco fora da
+  VPS (BV-B5) tem de estar em produção, com um ensaio de restauração, antes de o dono começar a usar a venda do ERP; com ela em uso,
+  avaliar um backup extra no meio do dia.
+- O PR preenche as suas linhas do `docs/implantacao/checklist-ligar-fase3.md` (F3-B69): permissões, "Nº da próxima venda", as chaves da
+  aba Vendas e os templates.
+- **Decisões desta revisão:** D244 a D251, com a D230 e a D231 do PR-26 (roadmap §16; `docs/planos/decisoes-do-dono.md`).
+
 #### F3-B54 – Cálculo da venda no shared, em decimal e com paridade com o caixa
-- **Tamanho:** M · **Rigor:** completo (dinheiro)
-- **Entregas:** `packages/shared/src/venda-calculo.ts`: `resolverPrecoDec` (o `resolverPreco` em `Dec`, com embalagem do F8, parcelado,
-  manual e a F3-Q40), `ratearVenda` com as garantias do `Rateio.cs` e a regra do líquido mínimo, `calcularVenda` (totais e limite de
-  desconto, excluído o de origem `cliente`); fixtures JSON de paridade **geradas depois do `MotorPreco` final** (F3-B17, F3-B18), lidas
-  pelo vitest e por um xUnit do PDV.
+- **Tamanho:** G · **Rigor:** completo (dinheiro, estoque)
+- **Entregas:** `packages/shared/src/venda-calculo.ts`, tudo em `Dec`:
+  - **preço:** `resolverPrecoDec`, a regra do `resolverPreco` (que já tem o F8 e o parcelado, F3-B17/B18) com o que falta, a
+    **embalagem** (candidato `preço ÷ fator` sem arredondar, com o desempate do `MotorPreco`) e o preço **manual**; sem promoção
+    automática (F3-Q40/D110). O `resolverPreco` atual (Simular do mix) passa a usar o `resolverPrecoDec` por baixo: uma regra só;
+  - **combo:** `expandirCombo` (como o `Venda.AdicionarCombo`): uma linha por componente com as colunas `kit_*`, a alternativa e o
+    acréscimo dela, e o rateio do `RateioCombo.cs` (peso = preço de varejo × quantidade; Σ = valor do combo; nenhuma linha abaixo de
+    R$ 0,01);
+  - **ficha técnica:** `componentesDaFicha` (como o `Venda.ComponentesEstoque`): os insumos do Produzido multiplicados, com a perda e em
+    3 casas, e a ficha do produto vinculado ao complemento;
+  - **totais:** `ratearVenda` com as garantias do `Rateio.cs` e a regra do líquido mínimo; `calcularVenda` (totais, frete em
+    `frete_rateado` e limite de desconto, excluído o de origem `cliente`);
+  - **vetores:** ampliar o `packages/shared/testes/precos/regra-preco.vetores.json`, que os dois lados já conferem (`precos.spec.ts` e
+    `PrecosVetoresTests.cs`), com a embalagem e o manual; arquivos novos só para rateio, combo, ficha e totais, lidos pelo vitest e por
+    um xUnit do PDV.
 - **Migrações:** nenhuma.
-- **Testes:** propriedade (Σ partes = valor; líquido mínimo); paridade com o `Rateio.cs` e o `MotorPreco`; `calcularVenda` passa no
-  `conferirSomasVenda`; nenhum vetor exige `valor_bruto = preço × quantidade` com `origem_preco = 'balanca'`.
-- **Pronto:** o ERP e a API calculam igual ao caixa.
-- **Depende de:** F3-B17, F3-B18.
+- **Testes:** propriedade (Σ partes = valor; líquido mínimo); paridade com o `MotorPreco`, o `Rateio.cs`, o `RateioCombo.cs` e o
+  `Venda.ComponentesEstoque`; combo com alternativa e acréscimo, com peso zero e com preço menor que R$ 0,01 por componente (recusado);
+  ficha com perda; `calcularVenda` passa no `conferirSomasVenda` (inclusive a soma do combo e o frete); o Simular do mix com os mesmos
+  resultados de antes; nenhum vetor exige `valor_bruto = preço × quantidade` com `origem_preco = 'balanca'`.
+- **Pronto:** o ERP e a API calculam igual ao caixa, do preço à ficha técnica.
+- **Depende de:** F3-B17, F3-B18, F3-B35, F3-B36 (a regra geral do líquido mínimo em C# nasce com as promoções).
 
 #### F3-B55 – Templates de documentos (ERP 9.6)
 - **Tamanho:** M · **Rigor:** completo (XSS)
-- **Entregas:** `renderizarTemplate(conteudo, dados)` com escape e as variáveis da 9.6; CRUD `/templates-documentos` com as permissões
-  de configurações e sanitização do HTML no servidor; ERP: editor (`@mantine/tiptap`), aba Orçamentos e seleção dos templates de venda
-  e recibo na aba Vendas, pré-visualização com dados inventados.
+- **Entregas:**
+  - **catálogo único de variáveis** no shared, por tipo de template, que aceita os nomes dos templates já gravados pelo seed em todas as
+    empresas (`{{orcamento.codigo}}`, `{{orcamento.itens}}`, `{{orcamento.total}}`, `{{venda.itens}}`,
+    `{{configuracao.vendas.titulo_recibo}}`) **e** os da ERP 9.6 (`{{orcamento.numero}}`, `{{itens}}`, `{{totais.*}}`), como
+    sinônimos; `renderizarTemplate(conteudo, dados)` com escape. Variável desconhecida é recusada ao gravar (422, com o nome dela);
+  - **template padrão novo** `impressao_venda` em `TEMPLATES_PADRAO` (hoje falta, e é o do botão Imprimir): o seed é idempotente e o cria
+    também nas empresas existentes, na pós-migração;
+  - CRUD `/templates-documentos` com as permissões de configurações e sanitização do HTML no servidor. O **formato é definido pelo
+    tipo**: `recibo_venda`, `vale_compra` e `cupom_*` são sempre `texto` (impressora térmica); os demais editados aqui, `html`. A **loja
+    não muda** depois de gravada (422 legível, antes do `tg_templates_documentos_filtro_imutavel`). Toda gravação com `travaVersao`,
+    porque a tabela desce aos caixas (`TEMPLATES_PDV`);
+  - ERP: editor `@mantine/tiptap` só nos `html` e texto simples nos `texto`; aba Orçamentos e seleção dos templates de venda e recibo na
+    aba Vendas; pré-visualização com dados inventados; `vendas.titulo_recibo` e `vendas.usa_recibo` com a ajuda do efeito real no ERP
+    (saem do "sem efeito ainda", com o aviso de que o caixa ainda não as lê, se for o caso no merge).
 - **Migrações:** nenhuma (o índice é do F3-B2).
-- **Testes:** XSS (`<script>`, `onerror`, `javascript:`); um padrão por tipo e loja; renderização; 403 e loja não permitida.
-- **Pronto:** imprimir venda e orçamento usa o template padrão.
+- **Testes:** XSS (`<script>`, `onerror`, `javascript:`); **todos os `TEMPLATES_PADRAO` renderizados sem variável desconhecida nem vazia**;
+  sinônimos com o mesmo resultado; `impressao_venda` criado numa empresa existente e não recriado se já houver padrão; formato divergente
+  do tipo e troca de loja recusados; um padrão por tipo e loja; 403 e loja não permitida.
+- **Pronto:** imprimir venda e orçamento usa o template padrão, com os templates que as empresas já têm.
 - **Depende de:** F3-B2, F3-B12.
 
 #### F3-B56 – Rascunho da venda ERP
-- **Tamanho:** M · **Rigor:** completo (grava documento, migração)
-- **Entregas:** `POST /vendas` (rascunho, número do caixa 0 reservado com `for update`, `canal = 'erp'`, `operador_id` = usuário),
-  `PUT /vendas/:id` (itens, pagamentos, complementos), `DELETE /vendas/:id` (só rascunho, exclusão lógica); permissões
-  `vendas.criar/editar/alterar_preco/desconto_acima_limite`; trigger `fn_vendas_complementos_erp` (libera as colunas de Complementos e
-  a observação depois de finalizada, só no `canal = 'erp'`); o trigger de `itens_venda` do F3-B1 deixa o rascunho incluir, alterar e
-  excluir; filtro "Rascunho".
-- **Migrações:** empresa `0032_vendas_erp` (provisória).
-- **Testes:** numeração em corrida; "Numeração própria"; permissões e loja não permitida; o trigger novo nos PostgreSQL 16 e 18;
+- **Tamanho:** M/G · **Rigor:** completo (grava documento, migração)
+- **Entregas:**
+  - **API:** `POST /vendas` (rascunho, caixa 0, `canal = 'erp'`, `tipo = 'venda'`, `operador_id` = usuário), `PUT /vendas/:id` (itens,
+    pagamentos, complementos; venda com `for update` e a `versao` lida pela tela, 409 se mudou), `DELETE /vendas/:id` (só rascunho,
+    exclusão lógica) e `PUT /vendas/:id/complementos` (também depois de finalizada);
+  - **número:** reservado com o `lerNumeracaoVendaErp(tx, lojaId, true)` que já existe (F3-B12: trava o contador e considera o maior número
+    gravado), gravando o `proximoNumero` no contador; nada de numeração nova. O comentário dele, que aponta o F3-B54, passa a F3-B56;
+  - **o servidor recalcula tudo** pelo cadastro com o F3-B54 (preço, combo, ficha, rateio, totais) e não confia na conta da tela. A lista
+    da ficha não é gravada no item: o Finalizar a calcula de novo;
+  - **permissões** (D244, sem permissão nova): `POST` com `vendas.criar`; `PUT` e `DELETE` do rascunho, os Complementos e
+    o Finalizar com `vendas.editar`, **ou** com `vendas.criar` quando o rascunho é do próprio usuário (o perfil Vendedor só tem
+    `vendas.criar` e precisa terminar a própria venda); mais `vendas.alterar_preco` e `vendas.desconto_acima_limite`. As que devolvem o
+    detalhe exigem também `vendas.ver`, como o cancelamento;
+  - `vendas.permite_produtos_iguais` = Não recusa o mesmo produto (e variação) em duas linhas;
+  - **leitura:** `SITUACOES_FILTRO_VENDA` ganha `rascunho`; com ele, o período vale sobre `iniciada_em` (o rascunho não tem dia
+    operacional, e o filtro padrão "hoje" o esconderia); "Todas" continua sem o rascunho; toda consulta de rascunho filtra
+    `excluido_em is null`; a prévia e o cancelamento continuam recusando rascunho. O `GET /vendas/:id` passa a ler o rascunho e a devolver
+    o que o formulário precisa: complementos, promoção, colunas do combo, frete, volumes, endereço, parcelas e a `versao`;
+  - **triggers:** o `tg_itens_venda_imutavel` do F3-B1 já deixa o rascunho incluir, alterar e excluir itens. Na migração, o
+    `tg_vendas_imutavel` é **recriado** com `data_entrega`, `observacao`, `observacao_nfe`, `frete_modalidade`, `frete_tipo`, `volumes` e
+    `transportadora_id` na lista livre (um trigger novo sozinho não libera nada: o antigo recusaria com `DOCUMENTO_IMUTAVEL`), e o
+    `fn_vendas_complementos_erp` novo recusa mudá-las na venda fechada quando `canal <> 'erp'` ou `status = 'cancelada'`.
+    **`valor_frete` fica de fora**: entra no total e não muda depois de finalizada.
+- **Arquivos:** `apps/api/src/vendas/{vendas.controller.ts,rascunho-erp.ts (novo)}`, `apps/api/src/lojas/numeracao-venda-erp.ts`,
+  `packages/shared/src/vendas.ts`, `apps/api/drizzle/empresa/`.
+- **Migrações:** empresa, a próxima livre na hora do bloco, conferida (`<n>_vendas_erp`; só triggers, sem coluna nova).
+- **Testes:** numeração em corrida (dois rascunhos; um rascunho e o "Nº da próxima venda"; contador atrasado); "Numeração própria";
+  rascunho excluído não devolve o número nem aparece; Vendedor termina o próprio rascunho e recebe 403 no de outro; loja não permitida;
+  preço ou combo adulterado pela tela sai recalculado; o filtro Rascunho de um dia anterior; os triggers nos PostgreSQL 16 e 18 (venda do
+  PDV finalizada continua imutável nessas colunas; ERP finalizada libera só elas, nunca o `valor_frete`; ERP cancelada não libera nada);
   `contratos-eventos.spec` sem mudança.
+- **Pronto:** um rascunho criado, editado e excluído pela API, com o número certo e sem aparecer em nenhum relatório.
 - **Depende de:** F3-B54, F3-B12.
 
 #### F3-B57 – Finalizar a venda ERP
 - **Tamanho:** G · **Rigor:** completo (estoque, dinheiro)
-- **Entregas:** `POST /vendas/:id/finalizar` numa transação: validações (estoque pela F3-Q39, vendedor, soma dos pagamentos = total,
-  forma que exige pessoa); `finalizada_em` e `dia_operacional`; `VENDA_ERP`, `BAIXA_INSUMO` e componentes pela `montarMovimentos`
-  extraída para `apps/api/src/vendas/movimentos-venda.ts` (usada também pelo handler); FEFO; custos; comissão prevista; pagamentos e
-  parcelas pela F3-Q41; auditoria; alertas `ESTOQUE_NEGATIVO`; idempotente contra clique duplo; o cancelamento da venda ERP
-  (`CANC_VENDA_ERP`) pelo endpoint do F3-B11.
+- **Entregas:**
+  - **1º passo, extração sem mudar comportamento:** o `montarMovimentos` de `sync/handlers/vendas.ts` vai para
+    `apps/api/src/vendas/movimentos-venda.ts` com uma **origem explícita** `{estoqueId, lojaId, usuarioId, terminalId | null,
+    eventoId | null, tipoVenda: 'VENDA_PDV' | 'VENDA_ERP'}` no lugar do `ContextoHandler`, e a baixa do complemento já resolvida por quem
+    chama (a `versaoOrigem` fica no handler; a venda ERP usa sempre a regra da v2). O `tipoVenda` vale no item **e** no complemento.
+    Extraídos junto: `comissoesDosItens`, `custoDosItens` e `custoDosComplementos`;
+  - **`POST /vendas/:id/finalizar`**, numa transação com a venda travada: recalcula pelo F3-B54 e valida soma dos pagamentos = total,
+    vendedor com `pdv.forca_escolha_vendedor`, modalidade de frete com `vendas.exige_tipo_frete`, forma que exige pessoa e estoque pela
+    F3-Q39; grava `finalizada_em` e `dia_operacional`; `VENDA_ERP`, `BAIXA_INSUMO` e componentes; FEFO; custos; comissão prevista;
+    pagamentos e parcelas pela F3-Q41; auditoria; o segundo clique devolve a venda já finalizada, sem lançar de novo;
+  - **estoque (D109, sem chave nova):** com `vendas.valida_estoque`, o item sem saldo dá 422 com a lista; sem ela, finaliza e abre
+    `ESTOQUE_NEGATIVO` igual à venda do PDV. A mesma chave desce aos caixas e bloqueia a venda no balcão: a ajuda dela em `rotulos.ts`
+    passa a "Vale para a venda do ERP e para todos os caixas";
+  - **formas aceitas** (D246): as comuns, inclusive a prazo, como registro manual; recusadas, com mensagem clara, `vale`,
+    `consumo_interno` e a cobrança integrada (`integracao` `tef` ou `pix_dinamico`). O limite de crédito do cliente só **avisa** até a
+    Fase 4 (ainda não há contas a receber para somar);
+  - **cancelamento da venda ERP** pelo endpoint do F3-B11, que hoje a barra: `VENDA_ERP → CANC_VENDA_ERP` em `ESTORNO_DO_MOVIMENTO` (sem
+    isso a venda cancelaria sem devolver a mercadoria); o bloqueio `nao_pdv` passa a valer só para canal de integração, com a mensagem e o
+    comentário corrigidos em `packages/shared/src/vendas.ts`; `exigeFormaDevolucao` verdadeiro também no `canal = 'erp'` com total acima
+    de zero (não há sessão, e hoje não perguntaria nada), sem desfazer os ajustes do F3-B42 e do F3-B52; auditoria com "do ERP" no lugar de
+    "do caixa 00";
+  - **relatórios:** a venda do caixa 0 conta em todos os relatórios de venda pela `VENDA_CONTA`. A coluna Caixa mostra **"ERP"** (tela e
+    Excel), o filtro de caixa aceita o 0, o operador é quem lançou no ERP e, sem vendedor, ela entra em "Sem vendedor". A nota do
+    Fechamento de caixa diz que a venda do ERP fica fora por não ter sessão, então a soma dos fechamentos pode ser menor que o Vendas geral.
 - **Migrações:** nenhuma.
-- **Testes:** kit e ficha técnica; lote FEFO; saldo negativo nas duas opções; cancelar a venda ERP; **a venda ERP aparece no Dashboard e
-  na Movimentação junto com as do PDV (Definição de pronto)**; o handler do PDV verde depois da extração; `recalcular-saldos` idêntico.
+- **Testes:** o handler do PDV verde depois da extração, com os mesmos movimentos e custos; combo com alternativa, ficha técnica e
+  complemento (este como `VENDA_ERP`); lote escolhido e FEFO; saldo negativo com a chave ligada e desligada; dois Finalizar ao mesmo tempo;
+  cada forma recusada; frete e vendedor obrigatórios; limite de crédito só avisa; **cancelar a venda ERP com lote, combo, ficha e
+  complemento volta tudo e pede a forma de devolução**; **uma venda do caixa 0, finalizada e depois cancelada, em cada relatório**
+  (Dashboard, Movimentação, Vendas geral, Produtos vendidos, Por forma de pagamento, Evolução, Produtos x Clientes e Curva ABC), com o
+  mesmo total em Dashboard, Vendas geral, Por forma e Curva ABC, e fora do Fechamento de caixa; `recalcular-saldos` idêntico.
 - **Pronto:** "Venda feita no ERP (caixa 0) baixa o estoque da loja e aparece nos relatórios junto com as do PDV".
-- **Depende de:** F3-B56, F3-B11.
+- **Depende de:** F3-B56, F3-B11, F3-B39, F3-B42, F3-B51 (as mudanças do `montarMovimentos` e do estorno já juntadas).
 
 #### F3-B58 – Telas da venda ERP e listagem completa (ERP 15.4)
 - **Tamanho:** M · **Rigor:** enxuto (tela)
-- **Entregas:** `/vendas/nova` e `/vendas/:id/:aba` (Dados Gerais com `GradeItens`: Produto, Lote, Qtd, Preço, Desconto, Total, Saldo;
-  Complementos; Financeiro; Histórico; Documento fiscal "Fase 3F"); Gravar, Finalizar, Imprimir, Cancelar, Voltar; aviso fixo da
-  F3-Q38; listagem com Vendedor, o filtro **"Documento fiscal: Sem documento"** (ERP 15.4.1), Exportar (`vendas.exportar`, tarefa em
-  streaming) e Nova venda; detalhe mostrando complementos, lote, promoção, origem do preço e peso digitado.
+- **Entregas:**
+  - `/vendas/nova` (registrada **antes** da rota `/vendas/:id/:aba?` que já existe, senão "nova" é lida como id) e `/vendas/:id/:aba`:
+    Dados Gerais com `GradeItens` (Produto, Lote, Qtd, Preço, Desconto, Total, Saldo; combo com a escolha das alternativas);
+    Complementos; Financeiro; Histórico; Documento fiscal "Fase 3F". Gravar, Finalizar, Imprimir (`impressao_venda`), Cancelar, Voltar;
+    aviso fixo da F3-Q38;
+  - Complementos editáveis depois de finalizada, menos o valor do frete; Financeiro com o aviso do limite de crédito e só as formas aceitas;
+  - `vendas.gera_datas_parcelamento` = Sim gera os vencimentos mensais, editáveis; sai o "sem efeito ainda" dela, de
+    `vendas.exige_tipo_frete` e de `vendas.permite_produtos_iguais` (a constante `VENDA_ERP` de `rotulos.ts` some);
+  - listagem: "Rascunho" na Situação, o filtro **"Documento fiscal: Sem documento"** (ERP 15.4.1), Nova venda e Exportar. A coluna e o
+    filtro Vendedor já existem desde o F3-B28. O **Exportar** usa o mecanismo que já existe (`ExportacaoRelatorios`, na hora ou em
+    tarefa), com um provedor de acesso próprio, como o do catálogo (`produtos/exportacao.ts`): `garantirPodeExportar(sessao, 'vendas')`
+    (`vendas.exportar` ou `relatorios.exportar`) e `vendas.ver`, conferidos de novo na execução da tarefa; custo e lucro só com
+    `vendas.ver_lucro`;
+  - detalhe mostrando complementos, lote, promoção, origem do preço e peso digitado.
 - **Migrações:** nenhuma.
-- **Testes:** vitest (totais ao vivo pelo shared; o filtro); e2e Playwright fora do CI, rodado localmente.
+- **Testes:** vitest (totais ao vivo pelo shared; os filtros; `/vendas/nova` abre o formulário; as datas do parcelamento; nenhuma chave da
+  venda ERP com "sem efeito ainda"); integração da exportação (só com `vendas.exportar` exporta; sem `vendas.ver_lucro` não sai custo;
+  permissão retirada antes da tarefa recusa; loja não permitida); e2e Playwright fora do CI, rodado localmente.
 - **Pronto:** um usuário sem treino faz uma venda ERP do começo ao fim.
 - **Depende de:** F3-B57, F3-B55.
 
 #### F3-B59 – Devolução no ERP (ERP 15.4.3)
 - **Tamanho:** G · **Rigor:** completo (estoque, dinheiro)
-- **Entregas:** `POST /vendas/:id/devolucoes`: trava a venda; quantidade ≤ vendida − já devolvida; `DEVOLUCAO_ERP` ao
-  `custo_unitario` do item, destino avaria no tipo Avaria; `quantidade_devolvida`, `vendas.devolucao` e `registrarStatusPdv`;
-  `trocas.origem = 'erp'`; resolução vale-troca (vale do caixa `00`, validade por `pdv.vale_compra_validade_dias`, código de
-  conferência da F3-Q25) ou dinheiro (F3-Q45); cancelar devolução com `ESTORNO_DEVOLUCAO_ERP`, bloqueado com o vale usado; modal no
-  formulário da venda.
+- **Entregas:**
+  - **`POST /vendas/:id/devolucoes`** (`travaVersao`, e então a venda com `for update`), com motivo obrigatório de 15 a 255
+    (`trocas.motivo` não aceita nulo): quantidade ≤ vendida − já devolvida, valor pela regra do restante (Padrões); `DEVOLUCAO_ERP` ao
+    `custo_unitario` do item, no lote dado pela `partesDevolvidas` do F3-B10 (como no F3-B43), destino avaria no tipo Avaria; combo por
+    `pdv.troca_kit_parcial`; Produzido só devolve o valor; o casco cobrado segue a regra do F3-B43. Grava `quantidade_devolvida`,
+    `vendas.devolucao`, `trocas.origem = 'erp'` e `registrarStatusPdv` (na venda do ERP não grava nada: não há caixa que a leia);
+  - **bloqueios e avisos do cancelamento reaproveitados** (D245): venda do PDV com a **sessão ainda aberta** não se
+    devolve no ERP ("faça a troca no caixa", como a D112); bloqueiam também a cancelada, a que tem documento fiscal e a que tem
+    cancelamento do caixa pendente ou parado na fila. `avisosCancelamento` (caixa offline, eventos pendentes, caixa abaixo da
+    `VERSAO_PDV_LE_STATUS_VENDA`) com o "Estou ciente". Ficam numa função comum, com os textos de cada ação e sem o `com_troca`, porque
+    devolver o resto de uma venda já devolvida em parte é permitido; `GET /vendas/:id/devolucoes/previa` para o modal;
+  - **resolução** `vale_troca` ou `dinheiro` (F3-Q45). O vale usa a emissão pelo ERP do F3-B50 (`montarCodigoVale` com o caixa `CAIXA_ERP`,
+    numeração `vale` do caixa 0, movimento `emissao`), com `origem_tipo = 'troca'`, validade por `pdv.vale_compra_validade_dias` e cliente
+    acima de `pdv.vale_exige_cliente_acima`;
+  - **código de conferência** (F3-Q25/D96, D230): a nuvem guarda só o resumo, então os 4 dígitos vêm **uma única vez**, na resposta da emissão, com
+    a impressão aberta na hora e o aviso "Imprima agora: este código não aparece de novo". Se a impressão falhar, a saída é cancelar a
+    devolução (vale não usado) e refazer. Os dígitos nunca vão para a auditoria nem para o log. O id da devolução vem
+    da tela: a repetição do mesmo pedido não devolve de novo nem emite outro vale (e não repete os dígitos);
+  - **`POST /vendas/:id/devolucoes/:trocaId/cancelar`** (`travaVersao`, motivo de 15 a 255): `ESTORNO_DEVOLUCAO_ERP`, a quantidade e a
+    situação da venda voltam, o vale é cancelado; 409 com o vale já usado ou com reserva ativa. Quem cancelou fica na auditoria (a `trocas`
+    não tem essa coluna);
+  - **permissões** (D244): devolver e cancelar a devolução com `vendas.cancelar` e `vendas.ver`, como o cancelamento;
+  - ERP: modal no formulário da venda, e as devoluções no bloco "Trocas" do detalhe (F3-B50), com o Cancelar.
 - **Migrações:** nenhuma.
-- **Testes:** parcial e total; o restante na última unidade; avaria; duas devoluções concorrentes; devolução no ERP + troca offline no
-  caixa da mesma venda (limita e alerta); cancelar com o vale usado bloqueia; 403 e loja não permitida; `recalcular-saldos` idêntico.
-- **Pronto:** estoque e caixa corretos na nuvem para a devolução do ERP.
-- **Depende de:** F3-B43, F3-B57.
+- **Testes:** parcial e total; o restante na última unidade; avaria; saída dividida em lotes; combo e Produzido; duas devoluções
+  concorrentes; devolução no ERP + troca offline no caixa da mesma venda (limita e alerta); sessão aberta e cancelamento parado na fila
+  bloqueiam; o `venda.cancelada` do caixa chegando **depois** da devolução (estorna só o que sobrou e alerta, F3-B44); caixa 0.13.0 pede o
+  "Estou ciente"; o vale emitido aceito no caixa com o código certo e recusado com o errado; os dígitos fora da auditoria e do log;
+  cancelar com o vale usado ou reservado dá 409; **a devolução com `origem = 'erp'` abatida nos relatórios de venda e no Dashboard, e a
+  cancelada deixando de abater**, pelo dia da devolução (D221); 403 e loja não permitida; `recalcular-saldos` idêntico.
+- **Pronto:** estoque e caixa corretos na nuvem para a devolução do ERP, e o vale emitido no ERP usado num caixa.
+- **Depende de:** F3-B41, F3-B43, F3-B44, F3-B50, F3-B50A (o abatimento das devoluções nos relatórios), F3-B57.
 
 ### PR-29 – Orçamentos e a release R5 (PDV 0.16.0)
 
+**O que muda no dia do merge** (D119: merge na `main` = implantação, fora das 17h à meia-noite): o menu Vendas › Orçamentos e a
+conversão em venda ficam utilizáveis no ERP; no caixa instalado (0.13.0 a 0.15.0) nada muda, porque os tipos `orcamento.*` só são
+anunciados no F3-B65 e nenhum desses caixas tem a ação do F9 (a tecla bipa mesmo com a chave ligada). Isso vai no corpo do PR, com o
+teste que o prova. Nenhum bloco deste PR prevê migração Drizzle; se um precisar de uma, usa a próxima livre na hora do bloco,
+conferida, e o merge fica para depois das 17h (o vigia implanta após a meia-noite). A migração EF do F3-B63 só chega à loja com a
+0.16.0. Decisões desta revisão: D252 a D261 (roadmap §16; `docs/planos/decisoes-do-dono.md`).
+
 #### F3-B60 – Orçamentos na nuvem: eventos e reserva (SYNC 9.19; PDV 24)
 - **Tamanho:** M · **Rigor:** completo (concorrência)
-- **Entregas:** contratos v1 `orcamento.criado_no_caixa` (resultado `{codigo}`, `origem = 'pdv'`; `vendedor_id` e `pessoa_id` no padrão
-  "sem FK, anula e alerta / alias") e `orcamento.convertido` (idempotente pela mesma venda; outra venda aplica com
-  `ORCAMENTO_CONVERTIDO_DUAS_VEZES`; cancelado aplica com alerta); o `venda.finalizada` confere o `orcamento_id` sem recusar;
-  `GET /sync/consultas/orcamentos/:codigo` e `POST /sync/consultas/orcamentos/:id/reservar` (2 h, F3-B6), com a regra de canal único
-  (definida para as comandas na SYNC 9.20 e P24 e aplicada ao orçamento pela PDV 24.1); o ERP recusa a edição com reserva ativa; PDV 24.1
-  corrigida para as rotas.
+- **Entregas:**
+  - **contratos v1** `orcamento.criado_no_caixa` e `orcamento.convertido` no shared e nos handlers, os dois com `anunciada: false` até
+    o F3-B65 (tipo sem versão anunciada fica fora de `versoes_schema`); as tabelas do payload conferidas pelo
+    `contratos-eventos.spec.ts` com as `COLUNAS_FORA_DO_PAYLOAD` que já existem (F3-B3);
+  - **`orcamento.criado_no_caixa`:** resultado `{codigo}`, `origem = 'pdv'`, `origem_terminal_id` = o do evento. `pessoa_id` e
+    `vendedor_id` **têm FK** (`fk_orcamentos_pessoa_id`, `fk_orcamentos_vendedor_id`), então são conferidos **antes** do insert: a
+    pessoa mesclada é trocada pela do alias (`pessoas_aliases`) e a que não existe vira nulo com alerta (o `nome` é obrigatório e
+    fica); o vendedor inexistente, excluído ou não vendedor vira nulo com `VENDA_VENDEDOR_INVALIDO`. O evento **depende da pessoa
+    local**: com o `pessoa.criada_no_caixa` do mesmo caixa em `erro` ou `retido`, o orçamento fica retido, em vez de bater na FK
+    (SYNC 8.5 corrigida);
+  - **`orcamento.convertido`:** idempotente pela mesma venda; grava `venda_id` e `convertido_em` e limpa a reserva; outra venda aplica
+    com `ORCAMENTO_CONVERTIDO_DUAS_VEZES` (tipo novo, no painel do Dashboard); cancelado aplica com alerta; o `venda.finalizada`
+    confere o `orcamento_id` sem recusar;
+  - **rotas online**, pelo `atenderOnline` do F3-B6 (que já exige o hardware do terminal), filtradas pela **loja do terminal**, com
+    recusa ao terminal `desativando` (como em `sync/consultas.ts`) e limite de taxa por terminal: `GET
+    /sync/consultas/orcamentos/:codigo`; `POST /sync/consultas/orcamentos/:id/reservar` (2 h; 409 com outro terminal na reserva
+    vigente e com o orçamento convertido, cancelado, inativo ou excluído; vencido pode reservar, porque se importa recalculando);
+    `DELETE /sync/consultas/orcamentos/:id/reservar`, idempotente e só do terminal dono (de outro terminal, sem efeito). O 404 do
+    orçamento que não existe leva `detalhes`, para o caixa separá-lo do 404 de uma API antiga;
+  - o `POST` e o `DELETE` declaram **`travaVersao: true`** (a reserva grava `orcamentos`, que desce: a 7300001 vem antes da linha de
+    `requisicoes_terminal`, decisão 225 da API, senão inverte a ordem com o push); no caixa usam o **prazo curto do balcão** criado no
+    F3-B45, não os 30 s por tentativa (≈ 91 s no pior caso);
+  - o **mesmo terminal** com outro `X-Requisicao-Id` **renova** a reserva, sem 409; o fim por tempo não tem tarefa: vale
+    `reservado_ate > now()`;
+  - a regra de canal único (definida para as comandas na SYNC 9.20 e P24 e aplicada ao orçamento pela PDV 24.1); a guarda única "com
+    reserva vigente" que o ERP usa no F3-B61 e no F3-B62; PDV 24.1 e SYNC 1.4, 9.20, 16.2 e 20.4 corrigidas para as rotas.
 - **Migrações:** nenhuma.
-- **Testes:** duas reservas do mesmo orçamento em dois terminais (a segunda 409); conversão offline dupla aplica e alerta; reserva
-  expirada; o criado no caixa desce para o outro caixa da loja pelo `operacao`.
+- **Testes:** duas reservas do mesmo orçamento em dois terminais (a segunda 409); o mesmo terminal renova; reserva solta pelo dono e
+  não solta por outro; reserva expirada; **corrida reserva × push do mesmo terminal** sem deadlock; repetição com o mesmo
+  `X-Requisicao-Id`; outra loja, terminal `desativando` e limite de taxa; conversão offline dupla aplica e alerta; pessoa mesclada,
+  pessoa inexistente, pessoa local em `erro` (o orçamento fica retido e sobe depois) e vendedor inválido; os dois tipos fora do
+  `versoes_schema`; o criado no caixa desce para o outro caixa da loja pelo `operacao`.
 - **Pronto:** critério 24.3 "o mesmo orçamento não é convertido em dois caixas online" em integração.
-- **Depende de:** F3-B6, F3-B7.
+- **Depende de:** F3-B6, F3-B7, F3-B37 (o alias e a pessoa local), F3-B45 (o prazo curto e o limite de taxa).
+- **A medir, sem travar o bloco:** o fluxo `operacao` manda todos os orçamentos da loja, sem janela de tempo (os vales e o status da
+  venda têm 90 dias), e cada reserva desce de novo aos caixas da loja. Registrar no README da API e medir no F3-B66; se fizer falta,
+  a janela de 90 dias vale para convertido, cancelado e vencido, com a purga local pelo complemento exato (`PurgaJanelas`).
 
 #### F3-B61 – Orçamentos no ERP: cadastro, situação e impressão (ERP 15.1)
 - **Tamanho:** M/G · **Rigor:** completo (dinheiro, permissões)
-- **Entregas:** shared: zod e `situacaoOrcamento` no fuso da loja; API: CRUD com `orcamentos.*` (inclusive **Excluir**,
-  `orcamentos.excluir`), desconto dentro do limite do usuário, Marcar resposta, Duplicar, Cancelar, edição bloqueada pela reserva (SYNC
-  16.2) e "Liberar reserva" (com permissão, motivo e auditoria, para o caixa que quebrou com o orçamento reservado); ERP: listagem com os
-  filtros da ERP 15.1 (inclusive **Loja e Vendedor**) e formulário com a grade de itens e Imprimir pelo template `orcamento_logado`.
-- **Migrações:** nenhuma.
+- **Entregas:**
+  - shared: zod e `situacaoOrcamento` no fuso da loja; `subtotal_bruto`, `desconto_valor` e `total` saem do **`calcularVenda`** do
+    F3-B54, na tela e no servidor (nunca uma segunda conta), com os mesmos vetores de paridade do caixa;
+  - API: CRUD com `orcamentos.*`, desconto dentro do limite do usuário (`limite_desconto_pct`, `vendas.desconto_acima_limite`), Marcar
+    resposta, Duplicar, Cancelar; a loja só se escolhe na criação (`tg_orcamentos_filtro_imutavel`);
+  - **Excluir** (`orcamentos.excluir`) é **exclusão lógica** (`excluido_em`, que desce ao caixa), porque o banco proíbe o `DELETE` nas
+    duas tabelas (`tg_orcamentos_sem_delete`, `tg_itens_orcamento_sem_delete`, 0030); convertido não se exclui;
+  - **edição da grade:** os itens casam pelo `id`; o removido recebe `excluido_em`; o novo recebe uma `sequencia` **acima da maior já
+    usada no orçamento, contando os excluídos** (o `uq_itens_orcamento_sequencia` não é parcial, e a sequência do excluído continua
+    ocupada); reordenar dá a todos os itens vivos sequências novas acima da maior. A tela e o caixa mostram pela ordem da `sequencia` e
+    numeram na exibição, sem supor 1..N;
+  - com reserva vigente, editar, cancelar, excluir e converter são recusados (SYNC 16.2), com o caixa e o horário da reserva na
+    mensagem; **"Liberar reserva"** com `vendas.cancelar`, motivo e auditoria, como no vale (F3-B50): o Vendedor tem
+    `orcamentos.editar`, mas não deve soltar a reserva de um caixa em uso;
+  - ERP: listagem com os filtros da ERP 15.1 (inclusive **Loja e Vendedor**), formulário com o `GradeItens`, Imprimir pelo template
+    `orcamento_logado` (o catálogo de variáveis do F3-B55) e **"Copiar texto"**, para colar no WhatsApp à mão (D116);
+  - Auditoria: `orcamentos` em `ROTULOS_ENTIDADE_AUDITORIA` (shared) e em `FORMULARIOS_AUDITORIA` (`paginas/auditoria/entidades.ts`,
+    rota `/vendas/orcamentos`, `orcamentos.ver`), o botão Histórico no formulário, a rota no `rotas.tsx` e o "Fase 3" fora do item do
+    `menu.ts`.
+- **Migrações:** nenhuma (sem permissão nova).
 - **Testes:** permissões e loja não permitida; limite de desconto; situação na virada do dia; dias de validade 0 a 365; excluir
-  orçamento convertido recusado; liberar reserva; vitest.
+  orçamento convertido recusado; **remover e reincluir item, reordenar, e o item e o orçamento excluídos chegando ao caixa como
+  excluídos**; reserva vigente bloqueia as quatro ações; liberar reserva (403 para quem só tem `orcamentos.editar`); os totais iguais
+  aos do `calcularVenda`; "Abrir registro" da Auditoria; vitest.
 - **Pronto:** critério 24.3 "orçamento criado no PDV aparece em Vendas › Orçamentos"; um orçamento do ERP importável pelo caixa.
-- **Depende de:** F3-B55, F3-B60.
+- **Depende de:** F3-B54, F3-B55, F3-B60.
 
 #### F3-B62 – Converter orçamento em venda no ERP
 - **Tamanho:** M · **Rigor:** completo (grava documento)
-- **Entregas:** `POST /orcamentos/:id/converter` cria o rascunho da venda ERP com `orcamento_id`, `item_orcamento_id` e
-  `desconto_total_origem = 'orcamento'`; "Manter preços" ou "Atualizar"; expirado só com confirmação e recalculando por padrão; o
-  orçamento vira Convertido na mesma transação, travado com `for update`.
+- **Entregas:**
+  - `POST /orcamentos/:id/converter` cria o rascunho da venda ERP com `orcamento_id`, `item_orcamento_id` e
+    `desconto_total_origem = 'orcamento'`; "Manter preços" ou "Atualizar"; expirado só com confirmação e recalculando por padrão;
+    recusado com reserva vigente (F3-B60);
+  - o orçamento vira Convertido **já na criação do rascunho** (ERP 15.1), na mesma transação, travado com `for update`;
+  - **excluir o rascunho devolve o orçamento a `aberto`** (`venda_id`, `convertido_em` limpos) na mesma transação do `DELETE
+    /vendas/:id` do F3-B56, com auditoria. Se um caixa offline também o converteu nesse meio-tempo, ele **não** reabre: continua
+    Convertido e passa a apontar para a venda do caixa. Cancelar a venda já finalizada não reabre o orçamento: usa-se Duplicar;
+  - o desconto somado pelo usuário por cima do desconto do orçamento segue a regra do F3-B63 (só a parte dele conta no limite, e a
+    origem passa a `operador`).
 - **Migrações:** nenhuma.
-- **Testes:** duas conversões em corrida; inativo recusado; expirado; `orcamentos.converter`.
+- **Testes:** duas conversões em corrida; inativo recusado; expirado; `orcamentos.converter`; loja não permitida; reserva vigente;
+  **excluir o rascunho reabre**, excluir depois da conversão pelo caixa não reabre, cancelar a venda finalizada não reabre.
 - **Depende de:** F3-B56, F3-B61.
 
 #### F3-B63 – Orçamento no caixa: importar (F9) e criar
 - **Tamanho:** G · **Rigor:** completo (dinheiro)
 - **Entregas:**
-  - F9 só habilitado com `pdv.orcamento_pdv` (ERP 15.1 "Converter no PDV"; PDV 28.1), pelo mapa de atalhos;
-  - **importar** (`pdv.orcamento.importar`): F9 › Importar ou `ORC` + código, e a pergunta no início da venda com
-    `vendas.solicita_id_orcamento`; válido mantém o preço (`origem_preco = 'orcamento'`) e o desconto (origem `orcamento`, fora do
-    limite do operador), vencido recalcula com aviso; reserva online com o fallback offline e o aviso; a regra de canal único (PDV 24.1);
-    `orcamento.convertido` na mesma transação do `venda.finalizada`;
-  - **criar** (`pdv.orcamento.criar`): "Salvar como orçamento" pela F3-Q48 (com internet, sobe na hora e imprime com o número devolvido;
-    offline, "requer conexão"); a venda em andamento é **encerrada sem venda** (PDV 24.2): os itens são descartados localmente sem gerar
-    `venda.cancelada` (estado local "convertida em orçamento", que não sobe nem conta no fechamento).
-- **Migrações:** EF só local, se o estado local precisar de valor novo.
-- **Testes:** Core (válido mantém, vencido recalcula, desconto fora do limite, sem a chave o F9 bipa); ordem do outbox; reserva e canal
-  único; o encerramento sem venda não aparece no fechamento nem na nuvem; TelasTests.
+  - **portão da onda:** `RecursoNuvem.OrcamentoR5 = ("orcamento.criado_no_caixa", 1)`, ao lado do `OndaR3` e do `ComodatoR4`; abre o
+    F9, o `ORC` + código e a pergunta do início. Sem o anúncio, o F9 bipa e a venda segue normal;
+  - **a tecla:** o F9 (`pedidos_orcamentos`) nasce **desligado** na tabela de atalhos (seed da nuvem e catálogo do `MapaAtalhos`), então
+    ligar só `pdv.orcamento_pdv` não bastaria. Ao gravar a chave = Sim, na empresa ou numa loja, a API liga a linha
+    `pedidos_orcamentos` **da empresa** na mesma transação, com auditoria; a loja sem a chave continua bipando, porque o `AcaoLigada`
+    do caixa exige a chave e o recurso da onda. Se a tecla já estiver em uso por outra ação habilitada, a chave é gravada, a linha não,
+    e o ERP avisa com um botão para a tabela de atalhos. Desligar a chave não mexe na linha;
+  - **a pergunta no início da venda** ("Nº do orçamento") só aparece com `vendas.solicita_id_orcamento` **e** `pdv.orcamento_pdv`
+    ligadas, o recurso da onda e `pdv.orcamento.importar` no operador; senão a venda começa direto. O ERP avisa quando só a primeira
+    está ligada;
+  - **importar** (`pdv.orcamento.importar`): F9 › Importar (a lista local dos abertos da loja) ou `ORC` + código; válido mantém o
+    preço (`origem_preco = 'orcamento'`) e o desconto; vencido recalcula, sem o desconto, com aviso; reserva online com o fallback
+    offline e o aviso, e a regra de canal único (PDV 24.1); o casco não vem do orçamento, entra pela regra normal da venda. Produto com
+    grupo de complemento obrigatório, com lote ou pesável abre o diálogo normal, e só o preço do orçamento é mantido (o adicional do
+    complemento escolhido na hora soma por cima). `orcamento.convertido` na mesma transação do `venda.finalizada`, com a linha local
+    marcada como convertida;
+  - **soltar a reserva:** cancelar a venda, tirar o orçamento dela ou esvaziá-la chama o `DELETE` do F3-B60, com melhor esforço
+    (offline, vence sozinha em 2 h); a venda suspensa **mantém** a reserva até vencer, e recuperá-la renova;
+  - **o desconto do orçamento é uma terceira parcela** do desconto no total no Core (hoje só há a do operador e o crédito dos cascos,
+    `Venda.cs`), persistida para a queda de energia e a suspensão, e fica **fora do limite do operador**, como os descontos de item que
+    vieram do orçamento. Desconto adicional do operador (F6) passa `desconto_total_origem` a `operador`, e só a parte dele conta no
+    limite; sem ele, a origem é `orcamento` (mesmo com crédito de cascos). Item removido ou quantidade reduzida recalcula a parcela do
+    orçamento na proporção; quantidade aumentada e item novo entram a preço normal, sem aumentar a parcela. Com mais de uma parcela,
+    `desconto_total_pct` fica nulo. A API não confere o limite pela origem (conferido na `bb7d007`): nada muda no handler;
+  - **criar** (`pdv.orcamento.criar`): F9 › "Salvar como orçamento" só com internet (F3-Q48, D118), nesta sequência: conferir a
+    conexão; **no mesmo commit**, gravar o orçamento local (`versao = 0`, `criado_localmente = 1`, MD 4.2), o
+    `orcamento.criado_no_caixa` no outbox e o encerramento da venda; empurrar a fila na hora, com o prazo curto; com o `codigo` do
+    resultado, gravá-lo na linha local e imprimir. Sem resposta no prazo (a internet caiu, há eventos na frente): "orçamento salvo,
+    número pendente", e o caixa oferece a impressão quando o número chegar, **sem criar outro orçamento**. Evento em `erro` ou `retido`
+    aparece na Central como qualquer outro, e o orçamento fica na lista do F9 com o número pendente;
+  - **o que não vira orçamento:** venda com complemento, com combo de componente trocado ou com item de balança por valor é recusada,
+    com o motivo e o item na tela (`itens_orcamento` não guarda esses dados, e importar perderia a baixa do estoque); venda com
+    pagamento lançado também. O gelado vai dentro do preço unitário, com o aviso de que a marca "GELADO" se perde; o desconto de
+    promoção vai no `desconto_item`; lote e casco não vão;
+  - **o encerramento sem venda** (PDV 24.2) não cria status novo: o `ck_vendas_status` é o mesmo da nuvem. Segue o precedente do
+    F3-B23 (decisão 110 do PDV): a linha numa **tabela só local** `vendas_orcamento_locais` (`venda_id`, `orcamento_id`), fora do
+    `Esquema.g.cs`, e `excluido_em` na venda, que as consultas do fechamento, do resumo e do F12 já filtram; nenhum `venda.cancelada`, e
+    o número da venda fica sem uso;
+  - **linha adiada:** a `alteracoes_adiadas` (F3-B46) passa a guardar também a linha de `orcamentos` e `itens_orcamento` que desce com um
+    evento local daquele orçamento ainda pendente (o criado no caixa, o convertido), aplicada quando ele é confirmado ou descartado; o
+    F3-B68 só a usa.
+- **Migrações:** EF só local, **certa** (a tabela `vendas_orcamento_locais` e a parcela do desconto do orçamento, também em tabela só
+  local: nenhuma coluna nova em `vendas`), sem volta de cursor; nenhuma na nuvem.
+- **Testes:**
+  - Core: válido mantém, vencido recalcula; a parcela do orçamento fora do limite, com F6 por cima, com crédito de cascos, com item
+    removido, quantidade reduzida e item novo; os vetores de paridade do F3-B54 no orçamento importado;
+  - criar: timeout **depois** de a nuvem ter aplicado (um orçamento só, o número chega depois), fila com eventos na frente, evento
+    recusado; cada recusa (complemento, combo trocado, balança por valor, pagamento lançado), o gelado e a promoção;
+  - importar: complemento obrigatório, lote e pesável abrem o diálogo com o preço mantido; ordem do outbox; reserva, canal único,
+    soltar ao cancelar e ao esvaziar, suspender e recuperar;
+  - o `operacao` descendo o orçamento com o `orcamento.convertido` pendente não desfaz a conversão local, e a linha adiada entra depois;
+  - o encerrado como orçamento fora do fechamento, do resumo diário, do F12 e da nuvem, e depois da reidratação e do reinício;
+  - o F9 a partir do **seed real** (só a chave ligada no ERP habilita a tecla depois do pull; loja sem a chave bipa; tecla ocupada
+    avisa); a pergunta com cada combinação das duas chaves e da permissão; API sem o anúncio; TelasTests.
 - **Pronto:** os três critérios 24.3 num caixa de teste.
-- **Depende de:** F3-B60, F3-B61, F3-B13.
+- **Depende de:** F3-B60, F3-B61, F3-B54, F3-B13, F3-B23, F3-B45, F3-B46 (a linha adiada).
 
-#### F3-B64 – Envio por e-mail e link público do orçamento — condicional à F3-Q46 (B)
-- **Tamanho:** M · **Rigor:** completo, com revisão de segurança dedicada (rota pública)
-- **Entregas:** `POST /orcamentos/:id/enviar` (SMTP de `apps/api/src/infra/email.ts`, `mensagens_enviadas`), `GET
-  /publico/orcamentos/:token` com Aprovar e Recusar; token de 32 bytes guardado como hash, expira com a validade, limite de taxa,
-  resposta sem dado além do orçamento; templates `orcamento_nao_logado`.
-- **Migrações:** nenhuma.
-- **Testes:** token errado, expirado, reutilizado; limite de taxa; nenhum dado de cadastro na resposta.
-- **Depende de:** F3-B61.
+#### F3-B64 – Envio por e-mail e link público do orçamento — não entra (D116 = A)
+- O dono respondeu a F3-Q46 com a **(A)** em 25/11/2026: sem e-mail e sem link público por ora. O bloco sai do PR, e com ele a rota
+  pública, o token e o uso do template `orcamento_nao_logado`; o número fica reservado para não renumerar os seguintes. O que substitui
+  o envio é o "Copiar texto" do F3-B61; a resposta do cliente se registra à mão em "Marcar resposta". Se o dono quiser o envio depois,
+  o bloco volta com rigor completo e revisão de segurança dedicada (rota pública).
 
 #### F3-B65 – Release R5 (PDV 0.16.0)
-- **Tamanho:** P · **Rigor:** enxuto
-- **Entregas:** anúncio dos tipos `orcamento.*`; versão 0.16.0; READMEs; ensaio 0.16 × API nova e o mais antigo em uso até a 0.15 × API
-  nova; beta e depois estável; roteiro manual e nota de versão.
+- **Tamanho:** P · **Rigor:** enxuto (versão e documentação), mas com o ensaio completo
+- **Entregas:**
+  - tirar o `anunciada: false` dos **dois** tipos `orcamento.*` juntos; versão 0.16.0 no `Directory.Build.props`; READMEs;
+  - ensaio 0.16 × API nova; a matriz `compatibilidade.sh` com o caixa mais antigo em uso e as versões até a 0.15 × API nova, com
+    orçamento aberto, reservado, convertido e excluído nas linhas que descem; e a **atualização direta** do banco da versão mais antiga
+    em uso para a 0.16.0, com venda pendente na fila e venda suspensa;
+  - **volta de versão:** a migração EF do F3-B63 que falha volta ao backup `antes-migracao` pelo caminho entregue na R4, ensaiado aqui
+    com uma falha de propósito;
+  - publicação pelo fluxo atual (D119, D120): o dono cria o release `pdv-v0.16.0` pelo site depois do "ok" da API, e o vigia o publica
+    na página de download, **sem canal**. A ordem de teste é do dono: primeiro só o caixa da Treino, depois as lojas (o caixa não se
+    atualiza sozinho). A mínima continua a da R4 (F3-B52c): nenhuma chave desta onda muda preço num caixa antigo, e as duas do orçamento
+    seguem só com o aviso de versão;
+  - `docs/implantacao/roteiro-release-r5.md` e a nota de versão, com as pendências do roteiro da R4 que ainda estiverem abertas; a
+    parte da R5 na lista do que ligar na loja (F3-B69): `pdv.orcamento_pdv`, `vendas.solicita_id_orcamento`, o F9, as permissões
+    `orcamentos.*` e `pdv.orcamento.*` e um teste rápido no balcão;
+  - se até esta release o roteiro do Velopack (F3-B8) não tiver sido rodado, a F3-Q33 volta ao dono.
 - **Migrações:** nenhuma.
-- **Pronto:** `dotnet test` do PDV no Windows do dono; roteiro registrado.
-- **Depende de:** F3-B60..B63.
+- **Pronto:** a API da onda em produção antes da 0.16.0; `verificar-local.sh` verde com a matriz de compatibilidade na tabela do PR; D63
+  feita; `dotnet test` do PDV no Windows do dono; roteiro registrado.
+- **Depende de:** F3-B60..B63, F3-B53.
 
 ### PR-30 – Escala, ressincronização e fechamento
 
+> **Revisto em 24/12/2026** contra a `main` `bb7d007` (auditoria dos planos; escolhas pela recomendação, com o aval do dono). O
+> **F3-B71 sai antes, em PR próprio e pequeno, até a R4**; os demais ficam no fim da fase. Como o merge entra em produção sozinho
+> (D119), o corpo do PR pede ao dono para liberar o merge **depois das 17h**: o vigia implanta depois da meia-noite, e os índices e a
+> ressincronização não disputam com a loja aberta. Os números de migração e de decisão dos READMEs são **o próximo livre na hora do
+> bloco, conferido** (hoje: empresa 0032, API 254, ERP 109, PDV 118). Decisões desta revisão: D262 a D272 (roadmap §16;
+> `docs/planos/decisoes-do-dono.md`).
+
+#### F3-B71 – Banco da nuvem restaurado: `db:pos-restauracao` e o caixa que se recupera (SYNC 6.3, 22.5)
+- **Tamanho:** M · **Rigor:** completo (sincronização, operação)
+- **Quando:** PR próprio, **antes da release R4** (com vales, a venda do ERP e os orçamentos, a nuvem guarda o que o caixa não reenvia).
+- **Hoje:** o reenvio das vendas funciona, mas o cadastro não se acerta. Com o teto da nuvem abaixo do cursor, o caixa grava
+  `ressincronizar = 1` (`AplicadorPull.RegistrarErroAsync`) e o pull **pula o fluxo** até um comando do ERP; e, mesmo com o cursor em 0,
+  a linha local com `versao` maior que a da nuvem restaurada não é trocada (`excluded.versao > versao`).
+- **Entregas:**
+  - **comando** `apps/api/src/cli/pos-restauracao.ts` (`db:pos-restauracao --empresa <codigo>`; na VPS, `implantar.sh tarefa
+    pos-restauracao --empresa <codigo>`), com a **API parada** e a role dona do banco, nesta ordem:
+    1. `setval` da `seq_versao` para o maior entre o valor dela e os cursores de `terminais.cursor_pull`, mais 1.000.000.000;
+    2. **toque** nas linhas das tabelas que descem (`TABELAS_DOS_FLUXOS`), em lotes de até 500 por transação, com
+       `genesis.forcar_versao`: todas ganham `versao` acima de qualquer uma que um caixa guarde, e o 0.13.0 e o 0.14.0 as aceitam sem
+       atualização. Em `vales` e `vendas_status_pdv` só as linhas dentro da janela de 90 dias (o toque muda o `atualizado_em` e traria
+       as antigas de volta, D90);
+    3. `numeracoes` = o maior entre o valor restaurado, o maior número gravado nos documentos e o último informado em `terminais`
+       (`venda_ultimo_numero`, `vale_ultimo_numero`); o heartbeat e o push seguintes completam;
+    4. `ressincronizar` a todos os terminais `ativo`/`desativando` (`enfileirarComandos`), que também limpa a marca do caixa.
+    Repetir o comando é seguro (só salta e toca de novo). Imprime contagens, nunca linhas;
+  - **onde é chamado:** nos dois roteiros de restauração do `infra/producao/README.md` (uma empresa e tudo), logo depois do
+    `migrar-empresas` e antes de subir a API, e no ensaio de desastre do `testar-local.sh`; no `implantar.sh migrar-banco`, entre a
+    migração das empresas e a API, se a migração da VPS ainda não estiver concluída na hora do bloco. **Se já estiver**, o corpo do PR
+    leva o roteiro de uma vez só: ERP › Terminais › o caixa (erro do pull), API parada de madrugada, o comando, a API de volta;
+  - **caixa** (sai na primeira release depois do bloco): a marca `ressincronizar = 1` passa a ser **atendida** no ciclo do pull, sem
+    esperar o suporte: cursor 0 e `versao` local 0 nas tabelas do fluxo, fora as linhas `criado_localmente = 1` ou com evento pendente;
+    a ocorrência continua no log local. O F3-B68 troca esse caminho pela sombra;
+  - documentos que prometem demais corrigidos: `infra/producao/README.md` › Restaurar e `docs/planos/banco-na-vps-plano.md`.
+- **Limite conhecido, escrito no roteiro:** o cadastro criado no ERP **depois** do backup não existe mais na nuvem e continua no caixa
+  até a sombra (F3-B68); nesse intervalo, recriar o produto deixa dois no caixa com o mesmo código.
+- **Migrações:** nenhuma (nem na nuvem nem no caixa).
+- **Testes:** integração nos PostgreSQL 16 e 18: banco restaurado de dias antes, `seq_versao` acima do maior cursor, vale fora da janela
+  não tocado, numeração nunca menor, repetição; **ensaio com o PDV compilado das tags 0.13.0 e 0.14.0** (`compatibilidade.sh`): restaura,
+  roda o comando, muda um preço no ERP e confere **o preço no SQLite**, não só o cursor; Sync.Tests da marca atendida, com um vale
+  emitido no caixa e ainda não enviado preservado; shellcheck e o `testar-migrar-banco.sh`, se o `migrar-banco` mudar.
+- **Pronto:** depois de uma restauração, o preço alterado no ERP chega ao caixa instalado sem ninguém mexer nele.
+- **Depende de:** F3-B7.
+
 #### F3-B66 – Catálogos grandes e longo período offline (SYNC 6.13, 19.3; PDV 32.4)
 - **Tamanho:** M · **Rigor:** completo (migração de índices, desempenho)
-- **Entregas:** migração `0033_indices_pull`: `produtos_lojas (loja_id, versao)`, `saldos_estoque (estoque_id, versao)`, `saldos_lote
-  (estoque_id, versao)` com `concurrently` pela preparação da tag (padrão do F2-B28); carga do pull com 50 mil produtos e a troca de
-  preço de 10 mil (páginas, bytes, tempo, `EXPLAIN` usando o índice); carga do push com 8.000 eventos de um terminal (≈160 lotes de 50)
-  com outros dois vendendo, **com vale, troca, comodato e cancelamento pelo ERP na massa**, medindo a espera na trava 7300001; **a
-  latência VPS → Cloud SQL medida antes e injetada** (`tc netem` ou toxiproxy) quando rodar no servidor de homologação (F3-Q36); a
-  evolução de `eventos_pendentes` no detalhe do terminal no ERP; **no PDV headless**, a inclusão de item por código com 50 mil produtos
-  e as promoções vigentes (meta < 150 ms p95, PDV 32.4), registrada como referência e repetida no caixa da Treino.
-- **Arquivos:** `apps/api/test/carga/pull-catalogo.ts`, `push-offline.ts` (novos), `apps/api/drizzle/empresa/0033_indices_pull.sql`,
-  `apps/pdv/tests/` (medida da inclusão).
-- **Migrações:** empresa `0033` (provisória).
-- **Testes:** os de carga fora do `pnpm test` padrão (como os `test/carga` atuais), com os números das duas máquinas registrados no
-  README, sem comparar valores absolutos.
-- **Pronto:** números medidos; se passar de 5 min para 8.000 eventos, o bloco corrige (ex.: `preparar` mais leve, a trava pega mais
-  tarde) antes de fechar.
-- **Depende de:** F3-B43, F3-B42 (para a massa ter vale e troca).
+- **Entregas:**
+  - **índices compostos do pull**, candidatos: `produtos_lojas (loja_id, versao)`, `saldos_estoque (estoque_id, versao)` e
+    `saldos_lote (estoque_id, versao)`. Vale o critério do F2-B28: **só entra o que a medição justifica**, com o pull medido antes e
+    depois **e a gravação também** (os saldos ganham `versao` nova a cada venda: cada índice encarece o push). Os simples
+    `ix_*_versao` **ficam**, porque o cálculo do teto (`PullSync.teto`) desce por eles;
+  - criação com `concurrently` pela preparação da tag: o `garantirIndicesRazao` (hoje preso a `movimentos_estoque`) vira uma função
+    geral que recebe a tabela, usada pelos dois casos. A chave em `PREPARACOES_MIGRACAO_EMPRESA` tem de ser **igual à tag** do journal
+    (com a chave errada a preparação não roda e o índice trava a tabela dentro da transação): um teste confere que toda chave existe
+    no journal;
+  - **carga do pull** com 50 mil produtos e a troca de preço de 10 mil (páginas, bytes, tempo, `EXPLAIN`);
+  - **carga do push** com 8.000 eventos de um terminal (≈160 lotes de 50) e outros dois vendendo, com venda com promoção, vale, troca,
+    comodato (D84 = B) e cancelamento pelo ERP na massa, medindo a espera na trava 7300001;
+  - **no limite da produção** (D161, D165): as duas cargas rodam num container `postgres:18` com a memória e os parâmetros do
+    `genesis-postgres` de `infra/producao/docker-compose.yml` (512 MB, `shared_buffers` de 128 MB, `work_mem` de 4 MB,
+    `maintenance_work_mem` de 64 MB), que também mede a criação de cada índice. Sem latência injetada: o banco fica na mesma VPS da API;
+  - **pendências no detalhe do terminal** (ERP 12.4), sem tabela nova: "Eventos pendentes", o **evento mais antigo**
+    (`terminais.evento_mais_antigo_em`, já gravado pelo heartbeat, que falta no contrato) e o **ritmo** entre as leituras da própria
+    tela, que já se atualiza a cada 30 s ("caindo ~120 por minuto, faltam ~4 min"; "sem baixar há 5 min"). Gráfico histórico fica fora
+    (tabela e retenção próprias);
+  - **no PDV headless**, a inclusão de item por código com 50 mil produtos e as promoções vigentes: a medida do F3-B36 repetida com o
+    código final da fase (meta < 150 ms p95, PDV 32.4), registrada como referência e repetida no caixa da Treino;
+  - **roteiros da homologação** (D106 = A; **opcional**, não segura o PR), em `infra/homologacao/`: um monta o ambiente no servidor da
+    Oracle (API, ERP e PostgreSQL 18 no mesmo limite, dados inventados, TLS, sem porta pública do banco nem segredo de produção); outro
+    busca o branch, roda os checks, as cargas e o teste de dois caixas do F3-B70 e imprime **só a tabela** para o dono colar no chat.
+    Sem o servidor, tudo roda na sessão.
+- **Arquivos:** `apps/api/test/carga/pull-catalogo.ts` e `push-offline.ts` (novos) e os `carga:*` do `apps/api/package.json`;
+  `apps/api/src/database/migracoes/preparacoes-empresa.ts`, `apps/api/src/estoques/indices-razao.ts`,
+  `apps/api/src/database/empresa/schema/produtos.ts` e `estoque.ts`, `apps/api/drizzle/empresa/<n>_indices_pull.sql`;
+  `packages/shared/src/terminais.ts`, `apps/api/src/terminais/terminais.service.ts`,
+  `apps/erp-web/src/paginas/terminais/DetalheTerminal.tsx`; `apps/pdv/tests/` (a medida da inclusão); `infra/homologacao/`.
+- **Migrações:** empresa, a próxima livre no journal na hora do bloco (`<n>_indices_pull`); nenhuma se a medição não justificar índice.
+- **Testes:** os de carga fora do `pnpm test`, com os números de cada máquina no README e sem comparar valores absolutos; a definição de
+  cada índice igual pelo journal e pela preparação, e o índice inválido refeito (como o `migracao-indices-razao`), nos PostgreSQL 16 e
+  18; vitest do ritmo (caindo, parado, zerado, primeira leitura); shellcheck dos roteiros.
+- **Pronto:** números medidos no limite da produção; se 8.000 eventos passarem de 5 min, o bloco corrige (ex.: `preparar` mais leve, a
+  trava pega mais tarde) antes de fechar.
+- **Depende de:** F3-B36 (promoções), F3-B39 (comodato), F3-B42 e F3-B43 (vale e troca). O cancelamento pelo ERP (F3-B11) já está pronto.
 
-#### F3-B67 – Ressincronização publicada pela nuvem (SYNC 6.11, 17.4, 17.6)
-- **Tamanho:** M · **Rigor:** completo (sincronização)
-- **Entregas:** as migrações que mudam projeção ou fluxo declaram, na própria migração, a lista de fluxos a ressincronizar; a
-  implantação publica `ressincronizar_fluxo` aos terminais `ativo`/`desativando`; o ERP 12.4 manda o comando por fluxo.
-- **Migrações:** nenhuma de esquema (só o mecanismo de declaração).
-- **Testes:** integração (a migração marcada gera o comando para todo terminal ativo e em desativação; a não marcada, nenhum).
-- **Pronto:** uma migração marcada chega ao caixa como `ressincronizar_fluxo`.
+#### F3-B67 – Ressincronização publicada pela migração da nuvem (SYNC 6.11, 17.4, 17.6)
+- **Tamanho:** P/M · **Rigor:** completo (sincronização)
+- **Já existe (só conferir):** a rota, o contrato e o menu por fluxo no ERP 12.4 e o `ressincronizarFluxos`
+  (`apps/api/src/sync/comandos.ts`). O menu esconde o fluxo `operacao`, que ganhou tabelas no F3-B7: passa a mostrá-lo.
+- **Entregas:**
+  - registro **por tag** `RESSINCRONIZAR_POR_MIGRACAO` (tag → fluxos), ao lado de `PREPARACOES_MIGRACAO_EMPRESA`. O executor grava os
+    comandos **na mesma transação da migração, antes do commit**, com `ressincronizarFluxos(tx, 'todas', fluxos)`: a migração que
+    falha não deixa comando, e a repetição não duplica. (O `posMigracao` não serve: roda depois do commit, e uma falha ali perderia o
+    comando.) Um teste confere que toda tag do registro existe no journal;
+  - **a API antiga não entrega o comando:** as empresas migram **antes** de a API nova subir (`implantar.sh`, passos 3 e 4), e a antiga
+    ainda no ar gastaria o comando com a projeção velha. O comando leva `parametros.migracao = <tag>`, e o heartbeat só o entrega se a
+    tag está no journal **da própria API**. O caixa ignora o parâmetro a mais. O mecanismo nasce neste bloco, então **nenhuma migração
+    do PR-30 é marcada**;
+  - **entrega em lotes:** o comando com `parametros.migracao` desce a no máximo 2 terminais da empresa a cada 5 min (pelo
+    `entregue_em`), para os caixas não baixarem o catálogo todos juntos no banco de 512 MB, nem ao abrir a loja de manhã. O pedido à mão
+    no ERP sai na hora;
+  - **a regra de quando declarar** (SYNC 17.6 e README da API):
+
+    | O que a migração ou o código muda | O que fazer |
+    |---|---|
+    | (a) Linhas que **passaram a entrar** no filtro do fluxo | Marcar a tag: o comando basta (o caixa não tem essas linhas) |
+    | (b) O **valor projetado** de uma coluna que o caixa já conhece | O comando **não** basta: o caixa ignora a linha com a mesma `versao`. A **preparação da tag** toca as linhas (fora da transação, lotes de 500, `genesis.forcar_versao`), num merge **depois** de a projeção nova estar no ar, e elas descem sem comando |
+    | (c) **Tabela ou coluna nova** | Sem comando: o caixa antigo a descarta. A volta do cursor (e da versão local) é da migração EF da versão nova do PDV (SYNC 17.4) |
+
+- **Arquivos:** `apps/api/src/database/migracoes/executor.ts` e o registro novo ao lado de `preparacoes-empresa.ts`,
+  `apps/api/src/plataforma/migrador-empresas.ts`, `apps/api/src/sync/comandos.ts` e `heartbeat.ts`,
+  `apps/erp-web/src/paginas/terminais/DetalheTerminal.tsx`.
+- **Migrações:** nenhuma de esquema (os testes usam um journal de teste).
+- **Testes:** integração nos PostgreSQL 16 e 18: a migração marcada gera o comando para todo `ativo` e `desativando`, e a não marcada,
+  nenhum; falha no meio (nenhum comando) e repetição (sem duplicar); tag desconhecida pela API não é entregue; o limite por lote e o
+  pedido à mão fora dele; **PDV compilado das tags 0.13.0 e 0.14.0** nos casos (a) e (b), conferindo **o valor no SQLite**, não a
+  chegada do comando.
+- **Pronto:** nos casos (a) e (b), o dado certo aparece no caixa instalado, sem ninguém ir à loja.
 - **Depende de:** F3-B7.
 
 #### F3-B68 – Ressincronização sem parar o caixa: banco sombra no PDV (SYNC 6.11; MD 4.4.12) e a R6
 - **Tamanho:** G · **Rigor:** completo (sincronização)
-- **Entregas:** banco sombra `pdv_ressinc.db`, troca por renomeação, as linhas só locais preservadas (vales escritos localmente,
-  `pessoas_locais`, `vendas_suspensas_locais`, a marca do gelado), FTS em lotes, `alteracoes_adiadas` (MD 4.4.12). Release **0.17.0** (ou
-  junto da R5, se o dono preferir), com o ensaio contra o mais antigo em uso, o roteiro manual e a nota de versão.
-- **Migrações:** EF no PDV, se `alteracoes_adiadas` for tabela nova.
-- **Testes:** Data.Tests da sombra (queda no meio, venda durante a ressincronização, renomeação); ensaio.
+- **Entregas:**
+  - banco sombra `pdv_ressinc.db` e a troca por renomeação, pelos passos da SYNC 6.11, nos três gatilhos: o comando, a marca
+    `ressincronizar = 1` (no lugar do caminho simples do F3-B71) e a migração local futura (SYNC 17.4). É a primeira vez que a linha que
+    saiu do filtro sem exclusão sai do caixa;
+  - **linhas preservadas por regra, não por lista:** toda linha de espelho com `criado_localmente = 1` ou com evento pendente (hoje
+    `vales`, `orcamentos` e `itens_orcamento`). A versão da sombra da linha preservada vai para `alteracoes_adiadas`, que já existe desde
+    o F3-B46, estendida aos orçamentos no F3-B63; este bloco só a usa. As tabelas só locais (`pessoas_locais`,
+    `vendas_suspensas_locais`, `itens_venda_gelados`) ficam fora dos fluxos e a troca **não as toca**;
+  - a cópia usa a **lista de colunas não geradas** do `Esquema.g.cs` (`orcamentos.valido_ate` é calculada pelo SQLite e recusaria o
+    valor);
+  - para o fluxo em troca ficam **pausadas** as rotinas que apagam linhas ou mexem no mesmo cursor: a purga e a recarga da janela de 90
+    dias (`PurgaJanelas`, `RecarregarJanelaSeParadoAsync`) e a purga de pessoa sem relevância; retomam no ciclo seguinte;
+  - **pesquisa F2:** a troca marca a reconstrução na mesma transação e reusa a do `IndiceBuscaProdutos` (lotes de 5.000; a pesquisa
+    segue em memória enquanto isso). **Sem** `pessoas_busca`, que não existe;
+  - depois de descartar `<tabela>__velho`, os índices voltam ao **nome do modelo EF** (os `_g<n>` são provisórios): senão uma migração EF
+    futura que mexa no índice não o acharia;
+  - confere o espaço livre no disco antes de começar e retoma ou descarta a sombra ao reabrir o caixa;
+  - **release própria R6 = 0.17.0**, separada da R5: a troca do espelho é a mudança mais arriscada do banco local, e um defeito nela não
+    se confunde com os orçamentos. A volta de versão segue o caminho da R4 (F3-B52c: backup de antes da migração e o roteiro de volta),
+    com ou sem o PR-22. Ensaio 0.17 × API nova e o mais antigo em uso, atualização direta do mais antigo com venda pendente na fila,
+    roteiro manual e `docs/implantacao/notas-versao-pdv-0.17.0.md`.
+- **Migrações:** nenhuma prevista (a `alteracoes_adiadas` vem do F3-B46).
+- **Testes:** Data.Tests da sombra: queda em cada passo, venda finalizada durante a cópia e na troca, renomeação e nomes dos índices
+  iguais aos do modelo no fim, coluna gerada, purga e recarga durante a troca, pesquisa F2 reconstruída, vale e orçamento locais
+  preservados e a linha adiada aplicada depois; **as tabelas só locais intactas** (contagem e conteúdo antes e depois); linha que saiu do
+  filtro some; disco cheio; o tempo da troca com 50 mil produtos; ensaio com a nuvem restaurada (F3-B71).
 - **Pronto:** um `ressincronizar_fluxo` de `catalogo` com o caixa vendendo, sem perder venda nem dado local.
-- **Depende de:** F3-B67.
+- **Depende de:** F3-B67, F3-B71, F3-B46, F3-B63.
 
-#### F3-B69 – Material curto de treinamento da Fase 3 (roadmap §14)
+#### F3-B69 – Material curto de treinamento e a lista do que ligar (roadmap §14)
 - **Tamanho:** P · **Rigor:** enxuto (documentação)
-- **Entregas:** a partir das notas de versão das releases, três roteiros curtos em `docs/implantacao/`: **operador de caixa** (suspender,
-  troca e vale, comodato, etiqueta, peso digitado, promoções no cupom), **quem libera** (o dono e o Encarregado: liberações novas, crachá,
-  conferência do fechamento) e **escritório** (venda ERP, cancelamento e devolução pelo ERP, vales, orçamentos, promoções). Sem dado real,
-  com telas descritas em texto.
+- **Entregas:** em `docs/implantacao/`, sem dado real, com telas descritas em texto e a partir das notas
+  `docs/implantacao/notas-versao-pdv-*.md`:
+  - **operador de caixa:** suspender, troca e vale, comodato, etiqueta, peso digitado, promoções no cupom, orçamento (F9) e, se a loja
+    ligar (D102), baixa interna;
+  - **quem libera** (o dono e o Encarregado): liberações novas, crachá, conferência do fechamento e, se ligada, a baixa interna;
+  - **escritório:** venda ERP, cancelamento e devolução pelo ERP, vales, orçamentos, promoções;
+  - **`checklist-ligar-fase3.md`:** a lista única do que o dono liga (quase tudo da fase nasce desligado). Por recurso: tela do ERP,
+    valor sugerido para a Ice Beer, versão mínima do caixa, permissões por cargo (inclusive os personalizados) e o teste rápido no
+    balcão, **na ordem de ligar**. Nasce na R4 e cresce na R5 (cada release preenche a sua parte); aqui só se confere e fecha.
+  - A R6 não muda nada para o operador (o caixa segue vendendo enquanto baixa de novo). Se o PR-22 sair, entra uma linha sobre a
+    atualização sozinha.
 - **Migrações:** nenhuma.
-- **Pronto:** os três roteiros revisados pelo dono.
-- **Depende de:** F3-B30, F3-B53, F3-B65.
+- **Pronto:** os três roteiros e a lista revisados pelo dono.
+- **Depende de:** F3-B30, F3-B53, F3-B65, F3-B68.
 
 #### F3-B70 – Teste com dois caixas, homologação e fechamento da Fase 3
-- **Tamanho:** P/M · **Rigor:** enxuto
+- **Tamanho:** M · **Rigor:** enxuto
 - **Entregas:**
-  - teste de ponta a ponta com dois PDVs simulados contra a API local (e, com a F3-Q36 (A), no servidor de homologação): vale em dois
-    caixas offline; troca no caixa 1 com o vale usado no caixa 2 de outra loja; comodato de 2 cascos e a devolução (com a ordem inversa
-    entre os caixas); o mesmo CPF em dois caixas e no ERP; o orçamento disputado; a troca de uma venda cancelada no ERP; a atualização
-    beta (roteiro manual Windows);
-  - SYNC (9.16/9.17, 10.1/10.4, 13.4 `CT`, 14.4, 17.5, 20.4), MD (4.5 comodato, 6.2 vales, 3.5.6, 7.3), PDV (10.10, 16.11, 23.3 nº 4,
-    24.1, `CT`), ERP 15.4.4, READMEs, roadmap (itens [x] e as correções de "Decisões e documentos", D72 em diante), `andamento.md` com os
-    próximos números;
-  - roteiro do dono para a Definição de pronto (um dia de operação da loja piloto sem abrir o ERP para nada do balcão), sem dado real.
-- **Pronto:** a Definição de pronto demonstrada e registrada, com cada item dependente do Windows marcado só depois do roteiro manual
-  executado.
-- **Depende de:** todos os blocos que entrarem na fase.
+  - **teste de ponta a ponta** com dois PDVs simulados contra a API local (e, opcional, no servidor de homologação pelos roteiros do
+    F3-B66): vale em dois caixas offline; troca no caixa 1 com o vale usado no caixa 2 de outra loja; comodato de 2 cascos e a devolução
+    (com a ordem inversa entre os caixas); o mesmo CPF em dois caixas e no ERP; o orçamento disputado; a troca de uma venda cancelada no
+    ERP. A venda do ERP nos relatórios é provada pelos testes do F3-B57 (Dashboard, Movimentação e os de venda), só apontados aqui;
+  - **tabela única das pendências do Windows:** o que ficou "não coberto" em cada release (R3 a R6), com o resultado do dono. Começa pela
+    R3 (caixa no 0.14.0, `dotnet test` no Windows, `roteiro-release-r3.md`, etiqueta, peso e lote no caixa de teste);
+  - **com ou sem o PR-22:** a fase **não espera** o Velopack. No roadmap o item da atualização se divide: "a falha de migração mantém o
+    banco intacto e tem volta" fecha com a R4 (F3-B52c); "canal beta e atualização automática" fica **pendente do PR-22**, separado. As
+    releases seguem pelo instalador atual (decisões 93 e 94 do PDV). Se o `ROTEIRO-WINDOWS.txt` não tiver sido rodado até a R5, a F3-Q33
+    volta ao dono, e este bloco remove o protótipo `apps/pdv/instalador/velopack-spike/` e corrige o roadmap;
+  - **o dia de operação da loja piloto** (critério PDV-2), com roteiro sem dado real e a **lista de entrada**: checklist da Fase 2 feito
+    (`checklist-fechamento-fase2.md`), caixas na última release, `checklist-ligar-fase3.md` cumprido, cópia do banco fora da VPS
+    funcionando (BV-B5) e a conciliação com o Nuvem3 combinada. Recomendação aplicada: **um caixa da loja piloto, num dia fraco, com a
+    NFC-e lançada no Nuvem3 na hora de cada venda** (D42) e os totais dos dois sistemas conferidos no fim do dia. O dono diz a loja, a
+    data e quem lança. O ensaio na Treino vem antes e **não** prova o item;
+  - **"código pronto" separado de "item demonstrado":** com o PR mergeado e a R6 publicada, a Fase 3 fica com o código pronto e a
+    **Fase 4 pode começar**; os itens que dependem da loja, do Windows ou do PR-22 seguem abertos com o motivo escrito;
+  - **documentos:** só o que os blocos ainda não registraram em SYNC, MD, PDV, ERP e READMEs; roadmap (itens [x] e a divisão acima) e
+    `andamento.md`, sempre com o próximo número livre na hora do merge (D72 a D165 já estão no roadmap).
+- **Migrações:** nenhuma.
+- **Pronto:** a Definição de pronto registrada item a item (demonstrado, com a prova, ou pendente, de quem e por quê), sem marcar nada do
+  Windows ou da loja antes do roteiro manual executado.
+- **Depende de:** todos os blocos que entrarem na fase, **menos o PR-22**.
 
 ---
 
@@ -1952,20 +2909,22 @@ corpo do PR-17.
 
 | Item da Definição de pronto (roadmap) | Onde é demonstrado |
 |---|---|
-| Critério PDV-2: um dia de operação da loja piloto sem abrir o ERP para nada do balcão (fora crediário, cartão integrado e PIX automático) | Roteiro do F3-B70, com as releases R3..R5 instaladas (F3-B30, B53, B65). **Ajuste de texto:** sem variações (D43) e, pela F3-Q47, sem pré-venda |
+| Critério PDV-2: um dia de operação da loja piloto sem abrir o ERP para nada do balcão (fora crediário, cartão integrado e PIX automático) | Roteiro do F3-B70, com a **lista de entrada** dele (D270, D271) e as releases R3..R5 instaladas (F3-B30, B53, B65). **Ajuste de texto:** sem variações (D43) e, pela F3-Q47, sem pré-venda |
 | Vale usado em dois caixas offline ao mesmo tempo: a nuvem aplica os dois, o saldo fica negativo e o alerta aparece no Dashboard | Integração do F3-B42; Dashboard no F3-B50; dois caixas no F3-B70 |
 | Etiqueta de balança por peso e por valor e produto com lote vencido seguem as regras do PDV ("critérios 10.10") | Critérios escritos no F3-B19 (começo do PR-20); testes do F3-B20 e do F3-B21 |
 | Cliente identificado leva 2 cascos em comodato; o termo sai em 2 vias e a devolução posterior baixa o saldo do cliente | F3-B39 (nuvem) e F3-B40 (caixa). Com a F3-Q13 (A), o item vira "não se aplica" |
-| Troca com vale-troca e uso do vale em outra loja; estoque e caixa corretos na nuvem | F3-B43 (integração), F3-B45 (online), F3-B47 (caixa), F3-B70 |
-| Atualização no canal `beta` chega a um caixa com o canal beta, nunca é aplicada com venda em andamento, e a falha de migração volta para a versão anterior com o banco intacto | F3-B31, F3-B32 (testes com feed falso) e o roteiro manual no Windows do F3-B33/B70, **executado e registrado**. **Ajustes de texto:** pela F3-Q34, o canal pode vir da exceção do terminal; com a F3-Q33 (B) ou (C), o item é reescrito para o caminho escolhido |
-| Venda feita no ERP (caixa 0) baixa o estoque da loja e aparece nos relatórios junto com as do PDV | F3-B57 |
+| Troca com vale-troca e uso do vale em outra loja; estoque e caixa corretos na nuvem | F3-B43 (integração), F3-B45 (online), F3-B47 (caixa), F3-B50A (relatórios), F3-B70 |
+| Uma falha de migração do banco do caixa volta ao backup de antes, com o banco intacto e a versão anterior reinstalável | F3-B52c (release R4; migração que falha de propósito) e o roteiro da volta de versão |
+| Atualização no canal `beta` chega só ao caixa do canal beta e nunca é aplicada com venda em andamento | F3-B31..B33 (testes com feed falso) e o roteiro manual no Windows, **executado e registrado**. **Pendente do PR-22; não segura o fechamento da fase nem o começo da Fase 4** (D268, D269) |
+| Venda feita no ERP (caixa 0) baixa o estoque da loja e aparece nos relatórios junto com as do PDV | F3-B57 (um teste por relatório de venda, inclusive os do PR-REL); o F3-B70 aponta para eles |
 
 Itens de entrega do roadmap sem critério próprio, cobertos pelos critérios de cada bloco: atalhos configuráveis e Nova venda (F3-B13);
 tipo de preço, parcelado, alteração de preço e acréscimo (F3-B16..B18); promoções e gelada (F3-B18, B34..B36); vendedor (F3-B28);
 cadastro rápido (F3-B37, B38); orçamentos (F3-B60..B63); suspender e limites (F3-B23, B24); tabela de preços, foto e logotipo (F3-B24..B26);
-crachá (F3-B27); baixa interna (F3-B51, B52); conferência e comprovantes (F3-B9); Parâmetros-PDV (F3-B12); fluxo `operacao` e
-`vendas_status_pdv` (F3-B7, B10, B29); upcasters e versões do app (F3-B4, B31); catálogos grandes, longo offline e a meta de 150 ms
-(F3-B36, B66); ressincronização (F3-B67, B68); material de treinamento (F3-B69). Variações e pré-venda: fora (D43; F3-Q47).
+crachá (F3-B27); baixa interna (F3-B51, B52, B52b); conferência e comprovantes (F3-B9); Parâmetros-PDV (F3-B12); fluxo `operacao` e
+`vendas_status_pdv` (F3-B7, B10, B29); upcasters e versões do app (F3-B4, B31, B52c); catálogos grandes, longo offline e a meta de 150 ms
+(F3-B36, B66); ressincronização e banco restaurado (F3-B67, B68, B71); material de treinamento e lista do que
+ligar (F3-B69). Variações e pré-venda: fora (D43; F3-Q47).
 
 ---
 
@@ -1974,9 +2933,9 @@ crachá (F3-B27); baixa interna (F3-B51, B52); conferência e comprovantes (F3-B
 | Risco | Mitigação |
 |---|---|
 | **Base instalada heterogênea** (caixas no 0.10..0.13, "falta atualizar os caixas") | Conferir a versão de cada caixa no começo do PR-17; matriz de compatibilidade com o mais antigo em uso (tags `pdv-v0.10.0`..`pdv-v0.13.0`); caixa abaixo do 0.10 atualizado antes da R3 |
-| **PDV novo diante de API antiga** (com a D70, a API é implantada pelo dono em outro momento): pagamento com vale gravado sem baixar o saldo, comodato recusado | Versões por onda (F3-B4): a v2/v3 só é anunciada no último bloco da onda; com `versoes_schema_nuvem` nulo, sempre a v1; o caixa só oferece o recurso com a versão anunciada; a API sempre antes do PDV, escrito no corpo de cada PR de release |
+| **PDV novo diante de API antiga** (a API da onda ainda não implantada, ou voltada a uma versão anterior): pagamento com vale gravado sem baixar o saldo, comodato recusado | Versões por onda (F3-B4): a v2/v3 só é anunciada no último bloco da onda; com `versoes_schema_nuvem` nulo, sempre a v1; o caixa só oferece o recurso com a versão anunciada; a API sempre antes do PDV, escrito no corpo de cada PR de release |
 | **Auditoria com ação desconhecida** trava o evento para sempre (`auditoria.registros` não passa pelo T13) | As ações novas só com o recurso da onda disponível, e a API grava `acao_desconhecida` com alerta em vez de recusar (F3-B4); as ações no catálogo antes de qualquer PDV que as grave (F3-B3) |
-| **Dois caixas da mesma loja em versões diferentes** (o antigo não aplica promoção nem pede complemento obrigatório) | Trava dura nas chaves de preço e pagamento: só ligam com 0 terminais ativos abaixo da versão (F3-B12); aviso nas demais; o canal beta só na Treino; o Velopack reduz a janela |
+| **Dois caixas da mesma loja em versões diferentes** (o antigo não aplica promoção nem pede complemento obrigatório) | Trava dura nas chaves de preço e pagamento: só ligam com 0 terminais ativos abaixo da versão (F3-B12); aviso nas demais; a versão mínima marcada depois de todos atualizados e o alerta de caixa abaixo da versão de um recurso ligado (F3-B52c); a release começa como pre-release, só na Treino (F3-B53) |
 | **Volta de cursor** perde linhas que o caixa antigo já descartou | Uma migração EF `FaseTres` com os três cursores a 0 na R3 (F3-B7) e o teste com o mais antigo em uso compilado da tag |
 | **Migrações grandes** (muitas tabelas, triggers e seed) | Três migrações menores (F3-B1..B3), cada uma revisada com 3 lentes, aplicadas numa base de teste com dados das Fases 1 e 2, nos PostgreSQL 16 e 18; o diagnóstico de órfãos só de leitura antes da implantação; a deduplicação dos templates "padrão" antes do índice |
 | **Coluna nova em tabela de movimento** quebraria o `Esquema.g.cs` e o PDV num bloco só da nuvem | Nenhuma coluna nova nas tabelas de movimento (Padrões): gelado dentro do preço, baixa interna pela forma, situação do fechamento derivada |
@@ -1984,28 +2943,32 @@ crachá (F3-B27); baixa interna (F3-B51, B52); conferência e comprovantes (F3-B
 | **Troca × cancelamento da mesma venda** (entrada dupla no estoque) | Regra nos dois sentidos (Padrões; F3-B11, F3-B44), testada nas duas ordens de chegada |
 | **Troca antes da venda de outro caixa chegar** (a SYNC 8.5 só retém por evento do mesmo terminal) | Sem FK na origem de outro terminal; alerta `TROCA_ORIGEM_DESCONHECIDA` e o acerto da `quantidade_devolvida` quando a venda chega (F3-B44) |
 | **Emissão do vale em dobro** na troca imediata | O vale de todo o crédito só dentro do `troca.registrada` (SYNC 9.16, PDV 23.2); `vale.utilizado` só no resgate em dinheiro (F3-B41, B43) |
-| **Fraude com código de vale previsível** | F3-Q25: código de conferência de 4 dígitos impresso; o vale nominal acima de `pdv.vale_exige_cliente_acima`; auditoria do uso |
-| **Reservas presas** por um caixa que quebrou (vale até 7 dias, orçamento 2 h) | "Liberar reserva" no ERP, com permissão e auditoria (F3-B50, F3-B61) |
-| **LGPD**: vales com `pessoa_id` descendo a todos os caixas; pessoas criadas no caixa; busca de compras por CPF com o token de um terminal | F3-Q19 (janela de 90 dias e purga local); consultas com janela, limite de resultados, CPF mascarado, limite de taxa e auditoria (F3-B45, B37); fixtures inventadas |
+| **Fraude com código de vale previsível** | F3-Q25: código de conferência de 4 dígitos impresso, conferido no caixa e também na reserva online, sem devolver o resumo (F3-B45); 5 erros bloqueiam o vale (F3-B45, F3-B46); o vale nominal acima de `pdv.vale_exige_cliente_acima`; auditoria do uso |
+| **Reservas presas** por um caixa que quebrou (vale até 7 dias, orçamento 2 h) | "Liberar reserva" no ERP, com permissão e auditoria (F3-B50, F3-B61); o caixa solta a do orçamento ao cancelar ou esvaziar a venda (F3-B60, F3-B63) |
+| **LGPD**: vales com `pessoa_id` descendo a todos os caixas; pessoas criadas no caixa; busca de compras por CPF com o token de um terminal | F3-Q19 (janela de 90 dias e purga local); consultas com janela, limite de resultados, CPF mascarado, limite de taxa e auditoria (F3-B45); o CPF de cliente excluído não religa o histórico dele (F3-B37); fixtures inventadas |
 | **Arredondamento** (promoção distribuída em centavos, devolução parcial repetida, etiqueta por valor, adicional com 4 casas, rateio da venda ERP) | Regra única do líquido mínimo; todo arredondamento pelo `Arredondamento`/`dec` com o teste que recusa `Math.Round` fora dele; testes de propriedade e vetores JSON compartilhados (F3-B35, B43, B54); decimal em tudo, nunca `number` para gravar |
 | **Estoque** (complemento sem baixa, lote desconhecido no `INSERT`, custo da troca, baixa interna sem estorno próprio) | F3-B14, B20, B43, B51; `recalcular-saldos` "idêntico" em todo bloco que move estoque, inclusive o cancelamento e a devolução pelo ERP; tipos de estorno novos no seed |
 | **Reprocessar não determinístico** (upcaster que lê o banco; forma editada depois da venda) | Upcaster puro com a regra da versão de origem (F3-B4); o `tipo_forma` de forma usada não muda (F3-B51) |
 | **Código interno igual a uma etiqueta de balança** | O gerador fica fora do formato da etiqueta (F3-B21) |
 | **Atalhos configuráveis** que não existem no caixa e são a base de todas as teclas novas | F3-B13 no começo do PR-19, com os critérios 28.4 |
 | **Atualizador como porta de entrada** para executar código em todos os caixas | Feed fixo no build, só `https`, manifesto assinado com a chave no PC do dono, versão mínima permitida assinada, volta só por decisão local, revisão de segurança dedicada (F3-B32, D63) |
-| **Velopack sem assinatura própria nem volta automática** | Spike com critérios de "segue / não segue" comprovados no Windows (F3-B8); o PR-22 não começa sem eles |
-| **R3 com funções novas e troca de instalador juntas** | A R3 sai pelo instalador atual; a passagem é a 0.14.1, sem mudança de venda, caixa por caixa (F3-B33) |
+| **Velopack sem assinatura própria nem volta automática** | Spike com critérios de "segue / não segue" comprovados no Windows (F3-B8); o PR-22 não começa sem eles, e nenhuma release o espera (D268) |
+| **R3 com funções novas e troca de instalador juntas** | A R3 sai pelo instalador atual; a passagem é uma versão própria, a seguinte à que estiver nas lojas, sem mudança de venda, caixa por caixa (F3-B33) |
 | **Certificado Authenticode** demora e hoje só vem em token ou nuvem (o `.pfx` em segredo do `gerar-instalador.ps1` não serve mais) | F3-Q35: conferir o Smart App Control antes de comprar; assinar no PC do dono; o roadmap corrige "instalador assinado" |
 | **Release do PDV sem o runner Windows** (D70) | OP-B3 (Wine) ou o PC Windows do dono; o `dotnet test` do PDV no Windows do dono antes da R3, R4 e R5; o que só o Windows cobre vai para o roteiro manual na Treino |
 | **Primeira instalação Velopack em cada caixa** (duas cópias, mutex, atalho) | Roteiro de passagem do F3-B33, caixa por caixa; os dados em `%ProgramData%` não mudam; a mínima só sobe depois de todos migrados |
 | **Balança** com protocolos variados e sem inventário | F3-Q1: etiqueta e peso digitado primeiro; a serial só com o modelo informado; D66 (arquivos do Nuvem3) |
 | **Venda ERP sem nota em loja obrigada à NFC-e** (D67) | F3-Q38 com aviso fixo e o filtro "Documento fiscal: Sem documento" (F3-B58) |
 | **Trava 7300001 com 8.000 eventos** compete com os outros caixas e o ERP | A trava pega o mais tarde possível (Padrões); medir no F3-B66 com vale, troca e comodato na massa antes de prometer "3–5 min" |
-| **Medida de carga sem a latência do Cloud SQL** (otimista) | Latência VPS → Cloud SQL medida e injetada no servidor de homologação; números de máquinas diferentes registrados sem comparar valores absolutos (F3-B66) |
+| **Medida de carga em máquina mais folgada que a produção** (o banco tem 512 MB na VPS) | Carga e criação dos índices num PostgreSQL 18 com o limite e a configuração do compose de produção; números de máquinas diferentes registrados sem comparar valores absolutos (F3-B66) |
+| **Banco, arquivos e backup no mesmo disco da VPS**: perder o disco apaga o que só existe na nuvem (vale, venda e devolução do ERP, orçamento, conferência) | A cópia fora da VPS (BV-B5, D163) no ar, com uma restauração ensaiada a partir dela, **antes da R4** (F3-B53) e do uso da venda do ERP (PR-28); com ela em uso, avaliar um backup extra no meio do dia. O caixa que tem o vale no espelho ainda o aceita, e a nuvem abre `VALE_DESCONHECIDO` (F3-B41) |
+| **Banco da nuvem restaurado de um backup** deixa o caixa com preço velho sem aviso | `db:pos-restauracao` nos roteiros de restauração e a marca atendida pelo caixa, antes da R4 (F3-B71) |
+| **Linha adiada** (evento local pendente) sobrescrita pelo pull entre a R4 e a R6 | `alteracoes_adiadas` já no F3-B46 e no F3-B63; o F3-B68 só a usa |
+| **Merge de dia implanta migração ou ressincronização com a loja aberta** (D119) | Merge depois das 17h nos PRs com migração, índice ou ressincronização; o comando da migração desce em lotes de 2 caixas (F3-B67) |
 | **Servidor de homologação da Oracle** recuperado por ociosidade ou exposto | Tudo recriável por roteiro, sem dado que só exista nele; nenhum segredo de produção; Postgres sem porta pública; nada de runner do Actions (F3-Q36) |
 | **Homologação da NFC-e (3F) esperar o fim das fases** | Com a ordem 2 → 3 → 4 → 5 → 3F, a preparação administrativa começa no início da Fase 5 (F3-Q37); o roadmap corrige o texto deste risco |
-| **XSS nos templates e rota pública do orçamento** | Sanitização no servidor e escape (F3-B55); token em hash, expiração e limite de taxa (F3-B64); D63 |
-| **Escopo grande** (70 blocos, muitos pequenos) | Ordem por valor e por dependência; blocos condicionais (F3-B22 até a D129, B31..B33, B39, B40, B48, B51, B52, B64) só com a resposta do dono; o PR-18 entrega valor sem release do PDV |
+| **XSS nos templates** | Sanitização no servidor e escape (F3-B55); D63 |
+| **Escopo grande** (74 blocos, muitos pequenos, sem contar o F3-B64, que não entra) | Ordem por valor e por dependência; só o PR-22 (B31..B33) continua condicional, fora do caminho das releases; o PR-18 entrega valor sem release do PDV |
 
 ---
 
@@ -2018,14 +2981,20 @@ crachá (F3-B27); baixa interna (F3-B51, B52); conferência e comprovantes (F3-B
   - Definição de pronto: "critérios 10.10" passa a apontar a seção criada no F3-B19; o item da atualização conforme a F3-Q33 e a F3-Q34;
     o item do comodato conforme a F3-Q13;
   - Riscos: "Homologação da NFC-e" reescrito para a ordem 2 → 3 → 4 → 5 → 3F (F3-Q37); "Certificado Authenticode" conforme a F3-Q35;
-  - §16 a partir da D72.
-- `docs/planos/decisoes-do-dono.md`: as respostas F3-Q1..F3-Q48 (e a D15, a D66, a D28 confirmada e o servidor da Oracle da D70).
-- READMEs: API a partir da 215, ERP a partir da 86, PDV a partir da 93 (conferir a numeração no merge), com os Padrões desta fase.
-- **SYNC:** 9.16 e 9.17 (o restante da troca imediata como saldo do mesmo vale, já correto, só reforçado; o `vale.utilizado` só no
-  resgate), 10.1, 10.4 (estorno do comodato, troca × cancelamento), 13.4 (`CT` com DV e o código de conferência), 14.4 (rotas em
-  `/sync/consultas/*`), 17.5 (anúncio no fim da onda, `versoes_schema` nulo → v1, upcaster puro, auditoria desconhecida), 20.4, 6.11,
-  6.12 (logotipo e `cupom_mono`).
-- **MD:** 3.5.6 e 4.5 (comodato comutativo e o estimado), 6.2 (vales com a janela de 90 dias e a purga local), 7.3 (estornos novos),
-  3.13 (vale com código de conferência), 3.11.3 (comissão prevista).
-- **PDV:** 10.4 (lacuna), 10.10 (criada), 16.11 e 24.1 (rotas), 23.3 nº 4 (relatório na Fase 5), `CT`.
-- **ERP:** 15.4.4 (rotas e "Liberar reserva"), 15.1 ("Liberar reserva" do orçamento), 15.2/15.3 (comprovante com layout fixo).
+  - §16 a partir da D72 (as respostas) e da D200 a D272 (a revisão dos PR-24 a PR-30);
+  - Definição de pronto: o item da atualização dividido em dois (volta da migração, na R4; canal beta, pendente do PR-22); Fase 4: a
+    despesa das baixas internas já gravadas.
+- `docs/planos/decisoes-do-dono.md`: as escolhas da revisão (D200 a D272) e as respostas F3-Q1..F3-Q48 (e a D15, a D66, a D28 confirmada e o servidor da Oracle da D70).
+- READMEs: o próximo número livre na hora do merge, conferido, com os Padrões desta fase.
+- **SYNC:** 1.4 (rotas online), 8.5 (o orçamento depende da pessoa local), 9.6, 9.7 e 9.9, 9.16 e 9.17 (o restante da troca imediata como
+  saldo do mesmo vale; o `vale.utilizado` só no resgate; a conferência no exemplo; o vale desconhecido), 9.18 a 9.20, 9.26, 10.1, 10.2,
+  10.4 (estorno do comodato e da baixa interna, vale no cancelamento, troca × cancelamento), 11.2 (`VALE_CODIGO_DUPLICADO`), 13.4 (`CT` com
+  DV e o código de conferência), 14.4 (rotas em `/sync/consultas/*` e a conferência na reserva), 16.2, 16.3, 17.3 a 17.6 (anúncio no fim da
+  onda, `versoes_schema` nulo → v1, upcaster puro, auditoria desconhecida, versão mínima, volta da migração, ressincronização por migração),
+  19.3, 20.4, 21.1, 21.3, 22.2, 22.5, 6.11 a 6.13 e a lista de alertas.
+- **MD:** 1.5, 2.7, 3.5.4 e 3.5.6 com a tabela `movimentos_comodato`, 3.11.1 a 3.11.3, 3.13.1 e 3.13.2, 4.3, 4.4 (`vasilhame_termo`,
+  `nascimento`, `cascos_emprestados_venda`, `vales_tentativas`, `vendas_orcamento_locais`), 4.5 (vale e comodato estimados), 6.2, 7.3, 7.7,
+  7.8 e 7.12.
+- **PDV:** 10.1, 10.4 (lacuna), 10.10 (criada), 10.12, 13.3, 14.3, 16.11, 16.14, 19.3, 21.2, 23.1, 23.2, 23.3 nº 4 (F3-B50A), 24.1 e 24.2, 28.2,
+  31.2, 32.6, 35 e `CT`.
+- **ERP:** 6, 7.2, 9.3.1, 9.6, 9.10, 10.2, 12.4, 13 (tipos de movimento), 15.1, 15.2/15.3 (comprovante com layout fixo), 15.4 e 16.
