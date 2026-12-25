@@ -19,7 +19,11 @@
 #   - banco-na-vps BV-B8 (a API de administração do RustFS e a chave da API como dublês): a chave raiz das RUSTFS_*
 #     no lugar das ARMAZENAMENTO_*, a política genesis-api (o que deixa e o que nega), o usuário com o segredo fora
 #     da linha de comando e do log, a conferência com a chave da API e as recusas (a chave da API igual à raiz, o
-#     RustFS que recusa, a política que não pegou).
+#     RustFS que recusa, a política que não pegou);
+#   - banco-na-vps BV-B5 (a cópia fora da VPS, com um `age` dublê do mesmo tamanho cifrado e um terceiro bucket): os
+#     dias e o mensal cifrados com o manifesto por último, só o que falta e o dia refeito, os arquivos de emp/ sem os
+#     relatórios, nenhum DELETE lá fora, a queda do bucket de fora sem falha do backup, a chave recusada, o espaço, o
+#     estado, o horário, a chave privada errada, o baixar, o baixar-arquivos, o ensaio e a configuração incompleta.
 #
 #   bash infra/producao/backup/testar-genesis-backup.sh
 # Precisa de bash, jq, awk, flock e coreutils (o CI roda no ubuntu-latest). Com o node e as dependências do
@@ -71,6 +75,13 @@ V=$T/versoes
 # = sem consulta, como a criação do bucket; `?lifecycle`); o código é HTTP, ou `rede` para sem resposta.
 FALHAS=''
 FALHAS_ORIGEM=''
+FALHAS_EXTERNAS=''
+TRAVA_EXTERNA='<ObjectLockConfiguration><ObjectLockEnabled>Enabled</ObjectLockEnabled><Rule><DefaultRetention><Mode>COMPLIANCE</Mode><Days>30</Days></DefaultRetention></Rule></ObjectLockConfiguration>'
+VERSOES_EXTRAS=''
+# A data (UTC) que as versões gravadas no bucket de fora recebem, e a mensagem dos erros injetados.
+DATA_EXTERNA=''
+MENSAGEM_ERRO='Access denied (dublê).'
+mkdir -p "$T/externa-datas" "$T/externa-metas"
 PAGINA_VERSOES=3
 PAGINA_CHAVES=''
 falha_injetada() { # método chave consulta → código na saída
@@ -186,7 +197,8 @@ admin() {
 
 s3() {
   local metodo=$1 chave consulta=${3:-} saida=- envio='' w='' codigo=200 corpo='' f despejo='' dados='' tipo=''
-  local sha='' md5='' rotulo='' fonte=''
+  local metas='' id=''
+  local sha='' md5='' rotulo='' fonte='' sha_corpo='' externa=''
   if [ "${CURL_CFG:-}" = "$CURL_CFG_API" ]; then
     s3_como_api "$@"
     return
@@ -196,8 +208,13 @@ s3() {
   if [ -n "${ORIGEM_BASE:-}" ] && [ "$BASE" = "$ORIGEM_BASE" ]; then
     local B=$T/origem V=$T/origem-versoes FALHAS=$FALHAS_ORIGEM
     rotulo='ORIGEM '
+  elif [ -n "${EXTERNA_BASE:-}" ] && [ "$BASE" = "$EXTERNA_BASE" ]; then
+    local B=$T/externa V=$T/externa-versoes FALHAS=$FALHAS_EXTERNAS externa=1
+    grep -q '^user = "id-de-teste:segredo-externo-de-teste"$' "$CURL_CFG" || falha "bucket de fora sem a chave dele: $(cat "$CURL_CFG")"
+    [ "$metodo" != DELETE ] || falha "DELETE no bucket de fora: $chave"
+    echo "EXTERNA $1 $2${3:+?$3}" >>"$T/chamadas"
   fi
-  echo "$rotulo$1 $2${3:+?$3}" >>"$T/chamadas"
+  [ -n "${externa:-}" ] || echo "$rotulo$1 $2${3:+?$3}" >>"$T/chamadas"
   shift 3 || shift $#
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -209,10 +226,12 @@ s3() {
       -I) shift ;;
       -H)
         # O GCS recusa um cabeçalho x-goog junto da assinatura x-amz do curl (400 ExcessHeaderValues).
+        [[ $2 != x-amz-meta-* ]] || metas+=$2$'\r\n'
         [[ $2 != [Xx]-[Gg][Oo][Oo][Gg]-* ]] || falha "cabeçalho $2 junto da assinatura x-amz: o GCS recusa (ExcessHeaderValues)"
         case "$2" in
           'Content-Type: '*) tipo=${2#Content-Type: } ;;
           'x-amz-meta-sha256: '*) sha=${2#x-amz-meta-sha256: } ;;
+          'x-amz-content-sha256: '*) sha_corpo=${2#x-amz-content-sha256: } ;;
           'Content-MD5: '*) md5=${2#Content-MD5: } ;;
         esac
         shift 2
@@ -228,17 +247,35 @@ s3() {
     fi
     codigo=$f
     [ "$metodo" = HEAD ] ||
-      corpo="<?xml version='1.0' encoding='UTF-8'?><Error><Code>AccessDenied</Code><Message>Access denied (dublê).</Message></Error>"
+      corpo="<?xml version='1.0' encoding='UTF-8'?><Error><Code>AccessDenied</Code><Message>$MENSAGEM_ERRO</Message></Error>"
   else
     case "$metodo:$chave" in
       HEAD:)
         [ ! -e "$T/sem-bucket" ] || [ -n "$rotulo" ] || codigo=404
         ;;
+      HEAD:*)
+        if [ -f "$B/$chave" ]; then
+          # Os nomes com maiúsculas, como um S3 pode devolver.
+          corpo=$(printf 'HTTP/1.1 200 OK\r\n' && sed 's/^x-amz-meta-/X-Amz-Meta-/' "$T/externa-metas/$(cat "$B/$chave.id")" 2>/dev/null)
+        else
+          codigo=404
+        fi
+        ;;
       GET:)
-        corpo=$(listagem "$consulta")
+        if [ -n "$externa" ] && [ "$consulta" = object-lock= ]; then
+          corpo=$TRAVA_EXTERNA
+        else
+          corpo=$(listagem "$consulta")
+        fi
         ;;
       GET:*)
-        if [ -f "$B/$chave" ]; then
+        if [ -n "$externa" ] && [ -n "$consulta" ]; then
+          # Uma versão (a de agora ou uma antiga), com os metadados dela.
+          id=${consulta#versionId=}
+          if [ "$id" = "$(cat "$B/$chave.id" 2>/dev/null)" ]; then fonte=$B/$chave; else fonte=$V/$chave/$id; fi
+          [ -f "$fonte" ] || falha "versão inexistente lá fora: $chave $consulta"
+          [ -z "$despejo" ] || cp "$T/externa-metas/$id" "$despejo"
+        elif [ -f "$B/$chave" ]; then
           # Para um arquivo, a cópia byte a byte (o dump tem NUL e pode terminar em quebra de linha).
           if [ "$saida" = - ]; then corpo=$(cat "$B/$chave"); else fonte=$B/$chave; fi
           if [ -n "$despejo" ]; then
@@ -248,6 +285,7 @@ s3() {
             [ -z "$sha" ] || sha="${prefixo_meta:-x-goog}-meta-sha256: $sha"$'\r\n'
             printf 'HTTP/1.1 200 OK\r\nContent-Type: %s\r\n%sContent-Length: %s\r\n\r\n' "$tipo" "$sha" \
               "$(stat -c %s "$B/$chave")" >"$despejo"
+            [ -z "$externa" ] || cat "$T/externa-metas/$(cat "$B/$chave.id")" >>"$despejo"
           fi
         else
           codigo=404
@@ -274,9 +312,18 @@ s3() {
         [ -z "$rotulo" ] || falha "PUT no bucket de origem: $chave"
         arquivar "$chave"
         mkdir -p "$(dirname "$B/$chave")" "$(dirname "$B.meta/$chave")"
+        if [ -n "$externa" ]; then
+          # O sha256 da assinatura e o Content-MD5 são obrigatórios lá fora, e conferidos com o corpo.
+          [ "$sha_corpo" = "$(sha256sum "$envio" | cut -d' ' -f1)" ] || falha "envio para fora sem o sha256 do corpo: $chave"
+          [ "$md5" = "$(md5_base64 "$envio")" ] || falha "envio para fora sem o Content-MD5: $chave"
+        fi
         cp "$envio" "$B/$chave"
         nova_versao >"$B/$chave.id"
         printf '%s\t%s\n' "$tipo" "$sha" >"$B.meta/$chave"
+        if [ -n "$externa" ]; then
+          printf '%s\r\n%s' "content-type: $tipo" "$metas" >"$T/externa-metas/$(cat "$B/$chave.id")"
+          printf '%s' "${DATA_EXTERNA:-$(command date -u +%Y-%m-%dT%H:%M:%S)}" >"$T/externa-datas/$(cat "$B/$chave.id")"
+        fi
         ;;
       DELETE:*)
         [ -z "$rotulo" ] || falha "DELETE no bucket de origem: $chave"
@@ -317,6 +364,19 @@ listagem() {
   local consulta=$1 prefixo delimitador k resto
   prefixo=$(parametro "$consulta" prefix)
   # Formato do S3 (versions=, VersionId): o GCS não o devolve sem o cabeçalho x-goog, que ele recusa com a assinatura.
+  if [ -n "${externa:-}" ] && [[ $consulta == *versions* ]]; then
+    # O formato do S3 (o B2): <Version> com <VersionId> e <Size>; um DeleteMarker não tem <Size>. Sem paginação.
+    printf '<ListVersionsResult><IsTruncated>false</IsTruncated>'
+    # Por chave, da versão mais nova para a mais antiga; um objeto ocultado só tem as antigas.
+    local v atual arquivo
+    lista_versoes "$prefixo" | LC_ALL=C sort -t $'\t' -k1,1 -k2,2nr | while IFS=$'\t' read -r k v atual; do
+      if [ "$atual" = true ]; then arquivo=$B/$k; else arquivo=$V/$k/$v; fi
+      printf '<Version><Key>%s</Key><VersionId>%s</VersionId><IsLatest>%s</IsLatest><LastModified>%s.000Z</LastModified><Size>%s</Size></Version>' \
+        "$(sed 's/&/\&amp;/g' <<<"$k")" "$v" "$atual" "$(cat "$T/externa-datas/$v")" "$(stat -c %s "$arquivo")"
+    done
+    printf '%s</ListVersionsResult>' "$VERSOES_EXTRAS"
+    return 0
+  fi
   [[ $consulta != versions=* && $consulta != *'&versions='* ]] || falha "listagem de versões no formato do S3 num endpoint do GCS: $consulta"
   if [[ $consulta == versions || $consulta == versions\&* || $consulta == *'&versions' || $consulta == *'&versions&'* ]]; then
     # Formato próprio do GCS, como devolvido em produção (04/11/2026): <Version> com <Generation> e <IsLatest>,
@@ -482,6 +542,15 @@ sql() {
       n=$(nome_entre_aspas "$consulta")
       rm -rf "${SERVIDOR:?}/${n:?}"
       ;;
+    "select shobj_description(oid, 'pg_database') from pg_database where datname = :'nome'") cat "$SERVIDOR/$nome/comentario" 2>/dev/null || true ;;
+    'select datname from pg_database where (datname like '*"= '$MARCA_ENSAIO') or datname like '%\_ensaio\_\_rest' order by 1")
+      for n in "$SERVIDOR"/*_ensaio "$SERVIDOR"/*_ensaio__rest; do
+        [ -d "$n" ] || continue
+        [[ $n == *__rest ]] || [ "$(cat "$n/comentario" 2>/dev/null)" = "$MARCA_ENSAIO" ] || continue
+        basename "$n"
+      done
+      ;;
+    'select count(*) from '*) echo "${LINHAS_TABELA:-3}" ;;
     'select name from pg_available_extensions order by 1') printf 'pg_trgm\nplpgsql\nunaccent\n' ;;
     *) falha "consulta inesperada no servidor dublê: $consulta" ;;
   esac
@@ -601,7 +670,7 @@ DIA=$(date +%F)
 rodar_backup || falha "backup: $(cat "$T/log")"
 [ "$(estado_bucket '[.status, .bancos, (.ultimo_sucesso.dia)]')" = "[\"ok\",2,\"$DIA\"]" ] || falha "estado.json: $(estado_bucket .)"
 [ -f "$T/bucket/backups/$DIA/manifesto.json" ] || falha "sem manifesto"
-estado | grep -q '^último backup: ok' || falha "estado depois do backup"
+grep -q '^último backup: ok' <<<"$(estado)" || falha "estado depois do backup"
 # Manifesto antes do estado.json.
 grep -n '^PUT ' "$T/chamadas" | grep -E 'manifesto.json|estado.json' | tail -n 2 | grep -q 'manifesto.json' &&
   [ "$(grep '^PUT ' "$T/chamadas" | tail -n 1)" = 'PUT backups/estado.json' ] || falha "ordem dos envios: $(grep '^PUT ' "$T/chamadas")"
@@ -624,7 +693,7 @@ estado_bucket '.erro' | grep -q 'manifesto' || falha "estado.json sem o erro do 
 [ "$(sha256sum "$T/bucket/backups/$DIA/manifesto.json")" = "$manifesto_antes" ] || falha "o manifesto do dia mudou"
 grep -q 'FALHOU o envio do manifesto' "$T/log" || falha "log sem a falha do manifesto"
 ! grep -q 'retenção' "$T/log" || falha "retenção rodou num backup com falha"
-estado | grep -q '^último backup: falhou' || falha "estado não mostra a falha"
+grep -q '^último backup: falhou' <<<"$(estado)" || falha "estado não mostra a falha"
 confere "manifesto que não sobe: estado.json falhou (com o erro e o último sucesso anterior), sem retenção, saída 1"
 
 r=0
@@ -697,11 +766,11 @@ confere "retenção sem a lista de dias: falha explícita"
   listar_versoes backups/ >"$T/versoes-gcs"
 )
 printf '%s\n' \
-  $'backups/2026-11-04/genesis_control.dump\t1793808829420082\ttrue\tVersion' \
-  $'backups/2026-11-04/genesis_emp_199322.dump\t1793808831725237\ttrue\tVersion' \
-  $'backups/2026-11-04/manifesto.json\t1793808832317601\ttrue\tVersion' \
-  $'backups/estado.json\t1793808700000001\tfalse\tVersion' \
-  $'backups/estado.json\t1793808833000001\ttrue\tVersion' >"$T/versoes-esperadas"
+  $'backups/2026-11-04/genesis_control.dump\t1793808829420082\ttrue\tVersion\t105772\t2026-11-04T16:13:49.429Z' \
+  $'backups/2026-11-04/genesis_emp_199322.dump\t1793808831725237\ttrue\tVersion\t1438858\t2026-11-04T16:13:51.730Z' \
+  $'backups/2026-11-04/manifesto.json\t1793808832317601\ttrue\tVersion\t680\t2026-11-04T16:13:52.321Z' \
+  $'backups/estado.json\t1793808700000001\tfalse\tVersion\t300\t2026-11-04T16:11:40.001Z' \
+  $'backups/estado.json\t1793808833000001\ttrue\tVersion\t310\t2026-11-04T16:13:53.000Z' >"$T/versoes-esperadas"
 cmp -s "$T/versoes-gcs" "$T/versoes-esperadas" || falha "listagem do GCS real: $(cat "$T/versoes-gcs")"
 confere "listagem de versões no formato real do GCS (Generation, IsLatest, NextMarker/NextGenerationMarker, numa linha só), sem cabeçalho x-goog"
 
@@ -1305,5 +1374,679 @@ r=0
 saida=$(bash "$AQUI/genesis-backup.sh" copiar-bucket a-mais 2>&1) || r=$?
 [ "$r" = 1 ] && grep -q 'uso: genesis-backup copiar-bucket (sem argumentos' <<<"$saida" || falha "copiar-bucket com argumento: $r, $saida"
 confere "copiar-bucket: objeto que falha (na origem ou no destino) conta como falha e não para os outros (saída 1); destino fora, origem = destino e variável ausente = erro"
+
+# --- Cópia fora da VPS (BV-B5) ---------------------------------------------------------------------------------------
+
+# O `age` dublê: 184 bytes de cabeçalho (com o destinatário) + o conteúdo + 16 por bloco de 64 KiB, o tamanho do age de
+# verdade com um destinatário (conferido com o age 1.3 e um RustFS no testar-local.sh). A chave privada de teste
+# abre só o que a pública dela fechou.
+PUBLICA=age1$(printf 'q%.0s' $(seq 58))
+PRIVADA=AGE-SECRET-KEY-1$(printf 'Q%.0s' $(seq 58))
+OUTRA=AGE-SECRET-KEY-1$(printf 'P%.0s' $(seq 58))
+PUBLICA2=age1$(printf 'p%.0s' $(seq 58))
+age-keygen() { # -y: a pública da privada na entrada
+  local chave
+  [ "$*" = -y ] || falha "age-keygen inesperado: $*"
+  IFS= read -r chave
+  case "$chave" in
+    "$PRIVADA") echo "$PUBLICA" ;;
+    "$OUTRA") echo "$PUBLICA2" ;;
+    *) return 1 ;;
+  esac
+}
+age() {
+  local n b chave
+  if [ "$1" = -d ]; then # -d -i - -o SAÍDA CIFRADO
+    IFS= read -r chave
+    if ! head -c 7 "$6" | grep -q '^DUBLE '; then
+      echo 'age: error: failed to read header: parsing age header: unexpected intro' >&2
+      return 1
+    elif ! head -c 184 "$6" | grep -q "^DUBLE $(age-keygen -y <<<"$chave") "; then
+      echo 'age: error: no identity matched any of the recipients' >&2
+      return 1
+    fi
+    n=$(($(stat -c %s "$6") - 184))
+    b=$(((n + 65551) / 65552))
+    tail -c +185 "$6" | head -c "$((n - 16 * b))" >"$5"
+    return 0
+  fi
+  [ "$1" = -r ] && [ "$3" = -o ] || falha "age inesperado: $*"
+  n=$(stat -c %s "$5")
+  b=$(((n + 65535) / 65536))
+  [ "$b" -ge 1 ] || b=1
+  { printf '%-184s' "DUBLE $2 " && cat "$5" && head -c "$((16 * b))" /dev/zero; } >"$4"
+}
+
+export COPIA_EXTERNA_ENDPOINT=https://s3.us-east-005.backblazeb2.com COPIA_EXTERNA_BUCKET=copia-de-teste
+export COPIA_EXTERNA_CHAVE_ID=id-de-teste COPIA_EXTERNA_CHAVE_SECRETA=segredo-externo-de-teste COPIA_EXTERNA_DESTINATARIO=$PUBLICA
+IMP=$(impressao "$PUBLICA")
+IMP2=$(impressao "$PUBLICA2")
+for d in bucket bucket.meta versoes externa externa.meta externa-versoes servidor; do rm -rf "${T:?}/$d"; done
+mkdir -p "$T/bucket" "$T/versoes" "$T/externa" "$T/externa-versoes" "$T/servidor"
+preparar_bucket
+
+rodar_externa() { # argumentos do copia-externa → código de saída; log em $T/log
+  local r=0
+  (copia_externa "$@") >"$T/log" 2>&1 || r=$?
+  ! grep -q -e segredo-externo-de-teste -e id-de-teste -e "$PRIVADA" -e "$OUTRA" "$T/log" || falha "chave no log: $(cat "$T/log")"
+  [ -z "$(find "$T/trabalho" "$T/tmp" -mindepth 1 -name 'externa*' ! -name '*trava*')" ] ||
+    falha "sobrou temporário da cópia: $(find "$T/trabalho" "$T/tmp" -name 'externa*')"
+  return "$r"
+}
+externo() { jq -c "$1" "$T/bucket/backups/copia-externa.json"; }
+
+situacao_externa
+[ "$EXTERNA_SITUACAO $EXTERNA_REGIAO" = 'configurada us-east-005' ] || falha "situação: $EXTERNA_SITUACAO $EXTERNA_REGIAO $MOTIVO_EXTERNA"
+r=0
+(BASE=$EXTERNA_BASE bash -c "source '$AQUI/genesis-backup.sh'; BASE=x EXTERNA_BASE=x; s3 DELETE diarios/a versionId=1") >"$T/log" 2>&1 || r=$?
+[ "$r" = 1 ] && grep -q 'recusado: nada se apaga no bucket de fora' "$T/log" || falha "o s3 deveria recusar o DELETE lá fora: $(cat "$T/log")"
+for caso in 'COPIA_EXTERNA_CHAVE_SECRETA=|falta a variável COPIA_EXTERNA_CHAVE_SECRETA' \
+  'COPIA_EXTERNA_ENDPOINT=http://s3.us-east-005.backblazeb2.com|COPIA_EXTERNA_ENDPOINT fora do formato' \
+  'COPIA_EXTERNA_ENDPOINT=https://s3.exemplo.invalid|falta a variável COPIA_EXTERNA_REGIAO' \
+  'COPIA_EXTERNA_DESTINATARIO=AGE-SECRET-KEY-1X|não é uma chave pública do age' \
+  'COPIA_EXTERNA_CHAVE_SECRETA="com aspas"|caracteres fora do esperado'; do
+  r=0
+  (export "${caso%%|*}" && copia_externa agora) >"$T/log" 2>&1 || r=$?
+  [ "$r" = 1 ] && grep -q 'está mal configurada' "$T/log" && grep -qF "${caso##*|}" "$T/log" ||
+    falha "configuração ruim (${caso%%=*}): saída $r, $(cat "$T/log")"
+done
+confere "configuração: a região sai do endereço do B2; faltando algo, http, região desconhecida, chave privada no lugar da pública ou aspas = erro com o nome da variável, sem o valor; o s3 recusa DELETE no bucket de fora"
+
+r=0
+rodar_externa agora || r=$?
+[ "$r" = 1 ] && grep -q 'ainda não há um backup completo na VPS' "$T/log" || falha "sem backup: $r $(cat "$T/log")"
+rodar_backup || falha "backup: $(cat "$T/log")"
+[ "$(estado_bucket '.copia_externa.status')" = '"falhou"' ] || falha "o estado.json sem o resultado anterior da cópia: $(estado_bucket .)"
+# Um dia de ontem com manifesto ok, um dia com falha e um sem manifesto (os dois não vão).
+ONTEM=$(date -d "$DIA -1 day" +%F)
+mkdir -p "$T/copia-dia"
+for a in genesis_control.dump genesis_emp_1001.dump manifesto.json; do cp "$T/bucket/backups/$DIA/$a" "$T/copia-dia/$a"; done
+jq --arg d "$ONTEM" '.dia = $d' "$T/copia-dia/manifesto.json" >"$T/x"
+enviar "$T/x" "backups/$ONTEM/manifesto.json" application/json
+for b in genesis_control genesis_emp_1001; do enviar "$T/copia-dia/$b.dump" "backups/$ONTEM/$b.dump" application/octet-stream; done
+echo '{"status":"falhou","dia":"2020-02-01","bancos":[]}' >"$T/x"
+enviar "$T/x" backups/2020-02-01/manifesto.json application/json
+enviar "$T/x" backups/2020-02-02/genesis_control.dump application/octet-stream
+FOTO='emp/1001/fotos/2026/12/foto do balcão é+&.jpg'
+SHA_FOTO=$(printf 'jpeg da foto' | sha256sum | cut -d' ' -f1)
+por_objeto "$T/bucket" "$FOTO" 'jpeg da foto' image/jpeg "$SHA_FOTO" x-amz
+head -c 65537 /dev/zero | tr '\0' z >"$T/x"
+enviar "$T/x" emp/1001/xml/grande.xml application/xml
+por_objeto "$T/bucket" emp/1001/vazio.bin ''
+por_objeto "$T/bucket" emp/1001/relatorios/2026/12/r.xlsx 'planilha'
+: >"$T/chamadas"
+PAGINA_CHAVES=2 rodar_externa agora || falha "cópia: $(cat "$T/log")"
+for k in "diarios/$DIA" "diarios/$ONTEM" "mensais/${DIA%-*}"; do
+  [ "$(cd "$T/externa/$k" && find . -name '*.age' | sed 's/\.[0-9a-f]\{12\}\./.#./' | sort | paste -sd' ')" = \
+    './genesis_control.#.dump.age ./genesis_emp_1001.#.dump.age ./manifesto.json.age' ] || falha "lá fora em $k: $(ls "$T/externa/$k")"
+done
+[ ! -e "$T/externa/diarios/2020-02-01" ] && [ ! -e "$T/externa/diarios/2020-02-02" ] || falha "um dia incompleto foi copiado"
+[ ! -e "$T/externa/arquivos/$IMP/emp/1001/relatorios" ] || falha "os relatórios exportados não vão"
+[ "$(find "$T/externa/arquivos" -name '*.age' | grep -c .)" = 3 ] || falha "arquivos lá fora: $(find "$T/externa/arquivos")"
+[ "$(cut -f1,2 "$T/externa.meta/arquivos/$IMP/$FOTO.age")" = "image/jpeg"$'\t'"$SHA_FOTO" ] || falha "metadados da foto lá fora"
+# O dia mais recente primeiro; o manifesto por último em cada destino, e o do mês antes do diário.
+grep '^EXTERNA PUT ' "$T/chamadas" | grep "$DIA\|mensais/${DIA%-*}" | tail -n 2 | paste -sd' ' |
+  grep -q "mensais/.*manifesto.json.age EXTERNA PUT diarios/$DIA/manifesto.json.age" &&
+  grep '^EXTERNA PUT diarios/.*manifesto' "$T/chamadas" | paste -sd' ' | grep -q "/$DIA/.*/$ONTEM/" || falha "ordem dos envios: $(grep 'EXTERNA PUT' "$T/chamadas")"
+[ "$(externo '[.status, .dia, .dias_pendentes, .arquivos_pendentes, .motivo, .ultimo_sucesso.dia]')" = "[\"ok\",\"$DIA\",[],0,null,\"$DIA\"]" ] || falha "estado da cópia: $(externo .)"
+[ "$(externo .bytes_fora)" = "$(find "$T/externa" -name '*.age' ! -name '*.id' -printf '%s\n' | awk '{ s += $1 } END { print s }')" ] || falha "bytes lá fora: $(externo .bytes_fora)"
+[ "$(estado_bucket '.copia_externa')" = "$(externo .)" ] || falha "o estado.json sem a cópia: $(estado_bucket .)"
+[ "$(estado_bucket '.status')" = '"ok"' ] || falha "a cópia mexeu no status do backup"
+confere "cópia: os dias completos (do mais recente), cifrados e conferidos, também o mensal, o manifesto por último; os arquivos com o Content-Type e o sha256, sem os relatórios; dia com falha ou sem manifesto não vai; resultado no copia-externa.json e no estado.json"
+
+fim_antes=$(externo .ultimo_sucesso.fim)
+: >"$T/chamadas"
+rodar_externa agora || falha "segunda rodada: $(cat "$T/log")"
+! grep -q '^EXTERNA PUT' "$T/chamadas" || falha "a segunda rodada enviou de novo: $(grep 'EXTERNA PUT' "$T/chamadas")"
+[ "$(externo .ultimo_sucesso.fim)" = "$fim_antes" ] || falha "sem dia novo, o último sucesso não muda"
+rm -f "$T/bucket/emp/1001/vazio.bin" "$T/bucket/emp/1001/vazio.bin.id"
+rodar_backup || falha "backup de novo no dia: $(cat "$T/log")"
+: >"$T/chamadas"
+rodar_externa agora || falha "dia refeito: $(cat "$T/log")"
+grep -q "^EXTERNA PUT diarios/$DIA/manifesto.json.age" "$T/chamadas" && ! grep -q "^EXTERNA PUT \(diarios/$ONTEM\|mensais\|arquivos\)" "$T/chamadas" ||
+  falha "dia refeito: $(grep 'EXTERNA PUT' "$T/chamadas")"
+[ -e "$T/externa/arquivos/$IMP/emp/1001/vazio.bin.age" ] || falha "o arquivo apagado na VPS sumiu lá fora"
+confere "de novo: nada a enviar; o dia refeito (backup agora) vai outra vez, o mensal não; o arquivo apagado na VPS continua lá fora"
+
+rm -rf "${T:?}/externa/diarios/$DIA"
+r=0
+FALHAS_EXTERNAS='HEAD|*|rede PUT|*|rede GET||rede' rodar_externa agora || r=$?
+[ "$r" = 1 ] && [ "$(externo '[.status, .ultimo_sucesso.dia]')" = "[\"falhou\",\"$DIA\"]" ] || falha "bucket de fora sem rede: $r $(externo .)"
+externo .motivo | grep -q 'sem resposta de https://s3.us-east-005.backblazeb2.com' || falha "motivo: $(externo .motivo)"
+rodar_backup || falha "o backup da VPS falhou por causa da cópia de fora: $(cat "$T/log")"
+[ "$(estado_bucket '[.status, .copia_externa.status]')" = '["ok","falhou"]' ] || falha "estado com a cópia fora do ar: $(estado_bucket .)"
+grep -q '^cópia fora da VPS: FALHOU' <<<"$(estado)" || falha "o estado não mostra a falha da cópia"
+: >"$T/chamadas"
+r=0
+FALHAS_EXTERNAS='HEAD|*|403 PUT|*|403' MENSAGEM_ERRO="The key 'id-de-teste' (segredo-externo-de-teste) is not valid" rodar_externa agora || r=$?
+[ "$r" = 1 ] && [ "$(grep -c '^EXTERNA ' "$T/chamadas")" = 1 ] || falha "a chave recusada deveria parar no primeiro pedido: $(grep EXTERNA "$T/chamadas")"
+externo .motivo | grep -q 'chave recusada ou limite do Backblaze' && ! grep -rq -e id-de-teste -e segredo-externo "$T/bucket/backups"/*.json ||
+  falha "motivo do 403: $(externo .motivo)"
+# Numa falha de um arquivo, com a mensagem do servidor repetindo a chave: também sem ela (o rodar_externa confere o log).
+por_objeto "$T/bucket" emp/1001/novo-0.bin 000
+r=0
+FALHAS_EXTERNAS='PUT|arquivos/*|403' MENSAGEM_ERRO="Key id-de-teste: segredo-externo-de-teste" rodar_externa agora || r=$?
+[ "$r" = 1 ] && grep -q 'FALHOU emp/1001/novo-0.bin: HTTP 403.*<ID_DA_CHAVE>' "$T/log" || falha "403 num arquivo: $r $(cat "$T/log")"
+rm -rf "${T:?}/externa/diarios/$DIA"
+por_objeto "$T/bucket" emp/1001/novo-a.bin aaa
+por_objeto "$T/bucket" emp/1001/novo-b.bin bbb
+r=0
+FALHAS_EXTERNAS='PUT|arquivos/*/emp/1001/novo-a.bin.age|500' rodar_externa agora || r=$?
+[ "$r" = 1 ] && [ -e "$T/externa/arquivos/$IMP/emp/1001/novo-b.bin.age" ] && [ "$(externo .arquivos_pendentes)" = 1 ] ||
+  falha "um arquivo com falha não deveria parar os outros: $r $(externo .)"
+rodar_externa agora || falha "a rodada seguinte: $(cat "$T/log")"
+[ "$(externo '[.status, .arquivos_pendentes]')" = '["ok",0]' ] && [ -e "$T/externa/diarios/$DIA/manifesto.json.age" ] || falha "depois da volta: $(externo .)"
+confere "bucket de fora fora do ar: a cópia falha com o motivo, o backup da VPS segue ok, e a volta leva o que faltava; 401 e 403 param na hora, e a mensagem do servidor sai sem a chave; um arquivo com falha não para os outros"
+
+VERSOES_EXTRAS='<DeleteMarker><Key>x</Key><VersionId>m</VersionId><IsLatest>true</IsLatest></DeleteMarker><Version><Key>velho</Key><VersionId>v0</VersionId><IsLatest>false</IsLatest><Size>9000000000</Size></Version>' \
+  rodar_externa agora || falha "espaço: $(cat "$T/log")"
+grep -q 'ATENÇÃO: 90[0-9][0-9] MB guardados lá fora' "$T/log" && grep -q 'perto dos 10 GB' <<<"$(estado)" || falha "aviso do espaço: $(cat "$T/log")"
+jq '.copia_externa.ultimo_sucesso.fim = "2020-01-01T00:00:00Z"' "$T/bucket/backups/estado.json" >"$T/x"
+enviar "$T/x" backups/estado.json application/json
+grep -q 'nenhum dia novo lá fora há mais de 48 h' <<<"$(estado)" || falha "aviso das 48 h: $(estado)"
+rodar_externa agora || falha "$(cat "$T/log")"
+saida=$(
+  unset COPIA_EXTERNA_ENDPOINT COPIA_EXTERNA_BUCKET COPIA_EXTERNA_CHAVE_ID COPIA_EXTERNA_CHAVE_SECRETA COPIA_EXTERNA_DESTINATARIO
+  rodar_backup || exit 1
+  estado_bucket .copia_externa
+  estado | grep 'cópia fora'
+)
+grep -q '^{"status":"desligada"}$' <<<"$saida" && grep -q 'desligada (implantar.sh copia-externa configurar' <<<"$saida" || falha "desligada: $saida"
+rodar_backup || falha "$(cat "$T/log")"
+confere "estado: o aviso de espaço (todas as versões, acima de 8 GB), o de 48 h sem dia novo e a cópia desligada"
+
+# A janela: até 3 h, sem começar das 17h à meia-noite nem passar das 17h ou dos 15 min antes do próximo backup.
+(
+  RELOGIO=
+  date() {
+    case "$*" in
+      +%s) command date -d "$RELOGIO" +%s ;;
+      +%F) command date -d "$RELOGIO" +%F ;;
+      *) command date "$@" ;;
+    esac
+  }
+  while IFS='|' read -r RELOGIO alvo esperado; do
+    obtido=$(segundos_da_rodada "$(command date -d "$alvo" +%s)")
+    [ "$obtido" = "$esperado" ] || falha "janela às $RELOGIO (próximo $alvo): $obtido, esperado $esperado"
+  done <<'CASOS'
+2026-12-24 04:40|2026-12-25 04:30|10800
+2026-12-24 15:30|2026-12-25 04:30|5400
+2026-12-24 16:59:30|2026-12-25 04:30|0
+2026-12-24 17:00|2026-12-25 04:30|0
+2026-12-24 23:59|2026-12-25 04:30|0
+2026-12-25 00:10|2026-12-25 04:30|10800
+2026-12-25 03:00|2026-12-25 04:30|4500
+2026-12-25 04:20|2026-12-25 04:30|0
+CASOS
+) || exit 1
+rm -rf "${T:?}/externa/diarios"
+r=0
+rodar_externa agora --limite 0 || r=$?
+[ "$r" = 1 ] && ! [ -e "$T/externa/diarios" ] && externo .motivo | grep -q 'teto de tempo' || falha "teto de tempo: $r $(externo .)"
+rodar_externa agora || falha "$(cat "$T/log")"
+confere "horário: nada das 17h à meia-noite, no máximo 3 h, para antes das 17h e do próximo backup; o teto de tempo deixa pendente e a rodada seguinte termina"
+
+mkdir -p "$T/baixada" "$T/baixada-errada"
+r=0
+rodar_externa baixar "$DIA" "$T/baixada-errada" <<<"$OUTRA" || r=$?
+[ "$r" = 1 ] && grep -q 'esta chave não abre esta cópia' "$T/log" && [ -z "$(ls -A "$T/baixada-errada")" ] || falha "chave errada: $r $(cat "$T/log")"
+r=0
+rodar_externa baixar "$DIA" "$T/baixada-errada" <<<"$PUBLICA" || r=$?
+[ "$r" = 1 ] && grep -q 'isto não é uma chave de abrir' "$T/log" || falha "chave pública no lugar da privada: $(cat "$T/log")"
+r=0
+rodar_externa baixar 2019-01-01 "$T/baixada-errada" <<<"$PRIVADA" || r=$?
+[ "$r" = 1 ] && grep -q 'não há cópia completa em diarios/2019-01-01' "$T/log" || falha "dia inexistente: $(cat "$T/log")"
+rodar_externa baixar "$DIA" "$T/baixada" <<<"$PRIVADA" || falha "baixar: $(cat "$T/log")"
+for b in genesis_control genesis_emp_1001; do
+  cmp -s "$T/baixada/$DIA/$b.dump" "$T/bucket/backups/$DIA/$b.dump" || falha "$b baixado difere"
+done
+jq -e 'has("cifrados") | not' "$T/baixada/$DIA/manifesto.json" >/dev/null || falha "manifesto baixado"
+MES_DO_DIA=$(jq -r .dia <(age -d -i - -o /dev/stdout "$T/externa/mensais/${DIA%-*}/manifesto.json.age" <<<"$PRIVADA"))
+mkdir -p "$T/baixada-mes"
+rodar_externa baixar "${DIA%-*}" "$T/baixada-mes" <<<"$PRIVADA" || falha "baixar o mês: $(cat "$T/log")"
+[ -s "$T/baixada-mes/$MES_DO_DIA/genesis_control.dump" ] || falha "a cópia mensal deveria sair na pasta do dia dela"
+for a in "$T/externa/diarios/$DIA"/genesis_emp_1001.*.dump.age; do printf 'x' >>"$a"; done
+mkdir -p "$T/baixada2"
+r=0
+rodar_externa baixar "$DIA" "$T/baixada2" <<<"$PRIVADA" || r=$?
+[ "$r" = 1 ] && grep -q 'não confere com o manifesto' "$T/log" && [ ! -e "$T/baixada2/$DIA" ] || falha "cópia estragada: $r $(cat "$T/log")"
+rm -rf "${T:?}/externa/diarios/$DIA"
+rodar_externa agora || falha "$(cat "$T/log")"
+confere "baixar: o dia ou o mês, aberto e conferido, no formato do restaurar --pasta; chave errada, dia inexistente e arquivo estragado = erro sem deixar nada na pasta"
+
+rm -rf "${T:?}/bucket/emp" "${T:?}/bucket.meta/emp"
+r=0
+rodar_externa baixar-arquivos <<<"$OUTRA" || r=$?
+[ "$r" = 1 ] && [ ! -e "$T/bucket/emp" ] && grep -q 'fechados com outra chave' "$T/log" || falha "baixar-arquivos com a chave errada: $r $(cat "$T/log")"
+rodar_externa baixar-arquivos <<<"$PRIVADA" || falha "baixar-arquivos: $(cat "$T/log")"
+[ "$(cat "$T/bucket/$FOTO")" = 'jpeg da foto' ] && [ "$(cut -f1,2 "$T/bucket.meta/$FOTO")" = "image/jpeg"$'\t'"$SHA_FOTO" ] ||
+  falha "a foto de volta: $(cat "$T/bucket.meta/$FOTO")"
+[ "$(stat -c %s "$T/bucket/emp/1001/xml/grande.xml")" = 65537 ] && [ -e "$T/bucket/emp/1001/vazio.bin" ] || falha "arquivos de volta"
+: >"$T/chamadas"
+rodar_externa baixar-arquivos <<<"$PRIVADA" || falha "$(cat "$T/log")"
+! grep -q '^PUT ' "$T/chamadas" || falha "o que já está na VPS foi enviado de novo"
+confere "baixar-arquivos: os arquivos de volta com o Content-Type e o sha256; de novo, nada; a chave errada não abre nenhum e diz isso"
+
+# O ensaio chama o próprio script ("$0" restaurar): um dublê que cria o banco no servidor dublê.
+cat >"$T/restaurar-duble" <<'FIM'
+#!/usr/bin/env bash
+[ "$1" = restaurar ] && [ "$4" = --como ] && [ "$6" = --pasta ] && [ -s "$7/$2/$3.dump" ] || exit 9
+[ "$5" != "${FALHA_ENSAIO:-}" ] || { echo 'ERRO: dublê' >&2; exit 1; }
+mkdir "$SERVIDOR/$5" && printf '%s' "$RESTAURAR_COMENTARIO" >"$SERVIDOR/$5/comentario" && echo "Próximo passo: x" >&2
+FIM
+chmod +x "$T/restaurar-duble"
+export SERVIDOR
+rodar_ensaio() { # → código de saída; log em $T/log
+  local r=0
+  (
+    # `$0` não se troca com o script carregado por source: a chamada passa pelo dublê.
+    eval "$(declare -f copia_externa_ensaiar | sed 's|"\$0" restaurar|"$T/restaurar-duble" restaurar|')"
+    copia_externa ensaiar <<<"$PRIVADA"
+  ) >"$T/log" 2>&1 || r=$?
+  return "$r"
+}
+export T
+rodar_ensaio || falha "ensaio: $(cat "$T/log")"
+grep -q "ENSAIO OK: a cópia do dia $DIA" "$T/log" && [ -z "$(ls -A "$SERVIDOR")" ] || falha "ensaio: $(cat "$T/log"); $(ls "$SERVIDOR")"
+[ "$(externo .ultimo_ensaio.dia)" = "\"$DIA\"" ] && [ "$(externo .status)" = '"ok"' ] || falha "a data do ensaio: $(externo .)"
+rodar_externa agora || falha "$(cat "$T/log")"
+[ "$(externo .ultimo_ensaio.dia)" = "\"$DIA\"" ] || falha "a rodada seguinte perdeu a data do ensaio"
+mkdir -p "$SERVIDOR/genesis_control_ensaio"
+r=0
+rodar_ensaio || r=$?
+[ "$r" = 1 ] && [ -d "$SERVIDOR/genesis_control_ensaio" ] && grep -q 'não é de um ensaio' "$T/log" || falha "banco _ensaio de outra origem: $r $(cat "$T/log")"
+rm -rf "$SERVIDOR/genesis_control_ensaio"
+r=0
+LINHAS_TABELA=0 rodar_ensaio || r=$?
+[ "$r" = 1 ] && grep -q 'está vazia' "$T/log" && [ -z "$(ls -A "$SERVIDOR")" ] || falha "ensaio com a tabela vazia: $r $(cat "$T/log"); $(ls "$SERVIDOR")"
+r=0
+FALHA_ENSAIO=genesis_emp_1001_ensaio rodar_ensaio || r=$?
+[ "$r" = 1 ] && [ -z "$(ls -A "$SERVIDOR")" ] || falha "ensaio com a restauração falha: $r $(ls "$SERVIDOR")"
+confere "ensaiar: restaura cada banco em <banco>_ensaio, confere as linhas, apaga só o que criou (também na falha), recusa um _ensaio de outra origem e guarda a data"
+
+# O testar com o que o Backblaze diz da chave (b2_authorize_account, dublê).
+RESPOSTA_B2=''
+curl() {
+  local saida=''
+  while [ $# -gt 0 ]; do
+    [ "$1" != -o ] || saida=$2
+    shift
+  done
+  printf '%s' "${RESPOSTA_B2#* }" >"$saida"
+  printf '%s' "${RESPOSTA_B2%% *}"
+}
+b2() { jq -nc --argjson b "$1" --argjson c "$2" '{apiInfo: {storageApi: {allowed: {buckets: $b, capabilities: $c, namePrefix: null}}}}'; }
+BUCKET_B2='[{"id":"1","name":"copia-de-teste"}]'
+RESPOSTA_B2="200 $(b2 "$BUCKET_B2" '["listBuckets","listFiles","readFiles","writeFiles","readBucketRetentions"]')" rodar_externa testar || falha "testar: $(cat "$T/log")"
+grep -q 'não apaga versões' "$T/log" && grep -q 'tem a trava (Object Lock)' "$T/log" && ! grep -q ATENÇÃO "$T/log" || falha "testar: $(cat "$T/log")"
+RESPOSTA_B2="200 $(b2 "$BUCKET_B2" '["listFiles","readFiles","writeFiles","deleteFiles"]')" TRAVA_EXTERNA='<ObjectLockConfiguration/>' rodar_externa testar ||
+  falha "testar com deleteFiles: $(cat "$T/log")"
+grep -q 'pode mais do que a cópia precisa (deleteFiles)' "$T/log" && grep -q 'não vi a trava padrão' "$T/log" || falha "avisos do testar: $(cat "$T/log")"
+for caso in "200 $(b2 null '["deleteFiles"]')|não é só do bucket" "200 $(b2 '[{"id":"2","name":"outro"}]' '["readFiles"]')|não é só do bucket" '401 {}|não aceitou a chave'; do
+  r=0
+  RESPOSTA_B2=${caso%|*} rodar_externa testar || r=$?
+  [ "$r" = 1 ] && grep -q "${caso##*|}" "$T/log" || falha "testar com a chave ruim (${caso##*|}): $r $(cat "$T/log")"
+done
+unset -f curl
+printf '%s\n' "$PRIVADA" | rodar_externa conferir-chave || falha "conferir-chave: $(cat "$T/log")"
+r=0
+printf '%s\n' "$OUTRA" | rodar_externa conferir-chave || r=$?
+[ "$r" = 1 ] || falha "conferir-chave com a outra deveria falhar"
+[ "$(find "$T/externa" -path '*conferencia*' -name '*.age' | grep -c .)" -ge 1 ] || falha "o testar não gravou em conferencia/"
+confere "testar: vai, volta e lista; recusa a chave mestra, a de outro bucket e a recusada; avisa da chave que apaga e do bucket sem a trava; conferir-chave prova o par"
+# --- Cópia fora da VPS: o que se repete, para no meio, troca de chave ou some ------------------------------------------
+
+# Um bucket da VPS e um de fora vazios.
+zerar_buckets() {
+  local d
+  for d in bucket bucket.meta versoes externa externa.meta externa-versoes; do rm -rf "${T:?}/$d"; done
+  mkdir -p "$T/bucket" "$T/versoes" "$T/externa" "$T/externa-versoes"
+  : >"$T/chamadas"
+}
+# por_dia DIA [estragado]: um dia completo na VPS (dois bancos); estragado = o segundo dump não confere com o manifesto.
+por_dia() {
+  local b itens='[]'
+  for b in genesis_control genesis_emp_1001; do
+    printf 'DUMP %s\n%s %s\n' "$b" "$1" "$RANDOM$RANDOM" >"$T/x"
+    itens=$(jq -c --arg b "$b" --arg s "$(sha256sum "$T/x" | cut -d' ' -f1)" '. + [{banco: $b, arquivo: ($b + ".dump"), sha256: $s}]' <<<"$itens")
+    enviar "$T/x" "backups/$1/$b.dump" application/octet-stream
+  done
+  [ -z "${2:-}" ] || echo lixo >>"$T/bucket/backups/$1/genesis_emp_1001.dump"
+  jq -n --arg d "$1" --argjson b "$itens" '{status: "ok", dia: $d, bancos: $b, falhas: []}' >"$T/x"
+  enviar "$T/x" "backups/$1/manifesto.json" application/json
+}
+puts_fora() { grep "^EXTERNA PUT $1" "$T/chamadas" | sed 's/^EXTERNA PUT //' || true; }
+D1=2026-11-10 D2=2026-11-11 D3=2026-11-12 D4=2026-11-13
+
+# Três dias e quatro arquivos estragados na VPS (uma falha que se repete em toda rodada) não seguram o resto.
+zerar_buckets
+for d in $D1 $D2 $D3; do por_dia "$d" estragado; done
+por_dia $D4
+for n in 1 2 3 4; do por_objeto "$T/bucket" "emp/1001/a$n.bin" "conteudo $n" image/png "$(printf 0%.0s $(seq 64))" x-amz; done
+por_objeto "$T/bucket" emp/2002/z.bin bom
+r=0
+rodar_externa agora || r=$?
+[ "$r" = 1 ] && [ -e "$T/externa/diarios/$D4/manifesto.json.age" ] && [ -e "$T/externa/arquivos/$IMP/emp/2002/z.bin.age" ] ||
+  falha "o conteúdo estragado segurou o resto: $r $(cat "$T/log")"
+[ "$(externo '[.status, .dia, .ultimo_sucesso.dia, .arquivos_pendentes, .dias_pendentes]')" = "[\"falhou\",\"$D4\",\"$D4\",4,[\"$D1\",\"$D2\",\"$D3\"]]" ] ||
+  falha "estado com conteúdo estragado: $(externo .)"
+[ -z "$(puts_fora "diarios/$D3")" ] || falha "um dia com um dump estragado enviou o outro banco: $(puts_fora diarios)"
+# De novo: nada a enviar, em nenhuma das tentativas de hora em hora.
+: >"$T/chamadas"
+r=0
+rodar_externa agora || r=$?
+[ "$r" = 1 ] && [ -z "$(puts_fora .)" ] || falha "a nova tentativa reenviou: $(puts_fora .)"
+confere "conteúdo estragado na VPS (3 dias e 4 arquivos seguidos): os outros vão, o dia novo primeiro e o último sucesso anda; o dia estragado não envia nada, nem de novo a cada tentativa"
+
+# O bucket da VPS: quatro objetos que não se leem não param (ele responde); fora do ar, para na terceira.
+for n in 1 2 3 4; do por_objeto "$T/bucket" "emp/1001/a$n.bin" "conteudo $n"; done
+por_objeto "$T/bucket" emp/3003/fim.bin fim
+r=0
+FALHAS='GET|emp/1001/*|500' rodar_externa agora || r=$?
+[ "$r" = 1 ] && [ -e "$T/externa/arquivos/$IMP/emp/3003/fim.bin.age" ] || falha "objetos ilegíveis na VPS seguraram o resto: $(cat "$T/log")"
+por_objeto "$T/bucket" emp/3003/mais.bin mais
+r=0
+FALHAS='GET|emp/*|500 HEAD||503' rodar_externa agora || r=$?
+[ "$r" = 1 ] && [ "$(grep -c 'cópia fora da VPS: FALHOU emp/' "$T/log")" = 3 ] || falha "o bucket da VPS fora do ar deveria parar na terceira: $(cat "$T/log")"
+r=0
+FALHAS_EXTERNAS='PUT|arquivos/*|503' rodar_externa agora || r=$?
+[ "$r" = 1 ] && [ "$(grep -c 'cópia fora da VPS: FALHOU emp/' "$T/log")" = 3 ] || falha "o bucket de fora com 503 deveria parar na terceira: $(cat "$T/log")"
+confere "três falhas seguidas param a rodada só quando é o serviço (rede, 5xx, o bucket da VPS fora do ar), não um punhado de objetos"
+
+# A falha no segundo banco: a nova tentativa não envia o primeiro de novo; e o mensal e o diário levam o mesmo arquivo.
+zerar_buckets
+por_dia $D4
+r=0
+FALHAS_EXTERNAS='PUT|diarios/*/genesis_emp_1001.*|500' rodar_externa agora || r=$?
+[ "$r" = 1 ] && [ ! -e "$T/externa/diarios/$D4/manifesto.json.age" ] && [ "$(puts_fora 'diarios.*genesis_control' | grep -c .)" = 1 ] || falha "segundo banco com falha: $r $(cat "$T/log")"
+: >"$T/chamadas"
+rodar_externa agora || falha "a retomada: $(cat "$T/log")"
+[ "$(puts_fora . | sed 's/\.[0-9a-f]*\.dump/.#.dump/' | paste -sd' ')" = \
+  "diarios/$D4/genesis_emp_1001.#.dump.age mensais/${D4%-*}/manifesto.json.age diarios/$D4/manifesto.json.age" ] || falha "a retomada enviou: $(puts_fora .)"
+for a in "$T/externa/diarios/$D4"/genesis_*.dump.age; do cmp -s "$a" "$T/externa/mensais/${D4%-*}/${a##*/}" || falha "o mensal e o diário diferem: $a"; done
+# O que ficou estragado lá fora numa tentativa (não confere com o próprio metadado) vai de novo.
+rm -f "$T/externa/diarios/$D4/manifesto.json.age"*
+for a in "$T/externa/diarios/$D4"/genesis_control.*.age; do echo x >>"$a"; done
+: >"$T/chamadas"
+rodar_externa agora || falha "$(cat "$T/log")"
+[ "$(puts_fora 'diarios.*dump' | grep -c .)" = 1 ] || falha "o estragado lá fora não foi trocado: $(puts_fora .)"
+mkdir -p "$T/b1"
+rodar_externa baixar $D4 "$T/b1" <<<"$PRIVADA" || falha "baixar depois da retomada: $(cat "$T/log")"
+confere "falha no segundo banco: a tentativa seguinte aproveita o que já chegou inteiro (conferido de volta) e envia só o resto"
+
+# Um dia refeito (backup agora) que para no meio não estraga a cópia que já estava lá.
+cp "$T/bucket/backups/$D4/genesis_control.dump" "$T/controle-antes"
+por_dia $D4
+r=0
+FALHAS_EXTERNAS='PUT|diarios/*/genesis_emp_1001.*|rede' rodar_externa agora || r=$?
+[ "$r" = 1 ] || falha "a recópia deveria falhar"
+mkdir -p "$T/b2" "$T/b3"
+rodar_externa baixar $D4 "$T/b2" <<<"$PRIVADA" && cmp -s "$T/b2/$D4/genesis_control.dump" "$T/controle-antes" ||
+  falha "a recópia interrompida estragou a cópia boa: $(cat "$T/log")"
+rodar_externa agora || falha "$(cat "$T/log")"
+rodar_externa baixar $D4 "$T/b3" <<<"$PRIVADA" && cmp -s "$T/b3/$D4/genesis_control.dump" "$T/bucket/backups/$D4/genesis_control.dump" ||
+  falha "a recópia terminada: $(cat "$T/log")"
+rodar_externa listar && grep -q "^$D4  diária  2 banco(s)" "$T/log" || falha "listar com o dia refeito: $(cat "$T/log")"
+confere "recópia interrompida de um dia que já estava lá: o baixar ainda traz a cópia anterior, inteira; terminada, traz a nova"
+
+# O tempo da rodada acaba no meio de um dia: o que foi fica, e não conta como falha do serviço.
+por_dia $D3
+(
+  parar_externa() {
+    [ "$(grep -c '^EXTERNA PUT' "$T/chamadas")" -ge 1 ] || return 1
+    PARADA='o teto de tempo da rodada acabou' PRIMEIRO_MOTIVO=${PRIMEIRO_MOTIVO:-teto}
+  }
+  : >"$T/chamadas"
+  rodar_externa agora && exit 1
+  [ "$(puts_fora . | grep -c .)" = 1 ] && [ "$(externo '[.motivo, .dias_pendentes]')" = "[\"teto\",[\"$D3\"]]" ]
+) || falha "tempo no meio do dia: $(puts_fora .) $(externo .)"
+rodar_externa agora || falha "$(cat "$T/log")"
+confere "o teto de tempo vale também entre um banco e outro do mesmo dia"
+
+# Um dia novo com um arquivo pendente: o último sucesso anda (é dos dias). E o estado não se perde por um erro de leitura.
+echo '{"status":"ok"}' >"$T/x"
+enviar "$T/x" backups/estado.json application/json
+jq -c '.ultimo_ensaio = {dia: "2026-11-01", fim: "2026-11-01T10:00:00Z"}' "$T/bucket/backups/copia-externa.json" >"$T/x"
+enviar "$T/x" backups/copia-externa.json application/json
+rodar_externa agora || falha "$(cat "$T/log")"
+r=0
+FALHAS='GET|backups/copia-externa.json|500' FALHAS_EXTERNAS='HEAD|diarios/*|500' rodar_externa agora || r=$?
+[ "$r" = 1 ] && [ "$(externo '[.status, .ultimo_sucesso.dia, .ultimo_ensaio.dia]')" = "[\"falhou\",\"$D4\",\"2026-11-01\"]" ] ||
+  falha "o erro de leitura apagou o último sucesso ou o ensaio: $(externo .)"
+antes=$(externo .)
+FALHAS='GET|backups/copia-externa.json|500 GET|backups/estado.json|500' rodar_externa agora || true
+[ "$(externo .)" = "$antes" ] && grep -q 'o resultado não foi gravado' "$T/log" || falha "sem ler nenhum estado, nada deveria ser gravado: $(externo .)"
+FALHAS='GET|backups/copia-externa.json|500' rodar_backup || falha "$(cat "$T/log")"
+[ "$(estado_bucket .copia_externa.ultimo_ensaio.dia)" = '"2026-11-01"' ] || falha "o backup perdeu o estado da cópia por um erro de leitura: $(estado_bucket .)"
+confere "estado da cópia: um erro passageiro de leitura não apaga o último sucesso nem a data do ensaio"
+
+# Trocar a chave de abrir: os dias da VPS, o mês e os arquivos vão de novo, com a nova; a antiga ainda abre o que era dela.
+zerar_buckets
+rm -rf "${T:?}/bucket/backups"
+por_dia $D3
+por_dia $D4
+por_objeto "$T/bucket" emp/1001/apagado.bin antigo
+por_objeto "$T/bucket" emp/1001/foto.jpg jpeg image/jpeg
+rodar_externa agora || falha "$(cat "$T/log")"
+rm -f "$T/bucket/emp/1001/apagado.bin"*
+r=0
+COPIA_EXTERNA_DESTINATARIO=$PUBLICA2 FALHAS_EXTERNAS='PUT|mensais/*/manifesto*|500' rodar_externa agora || r=$?
+mkdir -p "$T/b4" "$T/b5" "$T/b6"
+[ "$r" = 1 ] && rodar_externa baixar "${D4%-*}" "$T/b4" <<<"$PRIVADA" || falha "a troca pela metade estragou o mês antigo: $(cat "$T/log")"
+COPIA_EXTERNA_DESTINATARIO=$PUBLICA2 rodar_externa agora || falha "rodada com a chave nova: $(cat "$T/log")"
+rodar_externa baixar "${D4%-*}" "$T/b5" <<<"$OUTRA" && rodar_externa baixar $D3 "$T/b6" <<<"$OUTRA" || falha "com a chave nova: $(cat "$T/log")"
+: >"$T/chamadas"
+COPIA_EXTERNA_DESTINATARIO=$PUBLICA2 rodar_externa agora && [ -z "$(puts_fora .)" ] || falha "a chave nova não assentou: $(puts_fora .)"
+# O primeiro arquivo da lista estragado (e um nome que sairia de emp/): os outros voltam, e nada é gravado fora de emp/.
+rm -rf "${T:?}/bucket/emp"
+por_externo() { # chave conteúdo
+  printf '%s' "$2" >"$T/y"
+  na_externa s3 PUT "$(uri_chave "$1")" '' -T "$T/y" -H "x-amz-content-sha256: $(sha256sum "$T/y" | cut -d' ' -f1)" -H "Content-MD5: $(md5_base64 "$T/y")" -o /dev/null
+}
+(
+  situacao_externa
+  CURL_CFG_EXTERNA=$T/cfg-externa
+  preparar_externa
+  por_externo "arquivos/$IMP2/emp/1001/a-lixo.bin.age" 'isto não é uma cópia'
+)
+# O dublê é um disco: um nome com `..` só entra pela listagem.
+printf 'arquivos/%s/emp/../backups/estado.json.age\narquivos/%s/emp/1001//x.age\narquivos/%s/outra/1001/x.age\n' "$IMP2" "$IMP2" "$IMP2" >"$T/externa.pastas"
+echo '{"status":"ok"}' >"$T/x"
+enviar "$T/x" backups/estado.json application/json
+estado_antes=$(sha256sum "$T/bucket/backups/estado.json")
+: >"$T/chamadas"
+r=0
+rodar_externa baixar-arquivos <<<"$OUTRA" || r=$?
+[ "$r" = 1 ] && [ "$(cat "$T/bucket/emp/1001/foto.jpg")" = jpeg ] && grep -q '1 de 2; 1 com falha' "$T/log" && grep -q 'FALHOU emp/1001/a-lixo.bin' "$T/log" ||
+  falha "baixar-arquivos com o primeiro estragado: $r $(cat "$T/log")"
+grep -q '3 objeto(s) lá fora com nome fora do formato' "$T/log" && [ "$(grep -c '^PUT ' "$T/chamadas")" = 1 ] &&
+  [ "$(sha256sum "$T/bucket/backups/estado.json")" = "$estado_antes" ] || falha "nome que sai de emp/: $(cat "$T/log" "$T/chamadas")"
+rm -f "$T/externa.pastas"
+grep -q 'mais 2 arquivo(s) fechado(s) com outra chave' "$T/log" || falha "faltou dizer dos fechados com a antiga: $(cat "$T/log")"
+rodar_externa baixar-arquivos <<<"$PRIVADA" && [ "$(cat "$T/bucket/emp/1001/apagado.bin")" = antigo ] || falha "a chave antiga: $(cat "$T/log")"
+confere "chave de abrir trocada: os dias, o mês e os arquivos vão de novo com a nova, e a troca pela metade não estraga o que havia; baixar-arquivos: um que não abre não para os outros, um nome fora de emp/<código>/ é recusado"
+
+# Alguém ocultou o dia e trocou o mês e a foto lá fora: --ate traz o que havia; a rodada seguinte avisa.
+zerar_buckets
+por_dia $D4
+for n in 1 2 3; do por_objeto "$T/bucket" "emp/1001/f$n.jpg" "foto $n" image/jpeg; done
+jq -n --arg d $D4 '{status: "ok", dia: $d, inicio: ($d + "T07:30:00Z"), fim: ($d + "T07:31:00Z"), bancos: [], falhas: [], ultimo_sucesso: {dia: $d, fim: ($d + "T07:31:00Z")}}' >"$T/x"
+enviar "$T/x" backups/estado.json application/json
+DATA_EXTERNA=2026-11-13T07:40:00 rodar_externa agora || falha "$(cat "$T/log")"
+[ "$(externo '[.arquivos_fora, .meses_fora]')" = "[3,[\"${D4%-*}\"]]" ] || falha "o que há lá fora: $(externo .)"
+ocultar() { # chave: fica só como versão antiga
+  mkdir -p "$T/externa-versoes/$1"
+  mv "$T/externa/$1" "$T/externa-versoes/$1/$(cat "$T/externa/$1.id")"
+  rm -f "$T/externa/$1.id"
+}
+(cd "$T/externa" && find "diarios/$D4" "mensais" -name '*.age') >"$T/ocultar"
+while IFS= read -r k; do ocultar "$k"; done <"$T/ocultar"
+ocultar "arquivos/$IMP/emp/1001/f1.jpg.age"
+(
+  situacao_externa
+  CURL_CFG_EXTERNA=$T/cfg-externa
+  preparar_externa
+  DATA_EXTERNA=2026-11-20T10:00:00 por_externo "arquivos/$IMP/emp/1001/f2.jpg.age" lixo
+)
+mkdir -p "$T/b7"
+r=0
+rodar_externa baixar $D4 "$T/b7" <<<"$PRIVADA" || r=$?
+[ "$r" = 1 ] && grep -q -- '--ate AAAA-MM-DD' "$T/log" || falha "dia ocultado: $(cat "$T/log")"
+rodar_externa listar && ! grep -q "$D4" "$T/log" || falha "listar com tudo oculto: $(cat "$T/log")"
+rodar_externa listar --ate 2026-11-13 && grep -q "^$D4  diária  2 banco(s)" "$T/log" && grep -q "^${D4%-*}  mensal  2 banco(s)" "$T/log" || falha "listar --ate: $(cat "$T/log")"
+rodar_externa listar --ate 2026-11-12 && ! grep -q "$D4" "$T/log" || falha "listar --ate antes da cópia: $(cat "$T/log")"
+rodar_externa baixar $D4 "$T/b7" --ate 2026-11-13T04:41 <<<"$PRIVADA" && cmp -s "$T/b7/$D4/genesis_control.dump" "$T/bucket/backups/$D4/genesis_control.dump" ||
+  falha "baixar --ate: $(cat "$T/log")"
+r=0
+rodar_externa listar --ate ontem || r=$?
+[ "$r" = 1 ] && grep -q -- '--ate inválido' "$T/log" || falha "--ate ruim: $(cat "$T/log")"
+cp -a "$T/bucket/emp" "$T/emp-antes"
+rm -rf "${T:?}/bucket/emp"
+rodar_externa baixar-arquivos --ate 2026-11-13 <<<"$PRIVADA" || falha "baixar-arquivos --ate: $(cat "$T/log")"
+for n in 1 2 3; do [ "$(cat "$T/bucket/emp/1001/f$n.jpg")" = "foto $n" ] || falha "f$n.jpg de antes: $(cat "$T/bucket/emp/1001/f$n.jpg")"; done
+r=0
+rodar_externa agora || r=$?
+[ "$r" = 1 ] && externo .motivo | grep -q 'sumiram 1 de 3 arquivo(s)' || falha "o sumiço não virou aviso: $r $(externo .)"
+rodar_externa agora || falha "a rodada depois do aviso: $(cat "$T/log")"
+grep -q 'ATENÇÃO: em .*sumiram 1 de 3 arquivo(s).*Se a VPS foi invadida' <<<"$(estado)" || falha "o estado esqueceu o aviso: $(estado)"
+mes=$(date +%Y-%m)
+jq -c --arg m "$mes" '.meses_fora += [$m, "2020-01"]' "$T/bucket/backups/copia-externa.json" >"$T/x"
+enviar "$T/x" backups/copia-externa.json application/json
+r=0
+rodar_externa agora || r=$?
+[ "$r" = 1 ] && externo .motivo | grep -q "sumiram as cópias mensais de $mes lá fora" || falha "o mês que sumiu (e só ele; o vencido, não): $(externo .)"
+confere "cópias ocultadas ou trocadas lá fora: listar, baixar e baixar-arquivos com --ate trazem as de antes; o que sumiu vira aviso (uma falha na rodada e 30 dias no estado)"
+
+# O s3 de verdade (o curl dublê): o teto em todo pedido ao bucket de fora, também nas listagens; `.` e `..` na chave.
+cat >"$T/s3-real.sh" <<'FIM'
+source "$1"
+curl() { printf '%s ' "$@"; echo; }
+CURL_CFG=x REGIAO=r EXTERNA_BASE=https://fora BASE=https://fora
+s3 GET '' list-type=2
+BASE=https://daqui
+s3 GET emp/x ''
+s3 PUT emp/../backups/estado.json '' 2>/dev/null && echo 'aceitou ..'
+s3 GET ./emp/x '' 2>/dev/null && echo 'aceitou .'
+s3 GET emp/a..b '' >/dev/null && echo fim
+FIM
+saida=$(bash "$T/s3-real.sh" "$AQUI/genesis-backup.sh")
+sed -n 1p <<<"$saida" | grep -q -- '--max-time 900 --retry-max-time 600 --speed-limit 1024 --speed-time 120 ' &&
+  sed -n 2p <<<"$saida" | grep -q -- '--max-time 3600 ' && [ "$(sed 1,2d <<<"$saida")" = fim ] || falha "limites do s3: $saida"
+confere "todo pedido ao bucket de fora (também as listagens) tem o teto de 15 min e cai se parar de andar; uma chave com . ou .. é recusada"
+
+# As travas: duas cópias ao mesmo tempo; e o backup espera por quem segura a trava em vez de desistir.
+exec 9>"$T/tmp/genesis-backup.trava-externa"
+flock -n 9
+r=0
+(copia_externa agora) >"$T/log" 2>&1 || r=$?
+[ "$r" = 1 ] && grep -q 'outra cópia fora da VPS em andamento' "$T/log" || falha "duas cópias: $r $(cat "$T/log")"
+exec 9>&-
+(flock -n 9 && command sleep 3) 9>"$T/tmp/genesis-backup.trava" &
+for _ in $(seq 1 50); do ! flock -n "$T/tmp/genesis-backup.trava" true || { command sleep 0.05 && continue; }; break; done
+rodar_backup && grep -q 'esperando ele terminar' "$T/log" || falha "o backup não esperou a trava: $(cat "$T/log")"
+wait
+(flock -n 9 && command sleep 5) 9>"$T/tmp/genesis-backup.trava" &
+for _ in $(seq 1 50); do ! flock -n "$T/tmp/genesis-backup.trava" true || { command sleep 0.05 && continue; }; break; done
+r=0
+BACKUP_ESPERA_TRAVA=0 rodar_backup || r=$?
+[ "$r" = 1 ] && grep -q 'outro backup (ou restauração) em andamento' "$T/log" || falha "a trava que não solta: $r $(cat "$T/log")"
+wait
+confere "travas: a segunda cópia recusa; o backup espera quem segura a trava e só desiste depois do prazo"
+
+# TERM no meio de uma cópia (durante um envio): nada fica em /trabalho nem no tmpfs, e a trava solta.
+rm -rf "${T:?}/externa/diarios/$D4"
+r=0
+(
+  eval "s3_duble() $(declare -f s3 | tail -n +2)"
+  s3() {
+    if [ "$1" = PUT ] && [ "$BASE" = "$EXTERNA_BASE" ]; then kill -TERM "$PID_COPIA"; fi
+    s3_duble "$@"
+  }
+  PID_COPIA=$BASHPID
+  copia_externa agora
+) >"$T/log" 2>&1 || r=$?
+[ "$r" = 143 ] && [ -z "$(find "$T/trabalho" "$T/tmp" -name 'externa*')" ] || falha "TERM no meio: $r $(find "$T/trabalho" "$T/tmp"; cat "$T/log")"
+rodar_externa agora || falha "depois do TERM: $(cat "$T/log")"
+confere "TERM no meio de uma cópia: sai na hora, sem sobras, e a seguinte termina"
+
+# O agendador: relógio, sleep e o próprio script ("$0") dublês. O dublê do script anota a hora e a chamada e responde
+# o próximo código de $T/respostas (`preso` = não termina nem com TERM). Depois de $FIM chamadas o sleep encerra o agendador.
+cat >"$T/script-duble" <<'FIM'
+#!/usr/bin/env bash
+printf '%s %s\n' "$(cat "$T/relogio")" "$*" >>"$T/agenda"
+codigo=$(sed -n "$(grep -c . "$T/agenda")p" "$T/respostas")
+if [ "$codigo" = preso ]; then
+  trap '' TERM
+  while :; do sleep 0.1; done
+fi
+exit "$codigo"
+FIM
+chmod +x "$T/script-duble"
+rodar_agendador() { # HORA_DE_INÍCIO CHAMADAS → as chamadas em $T/agenda (minutos desde o começo), o log em $T/log
+  command date -d "$1" +%s >"$T/relogio"
+  : >"$T/agenda"
+  local inicio
+  inicio=$(cat "$T/relogio")
+  (
+    eval "$(declare -f agendar rodada_externa | sed 's|"\$0" |"$T/script-duble" |')"
+    date() {
+      case "$*" in
+        +%s) cat "$T/relogio" ;;
+        +%F) command date -d "@$(cat "$T/relogio")" +%F ;;
+        *) command date "$@" ;;
+      esac
+    }
+    sleep() {
+      echo $(($(cat "$T/relogio") + $1)) >"$T/relogio.novo" && mv "$T/relogio.novo" "$T/relogio"
+      command sleep 0.01
+      [ "$(grep -c . "$T/agenda")" -lt "$FIM" ] || [ "$1" != 60 ] || kill -TERM "$PID_AGENDADOR"
+    }
+    FIM=$2 PID_AGENDADOR=$BASHPID
+    agendar
+  ) >"$T/log" 2>&1 || falha "agendador saiu $?: $(cat "$T/log")"
+  awk -v i="$inicio" '{ m = int(($1 - i) / 60); $1 = m; sub(/--limite [0-9]+/, "--limite N"); print }' "$T/agenda" >"$T/agenda-minutos"
+}
+mkdir -p "$T/trabalho/externa" "$T/trabalho/externa-ensaiar-77/2026-11-13" "$T/tmp/externa-ensaiar-77"
+mkdir -p "$SERVIDOR/genesis_emp_1001_ensaio" "$SERVIDOR/genesis_control_ensaio__rest" "$SERVIDOR/genesis_emp_7_ensaio" "$SERVIDOR/genesis_emp_1001"
+printf '%s' "$MARCA_ENSAIO" >"$SERVIDOR/genesis_emp_1001_ensaio/comentario"
+# Sobe às 04:00; 04:30 backup e cópia (falha); 05:30 de novo (ok); nada até o backup do outro dia, e a cópia dele.
+printf '%s\n' 0 1 0 0 0 >"$T/respostas"
+rodar_agendador '2026-12-24 04:00' 5
+awk '{ d = $1 - m[NR]; $1 = "" } { print }' "$T/agenda-minutos" | paste -sd'|' |
+  grep -qx ' agora| copia-externa agora --limite N| copia-externa agora --limite N| agora| copia-externa agora --limite N' || falha "sequência: $(cat "$T/agenda")"
+mapfile -t minutos < <(cut -d' ' -f1 "$T/agenda-minutos")
+[ "${minutos[0]}" = 30 ] && [ $((minutos[1] - minutos[0])) -le 1 ] && [ $((minutos[2] - minutos[1])) -ge 60 ] && [ $((minutos[2] - minutos[1])) -le 62 ] &&
+  [ "${minutos[3]}" = 1470 ] && [ $((minutos[4] - minutos[3])) -le 1 ] || falha "horários: ${minutos[*]}"
+[ "$(sed -n 2p "$T/agenda" | sed 's/.*--limite //')" = 10800 ] || falha "limite repassado: $(cat "$T/agenda")"
+[ -z "$(find "$T/trabalho" "$T/tmp" -name 'externa*')" ] || falha "o agendador deixou as sobras: $(find "$T/trabalho" "$T/tmp" -name 'externa*')"
+[ "$(cd "$SERVIDOR" && echo *)" = 'genesis_emp_1001 genesis_emp_7_ensaio' ] || falha "bancos depois da limpeza: $(ls "$SERVIDOR")"
+rm -rf "${SERVIDOR:?}"/*
+# Um backup que falha não tira a cópia (os dias de antes podem faltar lá).
+printf '%s\n' 1 0 >"$T/respostas"
+rodar_agendador '2026-12-24 04:29' 2
+grep -q 'terminou com falha' "$T/log" && [ "$(cut -d' ' -f2- "$T/agenda-minutos" | paste -sd'|')" = 'agora|copia-externa agora --limite N' ] || falha "backup que falha: $(cat "$T/agenda" "$T/log")"
+# O container que sobe às 02:20: a cópia das 03:20 fica presa; ela é encerrada e o backup sai às 04:30.
+printf '%s\n' preso 0 0 >"$T/respostas"
+rodar_agendador '2026-12-24 02:20' 3
+[ "$(tr '\n' '|' <"$T/agenda-minutos")" = '60 copia-externa agora --limite N|130 agora|130 copia-externa agora --limite N|' ] && grep -q 'passou do teto de tempo' "$T/log" ||
+  falha "a cópia presa segurou o backup: $(cat "$T/agenda-minutos" "$T/log")"
+# Desligada: só os backups.
+printf '%s\n' 0 0 >"$T/respostas"
+(
+  unset "${!COPIA_EXTERNA_@}"
+  rodar_agendador '2026-12-24 04:00' 2
+) || exit 1
+[ "$(cut -d' ' -f2- "$T/agenda-minutos" | paste -sd'|')" = 'agora|agora' ] || falha "desligada: $(cat "$T/agenda-minutos")"
+confere "agendador: a cópia depois de cada backup (também do que falhou), de novo uma hora depois da falha, com o limite; uma cópia presa é encerrada e o backup das 04:30 sai na hora; ao subir, limpa as pastas e os bancos _ensaio que sobraram (e só eles)"
+
+# A restauração do ensaio: o banco já aparece com a marca dele, antes do nome final.
+: >"$T/sql"
+printf 'DUMP genesis_control\n' >"$T/x"
+RESTAURAR_COMENTARIO=$MARCA_ENSAIO restaurar_banco "$T/x" genesis_control genesis_control_ensaio >"$T/log" 2>&1 || falha "restaurar com a marca: $(cat "$T/log")"
+[ "$(cat "$SERVIDOR/genesis_control_ensaio/comentario")" = "$MARCA_ENSAIO" ] &&
+  [ "$(grep -n 'ensaio da copia' "$T/sql" | head -n 1 | cut -d: -f1)" -lt "$(grep -n 'rename to' "$T/sql" | cut -d: -f1)" ] || falha "marca do ensaio: $(cat "$T/sql")"
+rm -rf "${SERVIDOR:?}"/*
+confere "o banco do ensaio nasce marcado: morto à força a qualquer hora, a limpeza o reconhece"
+unset "${!COPIA_EXTERNA_@}"
 
 printf '\n\033[1;32mgenesis-backup.sh: testes de unidade OK.\033[0m\n'

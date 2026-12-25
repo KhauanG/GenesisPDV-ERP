@@ -70,7 +70,7 @@ Fatos que o plano usa (com fonte):
 
 ## Fora do escopo
 
-- Cópia diária **fora da VPS** (BV-Q2): fica para o PR seguinte, curto, depois da resposta do dono (a recomendada,
+- Cópia diária **fora da VPS** (BV-Q2): fora do PR #23; é o BV-B5, no PR seguinte (a escolhida,
   Backblaze B2, é S3 compatível e cabe no `s3()` do backup). Até lá o backup vai para o RustFS da própria VPS e o
   roteiro manda o dono baixar uma cópia de vez em quando.
 - PITR (arquivamento contínuo do WAL), réplica, alta disponibilidade, painel de monitoramento do PostgreSQL.
@@ -133,7 +133,7 @@ fora da VPS (D163, Backblaze B2) continua no PR seguinte (BV-B5).
 
 ## PRs
 
-Um só PR (BV-Q3), com o PR-REL. Fechamento do PR (sessão principal, depois do BV-B7): revisão de segurança D63 do PR
+Um só PR (BV-Q3), com o PR-REL, para os blocos BV-B1..B4 e B6..B8; o BV-B5 vai num PR próprio (D180). Fechamento do PR (sessão principal, depois do BV-B7): revisão de segurança D63 do PR
 inteiro, `scripts/verificar-local.sh` completo em segundo plano (a tabela no corpo do PR), corpo do PR atualizado com a
 mudança de infra e o roteiro, e um novo pedido de "ok" ao dono para o merge (o "1A" de 04/12 era só para o REL).
 
@@ -362,7 +362,189 @@ existe; o upload direto, se usado, também), teste unitário da assinatura (o ho
 **Pronto quando** os testes da API (unitários) e o typecheck estão verdes; o BV-B6 confere o download de ponta a ponta
 pelo Traefik de teste e o nginx do ERP.
 
-### BV-B5 — (reservado: cópia fora da VPS, PR seguinte, depois da BV-Q2)
+### BV-B5 — Cópia diária fora da VPS (Backblaze B2)
+
+**Estado:** planejado em 24/12/2026 (D163 = (A) Backblaze B2; as escolhas abaixo são as D181..D188, padrão aplicado pela
+recomendação com o aval do dono, D180). **Feito, verificado, commitado** em 24/12/2026 (achados da revisão corrigidos),
+com os desvios abaixo. PR próprio, branch `claude/bv-b5-copia-fora-vps`, rigor
+completo (dados, segredos e infra). Sem migração, sem nada no ERP ou no caixa.
+
+**Objetivo.** Se a VPS se perder inteira (disco, conta invadida, erro de operação), a loja volta com os dados da madrugada:
+todo dia, depois do backup local, uma cópia **cifrada na VPS** dos bancos e dos arquivos vai para um bucket privado do
+Backblaze B2, com uma chave que não apaga nada lá. O backup local não muda e nunca falha por causa da cópia de fora.
+
+**O que já existe e é reaproveitado (não duplicar).** No `genesis-backup.sh`: `s3()` com SigV4, `gravar_credencial`,
+`url_do_bucket`, `na_origem` (o jeito de apontar as mesmas funções para outro bucket), `listar_objetos`,
+`listar_versoes`, `motivo_falha`, `uri_chave`, o manifesto com o sha256 de cada dump, o `restaurar --pasta` (que já
+restaura de uma pasta com o formato do dia) e a trava. O `copiar-bucket` **não** serve como está: não cifra, copia tudo
+(inclusive `backups/` e os relatórios vencidos), compara o tamanho sem a cifra e guarda a lista inteira na memória.
+
+**Fatos conferidos em 24/12/2026.**
+- A imagem do backup (Alpine 3.24: bash, curl, jq, cliente do PostgreSQL, tzdata) não tem `age` nem o comando `openssl`.
+  O `age` 1.3.2 está no repositório `community` do Alpine 3.24 (binário de ~5 MB, mais o `age-keygen`, ~3 MB). Ensaiado nesta sessão
+  com o binário desse pacote: ~13 MB de memória ao cifrar e ~14 MB ao decifrar, igual para 1 byte e para 300 MB
+  (cabe nos 64 MiB do container); lê a chave privada pela entrada padrão (`-i -`); com um destinatário X25519 o
+  tamanho cifrado é previsível: `n + 184 + 16 × max(1, teto(n / 65536))`.
+- Documentação do B2: grátis até 10 GB, depois US$ 0,005 por GB por mês; as chamadas S3 usadas aqui são grátis e o
+  download é grátis até 3× o guardado; o cadastro diz não pedir cartão. A capacidade `deleteFiles` é separada da
+  `writeFiles`, mas quem tem `writeFiles` pode **ocultar** um arquivo (o `DELETE` sem versão), e o ciclo de vida apaga
+  o oculto depois do prazo. A tela do site só oferece "Read and Write", "Read Only" e "Write Only", sem dizer se
+  incluem apagar; a API nativa (`b2_create_key`) deixa escolher as capacidades uma a uma. A chave mestra não funciona
+  no S3. O ciclo de vida é por prefixo (`daysFromUploadingToHiding`, `daysFromHidingToDeleting`) e não apaga um
+  arquivo ainda preso pelo Object Lock.
+- **Só a conta real confirma** (item 8): o `Content-MD5` no `PUT` de um bucket com Object Lock (relatos dizem que o B2
+  o exige; mandamos sempre), a listagem com a chave restrita e a criação de um bucket privado sem cartão.
+
+**Decisões (padrão aplicado, D180).**
+
+| D | Ponto | Escolha |
+|---|---|---|
+| **D181** | O que copiar | Os dumps do dia com o manifesto **e** os arquivos de `emp/` (fotos, XMLs de fornecedor, planilhas), só os novos a cada dia. Ficam fora `emp/<codigo>/relatorios/` (exportações, vencem em 7 dias e se refazem) e os segredos de `/opt/genesis/segredos` (continuam no cofre do dono) |
+| **D182** | Quando | Todo dia, logo depois do backup das 04:30; se falhar, de novo a cada hora, sem começar das 17h à meia-noite. Os dias que ficaram para trás e ainda estão na VPS (14) vão na próxima vez |
+| **D183** | Quanto tempo lá fora | 30 dias de cópias diárias e 12 meses de cópias mensais (a primeira de cada mês), apagadas pelo **ciclo de vida do B2**, com mais 30 dias ocultas antes de sumir (90 nas mensais e nos arquivos). Os arquivos de `emp/` ficam sem prazo |
+| **D184** | Cifra | Na VPS, antes de sair, com `age` e um par de chaves: a VPS guarda só a **pública** (cifra e não abre); a **privada** fica só no cofre do dono, com uma segunda cópia impressa. Sem ela, ninguém abre a cópia, nem nós |
+| **D185** | Chave do B2 | Presa a um bucket, com `listBuckets`, `listAllBucketNames`, `listFiles`, `readFiles`, `writeFiles`, `readBucketRetentions`; **sem `deleteFiles`** nem poder sobre as regras do bucket. Segunda barreira: Object Lock *compliance* de 30 dias por padrão no bucket |
+| **D186** | B2 fora do ar ou não configurado | O backup local continua `ok` e a implantação não para; a cópia tenta de novo e avisa: log, `implantar.sh estado` e `ultimo_backup.copia_externa` no `/api/saude/detalhada` (regra do Hermes: avisar com `status` `falhou` ou o último sucesso com mais de 48 h). Aviso também acima de 8 GB guardados |
+| **D187** | Conferência | Todo dia, baixar de volta os dumps cifrados e comparar o sha256; ao configurar e a cada **3 meses**, o dono roda o ensaio que baixa, decifra e restaura em bancos de teste, apagados no fim |
+| **D188** | O que o dono faz | Uma vez, ~20 minutos: criar a conta, colar **um** comando no PowerShell do computador dele (cria o bucket, as regras e a chave limitada) e rodar `copia-externa configurar` na VPS. Nenhuma chave passa pelo chat, e a chave mestra nunca vai para a VPS |
+
+**Arquivos.** `infra/producao/backup/Dockerfile` (`age`), `backup/genesis-backup.sh`, `backup/testar-genesis-backup.sh`,
+`backup/preparar-b2.ps1` (novo) e o teste dele, `docker-compose.yml`, `instalar.sh`, `implantar.sh`,
+`teste/testar-instalar.sh`, `teste/testar-implantar-logs.sh`, `teste/testar-local.sh`, `README.md`;
+`apps/api/src/saude/saude-detalhada.ts` com o teste dele; `docs/andamento.md`, este plano e o roadmap.
+
+**O que fazer.**
+1. **Segredo e compose.** Arquivo novo `segredos/genesis-copia-externa.env` (root, 600), só no `env_file` do
+   `genesis-backup` e com `required: false`: sem ele tudo funciona e a cópia fica `desligada`. Variáveis:
+   `COPIA_EXTERNA_ENDPOINT`, `COPIA_EXTERNA_REGIAO`, `COPIA_EXTERNA_BUCKET`, `COPIA_EXTERNA_CHAVE_ID`,
+   `COPIA_EXTERNA_CHAVE_SECRETA`, `COPIA_EXTERNA_DESTINATARIO` (a chave pública `age1...`). O arquivo pela metade é
+   erro de configuração (`falhou`, com o nome da variável que falta), não `desligada`. Endpoint só `https` (o teste
+   local tem uma saída explícita). O `instalar.sh` confere dono e permissões e não gera nada. Limites de memória
+   intocados: 64 MiB no backup, 3136 MiB no total (D165).
+2. **Formato no bucket.** `diarios/AAAA-MM-DD/<banco>.dump.age` e, **por último**, `diarios/AAAA-MM-DD/manifesto.json.age`
+   (sem o manifesto, o dia não está completo); `mensais/AAAA-MM/` igual, com os mesmos arquivos cifrados do primeiro
+   dia completo do mês; `arquivos/emp/...<nome>.age`. O manifesto de fora é o do dia mais o sha256 e o tamanho de cada
+   `.age`. Os nomes ficam visíveis ao Backblaze (código da empresa, nome do banco, datas e o hash do XML): aceito e
+   escrito no README; o conteúdo, não.
+3. **`genesis-backup copia-externa agora`.** Trava própria (o backup local nunca espera por ela) e pasta própria em
+   `/trabalho/externa` (o `executar_backup` apaga os `.dump` soltos de `/trabalho`).
+   - **Bancos:** para cada dia local com manifesto `ok` que falta lá fora, ou cujo manifesto mudou depois da cópia (um
+     `backup agora` repetido): baixa do RustFS, confere o sha256, cifra, envia, baixa de volta e compara o sha256. Um
+     arquivo por vez; o temporário some também em erro e sinal.
+   - **Arquivos:** lista `emp/` e `arquivos/` para arquivos ordenados em disco e compara com `comm` (nada de lista
+     inteira na memória); envia o que falta ou está com o tamanho cifrado diferente do previsto. O que foi apagado na
+     VPS **não** é apagado lá fora.
+   - **Envio:** `x-amz-content-sha256` com o hash real (com `-T` o curl não assina o conteúdo) e `Content-MD5`. Tempo
+     limite por arquivo abaixo dos 30 min do `saude`, com batimento a cada um. Uma falha num arquivo não para os
+     outros; chave recusada, bucket inexistente ou limite de espaço param a rodada com o motivo.
+   - **Sem apagar:** nenhum caminho do código manda `DELETE` para o B2, e um teste garante isso.
+4. **Agendador.** Depois do backup do dia, chama a cópia como outro processo; com pendência ou falha, tenta a cada hora
+   fora das 17h à meia-noite. A rodada tem um teto de tempo e para entre um arquivo e outro para não atrasar o backup
+   das 04:30; a seguinte continua de onde parou (vale para a primeira, que leva todos os arquivos). O `backup agora` à
+   mão e o `migrar-banco` não esperam pela cópia.
+5. **Estado e aviso.** A cópia grava `backups/copia-externa.json` no bucket local (`status` ok, falhou ou desligada, dia,
+   fim, último sucesso, dias pendentes, bytes lá fora, motivo curto sem chave) e o repete em `copia_externa` do
+   `backups/estado.json`; o `executar_backup`, que reescreve o `estado.json`, passa a incluí-lo. As duas escritas usam
+   a trava do backup, com espera curta. Assim a política `genesis-api` (BV-B8) não muda: a API continua lendo só o
+   `estado.json`. A API devolve o campo novo `ultimo_backup.copia_externa` (`status`, `data`, `ultimo_sucesso_em`), nulo
+   quando não existe, e o `ultimo_backup.status` continua sendo só o do backup local. O tamanho lá fora soma **todas**
+   as versões (`listar_versoes`), porque as ocultas contam nos 10 GB.
+6. **Comandos na VPS** (`implantar.sh copia-externa ...`):
+   - `configurar`: pergunta os quatro valores (a chave sem aparecer na tela); gera o par do `age` e mostra a chave
+     privada **uma vez**; pede que o dono a cole de volta, do cofre, e só segue se ela abrir um texto cifrado com a
+     pública (prova de que foi guardada); roda o `testar`; grava o segredo, recria só o `genesis-backup` e dispara a
+     primeira cópia. A chave privada nunca vai para disco, log ou linha de comando. Rodar de novo troca a chave do B2
+     e, se o dono pedir, a da cifra (as cópias antigas continuam pedindo a antiga: guardar as duas).
+   - `testar`: envia, lê de volta, compara e lista um objeto pequeno em `conferencia/`. Num endpoint do Backblaze,
+     consulta também o `b2_authorize_account` com a própria chave: **recusa** a chave que vale para mais de um bucket
+     e **avisa** quando ela tem `deleteFiles` ou quando o bucket não tem o Object Lock padrão.
+   - `agora`, `estado` e `listar`.
+   - `baixar <AAAA-MM-DD|AAAA-MM> <pasta>`: pede a chave privada sem mostrar, passa-a ao `age` pela entrada padrão,
+     confere os sha256 e deixa a pasta no formato do `restaurar --pasta`. O dia da pasta de uma cópia mensal é o do
+     manifesto.
+   - `baixar-arquivos`: devolve os objetos de `arquivos/` ao RustFS (pula os que já estão lá). Os metadados originais
+     (`Content-Type` e sha256) vão no envio e voltam aqui.
+   - `ensaiar`: baixa o último dia, restaura cada banco com `--como <banco>_ensaio`, confere que abre e que há linhas
+     nas tabelas principais, apaga só os `_ensaio` que criou e anota a data; o `estado` lembra depois de 3 meses.
+7. **`preparar-b2.ps1`** (no computador do dono, sem instalar nada): pergunta a chave mestra com `Read-Host -AsSecureString`
+   e o nome do bucket; pela API nativa v4, cria o bucket `allPrivate` com o Object Lock e as regras (`diarios/` oculta em
+   30 e apaga 30 depois; `mensais/`, 365 e 90; `arquivos/`, só apaga 90 dias depois de oculto; `conferencia/`, 1 e 1),
+   define a retenção padrão *compliance* de 30 dias (`b2_update_bucket`) e cria a chave da D185. Mostra só os quatro
+   valores que a VPS pede. Rodar de novo com o bucket existente confere as regras e cria só outra chave. Não grava nada
+   em disco. O caminho pelo site fica no README como plano B, com o aviso de que essa chave talvez apague (o Object
+   Lock segura os últimos 30 dias).
+8. **README** de `infra/producao`: a seção "Cópia fora da VPS" (como funciona, a tabela "Se der errado", o ensaio dos 3
+   meses, o custo), o roteiro abaixo, o cofre com dois itens novos (o `genesis-copia-externa.env` e a chave privada do
+   `age`), "A VPS perdida" reescrita com esta cópia (segredos do cofre → `instalar.sh` → `baixar` → `restaurar --pasta`
+   → `baixar-arquivos` → implantar), "Baixar uma cópia para fora da VPS" como reserva, a Pendência fechada, o Hermes e
+   as decisões técnicas. A segurança do Backup hoje diz que os dumps não são cifrados: continua valendo **na VPS**.
+
+**Passo a passo do dono (rascunho para o README).** Faz-se uma vez, depois do merge e com a versão nova no ar.
+1. Em `backblaze.com`, crie a conta do **B2 Cloud Storage** com um e-mail da empresa e ligue a verificação em duas
+   etapas. A região é escolhida no cadastro e não muda depois. Guarde a senha no cofre.
+2. No site, em **Application Keys**, gere a chave mestra (*Master Application Key*). Ela aparece uma vez só: deixe a
+   página aberta. Nunca a cole no chat, em e-mail nem na VPS.
+3. No Windows, abra o **PowerShell** e cole o comando do README. Ele pede a chave mestra e um nome para o bucket
+   (invente um único, só com letras minúsculas, números e hífen). No fim, mostra quatro valores: endereço, bucket,
+   identificação da chave (`<ID_DA_CHAVE>`) e chave.
+4. No terminal da VPS, rode `bash /opt/genesis/implantar.sh copia-externa configurar` e cole os quatro valores.
+5. Ele mostra a **chave de abrir as cópias** (começa com `AGE-SECRET-KEY-`). Guarde-a no cofre e imprima uma via para
+   um lugar seguro fora da loja. Cole-a de volta quando pedir. **Quem perder essa chave não abre as cópias.**
+6. Espere `cópia fora da VPS: ok` e copie o `genesis-copia-externa.env` para o cofre. A primeira cópia pode demorar por
+   causa das fotos; as próximas levam só o que mudou.
+7. Rode `bash /opt/genesis/implantar.sh copia-externa ensaiar` e repita a cada 3 meses. Se algo falhar, mande à sessão
+   as linhas do `ERRO:`, nunca as chaves.
+
+**Testes.**
+- `testar-genesis-backup.sh` (dublês e PostgreSQL): `desligada` sem o arquivo; arquivo pela metade; dia novo, repetido
+  sem reenviar, refeito no mesmo dia e atrasado; o manifesto por último; a mensal uma vez por mês; o sha256 que volta
+  errado deixa o dia pendente; os 403, 404, 5xx e sem rede não mudam o `status` do backup local; `emp/` só com os novos,
+  sem `relatorios/`; o tamanho previsto do `age` nos limites do bloco (0, 1, 65536 e 65537 bytes); nomes com espaço e
+  acento; o `copia_externa` sobrevive a um backup local; a janela das 17h; nenhum `DELETE` para fora; nenhuma chave na
+  saída nem na linha de comando; `baixar` com a chave errada não deixa arquivo pela metade.
+- `testar-instalar.sh` e `testar-implantar-logs.sh`: permissões, compose com e sem o segredo, `configurar` que não grava
+  nada se a chave colada de volta não abre ou o `testar` falha, `estado`.
+- `testar-local.sh`: um segundo RustFS no papel do B2, com um usuário sem apagar versões e um bucket com Object Lock:
+  configurar, copiar, derrubar o "B2" (backup local `ok`, aviso) e religar; depois **a VPS perdida** de ponta a ponta
+  (volumes vazios, só os segredos e a cópia de fora): contagens iguais, login no ERP e uma foto aberta. O pico de
+  memória do `genesis-backup` dentro dos 64 MiB e a soma do compose em 3136 MiB.
+- API: o campo novo presente, ausente (estado antigo) e inválido. `preparar-b2.ps1`: contra um servidor de mentira se
+  o `pwsh` puder ser instalado na sessão; senão, só revisão, declarado como não coberto.
+
+**Não coberto aqui:** o B2 de verdade e o PowerShell do Windows do dono. Cobrem o `testar` do `configurar`, a primeira cópia
+e o `ensaiar`, que o dono roda no mesmo dia; até o `ensaiar` passar, a cópia baixada à mão continua valendo.
+
+**Pronto quando** os testes acima, o `testar-local.sh` e o `scripts/verificar-local.sh` estão verdes, a VPS perdida volta só
+com o cofre e a cópia de fora no ensaio local, a VPS sem o segredo implanta e faz o backup como hoje, e a revisão de
+segurança do PR (D63) não deixa achado aberto. **Em produção**, a pendência só fecha com o `ensaiar` do dono verde.
+
+**Riscos.**
+
+| Risco | Como o bloco trata |
+|---|---|
+| O dono perde a chave de abrir as cópias | O `configurar` exige colá-la de volta; via impressa; o ensaio dos 3 meses a usa de novo. Perdida: gera-se outro par, e as cópias novas voltam a valer (as antigas não) |
+| Invasor na VPS com a chave do B2 | Não apaga versões, mas oculta e sobrescreve: o que havia fica recuperável 30 dias (diárias) ou 90 (mensais e arquivos), com `--ate`; o README tem o roteiro (revogar a chave, parar os prazos, recuperar de antes da invasão, par novo), e a rodada avisa quando algo some. Um dia forjado abre com a chave do dono: por isso a data de antes. Não lê nada sem a chave privada. Pode encher o bucket: o limite de gasto fica no site (README) |
+| Passar dos 10 GB grátis | Aviso em 8 GB; sem cartão, o B2 recusa o envio e a cópia avisa `falhou` |
+| Object Lock *compliance* não se desfaz | Só 30 dias; nada além disso fica preso |
+| Dados pessoais lá fora depois de anonimizados | Os dumps somem em até ~13 meses; tudo cifrado; escrito no README |
+
+**Como ficou (24/12/2026).** Como descrito, com estas diferenças:
+- O `configurar` grava uma candidata (`genesis-copia-externa.env.novo`) e só a troca pela de verdade depois da prova da
+  chave e do `testar`; recusa rodar fora de um terminal.
+- O `baixar` (e o `listar`, sem o `genesis-backup` no ar) roda num container à parte, só com a configuração da cópia: na
+  VPS refeita ainda não há banco nem `genesis-backup`.
+- "A VPS perdida" ficou nesta ordem: segredos do cofre → `instalar.sh` → implantar (sobe o banco e para em `banco vazio`)
+  → `baixar` → `restaurar --pasta` → implantar → `baixar-arquivos` (este precisa do bucket e do `genesis-backup` no ar).
+- O sha256 e o `Content-Type` do original vão abertos nos metadados do objeto (para o `baixar-arquivos`).
+- **Depois da revisão (24/12/2026):** os arquivos vão para `arquivos/<impressão da chave pública>/emp/...` e os dumps para
+  `<banco>.<conjunto>.dump.age` (o nome no manifesto de fora), para a troca da chave de abrir reenviar tudo e uma recópia
+  interrompida não estragar a anterior; retomada dentro do dia; o dia mais novo primeiro; só falha de serviço para a
+  rodada; teto rígido na rodada agendada; `--ate` no `listar`, `baixar` e `baixar-arquivos`; aviso do que sumiu lá
+  fora; o `preparar-b2.ps1` e o `configurar` tratam a chave anterior do Backblaze; roteiro "Se a VPS foi invadida".
+- O `ultimo_sucesso` só anda com um dia novo lá fora, para o aviso de 48 h também pegar um backup parado.
+- O `preparar-b2.ps1` foi testado com o PowerShell 7.6 contra uma API de mentira (`testar-preparar-b2.sh`, no CI e no
+  `verificar-local.sh`; sem o `pwsh`, só confere o formato). O 5.1 do Windows continua não coberto.
+As decisões técnicas estão no README de `infra/producao` › Decisões técnicas (banco na VPS) › BV-B5.
 
 ### BV-B6 — Teste local da stack: a produção nova e o ensaio da migração
 
@@ -515,5 +697,5 @@ comentário do nginx), no PDV ou no teto de 3136 MiB.
 ## Decisões e documentos que este plano atualiza
 
 D13 (a infra de produção), D70 (sem Actions: o roteiro é manual na VPS), D119 (o vigia: a recusa proposital do primeiro
-merge), D161..D165 (novas). `infra/producao/README.md`, `apps/api/README.md` (253), `docs/andamento.md`,
+merge), D161..D165 (novas), D180..D188 (BV-B5). `infra/producao/README.md`, `apps/api/README.md` (253), `docs/andamento.md`,
 `docs/roadmap.md`, `docs/planos/decisoes-do-dono.md`, `CLAUDE.md`.

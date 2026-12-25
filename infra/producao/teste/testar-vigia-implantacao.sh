@@ -53,7 +53,9 @@ export GENESIS_SYSTEMD=$T/systemd
 GENESIS_GID_NGINX=$(id -g)
 export GENESIS_GID_NGINX
 # Git sem a configuração de quem roda (assinatura de commit e de tag, branch padrão...).
-printf '[user]\n\tname = Teste\n\temail = teste@genesis.invalid\n[init]\n\tdefaultBranch = main\n[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n' >"$T/gitconfig"
+# Sem a limpeza automática: o `git gc --auto` que o fetch solta em segundo plano herda a trava do vigia, e a rodada
+# seguinte, aqui sem os 2 minutos do timer, sairia calada sem implantar.
+printf '[user]\n\tname = Teste\n\temail = teste@genesis.invalid\n[init]\n\tdefaultBranch = main\n[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n[gc]\n\tauto = 0\n' >"$T/gitconfig"
 export GIT_CONFIG_GLOBAL=$T/gitconfig GIT_CONFIG_NOSYSTEM=1
 
 falha() {

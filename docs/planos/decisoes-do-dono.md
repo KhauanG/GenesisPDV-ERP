@@ -674,3 +674,45 @@ libera o merge nem o comando da mudança na VPS, que serão pedidos à parte.
   armazenamento 256 MB; sai o proxy de 192 MB), com um swap de 2 GB na VPS. (A VPS de produção já tem 8 GB de swap,
   conferido pelo dono em dezembro de 2026: nada a criar, só conferir com `free -h`; README de `infra/producao` ›
   Banco e arquivos na VPS.)
+
+## Aval amplo do dono e a cópia fora da VPS — BV-B5 (24/12/2026)
+
+Em 24/12/2026 o dono disse que todas as dúvidas vão na opção recomendada e que aprova tudo (D180). As escolhas do
+BV-B5 (`docs/planos/banco-na-vps-plano.md` › BV-B5; o Backblaze B2 é a D163) não viraram pergunta: são as D181..D188,
+aplicadas pela recomendação, e o dono pode mudar qualquer uma. As D166..D179 estão reservadas para outro branch.
+
+- **D180** (decidida pelo dono, 24/12/2026) — Aval amplo do dono, 24/12/2026: as dúvidas seguem a recomendação; a
+  sessão envia os branches, abre os PRs seguintes e faz o merge de cada um depois da verificação local completa verde
+  e da revisão de segurança D63.
+- **D181 = (A)** (padrão aplicado pela recomendação (aval de 24/12/2026, D180); BV-B5) — O que vai para a cópia fora
+  da VPS: os bancos do dia com o manifesto e os arquivos das empresas (fotos, XMLs de fornecedor, planilhas), só os
+  novos a cada dia; ficam fora os relatórios exportados (vencem em 7 dias e se refazem) e os segredos da VPS
+  (continuam no cofre do dono). (B) só os bancos: as fotos e os XMLs se perderiam com a VPS.
+- **D182 = (A)** (padrão aplicado pela recomendação (aval de 24/12/2026, D180); BV-B5) — Quando a cópia sai: todo dia,
+  logo depois do backup das 04:30; se falhar, tenta de novo a cada hora, sem começar das 17h à meia-noite; os dias
+  atrasados que ainda estão na VPS (14) vão na próxima. (B) uma vez por semana: perderia até 7 dias.
+- **D183 = (A)** (padrão aplicado pela recomendação (aval de 24/12/2026, D180); BV-B5) — Quanto tempo a cópia fica lá
+  fora: 30 dias de cópias diárias e 12 meses de cópias mensais (a primeira de cada mês), apagadas pelas regras do
+  próprio Backblaze, com mais 30 dias ocultas antes de sumir (90 nas mensais e nos arquivos: é o tempo para recuperar o
+  que alguém ocultar ou trocar); os arquivos das empresas ficam sem prazo. (B) a rotina
+  da VPS apaga: a chave da VPS precisaria poder apagar as cópias.
+- **D184 = (A)** (padrão aplicado pela recomendação (aval de 24/12/2026, D180); BV-B5) — Cifra antes de sair da VPS:
+  sim, com o programa `age` e um par de chaves: a VPS guarda só a que cifra; a que abre fica só com o dono, no cofre e
+  numa via impressa. Sem ela ninguém abre as cópias. (B) sem cifra nossa: quem entrasse na conta do Backblaze leria os
+  dados de todas as empresas.
+- **D185 = (A)** (padrão aplicado pela recomendação (aval de 24/12/2026, D180); BV-B5) — A chave do Backblaze que fica
+  na VPS: presa a um bucket e sem poder apagar (sem `deleteFiles`); segunda barreira: a trava do bucket (Object Lock
+  *compliance*) segura cada cópia por 30 dias, e nem o dono apaga antes. (B) a chave comum do site: talvez possa
+  apagar.
+- **D186 = (A)** (padrão aplicado pela recomendação (aval de 24/12/2026, D180); BV-B5) — O Backblaze fora do ar ou
+  ainda não configurado: o backup da VPS continua valendo e a implantação não para; a cópia tenta de novo e avisa no
+  log, no `implantar.sh estado` e no monitoramento (`falhou` ou mais de 48 h sem cópia); aviso também acima de 8 GB
+  guardados (o grátis vai até 10 GB). (B) tratar como falha do backup inteiro: esconderia que o backup local está bom.
+- **D187 = (A)** (padrão aplicado pela recomendação (aval de 24/12/2026, D180); BV-B5) — Como saber que a cópia
+  presta: todo dia a VPS baixa de volta os bancos cifrados e compara; ao configurar e a cada 3 meses o dono roda um
+  ensaio que restaura em bancos de teste, apagados no fim. (B) só conferir o envio: o problema apareceria no dia do
+  desastre.
+- **D188 = (A)** (padrão aplicado pela recomendação (aval de 24/12/2026, D180); BV-B5) — O que o dono faz: uma vez,
+  cerca de 20 minutos: cria a conta no Backblaze, cola um comando no PowerShell do computador dele (cria o bucket, as
+  regras e a chave limitada) e roda `copia-externa configurar` na VPS. Nenhuma chave passa pelo chat e a chave mestra
+  nunca vai para a VPS. (B) tudo pelo site, à mão: mais passos, e a chave talvez possa apagar (fica como plano B).
