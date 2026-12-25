@@ -18,7 +18,13 @@ import {
   type OrigemVinculoNfe,
   type ProdutoOpcao,
 } from '@genesis/shared';
-import { dataDaGrade, dataParaGrade, formatarDecimal, textoDecimal } from '../../componentes/grade/decimal';
+import {
+  dataDaGrade,
+  dataParaGrade,
+  erroNumero,
+  formatarDecimal,
+  textoDecimal,
+} from '../../componentes/grade/decimal';
 
 export interface LinhaVinculo {
   id: string;
@@ -102,6 +108,44 @@ export function trocarProduto(
     fator: paraCampo(daSugestao ? s.fator : (doVinculo ?? fatorManual(item)), 3),
     fatorConfirmado: false,
   };
+}
+
+/** As linhas como texto comparável (o produto pelo id): diz se a aba tem algo a salvar. */
+export const assinaturaLinhas = (linhas: readonly LinhaVinculo[]) =>
+  JSON.stringify(linhas.map((l) => ({ ...l, produto: l.produto?.id ?? null })));
+
+/**
+ * Só o que está **gravado** nos itens: diz se outra tela mudou a vinculação. A sugestão e o vínculo aprendido ficam de
+ * fora: a API os recalcula a cada leitura (o produto cadastrado agora com o EAN do item vira sugestão), e isso não é
+ * alteração de ninguém.
+ */
+export const assinaturaGravada = (itens: readonly ItemNotaEntradaDetalhe[]) =>
+  JSON.stringify(
+    itens.map((i) => [
+      i.id,
+      i.produtoId,
+      i.codigoBarrasId,
+      i.fator,
+      i.fatorConfirmado,
+      i.lote,
+      i.validade,
+      i.fabricacao,
+      i.precoVenda,
+      i.atualizarPreco,
+      i.ignorado,
+      i.motivoIgnorado,
+    ]),
+  );
+
+/** Fator, preço ou markup que a tela não consegue ler: a linha fica vermelha e o Salvar é bloqueado. */
+export function errosNumericos(l: LinhaVinculo): Partial<Record<'fator' | 'precoVenda' | 'markup', string>> {
+  const e: Partial<Record<'fator' | 'precoVenda' | 'markup', string>> = {};
+  if (l.ignorado || !l.produto) return e;
+  if (l.fator.trim() && textoDecimal(l.fator) === null) e.fator = erroNumero(l.fator, 'Fator inválido');
+  if (l.precoVenda.trim() && textoDecimal(l.precoVenda) === null)
+    e.precoVenda = erroNumero(l.precoVenda, 'Preço inválido');
+  if (l.markup?.trim() && textoDecimal(l.markup) === null) e.markup = erroNumero(l.markup, 'Markup inválido');
+  return e;
 }
 
 /** O fator digitado em decimal com ponto (`null` = inválido ou ≤ 0). */

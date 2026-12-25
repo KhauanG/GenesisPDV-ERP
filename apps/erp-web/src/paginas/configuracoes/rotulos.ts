@@ -334,9 +334,7 @@ export const ABA_PDV: RotuloConfiguracao[] = [
   r('pdv.bloqueia_sessao_dia_anterior', 'Bloqueia sessão de dia anterior', 'bool', 'Avançado'),
   r('pdv.cancelar_item_exige_supervisor', 'Cancelar item sempre pede supervisor', 'bool', 'Avançado'),
   r('pdv.limite_preco_digitado', 'Limite de preço digitado', 'dinheiro', 'Avançado'),
-  r('pdv.troco_maximo', 'Troco máximo sem confirmação', 'dinheiro', 'Avançado', {
-    semEfeito: SEM_LEITOR_PDV,
-  }),
+  r('pdv.troco_maximo', 'Troco máximo sem confirmação', 'dinheiro', 'Avançado'),
   r('pdv.exige_impressao_danfe', 'Exige impressão do DANFE NFC-e', 'bool', 'Avançado', {
     fase: 'Fase fiscal',
   }),

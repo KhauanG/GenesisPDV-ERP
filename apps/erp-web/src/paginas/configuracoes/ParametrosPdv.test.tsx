@@ -110,7 +110,7 @@ describe('<CamposConfiguracoes>: versão do PDV, trava, faixa e fase (F3-B12)', 
       'pdv.vasilhame_comodato',
       'pdv.orcamento_pdv',
       'pdv.devolucao_emite_nfe_entrada',
-      'pdv.troco_maximo',
+      'pdv.imprime_qr_pix',
     ].includes(i.chave),
   ).concat(ABA_PARAMETROS.filter((i) => i.chave === 'pdv.fonte_total'));
 
@@ -135,7 +135,7 @@ describe('<CamposConfiguracoes>: versão do PDV, trava, faixa e fase (F3-B12)', 
           valor('pdv.vasilhame_comodato', { valor: false, padrao: false }),
           valor('pdv.orcamento_pdv', { valor: false, padrao: false }),
           valor('pdv.devolucao_emite_nfe_entrada', { valor: false, padrao: false }),
-          valor('pdv.troco_maximo', { valor: '500.00', padrao: '500.00' }),
+          valor('pdv.imprime_qr_pix', { valor: false, padrao: false }),
           valor('pdv.fonte_total', { valor: 36, padrao: 36, foraDaFaixa: { empresa: 120 } }),
         ],
       };

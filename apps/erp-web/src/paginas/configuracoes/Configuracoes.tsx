@@ -31,6 +31,7 @@ import { useNavigate, useParams } from 'react-router';
 import { apiErp } from '../../api/clientes';
 import { ErroRequisicao } from '../../api/http';
 import { usePode } from '../../auth/permissoes';
+import { AvisoSaida, useAvisarPendente } from '../../componentes/AvisoSaida';
 import { SeletorLoja } from '../../componentes/seletores';
 import { CamposConfiguracoes } from './CamposConfiguracoes';
 import { ABA_GERAL, ABA_PARAMETROS, ABA_PDV, ABA_VENDAS, ROTULOS_ACOES_ATALHO } from './rotulos';
@@ -48,6 +49,9 @@ export function Configuracoes() {
   const navigate = useNavigate();
   const pode = usePode();
   const somenteLeitura = !pode('configuracoes.editar');
+  // Cada bloco tem o próprio Gravar e guarda a própria edição; trocar de aba o desmonta, então também pergunta.
+  const [campos, setCampos] = useState(false);
+  const [outro, setOutro] = useState(false);
   const ativa = (ABAS as readonly string[]).includes(aba ?? '') ? aba! : 'geral';
   return (
     <Stack gap="md">
@@ -71,21 +75,25 @@ export function Configuracoes() {
           <Tabs.Tab value="vendas">Vendas</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="geral">
-          <CamposConfiguracoes itens={ABA_GERAL} somenteLeitura={somenteLeitura} />
+          <CamposConfiguracoes itens={ABA_GERAL} somenteLeitura={somenteLeitura} aoPendente={setCampos} />
         </Tabs.Panel>
         <Tabs.Panel value="parametros">
-          <CamposConfiguracoes itens={ABA_PARAMETROS} somenteLeitura={somenteLeitura} />
+          <CamposConfiguracoes
+            itens={ABA_PARAMETROS}
+            somenteLeitura={somenteLeitura}
+            aoPendente={setCampos}
+          />
         </Tabs.Panel>
         <Tabs.Panel value="pdv">
           <Stack gap="lg">
-            <CamposConfiguracoes itens={ABA_PDV} somenteLeitura={somenteLeitura} />
-            <TabelaAtalhos somenteLeitura={somenteLeitura} />
+            <CamposConfiguracoes itens={ABA_PDV} somenteLeitura={somenteLeitura} aoPendente={setCampos} />
+            <TabelaAtalhos somenteLeitura={somenteLeitura} aoPendente={setOutro} />
           </Stack>
         </Tabs.Panel>
         <Tabs.Panel value="vendas">
           <Stack gap="lg">
-            <CamposConfiguracoes itens={ABA_VENDAS} somenteLeitura={somenteLeitura} />
-            <ProximaVendaErp somenteLeitura={somenteLeitura} />
+            <CamposConfiguracoes itens={ABA_VENDAS} somenteLeitura={somenteLeitura} aoPendente={setCampos} />
+            <ProximaVendaErp somenteLeitura={somenteLeitura} aoPendente={setOutro} />
           </Stack>
         </Tabs.Panel>
       </Tabs>
@@ -93,6 +101,10 @@ export function Configuracoes() {
         As abas Ordem de Serviço, Fiscal, Tributação, Orçamentos, Financeiro e CFOP&apos;s entram com as fases
         que usam essas configurações. Valores por loja: Lojas › Parâmetros.
       </Text>
+      <AvisoSaida
+        ativo={campos || outro}
+        texto="Há configurações não gravadas nesta aba. Se sair agora, elas serão perdidas."
+      />
     </Stack>
   );
 }
@@ -101,11 +113,18 @@ export function Configuracoes() {
  * "Nº da próxima venda" das vendas do ERP, por loja (ERP 9.10; F3-B12): o contador do caixa 0. Só se edita com
  * "Numeração própria" ligada (e gravada); a API recusa o número que não passa do último usado.
  */
-export function ProximaVendaErp({ somenteLeitura }: { somenteLeitura?: boolean }) {
+export function ProximaVendaErp({
+  somenteLeitura,
+  aoPendente,
+}: {
+  somenteLeitura?: boolean;
+  aoPendente?: (pendente: boolean) => void;
+}) {
   const queryClient = useQueryClient();
   const [lojaId, setLojaId] = useState<string | null>(null);
   const [valor, setValor] = useState<number | ''>('');
   const [erro, setErro] = useState<string | null>(null);
+  useAvisarPendente(valor !== '', aoPendente);
   // Sob 'configuracoes': gravar "Numeração própria" no bloco acima invalida e relê esta também.
   const chave = ['configuracoes', 'numeracao-venda-erp', lojaId];
   const dados = useQuery({
@@ -217,7 +236,13 @@ export function validarAtalhos(linhas: Linha[]): Linha[] {
 }
 
 /** Tabela de atalhos do PDV (ERP 9.9): tecla, habilitado e ordem; Restaurar padrão. */
-export function TabelaAtalhos({ somenteLeitura }: { somenteLeitura?: boolean }) {
+export function TabelaAtalhos({
+  somenteLeitura,
+  aoPendente,
+}: {
+  somenteLeitura?: boolean;
+  aoPendente?: (pendente: boolean) => void;
+}) {
   const queryClient = useQueryClient();
   const dados = useQuery({
     queryKey: ['atalhos-pdv'],
@@ -226,12 +251,13 @@ export function TabelaAtalhos({ somenteLeitura }: { somenteLeitura?: boolean }) 
   // `null` = sem edição: mostra o que veio do servidor.
   const [edicao, setEdicao] = useState<Linha[] | null>(null);
   // As essenciais (Concluir venda, Funções) ficam sempre ligadas: uma linha antiga desligada sai ligada no próximo gravar.
-  const linhas: Linha[] =
-    edicao ??
-    (dados.data ?? []).map(({ id: _id, ...l }) => ({
-      ...l,
-      habilitado: l.habilitado || ACOES_ATALHO_ESSENCIAIS.includes(l.acao),
-    }));
+  const gravadas: Linha[] = (dados.data ?? []).map(({ id: _id, ...l }) => ({
+    ...l,
+    habilitado: l.habilitado || ACOES_ATALHO_ESSENCIAIS.includes(l.acao),
+  }));
+  const linhas: Linha[] = edicao ?? gravadas;
+  const semErro = (ls: Linha[]) => JSON.stringify(ls.map((l) => ({ ...l, erro: undefined })));
+  useAvisarPendente(!!edicao && semErro(edicao) !== semErro(gravadas), aoPendente);
   const setLinhas = (f: Linha[] | ((ls: Linha[]) => Linha[])) =>
     setEdicao(typeof f === 'function' ? f(linhas) : f);
 

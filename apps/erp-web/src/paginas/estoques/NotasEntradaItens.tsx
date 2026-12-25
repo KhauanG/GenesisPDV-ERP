@@ -29,17 +29,21 @@ import {
 import { notifications } from '@mantine/notifications';
 import { IconArrowBackUp, IconBan, IconCheck, IconPlus } from '@tabler/icons-react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { apiErp } from '../../api/clientes';
 import { ErroRequisicao, query } from '../../api/http';
 import { useUnidades } from '../../api/produtos';
 import { usePode } from '../../auth/permissoes';
+import { useAvisarPendente } from '../../componentes/AvisoSaida';
 import { CadastroRapidoProduto, type InicialProdutoRapido } from '../../componentes/CadastroRapidoProduto';
 import { formatarDecimal } from '../../componentes/grade/decimal';
 import { SeletorProduto } from '../../componentes/seletores/SeletorProduto';
 import {
+  assinaturaGravada,
+  assinaturaLinhas,
   contasDaLinha,
   desfazerIgnorar,
+  errosNumericos,
   fatorDivergeDaNota,
   fatorDivergente,
   linhaConfirmavel,
@@ -111,13 +115,16 @@ function ItemDoXml({ item }: { item: ItemNotaEntradaDetalhe }) {
  * **por confirmar** (com o destaque quando diverge do vínculo aprendido com o fornecedor), a quantidade no estoque, o
  * custo de entrada, o lote do rastro, o preço de venda proposto com o markup ⇄ preço do recebimento e "Ignorar item"
  * com motivo. "Cadastrar novo produto" abre o modal do recebimento pré-preenchido com o item. Gravar manda todos os
- * itens; a nota fica "pronta" quando todos estão vinculados com o fator confirmado ou ignorados. Montada com a versão
- * da nota na `key`: a nota regravada recomeça as linhas pelo que foi gravado.
+ * itens; a nota fica "pronta" quando todos estão vinculados com o fator confirmado ou ignorados. A nota regravada por
+ * outra ação (o destino, outro usuário) não apaga a vinculação em edição (README do ERP › decisão 113): as linhas só
+ * recomeçam sem nada a salvar; com o que salvar, seguem na versão nova se os itens gravados são os mesmos, e avisam se
+ * mudaram. `aoPendente` diz à tela que há linhas a salvar (o Movimentar e a saída da tela dependem disso).
  */
 export function AbaItensNota({
-  nota,
+  nota: atual,
   podeEditar,
   errosAcao,
+  aoPendente,
 }: {
   nota: NotaEntradaDetalhe;
   podeEditar: boolean;
@@ -127,10 +134,13 @@ export function AbaItensNota({
    * do `PUT`, até a linha ser alterada.
    */
   errosAcao?: Record<string, string[]>;
+  aoPendente?: (pendente: boolean) => void;
 }) {
   const queryClient = useQueryClient();
   const pode = usePode();
   const unidades = useUnidades();
+  /** A nota de que as linhas partiram: a versão que o `PUT` manda. */
+  const [nota, setNota] = useState(atual);
   const [linhas, setLinhas] = useState<LinhaVinculo[]>(() => nota.itens.map(linhaDoItem));
   const [erros, setErros] = useState<ErrosLinhas>(() => errosPorLinha(errosAcao ?? {}));
   // Os erros da ação mudaram (outro Movimentar recusado): passam a ser os destacados (o ajuste no render, sem efeito).
@@ -139,6 +149,22 @@ export function AbaItensNota({
     setErrosAcaoVistos(errosAcao);
     if (errosAcao) setErros(errosPorLinha(errosAcao));
   }
+  const assinaturaBase = useMemo(() => assinaturaLinhas(nota.itens.map(linhaDoItem)), [nota]);
+  const pendente = podeEditar && assinaturaLinhas(linhas) !== assinaturaBase;
+  const recomecar = (d: NotaEntradaDetalhe) => {
+    setNota(d);
+    setLinhas(d.itens.map(linhaDoItem));
+    setErros({});
+  };
+  // A nota chegou de novo (ajuste no render). A mais antiga que a base é o cache de antes da gravação.
+  let mudou = false;
+  if (atual !== nota && atual.versao >= nota.versao) {
+    if (!pendente) recomecar(atual);
+    else if (assinaturaGravada(atual.itens) === assinaturaGravada(nota.itens)) setNota(atual);
+    else mudou = true;
+  }
+  useAvisarPendente(pendente, aoPendente);
+  const [mostrarErros, setMostrarErros] = useState(false);
   const [ignorando, setIgnorando] = useState<number | null>(null);
   const [motivo, setMotivo] = useState('');
   const [cadastrando, setCadastrando] = useState<number | null>(null);
@@ -189,7 +215,7 @@ export function AbaItensNota({
         itens: linhas.map((l, i) => linhaParaApi(l, contas[i] ?? null, podeAlterarPreco)),
       }),
     onSuccess: (d) => {
-      setErros({});
+      recomecar(d);
       queryClient.setQueryData(['nota-entrada', nota.id], d);
       void queryClient.invalidateQueries({ queryKey: ['listagem', 'notas_entrada'] });
       notifications.show({
@@ -204,6 +230,12 @@ export function AbaItensNota({
       if (e instanceof ErroRequisicao && e.campos) setErros(errosPorLinha(e.campos));
     },
   });
+
+  function gravar() {
+    setMostrarErros(true);
+    if (linhas.some((l) => Object.keys(errosNumericos(l)).length > 0)) return;
+    salvar.mutate();
+  }
 
   /** O modal "Cadastrar novo produto" com o item: o EAN e a unidade tributáveis (a do produto) e o custo por unidade. */
   function inicialDoItem(item: ItemNotaEntradaDetalhe): InicialProdutoRapido {
@@ -239,12 +271,27 @@ export function AbaItensNota({
             >
               Confirmar todos os fatores
             </Button>
-            <Button loading={salvar.isPending} onClick={() => salvar.mutate()}>
+            <Button loading={salvar.isPending} onClick={gravar}>
               Salvar vinculação
             </Button>
           </Group>
         )}
       </Group>
+      {mudou && (
+        <Alert color="yellow" title="A vinculação gravada mudou" role="alert">
+          <Stack gap="xs">
+            <Text size="sm">
+              Outra pessoa ou outra tela alterou os itens desta nota depois que você começou. O que você mudou
+              continua aqui, mas só dá para gravar depois de recarregar.
+            </Text>
+            <Group>
+              <Button size="xs" color="yellow" onClick={() => recomecar(atual)}>
+                Recarregar (perde suas alterações)
+              </Button>
+            </Group>
+          </Stack>
+        </Alert>
+      )}
       {salvar.error && <Alert color="red">{(salvar.error as Error).message}</Alert>}
       <ScrollArea type="auto">
         <Table striped verticalSpacing="xs" miw={1100} aria-label="Itens da nota">
@@ -263,7 +310,10 @@ export function AbaItensNota({
           <Table.Tbody>
             {linhas.map((l, i) => {
               const item = nota.itens[i]!;
-              const e = erros[i] ?? {};
+              const e: Record<string, string | undefined> = {
+                ...erros[i],
+                ...(mostrarErros ? errosNumericos(l) : {}),
+              };
               const c = contas[i];
               const d = dadosDo(l.produto?.id);
               const origem = origemDaLinha(l, item);
@@ -485,6 +535,7 @@ export function AbaItensNota({
                                 placeholder="%"
                                 value={l.markup ?? paraCampo(c?.markupPct, 2)}
                                 disabled={!podeEditar || !podeAlterarPreco}
+                                error={e.markup}
                                 onChange={(ev) => {
                                   const v = ev.currentTarget.value;
                                   alterar(i, (x) => ({ ...x, markup: v }));

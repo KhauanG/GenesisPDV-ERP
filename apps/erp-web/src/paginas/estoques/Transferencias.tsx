@@ -9,6 +9,7 @@ import {
   ROTULOS_TRATAMENTO_DIVERGENCIA,
   STATUS_TRANSFERENCIA,
   TRATAMENTOS_DIVERGENCIA_TRANSFERENCIA,
+  validarDigitado,
   type DadosProdutosTransferencia,
   type DestinoTransferenciaOpcao,
   type OrigemTransferenciaOpcao,
@@ -597,7 +598,7 @@ export function FormularioTransferencia() {
   const depoisDaAcao = (d: TransferenciaDetalhe, mensagem: string) => {
     setErroAcao(null);
     setErrosItensAcao({});
-    queryClient.setQueryData(['transferencias', d.id], d);
+    c.aplicar(d);
     void queryClient.invalidateQueries({ queryKey: ['listagem', 'transferencias'] });
     void queryClient.invalidateQueries({ queryKey: ['listagem', 'estoque_saldos'] });
     void queryClient.invalidateQueries({ queryKey: ['transferencia-dados'] });
@@ -625,8 +626,8 @@ export function FormularioTransferencia() {
   /** Grava o rascunho (se for novo ou tiver alteração) e devolve o detalhe gravado; `null` se não gravou. */
   async function gravarAntes(): Promise<TransferenciaDetalhe | null> {
     if (!c.novo && t && (!sujo || !pode('transferencias.criar'))) return t;
-    const corpo = { ...paraCorpo(form.getValues()), ...(c.novo ? {} : { versao: t?.versao }) };
-    const z = (c.novo ? criarTransferenciaSchema : alterarTransferenciaSchema).safeParse(corpo);
+    const corpo = { ...paraCorpo(form.getValues()), ...(c.novo ? {} : { versao: c.versao }) };
+    const z = validarDigitado(c.novo ? criarTransferenciaSchema : alterarTransferenciaSchema, corpo);
     if (!z.success) {
       const campos: Record<string, string> = {};
       for (const i of z.error.issues) campos[i.path.join('.') || '_'] ??= i.message;
@@ -638,7 +639,7 @@ export function FormularioTransferencia() {
       const d = c.novo
         ? await apiErp.post<TransferenciaDetalhe>('/transferencias', corpo)
         : await apiErp.put<TransferenciaDetalhe>(`/transferencias/${segmento(id)}`, corpo);
-      queryClient.setQueryData(['transferencias', d.id], d);
+      c.aplicar(d);
       return d;
     } catch (e) {
       aoErroAcao(e);

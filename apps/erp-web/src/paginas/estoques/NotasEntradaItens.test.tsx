@@ -7,7 +7,7 @@ import {
   type ProdutoDetalhe,
   type ProdutoOpcao,
 } from '@genesis/shared';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { Outlet } from 'react-router';
@@ -764,5 +764,119 @@ describe('aba "Itens e vinculação" (ERP 13.4.1; F2-B20)', () => {
     expect(within(tabela).queryByRole('button', { name: /Ignorar o item/ })).not.toBeInTheDocument();
     expect(within(tabela).getByRole('textbox', { name: 'Fator do item 1' })).toBeDisabled();
     expect(within(tabela).getByText('10 - CERVEJA PILSEN LATA 350ML')).toBeInTheDocument();
+  }, 30_000);
+});
+
+describe('a vinculação por salvar (README do ERP › decisão 113)', () => {
+  const PRONTA = [...TODAS, 'notas_entrada.movimentar'];
+  const resolvidos = () =>
+    itens().map((i) => (i.produtoId ? i : { ...i, ignorado: true, motivoIgnorado: 'Brinde' }));
+
+  it('alterar um item trava o Movimentar até salvar, e sair da nota pergunta; trocar de aba não', async () => {
+    const usuario = userEvent.setup();
+    const nota = detalhe({ status: 'pronta', itens: resolvidos() });
+    simularApi(...sessao(PRONTA), ...referencias, ({ url, metodo }) => {
+      if (url.pathname === `/api/notas-entrada/${NOTA}`) return { corpo: nota };
+      return metodo === 'PUT' ? { corpo: { ...nota, versao: 4 } } : undefined;
+    });
+    const { router } = renderizar(`/estoque/notas-entrada/${NOTA}/itens`);
+    const tabela = await screen.findByRole('table', { name: 'Itens da nota' });
+    const movimentar = screen.getByRole('button', { name: 'Movimentar' });
+    expect(movimentar).toBeEnabled();
+    await usuario.click(within(tabela).getByRole('button', { name: 'Desfazer ignorar do item 2' }));
+    await waitFor(() => expect(movimentar).toBeDisabled());
+    await usuario.click(screen.getByRole('tab', { name: 'Dados da nota' }));
+    expect(screen.queryByText('Descartar alterações?')).not.toBeInTheDocument();
+    await usuario.click(screen.getByRole('link', { name: 'Recebimento de NF-e' }));
+    expect(await screen.findByText('Descartar alterações?')).toBeInTheDocument();
+    await usuario.click(screen.getByRole('button', { name: 'Continuar editando' }));
+    expect(router.state.location.pathname).toBe(`/estoque/notas-entrada/${NOTA}/dados`);
+    await usuario.click(screen.getByRole('tab', { name: /Itens e vinculação/ }));
+    await usuario.click(screen.getByRole('button', { name: 'Salvar vinculação' }));
+    await waitFor(() => expect(movimentar).toBeEnabled());
+  }, 30_000);
+
+  it('a versão nova da nota com os mesmos itens (o destino salvo) mantém a edição e a usa no PUT; com outros, avisa', async () => {
+    const usuario = userEvent.setup();
+    let atual = detalhe();
+    const { chamadas } = simularApi(...sessao(), ...referencias, ({ url, metodo }) =>
+      metodo === 'GET' && url.pathname === `/api/notas-entrada/${NOTA}` ? { corpo: atual } : undefined,
+    );
+    const { queryClient } = renderizar(`/estoque/notas-entrada/${NOTA}/itens`);
+    const tabela = await screen.findByRole('table', { name: 'Itens da nota' });
+    await usuario.click(screen.getByRole('button', { name: 'Confirmar todos os fatores' }));
+    const confirmado = () =>
+      within(within(tabela).getByTestId('item-1')).getByRole('checkbox', { name: 'Fator confirmado' });
+    const relerNota = async (nova: NotaEntradaDetalhe) => {
+      atual = nova;
+      await act(() => queryClient.invalidateQueries({ queryKey: ['nota-entrada', NOTA] }));
+    };
+    await relerNota(detalhe({ versao: 4, naturezaOperacao: 'OUTRA' }));
+    expect(confirmado()).toBeChecked();
+    expect(screen.queryByText('A vinculação gravada mudou')).not.toBeInTheDocument();
+    await usuario.click(screen.getByRole('button', { name: 'Salvar vinculação' }));
+    await waitFor(() => expect(chamadas.some((c) => c.metodo === 'PUT')).toBe(true));
+    expect(chamadas.find((c) => c.metodo === 'PUT')!.corpo).toMatchObject({ versao: 4 });
+
+    await relerNota(detalhe({ versao: 5, itens: resolvidos() }));
+    expect(await screen.findByText('A vinculação gravada mudou')).toBeInTheDocument();
+    expect(confirmado()).toBeChecked();
+    await usuario.click(screen.getByRole('button', { name: /Recarregar/ }));
+    expect(within(tabela).getByTestId('item-1')).toHaveTextContent('Ignorado: Brinde');
+  }, 30_000);
+
+  it('uma sugestão nova num item não gravado (o produto cadastrado agora) não é alteração de outra pessoa', async () => {
+    const usuario = userEvent.setup();
+    let atual = detalhe();
+    const { chamadas } = simularApi(...sessao(), ...referencias, ({ url, metodo }) =>
+      metodo === 'GET' && url.pathname === `/api/notas-entrada/${NOTA}` ? { corpo: atual } : undefined,
+    );
+    const { queryClient } = renderizar(`/estoque/notas-entrada/${NOTA}/itens`);
+    const tabela = await screen.findByRole('table', { name: 'Itens da nota' });
+    await usuario.click(screen.getByRole('button', { name: 'Confirmar todos os fatores' }));
+    const [cerveja, limao, queijo] = itens();
+    const LIMAO = '0190a000-0000-7000-8000-0000000000b9';
+    atual = detalhe({
+      versao: 4,
+      itens: [
+        cerveja!,
+        {
+          ...limao!,
+          sugestao: {
+            origem: 'ean',
+            produtoId: LIMAO,
+            produto: produto(LIMAO, 'LIMAO TAHITI KG'),
+            codigoBarrasId: null,
+            fator: '20.000',
+          },
+        },
+        queijo!,
+      ],
+    });
+    await act(() => queryClient.invalidateQueries({ queryKey: ['nota-entrada', NOTA] }));
+    expect(screen.queryByText('A vinculação gravada mudou')).not.toBeInTheDocument();
+    expect(
+      within(within(tabela).getByTestId('item-1')).getByRole('checkbox', { name: 'Fator confirmado' }),
+    ).toBeChecked();
+    await usuario.click(screen.getByRole('button', { name: 'Salvar vinculação' }));
+    await waitFor(() => expect(chamadas.some((c) => c.metodo === 'PUT')).toBe(true));
+    expect(chamadas.find((c) => c.metodo === 'PUT')!.corpo).toMatchObject({
+      versao: 4,
+      itens: [{ produtoId: CERVEJA, fatorConfirmado: true }, { produtoId: null }, { produtoId: QUEIJO }],
+    });
+  }, 30_000);
+
+  it('fator "1.000" não é gravado como 1: a linha pede para escrever 1000 ou 1,000', async () => {
+    const usuario = userEvent.setup();
+    const { chamadas } = simularApi(...sessao(), ...referencias, ({ url, metodo }) =>
+      metodo === 'GET' && url.pathname === `/api/notas-entrada/${NOTA}` ? { corpo: detalhe() } : undefined,
+    );
+    renderizar(`/estoque/notas-entrada/${NOTA}/itens`);
+    const fator = await screen.findByRole('textbox', { name: 'Fator do item 1' });
+    await usuario.clear(fator);
+    await usuario.type(fator, '1.000');
+    await usuario.click(screen.getByRole('button', { name: 'Salvar vinculação' }));
+    expect(await screen.findByText(/^Escreva 1000/)).toBeInTheDocument();
+    expect(chamadas.some((c) => c.metodo === 'PUT')).toBe(false);
   }, 30_000);
 });

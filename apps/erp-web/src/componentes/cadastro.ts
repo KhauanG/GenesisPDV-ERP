@@ -1,20 +1,23 @@
+import { validarDigitado } from '@genesis/shared';
 import type { UseFormReturnType } from '@mantine/form';
 import { notifications } from '@mantine/notifications';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import type { z } from 'zod';
 import { idValido, segmento } from '../api/caminho';
 import { apiErp } from '../api/clientes';
 import { ErroRequisicao } from '../api/http';
 import { errosDaApi, errosDoZod } from '../util/erros';
+import { useRegistroNoFormulario } from './registroNoFormulario';
 
 /**
  * Ciclo padrão de um formulário de cadastro (ERP 3.2): carrega o registro, preenche o `useForm`, grava com `POST`
  * (novo) ou `PUT` (com a `versao`), devolve os erros por campo da API/zod ao formulário e exclui. O erro da última
  * gravação vai para o `<FormularioEntidade>` (409 de versão vira o aviso com "Recarregar"). O id da rota só vira
  * caminho da API quando é um id de registro (UUID, codificado como um segmento); fora disso a tela é "não encontrado"
- * e nada é pedido à API (README do ERP › decisão 85).
+ * e nada é pedido à API (README do ERP › decisão 85). O registro que chega com a edição aberta não a apaga
+ * (`useRegistroNoFormulario`, decisão 111), e o número digitado com milhar ambíguo é recusado (decisão 109).
  */
 export function useCadastro<
   D extends { id: string; versao: number },
@@ -56,15 +59,11 @@ export function useCadastro<
     enabled: caminho !== null,
   });
 
-  useEffect(() => {
-    if (registro.data) {
-      const v = opcoes.paraValores(registro.data);
-      form.setValues(v);
-      form.resetDirty(v);
-    }
-    // Só uma nova versão do registro recarrega os campos (`form` muda a cada render).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [registro.data]);
+  const noFormulario = useRegistroNoFormulario({
+    dados: registro.data,
+    form,
+    paraValores: opcoes.paraValores,
+  });
 
   /** Caminho do registro aberto; nunca é montado com um id fora do formato (a tela já é "não encontrado"). */
   function caminhoDoRegistro(): string {
@@ -92,9 +91,7 @@ export function useCadastro<
         form.resetDirty();
         navigate(`${rota}/${d.id}`, { replace: true });
       } else {
-        const v = opcoes.paraValores(d);
-        form.setValues(v);
-        form.resetDirty(v);
+        noFormulario.aplicar(d);
       }
     },
     onError: (e) => {
@@ -118,11 +115,11 @@ export function useCadastro<
   function salvar() {
     const corpo = {
       ...opcoes.paraCorpo(form.getValues()),
-      ...(novo ? {} : { versao: registro.data?.versao }),
+      ...(novo ? {} : { versao: noFormulario.versao }),
     };
     const schema = novo ? opcoes.schemaCriar : opcoes.schemaAlterar;
     if (schema) {
-      const r = schema.safeParse(corpo);
+      const r = validarDigitado(schema, corpo);
       if (!r.success) {
         errosCampos(errosDoZod(r.error));
         return;
@@ -134,14 +131,22 @@ export function useCadastro<
   return {
     novo,
     registro,
-    erro,
+    erro: noFormulario.erroCom(erro),
     setErro,
+    /** A versão que a gravação manda (também nas ações que gravam os campos junto, como "Movimentar"). */
+    versao: noFormulario.versao,
+    /** Assume o registro devolvido por uma gravação ou ação: cache, campos e versão. */
+    aplicar: (d: D) => {
+      queryClient.setQueryData([recurso, d.id], d);
+      noFormulario.aplicar(d);
+    },
     salvar,
     excluir: () => excluir.mutateAsync(),
     salvando: gravar.isPending || excluir.isPending,
+    /** Relê o registro e refaz os campos, descartando a edição. */
     recarregar: () => {
       setErro(null);
-      void registro.refetch();
+      void registro.refetch().then((r) => r.data && noFormulario.aplicar(r.data));
     },
     naoEncontrado:
       idInvalido || (!novo && registro.error instanceof ErroRequisicao && registro.error.status === 404),

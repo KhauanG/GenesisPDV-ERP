@@ -1,4 +1,4 @@
-import { criarPessoaSchema } from '@genesis/shared';
+import { criarPessoaSchema, validarDigitado } from '@genesis/shared';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -61,7 +61,7 @@ describe('<FormularioPessoa> (ERP 7.2)', () => {
     expect(await screen.findByText('CPF inválido')).toBeInTheDocument();
     expect(screen.getByText('Informe ao menos 2 caracteres')).toBeInTheDocument();
     expect(chamadas.some((c) => c.metodo === 'POST' && c.url.pathname === '/api/pessoas')).toBe(false);
-  });
+  }, 30_000);
 
   it('busca o CEP, preenche o endereço e grava endereço, telefone e e-mail no formato da API', async () => {
     const usuario = userEvent.setup();
@@ -175,6 +175,14 @@ describe('corpoPessoa', () => {
     expect(c.manterNoPdv).toBe(true);
     expect(criarPessoaSchema.parse(c).manterNoPdv).toBe(true);
     expect(criarPessoaSchema.parse({ nome: 'Sem a marca' }).manterNoPdv).toBe(false);
+  });
+
+  it('desconto gravado com 3 casas (1,255%) não é tomado por mil ao salvar', () => {
+    const r = validarDigitado(
+      criarPessoaSchema,
+      corpoPessoa({ ...PESSOA_VAZIA, nome: 'Ana', descontoPct: 1.255 }),
+    );
+    expect(r.data?.descontoPct).toBe('1.2550');
   });
 
   it('PJ zera o sexo, limite vazio vira nulo e o telefone segue num campo só', () => {

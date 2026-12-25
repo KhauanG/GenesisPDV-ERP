@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
@@ -117,6 +118,12 @@ public sealed class ServicoSincronizacaoHttp : IServicoSincronizacao, IAsyncDisp
     private int _falhasPull;
     private int _falhasHandshake;
     private int _falhasTransporte;
+
+    /// <summary>
+    /// Falhas inesperadas seguidas de cada passo do laço, com o texto mostrado. Concorrente: o laço grava, e a situação também
+    /// é publicada fora dele (o outbox que acorda, o handshake da tela).
+    /// </summary>
+    private readonly ConcurrentDictionary<string, (int Falhas, string Texto)> _falhasInesperadas = new(StringComparer.Ordinal);
     private bool _handshakePendente;
     private bool _hardwareAlterado;
 
@@ -347,100 +354,208 @@ public sealed class ServicoSincronizacaoHttp : IServicoSincronizacao, IAsyncDisp
     // Laço
     // -----------------------------------------------------------------------------------------------------------------
 
+    /// <summary>
+    /// O laço vive enquanto o app estiver aberto (0.14.1, README › decisão 123): a falha inesperada (o banco local ocupado,
+    /// uma página do pull que não grava) é registrada e tentada de novo com espera, e nunca mais encerra o ciclo. Só param de
+    /// propósito o caixa sem terminal (ou em demonstração) e o terminal revogado.
+    /// </summary>
     private async Task ExecutarAsync(CancellationToken ct)
     {
-        try
+        var preparado = false;
+        var falhas = 0;
+        while (!ct.IsCancellationRequested)
         {
-            await _relogio.CarregarAsync(ct);
-            if (await _terminal.ObterIdentidadeAsync(ct) is { Demonstracao: false } inicial)
+            try
             {
-                await LimparTravaOrfaAsync(inicial, ct);
-            }
+                if (!preparado)
+                {
+                    await PrepararLacoAsync(ct);
+                    preparado = true;
+                }
 
-            var retomados = await _envio.RetomarEmVooAsync(ct);
-            if (retomados > 0)
-            {
-                _log.LogInformation("{Eventos} evento(s) em voo na última execução voltam para o reenvio do mesmo lote", retomados);
-            }
-
-            // 22.2: a reidratação interrompida (também com o app fechado no meio) segura o push até o handshake retomá-la.
-            if (await ReidratacaoPendenteAsync(ct) is { } pendente)
-            {
-                _reidratacaoPendente = true;
-                _handshakePendente = true;
-                _log.LogWarning("Reidratação começada em {Inicio:O} e não concluída: o push espera o handshake retomá-la desde {Desde}",
-                    pendente.IniciadaEm, pendente.Desde);
-            }
-
-            // 8.6, T39: a lacuna conhecida não sobrevive ao app fechado; o primeiro push a revela de novo, já, e não só
-            // quando o backoff do fora_de_ordem vencer (até 10 min de vendas liberadas).
-            if (await _envio.LiberarEsperaDaLacunaAsync(ct) is > 0 and var esperando)
-            {
-                _log.LogInformation("{Eventos} evento(s) em espera por lacuna de sequência saem no primeiro push", esperando);
-            }
-
-            while (!ct.IsCancellationRequested)
-            {
-                var identidade = await _terminal.ObterIdentidadeAsync(ct);
-                if (identidade is null || identidade.Demonstracao)
+                if (!await VoltaDoLacoAsync(ct))
                 {
                     return;
                 }
 
-                if (identidade.Status == StatusIdentidade.Revogado)
-                {
-                    await PublicarAsync(EstadoTerminalSync.Revogado, ct);
-                    _log.LogWarning("Terminal revogado: o ciclo online parou (o banco local fica intacto)");
-                    return;
-                }
-
-                var desativando = identidade.Status == StatusIdentidade.Desativando;
-                if (HandshakeNoLaco && Agora >= _proximoHandshake)
-                {
-                    await HandshakeAsync(ct);
-                }
-
-                if (Agora >= _proximoPush && !PushParado)
-                {
-                    await CicloPushAsync(desativando, ct);
-                }
-
-                if (Agora >= _proximoHeartbeat && Situacao.Terminal != EstadoTerminalSync.Revogado)
-                {
-                    await HeartbeatAsync(ct);
-                }
-
-                if (Agora >= _proximoPull && PullLiberado)
-                {
-                    await CicloPullAsync(desativando, ct);
-                }
-
-                // Fora da espera do laço: é a rede de segurança de 1 h e sai na volta seguinte (o heartbeat acorda o laço).
-                if (Agora >= _proximaConsultaStatus && PullLiberado && Situacao.Online)
-                {
-                    await ConsultarEventosStatusAsync(ct);
-                }
-
-                await PublicarAsync(ct: ct);
-                // Push parado e pull sem token ficam fora da espera: o horário deles ficaria no passado e o laço giraria
-                // sem pausa. O heartbeat (sempre reagendado, com backoff na falha) acorda o laço; AgendarPush também.
-                var espera = Min(PushParado ? TimeSpan.MaxValue : _proximoPush, _proximoHeartbeat,
-                    PullLiberado ? _proximoPull : TimeSpan.MaxValue, HandshakeNoLaco ? _proximoHandshake : TimeSpan.MaxValue) - Agora;
-                if (espera > TimeSpan.Zero)
+                falhas = 0;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception e)
+            {
+                var espera = Espera(++falhas);
+                _log.LogError(e, "Volta do ciclo de sincronização falhou ({Falhas}ª seguida); nova tentativa em {Espera}", falhas, espera);
+                _ultimoErro = TextoFalhaInesperada("sincronização", e);
+                await PublicarSemFalharAsync(ct);
+                try
                 {
                     await _sinal.WaitAsync(espera, ct);
                 }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    return;
+                }
             }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+    }
+
+    /// <summary>O que o laço confere uma vez ao começar (idempotente: a falha repete tudo na volta seguinte).</summary>
+    private async Task PrepararLacoAsync(CancellationToken ct)
+    {
+        await _relogio.CarregarAsync(ct);
+        if (await _terminal.ObterIdentidadeAsync(ct) is { Demonstracao: false } inicial)
         {
+            await LimparTravaOrfaAsync(inicial, ct);
         }
-        catch (Exception e)
+
+        var retomados = await _envio.RetomarEmVooAsync(ct);
+        if (retomados > 0)
         {
-            // Erro de programação ou de banco local: registra e para (o caixa segue; reabrir o app religa o ciclo).
-            _log.LogError(e, "Ciclo de sincronização parou por erro inesperado");
-            _ultimoErro = e.Message;
-            await PublicarAsync(ct: CancellationToken.None);
+            _log.LogInformation("{Eventos} evento(s) em voo na última execução voltam para o reenvio do mesmo lote", retomados);
+        }
+
+        // 22.2: a reidratação interrompida (também com o app fechado no meio) segura o push até o handshake retomá-la.
+        if (await ReidratacaoPendenteAsync(ct) is { } pendente)
+        {
+            _reidratacaoPendente = true;
+            _handshakePendente = true;
+            _log.LogWarning("Reidratação começada em {Inicio:O} e não concluída: o push espera o handshake retomá-la desde {Desde}",
+                pendente.IniciadaEm, pendente.Desde);
+        }
+
+        // 8.6, T39: a lacuna conhecida não sobrevive ao app fechado; o primeiro push a revela de novo, já, e não só
+        // quando o backoff do fora_de_ordem vencer (até 10 min de vendas liberadas).
+        if (await _envio.LiberarEsperaDaLacunaAsync(ct) is > 0 and var esperando)
+        {
+            _log.LogInformation("{Eventos} evento(s) em espera por lacuna de sequência saem no primeiro push", esperando);
+        }
+    }
+
+    /// <summary>
+    /// Uma volta do laço: cada passo devido roda isolado (<see cref="PassoAsync"/>), então o pull que não grava não segura o
+    /// envio das vendas. Devolve falso quando o ciclo não tem mais o que fazer (sem terminal, demonstração ou revogado).
+    /// </summary>
+    private async Task<bool> VoltaDoLacoAsync(CancellationToken ct)
+    {
+        var identidade = await _terminal.ObterIdentidadeAsync(ct);
+        if (identidade is null || identidade.Demonstracao)
+        {
+            return false;
+        }
+
+        if (identidade.Status == StatusIdentidade.Revogado)
+        {
+            await PublicarAsync(EstadoTerminalSync.Revogado, ct);
+            _log.LogWarning("Terminal revogado: o ciclo online parou (o banco local fica intacto)");
+            return false;
+        }
+
+        var desativando = identidade.Status == StatusIdentidade.Desativando;
+        if (HandshakeNoLaco && Agora >= _proximoHandshake)
+        {
+            await PassoAsync(PassoHandshake, () => HandshakeAsync(ct), espera =>
+            {
+                // O AplicarEstadoAsync tira o pendente logo no começo: a falha no meio dele ainda precisa do handshake.
+                _handshakePendente = true;
+                _proximoHandshake = Agora + espera;
+            }, ct);
+        }
+
+        if (Agora >= _proximoPush && !PushParado)
+        {
+            await PassoAsync("envio", () => CicloPushAsync(desativando, ct), espera => _proximoPush = Agora + espera, ct);
+        }
+
+        if (Agora >= _proximoHeartbeat && Situacao.Terminal != EstadoTerminalSync.Revogado)
+        {
+            // Nunca mais espaçado que o normal: é o heartbeat que mostra o caixa vivo no ERP.
+            await PassoAsync("heartbeat", () => HeartbeatAsync(ct),
+                espera => _proximoHeartbeat = Agora + (espera < _intervaloHeartbeat ? espera : _intervaloHeartbeat), ct);
+        }
+
+        if (Agora >= _proximoPull && PullLiberado)
+        {
+            await PassoAsync("atualização dos cadastros", () => CicloPullAsync(desativando, ct), espera => _proximoPull = Agora + espera, ct);
+        }
+
+        // Fora da espera do laço: é a rede de segurança de 1 h e sai na volta seguinte (o heartbeat acorda o laço).
+        if (Agora >= _proximaConsultaStatus && PullLiberado && Situacao.Online)
+        {
+            await PassoAsync("consulta dos eventos recusados", () => ConsultarEventosStatusAsync(ct),
+                espera => _proximaConsultaStatus = Agora + espera, ct);
+        }
+
+        await PublicarAsync(ct: ct);
+        // Push parado e pull sem token ficam fora da espera: o horário deles ficaria no passado e o laço giraria
+        // sem pausa. O heartbeat (sempre reagendado, com backoff na falha) acorda o laço; AgendarPush também.
+        var ate = Min(PushParado ? TimeSpan.MaxValue : _proximoPush, _proximoHeartbeat,
+            PullLiberado ? _proximoPull : TimeSpan.MaxValue, HandshakeNoLaco ? _proximoHandshake : TimeSpan.MaxValue) - Agora;
+        if (ate > TimeSpan.Zero)
+        {
+            await _sinal.WaitAsync(ate, ct);
+        }
+
+        return true;
+    }
+
+    /// <summary>O passo do handshake: também sai de <see cref="_falhasInesperadas"/> quando ele passa fora do laço.</summary>
+    private const string PassoHandshake = "handshake";
+
+    /// <summary>
+    /// Roda um passo do laço sem deixar a falha inesperada dele parar os outros: registra, mostra o erro e
+    /// <paramref name="reagendar"/> com a espera (18.3) — sempre, senão o horário ficaria no passado e o laço giraria sem
+    /// pausa. A falha de rede e a resposta da nuvem continuam tratadas dentro de cada passo.
+    /// </summary>
+    private async Task PassoAsync(string onde, Func<Task> passo, Action<TimeSpan> reagendar, CancellationToken ct)
+    {
+        try
+        {
+            await passo();
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            var falhas = _falhasInesperadas.TryGetValue(onde, out var antes) ? antes.Falhas + 1 : 1;
+            var espera = Espera(falhas);
+            var texto = TextoFalhaInesperada(onde, e);
+            _falhasInesperadas[onde] = (falhas, texto);
+            _ultimoErro = texto;
+            _log.LogError(e, "Sync: falha inesperada no passo {Onde} ({Falhas}ª seguida); nova tentativa em {Espera}, os outros passos seguem",
+                onde, falhas, espera);
+            lock (_trava)
+            {
+                reagendar(espera);
+            }
+
+            return;
+        }
+
+        if (_falhasInesperadas.TryRemove(onde, out var resolvida) && _ultimoErro == resolvida.Texto)
+        {
+            _ultimoErro = null;
+        }
+    }
+
+    /// <summary>
+    /// O erro da situação e do heartbeat: o último e, sem ele, o do passo que continua falhando. O envio que passa limpa o
+    /// <see cref="_ultimoErro"/>, e o aviso do pull que não grava não pode sumir com a próxima venda (README › decisão 123).
+    /// </summary>
+    private string? ErroAtual => _ultimoErro ?? _falhasInesperadas.OrderBy(f => f.Key, StringComparer.Ordinal).Select(f => f.Value.Texto).FirstOrDefault();
+
+    private static string TextoFalhaInesperada(string onde, Exception e) => $"Falha no passo \"{onde}\" (o caixa tenta de novo sozinho): {e.Message}";
+
+    /// <summary>Avisa a tela depois de uma falha: se o banco também não responde agora, só o log fica sabendo.</summary>
+    private async Task PublicarSemFalharAsync(CancellationToken ct)
+    {
+        try
+        {
+            await PublicarAsync(ct: ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _log.LogWarning(e, "A situação da sincronização não foi publicada");
         }
     }
 
@@ -503,7 +618,17 @@ public sealed class ServicoSincronizacaoHttp : IServicoSincronizacao, IAsyncDisp
     private async Task CicloPushSemTravaAsync(bool desativando, CancellationToken ct)
     {
         await PublicarAsync(sincronizando: true, ct: ct);
-        await _outbox.GerarAuditoriaAsync(forcar: desativando, ct);
+        try
+        {
+            await _outbox.GerarAuditoriaAsync(forcar: desativando, ct);
+        }
+        catch (Exception e) when (!desativando && e is not OperationCanceledException)
+        {
+            // A auditoria que não montou o lote não segura as vendas: fica no banco e entra no próximo. Na desativação ela
+            // segura, porque o heartbeat só confirma com tudo enviado.
+            _log.LogError(e, "Lote da auditoria não gerado; os outros eventos seguem");
+        }
+
         for (var i = 0; i < 100; i++)
         {
             ResultadoEnvio r;
@@ -959,7 +1084,7 @@ public sealed class ServicoSincronizacaoHttp : IServicoSincronizacao, IAsyncDisp
             DinheiroEstimadoGaveta = gaveta is { } dinheiro ? F.Dinheiro(dinheiro) : null,
             DiscoLivreMb = DiscoLivreMb(),
             TamanhoBancoMb = TamanhoBancoMb(),
-            UltimoErro = _ultimoErro is { Length: > 2000 } erro ? erro[..2000] : _ultimoErro,
+            UltimoErro = ErroAtual is { Length: > 2000 } erro ? erro[..2000] : ErroAtual,
             EventosResolvidosAck = [.. _acksResolvidos.Take(MaximoAcksResolvidos)],
             ComandosResultado = [.. _acksComandos.Take(MaximoAcksComandos)],
         };
@@ -1197,6 +1322,7 @@ public sealed class ServicoSincronizacaoHttp : IServicoSincronizacao, IAsyncDisp
             estados = await db.EstadoSincronizacao.AsNoTracking().ToListAsync(ct);
         }
 
+        Exception? naoGravou = null;
         foreach (var fluxo in CargaInicial.Ordem)
         {
             if (desativando && !FluxosDesativando.Contains(fluxo))
@@ -1246,7 +1372,20 @@ public sealed class ServicoSincronizacaoHttp : IServicoSincronizacao, IAsyncDisp
                     break;
                 }
 
-                await _aplicador.AplicarAsync(r, cargaInicial: false, concluirCarga: !r.TemMais, ct);
+                try
+                {
+                    await _aplicador.AplicarAsync(r, cargaInicial: false, concluirCarga: !r.TemMais, ct);
+                }
+                catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    // A página que não grava (transação desfeita, cursor intacto) é problema deste fluxo: os outros seguem e
+                    // ela volta com a espera da falha (0.14.1, README › decisão 123).
+                    naoGravou = e;
+                    _log.LogError(e, "Pull de {Fluxo}: a página do cursor {Cursor} não gravou no banco local", fluxo, cursor);
+                    await RegistrarErroDoFluxoAsync(fluxo, e);
+                    break;
+                }
+
                 cursor = r.NovoCursor;
                 if (!r.TemMais)
                 {
@@ -1255,10 +1394,29 @@ public sealed class ServicoSincronizacaoHttp : IServicoSincronizacao, IAsyncDisp
             }
         }
 
-        _falhasPull = 0;
         await MarcarOnlineAsync(ct);
         LiberarBloqueioNuvem("pull");
+        if (naoGravou is not null)
+        {
+            // A espera e o aviso são os da falha inesperada do passo (PassoAsync).
+            throw new InvalidOperationException($"o banco deste caixa não gravou os dados recebidos ({naoGravou.Message})", naoGravou);
+        }
+
+        _falhasPull = 0;
         _proximoPull = Agora + _intervaloPull;
+    }
+
+    /// <summary>Marca o erro no fluxo (a aba 4 da Central); com o banco fora, só o log.</summary>
+    private async Task RegistrarErroDoFluxoAsync(string fluxo, Exception erro)
+    {
+        try
+        {
+            await _aplicador.RegistrarErroAsync(fluxo, erro.Message, CancellationToken.None);
+        }
+        catch (Exception e)
+        {
+            _log.LogWarning(e, "O erro do pull de {Fluxo} não foi gravado", fluxo);
+        }
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -1336,6 +1494,8 @@ public sealed class ServicoSincronizacaoHttp : IServicoSincronizacao, IAsyncDisp
             AgendarPush(TimeSpan.Zero);
         }
 
+        // Também o handshake refeito fora do laço (Enter na tela de bloqueio) resolve a falha do passo dele.
+        _falhasInesperadas.TryRemove(PassoHandshake, out _);
         if (!estado.Terminal.IdHardwareConfere)
         {
             _hardwareAlterado = true;
@@ -1619,7 +1779,7 @@ public sealed class ServicoSincronizacaoHttp : IServicoSincronizacao, IAsyncDisp
             Pendentes = pendentes,
             Rejeitados = rejeitados,
             UltimoPullSucessoEm = ultimoPull,
-            Erro = _ultimoErro,
+            Erro = ErroAtual,
             Sincronizando = sincronizando,
             Terminal = estado,
             BloqueioNuvem = estado == EstadoTerminalSync.Suspenso ? _bloqueioNuvem : null,

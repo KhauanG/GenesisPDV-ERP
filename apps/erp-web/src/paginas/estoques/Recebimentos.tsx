@@ -8,6 +8,7 @@ import {
   ROTULOS_STATUS_RECEBIMENTO,
   STATUS_RECEBIMENTO,
   totaisRecebimentoTexto,
+  validarDigitado,
   type AtualizarPrecoRecebimento,
   type DadosCompraProdutos,
   type EstoqueResumo,
@@ -837,7 +838,7 @@ export function FormularioRecebimento() {
   /** Depois de uma ação: o detalhe novo no cache e no formulário, a listagem e os saldos invalidados. */
   const depoisDaAcao = (d: RecebimentoDetalhe, mensagem: string) => {
     setErroAcao(null);
-    queryClient.setQueryData(['recebimentos', d.id], d);
+    c.aplicar(d);
     void queryClient.invalidateQueries({ queryKey: ['listagem', 'recebimentos'] });
     void queryClient.invalidateQueries({ queryKey: ['listagem', 'estoque_saldos'] });
     void queryClient.invalidateQueries({ queryKey: ['recebimento-dados'] });
@@ -909,9 +910,9 @@ export function FormularioRecebimento() {
     // "geral"/"só da loja" gravado por quem podia é regravado com "Não" (`itemParaApi`): movimentar o gravado seria 403.
     if (!c.novo && r && (!(form.isDirty() || precoDescartado(form.getValues().itens)) || !podeGravar))
       return r;
-    const corpo = { ...paraCorpo(form.getValues()), ...(c.novo ? {} : { versao: r?.versao }) };
+    const corpo = { ...paraCorpo(form.getValues()), ...(c.novo ? {} : { versao: c.versao }) };
     const schema = c.novo ? criarRecebimentoSchema : alterarRecebimentoSchema;
-    const z = schema.safeParse(corpo);
+    const z = validarDigitado(schema, corpo);
     if (!z.success) {
       form.setErrors(errosDoZod(z.error));
       setMostrarErros(true);
@@ -921,7 +922,7 @@ export function FormularioRecebimento() {
       const d = c.novo
         ? await apiErp.post<RecebimentoDetalhe>('/recebimentos', corpo)
         : await apiErp.put<RecebimentoDetalhe>(`/recebimentos/${segmento(id)}`, corpo);
-      queryClient.setQueryData(['recebimentos', d.id], d);
+      c.aplicar(d);
       avisarRemessa(d);
       return d;
     } catch (e) {

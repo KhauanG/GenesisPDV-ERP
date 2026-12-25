@@ -13,7 +13,7 @@ using GenesisPDV.Sync.Cliente;
 namespace GenesisPDV.App.ViewModels;
 
 /// <summary>Tela principal de venda (PDV 9): campo de código sempre com foco; tudo pelo teclado.</summary>
-public sealed partial class VendaViewModel : ViewModelBase
+public sealed partial class VendaViewModel : ViewModelBase, IDisposable
 {
     private readonly ShellViewModel _shell;
     private readonly IServicoSincronizacao _sync;
@@ -99,13 +99,37 @@ public sealed partial class VendaViewModel : ViewModelBase
         AplicarMapa(_atalhos.Mapa);
         // O pull que já tinha acontecido antes da tela fica com a leitura do CarregarAsync; os seguintes relêem os atalhos.
         _ultimoPullVisto = _sync.Situacao.UltimoPullSucessoEm;
-        _sync.SituacaoAlterada += (_, s) => Dispatcher.UIThread.Post(() => AplicarSituacao(s));
+        _sync.SituacaoAlterada += AoAlterarSituacao;
         AplicarSituacao(_sync.Situacao);
         _relogio = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => AtualizarHora());
         _relogio.Start();
         AtualizarHora();
         AtualizarTela();
     }
+
+    private bool _encerrada;
+
+    private void AoAlterarSituacao(object? sender, SituacaoSincronizacao s) => Dispatcher.UIThread.Post(() =>
+    {
+        if (!_encerrada)
+        {
+            AplicarSituacao(s);
+        }
+    });
+
+    /// <summary>
+    /// A tela saiu de vez (login, Central, fechamento; o shell chama): para o relógio de 1 s e solta o ciclo online. Sem isso
+    /// cada tela de venda antiga continuava viva, recalculando a barra a cada segundo e a cada sincronização até fechar o app.
+    /// </summary>
+    public void Dispose()
+    {
+        _encerrada = true;
+        _relogio.Stop();
+        _sync.SituacaoAlterada -= AoAlterarSituacao;
+    }
+
+    /// <summary>O relógio de 1 s da tela está ligado (testes).</summary>
+    internal bool Viva => !_encerrada && _relogio.IsEnabled;
 
     public ServicoVenda ServicoVenda { get; }
 
@@ -339,7 +363,10 @@ public sealed partial class VendaViewModel : ViewModelBase
         AtualizarTela();
         if (VendaRecuperada)
         {
-            MostrarMensagem("Venda recuperada após interrupção.", erro: false);
+            // A queda pode ter vindo entre o último pagamento e a finalização: a venda volta paga, sem o cupom.
+            MostrarMensagem(ServicoVenda.Atual is { Quitada: true }
+                ? $"Venda recuperada após interrupção: ela já está paga. {Mapa.Da(AcoesAtalho.ConcluirVenda).Tecla} finaliza."
+                : "Venda recuperada após interrupção.", erro: false);
         }
         else if (ServicoVenda.SuspensaNoLogin is { } suspensa)
         {
@@ -644,7 +671,12 @@ public sealed partial class VendaViewModel : ViewModelBase
                     }
 
                     await DesistirAsync();
-                    MostrarMensagem(e.Message, erro: true);
+                    // A ação liberada pode bater em outra regra que também se libera (o peso, e depois o estoque): o pedido
+                    // dela vem em seguida, em vez de só a recusa sem saída.
+                    if (!PedirLiberacaoDaRecusa(e))
+                    {
+                        MostrarMensagem(e.Message, erro: true);
+                    }
                 }
             },
             async erro =>
@@ -706,6 +738,8 @@ public sealed partial class VendaViewModel : ViewModelBase
     {
         Dialogo = null;
         VendaRecuperada = false;
+        // A quantidade fixada para "o próximo item" era desta venda, não do próximo cliente.
+        MultiplicadorPendente = null;
         TrocoTexto = resultado.Venda.Troco > 0m ? $"TROCO R$ {NumeroBr.Dinheiro(resultado.Venda.Troco)}" : "VENDA CONCLUÍDA";
         UltimoCupom = resultado.TextoCupom;
         AtualizarTela();
@@ -1374,12 +1408,14 @@ public sealed partial class VendaViewModel : ViewModelBase
                 break;
             case TipoResultadoEntrada.AbrirPesquisa:
                 // Dígitos que não acharam produto na pesquisa só por números: o "3*44" vale para o escolhido.
+                var anterior = MultiplicadorPendente;
                 if (resultado.Multiplicador is { } multiplicador && multiplicador != 1m)
                 {
                     MultiplicadorPendente = multiplicador;
                 }
 
-                await AbrirPesquisaAsync(resultado.TextoPesquisa ?? string.Empty);
+                // O Esc desfaz a quantidade que veio com o código não achado (a fixada antes, no F3, continua).
+                await AbrirPesquisaAsync(resultado.TextoPesquisa ?? string.Empty, () => MultiplicadorPendente = anterior);
                 break;
             case TipoResultadoEntrada.MontarCombo or TipoResultadoEntrada.EscolherComplementos or TipoResultadoEntrada.InformarPreco
                 or TipoResultadoEntrada.EscolherLote or TipoResultadoEntrada.InformarPeso:
@@ -1477,6 +1513,12 @@ public sealed partial class VendaViewModel : ViewModelBase
         if (!ServicoVenda.VendaAberta)
         {
             throw new RegraNegocioException("Não há venda em andamento.");
+        }
+
+        if (sequencia is { } escolhida && ServicoVenda.Atual!.ObterItem(escolhida) is { Cancelado: false, EhCasco: true })
+        {
+            // Recusado antes do diálogo e do PIN do supervisor: o casco sai pelo item cheio (10.12).
+            throw new RegraNegocioException(Venda.MensagemCascoPeloItemCheio);
         }
 
         if (!await ServicoVenda.CancelarItemExigeLiberacaoAsync())
@@ -1662,6 +1704,12 @@ public sealed partial class VendaViewModel : ViewModelBase
     [RelayCommand]
     private Task Concluir() => Executar(async () =>
     {
+        if (Dialogo is DialogoPagamentoViewModel pagamento)
+        {
+            await pagamento.FinalizarSeQuitadaAsync();
+            return;
+        }
+
         if (Dialogo is not null)
         {
             return;
@@ -1717,7 +1765,41 @@ public sealed partial class VendaViewModel : ViewModelBase
             await ServicoVenda.CarregarRegrasPagamentoAsync();
         }
 
-        AbrirDialogo(await DialogoPagamentoViewModel.CriarAsync(this));
+        string? recusa = null;
+        try
+        {
+            if (await FinalizarQuitadaAsync())
+            {
+                return;
+            }
+        }
+        catch (RegraNegocioException e)
+        {
+            // Paga, mas a finalização é recusada (falta o cliente, os pagamentos passam do total): a tela de pagamento tem o
+            // F5 e o Del que resolvem.
+            recusa = e.Message;
+            AtualizarTela();
+        }
+
+        var dialogo = await DialogoPagamentoViewModel.CriarAsync(this);
+        if (recusa is not null)
+        {
+            dialogo.Erro = recusa;
+        }
+
+        AbrirDialogo(dialogo);
+    }
+
+    /// <summary>Finaliza a venda que já está paga (0.14.1, README › decisão 120); falso = não está, nada foi feito.</summary>
+    public async Task<bool> FinalizarQuitadaAsync()
+    {
+        if (ServicoVenda.Atual is not { Quitada: true })
+        {
+            return false;
+        }
+
+        VendaFinalizada(await ServicoVenda.FinalizarAsync());
+        return true;
     }
 
     /// <summary>
@@ -1804,6 +1886,7 @@ public sealed partial class VendaViewModel : ViewModelBase
     {
         await ServicoVenda.CancelarVendaAsync(motivo, liberacao);
         VendaRecuperada = false;
+        MultiplicadorPendente = null;
         FecharDialogo(mensagem: liberacao is null ? "Venda cancelada." : $"Venda cancelada com liberação de {liberacao.Supervisor.Nome}.");
         // Desativação pedida durante a venda: com o caixa livre, vai para a tela de desativação (SYNC 3.8).
         _shell.AoMudarSituacao(_sync.Situacao);
@@ -1937,7 +2020,8 @@ public sealed partial class VendaViewModel : ViewModelBase
 
     /// <summary>
     /// Se a tecla é da venda agora (a ligação de teclado só consome a tecla quando é): com um diálogo aberto, só o
-    /// bloquear e o sincronizar (que já valiam por cima dele), e as demais ficam com o diálogo e os campos dele; sem
+    /// bloquear e o sincronizar (que já valiam por cima dele) — e, na tela de pagamento, o concluir, que finaliza a venda já
+    /// paga —, e as demais ficam com o diálogo e os campos dele; sem
     /// diálogo, toda tecla do mapa, menos as de edição do campo de código (Ctrl+A/C/V/X/Z/Y) de uma ação que não faria
     /// nada, que continuam editando o texto (PDV 28.3).
     /// </summary>
@@ -1946,7 +2030,8 @@ public sealed partial class VendaViewModel : ViewModelBase
         var disponivel = Disponivel(acao, out _);
         if (Dialogo is not null)
         {
-            return disponivel && acao is AcoesAtalho.BloquearTerminal or AcoesAtalho.SincronizarAgora;
+            return (disponivel && acao is AcoesAtalho.BloquearTerminal or AcoesAtalho.SincronizarAgora)
+                   || (acao == AcoesAtalho.ConcluirVenda && Dialogo is DialogoPagamentoViewModel);
         }
 
         return disponivel || !TeclasEdicao.Contains(Mapa.Da(acao).Tecla);
@@ -2564,9 +2649,9 @@ public sealed partial class VendaViewModel : ViewModelBase
         await dialogo.ConsultarAsync();
     }
 
-    private async Task AbrirPesquisaAsync(string filtro)
+    private async Task AbrirPesquisaAsync(string filtro, Action? aoDesistir = null)
     {
-        var dialogo = new DialogoPesquisaViewModel(this, filtro);
+        var dialogo = new DialogoPesquisaViewModel(this, filtro) { AoDesistir = aoDesistir };
         AbrirDialogo(dialogo);
         await dialogo.AtualizarAsync(filtro);
         CodigoEntrada = string.Empty;
@@ -2646,42 +2731,54 @@ public sealed partial class VendaViewModel : ViewModelBase
         AlertaGavetaVermelho = gaveta.Faixa == Core.Caixa.FaixaGaveta.Bloqueio ? gaveta.Mensagem : null;
     }
 
+    /// <summary>
+    /// As recusas que o supervisor pode liberar, cada uma com o pedido dela: sem estoque (29.1), a redução da quantidade
+    /// (13.1), o peso digitado (10.7) e o limite de dinheiro na gaveta (20.4). Um lugar só, para a tela, os diálogos e a ação já
+    /// liberada que bate na regra seguinte. Falso = a recusa não tem liberação (quem chamou mostra a mensagem).
+    /// </summary>
+    public bool PedirLiberacaoDaRecusa(RegraNegocioException recusa)
+    {
+        switch (recusa)
+        {
+            case EstoqueInsuficienteException e:
+                AtualizarTela();
+                PedirLiberacaoEstoque(e);
+                return true;
+            case ReducaoExigeLiberacaoException e:
+                PedirLiberacaoReducao(e);
+                return true;
+            case PesoExigeLiberacaoException e:
+                PedirLiberacaoPeso(e);
+                return true;
+            case Core.Caixa.LimiteGavetaAtingidoException e:
+                // PDV 20.4: a venda nova não começa; o supervisor pode liberar uma venda (`pdv.caixa.ignorar_limite_sangria`).
+                MostrarMensagem(e.Message, erro: true);
+                CodigoEntrada = string.Empty;
+                AtualizarTela();
+                AtualizarGaveta();
+                PedirLiberacao(Core.Caixa.PermissoesPdv.IgnorarLimiteSangria, "Venda acima do limite de dinheiro na gaveta", async concedida =>
+                {
+                    await ServicoCaixa.LiberarLimiteGavetaAsync(concedida);
+                    FecharDialogo(mensagem: $"Uma venda liberada acima do limite de gaveta por {concedida.Supervisor.Nome}: registre o item de novo.");
+                });
+                return true;
+            default:
+                return false;
+        }
+    }
+
     private async Task Executar(Func<Task> acao, bool limparCodigoEmErro = false)
     {
         try
         {
             await acao();
         }
-        catch (EstoqueInsuficienteException e)
-        {
-            AtualizarTela();
-            PedirLiberacaoEstoque(e);
-        }
-        catch (ReducaoExigeLiberacaoException e)
+        catch (RegraNegocioException e) when (PedirLiberacaoDaRecusa(e))
         {
             if (limparCodigoEmErro)
             {
                 CodigoEntrada = string.Empty;
             }
-
-            PedirLiberacaoReducao(e);
-        }
-        catch (PesoExigeLiberacaoException e)
-        {
-            PedirLiberacaoPeso(e);
-        }
-        catch (Core.Caixa.LimiteGavetaAtingidoException e)
-        {
-            // PDV 20.4: a venda nova não começa; o supervisor pode liberar uma venda (`pdv.caixa.ignorar_limite_sangria`).
-            MostrarMensagem(e.Message, erro: true);
-            CodigoEntrada = string.Empty;
-            AtualizarTela();
-            AtualizarGaveta();
-            PedirLiberacao(Core.Caixa.PermissoesPdv.IgnorarLimiteSangria, "Venda acima do limite de dinheiro na gaveta", async concedida =>
-            {
-                await ServicoCaixa.LiberarLimiteGavetaAsync(concedida);
-                FecharDialogo(mensagem: $"Uma venda liberada acima do limite de gaveta por {concedida.Supervisor.Nome}: registre o item de novo.");
-            });
         }
         catch (RegraNegocioException e)
         {

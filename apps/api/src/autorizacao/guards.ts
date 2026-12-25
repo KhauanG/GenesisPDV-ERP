@@ -2,6 +2,7 @@ import { type CanActivate, type ExecutionContext, Inject, Injectable } from '@ne
 import { Reflector } from '@nestjs/core';
 import type { PapelAdmin } from '@genesis/shared';
 import { and, eq, isNull, sql } from 'drizzle-orm';
+import { usuarioPodeEntrar } from '../auth/acesso.js';
 import { sessaoAbertaDaFamilia, type SessaoErp } from '../auth/auth.service.js';
 import { ErroApi } from '../comum/erros.js';
 import type { RequisicaoGenesis } from '../comum/requisicao.js';
@@ -70,7 +71,7 @@ export class AutenticacaoGuard implements CanActivate {
             and(eq(sessoesUsuario.id, claims.sid), eq(sessoesUsuario.usuarioId, usuarios.id)),
           )
           .where(eq(usuarios.id, claims.sub));
-        if (!linha || !this.s.auth.usuarioPodeEntrar(linha.u)) return null;
+        if (!linha || !(await usuarioPodeEntrar(db, linha.u))) return null;
         // Token emitido antes de uma rotação continua valendo até expirar, mas só enquanto a família tiver sessão
         // aberta: logout, troca de senha, reuso, inatividade e encerramento pelo admin derrubam a família inteira.
         if (linha.s.encerradaEm && linha.s.motivoEncerramento !== 'rotacionada') return null;

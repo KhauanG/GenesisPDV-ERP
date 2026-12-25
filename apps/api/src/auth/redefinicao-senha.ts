@@ -29,6 +29,7 @@ import { gerarHashSenha, verificarSenha } from '../seguranca/senhas.js';
 import { gerarSegredo, sha256Hex } from '../seguranca/tokens.js';
 import type { ResolvedorEmpresas } from '../tenancy/resolvedor.js';
 import type { DbEmpresa, Tenancy } from '../tenancy/tenancy.js';
+import { usuarioPodeEntrar } from './acesso.js';
 import type { MetaRequisicao } from './auth.service.js';
 
 export const TIPO_MENSAGEM_REDEFINICAO = 'redefinicao_senha';
@@ -41,14 +42,6 @@ type LinhaUsuario = typeof usuarios.$inferSelect;
 /** O link (ou o pedido) é mais novo que a última troca de senha do usuário, no banco (precisão do `timestamptz`). */
 const criadoDepoisDaTrocaDeSenha = sql`${redefinicoesSenha.criadoEm} > coalesce(
   (select u.senha_alterada_em from usuarios u where u.id = ${redefinicoesSenha.usuarioId}), '-infinity'::timestamptz)`;
-
-/** Quem pode recuperar a senha pelo e-mail: ativo, não excluído, não totem e não demitido (as regras do login). */
-export function podeRecuperarSenha(
-  u: Pick<LinhaUsuario, 'ativo' | 'excluidoEm' | 'totem' | 'demissao'>,
-): boolean {
-  if (!u.ativo || u.excluidoEm || u.totem) return false;
-  return !(u.demissao && u.demissao <= new Date().toISOString().slice(0, 10));
-}
 
 /**
  * Mudança no usuário que desfaz o vínculo do link de redefinição: outro e-mail (o link foi para o anterior) ou o
@@ -108,7 +101,7 @@ export class RedefinicaoSenha {
           .select()
           .from(usuarios)
           .where(and(sql`lower(${usuarios.login}) = ${entrada.login}`, isNull(usuarios.excluidoEm)));
-        if (!u || !podeRecuperarSenha(u) || !u.email) return null;
+        if (!u || !(await usuarioPodeEntrar(tx, u)) || !u.email) return null;
         const [recente] = await tx
           .select({ id: mensagensEnviadas.id })
           .from(mensagensEnviadas)
@@ -159,7 +152,7 @@ export class RedefinicaoSenha {
           .where(eq(redefinicoesSenha.tokenHash, hash)),
       );
       if (!pedido || pedido.r.usadoEm || pedido.r.expiraEm <= new Date()) throw invalido;
-      if (!podeRecuperarSenha(pedido.u)) throw invalido;
+      if (!(await cx.consulta((db) => usuarioPodeEntrar(db, pedido.u)))) throw invalido;
       if (pedido.u.senhaAlteradaEm && pedido.r.criadoEm <= pedido.u.senhaAlteradaEm) throw invalido;
       if (await verificarSenha(pedido.u.senhaHash, entrada.novaSenha)) {
         throw new ErroApi('VALIDACAO', 'A nova senha deve ser diferente da atual.', {
@@ -172,7 +165,7 @@ export class RedefinicaoSenha {
           // O usuário travado primeiro (a mesma ordem da troca de senha e do envio): confere de novo o que pode ter
           // mudado durante o argon2.
           const [u] = await tx.select().from(usuarios).where(eq(usuarios.id, pedido.u.id)).for('update');
-          if (!u || !podeRecuperarSenha(u)) return false;
+          if (!u || !(await usuarioPodeEntrar(tx, u))) return false;
           // Uso único mesmo com dois cliques simultâneos no link; e só o link criado depois da última troca de
           // senha (comparado no banco, com a precisão do `timestamptz`).
           const [usado] = await tx
@@ -262,7 +255,7 @@ export class RedefinicaoSenha {
           .for('update');
         if (!m || m.status !== 'pendente') return null;
         // Relê o usuário: o link só vai para o e-mail atual de quem ainda pode recuperar a senha.
-        if (!u || !podeRecuperarSenha(u) || u.email !== m.destino || m.anteriorATroca) {
+        if (!u || !(await usuarioPodeEntrar(tx, u)) || u.email !== m.destino || m.anteriorATroca) {
           await tx
             .update(mensagensEnviadas)
             .set({ status: 'cancelada' })

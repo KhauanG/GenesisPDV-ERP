@@ -448,6 +448,8 @@ export const VERSAO_PDV_DA_CHAVE: Readonly<Record<string, VersaoPdvDaChave>> = {
   'pdv.forca_escolha_vendedor': aviso(VERSAO_PDV_R3),
   'pdv.solicita_vendedor_finalizacao': aviso(VERSAO_PDV_R3),
   'pdv.atendente_ao_inves_vendedor': aviso(VERSAO_PDV_R3),
+  // 0.14.1 (só correções): o troco acima do valor pede a confirmação no caixa (PDV 16.4; README do PDV › decisão 119).
+  'pdv.troco_maximo': aviso('0.14.1'),
   // R4 (PR-23 a PR-27): comodato (F3-B40, com a trava: o empréstimo muda o que o cliente leva e paga), cliente criado no
   // caixa (F3-B38), trocas e vales (F3-B45 a B49).
   'pdv.vasilhame_comodato': { versao: VERSAO_PDV_R4, trava: true },

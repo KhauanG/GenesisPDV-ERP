@@ -36,10 +36,11 @@ import {
 import { notifications } from '@mantine/notifications';
 import { IconBuildingStore, IconDeviceFloppy } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useImperativeHandle, useMemo, useState, type Ref } from 'react';
 import { apiErp } from '../../api/clientes';
 import { ErroRequisicao, query } from '../../api/http';
 import { CHAVE_TIPOS_HABILITADOS } from '../../api/produtos';
+import { useAvisarPendente } from '../../componentes/AvisoSaida';
 import type { RotuloConfiguracao, TipoCampo } from './rotulos';
 
 /** Valor de tela → valor do catálogo (dinheiro "1500.00", percentual "3.5", inteiro, nulo quando vazio). */
@@ -177,6 +178,10 @@ function Campo({
   );
 }
 
+export interface AcoesConfiguracoes {
+  gravar: () => void;
+}
+
 /**
  * Bloco de configurações com o próprio Gravar (ERP 9: cada aba grava separado). Sem `lojaId` edita o valor da
  * empresa (🏬 = alguma loja sobrepõe); com `lojaId` é a aba Parâmetros da loja (10.3.9): Herdar × Personalizar.
@@ -185,10 +190,16 @@ export function CamposConfiguracoes({
   itens,
   lojaId,
   somenteLeitura,
+  aoPendente,
+  acoes,
 }: {
   itens: RotuloConfiguracao[];
   lojaId?: string;
   somenteLeitura?: boolean;
+  /** Há edição sem gravar (a tela pergunta antes de sair; README do ERP › decisão 115). */
+  aoPendente?: (pendente: boolean) => void;
+  /** O "Gravar" do bloco para o "Salvar" da tela que o hospeda (Lojas › Parâmetros). */
+  acoes?: Ref<AcoesConfiguracoes>;
 }) {
   const queryClient = useQueryClient();
   const grupos = [...new Set(itens.map((i) => i.chave.split('.')[0]))].join(',');
@@ -234,18 +245,20 @@ export function CamposConfiguracoes({
   const valores = { ...inicial.valores, ...edicoesValores };
   const personalizado = { ...inicial.personalizado, ...edicoesPersonalizado };
 
+  /** O usuário mexeu no campo (o gravado fora da faixa não é edição dele). */
+  const editada = (i: RotuloConfiguracao) =>
+    (!!lojaId && personalizado[i.chave] !== inicial.personalizado[i.chave]) ||
+    JSON.stringify(paraCatalogo(i.tipo, valores[i.chave])) !==
+      JSON.stringify(paraCatalogo(i.tipo, inicial.valores[i.chave]));
   const alteradas = itens.filter((i) => {
     const info = porChave.get(i.chave);
     if (!info) return false;
     // O gravado fora da faixa (F3-B12) conta como alteração: o exibido (o padrão na empresa, o "Herdar" na loja) é o
     // que já vale, e sem isto não haveria como gravá-lo para apagar a linha inválida e o aviso.
     if ((lojaId ? info.foraDaFaixa?.loja : info.foraDaFaixa?.empresa) !== undefined) return true;
-    if (lojaId && personalizado[i.chave] !== inicial.personalizado[i.chave]) return true;
-    return (
-      JSON.stringify(paraCatalogo(i.tipo, valores[i.chave])) !==
-      JSON.stringify(paraCatalogo(i.tipo, inicial.valores[i.chave]))
-    );
+    return editada(i);
   });
+  useAvisarPendente(!somenteLeitura && visiveis.some(editada), aoPendente);
 
   const gravar = useMutation({
     mutationFn: async () => {
@@ -314,6 +327,8 @@ export function CamposConfiguracoes({
       setConferindo(false);
     }
   };
+
+  useImperativeHandle(acoes, () => ({ gravar: () => void aoGravar() }));
 
   if (dados.isPending) return <Loader />;
   if (dados.isError) return <Alert color="red">{(dados.error as Error).message}</Alert>;

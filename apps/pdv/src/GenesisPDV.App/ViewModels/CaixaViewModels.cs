@@ -266,7 +266,11 @@ public abstract partial class TelaCaixaViewModel : ViewModelBase
     }
 
     protected static decimal? LerValor(string texto) =>
-        string.IsNullOrWhiteSpace(texto) ? null : NumeroBr.TentarLer(texto, out var valor) ? valor : throw new RegraNegocioException("Valor inválido, por exemplo 150,00.");
+        string.IsNullOrWhiteSpace(texto)
+            ? null
+            : NumeroBr.TentarLerDinheiro(texto, out var valor, out var motivo)
+                ? valor
+                : throw new RegraNegocioException(motivo ?? "Valor inválido, por exemplo 150,00.");
 }
 
 /// <summary>

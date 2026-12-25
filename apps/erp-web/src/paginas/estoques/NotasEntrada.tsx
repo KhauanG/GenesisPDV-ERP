@@ -47,6 +47,7 @@ import { segmento } from '../../api/caminho';
 import { apiErp } from '../../api/clientes';
 import { ErroRequisicao, query } from '../../api/http';
 import { usePode } from '../../auth/permissoes';
+import { AvisoSaida, mesmoRegistro, useAvisarPendente } from '../../componentes/AvisoSaida';
 import { formatarDecimal } from '../../componentes/grade/decimal';
 import { Listagem, type ConfigListagem } from '../../componentes/listagem/Listagem';
 import { SeletorLoja } from '../../componentes/seletores/SeletorLoja';
@@ -206,10 +207,19 @@ export function ListaNotasEntrada() {
 }
 
 /**
- * Aba Dados: a troca de loja e estoque de destino entre os permitidos (nota pendente ou pronta). Montado com a versão
- * da nota na `key`: a nota regravada (aqui ou pelo Ignorar/Reabrir) recomeça os campos com o destino gravado.
+ * Aba Dados: a troca de loja e estoque de destino entre os permitidos (nota pendente ou pronta). Montado com o destino
+ * gravado na `key`: o destino regravado recomeça os campos; a nota regravada por outra ação (a vinculação) mantém o que
+ * foi escolhido aqui.
  */
-function DestinoNota({ nota, podeAlterar }: { nota: NotaEntradaDetalhe; podeAlterar: boolean }) {
+function DestinoNota({
+  nota,
+  podeAlterar,
+  aoPendente,
+}: {
+  nota: NotaEntradaDetalhe;
+  podeAlterar: boolean;
+  aoPendente: (pendente: boolean) => void;
+}) {
   const queryClient = useQueryClient();
   const estoques = useEstoques();
   const tipos = useQuery({
@@ -250,6 +260,7 @@ function DestinoNota({ nota, podeAlterar }: { nota: NotaEntradaDetalhe; podeAlte
     opcoesTipo.push({ value: nota.tipoEstoqueId, label: nota.tipoEstoqueNome });
   const mudou =
     lojaId !== nota.lojaId || estoqueId !== nota.estoqueId || tipoEstoqueId !== nota.tipoEstoqueId;
+  useAvisarPendente(podeAlterar && mudou, aoPendente);
   if (!podeAlterar)
     return (
       <Bloco titulo="Destino">
@@ -351,6 +362,10 @@ export function FormularioNotaEntrada() {
     enabled: !!id,
   });
   const n = r.data;
+  // O que as abas ainda não salvaram: o Movimentar usa só o gravado, e sair da tela perderia (decisão 113).
+  const [vinculacaoPendente, setVinculacaoPendente] = useState(false);
+  const [destinoPendente, setDestinoPendente] = useState(false);
+  const pendencia = vinculacaoPendente ? 'a vinculação dos itens' : destinoPendente ? 'o destino' : null;
   useDocumentTitle(`${n ? `NF-e ${n.numero}` : 'NF-e'} · GenesisPDV`);
   const acao = useMutation({
     mutationFn: (tipo: 'ignorar' | 'reabrir') =>
@@ -392,7 +407,7 @@ export function FormularioNotaEntrada() {
           {badgeStatusNotaEntrada(n.status)}
         </Group>
         <Group gap="xs">
-          <AcoesMovimentacaoNota nota={n} aoErro={setErroMovimentacao} />
+          <AcoesMovimentacaoNota nota={n} pendencia={pendencia} aoErro={setErroMovimentacao} />
           {podeImportar && aberta && (
             <Button
               variant="default"
@@ -450,6 +465,8 @@ export function FormularioNotaEntrada() {
       <Tabs
         value={atual}
         onChange={(a) => navigate(`${ROTA_NOTAS_ENTRADA}/${n.id}/${a ?? 'dados'}`, { replace: true })}
+        // O padrão (`activity`) desliga os efeitos do painel escondido, e a pendência que ele avisa sumiria.
+        keepMountedMode="display-none"
       >
         <Tabs.List>
           <Tabs.Tab value="dados">Dados da nota</Tabs.Tab>
@@ -497,7 +514,12 @@ export function FormularioNotaEntrada() {
               </Campo>
               <Campo rotulo="Destinatário (CNPJ)">{documento(n.destinatarioCnpj)}</Campo>
             </Bloco>
-            <DestinoNota key={`${n.id}-${n.versao}`} nota={n} podeAlterar={podeImportar && aberta} />
+            <DestinoNota
+              key={`${n.id}-${n.lojaId}-${n.estoqueId}-${n.tipoEstoqueId}`}
+              nota={n}
+              podeAlterar={podeImportar && aberta}
+              aoPendente={setDestinoPendente}
+            />
             <Bloco titulo="Totais">
               <Campo rotulo="Produtos">{reais(t.produtos)}</Campo>
               <Campo rotulo="Frete">{reais(t.frete)}</Campo>
@@ -547,10 +569,11 @@ export function FormularioNotaEntrada() {
         <Tabs.Panel value="itens" pt="md">
           {/* Sempre montada (o painel escondido guarda o que foi digitado ao trocar de aba). */}
           <AbaItensNota
-            key={`${n.id}-${n.versao}`}
+            key={n.id}
             nota={n}
             podeEditar={podeImportar && aberta}
             errosAcao={erroMovimentacao?.campos}
+            aoPendente={setVinculacaoPendente}
           />
         </Tabs.Panel>
         <Tabs.Panel value="duplicatas" pt="md">
@@ -588,11 +611,21 @@ export function FormularioNotaEntrada() {
           {atual === 'xml' && <AbaXml nota={n} />}
         </Tabs.Panel>
       </Tabs>
+      <AvisoSaida
+        ativo={pendencia !== null}
+        mesmaTela={mesmoRegistro(ABAS)}
+        texto={`Você ainda não salvou ${pendencia}. Se sair agora, isso se perde.`}
+      />
       <Modal opened={ignorando} onClose={() => setIgnorando(false)} title="Ignorar nota">
         <Stack>
           <Text size="sm">
             A nota sai das pendentes e a chave continua ocupada: para trazê-la de volta, use "Reabrir".
           </Text>
+          {pendencia && (
+            <Alert color="yellow" p="xs">
+              Você ainda não salvou {pendencia}: ao ignorar a nota, isso se perde.
+            </Alert>
+          )}
           <Textarea
             label="Motivo"
             required

@@ -321,12 +321,31 @@ public sealed partial class ShellViewModel(IServiceProvider servicos, ILogger<Sh
         }
     }
 
-    /// <summary>Saindo da Central por qualquer caminho (Esc, restaurar backup, desativação, revogação): a liberação acaba junto.</summary>
+    /// <summary>
+    /// Saindo da Central por qualquer caminho (Esc, restaurar backup, desativação, revogação): a liberação acaba junto. As
+    /// telas que ouvem o ciclo online ou têm relógio (venda, login, desativação) são encerradas ao sair; a venda atrás da tela
+    /// bloqueada continua, e só acaba se o bloqueio sair para outra tela.
+    /// </summary>
     partial void OnPaginaAtualChanged(ViewModelBase? oldValue, ViewModelBase? newValue)
     {
         if (oldValue is CentralPdvViewModel central && !ReferenceEquals(oldValue, newValue))
         {
             central.Encerrar();
+        }
+
+        if (ReferenceEquals(oldValue, newValue))
+        {
+            return;
+        }
+
+        if (oldValue is IDisposable tela && !(newValue is TelaBloqueadaViewModel bloqueio && ReferenceEquals(bloqueio.VendaGuardada, oldValue)))
+        {
+            tela.Dispose();
+        }
+
+        if (oldValue is TelaBloqueadaViewModel { VendaGuardada: { } guardada } && !ReferenceEquals(guardada, newValue))
+        {
+            guardada.Dispose();
         }
     }
 
@@ -370,7 +389,7 @@ public sealed partial class ShellViewModel(IServiceProvider servicos, ILogger<Sh
     /// <summary>A venda em pagamento (o F10 aberto) ou um diálogo de pagamento na frente: o bloqueio por inatividade espera.</summary>
     private bool EmPagamento(VendaViewModel? venda) =>
         Servico<ServicoVenda>().Atual is { Status: GenesisPDV.Core.Vendas.StatusVenda.EmPagamento }
-        || venda?.Dialogo is DialogoPagamentoViewModel or DialogoPixViewModel or DialogoPosViewModel or DialogoParcelasViewModel;
+        || venda?.Dialogo is DialogoPagamentoViewModel or DialogoPixViewModel or DialogoPosViewModel or DialogoParcelasViewModel or DialogoTrocoAltoViewModel;
 
     /// <summary>
     /// Bloqueia a tela (PDV 7.4): pela inatividade ou pelo F11 › 7 / Ctrl+Alt+B. A venda em andamento fica como estava. A

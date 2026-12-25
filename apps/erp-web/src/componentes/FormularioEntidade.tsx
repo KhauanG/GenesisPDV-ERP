@@ -10,7 +10,6 @@ import {
   Group,
   Indicator,
   Loader,
-  Modal,
   Paper,
   Stack,
   Tabs,
@@ -30,13 +29,14 @@ import {
   IconTrash,
 } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useState, type ReactNode } from 'react';
-import { Link, useBlocker, useNavigate } from 'react-router';
+import { useState, type ReactNode } from 'react';
+import { Link, useNavigate } from 'react-router';
 import { apiErp } from '../api/clientes';
 import { ErroRequisicao, query } from '../api/http';
 import { usePode } from '../auth/permissoes';
 import { rotaAuditoriaDoRegistro } from '../paginas/auditoria/entidades';
 import { formatarDataHora } from '../util/formato';
+import { AvisoSaida, mesmoRegistro } from './AvisoSaida';
 import { rotaComFiltros } from './listagem/voltar';
 
 export interface AbaFormulario {
@@ -55,6 +55,8 @@ export interface AbaFormulario {
    * só da consulta): fica fora do `fieldset` desabilitado do documento somente leitura.
    */
   consulta?: boolean;
+  /** Abas: guarda edição própria (fora do formulário), então continua montada depois de aberta a primeira vez. */
+  manterMontada?: boolean;
   /** Acordeão: resumo exibido no bloco fechado (ex.: "Categorias: CERVEJA › LATA", ERP 8.2). */
   resumo?: string | null;
   /** Acordeão: bloco aberto ao carregar (o primeiro bloco fica sempre aberto). */
@@ -81,7 +83,7 @@ export interface PropsFormularioEntidade {
   somenteLeitura?: boolean;
   /** Texto do aviso de somente leitura (padrão: sem permissão), ex.: documento efetivado. */
   avisoSomenteLeitura?: string;
-  /** Há alterações não salvas: sair pede confirmação. */
+  /** Há alterações não salvas: sair pede confirmação (trocar de aba do registro, não). */
   sujo?: boolean;
   /** Listagem de origem; o Voltar restaura os filtros que estavam na URL. */
   rotaVoltar: string;
@@ -102,17 +104,6 @@ export function FormularioEntidade(p: PropsFormularioEntidade) {
   const navigate = useNavigate();
   const [historicoAberto, historico] = useDisclosure(false);
   const voltar = () => navigate(rotaComFiltros(p.rotaVoltar));
-
-  const bloqueio = useBlocker(({ currentLocation, nextLocation }) => {
-    return !!p.sujo && !p.salvando && currentLocation.pathname !== nextLocation.pathname;
-  });
-
-  useEffect(() => {
-    if (!p.sujo) return;
-    const aviso = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener('beforeunload', aviso);
-    return () => window.removeEventListener('beforeunload', aviso);
-  }, [p.sujo]);
 
   useHotkeys(
     [
@@ -161,6 +152,10 @@ export function FormularioEntidade(p: PropsFormularioEntidade) {
 
   const [abaInterna, setAbaInterna] = useState(p.abas[0]?.valor ?? '');
   const abaAtiva = p.abaAtiva ?? abaInterna;
+  // As abas `manterMontada` já abertas (ajuste durante a renderização: só acrescenta).
+  const [montadas, setMontadas] = useState<readonly string[]>([]);
+  if (!montadas.includes(abaAtiva) && p.abas.some((a) => a.valor === abaAtiva && a.manterMontada))
+    setMontadas([...montadas, abaAtiva]);
 
   return (
     <Stack gap="md">
@@ -278,6 +273,8 @@ export function FormularioEntidade(p: PropsFormularioEntidade) {
             value={abaAtiva}
             onChange={(v) => v && (p.aoMudarAba ? p.aoMudarAba(v) : setAbaInterna(v))}
             keepMounted={false}
+            // O padrão (`activity`) desliga os efeitos do painel escondido, e a pendência que ele avisa sumiria.
+            keepMountedMode="display-none"
           >
             <Tabs.List mb="md">
               {p.abas.map((a) => (
@@ -296,7 +293,7 @@ export function FormularioEntidade(p: PropsFormularioEntidade) {
               ))}
             </Tabs.List>
             {p.abas.map((a) => (
-              <Tabs.Panel key={a.valor} value={a.valor}>
+              <Tabs.Panel key={a.valor} value={a.valor} keepMounted={montadas.includes(a.valor)}>
                 <fieldset
                   disabled={p.somenteLeitura && !a.consulta}
                   style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
@@ -321,22 +318,10 @@ export function FormularioEntidade(p: PropsFormularioEntidade) {
         </Drawer>
       )}
 
-      <Modal
-        opened={bloqueio.state === 'blocked'}
-        onClose={() => bloqueio.reset?.()}
-        title="Descartar alterações?"
-        centered
-      >
-        <Text size="sm">Há alterações não salvas neste formulário. Se sair agora, elas serão perdidas.</Text>
-        <Group justify="flex-end" mt="md">
-          <Button variant="default" onClick={() => bloqueio.reset?.()}>
-            Continuar editando
-          </Button>
-          <Button color="red" onClick={() => bloqueio.proceed?.()}>
-            Descartar
-          </Button>
-        </Group>
-      </Modal>
+      <AvisoSaida
+        ativo={!!p.sujo && !p.salvando}
+        mesmaTela={p.aoMudarAba && mesmoRegistro(p.abas.map((a) => a.valor))}
+      />
     </Stack>
   );
 }

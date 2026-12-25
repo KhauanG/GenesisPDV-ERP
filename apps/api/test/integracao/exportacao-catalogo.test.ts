@@ -826,6 +826,8 @@ describe('Exportar Clientes', () => {
     const gravados: string[] = [];
     aba.eachRow((linha, n) => {
       if (n === 1) return;
+      // Sem o Id: sem a permissão, só o CPF/CNPJ acha o cadastro (decisão 256).
+      linha.getCell(cab.indexOf('Id (UUID)') + 1).value = null;
       // O que está gravado sai da planilha; ficam valores inventados, como faria quem tenta ler o cadastro.
       for (const coluna of ['E-mail', 'Telefone', 'RG/IE', 'Logradouro']) {
         const celula = linha.getCell(cab.indexOf(coluna) + 1);

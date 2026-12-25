@@ -24,6 +24,7 @@ import {
   resolverUnidadePlanilha,
   resumirLinhas,
   rotuloColunaImportacao,
+  nomesDaMesmaPessoa,
 } from './importacao.js';
 
 describe('importação por planilha (ERP 8.5, 8.6)', () => {
@@ -375,5 +376,21 @@ describe('exportação de ida e volta (F2-B40)', () => {
     expect(ambos.error!.issues[0]!.path).toEqual(['estoqueId']);
     expect(filtrosExportacaoProdutosSchema.safeParse({ somenteAtivos: 'talvez' }).success).toBe(false);
     expect(filtrosExportacaoClientesSchema.parse({})).toEqual({ somenteAtivos: true });
+  });
+});
+
+describe('nomesDaMesmaPessoa (cliente achado só pelo código)', () => {
+  it.each([
+    ['MARIA SILVA', 'Maria Teste da Silva', true],
+    ['J. SOUZA', 'JOÃO SOUZA', true],
+    ['BAR DO ZE LTDA', 'BAR ZE', true],
+    ['MARIA', 'Maria', true],
+    ['MARIA', 'MARIA SILVA', false],
+    ['MARIA SILVA', 'MARIA SOUZA', false],
+    ['JOÃO PEREIRA', 'MARIA SILVA', false],
+    ['', 'MARIA SILVA', false],
+  ])('%s × %s → %s', (a, b, igual) => {
+    expect(nomesDaMesmaPessoa(a, b)).toBe(igual);
+    expect(nomesDaMesmaPessoa(b, a)).toBe(igual);
   });
 });

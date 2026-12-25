@@ -466,6 +466,11 @@ export class LojasController {
           .update(numeracoes)
           .set({ excluidoEm: agora })
           .where(and(eq(numeracoes.lojaId, lojaId), isNull(numeracoes.excluidoEm)));
+        // A loja sai das lojas permitidas dos usuários (senão o cadastro deles não gravava mais; decisão 259).
+        await tx
+          .update(usuariosLojas)
+          .set({ excluidoEm: agora, atualizadoPorId: sessao.usuarioId })
+          .where(and(eq(usuariosLojas.lojaId, lojaId), isNull(usuariosLojas.excluidoEm)));
         const vinculos = await tx
           .update(formasPagamentoLojas)
           .set({ excluidoEm: agora, atualizadoPorId: sessao.usuarioId })

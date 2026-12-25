@@ -15,7 +15,7 @@ namespace GenesisPDV.App.ViewModels;
 /// desativação — enviando pendências (N)" e acompanha o ciclo online; confirmada a desativação, o shell vai para a tela
 /// de terminal desativado.
 /// </summary>
-public sealed partial class DesativacaoViewModel : ViewModelBase
+public sealed partial class DesativacaoViewModel : ViewModelBase, IDisposable
 {
     private readonly IServicoSincronizacao _sync;
 
@@ -23,10 +23,15 @@ public sealed partial class DesativacaoViewModel : ViewModelBase
     {
         _sync = shell.Servico<IServicoSincronizacao>();
         Caixa = $"Caixa {shell.Servico<SessaoTerminal>().Identidade?.NumeroCaixa:00}";
-        _sync.SituacaoAlterada += (_, s) => Dispatcher.UIThread.Post(() => Aplicar(s));
+        _sync.SituacaoAlterada += AoAlterarSituacao;
         Aplicar(_sync.Situacao);
         Suspensas = LerSuspensasAsync(shell.Servico<IRepositorioVendas>());
     }
+
+    private void AoAlterarSituacao(object? sender, SituacaoSincronizacao s) => Dispatcher.UIThread.Post(() => Aplicar(s));
+
+    /// <summary>A tela saiu (o shell chama): solta o ciclo online.</summary>
+    public void Dispose() => _sync.SituacaoAlterada -= AoAlterarSituacao;
 
     public string Caixa { get; }
 

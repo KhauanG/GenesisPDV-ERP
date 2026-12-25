@@ -108,6 +108,7 @@ import {
   numero,
   paraCorpo,
   paraValores,
+  precoParaTela,
   produtoVazio,
   tributacaoUfVazia,
   type PosicaoForm,
@@ -1496,7 +1497,7 @@ function FichaTecnica({
                 <Button
                   size="xs"
                   variant="default"
-                  onClick={() => form.setFieldValue('precoCusto', decimalParaTela(String(custo)))}
+                  onClick={() => form.setFieldValue('precoCusto', precoParaTela(String(custo)))}
                 >
                   Usar como preço de custo
                 </Button>

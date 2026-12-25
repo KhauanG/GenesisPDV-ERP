@@ -185,17 +185,19 @@ export const COLUNAS_SEM_EQUIVALENTE: Record<TipoImportacao, Record<string, stri
     precopj:
       'sem equivalente no GenesisPDV: não há preço para pessoa jurídica; use preço de atacado ou grupo de preço',
   },
-  clientes: {},
+  // O número do cliente no Nuvem3 é outra numeração: lido como o código daqui, trocava o cadastro de duas pessoas.
+  clientes: Object.fromEntries(
+    ['idpessoa', 'codcliente', 'idcliente'].map((c) => [
+      c,
+      'é o número do cliente no outro sistema, não o código do GenesisPDV; o cliente é achado pelo Id ou pelo CPF/CNPJ',
+    ]),
+  ),
 };
 
 /** Layout de clientes (8.5) + nomes do Nuvem3. */
 export const COLUNAS_IMPORTACAO_CLIENTES: readonly ColunaImportacao[] = [
   { chave: 'id', rotulo: 'Id (UUID)', aliases: ['uuid'] },
-  {
-    chave: 'codigo',
-    rotulo: 'Código',
-    aliases: ['id pessoa', 'idpessoa', 'cod', 'cod cliente', 'id cliente'],
-  },
+  { chave: 'codigo', rotulo: 'Código', aliases: ['cod'] },
   { chave: 'tipo', rotulo: 'Tipo (PF/PJ)', aliases: ['pessoa', 'tipo pessoa', 'fisica/juridica'] },
   { chave: 'nome', rotulo: 'Nome', aliases: ['razao social', 'nome/razao social', 'cliente', 'pessoavenda'] },
   { chave: 'apelido', rotulo: 'Apelido', aliases: ['nome fantasia', 'fantasia'] },
@@ -601,6 +603,41 @@ export function nomesParecidos(a: string, b: string): boolean {
   if (mesmaPalavra(x[0]!, y[0]!)) return true;
   const comuns = x.filter((p) => y.some((q) => mesmaPalavra(p, q))).length;
   return comuns / (x.length + y.length - comuns) >= 0.5;
+}
+
+/** Partículas e formas societárias, que não identificam a pessoa. */
+const PARTICULAS_NOME_PESSOA = new Set(
+  'DA DE DO DAS DOS E LTDA ME MEI EPP EIRELI SA CIA COMERCIO COMERCIAL DISTRIBUIDORA'.split(' '),
+);
+
+/**
+ * O mesmo nome de pessoa ou empresa, para confirmar o cadastro achado só pelo código (decisão 256): todas as palavras
+ * do nome mais curto estão no outro (`MARIA SILVA` × `Maria Teste da Silva`), com a inicial valendo a palavra (`J.
+ * SOUZA`). Mais rígido que `nomesParecidos`: o primeiro nome igual não basta (`MARIA SILVA` × `MARIA SOUZA`).
+ */
+export function nomesDaMesmaPessoa(a: string, b: string): boolean {
+  const palavras = (nome: string) => {
+    const todas = nome
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toUpperCase()
+      .split(/[^A-Z0-9]+/)
+      .filter(Boolean);
+    const proprias = todas.filter((p) => !PARTICULAS_NOME_PESSOA.has(p));
+    return proprias.length ? proprias : todas;
+  };
+  const [curto, longo] = [palavras(a), palavras(b)].sort((x, y) => x.length - y.length) as [
+    string[],
+    string[],
+  ];
+  // Um nome só (`MARIA`) não diz qual das Marias é.
+  if (!curto.length || (curto.length === 1 && longo.length > 1)) return false;
+  const livres = [...longo];
+  return curto.every((p) => {
+    const i = livres.findIndex((q) => q === p || ((p.length === 1 || q.length === 1) && p[0] === q[0]));
+    if (i >= 0) livres.splice(i, 1);
+    return i >= 0;
+  });
 }
 
 // ---------------------------------------------------------------- Opções, prévia e resultado

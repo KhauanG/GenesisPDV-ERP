@@ -43,7 +43,7 @@ import {
   IconPassword,
 } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { idValido, segmento } from '../../api/caminho';
 import { apiErp } from '../../api/clientes';
@@ -59,6 +59,7 @@ import {
 } from '../../componentes/campos/CamposEndereco';
 import { EditorPermissoes, type Ajuste } from '../../componentes/EditorPermissoes';
 import { FormularioEntidade } from '../../componentes/FormularioEntidade';
+import { ehConflitoVersao, useRegistroNoFormulario } from '../../componentes/registroNoFormulario';
 import { errosDaApi, errosDoZod } from '../../util/erros';
 import { formatarDataHora } from '../../util/formato';
 import { NaoEncontrado } from '../Erros';
@@ -191,15 +192,9 @@ export function FormularioUsuario() {
     enabled: !novo && !idInvalido,
   });
 
-  useEffect(() => {
-    if (registro.data) {
-      const v = paraValores(registro.data);
-      form.setValues(v);
-      form.resetDirty(v);
-    }
-    // `form` muda a cada render; só a chegada de uma nova versão do registro deve recarregar os campos.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [registro.data]);
+  const noFormulario = useRegistroNoFormulario({ dados: registro.data, form, paraValores });
+  // Os ajustes de permissão ainda não gravados: ficam aqui, e não na aba, que desmonta ao trocar para outra.
+  const permissoes = useAjustesPermissoes(id, () => void registro.refetch());
 
   const proprio = id === eu.usuario.id;
   const somenteLeitura = !pode(novo ? 'usuarios.criar' : 'usuarios.editar');
@@ -209,7 +204,7 @@ export function FormularioUsuario() {
       novo
         ? apiErp.post<RespostaUsuarioGravado>('/usuarios', corpo)
         : apiErp.put<RespostaUsuarioGravado>(caminho, corpo),
-    onSuccess: (r) => {
+    onSuccess: async (r) => {
       setErro(null);
       void queryClient.invalidateQueries({ queryKey: ['listagem', 'usuarios'] });
       queryClient.setQueryData(['usuario', r.usuario.id], r.usuario);
@@ -219,7 +214,15 @@ export function FormularioUsuario() {
         if (r.senhaProvisoria)
           setSenhaGerada({ senha: r.senhaProvisoria, id: r.usuario.id, login: r.usuario.login });
         else navigate(`${ROTA_USUARIOS}/${r.usuario.id}`, { replace: true });
+        return;
       }
+      noFormulario.aplicar(r.usuario);
+      // O perfil (as permissões herdadas) e a versão mudaram.
+      void queryClient.invalidateQueries({ queryKey: chavePermissoes(r.usuario.id) });
+      // Quem virou Master tem todas as permissões: não há ajuste individual a gravar.
+      if (r.usuario.master) permissoes.descartar();
+      else if (permissoes.pendente)
+        await gravarPermissoes('Os dados foram gravados, mas as permissões não: ');
     },
     onError: (e) => {
       setErro(e);
@@ -229,6 +232,14 @@ export function FormularioUsuario() {
       }
     },
   });
+
+  async function gravarPermissoes(aoFalhar = '') {
+    try {
+      await permissoes.gravar();
+    } catch (e) {
+      setErro(ehConflitoVersao(e) ? e : new Error(`${aoFalhar}${(e as Error).message}`));
+    }
+  }
 
   const excluir = useMutation({
     mutationFn: () => apiErp.del(caminho),
@@ -248,6 +259,12 @@ export function FormularioUsuario() {
   }
 
   function salvar() {
+    // Só os ajustes de permissão mudaram: os dados do usuário não são regravados.
+    if (!novo && permissoes.pendente && !form.isDirty()) {
+      setErro(null);
+      void gravarPermissoes();
+      return;
+    }
     const v = form.getValues();
     const corpo = {
       ...v,
@@ -256,7 +273,7 @@ export function FormularioUsuario() {
       salario: v.salario === '' ? null : String(v.salario),
       codigo: v.codigo === '' ? undefined : Number(v.codigo),
       lojas: v.master ? [] : v.lojas,
-      ...(novo ? {} : { versao: registro.data?.versao }),
+      ...(novo ? {} : { versao: noFormulario.versao }),
     };
     if (!novo) delete (corpo as Partial<Valores>).senha;
     const r = (novo ? criarUsuarioSchema : alterarUsuarioSchema).safeParse(corpo);
@@ -284,6 +301,8 @@ export function FormularioUsuario() {
   }
   const lojasOcultas = (u?.lojas ?? []).filter((l) => !eu.lojas.some((x) => x.id === l)).length;
   const values = form.getValues();
+  // No próprio cadastro a demissão é travada, menos para o Master limpar a que já está marcada (decisão 258 da API).
+  const limpaPropriaDemissao = proprio && !!u?.master && !!u.demissao;
   // Estoques permitidos (decisão 149 do README da API): o seletor lista só os que o editor vê (a API filtra). Os
   // ativos são as opções; o inativo entra só se o usuário já o tem, marcado "(inativo)", para poder ficar ou sair. Os
   // do usuário que a API não devolve ao editor ficam preservados na gravação e são só contados aqui.
@@ -435,7 +454,12 @@ export function FormularioUsuario() {
             valueFormat="DD/MM/YYYY"
             clearable
             locale="pt-br"
-            description="A partir desta data o login é bloqueado"
+            description={
+              limpaPropriaDemissao
+                ? 'No seu cadastro só dá para limpar a data'
+                : 'A partir desta data o login é bloqueado'
+            }
+            disabled={proprio && !limpaPropriaDemissao}
             {...form.getInputProps('demissao')}
           />
         </Grid.Col>
@@ -479,6 +503,7 @@ export function FormularioUsuario() {
           <Group gap="lg">
             <Checkbox
               label="É totem (dispositivo de autoatendimento)"
+              disabled={proprio}
               {...form.getInputProps('totem', { type: 'checkbox' })}
             />
             <Checkbox label="É vendedor" {...form.getInputProps('vendedor', { type: 'checkbox' })} />
@@ -568,17 +593,18 @@ export function FormularioUsuario() {
         alteradoEm={u?.atualizadoEm}
         alteradoPor={u?.atualizadoPorNome}
         carregando={!novo && registro.isPending}
-        salvando={gravar.isPending || excluir.isPending}
+        salvando={gravar.isPending || excluir.isPending || permissoes.gravando}
         somenteLeitura={somenteLeitura}
-        sujo={form.isDirty()}
+        sujo={form.isDirty() || permissoes.pendente}
         rotaVoltar={ROTA_USUARIOS}
         rotaNovo={!novo && pode('usuarios.criar') ? `${ROTA_USUARIOS}/novo` : undefined}
         aoSalvar={salvar}
         aoExcluir={!novo && !proprio && pode('usuarios.excluir') ? () => excluir.mutateAsync() : undefined}
-        erro={erro}
+        erro={noFormulario.erroCom(erro)}
         aoRecarregar={() => {
           setErro(null);
-          void registro.refetch();
+          permissoes.recarregar();
+          void registro.refetch().then((r) => r.data && noFormulario.aplicar(r.data));
         }}
         historico={u ? { entidade: 'usuarios', registroId: u.id } : undefined}
         acoesExtras={
@@ -600,7 +626,13 @@ export function FormularioUsuario() {
             valor: 'menus',
             rotulo: 'Menus do sistema',
             conteudo: u ? (
-              <AbaPermissoesUsuario usuario={u} secao="menus" proprio={proprio} />
+              <AbaPermissoesUsuario
+                usuario={u}
+                secao="menus"
+                proprio={proprio}
+                permissoes={permissoes}
+                aoGravar={() => void gravarPermissoes()}
+              />
             ) : (
               emBreve('Grave o usuário para ajustar as permissões individuais.')
             ),
@@ -609,7 +641,13 @@ export function FormularioUsuario() {
             valor: 'permissoes',
             rotulo: 'Permissões Gerais',
             conteudo: u ? (
-              <AbaPermissoesUsuario usuario={u} secao="gerais" proprio={proprio} />
+              <AbaPermissoesUsuario
+                usuario={u}
+                secao="gerais"
+                proprio={proprio}
+                permissoes={permissoes}
+                aoGravar={() => void gravarPermissoes()}
+              />
             ) : (
               emBreve('Grave o usuário para ajustar as permissões individuais.')
             ),
@@ -843,39 +881,87 @@ function ModalPin({
   );
 }
 
+const chavePermissoes = (id: string) => ['usuario-permissoes', id];
+
+const assinaturaAjustes = (ajustes: Iterable<readonly [string, Ajuste]>) =>
+  JSON.stringify([...ajustes].sort(([a], [b]) => a.localeCompare(b)));
+const paresDe = (d: PermissoesUsuario) => d.ajustes.map((a) => [a.permissao, a.efeito] as const);
+
+/**
+ * Os ajustes individuais em edição (README do ERP › decisão 110): um estado só para as duas abas e para o "Salvar". A
+ * gravação relê as permissões antes: a versão é a do usuário, que outras ações sobem (os dados, o PIN), e só é conflito
+ * quando os **ajustes** gravados deixaram de ser os que a edição partiu.
+ */
+function useAjustesPermissoes(id: string | undefined, aoGravar: () => void) {
+  const queryClient = useQueryClient();
+  const [guardada, setEdicao] = useState<{
+    id: string | undefined;
+    base: string;
+    ajustes: Map<string, Ajuste>;
+  } | null>(null);
+  // A de outro usuário (o endereço trocou de registro sem desmontar a tela) não vale para este.
+  const edicao = guardada?.id === id ? guardada : null;
+  const pendente = !!edicao && assinaturaAjustes(edicao.ajustes) !== edicao.base;
+  const caminho = `/usuarios/${segmento(id ?? '')}/permissoes`;
+  const gravacao = useMutation({
+    mutationFn: async (e: NonNullable<typeof edicao>) => {
+      const atual = await apiErp.get<PermissoesUsuario>(caminho);
+      if (assinaturaAjustes(paresDe(atual)) !== e.base)
+        throw new ErroRequisicao(409, {
+          codigo: 'CONFLITO_VERSAO',
+          mensagem: 'As permissões deste usuário foram alteradas depois que você as abriu.',
+        });
+      return apiErp.put<PermissoesUsuario>(caminho, {
+        versao: atual.versao,
+        ajustes: [...e.ajustes].map(([permissao, efeito]) => ({ permissao, efeito })),
+      });
+    },
+    onSuccess: (r) => {
+      queryClient.setQueryData(chavePermissoes(id!), r);
+      setEdicao(null);
+      notifications.show({ color: 'green', message: 'Permissões gravadas' });
+      aoGravar();
+    },
+  });
+  return {
+    pendente,
+    gravando: gravacao.isPending,
+    /** Os ajustes na tela: os em edição ou os gravados. */
+    de: (gravadas: PermissoesUsuario | undefined) =>
+      edicao?.ajustes ?? new Map(gravadas ? paresDe(gravadas) : []),
+    mudar: (gravadas: PermissoesUsuario, ajustes: Map<string, Ajuste>) =>
+      setEdicao({ id, base: edicao?.base ?? assinaturaAjustes(paresDe(gravadas)), ajustes }),
+    gravar: async () => {
+      if (edicao) await gravacao.mutateAsync(edicao);
+    },
+    descartar: () => setEdicao(null),
+    recarregar: () => {
+      setEdicao(null);
+      if (id) void queryClient.invalidateQueries({ queryKey: chavePermissoes(id) });
+    },
+  };
+}
+
 /** Abas Menus do sistema / Permissões Gerais do usuário: ajustes individuais sobre o perfil (ERP 11.2). */
 function AbaPermissoesUsuario({
   usuario,
   secao,
   proprio,
+  permissoes,
+  aoGravar,
 }: {
   usuario: UsuarioDetalhe;
   secao: 'menus' | 'gerais';
   proprio: boolean;
+  permissoes: ReturnType<typeof useAjustesPermissoes>;
+  aoGravar: () => void;
 }) {
   const pode = usePode();
-  const queryClient = useQueryClient();
-  const chave = ['usuario-permissoes', usuario.id];
   const dados = useQuery({
-    queryKey: chave,
+    queryKey: chavePermissoes(usuario.id),
     queryFn: () => apiErp.get<PermissoesUsuario>(`/usuarios/${usuario.id}/permissoes`),
   });
-  const [ajustes, setAjustes] = useState<Map<string, Ajuste> | null>(null);
-  const atuais = ajustes ?? new Map((dados.data?.ajustes ?? []).map((a) => [a.permissao, a.efeito]));
-  const gravar = useMutation({
-    mutationFn: () =>
-      apiErp.put<PermissoesUsuario>(`/usuarios/${usuario.id}/permissoes`, {
-        versao: dados.data!.versao,
-        ajustes: [...atuais.entries()].map(([permissao, efeito]) => ({ permissao, efeito })),
-      }),
-    onSuccess: (r) => {
-      queryClient.setQueryData(chave, r);
-      void queryClient.invalidateQueries({ queryKey: ['usuario', usuario.id] });
-      setAjustes(null);
-      notifications.show({ color: 'green', message: 'Permissões gravadas' });
-    },
-    onError: (e) => notifications.show({ color: 'red', message: (e as Error).message }),
-  });
+  const atuais = permissoes.de(dados.data);
   if (dados.isPending) return <Text size="sm">Carregando…</Text>;
   if (dados.isError) return <Alert color="red">{(dados.error as Error).message}</Alert>;
   if (dados.data.master) {
@@ -898,7 +984,7 @@ function AbaPermissoesUsuario({
         secao={secao}
         doPerfil={new Set(dados.data.doPerfil)}
         ajustes={atuais}
-        aoMudar={setAjustes}
+        aoMudar={(a) => permissoes.mudar(dados.data, a)}
         somenteLeitura={somenteLeitura}
       />
       <Group justify="space-between">
@@ -908,9 +994,9 @@ function AbaPermissoesUsuario({
         {!somenteLeitura && (
           <Button
             leftSection={<IconDeviceFloppy size={16} />}
-            disabled={!ajustes}
-            loading={gravar.isPending}
-            onClick={() => gravar.mutate()}
+            disabled={!permissoes.pendente}
+            loading={permissoes.gravando}
+            onClick={aoGravar}
           >
             Gravar permissões
           </Button>

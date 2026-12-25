@@ -178,13 +178,16 @@ modelo de dados, 1.3).
 - Todo `GET /<recurso>/:id` devolve `versao`. O `PUT` envia a `versao` lida. Se a versão no banco for diferente, a API
   responde **409 – Registro alterado por outro usuário** com o nome de quem alterou e quando; o formulário oferece
   "Recarregar (perde suas alterações)" ou "Ver diferenças" (compara campo a campo com o estado atual).
+- Um registro relido com o formulário em edição não apaga o que foi digitado: se os campos gravados são os mesmos, o
+  Salvar usa a versão nova; se mudaram, a tela avisa e o Salvar leva o 409 (README do ERP › decisão 111).
 
 ### 1.5 Dinheiro, quantidades, datas e fuso
 
 | Item | Regra |
 |---|---|
 | Dinheiro | `numeric(15,2)`; trafega como **string** na API (`"1234.50"`); cálculo com `decimal.js` no front (ADR-05) |
-| Preço unitário e custo | `numeric(15,4)`; a tela mostra 2 casas, ou 4 se Configurações › Vendas › "4 casas decimais" estiver ligado |
+| Preço unitário e custo | `numeric(15,4)`; a tela mostra 2 casas, ou 4 se Configurações › Vendas › "4 casas decimais" estiver ligado; o campo de edição mostra sempre as casas gravadas (2 a 4), para o Salvar não arredondar |
+| Número digitado no ERP | Vírgula ou ponto como decimal; o milhar só com ponto e sem vírgula ("1.000") é **recusado**, com a mensagem de como escrever (1000 ou 1,000), porque não dá para saber qual dos dois é (D194) |
 | Quantidade | `numeric(15,3)`; produtos com unidade KG/G/L/ML/M aceitam fração; demais unidades exigem inteiro, salvo produto marcado "Permite fração" |
 | Arredondamento | Meio para cima (ROUND_HALF_UP) em 2 casas no total de cada item; rateios de desconto/acréscimo distribuem o resto de centavos no maior item |
 | Data/hora | `timestamptz` em UTC; exibida no **fuso da loja** do registro (`lojas.fuso_horario`, padrão `America/Sao_Paulo`); registros sem loja usam o fuso da empresa (`empresa.fuso_horario`, 10.1) |
@@ -271,7 +274,7 @@ flowchart TB
 | Perfil | Conjunto nomeado de permissões (`perfis`, `perfis_permissoes`). Seeds: Administrador, Gerente, Financeiro, Estoquista, Vendedor, Operador de caixa, Supervisor de caixa, Encarregado |
 | Ajuste individual | `usuarios_permissoes (usuario_id, permissao, efeito: conceder/negar)`; **negar vence conceder** |
 | Permissão efetiva | `(permissões do perfil ∪ concedidas) − negadas`; Master = todas |
-| Usuário Master | Flag `usuarios.master`. Tem tudo, em todas as lojas. Deve existir **pelo menos um master ativo** por empresa (a API bloqueia desativar, excluir ou desmarcar o último) |
+| Usuário Master | Flag `usuarios.master`. Tem tudo, em todas as lojas. Deve existir **pelo menos um master ativo** por empresa (a API bloqueia desativar, excluir, desmarcar, demitir ou marcar como totem o último; o totem não conta como Master que entra) |
 | Lojas permitidas | `usuarios_lojas`. O usuário só vê/edita dados das lojas permitidas (vendas, caixa, contas) e só faz login no PDV dessas lojas. Os estoques seguem a linha abaixo, não as lojas |
 | Estoques permitidos | Só `usuarios_estoques`, inclusive os estoques sem loja (o CD): é a lista inteira do que o usuário vê e movimenta (locais de estoque, acertos, saldos, saldo do produto, dashboard, "Atualizar estoque" da importação e, na Fase 2, recebimentos, NF-e e transferências). Liberar a loja não libera o estoque dela (no cadastro do usuário, marcar a loja sugere o estoque dela na lista). O Master e quem tem `estoques.todos` (só o Master no seed) veem todos. Na virada da Fase 2 (F2-B5) cada usuário recebeu o que via antes — os estoques das lojas permitidas e todos os sem loja —, e o gerente restringe depois; usuário criado depois começa sem estoque (roadmap D45, padrão até a confirmação do dono; README da API › decisão 149) |
 | Dados sem loja | Cadastros globais (produtos, pessoas, marcas, categorias, plano de contas sem restrição) são visíveis a quem tem a permissão `ver` do recurso |
@@ -360,7 +363,7 @@ permissões).
 | Organização | **Abas** (Pessoas, Lojas, Usuários, Vendas, Configurações) ou **acordeão** (Produto), como no Nuvem3 |
 | Botões | **Novo** (limpa para novo registro), **Gravar/Salvar** (Ctrl+S), **Voltar** (Esc; volta à listagem com os filtros), **Excluir** (com confirmação), **Histórico**, e ações específicas (Imprimir, Emitir NF-e…) |
 | Validação | Mesmo schema `zod` no front e na API. Erros por campo abaixo do campo; a aba/bloco com erro recebe um marcador vermelho e abre automaticamente |
-| Alterações não salvas | Sair com alterações pendentes pede confirmação ("Descartar alterações?") |
+| Alterações não salvas | Sair com alterações pendentes pede confirmação ("Descartar alterações?"); trocar de aba no mesmo registro mantém a edição e não pergunta |
 | Gravação | Botão desabilitado e indicador durante o envio; sucesso = notificação verde "Registro gravado" e permanece no formulário (com a URL atualizada para `/:id` quando era novo) |
 | Somente leitura | Sem permissão de editar, ou documento imutável: todos os campos desabilitados e só Voltar/Histórico/Imprimir |
 | Id na URL | O `:id` da rota de um registro (formulário, detalhe, impressão) só abre a tela quando é um id de registro (UUID); fora disso a tela é "Página não encontrada" e nada é pedido à API. O id entra no caminho da API como um segmento codificado, e o cliente HTTP não envia caminho com segmento de ponto (`.`, `..`, também com `%2E`), barra invertida ou `%2F`/`%5C` (o mesmo para o `:codigo` da empresa no painel, 6 dígitos) |
@@ -518,7 +521,7 @@ sequenceDiagram
 | Rate limit | 20 tentativas/minuto por IP |
 | Fila da senha | A conferência da senha tem vaga reservada no servidor: as senhas geradas fora do login (criar usuário, redefinir senha, PIN, senha do cliente e da forma de pagamento) usam no máximo as outras vagas. Quem espera mais de 20 s na fila, ou a senha gerada que chega com 16 já esperando (recusada na hora), recebe 503 `SISTEMA_OCUPADO` com `Retry-After` "O sistema está conferindo muitas senhas agora…"; no login não conta como tentativa falha (README da API › decisão 204) |
 | Empresa suspensa | Só depois de credenciais válidas mostra "Acesso suspenso. Entre em contato com o suporte Genesis." + motivo público definido no painel da plataforma |
-| Usuário inativo, excluído ou com `demissao` ≤ hoje | Tratado como credencial inválida + auditoria `login_negado` com o motivo |
+| Usuário inativo, excluído ou com `demissao` ≤ hoje (no fuso da empresa, como no caixa) | Tratado como credencial inválida + auditoria `login_negado` com o motivo |
 | Usuário sem permissão de ERP | Se o perfil só tem permissões `pdv.*` (ex.: operador de caixa), mostra "Seu usuário não tem acesso ao ERP." |
 | Token de acesso | JWT 15 min com `sub` (usuário), `emp` (código), `perm_versao`, `master`; assinado com chave por ambiente |
 | Refresh | Cookie `httpOnly`, `Secure`, `SameSite=Strict`, rotativo (cada uso gera outro e invalida o anterior; reuso de refresh antigo derruba todas as sessões do usuário) |
@@ -1401,7 +1404,9 @@ novo, `produtos.editar` para a Atualização que muda o cadastro, `marcas.criar`
 não aparecem o custo nem o markup.
 
 **API**: `POST /api/produtos/cadastro-em-massa/pesquisar-ean` (`{ estoqueId, codigos }`) e
-`POST /api/produtos/cadastro-em-massa` (`{ estoqueId, linhas, confirmarEanDuplicado }`, uma transação).
+`POST /api/produtos/cadastro-em-massa` (`{ gravacaoId, estoqueId, linhas, confirmarEanDuplicado }`, uma transação). O
+`gravacaoId` (uuid da grade, opcional) faz o reenvio da mesma gravação devolver o resultado já gravado, sem somar o
+estoque de novo; com a grade mexida, 409 (D196).
 
 ### 8.4 Categorias
 
@@ -1477,6 +1482,13 @@ produzido, com variações e sem controle de estoque). A composição do combo n
 Planilha de clientes (as pessoas da categoria Cliente, sem as anonimizadas): `id`, `codigo`, `tipo`, `nome`, `apelido`,
 `cpf_cnpj`, `rg_ie`, `nascimento`, `telefone`, `email`, `cep`, `logradouro`, `numero`, `complemento`, `bairro`, `cidade`,
 `uf`, `limite_compras`, `categorias` (o telefone e o e-mail principais, o endereço principal).
+
+Na importação, o cliente é achado pelo Id, pelo CPF/CNPJ (o número que perdeu os zeros à esquerda no Excel é completado
+quando o dígito verificador confere) e, por último, pelo código. Só pelo código, o nome da linha tem de ser o do cadastro:
+com outro nome (ou o mesmo nome e outro CPF/CNPJ) a linha é recusada; com outro nome e outro CPF/CNPJ, é pessoa nova com o
+aviso "Conferir código". O número do cliente de outro sistema (`IdPessoa`, `Cod cliente`) não é o código e é ignorado
+(D192). Quem não tem `pessoas.ver` só altera pelo CPF/CNPJ: a linha achada pelo Id ou só pelo código é recusada, sempre
+com a mesma mensagem.
 
 "Ida e volta": a planilha exportada, reimportada sem mudanças (na Importação, a mesma loja ou o mesmo estoque), dá
 **Sem alteração** em todas as linhas (nada é gravado); editada, só as células mudadas viram **Atualizar** (8.6). Os
@@ -1698,7 +1710,8 @@ decisões 88 e 207); descem ao PDV no fluxo
 
 > Tela em [P1]; cada aba tem a prioridade da funcionalidade que ela configura (indicada no título da aba).
 
-**Objetivo**: parâmetros da empresa em **10 abas**, cada uma com seu botão **Gravar** (como no Nuvem3).
+**Objetivo**: parâmetros da empresa em **10 abas**, cada uma com seu botão **Gravar** (como no Nuvem3). Trocar de
+aba ou sair com algo por gravar pergunta antes ("Descartar alterações?"; D198).
 
 **Rota**: `/cadastros/configuracoes/:aba` (`geral`, `ordem-servico`, `parametros`, `fiscal`, `tributacao`, `orcamentos`,
 `financeiro`, `cfops`, `pdv`, `vendas`) · **Permissões**: `configuracoes.ver`, `configuracoes.editar`;
@@ -2394,7 +2407,8 @@ empresa** (mostra o valor herdado), **Personalizar** (campo editável). Desde a 
 catálogo; as das fases fiscal (9.4), financeira (9.7) e de alertas (9.3.7) aparecem desabilitadas, com a fase, e o aviso
 da versão do PDV conta só os caixas da loja. Ex.: a Loja 3 pode ter "Valor limite para
 bloquear PDV e fazer sangria" = R$ 800,00 enquanto a empresa usa R$ 1.500,00. As taxas de entrega por bairro do
-delivery não são chaves: ficam na aba própria **Taxas de entrega** (10.3.11).
+delivery não são chaves: ficam na aba própria **Taxas de entrega** (10.3.11). A aba tem o
+próprio Gravar, e o **Salvar** da loja grava também os parâmetros alterados (D198).
 
 #### 10.3.10 Caixas (Novo) [P3]
 
@@ -2473,7 +2487,8 @@ Filtros: **Nome** (nome ou login), **Situação** (Ativos/Inativos/Todos) **(Nov
 ### 11.2 Usuários – formulário
 
 **Rota**: `/cadastros/usuarios/novo`, `/cadastros/usuarios/:id/:aba` · Abas: **Dados Gerais** · **Menus do sistema** ·
-**Permissões Gerais** · **Acessos (Novo)**.
+**Permissões Gerais** · **Acessos (Novo)**. O **Salvar** grava os dados e os ajustes de permissão das abas Menus e
+Permissões (D195).
 
 #### Aba Dados Gerais
 
@@ -2487,13 +2502,13 @@ Filtros: **Nome** (nome ou login), **Situação** (Ativos/Inativos/Todos) **(Nov
 | `email` **(Novo)** | E-mail | e-mail | N | esqueci a senha (4.3) | — |
 | `ativo` | Ativo | booleano | S | | Sim |
 | `perfil_id` **(Novo)** | Perfil de acesso | →`perfis` | C | obrigatório se não for Master | — |
-| `master` | Usuário Master | booleano | N | só um Master pode marcar/desmarcar; último Master ativo não pode ser desmarcado | Não |
+| `master` | Usuário Master | booleano | N | só um Master pode marcar/desmarcar; último Master ativo (não totem e sem demissão marcada) não pode ser desmarcado, inativado, demitido nem excluído (D193) | Não |
 | `limite_desconto_pct` | Limite de Desconto % | percentual 0–100 | N | desconto máximo por venda/item sem liberação | 0 |
 | `comissao_pct` | Comissão % | percentual 0–100 | N | | 0 |
 | `telefone` | Telefone | texto | N | | — |
 | `salario` | Salário | dinheiro | N | visível só com `usuarios.ver_dados_rh` **(Novo)** | — |
 | `admissao` | Admissão | data | N | | — |
-| `demissao` | Demissão | data | N | ≥ admissão; a partir da data o login é bloqueado (ERP e PDV) | — |
+| `demissao` | Demissão | data | N | ≥ admissão; a partir da data o login é bloqueado (ERP e PDV); ninguém muda a própria, só o Master limpa a dele (D193) | — |
 | `rg`, `cpf` | RG, CPF | texto | N | CPF válido e único entre usuários | — |
 | endereço | Endereço | bloco CEP/logradouro/… | N | | — |
 | `vendedor` | É Vendedor | booleano | N | aparece nos seletores de vendedor (PDV e venda ERP) e no relatório de comissão | Não |
@@ -2546,7 +2561,7 @@ Fiscal e configuração**. Mesmo controle de três estados. Botão **Ver permiss
 |---|---|
 | Sincronização com PDV | Segue o **modelo 6.2** (fluxo `acesso`) com o ajuste M6 do sync (24.1): descem as linhas de **todos** os `usuarios` (sem `senha_hash`, `salario`, `rg`, `cpf`, endereço, `email`, `observacoes`, `tentativas_falhas`, `bloqueado_ate`, `senha_provisoria`), com `senha_pdv_hash` **nulo** para quem não tem acesso à loja do terminal (sem `usuarios_lojas` da loja e não `master`), mais `usuarios_lojas` da loja, perfis e permissões `pdv.*`. A senha do ERP (`senha_hash`) **não desce para nenhum usuário**, nem `master` (ADR-08, sync 4.1/4.3); login e liberação offline só pelo PIN, e a senha do ERP só é aceita online (`POST /operadores/autenticar`) com `pdv.login_aceita_senha_erp`. O PDV decide o login localmente (PDV 7.2: PIN, ativo, demissão, loja permitida, `pdv.acesso.entrar`). Desativar, demitir ou remover a loja vale no próximo pull do fluxo `acesso` (sync 4.4) |
 | Exclusão | Lógica; bloqueada para o último Master; usuário com vendas continua nos relatórios |
-| Auto-edição | O usuário não pode alterar o próprio perfil, permissões, lojas, limite de desconto nem a flag Master |
+| Auto-edição | O usuário não pode alterar o próprio perfil, permissões, lojas, limite de desconto, demissão, totem nem a flag Master |
 | Escalada | Quem não é Master só concede permissões que ele mesmo tem |
 | Limite do plano | Opcional `empresas.limite_usuarios` (19.3) |
 
@@ -3194,7 +3209,7 @@ os dois com a loja gravada entre as permitidas e o estoque entre os permitidos, 
 | Custo final | `(total do item + frete + outras − desconto) / (quantidade × fator)`, a 4 casas, na unidade do produto: 10 FD × 12 a R$ 60,00 com R$ 12,00 de frete = R$ 5,10 |
 | Movimento | `RECEB_MANUAL` por item, no momento da movimentação (a "Data" fica no cabeçalho), com o custo médio ponderado com o saldo anterior e a última compra do saldo |
 | Lote | O lote digitado é achado (o mesmo texto no produto, sem estoque ou do estoque de destino) ou criado sem estoque; o mesmo lote com outra validade ou fabricação é recusado no item |
-| Preço de custo | `estoque.compra_atualiza_preco_custo` (D49): `perguntar` (padrão) devolve a pergunta com os produtos cujo preço de custo mudaria (o atual e o novo) e o "Salvar e movimentar" responde Sim/Não; só quem tem `produtos.ver_custo` decide: sem ela não há pergunta e o preço de custo fica (como no cadastro do produto). `sempre` e `nunca` não perguntam. Vale o custo do último item do produto |
+| Preço de custo | `estoque.compra_atualiza_preco_custo` (D49): `perguntar` (padrão) devolve a pergunta com os produtos cujo preço de custo mudaria (o atual e o novo) e o "Salvar e movimentar" responde Sim/Não; só quem tem `produtos.ver_custo` decide: sem ela não há pergunta e o preço de custo fica (como no cadastro do produto). `sempre` e `nunca` não perguntam. Vale o custo da compra do produto, ponderado pela quantidade quando ele tem mais de uma linha (a bonificação não leva o custo a zero; D191) |
 | Fornecedor | O vínculo produto × fornecedor recebe o último custo e a data da compra (sem voltar para trás com um documento mais antigo) e, no vínculo sem código, a unidade e o fator da embalagem; sem vínculo, é criado |
 | Preço de venda | Por item: geral, só da loja destinatária ou não; respeita "Altera Preço do Produto no ERP" e `produtos.alterar_preco` (403 no item; repetir o preço de agora não é alteração); na loja sem preço próprio (que segue o geral), o "só da loja" igual ao preço geral não fixa preço na loja; o markup do produto é refeito e o histórico de preços leva a origem `recebimento` e o documento |
 | Idempotência | Movimentar o que já está movimentado devolve o recebimento sem lançar de novo; estornado não movimenta |
@@ -3295,6 +3310,9 @@ destino na aba Dados da nota. As abas desta fase são **Dados da nota**, **Dupli
 | Conversão de CFOP | CFOP da nota → CFOP de entrada por item (regras de 9.8); itens sem regra ficam em vermelho com botão **Adicionar Conversão CFOP** |
 | Financeiro | Duplicatas (`cobr/dup`: número, vencimento, valor) → parcelas da conta a pagar (editáveis); checkbox **Gerar financeiro** (padrão Sim se houver duplicatas); plano de contas (padrão "Compra de mercadorias"); se não houver duplicatas, condição manual como em 13.3 |
 | XML / DANFE | visualização do XML e geração do DANFE em PDF |
+
+Com a vinculação ou o destino alterados e não salvos, o **Movimentar** fica desligado e diz o que falta salvar, e sair da
+nota pergunta antes; salvar o destino não desfaz a vinculação em edição (D197).
 
 #### 13.4.1 Vinculação de itens
 

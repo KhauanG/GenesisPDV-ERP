@@ -207,6 +207,45 @@ describe('<FormularioUsuario> edição: estoques inativos e fora do alcance do e
     ]);
   });
 
+  it('no próprio cadastro, a demissão e o totem ficam travados (a API recusa: trancariam o próprio acesso)', async () => {
+    simular(usuarioDetalhe({ totem: false }));
+    const { unmount } = renderizarComSessao(
+      <FormularioUsuario />,
+      `/cadastros/usuarios/${USUARIO_ID}`,
+      'cadastros/usuarios/:id',
+    );
+    await screen.findByDisplayValue('JOAO CAIXA');
+    expect(screen.getByLabelText(/É totem/)).toBeEnabled();
+    unmount();
+    const eu = '01928f3a-7c1e-7b2d-9a40-5e2f1c3d4b5a';
+    const abrirProprio = async (parcial: Partial<UsuarioDetalhe>) => {
+      simularApi(
+        ...rotasSessao({ permissoes: ['usuarios.editar'], lojas: LOJAS, todasLojas: true }),
+        ({ url }) =>
+          url.pathname === `/api/usuarios/${eu}`
+            ? { corpo: usuarioDetalhe({ id: eu, totem: false, ...parcial }) }
+            : undefined,
+      );
+      const tela = renderizarComSessao(
+        <FormularioUsuario />,
+        `/cadastros/usuarios/${eu}`,
+        'cadastros/usuarios/:id',
+      );
+      await screen.findByDisplayValue('JOAO CAIXA');
+      expect(screen.getByLabelText(/É totem/)).toBeDisabled();
+      return tela;
+    };
+    for (const parcial of [{}, { master: true }, { demissao: '2027-01-31' }]) {
+      const tela = await abrirProprio(parcial);
+      expect(screen.getByLabelText('Demissão')).toBeDisabled();
+      tela.unmount();
+    }
+    // O Master com a demissão marcada pode limpá-la (se for o único, ninguém mais poderia).
+    await abrirProprio({ master: true, demissao: '2027-01-31' });
+    expect(screen.getByLabelText('Demissão')).toBeEnabled();
+    expect(screen.getByText('No seu cadastro só dá para limpar a data')).toBeInTheDocument();
+  });
+
   it('o Master não tem o campo (vê todos os estoques)', async () => {
     simular(usuarioDetalhe({ master: true, totem: false }));
     renderizarComSessao(<FormularioUsuario />, `/cadastros/usuarios/${USUARIO_ID}`, 'cadastros/usuarios/:id');
@@ -227,4 +266,115 @@ describe('<FormularioUsuario> crachá (F3-B27)', () => {
     expect(abrir).toHaveBeenCalledWith(`/cadastros/usuarios/${USUARIO_ID}/cracha?imprimir=1`, '_blank');
     abrir.mockRestore();
   });
+});
+
+describe('<FormularioUsuario> ajustes de permissão e ações com a edição aberta', () => {
+  function simular() {
+    let u = usuarioDetalhe({ estoques: [], lojas: [] });
+    let ajustes: Array<{ permissao: string; efeito: string }> = [];
+    return simularApi(
+      ...rotasSessao({
+        permissoes: ['usuarios.editar', 'usuarios.permissoes'],
+        lojas: LOJAS,
+        todasLojas: true,
+      }),
+      ({ url, metodo, corpo }) => {
+        const caminho = `/api/usuarios/${USUARIO_ID}`;
+        if (url.pathname === caminho) {
+          if (metodo !== 'PUT') return { corpo: u };
+          if ((corpo as { versao: number }).versao !== u.versao)
+            return { status: 409, corpo: { codigo: 'CONFLITO_VERSAO', mensagem: 'x' } };
+          u = { ...u, ...(corpo as object), versao: u.versao + 1 };
+          return { corpo: { usuario: u } };
+        }
+        if (url.pathname === `${caminho}/pin`) {
+          u = { ...u, pinDefinido: true, versao: u.versao + 1 };
+          return { status: 204 };
+        }
+        if (url.pathname === `${caminho}/permissoes`) {
+          if (metodo === 'PUT') {
+            if ((corpo as { versao: number }).versao !== u.versao)
+              return { status: 409, corpo: { codigo: 'CONFLITO_VERSAO', mensagem: 'x' } };
+            ajustes = (corpo as { ajustes: typeof ajustes }).ajustes;
+            u = { ...u, versao: u.versao + 1 };
+          }
+          return { corpo: { master: false, doPerfil: [], ajustes, efetivas: [], versao: u.versao } };
+        }
+        return undefined;
+      },
+    );
+  }
+  const abrir = (aba = '') =>
+    renderizarComSessao(
+      <FormularioUsuario />,
+      `/cadastros/usuarios/${USUARIO_ID}${aba}`,
+      'cadastros/usuarios/:id/:aba?',
+    );
+  /** Concede a primeira permissão da aba Menus. */
+  async function ajustar(usuario: ReturnType<typeof userEvent.setup>) {
+    const editor = await screen.findByText(/0 ajuste\(s\) individual\(is\)/);
+    const painel = editor.closest('[role="tabpanel"]') as HTMLElement;
+    const conceder = painel.querySelector<HTMLElement>('table button, table input[type="checkbox"]')!;
+    await usuario.click(conceder);
+    await screen.findByText(/1 ajuste\(s\) individual\(is\)/);
+  }
+
+  it('trocar de aba mantém os ajustes, e o Salvar os grava junto com os dados', async () => {
+    const usuario = userEvent.setup();
+    const { chamadas } = simular();
+    abrir('/menus');
+    await ajustar(usuario);
+    await usuario.click(screen.getByRole('tab', { name: 'Dados Gerais' }));
+    // A troca de aba do mesmo registro não pergunta nada.
+    expect(screen.queryByText('Descartar alterações?')).not.toBeInTheDocument();
+    const nome = await screen.findByRole('textbox', { name: /^Nome/ });
+    await usuario.type(nome, ' SOUZA');
+    await usuario.click(screen.getByRole('button', { name: 'Salvar' }));
+    await waitFor(() => expect(chamadas.filter((c) => c.metodo === 'PUT')).toHaveLength(2));
+    const [dados, permissoes] = chamadas.filter((c) => c.metodo === 'PUT');
+    expect(dados!.corpo).toMatchObject({ nome: 'JOAO CAIXA SOUZA', versao: 4 });
+    expect(permissoes!.url.pathname).toBe(`/api/usuarios/${USUARIO_ID}/permissoes`);
+    // A versão que o PUT dos dados acabou de subir.
+    expect(permissoes!.corpo).toMatchObject({
+      versao: 5,
+      ajustes: [{ efeito: expect.any(String) as string }],
+    });
+    expect(await screen.findByText('Permissões gravadas')).toBeInTheDocument();
+  }, 30_000);
+
+  it('sair com ajustes por gravar pergunta antes; só com eles, o Salvar não regrava os dados', async () => {
+    const usuario = userEvent.setup();
+    const { chamadas } = simular();
+    abrir('/menus');
+    await ajustar(usuario);
+    await usuario.click(screen.getByRole('button', { name: 'Voltar' }));
+    expect(await screen.findByText('Descartar alterações?')).toBeInTheDocument();
+    await usuario.click(screen.getByRole('button', { name: 'Continuar editando' }));
+    await usuario.click(screen.getByRole('button', { name: 'Salvar' }));
+    await waitFor(() => expect(chamadas.some((c) => c.metodo === 'PUT')).toBe(true));
+    expect(chamadas.filter((c) => c.metodo === 'PUT').map((c) => c.url.pathname)).toEqual([
+      `/api/usuarios/${USUARIO_ID}/permissoes`,
+    ]);
+  }, 30_000);
+
+  it('gravar o PIN não apaga o que foi digitado, e o Salvar vai com a versão que o PIN subiu', async () => {
+    const usuario = userEvent.setup();
+    const { chamadas } = simular();
+    abrir();
+    const nome = await screen.findByRole('textbox', { name: /^Nome/ });
+    await waitFor(() => expect(nome).toHaveValue('JOAO CAIXA'));
+    await usuario.type(nome, ' SOUZA');
+    await usuario.click(screen.getByRole('button', { name: 'Definir PIN' }));
+    await usuario.type(await screen.findByLabelText('Novo PIN'), '739154');
+    await usuario.type(screen.getByLabelText('Confirme o PIN'), '739154');
+    await usuario.click(screen.getByRole('button', { name: 'Gravar PIN' }));
+    expect(await screen.findByRole('button', { name: 'Trocar PIN' })).toBeInTheDocument();
+    expect(nome).toHaveValue('JOAO CAIXA SOUZA');
+    await usuario.click(screen.getByRole('button', { name: 'Salvar' }));
+    expect(await screen.findByText('Registro gravado')).toBeInTheDocument();
+    expect(chamadas.filter((c) => c.metodo === 'PUT').at(-1)!.corpo).toMatchObject({
+      nome: 'JOAO CAIXA SOUZA',
+      versao: 5,
+    });
+  }, 30_000);
 });

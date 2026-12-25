@@ -152,7 +152,7 @@ public class BackupLocalTests
         var daSecundaria = Path.Combine(secundaria, Terminal.ToString("D"));
         Directory.CreateDirectory(daSecundaria);
         // Na mesma semana, com mais de 7 dias: fica só o mais novo (8 dias); o de 40 dias sai (passa das 4 semanas).
-        var antigos = new[] { (8.0, MotivosBackup.Manual), (9.0, MotivosBackup.Manual), (10.0, MotivosBackup.Periodico), (40.0, MotivosBackup.Manual) };
+        var antigos = new[] { (8.0, MotivosBackup.Manual), (8.5, MotivosBackup.Manual), (9.0, MotivosBackup.Periodico), (40.0, MotivosBackup.Manual) };
         foreach (var pasta in new[] { banco.Caminhos.PastaBackup, daSecundaria })
         {
             foreach (var (dias, motivo) in antigos)
@@ -200,10 +200,38 @@ public class BackupLocalTests
         File.WriteAllText(Path.Combine(banco.Caminhos.PastaBackup, "anotacoes.txt"), "não é backup");
         var apagados = backup.AplicarRetencao(banco.Caminhos.PastaBackup, agora);
         var ficaram = BackupLocal.Listar(banco.Caminhos.PastaBackup).Select(a => Math.Round((agora - a.FeitoEm).TotalDays, 1)).ToList();
-        // Até 7 dias, todos; depois, um por semana (o mais novo dela): 7,5 (semana 1), 15 (semana 2), 22 (semana 3).
-        Assert.Equal([0.5, 3, 6.9, 7.5, 15, 22], ficaram);
-        Assert.Equal(6, apagados.Count);
+        // Hoje é segunda. Até 7 dias, todos; depois, o mais novo de cada uma das 4 semanas do calendário anteriores: 7,5 (a
+        // segunda passada), 9, 15 e 22; o de 29 dias já é da quinta.
+        Assert.Equal([0.5, 3, 6.9, 7.5, 9, 15, 22], ficaram);
+        Assert.Equal(5, apagados.Count);
         Assert.True(File.Exists(Path.Combine(banco.Caminhos.PastaBackup, "anotacoes.txt")));
+    }
+
+    [Fact]
+    public void Retencao_todo_dia_por_60_dias_guarda_sempre_um_backup_de_cada_uma_das_4_semanas_anteriores()
+    {
+        // O defeito da 0.14.0: com a semana contada a partir de hoje, o semanal de ontem era apagado hoje e, no uso real (um
+        // backup por dia, a retenção todo dia), nunca havia nada com mais de 8 dias.
+        using var banco = new BancoTemporario();
+        var inicio = new DateTimeOffset(2026, 9, 2, 12, 0, 0, TimeSpan.Zero);
+        var relogio = new RelogioFixo(inicio);
+        var backup = new BackupLocal(banco.Fabrica, banco.Caminhos, relogio);
+        for (var dia = 0; dia < 60; dia++)
+        {
+            var agora = inicio.AddDays(dia);
+            File.WriteAllText(Path.Combine(banco.Caminhos.PastaBackup, BackupLocal.NomeArquivo(agora, MotivosBackup.Periodico) + ".gz"), "x");
+            backup.AplicarRetencao(banco.Caminhos.PastaBackup, agora);
+            var idades = BackupLocal.Listar(banco.Caminhos.PastaBackup).Select(a => (agora - a.FeitoEm).TotalDays).ToList();
+            Assert.Equal(Math.Min(dia, 7) + 1, idades.Count(i => i <= 7));
+            if (dia < 35)
+            {
+                continue;
+            }
+
+            // Um de cada semana: o mais antigo tem de 22 a 28 dias, e nada passa disso.
+            Assert.InRange(idades.Max(), 22, 28);
+            Assert.InRange(idades.Count(i => i > 7), 3, 4);
+        }
     }
 
     [Fact]

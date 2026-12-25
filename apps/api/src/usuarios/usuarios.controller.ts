@@ -37,6 +37,7 @@ import {
 import { and, asc, count, desc, eq, ilike, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
+import { usuarioPodeEntrar } from '../auth/acesso.js';
 import type { SessaoErp } from '../auth/auth.service.js';
 import { invalidarRedefinicoesPendentes, mudouVinculoRecuperacao } from '../auth/redefinicao-senha.js';
 import { Permissao } from '../autorizacao/decorators.js';
@@ -90,7 +91,6 @@ const colunasOrdenacao: Record<(typeof ORDENACOES_USUARIOS)[number], SQL | typeo
 };
 
 const escaparLike = (v: string) => v.replace(/[%_\\]/g, (c) => `\\${c}`);
-const hoje = () => new Date().toISOString().slice(0, 10);
 
 /** Campos do formulário que mudam o acesso: alterá-los incrementa `permissoes_versao` (ERP 2.1, "Cache"). */
 const iguais = (a: readonly string[], b: readonly string[]) =>
@@ -432,14 +432,19 @@ export class UsuariosController {
           throw ErroApi.semPermissao('Só um usuário Master pode marcar ou desmarcar a flag Master.');
         }
         if (usuarioId === sessao.usuarioId) {
+          // O Master limpa a própria demissão marcada: se for o único, ninguém mais poderia (decisão 258).
+          const mudouDemissao =
+            (dados.demissao ?? null) !== antes.demissao && !(antes.master && !dados.demissao);
           const mudou =
             dados.master !== antes.master ||
             dados.perfilId !== antes.perfilId ||
             Number(dados.limiteDescontoPct) !== Number(antes.limiteDescontoPct) ||
+            dados.totem !== antes.totem ||
+            mudouDemissao ||
             (!dados.master && !iguais([...new Set(lojasInformadas)], lojasAntes));
           if (mudou) {
             throw ErroApi.semPermissao(
-              'Você não pode alterar o próprio perfil, lojas, limite de desconto nem a flag Master.',
+              'Você não pode alterar o próprio perfil, lojas, limite de desconto, demissão, totem nem a flag Master.',
             );
           }
         }
@@ -450,8 +455,18 @@ export class UsuariosController {
           dados.master !== antes.master ||
           dados.perfilId !== antes.perfilId ||
           !iguais(lojasFinais, lojasAntes);
-        if (antes.master && antes.ativo && (!dados.master || !dados.ativo)) {
-          await this.garantirOutroMaster(tx, usuarioId);
+        // Deixar de ser um Master que entra (inclusive por totem ou demissão, com que o login recusa) exige outro que entre.
+        if (antes.master && (await usuarioPodeEntrar(tx, antes))) {
+          const depois = {
+            ativo: dados.ativo,
+            excluidoEm: null,
+            totem: dados.totem,
+            demissao: dados.demissao,
+          };
+          // A demissão marcada para depois também tranca a empresa, no dia dela.
+          const novaDemissao = !!dados.demissao && dados.demissao !== antes.demissao;
+          if (!dados.master || novaDemissao || !(await usuarioPodeEntrar(tx, depois)))
+            await this.garantirOutroMaster(tx, usuarioId);
         }
         await this.garantirUnicos(tx, { ...dados, codigo }, usuarioId);
         await garantirMunicipio(tx, dados.municipioIbge, dados.uf);
@@ -528,7 +543,8 @@ export class UsuariosController {
           throw ErroApi.semPermissao('Só um usuário Master pode excluir outro Master.');
         }
         await this.garantirAlvoSubordinado(tx, sessao, antes);
-        if (antes.master && antes.ativo) await this.garantirOutroMaster(tx, usuarioId);
+        if (antes.master && (await usuarioPodeEntrar(tx, antes)))
+          await this.garantirOutroMaster(tx, usuarioId);
         await tx
           .update(usuarios)
           .set({ excluidoEm: new Date(), atualizadoPorId: sessao.usuarioId })
@@ -1078,11 +1094,19 @@ export class UsuariosController {
     };
   }
 
+  /** Lojas permitidas gravadas, sem as excluídas (o formulário as reenviaria e a gravação as recusa). */
   private async lojasDoUsuario(db: DbEmpresa, usuarioId: string): Promise<string[]> {
     const linhas = await db
       .select({ id: usuariosLojas.lojaId })
       .from(usuariosLojas)
-      .where(and(eq(usuariosLojas.usuarioId, usuarioId), isNull(usuariosLojas.excluidoEm)));
+      .innerJoin(lojas, eq(lojas.id, usuariosLojas.lojaId))
+      .where(
+        and(
+          eq(usuariosLojas.usuarioId, usuarioId),
+          isNull(usuariosLojas.excluidoEm),
+          isNull(lojas.excluidoEm),
+        ),
+      );
     return linhas.map((l) => l.id);
   }
 
@@ -1190,7 +1214,10 @@ export class UsuariosController {
     }
   }
 
-  /** Deve existir ao menos um Master ativo por empresa (ERP 2.1). */
+  /**
+   * Deve existir ao menos um Master que consiga entrar por empresa (ERP 2.1): ativo, não totem e sem demissão
+   * marcada, nem para depois: no dia dela a empresa ficaria sem Master (README › decisão 258).
+   */
   private async garantirOutroMaster(tx: DbEmpresa, exceto: string): Promise<void> {
     const [outros] = await tx
       .select({ n: count() })
@@ -1199,15 +1226,16 @@ export class UsuariosController {
         and(
           eq(usuarios.master, true),
           eq(usuarios.ativo, true),
+          eq(usuarios.totem, false),
           isNull(usuarios.excluidoEm),
           ne(usuarios.id, exceto),
-          or(isNull(usuarios.demissao), sql`${usuarios.demissao} > ${hoje()}`),
+          isNull(usuarios.demissao),
         ),
       );
     if ((outros?.n ?? 0) === 0) {
       throw new ErroApi(
         'REGRA_NEGOCIO',
-        'A empresa precisa de pelo menos um usuário Master ativo. Marque outro usuário como Master antes.',
+        'A empresa precisa de pelo menos um usuário Master ativo e sem demissão marcada. Marque outro usuário como Master antes.',
       );
     }
   }

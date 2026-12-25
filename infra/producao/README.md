@@ -1476,7 +1476,7 @@ tempo é encerrada e continua depois.
 | `falta a variável ... no genesis-copia-externa.env` | O arquivo ficou pela metade | `copia-externa configurar` de novo |
 | `nenhum dia novo lá fora há mais de 48 h` | A última que deu certo está velha | `copia-externa agora` e olhe o motivo |
 | `perto dos 10 GB grátis do Backblaze` (a partir de 8 GB) | Perto do limite grátis | Ponha um cartão com limite de gasto, ou fale com a sessão |
-| `cópia(s) trocada(s)`, `ocultada(s)`, `sumiram`, `objeto(s) lá fora que esta VPS não gravou` ou `não é mais a que foi enviada` (a rodada falha uma vez; o `estado` repete por 30 dias) | Alguém mexeu nas cópias lá no Backblaze: o sistema nunca apaga nem troca nada sem saber. O que ainda está na VPS já foi enviado de novo | Se não foi você, trate como invasão: [Se a VPS foi invadida](#se-a-vps-foi-invadida) |
+| `cópia(s) trocada(s)`, `ocultada(s)`, `sumiram`, `objeto(s) lá fora que esta VPS não gravou`, `não é mais a que foi enviada` ou `não são mais as que foram enviadas` (também quando só o tamanho mudou lá fora; a rodada falha uma vez; o `estado` repete por 30 dias) | Alguém mexeu nas cópias lá no Backblaze: o sistema nunca apaga nem troca nada sem saber. O que ainda está na VPS já foi enviado de novo | Se não foi você, trate como invasão: [Se a VPS foi invadida](#se-a-vps-foi-invadida) |
 | `o registro do que foi enviado sumiu do bucket da VPS` | Alguém apagou, na VPS, a lista do que ela enviou; tudo vai de novo | Se não foi você, trate como invasão |
 | `há cópias lá fora de datas que ainda não chegaram` (o ensaio continua, com o dia e o mês de verdade) | Alguém gravou lá uma cópia com data futura, para se passar pela mais nova. O ensaio não a usa e nada dela foi restaurado | Se não foi você, trate como invasão. Não precisa apagá-la (a trava nem deixa, por 30 dias): as regras de prazo do bucket a ocultam e depois a apagam sozinhas |
 | `FALHOU emp/...: a versão que está lá fora não foi enviada por esta VPS` ou `não é o que esta VPS enviou`, no `baixar-arquivos` | O arquivo foi trocado lá fora; o trocado não entrou na VPS | Repita com `--ate` e uma data anterior à troca, e trate como invasão |
@@ -3027,6 +3027,16 @@ ficaram com o faturamento suspenso, para containers na VPS).
   O mês é conferido inteiro (o manifesto e todos os dumps), e não mais pelo metadado.
 - **Rodízio (D189):** a cada rodada, a mensal conferida há mais tempo e 20 arquivos voltam e o sha256 é comparado com o
   registro: pega o que mudou no lugar, sem versão nova. É tráfego de saída, dentro do grátis do B2 (3× o guardado por mês).
+  O que a rodada **enviou ou tentou enviar** (a chave de abrir trocada, um mês refeito, um arquivo com outro tamanho na
+  VPS, um envio sem resposta) só entra no rodízio da seguinte: a lista da rodada é lida no começo e ainda tem o sha256 do
+  envio anterior, e comparar com ele acusava de invasão a própria cópia recém-enviada. Para a troca de verdade não passar
+  calada nesse reenvio: o que está lá fora com um tamanho diferente do enviado (pela lista de versões; fora as diárias, que
+  não passam pelo rodízio: só são conferidas quando o dia vai de novo, e aí a que não confere é reenviada sem aviso) vira
+  aviso no começo da rodada, antes de qualquer envio, e vai de novo já nela. Uma rodada morta no meio (o TERM do teto, a
+  implantação) já deixou o aviso no log e a marca no diário do registro, e a seguinte repete o aviso para ele chegar ao
+  `estado`, sem marcar de novo (a cópia boa que aquela rodada já reenviou continua valendo). O dump de uma mensal que não
+  confere na hora de refazer o mês também avisa. Nenhum objeto é avisado duas vezes na mesma rodada (o que ela já avisou
+  sai do rodízio dela).
 - **Sem registro** (a primeira rodada numa VPS refeita, ou outro bucket), o que já está lá entra como herdado: uma linha
   `ATENÇÃO` no log, sem falha, mas também sem confiança (os dias da VPS e o mês vão de novo). O `baixar-arquivos` registra
   o que devolveu, para as fotos não irem todas outra vez. Se já havia registro e ele sumiu, é aviso (e o
