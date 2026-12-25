@@ -7855,7 +7855,7 @@ automático e "Restaurar backup" já na 1C, sem cifra).
        do mesmo caixa; os templates), `sync-triggers.test.ts` (a lista sem fluxo vazia e as seis tabelas nos fluxos),
        `versionamento.test.ts`, `migracao-promocoes-orcamentos.test.ts` e `verificar:esquema-pdv`. A matriz com o PDV
        instalado de verdade: `test/e2e-pdv/compatibilidade.sh` extrai o PDV de cada tag (`pdv-v0.10.0` e `pdv-v0.13.0`
-       por padrão, por `git archive`; desde a decisão 263, as do `tags-compatibilidade.txt`), sobe a API do e2e desta árvore — o `servidor.ts` semeia agora uma promoção
+       por padrão, por `git archive`; desde a decisão 264, as do `tags-compatibilidade.txt`), sobe a API do e2e desta árvore — o `servidor.ts` semeia agora uma promoção
        inativa, um vale e um orçamento com item —, roda o `GenesisPDV.E2E.Tests` da tag contra ela e confere
        (`conferir-compatibilidade.ts`) que um terminal daquela versão informou no heartbeat os cursores do `catalogo`, do
        `pessoas` e do `operacao` além das linhas novas. Local e fora do CI (precisa das tags no clone). O PDV desta árvore,
@@ -9283,7 +9283,7 @@ pela recomendação, aval do dono de 24/12/2026).
 
 ### Fase 3 – PR-24 cliente no caixa e comodato (API)
 
-263. **A matriz de compatibilidade no portão local** (Fase 3, F3-B37A; D211, padrão pela recomendação com o aval do dono
+264. **A matriz de compatibilidade no portão local** (Fase 3, F3-B37A; D211, padrão pela recomendação com o aval do dono
      de 24/12/2026; SYNC 17.2; `scripts/verificar-local.sh`, `scripts/testar-verificar-local.sh`,
      `test/e2e-pdv/compatibilidade.sh`, `test/e2e-pdv/tags-compatibilidade.txt`; decisões 214 e 226). O
      `compatibilidade.sh` do F3-B7 só rodava quando alguém lembrava; agora é o job `compatibilidade` da verificação
@@ -9315,7 +9315,7 @@ pela recomendação, aval do dono de 24/12/2026).
      desta árvore, e a conferência na ordem da lista com a versão de cada tag; a API derrubada no fim), é escolhido
      pela saída `e2e` do `--mudancas` (e pulado sem ela) e, com uma tag apagada do clone, sai `FALHOU` sem subir a
      API nem rodar o PDV, com o `git fetch` na tela. A matriz de verdade, com as duas tags, verde na sessão.
-264. **O cadastro rápido do caixa chega à nuvem, com a junção pelo CPF** (Fase 3, F3-B37; SYNC 9.18; MD 3.5.2, 4.4.9;
+265. **O cadastro rápido do caixa chega à nuvem, com a junção pelo CPF** (Fase 3, F3-B37; SYNC 9.18; MD 3.5.2, 4.4.9;
      PDV 14.3; D83, D205, D206, com o aval do dono de 24/12/2026; `sync/handlers/pessoas.ts`, `pessoas/busca.ts`;
      decisões 134 e 254). O `pessoa.criada_no_caixa` v1 tem contrato (`payloadPessoaCriadaNoCaixaSchema`, fixture com
      CPF de teste) e handler, **fora de `versoes_schema`** (`anunciada: false`) até o F3-B53: o PDV instalado (0.13.0,
@@ -9371,7 +9371,7 @@ pela recomendação, aval do dono de 24/12/2026).
      Produtos x Clientes igual; a venda retida pela pessoa e liberada pelo reprocessamento com o cliente definitivo; a
      venda ligada à pessoa criada; o alias no pull do fluxo `pessoas`). O e2e do PDV (`servidor.ts`, `semearFase3`)
      semeia um cliente com um alias, para as tags do portão o receberem.
-265. **Comodato na nuvem: o empréstimo, a baixa e o estorno** (Fase 3, F3-B39; PDV 10.12; MD 3.5.4, 3.5.6, 3.5.7, 7.3;
+266. **Comodato na nuvem: o empréstimo, a baixa e o estorno** (Fase 3, F3-B39; PDV 10.12; MD 3.5.4, 3.5.6, 3.5.7, 7.3;
      SYNC 9.7, 9.26, 10.2, 10.4; D200 a D204, F3-Q13 e F3-Q14 decididas; migração `0032_comodato`;
      `estoques/comodato.ts`, `sync/handlers/vendas.ts`, `sync/handlers/vasilhame.ts`, `vendas/estorno-venda.ts`).
      - **Versões fora do anúncio até o F3-B53.** O `venda.finalizada` **v3** é o mesmo schema da v2

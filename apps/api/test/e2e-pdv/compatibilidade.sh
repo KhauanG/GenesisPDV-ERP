@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Matriz de compatibilidade do PDV instalado com a API desta árvore (Fase 3, F3-B7; padrões da Fase 3 › "Os blocos do PDV
 # que mudam a sincronização rodam a matriz de compatibilidade com o PDV mais antigo em uso"; README da API › decisões
-# 226 e 263): para cada tag `pdv-vX.Y.Z`, extrai o PDV daquela versão (git archive, sem checkout nem worktree), sobe a
+# 226 e 264): para cada tag `pdv-vX.Y.Z`, extrai o PDV daquela versão (git archive, sem checkout nem worktree), sobe a
 # API do e2e DESTA árvore (servidor.ts, que semeia também as linhas da Fase 3), roda o GenesisPDV.E2E.Tests DA TAG
 # contra ela (ativação, carga inicial, venda, caixa, revogação, recuperação do backup) e, com a API ainda no ar, confere
 # que algum terminal daquela versão informou os cursores do catalogo, do pessoas e do operacao além das linhas novas

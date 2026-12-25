@@ -5839,7 +5839,7 @@ reimpresso continua o original, com o número do caixa.
      pague 2 sem senha, o PIX aceito, recusado, misto e com a liberação do supervisor, o troco da oferta no dinheiro (e o
      troco máximo), o débito, o cartão com supervisor, a venda já paga, a volta da queda e da suspensão, a operação recusada, a promoção de outra loja ou vencida, o filtro, as
      consultas e a medida).
-128. **Cadastro rápido de cliente no caixa e `pessoas_locais`** (Fase 3, F3-B38; PDV 14.3; MD 4.4.9; SYNC 9.18; D82, D83,
+129. **Cadastro rápido de cliente no caixa e `pessoas_locais`** (Fase 3, F3-B38; PDV 14.3; MD 4.4.9; SYNC 9.18; D82, D83,
      D205, D206, D207). Migração EF só local (`20261225123942_PessoasLocais`), sem volta de cursor e sem pacote novo; nada
      na API, no shared ou no ERP (o handler é do F3-B37).
      - **Portão:** o `Ins` do F5 só abre o "Novo cliente" com `RecursoDisponivel("pessoa.criada_no_caixa", 1)` (o tipo no
@@ -5896,7 +5896,7 @@ reimpresso continua o original, com o número do caixa.
      teclado, o documento repetido, o inativo, a cidade fora do espelho, a liberação do supervisor com a auditoria e o
      supervisor sem a permissão, a dependência na Central, e sem handshake ou contra a API antiga o "Novo cliente" não
      abre).
-129. **Comodato no caixa: emprestar, termo em 2 vias e baixa** (Fase 3, F3-B40; PDV 10.12 [PDV-2] e 19.3; MD 4.4.16 e
+130. **Comodato no caixa: emprestar, termo em 2 vias e baixa** (Fase 3, F3-B40; PDV 10.12 [PDV-2] e 19.3; MD 4.4.16 e
      4.5; D84 = F3-Q13 (B), D200, D201, D209, D210). Migração EF só local (`20261225171413_CascosEmprestados`), sem volta de
      cursor e sem pacote novo; nada na API nem no ERP (a nuvem é do F3-B39). No shared, a liberação `comodato` passou de
      `ACOES_LIBERACAO_FASE3` para `ACOES_LIBERACAO_VENDA` (e para `eventos.conferencias.json`, que o

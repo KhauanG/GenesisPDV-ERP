@@ -182,7 +182,7 @@ function imprimir(codigo: number, r: RelatorioRecalculo): void {
 }
 
 /**
- * `db:recalcular-saldos` (Fase 2, F2-B3; README da API › decisões 147, 151 e 265): refaz `saldos_estoque` (desde o F2-B6
+ * `db:recalcular-saldos` (Fase 2, F2-B3; README da API › decisões 147, 151 e 266): refaz `saldos_estoque` (desde o F2-B6
  * também `saldos_lote` e a última compra; desde o F3-B39 o saldo de comodato pelos lançamentos do comodato) e confere
  * `produtos.custo_medio` pelo razão, empresa por empresa, com a role
  * dona, como o `db:migrate:empresas`. Sem `--corrigir`, só relata (código de saída 2 se algo diverge); com

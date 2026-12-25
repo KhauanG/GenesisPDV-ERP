@@ -1,5 +1,5 @@
 /**
- * Migração 0032 (Fase 3, F3-B39; MD 3.5.4, 3.5.7; README da API › decisão 265) numa empresa que já existia: a empresa
+ * Migração 0032 (Fase 3, F3-B39; MD 3.5.4, 3.5.7; README da API › decisão 266) numa empresa que já existia: a empresa
  * da 0031 (loja, cliente com relevâncias de todos os motivos de antes, casco com saldo de comodato zerado) recebe a
  * `movimentos_comodato` e o motivo `comodato` **sem mudar nenhum dado** (as linhas comparadas inteiras antes e
  * depois; o DROP/ADD do `ck_pessoas_relevancia_loja_motivo` sobre linhas existentes). Depois, direto no banco: os

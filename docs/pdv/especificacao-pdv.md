@@ -1777,7 +1777,7 @@ vale ficam na PDV-2.
      imprime o comprovante não fiscal **"Termo de empréstimo de vasilhame"** em 2 vias (cliente, quantidade, casco, valor de referência, assinatura); o saldo vai para
      `saldos_vasilhame_pessoas`. Pode emprestar todos ou parte dos faltantes. O termo sai com o CPF mascarado, com o código do
      cliente só quando ele já veio da nuvem, e com a linha "Documento não fiscal".
-     **Implementado no F3-B40** (README do PDV › decisão 129): o campo "Emprestar" do diálogo dos cascos aparece só com a
+     **Implementado no F3-B40** (README do PDV › decisão 130): o campo "Emprestar" do diálogo dos cascos aparece só com a
      chave, o cliente **cadastrado** na venda e a nuvem anunciando o `venda.finalizada` v3 (a onda R4, F3-B53); o limite é o
      saldo estimado do cliente **depois** do empréstimo (MD 4.5, somando todos os cascos), conferido ao emprestar, no `F10` e
      na conclusão; acima, a liberação `comodato` do supervisor com `pdv.vasilhame.comodato`; auditoria
@@ -1800,7 +1800,7 @@ vale ficam na PDV-2.
 **Devolução avulsa de cascos** (`F11` › `V` "Vasilhames", PDV-1): cliente devolve vazios sem comprar. Opções:
 registrar só a entrada dos vazios (PDV-1), desconto na venda atual pelo valor do casco (PDV-1), baixa do comodato
 (cliente identificado com saldo, PDV-2) ou crédito pelo valor do casco como **vale** (16.11, PDV-2). Devolução de casco que o cliente comprou é uma devolução de mercadoria (seção 23).
-Baixa do comodato (F3-B40; README do PDV › decisão 129): com a chave e o `vasilhame.movimentado` v2 anunciado. Com a
+Baixa do comodato (F3-B40; README do PDV › decisão 130): com a chave e o `vasilhame.movimentado` v2 anunciado. Com a
 venda do cliente cadastrado com saldo estimado, o `F3` do `F11` › `V` passa por descontar → só a entrada → **baixa do
 comodato**. Com o caixa livre (o cliente veio só devolver os vazios emprestados), o `F3` alterna só a entrada ↔ **baixa
 do comodato** e o diálogo busca o cliente (nome, apelido, CPF/CNPJ ou código, como o F5), sem exigir uma venda. Até o
@@ -2404,7 +2404,7 @@ são selecionáveis).
   `pessoas.limite_compras` gravado pela nuvem, que nasce com o valor de `pdv.limite_padrao_cliente_pdv` da loja
   (padrão 0: crediário só depois de aprovado no ERP; sincronizacao.md 9.18). Pessoa já existente na nuvem com
   `limite_compras` nulo usa o fallback geral `financeiro.limite_credito_padrao`.
-- **Implementado no F3-B38** (README do PDV › decisão 128): o `Ins` só abre com o tipo no `versoes_schema` do último
+- **Implementado no F3-B38** (README do PDV › decisão 129): o `Ins` só abre com o tipo no `versoes_schema` do último
   handshake (`RecursoDisponivel`, fora do anúncio até o F3-B53); sem a permissão, o supervisor libera; o documento já
   cadastrado (espelho ou `pessoas_locais`) não duplica: o diálogo mostra o achado e o `Enter` o usa (o inativo não: o
   aviso manda reativar pelo ERP ou usar só o CPF na nota); a busca do F5 dá um resultado por cliente (a local até a

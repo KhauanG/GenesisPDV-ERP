@@ -109,7 +109,7 @@ scripts/verificar-local.sh --mudancas origin/main  # só os jobs do que mudou (o
   lista quando a tag dela existe, e a que nenhum caixa usa mais sai. O PR que faz descer uma linha nova a acrescenta
   ao `apps/api/test/e2e-pdv/servidor.ts`, para o PDV das tags recebê-la. Tempo medido na sessão (25/12/2026): ~9 min
   (541 s o script sozinho, 08:50 o job na tabela) para as duas tags, ~4,5 min cada (a extração e o build Release do
-  PDV da tag mais o e2e dele). Decisões técnicas: README da API › decisão 263.
+  PDV da tag mais o e2e dele). Decisões técnicas: README da API › decisão 264.
 - No fim imprime a tabela job × resultado × tempo (também em `.verificacao-local/resumo.md`) e sai com ≠ 0 se algum
   job falhou. **A tabela vai no corpo do PR**, e é a de uma rodada completa: cada rodada apaga os logs e o resumo da
   anterior, e `--so`/`--pular` servem para repetir um job depois de uma correção (os outros saem como pulados). Na

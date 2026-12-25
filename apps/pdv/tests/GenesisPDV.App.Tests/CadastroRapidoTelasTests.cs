@@ -16,7 +16,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace GenesisPDV.App.Tests;
 
 /// <summary>
-/// Cadastro rápido de cliente no caixa (F5 › Ins; PDV 14.3; Fase 3, F3-B38; README › decisão 128), só pelo teclado: o
+/// Cadastro rápido de cliente no caixa (F5 › Ins; PDV 14.3; Fase 3, F3-B38; README › decisão 129), só pelo teclado: o
 /// "Novo cliente" grava a linha de <c>pessoas_locais</c> e o <c>pessoa.criada_no_caixa</c>, põe o cliente na venda, e a
 /// venda paga declara a pessoa como dependência (a Central mostra "depende de: cliente"); o documento que já existe não
 /// duplica (o Enter usa o achado; o inativo, não); a cidade fora do espelho não grava nada; a permissão (o supervisor

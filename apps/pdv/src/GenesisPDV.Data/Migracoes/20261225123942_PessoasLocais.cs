@@ -5,7 +5,7 @@
 namespace GenesisPDV.Data.Migracoes
 {
     /// <summary>
-    /// Fase 3, F3-B38 (README › decisão 128): só local, sem volta de cursor. Cria <c>pessoas_locais</c> (MD 4.4.9), o cliente
+    /// Fase 3, F3-B38 (README › decisão 129): só local, sem volta de cursor. Cria <c>pessoas_locais</c> (MD 4.4.9), o cliente
     /// do cadastro rápido do caixa (F5 › Ins, PDV 14.3), com o <c>nascimento</c>, o status <c>pendente</c>/<c>incorporada</c>
     /// e o <c>pessoa_id_final</c> do resultado do push, o <c>no_espelho_em</c> (a pessoa definitiva já chegou ao espelho: a
     /// linha sai da busca de vez) e o documento único (<c>uq_pessoas_locais_cpf_cnpj</c>). Não desce: sobe pelo

@@ -836,7 +836,7 @@ public sealed partial class DialogoClienteViewModel(VendaViewModel venda, Dialog
 }
 
 /// <summary>
-/// F5 › Ins Novo cliente, o cadastro rápido no caixa (PDV 14.3; MD 4.4.9; Fase 3, F3-B38; README › decisão 128): pessoa
+/// F5 › Ins Novo cliente, o cadastro rápido no caixa (PDV 14.3; MD 4.4.9; Fase 3, F3-B38; README › decisão 129): pessoa
 /// física ou jurídica (F2 alterna), nome, o documento obrigatório (CPF da física, D82; CNPJ da jurídica, D207), telefone,
 /// e-mail, nascimento e o endereço (opcional, todo ou nada). Enter grava a linha de <c>pessoas_locais</c> e o
 /// <c>pessoa.criada_no_caixa</c> num commit e põe o cliente na venda. Documento que já existe (no espelho ou num cadastro

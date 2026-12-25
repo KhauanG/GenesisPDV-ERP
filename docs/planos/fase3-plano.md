@@ -1562,7 +1562,7 @@ corpo do PR-17.
 - **Testes:** `scripts/testar-verificar-local.sh` (o job aparece, roda com `--so compatibilidade`, é escolhido pelo `--mudancas` e falha
   sem a tag); a matriz verde com as duas tags; o tempo medido vai no CONTRIBUTING.
 - **Pronto:** nenhum PR de nuvem fica verde no portão sem o caixa instalado ter vendido contra a API nova.
-- [**Feito (F3-B37A)** (README da API › decisão 263; SYNC 17.2; D211): como descrito. O `compatibilidade.sh` confere todas as
+- [**Feito (F3-B37A)** (README da API › decisão 264; SYNC 17.2; D211): como descrito. O `compatibilidade.sh` confere todas as
   tags antes de subir a API e sai com 2 e o `git fetch origin tag ...` das que faltam; o job vem depois do `e2e-sync`, no
   PostgreSQL 16 local. O `testar-verificar-local.sh` roda o `compatibilidade.sh` e a lista de verdade numa raiz falsa (API e
   `dotnet` dublês). O `pdv-v0.14.1` (as correções de 24/12/2026) entra na lista quando a tag existir; o `pdv-v0.10.0` saiu.
@@ -1601,7 +1601,7 @@ corpo do PR-17.
   limite padrão 0 e acima de 0 (a relevância `crediario`); repetição; venda retida pela pessoa e liberada depois com o cliente
   definitivo; o alias desce no `pessoas`; **o tipo não aparece em `versoes_schema`**.
 - **Pronto:** a venda de um cliente criado no caixa aparece no ERP ligada à pessoa definitiva.
-- [**Feito (F3-B37)** (README da API › decisão 264; README do ERP › decisão 117; SYNC 9.18; D83, D205, D206): como descrito.
+- [**Feito (F3-B37)** (README da API › decisão 265; README do ERP › decisão 117; SYNC 9.18; D83, D205, D206): como descrito.
   A higienização (`higienizarPessoaCaixa`) fica num ponto só e lista os campos mexidos no resultado e na auditoria; o
   município de outra UF ou fora dos 7 dígitos do IBGE tira o endereço inteiro; o autor só entra se existir em
   `usuarios`. A `relevanciaCompra` da venda passou a receber a data (o `criado_em` do caixa, com o teto do relógio); o
@@ -1630,7 +1630,7 @@ corpo do PR-17.
   na Central que espera o cadastro; TelasTests.
 - **Pronto:** critério 14.5 "cliente criado offline aparece no ERP após o push; se o CPF já existia, não duplica".
 - **Depende de:** F3-B37.
-- **[Feito (F3-B38)]** README do PDV › decisão 128; migração EF `20261225123942_PessoasLocais` (só local). A dependência
+- **[Feito (F3-B38)]** README do PDV › decisão 129; migração EF `20261225123942_PessoasLocais` (só local). A dependência
   do `vasilhame.movimentado` fica pronta para o F3-B40 (hoje o casco não leva cliente). Fora: a busca de CEP online
   (rota nova na API) e o limite de crediário do cliente local. Depois da revisão: a coluna local `no_espelho_em` marca de
   vez a linha cuja pessoa definitiva chegou ao espelho (o pull e o resultado do evento) e apaga dela os dados pessoais
@@ -1687,7 +1687,7 @@ corpo do PR-17.
     F3-B37A com o cliente de comodato no `servidor.ts`.
 - **Pronto:** a Definição de pronto do comodato do lado da nuvem.
 - **Depende de:** F3-B4, F3-B2, F3-B11, F3-B37 (o alias).
-- **[Feito (F3-B39)]** README da API › decisão 265 e README do ERP › decisão 118; migração `0032_comodato`. A v3 da venda é
+- **[Feito (F3-B39)]** README da API › decisão 266 e README do ERP › decisão 118; migração `0032_comodato`. A v3 da venda é
   o mesmo schema da v2 (o contrato já pedia a pessoa com `emprestados > 0`): só o handler muda, pela `versaoOrigem`. A v2 do
   vasilhame confere só a forma do vale (o conteúdo das linhas fica para o F3-B49). O `VASILHAME_EMPRESTADO` só sai com o casco
   que controla estoque; o comodato é gravado sempre. A relevância `comodato` fica com o saldo diferente de zero (o negativo
@@ -1727,7 +1727,7 @@ corpo do PR-17.
   bloco, porque o recurso nasce desligado e nada fiscal é emitido; o roteiro da R4 (F3-B53) diz que o dono só liga
   `pdv.vasilhame_comodato` depois do "ok" dele, com todos os caixas na 0.15.0 e a mínima marcada.
 - **Depende de:** F3-B39, F3-B38.
-- **[Feito (F3-B40)]** README do PDV › decisão 129; migração EF `20261225171413_CascosEmprestados` (só local, com a coluna
+- **[Feito (F3-B40)]** README do PDV › decisão 130; migração EF `20261225171413_CascosEmprestados` (só local, com a coluna
   `saldo_liberado_ate`: o saldo até o qual o supervisor liberou, para a conferência da conclusão não pedir de novo). Na
   demonstração, sem handshake, a venda com empréstimo grava a v3. A venda que nunca teve empréstimo não consulta a tabela. A
   baixa sugere o saldo do casco e manda o excedente como `entrada` sem a pessoa. No shared, a liberação `comodato` passou às

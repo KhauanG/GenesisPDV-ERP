@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 namespace GenesisPDV.Data.Tests;
 
 /// <summary>
-/// O cadastro rápido de cliente no banco local (PDV 14.3; MD 4.4.9; Fase 3, F3-B38; README › decisão 128): a linha de
+/// O cadastro rápido de cliente no banco local (PDV 14.3; MD 4.4.9; Fase 3, F3-B38; README › decisão 129): a linha de
 /// <c>pessoas_locais</c> e o <c>pessoa.criada_no_caixa</c> num commit; o documento único entre <c>pessoas</c> e
 /// <c>pessoas_locais</c>; a busca do F5 sobre as duas com um resultado só por cliente (pendente, incorporada e depois do
 /// pull); a marca <c>incorporada</c> com o <c>pessoa_id_final</c> do resultado; e o <c>no_espelho_em</c>: a pessoa que

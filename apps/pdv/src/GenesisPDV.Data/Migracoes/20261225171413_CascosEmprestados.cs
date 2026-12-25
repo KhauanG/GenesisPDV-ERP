@@ -5,7 +5,7 @@
 namespace GenesisPDV.Data.Migracoes
 {
     /// <summary>
-    /// Fase 3, F3-B40 (README › decisão 129): só local, sem volta de cursor. Cria <c>cascos_emprestados_venda</c> (MD
+    /// Fase 3, F3-B40 (README › decisão 130): só local, sem volta de cursor. Cria <c>cascos_emprestados_venda</c> (MD
     /// 4.4.16), os cascos emprestados em comodato num item cheio da venda (um por item cheio; o item nulo na venda
     /// reidratada da nuvem), com o valor de referência do termo e o saldo até o qual o supervisor liberou. Não sobe como
     /// tabela: vira os <c>emprestados</c> do bloco <c>vasilhames</c> do <c>venda.finalizada</c> v3. Nenhum dado existente

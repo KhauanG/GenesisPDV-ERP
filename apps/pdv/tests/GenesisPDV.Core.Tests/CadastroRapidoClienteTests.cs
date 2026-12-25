@@ -4,7 +4,7 @@ using GenesisPDV.Core.Pessoas;
 namespace GenesisPDV.Core.Tests;
 
 /// <summary>
-/// Cadastro rápido de cliente no caixa (PDV 14.3; Fase 3, F3-B38; README › decisão 128): os dígitos verificadores do
+/// Cadastro rápido de cliente no caixa (PDV 14.3; Fase 3, F3-B38; README › decisão 129): os dígitos verificadores do
 /// CPF e do CNPJ (o alfanumérico também), os campos da tabela da 14.3 e o documento obrigatório (D82: CPF da pessoa física;
 /// D207: CNPJ da jurídica). Documentos de teste (o CPF 529.982.247-25, o CNPJ 11.222.333/0001-81 e o exemplo alfanumérico
 /// da Receita).

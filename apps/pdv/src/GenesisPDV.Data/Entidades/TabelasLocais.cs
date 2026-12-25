@@ -450,7 +450,7 @@ public class CascoDescontadoVendaLocal
 
 /// <summary>
 /// <c>cascos_emprestados_venda</c> (só local, não sobe como tabela; MD 4.4.16; PDV 10.12 [PDV-2]; Fase 3, F3-B40; README ›
-/// decisão 129): os cascos emprestados em comodato num item cheio da venda (<c>CascoEmprestado</c> do Core), um por item
+/// decisão 130): os cascos emprestados em comodato num item cheio da venda (<c>CascoEmprestado</c> do Core), um por item
 /// cheio, gravados no mesmo commit da operação. Na nuvem viram os <c>emprestados</c> do bloco <c>vasilhames</c> (com a
 /// pessoa) e o <c>movimentos_comodato</c>; aqui existem para a venda recuperada depois de uma queda ou da suspensão não
 /// mandar os emprestados como devolvidos ("trazidos = devidos − cobrados"), para o termo de empréstimo e para o saldo
@@ -500,7 +500,7 @@ public class VendaSuspensaLocal
 }
 
 /// <summary>
-/// <c>pessoas_locais</c> (MD 4.4.9; PDV 14.3; Fase 3, F3-B38; README › decisão 128): o cliente do cadastro rápido do caixa
+/// <c>pessoas_locais</c> (MD 4.4.9; PDV 14.3; Fase 3, F3-B38; README › decisão 129): o cliente do cadastro rápido do caixa
 /// (F5 › Ins), gravado no mesmo commit do <c>pessoa.criada_no_caixa</c>, que sobe com esta linha. Fora do
 /// <c>Esquema.g.cs</c>: a nuvem não tem a tabela (ela cria ou junta a pessoa pelo documento, SYNC 9.18). O <c>id</c> é o
 /// que a venda leva no <c>cliente_id</c>; se a nuvem juntar com um cadastro que já existia, ele vira o

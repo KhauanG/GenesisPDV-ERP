@@ -1,4 +1,4 @@
--- Comodato na nuvem (F3-B39; MD 3.5.4, 3.5.6, 3.5.7; SYNC 9.26, 10.2, 10.4; D200 a D204; README da API › decisão 265):
+-- Comodato na nuvem (F3-B39; MD 3.5.4, 3.5.6, 3.5.7; SYNC 9.26, 10.2, 10.4; D200 a D204; README da API › decisão 266):
 -- o registro de cada empréstimo, baixa e estorno de casco em comodato (`movimentos_comodato`), de que o saldo do cliente
 -- (`saldos_vasilhame_pessoas`) é a soma, e o motivo `comodato` da relevância (quem deve cascos continua descendo ao
 -- caixa, em todas as lojas). Leve: uma tabela vazia e um CHECK trocado.

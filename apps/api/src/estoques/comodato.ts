@@ -1,6 +1,6 @@
 /**
  * Comodato de cascos na nuvem (PDV 10.12; MD 3.5.4, 3.5.6, 3.5.7; SYNC 9.26, 10.2, 10.4; F3-B39, README da API ›
- * decisão 265; D200 a D204). Um núcleo só, para o `venda.finalizada` v3 (o empréstimo), o `vasilhame.movimentado` v2
+ * decisão 266; D200 a D204). Um núcleo só, para o `venda.finalizada` v3 (o empréstimo), o `vasilhame.movimentado` v2
  * (a baixa), o cancelamento da venda pelo caixa e pelo ERP (o estorno do empréstimo, `vendas/estorno-venda.ts`) e o
  * `db:recalcular-saldos`:
  * - **o registro** (`lancarComodato`): cada lançamento em `movimentos_comodato` (D201), com sinal (empréstimo +, baixa e
@@ -36,7 +36,7 @@ export const ALERTA_VASILHAME_COMODATO_NEGATIVO = 'VASILHAME_COMODATO_NEGATIVO';
 export const RESOLUCAO_COMODATO_NEGATIVO = 'O saldo de comodato do cliente voltou a zero ou mais';
 
 /**
- * F3-B39 (README da API › decisão 265): cascos em comodato (saldo maior que 0) com uma pessoa já excluída do cadastro.
+ * F3-B39 (README da API › decisão 266): cascos em comodato (saldo maior que 0) com uma pessoa já excluída do cadastro.
  * Um aberto por pessoa e casco.
  */
 export const ALERTA_VASILHAME_COMODATO_PESSOA_EXCLUIDA = 'VASILHAME_COMODATO_PESSOA_EXCLUIDA';
@@ -233,7 +233,7 @@ export async function projetarSaldosComodato(
     } else {
       fechar.push(chaveNegativo);
     }
-    // O empréstimo que chegou depois da exclusão (decisão 265): a pessoa não desce mais aos caixas (a relevância
+    // O empréstimo que chegou depois da exclusão (decisão 266): a pessoa não desce mais aos caixas (a relevância
     // `comodato` só vale para a viva), então nenhum caixa a acha para a baixa. Só o ERP pode avisar.
     const chaveExcluida = `vasilhame_comodato_pessoa_excluida:${r.pessoa_id}:${r.produto_vasilhame_id}`;
     if (r.pessoa_excluida && quantidade > 0) {

@@ -29,7 +29,7 @@
  * (que o motor nunca deixa) numa consulta à parte. O `--corrigir` trava as de `saldos_lote` depois das de
  * `saldos_estoque`, como o motor, e regrava o lote divergente (criando a linha que falta).
  *
- * Comodato (F3-B39; README da API › decisão 265): na mesma transação da verificação, `saldos_vasilhame_pessoas`
+ * Comodato (F3-B39; README da API › decisão 266): na mesma transação da verificação, `saldos_vasilhame_pessoas`
  * contra a soma de `movimentos_comodato` por pessoa e casco (`conferirComodato`; os dois lados, a linha sem lançamento
  * com saldo e o lançamento sem linha); o `--corrigir` refaz os pares divergentes sob a trava pela mesma projeção do
  * comodato online (`projetarSaldosComodato`: o saldo pela soma, o alerta do saldo negativo e a relevância), com a

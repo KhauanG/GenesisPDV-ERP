@@ -1891,7 +1891,7 @@ controla estoque; o extrato da ficha da pessoa sai daqui. Não desce ao caixa.
   `(estorno_de_id) where estorno_de_id is not null`; CHECK `quantidade <> 0` e do sinal conforme o `tipo`; índice
   `(pessoa_id, produto_vasilhame_id)`; `fn_versao_local`; imutável e sem exclusão física. Migração `0032_comodato`; o
   `saldos_vasilhame_pessoas` é recalculado pela soma a cada lançamento, e o `recalcular-saldos` o confere (README da API ›
-  decisão 265).
+  decisão 266).
 
 ---
 
@@ -4754,7 +4754,7 @@ ERP, D205). Ao confirmar o evento, grava
 `pessoa_id_final` e marca `incorporada`; as vendas locais continuam com o id original (a nuvem resolve pelo alias).
 Checks: `tipo` em (`PF`, `PJ`), `status` em (`pendente`, `incorporada`), `incorporada` exige `pessoa_id_final`, `endereco`
 JSON válido; índice único `uq_pessoas_locais_cpf_cnpj` (filtrado, `cpf_cnpj` não nulo). Por "ainda não está no espelho"
-conta também o alias que aponta para a pessoa final e o mesmo CPF/CNPJ vivo no espelho (F3-B38; README do PDV › decisão 128).
+conta também o alias que aponta para a pessoa final e o mesmo CPF/CNPJ vivo no espelho (F3-B38; README do PDV › decisão 129).
 
 #### 4.4.10 `log_auditoria_local` e `log_local`
 
@@ -4825,7 +4825,7 @@ status, na transação da suspensão. Migração EF `VendasSuspensas`, sem volta
 
 Entram com os blocos delas (o número da subseção se confere na hora), só locais, fora do `Esquema.g.cs` e sem volta de cursor:
 
-- **`cascos_emprestados_venda`** (F3-B40, **feito**: migração EF `CascosEmprestados`; README do PDV › decisão 129): os
+- **`cascos_emprestados_venda`** (F3-B40, **feito**: migração EF `CascosEmprestados`; README do PDV › decisão 130): os
   cascos emprestados em comodato da venda, para ela sobreviver à queda e à suspensão e para o termo e o cancelamento
   saberem o que o cliente levou: `id TEXT PK`, `venda_id TEXT` (→ `vendas`, cascata), `item_venda_id TEXT` (o item cheio,
   único quando preenchido; nulo na venda reidratada, que o payload não liga ao item), `produto_vasilhame_id TEXT`,
