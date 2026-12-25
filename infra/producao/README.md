@@ -299,8 +299,8 @@ criado no painel da Hostinger fora do repositório, pelo dono ou pela sessão do
 | `downloadgenesis` | A | `<IP_DA_VPS>` |
 
 Para conferir: `getent hosts erp.grupoicebeer.com.br api.grupoicebeer.com.br download.grupoicebeer.com.br
-downloadgenesis.grupoicebeer.com.br` (os quatro com `<IP_DA_VPS>`). O Traefik pede o certificado ao Let's Encrypt no
-primeiro acesso de cada domínio (alguns segundos); o do `downloadgenesis` é pedido à parte (router próprio): com o
+downloadgenesis.grupoicebeer.com.br` (os quatro com `<IP_DA_VPS>`). O Traefik pede o certificado ao Let's Encrypt assim
+que o router de cada domínio entra no ar (alguns segundos); o do `downloadgenesis` é pedido à parte (router próprio): com o
 DNS dele ainda sem propagar, só ele falha (o Traefik tenta de novo depois), e o `download.` e a renovação dele não
 mudam. Com o DNS no ar, deixe **“Conferir a API e o ERP pelos domínios públicos” marcado** (o padrão) em toda
 implantação: é a conferência de ponta a ponta (DNS, certificado, Traefik e `/saude`). Desmarcar só faz sentido se o
@@ -2406,7 +2406,7 @@ no `estado.json`; o novo é o das lojas; cada versão nova do PDV continua vindo
   no `docker-compose.yml`: o `.env` de produção, que o `instalar.sh` não sobrescreve, continua valendo sem a linha, e
   a primeira implantação pelo vigia já põe o endereço no ar. O `compose.env.exemplo` traz a linha, para a instalação
   nova e para quem precisar trocar o nome (com o `:-`, a linha vazia também dá o padrão: não há como desligar o
-  segundo endereço pelo `.env`, e o certificado dele só é pedido quando alguém o acessa).
+  segundo endereço pelo `.env`; o Traefik pede o certificado dele assim que o router sobe).
 - **nginx: o mesmo `server`, um nome a mais.** `server_name ~^download(?:genesis)?\.` (antes `~^download\.`, que não
   casava com `downloadgenesis.`): os mesmos `location`, cabeçalhos e CSP; grupo sem captura, para o `$1` do
   `Content-Disposition` do instalador continuar o do `location`. `downloadx.`, `meudownload.`, `genesis.`, o do ERP ou
