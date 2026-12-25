@@ -701,11 +701,11 @@ Escolhas de comportamento das correções, com a opção mais conservadora (padr
   Parâmetros. (decisão 115)
 - **D199 = (A)** — "1.500" digitado num valor em dinheiro no caixa: o PDV não aceita e pede 1500 ou 1.500,00 (antes virava
   R$ 1,50). Peso e quantidade não mudam. (README do PDV › decisão 118)
-- **D200 = (A)** — Troco acima de R$ 500,00 (o valor muda em Configurações › PDV): o caixa pergunta e só a tecla S
+- **D275 = (A)** — Troco acima de R$ 500,00 (o valor muda em Configurações › PDV): o caixa pergunta e só a tecla S
   confirma. Troco de mais de R$ 99.999,99 é recusado: é código de barras lido no campo do valor. (decisão 119)
-- **D201 = (A)** — Se a luz cair logo depois do pagamento, a venda volta marcada como paga e o F10 fecha, sem cobrar de
+- **D276 = (A)** — Se a luz cair logo depois do pagamento, a venda volta marcada como paga e o F10 fecha, sem cobrar de
   novo. (decisão 120)
-- **D202 = (A)** — O casco cobrado não sai pelo F4: o operador informa os cascos trazidos no produto cheio. (decisão 121)
-- **D203 = (A)** — Backup do caixa: todos os dos últimos 7 dias e um de cada uma das 4 semanas anteriores. (decisão 122)
-- **D204 = (A)** — Cartão que pede supervisor: o PIN vem antes de passar o cartão, não depois. No crédito parcelado, vem
+- **D277 = (A)** — O casco cobrado não sai pelo F4: o operador informa os cascos trazidos no produto cheio. (decisão 121)
+- **D278 = (A)** — Backup do caixa: todos os dos últimos 7 dias e um de cada uma das 4 semanas anteriores. (decisão 122)
+- **D279 = (A)** — Cartão que pede supervisor: o PIN vem antes de passar o cartão, não depois. No crédito parcelado, vem
   depois da escolha das parcelas, para o supervisor ver o valor que será cobrado. (decisão 124)

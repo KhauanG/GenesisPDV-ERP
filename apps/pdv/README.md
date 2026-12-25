@@ -5674,7 +5674,7 @@ reimpresso continua o original, com o número do caixa.
      do pagamento, no preço digitado, no desconto e no acréscimo em R$ e no filtro de valor das vendas. `12.50`, `12.5`,
      `1500` e `1.500,00` continuam valendo; peso, quantidade e percentual não mudam ("1.500" kg é um quilo e meio).
      Testes: `ArredondamentoTests` e `CorrecoesCacaTelasTests` (fundo e pagamento).
-119. **Troco máximo com confirmação, e o código de barras no campo do valor** (24/12/2026, PDV 0.14.1; PDV 16.4; D200,
+119. **Troco máximo com confirmação, e o código de barras no campo do valor** (24/12/2026, PDV 0.14.1; PDV 16.4; D275,
      padrão pela recomendação). A `pdv.troco_maximo` existia no ERP e o caixa não a lia: um EAN bipado no campo do valor,
      com o Enter do leitor, fechava a venda com troco de trilhões. Agora o troco acima da chave (padrão R$ 500,00; a da
      loja vale antes da empresa) abre "Troco de R$ X. Confirma?", e só a tecla `S` (ou o botão) confirma: o Enter não,
@@ -5682,19 +5682,19 @@ reimpresso continua o original, com o número do caixa.
      Core recusa sempre, sem confirmação possível, com a mensagem do código de barras. No ERP, a chave perde o selo "sem efeito
      ainda" e ganha "Tem efeito a partir do PDV 0.14.1" (`VERSAO_PDV_DA_CHAVE`). Testes: `VendaRealTests`,
      `CorrecoesCacaTelasTests` e, no ERP, `configuracoes.spec.ts` e `ParametrosPdv.test.tsx`.
-120. **A venda já paga finaliza com F10 ou Enter** (24/12/2026, PDV 0.14.1; PDV 16.1, 32.3; D201, padrão pela
+120. **A venda já paga finaliza com F10 ou Enter** (24/12/2026, PDV 0.14.1; PDV 16.1, 32.3; D276, padrão pela
      recomendação). O pagamento e a finalização são duas gravações (o pagamento aprovado não pode se perder): a queda, ou
      a falha do banco, entre as duas deixava a venda com o total pago e sem saída, porque o F10 pedia mais um pagamento e
      a tela recusava ("não há saldo"). `Venda.Quitada` marca esse estado; o F10 na venda e o Enter ou o F10 na tela de
      pagamento finalizam sem cobrar de novo, a venda recuperada avisa "ela já está paga. F10 finaliza." e, quando a
      finalização é recusada por uma regra, a tela de pagamento abre com o motivo. Não finaliza sozinha na abertura: quem
      confirma é o operador, com o cliente na frente. Teste: `CorrecoesCacaTelasTests` (a queda simulada no banco).
-121. **O casco cobrado não sai pelo F4** (24/12/2026, PDV 0.14.1; PDV 10.12, 13.1; D202, padrão pela recomendação).
+121. **O casco cobrado não sai pelo F4** (24/12/2026, PDV 0.14.1; PDV 10.12, 13.1; D277, padrão pela recomendação).
      Cancelar só a linha "(casco)" tirava a cobrança e a venda subia sem casco cobrado e sem vazio devolvido. O Core
      recusa o cancelamento (inteiro ou em parte) da linha do casco, e a tela recusa antes de pedir o PIN: "Item de casco:
      informe os cascos trazidos no item do produto cheio (F3 nele e Enter pergunta de novo)." Pelo "Remover item" da janela
      do item, a recusa aparece na própria janela. Cancelar o item cheio continua levando o casco junto. Testes: `VasilhameTests` e `CorrecoesCacaTelasTests`.
-122. **A retenção do backup conta semanas do calendário** (24/12/2026, PDV 0.14.1; PDV 32.5; D203, padrão pela
+122. **A retenção do backup conta semanas do calendário** (24/12/2026, PDV 0.14.1; PDV 32.5; D278, padrão pela
      recomendação). As semanas eram contadas a partir de "agora": como a retenção roda a cada backup, o semanal de ontem
      mudava de semana hoje e era apagado, e no uso real não sobrava nada com mais de 8 dias. Agora a semana é a do
      calendário (segunda a domingo, UTC): fica o mais novo de cada uma das 4 semanas anteriores, além de todos os dos
@@ -5708,7 +5708,7 @@ reimpresso continua o original, com o número do caixa.
      seguintes; no envio, o lote de auditoria que falha não segura as vendas (menos na desativação, que só confirma com
      tudo enviado). O laço só para sem terminal, na demonstração e no terminal revogado. O `ServicoBackup` segue a mesma
      regra. Nada muda no protocolo. Testes: `CicloOnlineTests` e `CorrecoesCacaTelasTests`.
-124. **A liberação da forma vem antes da maquininha** (24/12/2026, PDV 0.14.1; PDV 16.2, 16.5; D204, padrão pela
+124. **A liberação da forma vem antes da maquininha** (24/12/2026, PDV 0.14.1; PDV 16.2, 16.5; D279, padrão pela
      recomendação). O cartão com "Exige supervisor" pedia o PIN depois de aprovado: negado, o cliente estava cobrado e a
      venda sem o pagamento. Agora o caixa pede as parcelas (com a confirmação do preço parcelado), depois a liberação e só
      então a maquininha: o supervisor vê e autoriza o valor que será cobrado, e o pagamento sai com ele, sem pedir de novo.
