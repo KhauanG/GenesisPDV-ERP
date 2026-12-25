@@ -1423,9 +1423,9 @@ cruzar_registro() {
 # abrir_registro: o registro desta VPS (o do bucket daqui mais o diário de uma rodada que parou no meio) conferido com a
 # lista de todas as versões lá fora. Deixa o registro da rodada em $REGISTRO, o que vale em $VALIDOS (e o que não é
 # arquivo de empresa em $VALIDOS.dumps), o que ninguém daqui fez em $ALERTAS_REGISTRO (já dito por alertar_sumico), a soma
-# de todas as versões em $BYTES_FORA e o $ENVIADOS vazio (as chaves que a rodada enviar ou tentar). Sem registro (a
-# primeira rodada, a VPS refeita, outro bucket), o que já está lá entra como herdado: não vira aviso, mas também não vale, e
-# vai de novo ($REGISTRO_NASCEU = 1). Falha com $MOTIVO_BUCKET e $CODIGO_BUCKET.
+# de todas as versões em $BYTES_FORA, e vazios o $ENVIADOS (as chaves que a rodada enviar ou tentar) e o $AVISADAS (as
+# que ela avisar). Sem registro (a primeira rodada, a VPS refeita, outro bucket), o que já está lá entra como herdado: não
+# vira aviso, mas também não vale, e vai de novo ($REGISTRO_NASCEU = 1). Falha com $MOTIVO_BUCKET e $CODIGO_BUCKET.
 abrir_registro() {
   local lista=$TRABALHO/versoes.lst guardado=$TRABALHO/registro.guardado novo=$TRABALHO/registro.novo r=0 origem n tipo frase
   ALVO_REGISTRO=$EXTERNA_ENDPOINT/$COPIA_EXTERNA_BUCKET REGISTRO_NASCEU=''
@@ -1471,7 +1471,8 @@ abrir_registro() {
   fi
   LC_ALL=C sort -s -t $'\t' -k2,2 "$novo" >"$guardado" || return 1
   VALIDOS=$TRABALHO/validos.lst ALERTAS_REGISTRO=$TRABALHO/alertas.lst ENVIADOS=$TRABALHO/enviados.lst
-  : >"$ENVIADOS" || return 1
+  AVISADAS=$TRABALHO/avisadas.lst
+  : >"$ENVIADOS" && : >"$AVISADAS" || return 1
   cruzar_registro "$lista" "$guardado" "$VALIDOS" "$ALERTAS_REGISTRO" >"$TRABALHO/registro.tsv" || return 1
   REGISTRO=$TRABALHO/registro.tsv
   awk -v p="$EXTERNA_ARQUIVOS/" 'index($0, p) != 1' "$VALIDOS" >"$VALIDOS.dumps" || return 1
@@ -1518,34 +1519,72 @@ conjunto_valido() {
     }' "$VALIDOS.dumps"
 }
 
-# avisar_diferente CHAVE: o que voltou de fora não é o que foi: não vale mais, e a rodada avisa.
-avisar_diferente() {
-  registrar I "$1"
-  alertar_sumico "a cópia $(LC_ALL=C tr -c 'A-Za-z0-9./_-' '?' <<<"$1" | cut -c1-120 | sed 's/?$//') lá fora não é mais a que foi enviada"
+# nome_de_fora CHAVE: o nome que veio do bucket de fora, só com letras, números e ./_- (o que chega ao log e ao estado).
+nome_de_fora() {
+  LC_ALL=C tr -c 'A-Za-z0-9./_-' '?' <<<"$1" | cut -c1-120 | sed 's/?$//'
 }
 
-# avisar_mexidas: do que foi reenviado nesta rodada (e por isso não passa pelo rodízio dela), o que estava lá fora com outro
-# tamanho que o enviado foi mexido no lugar. O bom já foi por cima, e a próxima rodada não teria como saber: roda também
-# quando a rodada para no meio. As diárias não entram.
+# marcar_diferente CHAVE: o que está lá fora não é o que foi enviado: um I no registro (não vale mais, e vai de novo) e a
+# chave em $AVISADAS. 1 = já marcada nesta rodada.
+marcar_diferente() {
+  ! grep -qxF -- "$1" "$AVISADAS" || return 1
+  printf '%s\n' "$1" >>"$AVISADAS"
+  registrar I "$1"
+}
+
+# avisar_diferente CHAVE: marcar_diferente e o aviso. O ja_fora de uma mensal e o rodízio podem chegar à mesma chave: o
+# aviso sai uma vez só na rodada.
+avisar_diferente() {
+  marcar_diferente "$1" || return 0
+  alertar_sumico "a cópia $(nome_de_fora "$1") lá fora não é mais a que foi enviada"
+}
+
+# avisar_mexidas: logo depois do abrir_registro, antes de qualquer envio. O que está lá fora com um tamanho diferente do
+# enviado (pela lista de versões; sem o tamanho no registro, não conta) foi mexido no lugar, sem versão nova: cada um
+# ganha o I e sai de $VALIDOS (vai de novo já nesta rodada, se ainda está na VPS). Tem de ser antes dos envios: o reenvio
+# põe por cima um do tamanho certo, e a rodada seguinte não teria como saber. Uma rodada morta no meio (o TERM do teto
+# da rodada, a implantação, um SIGKILL) já deixou o aviso no log e o I no diário; e o I que ficou no diário vira aviso de
+# novo aqui, porque o daquela rodada não chegou ao estado (se chegou e só o registro não foi gravado, avisa duas vezes).
+# As diárias ficam de fora do tamanho: não passam pelo rodízio, e o ja_fora as reenvia.
 avisar_mexidas() {
-  local mexidas=$TRABALHO/mexidas.lst n
-  awk -F'\t' -v enviados="$ENVIADOS" -v diarios="$EXTERNA_DIARIOS/" '
-    BEGIN { while ((getline c <enviados) > 0) foi[c] = 1 }
-    ($1 in foi) && $4 != $6 && index($1, diarios) != 1 { print $1 }' "$VALIDOS" >"$mexidas"
-  n=$(grep -c . "$mexidas" || true)
-  [ "$n" = 0 ] || alertar_sumico "$n cópia(s) mudaram de tamanho lá fora, sem versão nova ($(head -n 1 "$mexidas" | LC_ALL=C tr -c 'A-Za-z0-9./_\n-' '?' | cut -c1-90)$([ "$n" = 1 ] || echo ' ...'))"
-  rm -f "$mexidas"
+  local mexidas=$TRABALHO/mexidas.lst chave n primeira
+  {
+    awk -F'\t' 'NR > 1 && NF == 8 && $1 == "I" { print $2 }' "$REGISTRO_DIARIO"
+    awk -F'\t' -v d="$EXTERNA_DIARIOS/" 'index($1, d) != 1 && $6 != "" && $6 != "-" && $6 != "0" && $4 != $6 { print $1 }' \
+      "$VALIDOS" | tee "$mexidas.tamanho"
+  } | LC_ALL=C sort -u >"$mexidas"
+  n=0 primeira=''
+  while IFS= read -r chave; do
+    marcar_diferente "$chave" || continue
+    n=$((n + 1))
+    primeira=${primeira:-$chave}
+  done <"$mexidas"
+  if [ -s "$mexidas.tamanho" ]; then
+    awk -F'\t' -v m="$mexidas.tamanho" 'BEGIN { while ((getline c <m) > 0) fora[c] = 1 } !($1 in fora)' "$VALIDOS" >"$VALIDOS.novo" &&
+      mv -f "$VALIDOS.novo" "$VALIDOS"
+    awk -F'\t' -v m="$mexidas.tamanho" 'BEGIN { while ((getline c <m) > 0) fora[c] = 1 } !($1 in fora)' "$VALIDOS.dumps" >"$VALIDOS.novo" &&
+      mv -f "$VALIDOS.novo" "$VALIDOS.dumps"
+  fi
+  rm -f "$mexidas" "$mexidas.tamanho" "$VALIDOS.novo"
+  case "$n" in
+    0) ;;
+    1) alertar_sumico "a cópia $(nome_de_fora "$primeira") lá fora não é mais a que foi enviada" ;;
+    *) alertar_sumico "$n cópias lá fora não são mais as que foram enviadas ($(nome_de_fora "$primeira") ...)" ;;
+  esac
 }
 
 # conferir_rodizio: a cada rodada, uma cópia mensal e alguns arquivos (os conferidos há mais tempo) voltam e são comparados
 # com o sha256 do registro: o que se estragou ou mudou no próprio bucket, sem versão nova, também aparece.
-# O que foi reenviado nesta rodada (a troca da chave de abrir, um mês refeito) fica para a próxima: lá fora já está o novo,
-# e $VALIDOS ainda diz o de antes.
+# O que esta rodada enviou ou tentou enviar (a troca da chave de abrir, um mês refeito) fica para a próxima: lá fora já
+# está o novo, e $VALIDOS ainda diz o de antes. O que ela já avisou ($AVISADAS) também fica: não é avisado duas vezes.
 conferir_rodizio() {
   local lista=$TRABALHO/rodizio.lst volta=$TRABALHO/volta.age antigas=$TRABALHO/antigas.lst chave sha n=0
   : >"$lista"
-  # O $ENVIADOS vazio (a rodada comum) não pode esvaziar a lista: por isso o getline, e não o NR == FNR.
-  awk -F'\t' -v enviados="$ENVIADOS" 'BEGIN { while ((getline c <enviados) > 0) foi[c] = 1 } !($1 in foi)' "$VALIDOS" >"$antigas"
+  # As listas vazias (a rodada comum) não podem esvaziar o rodízio: por isso o getline, e não o NR == FNR.
+  awk -F'\t' -v enviados="$ENVIADOS" -v avisadas="$AVISADAS" 'BEGIN {
+    while ((getline c <enviados) > 0) fora[c] = 1
+    while ((getline c <avisadas) > 0) fora[c] = 1
+  } !($1 in fora)' "$VALIDOS" >"$antigas"
   awk -F'\t' -v p="$EXTERNA_MENSAIS/" 'index($1, p) == 1' "$antigas" | LC_ALL=C sort -t $'\t' -k5,5 | awk 'NR == 1' >>"$lista"
   awk -F'\t' -v p="$EXTERNA_ARQUIVOS/" 'index($1, p) == 1' "$antigas" | LC_ALL=C sort -t $'\t' -k5,5 |
     awk -v n="$EXTERNA_RODIZIO_ARQUIVOS" 'NR <= n' >>"$lista"
@@ -1601,8 +1640,8 @@ trazer_dump() {
 
 # ja_fora CHAVE SHA256_DO_DUMP: o dump cifrado já chegou inteiro lá fora, numa rodada que parou no meio? Só o que o registro
 # diz que esta VPS enviou, baixado e conferido com o sha256 dele; deixa o arquivo em $TRABALHO/volta.age e o sha256 em
-# $SHA_FORA. 1 = não está (ou não confere: vai de novo, e numa mensal é aviso, porque o reenviado não passa pelo rodízio);
-# 2 = o bucket de fora falhou.
+# $SHA_FORA. 1 = não está (ou não confere: vai de novo, e numa mensal é aviso, uma vez por rodada, porque o reenviado não
+# passa pelo rodízio dela); 2 = o bucket de fora falhou.
 ja_fora() {
   local volta=$TRABALHO/volta.age
   SHA_FORA=$(awk -F'\t' -v c="$1" -v o="$2" '$1 == c { s = ($3 == o) ? $2 : "" } END { print s }' "$VALIDOS.dumps")
@@ -1952,9 +1991,9 @@ copia_externa_agora() {
   log "cópia fora da VPS iniciada (bucket $COPIA_EXTERNA_BUCKET, $EXTERNA_ENDPOINT)"
   # Sem saber o que esta VPS já enviou (e o que há lá), nada vai: a próxima rodada tenta de novo.
   if abrir_registro; then
+    avisar_mexidas
     copiar_dias
     if ! parar_externa; then copiar_arquivos_externos; fi
-    avisar_mexidas
     if ! parar_externa; then conferir_rodizio; fi
   else
     falha_externa "$MOTIVO_BUCKET"

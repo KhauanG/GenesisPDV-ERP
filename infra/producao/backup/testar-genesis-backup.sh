@@ -2202,21 +2202,23 @@ rodar_externa agora || falha "a mensal refeita virou aviso de invasão: $(cat "$
 # Um arquivo que mudou de tamanho na VPS.
 por_objeto "$T/bucket" emp/1001/f1.jpg 'foto 1 maior' image/jpeg
 rodar_externa agora || falha "o arquivo com outro tamanho na VPS virou aviso de invasão: $(cat "$T/log")"
-# E o reenviado volta ao rodízio na rodada seguinte: mudado no lugar, é aviso; também quando mudou de tamanho lá fora (aí
-# ele vai de novo antes do rodízio).
+# E o reenviado volta ao rodízio na rodada seguinte: mudado no lugar, é aviso. Com outro tamanho lá fora, o aviso sai no
+# começo da rodada, antes de ele ir de novo.
 printf 'DUBLE lixo' | dd of="$T/externa/$k" conv=notrunc status=none
 vez_no_rodizio "$k"
 avisou "a cópia $k lá fora não é mais a que foi enviada"
 printf 'DUBLE lixo' | dd of="$T/externa/arquivos/$IMP/emp/1001/f1.jpg.age" conv=notrunc status=none
 avisou "a cópia arquivos/$IMP/emp/1001/f1.jpg.age lá fora não é mais a que foi enviada"
-printf x >>"$T/externa/arquivos/$IMP/emp/1001/f1.jpg.age"
-avisou "1 cópia(s) mudaram de tamanho lá fora, sem versão nova (arquivos/$IMP/emp/1001/f1.jpg.age)"
+f=arquivos/$IMP/emp/1001/f1.jpg.age
+printf x >>"$T/externa/$f"
+avisou "a cópia $f lá fora não é mais a que foi enviada"
 # O aviso do tamanho sai também se a rodada para antes do rodízio (o bom já foi por cima: a próxima não saberia).
-printf x >>"$T/externa/arquivos/$IMP/emp/1001/f1.jpg.age"
+printf x >>"$T/externa/$f"
 for n in 1 2 3; do por_objeto "$T/bucket" "emp/1001/g$n.jpg" "foto g$n" image/jpeg; done
 r=0
 FALHAS_EXTERNAS='PUT|arquivos/*/g1.jpg.age|503 PUT|arquivos/*/g2.jpg.age|503 PUT|arquivos/*/g3.jpg.age|503' rodar_externa agora || r=$?
-[ "$r" = 1 ] && [ "$(externo .arquivos_pendentes)" = 3 ] && grep -q 'ATENÇÃO: 1 cópia(s) mudaram de tamanho lá fora' "$T/log" || falha "a rodada parada perdeu o aviso: $r $(cat "$T/log")"
+[ "$r" = 1 ] && [ "$(externo .arquivos_pendentes)" = 3 ] && grep -q "ATENÇÃO: a cópia $f lá fora não é mais a que foi enviada" "$T/log" ||
+  falha "a rodada parada perdeu o aviso: $r $(cat "$T/log")"
 rodar_externa agora || falha "depois da rodada parada: $(cat "$T/log")"
 # Um dump da mensal mudado no lugar, com o mesmo tamanho, num mês que vai de novo na mesma rodada.
 kd=$(cd "$T/externa" && echo "mensais/${D4%-*}"/genesis_control.*.dump.age)
@@ -2242,7 +2244,47 @@ r=0
 ) || r=$?
 [ "$r" = 1 ] && grep -q "FALHOU dia $D4: " "$T/log" && ! grep -q 'Se a VPS foi invadida' "$T/log" || falha "o reenvio sem resposta virou aviso de invasão: $r $(cat "$T/log")"
 rodar_externa agora || falha "depois do reenvio sem resposta: $(cat "$T/log")"
-confere "rodízio: o que foi reenviado na mesma rodada (chave de abrir trocada, mês refeito, arquivo com outro tamanho, envio sem resposta) não vira aviso de invasão, e o que mudou no lugar antes ou depois dele, vira"
+# A rodada morta por TERM (o teto da rodada, a implantação) logo depois de reenviar o que mudou de tamanho lá fora: o aviso
+# já saiu, no log e com o I no diário, e a rodada seguinte o leva ao estado.
+printf x >>"$T/externa/$f"
+r=0
+(
+  eval "enviar_externo_duble() $(declare -f enviar_externo | tail -n +2)"
+  enviar_externo() {
+    enviar_externo_duble "$@" || return
+    kill -TERM "$BASHPID"
+  }
+  rodar_externa agora
+) || r=$?
+[ "$r" = 143 ] && grep -q "ATENÇÃO: a cópia $f lá fora não é mais a que foi enviada" "$T/log" &&
+  grep -qF "I"$'\t'"$f"$'\t' "$T/trabalho/registro-da-copia.diario" || falha "a rodada morta perdeu o aviso do tamanho: $r $(cat "$T/log")"
+avisou "a cópia $f lá fora não é mais a que foi enviada"
+# A mensal estragada lá fora (o mesmo tamanho), no mês que vai de novo, e o dump da VPS que falha depois do ja_fora: o
+# rodízio chega à mesma chave, e o aviso (com o I) sai uma vez só.
+kd=$(cd "$T/externa" && echo "mensais/${D4%-*}"/genesis_control.*.dump.age)
+apagar_fora "$k"
+printf 'DUBLE lixo' | dd of="$T/externa/$kd" conv=notrunc status=none
+vez_no_rodizio "$kd"
+antes=$(grep -cF "I"$'\t'"$kd"$'\t' "$T/bucket/backups/copia-externa-registro.tsv" || true)
+rm -f "$T/trazidos"
+r=0
+(
+  eval "trazer_dump_duble() $(declare -f trazer_dump | tail -n +2)"
+  trazer_dump() {
+    echo x >>"$T/trazidos"
+    [ "$(grep -c . "$T/trazidos")" -le 2 ] || {
+      CODIGO_BUCKET='' MOTIVO_BUCKET='falha de teste'
+      return 1
+    }
+    trazer_dump_duble "$@"
+  }
+  rodar_externa agora
+) || r=$?
+[ "$r" = 1 ] && grep -q "FALHOU dia $D4: falha de teste" "$T/log" && [ "$(grep -c "ATENÇÃO: a cópia $kd lá fora não é mais a que foi enviada" "$T/log")" = 1 ] &&
+  [ "$(grep -cF "I"$'\t'"$kd"$'\t' "$T/bucket/backups/copia-externa-registro.tsv")" = $((antes + 1)) ] ||
+  falha "a mensal estragada foi avisada mais de uma vez: $r $(grep -cF "I"$'\t'"$kd"$'\t' "$T/bucket/backups/copia-externa-registro.tsv") $(cat "$T/log")"
+rodar_externa agora || falha "depois da mensal estragada: $(cat "$T/log")"
+confere "rodízio: o que foi reenviado na mesma rodada (chave de abrir trocada, mês refeito, arquivo com outro tamanho, envio sem resposta) não vira aviso de invasão, e o que mudou no lugar antes ou depois dele, vira; o tamanho mudado lá fora é avisado antes dos envios (também numa rodada morta por TERM), e nada é avisado duas vezes na rodada"
 
 # O s3 de verdade (o curl dublê): o teto em todo pedido ao bucket de fora, também nas listagens; `.` e `..` na chave.
 cat >"$T/s3-real.sh" <<'FIM'
