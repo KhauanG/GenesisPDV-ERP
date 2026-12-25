@@ -678,7 +678,7 @@ libera o merge nem o comando da mudança na VPS, que serão pedidos à parte.
 ## Aval amplo do dono e a cópia fora da VPS — BV-B5 (24/12/2026)
 
 Em 24/12/2026 o dono disse que todas as dúvidas vão na opção recomendada e que aprova tudo (D180). As escolhas do
-BV-B5 (`docs/planos/banco-na-vps-plano.md` › BV-B5; o Backblaze B2 é a D163) não viraram pergunta: são as D181..D189,
+BV-B5 (`docs/planos/banco-na-vps-plano.md` › BV-B5; o Backblaze B2 é a D163) não viraram pergunta: são as D181..D189, D273 e D274,
 aplicadas pela recomendação, e o dono pode mudar qualquer uma. As D166..D179 estão reservadas para outro branch.
 
 - **D180** (decidida pelo dono, 24/12/2026) — Aval amplo do dono, 24/12/2026: as dúvidas seguem a recomendação; a
@@ -729,6 +729,15 @@ aplicadas pela recomendação, e o dono pode mudar qualquer uma. As D166..D179 e
     que estiver lá, seja de quem for;
   - **um arquivo de banco forjado não consegue rodar programa na VPS** ao ser restaurado. O que sobra: ele ainda mexeria no
     banco em que for restaurado, e por isso, depois de uma invasão, só se usa uma cópia de data anterior.
+- **D273 = (A)** (padrão aplicado pela recomendação (aval de 24/12/2026, D180); BV-B5, revisão da D189 de 25/12/2026) — Quando
+  o dono manda trazer de volta as fotos e os XMLs (`baixar-arquivos`), a VPS só aceita a versão que ela mesma enviou,
+  conferida com a lista dela, mesmo que alguém tenha trocado ou escondido o arquivo lá fora; o que não é dela não entra, e
+  o aviso da troca continua. Numa VPS refeita não há lista: vem o que está lá, e depois de uma invasão se usa o `--ate`.
+  (B) trazer o que estiver lá: a foto do invasor entraria no sistema e o aviso sumiria.
+- **D274 = (A)** (padrão aplicado pela recomendação (aval de 24/12/2026, D180); BV-B5, revisão da D189 de 25/12/2026) — Uma
+  cópia forjada com data futura não para mais o ensaio dos 3 meses: ele avisa, no meio e no fim, e ensaia com o dia e o mês
+  de verdade. Depois de uma invasão, os prazos do bucket voltam sem depender de o ensaio passar. (B) parar o ensaio: a
+  trava não deixa apagar a cópia forjada, e o dono ficaria meses sem a prova.
 
 ## Revisão do plano da Fase 3 — PR-24 a PR-30 (24/12/2026)
 

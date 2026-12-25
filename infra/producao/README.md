@@ -1354,7 +1354,7 @@ apagado nem alterado: D161); a migração só lê dele.
 
 Se a VPS se perder inteira (disco, conta invadida, erro de operação), a loja volta com os dados da madrugada: todo dia,
 depois do backup das 04:30, uma cópia **cifrada na VPS** dos bancos e dos arquivos vai para um bucket privado do
-**Backblaze B2** (D163, D180..D189; banco-na-vps BV-B5). Enquanto você não a liga, tudo funciona como antes e o
+**Backblaze B2** (D163, D180..D274; banco-na-vps BV-B5). Enquanto você não a liga, tudo funciona como antes e o
 `implantar.sh estado` diz `cópia fora da VPS: desligada`.
 
 **O que vai e por quanto tempo.**
@@ -1456,9 +1456,9 @@ avisa, e a trava segura os últimos 30 dias.
 | `testar` | Envia um arquivo pequeno, lê de volta e lista; confere se a chave é só desse bucket e avisa se ela apaga ou se falta a trava |
 | `agora` | Faz a cópia já (o que falta; o que já foi não vai de novo) |
 | `estado` / `listar` | A última cópia, o espaço usado e o último ensaio / os dias e meses que estão lá |
-| `ensaiar` | O ensaio dos 3 meses: o último dia restaurado ao lado, a última mensal e alguns arquivos abertos. Recusa uma cópia que não é a do backup desta VPS |
+| `ensaiar` | O ensaio dos 3 meses: o último dia restaurado ao lado, a última mensal e alguns arquivos abertos. Recusa uma cópia que não é a do backup desta VPS; as de datas futuras (forjadas) ele ignora e avisa |
 | `baixar <AAAA-MM-DD\|AAAA-MM> <pasta>` | Baixa e abre um dia ou um mês numa pasta nova, no formato do `restaurar --pasta` |
-| `baixar-arquivos` | Devolve ao armazenamento da VPS os arquivos que faltam nele (os fechados com a chave que você colar). Um que não abre conta como falha e os outros seguem |
+| `baixar-arquivos` | Devolve ao armazenamento da VPS os arquivos que faltam nele (os fechados com a chave que você colar), na versão que esta VPS enviou, mesmo que alguém a tenha trocado ou ocultado lá fora. Um que não abre ou não confere conta como falha e os outros seguem. Numa VPS refeita não há com o que comparar: vem o que está lá (depois de uma invasão, use o `--ate`) |
 | `--ate AAAA-MM-DD` no fim do `listar`, do `baixar` e do `baixar-arquivos` | As cópias como estavam lá fora no fim desse dia (ou `AAAA-MM-DDTHH:MM`, horário de Brasília), mesmo que alguém as tenha ocultado ou trocado depois |
 
 Quando a cópia falha, o backup da VPS continua `ok` e a implantação não para: ela tenta de novo a cada hora, sem
@@ -1478,7 +1478,11 @@ tempo é encerrada e continua depois.
 | `perto dos 10 GB grátis do Backblaze` (a partir de 8 GB) | Perto do limite grátis | Ponha um cartão com limite de gasto, ou fale com a sessão |
 | `cópia(s) trocada(s)`, `ocultada(s)`, `sumiram`, `objeto(s) lá fora que esta VPS não gravou` ou `não é mais a que foi enviada` (a rodada falha uma vez; o `estado` repete por 30 dias) | Alguém mexeu nas cópias lá no Backblaze: o sistema nunca apaga nem troca nada sem saber. O que ainda está na VPS já foi enviado de novo | Se não foi você, trate como invasão: [Se a VPS foi invadida](#se-a-vps-foi-invadida) |
 | `o registro do que foi enviado sumiu do bucket da VPS` | Alguém apagou, na VPS, a lista do que ela enviou; tudo vai de novo | Se não foi você, trate como invasão |
-| `o ensaio FALHOU: ... não é a do backup desta VPS`, `não é a que esta VPS enviou`, `não é o arquivo da VPS` ou `datas que ainda não chegaram` | A cópia de fora não é a que a VPS mandou. Nada dela foi restaurado, e nenhum banco ficou | Se o backup do dia foi refeito há pouco, rode `copia-externa agora` e repita. Se continuar, trate como invasão |
+| `há cópias lá fora de datas que ainda não chegaram` (o ensaio continua, com o dia e o mês de verdade) | Alguém gravou lá uma cópia com data futura, para se passar pela mais nova. O ensaio não a usa e nada dela foi restaurado | Se não foi você, trate como invasão. Não precisa apagá-la (a trava nem deixa, por 30 dias): as regras de prazo do bucket a ocultam e depois a apagam sozinhas |
+| `FALHOU emp/...: a versão que está lá fora não foi enviada por esta VPS` ou `não é o que esta VPS enviou`, no `baixar-arquivos` | O arquivo foi trocado lá fora; o trocado não entrou na VPS | Repita com `--ate` e uma data anterior à troca, e trate como invasão |
+| `arquivo(s) lá fora que esta VPS nunca enviou foram ignorados`, no `baixar-arquivos` | Alguém gravou arquivos com nomes que a VPS não conhece; não entraram nela | Trate como invasão. Se faltar algum arquivo no ERP, fale com a sessão |
+| `o registro do que esta VPS enviou sumiu do bucket dela`, no `baixar-arquivos` | Sem essa lista não dá para saber quais arquivos lá fora são os da VPS. Nada foi gravado | Trate como invasão |
+| `o ensaio FALHOU: ... não é a do backup desta VPS`, `não é a que esta VPS enviou` ou `não é o arquivo da VPS` | A cópia de fora não é a que a VPS mandou. Nada dela foi restaurado, e nenhum banco ficou | Se o backup do dia foi refeito há pouco, rode `copia-externa agora` e repita. Se continuar, trate como invasão |
 | `o ensaio parou: a VPS não tem o backup do dia ...` | Não há com o que comparar (VPS refeita há pouco, por exemplo) | `implantar.sh backup agora`, depois `copia-externa agora`, e repita |
 | `o CREATE DATABASE do dump ... fora do formato esperado` | O arquivo do banco não foi feito pelo `pg_dump` desta instalação: estragado ou forjado. Nada foi criado | Não insista nessa cópia: use outra data e mande a linha à sessão |
 | `esta chave não abre esta cópia` ou `esta chave não abre nenhum arquivo lá fora` | Colou outra chave, ou a cópia é de antes de trocá-la | Use a que valia na data da cópia |
@@ -1503,7 +1507,13 @@ Vale também se a chave do Backblaze vazou. **O prazo conta**: o que foi ocultad
 4. **Chave de abrir nova.** Na VPS nova, no ar, rode o `configurar` com os valores do passo 1 e responda `n` em "Manter a
    mesma?": as cópias feitas daqui em diante só abrem com ela, e uma forjada com a chave antiga não se mistura.
    Guarde a antiga também (as cópias de antes da invasão pedem ela).
-5. **Religue os prazos.** Com o `ensaiar` verde, ponha de volta no site as quatro regras do plano B acima.
+5. **Religue os prazos.** Com a VPS nova recuperada, faça `backup agora`, `copia-externa agora` e o `ensaiar`, e ponha de
+   volta no site as quatro regras do plano B acima. As cópias que o invasor gravou com data futura não travam o
+   `ensaiar` (ele só avisa) e somem com as regras: ocultadas 30 dias (`diarios/`) ou 365 (`mensais/`) depois de
+   gravadas. Se quiser tirá-las da vista antes, no site, em **Browse Files**, use *Hide* no `manifesto.json.age` de cada
+   data futura (só esconde; a trava não deixa apagar nos primeiros 30 dias). Se o `ensaiar` falhar por outro motivo,
+   mande a mensagem à sessão, mas não deixe o bucket sem regras por causa dele: depois de recuperado o que você
+   precisava, sem elas ele só cresce.
 
 ### Baixar uma cópia para fora da VPS
 
@@ -3019,8 +3029,15 @@ ficaram com o faturamento suspenso, para containers na VPS).
   registro: pega o que mudou no lugar, sem versão nova. É tráfego de saída, dentro do grátis do B2 (3× o guardado por mês).
 - **Sem registro** (a primeira rodada numa VPS refeita, ou outro bucket), o que já está lá entra como herdado: uma linha
   `ATENÇÃO` no log, sem falha, mas também sem confiança (os dias da VPS e o mês vão de novo). O `baixar-arquivos` registra
-  o que devolveu, para as fotos não irem todas outra vez. Se já havia registro e ele sumiu, é aviso.
-- **O `ensaiar` compara antes de restaurar (D189):** datas futuras recusam; o manifesto do dia tem de ser igual ao do bucket da
+  o que devolveu, para as fotos não irem todas outra vez. Se já havia registro e ele sumiu, é aviso (e o
+  `baixar-arquivos` recusa, sem criar outro no lugar, que esconderia o aviso da rodada seguinte).
+- **O `baixar-arquivos` com o registro (D273):** `escolher_arquivos` junta o registro, as versões de fora e os arquivos da
+  VPS. De um arquivo que a VPS enviou, vem a versão registrada (pelo `versionId`), conferida com o sha256 do registro, também
+  quando a atual é outra ou está oculta. O que já estava lá quando o registro nasceu (VPS refeita) vem sem essa prova, mas
+  só na versão vista naquela hora. Uma versão que não é da VPS conta como falha, e um nome que ela nunca enviou é ignorado
+  com `ATENÇÃO`; nenhum dos dois ganha registro, e a rodada seguinte ainda avisa. O `--ate` segue a mesma regra.
+- **O `ensaiar` compara antes de restaurar (D189, D274):** datas futuras ficam de fora da escolha, com aviso no log e
+  junto do resultado (se recusassem, um objeto forjado que a trava não deixa apagar pararia o ensaio por meses); o manifesto do dia tem de ser igual ao do bucket da
   VPS, e um dia que ela não tem para (sem opção de forçar: `backup agora` e `copia-externa agora` resolvem). A mensal é
   conferida pelo registro, porque o dia dela pode já ter saído da VPS ou sido refeito.
 - **O que vem do dump e vai ao `psql` (D189):** o `CREATE DATABASE` e os `ALTER DATABASE ... SET` têm de caber num formato

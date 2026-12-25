@@ -364,7 +364,7 @@ pelo Traefik de teste e o nginx do ERP.
 
 ### BV-B5 — Cópia diária fora da VPS (Backblaze B2)
 
-**Estado:** planejado em 24/12/2026 (D163 = (A) Backblaze B2; as escolhas abaixo são as D181..D189, padrão aplicado pela
+**Estado:** planejado em 24/12/2026 (D163 = (A) Backblaze B2; as escolhas abaixo são as D181..D189, D273 e D274, padrão aplicado pela
 recomendação com o aval do dono, D180). **Feito, verificado, commitado** em 24/12/2026 (achados da revisão corrigidos),
 com os desvios abaixo. PR próprio, branch `claude/bv-b5-copia-fora-vps`, rigor
 completo (dados, segredos e infra). Sem migração, sem nada no ERP ou no caixa.
@@ -408,6 +408,8 @@ restaura de uma pasta com o formato do dia) e a trava. O `copiar-bucket` **não*
 | **D187** | Conferência | Todo dia, baixar de volta os dumps cifrados e comparar o sha256; ao configurar e a cada **3 meses**, o dono roda o ensaio que baixa, decifra e restaura em bancos de teste, apagados no fim |
 | **D188** | O que o dono faz | Uma vez, ~20 minutos: criar a conta, colar **um** comando no PowerShell do computador dele (cria o bucket, as regras e a chave limitada) e rodar `copia-externa configurar` na VPS. Nenhuma chave passa pelo chat, e a chave mestra nunca vai para a VPS |
 | **D189** | A chave da cópia roubada (revisão de segurança D63) | A VPS guarda o registro do que enviou e o confere todo dia com o que está lá: o que foi trocado, ocultado ou forjado vira aviso, não conta como cópia e vai de novo; 180 dias de recuperação nas mensais e nos arquivos (o dobro do intervalo do ensaio); o `ensaiar` só restaura a cópia igual à da VPS e abre também a mensal e uma amostra dos arquivos; o que vem do dump só vai ao `psql` num formato fechado |
+| **D273** | O `baixar-arquivos` com a cópia trocada lá fora (revisão da D189) | Com registro, só a versão que a VPS enviou, conferida com o sha256 dele, também se foi trocada ou ocultada; o que não é dela não entra nem ganha registro (a rodada seguinte ainda avisa). Sem registro (VPS refeita), o que está lá; se o registro sumiu, recusa |
+| **D274** | Cópias forjadas com data futura no `ensaiar` (revisão da D189) | Avisa, no log e junto do resultado, e ensaia com o dia e o mês de verdade; no roteiro da invasão, as regras de prazo voltam sem depender do ensaio verde |
 
 **Arquivos.** `infra/producao/backup/Dockerfile` (`age`), `backup/genesis-backup.sh`, `backup/testar-genesis-backup.sh`,
 `backup/preparar-b2.ps1` (novo) e o teste dele, `docker-compose.yml`, `instalar.sh`, `implantar.sh`,
@@ -548,9 +550,12 @@ segurança do PR (D63) não deixa achado aberto. **Em produção**, a pendência
   arquivos sumia em 90 dias, menos que o intervalo do ensaio (92): 180, com o lembrete no calendário do dono e o ensaio
   abrindo também a mensal e uma amostra dos arquivos; (3) a mensal era aceita só pelo metadado, que a chave da cópia
   escreve: agora só pelo registro, com todos os dumps; (4) o `ensaiar` restaurava o dia de data mais alta, forjado ou
-  não: agora só o que é igual ao backup da VPS, nunca uma data futura; (5) um `\!` no `CREATE DATABASE` ou no `ALTER
+  não: agora só o que é igual ao backup da VPS, nunca uma data futura (ignorada com aviso, D274); (5) um `\!` no `CREATE DATABASE` ou no `ALTER
   DATABASE` do dump virava comando no container: formato fechado e `psql -c`. **Risco aceito:** o SQL de dentro de um dump
   forjado ainda roda no banco num `restaurar --pasta` à mão (o README manda usar uma data de antes da invasão).
+- **Depois da revisão dessa correção (25/12/2026, D273 e D274),** dois problemas corrigidos: o `baixar-arquivos` baixava a versão
+  atual de fora sem olhar o registro, punha o arquivo do invasor na VPS e o registrava como bom (o aviso sumia); e um
+  objeto com data futura parava o `ensaiar`, que por sua vez era a condição para religar os prazos depois de uma invasão.
 - O `ultimo_sucesso` só anda com um dia novo lá fora, para o aviso de 48 h também pegar um backup parado.
 - O `preparar-b2.ps1` foi testado com o PowerShell 7.6 contra uma API de mentira (`testar-preparar-b2.sh`, no CI e no
   `verificar-local.sh`; sem o `pwsh`, só confere o formato). O 5.1 do Windows continua não coberto.
@@ -707,5 +712,5 @@ comentário do nginx), no PDV ou no teto de 3136 MiB.
 ## Decisões e documentos que este plano atualiza
 
 D13 (a infra de produção), D70 (sem Actions: o roteiro é manual na VPS), D119 (o vigia: a recusa proposital do primeiro
-merge), D161..D165 (novas), D180..D189 (BV-B5). `infra/producao/README.md`, `apps/api/README.md` (253), `docs/andamento.md`,
+merge), D161..D165 (novas), D180..D274 (BV-B5). `infra/producao/README.md`, `apps/api/README.md` (253), `docs/andamento.md`,
 `docs/roadmap.md`, `docs/planos/decisoes-do-dono.md`, `CLAUDE.md`.

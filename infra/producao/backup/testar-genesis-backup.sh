@@ -1760,12 +1760,13 @@ mv "$T/bucket/backups/$DIA" "$T/dia-guardado"
 recusou_ensaio "a VPS não tem o backup do dia $DIA para comparar"
 [ ! -e "$T/ensaiou" ] || falha "um dia que a VPS não tem chegou à restauração"
 mv "$T/dia-guardado" "$T/bucket/backups/$DIA"
+# Forjadas para o futuro, elas não travam o ensaio: ficam de fora da escolha, com o aviso no começo e junto do resultado.
 cp -a "$T/externa/diarios/$DIA" "$T/externa/diarios/2099-01-01"
-recusou_ensaio 'há cópias lá fora de datas que ainda não chegaram (2099-01-01)'
-rm -rf "$T/externa/diarios/2099-01-01"
 cp -a "$T/externa/mensais/${DIA%-*}" "$T/externa/mensais/2099-01"
-recusou_ensaio 'há cópias lá fora de datas que ainda não chegaram (2099-01)'
-rm -rf "$T/externa/mensais/2099-01"
+rodar_ensaio && grep -q "ENSAIO OK: a cópia do dia $DIA,.*; a do mês ${DIA%-*} " "$T/log" &&
+  tail -n 1 "$T/log" | grep -q 'ATENÇÃO: o ensaio passou, mas há cópias lá fora de datas que ainda não chegaram (2099-01-01 2099-01)' &&
+  [ "$(grep -c 'datas que ainda não chegaram' "$T/log")" = 2 ] || falha "ensaio com datas futuras forjadas: $(cat "$T/log")"
+rm -rf "$T/externa/diarios/2099-01-01" "$T/externa/mensais/2099-01"
 # A mensal e os arquivos também são abertos (D189).
 cp "$T/externa/diarios/$DIA/manifesto.json.age" "$T/externa/mensais/${DIA%-*}/manifesto.json.age"
 recusou_ensaio "a cópia mensal de ${DIA%-*} lá fora não é a que esta VPS enviou"
@@ -1777,7 +1778,7 @@ recusou_ensaio 'nenhum arquivo das empresas está lá fora fechado com esta chav
 rm -rf "$T/externa" "$T/bucket/emp" && mv "$T/guardado" "$T/externa"
 rodar_externa baixar-arquivos <<<"$PRIVADA" && rodar_ensaio || falha "ensaio depois das recusas: $(cat "$T/log")"
 grep -q 'arquivo(s) das empresas abrem e são iguais aos da VPS' "$T/log" && grep -q "a cópia do mês ${DIA%-*} .* abre" "$T/log" || falha "ensaio: $(cat "$T/log")"
-confere "ensaiar recusa antes de restaurar qualquer coisa: a cópia que não é a do backup da VPS (bem fechada, com outro dump), o dia que a VPS não tem e as datas futuras; e confere a mensal e uma amostra dos arquivos"
+confere "ensaiar recusa antes de restaurar qualquer coisa: a cópia que não é a do backup da VPS (bem fechada, com outro dump) e o dia que a VPS não tem; as datas futuras forjadas viram aviso e não o travam; e confere a mensal e uma amostra dos arquivos"
 
 
 # O testar com o que o Backblaze diz da chave (b2_authorize_account, dublê).
@@ -1967,7 +1968,15 @@ por_externo() { # chave conteúdo
   por_externo "arquivos/$IMP2/emp/1001/a-lixo.bin.age" 'isto não é uma cópia'
 )
 # O dublê é um disco: um nome com `..` só entra pela listagem.
-printf 'arquivos/%s/emp/../backups/estado.json.age\narquivos/%s/emp/1001//x.age\narquivos/%s/outra/1001/x.age\n' "$IMP2" "$IMP2" "$IMP2" >"$T/externa.pastas"
+VERSOES_EXTRAS=$(printf '<Version><Key>arquivos/%s</Key><VersionId>1</VersionId><IsLatest>true</IsLatest><LastModified>2026-11-13T07:40:00.000Z</LastModified><ETag>x</ETag><Size>9</Size></Version>' \
+  "$IMP2/emp/../backups/estado.json.age" "$IMP2/emp/1001//x.age" "$IMP2/outra/1001/x.age")
+echo '{"status":"ok"}' >"$T/x"
+enviar "$T/x" backups/estado.json application/json
+# Com o registro desta VPS, o que ela nunca enviou nem é baixado.
+rodar_externa baixar-arquivos <<<"$OUTRA" && grep -q '1 arquivo(s) lá fora que esta VPS nunca enviou foram ignorados' "$T/log" &&
+  [ ! -e "$T/bucket/emp/1001/a-lixo.bin" ] && [ "$(cat "$T/bucket/emp/1001/foto.jpg")" = jpeg ] || falha "o que a VPS nunca enviou: $(cat "$T/log")"
+# Numa VPS refeita (sem registro nem estado) ele é tentado, e não abre.
+rm -rf "${T:?}/bucket/emp" "$T/bucket/backups"/copia-externa* "$T/trabalho/registro-da-copia.diario"
 echo '{"status":"ok"}' >"$T/x"
 enviar "$T/x" backups/estado.json application/json
 estado_antes=$(sha256sum "$T/bucket/backups/estado.json")
@@ -1978,7 +1987,7 @@ rodar_externa baixar-arquivos <<<"$OUTRA" || r=$?
   falha "baixar-arquivos com o primeiro estragado: $r $(cat "$T/log")"
 grep -q '3 objeto(s) lá fora com nome fora do formato' "$T/log" && [ "$(grep -c '^PUT ' "$T/chamadas")" = 1 ] &&
   [ "$(sha256sum "$T/bucket/backups/estado.json")" = "$estado_antes" ] || falha "nome que sai de emp/: $(cat "$T/log" "$T/chamadas")"
-rm -f "$T/externa.pastas"
+VERSOES_EXTRAS=''
 grep -q 'mais 2 arquivo(s) fechado(s) com outra chave' "$T/log" || falha "faltou dizer dos fechados com a antiga: $(cat "$T/log")"
 rodar_externa baixar-arquivos <<<"$PRIVADA" && [ "$(cat "$T/bucket/emp/1001/apagado.bin")" = antigo ] || falha "a chave antiga: $(cat "$T/log")"
 confere "chave de abrir trocada: os dias, o mês e os arquivos vão de novo com a nova, e a troca pela metade não estraga o que havia; baixar-arquivos: um que não abre não para os outros, um nome fora de emp/<código>/ é recusado"
@@ -2082,10 +2091,53 @@ avisou '2 objeto(s) lá fora que esta VPS não gravou (diarios/2099-01-01/manife
 rm -rf "$T/externa/arquivos/$IMP/emp/1001/f1.jpg.age"*
 avisou '1 cópia(s) sumiram lá fora'
 [ -e "$T/externa/arquivos/$IMP/emp/1001/f1.jpg.age" ] || falha "o arquivo que sumiu não voltou"
-# O registro apagado do bucket da VPS: aviso, e tudo vai de novo.
+# O arquivo sumiu da VPS e alguém gravou outro por cima lá fora, bem cifrado (a chave pública é pública): o baixar-arquivos
+# traz o que a VPS enviou, não o do invasor, e não apaga o aviso da rodada seguinte.
+k=arquivos/$IMP/emp/1001/f1.jpg.age
+trocar_bem_cifrado() { # chave
+  (
+    situacao_externa
+    CURL_CFG_EXTERNA=$T/cfg-externa
+    preparar_externa
+    printf 'conteudo do invasor' >"$T/x"
+    cifrar "$T/x" "$T/y2"
+    na_externa s3 PUT "$(uri_chave "$1")" '' -T "$T/y2" -H "x-amz-content-sha256: $(sha256sum "$T/y2" | cut -d' ' -f1)" -H "Content-MD5: $(md5_base64 "$T/y2")" -o /dev/null
+  )
+}
+trocar_bem_cifrado "$k"
+rm -rf "${T:?}/bucket/emp" "${T:?}/bucket.meta/emp"
+rodar_externa baixar-arquivos <<<"$PRIVADA" || falha "baixar-arquivos com a cópia trocada: $(cat "$T/log")"
+[ "$(cat "$T/bucket/emp/1001/f1.jpg")" = 'foto 1' ] && grep -q '1 arquivo(s) foram trocados ou ocultados lá fora: volta a versão que esta VPS enviou' "$T/log" ||
+  falha "o conteúdo do invasor entrou na VPS: $(cat "$T/bucket/emp/1001/f1.jpg") $(cat "$T/log")"
+avisou "1 cópia(s) trocada(s) lá fora ($k)"
+# Ocultado: idem, mesmo sem --ate.
+ocultar "$k"
+rm -rf "${T:?}/bucket/emp" "${T:?}/bucket.meta/emp"
+rodar_externa baixar-arquivos <<<"$PRIVADA" && [ "$(cat "$T/bucket/emp/1001/f1.jpg")" = 'foto 1' ] || falha "baixar-arquivos com a cópia ocultada: $(cat "$T/log")"
+avisou '1 cópia(s) ocultada(s) lá fora antes do prazo'
+# O registro apagado do bucket da VPS: o baixar-arquivos não a toma por uma VPS refeita (nem esconde o aviso).
 rm -f "$T/bucket/backups/copia-externa-registro.tsv"*
+trocar_bem_cifrado "$k"
+rm -rf "${T:?}/bucket/emp" "${T:?}/bucket.meta/emp"
+r=0
+rodar_externa baixar-arquivos <<<"$PRIVADA" || r=$?
+[ "$r" = 1 ] && [ ! -e "$T/bucket/emp" ] && grep -q 'o registro do que esta VPS enviou sumiu' "$T/log" || falha "baixar-arquivos sem o registro: $r $(cat "$T/log")"
+por_objeto "$T/bucket" emp/1001/f1.jpg 'foto 1' image/jpeg
+# E a rodada: aviso, e tudo vai de novo.
 avisou 'o registro do que foi enviado sumiu do bucket da VPS'
-confere "o que uma chave roubada faz lá fora (trocar por cima, também a mensal com o metadado certo; ocultar um dump; gravar um dia ou mês futuro), o que sumiu e o registro apagado: aviso, e o que ainda está na VPS vai de novo"
+confere "o que uma chave roubada faz lá fora (trocar por cima, também a mensal com o metadado certo; ocultar um dump; gravar um dia ou mês futuro), o que sumiu e o registro apagado: aviso, e o que ainda está na VPS vai de novo; baixar-arquivos traz só o que a VPS enviou"
+
+# Numa VPS refeita (sem registro), a primeira vez confia no que está lá; o que alguém trocar depois disso, não.
+rm -rf "${T:?}/bucket/emp" "${T:?}/bucket.meta/emp" "$T/bucket/backups"/copia-externa* "$T/trabalho/registro-da-copia.diario"
+r=0
+FALHAS='PUT|emp/*|500' rodar_externa baixar-arquivos <<<"$PRIVADA" || r=$?
+[ "$r" = 1 ] && [ ! -e "$T/bucket/emp/1001/f1.jpg" ] || falha "o envio à VPS deveria falhar: $r $(cat "$T/log")"
+trocar_bem_cifrado "$k"
+r=0
+rodar_externa baixar-arquivos <<<"$PRIVADA" || r=$?
+[ "$r" = 1 ] && [ ! -e "$T/bucket/emp/1001/f1.jpg" ] && grep -q 'FALHOU emp/1001/f1.jpg: a versão que está lá fora não foi enviada por esta VPS.*--ate' "$T/log" ||
+  falha "a troca depois do registro novo: $r $(cat "$T/log")"
+confere "baixar-arquivos numa VPS refeita: o que foi trocado depois que ela leu a lista de fora não é aceito, e o --ate é indicado"
 
 # O que é normal não avisa: a repetição do curl (o mesmo conteúdo duas vezes) e o ciclo de vida do B2 (a diária com 30 dias).
 zerar_buckets
