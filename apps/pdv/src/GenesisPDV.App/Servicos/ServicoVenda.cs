@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using GenesisPDV.Core.Caixa;
 using GenesisPDV.Core.Comum;
 using GenesisPDV.Core.Numeros;
+using GenesisPDV.Core.Pessoas;
 using GenesisPDV.Core.Precos;
 using GenesisPDV.Core.Produtos;
 using GenesisPDV.Core.Vendas;
@@ -157,6 +158,7 @@ public sealed class ServicoVenda(
     RepositorioConfiguracoes configuracoes,
     RepositorioCaixa repositorioCaixa,
     PromocoesLocal promocoes,
+    RepositorioPessoasLocais pessoasLocais,
     ServicoCaixa? caixa = null,
     CacheImagens? imagens = null,
     LogotiposCupom? logotipos = null)
@@ -2065,6 +2067,107 @@ public sealed class ServicoVenda(
     public Task<IReadOnlyList<ClienteLocal>> BuscarClientesAsync(string texto, CancellationToken ct = default) =>
         consultas.BuscarClientesAsync(texto, ct);
 
+    // ---------------------------------------------------------------- cadastro rápido (F5 › Ins; PDV 14.3; F3-B38)
+
+    /// <summary>A API desta loja ainda não aplica o <c>pessoa.criada_no_caixa</c> (T13): o caixa não cadastra.</summary>
+    public const string MensagemCadastroIndisponivel =
+        "Cadastro de cliente no caixa ainda não disponível nesta loja (a nuvem precisa ser atualizada): cadastre pelo ERP › Pessoas.";
+
+    public const string MensagemCadastroSemPermissao = "Sem a permissão de cadastrar cliente no caixa: o supervisor libera.";
+
+    public const string MensagemCidadeDesconhecida =
+        "Cidade não encontrada nesta UF: confira o nome (como nos Correios) e a UF, ou deixe o endereço em branco.";
+
+    /// <summary>
+    /// O "Novo cliente" abre só quando a nuvem aplica o <c>pessoa.criada_no_caixa</c> v1 (SYNC 17.5; T13): o recurso
+    /// anunciado no handshake, nunca o <c>TipoAceito</c> (que trata a v1 como aceita sem handshake e gravaria um evento
+    /// que a API antiga recusaria). Sem handshake, ou contra a API antiga, fica fechado; no terminal de demonstração,
+    /// aberto.
+    /// </summary>
+    public Task<bool> CadastroRapidoDisponivelAsync(CancellationToken ct = default) =>
+        repositorioCaixa.RecursoDisponivelAsync(RepositorioPessoasLocais.TipoEvento, 1, ct);
+
+    /// <summary>
+    /// F5 › Ins Novo cliente (PDV 14.3; MD 4.4.9; SYNC 9.18): confere o recurso e a permissão
+    /// (<c>pdv.cliente.cadastro_rapido</c>, ou a <paramref name="liberacao"/> do supervisor), os campos (com o documento
+    /// obrigatório, D82 e D207) e o documento único entre <c>pessoas</c> e <c>pessoas_locais</c>. Documento que já existe:
+    /// nada é gravado e volta o cliente achado (<see cref="CadastroClienteLocal.JaExistia"/>), para a tela oferecer usá-lo.
+    /// Senão grava a linha local e o evento num commit e põe o cliente na venda aberta (com o documento na nota). Sem
+    /// venda aberta, só cadastra: o F5 seguinte já o acha.
+    /// </summary>
+    public async Task<CadastroClienteLocal> CadastrarClienteAsync(
+        DadosNovoCliente dados, LiberacaoConcedida? liberacao = null, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(dados);
+        if (!await CadastroRapidoDisponivelAsync(ct))
+        {
+            throw new RegraNegocioException(MensagemCadastroIndisponivel);
+        }
+
+        if (liberacao is null && !Operador.Tem(PermissoesPdv.CadastroRapidoCliente))
+        {
+            throw new RegraNegocioException(MensagemCadastroSemPermissao);
+        }
+
+        if (liberacao is not null && !liberacao.Supervisor.Tem(PermissoesPdv.CadastroRapidoCliente))
+        {
+            throw new RegraNegocioException($"{liberacao.Supervisor.Nome} não tem a permissão de cadastrar cliente no caixa.");
+        }
+
+        var agora = relogio.Agora;
+        var validado = CadastroRapidoCliente.Validar(dados, DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(agora, Fuso).DateTime));
+        if (await consultas.ClientePorDocumentoAsync(validado.Documento, ct) is { } existente)
+        {
+            return new CadastroClienteLocal(existente, JaExistia: true);
+        }
+
+        string? endereco = null;
+        if (validado.Endereco is { } e)
+        {
+            var municipio = await pessoasLocais.MunicipioAsync(e.Cidade, e.Uf, ct)
+                            ?? throw new RegraNegocioException(MensagemCidadeDesconhecida);
+            endereco = FabricaEventos.EnderecoPessoaLocal(e.Cep, e.Logradouro, e.Numero, e.Complemento, e.Bairro, municipio, e.Uf);
+        }
+
+        var pessoa = new PessoaLocalRegistro
+        {
+            Id = IdGerador.Novo(),
+            Tipo = validado.Tipo,
+            Nome = validado.Nome,
+            CpfCnpj = validado.Documento,
+            Ddd = validado.Ddd,
+            Telefone = validado.Telefone,
+            Email = validado.Email,
+            Nascimento = validado.Nascimento,
+            Endereco = endereco,
+            CriadoEm = agora,
+            // Quem cadastrou é o operador logado, também com a liberação (o supervisor vai na auditoria).
+            CriadoPorId = Operador.Id,
+        };
+        var resultado = await pessoasLocais.CadastrarAsync(
+            pessoa, FabricaEventos.PessoaCriadaNoCaixa(pessoa, IdGerador.Novo(), sessao.SessaoCaixaId), ct);
+        if (resultado.JaExistia)
+        {
+            return resultado;
+        }
+
+        log.LogInformation("Cliente cadastrado no caixa: {Id}", pessoa.Id);
+        if (liberacao is not null)
+        {
+            await terminal.RegistrarAuditoriaAsync("liberacao", Operador.Id, "pessoas", pessoa.Id,
+                $"Cadastro rápido do cliente {pessoa.Nome} liberado por {liberacao.Supervisor.Nome}",
+                "PDV › Novo cliente", liberacao.Supervisor.Id, ct, liberacao.Motivo);
+        }
+
+        if (VendaAberta)
+        {
+            await EscolherClienteAsync(resultado.Cliente, ct);
+        }
+
+        await sincronizacao.AcordarAsync(ct);
+        return resultado;
+    }
+
     // ---------------------------------------------------------------- vendedor (PDV 15; F3-B28)
 
     /// <summary>
@@ -2237,7 +2340,9 @@ public sealed class ServicoVenda(
         try
         {
             venda.Finalizar(relogio.Agora, eventoId);
-            sequencia = await repositorio.EncerrarAsync(venda, FabricaEventos.VendaFinalizada(venda, eventoId, versao), ct: ct);
+            // O cliente do cadastro rápido deste caixa (F3-B38): a venda declara a pessoa como dependência (SYNC 8.5).
+            var clienteLocal = await pessoasLocais.EhLocalAsync(venda.ClienteId, ct);
+            sequencia = await repositorio.EncerrarAsync(venda, FabricaEventos.VendaFinalizada(venda, eventoId, versao, clienteLocal), ct: ct);
         }
         catch
         {
@@ -2316,7 +2421,7 @@ public sealed class ServicoVenda(
                 var eventoId = IdGerador.Novo();
                 await repositorio.EncerrarAsync(
                     venda,
-                    FabricaEventos.VendaCancelada(venda, eventoId),
+                    FabricaEventos.VendaCancelada(venda, eventoId, await pessoasLocais.EhLocalAsync(venda.ClienteId, ct)),
                     new RegistroAuditoria("venda_cancelada", Operador.Id, "venda", venda.Id, $"Venda {venda.NumeroExibicao} cancelada: {venda.MotivoCancelamento}",
                         liberacao?.Supervisor.Id),
                     ct);

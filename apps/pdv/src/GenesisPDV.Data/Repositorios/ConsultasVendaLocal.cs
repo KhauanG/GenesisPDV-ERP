@@ -26,8 +26,15 @@ public sealed record DadosLojaVenda(
     string? LogotipoUrl = null,
     string? LogotipoSha256 = null);
 
-/// <summary>Cliente do espelho <c>pessoas</c> para o F5 (PDV 14.2): só os relevantes para a loja descem (D19).</summary>
-public sealed record ClienteLocal(Guid Id, int Codigo, string Nome, string? Apelido, string? CpfCnpj, bool Ativa);
+/// <summary>
+/// Cliente do F5 (PDV 14.2, 14.3): do espelho <c>pessoas</c> (só os relevantes para a loja descem, D19) ou do cadastro
+/// rápido deste caixa (<c>pessoas_locais</c>, F3-B38), que ainda não tem código (<paramref name="CadastroLocal"/>).
+/// </summary>
+public sealed record ClienteLocal(Guid Id, int Codigo, string Nome, string? Apelido, string? CpfCnpj, bool Ativa, bool CadastroLocal = false)
+{
+    /// <summary>O código do cadastro; o cadastrado neste caixa mostra "novo" até a pessoa definitiva chegar da nuvem.</summary>
+    public string CodigoExibido => CadastroLocal ? "novo" : Codigo.ToString(CultureInfo.InvariantCulture);
+}
 
 /// <summary>O que o tempo máximo offline (30.6) lê do banco local.</summary>
 /// <param name="UltimoPullSucesso">O mais antigo entre os fluxos <c>acesso</c> e <c>configuracao</c>; nulo sem pull.</param>
@@ -195,27 +202,59 @@ public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
             LogotipoSha256: loja.LogotipoSha256);
     }
 
-    /// <summary>A pessoa do espelho com o documento (sem máscara), para vincular o CPF da nota ao cadastro (14.1).</summary>
+    /// <summary>
+    /// O cliente com o documento (sem máscara), para vincular o CPF da nota ao cadastro (14.1) e para o documento único
+    /// do cadastro rápido (14.3; F3-B38): a pessoa do espelho e, sem ela, a do cadastro rápido deste caixa que ainda não
+    /// chegou ao espelho (sem o <c>no_espelho_em</c>).
+    /// </summary>
     public async Task<ClienteLocal?> ClientePorDocumentoAsync(string documento, CancellationToken ct = default)
     {
         await using var db = await fabrica.CreateDbContextAsync(ct);
+        return await ClientePorDocumentoAsync(db, documento, ct);
+    }
+
+    /// <summary>O mesmo no contexto de quem chama (o cadastro rápido confere de novo dentro da transação).</summary>
+    public static async Task<ClienteLocal?> ClientePorDocumentoAsync(PdvDbContext db, string documento, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(db);
         var pessoa = await db.Pessoas.AsNoTracking()
             .Where(p => p.ExcluidoEm == null && p.CpfCnpj == documento)
             .OrderByDescending(p => p.Ativa)
             .FirstOrDefaultAsync(ct);
-        return pessoa is null ? null : Cliente(pessoa);
+        if (pessoa is not null)
+        {
+            return Cliente(pessoa);
+        }
+
+        // A linha cuja pessoa já chegou ao espelho não responde pelo documento, mesmo depois de a pessoa sair dele: o CPF
+        // de um cliente excluído no ERP faz um cadastro novo (D205), e a nota não se liga ao id antigo.
+        var local = await db.PessoasLocais.AsNoTracking().FirstOrDefaultAsync(l => l.NoEspelhoEm == null && l.CpfCnpj == documento, ct);
+        return local is null ? null : Cliente(local);
     }
 
+    /// <summary>
+    /// O cliente da venda pelo id: a pessoa do espelho ou a do cadastro rápido deste caixa (o id local, F3-B38), esta mesmo
+    /// depois de marcada no espelho (o nome das vendas antigas que citam o id local).
+    /// </summary>
     public async Task<ClienteLocal?> ClienteAsync(Guid id, CancellationToken ct = default)
     {
         await using var db = await fabrica.CreateDbContextAsync(ct);
         var pessoa = await db.Pessoas.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id && p.ExcluidoEm == null, ct);
-        return pessoa is null ? null : Cliente(pessoa);
+        if (pessoa is not null)
+        {
+            return Cliente(pessoa);
+        }
+
+        var local = await db.PessoasLocais.AsNoTracking().FirstOrDefaultAsync(l => l.Id == id, ct);
+        return local is null ? null : Cliente(local);
     }
 
     /// <summary>
     /// Busca local do F5 › Buscar cliente (14.2): nome ou apelido (todas as palavras, sem acento), CPF/CNPJ (com ou sem
-    /// máscara) ou o código. Ativas primeiro; as inativas aparecem marcadas e não são escolhidas (a tela recusa).
+    /// máscara) ou o código. Ativas primeiro; as inativas aparecem marcadas e não são escolhidas (a tela recusa). Sobre
+    /// <c>pessoas</c> ∪ <c>pessoas_locais</c> (MD 4.4.9; F3-B38), <b>um só resultado por cliente</b>: o cadastrado neste
+    /// caixa aparece pendente e também depois de incorporado, até a pessoa definitiva chegar ao espelho
+    /// (<see cref="LocaisVisiveisAsync"/>).
     /// </summary>
     public async Task<IReadOnlyList<ClienteLocal>> BuscarClientesAsync(string? texto, CancellationToken ct = default)
     {
@@ -229,16 +268,32 @@ public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
         var codigo = int.TryParse(filtro, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : (int?)null;
         var palavras = SemAcento(filtro).Split(' ', StringSplitOptions.RemoveEmptyEntries);
         await using var db = await fabrica.CreateDbContextAsync(ct);
-        var candidatos = await db.Pessoas.AsNoTracking().Where(p => p.ExcluidoEm == null).ToListAsync(ct);
+        var candidatos = (await db.Pessoas.AsNoTracking().Where(p => p.ExcluidoEm == null).ToListAsync(ct)).Select(Cliente)
+            .Concat((await LocaisVisiveisAsync(db, ct)).Select(Cliente));
         return candidatos
-            .Where(p => (codigo is not null && p.Codigo == codigo)
+            .Where(p => (codigo is not null && !p.CadastroLocal && p.Codigo == codigo)
                         || (digitos.Length >= 3 && p.CpfCnpj is { } doc && doc.Contains(digitos, StringComparison.Ordinal))
                         || palavras.All(w => SemAcento($"{p.Nome} {p.Apelido}").Contains(w, StringComparison.Ordinal)))
             .OrderByDescending(p => p.Ativa)
             .ThenBy(p => p.Nome, StringComparer.Ordinal)
             .Take(LimiteBuscaClientes)
-            .Select(Cliente)
             .ToList();
+    }
+
+    /// <summary>
+    /// Os clientes do cadastro rápido deste caixa que a busca ainda mostra (MD 4.4.9; F3-B38): os pendentes e os
+    /// incorporados cuja pessoa definitiva ainda não chegou ao espelho — o intervalo entre o resultado do push e o próximo
+    /// pull. A linha marcada com o <c>no_espelho_em</c> não volta mais, mesmo que a pessoa saia do espelho depois (a purga
+    /// da D19 ou a exclusão no ERP, D205); a não marcada some também enquanto o espelho tem a pessoa viva pelas quatro
+    /// regras de <see cref="RepositorioPessoasLocais.VistasNoEspelhoAsync"/> (a venda que escolher qualquer uma das duas
+    /// chega à nuvem no mesmo cadastro).
+    /// </summary>
+    public static async Task<IReadOnlyList<PessoaLocalRegistro>> LocaisVisiveisAsync(PdvDbContext db, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        var locais = await db.PessoasLocais.AsNoTracking().Where(l => l.NoEspelhoEm == null).ToListAsync(ct);
+        var vistas = await RepositorioPessoasLocais.VistasNoEspelhoAsync(db, locais, ct);
+        return [.. locais.Where(l => !vistas.Contains(l.Id))];
     }
 
     /// <summary>
@@ -531,6 +586,8 @@ public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
     }
 
     private static ClienteLocal Cliente(PessoaRegistro p) => new(p.Id, p.Codigo, p.Nome, p.Apelido, p.CpfCnpj, p.Ativa);
+
+    private static ClienteLocal Cliente(PessoaLocalRegistro l) => new(l.Id, 0, l.Nome, null, l.CpfCnpj, Ativa: true, CadastroLocal: true);
 
     /// <summary>CNPJ com a máscara do cupom (14 posições); outro formato sai como veio.</summary>
     private static string? Cnpj(string? cnpj) =>

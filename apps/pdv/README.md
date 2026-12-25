@@ -5839,3 +5839,60 @@ reimpresso continua o original, com o número do caixa.
      pague 2 sem senha, o PIX aceito, recusado, misto e com a liberação do supervisor, o troco da oferta no dinheiro (e o
      troco máximo), o débito, o cartão com supervisor, a venda já paga, a volta da queda e da suspensão, a operação recusada, a promoção de outra loja ou vencida, o filtro, as
      consultas e a medida).
+128. **Cadastro rápido de cliente no caixa e `pessoas_locais`** (Fase 3, F3-B38; PDV 14.3; MD 4.4.9; SYNC 9.18; D82, D83,
+     D205, D206, D207). Migração EF só local (`20261225123942_PessoasLocais`), sem volta de cursor e sem pacote novo; nada
+     na API, no shared ou no ERP (o handler é do F3-B37).
+     - **Portão:** o `Ins` do F5 só abre o "Novo cliente" com `RecursoDisponivel("pessoa.criada_no_caixa", 1)` (o tipo no
+       `versoes_schema` do último handshake; o terminal de demonstração sempre), **nunca** com o `TipoAceito`, que conta a
+       v1 de qualquer tipo como aceita sem handshake. Contra a API de hoje (o tipo fica fora do anúncio até o F3-B53), o
+       F5 mostra "Cadastro de cliente no caixa ainda não disponível nesta loja (a nuvem precisa ser atualizada): cadastre
+       pelo ERP › Pessoas." e o caixa segue com o "nome na nota". O
+       `ServicoVenda.CadastrarClienteAsync` repete a conferência (a tela não é a única porta).
+     - **Permissão** `pdv.cliente.cadastro_rapido`; sem ela, o cadeado pede o supervisor (que precisa tê-la), e a liberação
+       vai para a auditoria (`liberacao`). O cadastro em si não gera ação de auditoria: o evento já leva quem cadastrou
+       (`criado_por_id`).
+     - **Campos e regras** (`Core/Pessoas/CadastroRapidoCliente.cs`, puro e testado): PF/PJ (`F2` troca); nome de 3 a 60
+       caracteres (espaços juntados); **CPF obrigatório na PF e CNPJ na PJ** (D82, D207), com o DV (o CNPJ alfanumérico
+       inclusive) e recusando o CPF na PJ e o CNPJ na PF; telefone de 10 ou 11 dígitos (DDD sem zero), gravado em `ddd` e
+       `telefone`; e-mail no formato, em minúsculas; nascimento `dd/mm/aaaa` (ou só os dígitos) no passado e depois de
+       1900; endereço todo ou nada (CEP de 8 dígitos, UF válida, a cidade achada no espelho de `municipios` sem olhar
+       acento, que dá o `municipio_ibge` do JSON). O CPF/CNPJ saiu do `GenesisPDV.Fiscal` para o
+       `Core/Pessoas/DocumentoPessoa.cs` (o Core não referencia o Fiscal); os validadores fiscais delegam a ele.
+     - **Documento único** contra `pessoas` ∪ `pessoas_locais` (consulta antes e de novo dentro da transação, e o índice
+       único filtrado `uq_pessoas_locais_cpf_cnpj`): achado, nada é gravado; o diálogo mostra "Já cadastrado: NOME (código N)"
+       (ou "cadastrado neste caixa") e o `Enter` seguinte põe o achado na venda (critério 14.5: não duplica). O achado
+       **inativo** no espelho não pode ser escolhido nem cadastrado de novo: o aviso diz "Já cadastrado, mas inativo: NOME
+       (código N). Reative pelo ERP › Pessoas, ou use só o CPF/CNPJ na nota", sem oferecer o `Enter`.
+     - **Gravação** (`Data/Repositorios/RepositorioPessoasLocais.cs`): a linha `pendente` (UUID v7, `criado_por_id` = o
+       operador) e o `pessoa.criada_no_caixa` v1 (agregado `pessoa`, sem dependência; payload igual à fixture do contrato)
+       no mesmo commit; com venda aberta, o cliente entra nela (o CPF vai para a nota) e o push é acordado.
+     - **Busca do F5** (`ConsultasVendaLocal`): `pessoas` ∪ `pessoas_locais`, **um resultado por cliente**. A local aparece
+       enquanto `pendente` e depois de `incorporada`, até o espelho ter a pessoa (pelo id local, pelo `pessoa_id_final`,
+       por um alias que aponta para ela ou pelo mesmo CPF/CNPJ); a coluna do código mostra "novo". O `ClienteAsync` e a
+       busca pelo documento também caem na local (a venda recuperada acha o nome).
+     - **Fim de vida da linha local** (`no_espelho_em`): quando a pessoa definitiva chega ao espelho, o pull marca a linha
+       no commit da página que a trouxe (antes da purga da mesma página; `RepositorioPessoasLocais.MarcarNoEspelhoAsync`)
+       e o resultado do evento a marca se a pessoa já estava lá (`IncorporarAsync`). Marcada, a linha não volta à busca,
+       ao "CPF na nota" nem ao documento único, mesmo que a pessoa saia do espelho depois (a purga da D19 quando a loja perde
+       a relevância, ou a exclusão no ERP, em que o CPF faz um cadastro novo, D205), e o documento, o contato, o
+       nascimento e o endereço saem dela (o evento já subiu com eles); ficam o nome (o `ClienteAsync` das vendas antigas
+       que citam o id local) e o `pessoa_id_final` (o saldo do comodato do F3-B39). A linha não é apagada.
+     - **Incorporação:** o resultado do push (aplicado ou duplicado, no `EnvioPush`, no `ServicoSincronizacaoHttp` e na
+       reidratação 22.1) marca `incorporada` e grava o `pessoa_id_final` (o da resposta; sem ele, o próprio id). As vendas
+       continuam com o id local, e a nuvem resolve pelo alias. A reidratação recria a linha perdida a partir do evento,
+       menos quando outra linha local já tem o documento (o banco restaurado em que o operador, offline, cadastrou o mesmo
+       cliente de novo): essa fica, a recriada não entra (o índice único travaria a reidratação e o push), e o log avisa.
+     - **Dependência visível:** a `venda.finalizada`, a forma B da `venda.cancelada` e o `vasilhame.movimentado` (este, na
+       fábrica, pronto para o F3-B40; a devolução avulsa de hoje não tem cliente e não consulta) declaram `{"agregado_tipo":"pessoa"}` quando o cliente é local; a Central mostra "depende de:
+       cliente — aguardando" e o evento como "Cadastro de cliente". A nuvem não exige a dependência (já recalcula), então o
+       PDV instalado e a API de hoje não mudam.
+     - **Fora do bloco:** a busca de CEP online (precisa de uma rota nova na API; o CEP é digitado), o limite de crediário
+       do cliente local (o crediário no caixa é de outra fase) e o anúncio do tipo (F3-B53).
+     Testes: `CadastroRapidoClienteTests` (Core), `PessoasLocaisDadosTests` (Data: documento único, busca antes, durante e
+     depois do pull, alias, o mesmo documento com outro id, incorporação, a pessoa purgada ou excluída depois de chegar ao
+     espelho), `ContratosEventosTests`, `AplicadorPullTests`, `GravadorOutboxTests` e `RecuperacaoTests` (Sync: a fixture,
+     as dependências, o pull que marca e a purga ou exclusão que não traz a local de volta, o push e o heartbeat que
+     incorporam, a reidratação e a com o documento em outra linha) e `CadastroRapidoTelasTests` (App: o fluxo pelo
+     teclado, o documento repetido, o inativo, a cidade fora do espelho, a liberação do supervisor com a auditoria e o
+     supervisor sem a permissão, a dependência na Central, e sem handshake ou contra a API antiga o "Novo cliente" não
+     abre).

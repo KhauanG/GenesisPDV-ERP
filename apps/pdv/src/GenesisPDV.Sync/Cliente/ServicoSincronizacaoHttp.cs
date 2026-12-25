@@ -1170,6 +1170,7 @@ public sealed class ServicoSincronizacaoHttp : IServicoSincronizacao, IAsyncDisp
                 e.VersaoNuvemFim = r.VersaoNuvemFim;
                 e.Resultado = r.Resultado?.GetRawText() ?? "{}";
                 e.UltimoErro = null;
+                await RepositorioPessoasLocais.IncorporarAsync(db, e, ct);
                 if (recusado)
                 {
                     // A ocorrência ligada ao evento (aba 4 da Central, bloco G7): a venda recusada ficou verde pelo ERP.

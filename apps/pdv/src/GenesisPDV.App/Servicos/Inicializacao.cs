@@ -72,6 +72,8 @@ public static class Inicializacao
         servicos.AddSingleton<RepositorioImpressao>();
         servicos.AddSingleton<CatalogoLocal>();
         servicos.AddSingleton<ConsultasVendaLocal>();
+        // Cadastro rápido de cliente no caixa (F5 › Ins, PDV 14.3; F3-B38): pessoas_locais e o evento pelo mesmo gravador.
+        servicos.AddSingleton<RepositorioPessoasLocais>();
         // Tabela de preços do caixa (Ctrl+P, PDV 27.2; F3-B26): o catálogo inteiro por SQL direto, com a FTS5 da pesquisa.
         servicos.AddSingleton<ConsultasPrecoLocal>();
         // Promoções do espelho (PDV 11.4; F3-B36): o motor da venda, a pesquisa F2, as consultas de preço e o cupom.

@@ -378,6 +378,8 @@ public sealed class EnvioPush(IClienteSync cliente, IDbContextFactory<PdvDbConte
                     e.Resultado = r.Resultado is { } res ? res.GetRawText() : "{}";
                     e.UltimoErro = null;
                     e.ProximaTentativaEm = null;
+                    // O cadastro rápido do caixa (SYNC 9.18; F3-B38): incorporada, com o pessoa_id_final, no mesmo commit.
+                    await RepositorioPessoasLocais.IncorporarAsync(db, e, ct);
                     break;
                 case StatusResultadoEvento.Rejeitado or StatusResultadoEvento.Retido or StatusResultadoEvento.Descartado:
                     // A nuvem guardou o evento (quarentena): não reenvia, não apaga; a resolução chega pelo heartbeat.

@@ -2392,6 +2392,15 @@ são selecionáveis).
   `pessoas.limite_compras` gravado pela nuvem, que nasce com o valor de `pdv.limite_padrao_cliente_pdv` da loja
   (padrão 0: crediário só depois de aprovado no ERP; sincronizacao.md 9.18). Pessoa já existente na nuvem com
   `limite_compras` nulo usa o fallback geral `financeiro.limite_credito_padrao`.
+- **Implementado no F3-B38** (README do PDV › decisão 128): o `Ins` só abre com o tipo no `versoes_schema` do último
+  handshake (`RecursoDisponivel`, fora do anúncio até o F3-B53); sem a permissão, o supervisor libera; o documento já
+  cadastrado (espelho ou `pessoas_locais`) não duplica: o diálogo mostra o achado e o `Enter` o usa (o inativo não: o
+  aviso manda reativar pelo ERP ou usar só o CPF na nota); a busca do F5 dá um resultado por cliente (a local até a
+  pessoa final chegar ao espelho; depois de chegar, não volta mais, mesmo que a pessoa seja purgada ou excluída, e os
+  dados pessoais saem da linha local); a venda, a forma B do cancelamento e o
+  `vasilhame.movimentado` do cliente local declaram a dependência `pessoa`. O endereço é todo ou nada (a cidade pelo
+  espelho de `municipios`). **Fica para depois:** a busca de CEP online (precisa de rota na API; hoje o CEP é digitado)
+  e o limite de crediário do cliente local (o crediário no caixa é de outra fase).
 
 ### 14.4 NF-e (modelo 55) para cliente PJ contribuinte — Fase 6 (NF-e na nuvem, ADR-11)
 

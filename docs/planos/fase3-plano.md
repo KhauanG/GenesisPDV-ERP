@@ -1630,6 +1630,13 @@ corpo do PR-17.
   na Central que espera o cadastro; TelasTests.
 - **Pronto:** critério 14.5 "cliente criado offline aparece no ERP após o push; se o CPF já existia, não duplica".
 - **Depende de:** F3-B37.
+- **[Feito (F3-B38)]** README do PDV › decisão 128; migração EF `20261225123942_PessoasLocais` (só local). A dependência
+  do `vasilhame.movimentado` fica pronta para o F3-B40 (hoje o casco não leva cliente). Fora: a busca de CEP online
+  (rota nova na API) e o limite de crediário do cliente local. Depois da revisão: a coluna local `no_espelho_em` marca de
+  vez a linha cuja pessoa definitiva chegou ao espelho (o pull e o resultado do evento) e apaga dela os dados pessoais
+  (ficam o nome e o `pessoa_id_final`, que o F3-B39 usa): a pessoa purgada ou excluída depois não traz a local de volta à
+  busca nem ao documento (D205); o documento do cliente inativo não oferece o `Enter`; e a reidratação não trava quando
+  outra linha local já tem o documento.
 
 #### F3-B39 – Comodato na nuvem: empréstimo, baixa do comodato e estorno (PDV 10.12; MD 3.5.6, 7.3) — conforme a F3-Q13
 - **Tamanho:** G · **Rigor:** completo (estoque, migração)

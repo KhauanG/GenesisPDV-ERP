@@ -32,7 +32,11 @@ public static class FabricaEventos
     /// complementos sem a <c>componentes_estoque</c> (a nuvem os grava sem baixa nem custo, como antes): é o caso da venda
     /// montada com o recurso e finalizada depois de um handshake que não anuncia mais a v2.
     /// </param>
-    public static EventoParaOutbox VendaFinalizada(Venda venda, Guid eventoId, int versao = VersaoSchemaVenda)
+    /// <param name="clienteLocal">
+    /// O <c>cliente_id</c> é do cadastro rápido deste caixa (<c>pessoas_locais</c>, F3-B38): o envelope declara a pessoa
+    /// como dependência, além da sessão (SYNC 8.5).
+    /// </param>
+    public static EventoParaOutbox VendaFinalizada(Venda venda, Guid eventoId, int versao = VersaoSchemaVenda, bool clienteLocal = false)
     {
         ArgumentNullException.ThrowIfNull(venda);
         if (venda.Status != StatusVenda.Finalizada || venda.FinalizadaEm is null)
@@ -45,14 +49,15 @@ public static class FabricaEventos
             throw new ArgumentOutOfRangeException(nameof(versao), versao, "Versão do venda.finalizada que o caixa não monta.");
         }
 
-        return Montar("venda.finalizada", venda, eventoId, venda.FinalizadaEm.Value, venda.OperadorId, versao);
+        return Montar("venda.finalizada", venda, eventoId, venda.FinalizadaEm.Value, venda.OperadorId, versao, clienteLocal);
     }
 
     /// <summary>
     /// <c>venda.cancelada</c> v1 forma B (SYNC 9.9 B): a venda em andamento cancelada, documento completo. A finalizada
     /// cancelada sai pela forma A (<see cref="VendaCanceladaFinalizada"/>): o documento dela já subiu.
     /// </summary>
-    public static EventoParaOutbox VendaCancelada(Venda venda, Guid eventoId)
+    /// <param name="clienteLocal">O cliente é do cadastro rápido deste caixa: a pessoa entra nas dependências (F3-B38).</param>
+    public static EventoParaOutbox VendaCancelada(Venda venda, Guid eventoId, bool clienteLocal = false)
     {
         ArgumentNullException.ThrowIfNull(venda);
         if (venda.Status != StatusVenda.Cancelada || venda.CanceladaEm is null || venda.FinalizadaEm is not null)
@@ -60,7 +65,7 @@ public static class FabricaEventos
             throw new InvalidOperationException("venda.cancelada forma B exige venda em andamento cancelada.");
         }
 
-        return Montar("venda.cancelada", venda, eventoId, venda.CanceladaEm.Value, venda.CanceladaPorId ?? venda.OperadorId);
+        return Montar("venda.cancelada", venda, eventoId, venda.CanceladaEm.Value, venda.CanceladaPorId ?? venda.OperadorId, clienteLocal: clienteLocal);
     }
 
     /// <summary>
@@ -166,19 +171,80 @@ public static class FabricaEventos
     }
 
     /// <summary>
+    /// <c>pessoa.criada_no_caixa</c> v1 (SYNC 9.18; PDV 14.3; F3-B38): o cadastro rápido do caixa, agregado <c>pessoa</c>
+    /// com o id local, gravado no mesmo commit da linha de <c>pessoas_locais</c>. O payload é a linha (o <c>endereco</c>
+    /// guardado em JSON vira o objeto), mais o <c>nascimento</c> e a categoria <c>cliente</c> fora dela, como no contrato.
+    /// Quem executou é quem cadastrou; não depende de nada (a sessão vai só no contexto: o caixa cadastra mesmo sem venda
+    /// gravada).
+    /// </summary>
+    public static EventoParaOutbox PessoaCriadaNoCaixa(PessoaLocalRegistro pessoa, Guid eventoId, Guid? sessaoCaixaId = null)
+    {
+        ArgumentNullException.ThrowIfNull(pessoa);
+        var payload = new JsonObject
+        {
+            ["pessoas_locais"] = new JsonObject
+            {
+                ["id"] = F.Uuid(pessoa.Id),
+                ["tipo"] = pessoa.Tipo,
+                ["nome"] = pessoa.Nome,
+                ["cpf_cnpj"] = pessoa.CpfCnpj,
+                ["ddd"] = pessoa.Ddd,
+                ["telefone"] = pessoa.Telefone,
+                ["email"] = pessoa.Email,
+                ["endereco"] = pessoa.Endereco is { } endereco ? JsonNode.Parse(endereco) : null,
+                ["criado_em"] = F.DataHora(pessoa.CriadoEm),
+                ["criado_por_id"] = F.Uuid(pessoa.CriadoPorId),
+            },
+            ["nascimento"] = F.Data(pessoa.Nascimento),
+            ["categoria"] = "cliente",
+        };
+        var jcs = Jcs.Serializar(payload);
+        return new EventoParaOutbox(eventoId, "pessoa.criada_no_caixa", 1, "pessoa", pessoa.Id, pessoa.CriadoEm, jcs, Jcs.Sha256Hex(jcs))
+        {
+            UsuarioId = pessoa.CriadoPorId,
+            SessaoCaixaId = sessaoCaixaId,
+        };
+    }
+
+    /// <summary>
+    /// O objeto <c>endereco</c> do <c>pessoa.criada_no_caixa</c> (SYNC 9.18), em JSON para a coluna
+    /// <c>pessoas_locais.endereco</c>: todas as chaves do contrato, nulas quando o caixa não tem o dado (a referência).
+    /// </summary>
+    public static string EnderecoPessoaLocal(
+        string cep, string logradouro, string numero, string? complemento, string bairro, int municipioIbge, string uf, string? referencia = null) =>
+        new JsonObject
+        {
+            ["cep"] = cep,
+            ["logradouro"] = logradouro,
+            ["numero"] = numero,
+            ["complemento"] = complemento,
+            ["bairro"] = bairro,
+            ["municipio_ibge"] = municipioIbge,
+            ["uf"] = uf,
+            ["referencia"] = referencia,
+        }.ToJsonString();
+
+    /// <summary>
     /// Envelope da venda (SYNC 7.3, 8.5): quem executou (o operador; no cancelamento, quem cancelou), a sessão no contexto
-    /// e a dependência dela (a venda da sessão retida espera o <c>caixa.aberto</c>).
+    /// e a dependência dela (a venda da sessão retida espera o <c>caixa.aberto</c>) e, com o cliente do cadastro rápido
+    /// deste caixa, a dele (a venda espera o <c>pessoa.criada_no_caixa</c>; F3-B38).
     /// </summary>
     private static EventoParaOutbox Montar(
-        string tipo, Venda venda, Guid eventoId, DateTimeOffset ocorridoEm, Guid usuarioId, int versao = VersaoSchemaVenda)
+        string tipo, Venda venda, Guid eventoId, DateTimeOffset ocorridoEm, Guid usuarioId, int versao = VersaoSchemaVenda, bool clienteLocal = false)
     {
         var payload = PayloadVenda(venda, versao);
         var jcs = Jcs.Serializar(payload);
+        List<DependenciaOutbox> dependencias = venda.SessaoCaixaId is { } sessao ? [DependenciaOutbox.Sessao(sessao)] : [];
+        if (clienteLocal && venda.ClienteId is { } cliente)
+        {
+            dependencias.Add(DependenciaOutbox.Pessoa(cliente));
+        }
+
         return new EventoParaOutbox(eventoId, tipo, versao, "venda", venda.Id, ocorridoEm, jcs, Jcs.Sha256Hex(jcs))
         {
             UsuarioId = usuarioId,
             SessaoCaixaId = venda.SessaoCaixaId,
-            Dependencias = venda.SessaoCaixaId is { } sessao ? [DependenciaOutbox.Sessao(sessao)] : [],
+            Dependencias = dependencias,
         };
     }
 

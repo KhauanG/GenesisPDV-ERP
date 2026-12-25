@@ -194,10 +194,11 @@ public static class FabricaEventosCaixa
     }
 
     /// <summary>
-    /// <c>vasilhame.movimentado</c> (9.26), agregado <c>movimento_vasilhame</c>, depende da sessão. <c>vales</c> e
-    /// <c>movimentos_vale</c> chegam com o vale (Fase 3) e vão vazios.
+    /// <c>vasilhame.movimentado</c> (9.26), agregado <c>movimento_vasilhame</c>, depende da sessão e, com a pessoa do
+    /// cadastro rápido deste caixa (<paramref name="pessoaLocal"/>; F3-B38), dela. <c>vales</c> e <c>movimentos_vale</c>
+    /// chegam com o vale (Fase 3) e vão vazios.
     /// </summary>
-    public static EventoParaOutbox VasilhameMovimentado(MovimentoVasilhameRegistro movimento, Guid eventoId)
+    public static EventoParaOutbox VasilhameMovimentado(MovimentoVasilhameRegistro movimento, Guid eventoId, bool pessoaLocal = false)
     {
         ArgumentNullException.ThrowIfNull(movimento);
         var payload = new JsonObject
@@ -220,8 +221,14 @@ public static class FabricaEventosCaixa
             ["vales"] = new JsonArray(),
             ["movimentos_vale"] = new JsonArray(),
         };
+        List<DependenciaOutbox> dependencias = [DependenciaOutbox.Sessao(movimento.SessaoCaixaId)];
+        if (pessoaLocal && movimento.PessoaId is { } pessoa)
+        {
+            dependencias.Add(DependenciaOutbox.Pessoa(pessoa));
+        }
+
         return Montar("vasilhame.movimentado", "movimento_vasilhame", movimento.Id, movimento.OcorridoEm, payload, eventoId,
-            movimento.OperadorId, movimento.SessaoCaixaId, [DependenciaOutbox.Sessao(movimento.SessaoCaixaId)]);
+            movimento.OperadorId, movimento.SessaoCaixaId, dependencias);
     }
 
     private static EventoParaOutbox MovimentoAvulso(

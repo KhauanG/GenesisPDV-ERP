@@ -229,6 +229,16 @@ public sealed class AplicadorPull(FabricaPdvDb fabrica, IRelogio relogio, ILogge
                 }
             }
 
+            // O cliente do cadastro rápido do caixa (F3-B38; MD 4.4.9) cuja pessoa definitiva chegou nesta página (pelo id,
+            // pelo pessoa_id_final, pelo alias ou pelo documento) é marcado de vez, antes da purga: a pessoa que chega e
+            // sai na mesma página também conta, e a linha local não volta à busca quando ela sair. Só com a coluna no
+            // banco (o aplicador também roda sobre o banco de uma versão anterior nos testes de compatibilidade).
+            if (pagina.Alteracoes.Any(a => a.Tabela is "pessoas" or "pessoas_aliases")
+                && (await ColunasLocaisAsync(conexao, tx, "pessoas_locais", ct)).ContainsKey("no_espelho_em"))
+            {
+                await RepositorioPessoasLocais.MarcarNoEspelhoAsync(conexao, tx, relogio.Agora, ct);
+            }
+
             var purgadas = 0;
             foreach (var pessoaId in relevanciasExcluidas)
             {

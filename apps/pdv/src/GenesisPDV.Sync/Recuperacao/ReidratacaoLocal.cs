@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using GenesisPDV.Core.Comum;
 using GenesisPDV.Data;
 using GenesisPDV.Data.Entidades;
+using GenesisPDV.Data.Repositorios;
 using GenesisPDV.Sync.Cliente;
 using GenesisPDV.Sync.Protocolo;
 using Microsoft.EntityFrameworkCore;
@@ -210,6 +211,7 @@ public sealed class ReidratacaoLocal(IClienteSync cliente, IDbContextFactory<Pdv
                 }
 
                 AplicarSituacao(existente, ev, agora);
+                await RepositorioPessoasLocais.IncorporarAsync(db, existente, ct);
                 existiam++;
             }
             else if (ev.TemPayload)
@@ -223,7 +225,9 @@ public sealed class ReidratacaoLocal(IClienteSync cliente, IDbContextFactory<Pdv
 
                 var payload = JsonNode.Parse(env.Payload.GetRawText())!.AsObject();
                 await RecriarAsync(db, env, payload, agora, ct);
-                db.EventosSaida.Add(NovoEvento(ev, agora));
+                var novo = NovoEvento(ev, agora);
+                db.EventosSaida.Add(novo);
+                await RepositorioPessoasLocais.IncorporarAsync(db, novo, ct);
                 gravados++;
             }
             else if (!ev.Lacuna)
@@ -344,9 +348,18 @@ public sealed class ReidratacaoLocal(IClienteSync cliente, IDbContextFactory<Pdv
         return e;
     }
 
-    /// <summary>Recria os fatos do payload nas tabelas de movimento (<see cref="Tabelas"/>), na ordem das chaves estrangeiras.</summary>
-    private static async Task RecriarAsync(PdvDbContext db, EnvelopeEvento env, JsonObject payload, DateTimeOffset agora, CancellationToken ct)
+    /// <summary>
+    /// Recria os fatos do payload nas tabelas de movimento (<see cref="Tabelas"/>), na ordem das chaves estrangeiras, e o
+    /// cliente do cadastro rápido do <c>pessoa.criada_no_caixa</c> (<see cref="RecriarPessoaLocalAsync"/>).
+    /// </summary>
+    private async Task RecriarAsync(PdvDbContext db, EnvelopeEvento env, JsonObject payload, DateTimeOffset agora, CancellationToken ct)
     {
+        if (env.Tipo == RepositorioPessoasLocais.TipoEvento)
+        {
+            await RecriarPessoaLocalAsync(db, payload, ct);
+            return;
+        }
+
         var documentoVenda = payload["vendas"] is JsonObject venda && payload["itens_venda"] is JsonArray ? venda : null;
         Guid? vendaId = documentoVenda is not null ? Guid.ParseExact(documentoVenda["id"]!.GetValue<string>(), "D") : null;
         if (vendaId is { } id)
@@ -424,6 +437,56 @@ public sealed class ReidratacaoLocal(IClienteSync cliente, IDbContextFactory<Pdv
             estado.AtualizadoEm = agora;
         }
 
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// A linha de <c>pessoas_locais</c> do <c>pessoa.criada_no_caixa</c> que o banco perdeu (F3-B38): o bloco
+    /// <c>pessoas_locais</c> do payload (o <c>endereco</c> volta a JSON) e o <c>nascimento</c>, pendente; a situação na nuvem
+    /// a incorpora em seguida (<see cref="RepositorioPessoasLocais.IncorporarAsync"/>). A venda recriada que cita o cliente
+    /// volta a achá-lo na busca e na Central. A linha que já existe fica como está; sem o autor no payload, nada é recriado.
+    /// Outra linha com o mesmo documento (o banco restaurado em que o operador, offline, cadastrou o cliente de novo com
+    /// outro id) também fica, e esta não é recriada: o índice único recusaria e a página nunca terminaria, com o push
+    /// parado; a linha que ficou e o evento dela já representam o cliente (a nuvem junta os dois pelo documento, num alias).
+    /// </summary>
+    private async Task RecriarPessoaLocalAsync(PdvDbContext db, JsonObject payload, CancellationToken ct)
+    {
+        if (payload["pessoas_locais"] is not JsonObject l
+            || l["id"]?.GetValue<string>() is not { } texto
+            || !Guid.TryParseExact(texto, "D", out var id)
+            || l["criado_por_id"] is not JsonValue autor
+            || await db.PessoasLocais.AnyAsync(p => p.Id == id, ct))
+        {
+            return;
+        }
+
+        string? Texto(string chave) => l[chave] is JsonValue v && v.TryGetValue<string>(out var t) ? t : null;
+        if (Texto("cpf_cnpj") is { } documento
+            && await db.PessoasLocais.AsNoTracking().FirstOrDefaultAsync(p => p.CpfCnpj == documento, ct) is { } mesmoDocumento)
+        {
+            log.LogWarning(
+                "Reidratação: cliente {Id} do cadastro rápido não recriado: o documento já está no cliente {Outro} deste caixa (cadastrado de novo depois da restauração)",
+                id, mesmoDocumento.Id);
+            return;
+        }
+
+        db.PessoasLocais.Add(new PessoaLocalRegistro
+        {
+            Id = id,
+            Tipo = Texto("tipo") ?? "PF",
+            Nome = Texto("nome") ?? string.Empty,
+            CpfCnpj = Texto("cpf_cnpj"),
+            Ddd = Texto("ddd"),
+            Telefone = Texto("telefone"),
+            Email = Texto("email"),
+            Endereco = l["endereco"] is JsonObject endereco ? endereco.ToJsonString() : null,
+            Nascimento = payload["nascimento"] is JsonValue n && n.TryGetValue<string>(out var nascimento)
+                ? DateOnly.ParseExact(nascimento, "yyyy-MM-dd", CultureInfo.InvariantCulture)
+                : null,
+            CriadoEm = Texto("criado_em") is { } criado ? DataHora(criado) : DateTimeOffset.MinValue,
+            CriadoPorId = Guid.ParseExact(autor.GetValue<string>(), "D"),
+            Status = StatusPessoaLocal.Pendente,
+        });
         await db.SaveChangesAsync(ct);
     }
 

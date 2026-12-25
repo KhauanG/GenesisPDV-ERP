@@ -478,6 +478,61 @@ public class VendaSuspensaLocal
 }
 
 /// <summary>
+/// <c>pessoas_locais</c> (MD 4.4.9; PDV 14.3; Fase 3, F3-B38; README › decisão 128): o cliente do cadastro rápido do caixa
+/// (F5 › Ins), gravado no mesmo commit do <c>pessoa.criada_no_caixa</c>, que sobe com esta linha. Fora do
+/// <c>Esquema.g.cs</c>: a nuvem não tem a tabela (ela cria ou junta a pessoa pelo documento, SYNC 9.18). O <c>id</c> é o
+/// que a venda leva no <c>cliente_id</c>; se a nuvem juntar com um cadastro que já existia, ele vira o
+/// <c>pessoas_aliases.alias_id</c> e as vendas continuam com ele (a nuvem resolve). O resultado do push grava o
+/// <see cref="PessoaIdFinal"/> e passa a <see cref="StatusPessoaLocal.Incorporada"/>; a linha fica (a busca do F5 a mostra até a
+/// pessoa definitiva chegar ao espelho, e as dependências da Central a citam). Quando a pessoa chega ao espelho, o
+/// <see cref="NoEspelhoEm"/> marca de vez: a linha não volta à busca nem ao documento, mesmo que a pessoa saia do espelho
+/// depois (a purga da D19 ou a exclusão no ERP, D205), e os dados pessoais dela saem do caixa.
+/// </summary>
+public class PessoaLocalRegistro
+{
+    public Guid Id { get; set; }
+
+    /// <summary><c>PF</c> ou <c>PJ</c> (<c>TipoPessoa</c> do Core).</summary>
+    public string Tipo { get; set; } = string.Empty;
+
+    public string Nome { get; set; } = string.Empty;
+
+    /// <summary>Sem máscara; obrigatório na tela (D82, D207) e único entre as locais (<c>uq_pessoas_locais_cpf_cnpj</c>).</summary>
+    public string? CpfCnpj { get; set; }
+
+    public string? Ddd { get; set; }
+    public string? Telefone { get; set; }
+    public string? Email { get; set; }
+    public DateOnly? Nascimento { get; set; }
+
+    /// <summary>O objeto <c>endereco</c> do evento (SYNC 9.18) em JSON; nulo sem endereço.</summary>
+    public string? Endereco { get; set; }
+
+    public DateTimeOffset CriadoEm { get; set; }
+    public Guid CriadoPorId { get; set; }
+    public string Status { get; set; } = StatusPessoaLocal.Pendente;
+    public Guid? PessoaIdFinal { get; set; }
+
+    /// <summary>
+    /// Quando a pessoa definitiva foi vista viva no espelho (pelo <c>id</c> local, pelo <see cref="PessoaIdFinal"/>, pelo
+    /// alias ou pelo documento): daí em diante a linha fica fora da busca do F5 e do documento (o "CPF na nota" e o
+    /// documento único), e o documento, o contato, o nascimento e o endereço são apagados (ficam o nome, para as vendas
+    /// antigas, e o <see cref="PessoaIdFinal"/>). Nulo: ainda não chegou.
+    /// </summary>
+    public DateTimeOffset? NoEspelhoEm { get; set; }
+}
+
+/// <summary><c>pessoas_locais.status</c> (MD 4.4.9).</summary>
+public static class StatusPessoaLocal
+{
+    /// <summary>Gravada no caixa; a nuvem ainda não devolveu o resultado do <c>pessoa.criada_no_caixa</c>.</summary>
+    public const string Pendente = "pendente";
+
+    /// <summary>A nuvem aplicou o evento: <see cref="PessoaLocalRegistro.PessoaIdFinal"/> é a pessoa definitiva.</summary>
+    public const string Incorporada = "incorporada";
+}
+
+/// <summary>
 /// <c>bloqueios_senha_local</c> (4.4.11): erros de senha <b>neste terminal</b>, sem depender da nuvem. PK
 /// <c>(tipo, registro_id)</c>. Usuário: 5 erros seguidos em até 5 min bloqueiam o PIN por 5 min (PDV 7.2 regra 7);
 /// cliente (crediário): 5 erros, 30 min. Acerto zera a linha.

@@ -5260,6 +5260,92 @@ namespace GenesisPDV.Data.Migracoes
                         });
                 });
 
+            modelBuilder.Entity("GenesisPDV.Data.Entidades.PessoaLocalRegistro", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("id");
+
+                    b.Property<string>("CpfCnpj")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("cpf_cnpj");
+
+                    b.Property<string>("CriadoEm")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("criado_em");
+
+                    b.Property<string>("CriadoPorId")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("criado_por_id");
+
+                    b.Property<string>("Ddd")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("ddd");
+
+                    b.Property<string>("Email")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("email");
+
+                    b.Property<string>("Endereco")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("endereco");
+
+                    b.Property<string>("Nascimento")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("nascimento");
+
+                    b.Property<string>("NoEspelhoEm")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("no_espelho_em");
+
+                    b.Property<string>("Nome")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("nome");
+
+                    b.Property<string>("PessoaIdFinal")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("pessoa_id_final");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("status");
+
+                    b.Property<string>("Telefone")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("telefone");
+
+                    b.Property<string>("Tipo")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("tipo");
+
+                    b.HasKey("Id")
+                        .HasName("pk_pessoas_locais");
+
+                    b.HasIndex("CpfCnpj")
+                        .IsUnique()
+                        .HasDatabaseName("uq_pessoas_locais_cpf_cnpj")
+                        .HasFilter("cpf_cnpj is not null");
+
+                    b.ToTable("pessoas_locais", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_pessoas_locais_endereco", "endereco is null or json_valid(endereco)");
+
+                            t.HasCheckConstraint("ck_pessoas_locais_id_uuid", "length(id) = 36");
+
+                            t.HasCheckConstraint("ck_pessoas_locais_incorporada", "status = 'pendente' or pessoa_id_final is not null");
+
+                            t.HasCheckConstraint("ck_pessoas_locais_status", "status in ('pendente','incorporada')");
+
+                            t.HasCheckConstraint("ck_pessoas_locais_tipo", "tipo in ('PF','PJ')");
+                        });
+                });
+
             modelBuilder.Entity("GenesisPDV.Data.Entidades.PessoaRegistro", b =>
                 {
                     b.Property<string>("Id")

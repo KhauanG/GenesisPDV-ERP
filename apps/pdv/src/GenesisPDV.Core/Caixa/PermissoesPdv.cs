@@ -129,6 +129,12 @@ public static class PermissoesPdv
     /// </summary>
     public const string AbrirGavetaAvulsa = "pdv.gaveta.abrir_avulsa";
 
+    /// <summary>
+    /// F5 › Ins Novo cliente, o cadastro rápido no caixa (PDV 14.3; Fase 3, F3-B38): no perfil do operador; sem ela, o
+    /// supervisor libera.
+    /// </summary>
+    public const string CadastroRapidoCliente = "pdv.cliente.cadastro_rapido";
+
     // Central do PDV, a engrenagem (bloco G1; decisão 66). Ainda sem tela: entram aqui para o espelho com o shared e
     // para os blocos seguintes. Todas admitem liberação. Não existe a de cancelar venda de caixa fechado (D23 mantida).
 

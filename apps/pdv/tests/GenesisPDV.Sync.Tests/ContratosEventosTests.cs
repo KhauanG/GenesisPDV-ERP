@@ -21,7 +21,7 @@ public class ContratosEventosTests
     /// Fixtures de payload. As de venda saem da <see cref="FabricaEventos"/> e as de caixa e vasilhame da
     /// <see cref="FabricaEventosCaixa"/> (testes abaixo, Fase 1C, C9), e a forma A do cancelamento da
     /// <see cref="FabricaEventos.VendaCanceladaFinalizada"/> (C11b), e o alerta da <see cref="FabricaEventos.AlertaCadastro"/>
-    /// (F3-B21). O cadastro rápido de cliente (F3-B37) por ora só confere o hash: a fábrica dele chega no F3-B38.
+    /// (F3-B21), e o cadastro rápido de cliente da <see cref="FabricaEventos.PessoaCriadaNoCaixa"/> (F3-B38).
     /// </summary>
     public static readonly string[] Payloads =
     [
@@ -287,6 +287,82 @@ public class ContratosEventosTests
 
         Assert.Equal(("alerta.cadastro", 1, "produto", produto, (Guid?)Maria), (evento.Tipo, evento.VersaoSchema, evento.AgregadoTipo, evento.AgregadoId, evento.UsuarioId));
         AssertMesmoPayload("alerta.cadastro.payload.json", evento);
+    }
+
+    [Fact]
+    public void Cadastro_rapido_gera_a_fixture_do_contrato()
+    {
+        // A fábrica do cadastro rápido (F3-B38) com a linha de pessoas_locais da fixture (SYNC 9.18): o mesmo payload, o
+        // agregado `pessoa` com o id local, quem cadastrou no envelope e nenhuma dependência.
+        var pessoa = new PessoaLocalRegistro
+        {
+            Id = Guid.Parse("01a1876f-9033-7e02-b8db-0672f42d47cc"),
+            Tipo = "PF",
+            Nome = "JOAO DA SILVA",
+            CpfCnpj = "52998224725",
+            Ddd = "11",
+            Telefone = "987654321",
+            Email = "joao@example.com",
+            Endereco = FabricaEventos.EnderecoPessoaLocal("01001000", "PRACA DA SE", "100", null, "SE", 3550308, "SP", "Ao lado da banca"),
+            CriadoEm = new DateTimeOffset(2026, 10, 29, 16, 40, 12, TimeSpan.Zero),
+            CriadoPorId = Maria,
+        };
+
+        var evento = FabricaEventos.PessoaCriadaNoCaixa(pessoa, Guid.CreateVersion7(), Sessao);
+
+        Assert.Equal(("pessoa.criada_no_caixa", 1, "pessoa", pessoa.Id, (Guid?)Maria, (Guid?)Sessao),
+            (evento.Tipo, evento.VersaoSchema, evento.AgregadoTipo, evento.AgregadoId, evento.UsuarioId, evento.SessaoCaixaId));
+        Assert.Empty(evento.Dependencias);
+        Assert.Equal(pessoa.CriadoEm, evento.OcorridoEm);
+        AssertMesmoPayload("pessoa.criada_no_caixa.payload.json", evento);
+    }
+
+    [Fact]
+    public void Cadastro_rapido_sem_endereco_leva_os_nulos_e_o_nascimento()
+    {
+        var pessoa = new PessoaLocalRegistro
+        {
+            Id = Guid.CreateVersion7(),
+            Tipo = "PJ",
+            Nome = "BAR DO ZE LTDA",
+            CpfCnpj = "12ABC34501DE35",
+            Nascimento = new DateOnly(1990, 3, 5),
+            CriadoEm = Inicio,
+            CriadoPorId = Maria,
+        };
+
+        var payload = JsonNode.Parse(FabricaEventos.PessoaCriadaNoCaixa(pessoa, Guid.CreateVersion7()).Payload)!;
+
+        Assert.Null(payload["pessoas_locais"]!["endereco"]);
+        Assert.Null(payload["pessoas_locais"]!["telefone"]);
+        Assert.Equal("1990-03-05", payload["nascimento"]!.GetValue<string>());
+        Assert.Equal("cliente", payload["categoria"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void Venda_cancelamento_e_cascos_do_cliente_local_dependem_da_pessoa()
+    {
+        // F3-B38 (SYNC 8.5): o cliente do cadastro rápido deste caixa entra nas dependências, depois da sessão; o do espelho
+        // não (a nuvem já tem a pessoa). O payload não muda.
+        var venda = VendaComFormas();
+        var cliente = venda.ClienteId!.Value;
+        var local = FabricaEventos.VendaFinalizada(venda, venda.EventoFinalizacaoId!.Value, clienteLocal: true);
+        var doEspelho = FabricaEventos.VendaFinalizada(venda, venda.EventoFinalizacaoId!.Value);
+        Assert.Equal(new[] { DependenciaOutbox.Sessao(Sessao), DependenciaOutbox.Pessoa(cliente) }, local.Dependencias);
+        Assert.Equal(new[] { DependenciaOutbox.Sessao(Sessao) }, doEspelho.Dependencias);
+        Assert.Equal(doEspelho.Payload, local.Payload);
+
+        var aberta = VendaDaFixture(finalizada: false);
+        aberta.IdentificarCliente("52998224725", null, cliente);
+        aberta.Cancelar(Maria, "Cliente desistiu antes de pagar", Inicio.AddMinutes(4));
+        Assert.Equal(new[] { DependenciaOutbox.Sessao(Sessao), DependenciaOutbox.Pessoa(cliente) },
+            FabricaEventos.VendaCancelada(aberta, Guid.CreateVersion7(), clienteLocal: true).Dependencias);
+
+        var movimento = CaixaDaFixture.DevolucaoAvulsa();
+        movimento.PessoaId = cliente;
+        Assert.Equal(new[] { DependenciaOutbox.Sessao(Sessao), DependenciaOutbox.Pessoa(cliente) },
+            FabricaEventosCaixa.VasilhameMovimentado(movimento, Guid.CreateVersion7(), pessoaLocal: true).Dependencias);
+        Assert.Equal(new[] { DependenciaOutbox.Sessao(Sessao) }, FabricaEventosCaixa.VasilhameMovimentado(movimento, Guid.CreateVersion7()).Dependencias);
     }
 
     [Fact]

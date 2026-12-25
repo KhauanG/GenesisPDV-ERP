@@ -4742,10 +4742,17 @@ sessão (traz os 4 dígitos de conferência; D226).
 
 Clientes do cadastro rápido ainda não incorporados pela nuvem: `id TEXT PK` (vira `pessoas_aliases.alias_id` se a nuvem
 mesclar), `tipo TEXT`, `nome TEXT`, `cpf_cnpj TEXT`, `ddd TEXT`, `telefone TEXT`, `email TEXT`, `nascimento TEXT`, `endereco TEXT` (JSON),
-`criado_em TEXT`, `criado_por_id TEXT`, `status TEXT` (`pendente`, `incorporada`), `pessoa_id_final TEXT`.
+`criado_em TEXT`, `criado_por_id TEXT`, `status TEXT` (`pendente`, `incorporada`), `pessoa_id_final TEXT`, `no_espelho_em TEXT`.
 A busca de cliente do PDV consulta `pessoas` ∪ `pessoas_locais` pendentes ou incorporadas cuja `pessoa_id_final` ainda não
-está no espelho (um só resultado por cliente). Ao confirmar o evento, grava
+está no espelho (um só resultado por cliente). Quando a pessoa definitiva chega ao espelho (o pull, no commit da página
+que a traz, ou o resultado do evento, se ela já estava lá), `no_espelho_em` marca a linha de vez e o documento, o contato,
+o nascimento e o endereço são apagados dela (fica o nome, para as vendas antigas, e o `pessoa_id_final`): a linha não
+volta à busca nem à consulta pelo documento quando a pessoa sai do espelho depois (a purga de 3.5.4 ou a exclusão no
+ERP, D205). Ao confirmar o evento, grava
 `pessoa_id_final` e marca `incorporada`; as vendas locais continuam com o id original (a nuvem resolve pelo alias).
+Checks: `tipo` em (`PF`, `PJ`), `status` em (`pendente`, `incorporada`), `incorporada` exige `pessoa_id_final`, `endereco`
+JSON válido; índice único `uq_pessoas_locais_cpf_cnpj` (filtrado, `cpf_cnpj` não nulo). Por "ainda não está no espelho"
+conta também o alias que aponta para a pessoa final e o mesmo CPF/CNPJ vivo no espelho (F3-B38; README do PDV › decisão 128).
 
 #### 4.4.10 `log_auditoria_local` e `log_local`
 

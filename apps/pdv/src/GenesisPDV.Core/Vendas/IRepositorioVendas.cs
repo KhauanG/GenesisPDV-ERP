@@ -30,6 +30,12 @@ public sealed record EventoParaOutbox(
 public sealed record DependenciaOutbox(string AgregadoTipo, Guid AgregadoId)
 {
     public static DependenciaOutbox Sessao(Guid sessaoCaixaId) => new("sessao_caixa", sessaoCaixaId);
+
+    /// <summary>
+    /// O cliente do cadastro rápido deste caixa (<c>pessoa.criada_no_caixa</c>, agregado <c>pessoa</c>; F3-B38): a venda e
+    /// o movimento de cascos dele esperam o cadastro chegar à nuvem, e a Central mostra a espera.
+    /// </summary>
+    public static DependenciaOutbox Pessoa(Guid pessoaId) => new("pessoa", pessoaId);
 }
 
 /// <summary>

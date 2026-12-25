@@ -52,6 +52,7 @@ public class PdvDbContext(DbContextOptions<PdvDbContext> options) : DbContext(op
     public DbSet<CascoDescontadoVendaLocal> CascosDescontadosVenda => Set<CascoDescontadoVendaLocal>();
     public DbSet<ItemVendaGeladoLocal> ItensVendaGelados => Set<ItemVendaGeladoLocal>();
     public DbSet<VendaSuspensaLocal> VendasSuspensas => Set<VendaSuspensaLocal>();
+    public DbSet<PessoaLocalRegistro> PessoasLocais => Set<PessoaLocalRegistro>();
     public DbSet<BloqueioSenhaLocal> BloqueiosSenhaLocal => Set<BloqueioSenhaLocal>();
     public DbSet<ComandoRecebido> ComandosRecebidos => Set<ComandoRecebido>();
     public DbSet<UsuarioRegistro> Usuarios => Set<UsuarioRegistro>();
@@ -348,6 +349,20 @@ public class PdvDbContext(DbContextOptions<PdvDbContext> options) : DbContext(op
             e.HasKey(x => x.VendaId);
             e.HasOne<VendaRegistro>().WithMany().HasForeignKey(x => x.VendaId)
                 .HasConstraintName("fk_vendas_suspensas_locais_venda_id").OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<PessoaLocalRegistro>(e =>
+        {
+            e.ToTable("pessoas_locais", t =>
+            {
+                t.HasCheckConstraint("ck_pessoas_locais_tipo", "tipo in ('PF','PJ')");
+                t.HasCheckConstraint("ck_pessoas_locais_status", "status in ('pendente','incorporada')");
+                t.HasCheckConstraint("ck_pessoas_locais_incorporada", "status = 'pendente' or pessoa_id_final is not null");
+                t.HasCheckConstraint("ck_pessoas_locais_endereco", "endereco is null or json_valid(endereco)");
+            });
+            e.Property(x => x.Id).ValueGeneratedNever();
+            e.Property(x => x.Nome).HasMaxLength(60);
+            e.HasIndex(x => x.CpfCnpj).IsUnique().HasFilter("cpf_cnpj is not null").HasDatabaseName("uq_pessoas_locais_cpf_cnpj");
         });
 
         modelBuilder.Entity<BloqueioSenhaLocal>(e =>
