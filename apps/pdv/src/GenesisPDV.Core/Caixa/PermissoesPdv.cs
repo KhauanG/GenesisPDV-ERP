@@ -129,6 +129,12 @@ public static class PermissoesPdv
     /// </summary>
     public const string AbrirGavetaAvulsa = "pdv.gaveta.abrir_avulsa";
 
+    /// <summary>
+    /// F5 › Ins Novo cliente, o cadastro rápido no caixa (PDV 14.3; Fase 3, F3-B38): no perfil do operador; sem ela, o
+    /// supervisor libera.
+    /// </summary>
+    public const string CadastroRapidoCliente = "pdv.cliente.cadastro_rapido";
+
     // Central do PDV, a engrenagem (bloco G1; decisão 66). Ainda sem tela: entram aqui para o espelho com o shared e
     // para os blocos seguintes. Todas admitem liberação. Não existe a de cancelar venda de caixa fechado (D23 mantida).
 
@@ -155,6 +161,12 @@ public static class PermissoesPdv
     /// Administrador (e o Master).
     /// </summary>
     public const string ParametrosLocais = "pdv.config.parametros_locais";
+
+    /// <summary>
+    /// Emprestar cascos em comodato ao cliente identificado (PDV 10.12 [PDV-2]; D84; Fase 3, F3-B40): até
+    /// <c>pdv.vasilhame_comodato_max_por_cliente</c> sozinho; acima, ou sem ela, o supervisor com ela libera.
+    /// </summary>
+    public const string VasilhameComodato = "pdv.vasilhame.comodato";
 
     /// <summary>As que não admitem liberação por supervisor (<c>semLiberacao</c> no catálogo).</summary>
     public static readonly IReadOnlySet<string> SemLiberacao =

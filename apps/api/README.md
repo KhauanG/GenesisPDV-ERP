@@ -7855,7 +7855,7 @@ automático e "Restaurar backup" já na 1C, sem cifra).
        do mesmo caixa; os templates), `sync-triggers.test.ts` (a lista sem fluxo vazia e as seis tabelas nos fluxos),
        `versionamento.test.ts`, `migracao-promocoes-orcamentos.test.ts` e `verificar:esquema-pdv`. A matriz com o PDV
        instalado de verdade: `test/e2e-pdv/compatibilidade.sh` extrai o PDV de cada tag (`pdv-v0.10.0` e `pdv-v0.13.0`
-       por padrão, por `git archive`), sobe a API do e2e desta árvore — o `servidor.ts` semeia agora uma promoção
+       por padrão, por `git archive`; desde a decisão 264, as do `tags-compatibilidade.txt`), sobe a API do e2e desta árvore — o `servidor.ts` semeia agora uma promoção
        inativa, um vale e um orçamento com item —, roda o `GenesisPDV.E2E.Tests` da tag contra ela e confere
        (`conferir-compatibilidade.ts`) que um terminal daquela versão informou no heartbeat os cursores do `catalogo`, do
        `pessoas` e do `operacao` além das linhas novas. Local e fora do CI (precisa das tags no clone). O PDV desta árvore,
@@ -9295,6 +9295,178 @@ pela recomendação, aval do dono de 24/12/2026).
      sessão acompanha, a conferência do `implantar-sem-actions.sh` e a do release continuam no `download.`. Testes:
      `infra/producao/teste/testar-dominios-download.sh` (o compose com e sem a variável; os nomes do nginx na imagem do
      ERP) no job `imagens`, e o segundo endereço no `testar-local.sh`. Sem migração; API, banco e PDV sem mudança.
+
+### Fase 3 – PR-24 cliente no caixa e comodato (API)
+
+264. **A matriz de compatibilidade no portão local** (Fase 3, F3-B37A; D211, padrão pela recomendação com o aval do dono
+     de 24/12/2026; SYNC 17.2; `scripts/verificar-local.sh`, `scripts/testar-verificar-local.sh`,
+     `test/e2e-pdv/compatibilidade.sh`, `test/e2e-pdv/tags-compatibilidade.txt`; decisões 214 e 226). O
+     `compatibilidade.sh` do F3-B7 só rodava quando alguém lembrava; agora é o job `compatibilidade` da verificação
+     local, e a linha dele vai na tabela do corpo do PR: nenhum PR de nuvem fica verde no portão sem o caixa instalado
+     ter vendido contra a API nova. Sem migração.
+     - **As tags num arquivo só.** `test/e2e-pdv/tags-compatibilidade.txt` (uma por linha; linha vazia e o que vem
+       depois de `#` ficam de fora) substitui o padrão fixo `pdv-v0.10.0 pdv-v0.13.0` do script: o mais antigo em uso
+       (conferido no ERP › Terminais) e cada versão publicada desde ele, hoje `pdv-v0.13.0` e `pdv-v0.14.0`. O 0.14.1
+       das correções de 24/12/2026 entra quando a tag dele existir (o release é do dono, D120); o 0.10.0 saiu (nenhum
+       caixa o usa). Tags na linha de comando continuam valendo no lugar da lista, para uma rodada à mão.
+     - **Tag ausente falha, nunca "pulado".** O clone da sessão pode vir sem as tags. O script confere **todas** antes
+       de subir a API (antes, a segunda que faltasse era descoberta depois de a primeira rodar) e sai com 2 listando as
+       que faltam e o comando que as traz (`git fetch origin tag pdv-v0.13.0 tag pdv-v0.14.0`); o job sai `FALHOU`,
+       com esse comando no fim do log que a tela mostra. Pular em silêncio deixaria o portão verde sem a conferência.
+     - **Quando roda.** O job vem depois do `e2e-sync` (sobe o PostgreSQL 16 local e repete o `pnpm install`, como
+       ele) e usa o `DATABASE_URL` do 16. No `--mudancas` é escolhido pela saída `e2e` do `.github/scripts/mudancas.sh`
+       (`SAIDA_MUDANCAS`), que já cobre `apps/api` (as migrações inclusive), `packages/` e os arquivos da raiz; ela
+       liga também com uma mudança em `apps/pdv`, o que só custa tempo. O mapa caminho → jobs continua num lugar só.
+     - **O que cada PR acrescenta.** O PR que faz descer uma linha nova a semeia no `test/e2e-pdv/servidor.ts`, para o
+       PDV das tags recebê-la e o `conferir-compatibilidade.ts` ver o cursor passar dela; o PR-24 acrescenta, nos blocos
+       que os criam, o cliente com saldo de comodato, a relevância de motivo `comodato` e um alias.
+     - **Tempo:** 541 s para as duas tags na sessão (25/12/2026), ~4,5 min cada: a extração por `git archive`, o build
+       Release do PDV da tag e o e2e dele (o roteiro do 30.7 é a maior parte). A rodada completa passa de ~40 para ~50 min.
+     Testes: `scripts/testar-verificar-local.sh` roda o `compatibilidade.sh` de verdade numa raiz falsa com uma lista
+     de tags inventada (comentário, linha vazia e tabulação inclusive; a de verdade muda com as versões em uso e pode
+     ficar com uma tag só, então dela o teste confere só o formato: ao menos uma tag, todas `pdv-vX.Y.Z`), com a API
+     do e2e e o `dotnet` dublês: o job aparece na tabela e roda com
+     `--so compatibilidade` (a API uma vez por tag no PostgreSQL 16, o e2e no `apps/pdv` extraído de cada tag, nunca no
+     desta árvore, e a conferência na ordem da lista com a versão de cada tag; a API derrubada no fim), é escolhido
+     pela saída `e2e` do `--mudancas` (e pulado sem ela) e, com uma tag apagada do clone, sai `FALHOU` sem subir a
+     API nem rodar o PDV, com o `git fetch` na tela. A matriz de verdade, com as duas tags, verde na sessão.
+265. **O cadastro rápido do caixa chega à nuvem, com a junção pelo CPF** (Fase 3, F3-B37; SYNC 9.18; MD 3.5.2, 4.4.9;
+     PDV 14.3; D83, D205, D206, com o aval do dono de 24/12/2026; `sync/handlers/pessoas.ts`, `pessoas/busca.ts`;
+     decisões 134 e 254). O `pessoa.criada_no_caixa` v1 tem contrato (`payloadPessoaCriadaNoCaixaSchema`, fixture com
+     CPF de teste) e handler, **fora de `versoes_schema`** (`anunciada: false`) até o F3-B53: o PDV instalado (0.13.0,
+     0.14.0, 0.14.1) nunca o grava, e o caixa 0.15.0 só abre o cadastro com o recurso anunciado. Sem migração.
+     - **Três caminhos pelo documento normalizado** (`normalizarCnpj`, o mesmo do fornecedor rápido). Documento novo ou
+       sem documento: cria `pessoas` com o `id` local, `origem = 'pdv'`, o `origem_terminal_id`, o código da sequência,
+       o `busca` do ERP (`textoBusca`, agora em `pessoas/busca.ts`), o limite de `pdv.limite_padrao_cliente_pdv` da loja
+       do terminal (D206; o valor ilegível vale R$ 0,00) e a categoria Cliente, com o telefone, o e-mail e o endereço.
+       Documento de uma pessoa viva: junta (D83): o cadastro da nuvem fica, só o vazio é preenchido (o nascimento nulo;
+       o telefone, o e-mail e o endereço principal quando não há nenhum; a categoria Cliente quando falta), **nunca** o
+       nome, o tipo, o limite ou a situação, e `pessoas_aliases (alias_id = id local, terminal_id, 'mesclada_cpf')`
+       grava o elo: a venda com o id local cai na pessoa definitiva pelo `resolverAliases` que já existia. Documento só
+       de uma excluída: pessoa nova **sem alias** (D205): o alias levaria o histórico da excluída, talvez apagado a
+       pedido dela, ao cadastro novo; a auditoria anota `documento_de_pessoa_excluida: true` e uma frase, sem o id nem
+       dado dela.
+     - **Concorrência.** A trava `genesis:pessoa_documento:<doc>` (`pg_advisory_xact_lock(hashtextextended(...))`, a do
+       fornecedor rápido) e a leitura da pessoa do documento com `for update` ficam no `aplicar`, depois da 7300001,
+       nunca no `preparar` (antes dela: inverteria a ordem do ERP, deadlock, ou leria um cadastro velho). O `POST
+       /pessoas` e a edição não pegam a trava do documento: a 7300001 já os põe em fila com o caixa. O `INSERT` vai num
+       SAVEPOINT (`savepoint pessoa_do_caixa`): o 23505 do `uq_pessoas_cpf_cnpj` (um escritor que escapou das duas
+       travas) volta só a ele, relê e junta; nunca `erro`.
+     - **Higienizar, nunca recusar** (`higienizarPessoaCaixa`, pura): a venda que cita o cliente ficaria retida para
+       sempre atrás do evento em `erro`. O CPF/CNPJ com dígito errado vira cadastro sem documento; o tipo segue o
+       documento válido (sem ele, o que veio, ou PF); o nome é aparado e cortado em 150 (vazio: "CLIENTE CADASTRADO NO
+       CAIXA"); o telefone separa o DDD do número quando vem junto e cai fora se não passa nos CHECKs; o e-mail vai em
+       minúsculas ou cai fora; o endereço só entra completo (CEP de 8 dígitos, logradouro, número, bairro, UF e
+       município, cortados no tamanho das colunas) e com o município daquela UF, de 7 dígitos (o contrato aceita
+       qualquer inteiro, e um código acima de `integer` estouraria a conferência com 22003, o evento em `erro`); o
+       nascimento só entre 1900 e hoje (o hoje em UTC, a mesma borda do cadastro do ERP); a categoria é sempre
+       Cliente. O autor (`criado_por_id` do payload, senão o `usuario_id` do envelope) só entra se existir em
+       `usuarios`. Os campos mexidos vão no resultado e na auditoria (`higienizados`), nunca o valor.
+     - **Relevância.** A pessoa final ganha a `compra` da loja do terminal (`relevanciaCompra`, exportada da venda com a
+       data como parâmetro: o `criado_em` do caixa, com o teto `least(..., now())`) e o `recalcularRelevancia` (com o
+       limite padrão acima de zero, a `crediario`); assim desce aos caixas da loja. O alias desce a todos pelo fluxo
+       `pessoas`.
+     - **Repetição** (SYNC 8.4): o mesmo id local já aplicado devolve o resultado (`ja_existia`): o alias → a junção; a
+       pessoa do mesmo terminal com `origem = 'pdv'` → o cadastro; de outra origem ou terminal → `AGREGADO_DIVERGENTE`.
+     - **Resultado** `{pessoa_id_final, mesclada, codigo, motivo: 'criada' | 'mesclada_cpf'}` (mais `relevancia_compra`
+       e `higienizados` quando houver). A auditoria é `criar` (o cadastro, sem senha) ou `editar` (o alias e os campos
+       preenchidos), com a localização "PDV › Cadastro rápido de cliente".
+     - **Fila de decisão:** o resumo é "Cadastro de cliente", com o nome só para quem gerencia terminais
+       (`incluirPessoais`); o CPF/CNPJ nunca. **ERP:** o detalhe da pessoa traz `cadastrosCaixa` (a loja, o caixa e a
+       data de cada alias, sem o id local; README do ERP › decisão 117).
+     - **Fora:** a consulta online de pessoas (D208; se voltar, depois do F3-B45, em `/sync/consultas/pessoas`).
+     Testes: `handlers/pessoas.spec.ts` (a higienização campo a campo); `contratos-eventos.spec.ts` (o tipo no catálogo
+     e fora de `versoes_schema`); `fila-decisao.spec.ts` (o resumo); `test/integracao/pessoa-caixa-eventos.test.ts` (o
+     CPF novo com as filhas, a relevância, a auditoria e a repetição; sem CPF, CPF com dígito errado, endereço
+     incompleto, município de outra UF e fora dos 7 dígitos (acima de `integer`); o autor que não existe em `usuarios`
+     (o do envelope, senão nulo); o id local de uma pessoa do ERP ou de outro caixa (`AGREGADO_DIVERGENTE`); o limite
+     padrão ilegível (R$ 0,00), 0 e R$ 150,00 com a `crediario`; a junção com o alias, o limite intocado, o detalhe do
+     ERP e a repetição; dois caixas com o mesmo CPF ao mesmo tempo; o caixa contra o `POST /pessoas` e contra o
+     fornecedor rápido ao mesmo tempo; o 23505 forçado pela `gravarPessoaCaixa` sem a leitura; o CPF da excluída com o
+     Produtos x Clientes igual; a venda retida pela pessoa e liberada pelo reprocessamento com o cliente definitivo; a
+     venda ligada à pessoa criada; o alias no pull do fluxo `pessoas`). O e2e do PDV (`servidor.ts`, `semearFase3`)
+     semeia um cliente com um alias, para as tags do portão o receberem.
+266. **Comodato na nuvem: o empréstimo, a baixa e o estorno** (Fase 3, F3-B39; PDV 10.12; MD 3.5.4, 3.5.6, 3.5.7, 7.3;
+     SYNC 9.7, 9.26, 10.2, 10.4; D200 a D204, F3-Q13 e F3-Q14 decididas; migração `0032_comodato`;
+     `estoques/comodato.ts`, `sync/handlers/vendas.ts`, `sync/handlers/vasilhame.ts`, `vendas/estorno-venda.ts`).
+     - **Versões fora do anúncio até o F3-B53.** O `venda.finalizada` **v3** é o mesmo schema da v2
+       (`payloadVendaFinalizadaV3Schema = payloadVendaFinalizadaV2Schema`: o contrato já pedia a pessoa com
+       `emprestados > 0`); a diferença é só a regra do handler, que aceita o comodato a partir da v3 pela versão em que o
+       evento nasceu (`ctx.versaoOrigem`), então a v1 e a v2 com `emprestados > 0` continuam `PAYLOAD_INVALIDO` também no
+       Reprocessar (um evento parado em `erro` não vira comodato). O `vasilhame.movimentado` **v2** aceita `entrada` e
+       `baixa_comodato`; a v1 com `baixa_comodato` continua recusada. O contrato da v2 já nasce com os três destinos, com
+       a forma do vale conferida (fora do destino `vale`, sem `vales` nem `movimentos_vale`; no `vale`, exatamente o vale
+       do `vale_id` e ao menos um movimento); o conteúdo das linhas do vale fica para o F3-B49, e o handler recusa o
+       `vale` até lá. As duas ficam com `anunciada: false`: `versoes_schema` continua `venda.finalizada [1, 2]` e
+       `vasilhame.movimentado [1]`, e o PDV instalado (0.13.0, 0.14.0, 0.14.1) não muda; a trava dura da chave
+       `pdv.vasilhame_comodato` na 0.15.0 vem com o caixa (F3-B40, F3-B53).
+     - **A fonte da verdade é `movimentos_comodato`** (só da nuvem, fora do `Esquema.g.cs`; `fn_versao_local`,
+       `fn_protege_imutavel` e sem exclusão física): o lançamento com sinal (`emprestimo` +, `baixa` −, `estorno_emprestimo`
+       −, com o `estorno_de_id`), único por documento, pessoa, casco e tipo, e um estorno por lançamento. O
+       `saldos_vasilhame_pessoas` é recalculado pela **soma** dela a cada lançamento (`projetarSaldosComodato`, um
+       upsert com `is distinct from`): comutativo, então a baixa que chega antes do empréstimo, de outro caixa, dá o
+       mesmo saldo final, e duas baixas concorrentes somam as duas (a 7300001 já as põe em fila). As linhas iguais do
+       mesmo documento são somadas antes (em milésimos). A repetição não lança de novo: o mesmo evento é barrado no push
+       (`duplicado`), antes do handler, e a mesma venda ou devolução num evento novo volta `ja_existia` antes do
+       lançamento; o `on conflict do nothing` do índice único (`uq_movimentos_comodato_documento`) é só a defesa a mais
+       de quem chamar o `lancarComodato` de novo com o mesmo lançamento (lançado 0, saldo intocado). O lançamento é
+       gravado **mesmo quando o casco não controla estoque** (aí sem movimento de estoque).
+     - **O estoque (D200).** O empréstimo gera `VASILHAME_EMPRESTADO` (−) no **tipo de estoque padrão**, como o casco
+       cobrado, com o item derivado da venda e a pessoa; não mexe nos vazios e fica fora do `custo_total` (o custo é
+       por item, e o derivado não entra). A baixa entra como `VASILHAME_DEVOLVIDO` nos vazios (a entrada que já
+       existia) e lança a `baixa` de −quantidade com `documento_tipo = 'vasilhame'`. Casco sem controle de estoque: só
+       o comodato.
+     - **O alerta `VASILHAME_COMODATO_NEGATIVO`** (aviso, chave `vasilhame_comodato_negativo:<pessoa>:<casco>`,
+       entidade `pessoas`): abre com o saldo abaixo de 0 e **se fecha sozinho** ("O saldo de comodato do cliente voltou a
+       zero ou mais") quando volta a ≥ 0; vai no resultado do evento que o abriu. Os alertas abertos ou fechados de
+       todos os pares do lançamento saem da mesma `projetarSaldosComodato` (o fechamento num UPDATE só).
+     - **O alerta `VASILHAME_COMODATO_PESSOA_EXCLUIDA`** (aviso, chave `vasilhame_comodato_pessoa_excluida:<pessoa>:<casco>`,
+       entidade `pessoas`): abre quando o saldo fica **maior que zero com a pessoa já excluída** e se fecha sozinho ("O
+       saldo de comodato do cliente excluído voltou a zero ou menos") quando volta a ≤ 0. É o empréstimo que chega
+       depois da exclusão: a venda parada na fila de um caixa sem internet. A nuvem não enxerga essa fila (a exclusão
+       só vê o saldo já projetado), e a FK aceita a pessoa excluída logicamente; sem a relevância (só a pessoa viva
+       desce), nenhum caixa acha o cliente para a baixa, então o ERP é o único aviso. Vai no resultado do evento.
+     - **O cancelamento (D85, D203)** no núcleo: `estornarEstoqueDaVenda` estorna o `VASILHAME_EMPRESTADO` em
+       `ESTORNO_VASILHAME_EMPRESTADO` (de volta ao tipo de onde saiu) e lança o `estorno_emprestimo` de cada empréstimo da
+       venda ainda não estornado (`estornarComodatoDaVenda`), no `venda.cancelada` forma A e no cancelamento pelo ERP. O
+       empréstimo volta **sempre**: a `pdv.cancelamento_devolve_vazios` vale só para os vazios trazidos. Cancelar depois
+       da baixa deixa o saldo negativo, com o alerta. A prévia do ERP traz `cascosARecolher` (a soma dos empréstimos sem
+       estorno; README do ERP › decisão 118), e a auditoria e o resultado levam `comodato_estornado`.
+     - **A relevância (D204).** Motivo `comodato` em `MOTIVOS_RELEVANCIA_LOJA`, com `loja_id` nulo (desce a todas as
+       lojas: o cliente devolve em qualquer uma), mantido pelo `recalcularRelevancia` enquanto o saldo de algum casco for
+       diferente de zero (o negativo também: é a divergência que o caixa precisa ver) e excluído com o saldo 0; o
+       `expirarRelevancias` diário é a rede de segurança. A `compra` expira sem levar a pessoa. O espelho do PDV não
+       tem CHECK do motivo (o `Esquema.g.cs` regenerado muda só o texto do `ck_pessoas_relevancia_loja_motivo`, que o
+       PDV compara apenas nas tabelas de movimento).
+     - **O cadastro.** `DELETE /pessoas/:id` recusa quem tem saldo **maior que zero** ("A pessoa tem cascos em comodato:
+       inative o cadastro em vez de excluir."); o saldo negativo (a loja deve ao cliente, uma divergência) não trava.
+       A exclusão e o push ficam em fila na mesma trava 7300001: o empréstimo aplicado antes trava a exclusão, e o que
+       chega depois dela (do caixa que estava sem internet) entra normalmente, com o
+       `VASILHAME_COMODATO_PESSOA_EXCLUIDA`. Recusar a exclusão por um evento pendente não é possível: ele ainda está
+       só no caixa.
+     - **`recalcular-saldos`** confere `saldos_vasilhame_pessoas` contra a soma de `movimentos_comodato` (as linhas
+       `comodato_divergente` e `comodato_sem_linha` no CSV; com `--produto`, só aquele casco; com `--estoque`, não
+       confere, porque o saldo do cliente não é de um estoque) e o `--corrigir` recalcula pela mesma
+       `projetarSaldosComodato`, em blocos com a 7300001 e a auditoria `recalcular_saldos` da entidade
+       `saldos_vasilhame_pessoas`; a verificação diária do razão conta `saldos_comodato_divergentes`.
+     - **Fora:** o caixa (o diálogo, o termo e a baixa no PDV, F3-B40), o extrato do comodato no ERP (F3-B50), o vale do
+       vasilhame (F3-B49) e o anúncio das versões (F3-B53). Nada fiscal: o tratamento da remessa em comodato fica com o
+       contador (F3-Q13).
+     Testes: `eventos.spec.ts` do shared (a v3 igual à v2, a pessoa exigida, a forma do vale na v2);
+     `test/integracao/comodato-eventos.test.ts` (as versões fora do anúncio; v1 e v2 com `emprestados` e a v1 com
+     `baixa_comodato` recusadas no push e no Reprocessar; a conta da loja com o pull de `pessoas` e a repetição; a ordem
+     inversa entre dois caixas com o alerta; duas baixas concorrentes; o casco sem controle de estoque; o cliente
+     mesclado; a compensação do Definir; o cancelamento pelo caixa e pelo ERP com a chave dos vazios ligada e desligada,
+     com a prévia; o cancelamento depois da baixa; a relevância na loja 2 depois de a `compra` expirar; a expiração
+     diária da linha `comodato` órfã; a exclusão recusada com saldo positivo e aceita com o negativo; o empréstimo
+     depois da exclusão, com o alerta da pessoa excluída aberto e fechado pelo cancelamento; a repetição `duplicado`
+     e `ja_existia`; o `on conflict` do `lancarComodato`; o `vale` da v2 recusado; o `recalcular-saldos` com a
+     divergência forçada e a linha de saldo faltante corrigidas, com e sem `--produto`; o razão das empresas);
+     `migracao-comodato.test.ts` (a 0032 sobre uma empresa da 0031 sem mudar dados, com relevâncias de todos os
+     motivos de antes; os triggers com os argumentos exatos, um caso inválido por CHECK, a imutabilidade, a exclusão
+     física e o TRUNCATE proibidos, as chaves únicas do documento e do estorno); `relevancia-expiracao.test.ts`
+     (o `comodato` no resumo). O e2e do PDV (`servidor.ts`, `semearFase3`) semeia um cliente de comodato (o lançamento,
+     o saldo e a relevância de loja nula), para as tags do portão receberem o saldo e o motivo novo.
 
 ## O que ainda não foi feito (Fase 0)
 

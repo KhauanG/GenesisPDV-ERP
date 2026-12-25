@@ -160,7 +160,7 @@ describe('recalcular saldos pelo razão (F2-B3)', () => {
       movimentos: 25_055,
       divergencias: [],
       razaoInconsistente: [],
-    } satisfies Omit<RelatorioRecalculo, 'custoProdutos'>);
+    } satisfies Omit<RelatorioRecalculo, 'custoProdutos' | 'comodato'>);
     expect(await conferir(movimentos, saldos, 7)).toEqual(r);
     expect(await conferir(movimentos, saldos, movimentos.length)).toEqual(r);
   });

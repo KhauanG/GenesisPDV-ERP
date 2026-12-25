@@ -1777,14 +1777,21 @@ vale ficam na PDV-2.
      imprime o comprovante não fiscal **"Termo de empréstimo de vasilhame"** em 2 vias (cliente, quantidade, casco, valor de referência, assinatura); o saldo vai para
      `saldos_vasilhame_pessoas`. Pode emprestar todos ou parte dos faltantes. O termo sai com o CPF mascarado, com o código do
      cliente só quando ele já veio da nuvem, e com a linha "Documento não fiscal".
+     **Implementado no F3-B40** (README do PDV › decisão 130): o campo "Emprestar" do diálogo dos cascos aparece só com a
+     chave, o cliente **cadastrado** na venda e a nuvem anunciando o `venda.finalizada` v3 (a onda R4, F3-B53); o limite é o
+     saldo estimado do cliente **depois** do empréstimo (MD 4.5, somando todos os cascos), conferido ao emprestar, no `F10` e
+     na conclusão; acima, a liberação `comodato` do supervisor com `pdv.vasilhame.comodato`; auditoria
+     `comodato_emprestado`. O empréstimo fica na tabela local `cascos_emprestados_venda` (não é item) e sobe nos
+     `emprestados` do bloco `vasilhames`, com a pessoa, só na v3.
    - `faltantes < 0` (trouxe mais cascos) → os excedentes são tratados como devolução avulsa (abaixo).
 3. Cancelar o item cheio cancela o item de casco vinculado; alterar a quantidade do item cheio pergunta de novo os
-   cascos trazidos. Trocar ou retirar o cliente volta o empréstimo a casco cobrado, com aviso (D209).
+   cascos trazidos. Trocar ou retirar o cliente volta o empréstimo a casco cobrado, com aviso (D209). Cancelar o item cheio
+   desfaz o empréstimo dele; no cancelamento da venda paga, a Gestão de vendas orienta recolher os cascos emprestados.
 
 | Tema | Regra |
 |---|---|
 | Fardo/engradado de retornáveis | Lido por embalagem com fator (10.2): cascos devidos = `quantidade` em unidades base × `vasilhame_quantidade` (engradado de 24 × 600 ml com `vasilhame_quantidade = 1` → 24 cascos) |
-| Tela | Abaixo do item cheio: "Cascos: 6 devidos · 4 trazidos · 2 cobrados"; o item do casco aparece como linha própria ("GARRAFA 600ML RET (casco)") ligada ao cheio |
+| Tela | Abaixo do item cheio: "Cascos: 6 devidos · 4 trazidos · 2 cobrados" (com comodato, "· 2 emprestados"; F3-B40); o item do casco aparece como linha própria ("GARRAFA 600ML RET (casco)") ligada ao cheio |
 | Comprovante / DANFE | O casco cobrado é um item com preço, NCM e tributação do produto vasilhame; a linha informativa "Cascos devolvidos: 4" sai no comprovante (não é item fiscal) |
 | Fiscal | Só o casco **cobrado** entra na NFC-e (venda de mercadoria). Cascos trazidos não são operação de venda e não vão à nota. CFOP, CST/CSOSN e NCM vêm do cadastro do produto vasilhame e das regras da **UF da loja** (nunca fixos; PR em `docs/fiscal/nfce-parana.md`) |
 | Preço e atacado | O item do casco tem `origem_preco` da regra 11.3 do vasilhame e **não** entra na soma de atacado/mix (11.3.1); desconto no total é rateado também sobre ele (12.4) |
@@ -1793,6 +1800,11 @@ vale ficam na PDV-2.
 **Devolução avulsa de cascos** (`F11` › `V` "Vasilhames", PDV-1): cliente devolve vazios sem comprar. Opções:
 registrar só a entrada dos vazios (PDV-1), desconto na venda atual pelo valor do casco (PDV-1), baixa do comodato
 (cliente identificado com saldo, PDV-2) ou crédito pelo valor do casco como **vale** (16.11, PDV-2). Devolução de casco que o cliente comprou é uma devolução de mercadoria (seção 23).
+Baixa do comodato (F3-B40; README do PDV › decisão 130): com a chave e o `vasilhame.movimentado` v2 anunciado. Com a
+venda do cliente cadastrado com saldo estimado, o `F3` do `F11` › `V` passa por descontar → só a entrada → **baixa do
+comodato**. Com o caixa livre (o cliente veio só devolver os vazios emprestados), o `F3` alterna só a entrada ↔ **baixa
+do comodato** e o diálogo busca o cliente (nome, apelido, CPF/CNPJ ou código, como o F5), sem exigir uma venda. Até o
+saldo do casco, o movimento `baixa_comodato` com a pessoa; o que passar entra à parte, como `entrada`, no mesmo commit.
 Fase 1C, C10b (O14 do dono): `F11` › `V` registra a entrada dos vazios — escolhe o casco (produto do tipo
 `vasilhame`, genérico por tamanho) e a quantidade inteira, com o caixa livre; grava `movimentos_vasilhame` destino
 `entrada` e o `vasilhame.movimentado`; não abre a gaveta nem imprime.
@@ -2392,6 +2404,15 @@ são selecionáveis).
   `pessoas.limite_compras` gravado pela nuvem, que nasce com o valor de `pdv.limite_padrao_cliente_pdv` da loja
   (padrão 0: crediário só depois de aprovado no ERP; sincronizacao.md 9.18). Pessoa já existente na nuvem com
   `limite_compras` nulo usa o fallback geral `financeiro.limite_credito_padrao`.
+- **Implementado no F3-B38** (README do PDV › decisão 129): o `Ins` só abre com o tipo no `versoes_schema` do último
+  handshake (`RecursoDisponivel`, fora do anúncio até o F3-B53); sem a permissão, o supervisor libera; o documento já
+  cadastrado (espelho ou `pessoas_locais`) não duplica: o diálogo mostra o achado e o `Enter` o usa (o inativo não: o
+  aviso manda reativar pelo ERP ou usar só o CPF na nota); a busca do F5 dá um resultado por cliente (a local até a
+  pessoa final chegar ao espelho; depois de chegar, não volta mais, mesmo que a pessoa seja purgada ou excluída, e os
+  dados pessoais saem da linha local); a venda, a forma B do cancelamento e o
+  `vasilhame.movimentado` do cliente local declaram a dependência `pessoa`. O endereço é todo ou nada (a cidade pelo
+  espelho de `municipios`). **Fica para depois:** a busca de CEP online (precisa de rota na API; hoje o CEP é digitado)
+  e o limite de crediário do cliente local (o crediário no caixa é de outra fase).
 
 ### 14.4 NF-e (modelo 55) para cliente PJ contribuinte — Fase 6 (NF-e na nuvem, ADR-11)
 
@@ -3302,7 +3323,7 @@ estadual, municipal, fonte e chave).
 | Fechamento / troca de turno | Sempre (seção 21) | PDV-1 |
 | Resumo diário | Sob demanda (seção 21.6) | PDV-1 |
 | Pedido / produção (cozinha, bar) | Itens com **Impressora destino** (`produtos.impressora_destino_id` → `impressoras_destino`), ao incluir na comanda/pedido; sai na impressora física mapeada no terminal (6.2.1) ou, sem mapeamento, na principal com aviso | FUT (módulo opcional, D4) |
-| Termo de empréstimo de vasilhame | Cascos em comodato (10.12), 2 vias | PDV-2 |
+| Termo de empréstimo de vasilhame | Cascos em comodato (10.12), 2 vias pela fila de impressão (tipo `vasilhame_termo`), depois do cupom: loja, venda, cliente, CPF/CNPJ mascarado, código só do cliente da nuvem, cascos com a quantidade e o valor de referência, assinatura e "Documento não fiscal" (F3-B40) | PDV-2 |
 | Comprovante de recebimento de crediário | 2 vias (16.13) | PDV-2 |
 | Orçamento | Ao salvar orçamento no PDV | PDV-2 |
 

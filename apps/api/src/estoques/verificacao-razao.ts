@@ -93,6 +93,7 @@ async function registrarAlerta(cliente: ConexaoRecalculo, r: RelatorioRecalculo)
     movimentos_conferidos: r.movimentos,
     linhas_divergentes: r.divergencias.length,
     produtos_custo_divergente: r.custoProdutos.length,
+    saldos_comodato_divergentes: r.comodato.length,
     linhas_razao_inconsistente: r.razaoInconsistente.length,
     primeiras: r.divergencias.slice(0, LINHAS_NO_ALERTA).map((d) => ({
       estoque_id: d.estoqueId,
@@ -104,8 +105,9 @@ async function registrarAlerta(cliente: ConexaoRecalculo, r: RelatorioRecalculo)
     })),
   };
   const mensagem =
-    `${r.divergencias.length} linha(s) de saldo e ${r.custoProdutos.length} custo(s) médio(s) de produto diferentes ` +
-    'do razão de estoque. Confira o relatório do db:recalcular-saldos e corrija com --corrigir.';
+    `${r.divergencias.length} linha(s) de saldo, ${r.custoProdutos.length} custo(s) médio(s) de produto e ` +
+    `${r.comodato.length} saldo(s) de comodato diferentes do razão. Confira o relatório do db:recalcular-saldos e ` +
+    'corrija com --corrigir.';
   await cliente.query(
     `insert into alertas (tipo, severidade, titulo, mensagem, entidade, dados, chave_deduplicacao)
      values ($1, 'aviso', 'Saldo de estoque diferente do razão', $2, 'saldos_estoque', $3::jsonb, $4)

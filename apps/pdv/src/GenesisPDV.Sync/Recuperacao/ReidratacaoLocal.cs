@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using GenesisPDV.Core.Comum;
 using GenesisPDV.Data;
 using GenesisPDV.Data.Entidades;
+using GenesisPDV.Data.Repositorios;
 using GenesisPDV.Sync.Cliente;
 using GenesisPDV.Sync.Protocolo;
 using Microsoft.EntityFrameworkCore;
@@ -55,7 +56,8 @@ public sealed record ReidratacaoPendente(long Desde, bool Regressao, DateTimeOff
 /// Linha parcial (o fechamento da sessão, o cancelamento do movimento ou da venda finalizada) só atualiza a linha que
 /// existe: sem a linha, nada é criado (falta o evento que a criou, que é o caso da lacuna). O documento de venda
 /// (<c>venda.finalizada</c>, <c>venda.cancelada</c> forma B) substitui as linhas filhas da venda em andamento que o backup
-/// tinha. Ficam de fora a auditoria (os registros já estão na nuvem), os cascos descontados na venda (tabela só local, sem
+/// tinha; os cascos emprestados em comodato (F3-B40) voltam do bloco <c>vasilhames</c>, sem o item. Ficam de fora a
+/// auditoria (os registros já estão na nuvem), os cascos descontados na venda (tabela só local, sem
 /// payload próprio: a reimpressão da venda recuperada sai sem a linha do desconto pelos cascos) e o snapshot dos produtos.
 /// </summary>
 public sealed class ReidratacaoLocal(IClienteSync cliente, IDbContextFactory<PdvDbContext> fabrica, IRelogio relogio, ILogger log)
@@ -210,6 +212,7 @@ public sealed class ReidratacaoLocal(IClienteSync cliente, IDbContextFactory<Pdv
                 }
 
                 AplicarSituacao(existente, ev, agora);
+                await RepositorioPessoasLocais.IncorporarAsync(db, existente, ct);
                 existiam++;
             }
             else if (ev.TemPayload)
@@ -223,7 +226,9 @@ public sealed class ReidratacaoLocal(IClienteSync cliente, IDbContextFactory<Pdv
 
                 var payload = JsonNode.Parse(env.Payload.GetRawText())!.AsObject();
                 await RecriarAsync(db, env, payload, agora, ct);
-                db.EventosSaida.Add(NovoEvento(ev, agora));
+                var novo = NovoEvento(ev, agora);
+                db.EventosSaida.Add(novo);
+                await RepositorioPessoasLocais.IncorporarAsync(db, novo, ct);
                 gravados++;
             }
             else if (!ev.Lacuna)
@@ -344,9 +349,18 @@ public sealed class ReidratacaoLocal(IClienteSync cliente, IDbContextFactory<Pdv
         return e;
     }
 
-    /// <summary>Recria os fatos do payload nas tabelas de movimento (<see cref="Tabelas"/>), na ordem das chaves estrangeiras.</summary>
-    private static async Task RecriarAsync(PdvDbContext db, EnvelopeEvento env, JsonObject payload, DateTimeOffset agora, CancellationToken ct)
+    /// <summary>
+    /// Recria os fatos do payload nas tabelas de movimento (<see cref="Tabelas"/>), na ordem das chaves estrangeiras, e o
+    /// cliente do cadastro rápido do <c>pessoa.criada_no_caixa</c> (<see cref="RecriarPessoaLocalAsync"/>).
+    /// </summary>
+    private async Task RecriarAsync(PdvDbContext db, EnvelopeEvento env, JsonObject payload, DateTimeOffset agora, CancellationToken ct)
     {
+        if (env.Tipo == RepositorioPessoasLocais.TipoEvento)
+        {
+            await RecriarPessoaLocalAsync(db, payload, ct);
+            return;
+        }
+
         var documentoVenda = payload["vendas"] is JsonObject venda && payload["itens_venda"] is JsonArray ? venda : null;
         Guid? vendaId = documentoVenda is not null ? Guid.ParseExact(documentoVenda["id"]!.GetValue<string>(), "D") : null;
         if (vendaId is { } id)
@@ -358,6 +372,8 @@ public sealed class ReidratacaoLocal(IClienteSync cliente, IDbContextFactory<Pdv
             await db.ItensVendaComplementos.Where(c => db.ItensVenda.Any(i => i.Id == c.ItemVendaId && i.VendaId == id)).ExecuteDeleteAsync(ct);
             // A marca local do gelado (F3-B18) não está no documento: as linhas novas dos itens voltam sem ela.
             await db.ItensVendaGelados.Where(g => g.VendaId == id).ExecuteDeleteAsync(ct);
+            // Os cascos emprestados (F3-B40) voltam do bloco vasilhames, sem o item (abaixo).
+            await db.CascosEmprestadosVenda.Where(c => c.VendaId == id).ExecuteDeleteAsync(ct);
             await db.ItensVenda.Where(i => i.VendaId == id).ExecuteDeleteAsync(ct);
             await db.LiberacoesVenda.Where(l => l.VendaId == id).ExecuteDeleteAsync(ct);
             await db.ProdutosVendaSnapshot.Where(s => s.VendaId == id).ExecuteDeleteAsync(ct);
@@ -416,6 +432,30 @@ public sealed class ReidratacaoLocal(IClienteSync cliente, IDbContextFactory<Pdv
             ordem++;
         }
 
+        // Comodato (F3-B40): os emprestados do bloco vasilhames voltam a cascos_emprestados_venda, uma linha por casco e sem
+        // o item (o payload não liga o casco ao item cheio), para o saldo estimado do cliente e a venda recuperada não os
+        // mandarem como devolvidos. O valor de referência é o preço do casco no espelho (0 sem ele: só o termo o usa).
+        foreach (var x in (payload["vasilhames"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            var emprestados = x["emprestados"] is JsonValue e ? e.GetValue<int>() : 0;
+            if (emprestados <= 0)
+            {
+                continue;
+            }
+
+            var casco = Guid.ParseExact(x["produto_vasilhame_id"]!.GetValue<string>(), "D");
+            var preco = await db.Produtos.AsNoTracking().Where(p => p.Id == casco).Select(p => (decimal?)p.PrecoVenda).FirstOrDefaultAsync(ct);
+            db.CascosEmprestadosVenda.Add(new CascoEmprestadoVendaLocal
+            {
+                Id = IdGerador.Novo(),
+                VendaId = vid,
+                ItemVendaId = null,
+                ProdutoVasilhameId = casco,
+                Quantidade = emprestados,
+                ValorReferencia = Math.Max(0m, preco ?? 0m),
+            });
+        }
+
         // A venda em andamento do backup que a nuvem já tem encerrada não volta para a tela (PDV 32.3).
         if (await db.EstadoOperacao.FirstOrDefaultAsync(ct) is { } estado && estado.VendaAtualId == vid
             && registro.Status is not ("em_andamento" or "em_pagamento"))
@@ -424,6 +464,56 @@ public sealed class ReidratacaoLocal(IClienteSync cliente, IDbContextFactory<Pdv
             estado.AtualizadoEm = agora;
         }
 
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// A linha de <c>pessoas_locais</c> do <c>pessoa.criada_no_caixa</c> que o banco perdeu (F3-B38): o bloco
+    /// <c>pessoas_locais</c> do payload (o <c>endereco</c> volta a JSON) e o <c>nascimento</c>, pendente; a situação na nuvem
+    /// a incorpora em seguida (<see cref="RepositorioPessoasLocais.IncorporarAsync"/>). A venda recriada que cita o cliente
+    /// volta a achá-lo na busca e na Central. A linha que já existe fica como está; sem o autor no payload, nada é recriado.
+    /// Outra linha com o mesmo documento (o banco restaurado em que o operador, offline, cadastrou o cliente de novo com
+    /// outro id) também fica, e esta não é recriada: o índice único recusaria e a página nunca terminaria, com o push
+    /// parado; a linha que ficou e o evento dela já representam o cliente (a nuvem junta os dois pelo documento, num alias).
+    /// </summary>
+    private async Task RecriarPessoaLocalAsync(PdvDbContext db, JsonObject payload, CancellationToken ct)
+    {
+        if (payload["pessoas_locais"] is not JsonObject l
+            || l["id"]?.GetValue<string>() is not { } texto
+            || !Guid.TryParseExact(texto, "D", out var id)
+            || l["criado_por_id"] is not JsonValue autor
+            || await db.PessoasLocais.AnyAsync(p => p.Id == id, ct))
+        {
+            return;
+        }
+
+        string? Texto(string chave) => l[chave] is JsonValue v && v.TryGetValue<string>(out var t) ? t : null;
+        if (Texto("cpf_cnpj") is { } documento
+            && await db.PessoasLocais.AsNoTracking().FirstOrDefaultAsync(p => p.CpfCnpj == documento, ct) is { } mesmoDocumento)
+        {
+            log.LogWarning(
+                "Reidratação: cliente {Id} do cadastro rápido não recriado: o documento já está no cliente {Outro} deste caixa (cadastrado de novo depois da restauração)",
+                id, mesmoDocumento.Id);
+            return;
+        }
+
+        db.PessoasLocais.Add(new PessoaLocalRegistro
+        {
+            Id = id,
+            Tipo = Texto("tipo") ?? "PF",
+            Nome = Texto("nome") ?? string.Empty,
+            CpfCnpj = Texto("cpf_cnpj"),
+            Ddd = Texto("ddd"),
+            Telefone = Texto("telefone"),
+            Email = Texto("email"),
+            Endereco = l["endereco"] is JsonObject endereco ? endereco.ToJsonString() : null,
+            Nascimento = payload["nascimento"] is JsonValue n && n.TryGetValue<string>(out var nascimento)
+                ? DateOnly.ParseExact(nascimento, "yyyy-MM-dd", CultureInfo.InvariantCulture)
+                : null,
+            CriadoEm = Texto("criado_em") is { } criado ? DataHora(criado) : DateTimeOffset.MinValue,
+            CriadoPorId = Guid.ParseExact(autor.GetValue<string>(), "D"),
+            Status = StatusPessoaLocal.Pendente,
+        });
         await db.SaveChangesAsync(ct);
     }
 

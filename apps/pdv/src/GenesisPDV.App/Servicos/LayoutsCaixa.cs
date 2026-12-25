@@ -9,6 +9,27 @@ namespace GenesisPDV.App.Servicos;
 /// <summary>Cabeçalho dos comprovantes do caixa (loja, caixa, operador, hora no fuso da loja).</summary>
 public sealed record CabecalhoCaixa(string NomeLoja, short NumeroCaixa, string Operador, TimeZoneInfo Fuso);
 
+/// <summary>Uma linha do termo de empréstimo (F3-B40): o casco, a quantidade e o valor de referência por unidade.</summary>
+public sealed record LinhaTermoComodato(string Casco, int Quantidade, decimal ValorReferencia)
+{
+    public decimal Total => Arredondamento.Arred2(Quantidade * ValorReferencia);
+}
+
+/// <summary>
+/// O "Termo de empréstimo de vasilhame" (PDV 10.12 [PDV-2], 19.3; F3-B40): a loja, a venda, o cliente (o documento sai
+/// mascarado; o código só do cliente que veio da nuvem, <paramref name="CodigoCliente"/>), o operador e os cascos.
+/// </summary>
+public sealed record TermoComodato(
+    string NomeLoja,
+    string? RazaoSocial,
+    string NumeroVenda,
+    DateTimeOffset EmprestadoEm,
+    string NomeCliente,
+    string? DocumentoCliente,
+    int? CodigoCliente,
+    string Operador,
+    IReadOnlyList<LinhaTermoComodato> Linhas);
+
 /// <summary>
 /// Comprovantes do caixa (PDV 8.2, 20 e 21; Fase 1C, blocos C10a e C10b): abertura, sangria e reforço, relatório de
 /// fechamento e resumo diário, em ESC/POS pelo
@@ -174,6 +195,70 @@ public static class LayoutsCaixa
 
         return p.ParaBytes();
     }
+
+    /// <summary>As vias do termo de empréstimo (PDV 10.12 [PDV-2]): a do cliente e a da loja, assinada.</summary>
+    public const int ViasTermoComodato = 2;
+
+    /// <summary>
+    /// Termo de empréstimo de vasilhame (PDV 10.12 [PDV-2], 19.3; F3-B40): documento não fiscal em
+    /// <see cref="ViasTermoComodato"/> vias, cada uma com o corte. O cliente, o documento mascarado (<c>***.456.789-**</c>),
+    /// o código só do cliente da nuvem, os cascos com a quantidade e o valor de referência, o compromisso de devolver e a
+    /// assinatura.
+    /// </summary>
+    public static byte[] TermoComodato(TermoComodato t, TimeZoneInfo fuso, int colunas = 48)
+    {
+        ArgumentNullException.ThrowIfNull(t);
+        ArgumentNullException.ThrowIfNull(fuso);
+        var p = new ConstrutorEscPos(colunas);
+        for (var via = 1; via <= ViasTermoComodato; via++)
+        {
+            p.Centro(t.NomeLoja.ToUpperInvariant(), negrito: true);
+            if (!string.IsNullOrWhiteSpace(t.RazaoSocial) && !string.Equals(t.RazaoSocial, t.NomeLoja, StringComparison.OrdinalIgnoreCase))
+            {
+                p.Centro(t.RazaoSocial);
+            }
+
+            p.Centro("TERMO DE EMPRÉSTIMO DE VASILHAME", negrito: true);
+            p.Centro(via == 1 ? "1ª VIA - CLIENTE" : "2ª VIA - LOJA");
+            p.Separador();
+            p.Colunado("Data/hora:", Hora(t.EmprestadoEm, fuso));
+            p.Colunado("Venda:", t.NumeroVenda);
+            p.Linha($"Cliente: {t.NomeCliente}");
+            if (t.CodigoCliente is { } codigo)
+            {
+                p.Linha($"Código: {codigo.ToString(NumeroBr.Cultura)}");
+            }
+
+            if (MascararDocumento(t.DocumentoCliente) is { } documento)
+            {
+                p.Linha($"CPF/CNPJ: {documento}");
+            }
+
+            p.Separador();
+            foreach (var l in t.Linhas)
+            {
+                p.Linha($"{l.Quantidade} x {l.Casco}");
+                p.Colunado($"  Valor de referência R$ {NumeroBr.Dinheiro(l.ValorReferencia)}/un.", $"R$ {NumeroBr.Dinheiro(l.Total)}");
+            }
+
+            p.Separador();
+            p.Colunado("Total de cascos:", t.Linhas.Sum(l => l.Quantidade).ToString(NumeroBr.Cultura));
+            p.Colunado("Valor de referência:", $"R$ {NumeroBr.Dinheiro(t.Linhas.Sum(l => l.Total))}");
+            p.Linha("Recebi os cascos acima em empréstimo (comodato) e me comprometo a devolvê-los à loja. Se não os devolver, " +
+                    "pago o valor de referência.");
+            p.Linha($"Operador: {t.Operador}");
+            Assinatura(p, t.NomeCliente);
+            p.Centro("Documento não fiscal");
+            p.Cortar();
+        }
+
+        return p.ParaBytes();
+    }
+
+    /// <summary>CPF <c>***.456.789-**</c> e CNPJ <c>**.345.678/0001-**</c> (o do termo); nulo sem documento.</summary>
+    public static string? MascararDocumento(string? documento) => string.IsNullOrWhiteSpace(documento)
+        ? null
+        : ViewModels.Central.LinhaVendaCentralViewModel.MascararDocumento(documento);
 
     /// <summary>Linha do resumo diário no fechamento cego (O3): os valores ficam só no ERP.</summary>
     public const string MensagemValoresOcultos = "Fechamento cego: valores de vendas, sangrias e reforços só no ERP (gerente).";

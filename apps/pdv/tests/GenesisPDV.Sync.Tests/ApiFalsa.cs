@@ -186,6 +186,12 @@ public sealed class ApiFalsa : HttpMessageHandler
     /// <summary>Status por tipo de evento no push (padrão: <c>aplicado</c>); ex.: <c>venda.finalizada → erro_temporario</c>.</summary>
     public Dictionary<string, string> StatusPorTipo { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// O <c>resultado</c> do evento aplicado por tipo (padrão: <c>{}</c>); ex.: o <c>pessoa_id_final</c> do
+    /// <c>pessoa.criada_no_caixa</c> (SYNC 9.18; F3-B38). Recebe o evento como chegou.
+    /// </summary>
+    public Dictionary<string, Func<JsonObject, JsonObject>> ResultadoPorTipo { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Antes de cada push: devolvendo uma resposta, ela vai no lugar (falha simulada).</summary>
     public Func<Envio, HttpResponseMessage?>? AoEnviar { get; set; }
 
@@ -628,7 +634,9 @@ public sealed class ApiFalsa : HttpMessageHandler
                     {
                         resultado["versao_nuvem"] = 2_000 + sequencia;
                         resultado["versao_nuvem_fim"] = 2_000 + sequencia;
-                        resultado["resultado"] = new JsonObject();
+                        resultado["resultado"] = ResultadoPorTipo.TryGetValue(ev["tipo"]!.GetValue<string>(), out var gerar)
+                            ? gerar(ev.AsObject())
+                            : new JsonObject();
                     }
                     else
                     {

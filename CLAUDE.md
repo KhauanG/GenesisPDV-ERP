@@ -103,7 +103,10 @@ dotnet format GenesisPDV.slnx --verify-no-changes --no-restore   # com o SDK do 
 **Sem cota do GitHub Actions (D70, 24/11/2026):** a verificação local completa é o portão antes de cada PR e de cada
 merge na `main`, no lugar da CI: `scripts/verificar-local.sh` (ou `pnpm verificar:local`; `--so`, `--pular`,
 `--mudancas <base>`) roda todos os jobs Linux da CI (inclusive a integração no PostgreSQL 16 e no 18, as imagens
-Docker e o e2e) e imprime a tabela job × resultado × tempo, que vai no corpo do PR. A rodada completa leva ~40 min,
+Docker e o e2e) e a **matriz de compatibilidade** (job `compatibilidade`, D211, ~9 min: o PDV instalado nas lojas,
+compilado das tags de `apps/api/test/e2e-pdv/tags-compatibilidade.txt`, vende contra a API da árvore; obrigatório em
+todo PR que muda `apps/api` ou `packages/shared`, e a tag ausente no clone reprova o job com o `git fetch` que a
+traz) e imprime a tabela job × resultado × tempo, que vai no corpo do PR. A rodada completa leva ~50 min ou mais,
 mais que o tempo limite de um comando da sessão (cada integração sozinha já passa dele, ~10–13 min): rode o script
 **inteiro, em segundo plano** (`run_in_background`), espere o aviso de fim e cole a tabela do
 `.verificacao-local/resumo.md`. Cada rodada apaga os logs e o resumo da anterior, então `--so`/`--pular` servem para

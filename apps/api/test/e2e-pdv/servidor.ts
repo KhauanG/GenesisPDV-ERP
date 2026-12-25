@@ -293,10 +293,10 @@ async function preparar(): Promise<void> {
   await chamar('POST', `/api/acertos/${acerto.id}/efetivar`, { versao: lido.versao }, admin);
 
   // Fase 3 (F3-B7): uma linha de cada tabela nova dos fluxos `catalogo` (promoção inativa, que nenhum caixa aplica),
-  // `pessoas` (vale) e `operacao` (orçamento com item), para o PDV desta árvore gravá-las e o PDV instalado (tags
-  // antigas, `compatibilidade.sh`) descartá-las com o cursor avançando. O status de venda (`vendas_status_pdv`) precisa de
-  // uma venda de terminal e fica na integração (`sync-fluxos-fase3.test.ts`).
-  await semearFase3(empresa.nomeBanco, lojaId, produto.id);
+  // `pessoas` (vale; e o alias do cadastro rápido juntado, F3-B37) e `operacao` (orçamento com item), para o PDV desta
+  // árvore gravá-las e o PDV instalado (tags antigas, `compatibilidade.sh`) descartá-las com o cursor avançando. O status
+  // de venda (`vendas_status_pdv`) precisa de uma venda de terminal e fica na integração (`sync-fluxos-fase3.test.ts`).
+  await semearFase3(empresa.nomeBanco, lojaId, produto.id, cascoId);
   // A promoção pelo cadastro do ERP (F3-B34), inativa: desce ao SQLite do caixa e não mexe no roteiro.
   await chamar(
     'POST',
@@ -415,8 +415,14 @@ async function preparar(): Promise<void> {
   console.log(`e2e PDV: API em ${base}, empresa ${empresa.codigo}; estado em ${estadoArquivo}`);
 }
 
-/** Linhas da Fase 3 que descem (F3-B7) e ainda não têm tela, inventadas e inofensivas ao roteiro: vale e orçamento. */
-async function semearFase3(banco: string, lojaId: string, produtoId: string): Promise<void> {
+/**
+ * Linhas da Fase 3 que descem (F3-B7) e ainda não têm tela, inventadas e inofensivas ao roteiro: vale, orçamento e (F3-B37)
+ * um cliente com um alias `mesclada_cpf` em `pessoas_aliases`, o que a nuvem grava quando junta o cadastro rápido do
+ * caixa a um cliente que já existe: o PDV instalado tem de receber o alias no fluxo `pessoas` sem quebrar. Desde o
+ * F3-B39, um cliente de comodato (2 cascos emprestados numa venda inventada, com o saldo e a relevância `comodato` de
+ * loja nula que a nuvem mantém): o PDV instalado recebe o saldo de cascos e o motivo novo (o espelho não tem CHECK).
+ */
+async function semearFase3(banco: string, lojaId: string, produtoId: string, cascoId: string): Promise<void> {
   const [{ id: admin }] = (await consultar<{ id: string }>(
     banco,
     "select id from usuarios where login = 'admin'",
@@ -438,6 +444,45 @@ async function semearFase3(banco: string, lojaId: string, produtoId: string): Pr
     `insert into itens_orcamento (orcamento_id, sequencia, produto_id, descricao, unidade, quantidade, preco_unitario, valor_total)
      values ($1, 1, $2, 'CERV BRAHMA LT 350ML', 'UN', '10.000', '4.9900', '49.90')`,
     [orcamento, produtoId],
+  );
+  // CPF de teste inventado; o alias aponta um id local que nenhum caixa gerou (o PDV o grava sem FK).
+  const [{ id: cliente }] = (await consultar<{ id: string }>(
+    banco,
+    "insert into pessoas (tipo, nome, cpf_cnpj, busca) values ('PF', 'CLIENTE JUNTADO E2E', '52998224725', 'cliente juntado e2e 52998224725') returning id",
+  )) as [{ id: string }];
+  await consultar(banco, "insert into pessoas_categorias (pessoa_id, categoria) values ($1, 'cliente')", [
+    cliente,
+  ]);
+  await consultar(
+    banco,
+    "insert into pessoas_aliases (alias_id, pessoa_id, motivo) values ('01a1876f-9033-7e02-b8db-0672f42d47cc', $1, 'mesclada_cpf')",
+    [cliente],
+  );
+  // F3-B39: o comodato como a nuvem grava (o lançamento, o saldo pela soma e a relevância), sem venda de verdade: o
+  // `documento_id` não tem FK. A relevância nova toca a pessoa depois (a linha sobe acima do cursor do caixa).
+  const [{ id: devedor }] = (await consultar<{ id: string }>(
+    banco,
+    "insert into pessoas (tipo, nome, busca) values ('PF', 'CLIENTE COMODATO E2E', 'cliente comodato e2e') returning id",
+  )) as [{ id: string }];
+  await consultar(banco, "insert into pessoas_categorias (pessoa_id, categoria) values ($1, 'cliente')", [
+    devedor,
+  ]);
+  await consultar(
+    banco,
+    `insert into movimentos_comodato (pessoa_id, produto_vasilhame_id, loja_id, quantidade, tipo, documento_tipo,
+                                      documento_id, operador_id, ocorrido_em)
+     values ($1, $2, $3, 2, 'emprestimo', 'venda', '01a1876f-9033-7e02-b8db-0672f42d47dd', $4, now())`,
+    [devedor, cascoId, lojaId, admin],
+  );
+  await consultar(
+    banco,
+    'insert into saldos_vasilhame_pessoas (pessoa_id, produto_vasilhame_id, quantidade) values ($1, $2, 2)',
+    [devedor, cascoId],
+  );
+  await consultar(
+    banco,
+    "insert into pessoas_relevancia_loja (pessoa_id, loja_id, motivo, ultima_ocorrencia_em) values ($1, null, 'comodato', now())",
+    [devedor],
   );
 }
 

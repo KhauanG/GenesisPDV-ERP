@@ -47,6 +47,7 @@ export class ExpiracaoRelevancia {
       compra: 0,
       delivery: 0,
       crediario: 0,
+      comodato: 0,
       datasFuturasCorrigidas: 0,
       lotes: 0,
       falhas: [],
@@ -91,7 +92,8 @@ export class ExpiracaoRelevancia {
             resumo.compra += r.compra;
             resumo.delivery += r.delivery;
             resumo.crediario += r.crediario;
-            if (r.compra + r.delivery + r.crediario < this.lote) break;
+            resumo.comodato += r.comodato;
+            if (r.compra + r.delivery + r.crediario + r.comodato < this.lote) break;
           }
         });
         resumo.empresas++;

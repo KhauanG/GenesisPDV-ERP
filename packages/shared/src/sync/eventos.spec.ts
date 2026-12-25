@@ -19,12 +19,15 @@ import {
   payloadCaixaMovimentoCanceladoSchema,
   payloadCaixaReforcoSchema,
   payloadCaixaSangriaSchema,
+  payloadPessoaCriadaNoCaixaSchema,
   payloadVasilhameMovimentadoSchema,
+  payloadVasilhameMovimentadoV2Schema,
   payloadVendaCanceladaEmAndamentoSchema,
   payloadVendaCanceladaFinalizadaSchema,
   payloadVendaCanceladaSchema,
   payloadVendaFinalizadaSchema,
   payloadVendaFinalizadaV2Schema,
+  payloadVendaFinalizadaV3Schema,
   QUANTIDADE_MAXIMA_LINHA_PDV,
   type TipoEventoContratado,
 } from './eventos.js';
@@ -93,6 +96,11 @@ const FIXTURES: Record<string, { tipo: TipoEventoContratado; schema: z.ZodType; 
     schema: payloadVasilhameMovimentadoSchema,
   },
   'alerta.cadastro.payload.json': { tipo: 'alerta.cadastro', schema: payloadAlertaCadastroSchema },
+  // F3-B37: o cadastro rápido de cliente (SYNC 9.18), com o CPF de teste; a fábrica do PDV chega no F3-B38.
+  'pessoa.criada_no_caixa.payload.json': {
+    tipo: 'pessoa.criada_no_caixa',
+    schema: payloadPessoaCriadaNoCaixaSchema,
+  },
 };
 const DE_EVENTO = Object.entries(FIXTURES);
 
@@ -514,10 +522,11 @@ describe('venda.finalizada v2 (F3-B14; SYNC 17.5)', () => {
   const comComplementos = (linhas: unknown[]) =>
     com('venda.finalizada.payload.json', (p) => (p.itens_venda_complementos = linhas));
 
-  it('o contrato do tipo tem a v1 e a v2; a fixture de cada venda da v1 passa igual na v2', () => {
+  it('o contrato do tipo tem a v1, a v2 e a v3 (F3-B39); a fixture de cada venda da v1 passa igual na v2', () => {
     expect(CONTRATOS_EVENTOS['venda.finalizada'].versoes).toEqual({
       1: payloadVendaFinalizadaSchema,
       2: payloadVendaFinalizadaV2Schema,
+      3: payloadVendaFinalizadaV3Schema,
     });
     for (const nome of [
       'venda.finalizada.payload.json',
@@ -554,6 +563,68 @@ describe('venda.finalizada v2 (F3-B14; SYNC 17.5)', () => {
     const fora = comComplementos([{ ...molhos()[1], item_venda_id: '01a1875f-0000-7000-8000-0000000000ff' }]);
     expect(problemas(payloadVendaFinalizadaV2Schema, fora)).toEqual([
       'itens_venda_complementos.0.item_venda_id: item fora da venda',
+    ]);
+  });
+});
+
+describe('comodato: venda.finalizada v3 e vasilhame.movimentado v2 (F3-B39; SYNC 17.5)', () => {
+  it('a v3 da venda é o mesmo contrato da v2 (só a semântica do emprestados muda)', () => {
+    expect(payloadVendaFinalizadaV3Schema).toBe(payloadVendaFinalizadaV2Schema);
+    const p = com('venda.finalizada.cascos.payload.json', (v) => {
+      v.vasilhames[0].emprestados = 2;
+    });
+    // O contrato (desde a v1) já exige a pessoa do comodato; a v1 e a v2 com emprestados são recusadas pela nuvem.
+    expect(problemas(payloadVendaFinalizadaV3Schema, p)).toEqual([
+      'vasilhames.0.pessoa_id: comodato exige o cliente',
+    ]);
+    p.vasilhames = [{ ...(p.vasilhames as object[])[0], pessoa_id: '01a1875f-0000-7000-8000-0000000000d1' }];
+    expect(problemas(payloadVendaFinalizadaV3Schema, p)).toEqual([]);
+  });
+
+  it('o contrato do vasilhame tem a v1 e a v2; a fixture da v1 passa igual na v2', () => {
+    expect(CONTRATOS_EVENTOS['vasilhame.movimentado'].versoes).toEqual({
+      1: payloadVasilhameMovimentadoSchema,
+      2: payloadVasilhameMovimentadoV2Schema,
+    });
+    const nome = 'vasilhame.movimentado.payload.json';
+    expect(payloadVasilhameMovimentadoV2Schema.parse(ler(nome))).toEqual(
+      payloadVasilhameMovimentadoSchema.parse(ler(nome)),
+    );
+  });
+
+  it('a v2 nasce com os três destinos e confere o vale só no destino vale', () => {
+    const baixa = com('vasilhame.movimentado.payload.json', (p) => {
+      p.movimentos_vasilhame.destino = 'baixa_comodato';
+      p.movimentos_vasilhame.pessoa_id = '01a1875f-0000-7000-8000-0000000000d1';
+    });
+    expect(problemas(payloadVasilhameMovimentadoV2Schema, baixa)).toEqual([]);
+    // Vale fora do destino vale e o destino vale sem o vale (o conteúdo das linhas é do F3-B49).
+    const valeNaEntrada = com('vasilhame.movimentado.payload.json', (p) => {
+      p.vales = [{ id: '01a1875f-0000-7000-8000-0000000000e1' }];
+    });
+    expect(problemas(payloadVasilhameMovimentadoV2Schema, valeNaEntrada)).not.toEqual([]);
+    expect(problemas(payloadVasilhameMovimentadoSchema, valeNaEntrada)).toEqual([]);
+    const valeSemLinha = com('vasilhame.movimentado.payload.json', (p) => {
+      p.movimentos_vasilhame.destino = 'vale';
+      p.movimentos_vasilhame.vale_id = '01a1875f-0000-7000-8000-0000000000e1';
+    });
+    expect(problemas(payloadVasilhameMovimentadoV2Schema, valeSemLinha)).not.toEqual([]);
+    // O vale bem formado passa: exatamente o vale do `vale_id` (o id comparado sem caixa) e um movimento.
+    const valeCerto = com('vasilhame.movimentado.payload.json', (p) => {
+      p.movimentos_vasilhame.destino = 'vale';
+      p.movimentos_vasilhame.vale_id = '01a1875f-0000-7000-8000-0000000000e1';
+      p.vales = [{ id: '01A1875F-0000-7000-8000-0000000000E1' }];
+      p.movimentos_vale = [{ vale_id: '01a1875f-0000-7000-8000-0000000000e1', tipo: 'emissao' }];
+    });
+    expect(problemas(payloadVasilhameMovimentadoV2Schema, valeCerto)).toEqual([]);
+    // Dois vales, ou um vale de outro id, continuam recusados.
+    const doisVales = { ...valeCerto, vales: [...(valeCerto.vales as object[]), { id: 'outro' }] };
+    expect(problemas(payloadVasilhameMovimentadoV2Schema, doisVales)).toEqual([
+      'vales: um vale, o do vale_id',
+    ]);
+    const outroVale = { ...valeCerto, vales: [{ id: '01a1875f-0000-7000-8000-0000000000e2' }] };
+    expect(problemas(payloadVasilhameMovimentadoV2Schema, outroVale)).toEqual([
+      'vales: um vale, o do vale_id',
     ]);
   });
 });

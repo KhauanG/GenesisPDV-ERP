@@ -42,6 +42,7 @@ public static class CatalogoRotulosConfiguracao
     public const string AbaParametros = "Parâmetros";
     public const string AbaPdv = "PDV";
     public const string AbaVendas = "Vendas";
+    public const string AbaAvancado = "Avançado";
 
     private static readonly Dictionary<string, string> ModosResumo = new(StringComparer.Ordinal)
     {
@@ -103,6 +104,9 @@ public static class CatalogoRotulosConfiguracao
         new(ChavesConfiguracao.ForcaEscolhaVendedor, "Força escolha do vendedor", TipoRegraLoja.Booleano, "false", AbaPdv),
         new(ChavesConfiguracao.SolicitaVendedorFinalizacao, "Solicita vendedor na finalização", TipoRegraLoja.Booleano, "false", AbaPdv),
         new(ChavesConfiguracao.AtendenteAoInvesVendedor, "Atendente ao invés de vendedor", TipoRegraLoja.Booleano, "false", AbaPdv),
+        // F3-B40 (PDV 10.12 [PDV-2]; D84, D210): o comodato de vasilhame (desligado até o ok do contador) e o limite por cliente.
+        new(ChavesConfiguracao.VasilhameComodato, "Empréstimo de cascos (comodato)", TipoRegraLoja.Booleano, "false", AbaAvancado),
+        new(ChavesConfiguracao.VasilhameComodatoMaxPorCliente, "Cascos em comodato por cliente sem o supervisor", TipoRegraLoja.Inteiro, "6", AbaAvancado),
         // F3-B21 (PDV 10.6): o layout da etiqueta de balança (Configurações › Geral, grupo Balança).
         new(ChavesConfiguracao.TipoBalanca, "Tipo de balança", TipoRegraLoja.Opcoes, "\"valor\"", AbaGeral, Opcoes: TiposBalanca),
         new(ChavesConfiguracao.BalancaPrefixo, "Prefixo do EAN de balança", TipoRegraLoja.Opcoes, "\"2\"", AbaGeral, Opcoes: PrefixosBalanca),

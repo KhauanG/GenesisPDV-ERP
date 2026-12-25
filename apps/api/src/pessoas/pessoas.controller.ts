@@ -60,10 +60,12 @@ import {
   pessoasEmails,
   pessoasEnderecos,
   pessoasTelefones,
+  saldosVasilhamePessoas,
   usuarios,
 } from '../database/empresa/schema/index.js';
 import { garantirMunicipio } from '../lojas/municipio.js';
 import { garantirLimiteHash, gerarHashPin } from '../seguranca/senhas.js';
+import { textoBusca } from './busca.js';
 import { acharOuCriarFornecedorPorDocumento, opcoesPessoaPorId } from './fornecedores.js';
 import { manterNoPdv, recalcularRelevancia } from './relevancia.js';
 import type { Servicos } from '../servicos.js';
@@ -99,10 +101,6 @@ const colunasOrdenacao = {
   cpf_cnpj: pessoas.cpfCnpj,
   cidade: sqlCidade,
 };
-
-/** Texto de busca (MD 3.5.1 `busca`): nome + apelido + documento, sem acento e em minúsculas. */
-const textoBusca = (d: { nome: string; apelido: string | null; cpfCnpj: string | null }) =>
-  sql`lower(fn_unaccent(${[d.nome, d.apelido, d.cpfCnpj].filter(Boolean).join(' ')}))`;
 
 function condicoes(q: FiltroPessoas): SQL | undefined {
   const termo = q.nome?.trim();
@@ -372,7 +370,10 @@ export class PessoasController {
     return (await this.s.tenancy.cx().consulta((db) => detalhe(db, id)))!;
   }
 
-  /** ERP 7.2: com parcelas em aberto só inativar. Vendas a prazo e documentos fiscais entram com as fases deles. */
+  /**
+   * ERP 7.2: com parcelas em aberto ou cascos em comodato (saldo maior que zero, F3-B39) só inativar. Vendas a prazo e
+   * documentos fiscais entram com as fases deles.
+   */
   @Permissao('pessoas.excluir')
   @Delete(':id')
   @HttpCode(204)
@@ -404,6 +405,23 @@ export class PessoasController {
           throw new ErroApi(
             'REGRA_NEGOCIO',
             'A pessoa tem parcelas em aberto: inative o cadastro em vez de excluir.',
+          );
+        }
+        // F3-B39: quem está com cascos da loja em comodato continua no cadastro (o caixa precisa achá-lo para a baixa).
+        const [comodato] = await tx
+          .select({ n: count() })
+          .from(saldosVasilhamePessoas)
+          .where(
+            and(
+              eq(saldosVasilhamePessoas.pessoaId, id),
+              gt(saldosVasilhamePessoas.quantidade, '0'),
+              isNull(saldosVasilhamePessoas.excluidoEm),
+            ),
+          );
+        if ((comodato?.n ?? 0) > 0) {
+          throw new ErroApi(
+            'REGRA_NEGOCIO',
+            'A pessoa tem cascos em comodato: inative o cadastro em vez de excluir.',
           );
         }
         const [usuario] = await tx
@@ -662,8 +680,34 @@ export async function detalhe(db: DbEmpresa, id: string): Promise<PessoaDetalhe 
     senhaDefinida: p.senhaHash !== null,
     manterNoPdv: await manterNoPdv(db, id),
     ...(await filhas(db, id)),
+    cadastrosCaixa: await cadastrosCaixa(db, id),
     versao: await versaoAgregada(db, id),
   };
+}
+
+/**
+ * Os cadastros rápidos do caixa juntados à pessoa (F3-B37; D83): a loja e o caixa do terminal que juntou e quando. Só
+ * leitura e fora da `versaoAgregada` (o alias não se edita no ERP).
+ */
+async function cadastrosCaixa(db: DbEmpresa, id: string): Promise<PessoaDetalhe['cadastrosCaixa']> {
+  const { rows } = await db.execute<{
+    motivo: 'mesclada_cpf' | 'mesclada_manual';
+    loja: string | null;
+    numero: number | null;
+    juntado_em: Date | string;
+  }>(sql`
+    select a.motivo, l.nome as loja, c.numero, a.criado_em as juntado_em
+      from pessoas_aliases a
+      left join terminais t on t.id = a.terminal_id
+      left join caixas c on c.id = t.caixa_id
+      left join lojas l on l.id = t.loja_id
+     where a.pessoa_id = ${id} and a.excluido_em is null
+     order by a.criado_em desc, a.id desc`);
+  return rows.map((r) => ({
+    motivo: r.motivo,
+    caixa: r.loja ? `${r.loja} · Caixa ${String(r.numero ?? 0).padStart(2, '0')}` : null,
+    juntadoEm: new Date(r.juntado_em).toISOString(),
+  }));
 }
 
 /** Insere a pessoa com as filhas e a auditoria (transação de quem chama; formulário e importação). */

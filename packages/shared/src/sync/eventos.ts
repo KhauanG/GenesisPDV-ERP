@@ -215,7 +215,9 @@ export const TIPOS_ALERTA_CADASTRO = [
  * digitado do produto pesável liberado pelo PIN de quem tem `pdv.supervisor` e `pdv.venda.peso_manual`; com o item, %
  * nulo; PDV 10.10, regra 6) e, desde o F3-B24, `limite_valor` (a venda acima de `pdv.limite_valor_venda` liberada pelo PIN
  * de quem tem `pdv.supervisor` e `pdv.venda.exceder_limite_valor`, no F10 ou no preço parcelado; da venda toda, item e %
- * nulos; PDV 29.3). O campo é texto livre no contrato: uma ação nova num PDV mais novo não pode recusar a venda
+ * nulos; PDV 29.3) e, desde o F3-B40, `comodato` (o empréstimo de cascos acima de
+ * `pdv.vasilhame_comodato_max_por_cliente`, ou sem `pdv.vasilhame.comodato`, liberado pelo PIN de quem tem as duas; com o
+ * item cheio, % nulo; PDV 10.12 [PDV-2]). O campo é texto livre no contrato: uma ação nova num PDV mais novo não pode recusar a venda
  * inteira (é só registro, não muda estoque nem valor).
  */
 export const ACOES_LIBERACAO_VENDA = [
@@ -229,20 +231,20 @@ export const ACOES_LIBERACAO_VENDA = [
   'lote_vencido',
   'peso_manual',
   'limite_valor',
+  'comodato',
 ] as const;
 
 /**
  * Ações de `liberacoes` que o caixa da Fase 3 vai gerar (F3-B3; plano da Fase 3 › Padrões): só constantes, para o PDV e
  * a API usarem o mesmo texto. O campo continua texto livre no contrato (acima), então nenhuma delas muda o
  * `venda.finalizada` v1 nem recusa a venda do PDV instalado. Ficam fora de `ACOES_LIBERACAO_VENDA` (as que o PDV já
- * gera, conferidas pelos dois lados) até o bloco que as gera: `consumo_interno` (F3-B52), `comodato` (F3-B40, acima de
- * `pdv.vasilhame_comodato_max_por_cliente`), `troca_fora_prazo`, `troca_dinheiro` e `vale_avulso` (F3-B47, F3-B48;
- * ligadas à troca ou ao vale, não à venda). README da API › decisão 222. A `lote_vencido` passou às que o PDV gera no
- * F3-B20, a `peso_manual` no F3-B21 e a `limite_valor` no F3-B24.
+ * gera, conferidas pelos dois lados) até o bloco que as gera: `consumo_interno` (F3-B52), `troca_fora_prazo`,
+ * `troca_dinheiro` e `vale_avulso` (F3-B47, F3-B48; ligadas à troca ou ao vale, não à venda). README da API › decisão
+ * 222. A `lote_vencido` passou às que o PDV gera no F3-B20, a `peso_manual` no F3-B21, a `limite_valor` no F3-B24 e a
+ * `comodato` no F3-B40.
  */
 export const ACOES_LIBERACAO_FASE3 = [
   'consumo_interno',
-  'comodato',
   'troca_fora_prazo',
   'troca_dinheiro',
   'vale_avulso',
@@ -890,6 +892,17 @@ export const payloadVendaFinalizadaV2Schema = documentoVenda(z.literal('finaliza
 export type PayloadVendaFinalizadaV2 = z.infer<typeof payloadVendaFinalizadaV2Schema>;
 
 /**
+ * `venda.finalizada` **v3** (onda da R4, SYNC 17.5; F3-B39): o mesmo documento da v2, com a semântica nova da nuvem para
+ * os `emprestados` do bloco `vasilhames` (comodato, PDV 10.12; D200, D201): só o evento que **nasceu** na v3 empresta
+ * (`VASILHAME_EMPRESTADO` no tipo de estoque padrão e o `movimentos_comodato` do cliente). A v1 e a v2 com `emprestados >
+ * 0` continuam recusadas, também no Reprocessar (pela versão de origem). Aceita e **fora** de `versoes_schema` até o
+ * F3-B53 (o anúncio da R4): nenhum caixa a grava antes; os campos da forma de pagamento `vale` da v3 (F3-B42) entram
+ * na mesma versão, sem mudar o schema.
+ */
+export const payloadVendaFinalizadaV3Schema = payloadVendaFinalizadaV2Schema;
+export type PayloadVendaFinalizadaV3 = PayloadVendaFinalizadaV2;
+
+/**
  * `venda.cancelada` v1 forma B (SYNC 9.9 B): a venda em andamento cancelada, documento completo, sem estoque nem
  * financeiro. É por ela que os números reservados e não finalizados aparecem no ERP. O motivo é o mesmo campo da forma
  * A (obrigatório, aparado antes de contar e de gravar), no lugar do `texto(255)` anulável do cabeçalho.
@@ -1031,6 +1044,32 @@ export const payloadVasilhameMovimentadoSchema = z
   });
 export type PayloadVasilhameMovimentado = z.infer<typeof payloadVasilhameMovimentadoSchema>;
 
+/**
+ * `vasilhame.movimentado` **v2** (onda da R4, SYNC 9.26, 17.5; F3-B39): o contrato fechado com os **três** destinos, para
+ * não precisar de outra versão. `entrada` como na v1; `baixa_comodato` (F3-B39) dá a mesma entrada dos vazios e abate o
+ * comodato do cliente; `vale` (F3-B49) leva o vale emitido pelo crédito do casco **no mesmo payload**: exatamente uma
+ * linha em `vales` com o id do `vale_id` e ao menos uma em `movimentos_vale`. As colunas dessas linhas são as das
+ * tabelas (`COLUNAS_FORA_DO_PAYLOAD`), conferidas pelo handler do destino `vale` com o schema do vale (F3-B41); aqui só
+ * a forma. Fora do destino `vale` as duas listas ficam vazias. Aceita e **fora** de `versoes_schema` até o F3-B53.
+ */
+export const payloadVasilhameMovimentadoV2Schema = payloadVasilhameMovimentadoSchema.superRefine((p, ctx) => {
+  const m = p.movimentos_vasilhame;
+  if (m.destino !== 'vale') {
+    if (p.vales.length || p.movimentos_vale.length) {
+      ctx.addIssue({ code: 'custom', path: ['vales'], message: 'vale só no destino vale' });
+    }
+    return;
+  }
+  const idsVale = p.vales.map((v) => (typeof v.id === 'string' ? v.id.toLowerCase() : null));
+  if (idsVale.length !== 1 || idsVale[0] !== m.vale_id?.toLowerCase()) {
+    ctx.addIssue({ code: 'custom', path: ['vales'], message: 'um vale, o do vale_id' });
+  }
+  if (!p.movimentos_vale.length) {
+    ctx.addIssue({ code: 'custom', path: ['movimentos_vale'], message: 'o movimento de emissão do vale' });
+  }
+});
+export type PayloadVasilhameMovimentadoV2 = z.infer<typeof payloadVasilhameMovimentadoV2Schema>;
+
 /** `alerta.cadastro` v1 (SYNC 9.24): agregado `produto`; vira `alertas` com `chave_deduplicacao`. */
 export const payloadAlertaCadastroSchema = z.object({
   tipo_alerta: z.enum(TIPOS_ALERTA_CADASTRO),
@@ -1040,6 +1079,50 @@ export const payloadAlertaCadastroSchema = z.object({
   detalhes: z.record(z.string(), z.unknown()).default({}),
 });
 export type PayloadAlertaCadastro = z.infer<typeof payloadAlertaCadastroSchema>;
+
+// ---------------------------------------------------------------------------------------------------------------
+// Pessoa criada no caixa
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Texto do cadastro rápido: a nuvem higieniza (apara, corta no tamanho da coluna, descarta o inválido), nunca recusa. */
+const textoCaixa = z.string().nullable().optional();
+
+/**
+ * `pessoa.criada_no_caixa` v1 (SYNC 9.18; MD 4.4.9; F3-B37): o cadastro rápido do caixa (F5 › Ins, PDV 14.3), agregado
+ * `pessoa` com o id local (o futuro `pessoas_aliases.alias_id` se a nuvem juntar pelo CPF/CNPJ). A chave é a tabela
+ * local `pessoas_locais`, não uma tabela da nuvem: os campos são texto livre que a nuvem **higieniza** (o CPF com dígito
+ * errado vira cadastro sem documento, o telefone e o e-mail inválidos e o endereço incompleto ficam de fora) em vez de
+ * recusar, porque a venda que cita o cliente ficaria retida para sempre atrás do evento em `erro`. Só a forma (o id,
+ * os tipos) é do contrato. `nascimento` e `categoria` ficam fora de `pessoas_locais`, como na SYNC 9.18.
+ */
+export const payloadPessoaCriadaNoCaixaSchema = z.object({
+  pessoas_locais: z.object({
+    id: uuid,
+    tipo: textoCaixa,
+    nome: textoCaixa,
+    cpf_cnpj: textoCaixa,
+    ddd: textoCaixa,
+    telefone: textoCaixa,
+    email: textoCaixa,
+    endereco: anulavel(
+      z.object({
+        cep: textoCaixa,
+        logradouro: textoCaixa,
+        numero: textoCaixa,
+        complemento: textoCaixa,
+        bairro: textoCaixa,
+        municipio_ibge: anulavel(z.number().int()),
+        uf: textoCaixa,
+        referencia: textoCaixa,
+      }),
+    ),
+    criado_em: anulavel(instante),
+    criado_por_id: anulavel(uuid),
+  }),
+  nascimento: textoCaixa,
+  categoria: textoCaixa,
+});
+export type PayloadPessoaCriadaNoCaixa = z.infer<typeof payloadPessoaCriadaNoCaixaSchema>;
 
 // ---------------------------------------------------------------------------------------------------------------
 // Catálogo
@@ -1055,9 +1138,10 @@ export interface ContratoEvento {
 }
 
 /**
- * Tipos de evento de caixa, venda, vasilhame e alerta com contrato fixado (Fase 1C). Contrato aqui não é handler: a
- * nuvem só anuncia o tipo em `versoes_schema` (`/sync/estado`) quando o handler existe (`HANDLERS` da API), e o PDV
- * só grava o tipo anunciado (T13).
+ * Tipos de evento de caixa, venda, vasilhame e alerta com contrato fixado (Fase 1C), e o cadastro rápido de cliente
+ * (F3-B37). Contrato aqui não é handler: a nuvem só anuncia o tipo em `versoes_schema` (`/sync/estado`) quando o
+ * handler existe (`HANDLERS` da API) e não está marcado `anunciada: false` (o `pessoa.criada_no_caixa` fica fora até
+ * o F3-B53), e o PDV só grava o tipo anunciado (T13).
  */
 export const CONTRATOS_EVENTOS = {
   'caixa.aberto': {
@@ -1087,7 +1171,11 @@ export const CONTRATOS_EVENTOS = {
   },
   'venda.finalizada': {
     agregadoTipo: 'venda',
-    versoes: { 1: payloadVendaFinalizadaSchema, 2: payloadVendaFinalizadaV2Schema },
+    versoes: {
+      1: payloadVendaFinalizadaSchema,
+      2: payloadVendaFinalizadaV2Schema,
+      3: payloadVendaFinalizadaV3Schema,
+    },
     agregadoId: (p: PayloadVendaFinalizada) => p.vendas.id,
   },
   'venda.cancelada': {
@@ -1097,13 +1185,18 @@ export const CONTRATOS_EVENTOS = {
   },
   'vasilhame.movimentado': {
     agregadoTipo: 'movimento_vasilhame',
-    versoes: { 1: payloadVasilhameMovimentadoSchema },
+    versoes: { 1: payloadVasilhameMovimentadoSchema, 2: payloadVasilhameMovimentadoV2Schema },
     agregadoId: (p: PayloadVasilhameMovimentado) => p.movimentos_vasilhame.id,
   },
   'alerta.cadastro': {
     agregadoTipo: 'produto',
     versoes: { 1: payloadAlertaCadastroSchema },
     agregadoId: (p: PayloadAlertaCadastro) => p.produto_id,
+  },
+  'pessoa.criada_no_caixa': {
+    agregadoTipo: 'pessoa',
+    versoes: { 1: payloadPessoaCriadaNoCaixaSchema },
+    agregadoId: (p: PayloadPessoaCriadaNoCaixa) => p.pessoas_locais.id,
   },
 } as const satisfies Record<string, ContratoEvento>;
 export type TipoEventoContratado = keyof typeof CONTRATOS_EVENTOS;

@@ -21,7 +21,7 @@ public class ContratosEventosTests
     /// Fixtures de payload. As de venda saem da <see cref="FabricaEventos"/> e as de caixa e vasilhame da
     /// <see cref="FabricaEventosCaixa"/> (testes abaixo, Fase 1C, C9), e a forma A do cancelamento da
     /// <see cref="FabricaEventos.VendaCanceladaFinalizada"/> (C11b), e o alerta da <see cref="FabricaEventos.AlertaCadastro"/>
-    /// (F3-B21).
+    /// (F3-B21), e o cadastro rápido de cliente da <see cref="FabricaEventos.PessoaCriadaNoCaixa"/> (F3-B38).
     /// </summary>
     public static readonly string[] Payloads =
     [
@@ -33,6 +33,7 @@ public class ContratosEventosTests
         "caixa.movimento_cancelado.payload.json",
         "caixa.reforco.payload.json",
         "caixa.sangria.payload.json",
+        "pessoa.criada_no_caixa.payload.json",
         "vasilhame.movimentado.payload.json",
         "venda.cancelada.em_andamento.payload.json",
         "venda.cancelada.finalizada.payload.json",
@@ -190,7 +191,7 @@ public class ContratosEventosTests
         Assert.Equal(1, v1.VersaoSchema);
         Assert.Equal(4, semBaixa.Count);
         Assert.All(semBaixa, l => Assert.Null(l!.AsObject()["componentes_estoque"]));
-        Assert.Throws<ArgumentOutOfRangeException>(() => FabricaEventos.VendaFinalizada(venda, Guid.CreateVersion7(), 3));
+        Assert.Throws<ArgumentOutOfRangeException>(() => FabricaEventos.VendaFinalizada(venda, Guid.CreateVersion7(), 4));
     }
 
     [Fact]
@@ -286,6 +287,118 @@ public class ContratosEventosTests
 
         Assert.Equal(("alerta.cadastro", 1, "produto", produto, (Guid?)Maria), (evento.Tipo, evento.VersaoSchema, evento.AgregadoTipo, evento.AgregadoId, evento.UsuarioId));
         AssertMesmoPayload("alerta.cadastro.payload.json", evento);
+    }
+
+    [Fact]
+    public void Cadastro_rapido_gera_a_fixture_do_contrato()
+    {
+        // A fábrica do cadastro rápido (F3-B38) com a linha de pessoas_locais da fixture (SYNC 9.18): o mesmo payload, o
+        // agregado `pessoa` com o id local, quem cadastrou no envelope e nenhuma dependência.
+        var pessoa = new PessoaLocalRegistro
+        {
+            Id = Guid.Parse("01a1876f-9033-7e02-b8db-0672f42d47cc"),
+            Tipo = "PF",
+            Nome = "JOAO DA SILVA",
+            CpfCnpj = "52998224725",
+            Ddd = "11",
+            Telefone = "987654321",
+            Email = "joao@example.com",
+            Endereco = FabricaEventos.EnderecoPessoaLocal("01001000", "PRACA DA SE", "100", null, "SE", 3550308, "SP", "Ao lado da banca"),
+            CriadoEm = new DateTimeOffset(2026, 10, 29, 16, 40, 12, TimeSpan.Zero),
+            CriadoPorId = Maria,
+        };
+
+        var evento = FabricaEventos.PessoaCriadaNoCaixa(pessoa, Guid.CreateVersion7(), Sessao);
+
+        Assert.Equal(("pessoa.criada_no_caixa", 1, "pessoa", pessoa.Id, (Guid?)Maria, (Guid?)Sessao),
+            (evento.Tipo, evento.VersaoSchema, evento.AgregadoTipo, evento.AgregadoId, evento.UsuarioId, evento.SessaoCaixaId));
+        Assert.Empty(evento.Dependencias);
+        Assert.Equal(pessoa.CriadoEm, evento.OcorridoEm);
+        AssertMesmoPayload("pessoa.criada_no_caixa.payload.json", evento);
+    }
+
+    [Fact]
+    public void Cadastro_rapido_sem_endereco_leva_os_nulos_e_o_nascimento()
+    {
+        var pessoa = new PessoaLocalRegistro
+        {
+            Id = Guid.CreateVersion7(),
+            Tipo = "PJ",
+            Nome = "BAR DO ZE LTDA",
+            CpfCnpj = "12ABC34501DE35",
+            Nascimento = new DateOnly(1990, 3, 5),
+            CriadoEm = Inicio,
+            CriadoPorId = Maria,
+        };
+
+        var payload = JsonNode.Parse(FabricaEventos.PessoaCriadaNoCaixa(pessoa, Guid.CreateVersion7()).Payload)!;
+
+        Assert.Null(payload["pessoas_locais"]!["endereco"]);
+        Assert.Null(payload["pessoas_locais"]!["telefone"]);
+        Assert.Equal("1990-03-05", payload["nascimento"]!.GetValue<string>());
+        Assert.Equal("cliente", payload["categoria"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void Comodato_sobe_so_na_v3_com_a_pessoa_e_a_baixa_no_vasilhame_v2()
+    {
+        // F3-B40 (PDV 10.12 [PDV-2]; D200, D201): os 2 vazios da fixture dos cascos com 1 emprestado ao cliente. A v3 leva os
+        // emprestados e a pessoa; a v1 e a v2 com empréstimo não se montam (a nuvem as recusaria); o cancelamento forma B
+        // (sempre v1) leva os vazios sem os emprestados.
+        var cliente = Guid.Parse("01a187b9-0000-7000-8000-0000000000c1");
+        var garrafa = Guid.Parse("01a1875d-11aa-7b2c-9d3e-4f5a6b7c8d04");
+        var emprestado = new CascoEmprestado(Guid.CreateVersion7(), Guid.Parse("01a187b1-2e3f-7041-9b52-6c7d8e9f0a13"), garrafa, 1, 2.50m);
+        var venda = VendaComCascos(cliente, [emprestado]);
+
+        var v3 = FabricaEventos.VendaFinalizada(venda, venda.EventoFinalizacaoId!.Value, FabricaEventos.VersaoVendaFinalizadaComodato);
+        Assert.Equal(3, v3.VersaoSchema);
+        var linha = Assert.Single(JsonNode.Parse(v3.Payload)!["vasilhames"]!.AsArray())!;
+        Assert.Equal((1, cliente.ToString()), (linha["emprestados"]!.GetValue<int>(), linha["pessoa_id"]!.GetValue<string>()));
+        Assert.Throws<InvalidOperationException>(() => FabricaEventos.VendaFinalizada(venda, venda.EventoFinalizacaoId!.Value, 2));
+        Assert.Throws<InvalidOperationException>(() => FabricaEventos.VendaFinalizada(venda, venda.EventoFinalizacaoId!.Value));
+
+        // Sem empréstimo, a v3 tem o payload da v2 (mesmo contrato, D200).
+        var semEmprestimo = VendaComCascos();
+        Assert.Equal(
+            FabricaEventos.VendaFinalizada(semEmprestimo, semEmprestimo.EventoFinalizacaoId!.Value, FabricaEventos.VersaoVendaFinalizadaComplementos).Payload,
+            FabricaEventos.VendaFinalizada(semEmprestimo, semEmprestimo.EventoFinalizacaoId!.Value, FabricaEventos.VersaoVendaFinalizadaComodato).Payload);
+
+        // A baixa do comodato: v2 com a pessoa; sem a pessoa, não se monta; a entrada comum continua na v1.
+        var baixa = CaixaDaFixture.DevolucaoAvulsa();
+        (baixa.Destino, baixa.PessoaId) = ("baixa_comodato", cliente);
+        var evento = FabricaEventosCaixa.VasilhameMovimentado(baixa, Guid.CreateVersion7());
+        Assert.Equal(FabricaEventosCaixa.VersaoVasilhameComodato, evento.VersaoSchema);
+        var movimento = JsonNode.Parse(evento.Payload)!["movimentos_vasilhame"]!;
+        Assert.Equal(("baixa_comodato", cliente.ToString()), (movimento["destino"]!.GetValue<string>(), movimento["pessoa_id"]!.GetValue<string>()));
+        baixa.PessoaId = null;
+        Assert.Throws<InvalidOperationException>(() => FabricaEventosCaixa.VasilhameMovimentado(baixa, Guid.CreateVersion7()));
+        Assert.Equal(1, FabricaEventosCaixa.VasilhameMovimentado(CaixaDaFixture.DevolucaoAvulsa(), Guid.CreateVersion7()).VersaoSchema);
+    }
+
+    [Fact]
+    public void Venda_cancelamento_e_cascos_do_cliente_local_dependem_da_pessoa()
+    {
+        // F3-B38 (SYNC 8.5): o cliente do cadastro rápido deste caixa entra nas dependências, depois da sessão; o do espelho
+        // não (a nuvem já tem a pessoa). O payload não muda.
+        var venda = VendaComFormas();
+        var cliente = venda.ClienteId!.Value;
+        var local = FabricaEventos.VendaFinalizada(venda, venda.EventoFinalizacaoId!.Value, clienteLocal: true);
+        var doEspelho = FabricaEventos.VendaFinalizada(venda, venda.EventoFinalizacaoId!.Value);
+        Assert.Equal(new[] { DependenciaOutbox.Sessao(Sessao), DependenciaOutbox.Pessoa(cliente) }, local.Dependencias);
+        Assert.Equal(new[] { DependenciaOutbox.Sessao(Sessao) }, doEspelho.Dependencias);
+        Assert.Equal(doEspelho.Payload, local.Payload);
+
+        var aberta = VendaDaFixture(finalizada: false);
+        aberta.IdentificarCliente("52998224725", null, cliente);
+        aberta.Cancelar(Maria, "Cliente desistiu antes de pagar", Inicio.AddMinutes(4));
+        Assert.Equal(new[] { DependenciaOutbox.Sessao(Sessao), DependenciaOutbox.Pessoa(cliente) },
+            FabricaEventos.VendaCancelada(aberta, Guid.CreateVersion7(), clienteLocal: true).Dependencias);
+
+        var movimento = CaixaDaFixture.DevolucaoAvulsa();
+        movimento.PessoaId = cliente;
+        Assert.Equal(new[] { DependenciaOutbox.Sessao(Sessao), DependenciaOutbox.Pessoa(cliente) },
+            FabricaEventosCaixa.VasilhameMovimentado(movimento, Guid.CreateVersion7(), pessoaLocal: true).Dependencias);
+        Assert.Equal(new[] { DependenciaOutbox.Sessao(Sessao) }, FabricaEventosCaixa.VasilhameMovimentado(movimento, Guid.CreateVersion7()).Dependencias);
     }
 
     [Fact]
@@ -652,7 +765,7 @@ public class ContratosEventosTests
     /// A venda da fixture <c>venda.finalizada.cascos.payload.json</c> (C11c): 2 CERV BRAHMA 600ML retornáveis com os 2
     /// cascos trazidos, 6 latas e 3 GARRAFA 600ML descontadas a 2,50 (R$ 7,50); R$ 33,24 em dinheiro, com troco de 40,00.
     /// </summary>
-    private static Venda VendaComCascos()
+    private static Venda VendaComCascos(Guid? clienteId = null, IReadOnlyList<CascoEmprestado>? emprestados = null)
     {
         var garrafa = new ProdutoVenda(Guid.Parse("01a1875d-11aa-7b2c-9d3e-4f5a6b7c8d04"), 601, null, "GARRAFA 600ML", "UN", 2.50m)
         {
@@ -681,9 +794,9 @@ public class ContratosEventosTests
             SessaoCaixaId: Sessao, Modo: "balcao", Status: StatusVenda.Finalizada, StatusFiscal: StatusFiscal.NaoAplicavel, OperadorId: Maria,
             TipoPreco: "varejo", DescontoTotal: 7.50m, DescontoTotalPct: null, AcrescimoTotal: 0m, IniciadaEm: Inicio, FinalizadaEm: finalizadaEm,
             DiaOperacional: new DateOnly(2026, 10, 29), DescontoTotalOrigem: Venda.OrigemDescontoCliente,
-            EventoFinalizacaoId: Guid.Parse("01a187b4-5162-7374-8e85-9f0a1b2c3d46"));
+            EventoFinalizacaoId: Guid.Parse("01a187b4-5162-7374-8e85-9f0a1b2c3d46"), ClienteId: clienteId);
         var cascos = new[] { new CascoDescontado(garrafa.Id, garrafa.Descricao, 3, 2.50m, Inicio.AddSeconds(40)) };
-        var venda = Venda.Restaurar(estado, itens, pagamentos, cascosDescontados: cascos);
+        var venda = Venda.Restaurar(estado, itens, pagamentos, cascosDescontados: cascos, cascosEmprestados: emprestados);
         venda.RegistrarProdutos([new ProdutoRegistrado(brahma600, false)], null, Inicio);
         return venda;
     }

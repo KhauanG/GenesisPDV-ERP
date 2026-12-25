@@ -78,6 +78,7 @@ public sealed class Venda
     private readonly List<LiberacaoVenda> _liberacoes = [];
     private readonly List<CobrancaPixVenda> _cobrancasPix = [];
     private readonly List<CascoDescontado> _cascosDescontados = [];
+    private readonly List<CascoEmprestado> _cascosEmprestados = [];
     private readonly Dictionary<Guid, ProdutoRegistrado> _produtos = [];
     private readonly TimeZoneInfo _fuso;
     private readonly TimeOnly _horaCorte;
@@ -203,6 +204,25 @@ public sealed class Venda
 
     /// <summary>Σ valor dos <see cref="CascosDescontados"/>: a parte deles no <see cref="DescontoTotal"/>.</summary>
     public decimal DescontoCascos => _cascosDescontados.Sum(c => c.Valor);
+
+    /// <summary>Cascos emprestados em comodato (PDV 10.12; F3-B40), um por item cheio.</summary>
+    public IReadOnlyList<CascoEmprestado> CascosEmprestados => _cascosEmprestados;
+
+    /// <summary>Σ cascos emprestados da venda (todos os cascos): o que o cliente leva em comodato nesta venda.</summary>
+    public int TotalEmprestados => _cascosEmprestados.Sum(c => c.Quantidade);
+
+    /// <summary>
+    /// O maior saldo de comodato que o supervisor liberou na venda (<see cref="CascoEmprestado.SaldoLiberadoAte"/>); nulo
+    /// sem liberação. A conclusão confere o saldo estimado do cliente com os emprestados da venda contra ele e o limite.
+    /// </summary>
+    public int? ComodatoLiberadoAte => _cascosEmprestados.Max(c => c.SaldoLiberadoAte);
+
+    /// <summary>
+    /// A venda teve cascos emprestados nesta instância (restaurada com eles ou com um empréstimo registrado, mesmo desfeito
+    /// depois): só então a gravação espelha <c>cascos_emprestados_venda</c>. A venda sem empréstimo não toca a tabela (uma
+    /// consulta a menos por gravação, e o banco de antes da migração continua gravável nos testes de migração).
+    /// </summary>
+    public bool TeveCascosEmprestados { get; private set; }
     public decimal AcrescimoTotal { get; private set; }
     public decimal TaxaServico => 0m;
     public decimal TaxaEntrega => 0m;
@@ -309,7 +329,8 @@ public sealed class Venda
         IEnumerable<LiberacaoVenda>? liberacoes = null,
         IEnumerable<CobrancaPixVenda>? cobrancasPix = null,
         IEnumerable<CascoDescontado>? cascosDescontados = null,
-        decimal? limiteValorLiberadoAte = null)
+        decimal? limiteValorLiberadoAte = null,
+        IEnumerable<CascoEmprestado>? cascosEmprestados = null)
     {
         var venda = new Venda(estado, fusoHorario, horaCorte, usaPrecoVolume);
         venda._itens.AddRange(itens.OrderBy(i => i.Sequencia));
@@ -317,6 +338,8 @@ public sealed class Venda
         venda._liberacoes.AddRange((liberacoes ?? []).OrderBy(l => l.OcorridoEm).ThenBy(l => l.Id));
         venda._cobrancasPix.AddRange((cobrancasPix ?? []).OrderBy(c => c.PagaEm).ThenBy(c => c.Id));
         venda._cascosDescontados.AddRange((cascosDescontados ?? []).OrderBy(c => c.RegistradoEm).ThenBy(c => c.ProdutoVasilhameId));
+        venda._cascosEmprestados.AddRange((cascosEmprestados ?? []).OrderBy(c => c.ProdutoVasilhameId).ThenBy(c => c.Id));
+        venda.TeveCascosEmprestados = venda._cascosEmprestados.Count > 0;
         // O `desconto_total` gravado soma os dois: a parte do operador é o que sobra do crédito dos cascos.
         venda._descontoTotalOperador = Math.Max(0m, estado.DescontoTotal - venda.DescontoCascos);
         venda.Recalcular(promocoes: ModoPromocoes.Manter);
@@ -1297,6 +1320,9 @@ public sealed class Venda
             MarcarCancelado(casco, operadorId, agora, motivo ?? "Item do produto cheio cancelado", autorizadoPorId);
         }
 
+        // O empréstimo em comodato (F3-B40) sai com o item cheio; o restante pergunta os cascos de novo.
+        _cascosEmprestados.RemoveAll(e => e.ItemVendaId == item.Id);
+
         if (restante is not null)
         {
             _itens.Add(restante);
@@ -1326,24 +1352,101 @@ public sealed class Venda
                && _produtos.TryGetValue(item.ProdutoId, out var p) && p.Produto.Retornavel;
     }
 
-    /// <summary>Cascos devidos, cobrados (itens de casco ligados) e trazidos (= devidos − cobrados) de um item cheio.</summary>
+    /// <summary>
+    /// Cascos devidos, cobrados (itens de casco ligados), emprestados em comodato (F3-B40) e trazidos (= devidos −
+    /// cobrados − emprestados) de um item cheio.
+    /// </summary>
     public SituacaoCascos Cascos(int sequenciaCheio)
     {
         var cheio = ObterItem(sequenciaCheio);
         var devidos = CascosDevidos(cheio);
         var cobrados = CascosDe(cheio).Sum(c => c.Quantidade);
-        return new SituacaoCascos(devidos, cobrados, Math.Max(0m, devidos - cobrados));
+        var emprestados = (EmprestadoDe(cheio)?.Quantidade ?? 0) + RepartirEmprestadosSemItem().PorCheio.GetValueOrDefault(cheio.Id);
+        return new SituacaoCascos(devidos, cobrados, Math.Max(0m, devidos - cobrados - emprestados), emprestados);
     }
+
+    /// <summary>O empréstimo em comodato do item cheio (F3-B40); nulo sem empréstimo.</summary>
+    private CascoEmprestado? EmprestadoDe(ItemVenda cheio) => _cascosEmprestados.FirstOrDefault(c => c.ItemVendaId == cheio.Id);
+
+    /// <summary>
+    /// Os emprestados sem item (só a venda reidratada da nuvem: o payload não liga o casco ao item cheio) repartidos
+    /// pelos itens cheios ativos do mesmo casco, na ordem da sequência e até os cascos não cobrados nem emprestados de
+    /// cada um, para saírem dos trazidos do item (sem isso a venda recuperada os contaria como devolvidos e como
+    /// emprestados). O que não couber em item nenhum (o cheio sem snapshot) fica na <c>Sobra</c>, pelo casco.
+    /// </summary>
+    private (Dictionary<Guid, decimal> PorCheio, Dictionary<Guid, decimal> Sobra) RepartirEmprestadosSemItem()
+    {
+        var porCheio = new Dictionary<Guid, decimal>();
+        var sobra = new Dictionary<Guid, decimal>();
+        foreach (var grupo in _cascosEmprestados.Where(e => e.ItemVendaId is null).GroupBy(e => e.ProdutoVasilhameId))
+        {
+            decimal resta = grupo.Sum(e => e.Quantidade);
+            foreach (var cheio in ItensAtivos
+                         .Where(i => ExigeCascos(i) && _produtos[i.ProdutoId].Produto.VasilhameProdutoId == grupo.Key)
+                         .OrderBy(i => i.Sequencia))
+            {
+                var livres = CascosDevidos(cheio) - CascosDe(cheio).Sum(c => c.Quantidade) - (EmprestadoDe(cheio)?.Quantidade ?? 0);
+                var parte = Math.Min(resta, Math.Max(0m, livres));
+                if (parte > 0m)
+                {
+                    porCheio[cheio.Id] = parte;
+                    resta -= parte;
+                }
+
+                if (resta <= 0m)
+                {
+                    break;
+                }
+            }
+
+            if (resta > 0m)
+            {
+                sobra[grupo.Key] = resta;
+            }
+        }
+
+        return (porCheio, sobra);
+    }
+
+    /// <summary>A recusa do empréstimo sem o cliente identificado (PDV 10.12; F3-B40).</summary>
+    public const string MensagemComodatoSemCliente =
+        "Para emprestar cascos, identifique o cliente cadastrado (F5): o comodato fica no nome dele.";
+
+    /// <summary>A descrição do casco no snapshot da venda (o termo de empréstimo); o id quando o produto não está nele.</summary>
+    public string DescricaoCasco(Guid produtoVasilhameId) =>
+        _produtos.TryGetValue(produtoVasilhameId, out var p) ? p.Produto.Descricao : produtoVasilhameId.ToString();
 
     /// <summary>
     /// Registra os cascos trazidos para o item cheio (PDV 10.12): os faltantes viram um item do produto vasilhame ao
     /// preço do casco, ligado ao cheio por <c>vasilhame_item_origem_id</c>. Perguntar de novo (quantidade alterada)
     /// ajusta ou cancela o item de casco. Excedente (mais cascos que os devidos) é devolução avulsa, não entra aqui.
+    /// <para>
+    /// Comodato (PDV 10.12 [PDV-2]; Fase 3, F3-B40; D84): <paramref name="emprestados"/> dos faltantes o cliente leva
+    /// emprestados, sem item (cobrados = faltantes − emprestados). Exige o cliente identificado e o casco com preço (o
+    /// valor de referência do termo, e o casco cobrado se o cliente for trocado, D209). A chave, a permissão, o recurso da
+    /// nuvem e o limite por cliente são do serviço; com a <paramref name="liberacao"/> do supervisor, a venda ganha a linha
+    /// <c>comodato</c> de <c>liberacoes</c> e o empréstimo guarda o <paramref name="saldoLiberadoAte"/>. Responder de novo
+    /// substitui o empréstimo do item (0 o desfaz).
+    /// </para>
     /// </summary>
-    public ItemVenda? RegistrarCascosTrazidos(int sequenciaCheio, decimal trazidos, ProdutoVenda casco, DateTimeOffset agora) =>
-        Atomico(() => RegistrarCascosInterno(sequenciaCheio, trazidos, casco, agora));
+    public ItemVenda? RegistrarCascosTrazidos(
+        int sequenciaCheio,
+        decimal trazidos,
+        ProdutoVenda casco,
+        DateTimeOffset agora,
+        int emprestados = 0,
+        Liberacao? liberacao = null,
+        int? saldoLiberadoAte = null) =>
+        Atomico(() => RegistrarCascosInterno(sequenciaCheio, trazidos, casco, agora, emprestados, liberacao, saldoLiberadoAte));
 
-    private ItemVenda? RegistrarCascosInterno(int sequenciaCheio, decimal trazidos, ProdutoVenda casco, DateTimeOffset agora)
+    private ItemVenda? RegistrarCascosInterno(
+        int sequenciaCheio,
+        decimal trazidos,
+        ProdutoVenda casco,
+        DateTimeOffset agora,
+        int emprestados = 0,
+        Liberacao? liberacao = null,
+        int? saldoLiberadoAte = null)
     {
         ArgumentNullException.ThrowIfNull(casco);
         ExigirStatus(StatusVenda.EmAndamento, "registrar cascos");
@@ -1367,6 +1470,18 @@ public sealed class Venda
 
         var totalAntes = Total;
         var faltantes = devidos - trazidos;
+        if (emprestados < 0 || emprestados > faltantes)
+        {
+            throw new RegraNegocioException(
+                $"Cascos emprestados: de 0 a {NumeroBr.Quantidade(faltantes).Split(',')[0]} (os que o cliente não trouxe).");
+        }
+
+        if (emprestados > 0 && ClienteId is null)
+        {
+            throw new RegraNegocioException(MensagemComodatoSemCliente);
+        }
+
+        var cobrados = faltantes - emprestados;
         if (faltantes > 0m && _cascosDescontados.FirstOrDefault(c => c.ProdutoVasilhameId == casco.Id) is { } descontado)
         {
             // Cobrar e descontar o mesmo casco na mesma venda (C11c): os vazios a mais já estão com o cliente aqui.
@@ -1377,14 +1492,14 @@ public sealed class Venda
 
         var existentes = CascosDe(cheio).ToList();
         ItemVenda? linhaCasco = null;
-        if (faltantes > 0m && existentes.Count > 0)
+        if (cobrados > 0m && existentes.Count > 0)
         {
             linhaCasco = existentes[0];
-            linhaCasco.Quantidade = faltantes;
-            linhaCasco.ValorBruto = ValorBrutoValido(faltantes, linhaCasco.PrecoUnitario);
+            linhaCasco.Quantidade = cobrados;
+            linhaCasco.ValorBruto = ValorBrutoValido(cobrados, linhaCasco.PrecoUnitario);
             existentes.RemoveAt(0);
         }
-        else if (faltantes > 0m)
+        else if (cobrados > 0m)
         {
             // Snapshot do casco (primeira inclusão, 11.3): a mesma regra das demais linhas.
             var registrado = Registrar(casco, agora);
@@ -1408,11 +1523,11 @@ public sealed class Venda
                 descricao: casco.Descricao,
                 unidade: casco.Unidade,
                 fracionavel: false,
-                quantidade: faltantes,
+                quantidade: cobrados,
                 precoTabela: preco.Preco,
                 precoUnitario: preco.Preco,
                 origemPreco: preco.Origem,
-                valorBruto: ValorBrutoValido(faltantes, preco.Preco),
+                valorBruto: ValorBrutoValido(cobrados, preco.Preco),
                 descontoItem: 0m,
                 incluidoEm: agora,
                 vasilhameItemOrigemId: cheio.Id)
@@ -1424,27 +1539,125 @@ public sealed class Venda
 
         foreach (var sobra in existentes)
         {
-            MarcarCancelado(sobra, OperadorId, agora, "Cascos devolvidos pelo cliente", null);
+            MarcarCancelado(sobra, OperadorId, agora, emprestados > 0 ? "Cascos emprestados ao cliente" : "Cascos devolvidos pelo cliente", null);
         }
 
+        RegistrarEmprestimo(cheio, casco, emprestados, agora, saldoLiberadoAte);
         Recalcular(ajustarDescontoTotalAoTeto: true);
         ExigirTotalNaoReduzidoComPagamento(totalAntes, "reduzir os cascos cobrados");
+        if (liberacao is not null && emprestados > 0)
+        {
+            if (string.IsNullOrWhiteSpace(liberacao.Motivo) || liberacao.Motivo.Trim().Length > MotivoLiberacaoMaximo)
+            {
+                throw new RegraNegocioException($"Informe o motivo da liberação (até {MotivoLiberacaoMaximo} caracteres).");
+            }
+
+            // Por último: nada que ainda possa falhar vem depois (o Reverter também a desfaz).
+            RegistrarLiberacao(liberacao, AcaoLiberacao.Comodato, cheio.Id, null);
+        }
+
         return linhaCasco;
+    }
+
+    /// <summary>
+    /// O empréstimo do item cheio (F3-B40): substitui o anterior (o mesmo id, o mesmo valor de referência e a liberação
+    /// dele, se nenhuma nova veio); 0 o desfaz. O casco entra no snapshot da venda (a descrição do termo e o casco cobrado
+    /// se o cliente for trocado depois de uma queda).
+    /// </summary>
+    private void RegistrarEmprestimo(ItemVenda cheio, ProdutoVenda casco, int emprestados, DateTimeOffset agora, int? saldoLiberadoAte)
+    {
+        var anterior = EmprestadoDe(cheio);
+        if (anterior is not null)
+        {
+            _cascosEmprestados.Remove(anterior);
+        }
+
+        if (emprestados <= 0)
+        {
+            return;
+        }
+
+        if (emprestados > MaximoCascosDescontados)
+        {
+            throw new RegraNegocioException($"Cascos emprestados: até {MaximoCascosDescontados:N0} por item.");
+        }
+
+        var registrado = Registrar(casco, agora);
+        var valor = anterior?.ValorReferencia ?? registrado.Produto.PrecoBase;
+        if (valor <= 0m)
+        {
+            throw new RegraNegocioException(
+                $"Casco {casco.Descricao} sem preço: não é possível emprestá-lo (o termo leva o valor de referência) — procure o gerente.");
+        }
+
+        _cascosEmprestados.Add(new CascoEmprestado(
+            anterior?.Id ?? IdGerador.Novo(), cheio.Id, casco.Id, emprestados, valor, saldoLiberadoAte ?? anterior?.SaldoLiberadoAte));
+        TeveCascosEmprestados = true;
+        _cascosEmprestados.Sort((a, b) => a.ProdutoVasilhameId != b.ProdutoVasilhameId
+            ? a.ProdutoVasilhameId.CompareTo(b.ProdutoVasilhameId)
+            : a.Id.CompareTo(b.Id));
+    }
+
+    /// <summary>
+    /// Trocar ou retirar o cliente (D209; F3-B40): os cascos emprestados voltam a cobrados — o item do casco ao preço dele —,
+    /// com aviso. Só na venda em andamento (o pagamento já lançado contou com o total sem eles). Nada a fazer sem empréstimo.
+    /// </summary>
+    private void VoltarEmprestadosACobrados(DateTimeOffset agora)
+    {
+        if (_cascosEmprestados.Count == 0)
+        {
+            return;
+        }
+
+        if (Status != StatusVenda.EmAndamento)
+        {
+            throw new RegraNegocioException(
+                $"{TotalEmprestados} casco(s) emprestado(s) ao cliente: volte aos itens (Esc) para trocar ou tirar o cliente (os cascos passam a cobrados).");
+        }
+
+        var totalAntes = Total;
+        var quantos = TotalEmprestados;
+        foreach (var emprestado in _cascosEmprestados.ToList())
+        {
+            var cheio = emprestado.ItemVendaId is { } id ? _itens.FirstOrDefault(i => i.Id == id && !i.Cancelado) : null;
+            if (cheio is null || !_produtos.TryGetValue(emprestado.ProdutoVasilhameId, out var casco))
+            {
+                // O item cheio cancelado já levou o empréstimo; um que sobrou sem item não tem o que cobrar.
+                _cascosEmprestados.Remove(emprestado);
+                continue;
+            }
+
+            RegistrarCascosInterno(cheio.Sequencia, Cascos(cheio.Sequencia).Trazidos, casco.Produto, agora);
+        }
+
+        _avisos.Add(
+            $"Cliente trocado ou retirado: {quantos} casco(s) emprestado(s) passaram a cobrados (+R$ {NumeroBr.Dinheiro(Math.Max(0m, Total - totalAntes))}). " +
+            "Para emprestar ao novo cliente, responda os cascos do item de novo.");
     }
 
     /// <summary>
     /// Bloco <c>vasilhames</c> do <c>venda.finalizada</c> (sincronizacao.md 9.7): por casco, trazidos e cobrados. Os
     /// cascos descontados (C11c) somam nos trazidos (<c>devolvidos</c>): é por eles que a nuvem dá a entrada dos vazios.
     /// </summary>
+    /// <remarks>
+    /// Os emprestados em comodato (F3-B40) vão nos <c>emprestados</c>, com a pessoa (o cliente da venda): saem da conta dos
+    /// trazidos. O empréstimo sem item cheio (a venda reidratada da nuvem) sai dos trazidos dos cheios do mesmo casco
+    /// (<see cref="RepartirEmprestadosSemItem"/>), e o que não couber neles entra pelo casco.
+    /// </remarks>
     public IReadOnlyList<ResumoVasilhame> ResumoVasilhames()
     {
-        var resumo = new Dictionary<Guid, (decimal Devolvidos, decimal Vendidos)>();
+        var resumo = new Dictionary<Guid, (decimal Devolvidos, decimal Vendidos, decimal Emprestados)>();
+        var contados = new HashSet<Guid>();
         foreach (var cheio in ItensAtivos.Where(ExigeCascos))
         {
             var cascoId = _produtos[cheio.ProdutoId].Produto.VasilhameProdutoId!.Value;
             var situacao = Cascos(cheio.Sequencia);
             var atual = resumo.GetValueOrDefault(cascoId);
-            resumo[cascoId] = (atual.Devolvidos + situacao.Trazidos, atual.Vendidos + situacao.Cobrados);
+            resumo[cascoId] = (atual.Devolvidos + situacao.Trazidos, atual.Vendidos + situacao.Cobrados, atual.Emprestados + situacao.Emprestados);
+            if (EmprestadoDe(cheio) is { } emprestado)
+            {
+                contados.Add(emprestado.Id);
+            }
         }
 
         foreach (var casco in ItensAtivos.Where(i => i.EhCasco))
@@ -1454,19 +1667,36 @@ public sealed class Venda
             if (cheio is null || !ExigeCascos(cheio))
             {
                 var atual = resumo.GetValueOrDefault(casco.ProdutoId);
-                resumo[casco.ProdutoId] = (atual.Devolvidos, atual.Vendidos + casco.Quantidade);
+                resumo[casco.ProdutoId] = (atual.Devolvidos, atual.Vendidos + casco.Quantidade, atual.Emprestados);
             }
+        }
+
+        // O empréstimo de um item cheio sem snapshot (fora do primeiro laço) entra pelo casco.
+        foreach (var emprestado in _cascosEmprestados.Where(e => !contados.Contains(e.Id) && e.ItemVendaId is not null
+                                                                  && _itens.Any(i => i.Id == e.ItemVendaId && !i.Cancelado)))
+        {
+            var atual = resumo.GetValueOrDefault(emprestado.ProdutoVasilhameId);
+            resumo[emprestado.ProdutoVasilhameId] = (atual.Devolvidos, atual.Vendidos, atual.Emprestados + emprestado.Quantidade);
+        }
+
+        // O empréstimo sem item (a venda reidratada): a parte repartida pelos cheios já veio no primeiro laço (fora dos
+        // trazidos, por Cascos); a sobra, que não coube em item nenhum, entra pelo casco.
+        foreach (var (cascoId, quantidade) in RepartirEmprestadosSemItem().Sobra)
+        {
+            var atual = resumo.GetValueOrDefault(cascoId);
+            resumo[cascoId] = (atual.Devolvidos, atual.Vendidos, atual.Emprestados + quantidade);
         }
 
         foreach (var descontado in _cascosDescontados)
         {
             var atual = resumo.GetValueOrDefault(descontado.ProdutoVasilhameId);
-            resumo[descontado.ProdutoVasilhameId] = (atual.Devolvidos + descontado.Quantidade, atual.Vendidos);
+            resumo[descontado.ProdutoVasilhameId] = (atual.Devolvidos + descontado.Quantidade, atual.Vendidos, atual.Emprestados);
         }
 
         return resumo
-            .Where(r => r.Value.Devolvidos > 0m || r.Value.Vendidos > 0m)
-            .Select(r => new ResumoVasilhame(r.Key, r.Value.Devolvidos, r.Value.Vendidos, 0m, null))
+            .Where(r => r.Value.Devolvidos > 0m || r.Value.Vendidos > 0m || r.Value.Emprestados > 0m)
+            .Select(r => new ResumoVasilhame(
+                r.Key, r.Value.Devolvidos, r.Value.Vendidos, r.Value.Emprestados, r.Value.Emprestados > 0m ? ClienteId : null))
             .OrderBy(r => r.ProdutoVasilhameId)
             .ToList();
     }
@@ -1484,8 +1714,8 @@ public sealed class Venda
     /// origem <c>cliente</c>, fora do limite do operador, e os vazios entram pelo bloco <c>vasilhames</c>. A permissão e o
     /// teto sem supervisor são do serviço (README › decisão 56); com a <paramref name="liberacao"/>, a venda ganha a linha
     /// <c>desconto_cascos</c> de <c>liberacoes</c>. A quantidade substitui a anterior do mesmo casco; 0 tira o desconto
-    /// dele. Recusa: venda sem item ou com pagamento, casco sem preço, o mesmo casco ainda cobrado num item cheio (os
-    /// trazidos vêm antes) e o crédito que, somado ao desconto no total do operador, passaria do total da venda (cada item
+    /// dele. Recusa: venda sem item ou com pagamento, casco sem preço, o mesmo casco ainda cobrado ou emprestado em
+    /// comodato num item cheio (os trazidos vêm antes) e o crédito que, somado ao desconto no total do operador, passaria do total da venda (cada item
     /// fica com ao menos R$ 0,01: o operador reduz o desconto dele, F6 › 4, ou registra o resto só como entrada dos vazios).
     /// </summary>
     /// <returns>O casco descontado; nulo quando a quantidade 0 tirou o desconto.</returns>
@@ -1530,6 +1760,19 @@ public sealed class Venda
             throw new RegraNegocioException(
                 $"{cobrados:0} casco(s) {casco.Descricao} cobrado(s) nesta venda: informe primeiro os cascos trazidos no item " +
                 "(até não cobrar nenhum); o desconto é só para os cascos além dos devidos.");
+        }
+
+        // O emprestado em comodato (F3-B40) também é casco devido que o cliente não trouxe: descontar vazios do mesmo
+        // casco seria dar o desconto e emprestar o mesmo casco na mesma venda (a trava da C11c, no sentido do empréstimo;
+        // o inverso, emprestar com o casco descontado, o RegistrarCascosInterno já recusa).
+        var emprestados = _cascosEmprestados
+            .Where(e => e.ProdutoVasilhameId == casco.Id && (e.ItemVendaId is null || ativos.Any(i => i.Id == e.ItemVendaId)))
+            .Sum(e => e.Quantidade);
+        if (emprestados > 0)
+        {
+            throw new RegraNegocioException(
+                $"{emprestados} casco(s) {casco.Descricao} emprestado(s) em comodato nesta venda: informe primeiro os cascos " +
+                "trazidos no item (até não cobrar nem emprestar nenhum); o desconto é só para os cascos além dos devidos.");
         }
 
         var preco = PrecoCascoDescontado(casco, agora);
@@ -1651,10 +1894,27 @@ public sealed class Venda
 
         // Há no máximo uma linha de casco por item cheio (RegistrarCascosTrazidos); devidos ≥ 1 com quantidade > 0.
         var devidos = CascosDevidos(cheio);
-        if (CascosDe(cheio).FirstOrDefault() is { } casco && casco.Quantidade > devidos)
+        var cobrados = 0m;
+        if (CascosDe(cheio).FirstOrDefault() is { } casco)
         {
-            casco.Quantidade = devidos;
-            casco.ValorBruto = ValorBrutoValido(devidos, casco.PrecoUnitario);
+            if (casco.Quantidade > devidos)
+            {
+                casco.Quantidade = devidos;
+                casco.ValorBruto = ValorBrutoValido(devidos, casco.PrecoUnitario);
+            }
+
+            cobrados = casco.Quantidade;
+        }
+
+        // O empréstimo (F3-B40) também cabe no devido, depois do cobrado; a tela pergunta os cascos de novo.
+        if (EmprestadoDe(cheio) is { } emprestado && emprestado.Quantidade + cobrados > devidos)
+        {
+            var cabe = (int)Math.Max(0m, devidos - cobrados);
+            _cascosEmprestados.Remove(emprestado);
+            if (cabe > 0)
+            {
+                _cascosEmprestados.Add(emprestado with { Quantidade = cabe });
+            }
         }
     }
 
@@ -3233,7 +3493,11 @@ public sealed class Venda
     /// <c>ck_vendas_cpf_cnpj_nota</c> (11 dígitos ou CNPJ alfanumérico de 14). O cliente do espelho (<c>cliente_id</c>)
     /// aciona a relevância <c>compra</c> na nuvem; o nome é opcional. Nada disso muda valores.
     /// </summary>
-    public void IdentificarCliente(string? cpfCnpj, string? nome, Guid? clienteId) => Atomico(() =>
+    /// <remarks>
+    /// Trocar o cliente cadastrado com cascos emprestados (F3-B40; D209) os volta a cobrados, com aviso; o
+    /// <paramref name="agora"/> é a hora da inclusão do item do casco (a da última inclusão, sem ele).
+    /// </remarks>
+    public void IdentificarCliente(string? cpfCnpj, string? nome, Guid? clienteId, DateTimeOffset? agora = null) => Atomico(() =>
     {
         if (!Aberta)
         {
@@ -3260,6 +3524,7 @@ public sealed class Venda
         if (clienteId != ClienteId)
         {
             ExigirClienteSemPagamentoComPessoa();
+            VoltarEmprestadosACobrados(agora ?? UltimaInclusaoEm);
         }
 
         CpfCnpjNota = documento;
@@ -3286,8 +3551,10 @@ public sealed class Venda
         VendedorId = vendedorId;
     });
 
-    /// <summary>Tira o CPF/CNPJ e o cliente da venda (F5 › Del).</summary>
-    public void RemoverCliente() => Atomico(() =>
+    /// <summary>
+    /// Tira o CPF/CNPJ e o cliente da venda (F5 › Del). Os cascos emprestados (F3-B40; D209) voltam a cobrados, com aviso.
+    /// </summary>
+    public void RemoverCliente(DateTimeOffset? agora = null) => Atomico(() =>
     {
         if (!Aberta)
         {
@@ -3297,6 +3564,7 @@ public sealed class Venda
         if (ClienteId is not null)
         {
             ExigirClienteSemPagamentoComPessoa();
+            VoltarEmprestadosACobrados(agora ?? UltimaInclusaoEm);
         }
 
         CpfCnpjNota = null;
@@ -3938,6 +4206,7 @@ public sealed class Venda
         _cobrancasPix.Count,
         _cobrancasPix.Select(c => c.Status).ToList(),
         [.. _cascosDescontados],
+        [.. _cascosEmprestados],
         new FotoCabecalho(
             Status, StatusFiscal, DiaOperacional, DescontoTotal, DescontoTotalPct, DescontoTotalOrigem, AcrescimoTotal,
             FinalizadaEm, CanceladaEm, CanceladaPorId, CancelamentoAutorizadoPorId, MotivoCancelamento, CancelamentoOrigem,
@@ -3974,6 +4243,8 @@ public sealed class Venda
 
         _cascosDescontados.Clear();
         _cascosDescontados.AddRange(foto.CascosDescontados);
+        _cascosEmprestados.Clear();
+        _cascosEmprestados.AddRange(foto.CascosEmprestados);
 
         var c = foto.Cabecalho;
         Status = c.Status;
@@ -4024,6 +4295,7 @@ public sealed class Venda
         int QtdCobrancas,
         List<string> StatusCobrancas,
         List<CascoDescontado> CascosDescontados,
+        List<CascoEmprestado> CascosEmprestados,
         FotoCabecalho Cabecalho);
 
     private sealed record FotoCabecalho(

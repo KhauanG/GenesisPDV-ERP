@@ -88,6 +88,101 @@ public sealed class GravadorOutboxTests
     }
 
     [Fact]
+    public async Task Cadastro_rapido_sobe_e_o_resultado_marca_a_linha_incorporada_com_a_pessoa_final()
+    {
+        // F3-B38 (SYNC 9.18): a nuvem que anuncia o pessoa.criada_no_caixa junta o cadastro com a pessoa do mesmo CPF e
+        // devolve o pessoa_id_final; o resultado do push marca a linha local, e a venda do cliente continua com o id local.
+        var definitiva = Guid.CreateVersion7();
+        using var amb = await ProntoAsync(api =>
+        {
+            api.VersoesSchema["pessoa.criada_no_caixa"] = [1];
+            api.ResultadoPorTipo["pessoa.criada_no_caixa"] = _ => new JsonObject
+            {
+                ["pessoa_id_final"] = definitiva.ToString("D"),
+                ["mesclada"] = true,
+                ["codigo"] = 7,
+                ["motivo"] = "mesclada_cpf",
+                ["higienizados"] = new JsonArray(),
+                ["ja_existia"] = false,
+            };
+        });
+        var pessoa = new PessoaLocalRegistro
+        {
+            Id = Guid.CreateVersion7(),
+            Tipo = "PF",
+            Nome = "MARIA SOUZA",
+            CpfCnpj = "11144477735",
+            CriadoEm = amb.Relogio.Agora,
+            CriadoPorId = CaixaDaFixture.Maria,
+        };
+        var repo = new RepositorioPessoasLocais(amb.Fabrica, amb.Relogio, new GravadorOutbox(amb.RelogioSync, amb.Maquina.VersaoApp));
+        var evento = FabricaEventos.PessoaCriadaNoCaixa(pessoa, Guid.CreateVersion7());
+        Assert.False((await repo.CadastrarAsync(pessoa, evento, Ct)).JaExistia);
+
+        Assert.Equal(DesfechoPush.Enviado, (await amb.Envio.EnviarAsync(Ct)).Desfecho);
+
+        Assert.Equal("pessoa", amb.Api.EventosRecebidos[evento.Id]["agregado_tipo"]!.GetValue<string>());
+        await using var db = amb.Fabrica.CreateDbContext();
+        var linha = await db.PessoasLocais.AsNoTracking().SingleAsync(Ct);
+        Assert.Equal((StatusPessoaLocal.Incorporada, (Guid?)definitiva), (linha.Status, linha.PessoaIdFinal));
+        Assert.Equal(StatusEventoSaida.Confirmado, (await EventoAsync(amb, evento.Id)).Status);
+        // Ainda sem a pessoa definitiva no espelho, a busca do F5 continua mostrando a local (um resultado só).
+        var achados = await new ConsultasVendaLocal(amb.Fabrica).BuscarClientesAsync("maria souza", Ct);
+        Assert.Equal(pessoa.Id, Assert.Single(achados).Id);
+    }
+
+    [Fact]
+    public async Task Cadastro_rapido_retido_e_resolvido_no_erp_o_heartbeat_marca_a_linha_incorporada()
+    {
+        // F3-B38 (SYNC 9.18): o pessoa.criada_no_caixa ficou retido na nuvem; o ERP o reprocessa e o eventos_resolvidos
+        // do heartbeat traz o "aplicado" com o pessoa_id_final: a linha local é incorporada no mesmo commit da confirmação.
+        var definitiva = Guid.CreateVersion7();
+        using var amb = await ProntoAsync(api =>
+        {
+            api.VersoesSchema["pessoa.criada_no_caixa"] = [1];
+            api.StatusPorTipo["pessoa.criada_no_caixa"] = "retido";
+        });
+        var pessoa = new PessoaLocalRegistro
+        {
+            Id = Guid.CreateVersion7(),
+            Tipo = "PF",
+            Nome = "MARIA SOUZA",
+            CpfCnpj = "11144477735",
+            CriadoEm = amb.Relogio.Agora,
+            CriadoPorId = CaixaDaFixture.Maria,
+        };
+        var repo = new RepositorioPessoasLocais(amb.Fabrica, amb.Relogio, new GravadorOutbox(amb.RelogioSync, amb.Maquina.VersaoApp));
+        var evento = FabricaEventos.PessoaCriadaNoCaixa(pessoa, Guid.CreateVersion7());
+        Assert.False((await repo.CadastrarAsync(pessoa, evento, Ct)).JaExistia);
+        Assert.Equal(DesfechoPush.Enviado, (await amb.Envio.EnviarAsync(Ct)).Desfecho);
+        Assert.Equal(StatusEventoSaida.Rejeitado, (await EventoAsync(amb, evento.Id)).Status);
+        await using (var db = amb.Fabrica.CreateDbContext())
+        {
+            var retida = await db.PessoasLocais.AsNoTracking().SingleAsync(Ct);
+            Assert.Equal((StatusPessoaLocal.Pendente, (Guid?)null), (retida.Status, retida.PessoaIdFinal));
+        }
+
+        amb.Api.EventosResolvidos.Add(new JsonObject
+        {
+            ["evento_id"] = evento.Id.ToString("D"),
+            ["status"] = "aplicado",
+            ["versao_nuvem"] = 4_001L,
+            ["versao_nuvem_fim"] = 4_001L,
+            ["resultado"] = new JsonObject { ["pessoa_id_final"] = definitiva.ToString("D"), ["mesclada"] = true, ["motivo"] = "mesclada_cpf" },
+        });
+        using var ciclo = amb.CriarCiclo();
+        ciclo.Iniciar();
+        await AmbienteSync.EsperarAsync(() => amb.Api.EventosResolvidos.Count == 0, "ack do cadastro resolvido");
+
+        Assert.Equal(StatusEventoSaida.Confirmado, (await EventoAsync(amb, evento.Id)).Status);
+        await using (var db = amb.Fabrica.CreateDbContext())
+        {
+            var linha = await db.PessoasLocais.AsNoTracking().SingleAsync(Ct);
+            Assert.Equal((StatusPessoaLocal.Incorporada, (Guid?)definitiva), (linha.Status, linha.PessoaIdFinal));
+        }
+    }
+
+    [Fact]
     public async Task Api_sem_o_tipo_anunciado_bloqueia_a_abertura_sem_gravar_nada_e_a_auditoria_continua()
     {
         // A API da 1B (só os tipos dela no versoes_schema): o caixa.aberto voltaria SCHEMA_DESCONHECIDO e pararia o lote.

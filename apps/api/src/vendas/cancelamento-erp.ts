@@ -44,6 +44,7 @@ import {
   type PreviaCancelamentoVenda,
 } from '@genesis/shared';
 import { sql } from 'drizzle-orm';
+import { cascosARecolher } from '../estoques/comodato.js';
 import type { SessaoErp } from '../auth/auth.service.js';
 import type { AuditoriaService, OrigemAcao } from '../auditoria/auditoria.service.js';
 import { lojaPermitida } from '../autorizacao/lojas.js';
@@ -312,6 +313,7 @@ export async function previaCancelamento(
   const devolvidos = await quantidadesDevolvidas(db, v.id);
   const naFila = await cancelamentoNaFila(db, v);
   const devolveVazios = await lerDevolveVazios(db, v.lojaId);
+  const recolher = await cascosARecolher(db, v.id);
   const bloqueio = bloqueioCancelamento(v, terminais, devolvidos.size > 0, naFila);
   return {
     podeCancelar: bloqueio === null,
@@ -319,6 +321,7 @@ export async function previaCancelamento(
     exigeFormaDevolucao: bloqueio === null && exigeFormaDevolucao(v),
     formasDevolucao: [...FORMAS_DEVOLUCAO_DISPONIVEIS],
     devolveVazios,
+    cascosARecolher: recolher,
     avisos: bloqueio === null ? avisosCancelamento(terminais) : [],
   };
 }
@@ -385,19 +388,18 @@ export async function cancelarVendaPeloErp(
   const canceladaEm = new Date();
   const devolveVazios = await lerDevolveVazios(tx, v.lojaId);
   const movimentos = await movimentosParaEstornar(tx, v.id, devolveVazios);
+  const origem = {
+    documentoId: v.id,
+    dataMovimento: canceladaEm,
+    usuarioId: sessao.usuarioId,
+    terminalId: null,
+    eventoId: null,
+  };
+  // O comodato da venda volta junto, sempre (F3-B39; D85, D203): o saldo do cliente abatido.
   const doc = await estornarEstoqueDaVenda(
     tx,
-    linhasDeEstorno(
-      movimentos,
-      {
-        documentoId: v.id,
-        dataMovimento: canceladaEm,
-        usuarioId: sessao.usuarioId,
-        terminalId: null,
-        eventoId: null,
-      },
-      devolvidos,
-    ),
+    linhasDeEstorno(movimentos, origem, devolvidos),
+    origem,
     'cancelamento de venda pelo ERP',
   );
   await tx.execute(sql`
@@ -436,6 +438,7 @@ export async function cancelarVendaPeloErp(
       devolve_vazios: devolveVazios,
       movimentos_estoque: doc.movimentos.length,
       compensacoes: doc.compensacoes.length,
+      ...(doc.comodato.lancados ? { comodato_estornado: doc.comodato.lancados } : {}),
       avisos_confirmados: avisos.filter((a) => a.exigeConfirmacao).map((a) => a.codigo),
       // O financeiro (a saída do cofre na conta corrente, a conta a receber, a consolidação) é da Fase 4: o que o
       // cancelamento deixou registrado para ela.

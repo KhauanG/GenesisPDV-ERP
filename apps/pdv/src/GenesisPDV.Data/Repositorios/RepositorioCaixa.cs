@@ -530,15 +530,36 @@ public sealed class RepositorioCaixa(IDbContextFactory<PdvDbContext> fabrica, IR
     {
         ArgumentNullException.ThrowIfNull(movimento);
         ArgumentNullException.ThrowIfNull(evento);
+        return await RegistrarVasilhamesAsync([(movimento, evento)], ct);
+    }
+
+    /// <summary>
+    /// Vários movimentos de cascos num commit, cada um com o seu <c>vasilhame.movimentado</c> (a baixa do comodato e o
+    /// excedente dela como <c>entrada</c>, F3-B40). Devolve a sequência do último evento.
+    /// </summary>
+    public async Task<long> RegistrarVasilhamesAsync(
+        IReadOnlyList<(MovimentoVasilhameRegistro Movimento, EventoParaOutbox Evento)> movimentos, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(movimentos);
+        if (movimentos.Count == 0)
+        {
+            throw new ArgumentException("Nenhum movimento de cascos.", nameof(movimentos));
+        }
+
         await using var db = await fabrica.CreateDbContextAsync(ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await ExigirSessaoAsync(db, movimento.SessaoCaixaId, ct);
-        Carimbar(movimento);
-        db.MovimentosVasilhame.Add(movimento);
-        var gravado = await _gravador.GravarAsync(db, evento, ct);
+        long sequencia = 0;
+        foreach (var (movimento, evento) in movimentos)
+        {
+            await ExigirSessaoAsync(db, movimento.SessaoCaixaId, ct);
+            Carimbar(movimento);
+            db.MovimentosVasilhame.Add(movimento);
+            sequencia = (await _gravador.GravarAsync(db, evento, ct)).Sequencia;
+        }
+
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        return gravado.Sequencia;
+        return sequencia;
     }
 
     /// <summary>

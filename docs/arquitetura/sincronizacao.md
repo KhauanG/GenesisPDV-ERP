@@ -2995,6 +2995,16 @@ vazios, grava `pessoas_aliases (alias_id = id local, motivo 'mesclada_cpf')`. O 
 pessoa **excluída** → pessoa nova, sem alias; a auditoria registra que existia uma excluída, sem dados dela (D205). A leitura
 e a gravação do documento ficam sob a trava de versão (8.3).
 
+Na nuvem (F3-B37, README da API › decisão 265): o documento é normalizado como o do fornecedor rápido e, depois da trava
+de versão, a trava `genesis:pessoa_documento:<doc>` e a leitura com `for update` decidem o caminho; o `INSERT` vai num
+SAVEPOINT, e o 23505 do documento (um escritor concorrente) volta a ele e funde. O `motivo` é `criada` (cadastro novo, com
+ou sem documento) ou `mesclada_cpf`. **Dado inválido é higienizado, nunca recusado** (a venda que cita o cliente ficaria
+retida atrás do evento): CPF/CNPJ com dígito errado → cadastro sem documento; telefone, e-mail, nascimento e endereço
+inválidos ou incompletos (inclusive o município de outra UF ou fora dos 7 dígitos do IBGE) ficam de fora; nome vazio →
+"CLIENTE CADASTRADO NO CAIXA"; a categoria é sempre `cliente`. Os campos mexidos vão em `resultado.higienizados` (só os nomes). A pessoa final ganha a
+relevância `compra` da loja do terminal; o alias desce a todos os caixas no fluxo `pessoas`. Repetição do mesmo id local →
+o mesmo resultado com `ja_existia`. O tipo fica fora de `versoes_schema` até o F3-B53.
+
 ### 9.19 `orcamento.criado_no_caixa` e `orcamento.convertido`
 
 ```json
@@ -4221,6 +4231,7 @@ fica para a 3F; a consulta à API antes de cancelar ou trocar venda antiga é a 
 | Fora da janela | `426 PROTOCOLO_NAO_SUPORTADO` em pull/heartbeat; push só pela recuperação assistida (22.3) |
 | Como a API conta (F3-B5) | `JANELA_PROTOCOLO` em `apps/api/src/sync/terminal.ts`: o atual e, para cada anterior, a data em que deixou de ser o atual (a API com o seguinte em produção). O anterior vale em todo endpoint por 12 meses dessa data; o push aceita também o anterior ao anterior, até 18 meses depois de cada um deixar de ser o atual. Um protocolo abaixo do atual sem data (o `0`, que nunca existiu) está fora: `426` com `protocolo_minimo`. O cabeçalho ausente, negativo ou não inteiro continua `400 REQUISICAO_INVALIDA`, e o inteiro acima de `Number.MAX_SAFE_INTEGER` passou a ser também (antes do F3-B5 era atendido como o atual); acima do atual, dentro desse limite, é atendido como o atual (a ordem de implantação não deixa acontecer). O `protocolo.minimo` do heartbeat é o do pull. Hoje só existe o protocolo `1` (README da API › decisão 224) |
 | Ordem de implantação | **API primeiro, PDV depois**: nenhuma versão do PDV é publicada antes de a API em produção aceitar seus `versao_schema` e protocolo |
+| Como se confere (F3-B37A, D211) | A matriz de compatibilidade: o PDV instalado nas lojas, compilado de cada tag de `apps/api/test/e2e-pdv/tags-compatibilidade.txt` (o mais antigo em uso e as versões publicadas desde ele; hoje `pdv-v0.13.0` e `pdv-v0.14.0`), ativa, puxa, vende e fecha o caixa contra a API da árvore (`apps/api/test/e2e-pdv/compatibilidade.sh`). É o job `compatibilidade` do `scripts/verificar-local.sh`, obrigatório em todo PR que muda `apps/api` (as migrações inclusive) ou `packages/shared`, mesmo só de nuvem, com a linha dele na tabela do PR; a tag ausente no clone reprova o job. A linha nova que um PR faz descer entra no `test/e2e-pdv/servidor.ts`, para o PDV das tags a receber (README da API › decisão 264) |
 
 ### 17.3 Versão mínima do aplicativo
 
@@ -4789,7 +4800,7 @@ descartes) e as abas "Eventos com erro" (11.4) e "Perdas prováveis" (22.4).
 | `CANCELAMENTO_DE_VENDA_COM_TROCA`, `BAIXA_INTERNA_MISTURADA` | Dinheiro ou mercadoria em dobro a conferir (10.4; D216); baixa interna que entrou como venda comum (10.2; D233) | crítico |
 | `VALE_DESCONHECIDO`, `TROCA_COM_CASCO`, `TROCA_SEM_ORIGEM_EM_DINHEIRO` | Uso de vale que a nuvem ainda não tem (9.17; fecha sozinho quando o vale chega); troca fora da regra do caixa (9.16) | aviso |
 | `TROCA_ACIMA_DO_VENDIDO`, `TROCA_ORIGEM_DESCONHECIDA`, `TROCA_DE_VENDA_CANCELADA` | Devolvido acima do vendido, com a `quantidade_devolvida` limitada (9.16); venda de origem de outro terminal que ainda não chegou, com a entrada ao custo médio e sem lote (9.16; D217); troca de venda já cancelada, sem a entrada que o estorno já deu (9.16, 10.4). No detalhe da venda, fora do painel do Dashboard (D231) | aviso |
-| `ESTOQUE_NEGATIVO`, `LIMITE_CREDITO_EXCEDIDO`, `ORCAMENTO_CONVERTIDO_DUAS_VEZES`, `COMANDA_CONFLITO`, `COMANDA_ITENS_APOS_FECHAMENTO`, `VENDA_INCONSISTENTE`, `PRODUTO_INATIVO_VENDIDO`, `CANCELAMENTO_DUPLO`, `ESTORNO_PENDENTE`, `RECEBIMENTO_CREDIARIO_A_MAIOR`, `VASILHAME_COMODATO_NEGATIVO` | Regra de negócio aplicada com conflito (9.20, 9.25, 9.26, 10.4) | aviso |
+| `ESTOQUE_NEGATIVO`, `LIMITE_CREDITO_EXCEDIDO`, `ORCAMENTO_CONVERTIDO_DUAS_VEZES`, `COMANDA_CONFLITO`, `COMANDA_ITENS_APOS_FECHAMENTO`, `VENDA_INCONSISTENTE`, `PRODUTO_INATIVO_VENDIDO`, `CANCELAMENTO_DUPLO`, `ESTORNO_PENDENTE`, `RECEBIMENTO_CREDIARIO_A_MAIOR`, `VASILHAME_COMODATO_NEGATIVO`, `VASILHAME_COMODATO_PESSOA_EXCLUIDA` | Regra de negócio aplicada com conflito (9.20, 9.25, 9.26, 10.4; o da pessoa excluída: o empréstimo de um caixa offline que chega depois da exclusão do cliente, F3-B39) | aviso |
 | `CADASTRO_PRODUTO` | Aviso de cadastro do caixa (`alerta.cadastro`, 9.24), um aberto por motivo e produto | aviso |
 | `TEF_DESFEITO_EM_VENDA_FINALIZADA`, `LACUNA_DECLARADA`, `TERMINAL_CLONADO`, `HARDWARE_ALTERADO`, `VENDAS_DIVERGENTES`, `REGRESSAO_DETECTADA`, `PERDA_PROVAVEL` | Integridade (20.5, 22.1, 22.4) | crítico |
 | `LACUNA_RECUPERADA` | Eventos reais substituíram placeholders de lacuna (8.6) | aviso |

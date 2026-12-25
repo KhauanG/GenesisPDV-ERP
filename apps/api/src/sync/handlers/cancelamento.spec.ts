@@ -186,7 +186,14 @@ describe('estornosDaVenda (SYNC 10.4; T20, D29)', () => {
 
   it('os vazios trazidos (VASILHAME_DEVOLVIDO) voltam com a chave ligada (padrão, D29) e ficam com ela desligada', () => {
     expect(tiposEstornados(true)).toContain('VASILHAME_DEVOLVIDO');
-    expect(tiposEstornados(false)).toEqual(['VENDA_PDV', 'VASILHAME_VENDIDO', 'BAIXA_INSUMO']);
+    // O casco emprestado (comodato) volta sempre, com a chave ligada ou desligada (F3-B39; D203).
+    expect(tiposEstornados(false)).toEqual([
+      'VENDA_PDV',
+      'VASILHAME_VENDIDO',
+      'BAIXA_INSUMO',
+      'VASILHAME_EMPRESTADO',
+    ]);
+    expect(tiposEstornados(true)).toContain('VASILHAME_EMPRESTADO');
     const [vazios] = estornosDaVenda(ctx, fixture(), [
       saida('VASILHAME_DEVOLVIDO', { quantidade: '12.000', custo_unitario: '1.2000', preco_venda: null }),
     ]);
@@ -195,6 +202,15 @@ describe('estornosDaVenda (SYNC 10.4; T20, D29)', () => {
       'ESTORNO_VASILHAME_DEVOLVIDO',
       '-12.000',
       saida('VASILHAME_DEVOLVIDO').id,
+    ]);
+    // O emprestado sai do tipo padrão e volta a ele, como entrada.
+    const [emprestado] = estornosDaVenda(ctx, fixture(), [
+      saida('VASILHAME_EMPRESTADO', { quantidade: '-2.000', custo_unitario: '1.0000', preco_venda: null }),
+    ]);
+    expect([emprestado!.tipoMovimento, emprestado!.quantidade, emprestado!.estornoDeId]).toEqual([
+      'ESTORNO_VASILHAME_EMPRESTADO',
+      '2.000',
+      saida('VASILHAME_EMPRESTADO').id,
     ]);
   });
 });

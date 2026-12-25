@@ -252,6 +252,73 @@ public sealed class AplicadorPullTests
     }
 
     /// <summary>
+    /// F3-B38 (MD 4.4.9): o cliente do cadastro rápido do caixa é marcado de vez (<c>no_espelho_em</c>) no commit da página
+    /// que traz a pessoa definitiva, e os dados pessoais saem da linha local. Quando a pessoa sai do espelho depois (a purga
+    /// pela relevância excluída, D19, ou a exclusão no ERP, D205), a linha local não volta à busca do F5 nem ao documento.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Pull_marca_o_cliente_do_caixa_que_chegou_e_a_purga_ou_exclusao_nao_o_traz_de_volta(bool purga)
+    {
+        using var amb = await AmbienteSync.CriarAsync();
+        var pessoaId = Guid.Parse(Pessoa);
+        await using (var db = amb.Fabrica.CreateDbContext())
+        {
+            db.PessoasLocais.Add(new PessoaLocalRegistro
+            {
+                Id = pessoaId,
+                Tipo = "PF",
+                Nome = "JOÃO DO CAIXA",
+                CpfCnpj = "52998224725",
+                Telefone = "999990000",
+                CriadoEm = DateTimeOffset.UtcNow,
+                CriadoPorId = Guid.CreateVersion7(),
+                Status = StatusPessoaLocal.Incorporada,
+                PessoaIdFinal = pessoaId,
+            });
+            await db.SaveChangesAsync(Ct);
+        }
+
+        var relevancia = Guid.CreateVersion7().ToString("D");
+        JsonObject Relevancia(string? excluido = null) => new()
+        {
+            ["id"] = relevancia,
+            ["pessoa_id"] = Pessoa,
+            ["loja_id"] = null,
+            ["motivo"] = "compra",
+            ["ultima_ocorrencia_em"] = "2026-10-31T12:00:00.000Z",
+            ["excluido_em"] = excluido,
+        };
+        JsonObject PessoaLinha(string? excluido = null) => new()
+        {
+            ["id"] = Pessoa,
+            ["codigo"] = 42,
+            ["nome"] = "JOÃO DO CAIXA",
+            ["tipo"] = "PF",
+            ["cpf_cnpj"] = "52998224725",
+            ["ativa"] = true,
+            ["excluido_em"] = excluido,
+        };
+        await amb.Aplicador.AplicarAsync(Pagina("pessoas", 10, ("pessoas_relevancia_loja", 1, Relevancia()), ("pessoas", 2, PessoaLinha())), ct: Ct);
+        Assert.NotEqual(DBNull.Value, amb.Escalar($"select no_espelho_em from pessoas_locais where id = '{Pessoa}'"));
+        Assert.Equal(DBNull.Value, amb.Escalar($"select coalesce(cpf_cnpj, telefone) from pessoas_locais where id = '{Pessoa}'"));
+        var consultas = new ConsultasVendaLocal(amb.Fabrica);
+        var doEspelho = Assert.Single(await consultas.BuscarClientesAsync("joao caixa", Ct));
+        Assert.Equal((42, false), (doEspelho.Codigo, doEspelho.CadastroLocal));
+
+        var r = await amb.Aplicador.AplicarAsync(purga
+            ? Pagina("pessoas", 20, ("pessoas_relevancia_loja", 11, Relevancia("2026-12-25T12:00:00.000Z")))
+            : Pagina("pessoas", 20, ("pessoas", 12, PessoaLinha("2026-12-25T12:00:00.000Z"))), ct: Ct);
+
+        Assert.Equal(purga ? 1 : 0, r.PessoasPurgadas);
+        Assert.Empty(await consultas.BuscarClientesAsync("joao caixa", Ct));
+        Assert.Empty(await consultas.BuscarClientesAsync("529982", Ct));
+        Assert.Null(await consultas.ClientePorDocumentoAsync("52998224725", Ct));
+        Assert.Equal("JOÃO DO CAIXA", (await consultas.ClienteAsync(pessoaId, Ct))?.Nome);
+    }
+
+    /// <summary>
     /// MD 3.5.4: a purga adiada por trabalho local ainda em curso é reavaliada a cada ciclo do pull de <c>pessoas</c> (na
     /// última página dele), para toda pessoa do espelho que já teve relevância na loja e não tem mais nenhuma viva — não
     /// só quando a relevância excluída desce, o que acontece uma vez só (o cursor passa dela). Segura a pessoa só o que

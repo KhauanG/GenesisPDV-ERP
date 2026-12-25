@@ -8,7 +8,7 @@
  * último movimento e o `produtos.custo_medio` batendo. Desde o F2-B6 a mesma conferência refaz `saldos_lote` e a última
  * compra: o saldo de cada lote é a soma dos movimentos com ele. Por consequência, Σ `saldos_lote` + a parte sem lote =
  * `saldos_estoque` (em qualquer modo de `estoque.lote_baixa_sem_informar`); a divisão FEFO em si é conferida no
- * `lotes-motor.test.ts`.
+ * `lotes-motor.test.ts`. Desde o F3-B39, o saldo de comodato igual à soma de `movimentos_comodato`.
  */
 import { aplicarMovimentoNoSaldo, dec, movimentoGravadoNoSaldo } from '@genesis/shared';
 import { expect } from 'vitest';
@@ -105,9 +105,10 @@ export async function conferirRazaoDoBanco(banco: string): Promise<{ linhas: num
         divergencias: recalculo.divergencias,
         custo: recalculo.custoProdutos,
         razao: recalculo.razaoInconsistente,
+        comodato: recalculo.comodato,
       },
       `${banco}: db:recalcular-saldos`,
-    ).toEqual({ divergencias: [], custo: [], razao: [] });
+    ).toEqual({ divergencias: [], custo: [], razao: [], comodato: [] });
     expect(recalculo.movimentos).toBe(rows.length);
     return { linhas: porLinha.size, movimentos: rows.length };
   } finally {

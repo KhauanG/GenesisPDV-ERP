@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using GenesisPDV.Core.Caixa;
 using GenesisPDV.Core.Comum;
 using GenesisPDV.Core.Numeros;
+using GenesisPDV.Core.Pessoas;
 using GenesisPDV.Core.Precos;
 using GenesisPDV.Core.Produtos;
 using GenesisPDV.Core.Vendas;
@@ -101,11 +102,26 @@ public sealed record PagamentoACancelar(PagamentoVenda Pagamento, IReadOnlyList<
 /// </summary>
 public sealed record ResultadoCascosDescontados(CascoDescontado? Descontado, string? ExigeLiberacao);
 
+/// <summary>
+/// Cascos do item cheio respondidos com o comodato (PDV 10.12 [PDV-2]; F3-B40): o casco cobrado (nulo sem cobrança) ou,
+/// sem nada aplicado, a <paramref name="ExigeLiberacao"/> — o texto do pedido ao supervisor (sem
+/// <c>pdv.vasilhame.comodato</c> ou acima do limite por cliente).
+/// </summary>
+public sealed record ResultadoComodato(ItemVenda? Casco, string? ExigeLiberacao);
+
+/// <summary>Baixa do comodato (F11 › V; F3-B40): os cascos baixados do saldo do cliente e o excedente que entrou como devolução.</summary>
+public sealed record ResultadoBaixaComodato(decimal Baixados, decimal Excedente);
+
 /// <summary>Cascos vazios que voltam ao cliente com a venda cancelada (D29, <c>pdv.cancelamento_devolve_vazios</c>).</summary>
 public sealed record CascosADevolver(Guid ProdutoVasilhameId, string Descricao, decimal Quantidade);
 
 /// <summary>A venda finalizada que a gestão de vendas vai cancelar (13.3), já conferida: da sessão aberta e paga.</summary>
-public sealed record CancelamentoPreparado(Venda Venda, IReadOnlyList<PagamentoACancelar> Pagamentos, IReadOnlyList<CascosADevolver> Vazios);
+/// <param name="Emprestados">
+/// Os cascos que o cliente levou emprestados em comodato nesta venda (F3-B40): o cancelamento os desfaz na nuvem, e a tela
+/// orienta a recolhê-los.
+/// </param>
+public sealed record CancelamentoPreparado(
+    Venda Venda, IReadOnlyList<PagamentoACancelar> Pagamentos, IReadOnlyList<CascosADevolver> Vazios, IReadOnlyList<CascosADevolver>? Emprestados = null);
 
 /// <summary>
 /// Venda finalizada cancelada (13.3): o que foi gravado e o que o operador faz no balcão (<paramref name="Instrucoes"/>:
@@ -157,6 +173,7 @@ public sealed class ServicoVenda(
     RepositorioConfiguracoes configuracoes,
     RepositorioCaixa repositorioCaixa,
     PromocoesLocal promocoes,
+    RepositorioPessoasLocais pessoasLocais,
     ServicoCaixa? caixa = null,
     CacheImagens? imagens = null,
     LogotiposCupom? logotipos = null)
@@ -844,6 +861,258 @@ public sealed class ServicoVenda(
             },
             ct);
         return new ResultadoCascosDescontados(descontado, null);
+    }
+
+    // ---------------------------------------------------------------- comodato (PDV 10.12 [PDV-2]; D84; F3-B40)
+
+    /// <summary>
+    /// O "Emprestar cascos" aparece no diálogo dos cascos (PDV 10.12 [PDV-2]; F3-B40): a chave
+    /// <c>pdv.vasilhame_comodato</c> ligada (D210: depois do ok do contador), a nuvem anunciou o <c>venda.finalizada</c> v3
+    /// (a onda R4, F3-B53; na demonstração, sempre) e a venda tem o cliente cadastrado (o CPF na nota sem cadastro não
+    /// basta). Sem isso, o diálogo é o de antes.
+    /// </summary>
+    public async Task<bool> ComodatoDisponivelAsync(CancellationToken ct = default) =>
+        Atual is { ClienteId: not null }
+        && await ChaveComodatoAsync(ct)
+        && await repositorioCaixa.RecursoDisponivelAsync("venda.finalizada", FabricaEventos.VersaoVendaFinalizadaComodato, ct);
+
+    /// <summary>
+    /// A baixa do comodato no F11 › V com a venda (F3-B40): <see cref="BaixaComodatoHabilitadaAsync"/> e a venda com o
+    /// cliente cadastrado. O saldo dele decide se o destino aparece.
+    /// </summary>
+    public async Task<bool> BaixaComodatoDisponivelAsync(CancellationToken ct = default) =>
+        Atual is { ClienteId: not null } && await BaixaComodatoHabilitadaAsync(ct);
+
+    /// <summary>
+    /// A baixa do comodato neste caixa (F3-B40): a chave ligada e o recurso da onda R4 (<c>vasilhame.movimentado</c> v2,
+    /// <c>RecursoNuvem.ComodatoR4</c>). Com o caixa livre (a devolução avulsa, PDV 10.12: o cliente devolve os vazios sem
+    /// comprar), o F11 › V a oferece e o operador busca o cliente no próprio diálogo.
+    /// </summary>
+    public async Task<bool> BaixaComodatoHabilitadaAsync(CancellationToken ct = default) =>
+        await ChaveComodatoAsync(ct)
+        && await repositorioCaixa.RecursoDisponivelAsync(Sync.Push.RecursoNuvem.ComodatoR4.Tipo, Sync.Push.RecursoNuvem.ComodatoR4.Versao, ct);
+
+    private async Task<bool> ChaveComodatoAsync(CancellationToken ct) =>
+        sessao.Identidade is { } identidade
+        && await configuracoes.ObterBoolAsync(ChavesConfiguracao.VasilhameComodato, identidade.LojaId, ct);
+
+    /// <summary><c>pdv.vasilhame_comodato_max_por_cliente</c> da loja (0 a 9.999; padrão 6).</summary>
+    public async Task<int> MaximoComodatoAsync(CancellationToken ct = default) =>
+        sessao.Identidade is { } identidade
+            ? Math.Clamp(await configuracoes.ObterInteiroAsync(
+                ChavesConfiguracao.VasilhameComodatoMaxPorCliente, identidade.LojaId, ChavesConfiguracao.VasilhameComodatoMaxPorClientePadrao, ct), 0, 9_999)
+            : ChavesConfiguracao.VasilhameComodatoMaxPorClientePadrao;
+
+    /// <summary>
+    /// O comodato estimado do cliente da venda por casco (MD 4.5), sem a venda em andamento; vazio sem cliente.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<Guid, int>> ComodatoClienteAsync(CancellationToken ct = default) =>
+        Atual?.ClienteId is { } cliente ? await consultas.ComodatoEstimadoAsync(cliente, ct) : new Dictionary<Guid, int>();
+
+    /// <summary>O comodato estimado de um cliente por casco (MD 4.5): o da devolução avulsa com o caixa livre (F3-B40).</summary>
+    public Task<IReadOnlyDictionary<Guid, int>> ComodatoDoClienteAsync(Guid clienteId, CancellationToken ct = default) =>
+        consultas.ComodatoEstimadoAsync(clienteId, ct);
+
+    /// <summary>
+    /// Cascos do item cheio com o empréstimo em comodato (PDV 10.12 [PDV-2]; F3-B40; D84): dos faltantes,
+    /// <paramref name="emprestados"/> o cliente leva emprestados (cobrados = faltantes − emprestados). Exige o recurso e a
+    /// chave (<see cref="ComodatoDisponivelAsync"/>) e o cliente cadastrado. O saldo do cliente depois do empréstimo (o
+    /// estimado, MD 4.5, somando todos os cascos, mais os emprestados desta venda) até
+    /// <c>pdv.vasilhame_comodato_max_por_cliente</c> passa com <c>pdv.vasilhame.comodato</c>; acima, ou sem ela, sem a
+    /// <paramref name="liberacao"/>, nada muda e o resultado diz o que a tela pede ao supervisor (que precisa da mesma
+    /// permissão). O saldo até o qual o supervisor já liberou na venda não pede de novo. Grava a auditoria
+    /// <c>comodato_emprestado</c> (sobe com a onda R4) e, com a liberação, a <c>liberacao</c> e a linha <c>comodato</c>.
+    /// Com <paramref name="emprestados"/> 0, é o <see cref="RegistrarCascosAsync(int, decimal, CancellationToken)"/> (o
+    /// empréstimo anterior do item sai).
+    /// </summary>
+    public async Task<ResultadoComodato> RegistrarCascosAsync(
+        int sequenciaCheio, decimal trazidos, int emprestados, LiberacaoConcedida? liberacao = null, CancellationToken ct = default)
+    {
+        if (emprestados <= 0)
+        {
+            return new ResultadoComodato(await RegistrarCascosAsync(sequenciaCheio, trazidos, ct), null);
+        }
+
+        var venda = Atual ?? throw new RegraNegocioException("Não há venda em andamento.");
+        if (venda.ClienteId is not { } clienteId)
+        {
+            throw new RegraNegocioException(Venda.MensagemComodatoSemCliente);
+        }
+
+        if (!await ComodatoDisponivelAsync(ct))
+        {
+            throw new RegraNegocioException(MensagemComodatoIndisponivel);
+        }
+
+        if (liberacao is not null && !liberacao.Supervisor.Tem(PermissoesPdv.VasilhameComodato))
+        {
+            throw new RegraNegocioException($"{liberacao.Supervisor.Nome} não tem a permissão para emprestar cascos (comodato).");
+        }
+
+        var cheio = venda.ObterItem(sequenciaCheio);
+        var produto = venda.ProdutosRegistrados.FirstOrDefault(p => p.Id == cheio.ProdutoId);
+        var cascoId = produto?.VasilhameProdutoId ?? throw new RegraNegocioException($"O item {sequenciaCheio} não é de produto retornável.");
+        var casco = await catalogo.ObterAsync(cascoId, ct)
+                    ?? throw new RegraNegocioException("Casco (vasilhame) do produto não está no catálogo local — procure o gerente.");
+        var estimado = (await consultas.ComodatoEstimadoAsync(clienteId, ct)).Values.Sum();
+        var desteItem = venda.CascosEmprestados.Where(c => c.ItemVendaId == cheio.Id).Sum(c => c.Quantidade);
+        var saldoDepois = estimado + venda.TotalEmprestados - desteItem + emprestados;
+        var maximo = await MaximoComodatoAsync(ct);
+        var cobertoPeloSupervisor = venda.ComodatoLiberadoAte is { } ate && saldoDepois <= ate;
+        var permissao = Operador.Tem(PermissoesPdv.VasilhameComodato);
+        if (liberacao is null && !cobertoPeloSupervisor && (!permissao || saldoDepois > maximo))
+        {
+            return new ResultadoComodato(null, permissao
+                ? $"Emprestar {emprestados} casco(s): o cliente fica com {saldoDepois} em comodato (sem supervisor: até {maximo})"
+                : $"Emprestar {emprestados} casco(s) ao cliente (sem permissão de comodato; ele fica com {saldoDepois})");
+        }
+
+        var core = liberacao is null
+            ? null
+            : new Liberacao(liberacao.Supervisor.Id, liberacao.Supervisor.LimiteDescontoPct, liberacao.Motivo, liberacao.ConcedidaEm,
+                liberacao.Supervisor.Master);
+        var agora = relogio.Agora;
+        var item = await ExecutarAsync(
+            v => v.RegistrarCascosTrazidos(sequenciaCheio, trazidos, casco, agora, emprestados, core, core is null ? null : saldoDepois),
+            (v, _) =>
+            {
+                var texto = $"Item {sequenciaCheio}: {emprestados} casco(s) {casco.Descricao} emprestado(s) ao cliente na venda {v.NumeroExibicao} " +
+                            $"(saldo estimado depois: {saldoDepois}; limite {maximo})";
+                var depois = new JsonObject
+                {
+                    ["produto_vasilhame_id"] = casco.Id.ToString(),
+                    ["emprestados"] = emprestados,
+                    ["pessoa_id"] = clienteId.ToString(),
+                    ["saldo_depois"] = saldoDepois,
+                }.ToJsonString();
+                var emprestado = new RegistroAuditoria(AcaoAuditoriaComodato, Operador.Id, "item_venda", cheio.Id,
+                    texto + (liberacao is null ? string.Empty : $" liberado por {liberacao.Supervisor.Nome}"),
+                    liberacao?.Supervisor.Id, LocalizacaoComodato, liberacao?.Motivo, Depois: depois);
+                return liberacao is null
+                    ? [emprestado]
+                    : [emprestado, new RegistroAuditoria("liberacao", Operador.Id, "vendas", v.Id, $"{texto} liberado pelo supervisor",
+                        liberacao.Supervisor.Id, LocalizacaoComodato, liberacao.Motivo, Depois: depois)];
+            },
+            ct);
+        return new ResultadoComodato(item, null);
+    }
+
+    /// <summary>A baixa com o caixa livre sem o cliente escolhido no diálogo (F3-B40).</summary>
+    public const string MensagemBaixaSemCliente =
+        "Busque o cliente que devolve os cascos (nome, CPF/CNPJ ou código) para dar baixa no comodato dele.";
+
+    /// <summary>A ação de auditoria do empréstimo (<c>ACOES_AUDITORIA_FASE3</c>; sobe com a onda R4).</summary>
+    public const string AcaoAuditoriaComodato = "comodato_emprestado";
+
+    /// <summary>A <c>localizacao</c> das auditorias do comodato (F3-B40).</summary>
+    public const string LocalizacaoComodato = "PDV › Comodato";
+
+    public const string MensagemComodatoIndisponivel =
+        "Empréstimo de cascos (comodato) indisponível neste caixa agora: responda os cascos sem emprestar (eles são cobrados).";
+
+    /// <summary>
+    /// Confere o comodato da venda de novo no F10 e na conclusão (F3-B40): com cascos emprestados, a chave, o recurso da
+    /// nuvem (a <paramref name="versao"/> do <c>venda.finalizada</c> que vai ser gravada, na conclusão) e o limite por
+    /// cliente (o saldo estimado agora mais os emprestados da venda, contra o limite ou o que o supervisor liberou).
+    /// Recusa com a orientação: os cascos do item se respondem de novo (cobrados, ou com a liberação). Sem emprestados,
+    /// nada.
+    /// </summary>
+    private async Task ConferirComodatoAsync(int? versao, CancellationToken ct)
+    {
+        if (Atual is not { TotalEmprestados: > 0 } venda)
+        {
+            return;
+        }
+
+        if (!await ComodatoDisponivelAsync(ct) || versao is < FabricaEventos.VersaoVendaFinalizadaComodato)
+        {
+            throw new RegraNegocioException(
+                $"{venda.TotalEmprestados} casco(s) emprestado(s), mas o comodato não está mais disponível neste caixa: volte aos itens (Esc) " +
+                "e responda os cascos de novo (F3 no item) para cobrá-los.");
+        }
+
+        var saldo = (await consultas.ComodatoEstimadoAsync(venda.ClienteId!.Value, ct)).Values.Sum() + venda.TotalEmprestados;
+        var maximo = await MaximoComodatoAsync(ct);
+        if (saldo > maximo && !(venda.ComodatoLiberadoAte is { } ate && saldo <= ate))
+        {
+            throw new RegraNegocioException(
+                $"O cliente ficaria com {saldo} casco(s) em comodato (limite {maximo}{(venda.ComodatoLiberadoAte is { } l ? $", liberado até {l}" : string.Empty)}): " +
+                "volte aos itens (Esc) e responda os cascos de novo (F3 no item), com a liberação do supervisor ou cobrando os cascos.");
+        }
+    }
+
+    /// <summary>
+    /// O termo de empréstimo de vasilhame (PDV 10.12, 19.3; F3-B40), em 2 vias (a do cliente e a da loja, com a assinatura),
+    /// pela fila de impressão (<c>vasilhame_termo</c>): documento não fiscal, depois do cupom da venda finalizada.
+    /// </summary>
+    private async Task ImprimirTermoComodatoAsync(Venda venda, List<string> avisos, CancellationToken ct)
+    {
+        try
+        {
+            var cliente = venda.ClienteId is { } id ? await consultas.ClienteAsync(id, ct) : null;
+            var loja = sessao.Identidade is { } identidade ? await consultas.DadosLojaAsync(identidade.LojaId, ct) : null;
+            var linhas = venda.CascosEmprestados
+                .GroupBy(c => c.ProdutoVasilhameId)
+                .Select(g => new LinhaTermoComodato(venda.DescricaoCasco(g.Key), g.Sum(c => c.Quantidade), g.First().ValorReferencia))
+                .ToList();
+            var termo = new TermoComodato(
+                loja?.NomeLoja ?? sessao.NomeLoja,
+                loja?.RazaoSocial,
+                venda.NumeroExibicao,
+                venda.FinalizadaEm ?? relogio.Agora,
+                cliente?.Nome ?? venda.NomeNota ?? "Cliente",
+                cliente?.CpfCnpj ?? venda.CpfCnpjNota,
+                cliente is { CadastroLocal: false } ? cliente.Codigo : null,
+                Operador.Nome,
+                linhas);
+            var conteudo = LayoutsCaixa.TermoComodato(termo, Fuso, impressao.Colunas);
+            if (await impressao.ImprimirAsync("vasilhame_termo", venda.Id, conteudo,
+                    e => $"Termo de empréstimo dos cascos não impresso ({e}) — ficou na fila para reimpressão (F7).", LayoutsCaixa.ViasTermoComodato, ct)
+                is { } aviso)
+            {
+                avisos.Add(aviso);
+            }
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            log.LogError(e, "Falha ao gerar o termo de empréstimo da venda {Numero}", venda.NumeroExibicao);
+            avisos.Add("Termo de empréstimo dos cascos não gerado — chame o gerente.");
+        }
+    }
+
+    /// <summary>
+    /// Baixa do comodato (F11 › V; PDV 10.12 [PDV-2]; F3-B40): os cascos que o cliente devolve do que levou emprestado, até
+    /// o saldo estimado dele no casco; o excedente entra como devolução comum. O cliente é o da venda em andamento ou, com
+    /// o caixa livre (a devolução avulsa: o cliente devolve os vazios sem comprar), o <paramref name="clienteId"/> escolhido
+    /// no diálogo. Com a venda, só o cliente dela. Exige <see cref="BaixaComodatoHabilitadaAsync"/>.
+    /// </summary>
+    public async Task<ResultadoBaixaComodato> BaixarComodatoAsync(
+        Guid produtoVasilhameId, decimal quantidade, Guid? clienteId = null, CancellationToken ct = default)
+    {
+        Guid cliente;
+        if (Atual is { } venda)
+        {
+            cliente = venda.ClienteId ?? throw new RegraNegocioException("Para dar baixa no comodato, identifique o cliente cadastrado (F5).");
+            if (clienteId is { } outro && outro != cliente)
+            {
+                throw new RegraNegocioException("Com a venda em andamento, a baixa do comodato é só do cliente da venda.");
+            }
+        }
+        else
+        {
+            cliente = clienteId ?? throw new RegraNegocioException(MensagemBaixaSemCliente);
+        }
+
+        if (caixa is null || !await BaixaComodatoHabilitadaAsync(ct))
+        {
+            throw new RegraNegocioException("Baixa do comodato indisponível neste caixa agora: use \"Só a entrada\" (F3).");
+        }
+
+        var saldo = (await consultas.ComodatoEstimadoAsync(cliente, ct)).GetValueOrDefault(produtoVasilhameId);
+        var movimentos = await caixa.BaixarComodatoAsync(
+            produtoVasilhameId, quantidade, cliente, saldo, await pessoasLocais.EhLocalAsync(cliente, ct), ct);
+        var baixados = movimentos.Where(m => m.Destino == "baixa_comodato").Sum(m => m.Quantidade);
+        return new ResultadoBaixaComodato(baixados, movimentos.Sum(m => m.Quantidade) - baixados);
     }
 
     /// <param name="complementos">As opções do diálogo dos complementos (F3-B15); nulo = sem complementos, como antes.</param>
@@ -1726,6 +1995,7 @@ public sealed class ServicoVenda(
     {
         await ExigirSessaoDaVendaAsync(ct);
         await ConferirLimiteValorAsync(liberacaoLimite, ct: ct);
+        await ConferirComodatoAsync(null, ct);
         await CarregarRegrasPagamentoAsync(ct);
         await ExecutarAsync(v => v.IniciarPagamento(), ct);
     }
@@ -2042,7 +2312,7 @@ public sealed class ServicoVenda(
 
         var cliente = await consultas.ClientePorDocumentoAsync(doc, ct);
         var vinculado = cliente is { Ativa: true } ? cliente : null;
-        await ExecutarAsync(v => v.IdentificarCliente(doc, nome, vinculado?.Id), ct);
+        await ExecutarAsync(v => v.IdentificarCliente(doc, nome, vinculado?.Id, relogio.Agora), ct);
         return vinculado;
     }
 
@@ -2057,13 +2327,114 @@ public sealed class ServicoVenda(
 
         var doc = CnpjValidador.Normalizar(cliente.CpfCnpj);
         var documento = (doc.Length == 11 && CpfValidador.Validar(doc)) || (doc.Length == 14 && CnpjValidador.Validar(doc)) ? doc : null;
-        await ExecutarAsync(v => v.IdentificarCliente(documento, null, cliente.Id), ct);
+        await ExecutarAsync(v => v.IdentificarCliente(documento, null, cliente.Id, relogio.Agora), ct);
     }
 
-    public Task RemoverClienteAsync(CancellationToken ct = default) => ExecutarAsync(v => v.RemoverCliente(), ct);
+    public Task RemoverClienteAsync(CancellationToken ct = default) => ExecutarAsync(v => v.RemoverCliente(relogio.Agora), ct);
 
     public Task<IReadOnlyList<ClienteLocal>> BuscarClientesAsync(string texto, CancellationToken ct = default) =>
         consultas.BuscarClientesAsync(texto, ct);
+
+    // ---------------------------------------------------------------- cadastro rápido (F5 › Ins; PDV 14.3; F3-B38)
+
+    /// <summary>A API desta loja ainda não aplica o <c>pessoa.criada_no_caixa</c> (T13): o caixa não cadastra.</summary>
+    public const string MensagemCadastroIndisponivel =
+        "Cadastro de cliente no caixa ainda não disponível nesta loja (a nuvem precisa ser atualizada): cadastre pelo ERP › Pessoas.";
+
+    public const string MensagemCadastroSemPermissao = "Sem a permissão de cadastrar cliente no caixa: o supervisor libera.";
+
+    public const string MensagemCidadeDesconhecida =
+        "Cidade não encontrada nesta UF: confira o nome (como nos Correios) e a UF, ou deixe o endereço em branco.";
+
+    /// <summary>
+    /// O "Novo cliente" abre só quando a nuvem aplica o <c>pessoa.criada_no_caixa</c> v1 (SYNC 17.5; T13): o recurso
+    /// anunciado no handshake, nunca o <c>TipoAceito</c> (que trata a v1 como aceita sem handshake e gravaria um evento
+    /// que a API antiga recusaria). Sem handshake, ou contra a API antiga, fica fechado; no terminal de demonstração,
+    /// aberto.
+    /// </summary>
+    public Task<bool> CadastroRapidoDisponivelAsync(CancellationToken ct = default) =>
+        repositorioCaixa.RecursoDisponivelAsync(RepositorioPessoasLocais.TipoEvento, 1, ct);
+
+    /// <summary>
+    /// F5 › Ins Novo cliente (PDV 14.3; MD 4.4.9; SYNC 9.18): confere o recurso e a permissão
+    /// (<c>pdv.cliente.cadastro_rapido</c>, ou a <paramref name="liberacao"/> do supervisor), os campos (com o documento
+    /// obrigatório, D82 e D207) e o documento único entre <c>pessoas</c> e <c>pessoas_locais</c>. Documento que já existe:
+    /// nada é gravado e volta o cliente achado (<see cref="CadastroClienteLocal.JaExistia"/>), para a tela oferecer usá-lo.
+    /// Senão grava a linha local e o evento num commit e põe o cliente na venda aberta (com o documento na nota). Sem
+    /// venda aberta, só cadastra: o F5 seguinte já o acha.
+    /// </summary>
+    public async Task<CadastroClienteLocal> CadastrarClienteAsync(
+        DadosNovoCliente dados, LiberacaoConcedida? liberacao = null, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(dados);
+        if (!await CadastroRapidoDisponivelAsync(ct))
+        {
+            throw new RegraNegocioException(MensagemCadastroIndisponivel);
+        }
+
+        if (liberacao is null && !Operador.Tem(PermissoesPdv.CadastroRapidoCliente))
+        {
+            throw new RegraNegocioException(MensagemCadastroSemPermissao);
+        }
+
+        if (liberacao is not null && !liberacao.Supervisor.Tem(PermissoesPdv.CadastroRapidoCliente))
+        {
+            throw new RegraNegocioException($"{liberacao.Supervisor.Nome} não tem a permissão de cadastrar cliente no caixa.");
+        }
+
+        var agora = relogio.Agora;
+        var validado = CadastroRapidoCliente.Validar(dados, DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(agora, Fuso).DateTime));
+        if (await consultas.ClientePorDocumentoAsync(validado.Documento, ct) is { } existente)
+        {
+            return new CadastroClienteLocal(existente, JaExistia: true);
+        }
+
+        string? endereco = null;
+        if (validado.Endereco is { } e)
+        {
+            var municipio = await pessoasLocais.MunicipioAsync(e.Cidade, e.Uf, ct)
+                            ?? throw new RegraNegocioException(MensagemCidadeDesconhecida);
+            endereco = FabricaEventos.EnderecoPessoaLocal(e.Cep, e.Logradouro, e.Numero, e.Complemento, e.Bairro, municipio, e.Uf);
+        }
+
+        var pessoa = new PessoaLocalRegistro
+        {
+            Id = IdGerador.Novo(),
+            Tipo = validado.Tipo,
+            Nome = validado.Nome,
+            CpfCnpj = validado.Documento,
+            Ddd = validado.Ddd,
+            Telefone = validado.Telefone,
+            Email = validado.Email,
+            Nascimento = validado.Nascimento,
+            Endereco = endereco,
+            CriadoEm = agora,
+            // Quem cadastrou é o operador logado, também com a liberação (o supervisor vai na auditoria).
+            CriadoPorId = Operador.Id,
+        };
+        var resultado = await pessoasLocais.CadastrarAsync(
+            pessoa, FabricaEventos.PessoaCriadaNoCaixa(pessoa, IdGerador.Novo(), sessao.SessaoCaixaId), ct);
+        if (resultado.JaExistia)
+        {
+            return resultado;
+        }
+
+        log.LogInformation("Cliente cadastrado no caixa: {Id}", pessoa.Id);
+        if (liberacao is not null)
+        {
+            await terminal.RegistrarAuditoriaAsync("liberacao", Operador.Id, "pessoas", pessoa.Id,
+                $"Cadastro rápido do cliente {pessoa.Nome} liberado por {liberacao.Supervisor.Nome}",
+                "PDV › Novo cliente", liberacao.Supervisor.Id, ct, liberacao.Motivo);
+        }
+
+        if (VendaAberta)
+        {
+            await EscolherClienteAsync(resultado.Cliente, ct);
+        }
+
+        await sincronizacao.AcordarAsync(ct);
+        return resultado;
+    }
 
     // ---------------------------------------------------------------- vendedor (PDV 15; F3-B28)
 
@@ -2233,11 +2604,23 @@ public sealed class ServicoVenda(
         // sem a baixa calculada no caixa, e a nuvem grava os complementos como antes).
         var versao = await repositorioCaixa.VersaoParaGravarAsync("venda.finalizada", FabricaEventos.VersoesVendaFinalizada, ct)
                      ?? FabricaEventos.VersaoSchemaVenda;
+        // O comodato (F3-B40) só sobe na v3. Na demonstração (sem handshake, o recurso sempre disponível) a venda com
+        // empréstimo grava a v3; fora dela, a v3 disponível já é a escolhida acima.
+        if (Atual is { TotalEmprestados: > 0 } && versao < FabricaEventos.VersaoVendaFinalizadaComodato
+            && await repositorioCaixa.RecursoDisponivelAsync("venda.finalizada", FabricaEventos.VersaoVendaFinalizadaComodato, ct))
+        {
+            versao = FabricaEventos.VersaoVendaFinalizadaComodato;
+        }
+
+        // Confere de novo na conclusão: a chave, o recurso e o limite podem ter mudado desde o empréstimo.
+        await ConferirComodatoAsync(versao, ct);
         long sequencia;
         try
         {
             venda.Finalizar(relogio.Agora, eventoId);
-            sequencia = await repositorio.EncerrarAsync(venda, FabricaEventos.VendaFinalizada(venda, eventoId, versao), ct: ct);
+            // O cliente do cadastro rápido deste caixa (F3-B38): a venda declara a pessoa como dependência (SYNC 8.5).
+            var clienteLocal = await pessoasLocais.EhLocalAsync(venda.ClienteId, ct);
+            sequencia = await repositorio.EncerrarAsync(venda, FabricaEventos.VendaFinalizada(venda, eventoId, versao, clienteLocal), ct: ct);
         }
         catch
         {
@@ -2252,6 +2635,11 @@ public sealed class ServicoVenda(
 
         var avisos = new List<string>();
         var texto = await EmitirEImprimirAsync(venda, avisos, ct);
+        if (venda.TotalEmprestados > 0)
+        {
+            await ImprimirTermoComodatoAsync(venda, avisos, ct);
+        }
+
         // 16.2/19.4 e dono (I4, decisão 63): a gaveta ligada abre só com algum pagamento de forma "Abrir gaveta" (o PIX e
         // o cartão, não); desligada, nada sai para ela.
         var abremGaveta = (await formas.FormasPagamentoAsync(ct)).Where(f => f.AbrirGaveta).Select(f => f.Id).ToHashSet();
@@ -2316,7 +2704,7 @@ public sealed class ServicoVenda(
                 var eventoId = IdGerador.Novo();
                 await repositorio.EncerrarAsync(
                     venda,
-                    FabricaEventos.VendaCancelada(venda, eventoId),
+                    FabricaEventos.VendaCancelada(venda, eventoId, await pessoasLocais.EhLocalAsync(venda.ClienteId, ct)),
                     new RegistroAuditoria("venda_cancelada", Operador.Id, "venda", venda.Id, $"Venda {venda.NumeroExibicao} cancelada: {venda.MotivoCancelamento}",
                         liberacao?.Supervisor.Id),
                     ct);
@@ -2678,7 +3066,14 @@ public sealed class ServicoVenda(
         var pagamentos = venda.Pagamentos.Where(p => p.Status == StatusPagamento.Aprovado)
             .Select(p => new PagamentoACancelar(p, RegrasEstorno.Opcoes(p)))
             .ToList();
-        return new CancelamentoPreparado(venda, pagamentos, await VaziosADevolverAsync(venda, ct));
+        var emprestados = new List<CascosADevolver>();
+        foreach (var grupo in venda.CascosEmprestados.GroupBy(c => c.ProdutoVasilhameId))
+        {
+            var casco = await catalogo.ObterAsync(grupo.Key, ct);
+            emprestados.Add(new CascosADevolver(grupo.Key, casco?.Descricao ?? "casco", grupo.Sum(c => c.Quantidade)));
+        }
+
+        return new CancelamentoPreparado(venda, pagamentos, await VaziosADevolverAsync(venda, ct), emprestados);
     }
 
     /// <summary>D29: com a chave da loja ligada (padrão), os vazios trazidos na venda voltam ao cliente; desligada, nada.</summary>

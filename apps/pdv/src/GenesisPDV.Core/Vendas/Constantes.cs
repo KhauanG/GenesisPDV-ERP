@@ -65,6 +65,14 @@ public static class AcaoLiberacao
     /// parcelado. Da venda toda (item e % nulos); o operador que tem a permissão não gera a linha.
     /// </summary>
     public const string LimiteValor = "limite_valor";
+
+    /// <summary>
+    /// Cascos emprestados em comodato (PDV 10.12; Fase 3, F3-B40; D84, a F3-Q13) liberados pelo PIN de quem tem
+    /// <c>pdv.supervisor</c> e <c>pdv.vasilhame.comodato</c>: o saldo do cliente depois do empréstimo passou de
+    /// <c>pdv.vasilhame_comodato_max_por_cliente</c>, ou o operador não tem <c>pdv.vasilhame.comodato</c>. Com o item cheio,
+    /// % nulo; o empréstimo dentro do limite, por quem tem a permissão, não gera a linha.
+    /// </summary>
+    public const string Comodato = "comodato";
 }
 
 /// <summary>Valores de <c>itens_venda.origem_entrada</c> (modelo 3.11.3, <c>ck_itens_venda_origem_entrada</c>; PDV 6.4, 10.7).</summary>
@@ -198,11 +206,28 @@ public enum TipoDesconto
     Percentual,
 }
 
-/// <summary>Cascos de um item cheio (PDV 10.12): trazidos = devidos − cobrados.</summary>
-public readonly record struct SituacaoCascos(decimal Devidos, decimal Cobrados, decimal Trazidos);
+/// <summary>
+/// Cascos de um item cheio (PDV 10.12): trazidos = devidos − cobrados − emprestados. Os emprestados em comodato (F3-B40)
+/// não viram item: ficam na lista <see cref="CascoEmprestado"/> da venda.
+/// </summary>
+public readonly record struct SituacaoCascos(decimal Devidos, decimal Cobrados, decimal Trazidos, decimal Emprestados = 0m);
 
 /// <summary>Linha do bloco <c>vasilhames</c> do <c>venda.finalizada</c> (sincronizacao.md 9.7).</summary>
 public sealed record ResumoVasilhame(Guid ProdutoVasilhameId, decimal Devolvidos, decimal Vendidos, decimal Emprestados, Guid? PessoaId);
+
+/// <summary>
+/// Cascos emprestados em comodato ao cliente identificado num item cheio da venda (PDV 10.12; Fase 3, F3-B40; D84, a
+/// F3-Q13): parte dos faltantes que o cliente leva sem pagar, com o termo de empréstimo em 2 vias. Não é item (nenhuma
+/// linha fiscal): sobe nos <c>emprestados</c> do bloco <c>vasilhames</c> do <c>venda.finalizada</c> v3, com a pessoa. Fica
+/// gravado na tabela local <c>cascos_emprestados_venda</c> (uma linha por item cheio) para a venda recuperada depois de
+/// uma queda ou da suspensão não mandar os emprestados como devolvidos. <paramref name="ItemVendaId"/> é o item cheio
+/// (nulo só na venda reidratada da nuvem, que o payload não liga ao item); <paramref name="ValorReferencia"/>, o preço
+/// do casco por unidade na hora do empréstimo (o do termo); <paramref name="SaldoLiberadoAte"/>, o saldo do cliente depois
+/// do empréstimo até o qual o supervisor liberou (a liberação <c>comodato</c>), para a conferência da conclusão não pedir
+/// de novo o que ele já liberou.
+/// </summary>
+public sealed record CascoEmprestado(
+    Guid Id, Guid? ItemVendaId, Guid ProdutoVasilhameId, int Quantidade, decimal ValorReferencia, int? SaldoLiberadoAte = null);
 
 /// <summary>
 /// Cascos vazios trazidos <b>além</b> dos devidos pela venda (o casco excedente) e descontados nela pelo valor do casco

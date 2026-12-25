@@ -39,6 +39,12 @@ describe('resumo do agregado (ERP 12.5)', () => {
     expect(resumoDoAgregado('vasilhame.movimentado', { movimentos_vasilhame: { quantidade: '3.000' } })).toBe(
       'Devolução de cascos · 3 un.',
     );
+    // F3-B37: o cadastro rápido do caixa; o nome só com `incluirPessoais`, o CPF/CNPJ nunca.
+    const cliente = { pessoas_locais: { nome: 'JOAO DA SILVA', cpf_cnpj: '52998224725' } };
+    expect(resumoDoAgregado('pessoa.criada_no_caixa', cliente)).toBe('Cadastro de cliente');
+    expect(resumoDoAgregado('pessoa.criada_no_caixa', cliente, null, true)).toBe(
+      'Cadastro de cliente · JOAO DA SILVA',
+    );
     expect(resumoDoAgregado('auditoria.registros', { registros: [] })).toBeNull();
     expect(resumoDoAgregado('venda.finalizada', null)).toBeNull();
     expect(resumoDoAgregado('venda.finalizada', [] as never)).toBeNull();

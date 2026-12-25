@@ -162,6 +162,52 @@ describe('<FormularioPessoa> (ERP 7.2)', () => {
     expect(screen.getByText('Já cadastrado: 7 - JOSÉ')).toBeInTheDocument();
   });
 
+  it('o cliente cadastrado no caixa mostra o selo e os cadastros do caixa juntados a ele (F3-B37)', async () => {
+    const usuario = userEvent.setup();
+    const id = '01928f3a-0000-7000-8000-0000000000d1';
+    simularApi(...rotasSessao({ permissoes: PERMISSOES }), ...referencias, ({ url, metodo }) =>
+      metodo === 'GET' && url.pathname === `/api/pessoas/${id}`
+        ? {
+            corpo: {
+              id,
+              codigo: 12,
+              tipo: 'PF',
+              nome: 'JOAO DA SILVA',
+              cpfCnpj: '52998224725',
+              ativa: true,
+              categorias: ['cliente'],
+              enderecos: [],
+              telefones: [],
+              emails: [],
+              origem: 'pdv',
+              senhaDefinida: false,
+              manterNoPdv: false,
+              descontoPct: '0',
+              limiteCompras: '0.00',
+              cadastrosCaixa: [
+                {
+                  motivo: 'mesclada_cpf',
+                  caixa: 'Loja 1 - Centro · Caixa 02',
+                  juntadoEm: '2026-10-29T19:40:12Z',
+                },
+                { motivo: 'mesclada_manual', caixa: null, juntadoEm: '2026-10-28T12:00:00Z' },
+              ],
+              versao: 3,
+              criadoEm: '2026-10-29T19:40:12Z',
+              atualizadoEm: '2026-10-29T19:40:12Z',
+              atualizadoPorNome: null,
+            },
+          }
+        : undefined,
+    );
+    renderizarComSessao(<FormularioPessoa />, `/pessoas/${id}`, '/pessoas/:id/:aba?');
+    await usuario.click(await screen.findByRole('tab', { name: 'Vendas e Financeiro' }));
+    expect(await screen.findByText('Cadastrada no caixa')).toBeInTheDocument();
+    const lista = screen.getByTestId('cadastros-caixa');
+    expect(within(lista).getByText(/Loja 1 - Centro · Caixa 02/)).toBeInTheDocument();
+    expect(within(lista).getByText(/Caixa não identificado · juntado à mão/)).toBeInTheDocument();
+  });
+
   it('sem pessoas.editar_credito o limite de compras fica bloqueado', async () => {
     simularApi(...rotasSessao({ permissoes: ['pessoas.ver', 'pessoas.criar'] }), ...referencias);
     renderizarComSessao(<FormularioPessoa />);

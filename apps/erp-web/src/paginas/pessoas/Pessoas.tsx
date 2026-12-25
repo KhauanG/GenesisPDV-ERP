@@ -53,6 +53,7 @@ import {
 import { FormularioEntidade } from '../../componentes/FormularioEntidade';
 import { semAmbiguidade } from '../../componentes/grade/decimal';
 import { Listagem, type ConfigListagem } from '../../componentes/listagem/Listagem';
+import { formatarDataHora } from '../../util/formato';
 import { NaoEncontrado } from '../Erros';
 
 export const ROTA_PESSOAS = '/pessoas';
@@ -745,6 +746,7 @@ export function FormularioPessoa() {
           conteudo: (
             <Stack>
               {p?.origem === 'pdv' && <Badge>Cadastrada no caixa</Badge>}
+              <CadastrosCaixa cadastros={p?.cadastrosCaixa ?? []} />
               {emBreve(
                 'Crédito em aberto, últimas vendas, contas a receber/pagar e vasilhames chegam com as vendas e o financeiro.',
               )}
@@ -758,5 +760,32 @@ export function FormularioPessoa() {
         },
       ]}
     />
+  );
+}
+
+/**
+ * Os cadastros rápidos do caixa juntados a esta pessoa pelo CPF/CNPJ (F3-B37; D83; README do ERP › decisão 117): as
+ * vendas feitas no caixa antes da junção caem neste cliente. Só leitura; some quando não há nenhum.
+ */
+function CadastrosCaixa({ cadastros }: { cadastros: PessoaDetalhe['cadastrosCaixa'] }) {
+  if (!cadastros.length) return null;
+  return (
+    <Paper withBorder p="sm" data-testid="cadastros-caixa">
+      <Text fw={500} mb={4}>
+        Cadastros do caixa juntados a este cliente
+      </Text>
+      <Text size="sm" c="dimmed" mb="xs">
+        O caixa cadastrou o mesmo CPF/CNPJ e a nuvem juntou ao cadastro existente: as vendas feitas no caixa
+        com aquele cadastro aparecem aqui.
+      </Text>
+      <Stack gap={2}>
+        {cadastros.map((c, i) => (
+          <Text key={i} size="sm">
+            {formatarDataHora(c.juntadoEm)} · {c.caixa ?? 'Caixa não identificado'}
+            {c.motivo === 'mesclada_manual' ? ' · juntado à mão' : ''}
+          </Text>
+        ))}
+      </Stack>
+    </Paper>
   );
 }

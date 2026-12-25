@@ -1562,6 +1562,12 @@ corpo do PR-17.
 - **Testes:** `scripts/testar-verificar-local.sh` (o job aparece, roda com `--so compatibilidade`, é escolhido pelo `--mudancas` e falha
   sem a tag); a matriz verde com as duas tags; o tempo medido vai no CONTRIBUTING.
 - **Pronto:** nenhum PR de nuvem fica verde no portão sem o caixa instalado ter vendido contra a API nova.
+- [**Feito (F3-B37A)** (README da API › decisão 264; SYNC 17.2; D211): como descrito. O `compatibilidade.sh` confere todas as
+  tags antes de subir a API e sai com 2 e o `git fetch origin tag ...` das que faltam; o job vem depois do `e2e-sync`, no
+  PostgreSQL 16 local. O `testar-verificar-local.sh` roda o `compatibilidade.sh` e a lista de verdade numa raiz falsa (API e
+  `dotnet` dublês). O `pdv-v0.14.1` (as correções de 24/12/2026) entra na lista quando a tag existir; o `pdv-v0.10.0` saiu.
+  Medida na sessão: 541 s para as duas tags, no CONTRIBUTING. O cliente com saldo de comodato, a relevância `comodato` e o
+  alias entram no `servidor.ts` nos blocos que os criam (F3-B37, F3-B39).]
 - **Depende de:** nada.
 
 #### F3-B37 – `pessoa.criada_no_caixa` na nuvem, com mescla por CPF (SYNC 9.18; MD 3.5.2, 4.4.9)
@@ -1595,6 +1601,13 @@ corpo do PR-17.
   limite padrão 0 e acima de 0 (a relevância `crediario`); repetição; venda retida pela pessoa e liberada depois com o cliente
   definitivo; o alias desce no `pessoas`; **o tipo não aparece em `versoes_schema`**.
 - **Pronto:** a venda de um cliente criado no caixa aparece no ERP ligada à pessoa definitiva.
+- [**Feito (F3-B37)** (README da API › decisão 265; README do ERP › decisão 117; SYNC 9.18; D83, D205, D206): como descrito.
+  A higienização (`higienizarPessoaCaixa`) fica num ponto só e lista os campos mexidos no resultado e na auditoria; o
+  município de outra UF ou fora dos 7 dígitos do IBGE tira o endereço inteiro; o autor só entra se existir em
+  `usuarios`. A `relevanciaCompra` da venda passou a receber a data (o `criado_em` do caixa, com o teto do relógio); o
+  `textoBusca` do ERP foi para `pessoas/busca.ts`, para o caixa gravar o mesmo `busca`. "Ganha os aliases" virou o bloco
+  "Cadastros do caixa juntados a este cliente" na aba Vendas e Financeiro (a loja, o caixa e a data, sem o id local). O
+  `servidor.ts` do e2e semeia um cliente com um alias.]
 - **Depende de:** F3-B4, F3-B37A.
 
 #### F3-B38 – Cadastro rápido no caixa (F5 › Ins) e `pessoas_locais` (PDV 14.3)
@@ -1617,6 +1630,13 @@ corpo do PR-17.
   na Central que espera o cadastro; TelasTests.
 - **Pronto:** critério 14.5 "cliente criado offline aparece no ERP após o push; se o CPF já existia, não duplica".
 - **Depende de:** F3-B37.
+- **[Feito (F3-B38)]** README do PDV › decisão 129; migração EF `20261225123942_PessoasLocais` (só local). A dependência
+  do `vasilhame.movimentado` fica pronta para o F3-B40 (hoje o casco não leva cliente). Fora: a busca de CEP online
+  (rota nova na API) e o limite de crediário do cliente local. Depois da revisão: a coluna local `no_espelho_em` marca de
+  vez a linha cuja pessoa definitiva chegou ao espelho (o pull e o resultado do evento) e apaga dela os dados pessoais
+  (ficam o nome e o `pessoa_id_final`, que o F3-B39 usa): a pessoa purgada ou excluída depois não traz a local de volta à
+  busca nem ao documento (D205); o documento do cliente inativo não oferece o `Enter`; e a reidratação não trava quando
+  outra linha local já tem o documento.
 
 #### F3-B39 – Comodato na nuvem: empréstimo, baixa do comodato e estorno (PDV 10.12; MD 3.5.6, 7.3) — conforme a F3-Q13
 - **Tamanho:** G · **Rigor:** completo (estoque, migração)
@@ -1667,6 +1687,13 @@ corpo do PR-17.
     F3-B37A com o cliente de comodato no `servidor.ts`.
 - **Pronto:** a Definição de pronto do comodato do lado da nuvem.
 - **Depende de:** F3-B4, F3-B2, F3-B11, F3-B37 (o alias).
+- **[Feito (F3-B39)]** README da API › decisão 266 e README do ERP › decisão 118; migração `0032_comodato`. A v3 da venda é
+  o mesmo schema da v2 (o contrato já pedia a pessoa com `emprestados > 0`): só o handler muda, pela `versaoOrigem`. A v2 do
+  vasilhame confere só a forma do vale (o conteúdo das linhas fica para o F3-B49). O `VASILHAME_EMPRESTADO` só sai com o casco
+  que controla estoque; o comodato é gravado sempre. A relevância `comodato` fica com o saldo diferente de zero (o negativo
+  também); a exclusão só trava com o saldo maior que zero. O empréstimo que chega depois da exclusão (a venda parada num caixa
+  sem internet, que a nuvem não enxerga) entra e abre o alerta `VASILHAME_COMODATO_PESSOA_EXCLUIDA`, que se fecha sozinho com o
+  saldo ≤ 0. O `recalcular-saldos` não confere o comodato com `--estoque`. A 0032 tem o teste próprio (`migracao-comodato.test.ts`).
 
 #### F3-B40 – Comodato no caixa: emprestar, termo em 2 vias e baixa — conforme a F3-Q13
 - **Tamanho:** M · **Rigor:** completo (migração local, sincronização)
@@ -1700,6 +1727,17 @@ corpo do PR-17.
   bloco, porque o recurso nasce desligado e nada fiscal é emitido; o roteiro da R4 (F3-B53) diz que o dono só liga
   `pdv.vasilhame_comodato` depois do "ok" dele, com todos os caixas na 0.15.0 e a mínima marcada.
 - **Depende de:** F3-B39, F3-B38.
+- **[Feito (F3-B40)]** README do PDV › decisão 130; migração EF `20261225171413_CascosEmprestados` (só local, com a coluna
+  `saldo_liberado_ate`: o saldo até o qual o supervisor liberou, para a conferência da conclusão não pedir de novo). Na
+  demonstração, sem handshake, a venda com empréstimo grava a v3. A venda que nunca teve empréstimo não consulta a tabela. A
+  baixa sugere o saldo do casco e manda o excedente como `entrada` sem a pessoa. No shared, a liberação `comodato` passou às
+  que o PDV gera (`ACOES_LIBERACAO_VENDA` e a conferência). A baixa do `F11` › `V` também com o caixa livre (a devolução
+  avulsa: o diálogo busca o cliente, sem exigir a venda). Testes de tela também da conferência no F10 e na conclusão, do
+  termo do cliente local pelo serviço, do cliente criado offline com 6 emprestados, mesclado e pedindo o supervisor antes e
+  depois do pull, e da orientação de recolher no cancelamento. Fica para o F3-B53 o e2e-sync com empréstimo e baixa contra
+  a API: a API já aplica a v3 e o vasilhame v2 sem o anúncio (`anunciada: false` só os tira do `versoes_schema`), mas com o
+  handshake de verdade o caixa só grava a v3 anunciada; o ensaio `ReleaseR4E2ETests` do F3-B53 cobre o contrato ponta a
+  ponta, com o anúncio, a 0.15.0 e a trava da chave.
 
 ### PR-25 – Vales e trocas: nuvem
 

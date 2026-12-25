@@ -247,6 +247,20 @@ export interface PessoaDetalhe
   enderecos: Array<Filha<typeof enderecoPessoaSchema> & { municipioNome: string | null }>;
   telefones: Array<Filha<typeof telefonePessoaSchema>>;
   emails: Array<Filha<typeof emailPessoaSchema>>;
+  /**
+   * Cadastros rápidos do caixa juntados a esta pessoa pelo CPF/CNPJ (`pessoas_aliases`; F3-B37, D83), do mais novo ao
+   * mais velho: as vendas feitas no caixa com o id local caem nesta pessoa. Sem o id local nem dado do cadastro do caixa.
+   */
+  cadastrosCaixa: CadastroCaixaJuntado[];
+}
+
+/** Um cadastro rápido do caixa juntado à pessoa (`pessoas_aliases`, F3-B37). */
+export interface CadastroCaixaJuntado {
+  /** `mesclada_cpf` (pelo documento, automática) ou `mesclada_manual`. */
+  motivo: 'mesclada_cpf' | 'mesclada_manual';
+  /** "Loja 1 - Centro · Caixa 02", ou `null` (terminal desconhecido). */
+  caixa: string | null;
+  juntadoEm: string;
 }
 
 /** Resposta de `GET /utilitarios/cep/:cep` (ERP 7.2 "botão buscar"). */

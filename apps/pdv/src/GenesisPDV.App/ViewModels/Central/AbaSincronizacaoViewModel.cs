@@ -1247,6 +1247,8 @@ public static class TiposEvento
         "caixa.movimento_cancelado" => "Cancelamento de sangria ou reforço",
         "vasilhame.movimentado" => "Vasilhames",
         "auditoria.registros" => "Histórico de uso",
+        // F3-B38: o cadastro rápido do caixa (F5 › Ins); a venda do cliente espera por ele ("depende de: cliente").
+        "pessoa.criada_no_caixa" => "Cadastro de cliente",
         _ when tipo.StartsWith("terminal.", StringComparison.Ordinal) => $"Terminal ({tipo})",
         _ => tipo,
     };
@@ -1257,6 +1259,7 @@ public static class TiposEvento
         "sessao_caixa" => "caixa (abertura e fechamento)",
         "movimento_caixa" => "movimento do caixa",
         "movimento_vasilhame" => "vasilhames",
+        "pessoa" => "cliente",
         null => "registro",
         _ => agregado,
     };

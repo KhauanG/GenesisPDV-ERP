@@ -408,6 +408,7 @@
           <KeyBinding Gesture="Enter" Command="{Binding ConfirmarCommand}" />
           <KeyBinding Gesture="Escape" Command="{Binding CancelarCommand}" />
           <KeyBinding Gesture="Ctrl+Delete" Command="{Binding RemoverCommand}" />
+          <KeyBinding Gesture="Insert" Command="{Binding NovoClienteCommand}" />
         </Border.KeyBindings>
         <StackPanel Spacing="8">
           <TextBlock Text="{Binding Titulo}" Classes="titulo" />
@@ -427,7 +428,7 @@
             <ListBox.ItemTemplate>
               <DataTemplate DataType="repo:ClienteLocal">
                 <Grid ColumnDefinitions="70,*,140,80">
-                  <TextBlock Text="{Binding Codigo}" Classes="mono" />
+                  <TextBlock Text="{Binding CodigoExibido}" Classes="mono" />
                   <TextBlock Grid.Column="1" Text="{Binding Nome}" TextTrimming="CharacterEllipsis" />
                   <TextBlock Grid.Column="2" Text="{Binding CpfCnpj}" Classes="mono" />
                   <TextBlock Grid.Column="3" Text="inativo" Foreground="{DynamicResource PincelErro}" IsVisible="{Binding !Ativa}" />
@@ -441,6 +442,63 @@
           <WrapPanel Classes="botoes" HorizontalAlignment="Right">
             <Button Classes="acao" Content="Usar [Enter]" Command="{Binding ConfirmarCommand}" />
             <Button Classes="acao" Content="Remover a identificação [Ctrl+Del]" Command="{Binding RemoverCommand}" />
+            <Button Classes="acao" Content="Novo cliente [Ins]" Command="{Binding NovoClienteCommand}" />
+            <Button Classes="acao" Content="Voltar [Esc]" Command="{Binding CancelarCommand}" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+
+    <!-- F5 › Ins Novo cliente (PDV 14.3; F3-B38): F2 física/jurídica, documento obrigatório, endereço todo ou nada. -->
+    <DataTemplate DataType="vm:DialogoNovoClienteViewModel">
+      <Border Classes="dialogo" Width="680">
+        <Border.KeyBindings>
+          <KeyBinding Gesture="Enter" Command="{Binding ConfirmarCommand}" />
+          <KeyBinding Gesture="Escape" Command="{Binding CancelarCommand}" />
+          <KeyBinding Gesture="F2" Command="{Binding AlternarTipoCommand}" />
+        </Border.KeyBindings>
+        <StackPanel Spacing="6">
+          <TextBlock Text="{Binding Titulo}" Classes="titulo" />
+          <TextBlock x:Name="TextoTipoCliente" Text="{Binding TipoTexto, StringFormat='{}{0} — [F2] troca'}" Classes="rotulo" />
+          <Grid ColumnDefinitions="*,12,220" RowDefinitions="Auto,Auto">
+            <TextBlock Text="Nome (3 a 60 caracteres)" Classes="rotulo" />
+            <TextBox x:Name="CampoNomeNovoCliente" Grid.Row="1" Text="{Binding Nome}" MaxLength="60" c:Foco.Inicial="True" AutomationProperties.Name="Nome do cliente" />
+            <TextBlock Grid.Column="2" Text="{Binding RotuloDocumento}" Classes="rotulo" />
+            <TextBox x:Name="CampoDocumentoNovoCliente" Grid.Row="1" Grid.Column="2" Text="{Binding Documento}" MaxLength="18" Classes="mono" AutomationProperties.Name="CPF ou CNPJ do cliente" />
+          </Grid>
+          <Grid ColumnDefinitions="160,12,*,12,130" RowDefinitions="Auto,Auto">
+            <TextBlock Text="Telefone (DDD + número)" Classes="rotulo" />
+            <TextBox x:Name="CampoTelefoneNovoCliente" Grid.Row="1" Text="{Binding Telefone}" MaxLength="16" AutomationProperties.Name="Telefone" />
+            <TextBlock Grid.Column="2" Text="E-mail" Classes="rotulo" />
+            <TextBox x:Name="CampoEmailNovoCliente" Grid.Row="1" Grid.Column="2" Text="{Binding Email}" MaxLength="254" AutomationProperties.Name="E-mail" />
+            <TextBlock Grid.Column="4" Text="Nascimento" Classes="rotulo" />
+            <TextBox x:Name="CampoNascimentoNovoCliente" Grid.Row="1" Grid.Column="4" Text="{Binding Nascimento}" MaxLength="10" PlaceholderText="dd/mm/aaaa" AutomationProperties.Name="Nascimento" />
+          </Grid>
+          <TextBlock Text="Endereço (opcional; para entrega e boleto, preencha todos)" Classes="rotulo" />
+          <Grid ColumnDefinitions="110,12,*,12,90" RowDefinitions="Auto,Auto">
+            <TextBlock Text="CEP" Classes="rotulo" />
+            <TextBox x:Name="CampoCepNovoCliente" Grid.Row="1" Text="{Binding Cep}" MaxLength="9" Classes="mono" AutomationProperties.Name="CEP" />
+            <TextBlock Grid.Column="2" Text="Endereço" Classes="rotulo" />
+            <TextBox x:Name="CampoLogradouroNovoCliente" Grid.Row="1" Grid.Column="2" Text="{Binding Logradouro}" MaxLength="150" AutomationProperties.Name="Endereço" />
+            <TextBlock Grid.Column="4" Text="Número" Classes="rotulo" />
+            <TextBox x:Name="CampoNumeroNovoCliente" Grid.Row="1" Grid.Column="4" Text="{Binding Numero}" MaxLength="20" AutomationProperties.Name="Número" />
+          </Grid>
+          <Grid ColumnDefinitions="*,12,*,12,*,12,60" RowDefinitions="Auto,Auto">
+            <TextBlock Text="Complemento" Classes="rotulo" />
+            <TextBox x:Name="CampoComplementoNovoCliente" Grid.Row="1" Text="{Binding Complemento}" MaxLength="80" AutomationProperties.Name="Complemento" />
+            <TextBlock Grid.Column="2" Text="Bairro" Classes="rotulo" />
+            <TextBox x:Name="CampoBairroNovoCliente" Grid.Row="1" Grid.Column="2" Text="{Binding Bairro}" MaxLength="80" AutomationProperties.Name="Bairro" />
+            <TextBlock Grid.Column="4" Text="Cidade" Classes="rotulo" />
+            <TextBox x:Name="CampoCidadeNovoCliente" Grid.Row="1" Grid.Column="4" Text="{Binding Cidade}" MaxLength="80" AutomationProperties.Name="Cidade" />
+            <TextBlock Grid.Column="6" Text="UF" Classes="rotulo" />
+            <TextBox x:Name="CampoUfNovoCliente" Grid.Row="1" Grid.Column="6" Text="{Binding Uf}" MaxLength="2" AutomationProperties.Name="UF" />
+          </Grid>
+          <TextBlock x:Name="TextoErroNovoCliente" Text="{Binding Erro}" Classes="erro" TextWrapping="Wrap"
+                     IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <TextBlock Text="O cliente vai para a venda e sobe para o ERP na próxima sincronização." Classes="tecla" TextWrapping="Wrap" />
+          <WrapPanel Classes="botoes" HorizontalAlignment="Right">
+            <Button Classes="acao" Content="Cadastrar [Enter]" Command="{Binding ConfirmarCommand}" />
+            <Button Classes="acao" Content="Física/Jurídica [F2]" Command="{Binding AlternarTipoCommand}" />
             <Button Classes="acao" Content="Voltar [Esc]" Command="{Binding CancelarCommand}" />
           </WrapPanel>
         </StackPanel>
@@ -910,6 +968,12 @@
           <TextBlock x:Name="TextoCascosJaDescontados" Text="{Binding AvisoDescontados}" Classes="rotulo" TextWrapping="Wrap"
                      IsVisible="{Binding AvisoDescontados, Converter={x:Static ObjectConverters.IsNotNull}}" />
           <TextBox x:Name="CampoCascosTrazidos" Text="{Binding Valor}" c:Foco.Inicial="True" FontSize="24" AutomationProperties.Name="Cascos trazidos" />
+          <!-- Comodato (PDV 10.12 [PDV-2]; F3-B40): só com a chave, o recurso da onda R4 e o cliente cadastrado; Tab chega aqui. -->
+          <StackPanel Spacing="6" IsVisible="{Binding ComodatoDisponivel}">
+            <TextBlock x:Name="TextoComodatoCliente" Text="{Binding ComodatoTexto}" Classes="rotulo" TextWrapping="Wrap" />
+            <TextBlock Text="Emprestar ao cliente (comodato), dos que ele não trouxe" Classes="rotulo" />
+            <TextBox x:Name="CampoCascosEmprestados" Text="{Binding Emprestados}" FontSize="24" AutomationProperties.Name="Cascos emprestados" />
+          </StackPanel>
           <TextBlock Text="{Binding Erro}" Classes="erro" IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
           <WrapPanel Classes="botoes" HorizontalAlignment="Right">
             <Button Classes="acao" Content="Confirmar [Enter]" Command="{Binding ConfirmarCommand}" />
@@ -1439,7 +1503,8 @@
     </DataTemplate>
 
     <!-- F11 › V (PDV 10.12): devolução avulsa de cascos — a entrada dos vazios (O14) e, com a venda em andamento, o
-         desconto nela pelo valor do casco (C11c; F3 alterna o destino). -->
+         desconto nela pelo valor do casco (C11c; F3 alterna o destino). A baixa do comodato (F3-B40) é do cliente da
+         venda ou, com o caixa livre, do cliente buscado no próprio diálogo. -->
     <DataTemplate DataType="vm:DialogoVasilhamesViewModel">
       <Border Classes="dialogo" Width="600" x:Name="DialogoVasilhames">
         <Border.KeyBindings>
@@ -1460,6 +1525,27 @@
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>
+          <StackPanel Spacing="4" IsVisible="{Binding BuscaClienteVisivel}">
+            <TextBlock Text="Cliente que devolve (nome, CPF/CNPJ ou código)" Classes="rotulo" />
+            <TextBox x:Name="CampoClienteBaixa" Text="{Binding BuscaCliente}" MaxLength="60" AutomationProperties.Name="Cliente da baixa do comodato">
+              <TextBox.KeyBindings>
+                <KeyBinding Gesture="Up" Command="{Binding MoverClienteCommand}" CommandParameter="acima" />
+                <KeyBinding Gesture="Down" Command="{Binding MoverClienteCommand}" CommandParameter="abaixo" />
+              </TextBox.KeyBindings>
+            </TextBox>
+            <ListBox x:Name="ListaClientesBaixa" ItemsSource="{Binding ClientesAchados}" SelectedItem="{Binding ClienteBaixa}" MaxHeight="120" Focusable="False">
+              <ListBox.ItemTemplate>
+                <DataTemplate DataType="repo:ClienteLocal">
+                  <Grid ColumnDefinitions="70,*,140,80">
+                    <TextBlock Text="{Binding CodigoExibido}" Classes="mono" />
+                    <TextBlock Grid.Column="1" Text="{Binding Nome}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Column="2" Text="{Binding CpfCnpj}" Classes="mono" />
+                    <TextBlock Grid.Column="3" Text="inativo" Foreground="{DynamicResource PincelErro}" IsVisible="{Binding !Ativa}" />
+                  </Grid>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+          </StackPanel>
           <TextBlock x:Name="TextoDescontadoVasilhames" Text="{Binding DescontadoTexto}" TextWrapping="Wrap"
                      IsVisible="{Binding DescontadoTexto, Converter={x:Static ObjectConverters.IsNotNull}}" />
           <TextBlock Text="{Binding RotuloQuantidade}" Classes="rotulo" />
@@ -1470,7 +1556,7 @@
           <TextBlock Text="{Binding TeclasTexto}" Classes="tecla" TextWrapping="Wrap" />
           <WrapPanel Classes="botoes" HorizontalAlignment="Right">
             <Button Classes="acao" Content="Confirmar [Enter]" Command="{Binding ConfirmarCommand}" />
-            <Button Classes="acao" Content="Alternar destino [F3]" Command="{Binding AlternarDestinoCommand}" IsVisible="{Binding ComVenda}" />
+            <Button Classes="acao" Content="Alternar destino [F3]" Command="{Binding AlternarDestinoCommand}" IsVisible="{Binding PodeAlternar}" />
             <Button Classes="acao" Content="Voltar [Esc]" Command="{Binding CancelarCommand}" />
           </WrapPanel>
         </StackPanel>

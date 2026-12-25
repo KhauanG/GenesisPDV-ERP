@@ -1,0 +1,7 @@
+# Tags do PDV instalado nas lojas que a matriz de compatibilidade (compatibilidade.sh, o job `compatibilidade` do
+# scripts/verificar-local.sh; F3-B37A, D211) compila e roda contra a API desta árvore. Uma tag por linha; linha vazia
+# e o que vem depois de `#` são ignorados. Fica aqui o mais antigo em uso (conferir no ERP › Terminais a versão de cada
+# caixa) e cada versão publicada desde ele: uma versão nova entra quando a tag dela existe; a que nenhum caixa usa mais
+# sai. Tag ausente no clone falha a matriz, com o comando para buscá-la.
+pdv-v0.13.0 # o mais antigo em uso
+pdv-v0.14.0

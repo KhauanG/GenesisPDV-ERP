@@ -7,7 +7,8 @@
  * Fase 0: `auditoria.registros` e `terminal.configuracao_alterada` (só tocam tabelas que já existem). Fase 1C: os cinco
  * `caixa.*` (`handlers/caixa.ts`, bloco C5), o `venda.finalizada` (`handlers/vendas.ts`, bloco C6b), o
  * `venda.cancelada` nas formas A e B (`handlers/cancelamento.ts`), o `vasilhame.movimentado` (`handlers/vasilhame.ts`)
- * e o `alerta.cadastro` (`handlers/alertas.ts`), bloco C7. Os demais tipos do catálogo chegam como
+ * e o `alerta.cadastro` (`handlers/alertas.ts`), bloco C7. Fase 3: o `pessoa.criada_no_caixa` (`handlers/pessoas.ts`,
+ * F3-B37), aceito e fora de `versoes_schema` até o F3-B53. Os demais tipos do catálogo chegam como
  * `SCHEMA_DESCONHECIDO` (transitório): o PDV os mantém no outbox até a fase que os aplica, e só gera o tipo que
  * `versoes_schema` anuncia (T13).
  */
@@ -37,6 +38,7 @@ import {
   versoesAnunciadas,
   type CatalogoHandlers,
 } from './handlers/comum.js';
+import { HANDLERS_PESSOA } from './handlers/pessoas.js';
 import { HANDLERS_VASILHAME } from './handlers/vasilhame.js';
 import { HANDLERS_VENDA } from './handlers/vendas.js';
 
@@ -254,6 +256,7 @@ export const HANDLERS: CatalogoHandlers = {
   ...HANDLERS_CANCELAMENTO,
   ...HANDLERS_VASILHAME,
   ...HANDLERS_ALERTA,
+  ...HANDLERS_PESSOA,
 };
 
 /**

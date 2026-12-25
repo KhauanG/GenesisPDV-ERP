@@ -28,6 +28,12 @@
  * `saldos_lote` vêm agregadas na própria linha de `saldos_estoque` (o cursor continua um só), e as sem linha de saldo
  * (que o motor nunca deixa) numa consulta à parte. O `--corrigir` trava as de `saldos_lote` depois das de
  * `saldos_estoque`, como o motor, e regrava o lote divergente (criando a linha que falta).
+ *
+ * Comodato (F3-B39; README da API › decisão 266): na mesma transação da verificação, `saldos_vasilhame_pessoas`
+ * contra a soma de `movimentos_comodato` por pessoa e casco (`conferirComodato`; os dois lados, a linha sem lançamento
+ * com saldo e o lançamento sem linha); o `--corrigir` refaz os pares divergentes sob a trava pela mesma projeção do
+ * comodato online (`projetarSaldosComodato`: o saldo pela soma, o alerta do saldo negativo e a relevância), com a
+ * auditoria. Com `--estoque` não é conferido (o saldo do cliente não é de um estoque); com `--produto`, só o casco.
  */
 import {
   ALERTA_RAZAO_CADEIA_QUEBRADA,
@@ -40,8 +46,11 @@ import {
   TIPOS_MOVIMENTO_COMPRA,
   type AcaoAuditoria,
 } from '@genesis/shared';
+import { drizzle, type NodePgClient } from 'drizzle-orm/node-postgres';
 import { uuidv7 } from 'uuidv7';
+import type { DbEmpresa } from '../tenancy/tenancy.js';
 import type { ConexaoSql } from './cadeia.js';
+import { projetarSaldosComodato } from './comodato.js';
 import { LINHAS_POR_COMANDO, ordenarChaves, type ChaveSaldo } from './movimentos.js';
 
 /** Movimentos por página do cursor do razão (o plano: páginas de 10 mil, memória constante). */
@@ -150,6 +159,17 @@ export interface DivergenciaCustoProduto {
   diferenca: string;
 }
 
+/** Um saldo de comodato (pessoa × casco) diferente da soma de `movimentos_comodato` (F3-B39). */
+export interface DivergenciaComodato {
+  pessoaId: string;
+  produtoVasilhameId: string;
+  /** Nulo: há lançamentos e não há a linha de saldo. */
+  saldoId: string | null;
+  gravado: string | null;
+  recalculado: string;
+  diferenca: string;
+}
+
 export interface RelatorioRecalculo {
   /** Linhas de saldo conferidas (com movimento, com linha gravada ou as duas). */
   linhas: number;
@@ -159,11 +179,15 @@ export interface RelatorioRecalculo {
   razaoInconsistente: Array<ChaveSaldo & InconsistenciaRazao & { movimentos: number }>;
   /** Com `--estoque`, só os produtos que têm linha nele (a média continua sendo a de todos os estoques). */
   custoProdutos: DivergenciaCustoProduto[];
+  /** Saldos de comodato diferentes da soma dos lançamentos (F3-B39); vazio com `--estoque`. */
+  comodato: DivergenciaComodato[];
 }
 
-/** A projeção é idêntica ao razão: nenhuma linha de saldo nem `produtos.custo_medio` divergente. */
-export const projecaoIdentica = (r: Pick<RelatorioRecalculo, 'divergencias' | 'custoProdutos'>) =>
-  r.divergencias.length === 0 && r.custoProdutos.length === 0;
+/** A projeção é idêntica ao razão: nenhuma linha de saldo, `produtos.custo_medio` nem saldo de comodato divergente. */
+export const projecaoIdentica = (
+  r: Pick<RelatorioRecalculo, 'divergencias' | 'custoProdutos'> &
+    Partial<Pick<RelatorioRecalculo, 'comodato'>>,
+) => r.divergencias.length === 0 && r.custoProdutos.length === 0 && (r.comodato?.length ?? 0) === 0;
 
 // ---------------------------------------------------------------- Leitura
 
@@ -594,10 +618,10 @@ export async function conferirProjecao(
   movimentos: AsyncIterable<readonly MovimentoLido[]>,
   saldos: AsyncIterable<readonly SaldoLido[]>,
   opcoes: { aoPaginar?: () => void } = {},
-): Promise<Omit<RelatorioRecalculo, 'custoProdutos'>> {
+): Promise<Omit<RelatorioRecalculo, 'custoProdutos' | 'comodato'>> {
   const mov = new Leitor(movimentos[Symbol.asyncIterator](), opcoes.aoPaginar);
   const sal = new Leitor(saldos[Symbol.asyncIterator](), opcoes.aoPaginar);
-  const r: Omit<RelatorioRecalculo, 'custoProdutos'> = {
+  const r: Omit<RelatorioRecalculo, 'custoProdutos' | 'comodato'> = {
     linhas: 0,
     movimentos: 0,
     divergencias: [],
@@ -731,6 +755,48 @@ async function conferirLotesSemLinha(
 }
 
 /**
+ * `saldos_vasilhame_pessoas` × Σ `movimentos_comodato` (F3-B39): os dois lados (`full join`), na transação da
+ * verificação. Com `--estoque`, nada (o saldo do cliente não é de um estoque); com `--produto`, só o casco.
+ */
+async function conferirComodato(
+  cliente: ConexaoRecalculo,
+  filtro: FiltroRecalculo,
+): Promise<DivergenciaComodato[]> {
+  if (idDoFiltro(filtro.estoqueId, 'estoque')) return [];
+  const produto = idDoFiltro(filtro.produtoId, 'produto');
+  const { rows } = await cliente.query<{
+    pessoa_id: string;
+    produto_vasilhame_id: string;
+    saldo_id: string | null;
+    gravado: string | null;
+    recalculado: string;
+  }>(
+    `select coalesce(s.pessoa_id, m.pessoa_id) as pessoa_id,
+            coalesce(s.produto_vasilhame_id, m.produto_vasilhame_id) as produto_vasilhame_id,
+            s.id as saldo_id, s.quantidade::text as gravado, coalesce(m.soma, 0)::numeric(15, 3)::text as recalculado
+       from (select id, pessoa_id, produto_vasilhame_id, quantidade from saldos_vasilhame_pessoas
+              where excluido_em is null and ($1::uuid is null or produto_vasilhame_id = $1::uuid)) s
+       full join (select pessoa_id, produto_vasilhame_id, sum(quantidade) as soma from movimentos_comodato
+                   where $1::uuid is null or produto_vasilhame_id = $1::uuid
+                   group by pessoa_id, produto_vasilhame_id) m
+         on m.pessoa_id = s.pessoa_id and m.produto_vasilhame_id = s.produto_vasilhame_id
+      where coalesce(s.quantidade, 0) <> coalesce(m.soma, 0) or (s.id is null and m.soma is not null)
+      order by 1, 2`,
+    [produto],
+  );
+  return rows
+    .filter((r) => r.saldo_id !== null || Number(r.recalculado) !== 0)
+    .map((r) => ({
+      pessoaId: r.pessoa_id,
+      produtoVasilhameId: r.produto_vasilhame_id,
+      saldoId: r.saldo_id,
+      gravado: r.gravado,
+      recalculado: r.recalculado,
+      diferenca: decTexto(dec(r.recalculado).minus(r.gravado ?? '0'), 3),
+    }));
+}
+
+/**
  * O razão pode ser refeito: a ordem de lançamento existe (0016) e está completa (0017 aplicada, ou nenhum movimento
  * sem ordem). Sem isso o replay não tem ordem confiável e o comando para com a instrução.
  */
@@ -772,8 +838,9 @@ export async function verificarSaldos(
     );
     await conferirLotesSemLinha(cliente, filtro, base.divergencias);
     const custoProdutos = await conferirCustoProdutos(cliente, filtro);
+    const comodato = await conferirComodato(cliente, filtro);
     await cliente.query('commit');
-    return { ...base, custoProdutos };
+    return { ...base, custoProdutos, comodato };
   } catch (e) {
     await cliente.query('rollback').catch(() => undefined);
     throw e;
@@ -795,6 +862,8 @@ export interface ResultadoCorrecao {
   transacoes: number;
   /** Produtos com `custo_medio` refeito por `fn_projetar_custo_medio_produto`. */
   custoProdutos: number;
+  /** Saldos de comodato refeitos pela soma dos lançamentos (F3-B39). */
+  comodato: number;
 }
 
 const projecaoParaAuditoria = (p: ProjecaoSaldo) => ({
@@ -814,12 +883,19 @@ const projecaoParaAuditoria = (p: ProjecaoSaldo) => ({
  */
 export async function corrigirDivergencias(
   cliente: ConexaoRecalculo,
-  relatorio: Pick<RelatorioRecalculo, 'divergencias' | 'custoProdutos'>,
+  relatorio: Pick<RelatorioRecalculo, 'divergencias' | 'custoProdutos'> &
+    Partial<Pick<RelatorioRecalculo, 'comodato'>>,
   origem: OrigemCorrecao,
   opcoes: { porTransacao?: number } = {},
 ): Promise<ResultadoCorrecao> {
   const porTransacao = opcoes.porTransacao ?? LINHAS_POR_CORRECAO;
-  const resultado: ResultadoCorrecao = { corrigidas: 0, jaCertas: 0, transacoes: 0, custoProdutos: 0 };
+  const resultado: ResultadoCorrecao = {
+    corrigidas: 0,
+    jaCertas: 0,
+    transacoes: 0,
+    custoProdutos: 0,
+    comodato: 0,
+  };
   const lista = ordenarChaves(relatorio.divergencias);
   for (let i = 0; i < lista.length; i += porTransacao) {
     const r = await corrigirBloco(cliente, lista.slice(i, i + porTransacao), origem);
@@ -836,7 +912,77 @@ export async function corrigirDivergencias(
     );
     resultado.transacoes++;
   }
+  const comodato = relatorio.comodato ?? [];
+  for (let i = 0; i < comodato.length; i += porTransacao) {
+    resultado.comodato += await corrigirComodato(cliente, comodato.slice(i, i + porTransacao), origem);
+    resultado.transacoes++;
+  }
   return resultado;
+}
+
+/**
+ * Refaz os saldos de comodato divergentes (F3-B39) sob a trava 7300001, pela projeção do comodato online
+ * (`projetarSaldosComodato`, no mesmo cliente e na mesma transação: o saldo pela soma, o alerta do saldo negativo
+ * aberto ou fechado e a relevância `comodato` da pessoa). Audita só os pares que mudaram sob a trava. O cliente é o
+ * `pg` do comando (o Drizzle roda sobre ele).
+ */
+async function corrigirComodato(
+  cliente: ConexaoRecalculo,
+  bloco: readonly DivergenciaComodato[],
+  origem: OrigemCorrecao,
+): Promise<number> {
+  const pessoas = `{${bloco.map((d) => d.pessoaId).join(',')}}`;
+  const cascos = `{${bloco.map((d) => d.produtoVasilhameId).join(',')}}`;
+  const ler = async () => {
+    const { rows } = await cliente.query<{
+      id: string;
+      pessoa_id: string;
+      produto_vasilhame_id: string;
+      quantidade: string;
+    }>(
+      `select s.id, s.pessoa_id, s.produto_vasilhame_id, s.quantidade::text
+         from saldos_vasilhame_pessoas s
+         join unnest($1::uuid[], $2::uuid[]) as v(pessoa_id, produto_vasilhame_id)
+           on v.pessoa_id = s.pessoa_id and v.produto_vasilhame_id = s.produto_vasilhame_id
+        order by s.pessoa_id, s.produto_vasilhame_id
+          for update of s`,
+      [pessoas, cascos],
+    );
+    return new Map(rows.map((r) => [`${r.pessoa_id}|${r.produto_vasilhame_id}`, r]));
+  };
+  await cliente.query('begin');
+  try {
+    await cliente.query('select fn_trava_versao()');
+    const antes = await ler();
+    const db = drizzle(cliente as unknown as NodePgClient) as unknown as DbEmpresa;
+    await projetarSaldosComodato(
+      db,
+      bloco.map((d) => ({ pessoaId: d.pessoaId, produtoVasilhameId: d.produtoVasilhameId })),
+    );
+    const depois = await ler();
+    const mudaram = [...depois.entries()].filter(
+      ([k, d]) => !antes.has(k) || dec(antes.get(k)!.quantidade).cmp(d.quantidade) !== 0,
+    );
+    if (mudaram.length) {
+      await inserirAuditoria(
+        cliente,
+        origem,
+        mudaram.map(([k, d]) => ({
+          lojaId: null,
+          entidade: 'saldos_vasilhame_pessoas',
+          registroId: d.id,
+          descricao: 'Saldo de comodato refeito pelos lançamentos do comodato (db:recalcular-saldos)',
+          antes: { quantidade: antes.get(k)?.quantidade ?? null },
+          depois: { quantidade: d.quantidade },
+        })),
+      );
+    }
+    await cliente.query('commit');
+    return mudaram.length;
+  } catch (e) {
+    await cliente.query('rollback').catch(() => undefined);
+    throw e;
+  }
 }
 
 const valoresChaves = (chaves: readonly ChaveSaldo[], extra = 0) =>

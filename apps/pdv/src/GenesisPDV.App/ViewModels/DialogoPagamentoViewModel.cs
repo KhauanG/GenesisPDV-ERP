@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.Input;
 using GenesisPDV.App.Servicos;
 using GenesisPDV.Core.Comum;
 using GenesisPDV.Core.Numeros;
+using GenesisPDV.Core.Pessoas;
 using GenesisPDV.Core.Vendas;
 using GenesisPDV.Data.Repositorios;
 
@@ -701,11 +702,14 @@ public sealed partial class DialogoPixViewModel(
 /// F5 Cliente (PDV 14.1, 14.2; O8 do dono): opcional e só quando o cliente pede — o fluxo padrão não pergunta nada.
 /// CPF/CNPJ na nota (dígitos conferidos; se for de um cliente ativo do espelho, a venda leva também o cliente) ou a
 /// busca de cliente cadastrado (nome, apelido, CPF/CNPJ ou código; inativos não são escolhidos). Ctrl+Del tira a
-/// identificação. O cadastro rápido é da 1D.
+/// identificação. Ins abre o "Novo cliente", o cadastro rápido (14.3; F3-B38; <see cref="DialogoNovoClienteViewModel"/>).
 /// </summary>
 public sealed partial class DialogoClienteViewModel(VendaViewModel venda, DialogoViewModel? voltarPara) : DialogoViewModel(venda)
 {
     public override string Titulo => "Cliente da venda";
+
+    /// <summary>A tela de pagamento de onde o F5 veio (o cadastro rápido volta para ela ao terminar).</summary>
+    internal DialogoViewModel? VoltarPara => voltarPara;
 
     public ObservableCollection<ClienteLocal> Resultados { get; } = [];
 
@@ -775,6 +779,37 @@ public sealed partial class DialogoClienteViewModel(VendaViewModel venda, Dialog
         Voltar("Identificação do cliente removida.");
     }
 
+    /// <summary>
+    /// Ins Novo cliente (PDV 14.3; F3-B38): só com a nuvem que aplica o <c>pessoa.criada_no_caixa</c> (o recurso do
+    /// handshake; senão o aviso, e o diálogo fica). Sem <c>pdv.cliente.cadastro_rapido</c>, o supervisor libera antes. O
+    /// CPF/CNPJ e o nome já digitados aqui entram no cadastro.
+    /// </summary>
+    [RelayCommand]
+    private Task NovoCliente() => Executar(async () =>
+    {
+        if (!await Venda.ServicoVenda.CadastroRapidoDisponivelAsync())
+        {
+            throw new RegraNegocioException(ServicoVenda.MensagemCadastroIndisponivel);
+        }
+
+        if (Venda.Sessao.Operador?.Tem(Core.Caixa.PermissoesPdv.CadastroRapidoCliente) == true)
+        {
+            Venda.AbrirDialogo(new DialogoNovoClienteViewModel(Venda, this, null) { Documento = Documento, Nome = Nome });
+            return;
+        }
+
+        var (documento, nome) = (Documento, Nome);
+        Venda.PedirLiberacao(Core.Caixa.PermissoesPdv.CadastroRapidoCliente, "Cadastrar cliente no caixa", concedida =>
+        {
+            Venda.AbrirDialogo(new DialogoNovoClienteViewModel(Venda, this, concedida) { Documento = documento, Nome = nome });
+            return Task.CompletedTask;
+        }, () =>
+        {
+            Venda.AbrirDialogo(this);
+            return Task.CompletedTask;
+        });
+    });
+
     private void Voltar(string mensagem)
     {
         if (voltarPara is DialogoPagamentoViewModel pagamento)
@@ -796,6 +831,140 @@ public sealed partial class DialogoClienteViewModel(VendaViewModel venda, Dialog
         }
 
         Venda.FecharDialogo();
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>
+/// F5 › Ins Novo cliente, o cadastro rápido no caixa (PDV 14.3; MD 4.4.9; Fase 3, F3-B38; README › decisão 129): pessoa
+/// física ou jurídica (F2 alterna), nome, o documento obrigatório (CPF da física, D82; CNPJ da jurídica, D207), telefone,
+/// e-mail, nascimento e o endereço (opcional, todo ou nada). Enter grava a linha de <c>pessoas_locais</c> e o
+/// <c>pessoa.criada_no_caixa</c> num commit e põe o cliente na venda. Documento que já existe (no espelho ou num cadastro
+/// anterior deste caixa): nada é gravado, o diálogo mostra o cliente achado e o Enter seguinte o usa (o inativo, não: o
+/// aviso diz para reativar pelo ERP ou usar só o CPF na nota). Esc volta ao F5.
+/// </summary>
+public sealed partial class DialogoNovoClienteViewModel(VendaViewModel venda, DialogoClienteViewModel cliente, LiberacaoConcedida? liberacao)
+    : DialogoViewModel(venda)
+{
+    public override string Titulo => "Novo cliente";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TipoTexto), nameof(RotuloDocumento))]
+    public partial bool PessoaJuridica { get; set; }
+
+    [ObservableProperty]
+    public partial string Nome { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string Documento { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string Telefone { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string Email { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string Nascimento { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string Cep { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string Logradouro { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string Numero { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string Complemento { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string Bairro { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string Cidade { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string Uf { get; set; } = string.Empty;
+
+    /// <summary>O cliente que já tem o documento digitado (14.3): o Enter o usa em vez de cadastrar de novo.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TextoExistente))]
+    public partial ClienteLocal? Existente { get; set; }
+
+    public string TipoTexto => PessoaJuridica ? "Pessoa jurídica" : "Pessoa física";
+
+    public string RotuloDocumento => PessoaJuridica ? "CNPJ (obrigatório)" : "CPF (obrigatório)";
+
+    /// <summary>
+    /// O aviso do documento repetido: o achado ativo o Enter usa; o inativo não pode ser escolhido (nem cadastrado de novo,
+    /// o documento é único), então o aviso não oferece o Enter e diz o caminho (reativar no ERP, ou só o CPF na nota).
+    /// </summary>
+    public string? TextoExistente => Existente switch
+    {
+        null => null,
+        { Ativa: false } c =>
+            $"Já cadastrado, mas inativo: {c.Nome} (código {c.Codigo}). Reative pelo ERP › Pessoas, ou use só o CPF/CNPJ na nota (Esc volta ao F5).",
+        var c => $"Já cadastrado: {c.Nome} ({(c.CadastroLocal ? "cadastrado neste caixa" : $"código {c.Codigo}")}). [Enter] usa este cliente.",
+    };
+
+    /// <summary>O documento mudou: o cliente achado com o anterior não vale mais.</summary>
+    partial void OnDocumentoChanged(string value) => Existente = null;
+
+    /// <summary>F2 alterna física e jurídica (o documento exigido muda junto).</summary>
+    [RelayCommand]
+    private void AlternarTipo()
+    {
+        PessoaJuridica = !PessoaJuridica;
+        Existente = null;
+    }
+
+    protected override async Task AoConfirmarAsync()
+    {
+        if (Existente is { Ativa: false })
+        {
+            // O inativo não é escolhido (EscolherClienteAsync recusaria) nem cadastrado de novo: o aviso fica.
+            Erro = TextoExistente;
+            return;
+        }
+
+        if (Existente is { } achado)
+        {
+            await Venda.ServicoVenda.EscolherClienteAsync(achado);
+            Voltar($"Cliente {achado.Nome} na venda.");
+            return;
+        }
+
+        var dados = new DadosNovoCliente(
+            PessoaJuridica ? TipoPessoa.Juridica : TipoPessoa.Fisica, Nome, Documento, Telefone, Email, Nascimento,
+            new EnderecoNovoCliente(Cep, Logradouro, Numero, Complemento, Bairro, Cidade, Uf));
+        var resultado = await Venda.ServicoVenda.CadastrarClienteAsync(dados, liberacao);
+        if (resultado.JaExistia)
+        {
+            Existente = resultado.Cliente;
+            Erro = TextoExistente;
+            return;
+        }
+
+        Voltar($"Cliente {resultado.Cliente.Nome} cadastrado e na venda.");
+    }
+
+    private void Voltar(string mensagem)
+    {
+        if (cliente.VoltarPara is DialogoPagamentoViewModel pagamento)
+        {
+            pagamento.Atualizar();
+            Venda.AbrirDialogo(pagamento);
+            return;
+        }
+
+        Venda.FecharDialogo(mensagem: mensagem);
+    }
+
+    protected override Task AoCancelarAsync()
+    {
+        Venda.AbrirDialogo(cliente);
         return Task.CompletedTask;
     }
 }

@@ -334,5 +334,9 @@ describe('versões por tipo e upcasters (SYNC 17.5; F3-B4)', () => {
     }
     expect(anunciadas['auditoria.registros']).toEqual([1]);
     expect(anunciadas['terminal.configuracao_alterada']).toEqual([1]);
+    // F3-B37: o cadastro rápido do caixa é aceito, mas fica fora até o F3-B53 (o PDV instalado nunca o grava).
+    const { HANDLERS } = await import('./eventos.js');
+    expect(HANDLERS['pessoa.criada_no_caixa']?.[1]).toBeDefined();
+    expect(anunciadas).not.toHaveProperty('pessoa.criada_no_caixa');
   });
 });

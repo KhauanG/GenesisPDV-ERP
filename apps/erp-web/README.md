@@ -2141,6 +2141,18 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
       categoria ou todos), só com `promocoes.ver`.
     Testes: `Promocoes.test.tsx` (listagem e aviso, o corpo por tipo, os erros no campo, a ida e volta do registro, os
     dois motivos de somente leitura, o bloco do produto com e sem a permissão).
+117. **Os cadastros do caixa juntados aparecem na pessoa** (Fase 3, F3-B37; MD 3.5.2; README da API › decisão 265; D83;
+    `src/paginas/pessoas/Pessoas.tsx`). Na aba "Vendas e Financeiro", ao lado do selo "Cadastrada no caixa", o bloco
+    "Cadastros do caixa juntados a este cliente" lista cada cadastro rápido que a nuvem juntou a esta pessoa pelo
+    CPF/CNPJ (`cadastrosCaixa` do detalhe): a data, a loja e o caixa do terminal ("Caixa não identificado" sem ele) e
+    "juntado à mão" no alias manual. Só leitura e sem o id local; some quando não há nenhum. É o que explica, para quem
+    olha o cadastro, por que as vendas feitas no caixa com aquele cadastro caem neste cliente.
+    Testes: `Pessoas.test.tsx` (o selo e os dois cadastros, o automático e o manual sem caixa).
+118. **Cancelar venda com cascos emprestados avisa o que recolher** (Fase 3, F3-B39; D85, D203; README da API ›
+    decisão 266; `src/paginas/vendas/CancelarVenda.tsx`). Quando a prévia traz `cascosARecolher > 0`, o modal mostra
+    o aviso amarelo "Recolher N cascos emprestados do cliente: o empréstimo (comodato) volta com o cancelamento e o
+    saldo de cascos dele é abatido." (no singular com 1). O empréstimo volta sempre, com a chave dos vazios ligada ou
+    desligada; sem empréstimo o aviso não aparece. Testes: `Vendas.test.tsx` (com 2 cascos emprestados e sem).
 
 ## O que ainda não foi feito (Fase 0)
 

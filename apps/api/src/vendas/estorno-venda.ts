@@ -3,8 +3,10 @@
  * `venda.cancelada` (`sync/handlers/cancelamento.ts`, forma A) para o cancelamento pelo ERP (F3-B11) e o cancelamento
  * de venda com troca (F3-B44) usarem a mesma regra, sem a cópia divergir:
  * - os movimentos da venda que o cancelamento estorna (`movimentosParaEstornar`): as saídas (`VENDA_PDV`, o casco
- *   cobrado `VASILHAME_VENDIDO`, `BAIXA_INSUMO`) e, com `pdv.cancelamento_devolve_vazios` da loja (`lerDevolveVazios`;
- *   ligada por padrão, D29), a entrada dos vazios trazidos (`VASILHAME_DEVOLVIDO`), só os que ainda não têm estorno;
+ *   cobrado `VASILHAME_VENDIDO`, `BAIXA_INSUMO`, o casco emprestado `VASILHAME_EMPRESTADO`) e, com
+ *   `pdv.cancelamento_devolve_vazios` da loja (`lerDevolveVazios`; ligada por padrão, D29), a entrada dos vazios trazidos
+ *   (`VASILHAME_DEVOLVIDO`), só os que ainda não têm estorno. O empréstimo volta **sempre** (D85, D203; F3-B39), ao tipo
+ *   de estoque de onde saiu (o padrão, D200);
  * - as linhas de estorno (`linhasDeEstorno`): cada movimento volta com `estorno_de_id`, sinal oposto, ao **custo da
  *   saída original** (T20), no mesmo estoque, tipo, lote e item, na data do cancelamento; a quantidade é a do
  *   movimento, ou, quando o item já teve troca (`itens_venda.quantidade_devolvida`, lida por `quantidadesDevolvidas`),
@@ -12,8 +14,9 @@
  *   `quantidadesAEstornar`: a saída dividida em FEFO soma exatamente o que sobrou, e o devolvido ocupa os lotes na
  *   ordem do id). Item devolvido por inteiro não estorna nada (a troca já deu a entrada, Padrões da Fase 3); hoje
  *   nenhuma venda tem devolução (o `troca.registrada` é do F3-B43), e a conta dá a mesma linha de antes;
- * - o lançamento (`estornarEstoqueDaVenda`): o documento no motor e a compensação do "Definir" (SYNC 15.3) do estorno
- *   anterior à contagem.
+ * - o lançamento (`estornarEstoqueDaVenda`): o documento no motor, a compensação do "Definir" (SYNC 15.3) do estorno
+ *   anterior à contagem e o estorno do comodato da venda (`estornarComodatoDaVenda`, `estoques/comodato.ts`): o saldo do
+ *   cliente abatido pelos empréstimos, também do casco que não controla estoque (sem movimento de onde estornar).
  *
  * Quem chama trava a linha da venda (`for update`) antes de ler o devolvido e de lançar: é ela que põe em fila o
  * cancelamento do caixa, o do ERP e a troca da mesma venda.
@@ -21,13 +24,15 @@
 import { dec, decTexto } from '@genesis/shared';
 import { sql } from 'drizzle-orm';
 import { lerConfiguracao } from '../configuracoes/valores.js';
+import { estornarComodatoDaVenda, type ComodatoLancado } from '../estoques/comodato.js';
 import { compensarDefinir } from '../estoques/compensacao.js';
 import { lancarDocumento, type MovimentoDoDocumento, type NovoMovimento } from '../estoques/movimentos.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
 
 /**
  * Movimentos da venda que o cancelamento estorna e o tipo do estorno (SYNC 10.4; MD 7.3). O casco cobrado é item
- * vendido (`VASILHAME_VENDIDO` no lugar do `VENDA_PDV`, 10.2): volta como cancelamento de venda. O
+ * vendido (`VASILHAME_VENDIDO` no lugar do `VENDA_PDV`, 10.2): volta como cancelamento de venda. O casco emprestado
+ * (`VASILHAME_EMPRESTADO`, comodato, F3-B39) volta sempre, no tipo padrão de onde saiu (D200, D203). O
  * `VASILHAME_DEVOLVIDO` dos vazios trazidos é a única entrada: só volta com `pdv.cancelamento_devolve_vazios`
  * (`tiposEstornados`).
  */
@@ -36,6 +41,7 @@ export const ESTORNO_DO_MOVIMENTO: Readonly<Record<string, string>> = {
   VASILHAME_VENDIDO: 'CANC_VENDA_PDV',
   BAIXA_INSUMO: 'ESTORNO_BAIXA_INSUMO',
   VASILHAME_DEVOLVIDO: 'ESTORNO_VASILHAME_DEVOLVIDO',
+  VASILHAME_EMPRESTADO: 'ESTORNO_VASILHAME_EMPRESTADO',
 };
 
 /**
@@ -262,22 +268,32 @@ export function linhasDeEstorno(
   });
 }
 
-/** O estorno lançado: os movimentos e as compensações do "Definir" (SYNC 15.3). */
+/** O estorno lançado: os movimentos, as compensações do "Definir" (SYNC 15.3) e o comodato estornado (F3-B39). */
 export interface EstornoLancado {
   movimentos: MovimentoDoDocumento[];
   compensacoes: MovimentoDoDocumento[];
+  comodato: ComodatoLancado;
 }
 
 /**
- * Lança o estorno no motor (as linhas de saldo travadas em ordem estável) e compensa o "Definir" efetivado depois da
- * data do cancelamento (15.3), na mesma transação. `documento` vai na observação da compensação.
+ * Lança o estorno no motor (as linhas de saldo travadas em ordem estável), compensa o "Definir" efetivado depois da
+ * data do cancelamento (15.3) e estorna o comodato da venda (o saldo do cliente; `origem` = quem cancelou e quando, a
+ * mesma das linhas), na mesma transação. `documento` vai na observação da compensação.
  */
 export async function estornarEstoqueDaVenda(
   tx: DbEmpresa,
   linhas: readonly NovoMovimento[],
+  origem: OrigemEstorno,
   documento = 'cancelamento de venda',
 ): Promise<EstornoLancado> {
   const doc = await lancarDocumento(tx, linhas);
   const compensacoes = await compensarDefinir(tx, doc.movimentos, documento);
-  return { movimentos: doc.movimentos, compensacoes };
+  const comodato = await estornarComodatoDaVenda(tx, {
+    vendaId: origem.documentoId,
+    dataMovimento: origem.dataMovimento,
+    usuarioId: origem.usuarioId,
+    terminalId: origem.terminalId,
+    eventoId: origem.eventoId,
+  });
+  return { movimentos: doc.movimentos, compensacoes, comodato };
 }

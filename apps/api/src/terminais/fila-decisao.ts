@@ -113,8 +113,9 @@ export function vendaDoPayload(tipo: string, payload: Payload): { id: string | n
  * Resumo do agregado (ERP 12.5, "Venda L01-C02-000123 · R$ 71,58 · 4 itens"), lido do payload: a venda nunca
  * aplicada não existe na nuvem. A forma A do `venda.cancelada` não traz o número: vem de `numeroVenda` (a venda
  * gravada). Tipo sem resumo ou payload ilegível → `null`. O nome digitado de quem retira a sangria (pode ser alguém
- * de fora do sistema) só entra com `incluirPessoais` — quem tem `terminais.gerenciar`, que também vê o payload (D19);
- * o alerta e a auditoria do descarte, lidos por outros perfis, ficam sem ele.
+ * de fora do sistema) e o do cliente do cadastro rápido (F3-B37) só entram com `incluirPessoais` — quem tem
+ * `terminais.gerenciar`, que também vê o payload (D19); o alerta e a auditoria do descarte, lidos por outros perfis,
+ * ficam sem ele.
  */
 export function resumoDoAgregado(
   tipo: string,
@@ -163,6 +164,11 @@ export function resumoDoAgregado(
     case 'vasilhame.movimentado': {
       const m = objeto(p.movimentos_vasilhame);
       return partes('Devolução de cascos', texto(m?.quantidade) ? `${Number(m!.quantidade)} un.` : null);
+    }
+    case 'pessoa.criada_no_caixa': {
+      // F3-B37: o nome digitado no caixa é dado pessoal (só com `incluirPessoais`); o CPF/CNPJ nunca entra.
+      const l = objeto(p.pessoas_locais);
+      return partes('Cadastro de cliente', incluirPessoais ? texto(l?.nome) : null);
     }
     default:
       return null;

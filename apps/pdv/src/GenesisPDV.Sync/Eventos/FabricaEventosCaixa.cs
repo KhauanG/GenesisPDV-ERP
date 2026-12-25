@@ -20,6 +20,13 @@ public static class FabricaEventosCaixa
     public const int VersaoSchema = 1;
 
     /// <summary>
+    /// <c>vasilhame.movimentado</c> v2 (onda da R4, SYNC 17.5; F3-B39 na nuvem, F3-B40 no caixa): o schema da v1 com o
+    /// destino <c>baixa_comodato</c> (com a pessoa). Só a baixa do comodato vai na v2; a <c>entrada</c> continua na v1 (o
+    /// excedente da baixa também). Fora do anúncio da nuvem até o F3-B53 (<c>RecursoNuvem.ComodatoR4</c>).
+    /// </summary>
+    public const int VersaoVasilhameComodato = 2;
+
+    /// <summary>
     /// <c>caixa.aberto</c> (9.3), agregado <c>sessao_caixa</c>: depende da sessão anterior na troca de turno.
     /// <paramref name="abertura"/> nulo = fundo 0,00 (sem movimento); com movimento, ele vale o fundo (refinamento do
     /// <c>payloadCaixaAbertoSchema</c>, <see cref="RepositorioCaixa.AberturaDoFundo"/>). <paramref name="contagemCedulas"/>
@@ -194,12 +201,22 @@ public static class FabricaEventosCaixa
     }
 
     /// <summary>
-    /// <c>vasilhame.movimentado</c> (9.26), agregado <c>movimento_vasilhame</c>, depende da sessão. <c>vales</c> e
-    /// <c>movimentos_vale</c> chegam com o vale (Fase 3) e vão vazios.
+    /// <c>vasilhame.movimentado</c> (9.26), agregado <c>movimento_vasilhame</c>, depende da sessão e, com a pessoa do
+    /// cadastro rápido deste caixa (<paramref name="pessoaLocal"/>; F3-B38), dela. <c>vales</c> e <c>movimentos_vale</c>
+    /// chegam com o vale (Fase 3) e vão vazios.
     /// </summary>
-    public static EventoParaOutbox VasilhameMovimentado(MovimentoVasilhameRegistro movimento, Guid eventoId)
+    /// <remarks>
+    /// A <c>baixa_comodato</c> (F3-B40) sai na <see cref="VersaoVasilhameComodato"/>; o caixa só a grava com o recurso da
+    /// nuvem (<c>RecursoNuvem.ComodatoR4</c>). Os outros destinos, na v1.
+    /// </remarks>
+    public static EventoParaOutbox VasilhameMovimentado(MovimentoVasilhameRegistro movimento, Guid eventoId, bool pessoaLocal = false)
     {
         ArgumentNullException.ThrowIfNull(movimento);
+        if (movimento.Destino == "baixa_comodato" && movimento.PessoaId is null)
+        {
+            throw new InvalidOperationException("A baixa do comodato exige a pessoa.");
+        }
+
         var payload = new JsonObject
         {
             ["movimentos_vasilhame"] = new JsonObject
@@ -220,8 +237,15 @@ public static class FabricaEventosCaixa
             ["vales"] = new JsonArray(),
             ["movimentos_vale"] = new JsonArray(),
         };
+        List<DependenciaOutbox> dependencias = [DependenciaOutbox.Sessao(movimento.SessaoCaixaId)];
+        if (pessoaLocal && movimento.PessoaId is { } pessoa)
+        {
+            dependencias.Add(DependenciaOutbox.Pessoa(pessoa));
+        }
+
         return Montar("vasilhame.movimentado", "movimento_vasilhame", movimento.Id, movimento.OcorridoEm, payload, eventoId,
-            movimento.OperadorId, movimento.SessaoCaixaId, [DependenciaOutbox.Sessao(movimento.SessaoCaixaId)]);
+            movimento.OperadorId, movimento.SessaoCaixaId, dependencias,
+            movimento.Destino == "baixa_comodato" ? VersaoVasilhameComodato : VersaoSchema);
     }
 
     private static EventoParaOutbox MovimentoAvulso(
@@ -289,10 +313,10 @@ public static class FabricaEventosCaixa
 
     private static EventoParaOutbox Montar(
         string tipo, string agregadoTipo, Guid agregadoId, DateTimeOffset ocorridoEm, JsonObject payload, Guid eventoId, Guid usuarioId,
-        Guid sessaoCaixaId, IReadOnlyList<DependenciaOutbox> dependencias)
+        Guid sessaoCaixaId, IReadOnlyList<DependenciaOutbox> dependencias, int versao = VersaoSchema)
     {
         var jcs = Jcs.Serializar(payload);
-        return new EventoParaOutbox(eventoId, tipo, VersaoSchema, agregadoTipo, agregadoId, ocorridoEm, jcs, Jcs.Sha256Hex(jcs))
+        return new EventoParaOutbox(eventoId, tipo, versao, agregadoTipo, agregadoId, ocorridoEm, jcs, Jcs.Sha256Hex(jcs))
         {
             UsuarioId = usuarioId,
             SessaoCaixaId = sessaoCaixaId,

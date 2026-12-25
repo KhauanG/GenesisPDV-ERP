@@ -353,6 +353,7 @@ const PREVIA: PreviaCancelamentoVenda = {
   exigeFormaDevolucao: true,
   formasDevolucao: ['dinheiro_cofre', 'estorno_cartao', 'estorno_pix'],
   devolveVazios: true,
+  cascosARecolher: 0,
   avisos: [],
 };
 
@@ -429,6 +430,27 @@ describe('Cancelar venda pelo ERP (F3-B11; D112, D113)', () => {
     );
     expect(screen.getByText(/no ERP por MARIA SILVA/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Cancelar venda' })).not.toBeInTheDocument();
+  }, 30_000);
+
+  it('venda com cascos emprestados (comodato, F3-B39): o modal pede para recolher os cascos do cliente', async () => {
+    const u = userEvent.setup();
+    apiDoCancelamento(['vendas.ver', 'vendas.cancelar'], { ...PREVIA, cascosARecolher: 2 });
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    await u.click(await screen.findByRole('button', { name: 'Cancelar venda' }));
+    const modal = await screen.findByRole('dialog');
+    expect(await within(modal).findByTestId('cascos-a-recolher')).toHaveTextContent(
+      'Recolher 2 cascos emprestados do cliente',
+    );
+  }, 30_000);
+
+  it('sem comodato o modal não fala em recolher cascos', async () => {
+    const u = userEvent.setup();
+    apiDoCancelamento(['vendas.ver', 'vendas.cancelar']);
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    await u.click(await screen.findByRole('button', { name: 'Cancelar venda' }));
+    const modal = await screen.findByRole('dialog');
+    await within(modal).findByRole('textbox', { name: /Motivo do cancelamento/ });
+    expect(within(modal).queryByTestId('cascos-a-recolher')).not.toBeInTheDocument();
   }, 30_000);
 
   it('caixa offline com eventos pendentes: o "estou ciente" libera o botão e vai na gravação; a versão só avisa', async () => {

@@ -1163,7 +1163,7 @@ public static partial class EsquemaNuvem
             new("ultima_ocorrencia_em", "timestamp with time zone", typeof(DateTimeOffset), Nulo: false, Escala: null),
         ],
         [
-            new("ck_pessoas_relevancia_loja_motivo", "motivo in ('crediario','funcionario','compra','delivery','manual')"),
+            new("ck_pessoas_relevancia_loja_motivo", "motivo in ('crediario','funcionario','compra','delivery','manual','comodato')"),
         ]),
         new("pessoas_telefones", PapelTabela.Espelho, "pessoas", ["id"],
         [
