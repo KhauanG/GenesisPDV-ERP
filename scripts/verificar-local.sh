@@ -27,6 +27,11 @@
 #                    (testar-instalador.sh, que exige o osslsigncode); sem o Wine instalado, sai da rodada como
 #                    "pulado", com o aviso
 #   e2e-sync         API local + PDV headless (apps/api/test/e2e-pdv/rodar.sh)
+#   compatibilidade  só local (F3-B37A, D211): o PDV instalado nas lojas, compilado de cada tag de
+#                    apps/api/test/e2e-pdv/tags-compatibilidade.txt, vende contra a API desta árvore
+#                    (apps/api/test/e2e-pdv/compatibilidade.sh); obrigatório nos PRs que mudam apps/api (as migrações
+#                    inclusive) ou packages/shared, e a linha dele vai na tabela do PR. Tag ausente no clone falha,
+#                    com o comando para buscá-la (nunca "pulado")
 #   scripts          só local: shellcheck de scripts/, .github/scripts/ e apps/pdv/instalador/linux-wine/, o teste
 #                    deste script e os testes de unidade do gerar-instalador.sh, do publicar-release.sh e do
 #                    acompanhar-implantacao.sh (e do aviso do pedir-implantacao.sh)
@@ -36,7 +41,7 @@
 # permissão das pastas de dados para o grupo Usuários, o PDV instalado aberto até "Banco local pronto" e o AppMutex.
 #
 # Sobe o dockerd (integracao-pg18 e imagens; numa sessão própria, que o Ctrl+C não derruba) e o PostgreSQL 16 local
-# (integracao-pg16 e e2e-sync) se não estiverem no ar (como o .claude/hooks/session-start.sh), só para os jobs que
+# (integracao-pg16, e2e-sync e compatibilidade) se não estiverem no ar (como o .claude/hooks/session-start.sh), só para os jobs que
 # precisam. Atrás do proxy da sessão (HTTPS_PROXY), as imagens montam com --network host, o proxy nos
 # build-args e o certificado do proxy (VERIFICAR_CA, ou o NODE_EXTRA_CA_CERTS/SSL_CERT_FILE do ambiente) numa imagem
 # base derivada, passada pelos ARG IMAGEM_NODE/IMAGEM_ALPINE dos Dockerfiles; sem proxy, o build é o mesmo da CI.
@@ -46,7 +51,7 @@ set -uo pipefail
 RAIZ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$RAIZ" || exit 2
 
-JOBS=(ts integracao-pg16 integracao-pg18 imagens pdv pdv-formatacao pdv-instalador e2e-sync scripts)
+JOBS=(ts integracao-pg16 integracao-pg18 imagens pdv pdv-formatacao pdv-instalador e2e-sync compatibilidade scripts)
 declare -A DESCRICAO=(
   [ts]='TypeScript (API, ERP web, shared)'
   [integracao-pg16]='Integração da API (PostgreSQL 16)'
@@ -56,12 +61,14 @@ declare -A DESCRICAO=(
   [pdv-formatacao]='PDV (.NET 10) – formatação'
   [pdv-instalador]='Instalador do PDV pelo Wine (só local)'
   [e2e-sync]='E2E PDV ↔ API'
+  [compatibilidade]='PDV instalado (tags) × API desta árvore (só local)'
   [scripts]='Scripts da verificação local'
 )
-# Saída do .github/scripts/mudancas.sh → jobs daqui. O job "scripts" é de segundos e roda sempre.
+# Saída do .github/scripts/mudancas.sh → jobs daqui. O job "scripts" é de segundos e roda sempre. A saída "e2e" (a API,
+# as migrações, o shared, o PDV e os arquivos da raiz) escolhe também a matriz de compatibilidade (D211).
 declare -A SAIDA_MUDANCAS=(
   [ts]=ts [integracao-pg16]=ts [integracao-pg18]=ts [imagens]=imagens
-  [pdv]=pdv [pdv-formatacao]=pdv [pdv-instalador]=pdv [e2e-sync]=e2e
+  [pdv]=pdv [pdv-formatacao]=pdv [pdv-instalador]=pdv [e2e-sync]=e2e [compatibilidade]=e2e
 )
 
 LOGS="${VERIFICACAO_LOCAL_LOGS:-$RAIZ/.verificacao-local}"
@@ -497,6 +504,16 @@ job_e2e_sync() {
   passo 'E2E (API local + PDV headless)' \
     env DATABASE_URL="$URL_PG16" E2E_LOG_API="$saidas/e2e-api.log" GENESISPDV_CAPTURAS="$saidas/capturas" \
     GENESIS_E2E_RELATORIOS="$saidas/relatorios" apps/api/test/e2e-pdv/rodar.sh -c Release --no-build || return 1
+}
+
+# F3-B37A (D211): o PDV de cada tag de tags-compatibilidade.txt (o mais antigo em uso e os publicados desde ele) contra a
+# API desta árvore. O compatibilidade.sh confere as tags antes de tudo: a que falta no clone reprova o job com o
+# `git fetch` que a traz (no fim do log, que a tela mostra).
+job_compatibilidade() {
+  passo 'PostgreSQL 16 local no ar' garantir_pg16 || return 1
+  passo 'Dependências' pnpm install --frozen-lockfile || return 1
+  passo 'Matriz de compatibilidade (PDV das tags × API desta árvore)' \
+    env DATABASE_URL="$URL_PG16" apps/api/test/e2e-pdv/compatibilidade.sh || return 1
 }
 
 job_scripts() {

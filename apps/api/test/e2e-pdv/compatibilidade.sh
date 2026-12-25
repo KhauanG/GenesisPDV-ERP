@@ -1,22 +1,51 @@
 #!/usr/bin/env bash
 # Matriz de compatibilidade do PDV instalado com a API desta árvore (Fase 3, F3-B7; padrões da Fase 3 › "Os blocos do PDV
-# que mudam a sincronização rodam a matriz de compatibilidade com o PDV mais antigo em uso"; README da API › decisão
-# 226): para cada tag `pdv-vX.Y.Z`, extrai o PDV daquela versão (git archive, sem checkout nem worktree), sobe a API do
-# e2e DESTA árvore (servidor.ts, que semeia também as linhas da Fase 3), roda o GenesisPDV.E2E.Tests DA TAG contra ela
-# (ativação, carga inicial, venda, caixa, revogação, recuperação do backup) e, com a API ainda no ar, confere que algum
-# terminal daquela versão informou os cursores do catalogo, do pessoas e do operacao além das linhas novas
+# que mudam a sincronização rodam a matriz de compatibilidade com o PDV mais antigo em uso"; README da API › decisões
+# 226 e 263): para cada tag `pdv-vX.Y.Z`, extrai o PDV daquela versão (git archive, sem checkout nem worktree), sobe a
+# API do e2e DESTA árvore (servidor.ts, que semeia também as linhas da Fase 3), roda o GenesisPDV.E2E.Tests DA TAG
+# contra ela (ativação, carga inicial, venda, caixa, revogação, recuperação do backup) e, com a API ainda no ar, confere
+# que algum terminal daquela versão informou os cursores do catalogo, do pessoas e do operacao além das linhas novas
 # (conferir-compatibilidade.ts). No fim de cada tag derruba a API, que apaga os bancos que criou. Uso, da raiz:
-#   apps/api/test/e2e-pdv/compatibilidade.sh [pdv-v0.10.0 pdv-v0.13.0 ...] [-- <opções do dotnet test>]
-# Sem tags: pdv-v0.10.0 (o mais antigo em uso, até a lista do dono no ERP › Terminais) e pdv-v0.13.0 (o publicado).
-# Precisa do PostgreSQL de DATABASE_URL, do pnpm, do dotnet do global.json e das tags no clone local. Local, fora do CI.
+#   apps/api/test/e2e-pdv/compatibilidade.sh [pdv-v0.13.0 pdv-v0.14.0 ...] [-- <opções do dotnet test>]
+# Sem tags: as de tags-compatibilidade.txt, ao lado deste script (o mais antigo em uso e as publicadas desde ele; F3-B37A,
+# D211). É o job `compatibilidade` do scripts/verificar-local.sh, obrigatório nos PRs que mudam apps/api ou
+# packages/shared. Todas as tags são conferidas antes de subir a API: a que falta no clone falha (saída 2) com o
+# comando para buscá-la, nunca é pulada. Precisa do PostgreSQL de DATABASE_URL, do pnpm e do dotnet do global.json.
+# Local, fora do CI.
 set -euo pipefail
 
 raiz="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
 porta="${E2E_PORTA_API:-3397}"
+arquivo_tags="$raiz/apps/api/test/e2e-pdv/tags-compatibilidade.txt"
 tags=()
 while [[ $# -gt 0 && "$1" != "--" ]]; do tags+=("$1"); shift; done
 [[ "${1:-}" == "--" ]] && shift
-((${#tags[@]})) || tags=(pdv-v0.10.0 pdv-v0.13.0)
+if ((${#tags[@]} == 0)); then
+  [[ -f "$arquivo_tags" ]] || { echo "compatibilidade: sem a lista de tags $arquivo_tags" >&2; exit 2; }
+  while IFS= read -r linha || [[ -n "$linha" ]]; do
+    linha="${linha%%#*}"
+    for tag in $linha; do tags+=("$tag"); done
+  done <"$arquivo_tags"
+  ((${#tags[@]})) || { echo "compatibilidade: nenhuma tag em $arquivo_tags" >&2; exit 2; }
+fi
+
+# Todas as tags antes de subir a API: uma inválida ou ausente no clone (o clone da sessão pode vir sem as tags) não pode
+# deixar a matriz pela metade nem sair "pulada".
+faltam=()
+for tag in "${tags[@]}"; do
+  if [[ ! "$tag" =~ ^pdv-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "compatibilidade: tag inválida: $tag (esperado pdv-vX.Y.Z)" >&2
+    exit 2
+  fi
+  git -C "$raiz" rev-parse --verify --quiet "refs/tags/$tag^{commit}" >/dev/null || faltam+=("$tag")
+done
+if ((${#faltam[@]})); then
+  echo "compatibilidade: falta(m) no clone a(s) tag(s) ${faltam[*]}; busque com:" >&2
+  printf '  git fetch origin' >&2
+  printf ' tag %s' "${faltam[@]}" >&2
+  printf '\n' >&2
+  exit 2
+fi
 
 pid=""
 temporario=""
@@ -38,13 +67,7 @@ trap limpar EXIT
 resumo=()
 falhou=0
 for tag in "${tags[@]}"; do
-  if [[ ! "$tag" =~ ^pdv-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
-    echo "compatibilidade: tag inválida: $tag (esperado pdv-vX.Y.Z)" >&2
-    exit 2
-  fi
-  versao="${BASH_REMATCH[1]}"
-  git -C "$raiz" rev-parse --verify --quiet "refs/tags/$tag^{commit}" >/dev/null \
-    || { echo "compatibilidade: a tag $tag não existe neste clone" >&2; exit 2; }
+  versao="${tag#pdv-v}"
 
   temporario="$(mktemp -d)"
   estado="$temporario/estado.json"

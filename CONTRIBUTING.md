@@ -95,14 +95,26 @@ scripts/verificar-local.sh --mudancas origin/main  # só os jobs do que mudou (o
   API no PostgreSQL 16 local **e** no 18 (container `postgres:18-alpine` numa porta livre, removido no fim mesmo com
   falha ou `Ctrl+C`), `imagens`, o PDV no Linux (`pdv`: restore, build e testes; `pdv-formatacao`) e o `e2e-sync`,
   mais os jobs locais `pdv-instalador` (o instalador do Windows gerado pelo Wine e conferido contra o último release;
-  sem o Wine instalado, sai da rodada como pulado, com o aviso) e `scripts` (o `shellcheck`, o teste do próprio
-  script e os do instalador pelo Wine). Sobe o `dockerd` e o PostgreSQL 16 se faltarem. Logs em
-  `.verificacao-local/<job>.log`.
+  sem o Wine instalado, sai da rodada como pulado, com o aviso), `compatibilidade` (abaixo) e `scripts` (o
+  `shellcheck`, o teste do próprio script e os do instalador pelo Wine). Sobe o `dockerd` e o PostgreSQL 16 se
+  faltarem. Logs em `.verificacao-local/<job>.log`.
+- **Matriz de compatibilidade (job `compatibilidade`; F3-B37A, D211).** O PDV instalado nas lojas, compilado de cada
+  tag de `apps/api/test/e2e-pdv/tags-compatibilidade.txt` (o mais antigo em uso, conferido no ERP › Terminais, e as
+  versões publicadas desde ele; hoje `pdv-v0.13.0` e `pdv-v0.14.0`), ativa, puxa, vende e fecha o caixa contra a API
+  da árvore (`apps/api/test/e2e-pdv/compatibilidade.sh`, que roda o e2e **da tag**). É **obrigatório em todo PR que
+  muda `apps/api` (as migrações inclusive) ou `packages/shared`**, mesmo só de nuvem, e a linha dele vai na tabela do
+  corpo do PR: nenhum PR fica verde no portão sem o caixa instalado ter vendido contra a API nova. O `--mudancas` o
+  escolhe pela saída `e2e` do `mudancas.sh`. Tag ausente no clone **reprova** o job, antes de subir qualquer coisa,
+  com o comando que a traz (`git fetch origin tag pdv-vX.Y.Z`); nunca sai "pulado". Uma versão nova do PDV entra na
+  lista quando a tag dela existe, e a que nenhum caixa usa mais sai. O PR que faz descer uma linha nova a acrescenta
+  ao `apps/api/test/e2e-pdv/servidor.ts`, para o PDV das tags recebê-la. Tempo medido na sessão (25/12/2026): ~9 min
+  (541 s o script sozinho, 08:50 o job na tabela) para as duas tags, ~4,5 min cada (a extração e o build Release do
+  PDV da tag mais o e2e dele). Decisões técnicas: README da API › decisão 263.
 - No fim imprime a tabela job × resultado × tempo (também em `.verificacao-local/resumo.md`) e sai com ≠ 0 se algum
   job falhou. **A tabela vai no corpo do PR**, e é a de uma rodada completa: cada rodada apaga os logs e o resumo da
   anterior, e `--so`/`--pular` servem para repetir um job depois de uma correção (os outros saem como pulados). Na
-  sessão do Claude Code a rodada completa (~40 min) passa do tempo limite de um comando: rode-a em segundo plano e
-  espere o fim. Antes do merge na `main`, a rodada é repetida no branch atualizado.
+  sessão do Claude Code a rodada completa (~50 min ou mais) passa do tempo limite de um comando: rode-a em segundo
+  plano e espere o fim. Antes do merge na `main`, a rodada é repetida no branch atualizado.
 - Um job vermelho conhecido como sensível a tempo (`carga-terminais`, `Terminais.test.tsx`, o heap do
   `recalcular-saldos`) se confere rodando o arquivo sozinho (`CLAUDE.md` › Checks); o resultado repetido vai junto na
   descrição do PR.

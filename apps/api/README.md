@@ -7855,7 +7855,7 @@ automático e "Restaurar backup" já na 1C, sem cifra).
        do mesmo caixa; os templates), `sync-triggers.test.ts` (a lista sem fluxo vazia e as seis tabelas nos fluxos),
        `versionamento.test.ts`, `migracao-promocoes-orcamentos.test.ts` e `verificar:esquema-pdv`. A matriz com o PDV
        instalado de verdade: `test/e2e-pdv/compatibilidade.sh` extrai o PDV de cada tag (`pdv-v0.10.0` e `pdv-v0.13.0`
-       por padrão, por `git archive`), sobe a API do e2e desta árvore — o `servidor.ts` semeia agora uma promoção
+       por padrão, por `git archive`; desde a decisão 263, as do `tags-compatibilidade.txt`), sobe a API do e2e desta árvore — o `servidor.ts` semeia agora uma promoção
        inativa, um vale e um orçamento com item —, roda o `GenesisPDV.E2E.Tests` da tag contra ela e confere
        (`conferir-compatibilidade.ts`) que um terminal daquela versão informou no heartbeat os cursores do `catalogo`, do
        `pessoas` e do `operacao` além das linhas novas. Local e fora do CI (precisa das tags no clone). O PDV desta árvore,
@@ -9280,6 +9280,41 @@ pela recomendação, aval do dono de 24/12/2026).
      referências, produto excluído depois, auditoria, permissões, loja não permitida e a mista, a trava de preço com o
      Estoquista e o Gerente nos quatro tipos, a promoção do produto, a descida no `catalogo` com a exclusão, a trava da
      chave). O e2e do PDV (`test/e2e-pdv/servidor.ts`) cria a promoção por esta API e o caixa a encontra no SQLite.
+
+### Fase 3 – PR-24 cliente no caixa e comodato (API)
+
+263. **A matriz de compatibilidade no portão local** (Fase 3, F3-B37A; D211, padrão pela recomendação com o aval do dono
+     de 24/12/2026; SYNC 17.2; `scripts/verificar-local.sh`, `scripts/testar-verificar-local.sh`,
+     `test/e2e-pdv/compatibilidade.sh`, `test/e2e-pdv/tags-compatibilidade.txt`; decisões 214 e 226). O
+     `compatibilidade.sh` do F3-B7 só rodava quando alguém lembrava; agora é o job `compatibilidade` da verificação
+     local, e a linha dele vai na tabela do corpo do PR: nenhum PR de nuvem fica verde no portão sem o caixa instalado
+     ter vendido contra a API nova. Sem migração.
+     - **As tags num arquivo só.** `test/e2e-pdv/tags-compatibilidade.txt` (uma por linha; linha vazia e o que vem
+       depois de `#` ficam de fora) substitui o padrão fixo `pdv-v0.10.0 pdv-v0.13.0` do script: o mais antigo em uso
+       (conferido no ERP › Terminais) e cada versão publicada desde ele, hoje `pdv-v0.13.0` e `pdv-v0.14.0`. O 0.14.1
+       das correções de 24/12/2026 entra quando a tag dele existir (o release é do dono, D120); o 0.10.0 saiu (nenhum
+       caixa o usa). Tags na linha de comando continuam valendo no lugar da lista, para uma rodada à mão.
+     - **Tag ausente falha, nunca "pulado".** O clone da sessão pode vir sem as tags. O script confere **todas** antes
+       de subir a API (antes, a segunda que faltasse era descoberta depois de a primeira rodar) e sai com 2 listando as
+       que faltam e o comando que as traz (`git fetch origin tag pdv-v0.13.0 tag pdv-v0.14.0`); o job sai `FALHOU`,
+       com esse comando no fim do log que a tela mostra. Pular em silêncio deixaria o portão verde sem a conferência.
+     - **Quando roda.** O job vem depois do `e2e-sync` (sobe o PostgreSQL 16 local e repete o `pnpm install`, como
+       ele) e usa o `DATABASE_URL` do 16. No `--mudancas` é escolhido pela saída `e2e` do `.github/scripts/mudancas.sh`
+       (`SAIDA_MUDANCAS`), que já cobre `apps/api` (as migrações inclusive), `packages/` e os arquivos da raiz; ela
+       liga também com uma mudança em `apps/pdv`, o que só custa tempo. O mapa caminho → jobs continua num lugar só.
+     - **O que cada PR acrescenta.** O PR que faz descer uma linha nova a semeia no `test/e2e-pdv/servidor.ts`, para o
+       PDV das tags recebê-la e o `conferir-compatibilidade.ts` ver o cursor passar dela; o PR-24 acrescenta, nos blocos
+       que os criam, o cliente com saldo de comodato, a relevância de motivo `comodato` e um alias.
+     - **Tempo:** 541 s para as duas tags na sessão (25/12/2026), ~4,5 min cada: a extração por `git archive`, o build
+       Release do PDV da tag e o e2e dele (o roteiro do 30.7 é a maior parte). A rodada completa passa de ~40 para ~50 min.
+     Testes: `scripts/testar-verificar-local.sh` roda o `compatibilidade.sh` de verdade numa raiz falsa com uma lista
+     de tags inventada (comentário, linha vazia e tabulação inclusive; a de verdade muda com as versões em uso e pode
+     ficar com uma tag só, então dela o teste confere só o formato: ao menos uma tag, todas `pdv-vX.Y.Z`), com a API
+     do e2e e o `dotnet` dublês: o job aparece na tabela e roda com
+     `--so compatibilidade` (a API uma vez por tag no PostgreSQL 16, o e2e no `apps/pdv` extraído de cada tag, nunca no
+     desta árvore, e a conferência na ordem da lista com a versão de cada tag; a API derrubada no fim), é escolhido
+     pela saída `e2e` do `--mudancas` (e pulado sem ela) e, com uma tag apagada do clone, sai `FALHOU` sem subir a
+     API nem rodar o PDV, com o `git fetch` na tela. A matriz de verdade, com as duas tags, verde na sessão.
 
 ## O que ainda não foi feito (Fase 0)
 

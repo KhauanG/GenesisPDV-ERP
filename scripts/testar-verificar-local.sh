@@ -8,7 +8,11 @@
 # morta (e a de outro usuário, viva), o dockerd subido antes do PostgreSQL 18 quando o Docker está fora do ar, o
 # install nas integrações, o passo do Drizzle que gera migração, o build atrás do proxy (rede do host, build-args e as
 # bases com o certificado), --so, --pular, opção ou job desconhecido, o --mudancas com a árvore de trabalho
-# (inclusive arquivo não commitado) e o job opcional pdv-instalador (pulado com o aviso quando falta o Wine). As
+# (inclusive arquivo não commitado), o job opcional pdv-instalador (pulado com o aviso quando falta o Wine) e o job
+# compatibilidade (F3-B37A) com o compatibilidade.sh de verdade e uma lista de tags inventada (as tags da lista, na
+# ordem, com a API e o dotnet dublês; escolhido pela saída e2e do --mudancas; reprovado, sem subir nada e com o `git
+# fetch` na tela, quando falta uma tag no clone); do tags-compatibilidade.txt de verdade, só o formato (ao menos uma
+# tag, todas pdv-vX.Y.Z), porque o conteúdo dele muda com as versões em uso nas lojas. As
 # variáveis de configuração do script vêm sujas do ambiente de propósito: o job `scripts` da verificação de verdade
 # roda este teste com o ambiente dela, e a cópia na raiz falsa não pode usá-las (com VERIFICACAO_LOCAL_LOGS, apagaria
 # e reescreveria os logs reais).
@@ -58,6 +62,14 @@ for s in infra/producao/backup/testar-genesis-backup.sh infra/producao/backup/te
   apps/pdv/instalador/linux-wine/teste/testar-publicar-release.sh; do
   printf '#!/usr/bin/env bash\necho "%s $(pwd)" >>"$REGISTRO"\n' "$s" >"$RAIZ/$s"
 done
+# A matriz de compatibilidade de verdade e os arquivos que ela extrai de cada tag. A lista de tags é do teste, com tags
+# inventadas, comentário, linha vazia e tabulação: a de verdade muda com as versões em uso (pode ficar com uma tag só)
+# e o teste não pode depender dela; o formato da de verdade é conferido à parte, logo abaixo.
+cp "$AQUI/../apps/api/test/e2e-pdv/compatibilidade.sh" "$RAIZ/apps/api/test/e2e-pdv/"
+printf '# lista do teste\npdv-v9.0.0 # o mais antigo (inventado)\n\n\tpdv-v9.1.0\npdv-v9.1.2\n' \
+  >"$RAIZ/apps/api/test/e2e-pdv/tags-compatibilidade.txt"
+echo '{}' >"$RAIZ/apps/api/test/e2e-pdv/estado.exemplo.json"
+echo 'root = true' >"$RAIZ/.editorconfig"
 cat >"$RAIZ/apps/api/test/e2e-pdv/rodar.sh" <<'EOF'
 #!/usr/bin/env bash
 echo "rodar.sh $* DATABASE_URL=$DATABASE_URL E2E_LOG_API=$E2E_LOG_API RELATORIOS=$GENESIS_E2E_RELATORIOS" >>"$REGISTRO"
@@ -69,17 +81,28 @@ echo "mudancas.sh $*" >>"$REGISTRO"
 echo "Motivo: local"
 cat "$DUBLE/mudancas"
 EOF
-chmod +x "$RAIZ"/scripts/*.sh "$RAIZ"/apps/api/test/e2e-pdv/rodar.sh "$RAIZ"/.github/scripts/*.sh \
+chmod +x "$RAIZ"/scripts/*.sh "$RAIZ"/apps/api/test/e2e-pdv/*.sh "$RAIZ"/.github/scripts/*.sh \
   "$RAIZ"/apps/pdv/instalador/linux-wine/*.sh "$RAIZ"/apps/pdv/instalador/linux-wine/teste/*.sh
 printf '.verificacao-local/\n' >"$RAIZ/.gitignore"
 git -C "$RAIZ" init -q -b main
 git -C "$RAIZ" add -A
 git -C "$RAIZ" -c user.name=teste -c user.email=teste@exemplo.invalid commit -qm inicio
+# As tags da lista, todas no commit inicial (o compatibilidade.sh extrai o apps/pdv de cada uma).
+TAGS_COMPAT=(pdv-v9.0.0 pdv-v9.1.0 pdv-v9.1.2)
+for tag in "${TAGS_COMPAT[@]}"; do git -C "$RAIZ" tag "$tag"; done
+# A lista de verdade: ao menos uma tag (o compatibilidade.sh recusa a vazia) e todas no formato pdv-vX.Y.Z. Quantas e
+# quais é decisão de quem a mantém (o mais antigo em uso e as publicadas desde ele), não deste teste.
+mapfile -t TAGS_REAIS < <(sed 's/#.*//' "$AQUI/../apps/api/test/e2e-pdv/tags-compatibilidade.txt" | tr -s ' \t' '\n' | grep . || true)
+((${#TAGS_REAIS[@]} >= 1)) || { echo 'apps/api/test/e2e-pdv/tags-compatibilidade.txt sem nenhuma tag' >&2; exit 1; }
+for tag in "${TAGS_REAIS[@]}"; do
+  [[ $tag =~ ^pdv-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "tags-compatibilidade.txt: tag fora do formato pdv-vX.Y.Z: $tag" >&2; exit 1; }
+done
 
 # --- Dublês -----------------------------------------------------------------------------------------------------------
 # pnpm: registra os argumentos, o DATABASE_URL e os tetos da trava. $DUBLE/falhar-pg18: a integração no PostgreSQL 18
 # (porta 55432) falha; $DUBLE/travar-pg18: ela fica parada até ser morta (o teste manda SIGTERM; o PID do sleep vai
-# em $DUBLE/travado); $DUBLE/drizzle-novo: o db:gerar:empresa cria uma migração (schema alterado sem migração).
+# em $DUBLE/travado); $DUBLE/drizzle-novo: o db:gerar:empresa cria uma migração (schema alterado sem migração). A API
+# do e2e (servidor.ts) grava o estado pronto e fica no ar até o compatibilidade.sh derrubá-la.
 cat >"$BIN/pnpm" <<'EOF'
 #!/usr/bin/env bash
 echo "pnpm $* | DATABASE_URL=${DATABASE_URL:-} TETOS=${TETO_TRAVA_VERSAO_MS:-}/${TETO_TRAVA_CARGA_MS:-}" >>"$REGISTRO"
@@ -95,12 +118,17 @@ case "$*" in
     fi
     ;;
   *db:gerar:empresa*) [[ -e $DUBLE/drizzle-novo ]] && echo 'create table x();' >apps/api/drizzle/empresa/0001_novo.sql ;;
+  *test/e2e-pdv/servidor.ts*)
+    echo '{"nomeBanco":"genesis_emp_teste"}' >"$E2E_ESTADO"
+    echo $$ >>"$DUBLE/apis"
+    exec sleep 30
+    ;;
 esac
 exit 0
 EOF
 cat >"$BIN/dotnet" <<'EOF'
 #!/usr/bin/env bash
-echo "dotnet $* | cwd=$(pwd) TETO=${GENESISPDV_TETO_CONSULTA_MS:-}" >>"$REGISTRO"
+echo "dotnet $* | cwd=$(pwd) TETO=${GENESISPDV_TETO_CONSULTA_MS:-} E2E=${GENESIS_E2E_API:-}" >>"$REGISTRO"
 EOF
 # docker: info ok (com $DUBLE/docker-parado, só depois que o dublê do dockerd subiu), o run do PostgreSQL 18 publica a
 # porta 55432, o compose devolve 2 serviços somando 2.048 MiB.
@@ -188,6 +216,9 @@ em_ordem 'pnpm install --frozen-lockfile' 'pnpm format:check' 'pnpm lint' 'pnpm 
   "apps/pdv/instalador/linux-wine/gerar-instalador.sh $RAIZ" "apps/pdv/instalador/linux-wine/testar-instalador.sh $RAIZ" \
   'dotnet build tests/GenesisPDV.E2E.Tests --no-restore -c Release' \
   "rodar.sh -c Release --no-build DATABASE_URL=postgres://genesis:genesis_dev@127.0.0.1:5432/genesis_control E2E_LOG_API=$LOGS/e2e-sync/e2e-api.log" \
+  "pnpm --dir $RAIZ/apps/api exec tsx test/e2e-pdv/servidor.ts | DATABASE_URL=postgres://genesis:genesis_dev@127.0.0.1:5432/genesis_control" \
+  'dotnet test --project tests/GenesisPDV.E2E.Tests -c Release --fail-skips on --minimum-expected-tests 5' \
+  "test/e2e-pdv/conferir-compatibilidade.ts" \
   'shellcheck -x -S warning scripts/' "scripts/testar-verificar-local.sh $RAIZ" \
   "apps/pdv/instalador/linux-wine/teste/testar-gerar-instalador.sh $RAIZ" \
   "apps/pdv/instalador/linux-wine/teste/testar-publicar-release.sh $RAIZ" "scripts/testar-acompanhar-implantacao.sh $RAIZ"
@@ -195,7 +226,7 @@ grep -q '^shellcheck .*infra/producao/vigia/\*\.sh' "$REGISTRO" || falha 'o shel
 grep -q '^shellcheck .*scripts/.*apps/pdv/instalador/linux-wine/gerar-instalador\.sh.*linux-wine/teste/testar-publicar-release\.sh' "$REGISTRO" ||
   falha 'o shellcheck do job scripts não cobre os scripts do instalador pelo Wine'
 grep -q -- '--network host' "$REGISTRO" && falha 'sem proxy, o build não deveria usar a rede do host'
-for j in ts integracao-pg16 integracao-pg18 imagens pdv pdv-formatacao pdv-instalador e2e-sync scripts; do
+for j in ts integracao-pg16 integracao-pg18 imagens pdv pdv-formatacao pdv-instalador e2e-sync compatibilidade scripts; do
   [[ $(resultado "$j") == ok ]] || falha "job $j: '$(resultado "$j")' em vez de ok"
   [[ -s $LOGS/$j.log ]] || falha "sem o log do job $j"
 done
@@ -237,7 +268,7 @@ rodar "$VL"
 rm -f "$DUBLE/falhar-pg18"
 [[ $STATUS == 1 ]] || falha "com falha forçada saiu com $STATUS (esperado 1)"
 [[ $(resultado integracao-pg18) == FALHOU ]] || falha "integracao-pg18: '$(resultado integracao-pg18)'"
-for j in ts integracao-pg16 imagens pdv pdv-formatacao pdv-instalador e2e-sync scripts; do
+for j in ts integracao-pg16 imagens pdv pdv-formatacao pdv-instalador e2e-sync compatibilidade scripts; do
   [[ $(resultado "$j") == ok ]] || falha "job $j depois da falha: '$(resultado "$j")'"
 done
 grep -q '| integracao-pg18 — .* | FALHOU |' "$T/saida" || falha 'a tabela da tela não mostra o FALHOU'
@@ -353,10 +384,20 @@ read -r _ base ponta < <(grep '^mudancas.sh ' "$REGISTRO")
 for j in pdv pdv-formatacao pdv-instalador scripts; do
   [[ $(resultado "$j") == ok ]] || falha "--mudancas: $j '$(resultado "$j")'"
 done
-for j in ts integracao-pg16 integracao-pg18 imagens e2e-sync; do
+for j in ts integracao-pg16 integracao-pg18 imagens e2e-sync compatibilidade; do
   [[ $(resultado "$j") == 'pulado (sem mudanças)' ]] || falha "--mudancas: $j '$(resultado "$j")'"
 done
 rm -f "$RAIZ/nao-commitado.txt"
+# Só a saída e2e (o que muda na API, nas migrações ou no shared a liga): o e2e-sync e a matriz de compatibilidade rodam.
+printf 'ts=false\npdv=false\nimagens=false\ne2e=true\n' >"$DUBLE/mudancas"
+rodar "$VL" --mudancas HEAD
+[[ $STATUS == 0 ]] || falha "--mudancas só com o e2e saiu com $STATUS"
+for j in e2e-sync compatibilidade scripts; do
+  [[ $(resultado "$j") == ok ]] || falha "--mudancas e2e: $j '$(resultado "$j")'"
+done
+for j in ts integracao-pg16 integracao-pg18 imagens pdv pdv-formatacao pdv-instalador; do
+  [[ $(resultado "$j") == 'pulado (sem mudanças)' ]] || falha "--mudancas e2e: $j '$(resultado "$j")'"
+done
 rodar "$VL" --mudancas nao-existe
 [[ $STATUS == 2 ]] || falha "--mudancas com base inexistente saiu com $STATUS"
 confere '--mudancas: árvore de trabalho num commit solto (sem mexer no HEAD nem no índice), jobs pela saída do mudancas.sh'
@@ -372,6 +413,34 @@ grep -q 'o Wine não está instalado' "$LOGS/resumo.md" || falha 'sem o aviso do
 grep -q '^apps/pdv/instalador/linux-wine/\(gerar\|testar\)-instalador\.sh ' "$REGISTRO" && falha 'sem o Wine, rodou o instalador'
 [[ $(resultado scripts) == ok ]] || falha 'sem o Wine, o job scripts não rodou'
 confere 'sem o Wine: pdv-instalador pulado com o aviso (tela e resumo), rodada verde'
+
+# 9. Matriz de compatibilidade: cada tag da lista, na ordem, com a API desta árvore no PostgreSQL 16 e o e2e DA TAG
+#    (extraído num diretório temporário), conferida pela versão; a API (o dublê) sai no fim de cada tag.
+rm -f "$DUBLE/apis"
+rodar "$VL" --so compatibilidade
+[[ $STATUS == 0 && $(resultado compatibilidade) == ok ]] || falha "compatibilidade: saída $STATUS, '$(resultado compatibilidade)'"
+[[ $(grep -c 'test/e2e-pdv/servidor.ts | DATABASE_URL=postgres://genesis:genesis_dev@127.0.0.1:5432/genesis_control' "$REGISTRO") == "${#TAGS_COMPAT[@]}" ]] ||
+  falha 'a API do e2e não subiu uma vez por tag, no PostgreSQL 16'
+[[ $(grep -c '^dotnet test --project tests/GenesisPDV.E2E.Tests -c Release --fail-skips on --minimum-expected-tests 5 | cwd=.*/apps/pdv TETO= E2E=http://127.0.0.1:3397/$' "$REGISTRO") == "${#TAGS_COMPAT[@]}" ]] ||
+  falha 'o e2e da tag não rodou uma vez por tag (no apps/pdv extraído, contra a API do e2e)'
+grep -q "^dotnet .* | cwd=$RAIZ/" "$REGISTRO" && falha 'a matriz rodou o PDV desta árvore, e não o da tag'
+esperado=()
+for tag in "${TAGS_COMPAT[@]}"; do esperado+=("conferir-compatibilidade.ts" "${tag#pdv-v}"); done
+[[ $(sed -n 's/^pnpm .*conferir-compatibilidade\.ts [^ ]* \([0-9.]*\) .*/conferir-compatibilidade.ts \1/p' "$REGISTRO" | tr '\n' ' ') == "$(printf '%s %s ' "${esperado[@]}")" ]] ||
+  falha "a conferência não seguiu as tags da lista (${TAGS_COMPAT[*]})"
+while read -r api; do kill -0 "$api" 2>/dev/null && falha "a API do e2e (dublê, PID $api) ficou no ar"; done <"$DUBLE/apis"
+grep -q "compatibilidade: ${TAGS_COMPAT[-1]}: ok" "$LOGS/compatibilidade.log" || falha 'o log do job não traz o resumo por tag'
+confere "compatibilidade: as tags do tags-compatibilidade.txt (${TAGS_COMPAT[*]}; a lista de verdade com ${#TAGS_REAIS[@]} tag(s) no formato), na ordem, contra a API desta árvore"
+
+# 9b. Uma tag da lista ausente no clone: o job falha antes de subir a API, e a tela mostra o `git fetch` que a traz.
+git -C "$RAIZ" tag -d "${TAGS_COMPAT[-1]}" >/dev/null
+rodar "$VL" --so compatibilidade
+git -C "$RAIZ" tag "${TAGS_COMPAT[-1]}"
+[[ $STATUS == 1 && $(resultado compatibilidade) == FALHOU ]] || falha "tag ausente: saída $STATUS, '$(resultado compatibilidade)'"
+grep -q "git fetch origin tag ${TAGS_COMPAT[-1]}\$" "$T/saida" || falha 'tag ausente: a tela não mostra o git fetch que a traz'
+grep -q 'servidor.ts\|^dotnet\|conferir-compatibilidade' "$REGISTRO" && falha 'tag ausente: a matriz subiu a API ou rodou o PDV de alguma tag'
+grep -q 'pulado' <<<"$(resultado compatibilidade)" && falha 'tag ausente saiu como pulado'
+confere 'compatibilidade: tag ausente no clone reprova o job sem subir nada, com o git fetch na tela'
 
 [[ ! -e $VERIFICACAO_LOCAL_LOGS ]] || falha 'uma rodada escreveu na pasta de logs de quem chamou (VERIFICACAO_LOCAL_LOGS)'
 confere 'nenhuma rodada usou VERIFICACAO_LOCAL_LOGS, VERIFICAR_PG16_URL, o mudancas.sh nem a imagem de quem chamou'

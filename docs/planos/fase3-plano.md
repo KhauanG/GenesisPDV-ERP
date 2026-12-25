@@ -1562,6 +1562,12 @@ corpo do PR-17.
 - **Testes:** `scripts/testar-verificar-local.sh` (o job aparece, roda com `--so compatibilidade`, é escolhido pelo `--mudancas` e falha
   sem a tag); a matriz verde com as duas tags; o tempo medido vai no CONTRIBUTING.
 - **Pronto:** nenhum PR de nuvem fica verde no portão sem o caixa instalado ter vendido contra a API nova.
+- [**Feito (F3-B37A)** (README da API › decisão 263; SYNC 17.2; D211): como descrito. O `compatibilidade.sh` confere todas as
+  tags antes de subir a API e sai com 2 e o `git fetch origin tag ...` das que faltam; o job vem depois do `e2e-sync`, no
+  PostgreSQL 16 local. O `testar-verificar-local.sh` roda o `compatibilidade.sh` e a lista de verdade numa raiz falsa (API e
+  `dotnet` dublês). O `pdv-v0.14.1` (as correções de 24/12/2026) entra na lista quando a tag existir; o `pdv-v0.10.0` saiu.
+  Medida na sessão: 541 s para as duas tags, no CONTRIBUTING. O cliente com saldo de comodato, a relevância `comodato` e o
+  alias entram no `servidor.ts` nos blocos que os criam (F3-B37, F3-B39).]
 - **Depende de:** nada.
 
 #### F3-B37 – `pessoa.criada_no_caixa` na nuvem, com mescla por CPF (SYNC 9.18; MD 3.5.2, 4.4.9)
