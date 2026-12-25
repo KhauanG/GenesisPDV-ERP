@@ -28,8 +28,9 @@
 #                    "pulado", com o aviso
 #   e2e-sync         API local + PDV headless (apps/api/test/e2e-pdv/rodar.sh)
 #   scripts          só local: shellcheck de scripts/, .github/scripts/ e apps/pdv/instalador/linux-wine/, o teste
-#                    deste script e os testes de unidade do gerar-instalador.sh, do publicar-release.sh e do
-#                    acompanhar-implantacao.sh (e do aviso do pedir-implantacao.sh)
+#                    deste script e os testes de unidade do gerar-instalador.sh, do publicar-release.sh, do
+#                    acompanhar-implantacao.sh (e do aviso do pedir-implantacao.sh) e do versao-release-pdv.sh (a
+#                    decisão do workflow "PDV release" e a conferência do YAML dele; OP-B11)
 #
 # Não coberto aqui (só o Windows de verdade faz: o runner, quando a cota voltar, ou o primeiro caixa): a impressora de
 # teste do spooler (SpoolerWindowsTests) e, do instalador, o que o Wine não reproduz (testar-instalador.ps1): a
@@ -513,6 +514,8 @@ job_scripts() {
   passo 'Teste do publicar-release.sh (gh falso)' bash apps/pdv/instalador/linux-wine/teste/testar-publicar-release.sh ||
     return 1
   passo 'Teste do acompanhar-implantacao.sh (curl e date falsos)' bash scripts/testar-acompanhar-implantacao.sh || return 1
+  passo 'Teste do versao-release-pdv.sh (gh falso) e do YAML do PDV release' bash .github/scripts/testar-versao-release-pdv.sh ||
+    return 1
 }
 
 # ---------------------------------------------------------------------------------------------------------------------

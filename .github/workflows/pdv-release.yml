@@ -1,26 +1,41 @@
-# Release do PDV (implantação I3; README do PDV › "Instalar na loja" e decisões 62 e 80): numa tag pdv-vX.Y.Z (ou à
-# mão) gera o instalador do Windows com essa versão, testa como o CI e publica o GitHub Release com o .exe e o
-# .exe.sha256. Só Windows desde 05/11/2026 (decisão do dono; README › decisão 80): as lojas usam só Windows e o .deb
-# saiu. Sem segredos obrigatórios: com PDV_CERT_PFX_BASE64 e PDV_CERT_SENHA o instalador e o executável saem
-# assinados; sem eles, o Windows mostra o aviso do SmartScreen (o README explica o que fazer).
+# Release do PDV (implantação I3; README do PDV › "Instalar na loja" e decisões 62, 80 e 128): gera o instalador do
+# Windows com a versão, testa como o CI e publica o GitHub Release pdv-vX.Y.Z com o .exe e o .exe.sha256. Só Windows
+# desde 05/11/2026 (decisão do dono; README › decisão 80): as lojas usam só Windows e o .deb saiu. Sem segredos
+# obrigatórios: com PDV_CERT_PFX_BASE64 e PDV_CERT_SENHA o instalador e o executável saem assinados; sem eles, o Windows
+# mostra o aviso do SmartScreen (o README explica o que fazer).
+#
+# Quando publica (OP-B11, D282; README do PDV › decisão 128; a decisão fica no .github/scripts/versao-release-pdv.sh):
+# - sozinho, no push da main que muda a <Version> do apps/pdv/Directory.Build.props para uma versão maior que a do
+#   release publicado mais alto e ainda sem tag nem release (o push que não muda a versão só roda o job leve que
+#   decide); o vigia da VPS põe o release novo na página de download sozinho (infra/producao/README.md › Vigia);
+# - à mão (Run workflow na main, "publicar" marcado), do commit da execução ou de um "commit" anterior da main com a
+#   mesma <Version> (ex.: a versão que a ponta da main já passou);
+# - na tag pdv-vX.Y.Z, como antes (o filtro de paths não vale para push de tag).
 #
 # Proteções (README › decisão 62): os dois segredos ficam no ambiente "release-pdv", com regra de implantação só para a
-# main e as tags pdv-v* (protegidas por ruleset), e só o job do Windows de uma publicação usa esse ambiente; publicar
-# exige o commit na main (à mão, só rodando na main) e a tag pdv-vX.Y.Z, se já existe, apontando para este commit; um
-# release que já tem arquivos nunca é sobrescrito sem "substituir" marcado (e aí só com o mesmo commit da tag).
+# main e as tags pdv-v*, e só o job do Windows de uma publicação usa esse ambiente; publicar exige o commit na main (à
+# mão, só rodando na main) e a tag pdv-vX.Y.Z, se já existe, apontando para esse commit; um release que já tem arquivos
+# nunca é sobrescrito sem "substituir" marcado (e aí só com o mesmo commit da tag). A tag e o release criados pelo token
+# do workflow não disparam outro workflow (o push: tags não roda de novo).
 name: PDV release
 
 on:
   push:
+    branches: [main]
     tags: ['pdv-v*']
+    paths: ['apps/pdv/Directory.Build.props']
   workflow_dispatch:
     inputs:
       versao:
-        description: 'Versão X.Y.Z (vazio = a do apps/pdv/Directory.Build.props)'
+        description: 'Versão X.Y.Z (vazio = a do apps/pdv/Directory.Build.props do commit)'
+        required: false
+        default: ''
+      commit:
+        description: 'Commit da main a publicar, os 40 caracteres (vazio = o desta execução); a <Version> dele tem de ser a do release'
         required: false
         default: ''
       publicar:
-        description: 'Criar o GitHub Release pdv-vX.Y.Z (e a tag) neste commit; só na main (desmarcado: só os artefatos)'
+        description: 'Criar o GitHub Release pdv-vX.Y.Z (e a tag) no commit (o informado ou o desta execução); só na main (desmarcado: só os artefatos)'
         type: boolean
         default: false
       substituir:
@@ -28,8 +43,13 @@ on:
         type: boolean
         default: false
 
+# Um grupo por push (o ref e o commit) e um por ref à mão, sem cancelar a que roda. Num grupo só o GitHub guarda a mais
+# nova das execuções pendentes e cancela as outras; o push decide pela <Version> do `before`, então o push que subiu a
+# versão e foi cancelado na fila nunca mais publicaria (o seguinte já vê a versão igual). Por commit, cada push tem a
+# execução dele; as versões, e portanto as tags, são distintas, e o job do release recusa a tag em outro commit. Os
+# disparos à mão seguidos na mesma ref continuam na fila de antes (o mais novo dos pendentes fica).
 concurrency:
-  group: pdv-release-${{ github.ref }}
+  group: pdv-release-${{ github.event_name == 'push' && format('{0}-{1}', github.ref, github.sha) || github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -47,55 +67,35 @@ jobs:
     timeout-minutes: 5
     outputs:
       versao: ${{ steps.versao.outputs.versao }}
+      commit: ${{ steps.versao.outputs.commit }}
       publicar: ${{ steps.versao.outputs.publicar }}
+      executar: ${{ steps.versao.outputs.executar }}
     steps:
+      # Histórico inteiro: a versão do commit anterior (before), o commit informado e a origin/main.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      # A tag manda (pdv-v1.2.3 → 1.2.3); à mão, a informada ou a do Directory.Build.props (a fonte única).
-      - name: Resolve a versão
+      # A tag manda (pdv-v1.2.3 → 1.2.3); no push da main, a <Version> que mudou; à mão, a informada ou a do
+      # Directory.Build.props do commit (a fonte única). O script explica cada caso e escreve o resumo.
+      - name: Decide a versão, o commit e se publica
         id: versao
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-          INFORMADA: ${{ inputs.versao }}
-          PUBLICAR: ${{ github.ref_type == 'tag' || inputs.publicar }}
-        run: |
-          props=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' apps/pdv/Directory.Build.props)
-          if [ -n "$TAG" ]; then
-            versao=${TAG#pdv-v}
-          elif [ -n "$INFORMADA" ]; then
-            versao=$INFORMADA
-          else
-            versao=$props
-          fi
-          if ! [[ $versao =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::versão inválida '$versao' (tag pdv-vX.Y.Z)"
-            exit 1
-          fi
-          if [ "$versao" != "$props" ]; then
-            echo "::warning::versão $versao diferente da <Version> $props do apps/pdv/Directory.Build.props (a do release vale)"
-          fi
-          # Publicar só código que está na main: à mão, rodando na própria main; numa tag, o commit dela já na main (uma
-          # tag pdv-v* posta num commit de branch não vira release oficial).
-          if [ "$PUBLICAR" = "true" ]; then
-            if [ -z "$TAG" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
-              echo "::error::publicar só rodando na main (esta execução é de $GITHUB_REF); sem publicar, os artefatos saem normalmente"
-              exit 1
-            fi
-            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-              echo "::error::o commit $GITHUB_SHA não está na main: o release oficial sai só de commit da main"
-              exit 1
-            fi
-          fi
-          {
-            echo "versao=$versao"
-            echo "publicar=$PUBLICAR"
-          } >>"$GITHUB_OUTPUT"
+          EVENTO: ${{ github.event_name }}
+          ANTES: ${{ github.event.before }}
+          VERSAO_INFORMADA: ${{ inputs.versao }}
+          COMMIT_INFORMADO: ${{ inputs.commit }}
+          PUBLICAR: ${{ inputs.publicar || false }}
+          SUBSTITUIR: ${{ inputs.substituir || false }}
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/versao-release-pdv.sh
 
   windows:
     name: Instalador do Windows
     needs: versao
+    # No push da main que não publica (a versão não mudou, não subiu ou já tem release), nada mais roda.
+    if: needs.versao.outputs.executar == 'true'
     runs-on: windows-latest
     timeout-minutes: 40
     # Só a publicação entra no ambiente com os segredos do certificado (regra de implantação: main e tags pdv-v*); a
@@ -106,7 +106,11 @@ jobs:
         working-directory: apps/pdv
         shell: pwsh
     steps:
+      # O commit decidido (à mão, pode ser um anterior da main), não o da execução.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.versao.outputs.commit }}
+          persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: apps/pdv/global.json
@@ -159,12 +163,15 @@ jobs:
           (cd dist && sha256sum -c ./*.sha256)
           ls -la dist
 
-      # Nunca troca os binários de uma tag por outro commit: a tag que já existe tem de apontar para este; um release que
-      # já tem arquivos só é refeito com "substituir" marcado (re-execução do mesmo commit); senão, cria tag e release aqui.
+      # Nunca troca os binários de uma tag por outro commit: a tag que já existe tem de apontar para o commit decidido; um
+      # release que já tem arquivos só é refeito com "substituir" marcado (re-execução do mesmo commit); um rascunho
+      # (de uma execução interrompida ou feito no site) para aqui, para alguém conferir; senão, cria tag e release no
+      # commit decidido (--target), que à mão pode ser anterior à ponta da main.
       - name: Cria o release (ou completa o deste commit)
         env:
           GH_TOKEN: ${{ github.token }}
           VERSAO: ${{ needs.versao.outputs.versao }}
+          COMMIT: ${{ needs.versao.outputs.commit }}
           SUBSTITUIR: ${{ inputs.substituir || false }}
         run: |
           tag="pdv-v$VERSAO"
@@ -176,39 +183,48 @@ jobs:
             "tag "*) commit_tag=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/${ref#tag }" --jq .object.sha) ;;
             *) commit_tag= ;;
           esac
-          if [ -n "$commit_tag" ] && [ "$commit_tag" != "$GITHUB_SHA" ]; then
-            echo "::error::a tag $tag já existe no commit $commit_tag, e esta execução é do $GITHUB_SHA: suba a versão (nova tag), nunca troque os binários de uma tag"
+          if [ -n "$commit_tag" ] && [ "$commit_tag" != "$COMMIT" ]; then
+            echo "::error::a tag $tag já existe no commit $commit_tag, e esta execução publica o $COMMIT: suba a versão (nova tag), nunca troque os binários de uma tag"
             exit 1
           fi
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            rascunho=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)
+            if [ "$rascunho" = "true" ]; then
+              echo "::error::o release $tag está em rascunho (execução interrompida ou feito no site): confira-o em Releases (o commit e os arquivos), apague o rascunho e rode de novo, ou publique-o pelo site (README do PDV › decisão 128)"
+              exit 1
+            fi
             arquivos=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')
             if [ "$arquivos" -gt 0 ] && [ "$SUBSTITUIR" != "true" ]; then
               echo "::error::o release $tag já tem $arquivos arquivo(s): para refazê-los com este mesmo commit, rode à mão com \"substituir\" marcado"
               exit 1
             fi
             if [ "$arquivos" -gt 0 ]; then
-              echo "::warning::substituindo os $arquivos arquivo(s) do release $tag pelos deste build (mesmo commit $GITHUB_SHA da tag)"
+              echo "::warning::substituindo os $arquivos arquivo(s) do release $tag pelos deste build (mesmo commit $COMMIT da tag)"
               gh release upload "$tag" dist/* --repo "$GITHUB_REPOSITORY" --clobber
             else
               gh release upload "$tag" dist/* --repo "$GITHUB_REPOSITORY"
             fi
           else
-            gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "GenesisPDV $VERSAO" --notes "$notas"
+            gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$COMMIT" --title "GenesisPDV $VERSAO" --notes "$notas"
           fi
 
-      # As lojas baixam de download.<domínio> (não do GitHub), que só passa a oferecer esta versão na próxima
-      # Implantação (README de infra/producao › Página de download do PDV).
+      # As lojas baixam da página de download (não do GitHub). Desde o OP-B7 (D119) o vigia da VPS vê o release novo e o
+      # publica sozinho nos dois endereços da página (OP-B10, D281), fora das 17h à meia-noite (horário de Brasília);
+      # infra/producao/README.md › Vigia da implantação e Página de download do PDV.
       - name: Resumo
         env:
           VERSAO: ${{ needs.versao.outputs.versao }}
+          COMMIT: ${{ needs.versao.outputs.commit }}
         run: |
-          echo "::notice::Release pdv-v$VERSAO publicado. A página de download (download.grupoicebeer.com.br) só oferece esta versão depois da próxima Implantação (Actions › Implantação › Run workflow)."
+          echo "::notice::Release pdv-v$VERSAO publicado (commit $COMMIT). O vigia da VPS o põe na página de download sozinho, fora das 17h à meia-noite (horário de Brasília), em até uns 15 minutos."
           {
             echo "### GenesisPDV $VERSAO"
             echo
-            echo "Release \`pdv-v$VERSAO\` publicado com \`GenesisPDV-Setup-$VERSAO.exe\` e o \`.sha256\`."
+            echo "Release \`pdv-v$VERSAO\` publicado no commit \`$COMMIT\` com \`GenesisPDV-Setup-$VERSAO.exe\` e o \`.sha256\`."
             echo
-            echo "**A página de download só mostra esta versão depois da próxima implantação:** Actions › Implantação ›"
-            echo "Run workflow (branch \`main\`). Ela baixa este release, confere o sha256 e publica o instalador em"
-            echo "download.grupoicebeer.com.br (README de infra/producao › Página de download do PDV)."
+            echo "**A página de download se atualiza sozinha:** o vigia da VPS vê o release novo e publica o instalador em"
+            echo "<https://downloadgenesis.grupoicebeer.com.br> e <https://download.grupoicebeer.com.br> (os dois endereços),"
+            echo "fora das 17h à meia-noite (horário de Brasília), em até uns 15 minutos; dentro da janela, depois da"
+            echo "meia-noite. Confira em <https://download.grupoicebeer.com.br/pdv/atual.json> (a versão e o sha256)."
+            echo "A atualização dos caixas continua com o dono, um de cada vez (README do PDV › Instalar na loja)."
           } >>"$GITHUB_STEP_SUMMARY"

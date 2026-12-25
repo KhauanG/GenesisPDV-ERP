@@ -897,3 +897,27 @@ determinou em 24/12/2026 que **toda dúvida segue a recomendação**. Cada item 
   Merge liberado pelo dono (25/12/2026, 10h18 de Brasília): "Libero o merge na main do PR do endereço
   downloadgenesis.grupoicebeer.com.br (OP-B10), depois que a verificação completa e a revisão de segurança passarem,
   e o vigia pode implantar."
+
+## Publicação automática do PDV pelo GitHub Actions (25/12/2026)
+
+- **D282 — RESPONDIDA (25/12/2026): (A).** "Legal, faz dessa forma então" e "Libero o merge na main do PR da publicação automática do PDV (OP-B11), depois que a verificação completa e a revisão de segurança passarem, e autorizo religar o workflow PDV release e rodá-lo para publicar a 0.14.1 do commit d593ffe." A sessão religa o workflow e o roda para a 0.14.1 pela API depois do merge; se a API ou a rede recusar, os dois passos ficam com o dono, pelo celular (README do PDV › Release automático pelo Actions). Pedido do dono (25/12/2026):
+  "Automatize a publicação do Pdv nas paginas. Procure uma forma". O que se viu pela API do GitHub (só leitura), no
+  mesmo dia: o Actions **roda** de novo (a CI completa, com o Windows, passou em cada merge de 25/12); os releases
+  0.10.0 a 0.13.0 foram criados pelo próprio workflow "PDV release" e só o 0.14.0 à mão (D120); o vigia (D119) já
+  publica sozinho na página de download, nos dois endereços (D281), o release mais novo. O único passo à mão que
+  sobrava era criar o release no GitHub. Pergunta: **como publicar cada versão nova do PDV sem passo à mão?**
+  - ★**(A) recomendada:** religar o workflow "PDV release" (desligado pela D71) com um gatilho automático novo: o
+    merge na `main` que sobe a versão do PDV cria o release sozinho (o Windows do GitHub monta e testa o instalador),
+    e o vigia o põe na página fora das 17h à meia-noite. Uma versão de um commit anterior da `main` (o caso da 0.14.1,
+    do commit `d593ffe83f2bfc0b97e05016f969fbd97dfac264`, o merge do PR #26: a `main` já tem código do caixa posterior
+    com o mesmo número) o dono publica uma vez à mão, pelo celular (Run workflow com o commit). O portão não muda: o
+    release só sai de um merge que o dono liberou, depois da verificação local completa. A sessão continua sem
+    escrever no GitHub. O caminho pelo site (D120) fica de reserva para quando o Actions não rodar.
+  - (B) manter o release pelo site (D120): a sessão prepara, o dono cria o release em cada versão (uns 5 minutos).
+  - (C) religar o workflow só com os gatilhos de antes (a tag ou à mão): o dono criaria a tag ou rodaria o workflow em
+    cada versão.
+  Aplicado pela recomendação no OP-B11 (`docs/planos/operacao-sem-actions-plano.md`; README do PDV › Release
+  automático pelo Actions e decisão 128): o arquivo do workflow muda com o merge, mas nada roda antes de o dono
+  **religar o workflow** (Enable workflow em
+  https://github.com/KhauanG/GenesisPDV-ERP/actions/workflows/pdv-release.yml). Com a resposta acima, a sessão o
+  religa e o roda para a 0.14.1 pela API depois do merge; se a API ou a rede recusar, o dono faz pelo celular.
