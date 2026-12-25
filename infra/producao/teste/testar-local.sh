@@ -15,6 +15,10 @@
 #    monitoramento e o /api/saude/detalhada, o ensaio de desastre (os bancos apagados, `restaurar todos` do bucket,
 #    contagens de linhas e colação iguais às de antes), a memória (a soma do compose de produção = 3136 MiB, os picos
 #    da tarefa com 4 empresas, o banco e os arquivos sem estourar os limites) e uma segunda versão seguida de `voltar`.
+#    No fim, a cópia fora da VPS (BV-B5): um segundo RustFS no papel do Backblaze B2 (Object Lock compliance de 30 dias
+#    e uma chave que não apaga versões), o `copia-externa configurar` num terminal de mentira (python3), a cópia, o B2
+#    fora do ar e a volta, o ensaiar, o pico de memória e a VPS perdida de ponta a ponta (containers, volumes, versões
+#    e segredos apagados; os segredos do "cofre", o B2 e a chave privada trazem os bancos e os arquivos de volta).
 # 2. Ensaio da migração do Cloud SQL (BV-B3): a VPS do tempo do Cloud SQL (a release do commit TESTE_COMMIT_CLOUDSQL,
 #    tirada do git: o compose com o genesis-cloudsql-proxy, o implantar.sh, o instalar.sh e a imagem do backup de
 #    então, mais o override docker-compose.teste-cloudsql.yml: um PostgreSQL 18 no lugar do proxy, o "Cloud SQL de
@@ -94,7 +98,7 @@ confere() { printf '\033[1;32m✓\033[0m %s\n' "$*"; }
 parte() { [[ " $PARTES " == *" $1 "* ]]; }
 
 [ "$(id -u)" -eq 0 ] || falha "rode como root (sudo $0): o instalar.sh exige root (os segredos são do root, 600)."
-for programa in docker openssl curl jq git sha256sum; do
+for programa in docker openssl curl jq git sha256sum python3; do
   command -v "$programa" >/dev/null || falha "falta o $programa na máquina."
 done
 # Os nomes são os de produção: nunca numa máquina com o Genesis de verdade (a limpeza apagaria os volumes dele).
@@ -168,18 +172,20 @@ derrubar() {
   fi
   docker network rm genesis-interna genesis-web-arquivos >/dev/null 2>&1 || true
 }
+B2=genesis-teste-b2
 
 limpar() {
   local codigo=$?
   if [ "$MANTER" = 1 ]; then
     echo
     echo "Stack mantida em ${P:-$T}. Para derrubar (containers, volumes, redes e a pasta):"
-    echo "  docker rm -f -v \$(docker ps -aq --filter label=com.docker.compose.project=$PROJETO)"
+    echo "  docker rm -f -v $B2 \$(docker ps -aq --filter label=com.docker.compose.project=$PROJETO)"
     echo "  docker volume rm genesis-backup-trabalho ${VOLUMES_DADOS[*]}"
     echo "  docker network rm genesis-interna genesis-web-arquivos $REDE; rm -rf $T"
     exit $codigo
   fi
   passo "Limpeza"
+  docker rm -f -v "$B2" >/dev/null 2>&1 || true
   derrubar
   docker network rm "$REDE" >/dev/null 2>&1 || true
   local img v
@@ -340,8 +346,8 @@ conferir_chave_api() {
   [[ $c =~ ^200\ 200\ 204\ 200(\ 403){11}\ $ ]] ||
     falha "a chave da API (genesis-api) no RustFS: $c (esperado: 200 200 204 200 e o resto 403)"
   bib 's3 GET "" versioning= | grep -q "<Status>Enabled</Status>"' || falha "o versionamento mudou depois da conferência da chave da API"
-  bib "listar_chaves backups/$dia/" | grep -q genesis_control.dump || falha "o dump do dia sumiu depois da conferência da chave da API"
-  bib 'listar_versoes backups/estado.json' | grep -qF "$versao" || falha "a versão do estado.json sumiu depois da conferência da chave da API"
+  grep -q genesis_control.dump <<<"$(bib "listar_chaves backups/$dia/")" || falha "o dump do dia sumiu depois da conferência da chave da API"
+  grep -qF "$versao" <<<"$(bib 'listar_versoes backups/estado.json')" || falha "a versão do estado.json sumiu depois da conferência da chave da API"
   confere "a API entra no RustFS com a chave própria (genesis-api, sem as RUSTFS_*): grava, lê e apaga em emp/ e lê o backups/estado.json; não lê, grava nem apaga os dumps de backups/ (nem uma versão do estado.json), não lista o bucket nem as versões, não lê nem muda o versionamento, não apaga a política, não grava fora de emp/ (403); o versionamento e o dump intactos"
 }
 
@@ -474,7 +480,7 @@ testar_instalacao_nova() {
   [ "$(docker exec genesis-postgres stat -c %u /var/lib/postgresql/18/docker)" = 70 ] || falha "PGDATA sem o dono 70"
   [ "$(docker exec genesis-armazenamento stat -c %u /data)" = 10001 ] || falha "/data do RustFS sem o dono 10001"
   # BV-B8: o log do RustFS no stdout (girado pelo json-file), nada em /logs (sem o tmpfs que pedidos forjados enchiam).
-  docker logs genesis-armazenamento 2>&1 | grep -q 'logs outputs to stdout' ||
+  grep -q 'logs outputs to stdout' <<<"$(docker logs genesis-armazenamento 2>&1)" ||
     falha "o RustFS deveria mandar o log para o stdout (RUSTFS_OBS_LOG_DIRECTORY vazio)"
   ! docker inspect -f '{{json .HostConfig.Tmpfs}}' genesis-armazenamento | grep -q '"/logs"' || falha "o RustFS ainda com o tmpfs /logs"
   [ "$(docker inspect -f '{{.HostConfig.LogConfig.Type}} {{index .HostConfig.LogConfig.Config "max-size"}} {{index .HostConfig.LogConfig.Config "max-file"}}' genesis-armazenamento)" = 'json-file 10m 5' ] ||
@@ -509,7 +515,8 @@ testar_instalacao_nova() {
   req "$ERP" "$(url "$ERP" /vendas/consulta)" | grep -q '<div id="root">' || falha "erp: rota do SPA sem index.html"
   req "$ERP" -D - -o /dev/null "$(url "$ERP" /)" | grep -qi '^strict-transport-security' || falha "erp: sem HSTS"
   confere "$ERP: SPA servido (rotas caem no index.html), com HSTS"
-  req "$DOWNLOAD" "$(url "$DOWNLOAD" /)" | grep -q 'instalador do caixa ainda não foi publicado' || falha "download"
+  # Pela variável, não por pipe: o `grep -q` sai no primeiro achado e o curl morreria de SIGPIPE (pipefail).
+  grep -q 'instalador do caixa ainda não foi publicado' <<<"$(req "$DOWNLOAD" "$(url "$DOWNLOAD" /)")" || falha "download"
   req "$DOWNLOAD" -D - -o /dev/null "$(url "$DOWNLOAD" /)" | grep -qi "^content-security-policy: default-src 'none'" ||
     falha "download: sem a CSP"
   [ "$(req "$DOWNLOAD" -o /dev/null -w '%{http_code}' "$(url "$DOWNLOAD" /pdv/atual.json)")" = 404 ] ||
@@ -541,9 +548,10 @@ testar_instalacao_nova() {
   bkp agora || falha "backup agora"
   local dia pico_backup
   dia=$(docker exec genesis-backup date +%F)
-  bkp listar | grep -q "^$dia  ok  2 banco(s)" || falha "backup listar sem o dia $dia com 2 bancos: $(bkp listar)"
-  bkp listar "$dia" | grep -q "^genesis_emp_$codigo " || falha "o dia $dia não tem o genesis_emp_$codigo"
-  bkp estado | grep -q '^último backup: ok' || falha "backup estado: $(bkp estado)"
+  grep -q "^$dia  ok  2 banco(s)" <<<"$(bkp listar)" || falha "backup listar sem o dia $dia com 2 bancos: $(bkp listar)"
+  grep -q "^genesis_emp_$codigo " <<<"$(bkp listar "$dia")" || falha "o dia $dia não tem o genesis_emp_$codigo"
+  saida=$(bkp estado)
+  grep -q '^último backup: ok' <<<"$saida" || falha "backup estado: $saida"
   pico_backup=$(docker exec genesis-backup sh -c 'cat /sys/fs/cgroup/memory.peak 2>/dev/null || cat /sys/fs/cgroup/memory/memory.max_usage_in_bytes')
   [ "$pico_backup" -lt $((64 * 1048576)) ] || falha "pico do backup $((pico_backup / 1048576)) MiB (limite 64 MiB)"
   docker inspect -f '{{.Config.User}}' genesis-backup | grep -qx postgres || falha "backup não roda como postgres"
@@ -696,6 +704,7 @@ testar_instalacao_nova() {
   if [ "$SEM_ACTIONS" = 1 ]; then
     testar_sem_actions
   fi
+  testar_copia_externa "$codigo" "$senha_nova"
 }
 
 # Logs da API guardados de uma versão ($1) com o motivo ($2) na primeira linha (implantar.sh › guardar_logs_api).
@@ -890,6 +899,235 @@ testar_sem_actions() {
   confere "implantar-sem-actions.sh $VERSAO_C: imagens montadas pelo script, troca pelo implantar.sh, URLs públicas pelo Traefik, API $VERSAO_C no ar e o voltar para $VERSAO_A"
 }
 
+# O `copia-externa configurar` num terminal de mentira: responde às perguntas pelo texto delas, lê da tela a chave de
+# abrir as cópias e a cola de volta quando ela é pedida. A saída (a tela inteira) vai para o arquivo $1 e a chave para
+# $2. A primeira colagem vai errada de propósito.
+configurar_no_terminal() { # tela chave endpoint bucket id segredo
+  python3 - "$P/releases/$VERSAO_A/implantar.sh" "$@" <<'PY'
+import os, pty, re, sys, select, time
+script, tela, arquivo_chave, endpoint, bucket, chave_id, segredo = sys.argv[1:]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp("bash", ["bash", script, "copia-externa", "configurar"])
+respostas = [("COPIA_EXTERNA_ENDPOINT", endpoint), ("COPIA_EXTERNA_BUCKET", bucket), ("COPIA_EXTERNA_CHAVE_ID", chave_id),
+             ("COPIA_EXTERNA_CHAVE_SECRETA", segredo), ("Já guardou no cofre", ""), ("Cole a chave de abrir", "errada"),
+             ("Cole a chave de abrir", None)]
+tudo, visto, privada, fim = b"", 0, "", time.time() + 300
+while time.time() < fim:
+    if select.select([fd], [], [], 1)[0]:
+        try:
+            pedaco = os.read(fd, 65536)
+        except OSError:
+            break
+        if not pedaco:
+            break
+        tudo += pedaco
+    if not privada:
+        achada = re.search(rb"AGE-SECRET-KEY-1[0-9A-Z]{58}", tudo)
+        if achada:
+            privada = achada.group().decode()
+            with open(arquivo_chave, "w") as f:
+                f.write(privada + "\n")
+    if respostas:
+        texto = tudo[visto:].decode("utf-8", "ignore")
+        # A pergunta termina em ": " ou ") " (o cursor esperando).
+        if respostas[0][0] in texto and re.search(r"(: |\) )$", texto):
+            resposta = respostas.pop(0)[1]
+            visto = len(tudo)
+            os.write(fd, ((privada if resposta is None else resposta) + "\n").encode())
+with open(tela, "wb") as f:
+    f.write(tudo)
+_, estado = os.waitpid(pid, 0)
+sys.exit(os.waitstatus_to_exitcode(estado))
+PY
+}
+
+# O segundo RustFS, no papel do B2: a chave raiz dele só cria o bucket (Object Lock compliance, 30 dias) e o usuário da
+# cópia, com o que a chave do preparar-b2.ps1 pode (listar, ler, também as versões antigas, gravar e ler a trava do
+# bucket; nada de apagar).
+b2_como_raiz() { # comandos (com as funções do genesis-backup, no B2)
+  docker run --rm -i --network genesis-interna --entrypoint bash -e ARMAZENAMENTO_ENDPOINT="http://$B2:9000" -e ARMAZENAMENTO_REGIAO=us-east-005 \
+    -e ARMAZENAMENTO_BUCKET=copia-teste -e ARMAZENAMENTO_CHAVE_ACESSO="$B2_RAIZ" -e ARMAZENAMENTO_CHAVE_SECRETA="$B2_SEGREDO" \
+    -e DATABASE_URL=postgres://x:x@x/x -e B2_ID="${1:-}" -e B2_CHAVE="${2:-}" "genesis-backup:$VERSAO_A" \
+    -c 'source /usr/local/bin/genesis-backup && preparar_bucket && source /dev/stdin'
+}
+subir_b2() { # id e segredo da chave da cópia
+  docker run -d --name "$B2" --network genesis-interna -e RUSTFS_ACCESS_KEY="$B2_RAIZ" -e RUSTFS_SECRET_KEY="$B2_SEGREDO" \
+    -e RUSTFS_VOLUMES=/data -e RUSTFS_ADDRESS=0.0.0.0:9000 -e RUSTFS_CONSOLE_ENABLE=false \
+    "$(sed -n 's/^ *image: \(rustfs.rustfs:.*\)$/\1/p' "$PRODUCAO/docker-compose.yml" | head -n 1)" >/dev/null
+  for _ in $(seq 1 30); do
+    docker run --rm --network genesis-interna --entrypoint curl "genesis-backup:$VERSAO_A" -s -o /dev/null "http://$B2:9000/" && break
+    timeout 1 tail -f /dev/null || true
+  done
+  b2_como_raiz "$1" "$2" <<'FIM'
+s3 PUT '' '' -H 'x-amz-bucket-object-lock-enabled: true' -o /dev/null || exit 1
+echo '<ObjectLockConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><ObjectLockEnabled>Enabled</ObjectLockEnabled><Rule><DefaultRetention><Mode>COMPLIANCE</Mode><Days>30</Days></DefaultRetention></Rule></ObjectLockConfiguration>' >/tmp/trava
+s3 PUT '' 'object-lock=' --data-binary @/tmp/trava -H "Content-MD5: $(md5_base64 /tmp/trava)" -o /dev/null || exit 1
+echo '{"Version":"2012-10-17","Statement":[
+  {"Effect":"Allow","Action":["s3:ListBucket","s3:ListBucketVersions","s3:GetBucketObjectLockConfiguration"],"Resource":["arn:aws:s3:::copia-teste"]},
+  {"Effect":"Allow","Action":["s3:GetObject","s3:GetObjectVersion","s3:PutObject"],"Resource":["arn:aws:s3:::copia-teste/*"]}]}' >/tmp/politica
+jq -cn --arg s "$B2_CHAVE" '{secretKey: $s, status: "enabled"}' >/tmp/usuario
+admin PUT 'add-canned-policy?name=copia' --data-binary @/tmp/politica -H 'Content-Type: application/json' &&
+  admin PUT "add-user?accessKey=$B2_ID" --data-binary @/tmp/usuario -H 'Content-Type: application/json' &&
+  admin PUT "set-user-or-group-policy?policyName=copia&userOrGroup=$B2_ID&isGroup=false" || { echo "$MOTIVO_BUCKET" >&2; exit 1; }
+FIM
+}
+
+# esperar_detalhada FILTRO MENSAGEM: até o /api/saude/detalhada atender ao filtro do jq (o ultimo_backup tem cache de 60 s).
+esperar_detalhada() {
+  local fim=$((SECONDS + 90)) corpo
+  until corpo=$(detalhada "$API") && jq -e "$1" <<<"$corpo" >/dev/null; do
+    [ "$SECONDS" -lt "$fim" ] || falha "$2: $(jq -c .ultimo_backup <<<"$corpo")"
+    timeout 3 tail -f /dev/null || true
+  done
+}
+testar_copia_externa() { # código da empresa, senha do admin
+  local codigo=$1 senha=$2 id=chave-da-copia segredo versao=$VERSAO_A saida r pico dia ids f empresa_banco=genesis_emp_$1
+  local env_copia=$P/segredos/genesis-copia-externa.env chave=$P/chave-privada
+  passo "Cópia fora da VPS (BV-B5): um segundo RustFS no papel do Backblaze B2, com Object Lock e uma chave que não apaga"
+  [ "$(cat "$P/versoes/atual")" = "$versao" ] || falha "a cópia fora da VPS espera a versão $versao no ar"
+  ext() { impl "$versao" copia-externa "$@"; }
+  B2_RAIZ=raizb2 B2_SEGREDO=$(openssl rand -hex 16) segredo=$(openssl rand -hex 16)
+  subir_b2 "$id" "$segredo" || falha "o B2 de mentira não subiu"
+  ext testar >/dev/null 2>&1 && falha "copia-externa sem configurar deveria recusar"
+  ext configurar </dev/null >/dev/null 2>&1 && falha "configurar sem terminal deveria recusar"
+  saida=$(impl "$versao" estado 2>&1)
+  grep -q 'cópia fora da VPS: desligada' <<<"$saida" || falha "o estado deveria dizer que a cópia está desligada"
+  export COPIA_EXTERNA_PERMITIR_HTTP=1 COPIA_EXTERNA_REGIAO=us-east-005
+  configurar_no_terminal "$P/tela-errada" "$P/chave-errada" "http://$B2:9000" copia-teste "$id" chave-errada &&
+    falha "configurar com a chave do B2 errada deveria falhar"
+  [ ! -e "$env_copia" ] && [ ! -e "$env_copia.novo" ] || falha "o configurar que falhou deixou arquivo em segredos/"
+  configurar_no_terminal "$P/tela" "$chave" "http://$B2:9000" copia-teste "$id" "$segredo" ||
+    falha "configurar: $(sed 's/AGE-SECRET-KEY-1[0-9A-Z]*/<chave>/g' "$P/tela" | tail -n 30)"
+  unset COPIA_EXTERNA_PERMITIR_HTTP COPIA_EXTERNA_REGIAO
+  grep -q 'não confere (tentativa 1 de 3)' "$P/tela" && grep -q 'cópia fora da VPS funcionando' "$P/tela" || falha "tela do configurar: $(tail -n 20 "$P/tela")"
+  ! grep -q "$segredo" "$P/tela" || falha "a chave do B2 apareceu na tela"
+  [ "$(grep -o 'AGE-SECRET-KEY-1[0-9A-Z]\{58\}' "$P/tela" | wc -l)" = 1 ] || falha "a chave de abrir deveria aparecer uma vez só"
+  [ "$(stat -c %a:%U "$env_copia")" = 600:root ] || falha "genesis-copia-externa.env sem 600 root"
+  ! grep -rqF "$(cat "$chave")" "$P/segredos" "$P/logs" || falha "a chave de abrir ficou na VPS"
+  for f in genesis-api genesis-web genesis-armazenamento genesis-postgres; do
+    ! docker inspect -f '{{json .Config.Env}}' "$f" | grep -q COPIA_EXTERNA || falha "$f recebeu a chave do B2"
+  done
+  saida=$(REDE_PROXY=$REDE bash "$P/releases/$versao/instalar.sh")
+  grep -q 'cópia fora da VPS configurada' <<<"$saida" || falha "o instalar.sh não viu a cópia configurada"
+  confere "configurar: recusa sem terminal; com a chave do B2 errada nada muda; a chave de abrir aparece uma vez, é provada (a colagem errada é recusada) e não fica na VPS; só o genesis-backup recebe a do B2; a primeira cópia feita"
+
+  dia=$(docker exec genesis-backup date +%F)
+  saida=$(ext listar)
+  grep -q "^$dia  diária  [1-9]" <<<"$saida" && grep -q "^${dia%-*}  mensal" <<<"$saida" || falha "listar: $saida"
+  esperar_detalhada '.ultimo_backup.status == "ok" and .ultimo_backup.copia_externa.status == "ok" and .ultimo_backup.copia_externa.ultimo_sucesso_em != null' \
+    "detalhada sem a cópia de fora"
+  # Com a chave da cópia: lá fora nada se apaga nem se destrava; e nada vai aberto.
+  # shellcheck disable=SC2016 # expande dentro do container.
+  docker exec genesis-backup bash -c 'source /usr/local/bin/genesis-backup && situacao_externa && TMP_BACKUP=/tmp && CURL_CFG_EXTERNA=/tmp/curl-teste && preparar_externa || exit 1
+    k=$(na_externa listar_chaves diarios/ | grep control | head -n 1)
+    guarda=$EXTERNA_BASE; EXTERNA_BASE=""; BASE=$guarda REGIAO=$EXTERNA_REGIAO CURL_CFG=$CURL_CFG_EXTERNA
+    v=$(PARAMETRO_VERSAO=versionId ENDPOINT=$EXTERNA_ENDPOINT listar_versoes "$k" | cut -f2 | head -n 1)
+    s3 DELETE "$k" "versionId=$v" >/dev/null 2>&1 && exit 3
+    s3 GET "$k" "" -o /tmp/x && head -c 21 /tmp/x | grep -q "^age-encryption.org/v1" || exit 4
+    rm -f /tmp/x /tmp/curl-teste' || falha "a chave da cópia apagou uma versão, ou o objeto não está cifrado (saiu $?)"
+  # E nem a chave raiz do B2 apaga (a trava).
+  b2_como_raiz <<'FIM' || falha "a chave raiz apagou uma versão travada"
+k=$(listar_chaves diarios/ | head -n 1) && v=$(listar_versoes "$k" | cut -f2 | head -n 1) || exit 1
+! s3 DELETE "$k" "versionId=$v" >/dev/null 2>&1 && s3 GET "$k" '' -o /dev/null
+FIM
+  confere "lá fora: o dia e o mês cifrados (age), a detalhada mostra a cópia; a chave da cópia não apaga nenhuma versão, e a trava segura até a chave raiz"
+
+  # Alguém ocultou o dia e trocou a mensal por cima lá fora (a trava não barra uma marca de exclusão nem uma versão nova):
+  # o --ate traz a versão de antes, e a rodada seguinte avisa (falha uma vez) e põe os dois de volta sem enviar os dumps
+  # de novo (o que já está lá se reaproveita).
+  b2_como_raiz <<<"s3 DELETE 'diarios/$dia/manifesto.json.age' '' >/dev/null && echo forjado >/tmp/forjado &&
+    s3 PUT 'mensais/${dia%-*}/manifesto.json.age' '' -T /tmp/forjado -H \"Content-MD5: \$(md5_base64 /tmp/forjado)\" >/dev/null; r=\$?; rm -f /tmp/forjado; exit \$r" ||
+    falha "ocultar o manifesto do dia e trocar o da mensal"
+  ext baixar "$dia" "$P/oculta" <"$chave" >/dev/null 2>&1 && falha "baixar um dia ocultado sem o --ate deveria falhar"
+  saida=$(ext listar --ate "$(date -d "$dia +1 day" +%F)")
+  grep -q "^$dia  diária  [1-9]" <<<"$saida" && ! grep -q incompleta <<<"$saida" || falha "listar --ate: $saida"
+  ext baixar "$dia" "$P/oculta" --ate "$(date -d "$dia +1 day" +%F)" <"$chave" || falha "baixar --ate"
+  [ -s "$P/oculta/$dia/genesis_control.dump" ] || falha "baixar --ate sem os dumps"
+  rm -rf "${P:?}/oculta"
+  ext agora >"$P/fora.log" 2>&1 && falha "o que mudou lá fora deveria virar aviso: $(cat "$P/fora.log")"
+  grep -q '1 cópia(s) ocultada(s) lá fora antes do prazo (diarios/' "$P/fora.log" && grep -q '1 cópia(s) trocada(s) lá fora (mensais/' "$P/fora.log" ||
+    falha "o aviso do que mudou lá fora: $(cat "$P/fora.log")"
+  ext agora >"$P/fora.log" 2>&1 || falha "a rodada depois do aviso: $(cat "$P/fora.log")"
+  ext listar | grep "^$dia  diária" | grep -qv incompleta || falha "o dia ocultado não voltou"
+  ext baixar "${dia%-*}" "$P/oculta" <"$chave" >/dev/null || falha "a mensal trocada não voltou"
+  rm -rf "${P:?}/oculta"
+  confere "um dia ocultado e a mensal trocada lá fora: listar e baixar com --ate trazem o de antes; a rodada seguinte avisa e põe os dois de volta"
+
+  docker stop "$B2" >/dev/null
+  impl "$versao" backup agora >/dev/null || falha "o backup da VPS falhou com o B2 fora do ar"
+  ext agora >"$P/fora.log" 2>&1 && falha "a cópia com o B2 fora do ar deveria falhar"
+  esperar_detalhada '.ultimo_backup.status == "ok" and .ultimo_backup.copia_externa.status == "falhou"' "detalhada com o B2 fora"
+  [ "$(docker inspect -f '{{.State.Health.Status}}' genesis-backup)" = healthy ] || falha "o B2 fora do ar derrubou a saúde do backup"
+  docker start "$B2" >/dev/null
+  for _ in $(seq 1 30); do
+    ext testar >/dev/null 2>&1 && break
+    timeout 1 tail -f /dev/null || true
+  done
+  ext agora || falha "a cópia depois da volta do B2"
+  ext ensaiar <"$P/chave-errada" >/dev/null 2>&1 && falha "ensaiar com a chave de outro par deveria falhar"
+  ext ensaiar <"$chave" || falha "ensaiar"
+  [ "$(pg_em genesis-postgres postgres -c "select count(*) from pg_database where datname like '%\_ensaio'")" = 0 ] || falha "sobrou banco do ensaio"
+  saida=$(ext estado)
+  grep -q 'ensaio de restauração: 20' <<<"$saida" || falha "o estado sem a data do ensaio: $saida"
+  pico=$(docker exec genesis-backup sh -c 'cat /sys/fs/cgroup/memory.peak 2>/dev/null || cat /sys/fs/cgroup/memory/memory.max_usage_in_bytes')
+  [ "$(docker inspect -f '{{.State.OOMKilled}} {{.RestartCount}}' genesis-backup)" = 'false 0' ] || falha "o genesis-backup estourou a memória"
+  confere "B2 fora do ar: o backup da VPS segue ok e saudável, a cópia aparece como falha e a volta leva o que faltava; ensaiar restaura a cópia de fora ao lado e apaga; pico do container $((pico / 1048576)) MiB de 64 MiB (com o cache), sem OOM"
+
+  passo "A VPS perdida: containers, volumes, versões e segredos fora; de volta só com o cofre, o B2 e a chave de abrir"
+  docker stop genesis-api >/dev/null
+  impl "$versao" backup agora >/dev/null && ext agora >/dev/null || falha "a última cópia antes do desastre"
+  retrato genesis-postgres genesis_control >"$P/antes-controle"
+  retrato genesis-postgres "$empresa_banco" >"$P/antes-empresa"
+  # O cofre do dono: os segredos que o README manda guardar (a chave raiz do RustFS e a do superusuário nascem de novo).
+  mkdir -m 700 "$T/cofre"
+  cp "$P"/segredos/{genesis-app.env,genesis-servicos.env,genesis-copia-externa.env} "$T/cofre/"
+  docker network disconnect genesis-interna "$B2"
+  derrubar
+  rm -rf "${P:?}/segredos" "${P:?}/versoes"
+  mkdir -m 700 "$P/segredos"
+  cp "$T"/cofre/*.env "$P/segredos/"
+  REDE_PROXY=$REDE bash "$P/releases/$versao/instalar.sh" >/dev/null || falha "instalar.sh na VPS refeita"
+  r=0
+  saida=$(impl "$versao" implantar "$versao" 2>&1) || r=$?
+  [ "$r" != 0 ] && grep -q 'banco vazio' <<<"$saida" || falha "o implantar na VPS refeita deveria parar em banco vazio: $(tail -n 5 <<<"$saida")"
+  docker network connect genesis-interna "$B2"
+  # Sem o genesis-backup no ar (o implantar parou em banco vazio), o listar também serve.
+  ! docker inspect genesis-backup >/dev/null 2>&1 || docker rm -f genesis-backup >/dev/null
+  saida=$(ext listar)
+  grep -q "^$dia  diária  [1-9]" <<<"$saida" || falha "listar na VPS refeita: $saida"
+  ext baixar "$dia" "$P/de-fora" <"$P/chave-errada" >/dev/null 2>&1 && falha "baixar com a chave de outro par deveria falhar"
+  [ -z "$(ls -A "$P/de-fora")" ] || falha "o baixar que falhou deixou arquivos"
+  # A cópia do mês (o dia fica dentro dela), e o comando que o baixar imprime, colado como veio.
+  ext baixar "${dia%-*}" "$P/do-mes" <"$chave" >"$P/baixar.log" || falha "baixar a cópia do mês na VPS refeita"
+  grep -qE 'genesis-backup restaurar [0-9]{4}-[0-9]{2}-[0-9]{2} todos --pasta /resgate$' "$P/baixar.log" || falha "o comando do baixar do mês: $(cat "$P/baixar.log")"
+  rm -rf "${P:?}/do-mes"
+  ext baixar "$dia" "$P/de-fora" <"$chave" >"$P/baixar.log" || falha "baixar na VPS refeita"
+  sed -n '/^  cd /,$p' "$P/baixar.log" >"$P/restaurar.sh"
+  grep -q "restaurar $dia todos" "$P/restaurar.sh" || falha "o baixar não mostrou o comando de restaurar: $(cat "$P/baixar.log")"
+  bash "$P/restaurar.sh" </dev/null || falha "restaurar da cópia de fora com o comando impresso"
+  retrato genesis-postgres genesis_control | diff -u "$P/antes-controle" - || falha "genesis_control da cópia de fora difere"
+  retrato genesis-postgres "$empresa_banco" | diff -u "$P/antes-empresa" - || falha "$empresa_banco da cópia de fora difere"
+  impl "$versao" implantar "$versao" >/dev/null || falha "implantar depois da restauração"
+  ext baixar-arquivos <"$chave" || falha "baixar-arquivos"
+  compose_v "$versao" up -d traefik-teste >/dev/null
+  esperar_api
+  saida=$(login "$codigo" "$senha")
+  # O relatório da importação não volta (os exportados em relatorios/ vencem e se refazem); a planilha importada, sim.
+  jq -e '.usuario.senhaProvisoria == false' <<<"$saida" >/dev/null || falha "login na VPS refeita: $(head -c 300 <<<"$saida")"
+  ids=$(pg_em genesis-postgres "$empresa_banco" -c "select chave_armazenamento || ' ' || sha256 from arquivos where chave_armazenamento not like 'emp/%/relatorios/%'")
+  [ -n "$ids" ] || falha "sem arquivos da empresa para conferir"
+  while read -r f r; do
+    [ "$(bib "s3 GET '$f' | sha256sum" </dev/null | cut -d' ' -f1)" = "$r" ] || falha "o arquivo $f não voltou igual"
+  done <<<"$ids"
+  # O último passo do roteiro: um backup novo na VPS e a cópia dele lá fora (o bucket da VPS nasceu vazio).
+  impl "$versao" backup agora >/dev/null || falha "backup agora na VPS refeita"
+  ext agora || falha "copia-externa agora na VPS refeita"
+  esperar_detalhada '.ultimo_backup.status == "ok" and .ultimo_backup.copia_externa.status == "ok" and .ultimo_backup.copia_externa.ultimo_sucesso_em != null' \
+    "detalhada da VPS refeita"
+  confere "VPS refeita: os segredos do cofre, a cópia do B2 aberta com a chave do dono, os bancos iguais aos de antes (linhas e colação), os arquivos da API iguais (sha256), o login no ERP, e o backup e a cópia de fora de volta"
+}
+
 # --- 2. Ensaio da migração do Cloud SQL -----------------------------------------------------------------------------
 
 testar_migracao() {
@@ -974,7 +1212,7 @@ EOF
   impl $VERSAO_CLOUDSQL backup agora >/dev/null || falha "backup agora da versão do Cloud SQL"
   local dia resgate b
   dia=$(docker exec genesis-backup date +%F)
-  impl $VERSAO_CLOUDSQL backup listar | grep -q "^$dia  ok  3 banco(s)" ||
+  grep -q "^$dia  ok  3 banco(s)" <<<"$(impl $VERSAO_CLOUDSQL backup listar)" ||
     falha "backup do Cloud SQL sem o dia $dia com 3 bancos: $(impl $VERSAO_CLOUDSQL backup listar)"
   for b in genesis_control "genesis_emp_$codigo1" "genesis_emp_$codigo2"; do
     retrato genesis-cloudsql-proxy "$b" >"$P/antes-$b"
@@ -1095,7 +1333,8 @@ EOF
   local bkp_saida
   bkp_saida=$(impl $VERSAO_A backup listar)
   grep -q "^$dia  ok  3 banco(s)" <<<"$bkp_saida" || falha "o backup novo sem o dia $dia com 3 bancos: $bkp_saida"
-  impl $VERSAO_A backup estado | grep -q '^último backup: ok' || falha "backup estado: $(impl $VERSAO_A backup estado)"
+  bkp_saida=$(impl $VERSAO_A backup estado)
+  grep -q '^último backup: ok' <<<"$bkp_saida" || falha "backup estado: $bkp_saida"
   grep -q '^ARMAZENAMENTO_ENDPOINT=http://genesis-armazenamento:9000$' "$P/segredos/genesis-servicos.env" ||
     falha "o backup não aponta para o RustFS da VPS"
   confere "backup novo (3 bancos) no RustFS da VPS (genesis-armazenamento)"

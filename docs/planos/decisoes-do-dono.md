@@ -675,6 +675,70 @@ libera o merge nem o comando da mudança na VPS, que serão pedidos à parte.
   conferido pelo dono em dezembro de 2026: nada a criar, só conferir com `free -h`; README de `infra/producao` ›
   Banco e arquivos na VPS.)
 
+## Aval amplo do dono e a cópia fora da VPS — BV-B5 (24/12/2026)
+
+Em 24/12/2026 o dono disse que todas as dúvidas vão na opção recomendada e que aprova tudo (D180). As escolhas do
+BV-B5 (`docs/planos/banco-na-vps-plano.md` › BV-B5; o Backblaze B2 é a D163) não viraram pergunta: são as D181..D189, D273 e D274,
+aplicadas pela recomendação, e o dono pode mudar qualquer uma. As D166..D179 estão reservadas para outro branch.
+
+- **D180** (decidida pelo dono, 24/12/2026) — Aval amplo do dono, 24/12/2026: as dúvidas seguem a recomendação; a
+  sessão envia os branches, abre os PRs seguintes e faz o merge de cada um depois da verificação local completa verde
+  e da revisão de segurança D63.
+- **D181 = (A)** (padrão aplicado pela recomendação (aval de 24/12/2026, D180); BV-B5) — O que vai para a cópia fora
+  da VPS: os bancos do dia com o manifesto e os arquivos das empresas (fotos, XMLs de fornecedor, planilhas), só os
+  novos a cada dia; ficam fora os relatórios exportados (vencem em 7 dias e se refazem) e os segredos da VPS
+  (continuam no cofre do dono). (B) só os bancos: as fotos e os XMLs se perderiam com a VPS.
+- **D182 = (A)** (padrão aplicado pela recomendação (aval de 24/12/2026, D180); BV-B5) — Quando a cópia sai: todo dia,
+  logo depois do backup das 04:30; se falhar, tenta de novo a cada hora, sem começar das 17h à meia-noite; os dias
+  atrasados que ainda estão na VPS (14) vão na próxima. (B) uma vez por semana: perderia até 7 dias.
+- **D183 = (A)** (padrão aplicado pela recomendação (aval de 24/12/2026, D180); BV-B5) — Quanto tempo a cópia fica lá
+  fora: 30 dias de cópias diárias e 12 meses de cópias mensais (a primeira de cada mês), apagadas pelas regras do
+  próprio Backblaze, com mais 30 dias ocultas antes de sumir (180 nas mensais e nos arquivos, 90 até a D189: é o tempo para
+  recuperar o que alguém ocultar ou trocar); os arquivos das empresas ficam sem prazo. (B) a rotina
+  da VPS apaga: a chave da VPS precisaria poder apagar as cópias.
+- **D184 = (A)** (padrão aplicado pela recomendação (aval de 24/12/2026, D180); BV-B5) — Cifra antes de sair da VPS:
+  sim, com o programa `age` e um par de chaves: a VPS guarda só a que cifra; a que abre fica só com o dono, no cofre e
+  numa via impressa. Sem ela ninguém abre as cópias. (B) sem cifra nossa: quem entrasse na conta do Backblaze leria os
+  dados de todas as empresas.
+- **D185 = (A)** (padrão aplicado pela recomendação (aval de 24/12/2026, D180); BV-B5) — A chave do Backblaze que fica
+  na VPS: presa a um bucket e sem poder apagar (sem `deleteFiles`); segunda barreira: a trava do bucket (Object Lock
+  *compliance*) segura cada cópia por 30 dias, e nem o dono apaga antes. (B) a chave comum do site: talvez possa
+  apagar.
+- **D186 = (A)** (padrão aplicado pela recomendação (aval de 24/12/2026, D180); BV-B5) — O Backblaze fora do ar ou
+  ainda não configurado: o backup da VPS continua valendo e a implantação não para; a cópia tenta de novo e avisa no
+  log, no `implantar.sh estado` e no monitoramento (`falhou` ou mais de 48 h sem cópia); aviso também acima de 8 GB
+  guardados (o grátis vai até 10 GB). (B) tratar como falha do backup inteiro: esconderia que o backup local está bom.
+- **D187 = (A)** (padrão aplicado pela recomendação (aval de 24/12/2026, D180); BV-B5) — Como saber que a cópia
+  presta: todo dia a VPS baixa de volta os bancos cifrados e compara; ao configurar e a cada 3 meses o dono roda um
+  ensaio que restaura em bancos de teste, apagados no fim. (B) só conferir o envio: o problema apareceria no dia do
+  desastre.
+- **D188 = (A)** (padrão aplicado pela recomendação (aval de 24/12/2026, D180); BV-B5) — O que o dono faz: uma vez,
+  cerca de 20 minutos: cria a conta no Backblaze, cola um comando no PowerShell do computador dele (cria o bucket, as
+  regras e a chave limitada) e roda `copia-externa configurar` na VPS. Nenhuma chave passa pelo chat e a chave mestra
+  nunca vai para a VPS. (B) tudo pelo site, à mão: mais passos, e a chave talvez possa apagar (fica como plano B).
+- **D189 = (A)** (padrão aplicado pela recomendação (aval de 24/12/2026, D180); BV-B5, revisão de segurança de
+  25/12/2026) — Se alguém roubar a chave que grava as cópias, o que protege a loja, sempre pela opção mais segura:
+  - **a VPS desconfia do que está lá fora:** guarda nela mesma a lista do que enviou e a confere todo dia; o que foi
+    trocado, ocultado ou gravado por outra pessoa vira aviso e vai de novo. (B) só contar os arquivos: uma troca por
+    cima passava sem ninguém saber;
+  - **180 dias para recuperar** o que for trocado ou ocultado nas cópias mensais e nos arquivos (eram 90, menos que os 3
+    meses entre um ensaio e outro). Custa um pouco mais de espaço e deixa dados antigos lá por até ~18 meses. (B) manter
+    os 90 e ensaiar todo mês;
+  - **o ensaio só restaura a cópia que é a do backup da VPS,** e abre também a última mensal e alguns arquivos; o dono põe o
+    ensaio dos 3 meses no próprio calendário, porque uma VPS invadida pode não lembrar. (B) restaurar o dia mais novo
+    que estiver lá, seja de quem for;
+  - **um arquivo de banco forjado não consegue rodar programa na VPS** ao ser restaurado. O que sobra: ele ainda mexeria no
+    banco em que for restaurado, e por isso, depois de uma invasão, só se usa uma cópia de data anterior.
+- **D273 = (A)** (padrão aplicado pela recomendação (aval de 24/12/2026, D180); BV-B5, revisão da D189 de 25/12/2026) — Quando
+  o dono manda trazer de volta as fotos e os XMLs (`baixar-arquivos`), a VPS só aceita a versão que ela mesma enviou,
+  conferida com a lista dela, mesmo que alguém tenha trocado ou escondido o arquivo lá fora; o que não é dela não entra, e
+  o aviso da troca continua. Numa VPS refeita não há lista: vem o que está lá, e depois de uma invasão se usa o `--ate`.
+  (B) trazer o que estiver lá: a foto do invasor entraria no sistema e o aviso sumiria.
+- **D274 = (A)** (padrão aplicado pela recomendação (aval de 24/12/2026, D180); BV-B5, revisão da D189 de 25/12/2026) — Uma
+  cópia forjada com data futura não para mais o ensaio dos 3 meses: ele avisa, no meio e no fim, e ensaia com o dia e o mês
+  de verdade. Depois de uma invasão, os prazos do bucket voltam sem depender de o ensaio passar. (B) parar o ensaio: a
+  trava não deixa apagar a cópia forjada, e o dono ficaria meses sem a prova.
+
 ## Revisão do plano da Fase 3 — PR-24 a PR-30 (24/12/2026)
 
 A auditoria dos planos do PR-24 ao PR-30 (`docs/planos/fase3-plano.md`) achou contradições e pontos que o plano não respondia. O dono

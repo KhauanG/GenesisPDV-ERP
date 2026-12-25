@@ -221,6 +221,11 @@ jobs:
       - name: Script do backup (testes de unidade)
         run: bash infra/producao/backup/testar-genesis-backup.sh
 
+      # Contra um Backblaze de mentira (o ubuntu-latest já traz o pwsh e o python3): o bucket com a trava e os prazos,
+      # a chave limitada e a chave mestra que nunca aparece (banco-na-vps BV-B5).
+      - name: Preparar o Backblaze (testes de unidade)
+        run: bash infra/producao/backup/testar-preparar-b2.sh
+
       # Sem Docker (um `docker` dublê): os logs da API guardados pelo implantar.sh antes de recriar o container (o
       # trecho em volta do último reinício, o implantar, o voltar, a volta automática e o token-monitor), a retenção e o
       # `implantar.sh logs` (decisão 166 do README da API).

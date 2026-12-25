@@ -264,6 +264,7 @@ describe('GET /api/saude/detalhada (I1b)', () => {
       data: '2026-11-04T07:31:10Z',
       tamanho_bytes: 123456,
       ultimo_sucesso_em: '2026-11-04T07:31:10Z',
+      copia_externa: null,
     });
     expect(b.memoria.usada_bytes).toBeGreaterThan(0);
     expect(b.memoria.limite_bytes === null || b.memoria.limite_bytes > 0).toBe(true);
@@ -305,6 +306,7 @@ describe('GET /api/saude/detalhada (I1b)', () => {
       'tarefas_atrasadas',
       'empresas_sem_resposta',
       'ultimo_backup',
+      'copia_externa',
       'data',
       'tamanho_bytes',
       'ultimo_sucesso_em',
@@ -367,6 +369,7 @@ describe('GET /api/saude/detalhada (I1b)', () => {
       data: null,
       tamanho_bytes: null,
       ultimo_sucesso_em: null,
+      copia_externa: null,
     });
     await s.armazenamento.gravar(
       'backups/estado-falhou.json',
@@ -387,6 +390,7 @@ describe('GET /api/saude/detalhada (I1b)', () => {
       data: '2026-11-05T07:30:20Z',
       tamanho_bytes: 0,
       ultimo_sucesso_em: '2026-11-04T07:31:10Z',
+      copia_externa: null,
     });
     // A mensagem de erro do backup (pode citar nomes de banco) não vai para a resposta.
     expect(JSON.stringify(falhou)).not.toContain('genesis_emp_1');
@@ -396,6 +400,56 @@ describe('GET /api/saude/detalhada (I1b)', () => {
       expect((await nova(ESTADO_BACKUP, foraDoAr).gerar()).ultimo_backup.status).toBe('indisponivel');
     } finally {
       foraDoAr.destruir();
+    }
+  });
+
+  it('cópia fora da VPS (BV-B5): status e datas ao lado do backup, sem mudar o status dele nem levar o motivo', async () => {
+    const s = amb.servicos;
+    const com = async (copiaExterna: unknown) => {
+      await s.armazenamento.gravar(
+        'backups/estado-externa.json',
+        Buffer.from(
+          JSON.stringify({
+            status: 'ok',
+            fim: '2026-12-24T07:31:10Z',
+            tamanho_bytes: 1,
+            ultimo_sucesso: { fim: '2026-12-24T07:31:10Z' },
+            copia_externa: copiaExterna,
+          }),
+        ),
+        'application/json',
+      );
+      return new SaudeDetalhada(
+        { ...s.config, backup: { chaveEstado: 'backups/estado-externa.json' } },
+        s.controle,
+        s.resolvedor,
+        s.tenancy,
+        s.armazenamento,
+        { cacheBackupMs: 0 },
+      ).gerar();
+    };
+    const falhou = await com({
+      status: 'falhou',
+      fim: '2026-12-24T08:00:00Z',
+      motivo: 'sem resposta de https://s3.exemplo.invalid',
+      ultimo_sucesso: { dia: '2026-12-23', fim: '2026-12-23T08:00:00Z' },
+    });
+    expect(falhou.ultimo_backup).toMatchObject({
+      status: 'ok',
+      copia_externa: {
+        status: 'falhou',
+        data: '2026-12-24T08:00:00Z',
+        ultimo_sucesso_em: '2026-12-23T08:00:00Z',
+      },
+    });
+    expect(JSON.stringify(falhou)).not.toContain('exemplo.invalid');
+    expect((await com({ status: 'desligada' })).ultimo_backup.copia_externa).toEqual({
+      status: 'desligada',
+      data: null,
+      ultimo_sucesso_em: null,
+    });
+    for (const invalida of [null, 'ok', { status: 'outra' }]) {
+      expect((await com(invalida)).ultimo_backup.copia_externa).toBeNull();
     }
   });
 

@@ -10,7 +10,8 @@
  *   `desativado` = desativando ou revogado. `ultima_sincronizacao` = o mais recente entre heartbeat, pull e push.
  * - `eventos_fila_decisao`: eventos em `erro`/`retido` (fila de decisão, ERP 12.5) somados nas empresas com terminal.
  * - `tarefas_atrasadas`: trabalhos do pg-boss (`created`/`retry`) que já deviam ter começado há mais de 5 min.
- * - `ultimo_backup`: do `backups/estado.json` que o genesis-backup grava no bucket (cache de 60 s).
+ * - `ultimo_backup`: do `backups/estado.json` que o genesis-backup grava no bucket (cache de 60 s). A parte
+ *   `copia_externa` é a cópia fora da VPS (banco-na-vps BV-B5): uma falha dela não muda o `status` do backup.
  * - `memoria`: do cgroup do container (como o `docker stats`: sem o cache de arquivos inativo).
  * - `processo`: o tempo no ar deste processo e a memória dele (heap do V8 usado, reservado e o teto; RSS), em MiB
  *   (decisão 166): o reinício sem implantação e o heap perto do teto (`JavaScript heap out of memory`) aparecem aqui.
@@ -49,6 +50,15 @@ export interface TerminalMonitor {
   ultima_sincronizacao: string | null;
 }
 
+/** A cópia cifrada fora da VPS (banco-na-vps BV-B5). `desligada` = o dono ainda não a configurou. */
+export interface CopiaExternaMonitor {
+  status: 'ok' | 'falhou' | 'desligada';
+  /** Fim da última rodada (com sucesso ou não), ISO 8601 UTC. */
+  data: string | null;
+  /** Quando o dia mais recente chegou lá fora. */
+  ultimo_sucesso_em: string | null;
+}
+
 export interface UltimoBackupMonitor {
   status: StatusBackupMonitor;
   /** Fim do último backup (com sucesso ou não), ISO 8601 UTC. */
@@ -56,6 +66,8 @@ export interface UltimoBackupMonitor {
   tamanho_bytes: number | null;
   /** Fim do último backup sem falha (igual a `data` quando `status = ok`). */
   ultimo_sucesso_em: string | null;
+  /** `null` = o estado ainda não diz nada dela (nenhuma rodada, ou um genesis-backup de antes do BV-B5). */
+  copia_externa: CopiaExternaMonitor | null;
 }
 
 export interface SaudeDetalhadaResposta {
@@ -73,6 +85,16 @@ export interface SaudeDetalhadaResposta {
 }
 
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
+
+const dataValida = (v: unknown) => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? v : null);
+
+/** Só o status e as datas: o motivo da falha (que cita o endereço e o bucket) fica no `implantar.sh estado`. */
+function lerCopiaExterna(valor: unknown): CopiaExternaMonitor | null {
+  if (typeof valor !== 'object' || valor === null) return null;
+  const c = valor as { status?: unknown; fim?: unknown; ultimo_sucesso?: { fim?: unknown } | null };
+  if (c.status !== 'ok' && c.status !== 'falhou' && c.status !== 'desligada') return null;
+  return { status: c.status, data: dataValida(c.fim), ultimo_sucesso_em: dataValida(c.ultimo_sucesso?.fim) };
+}
 const maisRecente = (...datas: Array<Date | null | undefined>): Date | null =>
   datas.reduce<Date | null>((a, d) => (d && (!a || d > a) ? d : a), null);
 
@@ -315,7 +337,7 @@ export class SaudeDetalhada {
   }
 
   private async lerEstadoBackup(): Promise<UltimoBackupMonitor> {
-    const vazio = { data: null, tamanho_bytes: null, ultimo_sucesso_em: null };
+    const vazio = { data: null, tamanho_bytes: null, ultimo_sucesso_em: null, copia_externa: null };
     let texto: string;
     try {
       texto = (await this.armazenamento.ler(this.config.backup.chaveEstado)).toString('utf8');
@@ -330,17 +352,14 @@ export class SaudeDetalhada {
         fim?: unknown;
         tamanho_bytes?: unknown;
         ultimo_sucesso?: { fim?: unknown } | null;
+        copia_externa?: unknown;
       };
-      const data = typeof e.fim === 'string' && !Number.isNaN(Date.parse(e.fim)) ? e.fim : null;
-      const sucesso =
-        typeof e.ultimo_sucesso?.fim === 'string' && !Number.isNaN(Date.parse(e.ultimo_sucesso.fim))
-          ? e.ultimo_sucesso.fim
-          : null;
       return {
         status: e.status === 'ok' ? 'ok' : 'falhou',
-        data,
+        data: dataValida(e.fim),
         tamanho_bytes: typeof e.tamanho_bytes === 'number' ? e.tamanho_bytes : null,
-        ultimo_sucesso_em: sucesso,
+        ultimo_sucesso_em: dataValida(e.ultimo_sucesso?.fim),
+        copia_externa: lerCopiaExterna(e.copia_externa),
       };
     } catch {
       return { status: 'indisponivel', ...vazio };
