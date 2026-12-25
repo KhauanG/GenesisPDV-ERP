@@ -14,19 +14,25 @@ namespace GenesisPDV.App.ViewModels;
 /// Login do operador (PDV 7.1): o código da empresa não é digitado; Enter entra, Esc limpa. O PIN do PDV é verificado
 /// localmente contra o espelho (<see cref="IAutenticadorOperador"/>), igual online e offline.
 /// </summary>
-public sealed partial class LoginViewModel : ViewModelBase
+public sealed partial class LoginViewModel : ViewModelBase, IDisposable
 {
     private readonly ShellViewModel _shell;
     private readonly SessaoTerminal _sessao;
+    private readonly IServicoSincronizacao _sync;
 
     public LoginViewModel(ShellViewModel shell)
     {
         _shell = shell;
         _sessao = shell.Servico<SessaoTerminal>();
-        var sync = shell.Servico<IServicoSincronizacao>();
-        sync.SituacaoAlterada += (_, s) => Dispatcher.UIThread.Post(() => AplicarSituacao(s));
-        AplicarSituacao(sync.Situacao);
+        _sync = shell.Servico<IServicoSincronizacao>();
+        _sync.SituacaoAlterada += AoAlterarSituacao;
+        AplicarSituacao(_sync.Situacao);
     }
+
+    private void AoAlterarSituacao(object? sender, SituacaoSincronizacao s) => Dispatcher.UIThread.Post(() => AplicarSituacao(s));
+
+    /// <summary>A tela saiu (o shell chama): solta o ciclo online.</summary>
+    public void Dispose() => _sync.SituacaoAlterada -= AoAlterarSituacao;
 
     /// <summary>Indicador de sincronização do rodapé (PDV 30.2).</summary>
     [ObservableProperty]

@@ -447,7 +447,7 @@ dados.
 
 ### Gerar o instalador e publicar uma versão (desenvolvimento)
 
-- **Versão única:** a `<Version>` do `apps/pdv/Directory.Build.props` (hoje `0.14.0`: a `0.9.0` abriu o piloto, decisão 62; a `0.9.1` trouxe a usabilidade da decisão 65; a `0.10.0` traz a Central do PDV, decisões 66 a 79; a `0.11.0`, a R1 da Fase 2, decisões 81 a 84; a `0.12.0`, a R2 da Fase 2, decisões 85 e 86; a `0.13.0`, os reforços do caixa do PR-15 de segurança, decisões 88 a 90; a `0.14.0`, a R3 da Fase 3, o balcão, decisões 95 a 117). A mesma aparece no
+- **Versão única:** a `<Version>` do `apps/pdv/Directory.Build.props` (hoje `0.14.1`: a `0.9.0` abriu o piloto, decisão 62; a `0.9.1` trouxe a usabilidade da decisão 65; a `0.10.0` traz a Central do PDV, decisões 66 a 79; a `0.11.0`, a R1 da Fase 2, decisões 81 a 84; a `0.12.0`, a R2 da Fase 2, decisões 85 e 86; a `0.13.0`, os reforços do caixa do PR-15 de segurança, decisões 88 a 90; a `0.14.0`, a R3 da Fase 3, o balcão, decisões 95 a 117; a `0.14.1`, só correções, decisões 118 a 125). A mesma aparece no
   nome do instalador, no rodapé do login e do assistente e no `versao_app` que vai à nuvem.
 - **Windows** (SDK do .NET 10; o Inno Setup 6 vem pelo Chocolatey se faltar):
   `pwsh apps/pdv/instalador/windows/gerar-instalador.ps1 [-Versao X.Y.Z] [-UrlApi https://...]` →
@@ -1487,7 +1487,7 @@ Precedência usada nas divergências entre documentos: ADR > MD (modelo de dados
       queda (Data).
     - Fora deste bloco: o **desconto na venda atual pelo valor do casco** (O14; chegou no C11c, decisão 56) e o cancelamento da venda finalizada com o estorno por forma e a gestão de
       vendas (F12) vão para o C11b; a impressão do QR do PIX (`pdv.imprime_qr_pix`), o troco máximo
-      (`pdv.troco_maximo`), a pergunta do CPF na finalização (chave desligada pelo dono) e a "exibe estoque na busca"
+      (`pdv.troco_maximo`; chegou na 0.14.1, decisão 119), a pergunta do CPF na finalização (chave desligada pelo dono) e a "exibe estoque na busca"
       ficam sem pedido; o cadastro rápido de cliente é da 1D.
 
 55. **Cancelamento da venda paga, gestão de vendas (F12) e reimpressão** (bloco C11b da 1C; PDV 13.2, 13.3, 20.4,
@@ -5656,7 +5656,8 @@ reimpresso continua o original, com o número do caixa.
        `apps/api/test/e2e-pdv/compatibilidade.sh pdv-v0.13.0` (o 0.13.0 é o mais antigo em uso: um só caixa ativo).
      - **Instalador:** pelo caminho atual (decisões 93 e 94: o Inno Setup no Wine, job `pdv-instalador` do
        `scripts/verificar-local.sh`, e o release `pdv-v0.14.0` criado pelo dono no site com a pasta do
-       `preparar-release-manual.sh 0.14.0`); o Velopack fica para o PR-22 (0.14.1). **Ordem:** a API do PR-21 em produção
+       `preparar-release-manual.sh 0.14.0`); o Velopack fica para o PR-22 (na
+       versão seguinte à 0.14.1, que saiu só com correções, decisão 125). **Ordem:** a API do PR-21 em produção
        (o vigia, D119) antes de o dono criar o release (D120). Rodada na sessão em 02/12/2026: o instalador do 0.14.0
        gerado no Wine e conferido pelo `testar-instalador.sh` (a atualização por cima do 0.13.0 publicado, o exe 0.14.0
        com o mesmo .NET embutido, o `pdv.db` mantido na reinstalação); o `preparar-release-manual.sh 0.14.0` recusou o
@@ -5664,3 +5665,66 @@ reimpresso continua o original, com o número do caixa.
      - **A `ApiFalsa` dos testes** continua anunciando só a v1 por padrão: os testes que precisam da onda a anunciam no
        `estado_conexao` (`ComplementosTelasTests.AnunciarV2Async` e os das telas da onda), e o comportamento do 0.13.0 sem
        o anúncio continua coberto.
+
+118. **Dinheiro digitado com ponto: "1.500" é recusado** (24/12/2026, PDV 0.14.1, correções da caça a defeitos; PDV
+     32.8; D199, padrão pela recomendação). Num campo de dinheiro, um ponto seguido de exatamente três dígitos, sem
+     vírgula, tem duas leituras (R$ 1,50 ou R$ 1.500,00), e o caixa lia a primeira calado: o fundo, a sangria ou o valor
+     recebido entrava mil vezes menor. O `NumeroBr.TentarLerDinheiro` recusa e diz como digitar ("para R$ 1.500,00,
+     digite 1500 ou 1.500,00"). Vale no fundo de abertura e na contagem do fechamento, na sangria e no reforço, no valor
+     do pagamento, no preço digitado, no desconto e no acréscimo em R$ e no filtro de valor das vendas. `12.50`, `12.5`,
+     `1500` e `1.500,00` continuam valendo; peso, quantidade e percentual não mudam ("1.500" kg é um quilo e meio).
+     Testes: `ArredondamentoTests` e `CorrecoesCacaTelasTests` (fundo e pagamento).
+119. **Troco máximo com confirmação, e o código de barras no campo do valor** (24/12/2026, PDV 0.14.1; PDV 16.4; D200,
+     padrão pela recomendação). A `pdv.troco_maximo` existia no ERP e o caixa não a lia: um EAN bipado no campo do valor,
+     com o Enter do leitor, fechava a venda com troco de trilhões. Agora o troco acima da chave (padrão R$ 500,00; a da
+     loja vale antes da empresa) abre "Troco de R$ X. Confirma?", e só a tecla `S` (ou o botão) confirma: o Enter não,
+     porque o leitor manda Enter (32.8). Esc ou N voltam ao valor. Acima de R$ 99.999,99 de troco (`Venda.TrocoTeto`) o
+     Core recusa sempre, sem confirmação possível, com a mensagem do código de barras. No ERP, a chave perde o selo "sem efeito
+     ainda" e ganha "Tem efeito a partir do PDV 0.14.1" (`VERSAO_PDV_DA_CHAVE`). Testes: `VendaRealTests`,
+     `CorrecoesCacaTelasTests` e, no ERP, `configuracoes.spec.ts` e `ParametrosPdv.test.tsx`.
+120. **A venda já paga finaliza com F10 ou Enter** (24/12/2026, PDV 0.14.1; PDV 16.1, 32.3; D201, padrão pela
+     recomendação). O pagamento e a finalização são duas gravações (o pagamento aprovado não pode se perder): a queda, ou
+     a falha do banco, entre as duas deixava a venda com o total pago e sem saída, porque o F10 pedia mais um pagamento e
+     a tela recusava ("não há saldo"). `Venda.Quitada` marca esse estado; o F10 na venda e o Enter ou o F10 na tela de
+     pagamento finalizam sem cobrar de novo, a venda recuperada avisa "ela já está paga. F10 finaliza." e, quando a
+     finalização é recusada por uma regra, a tela de pagamento abre com o motivo. Não finaliza sozinha na abertura: quem
+     confirma é o operador, com o cliente na frente. Teste: `CorrecoesCacaTelasTests` (a queda simulada no banco).
+121. **O casco cobrado não sai pelo F4** (24/12/2026, PDV 0.14.1; PDV 10.12, 13.1; D202, padrão pela recomendação).
+     Cancelar só a linha "(casco)" tirava a cobrança e a venda subia sem casco cobrado e sem vazio devolvido. O Core
+     recusa o cancelamento (inteiro ou em parte) da linha do casco, e a tela recusa antes de pedir o PIN: "Item de casco:
+     informe os cascos trazidos no item do produto cheio (F3 nele e Enter pergunta de novo)." Pelo "Remover item" da janela
+     do item, a recusa aparece na própria janela. Cancelar o item cheio continua levando o casco junto. Testes: `VasilhameTests` e `CorrecoesCacaTelasTests`.
+122. **A retenção do backup conta semanas do calendário** (24/12/2026, PDV 0.14.1; PDV 32.5; D203, padrão pela
+     recomendação). As semanas eram contadas a partir de "agora": como a retenção roda a cada backup, o semanal de ontem
+     mudava de semana hoje e era apagado, e no uso real não sobrava nada com mais de 8 dias. Agora a semana é a do
+     calendário (segunda a domingo, UTC): fica o mais novo de cada uma das 4 semanas anteriores, além de todos os dos
+     últimos 7 dias. O `antes-restauracao` continua fora da retenção. Teste: `BackupLocalTests` (60 dias seguidos).
+123. **O ciclo de sincronização e o do backup não morrem na primeira falha** (24/12/2026, PDV 0.14.1; SYNC 18.3; PDV
+     32.5). Uma exceção inesperada (o banco local ocupado, uma página do pull que não grava) encerrava o laço até reabrir
+     o programa: o caixa vendia e nada subia, sem aviso. Agora cada passo (handshake, envio, heartbeat, cadastros,
+     consulta dos recusados) roda isolado: a falha vai para o log e para a situação da tela ("o caixa tenta de novo
+     sozinho"), só aquele passo espera o backoff e os outros seguem. O aviso fica até o passo voltar a funcionar: a venda que
+     sobe no meio não o apaga. No pull, o fluxo que não grava não segura os
+     seguintes; no envio, o lote de auditoria que falha não segura as vendas (menos na desativação, que só confirma com
+     tudo enviado). O laço só para sem terminal, na demonstração e no terminal revogado. O `ServicoBackup` segue a mesma
+     regra. Nada muda no protocolo. Testes: `CicloOnlineTests` e `CorrecoesCacaTelasTests`.
+124. **A liberação da forma vem antes da maquininha** (24/12/2026, PDV 0.14.1; PDV 16.2, 16.5; D204, padrão pela
+     recomendação). O cartão com "Exige supervisor" pedia o PIN depois de aprovado: negado, o cliente estava cobrado e a
+     venda sem o pagamento. Agora o caixa pede as parcelas (com a confirmação do preço parcelado), depois a liberação e só
+     então a maquininha: o supervisor vê e autoriza o valor que será cobrado, e o pagamento sai com ele, sem pedir de novo.
+     Negada, o parcelado sai, os preços voltam e o caixa volta à tela de pagamento. A forma que exige cliente é recusada
+     antes da maquininha pelo mesmo motivo. O PIX manual não muda: a liberação dele é a conferência do comprovante, depois
+     de o cliente pagar (16.7). Testes: `CorrecoesCacaTelasTests` e `GeladaParceladoTelasTests`.
+125. **Versão 0.14.1: só correções** (24/12/2026). Sem protocolo novo, sem migração da nuvem nem do banco local, sem
+     pacote NuGet novo; o 0.13.0 e o 0.14.0 instalados continuam valendo, e a API pode ir antes ou depois. As notas estão
+     em `docs/implantacao/notas-versao-pdv-0.14.1.md`. A passagem para o Velopack (PR-22, F3-B33), que o plano chamava de
+     0.14.1, fica com o número seguinte, ainda sem mudança de venda. Vão junto quatro acertos sem escolha de
+     comportamento:
+     - a ação já liberada que bate em outra regra liberável (o peso digitado e, em seguida, o estoque bloqueado) abre o
+       segundo pedido, em vez de só recusar (`VendaViewModel.PedirLiberacaoDaRecusa`, um lugar só para as quatro recusas);
+     - a quantidade fixada (`5*` ou F3) acaba com a venda, finalizada ou cancelada, e o Esc da pesquisa desfaz a que veio
+       no código não achado (`3*99999`);
+     - as telas de venda, de login e de desativação que saem param o relógio e soltam o ciclo online (antes, cada login
+       deixava mais uma tela trabalhando até fechar o programa); a venda atrás da tela bloqueada continua;
+     - o backup periódico volta a ser devido quando o último tem data no futuro (o relógio do computador acertado para
+       trás).

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -1606,5 +1607,70 @@ public sealed partial class CicloOnlineTests
         amb.Api.EmpresaBloqueada = null;
         ciclo.SincronizarAgora();
         await AmbienteSync.EsperarAsync(() => ciclo.Situacao is { Terminal: EstadoTerminalSync.Ativo, BloqueioNuvem: null }, "liberado");
+    }
+
+    private static JsonObject UsuarioNovo(string login) => new()
+    {
+        ["id"] = Guid.CreateVersion7().ToString("D"),
+        ["codigo"] = 77,
+        ["login"] = login,
+        ["nome"] = login,
+        ["ativo"] = true,
+        ["excluido_em"] = null,
+    };
+
+    [Fact]
+    public async Task Pagina_do_pull_que_nao_grava_nao_para_o_ciclo_os_outros_fluxos_descem_e_as_vendas_sobem()
+    {
+        // 0.14.1 (README do PDV › decisão 123): a primeira falha do banco local encerrava o laço até reabrir o app — o caixa
+        // vendia, mas nada subia. A falha é do fluxo `configuracao` (o primeiro da ordem); o `acesso` e o push seguem.
+        using var amb = await AtivadoAsync();
+        amb.Escalar("create trigger falha_lojas before insert on lojas begin select raise(abort, 'falha simulada do banco'); end");
+        amb.Api.PublicarLojaECaixa();
+        amb.Api.Publicar("acesso", "usuarios", UsuarioNovo("ana"));
+        using var ciclo = amb.CriarCiclo();
+        ciclo.Iniciar();
+
+        await AmbienteSync.EsperarAsync(() => amb.Log.Linhas.Any(l => l.Contains("atualização dos cadastros", StringComparison.Ordinal)), "falha registrada");
+        await AmbienteSync.EsperarAsync(() => amb.Contar("usuarios where login = 'ana'") == 1, "o fluxo acesso desceu");
+        Assert.Equal(0L, amb.Contar("lojas"));
+        Assert.True(ciclo.Rodando);
+
+        // A venda (aqui, um evento de caixa) gravada depois da falha sobe.
+        var erros = new ConcurrentQueue<string?>();
+        EventHandler<SituacaoSincronizacao> anotar = (_, s) => erros.Enqueue(s.Erro);
+        await AmbienteSync.EsperarAsync(() => ciclo.Situacao.Erro is not null, "aviso na situação");
+        ciclo.SituacaoAlterada += anotar;
+        var recebidos = amb.Api.EventosRecebidos.Count;
+        var caixa = new RepositorioCaixa(amb.Fabrica, amb.Relogio);
+        var sessao = CaixaDaFixture.SessaoAberta();
+        var abertura = CaixaDaFixture.Abertura();
+        await caixa.AbrirAsync(sessao, abertura, Eventos.FabricaEventosCaixa.CaixaAberto(sessao, abertura, null, Guid.CreateVersion7()), Ct);
+        ciclo.SincronizarAgora();
+        await AmbienteSync.EsperarAsync(() => amb.Api.EventosRecebidos.Count > recebidos, "evento enviado com o pull falhando");
+        await AmbienteSync.EsperarAsync(() => ciclo.Situacao is { Online: true, Pendentes: 0, Sincronizando: false }, "outbox vazio");
+        // O envio que passou não apaga, em nenhuma publicação, o aviso do passo que continua falhando.
+        Assert.NotEmpty(erros);
+        Assert.All(erros, e => Assert.Contains("atualização dos cadastros", e, StringComparison.Ordinal));
+        ciclo.SituacaoAlterada -= anotar;
+
+        // O banco volta: a mesma página grava sozinha, sem reabrir o app.
+        amb.Escalar("drop trigger falha_lojas");
+        ciclo.SincronizarAgora();
+        await AmbienteSync.EsperarAsync(() => amb.Contar("lojas") == 1, "lojas gravadas na nova tentativa", 30_000);
+        await AmbienteSync.EsperarAsync(() => ciclo.Situacao is { Online: true, Erro: null }, "sem erro na tela");
+    }
+
+    [Fact]
+    public async Task Falha_ao_comecar_o_ciclo_e_tentada_de_novo()
+    {
+        using var amb = await AtivadoAsync();
+        amb.Escalar("alter table eventos_saida rename to eventos_saida_fora");
+        using var ciclo = amb.CriarCiclo();
+        ciclo.Iniciar();
+        await AmbienteSync.EsperarAsync(() => amb.Log.Linhas.Any(l => l.Contains("Volta do ciclo de sincronização falhou", StringComparison.Ordinal)), "falha registrada");
+        Assert.True(ciclo.Rodando);
+        amb.Escalar("alter table eventos_saida_fora rename to eventos_saida");
+        await AmbienteSync.EsperarAsync(() => amb.Api.UltimoHeartbeat is not null && ciclo.Situacao.Online, "ciclo de pé", 30_000);
     }
 }

@@ -56,6 +56,44 @@ public static class NumeroBr
         return decimal.TryParse(limpo.Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out valor);
     }
 
+    /// <summary>
+    /// Leitura de um valor em <b>dinheiro</b> (0.14.1, README › decisão 118): a mesma de <see cref="TentarLer"/>, menos o
+    /// ponto seguido de exatamente três dígitos sem vírgula ("1.500", "12.350", "1.234.567"). Em dinheiro esse texto é quase
+    /// sempre o milhar, mas o ponto do teclado numérico é decimal: lido calado, R$ 1.500,00 virava R$ 1,50. O caixa recusa e
+    /// diz como digitar (<paramref name="motivo"/>); peso e quantidade continuam em <see cref="TentarLer"/> ("1.500" kg).
+    /// </summary>
+    /// <param name="motivo">Só no ponto que pode ser milhar; nulo no texto que não é número (a tela diz a mensagem dela).</param>
+    public static bool TentarLerDinheiro(string? texto, out decimal valor, out string? motivo)
+    {
+        motivo = MotivoPontoAmbiguo(texto);
+        if (motivo is not null)
+        {
+            valor = 0m;
+            return false;
+        }
+
+        return TentarLer(texto, out valor);
+    }
+
+    private static string? MotivoPontoAmbiguo(string? texto)
+    {
+        var limpo = (texto ?? string.Empty).Trim();
+        if (limpo.StartsWith("R$", StringComparison.OrdinalIgnoreCase))
+        {
+            limpo = limpo[2..].Trim();
+        }
+
+        var ponto = limpo.LastIndexOf('.');
+        if (ponto <= 0 || limpo.Length - ponto - 1 != 3 || !limpo.All(c => char.IsAsciiDigit(c) || c == '.'))
+        {
+            return null;
+        }
+
+        return decimal.TryParse(limpo.Replace(".", string.Empty), NumberStyles.None, CultureInfo.InvariantCulture, out var milhar)
+            ? $"O valor {limpo} está com ponto: para R$ {Dinheiro(milhar)}, digite {milhar:0} ou {Dinheiro(milhar)} (os centavos vão depois da vírgula)."
+            : null;
+    }
+
     private static bool MilharBemFormado(string texto)
     {
         var virgula = texto.IndexOf(',');

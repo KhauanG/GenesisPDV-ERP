@@ -196,14 +196,16 @@ public sealed class BackupLocal(FabricaPdvDb fabrica, CaminhosPdv caminhos, IRel
 
     /// <summary>
     /// Retenção da PDV 32.5 numa pasta: fica tudo de até <see cref="OpcoesBackup.DiasCompletos"/> dias e, até
-    /// <see cref="OpcoesBackup.SemanasUmPorSemana"/> semanas, o mais novo de cada semana (contada para trás a partir de
-    /// agora); o resto é apagado. Só arquivos com o nome do PDV, e nunca o <see cref="MotivosBackup.AntesRestauracao"/>.
+    /// <see cref="OpcoesBackup.SemanasUmPorSemana"/> semanas atrás, o mais novo de cada semana <b>do calendário</b> (de segunda
+    /// a domingo, em UTC); o resto é apagado. A semana sai só da data do arquivo: contada para trás a partir de agora, ela
+    /// andava um dia por dia, e o semanal guardado ontem caía hoje na semana de um mais novo e era apagado — nunca sobrava
+    /// nada com mais de uma semana e um dia (0.14.1, README › decisão 122). Só arquivos com o nome do PDV, e nunca o <see cref="MotivosBackup.AntesRestauracao"/>.
     /// </summary>
     public IReadOnlyList<string> AplicarRetencao(string pasta, DateTimeOffset agora)
     {
         var apagados = new List<string>();
         var completos = agora - TimeSpan.FromDays(Opcoes.DiasCompletos);
-        var limite = agora - TimeSpan.FromDays(7 * Opcoes.SemanasUmPorSemana);
+        var semanaLimite = SemanaDoCalendario(agora) - Opcoes.SemanasUmPorSemana;
         var semanasGuardadas = new HashSet<int>();
         foreach (var a in Listar(pasta))
         {
@@ -212,8 +214,9 @@ public sealed class BackupLocal(FabricaPdvDb fabrica, CaminhosPdv caminhos, IRel
                 continue;
             }
 
-            var semana = (int)((agora - a.FeitoEm).TotalDays / 7);
-            if (a.FeitoEm >= limite && semanasGuardadas.Add(semana))
+            // A lista vem do mais novo para o mais antigo: o primeiro de cada semana é o que fica.
+            var semana = SemanaDoCalendario(a.FeitoEm);
+            if (semana >= semanaLimite && semanasGuardadas.Add(semana))
             {
                 continue;
             }
@@ -231,6 +234,9 @@ public sealed class BackupLocal(FabricaPdvDb fabrica, CaminhosPdv caminhos, IRel
 
         return apagados;
     }
+
+    /// <summary>Número da semana do calendário (segunda a domingo, UTC): fixo para cada data, não depende de hoje.</summary>
+    private static int SemanaDoCalendario(DateTimeOffset data) => DateOnly.FromDateTime(data.UtcDateTime).DayNumber / 7;
 
     /// <summary>
     /// Pasta deste terminal na secundária configurada, se houver: <c>&lt;backup.pasta_secundaria&gt;/&lt;terminal_id&gt;</c>

@@ -233,6 +233,23 @@ public class VendaRealTests
     }
 
     [Fact]
+    public void Troco_absurdo_e_recusado_e_a_venda_paga_fica_quitada_ate_finalizar()
+    {
+        var venda = EmPagamento(50m);
+        Assert.False(venda.Quitada);
+        // O EAN bipado no campo do valor (0.14.1, decisão 119).
+        Assert.Contains("código de barras", Assert.Throws<RegraNegocioException>(() => venda.PreverPagamento(Dinheiro, 7891149103102m)).Message);
+        Assert.Contains("código de barras", Assert.Throws<RegraNegocioException>(() => venda.LancarPagamento(Dinheiro, 7891149103102m, Agora)).Message);
+        Assert.Equal((50m, Venda.TrocoTeto), venda.PreverPagamento(Dinheiro, 50m + Venda.TrocoTeto));
+        venda.LancarPagamento(Dinheiro, 20m, Agora);
+        Assert.False(venda.Quitada);
+        venda.LancarPagamento(Dinheiro, 30m, Agora);
+        Assert.True(venda.Quitada);
+        venda.Finalizar(Agora, Guid.CreateVersion7());
+        Assert.False(venda.Quitada);
+    }
+
+    [Fact]
     public void Pagamento_de_forma_que_exige_pessoa_prende_o_cliente_da_venda()
     {
         // 16.2: com o pagamento ativo da forma que exige pessoa, o cliente não sai nem é trocado (o devedor do convênio).

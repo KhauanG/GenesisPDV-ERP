@@ -1812,6 +1812,15 @@ public sealed class ServicoVenda(
     public string? PermissaoParaLancar(FormaPagamentoInfo forma) => PermissoesParaLancar(forma).FirstOrDefault();
 
     /// <summary>
+    /// O troco que passa sem confirmação (<c>pdv.troco_maximo</c> da loja; PDV 16.4), padrão R$ 500,00; nulo = sem limite (a
+    /// chave vazia no ERP).
+    /// </summary>
+    public async Task<decimal?> TrocoMaximoAsync(CancellationToken ct = default) =>
+        sessao.Identidade is { } identidade
+            ? await configuracoes.ObterDinheiroAsync(ChavesConfiguracao.TrocoMaximo, identidade.LojaId, Venda.TrocoMaximoPadrao, ct)
+            : Venda.TrocoMaximoPadrao;
+
+    /// <summary>
     /// QR estático do PIX (16.7): BR Code com a chave, o recebedor e a cidade da loja, o valor e o número da venda como
     /// <c>txid</c>, gerado offline. Só na forma com "Gera QR Code Pix" (ou integração PIX estático) e com a chave PIX na
     /// loja; sem isso, a confirmação é manual sem QR.
@@ -1835,7 +1844,9 @@ public sealed class ServicoVenda(
     /// confirmação manual (16.7), que grava a cobrança e a auditoria <c>pix_confirmado_manual</c>. A liberação do
     /// supervisor, quando a forma pede (<see cref="PermissaoParaLancar"/>), vira o <c>autorizado_por_id</c>, a linha de
     /// <c>liberacoes</c> e a auditoria <c>liberacao</c> do mesmo commit. Quitado o total, finaliza
-    /// (<c>pagamento.finaliza_ao_quitar</c>, padrão ligado).
+    /// (<c>pagamento.finaliza_ao_quitar</c>, padrão ligado). São dois commits de propósito: o cartão já aprovado na maquininha
+    /// fica gravado mesmo que a finalização falhe ou o caixa caia; a venda volta quitada (<see cref="Venda.Quitada"/>) e o
+    /// F10 ou o Enter finalizam (README › decisão 120).
     /// </summary>
     public async Task<ResultadoFinalizacao?> LancarPagamentoAsync(
         FormaPagamentoInfo forma,

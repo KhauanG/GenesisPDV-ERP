@@ -42,8 +42,15 @@ public sealed record Desconto(TipoDesconto Tipo, decimal Valor)
         }
 
         var percentual = tipo is { } forcado ? forcado == TipoDesconto.Percentual : digitouPercentual;
-        if (!NumeroBr.TentarLer(t, out var valor) || valor <= 0m)
+        string? motivo = null;
+        if (!(percentual ? NumeroBr.TentarLer(t, out var valor) : NumeroBr.TentarLerDinheiro(t, out valor, out motivo)) || valor <= 0m)
         {
+            if (motivo is not null)
+            {
+                // "1.500" em R$: o ponto pode ser o milhar (0.14.1, decisão 118).
+                throw new RegraNegocioException(motivo);
+            }
+
             throw new RegraNegocioException($"Informe um valor de {nome} válido, por exemplo 10% ou 2,50.");
         }
 

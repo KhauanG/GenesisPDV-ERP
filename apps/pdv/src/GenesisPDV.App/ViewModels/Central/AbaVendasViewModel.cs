@@ -916,13 +916,13 @@ public sealed partial class AbaVendasViewModel : ViewModelBase
             return true;
         }
 
-        if (NumeroBr.TentarLer(texto, out var v) && v >= 0)
+        if (NumeroBr.TentarLerDinheiro(texto, out var v, out var motivo) && v >= 0)
         {
             valor = v;
             return true;
         }
 
-        Erro = $"{rotulo} inválido: use o valor em reais (por exemplo 12,90).";
+        Erro = motivo is not null ? $"{rotulo}: {motivo}" : $"{rotulo} inválido: use o valor em reais (por exemplo 12,90).";
         return false;
     }
 

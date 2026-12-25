@@ -34,24 +34,13 @@ public abstract partial class DialogoViewModel(VendaViewModel venda) : ViewModel
             Erro = null;
             await acao();
         }
-        catch (EstoqueInsuficienteException e)
-        {
-            // PDV 29.1 com o bloqueio ligado: o supervisor pode liberar o produto (a inclusão é refeita pelo operador).
-            Venda.PedirLiberacaoEstoque(e);
-        }
-        catch (ReducaoExigeLiberacaoException e)
-        {
-            // Diminuir a quantidade sem poder cancelar item: o supervisor libera o cancelamento parcial (PDV 13.1).
-            Venda.PedirLiberacaoReducao(e);
-        }
-        catch (PesoExigeLiberacaoException e)
-        {
-            // Aumentar a linha do pesável sem poder digitar o peso: o supervisor libera o peso digitado (PDV 10.7; F3-B21).
-            Venda.PedirLiberacaoPeso(e);
-        }
         catch (RegraNegocioException e)
         {
-            Erro = e.Message;
+            // A recusa que o supervisor libera (sem estoque, redução, peso, gaveta) vira o pedido dele no lugar do diálogo.
+            if (!Venda.PedirLiberacaoDaRecusa(e))
+            {
+                Erro = e.Message;
+            }
         }
     }
 
@@ -68,6 +57,10 @@ public abstract partial class DialogoViewModel(VendaViewModel venda) : ViewModel
 
     protected static decimal LerNumero(string texto, string mensagem) =>
         NumeroBr.TentarLer(texto, out var valor) ? valor : throw new RegraNegocioException(mensagem);
+
+    /// <summary>Valor em dinheiro: "1.500" é recusado, dizendo como digitar (0.14.1, README › decisão 118).</summary>
+    protected static decimal LerDinheiro(string texto, string mensagem) =>
+        NumeroBr.TentarLerDinheiro(texto, out var valor, out var motivo) ? valor : throw new RegraNegocioException(motivo ?? mensagem);
 }
 
 /// <summary>F3: altera a quantidade do item selecionado ou fixa o multiplicador da próxima leitura.</summary>
@@ -239,6 +232,17 @@ public sealed partial class DialogoPesquisaViewModel : DialogoViewModel
         : base(venda)
     {
         Filtro = filtroInicial;
+    }
+
+    /// <summary>
+    /// O que desfazer quando o Esc fecha a pesquisa sem escolher nada: o "3*44" que a abriu não multiplica o próximo item.
+    /// </summary>
+    public Action? AoDesistir { get; init; }
+
+    protected override Task AoCancelarAsync()
+    {
+        AoDesistir?.Invoke();
+        return base.AoCancelarAsync();
     }
 
     public override string Titulo => SoNumeros ? "Pesquisar produto (só números)" : "Pesquisar produto";
@@ -656,7 +660,13 @@ public sealed partial class DialogoItemViewModel : DialogoViewModel
 
     /// <summary>O mesmo fluxo do F4 (permissão ou liberação; a quantidade a cancelar no diálogo do cancelamento).</summary>
     [RelayCommand]
-    private Task RemoverItem() => Venda.RemoverItemAsync(_sequencia);
+    private Task RemoverItem() => Executar(() =>
+    {
+        // A recusa do casco sai aqui, na janela: a da tela de venda ficaria na barra, atrás do véu.
+        return Item is { Cancelado: false, EhCasco: true }
+            ? throw new RegraNegocioException(Core.Vendas.Venda.MensagemCascoPeloItemCheio)
+            : Venda.RemoverItemAsync(_sequencia);
+    });
 
     private async Task MudarQuantidade()
     {

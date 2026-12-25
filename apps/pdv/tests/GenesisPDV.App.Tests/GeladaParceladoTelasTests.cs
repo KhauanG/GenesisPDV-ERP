@@ -96,14 +96,25 @@ public class GeladaParceladoTelasTests
     private static async Task<DialogoPosViewModel> ConfirmarParceladoAsync(AmbienteUi pdv, VendaViewModel venda, int parcelas = 3)
     {
         pdv.Tecla(Key.Enter);
+        return await ConfirmarParcelasAsync(pdv, venda, parcelas);
+    }
+
+    private static async Task<DialogoPosViewModel> ConfirmarParcelasAsync(AmbienteUi pdv, VendaViewModel venda, int parcelas = 3)
+    {
+        await AceitarParceladoAsync(pdv, venda, parcelas);
+        await pdv.EsperarFocoAsync("CampoBandeira");
+        return Assert.IsType<DialogoPosViewModel>(venda.Dialogo);
+    }
+
+    /// <summary>As parcelas e o Enter do preço parcelado; o que vem depois é a maquininha ou, antes dela, o supervisor.</summary>
+    private static async Task AceitarParceladoAsync(AmbienteUi pdv, VendaViewModel venda, int parcelas = 3)
+    {
         await pdv.EsperarFocoAsync("CampoParcelasCredito");
         var dialogo = Assert.IsType<DialogoParcelasViewModel>(venda.Dialogo);
         dialogo.Parcelas = parcelas.ToString(System.Globalization.CultureInfo.InvariantCulture);
         pdv.Tecla(Key.Enter);
         await pdv.EsperarAsync(() => dialogo.Confirmacao is not null, "confirmação");
         pdv.Tecla(Key.Enter);
-        await pdv.EsperarFocoAsync("CampoBandeira");
-        return Assert.IsType<DialogoPosViewModel>(venda.Dialogo);
     }
 
     private static async Task<List<LogAuditoriaLocal>> AuditoriaAsync(AmbienteUi pdv, string acao)
@@ -269,7 +280,7 @@ public class GeladaParceladoTelasTests
     }
 
     [AvaloniaFact]
-    public async Task Liberacao_negada_no_credito_parcelado_volta_os_precos_e_o_F10_cobra_o_debito_a_vista()
+    public async Task Credito_com_senha_libera_o_valor_ja_parcelado_antes_da_maquininha_e_o_cartao_recusado_volta_os_precos_para_o_debito_a_vista()
     {
         using var pdv = await AmbienteUi.IniciarAsync();
         var venda = await pdv.AtivarDemonstracaoELogarAsync();
@@ -284,27 +295,41 @@ public class GeladaParceladoTelasTests
         var pagamento = Assert.IsType<DialogoPagamentoViewModel>(venda.Dialogo);
         pagamento.EscolherFormaCommand.Execute("3");
         Assert.Equal("Crédito com senha", pagamento.Forma!.Descricao);
-        var pos = await ConfirmarParceladoAsync(pdv, venda);
-        Assert.Equal((TipoPrecoVenda.Parcelado, 9.88m), (servico.Atual!.TipoPreco, servico.Atual.Total));
-
-        // A maquininha aprovou, mas a forma pede a senha e o supervisor não libera: a tela fecha e o parcelado sai junto.
-        pos.Bandeira = "1";
+        // A senha vem depois das parcelas e antes da maquininha (decisão 124): o supervisor vê o valor que será cobrado.
+        // Negada, volta ao pagamento e o parcelado sai.
         pdv.Tecla(Key.Enter);
+        await AceitarParceladoAsync(pdv, venda);
         await pdv.EsperarFocoAsync("CampoSupervisor");
-        Assert.IsType<DialogoLiberacaoViewModel>(venda.Dialogo);
+        Assert.Contains("Crédito com senha de R$ 9,88 em 3×", Assert.IsType<DialogoLiberacaoViewModel>(venda.Dialogo).Titulo, StringComparison.Ordinal);
         pdv.Tecla(Key.Escape);
-        await pdv.EsperarAsync(() => venda.Dialogo is null, "liberação cancelada");
+        await pdv.EsperarFocoAsync("CampoValorRecebido");
+        Assert.Same(pagamento, venda.Dialogo);
+        Assert.Equal((TipoPrecoVenda.Varejo, 9.48m, "9,48"), (servico.Atual!.TipoPreco, servico.Atual.Total, pagamento.FaltaTexto));
+        Assert.Equal(2, (await AuditoriaAsync(pdv, "tipo_preco_alterado")).Count);
+
+        // Liberada, a maquininha não aprova: volta ao pagamento e o parcelado sai junto.
+        pdv.Tecla(Key.Enter);
+        await AceitarParceladoAsync(pdv, venda);
+        await pdv.EsperarFocoAsync("CampoSupervisor");
+        var liberacao = Assert.IsType<DialogoLiberacaoViewModel>(venda.Dialogo);
+        liberacao.Pedido.Usuario = "2";
+        liberacao.Pedido.Pin = "4321";
+        liberacao.Pedido.Motivo = "Cliente conhecido";
+        pdv.Tecla(Key.Enter);
+        await pdv.EsperarFocoAsync("CampoBandeira");
+        Assert.Equal("Crédito com senha · R$ 9,88 em 3× (preço parcelado)", Assert.IsType<DialogoPosViewModel>(venda.Dialogo).Titulo);
+        Assert.Equal((TipoPrecoVenda.Parcelado, 9.88m), (servico.Atual!.TipoPreco, servico.Atual.Total));
+        pdv.Tecla(Key.Escape);
+        await pdv.EsperarFocoAsync("CampoValorRecebido");
         Assert.Equal((TipoPrecoVenda.Varejo, 9.48m, StatusVenda.EmPagamento), (servico.Atual!.TipoPreco, servico.Atual.Total, servico.Atual.Status));
         Assert.Equal("9,48", pdv.Texto("TextoTotal"));
         Assert.Null(venda.TipoPrecoAtivoTexto);
         var auditoria = await AuditoriaAsync(pdv, "tipo_preco_alterado");
-        Assert.Equal(2, auditoria.Count);
+        Assert.Equal(4, auditoria.Count);
         Assert.Contains(auditoria, a => a.Descricao!.StartsWith("Preço parcelado desfeito", StringComparison.Ordinal));
 
-        // O F10 reabre o pagamento com o "Falta" à vista: o débito sugere e a maquininha cobra 9,48, e o caixa aceita.
-        pdv.Tecla(Key.F10);
-        await pdv.EsperarFocoAsync("CampoValorRecebido");
-        pagamento = Assert.IsType<DialogoPagamentoViewModel>(venda.Dialogo);
+        // O pagamento volta com o "Falta" à vista: o débito sugere e a maquininha cobra 9,48, e o caixa aceita.
+        Assert.Same(pagamento, venda.Dialogo);
         Assert.Equal("9,48", pagamento.FaltaTexto);
         pagamento.EscolherFormaCommand.Execute("4");
         Assert.Equal(("Cartão de débito", "9,48"), (pagamento.Forma!.Descricao, pagamento.ValorRecebido));

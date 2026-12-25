@@ -37,9 +37,9 @@ public static class RegrasPrecoManual
     /// <summary>Lê "12,50" ou "R$ 12,50": maior que zero e com até 2 casas (o preço é digitado em reais).</summary>
     public static decimal LerPreco(string? texto)
     {
-        if (!NumeroBr.TentarLer(texto ?? string.Empty, out var preco) || preco <= 0m)
+        if (!NumeroBr.TentarLerDinheiro(texto, out var preco, out var motivo) || preco <= 0m)
         {
-            throw new RegraNegocioException(MensagemPrecoInvalido);
+            throw new RegraNegocioException(motivo ?? MensagemPrecoInvalido);
         }
 
         return ValidarPreco(preco);
