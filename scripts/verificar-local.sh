@@ -33,8 +33,9 @@
 #                    inclusive) ou packages/shared, e a linha dele vai na tabela do PR. Tag ausente no clone falha,
 #                    com o comando para buscá-la (nunca "pulado")
 #   scripts          só local: shellcheck de scripts/, .github/scripts/ e apps/pdv/instalador/linux-wine/, o teste
-#                    deste script e os testes de unidade do gerar-instalador.sh, do publicar-release.sh e do
-#                    acompanhar-implantacao.sh (e do aviso do pedir-implantacao.sh)
+#                    deste script e os testes de unidade do gerar-instalador.sh, do publicar-release.sh, do
+#                    acompanhar-implantacao.sh (e do aviso do pedir-implantacao.sh) e do versao-release-pdv.sh (a
+#                    decisão do workflow "PDV release" e a conferência do YAML dele; OP-B11)
 #
 # Não coberto aqui (só o Windows de verdade faz: o runner, quando a cota voltar, ou o primeiro caixa): a impressora de
 # teste do spooler (SpoolerWindowsTests) e, do instalador, o que o Wine não reproduz (testar-instalador.ps1): a
@@ -469,6 +470,10 @@ job_imagens() {
   passo 'Vigia da implantação (testes de unidade e systemd-analyze verify)' \
     bash infra/producao/teste/testar-vigia-implantacao.sh || return 1
   passo 'Compose de produção válido (e dentro dos 3136 MiB somados)' compose_producao || return 1
+  # OP-B10 (D281): os dois routers do download no compose (com e sem a variável nova) e, na imagem recém-montada, os
+  # nomes que o nginx atende como download (download. e downloadgenesis.) e os que continuam no ERP.
+  passo 'Domínios do download (compose e nginx da imagem do ERP)' \
+    bash infra/producao/teste/testar-dominios-download.sh --imagem genesis-web:verificacao-local || return 1
 }
 
 job_pdv() {
@@ -526,6 +531,8 @@ job_scripts() {
   passo 'Teste do publicar-release.sh (gh falso)' bash apps/pdv/instalador/linux-wine/teste/testar-publicar-release.sh ||
     return 1
   passo 'Teste do acompanhar-implantacao.sh (curl e date falsos)' bash scripts/testar-acompanhar-implantacao.sh || return 1
+  passo 'Teste do versao-release-pdv.sh (gh falso) e do YAML do PDV release' bash .github/scripts/testar-versao-release-pdv.sh ||
+    return 1
 }
 
 # ---------------------------------------------------------------------------------------------------------------------

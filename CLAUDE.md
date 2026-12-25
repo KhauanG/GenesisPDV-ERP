@@ -28,7 +28,12 @@ Leia também **`docs/andamento.md`** (o estado atual: o que está pronto, PRs e 
   **D119 (25/11/2026)**, o **vigia da VPS implanta sozinho cada commit novo da `main`** (OP-B7): o merge que o dono
   libera vale também como "pode implantar", uma vez por commit, **fora das 17h à meia-noite** (horário de Brasília;
   um merge nesse horário entra depois da meia-noite), e o vigia publica na página de download o PDV do release novo.
-  A sessão **não cria tag** (a rede dela recusa escrita em `git/refs`; não tente nem contorne). O dono autorizou a
+  A sessão **não cria tag** (a rede dela recusa escrita em `git/refs`; não tente nem contorne). **Desde o OP-B11
+  (D282, decidida pelo dono em 25/12/2026)** o release do PDV é do workflow "PDV release": o merge
+  na `main` que sobe a `<Version>` do `apps/pdv/Directory.Build.props` publica sozinho (o token do workflow cria a tag
+  e o release), e uma versão de um commit anterior da `main` o dono publica à mão (Run workflow com "commit"; README
+  do PDV › Release automático pelo Actions e decisão 128); o vigia põe na página. A sessão não dispara nem religa o
+  workflow. **De reserva** (o Actions não roda): o dono autorizou a
   sessão (24/11/2026) a **criar o GitHub Release do PDV** (OP-B3), mas sem escrita no GitHub (D120) quem cria é o dono
   pelo site: a sessão gera e confere o instalador, roda `apps/pdv/instalador/linux-wine/preparar-release-manual.sh
   X.Y.Z`, manda ao dono os dois arquivos e o `PASSO-A-PASSO.txt` da pasta e, depois que ele publica, confere com
@@ -106,8 +111,9 @@ mais que o tempo limite de um comando da sessão (cada integração sozinha já 
 **inteiro, em segundo plano** (`run_in_background`), espere o aviso de fim e cole a tabela do
 `.verificacao-local/resumo.md`. Cada rodada apaga os logs e o resumo da anterior, então `--so`/`--pular` servem para
 repetir um job depois de uma correção, não para montar a tabela do PR em partes (a de uma rodada parcial mostra os
-outros jobs como pulados). O instalador do PDV sai pelo Wine (OP-B3: job `pdv-instalador`; o release o dono cria pelo
-site com a pasta do `apps/pdv/instalador/linux-wine/preparar-release-manual.sh`, README do PDV › decisões 93 e 94, D120);
+outros jobs como pulados). O instalador do PDV sai pelo Wine (OP-B3: job `pdv-instalador`; desde a D282 o release é do
+workflow "PDV release", e o do site com a pasta do `apps/pdv/instalador/linux-wine/preparar-release-manual.sh` fica de
+reserva, README do PDV › decisões 93, 94 e 128, D120);
 o que só o Windows de verdade cobre (spooler, a permissão das pastas, o PDV instalado aberto e o AppMutex) fica **não
 coberto**, com o roteiro do primeiro caixa. CONTRIBUTING.md › Sem o GitHub Actions.
 
@@ -122,9 +128,13 @@ coberto**, com o roteiro do primeiro caixa. CONTRIBUTING.md › Sem o GitHub Act
   `jq -n --rawfile b corpo.md '{title:"…",head:"<branch>",base:"main",body:$b}' | gh api repos/KhauanG/GenesisPDV-ERP/pulls --input -`
 - Merge (só com a liberação do dono): `PUT repos/KhauanG/GenesisPDV-ERP/pulls/<n>/merge` com `merge_method: "merge"`
   (PRs empilhados: nunca squash).
-- **Sem cota do Actions (D70, 24/11/2026): nenhum workflow roda nem é disparado.** O `scripts/verificar-local.sh`
+- **Sem cota do Actions (D70, 24/11/2026): a sessão não dispara nenhum workflow.** O `scripts/verificar-local.sh`
   completo, verde, substitui a CI antes de cada PR e de cada merge (a tabela no corpo do PR); os workflows ficam no
-  repositório para quando a cota voltar. As regras abaixo valem para quando ela voltar.
+  repositório para quando a cota voltar. As regras abaixo valem para quando ela voltar. **Ressalva do OP-B11 (D282):**
+  com o "PDV release" religado pelo dono, o push na `main` que muda o `apps/pdv/Directory.Build.props` roda esse
+  workflow, que cria a tag e o release quando a `<Version>` sobe (o vigia põe a versão na página das lojas): um PR que
+  sobe a `<Version>` também publica o PDV no merge, e o pedido de liberação ao dono tem de dizer isso. Os outros
+  workflows continuam como estão.
 - **Actions (decisões do dono, 05/11 e 06/11/2026):** com o repositório público (D60), os runners padrão do GitHub
   não cobram minutos. Continua valendo, porque é bom de qualquer jeito: a CI roda **só no push da `main`** (e à mão),
   não em PR — os checks do PR rodam localmente antes de abri-lo — e só os jobs do que mudou

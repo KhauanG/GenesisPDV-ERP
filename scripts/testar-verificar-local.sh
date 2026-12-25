@@ -56,11 +56,13 @@ echo 'services: {}' >"$RAIZ/infra/producao/docker-compose.yml"
 for s in infra/producao/backup/testar-genesis-backup.sh infra/producao/backup/testar-preparar-b2.sh infra/producao/teste/testar-implantar-logs.sh \
   infra/producao/teste/testar-instalar.sh infra/producao/teste/testar-migrar-banco.sh \
   infra/producao/teste/testar-implantar-sem-actions.sh infra/producao/teste/testar-vigia-implantacao.sh \
-  scripts/testar-verificar-local.sh scripts/testar-acompanhar-implantacao.sh \
+  infra/producao/teste/testar-dominios-download.sh scripts/testar-verificar-local.sh scripts/testar-acompanhar-implantacao.sh \
+  .github/scripts/testar-versao-release-pdv.sh \
   apps/pdv/instalador/linux-wine/gerar-instalador.sh apps/pdv/instalador/linux-wine/testar-instalador.sh \
   apps/pdv/instalador/linux-wine/teste/testar-gerar-instalador.sh \
   apps/pdv/instalador/linux-wine/teste/testar-publicar-release.sh; do
-  printf '#!/usr/bin/env bash\necho "%s $(pwd)" >>"$REGISTRO"\n' "$s" >"$RAIZ/$s"
+  # Registra também os argumentos (o --imagem do testar-dominios-download.sh decide se a metade do nginx roda).
+  printf '#!/usr/bin/env bash\necho "%s ${*:+$* }$(pwd)" >>"$REGISTRO"\n' "$s" >"$RAIZ/$s"
 done
 # A matriz de compatibilidade de verdade e os arquivos que ela extrai de cada tag. A lista de tags é do teste, com tags
 # inventadas, comentário, linha vazia e tabulação: a de verdade muda com as versões em uso (pode ficar com uma tag só)
@@ -209,6 +211,7 @@ em_ordem 'pnpm install --frozen-lockfile' 'pnpm format:check' 'pnpm lint' 'pnpm 
   "infra/producao/teste/testar-migrar-banco.sh $RAIZ" "infra/producao/teste/testar-implantar-sem-actions.sh $RAIZ" \
   "infra/producao/teste/testar-vigia-implantacao.sh $RAIZ" \
   'docker compose --project-directory . -f docker-compose.yml config -q' \
+  "infra/producao/teste/testar-dominios-download.sh --imagem genesis-web:verificacao-local $RAIZ" \
   "dotnet restore GenesisPDV.slnx --locked-mode | cwd=$RAIZ/apps/pdv" \
   "dotnet build GenesisPDV.slnx --no-restore -c Release | cwd=$RAIZ/apps/pdv" \
   "dotnet test --solution GenesisPDV.slnx --no-build -c Release | cwd=$RAIZ/apps/pdv TETO=800" \
@@ -221,7 +224,8 @@ em_ordem 'pnpm install --frozen-lockfile' 'pnpm format:check' 'pnpm lint' 'pnpm 
   "test/e2e-pdv/conferir-compatibilidade.ts" \
   'shellcheck -x -S warning scripts/' "scripts/testar-verificar-local.sh $RAIZ" \
   "apps/pdv/instalador/linux-wine/teste/testar-gerar-instalador.sh $RAIZ" \
-  "apps/pdv/instalador/linux-wine/teste/testar-publicar-release.sh $RAIZ" "scripts/testar-acompanhar-implantacao.sh $RAIZ"
+  "apps/pdv/instalador/linux-wine/teste/testar-publicar-release.sh $RAIZ" "scripts/testar-acompanhar-implantacao.sh $RAIZ" \
+  ".github/scripts/testar-versao-release-pdv.sh $RAIZ"
 grep -q '^shellcheck .*infra/producao/vigia/\*\.sh' "$REGISTRO" || falha 'o shellcheck do job imagens não cobre o vigia da implantação'
 grep -q '^shellcheck .*scripts/.*apps/pdv/instalador/linux-wine/gerar-instalador\.sh.*linux-wine/teste/testar-publicar-release\.sh' "$REGISTRO" ||
   falha 'o shellcheck do job scripts não cobre os scripts do instalador pelo Wine'

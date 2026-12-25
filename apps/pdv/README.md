@@ -244,18 +244,22 @@ confere o executável publicado).
 ## Instalar na loja
 
 O caixa da loja usa o **instalador do Windows** (`GenesisPDV-Setup-x.y.z.exe`): as lojas são todas Windows (D21). Ele
-sai do CI e do workflow **PDV release** (decisão 62) ou, **sem cota do GitHub Actions (D70)**, da própria sessão do
-Claude Code, que gera o mesmo instalador no Linux pelo Wine e o confere (decisão 93 e "Sem o GitHub Actions", abaixo);
-o release, desde a D120, o dono cria pelo site do GitHub com os arquivos que a sessão prepara (decisão 94 e "Release
-pelo site do GitHub", abaixo). Desde 05/11/2026 não há pacote para Linux (decisão 80).
+sai do CI e do workflow **PDV release** (decisão 62), que desde o OP-B11 (D282) **publica sozinho** cada versão nova
+que entra na `main` ("Release automático pelo Actions", abaixo; decisão 128). De reserva, quando o Actions não roda
+(D70), a própria sessão do Claude Code gera o mesmo instalador no Linux pelo Wine e o confere (decisão 93 e "Sem o
+GitHub Actions", abaixo), e o dono cria o release pelo site do GitHub com os arquivos que a sessão prepara (D120,
+decisão 94 e "Release pelo site do GitHub", abaixo). Desde 05/11/2026 não há pacote para Linux (decisão 80).
 
-**Na loja, baixe sempre pela página de download: <https://download.grupoicebeer.com.br>.** É o endereço que a loja
-conhece (sem procurar o arquivo certo no GitHub); a página oferece o instalador do release `pdv-vX.Y.Z` mais novo
-publicado, com a versão, o tamanho, o sha256 e estas instruções resumidas. Ela só passa a oferecer uma versão nova **depois da
-próxima implantação**: publique com **Actions › PDV release** e depois rode **Actions › Implantação**
-(infra/producao/README.md › Página de download do PDV); sem o Actions, o dono cria o release pelo site ("Release pelo
-site do GitHub", abaixo) e o vigia da VPS publica na página sozinho, fora das 17h à meia-noite (infra/producao/README.md
-› Vigia da implantação).
+**Na loja, baixe sempre pela página de download: <https://downloadgenesis.grupoicebeer.com.br>.** É o endereço que se
+passa à loja desde a D281 (25/12/2026; sem procurar o arquivo certo no GitHub). A mesma página continua em
+<https://download.grupoicebeer.com.br>, para quem já tem esse link, e é por ele que a sessão confere o release e a
+implantação (`preparar-release-manual.sh --conferir`, o `estado.json` do vigia; infra/producao/README.md › Página de
+download do PDV); a página oferece o instalador do release `pdv-vX.Y.Z` mais novo
+publicado, com a versão, o tamanho, o sha256 e estas instruções resumidas. Ela passa a oferecer uma versão nova
+**sozinha**: o "PDV release" cria o release quando a versão nova entra na `main` (decisão 128), e o vigia da VPS vê o
+release e o publica nos dois endereços, fora das 17h à meia-noite (infra/producao/README.md › Vigia da implantação e
+Página de download do PDV). O mesmo vale para o release criado de reserva pelo site ("Release pelo site do GitHub",
+abaixo).
 
 **Requisitos mínimos** (PDV 32.7): Windows 10 64 bits 22H2 ou Windows 11 (o instalador recusa versões mais antigas e
 32 bits), 2 núcleos, 4 GB de memória, SSD com 20 GB livres, tela 1024×768, internet só para ativar (depois o caixa
@@ -263,7 +267,7 @@ funciona offline). Recomendado: 8 GB, SSD, cabo de rede e **nobreak**.
 
 ### Windows, passo a passo
 
-1. **Baixe o instalador** no próprio PC do caixa: abra <https://download.grupoicebeer.com.br> e clique em **Baixar o
+1. **Baixe o instalador** no próprio PC do caixa: abra <https://downloadgenesis.grupoicebeer.com.br> e clique em **Baixar o
    instalador** (`GenesisPDV-Setup-X.Y.Z.exe`; a página mostra a versão, o tamanho e o sha256). Enquanto o
    instalador não for assinado, o navegador pode segurar o download: no Edge, "GenesisPDV-Setup-X.Y.Z.exe não é
    baixado com frequência", e o arquivo só vai para Downloads depois de **"..." › Manter › Mostrar mais › Manter
@@ -328,10 +332,78 @@ apagar de vez, confira antes no ERP (PDVs / Terminais) que o caixa não tem nada
 O instalador dá ao grupo **Usuários** permissão de modificar `C:\ProgramData\GenesisPDV` (o caixa roda com a conta
 comum da loja). Só um GenesisPDV abre por computador: o segundo avisa "já está aberto".
 
+### Release automático pelo Actions (D282, decisão 128)
+
+**Desde o OP-B11 (D282, decidida pelo dono em 25/12/2026), o release do PDV volta a ser do GitHub
+Actions, sem a sessão e sem o site.** O Actions voltou a rodar (a CI completa, com o job do Windows, passou em cada
+merge de 25/12/2026), e o workflow **PDV release** (`.github/workflows/pdv-release.yml`) publica sozinho:
+
+1. O PR que sobe a `<Version>` do `apps/pdv/Directory.Build.props` (ex.: 0.14.1 → 0.15.0) entra na `main` com a
+   liberação do dono, depois da verificação local completa, como todo PR.
+2. O push na `main` dispara o "PDV release". O primeiro job (segundos) confere se a versão mudou, se é maior que a do
+   release publicado mais alto e se a tag `pdv-vX.Y.Z` ainda não existe. Se sim, o Windows do GitHub monta o
+   instalador, testa (instala, abre até "Banco local pronto", reinstala e desinstala: o que o Wine não cobre) e cria a
+   tag e o release com o `.exe` e o `.exe.sha256` no commit do merge, em uns 20 a 40 minutos. O push que não muda a
+   versão para no primeiro job, sem nada vermelho. Cada push tem a execução dele (nenhum cancela outro na fila); se a
+   execução do push que subiu a versão **falhar** (vermelha), o push seguinte não a refaz, porque já vê a versão
+   igual: refaça-a pelo **Re-run jobs** da própria execução ou à mão (Run workflow com "publicar" e o "commit" do
+   merge, como a 0.14.1 abaixo).
+3. O vigia da VPS vê o release novo e o publica nos dois endereços da página de download, fora das 17h à meia-noite
+   (horário de Brasília), em até uns 15 minutos (dentro da janela, depois da meia-noite). A sessão confere por
+   `https://download.grupoicebeer.com.br/pdv/atual.json`.
+4. A atualização dos caixas continua com o dono, um de cada vez (passo a passo acima; a "Conferência no primeiro
+   caixa", abaixo, continua valendo no primeiro caixa de cada versão).
+
+Se um dia o ambiente `release-pdv` ganhar **Required reviewers**, o job do Windows espera a aprovação do dono (a
+execução › **Review deployments** › **Approve and deploy**); hoje ele não tem (`docs/andamento.md` › Repositório).
+
+**O que o dono faz, uma vez, pelo celular, depois do merge do PR do OP-B11** (com a D282, a sessão tenta antes os
+dois passos pela API; se a API ou a rede recusar, ficam com o dono):
+
+*Religar o workflow* (ele foi desligado pela D71, para o release pelo site; a D282 autorizou religá-lo):
+
+1. No navegador do celular, logado no GitHub, abra
+   <https://github.com/KhauanG/GenesisPDV-ERP/actions/workflows/pdv-release.yml>.
+2. No aviso *"This workflow was disabled manually"*, toque em **Enable workflow**. Se a página já mostra o botão
+   **Run workflow**, ele já está ligado: pule.
+
+Religar não dispara nada sozinho: o "PDV release" só roda no próximo push que mudar a versão, numa tag `pdv-v*` ou à
+mão.
+
+*Publicar a 0.14.1* (já está na `main`, mas sem release; a ponta da `main` já tem código do PDV posterior com o mesmo
+número, então o release sai do commit do merge da 0.14.1, o do PR #26:
+`d593ffe83f2bfc0b97e05016f969fbd97dfac264`). Se a 0.14.1 já foi publicada pelo site (decisão 94), pule.
+
+1. Na mesma página, toque em **Run workflow**.
+2. **Use workflow from:** `Branch: main` (o padrão; não troque).
+3. **Versão X.Y.Z:** `0.14.1`.
+4. **Commit da main a publicar:** `d593ffe83f2bfc0b97e05016f969fbd97dfac264` (os 40 caracteres, inteiro).
+5. Marque **Criar o GitHub Release pdv-vX.Y.Z** (o "publicar"); deixe **Trocar os arquivos de um release que já
+   existe** desmarcado.
+6. Toque no botão verde **Run workflow**. Em alguns segundos a execução aparece na lista e leva uns 20 a 40 minutos.
+   Avise a sessão, que acompanha e confere o release e a página.
+
+Se a página do celular não mostra o **Enable workflow**, o **Run workflow** ou os campos (o GitHub no celular às vezes
+esconde esses menus), abra a mesma página na **versão para computador** do navegador e siga igual: no Chrome, menu
+**⋮** › marque **Site para computador**; no Safari, botão **aA** › **Solicitar Site para Computador**. Use o navegador,
+não o app do GitHub.
+
+**O que o workflow recusa** (a execução fica vermelha e o resumo diz o motivo; nada é publicado): à mão, uma versão
+que não é maior que a do release publicado mais alto (a correção é subir a versão; "substituir" só refaz os arquivos
+do mesmo commit da tag, e por isso exige que a tag ou o release dessa versão já exista), um "commit" que não está na `main`, que não tem os 40 caracteres ou cuja `<Version>` é outra,
+"publicar" fora da `main`; em qualquer caminho, a tag que já existe em outro commit, o release que já tem arquivos sem
+"substituir" e um rascunho do release (de uma execução interrompida ou feito no site: confira-o em *Releases*, apague
+e rode de novo). No push da `main`, a versão que não sobe ou que já tem tag ou release só gera um aviso no resumo,
+sem falhar.
+
+**Caminho de reserva:** quando o Actions não rodar (sem cota, fora do ar), o release volta a sair pela sessão
+(decisão 93, abaixo) ou pelo site (decisão 94, "Release pelo site do GitHub"); desligar o "PDV release" antes de
+criar a tag pelo site continua sendo o passo 1 de lá, e religá-lo depois, o último.
+
 ### Sem o GitHub Actions: gerar, conferir e publicar pela sessão (D70-Q2, decisão 93)
 
-Quem faz é a sessão do Claude Code (o dono autorizou em 24/11/2026), num commit que **já está na `main`** e com a
-árvore do `apps/pdv` limpa; nada disso vai para o repositório (a saída fica em `apps/pdv/publish/`, ignorada):
+**De reserva desde a D282** (o release normal é o automático, acima). Quem faz é a sessão do Claude Code (o dono
+autorizou em 24/11/2026), num commit que **já está na `main`** e com a árvore do `apps/pdv` limpa; nada disso vai para o repositório (a saída fica em `apps/pdv/publish/`, ignorada):
 
 ```bash
 apps/pdv/instalador/linux-wine/gerar-instalador.sh         # publica win-x64, compila o GenesisPDV.iss no Wine (~1 min)
@@ -349,8 +421,9 @@ Precisa do Wine com 32 bits e do `osslsigncode` (`dpkg --add-architecture i386 &
 osslsigncode`), de ~2 GB livres e, para o release, do `gh` com permissão de escrita no repositório. O release só sai do
 instalador conferido contra o **último release publicado** (o padrão do teste) e com a URL da API de produção; os dois
 scripts sem opções fazem isso. **Criar a tag dispara o workflow "PDV release"** (`pdv-release.yml`, em todo push de tag
-`pdv-v*`): enquanto durar a D70 ele fica desligado no GitHub (D70-Q3, padrão até a confirmação do dono), e o
-`publicar-release.sh` recusa criar a tag com ele ligado (`--aceitar-disparo` cria assim mesmo; decisão 93). Depois do
+`pdv-v*`): neste caminho de reserva ele fica desligado no GitHub (D70-Q3; desde a D282 ele fica ligado no dia a dia,
+decisão 128), e o `publicar-release.sh` recusa criar a tag com ele ligado (`--aceitar-disparo` cria assim mesmo;
+decisão 93). Depois do
 release, a página de download só muda com a implantação `--publicar-pdv`; a atualização dos caixas continua com o dono,
 um de cada vez.
 
@@ -369,8 +442,10 @@ nem o aviso de "PDV aberto". Enquanto o release sair sem o runner Windows, no **
 
 ### Release pelo site do GitHub (D120, decisão 94)
 
-A sessão gera e confere o instalador (acima) e prepara tudo; o dono só cria o release no site; a página de download o
-vigia atualiza sozinho. Nada disso escreve no GitHub pela sessão.
+**De reserva desde a D282** (o release normal é o automático, acima: decisão 128). A sessão gera e confere o
+instalador (acima) e prepara tudo; o dono só cria o release no site; a página de download o vigia atualiza sozinho.
+Nada disso escreve no GitHub pela sessão. Com o "PDV release" ligado (D282), o passo 1 abaixo o desliga antes da tag
+nova e, depois de publicar, o dono o religa (**Enable workflow**, na mesma página).
 
 **1. A sessão prepara** (com o commit do release já na `main`, a árvore limpa e o instalador conferido):
 
@@ -455,9 +530,11 @@ dados.
   fumaça do CI (instala, abre, reinstala e desinstala; mexe na máquina: rode só numa VM ou no runner).
 - **Linux (sem distribuição, decisão 80):** `apps/pdv/instalador/linux/gerar-pacote.sh [X.Y.Z] [URL]` →
   `apps/pdv/publish/deb/`; o `testar-deb.sh` instala de verdade (sudo). Fora do CI e do release.
-- **Release:** `git tag pdv-vX.Y.Z && git push origin pdv-vX.Y.Z` num commit **da main** (ou *Actions › PDV release ›
-  Run workflow* **na main**, com "publicar" marcado, que cria a tag) gera, testa e publica o Release com o `.exe` e o
-  `.exe.sha256` (só Windows, decisão 80). A URL padrão vem da variável do repositório `PDV_URL_API_PADRAO` (sem ela, a do piloto). O
+- **Release:** desde o OP-B11 (decisão 128), o merge na `main` que sobe a `<Version>` publica sozinho ("Release
+  automático pelo Actions", acima). À mão: `git tag pdv-vX.Y.Z && git push origin pdv-vX.Y.Z` num commit **da main**
+  (ou *Actions › PDV release › Run workflow* **na main**, com "publicar" marcado, que cria a tag; o campo "commit"
+  publica um commit anterior da `main`) gera, testa e publica o Release com o `.exe` e o `.exe.sha256` (só Windows,
+  decisão 80). A URL padrão vem da variável do repositório `PDV_URL_API_PADRAO` (sem ela, a do piloto). O
   workflow recusa publicar commit fora da main, uma tag que já existe em outro commit (suba a versão: os binários de
   uma tag nunca mudam) e um release que já tem arquivos; para refazer o mesmo commit (ex.: upload interrompido), rode
   à mão escolhendo a própria tag em *Use workflow from*, com "publicar" e "substituir" marcados. Sem cota do Actions
@@ -473,7 +550,9 @@ dados.
   3. *Settings › Rules › Rulesets › New tag ruleset* para `pdv-v*`: criar, mover e apagar restritos, com só o dono na
      lista de exceção; senão qualquer um com escrita cria a tag que libera o ambiente. Com o ruleset, o release sai da
      tag que o dono cria (o "Run workflow" com "publicar" cria a tag pelo token do workflow, que o ruleset pode
-     recusar).
+     recusar). Em 25/12/2026 esse ruleset não existe (só o da `main`); se for criado, o release automático da decisão
+     128 também cria a tag pelo token do workflow: o ruleset tem de deixar o GitHub Actions criá-la, ou o job do
+     release falha nesse passo.
 
 ## Configurar a impressora (e a gaveta)
 
@@ -5839,6 +5918,75 @@ reimpresso continua o original, com o número do caixa.
      pague 2 sem senha, o PIX aceito, recusado, misto e com a liberação do supervisor, o troco da oferta no dinheiro (e o
      troco máximo), o débito, o cartão com supervisor, a venda já paga, a volta da queda e da suspensão, a operação recusada, a promoção de outra loja ou vencida, o filtro, as
      consultas e a medida).
+
+128. **Release automático do PDV pelo workflow "PDV release"** (OP-B11; D282, **decidida pelo dono em 25/12/2026**:
+     religar o workflow com o gatilho automático; plano
+     `docs/planos/operacao-sem-actions-plano.md` › OP-B11; decisões 62, 93 e 94). Pedido do dono (25/12/2026):
+     "Automatize a publicação do Pdv nas paginas". O que se viu pela API do GitHub, só leitura, no mesmo dia: o Actions
+     roda de novo (a CI completa, com o `windows-latest`, passou em cada merge de 25/12), os releases 0.10.0 a 0.13.0
+     foram criados pelo próprio workflow (só a 0.14.0 à mão, D120), o ruleset protege só a `main`, e o vigia (OP-B7,
+     D119) já publica sozinho, nos dois endereços da página (OP-B10), o release `pdv-v*` mais alto. O único passo à mão
+     que sobrava era criar o release; agora o workflow o cria com o token dele (a sessão continua sem escrever no
+     GitHub, D120). O arquivo vai para a `main` com o merge; o workflow só volta a rodar quando o dono o religar
+     (**Enable workflow**, "Release automático pelo Actions", acima; a D282 autorizou a sessão a religá-lo).
+     - **Gatilhos:** `push` na `main` com `paths: apps/pdv/Directory.Build.props` (o filtro de paths não vale para push
+       de tag, então a tag `pdv-v*` continua como antes, no mesmo `push`); `workflow_dispatch` com a entrada nova
+       `commit` (opcional, os 40 hexadecimais), para publicar um commit anterior da `main` (o caso da 0.14.1, do
+       `d593ffe83f2bfc0b97e05016f969fbd97dfac264`: a ponta da `main` já tem código do PDV posterior com o mesmo número).
+     - **A decisão num script testável** (`.github/scripts/versao-release-pdv.sh`; o YAML só o chama): escreve no
+       `GITHUB_OUTPUT` `versao`, `commit`, `publicar`, `executar` e `motivo`, e o resumo. No push, publica só se a
+       `<Version>` do commit difere da do `before` (zerado, vazio ou fora do clone conta como "mudou") **e** é maior
+       (X.Y.Z, `sort -V`) que a do release publicado mais alto (sem rascunho nem pre-release, a mesma regra do vigia e
+       da página), **e** nem a tag nem um release `pdv-vX.Y.Z` existem; senão, nada roda além do job que decide, com
+       aviso no resumo e sem falhar (o push não pediu nada). A versão que não mudou nem chama a API. À mão, o `commit`
+       tem de existir, estar na `origin/main` e ter a `<Version>` da versão informada (vazia, vale a dele); sem
+       `commit`, como antes (a informada diferente só avisa). Publicar à mão continua só rodando na `main`, só commit da
+       `main`, e a versão só sobe, a não ser com "substituir", que exige a tag ou o release `pdv-vX.Y.Z` já existente (sem
+       eles, o job do release não teria tag para conferir e criaria um release novo de versão menor; o job do release
+       confere o commit da tag). A ordem das versões é a do `sort -V` (0.14.10 > 0.14.9). Na tag, como
+       antes: a versão da tag, o commit dela, que tem de estar na `main`. O `gh` que falha ao listar os releases ou as
+       tags é erro: nunca publica às cegas.
+     - **O commit decidido vai a todos os jobs:** o job do Windows roda só com `executar=true` e faz o checkout desse
+       commit (os scripts do instalador vêm dele; o YAML, da execução), e o job do release cria a tag nele
+       (`--target`) e compara com ele a tag que já existe (antes, o `GITHUB_SHA`).
+     - **Rascunho para o job do release:** antes, um release em rascunho (o `gh release create` cria como rascunho,
+       envia os arquivos e publica; interrompido, sobra o rascunho) recebia os arquivos e continuava rascunho,
+       invisível para o vigia. Agora o job para com a instrução (conferir, apagar e rodar de novo, ou publicar pelo
+       site). O job que decide não vê rascunhos (o token só de leitura não os lista); quem os encontra é o do release.
+     - **Proteções que ficam:** o ambiente `release-pdv` (os segredos do certificado só no job do Windows de uma
+       publicação; a regra de implantação, `main` e `pdv-v*`, aceita o push da `main`), o release com arquivos nunca
+       sobrescrito sem "substituir", a tag que já existe apontando para o commit, só commit da `main`, permissões
+       mínimas por job (o que decide e o do Windows com `contents: read`; só o do release com escrita), as Actions
+       fixadas pelo SHA e o `persist-credentials: false` nos checkouts. A tag e o release criados pelo `GITHUB_TOKEN`
+       não disparam outro workflow.
+     - **Concorrência por commit no push:** num grupo de `concurrency` só, o GitHub guarda a mais nova das execuções
+       pendentes e cancela as outras (cinza, sem aviso); como o push decide pela `<Version>` do `before`, o push que
+       subiu a versão e foi cancelado na fila nunca mais publicaria (o seguinte já vê a versão igual). Por isso o grupo
+       é por commit no push (`github.ref` e `github.sha`) e por `github.ref` à mão, sem cancelar a que roda: cada push
+       tem a execução dele, e duas publicações ao mesmo tempo são de versões (tags) diferentes; o job do release recusa
+       a tag em outro commit. Os disparos à mão seguidos na mesma ref continuam na fila de antes. A execução de push que
+       falhou se refaz pelo Re-run (o mesmo `before`) ou à mão com o `commit` do merge ("Release automático pelo
+       Actions", passo 2).
+     - **Resumo:** o do release diz que o vigia publica sozinho nos dois endereços, fora da janela, em até uns 15
+       minutos, e onde conferir (`/pdv/atual.json`); o do job que decide diz a versão, o commit, o release publicado
+       mais alto e o motivo.
+     - **O que não muda:** o portão continua a verificação local completa e a liberação do dono antes de cada merge (o
+       release sai depois do merge); os caminhos de reserva (decisões 93 e 94, o instalador pelo Wine no job
+       `pdv-instalador`) continuam para quando o Actions não rodar; o `publicar-release.sh` continua recusando criar a
+       tag com o workflow ligado (D70-Q3), e a sessão não cria tag. Nada muda no C#, no `GenesisPDV.iss`, no protocolo
+       (`versoes_schema`), na versão do PDV, na API, no banco nem na VPS.
+     - **Testes:** `.github/scripts/testar-versao-release-pdv.sh`, no job `scripts` do `scripts/verificar-local.sh`
+       (a CI não tem job que teste os scripts de `.github/scripts`): um repositório git temporário e um dublê do `gh`
+       com os releases e as tags; o push (sobe, não muda, menor, igual, tag ou rascunho que já existem, pre-release
+       que não conta, `before` zerado, vazio ou fora do clone, fora da `main`, versão malformada, `gh` que falha), à
+       mão (sem e com `commit`, fora da `main`, malformado, inexistente, de outra `<Version>`, publicar fora da `main`,
+       sem publicar, a versão que não sobe com e sem "substituir", e o "substituir" sem tag nem release, que é erro),
+       a ordem por versão que difere da alfabética (0.14.10 depois da 0.14.9, no push e à mão: um `sort` sem `-V` não
+       passa), a tag como antes; e o YAML pelo PyYAML (gatilhos, o grupo de `concurrency` por commit no push, a
+       entrada, o checkout e o `--target` no commit decidido, o ambiente só ao publicar, permissões, SHAs) e o
+       `actionlint`, quando instalado (na sessão de 25/12/2026, o 1.7.12 sem apontamentos). Nada foi disparado nem
+       religado no GitHub por este bloco.
+
 129. **Cadastro rápido de cliente no caixa e `pessoas_locais`** (Fase 3, F3-B38; PDV 14.3; MD 4.4.9; SYNC 9.18; D82, D83,
      D205, D206, D207). Migração EF só local (`20261225123942_PessoasLocais`), sem volta de cursor e sem pacote novo; nada
      na API, no shared ou no ERP (o handler é do F3-B37).

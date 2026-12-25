@@ -56,6 +56,8 @@ commit.
   (`infra/producao/backup/testar-preparar-b2.sh`; sem o `pwsh`, só o formato do arquivo) e dos logs guardados pelo `implantar.sh`
   (`infra/producao/teste/testar-implantar-logs.sh`), do `instalar.sh` (`infra/producao/teste/testar-instalar.sh`), da
   migração do Cloud SQL (`infra/producao/teste/testar-migrar-banco.sh`) e da implantação sem o Actions (`infra/producao/teste/testar-implantar-sem-actions.sh`),
+  e o dos dois endereços da página de download (`infra/producao/teste/testar-dominios-download.sh`: os routers no
+  compose e os nomes que o nginx da imagem do ERP atende; OP-B10),
   o PDV no Windows (build, testes, impressora de teste do spooler e o instalador instalado, aberto e desinstalado de
   verdade), a formatação do C# (`dotnet format`) num job leve no Linux e o e2e PDV ↔ API. Cada job só roda
   quando muda algo que ele confere ([CI: o que roda quando](#ci-o-que-roda-quando)).
@@ -122,7 +124,14 @@ scripts/verificar-local.sh --mudancas origin/main  # só os jobs do que mudou (o
   teste do spooler (`SpoolerWindowsTests`) e, do instalador, o que o Wine não reproduz — a permissão das pastas de
   dados, o PDV instalado aberto até "Banco local pronto" e o AppMutex (roteiro "Conferência no primeiro caixa" do
   README do PDV › Instalar na loja). O resumo lembra disso em toda rodada.
-- **Release do PDV sem o Actions (OP-B3, D70-Q2):** `apps/pdv/instalador/linux-wine/gerar-instalador.sh` monta no
+- **Release do PDV pelo Actions de novo (OP-B11, D282, decidida pelo dono em 25/12/2026):** o Actions voltou a rodar, e o
+  "PDV release" (`pdv-release.yml`) publica sozinho cada versão nova que entra na `main` (o push que muda a `<Version>`
+  do `apps/pdv/Directory.Build.props` para uma maior que a do release publicado mais alto, sem tag nem release) e, à
+  mão, uma versão de um commit anterior da `main` (entrada `commit`); o vigia põe o release na página de download. A
+  decisão fica no `.github/scripts/versao-release-pdv.sh` (teste: `testar-versao-release-pdv.sh`, no job `scripts`
+  da verificação local). Vale depois que o dono religar o workflow (Enable workflow; README do PDV › Release
+  automático pelo Actions e decisão 128). Os dois caminhos abaixo ficam de reserva, para quando o Actions não rodar.
+- **Release do PDV sem o Actions (OP-B3, D70-Q2; reserva desde a D282):** `apps/pdv/instalador/linux-wine/gerar-instalador.sh` monta no
   Linux, pelo Inno Setup no Wine, o mesmo instalador do `pdv-release.yml`; `testar-instalador.sh` o confere;
   `publicar-release.sh X.Y.Z` cria a tag `pdv-vX.Y.Z` num commit da `main` e o GitHub Release com o `.exe` e o
   `.exe.sha256` (`--simular` só confere). A sessão faz isso sozinha, por autorização do dono; README do PDV ›
@@ -137,8 +146,9 @@ scripts/verificar-local.sh --mudancas origin/main  # só os jobs do que mudou (o
   download público e diz se a página de download (o vigia) já serve a versão. Roteiro: README do PDV › Release pelo
   site do GitHub; decisões no README do PDV › decisão 94. O `publicar-release.sh` fica para quando a sessão tiver
   escrita (recusado com 403, ele aponta o caminho manual).
-- Os workflows de `.github/workflows` ficam no repositório, sem mudança, para quando a cota voltar; nenhum é
-  disparado. Decisões técnicas do script: README da API › decisão 214.
+- Os workflows de `.github/workflows` ficam no repositório para quando a cota voltar; a sessão não dispara nenhum. O
+  "PDV release" mudou no OP-B11 (o gatilho automático acima). Decisões técnicas do script: README da API › decisão
+  214.
 - **Implantação sem o Actions (OP-B2, D70-Q1):** o dono cola um comando no terminal da VPS e o
   `infra/producao/implantar-sem-actions.sh` refaz o workflow Implantação na própria VPS (commit da `main`, imagens
   montadas lá, `instalar.sh` e `implantar.sh`); passo a passo no README de `infra/producao` › Implantar sem o GitHub
@@ -241,7 +251,8 @@ um link novo passa a disparar o PDV sozinho.
 - Mudou um job do CI ou o que ele lê de fora da própria pasta? Atualize o mapa em `.github/scripts/mudancas.sh` e
   esta tabela juntos.
 - Os outros workflows não disparam sozinhos em push nem em PR comum: `aceite-pdv.yml` só com a etiqueta `aceite-pdv`
-  (outra etiqueta abre a rodada com os jobs pulados, sem minutos) ou à mão; `pdv-release.yml` só na tag `pdv-v*` ou
-  à mão; `implantacao.yml` à mão ou, com `IMPLANTACAO_AUTOMATICA=true`, depois de CI verde de push na `main`.
+  (outra etiqueta abre a rodada com os jobs pulados, sem minutos) ou à mão; `pdv-release.yml` na tag `pdv-v*`, à
+  mão e, desde o OP-B11 (README do PDV › decisão 128), no push da `main` que muda o `apps/pdv/Directory.Build.props`
+  (só publica quando a `<Version>` sobe; senão para no job leve que decide); `implantacao.yml` à mão ou, com `IMPLANTACAO_AUTOMATICA=true`, depois de CI verde de push na `main`.
 
 Testes de integração interrompidos deixam bancos para trás: `pnpm --filter api test:limpar`.

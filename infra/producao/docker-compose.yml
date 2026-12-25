@@ -227,6 +227,15 @@ services:
       traefik.http.routers.genesis-download.entrypoints: ${TRAEFIK_ENTRYPOINT:-websecure}
       traefik.http.routers.genesis-download.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-letsencrypt}
       traefik.http.routers.genesis-download.service: genesis-web
+      # downloadgenesis.<domínio> (D281, OP-B10): a mesma página, no endereço que se passa às lojas. Router próprio, e
+      # não um `Host(a) || Host(b)` no de cima: o certificado do endereço novo é pedido à parte, e um DNS ainda sem
+      # propagar ou uma falha do Let's Encrypt nele não mexe no certificado nem na renovação do download.<domínio>
+      # (que continua o do estado.json e das conferências). Opcional no .env: sem a linha (o .env que já existe na
+      # VPS), ou com ela vazia, vale o padrão.
+      traefik.http.routers.genesis-download-alternativo.rule: Host(`${DOWNLOAD_DOMINIO_ALTERNATIVO:-downloadgenesis.grupoicebeer.com.br}`)
+      traefik.http.routers.genesis-download-alternativo.entrypoints: ${TRAEFIK_ENTRYPOINT:-websecure}
+      traefik.http.routers.genesis-download-alternativo.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-letsencrypt}
+      traefik.http.routers.genesis-download-alternativo.service: genesis-web
       traefik.http.services.genesis-web.loadbalancer.server.port: '8080'
 
   # Backup lógico diário (I1b; README › Backup): pg_dump do genesis_control e de cada genesis_emp_* no genesis-postgres,

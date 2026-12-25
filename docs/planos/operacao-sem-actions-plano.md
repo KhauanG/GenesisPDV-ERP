@@ -297,3 +297,105 @@ roteiro do Windows do dono passar:
 - **Pronto:** testes verdes; README de `infra/producao` › Vigia da implantação (a reinstalação do PR-16b é a última
   feita à mão; quando ainda é preciso o comando: só se o vigia parou ou foi desligado), README da API › decisões,
   CLAUDE.md; nada muda na API, no ERP, no PDV nem nas migrações.
+
+### OP-B10 — A página de download do PDV também em `downloadgenesis.grupoicebeer.com.br` (D281)
+
+- **Pedido do dono (25/12/2026):** "Hospede essa versão do pdv e as próximas em downloadgenesis.grupoicebeer.com.br".
+  O registro A `downloadgenesis` no DNS da Hostinger, apontando para a mesma VPS, é criado fora do repositório (pelo
+  dono ou pela sessão do canal, sem mexer nos outros registros).
+- **Objetivo:** a mesma página de download (a página, `/pdv/atual.json`, o instalador em `/pdv/` e o
+  `/implantacao/estado.json`) responde, com certificado próprio do Let's Encrypt, em `downloadgenesis.<domínio>`, sem
+  tirar o `download.<domínio>` (D281: os dois ficam; o antigo continua sendo o do `estado.json`, do
+  `implantar-sem-actions.sh`, do `acompanhar-implantacao.sh` e das conferências do release; o novo é o que se passa às
+  lojas). Nenhum comando novo na VPS: o `.env` que existe lá não muda, e o endereço novo sai de um padrão no
+  `docker-compose.yml` (variável opcional, por exemplo `DOWNLOAD_DOMINIO_ALTERNATIVO`, com o padrão
+  `downloadgenesis.grupoicebeer.com.br`, documentada no `compose.env.exemplo`).
+- **Como:**
+  - Traefik: um **router próprio** para o endereço novo (por exemplo `genesis-download-alternativo`), com o mesmo
+    entrypoint, o mesmo certresolver e o mesmo serviço `genesis-web`, e não um `Host(a) || Host(b)` no router que existe:
+    assim o certificado do endereço novo é pedido à parte, e um DNS ainda sem propagar ou uma falha do Let's Encrypt no
+    novo não mexe no certificado nem na renovação do `download.` (os labels dos dois routers no mesmo container).
+  - nginx (`apps/erp-web/nginx/genesis.conf`): o `server` do download passa a atender os dois nomes (hoje
+    `server_name ~^download\.;`, que não casa com `downloadgenesis.`; por exemplo `~^download(genesis)?\.`), com os
+    mesmos cabeçalhos e a mesma CSP; qualquer outro host continua caindo no ERP (o `default_server`). Nada do ERP muda.
+  - A página (`nginx/download/`) não pode ter o endereço antigo fixo (conferir `index.html` e `pagina.js`: os links
+    são relativos).
+- **Fora do escopo:** tirar o `download.`; mudar o que o vigia publica ou de onde (continua o último GitHub Release
+  `pdv-vX.Y.Z`, D120: a sessão não escreve no GitHub, então cada versão nova do PDV continua dependendo de o dono criar o
+  release pelo site); mexer no DNS pelo repositório.
+- **Teste:** onde o roteamento por host já é testado (o teste da imagem do ERP/nginx no job `imagens`, o
+  `infra/producao/teste/testar-local.sh` com o Traefik local e o compose de produção, e o que o
+  `scripts/verificar-local.sh` roda): o host `downloadgenesis.<domínio de teste>` recebe a página de download, o
+  `/pdv/atual.json` e os cabeçalhos do download (a CSP do download, não a do ERP); `download.` continua igual; um host
+  qualquer (`downloadx.`, `genesis.`, o do ERP) continua no ERP; o compose de produção valida (`docker compose config`)
+  com e sem a variável nova no `.env`, e os dois routers têm o certresolver.
+- **Pronto:** testes verdes; README de `infra/producao` (o desenho dos domínios, a tabela das variáveis, a conferência
+  do DNS com `getent hosts`, a Página de download do PDV: os dois endereços e qual passar às lojas), README do PDV
+  (Instalar na loja: o endereço novo; as conferências da sessão continuam no antigo), `docs/arquitetura/visao-geral.md`
+  (domínios), README da API › decisões (se o `estado.json` for citado), D281 em `docs/planos/decisoes-do-dono.md` e no
+  `docs/roadmap.md` §16, `docs/andamento.md`; nada muda na API, no banco, no PDV nem nas migrações.
+
+### OP-B11 — Publicação automática do PDV pelo workflow "PDV release" (D282, decidida pelo dono em 25/12/2026)
+
+Pedido do dono (25/12/2026): "Automatize a publicação do Pdv nas paginas. Procure uma forma". O que se viu pela API do
+GitHub (só leitura) no mesmo dia: o Actions **roda** de novo (a CI completa, com o job `windows-latest` do PDV, rodou e
+passou em cada merge de 25/12; desde 25/11 as execuções rodam de fato, e as poucas falhas foram de teste, não de cota);
+os releases 0.10.0 a 0.13.0 foram criados pelo próprio `pdv-release.yml` (autor `github-actions[bot]`), só o 0.14.0 à
+mão (D120); o ruleset de hoje protege só a `main`; e o vigia (OP-B7, D119) já publica sozinho, nos dois endereços da
+página (OP-B10), o release de tag `pdv-v*` mais alta, fora da janela das 17h à meia-noite. O único passo manual que
+sobra é criar o GitHub Release, e quem o cria passa a ser o próprio workflow, com o token dele (a sessão continua sem
+escrever no GitHub e não contorna a recusa da rede dela).
+
+- **Objetivo:** o `pdv-release.yml` publica sozinho cada versão nova do PDV que entra na `main`, e à mão publica uma
+  versão de um commit anterior da `main` (o caso da 0.14.1, do `d593ffe`, porque a ponta da `main` já tem código do
+  PDV posterior com o mesmo número). Concretamente:
+  - **Gatilho novo:** `push` na `main` com `paths: apps/pdv/Directory.Build.props`. Publica só quando a `<Version>`
+    desse commit é diferente da do commit anterior (`github.event.before`; o primeiro push ou um `before` zerado ou
+    ausente do clone conta como "mudou" só se a versão ainda não tem release) **e** é maior que a do release `pdv-v*`
+    publicado mais alto (comparação semântica X.Y.Z; menor ou igual → nada publica, com aviso no resumo, sem falhar);
+    se a tag ou o release `pdv-vX.Y.Z` já existem → nada publica (aviso, sem falhar). Push que não muda a versão (só
+    outra linha do arquivo) → nada roda além do job leve que decide.
+  - **À mão (`workflow_dispatch`)**, entrada nova `commit` (opcional, 40 hex): o commit a publicar, que tem de estar
+    na `main` (ancestral de `origin/main`) e ter no `Directory.Build.props` a mesma `<Version>` do release (a
+    informada ou, vazia, a dele). Só rodando na `main`, como hoje. Vazia, vale o commit da execução (como hoje). A
+    versão à mão também só sobe (maior que a do release mais alto), a não ser com "substituir" (o mesmo commit da tag,
+    como hoje; a tag ou o release dessa versão tem de existir, senão não há o que refazer).
+  - **Concorrência por commit no push** (achado da revisão): num grupo só, o GitHub cancela as execuções pendentes mais
+    antigas, e o push cancelado que subiu a versão nunca mais publicaria (o seguinte compara com o `before` e vê a
+    versão igual). O grupo é por commit no push e por ref à mão; a execução de push que falhou se refaz pelo Re-run ou
+    à mão com o `commit` do merge.
+  - **O commit vai a todos os jobs:** o job do Windows faz o checkout do commit decidido (não do `GITHUB_SHA`), e o job
+    do release cria a tag nesse commit (`--target`) e compara a tag que já existe com ele.
+  - **A decisão sai do YAML para um script testável:** `.github/scripts/versao-release-pdv.sh` (bash, sem
+    dependências além de `git`, `sed`, `sort -V` e do `gh` para listar os releases e as tags, com um dublê nos testes)
+    recebe o evento, a ref, o SHA, o `before`, as entradas e escreve no `GITHUB_OUTPUT` `versao`, `publicar`,
+    `commit`, `executar` (o job do Windows só roda com `executar=true`: no push que não publica, nada mais roda) e o
+    motivo; o YAML só chama o script.
+  - **Proteções que ficam:** o ambiente `release-pdv` (os segredos do certificado só no job do Windows de uma
+    publicação), um release com arquivos nunca é sobrescrito sem "substituir", a tag que já existe tem de apontar
+    para o commit, só commit da `main`, permissões mínimas por job, Actions fixadas pelo SHA. O token do workflow cria
+    a tag; tags e releases criados pelo `GITHUB_TOKEN` não disparam outro workflow (o `push: tags` não roda de novo).
+  - **Resumo e notas:** o resumo do release passa a dizer que o vigia publica sozinho na página (os dois endereços),
+    fora da janela, em até uns 15 minutos, e onde conferir (`/pdv/atual.json`).
+  - **O que não muda:** o portão continua a verificação local completa e a liberação do dono antes de cada merge (o
+    release sai depois do merge, que só acontece com elas); o caminho manual (OP-B8, `preparar-release-manual.sh`) e o
+    instalador pelo Wine (OP-B3, job `pdv-instalador`) continuam para quando o Actions não rodar; o `publicar-release.sh`
+    continua recusando criar tag com o workflow ligado (D70-Q3), e a sessão não cria tag.
+- **Teste:** `.github/scripts/testar-versao-release-pdv.sh` (no job `scripts` do `scripts/verificar-local.sh`, e no
+  job leve da CI onde os scripts da CI já são testados, se houver): um repositório git temporário com commits que
+  mudam e não mudam a `<Version>`, e um dublê do `gh` com a lista de releases e tags. Casos: push que sobe a versão
+  publica no commit do push; push que não muda a versão não roda; versão menor ou igual à do release mais alto não
+  publica; tag ou release que já existem não publicam; `before` zerado ou ausente; à mão sem `commit` (como hoje), com
+  `commit` da `main` e versão igual (publica nesse commit), com `commit` fora da `main` (erro), com `commit` cuja
+  `<Version>` difere da informada (erro), com `commit` malformado (erro), à mão fora da `main` com publicar (erro), sem
+  publicar (só artefatos, como hoje); a tag `pdv-v*` (o gatilho antigo) continua igual; o `gh` que falha ao listar
+  releases é erro (não publica às cegas). O YAML: `python3 -c 'import yaml…'` carrega o arquivo, e o teste confere
+  que os jobs `windows` e `release` usam o `commit` da saída (checkout e `--target`) e que o `environment` continua
+  condicionado ao `publicar`; `actionlint`, se estiver instalado na sessão (senão, a ausência fica registrada).
+- **Pronto:** testes verdes; README do PDV (decisão nova, continuando a numeração: o release automático, o que o dono
+  faz para religar o workflow e para publicar uma versão de um commit anterior, pelo celular; as decisões 93, 94 e o
+  roteiro do release pelo site ficam como o caminho de reserva), CONTRIBUTING.md (Sem o GitHub Actions: o release do
+  PDV volta a ser pelo Actions), CLAUDE.md (o parágrafo do deploy e do release: o workflow publica, o vigia põe na
+  página; o manual fica de reserva), D282 em `docs/planos/decisoes-do-dono.md` e no `docs/roadmap.md` §16 como
+  **pendente do "sim" do dono** (com a pergunta e a recomendação), `docs/andamento.md`; nada muda na API, no ERP, no
+  PDV, no banco nem na VPS. **Nada é disparado nem religado no GitHub neste bloco.**

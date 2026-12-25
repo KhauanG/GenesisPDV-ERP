@@ -9281,6 +9281,21 @@ pela recomendação, aval do dono de 24/12/2026).
      Estoquista e o Gerente nos quatro tipos, a promoção do produto, a descida no `catalogo` com a exclusão, a trava da
      chave). O e2e do PDV (`test/e2e-pdv/servidor.ts`) cria a promoção por esta API e o caixa a encontra no SQLite.
 
+### Operação – a página de download do PDV em dois endereços (OP-B10)
+
+263. **A página de download também em `downloadgenesis.grupoicebeer.com.br`** (OP-B10; D281, pedido do dono de
+     25/12/2026, `docs/planos/decisoes-do-dono.md`; plano `docs/planos/operacao-sem-actions-plano.md`; README de
+     `infra/producao` › Página de download do PDV e Decisões técnicas (a página de download em dois endereços)). A mesma
+     página, o `/pdv/atual.json`, o instalador e o `/implantacao/estado.json` (decisão 217) respondem em
+     `download.<domínio>` e em `downloadgenesis.<domínio>`, o endereço que se passa às lojas. No Traefik, um router
+     próprio (`genesis-download-alternativo`, com o certresolver), para o certificado do nome novo ser pedido à parte e
+     um DNS sem propagar não mexer no do `download.`; o nome sai de `DOWNLOAD_DOMINIO_ALTERNATIVO`, opcional no `.env`
+     (padrão `downloadgenesis.grupoicebeer.com.br` no `docker-compose.yml`: nenhum comando novo na VPS). No nginx do
+     ERP, o mesmo `server` com `server_name ~^download(?:genesis)?\.`; outro nome continua no ERP. O `estado.json` que a
+     sessão acompanha, a conferência do `implantar-sem-actions.sh` e a do release continuam no `download.`. Testes:
+     `infra/producao/teste/testar-dominios-download.sh` (o compose com e sem a variável; os nomes do nginx na imagem do
+     ERP) no job `imagens`, e o segundo endereço no `testar-local.sh`. Sem migração; API, banco e PDV sem mudança.
+
 ### Fase 3 – PR-24 cliente no caixa e comodato (API)
 
 264. **A matriz de compatibilidade no portão local** (Fase 3, F3-B37A; D211, padrão pela recomendação com o aval do dono

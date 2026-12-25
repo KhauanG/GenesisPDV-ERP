@@ -91,8 +91,11 @@ Na raiz: `pnpm lint`, `pnpm format`, `pnpm typecheck`, `pnpm test`, `pnpm build`
 (`nginxinc/nginx-unprivileged`, porta 8080; configuração em `nginx/`): rotas do React Router caem no `index.html`
 (sem cache), `/assets/*` com cache de 1 ano (nomes com hash), cabeçalhos de segurança (HSTS, `nosniff`,
 `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`) e `/saude-web` para o healthcheck. O mesmo nginx atende
-`download.<domínio>` (página em `nginx/download/`, com CSP própria; o instalador do PDV vem de uma pasta do host
-montada em `/srv/download/pdv`, publicada pela implantação: infra/producao/README.md › Página de download do PDV;
+`download.<domínio>` e `downloadgenesis.<domínio>`, o endereço que se passa às lojas (D281, OP-B10;
+`server_name ~^download(?:genesis)?\.`, e qualquer outro nome cai no ERP; apps/api/README.md › decisão 263 e
+infra/producao/README.md › Página de download do PDV), com a página em `nginx/download/` (CSP própria; o
+instalador do PDV vem de uma pasta do host montada em `/srv/download/pdv`, publicada pela implantação:
+infra/producao/README.md › Página de download do PDV;
 ao lado, em `/implantacao/estado.json`, o resultado do último pedido ao vigia da implantação, de outra pasta do host
 montada em `/srv/download/implantacao`: infra/producao/README.md › Vigia da implantação). Leva também ao RustFS da VPS
 (`genesis-armazenamento`, pela rede `genesis-web-arquivos`, só dos dois) o download por URL assinada de
