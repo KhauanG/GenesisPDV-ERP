@@ -80,7 +80,8 @@ export interface PermissoesAnaliseClientes {
    * `pessoas.ver`: sem ela a linha não é comparada com o cadastro. O "de" de "O que muda" traria o CPF/CNPJ, o RG, o
    * nascimento, o telefone, o e-mail e o endereço de quem já está gravado (revisão de segurança do PR-9, D63), e o
    * "Sem alteração" serviria de oráculo para adivinhar esses dados. A linha fica "Atualizar" com tudo o que veio na
-   * planilha, como antes do F2-B40.
+   * planilha, como antes do F2-B40. E só o CPF/CNPJ acha o cadastro: com o Id ou o código valendo também, a resposta da
+   * linha seguinte diria qual CPF é de qual código (decisão 256).
    */
   verPessoas: boolean;
 }
@@ -252,6 +253,10 @@ async function carregarEstadosClientes(
   );
 }
 
+/** A recusa, sempre igual, da linha achada pelo Id ou só pelo código quando falta `pessoas.ver` (decisão 256). */
+const RECUSA_SEM_VER_PESSOAS =
+  'Sem a permissão "Pessoas: Ver", o Id e o código não confirmam a pessoa: apague-os e informe o CPF/CNPJ do cadastro (ou deixe sem CPF/CNPJ para cadastrar como novo)';
+
 const shape = criarPessoaSchema.shape;
 
 type ParametrosAnaliseClientes = Parameters<typeof linhasAnalisadasClientes>;
@@ -291,46 +296,47 @@ function* linhasAnalisadasClientes(
     const nome = texto(cel('nome'));
     const codigo = lerNumeroPlanilha(cel('codigo'));
     let existente: { id: string; nome: string } | null = null;
+    // Uma resposta só, sem comparar: a comparação serviria para adivinhar o nome e o CPF do cadastro (D63).
+    let recusada = false;
+    const recusarSemVer = () => {
+      recusada = true;
+      erros.push(RECUSA_SEM_VER_PESSOAS);
+      existente = null;
+    };
     if (id) {
       existente = ref.porId.get(id) ?? null;
       if (!existente) erros.push(`Id ${id} não encontrado (apague a coluna Id para cadastrar como novo)`);
+      else if (!pode.verPessoas) recusarSemVer();
     }
     if (!existente && !erros.length && doc) existente = ref.porDocumento.get(doc) ?? null;
     if (!existente && !erros.length && codigo !== null && Number.isInteger(codigo)) {
       existente = ref.porCodigo.get(codigo) ?? null;
       // Só o código não basta quando a linha diz quem é a pessoa (decisão 256; D192): numa planilha de outro sistema o
       // mesmo número é de outra, e a gravação trocaria os dados das duas.
-      if (existente && (nome || docValido)) {
-        if (!pode.verPessoas) {
-          // Uma resposta só, sem comparar: a comparação serviria para adivinhar o nome e o CPF do cadastro (D63).
-          erros.push(
-            `O código ${codigo} sozinho não confirma a pessoa: informe o Id ou o CPF/CNPJ do cadastro (ou apague o código para cadastrar como novo)`,
-          );
+      if (existente && !pode.verPessoas) recusarSemVer();
+      else if (existente && (nome || docValido)) {
+        const atual = ref.atuais.get(existente.id);
+        const mesmoNome =
+          !nome ||
+          nomesDaMesmaPessoa(nome, existente.nome) ||
+          (!!atual?.apelido && nomesDaMesmaPessoa(nome, atual.apelido));
+        const outroDocumento = docValido && !!atual?.cpfCnpj && atual.cpfCnpj !== doc;
+        if (outroDocumento && !mesmoNome) {
+          avisos.push({
+            codigo: 'codigo_conflito',
+            campo: 'codigo',
+            mensagem: `O código ${codigo} é de "${existente.nome}", com outro nome e outro CPF/CNPJ: a linha é cadastrada como pessoa nova, com outro código`,
+          });
           existente = null;
-        } else {
-          const atual = ref.atuais.get(existente.id);
-          const mesmoNome =
-            !nome ||
-            nomesDaMesmaPessoa(nome, existente.nome) ||
-            (!!atual?.apelido && nomesDaMesmaPessoa(nome, atual.apelido));
-          const outroDocumento = docValido && !!atual?.cpfCnpj && atual.cpfCnpj !== doc;
-          if (outroDocumento && !mesmoNome) {
-            avisos.push({
-              codigo: 'codigo_conflito',
-              campo: 'codigo',
-              mensagem: `O código ${codigo} é de "${existente.nome}", com outro nome e outro CPF/CNPJ: a linha é cadastrada como pessoa nova, com outro código`,
-            });
-            existente = null;
-          } else if (outroDocumento || !mesmoNome)
-            erros.push(
-              `O código ${codigo} é de "${existente.nome}", com ${outroDocumento ? 'outro CPF/CNPJ' : 'outro nome'}: informe o Id para alterar esse cadastro ou apague o código para cadastrar como novo`,
-            );
-        }
+        } else if (outroDocumento || !mesmoNome)
+          erros.push(
+            `O código ${codigo} é de "${existente.nome}", com ${outroDocumento ? 'outro CPF/CNPJ' : 'outro nome'}: informe o Id para alterar esse cadastro ou apague o código para cadastrar como novo`,
+          );
       }
     }
 
     if (nome) dados.nome = nome.slice(0, 150);
-    else if (!existente) erros.push('Informe o nome');
+    else if (!existente && !recusada) erros.push('Informe o nome');
 
     // Tipo: coluna ou pelo tamanho do documento.
     if (tipoLido === false)
@@ -354,7 +360,8 @@ function* linhasAnalisadasClientes(
       }
     }
 
-    // Duas linhas no mesmo cadastro: a segunda desfaria a primeira (como nos produtos).
+    // Duas linhas no mesmo cadastro: a segunda desfaria a primeira (como nos produtos). Sem `pessoas.ver` só o CPF/CNPJ
+    // acha o cadastro, então as duas têm o mesmo documento e o aviso não liga uma chave a outra.
     if (existente && !erros.length) {
       const anterior = pessoasNaPlanilha.get(existente.id);
       if (anterior !== undefined)

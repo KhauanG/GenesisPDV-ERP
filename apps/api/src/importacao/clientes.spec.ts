@@ -38,7 +38,7 @@ const ATUAL: EstadoCliente = {
 const REF: ReferenciasClientes = {
   municipios: new Map([['SP|sao paulo', SAO_PAULO]]),
   porId: new Map([[MARIA, { id: MARIA, nome: ATUAL.nome }]]),
-  porDocumento: new Map(),
+  porDocumento: new Map([['52998224725', { id: MARIA, nome: ATUAL.nome }]]),
   porCodigo: new Map(),
   atuais: new Map([[MARIA, ATUAL]]),
 };
@@ -99,10 +99,12 @@ describe('analisarClientes: "Sem alteração" e "O que muda" (decisão 103, F2-B
   });
 
   it('sem "Pessoas: Ver" a linha não é comparada: nenhum valor do cadastro sai na prévia (D63)', () => {
-    const igual = analisar({}, true, false);
+    // Sem o Id: sem a permissão, só o CPF/CNPJ acha o cadastro (decisão 256).
+    const igual = analisar({ 'Id (UUID)': '' }, true, false);
     expect(igual.acao).toBe('atualizar');
     expect(igual.alteracoes).toBeUndefined();
-    const mudada = analisar({ Número: '200' }, true, false);
+    const mudada = analisar({ 'Id (UUID)': '', Número: '200' }, true, false);
+    expect(mudada.acao).toBe('atualizar');
     expect(mudada.alteracoes).toBeUndefined();
     expect(JSON.stringify(mudada)).not.toContain('Rua Exemplo, 100');
     expect(mudada.dados.cpfCnpj).toBe('52998224725');
@@ -176,6 +178,83 @@ describe('analisarClientes: quem é a pessoa da linha (decisão 256)', () => {
     expect(erros[0]!.acao).toBe('ignorar');
     expect(erros[0]!.erros).toEqual(erros[1]!.erros);
     expect(JSON.stringify(erros[1])).not.toContain('MARIA');
+  });
+
+  describe('duas chaves da mesma pessoa', () => {
+    const PEDRO = '0190a000-0000-7000-8000-0000000000b2';
+    const CPF_MARIA = '529.982.247-25';
+    const CPF_PEDRO = '111.444.777-35';
+    const pedro = { id: PEDRO, nome: 'PEDRO EXEMPLO' };
+    const ref: ReferenciasClientes = {
+      ...COM_CODIGO,
+      porId: new Map([...COM_CODIGO.porId, [PEDRO, pedro]]),
+      porDocumento: new Map([...COM_CODIGO.porDocumento, ['11144477735', pedro]]),
+    };
+    const CABECALHO = ['Id (UUID)', 'Código', 'Nome', 'CPF/CNPJ'];
+    /** A linha com a chave, a do CPF da MARIA (a dona da chave) e a do CPF do PEDRO, nas duas ordens. */
+    const analisarCom = (chave: Array<string | number>, verPessoas: boolean, chavePrimeiro = true) => {
+      const cpfs = [CPF_MARIA, CPF_PEDRO].map((cpf) => ['', '', '', cpf]);
+      const valores = chavePrimeiro ? [chave, ...cpfs] : [...cpfs, chave];
+      const r = analisarClientes(
+        valores.map((v, i) => ({ numero: i + 2, valores: v })),
+        mapearColunas(CABECALHO, 'clientes').indices,
+        ref,
+        { editarCredito: true, verPessoas },
+      );
+      const daChave = chavePrimeiro ? r.shift()! : r.pop()!;
+      return { daChave, maria: r[0]!, pedro: r[1]! };
+    };
+    /** O que a resposta mostra, sem o que veio na própria linha. */
+    const resposta = (l: ReturnType<typeof analisarClientes>[number]) => ({
+      acao: l.acao,
+      erros: l.erros,
+      avisos: l.avisos,
+      alteracoes: l.alteracoes,
+    });
+    const CHAVES: Array<[string, Array<string | number>]> = [
+      ['só o código', ['', 7, '', '']],
+      ['só o Id', [MARIA, '', '', '']],
+      ['o Id com o nome', [MARIA, '', 'QUALQUER NOME', '']],
+      ['o Id com um CPF livre', [MARIA, '', '', '123.456.789-09']],
+      ['o código com um CPF inválido', ['', 7, '', '111.111.111-11']],
+    ];
+
+    it.each(CHAVES)('sem "Pessoas: Ver", %s não diz de quem é o CPF das outras linhas (D63)', (_, chave) => {
+      for (const primeiro of [true, false]) {
+        const r = analisarCom(chave, false, primeiro);
+        expect(resposta(r.maria)).toEqual(resposta(r.pedro));
+        expect(r.maria).toMatchObject({ acao: 'atualizar', erros: [] });
+        // A linha da chave é recusada sempre com a mesma mensagem: na gravação, ninguém é alterado duas vezes.
+        expect(r.daChave).toMatchObject({ acao: 'ignorar', registroId: null });
+        expect(r.daChave.erros).toEqual([
+          expect.stringContaining('Sem a permissão "Pessoas: Ver", o Id e o código não confirmam a pessoa'),
+        ]);
+      }
+    });
+
+    it('sem "Pessoas: Ver", o Id com o CPF da própria pessoa e com o de outra têm a mesma resposta', () => {
+      const [certo, trocado] = [CPF_MARIA, CPF_PEDRO].map(
+        (cpf) => analisarCom([MARIA, '', '', cpf], false, false).daChave,
+      );
+      const semRepetido = (l: typeof certo) => l!.erros.filter((e) => !e.startsWith('CPF/CNPJ repetido'));
+      expect(semRepetido(certo)).toEqual(semRepetido(trocado));
+      expect(certo!.acao).toBe(trocado!.acao);
+    });
+
+    it('sem "Pessoas: Ver", a mesma chave repetida continua avisada', () => {
+      const r = analisarCom(['', '', '', CPF_MARIA], false, false);
+      expect(r.daChave.erros).toEqual(['CPF/CNPJ repetido na planilha (linha 2)']);
+    });
+
+    it.each(CHAVES.slice(0, 2))('com "Pessoas: Ver", %s continua achando a pessoa', (_, chave) => {
+      const r = analisarCom(chave, true);
+      expect(r.daChave.registroId).toBe(MARIA);
+      expect(r.daChave.erros).toEqual([]);
+      expect(r.maria.erros).toEqual([
+        'Pessoa já identificada pela linha 2: duas linhas não podem alterar o mesmo cadastro',
+      ]);
+      expect(r.pedro.erros).toEqual([]);
+    });
   });
 
   it('o número do cliente do Nuvem3 (IdPessoa, Cod cliente) não é lido como o código daqui', () => {

@@ -1487,7 +1487,8 @@ Na importação, o cliente é achado pelo Id, pelo CPF/CNPJ (o número que perde
 quando o dígito verificador confere) e, por último, pelo código. Só pelo código, o nome da linha tem de ser o do cadastro:
 com outro nome (ou o mesmo nome e outro CPF/CNPJ) a linha é recusada; com outro nome e outro CPF/CNPJ, é pessoa nova com o
 aviso "Conferir código". O número do cliente de outro sistema (`IdPessoa`, `Cod cliente`) não é o código e é ignorado
-(D192).
+(D192). Quem não tem `pessoas.ver` só altera pelo CPF/CNPJ: a linha achada pelo Id ou só pelo código é recusada, sempre
+com a mesma mensagem.
 
 "Ida e volta": a planilha exportada, reimportada sem mudanças (na Importação, a mesma loja ou o mesmo estoque), dá
 **Sem alteração** em todas as linhas (nada é gravado); editada, só as células mudadas viram **Atualizar** (8.6). Os

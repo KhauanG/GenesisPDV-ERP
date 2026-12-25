@@ -73,10 +73,10 @@ afterAll(async () => {
   await s3?.fechar();
 });
 
-async function aguardarTarefa(id: string) {
+async function aguardarTarefa(id: string, token = admin) {
   const fim = Date.now() + 30_000;
   for (;;) {
-    const r = await amb.http().get(`/api/tarefas/${id}`).set(bearer(admin));
+    const r = await amb.http().get(`/api/tarefas/${id}`).set(bearer(token));
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     if (r.body.status === 'concluida' || r.body.status === 'falhou') return r.body;
     if (Date.now() > fim) throw new Error(`tarefa não terminou: ${JSON.stringify(r.body)}`);
@@ -591,6 +591,35 @@ describe('importação de clientes (ERP 8.6)', () => {
     expect(com.body.linhas).toEqual([
       expect.objectContaining({ descricao: 'MARIA DA SILVA', registroId: maria!.id }),
     ]);
+    // O código e o Id da MARIA com o documento dela e o de outro cadastro: sem "Pessoas: Ver" as duas linhas do
+    // documento voltam iguais, na prévia e na gravação (não dizem de quem é o código; decisão 256).
+    const chaves = [
+      'Id (UUID);Código;CPF/CNPJ',
+      `;${maria!.codigo};`,
+      `${maria!.id};;`,
+      ';;529.982.247-25',
+      ';;11.222.333/0001-81',
+    ].join('\n');
+    const cruzada = await amb
+      .http()
+      .post('/api/importacoes/clientes/previa')
+      .set(bearer(importador))
+      .attach('arquivo', Buffer.from(chaves, 'latin1'), 'chaves.csv');
+    expect(cruzada.status, JSON.stringify(cruzada.body)).toBe(200);
+    const porLinha = new Map<number, { acao: string; erros: string[] }>(
+      cruzada.body.linhas.map((l: { linha: number; acao: string; erros: string[] }) => [l.linha, l]),
+    );
+    for (const n of [4, 5]) expect(porLinha.get(n)).toMatchObject({ acao: 'atualizar', erros: [] });
+    expect(porLinha.get(2)).toMatchObject({ acao: 'ignorar' });
+    expect(porLinha.get(2)!.erros).toEqual(porLinha.get(3)!.erros);
+    const gravacao = await amb
+      .http()
+      .post('/api/importacoes/clientes/confirmar')
+      .set(bearer(importador))
+      .send({ arquivoId: cruzada.body.arquivoId });
+    expect(gravacao.status, JSON.stringify(gravacao.body)).toBe(202);
+    const tarefa = await aguardarTarefa(gravacao.body.tarefaId, importador);
+    expect(tarefa.resultado).toMatchObject({ criados: 0, atualizados: 2, comErro: 2 });
     // O CPF/CNPJ repetido no cadastro: o 409 só diz que já existe (a gravação da importação usa a mesma regra).
     const repetido = { tipo: 'PF', nome: 'OUTRA PESSOA', cpfCnpj: '52998224725', categorias: ['cliente'] };
     const r409 = await amb.http().post('/api/pessoas').set(bearer(importador)).send(repetido);

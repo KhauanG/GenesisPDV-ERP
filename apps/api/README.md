@@ -9202,9 +9202,11 @@ pela recomendação, aval do dono de 24/12/2026).
      nome ou um CPF/CNPJ válido: o mesmo nome (`nomesDaMesmaPessoa` do shared, mais rígido que o dos produtos: o primeiro
      nome igual não basta; vale também o apelido) atualiza; outro nome é **erro da linha**; o mesmo nome com outro
      CPF/CNPJ também (correção ou homônimo: quem importa decide, pelo Id); outro nome **e** outro CPF/CNPJ é pessoa nova,
-     com o aviso "Conferir código". Sem `pessoas.ver`, a linha achada só pelo código com nome ou documento é sempre
-     recusada, com a mesma mensagem: comparar serviria para adivinhar o cadastro (D63). Duas linhas no mesmo cadastro: a
-     segunda é erro, como nos produtos. Testes: `clientes.spec.ts`.
+     com o aviso "Conferir código". Duas linhas no mesmo cadastro: a segunda é erro, como nos produtos.
+     **Sem `pessoas.ver`, só o CPF/CNPJ acha o cadastro**: a linha achada pelo Id (mesmo com nome ou CPF/CNPJ) ou só pelo
+     código (mesmo sem eles) é sempre recusada, com a mesma mensagem. Comparar serviria para adivinhar o cadastro,
+     e aceitar as duas chaves faria o erro de "duas linhas no mesmo cadastro" dizer qual CPF é de qual código ou Id (D63).
+     Testes: `clientes.spec.ts` e `importacao-dashboard.test.ts`.
 257. **CPF/CNPJ que perdeu o zero à esquerda no Excel** (ERP 8.6). `documentoPlanilha` (`src/importacao/clientes.ts`)
      completa o número só de dígitos até 11 (CPF) ou 14 (CNPJ), pelo Tipo quando a planilha o traz (sem ele, o CPF
      primeiro), e **só** quando o dígito verificador confere; com menos de 7 dígitos não tenta. O número que já tem 11

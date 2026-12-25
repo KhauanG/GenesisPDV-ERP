@@ -686,7 +686,8 @@ Escolhas de comportamento das correções, com a opção mais conservadora (padr
   fornecedor são os da compra inteira, ponderados pela quantidade. (decisão 255)
 - **D192 = (A)** — Importação de clientes: o código da planilha só acha o cadastro quando o nome também é o dele; com
   outro nome a linha é recusada (ou vira pessoa nova, se o CPF/CNPJ também é outro). O número do cliente do Nuvem3 não é
-  usado. (decisão 256)
+  usado. Nota (revisão de segurança, 25/12/2026): quem não tem "Pessoas: Ver" só altera um cadastro pelo CPF/CNPJ; a
+  linha com o Id, ou só com o código, é recusada, para a prévia não dizer qual CPF é de qual código. (decisão 256)
 - **D193 = (A)** — Ninguém marca demissão ou totem no próprio cadastro, e a empresa sempre fica com um Master que
   consegue entrar, também no dia de uma demissão marcada para depois: para tirar um Master, precisa sobrar outro sem
   demissão marcada. Só o Master pode limpar a própria demissão. (decisão 258)
