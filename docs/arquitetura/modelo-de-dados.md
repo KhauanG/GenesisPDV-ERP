@@ -851,6 +851,7 @@ Loja = aceita sobreposição por loja; PDV = desce para o PDV. Valores monetári
 | `pdv.taxa_servico_no_balcao` | bool | `false` | S | S | Novo |
 | `pdv.taxa_servico_no_documento_fiscal` | bool | `false` | S | S | Novo (PDV 25.3): `false` = a taxa de serviço (gorjeta, Lei 13.419/2017) fica fora do rateio/`vOutro` e do `vNF`; a parte dos pagamentos que a cobre vai em `pagamentos_venda.valor_taxa_servico` e a nuvem a lança como passivo `gorjetas_a_repassar` (7.5). `true` = rateada em `acrescimo_rateado` e incluída no `vNF` |
 | `pdv.confirmacao_idade` | `por_venda`/`por_item`/`desligado` | `desligado` (O20 do dono, roadmap D36) | S | S | Novo (PDV 10.11): frequência do modal de confirmação de idade para produtos com `idade_minima` |
+| `pdv.promocoes` | bool | `false` | S | S | Novo (PDV 11.4; F3-B34; D166): o caixa aplica as promoções (3.6.11); trava dura do F3-B12 (só liga com todos os terminais ativos na 0.15.0) |
 | `pdv.vasilhame_comodato` | bool | `false` | S | S | Novo (PDV 10.12): permite "Emprestar cascos" (comodato) a cliente identificado em vez de cobrar o casco faltante |
 | `pdv.vasilhame_comodato_max_por_cliente` | inteiro 0–9999 | `6` | S | S | Novo (PDV 10.12; F3-B3; D84): saldo de cascos em comodato do cliente, depois do empréstimo, que quem tem `pdv.vasilhame.comodato` empresta sem o supervisor; acima, liberação `comodato`; `0` = todo empréstimo pede o supervisor |
 | `pdv.cancelamento_devolve_vazios` | bool | `true` | S | S | Novo (PDV 13.3; sincronizacao.md 10.4; decisão do dono, D29): no cancelamento da venda finalizada o caixa devolve ao cliente os vazios que ele trouxe e a nuvem estorna a entrada deles (`ESTORNO_VASILHAME_DEVOLVIDO`); `false` = os vazios ficam na loja |
@@ -2317,7 +2318,8 @@ Promoções cadastradas no ERP (ERP › Promoções) e aplicadas pelo PDV depois
 
 - `ck_promocoes_tipo`; `ck_promocoes_vigencia (fim is null or inicio is null or fim > inicio)`;
   `ck_promocoes_horario ((hora_inicio is null) = (hora_fim is null))`; `ix_promocoes_vigencia (inicio, fim) where ativo and excluido_em is null`;
-  `ck_promocoes_parametros (jsonb_typeof(parametros) = 'object')` (o formato por tipo é do contrato do shared, F3-B34);
+  `ck_promocoes_parametros (jsonb_typeof(parametros) = 'object')` (o formato por tipo é do contrato do shared,
+  `PARAMETROS_PROMOCAO` em `packages/shared/src/promocoes.ts`, F3-B34; o combo promocional ainda não é gravável, D78);
   `ck_promocoes_dias_semana` (como `restricoes_horario_venda`: de 1 a 7 dias entre 0 e 6);
   `ck_promocoes_lojas (lojas is null or cardinality(lojas) >= 1)`.
 - Migração 0030 (F3-B2): `fn_versao` e `ix_promocoes_versao` já na criação (o fluxo `catalogo` a lê desde o F3-B7, todas as linhas);

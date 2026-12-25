@@ -3710,7 +3710,7 @@ as demais teclas do F11 (sangria, reforço, movimentos, limite de gaveta, resumo
 cascos chegaram no C10b, decisão 53; a configuração do terminal e a abertura avulsa da gaveta, na I4, decisão 63), TEF, PIX dinâmico, crediário e as demais formas
 da PDV-2 (dinheiro, maquininha e PIX estático chegaram no C11a, decisão 54), confirmação de idade e
 horário restrito (fora da 1C pela O20 e a O21 do dono; só o espelho `restricoes_horario_venda` existe), "Bloqueia venda
-sem estoque" nas alternativas do combo, o filtro `(Tab) Todos | Com estoque | Promoção` da pesquisa F2 (PDV 10.3; o
+sem estoque" nas alternativas do combo, a opção "Com estoque" do filtro da pesquisa F2 (PDV 10.3; a "Promoção" chegou no F3-B36, decisão 127; o
 resto da 10.3 chegou no F2-B36, decisão 83), a venda de variações (até a Fase 3, o caixa recusa o produto com variações, decisão 81), a
 escolha do lote no caixa (Fase 3: a nuvem baixa o lote por FEFO, D48; a venda com complementos chegou no F3-B15,
 decisão 102; o preço digitado do "Produto genérico" e do "Solicita preço PDV", lacuna da Fase 1 que faltava nesta lista,
@@ -3903,7 +3903,8 @@ reimpresso continua o original, com o número do caixa.
       último filtro aparece). `ICatalogoProdutos.PesquisarAsync` passou a devolver `ProdutoPesquisado` (com a marca e a
       localização).
     - **Fora deste bloco:** o filtro `(Tab) Todos | Com estoque | Promoção` do desenho da PDV 10.3 não entrou (o plano
-      do F2-B36 não o traz); fica nas lacunas conhecidas, para um plano futuro.
+      do F2-B36 não o traz); fica nas lacunas conhecidas, para um plano futuro. A
+      opção "Promoção" chegou no F3-B36 (decisão 127).
     - **Desempenho:** 50 mil produtos, "heineken 600" com a marca e o estoque: ≈ 30 ms (o critério do plano é < 300 ms;
       a CI usa o teto de `GENESISPDV_TETO_CONSULTA_MS`).
     - Testes: `IndiceBuscaProdutosTests` (Data: a FTS5 no SQLite empacotado; o banco do PDV anterior, já em uso,
@@ -5422,7 +5423,7 @@ reimpresso continua o original, com o número do caixa.
      0.14.0); o protocolo e os handlers da API não mudaram (a matriz de compatibilidade não roda).
      - **Core** (`Core/Precos/ConsultaPrecos.cs`): `PrecosProduto` (as colunas do cadastro da loja: o varejo, o preço da
        loja, o `preco_promocional` com a vigência, o atacado com a quantidade mínima, as faixas, o mix e as embalagens; a
-       promoção do motor entra no F3-B36) e `RegrasConsultaPreco`: as faixas que valem na loja (`FaixasDaLoja`: os trechos
+       promoção do motor entrou no F3-B36, decisão 127) e `RegrasConsultaPreco`: as faixas que valem na loja (`FaixasDaLoja`: os trechos
        de quantidade em que o próprio `MotorPreco.Faixa` escolhe cada faixa, avaliado em cada início, em cada fim e entre
        eles — a da loja prevalece só nas quantidades que ela cobre, e acima do fim dela a geral volta a valer: a geral
        "6+: 4,60" com a da loja "6 a 11: 4,50" sai "6 a 11: 4,50; 12+: 4,60"; entre as que se tocam no limite, a de maior
@@ -5728,3 +5729,113 @@ reimpresso continua o original, com o número do caixa.
        deixava mais uma tela trabalhando até fechar o programa); a venda atrás da tela bloqueada continua;
      - o backup periódico volta a ser devido quando o último tem data no futuro (o relógio do computador acertado para
        trás).
+
+126. **Motor de promoções** (Fase 3, F3-B35; PDV 11.4; MD 3.6.11; D78, D79, D80; escolhas na D167, padrão até a
+     confirmação do dono; `Core/Precos/MotorPromocao.cs` e `Promocao.cs`). Puro, sem banco e sem relógio: recebe as linhas
+     com o preço já resolvido, as promoções e o contexto (hora corrigida, fuso, loja e a forma que paga a venda inteira) e
+     devolve o desconto e a promoção de cada linha, e o total de cada promoção (o cupom). Quem carrega
+     o espelho, confere `pdv.promocoes` e grava `desconto_promocao`/`promocao_id` é a venda (F3-B36, decisão 127).
+     - **Regra lida do espelho** (`RegraPromocao.Ler`): o formato que o ERP grava (README da API › decisão 262). O combo
+       (D78), um tipo futuro ou um parâmetro fora do formato dão nulo, e a promoção é ignorada: a venda não trava nem ganha um
+       desconto adivinhado.
+     - **Quando vale** (`Promocao.ValeEm`): início e fim inclusive, como o promocional do produto; dia e horário no fuso da
+       loja. A faixa do dia acaba **ao chegar** no fim (às 19:00 o happy hour das 17:00 às 19:00 já acabou) e, com o fim menor
+       que o início, atravessa a meia-noite: a madrugada pertence ao dia em que a faixa começou.
+     - **Quem recebe** (`LinhaPromocao.De`): não entram o cancelado, o componente de combo, o casco, o item de orçamento e o
+       preço manual, nem o produto dos tipos do `TIPOS_PRODUTO_SEM_PROMOCAO` do shared (combo, vasilhame e matéria-prima): o
+       casco vendido avulso, bipado, só se reconhece pelo tipo, por isso o `De` o exige de quem chama. O atacado, o mix, o
+       fardo, o parcelado e a etiqueta de balança entram. A categoria inclui as
+       subcategorias, pelo `categorias.caminho` (`CategoriasDosCaminhos`). Quem carregar os itens deixa de fora só a linha de
+       `promocoes_itens` excluída, nunca a do produto ou da categoria excluídos: sem itens, a de forma de pagamento valeria
+       para a venda inteira.
+     - **Uma promoção por linha, a de maior desconto** (D79). % no item, preço fixo e forma de pagamento se decidem linha a
+       linha, comparando em centavos; no empate, a maior prioridade e depois o menor id (a mais antiga). O "leve N pague M"
+       junta linhas: as unidades vão do maior preço para o menor, de N em N, e cada grupo dá (N − M) × o menor preço dele (o
+       agrupamento de maior desconto); só unidades inteiras de cada linha contam. O motor escolhe **exatamente** o conjunto de
+       linhas em que ele mais supera as promoções por linha, em linhas × N passos (programação dinâmica sobre o resto da
+       divisão por N), sem abrir a quantidade unidade por unidade. Com vários "leve e pague" disputando as mesmas linhas, entra
+       primeiro o de maior ganho e os outros são refeitos com o que sobrou; com até quatro na disputa, as outras ordens de
+       aplicação também são conferidas e vale a de maior total. Mesmo assim não é o ótimo garantido: cada um escolhe as
+       linhas dele sem olhar os seguintes, e com cinco ou mais vale só a ordem do maior ganho.
+     - **A linha que completou o grupo está usada**, mesmo que a parte dela no rateio dê R$ 0,00 (a bala de R$ 0,50 com a
+       garrafa de R$ 60,00): ela não volta a receber outra promoção.
+     - **Centavos:** o "leve e pague" e a forma de pagamento são arredondados uma vez, no total da promoção, e repartidos pelo
+       mesmo `Rateio` do desconto no total (12.4): Σ exata e nenhuma linha abaixo de R$ 0,01 (líquido mínimo, contando o
+       desconto que o operador já deu); o que não couber não é dado. No "leve e pague" isso vale **por grupo**: o desconto de um
+       grupo sai só das linhas que têm unidade nele, e o que não cabe numa linha já descontada pelo operador não passa para as
+       linhas de outro grupo. A escolha das linhas já conta esse limite. Com o mesmo preço, o agrupamento segue a ordem da
+       venda, mesmo que outro coubesse mais; e, para limitar o tempo, a escolha guarda até 8 alternativas por resto nesse caso
+       (com muitas linhas quase zeradas pelo operador, ela pode não ser a melhor). Na forma de pagamento, por linha, 5% em
+       dez balas de R$ 0,09 daria zero. O % no item segue a fórmula da 11.4, `arred2(valor_bruto × pct)` por linha.
+     - **Tempo:** medido na sessão, 100 linhas com 100 "leve e pague" sobre as mesmas linhas e 100 promoções de % levam de 30 a
+       45 ms; com 4 "leve e pague" (todas as ordens), cerca de 8 ms. Com desconto do operador de 50% ou mais em **todas** as
+       linhas, 20 linhas e 4 "leve e pague" levam de 1 a 7 ms, e 100 linhas, de 30 a 130 ms. A medida da inclusão de item
+       inteira está na decisão 127.
+     Testes: `MotorPromocaoTests`, com os 58 vetores de `packages/shared/testes/precos/promocoes.vetores.json` (o
+     `promocoes.spec.ts` do shared confere que o ERP grava cada promoção deles com aqueles parâmetros), 3.000 vendas
+     sorteadas (Σ exata, líquido mínimo, o mesmo resultado em qualquer ordem), 8.000 de até sete linhas comparadas por força
+     bruta com todas as escolhas possíveis de um "leve e pague" (com itens de centavos junto dos caros e com desconto do
+     operador: o total do motor é sempre o maior) e 1.000 com dois a quatro "leve e pague" em disputa.
+
+127. **Promoções na venda, no pagamento, no cupom e nas consultas** (Fase 3, F3-B36; PDV 10.3, 11.4, 11.5, 19.2, 27.1,
+     27.2; D78, D79, D80; escolhas na D168, padrão até a confirmação do dono). Sem migração (Drizzle nem EF), sem evento
+     novo e sem pacote novo: `desconto_promocao` e `promocao_id` já existiam no item, no SQLite e na `venda.finalizada`.
+     - **Chave `pdv.promocoes`** (loja ou empresa; padrão desligada; a trava dura do ERP só a liga com todos os caixas na
+       0.15.0). Desligada, a venda, a pesquisa, as consultas e o pagamento ficam como antes; desligada no meio de uma venda,
+       o desconto sai na próxima inclusão.
+     - **Carga** (`Data/Repositorios/PromocoesLocal.cs`): a lista fica em memória e só é relida quando o carimbo das versões de
+       `promocoes` e `promocoes_itens` muda (o pull). O carimbo é conferido antes e depois da leitura, para não juntar a
+       promoção nova com os itens antigos. As categorias do produto (as dele e as acima) vêm com o `ProdutoVenda` e entram no
+       `produto_snapshot`: a venda recuperada dá as mesmas promoções sem depender do cadastro atual.
+     - **Quando recalcula** (`Venda.Recalcular`): toda mudança dos itens refaz a conta inteira pelo motor (decisão 126). A
+       **lista e a hora** das promoções só avançam ao incluir um item ou aumentar a quantidade; cancelar, reduzir, dar desconto
+       ou mudar o tipo de preço refazem a conta com as da última inclusão (SYNC 16.2: a promoção que venceu durante a venda
+       mantém o preço até a próxima inclusão). A operação recusada relê a venda e devolve a ela a mesma lista e a mesma hora,
+       mesmo que um pull tenha mudado o cadastro no meio. A sobra do cancelamento parcial guarda o `incluido_em` da linha
+       cancelada, e a linha do casco não conta como inclusão.
+     - **Volta de uma queda ou da suspensão:** a lista e a hora não são gravadas (o bloco não tem migração). O desconto já
+       praticado continua, e a próxima mudança usa as promoções do cadastro na hora da última linha incluída. **Limite
+       conhecido:** aumentar a quantidade não muda o `incluido_em` da linha. Se a promoção começou entre a inclusão da linha e
+       esse aumento, a redução ou o desconto feito depois da volta a tira, e a próxima inclusão a devolve (se ainda valer).
+     - **Fora do limite do operador:** a promoção é aplicada antes do desconto no item e do rateio do desconto no total; o
+       limite (12.3) só conta o que o operador deu, e o máximo do item é `ValorBruto − DescontoPromocao`. O preço digitado
+       (`Ctrl+F6`) tira a promoção do item.
+     - **Teto do desconto no total em %** (revisão de segurança D63 do PR-23): o % é aplicado sobre o que a promoção deixou,
+       mas medido sobre a tabela, então 90% de uma vodka de R$ 40,00 por R$ 4,00 são R$ 3,60 (9%) e cabem no limite de 10%.
+       Quando a base volta a crescer (inclusão, aumento da quantidade, promoção vencida, `Ctrl+F6`, tipo de preço, gelado,
+       pagamento da forma removido), o `Recalcular` segura o desconto no teto aceito (o limite do operador ou o % liberado,
+       com o meio centavo do arredondamento), avisa, e ele vira **valor em R$** (`desconto_total_pct` nulo): a venda relida
+       do banco não volta ao % de antes. Diminuir e cancelar continuam recusados acima do limite (decisão 11). Numa venda
+       relida, o teto do desconto liberado é o % que ele tem naquele momento: se cair na volta, o supervisor libera de novo.
+     - **Forma de pagamento** (D80; `Venda.PreverPromocaoDaForma`, `DialogoOfertaFormaViewModel`): ao confirmar o valor da
+       forma, o caixa oferece "Pagar tudo em PIX com 5%: total passa de R$ 20,00 para R$ 19,00". Enter lança o total novo (o
+       QR e a maquininha já com ele; no crédito, à vista) e o desconto entra **no mesmo commit do pagamento**; `S` segue com o
+       valor digitado, sem o desconto; Esc volta à tela de pagamento sem lançar nada (PDV 28.3). Só há oferta quando os
+       pagamentos já lançados são todos da mesma forma e, no VA/VR (`restringe_idade_minima`), quando a venda inteira cabe no
+       que ele pode pagar (MD 3.10.1): a conferência vem antes da maquininha. O PIX não pago
+       ou o cartão não aprovado não mexem na venda; remover o pagamento tira o desconto dele. No dinheiro, o que o
+       cliente entregou acima do total novo vira troco, e a oferta mostra o recebido e o troco antes do Enter. Só o valor
+       **digitado** conta como entregue, mesmo igual ao total antigo (R$ 20,00 digitados, total de R$ 19,00: troco de
+       R$ 1,00); o que a tela sugeriu dá lugar ao total novo, sem troco, com o aviso para voltar e digitar o recebido.
+       **Com as correções da 0.14.1:** a forma que exige cliente é recusada antes da oferta; no cartão com "Exige
+       supervisor", a liberação vem depois da oferta aceita (com o total novo) e antes da maquininha (decisão 124); o troco
+       máximo é conferido sobre o total com o desconto (decisão 119); e a venda já paga com a promoção da forma finaliza com
+       o desconto, sem nova oferta (decisão 120).
+     - **Tela e cupom:** a linha do item mostra "Leve 3 pague 2  -3,49"; o cupom traz o nome da promoção abaixo do item, e a da
+       forma sai uma vez, no rodapé: "Desconto PIX à vista: -R$ 1,00". Os nomes vêm do espelho mesmo com a promoção excluída
+       depois (a segunda via); sem o nome, "PROMOÇÃO".
+     - **Pesquisa F2:** o `Tab` alterna "Todos" e "Promoção" sem tirar o foco do texto; o filtro mostra os produtos que uma
+       promoção de item vigente atinge e os com o `preco_promocional` vigente, na foto de quando foi ligado. A opção "Com
+       estoque" do desenho da 10.3 segue nas lacunas (fora do plano deste bloco).
+     - **Coluna do promocional** (F2, `Ctrl+L`, `Ctrl+P`; `Core/Precos/PromocaoNaPrateleira.cs`): o preço de **uma unidade** com
+       a melhor promoção. A que depende da quantidade ("leve 3 pague 2", faixas) não tem preço de uma unidade: a consulta
+       mostra o nome, e a coluna fica vazia. A da forma de pagamento não aparece.
+     - **Medida** (PDV 32.4: < 150 ms p95), do código digitado ao item gravado, com 50 mil produtos, 200 promoções vigentes
+       (metade atinge todos eles) e a venda crescendo até 100 itens, na sessão de 25/12/2026, em máquina dividida com outros
+       processos: **mediana de 57 a 62 ms e p95 de 95 a 110 ms** (o pior, com a máquina sobrecarregada: 82 e 130 ms); com a
+       chave desligada, mediana de 46 a 50 ms e p95 de 76 a 109 ms. As promoções custam uns 10 a 15 ms. O teste cobra a
+       mediana (150 ms, ou o teto de `GENESISPDV_TETO_CONSULTA_MS` na CI e na verificação local) e escreve o p95 na saída. **Falta repetir no caixa da loja Treino.**
+     Testes: `PromocaoVendaTests` (Core), `PromocoesLocalTests` (Data) e `PromocaoTelasTests` (App: o critério 11.5 do leve 3
+     pague 2 sem senha, o PIX aceito, recusado, misto e com a liberação do supervisor, o troco da oferta no dinheiro (e o
+     troco máximo), o débito, o cartão com supervisor, a venda já paga, a volta da queda e da suspensão, a operação recusada, a promoção de outra loja ou vencida, o filtro, as
+     consultas e a medida).

@@ -311,6 +311,32 @@
       </Border>
     </DataTemplate>
 
+    <!-- "Pagar tudo no PIX com 5%" (PDV 11.4; F3-Q9, D80; F3-B36). -->
+    <DataTemplate DataType="vm:DialogoOfertaFormaViewModel">
+      <Border Classes="dialogo" Width="640" Focusable="True" c:Foco.Inicial="True" x:Name="DialogoOfertaForma">
+        <Border.KeyBindings>
+          <KeyBinding Gesture="Enter" Command="{Binding ConfirmarCommand}" />
+          <KeyBinding Gesture="S" Command="{Binding SeguirSemDescontoCommand}" />
+          <KeyBinding Gesture="Escape" Command="{Binding CancelarCommand}" />
+        </Border.KeyBindings>
+        <StackPanel Spacing="8">
+          <TextBlock Text="{Binding Titulo}" Classes="titulo" TextWrapping="Wrap" />
+          <TextBlock x:Name="TextoOfertaForma" Text="{Binding Texto}" FontSize="18" FontWeight="Bold" TextWrapping="Wrap"
+                     Foreground="{DynamicResource PincelAviso}" />
+          <TextBlock x:Name="TextoRecebidoOferta" Text="{Binding Recebido}" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"
+                     IsVisible="{Binding Recebido, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <TextBlock Text="{Binding Condicao}" Classes="secundario" TextWrapping="Wrap" />
+          <TextBlock x:Name="TextoErroOferta" Text="{Binding Erro}" Classes="erro" TextWrapping="Wrap"
+                     IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <WrapPanel Classes="botoes" HorizontalAlignment="Right">
+            <Button Classes="acao" Content="Pagar tudo com o desconto [Enter]" Command="{Binding ConfirmarCommand}" x:Name="BotaoAceitarOferta" />
+            <Button Classes="acao" Content="Seguir sem o desconto [S]" Command="{Binding SeguirSemDescontoCommand}" x:Name="BotaoRecusarOferta" />
+            <Button Classes="acao" Content="Voltar [Esc]" Command="{Binding CancelarCommand}" x:Name="BotaoVoltarOferta" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+
     <!-- Cartão na maquininha (PDV 16.5; O9c): bandeira obrigatória, NSU e autorização opcionais. -->
     <DataTemplate DataType="vm:DialogoPosViewModel">
       <Border Classes="dialogo" Width="640">
@@ -474,11 +500,15 @@
           <KeyBinding Gesture="Up" Command="{Binding MoverCommand}" CommandParameter="acima" />
           <KeyBinding Gesture="Down" Command="{Binding MoverCommand}" CommandParameter="abaixo" />
           <KeyBinding Gesture="F4" Command="{Binding OutrasLojasCommand}" />
+          <KeyBinding Gesture="Tab" Command="{Binding AlternarPromocaoCommand}" />
         </Border.KeyBindings>
         <StackPanel Spacing="10">
           <TextBlock Text="{Binding Titulo}" Classes="titulo" />
           <TextBlock x:Name="TextoDicaPesquisa" Text="{Binding Dica}" Classes="rotulo" TextWrapping="Wrap" />
           <TextBox x:Name="CampoPesquisa" Text="{Binding Filtro}" c:Foco.Inicial="True" AutomationProperties.Name="Buscar produto" />
+          <!-- O filtro do F3-B36: o Tab alterna sem tirar o foco do texto. -->
+          <Button x:Name="BotaoFiltroPromocao" Classes="acao" Content="{Binding FiltroTexto}" Command="{Binding AlternarPromocaoCommand}"
+                  Focusable="False" HorizontalAlignment="Left" />
           <DockPanel x:Name="CabecalhoPesquisa" Margin="9,0">
             <TextBlock DockPanel.Dock="Left" Width="64" Text="Código" Classes="rotulo" />
             <TextBlock DockPanel.Dock="Left" Width="116" Text="EAN" Classes="rotulo" />
@@ -516,7 +546,7 @@
             </ListBox.ItemTemplate>
           </ListBox>
           <TextBlock Text="{Binding Erro}" Classes="erro" IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
-          <TextBlock Text="↑↓ ou clique escolhe   duplo clique ou [Enter] inclui   [F4] estoque nas outras lojas" Classes="tecla" />
+          <TextBlock Text="↑↓ ou clique escolhe   duplo clique ou [Enter] inclui   [Tab] só em promoção   [F4] estoque nas outras lojas" Classes="tecla" />
           <WrapPanel Classes="botoes" HorizontalAlignment="Right">
             <Button Classes="acao" Content="Incluir [Enter]" Command="{Binding ConfirmarCommand}" x:Name="BotaoIncluirPesquisa" />
             <Button Classes="acao" Content="Outras lojas [F4]" Command="{Binding OutrasLojasCommand}" x:Name="BotaoOutrasLojas" />

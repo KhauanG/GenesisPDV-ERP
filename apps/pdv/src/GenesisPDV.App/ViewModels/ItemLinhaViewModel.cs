@@ -21,6 +21,7 @@ public sealed class ItemLinhaViewModel
     private readonly TimeZoneInfo _fuso;
     private readonly IReadOnlyList<ItemVenda> _linhasCombo;
     private readonly SituacaoCascos? _cascos;
+    private readonly string? _promocao;
 
     public ItemLinhaViewModel(
         ItemVenda item,
@@ -28,7 +29,8 @@ public sealed class ItemLinhaViewModel
         TimeZoneInfo fuso,
         TipoLinha tipo = TipoLinha.Item,
         IReadOnlyList<ItemVenda>? linhasCombo = null,
-        SituacaoCascos? cascos = null)
+        SituacaoCascos? cascos = null,
+        string? promocao = null)
     {
         Item = item;
         Tipo = tipo;
@@ -36,6 +38,7 @@ public sealed class ItemLinhaViewModel
         _fuso = fuso;
         _linhasCombo = linhasCombo ?? [];
         _cascos = cascos;
+        _promocao = promocao;
     }
 
     public ItemVenda Item { get; }
@@ -140,6 +143,12 @@ public sealed class ItemLinhaViewModel
             if (desconto > 0m)
             {
                 partes.Add($"desconto {(EhTituloCombo ? "combo" : "item")}  -{NumeroBr.Dinheiro(desconto)}");
+            }
+
+            // Promoção (PDV 11.4; F3-B36): "LEVE 3 PAGUE 2  -3,49".
+            if (Tipo == TipoLinha.Item && Item.DescontoPromocao > 0m)
+            {
+                partes.Add($"{_promocao ?? "promoção"}  -{NumeroBr.Dinheiro(Item.DescontoPromocao)}");
             }
 
             if (_cascos is { } c)

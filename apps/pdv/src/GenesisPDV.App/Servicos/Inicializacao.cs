@@ -74,6 +74,8 @@ public static class Inicializacao
         servicos.AddSingleton<ConsultasVendaLocal>();
         // Tabela de preços do caixa (Ctrl+P, PDV 27.2; F3-B26): o catálogo inteiro por SQL direto, com a FTS5 da pesquisa.
         servicos.AddSingleton<ConsultasPrecoLocal>();
+        // Promoções do espelho (PDV 11.4; F3-B36): o motor da venda, a pesquisa F2, as consultas de preço e o cupom.
+        servicos.AddSingleton<PromocoesLocal>();
         servicos.AddSingleton<ConsultasHistoricoLocal>();
         servicos.AddSingleton<ConsultasSincronizacaoLocal>();
         servicos.AddSingleton<ICatalogoProdutos>(sp => sp.GetRequiredService<CatalogoLocal>());

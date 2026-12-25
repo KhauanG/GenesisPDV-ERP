@@ -31,6 +31,7 @@ import { PessoasController } from './pessoas/pessoas.controller.js';
 import { CadastroMassaController } from './produtos/cadastro-massa.js';
 import { GruposPrecoController } from './produtos/grupos-preco.controller.js';
 import { ProdutosController } from './produtos/produtos.controller.js';
+import { PromocoesController } from './produtos/promocoes.controller.js';
 import { RestricoesHorarioController } from './produtos/restricoes-horario.controller.js';
 import { ReferenciasController } from './referencias/referencias.controller.js';
 import { RelatoriosController } from './relatorios/relatorios.controller.js';
@@ -111,6 +112,7 @@ export class AppModule {
         CadastroMassaController,
         ProdutosController,
         GruposPrecoController,
+        PromocoesController,
         RestricoesHorarioController,
         ReferenciasController,
         PlataformaAuthController,

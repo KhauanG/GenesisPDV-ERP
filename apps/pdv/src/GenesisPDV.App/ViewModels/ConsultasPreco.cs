@@ -104,6 +104,10 @@ public sealed partial class ConsultaPrecoViewModel(ServicoConsultaPrecos servico
         Se("Promocional", p.Promocional is { } promocional
             ? $"{NumeroBr.Preco(promocional)} · {RegrasConsultaPreco.TextoVigencia(p, servico.Agora, servico.Fuso)}"
             : null);
+        // F3-B36: "2,99 · HAPPY HOUR"; só o nome quando a promoção depende da quantidade ("LEVE 3 PAGUE 2").
+        Se("Promoção", p.Promocao is { } promocao
+            ? (promocao.Preco is { } comPromocao ? $"{NumeroBr.Preco(comPromocao)} · " : string.Empty) + string.Join(", ", promocao.Nomes)
+            : null);
         Se("Atacado", RegrasConsultaPreco.TextoAtacado(p));
         Se("Faixas da loja", RegrasConsultaPreco.TextoFaixas(p.Faixas));
         Se("Mix", RegrasConsultaPreco.TextoMix(p));

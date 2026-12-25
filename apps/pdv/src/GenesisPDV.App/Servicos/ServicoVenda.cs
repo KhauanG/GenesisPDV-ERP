@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using GenesisPDV.Core.Caixa;
 using GenesisPDV.Core.Comum;
 using GenesisPDV.Core.Numeros;
+using GenesisPDV.Core.Precos;
 using GenesisPDV.Core.Produtos;
 using GenesisPDV.Core.Vendas;
 using GenesisPDV.Data.Entidades;
@@ -155,6 +156,7 @@ public sealed class ServicoVenda(
     ConsultasVendaLocal consultas,
     RepositorioConfiguracoes configuracoes,
     RepositorioCaixa repositorioCaixa,
+    PromocoesLocal promocoes,
     ServicoCaixa? caixa = null,
     CacheImagens? imagens = null,
     LogotiposCupom? logotipos = null)
@@ -335,10 +337,11 @@ public sealed class ServicoVenda(
     {
         if (Atual is not null)
         {
+            var emVigor = Atual.PromocoesEmVigor;
             Atual = await repositorio.ObterVendaAtualAsync(ct);
             if (Atual is not null)
             {
-                await RegistrarProdutosAsync(Atual, ct);
+                await RegistrarProdutosAsync(Atual, ct, emVigor);
             }
         }
     }
@@ -349,7 +352,11 @@ public sealed class ServicoVenda(
     /// incluídos (PDV 11.3.1, 32.3). Produto sem snapshot (venda gravada antes da tabela) vem do espelho e as linhas
     /// dele ficam com o preço gravado.
     /// </summary>
-    private async Task RegistrarProdutosAsync(Venda venda, CancellationToken ct)
+    /// <param name="emVigor">
+    /// As promoções (a lista e a hora) em vigor na venda antes da releitura; nulas na venda que volta de uma queda ou da
+    /// suspensão, em que valem as do cadastro na hora da última linha incluída (F3-B36).
+    /// </param>
+    private async Task RegistrarProdutosAsync(Venda venda, CancellationToken ct, PromocoesDaVenda? emVigor = null)
     {
         var snapshots = await repositorio.ObterSnapshotsAsync(venda.Id, ct);
         var comSnapshot = snapshots.Select(s => s.Produto.Id).ToHashSet();
@@ -363,7 +370,44 @@ public sealed class ServicoVenda(
         }
 
         venda.RegistrarProdutos(snapshots, semSnapshot, relogio.Agora, sessao.UsaPrecoVolume, sessao.Operador?.LimiteDescontoEfetivoPct);
+        // A suspensa também: ela é registrada antes de voltar à tela.
+        if (venda.Aberta || venda.Status == StatusVenda.Suspensa)
+        {
+            venda.RetomarPromocoes(emVigor ?? new PromocoesDaVenda(await PromocoesDaLojaAsync(ct), venda.UltimaInclusaoEm));
+        }
     }
+
+    /// <summary>As promoções que o caixa aplica (PDV 11.4; F3-B36); vazia com <c>pdv.promocoes</c> desligada na loja.</summary>
+    private async Task<IReadOnlyList<Promocao>> PromocoesDaLojaAsync(CancellationToken ct) =>
+        sessao.Identidade is { } identidade && await configuracoes.ObterBoolAsync(ChavesConfiguracao.Promocoes, identidade.LojaId, ct)
+            ? await promocoes.ListaAsync(ct)
+            : [];
+
+    /// <summary>As promoções de item que valem agora nesta loja, para as telas de preço (a da forma só vale no pagamento).</summary>
+    public async Task<IReadOnlyList<Promocao>> PromocoesDeItemVigentesAsync(CancellationToken ct = default)
+    {
+        var (agora, fuso, loja) = (relogio.Agora, Fuso, sessao.Identidade?.LojaId ?? Guid.Empty);
+        return (await PromocoesDaLojaAsync(ct))
+            .Where(p => p.Regra is not RegraPromocao.FormaPagamento && p.ValeEm(agora, fuso, loja))
+            .ToList();
+    }
+
+    /// <summary>
+    /// Os produtos do filtro "Promoção" da pesquisa F2 (PDV 10.3; F3-B36): os que uma promoção de item vigente atinge e os
+    /// com o promocional do cadastro vigente.
+    /// </summary>
+    public async Task<IReadOnlyCollection<Guid>> ProdutosEmPromocaoAsync(CancellationToken ct = default)
+    {
+        var ids = (await promocoes.ProdutosAtingidosAsync(await PromocoesDeItemVigentesAsync(ct), ct)).Keys.ToHashSet();
+        ids.UnionWith(await formas.ComPromocionalVigenteAsync(relogio.Agora, ct));
+        return ids;
+    }
+
+    /// <summary>
+    /// A oferta "pagar tudo no PIX com 5%" (PDV 11.4; F3-Q9, D80; F3-B36) ao escolher a <paramref name="forma"/>; nula
+    /// quando não há promoção dela para esta venda.
+    /// </summary>
+    public OfertaFormaPagamento? OfertaDaForma(FormaPagamentoInfo forma) => Atual?.PreverPromocaoDaForma(forma, relogio.Agora);
 
     /// <param name="pesquisaSoNumeros">
     /// A "pesquisa só por números" do terminal (configuração do terminal): letras são recusadas
@@ -1825,11 +1869,13 @@ public sealed class ServicoVenda(
     /// <c>txid</c>, gerado offline. Só na forma com "Gera QR Code Pix" (ou integração PIX estático) e com a chave PIX na
     /// loja; sem isso, a confirmação é manual sem QR.
     /// </summary>
-    public async Task<PixPreparado> PrepararPixAsync(FormaPagamentoInfo forma, decimal valor, CancellationToken ct = default)
+    public async Task<PixPreparado> PrepararPixAsync(
+        FormaPagamentoInfo forma, decimal valor, OfertaFormaPagamento? oferta = null, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(forma);
         var venda = Atual ?? throw new RegraNegocioException("Não há venda em andamento.");
-        var (aplicado, _) = venda.PreverPagamento(forma, valor);
+        // Com a oferta aceita (F3-B36), o QR já sai com o total da promoção.
+        var aplicado = oferta?.Falta ?? venda.PreverPagamento(forma, valor).ValorAplicado;
         var txid = PixEstatico.Txid(venda.NumeroExibicao);
         var loja = sessao.Identidade is { } identidade ? await consultas.DadosLojaAsync(identidade.LojaId, ct) : null;
         var geraQr = forma.GeraQrPix || forma.Integracao == IntegracaoForma.PixEstatico;
@@ -1843,7 +1889,8 @@ public sealed class ServicoVenda(
     /// Lança um pagamento (16.1): dinheiro e "outros" direto; cartão com os dados do POS (16.5, O9c); PIX com a
     /// confirmação manual (16.7), que grava a cobrança e a auditoria <c>pix_confirmado_manual</c>. A liberação do
     /// supervisor, quando a forma pede (<see cref="PermissaoParaLancar"/>), vira o <c>autorizado_por_id</c>, a linha de
-    /// <c>liberacoes</c> e a auditoria <c>liberacao</c> do mesmo commit. Quitado o total, finaliza
+    /// <c>liberacoes</c> e a auditoria <c>liberacao</c> do mesmo commit. Com a <paramref name="oferta"/> aceita
+    /// (<see cref="OfertaDaForma"/>), o desconto da forma entra no mesmo commit. Quitado o total, finaliza
     /// (<c>pagamento.finaliza_ao_quitar</c>, padrão ligado). São dois commits de propósito: o cartão já aprovado na maquininha
     /// fica gravado mesmo que a finalização falhe ou o caixa caia; a venda volta quitada (<see cref="Venda.Quitada"/>) e o
     /// F10 ou o Enter finalizam (README › decisão 120).
@@ -1854,6 +1901,7 @@ public sealed class ServicoVenda(
         DetalhePagamento? detalhe = null,
         ConfirmacaoPix? pix = null,
         LiberacaoConcedida? liberacao = null,
+        OfertaFormaPagamento? oferta = null,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(forma);
@@ -1878,7 +1926,7 @@ public sealed class ServicoVenda(
         var tipoAntes = Atual?.TipoPreco;
         var totalAntes = Atual?.Total ?? 0m;
         await ExecutarAsync(
-            v => v.LancarPagamento(forma, valor, relogio.Agora, detalhe, pix, supervisor),
+            v => v.LancarPagamento(forma, valor, relogio.Agora, detalhe, pix, supervisor, oferta),
             (v, p) =>
             {
                 var auditoria = AuditoriaPagamento(forma, p, pix, liberacao);
@@ -2193,7 +2241,7 @@ public sealed class ServicoVenda(
         }
         catch
         {
-            await VoltarAoGravadoAsync();
+            await VoltarAoGravadoAsync(Atual?.PromocoesEmVigor);
             throw;
         }
 
@@ -2285,7 +2333,7 @@ public sealed class ServicoVenda(
         }
         catch
         {
-            await VoltarAoGravadoAsync();
+            await VoltarAoGravadoAsync(Atual?.PromocoesEmVigor);
             throw;
         }
 
@@ -2394,7 +2442,7 @@ public sealed class ServicoVenda(
         }
         catch
         {
-            await VoltarAoGravadoAsync();
+            await VoltarAoGravadoAsync(Atual?.PromocoesEmVigor);
             throw;
         }
 
@@ -2883,18 +2931,20 @@ public sealed class ServicoVenda(
     /// com <c>pdv.exibe_estoque_busca</c> ligada na loja (no terminal real; a demonstração não tem estoque), o estoque
     /// estimado (o mesmo da inclusão, PDV 29.1, sem a venda em andamento).
     /// </remarks>
-    public async Task<IReadOnlyList<ProdutoPesquisado>> PesquisarAsync(string texto, bool soNumeros = false, CancellationToken ct = default)
+    /// <param name="somente">Só entre estes produtos: o filtro "Promoção" (<see cref="ProdutosEmPromocaoAsync"/>; F3-B36).</param>
+    public async Task<IReadOnlyList<ProdutoPesquisado>> PesquisarAsync(
+        string texto, bool soNumeros = false, IReadOnlyCollection<Guid>? somente = null, CancellationToken ct = default)
     {
         IReadOnlyList<ProdutoPesquisado> linhas;
         if (!soNumeros)
         {
-            linhas = await catalogo.PesquisarAsync(texto, 50, ct);
+            linhas = somente is null ? await catalogo.PesquisarAsync(texto, 50, ct) : await formas.PesquisarAsync(texto, somente, 50, ct);
         }
         else
         {
             var digitos = (texto ?? string.Empty).Trim();
             linhas = SoDigitos(digitos)
-                ? await catalogo.PesquisarCodigoAsync(digitos, 50, ct)
+                ? somente is null ? await catalogo.PesquisarCodigoAsync(digitos, 50, ct) : await formas.PesquisarCodigoAsync(digitos, somente, 50, ct)
                 : digitos.Length == 0 ? [] : throw new RegraNegocioException(MensagemPesquisaSoNumeros);
         }
 
@@ -2932,17 +2982,35 @@ public sealed class ServicoVenda(
             saldos = estimados.ToDictionary(e => e.Key, e => e.Value - suspensas.GetValueOrDefault(e.Key));
         }
 
+        var vigentes = await PromocoesDeItemVigentesAsync(ct);
         return linhas.Select(l => l with
         {
-            // Só o promocional que a venda cobraria (o menor candidato do MotorPreco): o da loja menor não destaca o geral.
-            PrecoPromocional = !l.EhEmbalagem && l.Produto.Precos is { } precos && precos.PromocaoVigenteEm(agora)
-                && precos.PrecoPromocional is { } promocional && promocional < l.Produto.PrecoBase
-                    ? promocional
-                    : null,
+            PrecoPromocional = l.EhEmbalagem ? null : Promocional(l.Produto),
             Estoque = saldos is not null && TemSaldoProprio(l.Produto) ? saldos.GetValueOrDefault(l.Produto.Id) : null,
             SemSaldoProprio = saldos is not null && !TemSaldoProprio(l.Produto),
         })
             .ToList();
+
+        // Só o promocional que a venda cobraria em uma unidade: o do cadastro, se for o menor candidato do MotorPreco (o da
+        // loja menor não destaca o geral), e sobre ele a promoção de item vigente (F3-B36).
+        decimal? Promocional(ProdutoVenda p)
+        {
+            decimal? doCadastro = p.Precos is { } precos && precos.PromocaoVigenteEm(agora)
+                && precos.PrecoPromocional is { } promocional && promocional < p.PrecoBase
+                    ? promocional
+                    : null;
+            return PromocaoDoProduto(p, vigentes, doCadastro ?? p.PrecoBase)?.Preco ?? doCadastro;
+        }
+    }
+
+    /// <summary>As promoções <paramref name="vigentes"/> que valem para o produto, sobre o preço dele agora; nulo sem nenhuma.</summary>
+    public static PromocaoNaPrateleira? PromocaoDoProduto(ProdutoVenda produto, IReadOnlyList<Promocao> vigentes, decimal preco)
+    {
+        ArgumentNullException.ThrowIfNull(produto);
+        ArgumentNullException.ThrowIfNull(vigentes);
+        return vigentes.Count == 0 || !LinhaPromocao.TipoRecebe(produto.Tipo)
+            ? null
+            : PromocaoNaPrateleira.De(vigentes, produto.Id, (produto.Categorias ?? []).ToHashSet(), preco);
     }
 
     // ---------------------------------------------------------------- painel do item (PDV 9.1, 29.1; F3-B24)
@@ -3256,6 +3324,7 @@ public sealed class ServicoVenda(
     {
         var loja = sessao.Identidade is { } identidade ? await consultas.DadosLojaAsync(identidade.LojaId, ct) : null;
         var (nomeVendedor, rotuloVendedor) = await VendedorDoCupomAsync(venda, ct);
+        var nomesPromocoes = venda is null ? null : await promocoes.NomesAsync(venda.Itens.Select(i => i.PromocaoId).OfType<Guid>(), ct);
         if (loja is null)
         {
             return new CabecalhoDocumento(
@@ -3270,7 +3339,8 @@ public sealed class ServicoVenda(
                 VersaoApp: VersaoApp.Atual,
                 FusoHorario: sessao.FusoHorario,
                 NomeVendedor: nomeVendedor,
-                RotuloVendedor: rotuloVendedor);
+                RotuloVendedor: rotuloVendedor,
+                Promocoes: nomesPromocoes);
         }
 
         return new CabecalhoDocumento(
@@ -3286,7 +3356,8 @@ public sealed class ServicoVenda(
             FusoHorario: sessao.FusoHorario,
             LogotipoSha256: await LogotipoDoCupomAsync(loja, ct),
             NomeVendedor: nomeVendedor,
-            RotuloVendedor: rotuloVendedor);
+            RotuloVendedor: rotuloVendedor,
+            Promocoes: nomesPromocoes);
     }
 
     private Task<T> ExecutarAsync<T>(Func<Venda, T> acao, CancellationToken ct) => ExecutarAsync(acao, null, ct, null);
@@ -3314,8 +3385,12 @@ public sealed class ServicoVenda(
         Func<Venda, T, IReadOnlyCollection<Guid>>? estoque = null)
     {
         var venda = Atual ?? throw new RegraNegocioException("Não há venda em andamento.");
+        // As de antes da ação: a inclusão recusada depois dela (o estoque, a gravação) não avança a lista nem a hora.
+        var emVigor = venda.PromocoesEmVigor;
         try
         {
+            // As promoções de agora entram na próxima inclusão ou aumento de quantidade (PDV 11.4; F3-B36).
+            venda.DefinirPromocoes(new PromocoesDaVenda(await PromocoesDaLojaAsync(ct), relogio.Agora));
             var resultado = acao(venda);
             if (estoque is not null)
             {
@@ -3327,19 +3402,20 @@ public sealed class ServicoVenda(
         }
         catch
         {
-            await VoltarAoGravadoAsync();
+            await VoltarAoGravadoAsync(emVigor);
             throw;
         }
     }
 
-    private async Task VoltarAoGravadoAsync()
+    /// <param name="emVigor">As promoções da venda antes da operação recusada (<see cref="RegistrarProdutosAsync"/>).</param>
+    private async Task VoltarAoGravadoAsync(PromocoesDaVenda? emVigor)
     {
         try
         {
             Atual = await repositorio.ObterVendaAtualAsync(CancellationToken.None);
             if (Atual is not null)
             {
-                await RegistrarProdutosAsync(Atual, CancellationToken.None);
+                await RegistrarProdutosAsync(Atual, CancellationToken.None, emVigor);
             }
         }
         catch (Exception e)

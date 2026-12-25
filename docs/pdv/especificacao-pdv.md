@@ -1235,9 +1235,9 @@ PDV-1.
 > "—" no produto sem saldo próprio; na linha da embalagem, com a sigla da unidade do produto, "240 UN"; desligada, a
 > coluna some), unidade, varejo da loja, atacado e o promocional vigente em destaque — os dois só quando a venda os
 > cobraria (menores que o varejo da linha, que pode ser o preço da loja; o combo sem atacado; vazios na linha da
-> embalagem). 50.000 produtos: ≈ 30 ms. Sem debounce: a resposta de um filtro já trocado é descartada. **Pendente:** o
-> filtro `(Tab) Todos | Com estoque | Promoção` do desenho acima não entrou neste bloco (nem no plano dele); fica nas
-> lacunas conhecidas do README do PDV.
+> embalagem). 50.000 produtos: ≈ 30 ms. Sem debounce: a resposta de um filtro já trocado é descartada. O `Tab`
+> alterna "Todos" e "Promoção" (F3-B36; README do PDV › decisão 127): os produtos com promoção de item ou promocional do
+> cadastro vigente. **Pendente:** a opção "Com estoque" do desenho acima; fica nas lacunas conhecidas do README do PDV.
 - Mostra produtos inativos? Não.
 
 > **Pesquisa só por números (versão 0.9.1; dono; README do PDV › decisão 65).** Opção por terminal na configuração
@@ -2007,6 +2007,10 @@ smallint`, `acumulativa boolean` (pode somar com outras), `ativo boolean`.
 `promocoes_itens`: CP, `promocao_id`, `produto_id` ou `categoria_id`, `quantidade numeric(15,3)`, `papel`
 (`gatilho`, `brinde`).
 
+O formato exato de `parametros` é o do cadastro no ERP (F3-B34; `packages/shared/src/promocoes.ts`): `leve` e `pague`
+inteiros; dinheiro com 2 casas, percentual com 4 e quantidade com 3, sempre em texto; as faixas em ordem crescente de
+`qtd`; `forma_pagamento` com uma forma só. O caixa só aplica com `pdv.promocoes` ligada (ERP 9.3).
+
 | Tipo | Exemplo | Cálculo |
 |---|---|---|
 | `leve_pague` | Leve 3 pague 2 (latas) | A cada `leve` unidades dos itens gatilho, desconto = (`leve − pague`) × menor preço unitário entre elas |
@@ -2023,6 +2027,39 @@ Regras:
 - O desconto por forma de pagamento é recalculado ao lançar o pagamento e o cupom/DANFE imprime "Desconto PIX à vista:
   −R$ 3,76" (a lei exige informar a diferença de preço por forma de pagamento).
 - O cupom lista cada promoção aplicada ("LEVE 3 PAGUE 2 – CERV BRAHMA −3,49").
+
+  Como o motor calcula (Fase 3, F3-B35; README do PDV › decisão 126; roadmap §16, D167, padrão até a confirmação do dono):
+  - **Faixas do % no item:** contam as unidades de todos os itens gatilho somadas (3 de um vinho e 3 de outro = 6), e o % da
+    maior faixa alcançada vale para todas elas.
+  - **Leve e pague:** as unidades são agrupadas do maior preço para o menor e as que sobram (as mais baratas) ficam sem
+    desconto; por peso, só os quilos inteiros de cada linha contam. O desconto do grupo é repartido entre as linhas dele, sem
+    deixar nenhuma abaixo de R$ 0,01: o que não cabe (o operador já descontou quase tudo) não passa para outro grupo. Ele
+    só entra nas linhas em que dá mais que as outras promoções delas, e a unidade que completou o grupo não recebe outra.
+  - **Dois ou mais "leve e pague" sobre os mesmos itens:** com até quatro, o caixa confere todas as ordens de aplicação e fica
+    com a de maior desconto; com mais, entra primeiro o de maior desconto e os outros valem no que sobrou. Em combinações
+    raras o total pode não ser o maior possível.
+  - **Preço fixo:** é o preço final da unidade, com os adicionais dos complementos e o gelado dentro (a fórmula da tabela).
+  - **Forma de pagamento:** o % incide sobre os itens já com o desconto do operador no item, arredondado uma vez no total.
+    Só com a venda inteira paga na forma (D80); o item com outra promoção maior fica com ela.
+  - **Horário:** a faixa acaba ao chegar na hora final (19:00 já está fora de 17:00–19:00) e, se atravessa a meia-noite, a
+    madrugada conta como o dia em que ela começou.
+  - **Não recebem promoção:** componente de combo, casco (cobrado junto do produto ou vendido avulso), item de orçamento e preço manual. Empate de desconto e de
+    prioridade: a promoção mais antiga.
+
+  Como o caixa aplica (Fase 3, F3-B36; README do PDV › decisão 127; roadmap §16, D168, padrão até a confirmação do dono):
+  - **Hora que vale:** a da última inclusão de item (ou aumento de quantidade). Cancelar, reduzir ou dar desconto refaz a
+    conta com as mesmas promoções; a que venceu no meio da venda só sai na próxima inclusão (SYNC 16.2). Depois de
+    uma queda ou da suspensão, vale a hora da última linha incluída.
+  - **Forma de pagamento:** ao confirmar o valor da forma, o caixa pergunta "Pagar tudo em PIX com 5%: total passa de R$ X
+    para R$ Y": Enter paga a venda inteira com o desconto; `S` segue sem ele; Esc volta à tela de pagamento sem lançar. No
+    dinheiro, o recebido digitado acima do total novo vira troco, mostrado antes do Enter. Não há oferta depois de um
+    pagamento em outra forma, nem no VA/VR quando a bebida alcoólica impede pagar tudo nele, nem desconto no crédito
+    parcelado. No cartão com "Exige supervisor", a liberação vem depois da oferta aceita, com o total novo, e antes da
+    maquininha; o troco máximo (16.4) é conferido sobre o total com o desconto. Remover o pagamento tira o desconto.
+  - **Desconto do operador:** calculado depois da promoção, que não conta no limite dele. O preço digitado tira a promoção.
+  - **Pesquisa F2, consulta e tabela de preços:** a coluna do promocional traz o preço de uma unidade com a promoção; a que
+    depende da quantidade ("leve 3 pague 2", faixas) só aparece pelo nome, na consulta `Ctrl+L`.
+
 - **Gelada × natural**: o mesmo SKU tem preço adicional quando vendido gelado (`produtos_lojas.acrescimo_gelada`). Com o
   item selecionado, `Alt+G` "Gelada" (configurável, 28.2) soma o acréscimo ao `preco_unitario`
   (`origem_preco` mantém a origem e `preco_tabela` inclui o acréscimo). Não é acréscimo da venda (não vai a `vOutro`).
@@ -3247,7 +3284,8 @@ uma linha com o nome e o preço do combo e, embaixo, o desmembramento dos compon
 ```
 
 Promoções aplicadas
-aparecem abaixo do item ("LEVE 3 PAGUE 2 -3,49"); taxa de serviço fora do documento fiscal aparece depois do total
+aparecem abaixo do item ("LEVE 3 PAGUE 2 -3,49"), e a da forma de pagamento, somada no rodapé ("Desconto PIX à vista:
+-R$ 3,76"; F3-B36); taxa de serviço fora do documento fiscal aparece depois do total
 ("Gorjeta/taxa de serviço 10% R$ X – Lei 13.419/2017"). Os tributos aproximados seguem a regra de 18.2 (federal,
 estadual, municipal, fonte e chave).
 
@@ -3924,7 +3962,8 @@ imprime a lista filtrada (para o balcão). Somente leitura.
 > só com "Usa produto preço volume"), o mix, as embalagens, o estoque estimado (com **Exibe estoque na busca**, o mesmo da pesquisa F2), a foto (com
 > `pdv.exibe_foto_produto`), a localização, a categoria e a marca; o aviso quando a venda recusa o código (o inativo e o
 > pai "Com variações" com variação ativa, D44); o campo esvazia a cada consulta e o Enter vazio sai. A
-> promoção do motor (`promocoes`) entra no F3-B36. **Tabela (`Ctrl+P`)**: os produtos ativos e vendáveis da loja por nome
+> promoção vigente do cadastro de promoções entrou no F3-B36: a linha "Promoção" da consulta, com o preço e o nome, e a
+> coluna "Promo." da tabela. **Tabela (`Ctrl+P`)**: os produtos ativos e vendáveis da loja por nome
 > (fora o pai "Com variações" com variação ativa enquanto o caixa o recusa, D140),
 > com o texto pela FTS5 da pesquisa F2 (Enter), a categoria com as filhas e a marca; o `Ctrl+P` dentro dela imprime só a
 > lista da tela na impressora do caixa, pela fila, com a confirmação (outro `Ctrl+P`) acima de 200 produtos, em 48 colunas

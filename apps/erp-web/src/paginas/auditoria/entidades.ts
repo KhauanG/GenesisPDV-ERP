@@ -26,6 +26,7 @@ export const FORMULARIOS_AUDITORIA: Readonly<Record<string, { rota: string; perm
   terminais: { rota: '/cadastros/pdvs', permissao: 'terminais.ver' },
   marcas: { rota: '/produtos/marcas', permissao: 'marcas.ver' },
   grupos_preco_quantidade: { rota: '/produtos/grupos-preco', permissao: 'grupos_preco.ver' },
+  promocoes: { rota: '/produtos/promocoes', permissao: 'promocoes.ver' },
   restricoes_horario_venda: { rota: '/produtos/restricoes-horario', permissao: 'restricoes_horario.ver' },
   estoques: { rota: '/estoque/locais', permissao: 'estoques.ver' },
   tipos_estoque: { rota: '/estoque/tipos', permissao: 'tipos_estoque.ver' },

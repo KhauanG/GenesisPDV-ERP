@@ -89,6 +89,8 @@ public static class CatalogoRotulosConfiguracao
         new(ChavesConfiguracao.LimitePrecoDigitado, "Limite de preço digitado (acima pede confirmação)", TipoRegraLoja.Dinheiro, "\"9999.99\"", AbaPdv, "sem limite"),
         // 0.14.1 (PDV 16.4): o troco acima do valor pede a confirmação na tecla S.
         new(ChavesConfiguracao.TrocoMaximo, "Troco máximo sem confirmação", TipoRegraLoja.Dinheiro, "\"500.00\"", AbaPdv, "sem limite"),
+        // F3-B36 (PDV 11.4): as promoções do ERP › Produtos › Promoções no caixa.
+        new(ChavesConfiguracao.Promocoes, "Aplica as promoções do cadastro no caixa", TipoRegraLoja.Booleano, "false", AbaPdv),
         // F3-B20 (PDV 10.8, 27.3): o aviso de vencimento do produto sem "Solicita Lote PDV" e o prazo do âmbar dos lotes.
         new(ChavesConfiguracao.AvisoVencimento, "Aviso de vencimento ao incluir o produto", TipoRegraLoja.Booleano, "false", AbaPdv),
         new(ChavesConfiguracao.AvisoVencimentoDias, "Aviso de vencimento + dias (lote a vencer em âmbar)", TipoRegraLoja.Inteiro, "30", AbaPdv),

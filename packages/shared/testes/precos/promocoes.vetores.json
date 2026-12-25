@@ -1,0 +1,2674 @@
+{
+  "descricao": "Motor de promoções do caixa (PDV 11.4; F3-B35). O MotorPromocaoTests do PDV confere o resultado; o promocoes.spec.ts do shared confere que cada promoção daqui é gravável pelo ERP com exatamente estes parâmetros. Valores em texto decimal; produtos, categorias, formas e lojas por apelido (loja = a do terminal); a categoria da linha vem pelo caminho, da raiz à folha; forma = a que paga a venda inteira; as promoções estão em ordem de cadastro. O fuso da loja é America/Sao_Paulo.",
+  "casos": [
+    {
+      "nome": "leve 3 pague 2 em 6 latas: 2 latas de desconto (PDV 11.5)",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "LATA",
+          "quantidade": "6",
+          "preco_unitario": "3.49",
+          "valor_bruto": "20.94",
+          "categorias": ["BEBIDAS/CERVEJAS"]
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "LEVE 3 PAGUE 2",
+          "tipo": "leve_pague",
+          "parametros": {
+            "leve": 3,
+            "pague": 2
+          },
+          "itens": [
+            {
+              "produto": "LATA"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "LEVE 3 PAGUE 2",
+          "valor": "6.98"
+        }
+      ]
+    },
+    {
+      "nome": "leve 3 pague 2 em 5 latas: só um grupo completo",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "LATA",
+          "quantidade": "5",
+          "preco_unitario": "3.49",
+          "valor_bruto": "17.45",
+          "categorias": ["BEBIDAS/CERVEJAS"]
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "LEVE 3 PAGUE 2",
+          "tipo": "leve_pague",
+          "parametros": {
+            "leve": 3,
+            "pague": 2
+          },
+          "itens": [
+            {
+              "produto": "LATA"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "LEVE 3 PAGUE 2",
+          "valor": "3.49"
+        }
+      ]
+    },
+    {
+      "nome": "leve 3 pague 2 em 2 latas: nada",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "LATA",
+          "quantidade": "2",
+          "preco_unitario": "3.49",
+          "valor_bruto": "6.98",
+          "categorias": ["BEBIDAS/CERVEJAS"]
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "LEVE 3 PAGUE 2",
+          "tipo": "leve_pague",
+          "parametros": {
+            "leve": 3,
+            "pague": 2
+          },
+          "itens": [
+            {
+              "produto": "LATA"
+            }
+          ]
+        }
+      ],
+      "esperado": []
+    },
+    {
+      "nome": "leve e pague com produtos diferentes: a mais barata sai, repartida entre as linhas",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "LATA",
+          "quantidade": "2",
+          "preco_unitario": "3.49",
+          "valor_bruto": "6.98",
+          "categorias": ["BEBIDAS/CERVEJAS"]
+        },
+        {
+          "sequencia": 2,
+          "produto": "LATAO",
+          "quantidade": "1",
+          "preco_unitario": "2.99",
+          "valor_bruto": "2.99",
+          "categorias": ["BEBIDAS/CERVEJAS"]
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "LEVE 3 PAGUE 2",
+          "tipo": "leve_pague",
+          "parametros": {
+            "leve": 3,
+            "pague": 2
+          },
+          "itens": [
+            {
+              "categoria": "CERVEJAS"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "LEVE 3 PAGUE 2",
+          "valor": "2.09"
+        },
+        {
+          "sequencia": 2,
+          "promocao": "LEVE 3 PAGUE 2",
+          "valor": "0.90"
+        }
+      ]
+    },
+    {
+      "nome": "leve e pague: a sobra mais barata fica fora do grupo",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "BARATA",
+          "quantidade": "1",
+          "preco_unitario": "5.00",
+          "valor_bruto": "5.00",
+          "categorias": ["BEBIDAS"]
+        },
+        {
+          "sequencia": 2,
+          "produto": "CARA",
+          "quantidade": "3",
+          "preco_unitario": "10.00",
+          "valor_bruto": "30.00",
+          "categorias": ["BEBIDAS"]
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "LEVE 3 PAGUE 2",
+          "tipo": "leve_pague",
+          "parametros": {
+            "leve": 3,
+            "pague": 2
+          },
+          "itens": [
+            {
+              "categoria": "BEBIDAS"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 2,
+          "promocao": "LEVE 3 PAGUE 2",
+          "valor": "10.00"
+        }
+      ]
+    },
+    {
+      "nome": "leve 2 pague 1 por quilo: só os quilos inteiros de cada linha contam",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "QUEIJO",
+          "quantidade": "1.500",
+          "preco_unitario": "20.00",
+          "valor_bruto": "30.00"
+        },
+        {
+          "sequencia": 2,
+          "produto": "QUEIJO",
+          "quantidade": "1.500",
+          "preco_unitario": "20.00",
+          "valor_bruto": "30.00"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "LEVE 2 PAGUE 1",
+          "tipo": "leve_pague",
+          "parametros": {
+            "leve": 2,
+            "pague": 1
+          },
+          "itens": [
+            {
+              "produto": "QUEIJO"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "LEVE 2 PAGUE 1",
+          "valor": "10.00"
+        },
+        {
+          "sequencia": 2,
+          "promocao": "LEVE 2 PAGUE 1",
+          "valor": "10.00"
+        }
+      ]
+    },
+    {
+      "nome": "% no item pela categoria mãe",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "VINHO",
+          "quantidade": "2",
+          "preco_unitario": "39.90",
+          "valor_bruto": "79.80",
+          "categorias": ["BEBIDAS/VINHOS/TINTOS"]
+        },
+        {
+          "sequencia": 2,
+          "produto": "CARVAO",
+          "quantidade": "1",
+          "preco_unitario": "20.00",
+          "valor_bruto": "20.00",
+          "categorias": ["CHURRASCO"]
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "VINHOS 10%",
+          "tipo": "desconto_pct_item",
+          "parametros": {
+            "pct": "10.0000"
+          },
+          "itens": [
+            {
+              "categoria": "VINHOS"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "VINHOS 10%",
+          "valor": "7.98"
+        }
+      ]
+    },
+    {
+      "nome": "% no item arredonda meio para cima",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "A",
+          "quantidade": "1",
+          "preco_unitario": "0.25",
+          "valor_bruto": "0.25"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "DEZ",
+          "tipo": "desconto_pct_item",
+          "parametros": {
+            "pct": "10.0000"
+          },
+          "itens": [
+            {
+              "produto": "A"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "DEZ",
+          "valor": "0.03"
+        }
+      ]
+    },
+    {
+      "nome": "faixas: 3 de um vinho e 3 de outro somam 6",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "V1",
+          "quantidade": "3",
+          "preco_unitario": "20.00",
+          "valor_bruto": "60.00",
+          "categorias": ["VINHOS"]
+        },
+        {
+          "sequencia": 2,
+          "produto": "V2",
+          "quantidade": "3",
+          "preco_unitario": "30.00",
+          "valor_bruto": "90.00",
+          "categorias": ["VINHOS"]
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "VINHOS PROGRESSIVO",
+          "tipo": "desconto_pct_item",
+          "parametros": {
+            "faixas": [
+              {
+                "qtd": "6.000",
+                "pct": "10.0000"
+              },
+              {
+                "qtd": "12.000",
+                "pct": "15.0000"
+              }
+            ]
+          },
+          "itens": [
+            {
+              "categoria": "VINHOS"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "VINHOS PROGRESSIVO",
+          "valor": "6.00"
+        },
+        {
+          "sequencia": 2,
+          "promocao": "VINHOS PROGRESSIVO",
+          "valor": "9.00"
+        }
+      ]
+    },
+    {
+      "nome": "faixas: 5 não chegam à primeira",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "V1",
+          "quantidade": "5",
+          "preco_unitario": "20.00",
+          "valor_bruto": "100.00",
+          "categorias": ["VINHOS"]
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "VINHOS PROGRESSIVO",
+          "tipo": "desconto_pct_item",
+          "parametros": {
+            "faixas": [
+              {
+                "qtd": "6.000",
+                "pct": "10.0000"
+              },
+              {
+                "qtd": "12.000",
+                "pct": "15.0000"
+              }
+            ]
+          },
+          "itens": [
+            {
+              "categoria": "VINHOS"
+            }
+          ]
+        }
+      ],
+      "esperado": []
+    },
+    {
+      "nome": "faixas: 12 usam a segunda",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "V1",
+          "quantidade": "12",
+          "preco_unitario": "20.00",
+          "valor_bruto": "240.00",
+          "categorias": ["VINHOS"]
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "VINHOS PROGRESSIVO",
+          "tipo": "desconto_pct_item",
+          "parametros": {
+            "faixas": [
+              {
+                "qtd": "6.000",
+                "pct": "10.0000"
+              },
+              {
+                "qtd": "12.000",
+                "pct": "15.0000"
+              }
+            ]
+          },
+          "itens": [
+            {
+              "categoria": "VINHOS"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "VINHOS PROGRESSIVO",
+          "valor": "36.00"
+        }
+      ]
+    },
+    {
+      "nome": "preço fixo",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "CHOPE",
+          "quantidade": "2",
+          "preco_unitario": "12.90",
+          "valor_bruto": "25.80"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "HAPPY HOUR",
+          "tipo": "preco_fixo",
+          "parametros": {
+            "preco": "9.90"
+          },
+          "itens": [
+            {
+              "produto": "CHOPE"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "HAPPY HOUR",
+          "valor": "6.00"
+        }
+      ]
+    },
+    {
+      "nome": "preço fixo maior que o cobrado: nada",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "CHOPE",
+          "quantidade": "2",
+          "preco_unitario": "8.90",
+          "valor_bruto": "17.80"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "HAPPY HOUR",
+          "tipo": "preco_fixo",
+          "parametros": {
+            "preco": "9.90"
+          },
+          "itens": [
+            {
+              "produto": "CHOPE"
+            }
+          ]
+        }
+      ],
+      "esperado": []
+    },
+    {
+      "nome": "preço fixo na etiqueta por valor: a base é o valor da etiqueta",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "QUEIJO",
+          "quantidade": "0.302",
+          "preco_unitario": "49.90",
+          "valor_bruto": "15.05"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "QUEIJO DO DIA",
+          "tipo": "preco_fixo",
+          "parametros": {
+            "preco": "39.90"
+          },
+          "itens": [
+            {
+              "produto": "QUEIJO"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "QUEIJO DO DIA",
+          "valor": "3.00"
+        }
+      ]
+    },
+    {
+      "nome": "PIX 5% na venda inteira",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": "pix",
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "A",
+          "quantidade": "1",
+          "preco_unitario": "50.00",
+          "valor_bruto": "50.00"
+        },
+        {
+          "sequencia": 2,
+          "produto": "B",
+          "quantidade": "1",
+          "preco_unitario": "25.20",
+          "valor_bruto": "25.20"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "PIX À VISTA",
+          "tipo": "forma_pagamento",
+          "parametros": {
+            "forma_pagamento_id": "pix",
+            "pct": "5.0000"
+          },
+          "itens": []
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "PIX À VISTA",
+          "valor": "2.50"
+        },
+        {
+          "sequencia": 2,
+          "promocao": "PIX À VISTA",
+          "valor": "1.26"
+        }
+      ]
+    },
+    {
+      "nome": "PIX 5% sem o pagamento inteiro no PIX: nada",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "A",
+          "quantidade": "1",
+          "preco_unitario": "75.20",
+          "valor_bruto": "75.20"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "PIX À VISTA",
+          "tipo": "forma_pagamento",
+          "parametros": {
+            "forma_pagamento_id": "pix",
+            "pct": "5.0000"
+          },
+          "itens": []
+        }
+      ],
+      "esperado": []
+    },
+    {
+      "nome": "PIX 5% com a venda paga em dinheiro: nada",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": "dinheiro",
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "A",
+          "quantidade": "1",
+          "preco_unitario": "75.20",
+          "valor_bruto": "75.20"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "PIX À VISTA",
+          "tipo": "forma_pagamento",
+          "parametros": {
+            "forma_pagamento_id": "pix",
+            "pct": "5.0000"
+          },
+          "itens": []
+        }
+      ],
+      "esperado": []
+    },
+    {
+      "nome": "PIX 5% só nos vinhos",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": "pix",
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "A",
+          "quantidade": "1",
+          "preco_unitario": "50.00",
+          "valor_bruto": "50.00"
+        },
+        {
+          "sequencia": 2,
+          "produto": "V1",
+          "quantidade": "1",
+          "preco_unitario": "40.00",
+          "valor_bruto": "40.00",
+          "categorias": ["VINHOS"]
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "PIX À VISTA",
+          "tipo": "forma_pagamento",
+          "parametros": {
+            "forma_pagamento_id": "pix",
+            "pct": "5.0000"
+          },
+          "itens": [
+            {
+              "categoria": "VINHOS"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 2,
+          "promocao": "PIX À VISTA",
+          "valor": "2.00"
+        }
+      ]
+    },
+    {
+      "nome": "PIX 5% em 10 itens de R$ 0,09: o desconto é o do total",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": "pix",
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "BALA1",
+          "quantidade": "1",
+          "preco_unitario": "0.09",
+          "valor_bruto": "0.09"
+        },
+        {
+          "sequencia": 2,
+          "produto": "BALA2",
+          "quantidade": "1",
+          "preco_unitario": "0.09",
+          "valor_bruto": "0.09"
+        },
+        {
+          "sequencia": 3,
+          "produto": "BALA3",
+          "quantidade": "1",
+          "preco_unitario": "0.09",
+          "valor_bruto": "0.09"
+        },
+        {
+          "sequencia": 4,
+          "produto": "BALA4",
+          "quantidade": "1",
+          "preco_unitario": "0.09",
+          "valor_bruto": "0.09"
+        },
+        {
+          "sequencia": 5,
+          "produto": "BALA5",
+          "quantidade": "1",
+          "preco_unitario": "0.09",
+          "valor_bruto": "0.09"
+        },
+        {
+          "sequencia": 6,
+          "produto": "BALA6",
+          "quantidade": "1",
+          "preco_unitario": "0.09",
+          "valor_bruto": "0.09"
+        },
+        {
+          "sequencia": 7,
+          "produto": "BALA7",
+          "quantidade": "1",
+          "preco_unitario": "0.09",
+          "valor_bruto": "0.09"
+        },
+        {
+          "sequencia": 8,
+          "produto": "BALA8",
+          "quantidade": "1",
+          "preco_unitario": "0.09",
+          "valor_bruto": "0.09"
+        },
+        {
+          "sequencia": 9,
+          "produto": "BALA9",
+          "quantidade": "1",
+          "preco_unitario": "0.09",
+          "valor_bruto": "0.09"
+        },
+        {
+          "sequencia": 10,
+          "produto": "BALA10",
+          "quantidade": "1",
+          "preco_unitario": "0.09",
+          "valor_bruto": "0.09"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "PIX À VISTA",
+          "tipo": "forma_pagamento",
+          "parametros": {
+            "forma_pagamento_id": "pix",
+            "pct": "5.0000"
+          },
+          "itens": []
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 2,
+          "promocao": "PIX À VISTA",
+          "valor": "0.01"
+        },
+        {
+          "sequencia": 3,
+          "promocao": "PIX À VISTA",
+          "valor": "0.01"
+        },
+        {
+          "sequencia": 4,
+          "promocao": "PIX À VISTA",
+          "valor": "0.01"
+        },
+        {
+          "sequencia": 5,
+          "promocao": "PIX À VISTA",
+          "valor": "0.01"
+        },
+        {
+          "sequencia": 6,
+          "promocao": "PIX À VISTA",
+          "valor": "0.01"
+        }
+      ]
+    },
+    {
+      "nome": "PIX 5% sobre o que se paga depois do desconto do operador",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": "pix",
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "A",
+          "quantidade": "1",
+          "preco_unitario": "100.00",
+          "valor_bruto": "100.00",
+          "desconto_item": "20.00"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "PIX À VISTA",
+          "tipo": "forma_pagamento",
+          "parametros": {
+            "forma_pagamento_id": "pix",
+            "pct": "5.0000"
+          },
+          "itens": []
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "PIX À VISTA",
+          "valor": "4.00"
+        }
+      ]
+    },
+    {
+      "nome": "uma promoção por item: 10% do vinho ganha do PIX, o PIX vale no resto",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": "pix",
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "V1",
+          "quantidade": "1",
+          "preco_unitario": "100.00",
+          "valor_bruto": "100.00",
+          "categorias": ["VINHOS"]
+        },
+        {
+          "sequencia": 2,
+          "produto": "A",
+          "quantidade": "1",
+          "preco_unitario": "50.00",
+          "valor_bruto": "50.00"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "PIX À VISTA",
+          "tipo": "forma_pagamento",
+          "parametros": {
+            "forma_pagamento_id": "pix",
+            "pct": "5.0000"
+          },
+          "itens": []
+        },
+        {
+          "nome": "VINHOS 10%",
+          "tipo": "desconto_pct_item",
+          "parametros": {
+            "pct": "10.0000"
+          },
+          "itens": [
+            {
+              "categoria": "VINHOS"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "VINHOS 10%",
+          "valor": "10.00"
+        },
+        {
+          "sequencia": 2,
+          "promocao": "PIX À VISTA",
+          "valor": "2.50"
+        }
+      ]
+    },
+    {
+      "nome": "vale a de maior desconto, não a de maior prioridade",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "A",
+          "quantidade": "1",
+          "preco_unitario": "10.00",
+          "valor_bruto": "10.00"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "DEZ",
+          "tipo": "desconto_pct_item",
+          "parametros": {
+            "pct": "10.0000"
+          },
+          "itens": [
+            {
+              "produto": "A"
+            }
+          ],
+          "prioridade": 9
+        },
+        {
+          "nome": "OITO",
+          "tipo": "preco_fixo",
+          "parametros": {
+            "preco": "8.00"
+          },
+          "itens": [
+            {
+              "produto": "A"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "OITO",
+          "valor": "2.00"
+        }
+      ]
+    },
+    {
+      "nome": "empate: a maior prioridade",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "A",
+          "quantidade": "1",
+          "preco_unitario": "10.00",
+          "valor_bruto": "10.00"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "DEZ",
+          "tipo": "desconto_pct_item",
+          "parametros": {
+            "pct": "10.0000"
+          },
+          "itens": [
+            {
+              "produto": "A"
+            }
+          ],
+          "prioridade": 1
+        },
+        {
+          "nome": "NOVE",
+          "tipo": "preco_fixo",
+          "parametros": {
+            "preco": "9.00"
+          },
+          "itens": [
+            {
+              "produto": "A"
+            }
+          ],
+          "prioridade": 2
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "NOVE",
+          "valor": "1.00"
+        }
+      ]
+    },
+    {
+      "nome": "empate e a mesma prioridade: a mais antiga",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "A",
+          "quantidade": "1",
+          "preco_unitario": "10.00",
+          "valor_bruto": "10.00"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "DEZ",
+          "tipo": "desconto_pct_item",
+          "parametros": {
+            "pct": "10.0000"
+          },
+          "itens": [
+            {
+              "produto": "A"
+            }
+          ]
+        },
+        {
+          "nome": "NOVE",
+          "tipo": "preco_fixo",
+          "parametros": {
+            "preco": "9.00"
+          },
+          "itens": [
+            {
+              "produto": "A"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "DEZ",
+          "valor": "1.00"
+        }
+      ]
+    },
+    {
+      "nome": "leve e pague ganha dos 20%",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "A",
+          "quantidade": "3",
+          "preco_unitario": "10.00",
+          "valor_bruto": "30.00"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "LEVE 3 PAGUE 2",
+          "tipo": "leve_pague",
+          "parametros": {
+            "leve": 3,
+            "pague": 2
+          },
+          "itens": [
+            {
+              "produto": "A"
+            }
+          ]
+        },
+        {
+          "nome": "VINTE",
+          "tipo": "desconto_pct_item",
+          "parametros": {
+            "pct": "20.0000"
+          },
+          "itens": [
+            {
+              "produto": "A"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "LEVE 3 PAGUE 2",
+          "valor": "10.00"
+        }
+      ]
+    },
+    {
+      "nome": "40% ganha do leve e pague",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "A",
+          "quantidade": "3",
+          "preco_unitario": "10.00",
+          "valor_bruto": "30.00"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "LEVE 3 PAGUE 2",
+          "tipo": "leve_pague",
+          "parametros": {
+            "leve": 3,
+            "pague": 2
+          },
+          "itens": [
+            {
+              "produto": "A"
+            }
+          ]
+        },
+        {
+          "nome": "QUARENTA",
+          "tipo": "desconto_pct_item",
+          "parametros": {
+            "pct": "40.0000"
+          },
+          "itens": [
+            {
+              "produto": "A"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "QUARENTA",
+          "valor": "12.00"
+        }
+      ]
+    },
+    {
+      "nome": "leve 2 pague 1 empata com 50%: decide a prioridade",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "A",
+          "quantidade": "2",
+          "preco_unitario": "10.00",
+          "valor_bruto": "20.00"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "LEVE 2 PAGUE 1",
+          "tipo": "leve_pague",
+          "parametros": {
+            "leve": 2,
+            "pague": 1
+          },
+          "itens": [
+            {
+              "produto": "A"
+            }
+          ],
+          "prioridade": 1
+        },
+        {
+          "nome": "METADE",
+          "tipo": "desconto_pct_item",
+          "parametros": {
+            "pct": "50.0000"
+          },
+          "itens": [
+            {
+              "produto": "A"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "LEVE 2 PAGUE 1",
+          "valor": "10.00"
+        }
+      ]
+    },
+    {
+      "nome": "leve e pague só nas linhas em que compensa",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "A",
+          "quantidade": "3",
+          "preco_unitario": "10.00",
+          "valor_bruto": "30.00",
+          "categorias": ["BEBIDAS"]
+        },
+        {
+          "sequencia": 2,
+          "produto": "B",
+          "quantidade": "3",
+          "preco_unitario": "10.00",
+          "valor_bruto": "30.00",
+          "categorias": ["BEBIDAS"]
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "LEVE 3 PAGUE 2",
+          "tipo": "leve_pague",
+          "parametros": {
+            "leve": 3,
+            "pague": 2
+          },
+          "itens": [
+            {
+              "categoria": "BEBIDAS"
+            }
+          ]
+        },
+        {
+          "nome": "B PELA METADE",
+          "tipo": "desconto_pct_item",
+          "parametros": {
+            "pct": "50.0000"
+          },
+          "itens": [
+            {
+              "produto": "B"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "LEVE 3 PAGUE 2",
+          "valor": "10.00"
+        },
+        {
+          "sequencia": 2,
+          "promocao": "B PELA METADE",
+          "valor": "15.00"
+        }
+      ]
+    },
+    {
+      "nome": "seis linhas de 1: 40% em cada uma vale mais que dois grupos",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "P1",
+          "quantidade": "1",
+          "preco_unitario": "10.00",
+          "valor_bruto": "10.00",
+          "categorias": ["BEBIDAS"]
+        },
+        {
+          "sequencia": 2,
+          "produto": "P2",
+          "quantidade": "1",
+          "preco_unitario": "10.00",
+          "valor_bruto": "10.00",
+          "categorias": ["BEBIDAS"]
+        },
+        {
+          "sequencia": 3,
+          "produto": "P3",
+          "quantidade": "1",
+          "preco_unitario": "10.00",
+          "valor_bruto": "10.00",
+          "categorias": ["BEBIDAS"]
+        },
+        {
+          "sequencia": 4,
+          "produto": "P4",
+          "quantidade": "1",
+          "preco_unitario": "10.00",
+          "valor_bruto": "10.00",
+          "categorias": ["BEBIDAS"]
+        },
+        {
+          "sequencia": 5,
+          "produto": "P5",
+          "quantidade": "1",
+          "preco_unitario": "10.00",
+          "valor_bruto": "10.00",
+          "categorias": ["BEBIDAS"]
+        },
+        {
+          "sequencia": 6,
+          "produto": "P6",
+          "quantidade": "1",
+          "preco_unitario": "10.00",
+          "valor_bruto": "10.00",
+          "categorias": ["BEBIDAS"]
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "LEVE 3 PAGUE 2",
+          "tipo": "leve_pague",
+          "parametros": {
+            "leve": 3,
+            "pague": 2
+          },
+          "itens": [
+            {
+              "categoria": "BEBIDAS"
+            }
+          ]
+        },
+        {
+          "nome": "QUARENTA",
+          "tipo": "desconto_pct_item",
+          "parametros": {
+            "pct": "40.0000"
+          },
+          "itens": [
+            {
+              "categoria": "BEBIDAS"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "QUARENTA",
+          "valor": "4.00"
+        },
+        {
+          "sequencia": 2,
+          "promocao": "QUARENTA",
+          "valor": "4.00"
+        },
+        {
+          "sequencia": 3,
+          "promocao": "QUARENTA",
+          "valor": "4.00"
+        },
+        {
+          "sequencia": 4,
+          "promocao": "QUARENTA",
+          "valor": "4.00"
+        },
+        {
+          "sequencia": 5,
+          "promocao": "QUARENTA",
+          "valor": "4.00"
+        },
+        {
+          "sequencia": 6,
+          "promocao": "QUARENTA",
+          "valor": "4.00"
+        }
+      ]
+    },
+    {
+      "nome": "dois leve e pague nas mesmas latas: o de maior desconto",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "A",
+          "quantidade": "6",
+          "preco_unitario": "10.00",
+          "valor_bruto": "60.00"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "LEVE 3 PAGUE 2",
+          "tipo": "leve_pague",
+          "parametros": {
+            "leve": 3,
+            "pague": 2
+          },
+          "itens": [
+            {
+              "produto": "A"
+            }
+          ]
+        },
+        {
+          "nome": "LEVE 2 PAGUE 1",
+          "tipo": "leve_pague",
+          "parametros": {
+            "leve": 2,
+            "pague": 1
+          },
+          "itens": [
+            {
+              "produto": "A"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "LEVE 2 PAGUE 1",
+          "valor": "30.00"
+        }
+      ]
+    },
+    {
+      "nome": "líquido mínimo: três itens de R$ 0,01 não recebem desconto",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "BALA1",
+          "quantidade": "1",
+          "preco_unitario": "0.01",
+          "valor_bruto": "0.01",
+          "categorias": ["BALAS"]
+        },
+        {
+          "sequencia": 2,
+          "produto": "BALA2",
+          "quantidade": "1",
+          "preco_unitario": "0.01",
+          "valor_bruto": "0.01",
+          "categorias": ["BALAS"]
+        },
+        {
+          "sequencia": 3,
+          "produto": "BALA3",
+          "quantidade": "1",
+          "preco_unitario": "0.01",
+          "valor_bruto": "0.01",
+          "categorias": ["BALAS"]
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "LEVE 3 PAGUE 2",
+          "tipo": "leve_pague",
+          "parametros": {
+            "leve": 3,
+            "pague": 2
+          },
+          "itens": [
+            {
+              "categoria": "BALAS"
+            }
+          ]
+        }
+      ],
+      "esperado": []
+    },
+    {
+      "nome": "líquido mínimo: leve 3 pague 1 em itens de R$ 0,02 deixa R$ 0,01 em cada",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "BALA1",
+          "quantidade": "1",
+          "preco_unitario": "0.02",
+          "valor_bruto": "0.02",
+          "categorias": ["BALAS"]
+        },
+        {
+          "sequencia": 2,
+          "produto": "BALA2",
+          "quantidade": "1",
+          "preco_unitario": "0.02",
+          "valor_bruto": "0.02",
+          "categorias": ["BALAS"]
+        },
+        {
+          "sequencia": 3,
+          "produto": "BALA3",
+          "quantidade": "1",
+          "preco_unitario": "0.02",
+          "valor_bruto": "0.02",
+          "categorias": ["BALAS"]
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "LEVE 3 PAGUE 1",
+          "tipo": "leve_pague",
+          "parametros": {
+            "leve": 3,
+            "pague": 1
+          },
+          "itens": [
+            {
+              "categoria": "BALAS"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "LEVE 3 PAGUE 1",
+          "valor": "0.01"
+        },
+        {
+          "sequencia": 2,
+          "promocao": "LEVE 3 PAGUE 1",
+          "valor": "0.01"
+        },
+        {
+          "sequencia": 3,
+          "promocao": "LEVE 3 PAGUE 1",
+          "valor": "0.01"
+        }
+      ]
+    },
+    {
+      "nome": "líquido mínimo com o desconto do operador",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "A",
+          "quantidade": "3",
+          "preco_unitario": "10.00",
+          "valor_bruto": "30.00",
+          "desconto_item": "25.00"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "LEVE 3 PAGUE 2",
+          "tipo": "leve_pague",
+          "parametros": {
+            "leve": 3,
+            "pague": 2
+          },
+          "itens": [
+            {
+              "produto": "A"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "LEVE 3 PAGUE 2",
+          "valor": "4.99"
+        }
+      ]
+    },
+    {
+      "nome": "happy hour: último segundo antes das 19:00 de sexta",
+      "agora": "2026-12-25T21:59:59Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "CHOPE",
+          "quantidade": "2",
+          "preco_unitario": "12.90",
+          "valor_bruto": "25.80"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "HAPPY HOUR",
+          "tipo": "preco_fixo",
+          "parametros": {
+            "preco": "9.90"
+          },
+          "itens": [
+            {
+              "produto": "CHOPE"
+            }
+          ],
+          "diasSemana": [5],
+          "horaInicio": "17:00",
+          "horaFim": "19:00"
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "HAPPY HOUR",
+          "valor": "6.00"
+        }
+      ]
+    },
+    {
+      "nome": "happy hour: às 19:00 já acabou",
+      "agora": "2026-12-25T22:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "CHOPE",
+          "quantidade": "2",
+          "preco_unitario": "12.90",
+          "valor_bruto": "25.80"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "HAPPY HOUR",
+          "tipo": "preco_fixo",
+          "parametros": {
+            "preco": "9.90"
+          },
+          "itens": [
+            {
+              "produto": "CHOPE"
+            }
+          ],
+          "diasSemana": [5],
+          "horaInicio": "17:00",
+          "horaFim": "19:00"
+        }
+      ],
+      "esperado": []
+    },
+    {
+      "nome": "happy hour: às 17:00 já vale",
+      "agora": "2026-12-25T20:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "CHOPE",
+          "quantidade": "2",
+          "preco_unitario": "12.90",
+          "valor_bruto": "25.80"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "HAPPY HOUR",
+          "tipo": "preco_fixo",
+          "parametros": {
+            "preco": "9.90"
+          },
+          "itens": [
+            {
+              "produto": "CHOPE"
+            }
+          ],
+          "diasSemana": [5],
+          "horaInicio": "17:00",
+          "horaFim": "19:00"
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "HAPPY HOUR",
+          "valor": "6.00"
+        }
+      ]
+    },
+    {
+      "nome": "happy hour de sexta não vale no sábado",
+      "agora": "2026-12-26T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "CHOPE",
+          "quantidade": "2",
+          "preco_unitario": "12.90",
+          "valor_bruto": "25.80"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "HAPPY HOUR",
+          "tipo": "preco_fixo",
+          "parametros": {
+            "preco": "9.90"
+          },
+          "itens": [
+            {
+              "produto": "CHOPE"
+            }
+          ],
+          "diasSemana": [5],
+          "horaInicio": "17:00",
+          "horaFim": "19:00"
+        }
+      ],
+      "esperado": []
+    },
+    {
+      "nome": "faixa que atravessa a meia-noite: a madrugada de sábado é da sexta",
+      "agora": "2026-12-26T04:59:59Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "CHOPE",
+          "quantidade": "2",
+          "preco_unitario": "12.90",
+          "valor_bruto": "25.80"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "HAPPY HOUR",
+          "tipo": "preco_fixo",
+          "parametros": {
+            "preco": "9.90"
+          },
+          "itens": [
+            {
+              "produto": "CHOPE"
+            }
+          ],
+          "diasSemana": [5],
+          "horaInicio": "22:00",
+          "horaFim": "02:00"
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "HAPPY HOUR",
+          "valor": "6.00"
+        }
+      ]
+    },
+    {
+      "nome": "faixa que atravessa a meia-noite: a madrugada de sexta é da quinta",
+      "agora": "2026-12-25T04:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "CHOPE",
+          "quantidade": "2",
+          "preco_unitario": "12.90",
+          "valor_bruto": "25.80"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "HAPPY HOUR",
+          "tipo": "preco_fixo",
+          "parametros": {
+            "preco": "9.90"
+          },
+          "itens": [
+            {
+              "produto": "CHOPE"
+            }
+          ],
+          "diasSemana": [5],
+          "horaInicio": "22:00",
+          "horaFim": "02:00"
+        }
+      ],
+      "esperado": []
+    },
+    {
+      "nome": "faixa que atravessa a meia-noite: às 02:00 acabou",
+      "agora": "2026-12-26T05:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "CHOPE",
+          "quantidade": "2",
+          "preco_unitario": "12.90",
+          "valor_bruto": "25.80"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "HAPPY HOUR",
+          "tipo": "preco_fixo",
+          "parametros": {
+            "preco": "9.90"
+          },
+          "itens": [
+            {
+              "produto": "CHOPE"
+            }
+          ],
+          "diasSemana": [5],
+          "horaInicio": "22:00",
+          "horaFim": "02:00"
+        }
+      ],
+      "esperado": []
+    },
+    {
+      "nome": "dia da semana no fuso da loja: 23:30 de sexta ainda é sexta",
+      "agora": "2026-12-26T02:30:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "CHOPE",
+          "quantidade": "2",
+          "preco_unitario": "12.90",
+          "valor_bruto": "25.80"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "HAPPY HOUR",
+          "tipo": "preco_fixo",
+          "parametros": {
+            "preco": "9.90"
+          },
+          "itens": [
+            {
+              "produto": "CHOPE"
+            }
+          ],
+          "diasSemana": [5]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "HAPPY HOUR",
+          "valor": "6.00"
+        }
+      ]
+    },
+    {
+      "nome": "vigência inclusive no fim",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "CHOPE",
+          "quantidade": "2",
+          "preco_unitario": "12.90",
+          "valor_bruto": "25.80"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "HAPPY HOUR",
+          "tipo": "preco_fixo",
+          "parametros": {
+            "preco": "9.90"
+          },
+          "itens": [
+            {
+              "produto": "CHOPE"
+            }
+          ],
+          "inicio": "2026-12-01T03:00:00Z",
+          "fim": "2026-12-25T21:00:00Z"
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "HAPPY HOUR",
+          "valor": "6.00"
+        }
+      ]
+    },
+    {
+      "nome": "vigência encerrada",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "CHOPE",
+          "quantidade": "2",
+          "preco_unitario": "12.90",
+          "valor_bruto": "25.80"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "HAPPY HOUR",
+          "tipo": "preco_fixo",
+          "parametros": {
+            "preco": "9.90"
+          },
+          "itens": [
+            {
+              "produto": "CHOPE"
+            }
+          ],
+          "fim": "2026-12-25T20:59:59Z"
+        }
+      ],
+      "esperado": []
+    },
+    {
+      "nome": "vigência ainda não começou",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "CHOPE",
+          "quantidade": "2",
+          "preco_unitario": "12.90",
+          "valor_bruto": "25.80"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "HAPPY HOUR",
+          "tipo": "preco_fixo",
+          "parametros": {
+            "preco": "9.90"
+          },
+          "itens": [
+            {
+              "produto": "CHOPE"
+            }
+          ],
+          "inicio": "2026-12-25T21:00:01Z"
+        }
+      ],
+      "esperado": []
+    },
+    {
+      "nome": "vale na loja do caixa",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "CHOPE",
+          "quantidade": "2",
+          "preco_unitario": "12.90",
+          "valor_bruto": "25.80"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "HAPPY HOUR",
+          "tipo": "preco_fixo",
+          "parametros": {
+            "preco": "9.90"
+          },
+          "itens": [
+            {
+              "produto": "CHOPE"
+            }
+          ],
+          "lojas": ["loja", "outra"]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "HAPPY HOUR",
+          "valor": "6.00"
+        }
+      ]
+    },
+    {
+      "nome": "só em outra loja",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "CHOPE",
+          "quantidade": "2",
+          "preco_unitario": "12.90",
+          "valor_bruto": "25.80"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "HAPPY HOUR",
+          "tipo": "preco_fixo",
+          "parametros": {
+            "preco": "9.90"
+          },
+          "itens": [
+            {
+              "produto": "CHOPE"
+            }
+          ],
+          "lojas": ["outra"]
+        }
+      ],
+      "esperado": []
+    },
+    {
+      "nome": "inativa",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "CHOPE",
+          "quantidade": "2",
+          "preco_unitario": "12.90",
+          "valor_bruto": "25.80"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "HAPPY HOUR",
+          "tipo": "preco_fixo",
+          "parametros": {
+            "preco": "9.90"
+          },
+          "itens": [
+            {
+              "produto": "CHOPE"
+            }
+          ],
+          "ativo": false
+        }
+      ],
+      "esperado": []
+    },
+    {
+      "nome": "leve e pague: a linha que completou o grupo e ficou com R$ 0,00 no rateio não recebe outra promoção",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "WHISKY",
+          "quantidade": "2",
+          "preco_unitario": "120.00",
+          "valor_bruto": "240.00"
+        },
+        {
+          "sequencia": 2,
+          "produto": "BALA",
+          "quantidade": "1",
+          "preco_unitario": "1.00",
+          "valor_bruto": "1.00"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "LEVE 3 PAGUE 2",
+          "tipo": "leve_pague",
+          "parametros": {
+            "leve": 3,
+            "pague": 2
+          },
+          "itens": [
+            {
+              "produto": "WHISKY"
+            },
+            {
+              "produto": "BALA"
+            }
+          ]
+        },
+        {
+          "nome": "BALA 40%",
+          "tipo": "desconto_pct_item",
+          "parametros": {
+            "pct": "40.0000"
+          },
+          "itens": [
+            {
+              "produto": "BALA"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "LEVE 3 PAGUE 2",
+          "valor": "1.00"
+        }
+      ]
+    },
+    {
+      "nome": "leve 2 pague 1: a garrafa e a bala, e os 50% só da bala não somam",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "GARRAFA",
+          "quantidade": "1",
+          "preco_unitario": "60.00",
+          "valor_bruto": "60.00"
+        },
+        {
+          "sequencia": 2,
+          "produto": "BALA",
+          "quantidade": "1",
+          "preco_unitario": "0.50",
+          "valor_bruto": "0.50"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "LEVE 2 PAGUE 1",
+          "tipo": "leve_pague",
+          "parametros": {
+            "leve": 2,
+            "pague": 1
+          },
+          "itens": [
+            {
+              "produto": "GARRAFA"
+            },
+            {
+              "produto": "BALA"
+            }
+          ]
+        },
+        {
+          "nome": "BALA 50%",
+          "tipo": "desconto_pct_item",
+          "parametros": {
+            "pct": "50.0000"
+          },
+          "itens": [
+            {
+              "produto": "BALA"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "LEVE 2 PAGUE 1",
+          "valor": "0.50"
+        }
+      ]
+    },
+    {
+      "nome": "dois leve e pague com linhas em comum: vale a combinação de maior desconto, não a de cada um",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "A",
+          "quantidade": "2",
+          "preco_unitario": "10.00",
+          "valor_bruto": "20.00"
+        },
+        {
+          "sequencia": 2,
+          "produto": "B",
+          "quantidade": "1",
+          "preco_unitario": "10.00",
+          "valor_bruto": "10.00"
+        },
+        {
+          "sequencia": 3,
+          "produto": "C",
+          "quantidade": "2",
+          "preco_unitario": "9.00",
+          "valor_bruto": "18.00"
+        },
+        {
+          "sequencia": 4,
+          "produto": "D",
+          "quantidade": "1",
+          "preco_unitario": "8.00",
+          "valor_bruto": "8.00"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "PROMO A",
+          "tipo": "leve_pague",
+          "parametros": {
+            "leve": 3,
+            "pague": 2
+          },
+          "itens": [
+            {
+              "produto": "A"
+            },
+            {
+              "produto": "B"
+            },
+            {
+              "produto": "D"
+            }
+          ]
+        },
+        {
+          "nome": "PROMO B",
+          "tipo": "leve_pague",
+          "parametros": {
+            "leve": 3,
+            "pague": 2
+          },
+          "itens": [
+            {
+              "produto": "B"
+            },
+            {
+              "produto": "C"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "PROMO A",
+          "valor": "5.71"
+        },
+        {
+          "sequencia": 2,
+          "promocao": "PROMO B",
+          "valor": "3.21"
+        },
+        {
+          "sequencia": 3,
+          "promocao": "PROMO B",
+          "valor": "5.79"
+        },
+        {
+          "sequencia": 4,
+          "promocao": "PROMO A",
+          "valor": "2.29"
+        }
+      ]
+    },
+    {
+      "nome": "dois leve e pague: o segundo ainda vale nas linhas que sobraram",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "X",
+          "quantidade": "1",
+          "preco_unitario": "20.00",
+          "valor_bruto": "20.00"
+        },
+        {
+          "sequencia": 2,
+          "produto": "Y",
+          "quantidade": "1",
+          "preco_unitario": "20.00",
+          "valor_bruto": "20.00"
+        },
+        {
+          "sequencia": 3,
+          "produto": "Z",
+          "quantidade": "3",
+          "preco_unitario": "5.00",
+          "valor_bruto": "15.00"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "PROMO A",
+          "tipo": "leve_pague",
+          "parametros": {
+            "leve": 2,
+            "pague": 1
+          },
+          "itens": [
+            {
+              "produto": "X"
+            },
+            {
+              "produto": "Y"
+            }
+          ]
+        },
+        {
+          "nome": "PROMO B",
+          "tipo": "leve_pague",
+          "parametros": {
+            "leve": 2,
+            "pague": 1
+          },
+          "itens": [
+            {
+              "produto": "Y"
+            },
+            {
+              "produto": "Z"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "PROMO A",
+          "valor": "10.00"
+        },
+        {
+          "sequencia": 2,
+          "promocao": "PROMO A",
+          "valor": "10.00"
+        },
+        {
+          "sequencia": 3,
+          "promocao": "PROMO B",
+          "valor": "5.00"
+        }
+      ]
+    },
+    {
+      "nome": "dois leve e pague empatados: a maior prioridade",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "LATA",
+          "quantidade": "4",
+          "preco_unitario": "5.00",
+          "valor_bruto": "20.00"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "LEVE 2 PAGUE 1",
+          "tipo": "leve_pague",
+          "parametros": {
+            "leve": 2,
+            "pague": 1
+          },
+          "itens": [
+            {
+              "produto": "LATA"
+            }
+          ]
+        },
+        {
+          "nome": "LEVE 4 PAGUE 2",
+          "tipo": "leve_pague",
+          "parametros": {
+            "leve": 4,
+            "pague": 2
+          },
+          "itens": [
+            {
+              "produto": "LATA"
+            }
+          ],
+          "prioridade": 1
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "LEVE 4 PAGUE 2",
+          "valor": "10.00"
+        }
+      ]
+    },
+    {
+      "nome": "leve e pague: o que não cabe na linha com desconto do operador não passa para outro grupo",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "X",
+          "quantidade": "2",
+          "preco_unitario": "10.00",
+          "valor_bruto": "20.00",
+          "desconto_item": "15.00"
+        },
+        {
+          "sequencia": 2,
+          "produto": "Y",
+          "quantidade": "2",
+          "preco_unitario": "4.00",
+          "valor_bruto": "8.00"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "LEVE 2 PAGUE 1",
+          "tipo": "leve_pague",
+          "parametros": {
+            "leve": 2,
+            "pague": 1
+          },
+          "itens": [
+            {
+              "produto": "X"
+            },
+            {
+              "produto": "Y"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "LEVE 2 PAGUE 1",
+          "valor": "4.99"
+        },
+        {
+          "sequencia": 2,
+          "promocao": "LEVE 2 PAGUE 1",
+          "valor": "4.00"
+        }
+      ]
+    },
+    {
+      "nome": "leve e pague: no grupo com unidades das duas linhas, a outra linha só recebe o desconto dos grupos dela",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "X",
+          "quantidade": "3",
+          "preco_unitario": "10.00",
+          "valor_bruto": "30.00",
+          "desconto_item": "29.00"
+        },
+        {
+          "sequencia": 2,
+          "produto": "Y",
+          "quantidade": "5",
+          "preco_unitario": "4.00",
+          "valor_bruto": "20.00"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "LEVE 2 PAGUE 1",
+          "tipo": "leve_pague",
+          "parametros": {
+            "leve": 2,
+            "pague": 1
+          },
+          "itens": [
+            {
+              "produto": "X"
+            },
+            {
+              "produto": "Y"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "LEVE 2 PAGUE 1",
+          "valor": "0.62"
+        },
+        {
+          "sequencia": 2,
+          "promocao": "LEVE 2 PAGUE 1",
+          "valor": "12.37"
+        }
+      ]
+    },
+    {
+      "nome": "leve e pague com desconto do operador: 60% na outra linha vale mais",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "A",
+          "quantidade": "2",
+          "preco_unitario": "10.00",
+          "valor_bruto": "20.00",
+          "desconto_item": "15.00"
+        },
+        {
+          "sequencia": 2,
+          "produto": "B",
+          "quantidade": "2",
+          "preco_unitario": "10.00",
+          "valor_bruto": "20.00"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "LEVE 2 PAGUE 1",
+          "tipo": "leve_pague",
+          "parametros": {
+            "leve": 2,
+            "pague": 1
+          },
+          "itens": [
+            {
+              "produto": "A"
+            },
+            {
+              "produto": "B"
+            }
+          ]
+        },
+        {
+          "nome": "B 60%",
+          "tipo": "desconto_pct_item",
+          "parametros": {
+            "pct": "60.0000"
+          },
+          "itens": [
+            {
+              "produto": "B"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "LEVE 2 PAGUE 1",
+          "valor": "4.99"
+        },
+        {
+          "sequencia": 2,
+          "promocao": "B 60%",
+          "valor": "12.00"
+        }
+      ]
+    },
+    {
+      "nome": "% no item incide sobre o valor bruto, mesmo com desconto do operador",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "VINHO",
+          "quantidade": "1",
+          "preco_unitario": "100.00",
+          "valor_bruto": "100.00",
+          "desconto_item": "20.00"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "DEZ",
+          "tipo": "desconto_pct_item",
+          "parametros": {
+            "pct": "10.0000"
+          },
+          "itens": [
+            {
+              "produto": "VINHO"
+            }
+          ]
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "DEZ",
+          "valor": "10.00"
+        }
+      ]
+    },
+    {
+      "nome": "PIX com fração empata em centavos com o % no item: decide a prioridade",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": "pix",
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "VINHO",
+          "quantidade": "1",
+          "preco_unitario": "10.03",
+          "valor_bruto": "10.03"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "PIX À VISTA",
+          "tipo": "forma_pagamento",
+          "parametros": {
+            "forma_pagamento_id": "pix",
+            "pct": "10.0000"
+          },
+          "itens": []
+        },
+        {
+          "nome": "DEZ",
+          "tipo": "desconto_pct_item",
+          "parametros": {
+            "pct": "10.0000"
+          },
+          "itens": [
+            {
+              "produto": "VINHO"
+            }
+          ],
+          "prioridade": 1
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "DEZ",
+          "valor": "1.00"
+        }
+      ]
+    },
+    {
+      "nome": "vigência inclusive no início",
+      "agora": "2026-12-25T21:00:00Z",
+      "forma": null,
+      "linhas": [
+        {
+          "sequencia": 1,
+          "produto": "CHOPE",
+          "quantidade": "2",
+          "preco_unitario": "12.90",
+          "valor_bruto": "25.80"
+        }
+      ],
+      "promocoes": [
+        {
+          "nome": "HAPPY HOUR",
+          "tipo": "preco_fixo",
+          "parametros": {
+            "preco": "9.90"
+          },
+          "itens": [
+            {
+              "produto": "CHOPE"
+            }
+          ],
+          "inicio": "2026-12-25T21:00:00Z"
+        }
+      ],
+      "esperado": [
+        {
+          "sequencia": 1,
+          "promocao": "HAPPY HOUR",
+          "valor": "6.00"
+        }
+      ]
+    }
+  ]
+}

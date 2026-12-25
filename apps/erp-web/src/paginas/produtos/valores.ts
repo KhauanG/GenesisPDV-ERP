@@ -420,7 +420,7 @@ export function precoParaTela(v: string | null | undefined): string {
 /** Texto da tela → número para cálculo (0 quando vazio/inválido). */
 export const numero = (t: string | null | undefined) => lerDecimal(t ?? '') ?? 0;
 
-function dataHoraParaTela(iso: string | null): string {
+export function dataHoraParaTela(iso: string | null): string {
   if (!iso) return '';
   const d = new Date(iso);
   const p = (n: number) => String(n).padStart(2, '0');

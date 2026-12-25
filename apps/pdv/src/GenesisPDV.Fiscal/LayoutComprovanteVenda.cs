@@ -1,5 +1,6 @@
 using GenesisPDV.Core.Comum;
 using GenesisPDV.Core.Numeros;
+using GenesisPDV.Core.Precos;
 using GenesisPDV.Core.Vendas;
 using GenesisPDV.Hardware.Impressora;
 
@@ -138,6 +139,12 @@ public static class LayoutComprovanteVenda
             {
                 p.Colunado("   Desconto item", "-" + NumeroBr.Dinheiro(item.DescontoItem));
             }
+
+            // Promoção do item (PDV 11.4, 19.2; F3-B36); a da forma de pagamento sai somada no rodapé.
+            if (!item.Cancelado && item.DescontoPromocao > 0m && !DaForma(item))
+            {
+                p.Colunado($"   {Promocao(item)?.Nome.ToUpperInvariant() ?? "PROMOÇÃO"}", "-" + NumeroBr.Dinheiro(item.DescontoPromocao));
+            }
         }
 
         var devolvidos = venda.ResumoVasilhames().Sum(r => r.Devolvidos);
@@ -173,6 +180,13 @@ public static class LayoutComprovanteVenda
             p.Linha($"Economia no atacado: R$ {NumeroBr.Dinheiro(venda.EconomiaAtacado)}");
         }
 
+        // "Desconto PIX à vista: -R$ 3,76" (PDV 11.4; F3-B36): já dentro do "Descontos" acima.
+        if (venda.ItensAtivos.Where(DaForma).Sum(i => i.DescontoPromocao) is > 0m and var daForma)
+        {
+            var forma = venda.PagamentosAtivos.FirstOrDefault()?.DescricaoForma ?? "da forma de pagamento";
+            p.Linha($"Desconto {forma} à vista: -R$ {NumeroBr.Dinheiro(daForma)}");
+        }
+
         p.Separador();
         foreach (var pagamento in venda.PagamentosAtivos)
         {
@@ -198,6 +212,9 @@ public static class LayoutComprovanteVenda
         p.Centro($"GenesisPDV v{c.VersaoApp}");
         p.Cortar();
         return p.ParaBytes();
+
+        NomePromocao? Promocao(ItemVenda item) => item.PromocaoId is { } id ? c.Promocoes?.GetValueOrDefault(id) : null;
+        bool DaForma(ItemVenda item) => Promocao(item) is { DaFormaDePagamento: true };
     }
 
     /// <summary>

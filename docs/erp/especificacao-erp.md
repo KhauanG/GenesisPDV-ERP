@@ -1625,7 +1625,8 @@ Cadastro das promoções que o PDV aplica depois do preço unitário (PDV 11.3�
 Nuvem3 (projeto nosso).
 
 Listagem: filtros **Nome**, **Tipo**, **Situação** (Vigentes, Futuras, Encerradas, Inativas, Todas) e **Loja**;
-colunas Nome (link), Tipo, Vigência, Dias/horário, Lojas, Prioridade, Acumulativa, Ativo.
+colunas Nome (link), Tipo (com a regra numa frase), Situação (inclui a Inativa), Vigência, Dias/horário, Lojas,
+Prioridade e Acumulativa.
 
 | Campo | Rótulo | Tipo | Obr. | Regra | Padrão |
 |---|---|---|---|---|---|
@@ -1635,7 +1636,7 @@ colunas Nome (link), Tipo, Vigência, Dias/horário, Lojas, Prioridade, Acumulat
 | `inicio`, `fim` | Vigência | data e hora | N | `fim > inicio` (`ck_promocoes_vigencia`); vazio = sem limite; o PDV usa a hora corrigida (PDV 30.5) | — |
 | `dias_semana` | Dias da semana | multisseleção dom–sáb | N | vazio = todos | — |
 | `hora_inicio`, `hora_fim` | Faixa do dia (happy hour) | hora | N | os dois ou nenhum (`ck_promocoes_horario`); fuso da loja | — |
-| `lojas` | Lojas | multisseleção | N | vazio = todas | — |
+| `lojas` | Lojas | "Todas as lojas" ou multisseleção | S | todas = nulo; escolhendo, ao menos uma | Todas |
 | `prioridade` | Prioridade | inteiro | S | desempate entre não acumulativas | 0 |
 | `acumulativa` | Acumulativa | booleano | S | Não = vale só a de maior desconto por item | Não |
 | `ativo` | Ativo | booleano | S | | Sim |
@@ -1645,6 +1646,19 @@ Grade **Itens** (`promocoes_itens`): Produto **ou** Categoria (exatamente um, `c
 NFC-e entra em `vDesc`) e não consome o limite de desconto do operador; todas as linhas descem ao PDV (fluxo
 `catalogo`), que filtra loja, vigência e `ativo`; alterações auditadas. **Entidades**: `promocoes`, `promocoes_itens`.
 **API**: `/api/promocoes`.
+
+Como ficou (Fase 3, F3-B34; README da API › decisão 262; README do ERP › decisão 116; roadmap §16, D166, padrão até a
+confirmação do dono):
+- **Tipos:** o combo promocional ainda não é gravável (D78); por isso a grade não mostra Quantidade nem Papel (só valem
+  nele): todo item é gatilho com quantidade 1. Todo tipo pede ao menos um item, menos `forma_pagamento`, que sem item
+  vale para a venda inteira. Produtos dos tipos combo/kit, vasilhame e matéria-prima não entram; a categoria inclui as
+  subcategorias. `acumulativa` é gravada, sem efeito por ora (D79).
+- **Trava de preço:** com "Altera Preço do Produto no ERP" = Não, criar, editar ou excluir exige `produtos.alterar_preco`.
+- **Lojas:** a promoção que também vale em loja fora do acesso do usuário é só consulta para ele.
+- **Caixas:** a chave `pdv.promocoes` (9.3, padrão Não) liga o desconto no caixa, com a trava dura da 9.3.1 (só com todos
+  os caixas na 0.15.0); a tela avisa as lojas em que está desligada.
+- **No produto** (8.2, Preços complementares): as promoções vigentes que o atingem, com `promocoes.ver`.
+- **O cálculo no caixa** (faixas somadas entre os itens, horário, empates): PDV 11.4, "Como o motor calcula" (F3-B35, D167).
 
 ### 8.9 Restrições de horário de venda (Novo) [P2 — entregue na Fase 1 do roadmap]
 
@@ -1739,7 +1753,7 @@ Legenda das tabelas abaixo: **Loja** = aceita sobreposição por loja; **PDV** =
 | Logotipo | `geral.logotipo_arquivo_id` | uuid→`arquivos` (png/jpg/webp ≤ 1 MB; **SVG não**: é documento com script, Fase 2, F2-B43) | — | N | S | cabeçalho do ERP, impressões, cupom não fiscal (a loja tem logotipo próprio em Lojas › Anexos, 10.3.4) |
 | Banner | `geral.banner_arquivo_id` | uuid→`arquivos` (imagem ≤ 3 MB) | — | N | S | tela de espera do PDV, menu digital (banners por loja em Lojas › Aparência, 10.3.5) |
 | Ativa | `geral.ativa` | booleano | Sim | N | S | (efeito não observado no Nuvem3) aqui: Não = **modo implantação**: ERP funciona, PDVs não abrem caixa e exibem "Empresa em implantação" |
-| Altera Preço do Produto no ERP | `geral.altera_preco_produto_erp` | booleano | Sim | N | N | Não = preço de venda só muda por recebimento (markup) ou por quem tem `produtos.alterar_preco`. No cadastro do produto a trava vale para tudo que decide o preço cobrado: os preços do produto, a quantidade mínima do atacado, a vigência da promoção, o grupo de preço por quantidade, "Solicita preço PDV" e "Genérico", o preço, o fator e o código dos códigos de barras com preço (inclusive o código principal) e o código que entra na venda, o preço próprio e o acréscimo gelado da loja (também a linha da loja retirada), as faixas, o preço adicional dos complementos e o acréscimo das alternativas do combo. A opção que entra na venda (código de barras, complemento, alternativa; nova, recriada ou reativada) só passa com o valor da mesma opção que sai no mesmo salvamento, ou sem preço quando a mesma opção não tem nem teve preço (a última excluída conta): excluir e recriar a opção, no mesmo salvamento ou em dois, não troca o valor; repetir o gravado não conta (README da API › decisões 68 e 208) |
+| Altera Preço do Produto no ERP | `geral.altera_preco_produto_erp` | booleano | Sim | N | N | Não = preço de venda só muda por recebimento (markup) ou por quem tem `produtos.alterar_preco`. No cadastro do produto a trava vale para tudo que decide o preço cobrado: os preços do produto, a quantidade mínima do atacado, a vigência da promoção, o grupo de preço por quantidade, "Solicita preço PDV" e "Genérico", o preço, o fator e o código dos códigos de barras com preço (inclusive o código principal) e o código que entra na venda, o preço próprio e o acréscimo gelado da loja (também a linha da loja retirada), as faixas, o preço adicional dos complementos e o acréscimo das alternativas do combo. A opção que entra na venda (código de barras, complemento, alternativa; nova, recriada ou reativada) só passa com o valor da mesma opção que sai no mesmo salvamento, ou sem preço quando a mesma opção não tem nem teve preço (a última excluída conta): excluir e recriar a opção, no mesmo salvamento ou em dois, não troca o valor; repetir o gravado não conta (README da API › decisões 68 e 208). Vale também para criar, editar e excluir promoções (8.8; decisão 262) |
 | Produto Usa Fornecedores | `geral.produto_usa_fornecedores` | booleano | Não | N | N | exibe o bloco Fornecedores no produto (8.2.14) |
 | Cadastrar produtos "Com variações" **(Novo)** | `produtos.variacoes_habilitadas` | booleano | Não | N | N | Não = o tipo não pode ser escolhido no cadastro nem na importação (8.2.1; F2-B1, roadmap D43); ligada pelo bloco da grade de variações (8.2.16). Ao gravar Sim, a tela lista os terminais ativos com o PDV anterior à guarda das variações (F2-B34) ou sem versão conhecida e pede "Gravar mesmo assim": eles vendem o produto com variações com o preço e o saldo do pai |
 | Cadastrar produtos "Com complementos" **(Novo)** | `produtos.complementos_habilitados` | booleano | **Sim** (desde o F2-B51) | N | N | idem para "Com complementos"; ligada por padrão pelo bloco do modal Complementos (8.2.16; F2-B51, README da API › decisão 194). O caixa ainda vende o produto sem os complementos até a Fase 3 |
@@ -1822,9 +1836,9 @@ válido (a linha conta como alteração: gravar o valor exibido, o padrão ou o 
 abas, a chave que o caixa instalado pode não ler mostra "Tem efeito a partir do PDV x.y; N caixas desatualizados: …"
 (com o nome de cada caixa para quem tem "PDVs/Terminais: Ver" ou "Configurações: Editar"; só a contagem para os outros;
 `VERSAO_PDV_DA_CHAVE` do shared e `GET /configuracoes/terminais-desatualizados?chave=`); a que nenhum caixa nem a nuvem lê ainda leva o selo "sem efeito
-ainda"; e as que mudam o preço ou o pagamento (hoje `pdv.vasilhame_comodato`; as das promoções entram com
-o bloco delas; na baixa interna a trava é na própria forma, 10.2; o vale como pagamento não tem chave: vale o "usa no PDV" da
-forma, D225) têm **trava dura**: ligar é recusado (422, com a lista dos caixas) enquanto
+ainda"; e as que mudam o preço ou o pagamento (hoje `pdv.promocoes` e `pdv.vasilhame_comodato`; na baixa interna a
+trava é na própria forma, 10.2; o vale como pagamento não tem chave: vale o "usa no PDV" da forma, D225) têm **trava
+dura**: ligar é recusado (422, com a lista dos caixas) enquanto
 houver terminal ativo abaixo da versão numa loja em que a chave passa a valer; desligar sempre pode.
 
 #### 9.3.2 iFood Mercado [P6]
@@ -2069,6 +2083,7 @@ Seed (modelo 7.11, `loja_id` e `fornecedor_id` vazios): 5102→1102, 5101→1102
 | Login no PDV aceita a senha do ERP (só online) | `pdv.login_aceita_senha_erp` | booleano | Não (offline vale só o PIN; sync 4.1) |
 | Taxa de serviço no documento fiscal **[FUT]** | `pdv.taxa_servico_no_documento_fiscal` | booleano | Não (Não = gorjeta fora do `vNF`, lançada como passivo `gorjetas_a_repassar`, 14.8; PDV 25.3) |
 | Confirmação de idade | `pdv.confirmacao_idade` | `por_venda`/`por_item`/`desligado` | `desligado` (O20 do dono, roadmap D36; produtos com `idade_minima`; PDV 10.11) |
+| Aplica as promoções do cadastro no caixa | `pdv.promocoes` | booleano | Não (8.8; PDV 11.4; F3-B34; trava dura: só liga com todos os caixas na 0.15.0) |
 | Empréstimo de cascos (comodato) | `pdv.vasilhame_comodato` | booleano | Não (PDV 10.12; comodato na PDV-2, o restante do vasilhame na Fase 1) |
 | Cascos em comodato por cliente sem o supervisor | `pdv.vasilhame_comodato_max_por_cliente` | inteiro | 6 (D84; saldo do cliente depois do empréstimo; 0 = sempre pede o supervisor) |
 | Cancelar venda devolve os vazios trazidos | `pdv.cancelamento_devolve_vazios` | booleano | Sim (PDV 13.3; decisão do dono, D29: o caixa devolve os cascos ao cliente e o estoque de vazios volta; Não = os vazios ficam na loja) |

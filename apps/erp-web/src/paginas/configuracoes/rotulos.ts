@@ -369,6 +369,10 @@ export const ABA_PDV: RotuloConfiguracao[] = [
     'Avançado',
     { semEfeito: SEM_LEITOR_PDV },
   ),
+  // F3-B34: com a trava dura do F3-B12 (só liga com todos os caixas na R4).
+  r('pdv.promocoes', 'Aplica as promoções do cadastro no caixa', 'bool', 'Avançado', {
+    ajuda: 'Produtos › Promoções. Não: os caixas recebem as promoções, mas não dão nenhum desconto delas',
+  }),
   // D84 (F3-Q13 = B): pronto e desligado; com a trava dura do F3-B12 (só liga com todos os caixas na R4).
   r('pdv.vasilhame_comodato', 'Empréstimo de cascos (comodato)', 'bool', 'Avançado'),
   r(
