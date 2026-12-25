@@ -19,7 +19,7 @@ import {
   ehAcaoAuditoriaSoServidor,
   payloadAuditoriaRegistrosSchema,
 } from '@genesis/shared';
-import { eq, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { mascararSensiveis } from '../auditoria/mascarar.js';
 import { auditoria } from '../database/empresa/auditoria.js';
@@ -31,8 +31,9 @@ import { HANDLERS_ALERTA } from './handlers/alertas.js';
 import { HANDLERS_CAIXA } from './handlers/caixa.js';
 import { HANDLERS_CANCELAMENTO } from './handlers/cancelamento.js';
 import {
+  comHoraDoCaixa,
+  horasAuditoriaPdv,
   registrarAuditoriaPdv,
-  semParticao,
   versoesAnunciadas,
   type CatalogoHandlers,
 } from './handlers/comum.js';
@@ -149,39 +150,55 @@ export const HANDLERS: CatalogoHandlers = {
         // original na descrição e o alerta no terminal.
         const desconhecidas = new Map<string, number>();
         let gravados = 0;
-        try {
-          for (const r of p.registros) {
-            const conhecida = ehAcaoAuditoria(r.acao);
-            // Idempotente pelo id do registro local (SYNC 9.22).
-            const inseridos = await tx
-              .insert(auditoria)
-              .values({
-                id: r.id,
-                ocorridoEm: new Date(r.ocorrido_em),
-                origem: 'pdv',
-                usuarioId: r.usuario_id ?? null,
-                autorizadoPorId: r.autorizado_por_id ?? null,
-                terminalId: terminal.terminalId,
-                lojaId: terminal.lojaId,
-                entidade: r.entidade,
-                registroId: r.registro_id ?? null,
-                acao: conhecida ? r.acao : ACAO_AUDITORIA_DESCONHECIDA,
-                localizacao: r.localizacao ?? null,
-                descricao: conhecida ? (r.descricao ?? null) : descricaoAcaoDesconhecida(r.acao, r.descricao),
-                antes: r.antes === undefined ? null : mascararSensiveis(r.antes),
-                depois: r.depois === undefined ? null : mascararSensiveis(r.depois),
-                eventoId: evento.evento_id,
-              })
-              .onConflictDoNothing()
-              .returning({ id: auditoria.id });
-            gravados += inseridos.length;
-            if (!conhecida && inseridos.length)
-              desconhecidas.set(r.acao, (desconhecidas.get(r.acao) ?? 0) + 1);
+        const horas = await horasAuditoriaPdv(
+          tx,
+          p.registros.map((r) => new Date(r.ocorrido_em)),
+        );
+        // A chave da tabela é (id, hora): a linha que ficou com a hora de agora não acharia a si mesma num outro evento
+        // com o mesmo registro, e o conflito abaixo não a seguraria.
+        const foraDaFaixa = p.registros.filter((_, i) => horas[i]!.horaDoCaixa !== null).map((r) => r.id);
+        const jaGravados = new Set(
+          foraDaFaixa.length
+            ? (
+                await tx
+                  .select({ id: auditoria.id })
+                  .from(auditoria)
+                  .where(inArray(auditoria.id, foraDaFaixa))
+              ).map((l) => l.id)
+            : [],
+        );
+        for (const [i, r] of p.registros.entries()) {
+          const hora = horas[i]!;
+          if (hora.horaDoCaixa !== null) {
+            if (jaGravados.has(r.id.toLowerCase())) continue;
+            jaGravados.add(r.id.toLowerCase());
           }
-        } catch (e) {
-          if (semParticao(e))
-            throw new ErroRegraEvento('PAYLOAD_INVALIDO', 'ocorrido_em fora do período aceito.');
-          throw e;
+          const conhecida = ehAcaoAuditoria(r.acao);
+          const depois = comHoraDoCaixa(r.depois, hora);
+          // Idempotente pelo id do registro local (SYNC 9.22).
+          const inseridos = await tx
+            .insert(auditoria)
+            .values({
+              id: r.id,
+              ocorridoEm: hora.ocorridoEm,
+              origem: 'pdv',
+              usuarioId: r.usuario_id ?? null,
+              autorizadoPorId: r.autorizado_por_id ?? null,
+              terminalId: terminal.terminalId,
+              lojaId: terminal.lojaId,
+              entidade: r.entidade,
+              registroId: r.registro_id ?? null,
+              acao: conhecida ? r.acao : ACAO_AUDITORIA_DESCONHECIDA,
+              localizacao: r.localizacao ?? null,
+              descricao: conhecida ? (r.descricao ?? null) : descricaoAcaoDesconhecida(r.acao, r.descricao),
+              antes: r.antes === undefined ? null : mascararSensiveis(r.antes),
+              depois: depois === undefined ? null : mascararSensiveis(depois),
+              eventoId: evento.evento_id,
+            })
+            .onConflictDoNothing()
+            .returning({ id: auditoria.id });
+          gravados += inseridos.length;
+          if (!conhecida && inseridos.length) desconhecidas.set(r.acao, (desconhecidas.get(r.acao) ?? 0) + 1);
         }
         await alertarAcoesDesconhecidas(tx, evento, terminal, desconhecidas);
         let logins = 0;

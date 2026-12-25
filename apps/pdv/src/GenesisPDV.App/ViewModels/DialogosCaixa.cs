@@ -174,7 +174,7 @@ public sealed partial class DialogoMovimentoCaixaViewModel : DialogoViewModel
 
     protected override async Task AoConfirmarAsync()
     {
-        decimal? valor = string.IsNullOrWhiteSpace(Valor) ? null : LerNumero(Valor, RegrasMovimentoCaixa.MensagemValorInvalido);
+        decimal? valor = string.IsNullOrWhiteSpace(Valor) ? null : LerDinheiro(Valor, RegrasMovimentoCaixa.MensagemValorInvalido);
         var resultado = await Venda.ServicoCaixa.RegistrarMovimentoAsync(
             new DadosMovimentoCaixa(Tipo, valor, QuemRetiraUsuarioId, QuemRetira, Observacao, InfAdicionais, _cedulas), _liberacao);
         Venda.MovimentoRegistrado(resultado);

@@ -134,6 +134,12 @@ public static class ChavesConfiguracao
     public const string LimitePrecoDigitado = "pdv.limite_preco_digitado";
 
     /// <summary>
+    /// "Troco máximo sem confirmação" (PDV 16.4; padrão R$ 500,00; 0.14.1): o troco acima dele pede a confirmação na tecla S.
+    /// Vazio = sem limite; o teto do caixa (<c>Venda.TrocoTeto</c>) vale sempre.
+    /// </summary>
+    public const string TrocoMaximo = "pdv.troco_maximo";
+
+    /// <summary>
     /// "Aviso de vencimento" (PDV 27.3; 10.10, regra 14; padrão desligada): ligada, o produto sem "Solicita Lote PDV" avisa
     /// ao ser incluído se o primeiro lote com saldo está vencido ou vence no prazo de <see cref="AvisoVencimentoDias"/>
     /// (Fase 3, F3-B20). Fora do <see cref="PadroesBool"/>: o padrão vai em <see cref="AvisoVencimentoPadrao"/>.

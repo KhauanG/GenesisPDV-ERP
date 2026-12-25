@@ -265,6 +265,16 @@ describe('valores do formulário de produto', () => {
     });
   });
 
+  it('o preço com 4 casas volta inteiro no campo e no corpo (cortar em 2 regravava o preço arredondado)', () => {
+    const p = detalhe({ precoCusto: '3.4567', precoVenda: '5.9900', precoAtacado: '4.1250' });
+    const v = paraValores(p, []);
+    expect(v).toMatchObject({ precoCusto: '3,4567', precoVenda: '5,99', precoAtacado: '4,125' });
+    expect(paraCorpo(v)).toMatchObject({ precoCusto: '3,4567', precoVenda: '5,99', precoAtacado: '4,125' });
+    const kit = structuredClone(KIT);
+    kit.componentes[1]!.alternativas[0]!.acrescimo = '0.3333';
+    expect(paraValores(kit, []).posicoes[1]!.alternativas[0]!.acrescimo).toBe('0,3333');
+  });
+
   it('duplicar copia sem códigos de barras, código interno nem ids das filhas', () => {
     const v = paraValores(
       {

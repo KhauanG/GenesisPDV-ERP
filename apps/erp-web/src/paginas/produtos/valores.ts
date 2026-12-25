@@ -394,11 +394,27 @@ const lojaVazia = (l: { id: string; nome: string }): LojaForm => ({
 const stVazio = () =>
   Object.fromEntries(CAMPOS_ST_RETIDO.map((c) => [c, ''])) as Record<CampoStRetido, string>;
 
-/** Decimal da API ("3.4900") para a tela ("3,49"); `casas` 2 em preço, 3 em quantidade (sem zeros à direita). */
+/**
+ * Decimal da API ("3.4900") para a tela ("3,49"); `casas` 3 em quantidade (sem zeros à direita). Com 2 casas, só para
+ * **mostrar** ou para o valor calculado: o preço gravado que volta num campo usa o `precoParaTela`.
+ */
 export function decimalParaTela(v: string | null | undefined, casas = 2): string {
   if (v === null || v === undefined || v === '') return '';
   const n = Number(v);
   return Number.isFinite(n) ? formatarDecimal(n, casas).replace(/\./g, '') : '';
+}
+
+const PRECO = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+
+/**
+ * Preço ou custo gravado (`numeric(15,4)`) para o campo da tela, sem cortar casas: "3.4567" → "3,4567", "5.9900" →
+ * "5,99". Cortar em 2 casas faria o Salvar, sem ninguém mexer no preço, regravá-lo arredondado (README do ERP ›
+ * decisão 112).
+ */
+export function precoParaTela(v: string | null | undefined): string {
+  if (v === null || v === undefined || v === '') return '';
+  const n = Number(v);
+  return Number.isFinite(n) ? PRECO.format(n).replace(/\./g, '') : '';
 }
 
 /** Texto da tela → número para cálculo (0 quando vazio/inválido). */
@@ -466,7 +482,7 @@ function posicaoParaForm(c: ProdutoDetalhe['componentes'][number]): PosicaoForm 
       produtoId: a.produtoId,
       produto: a.produto,
       variacaoId: a.variacaoId,
-      acrescimo: decimalParaTela(a.acrescimo),
+      acrescimo: precoParaTela(a.acrescimo),
       ativo: a.ativo,
     })),
   };
@@ -492,7 +508,9 @@ export function paraValores(
       c === 'promocaoInicio' || c === 'promocaoFim'
         ? dataHoraParaTela(bruto as string | null)
         : DECIMAIS.has(c)
-          ? decimalParaTela(bruto as string | null, CASAS[c] ?? 2)
+          ? c in CASAS
+            ? decimalParaTela(bruto as string | null, CASAS[c])
+            : precoParaTela(bruto as string | null)
           : bruto === null || bruto === undefined
             ? ''
             : String(bruto);
@@ -537,7 +555,7 @@ export function paraValores(
             descricao: c.descricao ?? '',
             unidadeId: c.unidadeId,
             fator: decimalParaTela(c.fator, 3),
-            preco: decimalParaTela(c.preco),
+            preco: precoParaTela(c.preco),
             usaVenda: c.usaVenda,
             usaCompra: c.usaCompra,
           })),
@@ -551,9 +569,9 @@ export function paraValores(
               existente: !duplicar,
               estoqueMinimo: decimalParaTela(linha.estoqueMinimo, 3),
               estoqueMaximo: decimalParaTela(linha.estoqueMaximo, 3),
-              precoVenda: decimalParaTela(linha.precoVenda),
+              precoVenda: precoParaTela(linha.precoVenda),
               ativoNaLoja: linha.ativoNaLoja,
-              acrescimoGelada: decimalParaTela(linha.acrescimoGelada),
+              acrescimoGelada: precoParaTela(linha.acrescimoGelada),
               // O ST retido não vai para a cópia (F2-B52): vem das compras da mercadoria do produto de origem.
               stAtualizadoEm: duplicar ? null : (linha.stAtualizadoEm ?? null),
               ...(duplicar
@@ -585,7 +603,7 @@ export function paraValores(
         lojaId: f.lojaId && nomesLoja.has(f.lojaId) ? f.lojaId : (f.lojaId ?? ''),
         quantidadeInicial: decimalParaTela(f.quantidadeInicial, 3),
         quantidadeFinal: decimalParaTela(f.quantidadeFinal, 3),
-        preco: decimalParaTela(f.preco),
+        preco: precoParaTela(f.preco),
       }),
     ),
     posicoes: p.componentes
@@ -669,7 +687,7 @@ export function paraValores(
           produtoId: c.produtoId,
           produto: c.produto,
           descricao: c.descricao ?? '',
-          precoAdicional: decimalParaTela(c.precoAdicional),
+          precoAdicional: precoParaTela(c.precoAdicional),
           baixaEstoque: c.baixaEstoque,
           quantidadeBaixa: decimalParaTela(c.quantidadeBaixa, 3),
           ativo: c.ativo,

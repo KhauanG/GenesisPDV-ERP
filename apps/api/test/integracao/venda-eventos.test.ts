@@ -82,7 +82,8 @@ interface Ponto {
 
 let numeroCaixa = 0;
 
-async function novoPonto(): Promise<Ponto> {
+/** `abertaEm`: a hora do turno (o relógio errado do caixa); padrão, há 4 h. */
+async function novoPonto(abertaEm?: string): Promise<Ponto> {
   const numero = ++numeroCaixa;
   const [{ id: caixa }] = (await consultar<{ id: string }>(
     emp.nomeBanco,
@@ -117,7 +118,10 @@ async function novoPonto(): Promise<Ponto> {
     venda: 0,
     sessao: uuidv7(),
   };
-  const [aberto] = await pushOk(p, [evento(p, 'caixa.aberto', abertura(p, p.sessao))]);
+  const turno = abertaEm ? { aberta_em: abertaEm, dia_operacional: abertaEm.slice(0, 10) } : {};
+  const [aberto] = await pushOk(p, [
+    evento(p, 'caixa.aberto', abertura(p, p.sessao, turno), abertaEm ? { ocorrido_em: abertaEm } : {}),
+  ]);
   expect(aberto, JSON.stringify(aberto)).toMatchObject({ status: 'aplicado' });
   return p;
 }
@@ -438,6 +442,48 @@ afterAll(async () => {
 describe('catálogo (T13)', () => {
   it('anuncia venda.finalizada v1 e, desde a release R3 (F3-B30), a v2 em versoes_schema', () => {
     expect(versoesSchemaAceitas()).toMatchObject({ 'venda.finalizada': [1, 2] });
+  });
+});
+
+describe('relógio do caixa muito errado (SYNC 12.4; README da API › decisão 254)', () => {
+  it.each([
+    ['em 01/01/2020 (bateria da placa-mãe)', '2020-01-01T13:00:00.000Z'],
+    ['três anos à frente', new Date(Date.now() + 3 * 365 * 86_400_000).toISOString()],
+  ])('o turno e a venda %s entram com a hora do caixa, com o alerta', async (_, quando) => {
+    const p = await novoPonto(quando);
+    const produto = await criarProduto({ nome: `AGUA RELOGIO ${p.numero}` });
+    await entrada([[produto, '10', '2.00']]);
+    const v = venda(p, [{ produto, quantidade: '2.000' }], {
+      finalizadaEm: quando,
+      extra: { dia_operacional: quando.slice(0, 10) },
+    });
+    const finalizada = evento(p, 'venda.finalizada', v, { ocorrido_em: quando });
+    const [r] = await pushOk(p, [finalizada]);
+    expect(r, JSON.stringify(r)).toMatchObject({ status: 'aplicado' });
+    expect(await saldo(produto)).toBe(8);
+    const [gravada] = await consultar<{ finalizada_em: Date }>(
+      emp.nomeBanco,
+      'select finalizada_em from vendas where id = $1',
+      [v.vendas.id],
+    );
+    expect(gravada!.finalizada_em.toISOString()).toBe(quando);
+    const linhas = await consultar<{ entidade: string; atual: boolean; caixa: string }>(
+      emp.nomeBanco,
+      `select entidade, abs(extract(epoch from now() - ocorrido_em)) < 300 as atual,
+              depois->>'ocorrido_em_caixa' as caixa
+         from auditoria where terminal_id = $1 and origem = 'pdv' order by entidade`,
+      [p.terminal],
+    );
+    expect(linhas).toEqual([
+      { entidade: 'sessoes_caixa', atual: true, caixa: quando },
+      { entidade: 'vendas', atual: true, caixa: quando },
+    ]);
+    const alertas = await consultar(
+      emp.nomeBanco,
+      "select id from alertas where tipo = 'RELOGIO_SUSPEITO' and registro_id = $1",
+      [p.terminal],
+    );
+    expect(alertas.length).toBeGreaterThan(0);
   });
 });
 

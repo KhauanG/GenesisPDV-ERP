@@ -55,6 +55,9 @@ public sealed partial class TelaBloqueadaViewModel : ViewModelBase
             : null;
     }
 
+    /// <summary>A tela de venda guardada atrás do bloqueio: continua viva até o desbloqueio voltar a ela.</summary>
+    internal VendaViewModel? VendaGuardada => _venda;
+
     public Operador Operador { get; }
 
     public string Como { get; }

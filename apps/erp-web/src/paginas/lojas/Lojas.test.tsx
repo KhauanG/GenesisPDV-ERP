@@ -2,7 +2,7 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderizarComSessao, rotasSessao, simularApi } from '../../teste/utilidades';
-import { corpoLoja, FormularioLoja, LOJA_VAZIA } from './Lojas';
+import { corpoLoja, FormularioLoja, LOJA_VAZIA, PARAMETROS_LOJA } from './Lojas';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -277,6 +277,56 @@ describe('<FormularioLoja> – Anexos (ERP 10.3.4; F2-B43)', () => {
       logotipoArquivoId: LOGO,
       fotoArquivoId: null,
     });
+  }, 30_000);
+
+  it('Parâmetros: a edição fica ao trocar de aba, e o Salvar grava a loja e os parâmetros (decisão 115)', async () => {
+    const u = userEvent.setup();
+    const { chamadas } = simularApi(
+      ...rotasSessao({
+        permissoes: ['lojas.ver', 'lojas.editar', 'configuracoes.ver', 'configuracoes.editar'],
+      }),
+      ...rotasBase,
+      ({ url, metodo, corpo }) =>
+        url.pathname === `/api/lojas/${LOJA}`
+          ? { corpo: metodo === 'PUT' ? { ...detalhe, ...(corpo as object), versao: 8 } : detalhe }
+          : undefined,
+      ({ url, metodo }) =>
+        url.pathname === '/api/configuracoes'
+          ? {
+              corpo:
+                metodo === 'PUT'
+                  ? []
+                  : [
+                      {
+                        chave: 'pdv.fechamento_cego',
+                        valor: true,
+                        valorEmpresa: true,
+                        valorLoja: true,
+                        padrao: true,
+                        loja: true,
+                        pdv: true,
+                        segredo: false,
+                        lojasSobrepondo: 0,
+                      },
+                    ],
+            }
+          : undefined,
+    );
+    renderizarComSessao(
+      <FormularioLoja />,
+      `/cadastros/lojas/${LOJA}/parametros`,
+      'cadastros/lojas/:id/:aba?',
+    );
+    const parametro = PARAMETROS_LOJA.find((i) => i.chave === 'pdv.fechamento_cego')!;
+    await u.click(await screen.findByRole('switch', { name: parametro.rotulo }));
+    await u.click(screen.getByRole('tab', { name: 'Dados Gerais' }));
+    expect(screen.queryByText('Descartar alterações?')).not.toBeInTheDocument();
+    await u.type(await screen.findByRole('textbox', { name: /^Nome( \*)?$/ }), ' Centro');
+    await u.click(screen.getByRole('button', { name: /Salvar/ }));
+    await waitFor(() => expect(chamadas.filter((c) => c.metodo === 'PUT')).toHaveLength(2));
+    const [loja, parametros] = chamadas.filter((c) => c.metodo === 'PUT');
+    expect(loja!.corpo).toMatchObject({ nome: 'Loja 1 Centro', versao: 7 });
+    expect(parametros!.corpo).toEqual({ lojaId: LOJA, valores: { 'pdv.fechamento_cego': false } });
   }, 30_000);
 
   /** O cadastro do logotipo gravado na loja (`GET /api/arquivos/:id`), com as variantes dadas. */

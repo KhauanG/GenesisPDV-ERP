@@ -366,6 +366,26 @@ describe('Acerto de Estoque (ERP 13.5)', () => {
     expect(chamadas.some((c) => c.metodo === 'POST' && c.url.pathname === '/api/acertos')).toBe(false);
   });
 
+  it('"1.000" contado é recusado com a mensagem de como escrever, sem chamar a API (gravava 1 unidade)', async () => {
+    const usuario = userEvent.setup();
+    const { chamadas } = simularApi(...sessao(), ...referencias, ({ url }) =>
+      url.pathname === `/api/acertos/${ACERTO}` ? { corpo: detalhe() } : undefined,
+    );
+    renderizarFormulario(`/estoque/acertos/${ACERTO}`);
+    const grade = await screen.findByRole('table', { name: 'Itens do acerto' });
+    const quantidade = within(grade).getByLabelText('Contado da linha 1');
+    await usuario.clear(quantidade);
+    await usuario.type(quantidade, '1.000');
+    await usuario.click(screen.getByRole('button', { name: 'Salvar' }));
+    await waitFor(() =>
+      expect(quantidade).toHaveAttribute(
+        'title',
+        'Escreva 1000 (sem o ponto de milhar) ou 1,000 (com casas decimais)',
+      ),
+    );
+    expect(chamadas.some((c) => c.metodo === 'PUT')).toBe(false);
+  }, 20_000);
+
   it('rascunho "Definir": diferença da contagem e Efetivar com a versão', async () => {
     const usuario = userEvent.setup();
     let efetivado = false;

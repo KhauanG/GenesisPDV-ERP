@@ -2076,6 +2076,50 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     grupo inteiro) e `EmConstrucao.test.tsx` (pela rota real: o Financeiro geral com "Previsão: Depois da Fase 4." sem o
     "do roadmap" e a Comissão com "Quando a loja usar vendedor"; todo item não entregue com a previsão preenchida).
 
+### Correções dos defeitos achados na caça (24/12/2026)
+
+109. **O milhar com ponto e sem vírgula é recusado, com a mensagem de como escrever** (D194; ERP 1.5, 3.3). "1.000" era
+    lido como 1 (o ponto como casa decimal) na contagem, no recebimento, na transferência, na nota e no preço. A tela não
+    adivinha: `milharAmbiguo` (`packages/shared/src/campos.ts`: de 1 a 3 algarismos sem zero à esquerda e grupos de 3
+    depois do ponto) deixa o campo em erro com "Escreva 1000 (sem o ponto de milhar) ou 1,000 (com casas decimais)". "1.000,00", "1000", "1,5", "1.5"
+    e "0.500" continuam valendo. Nas grades, `lerDecimal`/`textoDecimal` devolvem nulo e `erroNumero` dá a mensagem; nos
+    formulários, `validarDigitado(schema, corpo)` liga a regra só na validação da tela. **A API não mudou**: o caixa e as
+    integrações mandam "1.500" com o ponto decimal. O número já resolvido vai com a vírgula quando seria ambíguo
+    (`semAmbiguidade`), inclusive o do `NumberInput` com 3 casas ou mais (a taxa da forma de pagamento, o desconto da
+    pessoa), que chega com o ponto decimal. Testes: `campos.spec.ts` (shared), `decimal.test.ts`, `Acertos.test.tsx`,
+    `NotasEntradaItens.test.tsx`, `FormasPagamento.test.tsx`, `Pessoas.test.tsx`.
+110. **Ajustes de permissão do usuário num estado só, gravados também pelo Salvar** (D195; ERP 11.2). Cada aba (Menus,
+    Permissões) guardava os próprios ajustes, que sumiam ao trocar de aba ou ao clicar em Salvar. `useAjustesPermissoes`
+    fica na tela: valem nas duas abas, contam como alteração não salva e o **Salvar** grava os dados e depois as
+    permissões (com a versão que o primeiro PUT devolveu); só com ajustes, os dados não são regravados. Marcar "Master"
+    descarta os ajustes (o Master tem tudo). O "Gravar permissões" da aba continua. Teste: `FormularioUsuario.test.tsx`.
+111. **O registro que chega não apaga o que está sendo digitado** (D195; ERP 1.4, 3.2). Reler o registro (o PIN, uma ação da
+    tela, a rede que volta) refazia os campos. `useRegistroNoFormulario`, usado pelo `useCadastro` (todos os cadastros),
+    pelo usuário e pela Empresa: sem edição, assume o novo; com edição e os campos gravados iguais, mantém a edição e passa a usar
+    a versão nova; com os campos mudados por outra pessoa, mantém a edição e a versão antiga (o Salvar leva o 409) e
+    mostra o aviso com "Recarregar". A troca de aba do mesmo registro não pergunta mais "Descartar alterações?" (nada se
+    perde). Testes: `registroNoFormulario.test.tsx`, `FormularioUsuario.test.tsx`.
+112. **O preço gravado aparece inteiro** (ERP 1.5). O formulário do produto e a tabela por grupo cortavam em 2 casas o
+    preço de até 4 (o custo da compra tem 4) e o Salvar regravava o arredondado. `precoParaTela` mostra 2 casas e as
+    outras quando existem ("5,99", "3,4567"); o "Usar como preço de custo" também. Teste: `Produtos.test.tsx`.
+113. **A NF-e só movimenta o que está salvo, e a vinculação não se perde** (D197; ERP 13.4). Salvar o destino, ou reler a
+    nota, recomeçava a grade; sair da tela não perguntava; e o Movimentar usava a vinculação antiga. A grade segue a regra da
+    decisão 111 (com o aviso "A vinculação gravada mudou"), comparando só o que está gravado nos itens: a sugestão, que a
+    API recalcula a cada leitura, não conta como alteração de outra pessoa; com a vinculação ou o destino por salvar, o Movimentar fica
+    desligado dizendo o que falta, e sair pergunta (`AvisoSaida`). Teste: `NotasEntradaItens.test.tsx`.
+114. **O cadastro em massa repetido não soma o estoque de novo** (D196; ERP 8.3; README da API › decisão 261). A tela dá
+    um id a cada grade (`gravacaoId`) e o repete quando a resposta não chega; ele só muda depois de gravar ou de Limpar. O
+    id sai do `novoUuid` (`crypto.getRandomValues`: o `randomUUID` não existe fora de HTTPS). Teste:
+    `CadastroEmMassa.test.tsx`.
+115. **Configurações e Lojas › Parâmetros não perdem a edição** (D198; ERP 9, 10.3.9). Em Configurações, trocar de aba ou sair com
+    algo por gravar pergunta antes (cada aba tem o próprio Gravar). Na loja, a aba Parâmetros fica montada ao trocar de
+    aba, conta como alteração não salva, e o **Salvar** grava a loja e depois os parâmetros, pela própria aba (o erro, a
+    trava da versão do PDV e a confirmação aparecem nela). Os `Tabs` com aba que fica montada usam
+    `keepMountedMode="display-none"`: o padrão do Mantine (`activity`) desliga os efeitos do painel escondido, e a
+    pendência sumiria. Testes: `Configuracoes.test.tsx`, `Lojas.test.tsx`.
+
+### Fase 3 – PR-23 promoções
+
 116. **Tela de Promoções** (Fase 3, F3-B34; ERP 8.8; README da API › decisão 262; D166, padrão até a confirmação do
     dono; `src/paginas/produtos/Promocoes.tsx`). Listagem com Nome, Tipo (e a regra numa frase: "Leve 3, pague 2"),
     Situação, Vigência, Dias e horário, Lojas, Prioridade e Acumulativa; o "Ativo" da especificação é a situação

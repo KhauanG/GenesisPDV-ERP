@@ -3,7 +3,7 @@ import { Alert, Grid, Stack, TextInput, Title } from '@mantine/core';
 import { useForm } from '@mantine/form';
 import { notifications } from '@mantine/notifications';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { apiErp } from '../../api/clientes';
 import { ErroRequisicao } from '../../api/http';
 import { usePode } from '../../auth/permissoes';
@@ -16,6 +16,7 @@ import {
   type ValoresEndereco,
 } from '../../componentes/campos/CamposEndereco';
 import { FormularioEntidade } from '../../componentes/FormularioEntidade';
+import { useRegistroNoFormulario } from '../../componentes/registroNoFormulario';
 import { errosDaApi, errosDoZod } from '../../util/erros';
 
 interface Valores extends ValoresEndereco, Record<string, unknown> {
@@ -43,6 +44,19 @@ const VAZIO: Valores = {
   fusoHorario: 'America/Sao_Paulo',
 };
 
+const paraValores = (e: EmpresaDetalhe): Valores => ({
+  ...enderecoParaForm(e),
+  razaoSocial: e.razaoSocial,
+  nomeFantasia: e.nomeFantasia ?? '',
+  cnpj: formatarCpfCnpj(e.cnpj),
+  ie: e.ie ?? '',
+  inscricaoMunicipal: e.inscricaoMunicipal ?? '',
+  telefone: e.telefone ?? '',
+  email: e.email ?? '',
+  emailContador: e.emailContador ?? '',
+  fusoHorario: e.fusoHorario,
+});
+
 /** Cadastros › Empresa (ERP 10.1): formulário único; CNPJ só o Master altera. */
 export function Empresa() {
   const pode = usePode();
@@ -52,33 +66,14 @@ export function Empresa() {
   const form = useForm<Valores>({ mode: 'controlled', initialValues: VAZIO });
   const registro = useQuery({ queryKey: ['empresa'], queryFn: () => apiErp.get<EmpresaDetalhe>('/empresa') });
 
-  const carregar = (e: EmpresaDetalhe) => {
-    const v: Valores = {
-      ...enderecoParaForm(e),
-      razaoSocial: e.razaoSocial,
-      nomeFantasia: e.nomeFantasia ?? '',
-      cnpj: formatarCpfCnpj(e.cnpj),
-      ie: e.ie ?? '',
-      inscricaoMunicipal: e.inscricaoMunicipal ?? '',
-      telefone: e.telefone ?? '',
-      email: e.email ?? '',
-      emailContador: e.emailContador ?? '',
-      fusoHorario: e.fusoHorario,
-    };
-    form.setValues(v);
-    form.resetDirty(v);
-  };
-  useEffect(() => {
-    if (registro.data) carregar(registro.data);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [registro.data]);
+  const noFormulario = useRegistroNoFormulario({ dados: registro.data, form, paraValores });
 
   const gravar = useMutation({
     mutationFn: (corpo: unknown) => apiErp.put<EmpresaDetalhe>('/empresa', corpo),
     onSuccess: (d) => {
       setErro(null);
       queryClient.setQueryData(['empresa'], d);
-      carregar(d);
+      noFormulario.aplicar(d);
       notifications.show({ color: 'green', message: 'Empresa gravada' });
     },
     onError: (e) => {
@@ -89,7 +84,7 @@ export function Empresa() {
 
   function salvar() {
     const v = form.getValues();
-    const corpo = { ...v, ...enderecoParaApi(v), versao: registro.data?.versao };
+    const corpo = { ...v, ...enderecoParaApi(v), versao: noFormulario.versao };
     const r = alterarEmpresaSchema.safeParse(corpo);
     if (!r.success) return form.setErrors(errosDoZod(r.error));
     gravar.mutate(corpo);
@@ -109,10 +104,10 @@ export function Empresa() {
       sujo={form.isDirty()}
       rotaVoltar="/"
       aoSalvar={salvar}
-      erro={erro}
+      erro={noFormulario.erroCom(erro)}
       aoRecarregar={() => {
         setErro(null);
-        void registro.refetch();
+        void registro.refetch().then((r) => r.data && noFormulario.aplicar(r.data));
       }}
       historico={e ? { entidade: 'empresa', registroId: e.id } : undefined}
       abas={[

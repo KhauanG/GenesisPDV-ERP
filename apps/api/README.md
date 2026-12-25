@@ -1313,15 +1313,15 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      próprio protocolo (`eventos_recebidos`, `entidades_evento`) continua exceção não classificada. Antes, uma FK ou
      unicidade quebrada parava o lote duas vezes antes de virar `ERRO_INTERNO`. O SQLSTATE é lido pelo
      `erroDoDriver` (`src/database/erro-postgres.ts`), que desce até o erro do `pg` por trás do `DrizzleQueryError`:
-     toda consulta feita pelo `tx` do Drizzle chega embrulhada, com o código só em `.cause`. O mesmo vale para o
-     `semParticao` e para as repetições de `transacao()` em 40P01/40001 (`src/tenancy/tenancy.ts`). O `detail` do
+     toda consulta feita pelo `tx` do Drizzle chega embrulhada, com o código só em `.cause`. O mesmo vale para
+     as repetições de `transacao()` em 40P01/40001 (`src/tenancy/tenancy.ts`). O `detail` do
      PostgreSQL nunca é guardado: traz os valores da chave (CPF…) e, no 23514, a linha inteira, e `resultado` fica
      depois da anulação do `payload` aos 13 meses (D19). Pela mesma razão o `ERRO_INTERNO` grava em `erro_mensagem`
      só a mensagem do PostgreSQL, sem o SQL e os parâmetros que o `DrizzleQueryError` põe na dele.
 127. **Auditoria comum e medição da trava** (crítica da 1C, itens 6 e 18). `registrarAuditoriaPdv`
      (`src/sync/handlers/comum.ts`) é a gravação de `auditoria` dos handlers (rodapé da SYNC 10.1): `origem = 'pdv'`,
-     `evento_id`, terminal, loja, IP, usuário do envelope por padrão, `antes`/`depois` mascarados, partição
-     inexistente → `PAYLOAD_INVALIDO`. O `terminal.configuracao_alterada` já a usa; o `auditoria.registros` continua
+     `evento_id`, terminal, loja, IP, usuário do envelope por padrão, `antes`/`depois` mascarados; data sem
+     partição → a linha com a hora de agora e a do caixa em `depois` (decisão 254; antes, `PAYLOAD_INVALIDO`). O `terminal.configuracao_alterada` já a usa; o `auditoria.registros` continua
      gravando os registros do próprio PDV com os ids locais. O `ContextoHandler` ganhou `c` (SQL cru na mesma
      transação) e passou a receber `TerminalDoEvento`. `MedidorTravaVersao` (`servicos.push.medidorTrava`) guarda,
      por processo, as últimas 2.000 durações de `fn_trava_versao()` até o `commit` de cada evento aplicado no push,
@@ -3393,8 +3393,8 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      preço de custo fica, como o formulário do produto descarta o `precoCusto` de quem não vê o custo e o acerto
      ignora o custo digitado (decisão 99); o `sempre` é decisão do dono pela chave e vale para todos (a revisão do
      F2-B15 tirou a pergunta "às cegas", com o atual e o novo nulos, que deixava sobrescrever o preço de custo manual
-     sem vê-lo, contra a D49). O custo levado é o do **último item** do produto no documento (o mesmo do
-     `ultimo_custo_compra` do saldo). **Fornecedor**: em todos os vínculos vivos do fornecedor com o produto (sem variação), `ultimo_custo` e
+     sem vê-lo, contra a D49). O custo levado é o da compra do produto, **ponderado** pelas linhas dele no
+     documento (decisão 255; era o do último item, que a bonificação zerava). **Fornecedor**: em todos os vínculos vivos do fornecedor com o produto (sem variação), `ultimo_custo` e
      `ultima_compra_em` pela **data do documento**, sem voltar para trás (o recebimento mais antigo movimentado depois
      não troca o último custo); a unidade e o fator da compra só no vínculo **sem código** (o com código é o que a NF-e
      aprendeu do `cProd`, com a embalagem dela); sem vínculo, cria um sem código (principal se o produto não tem
@@ -3998,7 +3998,7 @@ automático e "Restaurar backup" já na 1C, sem cifra).
        pelas chaves de agora).
      - **Vínculo aprendido** (`aprenderVinculosPorCodigo` no núcleo; o item da NF-e leva o cProd em `codigoFornecedor`):
        para cada cProd (o último item, se ele se repete), o vínculo fornecedor + código aponta para o produto, o fator e a
-       uCom **confirmados nesta nota**, com o custo do item e o dia da emissão no fuso da loja como "última compra", em
+       uCom **confirmados nesta nota**, com o custo ponderado das linhas do código (decisão 255) e o dia da emissão no fuso da loja como "última compra", em
        quatro passos por bloco de 500: (0) o **código ligado na vinculação a outro produto** sai do produto antigo como no
        "mover vínculo" do cadastro (decisão 158; decisão técnica da revisão do bloco, para a NF-e não ser um atalho que
        altera outro cadastro sem a permissão nem o registro): exige **`produtos.editar`** — sem ela, 403 em
@@ -7058,7 +7058,7 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      alteração", ou "Atualizar" só no estoque quando "Atualizar estoque" está ligado (o saldo ainda não foi acertado); a
      linha sem nenhuma dessas chaves (granel, serviço; o modelo do ERP não traz a coluna `codigo`) volta "Criar" e seria
      duplicada. Cliente: Id → CPF/CNPJ → código, mas o código da planilha não é gravado no cliente novo, então o cliente
-     sem CPF/CNPJ que já entrou volta "Criar" (duplicaria) e o código pode apontar outro cliente ("Atualizar" errado). A
+     sem CPF/CNPJ que já entrou volta "Criar" (duplicaria) e o código pode apontar outro cliente (desde a decisão 256, com outro nome a linha é recusada). A
      mensagem diz isso e pede para tirar essas linhas da planilha. **Log**: os eventos `error` (antes iam para um
      `aoErro` que ninguém passava) e `warning` do pg-boss vão para o `Logger` do Nest (`FilaTrabalhos`), só com a
      mensagem do pg-boss, o tipo, a fila e os ids dos jobs (o resto do `data` traz SQL e números internos); cada tarefa
@@ -9170,6 +9170,74 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      `configuracao.spec.ts`: ausente e vazia = nula, a origem aceita (também em produção), as recusadas (sem esquema,
      `ftp`, com caminho, consulta, fragmento e usuário) e a recusa sem o estilo caminho. O download de ponta a ponta (Traefik v3.7.10, a imagem do ERP e o RustFS
      1.0.4) foi ensaiado na sessão (README de `infra/producao`, BV-B4); o teste local da stack é do BV-B6.
+
+### Correções dos defeitos achados na caça (24/12/2026)
+
+Defeitos confirmados na `main` por uma caça adversarial; as escolhas de comportamento são as mais conservadoras (padrão
+pela recomendação, aval do dono de 24/12/2026).
+
+254. **A data sem partição da `auditoria` não derruba mais o evento do caixa** (D190; SYNC 11.2, 12.4). A tabela só tem
+     partições de alguns meses para trás e até 12 à frente, e toda aplicação grava uma linha com a hora do caixa: com o
+     relógio do computador em 01/01/2020, o turno inteiro ia a `erro` (`PAYLOAD_INVALIDO`) e o "Reprocessar" falhava
+     sempre, enquanto o `RELOGIO_SUSPEITO` dizia que os dados tinham sido aplicados. `horasAuditoriaPdv`
+     (`src/sync/handlers/comum.ts`) confere **antes do insert** se a partição do mês existe (o erro do PostgreSQL
+     abortaria a transação); sem ela, a linha de auditoria fica com a hora de agora e leva a do caixa em
+     `depois.ocorrido_em_caixa` (a lacuna recuperada já usava a hora de agora pela mesma razão). Só a **auditoria** muda
+     de hora: a venda, o caixa, o cancelamento e o estoque ficam com a do caixa. Vale também para os registros do
+     `auditoria.registros`; como a chave da tabela é (id, hora), os que ficaram com a hora de agora são procurados pelo
+     id antes de gravar (o mesmo registro em dois eventos continua uma linha só). Os eventos já parados por isso entram
+     com "Reprocessar". Testes: `aplicacao-eventos.test.ts` (2001, com a idempotência) e `venda-eventos.test.ts` (o turno
+     e a venda de 2020 e de três anos à frente).
+255. **O custo da compra de um produto em várias linhas é o ponderado** (D191; ERP 13.3, 13.4; decisão 160).
+     `custoCompraPorProduto` (`src/entradas/entrada.ts`) soma custo × quantidade das linhas do produto no documento e
+     divide pela quantidade: é o que vai ao preço de custo do cadastro, à pergunta dele e ao último custo do fornecedor
+     (no vínculo com código, as linhas do mesmo cProd e do mesmo produto). Antes valia o último item: 120 latas a R$ 3,00
+     mais 12 bonificadas levavam o preço de custo a R$ 0,00, agora R$ 2,7273. A unidade e o fator continuam os do último
+     item, e cada movimento entra com o custo da linha dele (o custo médio já era certo). O produto **só** com linhas de
+     custo zero continua com o custo zero, como antes. Testes: `recebimento-movimentar.test.ts` e
+     `notas-entrada-movimentar.test.ts`.
+256. **Importação de clientes: o código sozinho não troca o cadastro de outra pessoa** (D192; ERP 8.6). O número do cliente
+     do Nuvem3 (`IdPessoa`, `Cod cliente`, `Id cliente`) deixou de ser lido como o código daqui: a coluna aparece entre as
+     ignoradas, com o motivo. A linha achada só pelo código (sem Id e sem o CPF/CNPJ cadastrado) é conferida quando traz o
+     nome ou um CPF/CNPJ válido: o mesmo nome (`nomesDaMesmaPessoa` do shared, mais rígido que o dos produtos: o primeiro
+     nome igual não basta; vale também o apelido) atualiza; outro nome é **erro da linha**; o mesmo nome com outro
+     CPF/CNPJ também (correção ou homônimo: quem importa decide, pelo Id); outro nome **e** outro CPF/CNPJ é pessoa nova,
+     com o aviso "Conferir código". Duas linhas no mesmo cadastro: a segunda é erro, como nos produtos.
+     **Sem `pessoas.ver`, só o CPF/CNPJ acha o cadastro**: a linha achada pelo Id (mesmo com nome ou CPF/CNPJ) ou só pelo
+     código (mesmo sem eles) é sempre recusada, com a mesma mensagem. Comparar serviria para adivinhar o cadastro,
+     e aceitar as duas chaves faria o erro de "duas linhas no mesmo cadastro" dizer qual CPF é de qual código ou Id (D63).
+     Testes: `clientes.spec.ts` e `importacao-dashboard.test.ts`.
+257. **CPF/CNPJ que perdeu o zero à esquerda no Excel** (ERP 8.6). `documentoPlanilha` (`src/importacao/clientes.ts`)
+     completa o número só de dígitos até 11 (CPF) ou 14 (CNPJ), pelo Tipo quando a planilha o traz (sem ele, o CPF
+     primeiro), e **só** quando o dígito verificador confere; com menos de 7 dígitos não tenta. O número que já tem 11
+     dígitos só vira CNPJ com o Tipo PJ: sem o Tipo é um CPF digitado errado, que fica como veio e avisa "CPF inválido"
+     (1% deles passaria no dígito do CNPJ). A busca do cadastro usa o número completado. Testes: `clientes.spec.ts`.
+258. **Quem pode entrar no ERP, escrito uma vez** (D193; ERP 2.1, 4.1, 11.2). `usuarioPodeEntrar` (`src/auth/acesso.ts`:
+     ativo, não excluído, não totem e não demitido) vale para o login, cada requisição, a renovação, o "esqueci minha
+     senha" e a regra do último Master. A **demissão** é comparada com o dia **no fuso da empresa** (como o fluxo `acesso`
+     do caixa e a manutenção), não em UTC, que fechava o ERP às 21:00 da véspera; a consulta do dia só roda para quem tem
+     a data. **Último Master**: `garantirOutroMaster` roda sempre que o Master que entra deixaria de entrar (também por
+     totem ou demissão), que recebe uma demissão para uma **data futura** ou que é excluído, e só conta como "outro" o
+     Master ativo, não totem e **sem demissão marcada** (o que tem data futura deixaria a empresa trancada naquele dia).
+     Totem e demissão entraram no que ninguém muda no próprio cadastro (403; no ERP os campos ficam desabilitados), com
+     uma exceção: o Master **limpa** a própria demissão marcada, porque o único Master não teria quem o fizesse. Testes:
+     `usuarios.test.ts` e `FormularioUsuario.test.tsx`.
+259. **A loja excluída sai das lojas permitidas** (ERP 10, 11.2). A exclusão da loja encerra as linhas de `usuarios_lojas`
+     dela, e `lojasDoUsuario` ignora a loja excluída (as linhas das que foram excluídas antes ficam, sem efeito): o
+     formulário reenviava o id escondido e a gravação recusava com "Loja inexistente ou excluída". Quem só tinha aquela
+     loja fica sem loja (a decisão 92 vale para ele) e precisa de outra para ser gravado. Teste: `usuarios.test.ts`.
+260. **O filtro "Forma de pagamento" de Vendas conta só o pagamento que vale** (ERP 15.4). O pagamento removido na tela do
+     caixa sobe `cancelado` e punha a venda (e o total dela) na forma em que não foi paga; o filtro passou a exigir
+     `aprovado` ou `estornado` (o `estornado` mantém a venda cancelada na forma em que foi paga; os totais já a deixam de
+     fora). Teste: `consultas-vendas-caixa.test.ts`.
+261. **O cadastro em massa entra uma vez por gravação** (D196; ERP 8.3; decisão 185). A tela que perdia a resposta (rede,
+     tempo esgotado) mandava a grade de novo, e a Atualização somava o estoque outra vez. O corpo ganhou `gravacaoId`
+     (uuid, opcional: a tela de antes, sem ele, grava sempre): a gravação registra na `auditoria`, na mesma transação, a
+     linha `cadastro_massa` com esse id, o resumo do corpo e o resultado. O mesmo id, do mesmo usuário, com o mesmo
+     corpo devolve o resultado gravado, sem gravar nada; com outro corpo é 409, dizendo o acerto da primeira. O reenvio
+     simultâneo espera a primeira; a gravação recusada não gasta o id. Sem migração. Teste: `cadastro-massa.test.ts`.
+
+### Fase 3 – PR-23 promoções (API)
 
 262. **Cadastro de promoções** (Fase 3, F3-B34; ERP 8.8; MD 3.6.11; PDV 11.4; D78, D79, D80; escolhas na D166, padrão
      até a confirmação do dono; `src/produtos/promocoes.controller.ts`, `promocoes-auditoria.ts`, `permissao-preco.ts`;

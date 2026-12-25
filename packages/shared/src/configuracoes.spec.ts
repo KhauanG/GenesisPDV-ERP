@@ -170,7 +170,7 @@ describe('catálogo de configurações (MD 3.1.2)', () => {
   });
 
   it('F3-B12: VERSAO_PDV_DA_CHAVE só com chaves do catálogo, versões válidas e trava só em booleanas', () => {
-    const versoes = new Set(['0.11.0', VERSAO_PDV_R3, VERSAO_PDV_R4, VERSAO_PDV_R5]);
+    const versoes = new Set(['0.11.0', VERSAO_PDV_R3, '0.14.1', VERSAO_PDV_R4, VERSAO_PDV_R5]);
     for (const [chave, v] of Object.entries(VERSAO_PDV_DA_CHAVE)) {
       const def = CONFIGURACOES_POR_CHAVE.get(chave);
       expect(def, chave).toBeDefined();
@@ -206,9 +206,11 @@ describe('catálogo de configurações (MD 3.1.2)', () => {
       chave: 'pdv.vasilhame_comodato,pdv.orcamento_pdv,pdv.vasilhame_comodato',
     });
     expect(ok.success && ok.data.chave).toEqual(['pdv.vasilhame_comodato', 'pdv.orcamento_pdv']);
-    expect(consultaTerminaisDesatualizadosSchema.safeParse({ chave: 'pdv.troco_maximo' }).success).toBe(
+    expect(consultaTerminaisDesatualizadosSchema.safeParse({ chave: 'pdv.imprime_qr_pix' }).success).toBe(
       false,
     );
+    // O caixa passou a ler o troco máximo na 0.14.1 (README do PDV › decisão 119).
+    expect(VERSAO_PDV_DA_CHAVE['pdv.troco_maximo']).toEqual({ versao: '0.14.1', trava: false });
     expect(consultaTerminaisDesatualizadosSchema.safeParse({ chave: '' }).success).toBe(false);
     // O que vem do protótipo do objeto não é chave com versão (o `in` deixaria passar e a comparação daria 500).
     for (const c of ['toString', 'constructor', '__proto__', 'hasOwnProperty', 'valueOf']) {

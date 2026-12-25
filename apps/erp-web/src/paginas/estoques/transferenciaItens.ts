@@ -10,7 +10,7 @@ import {
   type TipoProduto,
   type TratamentoDivergenciaTransferencia,
 } from '@genesis/shared';
-import { formatarDecimal, textoDecimal } from '../../componentes/grade/decimal';
+import { erroNumero, formatarDecimal, semAmbiguidade, textoDecimal } from '../../componentes/grade/decimal';
 
 /**
  * Regras puras das telas da transferência (ERP 13.7; Fase 2, F2-B27; README do ERP › decisão 64): a linha da grade
@@ -70,7 +70,7 @@ export function itemTransferenciaParaApi(l: LinhaTransferencia) {
     produtoId: l.produto?.id ?? '',
     variacaoId: null,
     loteId: l.loteId || null,
-    quantidade: textoDecimal(l.quantidade) ?? l.quantidade,
+    quantidade: semAmbiguidade(textoDecimal(l.quantidade)) ?? l.quantidade,
   };
 }
 
@@ -92,7 +92,7 @@ export function errosLinhaTransferencia(
   else if (!TIPOS_TRANSFERENCIA.includes(l.produto.tipo)) e.produto = 'Tipo de produto sem estoque próprio';
   else if (!l.produto.controlaEstoque) e.produto = 'Produto sem controle de estoque';
   const q = textoDecimal(l.quantidade);
-  if (q === null || !dec(q).gt(0)) e.quantidade = 'Quantidade maior que zero';
+  if (q === null || !dec(q).gt(0)) e.quantidade = erroNumero(l.quantidade, 'Quantidade maior que zero');
   else if (l.produto && !l.produto.permiteFracao && !dec(q).isInteger())
     e.quantidade = 'O produto não aceita quantidade fracionada';
   return e;
@@ -222,7 +222,8 @@ export const linhasConferencia = (itens: readonly ItemTransferenciaDetalhe[]): L
 
 export function errosConferencia(l: LinhaConferencia): Partial<Record<'recebida', string>> {
   const q = textoDecimal(l.recebida);
-  if (q === null) return { recebida: 'Informe a quantidade recebida (0 se não chegou)' };
+  if (q === null)
+    return { recebida: erroNumero(l.recebida, 'Informe a quantidade recebida (0 se não chegou)') };
   if (dec(q).lt(0)) return { recebida: 'Quantidade inválida' };
   if (dec(q).gt(l.item.quantidadeEnviada))
     return {

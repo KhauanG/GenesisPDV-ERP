@@ -1345,6 +1345,11 @@ export type LinhaCadastroMassa = z.output<typeof linhaCadastroMassaSchema>;
 /** `POST /produtos/cadastro-em-massa`: tudo numa transação (ou nada), até `LIMITE_LINHAS_CADASTRO_MASSA` linhas. */
 export const cadastroMassaSchema = z
   .object({
+    /**
+     * A gravação (gerada na tela, reenviada igual enquanto a resposta não chega; D196): a API grava cada uma uma vez só
+     * e devolve o resultado já gravado na repetição. Sem ela (tela antiga), grava sempre.
+     */
+    gravacaoId: z.uuid().optional(),
     estoqueId: z.uuid('Escolha o estoque'),
     linhas: z
       .array(linhaCadastroMassaSchema)

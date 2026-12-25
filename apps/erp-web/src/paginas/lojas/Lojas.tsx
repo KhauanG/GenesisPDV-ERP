@@ -31,7 +31,7 @@ import {
 import { useForm } from '@mantine/form';
 import { IconInfoCircle } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { apiErp } from '../../api/clientes';
 import { query } from '../../api/http';
@@ -48,7 +48,7 @@ import {
 import { tiposELimiteArquivo, UploadArquivo, useInfoArquivo } from '../../componentes/campos/UploadArquivo';
 import { FormularioEntidade } from '../../componentes/FormularioEntidade';
 import { Listagem, type ConfigListagem } from '../../componentes/listagem/Listagem';
-import { CamposConfiguracoes } from '../configuracoes/CamposConfiguracoes';
+import { CamposConfiguracoes, type AcoesConfiguracoes } from '../configuracoes/CamposConfiguracoes';
 import {
   ABA_GERAL,
   ABA_PARAMETROS,
@@ -286,6 +286,9 @@ export function FormularioLoja() {
   const { recarregarEu } = useSessao();
   const navigate = useNavigate();
   const [abaNovo, setAbaNovo] = useState('dados');
+  // A aba Parâmetros guarda a própria edição (as configurações da loja têm outro PUT): o Salvar da tela a grava junto.
+  const [parametrosPendentes, setParametrosPendentes] = useState(false);
+  const parametros = useRef<AcoesConfiguracoes>(null);
   const form = useForm<ValoresLoja>({ mode: 'controlled', initialValues: LOJA_VAZIA });
   const setAba = (a: string) =>
     id ? navigate(`${ROTA_LOJAS}/${id}${a === 'dados' ? '' : `/${a}`}`, { replace: true }) : setAbaNovo(a);
@@ -301,8 +304,16 @@ export function FormularioLoja() {
     schemaAlterar: alterarLojaSchema,
     aoErroCampos: (campos) =>
       setAba(abaDoErro(campos, { fiscal: CAMPOS_FISCAL, anexos: CAMPOS_ANEXOS }) ?? 'dados'),
-    aoGravar: () => void recarregarEu(),
+    aoGravar: () => {
+      void recarregarEu();
+      if (parametrosPendentes) gravarParametros();
+    },
   });
+  /** Pela própria aba: o erro do campo, a trava da versão do PDV e a confirmação aparecem nela. */
+  function gravarParametros() {
+    setAba('parametros');
+    parametros.current?.gravar();
+  }
   const estoques = useQuery({
     queryKey: ['estoques', 'livres'],
     queryFn: () => apiErp.get<Pagina<EstoqueResumo>>('/estoques?situacao=ativos&tamanho=todos'),
@@ -659,10 +670,11 @@ export function FormularioLoja() {
       carregando={!c.novo && c.registro.isPending}
       salvando={c.salvando}
       somenteLeitura={somenteLeitura}
-      sujo={form.isDirty()}
+      sujo={form.isDirty() || parametrosPendentes}
       rotaVoltar={ROTA_LOJAS}
       rotaNovo={!c.novo && pode('lojas.criar') ? `${ROTA_LOJAS}/novo` : undefined}
-      aoSalvar={c.salvar}
+      // Só os Parâmetros mudaram: o cadastro da loja não é regravado.
+      aoSalvar={() => (parametrosPendentes && !form.isDirty() ? gravarParametros() : c.salvar())}
       aoExcluir={!c.novo && pode('lojas.excluir') ? c.excluir : undefined}
       erro={c.erro}
       aoRecarregar={c.recarregar}
@@ -693,11 +705,15 @@ export function FormularioLoja() {
               {
                 valor: 'parametros',
                 rotulo: 'Parâmetros',
+                manterMontada: true,
                 conteudo: pode('configuracoes.ver') ? (
                   <CamposConfiguracoes
+                    key={l.id}
                     itens={PARAMETROS_LOJA}
                     lojaId={l.id}
                     somenteLeitura={!pode('configuracoes.editar')}
+                    aoPendente={setParametrosPendentes}
+                    acoes={parametros}
                   />
                 ) : (
                   <Text c="dimmed">Você não tem permissão para ver as configurações.</Text>

@@ -10,7 +10,6 @@ import type { z } from 'zod';
 import { mascararSensiveis } from '../../auditoria/mascarar.js';
 import { auditoria } from '../../database/empresa/auditoria.js';
 import { alertas, eventosRecebidos } from '../../database/empresa/schema/index.js';
-import { erroDoDriver } from '../../database/erro-postgres.js';
 import type { ClienteEmpresa, DbEmpresa } from '../../tenancy/tenancy.js';
 import type { TerminalDoEvento } from '../aplicacao.js';
 import type { EnvelopeEvento } from '../contratos.js';
@@ -218,15 +217,46 @@ export function versoesAnunciadas(catalogo: CatalogoHandlers): Record<string, nu
   return saida;
 }
 
-/**
- * Partição de `auditoria` inexistente para a data (relógio muito errado): erro de regra, não falha transitória. Lê o
- * erro do driver: o `tx.insert` do Drizzle chega embrulhado em `DrizzleQueryError` ("Failed query…", `.cause`).
- */
-export function semParticao(e: unknown): boolean {
-  const { code, message } = erroDoDriver(e);
-  return code === '23514' && /partition/i.test(message ?? '');
+/** Partição mensal (UTC) de `auditoria` em que a data cai, como a `fn_auditoria_garantir_particoes` a nomeia. */
+const nomeParticaoAuditoria = (d: Date) =>
+  `auditoria_${String(d.getUTCFullYear()).padStart(4, '0')}_${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+
+/** A hora gravada em `auditoria` e, quando não é a do caixa, a hora do caixa (`null` = a gravada é a do caixa). */
+export interface HoraAuditoriaPdv {
+  ocorridoEm: Date;
+  horaDoCaixa: string | null;
 }
 
+/**
+ * A hora de cada linha de auditoria do caixa (README da API › decisão 254; D190). A tabela só tem partições de alguns
+ * meses para trás e até 12 à frente: com o relógio do caixa errado (bateria da placa-mãe, Windows em 01/01/2020), a
+ * linha não cabe em nenhuma, e a SYNC 12.4 manda **aplicar** o evento (com o `RELOGIO_SUSPEITO`). Essa linha é gravada
+ * com a hora de agora e leva a do caixa em `depois.ocorrido_em_caixa`; o fato (venda, caixa, cancelamento) fica com a
+ * hora dele. Decidido antes do insert: o erro de partição do PostgreSQL abortaria a transação do evento.
+ */
+export async function horasAuditoriaPdv(tx: DbEmpresa, datas: readonly Date[]): Promise<HoraAuditoriaPdv[]> {
+  const nomes = [...new Set(datas.map(nomeParticaoAuditoria))];
+  if (!nomes.length) return [];
+  const { rows } = await tx.execute<{ nome: string }>(sql`
+    select n.nome from unnest(${`{${nomes.join(',')}}`}::text[]) as n(nome) where to_regclass(n.nome) is not null`);
+  const existentes = new Set(rows.map((r) => r.nome));
+  const agora = new Date();
+  return datas.map((d) =>
+    existentes.has(nomeParticaoAuditoria(d))
+      ? { ocorridoEm: d, horaDoCaixa: null }
+      : { ocorridoEm: agora, horaDoCaixa: d.toISOString() },
+  );
+}
+
+/** O `depois` da linha com a hora do caixa, quando ela não pôde ser a da linha (`horasAuditoriaPdv`). */
+export function comHoraDoCaixa(depois: unknown, hora: HoraAuditoriaPdv): unknown {
+  if (hora.horaDoCaixa === null) return depois;
+  const objeto = typeof depois === 'object' && depois !== null && !Array.isArray(depois);
+  return {
+    ...(objeto ? depois : depois === undefined || depois === null ? {} : { valor: depois }),
+    ocorrido_em_caixa: hora.horaDoCaixa,
+  };
+}
 export interface RegistroAuditoriaPdv {
   entidade: string;
   registroId?: string | null;
@@ -245,36 +275,34 @@ export interface RegistroAuditoriaPdv {
 /**
  * Rodapé da SYNC 10.1: toda aplicação grava `auditoria` com `origem = 'pdv'`, o terminal, a loja e o `evento_id`.
  * Um só lugar para isso, em vez de cada handler montar a linha: `antes`/`depois` passam por `mascararSensiveis` e a
- * descrição é cortada no limite da coluna. Data fora das partições → `PAYLOAD_INVALIDO`.
+ * descrição é cortada no limite da coluna. Data fora das partições: a linha fica com a hora de agora e a do caixa em
+ * `depois` (`horasAuditoriaPdv`), sem derrubar o fato.
  */
 export async function registrarAuditoriaPdv(
   { tx, evento, terminal }: Pick<ContextoHandler, 'tx' | 'evento' | 'terminal'>,
   r: RegistroAuditoriaPdv,
 ): Promise<string> {
   const id = uuidv7();
-  try {
-    await tx.insert(auditoria).values({
-      id,
-      ocorridoEm: r.ocorridoEm ?? new Date(evento.ocorrido_em),
-      origem: 'pdv',
-      usuarioId: r.usuarioId === undefined ? (evento.usuario_id ?? null) : r.usuarioId,
-      autorizadoPorId: r.autorizadoPorId ?? null,
-      terminalId: terminal.terminalId,
-      lojaId: terminal.lojaId,
-      entidade: r.entidade,
-      registroId: r.registroId ?? null,
-      acao: r.acao,
-      localizacao: r.localizacao ?? null,
-      descricao: r.descricao?.slice(0, 2000) ?? null,
-      antes: r.antes === undefined ? null : mascararSensiveis(r.antes),
-      depois: r.depois === undefined ? null : mascararSensiveis(r.depois),
-      ip: terminal.ip,
-      eventoId: evento.evento_id,
-    });
-  } catch (e) {
-    if (semParticao(e)) throw new ErroRegraEvento('PAYLOAD_INVALIDO', 'ocorrido_em fora do período aceito.');
-    throw e;
-  }
+  const [hora] = await horasAuditoriaPdv(tx, [r.ocorridoEm ?? new Date(evento.ocorrido_em)]);
+  const depois = comHoraDoCaixa(r.depois, hora!);
+  await tx.insert(auditoria).values({
+    id,
+    ocorridoEm: hora!.ocorridoEm,
+    origem: 'pdv',
+    usuarioId: r.usuarioId === undefined ? (evento.usuario_id ?? null) : r.usuarioId,
+    autorizadoPorId: r.autorizadoPorId ?? null,
+    terminalId: terminal.terminalId,
+    lojaId: terminal.lojaId,
+    entidade: r.entidade,
+    registroId: r.registroId ?? null,
+    acao: r.acao,
+    localizacao: r.localizacao ?? null,
+    descricao: r.descricao?.slice(0, 2000) ?? null,
+    antes: r.antes === undefined ? null : mascararSensiveis(r.antes),
+    depois: depois === undefined ? null : mascararSensiveis(depois),
+    ip: terminal.ip,
+    eventoId: evento.evento_id,
+  });
   return id;
 }
 

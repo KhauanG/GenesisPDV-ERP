@@ -42,7 +42,7 @@ import { Listagem, type ConfigListagem } from '../../componentes/listagem/Listag
 import { SeletorProduto } from '../../componentes/seletores/SeletorProduto';
 import { NaoEncontrado } from '../Erros';
 import { AvisoPrecoVolume } from './FormularioProduto';
-import { decimalParaTela, novaChave, numero, type FaixaForm } from './valores';
+import { decimalParaTela, novaChave, numero, precoParaTela, type FaixaForm } from './valores';
 
 export const ROTA_GRUPOS_PRECO = '/produtos/grupos-preco';
 
@@ -132,7 +132,7 @@ function paraValores(g: GrupoPrecoDetalhe): ValoresGrupo {
       lojaId: f.lojaId ?? '',
       quantidadeInicial: decimalParaTela(f.quantidadeInicial, 3),
       quantidadeFinal: decimalParaTela(f.quantidadeFinal, 3),
-      preco: decimalParaTela(f.preco),
+      preco: precoParaTela(f.preco),
     })),
     produtos: g.produtos,
   };

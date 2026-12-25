@@ -51,6 +51,7 @@ import {
   type ValoresEndereco,
 } from '../../componentes/campos/CamposEndereco';
 import { FormularioEntidade } from '../../componentes/FormularioEntidade';
+import { semAmbiguidade } from '../../componentes/grade/decimal';
 import { Listagem, type ConfigListagem } from '../../componentes/listagem/Listagem';
 import { NaoEncontrado } from '../Erros';
 
@@ -270,7 +271,8 @@ export function corpoPessoa(v: ValoresPessoa): Record<string, unknown> {
   return {
     ...v,
     limiteCompras: v.limiteCompras === '' ? null : String(v.limiteCompras),
-    descontoPct: String(v.descontoPct === '' ? 0 : v.descontoPct),
+    // O gravado pode ter 3 casas (1.255 = 1,255%, que não é mil; README, decisão 109).
+    descontoPct: semAmbiguidade(String(v.descontoPct === '' ? 0 : v.descontoPct)),
     sexo: v.tipo === 'PJ' ? 'N' : v.sexo,
     enderecos: v.enderecos.map((e) => ({ ...e, ...enderecoParaApi(e) })),
     telefones: v.telefones.map((t) => ({ ...t, ddd: '' })),

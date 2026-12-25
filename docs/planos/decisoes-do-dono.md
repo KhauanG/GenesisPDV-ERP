@@ -675,6 +675,42 @@ libera o merge nem o comando da mudança na VPS, que serão pedidos à parte.
   conferido pelo dono em dezembro de 2026: nada a criar, só conferir com `free -h`; README de `infra/producao` ›
   Banco e arquivos na VPS.)
 
+## Correções dos defeitos achados na caça (24/12/2026)
+
+Escolhas de comportamento das correções, com a opção mais conservadora (padrão pela recomendação, aval do dono de
+24/12/2026). Se o dono preferir outra, basta responder com o número.
+
+- **D190 = (A)** — Caixa com a data do computador muito errada: as vendas entram no ERP com a hora do caixa e o alerta do
+  relógio; só a linha da auditoria fica com a hora em que chegaram, com a do caixa ao lado. (README da API › decisão 254)
+- **D191 = (A)** — Produto em mais de uma linha da compra (ex.: bonificação): o preço de custo e o último custo do
+  fornecedor são os da compra inteira, ponderados pela quantidade. (decisão 255)
+- **D192 = (A)** — Importação de clientes: o código da planilha só acha o cadastro quando o nome também é o dele; com
+  outro nome a linha é recusada (ou vira pessoa nova, se o CPF/CNPJ também é outro). O número do cliente do Nuvem3 não é
+  usado. Nota (revisão de segurança, 25/12/2026): quem não tem "Pessoas: Ver" só altera um cadastro pelo CPF/CNPJ; a
+  linha com o Id, ou só com o código, é recusada, para a prévia não dizer qual CPF é de qual código. (decisão 256)
+- **D193 = (A)** — Ninguém marca demissão ou totem no próprio cadastro, e a empresa sempre fica com um Master que
+  consegue entrar, também no dia de uma demissão marcada para depois: para tirar um Master, precisa sobrar outro sem
+  demissão marcada. Só o Master pode limpar a própria demissão. (decisão 258)
+- **D194 = (A)** — "1.000" digitado no ERP sem vírgula: a tela não grava e pede para escrever 1000 ou 1,000 (antes virava
+  1 unidade, ou R$ 1,00). (README do ERP › decisão 109)
+- **D195 = (A)** — Cadastro de usuário: o Salvar grava também as permissões mexidas nas abas; definir o PIN, ou outra
+  pessoa gravar, não apaga o que está sendo digitado, em nenhum cadastro. (decisões 110 e 111)
+- **D196 = (A)** — Cadastro em massa: se a internet cair na hora de gravar, clicar em Gravar de novo não soma o estoque
+  duas vezes. Se a grade foi mexida nesse meio-tempo, o sistema recusa e mostra o acerto que já entrou. (decisão 114)
+- **D197 = (A)** — NF-e: com itens ou destino alterados e não salvos, o Movimentar fica desligado até salvar. (decisão 113)
+- **D198 = (A)** — Configurações: trocar de aba com algo por gravar pergunta antes. Lojas: o Salvar grava também a aba
+  Parâmetros. (decisão 115)
+- **D199 = (A)** — "1.500" digitado num valor em dinheiro no caixa: o PDV não aceita e pede 1500 ou 1.500,00 (antes virava
+  R$ 1,50). Peso e quantidade não mudam. (README do PDV › decisão 118)
+- **D275 = (A)** — Troco acima de R$ 500,00 (o valor muda em Configurações › PDV): o caixa pergunta e só a tecla S
+  confirma. Troco de mais de R$ 99.999,99 é recusado: é código de barras lido no campo do valor. (decisão 119)
+- **D276 = (A)** — Se a luz cair logo depois do pagamento, a venda volta marcada como paga e o F10 fecha, sem cobrar de
+  novo. (decisão 120)
+- **D277 = (A)** — O casco cobrado não sai pelo F4: o operador informa os cascos trazidos no produto cheio. (decisão 121)
+- **D278 = (A)** — Backup do caixa: todos os dos últimos 7 dias e um de cada uma das 4 semanas anteriores. (decisão 122)
+- **D279 = (A)** — Cartão que pede supervisor: o PIN vem antes de passar o cartão, não depois. No crédito parcelado, vem
+  depois da escolha das parcelas, para o supervisor ver o valor que será cobrado. (decisão 124)
+
 ## Revisão do plano da Fase 3 — PR-24 a PR-30 (24/12/2026)
 
 A auditoria dos planos do PR-24 ao PR-30 (`docs/planos/fase3-plano.md`) achou contradições e pontos que o plano não respondia. O dono

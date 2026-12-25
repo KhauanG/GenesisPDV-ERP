@@ -308,9 +308,9 @@ public sealed class ServicoBackup(
     private async Task LacoAsync(CancellationToken ct)
     {
         var passo = TimeSpan.FromTicks(Math.Clamp(backup.Opcoes.Intervalo.Ticks / 24, TimeSpan.FromSeconds(1).Ticks, TimeSpan.FromMinutes(5).Ticks));
-        try
+        while (!ct.IsCancellationRequested)
         {
-            while (!ct.IsCancellationRequested)
+            try
             {
                 await Task.Delay(passo, ct);
                 if (await DevidoAsync(ct))
@@ -318,17 +318,23 @@ public sealed class ServicoBackup(
                     await TentarAsync(MotivosBackup.Periodico, ct);
                 }
             }
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-        }
-        catch (Exception e)
-        {
-            log.LogError(e, "Laço do backup periódico parou");
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception e)
+            {
+                // Uma leitura que falhou (o banco ocupado) não desliga o backup do dia: o próximo passo confere de novo.
+                log.LogError(e, "Conferência do backup periódico falhou; nova tentativa em {Passo}", passo);
+            }
         }
     }
 
-    /// <summary>Backup periódico devido: caixa aberto e o último backup há pelo menos um intervalo (ou nenhum).</summary>
+    /// <summary>
+    /// Backup periódico devido: caixa aberto e o último backup há pelo menos um intervalo (ou nenhum). O último backup "no
+    /// futuro" também deve: o relógio do computador foi acertado para trás, e esperar a hora chegar deixaria o caixa horas (ou
+    /// anos) sem backup.
+    /// </summary>
     internal async Task<bool> DevidoAsync(CancellationToken ct = default)
     {
         await using var db = await fabrica.CreateDbContextAsync(ct);
@@ -339,7 +345,7 @@ public sealed class ServicoBackup(
         }
 
         var aberta = await db.SessoesCaixa.AnyAsync(s => s.Status != StatusSessaoCaixa.Fechada && s.ExcluidoEm == null, ct);
-        return aberta && (identidade.UltimoBackupEm is not { } ultimo || relogio.Agora - ultimo >= backup.Opcoes.Intervalo);
+        return aberta && (identidade.UltimoBackupEm is not { } ultimo || relogio.Agora - ultimo >= backup.Opcoes.Intervalo || ultimo > relogio.Agora);
     }
 
     public void Dispose()

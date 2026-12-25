@@ -265,6 +265,27 @@
       </Border>
     </DataTemplate>
 
+    <!-- Troco acima do pdv.troco_maximo (PDV 16.4): só a tecla S (o Enter do leitor não confirma, 32.8). -->
+    <DataTemplate DataType="vm:DialogoTrocoAltoViewModel">
+      <Border Classes="dialogo" Width="640" Focusable="True" c:Foco.Inicial="True" BorderBrush="{DynamicResource PincelErro}" x:Name="DialogoTrocoAlto">
+        <Border.KeyBindings>
+          <KeyBinding Gesture="S" Command="{Binding SimCommand}" />
+          <KeyBinding Gesture="N" Command="{Binding CancelarCommand}" />
+          <KeyBinding Gesture="Escape" Command="{Binding CancelarCommand}" />
+        </Border.KeyBindings>
+        <StackPanel Spacing="12">
+          <TextBlock Text="{Binding Titulo}" Classes="titulo" />
+          <TextBlock x:Name="TextoTrocoAlto" Text="{Binding Mensagem}" FontSize="24" FontWeight="Bold" TextWrapping="Wrap" />
+          <TextBlock Text="{Binding Detalhe}" FontSize="17" TextWrapping="Wrap" />
+          <TextBlock Text="{Binding Erro}" Classes="erro" TextWrapping="Wrap" IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <WrapPanel Classes="botoes" HorizontalAlignment="Right">
+            <Button Classes="acao" Content="Sim, o troco está certo [S]" Command="{Binding SimCommand}" x:Name="BotaoConfirmarTroco" />
+            <Button Classes="acao" Content="Voltar ao valor [Esc]" Command="{Binding CancelarCommand}" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+
     <!-- Parcelas do crédito antes da maquininha (PDV 11.2; F3-B18): o preço parcelado pede a confirmação do total novo. -->
     <DataTemplate DataType="vm:DialogoParcelasViewModel">
       <Border Classes="dialogo" Width="640">

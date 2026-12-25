@@ -358,6 +358,139 @@ public class PromocaoTelasTests
     }
 
     /// <summary>
+    /// A oferta no cartão com "Exige supervisor" (README › decisões 124 e 127): a liberação vem depois da oferta aceita, já com o
+    /// total novo, e antes da maquininha; negada, nada entra na venda.
+    /// </summary>
+    [AvaloniaFact]
+    public async Task No_cartao_com_supervisor_a_liberacao_vem_depois_da_oferta_e_antes_da_maquininha()
+    {
+        using var pdv = await AmbienteUi.IniciarAsync();
+        var venda = await pdv.AtivarDemonstracaoELogarAsync();
+        await CadastrarAsync(pdv);
+        var senha = Guid.CreateVersion7();
+        await GravarAsync(pdv,
+            new FormaPagamentoRegistro
+            {
+                Id = senha,
+                Descricao = "Débito com senha",
+                Ordem = 4,
+                TipoForma = "cartao_debito",
+                MeioPagamentoFiscal = "04",
+                Integracao = "pos_externo",
+                ExigeSupervisor = true,
+            },
+            new FormaPagamentoLojaRegistro { Id = Guid.CreateVersion7(), FormaPagamentoId = senha },
+            DaForma("Débito 5%", senha));
+        await pdv.EntrarCodigoAsync("2*0522");
+        var pagamento = await PagamentoAsync(pdv, venda);
+
+        async Task<DialogoLiberacaoViewModel> AteALiberacaoAsync()
+        {
+            pagamento.FormaSelecionada = pagamento.Formas.Single(f => f.Forma.Id == senha);
+            pdv.Tecla(Key.Enter);
+            await pdv.EsperarFocoAsync("DialogoOfertaForma");
+            pdv.Tecla(Key.Enter);
+            await pdv.EsperarFocoAsync("CampoSupervisor");
+            return Assert.IsType<DialogoLiberacaoViewModel>(venda.Dialogo);
+        }
+
+        Assert.Contains("19,00", (await AteALiberacaoAsync()).Titulo, StringComparison.Ordinal);
+        pdv.Tecla(Key.Escape);
+        await pdv.EsperarFocoAsync("CampoValorRecebido");
+        Assert.Same(pagamento, venda.Dialogo);
+        Assert.Equal(("20,00", "20,00"), (pagamento.TotalTexto, pagamento.FaltaTexto));
+
+        var liberacao = await AteALiberacaoAsync();
+        liberacao.Pedido.Usuario = "2";
+        liberacao.Pedido.Pin = "4321";
+        liberacao.Pedido.Motivo = "Cartão da empresa";
+        pdv.Tecla(Key.Enter);
+        await pdv.EsperarFocoAsync("CampoBandeira");
+        var pos = Assert.IsType<DialogoPosViewModel>(venda.Dialogo);
+        Assert.Contains("19,00", pos.Titulo, StringComparison.Ordinal);
+        pos.Bandeira = "1";
+        pdv.Tecla(Key.Enter);
+        await pdv.EsperarAsync(() => venda.CaixaLivre && venda.Dialogo is null, "finalizada");
+
+        var evento = await EventoAsync(pdv);
+        Assert.Equal("1.00", evento["itens_venda"]![0]!["desconto_promocao"]!.GetValue<string>());
+        Assert.Equal("19.00", evento["pagamentos_venda"]![0]!["valor"]!.GetValue<string>());
+        Assert.Equal("forma_pagamento", Assert.Single(evento["liberacoes"]!.AsArray())!["acao"]!.GetValue<string>());
+    }
+
+    /// <summary>
+    /// O troco máximo (README › decisão 119) é conferido sobre o total com o desconto: R$ 519,50 dão R$ 499,50 de troco no
+    /// total de R$ 20,00 e R$ 500,50 no de R$ 19,00, que pede a tecla S.
+    /// </summary>
+    [AvaloniaFact]
+    public async Task O_troco_maximo_vale_sobre_o_total_com_o_desconto_da_oferta()
+    {
+        using var pdv = await AmbienteUi.IniciarAsync();
+        var venda = await pdv.AtivarDemonstracaoELogarAsync();
+        await CadastrarAsync(pdv);
+        var dinheiro = (await pdv.Servicos.GetRequiredService<ServicoVenda>().FormasPagamentoAsync(Ct)).First(f => f.DaTroco);
+        await GravarAsync(pdv, DaForma("Dinheiro 5%", dinheiro.Id));
+        await pdv.EntrarCodigoAsync("2*0522");
+        var pagamento = await PagamentoAsync(pdv, venda);
+        pagamento.ValorRecebido = "519,50";
+        pdv.Tecla(Key.Enter);
+        await pdv.EsperarFocoAsync("DialogoOfertaForma");
+        pdv.Tecla(Key.Enter);
+        await pdv.EsperarAsync(() => venda.Dialogo is DialogoTrocoAltoViewModel, "troco alto");
+        Assert.Equal("Troco de R$ 500,50. Confirma?", pdv.Texto("TextoTrocoAlto"));
+        Assert.Empty(pdv.Servicos.GetRequiredService<ServicoVenda>().Atual!.PagamentosAtivos);
+        pdv.Tecla(Key.S);
+        await pdv.EsperarAsync(() => venda.CaixaLivre && venda.Dialogo is null, "finalizada");
+
+        var evento = await EventoAsync(pdv);
+        Assert.Equal("500.50", evento["pagamentos_venda"]![0]!["troco"]!.GetValue<string>());
+        Assert.Equal("1.00", evento["itens_venda"]![0]!["desconto_promocao"]!.GetValue<string>());
+    }
+
+    /// <summary>
+    /// A venda paga com a promoção da forma, sem a finalização automática (README › decisões 120 e 127): o Enter finaliza com o
+    /// desconto, sem oferecer nem cobrar de novo; o Del tira o pagamento e o desconto juntos.
+    /// </summary>
+    [AvaloniaFact]
+    public async Task A_venda_ja_paga_com_a_promocao_da_forma_finaliza_com_o_desconto()
+    {
+        using var pdv = await AmbienteUi.IniciarAsync();
+        var venda = await pdv.AtivarDemonstracaoELogarAsync();
+        await CadastrarAsync(pdv);
+        var servico = pdv.Servicos.GetRequiredService<ServicoVenda>();
+        var dinheiro = (await servico.FormasPagamentoAsync(Ct)).First(f => f.DaTroco);
+        await GravarAsync(pdv, DaForma("Dinheiro 5%", dinheiro.Id));
+        await pdv.EntrarCodigoAsync("2*0522");
+        var pagamento = await PagamentoAsync(pdv, venda);
+
+        void Pagar()
+        {
+            var oferta = servico.OfertaDaForma(dinheiro)!;
+            servico.Atual!.LancarPagamento(dinheiro, oferta.Falta, DateTimeOffset.UtcNow, oferta: oferta);
+            pagamento.Recarregar();
+        }
+
+        Pagar();
+        Assert.Equal(("19,00", "0,00", DialogoPagamentoViewModel.MensagemQuitada), (pagamento.TotalTexto, pagamento.FaltaTexto, pagamento.Erro));
+        servico.Atual!.RemoverPagamento(servico.Atual.PagamentosAtivos.Single().Sequencia);
+        pagamento.Recarregar();
+        Assert.Equal(("20,00", "20,00"), (pagamento.TotalTexto, pagamento.FaltaTexto));
+
+        Pagar();
+        pdv.Tecla(Key.Enter);
+        await pdv.EsperarAsync(() => venda.CaixaLivre && venda.Dialogo is null, "finalizada");
+        Assert.Equal("19.00", (await EventoAsync(pdv))["vendas"]!["total"]!.GetValue<string>());
+    }
+
+    private static PromocaoRegistro DaForma(string nome, Guid forma) => new()
+    {
+        Id = Guid.CreateVersion7(),
+        Nome = nome,
+        Tipo = "forma_pagamento",
+        Parametros = $$"""{"forma_pagamento_id":"{{forma:D}}","pct":"5"}""",
+    };
+
+    /// <summary>
     /// SYNC 16.2: a operação recusada relê a venda, mas a hora das promoções continua a da última inclusão ou do último
     /// aumento de quantidade, que não muda o <c>incluido_em</c> da linha.
     /// </summary>

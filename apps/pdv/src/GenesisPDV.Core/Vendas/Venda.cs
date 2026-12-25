@@ -1174,10 +1174,14 @@ public sealed class Venda
         return ultimo;
     }
 
+    /// <summary>A linha do casco cobrado não se cancela sozinha (F4; PDV 10.12, 13.1).</summary>
+    public const string MensagemCascoPeloItemCheio = "Item de casco: informe os cascos trazidos no item do produto cheio (F3 nele e Enter pergunta de novo).";
+
     /// <summary>
     /// Cancela o item (PDV 13.1): a linha fica gravada como cancelada. Com <paramref name="quantidade"/> menor que a
     /// do item, cancela a linha original e cria outra com o restante (rastreabilidade); devolve a nova linha.
-    /// Linha de combo cancela o combo inteiro (10.9.1); item cheio cancela o casco cobrado ligado a ele (10.12).
+    /// Linha de combo cancela o combo inteiro (10.9.1); item cheio cancela o casco cobrado ligado a ele (10.12);
+    /// a linha do casco não se cancela sozinha.
     /// </summary>
     public ItemVenda? CancelarItem(
         int sequencia,
@@ -1206,6 +1210,13 @@ public sealed class Venda
             throw new RegraNegocioException("O motivo deve ter até 255 caracteres.");
         }
 
+        if (item.EhCasco)
+        {
+            // Nem inteiro nem em parte (0.14.1, decisão 121): sem a linha, a venda entregaria o casco sem cobrar e sem anotar
+            // vazio nenhum. O casco sai pelo item cheio (os cascos trazidos, ou o cancelamento dele).
+            throw new RegraNegocioException(MensagemCascoPeloItemCheio);
+        }
+
         if (item.Kit is { } kit)
         {
             if (quantidade is { } qk && qk != item.Quantidade)
@@ -1231,11 +1242,6 @@ public sealed class Venda
             if (q > item.Quantidade)
             {
                 throw new RegraNegocioException($"O item {sequencia} tem só {NumeroBr.Quantidade(item.Quantidade)} {item.Unidade}.");
-            }
-
-            if (item.EhCasco)
-            {
-                throw new RegraNegocioException("Item de casco: informe os cascos trazidos no item do produto cheio.");
             }
 
             if (item.EhEtiqueta)
@@ -2801,6 +2807,31 @@ public sealed class Venda
         _ = VoltarDoPrecoParcelado();
     }
 
+    /// <summary>
+    /// Em pagamento e com o total já pago: só falta finalizar (0.14.1, README › decisão 120). O caixa que caiu entre o último
+    /// pagamento e a finalização, ou a finalização recusada, volta neste estado, e o F10 ou o Enter finalizam.
+    /// </summary>
+    public bool Quitada => Status == StatusVenda.EmPagamento && PagamentosAtivos.Any() && Falta <= 0m;
+
+    /// <summary>Padrão do <c>pdv.troco_maximo</c> (PDV 16.4): acima dele, o troco pede a confirmação na tecla S.</summary>
+    public const decimal TrocoMaximoPadrao = 500m;
+
+    /// <summary>
+    /// O troco que nenhuma confirmação aceita (0.14.1, README › decisão 119): acima de R$ 99.999,99 o valor recebido não é
+    /// dinheiro contado, é o leitor que bipou um código de barras no campo do valor.
+    /// </summary>
+    public const decimal TrocoTeto = 99_999.99m;
+
+    /// <summary>A forma com "Exige pessoa" (16.2) só entra com o cliente cadastrado; a tela confere antes de cobrar.</summary>
+    public void ExigirClienteDaForma(FormaPagamentoInfo forma)
+    {
+        ArgumentNullException.ThrowIfNull(forma);
+        if (forma.ExigePessoa && ClienteId is null)
+        {
+            throw new RegraNegocioException($"A forma {forma.Descricao} exige o cliente cadastrado: identifique-o com F5.");
+        }
+    }
+
     /// <summary>Quanto do valor informado é aplicado à venda e quanto vira troco (PDV 16.4), sem lançar.</summary>
     public (decimal ValorAplicado, decimal Troco) PreverPagamento(FormaPagamentoInfo forma, decimal valorInformado)
     {
@@ -2841,7 +2872,14 @@ public sealed class Venda
             throw new RegraNegocioException($"O valor excede o total e a forma {forma.Descricao} não permite troco.");
         }
 
-        return (falta, valorInformado - falta);
+        var troco = valorInformado - falta;
+        if (troco > TrocoTeto)
+        {
+            throw new RegraNegocioException(
+                $"O valor recebido (R$ {NumeroBr.Dinheiro(valorInformado)}) é alto demais: parece um código de barras lido no campo do valor. Confira e digite de novo.");
+        }
+
+        return (falta, troco);
     }
 
     /// <summary>
@@ -2931,11 +2969,7 @@ public sealed class Venda
             throw new RegraNegocioException($"A forma {forma.Descricao} exige a liberação do supervisor.");
         }
 
-        if (forma.ExigePessoa && ClienteId is null)
-        {
-            throw new RegraNegocioException($"A forma {forma.Descricao} exige o cliente cadastrado: identifique-o com F5.");
-        }
-
+        ExigirClienteDaForma(forma);
         if (forma.Fluxo == FluxoPagamento.Pos && detalhe.Bandeira is null)
         {
             throw new RegraNegocioException("Informe a bandeira do cartão aprovado na maquininha.");

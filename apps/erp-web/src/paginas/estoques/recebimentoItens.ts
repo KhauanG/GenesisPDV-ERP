@@ -16,7 +16,7 @@ import {
   type ProdutoOpcao,
   type TipoProduto,
 } from '@genesis/shared';
-import { dataDaGrade, textoDecimal } from '../../componentes/grade/decimal';
+import { dataDaGrade, erroNumero, semAmbiguidade, textoDecimal } from '../../componentes/grade/decimal';
 
 /** Os tipos que o recebimento aceita (a API recusa combo, serviço, produzido e "Com variações"; D43). */
 export const TIPOS_RECEBIMENTO: readonly TipoProduto[] = [
@@ -227,13 +227,14 @@ export function errosDaLinha(
   else if (!TIPOS_RECEBIMENTO.includes(l.produto.tipo)) e.produto = 'Tipo de produto sem estoque próprio';
   else if (!l.produto.controlaEstoque) e.produto = 'Produto sem controle de estoque';
   const q = textoDecimal(l.quantidade);
-  if (q === null || !dec(q).gt(0)) e.quantidade = 'Quantidade maior que zero';
+  if (q === null || !dec(q).gt(0)) e.quantidade = erroNumero(l.quantidade, 'Quantidade maior que zero');
   const f = textoDecimal(l.fator);
-  if (f === null || !dec(f).gt(0)) e.fator = 'Fator maior que zero';
+  if (f === null || !dec(f).gt(0)) e.fator = erroNumero(l.fator, 'Fator maior que zero');
   const p = textoDecimal(l.precoCompra);
-  if (p === null || dec(p).lt(0)) e.precoCompra = 'Informe o preço de compra';
-  if (l.precoVenda.trim() && textoDecimal(l.precoVenda) === null) e.precoVenda = 'Preço inválido';
-  if (l.markup?.trim() && textoDecimal(l.markup) === null) e.markup = 'Markup inválido';
+  if (p === null || dec(p).lt(0)) e.precoCompra = erroNumero(l.precoCompra, 'Informe o preço de compra');
+  if (l.precoVenda.trim() && textoDecimal(l.precoVenda) === null)
+    e.precoVenda = erroNumero(l.precoVenda, 'Preço inválido');
+  if (l.markup?.trim() && textoDecimal(l.markup) === null) e.markup = erroNumero(l.markup, 'Markup inválido');
   if (l.atualizarPreco && l.atualizarPreco !== 'nao' && !l.precoVenda.trim() && !l.markup?.trim())
     e.precoVenda = 'Informe o preço de venda a atualizar';
   if (exigeLote(cab, d)) {
@@ -283,8 +284,11 @@ export function itemParaApi(
     quantidade: l.quantidade,
     precoCompra: l.precoCompra,
     // O markup sobre um custo de centavos passa do teto do contrato (99.999%): vai só o preço.
-    markupPct: pm.markupPct !== null && dec(pm.markupPct).abs().lte(MAXIMO_MARKUP) ? pm.markupPct : null,
-    precoVenda: pm.precoVenda,
+    markupPct:
+      pm.markupPct !== null && dec(pm.markupPct).abs().lte(MAXIMO_MARKUP)
+        ? semAmbiguidade(pm.markupPct)
+        : null,
+    precoVenda: semAmbiguidade(pm.precoVenda),
     atualizarPreco: podeAlterarPreco ? (l.atualizarPreco ?? 'nao') : 'nao',
     lote: l.lote,
     validade: data(l.validade),

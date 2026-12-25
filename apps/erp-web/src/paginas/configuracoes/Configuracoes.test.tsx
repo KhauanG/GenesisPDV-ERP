@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useTiposProdutoHabilitados } from '../../api/produtos';
 import { renderizarComSessao, rotasSessao, simularApi } from '../../teste/utilidades';
 import { CamposConfiguracoes, paraCatalogo } from './CamposConfiguracoes';
-import { TabelaAtalhos, validarAtalhos } from './Configuracoes';
+import { Configuracoes, TabelaAtalhos, validarAtalhos } from './Configuracoes';
 import { ABA_GERAL, type RotuloConfiguracao } from './rotulos';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -449,4 +449,34 @@ describe('Atalhos do PDV', () => {
     const r = validarAtalhos([{ acao: 'ajuda', tecla: 'ctrl+alt+t', habilitado: true, ordem: 19 }]);
     expect(r[0]!.erro).toContain('inválida');
   });
+});
+
+describe('<Configuracoes> com alteração sem gravar (README do ERP › decisão 115)', () => {
+  it('trocar de aba pergunta antes; continuar mantém a edição', async () => {
+    const u = userEvent.setup();
+    const chave = ABA_GERAL.find((i) => i.tipo === 'bool')!;
+    simularApi(...rotasSessao({ permissoes: ['configuracoes.ver', 'configuracoes.editar'] }), ({ url }) =>
+      url.pathname === '/api/configuracoes'
+        ? { corpo: [valor(chave.chave, { valor: false, padrao: false })] }
+        : undefined,
+    );
+    const { router } = renderizarComSessao(
+      <Configuracoes />,
+      '/cadastros/configuracoes/geral',
+      'cadastros/configuracoes/:aba?',
+    );
+    const campo = await screen.findByRole('switch', { name: chave.rotulo });
+    await u.click(campo);
+    await u.click(screen.getByRole('tab', { name: 'Parâmetros' }));
+    expect(await screen.findByText('Descartar alterações?')).toBeInTheDocument();
+    await u.click(screen.getByRole('button', { name: 'Continuar editando' }));
+    expect(router.state.location.pathname).toBe('/cadastros/configuracoes/geral');
+    expect(campo).toBeChecked();
+    await u.click(screen.getByRole('tab', { name: 'Parâmetros' }));
+    await u.click(await screen.findByRole('button', { name: 'Descartar' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/cadastros/configuracoes/parametros'));
+    // A pendência acabou com a aba descartada.
+    await u.click(screen.getByRole('tab', { name: 'Geral' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/cadastros/configuracoes/geral'));
+  }, 30_000);
 });

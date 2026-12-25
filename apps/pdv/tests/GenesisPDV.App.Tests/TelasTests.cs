@@ -262,6 +262,53 @@ public class TelasTests
     }
 
     [AvaloniaFact]
+    public async Task Peso_liberado_que_bate_no_estoque_bloqueado_pede_a_segunda_liberacao()
+    {
+        // 0.14.1 (README › decisão 125): a recusa por estoque depois do PIN do peso virava só o erro, sem como liberar.
+        var (pdv, api) = await TerminalRealLogadoAsync(comCatalogo: true, comSupervisor: true);
+        using var ambiente = pdv;
+        var venda = (VendaViewModel)pdv.Shell.PaginaAtual!;
+        // O recurso da onda R3 na nuvem (o peso digitado é dela).
+        api.VersoesSchema["venda.finalizada"] = [1, 2];
+        await using (var db = pdv.Servicos.GetRequiredService<FabricaPdvDb>().CreateDbContext())
+        {
+            await db.EstadoConexao.ExecuteUpdateAsync(
+                c => c.SetProperty(e => e.VersoesSchemaNuvem, """{"venda.finalizada":[1,2],"auditoria.registros":[1]}"""), TestContext.Current.CancellationToken);
+        }
+
+        await ConfigurarAsync(pdv, ChavesConfiguracao.BloqueiaVendaSemEstoque, "true");
+        var agora = DateTimeOffset.UtcNow;
+        await pdv.Servicos.GetRequiredService<RepositorioEspelhos>().GravarAsync(
+            [
+                new ProdutoRegistro
+                {
+                    Id = Guid.CreateVersion7(), Codigo = 440, CodigoInterno = "0440", Nome = "QUEIJO COALHO KG",
+                    UnidadeId = Guid.Parse("019a0006-0000-7000-8000-000000000002"), PermiteFracao = true, PrecoVenda = 39.90m,
+                    BalancaTipo = "peso", BalancaPlu = 123, ControlaEstoque = true, CriadoEm = agora, AtualizadoEm = agora, Versao = 1,
+                },
+            ],
+            TestContext.Current.CancellationToken);
+        var sync = pdv.Servicos.GetRequiredService<IServicoSincronizacao>();
+        await pdv.EsperarAsync(() => sync.Situacao.Online, "online", 20_000);
+
+        await pdv.EntrarCodigoAsync("0440");
+        await pdv.EsperarFocoAsync("CampoPeso");
+        Assert.IsType<DialogoPesoViewModel>(venda.Dialogo).Peso = "0,750";
+        pdv.Tecla(Key.Enter);
+        await pdv.EsperarFocoAsync("CampoSupervisor");
+        var doPeso = Assert.IsType<DialogoLiberacaoViewModel>(venda.Dialogo);
+        Assert.Equal(Core.Caixa.PermissoesPdv.PesoManual, doPeso.Pedido.Permissao);
+        doPeso.Pedido.Usuario = "joao";
+        doPeso.Pedido.Pin = PinDaApi().Pin;
+        doPeso.Pedido.Motivo = "Balança em manutenção";
+        pdv.Tecla(Key.Enter);
+        await pdv.EsperarAsync(
+            () => venda.Dialogo is DialogoLiberacaoViewModel { Pedido.Permissao: Core.Caixa.PermissoesPdv.VenderSemEstoque }, "liberação do estoque");
+        await LiberarComJoaoAsync(pdv, venda, "Queijo chegou e não foi lançado");
+        Assert.Equal("Venda sem estoque liberada por JOAO: registre o item de novo.", pdv.Texto("TextoMensagem"));
+    }
+
+    [AvaloniaFact]
     public async Task Terminal_real_com_o_bloqueio_de_estoque_ligado_pede_o_supervisor_sem_gastar_o_numero()
     {
         // PDV 29.1 com `pdv.bloqueia_venda_sem_estoque` (fora do padrão do dono, O15) e online: saldo estimado negativo
@@ -332,7 +379,7 @@ public class TelasTests
     private static readonly IReadOnlySet<string> PerfilSupervisor = new HashSet<string>(Core.Caixa.PermissoesPdv.PerfilOperador, StringComparer.Ordinal)
     {
         Core.Caixa.PermissoesPdv.Supervisor, Core.Caixa.PermissoesPdv.ConfirmarPixManual, Core.Caixa.PermissoesPdv.FormaComSenha,
-        Core.Caixa.PermissoesPdv.VenderSemEstoque, "pdv.venda.cancelar_venda_aberta",
+        Core.Caixa.PermissoesPdv.VenderSemEstoque, Core.Caixa.PermissoesPdv.PesoManual, "pdv.venda.cancelar_venda_aberta",
     };
 
     /// <summary>

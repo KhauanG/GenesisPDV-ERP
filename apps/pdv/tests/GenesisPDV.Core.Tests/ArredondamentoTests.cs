@@ -1,5 +1,7 @@
 using System.Text.RegularExpressions;
+using GenesisPDV.Core.Comum;
 using GenesisPDV.Core.Numeros;
+using GenesisPDV.Core.Vendas;
 
 namespace GenesisPDV.Core.Tests;
 
@@ -167,5 +169,43 @@ public partial class ArredondamentoTests
         }
 
         throw new InvalidOperationException("GenesisPDV.slnx não encontrado acima da pasta do teste.");
+    }
+
+    [Theory]
+    [InlineData("1.500", "1500", "1.500,00")]
+    [InlineData("R$ 12.350", "12350", "12.350,00")]
+    [InlineData("1.234.567", "1234567", "1.234.567,00")]
+    [InlineData("0.500", "500", "500,00")]
+    public void NumeroBr_dinheiro_recusa_o_ponto_que_pode_ser_milhar_e_diz_como_digitar(string texto, string semPonto, string comVirgula)
+    {
+        // 0.14.1 (decisão 118): "1.500" no fundo de caixa ou no valor recebido virava R$ 1,50 calado.
+        Assert.False(NumeroBr.TentarLerDinheiro(texto, out var valor, out var motivo));
+        Assert.Equal(0m, valor);
+        Assert.Contains($"digite {semPonto} ou {comVirgula}", motivo, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("1500", "1500")]
+    [InlineData("1.500,00", "1500")]
+    [InlineData("12.50", "12.50")]
+    [InlineData("12.5", "12.5")]
+    [InlineData("0,99", "0.99")]
+    public void NumeroBr_dinheiro_le_o_que_nao_tem_duvida(string texto, string esperado)
+    {
+        Assert.True(NumeroBr.TentarLerDinheiro(texto, out var valor, out var motivo));
+        Assert.Equal(decimal.Parse(esperado, System.Globalization.CultureInfo.InvariantCulture), valor);
+        Assert.Null(motivo);
+    }
+
+    [Fact]
+    public void Desconto_em_reais_e_preco_digitado_recusam_o_ponto_ambiguo_e_o_peso_e_o_percentual_nao()
+    {
+        Assert.Contains("digite 1500", Assert.Throws<RegraNegocioException>(() => Desconto.Ler("1.500")).Message, StringComparison.Ordinal);
+        Assert.Contains("digite 1500", Assert.Throws<RegraNegocioException>(() => RegrasPrecoManual.LerPreco("1.500")).Message, StringComparison.Ordinal);
+        Assert.Equal(TipoDesconto.Percentual, Desconto.Ler("1.125%").Tipo);
+        Assert.True(NumeroBr.TentarLer("1.500", out var peso));
+        Assert.Equal(1.5m, peso);
+        Assert.False(NumeroBr.TentarLerDinheiro("abc", out _, out var motivo));
+        Assert.Null(motivo);
     }
 }

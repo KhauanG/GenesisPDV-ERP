@@ -103,6 +103,27 @@ public class VasilhameTests
     }
 
     [Fact]
+    public void A_linha_do_casco_nao_se_cancela_sozinha_nem_inteira_nem_em_parte()
+    {
+        // 0.14.1 (decisão 121): o F4 na linha do casco tirava a cobrança e a venda ia sem casco cobrado e sem vazio anotado.
+        var venda = VendaPreco();
+        var cerveja = venda.AdicionarItem(Lido(Original600()), 2m, "0600", Agora);
+        var casco = venda.RegistrarCascosTrazidos(cerveja.Sequencia, 0m, Garrafa, Agora)!;
+        foreach (var quantidade in new decimal?[] { null, 2m, 1m })
+        {
+            Assert.Equal(Venda.MensagemCascoPeloItemCheio,
+                Assert.Throws<RegraNegocioException>(() => venda.CancelarItem(casco.Sequencia, Operador, Agora, 100m, quantidade)).Message);
+        }
+
+        Assert.False(casco.Cancelado);
+        Assert.Equal([new ResumoVasilhame(Garrafa.Id, 0m, 2m, 0m, null)], venda.ResumoVasilhames());
+        // Trouxe os vazios: pelo item cheio, com a devolução anotada.
+        venda.RegistrarCascosTrazidos(cerveja.Sequencia, 2m, Garrafa, Agora);
+        Assert.True(casco.Cancelado);
+        Assert.Equal([new ResumoVasilhame(Garrafa.Id, 2m, 0m, 0m, null)], venda.ResumoVasilhames());
+    }
+
+    [Fact]
     public void Casco_nao_conta_para_o_atacado_nem_e_recalculado()
     {
         var garrafaComAtacado = Garrafa with { Precos = new TabelaPreco(PrecoAtacado: 1m, QtdMinimaAtacado: 1m) };

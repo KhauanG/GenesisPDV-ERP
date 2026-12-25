@@ -13,9 +13,46 @@ export const textoOpcional = (max: number) =>
 export const textoObrigatorio = (max: number, mensagem = 'Campo obrigatório') =>
   z.string().trim().min(1, mensagem).max(max);
 
+/** Milhar com ponto e sem vírgula ("1.000", "1.500.000"): na digitação pt-BR é mil, mas a API o lê como decimal. */
+const MILHAR_SEM_VIRGULA = /^-?[1-9]\d{0,2}(\.\d{3})+$/;
+
+export const milharAmbiguo = (texto: string): boolean => MILHAR_SEM_VIRGULA.test(texto.replace(/\s/g, ''));
+
+/** Como escrever o número ambíguo, com o próprio número: `"1.500"` → escreva 1500 (ou 1,500). */
+export function mensagemMilharAmbiguo(texto: string): string {
+  const t = texto.replace(/\s/g, '');
+  const inteiro = t.replace(/\./g, '');
+  return t.split('.').length > 2
+    ? `Escreva ${inteiro}, sem o ponto de milhar`
+    : `Escreva ${inteiro} (sem o ponto de milhar) ou ${t.replace('.', ',')} (com casas decimais)`;
+}
+
+let lendoDigitado = false;
+
+/**
+ * `safeParse` de um corpo montado com o que o usuário **digitou** (D194): o `decimal()` recusa o milhar com ponto e sem
+ * vírgula ("1.500" seria 1,5) com a mensagem do campo. Só para as telas: a API recebe textos `numeric` com três casas
+ * ("1.000" = 1) de outras origens e continua lendo o ponto como decimal. Síncrono, então a marca não vaza.
+ */
+export function validarDigitado<T extends z.ZodType>(
+  schema: T,
+  corpo: unknown,
+): z.ZodSafeParseResult<z.output<T>> {
+  lendoDigitado = true;
+  try {
+    return schema.safeParse(corpo);
+  } finally {
+    lendoDigitado = false;
+  }
+}
+
 /** Decimal que trafega como string, com vírgula ou ponto, normalizado para `casas` casas. */
 export function decimal(opcoes: { min?: number; max?: number; casas: number; mensagem?: string }) {
   return z.union([z.number(), z.string().trim()]).transform((v, ctx) => {
+    if (lendoDigitado && typeof v === 'string' && milharAmbiguo(v)) {
+      ctx.addIssue({ code: 'custom', message: mensagemMilharAmbiguo(v) });
+      return z.NEVER;
+    }
     // "1.234,56" (pt-BR) ou "1234.56"; string vazia não vira zero.
     const texto = typeof v === 'string' && v.includes(',') ? v.replace(/\./g, '').replace(',', '.') : v;
     const n = typeof texto === 'number' ? texto : texto === '' ? NaN : Number(texto);

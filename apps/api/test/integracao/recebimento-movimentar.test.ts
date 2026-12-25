@@ -802,6 +802,28 @@ describe('movimentar o recebimento (F2-B15; ERP 13.3)', () => {
     }
   });
 
+  it('o mesmo produto em duas linhas, a segunda bonificada: o preço de custo é o ponderado, não o zero (decisão 255)', async () => {
+    const p = await produto('Lata com bonificacao');
+    // 120 a R$ 3,00 e 12 a R$ 0,00: 360 / 132 = 2,7273 (a última linha sozinha levava o preço de custo a zero).
+    const r = await rascunho([
+      { produtoId: p, quantidade: '120', precoCompra: '3' },
+      { produtoId: p, quantidade: '12', precoCompra: '0' },
+    ]);
+    const pergunta = await movimentar(r.id);
+    expect(pergunta.status, JSON.stringify(pergunta.body)).toBe(422);
+    expect(pergunta.body.detalhes.precosCusto).toEqual([
+      expect.objectContaining({ produtoId: p, atual: '4.0000', novo: '2.7273' }),
+    ]);
+    expect((await movimentar(r.id, { atualizarPrecoCusto: true })).status).toBe(200);
+    expect((await cadastro(p)).preco_custo).toBe('2.7273');
+    const vinculo = await consultar(
+      emp.nomeBanco,
+      'select ultimo_custo::text from produtos_fornecedores where produto_id = $1 and excluido_em is null',
+      [p],
+    );
+    expect(vinculo).toEqual([{ ultimo_custo: '2.7273' }]);
+  });
+
   it('"Altera Preço do Produto no ERP" desligada: sem "Produtos: Alterar preço" o item que muda o preço é 403', async () => {
     const p = await produto('Energético 250ml');
     await consultar(

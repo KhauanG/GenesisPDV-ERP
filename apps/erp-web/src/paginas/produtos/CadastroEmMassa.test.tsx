@@ -580,4 +580,39 @@ describe('tela Cadastro em massa (ERP 8.3)', () => {
       'true',
     );
   }, 30_000);
+
+  it('a resposta que se perde: o Gravar de novo repete o mesmo id de gravação; a grade seguinte tem outro', async () => {
+    const usuario = userEvent.setup();
+    let vez = 0;
+    const api = simularApi(
+      ...referencias(() =>
+        ++vez === 1
+          ? { status: 504, corpo: { codigo: 'ERRO_INTERNO', mensagem: 'Tempo esgotado' } }
+          : { status: 201, corpo: RESULTADO },
+      ),
+    );
+    renderizarComSessao(<CadastroEmMassa />);
+    const grade = await screen.findByRole('table', { name: 'Produtos do cadastro em massa' });
+    expect(await screen.findByDisplayValue('Loja 1 - Ficticia')).toBeInTheDocument();
+    const lancar = async () => {
+      await usuario.type(within(grade).getByLabelText('Nome da linha 1'), 'AGUA FICTICIA 500ML');
+      await usuario.type(within(grade).getByLabelText('Preço venda da linha 1'), '2');
+    };
+    const ids = () =>
+      api.chamadas
+        .filter((c) => c.metodo === 'POST' && c.url.pathname === '/api/produtos/cadastro-em-massa')
+        .map((c) => (c.corpo as { gravacaoId?: string }).gravacaoId);
+    await lancar();
+    await usuario.click(screen.getByRole('button', { name: 'Gravar' }));
+    expect(await screen.findByText('Tempo esgotado')).toBeInTheDocument();
+    await usuario.click(screen.getByRole('button', { name: 'Gravar' }));
+    expect(await screen.findByText('Cadastro em massa gravado')).toBeInTheDocument();
+    await lancar();
+    await usuario.click(screen.getByRole('button', { name: 'Gravar' }));
+    await waitFor(() => expect(ids()).toHaveLength(3));
+    const [a, b, c] = ids();
+    expect(a).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(b).toBe(a);
+    expect(c).not.toBe(a);
+  }, 30_000);
 });

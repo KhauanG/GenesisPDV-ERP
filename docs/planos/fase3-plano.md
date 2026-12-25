@@ -1449,6 +1449,9 @@ corpo do PR-17.
 - **Depende de:** F3-B31.
 
 #### F3-B33 – Empacotamento Velopack, assinatura e a versão da passagem
+
+> A 0.14.1 saiu só com as correções de 24/12/2026 (README do PDV › decisão 125): a passagem descrita aqui usa o número
+> seguinte, continuando sem nenhuma mudança de venda.
 - **Tamanho:** M · **Rigor:** completo (toca a instalação de todas as lojas)
 - **Entregas:**
   - `apps/pdv/instalador/velopack/gerar-pacote.sh` na sessão: gera o pacote e o sha256, com a pasta e o passo a passo para o dono criar o

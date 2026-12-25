@@ -12,7 +12,7 @@
  *   pelo `lancarDocumento` com `data_movimento` = o início da movimentação (regra de data, F2-B4): o custo médio
  *   ponderado, `saldos_lote` e a última compra do saldo são do motor; depois, a `compensarDefinir` (o "Definir" com a
  *   hora da contagem informada um pouco à frente anula a entrada, como no acerto);
- * - o preço de custo do produto (`produtos.preco_custo` = o custo final do último item do produto), conforme
+ * - o preço de custo do produto (`produtos.preco_custo` = o custo da compra do produto, ponderado pelas linhas dele), conforme
  *   `estoque.compra_atualiza_preco_custo` (D49: 'perguntar' por padrão, a resposta vem de quem movimenta e tem
  *   `produtos.ver_custo`);
  * - o vínculo produto × fornecedor (`produtos_fornecedores`): último custo e última compra (pela data do documento,
@@ -232,11 +232,42 @@ export async function lerPrecosProdutos(
   return new Map(rows.map((r) => [r.id, r]));
 }
 
-/** O custo final do **último** item de cada produto (a ordem do documento): o "último custo" da compra. */
-export function ultimoCustoPorProduto(itens: readonly ItemEntrada[]): Map<string, ItemEntrada> {
-  const ultimo = new Map<string, ItemEntrada>();
-  for (const it of itens) ultimo.set(it.produtoId.toLowerCase(), it);
-  return ultimo;
+/**
+ * O último item de cada grupo (`chave`), com o custo **ponderado pela quantidade** das linhas do mesmo produto no grupo:
+ * a bonificação (a segunda linha com custo zero) baixa o custo da compra na proporção dela, e não o leva a zero.
+ */
+function custoDaCompra(
+  itens: readonly ItemEntrada[],
+  chave: (it: ItemEntrada) => string | null,
+): Map<string, ItemEntrada> {
+  const grupos = new Map<string, ItemEntrada[]>();
+  for (const it of itens) {
+    const c = chave(it);
+    if (!c) continue;
+    const g = grupos.get(c);
+    if (g) g.push(it);
+    else grupos.set(c, [it]);
+  }
+  return new Map(
+    [...grupos].map(([c, todos]) => {
+      const ultimo = todos.at(-1)!;
+      // O mesmo código em outro produto (o usuário o ligou a dois): valem as linhas do produto do último item.
+      const g = todos.filter((it) => it.produtoId.toLowerCase() === ultimo.produtoId.toLowerCase());
+      const quantidade = g.reduce((s, it) => s.plus(it.quantidadeEstoque), dec(0));
+      if (g.length === 1 || !quantidade.gt(0)) return [c, ultimo];
+      const valor = g.reduce((s, it) => s.plus(dec(it.custoUnitario).times(it.quantidadeEstoque)), dec(0));
+      return [c, { ...ultimo, custoUnitario: decTexto(valor.div(quantidade), 4) }];
+    }),
+  );
+}
+
+/**
+ * O custo da compra de cada produto (README da API › decisão 255; D191): o de cada linha pesado pela quantidade; a
+ * unidade e o fator são os do último item. É o que vai ao preço de custo, à pergunta dele e ao último custo do
+ * fornecedor.
+ */
+export function custoCompraPorProduto(itens: readonly ItemEntrada[]): Map<string, ItemEntrada> {
+  return custoDaCompra(itens, (it) => it.produtoId.toLowerCase());
 }
 
 /** Os produtos cujo preço de custo mudaria com a compra (a pergunta de `estoque.compra_atualiza_preco_custo`). */
@@ -245,7 +276,7 @@ export function precosCustoDiferentes(
   produtos: ReadonlyMap<string, ProdutoPreco>,
 ): Array<{ produtoId: string; nome: string; atual: string; novo: string }> {
   const saida: Array<{ produtoId: string; nome: string; atual: string; novo: string }> = [];
-  for (const [produtoId, it] of ultimoCustoPorProduto(itens)) {
+  for (const [produtoId, it] of custoCompraPorProduto(itens)) {
     const p = produtos.get(produtoId);
     if (p && !dec(p.preco_custo).eq(it.custoUnitario))
       saida.push({ produtoId, nome: p.nome, atual: p.preco_custo, novo: decTexto(it.custoUnitario, 4) });
@@ -502,7 +533,7 @@ export async function movimentarEntrada(
   const compensacoes = await compensarDefinir(tx, lancado.movimentos, doc.rotulo);
 
   // Preço de custo, preço de venda geral e markup, num UPDATE por bloco; o histórico com a origem do documento.
-  const ultimo = ultimoCustoPorProduto(itens);
+  const ultimo = custoCompraPorProduto(itens);
   const historico: LinhaHistoricoPreco[] = [];
   const alterados: Array<{ id: string; custo: string; venda: string; markup: string | null }> = [];
   const precosAlterados: PrecoAlteradoEntrada[] = [];
@@ -689,11 +720,9 @@ export async function auditarPrecosEntrada(
 const textoArray = (v: Iterable<string>) =>
   `{${[...new Set(v)].map((x) => `"${x.replace(/[\\"]/g, (c) => `\\${c}`)}"`).join(',')}}`;
 
-/** O último item de cada cProd (o código que se repete na nota vale pelo último item com ele). */
+/** O último item de cada cProd (o código que se repete na nota), com o custo ponderado das linhas dele. */
 function itensPorCodigo(itens: readonly ItemEntrada[]): Map<string, ItemEntrada> {
-  const porCodigo = new Map<string, ItemEntrada>();
-  for (const it of itens) if (it.codigoFornecedor) porCodigo.set(it.codigoFornecedor, it);
-  return porCodigo;
+  return custoDaCompra(itens, (it) => it.codigoFornecedor ?? null);
 }
 
 /**

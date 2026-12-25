@@ -1,3 +1,4 @@
+import { alterarFormaPagamentoSchema } from '@genesis/shared';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -218,4 +219,63 @@ describe('regras puras', () => {
     expect(podeDarTroco({ tipoForma: 'pix', integracao: 'nenhuma' })).toBe(false);
     expect(podeDarTroco({ tipoForma: 'outros', integracao: 'pos_externo' })).toBe(false);
   });
+});
+
+describe('<FormularioFormaPagamento> – taxa com 3 casas (README do ERP › decisão 109)', () => {
+  const ID = '01928f3a-0000-7000-8000-0000000000f1';
+  const abrir = async (taxaPct: string) => {
+    const { chamadas } = simularApi(
+      ...sessao(['formas_pagamento.ver', 'formas_pagamento.editar']),
+      opcoes,
+      ({ url, metodo }) =>
+        url.pathname !== `/api/formas-pagamento/${ID}`
+          ? undefined
+          : metodo === 'PUT'
+            ? { status: 422, corpo: { codigo: 'VALIDACAO', mensagem: 'x', campos: {} } }
+            : {
+                corpo: {
+                  id: ID,
+                  versao: 2,
+                  criadoEm: '2026-11-05T12:00:00.000Z',
+                  atualizadoEm: '2026-11-05T12:00:00.000Z',
+                  atualizadoPorNome: null,
+                  descricao: 'Cartão Crédito',
+                  descricaoFiscal: null,
+                  tipoForma: 'cartao_credito',
+                  meioPagamentoFiscal: '01',
+                  lojaIds: [],
+                  taxaPct,
+                  parcelaValorMinimo: null,
+                  senhaLiberacaoDefinida: false,
+                },
+              },
+    );
+    renderizarComSessao(<FormularioFormaPagamento />, `/${ID}`, '/:id');
+    const descricao = await screen.findByRole('textbox', { name: /^Descrição( \*)?$/ });
+    await waitFor(() => expect(descricao).toHaveValue('Cartão Crédito'));
+    return { descricao, put: () => chamadas.find((c) => c.metodo === 'PUT') };
+  };
+
+  it('mudar só a descrição de uma forma com 1,255% salva, e a taxa continua 1,255', async () => {
+    const u = userEvent.setup();
+    const { descricao, put } = await abrir('1.2550');
+    await u.type(descricao, ' Master');
+    await u.click(screen.getByRole('button', { name: /Salvar/ }));
+    await waitFor(() => expect(put()).toBeDefined());
+    expect(put()!.corpo).toMatchObject({ taxaPct: '1,255' });
+    expect(alterarFormaPagamentoSchema.parse(put()!.corpo).taxaPct).toBe('1.2550');
+  }, 30_000);
+
+  it('"2,500" digitado na taxa e salvo com Ctrl+S é 2,5%, e não dois mil e quinhentos', async () => {
+    const u = userEvent.setup();
+    const { put } = await abrir('0.0000');
+    await u.click(screen.getByRole('tab', { name: /Financeiro/ }));
+    const taxa = screen.getByRole('textbox', { name: 'Taxa %' });
+    await u.clear(taxa);
+    await u.type(taxa, '2,500');
+    // Sem sair do campo, o NumberInput ainda entrega o texto "2.500" (ao sair, vira 2.5).
+    await u.keyboard('{Control>}s{/Control}');
+    await waitFor(() => expect(put()).toBeDefined());
+    expect(alterarFormaPagamentoSchema.parse(put()!.corpo).taxaPct).toBe('2.5000');
+  }, 30_000);
 });
