@@ -52,7 +52,8 @@ commit.
   pelo dono, roadmap D59), conferência schema Drizzle × migrações, build, o build das imagens Docker de
   produção (API, ERP e backup) com o `docker compose config` de `infra/producao` (e a soma dos limites de memória ≤
   3136 MiB), o `shellcheck` dos scripts de `infra/producao` e os testes de unidade do script de backup
-  (`infra/producao/backup/testar-genesis-backup.sh`) e dos logs guardados pelo `implantar.sh`
+  (`infra/producao/backup/testar-genesis-backup.sh`), do `preparar-b2.ps1` da cópia fora da VPS
+  (`infra/producao/backup/testar-preparar-b2.sh`; sem o `pwsh`, só o formato do arquivo) e dos logs guardados pelo `implantar.sh`
   (`infra/producao/teste/testar-implantar-logs.sh`), do `instalar.sh` (`infra/producao/teste/testar-instalar.sh`), da
   migração do Cloud SQL (`infra/producao/teste/testar-migrar-banco.sh`) e da implantação sem o Actions (`infra/producao/teste/testar-implantar-sem-actions.sh`),
   o PDV no Windows (build, testes, impressora de teste do spooler e o instalador instalado, aberto e desinstalado de

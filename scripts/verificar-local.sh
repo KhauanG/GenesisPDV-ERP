@@ -452,6 +452,8 @@ job_imagens() {
     bash -c 'shellcheck -x -S warning infra/producao/*.sh infra/producao/backup/*.sh infra/producao/vigia/*.sh infra/producao/teste/*.sh' ||
     return 1
   passo 'Script do backup (testes de unidade)' bash infra/producao/backup/testar-genesis-backup.sh || return 1
+  passo 'Preparar o Backblaze (testes de unidade; sem o pwsh, só o formato)' \
+    bash infra/producao/backup/testar-preparar-b2.sh || return 1
   passo 'Logs do implantar.sh (testes de unidade)' bash infra/producao/teste/testar-implantar-logs.sh || return 1
   passo 'instalar.sh (testes de unidade)' bash infra/producao/teste/testar-instalar.sh || return 1
   passo 'migrar-banco do implantar.sh (testes de unidade)' bash infra/producao/teste/testar-migrar-banco.sh || return 1

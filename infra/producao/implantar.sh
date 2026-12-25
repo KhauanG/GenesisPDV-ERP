@@ -13,6 +13,10 @@
 #                                     # referencias
 #   implantar.sh backup <agora|estado|listar|restaurar|psql> [argumentos...]
 #                                     # o genesis-backup do container em execução (README › Backup)
+#   implantar.sh copia-externa <configurar|testar|agora|estado|listar|baixar <dia ou mês> <pasta>|baixar-arquivos|ensaiar>
+#                                     # a cópia cifrada dos backups no Backblaze B2 (listar, baixar e
+#                                     # baixar-arquivos: --ate AAAA-MM-DD = como estava lá fora nesse dia, se alguém
+#                                     # ocultou ou trocou as cópias) (README › Cópia fora da VPS)
 #   implantar.sh token-monitor [--arquivo <caminho>]
 #                                     # gera (ou troca) o token do /api/saude/detalhada (README › Monitoramento)
 #   implantar.sh pdv <atual|publicar <versao> <publicado_em>|retirar>
@@ -77,6 +81,8 @@ SERVICOS_ENV=$SEGREDOS/genesis-servicos.env
 GOOGLE_ENV=$SEGREDOS/genesis-google.env
 POSTGRES_ENV=$SEGREDOS/genesis-postgres.env
 ARMAZENAMENTO_ENV=$SEGREDOS/genesis-armazenamento.env
+# A cópia fora da VPS (banco-na-vps BV-B5): opcional; sem ele, desligada.
+COPIA_ENV=$SEGREDOS/genesis-copia-externa.env
 VOLUMES_DADOS=(genesis-postgres-dados genesis-objetos)
 # Migração do Cloud SQL (banco-na-vps BV-B3): a primeira linha do genesis-servicos.env que ela gera (rodar de novo
 # continua com ele), a linha dele com o dia das cópias da primeira execução (a retomada recusa outro dia), a primeira
@@ -1317,10 +1323,274 @@ migrar_banco() {
   [ -z "$atual" ] || echo "  4. A versão anterior ($atual) é do tempo do Cloud SQL: o voltar recusa voltar para ela."
 }
 
+# --- Cópia fora da VPS (banco-na-vps BV-B5; README › Cópia fora da VPS) ----------------------------------------------
+
+# Os comandos rodam sem a trava das implantações (só leem, ou gravam no bucket de fora); o `configurar` a pega para
+# recriar o genesis-backup.
+USO_COPIA='implantar.sh copia-externa <configurar|testar|agora|estado|listar|baixar <AAAA-MM-DD|AAAA-MM> <pasta>|baixar-arquivos|ensaiar> (listar, baixar e baixar-arquivos: [--ate AAAA-MM-DD])'
+
+# A versão das ferramentas: a implantada ou, na VPS refeita (ainda sem nenhuma), a da pasta deste script.
+versao_da_copia() {
+  local versao dir
+  versao=$(ler_versao atual)
+  if [ -z "$versao" ]; then
+    dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+    versao=${dir##*/}
+    [ "$(readlink -f "$PASTA/releases/$versao" 2>/dev/null)" = "$dir" ] ||
+      erro "nenhuma versão implantada: rode o implantar.sh da pasta da versão (bash $PASTA/releases/<versão>/implantar.sh copia-externa ...)."
+  fi
+  docker run --rm --log-driver none --network none --entrypoint age "genesis-backup:$versao" --version >/dev/null 2>&1 ||
+    erro "a imagem genesis-backup:$versao não está carregada, ou é de antes da cópia fora da VPS (BV-B5): implante a versão nova antes."
+  echo "$versao"
+}
+
+# ferramenta_copia VERSÃO ARQUIVO_ENV [opções do docker run --] argumentos do genesis-backup...: um container à parte, com só
+# a configuração da cópia (nem o banco nem o bucket da VPS), que serve antes de recriar o genesis-backup e na VPS
+# refeita. Sem log no Docker. Na rede do Genesis, quando ela já existe (REDE_COPIA=none: sem rede nenhuma).
+ferramenta_copia() {
+  local versao=$1 arquivo=$2 rede=${REDE_COPIA:-bridge}
+  local -a opcoes=()
+  shift 2
+  while [ "$1" != -- ]; do
+    opcoes+=("$1")
+    shift
+  done
+  shift
+  if [ -z "${REDE_COPIA:-}" ] && docker network inspect genesis-interna >/dev/null 2>&1; then rede=genesis-interna; fi
+  # O volume anônimo do /trabalho (os dumps passam por ele, em disco) sai com o --rm.
+  docker run --rm -i --init --log-driver none --network "$rede" --memory 64m --memory-swap 64m --read-only \
+    --tmpfs /tmp:size=8m -v /trabalho --cap-drop ALL --security-opt no-new-privileges:true --env-file "$arquivo" \
+    "${opcoes[@]}" "genesis-backup:$versao" "$@"
+}
+
+# ler_chave_copia: a chave de abrir as cópias em CHAVE_COPIA: escondida no terminal, ou a primeira linha da entrada.
+ler_chave_copia() {
+  CHAVE_COPIA=''
+  if [ -t 0 ]; then
+    # Com -sp o eco é desligado antes da pergunta: uma colagem rápida não aparece.
+    IFS= read -rsp 'Cole a chave de abrir as cópias (AGE-SECRET-KEY-..., do cofre; ela não aparece na tela) e tecle Enter: ' CHAVE_COPIA || true
+    echo >&2
+  else
+    IFS= read -r CHAVE_COPIA || true
+  fi
+  CHAVE_COPIA=${CHAVE_COPIA//[[:space:]]/}
+  [ -n "$CHAVE_COPIA" ] || erro "sem a chave de abrir as cópias."
+}
+
+# perguntar PERGUNTA ATUAL: a resposta em RESPOSTA; Enter mantém o valor de antes (quando há).
+perguntar() {
+  local atual=$2
+  printf '%s%s: ' "$1" "${atual:+ [Enter mantém $atual]}"
+  IFS= read -r RESPOSTA || erro "entrada encerrada. Nada foi mudado."
+  RESPOSTA=${RESPOSTA//[[:space:]]/}
+  RESPOSTA=${RESPOSTA:-$atual}
+}
+
+copia_configurar() {
+  local versao novo=$COPIA_ENV.novo endpoint bucket chave_id secreta destinatario='' antigo='' id_antigo='' par privada='' i
+  [ $# -eq 0 ] || erro "uso: implantar.sh copia-externa configurar"
+  [ "$(id -u)" -eq 0 ] || erro "rode como root (sudo): os segredos são do root."
+  [ -t 0 ] && [ -t 1 ] || erro "rode num terminal da VPS: a chave de abrir as cópias aparece uma vez na tela (nunca por um workflow ou script)."
+  versao=$(versao_da_copia)
+  [ -n "$(ler_versao atual)" ] || erro "nenhuma versão implantada ainda: implante antes de configurar a cópia."
+  [ -d "$SEGREDOS" ] || erro "falta a pasta $SEGREDOS (rode o instalar.sh antes)."
+  # Uma candidata: o arquivo de verdade só muda depois do teste.
+  trap 'rm -f "$COPIA_ENV.novo" "$COPIA_ENV.novo.novo"' EXIT
+  rm -f "$novo"
+
+  passo "1/4 Os quatro valores do Backblaze (os que o preparar-b2.ps1 mostrou no seu computador)"
+  if [ -s "$COPIA_ENV" ]; then
+    antigo=1
+    id_antigo=$(valor "$COPIA_ENV" COPIA_EXTERNA_CHAVE_ID)
+  fi
+  perguntar 'Endereço (COPIA_EXTERNA_ENDPOINT, https://s3.<região>.backblazeb2.com)' "${antigo:+$(valor "$COPIA_ENV" COPIA_EXTERNA_ENDPOINT)}"
+  endpoint=${RESPOSTA%/}
+  [[ $endpoint == *://* ]] || endpoint=https://$endpoint
+  [[ $endpoint =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || { [ "${COPIA_EXTERNA_PERMITIR_HTTP:-}" = 1 ] && [[ $endpoint =~ ^http://[A-Za-z0-9.-]+(:[0-9]+)?$ ]]; } ||
+    erro "o endereço tem de ser https://s3.<região>.backblazeb2.com. Nada foi mudado."
+  perguntar 'Bucket (COPIA_EXTERNA_BUCKET)' "${antigo:+$(valor "$COPIA_ENV" COPIA_EXTERNA_BUCKET)}"
+  bucket=$RESPOSTA
+  [[ $bucket =~ ^[A-Za-z0-9][A-Za-z0-9.-]{1,61}[A-Za-z0-9]$ ]] || erro "nome de bucket fora do formato. Nada foi mudado."
+  perguntar 'Identificação da chave (COPIA_EXTERNA_CHAVE_ID)' "${antigo:+$(valor "$COPIA_ENV" COPIA_EXTERNA_CHAVE_ID)}"
+  chave_id=$RESPOSTA
+  [[ $chave_id =~ ^[A-Za-z0-9._-]+$ ]] || erro "identificação da chave fora do formato. Nada foi mudado."
+  IFS= read -rsp "Chave (COPIA_EXTERNA_CHAVE_SECRETA; não aparece na tela${antigo:+; Enter mantém a de antes}): " secreta || erro "entrada encerrada. Nada foi mudado."
+  echo
+  secreta=${secreta//[[:space:]]/}
+  [ -n "$secreta" ] || secreta=${antigo:+$(valor "$COPIA_ENV" COPIA_EXTERNA_CHAVE_SECRETA)}
+  [[ $secreta =~ ^[A-Za-z0-9+/=_-]+$ ]] || erro "chave vazia ou fora do formato. Nada foi mudado."
+
+  passo "2/4 A chave de abrir as cópias"
+  [ -z "$antigo" ] || destinatario=$(valor "$COPIA_ENV" COPIA_EXTERNA_DESTINATARIO)
+  if [ -n "$destinatario" ]; then
+    printf 'Já existe uma chave de abrir as cópias. Manter a mesma? [S/n] '
+    IFS= read -r RESPOSTA || erro "entrada encerrada. Nada foi mudado."
+    case "$RESPOSTA" in
+      [nN]*)
+        destinatario=''
+        aviso "as cópias que já estão lá fora continuam abrindo SÓ com a chave antiga: não a apague do cofre."
+        aviso "os dias que ainda estão na VPS e todos os arquivos (fotos, XMLs, planilhas) vão de novo, com a chave nova: a primeira cópia demora como a primeira vez."
+        ;;
+      *) ok "a mesma chave (a que está no seu cofre continua valendo)" ;;
+    esac
+  fi
+  if [ -z "$destinatario" ]; then
+    # O par nasce num container sem rede e sem log; a privada só passa por esta tela, nunca por um arquivo.
+    par=$(docker run --rm --log-driver none --network none --read-only --entrypoint age-keygen "genesis-backup:$versao" 2>/dev/null) ||
+      erro "não deu para gerar a chave. Nada foi mudado."
+    destinatario=$(sed -n 's/^# public key: \(age1[0-9a-z]*\)$/\1/p' <<<"$par")
+    privada=$(grep '^AGE-SECRET-KEY-1' <<<"$par") || privada=''
+    unset par
+    [[ $destinatario =~ ^age1[0-9a-z]{58}$ ]] && [ -n "$privada" ] || erro "a chave gerada não veio no formato esperado. Nada foi mudado."
+  fi
+  gravar_segredo "$novo" <<ENV
+# Cópia fora da VPS (implantar.sh copia-externa configurar, $(date -u +%Y-%m-%dT%H:%M:%SZ)). Só o genesis-backup recebe.
+COPIA_EXTERNA_ENDPOINT=$endpoint
+COPIA_EXTERNA_BUCKET=$bucket
+COPIA_EXTERNA_CHAVE_ID=$chave_id
+COPIA_EXTERNA_CHAVE_SECRETA=$secreta
+# A chave PÚBLICA (só fecha as cópias). A que abre está só no cofre do dono.
+COPIA_EXTERNA_DESTINATARIO=$destinatario
+ENV
+  # Só no teste local: um S3 por http e com a região à parte.
+  if [ "${COPIA_EXTERNA_PERMITIR_HTTP:-}" = 1 ]; then
+    { cat "$novo" && printf 'COPIA_EXTERNA_PERMITIR_HTTP=1\nCOPIA_EXTERNA_REGIAO=%s\n' "${COPIA_EXTERNA_REGIAO:-us-east-1}"; } | gravar_segredo "$novo.novo"
+    mv -f "$novo.novo" "$novo"
+  fi
+  if [ -n "$privada" ]; then
+    echo
+    echo "Esta é a chave que ABRE as cópias. Ela aparece só agora e não fica na VPS. Sem ela, ninguém (nem a"
+    echo "sessão, nem o Backblaze) abre as cópias. Copie a linha inteira para o cofre de senhas, com o nome"
+    echo "\"Genesis: chave de abrir as cópias\", e guarde também uma impressa. Nunca a cole no chat."
+    echo
+    printf '  %s\n\n' "$privada"
+    unset privada
+    printf 'Já guardou no cofre? Enter para continuar (a tela será limpa) '
+    IFS= read -r _ || erro "entrada encerrada. Nada foi mudado."
+    printf '\033[H\033[2J\033[3J'
+    echo "Agora a prova de que ela ficou guardada: copie-a DO COFRE."
+    for i in 1 2 3; do
+      ler_chave_copia
+      if printf '%s\n' "$CHAVE_COPIA" | REDE_COPIA=none ferramenta_copia "$versao" "$novo" -- copia-externa conferir-chave; then
+        i=certa
+        break
+      fi
+      aviso "não confere (tentativa $i de 3): copie de novo a linha inteira, de AGE-SECRET-KEY-1 até o fim."
+    done
+    unset CHAVE_COPIA
+    [ "$i" = certa ] || erro "a chave colada não é a que apareceu na tela. Nada foi mudado: rode o configurar de novo (ele gera outra; apague esta do cofre)."
+  fi
+
+  passo "3/4 Teste no Backblaze (um arquivo pequeno vai e volta)"
+  ferramenta_copia "$versao" "$novo" -- copia-externa testar </dev/null ||
+    erro "o teste falhou (motivo acima). Nada foi mudado na VPS; confira os quatro valores e rode de novo."
+  # A troca e o container novo com a trava das implantações (uma implantação ao mesmo tempo recriaria o mesmo container).
+  exec 9>"$PASTA/.implantacao.lock"
+  flock -n 9 || erro "uma implantação está em andamento: espere ela terminar e rode o configurar de novo. Nada foi mudado."
+  versao=$(ler_versao atual)
+  mv -f "$novo" "$COPIA_ENV"
+  compose "$versao" up -d --no-deps --wait --wait-timeout "$ESPERA" genesis-backup ||
+    erro "a configuração foi gravada em $COPIA_ENV, mas o genesis-backup não ficou saudável (implantar.sh estado)."
+  exec 9>&-
+  # A chave anterior continua valendo no Backblaze até ser apagada lá (e pode ser a que vazou).
+  [ -z "$id_antigo" ] || [ "$id_antigo" = "$chave_id" ] ||
+    aviso "a chave anterior do Backblaze ($id_antigo) ainda vale: apague-a no site, em Application Keys (ela lê, oculta e sobrescreve as cópias)."
+  docker exec genesis-backup sh -c '[ -n "${COPIA_EXTERNA_BUCKET:-}" ]' ||
+    erro "o genesis-backup da versão $versao não recebeu a configuração (a versão é de antes do BV-B5?): implante a versão nova."
+  ok "$COPIA_ENV gravado (root, 600) e o genesis-backup recriado com ele"
+
+  passo "4/4 A primeira cópia (os dias guardados na VPS e os arquivos; pode levar alguns minutos)"
+  if docker exec genesis-backup genesis-backup copia-externa agora; then
+    ok "cópia fora da VPS funcionando: todo dia, depois do backup das 04:30"
+  else
+    aviso "a primeira cópia não terminou (motivo acima). O genesis-backup tenta de novo sozinho em até uma hora, fora das 17h à meia-noite; para tentar já: implantar.sh copia-externa agora"
+  fi
+  echo
+  echo "Falta: guardar no cofre a cópia do $COPIA_ENV (com ela a VPS nova chega ao bucket) e fazer o"
+  echo "ensaio de restauração: bash $PASTA/implantar.sh copia-externa ensaiar"
+}
+
+copia_baixar() {
+  local quando=${1:-} pasta=${2:-} versao dia antes d
+  [ $# -eq 2 ] || { [ $# -eq 4 ] && [ "$3" = --ate ]; } || quando=''
+  [[ $quando =~ ^[0-9]{4}-[0-9]{2}(-[0-9]{2})?$ ]] || erro "uso: implantar.sh copia-externa baixar <AAAA-MM-DD|AAAA-MM> <pasta> [--ate AAAA-MM-DD]"
+  [ "$(id -u)" -eq 0 ] || erro "rode como root (sudo): os segredos são do root."
+  [[ $pasta == /* && $pasta != *:* ]] || erro "dê o caminho inteiro da pasta (ex.: /root/genesis-copias)."
+  versao=$(versao_da_copia)
+  # O usuário do container (uid 70) grava na pasta: só numa nova, vazia ou de uma chamada anterior.
+  if [ -e "$pasta" ]; then
+    [ -d "$pasta" ] && [ ! -L "$pasta" ] || erro "$pasta não é uma pasta."
+    [ "$(stat -c %u "$pasta")" = "$UID_BACKUP" ] || [ -z "$(ls -A "$pasta")" ] ||
+      erro "$pasta já existe e tem outras coisas: escolha uma pasta nova (ex.: $pasta/copia-de-fora)."
+  else
+    mkdir -m 700 "$pasta" || erro "não deu para criar $pasta."
+  fi
+  chown "$UID_BACKUP:$UID_BACKUP" "$pasta"
+  chmod 700 "$pasta"
+  ler_chave_copia
+  antes=$(ls -A "$pasta")
+  printf '%s\n' "$CHAVE_COPIA" | ferramenta_copia "$versao" "$COPIA_ENV" -v "$pasta:/saida" -- copia-externa baixar "$quando" /saida "${@:3}" ||
+    erro "a cópia de $quando não foi baixada (motivo acima)."
+  # O dia dentro da cópia do mês: a pasta que apareceu agora.
+  dia=$quando
+  if [[ $quando =~ ^[0-9]{4}-[0-9]{2}$ ]]; then
+    dia=''
+    for d in "$pasta/$quando"-[0-9][0-9]; do
+      [ ! -s "$d/manifesto.json" ] || grep -qxF "${d##*/}" <<<"$antes" || dia=${d##*/}
+    done
+  fi
+  [ -s "$pasta/$dia/manifesto.json" ] || erro "a cópia de $quando não apareceu em $pasta."
+  ok "a cópia de $dia está em $pasta/$dia (o manifesto.json e um .dump por banco, já abertos: apague quando não precisar)"
+  echo "Para restaurar (README › Backup › Restaurar › A VPS perdida):"
+  echo "  cd $PASTA && GENESIS_VERSAO=$versao docker compose -f releases/$versao/docker-compose.yml --project-directory $PASTA \\"
+  echo "    run --rm --no-deps -T -v $pasta:/resgate:ro genesis-backup restaurar $dia todos --pasta /resgate"
+}
+
+copia_externa() {
+  local sub=${1:-}
+  shift || true
+  case "$sub" in
+    configurar)
+      copia_configurar "$@"
+      return
+      ;;
+    baixar) ;;
+    listar | baixar-arquivos) [ $# -eq 0 ] || { [ $# -eq 2 ] && [ "$1" = --ate ]; } || erro "uso: $USO_COPIA" ;;
+    testar | agora | estado | ensaiar) [ $# -eq 0 ] || erro "uso: $USO_COPIA" ;;
+    *) erro "uso: $USO_COPIA (README › Cópia fora da VPS)" ;;
+  esac
+  [ -s "$COPIA_ENV" ] || erro "a cópia fora da VPS não está configurada (falta $COPIA_ENV): bash $PASTA/implantar.sh copia-externa configurar (README › Cópia fora da VPS)."
+  if [ "$sub" = baixar ]; then
+    copia_baixar "$@"
+    return
+  fi
+  # Na VPS refeita, antes da restauração, ainda não há genesis-backup: ver o que há lá fora não pode depender dele.
+  if [ "$sub" = listar ] && ! docker inspect genesis-backup >/dev/null 2>&1; then
+    local versao
+    versao=$(versao_da_copia)
+    ferramenta_copia "$versao" "$COPIA_ENV" -- copia-externa listar "$@" </dev/null
+    return
+  fi
+  docker inspect genesis-backup >/dev/null 2>&1 || erro "o container genesis-backup não está no ar (implantar.sh estado)."
+  case "$sub" in
+    baixar-arquivos | ensaiar)
+      ler_chave_copia
+      printf '%s\n' "$CHAVE_COPIA" | docker exec -i genesis-backup genesis-backup copia-externa "$sub" "$@"
+      ;;
+    *) docker exec genesis-backup genesis-backup copia-externa "$sub" "$@" ;;
+  esac
+}
+
 # `logs` só lê (ou guarda um arquivo novo): não espera a trava, para dar para olhar durante uma implantação.
 if [ "${1:-}" = logs ]; then
   shift
   logs "$@"
+  exit 0
+fi
+# A cópia fora da VPS também não (uma cópia ou um download pode levar horas); o `configurar` pega a trava na hora certa.
+if [ "${1:-}" = copia-externa ]; then
+  shift
+  copia_externa "$@"
   exit 0
 fi
 
@@ -1341,7 +1611,7 @@ case "$acao" in
   pdv) pdv "$@" ;;
   migrar-banco) migrar_banco "$@" ;;
   *)
-    sed -n '5,29p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '5,33p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac
