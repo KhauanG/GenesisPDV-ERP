@@ -357,13 +357,13 @@ nos blocos F2-B22..B26; nada muda no código, só deixam de ser "padrão até a 
 - **D84 (F3-Q13) = (B)** — A Ice Beer **empresta cascos em comodato** a clientes identificados (PDV 35, item 4)? Se sim, quem pode emprestar e com que limite?
   - Empresta (ou pode vir a emprestar): o recurso fica pronto, desligado em `pdv.vasilhame_comodato` até o dono ligar; com permissão nova `pdv.vasilhame.comodato` e limite por cliente (`pdv.vasilhame_comodato_max_por_cliente`, ex.: 6 cascos); acima, o supervisor libera.
 - **D85 (F3-Q14) = (A)** — Venda com cascos emprestados é cancelada: os cascos voltam?
-  - Sim: o cancelamento devolve o empréstimo (os vazios voltam ao estoque e saem do saldo do cliente), como a D29 faz com os cascos trazidos; o caixa orienta recolher os cascos.
+  - Sim: o cancelamento devolve o empréstimo (os vazios voltam ao estoque e saem do saldo do cliente), como a D29 faz com os cascos trazidos; o caixa orienta recolher os cascos. **Precisado pela D200:** o casco volta ao tipo de estoque de onde saiu (o padrão), não aos vazios.
 - **D86 (F3-Q15) = (A)** — O cliente devolve cascos que comprou e leva crédito em vale?
   - Sim, pelo preço atual do casco, com o mesmo teto e liberação da D38 (R$ 50,00 por operação sem supervisor).
 - **D87 (F3-Q16) = (A)** — Prazo da troca e validade do vale
   - 30 dias para trocar (`pdv.dias_validade_cupom_troca`) e vale válido por 90 dias (`pdv.vale_compra_validade_dias`), os padrões atuais.
 - **D88 (F3-Q17) = (A)** — Vale vencido com saldo
-  - O saldo continua registrado e aparece no extrato; o caixa recusa o vale vencido, e o supervisor pode liberar (`pdv.troca.fora_prazo`); a nuvem não zera nada sozinha.
+  - O saldo continua registrado e aparece no extrato; o caixa recusa o vale vencido, e o supervisor pode liberar (`pdv.troca.fora_prazo`); a nuvem não zera nada sozinha. **Precisado pela D224:** quem libera é o Encarregado, o Gerente ou o Administrador; o perfil Supervisor de caixa não tem `pdv.troca.fora_prazo`.
 - **D89 (F3-Q18) = (A)** — O caixa pode aceitar vale sem internet?
   - Sim (`pdv.vale_exige_online` = Não): aceita o vale que o caixa conhece; se o mesmo vale for usado em dois caixas sem internet, o saldo fica negativo e o alerta aparece no Dashboard.
 - **D90 (F3-Q19) = (A)** — Quais vales ficam guardados em cada caixa?
@@ -371,7 +371,7 @@ nos blocos F2-B22..B26; nada muda no código, só deixam de ser "padrão até a 
 - **D91 (F3-Q20) = (A)** — Devolução em dinheiro na troca (e o resgate do vale em dinheiro)
   - Só com `pdv.troca.devolver_dinheiro`, que nos perfis de sistema fica com o Administrador (o dono) e o Encarregado (PC-8); o operador pede a liberação, e hoje quem libera é o dono com o PIN.
 - **D92 (F3-Q21) = (A)** — Troca sem a venda de origem (cliente sem cupom, ou o caixa offline e a venda de outro caixa)
-  - Só com o supervisor (`pdv.troca.fora_prazo`), pelo preço de venda atual como teto, e só como vale (sem dinheiro); a mercadoria volta ao estoque pelo custo médio atual.
+  - Só com o supervisor (`pdv.troca.fora_prazo`), pelo preço de venda atual como teto, e só como vale (sem dinheiro); a mercadoria volta ao estoque pelo custo médio atual. **Precisado pela D224:** quem libera é o Encarregado, o Gerente ou o Administrador; o perfil Supervisor de caixa não tem `pdv.troca.fora_prazo`.
 - **D93 (F3-Q22) = (A)** — Para onde vai o produto devolvido?
   - O operador escolhe "volta ao estoque" ou "avaria" (padrão "volta ao estoque"); drink ou porção feitos na loja (ficha técnica) nunca voltam ao estoque.
 - **D94 (F3-Q23) = (A)** — Troca de uma venda feita em outra loja?
@@ -395,7 +395,7 @@ nos blocos F2-B22..B26; nada muda no código, só deixam de ser "padrão até a 
 - **D102 (F3-Q32) = (A, se usam)** — Avaria e consumo interno são registrados no caixa hoje (no Nuvem3)? (ERP 23.2, questão 20)
   - Sim: as formas "Avarias" e "Baixas de utilização em loja" são ativadas, com liberação do supervisor e motivo; a baixa sai do estoque e não conta como venda.
 - **D103 (F3-Q33) = (A)** — Como atualizar os caixas?
-  - Velopack por usuário do Windows. A R3 (0.14.0, com as funções novas) sai ainda pelo instalador atual; depois, uma versão **sem nenhuma mudança de venda** (0.14.1) faz a passagem, com **uma** instalação manual em cada caixa, caixa por caixa; daí em diante as versões chegam sozinhas, sem senha de administrador, só com o caixa livre (no login ou depois do fechamento).
+  - Velopack por usuário do Windows. A R3 (0.14.0, com as funções novas) sai ainda pelo instalador atual; depois, uma versão **sem nenhuma mudança de venda** (0.14.1) faz a passagem, com **uma** instalação manual em cada caixa, caixa por caixa; daí em diante as versões chegam sozinhas, sem senha de administrador, só com o caixa livre (no login ou depois do fechamento). **Revisto em 24/12/2026 (D268):** a passagem é a versão seguinte à que estiver nas lojas, não a 0.14.1; sem o roteiro do Velopack rodado até a R5, a pergunta volta ao dono.
 - **D104 (F3-Q34) = (A)** — Canal "beta" (versão de teste antes de todos)
   - O canal da empresa (já existe) mais uma exceção por terminal no ERP: a Ice Beer é uma empresa só, então sem a exceção o "beta" atualizaria todos os caixas; o beta vai primeiro ao caixa da loja Treino.
 - **D105 (F3-Q35) = ((a) = (A); (b) = conferir o Smart App Control antes)** — Assinatura das atualizações e do instalador
@@ -709,3 +709,104 @@ Escolhas de comportamento das correções, com a opção mais conservadora (padr
 - **D278 = (A)** — Backup do caixa: todos os dos últimos 7 dias e um de cada uma das 4 semanas anteriores. (decisão 122)
 - **D279 = (A)** — Cartão que pede supervisor: o PIN vem antes de passar o cartão, não depois. No crédito parcelado, vem
   depois da escolha das parcelas, para o supervisor ver o valor que será cobrado. (decisão 124)
+
+## Revisão do plano da Fase 3 — PR-24 a PR-30 (24/12/2026)
+
+A auditoria dos planos do PR-24 ao PR-30 (`docs/planos/fase3-plano.md`) achou contradições e pontos que o plano não respondia. O dono
+determinou em 24/12/2026 que **toda dúvida segue a recomendação**. Cada item abaixo é, então, **padrão pela recomendação, aval do dono de
+24/12/2026**: ele pode mudar qualquer um quando quiser, avisando o número. A D166 a D199 estão reservadas a outros trabalhos em paralelo.
+**Falta o dono informar** só o que está na D270: a loja, a data e quem lança a NFC-e no dia de operação.
+
+### PR-24 – Cliente no caixa e comodato
+
+- **D200** — **Casco emprestado sai do estoque comum, não dos vazios.** O empréstimo baixa o casco no tipo de estoque padrão, como o casco cobrado; os vazios só mudam quando o cliente traz ou devolve cascos, e o estorno volta ao tipo de onde saiu. Assim o estoque de vazios bate com a contagem da loja. Precisa o texto da D85: onde ela diz "os vazios voltam ao estoque", o casco volta ao tipo de estoque de onde saiu. (F3-B39)
+- **D201** — **Registro próprio dos empréstimos.** A nuvem guarda cada empréstimo, baixa e estorno em `movimentos_comodato`, mesmo de casco sem controle de estoque; o saldo do cliente é a soma, e o extrato sai dali. (F3-B39)
+- **D202** — **Saldo de comodato pode ficar negativo por um tempo, com o alerta `VASILHAME_COMODATO_NEGATIVO`**, que se fecha sozinho quando o saldo volta a zero ou mais. Substitui o `VASILHAME_COMODATO_DIVERGENTE` e a regra "aplica até zerar" da SYNC 9.26. (F3-B39)
+- **D203** — **O empréstimo volta sempre no cancelamento da venda**, pelo caixa ou pelo ERP, mesmo com `pdv.cancelamento_devolve_vazios` desligada (que só vale para os vazios trazidos); o ERP avisa quantos cascos recolher. (F3-B39)
+- **D204** — **Quem deve cascos continua aparecendo no caixa, em todas as lojas**, até devolver (relevância `comodato`), e o ERP não deixa excluir o cadastro com saldo: só inativar. (F3-B39)
+- **D205** — **CPF de cliente excluído cria um cadastro novo, sem ligação com o antigo** (nenhum alias; só a auditoria registra), por causa da LGPD. (F3-B37)
+- **D206** — **Limite de compras do cliente criado no caixa** = `pdv.limite_padrao_cliente_pdv` da loja (padrão R$ 0,00, sem crediário). O cadastro que já existia mantém o seu. (F3-B37)
+- **D207** — **CNPJ obrigatório para pessoa jurídica no cadastro rápido**, pelo mesmo motivo do CPF da D82. (F3-B38)
+- **D208** — **A consulta online de clientes sai do PR-24**: a junção por CPF já resolve; se voltar, é depois do F3-B45, em `/sync/consultas/pessoas`. (F3-B37)
+- **D209** — **Trocar ou retirar o cliente da venda transforma o empréstimo em casco cobrado**, com aviso. (F3-B40)
+- **D210** — **O comodato só é ligado depois do "ok" do contador** sobre a remessa de cascos; o desenvolvimento segue, e o termo impresso é um documento não fiscal. (F3-B40, F3-B53)
+- **D211** — **O teste com os caixas instalados (0.13.0 e 0.14.0) passa a fazer parte da verificação local** obrigatória dos PRs que mexem na API ou no `packages/shared`. (F3-B37A)
+
+### PR-25 – Vales e trocas na nuvem
+
+- **D212** — **Vale que a nuvem ainda não conhece (F3-B41, B42).** A venda ou o resgate é gravado e abre o alerta `VALE_DESCONHECIDO`, um por uso; quando o vale chega, a nuvem lança sozinha as utilizações pendentes, acerta o saldo e fecha os alertas. Na loja: nada trava e o saldo fecha.
+- **D213** — **Código de vale repetido (F3-B41, B43, B49).** Caixa restaurado de backup que repete um código, num vale avulso, de troca ou da devolução de cascos: erro próprio `VALE_CODIGO_DUPLICADO` e a ação "Aplicar com novo código" na fila do ERP (código do caixa 00, sem os 4 dígitos; o dono entrega o código novo ao cliente). Código com dígito errado, ou de outra loja ou caixa, é recusado como defeito do caixa.
+- **D214** — **Conferência de 4 dígitos no uso online (F3-B45; completa a D96).** A reserva exige os 4 dígitos; 5 erros por vale ou 10 por terminal em 15 min bloqueiam por um tempo; cada erro vai para a auditoria; o resumo nunca sai na consulta, então o vale que não está no espelho do caixa só se usa com internet, conferido pela nuvem.
+- **D215** — **Cancelamento de venda paga com vale (F3-B42, B46; completa a D113).** O valor pago em vale volta ao vale; a forma de devolução do ERP vale só para o resto, e a venda paga só com vale não pede forma. No caixa, o vale nunca é devolvido em dinheiro no cancelamento (dinheiro só pelo resgate, com a permissão da D91).
+- **D216** — **Venda já trocada e cancelada inteira por um caixa desatualizado ou sem internet (F3-B44).** A nuvem aplica e abre o alerta crítico `CANCELAMENTO_DE_VENDA_COM_TROCA`, com o valor em dobro a conferir. Antes da primeira troca, todos os caixas da loja no 0.14.0 ou acima.
+- **D217** — **Lote na troca que chega antes da venda de outro caixa (F3-B44).** (A) Aceita-se a diferença por lote (o total do produto fecha) e o alerta orienta o acerto. (B, não escolhida) Reclassificar o lote quando a venda chegar.
+- **D218** — **Complemento de item trocado (F3-B43, B44).** Só o valor é devolvido; os ingredientes do complemento não voltam ao estoque, nem na troca nem no cancelamento posterior da parte trocada (como a ficha técnica, D93).
+- **D219** — **Casco cobrado na troca (F3-B43, B47).** (A) O casco não entra na troca: devolve-se pelo `F11` › V, em dinheiro ou vale (D86). Se a nuvem receber um, entra como vazio, com alerta. (B, não escolhida) Aceitar na troca, com entrada nos vazios.
+- **D220** — **Troca sem venda de origem paga em dinheiro (F3-B44; completa a D92).** O caixa bloqueia; se chegar à nuvem, ela aplica e abre `TROCA_SEM_ORIGEM_EM_DINHEIRO`, porque o dinheiro já saiu.
+- **D221** — **Dia da devolução nos relatórios (F3-B50A).** (A) A devolução abate no dia operacional da troca, em linha própria "Trocas", sem mexer em dia já fechado: Produtos vendidos, Curva ABC e Produtos x Clientes ficam líquidos do devolvido no período da troca; Vendas geral, Evolução e Dashboard mostram o "Devolvido" à parte e o líquido; Por forma de pagamento não muda; o Tipo "Trocas" entra no Vendas geral. (B, não escolhida) Abater na venda original.
+- **D222** — **Consulta do estado da venda antes de cancelar ou trocar (F3-B45, B47; cumpre a D143, item 6).** Com internet, o caixa pergunta à nuvem, em até 3 s, se a venda dele já foi cancelada ou devolvida; sem resposta, segue com o que sabe.
+- **D223** — **Busca da venda pelo número (F3-B45; completa a D94).** Exige também a loja e o caixa; o cupom de troca já traz os três. A busca por CPF acha a nota e o cliente cadastrado, com CPF mascarado e auditoria.
+
+### PR-26 – Vales e trocas no caixa e no ERP
+
+- **D224** — **Troca fora do prazo, sem a venda de origem e vale vencido: o Encarregado também libera.** `pdv.troca.fora_prazo` entra no perfil Encarregado (além do Gerente e do Administrador); o Supervisor de caixa continua sem ela. Alinha o perfil ao que a D88 e a D92 já supunham. A empresa que tirou a permissão do perfil não a recebe de volta. (F3-B47)
+- **D225** — **Vale como pagamento sem chave nova de liga/desliga.** Ele aparece quando a nuvem anuncia a v3 e a forma "Vale Compra" está ativa e com "usa no PDV"; para desligar numa loja, desliga-se a forma. O caixa antigo já esconde a forma, então não há trava dura, só o aviso de caixas desatualizados. (F3-B46, F3-B53)
+- **D226** — **Vale perdido ou impressora com falha.** Falhou a impressão: reimprime pela fila, com os mesmos 4 dígitos. Vale perdido: cancela e emite outro com o saldo, com motivo e liberação; não existe "gerar novos dígitos". O texto impresso do vale some da fila no fechamento do caixa, ou em até 7 dias se não saiu. (F3-B47, F3-B48)
+- **D227** — **Cinco erros nos 4 dígitos bloqueiam o vale** naquele caixa por 15 minutos, ou até o supervisor liberar, com auditoria. (F3-B46)
+- **D228** — **Venda que já teve troca não se cancela no caixa**, como no ERP ("cancele a troca primeiro"). (F3-B47)
+- **D229** — **O vale no fechamento é preenchido sozinho:** o operador não conta os papéis, porque no uso parcial o papel fica com o cliente e o sistema sabe o valor certo. (F3-B46)
+- **D230** — **Cancelamento pelo ERP com devolução em vale:** o ERP emite o vale (caixa 00) e mostra os 4 dígitos uma única vez, para imprimir (vale também para a devolução feita no ERP: se a impressão falhar, cancela-se a devolução com o vale ainda não usado e refaz-se; no cancelamento, cancela-se o vale e emite-se outro); o valor é o total menos o que foi pago com vale; só vale depois da release R4. (F3-B50, F3-B59)
+- **D231** — **Alertas de vale no Dashboard:** saldo negativo e vale inválido usado são críticos, para quem vê Vendas; o "Ciente" é de quem pode cancelar venda; o do saldo negativo fecha sozinho quando o saldo volta a zero ou mais. O da venda trocada e depois cancelada inteira (D216) também é crítico e entra no painel; os demais de troca são avisos na venda. (F3-B50)
+
+### PR-27 – Baixa interna e release R4
+
+- **D232** — **Baixa interna, o que vira `BAIXA_INTERNA` no estoque (F3-B51):** item, componente do combo, casco cobrado, insumo da ficha técnica e complemento. Vazios trazidos e cascos emprestados não entram (o caixa recusa a forma com eles; se chegarem, a nuvem mantém o movimento próprio do vasilhame). Vale só no evento que nasce na v3; a v1 e a v2 seguem como venda.
+- **D233** — **Baixa interna misturada ou com a forma divergente do cadastro (F3-B51):** entra como venda comum, nunca é recusada, e abre um alerta crítico `BAIXA_INTERNA_MISTURADA` por venda no painel do Dashboard.
+- **D234** — **Desconto, promoção, vendedor e limite na baixa interna (F3-B52):** desconto e acréscimo manuais precisam ser removidos antes; a promoção automática é aceita (a baixa vale pelo custo); não pede vendedor e não passa pelo limite de valor da venda, porque a forma já pede o supervisor. Quem tem a permissão também informa o motivo.
+- **D235** — **Baixa interna fora das vendas em todo o ERP (F3-B52b):** relatórios de venda, Curva ABC, Dashboard, resumo da sessão e totais da listagem a excluem, por uma condição só; na tela Vendas ela aparece marcada e com filtro. O cancelamento não pede forma de devolução nem tira dinheiro da gaveta.
+- **D236** — **Despesa da baixa interna (F3-B52b, Fase 4):** a despesa quitada pelo custo sai na Fase 4 e cobre também as baixas feitas antes dela; o critério 16.14 fecha parcialmente na Fase 3.
+- **D237** — **Trava por versão na forma de pagamento (F3-B51):** uma forma de baixa interna só fica ativa e com uso no PDV com todos os caixas ativos das lojas dela na 0.15.0 ou mais nova. O dono ativa "Avarias" e "Baixas de utilização em loja" pelo ERP; nada as ativa sozinho.
+- **D238** — **`tipo_forma` de forma já usada em venda não muda (F3-B51):** vale para todas as formas de pagamento, com 422 e o campo desabilitado no ERP.
+- **D239** — **Versão mínima do caixa sem o PR-22 (F3-B52c, F3-B53):** o dono marca a mínima por um comando na VPS, depois de todos os caixas atualizados e antes de ligar os recursos; a ativação passa a recusar instalador antigo, e o ERP avisa quando um caixa ativo fica abaixo da versão de um recurso ligado.
+- **D240** — **Migração local que falha e a volta de versão, sem o Velopack (F3-B52c):** o caixa devolve sozinho o banco de antes da atualização e manda reinstalar a versão anterior; a volta depois de atualizar bem é pelo Restaurar backup, com a fila vazia. Na Definição de pronto, "falha de migração com o banco intacto" fecha na R4; "canal beta e atualização automática" fica com o PR-22.
+- **D241** — **Publicação da R4 sem canal beta (F3-B53):** o release sai primeiro como pre-release, instalado só no caixa da Treino; aprovado o roteiro, o dono desmarca e o vigia publica para todos.
+- **D242** — **O anúncio da R4 mantém a v2 (F3-B53):** `venda.finalizada` [1, 2, 3], para o 0.14.0 não perder as telas da R3.
+- **D243** — **Pré-requisitos da R4 (F3-B53):** o roteiro da R3 registrado (ou os itens dele dentro do da R4) e a cópia do banco fora da VPS (BV-B5, D163) em produção, com restauração ensaiada.
+
+### PR-28 – Venda no ERP e devolução
+
+- **D244** — **Permissões da venda do ERP, sem permissão nova.** Criar: `vendas.criar`. Editar e excluir o rascunho, mudar os Complementos e Finalizar: `vendas.editar`, ou `vendas.criar` quando o rascunho é do próprio usuário (o Vendedor termina só a própria venda). Devolver e cancelar a devolução: `vendas.cancelar` + `vendas.ver`, como o cancelamento.
+- **D245** — **Devolução no ERP de venda de caixa ainda aberto: bloqueada**, com "faça a troca no caixa" (a mesma regra da D112), e com os mesmos bloqueios e avisos do cancelamento. Alternativa descartada: permitir só com vale-troca.
+- **D246** — **Formas de pagamento da venda do ERP:** as comuns, inclusive a prazo, como registro manual; não aceita vale, baixa interna (`consumo_interno`) nem cobrança integrada (TEF, PIX dinâmico). O limite de crédito do cliente só avisa até a Fase 4. Alternativa descartada: aceitar também o vale.
+- **D247** — **Venda do ERP finalizada:** só os Complementos e as observações continuam editáveis; o valor do frete não, porque entra no total. Cancelada, nada muda.
+- **D248** — **Cancelar a venda do ERP** também pede a forma de devolução ao cliente quando o total é maior que zero, só registrada até a Fase 4 (estende a D113, que falava da venda de caixa fechado).
+- **D249** — **Rascunho na listagem de Vendas:** só com a Situação "Rascunho", pelo período da data de criação; "Todas" continua sem ele.
+- **D250** — **Venda do ERP nos relatórios:** entra em todos os de venda, com "ERP" na coluna Caixa e quem lançou como operador; fica fora do Fechamento de caixa, por não ter sessão, com a nota na tela.
+- **D251** — **Templates de documentos:** o formato segue o tipo (recibo, vale e cupom sempre texto simples; os demais, texto formatado), a loja não muda depois de gravada, e os nomes de variáveis do seed e os da ERP 9.6 valem como sinônimos.
+
+### PR-29 – Orçamentos e release R5
+
+- **D252** — **Excluir orçamento e editar os itens (F3-B61).** Excluir é exclusão lógica, que desce ao caixa. Na edição, o item removido fica marcado como excluído e o novo recebe uma sequência acima da maior já usada (contando os excluídos), sem migração. Alternativa: índice único parcial na nuvem, com migração.
+- **D253** — **O que não vira orçamento no caixa (F3-B63).** Venda com complemento, combo de componente trocado, item de balança por valor ou pagamento lançado é recusada, com o motivo na tela. O gelado vai dentro do preço, com aviso de que a marca se perde; a promoção vira desconto do item; lote e casco não vão. Ao importar, complemento obrigatório, lote e peso abrem o diálogo normal, e só o preço é mantido. Alternativa: tabela de complementos do orçamento, com migração, fluxo novo e volta de cursor.
+- **D254** — **Orçamento salvo no caixa e a internet cai antes do número (F3-B63, completa a D118).** O orçamento fica salvo com "número pendente", a venda sai da tela, e o caixa oferece a impressão quando o número chegar, sem criar outro.
+- **D255** — **Reserva do orçamento (F3-B60, F3-B63).** O caixa solta a reserva ao cancelar a venda, esvaziá-la ou tirar o orçamento; a venda suspensa a mantém até vencer (2 h); o mesmo caixa pode renovar. Com reserva vigente, o ERP não edita, cancela, exclui nem converte.
+- **D256** — **"Liberar reserva" do orçamento no ERP (F3-B61)** exige `vendas.cancelar`, com motivo e auditoria, como no vale. Sem permissão nova.
+- **D257** — **Conversão no ERP e rascunho excluído (F3-B62).** O orçamento vira Convertido ao criar o rascunho; excluir o rascunho o devolve a Aberto, a não ser que um caixa o tenha convertido no meio-tempo. Cancelar a venda finalizada não o reabre: usa-se Duplicar.
+- **D258** — **Desconto do orçamento somado a outros (F3-B63, F3-B62).** O desconto do orçamento é uma parcela à parte, fora do limite do operador. Desconto a mais do operador passa a origem para `operador`, e só a parte dele conta no limite. Tirar item ou reduzir a quantidade diminui o desconto do orçamento na proporção; item novo entra a preço normal.
+- **D259** — **Ligar o F9 (F3-B63).** Ligar "Orçamento PDV" no ERP, na empresa ou numa loja, liga também a linha do F9 na tabela de atalhos da empresa; a loja sem a chave continua bipando. Com a tecla ocupada por outra ação, o ERP avisa em vez de trocar.
+- **D260** — **Pergunta "Nº do orçamento" no início da venda (F3-B63).** Só aparece com "Solicita Id do Orçamento" e "Orçamento PDV" ligados e com a permissão do operador; senão a venda começa direto, e o ERP avisa quando só a primeira está ligada.
+- **D261** — **Orçamentos antigos no caixa (F3-B60).** Por ora descem todos os da loja, sem janela de tempo; o F3-B66 mede e, se fizer falta, aplica 90 dias a convertido, cancelado e vencido.
+
+### PR-30 – Escala, ressincronização e fechamento
+
+- **D262** — **Banco da nuvem restaurado (F3-B71).** O comando `db:pos-restauracao` (salto da `seq_versao`, toque nas linhas que descem, `numeracoes` e `ressincronizar` a todos) sai em PR próprio antes da R4 e entra nos roteiros de restauração. O toque é o que faz os caixas 0.13.0 e 0.14.0 se acertarem sem atualização. O caixa novo atende sozinho a marca `ressincronizar`.
+- **D263** — **Ressincronização por migração (F3-B67).** Registro por tag, gravado na mesma transação da migração; só a API que conhece a tag entrega; no máximo 2 caixas a cada 5 min. Linha nova no filtro = comando; valor projetado mudado = tocar as linhas, num merge depois da projeção; tabela ou coluna nova = migração EF do PDV.
+- **D264** — **Ressincronização em sombra em release própria:** R6 = PDV 0.17.0, separada da R5.
+- **D265** — **Índices compostos do pull só com medição** (critério do F2-B28), contando também o custo na gravação, no limite de memória da produção (512 MB) e sem latência injetada (D161). Os índices simples por `versao` ficam.
+- **D266** — **Pendências do terminal sem histórico:** a tela do ERP mostra pendentes, evento mais antigo e o ritmo entre as leituras da própria tela; gráfico histórico fica fora da fase.
+- **D267** — **Homologação no servidor da Oracle opcional** (D106): os roteiros são entregues no F3-B66 e não seguram o PR.
+- **D268** — **A Fase 3 fecha sem esperar o PR-22.** O item da atualização se divide em dois (volta da migração, na R4; canal beta e atualização automática, pendente do PR-22). A passagem para o Velopack é a versão seguinte à que estiver nas lojas, não a 0.14.1. Sem o roteiro do Velopack até a R5, a F3-Q33 volta ao dono e o protótipo sai do repositório.
+- **D269** — **"Código pronto" × "item demonstrado":** a Fase 4 pode começar com o código da Fase 3 pronto; os itens que dependem da loja ou do Windows seguem abertos.
+- **D270** — **Dia de operação da loja piloto:** um caixa, num dia fraco, com a NFC-e lançada no Nuvem3 na hora da venda e os totais conferidos no fim do dia. **Falta o dono informar** a loja, a data e quem lança a NFC-e.
+- **D271** — **Lista única do que ligar na loja** (`docs/implantacao/checklist-ligar-fase3.md`), preenchida a cada release e entrada obrigatória do dia de operação.
+- **D272** — **Merge do PR-30 liberado depois das 17h**, para o vigia implantar os índices depois da meia-noite.

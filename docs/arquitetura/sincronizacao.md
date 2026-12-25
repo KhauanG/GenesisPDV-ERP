@@ -125,12 +125,13 @@ Todos sob `https://api.<dominio>/`. Autenticação pelo **token do terminal** (s
 | `POST /sync/logs` | Envio do pacote de logs (comando `enviar_logs`) | 21.1 |
 
 Endpoints **online do PDV** (fora do protocolo de sync, mesmo token, mesmo escopo de loja; usados só quando há
-conexão e sempre com fallback offline definido na especificação do PDV): `GET /vales/{codigo}`,
-`POST /vales/{id}/reservar`, `PUT /vales/{id}/reservas/{pagamento_venda_id}/em-uso`,
-`DELETE /vales/{id}/reservas/{pagamento_venda_id}` (reservas de vale, `reservas_vale`, 14.4),
-`POST /orcamentos/{id}/reservar`, `GET /orcamentos/{codigo}`, `POST /pix/cobrancas`,
-`POST /pix/cobrancas/{txid}/devolucao`, `GET /vendas/busca`,
-`GET /pessoas/busca?q=` (pessoas fora da relevância da loja, por nome, CPF/CNPJ ou telefone, até 20 resultados, sem
+conexão e sempre com fallback offline definido na especificação do PDV): `GET /sync/consultas/vales/{codigo}`,
+`POST /sync/consultas/vales/{id}/reservar`, `PUT /sync/consultas/vales/{id}/reservas/{pagamento_venda_id}/em-uso`,
+`DELETE /sync/consultas/vales/{id}/reservas/{pagamento_venda_id}` (reservas de vale, `reservas_vale`, 14.4),
+`GET /sync/consultas/orcamentos/{codigo}`, `POST` e `DELETE /sync/consultas/orcamentos/{id}/reservar` (F3-B60), `POST /pix/cobrancas`,
+`POST /pix/cobrancas/{txid}/devolucao`, `GET /sync/consultas/vendas/busca` (por `codigo_ct`, por `loja`, `caixa` e `numero`, ou por `cpf`),
+`GET /sync/consultas/vendas/{id}/estado` (venda do próprio caixa, antes de cancelar ou trocar; F3-B45),
+`GET /sync/consultas/pessoas?q=` (prevista, **não implementada**, D208: pessoas fora da relevância da loja, por nome, CPF/CNPJ ou telefone, até 20 resultados, sem
 `senha_hash` — modelo 3.5.4 e 6.2, ERP 7.2), `GET /pessoas/{id}/credito`, `POST /pessoas/{id}/credito/reservar`,
 `DELETE /pessoas/{id}/credito/reservas/{pagamento_venda_id}` (reserva de crédito, `reservas_credito`, 14.1),
 `POST /comandas`, `GET /comandas/{id}`, `POST /comandas/{id}/itens`,
@@ -1063,26 +1064,31 @@ Problema: refazer o pull do cursor 0 **sobre** o espelho atual não remove linha
    `busy_timeout = 5000`, e uma venda finalizada no meio receberia `SQLITE_BUSY`):
    1. Pausa o pull **daquele fluxo** (os outros continuam).
    2. `ATTACH 'pdv_ressinc.db' as r`; para cada tabela do fluxo cria `<tabela>__novo` no banco principal com o mesmo
-      esquema e copia `r.<tabela>` para ela **em lotes de 5.000 linhas, cada lote numa transação curta**
+      esquema e copia as colunas **não geradas** de `r.<tabela>` (lista do `Esquema.g.cs`;
+      `orcamentos.valido_ate` é calculada pelo SQLite) para ela **em lotes de 5.000 linhas, cada lote numa transação curta**
       (~50–100 ms). Os índices de `<tabela>__novo` são criados ao final da cópia, também fora de transação longa, com
       sufixo de geração no nome (`ix_<tabela>_<colunas>_g<n>`), porque nomes de índice são únicos no arquivo; os
       gatilhos da tabela (se houver) são criados em `<tabela>__novo` no mesmo momento.
    3. Numa **transação curta** (`PRAGMA legacy_alter_table = ON` na conexão, antes de abrir a transação, para o SQLite
       não reescrever as chaves estrangeiras de outras tabelas para `<tabela>__velho`):
       copia de `<tabela>` para `<tabela>__novo` as **linhas preservadas** (evento local pendente — as mesmas regras de
-      6.10 — e linhas criadas localmente ainda não confirmadas; dezenas de linhas), depois
+      6.10 — e linhas criadas localmente ainda não confirmadas; dezenas de linhas): preservada = `criado_localmente = 1`
+      ou evento local pendente, em qualquer espelho, e a versão da sombra dessa linha vai para `alteracoes_adiadas`. Depois,
       `ALTER TABLE <tabela> RENAME TO <tabela>__velho; ALTER TABLE <tabela>__novo RENAME TO <tabela>;` para cada tabela
       do fluxo, e `cursor` = cursor final da sombra. Duração típica: dezenas de milissegundos.
    4. Retoma o pull do fluxo a partir do cursor da sombra (o que o espelho antigo tinha recebido depois disso desce de
       novo; o upsert é idempotente).
    5. Em segundo plano, com prioridade mínima: `DROP TABLE <tabela>__velho` (só com o caixa livre, sem venda
-      `em_andamento`/`em_pagamento`) e reconstrução do FTS5 (`produtos_busca`/`pessoas_busca`) em lotes de 5.000
-      linhas. Enquanto o FTS é refeito, a busca por nome usa `LIKE` sobre a tabela (mais lenta, nunca bloqueia).
+      `em_andamento`/`em_pagamento`) e reconstrução do FTS5 (`produtos_busca`; a `pessoas_busca` não existe) em lotes de
+      5.000 linhas. Enquanto o FTS é refeito, a busca por nome é feita em memória (mais lenta, nunca bloqueia). Com
+      `<tabela>__velho` descartada, os índices voltam ao nome do modelo EF (o sufixo `_g<n>` é provisório).
 3. `DETACH` e apaga o arquivo da sombra. Auditoria local `ressincronizacao` e `comandos_terminal.status = 'executado'`.
    Uma queda de energia em qualquer passo é segura: antes da transação do passo 2.3 o espelho antigo continua em uso
    (as tabelas `__novo` são descartadas e a sombra recomeça); depois dela, só restam passos de limpeza.
 
-A ressincronização **nunca** mexe em `eventos_saida`, tabelas de movimento ou `sequencias_locais`.
+Durante a troca de um fluxo ficam pausadas a purga e a recarga da janela de 90 dias e a purga de pessoa sem relevância
+dele. A ressincronização **nunca** mexe em `eventos_saida`, tabelas de movimento ou `sequencias_locais`. A sombra é do
+F3-B68 (PDV 0.17.0, D264); antes dela, a volta do cursor a 0 (17.4).
 
 ### 6.12 Imagens de produto, logotipos e banners
 
@@ -1104,7 +1110,7 @@ A ressincronização **nunca** mexe em `eventos_saida`, tabelas de movimento ou 
 
 | Medida | Detalhe |
 |---|---|
-| Índices de servidor | `ix_<tabela>_versao` em toda tabela que desce (modelo 1.5); filtros por loja com índices compostos (`produtos_lojas (loja_id, versao)`, `saldos_estoque (estoque_id, versao)`) |
+| Índices de servidor | `ix_<tabela>_versao` em toda tabela que desce (modelo 1.5; ficam, porque o teto os usa); índices compostos por loja (`produtos_lojas (loja_id, versao)`, `saldos_estoque (estoque_id, versao)`, `saldos_lote (estoque_id, versao)`) só se a medição do F3-B66 justificar, contando o custo na gravação dos saldos (D265) |
 | Índices locais | Os do modelo 4.2 (código de barras, código interno, PLU, FTS5); criados **depois** da carga inicial |
 | Cadastro em massa no ERP | Grava em blocos de até 500 linhas por transação (modelo 1.5), para não segurar a trava de ordenação nem gerar páginas gigantes |
 | Mudança de preço em massa (ex.: 10 mil produtos) | Vira 10 mil linhas no fluxo `catalogo` (~20 páginas de 500, ~1,5 MB compactado); o PDV aplica entre vendas |
@@ -1494,7 +1500,8 @@ novo (`pagamentos_venda.vale_id`, `cliente_id`, `pagamentos_venda.pessoa_id`, `s
 | `crediario.recebido` | sessão; pessoa local (`pessoa_id` criada no caixa), se for o caso |
 | `crediario.recebimento_cancelado` | o recebimento (`recebimento_crediario`); sessão em que o cancelamento ocorreu |
 | `vasilhame.movimentado` | sessão; pessoa local, se for o caso |
-| `auditoria.registros`, `terminal.configuracao_alterada`, `alerta.cadastro`, `pessoa.criada_no_caixa`, `orcamento.criado_no_caixa`, `comanda.aberta` | — |
+| `auditoria.registros`, `terminal.configuracao_alterada`, `alerta.cadastro`, `pessoa.criada_no_caixa`, `comanda.aberta` | — |
+| `orcamento.criado_no_caixa` | pessoa local (`pessoa_id` criada no caixa), se for o caso |
 
 **Recálculo na nuvem** (Fase 1C, C5): cada handler declara as dependências que lê do payload
 (`HandlerEvento.dependencias`, `apps/api/src/sync/handlers/comum.ts`), somadas às do envelope sem repetir; a coluna
@@ -1921,6 +1928,9 @@ Agregado `sessao_caixa`. Fechamento com **zera caixa** e diferença de R$ 1,50 e
 (As formas Débito, Caderneta e Vale foram omitidas do exemplo; o evento real traz uma linha por forma listada no
 fechamento, PDV 21.2.)
 
+- **`resumo` com trocas e vales (R4):** `qtd_trocas` e `total_vales_emitidos` passam a ter valor: vale-troca, avulso e crédito
+  do casco; na troca imediata, só o restante impresso; o cancelado na sessão sai da soma. A linha da forma `vale` sobe com
+  `preenchido_automatico = true` (D229).
 - **Troca de turno**: `fechamentos_caixa.tipo = "troca_turno"`, `zera_caixa = false`, `valor_caixa` = dinheiro
   digitado (ex.: `"1734.50"`), sem `sangria_fechamento`. `usuario_subsequente_id` sobe `null` e é preenchido pela
   nuvem quando chega o `caixa.aberto` seguinte (9.3). Na troca de turno pedida pelo próximo operador (PDV 8.1, opção
@@ -2310,7 +2320,7 @@ Regras do payload:
 | Cliente local | `cliente_id`/`pessoa_id` pode ser o id de `pessoas_locais` (cadastro rápido); a nuvem resolve por `pessoas_aliases` (9.18) |
 | Delivery | `vendas.endereco_entrega` (snapshot) e `modo = "delivery"`; o pedido vem nos eventos `pedido.*` |
 | `fiscal_snapshot` | Sempre no formato versionado `schema_fiscal: 2` (modelo 3.11.3): `ncm`, `cest`, `cfop`, `origem`, `c_benef`, blocos `icms` (com `st_retido`/`efetivo`), `pis`, `cofins`, `ibs_cbs`, `is` (bloco ausente ou `null` = tributo não aplicável), `v_tot_trib` e `fonte_tot_trib`; `itens_venda.v_ibs = v_ibs_uf + v_ibs_mun`, `v_cbs`, `v_is` acompanham o item. O bloco plano antigo (`schema_fiscal` 1) só chega de versões antigas do app e é convertido por upcaster (17.5) |
-| `vasilhames` (só payload, PDV 10.12) | `[{produto_vasilhame_id, devolvidos, vendidos, emprestados, pessoa_id}]` por casco envolvido na venda: cascos vazios trazidos (`devolvidos`), cobrados (`vendidos`, que também estão como item do produto vasilhame com `itens_venda.vasilhame_item_origem_id`) e emprestados em comodato (`emprestados`, exige `pessoa_id`). Vazia quando a venda não tem produto retornável nem cascos descontados (C11c: o desconto pelo valor do casco vale em qualquer venda com item, mesmo só de latas, e cria a linha do casco com `devolvidos` = os descontados e `vendidos` 0). `produto_vasilhame_id` é sempre um produto do tipo `vasilhame` (outro → `PAYLOAD_INVALIDO`). Os `devolvidos` podem passar dos devidos pelos itens: os vazios a mais **descontados na venda pelo valor do casco** (PDV 10.12; Fase 1C, C11c, decisão técnica T29) entram aqui, e o crédito deles no `vendas.desconto_total` com `desconto_total_origem = 'cliente'` (somado ao desconto no total do operador quando há os dois, com origem `operador` e `desconto_total_pct` nulo), rateado em `desconto_rateado` como todo desconto no total; nenhuma chave nova, a nuvem aplica como qualquer venda (fixture `venda.finalizada.cascos.payload.json`). Efeitos em 10.1 |
+| `vasilhames` (só payload, PDV 10.12) | `[{produto_vasilhame_id, devolvidos, vendidos, emprestados, pessoa_id}]` por casco envolvido na venda: cascos vazios trazidos (`devolvidos`), cobrados (`vendidos`, que também estão como item do produto vasilhame com `itens_venda.vasilhame_item_origem_id`) e emprestados em comodato (`emprestados`, exige `pessoa_id`; aceito só na v3: a v1 e a v2 com `emprestados > 0` são recusadas, também no Reprocessar). Vazia quando a venda não tem produto retornável nem cascos descontados (C11c: o desconto pelo valor do casco vale em qualquer venda com item, mesmo só de latas, e cria a linha do casco com `devolvidos` = os descontados e `vendidos` 0). `produto_vasilhame_id` é sempre um produto do tipo `vasilhame` (outro → `PAYLOAD_INVALIDO`). Os `devolvidos` podem passar dos devidos pelos itens: os vazios a mais **descontados na venda pelo valor do casco** (PDV 10.12; Fase 1C, C11c, decisão técnica T29) entram aqui, e o crédito deles no `vendas.desconto_total` com `desconto_total_origem = 'cliente'` (somado ao desconto no total do operador quando há os dois, com origem `operador` e `desconto_total_pct` nulo), rateado em `desconto_rateado` como todo desconto no total; nenhuma chave nova, a nuvem aplica como qualquer venda (fixture `venda.finalizada.cascos.payload.json`). Efeitos em 10.1 |
 | `nfe_solicitada` (só payload, PDV 14.4) | `true` quando o cliente PJ contribuinte pediu NF-e (modelo 55) na finalização: `vendas.status_fiscal = "nfe_solicitada"`, nenhum número NFC-e reservado; a nuvem cria a tarefa de emissão da NF-e e devolve o resultado ao terminal por `vendas_status_pdv` (16.3) |
 | `nfe_pendente_erp` (só payload, booleano, PDV 14.4) | `true` quando o cliente PJ contribuinte pediu NF-e (modelo 55) e o caixa estava **offline**: a venda finalizou com NFC-e normal (`nfe_solicitada = false`). A nuvem cria alerta/tarefa no ERP para emitir a NF-e da venda e orientar o cancelamento da NFC-e dentro do prazo, se for o caso. Omitido = `false`; nunca `true` junto com `nfe_solicitada = true` |
 | `pagamentos_venda[].transferido_de_id` | Preenchido só na nova venda da opção "Cancelar e refazer" da rejeição (PDV 18.3): pagamento da venda cancelada (estorno `transferido`, 9.9) de onde este veio, com a mesma forma e os mesmos vínculos (`tef_transacao_id`, `pix_cobranca_id`, `vale_id`, NSU, autorização) |
@@ -2489,7 +2499,7 @@ do C7 aplica esta fixture pelo push real.
 |---|---|
 | `vendas.motivo_cancelamento` | Texto livre de **15 a 255** caracteres, contados e gravados sem os espaços das pontas (dono, O6), nas formas A e B; fora disso `PAYLOAD_INVALIDO` (o PDV recusa antes, `Venda.Cancelar`) |
 | `sessao_caixa_cancelamento_id` (só payload) | Sessão em que o cancelamento aconteceu (pode diferir de `vendas.sessao_caixa_id` só no ERP; no PDV é sempre a sessão aberta, PDV 13.3) |
-| `pagamentos_venda[].estorno` (só payload) | `dinheiro_devolvido` (só pagamento de forma `tipo_forma = 'dinheiro'`), `devolvido_em_dinheiro` (pagamento de outra forma, cartão ou PIX, devolvido ao cliente em dinheiro, O22: a transação **não** foi desfeita), `dinheiro_nao_devolvido` (cancelamento técnico), `tef_cancelado` (com a transação de cancelamento em `transacoes_tef`: `operacao = "cancelamento"`, `transacao_original_id`), `tef_estorno_pendente`, `pos_cancelado_na_maquininha`, `pix_devolvido_api`, `pix_devolucao_manual`, `pix_devolucao_pendente`, `credito_cancelado` (crediário/crédito funcionário/boleto), `vale_restituido`, `transferido` (opção [2] da rejeição, PDV 18.3: o pagamento passa para a nova venda, sem saída de gaveta e sem estorno no provedor; a nova venda traz `pagamentos_venda.transferido_de_id` = este pagamento e a nuvem religa a conta a receber, a conciliação TEF/PIX e o vale à nova venda em vez de estornar) |
+| `pagamentos_venda[].estorno` (só payload) | `dinheiro_devolvido` (só pagamento de forma `tipo_forma = 'dinheiro'`), `devolvido_em_dinheiro` (pagamento de outra forma, cartão ou PIX, devolvido ao cliente em dinheiro, O22: a transação **não** foi desfeita), `dinheiro_nao_devolvido` (cancelamento técnico), `tef_cancelado` (com a transação de cancelamento em `transacoes_tef`: `operacao = "cancelamento"`, `transacao_original_id`), `tef_estorno_pendente`, `pos_cancelado_na_maquininha`, `pix_devolvido_api`, `pix_devolucao_manual`, `pix_devolucao_pendente`, `credito_cancelado` (crediário/crédito funcionário/boleto e baixa interna), `vale_restituido` (só em pagamento `tipo_forma = 'vale'`, que por sua vez só aceita ele ou o `transferido`; dele nasce o `estorno_utilizacao`), `transferido` (opção [2] da rejeição, PDV 18.3: o pagamento passa para a nova venda, sem saída de gaveta e sem estorno no provedor; a nova venda traz `pagamentos_venda.transferido_de_id` = este pagamento e a nuvem religa a conta a receber, a conciliação TEF/PIX e o vale à nova venda em vez de estornar) |
 | `movimentos_caixa` tipo `estorno_venda` | Estorno efetivado (PDV 13.3), uma linha por forma com `forma_pagamento_id` (modelo 3.12.2, `ck_movimentos_caixa_tipo` e `ck_movimentos_caixa_estorno_forma`); só a da forma Dinheiro sai da gaveta. Presente se, e só se, algum pagamento tem estorno efetivado (`ESTORNOS_COM_MOVIMENTO_CAIXA`: `dinheiro_devolvido`, `devolvido_em_dinheiro`, `tef_cancelado`, `pos_cancelado_na_maquininha`, `pix_devolvido_api`, `pix_devolucao_manual`); ausente com `dinheiro_nao_devolvido`, pendentes, crédito, vale e `transferido` |
 | Cartão/PIX na forma A (dono, O22) | O operador escolhe na hora: **estorno no meio original** (`pos_cancelado_na_maquininha` / `pix_devolucao_manual`, linha `estorno_venda` na forma original, nada sai da gaveta; a nuvem cancela a conta a receber da forma e a conciliação marca a transação como estornada) ou **devolução em dinheiro** (`devolvido_em_dinheiro`, linha `estorno_venda` na forma Dinheiro: sai da gaveta e entra no esperado do fechamento). Na devolução em dinheiro a transação do cartão/PIX continua valendo: a credenciadora ou o PSP ainda paga, então a conta a receber da forma original e a conciliação **ficam como estão** (10.4); `pagamentos_venda.status = 'estornado'` diz só que o pagamento saiu da venda, e quem decide o efeito financeiro é o `estorno`. O handler confere o `estorno` com o pagamento gravado: `dinheiro_devolvido` fora da forma dinheiro, `devolvido_em_dinheiro` na forma dinheiro ou sem uma linha `estorno_venda` na forma Dinheiro, `tef_cancelado`/`tef_estorno_pendente` sem `tef_transacao_id`, `pos_cancelado_na_maquininha` fora dos cartões (crédito, débito, VA, VR), `pix_*` fora do PIX e o mesmo `pagamentos_venda[].id` citado duas vezes são `PAYLOAD_INVALIDO` |
 | NFC-e | Venda com NFC-e autorizada: o PDV só grava `venda.cancelada` **depois** de homologar o cancelamento fiscal, logo após o `nfce.cancelada` (mesma transação local, sequências consecutivas). Enquanto o cancelamento fiscal está pendente (offline), nada sobe e a venda continua `finalizada` com `status_fiscal = "cancelamento_pendente"` localmente; se o prazo expirar, o PDV orienta troca/devolução (PDV 13.3) e nunca envia `venda.cancelada` |
@@ -2844,6 +2854,7 @@ Agregado `troca`; depende da sessão (e da venda de origem, se for deste termina
       "status": "ativo",
       "origem_tipo": "troca",
       "origem_id": "01a1876d-50c8-7ae8-9d53-434bb88139b9",
+      "conferencia_hash": "pbkdf2-sha256$100000$<sal>$<resumo>",
       "emitido_em": "2026-10-29T21:12:40.500Z",
       "emitido_por_id": "01a18754-76cb-7b74-b2e7-06298fadc1a6"
     }
@@ -2874,6 +2885,22 @@ Agregado `troca`; depende da sessão (e da venda de origem, se for deste termina
 - O vale emitido na troca **não** gera `vale.emitido` separado (evita aplicação dupla).
 - Código do vale: `VC` + `lojas.codigo` (2) + `numero_caixa` (2) + sequencial local `sequencias_locais['vale']` (7) +
   DV Luhn (1) = 12 dígitos — único sem consultar a nuvem (13.4).
+- `conferencia_hash`: o resumo dos 4 dígitos de conferência impressos no vale (D96), nulo com
+  `pdv.vale_exige_conferencia` desligada; os 4 dígitos nunca sobem. O mesmo vale para o `vale.emitido` (9.17) e para o
+  `vasilhame.movimentado` com destino `vale` (9.26).
+- O item de casco cobrado não entra na troca (a devolução é a do 9.26, `F11` › `V`; D219); se vier, a nuvem dá a entrada em
+  `vasilhame_vazio` e abre `TROCA_COM_CASCO`. Os insumos da ficha técnica e dos complementos do item devolvido não voltam ao
+  estoque (D93, D218). `sem_venda_origem` com `resolucao = 'dinheiro'` é bloqueado no caixa (D92); a nuvem aplica e abre
+  `TROCA_SEM_ORIGEM_EM_DINHEIRO` (D220).
+- Devolvido acima do vendido (duas trocas do mesmo item em caixas diferentes): aplica, com `itens_venda.quantidade_devolvida`
+  limitada ao vendido, e abre `TROCA_ACIMA_DO_VENDIDO`.
+- Venda de origem de **outro** terminal que ainda não chegou (a 8.5 só retém por evento do mesmo terminal): aplica, com a entrada ao
+  custo médio atual e sem lote, e abre `TROCA_ORIGEM_DESCONHECIDA`; quando a venda chega, a nuvem acerta a
+  `quantidade_devolvida` e o `vendas.devolucao`. A diferença por lote é aceita, e o alerta orienta o acerto no ERP (D217).
+- Venda de origem já cancelada (pelo ERP ou pelo caixa): aplica a parte financeira (vale ou dinheiro), não dá a entrada da
+  quantidade que o estorno já devolveu e abre `TROCA_DE_VENDA_CANCELADA` (10.4).
+- Código de vale repetido por um caixa restaurado de backup: `VALE_CODIGO_DUPLICADO` (11.2; D213), também no `vale.emitido`
+  (9.17) e no `vasilhame.movimentado` com destino `vale` (9.26).
 
 ### 9.17 `vale.emitido`, `vale.utilizado`, `vale.cancelado`
 
@@ -2923,6 +2950,10 @@ são para operações de vale **fora** de venda/troca:
 
 `saldo_local_antes` (só payload): saldo que o PDV enxergava (modelo 4.5) — usado no alerta se a nuvem tiver outro.
 
+Vale que a nuvem não conhece (D212): o `movimentos_caixa` do resgate é gravado sem `movimentos_vale` e abre
+`VALE_DESCONHECIDO` (um por uso); quem insere o vale lança as utilizações pendentes na mesma transação e fecha os alertas
+(F3-B41).
+
 ### 9.18 `pessoa.criada_no_caixa`
 
 Agregado `pessoa` (id local = futuro `pessoas_aliases.alias_id` se houver fusão).
@@ -2956,10 +2987,13 @@ Resultado devolvido no push (gravado em `eventos_recebidos.resultado` e `eventos
 ```
 
 Sem CPF/CNPJ ou CPF inexistente na nuvem → cria `pessoas` com `id` = id local, `origem = 'pdv'`,
-`origem_terminal_id`, `codigo` da sequência, `limite_compras = 0` (PDV 14.3) e as filhas (`pessoas_categorias`,
+`origem_terminal_id`, `codigo` da sequência, `limite_compras` = `pdv.limite_padrao_cliente_pdv` da loja
+(padrão 0; PDV 14.3; acima de 0 a pessoa ganha a relevância `crediario`; D206) e as filhas (`pessoas_categorias`,
 `pessoas_telefones`, `pessoas_enderecos`). CPF já existente → **funde**: mantém a pessoa da nuvem, preenche só campos
 vazios, grava `pessoas_aliases (alias_id = id local, motivo 'mesclada_cpf')`. O PDV atualiza `pessoas_locais`
-(`status = 'incorporada'`, `pessoa_id_final`) ao receber o resultado (modelo 4.4.9).
+(`status = 'incorporada'`, `pessoa_id_final`) ao receber o resultado (modelo 4.4.9). A fusão nunca muda o limite. CPF só de
+pessoa **excluída** → pessoa nova, sem alias; a auditoria registra que existia uma excluída, sem dados dela (D205). A leitura
+e a gravação do documento ficam sob a trava de versão (8.3).
 
 ### 9.19 `orcamento.criado_no_caixa` e `orcamento.convertido`
 
@@ -3007,6 +3041,10 @@ vazios, grava `pessoas_aliases (alias_id = id local, motivo 'mesclada_cpf')`. O 
 ```
 
 Resultado: `{ "codigo": 321 }` (o PDV grava em `orcamentos.codigo` local para imprimir/importar como `ORC00321`).
+`pessoa_id` e `vendedor_id` têm FK na nuvem e são conferidos antes da gravação: a pessoa mesclada é trocada pela do alias, a
+inexistente vira nulo com alerta (o `nome` fica) e o vendedor inválido vira nulo com `VENDA_VENDEDOR_INVALIDO`. Sem o
+resultado no prazo do balcão, o caixa mostra o orçamento com o número pendente e oferece a impressão quando ele chegar;
+nunca cria outro (D254).
 
 `orcamento.convertido` (gravado na mesma transação local do `venda.finalizada`, sequência seguinte):
 
@@ -3015,7 +3053,8 @@ Resultado: `{ "codigo": 321 }` (o PDV grava em `orcamentos.codigo` local para im
 ```
 
 Já convertido pela mesma venda → sem efeito. Já convertido por **outra** venda (dois caixas offline) → aplica mesmo
-assim (registra a segunda venda em `auditoria`) e alerta `ORCAMENTO_CONVERTIDO_DUAS_VEZES` (PDV 24.1).
+assim (registra a segunda venda em `auditoria`) e alerta `ORCAMENTO_CONVERTIDO_DUAS_VEZES` (PDV 24.1). A conversão limpa a
+reserva. Orçamento cancelado → aplica com alerta (16.2).
 
 ### 9.20 Comandas
 
@@ -3033,8 +3072,9 @@ caminho online para aquela comanda: ou esvazia o outbox primeiro (push imediato;
 "Sincronizando comanda…") ou segue offline, pelo outbox. Sem isso, a ordem por terminal quebraria: com
 `comanda.itens_incluidos` ainda pendente, um `POST /comandas/{id}/fechar` online fecharia a comanda antes de a nuvem
 aplicar os itens, que cairiam numa comanda fechada sem ser cobrados. A mesma regra vale para orçamentos: com
-`orcamento.criado_no_caixa`/`orcamento.convertido` pendente, o PDV não chama `POST /orcamentos/{id}/reservar`; e toda
-chamada de reserva leva `X-Requisicao-Id`, com consulta `GET /orcamentos/{codigo}` antes de cair para o caminho
+`orcamento.criado_no_caixa`/`orcamento.convertido` pendente, o PDV não chama
+`POST /sync/consultas/orcamentos/{id}/reservar`; e toda
+chamada de reserva leva `X-Requisicao-Id`, com consulta `GET /sync/consultas/orcamentos/{codigo}` antes de cair para o caminho
 offline depois de um timeout.
 
 **Idempotência dos handlers `comanda.*`**: `insert into itens_comanda … on conflict (id) do nothing` (e o mesmo para
@@ -3318,8 +3358,8 @@ Agregado `movimento_vasilhame`; `agregado_id` = `id` do movimento. Devolução *
 
 | Campo | Regra |
 |---|---|
-| `destino` | `entrada` (Fase 1: só a entrada dos vazios no estoque `vasilhame_vazio` da loja, `VASILHAME_DEVOLVIDO` com `documento_tipo = 'vasilhame'`; `pessoa_id` opcional, `vale_id` nulo; decisão técnica T2 da Fase 1C, confirmada pelo dono), `baixa_comodato` (Fase 3: cliente identificado com saldo em `saldos_vasilhame_pessoas`) ou `vale` (Fase 3: crédito pelo valor do casco como vale, 16.11: `vales` + `movimentos_vale` `emissao` no mesmo payload, `vale_id` preenchido). Na Fase 1C o handler recusa `baixa_comodato` e `vale` (erro permanente). O desconto na venda atual não usa este evento: vai como `devolvidos` no `vasilhames` da venda, com o valor no `desconto_total` de origem `cliente` (9.7; C11c) |
-| Baixa de comodato maior que o saldo da nuvem | Aplica até zerar, alerta `VASILHAME_COMODATO_DIVERGENTE`; o excedente entra como devolução sem comodato |
+| `destino` | `entrada` (Fase 1: só a entrada dos vazios no estoque `vasilhame_vazio` da loja, `VASILHAME_DEVOLVIDO` com `documento_tipo = 'vasilhame'`; `pessoa_id` opcional, `vale_id` nulo; decisão técnica T2 da Fase 1C, confirmada pelo dono), `baixa_comodato` (Fase 3: cliente identificado com saldo em `saldos_vasilhame_pessoas`) ou `vale` (Fase 3: crédito pelo valor do casco como vale, 16.11: `vales` + `movimentos_vale` `emissao` no mesmo payload, `vale_id` preenchido). A v1 recusa `baixa_comodato` e `vale` (erro permanente); a v2, com os três destinos no contrato, aceita `baixa_comodato` (F3-B39) e `vale` (F3-B49; até lá, recusado). O desconto na venda atual não usa este evento: vai como `devolvidos` no `vasilhames` da venda, com o valor no `desconto_total` de origem `cliente` (9.7; C11c) |
+| Baixa de comodato maior que o saldo da nuvem | Aplica inteira (projeção comutativa): o saldo pode ficar negativo por um tempo, com o alerta `VASILHAME_COMODATO_NEGATIVO`, que se fecha sozinho quando volta a ≥ 0 (D202). O caixa só oferece a baixa até o saldo estimado e registra o excedente como `entrada` |
 | Estoque (destino `entrada`, Fase 1C) | `VASILHAME_DEVOLVIDO` de `quantidade` no `vasilhame_vazio` do `contexto.estoque_id` (se ainda válido e da loja do terminal; senão o da loja, com `ESTOQUE_CONTEXTO_INVALIDO`, como a venda, 10.2), ao custo médio da linha ou ao de referência do casco, `data_movimento = ocorrido_em`; `documento_id = documento_item_id` = o `id` do movimento (o documento tem uma linha só; decisão técnica T26 da Fase 1C). Casco que não controla estoque grava só o movimento; entrada anterior a um "Definir" ganha a compensação (15.3). `produto_vasilhame_id` de produto que não é casco (`tipo` diferente de `vasilhame`, modelo 3.12.6) → `PAYLOAD_INVALIDO`, como no bloco `vasilhames` do `venda.finalizada`. Reenvio igual → `ja_existia`; outro conteúdo com o mesmo `id` → `AGREGADO_DIVERGENTE` |
 
 ---
@@ -3334,14 +3374,14 @@ Agregado `movimento_vasilhame`; `agregado_id` = `id` do movimento. Devolução *
 | `caixa.reforco` / `caixa.sangria` | `movimentos_caixa` | — | Transferência em `movimentos_conta_corrente` ("Caixa – loja" ↔ `financeiro.conta_destino_sangria`) se configurado (ERP 14.10) | Alerta se sangria > dinheiro estimado |
 | `caixa.movimento_cancelado` | Colunas de cancelamento de `movimentos_caixa` | — | Estorno da transferência | — |
 | `caixa.fechado` | `fechamentos_caixa`, `fechamentos_caixa_formas`, `sessoes_caixa.status/fechada_em`, `movimentos_caixa` (`sangria_fechamento`) | — | Consolidação `por_sessao` das formas Lança Quitada; quebra/sobra se `financeiro.lanca_quebra_automatica` (Fase 4) | `terminais.sessao_caixa_id = null` onde ainda é esta sessão (T12); alerta `FECHAMENTO_EVENTOS_PENDENTES` se há evento do turno até `ultima_sequencia_evento` em `erro`/`retido` |
-| `venda.finalizada` | `vendas`, `itens_venda`, `itens_venda_complementos`, `pagamentos_venda`, `parcelas_venda`, `transacoes_tef`, `cobrancas_pix` | `VENDA_PDV` (itens, componentes de kit, complementos com baixa), `BAIXA_INSUMO` (ficha técnica), `saldos_lote`; bloco `vasilhames`: `VASILHAME_DEVOLVIDO` (+ vazios no tipo `vasilhame_vazio`), `VASILHAME_EMPRESTADO` (− vazios, comodato) e, para o item de casco cobrado (`vasilhame_item_origem_id`), `VASILHAME_VENDIDO` no lugar do `VENDA_PDV` (uma só baixa por item) | Contas a receber por forma (10.2), baixas, `saldos_credito_pessoas` | `movimentos_vale`/`vales` dos pagamentos com vale; `reservas_vale`/`reservas_credito` do mesmo `pagamento_venda_id` → `consumida`; custo e comissão nos itens; `vendas.custo_total`; `numeracoes` (venda); `saldos_vasilhame_pessoas` (emprestados/devolvidos com `pessoa_id`); `nfe_solicitada = true` → tarefa de emissão da NF-e (modelo 55) e resultado em `vendas_status_pdv`; `nfe_pendente_erp = true` → alerta/tarefa no ERP para emitir a NF-e e orientar o cancelamento da NFC-e no prazo; pagamentos com `transferido_de_id` religam conta a receber/conciliação do pagamento original (9.9) |
+| `venda.finalizada` | `vendas`, `itens_venda`, `itens_venda_complementos`, `pagamentos_venda`, `parcelas_venda`, `transacoes_tef`, `cobrancas_pix` | `VENDA_PDV` (itens, componentes de kit, complementos com baixa), `BAIXA_INSUMO` (ficha técnica), `saldos_lote`; bloco `vasilhames`: `VASILHAME_DEVOLVIDO` (+ vazios no tipo `vasilhame_vazio`), `VASILHAME_EMPRESTADO` (− no tipo de estoque padrão, como o casco cobrado; comodato, v3; D200) e, para o item de casco cobrado (`vasilhame_item_origem_id`), `VASILHAME_VENDIDO` no lugar do `VENDA_PDV` (uma só baixa por item); na v3, a venda paga só com formas `consumo_interno` grava `BAIXA_INTERNA` no lugar de `VENDA_PDV`, `VASILHAME_VENDIDO` e `BAIXA_INSUMO` (F3-B51) | Contas a receber por forma (10.2), baixas, `saldos_credito_pessoas` | `movimentos_vale`/`vales` dos pagamentos com vale; `reservas_vale`/`reservas_credito` do mesmo `pagamento_venda_id` → `consumida`; custo e comissão nos itens; `vendas.custo_total`; `numeracoes` (venda); `movimentos_comodato` e `saldos_vasilhame_pessoas` (emprestados); `nfe_solicitada = true` → tarefa de emissão da NF-e (modelo 55) e resultado em `vendas_status_pdv`; `nfe_pendente_erp = true` → alerta/tarefa no ERP para emitir a NF-e e orientar o cancelamento da NFC-e no prazo; pagamentos com `transferido_de_id` religam conta a receber/conciliação do pagamento original (9.9) |
 | `tef.resolvida` | `transacoes_tef.status` e datas | — | — | Alerta se `desfeita` |
-| `venda.cancelada` (A) | Colunas de cancelamento de `vendas`; `pagamentos_venda.status`; `movimentos_caixa` (`estorno_venda`); `transacoes_tef` (cancelamento) | `CANC_VENDA_PDV` (também do casco cobrado, `VASILHAME_VENDIDO`), `ESTORNO_BAIXA_INSUMO`, `ESTORNO_VASILHAME_DEVOLVIDO` dos vazios trazidos com `pdv.cancelamento_devolve_vazios` (D29) (`estorno_de_id`) | Cancela parcelas em aberto, estorna baixas, ajusta `saldos_credito_pessoas` | `movimentos_vale` `estorno_utilizacao`; devolução PIX pendente → alerta |
+| `venda.cancelada` (A) | Colunas de cancelamento de `vendas`; `pagamentos_venda.status`; `movimentos_caixa` (`estorno_venda`); `transacoes_tef` (cancelamento) | `CANC_VENDA_PDV` (também do casco cobrado, `VASILHAME_VENDIDO`), `ESTORNO_BAIXA_INSUMO`, `ESTORNO_VASILHAME_DEVOLVIDO` dos vazios trazidos com `pdv.cancelamento_devolve_vazios` (D29) (`estorno_de_id`) | Cancela parcelas em aberto, estorna baixas, ajusta `saldos_credito_pessoas` | `movimentos_vale` `estorno_utilizacao`; devolução PIX pendente → alerta; venda com `quantidade_devolvida > 0` → alerta crítico `CANCELAMENTO_DE_VENDA_COM_TROCA`; baixa interna → `ESTORNO_BAIXA_INTERNA` |
 | `venda.cancelada` (B) | Venda completa com `status = 'cancelada'` | — | — | Relatório de canceladas; `reservas_vale`/`reservas_credito` ativas dos pagamentos da venda → `liberada` (14.1, 14.4) |
 | `nfce.autorizada` / `nfce.contingencia` / `nfce.rejeitada` | `documentos_fiscais`, `arquivos` (XML), `vendas.status_fiscal` | — | — | `numeracoes` (nfce), `terminais.nfce_ultimo_numero`; alertas de prazo de contingência e de rejeição |
 | `nfce.cancelada` | `documentos_fiscais` (status), `documentos_fiscais_eventos`, `arquivos` | — | — | `vendas.status_fiscal` |
 | `nfce.inutilizada` | `inutilizacoes_fiscais`, `arquivos`, documentos da faixa → `inutilizada` | — | — | — |
-| `troca.registrada` | `trocas`, `itens_troca`, `vales`, `movimentos_vale`, `movimentos_caixa` (`devolucao_troca`) | `TROCA_PDV` (tipo de estoque `disponivel` ou `avaria`) | Saída de dinheiro (devolução) | `itens_venda.quantidade_devolvida`, `vendas.devolucao`; NF-e de devolução se `pdv.devolucao_emite_nfe_entrada` (tarefa no ERP) |
+| `troca.registrada` | `trocas`, `itens_troca`, `vales`, `movimentos_vale`, `movimentos_caixa` (`devolucao_troca`) | `TROCA_PDV` (tipo de estoque `disponivel` ou `avaria`) | Saída de dinheiro (devolução) | `itens_venda.quantidade_devolvida`, `vendas.devolucao`; NF-e de devolução se `pdv.devolucao_emite_nfe_entrada` (tarefa no ERP); lança as utilizações pendentes do vale emitido (D212) |
 | `vale.emitido` / `vale.utilizado` / `vale.cancelado` | `vales`, `movimentos_vale`, `movimentos_caixa` | — | — | Saldo < 0 → alerta |
 | `pessoa.criada_no_caixa` | `pessoas` + filhas, ou `pessoas_aliases` | — | — | `resultado.pessoa_id_final` |
 | `orcamento.*` | `orcamentos`, `itens_orcamento` | — | — | `resultado.codigo` |
@@ -3352,7 +3392,7 @@ Agregado `movimento_vasilhame`; `agregado_id` = `id` do movimento. Devolução *
 | `alerta.cadastro` | `alertas` (`CADASTRO_PRODUTO`, T25) | — | — | — |
 | `crediario.recebido` | `recebimentos_crediario` + pagamentos (9.25) | — | `baixas_financeiras` nas parcelas, na ordem FIFO do evento (principal, juros, multa, desconto); formas não-dinheiro lançadas conforme as flags da forma (10.2); `saldos_credito_pessoas` | Dinheiro entra no calculado do fechamento da sessão (`recebimento_crediario_dinheiro`, PDV 20.4); excedente → crédito do cliente + `RECEBIMENTO_CREDIARIO_A_MAIOR`; `parcelas_credito_pessoas` desce atualizada |
 | `crediario.recebimento_cancelado` | Colunas de cancelamento de `recebimentos_crediario`; status dos pagamentos | — | Baixas de estorno (`estorno_de_id`) das baixas do recebimento; `saldos_credito_pessoas` recalculado | — |
-| `vasilhame.movimentado` | `movimentos_vasilhame`, `vales`/`movimentos_vale` (destino `vale`) | `VASILHAME_DEVOLVIDO` (+ vazios no tipo `vasilhame_vazio`) | — | `saldos_vasilhame_pessoas` (destino `baixa_comodato`); divergência → `VASILHAME_COMODATO_DIVERGENTE` |
+| `vasilhame.movimentado` | `movimentos_vasilhame`, `vales`/`movimentos_vale` (destino `vale`) | `VASILHAME_DEVOLVIDO` (+ vazios no tipo `vasilhame_vazio`) | — | `movimentos_comodato` e `saldos_vasilhame_pessoas` (destino `baixa_comodato`); saldo abaixo de 0 → `VASILHAME_COMODATO_NEGATIVO` |
 
 Toda aplicação também: grava `eventos_recebidos` (`aplicado`, `versao_nuvem`, `versao_nuvem_fim`, `resultado`), `entidades_evento`, `auditoria` com
 `origem = 'pdv'` e `evento_id`, e atualiza `terminais.ultimo_push_em` (no máximo 1×/min).
@@ -3388,7 +3428,8 @@ Regras do estoque:
 |---|---|
 | Estoque | `contexto.estoque_id` do envelope se ainda for um estoque válido (ativo e vivo) **da loja do terminal**: o `lojas.estoque_id` atual ou um que a loja já teve e que hoje não é o estoque de outra loja viva (a troca, só pelo cadastro da loja no ERP, fica na `auditoria` da loja com o vínculo de antes e o de depois; vale só a linha do servidor, sem `evento_id`). Senão — excluído, inativo, de outra loja (mesmo um que esta já teve e o cadastro passou para outra), um depósito, um que a loja nunca usou — `lojas.estoque_id` atual (alerta `ESTOQUE_CONTEXTO_INVALIDO`; README da API › decisão 212) |
 | Tipo de estoque | `tipos_estoque` com `padrao = true` (Disponível) |
-| Quem baixa | Item não cancelado com `produtos.controla_estoque = true` (valor **atual** da nuvem) e tipo diferente de `kit`, `produzido` e `servico`; `componentes_estoque` quando houver (ficha técnica de produto produzido, como `BAIXA_INSUMO` no lugar do item; o legado `origem = 'kit'` também; os componentes do combo já são itens); insumo que não controla estoque não baixa; complemento (só no evento que nasceu na v2, F3-B14; README da API › decisão 232) conhecido, com `produtos_complementos.baixa_estoque` e o produto vinculado (cadastro **atual** da nuvem), de item não cancelado: a `componentes_estoque` da linha como `BAIXA_INSUMO`, ou o vinculado com saldo próprio como `VENDA_PDV` de `arred3(quantidade do item × quantidade do complemento × quantidade_baixa)`, com `documento_item_id` = id do `itens_venda_complementos` (T4; o cancelamento estorna como o item) e `preco_venda` nulo; o livre, o sem `baixa_estoque` e o desconhecido não baixam. Casco cobrado (`vasilhame_item_origem_id`): `VASILHAME_VENDIDO` no tipo padrão; `vasilhames[].devolvidos`: `VASILHAME_DEVOLVIDO` no `vasilhame_vazio`, ao custo médio da linha; `emprestados > 0` (comodato) → `PAYLOAD_INVALIDO` até a Fase 3 |
+| Quem baixa | Item não cancelado com `produtos.controla_estoque = true` (valor **atual** da nuvem) e tipo diferente de `kit`, `produzido` e `servico`; `componentes_estoque` quando houver (ficha técnica de produto produzido, como `BAIXA_INSUMO` no lugar do item; o legado `origem = 'kit'` também; os componentes do combo já são itens); insumo que não controla estoque não baixa; complemento (só no evento que nasceu na v2, F3-B14; README da API › decisão 232) conhecido, com `produtos_complementos.baixa_estoque` e o produto vinculado (cadastro **atual** da nuvem), de item não cancelado: a `componentes_estoque` da linha como `BAIXA_INSUMO`, ou o vinculado com saldo próprio como `VENDA_PDV` de `arred3(quantidade do item × quantidade do complemento × quantidade_baixa)`, com `documento_item_id` = id do `itens_venda_complementos` (T4; o cancelamento estorna como o item) e `preco_venda` nulo; o livre, o sem `baixa_estoque` e o desconhecido não baixam. Casco cobrado (`vasilhame_item_origem_id`): `VASILHAME_VENDIDO` no tipo padrão; `vasilhames[].devolvidos`: `VASILHAME_DEVOLVIDO` no `vasilhame_vazio`, ao custo médio da linha; `emprestados > 0` (comodato): `VASILHAME_EMPRESTADO` no tipo padrão na v3; `PAYLOAD_INVALIDO` na v1 e na v2 |
+| Baixa interna | Só no evento que nasceu na v3: todos os pagamentos aprovados com `tipo_forma = 'consumo_interno'` no evento e no cadastro → todos os movimentos de saída como `BAIXA_INTERNA`; os do bloco `vasilhames` ficam com o tipo próprio. Misturada, ou com o tipo divergente do cadastro, aplica como venda comum, com o alerta crítico `BAIXA_INTERNA_MISTURADA` (`chave_deduplicacao = 'baixa_interna_misturada:<venda_id>'`), nunca recusa. O ERP não muda o `tipo_forma` de forma usada, para o Reprocessar dar o mesmo resultado (D232, D233, D238) |
 | Quantidade | `−itens_venda.quantidade` (unidade base); `unidade_documento`/`fator` do `codigo_barras_id` lido |
 | Custo | `custo_unitario = saldos_estoque.custo_medio` no momento da aplicação; `custo_total = round(abs(quantidade) × custo_unitario, 2)`; saída não altera o custo médio (ERP 13.1.4). Venda que chega atrasada usa o custo médio da hora em que é aplicada (aproximação documentada no ERP 13.1.4). Item sem baixa (não controla estoque, serviço, produzido sem `componentes_estoque`): `itens_venda.custo_unitario = produtos.preco_custo` (custo de referência; Fase 1C, T22). Item com `componentes_estoque`: Σ `custo_total` dos `BAIXA_INSUMO` + Σ `round(preco_custo × quantidade, 2)` dos insumos que não controlam estoque (T22: o limão e o açúcar da caipirinha entram no custo pelo valor de referência), ÷ quantidade; item cancelado: sem custo. Complementos do item (v2, F3-B14): Σ `custo_total` dos movimentos de cada linha + o custo de referência do que não baixa (o insumo sem controle da ficha e o vinculado sem saldo próprio, `round(preco_custo × quantidade, 2)`) somados ao item **antes** da divisão |
 | Data | `data_movimento = vendas.finalizada_em` (hora do fato, relógio corrigido do PDV) |
@@ -3406,7 +3447,7 @@ Regras do financeiro (ERP 14.10):
 | `lanca_quitada = true` e `por_sessao` (padrão) | Nada agora; consolidado no `caixa.fechado` (10.3) |
 | `lanca_quitada = false` (cartões, vales refeição/alimentação, caderneta, crédito funcionário, boleto) | 1 conta por pagamento, `origem = 'venda'`. Parcelas: as de `parcelas_venda` quando houver (caderneta, boleto); cartão: `parcelas` parcelas com vencimento `dia_operacional + dias_recebimento × n`, valores iguais com a diferença na primeira; `taxa_valor = round(valor × taxa_pct / 100, 2)`; `valor_liquido_previsto`. `pagamentos_venda.conta_financeira_id` preenchido |
 | `a_prazo`, `credito_funcionario`, `e_boleto` | Além da conta: `saldos_credito_pessoas` (`saldo_aberto += valor`, `parcelas_abertas += n`), a `reservas_credito` ativa do mesmo `pagamento_venda_id` passa a `consumida` (14.1) e verificação do limite (14.3) |
-| `vale_compra` | `movimentos_vale` (`utilizacao`, `−valor`, `pagamento_venda_id`), `vales.saldo −= valor`; saldo 0 → `status = 'utilizado'`; a `reservas_vale` ativa do mesmo `pagamento_venda_id` passa a `consumida` (`consumida_em`), na mesma transação (14.4); saldo < 0 → alerta `VALE_SALDO_NEGATIVO`; vale vencido/cancelado → aplica + alerta `VALE_INVALIDO_UTILIZADO`. Lançamento financeiro conforme as flags da forma |
+| `vale` | Só no evento que nasceu na v3 (a v1 e a v2 não baixam vale): `movimentos_vale` (`utilizacao`, `−valor`, `pagamento_venda_id`), `vales.saldo −= valor`; saldo 0 → `status = 'utilizado'`; a `reservas_vale` ativa do mesmo `pagamento_venda_id` passa a `consumida` (`consumida_em`), na mesma transação (14.4); saldo < 0 → alerta `VALE_SALDO_NEGATIVO`; vale vencido/cancelado → aplica + alerta `VALE_INVALIDO_UTILIZADO`. Lançamento financeiro conforme as flags da forma. Vale desconhecido → o pagamento fica gravado sem `movimentos_vale`, com `VALE_DESCONHECIDO`, e a utilização é lançada quando o vale chegar (D212) |
 | PIX dinâmico | `cobrancas_pix` (criada antes pela API) recebe `venda_id`/`pagamento_venda_id`; se ainda `ativa`, a conciliação com o PSP muda para `paga`; se já `paga_sem_venda` → volta a `paga` e resolve o alerta "PIX recebido sem venda" |
 
 Comissão: `itens_venda.comissao_pct = produtos.comissao_pct ?? usuarios.comissao_pct` do `vendas.vendedor_id` (nulo sem
@@ -3446,9 +3487,11 @@ decisão 241). O financeiro desta seção é da Fase 4 (roadmap). Relevância `c
 
 | Efeito | Regra |
 |---|---|
-| Estoque | Para cada movimento `VENDA_PDV`/`BAIXA_INSUMO` da venda: movimento inverso `CANC_VENDA_PDV`/`ESTORNO_BAIXA_INSUMO` com `estorno_de_id`, mesma quantidade com sinal oposto, no mesmo estoque, tipo, lote e item, entrada ao **custo da saída original** (com saldo positivo recalcula o custo médio como entrada, o mesmo que a venda não ter acontecido; com saldo zero ou negativo mantém o custo médio vigente, 15.4, T20); `data_movimento = vendas.cancelada_em`. O casco cobrado (`VASILHAME_VENDIDO`, no lugar do `VENDA_PDV` do item de casco) volta como `CANC_VENDA_PDV`. Os vazios trazidos (`VASILHAME_DEVOLVIDO` do bloco `vasilhames`) seguem `pdv.cancelamento_devolve_vazios` da loja do terminal, lida na aplicação — **ligada por padrão (decisão do dono, D29)**, o caixa devolve os cascos ao cliente e a entrada dos vazios volta como `ESTORNO_VASILHAME_DEVOLVIDO` (saída do `vasilhame_vazio`, `estorno_de_id`, ao custo médio da linha, como toda saída); desligada, os vazios ficam na loja (a T24 original). A escolha vai na auditoria do cancelamento (`devolve_vazios`). Estorno anterior à contagem de um "Definir" efetivado ganha o `ACERTO_COMPENSACAO` (15.3) |
+| Estoque | Para cada movimento `VENDA_PDV`/`BAIXA_INSUMO`/`BAIXA_INTERNA` da venda: movimento inverso `CANC_VENDA_PDV`/`ESTORNO_BAIXA_INSUMO`/`ESTORNO_BAIXA_INTERNA` com `estorno_de_id`, mesma quantidade com sinal oposto, no mesmo estoque, tipo, lote e item, entrada ao **custo da saída original** (com saldo positivo recalcula o custo médio como entrada, o mesmo que a venda não ter acontecido; com saldo zero ou negativo mantém o custo médio vigente, 15.4, T20); `data_movimento = vendas.cancelada_em`. O casco cobrado (`VASILHAME_VENDIDO`, no lugar do `VENDA_PDV` do item de casco) volta como `CANC_VENDA_PDV`. Os vazios trazidos (`VASILHAME_DEVOLVIDO` do bloco `vasilhames`) seguem `pdv.cancelamento_devolve_vazios` da loja do terminal, lida na aplicação — **ligada por padrão (decisão do dono, D29)**, o caixa devolve os cascos ao cliente e a entrada dos vazios volta como `ESTORNO_VASILHAME_DEVOLVIDO` (saída do `vasilhame_vazio`, `estorno_de_id`, ao custo médio da linha, como toda saída); desligada, os vazios ficam na loja (a T24 original). A escolha vai na auditoria do cancelamento (`devolve_vazios`). Os cascos emprestados (`VASILHAME_EMPRESTADO`) voltam **sempre**, como `ESTORNO_VASILHAME_EMPRESTADO` no tipo de estoque de onde saíram, e o saldo do cliente é abatido por `movimentos_comodato` (`estorno_emprestimo`), também para o casco que não controla estoque (D85, D203, F3-B39); a chave dos vazios não os alcança. No item com troca, volta só o vendido menos o devolvido, e os complementos dele seguem a mesma proporção (F3-B44). Estorno anterior à contagem de um "Definir" efetivado ganha o `ACERTO_COMPENSACAO` (15.3) |
 | Financeiro | Parcelas em aberto da venda → `situacao = 'cancelada'`; baixas de parcelas quitadas → baixa de estorno (`estorno_de_id`); consolidação por sessão já feita → estorno parcial (10.3); `saldos_credito_pessoas` recalculado. **Exceção (O22):** o pagamento com `estorno = 'devolvido_em_dinheiro'` mantém a conta a receber da forma original (a credenciadora/PSP ainda deposita) e a conciliação TEF/PIX; o valor devolvido sai pelo `estorno_venda` na forma Dinheiro, que entra no esperado do fechamento e na consolidação da sessão do cancelamento |
-| Vale | `movimentos_vale` `estorno_utilizacao` (+valor) para cada pagamento com vale (PDV 13.3 "saldo restituído") |
+| Vale | `movimentos_vale` `estorno_utilizacao` (+valor) para cada pagamento com vale (PDV 13.3 "saldo restituído"). No caixa, o pagamento em vale só aceita `vale_restituido` (ou `transferido`); no ERP, a forma de devolução (D113) vale só para o total menos os pagamentos em vale (D215) |
+| Venda com troca | Aplica (fato consumado) e abre `CANCELAMENTO_DE_VENDA_COM_TROCA` (crítico) com o valor devolvido pelo caixa, a troca e o vale; só na forma A. O caixa novo (D228) e o ERP não cancelam a venda já trocada (D216) |
+| Troca que chega depois do cancelamento | O `troca.registrada` de venda já cancelada (pelo ERP ou pelo caixa) aplica só a parte financeira, sem a entrada da quantidade que o estorno já devolveu, e abre `TROCA_DE_VENDA_CANCELADA` (aviso; 9.16) |
 | Caixa | `movimentos_caixa` `estorno_venda`, uma linha por forma (só a da forma Dinheiro, que soma `dinheiro_devolvido` e `devolvido_em_dinheiro`, saiu da gaveta) |
 | Pagamentos `transferido` | Opção "Cancelar e refazer" da rejeição (PDV 18.3): sem estorno financeiro, de caixa, TEF, PIX ou vale; a conta a receber, a conciliação e a baixa do vale passam para o pagamento da nova venda (`transferido_de_id`) quando o `venda.finalizada` dela é aplicado |
 | TEF/PIX desfeitos | `tef_cancelado` → a transação de origem (`pagamentos_venda.tef_transacao_id`) passa a `cancelada`; `pix_devolvido_api`/`pix_devolucao_manual` → a cobrança de origem (`pix_cobranca_id`) passa a `devolvida`, com `valor_devolvido` e `devolvida_em`; `devolvido_em_dinheiro` não mexe nelas (O22) |
@@ -3497,6 +3540,7 @@ decisão 241). O financeiro desta seção é da Fase 4 (roadmap). Relevância `c
 | `AGREGADO_DIVERGENTE` | permanente | O agregado já existe com conteúdo diferente (ex.: fechamento diferente para a mesma sessão) | Comparar os dois documentos; **Descartar** o errado |
 | `EVENTO_DIVERGENTE` | permanente | Mesmo `evento_id`, `payload_sha256` diferente | Suporte (corrupção) |
 | `NUMERO_VENDA_DUPLICADO` | permanente | `uq_vendas_numero` com outra venda (13.1) | Ação **Aplicar com novo número**: a nuvem grava a venda com `numero` = próximo livre da **faixa de renumeração** do caixa (a partir de 9.000.001, T27 da 1C: o próximo logo acima do último usado é a próxima venda do terminal ativo e colidiria de novo) e guarda o original em `auditoria`/`observacao` e no `resultado` |
+| `VALE_CODIGO_DUPLICADO` | permanente | `uq_vales_codigo` com outro vale (caixa restaurado de backup, com a sequência atrasada), no `vale.emitido`, no `troca.registrada` ou no `vasilhame.movimentado` v2 com destino `vale` (9.26) | Ação **Aplicar com novo código**: grava o vale com o mesmo id e o próximo código do caixa `00` da loja, sem `conferencia_hash`; o original fica na `auditoria` e no `resultado` (D213) |
 | `NUMERO_VENDA_IMPLAUSIVEL` | permanente | `vendas.numero` da venda (ou da cancelada em andamento) acima de `numeracoes.ultimo_numero` do caixa + a margem `NUMERACAO_MARGEM_CAIXA` (padrão 100.000; `resultado.detalhes`: `numero`, `ultimo_numero_conhecido`, `margem`); `numeracoes` não muda (13.1; README da API › decisão 212) | **Aplicar com novo número** em cada venda da fila: grava na faixa de renumeração, como no duplicado, sem avançar a numeração do caixa. Reprocessar (um ou o lote) não resolve, e as vendas seguintes do mesmo terminal também caem neste código, porque o PDV continua contando a partir do número alto: para normalizar o caixa, **substituir o terminal** (a ativação descarta o contador acima da margem, 13.3, e o PDV recomeça da base da nuvem) |
 | `RENUMERACAO_SEM_NUMERO` | permanente | "Aplicar com novo número" sem número que caiba: a faixa de renumeração do caixa passou do limite do número da venda (`resultado.detalhes`: `proximo_numero`, `numero_maximo`) ou o número exibido renumerado passaria de 20 caracteres (`proximo_numero`, `numero_exibicao`); nada é gravado (README da API › decisão 212) | Suporte; não aceita "Aplicar com novo número" de novo (falharia sempre). **Reprocessar** refaz a conferência original; **Descartar** com justificativa se a venda não puder ser gravada |
 | `LIMITE_ESTOQUE` | permanente | O lançamento do evento deixaria o saldo de uma linha (ou de um lote) acima de 99.999.999.999,999 em módulo, ou o custo do movimento acima da coluna (README da API › decisão 210). O lançamento que aproxima de zero uma linha já acima do limite passa (a isenção é só do saldo: o custo tem de caber) | Conferir a linha (`resultado.detalhes`: `estoque_id`, `produto_id`, `variacao_id`, `tipo_estoque_id` e, no lote, `lote_id`), corrigir no ERP pelo "Definir" (a linha enorme com custo alto, cuja diferença × o custo não cabe, em partes: Entradas ou Saídas de acerto menores antes do "Definir") e **Reprocessar** |
@@ -3522,6 +3566,7 @@ inteira (CPF, nome, telefone…), e `resultado` continua na linha depois que o `
 | SQLSTATE | Código |
 |---|---|
 | `23505` em `uq_vendas_numero` | `NUMERO_VENDA_DUPLICADO` |
+| `23505` em `uq_vales_codigo` | `VALE_CODIGO_DUPLICADO` |
 | `23505` em outra unicidade (chave primária ou chave de negócio da camada 2 de 8.4) | `AGREGADO_DIVERGENTE`. O mesmo conteúdo já gravado não chega aqui: o handler confere antes e responde `ja_existia` |
 | `23503` (chave estrangeira) | `REFERENCIA_INEXISTENTE`. O `cliente_id` passa por `pessoas_aliases` antes |
 | `23514` (CHECK) | `PAYLOAD_INVALIDO`. A data fora das partições mensais de `auditoria` não chega aqui: a linha de auditoria é gravada com a hora do recebimento e a do caixa em `depois.ocorrido_em_caixa` (12.4) |
@@ -3893,16 +3938,16 @@ sequenceDiagram
   participant A as API
   P->>P: bipa VC010200000080 → valida local (vales + movimentos não refletidos)
   alt online
-    P->>A: GET /vales/VC010200000080
-    A-->>P: id, status ativo, saldo 4.50, disponivel 4.50, validade, versao
-    P->>A: POST /vales/{id}/reservar {valor 4.50, venda_id, pagamento_venda_id, requisicao_id}
+    P->>A: GET /sync/consultas/vales/VC010200000080
+    A-->>P: id, status ativo, saldo 4.50, disponivel 4.50, validade, versao, exige_conferencia
+    P->>A: POST /sync/consultas/vales/{id}/reservar {valor 4.50, venda_id, pagamento_venda_id, requisicao_id, conferencia}
     A->>A: select for update no vale, saldo − reservas ativas de outros pagamentos ≥ 4.50 ? grava reservas_vale ativa (expira_em +10 min)
-    A-->>P: 200 {reserva_id, expira_em} ou 409 SALDO_INSUFICIENTE
+    A-->>P: 200 {reserva_id, expira_em} ou 409 SALDO_INSUFICIENTE<br/>ou 422 CONFERENCIA_INVALIDA
     P->>P: grava o pagamento localmente
-    P->>A: PUT /vales/{id}/reservas/{pagamento_venda_id}/em-uso
+    P->>A: PUT /sync/consultas/vales/{id}/reservas/{pagamento_venda_id}/em-uso
     A->>A: em_uso_desde = now(), expira_em = now() + pdv.dias_max_offline dias
     P->>P: finaliza, venda.finalizada no outbox
-    Note over A: venda.finalizada com o mesmo pagamento_venda_id consome a reserva (status consumida)<br/>venda.cancelada ou DELETE /vales/{id}/reservas/{pagamento_venda_id} libera (status liberada)<br/>sem em-uso, a reserva vence em 10 min (status expirada)
+    Note over A: venda.finalizada com o mesmo pagamento_venda_id consome a reserva (status consumida)<br/>venda.cancelada ou DELETE /sync/consultas/vales/{id}/reservas/{pagamento_venda_id} libera (status liberada)<br/>sem em-uso, a reserva vence em 10 min (status expirada)
   else offline
     P->>P: aceita só vale conhecido localmente, ativo, validade ≥ hoje, saldo estimado ≥ valor<br/>(recusa se pdv.vale_exige_online)
   end
@@ -3913,8 +3958,11 @@ sequenceDiagram
 | Vale emitido offline num caixa e apresentado em outro caixa antes do push | Desconhecido no segundo caixa: offline recusa ("vale não encontrado — tente com internet"); online encontra depois que o primeiro caixa sincronizar |
 | Mesmo vale usado offline em dois caixas | Nuvem aplica os dois; `vales.saldo` fica negativo; alerta `VALE_SALDO_NEGATIVO` com as duas vendas (PDV 16.11) |
 | Vale cancelado/expirado no ERP e usado num caixa offline | Aplica + `VALE_INVALIDO_UTILIZADO` |
-| Uso parcial do mesmo vale em dois caixas online | Várias reservas ativas por vale (`reservas_vale`); cada `POST /vales/{id}/reservar` só passa se `vales.saldo − Σ reservas ativas de outros pagamentos` cobre o valor |
-| Pagamento removido no caixa | `DELETE /vales/{id}/reservas/{pagamento_venda_id}` → `liberada` |
+| Uso parcial do mesmo vale em dois caixas online | Várias reservas ativas por vale (`reservas_vale`); cada `POST /sync/consultas/vales/{id}/reservar` só passa se `vales.saldo − Σ reservas ativas de outros pagamentos` cobre o valor |
+| Pagamento removido no caixa | `DELETE /sync/consultas/vales/{id}/reservas/{pagamento_venda_id}` → `liberada` |
+| Conferência ausente ou errada (D96, D214) | 422 `CONFERENCIA_INVALIDA`, sem reserva; 5 erros por vale ou 10 por terminal em 15 min → 429 `LIMITE_TAXA`; auditoria `vale_conferencia_recusada`; o `GET` nunca devolve o resumo |
+| Venda com vale chega antes do vale | O pagamento é gravado, abre `VALE_DESCONHECIDO`, e a utilização é lançada quando o vale chegar (D212) |
+| Vale emitido pelo ERP (caixa `00`) | Desce no fluxo `pessoas`; antes disso, o caixa só o acha online |
 | Reserva órfã (PDV caiu após reservar, antes de gravar o pagamento) | Sem `em-uso`, vence em 10 min (`expirada`) |
 | Caixa gravou o pagamento e caiu offline | Com `em-uso` (ou com o `pagamento_venda_id` informado em `reservas_vale_em_uso` no heartbeat, 21.1, quando a chamada online falhou), `expira_em` passa a `now() + pdv.dias_max_offline dias`: o saldo continua reservado até o `venda.finalizada` chegar e consumir a reserva |
 
@@ -4110,7 +4158,7 @@ desce ao PDV. Só o saldo desce.
 | `lojas.estoque_id` alterado | Comando `ressincronizar_fluxo {estoque}`; vendas já feitas sobem com `contexto.estoque_id` antigo | Usa o estoque do contexto, que foi da loja (10.2) |
 | Limite de crédito reduzido no ERP | Vale após o pull | Venda feita com o limite antigo é aplicada; alerta se excedeu |
 | Vale cancelado no ERP e usado offline | Aceito (não sabia) | Aplica + `VALE_INVALIDO_UTILIZADO` |
-| Orçamento editado/cancelado no ERP depois de importado no caixa | Mantém o importado; online, a reserva (`POST /orcamentos/{id}/reservar`) impede edição no ERP enquanto válida | `orcamento.convertido` de orçamento cancelado → aplica + alerta |
+| Orçamento editado/cancelado no ERP depois de importado no caixa | Mantém o importado; online, a reserva de 2 h (`POST /sync/consultas/orcamentos/{id}/reservar`) impede editar, cancelar, excluir e converter no ERP enquanto válida; o caixa a solta (`DELETE`) ao cancelar ou esvaziar a venda, e o mesmo terminal pode renová-la (D255) | `orcamento.convertido` de orçamento cancelado → aplica + alerta |
 | Comanda alterada em dois caixas | Online: `CONFLITO_VERSAO` e recarga; offline: eventos | Aplica + alertas (9.20) |
 | ERP cancela uma venda do PDV | Ver 16.3 | `cancelamento_origem = 'erp'` |
 | Certificado trocado no ERP | Pull de `certificados_digitais`; a próxima emissão usa o novo | — |
@@ -4147,7 +4195,8 @@ e a aba Vendas da Central leem a projeção junto com a venda local e mostram "C
 preparo e de novo dentro da transação local; a cancelada no ERP não se reimprime e sai do filtro "Pagas" da Central. "As
 colunas da projeção prevalecem" vale para o que ela **acrescenta**: o cancelamento local nunca volta atrás por uma linha
 mais velha que ele (a que ainda diz `finalizada` porque o `venda.cancelada` do caixa não tinha chegado). O `status_fiscal`
-fica para a 3F; a consulta à API antes de cancelar ou trocar venda antiga, para a troca (F3-B43/B47).
+fica para a 3F; a consulta à API antes de cancelar ou trocar venda antiga é a `GET /sync/consultas/vendas/{id}/estado`
+(F3-B45), usada pelo caixa no F3-B47 (D222).
 
 ---
 
@@ -4181,6 +4230,9 @@ fica para a 3F; a consulta à API antes de cancelar ou trocar venda antiga, para
 - **O push nunca é bloqueado por versão mínima** (P10); o pull continua enquanto o protocolo estiver na janela.
 - Uma flag nova que mude regra de venda (ex.: bloquear algo) só é ligada em produção depois que a versão do PDV que a
   entende virou a mínima — o PDV antigo ignora colunas e chaves de configuração que não conhece.
+- Desde o F3-B52c (D239), `implantar.sh pdv minima <versão>` grava a versão publicada na página de download como mínima do
+  canal `estavel`; os 3 dias (`atualizar_ate`) e a exigência no login seguem com o PR-22 (até lá, só o aviso no login e o 426
+  na ativação).
 
 ### 17.4 Migrações do SQLite local
 
@@ -4194,14 +4246,16 @@ fica para a 3F; a consulta à API antes de cancelar ou trocar venda antiga, para
      como o comando `ressincronizar_fluxo` (o pull baixa de novo por upsert de versão; nada local é apagado), e, na
      coluna nova, também a **versão local** das linhas da tabela (senão a mesma versão da nuvem, agora com o valor real,
      seria ignorada). O PDV anterior descarta a tabela ou a coluna que não conhece sem travar o cursor, então com a API
-     implantada antes os valores já ficaram abaixo dele. Hoje `ressincronizar = 1` quer dizer "esperar o suporte" (teto
-     menor que o cursor, 6.3) e o pull pula o fluxo: a migração não usa essa marca. Primeiro caso: a migração EF
+     implantada antes os valores já ficaram abaixo dele. Até o F3-B71, `ressincronizar = 1` quer dizer "esperar o
+     suporte" (teto menor que o cursor, 6.3) e o pull pula o fluxo; a migração local só usa essa marca a partir da sombra
+     (F3-B68). Primeiro caso: a migração EF
      `FormasPagamentoLojas` (Fase 1C, C8b).
    - `eventos_saida`: só acréscimo de coluna; **nunca** reescreve `payload` nem `payload_sha256`.
    - `sequencias_locais`, `identidade_terminal`: só acréscimo.
    - Nada de `DROP` de tabela de movimento numa versão que ainda possa ter eventos pendentes daquela tabela.
 3. Sucesso → `versao_schema_local` atualizado e informado no heartbeat. Falha → restaura o backup feito no passo 1 e
-   volta o aplicativo para a versão anterior (rollback do instalador, PDV 32.6); auditoria `migracao_falhou`.
+   pede a reinstalação da versão anterior (F3-B52c, D240; com o PR-22, o programa volta sozinho, PDV 32.6). O fato vai para
+   o log do dia: a ação `migracao_falhou` não existe no catálogo de auditoria.
 4. O modelo EF Core das tabelas espelho/movimento é **gerado** do schema Drizzle (`Esquema.g.cs`, modelo 4.1); o
    gerador também produz a tabela de projeção de colunas do pull, para que nome, escala e nulidade nunca divirjam.
 
@@ -4268,6 +4322,8 @@ export function upcast(v: number, p: unknown): VendaFinalizadaV2 {
   janela de 12 meses. O PDV grava a **maior versão comum anunciada**; sem nenhum handshake depois da atualização, a
   v1, e os recursos novos (`RecursoDisponivel(tipo, versao)`, o portão das telas da onda e das ações novas de
   auditoria, 9.22) ficam indisponíveis até o primeiro handshake (README da API › decisão 223; do PDV › decisão 96).
+- **`venda.finalizada` v3 e `vasilhame.movimentado` v2 (onda da R4, F3-B53, D242):** a lista passa a `[1, 2, 3]` e `[1, 2]`.
+  A v2 continua anunciada: o 0.14.0 abre as telas da R3 só com a versão 2 exata na lista.
 - `SCHEMA_DESCONHECIDO` é **transitório** com backoff de 10 min e alerta para a plataforma: o evento é válido, a API é
   que está atrasada.
 - `itens_venda.fiscal_snapshot` tem versão própria (`schema_fiscal`, modelo 3.11.3), independente de
@@ -4280,8 +4336,15 @@ export function upcast(v: number, p: unknown): VendaFinalizadaV2 {
 ### 17.6 Migração do banco da empresa
 
 Durante `db:migrate:empresas` de uma empresa, a API responde `503 MANUTENCAO` (`Retry-After: 60`) para aquela empresa
-(modelo 2.12); o PDV trata como transitório. Migrações que mudam projeção de pull ou tabela de fluxo publicam, ao
-terminar, `ressincronizar_fluxo` para os terminais da empresa quando necessário.
+(modelo 2.12); o PDV trata como transitório.
+
+Uma migração publica `ressincronizar_fluxo` só quando **linhas passam a entrar** no filtro de um fluxo (Fase 3, F3-B67,
+D263): a tag é declarada em `RESSINCRONIZAR_POR_MIGRACAO`, os comandos são gravados na transação da própria migração, com
+`parametros.migracao = <tag>`, e o heartbeat só os entrega quando a API no ar tem a tag no journal (a anterior, ainda no ar
+entre a migração e a troca, não os gasta), a no máximo 2 terminais da empresa a cada 5 min. Quando muda o **valor
+projetado** de uma coluna que o caixa já conhece, o comando não basta (o upsert ignora a mesma `versao`): as linhas são
+tocadas em lotes de até 500 pela preparação de uma migração implantada depois da projeção nova. **Tabela ou coluna nova**
+não leva comando: a volta do cursor é da migração EF do PDV (17.4).
 
 ---
 
@@ -4411,7 +4474,8 @@ de 10 MB/dia: cabe em 4G de contingência (PDV 32.7).
 ### 19.3 Recuperação de longo período offline
 
 7 dias × 500 vendas ≈ 3.500 vendas + NFC-e + auditoria ≈ 8.000 eventos → 160 lotes de 50 → ~3–5 min com aplicação a
-~50 ms/evento. O ERP mostra a evolução de `eventos_pendentes` no detalhe do terminal. A transmissão das NFC-e em
+~50 ms/evento. O detalhe do terminal no ERP mostra os eventos pendentes, o mais antigo e o ritmo entre as
+leituras da própria tela, sem histórico na nuvem (F3-B66, D266). A transmissão das NFC-e em
 contingência à SEFAZ corre em paralelo, pelo módulo fiscal (não depende da API).
 
 ---
@@ -4474,7 +4538,7 @@ Resposta `429 LIMITE_TAXA` com `Retry-After`.
 |---|---|
 | Push | TLS + idempotência: repetir um lote não tem efeito (8.4) |
 | Pull, heartbeat, estado | Leitura/telemetria: repetir é inofensivo |
-| Endpoints online que alteram estado (reservas de vale, crédito e orçamento, PIX, comandas online) | `X-Requisicao-Id` obrigatório; a API guarda (terminal, requisição) por 24 h em `requisicoes_terminal` (modelo-de-dados.md 3.15.5) e devolve a **mesma resposta** para a mesma requisição (mecanismo abaixo). Depois de um timeout, o PDV repete com o mesmo id e, persistindo a falha, consulta o estado (`GET /comandas/{id}`, `GET /orcamentos/{codigo}`, `GET /vales/{codigo}`) antes de cair para o caminho offline (9.20) |
+| Endpoints online que alteram estado (reservas de vale, crédito e orçamento, PIX, comandas online) | `X-Requisicao-Id` obrigatório; a API guarda (terminal, requisição) por 24 h em `requisicoes_terminal` (modelo-de-dados.md 3.15.5) e devolve a **mesma resposta** para a mesma requisição (mecanismo abaixo). Depois de um timeout, o PDV repete com o mesmo id e, persistindo a falha, consulta o estado (`GET /comandas/{id}`, `GET /sync/consultas/orcamentos/{codigo}`, `GET /sync/consultas/vales/{codigo}`) antes de cair para o caminho offline (9.20) |
 | Ativação | Código de uso único + `requisicao_ativacao_id` (3.4) |
 | Token roubado | Revogação imediata; rotação periódica idempotente; uso do token anterior após troca gera alerta (3.7); uso de outra máquina → `HARDWARE_ALTERADO` sem segredos (20.5) |
 | Renovação de token | `requisicao_id` guardado em `terminais_pdv.token_renovacao_requisicao_id`; repetição sem efeito (3.7) |
@@ -4614,7 +4678,7 @@ lá). Intervalo: 30 s sem SSE, 60 s com SSE (18.2). Requisição:
 | `estado_local` | `ativo`, `desativando` ou `desativando_confirmado`. `desativando_confirmado` só é enviado depois que o PDV gravou localmente que parou de vender (3.8), com `eventos_pendentes = 0`, `nfce_contingencia_pendentes = 0`, `inutilizacoes_pendentes = 0`; nesse heartbeat `ultima_sequencia_gerada`, `venda_ultimo_numero`, `nfce_ultimo_numero` e `vale_ultimo_numero` são os **números finais** do terminal. A nuvem confere que recebeu tudo até eles e grava `terminais.desativacao_confirmada_em` + os números (13.3) |
 | `venda_ultimo_numero`, `vale_ultimo_numero` | Inteiros a partir de 0: o de venda até 999.999.999.999 (o que cabe no número exibido da venda, 13.1); o de vale até 9.999.999 (os 7 dígitos do sequencial no código do vale, 13.4); fora disso, 400 `REQUISICAO_INVALIDA`. `terminais` guarda o **maior** já informado (`greatest`: um heartbeat menor, como o de um backup antigo restaurado, não baixa o contador), e tanto a ativação seguinte do caixa (13.3) quanto o `numeracoes` do `GET /sync/estado` (5) só o consideram até o que a nuvem conhece + a margem (README da API › decisão 212) |
 | `vendas_cancelamento_pendente` | Ids de vendas com `venda.cancelada` gravado no outbox e ainda não confirmado (no máximo 50); usado pelo ERP para não cancelar a mesma venda (10.4). **O PDV ainda não preenche** (vai `[]`); a API já grava e o cancelamento pelo ERP já lê |
-| `reservas_vale_em_uso` | `pagamento_venda_id` dos pagamentos com vale gravados localmente cujo `venda.finalizada` ainda não foi confirmado (no máximo 50). A nuvem marca `em_uso_desde` e estende `expira_em` das `reservas_vale` ativas correspondentes, como `PUT /vales/{id}/reservas/{pagamento_venda_id}/em-uso` (14.4, modelo 3.13.2) |
+| `reservas_vale_em_uso` | `pagamento_venda_id` dos pagamentos com vale gravados localmente cujo `venda.finalizada` ainda não foi confirmado (no máximo 50). A nuvem marca `em_uso_desde` e estende `expira_em` das `reservas_vale` ativas correspondentes, como `PUT /sync/consultas/vales/{id}/reservas/{pagamento_venda_id}/em-uso` (14.4, modelo 3.13.2) |
 | `eventos_resolvidos_ack` | `evento_id` dos itens de `eventos_resolvidos` que o PDV já aplicou localmente (inclusive os que já estavam aplicados: repetição). A nuvem grava `eventos_recebidos.resolucao_entregue_em` e para de reenviá-los |
 | `comandos_resultado` | Também é o **ack** dos comandos: `recebido` (gravado no PDV, ainda não executado), `executado`, `falhou` (com `resultado.erro`). Um comando sem ack continua sendo reenviado. No máximo 100 por heartbeat: a resposta nunca traz mais de 100 comandos (os demais, por ordem de criação, nos heartbeats seguintes) e o PDV manda os acks em fatias de até 100 |
 
@@ -4721,7 +4785,11 @@ descartes) e as abas "Eventos com erro" (11.4) e "Perdas prováveis" (22.4).
 | `AUDITORIA_ACAO_DESCONHECIDA` | Lote `auditoria.registros` com uma ação fora de `ACOES_AUDITORIA` (9.22; Fase 3, F3-B4): a linha é gravada como `acao_desconhecida`, com o texto original na descrição; um aberto por terminal e ação (chave `acao_desconhecida:<terminal>:<ação>`, `dados.ocorrencias` somadas; até 20 ações diferentes abrem alerta por lote), "Ciente" no detalhe do terminal depois de atualizar a API | aviso |
 | `SESSAO_FECHADA_POR_SUBSTITUICAO` | Sessão de caixa fechada pela nuvem na substituição ou revogação do terminal, ou aberta depois disso pelo terminal antigo (MD 3.12.1; T16, 9.3); um por sessão | aviso |
 | `SANGRIA_ACIMA_DO_ESTIMADO`, `FECHAMENTO_EVENTOS_PENDENTES` | Sangria acima do `dinheiro_estimado_antes` (9.4); fechamento com eventos do turno em `erro`/`retido` (9.6) | aviso |
-| `ESTOQUE_NEGATIVO`, `VALE_SALDO_NEGATIVO`, `LIMITE_CREDITO_EXCEDIDO`, `ORCAMENTO_CONVERTIDO_DUAS_VEZES`, `COMANDA_CONFLITO`, `COMANDA_ITENS_APOS_FECHAMENTO`, `VENDA_INCONSISTENTE`, `PRODUTO_INATIVO_VENDIDO`, `CANCELAMENTO_DUPLO`, `ESTORNO_PENDENTE`, `RECEBIMENTO_CREDIARIO_A_MAIOR`, `VASILHAME_COMODATO_DIVERGENTE` | Regra de negócio aplicada com conflito (9.20, 9.25, 9.26, 10.4) | aviso |
+| `VALE_SALDO_NEGATIVO`, `VALE_INVALIDO_UTILIZADO` | Vale usado além do saldo, vencido ou cancelado (14.4); no painel do Dashboard; o do saldo fecha sozinho quando volta a ≥ 0 (D231) | crítico |
+| `CANCELAMENTO_DE_VENDA_COM_TROCA`, `BAIXA_INTERNA_MISTURADA` | Dinheiro ou mercadoria em dobro a conferir (10.4; D216); baixa interna que entrou como venda comum (10.2; D233) | crítico |
+| `VALE_DESCONHECIDO`, `TROCA_COM_CASCO`, `TROCA_SEM_ORIGEM_EM_DINHEIRO` | Uso de vale que a nuvem ainda não tem (9.17; fecha sozinho quando o vale chega); troca fora da regra do caixa (9.16) | aviso |
+| `TROCA_ACIMA_DO_VENDIDO`, `TROCA_ORIGEM_DESCONHECIDA`, `TROCA_DE_VENDA_CANCELADA` | Devolvido acima do vendido, com a `quantidade_devolvida` limitada (9.16); venda de origem de outro terminal que ainda não chegou, com a entrada ao custo médio e sem lote (9.16; D217); troca de venda já cancelada, sem a entrada que o estorno já deu (9.16, 10.4). No detalhe da venda, fora do painel do Dashboard (D231) | aviso |
+| `ESTOQUE_NEGATIVO`, `LIMITE_CREDITO_EXCEDIDO`, `ORCAMENTO_CONVERTIDO_DUAS_VEZES`, `COMANDA_CONFLITO`, `COMANDA_ITENS_APOS_FECHAMENTO`, `VENDA_INCONSISTENTE`, `PRODUTO_INATIVO_VENDIDO`, `CANCELAMENTO_DUPLO`, `ESTORNO_PENDENTE`, `RECEBIMENTO_CREDIARIO_A_MAIOR`, `VASILHAME_COMODATO_NEGATIVO` | Regra de negócio aplicada com conflito (9.20, 9.25, 9.26, 10.4) | aviso |
 | `CADASTRO_PRODUTO` | Aviso de cadastro do caixa (`alerta.cadastro`, 9.24), um aberto por motivo e produto | aviso |
 | `TEF_DESFEITO_EM_VENDA_FINALIZADA`, `LACUNA_DECLARADA`, `TERMINAL_CLONADO`, `HARDWARE_ALTERADO`, `VENDAS_DIVERGENTES`, `REGRESSAO_DETECTADA`, `PERDA_PROVAVEL` | Integridade (20.5, 22.1, 22.4) | crítico |
 | `LACUNA_RECUPERADA` | Eventos reais substituíram placeholders de lacuna (8.6) | aviso |
@@ -4861,7 +4929,8 @@ handshake depois da reativação; até lá a regressão segura as vendas novas.
 2. Uma transação por página: o evento que o caixa tem fica com a sequência e a situação da nuvem (`aplicado` →
    `confirmado`; `erro`/`retido`/`descartado` → `rejeitado`, como no push); o que não tem é gravado em `eventos_saida`
    com o mesmo id, a mesma sequência e o payload, e os fatos são recriados nas tabelas de movimento (venda com itens,
-   pagamentos, parcelas, PIX e liberações; sessão, movimentos e fechamento do caixa; devolução de cascos): a linha do
+   pagamentos, parcelas, PIX e liberações; sessão, movimentos e fechamento do caixa; devolução de cascos; desde a R4, trocas, itens, vales e
+   movimentos de vale): a linha do
    payload completo é criada ou atualizada coluna a coluna (chave = coluna, 9.1), a parcial (fechamento da sessão,
    cancelamento do movimento ou da venda finalizada) só atualiza a que existe, e o documento de venda substitui as
    linhas filhas da venda em andamento do backup. O placeholder e o evento sem payload só ocupam a sequência. Ficam de
@@ -4919,15 +4988,23 @@ Se o banco `genesis_emp_<codigo>` voltar de um backup, a nuvem "esquece" o que a
 mas os PDVs têm os eventos (payload por 90 dias após confirmação) e os cursores à frente. Procedimento (comando de
 plataforma `db:pos-restauracao --empresa <codigo>`):
 
-1. `select setval('seq_versao', <maior cursor_pull conhecido de qualquer terminal (controle + logs)> + 1.000.000.000)`
+1. `select setval('seq_versao', <maior cursor_pull conhecido de qualquer terminal (terminais.cursor_pull) ou valor atual da sequência, o que for maior> + 1.000.000.000)`
    — impede que linhas novas ganhem `versao` menor que cursores já guardados nos PDVs.
+   - **Toque** em todas as linhas das tabelas que descem (lotes de até 500, `genesis.forcar_versao`; em `vales` e
+     `vendas_status_pdv`, só as da janela de 90 dias): sem ele, a linha que o caixa guarda com `versao` maior que a restaurada
+     nunca seria substituída, nem com o cursor em 0.
 2. Comando `ressincronizar` para todos os terminais (ressincronização em sombra, 6.11).
 3. Os PDVs fazem push normalmente: a nuvem responde `fora_de_ordem` com `proxima_sequencia_esperada` menor; o PDV vê
    que tem esses eventos **confirmados com payload** e os reenvia (8.6). Os que não tiverem mais payload viram lacuna
    declarada pelo suporte.
-4. `numeracoes` são recalculadas como `greatest(valor restaurado, maior número recebido, último heartbeat)`.
-5. Proteção extra no PDV: resposta de pull com `cursor_teto < desde` (a nuvem "voltou no tempo") → o PDV marca o fluxo
-   para ressincronizar e alerta o suporte.
+4. `numeracoes` = `greatest(valor restaurado, maior número gravado nos documentos, último informado em terminais)`; o
+   heartbeat e o push seguintes completam.
+5. Proteção extra no PDV: resposta de pull com `cursor_teto < desde` (a nuvem "voltou no tempo") → o PDV marca o fluxo,
+   alerta e, desde o F3-B71, **atende a marca sozinho** (até a sombra, F3-B68: cursor 0 e `versao` local 0, fora as linhas
+   `criado_localmente` ou com evento pendente); as versões anteriores (até a 0.14.0) esperam o comando `ressincronizar`.
+
+O comando é do F3-B71 (D262) e ainda não existe. Roda com a API parada, depois do `migrar-empresas` e antes de a API subir
+(`infra/producao/README.md` › Restaurar). O cadastro criado no ERP depois do backup continua no caixa até a sombra.
 
 ---
 
@@ -5080,7 +5157,7 @@ este arquivo primeiro"). Itens aplicados ficam na tabela só para rastreabilidad
 | P21 | 5.4 | "Máquina nova para o mesmo caixa: numeração continua a partir do maior número conhecido + 1" → salto de segurança / série nova sem confirmação de desativação do último terminal do caixa (13.3) | Aplicado |
 | P22 | 5.3 / 32.10 | Ativação envia `chave_publica_terminal`; token e segredos protegidos por chave CNG não exportável (TPM quando houver), não por DPAPI LocalMachine (3.6); `409 HARDWARE_ALTERADO` bloqueia vendas até "Confirmar troca de hardware" no ERP (20.5); segredos chegam cifrados para a chave do terminal (20.2) | Aplicado |
 | P23 | 7.1 / 7.2 | Login e liberação offline só por PIN (`senha_pdv_hash`); a senha do ERP não desce e só é aceita online (`POST /operadores/autenticar`, com `pdv.login_aceita_senha_erp`) (4.1) | Aplicado |
-| P24 | 25.4 | Comandas: canal único por comanda (nada online enquanto houver evento dela no outbox); `X-Requisicao-Id` e consulta `GET /comandas/{id}` depois de timeout antes de cair para o outbox; o mesmo para `POST /orcamentos/{id}/reservar` (9.20) | Aplicado |
+| P24 | 25.4 | Comandas: canal único por comanda (nada online enquanto houver evento dela no outbox); `X-Requisicao-Id` e consulta `GET /comandas/{id}` depois de timeout antes de cair para o outbox; o mesmo para `POST /sync/consultas/orcamentos/{id}/reservar` (9.20) | Aplicado |
 | P25 | 30.5 | Monotonicidade com limite de 2 min e `relogio_regrediu`; desvio persistido com o par da amostra e desvio 0 depois de reboot com SO sincronizado por NTP; amostras de SEFAZ e NTP (12.2, 12.3) | Aplicado |
 | P26 | 5.3 | Rotação de token: o PDV gera o segredo novo, grava `token.pendente` antes de `POST /sync/token/renovar {novo_token_hash, requisicao_id}` e só o promove no primeiro `200` obtido com ele (3.7) | Aplicado |
 | P27 | 14.x / 16.8 | Senha de cliente para crediário com mínimo de 6 dígitos; hash local só de clientes com crediário (4.1) | Aplicado |
