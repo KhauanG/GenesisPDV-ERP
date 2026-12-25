@@ -859,7 +859,8 @@ downloadgenesis.grupoicebeer.com.br". A página, o `/pdv/atual.json`, o instalad
 Nenhum comando novo na VPS: o `.env` que já existe lá não tem a linha e fica como está; o endereço novo entra na
 primeira implantação de um commit com o OP-B10 (o vigia recria o `genesis-web` com os labels novos). Só falta o
 registro A do `downloadgenesis` no DNS ([Passo 4](#passo-4-dns-já-feito-03112026)). Cada versão nova do PDV continua
-vindo do GitHub Release `pdv-vX.Y.Z` que o dono cria pelo site (D120): os dois endereços mostram sempre a mesma.
+vindo do GitHub Release `pdv-vX.Y.Z`, criado pelo workflow "PDV release" desde o OP-B11 (D282; de reserva, pelo dono
+pelo site, D120): os dois endereços mostram sempre a mesma.
 
 **Como funciona.**
 
@@ -917,15 +918,20 @@ vindo do GitHub Release `pdv-vX.Y.Z` que o dono cria pelo site (D120): os dois e
 
 **Publicar uma versão nova do PDV.**
 
+Desde o OP-B11 (D282; README do PDV › Release automático pelo Actions e decisão 128), o passo 1 é sozinho: o merge na
+`main` que sobe a `<Version>` do PDV dispara o "PDV release", que cria o release; e o passo 2 o vigia faz sozinho (abaixo).
+
 1. **Actions › PDV release › Run workflow** na `main` com **publicar** marcado (ou a tag `pdv-vX.Y.Z` num commit da
-   `main`): gera, testa e publica o GitHub Release com o instalador e o `.sha256` (README do PDV › Instalar na loja e
-   decisão 62). O resumo da execução lembra que a página só muda na próxima implantação.
-2. **Actions › Implantação › Run workflow** (branch `main`, campos padrão): a implantação publica o release novo na
-   página (ou espere a próxima implantação automática, se ela estiver ligada).
+   `main`, ou o merge que sobe a versão): gera, testa e publica o GitHub Release com o instalador e o `.sha256`
+   (README do PDV › Instalar na loja e decisão 62). O resumo da execução diz que o vigia publica na página.
+2. **O vigia da VPS publica sozinho:** vê o release novo e o põe nos dois endereços da página, fora das 17h à
+   meia-noite (horário de Brasília), em até uns 15 minutos; dentro da janela, depois da meia-noite
+   ([Vigia da implantação](#vigia-da-implantação-d70-op-b4-e-op-b7)). Não precisa disparar nada no GitHub. Para não
+   esperar, à mão, no terminal da VPS: `bash ~/implantar-sem-actions.sh --so-pdv` (abaixo).
 3. Confira `https://download.grupoicebeer.com.br` (versão e sha256; o `https://downloadgenesis.grupoicebeer.com.br`,
    o das lojas, mostra a mesma) ou, na VPS, `cat /opt/genesis/download/pdv/atual.json`.
 
-Sem cota do Actions (D70), o passo 1 é da sessão do Claude Code (`apps/pdv/instalador/linux-wine/gerar-instalador.sh`,
+Sem o Actions (D70; desde a D282, só de reserva), o passo 1 é da sessão do Claude Code (`apps/pdv/instalador/linux-wine/gerar-instalador.sh`,
 `testar-instalador.sh`: README do PDV › decisão 93; desde a D120, o release o dono cria pelo site do GitHub com a pasta
 do `preparar-release-manual.sh X.Y.Z`, README do PDV › Release pelo site do GitHub e decisão 94), e o passo 2 o vigia
 faz sozinho: vê o release novo e publica na página, sem trocar a versão no ar (`implantar-sem-actions.sh --so-pdv`,
@@ -2160,7 +2166,8 @@ sudo TESTE_IMAGEM_NODE=<node com a CA> TESTE_IMAGEM_ALPINE=<alpine:3.24 com a CA
   produção (plano OP › Fora do escopo). O pedido é uma tag do repositório público (escrita = as mesmas pessoas que
   juntam na `main`); a VPS lê com `git ls-remote --tags` sem credencial (`credential.helper` vazio,
   `GIT_TERMINAL_PROMPT=0`, limite de 5 min por comando). Nenhum workflow dispara com essas tags (o `ci.yml` só no
-  push da `main`; o `pdv-release.yml` só nas `pdv-v*`).
+  push da `main`; o `pdv-release.yml` nas `pdv-v*`, à mão e no push da `main` que muda o
+  `apps/pdv/Directory.Build.props`).
 - **Escolha do pedido.** Nome exato `implantar/` ou `implantar-pdv/` + `AAAAMMDD-HHMMSS` (UTC; outro nome não é
   pedido), a data e hora do nome ordena; a tag anotada vale pelo commit dela (`^{}`). Roda só o mais novo não visto;
   os anteriores ficam "pulado" quando ele começa. A lista `vistos` (uma linha por pedido, só acrescentada) é criada
