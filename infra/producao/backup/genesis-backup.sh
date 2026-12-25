@@ -185,6 +185,12 @@ sql() {
   psql --no-psqlrc -X -v ON_ERROR_STOP=1 -Atq -d "$(conexao "$banco")" "$@" <<<"$consulta"
 }
 
+# sql_do_dump BANCO COMANDO: um comando cujo texto veio de um dump, por `-c`: o psql não mistura metacomandos (`\!`) com SQL
+# num `-c`, ao contrário da entrada padrão (D189; a segunda barreira, depois do conferir_criacao).
+sql_do_dump() {
+  psql --no-psqlrc -X -v ON_ERROR_STOP=1 -Atq -d "$(conexao "$1")" -c "$2"
+}
+
 # Bancos do Genesis no servidor: o controle primeiro, depois as empresas.
 listar_bancos() {
   echo genesis_control
@@ -362,7 +368,7 @@ listar_chaves() { # prefixo [delimitador]
 }
 
 # desfazer_entidades: o texto do XML com as entidades desfeitas (o &amp; por último).
-desfazer_entidades() { sed -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&quot;/"/g' -e "s/&apos;/'/g" -e 's/&amp;/\&/g'; }
+desfazer_entidades() { sed -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&quot;/"/g' -e "s/&apos;/'/g" -e 's/&#34;/"/g' -e "s/&#39;/'/g" -e 's/&amp;/\&/g'; }
 
 # listar_objetos PREFIXO: os objetos atuais sob o prefixo, um por linha, "tamanho<TAB>chave" (a chave por último: o
 # `read` deixa nela o resto da linha), com paginação (ListObjectsV2, continuation-token; o GCS aceita pela API XML
@@ -401,8 +407,8 @@ listar_dias() {
 }
 
 # Todas as versões sob um prefixo (com paginação), uma por linha:
-# chave<TAB>versão<TAB>atual (true/false)<TAB>tipo (Version/DeleteMarker)<TAB>tamanho (0 na marca)<TAB>data (LastModified).
-# Dois formatos:
+# chave<TAB>versão<TAB>atual (true/false)<TAB>tipo (Version/DeleteMarker)<TAB>tamanho (0 na marca)<TAB>data (LastModified)
+# <TAB>ETag (sem as aspas; vazio na marca). Falha (código 1) com o motivo curto em $MOTIVO_BUCKET. Dois formatos:
 # - GCS: o formato próprio do XML do GCS (`versions` sem valor; cada versão em <Version> com <Generation> e <IsLatest>;
 #   página seguinte por marker + generation-marker a partir de NextMarker/NextGenerationMarker). O cabeçalho
 #   x-goog-interop-list-objects-format (que pediria o formato do S3) NÃO pode ir: o GCS recusa x-goog junto da
@@ -411,7 +417,8 @@ listar_dias() {
 # - S3 (o teste local com MinIO): ListObjectVersions (`versions=`, <VersionId>, key-marker + version-id-marker).
 # Num bucket sem versionamento, só as versões atuais (VersionId "null" no S3).
 listar_versoes() { # prefixo
-  local prefixo=$1 marcador_chave='' marcador_versao='' resposta consulta
+  local prefixo=$1 marcador_chave='' marcador_versao='' resposta consulta erro=$TMP_BACKUP/genesis-backup.erro-versoes
+  MOTIVO_BUCKET=''
   while :; do
     if [ "$PARAMETRO_VERSAO" = generation ]; then
       consulta="versions&prefix=$(uri "$prefixo")"
@@ -422,17 +429,26 @@ listar_versoes() { # prefixo
       [ -z "$marcador_chave" ] || consulta="$consulta&key-marker=$(uri "$marcador_chave")"
       [ -z "$marcador_versao" ] || consulta="$consulta&version-id-marker=$(uri "$marcador_versao")"
     fi
-    resposta=$(s3 GET '' "$consulta") || return 1
+    resposta=$(s3 GET '' "$consulta" 2>"$erro") || {
+      # O código HTTP vem na mensagem do curl; o corpo do erro, na saída.
+      printf '%s' "$resposta" >"$erro.corpo"
+      motivo_falha "$(sed -n 's/^curl: .*returned error: \([0-9]\{3\}\).*/\1/p' "$erro" | tail -n 1)" "$erro.corpo" "$erro"
+      cat "$erro" >&2
+      rm -f "$erro" "$erro.corpo"
+      return 1
+    }
+    rm -f "$erro"
     awk 'BEGIN { RS = "<" }
-      function valor(n) { v = substr($0, n); sub(/[ \t\r\n]+$/, "", v); return v }
-      /^(Version|DeleteMarker)>/ { tipo = substr($0, 1, index($0, ">") - 1); chave = ""; versao = ""; atual = ""; tamanho = 0; data = ""; next }
+      function valor(n) { v = substr($0, n); sub(/[ \t\r\n]+$/, "", v); gsub(/[\001-\037]/, "?", v); return v }
+      /^(Version|DeleteMarker)>/ { tipo = substr($0, 1, index($0, ">") - 1); chave = ""; versao = ""; atual = ""; tamanho = 0; data = ""; etag = ""; next }
       tipo != "" && /^Key>/ { chave = valor(5) }
       tipo != "" && /^VersionId>/ { versao = valor(11) }
       tipo != "" && /^Generation>/ { versao = valor(12) }
       tipo != "" && /^IsLatest>/ { atual = valor(10) }
       tipo != "" && /^Size>/ { tamanho = valor(6) }
       tipo != "" && /^LastModified>/ { data = valor(14) }
-      tipo != "" && /^\/(Version|DeleteMarker)>/ { printf "%s\t%s\t%s\t%s\t%s\t%s\n", chave, versao, atual, tipo, tamanho, data; tipo = "" }' \
+      tipo != "" && /^ETag>/ { etag = valor(6); gsub(/&quot;|&#34;|"/, "", etag) }
+      tipo != "" && /^\/(Version|DeleteMarker)>/ { printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", chave, versao, atual, tipo, tamanho, data, etag; tipo = "" }' \
       <<<"$resposta"
     grep -q '<IsTruncated>true</IsTruncated>' <<<"$resposta" || break
     if [ "$PARAMETRO_VERSAO" = generation ]; then
@@ -442,7 +458,10 @@ listar_versoes() { # prefixo
       marcador_chave=$(grep -o '<NextKeyMarker>[^<]*</NextKeyMarker>' <<<"$resposta" | sed 's/<[^>]*>//g' || true)
       marcador_versao=$(grep -o '<NextVersionIdMarker>[^<]*</NextVersionIdMarker>' <<<"$resposta" | sed 's/<[^>]*>//g' || true)
     fi
-    [ -n "$marcador_chave" ] || return 1
+    [ -n "$marcador_chave" ] || {
+      MOTIVO_BUCKET='a lista das versões veio truncada sem o marcador da página seguinte'
+      return 1
+    }
   done
 }
 
@@ -1028,21 +1047,26 @@ copiar_bucket() {
 #   diarios/AAAA-MM-DD/<banco>.<conjunto>.dump.age e, por último, diarios/AAAA-MM-DD/manifesto.json.age (sem ele, o dia
 #     não está completo). O <conjunto> vem do manifesto daqui e da chave pública: um dia refeito (`backup agora`) ou
 #     recifrado (chave trocada) tem nomes novos, e só o manifesto, no fim, troca um pelo outro: uma recópia interrompida
-#     nunca estraga a que já estava lá. O manifesto leva nos metadados o sha256 do daqui (origem-sha256) e a impressão
-#     da chave pública (destinatario): é por eles que a próxima rodada sabe que o dia já foi;
+#     nunca estraga a que já estava lá;
 #   mensais/AAAA-MM/...            os mesmos arquivos, da primeira cópia do mês que saiu com a chave pública de agora;
 #   arquivos/<impressão>/emp/...<nome>.age   os arquivos da API (menos os relatórios exportados), só os novos, numa pasta
 #     por chave pública (a impressão dela): com outra chave, todos vão de novo;
 #   conferencia/...                o arquivo pequeno do `testar`.
 # Nenhum caminho apaga nada lá (o `s3` recusa um DELETE para esse bucket): quem apaga é o ciclo de vida do B2.
+# O que já foi (e com que conteúdo) não se pergunta ao bucket de fora, que quem tiver a chave dele escreve: está no
+# registro (REGISTRO_EXTERNO, no bucket da VPS; D189), conferido a cada rodada com a lista de todas as versões de lá.
 EXTERNA_DIARIOS=diarios
 EXTERNA_MENSAIS=mensais
 EXTERNA_ARQUIVOS=arquivos
 EXTERNA_CONFERENCIA=conferencia
 ESTADO_EXTERNO=$PREFIXO/copia-externa.json
+REGISTRO_EXTERNO=$PREFIXO/copia-externa-registro.tsv
+# Por rodada, quantas cópias antigas baixa e compara com o registro: uma mensal e estes arquivos (rodízio, D189).
+EXTERNA_RODIZIO_ARQUIVOS=20
 # Aviso de espaço (D186): o B2 é grátis até 10 GB, contando as versões antigas e as ocultas.
 EXTERNA_AVISO_BYTES=8000000000
-# Aviso sem cópia nova há mais que isto (48 h), e o lembrete do ensaio (~3 meses, D187).
+# Aviso sem cópia nova há mais que isto (48 h), e o lembrete do ensaio (~3 meses, D187; bem menos que os 180 dias em que
+# o que alguém ocultar ou trocar em mensais/ e arquivos/ ainda se recupera, D189).
 EXTERNA_AVISO_SEGUNDOS=172800
 EXTERNA_ENSAIO_SEGUNDOS=7948800
 # Um pedido leva no pior caso 25 min (a última tentativa começa até os 10 min e dura até 15), abaixo dos 30 do `saude`;
@@ -1122,6 +1146,9 @@ exigir_externa() {
 # INT, TERM e HUP; o que um SIGKILL deixar em /trabalho/externa sai no começo da próxima (ou quando o container sobe).
 isolar_externa() {
   umask 077
+  # Estes dois são do container inteiro: o diário do registro (fica no volume, também se o processo morrer) e a trava.
+  REGISTRO_DIARIO=$TRABALHO/registro-da-copia.diario
+  TRAVA_DA_COPIA=$TMP_BACKUP/genesis-backup.trava-externa
   TRABALHO_EXTERNO=$TRABALHO/$1
   TMP_EXTERNO=$TMP_BACKUP/$1
   trap 'rm -rf "$TRABALHO_EXTERNO" "$TMP_EXTERNO"' EXIT
@@ -1172,14 +1199,35 @@ pedir_externo() {
 }
 
 # enviar_externo ARQUIVO CHAVE [cabeçalhos do curl...]: o PUT com o sha256 de verdade na assinatura (com -T, o curl
-# assina UNSIGNED-PAYLOAD) e o Content-MD5 (um bucket com Object Lock o exige): o que chega diferente é recusado.
+# assina UNSIGNED-PAYLOAD) e o Content-MD5 (um bucket com Object Lock o exige): o que chega diferente é recusado. A
+# versão e o ETag que o bucket deu em $VERSAO_FORA e $ETAG_FORA. A tentativa vai para o registro antes do envio: um
+# envio que chega lá sem a resposta voltar não parece coisa de outra pessoa.
 enviar_externo() {
-  local arquivo=$1 chave=$2 r=0
+  local arquivo=$1 chave=$2 r=0 cab=$TRABALHO/envio.cab md5
   shift 2
-  pedir_externo PUT "$chave" "$TRABALHO/envio.xml" -T "$arquivo" \
+  md5=$(md5sum "$arquivo" | cut -c1-32)
+  VERSAO_FORA=- ETAG_FORA=$md5
+  registrar T "$chave" "$md5"
+  pedir_externo PUT "$chave" "$TRABALHO/envio.xml" -T "$arquivo" -D "$cab" \
     -H "x-amz-content-sha256: $(sha256sum "$arquivo" | cut -d' ' -f1)" -H "Content-MD5: $(md5_base64 "$arquivo")" "$@" || r=$?
-  rm -f "$TRABALHO/envio.xml"
+  if [ "$r" = 0 ]; then
+    versao_da_resposta "$cab"
+    [ "$ETAG_FORA" = "$md5" ] || registrar T "$chave" "$ETAG_FORA" "$VERSAO_FORA"
+    [ "${BYTES_FORA:-null}" = null ] || BYTES_FORA=$((BYTES_FORA + $(stat -c %s "$arquivo")))
+  fi
+  rm -f "$TRABALHO/envio.xml" "$cab"
   return "$r"
+}
+
+# versao_da_resposta CABEÇALHOS: o x-amz-version-id e o ETag de uma resposta em $VERSAO_FORA (`-` = não veio) e
+# $ETAG_FORA (sem ele, fica o que estava).
+versao_da_resposta() {
+  local v
+  v=$(cabecalho "$1" x-amz-version-id)
+  VERSAO_FORA=-
+  [[ ! $v =~ ^[[:graph:]]+$ ]] || [ "$v" = null ] || VERSAO_FORA=$v
+  v=$(cabecalho "$1" etag | tr -d '"')
+  [[ ! $v =~ ^[[:graph:]]+$ ]] || ETAG_FORA=$v
 }
 
 # falha_externa MENSAGEM: conta e registra uma falha da rodada (sem as chaves, se o servidor as repetiu). $CODIGO_BUCKET
@@ -1257,6 +1305,241 @@ chaves_seguras() {
   }'
 }
 
+# --- Cópia fora da VPS: o registro do que foi enviado (D189) ---------------------------------------------------------
+
+# Uma linha por fato, com 8 campos separados por TAB (`-` = vazio): tipo, chave, ETag, versão, sha256 do cifrado, origem,
+# tamanho e data (UTC). A primeira linha do arquivo guardado é `B<TAB>endereço/bucket`: o registro de outro bucket não vale.
+# Tipos: T = ia ser enviado; E = enviado e em ordem; H = já estava lá quando o registro nasceu (não se confia nele, só não
+# é novidade); C = conferido no rodízio; I = não conferiu no rodízio (não vale mais); A = já avisado. A origem de um dump é o
+# sha256 dele aberto; a de um manifesto, <sha256 do manifesto da VPS>/<impressão>/<conjunto>/<número de bancos>.
+# O registro fica no bucket da VPS (a chave do Backblaze não chega nele). O que muda durante a rodada vai também para o
+# diário, no volume /trabalho: uma rodada morta no meio não esquece o que enviou.
+REGISTRO=''
+
+registrar() { # tipo chave [etag] [versão] [sha256] [origem] [tamanho]
+  [ -n "$REGISTRO" ] || return 0
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "${3:--}" "${4:--}" "${5:--}" "${6:--}" "${7:-0}" "$(agora_utc)" |
+    tee -a "$REGISTRO" >>"$REGISTRO_DIARIO"
+}
+
+# registrar_envio CHAVE SHA256_CIFRADO ORIGEM TAMANHO: o objeto que acabou de chegar em ordem (a versão do último
+# enviar_externo ou versao_da_resposta). O que não é arquivo de empresa passa a valer já nesta rodada.
+registrar_envio() {
+  registrar E "$1" "$ETAG_FORA" "$VERSAO_FORA" "$2" "$3" "$4"
+  [[ $1 == "$EXTERNA_ARQUIVOS"/* ]] || printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$(agora_utc)" >>"$VALIDOS.dumps"
+}
+
+# cruzar_registro LISTA REGISTRO VALIDOS ALERTAS: a lista de todas as versões de fora (do listar_versoes) contra o registro,
+# os dois em ordem de chave (lidos juntos: só uma chave por vez na memória). Na saída, o registro sem o que já venceu.
+# Em VALIDOS, "chave, sha256, origem, tamanho, última conferência" dos objetos cuja versão atual é a que esta VPS enviou.
+# Em ALERTAS, "tipo, chave, versão" do que ela não fez:
+#   trocada  = versão nova de uma chave que ela enviou (outro conteúdo, ou o mesmo regravado mais de 1 h depois);
+#   oculta   = marca de exclusão antes do prazo do ciclo de vida (diarios/ 30 dias, mensais/ 365, com 1 de folga;
+#              arquivos/ nunca);
+#   estranha = objeto (ou marca) com um nome que ela nunca gravou, como um mês futuro;
+#   sumiu    = o que ela enviou não está mais em versão nenhuma, sem ter vencido.
+cruzar_registro() {
+  LC_ALL=C awk -F'\t' -v OFS='\t' -v reg="$2" -v validos="$3" -v alertas="$4" -v agora="$(agora_utc)" \
+    -v diarios="$EXTERNA_DIARIOS/" -v mensais="$EXTERNA_MENSAIS/" -v conferencia="$EXTERNA_CONFERENCIA/" '
+    function seg(d,   a, m) {
+      a = substr(d, 1, 4) + 0; m = substr(d, 6, 2) + 0
+      if (m <= 2) { a--; m += 12 }
+      return (365 * a + int(a / 4) - int(a / 100) + int(a / 400) + int((153 * (m - 3) + 2) / 5) + substr(d, 9, 2)) * 86400 \
+        + substr(d, 12, 2) * 3600 + substr(d, 15, 2) * 60 + substr(d, 18, 2)
+    }
+    function prazo(c) { return index(c, diarios) == 1 ? 29 * 86400 : index(c, mensais) == 1 ? 364 * 86400 : -1 }
+    function ler() {
+      tem = ((getline linha <reg) > 0)
+      if (tem) { split(linha, r, "\t"); chave_reg = r[2] "" }
+    }
+    # As linhas do registro da chave c.
+    function grupo(c,   s) {
+      nl = 0; ue = 0; uc = 0; ui = 0; nb = 0
+      split("", tv); split("", te); split("", base)
+      while (tem && chave_reg == c) {
+        nl++; L[nl] = linha; LT[nl] = r[1]; LE[nl] = r[3]; LV[nl] = r[4]; s = seg(r[8]); LS[nl] = s
+        if (r[1] == "E") { ue = nl; uc = 0; ui = 0; e_etag = r[3]; e_versao = r[4]; e_sha = r[5]; e_origem = r[6]; conferida = r[8] }
+        if (r[1] == "C") { uc = nl; conferida = r[8] }
+        if (r[1] == "I") ui = nl
+        if (r[1] != "C" && r[1] != "I" && r[4] != "-") tv[r[4]] = 1
+        if (r[1] ~ /^[ETH]$/) {
+          base[++nb] = s
+          if (r[3] != "-" && (!(r[3] in te) || s > te[r[3]])) te[r[3]] = s
+        }
+        ler()
+      }
+    }
+    function avisar(tipo, c, v) { print tipo, c, v >alertas }
+    # Fecha a chave c: a última enviada ainda existe? E o que fica no registro.
+    function fechar(c,   i, p, fica) {
+      p = prazo(c)
+      if (ue && !ui && !(e_versao == "-" ? (e_etag in ha_etag) : (e_versao in ha)) && (p < 0 || seg(agora) - LS[ue] < p)) avisar("sumiu", c, "-")
+      for (i = 1; i <= nl; i++) {
+        if (LT[i] == "T") fica = (LE[i] in ha_etag) || seg(agora) - LS[i] < 172800
+        else if (LT[i] == "C") fica = (i == uc)
+        else if (LT[i] == "I") fica = (i == ui)
+        else fica = LV[i] == "-" ? (LE[i] in ha_etag) : (LV[i] in ha)
+        if (fica) print L[i]
+      }
+    }
+    function limpar() { split("", ha); split("", ha_etag) }
+    BEGIN { printf "" >validos; printf "" >alertas; ler() }
+    index($1, conferencia) == 1 { next }
+    {
+      c = $1 ""
+      if (!aberta || c != atual) {
+        if (aberta) fechar(atual)
+        limpar()
+        while (tem && chave_reg < c) { k = chave_reg; grupo(k); fechar(k) }
+        grupo(c); atual = c; aberta = 1
+      }
+      quando = seg($6)
+      ha[$2] = 1
+      if ($4 == "Version") ha_etag[$7] = 1
+      if (!($2 in tv)) {
+        if ($4 == "Version") {
+          if (!($7 != "" && ($7 in te) && quando <= te[$7] + 3600)) avisar(nl ? "trocada" : "estranha", c, $2)
+        } else {
+          desde = -1
+          for (i = 1; i <= nb; i++) if (base[i] <= quando + 300 && base[i] > desde) desde = base[i]
+          if (desde >= 0 && prazo(c) >= 0 && quando - desde >= prazo(c)) print "H", c, "-", $2, "-", "-", 0, substr($6, 1, 19) "Z"
+          else avisar(nl ? "oculta" : "estranha", c, $2)
+        }
+      }
+      if ($3 == "true" && $4 == "Version" && ue && !ui && (e_versao == "-" ? $7 == e_etag : $2 == e_versao))
+        print c, e_sha, e_origem, $5, conferida >validos
+    }
+    END {
+      if (aberta) fechar(atual)
+      limpar()
+      while (tem) { k = chave_reg; grupo(k); fechar(k) }
+    }' "$1"
+}
+
+# abrir_registro: o registro desta VPS (o do bucket daqui mais o diário de uma rodada que parou no meio) conferido com a
+# lista de todas as versões lá fora. Deixa o registro da rodada em $REGISTRO, o que vale em $VALIDOS (e o que não é
+# arquivo de empresa em $VALIDOS.dumps), o que ninguém daqui fez em $ALERTAS_REGISTRO (já dito por alertar_sumico) e a soma
+# de todas as versões em $BYTES_FORA. Sem registro (a primeira rodada, a VPS refeita, outro bucket), o que já está lá
+# entra como herdado: não vira aviso, mas também não vale, e vai de novo. Falha com $MOTIVO_BUCKET e $CODIGO_BUCKET.
+abrir_registro() {
+  local lista=$TRABALHO/versoes.lst guardado=$TRABALHO/registro.guardado novo=$TRABALHO/registro.novo r=0 origem n tipo frase
+  ALVO_REGISTRO=$EXTERNA_ENDPOINT/$COPIA_EXTERNA_BUCKET
+  batimento
+  if ! na_externa listar_versoes '' >"$lista.bruta" 2>/dev/null; then
+    CODIGO_BUCKET=$(sed -n 's/^HTTP \([0-9]*\).*/\1/p' <<<"$MOTIVO_BUCKET")
+    CODIGO_BUCKET=${CODIGO_BUCKET:-000}
+    MOTIVO_BUCKET="a lista do que há lá fora: $MOTIVO_BUCKET"
+    return 1
+  fi
+  # Daqui em diante, um passo que falhe (o disco cheio) para a rodada: um registro pela metade acusaria tudo.
+  CODIGO_BUCKET='' MOTIVO_BUCKET='o registro das cópias não pôde ser montado em /trabalho (disco cheio?)'
+  desfazer_entidades <"$lista.bruta" | LC_ALL=C sort -s -t $'\t' -k1,1 >"$lista" || return 1
+  rm -f "$lista.bruta"
+  baixar_objeto "$REGISTRO_EXTERNO" "$guardado" || r=$?
+  if [ "$r" = 1 ]; then
+    CODIGO_BUCKET=vps
+    MOTIVO_BUCKET="o registro das cópias no bucket da VPS: $MOTIVO_BUCKET"
+    return 1
+  fi
+  CODIGO_BUCKET='' MOTIVO_BUCKET='o registro das cópias não pôde ser montado em /trabalho (disco cheio?)'
+  : >"$novo" || return 1
+  n=0
+  for origem in "$guardado" "$REGISTRO_DIARIO"; do
+    [ -f "$origem" ] && [ "$(head -n 1 "$origem")" = "B"$'\t'"$ALVO_REGISTRO" ] || continue
+    n=$((n + 1))
+    # Uma linha cortada (o processo morreu gravando) não tem os 8 campos.
+    awk -F'\t' 'NR > 1 && NF == 8' "$origem" >>"$novo" || return 1
+  done
+  if [ "$n" = 0 ]; then
+    [ "$(jq -r '.registro // 0' <<<"$ESTADO_ANTES")" = 0 ] ||
+      alertar_sumico "o registro do que foi enviado sumiu do bucket da VPS (tudo vai de novo)"
+    awk -F'\t' -v OFS='\t' -v p="$EXTERNA_CONFERENCIA/" 'index($1, p) != 1 {
+      print "H", $1, ($7 == "" ? "-" : $7), $2, "-", "-", $5, substr($6, 1, 19) "Z" }' "$lista" >"$novo" || return 1
+    [ ! -s "$novo" ] || log "cópia fora da VPS: ATENÇÃO: já havia $(grep -c . "$novo") versão(ões) lá fora de antes do registro desta VPS: ela não as confere, e envia de novo o que tem aqui (normal numa VPS refeita)"
+    { printf 'B\t%s\n' "$ALVO_REGISTRO" && cat "$novo"; } >"$REGISTRO_DIARIO.novo" &&
+      mv -f "$REGISTRO_DIARIO.novo" "$REGISTRO_DIARIO" || return 1
+  elif [ ! -f "$REGISTRO_DIARIO" ] || [ "$(head -n 1 "$REGISTRO_DIARIO")" != "B"$'\t'"$ALVO_REGISTRO" ]; then
+    printf 'B\t%s\n' "$ALVO_REGISTRO" >"$REGISTRO_DIARIO" || return 1
+  elif [ -n "$(tail -c 1 "$REGISTRO_DIARIO")" ]; then
+    echo >>"$REGISTRO_DIARIO"
+  fi
+  LC_ALL=C sort -s -t $'\t' -k2,2 "$novo" >"$guardado" || return 1
+  VALIDOS=$TRABALHO/validos.lst ALERTAS_REGISTRO=$TRABALHO/alertas.lst
+  cruzar_registro "$lista" "$guardado" "$VALIDOS" "$ALERTAS_REGISTRO" >"$TRABALHO/registro.tsv" || return 1
+  REGISTRO=$TRABALHO/registro.tsv
+  awk -v p="$EXTERNA_ARQUIVOS/" 'index($0, p) != 1' "$VALIDOS" >"$VALIDOS.dumps" || return 1
+  BYTES_FORA=$(awk -F'\t' '{ s += $5 } END { printf "%.0f\n", s }' "$lista")
+  rm -f "$lista" "$guardado" "$novo"
+  while IFS='|' read -r tipo frase; do
+    n=$(awk -F'\t' -v t="$tipo" '$1 == t && !($2 in visto) { visto[$2] = 1; n++ } END { print n + 0 }' "$ALERTAS_REGISTRO")
+    # Os nomes vêm do bucket de fora: só letras, números e ./_- chegam ao log e ao estado.
+    [ "$n" = 0 ] || alertar_sumico "$n $frase ($(awk -F'\t' -v t="$tipo" '$1 == t && !($2 in visto) { visto[$2] = 1; if (++n <= 2) print substr($2, 1, 90) }' "$ALERTAS_REGISTRO" |
+      LC_ALL=C tr -c 'A-Za-z0-9./_\n-' '?' | tr '\n' ' ' | sed 's/ $//')$([ "$n" -le 2 ] || echo ' ...'))"
+  done <<'FIM'
+trocada|cópia(s) trocada(s) lá fora
+oculta|cópia(s) ocultada(s) lá fora antes do prazo
+estranha|objeto(s) lá fora que esta VPS não gravou
+sumiu|cópia(s) sumiram lá fora
+FIM
+}
+
+# fechar_registro: o registro da rodada no bucket da VPS, com o que foi avisado marcado (o mesmo não vira falha toda hora).
+# Só depois de o aviso estar no estado: se a rodada morrer antes, a próxima avisa.
+fechar_registro() {
+  local chave versao
+  while IFS=$'\t' read -r _ chave versao; do
+    [ "$versao" = - ] || registrar A "$chave" - "$versao"
+  done <"$ALERTAS_REGISTRO"
+  { printf 'B\t%s\n' "$ALVO_REGISTRO" && cat "$REGISTRO"; } >"$REGISTRO.envio"
+  if enviar "$REGISTRO.envio" "$REGISTRO_EXTERNO" text/tab-separated-values; then
+    rm -f "$REGISTRO_DIARIO"
+  else
+    log "cópia fora da VPS: ATENÇÃO: o registro das cópias não foi gravado no bucket da VPS (fica no diário; a próxima rodada o leva)"
+  fi
+  rm -f "$REGISTRO.envio"
+}
+
+# conjunto_valido PASTA [SHA256_DO_MANIFESTO]: diarios/<dia> ou mensais/<mês> está lá fora inteiro (o manifesto e todos os
+# dumps dele), como esta VPS enviou, e fechado com a chave pública de agora (e, com o sha256, é o do manifesto de hoje).
+conjunto_valido() {
+  awk -F'\t' -v p="$1/" -v imp="$IMPRESSAO" -v sha="${2:-}" '
+    index($1, p) == 1 { nome = substr($1, length(p) + 1); if (nome == "manifesto.json.age") origem = $3; else dump[nome] = 1 }
+    END {
+      if (split(origem, o, "/") != 4 || o[2] != imp || (sha != "" && o[1] != sha)) exit 1
+      for (nome in dump) if (index(nome, "." o[3] ".dump.age")) n++
+      exit (n + 0 == o[4] + 0 ? 0 : 1)
+    }' "$VALIDOS.dumps"
+}
+
+# conferir_rodizio: a cada rodada, uma cópia mensal e alguns arquivos (os conferidos há mais tempo) voltam e são comparados
+# com o sha256 do registro: o que se estragou ou mudou no próprio bucket, sem versão nova, também aparece.
+conferir_rodizio() {
+  local lista=$TRABALHO/rodizio.lst volta=$TRABALHO/volta.age chave sha n=0
+  : >"$lista"
+  awk -F'\t' -v p="$EXTERNA_MENSAIS/" 'index($1, p) == 1' "$VALIDOS" | LC_ALL=C sort -t $'\t' -k5,5 | awk 'NR == 1' >>"$lista"
+  awk -F'\t' -v p="$EXTERNA_ARQUIVOS/" 'index($1, p) == 1' "$VALIDOS" | LC_ALL=C sort -t $'\t' -k5,5 |
+    awk -v n="$EXTERNA_RODIZIO_ARQUIVOS" 'NR <= n' >>"$lista"
+  while IFS=$'\t' read -r -u 3 chave sha _; do
+    ! parar_externa || break
+    if pedir_externo GET "$chave" "$volta"; then
+      if [ "$(sha256sum "$volta" | cut -d' ' -f1)" = "$sha" ]; then
+        registrar C "$chave"
+        n=$((n + 1))
+        rm -f "$volta"
+        continue
+      fi
+    elif [ "$CODIGO_BUCKET" != 404 ]; then
+      falha_externa "conferência de $chave: $MOTIVO_BUCKET"
+      continue
+    fi
+    rm -f "$volta"
+    registrar I "$chave"
+    alertar_sumico "a cópia $(LC_ALL=C tr -c 'A-Za-z0-9./_-' '?' <<<"$chave" | cut -c1-120 | sed 's/?$//') lá fora não é mais a que foi enviada"
+  done 3<"$lista"
+  rm -f "$lista"
+  [ "$n" = 0 ] || log "cópia fora da VPS: $n cópia(s) antiga(s) baixada(s) e conferida(s) com o registro"
+}
+
 # conferir_de_volta CHAVE SHA256: baixa o objeto de fora e compara (D187).
 conferir_de_volta() {
   local volta=$TRABALHO/volta.age sha
@@ -1287,49 +1570,35 @@ trazer_dump() {
   return 1
 }
 
-# ja_fora CHAVE SHA256_DO_DUMP: o dump cifrado já chegou inteiro lá fora, numa rodada que parou no meio? Baixa e confere
-# com os metadados; deixa o arquivo em $TRABALHO/volta.age e o sha256 dele em $SHA_FORA. 1 = não está (ou não confere:
-# vai de novo); 2 = o bucket de fora falhou.
+# ja_fora CHAVE SHA256_DO_DUMP: o dump cifrado já chegou inteiro lá fora, numa rodada que parou no meio? Só o que o registro
+# diz que esta VPS enviou, baixado e conferido com o sha256 dele; deixa o arquivo em $TRABALHO/volta.age e o sha256 em
+# $SHA_FORA. 1 = não está (ou não confere: vai de novo); 2 = o bucket de fora falhou.
 ja_fora() {
-  local volta=$TRABALHO/volta.age cab=$TRABALHO/volta.cab
-  SHA_FORA=''
-  if ! pedir_externo GET "$1" "$volta" -D "$cab"; then
-    rm -f "$cab"
+  local volta=$TRABALHO/volta.age
+  SHA_FORA=$(awk -F'\t' -v c="$1" -v o="$2" '$1 == c { s = ($3 == o) ? $2 : "" } END { print s }' "$VALIDOS.dumps")
+  [ -n "$SHA_FORA" ] || return 1
+  if ! pedir_externo GET "$1" "$volta"; then
     [ "$CODIGO_BUCKET" = 404 ] || return 2
     return 1
   fi
-  if [ "$(cabecalho "$cab" x-amz-meta-origem-sha256)" = "$2" ]; then
-    SHA_FORA=$(sha256sum "$volta" | cut -d' ' -f1)
-    [ "$(cabecalho "$cab" x-amz-meta-cifrado-sha256)" = "$SHA_FORA" ] || SHA_FORA=''
-  fi
-  rm -f "$cab"
-  [ -z "$SHA_FORA" ] || return 0
+  [ "$(sha256sum "$volta" | cut -d' ' -f1)" != "$SHA_FORA" ] || return 0
   rm -f "$volta"
   return 1
 }
 
-# copiar_dia DIA MANIFESTO SHA256_DO_MANIFESTO: os dumps de um dia do bucket daqui: todos conferidos com o manifesto antes
-# do primeiro envio (um dump estragado não gasta espaço lá fora a cada tentativa) e então, um por vez: cifra, envia,
-# baixa de volta e compara; na primeira cópia do mês (ou com a chave pública trocada), também para mensais/. O que uma
-# tentativa anterior já deixou inteiro lá não vai de novo. O manifesto por último (o mensal antes do diário: se algo
-# falha, o dia inteiro fica pendente). 1 = falhou (o motivo em $MOTIVO_BUCKET); 3 = o tempo da rodada acabou.
+# copiar_dia DIA MANIFESTO SHA256_DO_MANIFESTO DESTINOS: os dumps de um dia do bucket daqui: todos conferidos com o manifesto
+# antes do primeiro envio (um dump estragado não gasta espaço lá fora a cada tentativa) e então, um por vez: cifra, envia,
+# baixa de volta e compara, para cada destino (mensais/<mês>, diarios/<dia>). O que uma tentativa anterior já deixou inteiro lá
+# não vai de novo. O manifesto por último (o mensal antes do diário: se algo falha, o dia inteiro fica pendente).
+# 1 = falhou (o motivo em $MOTIVO_BUCKET); 3 = o tempo da rodada acabou.
 copiar_dia() {
-  local dia=$1 manifesto=$2 sha_manifesto=$3 mes=${1%-*} destinos bancos banco arquivo conjunto esperado sha tamanho destino
+  local dia=$1 manifesto=$2 sha_manifesto=$3 destinos=$4 bancos banco arquivo conjunto esperado sha tamanho destino
   local itens='{}' prontos r claro=$TRABALHO/banco.dump cifrado=$TRABALHO/banco.dump.age externo=$TRABALHO/manifesto-externo.json
   jq -e '(.bancos | type == "array" and length > 0) and all(.bancos[]; (.banco | type == "string") and (.banco | test("^[a-z_][a-z0-9_]{0,62}$")))' \
     "$manifesto" >/dev/null 2>&1 || {
     CODIGO_BUCKET='' MOTIVO_BUCKET='o manifesto do dia não tem a lista de bancos esperada'
     return 1
   }
-  destinos=$EXTERNA_DIARIOS/$dia
-  if pedir_externo HEAD "$EXTERNA_MENSAIS/$mes/manifesto.json.age" "$TRABALHO/cabeca" -I; then
-    [ "$(cabecalho "$TRABALHO/cabeca" x-amz-meta-destinatario)" = "$IMPRESSAO" ] || destinos="$EXTERNA_MENSAIS/$mes $destinos"
-  elif [ "$CODIGO_BUCKET" = 404 ]; then
-    destinos="$EXTERNA_MENSAIS/$mes $destinos"
-  else
-    return 1
-  fi
-  rm -f "$TRABALHO/cabeca"
   bancos=$(jq -r '.bancos[].banco' "$manifesto")
   for banco in $bancos; do
     ! parar_externa || return 3
@@ -1373,13 +1642,13 @@ copiar_dia() {
     tamanho=$(stat -c %s "$cifrado")
     for destino in $destinos; do
       [[ $prontos != *" $destino "* ]] || continue
-      enviar_externo "$cifrado" "$destino/$arquivo" -H 'Content-Type: application/octet-stream' \
-        -H "x-amz-meta-origem-sha256: $esperado" -H "x-amz-meta-cifrado-sha256: $sha" &&
+      enviar_externo "$cifrado" "$destino/$arquivo" -H 'Content-Type: application/octet-stream' &&
         conferir_de_volta "$destino/$arquivo" "$sha" || {
         MOTIVO_BUCKET="$destino/$banco: $MOTIVO_BUCKET"
         rm -f "$cifrado"
         return 1
       }
+      registrar_envio "$destino/$arquivo" "$sha" "$esperado" "$tamanho"
     done
     rm -f "$cifrado"
     itens=$(jq -c --arg b "$banco" --arg a "$arquivo" --arg s "$sha" --argjson t "$tamanho" \
@@ -1390,23 +1659,23 @@ copiar_dia() {
   rm -f "$externo"
   sha=$(sha256sum "$externo.age" | cut -d' ' -f1)
   for destino in $destinos; do
-    enviar_externo "$externo.age" "$destino/manifesto.json.age" -H 'Content-Type: application/octet-stream' \
-      -H "x-amz-meta-origem-sha256: $sha_manifesto" -H "x-amz-meta-destinatario: $IMPRESSAO" &&
+    enviar_externo "$externo.age" "$destino/manifesto.json.age" -H 'Content-Type: application/octet-stream' &&
       conferir_de_volta "$destino/manifesto.json.age" "$sha" || {
       MOTIVO_BUCKET="$destino/manifesto.json: $MOTIVO_BUCKET"
       rm -f "$externo.age"
       return 1
     }
+    registrar_envio "$destino/manifesto.json.age" "$sha" "$sha_manifesto/$IMPRESSAO/$conjunto/$(jq length <<<"$itens")" "$(stat -c %s "$externo.age")"
   done
   rm -f "$externo.age"
-  log "cópia fora da VPS: dia $dia copiado e conferido ($(jq length <<<"$itens") banco(s)$([[ $destinos != *' '* ]] || echo ", também como a cópia mensal de $mes"))"
+  log "cópia fora da VPS: dia $dia copiado e conferido ($(jq length <<<"$itens") banco(s), em $destinos)"
 }
 
 # copiar_dias: os dias completos (manifesto ok) que ainda estão na VPS e faltam lá fora, cujo manifesto mudou depois da
-# cópia ou que foram fechados com outra chave pública, do mais recente para o mais antigo (o de hoje primeiro: um dia
-# estragado não o segura). Deixa em DIAS_PENDENTES os que não foram e em DIA_FORA o mais recente que está lá.
+# cópia, que foram fechados com outra chave pública ou que não estão lá como foram enviados (conjunto_valido), do mais recente para o mais antigo (o de hoje primeiro: um dia
+# estragado não o segura). O mês que falta, ou não vale mais, vai com o dia mais recente dele. Deixa em DIAS_PENDENTES os que não foram e em DIA_FORA o mais recente que está lá.
 copiar_dias() {
-  local dias dia manifesto=$TRABALHO/manifesto.json resposta=$TRABALHO/cabeca sha r
+  local dias dia manifesto=$TRABALHO/manifesto.json sha r destinos
   DIAS_PENDENTES='' DIA_FORA='' DIAS_COPIADOS=0
   dias=$(listar_dias) || {
     CODIGO_BUCKET=''
@@ -1431,19 +1700,15 @@ copiar_dias() {
       continue
     fi
     sha=$(sha256sum "$manifesto" | cut -d' ' -f1)
-    if pedir_externo HEAD "$EXTERNA_DIARIOS/$dia/manifesto.json.age" "$resposta" -I; then
-      if [ "$(cabecalho "$resposta" x-amz-meta-origem-sha256) $(cabecalho "$resposta" x-amz-meta-destinatario)" = "$sha $IMPRESSAO" ]; then
-        DIA_FORA=${DIA_FORA:-$dia}
-        SEGUIDAS=0
-        continue
-      fi
-    elif [ "$CODIGO_BUCKET" != 404 ]; then
-      DIAS_PENDENTES+=" $dia"
-      falha_externa "dia $dia: $MOTIVO_BUCKET"
+    destinos=''
+    conjunto_valido "$EXTERNA_DIARIOS/$dia" "$sha" || destinos=$EXTERNA_DIARIOS/$dia
+    conjunto_valido "$EXTERNA_MENSAIS/${dia%-*}" || destinos="$EXTERNA_MENSAIS/${dia%-*}${destinos:+ $destinos}"
+    if [ -z "$destinos" ]; then
+      DIA_FORA=${DIA_FORA:-$dia}
       continue
     fi
     r=0
-    copiar_dia "$dia" "$manifesto" "$sha" || r=$?
+    copiar_dia "$dia" "$manifesto" "$sha" "$destinos" || r=$?
     if [ "$r" = 0 ]; then
       DIA_FORA=${DIA_FORA:-$dia}
       DIAS_COPIADOS=$((DIAS_COPIADOS + 1))
@@ -1454,7 +1719,7 @@ copiar_dias() {
       [ "$r" = 3 ] || falha_externa "dia $dia: $MOTIVO_BUCKET"
     fi
   done
-  rm -f "$manifesto" "$resposta" "$TRABALHO"/banco.dump* "$TRABALHO"/manifesto-externo.json* "$TRABALHO"/volta.*
+  rm -f "$manifesto" "$TRABALHO"/banco.dump* "$TRABALHO"/manifesto-externo.json* "$TRABALHO"/volta.*
 }
 
 # copiar_arquivo_externo CHAVE TAMANHO_CIFRADO: um arquivo de emp/ para arquivos/<impressão>/<chave>.age, com o Content-Type e o
@@ -1484,18 +1749,18 @@ copiar_arquivo_externo() {
     r=1
   else
     enviar_externo "$cifrado" "$EXTERNA_ARQUIVOS/$IMPRESSAO/$chave.age" "${extras[@]}" || r=1
+    [ "$r" != 0 ] || registrar_envio "$EXTERNA_ARQUIVOS/$IMPRESSAO/$chave.age" "$(sha256sum "$cifrado" | cut -d' ' -f1)" - "$previsto"
   fi
   rm -f "$claro" "$cifrado" "$cab" "$erro"
   return "$r"
 }
 
-# copiar_arquivos_externos: os arquivos de emp/ que faltam lá fora (ou estão com outro tamanho). As listas ficam em
-# disco, em ordem, e o `comm` as compara. O que foi apagado na VPS continua lá fora. Lá fora nada some sozinho (sem
-# prazo) e um arquivo daqui não muda depois de gravado: menos arquivos que na rodada anterior, ou muitos com outro
-# tamanho, é alguém mexendo (alertar_sumico).
+# copiar_arquivos_externos: os arquivos de emp/ que não estão lá fora como esta VPS os enviou (pelo registro, com o tamanho
+# de agora). As listas ficam em disco, em ordem, e o `comm` as compara. O que foi apagado na VPS continua lá fora. Um
+# arquivo daqui não muda depois de gravado: muitos com outro tamanho é alguém mexendo na VPS (alertar_sumico).
 copiar_arquivos_externos() {
   local daqui=$TRABALHO/daqui.lst fora=$TRABALHO/fora.lst faltam=$TRABALHO/faltam.lst chave previsto r total
-  local estranhas antes trocados
+  local estranhas trocados
   ARQUIVOS_COPIADOS=0 ARQUIVOS_PENDENTES=null
   if ! listar_objetos "$PREFIXO_API/" >"$daqui.bruta"; then
     CODIGO_BUCKET=''
@@ -1506,21 +1771,12 @@ copiar_arquivos_externos() {
   estranhas=$(($(arquivos_da_api <"$daqui.bruta" | grep -c . || true) - $(grep -c . "$daqui.seguras" || true)))
   [ "$estranhas" = 0 ] || log "cópia fora da VPS: ATENÇÃO: $estranhas arquivo(s) de $PREFIXO_API/ com nome fora do formato $PREFIXO_API/<código>/... não vão"
   tamanho_cifrado <"$daqui.seguras" | LC_ALL=C sort >"$daqui"
-  if ! na_externa listar_objetos "$EXTERNA_ARQUIVOS/" >"$fora.bruta"; then
-    CODIGO_BUCKET=$(sed -n 's/^HTTP \([0-9]*\).*/\1/p' <<<"$MOTIVO_BUCKET")
-    falha_externa "a lista dos arquivos lá fora: $MOTIVO_BUCKET"
-    return 0
-  fi
-  chaves_seguras "$EXTERNA_ARQUIVOS/$IMPRESSAO/" <"$fora.bruta" | LC_ALL=C sort >"$fora"
+  awk -F'\t' '{ print $4 "\t" $1 }' "$VALIDOS" | chaves_seguras "$EXTERNA_ARQUIVOS/$IMPRESSAO/" | LC_ALL=C sort >"$fora"
   LC_ALL=C comm -23 "$daqui" "$fora" >"$faltam"
   cut -f1 "$faltam" >"$faltam.nomes"
   trocados=$(cut -f1 "$fora" | LC_ALL=C comm -12 "$faltam.nomes" - | grep -c . || true)
-  ARQUIVOS_FORA=$(grep -c . "$fora.bruta" || true)
-  antes=$(jq -r '.arquivos_fora // 0' <<<"$ESTADO_ANTES")
-  [ "$ARQUIVOS_FORA" -ge "$antes" ] || alertar_sumico "sumiram $((antes - ARQUIVOS_FORA)) de $antes arquivo(s) das empresas lá fora"
-  [ "$trocados" -lt 20 ] || alertar_sumico "$trocados arquivo(s) das empresas mudaram de tamanho (na VPS ou lá fora)"
-  ARQUIVOS_FORA=$((ARQUIVOS_FORA - trocados))
-  rm -f "$daqui" "$fora" "$daqui.bruta" "$daqui.seguras" "$fora.bruta" "$faltam.nomes"
+  [ "$trocados" -lt 20 ] || alertar_sumico "$trocados arquivo(s) das empresas mudaram de tamanho na VPS"
+  rm -f "$daqui" "$fora" "$daqui.bruta" "$daqui.seguras" "$faltam.nomes"
   total=$(grep -c . "$faltam" || true)
   ARQUIVOS_PENDENTES=$total
   while IFS=$'\t' read -r -u 3 chave previsto; do
@@ -1539,34 +1795,14 @@ copiar_arquivos_externos() {
     esac
   done 3<"$faltam"
   rm -f "$faltam"
-  ARQUIVOS_FORA=$((ARQUIVOS_FORA + ARQUIVOS_COPIADOS))
 }
 
-# alertar_sumico TEXTO: cópias que sumiram (ou mudaram) lá fora sem o sistema mexer: a rodada sai como falha uma vez (o
-# monitoramento avisa) e o `estado` repete o texto por 30 dias: é o prazo para recuperar as versões anteriores.
+# alertar_sumico TEXTO: cópias que sumiram, mudaram ou apareceram lá fora sem o sistema mexer: a rodada sai como falha uma
+# vez (o monitoramento avisa) e o `estado` repete o texto por 30 dias: o prazo das diárias para recuperar o de antes.
 alertar_sumico() {
   ALERTA=${ALERTA:+$ALERTA; }$1
   [ -n "$PRIMEIRO_MOTIVO" ] || PRIMEIRO_MOTIVO="$1: alguém mexeu nas cópias? (README › Cópia fora da VPS › Se a VPS foi invadida)"
   log "cópia fora da VPS: ATENÇÃO: $1 (README › Cópia fora da VPS › Se a VPS foi invadida)"
-}
-
-# conferir_guardados: pela lista de TODAS as versões lá fora, a soma delas em BYTES_FORA (as antigas e as ocultas contam no
-# espaço) e os meses completos em MESES_FORA; um mês que estava lá na rodada anterior e ainda não venceu (menos de 12
-# meses) não pode ter sumido. `null` nos dois se a lista não veio.
-conferir_guardados() {
-  local lista=$TRABALHO/versoes.lst agora corte sumidos
-  BYTES_FORA=null MESES_FORA=null
-  if na_externa listar_versoes '' >"$lista" 2>/dev/null; then
-    BYTES_FORA=$(awk -F'\t' '{ s += $5 } END { printf "%.0f\n", s }' "$lista")
-    MESES_FORA=$(awk -F'\t' -v p="$EXTERNA_MENSAIS/" '$3 == "true" && $4 == "Version" && index($1, p) == 1 && $1 ~ /\/manifesto\.json\.age$/ {
-      print substr($1, length(p) + 1, 7) }' "$lista" | jq -Rnc '[inputs]')
-    agora=$(date +%Y-%m)
-    agora=$((10#${agora%-*} * 12 + 10#${agora#*-} - 1 - 11))
-    corte=$(printf '%04d-%02d' $((agora / 12)) $((agora % 12 + 1)))
-    sumidos=$(jq -r --argjson ha "$MESES_FORA" --arg c "$corte" '(.meses_fora // []) - $ha | map(select(. >= $c)) | join(", ")' <<<"$ESTADO_ANTES")
-    [ -z "$sumidos" ] || alertar_sumico "sumiram as cópias mensais de $sumidos lá fora"
-  fi
-  rm -f "$lista"
 }
 
 # estado_externo_guardado ARQUIVO: o backups/copia-externa.json em ARQUIVO (ou, se ele não pôde ser lido agora, a parte
@@ -1592,9 +1828,9 @@ estado_externo_guardado() {
 # reescreve o estado.json (com o copia-externa.json dentro: se a trava não vier, o próximo backup o leva).
 # O ultimo_sucesso.fim é a hora em que o dia mais recente chegou lá: só muda com um dia novo (48 h sem dia novo = aviso,
 # também quando é o backup daqui que não anda), e muda também numa rodada com falha (um arquivo pendente não é um dia que
-# não saiu).
+# não saiu). 1 = não foi gravado (dito no log).
 gravar_estado_externo() {
-  local novo=$1 arquivo=$TRABALHO/estado-externo.json r SEM_TRAVA=''
+  local novo=$1 arquivo=$TRABALHO/estado-externo.json r SEM_TRAVA='' gravado=0
   (
     esperar_trava "${EXTERNA_ESPERA_TRAVA:-300}" "cópia fora da VPS: o backup está em andamento; esperando para gravar o resultado" || {
       SEM_TRAVA=1
@@ -1623,8 +1859,12 @@ gravar_estado_externo() {
         exit 1
       fi
     fi
-  ) 8>"$TRAVA" || log "cópia fora da VPS: ATENÇÃO: o resultado não foi gravado no bucket da VPS"
+  ) 8>"$TRAVA" || {
+    log "cópia fora da VPS: ATENÇÃO: o resultado não foi gravado no bucket da VPS"
+    gravado=1
+  }
   rm -f "$arquivo" "$arquivo.novo" "$arquivo.junto"
+  return "$gravado"
 }
 
 # copia_externa_do_estado: o que o executar_backup põe no copia_externa do estado.json (uma linha de JSON).
@@ -1667,8 +1907,8 @@ copia_externa_agora() {
   preparar_bucket
   preparar_externa
   local inicio fim status=ok bytes motivo=null pendentes
-  ALERTA='' ARQUIVOS_FORA=null MESES_FORA=null BYTES_FORA=null
-  # O que a rodada anterior viu lá fora (só do mesmo bucket), para notar o que sumiu.
+  ALERTA='' BYTES_FORA=null
+  # O resultado da rodada anterior (só do mesmo bucket): já havia um registro?
   ESTADO_ANTES='{}'
   if estado_externo_guardado "$TRABALHO/antes.json"; then
     ESTADO_ANTES=$(jq -c --arg b "$COPIA_EXTERNA_BUCKET" 'if .bucket == $b then . else {} end' "$TRABALHO/antes.json")
@@ -1676,12 +1916,18 @@ copia_externa_agora() {
   LIMITE_EXTERNO=''
   [ -z "$limite" ] || LIMITE_EXTERNO=$(($(date +%s) + limite))
   FALHAS_EXTERNA=0 SEGUIDAS=0 PARADA='' PRIMEIRO_MOTIVO='' CODIGO_BUCKET=''
-  ARQUIVOS_COPIADOS=0 ARQUIVOS_PENDENTES=null
+  ARQUIVOS_COPIADOS=0 ARQUIVOS_PENDENTES=null DIAS_PENDENTES='' DIA_FORA='' DIAS_COPIADOS=0
   inicio=$(agora_utc)
   log "cópia fora da VPS iniciada (bucket $COPIA_EXTERNA_BUCKET, $EXTERNA_ENDPOINT)"
-  copiar_dias
-  if ! parar_externa; then copiar_arquivos_externos; fi
-  [ -n "$PARADA" ] || conferir_guardados
+  # Sem saber o que esta VPS já enviou (e o que há lá), nada vai: a próxima rodada tenta de novo.
+  if abrir_registro; then
+    copiar_dias
+    if ! parar_externa; then copiar_arquivos_externos; fi
+    if ! parar_externa; then conferir_rodizio; fi
+  else
+    falha_externa "$MOTIVO_BUCKET"
+    PARADA=$PRIMEIRO_MOTIVO
+  fi
   bytes=$BYTES_FORA
   if [ -z "$DIA_FORA$DIAS_PENDENTES$PRIMEIRO_MOTIVO" ]; then
     PRIMEIRO_MOTIVO='ainda não há um backup completo na VPS para copiar'
@@ -1692,13 +1938,15 @@ copia_externa_agora() {
   }
   fim=$(agora_utc)
   pendentes=$(jq -nc --arg d "$DIAS_PENDENTES" '$d | split(" ") | map(select(. != "")) | sort')
-  gravar_estado_externo "$(jq -nc --arg s "$status" --arg dia "$DIA_FORA" --arg i "$inicio" --arg f "$fim" --argjson m "$motivo" \
+  if gravar_estado_externo "$(jq -nc --arg s "$status" --arg dia "$DIA_FORA" --arg i "$inicio" --arg f "$fim" --argjson m "$motivo" \
     --argjson p "$pendentes" --argjson a "$ARQUIVOS_PENDENTES" --argjson b "$bytes" --arg bucket "$COPIA_EXTERNA_BUCKET" \
-    --argjson af "$ARQUIVOS_FORA" --argjson mf "$MESES_FORA" --arg alerta "$ALERTA" \
+    --argjson reg "$(if [ -n "$REGISTRO" ]; then awk 'END { print NR }' "$REGISTRO"; else echo 0; fi)" --arg alerta "$ALERTA" \
     '{formato: 1, bucket: $bucket, status: $s, dia: (if $dia == "" then null else $dia end), inicio: $i, fim: $f, motivo: $m,
       dias_pendentes: $p, arquivos_pendentes: $a} + (if $b == null then {} else {bytes_fora: $b} end)
-      + (if $af == null then {} else {arquivos_fora: $af} end) + (if $mf == null then {} else {meses_fora: $mf} end)
-      + (if $alerta == "" then {} else {alerta: {em: $f, texto: $alerta}} end)')"
+      + (if $reg == 0 then {} else {registro: $reg} end)
+      + (if $alerta == "" then {} else {alerta: {em: $f, texto: $alerta}} end)')"; then
+    [ -z "$REGISTRO" ] || fechar_registro
+  fi
   [ "$bytes" = null ] || [ "$bytes" -le "$EXTERNA_AVISO_BYTES" ] ||
     log "cópia fora da VPS: ATENÇÃO: $((bytes / 1000000)) MB guardados lá fora, com as versões antigas (o Backblaze é grátis até 10 GB; sem cartão, ele recusa o que passar disso)"
   if [ "$status" = ok ]; then
@@ -1913,12 +2161,17 @@ origem_da_copia() {
 
 # copia_externa_baixar_arquivos: os arquivos de fora de volta ao bucket da VPS (pula os que já estão lá), com o
 # Content-Type e o sha256 originais. Só os da pasta desta chave (a impressão da parte pública dela). Um arquivo que não
-# abre conta como falha e os outros seguem.
+# abre conta como falha e os outros seguem. O que voltou entra no registro (é o que esta VPS tem): numa VPS refeita, os
+# arquivos não vão todos de novo.
 copia_externa_baixar_arquivos() {
   local daqui=$TRABALHO/daqui.lst fora=$TRABALHO/fora.lst faltam=$TRABALHO/faltam.lst chave cifrado=$TRABALHO/arquivo.age
   local claro=$TRABALHO/arquivo cab=$TRABALHO/arquivo.cab total feitos=0 falhas=0 msg tamanho versao pasta outras estranhas
   pasta=$(printf '%s\n' "$CHAVE_PRIVADA" | age-keygen -y 2>/dev/null) || erro "esta chave de abrir as cópias não é válida (faltou um pedaço ao copiar?)."
   pasta=$EXTERNA_ARQUIVOS/$(impressao "$pasta")/
+  exec 7>"$TRAVA_DA_COPIA"
+  flock -n 7 || erro "uma cópia fora da VPS está em andamento neste container: espere ela terminar (implantar.sh copia-externa estado) e rode de novo."
+  ESTADO_ANTES='{}' ALERTA='' PRIMEIRO_MOTIVO=''
+  abrir_registro || erro "$(sem_chaves "$MOTIVO_BUCKET")."
   listar_fora "$EXTERNA_ARQUIVOS/" "$fora.bruta" || erro "o bucket de fora não respondeu ($(sem_chaves "$MOTIVO_BUCKET"))."
   listar_objetos "$PREFIXO_API/" >"$daqui.bruta" || erro "o bucket da VPS não respondeu ($MOTIVO_BUCKET)."
   tamanho_cifrado <"$daqui.bruta" | LC_ALL=C sort >"$daqui"
@@ -1953,6 +2206,10 @@ copia_externa_baixar_arquivos() {
       elif ! msg=$(enviar "$claro" "$(uri_chave "$chave")" "$META_TIPO" "$META_SHA" 2>&1); then
         MOTIVO_BUCKET="envio ao bucket da VPS: $(tr '\n' ' ' <<<"$msg" | cut -c1-200)"
       else
+        ETAG_FORA=-
+        versao_da_resposta "$cab"
+        [ "$VERSAO_FORA" != - ] || VERSAO_FORA=${versao:--}
+        registrar_envio "$pasta$chave.age" "$(sha256sum "$cifrado" | cut -d' ' -f1)" - "$tamanho"
         feitos=$((feitos + 1))
         [ $((feitos % 200)) != 0 ] || log "$feitos de $total arquivo(s)"
         continue
@@ -1966,8 +2223,10 @@ copia_externa_baixar_arquivos() {
   [ "$falhas" -eq 0 ]
 }
 
-# copia_externa_ensaiar: prova que a cópia de fora volta (D187): baixa o dia mais recente, restaura cada banco ao lado,
-# em <banco>_ensaio, conta as linhas das tabelas principais e apaga só os _ensaio que criou.
+# copia_externa_ensaiar: prova que a cópia de fora volta (D187) e que é a desta VPS (D189): baixa o dia mais recente, exige
+# que ele seja o mesmo que está no bucket da VPS (o `age` não prova quem fechou), restaura cada banco ao lado, em
+# <banco>_ensaio, conta as linhas das tabelas principais e apaga só os _ensaio que criou; depois abre a última cópia
+# mensal e alguns arquivos das empresas.
 ENSAIOS=()
 apagar_ensaios() {
   local b
@@ -1977,13 +2236,92 @@ apagar_ensaios() {
   done
   ENSAIOS=()
 }
+# igual_ao_da_vps PASTA_DO_DIA DIA: o manifesto baixado é o do backup do mesmo dia no bucket da VPS (os sha256 dos dumps já
+# foram conferidos com ele)? 1 = não é; 2 = a VPS não tem mais esse dia.
+igual_ao_da_vps() {
+  local r=0 daqui=$TRABALHO/manifesto-da-vps.json
+  baixar_objeto "$PREFIXO/$2/manifesto.json" "$daqui" || r=$?
+  [ "$r" != 1 ] || erro "o bucket da VPS não respondeu ($MOTIVO_BUCKET)."
+  [ "$r" = 0 ] || return 2
+  [ "$(jq -cS . "$1/manifesto.json")" = "$(jq -cS . "$daqui" 2>/dev/null)" ]
+}
+
+# ensaiar_mensal MÊS: a última cópia mensal é a que esta VPS enviou (pelo registro: o dia dela pode ter saído do bucket daqui,
+# ou ter sido refeito depois) e abre com a chave do dono.
+ensaiar_mensal() {
+  local mes=$1 banco pasta sha='' r=0 registro=$TRABALHO/registro.tsv chave=$EXTERNA_MENSAIS/$1/manifesto.json.age
+  baixar_objeto "$REGISTRO_EXTERNO" "$registro" || r=$?
+  [ "$r" != 1 ] || erro "o bucket da VPS não respondeu ($MOTIVO_BUCKET)."
+  [ "$r" != 0 ] || sha=$(awk -F'\t' -v b="$EXTERNA_ENDPOINT/$COPIA_EXTERNA_BUCKET" -v c="$chave" '
+    NR == 1 && $2 != b { exit } $1 == "E" && $2 == c { s = $5 } END { print s }' "$registro")
+  if [ -n "$sha" ]; then
+    pedir_externo GET "$chave" "$TRABALHO/mensal.age" || erro "o ensaio FALHOU: a cópia do mês $mes não veio ($(sem_chaves "$MOTIVO_BUCKET"))."
+    [ "$(sha256sum "$TRABALHO/mensal.age" | cut -d' ' -f1)" = "$sha" ] ||
+      erro "o ensaio FALHOU: a cópia mensal de $mes lá fora não é a que esta VPS enviou (README › Cópia fora da VPS › Se a VPS foi invadida)."
+  else
+    log "ensaio: ATENÇÃO: esta VPS não tem o registro da cópia de $mes (VPS refeita?): dá para ver que ela abre, não quem a gravou"
+  fi
+  log "ensaio: baixando e abrindo a cópia do mês $mes"
+  baixar_copia "$EXTERNA_MENSAIS/$mes" "$TRABALHO"
+  pasta=$TRABALHO/$DIA_BAIXADO
+  for banco in $(jq -r '.bancos[].banco' "$pasta/manifesto.json"); do
+    pg_restore -l "$pasta/$banco.dump" >/dev/null || erro "o ensaio FALHOU: o dump de $banco da cópia mensal de $mes não abre."
+  done
+  rm -rf "$pasta"
+  log "ensaio: a cópia do mês $mes (dia $DIA_BAIXADO) abre"
+}
+
+# ensaiar_arquivos: até 5 arquivos das empresas, sorteados entre os que estão na VPS e lá fora, abrem com a chave do dono e
+# são iguais aos da VPS.
+ensaiar_arquivos() {
+  local pasta daqui=$TRABALHO/daqui.lst fora=$TRABALHO/fora.lst amostra=$TRABALHO/amostra.lst chave n=0
+  local cifrado=$TRABALHO/arquivo.age claro=$TRABALHO/arquivo original=$TRABALHO/arquivo.vps r
+  pasta=$(printf '%s\n' "$CHAVE_PRIVADA" | age-keygen -y 2>/dev/null) || erro "esta chave de abrir as cópias não é válida."
+  pasta=$EXTERNA_ARQUIVOS/$(impressao "$pasta")/
+  listar_objetos "$PREFIXO_API/" >"$daqui.bruta" || erro "o bucket da VPS não respondeu ($MOTIVO_BUCKET)."
+  arquivos_da_api <"$daqui.bruta" | sed 's/$/.age/' | chaves_seguras '' | cut -f1 | LC_ALL=C sort >"$daqui"
+  if [ ! -s "$daqui" ]; then
+    log "ensaio: a VPS não tem arquivos das empresas para conferir"
+    return 0
+  fi
+  na_externa listar_objetos "$pasta" >"$fora.bruta" || erro "o bucket de fora não respondeu ($(sem_chaves "$MOTIVO_BUCKET"))."
+  chaves_seguras "$pasta" <"$fora.bruta" | cut -f1 | LC_ALL=C sort >"$fora"
+  LC_ALL=C comm -12 "$daqui" "$fora" | shuf -n 5 >"$amostra"
+  [ -s "$amostra" ] || erro "o ensaio FALHOU: nenhum arquivo das empresas está lá fora fechado com esta chave (rode copia-externa agora e repita; se continuar, alguém mexeu na configuração ou nas cópias)."
+  while IFS= read -r -u 3 chave; do
+    pedir_externo GET "$pasta$chave.age" "$cifrado" || erro "o ensaio FALHOU: $chave não veio ($(sem_chaves "$MOTIVO_BUCKET"))."
+    decifrar "$cifrado" "$claro" || erro "o ensaio FALHOU: $chave: $MOTIVO_BUCKET."
+    r=0
+    baixar_objeto "$(uri_chave "$chave")" "$original" || r=$?
+    [ "$r" != 1 ] || erro "o bucket da VPS não respondeu ($MOTIVO_BUCKET)."
+    # Apagado na VPS depois da lista: abriu, e é o que dá para dizer.
+    [ "$r" = 2 ] || cmp -s "$claro" "$original" ||
+      erro "o ensaio FALHOU: a cópia de $chave lá fora não é o arquivo da VPS (README › Cópia fora da VPS › Se a VPS foi invadida)."
+    n=$((n + 1))
+  done 3<"$amostra"
+  rm -f "$cifrado" "$claro" "$original"
+  log "ensaio: $n arquivo(s) das empresas abrem e são iguais aos da VPS"
+}
+
 copia_externa_ensaiar() {
-  local dia banco ensaio tabela n linhas msg
-  na_externa listar_objetos "$EXTERNA_DIARIOS/" >"$TRABALHO/lista" || erro "o bucket de fora não respondeu ($(sem_chaves "$MOTIVO_BUCKET"))."
-  dia=$(sed -n "s|^[0-9]*\t$EXTERNA_DIARIOS/\([0-9-]\{10\}\)/manifesto\.json\.age$|\1|p" "$TRABALHO/lista" | sort | tail -n 1)
+  local hoje dia mes futuros banco ensaio tabela n linhas msg r=0
+  hoje=$(date +%F)
+  na_externa listar_objetos "$EXTERNA_DIARIOS/" >"$TRABALHO/lista" &&
+    na_externa listar_objetos "$EXTERNA_MENSAIS/" >"$TRABALHO/lista-meses" || erro "o bucket de fora não respondeu ($(sem_chaves "$MOTIVO_BUCKET"))."
+  sed -n "s|^[0-9]*\t$EXTERNA_DIARIOS/\([0-9]\{4\}-[0-9][0-9]-[0-9][0-9]\)/manifesto\.json\.age$|\1|p" "$TRABALHO/lista" | sort >"$TRABALHO/dias"
+  sed -n "s|^[0-9]*\t$EXTERNA_MENSAIS/\([0-9]\{4\}-[0-9][0-9]\)/manifesto\.json\.age$|\1|p" "$TRABALHO/lista-meses" | sort >"$TRABALHO/meses"
+  futuros=$({ awk -v h="$hoje" '($0 "") > (h "")' "$TRABALHO/dias" && awk -v h="${hoje%-*}" '($0 "") > (h "")' "$TRABALHO/meses"; } | awk 'NR <= 3' | tr '\n' ' ')
+  [ -z "$futuros" ] || erro "o ensaio FALHOU: há cópias lá fora de datas que ainda não chegaram (${futuros% }): não foi esta VPS que as gravou (README › Cópia fora da VPS › Se a VPS foi invadida)."
+  dia=$(tail -n 1 "$TRABALHO/dias")
   [ -n "$dia" ] || erro "não há nenhuma cópia completa lá fora (implantar.sh copia-externa agora)."
+  mes=$(tail -n 1 "$TRABALHO/meses")
+  [ -n "$mes" ] || erro "não há nenhuma cópia mensal completa lá fora (implantar.sh copia-externa agora)."
   log "ensaio: baixando e abrindo a cópia do dia $dia"
   baixar_copia "$EXTERNA_DIARIOS/$dia" "$TRABALHO"
+  # Antes de qualquer coisa do dump chegar ao PostgreSQL.
+  igual_ao_da_vps "$TRABALHO/$dia" "$dia" || r=$?
+  [ "$r" != 2 ] || erro "o ensaio parou: a VPS não tem o backup do dia $dia para comparar, e a cópia sozinha não prova que é dela. Rode implantar.sh backup agora, depois copia-externa agora, e repita."
+  [ "$r" = 0 ] || erro "o ensaio FALHOU: a cópia do dia $dia lá fora não é a do backup desta VPS. Se o backup foi refeito depois dela, rode copia-externa agora e repita; se continuar, alguém mexeu nas cópias (README › Cópia fora da VPS › Se a VPS foi invadida)."
   trap 'apagar_ensaios; rm -rf "$TRABALHO_EXTERNO" "$TMP_EXTERNO"' EXIT
   for banco in $(jq -r '.bancos[].banco' "$TRABALHO/$dia/manifesto.json"); do
     ensaio=${banco}_ensaio
@@ -2007,8 +2345,11 @@ copia_externa_ensaiar() {
     log "ensaio: $banco restaurado da cópia de fora e aberto ($msg)"
     apagar_ensaios
   done
-  gravar_estado_externo "$(jq -nc --arg d "$dia" --arg f "$(agora_utc)" '{ultimo_ensaio: {dia: $d, fim: $f}}')"
-  log "ENSAIO OK: a cópia do dia $dia, de fora da VPS, abre e restaura; os bancos do ensaio foram apagados. Repita em 3 meses."
+  rm -rf "${TRABALHO:?}/$dia"
+  ensaiar_mensal "$mes"
+  ensaiar_arquivos
+  gravar_estado_externo "$(jq -nc --arg d "$dia" --arg f "$(agora_utc)" '{ultimo_ensaio: {dia: $d, fim: $f}}')" || true
+  log "ENSAIO OK: a cópia do dia $dia, de fora da VPS, é a do backup dela, abre e restaura; a do mês $mes e os arquivos também abrem; os bancos do ensaio foram apagados. Repita em 3 meses (ponha no seu calendário)."
 }
 
 # conferir_chave_b2: num endpoint do Backblaze, o que a própria chave pode (b2_authorize_account, a API nativa): recusa
@@ -2053,6 +2394,10 @@ copia_externa_testar() {
   na_externa listar_objetos "$EXTERNA_CONFERENCIA/" >"$TRABALHO/lista" ||
     erro "não deu para listar o bucket de fora ($(sem_chaves "$MOTIVO_BUCKET"))."
   grep -qF "$(stat -c %s "$claro.age")"$'\t'"$chave" "$TRABALHO/lista" || erro "o arquivo de teste não aparece na lista do bucket de fora."
+  # O registro (D189) reconhece as cópias pela versão que o envio devolve: ela tem de estar na lista das versões.
+  na_externa listar_versoes "$chave" >"$TRABALHO/lista" 2>/dev/null || erro "não deu para listar as versões do bucket de fora ($(sem_chaves "$MOTIVO_BUCKET"))."
+  awk -F'\t' -v v="$VERSAO_FORA" -v e="$ETAG_FORA" '(v != "-" && $2 == v) || (v == "-" && $7 == e) { ok = 1 } END { exit !ok }' "$TRABALHO/lista" ||
+    erro "o bucket de fora não devolve, na lista das versões, a versão do arquivo que acabou de receber: sem isso a cópia não sabe o que é dela."
   local trava
   trava=$(na_externa s3 GET '' 'object-lock=' 2>/dev/null | tr -d '\n ') || trava=''
   if [[ $trava == *'<Mode>COMPLIANCE</Mode>'* && $trava =~ \<(Days|Years)\>[0-9]+ ]]; then
@@ -2208,7 +2553,10 @@ filtrar_toc() {
 # função é chamada com `||` (o `set -e` não vale aqui dentro).
 preencher_banco() {
   local arquivo=$1 destino=$2 ajustes=$3
-  [ -z "$ajustes" ] || sql "$destino" "$ajustes" || return 1
+  local ajuste
+  while IFS= read -r ajuste; do
+    [ -z "$ajuste" ] || sql_do_dump "$destino" "$ajuste" || return 1
+  done <<<"$ajustes"
   # Só o que o servidor de destino consegue criar: as extensões do provedor que ele não oferece saem da lista
   # (filtrar_toc; ex.: google_vacuum_mgmt do Cloud SQL), com aviso. O resto restaura com --exit-on-error.
   local toc=$TRABALHO/restaurar.toc disponiveis=$TRABALHO/restaurar.extensoes lista=$TRABALHO/restaurar.lista
@@ -2275,6 +2623,20 @@ interromper_restauracao() { # código_de_saída sinal
   exit "$1"
 }
 
+# conferir_criacao BANCO CREATE AJUSTES: o CREATE DATABASE e os ALTER DATABASE ... SET tirados do dump, contra um formato
+# fechado (D189): um dump forjado lá fora poderia trazer um metacomando do psql (`\!` roda um programa) ou outro comando
+# depois de um `;`. Só valores simples entre aspas, sem barra invertida, e um `;` só, no fim.
+conferir_criacao() {
+  local ajuste valor="'[^'\\;[:cntrl:]]*'" re
+  re="^CREATE DATABASE $1 WITH TEMPLATE = template0( (ENCODING|LOCALE|LC_COLLATE|LC_CTYPE|ICU_LOCALE|BUILTIN_LOCALE) = '[A-Za-z0-9_.@-]+'| LOCALE_PROVIDER = (icu|libc|builtin))*;\$"
+  [[ $2 =~ $re ]] || erro "o CREATE DATABASE do dump de $1 está fora do formato esperado (dump forjado ou estragado?): $(cut -c1-200 <<<"${2@Q}"). Nada foi criado."
+  re="^ALTER DATABASE $1 SET (\"[A-Za-z_][A-Za-z0-9_.]*\"|[A-Za-z_][A-Za-z0-9_.]*) TO $valor(, $valor)*;\$"
+  while IFS= read -r ajuste; do
+    [ -z "$ajuste" ] || [[ $ajuste =~ $re ]] ||
+      erro "um ALTER DATABASE do dump de $1 está fora do formato esperado (dump forjado ou estragado?): $(cut -c1-200 <<<"${ajuste@Q}"). Nada foi criado."
+  done <<<"$3"
+}
+
 restaurar_banco() { # arquivo banco_original banco_destino
   local arquivo=$1 original=$2 destino=$3 esquema=$TRABALHO/esquema.sql criar ajustes tmp
   [[ $destino =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || erro "nome de banco inválido: '$destino'."
@@ -2294,6 +2656,7 @@ restaurar_banco() { # arquivo banco_original banco_destino
   criar=$(grep -m 1 '^CREATE DATABASE ' "$esquema") || erro "o dump de $original não tem o CREATE DATABASE."
   ajustes=$(grep '^ALTER DATABASE .* SET ' "$esquema" || true)
   rm -f "$esquema"
+  conferir_criacao "$original" "$criar" "$ajustes"
   criar=${criar/#"CREATE DATABASE $original "/"CREATE DATABASE $tmp "}
   ajustes=${ajustes//"ALTER DATABASE $original "/"ALTER DATABASE $tmp "}
   # Daqui em diante o temporário é desta chamada: um sinal (antes, durante ou depois do CREATE) o apaga.
@@ -2307,7 +2670,7 @@ restaurar_banco() { # arquivo banco_original banco_destino
   # dá lugar à do ensaio, em RESTAURAR_COMENTARIO: o banco nunca aparece com o nome final sem ela).
   local comentario=null
   [ -z "${RESTAURAR_COMENTARIO:-}" ] || comentario="'${RESTAURAR_COMENTARIO//\'/\'\'}'"
-  if ! sql postgres "$criar" ||
+  if ! sql_do_dump postgres "$criar" ||
     ! sql postgres "comment on database \"$tmp\" is '$MARCA_RESTAURACAO'" ||
     ! preencher_banco "$arquivo" "$tmp" "$ajustes" ||
     ! sql postgres "comment on database \"$tmp\" is $comentario" ||

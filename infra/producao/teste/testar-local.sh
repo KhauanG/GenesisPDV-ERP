@@ -1033,18 +1033,26 @@ k=$(listar_chaves diarios/ | head -n 1) && v=$(listar_versoes "$k" | cut -f2 | h
 FIM
   confere "lá fora: o dia e o mês cifrados (age), a detalhada mostra a cópia; a chave da cópia não apaga nenhuma versão, e a trava segura até a chave raiz"
 
-  # Alguém ocultou o dia lá fora (uma marca de exclusão não é barrada pela trava): o --ate traz a versão de antes, e a
-  # rodada seguinte põe o dia de volta sem enviar os dumps de novo (o que já está lá se reaproveita).
-  b2_como_raiz <<<"s3 DELETE 'diarios/$dia/manifesto.json.age' '' >/dev/null" || falha "ocultar o manifesto do dia"
+  # Alguém ocultou o dia e trocou a mensal por cima lá fora (a trava não barra uma marca de exclusão nem uma versão nova):
+  # o --ate traz a versão de antes, e a rodada seguinte avisa (falha uma vez) e põe os dois de volta sem enviar os dumps
+  # de novo (o que já está lá se reaproveita).
+  b2_como_raiz <<<"s3 DELETE 'diarios/$dia/manifesto.json.age' '' >/dev/null && echo forjado >/tmp/forjado &&
+    s3 PUT 'mensais/${dia%-*}/manifesto.json.age' '' -T /tmp/forjado -H \"Content-MD5: \$(md5_base64 /tmp/forjado)\" >/dev/null; r=\$?; rm -f /tmp/forjado; exit \$r" ||
+    falha "ocultar o manifesto do dia e trocar o da mensal"
   ext baixar "$dia" "$P/oculta" <"$chave" >/dev/null 2>&1 && falha "baixar um dia ocultado sem o --ate deveria falhar"
   saida=$(ext listar --ate "$(date -d "$dia +1 day" +%F)")
   grep -q "^$dia  diária  [1-9]" <<<"$saida" && ! grep -q incompleta <<<"$saida" || falha "listar --ate: $saida"
   ext baixar "$dia" "$P/oculta" --ate "$(date -d "$dia +1 day" +%F)" <"$chave" || falha "baixar --ate"
   [ -s "$P/oculta/$dia/genesis_control.dump" ] || falha "baixar --ate sem os dumps"
   rm -rf "${P:?}/oculta"
-  ext agora >"$P/fora.log" 2>&1 || falha "a cópia do dia ocultado: $(cat "$P/fora.log")"
+  ext agora >"$P/fora.log" 2>&1 && falha "o que mudou lá fora deveria virar aviso: $(cat "$P/fora.log")"
+  grep -q '1 cópia(s) ocultada(s) lá fora antes do prazo (diarios/' "$P/fora.log" && grep -q '1 cópia(s) trocada(s) lá fora (mensais/' "$P/fora.log" ||
+    falha "o aviso do que mudou lá fora: $(cat "$P/fora.log")"
+  ext agora >"$P/fora.log" 2>&1 || falha "a rodada depois do aviso: $(cat "$P/fora.log")"
   ext listar | grep "^$dia  diária" | grep -qv incompleta || falha "o dia ocultado não voltou"
-  confere "um dia ocultado lá fora: listar e baixar com --ate trazem o de antes, e a rodada seguinte o põe de volta"
+  ext baixar "${dia%-*}" "$P/oculta" <"$chave" >/dev/null || falha "a mensal trocada não voltou"
+  rm -rf "${P:?}/oculta"
+  confere "um dia ocultado e a mensal trocada lá fora: listar e baixar com --ate trazem o de antes; a rodada seguinte avisa e põe os dois de volta"
 
   docker stop "$B2" >/dev/null
   impl "$versao" backup agora >/dev/null || falha "o backup da VPS falhou com o B2 fora do ar"

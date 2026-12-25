@@ -1354,7 +1354,7 @@ apagado nem alterado: D161); a migração só lê dele.
 
 Se a VPS se perder inteira (disco, conta invadida, erro de operação), a loja volta com os dados da madrugada: todo dia,
 depois do backup das 04:30, uma cópia **cifrada na VPS** dos bancos e dos arquivos vai para um bucket privado do
-**Backblaze B2** (D163, D180..D188; banco-na-vps BV-B5). Enquanto você não a liga, tudo funciona como antes e o
+**Backblaze B2** (D163, D180..D189; banco-na-vps BV-B5). Enquanto você não a liga, tudo funciona como antes e o
 `implantar.sh estado` diz `cópia fora da VPS: desligada`.
 
 **O que vai e por quanto tempo.**
@@ -1362,8 +1362,8 @@ depois do backup das 04:30, uma cópia **cifrada na VPS** dos bancos e dos arqui
 | No bucket | O que é | Prazo |
 |---|---|---|
 | `diarios/AAAA-MM-DD/` | Os bancos do dia (`<banco>.<conjunto>.dump.age`; o conjunto muda se o dia for refeito) e, por último, o `manifesto.json.age` (sem ele, o dia não está completo) | 30 dias, mais 30 ocultos |
-| `mensais/AAAA-MM/` | A primeira cópia de cada mês (e outra, se você trocar a chave de abrir) | 12 meses, mais 90 dias ocultos |
-| `arquivos/<impressão>/emp/...` | Os arquivos das empresas (fotos, XMLs de fornecedor, planilhas), só os novos a cada dia. A `<impressão>` (16 letras e números) diz com qual chave foram fechados: com uma chave nova, todos vão de novo | sem prazo (90 dias depois de ocultos ou trocados) |
+| `mensais/AAAA-MM/` | A primeira cópia de cada mês (e outra, se você trocar a chave de abrir) | 12 meses, mais 180 dias ocultos |
+| `arquivos/<impressão>/emp/...` | Os arquivos das empresas (fotos, XMLs de fornecedor, planilhas), só os novos a cada dia. A `<impressão>` (16 letras e números) diz com qual chave foram fechados: com uma chave nova, todos vão de novo | sem prazo (180 dias depois de ocultos ou trocados) |
 | `conferencia/` | O arquivo pequeno do `testar` | 1 dia, mais 1 oculto (a trava segura os 30) |
 
 Ficam de fora os relatórios exportados (`emp/<código>/relatorios/`, vencem em 7 dias e se refazem) e os segredos de
@@ -1373,8 +1373,9 @@ Ficam de fora os relatórios exportados (`emp/<código>/relatorios/`, vencem em 
 
 - A **chave do Backblaze** (na VPS, em `segredos/genesis-copia-externa.env`) só alcança esse bucket e **não apaga**. Mas
   quem invadir a VPS e a pegar pode **ocultar** as cópias ou gravar outras por cima: a versão de antes continua no
-  Backblaze por um prazo, 30 dias nas diárias e 90 nas mensais e nos arquivos, contados de quando foi ocultada. É esse o tempo
-  para agir ([Se a VPS foi invadida](#se-a-vps-foi-invadida)). A trava do bucket (Object Lock) garante que nem a
+  Backblaze por um prazo, 30 dias nas diárias e 180 nas mensais e nos arquivos, contados de quando foi ocultada. É esse o tempo
+  para agir ([Se a VPS foi invadida](#se-a-vps-foi-invadida)). A VPS confere todo dia se o que está lá é o que ela enviou e
+  avisa; mas quem invade a VPS pode calar o aviso dela, e por isso o ensaio dos 3 meses fica no **seu** calendário. A trava do bucket (Object Lock) garante que nem a
   chave mestra apaga uma versão com menos de 30 dias.
 - A **chave de abrir as cópias** (começa com `AGE-SECRET-KEY-1`) fica **só com você**: a VPS tem apenas a parte
   pública, que fecha e não abre. **Quem perder essa chave não abre as cópias, nem nós.** Por isso ela vai para o cofre e
@@ -1382,7 +1383,7 @@ Ficam de fora os relatórios exportados (`emp/<código>/relatorios/`, vencem em 
 
 O Backblaze vê os nomes (o código da empresa, o nome do banco, as datas, o tamanho, o tipo e o hash de cada arquivo),
 nunca o conteúdo. Dados de um cliente anonimizado no ERP continuam, cifrados, nas cópias antigas até elas vencerem (até
-~13 meses).
+~18 meses).
 
 #### Ligar a cópia (uma vez, uns 20 minutos)
 
@@ -1414,8 +1415,9 @@ Depois do merge do BV-B5 e com a versão nova no ar. Nenhuma chave passa pelo ch
 6. Espere `cópia fora da VPS funcionando`. A primeira cópia demora mais, por causa das fotos; se a janela cair, ela
    continua sozinha na hora seguinte. Copie para o cofre o arquivo da configuração (`cat
    /opt/genesis/segredos/genesis-copia-externa.env` no terminal; nunca em chat) e feche o PowerShell.
-7. **O ensaio** (baixa a última cópia, abre com a sua chave, restaura ao lado em bancos `_ensaio` e os apaga; não mexe
-   nos dados da loja):
+7. **O ensaio** (baixa a última cópia, confere que ela é a do backup desta VPS, abre com a sua chave, restaura ao lado em
+   bancos `_ensaio` e os apaga; depois abre a última cópia mensal e alguns arquivos das empresas; não mexe nos dados da
+   loja):
 
    ```bash
    bash /opt/genesis/implantar.sh copia-externa ensaiar
@@ -1428,7 +1430,9 @@ Depois do merge do BV-B5 e com a versão nova no ar. Nenhuma chave passa pelo ch
    bash /opt/genesis/implantar.sh copia-externa baixar <hoje> /root/prova-ate --ate <hoje> && rm -rf /root/prova-ate
    ```
 
-   Repita a cada **3 meses**: o `implantar.sh estado` lembra. **Só com este ensaio verde a cópia está valendo**; até lá
+   Repita a cada **3 meses** e ponha isso **no seu calendário** (o do celular serve), agora, com repetição: o `implantar.sh
+   estado` também lembra, mas só para quem olha, e uma VPS invadida pode não lembrar. O prazo importa: o que alguém trocar
+   nas mensais e nos arquivos se recupera por 180 dias. **Só com este ensaio verde a cópia está valendo**; até lá
    continue [baixando uma à mão](#baixar-uma-cópia-para-fora-da-vps). Se algo falhar, mande à sessão as linhas do
    `ERRO:`, nunca as chaves.
 
@@ -1438,7 +1442,7 @@ recusa o envio acima do grátis e a cópia aparece como falha.
 
 **Sem o PowerShell (plano B, pelo site).** Crie o bucket **Private** com *Object Lock* ligado e a retenção padrão
 *Compliance* de 30 dias; em *Lifecycle Settings*, regras por prefixo: `diarios/` (oculta em 30, apaga 30 depois),
-`mensais/` (365 e 90), `arquivos/` (só apaga 90 depois de oculto) e `conferencia/` (1 e 1); e uma *Application Key*
+`mensais/` (365 e 180), `arquivos/` (só apaga 180 depois de oculto) e `conferencia/` (1 e 1); e uma *Application Key*
 **Read and Write** presa a esse bucket. Essa chave talvez possa apagar (o site não deixa escolher): o `configurar`
 avisa, e a trava segura os últimos 30 dias.
 
@@ -1452,7 +1456,7 @@ avisa, e a trava segura os últimos 30 dias.
 | `testar` | Envia um arquivo pequeno, lê de volta e lista; confere se a chave é só desse bucket e avisa se ela apaga ou se falta a trava |
 | `agora` | Faz a cópia já (o que falta; o que já foi não vai de novo) |
 | `estado` / `listar` | A última cópia, o espaço usado e o último ensaio / os dias e meses que estão lá |
-| `ensaiar` | O ensaio dos 3 meses |
+| `ensaiar` | O ensaio dos 3 meses: o último dia restaurado ao lado, a última mensal e alguns arquivos abertos. Recusa uma cópia que não é a do backup desta VPS |
 | `baixar <AAAA-MM-DD\|AAAA-MM> <pasta>` | Baixa e abre um dia ou um mês numa pasta nova, no formato do `restaurar --pasta` |
 | `baixar-arquivos` | Devolve ao armazenamento da VPS os arquivos que faltam nele (os fechados com a chave que você colar). Um que não abre conta como falha e os outros seguem |
 | `--ate AAAA-MM-DD` no fim do `listar`, do `baixar` e do `baixar-arquivos` | As cópias como estavam lá fora no fim desse dia (ou `AAAA-MM-DDTHH:MM`, horário de Brasília), mesmo que alguém as tenha ocultado ou trocado depois |
@@ -1472,14 +1476,18 @@ tempo é encerrada e continua depois.
 | `falta a variável ... no genesis-copia-externa.env` | O arquivo ficou pela metade | `copia-externa configurar` de novo |
 | `nenhum dia novo lá fora há mais de 48 h` | A última que deu certo está velha | `copia-externa agora` e olhe o motivo |
 | `perto dos 10 GB grátis do Backblaze` (a partir de 8 GB) | Perto do limite grátis | Ponha um cartão com limite de gasto, ou fale com a sessão |
-| `sumiram ... arquivo(s)` ou `sumiram as cópias mensais` (o `estado` repete por 30 dias) | Alguém mexeu nas cópias lá no Backblaze: o sistema nunca apaga nada de lá | Se não foi você, trate como invasão: [Se a VPS foi invadida](#se-a-vps-foi-invadida) |
+| `cópia(s) trocada(s)`, `ocultada(s)`, `sumiram`, `objeto(s) lá fora que esta VPS não gravou` ou `não é mais a que foi enviada` (a rodada falha uma vez; o `estado` repete por 30 dias) | Alguém mexeu nas cópias lá no Backblaze: o sistema nunca apaga nem troca nada sem saber. O que ainda está na VPS já foi enviado de novo | Se não foi você, trate como invasão: [Se a VPS foi invadida](#se-a-vps-foi-invadida) |
+| `o registro do que foi enviado sumiu do bucket da VPS` | Alguém apagou, na VPS, a lista do que ela enviou; tudo vai de novo | Se não foi você, trate como invasão |
+| `o ensaio FALHOU: ... não é a do backup desta VPS`, `não é a que esta VPS enviou`, `não é o arquivo da VPS` ou `datas que ainda não chegaram` | A cópia de fora não é a que a VPS mandou. Nada dela foi restaurado, e nenhum banco ficou | Se o backup do dia foi refeito há pouco, rode `copia-externa agora` e repita. Se continuar, trate como invasão |
+| `o ensaio parou: a VPS não tem o backup do dia ...` | Não há com o que comparar (VPS refeita há pouco, por exemplo) | `implantar.sh backup agora`, depois `copia-externa agora`, e repita |
+| `o CREATE DATABASE do dump ... fora do formato esperado` | O arquivo do banco não foi feito pelo `pg_dump` desta instalação: estragado ou forjado. Nada foi criado | Não insista nessa cópia: use outra data e mande a linha à sessão |
 | `esta chave não abre esta cópia` ou `esta chave não abre nenhum arquivo lá fora` | Colou outra chave, ou a cópia é de antes de trocá-la | Use a que valia na data da cópia |
 | Perdi a chave de abrir | As cópias já feitas não abrem mais | `copia-externa configurar`, responda `n` em "Manter a mesma?": nasce outra. A cópia seguinte (o próprio `configurar` já começa uma) envia de novo, com a chave nova, os dias que ainda estão na VPS (até 14), a cópia do mês e **todos** os arquivos: demora como a primeira vez. Só os meses anteriores ficam perdidos. Rode o `ensaiar` no mesmo dia. Os arquivos fechados com a chave perdida continuam ocupando espaço: apague a pasta antiga de `arquivos/` no site quando o `ensaiar` passar |
 
 #### Se a VPS foi invadida
 
 Vale também se a chave do Backblaze vazou. **O prazo conta**: o que foi ocultado ou trocado some do Backblaze em 30 dias
-(diárias) ou 90 (mensais e arquivos). Chame a sessão e faça, nesta ordem, do **seu computador** (não da VPS):
+(diárias) ou 180 (mensais e arquivos). Chame a sessão e faça, nesta ordem, do **seu computador** (não da VPS):
 
 1. **Corte o acesso.** Rode o `preparar-b2.ps1` com o **mesmo** bucket: ele cria outra chave, mostra as `genesis-vps-*` que
    ainda valem e pergunta se apaga: responda `s`. (Pelo site: **Application Keys**, *Delete Key* em cada
@@ -1490,7 +1498,8 @@ Vale também se a chave do Backblaze vazou. **O prazo conta**: o que foi ocultad
 3. **Escolha uma data de antes da invasão** e recupere numa VPS **nova**, pelo roteiro de
    [A VPS perdida](#restaurar), com `--ate <data>` no `listar`, no `baixar` e no `baixar-arquivos`. Não use uma cópia
    feita depois da invasão, mesmo que abra: a cifra esconde o conteúdo, mas **não prova quem fechou** (a VPS invadida
-   tem a chave que fecha, e um dia forjado abre com a sua chave).
+   tem a chave que fecha, e um dia forjado abre com a sua chave). Nem o `baixar` nem o `restaurar --pasta` têm com o que
+   comparar numa VPS nova: a data de antes é a sua garantia, porque o que está dentro de um dump forjado roda no banco.
 4. **Chave de abrir nova.** Na VPS nova, no ar, rode o `configurar` com os valores do passo 1 e responda `n` em "Manter a
    mesma?": as cópias feitas daqui em diante só abrem com ela, e uma forjada com a chave antiga não se mistura.
    Guarde a antiga também (as cópias de antes da invasão pedem ela).
@@ -2984,7 +2993,7 @@ ficaram com o faturamento suspenso, para containers na VPS).
   Cada dump cifrado é baixado de volta e o sha256
   comparado (D187). O envio leva o `x-amz-content-sha256` de verdade e o `Content-MD5` (o B2 o pede com Object Lock).
 - **Retomada:** antes do primeiro envio, todos os dumps do dia são conferidos com o manifesto. Um dump que já está lá é
-  baixado e conferido pelos metadados (o sha256 aberto e o cifrado) e não vai de novo; o mesmo arquivo cifrado serve ao
+  baixado e conferido com o registro (D189) e não vai de novo; o mesmo arquivo cifrado serve ao
   diário e ao mensal. O `age` cifra diferente a cada vez: por isso se reaproveita o de lá em vez de comparar.
 - **Os arquivos ficam numa pasta por chave pública** (`arquivos/<impressão>/`), e a rodada compara só com a da chave
   atual: a troca da chave reenvia tudo. O nome e o tamanho não diriam com qual chave um arquivo foi fechado.
@@ -2996,9 +3005,29 @@ ficaram com o faturamento suspenso, para containers na VPS).
   grupo de processos dela. O `executar_backup` espera até 10 min por quem segura a trava antes de desistir.
 - **Restos de um processo morto à força:** o agendador, ao subir, apaga `/trabalho/externa*` (com dumps abertos, num
   ensaio) e os bancos `_ensaio`. O banco do ensaio já ganha a marca antes do nome final, então só se apaga o que é dele.
-- **Versões anteriores (`--ate`):** `listar_versoes` com a data, e o `GET` com `versionId`. O que sumiu lá fora (menos
-  arquivos que na rodada anterior, um mês dentro dos 12 que não está) faz a rodada sair `falhou` uma vez, para o
-  monitoramento avisar, e fica 30 dias no `estado`.
+- **Versões anteriores (`--ate`):** `listar_versoes` com a data, e o `GET` com `versionId`.
+- **O registro do que foi enviado (D189; revisão de segurança D63, 25/12/2026).** Quem tem a chave do bucket de fora grava o
+  objeto e os metadados que quiser: nada do que está lá diz o que a VPS já enviou. Isso fica em
+  `backups/copia-externa-registro.tsv`, no bucket da VPS (a chave do Backblaze não chega nele, nem a política `genesis-api`),
+  com a chave, a versão, o ETag e o sha256 do cifrado de cada envio, e num diário no volume `/trabalho`, para uma rodada
+  morta no meio. Cada rodada começa pela lista de **todas** as versões lá fora e a compara em disco: versão que a VPS não
+  gravou, marca de exclusão antes do prazo do ciclo de vida, dia ou mês que ela não fez (também os futuros) e o que sumiu
+  viram aviso (a rodada sai `falhou` uma vez e o `estado` repete 30 dias). Só conta como copiado o objeto cuja versão atual
+  é a da VPS; o resto vai de novo se ainda estiver nela. A repetição do `curl` (o mesmo conteúdo até 1 h depois) não avisa.
+  O mês é conferido inteiro (o manifesto e todos os dumps), e não mais pelo metadado.
+- **Rodízio (D189):** a cada rodada, a mensal conferida há mais tempo e 20 arquivos voltam e o sha256 é comparado com o
+  registro: pega o que mudou no lugar, sem versão nova. É tráfego de saída, dentro do grátis do B2 (3× o guardado por mês).
+- **Sem registro** (a primeira rodada numa VPS refeita, ou outro bucket), o que já está lá entra como herdado: uma linha
+  `ATENÇÃO` no log, sem falha, mas também sem confiança (os dias da VPS e o mês vão de novo). O `baixar-arquivos` registra
+  o que devolveu, para as fotos não irem todas outra vez. Se já havia registro e ele sumiu, é aviso.
+- **O `ensaiar` compara antes de restaurar (D189):** datas futuras recusam; o manifesto do dia tem de ser igual ao do bucket da
+  VPS, e um dia que ela não tem para (sem opção de forçar: `backup agora` e `copia-externa agora` resolvem). A mensal é
+  conferida pelo registro, porque o dia dela pode já ter saído da VPS ou sido refeito.
+- **O que vem do dump e vai ao `psql` (D189):** o `CREATE DATABASE` e os `ALTER DATABASE ... SET` têm de caber num formato
+  fechado (o nome do próprio banco, valores simples entre aspas, um `;` só, sem barra invertida) e vão por `psql -c`, que não
+  aceita metacomando junto de SQL. Antes, um `\!` num dump forjado rodava um programa no container do backup, que tem a
+  chave raiz do RustFS. **Risco que fica:** o resto do SQL de um dump forjado ainda roda no banco como `genesis` no
+  `restaurar --pasta` de uma cópia baixada à mão; fechá-lo pede uma assinatura com um segredo fora da VPS.
 - **O `baixar-arquivos` só aceita `emp/<código>/...`** sem `.`, `..` ou trecho vazio, e o `s3()` recusa uma chave com
   `.` ou `..` (o `curl` a resolveria para outro caminho): quem
   tem a chave do bucket não escolhe onde ele grava na VPS.

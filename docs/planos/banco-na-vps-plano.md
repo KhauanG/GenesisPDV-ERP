@@ -364,7 +364,7 @@ pelo Traefik de teste e o nginx do ERP.
 
 ### BV-B5 — Cópia diária fora da VPS (Backblaze B2)
 
-**Estado:** planejado em 24/12/2026 (D163 = (A) Backblaze B2; as escolhas abaixo são as D181..D188, padrão aplicado pela
+**Estado:** planejado em 24/12/2026 (D163 = (A) Backblaze B2; as escolhas abaixo são as D181..D189, padrão aplicado pela
 recomendação com o aval do dono, D180). **Feito, verificado, commitado** em 24/12/2026 (achados da revisão corrigidos),
 com os desvios abaixo. PR próprio, branch `claude/bv-b5-copia-fora-vps`, rigor
 completo (dados, segredos e infra). Sem migração, sem nada no ERP ou no caixa.
@@ -401,12 +401,13 @@ restaura de uma pasta com o formato do dia) e a trava. O `copiar-bucket` **não*
 |---|---|---|
 | **D181** | O que copiar | Os dumps do dia com o manifesto **e** os arquivos de `emp/` (fotos, XMLs de fornecedor, planilhas), só os novos a cada dia. Ficam fora `emp/<codigo>/relatorios/` (exportações, vencem em 7 dias e se refazem) e os segredos de `/opt/genesis/segredos` (continuam no cofre do dono) |
 | **D182** | Quando | Todo dia, logo depois do backup das 04:30; se falhar, de novo a cada hora, sem começar das 17h à meia-noite. Os dias que ficaram para trás e ainda estão na VPS (14) vão na próxima vez |
-| **D183** | Quanto tempo lá fora | 30 dias de cópias diárias e 12 meses de cópias mensais (a primeira de cada mês), apagadas pelo **ciclo de vida do B2**, com mais 30 dias ocultas antes de sumir (90 nas mensais e nos arquivos). Os arquivos de `emp/` ficam sem prazo |
+| **D183** | Quanto tempo lá fora | 30 dias de cópias diárias e 12 meses de cópias mensais (a primeira de cada mês), apagadas pelo **ciclo de vida do B2**, com mais 30 dias ocultas antes de sumir (180 nas mensais e nos arquivos; eram 90 até a D189). Os arquivos de `emp/` ficam sem prazo |
 | **D184** | Cifra | Na VPS, antes de sair, com `age` e um par de chaves: a VPS guarda só a **pública** (cifra e não abre); a **privada** fica só no cofre do dono, com uma segunda cópia impressa. Sem ela, ninguém abre a cópia, nem nós |
 | **D185** | Chave do B2 | Presa a um bucket, com `listBuckets`, `listAllBucketNames`, `listFiles`, `readFiles`, `writeFiles`, `readBucketRetentions`; **sem `deleteFiles`** nem poder sobre as regras do bucket. Segunda barreira: Object Lock *compliance* de 30 dias por padrão no bucket |
 | **D186** | B2 fora do ar ou não configurado | O backup local continua `ok` e a implantação não para; a cópia tenta de novo e avisa: log, `implantar.sh estado` e `ultimo_backup.copia_externa` no `/api/saude/detalhada` (regra do Hermes: avisar com `status` `falhou` ou o último sucesso com mais de 48 h). Aviso também acima de 8 GB guardados |
 | **D187** | Conferência | Todo dia, baixar de volta os dumps cifrados e comparar o sha256; ao configurar e a cada **3 meses**, o dono roda o ensaio que baixa, decifra e restaura em bancos de teste, apagados no fim |
 | **D188** | O que o dono faz | Uma vez, ~20 minutos: criar a conta, colar **um** comando no PowerShell do computador dele (cria o bucket, as regras e a chave limitada) e rodar `copia-externa configurar` na VPS. Nenhuma chave passa pelo chat, e a chave mestra nunca vai para a VPS |
+| **D189** | A chave da cópia roubada (revisão de segurança D63) | A VPS guarda o registro do que enviou e o confere todo dia com o que está lá: o que foi trocado, ocultado ou forjado vira aviso, não conta como cópia e vai de novo; 180 dias de recuperação nas mensais e nos arquivos (o dobro do intervalo do ensaio); o `ensaiar` só restaura a cópia igual à da VPS e abre também a mensal e uma amostra dos arquivos; o que vem do dump só vai ao `psql` num formato fechado |
 
 **Arquivos.** `infra/producao/backup/Dockerfile` (`age`), `backup/genesis-backup.sh`, `backup/testar-genesis-backup.sh`,
 `backup/preparar-b2.ps1` (novo) e o teste dele, `docker-compose.yml`, `instalar.sh`, `implantar.sh`,
@@ -468,7 +469,7 @@ restaura de uma pasta com o formato do dia) e a trava. O `copiar-bucket` **não*
      nas tabelas principais, apaga só os `_ensaio` que criou e anota a data; o `estado` lembra depois de 3 meses.
 7. **`preparar-b2.ps1`** (no computador do dono, sem instalar nada): pergunta a chave mestra com `Read-Host -AsSecureString`
    e o nome do bucket; pela API nativa v4, cria o bucket `allPrivate` com o Object Lock e as regras (`diarios/` oculta em
-   30 e apaga 30 depois; `mensais/`, 365 e 90; `arquivos/`, só apaga 90 dias depois de oculto; `conferencia/`, 1 e 1),
+   30 e apaga 30 depois; `mensais/`, 365 e 180; `arquivos/`, só apaga 180 dias depois de oculto; `conferencia/`, 1 e 1),
    define a retenção padrão *compliance* de 30 dias (`b2_update_bucket`) e cria a chave da D185. Mostra só os quatro
    valores que a VPS pede. Rodar de novo com o bucket existente confere as regras e cria só outra chave. Não grava nada
    em disco. O caminho pelo site fica no README como plano B, com o aviso de que essa chave talvez apague (o Object
@@ -523,10 +524,10 @@ segurança do PR (D63) não deixa achado aberto. **Em produção**, a pendência
 | Risco | Como o bloco trata |
 |---|---|
 | O dono perde a chave de abrir as cópias | O `configurar` exige colá-la de volta; via impressa; o ensaio dos 3 meses a usa de novo. Perdida: gera-se outro par, e as cópias novas voltam a valer (as antigas não) |
-| Invasor na VPS com a chave do B2 | Não apaga versões, mas oculta e sobrescreve: o que havia fica recuperável 30 dias (diárias) ou 90 (mensais e arquivos), com `--ate`; o README tem o roteiro (revogar a chave, parar os prazos, recuperar de antes da invasão, par novo), e a rodada avisa quando algo some. Um dia forjado abre com a chave do dono: por isso a data de antes. Não lê nada sem a chave privada. Pode encher o bucket: o limite de gasto fica no site (README) |
+| Invasor na VPS com a chave do B2 | Não apaga versões, mas oculta e sobrescreve: o que havia fica recuperável 30 dias (diárias) ou 180 (mensais e arquivos), com `--ate`; o README tem o roteiro (revogar a chave, parar os prazos, recuperar de antes da invasão, par novo), e a rodada avisa quando algo some, é trocado ou aparece (D189). Um dia forjado abre com a chave do dono: por isso a data de antes. Não lê nada sem a chave privada. Pode encher o bucket: o limite de gasto fica no site (README) |
 | Passar dos 10 GB grátis | Aviso em 8 GB; sem cartão, o B2 recusa o envio e a cópia avisa `falhou` |
 | Object Lock *compliance* não se desfaz | Só 30 dias; nada além disso fica preso |
-| Dados pessoais lá fora depois de anonimizados | Os dumps somem em até ~13 meses; tudo cifrado; escrito no README |
+| Dados pessoais lá fora depois de anonimizados | Os dumps somem em até ~18 meses; tudo cifrado; escrito no README |
 
 **Como ficou (24/12/2026).** Como descrito, com estas diferenças:
 - O `configurar` grava uma candidata (`genesis-copia-externa.env.novo`) e só a troca pela de verdade depois da prova da
@@ -541,6 +542,15 @@ segurança do PR (D63) não deixa achado aberto. **Em produção**, a pendência
   interrompida não estragar a anterior; retomada dentro do dia; o dia mais novo primeiro; só falha de serviço para a
   rodada; teto rígido na rodada agendada; `--ate` no `listar`, `baixar` e `baixar-arquivos`; aviso do que sumiu lá
   fora; o `preparar-b2.ps1` e o `configurar` tratam a chave anterior do Backblaze; roteiro "Se a VPS foi invadida".
+- **Depois da revisão de segurança D63 do PR (25/12/2026, D189),** cinco achados corrigidos: (1) a troca silenciosa de um objeto
+  por cima não aparecia (só a contagem de nomes era conferida): agora há o registro local de versões e sha256, a
+  comparação com todas as versões de fora e o rodízio que baixa e confere; (2) o que era ocultado nas mensais e nos
+  arquivos sumia em 90 dias, menos que o intervalo do ensaio (92): 180, com o lembrete no calendário do dono e o ensaio
+  abrindo também a mensal e uma amostra dos arquivos; (3) a mensal era aceita só pelo metadado, que a chave da cópia
+  escreve: agora só pelo registro, com todos os dumps; (4) o `ensaiar` restaurava o dia de data mais alta, forjado ou
+  não: agora só o que é igual ao backup da VPS, nunca uma data futura; (5) um `\!` no `CREATE DATABASE` ou no `ALTER
+  DATABASE` do dump virava comando no container: formato fechado e `psql -c`. **Risco aceito:** o SQL de dentro de um dump
+  forjado ainda roda no banco num `restaurar --pasta` à mão (o README manda usar uma data de antes da invasão).
 - O `ultimo_sucesso` só anda com um dia novo lá fora, para o aviso de 48 h também pegar um backup parado.
 - O `preparar-b2.ps1` foi testado com o PowerShell 7.6 contra uma API de mentira (`testar-preparar-b2.sh`, no CI e no
   `verificar-local.sh`; sem o `pwsh`, só confere o formato). O 5.1 do Windows continua não coberto.
@@ -697,5 +707,5 @@ comentário do nginx), no PDV ou no teto de 3136 MiB.
 ## Decisões e documentos que este plano atualiza
 
 D13 (a infra de produção), D70 (sem Actions: o roteiro é manual na VPS), D119 (o vigia: a recusa proposital do primeiro
-merge), D161..D165 (novas), D180..D188 (BV-B5). `infra/producao/README.md`, `apps/api/README.md` (253), `docs/andamento.md`,
+merge), D161..D165 (novas), D180..D189 (BV-B5). `infra/producao/README.md`, `apps/api/README.md` (253), `docs/andamento.md`,
 `docs/roadmap.md`, `docs/planos/decisoes-do-dono.md`, `CLAUDE.md`.

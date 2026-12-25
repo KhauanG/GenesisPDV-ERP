@@ -130,7 +130,7 @@ t = rodar(ID, MESTRA, "copia-de-teste")
 b = estado["buckets"].get("copia-de-teste")
 confere(b, "o bucket não foi criado", t)
 confere([(r["fileNamePrefix"], r["daysFromUploadingToHiding"], r["daysFromHidingToDeleting"]) for r in b["lifecycleRules"]] ==
-        [("diarios/", 30, 30), ("mensais/", 365, 90), ("arquivos/", None, 90), ("conferencia/", 1, 1)], "prazos", t)
+        [("diarios/", 30, 30), ("mensais/", 365, 180), ("arquivos/", None, 180), ("conferencia/", 1, 1)], "prazos", t)
 confere(b["fileLockConfiguration"]["value"]["defaultRetention"] == {"mode": "compliance", "period": {"duration": 30, "unit": "days"}}, "trava", t)
 k = estado["chaves"][0]
 confere(k["bucketIds"] == ["b1"] and sorted(k["capabilities"]) == sorted(["listBuckets", "listAllBucketNames", "listFiles", "readFiles",

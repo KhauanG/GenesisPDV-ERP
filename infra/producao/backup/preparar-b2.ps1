@@ -20,11 +20,12 @@
     if ($env:GENESIS_B2_API) { $api = $env:GENESIS_B2_API }
     $diasTrava = 30
     # Oculta depois de N dias do envio; apaga N dias depois de oculto (e o tempo para recuperar o que alguem ocultar ou
-    # trocar: README, "Se a VPS foi invadida"). Os arquivos (fotos, XML) nao tem prazo de envio.
+    # trocar: README, "Se a VPS foi invadida"; em mensais/ e arquivos/, bem mais que os 3 meses entre um ensaio e outro,
+    # D189). Os arquivos (fotos, XML) nao tem prazo de envio.
     $regras = @(
         @{ fileNamePrefix = 'diarios/'; daysFromUploadingToHiding = 30; daysFromHidingToDeleting = 30 },
-        @{ fileNamePrefix = 'mensais/'; daysFromUploadingToHiding = 365; daysFromHidingToDeleting = 90 },
-        @{ fileNamePrefix = 'arquivos/'; daysFromUploadingToHiding = $null; daysFromHidingToDeleting = 90 },
+        @{ fileNamePrefix = 'mensais/'; daysFromUploadingToHiding = 365; daysFromHidingToDeleting = 180 },
+        @{ fileNamePrefix = 'arquivos/'; daysFromUploadingToHiding = $null; daysFromHidingToDeleting = 180 },
         @{ fileNamePrefix = 'conferencia/'; daysFromUploadingToHiding = 1; daysFromHidingToDeleting = 1 }
     )
     $podeNaVps = @('listBuckets', 'listAllBucketNames', 'listFiles', 'readFiles', 'writeFiles', 'readBucketRetentions')

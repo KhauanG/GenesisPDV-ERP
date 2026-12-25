@@ -678,7 +678,7 @@ libera o merge nem o comando da mudança na VPS, que serão pedidos à parte.
 ## Aval amplo do dono e a cópia fora da VPS — BV-B5 (24/12/2026)
 
 Em 24/12/2026 o dono disse que todas as dúvidas vão na opção recomendada e que aprova tudo (D180). As escolhas do
-BV-B5 (`docs/planos/banco-na-vps-plano.md` › BV-B5; o Backblaze B2 é a D163) não viraram pergunta: são as D181..D188,
+BV-B5 (`docs/planos/banco-na-vps-plano.md` › BV-B5; o Backblaze B2 é a D163) não viraram pergunta: são as D181..D189,
 aplicadas pela recomendação, e o dono pode mudar qualquer uma. As D166..D179 estão reservadas para outro branch.
 
 - **D180** (decidida pelo dono, 24/12/2026) — Aval amplo do dono, 24/12/2026: as dúvidas seguem a recomendação; a
@@ -693,8 +693,8 @@ aplicadas pela recomendação, e o dono pode mudar qualquer uma. As D166..D179 e
   atrasados que ainda estão na VPS (14) vão na próxima. (B) uma vez por semana: perderia até 7 dias.
 - **D183 = (A)** (padrão aplicado pela recomendação (aval de 24/12/2026, D180); BV-B5) — Quanto tempo a cópia fica lá
   fora: 30 dias de cópias diárias e 12 meses de cópias mensais (a primeira de cada mês), apagadas pelas regras do
-  próprio Backblaze, com mais 30 dias ocultas antes de sumir (90 nas mensais e nos arquivos: é o tempo para recuperar o
-  que alguém ocultar ou trocar); os arquivos das empresas ficam sem prazo. (B) a rotina
+  próprio Backblaze, com mais 30 dias ocultas antes de sumir (180 nas mensais e nos arquivos, 90 até a D189: é o tempo para
+  recuperar o que alguém ocultar ou trocar); os arquivos das empresas ficam sem prazo. (B) a rotina
   da VPS apaga: a chave da VPS precisaria poder apagar as cópias.
 - **D184 = (A)** (padrão aplicado pela recomendação (aval de 24/12/2026, D180); BV-B5) — Cifra antes de sair da VPS:
   sim, com o programa `age` e um par de chaves: a VPS guarda só a que cifra; a que abre fica só com o dono, no cofre e
@@ -716,6 +716,19 @@ aplicadas pela recomendação, e o dono pode mudar qualquer uma. As D166..D179 e
   cerca de 20 minutos: cria a conta no Backblaze, cola um comando no PowerShell do computador dele (cria o bucket, as
   regras e a chave limitada) e roda `copia-externa configurar` na VPS. Nenhuma chave passa pelo chat e a chave mestra
   nunca vai para a VPS. (B) tudo pelo site, à mão: mais passos, e a chave talvez possa apagar (fica como plano B).
+- **D189 = (A)** (padrão aplicado pela recomendação (aval de 24/12/2026, D180); BV-B5, revisão de segurança de
+  25/12/2026) — Se alguém roubar a chave que grava as cópias, o que protege a loja, sempre pela opção mais segura:
+  - **a VPS desconfia do que está lá fora:** guarda nela mesma a lista do que enviou e a confere todo dia; o que foi
+    trocado, ocultado ou gravado por outra pessoa vira aviso e vai de novo. (B) só contar os arquivos: uma troca por
+    cima passava sem ninguém saber;
+  - **180 dias para recuperar** o que for trocado ou ocultado nas cópias mensais e nos arquivos (eram 90, menos que os 3
+    meses entre um ensaio e outro). Custa um pouco mais de espaço e deixa dados antigos lá por até ~18 meses. (B) manter
+    os 90 e ensaiar todo mês;
+  - **o ensaio só restaura a cópia que é a do backup da VPS,** e abre também a última mensal e alguns arquivos; o dono põe o
+    ensaio dos 3 meses no próprio calendário, porque uma VPS invadida pode não lembrar. (B) restaurar o dia mais novo
+    que estiver lá, seja de quem for;
+  - **um arquivo de banco forjado não consegue rodar programa na VPS** ao ser restaurado. O que sobra: ele ainda mexeria no
+    banco em que for restaurado, e por isso, depois de uma invasão, só se usa uma cópia de data anterior.
 
 ## Revisão do plano da Fase 3 — PR-24 a PR-30 (24/12/2026)
 
