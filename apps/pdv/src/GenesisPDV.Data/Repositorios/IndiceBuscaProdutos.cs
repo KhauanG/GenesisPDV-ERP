@@ -133,7 +133,8 @@ public static class IndiceBuscaProdutos
     /// <paramref name="limite"/>. Sem palavras, os primeiros por nome. Lança <see cref="SqliteException"/> com o índice
     /// corrompido (quem chama marca a reconstrução e usa a busca em memória).
     /// </summary>
-    public static async Task<List<Guid>> PesquisarAsync(SqliteConnection conexao, IReadOnlyList<string> palavras, int limite, CancellationToken ct = default)
+    public static async Task<List<Guid>> PesquisarAsync(SqliteConnection conexao, IReadOnlyList<string> palavras, int limite, CancellationToken ct = default,
+        IReadOnlyCollection<Guid>? somente = null)
     {
         ArgumentNullException.ThrowIfNull(conexao);
         ArgumentNullException.ThrowIfNull(palavras);
@@ -161,6 +162,12 @@ public static class IndiceBuscaProdutos
         {
             sql.Append(CultureInfo.InvariantCulture, $" and instr(t.texto, $curta{i}) > 0");
             cmd.Parameters.AddWithValue($"$curta{i}", curtas[i]);
+        }
+
+        if (somente is not null)
+        {
+            sql.Append(" and p.id in (select value from json_each($somente))");
+            cmd.Parameters.AddWithValue("$somente", JsonSerializer.Serialize(somente.Select(id => id.ToString("D"))));
         }
 
         sql.Append(" and p.excluido_em is null and p.ativo = 1 order by p.nome, p.id limit $limite");

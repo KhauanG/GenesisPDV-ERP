@@ -1473,7 +1473,7 @@ corpo do PR-17.
 - **Pronto:** o motor isolado passa todos os vetores.
 - [**Feito, verificado, commitado (F3-B35)** (README do PDV › decisão 118; PDV 11.4 › "Como o motor calcula"; roadmap §16,
   D167, padrão até a confirmação do dono): `MotorPromocao.cs` e `Promocao.cs`, os vetores em
-  `packages/shared/testes/precos/promocoes.vetores.json` e os testes de propriedade. Nada no caixa o chama até o F3-B36, que
+  `packages/shared/testes/precos/promocoes.vetores.json` e os testes de propriedade. Quem o chama é a venda (F3-B36), que
   carrega o espelho, confere `pdv.promocoes`, informa a forma que paga a venda inteira e grava o desconto nos itens.]
 - **Depende de:** F3-B34.
 
@@ -1488,6 +1488,10 @@ corpo do PR-17.
   promoção; **medida da inclusão de item** com o motor (meta da PDV 32.4: < 150 ms p95 com 50 mil produtos e 200 promoções vigentes,
   medida de referência na sessão e repetida no caixa da Treino); TelasTests.
 - **Pronto:** os critérios 11.5 de promoção no caixa de teste; a medida registrada no README do PDV.
+- [**Feito, verificado, commitado (F3-B36)** (README do PDV › decisão 119; PDV 11.4 › "Como o caixa aplica";
+  roadmap §16, D168, padrão até a confirmação do dono): a chave `pdv.promocoes` no caixa, as promoções na venda, a oferta
+  "pagar tudo no PIX com 5%", o cupom, o filtro `Tab` da pesquisa F2 e o promocional vigente na consulta e na tabela. Medida
+  na sessão: mediana de 57 a 62 ms e p95 de 95 a 110 ms por item. Falta repetir a medida no caixa da loja Treino.]
 - **Depende de:** F3-B35, F3-B18.
 
 ### PR-24 – Cliente no caixa e comodato

@@ -57,9 +57,21 @@ public static class MotorPromocao
         IEnumerable<Promocao> promocoes,
         ContextoPromocao contexto)
     {
-        ArgumentNullException.ThrowIfNull(linhas);
         ArgumentNullException.ThrowIfNull(promocoes);
         ArgumentNullException.ThrowIfNull(contexto);
+        return AvaliarVigentes(linhas, promocoes.Where(p =>
+            (p.Regra is not RegraPromocao.FormaPagamento f || f.FormaPagamentoId == contexto.FormaPagamentoId)
+            && p.ValeEm(contexto.Agora, contexto.Fuso, contexto.LojaId)));
+    }
+
+    /// <summary>
+    /// Como o <see cref="Avaliar"/>, com as promoções já escolhidas por quem chama (vigência, loja e forma de pagamento): a
+    /// venda mede a vigência das de item na última inclusão e a da forma de pagamento no lançamento (F3-B36).
+    /// </summary>
+    public static ResultadoPromocoes AvaliarVigentes(IReadOnlyCollection<LinhaPromocao> linhas, IEnumerable<Promocao> vigentes)
+    {
+        ArgumentNullException.ThrowIfNull(linhas);
+        ArgumentNullException.ThrowIfNull(vigentes);
         if (linhas.Select(l => l.Sequencia).Distinct().Count() != linhas.Count)
         {
             throw new ArgumentException("Sequências repetidas nas linhas da promoção.", nameof(linhas));
@@ -68,14 +80,8 @@ public static class MotorPromocao
         var ordenadas = linhas.OrderBy(l => l.Sequencia).ToList();
         var individuais = new Dictionary<int, Candidato>();
         var grupos = new List<GrupoLevePague>();
-        foreach (var promocao in promocoes.OrderBy(p => p.Id))
+        foreach (var promocao in vigentes.OrderBy(p => p.Id))
         {
-            if ((promocao.Regra is RegraPromocao.FormaPagamento f && f.FormaPagamentoId != contexto.FormaPagamentoId)
-                || !promocao.ValeEm(contexto.Agora, contexto.Fuso, contexto.LojaId))
-            {
-                continue;
-            }
-
             var atingidas = ordenadas.Where(promocao.Atinge).ToList();
             if (atingidas.Count == 0)
             {

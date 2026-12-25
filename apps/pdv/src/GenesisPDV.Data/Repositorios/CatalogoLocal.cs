@@ -94,12 +94,17 @@ public sealed class CatalogoLocal(IDbContextFactory<PdvDbContext> fabrica, ILogg
     /// corrompida), a busca em memória da Fase 1, com as mesmas regras. A FTS5 que falha na consulta marca a reconstrução
     /// e a pesquisa segue em memória: o caixa nunca fica sem pesquisa.
     /// </summary>
-    public async Task<IReadOnlyList<ProdutoPesquisado>> PesquisarAsync(string texto, int limite = 50, CancellationToken ct = default)
+    public Task<IReadOnlyList<ProdutoPesquisado>> PesquisarAsync(string texto, int limite = 50, CancellationToken ct = default) =>
+        PesquisarAsync(texto, null, limite, ct);
+
+    /// <summary>Como a <see cref="PesquisarAsync(string, int, CancellationToken)"/>, só entre <paramref name="somente"/> (o filtro "Promoção", F3-B36).</summary>
+    public async Task<IReadOnlyList<ProdutoPesquisado>> PesquisarAsync(
+        string texto, IReadOnlyCollection<Guid>? somente, int limite = 50, CancellationToken ct = default)
     {
         var palavras = IndiceBuscaProdutos.Palavras(texto);
         await using var db = await fabrica.CreateDbContextAsync(ct);
         var loja = await LojaAsync(db, ct);
-        var ids = await PesquisarNoIndiceAsync(db, palavras, limite, ct) ?? await PesquisarEmMemoriaAsync(db, palavras, limite, ct);
+        var ids = await PesquisarNoIndiceAsync(db, palavras, somente, limite, ct) ?? await PesquisarEmMemoriaAsync(db, palavras, somente, limite, ct);
         var porId = await MontarAsync(db, ids, loja, ct);
         var detalhes = await DetalhesAsync(db, ids, ct);
         return ids.Where(porId.ContainsKey).Select(id => porId[id]).Where(p => p.Ativo)
@@ -108,7 +113,8 @@ public sealed class CatalogoLocal(IDbContextFactory<PdvDbContext> fabrica, ILogg
     }
 
     /// <summary>Os ids pelo índice; nulo = índice indisponível (a busca em memória responde).</summary>
-    private async Task<List<Guid>?> PesquisarNoIndiceAsync(PdvDbContext db, string[] palavras, int limite, CancellationToken ct)
+    private async Task<List<Guid>?> PesquisarNoIndiceAsync(
+        PdvDbContext db, string[] palavras, IReadOnlyCollection<Guid>? somente, int limite, CancellationToken ct)
     {
         var conexao = (SqliteConnection)db.Database.GetDbConnection();
         await db.Database.OpenConnectionAsync(ct);
@@ -119,7 +125,7 @@ public sealed class CatalogoLocal(IDbContextFactory<PdvDbContext> fabrica, ILogg
                 return null;
             }
 
-            return await IndiceBuscaProdutos.PesquisarAsync(conexao, palavras, limite, ct);
+            return await IndiceBuscaProdutos.PesquisarAsync(conexao, palavras, limite, ct, somente);
         }
         catch (SqliteException e)
         {
@@ -146,7 +152,8 @@ public sealed class CatalogoLocal(IDbContextFactory<PdvDbContext> fabrica, ILogg
     /// A busca da Fase 1A, sem o índice: filtro em memória sobre a projeção (todas as palavras como trechos do mesmo texto
     /// que o índice guarda), por nome.
     /// </summary>
-    private static async Task<List<Guid>> PesquisarEmMemoriaAsync(PdvDbContext db, string[] palavras, int limite, CancellationToken ct)
+    private static async Task<List<Guid>> PesquisarEmMemoriaAsync(
+        PdvDbContext db, string[] palavras, IReadOnlyCollection<Guid>? somente, int limite, CancellationToken ct)
     {
         var candidatos = await db.Produtos.AsNoTracking()
             .Where(p => p.ExcluidoEm == null && p.Ativo)
@@ -154,7 +161,9 @@ public sealed class CatalogoLocal(IDbContextFactory<PdvDbContext> fabrica, ILogg
             .ToListAsync(ct);
         var marcas = await db.Set<MarcaRegistro>().AsNoTracking().Where(m => m.ExcluidoEm == null).ToDictionaryAsync(m => m.Id, m => m.Descricao, ct);
         var categorias = await db.Set<CategoriaRegistro>().AsNoTracking().Where(c => c.ExcluidoEm == null).ToDictionaryAsync(c => c.Id, c => c.Nome, ct);
+        var permitidos = somente?.ToHashSet();
         return candidatos
+            .Where(p => permitidos?.Contains(p.Id) != false)
             .Where(p =>
             {
                 var texto = IndiceBuscaProdutos.Texto(
@@ -168,6 +177,22 @@ public sealed class CatalogoLocal(IDbContextFactory<PdvDbContext> fabrica, ILogg
             .OrderBy(p => p.Nome, StringComparer.Ordinal)
             .ThenBy(p => p.Id.ToString("D"), StringComparer.Ordinal)
             .Take(limite)
+            .Select(p => p.Id)
+            .ToList();
+    }
+
+    /// <summary>Os produtos com o promocional do cadastro vigente e menor que o varejo da loja (o destaque da pesquisa F2).</summary>
+    public async Task<IReadOnlyList<Guid>> ComPromocionalVigenteAsync(DateTimeOffset agora, CancellationToken ct = default)
+    {
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        var loja = await LojaAsync(db, ct);
+        var linhas = await (
+            from p in db.Produtos.AsNoTracking().Where(p => p.ExcluidoEm == null && p.Ativo && p.PrecoPromocional != null)
+            from l in db.ProdutosLojas.Where(l => l.ProdutoId == p.Id && l.LojaId == loja && l.ExcluidoEm == null).DefaultIfEmpty()
+            select new { p.Id, p.PrecoVenda, p.PrecoPromocional, p.PromocaoInicio, p.PromocaoFim, DaLoja = (decimal?)l!.PrecoVenda }).ToListAsync(ct);
+        return linhas
+            .Where(p => p.PrecoPromocional < (p.DaLoja ?? p.PrecoVenda)
+                        && new TabelaPreco(PrecoPromocional: p.PrecoPromocional, PromocaoInicio: p.PromocaoInicio, PromocaoFim: p.PromocaoFim).PromocaoVigenteEm(agora))
             .Select(p => p.Id)
             .ToList();
     }
@@ -199,7 +224,12 @@ public sealed class CatalogoLocal(IDbContextFactory<PdvDbContext> fabrica, ILogg
     private static ProdutoPesquisado ComDetalhes(ProdutoPesquisado linha, Dictionary<Guid, (string? Marca, string? Localizacao)> detalhes) =>
         detalhes.TryGetValue(linha.Produto.Id, out var d) ? linha with { Marca = d.Marca, Localizacao = d.Localizacao } : linha;
 
-    public async Task<IReadOnlyList<ProdutoPesquisado>> PesquisarCodigoAsync(string digitos, int limite = 50, CancellationToken ct = default)
+    public Task<IReadOnlyList<ProdutoPesquisado>> PesquisarCodigoAsync(string digitos, int limite = 50, CancellationToken ct = default) =>
+        PesquisarCodigoAsync(digitos, null, limite, ct);
+
+    /// <summary>Como a <see cref="PesquisarCodigoAsync(string, int, CancellationToken)"/>, só entre <paramref name="somente"/>.</summary>
+    public async Task<IReadOnlyList<ProdutoPesquisado>> PesquisarCodigoAsync(
+        string digitos, IReadOnlyCollection<Guid>? somente, int limite = 50, CancellationToken ct = default)
     {
         var d = (digitos ?? string.Empty).Trim();
         if (d.Length == 0 || !d.All(char.IsAsciiDigit))
@@ -226,11 +256,13 @@ public sealed class CatalogoLocal(IDbContextFactory<PdvDbContext> fabrica, ILogg
         // dá a linha dele, para a inclusão saber que é a variação (e a guarda recusar, como no bipe).
         static int Posicao(string codigo, string d) => codigo == d ? 0 : codigo.StartsWith(d, StringComparison.Ordinal) ? 1 : 2;
         static bool LinhaPropria(ProdutoCodigoBarrasRegistro b) => b.Fator != 1m || b.Preco is not null || b.VariacaoId is not null;
+        var permitidos = somente?.ToHashSet();
         var achados = produtos
             .SelectMany(p => new[] { p.CodigoInterno, p.Codigo.ToString(CultureInfo.InvariantCulture) }
                 .Where(c => c is not null && c.Contains(d, StringComparison.Ordinal))
                 .Select(c => (Id: p.Id, p.Nome, Barra: (ProdutoCodigoBarrasRegistro?)null, Posicao: Posicao(c!, d))))
             .Concat(barras.Select(b => (Id: b.Barra.ProdutoId, b.Nome, Barra: LinhaPropria(b.Barra) ? b.Barra : null, Posicao: Posicao(b.Barra.Codigo, d))))
+            .Where(a => permitidos?.Contains(a.Id) != false)
             .GroupBy(a => (a.Id, Embalagem: a.Barra?.Id))
             .Select(g => (g.Key.Id, g.First().Nome, g.First().Barra, Posicao: g.Min(a => a.Posicao)))
             .OrderBy(a => a.Posicao)
@@ -482,6 +514,17 @@ public sealed class CatalogoLocal(IDbContextFactory<PdvDbContext> fabrica, ILogg
                 .OrderBy(c => c.Ordem)
                 .ToListAsync(ct);
 
+        // PDV 11.4 (F3-B36): a principal e as demais categorias do produto, com as acima delas, para a promoção por categoria.
+        var vinculos = (await db.Set<ProdutoCategoriaRegistro>().AsNoTracking()
+                .Where(c => ids.Contains(c.ProdutoId) && c.ExcluidoEm == null)
+                .Select(c => new { c.ProdutoId, c.CategoriaId })
+                .ToListAsync(ct))
+            .ToLookup(c => c.ProdutoId, c => c.CategoriaId);
+        var acima = await CategoriasAcimaAsync(
+            db,
+            produtos.Where(p => p.CategoriaPrincipalId != null).Select(p => p.CategoriaPrincipalId!.Value).Concat(vinculos.SelectMany(v => v)).ToHashSet(),
+            ct);
+
         var complementos = await ComplementosAsync(db, produtos.Where(p => p.Tipo == TipoProduto.ComComplementos).Select(p => p.Id).ToList(), ct);
 
         var gruposPorId = grupos.ToDictionary(
@@ -546,6 +589,8 @@ public sealed class CatalogoLocal(IDbContextFactory<PdvDbContext> fabrica, ILogg
                     ? fichas.Where(c => c.ProdutoId == p.Id)
                         .Select(c => new ComponenteFicha(c.ComponenteId, c.ComponenteVariacaoId, c.Quantidade, c.PerdaPct)).ToList()
                     : null,
+                Categorias = vinculos[p.Id].Concat(p.CategoriaPrincipalId is { } principal ? [principal] : [])
+                    .SelectMany(c => acima.GetValueOrDefault(c) ?? []).Distinct().Order().ToList(),
                 GruposComplementos = p.Tipo == TipoProduto.ComComplementos ? complementos.GetValueOrDefault(p.Id) ?? [] : null,
             };
         }
@@ -620,6 +665,30 @@ public sealed class CatalogoLocal(IDbContextFactory<PdvDbContext> fabrica, ILogg
             .ToDictionary(
                 x => x.Key,
                 x => x.Select(y => y.Grupo).OrderBy(g => g.Ordem).ThenBy(g => g.Nome, StringComparer.Ordinal).ToList());
+    }
+
+    /// <summary>
+    /// Cada uma das categorias vivas de <paramref name="ids"/> (nulo = todas) com ela e as acima dela (o <c>caminho</c>, MD
+    /// 3.6.2), sem as excluídas: a mesma regra do <c>GET /promocoes/do-produto</c> do ERP.
+    /// </summary>
+    internal static async Task<Dictionary<Guid, HashSet<Guid>>> CategoriasAcimaAsync(PdvDbContext db, IReadOnlyCollection<Guid>? ids, CancellationToken ct)
+    {
+        if (ids is { Count: 0 })
+        {
+            return [];
+        }
+
+        var vivas = db.Set<CategoriaRegistro>().AsNoTracking().Where(c => c.ExcluidoEm == null);
+        var caminhos = (await (ids is null ? vivas : vivas.Where(c => ids.Contains(c.Id))).Select(c => new { c.Id, c.Caminho }).ToListAsync(ct))
+            .ToDictionary(c => c.Id, c => LinhaPromocao.CategoriasDosCaminhos([c.Caminho]).Append(c.Id).ToHashSet());
+        var citadas = caminhos.Values.SelectMany(c => c).ToHashSet();
+        var idsVivos = (await vivas.Where(c => citadas.Contains(c.Id)).Select(c => c.Id).ToListAsync(ct)).ToHashSet();
+        foreach (var acima in caminhos.Values)
+        {
+            acima.IntersectWith(idsVivos);
+        }
+
+        return caminhos;
     }
 
     private static async Task<Dictionary<Guid, string>> SiglasAsync(PdvDbContext db, IEnumerable<Guid> ids, CancellationToken ct)

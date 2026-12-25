@@ -317,7 +317,7 @@ public sealed class Venda
         venda._cascosDescontados.AddRange((cascosDescontados ?? []).OrderBy(c => c.RegistradoEm).ThenBy(c => c.ProdutoVasilhameId));
         // O `desconto_total` gravado soma os dois: a parte do operador é o que sobra do crédito dos cascos.
         venda._descontoTotalOperador = Math.Max(0m, estado.DescontoTotal - venda.DescontoCascos);
-        venda.Recalcular();
+        venda.Recalcular(promocoes: ModoPromocoes.Manter);
         venda._avisos.Clear();
         // A linha `limite_valor` (F3-B24) volta liberada só até o total que o supervisor liberou (a auditoria dele), nunca
         // até o total gravado: o item incluído depois da liberação é gravado sem passar pelo limite (só o F10 confere).
@@ -703,7 +703,7 @@ public sealed class Venda
         };
         _itens.Add(item);
         AbaterDescontadosPelosDevidos(item, 0m);
-        Recalcular(ajustarDescontoTotalAoTeto: true);
+        Recalcular(ajustarDescontoTotalAoTeto: true, promocoes: ModoPromocoes.Agora);
         ExigirTotalNaoReduzidoComPagamento(totalAntes, "incluir itens");
         return item;
     }
@@ -826,7 +826,7 @@ public sealed class Venda
                 existente.Quantidade = novaQuantidade;
                 existente.ValorBruto = ValorBrutoValido(novaQuantidade, existente.PrecoUnitario);
                 AbaterDescontadosPelosDevidos(existente, devidosAntes);
-                Recalcular(ajustarDescontoTotalAoTeto: true);
+                Recalcular(ajustarDescontoTotalAoTeto: true, promocoes: ModoPromocoes.Agora);
                 ExigirTotalNaoReduzidoComPagamento(totalAntes, "incluir itens");
                 return existente;
             }
@@ -858,7 +858,7 @@ public sealed class Venda
         };
         _itens.Add(item);
         AbaterDescontadosPelosDevidos(item, 0m);
-        Recalcular(ajustarDescontoTotalAoTeto: true);
+        Recalcular(ajustarDescontoTotalAoTeto: true, promocoes: ModoPromocoes.Agora);
         ExigirTotalNaoReduzidoComPagamento(totalAntes, "incluir itens");
         return item;
     }
@@ -911,7 +911,7 @@ public sealed class Venda
         };
         _itens.Add(item);
         AbaterDescontadosPelosDevidos(item, 0m);
-        Recalcular(ajustarDescontoTotalAoTeto: true);
+        Recalcular(ajustarDescontoTotalAoTeto: true, promocoes: ModoPromocoes.Agora);
         ExigirTotalNaoReduzidoComPagamento(totalAntes, "incluir itens");
         return item;
     }
@@ -1043,7 +1043,7 @@ public sealed class Venda
             linhas.Add(linha);
         }
 
-        Recalcular(ajustarDescontoTotalAoTeto: true);
+        Recalcular(ajustarDescontoTotalAoTeto: true, promocoes: ModoPromocoes.Agora);
         ExigirTotalNaoReduzidoComPagamento(totalAntes, "incluir itens");
         return linhas;
     }
@@ -1103,7 +1103,8 @@ public sealed class Venda
             ExigirSemPagamentos("diminuir a quantidade");
         }
 
-        if (item.DescontoItem + item.DescontoPromocao >= novoBruto)
+        // A promoção é refeita com a quantidade nova: só o desconto do operador precisa caber.
+        if (item.DescontoItem + (ReavaliaPromocoes ? 0m : item.DescontoPromocao) >= novoBruto)
         {
             throw new RegraNegocioException("O desconto do item ficaria maior que o novo valor. Remova o desconto antes.");
         }
@@ -1116,7 +1117,7 @@ public sealed class Venda
         item.ValorBruto = novoBruto;
         LimitarCascosAoDevido(item);
         AbaterDescontadosPelosDevidos(item, devidosAntes);
-        Recalcular(ajustarDescontoTotalAoTeto: aumentou);
+        Recalcular(ajustarDescontoTotalAoTeto: aumentou, promocoes: aumentou ? ModoPromocoes.Agora : ModoPromocoes.UltimaInclusao);
         ExigirTotalNaoReduzidoComPagamento(totalAntes, "alterar a quantidade");
         ExigirLimiteMantido(antes, item, limiteOperadorPct, "diminuir a quantidade");
         if (pesoDigitado is not null)
@@ -1238,7 +1239,7 @@ public sealed class Venda
             }
 
             ExigirMultiploDoFator(item, q, "O cancelamento parcial");
-            if (item.DescontoItem > 0m || item.DescontoPromocao > 0m)
+            if (item.DescontoItem > 0m || (item.DescontoPromocao > 0m && !ReavaliaPromocoes))
             {
                 throw new RegraNegocioException("Item com desconto: remova o desconto antes do cancelamento parcial.");
             }
@@ -1260,7 +1261,8 @@ public sealed class Venda
                 origemPreco: item.OrigemPreco,
                 valorBruto: brutoSobra,
                 descontoItem: 0m,
-                incluidoEm: agora,
+                // O que sobra foi incluído com a linha cancelada: cancelar não avança a hora das promoções (SYNC 16.2; F3-B36).
+                incluidoEm: item.IncluidoEm,
                 origemEntrada: item.OrigemEntrada,
                 pesoDigitado: item.PesoDigitado,
                 grupoPrecoQuantidadeId: item.GrupoPrecoQuantidadeId,
@@ -2066,7 +2068,8 @@ public sealed class Venda
             throw new RegraNegocioException($"O item {sequencia} é de etiqueta de balança por valor: o valor é o impresso (cancele e bipe de novo).");
         }
 
-        if (item.DescontoItem > 0m || item.DescontoPromocao > 0m)
+        // O preço digitado tira a promoção da linha (ela não vale no preço manual), então só o desconto do operador impede.
+        if (item.DescontoItem > 0m || (item.DescontoPromocao > 0m && !ReavaliaPromocoes))
         {
             throw new RegraNegocioException($"O item {sequencia} tem desconto: remova o desconto antes de alterar o preço.");
         }
@@ -2845,7 +2848,8 @@ public sealed class Venda
     /// <paramref name="pix"/>, a confirmação manual do PIX (16.7), que vira a linha de <c>cobrancas_pix</c> ligada ao
     /// pagamento; <paramref name="liberacao"/>, o supervisor que liberou a forma (C8b) ou a confirmação do PIX (O9b): vira
     /// o <c>autorizado_por_id</c> do pagamento e uma linha de <c>liberacoes</c> (<c>pix_manual</c> ou
-    /// <c>forma_pagamento</c>), no último passo da operação atômica.
+    /// <c>forma_pagamento</c>), no último passo da operação atômica. Com a <paramref name="oferta"/> aceita
+    /// (<see cref="PreverPromocaoDaForma"/>), a promoção da forma entra junto com o pagamento, que tem de quitar a venda.
     /// </summary>
     public PagamentoVenda LancarPagamento(
         FormaPagamentoInfo forma,
@@ -2853,7 +2857,8 @@ public sealed class Venda
         DateTimeOffset agora,
         DetalhePagamento? detalhe = null,
         ConfirmacaoPix? pix = null,
-        Liberacao? liberacao = null) =>
+        Liberacao? liberacao = null,
+        OfertaFormaPagamento? oferta = null) =>
         Atomico(() =>
         {
             var d = detalhe ?? DetalhePagamento.Vazio;
@@ -2867,7 +2872,17 @@ public sealed class Venda
                 d = d with { AutorizadoPorId = liberacao.SupervisorId };
             }
 
+            if (oferta is not null)
+            {
+                AplicarOferta(oferta, forma, d.Parcelas);
+            }
+
             var pagamento = LancarPagamentoInterno(forma, valorInformado, agora, d, pix);
+            if (oferta is not null && Falta > 0m)
+            {
+                throw new RegraNegocioException($"O desconto de {forma.Descricao} vale só com a venda inteira paga nela: falta R$ {NumeroBr.Dinheiro(Falta)}.");
+            }
+
             if (liberacao is not null)
             {
                 _liberacoes.Add(new LiberacaoVenda(
@@ -2942,7 +2957,7 @@ public sealed class Venda
             restringeIdadeMinima: forma.RestringeIdadeMinima,
             exigePessoa: forma.ExigePessoa);
         _pagamentos.Add(pagamento);
-        Recalcular();
+        Recalcular(promocoes: ModoPromocoes.Manter);
         return pagamento;
     }
 
@@ -2958,10 +2973,11 @@ public sealed class Venda
                         ?? throw new RegraNegocioException($"Pagamento {sequencia} não encontrado.");
         pagamento.Status = StatusPagamento.Cancelado;
         CancelarCobrancas(pagamento.Id);
-        // Remover o pagamento parcelado volta os preços e o tipo do F8 (PDV 11.2; F3-B18).
+        // Remover o pagamento parcelado volta os preços e o tipo do F8 (PDV 11.2; F3-B18); o da forma com promoção tira o
+        // desconto dela (F3-Q9, D80).
         if (!VoltarDoPrecoParcelado())
         {
-            Recalcular();
+            Recalcular(promocoes: _formaPromocao is null ? ModoPromocoes.Manter : ModoPromocoes.UltimaInclusao);
         }
     });
 
@@ -2978,7 +2994,7 @@ public sealed class Venda
     public void Finalizar(DateTimeOffset agora, Guid eventoFinalizacaoId) => Atomico(() =>
     {
         ExigirStatus(StatusVenda.EmPagamento, "finalizar");
-        Recalcular();
+        Recalcular(promocoes: ModoPromocoes.Manter);
         if (!ItensAtivos.Any())
         {
             throw new RegraNegocioException("A venda não tem itens.");
@@ -3039,7 +3055,7 @@ public sealed class Venda
         MotivoCancelamento = texto;
         CancelamentoOrigem = "pdv";
         DiaOperacional = Comum.DiaOperacional.Calcular(IniciadaEm, _fuso, _horaCorte);
-        Recalcular();
+        Recalcular(promocoes: ModoPromocoes.Manter);
     });
 
     /// <summary>
@@ -3355,6 +3371,201 @@ public sealed class Venda
         return baixas;
     }
 
+    // ---------------------------------------------------------------- promoções (PDV 11.4; F3-B36)
+
+    /// <summary>Quando a vigência das promoções é medida no recálculo.</summary>
+    private enum ModoPromocoes
+    {
+        /// <summary>Inclusão ou aumento de quantidade: as promoções e a hora de agora (<see cref="DefinirPromocoes"/>).</summary>
+        Agora,
+
+        /// <summary>
+        /// As demais mudanças refazem a conta com a lista e a hora da última inclusão: a promoção que venceu com a venda
+        /// montada não sobe o preço de quem já passou os itens (sincronizacao.md 16.2).
+        /// </summary>
+        UltimaInclusao,
+
+        /// <summary>Pagamento, finalização, cancelamento e releitura do banco: vale o desconto já praticado.</summary>
+        Manter,
+    }
+
+    private sealed record FormaDaVendaInteira(Guid FormaPagamentoId, DateTimeOffset Em);
+
+    /// <summary>As promoções em vigor na venda; nulas na venda relida antes do <see cref="RetomarPromocoes"/>.</summary>
+    private PromocoesDaVenda? _promocoes;
+
+    /// <summary>As que a próxima inclusão usa.</summary>
+    private PromocoesDaVenda? _promocoesDeAgora;
+
+    /// <summary>A forma cuja promoção está nos itens (F3-Q9, D80); a remoção do pagamento ou a mudança dos itens a tira.</summary>
+    private Guid? _formaPromocao;
+
+    private bool ReavaliaPromocoes => _promocoes is not null;
+
+    /// <summary>As promoções e a hora da última inclusão, para a mesma venda relida do banco (<see cref="RetomarPromocoes"/>).</summary>
+    public PromocoesDaVenda? PromocoesEmVigor => _promocoes;
+
+    /// <summary>Σ <c>desconto_promocao</c> dos itens.</summary>
+    public decimal DescontoPromocoes => ItensAtivos.Sum(i => i.DescontoPromocao);
+
+    /// <summary>
+    /// As promoções da loja e a hora corrigida de agora: valem a partir da próxima inclusão ou aumento de quantidade. Só
+    /// guarda; nenhum valor muda aqui.
+    /// </summary>
+    public void DefinirPromocoes(PromocoesDaVenda promocoes)
+    {
+        ArgumentNullException.ThrowIfNull(promocoes);
+        _promocoesDeAgora = promocoes;
+    }
+
+    /// <summary>
+    /// A venda relida do banco (a volta de uma queda, a suspensa recuperada, a operação recusada) segue com os descontos
+    /// gravados; as próximas mudanças refazem a conta com estas promoções, na hora da última inclusão
+    /// (<see cref="UltimaInclusaoEm"/> quando quem chama não a guardou).
+    /// </summary>
+    public void RetomarPromocoes(PromocoesDaVenda promocoes)
+    {
+        ArgumentNullException.ThrowIfNull(promocoes);
+        _promocoes = promocoes;
+        _promocoesDeAgora ??= promocoes;
+        var forma = PagamentosAtivos.Select(p => p.FormaPagamentoId).Distinct().ToList();
+        var regras = promocoes.Lista.ToDictionary(p => p.Id, p => p.Regra);
+        // A promoção que saiu do cadastro conta como a da forma: remover o pagamento refaz a conta sem ela.
+        _formaPromocao = forma.Count == 1
+                         && ItensAtivos.Any(i => i.PromocaoId is { } id
+                                                 && (!regras.TryGetValue(id, out var regra) || regra is RegraPromocao.FormaPagamento))
+            ? forma[0]
+            : null;
+    }
+
+    /// <summary>
+    /// A hora da última linha incluída (a venda sem itens, a do início), para a venda que volta de uma queda ou da suspensão.
+    /// A linha do casco não conta: cobrar os cascos não é inclusão. O aumento da quantidade não muda o <see cref="ItemVenda.IncluidoEm"/>
+    /// da linha, então a hora pode ficar antes da que valia (README, decisão 119).
+    /// </summary>
+    public DateTimeOffset UltimaInclusaoEm =>
+        _itens.Where(i => !i.EhCasco).Select(i => i.IncluidoEm).DefaultIfEmpty(IniciadaEm).Max();
+
+    /// <summary>
+    /// O que a promoção da forma de pagamento daria se ela pagasse a venda inteira (F3-Q9, D80), sem mudar nada: o caixa
+    /// oferece "pagar tudo no PIX com 5%". Nulo quando não há o que oferecer: nenhuma promoção vigente da forma, outra forma
+    /// (ou parcelas) já lançada, a venda com mais bebida alcoólica do que o VA/VR pode pagar (MD 3.10.1), ou o total não cai
+    /// abaixo do de agora ou já foi pago.
+    /// </summary>
+    public OfertaFormaPagamento? PreverPromocaoDaForma(FormaPagamentoInfo forma, DateTimeOffset agora)
+    {
+        ArgumentNullException.ThrowIfNull(forma);
+        if (Status != StatusVenda.EmPagamento || _promocoes is null || forma.Fluxo == FluxoPagamento.Indisponivel
+            || !SoAVista(forma.Id) || !_promocoes.Lista.Any(p => DaForma(p, forma.Id) && p.ValeEm(agora, _fuso, LojaId)))
+        {
+            return null;
+        }
+
+        var foto = Fotografar();
+        try
+        {
+            _ = VoltarDoPrecoParcelado();
+            var antes = Total;
+            Recalcular(forma: new FormaDaVendaInteira(forma.Id, agora));
+            if (Total >= antes || Total <= Pago)
+            {
+                return null;
+            }
+
+            // Antes da maquininha: aceita, a oferta cobraria a venda inteira, e o lançamento recusaria o cartão já aprovado.
+            if (forma.RestringeIdadeMinima && Total - Pago > MaximoFormasRestritas())
+            {
+                return null;
+            }
+
+            var aplicadas = _promocoes.Lista
+                .Where(p => DaForma(p, forma.Id) && ItensAtivos.Any(i => i.PromocaoId == p.Id))
+                .Select(p => ((RegraPromocao.FormaPagamento)p.Regra).Percentual)
+                .Distinct()
+                .ToList();
+            return new OfertaFormaPagamento(
+                forma.Id, forma.Descricao, aplicadas.Count == 1 ? aplicadas[0] : null, agora, antes, Total, Total - Pago);
+        }
+        finally
+        {
+            Reverter(foto);
+        }
+    }
+
+    private bool SoAVista(Guid formaPagamentoId) =>
+        PagamentosAtivos.All(p => p.FormaPagamentoId == formaPagamentoId && p.Parcelas <= 1);
+
+    private static bool DaForma(Promocao promocao, Guid formaPagamentoId) =>
+        promocao.Regra is RegraPromocao.FormaPagamento f && f.FormaPagamentoId == formaPagamentoId;
+
+    /// <summary>
+    /// Entra com a promoção da oferta aceita, antes de lançar o pagamento que quita a venda. O total tem de ser o que o
+    /// operador viu: a maquininha ou o PIX já cobraram aquele valor.
+    /// </summary>
+    private void AplicarOferta(OfertaFormaPagamento oferta, FormaPagamentoInfo forma, int parcelas)
+    {
+        ExigirStatus(StatusVenda.EmPagamento, "lançar pagamento");
+        if (oferta.FormaPagamentoId != forma.Id || parcelas > 1 || !SoAVista(forma.Id))
+        {
+            throw new RegraNegocioException($"O desconto de {forma.Descricao} vale só com a venda inteira paga nela, à vista.");
+        }
+
+        _ = VoltarDoPrecoParcelado();
+        Recalcular(forma: new FormaDaVendaInteira(forma.Id, oferta.Em));
+        if (Total != oferta.TotalDepois)
+        {
+            throw new RegraNegocioException("O total da venda mudou: escolha a forma de pagamento de novo.");
+        }
+    }
+
+    /// <summary>
+    /// <c>desconto_promocao</c> e <c>promocao_id</c> de cada item pelo <see cref="MotorPromocao"/>. Não é desconto do operador:
+    /// fica fora do limite dele (12.3).
+    /// </summary>
+    private void AplicarPromocoes(FormaDaVendaInteira? forma)
+    {
+        _formaPromocao = null;
+        if (_promocoes is not { Lista.Count: > 0 } promocoes)
+        {
+            return;
+        }
+
+        var vigentes = promocoes.Lista
+            .Where(p => p.Regra is RegraPromocao.FormaPagamento
+                ? forma is not null && DaForma(p, forma.FormaPagamentoId) && p.ValeEm(forma.Em, _fuso, LojaId)
+                : p.ValeEm(promocoes.Em, _fuso, LojaId))
+            .ToList();
+        if (vigentes.Count == 0)
+        {
+            return;
+        }
+
+        var linhas = new List<LinhaPromocao>();
+        foreach (var item in ItensAtivos)
+        {
+            if (_produtos.TryGetValue(item.ProdutoId, out var registrado)
+                && LinhaPromocao.De(item, registrado.Produto.Tipo, new HashSet<Guid>(registrado.Produto.Categorias ?? [])) is { } linha)
+            {
+                linhas.Add(linha);
+            }
+        }
+
+        var resultado = MotorPromocao.AvaliarVigentes(linhas, vigentes);
+        foreach (var item in ItensAtivos)
+        {
+            if (resultado.Linhas.TryGetValue(item.Sequencia, out var desconto))
+            {
+                item.DescontoPromocao = desconto.Valor;
+                item.PromocaoId = desconto.PromocaoId;
+            }
+        }
+
+        if (forma is not null && resultado.Aplicadas.Any(a => a.Promocao.Regra is RegraPromocao.FormaPagamento))
+        {
+            _formaPromocao = forma.FormaPagamentoId;
+        }
+    }
+
     // ---------------------------------------------------------------- cálculo
 
     /// <summary>
@@ -3371,9 +3582,35 @@ public sealed class Venda
     /// Inclusão ou aumento de quantidade (decisão 27): o desconto no total em R$ é reduzido ao teto aceito se o preço das
     /// linhas cair (atacado, mix). Ao diminuir/cancelar, o % que sobe é recusado (decisão 11), não ajustado.
     /// </param>
-    private void Recalcular(bool ajustarDescontoTotalAoTeto = false)
+    /// <param name="promocoes">O instante das promoções (<see cref="ModoPromocoes"/>).</param>
+    /// <param name="forma">A forma que paga a venda inteira e o instante dela; só no <see cref="ModoPromocoes.UltimaInclusao"/>.</param>
+    private void Recalcular(
+        bool ajustarDescontoTotalAoTeto = false,
+        ModoPromocoes promocoes = ModoPromocoes.UltimaInclusao,
+        FormaDaVendaInteira? forma = null)
     {
+        if (promocoes == ModoPromocoes.Agora)
+        {
+            _promocoes = _promocoesDeAgora ?? _promocoes;
+        }
+
+        var reavaliar = promocoes != ModoPromocoes.Manter && ReavaliaPromocoes;
+        if (reavaliar)
+        {
+            // Antes dos preços: o desconto do operador é medido sobre o valor da linha, não sobre o que a promoção deixou.
+            foreach (var item in _itens.Where(i => !i.Cancelado && _produtos.ContainsKey(i.ProdutoId)))
+            {
+                item.DescontoPromocao = 0m;
+                item.PromocaoId = null;
+            }
+        }
+
         Reprecificar();
+        if (reavaliar)
+        {
+            AplicarPromocoes(forma);
+        }
+
         var ativos = ItensAtivos.ToList();
         QtdItens = ativos.Count;
         SubtotalBruto = ativos.Sum(i => i.ValorBruto);
@@ -3614,7 +3851,7 @@ public sealed class Venda
             Status, StatusFiscal, DiaOperacional, DescontoTotal, DescontoTotalPct, DescontoTotalOrigem, AcrescimoTotal,
             FinalizadaEm, CanceladaEm, CanceladaPorId, CancelamentoAutorizadoPorId, MotivoCancelamento, CancelamentoOrigem,
             EventoFinalizacaoId, _tetoDescontoTotalPct, ClienteId, CpfCnpjNota, NomeNota, _descontoTotalOperador, TipoPreco,
-            TipoPrecoAntesParcelado));
+            TipoPrecoAntesParcelado, _promocoes, _formaPromocao));
 
     private void Reverter(Foto foto)
     {
@@ -3669,6 +3906,8 @@ public sealed class Venda
         NomeNota = c.NomeNota;
         TipoPreco = c.TipoPreco;
         TipoPrecoAntesParcelado = c.TipoPrecoAntesParcelado;
+        _promocoes = c.Promocoes;
+        _formaPromocao = c.FormaPromocao;
         RecalcularTotaisSemRateio();
     }
 
@@ -3717,7 +3956,9 @@ public sealed class Venda
         string? NomeNota,
         decimal DescontoTotalOperador,
         string TipoPreco,
-        string? TipoPrecoAntesParcelado);
+        string? TipoPrecoAntesParcelado,
+        PromocoesDaVenda? Promocoes,
+        Guid? FormaPromocao);
 
     private static void ValidarQuantidade(decimal quantidade, bool fracionavel)
     {

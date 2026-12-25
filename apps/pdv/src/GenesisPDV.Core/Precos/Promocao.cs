@@ -235,6 +235,9 @@ public sealed record LinhaPromocao(
     /// <summary>Tipos de produto que nunca recebem promoção: os de <c>TIPOS_PRODUTO_SEM_PROMOCAO</c> do shared.</summary>
     private static readonly HashSet<string> TiposSemPromocao = [TipoProduto.Kit, TipoProduto.Vasilhame, TipoProduto.MateriaPrima];
 
+    /// <summary>O tipo de produto que pode receber promoção.</summary>
+    public static bool TipoRecebe(string tipoProduto) => !TiposSemPromocao.Contains(tipoProduto);
+
     /// <summary>
     /// A linha do item da venda, ou nulo se ele nunca recebe promoção (Padrões da Fase 3): cancelado, componente de combo,
     /// casco, item de orçamento e preço manual. O atacado, o mix, o fardo, o parcelado e a etiqueta de balança recebem.

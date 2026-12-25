@@ -195,12 +195,12 @@ public class PesquisaTelasTests
         var servico = pdv.Servicos.GetRequiredService<ServicoVenda>();
 
         // O DUN do fardo de 12 (só números): o saldo é em latas, e a linha diz isso ("1.250 UN", não 1.250 fardos).
-        var fardo = Assert.Single(await servico.PesquisarAsync("17891149103109", soNumeros: true, Ct));
+        var fardo = Assert.Single(await servico.PesquisarAsync("17891149103109", soNumeros: true, ct: Ct));
         Assert.True(fardo.EhEmbalagem);
         Assert.Equal(("FD 12", 37.90m, "1.250 UN"), (fardo.Unidade, fardo.Preco, fardo.EstoqueTexto));
         Assert.Equal((null, null), (fardo.PrecoAtacado, fardo.PrecoPromocional));
         // A linha da unidade do mesmo produto: o número sozinho.
-        var lata = Assert.Single(await servico.PesquisarAsync("7891149103102", soNumeros: true, Ct));
+        var lata = Assert.Single(await servico.PesquisarAsync("7891149103102", soNumeros: true, ct: Ct));
         Assert.Equal(("UN", "1.250", 2.99m), (lata.Unidade, lata.EstoqueTexto, lata.PrecoPromocional));
     }
 

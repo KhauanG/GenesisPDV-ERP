@@ -44,7 +44,8 @@ public sealed class ServicoConsultaPrecos(
     ServicoVenda venda,
     SessaoTerminal sessao,
     IRelogio relogio,
-    ServicoImpressao impressao)
+    ServicoImpressao impressao,
+    PromocoesLocal promocoes)
 {
     /// <summary>O tipo da tabela na fila de impressão (<c>fila_impressao.tipo</c>).</summary>
     public const string DocumentoTabela = "tabela_precos";
@@ -92,6 +93,11 @@ public sealed class ServicoConsultaPrecos(
         var produto = resolvido.Produto;
         var (categoria, marca, localizacao) = await consultas.DetalhesAsync(produto.Id, ct);
         var precos = RegrasConsultaPreco.De(produto, sessao.Identidade?.LojaId ?? Guid.Empty, sessao.UsaPrecoVolume, categoria, marca, localizacao);
+        precos = precos with
+        {
+            Promocao = ServicoVenda.PromocaoDoProduto(
+                produto, await venda.PromocoesDeItemVigentesAsync(ct), precos.PromocionalDoCadastro(relogio.Agora) ?? precos.PrecoBase),
+        };
         EmbalagemExibida? embalagem = null;
         if (resolvido.Embalagem is { } lida)
         {
@@ -125,10 +131,18 @@ public sealed class ServicoConsultaPrecos(
         var usaPrecoVolume = sessao.UsaPrecoVolume;
         // O pai "Com variações" com variação ativa fica fora da tabela com a chave da recusa ligada (D140 item 12).
         var recusaComVariacoes = await venda.RecusaProdutoComVariacoesAsync(ct);
+        // F3-B36: a coluna "Promo." com a promoção de item vigente, só nos produtos que ela atinge.
+        var vigentes = await venda.PromocoesDeItemVigentesAsync(ct);
         return await Task.Run(async () =>
         {
+            var atingidos = await promocoes.ProdutosAtingidosAsync(vigentes, ct);
             var precos = await consultas.TabelaAsync(filtro, usaPrecoVolume, recusaComVariacoes, ct);
-            return (IReadOnlyList<LinhaTabelaPrecos>)precos.Select(p => RegrasConsultaPreco.Linha(p, agora)).ToList();
+            return (IReadOnlyList<LinhaTabelaPrecos>)precos
+                .Select(p => atingidos.TryGetValue(p.ProdutoId, out var categorias)
+                    ? p with { Promocao = PromocaoNaPrateleira.De(vigentes, p.ProdutoId, categorias, p.PromocionalDoCadastro(agora) ?? p.PrecoBase) }
+                    : p)
+                .Select(p => RegrasConsultaPreco.Linha(p, agora))
+                .ToList();
         }, ct);
     }
 

@@ -50,7 +50,7 @@ public sealed record EmbalagemExibida(string Sigla, decimal Fator, decimal Preco
 /// </summary>
 /// <param name="Varejo"><c>produtos.preco_venda</c> (o preço geral).</param>
 /// <param name="PrecoLoja"><c>produtos_lojas.preco_venda</c> da loja do terminal; nulo = vale o geral.</param>
-/// <param name="Promocional">O <c>preco_promocional</c> do cadastro (&gt; 0), com a vigência; a promoção do motor entra no F3-B36.</param>
+/// <param name="Promocional">O <c>preco_promocional</c> do cadastro (&gt; 0), com a vigência; a promoção do motor vem em <see cref="Promocao"/>.</param>
 /// <param name="Faixas">As faixas do produto que valem na loja (a da loja sobre a geral), vazias sem <c>pdv.usa_preco_volume</c>.</param>
 /// <param name="Mix">O grupo de preço por quantidade ativo do produto (o nome), ou nulo.</param>
 /// <param name="FaixasMix">As faixas do grupo no modo "grupo" (vazias no modo "produto" e sem <c>pdv.usa_preco_volume</c>).</param>
@@ -76,6 +76,9 @@ public sealed record PrecosProduto(
     string? Marca = null,
     string? Localizacao = null)
 {
+    /// <summary>As promoções do cadastro de promoções que valem agora (F3-B36); nulo sem nenhuma ou com <c>pdv.promocoes</c> desligada.</summary>
+    public PromocaoNaPrateleira? Promocao { get; init; }
+
     /// <summary>O varejo que vale na loja: o da loja, ou o geral (<see cref="ProdutoVenda.PrecoBase"/>).</summary>
     public decimal PrecoBase => PrecoLoja ?? Varejo;
 
@@ -89,10 +92,14 @@ public sealed record PrecosProduto(
         && (PromocaoFim is not { } fim || instante <= fim);
 
     /// <summary>
-    /// O promocional que a venda cobraria agora (vigente e menor que o varejo da loja, a mesma regra da coluna da pesquisa
-    /// F2): o da tabela de preços. Nulo fora disso.
+    /// O promocional que a venda cobraria agora em uma unidade (a mesma regra da coluna da pesquisa F2): o da tabela de
+    /// preços. É o preço com a <see cref="Promocao"/> ou, sem ela, o promocional do cadastro vigente e menor que o varejo da
+    /// loja. Nulo fora disso.
     /// </summary>
-    public decimal? PromocionalVigente(DateTimeOffset instante) =>
+    public decimal? PromocionalVigente(DateTimeOffset instante) => Promocao?.Preco ?? PromocionalDoCadastro(instante);
+
+    /// <summary>O promocional do cadastro do produto, vigente e menor que o varejo da loja.</summary>
+    public decimal? PromocionalDoCadastro(DateTimeOffset instante) =>
         PromocaoVigenteEm(instante) && Promocional < PrecoBase ? Promocional : null;
 }
 
@@ -314,7 +321,7 @@ public static class RegrasConsultaPreco
 
 /// <summary>
 /// Uma linha da tabela de preços (PDV 27.2; F3-B26) com o texto de cada coluna: varejo, loja, promocional vigente,
-/// atacado, faixas, mix e embalagens (vazias quando não há). A promoção do motor entra no F3-B36.
+/// atacado, faixas, mix e embalagens (vazias quando não há).
 /// </summary>
 public sealed record LinhaTabelaPrecos(
     PrecosProduto Precos,

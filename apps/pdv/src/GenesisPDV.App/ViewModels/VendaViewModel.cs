@@ -2497,7 +2497,8 @@ public sealed partial class VendaViewModel : ViewModelBase
                 continue;
             }
 
-            Itens.Add(new ItemLinhaViewModel(item, quemCancelou, _fuso, cascos: venda.ExigeCascos(item) ? venda.Cascos(item.Sequencia) : null));
+            Itens.Add(new ItemLinhaViewModel(item, quemCancelou, _fuso, cascos: venda.ExigeCascos(item) ? venda.Cascos(item.Sequencia) : null,
+                promocao: venda.PromocoesEmVigor?.Lista.FirstOrDefault(p => p.Id == item.PromocaoId)?.Nome));
         }
 
         CaixaLivre = false;

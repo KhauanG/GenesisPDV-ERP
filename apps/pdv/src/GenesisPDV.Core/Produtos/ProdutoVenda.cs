@@ -96,6 +96,12 @@ public sealed record ProdutoVenda(
     public int? BalancaPlu { get; init; }
 
     /// <summary>
+    /// As categorias do produto e as acima delas (<see cref="LinhaPromocao.CategoriasDosCaminhos"/>), para a promoção por
+    /// categoria (PDV 11.4; F3-B36). Entra no snapshot: a venda recuperada dá as mesmas promoções. Nula no snapshot antigo.
+    /// </summary>
+    public IReadOnlyList<Guid>? Categorias { get; init; }
+
+    /// <summary>
     /// <b>Pesável</b> (10.10, regra 5): <c>balanca_tipo = 'peso'</c> com unidade fracionável. Toda quantidade digitada
     /// dele é peso digitado (regra 6); o <c>peso</c> com unidade não fracionável vende por unidade, sem pedir peso.
     /// </summary>

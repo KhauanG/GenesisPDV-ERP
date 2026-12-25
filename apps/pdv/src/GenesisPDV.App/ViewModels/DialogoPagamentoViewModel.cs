@@ -91,7 +91,17 @@ public sealed partial class DialogoPagamentoViewModel : DialogoViewModel
     [ObservableProperty]
     public partial string RotuloValor { get; set; } = "Valor (R$)";
 
-    partial void OnValorRecebidoChanged(string value) => PreverTroco();
+    /// <summary>
+    /// O operador digitou o valor (falso = é o falta que a tela sugeriu): na oferta da forma no dinheiro, só o digitado é o que
+    /// o cliente entregou, e o que passa do total novo vira troco (F3-B36).
+    /// </summary>
+    private bool _valorDigitado;
+
+    partial void OnValorRecebidoChanged(string value)
+    {
+        _valorDigitado = true;
+        PreverTroco();
+    }
 
     private void PreverTroco()
     {
@@ -123,6 +133,7 @@ public sealed partial class DialogoPagamentoViewModel : DialogoViewModel
         FormaSelecionada = linha;
         RotuloValor = linha?.Forma.DaTroco == true ? "Valor recebido (R$)" : "Valor (R$)";
         ValorRecebido = NumeroBr.Dinheiro(linha?.Forma.SempreZeradoNoPdv == true ? 0m : VendaAtual.Falta);
+        _valorDigitado = false;
         PreverTroco();
         if (Formas.Count == 0)
         {
@@ -176,8 +187,27 @@ public sealed partial class DialogoPagamentoViewModel : DialogoViewModel
 
         var valor = LerNumero(ValorRecebido, "Informe o valor, por exemplo 50,00.");
         VendaAtual.PreverPagamento(forma, valor);
+        if (Venda.ServicoVenda.OfertaDaForma(forma) is { } oferta)
+        {
+            Venda.AbrirDialogo(new DialogoOfertaFormaViewModel(Venda, this, forma, valor, _valorDigitado, oferta));
+            return;
+        }
+
+        await SeguirAsync(forma, valor);
+    }
+
+    /// <summary>
+    /// Depois do valor (e da resposta à oferta da forma, F3-B36): a maquininha, o PIX ou o lançamento direto. Com a
+    /// <paramref name="oferta"/> aceita, o cartão é à vista e o <paramref name="valor"/> já é o do total com o desconto.
+    /// </summary>
+    public async Task SeguirAsync(FormaPagamentoInfo forma, decimal valor, OfertaFormaPagamento? oferta = null)
+    {
+        ArgumentNullException.ThrowIfNull(forma);
         switch (forma.Fluxo)
         {
+            case FluxoPagamento.Pos when oferta is not null:
+                Venda.AbrirDialogo(new DialogoPosViewModel(Venda, this, forma, valor, parcelasEscolhidas: 1, oferta: oferta));
+                return;
             case FluxoPagamento.Pos when DialogoParcelasViewModel.EscolheParcelas(forma) && Venda.PrecoParceladoDisponivel:
                 // O crédito que parcela (F3-B18): as parcelas vêm antes da maquininha, porque o preço parcelado muda o valor.
                 Venda.AbrirDialogo(new DialogoParcelasViewModel(Venda, this, forma, valor));
@@ -186,12 +216,12 @@ public sealed partial class DialogoPagamentoViewModel : DialogoViewModel
                 Venda.AbrirDialogo(new DialogoPosViewModel(Venda, this, forma, valor));
                 return;
             case FluxoPagamento.PixManual:
-                var pix = new DialogoPixViewModel(Venda, this, forma, valor);
+                var pix = new DialogoPixViewModel(Venda, this, forma, valor, oferta);
                 await pix.CarregarAsync();
                 Venda.AbrirDialogo(pix);
                 return;
             default:
-                await LancarAsync(forma, valor, null, null);
+                await LancarAsync(forma, valor, null, null, oferta);
                 return;
         }
     }
@@ -200,19 +230,20 @@ public sealed partial class DialogoPagamentoViewModel : DialogoViewModel
     /// Lança na forma, pedindo antes a liberação quando ela exige (PIX manual, forma com supervisor); quitado, finaliza.
     /// Senão volta a esta tela com o saldo novo.
     /// </summary>
-    public async Task LancarAsync(FormaPagamentoInfo forma, decimal valor, DetalhePagamento? detalhe, ConfirmacaoPix? pix)
+    public async Task LancarAsync(
+        FormaPagamentoInfo forma, decimal valor, DetalhePagamento? detalhe, ConfirmacaoPix? pix, OfertaFormaPagamento? oferta = null)
     {
         ArgumentNullException.ThrowIfNull(forma);
         if (Venda.ServicoVenda.PermissaoParaLancar(forma) is { } permissao)
         {
             // A liberação negada (ou o lançamento recusado depois dela) fecha a tela: o preço parcelado confirmado para este
             // cartão não fica na venda sem o pagamento parcelado (F3-B18).
-            Venda.PedirLiberacao(permissao, $"{forma.Descricao} de R$ {NumeroBr.Dinheiro(valor)}", concedida => EfetivarAsync(forma, valor, detalhe, pix, concedida),
+            Venda.PedirLiberacao(permissao, $"{forma.Descricao} de R$ {NumeroBr.Dinheiro(valor)}", concedida => EfetivarAsync(forma, valor, detalhe, pix, concedida, oferta),
                 aoDesistir: () => SairDoParceladoSemPagamentoAsync());
             return;
         }
 
-        await EfetivarAsync(forma, valor, detalhe, pix, null);
+        await EfetivarAsync(forma, valor, detalhe, pix, null, oferta);
     }
 
     /// <summary>
@@ -230,9 +261,10 @@ public sealed partial class DialogoPagamentoViewModel : DialogoViewModel
         return true;
     }
 
-    private async Task EfetivarAsync(FormaPagamentoInfo forma, decimal valor, DetalhePagamento? detalhe, ConfirmacaoPix? pix, LiberacaoConcedida? liberacao)
+    private async Task EfetivarAsync(
+        FormaPagamentoInfo forma, decimal valor, DetalhePagamento? detalhe, ConfirmacaoPix? pix, LiberacaoConcedida? liberacao, OfertaFormaPagamento? oferta)
     {
-        var finalizacao = await Venda.ServicoVenda.LancarPagamentoAsync(forma, valor, detalhe, pix, liberacao);
+        var finalizacao = await Venda.ServicoVenda.LancarPagamentoAsync(forma, valor, detalhe, pix, liberacao, oferta);
         if (finalizacao is not null)
         {
             Venda.VendaFinalizada(finalizacao);
@@ -264,9 +296,9 @@ public sealed partial class DialogoPagamentoViewModel : DialogoViewModel
             return;
         }
 
+        // O pagamento com a promoção da forma sai com ela (F3-B36): os itens da tela mudam também.
         await Venda.ServicoVenda.RemoverPagamentoAsync(ultimo.Sequencia);
-        Atualizar();
-        Selecionar(FormaSelecionada);
+        Recarregar();
     }
 
     protected override async Task AoCancelarAsync()
@@ -375,6 +407,48 @@ public sealed partial class DialogoParcelasViewModel(VendaViewModel venda, Dialo
 }
 
 /// <summary>
+/// A oferta da promoção por forma de pagamento (PDV 11.4; F3-Q9, D80; Fase 3, F3-B36), antes da maquininha, do QR ou do
+/// lançamento: "Pagar tudo no PIX com 5%: total passa de R$ X para R$ Y". Enter paga a venda inteira na forma com o
+/// desconto; S segue com o valor digitado, sem ele; Esc volta à tela de pagamento sem lançar nada (28.3, 32.8).
+/// </summary>
+/// <param name="valorDigitado">O operador digitou o <paramref name="valor"/>; falso = é o falta que a tela sugeriu.</param>
+public sealed partial class DialogoOfertaFormaViewModel(
+    VendaViewModel venda, DialogoPagamentoViewModel pagamento, FormaPagamentoInfo forma, decimal valor, bool valorDigitado, OfertaFormaPagamento oferta)
+    : DialogoViewModel(venda)
+{
+    /// <summary>
+    /// O que é lançado com a oferta aceita: o falta novo ou, na forma que dá troco, o que o cliente entregou acima dele. O
+    /// valor que a tela sugeriu (o falta de antes) não é dinheiro entregue: dá lugar ao novo, sem troco.
+    /// </summary>
+    private decimal ValorComDesconto => forma.DaTroco && valorDigitado && valor > oferta.Falta ? valor : oferta.Falta;
+
+    public override string Titulo => $"Promoção · {forma.Descricao}";
+
+    public string Texto => $"Pagar tudo em {forma.Descricao}{(oferta.Percentual is { } pct ? $" com {pct.ToString("0.##", NumeroBr.Cultura)}%" : " com desconto")}: total passa de "
+                           + $"R$ {NumeroBr.Dinheiro(oferta.TotalAntes)} para R$ {NumeroBr.Dinheiro(oferta.TotalDepois)} (falta R$ {NumeroBr.Dinheiro(oferta.Falta)}).";
+
+    public string Condicao => "O desconto vale só com a venda inteira nesta forma, à vista.";
+
+    /// <summary>O recebido e o troco que o Enter vai lançar, antes de a venda finalizar; nulo na forma que não dá troco.</summary>
+    public string? Recebido => !forma.DaTroco ? null
+        : ValorComDesconto > oferta.Falta
+            ? $"Recebido R$ {NumeroBr.Dinheiro(ValorComDesconto)}: troco de R$ {NumeroBr.Dinheiro(ValorComDesconto - oferta.Falta)}."
+            : $"Recebido R$ {NumeroBr.Dinheiro(ValorComDesconto)}, sem troco. Se o cliente entregou mais, volte com Esc e digite o valor recebido.";
+
+    protected override Task AoConfirmarAsync() => pagamento.SeguirAsync(forma, ValorComDesconto, oferta);
+
+    /// <summary>S: lança o valor digitado, sem o desconto; a recusa do lançamento aparece aqui, como no Enter.</summary>
+    [RelayCommand]
+    private Task SeguirSemDescontoAsync() => Executar(() => pagamento.SeguirAsync(forma, valor));
+
+    protected override Task AoCancelarAsync()
+    {
+        Venda.AbrirDialogo(pagamento);
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>
 /// Cartão na maquininha (PDV 16.5; O9c do dono): "Passe o cartão na maquininha. Aprovado?" — Enter = sim, com a bandeira
 /// obrigatória (o número da lista), o NSU/CV e o código de autorização opcionais e as parcelas no crédito que parcela
 /// (informativas); Esc = não, volta ao pagamento. Com as parcelas já escolhidas (<see cref="DialogoParcelasViewModel"/>,
@@ -382,7 +456,7 @@ public sealed partial class DialogoParcelasViewModel(VendaViewModel venda, Dialo
 /// </summary>
 public sealed partial class DialogoPosViewModel(
     VendaViewModel venda, DialogoPagamentoViewModel pagamento, FormaPagamentoInfo forma, decimal valor, int? parcelasEscolhidas = null,
-    bool parceladoAplicado = false)
+    bool parceladoAplicado = false, OfertaFormaPagamento? oferta = null)
     : DialogoViewModel(venda)
 {
     public override string Titulo => $"{forma.Descricao} · R$ {NumeroBr.Dinheiro(valor)}"
@@ -419,7 +493,7 @@ public sealed partial class DialogoPosViewModel(
 
         var parcelas = int.TryParse(Parcelas, out var p) ? p : 0;
         var detalhe = RegrasFormaPagamento.ValidarPos(forma, codigo, Nsu, Autorizacao, parcelasEscolhidas ?? parcelas);
-        return pagamento.LancarAsync(forma, valor, detalhe, null);
+        return pagamento.LancarAsync(forma, valor, detalhe, null, oferta);
     }
 
     protected override async Task AoCancelarAsync()
@@ -436,7 +510,8 @@ public sealed partial class DialogoPosViewModel(
 /// sem QR — e a confirmação conferida no app/extrato do banco da loja, nunca no celular do cliente: nome de quem pagou e
 /// o horário que aparece lá. Com <c>pdv.pix_manual_exige_supervisor</c> (padrão), Enter pede a liberação.
 /// </summary>
-public sealed partial class DialogoPixViewModel(VendaViewModel venda, DialogoPagamentoViewModel pagamento, FormaPagamentoInfo forma, decimal valor)
+public sealed partial class DialogoPixViewModel(
+    VendaViewModel venda, DialogoPagamentoViewModel pagamento, FormaPagamentoInfo forma, decimal valor, OfertaFormaPagamento? oferta = null)
     : DialogoViewModel(venda)
 {
     private PixPreparado? _pix;
@@ -463,7 +538,7 @@ public sealed partial class DialogoPixViewModel(VendaViewModel venda, DialogoPag
 
     public async Task CarregarAsync()
     {
-        _pix = await Venda.ServicoVenda.PrepararPixAsync(forma, valor);
+        _pix = await Venda.ServicoVenda.PrepararPixAsync(forma, valor, oferta);
         CopiaECola = _pix.Qrcode;
         Qr = _pix.Qrcode is { } payload ? QrPix.Imagem(payload) : null;
         ChaveTexto = _pix.Chave is { } chave
@@ -502,7 +577,7 @@ public sealed partial class DialogoPixViewModel(VendaViewModel venda, DialogoPag
         var servico = Venda.ServicoVenda;
         var quando = RegrasFormaPagamento.HorarioDoBanco(Horario, servico.Agora, servico.Fuso);
         var (nome, pagaEm) = RegrasFormaPagamento.ValidarPix(PagadorNome, quando, servico.Agora, servico.Atual?.IniciadaEm);
-        return pagamento.LancarAsync(forma, pix.Valor, null, new ConfirmacaoPix(nome, pagaEm, pix.Qrcode ?? string.Empty, pix.Txid));
+        return pagamento.LancarAsync(forma, pix.Valor, null, new ConfirmacaoPix(nome, pagaEm, pix.Qrcode ?? string.Empty, pix.Txid), oferta);
     }
 
     protected override Task AoCancelarAsync()

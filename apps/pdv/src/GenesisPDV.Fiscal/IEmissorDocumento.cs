@@ -1,3 +1,4 @@
+using GenesisPDV.Core.Precos;
 using GenesisPDV.Core.Vendas;
 
 namespace GenesisPDV.Fiscal;
@@ -10,6 +11,7 @@ namespace GenesisPDV.Fiscal;
 /// </param>
 /// <param name="NomeVendedor">O vendedor da venda (PDV 15; F3-B28), na linha "Vendedor: X"; nulo = sem a linha.</param>
 /// <param name="RotuloVendedor">"Vendedor" ou "Atendente" (<c>pdv.atendente_ao_inves_vendedor</c>).</param>
+/// <param name="Promocoes">Os nomes das promoções dos itens (PDV 19.2; F3-B36); a que falta sai como "PROMOÇÃO".</param>
 public sealed record CabecalhoDocumento(
     string NomeLoja,
     string RazaoSocial,
@@ -24,7 +26,8 @@ public sealed record CabecalhoDocumento(
     string FusoHorario = Core.Comum.DiaOperacional.FusoPadrao,
     string? LogotipoSha256 = null,
     string? NomeVendedor = null,
-    string RotuloVendedor = "Vendedor");
+    string RotuloVendedor = "Vendedor",
+    IReadOnlyDictionary<Guid, NomePromocao>? Promocoes = null);
 
 /// <param name="StatusFiscal">Valor para <c>vendas.status_fiscal</c>.</param>
 /// <param name="Impressao">Documento pronto para a impressora (ESC/POS), que vai para a <c>fila_impressao</c>.</param>

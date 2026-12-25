@@ -264,6 +264,25 @@ public sealed partial class DialogoPesquisaViewModel : DialogoViewModel
 
     partial void OnFiltroChanged(string value) => _ = AtualizarAsync(value);
 
+    /// <summary>O filtro "Promoção" (<c>Tab</c>; PDV 10.3; F3-B36): só os produtos com preço ou promoção vigente agora.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FiltroTexto))]
+    public partial bool SoPromocao { get; set; }
+
+    public string FiltroTexto => SoPromocao ? "Mostrar: Todos | [Promoção]" : "Mostrar: [Todos] | Promoção";
+
+    /// <summary>Os produtos em promoção de quando o filtro foi ligado: a lista não muda a cada letra digitada.</summary>
+    private IReadOnlyCollection<Guid>? _emPromocao;
+
+    [RelayCommand]
+    private async Task AlternarPromocao()
+    {
+        var ligar = !SoPromocao;
+        var emPromocao = ligar ? await Venda.ServicoVenda.ProdutosEmPromocaoAsync() : null;
+        (_emPromocao, SoPromocao) = (emPromocao, ligar);
+        await AtualizarAsync(Filtro);
+    }
+
     public async Task AtualizarAsync(string filtro)
     {
         var consulta = ++_consulta;
@@ -271,10 +290,10 @@ public sealed partial class DialogoPesquisaViewModel : DialogoViewModel
         string? erro;
         try
         {
-            lista = await Venda.ServicoVenda.PesquisarAsync(filtro ?? string.Empty, SoNumeros);
+            lista = await Venda.ServicoVenda.PesquisarAsync(filtro ?? string.Empty, SoNumeros, _emPromocao);
             erro = SoNumeros && lista.Count == 0 && !string.IsNullOrWhiteSpace(filtro)
                 ? $"Nenhum produto com os números {filtro.Trim()}: confira e corrija, ou Esc volta."
-                : null;
+                : SoPromocao && lista.Count == 0 ? "Nenhum produto em promoção com este texto: Tab mostra todos." : null;
         }
         catch (RegraNegocioException e)
         {

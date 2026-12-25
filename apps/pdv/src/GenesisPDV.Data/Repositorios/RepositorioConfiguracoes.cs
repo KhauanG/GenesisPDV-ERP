@@ -122,6 +122,12 @@ public static class ChavesConfiguracao
     public const string AlteraPrecoPdv = "pdv.altera_preco_pdv";
 
     /// <summary>
+    /// Aplica as promoções do cadastro no caixa (PDV 11.4; ERP 8.8; Fase 3, F3-B36; por loja, padrão desligada). O ERP só
+    /// deixa ligar com todos os caixas na versão que as aplica (a trava do F3-B12).
+    /// </summary>
+    public const string Promocoes = "pdv.promocoes";
+
+    /// <summary>
     /// Limite do preço digitado (PDV 10.4, 10.5; padrão R$ 9.999,99): acima dele, o preço digitado e o alterado pedem uma
     /// confirmação (F3-B16). Vazio = sem limite.
     /// </summary>
@@ -213,6 +219,7 @@ public static class ChavesConfiguracao
         [ConsultaOutrasLojas] = true,
         [ExibeEstoqueBusca] = true,
         [AlteraPrecoPdv] = false,
+        [Promocoes] = false,
         [ExibeFotoProduto] = false,
         [ForcaEscolhaVendedor] = false,
         [SolicitaVendedorFinalizacao] = false,
