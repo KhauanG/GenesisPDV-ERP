@@ -132,7 +132,7 @@ function resumo(l: Linha, nomes: Nomes, sessao: SessaoErp): PromocaoResumo {
 /**
  * Promoções (Fase 3, F3-B34; ERP 8.8; MD 3.6.11; aplicadas pelo PDV 11.4 a partir da R4, com `pdv.promocoes` ligada):
  * o cadastro que desce inteiro no fluxo `catalogo`. Toda promoção muda o preço cobrado, então criar, editar e excluir
- * seguem a trava `geral.altera_preco_produto_erp`, como o cadastro do produto (README › decisões 222 e 254). A de
+ * seguem a trava `geral.altera_preco_produto_erp`, como o cadastro do produto (README › decisões 222 e 262). A de
  * algumas lojas só é alterada por quem tem acesso a todas elas: a regra é uma só para as lojas da promoção.
  */
 @Controller('promocoes')

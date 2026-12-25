@@ -6,7 +6,7 @@ export const MENSAGEM_ALTERAR_PRECO = 'Alterar preço no ERP exige "Produtos: Al
 
 /**
  * A sessão muda o preço cobrado pelo ERP? Com `geral.altera_preco_produto_erp` = Não, só quem tem
- * `produtos.alterar_preco` (README › decisões 68, 208 e 254). A mesma regra no cadastro do produto
+ * `produtos.alterar_preco` (README › decisões 68, 208 e 262). A mesma regra no cadastro do produto
  * (`garantirAlterarPreco`, que ainda separa o que é preço do que não é) e nas promoções (`promocoes.controller.ts`, em
  * que tudo é preço).
  */

@@ -1236,7 +1236,7 @@ PDV-1.
 > coluna some), unidade, varejo da loja, atacado e o promocional vigente em destaque — os dois só quando a venda os
 > cobraria (menores que o varejo da linha, que pode ser o preço da loja; o combo sem atacado; vazios na linha da
 > embalagem). 50.000 produtos: ≈ 30 ms. Sem debounce: a resposta de um filtro já trocado é descartada. O `Tab`
-> alterna "Todos" e "Promoção" (F3-B36; README do PDV › decisão 119): os produtos com promoção de item ou promocional do
+> alterna "Todos" e "Promoção" (F3-B36; README do PDV › decisão 127): os produtos com promoção de item ou promocional do
 > cadastro vigente. **Pendente:** a opção "Com estoque" do desenho acima; fica nas lacunas conhecidas do README do PDV.
 - Mostra produtos inativos? Não.
 
@@ -2026,7 +2026,7 @@ Regras:
   −R$ 3,76" (a lei exige informar a diferença de preço por forma de pagamento).
 - O cupom lista cada promoção aplicada ("LEVE 3 PAGUE 2 – CERV BRAHMA −3,49").
 
-  Como o motor calcula (Fase 3, F3-B35; README do PDV › decisão 118; roadmap §16, D167, padrão até a confirmação do dono):
+  Como o motor calcula (Fase 3, F3-B35; README do PDV › decisão 126; roadmap §16, D167, padrão até a confirmação do dono):
   - **Faixas do % no item:** contam as unidades de todos os itens gatilho somadas (3 de um vinho e 3 de outro = 6), e o % da
     maior faixa alcançada vale para todas elas.
   - **Leve e pague:** as unidades são agrupadas do maior preço para o menor e as que sobram (as mais baratas) ficam sem
@@ -2044,7 +2044,7 @@ Regras:
   - **Não recebem promoção:** componente de combo, casco (cobrado junto do produto ou vendido avulso), item de orçamento e preço manual. Empate de desconto e de
     prioridade: a promoção mais antiga.
 
-  Como o caixa aplica (Fase 3, F3-B36; README do PDV › decisão 119; roadmap §16, D168, padrão até a confirmação do dono):
+  Como o caixa aplica (Fase 3, F3-B36; README do PDV › decisão 127; roadmap §16, D168, padrão até a confirmação do dono):
   - **Hora que vale:** a da última inclusão de item (ou aumento de quantidade). Cancelar, reduzir ou dar desconto refaz a
     conta com as mesmas promoções; a que venceu no meio da venda só sai na próxima inclusão (SYNC 16.2). Depois de
     uma queda ou da suspensão, vale a hora da última linha incluída.

@@ -8071,7 +8071,7 @@ automático e "Restaurar backup" já na 1C, sem cifra).
        lista por chave (com a mesma regra de visibilidade) e a mensagem no campo; nada é gravado. Na empresa, contam as
        lojas sem valor próprio válido; na loja, só ela, inclusive o "Herdar" que traz a empresa ligada. Desligar, e
        regravar o que já estava ligado, sempre passa. Só chaves booleanas têm trava (o `configuracoes.spec.ts`
-       confere): `pdv.vasilhame_comodato` e, desde o F3-B34 (decisão 254), `pdv.promocoes`, as duas na R4; o vale como
+       confere): `pdv.vasilhame_comodato` e, desde o F3-B34 (decisão 262), `pdv.promocoes`, as duas na R4; o vale como
        pagamento e a baixa interna são formas de pagamento (os blocos delas decidem a trava). Fica de fora, de
        propósito: o terminal ativado **depois** com um PDV antigo (a versão mínima do canal é quem segura a ativação),
        e por isso o ERP mostra o aviso também com a chave ligada.
@@ -9171,7 +9171,7 @@ automático e "Restaurar backup" já na 1C, sem cifra).
      `ftp`, com caminho, consulta, fragmento e usuário) e a recusa sem o estilo caminho. O download de ponta a ponta (Traefik v3.7.10, a imagem do ERP e o RustFS
      1.0.4) foi ensaiado na sessão (README de `infra/producao`, BV-B4); o teste local da stack é do BV-B6.
 
-254. **Cadastro de promoções** (Fase 3, F3-B34; ERP 8.8; MD 3.6.11; PDV 11.4; D78, D79, D80; escolhas na D166, padrão
+262. **Cadastro de promoções** (Fase 3, F3-B34; ERP 8.8; MD 3.6.11; PDV 11.4; D78, D79, D80; escolhas na D166, padrão
      até a confirmação do dono; `src/produtos/promocoes.controller.ts`, `promocoes-auditoria.ts`, `permissao-preco.ts`;
      `packages/shared/src/promocoes.ts`). Sem migração: as tabelas são da 0030 e as permissões da 0031.
      - **`parametros` por tipo:** gravado no formato do shared (`PARAMETROS_PROMOCAO`), que é o que desce ao caixa no

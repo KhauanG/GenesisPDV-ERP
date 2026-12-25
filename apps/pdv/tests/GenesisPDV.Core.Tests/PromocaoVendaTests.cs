@@ -595,7 +595,7 @@ public class PromocaoVendaTests
     }
 
     /// <summary>
-    /// O limite conhecido (README, decisão 119): o aumento da quantidade não muda o <c>incluido_em</c>. A volta mantém o
+    /// O limite conhecido (README, decisão 127): o aumento da quantidade não muda o <c>incluido_em</c>. A volta mantém o
     /// desconto gravado; a mudança seguinte mede a hora da linha, e a próxima inclusão acerta.
     /// </summary>
     [Fact]

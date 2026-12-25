@@ -1,5 +1,5 @@
 /**
- * Promoções no ERP (Fase 3, F3-B34; ERP 8.8; MD 3.6.11; README da API › decisão 254): o CRUD com versão (409) e
+ * Promoções no ERP (Fase 3, F3-B34; ERP 8.8; MD 3.6.11; README da API › decisão 262): o CRUD com versão (409) e
  * auditoria legível, as permissões e as lojas do usuário, a trava de preço (`geral.altera_preco_produto_erp`), a trava
  * dura da chave dos caixas, a promoção vigente do produto e a descida ao caixa pelo fluxo `catalogo`.
  */

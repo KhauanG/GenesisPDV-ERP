@@ -48,7 +48,7 @@ export const TIPOS_PROMOCAO_DISPONIVEIS: readonly TipoPromocao[] = TIPOS_PROMOCA
 
 /**
  * Tipos que mudam o preço cobrado: criar, editar ou excluir uma promoção deles segue a trava
- * `geral.altera_preco_produto_erp` (README da API › decisões 222 e 254). Hoje são todos; um tipo novo que não mude o
+ * `geral.altera_preco_produto_erp` (README da API › decisões 222 e 262). Hoje são todos; um tipo novo que não mude o
  * preço sai desta lista, e não o contrário.
  */
 export const TIPOS_PROMOCAO_MUDAM_PRECO: readonly TipoPromocao[] = TIPOS_PROMOCAO;

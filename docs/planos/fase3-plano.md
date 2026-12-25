@@ -1457,7 +1457,7 @@ corpo do PR-17.
 - **Testes:** zod; integração do CRUD (403, loja não permitida), da trava de preço (com a chave = Não, o Estoquista
   recebe 403 ao criar e ao editar a promoção; com `produtos.alterar_preco`, grava) e do pull; vitest.
 - **Pronto:** promoção cadastrada chega ao SQLite do caixa novo; os caixas antigos seguem vendendo.
-- [**Feito, verificado, commitado (F3-B34)** (README da API › decisão 254; README do ERP › decisão 109; roadmap §16, D166, padrão até a
+- [**Feito, verificado, commitado (F3-B34)** (README da API › decisão 262; README do ERP › decisão 116; roadmap §16, D166, padrão até a
   confirmação do dono): o contrato dos cinco tipos, com o combo promocional ainda não gravável (D78) e, por isso, a
   grade só com gatilhos de quantidade 1; a API `/promocoes`, com a trava de preço também no excluir; a tela, o bloco no
   produto e a chave `pdv.promocoes` com a trava dura. O e2e do PDV cria a promoção pela API e a confere no SQLite.]
@@ -1471,7 +1471,7 @@ corpo do PR-17.
 - **Migrações:** nenhuma.
 - **Testes:** de propriedade (Σ exata, líquido mínimo, determinístico); vigência, horário e dia; prioridade; vetores JSON.
 - **Pronto:** o motor isolado passa todos os vetores.
-- [**Feito, verificado, commitado (F3-B35)** (README do PDV › decisão 118; PDV 11.4 › "Como o motor calcula"; roadmap §16,
+- [**Feito, verificado, commitado (F3-B35)** (README do PDV › decisão 126; PDV 11.4 › "Como o motor calcula"; roadmap §16,
   D167, padrão até a confirmação do dono): `MotorPromocao.cs` e `Promocao.cs`, os vetores em
   `packages/shared/testes/precos/promocoes.vetores.json` e os testes de propriedade. Quem o chama é a venda (F3-B36), que
   carrega o espelho, confere `pdv.promocoes`, informa a forma que paga a venda inteira e grava o desconto nos itens.]
@@ -1488,7 +1488,7 @@ corpo do PR-17.
   promoção; **medida da inclusão de item** com o motor (meta da PDV 32.4: < 150 ms p95 com 50 mil produtos e 200 promoções vigentes,
   medida de referência na sessão e repetida no caixa da Treino); TelasTests.
 - **Pronto:** os critérios 11.5 de promoção no caixa de teste; a medida registrada no README do PDV.
-- [**Feito, verificado, commitado (F3-B36)** (README do PDV › decisão 119; PDV 11.4 › "Como o caixa aplica";
+- [**Feito, verificado, commitado (F3-B36)** (README do PDV › decisão 127; PDV 11.4 › "Como o caixa aplica";
   roadmap §16, D168, padrão até a confirmação do dono): a chave `pdv.promocoes` no caixa, as promoções na venda, a oferta
   "pagar tudo no PIX com 5%", o cupom, o filtro `Tab` da pesquisa F2 e o promocional vigente na consulta e na tabela. Medida
   na sessão: mediana de 57 a 62 ms e p95 de 95 a 110 ms por item. Falta repetir a medida no caixa da loja Treino.]

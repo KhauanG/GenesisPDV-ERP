@@ -2076,7 +2076,7 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     grupo inteiro) e `EmConstrucao.test.tsx` (pela rota real: o Financeiro geral com "Previsão: Depois da Fase 4." sem o
     "do roadmap" e a Comissão com "Quando a loja usar vendedor"; todo item não entregue com a previsão preenchida).
 
-109. **Tela de Promoções** (Fase 3, F3-B34; ERP 8.8; README da API › decisão 254; D166, padrão até a confirmação do
+116. **Tela de Promoções** (Fase 3, F3-B34; ERP 8.8; README da API › decisão 262; D166, padrão até a confirmação do
     dono; `src/paginas/produtos/Promocoes.tsx`). Listagem com Nome, Tipo (e a regra numa frase: "Leve 3, pague 2"),
     Situação, Vigência, Dias e horário, Lojas, Prioridade e Acumulativa; o "Ativo" da especificação é a situação
     "Inativa".

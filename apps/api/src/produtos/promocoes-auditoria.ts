@@ -1,5 +1,5 @@
 /**
- * Auditoria legível das promoções (F3-B34; ERP 8.8, 17.2; README › decisão 254): `antes` e `depois` com os nomes no
+ * Auditoria legível das promoções (F3-B34; ERP 8.8, 17.2; README › decisão 262): `antes` e `depois` com os nomes no
  * lugar dos ids (o tipo, a regra numa frase, as lojas, os itens) e o texto do que mudou em `descricao`. Puro.
  *
  * As lojas vão em `antes`/`depois` como `{lojaId, nome}`, que a leitura filtra pelas lojas de quem consulta

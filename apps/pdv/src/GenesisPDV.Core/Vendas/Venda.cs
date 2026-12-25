@@ -87,7 +87,7 @@ public sealed class Venda
     /// Teto (%) do desconto no total em R$ dado pelo operador: o limite dele ou o % já aceito (liberado), o que for maior.
     /// Um recálculo de preço (atacado, mix) que faça o mesmo R$ passar desse % reduz o desconto (decisão 27). Vale também
     /// para o desconto em %: a promoção encolhe a base dele e não conta no limite, então o mesmo % pode passar do teto
-    /// quando a base volta a crescer (decisão 119).
+    /// quando a base volta a crescer (decisão 127).
     /// </summary>
     private decimal? _tetoDescontoTotalPct;
 
@@ -366,7 +366,7 @@ public sealed class Venda
     /// desses produtos ficam com o preço fixo (não são recalculadas), para o cliente nunca pagar o preço novo por elas.
     /// </param>
     /// <param name="usaPrecoVolume"><c>pdv.usa_preco_volume</c> da loja (a venda gravada não guarda a chave).</param>
-    /// <param name="limiteOperadorPct">Limite de desconto do operador: teto dos descontos já aceitos (decisões 27 e 119).</param>
+    /// <param name="limiteOperadorPct">Limite de desconto do operador: teto dos descontos já aceitos (decisões 27 e 127).</param>
     public void RegistrarProdutos(
         IEnumerable<ProdutoRegistrado> snapshots,
         IEnumerable<ProdutoVenda>? semSnapshot,
@@ -3457,7 +3457,7 @@ public sealed class Venda
     /// <summary>
     /// A hora da última linha incluída (a venda sem itens, a do início), para a venda que volta de uma queda ou da suspensão.
     /// A linha do casco não conta: cobrar os cascos não é inclusão. O aumento da quantidade não muda o <see cref="ItemVenda.IncluidoEm"/>
-    /// da linha, então a hora pode ficar antes da que valia (README, decisão 119).
+    /// da linha, então a hora pode ficar antes da que valia (README, decisão 127).
     /// </summary>
     public DateTimeOffset UltimaInclusaoEm =>
         _itens.Where(i => !i.EhCasco).Select(i => i.IncluidoEm).DefaultIfEmpty(IniciadaEm).Max();
@@ -3600,7 +3600,7 @@ public sealed class Venda
     /// </param>
     /// <param name="limiteConferidoDepois">
     /// Diminuir ou cancelar: quem chama recusa a operação que passa do limite (<see cref="ExigirLimiteMantido"/>), então o
-    /// desconto no total em % não é ajustado aqui. Nos demais recálculos ele nunca passa do teto (decisão 119).
+    /// desconto no total em % não é ajustado aqui. Nos demais recálculos ele nunca passa do teto (decisão 127).
     /// </param>
     /// <param name="promocoes">O instante das promoções (<see cref="ModoPromocoes"/>).</param>
     /// <param name="forma">A forma que paga a venda inteira e o instante dela; só no <see cref="ModoPromocoes.UltimaInclusao"/>.</param>

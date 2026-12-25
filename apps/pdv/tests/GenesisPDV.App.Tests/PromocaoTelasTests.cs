@@ -728,7 +728,7 @@ public class PromocaoTelasTests
         Assert.All(servico.Atual.Itens, i => Assert.True(i.DescontoPromocao > 0m));
         var (mediana, p95) = (tempos.Order().ElementAt(50), tempos.Order().ElementAt(94));
         TestContext.Current.TestOutputHelper?.WriteLine($"inclusão: mediana {mediana.TotalMilliseconds:F1} ms, p95 {p95.TotalMilliseconds:F1} ms");
-        // A máquina dos testes é dividida com outros processos: vale a mediana, e o p95 fica na saída (README, decisão 119).
+        // A máquina dos testes é dividida com outros processos: vale a mediana, e o p95 fica na saída (README, decisão 127).
         Assert.True(mediana < TetoInclusao, $"mediana {mediana.TotalMilliseconds:F1} ms");
     }
 
