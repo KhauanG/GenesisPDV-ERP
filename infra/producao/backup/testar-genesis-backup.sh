@@ -2244,21 +2244,28 @@ r=0
 ) || r=$?
 [ "$r" = 1 ] && grep -q "FALHOU dia $D4: " "$T/log" && ! grep -q 'Se a VPS foi invadida' "$T/log" || falha "o reenvio sem resposta virou aviso de invasão: $r $(cat "$T/log")"
 rodar_externa agora || falha "depois do reenvio sem resposta: $(cat "$T/log")"
-# A rodada morta por TERM (o teto da rodada, a implantação) logo depois de reenviar o que mudou de tamanho lá fora: o aviso
-# já saiu, no log e com o I no diário, e a rodada seguinte o leva ao estado.
+# A rodada morta por TERM (o teto da rodada, a implantação) no envio de outro arquivo, depois de reenviar (e registrar) o
+# que mudou de tamanho lá fora: o aviso já saiu, no log e com o I no diário, e a rodada seguinte o leva ao estado sem
+# outro I (que ficaria depois do E do reenvio, e a cópia boa iria de novo à toa).
 printf x >>"$T/externa/$f"
+por_objeto "$T/bucket" emp/1001/g4.jpg 'foto g4' image/jpeg
 r=0
 (
   eval "enviar_externo_duble() $(declare -f enviar_externo | tail -n +2)"
   enviar_externo() {
-    enviar_externo_duble "$@" || return
-    kill -TERM "$BASHPID"
+    [[ $2 != */g4.jpg.age ]] || kill -TERM "$BASHPID"
+    enviar_externo_duble "$@"
   }
   rodar_externa agora
 ) || r=$?
 [ "$r" = 143 ] && grep -q "ATENÇÃO: a cópia $f lá fora não é mais a que foi enviada" "$T/log" &&
-  grep -qF "I"$'\t'"$f"$'\t' "$T/trabalho/registro-da-copia.diario" || falha "a rodada morta perdeu o aviso do tamanho: $r $(cat "$T/log")"
+  grep -qF "I"$'\t'"$f"$'\t' "$T/trabalho/registro-da-copia.diario" &&
+  grep -qF "E"$'\t'"$f"$'\t' "$T/trabalho/registro-da-copia.diario" ||
+  falha "a rodada morta perdeu o aviso do tamanho: $r $(cat "$T/log")"
+antes=$(puts_fora "$f" | grep -c . || true)
 avisou "a cópia $f lá fora não é mais a que foi enviada"
+[ "$(puts_fora "$f" | grep -c . || true)" = "$antes" ] ||
+  falha "a cópia boa reenviada pela rodada morta foi de novo: $antes $(puts_fora "$f" | grep -c .)"
 # A mensal estragada lá fora (o mesmo tamanho), no mês que vai de novo, e o dump da VPS que falha depois do ja_fora: o
 # rodízio chega à mesma chave, e o aviso (com o I) sai uma vez só.
 kd=$(cd "$T/externa" && echo "mensais/${D4%-*}"/genesis_control.*.dump.age)

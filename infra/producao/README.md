@@ -3031,10 +3031,12 @@ ficaram com o faturamento suspenso, para containers na VPS).
   VPS, um envio sem resposta) só entra no rodízio da seguinte: a lista da rodada é lida no começo e ainda tem o sha256 do
   envio anterior, e comparar com ele acusava de invasão a própria cópia recém-enviada. Para a troca de verdade não passar
   calada nesse reenvio: o que está lá fora com um tamanho diferente do enviado (pela lista de versões; fora as diárias, que
-  não passam pelo rodízio e o `ja_fora` reenvia) vira aviso no começo da rodada, antes de qualquer envio, e vai de novo
-  já nela. Uma rodada morta no meio (o TERM do teto, a implantação) já deixou o aviso no log e a marca no diário do
-  registro, e a seguinte o repete para ele chegar ao `estado`. O dump de uma mensal que não confere na hora de refazer o mês
-  também avisa. Nenhum objeto é avisado duas vezes na mesma rodada (o que ela já avisou sai do rodízio dela).
+  não passam pelo rodízio: só são conferidas quando o dia vai de novo, e aí a que não confere é reenviada sem aviso) vira
+  aviso no começo da rodada, antes de qualquer envio, e vai de novo já nela. Uma rodada morta no meio (o TERM do teto, a
+  implantação) já deixou o aviso no log e a marca no diário do registro, e a seguinte repete o aviso para ele chegar ao
+  `estado`, sem marcar de novo (a cópia boa que aquela rodada já reenviou continua valendo). O dump de uma mensal que não
+  confere na hora de refazer o mês também avisa. Nenhum objeto é avisado duas vezes na mesma rodada (o que ela já avisou
+  sai do rodízio dela).
 - **Sem registro** (a primeira rodada numa VPS refeita, ou outro bucket), o que já está lá entra como herdado: uma linha
   `ATENÇÃO` no log, sem falha, mas também sem confiança (os dias da VPS e o mês vão de novo). O `baixar-arquivos` registra
   o que devolveu, para as fotos não irem todas outra vez. Se já havia registro e ele sumiu, é aviso (e o

@@ -1545,17 +1545,24 @@ avisar_diferente() {
 # põe por cima um do tamanho certo, e a rodada seguinte não teria como saber. Uma rodada morta no meio (o TERM do teto
 # da rodada, a implantação, um SIGKILL) já deixou o aviso no log e o I no diário; e o I que ficou no diário vira aviso de
 # novo aqui, porque o daquela rodada não chegou ao estado (se chegou e só o registro não foi gravado, avisa duas vezes).
-# As diárias ficam de fora do tamanho: não passam pelo rodízio, e o ja_fora as reenvia.
+# Esse I vira só aviso, sem outro I: o abrir_registro já o juntou ao registro, e um I novo ficaria depois do E do
+# reenvio que aquela rodada fez (a cópia boa deixaria de valer e iria de novo à toa). O tamanho vem primeiro: a chave
+# que está nas duas listas foi mexida de novo depois daquele reenvio, e ganha o I novo.
+# As diárias ficam de fora do tamanho: não passam pelo rodízio, e só o ja_fora as olha, quando o dia é copiado de novo
+# (aí a que não confere vai de novo, sem aviso); uma diária mexida no lugar num dia que já está lá não é vista.
 avisar_mexidas() {
-  local mexidas=$TRABALHO/mexidas.lst chave n primeira
-  {
-    awk -F'\t' 'NR > 1 && NF == 8 && $1 == "I" { print $2 }' "$REGISTRO_DIARIO"
-    awk -F'\t' -v d="$EXTERNA_DIARIOS/" 'index($1, d) != 1 && $6 != "" && $6 != "-" && $6 != "0" && $4 != $6 { print $1 }' \
-      "$VALIDOS" | tee "$mexidas.tamanho"
-  } | LC_ALL=C sort -u >"$mexidas"
-  n=0 primeira=''
+  local mexidas=$TRABALHO/mexidas.lst chave n=0 primeira=''
+  awk -F'\t' -v d="$EXTERNA_DIARIOS/" 'index($1, d) != 1 && $6 != "" && $6 != "-" && $6 != "0" && $4 != $6 { print $1 }' \
+    "$VALIDOS" >"$mexidas.tamanho"
+  awk -F'\t' 'NR > 1 && NF == 8 && $1 == "I" { print $2 }' "$REGISTRO_DIARIO" | LC_ALL=C sort -u >"$mexidas"
   while IFS= read -r chave; do
     marcar_diferente "$chave" || continue
+    n=$((n + 1))
+    primeira=${primeira:-$chave}
+  done <"$mexidas.tamanho"
+  while IFS= read -r chave; do
+    ! grep -qxF -- "$chave" "$AVISADAS" || continue
+    printf '%s\n' "$chave" >>"$AVISADAS"
     n=$((n + 1))
     primeira=${primeira:-$chave}
   done <"$mexidas"
