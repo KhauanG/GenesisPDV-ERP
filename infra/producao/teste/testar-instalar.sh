@@ -140,6 +140,23 @@ rodar
 ! grep 'ATENÇÃO' <<<"$SAIDA" | grep -qv 'sem token de monitoramento' || falha "a terceira execução não deveria avisar nada: $SAIDA"
 confere "na execução seguinte, o genesis-servicos.env nasce (600, senha hexadecimal, a chave própria da API no RustFS e não a raiz, o endpoint público do domínio conferido); depois, nada muda e nada avisa"
 
+# --- BV-B5: a cópia fora da VPS é opcional: sem ela só uma linha; pela metade avisa o que falta; nunca muda o arquivo ---
+grep -q 'cópia fora da VPS ainda não configurada' <<<"$SAIDA" || falha "sem a linha da cópia fora da VPS: $SAIDA"
+copia=$SEGREDOS/genesis-copia-externa.env
+printf 'COPIA_EXTERNA_%s\n' ENDPOINT=https://s3.exemplo.invalid BUCKET=b CHAVE_ID=i CHAVE_SECRETA=segredo-da-copia >"$copia"
+chmod 644 "$copia"
+antes=$(sha256sum "$copia")
+rodar
+[ "$CODIGO" = 0 ] && grep -q 'ATENÇÃO: cópia fora da VPS parada: faltam COPIA_EXTERNA_DESTINATARIO em' <<<"$SAIDA" ||
+  falha "configuração pela metade deveria só avisar ($CODIGO): $SAIDA"
+[ "$(sha256sum "$copia")" = "$antes" ] && [ "$(stat -c %a "$copia")" = 600 ] || falha "o instalar.sh mudou o $copia ou deixou sem 600"
+echo COPIA_EXTERNA_DESTINATARIO=age1teste >>"$copia"
+rodar
+[ "$CODIGO" = 0 ] && grep -q 'cópia fora da VPS configurada' <<<"$SAIDA" || falha "configuração completa: $SAIDA"
+! grep -q segredo-da-copia <<<"$SAIDA" || falha "a chave da cópia apareceu na saída"
+rm "$copia"
+confere "cópia fora da VPS: opcional; pela metade avisa o que falta sem parar; 600, nunca alterada nem impressa"
+
 # --- BV-B8: o genesis-servicos.env de antes, com a chave raiz do RustFS, ganha a chave própria da API -----------------
 # Só as duas linhas das chaves mudam: o DATABASE_URL, as outras linhas e os comentários ficam como estão.
 cp "$SERVICOS" "$T/servicos-novo"

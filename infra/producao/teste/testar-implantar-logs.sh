@@ -15,9 +15,13 @@
 # genesis-servicos.env (a migração pendente), a do banco vazio (no `implantar` e no `tarefa`) e o
 # GENESIS_BANCO_NOVO=1, a recusa da versão do tempo do Cloud SQL (no `implantar` e no `voltar`) e a falta de volta
 # automática para ela.
+# E a cópia fora da VPS (banco-na-vps BV-B5; README › Cópia fora da VPS): os comandos sem a trava, a recusa sem a
+# configuração, e o `copia-externa configurar` num terminal de mentira (python3), que não grava nada quando a chave
+# colada de volta não é a que apareceu ou o teste no Backblaze falha, nunca deixa a chave de abrir as cópias num
+# arquivo nem na linha de comando, e recria só o genesis-backup.
 #
 #   bash infra/producao/teste/testar-implantar-logs.sh
-# Precisa de bash, coreutils e findutils (o CI roda no ubuntu-latest).
+# Precisa de bash, coreutils, findutils e python3 (o CI roda no ubuntu-latest).
 set -euo pipefail
 
 AQUI=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -85,6 +89,20 @@ case "$1" in
     ;;
   stats) echo 'genesis-api  412MiB / 1GiB  3.10%' ;;
   image) exit 0 ;;
+  # As ferramentas da cópia fora da VPS: o par da chave, a prova dela e o teste no bucket de fora.
+  run)
+    case " $* " in
+      *' --entrypoint age-keygen '*) printf '# public key: age1%058d\nAGE-SECRET-KEY-1DUBLE\n' 0 | tr 0 q ;;
+      *' conferir-chave '*) [ "$(cat)" = AGE-SECRET-KEY-1DUBLE ] ;;
+      *' copia-externa testar '*) [ ! -e "$DUBLE/copia-falha" ] ;;
+      *' copia-externa baixar '*)
+        # A cópia do mês traz o dia 05.
+        pasta=$(sed 's|.* -v \([^ ]*\):/saida .*|\1|' <<<"$*") dia=$(sed 's|.* baixar \([^ ]*\) .*|\1|' <<<"$*")
+        [ "${#dia}" = 10 ] || dia+=-05
+        mkdir -p "$pasta/$dia" && echo '{}' >"$pasta/$dia/manifesto.json"
+        ;;
+    esac
+    ;;
   volume) [ ! -e "$DUBLE/sem-volume" ] ;;
   exec)
     case " $* " in *' genesis-postgres psql '*) ;; *) exit 0 ;; esac
@@ -531,6 +549,104 @@ grep -qF "sem volta automática: a nuvem é do tempo do Cloud SQL" <<<"$saida" |
 [ "$(cat "$T/pasta/versoes/atual")" = nuvem ] || falha "a falha da v3 mudou a versão registrada"
 rm -f "$DUBLE/up-falha-v3"
 confere "versão do tempo do Cloud SQL: implantar e voltar recusam sem subir nada; a nova que falha não volta para ela"
+
+# --- Cópia fora da VPS (BV-B5) ---------------------------------------------------------------------------------------
+COPIA=$T/pasta/segredos/genesis-copia-externa.env
+cat >"$T/bin/id" <<'ID'
+#!/usr/bin/env bash
+if [ "${1:-}" = -u ]; then echo 0; else exec /usr/bin/id "$@"; fi
+ID
+printf '#!/usr/bin/env bash\n' >"$T/bin/chown"
+# A pasta do baixar é do usuário do container (o chown acima é de mentira).
+cat >"$T/bin/stat" <<'STAT'
+#!/usr/bin/env bash
+if [ "${1:-} ${2:-}" = '-c %u' ]; then echo 70; else exec /usr/bin/stat "$@"; fi
+STAT
+chmod +x "$T/bin/id" "$T/bin/chown" "$T/bin/stat"
+echo v2 >"$T/pasta/versoes/atual"
+# O configurar num terminal: "<pedaço da pergunta>=<resposta>"...; a tela em $TELA e a saída em $CODIGO.
+configurar() {
+  CODIGO=0
+  TELA=$(IMPLANTAR=$IMPLANTAR python3 - "$@" <<'PY'
+import os, pty, select, sys, time
+perguntas = [a.split("=", 1) for a in sys.argv[1:]]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp("bash", ["bash", os.environ["IMPLANTAR"], "copia-externa", "configurar"])
+tela, visto, fim = b"", 0, time.time() + 60
+while time.time() < fim:
+    if not select.select([fd], [], [], 1)[0]: continue
+    try: pedaco = os.read(fd, 65536)
+    except OSError: break
+    if not pedaco: break
+    tela += pedaco
+    while perguntas and perguntas[0][0].encode() in tela[visto:]:
+        visto = len(tela)
+        os.write(fd, (perguntas.pop(0)[1] + "\n").encode())
+else:
+    os.kill(pid, 9)
+sys.stdout.write(tela.decode("utf-8", "replace"))
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) if not perguntas else 99)
+PY
+  ) || CODIGO=$?
+}
+saida=$(implantar copia-externa estado 2>&1) && falha "copia-externa sem a configuração deveria falhar"
+grep -qF 'copia-externa configurar' <<<"$saida" || falha "sem a configuração, faltou dizer o que fazer: $saida"
+saida=$(implantar copia-externa configurar 2>&1 </dev/null) && falha "o configurar fora de um terminal deveria recusar"
+grep -qF 'rode num terminal da VPS' <<<"$saida" || falha "o configurar fora do terminal sem o motivo: $saida"
+implantar copia-externa outra >/dev/null 2>&1 && falha "subcomando desconhecido do copia-externa deveria falhar"
+grep -q 'implantar.sh copia-externa <configurar' <<<"$(implantar 2>/dev/null || true)" || falha "a ajuda não mostra o copia-externa"
+valores=('Endereço (=https://s3.exemplo.invalid' 'Bucket (=copia-de-teste' 'Identificação da chave=ID_DE_TESTE' 'Chave (COPIA=SEGREDO_DE_TESTE')
+: >"$DUBLE/chamadas"
+configurar "${valores[@]}" 'guardou no cofre=' 'Cole a chave=errada' 'Cole a chave=AGE-SECRET-KEY-1OUTRA' 'Cole a chave=errada'
+[ "$CODIGO" = 1 ] && grep -q 'não é a que apareceu na tela' <<<"$TELA" || falha "a chave colada errada deveria parar ($CODIGO): $TELA"
+touch "$DUBLE/copia-falha"
+configurar "${valores[@]}" 'guardou no cofre=' 'Cole a chave=AGE-SECRET-KEY-1DUBLE'
+[ "$CODIGO" = 1 ] && grep -q 'o teste falhou' <<<"$TELA" || falha "o teste que falha deveria parar ($CODIGO): $TELA"
+rm "$DUBLE/copia-falha"
+[ -z "$(find "$T/pasta/segredos" -name 'genesis-copia-externa*')" ] && ! grep -q '^compose ' "$DUBLE/chamadas" ||
+  falha "o configurar que falha gravou ou recriou algo"
+configurar "${valores[@]}" 'guardou no cofre=' 'Cole a chave=AGE-SECRET-KEY-1DUBLE'
+[ "$CODIGO" = 0 ] || falha "o configurar certo saiu $CODIGO: $TELA"
+! grep -q 'chave anterior do Backblaze' <<<"$TELA" || falha "a primeira configuração não tem chave anterior: $TELA"
+[ "$(stat -c %a "$COPIA")" = 600 ] && grep -qx 'COPIA_EXTERNA_CHAVE_SECRETA=SEGREDO_DE_TESTE' "$COPIA" &&
+  grep -qE '^COPIA_EXTERNA_DESTINATARIO=age1q{58}$' "$COPIA" || falha "configuração gravada errada: $(sed 's/SECRETA=.*/SECRETA=***/' "$COPIA")"
+! grep -q SEGREDO_DE_TESTE <<<"$TELA" || falha "a chave do Backblaze apareceu na tela"
+! grep -rq 'AGE-SECRET-KEY-1' "$T/pasta" "$DUBLE/chamadas" || falha "a chave de abrir as cópias ficou num arquivo ou na linha de comando"
+! grep -q SEGREDO_DE_TESTE "$DUBLE/chamadas" || falha "a chave do Backblaze passou pela linha de comando"
+grep -E '^compose ' "$DUBLE/chamadas" | grep -qv ' up -d --no-deps .*genesis-backup$' && falha "o configurar mexeu em mais que o genesis-backup"
+grep -q '^exec genesis-backup genesis-backup copia-externa agora$' "$DUBLE/chamadas" || falha "sem a primeira cópia"
+antes=$(sha256sum "$COPIA")
+touch "$DUBLE/copia-falha"
+configurar 'Endereço (=' 'Bucket (=' 'Identificação da chave=' 'Chave (COPIA=NOVA_DE_TESTE' 'Manter a mesma='
+rm "$DUBLE/copia-falha"
+[ "$CODIGO" = 1 ] && [ "$(sha256sum "$COPIA")" = "$antes" ] || falha "a troca que falha no teste deveria manter a configuração ($CODIGO)"
+# A chave do Backblaze trocada: diz qual apagar no site; a de abrir trocada: diz que tudo vai de novo.
+configurar 'Endereço (=' 'Bucket (=' 'Identificação da chave=ID_NOVO' 'Chave (COPIA=NOVA_DE_TESTE' 'Manter a mesma=n' 'guardou no cofre=' 'Cole a chave=AGE-SECRET-KEY-1DUBLE'
+[ "$CODIGO" = 0 ] && grep -q 'chave anterior do Backblaze (ID_DE_TESTE) ainda vale: apague-a' <<<"$TELA" && grep -q 'vão de novo, com a chave nova' <<<"$TELA" ||
+  falha "a troca das chaves sem o aviso ($CODIGO): $TELA"
+# baixar: o comando de restaurar já com o dia (o pedido, ou o de dentro da cópia do mês).
+mkdir -p "$T/de-fora/2026-11-02"
+echo '{}' >"$T/de-fora/2026-11-02/manifesto.json"
+for q in 2026-11-20 2026-11; do
+  saida=$(echo AGE-SECRET-KEY-1DUBLE | implantar copia-externa baixar $q "$T/de-fora" --ate 2026-12-01 2>&1) || falha "baixar $q: $saida"
+  grep -qE "restaurar 2026-11-(20|05) todos --pasta /resgate" <<<"$saida" && ! grep -q '<dia>' <<<"$saida" || falha "o comando de restaurar de $q sem o dia: $saida"
+done
+grep -q 'restaurar 2026-11-05 ' <<<"$saida" || falha "o dia da cópia do mês: $saida"
+grep -q 'copia-externa baixar 2026-11 /saida --ate 2026-12-01$' "$DUBLE/chamadas" || falha "o --ate do baixar não chegou: $(tail -n 3 "$DUBLE/chamadas")"
+implantar copia-externa baixar 2026-11-20 "$T/de-fora" --outra x >/dev/null 2>&1 </dev/null && falha "baixar com opção desconhecida deveria falhar"
+# Uma implantação em andamento não segura o estado da cópia.
+touch "$DUBLE/existe"
+exec 8>"$T/pasta/.implantacao.lock"
+flock -n 8
+: >"$DUBLE/chamadas"
+timeout 20 bash "$IMPLANTAR" copia-externa estado >/dev/null || falha "o copia-externa estado deveria rodar sem a trava"
+grep -qx 'exec genesis-backup genesis-backup copia-externa estado' "$DUBLE/chamadas" || falha "o estado não chegou ao genesis-backup"
+exec 8>&-
+implantar copia-externa listar --ate 2026-12-01 >/dev/null && grep -qx 'exec genesis-backup genesis-backup copia-externa listar --ate 2026-12-01' "$DUBLE/chamadas" ||
+  falha "o --ate do listar não chegou ao genesis-backup"
+implantar copia-externa estado --ate 2026-12-01 >/dev/null 2>&1 && falha "estado com --ate deveria falhar"
+confere "cópia fora da VPS: recusa sem configuração; configurar só grava com a chave conferida e o teste ok, sem segredo na tela, em arquivo ou na linha de comando; o estado não espera a trava; a chave trocada diz qual apagar; o baixar mostra o comando de restaurar com o dia"
 
 # --- Uso ------------------------------------------------------------------------------------------------------------
 implantar logs outra >/dev/null 2>&1 && falha "logs com subcomando desconhecido deveria falhar"

@@ -26,7 +26,8 @@
 #      a senha de antes); se já existe, confere o endpoint público e, se as ARMAZENAMENTO_CHAVE_* ainda forem a chave
 #      raiz (o arquivo de antes do BV-B8), troca só essas duas linhas por uma chave própria da API (o DATABASE_URL e o
 #      resto ficam como estão; o garantir-bucket da implantação cria o usuário no RustFS).
-#   5. Ajusta permissões: pasta de segredos 700; arquivos .env 600, root.
+#   5. Ajusta permissões: pasta de segredos 700; arquivos .env 600, root. Confere, sem mudar, a configuração da
+#      cópia fora da VPS (genesis-copia-externa.env, opcional; README › Cópia fora da VPS).
 #   6. Cria a pasta do instalador do PDV da página de download (/opt/genesis/download/pdv, root:101 750, arquivos 640:
 #      o nginx do genesis-web, uid/gid 101, só lê; README › Página de download do PDV) e a do estado público do vigia
 #      da implantação (/opt/genesis/download/implantacao, as mesmas permissões; README › Vigia da implantação).
@@ -42,6 +43,8 @@ APP_ENV=$SEGREDOS/genesis-app.env
 POSTGRES_ENV=$SEGREDOS/genesis-postgres.env
 ARMAZENAMENTO_ENV=$SEGREDOS/genesis-armazenamento.env
 SERVICOS_ENV=$SEGREDOS/genesis-servicos.env
+# A cópia fora da VPS (BV-B5; opcional, gravado pelo implantar.sh copia-externa configurar).
+COPIA_ENV=$SEGREDOS/genesis-copia-externa.env
 # O do tempo do Cloud SQL (gerado no Cloud Shell): nunca alterado por este script; a presença dele diz que a VPS
 # tinha o banco no Cloud SQL e espera a migração (BV-B3).
 GOOGLE_ENV=$SEGREDOS/genesis-google.env
@@ -317,6 +320,21 @@ for f in "$SEGREDOS"/*.env; do
   chmod 600 "$f"
 done
 ok "$SEGREDOS 700; *.env 600, root"
+# A cópia fora da VPS (banco-na-vps BV-B5) é opcional e quem grava o arquivo é o `implantar.sh copia-externa
+# configurar`: aqui só se confere, sem imprimir valor e sem parar.
+if [ -s "$COPIA_ENV" ]; then
+  copia_falta=''
+  for v in ENDPOINT BUCKET CHAVE_ID CHAVE_SECRETA DESTINATARIO; do
+    [ -n "$(valor "$COPIA_ENV" "COPIA_EXTERNA_$v")" ] || copia_falta+=" COPIA_EXTERNA_$v"
+  done
+  if [ -n "$copia_falta" ]; then
+    aviso "cópia fora da VPS parada: faltam$copia_falta em $COPIA_ENV. No terminal da VPS: $PASTA/implantar.sh copia-externa configurar (README › Cópia fora da VPS)."
+  else
+    ok "cópia fora da VPS configurada ($COPIA_ENV)"
+  fi
+else
+  ok "cópia fora da VPS ainda não configurada: os backups ficam só nesta VPS até o implantar.sh copia-externa configurar (README › Cópia fora da VPS)"
+fi
 
 passo "6/6 Pastas da página de download ($PASTA/download/pdv e implantacao)"
 umask 022

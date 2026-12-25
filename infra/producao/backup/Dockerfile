@@ -5,12 +5,13 @@
 # Base: Alpine com só o cliente do PostgreSQL 18 (pg_dump/pg_restore/psql da mesma versão do Cloud SQL), sem o
 # servidor, o initdb, o JIT nem o `VOLUME` da imagem oficial `postgres` (dezenas de MB em vez de ~120 MB comprimidos
 # a cada implantação, que envia a imagem inteira). bash (o script), curl (envio ao bucket com assinatura AWS SigV4,
-# que o GCS aceita com a chave HMAC), jq (manifesto e estado em JSON) e tzdata (o horário de Brasília). O pacote do
-# cliente cria o usuário `postgres` (uid 70), o mesmo da imagem oficial: roda sem root.
+# que o GCS aceita com a chave HMAC), jq (manifesto e estado em JSON), age (a cifra da cópia fora da VPS, BV-B5) e tzdata
+# (o horário de Brasília). O pacote do cliente cria o usuário `postgres` (uid 70), o mesmo da imagem oficial: roda sem
+# root.
 ARG IMAGEM_ALPINE=alpine:3.24
 
 FROM ${IMAGEM_ALPINE}
-RUN apk add --no-cache bash curl jq postgresql18-client tzdata \
+RUN apk add --no-cache age bash curl jq postgresql18-client tzdata \
  && id -u postgres | grep -qx 70 \
  && mkdir -p /trabalho \
  && chown postgres:postgres /trabalho \

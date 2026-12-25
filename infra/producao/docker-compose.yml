@@ -234,8 +234,9 @@ services:
   # bucket, com as versões apagadas). Só os segredos do banco e do bucket: genesis-servicos.env e a chave raiz do RustFS
   # (genesis-armazenamento.env: o backup grava e apaga em backups/, configura o bucket e cria o usuário da API, com o
   # garantir-bucket; BV-B8); nenhum segredo da aplicação. Os dumps passam por /trabalho (volume em disco, não tmpfs:
-  # o tmpfs contaria no limite de memória) e são apagados depois do envio. Até a cópia diária fora da VPS (BV-Q2 →
-  # D163, PR seguinte), os backups ficam no mesmo disco dos bancos: o README manda baixar uma cópia de vez em quando.
+  # o tmpfs contaria no limite de memória) e são apagados depois do envio. Com o genesis-copia-externa.env (opcional;
+  # implantar.sh copia-externa configurar, BV-B5), o mesmo container manda depois os dias e os arquivos da API, cifrados
+  # com a chave pública do dono, para o Backblaze B2 (D163, D181 a D188); sem ele, os backups ficam só neste disco.
   genesis-backup:
     image: genesis-backup:${GENESIS_VERSAO:?defina GENESIS_VERSAO (o implantar.sh define)}
     container_name: genesis-backup
@@ -243,6 +244,8 @@ services:
     env_file:
       - path: ${GENESIS_SEGREDOS:-/opt/genesis/segredos}/genesis-servicos.env
       - path: ${GENESIS_SEGREDOS:-/opt/genesis/segredos}/genesis-armazenamento.env
+      - path: ${GENESIS_SEGREDOS:-/opt/genesis/segredos}/genesis-copia-externa.env
+        required: false
     environment:
       BACKUP_HORARIO: ${BACKUP_HORARIO:-04:30}
       BACKUP_RETENCAO_DIAS: ${BACKUP_RETENCAO_DIAS:-14}
@@ -317,8 +320,8 @@ volumes:
     name: genesis-objetos
 
 networks:
-  # Rede só do Genesis (sem porta publicada). Não é `internal`: a API sai para a consulta de CEP e o SMTP (e a cópia
-  # fora da VPS do PR seguinte, D163, sai por ela).
+  # Rede só do Genesis (sem porta publicada). Não é `internal`: a API sai para a consulta de CEP e o SMTP, e o backup
+  # para a cópia fora da VPS (D163).
   interna:
     name: genesis-interna
   # Só o ERP (genesis-web) e os arquivos (genesis-armazenamento), para a rota das URLs assinadas (BV-B4): o nginx leva
