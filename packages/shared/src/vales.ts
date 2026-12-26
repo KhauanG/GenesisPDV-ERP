@@ -295,3 +295,70 @@ export async function conferirCodigoConferenciaVale(
   for (let i = 0; i < alvo.length; i++) diferenca |= alvo[i]! ^ calculado[i]!;
   return diferenca === 0;
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Alertas do vale na nuvem (SYNC 9.17, 10.2, 14.4; F3-B41, D212). Gravados pelos handlers dos eventos; a entrada no
+// painel Início, o link, a permissão e o fechamento pela tela são do F3-B50.
+
+/**
+ * Crítico: o saldo do vale ficou negativo (o mesmo vale usado em dois caixas sem a reserva, ou a reserva expirada). Um
+ * por vale (`vale_saldo_negativo:<vale_id>`), com o saldo e as utilizações em `dados`.
+ */
+export const ALERTA_VALE_SALDO_NEGATIVO = 'VALE_SALDO_NEGATIVO';
+/** Crítico: utilização de um vale cancelado ou vencido (o caixa offline não sabia), com o motivo em `dados`. */
+export const ALERTA_VALE_INVALIDO_UTILIZADO = 'VALE_INVALIDO_UTILIZADO';
+/**
+ * Aviso: o caixa usou um vale que a nuvem ainda não tem (o evento do vale não chegou, ou se perdeu numa restauração).
+ * Um por fato: `vale_desconhecido:<pagamento_venda_id>` (venda, F3-B42) ou `vale_desconhecido:<movimento_vale_id>`
+ * (resgate), com o vale, o valor, a hora, o usuário e o `evento_id` em `dados`. Quem grava o vale depois lança essas
+ * utilizações e fecha os alertas (`lancarUtilizacoesPendentes` da API).
+ */
+export const ALERTA_VALE_DESCONHECIDO = 'VALE_DESCONHECIDO';
+
+// ---------------------------------------------------------------------------------------------------------------
+// Alertas da troca na nuvem (SYNC 9.16; F3-B43). Gravados pelo handler do `troca.registrada`; o painel e o
+// fechamento pela tela são do F3-B50 (os de troca são avisos na venda, D231).
+
+/**
+ * Aviso: a troca devolveu mais do que a venda de origem ainda tinha (duas trocas do mesmo item em caixas diferentes,
+ * sem internet) ou um valor acima do líquido do item. A troca é aplicada (fato consumado) com
+ * `itens_venda.quantidade_devolvida` limitada ao vendido; um por troca (`troca_acima_do_vendido:<troca_id>`), com os
+ * itens em `dados`.
+ */
+export const ALERTA_TROCA_ACIMA_DO_VENDIDO = 'TROCA_ACIMA_DO_VENDIDO';
+/**
+ * Aviso: a troca trouxe a linha do casco cobrado (D219: o casco se devolve pelo `F11` › V, não pela troca). A nuvem
+ * aplica, com a entrada no tipo `vasilhame_vazio` (o que voltou é um vazio, não mercadoria); um por troca
+ * (`troca_com_casco:<troca_id>`).
+ */
+export const ALERTA_TROCA_COM_CASCO = 'TROCA_COM_CASCO';
+
+// Os da troca fora da ordem (F3-B44; SYNC 9.16, 10.4; D216, D217, D220): a nuvem aplica sempre (fato consumado, P6) e
+// avisa. Os de troca são avisos na venda; só o do cancelamento de venda já trocada é crítico e entra no painel (D231,
+// F3-B50).
+
+/**
+ * Aviso: a troca citou uma venda de origem que a nuvem ainda não tem (de outro caixa, ainda sem internet; a SYNC 8.5
+ * só retém pelo mesmo terminal). A mercadoria entra pelo custo médio atual, sem lote; quando a venda chega, a
+ * `quantidade_devolvida` e o `vendas.devolucao` são acertados. A diferença por lote é aceita (D217): o alerta orienta
+ * o acerto no ERP. Um por troca (`troca_origem_desconhecida:<troca_id>`).
+ */
+export const ALERTA_TROCA_ORIGEM_DESCONHECIDA = 'TROCA_ORIGEM_DESCONHECIDA';
+/**
+ * Aviso: a troca chegou de uma venda já cancelada (pelo ERP ou pelo caixa). A parte financeira (o vale ou o dinheiro)
+ * é aplicada, sem a entrada da quantidade que o estorno do cancelamento já devolveu ao estoque. Um por troca
+ * (`troca_de_venda_cancelada:<troca_id>`).
+ */
+export const ALERTA_TROCA_DE_VENDA_CANCELADA = 'TROCA_DE_VENDA_CANCELADA';
+/**
+ * Crítico: o caixa cancelou inteira uma venda que já tinha troca (o 0.13.0 e anteriores não leem o
+ * `vendas_status_pdv`; o 0.14.0 pode não o ter recebido): o cliente recebeu de novo o que já tinha recebido na troca. O
+ * estoque estorna só o vendido menos o devolvido. Um por venda (`cancelamento_de_venda_com_troca:<venda_id>`), com o
+ * valor que o caixa devolveu, as trocas e os vales em `dados` (D216).
+ */
+export const ALERTA_CANCELAMENTO_DE_VENDA_COM_TROCA = 'CANCELAMENTO_DE_VENDA_COM_TROCA';
+/**
+ * Aviso: a troca sem venda de origem devolveu em dinheiro (o caixa bloqueia, D92; o dinheiro já saiu da gaveta). A
+ * nuvem aplica e avisa (D220). Um por troca (`troca_sem_origem_em_dinheiro:<troca_id>`).
+ */
+export const ALERTA_TROCA_SEM_ORIGEM_EM_DINHEIRO = 'TROCA_SEM_ORIGEM_EM_DINHEIRO';

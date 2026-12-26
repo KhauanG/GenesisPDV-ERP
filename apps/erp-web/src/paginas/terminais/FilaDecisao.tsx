@@ -1,6 +1,8 @@
 import {
+  aceitaNovoCodigo,
   aceitaNovoNumero,
   CODIGO_NUMERO_VENDA_IMPLAUSIVEL,
+  CODIGO_VALE_CODIGO_DUPLICADO,
   JUSTIFICATIVA_DESCARTE_MIN,
   type EventoComErro,
   type ResultadoReprocessamento,
@@ -42,13 +44,19 @@ const ROTULOS_STATUS = {
   erro: 'continua com erro',
 } as const;
 
-/** O desfecho do Reprocessar / Aplicar com novo número, numa frase (com os dependentes reaplicados em seguida). */
+/**
+ * O desfecho do Reprocessar / Aplicar com novo número / Aplicar com novo código, numa frase (com os dependentes
+ * reaplicados em seguida).
+ */
 export function mensagemReprocessamento(r: ResultadoReprocessamento): string {
   const principal =
     r.status === 'aplicado'
       ? r.numero
         ? `Evento nº ${r.sequencia} aplicado como ${r.numero.novo} (número do caixa ${r.numero.original}).`
-        : `Evento nº ${r.sequencia} aplicado.`
+        : r.codigoVale
+          ? `Evento nº ${r.sequencia} aplicado: o vale agora é ${r.codigoVale.novo} (o caixa imprimiu ` +
+            `${r.codigoVale.original}). Entregue o código novo ao cliente.`
+          : `Evento nº ${r.sequencia} aplicado.`
       : r.status === 'retido'
         ? `Evento nº ${r.sequencia} continua retido: ${r.erro ?? 'aguardando outro evento'}.`
         : `Evento nº ${r.sequencia} continua com erro ${r.erroCodigo}: ${r.erro ?? ''}`;
@@ -65,7 +73,8 @@ export function mensagemReprocessamento(r: ResultadoReprocessamento): string {
 /**
  * Aba "Eventos com erro" (ERP 12.5; SYNC 11.4), a fila de decisão: lista paginada com filtro por situação e código, o
  * resumo do agregado e, com `terminais.gerenciar`, as ações Reprocessar, Aplicar com novo número (só
- * `NUMERO_VENDA_DUPLICADO` e `NUMERO_VENDA_IMPLAUSIVEL`), Descartar (justificativa e, nos tipos críticos, o número
+ * `NUMERO_VENDA_DUPLICADO` e `NUMERO_VENDA_IMPLAUSIVEL`), Aplicar com novo código (só `VALE_CODIGO_DUPLICADO` de um
+ * evento que emite vale, F3-B41), Descartar (justificativa e, nos tipos críticos, o número
  * digitado) e Reprocessar todos com o código (tarefa em segundo plano; no `NUMERO_VENDA_IMPLAUSIVEL` o diálogo avisa
  * que não resolve). O resultado volta ao PDV no heartbeat.
  */
@@ -123,6 +132,39 @@ export function EventosComErro({
       onConfirm: () => acoes.aplicarNovoNumero.mutate(e.id, { onSuccess: resultado, onError: erro }),
     });
 
+  // F3-B41 (D213): o caixa restaurado de um backup emitiu um vale com um código que já é de outro.
+  const novoCodigo = (e: EventoComErro) =>
+    modals.openConfirmModal({
+      title: `Aplicar com novo código o evento nº ${e.sequencia}`,
+      children: (
+        <Text size="sm">
+          O código deste vale já é de outro vale (o caixa pode ter sido restaurado de um backup). A nuvem
+          grava o vale com o próximo código do caixa 00 da loja e guarda o código impresso na auditoria. O
+          vale impresso pelo caixa deixa de valer: entregue ao cliente o código novo, que aparece ao aplicar.
+          O código de conferência de 4 dígitos do vale impresso também deixa de valer.
+        </Text>
+      ),
+      labels: { confirm: 'Aplicar com novo código', cancel: 'Cancelar' },
+      onConfirm: () =>
+        acoes.aplicarNovoCodigo.mutate(e.id, {
+          onSuccess: (r) =>
+            r.codigoVale && r.status === 'aplicado'
+              ? modals.open({
+                  title: 'Entregue o código novo ao cliente',
+                  children: (
+                    <Stack gap="xs">
+                      <Text size="sm">{mensagemReprocessamento(r)}</Text>
+                      <Text size="sm">
+                        Código novo do vale: <Code>{r.codigoVale.novo}</Code>
+                      </Text>
+                    </Stack>
+                  ),
+                })
+              : resultado(r),
+          onError: erro,
+        }),
+    });
+
   const lote = (codigo: string, quantidade: number) =>
     modals.openConfirmModal({
       title: `Reprocessar todos com ${codigo}`,
@@ -132,6 +174,8 @@ export function EventosComErro({
           (ex.: depois de publicar uma correção). Acompanhe pelo ícone Tarefas.
           {codigo === CODIGO_NUMERO_VENDA_IMPLAUSIVEL &&
             ' Reprocessar não resolve este código: o número continua acima da numeração do caixa. Use "Aplicar com novo número" em cada venda e "Substituir terminal" para normalizar o caixa.'}
+          {codigo === CODIGO_VALE_CODIGO_DUPLICADO &&
+            ' Reprocessar não resolve este código: o código do vale continua sendo de outro vale. Use "Aplicar com novo código" em cada vale.'}
         </Text>
       ),
       labels: { confirm: 'Reprocessar todos', cancel: 'Cancelar' },
@@ -251,6 +295,9 @@ export function EventosComErro({
                       </Menu.Target>
                       <Menu.Dropdown>
                         <Menu.Item onClick={() => reprocessar(e)}>Reprocessar</Menu.Item>
+                        {aceitaNovoCodigo(e) && (
+                          <Menu.Item onClick={() => novoCodigo(e)}>Aplicar com novo código</Menu.Item>
+                        )}
                         {aceitaNovoNumero(e) && (
                           <Menu.Item onClick={() => novoNumero(e)}>Aplicar com novo número</Menu.Item>
                         )}

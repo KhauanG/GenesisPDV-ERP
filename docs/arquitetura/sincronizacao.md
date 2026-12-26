@@ -155,6 +155,16 @@ online, 4.1), `GET /cep/{cep}`. Todo endpoint online que altera estado exige `X-
 > `saldos-outras-lojas.resposta.json`. O PDV chama com prazo de 3 s; offline, sem resposta, API antiga ou recusa, a tela
 > mostra o aviso e a venda segue (PDV 10.3). **Publicar a API antes do PDV** (a ordem de sempre).
 
+> **Consultas e reservas de vale e consultas de venda (Fase 3, F3-B45; README da API › decisão 271).** Também no
+> `/sync/consultas/*` e fora do T13: `GET …/vales/{codigo}`, `POST …/vales/{id}/reservar` (201), `PUT …/reservas/{pagamento_venda_id}/em-uso`,
+> `DELETE …/reservas/{pagamento_venda_id}`, `GET …/vendas/{id}/estado` e `GET …/vendas/busca`. Regras comuns: o hardware
+> registrado (409 `HARDWARE_ALTERADO`), o terminal em desativação recusado (403 `ESCOPO_INVALIDO`) e 120 chamadas por
+> minuto por terminal (20.3). As três que gravam passam pela idempotência (20.4). Todo 404 delas traz `detalhes` (o
+> `codigo` ou o `vale_id`, o `venda_id`, o `pagamento_venda_id`): o 404 sem `detalhes` é a API antiga, e o caixa segue
+> pelo caminho offline. Contratos em `packages/shared/src/sync/consultas-online.ts` = `Protocolo/Contratos.cs` do PDV,
+> com as fixtures `vale.consulta.resposta.json`, `vale.reserva.{requisicao,resposta}.json`, `venda.estado.resposta.json`
+> e `vendas.busca.resposta.json`. As regras de cada uma estão na 14.4 (vale) e na 20.7 (a busca por cliente).
+
 ---
 
 ## 2. Convenções do protocolo
@@ -232,10 +242,13 @@ escala com `zod` (`/^-?\d{1,13}\.\d{2}$/` para dinheiro etc.) e recusa número J
 | 409 | `TERMINAL_CLONADO` | `X-Genesis-Id-Hardware` diverge do registrado e há sinais de duas instâncias | Bloqueia vendas; suporte decide (20.5) | não |
 | 409 | `HARDWARE_ALTERADO` | `X-Genesis-Id-Hardware` diverge do registrado (sem sinais de clone) e a troca ainda não foi aprovada no ERP (20.5) | Bloqueia vendas; mantém o outbox; continua só heartbeat, `GET /sync/estado` e pull **sem segredos**; mostra "Hardware alterado — aguardando aprovação no ERP" | não (exige aprovação) |
 | 409 | `REQUISICAO_EM_ANDAMENTO` | Chamada online que altera estado repetida enquanto a original (mesmo terminal e `X-Requisicao-Id`) ainda está sendo atendida, além da espera de 10 s (20.4) | Repete com o mesmo id depois do `Retry-After` | sim |
+| 409 | `SALDO_INSUFICIENTE` | Reserva online do vale (14.4; F3-B45) que não cabe no disponível (o saldo menos as reservas ativas dos outros pagamentos), ou vale cancelado; `detalhes` com o saldo e o disponível | Mostra o disponível; com outra forma ou outro valor | não |
+| 409 | `RESERVA_DIVERGENTE` | O pagamento da reserva já é de outra reserva (outro terminal, vale ou venda), já foi baixado pela venda, ou a reserva foi liberada (`detalhes.motivo`; 14.4) | Bug do caixa: registra em `log_local`, não repete | não |
 | 413 | `LOTE_GRANDE_DEMAIS` | Lote acima dos limites (19.2) | Divide o lote ao meio e reenvia | sim |
 | 422 | `CODIGO_INVALIDO`, `CODIGO_EXPIRADO`, `CODIGO_USADO` (só a repetição da mesma requisição: tardia ou com o token já usado), `LIMITE_PLANO`, `CAIXA_OCUPADO` | Ativação (3.3); código usado/cancelado por outra ativação responde `CODIGO_INVALIDO` genérico | Mensagem específica no assistente | não |
 | 422 | `LIBERACAO_INVALIDA` | `autorizado_por_id` de `declarar_lacuna`/`recuperar_lacuna` não é usuário ativo da empresa com `pdv.config.fiscal` e acesso à loja do terminal (8.6); nada do lote é processado | Mensagem na tela; outro supervisor libera | não |
 | 422 | `REQUISICAO_DIVERGENTE` | O mesmo `X-Requisicao-Id` numa chamada online com outra rota (`detalhes.motivo = operacao`) ou outro pedido (`pedido`) (20.4) | Bug do caixa: registra em `log_local`, não repete | não |
+| 422 | `CONFERENCIA_INVALIDA` | Os 4 dígitos da conferência do vale ausentes ou errados na reserva online (D96, D214; 14.4) | Pede os dígitos de novo; conta no limite de tentativas local (F3-B46) | não |
 | 426 | `PROTOCOLO_NAO_SUPORTADO` | `X-Genesis-Protocolo` abaixo do mínimo da API | Força atualização do app; o push dos pendentes continua permitido enquanto o protocolo estiver na janela de suporte (17.2) | não |
 | 429 | `LIMITE_TAXA` | Limite por terminal/empresa (20.3) | Respeita `Retry-After` | sim |
 | 429 | `IP_BLOQUEADO` | Ativação: 5 falhas por IP em 10 min (modelo 2.6) | Mostra "aguarde 30 min" | sim |
@@ -2323,7 +2336,7 @@ Regras do payload:
 | `vasilhames` (só payload, PDV 10.12) | `[{produto_vasilhame_id, devolvidos, vendidos, emprestados, pessoa_id}]` por casco envolvido na venda: cascos vazios trazidos (`devolvidos`), cobrados (`vendidos`, que também estão como item do produto vasilhame com `itens_venda.vasilhame_item_origem_id`) e emprestados em comodato (`emprestados`, exige `pessoa_id`; aceito só na v3: a v1 e a v2 com `emprestados > 0` são recusadas, também no Reprocessar). Vazia quando a venda não tem produto retornável nem cascos descontados (C11c: o desconto pelo valor do casco vale em qualquer venda com item, mesmo só de latas, e cria a linha do casco com `devolvidos` = os descontados e `vendidos` 0). `produto_vasilhame_id` é sempre um produto do tipo `vasilhame` (outro → `PAYLOAD_INVALIDO`). Os `devolvidos` podem passar dos devidos pelos itens: os vazios a mais **descontados na venda pelo valor do casco** (PDV 10.12; Fase 1C, C11c, decisão técnica T29) entram aqui, e o crédito deles no `vendas.desconto_total` com `desconto_total_origem = 'cliente'` (somado ao desconto no total do operador quando há os dois, com origem `operador` e `desconto_total_pct` nulo), rateado em `desconto_rateado` como todo desconto no total; nenhuma chave nova, a nuvem aplica como qualquer venda (fixture `venda.finalizada.cascos.payload.json`). Efeitos em 10.1 |
 | `nfe_solicitada` (só payload, PDV 14.4) | `true` quando o cliente PJ contribuinte pediu NF-e (modelo 55) na finalização: `vendas.status_fiscal = "nfe_solicitada"`, nenhum número NFC-e reservado; a nuvem cria a tarefa de emissão da NF-e e devolve o resultado ao terminal por `vendas_status_pdv` (16.3) |
 | `nfe_pendente_erp` (só payload, booleano, PDV 14.4) | `true` quando o cliente PJ contribuinte pediu NF-e (modelo 55) e o caixa estava **offline**: a venda finalizou com NFC-e normal (`nfe_solicitada = false`). A nuvem cria alerta/tarefa no ERP para emitir a NF-e da venda e orientar o cancelamento da NFC-e dentro do prazo, se for o caso. Omitido = `false`; nunca `true` junto com `nfe_solicitada = true` |
-| `pagamentos_venda[].transferido_de_id` | Preenchido só na nova venda da opção "Cancelar e refazer" da rejeição (PDV 18.3): pagamento da venda cancelada (estorno `transferido`, 9.9) de onde este veio, com a mesma forma e os mesmos vínculos (`tef_transacao_id`, `pix_cobranca_id`, `vale_id`, NSU, autorização) |
+| `pagamentos_venda[].transferido_de_id` | Preenchido só na nova venda da opção "Cancelar e refazer" da rejeição (PDV 18.3): pagamento da venda cancelada (estorno `transferido`, 9.9) de onde este veio, com a mesma forma e os mesmos vínculos (`tef_transacao_id`, `pix_cobranca_id`, `vale_id`, NSU, autorização). Na v3 a nuvem confere (F3-B42, README da API › decisão 268): o pagamento citado existe, é de uma venda **cancelada** do mesmo caixa, da mesma forma e, no vale, do mesmo `vale_id` e com o mesmo valor, e nenhum outro pagamento (do payload ou de outra venda) o cita; senão `PAYLOAD_INVALIDO` |
 
 Variações de pagamento (fragmentos de `pagamentos_venda`, `transacoes_tef`, `parcelas_venda`):
 
@@ -2902,6 +2915,49 @@ Agregado `troca`; depende da sessão (e da venda de origem, se for deste termina
 - Código de vale repetido por um caixa restaurado de backup: `VALE_CODIGO_DUPLICADO` (11.2; D213), também no `vale.emitido`
   (9.17) e no `vasilhame.movimentado` com destino `vale` (9.26).
 
+**Aplicação na nuvem (F3-B43 e F3-B44; README da API › decisões 269 e 270).** O tipo nasce na v1, fora de
+`versoes_schema` até o F3-B53 (o caixa só o gera com a onda da R4, F3-B47). A venda de origem de outro terminal que ainda
+não chegou e a venda já cancelada aplicam desde o F3-B44 (bullet "Fora da ordem" abaixo).
+
+- **Contrato v1.** `sem_venda_origem` exatamente quando não há `venda_origem_id`; com a venda, todo item cita o item de
+  origem (da mesma venda, do mesmo produto e variação; senão `PAYLOAD_INVALIDO`), e sem ela nenhum; Σ dos itens =
+  `valor_total`; `venda_nova_id` e `documento_fiscal_id` sobem nulos. Vale-troca e troca imediata: exatamente o vale de
+  todo o crédito (`vale_troca`, `origem_tipo = 'troca'`, `origem_id` = a troca, `valor_original` = `valor_total`) e a
+  emissão dele com o `troca_id`, sem `movimentos_caixa`; dinheiro: exatamente a `devolucao_troca` da troca, na sessão dela e
+  com o `valor_total`, sem vale. O vale passa pelas mesmas regras do `vale.emitido` (código do terminal, conferência,
+  `VALE_CODIGO_DUPLICADO` com "Aplicar com novo código", utilizações pendentes, numeração `vale`).
+- **Estoque.** `TROCA_PDV` (documento `troca`, item = a linha da troca) no estoque da loja que recebeu a troca, no tipo
+  padrão ou direto no `avaria`, só a partir dos movimentos `VENDA_PDV` do próprio item de origem, cada um com a parte que o
+  devolvido acumulado ocupa (na ordem do id, a mesma conta do estorno do cancelamento, 10.4), **no lote e ao custo
+  daquela saída**: o cancelamento posterior estorna só os lotes que a troca não devolveu. O produzido, o complemento e o
+  que não controlava estoque devolvem só o valor; o casco cobrado entra como vazio, com `TROCA_COM_CASCO`. Sem venda de
+  origem (D92), pelo custo médio atual, sem lote.
+- **Acima do vendido.** `itens_venda.quantidade_devolvida` limitada ao vendido; a mercadoria que passou entra sem lote, ao
+  custo da saída (D283, padrão até a confirmação do dono; a alternativa é não dar entrada e acertar no ERP), e a linha acima do vendido (ou do líquido do item: nenhuma devolução passa do líquido) abre
+  `TROCA_ACIMA_DO_VENDIDO`. `vendas.devolucao` = `total` com todo item não cancelado (fora o casco cobrado) devolvido,
+  senão `parcial`; `vendas_status_pdv` quando a troca é de outro terminal (16.3).
+- **Travas (14.4).** O vale, a linha da venda de origem (`for update`, a mesma do cancelamento pelo ERP: a troca e quem
+  escreve fora do push ficam em fila), as linhas de saldo. Duas trocas (ou a troca e o cancelamento do caixa) que chegam
+  pelo push já entram em fila pela 7300001 do push, antes do handler.
+- **Troca imediata.** A nuvem preenche `trocas.venda_nova_id` com a primeira venda v3 não cancelada que paga com o vale
+  da troca, ao aplicar a venda ou, se ela chegou antes, ao aplicar a troca. A venda nova ligada que é cancelada depois
+  ("Cancelar e refazer") dá lugar à próxima venda v3 que paga com o vale (a refeita), qualquer que seja a ordem de
+  chegada; a coluna só troca de uma venda cancelada para outra (`tg_trocas_transicao`, migração 0034). O vale-troca
+  usado numa compra depois não é troca imediata: a `venda_nova_id` fica nula. O `lote_id` do item da troca segue a
+  regra da venda: o desconhecido fica nulo com `LOTE_DESCONHECIDO`; o de outro produto, variação ou estoque, nulo.
+- **Fora da ordem (F3-B44; decisão 270).** A situação da venda de origem se decide com a linha dela travada (a que chegou
+  ou foi cancelada entre a leitura e a trava é lida de novo). **Desconhecida:** a mercadoria entra pelo custo médio
+  atual, sem lote, a venda não é tocada, e abre `TROCA_ORIGEM_DESCONHECIDA`; quando a venda chega, o handler dela soma
+  as trocas registradas por item e grava `quantidade_devolvida` (limitada ao vendido; acima dele ou do líquido,
+  `TROCA_ACIMA_DO_VENDIDO`, um por venda) e `vendas.devolucao`, e a projeção `vendas_status_pdv` desce ao caixa da
+  venda; a linha que cita item de outra venda fica fora da conta. A linha do casco cobrado entrou como mercadoria (sem
+  a venda não se sabia): o acerto abre o `TROCA_COM_CASCO` da troca, pedindo a mudança para o `vasilhame_vazio` no ERP.
+  Se essa venda for cancelada depois, o lote pode ficar baixado com a entrada equivalente sem lote (D217, aceito).
+  **Cancelada:** a parte financeira aplica e o devolvido é gravado; a entrada da quantidade que cabe no vendido não é
+  dada (o estorno já a devolveu, ao tipo da saída: a linha de destino `avaria` fica no vendável, e o alerta pede a
+  mudança de tipo no ERP), só a que passa dele (D283), e abre `TROCA_DE_VENDA_CANCELADA`. **Sem origem em dinheiro:**
+  aplica e abre `TROCA_SEM_ORIGEM_EM_DINHEIRO` (D220).
+
 ### 9.17 `vale.emitido`, `vale.utilizado`, `vale.cancelado`
 
 Agregado `vale`. **Uso de vale como pagamento numa venda não gera `vale.utilizado`**: o `venda.finalizada` com
@@ -2948,11 +3004,52 @@ são para operações de vale **fora** de venda/troca:
 }
 ```
 
-`saldo_local_antes` (só payload): saldo que o PDV enxergava (modelo 4.5) — usado no alerta se a nuvem tiver outro.
+`saldo_local_antes` (só payload): saldo que o PDV enxergava (modelo 4.5) — vai para o resultado, para a auditoria e,
+quando o saldo fica negativo, para o alerta (`VALE_SALDO_NEGATIVO`, `dados.ultimo_movimento`, ao lado do saldo que a
+nuvem tinha).
 
 Vale que a nuvem não conhece (D212): o `movimentos_caixa` do resgate é gravado sem `movimentos_vale` e abre
 `VALE_DESCONHECIDO` (um por uso); quem insere o vale lança as utilizações pendentes na mesma transação e fecha os alertas
 (F3-B41).
+
+**Aplicação na nuvem (F3-B41; README da API › decisão 267).** Os três tipos nascem na v1 fora de `versoes_schema` até o
+F3-B53 (o caixa só os gera com a onda da R4, F3-B48).
+
+- **Contrato v1.** `vale.emitido`: exatamente um vale `origem_tipo = 'manual'` (sem `origem_id`) e um movimento
+  `emissao` do mesmo vale com o `valor_original`. `vale.utilizado`: um movimento `utilizacao` (negativo, sem venda,
+  pagamento nem troca) e um `movimentos_caixa` `devolucao_troca` com `troca_id` nulo e o valor oposto.
+  `vale.cancelado`: o objeto `vales` com só o id, `status = 'cancelado'` e as colunas de cancelamento; no máximo um
+  movimento `cancelamento`, cujo valor é −`saldo_local_antes` (sem movimento com o saldo local zerado). O
+  `vale.utilizado` e o `vale.cancelado` levam `saldo_local_antes`; o `vale.emitido`, não (na emissão não há saldo
+  anterior: o saldo é o `valor_original`).
+- **Código e conferência.** O `codigo` tem de ser válido (formato e dígito, `vale.codigo.vetores.json`) e da loja e do
+  caixa do terminal; senão `PAYLOAD_INVALIDO`. O mesmo código com outro id é `VALE_CODIGO_DUPLICADO` (11.2). A
+  `conferencia_hash` é só o resumo `pbkdf2-sha256$…` (MD 3.13.2); fora desse formato, `PAYLOAD_INVALIDO`.
+- **Saldo e status.** `vales.saldo` = Σ `movimentos_vale.valor`, recalculado a cada movimento (comutativo: qualquer ordem
+  de chegada dá o mesmo saldo). O status deriva: `cancelado` com `cancelado_em`; `utilizado` com o saldo ≤ 0;
+  `expirado` só se já estava (a nuvem não vence nem zera vale sozinha, F3-Q17 A); senão `ativo`.
+- **Travas (14.4).** Depois da `push:<terminal>` e da 7300001 (8.1), o `aplicar` trava a linha do vale (`select … for
+  update`, por id, em ordem) antes de qualquer outra escrita, e só então lê o saldo. A reserva online (F3-B45) trava só a
+  linha do vale, sem a 7300001: push e reserva no mesmo vale se esperam, sem leitura velha nem deadlock.
+- **Numeração.** O sequencial do código do vale emitido no caixa move a numeração `vale` do caixa do terminal
+  (`numeracoes.ultimo_numero = greatest(...)`, MD 3.1.4), como o número da venda, só dentro da margem
+  `NUMERACAO_MARGEM_CAIXA` acima do último conhecido (13.3; README da API › decisão 212): o vale fora dela entra, mas
+  não leva a base da ativação seguinte. O vale renumerado pela ação **Aplicar com novo código** move só a do caixa `00`.
+- **Alertas** (só gravados aqui; o painel e o fechamento automático são do F3-B50): `VALE_SALDO_NEGATIVO` (crítico,
+  chave `vale_saldo_negativo:<vale_id>`, com até 50 utilizações em `dados` e, no resgate e no cancelamento, o
+  `ultimo_movimento` com o `saldo_local_antes` e o saldo da nuvem antes dele); `VALE_INVALIDO_UTILIZADO` (crítico, chave
+  `vale_invalido_utilizado:<movimento_vale_id>`, vale cancelado antes do uso ou vencido pela data da loja de quem usou;
+  o alerta fica na loja e com o número do caixa de quem usou, também na utilização pendente lançada pela emissão de
+  outro caixa);
+  `VALE_DESCONHECIDO` (aviso, chave `vale_desconhecido:<movimento_vale_id>` no resgate e
+  `vale_desconhecido:<pagamento_venda_id>` na venda, F3-B42). Quem insere o vale (`vale.emitido`, e depois o
+  `troca.registrada` e o vasilhame v2 com destino `vale`) lança as utilizações pendentes: os pagamentos com `vale_id`
+  das vendas não canceladas que nasceram na v3 e os resgates dos `dados` dos alertas, mesmo dos fechados à mão; e
+  fecha os abertos.
+- **Cancelamento.** Só o terminal que emitiu (`ESCOPO_INVALIDO`); o vale nunca recebido é `REFERENCIA_INEXISTENTE`.
+- **Repetição.** O mesmo vale ou movimento num evento novo volta `ja_existia`, sem lançar de novo; o mesmo id com outro
+  conteúdo é `AGREGADO_DIVERGENTE`. O vale renumerado pela ação **Aplicar com novo código** aceita o reenvio com o
+  código antigo.
 
 ### 9.18 `pessoa.criada_no_caixa`
 
@@ -3499,9 +3596,9 @@ decisão 241). O financeiro desta seção é da Fase 4 (roadmap). Relevância `c
 |---|---|
 | Estoque | Para cada movimento `VENDA_PDV`/`BAIXA_INSUMO`/`BAIXA_INTERNA` da venda: movimento inverso `CANC_VENDA_PDV`/`ESTORNO_BAIXA_INSUMO`/`ESTORNO_BAIXA_INTERNA` com `estorno_de_id`, mesma quantidade com sinal oposto, no mesmo estoque, tipo, lote e item, entrada ao **custo da saída original** (com saldo positivo recalcula o custo médio como entrada, o mesmo que a venda não ter acontecido; com saldo zero ou negativo mantém o custo médio vigente, 15.4, T20); `data_movimento = vendas.cancelada_em`. O casco cobrado (`VASILHAME_VENDIDO`, no lugar do `VENDA_PDV` do item de casco) volta como `CANC_VENDA_PDV`. Os vazios trazidos (`VASILHAME_DEVOLVIDO` do bloco `vasilhames`) seguem `pdv.cancelamento_devolve_vazios` da loja do terminal, lida na aplicação — **ligada por padrão (decisão do dono, D29)**, o caixa devolve os cascos ao cliente e a entrada dos vazios volta como `ESTORNO_VASILHAME_DEVOLVIDO` (saída do `vasilhame_vazio`, `estorno_de_id`, ao custo médio da linha, como toda saída); desligada, os vazios ficam na loja (a T24 original). A escolha vai na auditoria do cancelamento (`devolve_vazios`). Os cascos emprestados (`VASILHAME_EMPRESTADO`) voltam **sempre**, como `ESTORNO_VASILHAME_EMPRESTADO` no tipo de estoque de onde saíram, e o saldo do cliente é abatido por `movimentos_comodato` (`estorno_emprestimo`), também para o casco que não controla estoque (D85, D203, F3-B39); a chave dos vazios não os alcança. No item com troca, volta só o vendido menos o devolvido, e os complementos dele seguem a mesma proporção (F3-B44). Estorno anterior à contagem de um "Definir" efetivado ganha o `ACERTO_COMPENSACAO` (15.3) |
 | Financeiro | Parcelas em aberto da venda → `situacao = 'cancelada'`; baixas de parcelas quitadas → baixa de estorno (`estorno_de_id`); consolidação por sessão já feita → estorno parcial (10.3); `saldos_credito_pessoas` recalculado. **Exceção (O22):** o pagamento com `estorno = 'devolvido_em_dinheiro'` mantém a conta a receber da forma original (a credenciadora/PSP ainda deposita) e a conciliação TEF/PIX; o valor devolvido sai pelo `estorno_venda` na forma Dinheiro, que entra no esperado do fechamento e na consolidação da sessão do cancelamento |
-| Vale | `movimentos_vale` `estorno_utilizacao` (+valor) para cada pagamento com vale (PDV 13.3 "saldo restituído"). No caixa, o pagamento em vale só aceita `vale_restituido` (ou `transferido`); no ERP, a forma de devolução (D113) vale só para o total menos os pagamentos em vale (D215) |
-| Venda com troca | Aplica (fato consumado) e abre `CANCELAMENTO_DE_VENDA_COM_TROCA` (crítico) com o valor devolvido pelo caixa, a troca e o vale; só na forma A. O caixa novo (D228) e o ERP não cancelam a venda já trocada (D216) |
-| Troca que chega depois do cancelamento | O `troca.registrada` de venda já cancelada (pelo ERP ou pelo caixa) aplica só a parte financeira, sem a entrada da quantidade que o estorno já devolveu, e abre `TROCA_DE_VENDA_CANCELADA` (aviso; 9.16) |
+| Vale | `movimentos_vale` `estorno_utilizacao` (+valor) para cada pagamento com vale (PDV 13.3 "saldo restituído"). No caixa, o pagamento em vale só aceita `vale_restituido` (ou `transferido`); no ERP, a forma de devolução (D113) vale só para o total menos os pagamentos em vale (D215). **Na nuvem desde o F3-B42** (README da API › decisão 268): um estorno por pagamento que baixou o vale, pelo `uq_movimentos_vale_pagamento` (o reenvio, o cancelamento pelo ERP e o `CANCELAMENTO_DUPLO` nunca devolvem duas vezes), antes do estoque e com o vale travado; a utilização ainda pendente (vale desconhecido) não lança nada e o `VALE_DESCONHECIDO` dela fecha; o `transferido` não devolve (a venda refeita estorna a utilização antiga e lança a sua); `vale_restituido` fora da forma vale e o vale da venda v3 (a forma vale, com ou sem o `vale_id`) devolvido de outro jeito são `PAYLOAD_INVALIDO` |
+| Venda com troca | Aplica (fato consumado) e abre `CANCELAMENTO_DE_VENDA_COM_TROCA` (crítico) com o valor devolvido pelo caixa, a troca e o vale; só na forma A. O caixa novo (D228) e o ERP não cancelam a venda já trocada (D216). **Na nuvem desde o F3-B44** (README da API › decisão 270): um alerta por venda, com o total, o que o caixa devolveu (a gaveta, só pelas linhas `estorno_venda` da forma Dinheiro; as das outras formas, o estorno no meio original, em `estornos_por_forma`; e o vale), as trocas (resolução, valor, vale e código), os itens trocados e o `valor_em_dobro`; o estoque estorna só o vendido menos o devolvido, e os complementos do item trocado na mesma proporção (`quantidadesDevolvidas` traz o id de cada complemento com o vendido e o devolvido do item pai) |
+| Troca que chega depois do cancelamento | O `troca.registrada` de venda já cancelada (pelo ERP ou pelo caixa) aplica só a parte financeira, sem a entrada da quantidade que o estorno já devolveu, e abre `TROCA_DE_VENDA_CANCELADA` (aviso; 9.16). Na nuvem desde o F3-B44: o devolvido do item é gravado também na venda cancelada, e só o que passa do vendido entra no estoque (D283). O estorno devolveu ao tipo da saída (o vendável): a linha com destino `avaria` coberta por ele fica no vendável, com o `destino` nas linhas sem entrada do alerta e o pedido de mudança de tipo no ERP |
 | Caixa | `movimentos_caixa` `estorno_venda`, uma linha por forma (só a da forma Dinheiro, que soma `dinheiro_devolvido` e `devolvido_em_dinheiro`, saiu da gaveta) |
 | Pagamentos `transferido` | Opção "Cancelar e refazer" da rejeição (PDV 18.3): sem estorno financeiro, de caixa, TEF, PIX ou vale; a conta a receber, a conciliação e a baixa do vale passam para o pagamento da nova venda (`transferido_de_id`) quando o `venda.finalizada` dela é aplicado |
 | TEF/PIX desfeitos | `tef_cancelado` → a transação de origem (`pagamentos_venda.tef_transacao_id`) passa a `cancelada`; `pix_devolvido_api`/`pix_devolucao_manual` → a cobrança de origem (`pix_cobranca_id`) passa a `devolvida`, com `valor_devolvido` e `devolvida_em`; `devolvido_em_dinheiro` não mexe nelas (O22) |
@@ -3550,7 +3647,7 @@ decisão 241). O financeiro desta seção é da Fase 4 (roadmap). Relevância `c
 | `AGREGADO_DIVERGENTE` | permanente | O agregado já existe com conteúdo diferente (ex.: fechamento diferente para a mesma sessão) | Comparar os dois documentos; **Descartar** o errado |
 | `EVENTO_DIVERGENTE` | permanente | Mesmo `evento_id`, `payload_sha256` diferente | Suporte (corrupção) |
 | `NUMERO_VENDA_DUPLICADO` | permanente | `uq_vendas_numero` com outra venda (13.1) | Ação **Aplicar com novo número**: a nuvem grava a venda com `numero` = próximo livre da **faixa de renumeração** do caixa (a partir de 9.000.001, T27 da 1C: o próximo logo acima do último usado é a próxima venda do terminal ativo e colidiria de novo) e guarda o original em `auditoria`/`observacao` e no `resultado` |
-| `VALE_CODIGO_DUPLICADO` | permanente | `uq_vales_codigo` com outro vale (caixa restaurado de backup, com a sequência atrasada), no `vale.emitido`, no `troca.registrada` ou no `vasilhame.movimentado` v2 com destino `vale` (9.26) | Ação **Aplicar com novo código**: grava o vale com o mesmo id e o próximo código do caixa `00` da loja, sem `conferencia_hash`; o original fica na `auditoria` e no `resultado` (D213) |
+| `VALE_CODIGO_DUPLICADO` | permanente | `uq_vales_codigo` com outro vale (caixa restaurado de backup, com a sequência atrasada), no `vale.emitido`, no `troca.registrada` ou no `vasilhame.movimentado` v2 com destino `vale` (9.26) | Ação **Aplicar com novo código** (`POST /api/eventos-recebidos/:id/aplicar-novo-codigo`, `terminais.gerenciar`; desde o F3-B41): grava o vale com o mesmo id e o próximo código do caixa `00` da loja (`numeracoes` tipo `vale`), sem `conferencia_hash`; o original fica na `auditoria` e no `resultado` (`codigo_vale_original`); a tela manda entregar o código novo ao cliente; os retidos que dependem dele são reaplicados em seguida (D213) |
 | `NUMERO_VENDA_IMPLAUSIVEL` | permanente | `vendas.numero` da venda (ou da cancelada em andamento) acima de `numeracoes.ultimo_numero` do caixa + a margem `NUMERACAO_MARGEM_CAIXA` (padrão 100.000; `resultado.detalhes`: `numero`, `ultimo_numero_conhecido`, `margem`); `numeracoes` não muda (13.1; README da API › decisão 212) | **Aplicar com novo número** em cada venda da fila: grava na faixa de renumeração, como no duplicado, sem avançar a numeração do caixa. Reprocessar (um ou o lote) não resolve, e as vendas seguintes do mesmo terminal também caem neste código, porque o PDV continua contando a partir do número alto: para normalizar o caixa, **substituir o terminal** (a ativação descarta o contador acima da margem, 13.3, e o PDV recomeça da base da nuvem) |
 | `RENUMERACAO_SEM_NUMERO` | permanente | "Aplicar com novo número" sem número que caiba: a faixa de renumeração do caixa passou do limite do número da venda (`resultado.detalhes`: `proximo_numero`, `numero_maximo`) ou o número exibido renumerado passaria de 20 caracteres (`proximo_numero`, `numero_exibicao`); nada é gravado (README da API › decisão 212) | Suporte; não aceita "Aplicar com novo número" de novo (falharia sempre). **Reprocessar** refaz a conferência original; **Descartar** com justificativa se a venda não puder ser gravada |
 | `LIMITE_ESTOQUE` | permanente | O lançamento do evento deixaria o saldo de uma linha (ou de um lote) acima de 99.999.999.999,999 em módulo, ou o custo do movimento acima da coluna (README da API › decisão 210). O lançamento que aproxima de zero uma linha já acima do limite passa (a isenção é só do saldo: o custo tem de caber) | Conferir a linha (`resultado.detalhes`: `estoque_id`, `produto_id`, `variacao_id`, `tipo_estoque_id` e, no lote, `lote_id`), corrigir no ERP pelo "Definir" (a linha enorme com custo alto, cuja diferença × o custo não cabe, em partes: Entradas ou Saídas de acerto menores antes do "Definir") e **Reprocessar** |
@@ -3625,7 +3722,7 @@ O resultado volta ao PDV no próximo heartbeat (`eventos_resolvidos`), que tira 
 
 | Ponto | Regra |
 |---|---|
-| Rotas | `POST /api/eventos-recebidos/:id/reprocessar`, `…/aplicar-novo-numero`, `…/descartar {justificativa, confirmacao?}` e `POST /api/eventos-recebidos/reprocessar-lote {terminalId, codigo}` (`:id` = `eventos_recebidos.id`); a lista é `GET /api/terminais/:id/eventos-erro?status=&codigo=&pagina=&tamanho=`, com `resumo` do agregado (sem dado pessoal para quem não tem `terminais.gerenciar`: o nome digitado de quem retira a sangria só vai com o payload, D19), `confirmacaoDescarte` e os códigos com a quantidade. O id de venda do payload fora do formato UUID não vai à consulta do número (o evento fica com a sequência na confirmação) |
+| Rotas | `POST /api/eventos-recebidos/:id/reprocessar`, `…/aplicar-novo-numero`, `…/aplicar-novo-codigo` (F3-B41), `…/descartar {justificativa, confirmacao?}` e `POST /api/eventos-recebidos/reprocessar-lote {terminalId, codigo}` (`:id` = `eventos_recebidos.id`); a lista é `GET /api/terminais/:id/eventos-erro?status=&codigo=&pagina=&tamanho=`, com `resumo` do agregado (sem dado pessoal para quem não tem `terminais.gerenciar`: o nome digitado de quem retira a sangria só vai com o payload, D19), `confirmacaoDescarte` e os códigos com a quantidade. O id de venda do payload fora do formato UUID não vai à consulta do número (o evento fica com a sequência na confirmação) |
 | Transação de evento | Toda ação pega `push:<terminal>` primeiro (8.1) e relê a linha sob ela: o evento já resolvido (outra pessoa, o push) → 409, nada muda. A situação em que a ação foi decidida também é conferida sob a trava: o retido da cadeia precisa continuar `retido` (o que foi a `erro` `DEPENDENCIA_DESCARTADA` no meio espera a decisão humana), o "Aplicar com novo número" precisa continuar `NUMERO_VENDA_DUPLICADO` e o lote, com o código pedido; senão 409 (no lote e na cadeia, pulado). Funciona com o terminal em qualquer status (D20, revogado ou substituído) |
 | Reprocessar | `tentativas + 1`, o envelope da linha (`envelope` + colunas, T1) e a aplicação comum (`aplicarEvento`); o `payload_sha256` não é conferido de novo (o hash divergente é diagnóstico do serializador). Erro de regra ou exceção → `erro` gravado em transação nova (a exceção já vira `ERRO_INTERNO`); transitório (`SCHEMA_DESCONHECIDO`, banco) → 409, nada muda. Aplicado → os retidos dependentes, em ordem (8.5). Auditoria `evento_reprocessado` por evento reaplicado (T9) |
 | Descartar | Justificativa de 15 a 500 caracteres. Confirmação (T28): o número exibido da venda (do payload; na forma A do cancelamento, o da venda gravada) ou, no evento de caixa e no payload ilegível, a **sequência do evento**; confere sem maiúsculas e espaços, e o número da venda também só pelos dígitos do fim. Os retidos dependentes → `erro` `DEPENDENCIA_DESCARTADA`, cada um com o seu `EVENTO_COM_ERRO`. Alerta crítico `EVENTO_DESCARTADO` (`evento_descartado:<evento_id>`); auditoria `evento_descartado` |
@@ -3950,9 +4047,9 @@ sequenceDiagram
   alt online
     P->>A: GET /sync/consultas/vales/VC010200000080
     A-->>P: id, status ativo, saldo 4.50, disponivel 4.50, validade, versao, exige_conferencia
-    P->>A: POST /sync/consultas/vales/{id}/reservar {valor 4.50, venda_id, pagamento_venda_id, requisicao_id, conferencia}
-    A->>A: select for update no vale, saldo − reservas ativas de outros pagamentos ≥ 4.50 ? grava reservas_vale ativa (expira_em +10 min)
-    A-->>P: 200 {reserva_id, expira_em} ou 409 SALDO_INSUFICIENTE<br/>ou 422 CONFERENCIA_INVALIDA
+    P->>A: POST /sync/consultas/vales/{id}/reservar {venda_id, pagamento_venda_id, valor 4.50, conferencia}<br/>cabeçalho X-Requisicao-Id (o mesmo em toda tentativa da mesma reserva)
+    A->>A: confere os 4 dígitos (o bloqueio de erros antes do resumo), depois for update no vale e na reserva do mesmo pagamento<br/>saldo − reservas ativas de outros pagamentos ≥ 4.50 ? grava reservas_vale ativa (expira_em +10 min)
+    A-->>P: 201 {reserva_id, expira_em, saldo, disponivel} ou 409 SALDO_INSUFICIENTE<br/>ou 422 CONFERENCIA_INVALIDA (429 LIMITE_TAXA com 5 erros no vale ou 10 no terminal)
     P->>P: grava o pagamento localmente
     P->>A: PUT /sync/consultas/vales/{id}/reservas/{pagamento_venda_id}/em-uso
     A->>A: em_uso_desde = now(), expira_em = now() + pdv.dias_max_offline dias
@@ -3976,8 +4073,31 @@ sequenceDiagram
 | Reserva órfã (PDV caiu após reservar, antes de gravar o pagamento) | Sem `em-uso`, vence em 10 min (`expirada`) |
 | Caixa gravou o pagamento e caiu offline | Com `em-uso` (ou com o `pagamento_venda_id` informado em `reservas_vale_em_uso` no heartbeat, 21.1, quando a chamada online falhou), `expira_em` passa a `now() + pdv.dias_max_offline dias`: o saldo continua reservado até o `venda.finalizada` chegar e consumir a reserva |
 
+**As rotas online do vale (F3-B45; README da API › decisão 271).** A consulta devolve o vale de qualquer loja da
+empresa com o `saldo`, o `reservado` (as reservas `ativa` não vencidas de todos os pagamentos), o `disponivel`
+(`saldo − reservado`, nunca abaixo de zero), a `validade`, a `versao` e o `exige_conferencia` (a chave ligada na loja do
+terminal **e** o vale com o resumo), nunca o resumo (D214). A reserva confere os 4 dígitos **antes** de travar o vale (o
+bloqueio de 5 erros por vale e 10 por terminal em 15 min, 429, antes do resumo; ausente ou errado, 422; a auditoria
+`vale_conferencia_recusada` e o contador ficam gravados fora da transação desfeita), trava o vale e depois a reserva do
+mesmo pagamento (o vale sempre antes da reserva, a mesma trava do push), e grava a reserva `ativa` por 10 min; o mesmo
+pagamento do mesmo terminal, vale e venda refaz a reserva com o valor novo, e o de outro terminal, vale ou venda, ou já
+baixado pela venda, é 409 `RESERVA_DIVERGENTE`. As rotas que gravam **não** pegam a 7300001 (só gravam `reservas_vale`,
+que não desce). O em-uso estende a reserva viva a `pdv.dias_max_offline` dias (7 com a chave nula), traz de volta a
+vencida se o disponível ainda a cobre e deixa a consumida como está; o `DELETE` libera a ativa. A tarefa por minuto
+expira as vencidas em lotes com `skip locked` (nunca espera uma linha travada, e o disponível já ignora a vencida).
+
 `vales` é projeção de `movimentos_vale` (modelo 3.13.2): o saldo da nuvem é sempre recalculável; o saldo local é
 `vales.saldo + Σ movimentos_vale não refletidos` (modelo 4.5), incluindo vales emitidos no próprio caixa.
+
+**O pagamento em vale na nuvem (F3-B42; README da API › decisão 268).** Só o `venda.finalizada` que nasceu na v3
+(`versaoOrigem >= 3`, também no Reprocessar e no "Aplicar com novo número") baixa o vale; a v1 e a v2 com pagamento em
+vale gravam o pagamento sem baixar nada. O handler trava os vales dos pagamentos (em ordem de id) logo depois de conferir
+a venda já gravada e antes do estoque, grava a `utilizacao` de cada pagamento aprovado com `tipo_forma = 'vale'` e o
+`vale_id` (o critério único da baixa, das utilizações pendentes e dos estornos: na v3, o aprovado em vale sem o
+`vale_id` e o `vale_id` em outra forma são `PAYLOAD_INVALIDO`) pelo `uq_movimentos_vale_pagamento` (o reenvio não baixa duas vezes), passa a reserva do mesmo `pagamento_venda_id` (`ativa`
+ou `expirada`) a `consumida` e recalcula o saldo (o uso em dois caixas offline fica negativo, com o alerta). O vale que a
+nuvem não tem abre o `VALE_DESCONHECIDO` do pagamento e é lançado quando chega (D212). O `venda.cancelada` forma B
+libera as reservas `ativa` da venda (pelo `venda_id` e pelos pagamentos). O estorno no cancelamento está na 10.4.
 
 ---
 
@@ -4127,8 +4247,11 @@ sequenceDiagram
 - Cancelamento entra ao custo da saída original (10.4). Com saldo positivo antes, recalcula a média como qualquer
   entrada (dá o custo médio de quem nunca tivesse vendido); com saldo zero ou negativo **mantém** o custo médio
   vigente em vez de assumir o custo antigo (regra da compra), porque o estorno não traz custo novo (Fase 1C, T20; vale
-  para todo estorno de saída, inclusive o de acerto). Devolução (`TROCA_PDV`) entra ao `itens_venda.custo_unitario`
-  do item de origem, ou ao custo médio atual quando a troca é sem venda de origem.
+  para todo estorno de saída, inclusive o de acerto). Devolução (`TROCA_PDV`) entra no lote e ao `custo_unitario` de
+  cada movimento `VENDA_PDV` do item de origem (9.16; README da API › decisão 269), e não ao
+  `itens_venda.custo_unitario`, que soma o custo dos complementos e da ficha técnica, que não voltam; a mercadoria acima
+  do vendido entra sem lote, ao custo da saída (D283); sem venda de origem, ao custo médio atual. A devolução pelo ERP
+  (`DEVOLUCAO_ERP`, MD 3.13.1) ainda diz `itens_venda.custo_unitario`: o F3-B50 decide se segue a regra da troca.
 
 ### 15.5 Volume de sincronização do estoque
 
@@ -4538,7 +4661,9 @@ asserção auditada).
 | `POST /sync/push` por terminal | 60 / min | |
 | `POST /sync/heartbeat` por terminal | 6 / min | |
 | `GET /sync/arquivos/*` por terminal | 300 / min | |
-| Endpoints online por terminal | 120 / min | |
+| Endpoints online por terminal | 120 / min | Desde o F3-B45: a consulta e as reservas de vale e as consultas de venda (`SYNC_ONLINE_POR_MINUTO`); o F4 "Outras lojas" tem o próprio (30 / min) |
+| Busca de vendas por CPF/CNPJ por terminal | 10 / min | F3-B45 (`SYNC_CONSULTA_CLIENTE_POR_MINUTO`), além do limite dos endpoints online; limites de privacidade (20.7) |
+| Conferência de 4 dígitos do vale na reserva online | 5 erros por vale e 10 por terminal em 15 min | D214 (F3-B45): conferido antes do resumo; só o dígito errado conta; `Retry-After` até o erro mais antigo sair da janela |
 | Por empresa (soma dos terminais) | 3.000 / min | Protege o banco da empresa |
 
 Resposta `429 LIMITE_TAXA` com `Retry-After`.
@@ -4577,7 +4702,9 @@ altera estado (`/sync/consultas/*`, endpoint `online`: exige o hardware registra
    `X-Genesis-Resposta-Repetida: 1` (só para log e diagnóstico).
 4. A repetição confere a rota (`endpoint`) e o resumo do pedido (`corpo_sha256` = SHA-256 do JCS de
    `{parametros, corpo}`, os parâmetros do caminho e o corpo como chegou): o mesmo id com outra rota ou outro pedido é
-   `422 REQUISICAO_DIVERGENTE` (`detalhes.motivo` = `operacao` ou `pedido`), sem efeito e sem a resposta da outra.
+   `422 REQUISICAO_DIVERGENTE` (`detalhes.motivo` = `operacao` ou `pedido`), sem efeito e sem a resposta da outra. A
+   reserva de vale deixa a `conferencia` fora do resumo (um SHA-256 sem custo, ao lado da resposta, entregaria os 4
+   dígitos; README da API › decisão 271): a repetição com outro código devolve a mesma reserva.
 5. O id de **outro terminal** é outra chave: isolado, faz o próprio efeito. O erro do efeito (regra de negócio ou falha)
    desfaz tudo, inclusive a linha: só o sucesso fica gravado, e a repetição avalia de novo (nunca dois efeitos).
 6. Retenção: a tarefa por minuto da API (`genesis-manutencao-online`) apaga as linhas com mais de 24 h, em lotes, nas
@@ -4588,7 +4715,9 @@ queda de conexão, de um 502/504 sem o envelope da API e do `409 REQUISICAO_EM_A
 com teto de 3 s), 3 tentativas no total, 500 ms entre elas; qualquer outra resposta (inclusive o 422) sobe na hora, e
 esgotadas as tentativas o chamador consulta o estado antes do caminho offline. Cada tentativa tem o prazo das chamadas
 online que alteram estado (`TemposLimiteSync.Outras`, 30 s): com a API que aceita a conexão e não responde, o pior caso é
-3 × 30 s + 2 × 0,5 s ≈ 91 s. O prazo próprio das chamadas do balcão (como os 3 s das consultas) é decidido no F3-B45.
+3 × 30 s + 2 × 0,5 s ≈ 91 s. As reservas com o cliente no balcão (F3-B45; README do PDV › decisão 131) usam a
+`RepeticaoOnline.Balcao`: cada tentativa com o `TemposLimiteSync.Balcao` (5 s), pior caso 3 × 5 s + 2 × 0,5 s = 16 s;
+as consultas só de leitura do balcão (o vale, o estado e a busca da venda) usam os 3 s do `TemposLimiteSync.Consulta`.
 
 ### 20.5 Terminal clonado ou copiado
 
@@ -4630,6 +4759,13 @@ são do cliente e recusá-los criaria perda). A recusa vale só para pull/heartb
 - Backups locais são cifrados (PDV 32.5); logs técnicos nunca têm CPF completo, senha, token, CSC ou cartão
   (PDV 32.1).
 - Payloads em `eventos_recebidos` são anulados após 13 meses quando aplicados (modelo 3.15.2).
+- Busca de vendas por CPF/CNPJ do cliente pelo caixa (`GET /sync/consultas/vendas/busca?cpf=`, F3-B45): só a janela de
+  `pdv.dias_validade_cupom_troca` da loja do terminal, no máximo 20 vendas, o documento mascarado na resposta
+  (`***.456.789-**`), 10 buscas por minuto por terminal e a auditoria `consulta_cliente` (o documento mascarado e o
+  operador informado pelo caixa, só como registro); o cliente excluído não religa o histórico pelo documento. O estado
+  da venda (`GET /sync/consultas/vendas/{id}/estado`) não leva dado de cliente. Pelo cupom de troca ou pelo número
+  (loja + caixa + número), a venda de outra loja sai sem o cliente (`cliente_id` e `cpf_cnpj_nota` nulos): o número é
+  sequencial e não pode servir de atalho para o histórico de compras dos clientes das outras lojas.
 
 ---
 
@@ -4689,7 +4825,7 @@ lá). Intervalo: 30 s sem SSE, 60 s com SSE (18.2). Requisição:
 | `estado_local` | `ativo`, `desativando` ou `desativando_confirmado`. `desativando_confirmado` só é enviado depois que o PDV gravou localmente que parou de vender (3.8), com `eventos_pendentes = 0`, `nfce_contingencia_pendentes = 0`, `inutilizacoes_pendentes = 0`; nesse heartbeat `ultima_sequencia_gerada`, `venda_ultimo_numero`, `nfce_ultimo_numero` e `vale_ultimo_numero` são os **números finais** do terminal. A nuvem confere que recebeu tudo até eles e grava `terminais.desativacao_confirmada_em` + os números (13.3) |
 | `venda_ultimo_numero`, `vale_ultimo_numero` | Inteiros a partir de 0: o de venda até 999.999.999.999 (o que cabe no número exibido da venda, 13.1); o de vale até 9.999.999 (os 7 dígitos do sequencial no código do vale, 13.4); fora disso, 400 `REQUISICAO_INVALIDA`. `terminais` guarda o **maior** já informado (`greatest`: um heartbeat menor, como o de um backup antigo restaurado, não baixa o contador), e tanto a ativação seguinte do caixa (13.3) quanto o `numeracoes` do `GET /sync/estado` (5) só o consideram até o que a nuvem conhece + a margem (README da API › decisão 212) |
 | `vendas_cancelamento_pendente` | Ids de vendas com `venda.cancelada` gravado no outbox e ainda não confirmado (no máximo 50); usado pelo ERP para não cancelar a mesma venda (10.4). **O PDV ainda não preenche** (vai `[]`); a API já grava e o cancelamento pelo ERP já lê |
-| `reservas_vale_em_uso` | `pagamento_venda_id` dos pagamentos com vale gravados localmente cujo `venda.finalizada` ainda não foi confirmado (no máximo 50). A nuvem marca `em_uso_desde` e estende `expira_em` das `reservas_vale` ativas correspondentes, como `PUT /sync/consultas/vales/{id}/reservas/{pagamento_venda_id}/em-uso` (14.4, modelo 3.13.2) |
+| `reservas_vale_em_uso` | `pagamento_venda_id` dos pagamentos com vale gravados localmente cujo `venda.finalizada` ainda não foi confirmado (no máximo 50). A nuvem marca `em_uso_desde` e estende `expira_em` das `reservas_vale` ativas correspondentes, como `PUT /sync/consultas/vales/{id}/reservas/{pagamento_venda_id}/em-uso` (14.4, modelo 3.13.2). Desde o F3-B45 a API aplica: só as reservas **vivas** (`ativa` e não vencida) **deste terminal**, numa transação à parte depois da do heartbeat (o vale travado antes da reserva); a vencida não volta por aqui (quem decide é o `PUT`, com o disponível). Campo opcional (padrão `[]`): o caixa instalado não manda; o PDV da R4 (F3-B46) preenche |
 | `eventos_resolvidos_ack` | `evento_id` dos itens de `eventos_resolvidos` que o PDV já aplicou localmente (inclusive os que já estavam aplicados: repetição). A nuvem grava `eventos_recebidos.resolucao_entregue_em` e para de reenviá-los |
 | `comandos_resultado` | Também é o **ack** dos comandos: `recebido` (gravado no PDV, ainda não executado), `executado`, `falhou` (com `resultado.erro`). Um comando sem ack continua sendo reenviado. No máximo 100 por heartbeat: a resposta nunca traz mais de 100 comandos (os demais, por ordem de criação, nos heartbeats seguintes) e o PDV manda os acks em fatias de até 100 |
 

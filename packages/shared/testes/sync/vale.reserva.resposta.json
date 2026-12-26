@@ -1,0 +1,12 @@
+{
+  "reserva_id": "01a18761-2c3d-7e4f-9a5b-6c7d8e9f0a01",
+  "vale_id": "01a18760-5a6b-7c8d-9e0f-1a2b3c4d5e01",
+  "venda_id": "01a18761-0b1c-7d2e-8f3a-4b5c6d7e8f01",
+  "pagamento_venda_id": "01a18761-0b1c-7d2e-8f3a-4b5c6d7e8f02",
+  "valor": "3.00",
+  "status": "ativa",
+  "expira_em": "2026-12-26T14:15:00.311Z",
+  "em_uso_desde": null,
+  "saldo": "4.50",
+  "disponivel": "1.50"
+}

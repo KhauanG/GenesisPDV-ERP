@@ -33,6 +33,9 @@ export type Fluxo = (typeof FLUXOS)[number];
  */
 export const MAX_COMANDOS_HEARTBEAT = 100;
 
+/** Máximo de `reservas_vale_em_uso` num heartbeat (SYNC 21.1; F3-B45). */
+export const MAX_RESERVAS_EM_USO_HEARTBEAT = 50;
+
 /** Alfabeto do código de ativação, sem caracteres ambíguos (0/O, 1/I/L) (SYNC 3.1). */
 export const ALFABETO_ATIVACAO = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 
@@ -342,6 +345,12 @@ export const heartbeatSchema = z.object({
   versao_schema_local: inteiroOpcional,
   ultimo_erro: z.string().max(2000).nullable().optional(),
   vendas_cancelamento_pendente: z.array(uuid).max(50).default([]),
+  /**
+   * Os pagamentos com vale gravados no caixa cujo `venda.finalizada` ainda não foi confirmado (SYNC 14.4, 21.1; F3-B45):
+   * a nuvem marca `em_uso_desde` e estende as reservas ativas deles, como o `PUT …/em-uso` que falhou. O caixa
+   * instalado não manda (o padrão é a lista vazia).
+   */
+  reservas_vale_em_uso: z.array(uuid).max(MAX_RESERVAS_EM_USO_HEARTBEAT).default([]),
   eventos_resolvidos_ack: z.array(uuid).max(500).default([]),
   comandos_resultado: z
     .array(

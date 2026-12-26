@@ -69,7 +69,18 @@ public interface IClienteSync
     /// reservas e as outras chamadas online do balcão passam por <see cref="ChamadaOnline.AlterarComRepeticaoAsync{T}"/>,
     /// que repete com o mesmo id depois de um timeout (F3-B6).
     /// </summary>
-    Task<T> AlterarAsync<T>(HttpMethod metodo, string rota, object? corpo, Guid requisicaoId, CancellationToken ct = default);
+    /// <param name="noBalcao">
+    /// Cada tentativa com o prazo do balcão (<see cref="TemposLimiteSync.Balcao"/>, as reservas de vale do F3-B45) em vez de
+    /// <see cref="TemposLimiteSync.Outras"/>.
+    /// </param>
+    Task<T> AlterarAsync<T>(HttpMethod metodo, string rota, object? corpo, Guid requisicaoId, CancellationToken ct = default, bool noBalcao = false);
+
+    /// <summary>
+    /// Consulta online só de leitura do balcão (<c>GET /sync/consultas/…</c>; o vale, o estado e a busca da venda do
+    /// F3-B45), com o prazo curto de <see cref="TemposLimiteSync.Consulta"/>. A <paramref name="rota"/> é relativa e
+    /// montada por quem chama (<see cref="ConsultasOnline"/>), com os valores já escapados.
+    /// </summary>
+    Task<T> ConsultarAsync<T>(string rota, CancellationToken ct = default);
 
     Task<bool> SaudeAsync(Uri urlApi, CancellationToken ct = default);
 }
@@ -107,9 +118,13 @@ public sealed class ErroSyncException(HttpStatusCode status, ErroApi? erro, stri
 
     public string? Codigo => Erro?.Codigo;
 
-    /// <summary>Transitório = vale repetir com backoff (tabela 2.5).</summary>
+    /// <summary>
+    /// Transitório = vale repetir com backoff (tabela 2.5). Os 409 das reservas de vale (<c>SALDO_INSUFICIENTE</c>,
+    /// <c>RESERVA_DIVERGENTE</c>; F3-B45) são recusas de regra: repetir não muda o desfecho.
+    /// </summary>
     public bool Transitorio => (int)Status is 409 or 413 or 429 or >= 500
-                               && Codigo is not ("REGRESSAO_DETECTADA" or "TERMINAL_CLONADO" or "HARDWARE_ALTERADO");
+                               && Codigo is not ("REGRESSAO_DETECTADA" or "TERMINAL_CLONADO" or "HARDWARE_ALTERADO"
+                                   or "SALDO_INSUFICIENTE" or "RESERVA_DIVERGENTE");
 }
 
 public sealed record ConfiguracaoClienteSync(string VersaoApp, string Plataforma, string IdHardware, int Protocolo = 1);
@@ -142,6 +157,14 @@ public sealed record TemposLimiteSync
 
     /// <summary>Download de uma imagem do catálogo (F2-B45; a <c>pdv_256</c> tem 10–20 KB).</summary>
     public TimeSpan Arquivo { get; init; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// Cada tentativa das chamadas online que alteram estado com o cliente no balcão (as reservas de vale do F3-B45; depois
+    /// as de orçamento, F3-B60): 5 s, em vez dos 30 s de <see cref="Outras"/>. Com as 3 tentativas da
+    /// <see cref="RepeticaoOnline.Balcao"/>, o pior caso é 3 × 5 s + 2 × 0,5 s = 16 s, e o caixa segue pelo caminho offline
+    /// (README › decisão 131). A API confere os 4 dígitos (PBKDF2, dezenas de ms) e trava a linha do vale: cabe com folga.
+    /// </summary>
+    public TimeSpan Balcao { get; init; } = TimeSpan.FromSeconds(5);
 }
 
 /// <summary>
@@ -305,14 +328,21 @@ public sealed class ClienteSyncHttp(
         return new ArquivoBaixado(memoria.ToArray(), NaoModificado: false, etag);
     }
 
-    public Task<T> AlterarAsync<T>(HttpMethod metodo, string rota, object? corpo, Guid requisicaoId, CancellationToken ct = default)
+    public Task<T> AlterarAsync<T>(HttpMethod metodo, string rota, object? corpo, Guid requisicaoId, CancellationToken ct = default, bool noBalcao = false)
     {
         if (requisicaoId == Guid.Empty)
         {
             throw new ArgumentException("Chamada que altera estado exige X-Requisicao-Id da operação.", nameof(requisicaoId));
         }
 
-        return EnviarAsync<T>(metodo, new Uri(rota, UriKind.Relative), corpo, requisicaoId, autenticar: true, _tempos.Outras, ct);
+        return EnviarAsync<T>(metodo, new Uri(rota, UriKind.Relative), corpo, requisicaoId, autenticar: true, noBalcao ? _tempos.Balcao : _tempos.Outras, ct);
+    }
+
+    /// <inheritdoc />
+    public Task<T> ConsultarAsync<T>(string rota, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(rota);
+        return EnviarAsync<T>(HttpMethod.Get, new Uri(rota, UriKind.Relative), null, null, autenticar: true, _tempos.Consulta, ct);
     }
 
     public async Task<bool> SaudeAsync(Uri urlApi, CancellationToken ct = default)

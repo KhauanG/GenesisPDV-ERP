@@ -354,6 +354,8 @@ const PREVIA: PreviaCancelamentoVenda = {
   formasDevolucao: ['dinheiro_cofre', 'estorno_cartao', 'estorno_pix'],
   devolveVazios: true,
   cascosARecolher: 0,
+  valorVoltaAoVale: '0.00',
+  valorADevolver: '80.00',
   avisos: [],
 };
 
@@ -443,6 +445,52 @@ describe('Cancelar venda pelo ERP (F3-B11; D112, D113)', () => {
     );
   }, 30_000);
 
+  it('venda mista com vale (F3-B42; D215): "R$ X voltam ao vale" e a forma só para o resto', async () => {
+    const u = userEvent.setup();
+    apiDoCancelamento(['vendas.ver', 'vendas.cancelar'], {
+      ...PREVIA,
+      valorVoltaAoVale: '30.00',
+      valorADevolver: '50.00',
+    });
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    await u.click(await screen.findByRole('button', { name: 'Cancelar venda' }));
+    const modal = await screen.findByRole('dialog');
+    expect(await within(modal).findByTestId('volta-ao-vale')).toHaveTextContent(
+      'R$ 30,00 voltam ao vale do cliente: o valor pago com vale volta ao saldo dele e só o resto (R$ 50,00) é devolvido de outra forma.',
+    );
+    expect(within(modal).getByText(/Devolver R\$ 50,00 ao cliente/)).toBeInTheDocument();
+    expect(within(modal).getByRole('radio', { name: 'Dinheiro do cofre' })).toBeInTheDocument();
+  }, 30_000);
+
+  it('venda paga só com vale (D215): não pede a forma de devolução e cancela sem ela', async () => {
+    const u = userEvent.setup();
+    const { chamadas } = apiDoCancelamento(['vendas.ver', 'vendas.cancelar'], {
+      ...PREVIA,
+      exigeFormaDevolucao: false,
+      valorVoltaAoVale: '80.00',
+      valorADevolver: '0.00',
+    });
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    await u.click(await screen.findByRole('button', { name: 'Cancelar venda' }));
+    const modal = await screen.findByRole('dialog');
+    expect(await within(modal).findByTestId('volta-ao-vale')).toHaveTextContent(
+      'R$ 80,00 voltam ao vale do cliente: o valor pago com vale volta ao saldo dele, e não há nada a devolver de outra forma.',
+    );
+    expect(within(modal).queryByRole('radio')).not.toBeInTheDocument();
+    await u.type(
+      within(modal).getByRole('textbox', { name: /Motivo do cancelamento/ }),
+      'Venda registrada com erro no caixa',
+    );
+    await u.click(within(modal).getByRole('button', { name: 'Cancelar venda' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    const post = chamadas.find((c) => c.url.pathname.endsWith('/cancelar'))!;
+    expect(post.corpo).toEqual({
+      motivo: 'Venda registrada com erro no caixa',
+      formaDevolucao: null,
+      confirmarAvisos: false,
+    });
+  }, 30_000);
+
   it('sem comodato o modal não fala em recolher cascos', async () => {
     const u = userEvent.setup();
     apiDoCancelamento(['vendas.ver', 'vendas.cancelar']);
@@ -451,6 +499,7 @@ describe('Cancelar venda pelo ERP (F3-B11; D112, D113)', () => {
     const modal = await screen.findByRole('dialog');
     await within(modal).findByRole('textbox', { name: /Motivo do cancelamento/ });
     expect(within(modal).queryByTestId('cascos-a-recolher')).not.toBeInTheDocument();
+    expect(within(modal).queryByTestId('volta-ao-vale')).not.toBeInTheDocument();
   }, 30_000);
 
   it('caixa offline com eventos pendentes: o "estou ciente" libera o botão e vai na gravação; a versão só avisa', async () => {

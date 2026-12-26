@@ -1,0 +1,24 @@
+{
+  "vales": {
+    "id": "01a187b0-4a1b-7c2d-8e3f-4a5b6c7d8e01",
+    "status": "cancelado",
+    "cancelado_em": "2026-10-29T16:20:00.000Z",
+    "cancelado_por_id": "01a18755-09d1-76b6-8b81-48f6b38a088c",
+    "motivo_cancelamento": "Emitido com o valor errado"
+  },
+  "movimentos_vale": [
+    {
+      "id": "01a187b2-6c3d-7e4f-8a5b-6c7d8e9f0a01",
+      "vale_id": "01a187b0-4a1b-7c2d-8e3f-4a5b6c7d8e01",
+      "tipo": "cancelamento",
+      "valor": "-25.00",
+      "venda_id": null,
+      "pagamento_venda_id": null,
+      "troca_id": null,
+      "terminal_id": "01a18751-a521-7238-b924-56de3eb13b90",
+      "usuario_id": "01a18755-09d1-76b6-8b81-48f6b38a088c",
+      "ocorrido_em": "2026-10-29T16:20:00.000Z"
+    }
+  ],
+  "saldo_local_antes": "25.00"
+}

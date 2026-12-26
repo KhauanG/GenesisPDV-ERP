@@ -19,7 +19,9 @@
  * por hora e por dia; **menos de 1 s** com uma loja): com `--dias=730`, os dois anos inteiros. O REL-B8 cadastra 500
  * clientes, põe um deles em 1 de cada 5 vendas e mede os Produtos x Clientes (a 1ª página, a última e um cliente;
  * **menos de 1 s** com uma loja). O REL-B10 mede a Curva ABC pelos três critérios (**menos de 1 s** com uma loja). O
- * caso que passa da meta falha a carga (exit 1). Apaga os bancos no fim.
+ * caso que passa da meta falha a carga (exit 1). O F3-B45 põe um CPF na nota de 1 em cada 97 vendas e no cadastro do 1º
+ * cliente, e mede a busca de vendas por CPF da troca (a janela de 30 dias, loja a loja; **menos de 1 s**). Apaga os
+ * bancos no fim.
  *
  * Opções: `--lojas=1`, `--dias=365`, `--vendas-dia=500`, `--saida=resultado.json`.
  */
@@ -27,6 +29,7 @@ import { writeFileSync } from 'node:fs';
 import {
   filtrosVendasComunsSchema,
   MAXIMO_DIAS_RELATORIO_VENDAS,
+  MAXIMO_VENDAS_BUSCA_CLIENTE,
   type FiltrosVendasComuns,
 } from '@genesis/shared';
 import { sql, type SQL } from 'drizzle-orm';
@@ -34,6 +37,7 @@ import { PgDialect } from 'drizzle-orm/pg-core';
 import type pg from 'pg';
 import type { SessaoErp } from '../../src/auth/auth.service.js';
 import { condicoesLojas, periodoVendas, VENDA_CONTA } from '../../src/relatorios/comum-vendas.js';
+import { sqlVendasDoCliente } from '../../src/sync/online/vendas-online.js';
 import { conectar, consultar, criarAmbiente, criarLoja } from '../integracao/ambiente.js';
 
 const argumentos = new Map(
@@ -75,6 +79,14 @@ const LIMITE_UMA_LOJA_CURVA_ABC_MS = 1000;
 /** Os clientes cadastrados da massa (REL-B8) e de quantas em quantas vendas uma tem cliente. */
 const CLIENTES = 500;
 const VENDAS_POR_CLIENTE = 5;
+/**
+ * F3-B45: o CPF (inventado, com o DV certo) na nota de 1 em cada 97 vendas e no cadastro do 1º cliente da massa: a busca
+ * de vendas por CPF para a troca acha as duas (a nota e o cliente), na janela de `pdv.dias_validade_cupom_troca` (30).
+ */
+const CPF_CARGA = '52998224725';
+const VENDAS_POR_CPF_NOTA = 97;
+/** A meta da busca por CPF (F3-B45): até 1 s, com folga no prazo de 3 s da consulta do caixa. */
+const LIMITE_BUSCA_CPF_MS = 1000;
 /** Sessões de caixa por dia por loja (a troca de turno e o fechamento). */
 const SESSOES_DIA = 2;
 const REPETICOES = 3;
@@ -120,12 +132,14 @@ async function gerarLoja(
   // venda em `VENDAS_POR_CLIENTE` tem cliente cadastrado (REL-B8), em rodízio pelos `CLIENTES` da massa.
   await c.query(
     `insert into vendas (numero, numero_exibicao, loja_id, caixa_id, numero_caixa, tipo, status, operador_id, qtd_itens,
-                         subtotal_bruto, total, custo_total, iniciada_em, finalizada_em, dia_operacional, cliente_id)
+                         subtotal_bruto, total, custo_total, iniciada_em, finalizada_em, dia_operacional, cliente_id,
+                         cpf_cnpj_nota)
      select n + 1, 'L' || lpad($7::text, 2, '0') || '-C01-' || lpad((n + 1)::text, 6, '0'), $1, $2, 1, 'pdv',
             'finalizada', $3, ${ITENS_VENDA},
             x.total, x.total, round(x.total * 0.6, 2), h.instante, h.instante, h.dia,
             case when n % ${VENDAS_POR_CLIENTE} = 0
-                 then cl.ids[1 + (n / ${VENDAS_POR_CLIENTE}) % cardinality(cl.ids)] end
+                 then cl.ids[1 + (n / ${VENDAS_POR_CLIENTE}) % cardinality(cl.ids)] end,
+            case when n % ${VENDAS_POR_CPF_NOTA} = 0 then '${CPF_CARGA}' end
        from generate_series(0, $4::int - 1) n
        cross join (select array_agg(id order by codigo) as ids from pessoas) cl
        cross join lateral (select ($5::date + (n / $6::int))::date as dia) d
@@ -292,6 +306,10 @@ async function principal(): Promise<void> {
     await c.query(
       `insert into pessoas (nome) select 'Cliente de carga ' || lpad(n::text, 4, '0') from generate_series(1, $1::int) n`,
       [CLIENTES],
+    );
+    await c.query(
+      `update pessoas set tipo = 'PF', cpf_cnpj = $1 where id = (select id from pessoas order by codigo limit 1)`,
+      [CPF_CARGA],
     );
     const lojas: string[] = [];
     const tMassa = Date.now();
@@ -519,6 +537,18 @@ async function principal(): Promise<void> {
     curvaAbc('por faturamento', { tamanho: '50' });
     curvaAbc('por quantidade', { criterio: 'quantidade', tamanho: '50' });
     curvaAbc('por lucro', { criterio: 'lucro', tamanho: '50' });
+
+    // F3-B45 (decisão 271): a busca de vendas por CPF da troca, a consulta da rota (`sqlVendasDoCliente`): a janela de 30
+    // dias que termina no fim da massa, loja a loja pelo `ix_vendas_loja_finalizada`, a nota e o cliente cadastrado.
+    casos.push({
+      nome: `Busca de vendas por CPF (troca): janela de 30 dias, ${LOJAS} loja(s)`,
+      consulta: sqlVendasDoCliente(
+        CPF_CARGA,
+        new Date(Date.parse(`${FIM}T23:59:59-03:00`) - 31 * 86_400_000),
+        MAXIMO_VENDAS_BUSCA_CLIENTE + 1,
+      ),
+      limiteMs: LIMITE_BUSCA_CPF_MS,
+    });
 
     const medidas = [];
     for (const caso of casos) {

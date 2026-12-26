@@ -294,9 +294,10 @@ async function preparar(): Promise<void> {
 
   // Fase 3 (F3-B7): uma linha de cada tabela nova dos fluxos `catalogo` (promoção inativa, que nenhum caixa aplica),
   // `pessoas` (vale; e o alias do cadastro rápido juntado, F3-B37) e `operacao` (orçamento com item), para o PDV desta
-  // árvore gravá-las e o PDV instalado (tags antigas, `compatibilidade.sh`) descartá-las com o cursor avançando. O status
-  // de venda (`vendas_status_pdv`) precisa de uma venda de terminal e fica na integração (`sync-fluxos-fase3.test.ts`).
-  await semearFase3(empresa.nomeBanco, lojaId, produto.id, cascoId);
+  // árvore gravá-las e o PDV instalado (tags antigas, `compatibilidade.sh`) descartá-las com o cursor avançando. Desde o
+  // PR-25 (F3-B45), também o status de uma venda do caixa 01 com devolução parcial (`vendas_status_pdv`, de uma venda e
+  // um terminal revogado inventados).
+  await semearFase3(empresa.nomeBanco, lojaId, produto.id, cascoId, caixas[0]!.id);
   // A promoção pelo cadastro do ERP (F3-B34), inativa: desce ao SQLite do caixa e não mexe no roteiro.
   await chamar(
     'POST',
@@ -421,8 +422,15 @@ async function preparar(): Promise<void> {
  * caixa a um cliente que já existe: o PDV instalado tem de receber o alias no fluxo `pessoas` sem quebrar. Desde o
  * F3-B39, um cliente de comodato (2 cascos emprestados numa venda inventada, com o saldo e a relevância `comodato` de
  * loja nula que a nuvem mantém): o PDV instalado recebe o saldo de cascos e o motivo novo (o espelho não tem CHECK).
+ * Desde o PR-25, a venda do caixa 01 com devolução parcial em `vendas_status_pdv`.
  */
-async function semearFase3(banco: string, lojaId: string, produtoId: string, cascoId: string): Promise<void> {
+async function semearFase3(
+  banco: string,
+  lojaId: string,
+  produtoId: string,
+  cascoId: string,
+  caixaId: string,
+): Promise<void> {
   const [{ id: admin }] = (await consultar<{ id: string }>(
     banco,
     "select id from usuarios where login = 'admin'",
@@ -433,6 +441,32 @@ async function semearFase3(banco: string, lojaId: string, produtoId: string, cas
      values ($3, 'vale_compra', $1, '20.00', '20.00', current_date + 90, 'manual', now(), $2)`,
     // Loja 1, caixa 00 (o vale emitido pelo ERP, SYNC 13.4), com o DV certo.
     [lojaId, admin, montarCodigoVale(1, 0, 1)],
+  );
+  // PR-25 (F3-B45): o vale com saldo negativo e o cancelado **não** entram aqui: o e2e do PDV instalado (0.14.0) e o
+  // desta árvore conferem um vale só no espelho depois da carga inicial (`PontaAPontaTests`). O espelho dos vales não
+  // tem CHECK de saldo nem de status (o `AplicadorPullTests` aplica o vale de saldo negativo no PDV).
+  // O status de uma venda do caixa 01 trocada em parte (`devolucao = 'parcial'`, MD 3.11.9): a projeção desce ao PDV do
+  // caixa no fluxo `operacao`. A venda (número alto, fora da sequência do roteiro e sem sessão, então fora das consultas
+  // do e2e) e o terminal revogado que a fez são inventados: a ativação do roteiro só olha os terminais do controle.
+  const [{ id: terminalAntigo }] = (await consultar<{ id: string }>(
+    banco,
+    `insert into terminais (loja_id, caixa_id, descricao, status, ativado_em, revogado_em)
+     values ($1, $2, 'PC antigo (e2e)', 'revogado', now() - interval '30 days', now() - interval '20 days') returning id`,
+    [lojaId, caixaId],
+  )) as [{ id: string }];
+  const [{ id: vendaTrocada }] = (await consultar<{ id: string }>(
+    banco,
+    `insert into vendas (numero, numero_exibicao, loja_id, caixa_id, numero_caixa, terminal_id, tipo, status, devolucao,
+                         operador_id, qtd_itens, subtotal_bruto, total, iniciada_em, finalizada_em, dia_operacional)
+     values (900000001, 'L01-C01-900000001', $1, $2, 1, $3, 'pdv', 'finalizada', 'parcial', $4, 1, '9.98', '9.98',
+             now() - interval '25 days', now() - interval '25 days', current_date - 25) returning id`,
+    [lojaId, caixaId, terminalAntigo, admin],
+  )) as [{ id: string }];
+  await consultar(
+    banco,
+    `insert into vendas_status_pdv (id, caixa_id, terminal_id, status, status_fiscal, devolucao)
+     values ($1, $2, $3, 'finalizada', 'nao_aplicavel', 'parcial')`,
+    [vendaTrocada, caixaId, terminalAntigo],
   );
   const [{ id: orcamento }] = (await consultar<{ id: string }>(
     banco,

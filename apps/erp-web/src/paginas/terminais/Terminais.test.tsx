@@ -1005,8 +1005,9 @@ describe('<DetalheTerminal> (ERP 12.4)', () => {
     );
     await u.click(await screen.findByRole('button', { name: 'Ações do evento 1' }));
     const item = await screen.findByRole('menuitem', { name: 'Reprocessar' });
-    // Só o NUMERO_VENDA_DUPLICADO aceita "Aplicar com novo número".
+    // Só o NUMERO_VENDA_DUPLICADO aceita "Aplicar com novo número", e só o VALE_CODIGO_DUPLICADO o "novo código".
     expect(screen.queryByRole('menuitem', { name: 'Aplicar com novo número' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Aplicar com novo código' })).not.toBeInTheDocument();
     await u.click(item);
     const dialogo = await screen.findByRole('dialog', { name: 'Reprocessar o evento nº 1' });
     await u.click(within(dialogo).getByRole('button', { name: 'Reprocessar' }));
@@ -1429,7 +1430,10 @@ describe('<DetalheTerminal> (ERP 12.4)', () => {
       '?aba=eventos',
     );
     await u.click(await screen.findByRole('button', { name: 'Ações do evento 2' }));
-    await u.click(await screen.findByRole('menuitem', { name: 'Aplicar com novo número' }));
+    const novoNumero = await screen.findByRole('menuitem', { name: 'Aplicar com novo número' });
+    // A venda com número duplicado não ganha o "Aplicar com novo código" (só o VALE_CODIGO_DUPLICADO).
+    expect(screen.queryByRole('menuitem', { name: 'Aplicar com novo código' })).not.toBeInTheDocument();
+    await u.click(novoNumero);
     const dialogo = await screen.findByRole('dialog', { name: 'Aplicar com novo número o evento nº 2' });
     await u.click(within(dialogo).getByRole('button', { name: 'Aplicar com novo número' }));
     expect(
@@ -1509,6 +1513,87 @@ describe('<DetalheTerminal> (ERP 12.4)', () => {
       name: 'Reprocessar todos com NUMERO_VENDA_IMPLAUSIVEL',
     });
     expect(within(doLote).getByText(/Reprocessar não resolve este código/)).toBeInTheDocument();
+  });
+});
+
+describe('Aplicar com novo código (F3-B41)', () => {
+  it('o vale com o código de outro vale ganha o código novo, e a tela manda entregá-lo ao cliente', async () => {
+    const u = userEvent.setup();
+    const vale: EventoComErro = {
+      ...RETIDO,
+      tipo: 'vale.emitido',
+      status: 'erro',
+      erroCodigo: 'VALE_CODIGO_DUPLICADO',
+      erro: 'Código de vale VC010200000080 já usado por outro vale.',
+      agregadoTipo: 'vale',
+      aguardando: [],
+      dependencias: [],
+      resumo: 'Emissão do vale VC010200000080 · R$ 25,00',
+      confirmacaoDescarte: null,
+    };
+    const { chamadas } = renderizarDetalhe(
+      DETALHE({ eventosComErro: 1 }),
+      PERMISSOES,
+      [
+        ({ url }) =>
+          url.pathname === `/api/terminais/${T1}/eventos-erro`
+            ? { corpo: listagem([vale], [{ codigo: 'VALE_CODIGO_DUPLICADO', quantidade: 1 }]) }
+            : undefined,
+        ({ url, metodo }) =>
+          metodo === 'POST' && url.pathname === `/api/eventos-recebidos/${vale.id}/aplicar-novo-codigo`
+            ? {
+                corpo: {
+                  eventoId: vale.eventoId,
+                  sequencia: 2,
+                  tipo: 'vale.emitido',
+                  status: 'aplicado',
+                  erroCodigo: null,
+                  erro: null,
+                  dependentes: [
+                    {
+                      eventoId: 'x',
+                      sequencia: 3,
+                      tipo: 'vale.utilizado',
+                      status: 'aplicado',
+                      erroCodigo: null,
+                      erro: null,
+                    },
+                  ],
+                  numero: null,
+                  codigoVale: { original: 'VC010200000080', novo: 'VC010000000016' },
+                } satisfies ResultadoReprocessamento,
+              }
+            : undefined,
+      ],
+      '?aba=eventos',
+    );
+    await u.click(await screen.findByRole('button', { name: 'Ações do evento 2' }));
+    expect(screen.queryByRole('menuitem', { name: 'Aplicar com novo número' })).not.toBeInTheDocument();
+    await u.click(await screen.findByRole('menuitem', { name: 'Aplicar com novo código' }));
+    const dialogo = await screen.findByRole('dialog', { name: 'Aplicar com novo código o evento nº 2' });
+    expect(within(dialogo).getByText(/entregue ao cliente o código novo/)).toBeInTheDocument();
+    await u.click(within(dialogo).getByRole('button', { name: 'Aplicar com novo código' }));
+    const aviso = await screen.findByRole('dialog', { name: 'Entregue o código novo ao cliente' });
+    expect(within(aviso).getByText('VC010000000016')).toBeInTheDocument();
+    expect(
+      within(aviso).getByText(
+        'Evento nº 2 aplicado: o vale agora é VC010000000016 (o caixa imprimiu VC010200000080). Entregue o código ' +
+          'novo ao cliente. 1 de 1 evento(s) que dependiam dele aplicados.',
+      ),
+    ).toBeInTheDocument();
+    expect(chamadas.some((c) => c.url.pathname.endsWith('/aplicar-novo-codigo'))).toBe(true);
+    await u.keyboard('{Escape}');
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Entregue o código novo ao cliente' }),
+      ).not.toBeInTheDocument(),
+    );
+
+    // O lote avisa que reprocessar não resolve este código.
+    await u.click(screen.getByRole('button', { name: 'Reprocessar todos com o código' }));
+    await u.click(await screen.findByRole('menuitem', { name: 'VALE_CODIGO_DUPLICADO (1)' }));
+    const doLote = await screen.findByRole('dialog', { name: 'Reprocessar todos com VALE_CODIGO_DUPLICADO' });
+    expect(within(doLote).getByText(/Use "Aplicar com novo código" em cada vale/)).toBeInTheDocument();
   });
 });
 

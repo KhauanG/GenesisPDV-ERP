@@ -408,6 +408,12 @@ public sealed record RequisicaoHeartbeat
     [JsonPropertyName("versao_schema_local")] public int? VersaoSchemaLocal { get; init; }
     [JsonPropertyName("ultimo_erro")] public string? UltimoErro { get; init; }
     [JsonPropertyName("vendas_cancelamento_pendente")] public IReadOnlyList<Guid> VendasCancelamentoPendente { get; init; } = [];
+
+    /// <summary>
+    /// Os pagamentos com vale gravados aqui cujo <c>venda.finalizada</c> ainda não foi confirmado (até 50; SYNC 14.4, 21.1;
+    /// F3-B45): a nuvem estende as reservas vivas deles, como o <c>PUT …/em-uso</c> que falhou. A API anterior ignora o campo.
+    /// </summary>
+    [JsonPropertyName("reservas_vale_em_uso")] public IReadOnlyList<Guid> ReservasValeEmUso { get; init; } = [];
     [JsonPropertyName("eventos_resolvidos_ack")] public IReadOnlyList<Guid> EventosResolvidosAck { get; init; } = [];
     [JsonPropertyName("comandos_resultado")] public IReadOnlyList<ResultadoComando> ComandosResultado { get; init; } = [];
 }
@@ -540,6 +546,128 @@ public sealed record SaldoLocalOnline(
     [JsonIgnore]
     public decimal QuantidadeNumero => decimal.Parse(Quantidade, System.Globalization.NumberStyles.AllowLeadingSign | System.Globalization.NumberStyles.AllowDecimalPoint, System.Globalization.CultureInfo.InvariantCulture);
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Consultas e reservas online de vale e venda (Fase 3, F3-B45; SYNC 14.4; README › decisão 131)
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// <summary>
+/// <c>GET /sync/consultas/vales/{codigo}</c>: o vale na nuvem (de qualquer loja da empresa). Nunca traz o resumo da
+/// conferência (D214): com <see cref="ExigeConferencia"/>, os 4 dígitos vão na reserva e quem confere é a nuvem.
+/// </summary>
+/// <param name="Saldo">Dinheiro com sinal (o saldo pode ficar negativo, D89).</param>
+/// <param name="Reservado">Soma das reservas ativas e não vencidas de todos os pagamentos.</param>
+/// <param name="Disponivel"><c>saldo − reservado</c>, nunca abaixo de zero.</param>
+/// <param name="Versao"><c>vales.versao</c> na nuvem (o caixa compara com a do espelho).</param>
+public sealed record RespostaConsultaVale(
+    [property: JsonPropertyName("agora_servidor")] string AgoraServidor,
+    [property: JsonPropertyName("id")] Guid Id,
+    [property: JsonPropertyName("codigo")] string Codigo,
+    [property: JsonPropertyName("tipo")] string Tipo,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("saldo")] string Saldo,
+    [property: JsonPropertyName("reservado")] string Reservado,
+    [property: JsonPropertyName("disponivel")] string Disponivel,
+    [property: JsonPropertyName("validade")] string Validade,
+    [property: JsonPropertyName("versao")] long Versao,
+    [property: JsonPropertyName("exige_conferencia")] bool ExigeConferencia);
+
+/// <summary>
+/// <c>POST /sync/consultas/vales/{id}/reservar</c>: os ids gerados no caixa antes da reserva, o valor e os 4 dígitos
+/// digitados (nulo quando o vale não exige). O mesmo pagamento refaz a reserva com o valor novo.
+/// </summary>
+public sealed record RequisicaoReservaVale(
+    [property: JsonPropertyName("venda_id")] Guid VendaId,
+    [property: JsonPropertyName("pagamento_venda_id")] Guid PagamentoVendaId,
+    [property: JsonPropertyName("valor")] string Valor,
+    [property: JsonPropertyName("conferencia")] string? Conferencia);
+
+/// <summary>
+/// Resposta das três rotas que gravam a reserva (reservar, em-uso e liberar): a reserva como ficou e o vale depois dela.
+/// A repetição com o mesmo <c>X-Requisicao-Id</c> devolve a mesma (SYNC 20.4).
+/// </summary>
+/// <param name="Status"><c>ativa</c>, <c>consumida</c>, <c>liberada</c> ou <c>expirada</c>.</param>
+public sealed record RespostaReservaVale(
+    [property: JsonPropertyName("reserva_id")] Guid ReservaId,
+    [property: JsonPropertyName("vale_id")] Guid ValeId,
+    [property: JsonPropertyName("venda_id")] Guid VendaId,
+    [property: JsonPropertyName("pagamento_venda_id")] Guid PagamentoVendaId,
+    [property: JsonPropertyName("valor")] string Valor,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("expira_em")] string ExpiraEm,
+    [property: JsonPropertyName("em_uso_desde")] string? EmUsoDesde,
+    [property: JsonPropertyName("saldo")] string Saldo,
+    [property: JsonPropertyName("disponivel")] string Disponivel);
+
+/// <summary>
+/// <c>GET /sync/consultas/vendas/{id}/estado</c> (D143 item 6, D222): a venda deste caixa na nuvem antes de cancelar ou
+/// trocar. Sem dado de cliente.
+/// </summary>
+/// <param name="Status"><c>pedido_pendente</c>, <c>finalizada</c> ou <c>cancelada</c>.</param>
+/// <param name="Devolucao"><c>nenhuma</c>, <c>parcial</c> ou <c>total</c>.</param>
+public sealed record RespostaEstadoVenda(
+    [property: JsonPropertyName("agora_servidor")] string AgoraServidor,
+    [property: JsonPropertyName("venda_id")] Guid VendaId,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("devolucao")] string Devolucao,
+    [property: JsonPropertyName("cancelada_em")] string? CanceladaEm,
+    [property: JsonPropertyName("itens")] IReadOnlyList<ItemEstadoVenda> Itens);
+
+/// <summary>Um item no estado da venda: o vendido e o já devolvido (<c>numeric(15,3)</c> em texto).</summary>
+public sealed record ItemEstadoVenda(
+    [property: JsonPropertyName("item_venda_id")] Guid ItemVendaId,
+    [property: JsonPropertyName("sequencia")] int Sequencia,
+    [property: JsonPropertyName("quantidade")] string Quantidade,
+    [property: JsonPropertyName("quantidade_devolvida")] string QuantidadeDevolvida,
+    [property: JsonPropertyName("cancelado")] bool Cancelado);
+
+/// <summary>
+/// <c>GET /sync/consultas/vendas/busca</c> (F3-Q23, D223): as vendas da empresa para a troca. Pelo cupom ou pelo número,
+/// no máximo uma; pelo CPF/CNPJ, até 20 na janela de <c>pdv.dias_validade_cupom_troca</c> (<see cref="Truncado"/>: achou
+/// mais).
+/// </summary>
+public sealed record RespostaBuscaVendas(
+    [property: JsonPropertyName("agora_servidor")] string AgoraServidor,
+    [property: JsonPropertyName("vendas")] IReadOnlyList<VendaTroca> Vendas,
+    [property: JsonPropertyName("truncado")] bool Truncado);
+
+/// <summary>Uma venda achada: só os campos da troca; o documento da nota já mascarado e o cliente só pelo id.</summary>
+public sealed record VendaTroca(
+    [property: JsonPropertyName("id")] Guid Id,
+    [property: JsonPropertyName("loja_id")] Guid LojaId,
+    [property: JsonPropertyName("loja_codigo")] int LojaCodigo,
+    [property: JsonPropertyName("numero_caixa")] int NumeroCaixa,
+    [property: JsonPropertyName("numero")] long Numero,
+    [property: JsonPropertyName("numero_exibicao")] string NumeroExibicao,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("devolucao")] string Devolucao,
+    [property: JsonPropertyName("finalizada_em")] string? FinalizadaEm,
+    [property: JsonPropertyName("dia_operacional")] string? DiaOperacional,
+    [property: JsonPropertyName("total")] string Total,
+    [property: JsonPropertyName("cliente_id")] Guid? ClienteId,
+    [property: JsonPropertyName("cpf_cnpj_nota")] string? CpfCnpjNota,
+    [property: JsonPropertyName("itens")] IReadOnlyList<ItemVendaTroca> Itens);
+
+/// <summary>
+/// Um item da venda para a troca (PDV 23.2): o vendido, o já devolvido e o líquido pago (o valor devolvido é o líquido
+/// unitário × a quantidade). Sem custo. O casco cobrado (<see cref="VasilhameItemOrigemId"/>) não entra na troca (D219).
+/// </summary>
+public sealed record ItemVendaTroca(
+    [property: JsonPropertyName("id")] Guid Id,
+    [property: JsonPropertyName("sequencia")] int Sequencia,
+    [property: JsonPropertyName("produto_id")] Guid ProdutoId,
+    [property: JsonPropertyName("variacao_id")] Guid? VariacaoId,
+    [property: JsonPropertyName("descricao")] string Descricao,
+    [property: JsonPropertyName("unidade")] string Unidade,
+    [property: JsonPropertyName("quantidade")] string Quantidade,
+    [property: JsonPropertyName("quantidade_devolvida")] string QuantidadeDevolvida,
+    [property: JsonPropertyName("valor_liquido")] string ValorLiquido,
+    [property: JsonPropertyName("lote_id")] Guid? LoteId,
+    [property: JsonPropertyName("lote")] string? Lote,
+    [property: JsonPropertyName("kit_grupo_id")] Guid? KitGrupoId,
+    [property: JsonPropertyName("kit_produto_id")] Guid? KitProdutoId,
+    [property: JsonPropertyName("vasilhame_item_origem_id")] Guid? VasilhameItemOrigemId,
+    [property: JsonPropertyName("cancelado")] bool Cancelado);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Erro (2.4)

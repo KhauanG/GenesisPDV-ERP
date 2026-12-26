@@ -43,6 +43,8 @@ import { ArquivosSync } from './sync/arquivos.js';
 import { ConsultasSync } from './sync/consultas.js';
 import { IdempotenciaOnline } from './sync/online/idempotencia.js';
 import { CRON_MANUTENCAO_ONLINE, ManutencaoOnline } from './sync/online/manutencao-online.js';
+import { ValesOnline } from './sync/online/vales-online.js';
+import { VendasOnline } from './sync/online/vendas-online.js';
 import { RecuperarSync } from './sync/recuperar.js';
 import { PullSync } from './sync/pull.js';
 import { PushSync } from './sync/push.js';
@@ -108,8 +110,15 @@ export interface Servicos {
    * e `X-Requisicao-Id`, a repetição com a resposta gravada (`sync/online/idempotencia.ts`).
    */
   idempotencia: IdempotenciaOnline;
-  /** Tarefa por minuto das chamadas online (F3-B6): a retenção de 24 h de `requisicoes_terminal`. */
+  /**
+   * Tarefa por minuto das chamadas online (F3-B6): a retenção de 24 h de `requisicoes_terminal` e, desde o F3-B45, a
+   * expiração das reservas de vale.
+   */
   manutencaoOnline: ManutencaoOnline;
+  /** Consulta e reservas online do vale (F3-B45, decisão 271; SYNC 14.4). */
+  valesOnline: ValesOnline;
+  /** O estado da venda do caixa e a busca da venda para a troca (F3-B45, decisão 271). */
+  vendasOnline: VendasOnline;
   /** `GET /sync/arquivos/{id}` (F2-B45, decisão 192): a variante `pdv_256` das imagens do catálogo para o caixa. */
   arquivosSync: ArquivosSync;
   token: TokenTerminal;
@@ -315,6 +324,8 @@ export function criarServicos(config: Configuracao, opcoes: { executadoPor?: str
     consultas: new ConsultasSync(tenancy),
     idempotencia: new IdempotenciaOnline(tenancy),
     manutencaoOnline,
+    valesOnline: new ValesOnline(tenancy, auditoria),
+    vendasOnline: new VendasOnline(tenancy, auditoria),
     arquivosSync: new ArquivosSync({ tenancy, armazenamento }),
     token: new TokenTerminal(controle, tenancy, auditoria),
     fila,

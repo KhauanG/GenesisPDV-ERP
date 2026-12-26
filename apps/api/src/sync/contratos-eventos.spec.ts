@@ -97,6 +97,12 @@ const TABELAS: Array<[keyof typeof contrato.COLUNAS_FORA_DO_PAYLOAD | string, Ta
       bloco(contrato.payloadVasilhameMovimentadoSchema, 'movimentos_vasilhame'),
       [],
     ],
+    // F3-B41: as linhas do vale (as mesmas no `vale.*`, no `troca.registrada` e no vasilhame v2 com destino `vale`).
+    ['vales', trocasVales.vales, contrato.linhaValeSchema, []],
+    ['movimentos_vale', trocasVales.movimentosVale, contrato.linhaMovimentoValeSchema, []],
+    // F3-B43: a troca e os itens dela (`troca.registrada`).
+    ['trocas', trocasVales.trocas, bloco(contrato.payloadTrocaRegistradaSchema, 'trocas'), []],
+    ['itens_troca', trocasVales.itensTroca, bloco(contrato.payloadTrocaRegistradaSchema, 'itens_troca'), []],
   ];
 
 /**
@@ -127,6 +133,13 @@ const CHECKS: Record<string, readonly string[]> = {
   'fechamentos_caixa.tipo': caixa.TIPOS_FECHAMENTO_CAIXA,
   'fechamentos_caixa_formas.tipo_forma': financeiro.TIPOS_FORMA_PAGAMENTO,
   'movimentos_vasilhame.destino': caixa.DESTINOS_MOVIMENTO_VASILHAME,
+  'vales.tipo': trocasVales.TIPOS_VALE,
+  'vales.status': trocasVales.STATUS_VALE,
+  'vales.origem_tipo': trocasVales.ORIGENS_VALE,
+  'movimentos_vale.tipo': trocasVales.TIPOS_MOVIMENTO_VALE,
+  'trocas.resolucao': trocasVales.RESOLUCOES_TROCA,
+  'trocas.status': trocasVales.STATUS_TROCA,
+  'itens_troca.destino': trocasVales.DESTINOS_ITEM_TROCA,
 };
 
 /**
@@ -144,6 +157,15 @@ const LINHAS_COM_ENUM: Array<[string, z.ZodObject]> = [
   ['movimentos_caixa', bloco(contrato.payloadCaixaReforcoSchema, 'movimentos_caixa')],
   ['movimentos_caixa', bloco(contrato.payloadCaixaFechadoSchema, 'movimentos_caixa')],
   ['sessoes_caixa', bloco(contrato.payloadCaixaFechadoSchema, 'sessoes_caixa')],
+  ['vales', bloco(contrato.payloadValeEmitidoSchema, 'vales')],
+  ['movimentos_vale', bloco(contrato.payloadValeEmitidoSchema, 'movimentos_vale')],
+  ['movimentos_vale', bloco(contrato.payloadValeUtilizadoSchema, 'movimentos_vale')],
+  ['movimentos_caixa', bloco(contrato.payloadValeUtilizadoSchema, 'movimentos_caixa')],
+  ['vales', bloco(contrato.payloadValeCanceladoSchema, 'vales')],
+  ['movimentos_vale', bloco(contrato.payloadValeCanceladoSchema, 'movimentos_vale')],
+  ['vales', bloco(contrato.payloadTrocaRegistradaSchema, 'vales')],
+  ['movimentos_vale', bloco(contrato.payloadTrocaRegistradaSchema, 'movimentos_vale')],
+  ['movimentos_caixa', bloco(contrato.payloadTrocaRegistradaSchema, 'movimentos_caixa')],
 ];
 
 /** Enums só de payload (sem coluna, logo sem CHECK): ficam de fora da conferência. */
@@ -226,6 +248,13 @@ describe('contrato dos payloads × tabelas da nuvem', () => {
     expect([...contrato.TIPOS_COBRANCA_PIX]).toEqual([...vendas.TIPOS_COBRANCA_PIX]);
     expect([...contrato.STATUS_COBRANCA_PIX]).toEqual([...vendas.STATUS_COBRANCA_PIX]);
     expect([...contrato.TIPOS_FECHAMENTO_CAIXA]).toEqual([...caixa.TIPOS_FECHAMENTO_CAIXA]);
+    expect([...contrato.TIPOS_VALE]).toEqual([...trocasVales.TIPOS_VALE]);
+    expect([...contrato.STATUS_VALE]).toEqual([...trocasVales.STATUS_VALE]);
+    expect([...contrato.ORIGENS_VALE]).toEqual([...trocasVales.ORIGENS_VALE]);
+    expect([...contrato.TIPOS_MOVIMENTO_VALE]).toEqual([...trocasVales.TIPOS_MOVIMENTO_VALE]);
+    expect([...contrato.RESOLUCOES_TROCA]).toEqual([...trocasVales.RESOLUCOES_TROCA]);
+    expect([...contrato.STATUS_TROCA]).toEqual([...trocasVales.STATUS_TROCA]);
+    expect([...contrato.DESTINOS_ITEM_TROCA]).toEqual([...trocasVales.DESTINOS_ITEM_TROCA]);
   });
 
   it('COLUNAS_FORA_DO_PAYLOAD só cita colunas que existem, inclusive nas tabelas da Fase 3 ainda sem contrato (F3-B3)', () => {
@@ -338,5 +367,10 @@ describe('versões por tipo e upcasters (SYNC 17.5; F3-B4)', () => {
     const { HANDLERS } = await import('./eventos.js');
     expect(HANDLERS['pessoa.criada_no_caixa']?.[1]).toBeDefined();
     expect(anunciadas).not.toHaveProperty('pessoa.criada_no_caixa');
+    // F3-B41: os vales avulsos também (a onda da R4, anunciada no F3-B53), e a troca (F3-B43).
+    for (const tipo of ['vale.emitido', 'vale.utilizado', 'vale.cancelado', 'troca.registrada']) {
+      expect(HANDLERS[tipo]?.[1]).toBeDefined();
+      expect(anunciadas).not.toHaveProperty(tipo);
+    }
   });
 });

@@ -238,6 +238,8 @@ export const ROTULOS_ACAO_AUDITORIA: Record<AcaoAuditoria, string> = {
   pix_recebedor_alterado: 'Recebedor do PIX alterado',
   recalcular_saldos: 'Saldos recalculados',
   acao_desconhecida: 'Ação desconhecida',
+  vale_conferencia_recusada: 'Conferência do vale recusada',
+  consulta_cliente: 'Consulta de vendas do cliente',
   preco_alterado: 'Preço alterado',
   tipo_preco_alterado: 'Tipo de preço alterado',
   acrescimo_total: 'Acréscimo no total',
@@ -319,6 +321,7 @@ export const ROTULOS_ENTIDADE_AUDITORIA: Readonly<Record<string, string>> = {
   tipos_estoque: 'Tipos de estoque',
   transferencias_estoque: 'Transferências',
   usuarios: 'Usuários',
+  vales: 'Vales',
   venda: 'Venda (caixa)',
   vendas: 'Vendas',
 };

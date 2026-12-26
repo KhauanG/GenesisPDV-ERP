@@ -1007,7 +1007,9 @@ dono é `sequencias_locais` (4.4.6).
   `ck_numeracoes_tipo` (`tipo in ('venda','nfce','vale','nfe','comanda')`).
 - Terminal: na ativação recebe `ultimo_numero` de `venda`, `nfce` e `vale` do seu caixa e passa a ser o dono local
   (`sequencias_locais`). Eventos atualizam `ultimo_numero = greatest(ultimo_numero, numero recebido)` (para `vale`, o
-  sequencial extraído do código do vale emitido na troca, na venda ou no `vale.emitido`). Substituição de terminal: o
+  sequencial extraído do código do vale emitido na troca, na venda ou no `vale.emitido`), só dentro da
+  margem `NUMERACAO_MARGEM_CAIXA` acima do último conhecido (sincronizacao.md 13.3; README da API › decisões 212 e
+  267): acima dela, a venda espera na fila de decisão e o vale entra sem mover a numeração. Substituição de terminal: o
   novo começa em `ultimo_numero + 1` (com salto de segurança/série nova quando o antigo não está em dia,
   sincronizacao.md 13).
 
@@ -3627,7 +3629,7 @@ mesmo nome guarda as linhas com o item (migração EF `ComplementosVenda`), `qua
 | `conta_financeira_id` | `uuid` | sim | — | Conta a receber gerada pela nuvem |
 
 - `uq_pagamentos_venda_sequencia (venda_id, sequencia)`; `ix_pagamentos_venda_forma_pagamento_id`; `ix_pagamentos_venda_nsu`;
-  `ix_pagamentos_venda_vale_id (vale_id) where vale_id is not null` (migração do F3-B41);
+  `ix_pagamentos_venda_vale_id (vale_id) where vale_id is not null` (migração 0033, F3-B41);
   `ck_pagamentos_venda_valor (valor > 0 and troco >= 0 and valor_taxa_servico between 0 and valor)`; `ck_pagamentos_venda_status`; `ck_pagamentos_venda_parcelas (parcelas >= 1)`;
   `ck_pagamentos_venda_tipo_integracao (tipo_integracao is null or tipo_integracao in (1,2))`,
   `ck_pagamentos_venda_indicador (indicador_pagamento in (0,1))`,
@@ -4082,9 +4084,12 @@ trazidos, cobrados e emprestados **numa venda** não usam esta tabela: vão no b
 - FKs: `loja_id`, `caixa_id`, `terminal_id`, `sessao_caixa_id`, `cliente_id`, `operador_id`, `autorizado_por_id`,
   `vale_id` e `movimento_caixa_id` (as duas últimas sobem no mesmo `troca.registrada`) e `venda_nova_id` (preenchida
   pela nuvem). `venda_origem_id` **sem FK**: a venda de origem pode ser de outro terminal e chegar depois.
-- Imutável depois de gravada (migração 0029): só mudam `venda_nova_id` (uma vez, de nulo para a venda), `status`
-  (`registrada` → `cancelada`, terminal) e as colunas de cancelamento; exclusão física proibida.
-  Devolução do ERP: estoque `DEVOLUCAO_ERP` (+) ao `itens_venda.custo_unitario` do item de origem; cancelamento
+- Imutável depois de gravada (migração 0029): só mudam `venda_nova_id` (de nulo para a venda; desde a 0034, também
+  de uma venda **cancelada** para outra, a do "Cancelar e refazer", nunca de volta a nulo; README da API › decisão
+  269), `status` (`registrada` → `cancelada`, terminal) e as colunas de cancelamento; exclusão física proibida.
+  Devolução do ERP: estoque `DEVOLUCAO_ERP` (+) ao `itens_venda.custo_unitario` do item de origem (a `TROCA_PDV`
+  entra no lote e ao custo de cada movimento `VENDA_PDV` do item, sem o custo dos complementos e da ficha, decisão
+  269; o F3-B50 decide se a devolução do ERP segue a mesma regra ou registra a diferença); cancelamento
   (`status = 'cancelada'`) gera `ESTORNO_DEVOLUCAO_ERP` e é bloqueado se o vale gerado já foi utilizado ou tem
   reserva ativa.
 
@@ -4097,6 +4102,14 @@ trazidos, cobrados e emprestados **numa venda** não usam esta tabela: vão no b
 sem FK (como a venda de origem); `lote_id` → `produtos_lotes` (o handler anula o lote desconhecido, com alerta).
 Imutável e sem exclusão física (0029). O dia da troca nos relatórios é o `dia_operacional` da `sessao_caixa_id`; na devolução
 do ERP, o de `ocorrida_em` pelo corte da loja (D221). Sem coluna própria.
+Na troca do caixa (`troca.registrada`, F3-B43; SYNC 9.16), a entrada `TROCA_PDV` vai no lote e ao custo dos movimentos
+`VENDA_PDV` do item de origem (a parte que o devolvido acumulado ocupa, a mesma conta do estorno do cancelamento) e grava
+`itens_venda.quantidade_devolvida` (limitada ao vendido) e `vendas.devolucao`; `itens_troca.lote_id` é o que o caixa
+informou, nulo quando a nuvem não conhece o lote (`LOTE_DESCONHECIDO`). README da API › decisão 269.
+A troca de uma venda que a nuvem ainda não tem (de outro terminal, F3-B44) entra pelo custo médio, sem lote, e não toca a
+venda; quando ela chega, o handler dela grava a `quantidade_devolvida` (a soma das trocas registradas, limitada ao
+vendido) e o `vendas.devolucao`. Na venda já cancelada, o devolvido é gravado, mas a entrada só vale para o que passa do
+vendido (o estorno já devolveu o resto). README da API › decisão 270.
 
 #### 3.13.2 `vales` (C, ↕) e `movimentos_vale` (D, ↑)
 
@@ -4146,6 +4159,16 @@ emitidos no ERP usam o caixa `00` (dono `nuvem`).
 a correção é um movimento novo (`ajuste`). Como `vale_id` tem FK, o uso de um vale que a nuvem ainda não tem fica sem
 movimento (alerta `VALE_DESCONHECIDO`) até o vale chegar (D212).
 
+**Na nuvem desde o F3-B41** (sincronizacao.md 9.17; README da API › decisão 267): o `saldo` é recalculado pela soma a
+cada movimento, e o `status` deriva dele (`cancelado` com `cancelado_em`; `utilizado` com o saldo ≤ 0; `expirado` só
+se já estava, porque a nuvem não vence nem zera vale sozinha, F3-Q17 A; senão `ativo`). O vale é travado por id (`for update`)
+antes de qualquer outra escrita do evento, e o saldo só é lido depois; a reserva (14.4) trava a mesma linha. As utilizações pendentes da venda saem de
+`pagamentos_venda.vale_id`, com o índice parcial `ix_pagamentos_venda_vale_id (vale_id) where vale_id is not null`
+(migração 0033). **Desde o F3-B42** (sincronizacao.md 10.4, 14.4; README da API › decisão 268), a venda que nasceu na
+v3 grava a `utilizacao` de cada pagamento em vale (um por pagamento, pelo `uq_movimentos_vale_pagamento`) e consome a
+reserva do mesmo `pagamento_venda_id`; o cancelamento (caixa ou ERP) grava o `estorno_utilizacao` com o mesmo
+`pagamento_venda_id` (o índice garante um só), e a forma B libera as reservas ativas da venda.
+
 `reservas_vale` (C, —) — reservas de saldo feitas por caixas **online** antes de lançar o pagamento com vale
 (sincronizacao.md 14.4). Várias reservas ativas por vale (uso parcial em caixas diferentes).
 
@@ -4175,6 +4198,13 @@ movimento (alerta `VALE_DESCONHECIDO`) até o vale chegar (D212).
   `pagamento_venda_id` com vale ainda não confirmados; a nuvem marca `em_uso_desde` e estende `expira_em` para
   `now() + pdv.dias_max_offline dias` (7 dias com a chave nula). Assim um caixa que reservou, gravou o pagamento e caiu offline não perde a
   reserva para outro caixa online. Tarefa a cada minuto marca `expirada` as vencidas.
+- **Implementado no F3-B45** (README da API › decisão 271; SYNC 14.4): a reserva confere os 4 dígitos (D214) antes de travar o vale,
+  trava o vale e depois a reserva do mesmo pagamento (o vale sempre antes da reserva) e não pega a 7300001 (`reservas_vale` não desce);
+  o mesmo pagamento do mesmo terminal, vale e venda refaz a reserva com o valor novo (o disponível conta só os outros pagamentos), e o
+  de outro terminal, vale ou venda, ou já baixado, é recusado (`RESERVA_DIVERGENTE`); o em-uso traz de volta a reserva vencida (ou já
+  `expirada`) se o disponível ainda a cobre; a tarefa (`genesis-manutencao-online`) expira em lotes com `skip locked`; o
+  `reservas_vale_em_uso` do heartbeat estende só as reservas vivas do terminal. A consulta (`GET /sync/consultas/vales/{codigo}`) devolve o
+  saldo, o reservado e o disponível, nunca o `conferencia_hash`.
 
 ---
 
@@ -4468,7 +4498,8 @@ o evento que referencia uma entidade cujo evento criador está em `erro`/`retido
 Requisições online do caixa que alteram estado (reservas de vale e de orçamento, sincronizacao.md 20.4; migração 0029,
 F3-B1; o uso é do F3-B6, `apps/api/src/sync/online/idempotencia.ts`): a mesma requisição devolve a mesma resposta. A
 linha entra "em andamento" no começo da transação do efeito e recebe a resposta no mesmo commit; a repetição espera a
-linha da outra transação (`on conflict`). `corpo_sha256` = SHA-256 do JCS de `{parametros, corpo}`. Retenção de 24 h:
+linha da outra transação (`on conflict`). `corpo_sha256` = SHA-256 do JCS de `{parametros, corpo}` (na reserva de vale,
+sem a `conferencia`: os 4 dígitos nunca entram num resumo sem custo; F3-B45). Retenção de 24 h:
 a linha mais velha é apagada pela própria requisição que a reusa e pela tarefa por minuto da API. A FK para
 `terminais` trava a linha do terminal (`FOR KEY SHARE`) até o commit: o efeito que grava tabela que desce pega a
 7300001 **antes** desta linha (1.5), na mesma ordem do push (7300001 e depois `FOR UPDATE` do terminal).

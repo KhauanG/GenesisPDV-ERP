@@ -38,6 +38,7 @@
   "versao_schema_local": 12,
   "ultimo_erro": null,
   "vendas_cancelamento_pendente": [],
+  "reservas_vale_em_uso": ["01a18761-0b1c-7d2e-8f3a-4b5c6d7e8f02"],
   "eventos_resolvidos_ack": ["01a18770-3d4e-7f50-8162-7c8d9e0f1a2b"],
   "comandos_resultado": [
     {

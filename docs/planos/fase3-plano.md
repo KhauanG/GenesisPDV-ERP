@@ -400,9 +400,12 @@ Em cada pergunta, "na loja" diz o que muda para quem está no balcão.
   parte devolvida (`valor_comissao × quantidade_devolvida ÷ quantidade`).
 
 **Cliente, vale e troca**
-- Custo da entrada `TROCA_PDV`: o `custo_unitario` do item de origem (como o estorno, T20); sem venda de origem, o custo médio atual.
+- Custo da entrada `TROCA_PDV`: o `custo_unitario` de cada movimento `VENDA_PDV` do item de origem, no lote dele (como o estorno, T20),
+  e não o `itens_venda.custo_unitario`, que soma os complementos e a ficha técnica (README da API › decisão 269; SYNC 15.4); sem venda de
+  origem, o custo médio atual. A devolução pelo ERP (F3-B50) decide se segue a mesma regra.
 - Lote da troca: o dos movimentos da venda de origem; sem origem, sem lote.
-- Troca acima do vendido: `quantidade_devolvida` limitada ao vendido, alerta `TROCA_ACIMA_DO_VENDIDO`.
+- Troca acima do vendido: `quantidade_devolvida` limitada ao vendido, alerta `TROCA_ACIMA_DO_VENDIDO`; a mercadoria que passou entra
+  no estoque, sem lote, ao custo da saída (D283, padrão até a confirmação do dono).
 - Devolução parcial repetida: a devolução que zera o item leva o restante (`valor_liquido − Σ devolvido`); nenhuma passa do líquido.
 - **Troca × cancelamento da mesma venda:** troca sobre venda já cancelada aplica a parte financeira (vale ou dinheiro, fato consumado),
   **não** dá a entrada da quantidade que o estorno já devolveu e abre `TROCA_DE_VENDA_CANCELADA`. No sentido inverso, cancelar uma venda
@@ -1752,9 +1755,11 @@ corpo do PR-17.
 - **Migração e decisões:** uma migração só, com o número livre na hora do bloco, conferido no `apps/api/drizzle/empresa`; as decisões dos
   READMEs, idem.
 - **Compatibilidade:** além dos checks, o job `compatibilidade` do `scripts/verificar-local.sh` (F3-B37A; sem ele, o
-  `test/e2e-pdv/compatibilidade.sh pdv-v0.13.0 pdv-v0.14.0` à mão). O `test/e2e-pdv/servidor.ts` já semeia um vale ativo; ganha um com
-  saldo negativo, um cancelado e uma venda do caixa com `devolucao = 'parcial'` em `vendas_status_pdv`, para provar que o caixa
-  instalado recebe as linhas novas e segue vendendo. O resultado vai na tabela do corpo do PR.
+  `test/e2e-pdv/compatibilidade.sh pdv-v0.13.0 pdv-v0.14.0` à mão). O `test/e2e-pdv/servidor.ts` já semeia um vale ativo; ganha só
+  uma venda do caixa com `devolucao = 'parcial'` em `vendas_status_pdv`, para provar que o caixa instalado recebe a linha nova e segue
+  vendendo. O vale com saldo negativo e o cancelado **ficam fora** do e2e (o `PontaAPontaTests` da tag pdv-v0.14.0 confere exatamente
+  um vale no espelho; nota do F3-B45 e README da API › decisão 271): a cobertura deles é só a do PDV da árvore (`AplicadorPullTests`),
+  não a do caixa instalado, e o corpo do PR diz isso. O resultado vai na tabela do corpo do PR.
 - **Decisões desta revisão:** D212 a D223 (roadmap §16; `docs/planos/decisoes-do-dono.md`).
 
 #### F3-B41 – Vales: `vale.*`, saldo e alertas (SYNC 9.17; MD 3.13.2)
@@ -1863,6 +1868,17 @@ corpo do PR-17.
   e uso do vale em outra loja (Definição de pronto)**; `recalcular-saldos` idêntico.
 - **Pronto:** a Definição de pronto "troca com vale-troca e uso do vale em outra loja; estoque e caixa corretos" passa em integração.
 - **Depende de:** F3-B42, F3-B10, F3-B14.
+- **[Feito (F3-B43)]** README da API › decisão 269; migração `0034_trocas_venda_nova` (só o corpo do
+  `fn_trocas_transicao`: a `venda_nova_id` cancelada dá lugar à venda refeita do "Cancelar e refazer"). A entrada sai dos
+  movimentos `VENDA_PDV` do item de origem (no lote e ao custo de cada um, pela conta do `partesDevolvidas`), e não do
+  `itens_venda.custo_unitario`, que soma os complementos e a ficha; o lote que não vale no estoque da troca (outra loja)
+  fica nulo, e o `lote_id` do item da troca segue a regra da venda (`loteDoItem`). O que passa do vendido entra no
+  estoque, sem lote, ao custo da saída (D283, padrão até a confirmação do dono), com o `TROCA_ACIMA_DO_VENDIDO` (também
+  acima do líquido do item). A troca sem
+  venda de origem (vale) já entra pelo custo médio; a venda de origem desconhecida e a cancelada ficam recusadas até o
+  F3-B44. A devolução de troca do vetor `caixa.apuracao.vetores.json` passou a vir do `troca.registrada` em dinheiro.
+  Ficam para o fim do PR as linhas novas do `servidor.ts` do e2e (vale com saldo negativo, cancelado e a venda com
+  devolução parcial).
 
 #### F3-B44 – Troca: origem desconhecida, venda cancelada e o acerto posterior
 - **Tamanho:** M/G · **Rigor:** completo (estoque, dinheiro)
@@ -1892,6 +1908,14 @@ corpo do PR-17.
   depois cancelado**; troca sem origem em dinheiro aplicada com o alerta; `recalcular-saldos` idêntico em todos.
 - **Pronto:** nenhuma ordem de chegada dá entrada dupla no estoque, e toda devolução em dobro ao cliente abre alerta.
 - **Depende de:** F3-B43.
+- **[Feito (F3-B44)]** README da API › decisão 270; sem migração. A situação da venda de origem se decide com a linha
+  travada (a que chegou ou foi cancelada entre o `preparar` e a trava é lida de novo). A origem desconhecida entra pelo
+  custo médio, sem lote, com o `TROCA_ORIGEM_DESCONHECIDA`; o acerto quando a venda chega fica em
+  `sync/handlers/trocas-acerto.ts` (o handler da venda soma as trocas registradas, grava o devolvido e a devolução, e a
+  projeção desce ao caixa dela; acima do vendido, um `TROCA_ACIMA_DO_VENDIDO` por venda). Na venda cancelada o devolvido
+  também é gravado (a troca seguinte o lê) e só o que passa do vendido entra (D283). O `CANCELAMENTO_DE_VENDA_COM_TROCA`
+  leva o total, a gaveta, o vale, as trocas e o valor em dobro. As linhas novas do `servidor.ts` do e2e continuam para o
+  fim do PR.
 
 #### F3-B45 – Consultas e reservas online de vale, e a busca da venda para a troca (SYNC 14.4, 1.4)
 - **Tamanho:** G · **Rigor:** completo (concorrência, dinheiro, LGPD)
@@ -1937,6 +1961,17 @@ corpo do PR-17.
   429, CPF mascarado na resposta e na auditoria; 404 numa API antiga tratado no Sync.Tests.
 - **Pronto:** critério 23.3 "vale-troca do caixa 1 aceito no caixa 2 online, saldo parcial" do lado da API, com os 4 dígitos conferidos.
 - **Depende de:** F3-B6, F3-B41, F3-B43 (o devolvido por item).
+- **[Feito (F3-B45)]** README da API › decisão 271, do PDV › decisão 131; sem migração (a busca por CPF mediu 3 ms na massa
+  de carga, contra a meta de 1 s: o índice parcial não foi preciso). As rotas em `sync/online/{vales-online,vendas-online,
+  limites-online}.ts`, os contratos em `packages/shared/src/sync/consultas-online.ts` e o cliente `ConsultasOnline` do PDV
+  (sem tela). Códigos novos `409 SALDO_INSUFICIENTE`, `409 RESERVA_DIVERGENTE` (o pagamento de outra reserva ou já baixado)
+  e `422 CONFERENCIA_INVALIDA`; o limite da conferência conta só o dígito errado, e a recusa (o contador e a auditoria) é
+  gravada fora da transação desfeita pelo gancho `RotaOnline.aoFalhar`. A expiração usa `skip locked` (nunca espera uma
+  linha travada); o em-uso traz de volta a reserva vencida se o disponível ainda a cobre. O prazo do balcão ficou em 5 s
+  por tentativa (pior caso 16 s). Com o fim do PR, o `test/e2e-pdv/servidor.ts` ganhou o status de uma venda do caixa 01
+  com `devolucao = 'parcial'` (de uma venda e um terminal revogado inventados); o vale com saldo negativo e o cancelado
+  ficaram fora, porque o e2e da tag 0.14.0 confere um vale só no espelho (o espelho não tem CHECK, e o
+  `AplicadorPullTests` já aplica o vale de saldo negativo).
 
 ### PR-26 – Vales e trocas: caixa e ERP
 

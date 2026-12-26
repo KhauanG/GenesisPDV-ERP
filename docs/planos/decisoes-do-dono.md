@@ -898,6 +898,21 @@ determinou em 24/12/2026 que **toda dúvida segue a recomendação**. Cada item 
   downloadgenesis.grupoicebeer.com.br (OP-B10), depois que a verificação completa e a revisão de segurança passarem,
   e o vigia pode implantar."
 
+## Troca acima do vendido: o que passa entra no estoque? (F3-B43, 26/12/2026)
+
+- **D283 — PERGUNTA PENDENTE (padrão até a confirmação do dono: (A)).** Quando dois caixas sem internet trocam o mesmo
+  item da mesma venda (vendido 2, devolvido 2 + 1), a nuvem já aplica a troca, deixa a quantidade devolvida no vendido
+  e abre o alerta `TROCA_ACIMA_DO_VENDIDO` para o gerente conferir (plano e SYNC 9.16). O plano não dizia o que fazer
+  com o **estoque** da unidade que passou do vendido, e isso muda o saldo e o custo. Pergunta: **a mercadoria que
+  passou do vendido entra no estoque?**
+  - ★**(A) recomendada (a aplicada):** entra no estoque, sem lote, ao custo da saída (o do primeiro movimento da venda
+    daquele item). O caixa registrou que a mercadoria voltou à loja; o saldo sobe com o que voltou e o alerta manda
+    conferir com o operador e o cliente o que foi devolvido em dobro.
+  - (B) não dar entrada do excedente: o saldo fica como se só o vendido tivesse voltado, e o ajuste (se a mercadoria
+    estiver mesmo na loja) é feito pelo acerto de estoque no ERP depois da conferência.
+  Na loja hoje: nada, porque nenhum caixa grava troca antes do F3-B47 e o anúncio é do F3-B53; dá para trocar para (B)
+  antes disso. Registro: README da API › decisão 269; roadmap §16 (D283).
+
 ## Publicação automática do PDV pelo GitHub Actions (25/12/2026)
 
 - **D282 — RESPONDIDA (25/12/2026): (A).** "Legal, faz dessa forma então" e "Libero o merge na main do PR da publicação automática do PDV (OP-B11), depois que a verificação completa e a revisão de segurança passarem, e autorizo religar o workflow PDV release e rodá-lo para publicar a 0.14.1 do commit d593ffe." A sessão religa o workflow e o roda para a 0.14.1 pela API depois do merge; se a API ou a rede recusar, os dois passos ficam com o dono, pelo celular (README do PDV › Release automático pelo Actions). Pedido do dono (25/12/2026):

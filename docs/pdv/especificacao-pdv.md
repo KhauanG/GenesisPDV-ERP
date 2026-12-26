@@ -2720,6 +2720,11 @@ Forma com `tPag=05` e Lança Quitada desligada, com `formas_pagamento.tipo_forma
   `GET /sync/consultas/vales/{codigo}` e **reserva** o valor (`reservas_vale`, evita uso duplo em outro caixa), mandando os 4
   dígitos da conferência quando o vale os exige (`exige_conferencia`, D96): a nuvem os confere e nunca devolve o resumo (D214). Offline: aceita vales conhecidos localmente e com saldo estimado; se `pdv.vale_exige_online` (nuvem),
   recusa offline.
+- Rotas e prazos (F3-B45; SYNC 14.4; README do PDV › decisão 131): a consulta com o prazo de 3 s; a reserva, o em-uso
+  (depois de gravar o pagamento) e a liberação (pagamento removido) com o prazo do balcão, 5 s por tentativa, 3 tentativas
+  com o mesmo `X-Requisicao-Id` (pior caso 16 s); sem resposta, com a API antiga (404 sem `detalhes`) ou com o caixa já
+  offline, o caminho offline. A nuvem responde 409 `SALDO_INSUFICIENTE` com o disponível, 422 `CONFERENCIA_INVALIDA` e,
+  com 5 erros no vale ou 10 no caixa em 15 min, 429. O em-uso que falhou vai no heartbeat (`reservas_vale_em_uso`).
 - Valor do pagamento ≤ saldo e ≤ falta. Uso parcial deixa saldo remanescente; o cupom imprime "Saldo restante do
   vale: R$ X — válido até dd/mm/aaaa".
 - Vale não gera troco em dinheiro (flag Permite Troco desligada).
@@ -3755,6 +3760,16 @@ flowchart TD
   L --> N
   M --> N
 ```
+
+**Busca da venda e estado na nuvem (F3-B45; SYNC 1.4, 20.7; D222, D223, F3-Q23).** `GET /sync/consultas/vendas/busca`,
+na empresa toda (a venda de outra loja pode ser trocada aqui, e a mercadoria entra no estoque desta loja): pelo cupom
+de troca (`codigo_ct`), pela loja + caixa + número (o número sozinho é recusado: só é único por loja e caixa) ou pelo
+CPF/CNPJ do cliente (a nota ou o cliente cadastrado; só a janela de **Dias de validade do cupom de troca**, até 20
+vendas, o documento mascarado e a consulta auditada na nuvem). Vem só o que a troca usa: cada item com o vendido, o já
+devolvido, o líquido pago, o lote, o kit e o casco cobrado (que não entra na troca, D219); nenhum custo. Antes de trocar
+**e** de cancelar uma venda deste caixa, `GET /sync/consultas/vendas/{id}/estado` (3 s) diz se ela já foi cancelada ou
+devolvida na nuvem e o devolvido por item; sem resposta (ou API antiga), segue pelo que o caixa sabe. A tela é do
+F3-B47.
 
 ### 23.2 Regras
 

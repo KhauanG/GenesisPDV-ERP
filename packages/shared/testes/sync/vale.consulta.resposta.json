@@ -1,0 +1,13 @@
+{
+  "agora_servidor": "2026-12-26T14:05:00.120Z",
+  "id": "01a18760-5a6b-7c8d-9e0f-1a2b3c4d5e01",
+  "codigo": "VC010200000080",
+  "tipo": "vale_troca",
+  "status": "ativo",
+  "saldo": "4.50",
+  "reservado": "0.00",
+  "disponivel": "4.50",
+  "validade": "2027-03-26",
+  "versao": 1882044,
+  "exige_conferencia": true
+}

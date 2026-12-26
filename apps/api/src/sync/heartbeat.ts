@@ -37,6 +37,7 @@ import type {
 } from './contratos.js';
 import { versoesSchemaAceitas } from './eventos.js';
 import { dentroDaMargem } from './numeracao.js';
+import { estenderReservasEmUso } from './online/vales-online.js';
 import { alertarDesvioRelogio, resolverAlertaDesvioRelogio } from './relogio.js';
 import { fecharSessoesDoTerminal, sessaoAbertaDoTerminal } from './sessoes-caixa.js';
 import { situacaoNaNuvem } from './situacao-evento.js';
@@ -150,6 +151,11 @@ export class HeartbeatSync {
       },
       { travaVersao: podeConfirmar, esperaSemLimite: true },
     );
+    // SYNC 14.4, 21.1 (F3-B45): os pagamentos com vale ainda não confirmados estendem as reservas vivas deste terminal,
+    // como o `PUT …/em-uso`. À parte da transação acima, que trava a linha do terminal: aqui o vale vem antes da reserva.
+    if (terminal.hardwareConfere && terminal.status === 'ativo' && hb.reservas_vale_em_uso.length) {
+      await estenderReservasEmUso(this.tenancy, terminal, hb.reservas_vale_em_uso);
+    }
 
     if (revogado) {
       await this.controle.db

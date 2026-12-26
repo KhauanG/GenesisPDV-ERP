@@ -16,10 +16,13 @@
  *   (`confirmarAvisos`; um cancelamento feito lá ainda pode chegar e vira `CANCELAMENTO_DUPLO`, com o físico aplicado,
  *   `sync/handlers/cancelamento.ts`); o caixa abaixo de `VERSAO_PDV_LE_STATUS_VENDA` só informa (ele não lê a
  *   projeção e continua mostrando a venda como finalizada);
- * - **forma de devolução** (D113): a venda de caixa fechado com total acima de zero pede como o cliente foi
- *   reembolsado (dinheiro do cofre, estorno no cartão ou PIX; o vale só com os vales, F3-B50). Até a Fase 4 a forma só
- *   fica na auditoria (`pendente_fase_4`): nenhum movimento de caixa (a sessão já fechou e foi conferida pelo que o
- *   caixa mandou, F3-B9), nenhuma conta corrente;
+ * - **forma de devolução** (D113): a venda de caixa fechado com valor a devolver pede como o cliente foi
+ *   reembolsado (dinheiro do cofre, estorno no cartão ou PIX; o vale só com os vales, F3-B50). O valor pago em vale
+ *   da venda v3 volta ao vale (F3-B42; D215: `estornarValesDaVenda`, o `estorno_utilizacao` de cada pagamento), e a
+ *   forma vale só para o resto (`valorADevolver` = total − `valorVale`): a venda paga só com vale não pede forma. Até a
+ *   Fase 4 a forma só fica na auditoria (`pendente_fase_4`, com o valor a devolver; `valor_volta_ao_vale` e
+ *   `valor_a_devolver` ao lado): nenhum movimento de caixa (a sessão já fechou e foi conferida pelo que o caixa
+ *   mandou, F3-B9), nenhuma conta corrente;
  * - **efeitos**: o estoque pelo núcleo do cancelamento do caixa (`vendas/estorno-venda.ts`, F3-B10: cada saída volta
  *   ao custo dela, `CANC_VENDA_PDV`/`ESTORNO_BAIXA_INSUMO`, os vazios conforme `pdv.cancelamento_devolve_vazios` da
  *   loja, a compensação do "Definir"), na data do cancelamento, sem terminal nem evento; `status = 'cancelada'` com
@@ -32,6 +35,7 @@
  */
 import {
   dec,
+  decTexto,
   FORMAS_DEVOLUCAO_CANCELAMENTO,
   FORMAS_DEVOLUCAO_DISPONIVEIS,
   ROTULOS_FORMA_DEVOLUCAO_CANCELAMENTO,
@@ -49,6 +53,7 @@ import type { SessaoErp } from '../auth/auth.service.js';
 import type { AuditoriaService, OrigemAcao } from '../auditoria/auditoria.service.js';
 import { lojaPermitida } from '../autorizacao/lojas.js';
 import { ErroApi } from '../comum/erros.js';
+import { estornarValesDaVenda, versaoDaVendaSql } from '../sync/handlers/vales.js';
 import { registrarStatusPdv } from '../sync/status-pdv.js';
 import { compararVersoes } from '../sync/versoes-app.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
@@ -84,6 +89,11 @@ export interface VendaParaCancelar {
   statusFiscal: string;
   cancelamentoOrigem: string | null;
   total: string;
+  /**
+   * O que volta ao vale (F3-B42; D215): os pagamentos aprovados em vale da venda que nasceu na v3 (os que baixaram o
+   * vale, ou que baixarão quando ele chegar) e que ainda não têm estorno. A v1 e a v2 não baixaram vale: ficam no resto.
+   */
+  valorVale: string;
 }
 
 /** Um terminal que importa ao cancelamento: o de origem (se não revogado) e o ativo do caixa da venda. */
@@ -108,7 +118,13 @@ export async function lerVendaParaCancelar(
 ): Promise<VendaParaCancelar | null> {
   const { rows } = await db.execute<Record<string, unknown>>(sql`
     select v.id, v.numero_exibicao, v.loja_id, v.caixa_id, v.numero_caixa, v.terminal_id, v.sessao_caixa_id,
-           s.status as sessao_status, v.status, v.status_fiscal, v.cancelamento_origem, v.total::text as total
+           s.status as sessao_status, v.status, v.status_fiscal, v.cancelamento_origem, v.total::text as total,
+           (select coalesce(sum(pv.valor), 0)::numeric(15,2)::text from pagamentos_venda pv
+             where pv.venda_id = v.id and pv.status = 'aprovado' and pv.tipo_forma = 'vale'
+               and pv.vale_id is not null and pv.excluido_em is null
+               and ${versaoDaVendaSql(sql.raw('v'))} >= 3
+               and not exists (select 1 from movimentos_vale mv
+                                where mv.pagamento_venda_id = pv.id and mv.tipo = 'estorno_utilizacao')) as valor_vale
       from vendas v left join sessoes_caixa s on s.id = v.sessao_caixa_id
      where v.id = ${vendaId} and v.status <> 'rascunho'
      ${travar ? sql`for update of v` : sql``}`);
@@ -127,6 +143,7 @@ export async function lerVendaParaCancelar(
     statusFiscal: r.status_fiscal as string,
     cancelamentoOrigem: (r.cancelamento_origem as string | null) ?? null,
     total: r.total as string,
+    valorVale: r.valor_vale as string,
   };
 }
 
@@ -244,9 +261,23 @@ export function bloqueioCancelamento(
   return null;
 }
 
-/** A venda de caixa fechado com valor pede a forma de devolução ao cliente (D113). */
-export function exigeFormaDevolucao(v: Pick<VendaParaCancelar, 'sessaoStatus' | 'total'>): boolean {
-  return v.sessaoStatus === 'fechada' && dec(v.total).gt(0);
+/**
+ * O valor a devolver ao cliente fora do vale (D215): o total menos o que volta ao vale (nunca abaixo de zero). Função
+ * pura (`cancelamento-erp.spec.ts`).
+ */
+export function valorADevolver(v: Pick<VendaParaCancelar, 'total' | 'valorVale'>): string {
+  const resto = dec(v.total).minus(v.valorVale);
+  return decTexto(resto.gt(0) ? resto : dec(0), 2);
+}
+
+/**
+ * A venda de caixa fechado com valor a devolver fora do vale pede a forma de devolução ao cliente (D113, D215): a
+ * venda paga só com vale não pede forma, e a mista pede só para o resto.
+ */
+export function exigeFormaDevolucao(
+  v: Pick<VendaParaCancelar, 'sessaoStatus' | 'total' | 'valorVale'>,
+): boolean {
+  return v.sessaoStatus === 'fechada' && dec(valorADevolver(v)).gt(0);
 }
 
 const nomeTerminal = (t: TerminalDaVenda) =>
@@ -320,6 +351,8 @@ export async function previaCancelamento(
     bloqueio,
     exigeFormaDevolucao: bloqueio === null && exigeFormaDevolucao(v),
     formasDevolucao: [...FORMAS_DEVOLUCAO_DISPONIVEIS],
+    valorVoltaAoVale: v.valorVale,
+    valorADevolver: valorADevolver(v),
     devolveVazios,
     cascosARecolher: recolher,
     avisos: bloqueio === null ? avisosCancelamento(terminais) : [],
@@ -386,6 +419,16 @@ export async function cancelarVendaPeloErp(
     });
 
   const canceladaEm = new Date();
+  // F3-B42 (SYNC 10.4; D215): o valor pago em vale volta ao vale, com os vales travados antes das outras escritas. O
+  // mesmo critério da baixa e do `valor_vale` da prévia: a forma vale com o `vale_id`.
+  const { rows: pagamentosDaVenda } = await tx.execute<{ id: string }>(sql`
+    select id from pagamentos_venda where venda_id = ${v.id} and tipo_forma = 'vale' and vale_id is not null`);
+  const vales = await estornarValesDaVenda(
+    tx,
+    pagamentosDaVenda.map((pg) => pg.id),
+    { ocorridoEm: canceladaEm, usuarioId: sessao.usuarioId, terminalId: null, eventoId: null },
+  );
+  const aDevolver = valorADevolver(v);
   const devolveVazios = await lerDevolveVazios(tx, v.lojaId);
   const movimentos = await movimentosParaEstornar(tx, v.id, devolveVazios);
   const origem = {
@@ -428,13 +471,21 @@ export async function cancelarVendaPeloErp(
     lojaId: v.lojaId,
     descricao:
       `Venda ${v.numeroExibicao} de ${reais(v.total)} do ${caixaTexto(v.numeroCaixa)} cancelada no ERP` +
-      `${devolucao ? `, devolução ao cliente: ${devolucao}` : ''}: ${dados.motivo}`,
+      `${dec(v.valorVale).gt(0) ? `, ${reais(v.valorVale)} voltam ao vale` : ''}` +
+      `${devolucao ? `, devolução ao cliente${dec(v.valorVale).gt(0) ? ` de ${reais(aDevolver)}` : ''}: ${devolucao}` : ''}` +
+      `: ${dados.motivo}`,
     antes: { status: v.status },
     depois: {
       status: 'cancelada',
       cancelamento_origem: 'erp',
       motivo_cancelamento: dados.motivo,
       forma_devolucao: forma,
+      // D215: o que voltou ao vale e o que foi devolvido ao cliente fora dele (sem isso, o registro diria que o
+      // cliente recebeu o total e também o vale).
+      valor_volta_ao_vale: v.valorVale,
+      valor_a_devolver: aDevolver,
+      ...(vales.estornados ? { vales_estornados: vales.estornados } : {}),
+      ...(vales.pendentesFechados ? { vales_pendentes_fechados: vales.pendentesFechados } : {}),
       devolve_vazios: devolveVazios,
       movimentos_estoque: doc.movimentos.length,
       compensacoes: doc.compensacoes.length,
@@ -444,7 +495,7 @@ export async function cancelarVendaPeloErp(
       // cancelamento deixou registrado para ela.
       pendente_fase_4: {
         forma_devolucao: forma,
-        valor: forma ? v.total : null,
+        valor: forma ? aDevolver : null,
         pagamentos_estornados: estornados.map((p) => ({
           pagamento_venda_id: p.id,
           forma: p.descricao_forma,

@@ -232,6 +232,20 @@
       "when": 1798209692583,
       "tag": "0032_comodato",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798229897142,
+      "tag": "0033_vales_eventos",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798244240240,
+      "tag": "0034_trocas_venda_nova",
+      "breakpoints": true
     }
   ]
 }

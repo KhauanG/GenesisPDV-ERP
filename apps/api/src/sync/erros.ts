@@ -19,6 +19,16 @@ export const CODIGOS_SYNC = {
   HARDWARE_ALTERADO: 409,
   /** A mesma requisição online ainda em andamento além da espera (SYNC 20.4; F3-B6): repete com o mesmo id. */
   REQUISICAO_EM_ANDAMENTO: 409,
+  /**
+   * A reserva online do vale não cabe no disponível (o saldo menos as reservas ativas dos outros pagamentos), ou o vale
+   * está cancelado (SYNC 14.4; F3-B45): `detalhes` com o saldo e o disponível. O caixa não repete.
+   */
+  SALDO_INSUFICIENTE: 409,
+  /**
+   * O pagamento da reserva já é de outra reserva (outro terminal, vale ou venda), já foi baixado pela venda, ou a reserva
+   * foi liberada (SYNC 14.4; F3-B45): defeito do caixa, `detalhes.motivo`. Não se repete.
+   */
+  RESERVA_DIVERGENTE: 409,
   LOTE_GRANDE_DEMAIS: 413,
   CODIGO_INVALIDO: 422,
   CODIGO_EXPIRADO: 422,
@@ -28,6 +38,11 @@ export const CODIGOS_SYNC = {
   LIBERACAO_INVALIDA: 422,
   /** O mesmo `X-Requisicao-Id` com outra rota ou outro corpo (SYNC 20.4; F3-B6): bug do caixa, sem efeito. */
   REQUISICAO_DIVERGENTE: 422,
+  /**
+   * Os 4 dígitos da conferência do vale ausentes ou errados na reserva online (D96, D214; F3-B45): nenhuma reserva, a
+   * auditoria `vale_conferencia_recusada`. O resumo nunca sai na resposta.
+   */
+  CONFERENCIA_INVALIDA: 422,
   PROTOCOLO_NAO_SUPORTADO: 426,
   LIMITE_TAXA: 429,
   IP_BLOQUEADO: 429,
@@ -104,6 +119,15 @@ const TABELAS_DO_PROTOCOLO = new Set(['eventos_recebidos', 'entidades_evento']);
 /** Unicidades de negócio com código próprio (SYNC 11.2); as demais são `AGREGADO_DIVERGENTE` (8.4, camada 2). */
 const UNICIDADES_COM_CODIGO: Readonly<Record<string, string>> = {
   uq_vendas_numero: 'NUMERO_VENDA_DUPLICADO',
+  // F3-B41 (D213): o código do vale emitido no caixa já é de outro vale (o caixa restaurado de um backup). O handler
+  // confere antes (`gravarValeEmitido`); a restrição é a segunda barreira, e a fila oferece "Aplicar com novo código".
+  uq_vales_codigo: 'VALE_CODIGO_DUPLICADO',
+};
+
+/** Mensagem do 23505 de cada unicidade com código próprio. */
+const MENSAGENS_UNICIDADE: Readonly<Record<string, string>> = {
+  NUMERO_VENDA_DUPLICADO: 'Número de venda já usado por outra venda deste caixa.',
+  VALE_CODIGO_DUPLICADO: 'Código de vale já usado por outro vale.',
 };
 
 /** Erros de sistema do socket com que o `pg` relata a conexão perdida (sem SQLSTATE: o servidor não chegou a responder). */
@@ -141,7 +165,8 @@ function colunasDaChave(detail: string | undefined): string[] | null {
  * **fora** da transação do evento, depois do `rollback` (e das repetições de `transacao()` em 40P01/40001), para
  * nunca mascarar o código que a repetição usa. Lê o erro do driver por trás do `DrizzleQueryError` (`erroDoDriver`):
  *
- * - 23505 em `uq_vendas_numero` → `NUMERO_VENDA_DUPLICADO` (ação "Aplicar com novo número"); qualquer outra unicidade
+ * - 23505 em `uq_vendas_numero` → `NUMERO_VENDA_DUPLICADO` (ação "Aplicar com novo número"), em `uq_vales_codigo` →
+ *   `VALE_CODIGO_DUPLICADO` (ação "Aplicar com novo código", F3-B41); qualquer outra unicidade
  *   (chave primária ou chave de negócio) → `AGREGADO_DIVERGENTE`. O mesmo conteúdo já gravado nunca chega aqui: o
  *   handler confere antes e responde sem efeito (`ja_existia`);
  * - 23503 (FK) → `REFERENCIA_INEXISTENTE`;
@@ -190,9 +215,8 @@ export function traduzirErroBanco(e: unknown): ErroRegraEvento | ErroTransitorio
     case '23505': {
       const codigo = (constraint && UNICIDADES_COM_CODIGO[constraint]) || 'AGREGADO_DIVERGENTE';
       const mensagem =
-        codigo === 'AGREGADO_DIVERGENTE'
-          ? `Registro já existe com outro conteúdo (${constraint ?? 'unicidade'}).`
-          : 'Número de venda já usado por outra venda deste caixa.';
+        MENSAGENS_UNICIDADE[codigo] ??
+        `Registro já existe com outro conteúdo (${constraint ?? 'unicidade'}).`;
       return new ErroRegraEvento(codigo, mensagem, detalhes);
     }
     case '23503':

@@ -122,6 +122,12 @@ export const ACOES_AUDITORIA = [
   // esta ação e o texto original (até 64 caracteres) na descrição, e abre o `AUDITORIA_ACAO_DESCONHECIDA`, em vez de
   // recusar o lote inteiro. Só o servidor a grava.
   'acao_desconhecida',
+  // Conferência de 4 dígitos recusada na reserva online do vale (F3-B45; D96, D214): a ausente, a errada e a do
+  // limite de erros, com o vale e o motivo (nunca os dígitos). Só o servidor a grava.
+  'vale_conferencia_recusada',
+  // Busca de vendas por CPF/CNPJ do cliente pelo caixa (F3-B45; limites de privacidade): o documento mascarado, a
+  // quantidade achada e o operador que o caixa informou (só como registro). Só o servidor a grava.
+  'consulta_cliente',
   ...ACOES_AUDITORIA_FASE3,
 ] as const;
 export type AcaoAuditoria = (typeof ACOES_AUDITORIA)[number];
@@ -154,6 +160,8 @@ export const ACOES_AUDITORIA_SO_SERVIDOR = [
   'pix_recebedor_alterado',
   'recalcular_saldos',
   'acao_desconhecida',
+  'vale_conferencia_recusada',
+  'consulta_cliente',
 ] as const satisfies readonly AcaoAuditoria[];
 
 const CONJUNTO_ACOES_SO_SERVIDOR: ReadonlySet<string> = new Set(ACOES_AUDITORIA_SO_SERVIDOR);

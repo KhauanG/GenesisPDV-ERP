@@ -1,0 +1,64 @@
+{
+  "trocas": {
+    "id": "01a18771-2b3c-7d4e-9f5a-6b7c8d9e0f01",
+    "loja_id": "01a18752-3782-7bda-ad3c-2d6d1a3d1fa7",
+    "caixa_id": "01a18752-c8a9-7970-9641-9f828b9d2434",
+    "terminal_id": "01a18751-a521-7238-b924-56de3eb13b90",
+    "sessao_caixa_id": "01a18755-98a1-7472-96da-1dac72ff5d2a",
+    "numero_caixa": 2,
+    "venda_origem_id": "01a18756-bc09-76c2-b2b9-437a28df6ec4",
+    "sem_venda_origem": false,
+    "cliente_id": null,
+    "operador_id": "01a18754-76cb-7b74-b2e7-06298fadc1a6",
+    "autorizado_por_id": "01a18755-09d1-76b6-8b81-48f6b38a088c",
+    "motivo": "Produto vencido na prateleira",
+    "resolucao": "dinheiro",
+    "valor_total": "2.25",
+    "vale_id": null,
+    "venda_nova_id": null,
+    "movimento_caixa_id": "01a18771-2b3c-7d4e-9f5a-6b7c8d9e0f02",
+    "documento_fiscal_id": null,
+    "ocorrida_em": "2026-10-29T21:12:40.500Z",
+    "status": "registrada"
+  },
+  "itens_troca": [
+    {
+      "id": "01a18771-2b3c-7d4e-9f5a-6b7c8d9e0f03",
+      "troca_id": "01a18771-2b3c-7d4e-9f5a-6b7c8d9e0f01",
+      "sequencia": 1,
+      "item_venda_origem_id": "01a18757-ddb4-71a1-962b-0f79c37459ee",
+      "produto_id": "01a1875b-d10a-7312-93cd-59bf5c941cf0",
+      "variacao_id": null,
+      "lote_id": null,
+      "quantidade": "1.000",
+      "valor_unitario": "2.2500",
+      "valor_total": "2.25",
+      "destino": "avaria",
+      "motivo": "Vencido"
+    }
+  ],
+  "vales": [],
+  "movimentos_vale": [],
+  "movimentos_caixa": [
+    {
+      "id": "01a18771-2b3c-7d4e-9f5a-6b7c8d9e0f02",
+      "sessao_caixa_id": "01a18755-98a1-7472-96da-1dac72ff5d2a",
+      "loja_id": "01a18752-3782-7bda-ad3c-2d6d1a3d1fa7",
+      "caixa_id": "01a18752-c8a9-7970-9641-9f828b9d2434",
+      "numero_caixa": 2,
+      "terminal_id": "01a18751-a521-7238-b924-56de3eb13b90",
+      "tipo": "devolucao_troca",
+      "forma_pagamento_id": null,
+      "valor": "2.25",
+      "operador_id": "01a18754-76cb-7b74-b2e7-06298fadc1a6",
+      "quem_retira_usuario_id": null,
+      "quem_retira_nome": null,
+      "observacao": "Devolução em dinheiro da troca",
+      "inf_adicionais": null,
+      "ocorrido_em": "2026-10-29T21:12:40.500Z",
+      "autorizado_por_id": "01a18755-09d1-76b6-8b81-48f6b38a088c",
+      "troca_id": "01a18771-2b3c-7d4e-9f5a-6b7c8d9e0f01",
+      "cancelado": false
+    }
+  ]
+}

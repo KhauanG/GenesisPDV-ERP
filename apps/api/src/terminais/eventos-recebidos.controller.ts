@@ -61,6 +61,18 @@ export class EventosRecebidosController {
     return this.s.filaDecisao.aplicarNovoNumero(sessao, validar(z.uuid(), id), origemDaRequisicao(req));
   }
 
+  /** "Aplicar com novo código" (F3-B41): o vale com `VALE_CODIGO_DUPLICADO` ganha o próximo código do caixa `00`. */
+  @Permissao('terminais.gerenciar')
+  @Post(':id/aplicar-novo-codigo')
+  @HttpCode(200)
+  aplicarNovoCodigo(
+    @Param('id') id: string,
+    @Sessao() sessao: SessaoErp,
+    @Req() req: RequisicaoGenesis,
+  ): Promise<ResultadoReprocessamento> {
+    return this.s.filaDecisao.aplicarNovoCodigo(sessao, validar(z.uuid(), id), origemDaRequisicao(req));
+  }
+
   @Permissao('terminais.gerenciar')
   @Post(':id/descartar')
   @HttpCode(200)

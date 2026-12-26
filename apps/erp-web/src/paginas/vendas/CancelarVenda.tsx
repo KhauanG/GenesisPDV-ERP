@@ -23,7 +23,9 @@ import { reais } from './comum';
  * e mostra o bloqueio (sessão ainda aberta: "cancele no caixa"; o caixa já cancelou e não sincronizou; venda com troca
  * ou com documento fiscal) ou o formulário: o motivo (15 a 255, como no caixa), a forma de devolução ao cliente na
  * venda de caixa fechado (o vale desabilitado até os vales entrarem; só registrada até a Fase 4) e os avisos do caixa de
- * origem — offline ou com eventos pendentes pede o "estou ciente"; abaixo da versão que lê a projeção, só informa.
+ * origem — offline ou com eventos pendentes pede o "estou ciente"; abaixo da versão que lê a projeção, só informa. Com
+ * pagamento em vale (F3-B42; D215), "R$ X voltam ao vale" e a forma vale só para o resto ("Devolver R$ Y ao cliente"):
+ * a venda paga só com vale não pede forma.
  */
 export function ModalCancelarVenda({
   venda,
@@ -120,6 +122,14 @@ export function ModalCancelarVenda({
               (comodato) volta com o cancelamento e o saldo de cascos dele é abatido.
             </Alert>
           )}
+          {Number(p.valorVoltaAoVale) > 0 && (
+            <Alert color="blue" icon={<IconInfoCircle size={16} />} p="xs" data-testid="volta-ao-vale">
+              {reais(p.valorVoltaAoVale)} voltam ao vale do cliente: o valor pago com vale volta ao saldo dele
+              {Number(p.valorADevolver) > 0
+                ? ` e só o resto (${reais(p.valorADevolver)}) é devolvido de outra forma.`
+                : ', e não há nada a devolver de outra forma.'}
+            </Alert>
+          )}
           {p.avisos.map((a) => (
             <Alert
               key={a.codigo}
@@ -145,7 +155,7 @@ export function ModalCancelarVenda({
           {p.exigeFormaDevolucao && (
             <Radio.Group
               label="Como a devolução ao cliente foi feita"
-              description={`O caixa já foi fechado: devolva ${reais(venda.total)} ao cliente fora dele. Até o financeiro (Fase 4) a forma só fica registrada no histórico da venda.`}
+              description={`Devolver ${reais(p.valorADevolver)} ao cliente: o caixa já foi fechado, então a devolução é feita fora dele. Até o financeiro (Fase 4) a forma só fica registrada no histórico da venda.`}
               required
               value={forma}
               onChange={(v) => setForma(v as FormaDevolucaoCancelamento)}

@@ -25,6 +25,15 @@ describe('traduzirErroBanco (SYNC 11.2, T14)', () => {
     expect(
       traduzirErroBanco(pg('23505', { constraint: 'uq_fechamentos_caixa_sessao_caixa_id', table: 'x' })),
     ).toMatchObject({ codigo: 'AGREGADO_DIVERGENTE' });
+    // F3-B41 (D213): o código do vale já usado por outro vale tem código próprio, nunca AGREGADO_DIVERGENTE.
+    expect(traduzirErroBanco(pg('23505', { constraint: 'uq_vales_codigo', table: 'vales' }))).toMatchObject({
+      codigo: 'VALE_CODIGO_DUPLICADO',
+      message: 'Código de vale já usado por outro vale.',
+      detalhes: { restricao: 'uq_vales_codigo', tabela: 'vales' },
+    });
+    expect(traduzirErroBanco(pg('23505', { constraint: 'pk_vales', table: 'vales' }))).toMatchObject({
+      codigo: 'AGREGADO_DIVERGENTE',
+    });
   });
 
   it('FK → REFERENCIA_INEXISTENTE; CHECK → PAYLOAD_INVALIDO', () => {

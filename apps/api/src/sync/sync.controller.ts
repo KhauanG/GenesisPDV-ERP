@@ -1,11 +1,13 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Inject,
   Param,
   Post,
+  Put,
   Query,
   Res,
   StreamableFile,
@@ -18,6 +20,12 @@ import { LimiteTaxaGuard } from '../autorizacao/limite-taxa.guard.js';
 import { Req, type RequisicaoGenesis } from '../comum/requisicao.js';
 import { SERVICOS } from '../comum/tokens-nest.js';
 import type { Servicos } from '../servicos.js';
+import {
+  buscaVendasQuerySchema,
+  codigoValeParamSchema,
+  idParamSchema,
+  reservarValeSchema,
+} from '@genesis/shared';
 import { z } from 'zod';
 import { VARIANTES_SYNC } from './arquivos.js';
 import {
@@ -32,7 +40,9 @@ import {
   validarSync,
 } from './contratos.js';
 import { ErroSync } from './erros.js';
-import { corpoDoTerminal, noTerminal } from './atendimento.js';
+import { atenderOnline, corpoDoTerminal, noTerminal } from './atendimento.js';
+import { admitirOnline } from './online/limites-online.js';
+import { corpoReservaNoResumo, ErroConferenciaVale, OPERACOES_RESERVA_VALE } from './online/vales-online.js';
 import { lerCabecalhos, type EndpointSync, type TerminalAutenticado } from './terminal.js';
 
 /**
@@ -44,6 +54,8 @@ import { lerCabecalhos, type EndpointSync, type TerminalAutenticado } from './te
 const CORPO_PUSH: OpcoesCorpoJson = { faixa: 'loteSync', comprimido: true, adiado: true };
 const CORPO_HEARTBEAT: OpcoesCorpoJson = { faixa: 'grande', adiado: true };
 const CORPO_TOKEN: OpcoesCorpoJson = { faixa: 'padrao', adiado: true };
+/** O pedido da reserva de vale (F3-B45): quatro campos, o limite padrão. */
+const CORPO_RESERVA_VALE: OpcoesCorpoJson = { faixa: 'padrao', adiado: true };
 
 /**
  * Protocolo de sincronização PDV ↔ nuvem (SYNC; fora do prefixo `/api`). Autenticação pelo token do terminal,
@@ -171,6 +183,142 @@ export class SyncController {
     return this.noTerminal(req, res, 'consulta-saldos', (t) =>
       this.s.consultas.saldosOutrasLojas(t, validarSync(saldosOutrasLojasQuerySchema, query)),
     );
+  }
+
+  // -------------------------------------------------------------------------------------------------------------
+  // Consultas e reservas online de vale e de venda (Fase 3, F3-B45; SYNC 1.4, 14.4, 20.3, 20.4; decisão 271). Fora do
+  // T13: a API antiga responde 404 sem `detalhes` e o caixa segue pelo caminho offline. Todas exigem o hardware, recusam
+  // o terminal em desativação e contam no limite de 120 por minuto do terminal (`admitirOnline`).
+
+  /** O vale pelo código (de qualquer loja da empresa), sem o resumo da conferência (D214). */
+  @Get('consultas/vales/:codigo')
+  consultarVale(
+    @Param('codigo') codigo: string,
+    @Req() req: RequisicaoGenesis,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return this.noTerminal(req, res, 'consulta-online', (t) => {
+      admitirOnline(t);
+      return this.s.valesOnline.consultar(t, validarSync(codigoValeParamSchema, codigo));
+    });
+  }
+
+  /** Reserva o valor no vale, com os 4 dígitos conferidos (D96, D214); `201` com a reserva. */
+  @Post('consultas/vales/:id/reservar')
+  @CorpoJson(CORPO_RESERVA_VALE)
+  reservarVale(
+    @Param('id') id: string,
+    @Req() req: RequisicaoGenesis,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    // Os parâmetros do caminho entram no resumo do pedido como vieram e são validados depois do terminal autenticado.
+    return atenderOnline(
+      this.s,
+      req,
+      res,
+      {
+        operacao: OPERACOES_RESERVA_VALE.reservar,
+        parametros: { id },
+        corpo: CORPO_RESERVA_VALE,
+        // Os 4 dígitos ficam fora do resumo gravado (um SHA-256 sem custo, ao lado da resposta).
+        resumo: corpoReservaNoResumo,
+        status: 201,
+        validar: (c) => ({
+          valeId: validarSync(idParamSchema, id),
+          ...validarSync(reservarValeSchema, c),
+        }),
+        aoFalhar: async (e, t) => {
+          if (e instanceof ErroConferenciaVale) await this.s.valesOnline.registrarRecusaConferencia(t, e);
+        },
+      },
+      (ctx) => {
+        admitirOnline(ctx.terminal);
+        return this.s.valesOnline.reservar(ctx, ctx.corpo.valeId);
+      },
+    );
+  }
+
+  /** O pagamento foi gravado no caixa: a reserva vale até `pdv.dias_max_offline` dias. */
+  @Put('consultas/vales/:id/reservas/:pagamento/em-uso')
+  reservaValeEmUso(
+    @Param('id') id: string,
+    @Param('pagamento') pagamento: string,
+    @Req() req: RequisicaoGenesis,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return atenderOnline(
+      this.s,
+      req,
+      res,
+      {
+        operacao: OPERACOES_RESERVA_VALE.emUso,
+        parametros: { id, pagamento_venda_id: pagamento },
+        validar: () => ({
+          valeId: validarSync(idParamSchema, id),
+          pagamentoId: validarSync(idParamSchema, pagamento),
+        }),
+      },
+      (ctx) => {
+        admitirOnline(ctx.terminal);
+        return this.s.valesOnline.emUso(ctx, ctx.corpo.valeId, ctx.corpo.pagamentoId);
+      },
+    );
+  }
+
+  /** O pagamento removido no caixa: a reserva ativa passa a `liberada`. */
+  @Delete('consultas/vales/:id/reservas/:pagamento')
+  liberarReservaVale(
+    @Param('id') id: string,
+    @Param('pagamento') pagamento: string,
+    @Req() req: RequisicaoGenesis,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return atenderOnline(
+      this.s,
+      req,
+      res,
+      {
+        operacao: OPERACOES_RESERVA_VALE.liberar,
+        parametros: { id, pagamento_venda_id: pagamento },
+        validar: () => ({
+          valeId: validarSync(idParamSchema, id),
+          pagamentoId: validarSync(idParamSchema, pagamento),
+        }),
+      },
+      (ctx) => {
+        admitirOnline(ctx.terminal);
+        return this.s.valesOnline.liberar(ctx, ctx.corpo.valeId, ctx.corpo.pagamentoId);
+      },
+    );
+  }
+
+  /**
+   * A venda para a troca, na empresa toda (F3-Q23): pelo cupom de troca, pela loja + caixa + número ou pelo CPF/CNPJ
+   * (com os limites de privacidade). Declarada antes da `:id/estado` só por clareza (os caminhos não se confundem).
+   */
+  @Get('consultas/vendas/busca')
+  buscarVendas(
+    @Query() query: unknown,
+    @Req() req: RequisicaoGenesis,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return this.noTerminal(req, res, 'consulta-online', (t) => {
+      admitirOnline(t);
+      return this.s.vendasOnline.buscar(t, validarSync(buscaVendasQuerySchema, query));
+    });
+  }
+
+  /** O estado da venda do próprio caixa antes de cancelar ou trocar (D143 item 6, D222). */
+  @Get('consultas/vendas/:id/estado')
+  estadoVenda(
+    @Param('id') id: string,
+    @Req() req: RequisicaoGenesis,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return this.noTerminal(req, res, 'consulta-online', (t) => {
+      admitirOnline(t);
+      return this.s.vendasOnline.estado(t, validarSync(idParamSchema, id));
+    });
   }
 
   /**

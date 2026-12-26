@@ -135,6 +135,9 @@ public static partial class DescritorAuditoria
         new("lacuna_substituida", GrupoAuditoria.Sistema, "declarou uma lacuna de sequência", "Lacuna declarada"),
         new("recalcular_saldos", GrupoAuditoria.Sistema, "recalculou os saldos", "Saldos recalculados"),
         new("acao_desconhecida", GrupoAuditoria.Sistema, "registrou uma ação de outra versão", "Ação de outra versão registrada"),
+        // Só a nuvem grava (F3-B45): a conferência do vale recusada na reserva online e a busca de vendas pelo CPF.
+        new("vale_conferencia_recusada", GrupoAuditoria.Sistema, "teve a conferência do vale recusada na nuvem", "Conferência do vale recusada"),
+        new("consulta_cliente", GrupoAuditoria.Sistema, "buscou vendas pelo documento do cliente", "Busca de vendas do cliente"),
         new("importar", GrupoAuditoria.Sistema, "importou dados", "Importação"),
         new("exportar", GrupoAuditoria.Sistema, "exportou dados", "Exportação"),
         new("efetivar", GrupoAuditoria.Sistema, "efetivou um documento", "Documento efetivado"),

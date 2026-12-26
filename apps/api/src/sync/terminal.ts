@@ -84,6 +84,8 @@ export type EndpointSync =
   | 'eventos-status'
   | 'recuperar'
   | 'consulta-saldos'
+  /** As consultas online só de leitura do F3-B45 (o vale e a venda; SYNC 14.4). */
+  | 'consulta-online'
   | 'arquivos'
   /** As chamadas online que alteram estado (reservas, comandas, PIX; SYNC 20.4, F3-B6: `atenderOnline`). */
   | 'online';
@@ -102,13 +104,15 @@ export const MARGEM_TOKEN_ANTERIOR_MS = 30_000;
  * já exige o hardware. A consulta de saldos das outras lojas (F2-B35) mostra o estoque da empresa inteira: só o caixa
  * registrado a usa. As imagens do catálogo (`arquivos`, F2-B45) não exigem: são os mesmos cadastros que o pull entrega.
  * As chamadas online que alteram estado (`online`, F3-B6) reservam saldo de vale e orçamento da empresa: também só o
- * caixa registrado.
+ * caixa registrado. As consultas online do F3-B45 (`consulta-online`: o vale, o estado e a busca de vendas da empresa)
+ * idem.
  */
 const ENDPOINTS_COM_HARDWARE: ReadonlySet<EndpointSync> = new Set([
   'push',
   'token',
   'recuperar',
   'consulta-saldos',
+  'consulta-online',
   'online',
 ]);
 

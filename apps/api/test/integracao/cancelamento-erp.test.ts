@@ -455,6 +455,8 @@ describe('cancelar venda pelo ERP (F3-B11)', () => {
       formasDevolucao: ['dinheiro_cofre', 'estorno_cartao', 'estorno_pix'],
       devolveVazios: true,
       cascosARecolher: 0,
+      valorVoltaAoVale: '0.00',
+      valorADevolver: v.vendas.total,
       avisos: [],
     });
     // A venda de caixa fechado pede a forma de devolução (D113); o vale só com os vales (F3-B50); o motivo de 15 a 255.
