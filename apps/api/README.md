@@ -9633,6 +9633,96 @@ pela recomendação, aval do dono de 24/12/2026).
      dinheiro e a prévia do ERP da v2 sem contar o vale, e o cancelamento pelo ERP com o vale desconhecido; o saldo igual
      à soma);
      `cancelamento-erp.test.ts` (a prévia com os campos novos).
+269. **`troca.registrada` com a venda de origem conhecida** (Fase 3, F3-B43; SYNC 9.16, 10.1, 14.4; MD 3.13.1; PDV 23;
+     D93, D213, D218, D219, D283; migração `0034_trocas_venda_nova` (só o corpo do `fn_trocas_transicao`);
+     `sync/handlers/trocas.ts` (novo), `sync/handlers/{vales.ts,vendas.ts}`, `terminais/fila-decisao.ts`; contrato
+     `payloadTrocaRegistradaSchema` e as 3 fixtures em `packages/shared`).
+     - **Contrato v1, fora do anúncio.** Agregado `troca`, na v1 e com `anunciada: false` até o F3-B53 (nenhum caixa
+       instalado grava a troca; o caixa da troca é o F3-B47). O zod confere o que é defeito do caixa
+       (`PAYLOAD_INVALIDO`): `sem_venda_origem` exatamente sem a `venda_origem_id`; com a venda, todo item cita o item de
+       origem, e sem ela nenhum; Σ dos itens = `valor_total`; `venda_nova_id` e `documento_fiscal_id` nulos (a nuvem
+       preenche a primeira; a segunda é da 3F); `status = 'registrada'`. No vale-troca e na troca imediata, exatamente o
+       vale (`vale_troca`, `origem_tipo = 'troca'`, `origem_id` = a troca) de **todo** o crédito e a emissão dele com o
+       `troca_id`, sem saída da gaveta; no dinheiro, exatamente a `devolucao_troca` da troca, na sessão dela e com o
+       valor dela, sem vale. Nunca um `vale.emitido` à parte (a emissão contaria duas vezes). `COLUNAS_FORA_DO_PAYLOAD`
+       de `trocas` (o código, a origem e o cancelamento) e de `itens_troca` (nenhuma) passam a ser conferidas pelo
+       `contratos-eventos.spec.ts`. As entidades do evento são a troca e o vale (o `vale.utilizado` e o `vale.cancelado`
+       do mesmo terminal esperam por ele); as dependências, a sessão, a venda de origem e as pessoas citadas.
+     - **O vale da troca pela mesma função do `vale.emitido`** (`conferirValeEmitido` no `preparar` e
+       `gravarValeEmitido` no `aplicar`): o código da loja e do caixa do terminal com o dígito certo, a conferência só
+       no formato do resumo, o `VALE_CODIGO_DUPLICADO` com "Aplicar com novo código" (a fila já aceitava o
+       `troca.registrada`, `TIPOS_EVENTO_EMITEM_VALE`; o resultado leva `codigo_vale` e `codigo_vale_original`, e o
+       reenvio com o código antigo é `ja_existia` com o código novo), as utilizações que chegaram antes (a venda nova
+       que pagou com o vale antes de a troca chegar) e a numeração `vale` do caixa.
+     - **A entrada no lote e ao custo da saída** (`entradasDoItem`, pura). Só voltam os movimentos `VENDA_PDV` do
+       próprio item de origem (o `documento_item_id` dele): o produzido (ficha técnica, `BAIXA_INSUMO`), o complemento
+       (o movimento leva o id da linha dele) e o produto que não controlava estoque devolvem só o valor (D93, D218); o
+       combo devolve cada componente (cada um é uma linha da venda). Cada movimento entra com a parte que o
+       `partesDevolvidas` do F3-B10 dá a mais com o devolvido depois (antes + esta linha, limitado ao vendido) do que com
+       o de antes, no lote e ao `custo_unitario` dele (T20, como o estorno): com a saída dividida em FEFO, a troca
+       ocupa os lotes na ordem do id, e o cancelamento posterior, que estorna o vendido menos o devolvido pela mesma
+       conta, estorna só os lotes que a troca não devolveu (o teste da integração volta os dois lotes ao que eram).
+       Usamos o custo do movimento, e não o `itens_venda.custo_unitario`, porque o do item soma o custo dos
+       complementos e da ficha, que não voltam (a SYNC 15.4 e os Padrões do plano foram ajustados a esta regra; a
+       devolução pelo ERP do F3-B50 decide a dela no próprio bloco). O lote que não vale no estoque da troca (a venda de
+       outra loja, D94) fica nulo antes do motor, e as partes de mesma chave somam com o custo médio ponderado
+       (`juntarEntradas`).
+     - **O `lote_id` do item da troca** segue a regra da venda (`loteDoItem`, F3-B20, D126): o que a nuvem não conhece
+       fica nulo e abre `LOTE_DESCONHECIDO` (aviso, deduplicado pelo lote; a FK não recusa a troca); o de outro produto,
+       variação ou estoque (o da loja que recebeu a troca) fica nulo sem alerta, como na venda. É só o vínculo do item:
+       a entrada segue sempre o lote do movimento da venda de origem.
+     - **Para onde vai.** `TROCA_PDV` pelo `lancarDocumento` (documento `troca`, item = a linha da troca), no estoque
+       da loja que recebeu a troca (o do contexto, pela regra da venda, `escolherEstoque`), no tipo padrão (vendável) ou
+       direto no de `chave_sistema = 'avaria'` (D93; sem entrada seguida de saída), com a compensação do "Definir"
+       (SYNC 15.3). A linha do casco cobrado, que o caixa não oferece (D219), entra no `vasilhame_vazio` ao custo médio
+       (como o vazio trazido na venda) e abre `TROCA_COM_CASCO` (aviso).
+     - **Acima do vendido (D283, padrão até a confirmação do dono).** A `quantidade_devolvida` fica limitada ao vendido
+       (o item cancelado vendeu 0), e a mercadoria que passou **entra** no estoque, sem lote, ao custo do primeiro
+       movimento da saída (a opção A da D283; a B seria não dar entrada e deixar o ajuste para o acerto no ERP): o fato
+       que o caixa registrou é que a mercadoria voltou à loja. A linha acima do vendido ou do líquido do
+       item (Σ dos `valor_total` das trocas registradas do item, a regra do restante: nenhuma devolução passa do líquido)
+       abre `TROCA_ACIMA_DO_VENDIDO` (aviso, um por troca, com os itens, o vendido, o devolvido antes e os valores em
+       `dados`), sem recusar (P6).
+     - **A projeção.** `itens_venda.quantidade_devolvida` (o único campo que o `tg_itens_venda_imutavel` libera),
+       `vendas.devolucao` (`total` quando todo item não cancelado, fora o casco cobrado, está devolvido; `parcial` com
+       algum devolvido) e o `registrarStatusPdv` por último (a projeção desce ao caixa da venda quando a troca é de outro
+       terminal; do próprio, só mantém a linha que já existe).
+     - **As travas (14.4).** O vale (por id), a linha da venda de origem `for update` (a mesma do cancelamento do ERP:
+       a troca e o cancelamento fora do push ficam em fila, e o devolvido é lido com ela), as linhas de saldo no motor; o
+       vale e a saída da gaveta antes da `trocas` (as FKs). Duas trocas do mesmo item em caixas diferentes ao mesmo
+       tempo chegam pelo push, e quem as põe em fila é a 7300001 (`fn_trava_versao`, pega pelo `aplicarEvento` antes do
+       handler, para a empresa inteira): a segunda espera a primeira, lê o devolvido dela e abre o alerta. A trava da
+       venda vale contra quem escreve fora do push (o cancelamento pelo ERP); o teste das duas trocas concorrentes não
+       a exercita.
+     - **Troca imediata.** `trocas.venda_nova_id` é a primeira venda v3 não cancelada com um pagamento aprovado no vale
+       da troca: o handler da venda a preenche ao aplicar (`vincularTrocasImediatas`, só as trocas de resolução
+       `troca_imediata` ainda sem a venda nova ou com a venda nova ligada já cancelada; o resultado e a auditoria da
+       venda levam `trocas_imediatas`), e o da troca, quando a venda chegou antes (`vendaNovaDoVale`). No "Cancelar e
+       refazer" (decisão 268), a venda refeita, que paga com o mesmo vale, entra no lugar da cancelada, qualquer que seja
+       a ordem de chegada: a migração 0034 deixa o `fn_trocas_transicao` trocar a `venda_nova_id` só quando a ligada está
+       cancelada (de uma não cancelada para outra, ou de volta a nulo, continua `DOCUMENTO_IMUTAVEL`). A venda nova
+       cancelada sem uma refeita continua ligada até outra venda pagar com o vale. O vale-troca usado numa compra depois
+       não é troca imediata e não liga nada. O restante é o saldo do mesmo vale; nenhuma emissão a mais.
+     - **Sem venda de origem (D92, só vale).** A mercadoria entra pelo custo médio atual, sem lote (o produto que não
+       controla estoque, o kit, o produzido e o serviço, não). O alerta da troca sem origem em dinheiro (D220) é do F3-B44.
+     - **Fora (F3-B44):** a venda de origem de outro terminal que a nuvem ainda não tem (até lá `REFERENCIA_INEXISTENTE`)
+       e a venda já cancelada (até lá `TRANSICAO_INVALIDA`), o alerta do cancelamento de venda já trocada e o
+       complemento no núcleo do estorno; também as consultas online (F3-B45), o caixa (F3-B47), os relatórios (F3-B50A,
+       D221) e o anúncio (F3-B53). O cancelamento de troca pelo ERP (`ESTORNO_TROCA_PDV`) é do F3-B50.
+     Testes: `trocas.spec.ts` (a entrada no lote e ao custo da saída, com a FEFO em dois lotes e o cancelamento que
+     estorna o resto, o acima do vendido, sem movimento, o granel; o `juntarEntradas`); `eventos.spec.ts` do shared (o
+     contrato nas 3 resoluções; a saída da gaveta no vale-troca, o item e a sequência repetidos recusados cada um só pela
+     própria regra); `migracao-vales-trocas.test.ts` (a `venda_nova_id` cancelada dá lugar a outra, nunca a nulo, 0034); `contratos-eventos.spec.ts` (`trocas` e `itens_troca` × contrato e CHECKs);
+     `fila-decisao.spec.ts` (o resumo da troca); `test/integracao/trocas-eventos.test.ts` (o vale-troca parcial com o
+     desconto rateado e o restante em dinheiro, com a devolução parcial e a total, o reenvio e o divergente; a avaria; o
+     combo; o item com complemento e o produzido; a linha de casco forjada; duas trocas concorrentes do mesmo item em
+     caixas diferentes, com a projeção no caixa da venda; o acima do líquido do item (motivo `valor`); a troca na loja 2
+     de uma venda da loja 1 (a entrada no estoque da loja 2, sem o lote da loja 1); o lote do item (o desconhecido com o
+     `LOTE_DESCONHECIDO` deduplicado, o de outro produto nulo); a FEFO devolvida aos lotes e o cancelamento depois; a
+     troca imediata nos dois sentidos da chegada e com o "Cancelar e refazer" da venda nova; o código do vale repetido e
+     o "Aplicar com novo código"; a Definição de pronto, o vale-troca da loja 1 usado na loja 2 com o estoque e o caixa
+     certos, sem ligar a venda como venda nova; sem venda de origem; as recusas; e o razão idêntico ao recálculo); `consultas-vendas-caixa.test.ts` (a devolução de troca do vetor
+     `caixa.apuracao.vetores.json` agora pelo `troca.registrada` em dinheiro, e não por SQL).
 
 ## O que ainda não foi feito (Fase 0)
 

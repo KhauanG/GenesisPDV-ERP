@@ -177,6 +177,26 @@ export function resumoDoAgregado(
     }
     case 'vale.cancelado':
       return 'Cancelamento de vale';
+    case 'troca.registrada': {
+      // F3-B43: a resolução e o valor; o código do vale impresso, quando há (o do "Aplicar com novo código" vem no
+      // resultado).
+      const t = objeto(p.trocas);
+      const v = Array.isArray(p.vales) ? objeto(p.vales[0]) : null;
+      const resolucao =
+        t?.resolucao === 'dinheiro'
+          ? 'em dinheiro'
+          : t?.resolucao === 'troca_imediata'
+            ? 'troca imediata'
+            : t?.resolucao === 'vale_troca'
+              ? 'vale-troca'
+              : null;
+      return partes(
+        'Troca',
+        reais(t?.valor_total),
+        resolucao,
+        texto(v?.codigo) ? `vale ${texto(v?.codigo)}` : null,
+      );
+    }
     case 'pessoa.criada_no_caixa': {
       // F3-B37: o nome digitado no caixa é dado pessoal (só com `incluirPessoais`); o CPF/CNPJ nunca entra.
       const l = objeto(p.pessoas_locais);

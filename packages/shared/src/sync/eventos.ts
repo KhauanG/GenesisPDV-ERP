@@ -1323,6 +1323,156 @@ export const payloadValeCanceladoSchema = z
 export type PayloadValeCancelado = z.infer<typeof payloadValeCanceladoSchema>;
 
 // ---------------------------------------------------------------------------------------------------------------
+// Trocas (MD 3.13.1; SYNC 9.16; F3-B43)
+// ---------------------------------------------------------------------------------------------------------------
+
+/** `ck_trocas_resolucao`, `ck_trocas_status` e `ck_itens_troca_destino` (0029). */
+export const RESOLUCOES_TROCA = ['troca_imediata', 'vale_troca', 'dinheiro'] as const;
+export const STATUS_TROCA = ['registrada', 'cancelada'] as const;
+/** Para onde vai o produto devolvido (D93, F3-Q22): volta ao estoque vendável ou entra direto na avaria. */
+export const DESTINOS_ITEM_TROCA = ['estoque', 'avaria'] as const;
+
+/**
+ * Linha de `trocas` que o caixa grava (MD 3.13.1). `codigo` (sequência da nuvem), `origem` (`pdv`, o padrão) e o
+ * cancelamento (só pelo ERP) não sobem (`COLUNAS_FORA_DO_PAYLOAD`); `venda_nova_id` sobe nula (a nuvem a preenche ao
+ * aplicar a venda que paga com o vale da troca imediata) e `documento_fiscal_id` também (nada fiscal até a 3F).
+ */
+const linhaTrocaSchema = z.object({
+  id: uuid,
+  loja_id: uuid,
+  caixa_id: uuid,
+  terminal_id: uuid,
+  sessao_caixa_id: uuid,
+  numero_caixa: z.number().int().min(1),
+  venda_origem_id: anulavel(uuid),
+  sem_venda_origem: z.boolean(),
+  cliente_id: anulavel(uuid),
+  operador_id: uuid,
+  autorizado_por_id: anulavel(uuid),
+  motivo: textoPreenchido(255),
+  resolucao: z.enum(RESOLUCOES_TROCA),
+  valor_total: maiorQueZero(dinheiro),
+  vale_id: anulavel(uuid),
+  venda_nova_id: z.null().optional(),
+  movimento_caixa_id: anulavel(uuid),
+  documento_fiscal_id: z.null().optional(),
+  ocorrida_em: instante,
+  status: z.literal('registrada'),
+});
+
+/** Item devolvido (MD 3.13.1): `valor_unitario` é o líquido unitário pago (com o rateio), nunca o preço atual. */
+const itemTrocaSchema = z.object({
+  id: uuid,
+  troca_id: uuid,
+  sequencia: z.number().int().min(1),
+  item_venda_origem_id: anulavel(uuid),
+  produto_id: uuid,
+  variacao_id: anulavel(uuid),
+  lote_id: anulavel(uuid),
+  quantidade: maiorQueZero(quantidadeLinhaPdv),
+  valor_unitario: preco,
+  valor_total: dinheiro,
+  destino: z.enum(DESTINOS_ITEM_TROCA),
+  motivo: anulavel(texto(255)),
+});
+
+/**
+ * `troca.registrada` v1 (SYNC 9.16; PDV 23; F3-B43), agregado `troca`: a troca (ou devolução) no caixa, com os itens
+ * devolvidos e o que o cliente recebeu, **dentro** do evento (nunca um `vale.emitido` à parte, que contaria a emissão
+ * duas vezes):
+ * - `vale_troca` e `troca_imediata`: exatamente o vale (`tipo = 'vale_troca'`, `origem_tipo = 'troca'`, `origem_id` = a
+ *   troca) de **todo** o crédito (o `valor_total`) e o movimento de emissão dele; a venda nova da troca imediata paga
+ *   com esse vale no `venda.finalizada` seguinte, e o restante fica como saldo do mesmo vale;
+ * - `dinheiro`: exatamente a saída `devolucao_troca` da gaveta, com o `troca_id` e o `valor_total`, na sessão da troca.
+ * `sem_venda_origem` é o contrário de ter `venda_origem_id`; com a venda, todo item cita o item de origem, e sem ela
+ * nenhum. Σ `itens_troca.valor_total` = `valor_total`. Aceito e **fora** de `versoes_schema` até o F3-B53.
+ */
+export const payloadTrocaRegistradaSchema = z
+  .object({
+    trocas: linhaTrocaSchema,
+    itens_troca: z.array(itemTrocaSchema).min(1),
+    vales: z
+      .array(linhaValeSchema.extend({ tipo: z.literal('vale_troca'), origem_tipo: z.literal('troca') }))
+      .max(1),
+    movimentos_vale: z.array(linhaMovimentoValeSchema.extend({ tipo: z.literal('emissao') })).max(1),
+    movimentos_caixa: z.array(movimentoDoTipo('devolucao_troca')).max(1),
+  })
+  .superRefine((p, ctx) => {
+    const t = p.trocas;
+    const id = t.id.toLowerCase();
+    const mesmo = (a: string | null | undefined, b: string | null | undefined) =>
+      (a ?? '').toLowerCase() === (b ?? '').toLowerCase();
+    const problema = (path: (string | number)[], message: string) =>
+      ctx.addIssue({ code: 'custom', path, message });
+    if (t.sem_venda_origem === (t.venda_origem_id != null)) {
+      problema(
+        ['trocas', 'sem_venda_origem'],
+        'sem venda de origem exatamente quando não há venda_origem_id',
+      );
+    }
+    const sequencias = new Set<number>();
+    const ids = new Set<string>();
+    let soma = BigInt(0);
+    p.itens_troca.forEach((i, n) => {
+      if (!mesmo(i.troca_id, id)) problema(['itens_troca', n, 'troca_id'], 'outra troca');
+      if (sequencias.has(i.sequencia)) problema(['itens_troca', n, 'sequencia'], 'sequência repetida');
+      if (ids.has(i.id.toLowerCase())) problema(['itens_troca', n, 'id'], 'item repetido');
+      sequencias.add(i.sequencia);
+      ids.add(i.id.toLowerCase());
+      if (t.sem_venda_origem ? i.item_venda_origem_id != null : i.item_venda_origem_id == null) {
+        problema(
+          ['itens_troca', n, 'item_venda_origem_id'],
+          t.sem_venda_origem ? 'troca sem venda de origem sem item de origem' : 'item sem o item de origem',
+        );
+      }
+      soma += centavosVale(i.valor_total);
+    });
+    if (soma !== centavosVale(t.valor_total)) {
+      problema(['trocas', 'valor_total'], 'o valor da troca é a soma dos itens');
+    }
+    conferirMovimentosVale(p.movimentos_vale, ctx, { avulso: false });
+    const comVale = t.resolucao === 'vale_troca' || t.resolucao === 'troca_imediata';
+    const v = p.vales[0];
+    const mv = p.movimentos_vale[0];
+    const c = p.movimentos_caixa[0];
+    if (comVale) {
+      if (!v || !mv || p.movimentos_caixa.length) {
+        problema(['vales'], 'vale-troca e troca imediata: o vale e a emissão, sem saída da gaveta');
+        return;
+      }
+      if (!mesmo(t.vale_id, v.id)) problema(['trocas', 'vale_id'], 'o vale da troca');
+      if (t.movimento_caixa_id != null) problema(['trocas', 'movimento_caixa_id'], 'sem saída da gaveta');
+      if (!mesmo(v.origem_id, id)) problema(['vales', 0, 'origem_id'], 'o vale nasce da troca');
+      if (centavosVale(v.valor_original) !== centavosVale(t.valor_total)) {
+        problema(['vales', 0, 'valor_original'], 'o vale é todo o crédito da troca');
+      }
+      if (!mesmo(mv.vale_id, v.id)) problema(['movimentos_vale', 0, 'vale_id'], 'outro vale');
+      if (!mesmo(mv.troca_id, id)) problema(['movimentos_vale', 0, 'troca_id'], 'a emissão é da troca');
+      if (mv.venda_id || mv.pagamento_venda_id) {
+        problema(['movimentos_vale', 0], 'a emissão da troca sem venda nem pagamento');
+      }
+      if (centavosVale(mv.valor) !== centavosVale(v.valor_original)) {
+        problema(['movimentos_vale', 0, 'valor'], 'a emissão é o valor original do vale');
+      }
+      return;
+    }
+    if (!c || p.vales.length || p.movimentos_vale.length) {
+      problema(['movimentos_caixa'], 'devolução em dinheiro: a saída da gaveta, sem vale');
+      return;
+    }
+    if (t.vale_id != null) problema(['trocas', 'vale_id'], 'devolução em dinheiro sem vale');
+    if (!mesmo(t.movimento_caixa_id, c.id)) problema(['trocas', 'movimento_caixa_id'], 'a saída da troca');
+    if (!mesmo(c.troca_id, id)) problema(['movimentos_caixa', 0, 'troca_id'], 'a saída é da troca');
+    if (!mesmo(c.sessao_caixa_id, t.sessao_caixa_id)) {
+      problema(['movimentos_caixa', 0, 'sessao_caixa_id'], 'a saída é da sessão da troca');
+    }
+    if (centavosVale(c.valor) !== centavosVale(t.valor_total)) {
+      problema(['movimentos_caixa', 0, 'valor'], 'a saída da gaveta é o valor da troca');
+    }
+  });
+export type PayloadTrocaRegistrada = z.infer<typeof payloadTrocaRegistradaSchema>;
+
+// ---------------------------------------------------------------------------------------------------------------
 // Catálogo
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -1337,9 +1487,10 @@ export interface ContratoEvento {
 
 /**
  * Tipos de evento de caixa, venda, vasilhame e alerta com contrato fixado (Fase 1C), o cadastro rápido de cliente
- * (F3-B37) e os `vale.*` (F3-B41). Contrato aqui não é handler: a nuvem só anuncia o tipo em `versoes_schema`
- * (`/sync/estado`) quando o handler existe (`HANDLERS` da API) e não está marcado `anunciada: false` (o
- * `pessoa.criada_no_caixa` e os `vale.*` ficam fora até o F3-B53), e o PDV só grava o tipo anunciado (T13).
+ * (F3-B37), os `vale.*` (F3-B41) e o `troca.registrada` (F3-B43). Contrato aqui não é handler: a nuvem só anuncia o
+ * tipo em `versoes_schema` (`/sync/estado`) quando o handler existe (`HANDLERS` da API) e não está marcado
+ * `anunciada: false` (o `pessoa.criada_no_caixa`, os `vale.*` e o `troca.registrada` ficam fora até o F3-B53), e o PDV
+ * só grava o tipo anunciado (T13).
  */
 export const CONTRATOS_EVENTOS = {
   'caixa.aberto': {
@@ -1411,6 +1562,11 @@ export const CONTRATOS_EVENTOS = {
     versoes: { 1: payloadValeCanceladoSchema },
     agregadoId: (p: PayloadValeCancelado) => p.vales.id,
   },
+  'troca.registrada': {
+    agregadoTipo: 'troca',
+    versoes: { 1: payloadTrocaRegistradaSchema },
+    agregadoId: (p: PayloadTrocaRegistrada) => p.trocas.id,
+  },
 } as const satisfies Record<string, ContratoEvento>;
 export type TipoEventoContratado = keyof typeof CONTRATOS_EVENTOS;
 
@@ -1460,9 +1616,9 @@ export const COLUNAS_FORA_DO_PAYLOAD = {
     erp: [],
   },
   // Tabelas da Fase 3 que sobem por evento (F3-B3; SYNC 9.16, 9.17, 9.19; migrações 0029 e 0030). `vales` e
-  // `movimentos_vale` têm contrato desde o F3-B41 (`vale.*`) e o `contratos-eventos.spec.ts` as confere; os de
-  // `troca.registrada` e `orcamento.*` vêm no F3-B43 e no F3-B60 em diante, e até lá ele confere só que estas colunas
-  // existem nas tabelas.
+  // `movimentos_vale` têm contrato desde o F3-B41 (`vale.*`), `trocas` e `itens_troca` desde o F3-B43
+  // (`troca.registrada`), e o `contratos-eventos.spec.ts` as confere; os de `orcamento.*` vêm no F3-B60 em diante, e
+  // até lá ele confere só que estas colunas existem nas tabelas.
   trocas: {
     /** `codigo` pela sequência da nuvem; `origem` = 'pdv' (o padrão) no que vem do caixa; o cancelamento não tem evento do caixa (SYNC 9.16). */
     nuvem: ['codigo', 'origem', 'cancelada_em', 'motivo_cancelamento'],

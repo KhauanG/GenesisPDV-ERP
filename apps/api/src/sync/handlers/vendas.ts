@@ -133,6 +133,7 @@ import {
   lancarValesDaVenda,
   pagamentosComVale,
   travarValesDaVenda,
+  vincularTrocasImediatas,
   type ValesDaVenda,
 } from './vales.js';
 
@@ -588,7 +589,10 @@ export function vendedorDaLinha(
 }
 
 /** Os `lote_id` citados que existem em `produtos_lotes` (em qualquer estoque), com o dono de cada um. Só lê. */
-async function lotesConhecidos(tx: DbEmpresa, citados: readonly string[]): Promise<Map<string, LoteNuvem>> {
+export async function lotesConhecidos(
+  tx: DbEmpresa,
+  citados: readonly string[],
+): Promise<Map<string, LoteNuvem>> {
   const ids = [...new Set(citados.map(minusculo))];
   if (!ids.length) return new Map();
   const { rows } = await tx.execute<{
@@ -1793,6 +1797,8 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
         valesTravados,
       )
     : null;
+  // F3-B43 (SYNC 9.16): a venda que paga com o vale de uma troca imediata é a venda nova dela.
+  const trocasLigadas = comVale.length ? await vincularTrocasImediatas(tx, v.id, comVale) : 0;
 
   const caixa = String(terminal.numeroCaixa).padStart(2, '0');
   const alertasGerados: string[] = [...(valesDaVenda?.alertas ?? [])];
@@ -1940,6 +1946,7 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
       compensacoes: compensacoes.length,
       ...(comodato.lancados ? { comodato: comodato.lancados } : {}),
       ...(valesDaVenda ? { vales: resumoValesDaVenda(valesDaVenda) } : {}),
+      ...(trocasLigadas ? { trocas_imediatas: trocasLigadas } : {}),
       estoque_id: prep.estoqueId,
       liberacoes: p.liberacoes,
       ...resultadoRenumeracao(renumeracao),
@@ -1953,6 +1960,7 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
     ...(compensacoes.length ? { compensacoes: compensacoes.length } : {}),
     ...(comodato.lancados ? { comodato: comodato.lancados } : {}),
     ...(valesDaVenda ? { vales: resumoValesDaVenda(valesDaVenda) } : {}),
+    ...(trocasLigadas ? { trocas_imediatas: trocasLigadas } : {}),
     ...(relevancia ? { relevancia_compra: relevancia } : {}),
     ...(alertasGerados.length ? { alertas: alertasGerados } : {}),
   };

@@ -653,6 +653,20 @@ describe('migração 0029_fase3_vales_trocas (F3-B1)', () => {
     }
   });
 
+  it('troca (0034): a venda_nova_id cancelada dá lugar a outra venda, nunca a nulo; a não cancelada não troca', async () => {
+    const v = await vale();
+    const t = await troca({ vale_id: v, resolucao: 'troca_imediata' });
+    // "Cancelar e refazer" (decisão 269): a venda ligada foi cancelada; a refeita entra no lugar dela.
+    await c.query('update trocas set venda_nova_id = $2 where id = $1', [t, ids.vendaCancelada]);
+    await expect(c.query('update trocas set venda_nova_id = null where id = $1', [t])).rejects.toMatchObject(
+      IMUTAVEL,
+    );
+    await c.query('update trocas set venda_nova_id = $2 where id = $1', [t, ids.vendaFinalizada]);
+    await expect(
+      c.query('update trocas set venda_nova_id = $2 where id = $1', [t, ids.vendaCancelada]),
+    ).rejects.toMatchObject(IMUTAVEL);
+  });
+
   it('item da venda fechada: só quantidade_devolvida muda e não se exclui; no rascunho, tudo livre', async () => {
     const argumentos = await consultar<{ definicao: string }>(
       banco,

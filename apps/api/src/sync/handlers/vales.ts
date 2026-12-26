@@ -840,6 +840,49 @@ export async function lancarValesDaVenda(
 }
 
 /**
+ * A venda nova da troca imediata (SYNC 9.16; F3-B43): a primeira venda não cancelada, nascida na v3, com um pagamento
+ * aprovado no vale dado (o vale da troca). Nula se ela ainda não chegou: o `venda.finalizada` dela preenche a
+ * `trocas.venda_nova_id` quando chegar (`vincularTrocasImediatas`).
+ */
+export async function vendaNovaDoVale(tx: DbEmpresa, valeId: string): Promise<string | null> {
+  const { rows } = await tx.execute<{ venda_id: string }>(sql`
+    select v.id as venda_id
+      from pagamentos_venda pv
+      join vendas v on v.id = pv.venda_id
+     where pv.vale_id = ${minusculo(valeId)} and pv.tipo_forma = 'vale' and pv.status = 'aprovado'
+       and pv.excluido_em is null and v.excluido_em is null and v.status <> 'cancelada'
+       and ${versaoDaVendaSql(sql.raw('v'))} >= 3
+     order by coalesce(v.finalizada_em, v.iniciada_em), v.id
+     limit 1`);
+  return rows[0]?.venda_id ?? null;
+}
+
+/**
+ * A venda v3 que paga com o vale de uma troca imediata (SYNC 9.16; F3-B43) é a venda nova dela: preenche
+ * `trocas.venda_nova_id` das trocas imediatas cujo vale está entre os pagamentos e que ainda não têm a venda nova, ou
+ * cuja venda nova ligada foi cancelada depois ("Cancelar e refazer": a venda refeita paga com o mesmo vale; decisão 269).
+ * A `venda_nova_id` só troca de uma venda cancelada para outra (`tg_trocas_transicao`, migração 0034): a regra é a
+ * primeira venda v3 **não cancelada** que paga com o vale, qualquer que seja a ordem de chegada. Devolve quantas trocas
+ * ligou.
+ */
+export async function vincularTrocasImediatas(
+  tx: DbEmpresa,
+  vendaId: string,
+  pagamentos: readonly PagamentoComVale[],
+): Promise<number> {
+  const vales = [...new Set(pagamentos.map((pg) => pg.valeId))];
+  if (!vales.length) return 0;
+  const { rows } = await tx.execute<{ id: string }>(sql`
+    update trocas set venda_nova_id = ${minusculo(vendaId)}
+     where vale_id = any(${`{${vales.join(',')}}`}::uuid[]) and resolucao = 'troca_imediata'
+       and status = 'registrada' and venda_nova_id is distinct from ${minusculo(vendaId)}
+       and (venda_nova_id is null
+            or exists (select 1 from vendas v where v.id = trocas.venda_nova_id and v.status = 'cancelada'))
+    returning id`);
+  return rows.length;
+}
+
+/**
  * A venda em andamento cancelada (`venda.cancelada` forma B; SYNC 10.1, 14.4): as reservas ativas dela (pela venda e
  * pelos pagamentos do payload) passam a `liberada`, com os vales travados antes (a ordem das travas).
  */

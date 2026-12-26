@@ -53,6 +53,19 @@ describe('resumo do agregado (ERP 12.5)', () => {
       'Resgate de vale em dinheiro · R$ 25,00',
     );
     expect(resumoDoAgregado('vale.cancelado', { vales: {} })).toBe('Cancelamento de vale');
+    // F3-B43: a troca, com a resolução e o vale impresso.
+    expect(
+      resumoDoAgregado('troca.registrada', {
+        trocas: { resolucao: 'vale_troca', valor_total: '4.50' },
+        vales: [{ codigo: 'VC010200000080' }],
+      }),
+    ).toBe('Troca · R$ 4,50 · vale-troca · vale VC010200000080');
+    expect(
+      resumoDoAgregado('troca.registrada', {
+        trocas: { resolucao: 'dinheiro', valor_total: '2.25' },
+        vales: [],
+      }),
+    ).toBe('Troca · R$ 2,25 · em dinheiro');
     expect(resumoDoAgregado('auditoria.registros', { registros: [] })).toBeNull();
     expect(resumoDoAgregado('venda.finalizada', null)).toBeNull();
     expect(resumoDoAgregado('venda.finalizada', [] as never)).toBeNull();

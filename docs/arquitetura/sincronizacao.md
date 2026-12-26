@@ -2902,6 +2902,37 @@ Agregado `troca`; depende da sessão (e da venda de origem, se for deste termina
 - Código de vale repetido por um caixa restaurado de backup: `VALE_CODIGO_DUPLICADO` (11.2; D213), também no `vale.emitido`
   (9.17) e no `vasilhame.movimentado` com destino `vale` (9.26).
 
+**Aplicação na nuvem (F3-B43; README da API › decisão 269).** O tipo nasce na v1, fora de `versoes_schema` até o F3-B53
+(o caixa só o gera com a onda da R4, F3-B47). A venda de origem de outro terminal que ainda não chegou e a venda já
+cancelada são do F3-B44 (até lá, recusadas).
+
+- **Contrato v1.** `sem_venda_origem` exatamente quando não há `venda_origem_id`; com a venda, todo item cita o item de
+  origem (da mesma venda, do mesmo produto e variação; senão `PAYLOAD_INVALIDO`), e sem ela nenhum; Σ dos itens =
+  `valor_total`; `venda_nova_id` e `documento_fiscal_id` sobem nulos. Vale-troca e troca imediata: exatamente o vale de
+  todo o crédito (`vale_troca`, `origem_tipo = 'troca'`, `origem_id` = a troca, `valor_original` = `valor_total`) e a
+  emissão dele com o `troca_id`, sem `movimentos_caixa`; dinheiro: exatamente a `devolucao_troca` da troca, na sessão dela e
+  com o `valor_total`, sem vale. O vale passa pelas mesmas regras do `vale.emitido` (código do terminal, conferência,
+  `VALE_CODIGO_DUPLICADO` com "Aplicar com novo código", utilizações pendentes, numeração `vale`).
+- **Estoque.** `TROCA_PDV` (documento `troca`, item = a linha da troca) no estoque da loja que recebeu a troca, no tipo
+  padrão ou direto no `avaria`, só a partir dos movimentos `VENDA_PDV` do próprio item de origem, cada um com a parte que o
+  devolvido acumulado ocupa (na ordem do id, a mesma conta do estorno do cancelamento, 10.4), **no lote e ao custo
+  daquela saída**: o cancelamento posterior estorna só os lotes que a troca não devolveu. O produzido, o complemento e o
+  que não controlava estoque devolvem só o valor; o casco cobrado entra como vazio, com `TROCA_COM_CASCO`. Sem venda de
+  origem (D92), pelo custo médio atual, sem lote.
+- **Acima do vendido.** `itens_venda.quantidade_devolvida` limitada ao vendido; a mercadoria que passou entra sem lote, ao
+  custo da saída (D283, padrão até a confirmação do dono; a alternativa é não dar entrada e acertar no ERP), e a linha acima do vendido (ou do líquido do item: nenhuma devolução passa do líquido) abre
+  `TROCA_ACIMA_DO_VENDIDO`. `vendas.devolucao` = `total` com todo item não cancelado (fora o casco cobrado) devolvido,
+  senão `parcial`; `vendas_status_pdv` quando a troca é de outro terminal (16.3).
+- **Travas (14.4).** O vale, a linha da venda de origem (`for update`, a mesma do cancelamento pelo ERP: a troca e quem
+  escreve fora do push ficam em fila), as linhas de saldo. Duas trocas (ou a troca e o cancelamento do caixa) que chegam
+  pelo push já entram em fila pela 7300001 do push, antes do handler.
+- **Troca imediata.** A nuvem preenche `trocas.venda_nova_id` com a primeira venda v3 não cancelada que paga com o vale
+  da troca, ao aplicar a venda ou, se ela chegou antes, ao aplicar a troca. A venda nova ligada que é cancelada depois
+  ("Cancelar e refazer") dá lugar à próxima venda v3 que paga com o vale (a refeita), qualquer que seja a ordem de
+  chegada; a coluna só troca de uma venda cancelada para outra (`tg_trocas_transicao`, migração 0034). O vale-troca
+  usado numa compra depois não é troca imediata: a `venda_nova_id` fica nula. O `lote_id` do item da troca segue a
+  regra da venda: o desconhecido fica nulo com `LOTE_DESCONHECIDO`; o de outro produto, variação ou estoque, nulo.
+
 ### 9.17 `vale.emitido`, `vale.utilizado`, `vale.cancelado`
 
 Agregado `vale`. **Uso de vale como pagamento numa venda não gera `vale.utilizado`**: o `venda.finalizada` com
@@ -4178,8 +4209,11 @@ sequenceDiagram
 - Cancelamento entra ao custo da saída original (10.4). Com saldo positivo antes, recalcula a média como qualquer
   entrada (dá o custo médio de quem nunca tivesse vendido); com saldo zero ou negativo **mantém** o custo médio
   vigente em vez de assumir o custo antigo (regra da compra), porque o estorno não traz custo novo (Fase 1C, T20; vale
-  para todo estorno de saída, inclusive o de acerto). Devolução (`TROCA_PDV`) entra ao `itens_venda.custo_unitario`
-  do item de origem, ou ao custo médio atual quando a troca é sem venda de origem.
+  para todo estorno de saída, inclusive o de acerto). Devolução (`TROCA_PDV`) entra no lote e ao `custo_unitario` de
+  cada movimento `VENDA_PDV` do item de origem (9.16; README da API › decisão 269), e não ao
+  `itens_venda.custo_unitario`, que soma o custo dos complementos e da ficha técnica, que não voltam; a mercadoria acima
+  do vendido entra sem lote, ao custo da saída (D283); sem venda de origem, ao custo médio atual. A devolução pelo ERP
+  (`DEVOLUCAO_ERP`, MD 3.13.1) ainda diz `itens_venda.custo_unitario`: o F3-B50 decide se segue a regra da troca.
 
 ### 15.5 Volume de sincronização do estoque
 

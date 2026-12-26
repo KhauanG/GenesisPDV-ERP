@@ -400,9 +400,12 @@ Em cada pergunta, "na loja" diz o que muda para quem está no balcão.
   parte devolvida (`valor_comissao × quantidade_devolvida ÷ quantidade`).
 
 **Cliente, vale e troca**
-- Custo da entrada `TROCA_PDV`: o `custo_unitario` do item de origem (como o estorno, T20); sem venda de origem, o custo médio atual.
+- Custo da entrada `TROCA_PDV`: o `custo_unitario` de cada movimento `VENDA_PDV` do item de origem, no lote dele (como o estorno, T20),
+  e não o `itens_venda.custo_unitario`, que soma os complementos e a ficha técnica (README da API › decisão 269; SYNC 15.4); sem venda de
+  origem, o custo médio atual. A devolução pelo ERP (F3-B50) decide se segue a mesma regra.
 - Lote da troca: o dos movimentos da venda de origem; sem origem, sem lote.
-- Troca acima do vendido: `quantidade_devolvida` limitada ao vendido, alerta `TROCA_ACIMA_DO_VENDIDO`.
+- Troca acima do vendido: `quantidade_devolvida` limitada ao vendido, alerta `TROCA_ACIMA_DO_VENDIDO`; a mercadoria que passou entra
+  no estoque, sem lote, ao custo da saída (D283, padrão até a confirmação do dono).
 - Devolução parcial repetida: a devolução que zera o item leva o restante (`valor_liquido − Σ devolvido`); nenhuma passa do líquido.
 - **Troca × cancelamento da mesma venda:** troca sobre venda já cancelada aplica a parte financeira (vale ou dinheiro, fato consumado),
   **não** dá a entrada da quantidade que o estorno já devolveu e abre `TROCA_DE_VENDA_CANCELADA`. No sentido inverso, cancelar uma venda
@@ -1863,6 +1866,17 @@ corpo do PR-17.
   e uso do vale em outra loja (Definição de pronto)**; `recalcular-saldos` idêntico.
 - **Pronto:** a Definição de pronto "troca com vale-troca e uso do vale em outra loja; estoque e caixa corretos" passa em integração.
 - **Depende de:** F3-B42, F3-B10, F3-B14.
+- **[Feito (F3-B43)]** README da API › decisão 269; migração `0034_trocas_venda_nova` (só o corpo do
+  `fn_trocas_transicao`: a `venda_nova_id` cancelada dá lugar à venda refeita do "Cancelar e refazer"). A entrada sai dos
+  movimentos `VENDA_PDV` do item de origem (no lote e ao custo de cada um, pela conta do `partesDevolvidas`), e não do
+  `itens_venda.custo_unitario`, que soma os complementos e a ficha; o lote que não vale no estoque da troca (outra loja)
+  fica nulo, e o `lote_id` do item da troca segue a regra da venda (`loteDoItem`). O que passa do vendido entra no
+  estoque, sem lote, ao custo da saída (D283, padrão até a confirmação do dono), com o `TROCA_ACIMA_DO_VENDIDO` (também
+  acima do líquido do item). A troca sem
+  venda de origem (vale) já entra pelo custo médio; a venda de origem desconhecida e a cancelada ficam recusadas até o
+  F3-B44. A devolução de troca do vetor `caixa.apuracao.vetores.json` passou a vir do `troca.registrada` em dinheiro.
+  Ficam para o fim do PR as linhas novas do `servidor.ts` do e2e (vale com saldo negativo, cancelado e a venda com
+  devolução parcial).
 
 #### F3-B44 – Troca: origem desconhecida, venda cancelada e o acerto posterior
 - **Tamanho:** M/G · **Rigor:** completo (estoque, dinheiro)

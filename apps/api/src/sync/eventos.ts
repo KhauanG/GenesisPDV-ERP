@@ -40,6 +40,7 @@ import {
   type CatalogoHandlers,
 } from './handlers/comum.js';
 import { HANDLERS_PESSOA } from './handlers/pessoas.js';
+import { HANDLERS_TROCA } from './handlers/trocas.js';
 import { HANDLERS_VALE } from './handlers/vales.js';
 import { HANDLERS_VASILHAME } from './handlers/vasilhame.js';
 import { HANDLERS_VENDA } from './handlers/vendas.js';
@@ -260,6 +261,7 @@ export const HANDLERS: CatalogoHandlers = {
   ...HANDLERS_ALERTA,
   ...HANDLERS_PESSOA,
   ...HANDLERS_VALE,
+  ...HANDLERS_TROCA,
 };
 
 /**

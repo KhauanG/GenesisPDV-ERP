@@ -314,3 +314,21 @@ export const ALERTA_VALE_INVALIDO_UTILIZADO = 'VALE_INVALIDO_UTILIZADO';
  * utilizações e fecha os alertas (`lancarUtilizacoesPendentes` da API).
  */
 export const ALERTA_VALE_DESCONHECIDO = 'VALE_DESCONHECIDO';
+
+// ---------------------------------------------------------------------------------------------------------------
+// Alertas da troca na nuvem (SYNC 9.16; F3-B43). Gravados pelo handler do `troca.registrada`; o painel e o
+// fechamento pela tela são do F3-B50 (os de troca são avisos na venda, D231).
+
+/**
+ * Aviso: a troca devolveu mais do que a venda de origem ainda tinha (duas trocas do mesmo item em caixas diferentes,
+ * sem internet) ou um valor acima do líquido do item. A troca é aplicada (fato consumado) com
+ * `itens_venda.quantidade_devolvida` limitada ao vendido; um por troca (`troca_acima_do_vendido:<troca_id>`), com os
+ * itens em `dados`.
+ */
+export const ALERTA_TROCA_ACIMA_DO_VENDIDO = 'TROCA_ACIMA_DO_VENDIDO';
+/**
+ * Aviso: a troca trouxe a linha do casco cobrado (D219: o casco se devolve pelo `F11` › V, não pela troca). A nuvem
+ * aplica, com a entrada no tipo `vasilhame_vazio` (o que voltou é um vazio, não mercadoria); um por troca
+ * (`troca_com_casco:<troca_id>`).
+ */
+export const ALERTA_TROCA_COM_CASCO = 'TROCA_COM_CASCO';

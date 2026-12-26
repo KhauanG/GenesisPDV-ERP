@@ -20,6 +20,7 @@ import {
   payloadCaixaReforcoSchema,
   payloadCaixaSangriaSchema,
   payloadPessoaCriadaNoCaixaSchema,
+  payloadTrocaRegistradaSchema,
   payloadValeCanceladoSchema,
   payloadValeEmitidoSchema,
   payloadValeUtilizadoSchema,
@@ -108,6 +109,16 @@ const FIXTURES: Record<string, { tipo: TipoEventoContratado; schema: z.ZodType; 
   'vale.emitido.payload.json': { tipo: 'vale.emitido', schema: payloadValeEmitidoSchema },
   'vale.utilizado.payload.json': { tipo: 'vale.utilizado', schema: payloadValeUtilizadoSchema },
   'vale.cancelado.payload.json': { tipo: 'vale.cancelado', schema: payloadValeCanceladoSchema },
+  // F3-B43: a troca nas 3 resoluções (SYNC 9.16); a fábrica do PDV chega no F3-B47.
+  'troca.registrada.payload.json': { tipo: 'troca.registrada', schema: payloadTrocaRegistradaSchema },
+  'troca.registrada.dinheiro.payload.json': {
+    tipo: 'troca.registrada',
+    schema: payloadTrocaRegistradaSchema,
+  },
+  'troca.registrada.troca_imediata.payload.json': {
+    tipo: 'troca.registrada',
+    schema: payloadTrocaRegistradaSchema,
+  },
 };
 const DE_EVENTO = Object.entries(FIXTURES);
 
@@ -714,5 +725,136 @@ describe('vales avulsos: vale.emitido, vale.utilizado e vale.cancelado v1 (F3-B4
       p.saldo_local_antes = '0.00';
       p.movimentos_vale[0].valor = '0.00';
     });
+  });
+});
+
+describe('troca.registrada v1 (F3-B43; SYNC 9.16)', () => {
+  const OUTRO = '01a187b0-4a1b-7c2d-8e3f-4a5b6c7d8e09';
+
+  it('uma versão, agregado troca pelo id da troca, nas 3 resoluções', () => {
+    const contrato = CONTRATOS_EVENTOS['troca.registrada'];
+    expect(Object.keys(contrato.versoes)).toEqual(['1']);
+    expect(contrato.agregadoTipo).toBe('troca');
+    for (const [nome, resolucao] of [
+      ['troca.registrada.payload.json', 'vale_troca'],
+      ['troca.registrada.troca_imediata.payload.json', 'troca_imediata'],
+      ['troca.registrada.dinheiro.payload.json', 'dinheiro'],
+    ] as const) {
+      const p = contrato.versoes[1].parse(ler(nome));
+      expect(p.trocas.resolucao).toBe(resolucao);
+      expect(contrato.agregadoId(p)).toBe(p.trocas.id);
+    }
+  });
+
+  it('com vale: o vale de todo o crédito, nascido da troca, com a emissão do valor original e sem saída da gaveta', () => {
+    const nome = 'troca.registrada.payload.json';
+    const recusa = (mudar: Parameters<typeof com>[1]) =>
+      expect(payloadTrocaRegistradaSchema.safeParse(com(nome, mudar)).success).toBe(false);
+    recusa((p) => (p.vales = []));
+    recusa((p) => (p.movimentos_vale = []));
+    recusa((p) => (p.vales[0].tipo = 'vale_compra'));
+    recusa((p) => (p.vales[0].origem_tipo = 'manual'));
+    recusa((p) => (p.vales[0].origem_id = OUTRO));
+    recusa((p) => (p.trocas.vale_id = OUTRO));
+    recusa((p) => (p.trocas.vale_id = null));
+    recusa((p) => {
+      p.vales[0].valor_original = '4.00';
+      p.movimentos_vale[0].valor = '4.00';
+    });
+    recusa((p) => (p.movimentos_vale[0].valor = '4.00'));
+    recusa((p) => (p.movimentos_vale[0].troca_id = null));
+    recusa((p) => (p.movimentos_vale[0].pagamento_venda_id = OUTRO));
+    recusa((p) => (p.movimentos_vale[0].tipo = 'utilizacao'));
+    recusa((p) => (p.trocas.movimento_caixa_id = OUTRO));
+    // Uma `devolucao_troca` válida junto do vale: só a regra "sem saída da gaveta" a recusa (vale e dinheiro juntos).
+    const comGaveta = payloadTrocaRegistradaSchema.safeParse(
+      com(nome, (p) =>
+        p.movimentos_caixa.push(
+          ...(ler('troca.registrada.dinheiro.payload.json').movimentos_caixa as unknown[]),
+        ),
+      ),
+    );
+    expect(comGaveta.success).toBe(false);
+    expect(comGaveta.error?.issues.map((i) => [i.path.join('.'), i.message])).toEqual([
+      ['vales', 'vale-troca e troca imediata: o vale e a emissão, sem saída da gaveta'],
+    ]);
+    // A nuvem preenche a venda nova e o fiscal é da 3F: o caixa os manda nulos.
+    recusa((p) => (p.trocas.venda_nova_id = OUTRO));
+    recusa((p) => (p.trocas.documento_fiscal_id = OUTRO));
+    recusa((p) => (p.trocas.status = 'cancelada'));
+  });
+
+  it('em dinheiro: a saída da gaveta da troca, na sessão dela, com o valor dela, sem vale', () => {
+    const nome = 'troca.registrada.dinheiro.payload.json';
+    const recusa = (mudar: Parameters<typeof com>[1]) =>
+      expect(payloadTrocaRegistradaSchema.safeParse(com(nome, mudar)).success).toBe(false);
+    recusa((p) => (p.movimentos_caixa = []));
+    recusa((p) => (p.movimentos_caixa[0].tipo = 'sangria'));
+    recusa((p) => (p.movimentos_caixa[0].troca_id = null));
+    recusa((p) => (p.movimentos_caixa[0].valor = '2.00'));
+    recusa((p) => (p.movimentos_caixa[0].sessao_caixa_id = OUTRO));
+    recusa((p) => (p.trocas.movimento_caixa_id = OUTRO));
+    recusa((p) => (p.trocas.vale_id = OUTRO));
+    recusa((p) => {
+      const comVale = ler('troca.registrada.payload.json');
+      p.vales = comVale.vales;
+      p.movimentos_vale = comVale.movimentos_vale;
+    });
+  });
+
+  it('os itens: da troca, sem sequência repetida, com o item de origem quando há venda e somando o valor da troca', () => {
+    const nome = 'troca.registrada.payload.json';
+    const recusa = (mudar: Parameters<typeof com>[1]) =>
+      expect(payloadTrocaRegistradaSchema.safeParse(com(nome, mudar)).success).toBe(false);
+    recusa((p) => (p.itens_troca = []));
+    recusa((p) => (p.itens_troca[0].troca_id = OUTRO));
+    recusa((p) => (p.itens_troca[0].quantidade = '0.000'));
+    recusa((p) => (p.itens_troca[0].valor_total = '4.00'));
+    recusa((p) => (p.itens_troca[0].destino = 'vendavel'));
+    recusa((p) => (p.itens_troca[0].item_venda_origem_id = null));
+    // A cópia leva metade da quantidade e do valor (a soma continua a da troca): só a regra da duplicidade recusa.
+    const repetido = (mudar: (item: Record<string, unknown>) => void) =>
+      payloadTrocaRegistradaSchema
+        .safeParse(
+          com(nome, (p) => {
+            p.itens_troca[0].quantidade = '1.000';
+            p.itens_troca[0].valor_total = '2.25';
+            const copia = { ...p.itens_troca[0] };
+            mudar(copia);
+            p.itens_troca.push(copia);
+          }),
+        )
+        .error?.issues.map((i) => [i.path.join('.'), i.message]);
+    expect(repetido((c) => (c.id = OUTRO))).toEqual([['itens_troca.1.sequencia', 'sequência repetida']]);
+    expect(repetido((c) => (c.sequencia = 2))).toEqual([['itens_troca.1.id', 'item repetido']]);
+    // A venda de origem e a marca "sem venda de origem" andam juntas.
+    recusa((p) => (p.trocas.sem_venda_origem = true));
+    recusa((p) => (p.trocas.venda_origem_id = null));
+    // Sem venda de origem (D92): nenhum item cita item de origem.
+    expect(
+      payloadTrocaRegistradaSchema.safeParse(
+        com(nome, (p) => {
+          p.trocas.venda_origem_id = null;
+          p.trocas.sem_venda_origem = true;
+          p.itens_troca[0].item_venda_origem_id = null;
+        }),
+      ).success,
+    ).toBe(true);
+    // Duas linhas do mesmo item de origem (uma ao estoque, outra à avaria): aceitas, somando o valor.
+    expect(
+      payloadTrocaRegistradaSchema.safeParse(
+        com(nome, (p) => {
+          p.itens_troca[0].quantidade = '1.000';
+          p.itens_troca[0].valor_total = '2.25';
+          p.itens_troca.push({
+            ...p.itens_troca[0],
+            id: OUTRO,
+            sequencia: 2,
+            destino: 'estoque',
+            motivo: null,
+          });
+        }),
+      ).success,
+    ).toBe(true);
   });
 });

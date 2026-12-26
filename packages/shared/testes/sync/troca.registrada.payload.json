@@ -1,0 +1,74 @@
+{
+  "trocas": {
+    "id": "01a1876d-50c8-7ae8-9d53-434bb88139b9",
+    "loja_id": "01a18752-3782-7bda-ad3c-2d6d1a3d1fa7",
+    "caixa_id": "01a18752-c8a9-7970-9641-9f828b9d2434",
+    "terminal_id": "01a18751-a521-7238-b924-56de3eb13b90",
+    "sessao_caixa_id": "01a18755-98a1-7472-96da-1dac72ff5d2a",
+    "numero_caixa": 2,
+    "venda_origem_id": "01a18756-bc09-76c2-b2b9-437a28df6ec4",
+    "sem_venda_origem": false,
+    "cliente_id": null,
+    "operador_id": "01a18754-76cb-7b74-b2e7-06298fadc1a6",
+    "autorizado_por_id": "01a18755-09d1-76b6-8b81-48f6b38a088c",
+    "motivo": "Embalagem danificada",
+    "resolucao": "vale_troca",
+    "valor_total": "4.50",
+    "vale_id": "01a1876e-7233-71c9-9715-bd6fa4161293",
+    "venda_nova_id": null,
+    "movimento_caixa_id": null,
+    "documento_fiscal_id": null,
+    "ocorrida_em": "2026-10-29T21:12:40.500Z",
+    "status": "registrada"
+  },
+  "itens_troca": [
+    {
+      "id": "01a1876d-e222-7447-8039-87108976e334",
+      "troca_id": "01a1876d-50c8-7ae8-9d53-434bb88139b9",
+      "sequencia": 1,
+      "item_venda_origem_id": "01a18757-ddb4-71a1-962b-0f79c37459ee",
+      "produto_id": "01a1875b-d10a-7312-93cd-59bf5c941cf0",
+      "variacao_id": null,
+      "lote_id": null,
+      "quantidade": "2.000",
+      "valor_unitario": "2.2500",
+      "valor_total": "4.50",
+      "destino": "avaria",
+      "motivo": "Garrafa amassada"
+    }
+  ],
+  "vales": [
+    {
+      "id": "01a1876e-7233-71c9-9715-bd6fa4161293",
+      "codigo": "VC010200000080",
+      "tipo": "vale_troca",
+      "pessoa_id": null,
+      "loja_emissao_id": "01a18752-3782-7bda-ad3c-2d6d1a3d1fa7",
+      "terminal_emissao_id": "01a18751-a521-7238-b924-56de3eb13b90",
+      "valor_original": "4.50",
+      "saldo": "4.50",
+      "validade": "2027-01-27",
+      "status": "ativo",
+      "origem_tipo": "troca",
+      "origem_id": "01a1876d-50c8-7ae8-9d53-434bb88139b9",
+      "conferencia_hash": "pbkdf2-sha256$100000$AAECAwQFBgcICQoLDA0ODw$ikJeRxkRQc7UOPfs4DsxnbzhKgJRKFj4QIXFxhkGzJY",
+      "emitido_em": "2026-10-29T21:12:40.500Z",
+      "emitido_por_id": "01a18754-76cb-7b74-b2e7-06298fadc1a6"
+    }
+  ],
+  "movimentos_vale": [
+    {
+      "id": "01a1876f-00d4-7740-a87d-06ca6f4cc69a",
+      "vale_id": "01a1876e-7233-71c9-9715-bd6fa4161293",
+      "tipo": "emissao",
+      "valor": "4.50",
+      "venda_id": null,
+      "pagamento_venda_id": null,
+      "troca_id": "01a1876d-50c8-7ae8-9d53-434bb88139b9",
+      "terminal_id": "01a18751-a521-7238-b924-56de3eb13b90",
+      "usuario_id": "01a18754-76cb-7b74-b2e7-06298fadc1a6",
+      "ocorrido_em": "2026-10-29T21:12:40.500Z"
+    }
+  ],
+  "movimentos_caixa": []
+}

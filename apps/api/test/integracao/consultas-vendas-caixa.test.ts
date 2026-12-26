@@ -1368,15 +1368,29 @@ describe('cálculo do dinheiro da nuvem = ApuracaoCaixa do PDV (vetor compartilh
             daFixture(p, 'caixa.movimento_cancelado.payload.json'),
           );
       } else if (m.tipo === 'devolucao_troca') {
-        // Nenhum evento da 1C traz a devolução de troca (a troca é da Fase 3): a linha vai direto, como chegaria.
-        await consultar(
-          emp.nomeBanco,
-          `insert into movimentos_caixa (sessao_caixa_id, loja_id, caixa_id, numero_caixa, terminal_id, tipo, valor,
-                                         operador_id, ocorrido_em)
-           select sessao_caixa_id, loja_id, caixa_id, numero_caixa, terminal_id, 'devolucao_troca', $2, operador_id, now()
-             from movimentos_caixa where sessao_caixa_id = $1 and tipo = 'abertura'`,
-          [p.sessao, m.valor],
-        );
+        // F3-B43: a devolução em dinheiro vem do `troca.registrada` (a fixture da resolução `dinheiro`), trocando
+        // unidades da primeira venda (R$ 5,00 cada) para a avaria, sem mexer no saldo vendável dos outros testes.
+        const t = daFixture<{
+          trocas: Payload;
+          itens_troca: Payload[];
+          movimentos_caixa: Payload[];
+        }>(p, 'troca.registrada.dinheiro.payload.json');
+        const origem = vendas[0]!;
+        Object.assign(t.trocas, {
+          venda_origem_id: origem.vendas.id,
+          valor_total: m.valor,
+          autorizado_por_id: operador,
+        });
+        Object.assign(t.itens_troca[0]!, {
+          item_venda_origem_id: origem.itens_venda[0]!.id,
+          produto_id: produto,
+          quantidade: (Number(m.valor) / 5).toFixed(3),
+          valor_unitario: '5.0000',
+          valor_total: m.valor,
+          destino: 'avaria',
+        });
+        Object.assign(t.movimentos_caixa[0]!, { valor: m.valor });
+        await aplicar(p, 'troca.registrada', t);
       } else expect(m.tipo).toBe('estorno_venda');
     }
 

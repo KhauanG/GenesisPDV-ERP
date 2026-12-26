@@ -4084,9 +4084,12 @@ trazidos, cobrados e emprestados **numa venda** não usam esta tabela: vão no b
 - FKs: `loja_id`, `caixa_id`, `terminal_id`, `sessao_caixa_id`, `cliente_id`, `operador_id`, `autorizado_por_id`,
   `vale_id` e `movimento_caixa_id` (as duas últimas sobem no mesmo `troca.registrada`) e `venda_nova_id` (preenchida
   pela nuvem). `venda_origem_id` **sem FK**: a venda de origem pode ser de outro terminal e chegar depois.
-- Imutável depois de gravada (migração 0029): só mudam `venda_nova_id` (uma vez, de nulo para a venda), `status`
-  (`registrada` → `cancelada`, terminal) e as colunas de cancelamento; exclusão física proibida.
-  Devolução do ERP: estoque `DEVOLUCAO_ERP` (+) ao `itens_venda.custo_unitario` do item de origem; cancelamento
+- Imutável depois de gravada (migração 0029): só mudam `venda_nova_id` (de nulo para a venda; desde a 0034, também
+  de uma venda **cancelada** para outra, a do "Cancelar e refazer", nunca de volta a nulo; README da API › decisão
+  269), `status` (`registrada` → `cancelada`, terminal) e as colunas de cancelamento; exclusão física proibida.
+  Devolução do ERP: estoque `DEVOLUCAO_ERP` (+) ao `itens_venda.custo_unitario` do item de origem (a `TROCA_PDV`
+  entra no lote e ao custo de cada movimento `VENDA_PDV` do item, sem o custo dos complementos e da ficha, decisão
+  269; o F3-B50 decide se a devolução do ERP segue a mesma regra ou registra a diferença); cancelamento
   (`status = 'cancelada'`) gera `ESTORNO_DEVOLUCAO_ERP` e é bloqueado se o vale gerado já foi utilizado ou tem
   reserva ativa.
 
@@ -4099,6 +4102,10 @@ trazidos, cobrados e emprestados **numa venda** não usam esta tabela: vão no b
 sem FK (como a venda de origem); `lote_id` → `produtos_lotes` (o handler anula o lote desconhecido, com alerta).
 Imutável e sem exclusão física (0029). O dia da troca nos relatórios é o `dia_operacional` da `sessao_caixa_id`; na devolução
 do ERP, o de `ocorrida_em` pelo corte da loja (D221). Sem coluna própria.
+Na troca do caixa (`troca.registrada`, F3-B43; SYNC 9.16), a entrada `TROCA_PDV` vai no lote e ao custo dos movimentos
+`VENDA_PDV` do item de origem (a parte que o devolvido acumulado ocupa, a mesma conta do estorno do cancelamento) e grava
+`itens_venda.quantidade_devolvida` (limitada ao vendido) e `vendas.devolucao`; `itens_troca.lote_id` é o que o caixa
+informou, nulo quando a nuvem não conhece o lote (`LOTE_DESCONHECIDO`). README da API › decisão 269.
 
 #### 3.13.2 `vales` (C, ↕) e `movimentos_vale` (D, ↑)
 
