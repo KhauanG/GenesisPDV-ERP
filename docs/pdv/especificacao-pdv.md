@@ -3809,6 +3809,12 @@ F3-B47.
 - O produzido e os complementos devolvem só o valor; os insumos não voltam ao estoque (D93, D218).
 - Troca sem venda de origem: só vale, nunca dinheiro (D92, D220).
 - Exige cliente identificado para vale acima de `pdv.vale_exige_cliente_acima` (nuvem, padrão R$ 0 = nunca exige).
+- **No caixa desde o F3-B47** (README do PDV › decisão 133): `Ctrl+T` só com o `troca.registrada` anunciado (F3-B53) e
+  sem venda aberta. O valor de cada item segue a **regra do restante** (`Arred2(VL×(D+q)/V) − Arred2(VL×D/V)`: devolver
+  aos poucos soma exatamente o líquido da linha); sem a venda de origem, o teto é o preço atual. O restante da troca
+  imediata sai sempre como vale-troca impresso, com o restante como saldo (o "ou dinheiro" fica para quem resgata o vale
+  pelo F11, F3-B48). O vale impresso tem o Code128 do código e a 2ª via sai do conteúdo da fila com os mesmos dígitos,
+  até o fechamento da sessão (D226). A venda com troca não se cancela no caixa (D228).
 
 ### 23.3 Critérios de aceite – troca
 

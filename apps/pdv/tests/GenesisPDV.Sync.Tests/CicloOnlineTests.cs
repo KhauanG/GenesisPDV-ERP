@@ -276,13 +276,15 @@ public sealed partial class CicloOnlineTests
         Assert.DoesNotContain(Core.Caixa.PermissoesPdv.CancelarVendaFinalizada, supervisor);
         // Sem fixar a formatação do prettier: a declaração espalha o supervisor e acrescenta só o cancelamento da venda paga
         // (a composição exata fica no `permissoes.spec.ts`).
-        // A D91 (F3-B3) acrescenta a devolução em dinheiro na troca (e o resgate do vale), que o Supervisor também não tem.
+        // A D91 (F3-B3) acrescenta a devolução em dinheiro na troca (e o resgate do vale), e a D224 (F3-B47) a troca fora do
+        // prazo ou sem a venda de origem (e o vale vencido), que o Supervisor também não tem.
         var encarregado = DeclaracaoTs(perfis, "PDV_ENCARREGADO");
         Assert.Contains("...PDV_SUPERVISOR", encarregado, StringComparison.Ordinal);
         Assert.Equal(
-            [Core.Caixa.PermissoesPdv.CancelarVendaFinalizada, "pdv.troca.devolver_dinheiro"],
+            [Core.Caixa.PermissoesPdv.CancelarVendaFinalizada, "pdv.troca.devolver_dinheiro", Core.Caixa.PermissoesPdv.TrocaForaPrazo],
             Regex.Matches(encarregado, "'([a-z_.]+)'").Select(m => m.Groups[1].Value));
         Assert.DoesNotContain("pdv.troca.devolver_dinheiro", supervisor);
+        Assert.DoesNotContain(Core.Caixa.PermissoesPdv.TrocaForaPrazo, supervisor);
         Assert.Contains("chaveSistema: 'encarregado'", perfis, StringComparison.Ordinal);
         Assert.DoesNotContain("cancelar_venda_sessao_fechada", permissoes, StringComparison.Ordinal);
     }

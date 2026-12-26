@@ -9924,6 +9924,16 @@ pela recomendação, aval do dono de 24/12/2026).
      outro caixa e da venda não recebida; a busca pelo cupom e pelo número de outra loja, o número sem loja e caixa; a
      busca por CPF da nota e do cliente cadastrado, a janela curta, o vazio, o cliente excluído, o documento mascarado na
      resposta e na auditoria e o 429; outra empresa).
+272. **`pdv.troca.fora_prazo` também no perfil Encarregado** (Fase 3, F3-B47; D224; PDV 23; sem migração;
+     `packages/shared/src/perfis-padrao.ts`, a matriz do `permissoes.spec.ts` e o MD 2.4). A troca fora do prazo, sem a
+     venda de origem e o vale vencido passam a ser do Encarregado (`PDV_ENCARREGADO`), ao lado da devolução em dinheiro
+     (D91); o Supervisor de caixa continua sem ela, e o PIN dele dá "Liberação negada" no caixa. A descrição do perfil
+     mudou (a anterior foi para `descricoesAnteriores`, para o seed reconhecer a do sistema). Numa empresa que já existia,
+     o seed do pós-migração (`posMigracaoEmpresa`, o `db:migrate:empresas` de cada implantação) acrescenta a linha ao
+     perfil e sobe a `permissoes_versao` de quem o usa (o ERP e o PDV recarregam as permissões), pelo mesmo caminho do
+     F3-B3; a permissão que a empresa tirou do perfil (a linha excluída) não volta. Testes:
+     `test/integracao/seed-troca-fora-prazo.test.ts` (a empresa antiga ganha a permissão no Encarregado com a versão
+     subindo e o Supervisor sem ela; a linha excluída pela empresa continua excluída e reaplicar não sobe a versão).
 
 ## O que ainda não foi feito (Fase 0)
 

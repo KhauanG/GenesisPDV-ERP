@@ -203,6 +203,10 @@ public sealed class ServicoImpressao(IImpressora impressora, RepositorioImpressa
     /// reimpressão): sem ele a tela diria "enviado" sem nada ter saído.
     /// </param>
     /// <param name="novaTentativa">Falso = a falha fica <c>cancelado</c>, fora do F7 (<see cref="RepositorioImpressao.MarcarResultadoAsync"/>).</param>
+    /// <param name="pendenteSemImpressora">
+    /// Sem impressora configurada, o trabalho fica <c>pendente</c> para o F7 (o vale que o cliente precisa ter, D226), não
+    /// <c>cancelado</c>.
+    /// </param>
     public async Task<string?> ImprimirAsync(
         string tipo,
         Guid? referencia,
@@ -211,13 +215,22 @@ public sealed class ServicoImpressao(IImpressora impressora, RepositorioImpressa
         int vias = 1,
         CancellationToken ct = default,
         string? semImpressora = null,
-        bool novaTentativa = true)
+        bool novaTentativa = true,
+        bool pendenteSemImpressora = false)
     {
         ArgumentNullException.ThrowIfNull(aviso);
         var trabalho = await fila.EnfileirarAsync(tipo, referencia, conteudo, vias, ct);
         if (!impressora.Configurada)
         {
-            await fila.MarcarSemImpressoraAsync(trabalho, ct);
+            if (pendenteSemImpressora)
+            {
+                await fila.MarcarPendenteSemImpressoraAsync(trabalho, ct);
+            }
+            else
+            {
+                await fila.MarcarSemImpressoraAsync(trabalho, ct);
+            }
+
             return semImpressora;
         }
 
@@ -288,6 +301,8 @@ public sealed class ServicoImpressao(IImpressora impressora, RepositorioImpressa
         ["resumo_diario"] = "Resumo do dia",
         [ServicoConsultaPrecos.DocumentoTabela] = "Tabela de preços",
         ["vasilhame_termo"] = "Termo de empréstimo de vasilhame",
+        [RepositorioCaixa.TipoDocumentoVale] = "Vale-troca",
+        [RepositorioCaixa.TipoDocumentoValeSegundaVia] = "2ª via do vale",
     };
 
     /// <summary>"cupom" → "Cupom da venda"; o tipo desconhecido, "Documento".</summary>

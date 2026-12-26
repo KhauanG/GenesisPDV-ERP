@@ -231,6 +231,27 @@ public static class ChavesConfiguracao
     /// </summary>
     public const string ValeExigeConferencia = "pdv.vale_exige_conferencia";
 
+    /// <summary>Dias para trocar depois da venda (D87 = 30; fora dele, <c>pdv.troca.fora_prazo</c>; F3-B47).</summary>
+    public const string DiasValidadeCupomTroca = "pdv.dias_validade_cupom_troca";
+
+    public const int DiasValidadeCupomTrocaPadrao = 30;
+
+    /// <summary>Validade do vale emitido no caixa, em dias (D87 = 90; F3-B47).</summary>
+    public const string ValeCompraValidadeDias = "pdv.vale_compra_validade_dias";
+
+    public const int ValeCompraValidadeDiasPadrao = 90;
+
+    /// <summary>Acima deste valor o vale exige o cliente identificado (padrão 0,00 = nunca; F3-B47).</summary>
+    public const string ValeExigeClienteAcima = "pdv.vale_exige_cliente_acima";
+
+    /// <summary>Combo devolvido por componente (padrão desligada: o combo volta inteiro; PDV 23.2; F3-B47).</summary>
+    public const string TrocaKitParcial = "pdv.troca_kit_parcial";
+
+    /// <summary>As frases do vale compra impresso (texto livre; F3-B47).</summary>
+    public const string ValeFraseBloqueio = "vendas.vale_frase_bloqueio";
+
+    public const string ValeRodape = "vendas.vale_rodape";
+
     /// <summary>Padrões booleanos do catálogo das chaves de caixa.</summary>
     public static readonly IReadOnlyDictionary<string, bool> PadroesBool = new Dictionary<string, bool>(StringComparer.Ordinal)
     {
@@ -261,6 +282,7 @@ public static class ChavesConfiguracao
         [VasilhameComodato] = false,
         [ValeExigeOnline] = false,
         [ValeExigeConferencia] = true,
+        [TrocaKitParcial] = false,
     };
 
     public const decimal ToleranciaPadrao = 0m;
@@ -306,6 +328,10 @@ public sealed class RepositorioConfiguracoes(IDbContextFactory<PdvDbContext> fab
     /// <summary>Chave de texto (as <c>umDe</c> do catálogo); fora do tipo ou fora de <paramref name="aceitos"/> vale o padrão.</summary>
     public async Task<string> ObterTextoAsync(string chave, Guid lojaId, string padrao, IReadOnlyCollection<string> aceitos, CancellationToken ct = default) =>
         await ValorAsync(chave, lojaId, ct) is { } valor && Texto(valor) is { } texto && aceitos.Contains(texto) ? texto : padrao;
+
+    /// <summary>Chave de texto livre (as frases do vale, F3-B47); nula, vazia ou de outro tipo = nula.</summary>
+    public async Task<string?> ObterTextoLivreAsync(string chave, Guid lojaId, CancellationToken ct = default) =>
+        await ValorAsync(chave, lojaId, ct) is { } valor && Texto(valor) is { } texto && !string.IsNullOrWhiteSpace(texto) ? texto : null;
 
     /// <summary>Chave booleana do caixa com o padrão do catálogo (<see cref="ChavesConfiguracao.PadroesBool"/>).</summary>
     public Task<bool> ObterBoolAsync(string chave, Guid lojaId, CancellationToken ct = default) =>

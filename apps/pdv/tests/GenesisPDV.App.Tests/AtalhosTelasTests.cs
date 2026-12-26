@@ -136,12 +136,14 @@ public class AtalhosTelasTests
         Assert.Contains(ajuda.Atalhos, l => l.StartsWith("Ctrl+K     CPF na nota", StringComparison.Ordinal));
         Assert.Contains(ajuda.Atalhos, l => l.StartsWith("F12        Gestão de vendas", StringComparison.Ordinal));
         Assert.Contains(ajuda.Atalhos, l => l.StartsWith("Ctrl+N     Nova venda", StringComparison.Ordinal));
-        // O F8 Tipo de preço (F3-B17), o Alt+G Gelada (F3-B18) e o Ctrl+L Consulta preço (F3-B26) já são desta versão (a
-        // demonstração tem o recurso da onda).
+        // O F8 Tipo de preço (F3-B17), o Alt+G Gelada (F3-B18), o Ctrl+L Consulta preço (F3-B26) e o Ctrl+T Troca (F3-B47)
+        // já são desta versão (a demonstração tem o recurso da onda e o troca.registrada).
         Assert.Contains(ajuda.Atalhos, l => l.StartsWith("F8         Tipo de preço", StringComparison.Ordinal));
         Assert.Contains(ajuda.Atalhos, l => l.StartsWith("Alt+G      Gelada", StringComparison.Ordinal));
         Assert.Contains(ajuda.Atalhos, l => l.StartsWith("Ctrl+L     Consulta de preço", StringComparison.Ordinal));
-        Assert.Contains(ajuda.Atalhos, l => l.StartsWith("Chegam numa próxima versão:", StringComparison.Ordinal) && l.Contains("Ctrl+T Troca", StringComparison.Ordinal)
+        Assert.Contains(ajuda.Atalhos, l => l.StartsWith("Ctrl+T     Troca de produtos", StringComparison.Ordinal));
+        Assert.Contains(ajuda.Atalhos, l => l.StartsWith("Chegam numa próxima versão:", StringComparison.Ordinal) && l.Contains("Ctrl+Shift+T Cupom de troca", StringComparison.Ordinal)
+            && !l.Contains("Ctrl+T Troca", StringComparison.Ordinal)
             && !l.Contains("F8 Tipo de preço", StringComparison.Ordinal) && !l.Contains("Ctrl+L Consulta preço", StringComparison.Ordinal)
             && !l.Contains("F7 Vendedor", StringComparison.Ordinal));
         // O F7 Vendedor (F3-B28) já é desta versão, mas a demonstração não tem vendedor na loja (D28): fica desligado na loja.

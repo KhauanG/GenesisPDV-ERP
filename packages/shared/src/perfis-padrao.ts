@@ -108,6 +108,11 @@ const PDV_ENCARREGADO = [
   // pelo PIN do dono (Administrador) ou do Encarregado, e o Supervisor de caixa continua pedindo a liberação. (Sem
   // ponto e vírgula neste comentário: o teste do PDV lê a declaração até o primeiro.)
   'pdv.troca.devolver_dinheiro',
+  // F3-B47 (D224): a troca fora do prazo, a troca sem a venda de origem e o vale vencido também passam pelo PIN do
+  // Encarregado (além do Gerente e do Administrador), como a D88 e a D92 já supunham. O Supervisor de caixa continua
+  // sem ela. Nas empresas já criadas, o seed do pós-migração acrescenta a linha ao perfil e sobe a permissoes_versao
+  // (a empresa que tirou a permissão do perfil não a recebe de volta).
+  'pdv.troca.fora_prazo',
 ];
 
 const PDV_GERENTE = pdv.filter((c) => !SOMENTE_MASTER.has(c));
@@ -262,12 +267,14 @@ export const PERFIS_PADRAO: readonly PerfilPadrao[] = Object.freeze([
     chaveSistema: 'encarregado',
     nome: 'Encarregado',
     descricao:
-      'Perfil do sistema, só PDV: Supervisor de caixa + cancelar a venda paga do caixa aberto e devolver dinheiro na troca (libera ações no caixa); para quem libera na loja sem gerente',
+      'Perfil do sistema, só PDV: Supervisor de caixa + cancelar a venda paga do caixa aberto, devolver dinheiro na troca e liberar a troca fora do prazo ou sem a venda (libera ações no caixa); para quem libera na loja sem gerente',
     permissoes: [...new Set(PDV_ENCARREGADO)],
-    // A do G1, antes da resposta do dono de 05/11/2026 (decisão 78 do README do PDV), e a de antes da D91 (F3-B3).
+    // A do G1, antes da resposta do dono de 05/11/2026 (decisão 78 do README do PDV), a de antes da D91 (F3-B3) e a de
+    // antes da D224 (F3-B47).
     descricoesAnteriores: [
       'Perfil do sistema, só PDV: as mesmas permissões do Supervisor de caixa (libera ações no caixa); para quem libera na loja sem gerente',
       'Perfil do sistema, só PDV: Supervisor de caixa + cancelar a venda paga do caixa aberto (libera ações no caixa); para quem libera na loja sem gerente',
+      'Perfil do sistema, só PDV: Supervisor de caixa + cancelar a venda paga do caixa aberto e devolver dinheiro na troca (libera ações no caixa); para quem libera na loja sem gerente',
     ],
   },
 ]);

@@ -28,8 +28,11 @@ internal sealed class ClienteSyncVales : IClienteSync
 {
     public bool ForaDoAr { get; set; }
 
-    /// <summary>A resposta da consulta pela rota; nula = fora do ar.</summary>
-    public Func<string, RespostaConsultaVale>? Consulta { get; set; }
+    /// <summary>
+    /// A resposta da consulta pela rota (a do vale; no F3-B47, também o estado da venda); nula = fora do ar. A função pode
+    /// lançar a recusa da nuvem (<see cref="ErroSyncException"/>), como o 404 da API antiga.
+    /// </summary>
+    public Func<string, object>? Consulta { get; set; }
 
     /// <summary>A resposta das rotas que gravam (método, rota, corpo); nula = fora do ar.</summary>
     public Func<HttpMethod, string, object?, RespostaReservaVale>? Alterar { get; set; }

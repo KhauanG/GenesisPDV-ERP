@@ -54,6 +54,9 @@ public sealed partial class ServicoVenda
     /// </summary>
     private readonly Dictionary<Guid, ValeParaPagamento> _valesLidos = [];
 
+    /// <summary>O crédito da troca imediata, se foi o operador logado que fez a troca (nulo para os outros).</summary>
+    private CreditoTroca? CreditoDoOperador => CreditoTrocaPendente is { } credito && credito.OperadorId == sessao.Operador?.Id ? credito : null;
+
     /// <summary>O vale como pagamento (a forma <c>vale</c> aparece): o <c>venda.finalizada</c> v3 anunciado (<see cref="RecursoNuvem.OndaR4"/>).</summary>
     public async Task<bool> ValeDisponivelAsync(CancellationToken ct = default) =>
         vales is not null && await repositorioCaixa.RecursoDisponivelAsync(RecursoNuvem.OndaR4.Tipo, RecursoNuvem.OndaR4.Versao, ct);
@@ -84,8 +87,24 @@ public sealed partial class ServicoVenda
 
         var codigo = CodigoDoVale(lido);
         var conferencia = string.IsNullOrWhiteSpace(digitos) ? null : digitos.Trim();
+        // O vale da troca imediata (F3-B47): o caixa acabou de gerar os dígitos e os manda ele mesmo, só para quem fez a
+        // troca (outro operador no caixa lê o vale impresso, com os dígitos dele).
+        if (conferencia is null && CreditoDoOperador is { } credito && credito.Codigo == codigo)
+        {
+            conferencia = credito.Digitos;
+        }
+
         var local = await vales.PorCodigoAsync(codigo, ct);
         var consulta = consultasOnline is null ? ResultadoOnline<RespostaConsultaVale>.SemResposta : await consultasOnline.ConsultarValeAsync(codigo, ct);
+        if (consulta.Recusa is { Status: System.Net.HttpStatusCode.NotFound } && local is not null
+            && (await repositorioCaixa.TrocasNaoRefletidasDosValesAsync([local.Id], ct)).GetValueOrDefault(local.Id) is { ACaminho: true })
+        {
+            // O vale emitido numa troca deste caixa cujo troca.registrada ainda sobe (F3-B47): a nuvem ainda não o recebeu,
+            // e ele segue pelo espelho, como offline. A troca recusada pela nuvem, ou o vale que não é daqui, continua
+            // "não encontrado" (a nuvem é quem sabe).
+            return await PrepararValeOfflineAsync(local, codigo, conferencia, valor, venda, null, ct);
+        }
+
         if (consulta.Recusa is { } recusa)
         {
             throw new RegraNegocioException(recusa.Status == System.Net.HttpStatusCode.NotFound ? $"Vale {codigo} não encontrado." : recusa.Message);
@@ -153,7 +172,9 @@ public sealed partial class ServicoVenda
     private async Task<ValePreparado> PrepararValeOfflineAsync(
         ValeParaPagamento? local, string codigo, string? conferencia, decimal valor, Venda venda, Guid? reservaTentada, CancellationToken ct)
     {
-        if (sessao.Identidade is { } identidade && await configuracoes.ObterBoolAsync(ChavesConfiguracao.ValeExigeOnline, identidade.LojaId, ct))
+        // O vale da troca imediata deste caixa passa mesmo com pdv.vale_exige_online: a nuvem ainda não o conhece (F3-B47).
+        var doCredito = local is not null && CreditoDoOperador?.ValeId == local.Id;
+        if (!doCredito && sessao.Identidade is { } identidade && await configuracoes.ObterBoolAsync(ChavesConfiguracao.ValeExigeOnline, identidade.LojaId, ct))
         {
             throw new RegraNegocioException("Sem conexão com a nuvem: nesta loja o vale só é aceito com o caixa online.");
         }

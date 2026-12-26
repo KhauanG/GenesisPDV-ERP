@@ -321,6 +321,7 @@ export const ROTULOS_ENTIDADE_AUDITORIA: Readonly<Record<string, string>> = {
   terminais_pdv: 'Terminais de PDV',
   tipos_estoque: 'Tipos de estoque',
   transferencias_estoque: 'Transferências',
+  trocas: 'Trocas',
   usuarios: 'Usuários',
   vales: 'Vales',
   venda: 'Venda (caixa)',

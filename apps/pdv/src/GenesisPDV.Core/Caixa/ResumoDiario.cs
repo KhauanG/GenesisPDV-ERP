@@ -89,7 +89,8 @@ public sealed record FormaResumo(string Descricao, int Quantidade, decimal Valor
 /// e o ticket das vendas, o valor por forma e os totais de sangria e reforço ficam zerados (só as quantidades), em todas
 /// as sessões do período — a fechada também, porque as vendas por forma dela, com o fundo e as sangrias, são o esperado
 /// e a diferença que só o gerente vê, no ERP. Cancelamentos, itens cancelados e descontos não entram no esperado e
-/// aparecem.
+/// aparecem. Desde o F3-B47, as trocas do período e o vale-troca emitido nelas (<see cref="QtdTrocas"/>,
+/// <see cref="TotalValesEmitidos"/>; o da troca imediata pelo restante), que também não entram no esperado.
 /// </summary>
 public sealed record ResumoDiario(
     PeriodoResumo Periodo,
@@ -106,7 +107,9 @@ public sealed record ResumoDiario(
     int QtdReforcos,
     decimal TotalReforcos,
     int QtdMovimentosCancelados,
-    bool ValoresOcultos)
+    bool ValoresOcultos,
+    int QtdTrocas = 0,
+    decimal TotalValesEmitidos = 0m)
 {
     public decimal TicketMedio => QtdVendas == 0 ? 0m : Arredondamento.Arred2(TotalVendas / QtdVendas);
 

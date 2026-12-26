@@ -454,6 +454,12 @@ public sealed partial class ServicoVenda(
             throw new RegraNegocioException(MensagemValeNoCampo);
         }
 
+        // O cupom de troca (CT… com o DV certo, F3-B47) lido no campo da venda: a troca é pelo Ctrl+T.
+        if (entrada.Codigo is { } lidoCupom && Core.Vales.CodigoVale.ConferirCupomTroca(lidoCupom).Valido && await TrocaDisponivelAsync(ct))
+        {
+            throw new RegraNegocioException(MensagemCupomTrocaNoCampo);
+        }
+
         switch (entrada.Tipo)
         {
             case TipoEntrada.Vazia:
@@ -2658,13 +2664,28 @@ public sealed partial class ServicoVenda(
 
         // Confere de novo na conclusão: a chave, o recurso e o limite podem ter mudado desde o empréstimo.
         await ConferirComodatoAsync(versao, ct);
+        // F3-B47 (SYNC 8.5): o vale emitido numa troca deste caixa que a nuvem ainda não tem (o troca.registrada a subir ou
+        // recusado) faz da troca uma dependência da venda: o crédito da troca imediata, o vale-troca impresso, o restante.
+        var trocasDosVales = comVale
+            ? await repositorioCaixa.TrocasNaoRefletidasDosValesAsync([.. venda.PagamentosEmVale.Select(p => p.ValeId!.Value)], ct)
+            : new Dictionary<Guid, TrocaDoValeNaoRefletida>();
         long sequencia;
         try
         {
             venda.Finalizar(relogio.Agora, eventoId);
             // O cliente do cadastro rápido deste caixa (F3-B38): a venda declara a pessoa como dependência (SYNC 8.5).
             var clienteLocal = await pessoasLocais.EhLocalAsync(venda.ClienteId, ct);
-            sequencia = await repositorio.EncerrarAsync(venda, FabricaEventos.VendaFinalizada(venda, eventoId, versao, clienteLocal), ct: ct);
+            var evento = FabricaEventos.VendaFinalizada(venda, eventoId, versao, clienteLocal);
+            // O vale nasce no troca.registrada, que sobe antes: a nuvem retém a venda se a troca falhou (SYNC 8.5, 45d).
+            if (trocasDosVales.Count > 0)
+            {
+                evento = evento with
+                {
+                    Dependencias = [.. evento.Dependencias, .. trocasDosVales.Values.Select(t => t.TrocaId).Distinct().Select(FabricaEventosTroca.Dependencia)],
+                };
+            }
+
+            sequencia = await repositorio.EncerrarAsync(venda, evento, ct: ct);
         }
         catch
         {
@@ -2682,6 +2703,13 @@ public sealed partial class ServicoVenda(
         if (venda.TotalEmprestados > 0)
         {
             await ImprimirTermoComodatoAsync(venda, avisos, ct);
+        }
+
+        // O vale da troca imediata sai agora, com o saldo que restou (o inteiro, se a venda não pagou com ele; F3-B47).
+        if (CreditoTrocaPendente is { } pendente
+            && await ImprimirCreditoPendenteAsync(pendente.Valor - venda.PagamentosEmVale.Where(p => p.ValeId == pendente.ValeId).Sum(p => p.Valor), ct) is { } avisoVale)
+        {
+            avisos.Add(avisoVale);
         }
 
         // 16.2/19.4 e dono (I4, decisão 63): a gaveta ligada abre só com algum pagamento de forma "Abrir gaveta" (o PIX e
@@ -2778,6 +2806,12 @@ public sealed partial class ServicoVenda(
         Atual = null;
         _semEstoqueLiberados.Clear();
         AvisoEstoque = null;
+        // A venda da troca imediata não concluída: o vale sai com o saldo inteiro (F3-B47).
+        if (await ImprimirCreditoPendenteAsync(null, ct) is { } avisoVale)
+        {
+            log.LogWarning("Vale da troca imediata: {Aviso}", avisoVale);
+        }
+
         await sincronizacao.AcordarAsync(ct);
     }
 
@@ -3112,6 +3146,10 @@ public sealed partial class ServicoVenda(
         {
             throw new RegraNegocioException(recusa);
         }
+
+        // F3-B47 (D228): a venda com troca (deste caixa, ou a que a nuvem já tem como devolvida ou cancelada, D222) não se
+        // cancela no caixa; sem resposta da nuvem em 3 s, segue com o que o caixa sabe.
+        await ExigirSemTrocaAsync(venda.Id, venda.NumeroExibicao, ct);
 
         var pagamentos = venda.Pagamentos.Where(p => p.Status == StatusPagamento.Aprovado)
             .Select(p => new PagamentoACancelar(p, RegrasEstorno.Opcoes(p)))

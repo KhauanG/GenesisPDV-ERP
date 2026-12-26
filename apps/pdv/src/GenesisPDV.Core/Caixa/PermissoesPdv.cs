@@ -176,9 +176,16 @@ public static class PermissoesPdv
 
     /// <summary>
     /// Troca fora do prazo ou sem a venda de origem (PDV 13.4): no pagamento com vale (F3-B46; F3-Q17; D88), aceita o vale
-    /// vencido com saldo; sem ela, o supervisor que a tem libera.
+    /// vencido com saldo; na troca (F3-B47; F3-Q21; D92), a fora do prazo e a sem venda de origem. Sem ela, quem a tem
+    /// libera: nos perfis padrão, o Encarregado (D224), o Gerente e o Administrador; o Supervisor de caixa não.
     /// </summary>
     public const string TrocaForaPrazo = "pdv.troca.fora_prazo";
+
+    /// <summary>
+    /// Devolução em dinheiro na troca e o resgate do vale em dinheiro (PDV 23.2; F3-Q20 = A, D91): nos perfis padrão, o
+    /// Encarregado, o Gerente e o Administrador; o operador pede a liberação.
+    /// </summary>
+    public const string TrocaDevolverDinheiro = "pdv.troca.devolver_dinheiro";
 
     /// <summary>As que não admitem liberação por supervisor (<c>semLiberacao</c> no catálogo).</summary>
     public static readonly IReadOnlySet<string> SemLiberacao =

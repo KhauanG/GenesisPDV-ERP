@@ -61,7 +61,8 @@ public sealed record ReidratacaoPendente(long Desde, bool Regressao, DateTimeOff
 /// tinha; os cascos emprestados em comodato (F3-B40) voltam do bloco <c>vasilhames</c>, sem o item. O vale (F3-B46): a
 /// troca e os movimentos que vierem no payload voltam às tabelas deles, e o <c>venda.finalizada</c> v3 refaz a utilização
 /// de cada pagamento em vale (e o cancelamento com <c>vale_restituido</c>, o estorno dela), ligada ao evento, para o saldo
-/// estimado do vale (<see cref="RecriarMovimentosValeAsync"/>). Ficam de fora a
+/// estimado do vale (<see cref="RecriarMovimentosValeAsync"/>); o <c>troca.registrada</c> (F3-B47) traz também a linha
+/// local do vale que a troca emitiu (<see cref="RecriarValeDaTrocaAsync"/>). Ficam de fora a
 /// auditoria (os registros já estão na nuvem), os cascos descontados na venda (tabela só local, sem
 /// payload próprio: a reimpressão da venda recuperada sai sem a linha do desconto pelos cascos) e o snapshot dos produtos.
 /// </summary>
@@ -416,6 +417,12 @@ public sealed class ReidratacaoLocal(IClienteSync cliente, IDbContextFactory<Pdv
         }
 
         await RecriarMovimentosValeAsync(db, env, payload, agora, ct);
+        if (env.Tipo == FabricaEventosTroca.Tipo)
+        {
+            await RecriarValeDaTrocaAsync(db, env, payload, agora, ct);
+            return;
+        }
+
         if (vendaId is not { } vid)
         {
             return;
@@ -541,6 +548,52 @@ public sealed class ReidratacaoLocal(IClienteSync cliente, IDbContextFactory<Pdv
             }
         }
 
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// O vale do <c>troca.registrada</c> (F3-B47): a linha de <c>vales</c> que o banco perdeu volta como a do caixa
+    /// (<c>criado_localmente</c>, saldo 0 e versão 0; a do espelho, se o pull já a trouxe, fica), e a emissão recriada pela
+    /// tabela <c>movimentos_vale</c> é ligada ao evento, para o saldo estimado (MD 4.5) e a purga a tratarem como a da troca
+    /// feita aqui.
+    /// </summary>
+    private static async Task RecriarValeDaTrocaAsync(PdvDbContext db, EnvelopeEvento env, JsonObject payload, DateTimeOffset agora, CancellationToken ct)
+    {
+        foreach (var v in (payload["vales"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            var id = Guid.ParseExact(v["id"]!.GetValue<string>(), "D");
+            if (await db.Set<ValeRegistro>().AnyAsync(x => x.Id == id, ct))
+            {
+                continue;
+            }
+
+            db.Set<ValeRegistro>().Add(new ValeRegistro
+            {
+                Id = id,
+                CriadoEm = agora,
+                AtualizadoEm = agora,
+                Versao = 0,
+                CriadoLocalmente = true,
+                Codigo = v["codigo"]!.GetValue<string>(),
+                Tipo = v["tipo"]!.GetValue<string>(),
+                PessoaId = v["pessoa_id"] is JsonValue pessoa ? Guid.ParseExact(pessoa.GetValue<string>(), "D") : null,
+                LojaEmissaoId = Guid.ParseExact(v["loja_emissao_id"]!.GetValue<string>(), "D"),
+                TerminalEmissaoId = v["terminal_emissao_id"] is JsonValue terminal ? Guid.ParseExact(terminal.GetValue<string>(), "D") : null,
+                ValorOriginal = decimal.Parse(v["valor_original"]!.GetValue<string>(), CultureInfo.InvariantCulture),
+                Saldo = 0m,
+                Validade = DateOnly.ParseExact(v["validade"]!.GetValue<string>(), "yyyy-MM-dd", CultureInfo.InvariantCulture),
+                Status = v["status"]!.GetValue<string>(),
+                OrigemTipo = v["origem_tipo"]!.GetValue<string>(),
+                OrigemId = v["origem_id"] is JsonValue origem ? Guid.ParseExact(origem.GetValue<string>(), "D") : null,
+                ConferenciaHash = v["conferencia_hash"]?.GetValue<string>(),
+                EmitidoEm = DataHora(v["emitido_em"]!.GetValue<string>()),
+                EmitidoPorId = Guid.ParseExact(v["emitido_por_id"]!.GetValue<string>(), "D"),
+            });
+        }
+
+        var trocaId = Guid.ParseExact(payload["trocas"]!["id"]!.GetValue<string>(), "D");
+        await db.MovimentosVale.Where(m => m.TrocaId == trocaId && m.Tipo == TipoMovimentoVale.Emissao && m.EventoId == null)
+            .ExecuteUpdateAsync(u => u.SetProperty(m => m.EventoId, env.EventoId), ct);
         await db.SaveChangesAsync(ct);
     }
 

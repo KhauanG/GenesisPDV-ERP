@@ -427,6 +427,92 @@
       </Border>
     </DataTemplate>
 
+    <!-- Ctrl+T Troca e devolução (PDV 23; F3-B47): a venda (cupom CT…, número ou CPF/CNPJ; vazio = sem a venda de origem),
+         os itens, a resolução e o motivo. -->
+    <DataTemplate DataType="vm:DialogoTrocaViewModel">
+      <Border Classes="dialogo" Width="820" x:Name="DialogoTroca">
+        <Border.KeyBindings>
+          <KeyBinding Gesture="Enter" Command="{Binding ConfirmarCommand}" />
+          <KeyBinding Gesture="Escape" Command="{Binding CancelarCommand}" />
+          <KeyBinding Gesture="Insert" Command="{Binding IncluirProdutoCommand}" />
+          <KeyBinding Gesture="Ctrl+D1" Command="{Binding ResolucaoCommand}" CommandParameter="troca_imediata" />
+          <KeyBinding Gesture="Ctrl+D2" Command="{Binding ResolucaoCommand}" CommandParameter="vale_troca" />
+          <KeyBinding Gesture="Ctrl+D3" Command="{Binding ResolucaoCommand}" CommandParameter="dinheiro" />
+        </Border.KeyBindings>
+        <StackPanel Spacing="8">
+          <TextBlock Text="{Binding Titulo}" Classes="titulo" />
+          <TextBlock x:Name="TextoAvisoTroca" Text="{Binding Aviso}" Foreground="{DynamicResource PincelAviso}" FontWeight="SemiBold" TextWrapping="Wrap"
+                     IsVisible="{Binding Aviso, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <StackPanel Spacing="8" IsVisible="{Binding NaBusca}">
+            <TextBlock Text="Cupom de troca (CT…), número da venda ou CPF/CNPJ do cliente — vazio e Enter: sem a venda de origem; o vale (VC…): 2ª via" Classes="rotulo" TextWrapping="Wrap" />
+            <TextBox x:Name="CampoBuscaTroca" Text="{Binding Busca}" MaxLength="30" c:Foco.Inicial="True" AutomationProperties.Name="Venda da troca" />
+            <ListBox x:Name="ListaVendasTroca" ItemsSource="{Binding Vendas}" SelectedItem="{Binding VendaSelecionada}" MaxHeight="220" Focusable="False"
+                     IsVisible="{Binding TemVendas}">
+              <ListBox.ItemTemplate>
+                <DataTemplate DataType="vm:LinhaVendaTrocaViewModel">
+                  <Grid ColumnDefinitions="220,120,*">
+                    <TextBlock Text="{Binding Numero}" Classes="mono" />
+                    <TextBlock Grid.Column="1" Text="{Binding Data}" Classes="mono" />
+                    <TextBlock Grid.Column="2" Text="{Binding Situacao}" Foreground="{DynamicResource PincelAviso}" />
+                  </Grid>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+          </StackPanel>
+          <StackPanel Spacing="8" IsVisible="{Binding NosItens}">
+            <Grid ColumnDefinitions="*,90,140,100,110,80" Margin="9,0">
+              <TextBlock Text="Item" Classes="rotulo" />
+              <TextBlock Grid.Column="1" Text="Vendido" Classes="rotulo" />
+              <TextBlock Grid.Column="2" Text="Pode voltar" Classes="rotulo" />
+              <TextBlock Grid.Column="3" Text="Devolver" Classes="rotulo" />
+              <TextBlock Grid.Column="4" Text="Valor" Classes="rotulo" />
+              <TextBlock Grid.Column="5" Text="Avaria" Classes="rotulo" />
+            </Grid>
+            <ItemsControl x:Name="ListaItensTroca" ItemsSource="{Binding Linhas}" MaxHeight="260">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate DataType="vm:LinhaTrocaViewModel">
+                  <Grid ColumnDefinitions="*,90,140,100,110,80" Margin="9,2">
+                    <TextBlock Text="{Binding Descricao}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="{Binding Vendido}" Classes="mono" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Text="{Binding PodeVoltar}" Classes="mono" VerticalAlignment="Center" TextWrapping="Wrap" />
+                    <TextBox Grid.Column="3" Text="{Binding Quantidade}" MaxLength="10" AutomationProperties.Name="Quantidade a devolver" Margin="0,0,8,0" />
+                    <TextBlock Grid.Column="4" Text="{Binding ValorTexto}" Classes="mono" VerticalAlignment="Center" />
+                    <CheckBox Grid.Column="5" IsChecked="{Binding Avaria}" AutomationProperties.Name="Avaria" />
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <Grid ColumnDefinitions="*,100,120,Auto" IsVisible="{Binding SemOrigem}">
+              <TextBox x:Name="CampoProdutoTroca" Text="{Binding CodigoProduto}" PlaceholderText="Código do produto" AutomationProperties.Name="Produto da troca" />
+              <TextBox Grid.Column="1" x:Name="CampoQuantidadeTroca" Text="{Binding QuantidadeProduto}" Margin="8,0,0,0" AutomationProperties.Name="Quantidade" />
+              <TextBox Grid.Column="2" x:Name="CampoValorTroca" Text="{Binding ValorProduto}" PlaceholderText="Valor" Margin="8,0,0,0" AutomationProperties.Name="Valor" />
+              <Button Grid.Column="3" Classes="acao" Content="Incluir [Ins]" Command="{Binding IncluirProdutoCommand}" Margin="8,0,0,0" />
+            </Grid>
+            <WrapPanel>
+              <RadioButton GroupName="ResolucaoTroca" IsChecked="{Binding TrocaImediata}" Content="Troca imediata [Ctrl+1]" Margin="0,0,16,0" />
+              <RadioButton GroupName="ResolucaoTroca" IsChecked="{Binding Vale}" Content="Vale-troca [Ctrl+2]" Margin="0,0,16,0" />
+              <RadioButton GroupName="ResolucaoTroca" IsChecked="{Binding Dinheiro}" IsEnabled="{Binding DinheiroPermitido}" Content="Dinheiro [Ctrl+3]" />
+            </WrapPanel>
+            <Grid ColumnDefinitions="*,*">
+              <StackPanel Spacing="4">
+                <TextBlock Text="Cliente do vale (CPF/CNPJ, nome ou código; vazio: o da venda)" Classes="rotulo" TextWrapping="Wrap" />
+                <TextBox x:Name="CampoClienteTroca" Text="{Binding Cliente}" MaxLength="60" AutomationProperties.Name="Cliente do vale" />
+              </StackPanel>
+              <TextBlock Grid.Column="1" x:Name="TextoClienteTroca" Text="{Binding ClienteTexto}" VerticalAlignment="Bottom" Margin="12,0,0,6" TextWrapping="Wrap" />
+            </Grid>
+            <TextBlock Text="Motivo" Classes="rotulo" />
+            <TextBox x:Name="CampoMotivoTroca" Text="{Binding Motivo}" MaxLength="255" AutomationProperties.Name="Motivo da troca" />
+          </StackPanel>
+          <TextBlock x:Name="TextoErroTroca" Text="{Binding Erro}" Classes="erro" TextWrapping="Wrap"
+                     IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <WrapPanel Classes="botoes" HorizontalAlignment="Right">
+            <Button Classes="acao" Content="Continuar [Enter]" Command="{Binding ConfirmarCommand}" x:Name="BotaoConfirmarTroca" />
+            <Button Classes="acao" Content="Voltar [Esc]" Command="{Binding CancelarCommand}" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+
     <!-- F5 Cliente (PDV 14.1–14.2; O8): CPF/CNPJ na nota ou cliente cadastrado; Ctrl+Del remove. -->
     <DataTemplate DataType="vm:DialogoClienteViewModel">
       <Border Classes="dialogo" Width="620">

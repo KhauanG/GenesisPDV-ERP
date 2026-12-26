@@ -54,6 +54,19 @@ public sealed class RepositorioImpressao(IDbContextFactory<PdvDbContext> fabrica
 
     public const string MensagemSemImpressora = "sem impressora configurada";
 
+    /// <summary>
+    /// Sem impressora configurada, o documento que o cliente precisa ter em mãos (o vale, D226): o trabalho fica
+    /// <c>pendente</c>, e o F7 da configuração do terminal o imprime quando a impressora for configurada.
+    /// </summary>
+    public async Task MarcarPendenteSemImpressoraAsync(Guid id, CancellationToken ct = default)
+    {
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        var trabalho = await db.FilaImpressao.FirstAsync(f => f.Id == id, ct);
+        trabalho.Status = "pendente";
+        trabalho.UltimoErro = MensagemSemImpressora;
+        await db.SaveChangesAsync(ct);
+    }
+
     public async Task<int> ContarPendentesAsync(CancellationToken ct = default)
     {
         await using var db = await fabrica.CreateDbContextAsync(ct);

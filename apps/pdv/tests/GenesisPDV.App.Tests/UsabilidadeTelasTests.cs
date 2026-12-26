@@ -82,16 +82,17 @@ public class UsabilidadeTelasTests
         Assert.True(pdv.Controle<ItemsControl>("BarraFuncoes").IsVisible);
         Assert.False(pdv.Controle<StackPanel>("LegendaTeclas").IsVisible);
         // F3-B13: a barra sai do mapa de atalhos (as habilitadas que o caixa tem, pela ordem do padrão da nuvem, MD 7.8); as
-        // ações que esta versão ainda não tem (Ctrl+T…) ficam fora dela, e o F7 Vendedor (F3-B28) também, porque a
+        // ações que esta versão ainda não tem (Ctrl+Shift+T…) ficam fora dela, e o F7 Vendedor (F3-B28) também, porque a
         // demonstração não tem vendedor na loja (D28: desligado na loja). O F8 (F3-B17), o Alt+G (F3-B18) e o Alt+V
         // (F3-B20) entram com o recurso da onda: a barra fica cheia (as duas linhas de 8) e, com o Alt+V na ordem do padrão
         // (depois do Ctrl+N), o Alt+G, o último pela ordem, fica só na tecla (e no F1). O Ctrl+Espaço e o Ctrl+Shift+Espaço
         // (F3-B23, ordens 30 e 31) também entram com o recurso e, pela ordem, tiram da barra o Ctrl+Alt+B e o Ctrl+Alt+S
         // (33 e 34), que ficam na tecla, no F1 e no F11 › 7 (o bloquear) e no ⇅ da barra (o sincronizar). O Ctrl+P e o Ctrl+L
         // (F3-B26, ordens 15 e 27) entram com o recurso e, pela ordem, tiram da barra o Ctrl+Espaço e o Ctrl+Shift+Espaço,
-        // que ficam na tecla, no F1 e no Ctrl+N › S (D140; a loja reordena no ERP).
+        // que ficam na tecla, no F1 e no Ctrl+N › S (D140; a loja reordena no ERP). O Ctrl+T Troca (F3-B47, ordem 8) entra
+        // com o troca.registrada (a demonstração o tem sempre) e, pela ordem, tira da barra o Ctrl+L, que fica na tecla e no F1.
         Assert.Equal(
-            ["F2", "F4", "F8", "F10", "F12", "Ctrl+N", "Ctrl+P", "Alt+V", "F1", "F3", "Shift+F4", "F5", "F6", "F11", "Ctrl+L", VendaViewModel.TeclaCentral],
+            ["F2", "F4", "F8", "F10", "F12", "Ctrl+N", "Ctrl+T", "Ctrl+P", "Alt+V", "F1", "F3", "Shift+F4", "F5", "F6", "F11", VendaViewModel.TeclaCentral],
             venda.Atalhos.Select(a => a.Tecla));
         // Nenhum botão fica com o foco (o leitor digita no campo focado). O último é a engrenagem da Central (bloco G3).
         var botoes = pdv.Controle<ItemsControl>("BarraFuncoes").GetVisualDescendants().OfType<Button>().ToList();
@@ -103,22 +104,22 @@ public class UsabilidadeTelasTests
         await pdv.EsperarAsync(() => venda.Itens.Count == 2, "2 itens");
 
         // Função que esta versão ainda não tem (PDV 28.3): a tecla bipa com "Ação indisponível"; o foco fica no código e o
-        // próximo bipe entra. O Ctrl+T Troca é de uma próxima versão (o F7 Vendedor já é desta, F3-B28, e só bipa porque a
-        // demonstração não tem vendedor na loja: VendedorTelasTests e AtalhosTelasTests).
-        pdv.Tecla(Key.T, RawInputModifiers.Control);
+        // próximo bipe entra. O Ctrl+Shift+T Cupom de troca é de uma próxima versão (F3-B49; o Ctrl+T Troca já é desta,
+        // F3-B47, e o F7 Vendedor também, F3-B28, e só bipa porque a demonstração não tem vendedor na loja:
+        // VendedorTelasTests e AtalhosTelasTests).
+        pdv.Tecla(Key.T, RawInputModifiers.Control | RawInputModifiers.Shift);
         await AmbienteUi.Pausa();
-        Assert.Equal("Ação indisponível (Ctrl+T Troca)", pdv.Texto("TextoMensagem"));
+        Assert.Equal("Ação indisponível (Ctrl+Shift+T Cupom de troca)", pdv.Texto("TextoMensagem"));
         Assert.Equal(1, pdv.Servicos.GetRequiredService<ServicoAtalhos>().Bipes);
         Assert.Null(venda.Dialogo);
         await pdv.EsperarFocoAsync("CampoCodigo");
         await pdv.EntrarCodigoAsync("7896045506873");
-        await pdv.EsperarAsync(() => venda.Itens.Count == 3, "o bipe depois da tecla Ctrl+T entrou no campo de código");
+        await pdv.EsperarAsync(() => venda.Itens.Count == 3, "o bipe depois da tecla Ctrl+Shift+T entrou no campo de código");
 
-        // Clique no Ctrl+L (F3-B26; decisão 65): a consulta de preço abre com o foco no campo dela; o Esc fecha e o foco volta
-        // ao código (os botões da barra não tomam o foco), e o próximo bipe do leitor entra na venda.
-        pdv.Clicar(pdv.BotaoDaBarra("Ctrl+L"));
-        await pdv.EsperarAsync(() => venda.Dialogo is DialogoConsultaViewModel, "consulta pelo clique");
-        await pdv.EsperarFocoAsync("CampoConsultaPreco");
+        // Clique no Ctrl+P (F3-B26; decisão 65): a tabela de preços abre; o Esc fecha e o foco volta ao código (os botões da
+        // barra não tomam o foco), e o próximo bipe do leitor entra na venda.
+        pdv.Clicar(pdv.BotaoDaBarra("Ctrl+P"));
+        await pdv.EsperarAsync(() => venda.Dialogo is DialogoConsultaViewModel, "tabela de preços pelo clique");
         await FecharComEscAsync(pdv, venda);
         await pdv.EsperarFocoAsync("CampoCodigo");
         await pdv.EntrarCodigoAsync("0310");

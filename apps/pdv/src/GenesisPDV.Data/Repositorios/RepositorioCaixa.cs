@@ -17,7 +17,7 @@ namespace GenesisPDV.Data.Repositorios;
 /// em desativação (SYNC 3.8: fechar continua permitido), movimento só na sessão aberta, abertura com o fundo de troco e
 /// cancelamento só de sangria e reforço (o que a nuvem recusaria para sempre não é gravado).
 /// </summary>
-public sealed class RepositorioCaixa(IDbContextFactory<PdvDbContext> fabrica, IRelogio relogio, GravadorOutbox? gravador = null)
+public sealed partial class RepositorioCaixa(IDbContextFactory<PdvDbContext> fabrica, IRelogio relogio, GravadorOutbox? gravador = null)
 {
     public const string MensagemTerminalDesativando = "Terminal em desativação pelo ERP: não é possível abrir o caixa.";
     public const string MensagemSessaoAberta = "Já existe uma sessão de caixa aberta neste terminal.";
@@ -413,6 +413,17 @@ public sealed class RepositorioCaixa(IDbContextFactory<PdvDbContext> fabrica, IR
             throw new RegraNegocioException(recusa);
         }
 
+        // F3-B47 (D228): a troca gravada aqui depois do preparo também barra.
+        if (await VendaComTrocaAsync(db, venda.Id, ct))
+        {
+            throw new RegraNegocioException(MensagemVendaComTroca);
+        }
+
+        if (await VendaComCreditoSemValeAsync(db, venda.Id, ct))
+        {
+            throw new RegraNegocioException(MensagemVendaComCreditoSemVale);
+        }
+
         var agora = relogio.Agora;
         linha.Status = venda.Status;
         linha.CanceladaEm = venda.CanceladaEm;
@@ -654,7 +665,23 @@ public sealed class RepositorioCaixa(IDbContextFactory<PdvDbContext> fabrica, IR
                         && m.OcorridoEm >= de && m.OcorridoEm < ate)
             .Select(m => new MovimentoResumo(m.SessaoCaixaId, m.Tipo, m.Valor, m.Cancelado, m.OcorridoEm))
             .ToListAsync(ct);
-        return ResumoDiario.Montar(periodo, vendas, movimentos, valoresOcultos);
+        var trocas = await db.Trocas.AsNoTracking()
+            .Where(t => t.Status == "registrada" && t.ExcluidoEm == null && t.OcorridaEm >= de && t.OcorridaEm < ate)
+            .Select(t => t.SessaoCaixaId)
+            .ToListAsync(ct);
+        var (qtdTrocas, totalVales) = (0, 0m);
+        foreach (var sessao in trocas.Where(s => s is not null).Select(s => s!.Value).Distinct())
+        {
+            var finalizadas = await db.Vendas.AsNoTracking()
+                .Where(x => x.SessaoCaixaId == sessao && x.Status == StatusVenda.Finalizada && x.ExcluidoEm == null)
+                .Select(x => x.Id)
+                .ToListAsync(ct);
+            var (q, v) = await TrocasDaSessaoAsync(db, sessao, finalizadas, ct, de, ate);
+            qtdTrocas += q;
+            totalVales += v;
+        }
+
+        return ResumoDiario.Montar(periodo, vendas, movimentos, valoresOcultos) with { QtdTrocas = qtdTrocas, TotalValesEmitidos = totalVales };
     }
 
     /// <summary>
@@ -708,6 +735,7 @@ public sealed class RepositorioCaixa(IDbContextFactory<PdvDbContext> fabrica, IR
         var itensCancelados = finalizadas.SelectMany(v => v.Itens).Where(i => i.Cancelado).ToList();
         var idsFinalizadas = finalizadas.Select(v => v.Id).ToList();
         var liberacoes = await db.LiberacoesVenda.AsNoTracking().CountAsync(l => idsFinalizadas.Contains(l.VendaId), ct);
+        var (qtdTrocas, totalVales) = await TrocasDaSessaoAsync(db, sessaoCaixaId, idsFinalizadas, ct);
         var resumo = new ResumoTurno(
             finalizadas.Count,
             finalizadas.Sum(v => v.Total),
@@ -716,8 +744,36 @@ public sealed class RepositorioCaixa(IDbContextFactory<PdvDbContext> fabrica, IR
             itensCancelados.Count,
             itensCancelados.Sum(i => i.ValorBruto),
             finalizadas.Sum(v => v.DescontoItens + v.DescontoTotal),
-            liberacoes);
+            liberacoes,
+            qtdTrocas,
+            totalVales);
         return new DadosApuracaoSessao(sessao, pagamentos, movimentos, linhas, resumo);
+    }
+
+    /// <summary>
+    /// As trocas da sessão e o vale-troca emitido nelas (F3-B47): o valor do vale; na troca imediata, menos o que as vendas
+    /// finalizadas da sessão pagaram com ele (a venda nova), para contar uma vez só, pelo restante impresso.
+    /// </summary>
+    private static async Task<(int Quantidade, decimal Vales)> TrocasDaSessaoAsync(
+        PdvDbContext db, Guid sessaoCaixaId, IReadOnlyCollection<Guid> finalizadas, CancellationToken ct,
+        DateTimeOffset? de = null, DateTimeOffset? ate = null)
+    {
+        var trocas = await db.Trocas.AsNoTracking()
+            .Where(t => t.SessaoCaixaId == sessaoCaixaId && t.Status == "registrada" && t.ExcluidoEm == null
+                        && (de == null || t.OcorridaEm >= de) && (ate == null || t.OcorridaEm < ate))
+            .Select(t => new { t.Resolucao, t.ValorTotal, t.ValeId })
+            .ToListAsync(ct);
+        var imediatas = trocas.Where(t => t.Resolucao == ResolucaoTroca.TrocaImediata && t.ValeId is not null).Select(t => t.ValeId!.Value).ToList();
+        var usados = imediatas.Count == 0
+            ? []
+            : (await db.MovimentosVale.AsNoTracking()
+                .Where(m => imediatas.Contains(m.ValeId) && m.Tipo == TipoMovimentoVale.Utilizacao && m.VendaId != null && finalizadas.Contains(m.VendaId.Value))
+                .Select(m => new { m.ValeId, m.Valor })
+                .ToListAsync(ct))
+            .GroupBy(m => m.ValeId).ToDictionary(g => g.Key, g => -g.Sum(m => m.Valor));
+        var vales = trocas.Where(t => t.ValeId is not null)
+            .Sum(t => Math.Max(0m, t.ValorTotal - (t.Resolucao == ResolucaoTroca.TrocaImediata ? usados.GetValueOrDefault(t.ValeId!.Value) : 0m)));
+        return (trocas.Count, vales);
     }
 
     /// <summary>
@@ -856,7 +912,11 @@ public sealed class RepositorioCaixa(IDbContextFactory<PdvDbContext> fabrica, IR
     }
 }
 
-/// <summary>Resumo do turno (<c>fechamentos_caixa.resumo</c>, SYNC 9.6; relatório 21.4), das vendas da sessão.</summary>
+/// <summary>
+/// Resumo do turno (<c>fechamentos_caixa.resumo</c>, SYNC 9.6; relatório 21.4), das vendas da sessão. Desde o F3-B47,
+/// <see cref="QtdTrocas"/> e <see cref="TotalValesEmitidos"/> (o vale-troca emitido na sessão; o da troca imediata conta uma
+/// vez, pelo restante que saiu impresso depois da venda nova).
+/// </summary>
 public sealed record ResumoTurno(
     int QtdVendas,
     decimal TotalVendas,
@@ -865,7 +925,9 @@ public sealed record ResumoTurno(
     int QtdItensCancelados,
     decimal TotalItensCancelados,
     decimal TotalDescontos,
-    int QtdLiberacoes)
+    int QtdLiberacoes,
+    int QtdTrocas = 0,
+    decimal TotalValesEmitidos = 0m)
 {
     public decimal TicketMedio => QtdVendas == 0 ? 0m : Core.Numeros.Arredondamento.Arred2(TotalVendas / QtdVendas);
 }

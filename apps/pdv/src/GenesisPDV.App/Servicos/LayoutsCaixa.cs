@@ -138,6 +138,13 @@ public static class LayoutsCaixa
         p.Colunado("Vendas canceladas:", $"{r.QtdCanceladas}  R$ {NumeroBr.Dinheiro(r.TotalCanceladas)}");
         p.Colunado("Itens cancelados:", $"{r.QtdItensCancelados}  R$ {NumeroBr.Dinheiro(r.TotalItensCancelados)}");
         p.Colunado("Descontos:", $"R$ {NumeroBr.Dinheiro(r.TotalDescontos)} ({r.QtdLiberacoes} liberados)");
+        if (r.QtdTrocas > 0)
+        {
+            // F3-B47: o vale da troca imediata conta uma vez, pelo restante impresso.
+            p.Colunado("Trocas:", r.QtdTrocas.ToString(NumeroBr.Cultura));
+            p.Colunado("Vales-troca emitidos:", $"R$ {NumeroBr.Dinheiro(r.TotalValesEmitidos)}");
+        }
+
         var movimentos = dados.Linhas.Where(m => m.Tipo is TipoMovimentoCaixa.Sangria or TipoMovimentoCaixa.Reforco).ToList();
         if (movimentos.Count > 0)
         {
@@ -311,6 +318,12 @@ public static class LayoutsCaixa
         p.Colunado("Vendas canceladas:", $"{r.QtdCanceladas}  R$ {NumeroBr.Dinheiro(r.TotalCanceladas)}");
         p.Colunado("Itens cancelados:", $"{r.QtdItensCancelados}  R$ {NumeroBr.Dinheiro(r.TotalItensCancelados)}");
         p.Colunado("Descontos:", $"R$ {NumeroBr.Dinheiro(r.TotalDescontos)}");
+        if (r.QtdTrocas > 0)
+        {
+            p.Colunado("Trocas:", r.QtdTrocas.ToString(NumeroBr.Cultura));
+            p.Colunado("Vales-troca emitidos:", $"R$ {NumeroBr.Dinheiro(r.TotalValesEmitidos)}");
+        }
+
         p.Colunado("Sangrias:", r.ValoresOcultos ? r.QtdSangrias.ToString(NumeroBr.Cultura) : $"{r.QtdSangrias}  R$ {NumeroBr.Dinheiro(r.TotalSangrias)}");
         p.Colunado("Reforços:", r.ValoresOcultos ? r.QtdReforcos.ToString(NumeroBr.Cultura) : $"{r.QtdReforcos}  R$ {NumeroBr.Dinheiro(r.TotalReforcos)}");
         if (r.QtdMovimentosCancelados > 0)

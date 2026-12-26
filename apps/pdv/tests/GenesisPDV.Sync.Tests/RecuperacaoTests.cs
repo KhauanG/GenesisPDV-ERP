@@ -271,6 +271,46 @@ public class RecuperacaoTests
     }
 
     [Fact]
+    public async Task Troca_reidratada_recria_o_vale_local_a_emissao_e_a_saida_da_gaveta()
+    {
+        // F3-B47: o banco restaurado perdeu a troca. O troca.registrada traz a troca, os itens, a emissão do vale (ligada ao
+        // evento) e a linha local do vale (criado_localmente, saldo 0: o estimado conta a emissão); o da devolução em
+        // dinheiro traz a saída da gaveta. Rodar de novo não duplica nada.
+        using var amb = await AtivadoAsync();
+        var venda = Payload("venda.finalizada.payload.json");
+        var vendaId = Guid.Parse(venda["vendas"]!["id"]!.GetValue<string>());
+        NaNuvem(amb, 1, "caixa.aberto", "sessao_caixa", Sessao, Payload("caixa.aberto.payload.json"));
+        NaNuvem(amb, 2, "venda.finalizada", "venda", vendaId, venda);
+        var vale = Payload("troca.registrada.payload.json");
+        var trocaVale = Guid.Parse(vale["trocas"]!["id"]!.GetValue<string>());
+        var eventoVale = NaNuvem(amb, 3, "troca.registrada", "troca", trocaVale, vale);
+        var dinheiro = Payload("troca.registrada.dinheiro.payload.json");
+        var trocaDinheiro = Guid.Parse(dinheiro["trocas"]!["id"]!.GetValue<string>());
+        NaNuvem(amb, 4, "troca.registrada", "troca", trocaDinheiro, dinheiro);
+        using var ciclo = amb.CriarCiclo();
+
+        var h = await ciclo.HandshakeAsync(Ct);
+
+        Assert.True(h.Desfecho == DesfechoHandshake.Liberado, string.Join("\n", amb.Log.Linhas.Where(l => l.StartsWith("Error", StringComparison.Ordinal))));
+        await using (var db = amb.Fabrica.CreateDbContext())
+        {
+            Assert.Equal(2, await db.Trocas.CountAsync(Ct));
+            Assert.Equal(2, await db.ItensTroca.CountAsync(Ct));
+            var linha = await db.Set<ValeRegistro>().AsNoTracking().SingleAsync(Ct);
+            Assert.Equal(("VC010200000080", true, 0m, 0L, 4.50m), (linha.Codigo, linha.CriadoLocalmente, linha.Saldo, linha.Versao, linha.ValorOriginal));
+            var emissao = await db.MovimentosVale.AsNoTracking().SingleAsync(Ct);
+            Assert.Equal((linha.Id, TipoMovimentoVale.Emissao, 4.50m, (Guid?)eventoVale), (emissao.ValeId, emissao.Tipo, emissao.Valor, emissao.EventoId));
+            var gaveta = await db.MovimentosCaixa.AsNoTracking().SingleAsync(m => m.Tipo == TipoMovimentoCaixa.DevolucaoTroca, Ct);
+            Assert.Equal((2.25m, (Guid?)trocaDinheiro), (gaveta.Valor, gaveta.TrocaId));
+        }
+
+        var de_novo = await Reidratacao(amb).ExecutarAsync(0, Ct);
+        Assert.Equal(0, de_novo.Recriados);
+        Assert.Equal(1L, amb.Escalar("select count(*) from vales"));
+        Assert.Equal(1L, amb.Escalar("select count(*) from movimentos_vale"));
+    }
+
+    [Fact]
     public async Task Cadastro_rapido_reidratado_volta_incorporado_e_a_venda_do_cliente_acha_o_nome()
     {
         // F3-B38: o banco perdeu a linha de pessoas_locais; o pessoa.criada_no_caixa da nuvem a recria (pela fixture) e a

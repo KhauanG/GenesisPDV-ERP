@@ -2111,6 +2111,17 @@ corpo do PR-17.
 - **Pronto:** os critérios 23.3 nº 1 a 3 num caixa de teste, com o vale impresso usado na venda seguinte (o nº 4, do relatório, é do
   F3-B50A).
 - **Depende de:** F3-B43, F3-B44, F3-B45, F3-B46.
+- **[Feito (F3-B47)]** README do PDV › decisão 133 e da API › decisão 272; sem migração (local e Drizzle), sem chave nova e
+  sem a `<Version>` subir. `Core/Vendas/Troca.cs` (`RegrasTroca`), `Hardware/Impressora/LayoutVale.cs`,
+  `Sync/Eventos/FabricaEventosTroca.cs`, `Data/Repositorios/RepositorioCaixa.Trocas.cs`, `App/Servicos/ServicoVenda.Trocas.cs`
+  e o `DialogoTrocaViewModel`. O código do vale leva o código da loja da ativação (a sessão), não o espelho `lojas`; o
+  `conteudo` do vale é apagado também na abertura do caixa (o de mais de 7 dias) e a 2ª via vai como trabalho `vale_2via`;
+  a liberação exige que quem libera tenha todas as permissões que faltam; a devolução em dinheiro confere o dinheiro na
+  gaveta; o crédito da troca imediata fica só na memória. Decisões de implementação (sem pergunta nova ao dono): a lista na busca por
+  CPF/CNPJ, `Ctrl+1/2/3` para a resolução, a liberação com todas as permissões e a venda suspensa com o crédito sem
+  tratamento próprio. Com o `Ctrl+T` na ordem padrão, o `Ctrl+L` sai da barra (fica na tecla e no F1). Testes: `TrocaTests`,
+  `LayoutValeTests`, `ContratoTrocaTests`, `TrocaDadosTests`, `RecuperacaoTests`, `TrocaCaixaTelasTests`,
+  `TrocaOnlineTelasTests` (a consulta do estado com resposta, sem resposta e na API antiga), `seed-troca-fora-prazo.test.ts`.
 
 #### F3-B48 – Operações de vale avulsas no caixa (SYNC 9.17) — conforme a F3-Q26
 - **Tamanho:** M · **Rigor:** completo (dinheiro)

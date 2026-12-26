@@ -724,8 +724,12 @@ public sealed partial class DialogoValeViewModel(
     public string Instrucao =>
         "Leia o código de barras do vale (VC…) e digite os 4 dígitos de conferência impressos nele. O vale não dá troco: o que sobrar fica no vale.";
 
+    /// <summary>O vale da troca imediata (F3-B47) já vem no código: o caixa manda os dígitos que ele mesmo gerou.</summary>
     [ObservableProperty]
-    public partial string CodigoVale { get; set; } = string.Empty;
+    public partial string CodigoVale { get; set; } = venda.ServicoVenda.CreditoTrocaPendente is { } credito
+                                                     && venda.ServicoVenda.Atual?.PagamentosEmVale.Any(p => p.ValeId == credito.ValeId) != true
+        ? credito.Codigo
+        : string.Empty;
 
     [ObservableProperty]
     public partial string Digitos { get; set; } = string.Empty;

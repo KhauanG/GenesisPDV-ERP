@@ -5579,7 +5579,7 @@ PDV (31.2). Chaves `pdv.*` no formato `pdv.<area>.<acao>` (ex.: `pdv.caixa.sangr
 | `vendedor` | Vendedor | Orçamentos, vendas ERP, consulta de produtos e pessoas, relatório de comissão próprio |
 | `operador_caixa` | Operador de caixa | Só PDV: coluna "Operador" do PDV 31.2 (✔) |
 | `supervisor_caixa` | Supervisor de caixa | Operador + coluna "Supervisor" do PDV 31.2, incluindo `pdv.supervisor` |
-| `encarregado` | Encarregado | Só PDV: as permissões do Supervisor de caixa mais cancelar a venda paga do caixa aberto e devolver dinheiro na troca e no resgate do vale (`pdv.troca.devolver_dinheiro`, D91) (quem libera na loja sem gerente; dono, 05/11/2026; PDV 31.2) |
+| `encarregado` | Encarregado | Só PDV: as permissões do Supervisor de caixa mais cancelar a venda paga do caixa aberto e devolver dinheiro na troca e no resgate do vale (`pdv.troca.devolver_dinheiro`, D91) e liberar a troca fora do prazo, sem a venda de origem e o vale vencido (`pdv.troca.fora_prazo`, D224, F3-B47) (quem libera na loja sem gerente; dono, 05/11/2026; PDV 31.2) |
 
 ### 7.10 `unidades_medida`
 

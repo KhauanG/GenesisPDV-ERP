@@ -13,6 +13,9 @@ public enum TipoRegraLoja
     Dinheiro,
     Hora,
     Opcoes,
+
+    /// <summary>Texto livre (as frases do vale, F3-B47): aparece como está, sem as quebras de linha.</summary>
+    Texto,
 }
 
 /// <summary>
@@ -43,6 +46,7 @@ public static class CatalogoRotulosConfiguracao
     public const string AbaPdv = "PDV";
     public const string AbaVendas = "Vendas";
     public const string AbaAvancado = "Avançado";
+    public const string AbaValeCompra = "Vale compra";
 
     private static readonly Dictionary<string, string> ModosResumo = new(StringComparer.Ordinal)
     {
@@ -110,6 +114,13 @@ public static class CatalogoRotulosConfiguracao
         // F3-B46 (PDV 16.11; F3-Q18, D96): o vale só online e os 4 dígitos de conferência.
         new(ChavesConfiguracao.ValeExigeOnline, "Vale exige internet", TipoRegraLoja.Booleano, "false", AbaAvancado),
         new(ChavesConfiguracao.ValeExigeConferencia, "Vale exige o código de conferência", TipoRegraLoja.Booleano, "true", AbaAvancado),
+        // F3-B47 (PDV 23; D87, D96): a troca no caixa (prazo do cupom, kit parcial, cliente no vale) e o vale impresso.
+        new(ChavesConfiguracao.DiasValidadeCupomTroca, "Dias de validade do cupom de troca", TipoRegraLoja.Inteiro, "30", AbaPdv),
+        new(ChavesConfiguracao.ValeCompraValidadeDias, "Validade do vale compra (dias)", TipoRegraLoja.Inteiro, "90", AbaPdv),
+        new(ChavesConfiguracao.ValeExigeClienteAcima, "Vale exige cliente acima de (0 = nunca)", TipoRegraLoja.Dinheiro, "\"0.00\"", AbaAvancado, "nunca"),
+        new(ChavesConfiguracao.TrocaKitParcial, "Troca parcial de kit", TipoRegraLoja.Booleano, "false", AbaAvancado),
+        new(ChavesConfiguracao.ValeFraseBloqueio, "Frase de bloqueio do vale compra", TipoRegraLoja.Texto, "null", AbaValeCompra, "sem frase"),
+        new(ChavesConfiguracao.ValeRodape, "Rodapé do vale compra", TipoRegraLoja.Texto, "null", AbaValeCompra, "sem rodapé"),
         // F3-B21 (PDV 10.6): o layout da etiqueta de balança (Configurações › Geral, grupo Balança).
         new(ChavesConfiguracao.TipoBalanca, "Tipo de balança", TipoRegraLoja.Opcoes, "\"valor\"", AbaGeral, Opcoes: TiposBalanca),
         new(ChavesConfiguracao.BalancaPrefixo, "Prefixo do EAN de balança", TipoRegraLoja.Opcoes, "\"2\"", AbaGeral, Opcoes: PrefixosBalanca),
@@ -188,6 +199,9 @@ public static class CatalogoRotulosConfiguracao
                     && TimeOnly.TryParseExact(raiz.GetString(), "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var h)
                         ? h.ToString("HH:mm", CultureInfo.InvariantCulture)
                         : null,
+                TipoRegraLoja.Texto => raiz.ValueKind == JsonValueKind.String
+                    ? string.Join(' ', (raiz.GetString() ?? string.Empty).Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)).Trim()
+                    : null,
                 _ => raiz.ValueKind == JsonValueKind.String && rotulo.Opcoes?.GetValueOrDefault(raiz.GetString() ?? string.Empty) is { } opcao ? opcao : null,
             };
         }

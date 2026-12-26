@@ -29,10 +29,31 @@ public partial class App : Application
             {
                 // Alt+F4 com venda em andamento é bloqueado (PDV 7.4): a venda nunca fica para trás sem querer. Fora da tela
                 // de venda (terminal desativado ou bloqueado no meio da venda) a venda fica gravada e o app pode fechar.
-                if (servicos.GetRequiredService<ServicoVenda>().VendaAberta && shell.PaginaAtual is VendaViewModel or TelaBloqueadaViewModel)
+                var servicoVenda = servicos.GetRequiredService<ServicoVenda>();
+                if (servicoVenda.VendaAberta && shell.PaginaAtual is VendaViewModel or TelaBloqueadaViewModel)
                 {
                     e.Cancel = true;
                     shell.ErroGlobal = "Há uma venda em andamento: conclua ou cancele (Shift+F4) antes de sair.";
+                }
+                else if (servicoVenda.ImprimirCreditoAoSair(out var impressao))
+                {
+                    // O crédito da troca imediata (F3-B47) só existe na memória: o vale sai impresso antes, e a saída espera o
+                    // operador entregá-lo e fechar de novo (com a falha da impressora, o aviso dela).
+                    e.Cancel = true;
+                    shell.ErroGlobal = ServicoVenda.MensagemCreditoAoSair;
+                    _ = impressao.ContinueWith(
+                        t =>
+                        {
+                            if (t.IsFaulted)
+                            {
+                                Serilog.Log.Error(t.Exception, "Vale da troca imediata não impresso na saída");
+                            }
+                            else if (t.Result is { } aviso)
+                            {
+                                shell.ErroGlobal = aviso;
+                            }
+                        },
+                        TaskScheduler.FromCurrentSynchronizationContext());
                 }
             };
             shell.AoReiniciar = () =>

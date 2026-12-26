@@ -30,6 +30,9 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
     /// </summary>
     private bool _recursoOnda;
 
+    /// <summary>O <c>troca.registrada</c> v1 anunciado (F3-B47): sem ele, o Ctrl+T bipa com "Ação indisponível".</summary>
+    private bool _recursoTroca;
+
     /// <summary>
     /// Só a chave <c>pdv.altera_preco_pdv</c> da loja, guardada à parte do recurso da onda: sem o recurso, o <c>Ctrl+F6</c>
     /// nem existe nesta versão (o F1 o lista em "Chegam numa próxima versão"); com o recurso e a chave desligada, ele está
@@ -88,6 +91,8 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
             [AcoesAtalho.TabelaPrecos] = TabelaPrecosCommand,
             // F3-B28 (PDV 15): o F7 Vendedor só com o recurso da onda (AcaoLigada), como as outras telas da R3.
             [AcoesAtalho.Vendedor] = VendedorCommand,
+            // F3-B47 (PDV 23): o Ctrl+T Troca só com o troca.registrada anunciado (RecursoNuvem.TrocaR4; AcaoLigada).
+            [AcoesAtalho.TrocaProdutos] = TrocaCommand,
             // F3-B23 (PDV 22.3): suspender só com o recurso da onda; recuperar também sem ele, enquanto houver suspensa.
             [AcoesAtalho.SuspenderVenda] = SuspenderCommand,
             [AcoesAtalho.RecuperarVenda] = VendasSuspensasCommand,
@@ -522,6 +527,12 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
         {
             await AbrirSuspensasAsync(Data.Repositorios.RepositorioCaixa.MensagemVendasSuspensas(suspensas, _atalhos.TeclaRecuperarVenda));
             return;
+        }
+
+        // O vale da troca imediata sem a venda seguinte sai antes do fechamento, com o saldo inteiro (F3-B47).
+        if (await ServicoVenda.ImprimirCreditoPendenteAsync(null) is { } avisoVale)
+        {
+            MostrarMensagem(avisoVale, erro: true);
         }
 
         var operador = Sessao.Operador ?? throw new InvalidOperationException("Nenhum operador logado.");
@@ -1013,6 +1024,37 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
         FecharDialogo(item.Sequencia, $"{item.Descricao} incluído: {lote.Texto}.{complemento}");
         AbrirCascosSeNecessario(item);
     }
+
+    /// <summary>
+    /// <c>Ctrl+T</c> Troca e devolução (PDV 23; F3-B47): só com o caixa livre e o <c>troca.registrada</c> anunciado (fora
+    /// disso a tecla bipa, <see cref="AcaoLigada"/>). Um crédito de troca imediata anterior sem uso sai impresso antes.
+    /// </summary>
+    [RelayCommand]
+    private Task Troca() => Executar(async () =>
+    {
+        if (Dialogo is not null)
+        {
+            return;
+        }
+
+        if (!_recursoTroca)
+        {
+            _atalhos.Bipe();
+            throw new RegraNegocioException(MensagemAcaoIndisponivel);
+        }
+
+        if (ServicoVenda.VendaAberta)
+        {
+            throw new RegraNegocioException(ServicoVenda.MensagemTrocaComVendaAberta);
+        }
+
+        if (await ServicoVenda.ImprimirCreditoPendenteAsync(null) is { } aviso)
+        {
+            MostrarMensagem(aviso, erro: true);
+        }
+
+        AbrirDialogo(new DialogoTrocaViewModel(this));
+    });
 
     /// <summary>
     /// <c>Alt+V</c> Produtos vencidos (PDV 27.3; F3-B20): os lotes da loja com os filtros; só com o recurso da onda (fora
@@ -2075,6 +2117,8 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
         // suspensa (o recurso que some com vendas suspensas: elas ainda voltam à tela e se resolvem).
         AcoesAtalho.SuspenderVenda => _recursoOnda,
         AcoesAtalho.RecuperarVenda => _recursoOnda || _haSuspensas,
+        // O Ctrl+T (F3-B47) grava o troca.registrada: só com ele anunciado (F3-B53); até lá, "Ação indisponível".
+        AcoesAtalho.TrocaProdutos => _recursoTroca,
         _ => true,
     };
 
@@ -2128,9 +2172,11 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
         var alterarPrecoNaLoja = await ServicoVenda.AlteraPrecoNaLojaAsync();
         var haSuspensas = (await ServicoVenda.SuspensasAsync()).Count > 0;
         var haVendedores = recurso && (await ServicoVenda.VendedoresAsync()).Count > 0;
+        var recursoTroca = await ServicoVenda.TrocaDisponivelAsync();
         var ligadasMudaram = recurso != _recursoOnda || alterarPrecoNaLoja != _alterarPrecoNaLoja || haSuspensas != _haSuspensas
-                             || haVendedores != _haVendedores;
+                             || haVendedores != _haVendedores || recursoTroca != _recursoTroca;
         _recursoOnda = recurso;
+        _recursoTroca = recursoTroca;
         _alterarPrecoNaLoja = alterarPrecoNaLoja;
         _haSuspensas = haSuspensas;
         _haVendedores = haVendedores;

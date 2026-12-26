@@ -6258,3 +6258,113 @@ reimpresso continua o original, com o número do caixa.
      fora do espelho sem internet; `pdv.vale_exige_online`; o menor entre a nuvem e o estimado e o valor ajustado ao
      saldo; o vencido que pede `pdv.troca.fora_prazo`). Na v1/v2 (e no `venda.cancelada` v1) o `vale_id` sai nulo em
      todo pagamento, também no pagamento em vale removido (cancelado).
+133. **Troca e devolução no caixa (Ctrl+T) e o vale impresso** (Fase 3, F3-B47; PDV 19.3, 23, 16.11; MD 4.5; SYNC 8.5,
+     9.16; D87, D88, D91, D92, D93, D218, D219, D220, D222, D224, D226, D228; F3-Q20, F3-Q21, F3-Q22). Sem migração local
+     (as tabelas são do F3-B46), sem pacote novo, sem chave nova (as do catálogo da nuvem: `pdv.dias_validade_cupom_troca`,
+     `pdv.vale_compra_validade_dias`, `pdv.vale_exige_cliente_acima`, `pdv.troca_kit_parcial`, `pdv.vale_exige_conferencia`,
+     `vendas.vale_frase_bloqueio`, `vendas.vale_rodape`, agora em `ChavesConfiguracao` e no `CatalogoRotulosConfiguracao`,
+     que ganhou o tipo `Texto` para as frases) e **sem a `<Version>` subir**. O `Ctrl+T` só funciona com o
+     `troca.registrada` v1 anunciado (`RecursoNuvem.TrocaR4`; a demonstração o tem sempre): até o F3-B53, um caixa de
+     verdade bipa com "Ação indisponível (Ctrl+T Troca)", como antes. Na ordem padrão da barra (MD 7.8), o `Ctrl+T` (ordem
+     8) entra e tira dela o `Ctrl+L`, que fica na tecla e no F1 (a loja reordena no ERP).
+     - **Regras** (`Core/Vendas/Troca.cs`, `RegrasTroca`): o valor devolvido é o líquido pela **regra do restante**
+       (`Arred2(VL×(D+q)/V) − Arred2(VL×D/V)`: devolver as unidades uma a uma soma exatamente o líquido da linha, critério
+       23.3 nº 1) e o unitário é `Arred4(total/q)`; o devolvível desconta o já devolvido: com a resposta online, o da
+       nuvem **mais** o das trocas daqui que ela ainda não tem (`DevolvidoNaoEnviadoAsync`: o `troca.registrada` pendente,
+       enviando, em erro temporário ou recusado e não descartado; nunca menos que o das trocas daqui), porque a nuvem e o
+       caixa contam devoluções diferentes; sem resposta, o das trocas daqui, e a projeção `vendas_status_pdv` com a
+       devolução `total` zera o que pode voltar (a `parcial` que o caixa não explica vira aviso, "confira com o cliente o
+       que já voltou"); a linha de casco cobrado não é oferecida nem aceita ("devolva
+       pelo F11 › V", D219); o kit volta inteiro na mesma proporção em todos os componentes (conferida em produto cruzado,
+       sem arredondar a divisão), ou por componente com `pdv.troca_kit_parcial`; o motivo é obrigatório; o vale acima de
+       `pdv.vale_exige_cliente_acima` (> 0) pede o cliente. **Sem a venda de origem** (D92, D220): só vale (a resolução em
+       dinheiro fica desabilitada) e o valor tem o **preço atual** do produto como teto. O destino (estoque ou avaria,
+       F3-Q22) é o escolhido; o produto "só valor" (kit, produzido, serviço ou sem controle de estoque) nunca entra no
+       estoque estimado, qualquer que seja o destino (D93).
+     - **Permissões** (`ServicoVenda.PermissoesDaTroca`): `pdv.troca.realizar` sempre; `pdv.troca.fora_prazo` fora do prazo
+       ou sem a venda de origem (D224: o Encarregado tem, o Supervisor de caixa não); `pdv.troca.devolver_dinheiro` no
+       dinheiro (D91). Quem libera precisa ter **todas** as que faltam ao operador, senão "Liberação negada" (decisão de
+       implementação: uma liberação só, sem pedir um PIN por permissão); a liberação grava a auditoria `liberacao` com o
+       motivo.
+     - **Localizar** (`LocalizarVendasTrocaAsync`): o `CT…` com o DV (`CodigoVale.ConferirCupomTroca`), o número de exibição
+       `L01-C02-000123`, o número simples ou o CPF/CNPJ válido do cliente; primeiro no banco local (as vendas deste caixa;
+       pelo CPF/CNPJ, as com o documento na nota ou do cliente cadastrado com ele, `VendasPorDocumentoAsync`, só com a
+       projeção, sem a consulta do estado por venda), depois na nuvem (`BuscarVendasAsync`, 3 s), juntando as duas listas
+       sem repetir; sem resposta, as daqui com o aviso; a lista mostra as achadas e o operador escolhe (com o CPF/CNPJ,
+       até 20, decisão de implementação). Offline e sem a venda, segue "sem venda de origem" (F3-Q21). O `CT…` lido no campo da
+       venda recebe "Cupom de troca: use Ctrl+T". Antes de trocar **e** de cancelar uma venda daqui, com internet, a
+       consulta do estado (`GET /sync/consultas/vendas/:id/estado`, D222; sem resposta ou API antiga, segue com o que sabe):
+       cancelada fora do caixa não troca; com devolução não se cancela.
+     - **Gravação** (`RepositorioCaixa.RegistrarTrocaAsync`, um commit): a troca, os itens (o devolvível reconferido dentro
+       da transação), o `troca.registrada` v1 (`FabricaEventosTroca`, dependência da sessão e da pessoa local) e, conforme a
+       resolução, o vale com a emissão (`movimentos_vale` `emissao`, ligada ao evento) ou a saída da gaveta
+       (`devolucao_troca`, com o `troca_id` e quem autorizou; o dinheiro na gaveta estimada é conferido antes). O código
+       `VC…` sai de `sequencias_locais['vale']` dentro do mesmo commit, com o código da loja da ativação; os 4 dígitos
+       (`ConferenciaVale.Gerar`, com `pdv.vale_exige_conferencia`) ficam só na memória para a impressão, e o
+       `conferencia_hash` é calculado sobre o código final. O vale local nasce `criado_localmente`, saldo 0 e versão 0 (o
+       estimado conta a emissão; a purga não o apaga até a nuvem confirmar); no payload o `saldo` é o valor (a linha que a
+       nuvem cria). Validade = hoje + `pdv.vale_compra_validade_dias` (90, D87).
+     - **Troca imediata:** o crédito (`CreditoTrocaPendente`: o vale, o código e os dígitos) fica **só na memória**; a venda
+       seguinte paga com o mesmo vale sem pedir os dígitos (o código vem preenchido no diálogo do vale; **só para o operador
+       que fez a troca**: o crédito guarda o `OperadorId`, e outro operador no caixa digita os dígitos do vale impresso) e
+       o vale sai impresso depois do cupom, com o restante como saldo; se a venda não chega ao fim (cancelada, nova troca,
+       fechamento do caixa), o vale sai com o saldo inteiro, e a **saída do app** com o crédito na memória (Alt+F4, a
+       atualização) é segurada: o vale sai impresso antes e a tela pede para sair de novo. Usado por inteiro, o vale não
+       sai impresso (não há saldo), e a venda paga com ele **não se cancela no caixa**
+       (`MensagemVendaComCreditoSemVale`, reconferida na transação do cancelamento): pelo ERP, que cancela o vale e emite
+       outro (sem "gerar novos dígitos", D226). Com queda de energia antes da impressão, vale a regra do vale perdido
+       (cancelar e emitir outro, F3-B48/F3-B50). A venda suspensa com o crédito
+       não tem tratamento próprio (o vale sai na próxima troca ou no fechamento; decisão de implementação). O 404
+       com detalhes da nuvem para o vale ainda local cai no espelho **só** com o `troca.registrada` dele a caminho
+       (pendente, enviando ou em erro temporário); a troca recusada pela nuvem, ou o vale que não é daqui, continua "Vale …
+       não encontrado". A `pdv.vale_exige_online` não barra o vale do crédito deste operador (o caixa acabou de emiti-lo).
+       **Dependência `{troca}` (SYNC 8.5):** a venda declara uma para **cada** vale pago que veio de uma troca deste caixa
+       ainda não refletida na nuvem (o crédito da troca imediata, o vale-troca impresso usado depois, o restante impresso),
+       para a nuvem segurar a venda até a troca ser aplicada.
+     - **Vale impresso** (`Hardware/Impressora/LayoutVale.cs`): a loja, o título, o Code128 do `VC…`, valor, saldo,
+       validade, emissão, cliente, operador, os 4 dígitos e as frases da loja, em 48 ou 32 colunas; trabalho `vale` na
+       `fila_impressao`; **sem impressora configurada, o trabalho fica `pendente`** (não `cancelado`, como os outros
+       documentos), para o F7 da Central › 3 Impressora e gaveta imprimi-lo quando a impressora for configurada. A 2ª via
+       (`ReimprimirValeAsync`: o `VC…` lido na busca do Ctrl+T; `pdv.documento.reimprimir` ou a liberação, auditoria
+       `reimpressao` com o código e nunca os dígitos) sai do **conteúdo original da fila** com a marca "*** 2ª VIA ***"
+       (trabalho `vale_2via`, D226), **só do vale que não saiu** (o original ou uma 2ª via já `impresso` recusa: o vale
+       impresso e perdido se cancela e se emite outro) e substitui o original pendente ou com falha (fica `cancelado`, para
+       o F7 não imprimir o mesmo vale duas vezes); sem impressora, a 2ª via também fica pendente para o F7. O conteúdo dos
+       dois tipos é apagado no fechamento da sessão (o impresso e o substituído) e na abertura e no fechamento para o de
+       mais de 7 dias (o que não saiu fica `cancelado`); depois disso, a 2ª via responde "cancele
+       o vale e emita outro com o saldo". Os dígitos não vão a log, auditoria, evento nem pacote de suporte.
+     - **Estoque estimado e cancelamento:** o `SaldosEstimadosAsync` soma os itens com destino "estoque" do
+       `troca.registrada` ainda não refletido (nunca avaria nem "só valor"); a venda com troca (local, projeção ou online)
+       **não se cancela no caixa** (`MensagemVendaComTroca`, D228; reconferido dentro da transação do cancelamento); se o
+       cancelamento chegar mesmo assim, o estimado devolve o vendido menos o devolvido (F3-B44).
+     - **Fechamento e recuperação:** `qtd_trocas` e `total_vales_emitidos` no resumo do turno (`caixa.fechado`), no resumo
+       diário e no comprovante; na troca imediata o vale conta uma vez, pelo restante (o usado nas vendas da sessão sai do
+       total). A `ReidratacaoLocal` recria a troca, os itens, a emissão (ligada ao evento), a saída da gaveta e a linha local
+       do vale, sem duplicar.
+     - **Tela** (`DialogoTrocaViewModel`, `VendaView`): busca (Enter; o `VC…` lido ali pede a 2ª via), lista das
+       vendas, itens com quantidade, valor e avaria por linha, produto sem origem (Insert), o **campo Cliente** do vale
+       (CPF/CNPJ, nome ou código de um cliente ativo do espelho; vazio, o da venda de origem; achada pelo CPF/CNPJ de um
+       cliente cadastrado, a venda sem cliente já leva esse), motivo e a resolução por `Ctrl+1` troca imediata, `Ctrl+2` vale e
+       `Ctrl+3` dinheiro (decisão de implementação, sem tecla no MD 7.8); só sem venda aberta.
+     - **Compatibilidade:** o caixa instalado (0.13.0, 0.14.0, 0.14.1) não conhece o Ctrl+T nem o tipo; nada entra no
+       anúncio da nuvem (F3-B53).
+     Testes: `TrocaTests` (Core: a regra do restante, o já devolvido, o valor adulterado, o prazo, sem origem só vale com o
+     teto do preço, o casco, o kit inteiro e parcial, a proporção torta recusada, cancelada, motivo e cliente); `LayoutValeTests` (48 e 32 colunas, sem
+     a conferência, a 2ª via com os mesmos dígitos); `ContratoTrocaTests` (as três fixtures compartilhadas e o hash, as
+     dependências); `TrocaDadosTests` (o conteúdo do vale apagado no fechamento e em 7 dias; a 2ª via só do que não saiu, substituindo o
+     original); `RecuperacaoTests` (a troca
+     com vale e com dinheiro reidratada sem duplicar); `TrocaCaixaTelasTests` (vale impresso usado na venda seguinte com a
+     dependência `{troca}`, sem os dígitos no evento nem na auditoria, a troca acima do devolvido barrada no banco, estoque
+     estimado (e a venda trocada cancelada devolvendo só o resto), cancelamento barrado, resumo, a 2ª via recusada para o
+     impresso e a do que falhou, e limpeza; troca imediata com a dependência, o restante impresso, a avaria fora do
+     estimado, o resumo diário, o comprovante e o `caixa.fechado`; o crédito impresso ao cancelar a venda, ao sair do app,
+     sem os dígitos para outro operador, aceito com `pdv.vale_exige_online` sem nuvem e, usado por inteiro, barrando o
+     cancelamento; o diálogo com o cliente pelo campo Cliente e a liberação, o CPF achando a venda daqui sem nuvem, sem
+     origem só vale (Ctrl+3 recusado, Insert com o teto) e a 2ª via pelo `VC…`; os dígitos fora do log e do pacote de
+     suporte; dinheiro com a liberação e a saída da gaveta; sem origem só vale, o
+     Supervisor negado e o Encarregado liberando; o Ctrl+T com e sem o recurso); `TrocaOnlineTelasTests` (com a nuvem
+     dublê: o devolvido da nuvem na conta da troca e o cancelamento barrado; a venda cancelada no ERP; sem resposta e o 404
+     da API antiga seguindo com o aviso, sem barrar o cancelamento; a nuvem mais a troca daqui ainda não enviada; o vale
+     novo no 404 só com a troca a caminho; sem resposta, a projeção total zerando e a parcial avisando). A auditoria grava a entidade `trocas` (o rótulo
+     "Trocas" no filtro do ERP, `packages/shared/src/auditoria.ts`). Fora deste bloco: as operações avulsas
+     de vale (F3-B48), o cupom de troca impresso e o Ctrl+Shift+T (F3-B49), o ERP (F3-B50) e o anúncio (F3-B53).
