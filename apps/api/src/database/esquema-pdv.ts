@@ -32,6 +32,12 @@ export const TABELAS_MOVIMENTO_PDV = [
   // Fase 1C: o PIX estático nasce no caixa e sobe na venda (MD 3.11.6); a devolução avulsa de cascos (MD 3.12.6).
   'cobrancas_pix',
   'movimentos_vasilhame',
+  // Fase 3, F3-B46 (MD 4.3): a troca, os itens dela e os movimentos do vale nascem no caixa desde a R4 (migração EF
+  // `TrocasVales`, só local e sem volta de cursor). O `movimentos_vale.evento_id` o caixa preenche com o id do evento que
+  // leva o movimento (fora do payload, `COLUNAS_FORA_DO_PAYLOAD`).
+  'trocas',
+  'itens_troca',
+  'movimentos_vale',
 ] as const;
 
 /** Como a coluna chega ao PDV pelo `/sync/pull` (igual a `consultaTabela`/`expressaoColuna` de `sync/pull.ts`). */

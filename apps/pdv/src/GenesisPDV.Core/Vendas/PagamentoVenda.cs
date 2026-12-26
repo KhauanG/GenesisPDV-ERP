@@ -9,6 +9,10 @@ namespace GenesisPDV.Core.Vendas;
 /// <param name="RestringeIdadeMinima">
 /// <c>formas_pagamento.restringe_idade_minima</c> (VA/VR, MD 3.10.1): paga só até os itens sem idade mínima.
 /// </param>
+/// <param name="ValeLiberado">
+/// A forma <c>vale</c> (o vale-troca da loja, MD 3.13.2) pode ser lançada neste caixa (PDV 16.11; F3-B46; D225): a nuvem
+/// anuncia o <c>venda.finalizada</c> v3 (<c>RecursoNuvem.OndaR4</c>). Sem isso a forma continua fora da tela, como na 1C.
+/// </param>
 public sealed record FormaPagamentoInfo(
     Guid Id,
     string Descricao,
@@ -25,14 +29,16 @@ public sealed record FormaPagamentoInfo(
     bool PermiteParcelar = false,
     int ParcelasMaximo = 1,
     bool ExigePessoa = false,
-    bool RestringeIdadeMinima = false)
+    bool RestringeIdadeMinima = false,
+    bool ValeLiberado = false)
 {
     /// <summary>
     /// "Dá troco" que vale no caixa (16.4; O23 do dono): só a forma marcada, sem integração e fora de cartão e PIX — a
-    /// marca num cartão ou PIX (cadastro antigo) não faz o cartão passar do total.
+    /// marca num cartão ou PIX (cadastro antigo) não faz o cartão passar do total. O vale nunca dá troco (PDV 16.11):
+    /// paga no máximo o que falta.
     /// </summary>
     public bool DaTroco => PermiteTroco && Integracao == IntegracaoForma.Nenhuma && !RegrasFormaPagamento.EhCartao(TipoForma)
-                           && TipoForma != "pix";
+                           && TipoForma != "pix" && TipoForma != RegrasFormaPagamento.TipoVale;
 
     /// <summary>Como o caixa lança a forma na Fase 1C (PDV 16.4, 16.5, 16.7).</summary>
     public FluxoPagamento Fluxo => RegrasFormaPagamento.Fluxo(this);
@@ -60,7 +66,13 @@ public enum FluxoPagamento
     /// <summary>PIX estático ou confirmação manual (16.7): nome do pagador e horário do app do banco.</summary>
     PixManual,
 
-    /// <summary>Forma que o caixa da 1C não lança (TEF, crediário, boleto, vale…): não aparece na tela.</summary>
+    /// <summary>
+    /// Vale-troca da loja (16.11; F3-B46): o código <c>VC…</c> lido ou digitado, os 4 dígitos de conferência, a reserva
+    /// online (ou o espelho, offline) e no máximo o saldo e o que falta, sem troco.
+    /// </summary>
+    Vale,
+
+    /// <summary>Forma que o caixa não lança (TEF, crediário, boleto, o vale sem a onda R4…): não aparece na tela.</summary>
     Indisponivel,
 }
 
@@ -70,6 +82,12 @@ public static class RegrasFormaPagamento
     /// <summary>Tipos que a 1C lança: dinheiro, cartões na maquininha, PIX manual/estático, VA/VR e "outros" (O9a).</summary>
     public static readonly IReadOnlySet<string> TiposDaFase =
         new HashSet<string>(StringComparer.Ordinal) { "dinheiro", "cartao_credito", "cartao_debito", "pix", "vale_alimentacao", "vale_refeicao", "outros" };
+
+    /// <summary>
+    /// <c>formas_pagamento.tipo</c> do vale-troca da loja. Fica fora de <see cref="TiposDaFase"/> (D225): só entra com
+    /// <see cref="FormaPagamentoInfo.ValeLiberado"/>, a onda R4 anunciada.
+    /// </summary>
+    public const string TipoVale = "vale";
 
     public const int NsuMaximo = 12;
     public const int AutorizacaoMaxima = 6;
@@ -93,6 +111,12 @@ public static class RegrasFormaPagamento
     public static FluxoPagamento Fluxo(FormaPagamentoInfo forma)
     {
         ArgumentNullException.ThrowIfNull(forma);
+        if (forma.TipoForma == TipoVale)
+        {
+            // Sem chave liga/desliga própria (D225): aparece com a v3 anunciada e a forma ativa e "usa no PDV".
+            return forma.ValeLiberado && forma.Integracao == IntegracaoForma.Nenhuma ? FluxoPagamento.Vale : FluxoPagamento.Indisponivel;
+        }
+
         if (!TiposDaFase.Contains(forma.TipoForma) || forma.Integracao == IntegracaoForma.Tef)
         {
             return FluxoPagamento.Indisponivel;
@@ -223,9 +247,10 @@ public static class RegrasFormaPagamento
 
 /// <summary>
 /// Dados do pagamento além do valor (colunas do grupo <c>card</c>/<c>detPag</c> e da liberação, MD 3.11.4): o POS da
-/// 16.5, a cobrança do PIX e o supervisor que liberou a forma.
+/// 16.5, a cobrança do PIX, o supervisor que liberou a forma e o vale usado (F3-B46).
 /// </summary>
 /// <param name="TipoIntegracao"><c>tpIntegra</c>: 2 = POS não integrado.</param>
+/// <param name="ValeId"><c>pagamentos_venda.vale_id</c>: o vale-troca da loja que pagou (só na forma <c>vale</c>).</param>
 public sealed record DetalhePagamento(
     short? TipoIntegracao = null,
     string? Bandeira = null,
@@ -234,7 +259,8 @@ public sealed record DetalhePagamento(
     string? Autorizacao = null,
     int Parcelas = 1,
     Guid? PixCobrancaId = null,
-    Guid? AutorizadoPorId = null)
+    Guid? AutorizadoPorId = null,
+    Guid? ValeId = null)
 {
     public static DetalhePagamento Vazio { get; } = new();
 }
@@ -340,8 +366,11 @@ public sealed class PagamentoVenda
     public short IndicadorPagamento { get; }
     public DateOnly? DataPagamento { get; }
 
-    /// <summary>POS (bandeira, NSU, autorização), a cobrança PIX e o supervisor que liberou a forma.</summary>
+    /// <summary>POS (bandeira, NSU, autorização), a cobrança PIX, o supervisor que liberou a forma e o vale.</summary>
     public DetalhePagamento Detalhe { get; }
+
+    /// <summary>O vale-troca que pagou (<c>pagamentos_venda.vale_id</c>, F3-B46); nulo fora da forma <c>vale</c>.</summary>
+    public Guid? ValeId => Detalhe.ValeId;
 
     /// <summary>
     /// A forma tinha <c>restringe_idade_minima</c> no lançamento (MD 3.10.1): o pagamento conta no máximo das formas

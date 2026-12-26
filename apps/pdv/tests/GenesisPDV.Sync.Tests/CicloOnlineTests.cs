@@ -524,6 +524,36 @@ public sealed partial class CicloOnlineTests
     }
 
     [Fact]
+    public async Task Heartbeat_leva_a_reserva_do_vale_da_venda_em_andamento_no_reservas_vale_em_uso()
+    {
+        // F3-B46 (SYNC 14.4, 21.1): o pagamento em vale da venda aberta vai no heartbeat, para a nuvem estender a reserva
+        // dele (como o PUT …/em-uso que falhou); o id do pagamento é o da reserva.
+        using var amb = await AtivadoAsync();
+        await LoginAsync(amb, "maria");
+        var pagamento = Guid.CreateVersion7();
+        var (venda, data) = (Guid.CreateVersion7().ToString("D"), Data.Convencoes.DataHoraUtcTexto.Formatar(amb.Relogio.Agora));
+        amb.Escalar("PRAGMA foreign_keys = OFF; "
+            + "insert into vendas (id, acrescimo_total, atualizado_em, caixa_id, canal, criado_em, desconto_itens, desconto_total, devolucao, "
+            + "iniciada_em, loja_id, modo, numero, numero_caixa, numero_exibicao, operador_id, qtd_itens, relogio_confiavel, sessao_caixa_id, "
+            + "status, status_fiscal, subtotal_bruto, taxa_entrega, taxa_servico, terminal_id, tipo, tipo_preco, total, troco, valor_frete, "
+            + "versao, dia_operacional) "
+            + $"values ('{venda}', 0, '{data}', '{Guid.NewGuid():D}', 'pdv', '{data}', 0, 0, 'nenhuma', '{data}', '{Guid.NewGuid():D}', 'balcao', "
+            + $"1, 1, 'L01-C01-000001', '{Guid.NewGuid():D}', 1, 1, '{Guid.NewGuid():D}', 'em_pagamento', 'nao_aplicavel', 5000, 0, 0, "
+            + $"'{Guid.NewGuid():D}', 'pdv', 'varejo', 5000, 0, 0, 0, '2026-12-26'); "
+            + "insert into pagamentos_venda (id, atualizado_em, criado_em, descricao_forma, forma_pagamento_id, indicador_pagamento, lanca_quitada, "
+            + "meio_pagamento_fiscal, parcelas, sequencia, status, taxa_pct, tipo_forma, troco, valor, valor_taxa_servico, venda_id, versao, vale_id) "
+            + $"values ('{pagamento:D}', '{data}', '{data}', 'Vale-troca', '{Guid.NewGuid():D}', 0, 1, '99', 1, 1, 'aprovado', 0, 'vale', 0, 1000, "
+            + $"0, '{venda}', 0, '{Guid.NewGuid():D}');");
+        using var ciclo = amb.CriarCiclo();
+        Assert.Equal(DesfechoHandshake.Liberado, (await ciclo.HandshakeAsync(Ct)).Desfecho);
+        ciclo.Iniciar();
+        await AmbienteSync.EsperarAsync(() => amb.Api.UltimoHeartbeat is not null, "primeiro heartbeat");
+
+        var reservas = amb.Api.UltimoHeartbeat!["reservas_vale_em_uso"]!.AsArray().Select(r => Guid.Parse(r!.GetValue<string>()));
+        Assert.Equal([pagamento], reservas);
+    }
+
+    [Fact]
     public async Task Revogacao_imediata_401_grava_revogado_e_para_o_ciclo_sem_apagar_nada()
     {
         using var amb = await AtivadoAsync();

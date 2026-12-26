@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using GenesisPDV.Core.Comum;
+using GenesisPDV.Core.Vendas;
 using GenesisPDV.Data.Backup;
 using GenesisPDV.Data.Entidades;
 using GenesisPDV.Sync.Cliente;
@@ -208,6 +209,65 @@ public class RecuperacaoTests
         var de_novo = await Reidratacao(amb).ExecutarAsync(0, Ct);
         Assert.Equal((0, 2), (de_novo.Recriados, de_novo.JaExistiam));
         Assert.Equal(1L, amb.Escalar("select count(*) from cascos_emprestados_venda"));
+    }
+
+    [Fact]
+    public async Task Venda_v3_paga_com_vale_reidratada_recria_a_utilizacao_sem_duplicar_e_o_cancelamento_a_estorna()
+    {
+        // F3-B46 (MD 4.5): o banco restaurado perdeu o movimento do vale; sem ele, o saldo estimado voltaria a mostrar o
+        // valor já usado até a linha do vale descer. A utilização volta ligada ao evento (que a nuvem já aplicou); o
+        // venda.cancelada forma A com `vale_restituido` recria o estorno dela, uma vez só.
+        using var amb = await AtivadoAsync();
+        var venda = Payload("venda.finalizada.cascos.payload.json");
+        var vale = Guid.Parse("01a187c0-0000-7000-8000-0000000000f1");
+        var pagamento = venda["pagamentos_venda"]!.AsArray()[0]!.AsObject();
+        (pagamento["tipo_forma"], pagamento["descricao_forma"], pagamento["meio_pagamento_fiscal"]) = ("vale", "Vale-troca", "99");
+        (pagamento["vale_id"], pagamento["valor_recebido"], pagamento["troco"]) = (vale.ToString("D"), null, "0.00");
+        var vendaId = Guid.Parse(venda["vendas"]!["id"]!.GetValue<string>());
+        NaNuvem(amb, 1, "caixa.aberto", "sessao_caixa", Sessao, Payload("caixa.aberto.payload.json"));
+        var evento = NaNuvem(amb, 2, "venda.finalizada", "venda", vendaId, venda, versao: 3);
+        using var ciclo = amb.CriarCiclo();
+
+        var h = await ciclo.HandshakeAsync(Ct);
+
+        Assert.True(h.Desfecho == DesfechoHandshake.Liberado, string.Join("\n", amb.Log.Linhas.Where(l => l.StartsWith("Error", StringComparison.Ordinal))));
+        await using (var db = amb.Fabrica.CreateDbContext())
+        {
+            var movimento = await db.MovimentosVale.AsNoTracking().SingleAsync(Ct);
+            Assert.Equal((vale, TipoMovimentoVale.Utilizacao, -33.24m, (Guid?)vendaId, (Guid?)evento),
+                (movimento.ValeId, movimento.Tipo, movimento.Valor, movimento.VendaId, movimento.EventoId));
+        }
+
+        // O banco que perdeu só o evento (o movimento ficou): o documento volta pelo caminho que recria, e a utilização
+        // que já está no banco não se repete (uq_movimentos_vale_pagamento).
+        amb.Escalar("delete from eventos_saida where tipo = 'venda.finalizada'");
+        var sem_o_evento = await Reidratacao(amb).ExecutarAsync(0, Ct);
+        Assert.Equal((1, 1), (sem_o_evento.Recriados, sem_o_evento.JaExistiam));
+        Assert.Equal(1L, amb.Escalar("select count(*) from movimentos_vale"));
+
+        // O cancelamento da venda na sessão devolve o vale (nada sai da gaveta): o estorno da utilização, ligado ao evento.
+        var cancelamento = Payload("venda.cancelada.finalizada.payload.json");
+        cancelamento["vendas"]!["id"] = vendaId.ToString("D");
+        cancelamento["pagamentos_venda"] = new JsonArray(new JsonObject
+        {
+            ["id"] = pagamento["id"]!.GetValue<string>(),
+            ["status"] = "estornado",
+            ["estorno"] = EstornoPagamento.ValeRestituido,
+        });
+        cancelamento["movimentos_caixa"] = new JsonArray();
+        var cancelada = NaNuvem(amb, 3, "venda.cancelada", "venda", vendaId, cancelamento);
+        var com_o_cancelamento = await Reidratacao(amb).ExecutarAsync(0, Ct);
+        Assert.Equal((1, 2), (com_o_cancelamento.Recriados, com_o_cancelamento.JaExistiam));
+        await using (var db = amb.Fabrica.CreateDbContext())
+        {
+            var estorno = await db.MovimentosVale.AsNoTracking().SingleAsync(m => m.Tipo == TipoMovimentoVale.EstornoUtilizacao, Ct);
+            Assert.Equal((vale, 33.24m, (Guid?)cancelada), (estorno.ValeId, estorno.Valor, estorno.EventoId));
+            Assert.Equal(0m, (await db.MovimentosVale.AsNoTracking().ToListAsync(Ct)).Sum(m => m.Valor));
+        }
+
+        amb.Escalar("delete from eventos_saida where tipo = 'venda.cancelada'");
+        await Reidratacao(amb).ExecutarAsync(0, Ct);
+        Assert.Equal(2L, amb.Escalar("select count(*) from movimentos_vale"));
     }
 
     [Fact]

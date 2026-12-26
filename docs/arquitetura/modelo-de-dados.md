@@ -4825,6 +4825,11 @@ Linhas do pull que não puderam ser aplicadas porque o agregado tem evento local
   alteracoes_adiadas.versao`).
 - Quando o evento pendente do agregado é **confirmado ou descartado**, a linha é aplicada pelo mesmo upsert do pull (só
   se `versao` ainda for maior que a local) e removida, na mesma transação. Nunca é apagada sem ser aplicada.
+- **No PDV desde o F3-B46** (migração local `TrocasVales`; README do PDV › decisão 132), só para `vales`: o evento pendente é
+  o do próprio vale ou o que leva um `movimentos_vale` dele (pela `evento_id`), a subir ou recusado e não descartado; as
+  liberadas entram no começo de cada página do pull, de qualquer fluxo. A purga das janelas não apaga o vale com linha
+  adiada (padrão até a confirmação do dono). Até a página que a aplica, a linha liberada (mais nova que o espelho e sem
+  evento pendente sobre o vale) é a base do saldo estimado (4.5), com o status e a validade dela.
 
 #### 4.4.13 `comandos_recebidos`
 
@@ -4899,7 +4904,10 @@ comodato_estimado(cliente, casco) = max(0, saldos_vasilhame_pessoas.quantidade
 ```
 
 O vale emitido no caixa entra em `vales` com `saldo` 0 local: a emissão conta só pelo `movimentos_vale` (o payload leva o
-`saldo` do documento). O fluxo do vale é o `pessoas`. O comodato agrupa pelo **id definitivo** do cliente:
+`saldo` do documento). O fluxo do vale é o `pessoas`. No caixa (F3-B46; `RepositorioVales.SaldoEstimadoAsync`; README do PDV
+› decisão 132), o movimento liga ao evento que o leva pela `movimentos_vale.evento_id`, e o disponível para pagar desconta
+também os pagamentos em vale aprovados das vendas ainda abertas (em andamento, em pagamento ou suspensas; padrão até a
+confirmação do dono): a utilização só nasce na finalização, no mesmo commit do `venda.finalizada` v3. O comodato agrupa pelo **id definitivo** do cliente:
 `pessoas_locais.pessoa_id_final`, senão `pessoas_aliases`, senão o próprio id. O cancelamento de venda já trocada devolve ao
 estimado só o vendido menos o devolvido. No comodato (F3-B40; `ConsultasVendaLocal.ComodatoEstimadoAsync`): os
 emprestados vêm do bloco `vasilhames` dos `venda.finalizada` v3 (a única versão que empresta, D200) com a pessoa do grupo, e

@@ -241,6 +241,10 @@ public sealed partial class DialogoPagamentoViewModel : DialogoViewModel
 
                 PassarCartao(forma, valor);
                 return;
+            case FluxoPagamento.Vale:
+                // O vale (16.11; F3-B46): o código e os 4 dígitos antes de lançar; nunca dá troco.
+                Venda.AbrirDialogo(new DialogoValeViewModel(Venda, this, forma, valor));
+                return;
             case FluxoPagamento.PixManual:
                 var pix = new DialogoPixViewModel(Venda, this, forma, valor, oferta);
                 await pix.CarregarAsync();
@@ -299,21 +303,26 @@ public sealed partial class DialogoPagamentoViewModel : DialogoViewModel
     /// Lança na forma, pedindo antes a liberação quando ela exige (PIX manual, forma com supervisor); quitado, finaliza.
     /// Senão volta a esta tela com o saldo novo. O cartão chega com a <paramref name="liberacao"/> já dada, antes da maquininha.
     /// </summary>
+    /// <param name="vale">O vale já lido e conferido (<see cref="DialogoValeViewModel"/>), na forma <c>vale</c>.</param>
     public async Task LancarAsync(
         FormaPagamentoInfo forma, decimal valor, DetalhePagamento? detalhe, ConfirmacaoPix? pix, LiberacaoConcedida? liberacao = null,
-        OfertaFormaPagamento? oferta = null)
+        OfertaFormaPagamento? oferta = null, ValePreparado? vale = null)
     {
         ArgumentNullException.ThrowIfNull(forma);
         if (liberacao is null && Venda.ServicoVenda.PermissaoParaLancar(forma) is { } permissao)
         {
             // A liberação negada (ou o lançamento recusado depois dela) fecha a tela: o preço parcelado confirmado para este
             // cartão não fica na venda sem o pagamento parcelado (F3-B18).
-            Venda.PedirLiberacao(permissao, DescreverForma(forma, valor), concedida => EfetivarAsync(forma, valor, detalhe, pix, concedida, oferta),
-                aoDesistir: () => SairDoParceladoSemPagamentoAsync());
+            Venda.PedirLiberacao(permissao, DescreverForma(forma, valor), concedida => EfetivarAsync(forma, valor, detalhe, pix, concedida, oferta, vale),
+                aoDesistir: async () =>
+                {
+                    await SairDoParceladoSemPagamentoAsync();
+                    await Venda.ServicoVenda.DesistirDoValeAsync(vale);
+                });
             return;
         }
 
-        await EfetivarAsync(forma, valor, detalhe, pix, liberacao, oferta);
+        await EfetivarAsync(forma, valor, detalhe, pix, liberacao, oferta, vale);
     }
 
     /// <summary>
@@ -332,12 +341,13 @@ public sealed partial class DialogoPagamentoViewModel : DialogoViewModel
     }
 
     private async Task EfetivarAsync(
-        FormaPagamentoInfo forma, decimal valor, DetalhePagamento? detalhe, ConfirmacaoPix? pix, LiberacaoConcedida? liberacao, OfertaFormaPagamento? oferta)
+        FormaPagamentoInfo forma, decimal valor, DetalhePagamento? detalhe, ConfirmacaoPix? pix, LiberacaoConcedida? liberacao, OfertaFormaPagamento? oferta,
+        ValePreparado? vale = null)
     {
         ResultadoFinalizacao? finalizacao;
         try
         {
-            finalizacao = await Venda.ServicoVenda.LancarPagamentoAsync(forma, valor, detalhe, pix, liberacao, oferta);
+            finalizacao = await Venda.ServicoVenda.LancarPagamentoAsync(forma, valor, detalhe, pix, liberacao, oferta, vale);
         }
         catch (RegraNegocioException e) when (VendaAtual.Quitada)
         {
@@ -695,6 +705,85 @@ public sealed partial class DialogoPixViewModel(
     {
         Venda.AbrirDialogo(pagamento);
         return Task.CompletedTask;
+    }
+}
+
+/// <summary>
+/// O vale como pagamento (PDV 16.11; F3-B46): o código <c>VC…</c> (o leitor ou digitado) e os 4 dígitos de conferência.
+/// Enter confere e lança (<see cref="ServicoVenda.PrepararValeAsync"/>): o vale vencido sem <c>pdv.troca.fora_prazo</c> pede
+/// antes a liberação do supervisor. F6 tira o bloqueio dos 5 erros (quem tem <c>pdv.troca.realizar</c>, D227). Esc volta ao
+/// pagamento e libera a reserva online já feita.
+/// </summary>
+public sealed partial class DialogoValeViewModel(
+    VendaViewModel venda, DialogoPagamentoViewModel pagamento, FormaPagamentoInfo forma, decimal valor) : DialogoViewModel(venda)
+{
+    private ValePreparado? _preparado;
+
+    public override string Titulo => $"{forma.Descricao} · R$ {NumeroBr.Dinheiro(valor)}";
+
+    public string Instrucao =>
+        "Leia o código de barras do vale (VC…) e digite os 4 dígitos de conferência impressos nele. O vale não dá troco: o que sobrar fica no vale.";
+
+    [ObservableProperty]
+    public partial string CodigoVale { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string Digitos { get; set; } = string.Empty;
+
+    protected override async Task AoConfirmarAsync()
+    {
+        var servico = Venda.ServicoVenda;
+        await servico.DesistirDoValeAsync(_preparado);
+        _preparado = null;
+        var preparado = await servico.PrepararValeAsync(forma, CodigoVale, Digitos, valor);
+        _preparado = preparado;
+        var permissao = servico.PermissaoParaLancar(forma) ?? servico.PermissaoDoVale(preparado);
+        // O valor do preparado: o pedido, ou o saldo do vale quando o pedido passava dele (o pagamento lançado aparece na lista).
+        if (permissao is null)
+        {
+            await pagamento.LancarAsync(forma, preparado.Valor, null, null, vale: preparado);
+            return;
+        }
+
+        var acao = $"Vale {preparado.Vale.Codigo} de R$ {NumeroBr.Dinheiro(preparado.Valor)}"
+                   + (preparado.Vencido ? $" (vencido em {preparado.Vale.Validade.ToString("dd/MM/yyyy", NumeroBr.Cultura)})" : string.Empty);
+        Venda.PedirLiberacao(permissao, acao, concedida => pagamento.LancarAsync(forma, preparado.Valor, null, null, concedida, vale: preparado),
+            aoDesistir: async () =>
+            {
+                await servico.DesistirDoValeAsync(preparado);
+                Venda.AbrirDialogo(pagamento);
+            });
+    }
+
+    /// <summary>F6: tira o bloqueio dos 5 erros deste vale neste caixa (D227): o operador com a permissão de troca, ou o supervisor.</summary>
+    [RelayCommand]
+    private Task LiberarBloqueio() => Executar(async () =>
+    {
+        var servico = Venda.ServicoVenda;
+        var operador = Venda.Sessao.Operador ?? throw new InvalidOperationException("Nenhum operador logado.");
+        if (operador.Tem(Core.Caixa.PermissoesPdv.TrocaRealizar))
+        {
+            await servico.LiberarValeBloqueadoAsync(CodigoVale, null);
+            Erro = null;
+            return;
+        }
+
+        var lido = CodigoVale;
+        Venda.PedirLiberacao(Core.Caixa.PermissoesPdv.TrocaRealizar, "Desbloquear o vale neste caixa", async concedida =>
+        {
+            await servico.LiberarValeBloqueadoAsync(lido, concedida);
+            Venda.AbrirDialogo(this);
+        }, aoDesistir: () =>
+        {
+            Venda.AbrirDialogo(this);
+            return Task.CompletedTask;
+        });
+    });
+
+    protected override async Task AoCancelarAsync()
+    {
+        await Venda.ServicoVenda.DesistirDoValeAsync(_preparado);
+        Venda.AbrirDialogo(pagamento);
     }
 }
 

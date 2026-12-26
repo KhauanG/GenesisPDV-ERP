@@ -175,6 +175,7 @@ internal static class MapeadorVenda
         r.Autorizacao = p.Detalhe.Autorizacao;
         r.PixCobrancaId = p.Detalhe.PixCobrancaId;
         r.AutorizadoPorId = p.Detalhe.AutorizadoPorId;
+        r.ValeId = p.Detalhe.ValeId;
     }
 
     /// <summary>Linha de <c>cobrancas_pix</c> da venda (PIX estático/manual, 16.7); o status muda no cancelamento.</summary>
@@ -373,7 +374,7 @@ internal static class MapeadorVenda
             indicadorPagamento: p.IndicadorPagamento,
             dataPagamento: p.DataPagamento,
             detalhe: new DetalhePagamento(p.TipoIntegracao, p.Bandeira, p.BandeiraNome, p.Nsu, p.Autorizacao, p.Parcelas, p.PixCobrancaId,
-                p.AutorizadoPorId),
+                p.AutorizadoPorId, p.ValeId),
             restringeIdadeMinima: formas?.GetValueOrDefault(p.FormaPagamentoId)?.RestringeIdadeMinima ?? false,
             exigePessoa: formas?.GetValueOrDefault(p.FormaPagamentoId)?.ExigePessoa ?? false));
 

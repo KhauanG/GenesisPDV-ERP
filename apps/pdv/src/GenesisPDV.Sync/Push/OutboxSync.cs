@@ -25,6 +25,19 @@ public sealed record RecursoNuvem(string Tipo, int Versao)
 
     /// <summary>Onda R4 da Fase 3, o comodato: <c>vasilhame.movimentado</c> v2, anunciado no F3-B53.</summary>
     public static RecursoNuvem ComodatoR4 { get; } = new("vasilhame.movimentado", 2);
+
+    /// <summary>
+    /// Onda R4 da Fase 3, o vale como pagamento (F3-B46; D225): <c>venda.finalizada</c> v3, anunciado no F3-B53. Libera a
+    /// forma <c>vale</c> na tela de pagamento, o <c>vale_id</c> no evento e a ação <c>vale_conferencia_bloqueada</c>; sem
+    /// ele a forma fica escondida e a venda sobe na v2, como antes.
+    /// </summary>
+    public static RecursoNuvem OndaR4 { get; } = new("venda.finalizada", 3);
+
+    /// <summary>A troca no caixa (F3-B47): <c>troca.registrada</c> v1, anunciado no F3-B53.</summary>
+    public static RecursoNuvem TrocaR4 { get; } = new("troca.registrada", 1);
+
+    /// <summary>Os eventos do vale avulso no caixa (F3-B48): <c>vale.emitido</c> v1, anunciado no F3-B53.</summary>
+    public static RecursoNuvem ValesR4 { get; } = new("vale.emitido", 1);
 }
 
 /// <summary>
@@ -70,6 +83,7 @@ public static class CatalogosNuvem
         ["venda_recuperada"] = RecursoNuvem.OndaR3,
         ["limite_valor_liberado"] = RecursoNuvem.OndaR3,
         ["comodato_emprestado"] = RecursoNuvem.ComodatoR4,
+        ["vale_conferencia_bloqueada"] = RecursoNuvem.OndaR4,
     };
 
     /// <summary>

@@ -6163,3 +6163,98 @@ reimpresso continua o original, com o número do caixa.
      antiga, a rede fora, o 5xx e o caixa offline como indisponível; as recusas com o código e sem repetição; o prazo do
      balcão fixado em 5 s e o pior caso de 16 s, e as 3 tentativas cortadas no prazo do balcão com o mesmo
      `X-Requisicao-Id`); `ContratosTests` (as cinco fixtures novas e o heartbeat com o campo novo).
+132. **Vale como pagamento no caixa** (Fase 3, F3-B46; PDV 13.3, 16.11, 21.2; MD 4.3, 4.4.12, 4.5; SYNC 6.10, 14.4,
+     22.2; D96, D214, D224, D227; F3-Q17, F3-Q18, F3-Q25). Migração local `TrocasVales` (sem volta de cursor), sem pacote
+     novo e **sem chave nova para ligar o vale**: a forma `vale` aparece com o `venda.finalizada` v3 anunciado
+     (`RecursoNuvem.OndaR4`) e a forma ativa e com "usa no PDV" na loja (desligar a forma desliga o vale). Sem o anúncio, a
+     forma fica escondida (`FormaPagamentoInfo.ValeLiberado`, um fluxo próprio, `FluxoPagamento.Vale`, conferido antes da
+     integração da forma e fora do `TiposDaFase`) e a venda sai na v2, como hoje.
+     - **Base local** (`Entidades/TabelasTrocasVales.cs`, migração `20261226054522_TrocasVales`): as tabelas de movimento
+       `trocas`, `itens_troca` e `movimentos_vale` (agora no `TABELAS_MOVIMENTO_PDV` da API, com o `Esquema.g.cs`
+       regenerado e o `migracao-vales-trocas.test.ts` invertido), e duas só locais: `alteracoes_adiadas` (MD 4.4.12, PK
+       `tabela` + `registro_id`, a versão mais nova vence) e `vales_tentativas` (os erros dos 4 dígitos e o bloqueio, por
+       vale). O `movimentos_vale.evento_id` é o id do evento do outbox que leva o movimento: a junção única do saldo
+       estimado, da purga e da linha adiada.
+     - **Saldo estimado** (`RepositorioVales.SaldoEstimadoAsync`, MD 4.5): `vales.saldo` + os `movimentos_vale` ainda não
+       refletidos − os pagamentos em vale aprovados das vendas abertas (em andamento, em pagamento ou suspensas).
+       "Refletido" é a regra do `ConsultasVendaLocal.SaldosEstimadosAsync`: confirmado **e** (`vales.versao` >
+       `versao_nuvem` **ou** cursor de `pessoas` ≥ `versao_nuvem_fim`); o rejeitado continua descontando, o descartado no
+       ERP deixa de descontar. **Padrão até a confirmação do dono:** descontar também a venda aberta (o mesmo vale não
+       paga duas vendas deste caixa ao mesmo tempo). A linha de `vales` adiada pelo pull (abaixo), mais nova que o espelho
+       e já sem evento pendente sobre o vale, é a base do estimado (o saldo, o status e a validade) até a próxima página
+       a aplicar: sem isso, entre a confirmação e o próximo pull, o movimento confirmado sairia da conta sem o saldo novo
+       ter entrado (o estimado mostraria a mais). A situação (`RegrasVale.Situacao`) lê os status reais da nuvem
+       (`StatusVale`: `ativo`, `utilizado`, `expirado`, `cancelado`; o "usado por inteiro" é o `utilizado`).
+     - **Gravação:** a utilização (`utilizacao`, valor negativo) entra no mesmo commit do `venda.finalizada` v3
+       (`RepositorioVendas.EncerrarAsync`); o cancelamento da finalizada grava o `estorno_utilizacao` local
+       (`RepositorioCaixa`), só para o estimado: a nuvem cria o dela pelo `vale_restituido` (F3-B42). **Padrão até a
+       confirmação do dono** nos dois.
+     - **Linha adiada** (`AplicadorPull`, SYNC 6.10): a linha de `vales` que desce enquanto um evento local sobre o vale
+       está pendente (o do próprio agregado ou o que leva um movimento dele; a subir, ou recusado e não descartado) vai
+       para `alteracoes_adiadas` e não toca o espelho; no começo de **cada página de qualquer fluxo**, as adiadas cujo
+       evento se resolveu passam pelo mesmo upsert por versão e saem, na mesma transação (padrão até a confirmação do dono).
+     - **Purga e recuperação:** `PurgaJanelas` não apaga o vale com movimento ainda não refletido nem com linha adiada; a
+       `ReidratacaoLocal` ganhou `trocas`, `itens_troca` e `movimentos_vale` e recria a utilização do `venda.finalizada`
+       v3 e o estorno do `venda.cancelada` com `vale_restituido`, sem duplicar.
+     - **Pagamento** (`ServicoVenda.Vales.cs`, `DialogoValeViewModel`, tela no `VendaView`): F10 › a forma vale › o código
+       `VC…` (bipado ou digitado, DV pelo `CodigoVale.ConferirVale`) e os 4 dígitos (`PasswordChar`). Com a nuvem, a
+       consulta e a reserva do F3-B45 levam sempre os dígitos digitados, e quem confere é a nuvem (ela nunca devolve o
+       resumo, D214); o id do pagamento é o da reserva (`ValeParaPagamento.PagamentoVendaId`), que passa a "em uso" depois
+       da gravação e é liberada no Del, no Esc ou na gravação que falhou; os pagamentos em vale ainda por confirmar (a
+       venda aberta ou o evento a subir, até 50) vão no `reservas_vale_em_uso` do heartbeat
+       (`RepositorioVales.ReservasEmUsoAsync`), e a nuvem estende as reservas vivas deles. Sem resposta (F3-Q18 = A), só o vale do espelho,
+       com o saldo estimado e os dígitos conferidos aqui contra o `conferencia_hash`; com `pdv.vale_exige_online` ligada,
+       recusa (a reserva sem resposta também cai no espelho, **com o id do pagamento da reserva tentada**: se a nuvem a
+       gravou e só a resposta se perdeu, a venda a consome e o Esc, o Del ou a gravação que falhou a liberam, em vez de ela
+       ficar órfã até expirar; recusada pelo espelho, a tentada é liberada na hora). Online, o saldo usado é o **menor
+       entre o disponível da nuvem e o estimado do espelho** (a venda feita aqui offline e ainda por subir já desconta,
+       e a nuvem não a conhece). `pdv.vale_exige_conferencia` (padrão ligada): desligada, o
+       caixa offline não pede os dígitos; o vale sem resumo nunca os pede; online, quem decide é a nuvem
+       (`exige_conferencia` da consulta). Pagamento ≤ saldo e ≤ o que falta, sem troco, **o mesmo vale uma vez por
+       venda** (padrão até a confirmação do dono); o valor pedido acima do saldo (o padrão da tela é o que falta) vira o
+       saldo (`RegrasVale.ValorSugerido`), conferido antes da reserva e reservado já com o valor certo, com o aviso "O
+       vale tinha só R$ X: o pagamento em vale ficou em R$ X." (`ValePreparado.Valor`), em vez de recusar depois dos
+       dígitos. Vencido (F3-Q17): passa com `pdv.troca.fora_prazo` ou a liberação do
+       supervisor, gravada como a linha `forma_pagamento` de `liberacoes` com o motivo (padrão até a confirmação do dono).
+     - **Limite de tentativas** (D227): 5 erros seguidos (os daqui e o `CONFERENCIA_INVALIDA` da nuvem) bloqueiam o vale
+       neste caixa por 15 min, ou até a liberação de quem tem `pdv.troca.realizar` (F6 no diálogo); o contador resiste à
+       reabertura e zera no acerto; o 5º grava a auditoria nova `vale_conferencia_bloqueada` (o vale, nunca os dígitos),
+       no `ACOES_AUDITORIA_FASE3`, no `CatalogosNuvem.AcoesAuditoriaFase3` pela `OndaR4` e no `DescritorAuditoria`.
+     - **Campo da venda:** o `VC…` com o DV certo é interceptado antes da pesquisa (como o crachá): "Vale: use no pagamento
+       (F10)", só com o recurso da onda.
+     - **Finalizar e cancelar:** a venda com vale sai sempre na v3; se a nuvem deixou de anunciá-la no meio da venda, a
+       finalização recusa e pede para tirar o pagamento em vale (`MensagemValeSemV3`; padrão até a confirmação do dono). A
+       venda aberta com pagamento em vale não se cancela inteira (Shift+F4): tira-se o vale antes, o que libera a reserva
+       (padrão até a confirmação do dono). Na finalizada, o vale tem **opção única** de devolução, `vale_restituido`
+       ("Devolver o saldo ao vale (nada sai da gaveta)"), sem `estorno_venda` e saindo do calculado.
+     - **Cupom:** "Saldo restante do vale: R$ X - válido até dd/mm/aaaa" sob a forma (hífen, não travessão: a página 860
+       da impressora); o saldo é o lido nesta sessão menos o pago, ou, na reimpressão, o estimado do espelho.
+     - **Fechamento:** a linha da forma `vale` sai preenchida com o calculado (`preenchido_automatico`), sem o operador a
+       digitar nem a ver no cego, e fica fora do relatório cego impresso ("Total contado" é só o que o operador contou).
+     - **Ficou para depois:** a reserva da venda suspensa ou abandonada sem o Esc expira pelo prazo da nuvem (a liberação é
+       de melhor esforço); a emissão e o resgate do vale e a troca são do F3-B47 a F3-B49.
+     - **Compatibilidade:** o caixa instalado (0.13.0, 0.14.0, 0.14.1) não vê a forma (não conhece o fluxo) e segue na v2;
+       a migração sobre o banco dele não mexe na fila nem nos cursores (`MigracaoTrocasValesTests`). Nada entra no anúncio
+       da nuvem aqui (F3-B53).
+     Testes: `ValePagamentoTests` (Core: a forma, os limites, uma vez por venda, o id da reserva, a situação, as
+     tentativas, a conferência, o estorno único, o fechamento); `ValesCaixaTests` (o estimado nos quatro estados, a venda
+     aberta, a purga, o bloqueio que resiste à reabertura); `MigracaoTrocasValesTests` (0.13 e 0.14 com venda pendente);
+     `ValesPullTests` (a linha adiada, o rejeitado e o descartado); `ContratosEventosTests` (o `vale_id` só na v3 e o
+     `vale_restituido` sem `estorno_venda` no cancelamento); `RecuperacaoTests` (a utilização reidratada sem duplicar,
+     também pelo caminho que recria com o movimento já no banco, e o estorno do `venda.cancelada` com `vale_restituido`,
+     uma vez só); `LayoutComprovanteTests` (o saldo no cupom); `ImpressoraTests` (o relatório cego sem a linha do vale e
+     o "Total contado" só do operador; com o calculado, ela sai); `CicloOnlineTests` (o `reservas_vale_em_uso` do
+     heartbeat); `ValesCaixaTests` também cobre a linha adiada como base do estimado, os ramos do
+     `ReservasEmUsoAsync` (a finalizada com o evento a subir, a confirmada, a recusada, o pagamento estornado, o limite)
+     e da purga (confirmado sem refletir, recusado, descartado) e a recarga do fluxo parado que guarda o vale;
+     `ValeCaixaTelasTests` (o vale do espelho de ponta a ponta: o campo da venda, os dígitos, a v3, o movimento, o cupom e
+     o cancelamento que devolve o saldo sem tirar dinheiro da gaveta; o Del que libera o saldo; o Shift+F4 recusado com
+     vale; o fechamento que bate depois da venda cancelada, com o vale `preenchido_automatico`; sem a v3 anunciada, a
+     forma escondida, o `VC…` na pesquisa, a `MensagemValeSemV3` e a venda na v2 sem `vale_id`);
+     `ValeOnlineTelasTests` (o caminho online pelo serviço, com a nuvem dublê: a reserva com os 4 dígitos e o id do
+     pagamento, o Esc, o "em uso" e o Del, o pagamento parcial online na v3; o `CONFERENCIA_INVALIDA` que conta, o 5º
+     erro que bloqueia com a auditoria e a liberação só com a permissão de troca; o 409 e o 429 sem contar tentativa; a
+     reserva sem resposta (3 tentativas com o mesmo `X-Requisicao-Id`) que segue pelo espelho com o id tentado; o vale
+     fora do espelho sem internet; `pdv.vale_exige_online`; o menor entre a nuvem e o estimado e o valor ajustado ao
+     saldo; o vencido que pede `pdv.troca.fora_prazo`). Na v1/v2 (e no `venda.cancelada` v1) o `vale_id` sai nulo em
+     todo pagamento, também no pagamento em vale removido (cancelado).

@@ -72,6 +72,9 @@ namespace GenesisPDV.Sync.Cliente;
 public sealed class ServicoSincronizacaoHttp : IServicoSincronizacao, IAsyncDisposable, IDisposable
 {
     private static readonly string[] FluxosDesativando = [FluxosSync.Acesso, FluxosSync.Configuracao];
+    /// <summary>O máximo de <c>reservas_vale_em_uso</c> por heartbeat (SYNC 21.1; o zod da API recusa acima).</summary>
+    private const int MaximoReservasEmUso = 50;
+
     private static readonly string[] NaoConfirmados = [StatusEventoSaida.Pendente, StatusEventoSaida.Enviando, StatusEventoSaida.ErroTemporario];
     private static readonly TimeSpan HeartbeatComAck = TimeSpan.FromSeconds(1);
 
@@ -1057,6 +1060,8 @@ public sealed class ServicoSincronizacaoHttp : IServicoSincronizacao, IAsyncDisp
             .Select(s => (Guid?)s.Id)
             .FirstOrDefaultAsync(ct);
         var gaveta = sessaoAberta is { } sessaoId ? await RepositorioCaixa.DinheiroGavetaAsync(db, sessaoId, ct) : null;
+        // F3-B46 (SYNC 14.4, 21.1): os pagamentos em vale ainda por confirmar; a nuvem estende as reservas vivas deles.
+        var reservasEmUso = await RepositorioVales.ReservasEmUsoAsync(db, MaximoReservasEmUso, ct);
         var nfce = sequencias.Where(s => s.Key.StartsWith("nfce:", StringComparison.Ordinal))
             .Select(s => s.Key.Split(':') is [_, var serie, var ambiente] ? new NfceUltimoNumero(int.Parse(serie, System.Globalization.CultureInfo.InvariantCulture), int.Parse(ambiente, System.Globalization.CultureInfo.InvariantCulture), s.Value) : null)
             .OfType<NfceUltimoNumero>().ToList();
@@ -1085,6 +1090,7 @@ public sealed class ServicoSincronizacaoHttp : IServicoSincronizacao, IAsyncDisp
             DiscoLivreMb = DiscoLivreMb(),
             TamanhoBancoMb = TamanhoBancoMb(),
             UltimoErro = ErroAtual is { Length: > 2000 } erro ? erro[..2000] : ErroAtual,
+            ReservasValeEmUso = reservasEmUso,
             EventosResolvidosAck = [.. _acksResolvidos.Take(MaximoAcksResolvidos)],
             ComandosResultado = [.. _acksComandos.Take(MaximoAcksComandos)],
         };

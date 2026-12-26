@@ -83,7 +83,9 @@ public static class LayoutsCaixa
         // pelo menos um espaço antes — no 80 mm, sempre na prática; senão (58 mm, valor grande) um valor por linha. Nenhum
         // valor é partido no meio nem encosta no vizinho.
         var largura = (p.Colunas - 3) / 3;
+        // A forma preenchida pelo sistema (o vale, F3-B46) só sai no relatório com o calculado: o cego não a mostra.
         var valores = conferido.Formas
+            .Where(f => imprimeCalculado || !f.PreenchidoAutomatico)
             .Select(f => (f.Apurada.Forma.Descricao, Calculado: NumeroBr.Dinheiro(f.Apurada.Calculado), Contado: NumeroBr.Dinheiro(f.Digitado), Diferenca: NumeroBr.Dinheiro(f.Diferenca)))
             .ToList();
         var titulos = ("Calculado".PadLeft(largura) + "Contado".PadLeft(largura) + "Diferença".PadLeft(largura)).TrimStart();
@@ -117,7 +119,7 @@ public static class LayoutsCaixa
             }
         }
 
-        p.Colunado("Total contado:", NumeroBr.Dinheiro(conferido.TotalDigitado));
+        p.Colunado("Total contado:", NumeroBr.Dinheiro(imprimeCalculado ? conferido.TotalDigitado : conferido.TotalContadoPeloOperador));
         if (imprimeCalculado)
         {
             p.Colunado("Total calculado:", NumeroBr.Dinheiro(conferido.TotalCalculado));

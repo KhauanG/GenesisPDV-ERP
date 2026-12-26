@@ -2,8 +2,8 @@ namespace GenesisPDV.Core.Vendas;
 
 /// <summary>
 /// Valores de <c>pagamentos_venda[].estorno</c> do <c>venda.cancelada</c> forma A (<c>ESTORNOS_PAGAMENTO</c> do contrato,
-/// sincronizacao.md 9.9; PDV 13.3). Só os que o caixa da Fase 1C escolhe: sem TEF (Fase 6), sem PIX pela API (PDV-2),
-/// sem vale (Fase 3).
+/// sincronizacao.md 9.9; PDV 13.3). Só os que o caixa escolhe: sem TEF (Fase 6) e sem PIX pela API (PDV-2); o vale-troca
+/// da loja volta ao próprio vale desde o F3-B46.
 /// </summary>
 public static class EstornoPagamento
 {
@@ -29,6 +29,13 @@ public static class EstornoPagamento
     public const string CreditoCancelado = "credito_cancelado";
 
     /// <summary>
+    /// O pagamento em vale-troca da loja volta ao saldo do vale (13.3; F3-B46; D215): a única opção da forma <c>vale</c>.
+    /// Nada sai da gaveta e nada vira <c>estorno_venda</c>; a nuvem grava o <c>estorno_utilizacao</c> e o caixa, o mesmo
+    /// movimento local para o saldo estimado.
+    /// </summary>
+    public const string ValeRestituido = "vale_restituido";
+
+    /// <summary>
     /// Estornos efetivados no caixa: cada um vira linha <c>estorno_venda</c> (<c>ESTORNOS_COM_MOVIMENTO_CAIXA</c> do
     /// contrato, só os que o caixa da 1C gera).
     /// </summary>
@@ -42,9 +49,11 @@ public static class EstornoPagamento
     /// a prazo (<c>credito_cancelado</c> sem quitação no caixa, <paramref name="lancaQuitada"/> falso). Ele não gera
     /// <c>estorno_venda</c> e nada dele fica no caixa para contar (a conta a receber é cancelada). Os demais continuam
     /// somando: o efetivado é descontado pela linha <c>estorno_venda</c>, e o <c>dinheiro_nao_devolvido</c> e o
-    /// <c>credito_cancelado</c> da forma quitada deixam o valor (ou o documento) na gaveta.
+    /// <c>credito_cancelado</c> da forma quitada deixam o valor (ou o documento) na gaveta. O <c>vale_restituido</c> também
+    /// sai (F3-B46): o valor voltou ao vale, e a forma vale não tem nada na gaveta para contar.
     /// </summary>
-    public static bool SaiDoCalculado(string estorno, bool lancaQuitada) => estorno == CreditoCancelado && !lancaQuitada;
+    public static bool SaiDoCalculado(string estorno, bool lancaQuitada) =>
+        (estorno == CreditoCancelado && !lancaQuitada) || estorno == ValeRestituido;
 }
 
 /// <summary>Uma opção de estorno para o pagamento, como a tela a mostra (a primeira é o padrão).</summary>
@@ -64,6 +73,8 @@ public static class RegrasEstorno
         var emDinheiro = new OpcaoEstorno(EstornoPagamento.DevolvidoEmDinheiro, "Devolver em dinheiro (sai da gaveta)");
         return pagamento.TipoForma switch
         {
+            // O vale-troca da loja só volta ao vale (D215): a nuvem recusa o vale da venda v3 devolvido em dinheiro.
+            RegrasFormaPagamento.TipoVale => [new OpcaoEstorno(EstornoPagamento.ValeRestituido, "Devolver o saldo ao vale (nada sai da gaveta)")],
             "dinheiro" =>
             [
                 new OpcaoEstorno(EstornoPagamento.DinheiroDevolvido, "Devolver o dinheiro (sai da gaveta)"),

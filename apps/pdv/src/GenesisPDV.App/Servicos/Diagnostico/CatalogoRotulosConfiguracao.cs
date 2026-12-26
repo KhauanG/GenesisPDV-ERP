@@ -107,6 +107,9 @@ public static class CatalogoRotulosConfiguracao
         // F3-B40 (PDV 10.12 [PDV-2]; D84, D210): o comodato de vasilhame (desligado até o ok do contador) e o limite por cliente.
         new(ChavesConfiguracao.VasilhameComodato, "Empréstimo de cascos (comodato)", TipoRegraLoja.Booleano, "false", AbaAvancado),
         new(ChavesConfiguracao.VasilhameComodatoMaxPorCliente, "Cascos em comodato por cliente sem o supervisor", TipoRegraLoja.Inteiro, "6", AbaAvancado),
+        // F3-B46 (PDV 16.11; F3-Q18, D96): o vale só online e os 4 dígitos de conferência.
+        new(ChavesConfiguracao.ValeExigeOnline, "Vale exige internet", TipoRegraLoja.Booleano, "false", AbaAvancado),
+        new(ChavesConfiguracao.ValeExigeConferencia, "Vale exige o código de conferência", TipoRegraLoja.Booleano, "true", AbaAvancado),
         // F3-B21 (PDV 10.6): o layout da etiqueta de balança (Configurações › Geral, grupo Balança).
         new(ChavesConfiguracao.TipoBalanca, "Tipo de balança", TipoRegraLoja.Opcoes, "\"valor\"", AbaGeral, Opcoes: TiposBalanca),
         new(ChavesConfiguracao.BalancaPrefixo, "Prefixo do EAN de balança", TipoRegraLoja.Opcoes, "\"2\"", AbaGeral, Opcoes: PrefixosBalanca),

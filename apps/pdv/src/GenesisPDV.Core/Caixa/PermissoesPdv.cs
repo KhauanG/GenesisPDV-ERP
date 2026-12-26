@@ -168,6 +168,18 @@ public static class PermissoesPdv
     /// </summary>
     public const string VasilhameComodato = "pdv.vasilhame.comodato";
 
+    /// <summary>
+    /// Troca/devolução (PDV 13.4; Fase 3): no pagamento com vale (F3-B46), quem a tem libera o vale bloqueado neste caixa
+    /// pelos 5 erros nos 4 dígitos (D227) antes dos 15 minutos.
+    /// </summary>
+    public const string TrocaRealizar = "pdv.troca.realizar";
+
+    /// <summary>
+    /// Troca fora do prazo ou sem a venda de origem (PDV 13.4): no pagamento com vale (F3-B46; F3-Q17; D88), aceita o vale
+    /// vencido com saldo; sem ela, o supervisor que a tem libera.
+    /// </summary>
+    public const string TrocaForaPrazo = "pdv.troca.fora_prazo";
+
     /// <summary>As que não admitem liberação por supervisor (<c>semLiberacao</c> no catálogo).</summary>
     public static readonly IReadOnlySet<string> SemLiberacao =
         new HashSet<string>(StringComparer.Ordinal) { Supervisor, VerCalculadoFechamento, ConfigFiscal };

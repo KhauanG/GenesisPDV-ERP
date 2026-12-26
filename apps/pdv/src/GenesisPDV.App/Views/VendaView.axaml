@@ -401,6 +401,32 @@
       </Border>
     </DataTemplate>
 
+    <!-- Vale como pagamento (PDV 16.11; F3-B46): o código VC… e os 4 dígitos; F6 desbloqueia (D227). -->
+    <DataTemplate DataType="vm:DialogoValeViewModel">
+      <Border Classes="dialogo" Width="620">
+        <Border.KeyBindings>
+          <KeyBinding Gesture="Enter" Command="{Binding ConfirmarCommand}" />
+          <KeyBinding Gesture="Escape" Command="{Binding CancelarCommand}" />
+          <KeyBinding Gesture="F6" Command="{Binding LiberarBloqueioCommand}" />
+        </Border.KeyBindings>
+        <StackPanel Spacing="8">
+          <TextBlock Text="{Binding Titulo}" Classes="titulo" />
+          <TextBlock Text="{Binding Instrucao}" TextWrapping="Wrap" />
+          <TextBlock Text="Código do vale" Classes="rotulo" />
+          <TextBox x:Name="CampoCodigoVale" Text="{Binding CodigoVale}" MaxLength="20" c:Foco.Inicial="True" AutomationProperties.Name="Código do vale" />
+          <TextBlock Text="Dígitos de conferência (4)" Classes="rotulo" />
+          <TextBox x:Name="CampoDigitosVale" Text="{Binding Digitos}" MaxLength="4" PasswordChar="•" AutomationProperties.Name="Dígitos de conferência do vale" />
+          <TextBlock x:Name="TextoErroVale" Text="{Binding Erro}" Classes="erro" TextWrapping="Wrap"
+                     IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <WrapPanel Classes="botoes" HorizontalAlignment="Left">
+            <Button Classes="acao" Content="Usar o vale [Enter]" Command="{Binding ConfirmarCommand}" />
+            <Button Classes="acao" Content="Desbloquear [F6]" Command="{Binding LiberarBloqueioCommand}" />
+            <Button Classes="acao" Content="Voltar [Esc]" Command="{Binding CancelarCommand}" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+
     <!-- F5 Cliente (PDV 14.1–14.2; O8): CPF/CNPJ na nota ou cliente cadastrado; Ctrl+Del remove. -->
     <DataTemplate DataType="vm:DialogoClienteViewModel">
       <Border Classes="dialogo" Width="620">

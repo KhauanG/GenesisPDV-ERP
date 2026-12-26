@@ -2,10 +2,12 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using GenesisPDV.Core.Comum;
+using GenesisPDV.Core.Vendas;
 using GenesisPDV.Data;
 using GenesisPDV.Data.Entidades;
 using GenesisPDV.Data.Repositorios;
 using GenesisPDV.Sync.Cliente;
+using GenesisPDV.Sync.Eventos;
 using GenesisPDV.Sync.Protocolo;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -56,7 +58,10 @@ public sealed record ReidratacaoPendente(long Desde, bool Regressao, DateTimeOff
 /// Linha parcial (o fechamento da sessão, o cancelamento do movimento ou da venda finalizada) só atualiza a linha que
 /// existe: sem a linha, nada é criado (falta o evento que a criou, que é o caso da lacuna). O documento de venda
 /// (<c>venda.finalizada</c>, <c>venda.cancelada</c> forma B) substitui as linhas filhas da venda em andamento que o backup
-/// tinha; os cascos emprestados em comodato (F3-B40) voltam do bloco <c>vasilhames</c>, sem o item. Ficam de fora a
+/// tinha; os cascos emprestados em comodato (F3-B40) voltam do bloco <c>vasilhames</c>, sem o item. O vale (F3-B46): a
+/// troca e os movimentos que vierem no payload voltam às tabelas deles, e o <c>venda.finalizada</c> v3 refaz a utilização
+/// de cada pagamento em vale (e o cancelamento com <c>vale_restituido</c>, o estorno dela), ligada ao evento, para o saldo
+/// estimado do vale (<see cref="RecriarMovimentosValeAsync"/>). Ficam de fora a
 /// auditoria (os registros já estão na nuvem), os cascos descontados na venda (tabela só local, sem
 /// payload próprio: a reimpressão da venda recuperada sai sem a linha do desconto pelos cascos) e o snapshot dos produtos.
 /// </summary>
@@ -67,6 +72,8 @@ public sealed class ReidratacaoLocal(IClienteSync cliente, IDbContextFactory<Pdv
     [
         "sessoes_caixa", "vendas", "itens_venda", "itens_venda_complementos", "pagamentos_venda", "parcelas_venda", "cobrancas_pix",
         "fechamentos_caixa", "fechamentos_caixa_formas", "movimentos_caixa", "movimentos_vasilhame",
+        // F3-B46 (MD 4.3): a troca e os movimentos do vale, desde a R4 (os eventos da troca e do vale são do F3-B47/B48).
+        "trocas", "itens_troca", "movimentos_vale",
     ];
 
     private static readonly string[] Enviaveis = [StatusEventoSaida.Pendente, StatusEventoSaida.Enviando, StatusEventoSaida.ErroTemporario];
@@ -408,6 +415,7 @@ public sealed class ReidratacaoLocal(IClienteSync cliente, IDbContextFactory<Pdv
             }
         }
 
+        await RecriarMovimentosValeAsync(db, env, payload, agora, ct);
         if (vendaId is not { } vid)
         {
             return;
@@ -462,6 +470,75 @@ public sealed class ReidratacaoLocal(IClienteSync cliente, IDbContextFactory<Pdv
         {
             estado.VendaAtualId = null;
             estado.AtualizadoEm = agora;
+        }
+
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// Os movimentos locais do vale que o evento levava (F3-B46; MD 4.5): a utilização de cada pagamento aprovado em vale do
+    /// <c>venda.finalizada</c> v3 e o estorno de cada pagamento <c>vale_restituido</c> do <c>venda.cancelada</c> forma A
+    /// (só sobre a utilização que existe), ligados ao evento. O que já está no banco fica (<c>uq_movimentos_vale_pagamento</c>).
+    /// </summary>
+    private static async Task RecriarMovimentosValeAsync(PdvDbContext db, EnvelopeEvento env, JsonObject payload, DateTimeOffset agora, CancellationToken ct)
+    {
+        var finalizada = env.Tipo == "venda.finalizada" && env.VersaoSchema >= FabricaEventos.VersaoVendaFinalizadaComodato;
+        var cancelada = env.Tipo == "venda.cancelada";
+        if ((!finalizada && !cancelada) || payload["pagamentos_venda"] is not JsonArray pagamentos || payload["vendas"] is not JsonObject venda)
+        {
+            return;
+        }
+
+        var vendaId = Guid.ParseExact(venda["id"]!.GetValue<string>(), "D");
+        var ocorrido = DataHora(env.OcorridoEm);
+        foreach (var p in pagamentos.OfType<JsonObject>())
+        {
+            var pagamentoId = Guid.ParseExact(p["id"]!.GetValue<string>(), "D");
+            if (finalizada)
+            {
+                if (p["vale_id"] is not JsonValue vale || p["tipo_forma"]?.GetValue<string>() != RegrasFormaPagamento.TipoVale
+                    || (p["status"]?.GetValue<string>() ?? StatusPagamento.Aprovado) != StatusPagamento.Aprovado
+                    || await db.MovimentosVale.AnyAsync(m => m.PagamentoVendaId == pagamentoId && m.Tipo == TipoMovimentoVale.Utilizacao, ct))
+                {
+                    continue;
+                }
+
+                db.MovimentosVale.Add(new MovimentoValeRegistro
+                {
+                    Id = IdGerador.Novo(),
+                    CriadoEm = agora,
+                    AtualizadoEm = agora,
+                    ValeId = Guid.ParseExact(vale.GetValue<string>(), "D"),
+                    Tipo = TipoMovimentoVale.Utilizacao,
+                    Valor = -decimal.Parse(p["valor"]!.GetValue<string>(), CultureInfo.InvariantCulture),
+                    VendaId = vendaId,
+                    PagamentoVendaId = pagamentoId,
+                    TerminalId = env.TerminalId,
+                    UsuarioId = env.UsuarioId,
+                    OcorridoEm = ocorrido,
+                    EventoId = env.EventoId,
+                });
+            }
+            else if (p["estorno"]?.GetValue<string>() == EstornoPagamento.ValeRestituido
+                     && await db.MovimentosVale.AsNoTracking().FirstOrDefaultAsync(m => m.PagamentoVendaId == pagamentoId && m.Tipo == TipoMovimentoVale.Utilizacao, ct) is { } u
+                     && !await db.MovimentosVale.AnyAsync(m => m.PagamentoVendaId == pagamentoId && m.Tipo == TipoMovimentoVale.EstornoUtilizacao, ct))
+            {
+                db.MovimentosVale.Add(new MovimentoValeRegistro
+                {
+                    Id = IdGerador.Novo(),
+                    CriadoEm = agora,
+                    AtualizadoEm = agora,
+                    ValeId = u.ValeId,
+                    Tipo = TipoMovimentoVale.EstornoUtilizacao,
+                    Valor = -u.Valor,
+                    VendaId = vendaId,
+                    PagamentoVendaId = pagamentoId,
+                    TerminalId = env.TerminalId,
+                    UsuarioId = env.UsuarioId,
+                    OcorridoEm = ocorrido,
+                    EventoId = env.EventoId,
+                });
+            }
         }
 
         await db.SaveChangesAsync(ct);

@@ -219,6 +219,18 @@ public static class ChavesConfiguracao
 
     public const int VasilhameComodatoMaxPorClientePadrao = 6;
 
+    /// <summary>
+    /// "Vale só com conexão" (PDV 16.11; F3-Q18 = A; padrão desligada): ligada, o caixa sem resposta da nuvem recusa o vale;
+    /// desligada, aceita o vale que conhece pelo espelho, com o saldo estimado (MD 4.5; F3-B46).
+    /// </summary>
+    public const string ValeExigeOnline = "pdv.vale_exige_online";
+
+    /// <summary>
+    /// "Vale exige os 4 dígitos" (D96; padrão ligada): o vale com <c>conferencia_hash</c> só paga com os dígitos certos
+    /// (offline, conferidos no caixa; online, na reserva da nuvem, que lê a mesma chave).
+    /// </summary>
+    public const string ValeExigeConferencia = "pdv.vale_exige_conferencia";
+
     /// <summary>Padrões booleanos do catálogo das chaves de caixa.</summary>
     public static readonly IReadOnlyDictionary<string, bool> PadroesBool = new Dictionary<string, bool>(StringComparer.Ordinal)
     {
@@ -247,6 +259,8 @@ public static class ChavesConfiguracao
         [SolicitaVendedorFinalizacao] = false,
         [AtendenteAoInvesVendedor] = false,
         [VasilhameComodato] = false,
+        [ValeExigeOnline] = false,
+        [ValeExigeConferencia] = true,
     };
 
     public const decimal ToleranciaPadrao = 0m;

@@ -2730,6 +2730,13 @@ Forma com `tPag=05` e Lança Quitada desligada, com `formas_pagamento.tipo_forma
 - Vale não gera troco em dinheiro (flag Permite Troco desligada).
 - Conflito (mesmo vale usado offline em dois caixas): a nuvem aceita ambos, deixa o saldo negativo e gera alerta no
   ERP (o prejuízo é visível e auditável).
+- **No caixa desde o F3-B46** (README do PDV › decisão 132): a forma `vale` só aparece com o `venda.finalizada` v3 anunciado
+  (sem chave nova; desligar a forma na loja desliga o vale), e a venda com vale sai sempre na v3 com o `vale_id`. F10 › a
+  forma › o diálogo do vale (código e os 4 dígitos ocultos; Enter lança, F6 libera o vale bloqueado, Esc volta e libera a
+  reserva). O `VC…` lido no campo da venda responde "Vale: use no pagamento (F10)". O mesmo vale entra uma vez por venda; a
+  venda aberta com vale não se cancela inteira (tira-se o vale antes); o vencido liberado pelo supervisor grava a liberação
+  `forma_pagamento` com o motivo. A utilização local (`movimentos_vale`) nasce no commit da finalização, e o cancelamento
+  devolve o saldo pelo `estorno_utilizacao` local. Padrões até a confirmação do dono nos pontos marcados na decisão 132.
 
 ### 16.12 Critérios de aceite – pagamento
 
@@ -3501,7 +3508,8 @@ Passo 1 – **Contagem cega** (se `pdv.fechamento_cego`, nuvem, padrão ligado; 
 ```
 
 - A linha da forma `vale` é preenchida pelo sistema com o calculado (`preenchido_automatico`), sem mostrar o valor no
-  fechamento cego (D229).
+  fechamento cego (D229). No caixa desde o F3-B46 (README do PDV › decisão 132): a linha nem aparece para digitar, e o
+  relatório cego impresso a omite ("Total contado" é só o que o operador contou).
 - Lista as formas que tiveram movimento na sessão + Dinheiro sempre. Formas TEF (PDV-3) e PIX dinâmico podem vir
   pré-preenchidas e somente leitura se `pdv.fechamento_eletronico_automatico` (nuvem, padrão ligado), pois o valor é
   conhecido com certeza.

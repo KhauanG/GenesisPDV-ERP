@@ -769,11 +769,39 @@ public class ContratosEventosTests
         return venda;
     }
 
+    [Fact]
+    public void Pagamento_em_vale_sobe_so_na_v3_com_o_vale_id_e_o_cancelamento_restitui_o_vale()
+    {
+        // F3-B46 (SYNC 14.4): a v3 leva o `vale_id` só no pagamento da forma vale; a v1 e a v2 com vale não se montam (a
+        // nuvem não baixaria o vale); o cancelamento da finalizada devolve o vale com `vale_restituido`, sem `estorno_venda`
+        // dele (nada sai da gaveta): a linha é só a do dinheiro devolvido.
+        var vale = Guid.Parse("01a187c0-0000-7000-8000-0000000000f1");
+        var venda = VendaComCascos(valeId: vale);
+        var v3 = FabricaEventos.VendaFinalizada(venda, venda.EventoFinalizacaoId!.Value, FabricaEventos.VersaoVendaFinalizadaComodato);
+        var pagamentos = JsonNode.Parse(v3.Payload)!["pagamentos_venda"]!.AsArray();
+        Assert.Equal(
+            [("dinheiro", (string?)null), ("vale", vale.ToString())],
+            pagamentos.Select(p => (p!["tipo_forma"]!.GetValue<string>(), p["vale_id"]?.GetValue<string>())));
+        Assert.Throws<InvalidOperationException>(() => FabricaEventos.VendaFinalizada(venda, venda.EventoFinalizacaoId!.Value, 2));
+        Assert.Throws<InvalidOperationException>(() => FabricaEventos.VendaFinalizada(venda, venda.EventoFinalizacaoId!.Value));
+
+        var emVale = venda.PagamentosEmVale.Single();
+        var cancelamento = venda.CancelarFinalizada(Maria, "Cliente desistiu da compra", Inicio.AddMinutes(10), Sessao, Dinheiro,
+            new Dictionary<Guid, string> { [emVale.Id] = EstornoPagamento.ValeRestituido }, Carlos);
+        var linhas = Data.Repositorios.RepositorioCaixa.LinhasEstorno(CaixaDaFixture.SessaoAberta(), venda, cancelamento, Guid.CreateVersion7);
+        var cancelada = FabricaEventos.VendaCanceladaFinalizada(venda, cancelamento, linhas, Guid.CreateVersion7());
+        var corpo = JsonNode.Parse(cancelada.Payload)!;
+        Assert.Contains(corpo["pagamentos_venda"]!.AsArray(),
+            p => p!["id"]!.GetValue<string>() == emVale.Id.ToString() && p["estorno"]!.GetValue<string>() == EstornoPagamento.ValeRestituido);
+        var linha = Assert.Single(corpo["movimentos_caixa"]!.AsArray())!;
+        Assert.Equal(Dinheiro.ToString(), linha["forma_pagamento_id"]!.GetValue<string>());
+    }
+
     /// <summary>
     /// A venda da fixture <c>venda.finalizada.cascos.payload.json</c> (C11c): 2 CERV BRAHMA 600ML retornáveis com os 2
     /// cascos trazidos, 6 latas e 3 GARRAFA 600ML descontadas a 2,50 (R$ 7,50); R$ 33,24 em dinheiro, com troco de 40,00.
     /// </summary>
-    private static Venda VendaComCascos(Guid? clienteId = null, IReadOnlyList<CascoEmprestado>? emprestados = null)
+    private static Venda VendaComCascos(Guid? clienteId = null, IReadOnlyList<CascoEmprestado>? emprestados = null, Guid? valeId = null)
     {
         var garrafa = new ProdutoVenda(Guid.Parse("01a1875d-11aa-7b2c-9d3e-4f5a6b7c8d04"), 601, null, "GARRAFA 600ML", "UN", 2.50m)
         {
@@ -797,6 +825,14 @@ public class ContratosEventosTests
         {
             new(Guid.Parse("01a187b3-4051-7263-9d74-8e9f0a1b2c35"), 1, Dinheiro, "Dinheiro", "01", "dinheiro", 33.24m, 40m, 6.76m, StatusPagamento.Aprovado, true, 0m),
         };
+        if (valeId is { } vale)
+        {
+            // O vale paga 10,00 e o dinheiro o resto (sem mexer no total da venda).
+            pagamentos[0] = new(pagamentos[0].Id, 1, Dinheiro, "Dinheiro", "01", "dinheiro", 23.24m, 30m, 6.76m, StatusPagamento.Aprovado, true, 0m);
+            pagamentos.Add(new(Guid.Parse("01a187b3-4051-7263-9d74-8e9f0a1b2c36"), 2, Guid.Parse("01a187c0-0000-7000-8000-0000000000f2"), "Vale-troca",
+                "99", "vale", 10m, null, 0m, StatusPagamento.Aprovado, true, 0m, detalhe: new DetalhePagamento(ValeId: vale)));
+        }
+
         var estado = new EstadoVenda(
             Id: vendaId, Numero: 125, NumeroExibicao: "L01-C02-000125", LojaId: Loja, CaixaId: Caixa, NumeroCaixa: 2, TerminalId: Terminal,
             SessaoCaixaId: Sessao, Modo: "balcao", Status: StatusVenda.Finalizada, StatusFiscal: StatusFiscal.NaoAplicavel, OperadorId: Maria,

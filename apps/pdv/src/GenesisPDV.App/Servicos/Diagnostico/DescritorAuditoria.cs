@@ -102,6 +102,8 @@ public static partial class DescritorAuditoria
         new("limite_valor_liberado", GrupoAuditoria.Vendas, "concluiu uma venda acima do limite de valor", "Limite de valor liberado"),
         // F3-B40 (PDV 10.12 [PDV-2]): o empréstimo de cascos em comodato ao cliente, que sobe só com o recurso da onda R4.
         new("comodato_emprestado", GrupoAuditoria.Vendas, "emprestou cascos ao cliente (comodato)", "Cascos emprestados (comodato)"),
+        // F3-B46 (PDV 16.11; D227): o vale bloqueado neste caixa pelos 5 erros nos dígitos, só com o recurso da onda R4.
+        new("vale_conferencia_bloqueada", GrupoAuditoria.Vendas, "teve um vale bloqueado por erros na conferência", "Vale bloqueado na conferência"),
         new("idade_confirmada", GrupoAuditoria.Vendas, "confirmou a idade do cliente", "Idade confirmada"),
         new("idade_recusada", GrupoAuditoria.Vendas, "recusou a venda pela idade", "Idade recusada"),
         new("horario_restrito_liberado", GrupoAuditoria.Vendas, "liberou um produto fora do horário", "Horário restrito liberado"),

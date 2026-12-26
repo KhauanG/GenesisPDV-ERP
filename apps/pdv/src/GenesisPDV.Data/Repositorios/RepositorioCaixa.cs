@@ -453,6 +453,15 @@ public sealed class RepositorioCaixa(IDbContextFactory<PdvDbContext> fabrica, IR
             db.MovimentosCaixa.Add(estorno);
         }
 
+        // F3-B46 (13.3; D215): o pagamento em vale volta ao vale (`vale_restituido`, a única opção da forma); o estorno local
+        // da utilização, ligado ao `venda.cancelada`, devolve o saldo estimado uma vez só (`uq_movimentos_vale_pagamento`).
+        var restituidos = linha.Pagamentos
+            .Where(p => p.ValeId is not null && p.Status == StatusPagamento.Estornado && p.TipoForma == RegrasFormaPagamento.TipoVale)
+            .Select(p => p.Id)
+            .ToList();
+        var terminal = await db.SessoesCaixa.AsNoTracking().Where(s => s.Id == sessaoId).Select(s => (Guid?)s.TerminalId).FirstOrDefaultAsync(ct);
+        await RepositorioVales.AdicionarEstornosAsync(db, venda, restituidos, evento.Id, terminal, agora, ct);
+
         var gravado = await _gravador.GravarAsync(db, evento, ct);
         AdicionarAuditoria(db, auditoria, sessaoId);
         await db.SaveChangesAsync(ct);

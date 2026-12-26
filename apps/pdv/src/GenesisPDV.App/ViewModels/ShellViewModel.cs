@@ -390,7 +390,7 @@ public sealed partial class ShellViewModel(IServiceProvider servicos, ILogger<Sh
     private bool EmPagamento(VendaViewModel? venda) =>
         Servico<ServicoVenda>().Atual is { Status: GenesisPDV.Core.Vendas.StatusVenda.EmPagamento }
         || venda?.Dialogo is DialogoPagamentoViewModel or DialogoPixViewModel or DialogoPosViewModel or DialogoParcelasViewModel
-            or DialogoTrocoAltoViewModel or DialogoOfertaFormaViewModel;
+            or DialogoTrocoAltoViewModel or DialogoOfertaFormaViewModel or DialogoValeViewModel;
 
     /// <summary>
     /// Bloqueia a tela (PDV 7.4): pela inatividade ou pelo F11 › 7 / Ctrl+Alt+B. A venda em andamento fica como estava. A

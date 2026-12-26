@@ -57,6 +57,9 @@ export const ACOES_AUDITORIA_FASE3 = [
   'limite_valor_liberado',
   // Cascos emprestados em comodato (F3-B40).
   'comodato_emprestado',
+  // Cinco erros seguidos nos 4 dígitos de conferência bloquearam o vale neste caixa (F3-B46; D96, D227): o vale e o
+  // bloqueio, nunca os dígitos.
+  'vale_conferencia_bloqueada',
 ] as const;
 
 /**

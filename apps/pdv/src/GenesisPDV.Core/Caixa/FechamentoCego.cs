@@ -36,7 +36,11 @@ public sealed record RegrasFechamento(
 }
 
 /// <summary>O que o operador digitou numa forma (e o da primeira contagem, se recontou).</summary>
-public sealed record FormaContada(FormaApurada Apurada, decimal Digitado, decimal? PrimeiraContagem)
+/// <param name="PreenchidoAutomatico">
+/// A forma que o sistema preencheu com o calculado (o vale, F3-B46; <c>fechamentos_caixa_formas.preenchido_automatico</c>): o
+/// operador não a digitou nem a viu.
+/// </param>
+public sealed record FormaContada(FormaApurada Apurada, decimal Digitado, decimal? PrimeiraContagem, bool PreenchidoAutomatico = false)
 {
     public decimal Diferenca => Digitado - Apurada.Calculado;
 }
@@ -52,6 +56,9 @@ public sealed record FechamentoConferido(
     public decimal TotalCalculado => Formas.Sum(f => f.Apurada.Calculado);
 
     public decimal TotalDigitado => Formas.Sum(f => f.Digitado);
+
+    /// <summary>O total que o operador contou de fato (sem as formas preenchidas pelo sistema): o do relatório cego.</summary>
+    public decimal TotalContadoPeloOperador => Formas.Where(f => !f.PreenchidoAutomatico).Sum(f => f.Digitado);
 
     /// <summary>O dinheiro contado (a primeira linha, a de Dinheiro).</summary>
     public decimal DinheiroDigitado => Formas[0].Digitado;
@@ -176,6 +183,19 @@ public sealed class FechamentoCego
 
     public IReadOnlyList<FormaApurada> Formas => _apuracao.Formas;
 
+    /// <summary>As formas que o operador conta (a tela mostra só estas): todas menos as <see cref="PreenchidaSozinha"/>.</summary>
+    public IReadOnlyList<FormaApurada> FormasContadas => [.. _apuracao.Formas.Where(f => !PreenchidaSozinha(f))];
+
+    /// <summary>
+    /// A forma que o sistema preenche com o calculado, sem o operador digitar nem ver (PDV 21.2; F3-B46): o vale, cujo valor
+    /// o caixa sabe com certeza (o papel do uso parcial fica com o cliente, nada vai para a gaveta).
+    /// </summary>
+    public static bool PreenchidaSozinha(FormaApurada forma)
+    {
+        ArgumentNullException.ThrowIfNull(forma);
+        return forma.Forma.TipoForma == "vale";
+    }
+
     public bool Recontou => _primeira is not null;
 
     /// <summary>A primeira contagem, depois da recontagem (nula antes dela).</summary>
@@ -217,7 +237,8 @@ public sealed class FechamentoCego
         var contagem = new Dictionary<Guid, decimal>();
         foreach (var forma in Formas)
         {
-            var valor = valores.TryGetValue(forma.Forma.Id, out var v) ? v : 0m;
+            // A forma preenchida pelo sistema (o vale) fica com o calculado, o que quer que venha da tela.
+            var valor = PreenchidaSozinha(forma) ? forma.Calculado : valores.TryGetValue(forma.Forma.Id, out var v) ? v : 0m;
             if (valor < 0m || valor > ValorMaximo || !Arredondamento.CabeEm(valor, Arredondamento.CasasDinheiro))
             {
                 throw new RegraNegocioException($"Valor contado inválido em {forma.Forma.Descricao}: informe de 0,00 a 9.999.999,99.");
@@ -277,7 +298,9 @@ public sealed class FechamentoCego
         }
 
         var formas = Formas
-            .Select(f => new FormaContada(f, Digitado(f.Forma.Id), _primeira is null ? null : _primeira.GetValueOrDefault(f.Forma.Id)))
+            .Select(f => new FormaContada(
+                f, PreenchidaSozinha(f) ? f.Calculado : Digitado(f.Forma.Id), _primeira is null ? null : _primeira.GetValueOrDefault(f.Forma.Id),
+                PreenchidaSozinha(f)))
             .ToList();
         return new FechamentoConferido(formas, zeraCaixa, texto, Recontou, Regras.FechamentoCego);
     }

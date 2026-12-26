@@ -162,6 +162,10 @@ public static class Inicializacao
         servicos.AddSingleton<IConsultaOutrasLojas>(sp => new ConsultaOutrasLojasHttp(
             sp.GetRequiredService<IClienteSync>(), sp.GetRequiredService<IServicoSincronizacao>(),
             sp.GetRequiredService<ILogger<ConsultaOutrasLojasHttp>>()));
+        // O vale como pagamento (F3-B46): o espelho com o saldo estimado e as tentativas, e as consultas online da reserva (F3-B45).
+        servicos.AddSingleton(sp => new RepositorioVales(sp.GetRequiredService<FabricaPdvDb>(), sp.GetRequiredService<RelogioCorrigido>()));
+        servicos.AddSingleton(sp => new ConsultasOnline(
+            sp.GetRequiredService<IClienteSync>(), sp.GetRequiredService<IServicoSincronizacao>(), log: sp.GetRequiredService<ILogger<ConsultasOnline>>()));
         // Imagens do catálogo (F2-B45; SYNC 6.12): o cache local com o sha256 conferido, sob demanda, e o descarte LRU de
         // 500 MB; a foto no painel do item (`pdv.exibe_foto_produto`, padrão desligado) desde o F3-B24.
         servicos.AddSingleton(sp => new CacheImagens(

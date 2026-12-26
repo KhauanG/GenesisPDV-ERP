@@ -2048,6 +2048,23 @@ corpo do PR-17.
 - **Pronto:** um vale emitido pela API de teste paga parte de uma venda online e offline, o saldo restante sai no cupom, e cancelar essa
   venda devolve o saldo ao vale sem tirar dinheiro da gaveta.
 - **Depende de:** F3-B41, F3-B42, F3-B45.
+- **[Feito (F3-B46)]** README do PDV › decisão 132; migração EF `20261226054522_TrocasVales` (só local, sem volta de
+  cursor); Drizzle: nenhuma; sem chave nova para ligar o vale (as duas chaves `pdv.vale_exige_online` e
+  `pdv.vale_exige_conferencia`, que já existiam na nuvem, entram no `ChavesConfiguracao` e no catálogo da Central). Num só
+  commit (não precisou do corte em dois). Padrões até a confirmação do dono (decisão 132): o estimado desconta também os
+  pagamentos em vale das vendas abertas; a utilização nasce no commit da finalização e o `estorno_utilizacao` local no
+  cancelamento; as adiadas liberadas entram no começo de cada página de qualquer fluxo; o vencido liberado vira a linha
+  `forma_pagamento` de `liberacoes`; o mesmo vale uma vez por venda; a finalização com vale sem a v3 é recusada; a venda
+  aberta com vale não se cancela inteira; no fechamento, o vale nem aparece para digitar e sai do relatório cego impresso;
+  no cupom, hífen no lugar do travessão (página 860). Além do plano: o `reservas_vale_em_uso` do heartbeat (SYNC 21.1),
+  que a nuvem já aplicava desde o F3-B45. Ficaram para os blocos seguintes: a reserva da venda suspensa ou abandonada sem o
+  Esc expira pelo prazo da nuvem (liberação de melhor esforço). Cobertura: o caminho online pelo serviço do caixa está em
+  `ValeOnlineTelasTests` (com a nuvem dublê: a reserva com os 4 dígitos, o 422, o 409, o 429, a reserva sem resposta que
+  segue pelo espelho com o id tentado, `pdv.vale_exige_online`, o 5º erro com a auditoria e a liberação, o vencido); o
+  `ConsultasOnlineTests` (Sync) cobre só o cliente HTTP das rotas; o espelho, o portão da v3 e o fechamento, em
+  `ValeCaixaTelasTests`. Correções da revisão: online vale o menor entre a nuvem e o estimado; o pedido acima do saldo
+  paga o saldo (`RegrasVale.ValorSugerido`); a reserva sem resposta mantém o id tentado; a linha adiada é a base do
+  estimado até a próxima página; a situação lê `utilizado` (o status real); o `vale_id` sai nulo na v1/v2.
 
 #### F3-B47 – Troca e devolução no caixa (Ctrl+T) e o vale impresso (PDV 19.3, 23)
 - **Tamanho:** G · **Rigor:** completo (dinheiro, estoque, permissões)

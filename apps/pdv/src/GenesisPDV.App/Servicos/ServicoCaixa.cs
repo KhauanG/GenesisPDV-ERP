@@ -488,7 +488,7 @@ public sealed class ServicoCaixa(
             ValorCalculado = f.Apurada.Calculado,
             ValorDigitado = f.Digitado,
             QuantidadePagamentos = f.Apurada.QuantidadePagamentos,
-            PreenchidoAutomatico = false,
+            PreenchidoAutomatico = f.PreenchidoAutomatico,
             ValorPrimeiraContagem = f.PrimeiraContagem,
         }).ToList();
         MovimentoCaixaRegistro? sangria = null;

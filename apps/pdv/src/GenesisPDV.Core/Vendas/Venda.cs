@@ -3164,6 +3164,8 @@ public sealed class Venda
     /// o <c>autorizado_por_id</c> do pagamento e uma linha de <c>liberacoes</c> (<c>pix_manual</c> ou
     /// <c>forma_pagamento</c>), no último passo da operação atômica. Com a <paramref name="oferta"/> aceita
     /// (<see cref="PreverPromocaoDaForma"/>), a promoção da forma entra junto com o pagamento, que tem de quitar a venda.
+    /// O <paramref name="vale"/> é o vale-troca já lido e conferido pelo serviço (16.11; F3-B46): obrigatório na forma
+    /// <c>vale</c>, paga no máximo o saldo dele e o que falta, sem troco, e uma vez só por venda.
     /// </summary>
     public PagamentoVenda LancarPagamento(
         FormaPagamentoInfo forma,
@@ -3172,10 +3174,31 @@ public sealed class Venda
         DetalhePagamento? detalhe = null,
         ConfirmacaoPix? pix = null,
         Liberacao? liberacao = null,
-        OfertaFormaPagamento? oferta = null) =>
+        OfertaFormaPagamento? oferta = null,
+        Vales.ValeParaPagamento? vale = null) =>
         Atomico(() =>
         {
             var d = detalhe ?? DetalhePagamento.Vazio;
+            if (forma.Fluxo == FluxoPagamento.Vale)
+            {
+                if (vale is null)
+                {
+                    throw new RegraNegocioException("Leia ou digite o código do vale (VC…).");
+                }
+
+                if (PagamentosAtivos.Any(p => p.ValeId == vale.Id))
+                {
+                    throw new RegraNegocioException($"O vale {vale.Codigo} já está nesta venda.");
+                }
+
+                Vales.RegrasVale.ValidarValor(valorInformado, vale.Saldo, Falta);
+                d = d with { ValeId = vale.Id };
+            }
+            else if (vale is not null || d.ValeId is not null)
+            {
+                throw new RegraNegocioException($"A forma {forma.Descricao} não recebe vale.");
+            }
+
             if (liberacao is not null)
             {
                 if (string.IsNullOrWhiteSpace(liberacao.Motivo) || liberacao.Motivo.Trim().Length > MotivoLiberacaoMaximo)
@@ -3191,7 +3214,7 @@ public sealed class Venda
                 AplicarOferta(oferta, forma, d.Parcelas);
             }
 
-            var pagamento = LancarPagamentoInterno(forma, valorInformado, agora, d, pix);
+            var pagamento = LancarPagamentoInterno(forma, valorInformado, agora, d, pix, vale?.PagamentoVendaId);
             if (oferta is not null && Falta > 0m)
             {
                 throw new RegraNegocioException($"O desconto de {forma.Descricao} vale só com a venda inteira paga nela: falta R$ {NumeroBr.Dinheiro(Falta)}.");
@@ -3208,7 +3231,7 @@ public sealed class Venda
         });
 
     private PagamentoVenda LancarPagamentoInterno(
-        FormaPagamentoInfo forma, decimal valorInformado, DateTimeOffset agora, DetalhePagamento detalhe, ConfirmacaoPix? pix)
+        FormaPagamentoInfo forma, decimal valorInformado, DateTimeOffset agora, DetalhePagamento detalhe, ConfirmacaoPix? pix, Guid? idReservado = null)
     {
         ExigirStatus(StatusVenda.EmPagamento, "lançar pagamento");
         if (detalhe.Parcelas <= 1)
@@ -3240,7 +3263,13 @@ public sealed class Venda
             throw new RegraNegocioException("Confirme o PIX no app do banco da loja (nome de quem pagou e horário).");
         }
 
-        var id = IdGerador.Novo();
+        // O pagamento em vale com reserva online usa o id da reserva (F3-B46), sem repetir um que a venda já tem.
+        if (idReservado is { } reservado && _pagamentos.Any(p => p.Id == reservado))
+        {
+            throw new RegraNegocioException("Esta reserva do vale já foi usada: leia o vale de novo.");
+        }
+
+        var id = idReservado ?? IdGerador.Novo();
         if (pix is not null)
         {
             var cobranca = new CobrancaPixVenda(IdGerador.Novo(), pix.Txid, valor, pix.QrcodePayload, pix.PagaEm, pix.PagadorNome, id);
@@ -3270,6 +3299,12 @@ public sealed class Venda
         Recalcular(promocoes: ModoPromocoes.Manter);
         return pagamento;
     }
+
+    /// <summary>
+    /// Os pagamentos em vale ativos (16.11; F3-B46): a reserva online de cada um, o <c>movimentos_vale</c> da utilização
+    /// na finalização e o <c>venda.finalizada</c> v3 obrigatório.
+    /// </summary>
+    public IEnumerable<PagamentoVenda> PagamentosEmVale => PagamentosAtivos.Where(p => p.ValeId is not null);
 
     /// <summary>Del na tela de pagamento: livre para dinheiro/POS/PIX manual (fica gravado como cancelado).</summary>
     public void RemoverPagamento(int sequencia) => Atomico(() =>
