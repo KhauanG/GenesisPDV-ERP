@@ -6285,7 +6285,19 @@ reimpresso continua o original, com o número do caixa.
        ou sem a venda de origem (D224: o Encarregado tem, o Supervisor de caixa não); `pdv.troca.devolver_dinheiro` no
        dinheiro (D91). Quem libera precisa ter **todas** as que faltam ao operador, senão "Liberação negada" (decisão de
        implementação: uma liberação só, sem pedir um PIN por permissão); a liberação grava a auditoria `liberacao` com o
-       motivo.
+       motivo. **A busca da venda também pede `pdv.troca.realizar`** (revisão de segurança D63 do PR-26: pelo CPF/CNPJ, a
+       busca trazia o histórico de compras da pessoa, de todas as lojas, a quem não tem a permissão de troca): o Enter da
+       busca (o cupom, o número ou o CPF/CNPJ) pede antes a liberação de quem a tem. A tela guarda essa liberação só
+       para a busca daquele texto e, na gravação, só para a `pdv.troca.realizar` da venda achada por ela
+       (`LiberacaoCobreTroca`: o PIN uma vez só na troca comum). Fora do prazo, sem a venda de origem ou em dinheiro, a
+       gravação pede **outra** liberação, com "Troca de R$ …", porque o supervisor da busca não viu o valor nem a
+       resolução; outro texto na busca pede outra liberação, e o Enter vazio (sem a venda de origem) a descarta. O serviço confere de novo na busca pelo CPF/CNPJ
+       (`LocalizarVendasTrocaAsync` com a liberação; sem ela, "sem permissão") e a busca liberada grava a auditoria
+       `liberacao` (entidade `trocas`) com o documento **mascarado** (`***.444.777-**`). A consulta em si fica na
+       auditoria `consulta_cliente` que a nuvem já grava: a ação é **só do servidor** (`ACOES_AUDITORIA_SO_SERVIDOR`), e o
+       caixa não inventa uma ação nova (o caixa antigo e a nuvem não a conheceriam); a busca só deste caixa pelo operador
+       com a permissão não grava auditoria local. A 2ª via (o `VC…` na busca, `pdv.documento.reimprimir`) e o Enter
+       vazio (sem a venda de origem, que pede as permissões na gravação) ficam fora desse portão.
      - **Localizar** (`LocalizarVendasTrocaAsync`): o `CT…` com o DV (`CodigoVale.ConferirCupomTroca`), o número de exibição
        `L01-C02-000123`, o número simples ou o CPF/CNPJ válido do cliente; primeiro no banco local (as vendas deste caixa;
        pelo CPF/CNPJ, as com o documento na nota ou do cliente cadastrado com ele, `VendasPorDocumentoAsync`, só com a
@@ -6313,8 +6325,21 @@ reimpresso continua o original, com o número do caixa.
        sai impresso (não há saldo), e a venda paga com ele **não se cancela no caixa**
        (`MensagemVendaComCreditoSemVale`, reconferida na transação do cancelamento): pelo ERP, que cancela o vale e emite
        outro (sem "gerar novos dígitos", D226). Com queda de energia antes da impressão, vale a regra do vale perdido
-       (cancelar e emitir outro, F3-B48/F3-B50). A venda suspensa com o crédito
-       não tem tratamento próprio (o vale sai na próxima troca ou no fechamento; decisão de implementação). O 404
+       (cancelar e emitir outro, F3-B48/F3-B50). **O papel nunca sai com mais que o saldo livre** (revisão de segurança
+       D63 do PR-26): toda impressão do crédito (`ImprimirCreditoPendenteAsync`) usa o menor entre o resto calculado e o
+       saldo estimado do vale (`RepositorioVales.SaldoEstimadoAsync`, que já desconta os pagamentos das vendas abertas e
+       suspensas deste caixa com ele), e o resto 0 não sai. Antes, a venda suspensa paga com o crédito deixava o vale ao
+       portador com o valor inteiro no Ctrl+T, no F11 › C, no fechamento ou na saída, e outro caixa sem internet o
+       aceitaria. A alternativa (segurar o crédito na memória enquanto houver venda suspensa com ele) foi descartada: a
+       saída do app e a troca seguinte precisam imprimir de qualquer jeito, e seriam mais caminhos para conferir. Se a
+       venda suspensa for cancelada depois, o saldo dela volta ao vale na nuvem, mas o papel mostra o livre da hora da
+       impressão (ou nenhum, com tudo na suspensa): o vale sem papel se cancela e se emite outro (F11 › C › 3 ou ERP ›
+       Vales). O que ficou retido vira aviso ao operador (`MensagemCreditoEmParteNaSuspensa`, `MensagemCreditoTodoNaSuspensa`)
+       no Ctrl+T, no F11 › C, na troca seguinte e no fechamento; na saída do app, a mensagem diz o valor impresso
+       ("com o saldo livre (R$ …)") ou que nada saiu. O **Del do pagamento** com o vale de uma troca deste caixa que nunca
+       entrou na fila de impressão (e que não é mais o crédito na memória) avisa que o valor voltou a um vale sem papel nem
+       dígitos (`MensagemCreditoSemPapelRemovido`). O Del não é recusado: a venda suspensa precisa sair para o caixa
+       fechar, e o cancelamento no caixa exige a remoção do pagamento em vale antes. O 404
        com detalhes da nuvem para o vale ainda local cai no espelho **só** com o `troca.registrada` dele a caminho
        (pendente, enviando ou em erro temporário); a troca recusada pela nuvem, ou o vale que não é daqui, continua "Vale …
        não encontrado". A `pdv.vale_exige_online` não barra o vale do crédito deste operador (o caixa acabou de emiti-lo).
@@ -6362,7 +6387,12 @@ reimpresso continua o original, com o número do caixa.
      cancelamento; o diálogo com o cliente pelo campo Cliente e a liberação, o CPF achando a venda daqui sem nuvem, sem
      origem só vale (Ctrl+3 recusado, Insert com o teto) e a 2ª via pelo `VC…`; os dígitos fora do log e do pacote de
      suporte; dinheiro com a liberação e a saída da gaveta; sem origem só vale, o
-     Supervisor negado e o Encarregado liberando; o Ctrl+T com e sem o recurso); `TrocaOnlineTelasTests` (com a nuvem
+     Supervisor negado e o Encarregado liberando; o Ctrl+T com e sem o recurso; da revisão D63 do PR-26: a busca pelo
+     CPF sem `pdv.troca.realizar` recusada no serviço, a liberação pedida antes da busca, a auditoria com o documento
+     mascarado e a gravação com a mesma liberação; a liberação da busca que não serve à troca sem a venda de origem nem à
+     devolução em dinheiro, que pedem outra com o valor; e o crédito usado na venda suspensa impresso só com o saldo
+     livre, ou não impresso quando todo comprometido, com o aviso, a mensagem da saída e o Del avisando do vale sem
+     papel); `TrocaOnlineTelasTests` (com a nuvem
      dublê: o devolvido da nuvem na conta da troca e o cancelamento barrado; a venda cancelada no ERP; sem resposta e o 404
      da API antiga seguindo com o aviso, sem barrar o cancelamento; a nuvem mais a troca daqui ainda não enviada; o vale
      novo no 404 só com a troca a caminho; sem resposta, a projeção total zerando e a parcial avisando). A auditoria grava a entidade `trocas` (o rótulo
@@ -6420,7 +6450,13 @@ reimpresso continua o original, com o número do caixa.
        o saldo é o menor entre o da nuvem e o estimado) e o `vale.cancelado` v1 (o objeto `vales` com as colunas do
        cancelamento e o `saldo_local_antes`; dependência do vale e da troca a caminho). `cancelado_por` é quem liberou, ou
        o operador; o `usuario_id` do envelope e o do movimento `cancelamento` são o operador que executou (SYNC 7.3), e
-       com a liberação os dois aparecem na nuvem.
+       com a liberação os dois aparecem na nuvem. **O vale em uso não se cancela** (revisão de segurança D63 do PR-26):
+       com a nuvem respondendo e uma reserva ativa (o `disponivel` menor que o `saldo`: o vale numa venda aberta ou
+       suspensa de outro caixa, ou deste, que ainda vai virar uso), a leitura e a gravação recusam com "O vale … está em
+       uso agora (…): tente de novo depois que essa venda terminar." (`MensagemValeEmUso`); a gravação consulta a nuvem
+       de novo, porque a reserva pode aparecer enquanto o operador digita o motivo. Antes, o cancelamento pelo saldo e o
+       vale substituto davam o valor duas vezes (a mercadoria no outro caixa e o vale novo). Sem a nuvem, segue a regra
+       de sempre: o saldo estimado pelo caixa, com o aviso "Sem conexão", só para o vale emitido aqui nesta sessão.
      - **O vale perdido** (o "Pronto" do bloco): cancelado com saldo e com a emissão disponível, a tela abre em seguida a
        emissão de um vale novo **com o saldo e o motivo "Substitui o vale VC…"** já preenchidos (Enter emite; Esc
        desiste). Sem "gerar novos dígitos" para o mesmo vale (D226).
@@ -6451,7 +6487,8 @@ reimpresso continua o original, com o número do caixa.
      o resgate online pela reserva, liberada só depois da confirmação, e a reserva sem resposta recusada pela chave e
      pelos dígitos, com a tentada solta; o avulso ainda subindo pelo espelho no 404, no resgate e no pagamento, com a
      venda dependente do vale, e "não encontrado" depois de recusado; o cancelado aqui recusado no pagamento online
-     antes de a nuvem aplicar, e o já cancelado no ERP; o limite da gaveta, a validade que virou desde a leitura e o
+     antes de a nuvem aplicar, e o já cancelado no ERP; o vale com reserva ativa na nuvem recusado na leitura e na
+     gravação do cancelamento, sem movimento nem evento, e cancelado depois que a reserva sai; o limite da gaveta, a validade que virou desde a leitura e o
      resumo diário só com o avulso; o vale perdido cancelado e substituído pela tela, recusado no resgate, no
      cancelamento e no pagamento, e o do ERP fora do cancelamento; as permissões, a liberação, o "Liberação negada" e o
      operador no movimento e no envelope do cancelamento; antes do anúncio nada existe, e só com o `vale.emitido` só a

@@ -2118,10 +2118,19 @@ corpo do PR-17.
   `conteudo` do vale é apagado também na abertura do caixa (o de mais de 7 dias) e a 2ª via vai como trabalho `vale_2via`;
   a liberação exige que quem libera tenha todas as permissões que faltam; a devolução em dinheiro confere o dinheiro na
   gaveta; o crédito da troca imediata fica só na memória. Decisões de implementação (sem pergunta nova ao dono): a lista na busca por
-  CPF/CNPJ, `Ctrl+1/2/3` para a resolução, a liberação com todas as permissões e a venda suspensa com o crédito sem
-  tratamento próprio. Com o `Ctrl+T` na ordem padrão, o `Ctrl+L` sai da barra (fica na tecla e no F1). Testes: `TrocaTests`,
+  CPF/CNPJ, `Ctrl+1/2/3` para a resolução e a liberação com todas as permissões (a venda suspensa com o crédito, que
+  ficava sem tratamento próprio, foi revista na revisão D63 do PR-26, abaixo). Com o `Ctrl+T` na ordem padrão, o `Ctrl+L` sai da barra (fica na tecla e no F1). Testes: `TrocaTests`,
   `LayoutValeTests`, `ContratoTrocaTests`, `TrocaDadosTests`, `RecuperacaoTests`, `TrocaCaixaTelasTests`,
   `TrocaOnlineTelasTests` (a consulta do estado com resposta, sem resposta e na API antiga), `seed-troca-fora-prazo.test.ts`.
+  **Revisão de segurança D63 do PR-26** (decisão 133): a busca da venda no Ctrl+T passa a pedir `pdv.troca.realizar`
+  ou a liberação antes de buscar (a busca liberada pelo CPF/CNPJ grava a auditoria `liberacao` com o documento
+  mascarado; a 2ª via fica fora do portão). Essa liberação vale só para a busca daquele texto e, na gravação, só para a
+  `pdv.troca.realizar` da venda achada: fora do prazo, sem a venda de origem ou em dinheiro, a tela pede outra com
+  "Troca de R$ …" (o supervisor da busca não viu o valor); outro texto na busca ou o Enter vazio a descartam. O vale do
+  crédito da troca imediata nunca sai impresso com mais que o saldo livre (a venda suspensa paga com ele deixa de
+  imprimir o valor inteiro); o que ficou na suspensa vira aviso ao operador (no Ctrl+T, no F11 › C, na troca seguinte e
+  na saída do app, que diz o valor impresso ou que nada saiu), e o Del do pagamento com o vale de uma troca que nunca
+  saiu impresso avisa que o valor voltou a um vale sem papel (cancelar e emitir outro: F11 › C › 3 ou ERP › Vales).
 
 #### F3-B48 – Operações de vale avulsas no caixa (SYNC 9.17) — conforme a F3-Q26
 - **Tamanho:** M · **Rigor:** completo (dinheiro)
@@ -2148,6 +2157,8 @@ corpo do PR-17.
   revisão do bloco: liberá-la logo depois da gravação abria a janela do resgate duplo); o
   cancelamento só do vale deste terminal desde a abertura da sessão, nunca o crédito da troca imediata pendente; depois
   do cancelamento com saldo, a tela já abre a emissão do substituto com o saldo; o comprovante passa a "Vales emitidos:".
+  **Revisão de segurança D63 do PR-26** (decisão 134): com a nuvem respondendo e o vale em uso (reserva ativa), o
+  cancelamento é recusado na leitura e na gravação, em vez de cancelar pelo saldo e oferecer o substituto.
   Testes: `ValeAvulsoTests`, `ContratoValeTests`, `RecuperacaoTests` (os três eventos), `ValeAvulsoTelasTests`.
 
 #### F3-B49 – Cupom de troca, comprovante da troca e crédito do casco em vale (PDV 19.3, 16.11, 10.12; SYNC 9.26)

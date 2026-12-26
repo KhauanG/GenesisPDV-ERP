@@ -299,6 +299,23 @@ public sealed partial class RepositorioCaixa
          select p.Id).AnyAsync(ct);
 
     /// <summary>
+    /// O código do vale quando ele é o de uma troca deste caixa que nunca entrou na fila de impressão (o crédito da troca
+    /// imediata cujo papel não saiu: os dígitos ficaram só na memória); nulo para qualquer outro vale. O pagamento em vale
+    /// removido de uma venda aberta ou suspensa avisa o operador (revisão D63 do PR-26).
+    /// </summary>
+    public async Task<string?> CodigoValeTrocaSemPapelAsync(Guid valeId, CancellationToken ct = default)
+    {
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        if (!await db.Trocas.AsNoTracking().AnyAsync(t => t.ValeId == valeId, ct)
+            || await db.FilaImpressao.AsNoTracking().AnyAsync(f => f.TipoDocumento == TipoDocumentoVale && f.ReferenciaId == valeId, ct))
+        {
+            return null;
+        }
+
+        return await db.Set<ValeRegistro>().AsNoTracking().Where(v => v.Id == valeId).Select(v => v.Codigo).FirstOrDefaultAsync(ct);
+    }
+
+    /// <summary>
     /// As vendas pagas deste caixa com o CPF/CNPJ (sem máscara) na nota ou com o cliente desse documento, das mais novas às
     /// mais velhas (até <paramref name="maximo"/>): a troca pelo documento acha a venda daqui sem a nuvem (PDV 23.1). A fora
     /// do prazo também aparece (a tela pede <c>pdv.troca.fora_prazo</c>, como na nuvem).

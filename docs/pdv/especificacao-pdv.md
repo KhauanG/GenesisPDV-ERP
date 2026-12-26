@@ -3824,7 +3824,14 @@ F3-B47.
   aos poucos soma exatamente o líquido da linha); sem a venda de origem, o teto é o preço atual. O restante da troca
   imediata sai sempre como vale-troca impresso, com o restante como saldo (o "ou dinheiro" fica para quem resgata o vale
   pelo F11, F3-B48). O vale impresso tem o Code128 do código e a 2ª via sai do conteúdo da fila com os mesmos dígitos,
-  até o fechamento da sessão (D226). A venda com troca não se cancela no caixa (D228).
+  até o fechamento da sessão (D226). A venda com troca não se cancela no caixa (D228). A **busca da venda** (o cupom, o
+  número ou o CPF/CNPJ) já pede `pdv.troca.realizar` ou a liberação de quem a tem, antes de buscar (revisão de
+  segurança D63 do PR-26: o CPF/CNPJ traz o histórico de compras da pessoa); a busca liberada grava a auditoria
+  `liberacao` com o documento mascarado. Essa liberação vale na gravação só para a `pdv.troca.realizar` da venda achada:
+  fora do prazo, sem a venda de origem ou em dinheiro, pede outra com o valor da troca. O vale do crédito da troca
+  imediata nunca sai impresso com mais que o saldo livre (o que uma venda aberta ou suspensa deste caixa já lançou com
+  ele não conta; o resto 0 não sai), e o operador é avisado do que ficou na suspensa; o Del do pagamento com o vale de
+  uma troca que nunca saiu impresso avisa que o valor voltou a um vale sem papel (cancelar e emitir outro).
 - **Operações de vale avulsas no caixa** (`F11` › `C`, F3-B48, D97 = F3-Q26 (A); README do PDV ›
   decisão 134), cada uma só com o próprio tipo anunciado (F3-B53) e sem venda aberta:
   - **Emitir** o vale-compra avulso (`pdv.vale.emitir`; `tipo = 'vale_compra'`, `origem_tipo = 'manual'`): valor,
@@ -3836,7 +3843,9 @@ F3-B47.
     `devolucao_troca` **sem** `troca_id`; sobe no `vale.utilizado`.
   - **Cancelar** só o vale emitido neste terminal na sessão aberta (`pdv.troca.realizar`, motivo obrigatório; o resto,
     pelo ERP): o saldo zera e o próximo uso é recusado; sobe no `vale.cancelado`. O **vale perdido** se cancela e se
-    troca por um avulso com o saldo (a tela oferece a emissão na sequência).
+    troca por um avulso com o saldo (a tela oferece a emissão na sequência). Com a nuvem respondendo e o vale **em uso**
+    (reserva ativa: uma venda aberta ou suspensa com ele), o cancelamento é recusado ("tente de novo depois"), na leitura
+    e na gravação (revisão de segurança D63 do PR-26); sem a nuvem, vale o saldo estimado pelo caixa, com o aviso.
   - O avulso entra em `total_vales_emitidos` do fechamento ("Vales emitidos"); o cancelado na mesma sessão sai da soma.
 
 ### 23.3 Critérios de aceite – troca

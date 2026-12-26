@@ -555,7 +555,7 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        // O vale da troca imediata sem a venda seguinte sai antes do fechamento, com o saldo inteiro (F3-B47).
+        // O vale da troca imediata sem a venda seguinte sai antes do fechamento, com o saldo livre (F3-B47).
         if (await ServicoVenda.ImprimirCreditoPendenteAsync(null) is { } avisoVale)
         {
             MostrarMensagem(avisoVale, erro: true);

@@ -35,22 +35,24 @@ public partial class App : Application
                     e.Cancel = true;
                     shell.ErroGlobal = "Há uma venda em andamento: conclua ou cancele (Shift+F4) antes de sair.";
                 }
-                else if (servicoVenda.ImprimirCreditoAoSair(out var impressao))
+                else if (servicoVenda.ImprimirCreditoAoSair(out var mensagem))
                 {
-                    // O crédito da troca imediata (F3-B47) só existe na memória: o vale sai impresso antes, e a saída espera o
-                    // operador entregá-lo e fechar de novo (com a falha da impressora, o aviso dela).
+                    // O crédito da troca imediata (F3-B47) só existe na memória: o vale sai impresso antes, com o saldo livre,
+                    // e a saída espera o operador entregá-lo e fechar de novo. A mensagem final diz o que saiu (o valor, o
+                    // aviso da impressora, ou nada com o crédito todo numa venda suspensa).
                     e.Cancel = true;
-                    shell.ErroGlobal = ServicoVenda.MensagemCreditoAoSair;
-                    _ = impressao.ContinueWith(
+                    shell.ErroGlobal = ServicoVenda.MensagemCreditoAoSairImprimindo;
+                    _ = mensagem.ContinueWith(
                         t =>
                         {
                             if (t.IsFaulted)
                             {
                                 Serilog.Log.Error(t.Exception, "Vale da troca imediata não impresso na saída");
+                                shell.ErroGlobal = "O vale da troca imediata não foi impresso (o erro ficou no log técnico). Feche de novo para sair.";
                             }
-                            else if (t.Result is { } aviso)
+                            else
                             {
-                                shell.ErroGlobal = aviso;
+                                shell.ErroGlobal = t.Result;
                             }
                         },
                         TaskScheduler.FromCurrentSynchronizationContext());

@@ -36,7 +36,8 @@ public sealed record ResultadoTroca(Guid TrocaId, string Resolucao, decimal Valo
 /// <summary>
 /// O crédito da troca imediata (PDV 23.2; F3-B47): o vale que acabou de ser emitido e ainda não saiu impresso. A venda
 /// seguinte paga com ele sem pedir os dígitos (o caixa os tem), e ele sai impresso com o saldo que restar; se a venda
-/// não for concluída, sai com o saldo inteiro. Os dígitos ficam só na memória até a impressão.
+/// não for concluída, sai com o saldo livre (o que nenhuma venda aberta ou suspensa deste caixa lançou com ele). Os
+/// dígitos ficam só na memória até a impressão.
 /// </summary>
 /// <param name="OperadorId">Quem fez a troca: só para ele o caixa manda os dígitos sozinho (outro operador lê o vale impresso).</param>
 public sealed record CreditoTroca(
@@ -72,9 +73,30 @@ public sealed partial class ServicoVenda
     public const string MensagemClienteTrocaSemCadastro =
         "Nenhum cliente cadastrado com este CPF/CNPJ: cadastre pelo F5 › Ins (Novo cliente) numa venda, ou pelo ERP › Pessoas.";
 
-    /// <summary>A saída do app com o crédito da troca imediata ainda na memória: o vale sai impresso antes (F3-B47).</summary>
-    public const string MensagemCreditoAoSair =
-        "O vale da troca imediata ainda não tinha saído: foi impresso agora com o saldo inteiro — entregue ao cliente e feche de novo para sair.";
+    /// <summary>A saída do app com o crédito da troca imediata ainda na memória: a tela mostra isto enquanto o vale sai (F3-B47).</summary>
+    public const string MensagemCreditoAoSairImprimindo = "Imprimindo o vale da troca imediata antes de sair…";
+
+    /// <summary>O vale do crédito impresso na saída do app, com o saldo livre (<paramref name="saldo"/>).</summary>
+    public static string MensagemCreditoAoSair(decimal saldo) =>
+        $"O vale da troca imediata ainda não tinha saído: foi impresso agora com o saldo livre (R$ {NumeroBr.Dinheiro(saldo)}) — entregue ao cliente e feche de novo para sair.";
+
+    /// <summary>
+    /// O crédito da troca imediata que ficou todo em vendas suspensas (ou abertas) deste caixa: nenhum vale sai, e o crédito
+    /// só existe nelas (revisão D63 do PR-26).
+    /// </summary>
+    public const string MensagemCreditoTodoNaSuspensa =
+        "O crédito da troca imediata está todo numa venda suspensa (ou em aberto) deste caixa: nenhum vale foi impresso. Recupere e conclua essa venda; se o cliente desistir, remova o pagamento em vale (Del), cancele o vale e emita outro com o saldo (F11 › C › 3) ou pelo ERP › Vales.";
+
+    /// <summary>Parte do crédito da troca imediata numa venda suspensa: o vale saiu só com o saldo livre.</summary>
+    public static string MensagemCreditoEmParteNaSuspensa(decimal livre, decimal retido) =>
+        $"O vale da troca imediata saiu com o saldo livre (R$ {NumeroBr.Dinheiro(livre)}): R$ {NumeroBr.Dinheiro(retido)} estão numa venda suspensa (ou em aberto) deste caixa e só voltam ao vale com a remoção do pagamento (Del).";
+
+    /// <summary>
+    /// O pagamento removido (Del) com o crédito de uma troca cujo vale não saiu impresso: o valor voltou ao vale, mas o
+    /// cliente não tem o papel nem os dígitos (revisão D63 do PR-26).
+    /// </summary>
+    public static string MensagemCreditoSemPapelRemovido(string codigo) =>
+        $"O valor voltou ao vale {codigo}, mas esse vale da troca não saiu impresso (o cliente não tem o papel nem os dígitos): cancele o vale e emita outro com o saldo (F11 › C › 3) ou pelo ERP › Vales.";
 
     /// <summary>O vale da troca imediata que espera a venda seguinte (nulo sem crédito).</summary>
     public CreditoTroca? CreditoTrocaPendente { get; private set; }
@@ -88,8 +110,21 @@ public sealed partial class ServicoVenda
     /// (<c>L01-C02-000123</c>), o número deste caixa ou o CPF/CNPJ do cliente (até 20: as vendas deste caixa e as da nuvem,
     /// juntas; sem a nuvem, só as daqui). Aqui primeiro; depois a nuvem. A venda deste caixa passa pela consulta do estado
     /// (D222); na lista pelo documento, só pela projeção (a consulta de 3 s por venda prenderia a tela).
+    /// <para>
+    /// Pelo CPF/CNPJ (o histórico de compras de uma pessoa, LGPD), a busca pede <c>pdv.troca.realizar</c> ou a liberação de
+    /// quem a tem (revisão D63 do PR-26; README do PDV › decisão 133): a tela pede antes da busca e o serviço confere de
+    /// novo. A busca liberada grava a auditoria <c>liberacao</c> com o documento mascarado; a consulta em si fica na
+    /// auditoria <c>consulta_cliente</c> que a nuvem grava (a ação é só do servidor: o caixa não a grava).
+    /// </para>
     /// </summary>
-    public async Task<IReadOnlyList<VendaParaTroca>> LocalizarVendasTrocaAsync(string lido, CancellationToken ct = default)
+    public Task<IReadOnlyList<VendaParaTroca>> LocalizarVendasTrocaAsync(string lido, CancellationToken ct) =>
+        LocalizarVendasTrocaAsync(lido, null, ct);
+
+    /// <inheritdoc cref="LocalizarVendasTrocaAsync(string, CancellationToken)"/>
+    /// <param name="liberacao">A liberação de quem tem <c>pdv.troca.realizar</c> (o operador sem ela); a tela a guarda para a
+    /// gravação da troca da venda achada, só quando falta ao operador apenas essa permissão
+    /// (<see cref="LiberacaoCobreTroca"/>).</param>
+    public async Task<IReadOnlyList<VendaParaTroca>> LocalizarVendasTrocaAsync(string lido, LiberacaoConcedida? liberacao, CancellationToken ct = default)
     {
         var texto = (lido ?? string.Empty).Trim();
         if (texto.Length == 0)
@@ -121,6 +156,7 @@ public sealed partial class ServicoVenda
         }
         else if (DocumentoPessoa.Valido(texto) is { } documento)
         {
+            await ExigirPermissaoBuscaPorDocumentoAsync(documento, liberacao, ct);
             filtro = FiltroBuscaVendas.PorCliente(documento, Operador.Id);
             porDocumento = documento;
         }
@@ -186,6 +222,48 @@ public sealed partial class ServicoVenda
 
         return [.. lista.Take(LimiteVendasPorCliente)];
     }
+
+    /// <summary>A permissão que a busca da venda da troca pede ao supervisor antes de buscar, ou nula (o operador tem).</summary>
+    public string? PermissaoParaBuscarTroca() => Operador.Tem(PermissoesPdv.TrocaRealizar) ? null : PermissoesPdv.TrocaRealizar;
+
+    /// <summary>
+    /// A busca pelo CPF/CNPJ (revisão D63 do PR-26): <c>pdv.troca.realizar</c> do operador, ou a liberação de quem a tem, que
+    /// grava a auditoria <c>liberacao</c> com o documento mascarado (nunca o número inteiro).
+    /// </summary>
+    private async Task ExigirPermissaoBuscaPorDocumentoAsync(string documento, LiberacaoConcedida? liberacao, CancellationToken ct)
+    {
+        if (Operador.Tem(PermissoesPdv.TrocaRealizar))
+        {
+            return;
+        }
+
+        if (liberacao is null)
+        {
+            throw new RegraNegocioException(ServicoCaixa.MensagemSemPermissao);
+        }
+
+        if (!liberacao.Supervisor.Tem(PermissoesPdv.TrocaRealizar))
+        {
+            throw new RegraNegocioException($"Liberação negada: {liberacao.Supervisor.Nome} não tem a permissão {PermissoesPdv.TrocaRealizar}.");
+        }
+
+        await terminal.RegistrarAuditoriaAsync("liberacao", Operador.Id, "trocas", null,
+            $"Busca de vendas do cliente {DocumentoMascarado(documento)} para a troca, liberada por {liberacao.Supervisor.Nome}",
+            LocalizacaoTroca, liberacao.Supervisor.Id, ct, liberacao.Motivo);
+    }
+
+    /// <summary>CPF <c>***.456.789-**</c> e CNPJ <c>**.345.678/0001-**</c> (o mesmo da Central › Vendas).</summary>
+    private static string DocumentoMascarado(string documento) => ViewModels.Central.LinhaVendaCentralViewModel.MascararDocumento(documento);
+
+    /// <summary>
+    /// A liberação dada antes da busca (<paramref name="liberacao"/>) serve de novo na gravação só para a
+    /// <c>pdv.troca.realizar</c> da venda achada por ela: o supervisor liberou "buscar a venda", sem ver o valor nem a
+    /// resolução. Quando falta ao operador mais alguma (fora do prazo, sem a venda de origem, em dinheiro), a tela pede uma
+    /// liberação nova com o valor da troca (revisão D63 do PR-26).
+    /// </summary>
+    public bool LiberacaoCobreTroca(VendaParaTroca? venda, string resolucao, LiberacaoConcedida? liberacao) =>
+        liberacao is not null && venda is not null && liberacao.Supervisor.Tem(PermissoesPdv.TrocaRealizar)
+        && PermissoesDaTroca(venda, resolucao).Where(p => !Operador.Tem(p)).SequenceEqual([PermissoesPdv.TrocaRealizar]);
 
     /// <summary>
     /// O cliente da troca (o vale nominal e <c>pdv.vale_exige_cliente_acima</c>): o CPF/CNPJ de um cliente cadastrado, ou o
@@ -261,7 +339,10 @@ public sealed partial class ServicoVenda
         return lista;
     }
 
-    /// <summary>A primeira permissão da troca que o operador não tem (a tela pede a liberação por ela), ou nula.</summary>
+    /// <summary>
+    /// A primeira permissão da troca que o operador não tem (a tela pede a liberação por ela), ou nula. O supervisor da
+    /// liberação precisa de todas as que faltam (a gravação confere).
+    /// </summary>
     public string? PermissaoParaTrocar(VendaParaTroca? venda, string resolucao) =>
         PermissoesDaTroca(venda, resolucao).FirstOrDefault(p => !Operador.Tem(p));
 
@@ -287,7 +368,7 @@ public sealed partial class ServicoVenda
         var aberta = sessao.SessaoCaixa ?? throw new RegraNegocioException(RepositorioCaixa.MensagemSemSessao);
         var lojaId = sessao.Identidade?.LojaId ?? aberta.LojaId;
         var avisos = new List<string>();
-        // Uma troca imediata anterior sem a venda seguinte: o vale dela sai agora com o saldo inteiro.
+        // Uma troca imediata anterior sem a venda seguinte: o vale dela sai agora com o saldo livre.
         if (await ImprimirCreditoPendenteAsync(null, ct) is { } avisoCredito)
         {
             avisos.Add(avisoCredito);
@@ -420,9 +501,42 @@ public sealed partial class ServicoVenda
 
     /// <summary>
     /// Imprime o vale do crédito da troca imediata que ficou sem uso (a venda cancelada ou não concluída, a sessão que fecha,
-    /// outro Ctrl+T) com o saldo inteiro, ou com <paramref name="saldo"/>; sem crédito, nada. Devolve o aviso da impressora.
+    /// outro Ctrl+T) com o saldo livre, ou com <paramref name="saldo"/>; sem crédito, nada. Devolve os avisos (a impressora,
+    /// o crédito retido numa venda suspensa) ou nulo.
+    /// <para>
+    /// Nunca com mais que o saldo livre (revisão D63 do PR-26; README do PDV › decisão 133): o saldo estimado do vale
+    /// (<see cref="RepositorioVales.SaldoEstimadoAsync"/>) já desconta o que as vendas abertas e suspensas deste caixa
+    /// lançaram com ele, e o papel sai com o menor dos dois (o resto 0 não sai). Sem isso, a venda suspensa paga com o
+    /// crédito deixava um vale ao portador com o valor inteiro, que outro caixa sem internet aceitaria. O que ficou retido
+    /// vira o aviso ao operador (<see cref="MensagemCreditoTodoNaSuspensa"/>, <see cref="MensagemCreditoEmParteNaSuspensa"/>).
+    /// </para>
     /// </summary>
     public async Task<string?> ImprimirCreditoPendenteAsync(decimal? saldo, CancellationToken ct = default)
+    {
+        if (await ImprimirCreditoAsync(saldo, ct) is not { } r)
+        {
+            return null;
+        }
+
+        var avisos = new List<string>();
+        if (r.Retido > 0m)
+        {
+            avisos.Add(r.Impresso > 0m ? MensagemCreditoEmParteNaSuspensa(r.Impresso, r.Retido) : MensagemCreditoTodoNaSuspensa);
+        }
+
+        if (r.AvisoImpressora is { } aviso)
+        {
+            avisos.Add(aviso);
+        }
+
+        return avisos.Count == 0 ? null : string.Join(" ", avisos);
+    }
+
+    /// <summary>
+    /// O vale do crédito pendente (ver <see cref="ImprimirCreditoPendenteAsync"/>): o valor impresso (0 = nada saiu), o que
+    /// ficou retido em vendas abertas ou suspensas deste caixa e o aviso da impressora; nulo sem crédito.
+    /// </summary>
+    private async Task<(decimal Impresso, decimal Retido, string? AvisoImpressora)?> ImprimirCreditoAsync(decimal? saldo, CancellationToken ct)
     {
         if (CreditoTrocaPendente is not { } credito)
         {
@@ -430,25 +544,43 @@ public sealed partial class ServicoVenda
         }
 
         CreditoTrocaPendente = null;
-        var resto = saldo ?? credito.Valor;
-        return resto > 0m ? await ImprimirValeAsync(credito, resto, ct) : null;
+        var pedido = Math.Max(0m, saldo ?? credito.Valor);
+        var resto = pedido;
+        if (vales is not null && await vales.SaldoEstimadoAsync(credito.ValeId, ct) is { } livre)
+        {
+            resto = Math.Max(0m, Math.Min(resto, livre));
+        }
+
+        var aviso = resto > 0m ? await ImprimirValeAsync(credito, resto, ct) : null;
+        return (resto, pedido - resto, aviso);
     }
 
     /// <summary>
     /// A saída do app (Alt+F4, a atualização) com o crédito da troca imediata ainda na memória: o vale sai impresso agora,
-    /// com o saldo inteiro (os dígitos só existem aqui; sem isso, se perderiam com o processo). Falso sem crédito (a saída
-    /// segue); verdadeiro = a tela segura a saída e mostra <see cref="MensagemCreditoAoSair"/> (ou o aviso da impressora).
+    /// com o saldo livre (os dígitos só existem aqui; sem isso, se perderiam com o processo). Falso sem crédito (a saída
+    /// segue); verdadeiro = a tela segura a saída, mostra <see cref="MensagemCreditoAoSairImprimindo"/> e depois a
+    /// <paramref name="mensagem"/>: o aviso da impressora, o vale impresso com o saldo livre
+    /// (<see cref="MensagemCreditoAoSair"/>) ou, com o crédito todo numa venda suspensa, que nada saiu
+    /// (<see cref="MensagemCreditoTodoNaSuspensa"/>).
     /// </summary>
-    public bool ImprimirCreditoAoSair(out Task<string?> impressao)
+    public bool ImprimirCreditoAoSair(out Task<string> mensagem)
     {
         if (CreditoTrocaPendente is null)
         {
-            impressao = Task.FromResult<string?>(null);
+            mensagem = Task.FromResult(string.Empty);
             return false;
         }
 
-        impressao = ImprimirCreditoPendenteAsync(null);
+        mensagem = MensagemAoSairAsync();
         return true;
+
+        async Task<string> MensagemAoSairAsync()
+        {
+            var (impresso, _, avisoImpressora) = await ImprimirCreditoAsync(null, CancellationToken.None) ?? default;
+            return impresso > 0m
+                ? avisoImpressora ?? MensagemCreditoAoSair(impresso)
+                : MensagemCreditoTodoNaSuspensa + " Feche de novo para sair.";
+        }
     }
 
     /// <summary>A permissão que a 2ª via do vale pede ao supervisor, ou nula (o operador tem).</summary>

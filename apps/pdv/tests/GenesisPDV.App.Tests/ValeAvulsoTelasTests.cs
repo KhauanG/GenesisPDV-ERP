@@ -494,6 +494,45 @@ public class ValeAvulsoTelasTests
     }
 
     [AvaloniaFact]
+    public async Task Vale_em_uso_em_outro_caixa_nao_se_cancela_pelo_saldo_nem_oferece_o_substituto()
+    {
+        var nuvem = new ClienteSyncVales();
+        using var pdv = await AmbienteUi.IniciarAsync(ajustar: ClienteSyncVales.Registrar(nuvem));
+        await pdv.AtivarDemonstracaoELogarAsync("2", "4321", "100");
+        await ValeCaixaTelasTests.PrepararAsync(pdv);
+        var servico = Servico(pdv);
+        var emitido = await servico.EmitirValeAvulsoAsync(new PedidoValeAvulso(50m, "Cortesia", null), null, Ct);
+        var validade = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(30).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        RespostaConsultaVale Nuvem(string reservado, string disponivel) =>
+            new("2026-12-26T12:00:00.000Z", emitido.ValeId, emitido.Codigo, "vale_compra", "ativo", "50.00", reservado, disponivel, validade, 2, ExigeConferencia: true);
+
+        // Revisão D63 do PR-26 ("vale perdido"): outro caixa reservou o vale (a venda dele em andamento). O saldo da nuvem
+        // ainda é 50, mas o cancelamento por ele, seguido do vale substituto, daria o valor duas vezes: recusa.
+        nuvem.Consulta = _ => Nuvem("50.00", "0.00");
+        Assert.Equal(ServicoVenda.MensagemValeEmUso(emitido.Codigo),
+            (await Assert.ThrowsAsync<RegraNegocioException>(() => servico.ConsultarValeCancelamentoAsync(emitido.Codigo, Ct))).Message);
+
+        // A reserva que aparece depois da leitura (o operador digitando o motivo) também recusa, na gravação.
+        nuvem.Consulta = _ => Nuvem("0.00", "50.00");
+        var lido = await servico.ConsultarValeCancelamentoAsync(emitido.Codigo, Ct);
+        Assert.Equal(50m, lido.Vale.Saldo);
+        nuvem.Consulta = _ => Nuvem("20.00", "30.00");
+        Assert.Equal(ServicoVenda.MensagemValeEmUso(emitido.Codigo),
+            (await Assert.ThrowsAsync<RegraNegocioException>(() => servico.CancelarValeAsync(lido, "Cliente perdeu o vale", null, Ct))).Message);
+        await using (var db = Banco(pdv))
+        {
+            Assert.False(await db.MovimentosVale.AnyAsync(m => m.Tipo == TipoMovimentoVale.Cancelamento, Ct));
+            Assert.False(await db.EventosSaida.AnyAsync(e => e.Tipo == "vale.cancelado", Ct));
+        }
+
+        Assert.Equal(50m, await pdv.Servicos.GetRequiredService<RepositorioVales>().SaldoEstimadoAsync(emitido.ValeId, Ct));
+
+        // A reserva saiu (a venda do outro caixa foi cancelada): cancela pelo saldo, e o substituto leva só o que saiu.
+        nuvem.Consulta = _ => Nuvem("0.00", "50.00");
+        Assert.Equal(50m, (await servico.CancelarValeAsync(lido, "Cliente perdeu o vale", null, Ct)).Valor);
+    }
+
+    [AvaloniaFact]
     public async Task Resgate_respeita_o_dinheiro_da_gaveta_e_a_validade_do_momento_e_o_resumo_diario_conta_o_avulso()
     {
         using var pdv = await AmbienteUi.IniciarAsync();

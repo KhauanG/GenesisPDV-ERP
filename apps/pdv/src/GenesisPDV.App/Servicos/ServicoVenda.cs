@@ -2300,9 +2300,13 @@ public sealed partial class ServicoVenda(
 
     /// <summary>
     /// Del na tela de pagamento. Remover o pagamento parcelado volta os preços e o tipo do <c>F8</c> (PDV 11.2; F3-B18), com a
-    /// auditoria <c>tipo_preco_alterado</c> no mesmo commit.
+    /// auditoria <c>tipo_preco_alterado</c> no mesmo commit. Devolve o aviso ao operador, ou nulo: o pagamento com o crédito
+    /// de uma troca cujo vale não saiu impresso (e que não é mais o crédito na memória: o papel saiu só com o saldo livre,
+    /// ou não saiu) devolve o valor a um vale sem papel nem dígitos (<see cref="MensagemCreditoSemPapelRemovido"/>; revisão
+    /// D63 do PR-26). O Del não é recusado: a venda suspensa precisa sair para o caixa fechar, e o vale sem papel se cancela
+    /// e se emite outro.
     /// </summary>
-    public async Task RemoverPagamentoAsync(int sequencia, CancellationToken ct = default)
+    public async Task<string?> RemoverPagamentoAsync(int sequencia, CancellationToken ct = default)
     {
         var tipoAntes = Atual?.TipoPreco;
         var totalAntes = Atual?.Total ?? 0m;
@@ -2321,7 +2325,14 @@ public sealed partial class ServicoVenda(
         if (emVale is { ValeId: { } valeId })
         {
             await LiberarReservaValeAsync(valeId, emVale.Id, ct);
+            if (CreditoTrocaPendente?.ValeId != valeId && await repositorioCaixa.CodigoValeTrocaSemPapelAsync(valeId, ct) is { } codigo)
+            {
+                log.LogWarning("Pagamento com o crédito da troca removido: o vale {Codigo} não saiu impresso", codigo);
+                return MensagemCreditoSemPapelRemovido(codigo);
+            }
         }
+
+        return null;
     }
 
     /// <summary>Lança dinheiro na forma Dinheiro da loja (a primeira do tipo); quitado o total, finaliza.</summary>
@@ -2818,7 +2829,7 @@ public sealed partial class ServicoVenda(
         Atual = null;
         _semEstoqueLiberados.Clear();
         AvisoEstoque = null;
-        // A venda da troca imediata não concluída: o vale sai com o saldo inteiro (F3-B47).
+        // A venda da troca imediata não concluída: o vale sai com o saldo livre (F3-B47).
         if (await ImprimirCreditoPendenteAsync(null, ct) is { } avisoVale)
         {
             log.LogWarning("Vale da troca imediata: {Aviso}", avisoVale);

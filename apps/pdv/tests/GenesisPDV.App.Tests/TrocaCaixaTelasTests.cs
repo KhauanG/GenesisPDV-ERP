@@ -398,6 +398,12 @@ public class TrocaCaixaTelasTests
         return [.. conteudos.Select(RenderizadorEscPos.RenderizarTexto)];
     }
 
+    /// <summary>O CARLOS (master, o usuário "2" da demonstração).</summary>
+    private static readonly Guid Carlos = Guid.Parse("019a0003-0000-7000-8000-000000000002");
+
+    private static LiberacaoConcedida LiberacaoDoCarlos() =>
+        new(new Operador(Carlos, 2, "carlos", "CARLOS", 100m, Master: true), "Cliente sem o cupom", DateTimeOffset.UtcNow);
+
     private static async Task<Guid> ValeDaTrocaAsync(AmbienteUi pdv, Guid trocaId)
     {
         await using var db = Banco(pdv);
@@ -443,7 +449,7 @@ public class TrocaCaixaTelasTests
         Assert.False(servico.ImprimirCreditoAoSair(out _));
         var segunda = await servico.RegistrarTrocaAsync(Pedido(await LocalizarAsync(pdv, venda), 1m, ResolucaoTroca.TrocaImediata), null, Ct);
         Assert.True(servico.ImprimirCreditoAoSair(out var aoSair));
-        Assert.Null(await aoSair);
+        Assert.Equal(ServicoVenda.MensagemCreditoAoSair(segunda.Valor), await aoSair);
         Assert.Null(servico.CreditoTrocaPendente);
         Assert.Single(await ValesImpressosAsync(pdv, await ValeDaTrocaAsync(pdv, segunda.TrocaId)));
 
@@ -507,7 +513,7 @@ public class TrocaCaixaTelasTests
         await servico.IniciarPagamentoAsync(Ct);
         var dinheiro = Assert.Single(await servico.FormasPagamentoAsync(Ct), f => f.TipoForma == "dinheiro");
         var comCpf = (await servico.LancarPagamentoAsync(dinheiro, servico.Atual!.Falta, ct: Ct))!;
-        var porCpf = Assert.Single(await servico.LocalizarVendasTrocaAsync("111.444.777-35", Ct));
+        var porCpf = Assert.Single(await servico.LocalizarVendasTrocaAsync("111.444.777-35", LiberacaoDoCarlos(), Ct));
         Assert.Equal(comCpf.Venda.Id, porCpf.Venda.VendaId);
         Assert.Contains("Sem resposta da nuvem", porCpf.Aviso, StringComparison.Ordinal);
 
@@ -517,7 +523,17 @@ public class TrocaCaixaTelasTests
         var dialogo = Assert.IsType<DialogoTrocaViewModel>(venda.Dialogo);
         dialogo.Busca = semCliente.Venda.NumeroExibicao;
         pdv.Tecla(Key.Enter);
+        // Revisão D63 do PR-26: sem pdv.troca.realizar, a liberação vem antes da busca, e a gravação usa a mesma.
+        await pdv.EsperarFocoAsync("CampoSupervisor");
+        var liberacao = Assert.IsType<DialogoLiberacaoViewModel>(venda.Dialogo);
+        Assert.Equal(PermissoesPdv.TrocaRealizar, liberacao.Pedido.Permissao);
+        Assert.Null(dialogo.Origem);
+        liberacao.Pedido.Usuario = "2";
+        liberacao.Pedido.Pin = "4321";
+        liberacao.Pedido.Motivo = "Troca do cliente";
+        pdv.Tecla(Key.Enter);
         await pdv.EsperarAsync(() => dialogo.Origem is not null, $"venda escolhida ({dialogo.Erro})");
+        Assert.Same(dialogo, venda.Dialogo);
         Assert.Equal("Sem cliente identificado", dialogo.ClienteTexto);
         dialogo.Linhas[0].Quantidade = "1";
         dialogo.ResolucaoCommand.Execute(ResolucaoTroca.ValeTroca);
@@ -527,20 +543,14 @@ public class TrocaCaixaTelasTests
         Assert.Contains("campo Cliente", RegrasTroca.Mensagem(RecusaTroca.ClienteObrigatorio), StringComparison.Ordinal);
         dialogo.Cliente = "529.982.247-25";
         await dialogo.ConfirmarCommand.ExecuteAsync(null);
-        await pdv.EsperarFocoAsync("CampoSupervisor");
+        // A liberação da busca cobre a gravação: sem o PIN de novo.
+        await pdv.EsperarAsync(() => venda.Dialogo is null, $"troca registrada ({dialogo.Erro})");
         Assert.Equal(("Cliente: JOAO CLIENTE", (Guid?)cliente), (dialogo.ClienteTexto, dialogo.ClienteId));
-        var liberacao = Assert.IsType<DialogoLiberacaoViewModel>(venda.Dialogo);
-        Assert.Equal(PermissoesPdv.TrocaRealizar, liberacao.Pedido.Permissao);
-        liberacao.Pedido.Usuario = "2";
-        liberacao.Pedido.Pin = "4321";
-        liberacao.Pedido.Motivo = "Troca do cliente";
-        pdv.Tecla(Key.Enter);
-        await pdv.EsperarAsync(() => venda.Dialogo is null, "troca registrada");
         Guid valeId;
         await using (var db = Banco(pdv))
         {
             var troca = await db.Trocas.AsNoTracking().SingleAsync(Ct);
-            Assert.Equal((Guid?)cliente, troca.ClienteId);
+            Assert.Equal(((Guid?)cliente, (Guid?)Carlos), (troca.ClienteId, troca.AutorizadoPorId));
             valeId = troca.ValeId!.Value;
         }
 
@@ -586,6 +596,218 @@ public class TrocaCaixaTelasTests
         await pdv.EsperarAsync(() => venda.Dialogo is null, $"2ª via ({segundaVia.Erro})");
         await using var depois = Banco(pdv);
         Assert.True(await depois.FilaImpressao.AnyAsync(f => f.TipoDocumento == RepositorioCaixa.TipoDocumentoValeSegundaVia && f.ReferenciaId == valeId, Ct));
+    }
+
+    /// <summary>A linha "Saldo:" do vale impresso.</summary>
+    private static string SaldoImpresso(string vale) =>
+        vale.Split('\n').Select(l => l.Trim()).Single(l => l.StartsWith("Saldo:", StringComparison.Ordinal))["Saldo:".Length..].Trim();
+
+    [AvaloniaFact]
+    public async Task Credito_da_troca_imediata_usado_em_venda_suspensa_sai_impresso_so_com_o_saldo_livre()
+    {
+        using var pdv = await AmbienteUi.IniciarAsync();
+        var venda = await pdv.AtivarDemonstracaoELogarAsync("2", "4321");
+        await ValeCaixaTelasTests.PrepararAsync(pdv);
+        await venda.RecarregarAtalhosAsync();
+        var servico = Servico(pdv);
+        var origem = await VenderAsync(pdv);
+
+        // 1) Revisão D63 do PR-26: a troca imediata, a venda nova paga em parte com o crédito e suspensa. O Ctrl+T seguinte
+        // imprime o vale do crédito só com o saldo livre (o que a suspensa lançou com ele não está livre).
+        await servico.RegistrarTrocaAsync(Pedido(await LocalizarAsync(pdv, origem), 1m, ResolucaoTroca.TrocaImediata), null, Ct);
+        var credito = Assert.IsType<CreditoTroca>(servico.CreditoTrocaPendente);
+        await pdv.EntrarCodigoAsync("0044");
+        await pdv.EntrarCodigoAsync("0044");
+        await servico.IniciarPagamentoAsync(Ct);
+        var forma = Assert.Single(await servico.FormasPagamentoAsync(Ct), f => f.Id == ValeCaixaTelasTests.FormaVale);
+        var parte = decimal.Round(credito.Valor * 0.3m, 2);
+        await servico.LancarPagamentoAsync(forma, parte, vale: await servico.PrepararValeAsync(forma, credito.Codigo, null, parte, Ct), ct: Ct);
+        await servico.SuspenderAsync(Ct);
+        Assert.NotNull(servico.CreditoTrocaPendente);
+        pdv.Tecla(Key.T, RawInputModifiers.Control);
+        await pdv.EsperarAsync(() => venda.Dialogo is DialogoTrocaViewModel, "diálogo da troca");
+        Assert.Null(servico.CreditoTrocaPendente);
+        var impresso = Assert.Single(await ValesImpressosAsync(pdv, credito.ValeId));
+        Assert.Equal($"R$ {Core.Numeros.NumeroBr.Dinheiro(credito.Valor - parte)}", SaldoImpresso(impresso));
+        // O operador fica sabendo do que ficou na suspensa.
+        Assert.Equal(ServicoVenda.MensagemCreditoEmParteNaSuspensa(credito.Valor - parte, parte), venda.Mensagem);
+        pdv.Tecla(Key.Escape);
+        await pdv.EsperarAsync(() => venda.Dialogo is null, "troca fechada");
+
+        // A suspensa recuperada: o Del do pagamento com o vale que já saiu impresso não avisa nada, e a venda se cancela.
+        await servico.RecuperarSuspensaAsync(Assert.Single(await servico.SuspensasAsync(Ct)).Id, ct: Ct);
+        Assert.Null(await servico.RemoverPagamentoAsync(servico.Atual!.PagamentosEmVale.Single().Sequencia, Ct));
+        await servico.CancelarVendaAsync("Cliente desistiu da compra nova", Ct);
+
+        // 2) Todo o crédito na venda suspensa: nada sai impresso (o resto 0 não sai), nem na saída do app, que diz isso.
+        await servico.RegistrarTrocaAsync(Pedido(await LocalizarAsync(pdv, origem), 1m, ResolucaoTroca.TrocaImediata), null, Ct);
+        var todo = Assert.IsType<CreditoTroca>(servico.CreditoTrocaPendente);
+        await pdv.EntrarCodigoAsync("0044");
+        await pdv.EntrarCodigoAsync("0044");
+        await servico.IniciarPagamentoAsync(Ct);
+        await servico.LancarPagamentoAsync(forma, todo.Valor, vale: await servico.PrepararValeAsync(forma, todo.Codigo, null, todo.Valor, Ct), ct: Ct);
+        await servico.SuspenderAsync(Ct);
+        Assert.True(servico.ImprimirCreditoAoSair(out var aoSair));
+        Assert.Equal(ServicoVenda.MensagemCreditoTodoNaSuspensa + " Feche de novo para sair.", await aoSair);
+        Assert.Null(servico.CreditoTrocaPendente);
+        Assert.Empty(await ValesImpressosAsync(pdv, todo.ValeId));
+
+        // A suspensa recuperada: o Del devolve o crédito a um vale sem papel nem dígitos, e o operador é avisado (o
+        // cancelamento do vale e a emissão de outro resolvem); depois a venda se cancela e o caixa pode fechar.
+        await servico.RecuperarSuspensaAsync(Assert.Single(await servico.SuspensasAsync(Ct)).Id, ct: Ct);
+        Assert.Equal(ServicoVenda.MensagemCreditoSemPapelRemovido(todo.Codigo),
+            await servico.RemoverPagamentoAsync(servico.Atual!.PagamentosEmVale.Single().Sequencia, Ct));
+        await servico.CancelarVendaAsync("Cliente desistiu da compra nova", Ct);
+        Assert.Empty(await servico.SuspensasAsync(Ct));
+        Assert.Empty(await ValesImpressosAsync(pdv, todo.ValeId));
+    }
+
+    [AvaloniaFact]
+    public async Task Liberacao_da_busca_vale_so_para_a_troca_da_venda_achada_e_o_resto_pede_outra_com_o_valor()
+    {
+        using var pdv = await AmbienteUi.IniciarAsync();
+        // A MARIA (perfil Operador) não tem pdv.troca.realizar nem pdv.troca.devolver_dinheiro (revisão D63 do PR-26).
+        var venda = await pdv.AtivarDemonstracaoELogarAsync();
+        await ValeCaixaTelasTests.PrepararAsync(pdv);
+        var origem = await VenderAsync(pdv);
+
+        async Task<DialogoTrocaViewModel> AbrirAsync()
+        {
+            pdv.Tecla(Key.T, RawInputModifiers.Control);
+            await pdv.EsperarFocoAsync("CampoBuscaTroca");
+            return Assert.IsType<DialogoTrocaViewModel>(venda.Dialogo);
+        }
+
+        async Task LiberarAsync(DialogoTrocaViewModel dialogo, string permissao, string acao)
+        {
+            await pdv.EsperarFocoAsync("CampoSupervisor");
+            var liberacao = Assert.IsType<DialogoLiberacaoViewModel>(venda.Dialogo);
+            Assert.Equal(permissao, liberacao.Pedido.Permissao);
+            Assert.Contains(acao, liberacao.Titulo, StringComparison.Ordinal);
+            (liberacao.Pedido.Usuario, liberacao.Pedido.Pin, liberacao.Pedido.Motivo) = ("2", "4321", "Troca do cliente");
+            pdv.Tecla(Key.Enter);
+            await pdv.EsperarAsync(() => ReferenceEquals(venda.Dialogo, dialogo), "de volta à troca");
+        }
+
+        async Task<int> TrocasAsync()
+        {
+            await using var db = Banco(pdv);
+            return await db.Trocas.CountAsync(Ct);
+        }
+
+        // 1) A busca liberada que não acha nada, depois o Enter vazio (sem a venda de origem) e o Ins: a gravação não usa a
+        // liberação da busca (o supervisor não viu o valor), pede outra com "Troca de R$ …" e nada é gravado sem ela.
+        var semOrigem = await AbrirAsync();
+        semOrigem.Busca = "999999";
+        pdv.Tecla(Key.Enter);
+        await LiberarAsync(semOrigem, PermissoesPdv.TrocaRealizar, "buscar a venda");
+        await pdv.EsperarAsync(() => semOrigem.Erro is not null, "busca sem resultado");
+        Assert.True(semOrigem is { Origem: null, SemOrigem: false });
+        semOrigem.Busca = string.Empty;
+        await semOrigem.ConfirmarCommand.ExecuteAsync(null);
+        Assert.True(semOrigem.SemOrigem);
+        semOrigem.CodigoProduto = "0044";
+        await semOrigem.IncluirProdutoCommand.ExecuteAsync(null);
+        semOrigem.Motivo = "Produto com defeito";
+        await semOrigem.ConfirmarCommand.ExecuteAsync(null);
+        await pdv.EsperarFocoAsync("CampoSupervisor");
+        var pedido = Assert.IsType<DialogoLiberacaoViewModel>(venda.Dialogo);
+        Assert.Contains("Troca de R$", pedido.Titulo, StringComparison.Ordinal);
+        Assert.Equal(0, await TrocasAsync());
+        pdv.Tecla(Key.Escape);
+        await pdv.EsperarAsync(() => ReferenceEquals(venda.Dialogo, semOrigem), "de volta à troca");
+        await semOrigem.CancelarCommand.ExecuteAsync(null);
+        await pdv.EsperarAsync(() => venda.Dialogo is null, "troca fechada");
+
+        // 2) Outro texto na busca depois da busca liberada pede outra liberação; com a venda achada, a devolução em dinheiro
+        // (pdv.troca.devolver_dinheiro) também pede outra, com o valor, e só ela grava.
+        var emDinheiro = await AbrirAsync();
+        emDinheiro.Busca = "999999";
+        pdv.Tecla(Key.Enter);
+        await LiberarAsync(emDinheiro, PermissoesPdv.TrocaRealizar, "buscar a venda");
+        await pdv.EsperarAsync(() => emDinheiro.Erro is not null, "busca sem resultado");
+        emDinheiro.Busca = origem.Venda.NumeroExibicao;
+        pdv.Tecla(Key.Enter);
+        await LiberarAsync(emDinheiro, PermissoesPdv.TrocaRealizar, "buscar a venda");
+        await pdv.EsperarAsync(() => emDinheiro.Origem is not null, $"venda achada ({emDinheiro.Erro})");
+        emDinheiro.Linhas[0].Quantidade = "1";
+        emDinheiro.ResolucaoCommand.Execute(ResolucaoTroca.Dinheiro);
+        emDinheiro.Motivo = "Produto com defeito";
+        await emDinheiro.ConfirmarCommand.ExecuteAsync(null);
+        Assert.Equal(0, await TrocasAsync());
+        var valor = Core.Numeros.NumeroBr.Dinheiro(emDinheiro.Linhas[0].Valor);
+        await pdv.EsperarFocoAsync("CampoSupervisor");
+        var dinheiro = Assert.IsType<DialogoLiberacaoViewModel>(venda.Dialogo);
+        Assert.Contains($"Troca de R$ {valor}", dinheiro.Titulo, StringComparison.Ordinal);
+        (dinheiro.Pedido.Usuario, dinheiro.Pedido.Pin, dinheiro.Pedido.Motivo) = ("2", "4321", "Cliente quer o dinheiro");
+        pdv.Tecla(Key.Enter);
+        await pdv.EsperarAsync(() => venda.Dialogo is null, $"troca registrada ({emDinheiro.Erro})");
+        await using var depois = Banco(pdv);
+        var troca = await depois.Trocas.AsNoTracking().SingleAsync(Ct);
+        Assert.Equal((ResolucaoTroca.Dinheiro, (Guid?)Carlos), (troca.Resolucao, troca.AutorizadoPorId));
+        Assert.Contains(await depois.LogAuditoriaLocal.AsNoTracking().Where(a => a.Acao == "liberacao" && a.RegistroId == troca.Id).Select(a => a.Descricao ?? string.Empty).ToListAsync(Ct),
+            d => d.StartsWith($"Troca de R$ {valor}", StringComparison.Ordinal));
+    }
+
+    [AvaloniaFact]
+    public async Task Busca_pelo_cpf_pede_a_permissao_de_troca_antes_de_buscar_e_audita_o_documento_mascarado()
+    {
+        using var pdv = await AmbienteUi.IniciarAsync();
+        // A MARIA (perfil Operador) não tem pdv.troca.realizar (revisão D63 do PR-26).
+        var venda = await pdv.AtivarDemonstracaoELogarAsync();
+        await ValeCaixaTelasTests.PrepararAsync(pdv);
+        var servico = Servico(pdv);
+        await pdv.EntrarCodigoAsync("0044");
+        await servico.IdentificarDocumentoAsync("111.444.777-35", null, Ct);
+        await servico.IniciarPagamentoAsync(Ct);
+        var dinheiro = Assert.Single(await servico.FormasPagamentoAsync(Ct), f => f.TipoForma == "dinheiro");
+        var comCpf = (await servico.LancarPagamentoAsync(dinheiro, servico.Atual!.Falta, ct: Ct))!;
+
+        // O serviço confere de novo: sem a permissão e sem a liberação, ou com a de quem também não a tem, recusa antes de
+        // buscar (nem aqui nem na nuvem).
+        Assert.Equal(ServicoCaixa.MensagemSemPermissao,
+            (await Assert.ThrowsAsync<RegraNegocioException>(() => servico.LocalizarVendasTrocaAsync("111.444.777-35", Ct))).Message);
+        var semTroca = new Operador(Guid.CreateVersion7(), 8, "sup", "SUP", 0m, Permissoes: new HashSet<string>([PermissoesPdv.Supervisor]));
+        Assert.Contains(PermissoesPdv.TrocaRealizar,
+            (await Assert.ThrowsAsync<RegraNegocioException>(() =>
+                servico.LocalizarVendasTrocaAsync("111.444.777-35", new LiberacaoConcedida(semTroca, "x", DateTimeOffset.UtcNow), Ct))).Message,
+            StringComparison.Ordinal);
+
+        // Ctrl+T, o CPF e Enter: a liberação vem antes da busca, e nada foi buscado.
+        pdv.Tecla(Key.T, RawInputModifiers.Control);
+        await pdv.EsperarFocoAsync("CampoBuscaTroca");
+        var dialogo = Assert.IsType<DialogoTrocaViewModel>(venda.Dialogo);
+        dialogo.Busca = "111.444.777-35";
+        pdv.Tecla(Key.Enter);
+        await pdv.EsperarFocoAsync("CampoSupervisor");
+        var liberacao = Assert.IsType<DialogoLiberacaoViewModel>(venda.Dialogo);
+        Assert.Equal(PermissoesPdv.TrocaRealizar, liberacao.Pedido.Permissao);
+        Assert.True(dialogo is { Origem: null, TemVendas: false });
+        liberacao.Pedido.Usuario = "2";
+        liberacao.Pedido.Pin = "4321";
+        liberacao.Pedido.Motivo = "Cliente sem o cupom";
+        pdv.Tecla(Key.Enter);
+        await pdv.EsperarAsync(() => dialogo.Origem is not null, $"venda achada pelo CPF ({dialogo.Erro})");
+        Assert.Equal(comCpf.Venda.Id, dialogo.Origem!.Venda.VendaId);
+
+        // A auditoria da liberação da busca: o documento mascarado, nunca o número inteiro.
+        await using (var db = Banco(pdv))
+        {
+            var auditoria = await db.LogAuditoriaLocal.AsNoTracking().SingleAsync(a => a.Acao == "liberacao" && a.Entidade == "trocas", Ct);
+            Assert.Equal(((Guid?)Carlos, ServicoVenda.LocalizacaoTroca), (auditoria.AutorizadoPorId, auditoria.Localizacao));
+            Assert.Contains("***.444.777-**", auditoria.Descricao, StringComparison.Ordinal);
+            Assert.DoesNotContain("11144477735", auditoria.Descricao, StringComparison.Ordinal);
+            Assert.DoesNotContain("111.444.777-35", auditoria.Descricao, StringComparison.Ordinal);
+        }
+
+        // A gravação usa a mesma liberação (o PIN uma vez só).
+        dialogo.Linhas[0].Quantidade = "1";
+        dialogo.ResolucaoCommand.Execute(ResolucaoTroca.ValeTroca);
+        dialogo.Motivo = "Produto com defeito";
+        await dialogo.ConfirmarCommand.ExecuteAsync(null);
+        await pdv.EsperarAsync(() => venda.Dialogo is null, $"troca registrada ({dialogo.Erro})");
+        await using var depois = Banco(pdv);
+        Assert.Equal((Guid?)Carlos, (await depois.Trocas.AsNoTracking().SingleAsync(Ct)).AutorizadoPorId);
     }
 
     /// <summary>O log técnico do teste: cada mensagem formatada (com a exceção), de todas as categorias.</summary>

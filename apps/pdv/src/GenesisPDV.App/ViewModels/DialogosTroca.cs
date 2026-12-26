@@ -154,6 +154,17 @@ public sealed partial class DialogoTrocaViewModel(VendaViewModel venda) : Dialog
     /// <summary>O texto do campo Cliente já resolvido (o Enter seguinte não busca de novo).</summary>
     private string? _clienteResolvido;
 
+    /// <summary>
+    /// A liberação de quem tem <c>pdv.troca.realizar</c>, pedida antes da busca para o operador sem ela (revisão D63 do
+    /// PR-26). Vale só para a busca de <see cref="_buscaLiberada"/> e, na gravação, só para a <c>pdv.troca.realizar</c> da
+    /// venda achada (<see cref="ServicoVenda.LiberacaoCobreTroca"/>): fora do prazo, sem a venda de origem ou em dinheiro, a
+    /// tela pede outra com o valor. Outro texto na busca, ou o Enter vazio (sem a venda de origem), a descarta.
+    /// </summary>
+    private LiberacaoConcedida? _liberacao;
+
+    /// <summary>O texto da busca que a <see cref="_liberacao"/> liberou.</summary>
+    private string? _buscaLiberada;
+
     // Sem a venda de origem: o produto, a quantidade e o valor de cada linha que entra (Ins).
     [ObservableProperty]
     public partial string CodigoProduto { get; set; } = string.Empty;
@@ -235,28 +246,40 @@ public sealed partial class DialogoTrocaViewModel(VendaViewModel venda) : Dialog
 
             if (string.IsNullOrWhiteSpace(Busca))
             {
+                // A liberação da busca não vale para a troca sem a venda de origem (pede a dela, com o valor, na gravação).
+                (_liberacao, _buscaLiberada) = (null, null);
                 SemOrigem = true;
                 (TrocaImediata, Vale, Dinheiro) = (false, true, false);
                 Aviso = "Sem a venda de origem: só vale, com o preço atual como teto (pede a permissão de troca fora do prazo).";
                 return;
             }
 
-            var achadas = await servico.LocalizarVendasTrocaAsync(Busca);
-            if (achadas.Count == 1)
+            // Revisão D63 do PR-26: a busca (o CPF/CNPJ traz o histórico de compras da pessoa) pede pdv.troca.realizar ou a
+            // liberação de quem a tem, antes de buscar; outro documento pede outra liberação.
+            if (_liberacao is not null && _buscaLiberada != Busca.Trim())
             {
-                await EscolherAsync(achadas[0]);
+                (_liberacao, _buscaLiberada) = (null, null);
+            }
+
+            if (_liberacao is null && servico.PermissaoParaBuscarTroca() is { } permissaoBusca)
+            {
+                var buscada = Busca.Trim();
+                Venda.PedirLiberacao(permissaoBusca, "Troca de produtos (buscar a venda)",
+                    async concedida =>
+                    {
+                        (_liberacao, _buscaLiberada) = (concedida, buscada);
+                        Venda.AbrirDialogo(this);
+                        await Executar(BuscarAsync);
+                    },
+                    aoDesistir: () =>
+                    {
+                        Venda.AbrirDialogo(this);
+                        return Task.CompletedTask;
+                    });
                 return;
             }
 
-            Vendas.Clear();
-            foreach (var v in achadas)
-            {
-                Vendas.Add(new LinhaVendaTrocaViewModel(v));
-            }
-
-            VendaSelecionada = Vendas[0];
-            TemVendas = true;
-            Aviso = "Mais de uma venda: escolha uma e Enter.";
+            await BuscarAsync();
             return;
         }
 
@@ -270,6 +293,14 @@ public sealed partial class DialogoTrocaViewModel(VendaViewModel venda) : Dialog
             return;
         }
 
+        if (servico.LiberacaoCobreTroca(Origem, pedido.Resolucao, _liberacao))
+        {
+            // Só falta ao operador a pdv.troca.realizar da venda achada pela busca liberada (a gravação grava a auditoria).
+            await RegistrarAsync(pedido, _liberacao);
+            return;
+        }
+
+        // Fora do prazo, sem a venda de origem ou em dinheiro: uma liberação nova, com o valor, de quem tem tudo o que falta.
         var valor = itens.Sum(i => i.ValorTotal);
         Venda.PedirLiberacao(permissao, $"Troca de R$ {NumeroBr.Dinheiro(valor)}", concedida => RegistrarAsync(pedido, concedida),
             aoDesistir: () =>
@@ -277,6 +308,27 @@ public sealed partial class DialogoTrocaViewModel(VendaViewModel venda) : Dialog
                 Venda.AbrirDialogo(this);
                 return Task.CompletedTask;
             });
+    }
+
+    /// <summary>A busca pelo cupom, o número ou o CPF/CNPJ (com a liberação dada antes, se o operador não tem a permissão).</summary>
+    private async Task BuscarAsync()
+    {
+        var achadas = await Venda.ServicoVenda.LocalizarVendasTrocaAsync(Busca, _liberacao);
+        if (achadas.Count == 1)
+        {
+            await EscolherAsync(achadas[0]);
+            return;
+        }
+
+        Vendas.Clear();
+        foreach (var v in achadas)
+        {
+            Vendas.Add(new LinhaVendaTrocaViewModel(v));
+        }
+
+        VendaSelecionada = Vendas[0];
+        TemVendas = true;
+        Aviso = "Mais de uma venda: escolha uma e Enter.";
     }
 
     /// <summary>

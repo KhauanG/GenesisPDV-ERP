@@ -396,26 +396,42 @@ public sealed partial class ServicoVenda
             throw new RegraNegocioException(RegrasValeAvulso.Mensagem(recusa, local));
         }
 
-        var vale = local;
-        string? aviso = null;
-        var consulta = consultasOnline is null ? ResultadoOnline<RespostaConsultaVale>.SemResposta : await consultasOnline.ConsultarValeAsync(codigo, ct);
-        if (consulta.Resposta is { } online && online.Id == local.Id)
+        var (vale, aviso) = await ConferirCancelamentoNaNuvemAsync(local, ct);
+        var (troca, _) = await ValeACaminhoAsync(vale.Id, ct);
+        return new ValeParaCancelar(vale with { Saldo = Math.Max(0m, vale.Saldo) }, troca, aviso);
+    }
+
+    /// <summary>O vale em uso agora (a reserva ativa na nuvem): o cancelamento espera (revisão D63 do PR-26).</summary>
+    public static string MensagemValeEmUso(string codigo) =>
+        $"O vale {codigo} está em uso agora (numa venda aberta ou suspensa, em outro caixa ou neste): tente de novo depois que essa venda terminar.";
+
+    /// <summary>
+    /// O cancelamento pela nuvem: o vale que ela já cancelou não se cancela de novo; com reserva ativa (o disponível menor
+    /// que o saldo: o vale em uso numa venda aberta ou suspensa de outro caixa, que ainda vai virar uso), o cancelamento é
+    /// recusado (revisão D63 do PR-26; README do PDV › decisão 134): cancelar pelo saldo e emitir o substituto daria o
+    /// valor duas vezes (a mercadoria no outro caixa e o vale novo). Sem reserva, o saldo é o menor entre o da nuvem e o
+    /// estimado. Sem a nuvem, segue a regra de sempre: o estimado pelo caixa, com o aviso (o vale emitido aqui nesta sessão).
+    /// </summary>
+    private async Task<(ValeAvulsoNoCaixa Vale, string? Aviso)> ConferirCancelamentoNaNuvemAsync(ValeAvulsoNoCaixa vale, CancellationToken ct)
+    {
+        var consulta = consultasOnline is null ? ResultadoOnline<RespostaConsultaVale>.SemResposta : await consultasOnline.ConsultarValeAsync(vale.Codigo, ct);
+        if (consulta.Resposta is { } online && online.Id == vale.Id)
         {
             if (online.Status == StatusVale.Cancelado)
             {
-                throw new RegraNegocioException($"Vale {codigo} já cancelado (no ERP).");
+                throw new RegraNegocioException($"Vale {vale.Codigo} já cancelado (no ERP).");
             }
 
-            // O saldo da nuvem (o disponível desconta a reserva de outro caixa, que ainda pode não virar uso).
-            vale = vale with { Saldo = Math.Min(vale.Saldo, DinheiroDoProtocolo(online.Saldo)) };
-        }
-        else if (consulta.Indisponivel)
-        {
-            aviso = $"Sem conexão: saldo estimado pelo caixa, R$ {NumeroBr.Dinheiro(vale.Saldo)}.";
+            var saldoNuvem = DinheiroDoProtocolo(online.Saldo);
+            if (DinheiroDoProtocolo(online.Disponivel) < saldoNuvem)
+            {
+                throw new RegraNegocioException(MensagemValeEmUso(vale.Codigo));
+            }
+
+            return (vale with { Saldo = Math.Min(vale.Saldo, saldoNuvem) }, null);
         }
 
-        var (troca, _) = await ValeACaminhoAsync(vale.Id, ct);
-        return new ValeParaCancelar(vale with { Saldo = Math.Max(0m, vale.Saldo) }, troca, aviso);
+        return (vale, consulta.Indisponivel ? $"Sem conexão: saldo estimado pelo caixa, R$ {NumeroBr.Dinheiro(vale.Saldo)}." : null);
     }
 
     /// <summary>
@@ -439,6 +455,11 @@ public sealed partial class ServicoVenda
             // O saldo estimado de agora (um pagamento deste caixa desde a leitura).
             vale = vale with { Saldo = Math.Max(0m, Math.Min(vale.Saldo, atual.Saldo)) };
         }
+
+        // A nuvem de novo (a leitura pode ter sido há minutos): a reserva que apareceu desde então recusa, e o saldo dela
+        // que baixou vale (o substituto sugerido usa só o que este cancelamento tirou).
+        var (conferido, _) = await ConferirCancelamentoNaNuvemAsync(vale, ct);
+        vale = vale with { Saldo = Math.Max(0m, conferido.Saldo) };
 
         var quem = liberacao?.Supervisor.Id ?? Operador.Id;
         var descricao = $"Vale {vale.Codigo} cancelado com saldo de R$ {NumeroBr.Dinheiro(vale.Saldo)}";

@@ -390,8 +390,13 @@ public sealed partial class DialogoPagamentoViewModel : DialogoViewModel
         }
 
         // O pagamento com a promoção da forma sai com ela (F3-B36): os itens da tela mudam também.
-        await Venda.ServicoVenda.RemoverPagamentoAsync(ultimo.Sequencia);
+        var aviso = await Venda.ServicoVenda.RemoverPagamentoAsync(ultimo.Sequencia);
         Recarregar();
+        if (aviso is not null)
+        {
+            // O crédito de uma troca cujo vale não saiu impresso voltou ao vale (revisão D63 do PR-26).
+            Erro = aviso;
+        }
     }
 
     protected override async Task AoCancelarAsync()
