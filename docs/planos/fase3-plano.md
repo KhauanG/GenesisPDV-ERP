@@ -1906,6 +1906,14 @@ corpo do PR-17.
   depois cancelado**; troca sem origem em dinheiro aplicada com o alerta; `recalcular-saldos` idêntico em todos.
 - **Pronto:** nenhuma ordem de chegada dá entrada dupla no estoque, e toda devolução em dobro ao cliente abre alerta.
 - **Depende de:** F3-B43.
+- **[Feito (F3-B44)]** README da API › decisão 270; sem migração. A situação da venda de origem se decide com a linha
+  travada (a que chegou ou foi cancelada entre o `preparar` e a trava é lida de novo). A origem desconhecida entra pelo
+  custo médio, sem lote, com o `TROCA_ORIGEM_DESCONHECIDA`; o acerto quando a venda chega fica em
+  `sync/handlers/trocas-acerto.ts` (o handler da venda soma as trocas registradas, grava o devolvido e a devolução, e a
+  projeção desce ao caixa dela; acima do vendido, um `TROCA_ACIMA_DO_VENDIDO` por venda). Na venda cancelada o devolvido
+  também é gravado (a troca seguinte o lê) e só o que passa do vendido entra (D283). O `CANCELAMENTO_DE_VENDA_COM_TROCA`
+  leva o total, a gaveta, o vale, as trocas e o valor em dobro. As linhas novas do `servidor.ts` do e2e continuam para o
+  fim do PR.
 
 #### F3-B45 – Consultas e reservas online de vale, e a busca da venda para a troca (SYNC 14.4, 1.4)
 - **Tamanho:** G · **Rigor:** completo (concorrência, dinheiro, LGPD)

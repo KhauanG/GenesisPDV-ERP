@@ -17,8 +17,11 @@
  *   `pdv.cancelamento_devolve_vazios` (ligada por padrão, decisão do dono D29; desligada, os vazios ficam na
  *   loja, a T24 original). O estorno anterior à contagem de um "Definir" ganha a compensação (15.3), como a venda.
  *   Essa parte do estoque é o núcleo comum de `vendas/estorno-venda.ts` (F3-B10, decisão 228), que o cancelamento
- *   pelo ERP reusa: no item com troca estorna só o vendido menos o devolvido (hoje o devolvido é sempre 0). A
- *   projeção `vendas_status_pdv` que já existir é mantida em dia (`registrarStatusPdv`, SYNC 16.3).
+ *   pelo ERP reusa: no item com troca estorna só o vendido menos o devolvido, e os complementos dele na mesma
+ *   proporção (F3-B44). A venda já trocada que o caixa cancela inteira (o 0.13.0 não lê o `vendas_status_pdv`; o
+ *   0.14.0 pode não o ter recebido) aplica e abre `CANCELAMENTO_DE_VENDA_COM_TROCA` (crítico, D216), com o que o caixa
+ *   devolveu, as trocas e os vales. A projeção `vendas_status_pdv` que já existir é mantida em dia
+ *   (`registrarStatusPdv`, SYNC 16.3).
  *
  * Regras da forma A (SYNC 9.9, 10.4; dono, O6 e O22):
  * - a venda tem de existir na nuvem e ser deste terminal (nunca recebida → `TRANSICAO_INVALIDA`; o `venda.finalizada`
@@ -47,6 +50,9 @@
  *   `AGREGADO_DIVERGENTE`, senão a gaveta sairia em dobro).
  */
 import {
+  ALERTA_CANCELAMENTO_DE_VENDA_COM_TROCA,
+  dec,
+  decTexto,
   formaVendaCancelada,
   payloadVendaCanceladaSchema,
   type EstornoPagamento,
@@ -245,6 +251,8 @@ interface CancelamentoPreparado {
   movimentos: MovimentoDaVenda[];
   /** `pdv.cancelamento_devolve_vazios` da loja do terminal (vai na auditoria). */
   devolveVazios: boolean;
+  /** O `tipo_forma` de cada forma dos `movimentos_caixa` do payload, pelo id em minúsculas (F3-B44: só o dinheiro sai da gaveta). */
+  tiposDasFormas: Map<string, string>;
 }
 
 /** A forma B: o documento conferido e os ids que a nuvem não conhece (F3-B14: os alertas, como no `venda.finalizada`). */
@@ -318,8 +326,8 @@ async function prepararFinalizada(
     ...new Set(p.movimentos_caixa.flatMap((m) => (m.forma_pagamento_id ? [m.forma_pagamento_id] : []))),
   ];
   const { rows: tiposDasFormas } = formas.length
-    ? await tx.execute<{ tipo_forma: string }>(sql`
-        select tipo_forma from formas_pagamento where id = any(${`{${formas.join(',')}}`}::uuid[])`)
+    ? await tx.execute<{ id: string; tipo_forma: string }>(sql`
+        select id, tipo_forma from formas_pagamento where id = any(${`{${formas.join(',')}}`}::uuid[])`)
     : { rows: [] };
   const invalidos = estornosInvalidos(
     p.pagamentos_venda,
@@ -333,7 +341,13 @@ async function prepararFinalizada(
   }
   const devolveVazios = await lerDevolveVazios(tx, terminal.lojaId);
   const movimentos = await movimentosParaEstornar(tx, vendaId, devolveVazios);
-  return { forma: 'finalizada', pagamentos, movimentos, devolveVazios };
+  return {
+    forma: 'finalizada',
+    pagamentos,
+    movimentos,
+    devolveVazios,
+    tiposDasFormas: new Map(tiposDasFormas.map((f) => [minusculo(f.id), f.tipo_forma])),
+  };
 }
 
 // ---------------------------------------------------------------- forma A: aplicar
@@ -530,7 +544,8 @@ async function aplicarFinalizada(
     // A utilização pendente de todo pagamento em vale fecha, também a do transferido (a venda refeita lança a dela).
     comVale,
   );
-  // O devolvido lido com a venda travada (a troca do F3-B43 muda com a mesma trava); hoje é sempre 0.
+  // O devolvido lido com a venda travada (a troca do F3-B43 muda com a mesma trava), com os complementos dos itens
+  // trocados (F3-B44): o estorno é só o vendido menos o devolvido.
   const devolvidos = await quantidadesDevolvidas(tx, vendaId);
   // F3-B39 (D85, D203): o empréstimo de cascos volta junto, sempre, com o saldo do cliente abatido.
   const doc = await estornarEstoqueDaVenda(
@@ -582,6 +597,12 @@ async function aplicarFinalizada(
       .where(and(inArray(cobrancasPix.id, pixOriginais), ne(cobrancasPix.status, 'devolvida')));
   }
   const alertasGerados: string[] = [...doc.comodato.tiposAlertas, ...vales.alertas];
+  // F3-B44 (SYNC 10.4; D216): o caixa que não sabia da troca cancelou a venda inteira e devolveu de novo o que o
+  // cliente já tinha recebido na troca. Aplica (fato consumado) e abre o crítico, com os valores.
+  if (devolvidos.size) {
+    const novo = await alertarCancelamentoComTroca(ctx, p, v, vales.valor, prep.tiposDasFormas);
+    if (novo) alertasGerados.push(ALERTA_CANCELAMENTO_DE_VENDA_COM_TROCA);
+  }
   const pendentes = p.pagamentos_venda.filter((pg) => ESTORNOS_PENDENTES.includes(pg.estorno));
   if (pendentes.length) {
     const novo = await gravarAlerta(tx, {
@@ -636,6 +657,100 @@ async function aplicarFinalizada(
     ...resumoValesEstornados(vales),
     ...(alertasGerados.length ? { alertas: alertasGerados } : {}),
   };
+}
+
+/**
+ * O `CANCELAMENTO_DE_VENDA_COM_TROCA` (crítico, um por venda; SYNC 10.4, D216, F3-B44): o caixa 0.13.0 (que não lê o
+ * `vendas_status_pdv`), ou o 0.14.0 que ainda não o recebeu, cancelou inteira uma venda já trocada. Em `dados`, o que o
+ * caixa devolveu (a gaveta, pelos `estorno_venda` da forma dinheiro, os de outra forma à parte, e o que voltou ao
+ * vale), as trocas (o valor, a resolução e o vale de cada uma), os itens trocados e o valor em dobro a conferir (a soma
+ * das trocas). Devolve se o alerta é novo. Só a linha da forma dinheiro sai da gaveta (SYNC 10.4): o estorno no meio
+ * original (`tef_cancelado`, `pos_cancelado_na_maquininha`, `pix_devolvido_api`, `pix_devolucao_manual`) vem na forma do
+ * cartão ou do PIX e volta ao cliente pela credenciadora ou pelo banco.
+ */
+async function alertarCancelamentoComTroca(
+  ctx: ContextoHandler,
+  p: PayloadVendaCanceladaFinalizada,
+  v: typeof vendas.$inferSelect,
+  valorVoltaAoVale: string | undefined,
+  tiposDasFormas: Map<string, string>,
+): Promise<boolean> {
+  const { tx, terminal } = ctx;
+  const caixa = String(terminal.numeroCaixa).padStart(2, '0');
+  const { rows: trocasDaVenda } = await tx.execute<{
+    id: string;
+    codigo: number | null;
+    resolucao: string;
+    valor_total: string;
+    vale_id: string | null;
+    codigo_vale: string | null;
+    numero_caixa: number;
+    ocorrida_em: string;
+  }>(sql`
+    select tr.id, tr.codigo, tr.resolucao, tr.valor_total::text, tr.vale_id, va.codigo as codigo_vale,
+           tr.numero_caixa, tr.ocorrida_em::text
+      from trocas tr left join vales va on va.id = tr.vale_id
+     where tr.venda_origem_id = ${v.id} and tr.status = 'registrada'
+     order by tr.ocorrida_em, tr.id`);
+  const { rows: itens } = await tx.execute<{ id: string; quantidade: string; devolvida: string }>(sql`
+    select id, quantidade::text, quantidade_devolvida::text as devolvida
+      from itens_venda where venda_id = ${v.id} and quantidade_devolvida > 0 order by sequencia`);
+  const tipoDa = (m: (typeof p.movimentos_caixa)[number]) =>
+    m.forma_pagamento_id ? (tiposDasFormas.get(minusculo(m.forma_pagamento_id)) ?? null) : null;
+  const gaveta = p.movimentos_caixa
+    .filter((m) => tipoDa(m) === 'dinheiro')
+    .reduce((s, m) => s.plus(m.valor), dec(0));
+  const porForma = new Map<
+    string,
+    { forma_pagamento_id: string; tipo_forma: string | null; valor: ReturnType<typeof dec> }
+  >();
+  for (const m of p.movimentos_caixa) {
+    if (tipoDa(m) === 'dinheiro') continue;
+    const forma = minusculoNulo(m.forma_pagamento_id) ?? '';
+    const s = porForma.get(forma) ?? { forma_pagamento_id: forma, tipo_forma: tipoDa(m), valor: dec(0) };
+    porForma.set(forma, { ...s, valor: s.valor.plus(m.valor) });
+  }
+  const trocado = trocasDaVenda.reduce((s, t) => s.plus(t.valor_total), dec(0));
+  const reaisBr = (d: ReturnType<typeof dec>) => reais(decTexto(d, 2));
+  return gravarAlerta(tx, {
+    tipo: ALERTA_CANCELAMENTO_DE_VENDA_COM_TROCA,
+    severidade: 'critico',
+    titulo: `Venda ${v.numeroExibicao}, já trocada, cancelada inteira no caixa ${caixa}`.slice(0, 150),
+    mensagem:
+      `O caixa ${caixa} cancelou inteira a venda ${v.numeroExibicao} (${reais(v.total)}), que já tinha troca de ` +
+      `${reaisBr(trocado)}: o cliente pode ter recebido de novo o que já tinha recebido na troca (em vale ou ` +
+      'dinheiro). O cancelamento foi aplicado, e o estoque estornou só o que não voltou na troca. Confira com o ' +
+      'cliente e o operador a devolução em dobro; antes da primeira troca, todos os caixas da loja precisam estar no ' +
+      'PDV 0.14.0 ou acima.',
+    lojaId: terminal.lojaId,
+    entidade: 'vendas',
+    registroId: v.id,
+    dados: {
+      venda_id: v.id,
+      numero_exibicao: v.numeroExibicao,
+      total: v.total,
+      devolvido_pelo_caixa: {
+        gaveta: decTexto(gaveta, 2),
+        // O que voltou pelo meio original (cartão, PIX): não sai da gaveta.
+        estornos_por_forma: [...porForma.values()].map((f) => ({ ...f, valor: decTexto(f.valor, 2) })),
+        vale: valorVoltaAoVale ?? '0.00',
+        estornos: p.pagamentos_venda.map((pg) => ({ pagamento_venda_id: pg.id, estorno: pg.estorno })),
+      },
+      valor_em_dobro: decTexto(trocado, 2),
+      trocas: trocasDaVenda.map((t) => ({
+        troca_id: t.id,
+        codigo: t.codigo,
+        caixa: String(t.numero_caixa).padStart(2, '0'),
+        resolucao: t.resolucao,
+        valor_total: t.valor_total,
+        vale_id: t.vale_id,
+        codigo_vale: t.codigo_vale,
+        ocorrida_em: t.ocorrida_em,
+      })),
+      itens: itens.map((i) => ({ item_venda_id: i.id, vendido: i.quantidade, devolvido: i.devolvida })),
+    },
+    chaveDeduplicacao: `cancelamento_de_venda_com_troca:${v.id}`,
+  });
 }
 
 /** O que voltou ao vale no cancelamento (F3-B42), para o resultado e a auditoria: só o que aconteceu. */

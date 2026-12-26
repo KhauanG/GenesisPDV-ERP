@@ -74,6 +74,27 @@ describe('quantidadesAEstornar (vendido − devolvido)', () => {
     ).toBe('10.000');
   });
 
+  it('complemento do item trocado (F3-B44): com o vendido e o devolvido do item pai, a mesma proporção', () => {
+    // O movimento do complemento leva o id da linha dele (T4); `quantidadesDevolvidas` o põe no mapa com o pai.
+    const COMPLEMENTO = '0190a000-0000-7000-8000-0000000000cc';
+    const doComplemento = new Map<string, QuantidadesItem>([
+      [ITEM, { quantidade: '2.000', devolvida: '1.000' }],
+      [COMPLEMENTO, { quantidade: '2.000', devolvida: '1.000' }],
+    ]);
+    const molho = movimento('VENDA_PDV', {
+      id: '0190a000-0000-7000-8000-0000000000c1',
+      produto_id: 'molho',
+      documento_item_id: COMPLEMENTO,
+      quantidade: '-2.000',
+    });
+    expect(quantidadeAEstornar(molho, doComplemento)).toBe('1.000');
+    // Sem a linha do complemento no mapa (antes do F3-B44), voltava inteiro.
+    expect(quantidadeAEstornar(molho, devolvidos('2.000', '1.000'))).toBe('2.000');
+    expect(
+      quantidadeAEstornar(molho, new Map([[COMPLEMENTO, { quantidade: '2.000', devolvida: '2.000' }]])),
+    ).toBe('0.000');
+  });
+
   it('item devolvido por inteiro (ou acima, que o CHECK do banco não deixa): nada a estornar', () => {
     expect(quantidadeAEstornar(movimento('VENDA_PDV'), devolvidos('12.000', '12.000'))).toBe('0.000');
     expect(quantidadeAEstornar(movimento('VENDA_PDV'), devolvidos('12.000', '13.000'))).toBe('0.000');

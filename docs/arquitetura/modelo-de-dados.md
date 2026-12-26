@@ -4106,6 +4106,10 @@ Na troca do caixa (`troca.registrada`, F3-B43; SYNC 9.16), a entrada `TROCA_PDV`
 `VENDA_PDV` do item de origem (a parte que o devolvido acumulado ocupa, a mesma conta do estorno do cancelamento) e grava
 `itens_venda.quantidade_devolvida` (limitada ao vendido) e `vendas.devolucao`; `itens_troca.lote_id` é o que o caixa
 informou, nulo quando a nuvem não conhece o lote (`LOTE_DESCONHECIDO`). README da API › decisão 269.
+A troca de uma venda que a nuvem ainda não tem (de outro terminal, F3-B44) entra pelo custo médio, sem lote, e não toca a
+venda; quando ela chega, o handler dela grava a `quantidade_devolvida` (a soma das trocas registradas, limitada ao
+vendido) e o `vendas.devolucao`. Na venda já cancelada, o devolvido é gravado, mas a entrada só vale para o que passa do
+vendido (o estorno já devolveu o resto). README da API › decisão 270.
 
 #### 3.13.2 `vales` (C, ↕) e `movimentos_vale` (D, ↑)
 

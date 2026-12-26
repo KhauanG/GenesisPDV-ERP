@@ -1,8 +1,18 @@
 /**
  * Handler do `troca.registrada` v1 (SYNC 9.16, 10.1; PDV 23; MD 3.13.1; F3-B43; D93, D213, D218, D219), agregado
  * `troca`, aceito e **fora** de `versoes_schema` até o F3-B53 (`anunciada: false`): nenhum caixa instalado grava a troca.
- * Este bloco cobre a troca com a venda de origem conhecida da nuvem (e a sem venda de origem, D92, pelo custo médio);
- * a venda de origem de outro terminal ainda não chegada e a venda já cancelada são do F3-B44 (até lá, recusadas).
+ * Cobre a troca com a venda de origem conhecida da nuvem (F3-B43), a sem venda de origem (D92, pelo custo médio; em
+ * dinheiro, `TROCA_SEM_ORIGEM_EM_DINHEIRO`, D220) e, desde o F3-B44 (README da API › decisão 270), a troca fora da ordem,
+ * que a nuvem sempre aplica (fato consumado, P6):
+ * - **venda de origem ainda desconhecida** (de outro terminal, que a SYNC 8.5 não retém): a mercadoria entra pelo custo
+ *   médio atual, sem lote, como a troca sem venda de origem, e abre `TROCA_ORIGEM_DESCONHECIDA`; a venda, quando chega,
+ *   acerta a `quantidade_devolvida` e o `vendas.devolucao` (`acertarTrocasDaVenda`, `trocas-acerto.ts`). A diferença
+ *   por lote é aceita (D217). A venda que chega entre o `preparar` e a trava é lida de novo no `aplicar` e segue a
+ *   regra da conhecida;
+ * - **venda de origem já cancelada** (pelo ERP ou pelo caixa): a parte financeira (o vale ou o dinheiro) e o devolvido
+ *   do item, **sem** a entrada da quantidade que o estorno do cancelamento já devolveu (só a que passa do vendido, a
+ *   regra da D283, entra), e abre `TROCA_DE_VENDA_CANCELADA` (as linhas sem entrada com o `destino`: a avariada que o
+ *   estorno devolveu ao vendável pede a mudança de tipo no ERP).
  *
  * O que grava, numa transação, com as travas na ordem da SYNC 14.4 (o vale, a venda de origem, as linhas de saldo):
  * - o vale da troca (vale-troca e troca imediata) **dentro** do evento, pela mesma função do `vale.emitido`
@@ -26,6 +36,9 @@
 import {
   ALERTA_TROCA_ACIMA_DO_VENDIDO,
   ALERTA_TROCA_COM_CASCO,
+  ALERTA_TROCA_DE_VENDA_CANCELADA,
+  ALERTA_TROCA_ORIGEM_DESCONHECIDA,
+  ALERTA_TROCA_SEM_ORIGEM_EM_DINHEIRO,
   dec,
   decTexto,
   payloadTrocaRegistradaSchema,
@@ -44,6 +57,7 @@ import { itensTroca, trocas, vales, vendas } from '../../database/empresa/schema
 import { partesDevolvidas } from '../../vendas/estorno-venda.js';
 import { ErroRegraEvento } from '../erros.js';
 import { registrarStatusPdv } from '../status-pdv.js';
+import type { DbEmpresa } from '../../tenancy/tenancy.js';
 import { gravarMovimentos } from './caixa.js';
 import {
   agregadoDivergente,
@@ -55,6 +69,7 @@ import {
   type ContextoHandler,
   type DependenciaEvento,
 } from './comum.js';
+import { atualizarDevolucaoDaVenda } from './trocas-acerto.js';
 import {
   conferirValeEmitido,
   gravarValeEmitido,
@@ -117,13 +132,18 @@ export type MovimentoDeOrigem = {
   custo_unitario: string;
 };
 
-interface TrocaPreparada extends EstoqueEscolhido {
-  vale: ValeConferido | null;
-  clienteId: string | null;
-  vendaOrigem: { id: string; numeroExibicao: string } | null;
+/** A venda de origem como a troca a lê: a linha, os itens citados e os movimentos `VENDA_PDV` deles. */
+interface OrigemLida {
+  /** Nula quando a nuvem ainda não tem a venda (F3-B44, `TROCA_ORIGEM_DESCONHECIDA`). */
+  vendaOrigem: { id: string; numeroExibicao: string; status: 'finalizada' | 'cancelada' } | null;
   itensOrigem: Map<string, ItemOrigem>;
   /** Os movimentos `VENDA_PDV` de cada item de origem, em ordem de id. */
   movimentos: Map<string, MovimentoDeOrigem[]>;
+}
+
+interface TrocaPreparada extends EstoqueEscolhido, OrigemLida {
+  vale: ValeConferido | null;
+  clienteId: string | null;
   cadastros: CadastrosEstoque;
   tipoAvariaId: string | null;
   /**
@@ -235,6 +255,90 @@ export function juntarEntradas(linhas: readonly NovoMovimento[]): NovoMovimento[
   return saida;
 }
 
+/**
+ * A venda de origem, os itens citados e os movimentos `VENDA_PDV` deles (o movimento de estoque é imutável: pode ser
+ * lido fora da 7300001). A venda que a nuvem ainda não tem volta nula (F3-B44: a troca entra pelo custo médio, com o
+ * alerta); a cancelada volta com os itens e os movimentos (a conta do excedente, D283). O item que não é da venda de
+ * origem, ou de outro produto ou variação, é defeito do caixa (`PAYLOAD_INVALIDO`); a venda em outro estado,
+ * `TRANSICAO_INVALIDA`.
+ */
+async function lerOrigem(tx: DbEmpresa, vendaId: string, p: PayloadTrocaRegistrada): Promise<OrigemLida> {
+  const itensOrigem = new Map<string, ItemOrigem>();
+  const movimentos = new Map<string, MovimentoDeOrigem[]>();
+  const { rows } = await tx.execute<{ id: string; numero_exibicao: string; status: string }>(sql`
+    select id, numero_exibicao, status from vendas where id = ${vendaId} and excluido_em is null`);
+  const v = rows[0];
+  if (!v) return { vendaOrigem: null, itensOrigem, movimentos };
+  if (v.status !== 'finalizada' && v.status !== 'cancelada') {
+    throw new ErroRegraEvento('TRANSICAO_INVALIDA', `Venda ${v.numero_exibicao} não está finalizada.`, {
+      venda_origem_id: vendaId,
+      status: v.status,
+    });
+  }
+  const citados = [...new Set(p.itens_troca.map((i) => minusculo(i.item_venda_origem_id!)))];
+  const { rows: itens } = await tx.execute<{
+    id: string;
+    venda_id: string;
+    produto_id: string;
+    variacao_id: string | null;
+    quantidade: string;
+    valor_liquido: string;
+    cancelado: boolean;
+    casco: boolean;
+  }>(sql`
+    select id, venda_id, produto_id, variacao_id, quantidade::text, valor_liquido::text, cancelado,
+           vasilhame_item_origem_id is not null as casco
+      from itens_venda where id = any(${`{${citados.join(',')}}`}::uuid[])`);
+  for (const i of itens) {
+    itensOrigem.set(i.id, {
+      id: i.id,
+      vendaId: i.venda_id,
+      produtoId: i.produto_id,
+      variacaoId: i.variacao_id,
+      quantidade: i.quantidade,
+      valorLiquido: i.valor_liquido,
+      cancelado: i.cancelado,
+      casco: i.casco,
+    });
+  }
+  // O item de origem é da venda de origem e do mesmo produto e variação: o contrário é defeito do caixa.
+  const invalidos = p.itens_troca.flatMap((i) => {
+    const o = itensOrigem.get(minusculo(i.item_venda_origem_id!));
+    const motivo = !o
+      ? 'item de origem inexistente'
+      : o.vendaId !== vendaId
+        ? 'item de outra venda'
+        : o.produtoId !== minusculo(i.produto_id) || o.variacaoId !== minusculoNulo(i.variacao_id)
+          ? 'outro produto ou variação'
+          : null;
+    return motivo ? [{ item_troca_id: minusculo(i.id), motivo }] : [];
+  });
+  if (invalidos.length) {
+    throw new ErroRegraEvento('PAYLOAD_INVALIDO', 'Item da troca que não é da venda de origem.', {
+      itens: invalidos,
+    });
+  }
+  const { rows: movs } = await tx.execute<MovimentoDeOrigem>(sql`
+    select m.id, m.documento_item_id, m.tipo_movimento, m.produto_id, m.variacao_id, m.lote_id,
+           m.quantidade::text, m.custo_unitario::text
+      from movimentos_estoque m
+     where m.documento_tipo = 'venda' and m.documento_id = ${vendaId}
+       and m.documento_item_id = any(${`{${citados.join(',')}}`}::uuid[])
+       and m.tipo_movimento = any(${`{${MOVIMENTOS_DEVOLVIDOS.join(',')}}`}::text[])
+       and m.estorno_de_id is null
+     order by m.id`);
+  for (const m of movs) agruparEm(movimentos, minusculo(m.documento_item_id), m);
+  return {
+    vendaOrigem: {
+      id: v.id,
+      numeroExibicao: v.numero_exibicao,
+      status: v.status as 'finalizada' | 'cancelada',
+    },
+    itensOrigem,
+    movimentos,
+  };
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // preparar
 
@@ -250,92 +354,9 @@ async function prepararTroca(ctx: ContextoHandler, p: PayloadTrocaRegistrada): P
   const vale = p.vales[0] ? await conferirValeEmitido(ctx, p.vales[0]) : null;
   const pessoas = await resolverAliases(tx, t.cliente_id ? [t.cliente_id] : []);
 
-  let vendaOrigem: TrocaPreparada['vendaOrigem'] = null;
-  const itensOrigem = new Map<string, ItemOrigem>();
-  const movimentos = new Map<string, MovimentoDeOrigem[]>();
-  if (t.venda_origem_id) {
-    const vendaId = minusculo(t.venda_origem_id);
-    const { rows } = await tx.execute<{ id: string; numero_exibicao: string; status: string }>(sql`
-      select id, numero_exibicao, status from vendas where id = ${vendaId} and excluido_em is null`);
-    const v = rows[0];
-    if (!v) {
-      // F3-B44: a venda de outro terminal que ainda não chegou entra pelo custo médio, com o alerta. Até lá, a troca
-      // fica recusada (nenhum caixa a grava antes do F3-B53).
-      throw new ErroRegraEvento(
-        'REFERENCIA_INEXISTENTE',
-        'Venda de origem da troca ainda não recebida pela nuvem.',
-        {
-          venda_origem_id: vendaId,
-        },
-      );
-    }
-    if (v.status === 'cancelada') {
-      // F3-B44: a troca de venda cancelada aplica a parte financeira, sem a entrada já devolvida pelo estorno.
-      throw new ErroRegraEvento('TRANSICAO_INVALIDA', `Troca da venda ${v.numero_exibicao}, já cancelada.`, {
-        venda_origem_id: vendaId,
-      });
-    }
-    if (v.status !== 'finalizada') {
-      throw new ErroRegraEvento('TRANSICAO_INVALIDA', `Venda ${v.numero_exibicao} não está finalizada.`, {
-        venda_origem_id: vendaId,
-        status: v.status,
-      });
-    }
-    vendaOrigem = { id: v.id, numeroExibicao: v.numero_exibicao };
-    const citados = [...new Set(p.itens_troca.map((i) => minusculo(i.item_venda_origem_id!)))];
-    const { rows: itens } = await tx.execute<{
-      id: string;
-      venda_id: string;
-      produto_id: string;
-      variacao_id: string | null;
-      quantidade: string;
-      valor_liquido: string;
-      cancelado: boolean;
-      casco: boolean;
-    }>(sql`
-      select id, venda_id, produto_id, variacao_id, quantidade::text, valor_liquido::text, cancelado,
-             vasilhame_item_origem_id is not null as casco
-        from itens_venda where id = any(${`{${citados.join(',')}}`}::uuid[])`);
-    for (const i of itens) {
-      itensOrigem.set(i.id, {
-        id: i.id,
-        vendaId: i.venda_id,
-        produtoId: i.produto_id,
-        variacaoId: i.variacao_id,
-        quantidade: i.quantidade,
-        valorLiquido: i.valor_liquido,
-        cancelado: i.cancelado,
-        casco: i.casco,
-      });
-    }
-    // O item de origem é da venda de origem e do mesmo produto e variação: o contrário é defeito do caixa.
-    const invalidos = p.itens_troca.flatMap((i) => {
-      const o = itensOrigem.get(minusculo(i.item_venda_origem_id!));
-      const motivo = !o
-        ? 'item de origem inexistente'
-        : o.vendaId !== vendaId
-          ? 'item de outra venda'
-          : o.produtoId !== minusculo(i.produto_id) || o.variacaoId !== minusculoNulo(i.variacao_id)
-            ? 'outro produto ou variação'
-            : null;
-      return motivo ? [{ item_troca_id: minusculo(i.id), motivo }] : [];
-    });
-    if (invalidos.length) {
-      throw new ErroRegraEvento('PAYLOAD_INVALIDO', 'Item da troca que não é da venda de origem.', {
-        itens: invalidos,
-      });
-    }
-    const { rows: movs } = await tx.execute<MovimentoDeOrigem>(sql`
-      select m.id, m.documento_item_id, m.tipo_movimento, m.produto_id, m.variacao_id, m.lote_id,
-             m.quantidade::text, m.custo_unitario::text
-        from movimentos_estoque m
-       where m.documento_tipo = 'venda' and m.documento_id = ${vendaId}
-         and m.documento_item_id = any(${`{${citados.join(',')}}`}::uuid[])
-         and m.tipo_movimento = any(${`{${MOVIMENTOS_DEVOLVIDOS.join(',')}}`}::text[])
-         and m.estorno_de_id is null
-       order by m.id`);
-    for (const m of movs) agruparEm(movimentos, minusculo(m.documento_item_id), m);
-  }
+  const origem = t.venda_origem_id
+    ? await lerOrigem(tx, minusculo(t.venda_origem_id), p)
+    : { vendaOrigem: null, itensOrigem: new Map(), movimentos: new Map() };
 
   const estoqueContexto = estoqueDoContexto(ctx);
   const produtoIds = [...new Set(p.itens_troca.map((i) => minusculo(i.produto_id)))];
@@ -360,9 +381,7 @@ async function prepararTroca(ctx: ContextoHandler, p: PayloadTrocaRegistrada): P
     ...estoque,
     vale,
     clienteId: resolverPessoa({ pessoas }, t.cliente_id),
-    vendaOrigem,
-    itensOrigem,
-    movimentos,
+    ...origem,
     cadastros,
     tipoAvariaId: avaria[0]?.id ?? null,
     lotes,
@@ -460,24 +479,28 @@ async function aplicarTroca(ctx: ContextoHandler, p: PayloadTrocaRegistrada, pre
   // SYNC 14.4: o vale antes de qualquer outra escrita (a reserva online pega a mesma trava), depois a venda de origem,
   // que põe em fila a troca, o cancelamento do caixa e o do ERP da mesma venda; as linhas de saldo vêm no motor.
   if (prep.vale) await travarVales(tx, [minusculo(p.vales[0]!.id)]);
-  const vendaId = prep.vendaOrigem?.id ?? null;
-  if (vendaId) {
+  // A situação da venda de origem decide-se com a linha travada (F3-B44): a que chegou ou foi cancelada entre o
+  // `preparar` e a trava segue a regra do estado atual (a que chegou é lida de novo, `lerOrigem`).
+  const vendaRef = minusculoNulo(t.venda_origem_id);
+  let origem: OrigemLida = prep;
+  let situacao: 'sem_origem' | 'conhecida' | 'cancelada' | 'desconhecida' = 'sem_origem';
+  if (vendaRef) {
     const [v] = await tx
       .select({ status: vendas.status })
       .from(vendas)
-      .where(eq(vendas.id, vendaId))
+      .where(eq(vendas.id, vendaRef))
       .for('update');
-    if (v?.status !== 'finalizada') {
-      // Cancelada entre o `preparar` e a trava (F3-B44 dá o tratamento da troca de venda cancelada).
-      throw new ErroRegraEvento('TRANSICAO_INVALIDA', 'Venda de origem da troca não está mais finalizada.', {
-        venda_origem_id: vendaId,
-        status: v?.status ?? null,
-      });
+    if (!v) situacao = 'desconhecida';
+    else {
+      if (!prep.vendaOrigem || prep.vendaOrigem.status !== v.status)
+        origem = await lerOrigem(tx, vendaRef, p);
+      situacao = origem.vendaOrigem?.status === 'cancelada' ? 'cancelada' : 'conhecida';
     }
   }
+  const vendaId = situacao === 'conhecida' || situacao === 'cancelada' ? vendaRef : null;
 
   // O devolvido e o já devolvido em valor de cada item de origem, lidos com a venda travada.
-  const origens = [...prep.itensOrigem.keys()];
+  const origens = [...origem.itensOrigem.keys()];
   const devolvidos = new Map<string, string>();
   const valoresDevolvidos = new Map<string, string>();
   if (origens.length) {
@@ -515,6 +538,16 @@ async function aplicarTroca(ctx: ContextoHandler, p: PayloadTrocaRegistrada, pre
   const acima: AcimaDoVendido[] = [];
   const cascos: string[] = [];
   const devolvidaNova = new Map<string, string>();
+  /** F3-B44: as linhas da venda de origem desconhecida (pelo custo médio) e as da cancelada (sem a entrada). */
+  const desconhecidas: Array<{ item_troca_id: string; item_venda_origem_id: string; quantidade: string }> =
+    [];
+  /** O `destino` vai junto: o estorno devolveu ao tipo da saída (o vendável), e o avariado precisa de acerto. */
+  const semEntrada: Array<{
+    item_troca_id: string;
+    item_venda_origem_id: string;
+    quantidade: string;
+    destino: string;
+  }> = [];
   for (const i of itens) {
     const produto = prep.cadastros.produtos.get(minusculo(i.produto_id))!;
     const linhaBase = {
@@ -527,10 +560,16 @@ async function aplicarTroca(ctx: ContextoHandler, p: PayloadTrocaRegistrada, pre
       unidadeDocumento: produto.sigla,
     };
     const origemId = minusculoNulo(i.item_venda_origem_id);
-    const origem = origemId ? prep.itensOrigem.get(origemId) : undefined;
-    if (!origem) {
-      // D92 (sem venda de origem): a mercadoria volta ao estoque pelo custo médio atual, sem lote (a do produzido e a
-      // do produto que não controla estoque, não).
+    const itemOrigem = origemId ? origem.itensOrigem.get(origemId) : undefined;
+    if (!itemOrigem) {
+      // D92 (sem venda de origem) e F3-B44 (a venda de origem que a nuvem ainda não tem, D217): a mercadoria volta ao
+      // estoque pelo custo médio atual, sem lote (a do produzido e a do produto que não controla estoque, não).
+      if (situacao === 'desconhecida')
+        desconhecidas.push({
+          item_troca_id: minusculo(i.id),
+          item_venda_origem_id: origemId!,
+          quantidade: i.quantidade,
+        });
       if (!produto.controlaEstoque || ['kit', 'produzido', 'servico'].includes(produto.tipo)) continue;
       linhas.push({
         ...linhaBase,
@@ -544,31 +583,38 @@ async function aplicarTroca(ctx: ContextoHandler, p: PayloadTrocaRegistrada, pre
       });
       continue;
     }
-    const vendido = origem.cancelado ? '0.000' : origem.quantidade;
-    const antes = devolvidaNova.get(origem.id) ?? devolvidos.get(origem.id) ?? '0.000';
-    const entrada = entradasDoItem(prep.movimentos.get(origem.id) ?? [], vendido, antes, i.quantidade);
-    devolvidaNova.set(origem.id, entrada.devolvidaDepois);
-    const valorAntes = valoresDevolvidos.get(origem.id) ?? '0.00';
-    valoresDevolvidos.set(origem.id, decTexto(dec(valorAntes).plus(i.valor_total), 2));
-    const passouValor = dec(valorAntes).plus(i.valor_total).gt(dec(origem.valorLiquido));
+    const vendido = itemOrigem.cancelado ? '0.000' : itemOrigem.quantidade;
+    const antes = devolvidaNova.get(itemOrigem.id) ?? devolvidos.get(itemOrigem.id) ?? '0.000';
+    const entrada = entradasDoItem(origem.movimentos.get(itemOrigem.id) ?? [], vendido, antes, i.quantidade);
+    devolvidaNova.set(itemOrigem.id, entrada.devolvidaDepois);
+    const valorAntes = valoresDevolvidos.get(itemOrigem.id) ?? '0.00';
+    valoresDevolvidos.set(itemOrigem.id, decTexto(dec(valorAntes).plus(i.valor_total), 2));
+    const passouValor = dec(valorAntes).plus(i.valor_total).gt(dec(itemOrigem.valorLiquido));
     if (dec(entrada.excedente).gt(0) || passouValor) {
       acima.push({
         item_troca_id: minusculo(i.id),
-        item_venda_origem_id: origem.id,
+        item_venda_origem_id: itemOrigem.id,
         motivo: dec(entrada.excedente).gt(0) ? 'quantidade' : 'valor',
         vendido,
         devolvido_antes: antes,
         quantidade: i.quantidade,
-        valor_liquido: origem.valorLiquido,
+        valor_liquido: itemOrigem.valorLiquido,
         valor_devolvido_antes: valorAntes,
         valor: i.valor_total,
       });
     }
-    if (origem.casco) {
+    if (itemOrigem.casco) {
       // D219: o casco cobrado não entra na troca; se vier, o que voltou é um vazio (ao custo médio da linha, como o
-      // vazio trazido na venda), e o alerta pede para usar o F11 › V.
+      // vazio trazido na venda), e o alerta pede para usar o F11 › V. Na venda cancelada, o estorno já o devolveu.
       cascos.push(minusculo(i.id));
-      if (produto.controlaEstoque)
+      if (situacao === 'cancelada')
+        semEntrada.push({
+          item_troca_id: minusculo(i.id),
+          item_venda_origem_id: itemOrigem.id,
+          quantidade: i.quantidade,
+          destino: i.destino,
+        });
+      else if (produto.controlaEstoque)
         linhas.push({
           ...linhaBase,
           tipoEstoqueId: precisaTipo(prep.cadastros.tipoEstoqueVasilhameVazioId, 'vasilhame_vazio'),
@@ -582,7 +628,33 @@ async function aplicarTroca(ctx: ContextoHandler, p: PayloadTrocaRegistrada, pre
       i.destino === 'avaria'
         ? precisaTipo(prep.tipoAvariaId, 'avaria')
         : precisaTipo(prep.cadastros.tipoEstoquePadraoId, 'padrão');
-    for (const parte of entrada.partes) {
+    // F3-B44: na venda cancelada, o estorno já devolveu ao estoque o vendido que a troca ocupa (o vendido menos o
+    // devolvido quando cancelou, e o que as trocas seguintes ocupam dele); só o que passa do vendido entra (D283),
+    // sem lote e ao custo do primeiro movimento da saída. O estorno devolveu ao tipo da saída (o vendável): a parte
+    // de destino `avaria` que ele cobriu fica no vendável, e o alerta pede a mudança de tipo no ERP (como a D217).
+    const partes =
+      situacao !== 'cancelada'
+        ? entrada.partes
+        : dec(entrada.excedente).gt(0) && entrada.partes.length
+          ? [
+              {
+                quantidade: entrada.excedente,
+                loteId: null,
+                custoUnitario: entrada.partes.at(-1)!.custoUnitario,
+              },
+            ]
+          : [];
+    if (situacao === 'cancelada') {
+      const dentro = dec(i.quantidade).minus(entrada.excedente);
+      if (dentro.gt(0))
+        semEntrada.push({
+          item_troca_id: minusculo(i.id),
+          item_venda_origem_id: itemOrigem.id,
+          quantidade: decTexto(dentro, 3),
+          destino: i.destino,
+        });
+    }
+    for (const parte of partes) {
       linhas.push({
         ...linhaBase,
         tipoEstoqueId,
@@ -641,20 +713,9 @@ async function aplicarTroca(ctx: ContextoHandler, p: PayloadTrocaRegistrada, pre
       if (dec(devolvida).eq(dec(devolvidos.get(id) ?? '0'))) continue;
       await tx.execute(sql`update itens_venda set quantidade_devolvida = ${devolvida} where id = ${id}`);
     }
-    // `total`: todo item não cancelado (fora o casco cobrado, que se devolve pelo F11 › V) devolvido por inteiro.
-    const { rows } = await tx.execute<{ devolucao: string }>(sql`
-      update vendas v set devolucao = case
-          when not exists (select 1 from itens_venda i
-                            where i.venda_id = v.id and i.excluido_em is null and i.quantidade_devolvida > 0)
-            then 'nenhuma'
-          when not exists (select 1 from itens_venda i
-                            where i.venda_id = v.id and i.excluido_em is null and not i.cancelado
-                              and i.vasilhame_item_origem_id is null and i.quantidade_devolvida < i.quantidade)
-            then 'total'
-          else 'parcial' end
-       where v.id = ${vendaId}
-      returning v.devolucao`);
-    devolucao = rows[0]?.devolucao ?? null;
+    // `total`: todo item não cancelado (fora o casco cobrado, que se devolve pelo F11 › V) devolvido por inteiro. Na
+    // venda cancelada também (F3-B44): o devolvido é o registro das trocas, e a troca seguinte o lê.
+    devolucao = await atualizarDevolucaoDaVenda(tx, vendaId);
   }
 
   const caixa = caixa2(terminal.numeroCaixa);
@@ -667,7 +728,7 @@ async function aplicarTroca(ctx: ContextoHandler, p: PayloadTrocaRegistrada, pre
     })
   )
     alertasGerados.push(ALERTA_ESTOQUE_CONTEXTO_INVALIDO);
-  const numero = prep.vendaOrigem?.numeroExibicao ?? '';
+  const numero = origem.vendaOrigem?.numeroExibicao ?? '';
   if (acima.length) {
     const novo = await gravarAlerta(tx, {
       tipo: ALERTA_TROCA_ACIMA_DO_VENDIDO,
@@ -701,6 +762,78 @@ async function aplicarTroca(ctx: ContextoHandler, p: PayloadTrocaRegistrada, pre
       chaveDeduplicacao: `troca_com_casco:${trocaId}`,
     });
     if (novo) alertasGerados.push(ALERTA_TROCA_COM_CASCO);
+  }
+  // F3-B44 (SYNC 9.16, 10.4; D217, D220): a troca fora da ordem aplica sempre e avisa.
+  if (situacao === 'desconhecida') {
+    const novo = await gravarAlerta(tx, {
+      tipo: ALERTA_TROCA_ORIGEM_DESCONHECIDA,
+      severidade: 'aviso',
+      titulo: `Troca de uma venda que a nuvem ainda não recebeu no caixa ${caixa}`.slice(0, 150),
+      mensagem:
+        `O caixa ${caixa} registrou uma troca de uma venda que ainda não chegou à nuvem (de outro caixa, sem ` +
+        'internet). A troca foi aplicada: a mercadoria entrou no estoque pelo custo médio atual, sem lote, e a ' +
+        'quantidade devolvida da venda é acertada quando ela chegar. Se a venda tinha lote e for cancelada depois, o ' +
+        'total do produto fecha, mas um lote pode ficar baixado com a entrada equivalente sem lote: corrija o lote por ' +
+        'um acerto de estoque no ERP.',
+      lojaId: terminal.lojaId,
+      entidade: 'trocas',
+      registroId: trocaId,
+      dados: { troca_id: trocaId, venda_origem_id: vendaRef, itens: desconhecidas },
+      chaveDeduplicacao: `troca_origem_desconhecida:${trocaId}`,
+    });
+    if (novo) alertasGerados.push(ALERTA_TROCA_ORIGEM_DESCONHECIDA);
+  }
+  if (situacao === 'cancelada') {
+    const avariadas = semEntrada.filter((l) => l.destino === 'avaria');
+    const novo = await gravarAlerta(tx, {
+      tipo: ALERTA_TROCA_DE_VENDA_CANCELADA,
+      severidade: 'aviso',
+      titulo: `Troca da venda ${numero}, já cancelada`.slice(0, 150),
+      mensagem:
+        `O caixa ${caixa} registrou uma troca da venda ${numero}, que já estava cancelada. A troca foi aplicada (o ` +
+        `${t.resolucao === 'dinheiro' ? 'dinheiro saiu da gaveta' : 'vale foi emitido'}), sem dar de novo a entrada da ` +
+        'mercadoria que o cancelamento já devolveu ao estoque. Confira com o operador e o cliente o que foi devolvido ' +
+        'em dobro.' +
+        (avariadas.length
+          ? ' A mercadoria que voltou avariada continua no estoque vendável (o cancelamento a devolveu para lá): ' +
+            'passe-a para o tipo avaria por uma mudança de tipo de estoque no ERP.'
+          : ''),
+      lojaId: terminal.lojaId,
+      entidade: 'trocas',
+      registroId: trocaId,
+      dados: {
+        troca_id: trocaId,
+        venda_id: vendaId,
+        resolucao: t.resolucao,
+        valor_total: t.valor_total,
+        ...(vale ? { vale_id: vale.valeId, codigo_vale: vale.codigo } : {}),
+        itens_sem_entrada: semEntrada,
+      },
+      chaveDeduplicacao: `troca_de_venda_cancelada:${trocaId}`,
+    });
+    if (novo) alertasGerados.push(ALERTA_TROCA_DE_VENDA_CANCELADA);
+  }
+  if (t.sem_venda_origem && t.resolucao === 'dinheiro') {
+    const novo = await gravarAlerta(tx, {
+      tipo: ALERTA_TROCA_SEM_ORIGEM_EM_DINHEIRO,
+      severidade: 'aviso',
+      titulo: `Troca sem cupom devolvida em dinheiro no caixa ${caixa}`.slice(0, 150),
+      mensagem:
+        `O caixa ${caixa} devolveu em dinheiro ${reais(t.valor_total)} de uma troca sem a venda de origem (sem cupom): ` +
+        'a regra é só vale. A troca foi aplicada, porque o dinheiro já saiu da gaveta; confira a versão do caixa e ' +
+        'quem autorizou.',
+      lojaId: terminal.lojaId,
+      entidade: 'trocas',
+      registroId: trocaId,
+      dados: {
+        troca_id: trocaId,
+        valor_total: t.valor_total,
+        movimento_caixa_id: minusculoNulo(t.movimento_caixa_id),
+        autorizado_por_id: minusculoNulo(t.autorizado_por_id),
+      },
+      chaveDeduplicacao: `troca_sem_origem_em_dinheiro:${trocaId}`,
+    });
+    if (novo) alertasGerados.push(ALERTA_TROCA_SEM_ORIGEM_EM_DINHEIRO);
   }
   const lotesDesconhecidos = [
     ...new Set(
@@ -741,7 +874,11 @@ async function aplicarTroca(ctx: ContextoHandler, p: PayloadTrocaRegistrada, pre
     localizacao: 'PDV › Troca',
     descricao:
       `Troca de ${reais(t.valor_total)} ${rotulo.trim()} no caixa ${caixa}` +
-      (numero ? `, da venda ${numero}` : ', sem a venda de origem') +
+      (numero
+        ? `, da venda ${numero}${situacao === 'cancelada' ? ' (já cancelada)' : ''}`
+        : situacao === 'desconhecida'
+          ? ', de uma venda que a nuvem ainda não recebeu'
+          : ', sem a venda de origem') +
       `: ${t.motivo}` +
       (vale?.codigoOriginal
         ? ` (vale impresso como ${vale.codigoOriginal}; código trocado pela nuvem: entregue o código novo ao cliente)`
@@ -753,7 +890,8 @@ async function aplicarTroca(ctx: ContextoHandler, p: PayloadTrocaRegistrada, pre
       codigo,
       resolucao: t.resolucao,
       valor_total: t.valor_total,
-      venda_origem_id: vendaId,
+      venda_origem_id: vendaRef,
+      ...(situacao === 'desconhecida' || situacao === 'cancelada' ? { origem: situacao } : {}),
       itens: itens.length,
       movimentos_estoque: doc.movimentos.length,
       compensacoes: compensacoes.length,
@@ -781,6 +919,8 @@ async function aplicarTroca(ctx: ContextoHandler, p: PayloadTrocaRegistrada, pre
     ...(compensacoes.length ? { compensacoes: compensacoes.length } : {}),
     ...(movimentosCaixa ? { movimentos_caixa: movimentosCaixa } : {}),
     ...(vendaId ? { venda_origem_id: vendaId, devolucao } : {}),
+    ...(situacao === 'desconhecida' ? { venda_origem_id: vendaRef, origem: 'desconhecida' } : {}),
+    ...(situacao === 'cancelada' ? { origem: 'cancelada' } : {}),
     ...(vale
       ? {
           vale_id: vale.valeId,

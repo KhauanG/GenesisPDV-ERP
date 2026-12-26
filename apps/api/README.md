@@ -9705,10 +9705,11 @@ pela recomendação, aval do dono de 24/12/2026).
        não é troca imediata e não liga nada. O restante é o saldo do mesmo vale; nenhuma emissão a mais.
      - **Sem venda de origem (D92, só vale).** A mercadoria entra pelo custo médio atual, sem lote (o produto que não
        controla estoque, o kit, o produzido e o serviço, não). O alerta da troca sem origem em dinheiro (D220) é do F3-B44.
-     - **Fora (F3-B44):** a venda de origem de outro terminal que a nuvem ainda não tem (até lá `REFERENCIA_INEXISTENTE`)
-       e a venda já cancelada (até lá `TRANSICAO_INVALIDA`), o alerta do cancelamento de venda já trocada e o
-       complemento no núcleo do estorno; também as consultas online (F3-B45), o caixa (F3-B47), os relatórios (F3-B50A,
-       D221) e o anúncio (F3-B53). O cancelamento de troca pelo ERP (`ESTORNO_TROCA_PDV`) é do F3-B50.
+     - **Feitos no F3-B44 (decisão 270):** a venda de origem de outro terminal que a nuvem ainda não tem (até lá
+       `REFERENCIA_INEXISTENTE`) e a venda já cancelada (até lá `TRANSICAO_INVALIDA`), o alerta do cancelamento de venda
+       já trocada e o complemento no núcleo do estorno.
+     - **Fora:** as consultas online (F3-B45), o caixa (F3-B47), os relatórios (F3-B50A, D221) e o anúncio (F3-B53). O
+       cancelamento de troca pelo ERP (`ESTORNO_TROCA_PDV`) é do F3-B50.
      Testes: `trocas.spec.ts` (a entrada no lote e ao custo da saída, com a FEFO em dois lotes e o cancelamento que
      estorna o resto, o acima do vendido, sem movimento, o granel; o `juntarEntradas`); `eventos.spec.ts` do shared (o
      contrato nas 3 resoluções; a saída da gaveta no vale-troca, o item e a sequência repetidos recusados cada um só pela
@@ -9723,6 +9724,86 @@ pela recomendação, aval do dono de 24/12/2026).
      o "Aplicar com novo código"; a Definição de pronto, o vale-troca da loja 1 usado na loja 2 com o estoque e o caixa
      certos, sem ligar a venda como venda nova; sem venda de origem; as recusas; e o razão idêntico ao recálculo); `consultas-vendas-caixa.test.ts` (a devolução de troca do vetor
      `caixa.apuracao.vetores.json` agora pelo `troca.registrada` em dinheiro, e não por SQL).
+
+270. **Troca fora da ordem: a origem desconhecida, a venda cancelada e o acerto posterior** (Fase 3, F3-B44; SYNC 9.16,
+     10.4, 14.4; MD 3.11.3, 3.13.1; D92, D216, D217, D220, D283; sem migração; `sync/handlers/trocas.ts`,
+     `sync/handlers/trocas-acerto.ts` (novo), `sync/handlers/{vendas.ts,cancelamento.ts}`, `vendas/estorno-venda.ts`;
+     os 4 tipos de alerta em `packages/shared/src/vales.ts`). A troca continua fora do anúncio até o F3-B53: nada muda
+     para o caixa instalado. A regra comum: a nuvem **sempre aplica** a troca e o cancelamento que chegam fora da ordem
+     (o fato aconteceu no balcão, P6) e avisa; nenhuma ordem de chegada dá entrada dupla no estoque, e toda devolução em
+     dobro ao cliente abre alerta.
+     - **A situação da venda de origem com a linha travada.** O `preparar` lê a venda (`lerOrigem`: a linha, os itens
+       citados, conferidos contra a venda, e os movimentos `VENDA_PDV` deles); o `aplicar` trava a linha (`for update`,
+       a mesma do cancelamento do ERP) e decide pelo estado **de agora**: inexistente → origem desconhecida; finalizada
+       → a regra da decisão 269; cancelada → a da venda cancelada. A venda que chegou ou foi cancelada entre o
+       `preparar` e a trava é lida de novo (`lerOrigem` no `aplicar`; o movimento de estoque é imutável), e segue a
+       regra do estado atual.
+     - **Origem desconhecida (D217).** A venda de outro terminal que ainda não chegou (a SYNC 8.5 só retém pelo mesmo
+       terminal; a do próprio terminal que se perdeu cai no mesmo caminho): a troca aplica, a mercadoria entra pelo custo
+       médio atual, **sem lote**, como a troca sem venda de origem (o produzido, o kit, o serviço e o que não controla
+       estoque, não), a venda não é tocada, e abre `TROCA_ORIGEM_DESCONHECIDA` (aviso, um por troca, com a venda e os
+       itens em `dados`; a mensagem diz que, se a venda tinha lote e for cancelada depois, o lote pode ficar baixado com
+       a entrada equivalente sem lote, e manda corrigir por acerto no ERP). Sem reclassificação automática do lote.
+     - **O acerto posterior** (`acertarTrocasDaVenda`, em `trocas-acerto.ts` para o handler da venda o usar sem o ciclo
+       de importação com o da troca). Na gravação nova da venda (todas as trocas que a citam são então de origem
+       desconhecida), o handler soma as trocas registradas por item e grava `quantidade_devolvida` = o menor entre a
+       soma e o vendido (o item cancelado vendeu 0; a mesma conta da decisão 269 feita de uma vez, então repetir dá o
+       mesmo) e o `vendas.devolucao` (`atualizarDevolucaoDaVenda`, a regra da 269, agora num lugar só); com alguma
+       mudança, a projeção `vendas_status_pdv` desce ao caixa da venda como mudança da nuvem (ele não sabe da troca do
+       outro caixa). A soma acima do vendido ou do líquido do item abre `TROCA_ACIMA_DO_VENDIDO` (um por venda no
+       acerto, `troca_acima_do_vendido:venda:<id>`); a linha que cita item de outra venda, ou de outro produto ou
+       variação, fica fora da conta e vai em `trocas_acertadas.ignorados` (resultado e auditoria da venda). Se essa
+       venda for cancelada depois, o estorno é o vendido menos o devolvido, com o devolvido ocupando os lotes na ordem
+       do id: o total do produto fecha, e um lote pode ficar baixado com a entrada equivalente sem lote (o desvio aceito
+       da D217, provado no teste com `saldos_lote`). A linha que cita o casco cobrado (D219) entrou, sem a venda, como
+       mercadoria no vendável (ou na avaria), pelo custo médio: o acerto abre o `TROCA_COM_CASCO` da troca (um por
+       troca, na loja que a recebeu, com a chave `troca_com_casco:<troca>` da ordem normal e `dados.acerto`), pedindo a
+       mudança de tipo para o `vasilhame_vazio` no ERP (o mesmo tratamento da diferença por lote: aviso, sem
+       reclassificação automática).
+     - **Venda de origem já cancelada** (pelo ERP ou pelo caixa). A parte financeira aplica (o vale emitido ou a saída
+       da gaveta) e o devolvido do item é gravado também na venda cancelada (é o registro das trocas, e a troca seguinte
+       o lê); a entrada **não** é dada para a quantidade que cabe no vendido, porque o estorno do cancelamento já a
+       devolveu (o vendido menos o devolvido de quando cancelou, mais o que as trocas anteriores devolveram, soma o
+       vendido inteiro). Só o que passa do vendido entra, sem lote e ao custo do primeiro movimento da saída (a D283, a
+       mesma da venda finalizada), com o `TROCA_ACIMA_DO_VENDIDO`. O casco cobrado da venda cancelada também não entra
+       (o estorno já o devolveu). Abre `TROCA_DE_VENDA_CANCELADA` (aviso, um por troca), com a resolução, o vale e as
+       linhas sem entrada em `dados` (com o `destino` de cada uma). O estorno devolveu ao tipo da saída (o vendável):
+       a linha com destino `avaria` que ele cobriu fica no vendável, e a mensagem pede a mudança de tipo para a avaria
+       no ERP (aviso, como a D217; sem transferência automática). Como o ERP não cancela venda já trocada (decisão
+       229), só a troca que chega depois do cancelamento cai aqui.
+     - **Cancelamento de venda já trocada pelo caixa (D216).** O `venda.cancelada` forma A com algum
+       `quantidade_devolvida > 0` (o 0.13.0 não lê o `vendas_status_pdv`; o 0.14.0 pode não o ter recebido) aplica como
+       sempre, estornando só o vendido menos o devolvido (decisão 228), e abre `CANCELAMENTO_DE_VENDA_COM_TROCA`
+       (**crítico**, um por venda), com o total da venda, o que o caixa devolveu (a gaveta, só pelos `estorno_venda` da
+       forma de tipo dinheiro; os das outras formas, o estorno no meio original do cartão ou do PIX que não sai da
+       gaveta, em `estornos_por_forma`; e o que voltou ao vale, com os estornos de cada pagamento), as trocas (código, caixa, resolução, valor,
+       vale e código do vale), os itens trocados e o `valor_em_dobro` (a soma das trocas). A entrada no painel do Início
+       é do F3-B50 (D231). Prevenção: a consulta do F3-B45 antes de cancelar (0.15.0) e todos os caixas da loja no 0.14.0
+       ou acima antes da primeira troca (roteiro da R4, F3-B53).
+     - **O complemento no núcleo do estorno.** `quantidadesDevolvidas` passa a trazer também cada
+       `itens_venda_complementos.id` dos itens trocados, com o vendido e o devolvido do **item pai**: o movimento do
+       complemento leva o id da linha dele (T4), e sem isso o complemento do item já trocado voltaria inteiro no
+       cancelamento. A troca não devolve o complemento (D218), então o estorno dele segue a proporção do que não voltou
+       (2 porções com molho, 1 trocada: o cancelamento estorna 1 porção e 1 molho). O ERP continua bloqueando o
+       cancelamento de venda trocada pela mesma leitura (o complemento só entra com o pai devolvido).
+     - **Troca sem venda de origem em dinheiro (D220).** O caixa bloqueia (D92, F3-B47); a nuvem aplica (o dinheiro já
+       saiu) e abre `TROCA_SEM_ORIGEM_EM_DINHEIRO` (aviso, um por troca, com o movimento da gaveta e quem autorizou).
+     - **Fora:** as consultas online antes de trocar e de cancelar (F3-B45), o caixa (F3-B47), o painel, o fechamento
+       e a tela dos alertas (F3-B50), os relatórios (F3-B50A) e o anúncio (F3-B53). As linhas novas do
+       `test/e2e-pdv/servidor.ts` (o vale com saldo negativo, o cancelado e a venda com `devolucao = 'parcial'`) ficam
+       para o fim do PR-25.
+     Testes: `estorno-venda.spec.ts` (o complemento com o vendido e o devolvido do pai, parcial e total);
+     `test/integracao/trocas-eventos.test.ts` (a troca antes da venda de outro caixa, pelo custo médio, sem lote, com o
+     alerta; a venda chegando com o acerto e a projeção no caixa dela; essa venda cancelada inteira pelo caixa dela, com
+     o payload do 0.13.0 (a v1), o desvio por lote em `saldos_lote` e o crítico com os valores; a troca depois do
+     cancelamento pelo ERP e depois do cancelamento pelo caixa, sem a entrada, com o excedente da D283 entrando sem o
+     lote e ao custo da saída (a venda saiu de um lote e o custo médio já é outro); a venda trocada e cancelada no outro
+     sentido; o item com complemento trocado, parcial e total, e depois cancelado; a troca sem venda de origem em
+     dinheiro; a venda paga em parte no cartão, cancelada com o cartão desfeito na maquininha (a gaveta do crítico só
+     com o dinheiro); duas trocas de origem desconhecida passando do vendido e uma linha de item de outra venda (o
+     `ignorados`, o devolvido limitado e um só `TROCA_ACIMA_DO_VENDIDO` do acerto, também com a venda de novo); a
+     avaria na venda cancelada; o casco cobrado na venda cancelada (sem entrada nenhuma) e na troca antes da venda (o
+     `TROCA_COM_CASCO` do acerto); o razão idêntico ao `recalcular-saldos` no fim).
 
 ## O que ainda não foi feito (Fase 0)
 

@@ -12,8 +12,8 @@
  *   movimento, ou, quando o item já teve troca (`itens_venda.quantidade_devolvida`, lida por `quantidadesDevolvidas`),
  *   o **vendido menos o devolvido** calculado por grupo de movimentos do item (`partesDevolvidas`,
  *   `quantidadesAEstornar`: a saída dividida em FEFO soma exatamente o que sobrou, e o devolvido ocupa os lotes na
- *   ordem do id). Item devolvido por inteiro não estorna nada (a troca já deu a entrada, Padrões da Fase 3); hoje
- *   nenhuma venda tem devolução (o `troca.registrada` é do F3-B43), e a conta dá a mesma linha de antes;
+ *   ordem do id). Item devolvido por inteiro não estorna nada (a troca já deu a entrada, Padrões da Fase 3); o
+ *   complemento do item trocado segue o vendido e o devolvido do item pai (F3-B44);
  * - o lançamento (`estornarEstoqueDaVenda`): o documento no motor, a compensação do "Definir" (SYNC 15.3) do estorno
  *   anterior à contagem e o estorno do comodato da venda (`estornarComodatoDaVenda`, `estoques/comodato.ts`): o saldo do
  *   cliente abatido pelos empréstimos, também do casco que não controla estoque (sem movimento de onde estornar).
@@ -110,8 +110,12 @@ export interface QuantidadesItem {
 }
 
 /**
- * Os itens da venda que já tiveram troca (`quantidade_devolvida > 0`), pelo id em minúsculas. Os demais estornam o
- * movimento inteiro. Leia com a linha da venda travada: a troca (F3-B43) muda o devolvido com a mesma trava.
+ * Os itens da venda que já tiveram troca (`quantidade_devolvida > 0`), pelo id em minúsculas, e, com o vendido e o
+ * devolvido do **item pai**, cada complemento deles (`itens_venda_complementos.id`, F3-B44): o movimento do complemento
+ * leva o id da linha dele (T4), e sem ela o complemento do item já trocado voltaria inteiro ao estoque no cancelamento.
+ * Com o pai, o estorno do complemento segue a proporção do que não voltou (a troca não devolve o complemento, D218). Os
+ * demais estornam o movimento inteiro. Leia com a linha da venda travada: a troca (F3-B43) muda o devolvido com a mesma
+ * trava.
  */
 export async function quantidadesDevolvidas(
   tx: DbEmpresa,
@@ -120,6 +124,10 @@ export async function quantidadesDevolvidas(
   const { rows } = await tx.execute<{ id: string; quantidade: string; devolvida: string }>(sql`
     select i.id, i.quantidade::text as quantidade, i.quantidade_devolvida::text as devolvida
       from itens_venda i
+     where i.venda_id = ${vendaId} and i.quantidade_devolvida > 0
+    union all
+    select c.id, i.quantidade::text, i.quantidade_devolvida::text
+      from itens_venda_complementos c join itens_venda i on i.id = c.item_venda_id
      where i.venda_id = ${vendaId} and i.quantidade_devolvida > 0`);
   return new Map(rows.map((r) => [r.id.toLowerCase(), { quantidade: r.quantidade, devolvida: r.devolvida }]));
 }

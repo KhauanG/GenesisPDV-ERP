@@ -128,6 +128,7 @@ import {
   type ContextoHandler,
   type DependenciaEvento,
 } from './comum.js';
+import { acertarTrocasDaVenda, type AcertoTrocas } from './trocas-acerto.js';
 import {
   conferirPagamentosV3,
   lancarValesDaVenda,
@@ -1801,7 +1802,14 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
   const trocasLigadas = comVale.length ? await vincularTrocasImediatas(tx, v.id, comVale) : 0;
 
   const caixa = String(terminal.numeroCaixa).padStart(2, '0');
-  const alertasGerados: string[] = [...(valesDaVenda?.alertas ?? [])];
+  // F3-B44 (SYNC 9.16; D217): as trocas desta venda registradas em outro caixa antes de ela chegar
+  // (`TROCA_ORIGEM_DESCONHECIDA`) acertam agora a `quantidade_devolvida`, o `vendas.devolucao` e a projeção do caixa.
+  const acerto = await acertarTrocasDaVenda(tx, minusculo(v.id), {
+    lojaId: terminal.lojaId,
+    caixa,
+    numeroExibicao: v.numero_exibicao,
+  });
+  const alertasGerados: string[] = [...(valesDaVenda?.alertas ?? []), ...(acerto?.alertas ?? [])];
   if (
     await alertarEstoqueContexto(ctx, prep, { entidade: 'vendas', registroId: v.id, documento: 'vendeu' })
   ) {
@@ -1947,6 +1955,7 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
       ...(comodato.lancados ? { comodato: comodato.lancados } : {}),
       ...(valesDaVenda ? { vales: resumoValesDaVenda(valesDaVenda) } : {}),
       ...(trocasLigadas ? { trocas_imediatas: trocasLigadas } : {}),
+      ...(acerto ? { trocas_acertadas: resumoAcerto(acerto) } : {}),
       estoque_id: prep.estoqueId,
       liberacoes: p.liberacoes,
       ...resultadoRenumeracao(renumeracao),
@@ -1961,8 +1970,19 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
     ...(comodato.lancados ? { comodato: comodato.lancados } : {}),
     ...(valesDaVenda ? { vales: resumoValesDaVenda(valesDaVenda) } : {}),
     ...(trocasLigadas ? { trocas_imediatas: trocasLigadas } : {}),
+    ...(acerto ? { trocas_acertadas: resumoAcerto(acerto) } : {}),
     ...(relevancia ? { relevancia_compra: relevancia } : {}),
     ...(alertasGerados.length ? { alertas: alertasGerados } : {}),
+  };
+}
+
+/** O acerto das trocas que chegaram antes da venda (F3-B44), para o resultado e a auditoria. */
+function resumoAcerto(a: AcertoTrocas) {
+  return {
+    trocas: a.trocas,
+    itens: a.itens,
+    devolucao: a.devolucao,
+    ...(a.ignorados.length ? { ignorados: a.ignorados } : {}),
   };
 }
 

@@ -332,3 +332,33 @@ export const ALERTA_TROCA_ACIMA_DO_VENDIDO = 'TROCA_ACIMA_DO_VENDIDO';
  * (`troca_com_casco:<troca_id>`).
  */
 export const ALERTA_TROCA_COM_CASCO = 'TROCA_COM_CASCO';
+
+// Os da troca fora da ordem (F3-B44; SYNC 9.16, 10.4; D216, D217, D220): a nuvem aplica sempre (fato consumado, P6) e
+// avisa. Os de troca são avisos na venda; só o do cancelamento de venda já trocada é crítico e entra no painel (D231,
+// F3-B50).
+
+/**
+ * Aviso: a troca citou uma venda de origem que a nuvem ainda não tem (de outro caixa, ainda sem internet; a SYNC 8.5
+ * só retém pelo mesmo terminal). A mercadoria entra pelo custo médio atual, sem lote; quando a venda chega, a
+ * `quantidade_devolvida` e o `vendas.devolucao` são acertados. A diferença por lote é aceita (D217): o alerta orienta
+ * o acerto no ERP. Um por troca (`troca_origem_desconhecida:<troca_id>`).
+ */
+export const ALERTA_TROCA_ORIGEM_DESCONHECIDA = 'TROCA_ORIGEM_DESCONHECIDA';
+/**
+ * Aviso: a troca chegou de uma venda já cancelada (pelo ERP ou pelo caixa). A parte financeira (o vale ou o dinheiro)
+ * é aplicada, sem a entrada da quantidade que o estorno do cancelamento já devolveu ao estoque. Um por troca
+ * (`troca_de_venda_cancelada:<troca_id>`).
+ */
+export const ALERTA_TROCA_DE_VENDA_CANCELADA = 'TROCA_DE_VENDA_CANCELADA';
+/**
+ * Crítico: o caixa cancelou inteira uma venda que já tinha troca (o 0.13.0 e anteriores não leem o
+ * `vendas_status_pdv`; o 0.14.0 pode não o ter recebido): o cliente recebeu de novo o que já tinha recebido na troca. O
+ * estoque estorna só o vendido menos o devolvido. Um por venda (`cancelamento_de_venda_com_troca:<venda_id>`), com o
+ * valor que o caixa devolveu, as trocas e os vales em `dados` (D216).
+ */
+export const ALERTA_CANCELAMENTO_DE_VENDA_COM_TROCA = 'CANCELAMENTO_DE_VENDA_COM_TROCA';
+/**
+ * Aviso: a troca sem venda de origem devolveu em dinheiro (o caixa bloqueia, D92; o dinheiro já saiu da gaveta). A
+ * nuvem aplica e avisa (D220). Um por troca (`troca_sem_origem_em_dinheiro:<troca_id>`).
+ */
+export const ALERTA_TROCA_SEM_ORIGEM_EM_DINHEIRO = 'TROCA_SEM_ORIGEM_EM_DINHEIRO';

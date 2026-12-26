@@ -9,7 +9,12 @@
  * estorna só o resto (os lotes voltam ao que eram); a troca imediata com o vale usado na venda nova (o restante no mesmo
  * vale, a venda nova ligada, nos dois sentidos da chegada); o código do vale repetido (`VALE_CODIGO_DUPLICADO` e
  * "Aplicar com novo código"); a Definição de pronto (o vale-troca de uma loja usado na outra, com o estoque e o caixa
- * certos); a troca sem venda de origem (custo médio, sem lote); as recusas; e, no fim, o razão idêntico ao recálculo.
+ * certos); a troca sem venda de origem (custo médio, sem lote); a recusa do item de outra venda. A troca fora da ordem
+ * (F3-B44; SYNC 9.16, 10.4; D216, D217, D220; README da API › decisão 270): a troca antes da venda de outro caixa (o
+ * custo médio sem lote, o `TROCA_ORIGEM_DESCONHECIDA`, o acerto quando a venda chega e, cancelada inteira pelo caixa
+ * dela, o desvio por lote aceito e o `CANCELAMENTO_DE_VENDA_COM_TROCA`); a troca depois do cancelamento pelo ERP e pelo
+ * caixa (sem a entrada que o estorno já deu; o excedente da D283 entra); o complemento do item trocado no estorno; a
+ * troca sem venda de origem em dinheiro. No fim, o razão idêntico ao recálculo.
  * Cada teste usa caixas e produtos próprios: roda sozinho (`-t`) e em qualquer ordem.
  */
 import { createHash, generateKeyPairSync, type KeyObject } from 'node:crypto';
@@ -35,6 +40,7 @@ let estoqueLoja2: string;
 let tokenAdmin: string;
 let operador: string;
 let dinheiro: string;
+let credito: string;
 let un: string;
 let tipoPadrao: string;
 let tipoAvaria: string;
@@ -538,9 +544,9 @@ async function loteDoItemTroca(id: string) {
 }
 
 const alertasDaTroca = (tipo: string, trocaId: string) =>
-  consultar<{ severidade: string; dados: Payload }>(
+  consultar<{ severidade: string; mensagem: string; dados: Payload }>(
     emp.nomeBanco,
-    `select severidade, dados from alertas where tipo = $1 and registro_id = $2`,
+    `select severidade, mensagem, dados from alertas where tipo = $1 and registro_id = $2`,
     [tipo, trocaId],
   );
 
@@ -621,6 +627,10 @@ beforeAll(async () => {
   [{ id: dinheiro }] = (await consultar<{ id: string }>(
     emp.nomeBanco,
     "select id from formas_pagamento where tipo_forma = 'dinheiro' and excluido_em is null order by ordem limit 1",
+  )) as [{ id: string }];
+  [{ id: credito }] = (await consultar<{ id: string }>(
+    emp.nomeBanco,
+    "select id from formas_pagamento where tipo_forma = 'cartao_credito' and excluido_em is null order by ordem limit 1",
   )) as [{ id: string }];
   const estoques = await consultar<{ id: string; estoque_id: string }>(
     emp.nomeBanco,
@@ -842,18 +852,7 @@ describe('troca.registrada com a venda de origem conhecida (F3-B43; SYNC 9.16)',
       { produto: molho, quantidade: '5' },
       { produto: limao, quantidade: '5' },
     ]);
-    const [{ id: grupoComplemento }] = (await consultar<{ id: string }>(
-      emp.nomeBanco,
-      `insert into produtos_grupos_complementos (produto_id, nome, minimo, maximo, obrigatorio)
-       values ($1, 'Molhos', 1, 1, true) returning id`,
-      [porcao],
-    )) as [{ id: string }];
-    const [{ id: complemento }] = (await consultar<{ id: string }>(
-      emp.nomeBanco,
-      `insert into produtos_complementos (grupo_id, produto_id, preco_adicional, baixa_estoque, quantidade_baixa, ordem)
-       values ($1, $2, '0.0000', true, '1.000', 1) returning id`,
-      [grupoComplemento, molho],
-    )) as [{ id: string }];
+    const complemento = await complementoDe(porcao, molho);
     const v = venda(
       p,
       [
@@ -1161,8 +1160,10 @@ describe('troca.registrada com a venda de origem conhecida (F3-B43; SYNC 9.16)',
       ].sort(),
     );
     expect([await saldoLote(a), await saldoLote(b)]).toEqual([2, 4]);
-    // O cancelamento da venda já trocada (o caixa antigo, F3-B44 dá o alerta) estorna só o 1 que sobrou, no lote B.
-    await aplicar(p, 'venda.cancelada', cancelamentoDoCaixa(p, v));
+    // O cancelamento da venda já trocada (o caixa antigo) estorna só o 1 que sobrou, no lote B, e alerta (F3-B44).
+    expect(await aplicar(p, 'venda.cancelada', cancelamentoDoCaixa(p, v))).toMatchObject({
+      alertas: expect.arrayContaining(['CANCELAMENTO_DE_VENDA_COM_TROCA']),
+    });
     expect([await saldoLote(a), await saldoLote(b)]).toEqual([2, 5]);
     expect(await saldo(prod)).toBe(7);
   });
@@ -1387,7 +1388,7 @@ describe('troca.registrada com a venda de origem conhecida (F3-B43; SYNC 9.16)',
     expect(await saldo(prod)).toBe(5);
   });
 
-  it('recusas: o item que não é da venda de origem e a venda que a nuvem ainda não tem (até o F3-B44)', async () => {
+  it('recusa o item que não é da venda de origem (defeito do caixa)', async () => {
     const p = await novoPonto();
     const prod = await criarProduto('CERV TROCA RECUSADA');
     await entrada([{ produto: prod, quantidade: '5' }]);
@@ -1403,16 +1404,540 @@ describe('troca.registrada com a venda de origem conhecida (F3-B43; SYNC 9.16)',
     );
     const [r1] = await pushOk(p, [evento(p, 'troca.registrada', deOutra)]);
     expect(r1).toMatchObject({ status: 'rejeitado', erro: { codigo: 'PAYLOAD_INVALIDO' } });
-    const ausente = venda(p, [{ produto: prod, quantidade: '1.000', preco: '5.0000' }]);
-    const semVenda = troca(
+    expect(await itemVendido(v.itens_venda[0]!.id)).toBe('0.000');
+  });
+});
+
+/** O caixa fechou a sessão (a nuvem já tem o fechamento): o ERP pode cancelar a venda dela (D112). */
+const fecharSessao = (p: Ponto) =>
+  consultar(emp.nomeBanco, "update sessoes_caixa set status = 'fechada', fechada_em = now() where id = $1", [
+    p.sessao,
+  ]);
+
+async function statusPdv(vendaId: string) {
+  const [r] = await consultar<{ terminal_id: string; status: string; devolucao: string }>(
+    emp.nomeBanco,
+    'select terminal_id, status, devolucao from vendas_status_pdv where id = $1',
+    [vendaId],
+  );
+  return r;
+}
+
+/** O complemento `vinculado` (baixa 1 por unidade) no grupo obrigatório do `produto`. */
+async function complementoDe(produto: string, vinculado: string): Promise<string> {
+  const [{ id: grupo }] = (await consultar<{ id: string }>(
+    emp.nomeBanco,
+    `insert into produtos_grupos_complementos (produto_id, nome, minimo, maximo, obrigatorio)
+     values ($1, 'Molhos', 1, 1, true) returning id`,
+    [produto],
+  )) as [{ id: string }];
+  const [{ id }] = (await consultar<{ id: string }>(
+    emp.nomeBanco,
+    `insert into produtos_complementos (grupo_id, produto_id, preco_adicional, baixa_estoque, quantidade_baixa, ordem)
+     values ($1, $2, '0.0000', true, '1.000', 1) returning id`,
+    [grupo, vinculado],
+  )) as [{ id: string }];
+  return id;
+}
+
+describe('troca fora da ordem e o acerto posterior (F3-B44; SYNC 9.16, 10.4)', () => {
+  it('troca antes da venda de outro caixa: aplica pelo custo médio, sem lote; a venda chega e acerta o devolvido; depois cancelada inteira pelo caixa dela, o desvio por lote aceito e o alerta crítico', async () => {
+    const p1 = await novoPonto();
+    const p2 = await novoPonto();
+    const prod = await criarProduto('IOGURTE TROCA ANTES DA VENDA');
+    const lote = async (nome: string, validade: string) =>
+      (
+        (await consultar<{ id: string }>(
+          emp.nomeBanco,
+          'insert into produtos_lotes (produto_id, estoque_id, lote, validade) values ($1, $2, $3, $4) returning id',
+          [prod, estoqueLoja, nome, validade],
+        )) as [{ id: string }]
+      )[0].id;
+    const a = await lote('A-ANTES', daquiDias(10));
+    const b = await lote('B-ANTES', daquiDias(40));
+    await entrada([
+      { produto: prod, quantidade: '2', loteId: a },
+      { produto: prod, quantidade: '5', loteId: b },
+    ]);
+    // A venda do caixa 1 (sem internet) ainda não chegou; o caixa 2 troca 1 dela com o cupom.
+    const v = venda(p1, [{ produto: prod, quantidade: '3.000', preco: '3.0000' }]);
+    const t = troca(p2, v, [{ origem: v.itens_venda[0]!, quantidade: '1.000', valor: '3.00' }], 'vale_troca');
+    const r = await aplicar(p2, 'troca.registrada', t);
+    expect(r).toMatchObject({ origem: 'desconhecida', venda_origem_id: v.vendas.id, movimentos: 1 });
+    expect(r.alertas).toContain('TROCA_ORIGEM_DESCONHECIDA');
+    expect(r).not.toHaveProperty('devolucao');
+    expect(await movimentosDaTroca(t.trocas.id)).toMatchObject([
+      { lote_id: null, quantidade: '1.000', custo_unitario: '2.0000' },
+    ]);
+    expect([await saldo(prod), await saldoLote(a), await saldoLote(b)]).toEqual([8, 2, 5]);
+    expect(await alertasDaTroca('TROCA_ORIGEM_DESCONHECIDA', t.trocas.id)).toMatchObject([
+      {
+        severidade: 'aviso',
+        dados: { venda_origem_id: v.vendas.id, itens: [{ item_venda_origem_id: v.itens_venda[0]!.id }] },
+      },
+    ]);
+    expect(await vale(t.vales[0]!.id)).toMatchObject({ saldo: '3.00' });
+
+    // A venda chega (FEFO: 2 de A e 1 de B) e acerta o devolvido; a projeção desce ao caixa 1, que não sabe da troca.
+    expect(await aplicar(p1, 'venda.finalizada', v)).toMatchObject({
+      trocas_acertadas: { trocas: 1, itens: 1, devolucao: 'parcial' },
+    });
+    expect(await itemVendido(v.itens_venda[0]!.id)).toBe('1.000');
+    expect(await devolucaoDaVenda(v.vendas.id)).toBe('parcial');
+    expect(await statusPdv(v.vendas.id)).toEqual({
+      terminal_id: p1.terminal,
+      status: 'finalizada',
+      devolucao: 'parcial',
+    });
+    expect([await saldo(prod), await saldoLote(a), await saldoLote(b)]).toEqual([5, 0, 4]);
+
+    // O caixa 1 (0.13.0, que não lê a projeção) cancela a venda inteira: estorna só os 2 que não voltaram, e o lote A
+    // fica 1 abaixo, com a entrada equivalente sem lote (D217); o total do produto fecha.
+    const c = cancelamentoDoCaixa(p1, v);
+    const rc = await aplicar(p1, 'venda.cancelada', c);
+    expect(rc.alertas).toContain('CANCELAMENTO_DE_VENDA_COM_TROCA');
+    expect([await saldo(prod), await saldoLote(a), await saldoLote(b)]).toEqual([7, 1, 5]);
+    const [alerta] = await alertasDaTroca('CANCELAMENTO_DE_VENDA_COM_TROCA', v.vendas.id);
+    expect(alerta).toMatchObject({
+      severidade: 'critico',
+      dados: {
+        total: '9.00',
+        valor_em_dobro: '3.00',
+        devolvido_pelo_caixa: { gaveta: '9.00', estornos_por_forma: [], vale: '0.00' },
+        trocas: [
+          {
+            troca_id: t.trocas.id,
+            resolucao: 'vale_troca',
+            valor_total: '3.00',
+            vale_id: t.vales[0]!.id,
+            codigo_vale: t.vales[0]!.codigo,
+          },
+        ],
+        itens: [{ item_venda_id: v.itens_venda[0]!.id, vendido: '3.000', devolvido: '1.000' }],
+      },
+    });
+  });
+
+  it('troca chegando depois do cancelamento pelo ERP: o vale sai, a entrada não (o estorno já devolveu) e abre o TROCA_DE_VENDA_CANCELADA', async () => {
+    const p1 = await novoPonto();
+    const p2 = await novoPonto();
+    const prod = await criarProduto('CERV TROCA DEPOIS DO ERP');
+    await entrada([{ produto: prod, quantidade: '5' }]);
+    const v = venda(p1, [{ produto: prod, quantidade: '2.000', preco: '5.0000' }]);
+    await aplicar(p1, 'venda.finalizada', v);
+    await fecharSessao(p1);
+    const erp = await amb.http().post(`/api/vendas/${v.vendas.id}/cancelar`).set(bearer()).send({
+      motivo: 'Venda registrada com erro no caixa',
+      formaDevolucao: 'dinheiro_cofre',
+      confirmarAvisos: true,
+    });
+    expect(erp.status, JSON.stringify(erp.body)).toBe(200);
+    expect(await saldo(prod)).toBe(5);
+
+    const t = troca(p2, v, [{ origem: v.itens_venda[0]!, quantidade: '1.000', valor: '5.00' }], 'vale_troca');
+    const r = await aplicar(p2, 'troca.registrada', t);
+    expect(r).toMatchObject({ origem: 'cancelada', movimentos: 0, devolucao: 'parcial' });
+    expect(r.alertas).toContain('TROCA_DE_VENDA_CANCELADA');
+    expect(await saldo(prod)).toBe(5);
+    expect(await movimentosDaTroca(t.trocas.id)).toEqual([]);
+    expect(await vale(t.vales[0]!.id)).toMatchObject({ saldo: '5.00', status: 'ativo' });
+    expect(await itemVendido(v.itens_venda[0]!.id)).toBe('1.000');
+    expect(await alertasDaTroca('TROCA_DE_VENDA_CANCELADA', t.trocas.id)).toMatchObject([
+      {
+        severidade: 'aviso',
+        dados: {
+          venda_id: v.vendas.id,
+          resolucao: 'vale_troca',
+          vale_id: t.vales[0]!.id,
+          itens_sem_entrada: [{ item_venda_origem_id: v.itens_venda[0]!.id, quantidade: '1.000' }],
+        },
+      },
+    ]);
+    // A projeção desce ao caixa da venda (a troca é de outro terminal), com a venda cancelada.
+    expect(await statusPdv(v.vendas.id)).toMatchObject({ status: 'cancelada', devolucao: 'parcial' });
+  });
+
+  it('cancelamento pelo caixa e a troca depois (o outro sentido, venda v1 do 0.13.0): sem entrada dentro do vendido; o que passa dele entra (D283)', async () => {
+    const p1 = await novoPonto();
+    const p2 = await novoPonto();
+    const prod = await criarProduto('CERV TROCA DEPOIS DO CAIXA');
+    // A venda sai do lote (a 2,50); depois do cancelamento, uma entrada sem lote a 4,50 leva o custo médio a 3,50:
+    // o excedente da D283 tem de entrar ao custo da saída e sem o lote dela, não ao médio nem no lote.
+    const [{ id: lote }] = (await consultar<{ id: string }>(
+      emp.nomeBanco,
+      "insert into produtos_lotes (produto_id, estoque_id, lote, validade) values ($1, $2, 'D283', $3) returning id",
+      [prod, estoqueLoja, daquiDias(30)],
+    )) as [{ id: string }];
+    await entrada([{ produto: prod, quantidade: '5', custo: '2.50', loteId: lote }]);
+    const v = venda(p1, [{ produto: prod, quantidade: '3.000', preco: '5.0000' }]);
+    await aplicar(p1, 'venda.finalizada', v);
+    const [saida] = await consultar<{ lote_id: string | null; custo_unitario: string }>(
+      emp.nomeBanco,
+      `select lote_id, custo_unitario::text from movimentos_estoque
+        where documento_tipo = 'venda' and documento_id = $1 and tipo_movimento = 'VENDA_PDV'`,
+      [v.vendas.id],
+    );
+    expect(saida).toEqual({ lote_id: lote, custo_unitario: '2.5000' });
+    const rc = await aplicar(p1, 'venda.cancelada', cancelamentoDoCaixa(p1, v));
+    expect(rc.alertas ?? []).not.toContain('CANCELAMENTO_DE_VENDA_COM_TROCA');
+    expect([await saldo(prod), await saldoLote(lote)]).toEqual([5, 5]);
+    await entrada([{ produto: prod, quantidade: '5', custo: '4.50' }]);
+    expect(await saldo(prod)).toBe(10);
+
+    const t1 = troca(p2, v, [{ origem: v.itens_venda[0]!, quantidade: '2.000', valor: '10.00' }], 'dinheiro');
+    expect(await aplicar(p2, 'troca.registrada', t1)).toMatchObject({ origem: 'cancelada', movimentos: 0 });
+    expect(await saldo(prod)).toBe(10);
+    // A segunda passa do vendido em 1: o que passou entra, sem lote e ao custo da saída, com os dois alertas.
+    const t2 = troca(p2, v, [{ origem: v.itens_venda[0]!, quantidade: '2.000', valor: '10.00' }], 'dinheiro');
+    const r2 = await aplicar(p2, 'troca.registrada', t2);
+    expect(r2).toMatchObject({ origem: 'cancelada', movimentos: 1, devolucao: 'total' });
+    expect(r2.alertas).toEqual(
+      expect.arrayContaining(['TROCA_DE_VENDA_CANCELADA', 'TROCA_ACIMA_DO_VENDIDO']),
+    );
+    expect(await movimentosDaTroca(t2.trocas.id)).toMatchObject([
+      { lote_id: null, quantidade: '1.000', custo_unitario: '2.5000' },
+    ]);
+    expect([await saldo(prod), await saldoLote(lote)]).toEqual([11, 5]);
+    expect(await itemVendido(v.itens_venda[0]!.id)).toBe('3.000');
+    expect(await alertasDaTroca('TROCA_DE_VENDA_CANCELADA', t2.trocas.id)).toMatchObject([
+      { dados: { itens_sem_entrada: [{ quantidade: '1.000' }] } },
+    ]);
+  });
+
+  it('item com complemento trocado, parcial e total, e depois cancelado: o complemento estorna na proporção do que não voltou', async () => {
+    const p = await novoPonto();
+    const porcao = await criarProduto('PORCAO TROCA CANCELADA');
+    const molho = await criarProduto('MOLHO TROCA CANCELADA');
+    await entrada([
+      { produto: porcao, quantidade: '10' },
+      { produto: molho, quantidade: '10' },
+    ]);
+    const complemento = await complementoDe(porcao, molho);
+    const comMolho = (quantidade: string) => {
+      const v = venda(p, [{ produto: porcao, quantidade, preco: '20.0000' }]);
+      v.itens_venda_complementos = [
+        {
+          id: uuidv7(),
+          item_venda_id: v.itens_venda[0]!.id,
+          complemento_id: complemento,
+          grupo_nome: 'Molhos',
+          descricao: 'MOLHO TROCA CANCELADA',
+          quantidade: '1.000',
+          preco_adicional: '0.0000',
+          componentes_estoque: [],
+        },
+      ];
+      return v;
+    };
+    // Parcial: 2 porções com molho (2 molhos baixados); troca 1 porção (só ela volta); o cancelamento estorna 1 porção
+    // e 1 molho (antes do F3-B44 voltariam os 2 molhos).
+    const v1 = comMolho('2.000');
+    await aplicar(p, 'venda.finalizada', v1, 2);
+    expect([await saldo(porcao), await saldo(molho)]).toEqual([8, 8]);
+    const t1 = troca(
       p,
-      ausente,
-      [{ origem: ausente.itens_venda[0]!, quantidade: '1.000', valor: '5.00' }],
+      v1,
+      [{ origem: v1.itens_venda[0]!, quantidade: '1.000', valor: '20.00' }],
       'vale_troca',
     );
-    const [r2] = await pushOk(p, [evento(p, 'troca.registrada', semVenda)]);
-    expect(r2).toMatchObject({ status: 'rejeitado', erro: { codigo: 'REFERENCIA_INEXISTENTE' } });
-    expect(await itemVendido(v.itens_venda[0]!.id)).toBe('0.000');
+    await aplicar(p, 'troca.registrada', t1);
+    expect([await saldo(porcao), await saldo(molho)]).toEqual([9, 8]);
+    expect((await aplicar(p, 'venda.cancelada', cancelamentoDoCaixa(p, v1))).alertas).toContain(
+      'CANCELAMENTO_DE_VENDA_COM_TROCA',
+    );
+    expect([await saldo(porcao), await saldo(molho)]).toEqual([10, 9]);
+
+    // Total: a porção trocada inteira; o cancelamento não estorna nada (nem a porção nem o molho).
+    const v2 = comMolho('1.000');
+    await aplicar(p, 'venda.finalizada', v2, 2);
+    expect([await saldo(porcao), await saldo(molho)]).toEqual([9, 8]);
+    const t2 = troca(
+      p,
+      v2,
+      [{ origem: v2.itens_venda[0]!, quantidade: '1.000', valor: '20.00' }],
+      'vale_troca',
+    );
+    expect(await aplicar(p, 'troca.registrada', t2)).toMatchObject({ devolucao: 'total' });
+    const rc = await aplicar(p, 'venda.cancelada', cancelamentoDoCaixa(p, v2));
+    expect(rc).toMatchObject({ movimentos: 0 });
+    expect([await saldo(porcao), await saldo(molho)]).toEqual([10, 8]);
+  });
+
+  it('troca sem venda de origem devolvida em dinheiro (D220): aplica e abre o TROCA_SEM_ORIGEM_EM_DINHEIRO', async () => {
+    const p = await novoPonto();
+    const prod = await criarProduto('CERV TROCA SEM CUPOM DINHEIRO');
+    await entrada([{ produto: prod, quantidade: '4', custo: '3' }]);
+    const t = troca(p, null, [{ produto: prod, quantidade: '1.000', valor: '5.00' }], 'dinheiro');
+    const r = await aplicar(p, 'troca.registrada', t);
+    expect(r).toMatchObject({ movimentos: 1, movimentos_caixa: 1 });
+    expect(r.alertas).toContain('TROCA_SEM_ORIGEM_EM_DINHEIRO');
+    expect(await saldo(prod)).toBe(5);
+    expect(await alertasDaTroca('TROCA_SEM_ORIGEM_EM_DINHEIRO', t.trocas.id)).toMatchObject([
+      {
+        severidade: 'aviso',
+        dados: { valor_total: '5.00', movimento_caixa_id: t.trocas.movimento_caixa_id },
+      },
+    ]);
+    // O vale-troca sem cupom não alerta.
+    const t2 = troca(p, null, [{ produto: prod, quantidade: '1.000', valor: '5.00' }], 'vale_troca');
+    expect((await aplicar(p, 'troca.registrada', t2)).alertas ?? []).not.toContain(
+      'TROCA_SEM_ORIGEM_EM_DINHEIRO',
+    );
+  });
+
+  it('venda paga em parte no cartão, trocada e cancelada inteira com o cartão cancelado na maquininha: a gaveta do alerta é só a linha do dinheiro', async () => {
+    const p1 = await novoPonto();
+    const p2 = await novoPonto();
+    const prod = await criarProduto('CERV TROCA CANCELADA NO CARTAO');
+    await entrada([{ produto: prod, quantidade: '5' }]);
+    const pagamento = (vendaId: string, sequencia: number, forma: string, tipo: string, valor: string) => ({
+      id: uuidv7(),
+      venda_id: vendaId,
+      sequencia,
+      forma_pagamento_id: forma,
+      descricao_forma: tipo === 'dinheiro' ? 'Dinheiro' : 'Crédito',
+      meio_pagamento_fiscal: tipo === 'dinheiro' ? '01' : '03',
+      tipo_forma: tipo,
+      valor,
+      lanca_quitada: true,
+    });
+    // R$ 10,00: 4 em dinheiro e 6 no crédito da maquininha (POS).
+    const v = venda(p1, [{ produto: prod, quantidade: '2.000', preco: '5.0000' }], {
+      pagamentos: (vendaId) => [
+        pagamento(vendaId, 1, dinheiro, 'dinheiro', '4.00'),
+        pagamento(vendaId, 2, credito, 'cartao_credito', '6.00'),
+      ],
+    });
+    await aplicar(p1, 'venda.finalizada', v);
+    const t = troca(p2, v, [{ origem: v.itens_venda[0]!, quantidade: '1.000', valor: '5.00' }], 'vale_troca');
+    await aplicar(p2, 'troca.registrada', t);
+    // O caixa 1 (0.13.0) cancela a venda inteira: o dinheiro sai da gaveta e o crédito é cancelado na maquininha
+    // (uma linha `estorno_venda` por forma; a do cartão não sai da gaveta).
+    const base = cancelamentoDoCaixa(p1, v);
+    const [pgDinheiro, pgCredito] = v.pagamentos_venda as [Payload, Payload];
+    const linhaDinheiro = base.movimentos_caixa[0]!;
+    const c = {
+      ...base,
+      pagamentos_venda: [
+        { id: pgDinheiro.id, status: 'estornado', estorno: 'dinheiro_devolvido' },
+        { id: pgCredito.id, status: 'estornado', estorno: 'pos_cancelado_na_maquininha' },
+      ],
+      // A forma em maiúsculas: o mapa da forma compara em minúsculas.
+      movimentos_caixa: [
+        { ...linhaDinheiro, valor: '4.00' },
+        { ...linhaDinheiro, id: uuidv7(), forma_pagamento_id: credito.toUpperCase(), valor: '6.00' },
+      ],
+    };
+    const rc = await aplicar(p1, 'venda.cancelada', c);
+    expect(rc).toMatchObject({ movimentos_caixa: 2 });
+    expect(rc.alertas).toContain('CANCELAMENTO_DE_VENDA_COM_TROCA');
+    expect(await alertasDaTroca('CANCELAMENTO_DE_VENDA_COM_TROCA', v.vendas.id)).toMatchObject([
+      {
+        severidade: 'critico',
+        dados: {
+          valor_em_dobro: '5.00',
+          devolvido_pelo_caixa: {
+            gaveta: '4.00',
+            estornos_por_forma: [
+              { forma_pagamento_id: credito, tipo_forma: 'cartao_credito', valor: '6.00' },
+            ],
+            vale: '0.00',
+          },
+        },
+      },
+    ]);
+  });
+
+  it('duas trocas de origem desconhecida em caixas diferentes passam do vendido, e uma linha cita item de outra venda: o acerto ignora a linha, limita o devolvido e abre um só TROCA_ACIMA_DO_VENDIDO', async () => {
+    const p1 = await novoPonto();
+    const p2 = await novoPonto();
+    const p3 = await novoPonto();
+    const prod = await criarProduto('CERV TROCA DOBRO NO ACERTO');
+    await entrada([{ produto: prod, quantidade: '10' }]);
+    // As vendas do caixa 1 (sem internet) ainda não chegaram; os caixas 2 e 3 trocam 2 de 3 cada um.
+    const v = venda(p1, [{ produto: prod, quantidade: '3.000', preco: '3.0000' }]);
+    const w = venda(p1, [{ produto: prod, quantidade: '1.000', preco: '3.0000' }]);
+    const t2 = troca(
+      p2,
+      v,
+      [
+        { origem: v.itens_venda[0]!, quantidade: '2.000', valor: '6.00' },
+        { origem: w.itens_venda[0]!, quantidade: '1.000', valor: '3.00' },
+      ],
+      'vale_troca',
+    );
+    const t3 = troca(
+      p3,
+      v,
+      [{ origem: v.itens_venda[0]!, quantidade: '2.000', valor: '6.00' }],
+      'vale_troca',
+    );
+    for (const [p, t] of [
+      [p2, t2],
+      [p3, t3],
+    ] as const) {
+      const r = await aplicar(p, 'troca.registrada', t);
+      expect(r).toMatchObject({ origem: 'desconhecida' });
+      expect(r.alertas).toContain('TROCA_ORIGEM_DESCONHECIDA');
+      expect(r.alertas ?? []).not.toContain('TROCA_ACIMA_DO_VENDIDO');
+    }
+    expect(await saldo(prod)).toBe(15);
+
+    const r = await aplicar(p1, 'venda.finalizada', v);
+    expect(r).toMatchObject({
+      trocas_acertadas: {
+        trocas: 2,
+        itens: 1,
+        devolucao: 'total',
+        ignorados: [
+          { item_troca_id: t2.itens_troca[1]!.id, troca_id: t2.trocas.id, motivo: 'item de outra venda' },
+        ],
+      },
+    });
+    expect(r.alertas).toContain('TROCA_ACIMA_DO_VENDIDO');
+    expect(await itemVendido(v.itens_venda[0]!.id)).toBe('3.000');
+    expect(await devolucaoDaVenda(v.vendas.id)).toBe('total');
+    const esperado = [
+      {
+        severidade: 'aviso',
+        dados: {
+          venda_id: v.vendas.id,
+          acerto: true,
+          itens: [
+            {
+              item_venda_origem_id: v.itens_venda[0]!.id,
+              motivo: 'quantidade',
+              vendido: '3.000',
+              devolvido: '4.000',
+              valor_devolvido: '12.00',
+            },
+          ],
+        },
+      },
+    ];
+    expect(await alertasDaTroca('TROCA_ACIMA_DO_VENDIDO', v.vendas.id)).toMatchObject(esperado);
+    // A venda de novo (outro evento, a mesma venda): `ja_existia`, sem acerto nem um segundo alerta.
+    expect(await aplicar(p1, 'venda.finalizada', v)).toMatchObject({ ja_existia: true });
+    expect(await alertasDaTroca('TROCA_ACIMA_DO_VENDIDO', v.vendas.id)).toHaveLength(1);
+  });
+
+  it('troca com destino avaria de uma venda já cancelada: sem entrada, e o alerta diz que o avariado ficou no vendável', async () => {
+    const p1 = await novoPonto();
+    const p2 = await novoPonto();
+    const prod = await criarProduto('CERV TROCA AVARIA CANCELADA');
+    await entrada([{ produto: prod, quantidade: '5' }]);
+    const v = venda(p1, [{ produto: prod, quantidade: '2.000', preco: '5.0000' }]);
+    await aplicar(p1, 'venda.finalizada', v);
+    await aplicar(p1, 'venda.cancelada', cancelamentoDoCaixa(p1, v));
+    expect([await saldo(prod), await saldo(prod, tipoAvaria)]).toEqual([5, 0]);
+    const t = troca(
+      p2,
+      v,
+      [{ origem: v.itens_venda[0]!, quantidade: '1.000', valor: '5.00', destino: 'avaria' }],
+      'vale_troca',
+    );
+    expect(await aplicar(p2, 'troca.registrada', t)).toMatchObject({ origem: 'cancelada', movimentos: 0 });
+    // O estorno do cancelamento devolveu as 2 ao vendável; a garrafa quebrada continua lá até o acerto no ERP.
+    expect([await saldo(prod), await saldo(prod, tipoAvaria)]).toEqual([5, 0]);
+    const [alerta] = await alertasDaTroca('TROCA_DE_VENDA_CANCELADA', t.trocas.id);
+    expect(alerta).toMatchObject({
+      dados: {
+        itens_sem_entrada: [{ item_troca_id: t.itens_troca[0]!.id, quantidade: '1.000', destino: 'avaria' }],
+      },
+    });
+    expect(alerta!.mensagem).toContain('passe-a para o tipo avaria');
+  });
+
+  it('casco cobrado: na venda já cancelada a troca não dá entrada nenhuma; na troca antes da venda, o acerto abre o TROCA_COM_CASCO', async () => {
+    const p1 = await novoPonto();
+    const p2 = await novoPonto();
+    const casco = await criarProduto('CASCO TROCA FORA DA ORDEM', {
+      tipo: 'vasilhame',
+      precoVenda: '1,50',
+      precoCusto: '1',
+    });
+    const cheio = await criarProduto('CERV RETORNAVEL FORA DA ORDEM', {
+      vasilhameProdutoId: casco,
+      vasilhameQuantidade: 1,
+    });
+    await entrada([
+      { produto: cheio, quantidade: '5' },
+      { produto: casco, quantidade: '5', custo: '1' },
+    ]);
+    const comCasco = () => {
+      const cheioId = uuidv7();
+      return venda(p1, [
+        { produto: cheio, quantidade: '1.000', preco: '5.0000', extra: { id: cheioId } },
+        {
+          produto: casco,
+          quantidade: '1.000',
+          preco: '1.5000',
+          extra: { vasilhame_item_origem_id: cheioId },
+        },
+      ]);
+    };
+
+    // Venda cancelada antes da troca: o estorno já devolveu o casco; a linha forjada não entra de novo (nem como vazio).
+    const v = comCasco();
+    await aplicar(p1, 'venda.finalizada', v);
+    await aplicar(p1, 'venda.cancelada', cancelamentoDoCaixa(p1, v));
+    const antes = [await saldo(casco), await saldo(casco, tipoVazio)];
+    const t = troca(p2, v, [{ origem: v.itens_venda[1]!, quantidade: '1.000', valor: '1.50' }], 'vale_troca');
+    const r = await aplicar(p2, 'troca.registrada', t);
+    expect(r).toMatchObject({ origem: 'cancelada', movimentos: 0 });
+    expect(r.alertas).toEqual(expect.arrayContaining(['TROCA_COM_CASCO', 'TROCA_DE_VENDA_CANCELADA']));
+    expect(await movimentosDaTroca(t.trocas.id)).toEqual([]);
+    expect([await saldo(casco), await saldo(casco, tipoVazio)]).toEqual(antes);
+    expect(await alertasDaTroca('TROCA_DE_VENDA_CANCELADA', t.trocas.id)).toMatchObject([
+      {
+        dados: {
+          itens_sem_entrada: [
+            {
+              item_troca_id: t.itens_troca[0]!.id,
+              item_venda_origem_id: v.itens_venda[1]!.id,
+              quantidade: '1.000',
+            },
+          ],
+        },
+      },
+    ]);
+
+    // Troca antes da venda: sem a venda, a linha do casco entra como mercadoria no vendável; a venda chega e o acerto
+    // abre o TROCA_COM_CASCO da troca (a mesma chave da ordem normal), pedindo a mudança para o vazio no ERP.
+    const casco0 = await saldo(casco);
+    const vazio0 = await saldo(casco, tipoVazio);
+    const x = comCasco();
+    const tx = troca(
+      p2,
+      x,
+      [{ origem: x.itens_venda[1]!, quantidade: '1.000', valor: '1.50' }],
+      'vale_troca',
+    );
+    const rx = await aplicar(p2, 'troca.registrada', tx);
+    expect(rx).toMatchObject({ origem: 'desconhecida', movimentos: 1 });
+    expect(rx.alertas ?? []).not.toContain('TROCA_COM_CASCO');
+    expect(await movimentosDaTroca(tx.trocas.id)).toMatchObject([
+      { produto_id: casco, tipo_estoque_id: tipoPadrao, quantidade: '1.000' },
+    ]);
+    const rv = await aplicar(p1, 'venda.finalizada', x);
+    expect(rv.alertas).toContain('TROCA_COM_CASCO');
+    expect(await itemVendido(x.itens_venda[1]!.id)).toBe('1.000');
+    const [alerta] = await alertasDaTroca('TROCA_COM_CASCO', tx.trocas.id);
+    expect(alerta).toMatchObject({
+      severidade: 'aviso',
+      dados: {
+        troca_id: tx.trocas.id,
+        venda_id: x.vendas.id,
+        acerto: true,
+        itens_troca: [{ item_troca_id: tx.itens_troca[0]!.id, quantidade: '1.000', destino: 'estoque' }],
+      },
+    });
+    expect(alerta!.mensagem).toContain('vasilhame vazio');
+    // O casco que voltou ficou no vendável (+1 da troca, −1 da venda): o vazio não mudou, até o acerto no ERP.
+    expect([await saldo(casco), await saldo(casco, tipoVazio)]).toEqual([casco0, vazio0]);
+    // A venda de novo não abre outro.
+    await aplicar(p1, 'venda.finalizada', x);
+    expect(await alertasDaTroca('TROCA_COM_CASCO', tx.trocas.id)).toHaveLength(1);
   });
 });
 
