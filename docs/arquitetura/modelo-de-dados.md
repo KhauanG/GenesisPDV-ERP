@@ -4198,6 +4198,13 @@ reserva do mesmo `pagamento_venda_id`; o cancelamento (caixa ou ERP) grava o `es
   `pagamento_venda_id` com vale ainda não confirmados; a nuvem marca `em_uso_desde` e estende `expira_em` para
   `now() + pdv.dias_max_offline dias` (7 dias com a chave nula). Assim um caixa que reservou, gravou o pagamento e caiu offline não perde a
   reserva para outro caixa online. Tarefa a cada minuto marca `expirada` as vencidas.
+- **Implementado no F3-B45** (README da API › decisão 271; SYNC 14.4): a reserva confere os 4 dígitos (D214) antes de travar o vale,
+  trava o vale e depois a reserva do mesmo pagamento (o vale sempre antes da reserva) e não pega a 7300001 (`reservas_vale` não desce);
+  o mesmo pagamento do mesmo terminal, vale e venda refaz a reserva com o valor novo (o disponível conta só os outros pagamentos), e o
+  de outro terminal, vale ou venda, ou já baixado, é recusado (`RESERVA_DIVERGENTE`); o em-uso traz de volta a reserva vencida (ou já
+  `expirada`) se o disponível ainda a cobre; a tarefa (`genesis-manutencao-online`) expira em lotes com `skip locked`; o
+  `reservas_vale_em_uso` do heartbeat estende só as reservas vivas do terminal. A consulta (`GET /sync/consultas/vales/{codigo}`) devolve o
+  saldo, o reservado e o disponível, nunca o `conferencia_hash`.
 
 ---
 
@@ -4491,7 +4498,8 @@ o evento que referencia uma entidade cujo evento criador está em `erro`/`retido
 Requisições online do caixa que alteram estado (reservas de vale e de orçamento, sincronizacao.md 20.4; migração 0029,
 F3-B1; o uso é do F3-B6, `apps/api/src/sync/online/idempotencia.ts`): a mesma requisição devolve a mesma resposta. A
 linha entra "em andamento" no começo da transação do efeito e recebe a resposta no mesmo commit; a repetição espera a
-linha da outra transação (`on conflict`). `corpo_sha256` = SHA-256 do JCS de `{parametros, corpo}`. Retenção de 24 h:
+linha da outra transação (`on conflict`). `corpo_sha256` = SHA-256 do JCS de `{parametros, corpo}` (na reserva de vale,
+sem a `conferencia`: os 4 dígitos nunca entram num resumo sem custo; F3-B45). Retenção de 24 h:
 a linha mais velha é apagada pela própria requisição que a reusa e pela tarefa por minuto da API. A FK para
 `terminais` trava a linha do terminal (`FOR KEY SHARE`) até o commit: o efeito que grava tabela que desce pega a
 7300001 **antes** desta linha (1.5), na mesma ordem do push (7300001 e depois `FOR UPDATE` do terminal).

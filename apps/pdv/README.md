@@ -6132,3 +6132,34 @@ reimpresso continua o original, com o número do caixa.
      cliente; a conferência no F10 e na conclusão, com a chave desligada, o limite que caiu e o liberado pelo supervisor;
      o cliente do cadastro rápido com o termo pelo serviço, mesclado, pedindo o supervisor antes e depois do pull; a
      orientação de recolher os emprestados no cancelamento).
+131. **Consultas e reservas online de vale e de venda no cliente do sync, e o prazo do balcão** (Fase 3, F3-B45; SYNC
+     1.4, 14.4, 20.4, 21.1; PDV 16.11, 23.1; D214, D222, D223; README da API › decisão 271). Sem migração, sem pacote novo,
+     sem tela: o cliente pronto para o pagamento com vale (F3-B46) e a troca (F3-B47), que são quem o liga.
+     - **Contratos** (`Protocolo/Contratos.cs`, as mesmas fixtures do zod, `ContratosTests`): `RespostaConsultaVale`
+       (sem o resumo da conferência: só `ExigeConferencia`), `RequisicaoReservaVale` (a `conferencia` nula não vai no
+       JSON), `RespostaReservaVale`, `RespostaEstadoVenda`/`ItemEstadoVenda`, `RespostaBuscaVendas`/`VendaTroca`/
+       `ItemVendaTroca`; o `RequisicaoHeartbeat.ReservasValeEmUso` (lista vazia por padrão; a API antiga ignora o campo).
+     - **`ConsultasOnline`** (`Cliente/ConsultasOnline.cs`): `ConsultarValeAsync`, `ReservarValeAsync`,
+       `MarcarReservaEmUsoAsync`, `LiberarReservaValeAsync`, `EstadoVendaAsync` e `BuscarVendasAsync` (`FiltroBuscaVendas`:
+       o cupom, a loja + caixa + número, ou o documento com o operador), sempre com um `ResultadoOnline<T>`: a resposta,
+       a recusa da nuvem (o 404 **com** `detalhes`, o 409 do saldo ou da reserva divergente, o 422 da conferência, o 429,
+       o hardware alterado) ou `Indisponivel` (sem nuvem, o caixa já offline — nem tenta —, a rede fora, o prazo
+       estourado, o 5xx, o gateway sem envelope, a original ainda em andamento e **a API anterior ao F3-B45**, que
+       responde 404 sem `detalhes` porque não tem a rota). Nunca exceção para a tela; só o cancelamento de quem chamou.
+     - **O prazo do balcão** (a pendência do F3-B6): `TemposLimiteSync.Balcao` = **5 s por tentativa** das chamadas que
+       alteram estado com o cliente no balcão, pela `RepeticaoOnline.Balcao` (as mesmas 3 tentativas com o mesmo
+       `X-Requisicao-Id` e 0,5 s entre elas): o pior caso cai de ≈ 91 s (3 × 30 s do `Outras`) para **16 s**, e o caixa
+       segue pelo caminho offline. A conferência de 4 dígitos na nuvem (PBKDF2) e a trava da linha do vale cabem com
+       folga. As leituras (o vale, o estado e a busca) usam o `TemposLimiteSync.Consulta` (3 s), como o F4 "Outras
+       lojas". `IClienteSync.AlterarAsync` ganhou o `noBalcao` e o `ConsultarAsync<T>` (o GET das consultas).
+     - **O 409 das reservas não é transitório** (`ErroSyncException.Transitorio`): `SALDO_INSUFICIENTE` e
+       `RESERVA_DIVERGENTE` são recusas de regra; repetir não muda o desfecho.
+     - **Catálogo da nuvem:** `vale_conferencia_recusada` e `consulta_cliente` entram em `CatalogosNuvem.AcoesAuditoria`
+       (o `CicloOnlineTests` confere a lista com o `enums.ts`) e no `DescritorAuditoria` (grupo Sistema). São reservadas
+       ao servidor: o caixa nunca as grava (o `DescritorAuditoriaTests` confere).
+     - **Compatibilidade:** nada muda para o caixa instalado (0.13.0, 0.14.0 e 0.14.1): ele não chama as rotas novas, e o
+       heartbeat dele segue sem o campo novo.
+     Testes: `ConsultasOnlineTests` (as rotas, o token, a conferência no corpo e a ausente fora dele, as fixtures; a API
+     antiga, a rede fora, o 5xx e o caixa offline como indisponível; as recusas com o código e sem repetição; o prazo do
+     balcão fixado em 5 s e o pior caso de 16 s, e as 3 tentativas cortadas no prazo do balcão com o mesmo
+     `X-Requisicao-Id`); `ContratosTests` (as cinco fixtures novas e o heartbeat com o campo novo).

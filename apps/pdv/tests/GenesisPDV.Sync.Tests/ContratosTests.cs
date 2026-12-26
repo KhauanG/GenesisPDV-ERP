@@ -35,6 +35,11 @@ public class ContratosTests
         { "saldos-outras-lojas.resposta.json", typeof(RespostaSaldosOutrasLojas) },
         { "token.renovar.requisicao.json", typeof(RequisicaoRenovarToken) },
         { "token.renovar.resposta.json", typeof(RespostaRenovarToken) },
+        { "vale.consulta.resposta.json", typeof(RespostaConsultaVale) },
+        { "vale.reserva.requisicao.json", typeof(RequisicaoReservaVale) },
+        { "vale.reserva.resposta.json", typeof(RespostaReservaVale) },
+        { "venda.estado.resposta.json", typeof(RespostaEstadoVenda) },
+        { "vendas.busca.resposta.json", typeof(RespostaBuscaVendas) },
     };
 
     [Fact]

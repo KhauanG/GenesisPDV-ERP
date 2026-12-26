@@ -155,6 +155,16 @@ online, 4.1), `GET /cep/{cep}`. Todo endpoint online que altera estado exige `X-
 > `saldos-outras-lojas.resposta.json`. O PDV chama com prazo de 3 s; offline, sem resposta, API antiga ou recusa, a tela
 > mostra o aviso e a venda segue (PDV 10.3). **Publicar a API antes do PDV** (a ordem de sempre).
 
+> **Consultas e reservas de vale e consultas de venda (Fase 3, F3-B45; README da API › decisão 271).** Também no
+> `/sync/consultas/*` e fora do T13: `GET …/vales/{codigo}`, `POST …/vales/{id}/reservar` (201), `PUT …/reservas/{pagamento_venda_id}/em-uso`,
+> `DELETE …/reservas/{pagamento_venda_id}`, `GET …/vendas/{id}/estado` e `GET …/vendas/busca`. Regras comuns: o hardware
+> registrado (409 `HARDWARE_ALTERADO`), o terminal em desativação recusado (403 `ESCOPO_INVALIDO`) e 120 chamadas por
+> minuto por terminal (20.3). As três que gravam passam pela idempotência (20.4). Todo 404 delas traz `detalhes` (o
+> `codigo` ou o `vale_id`, o `venda_id`, o `pagamento_venda_id`): o 404 sem `detalhes` é a API antiga, e o caixa segue
+> pelo caminho offline. Contratos em `packages/shared/src/sync/consultas-online.ts` = `Protocolo/Contratos.cs` do PDV,
+> com as fixtures `vale.consulta.resposta.json`, `vale.reserva.{requisicao,resposta}.json`, `venda.estado.resposta.json`
+> e `vendas.busca.resposta.json`. As regras de cada uma estão na 14.4 (vale) e na 20.7 (a busca por cliente).
+
 ---
 
 ## 2. Convenções do protocolo
@@ -232,10 +242,13 @@ escala com `zod` (`/^-?\d{1,13}\.\d{2}$/` para dinheiro etc.) e recusa número J
 | 409 | `TERMINAL_CLONADO` | `X-Genesis-Id-Hardware` diverge do registrado e há sinais de duas instâncias | Bloqueia vendas; suporte decide (20.5) | não |
 | 409 | `HARDWARE_ALTERADO` | `X-Genesis-Id-Hardware` diverge do registrado (sem sinais de clone) e a troca ainda não foi aprovada no ERP (20.5) | Bloqueia vendas; mantém o outbox; continua só heartbeat, `GET /sync/estado` e pull **sem segredos**; mostra "Hardware alterado — aguardando aprovação no ERP" | não (exige aprovação) |
 | 409 | `REQUISICAO_EM_ANDAMENTO` | Chamada online que altera estado repetida enquanto a original (mesmo terminal e `X-Requisicao-Id`) ainda está sendo atendida, além da espera de 10 s (20.4) | Repete com o mesmo id depois do `Retry-After` | sim |
+| 409 | `SALDO_INSUFICIENTE` | Reserva online do vale (14.4; F3-B45) que não cabe no disponível (o saldo menos as reservas ativas dos outros pagamentos), ou vale cancelado; `detalhes` com o saldo e o disponível | Mostra o disponível; com outra forma ou outro valor | não |
+| 409 | `RESERVA_DIVERGENTE` | O pagamento da reserva já é de outra reserva (outro terminal, vale ou venda), já foi baixado pela venda, ou a reserva foi liberada (`detalhes.motivo`; 14.4) | Bug do caixa: registra em `log_local`, não repete | não |
 | 413 | `LOTE_GRANDE_DEMAIS` | Lote acima dos limites (19.2) | Divide o lote ao meio e reenvia | sim |
 | 422 | `CODIGO_INVALIDO`, `CODIGO_EXPIRADO`, `CODIGO_USADO` (só a repetição da mesma requisição: tardia ou com o token já usado), `LIMITE_PLANO`, `CAIXA_OCUPADO` | Ativação (3.3); código usado/cancelado por outra ativação responde `CODIGO_INVALIDO` genérico | Mensagem específica no assistente | não |
 | 422 | `LIBERACAO_INVALIDA` | `autorizado_por_id` de `declarar_lacuna`/`recuperar_lacuna` não é usuário ativo da empresa com `pdv.config.fiscal` e acesso à loja do terminal (8.6); nada do lote é processado | Mensagem na tela; outro supervisor libera | não |
 | 422 | `REQUISICAO_DIVERGENTE` | O mesmo `X-Requisicao-Id` numa chamada online com outra rota (`detalhes.motivo = operacao`) ou outro pedido (`pedido`) (20.4) | Bug do caixa: registra em `log_local`, não repete | não |
+| 422 | `CONFERENCIA_INVALIDA` | Os 4 dígitos da conferência do vale ausentes ou errados na reserva online (D96, D214; 14.4) | Pede os dígitos de novo; conta no limite de tentativas local (F3-B46) | não |
 | 426 | `PROTOCOLO_NAO_SUPORTADO` | `X-Genesis-Protocolo` abaixo do mínimo da API | Força atualização do app; o push dos pendentes continua permitido enquanto o protocolo estiver na janela de suporte (17.2) | não |
 | 429 | `LIMITE_TAXA` | Limite por terminal/empresa (20.3) | Respeita `Retry-After` | sim |
 | 429 | `IP_BLOQUEADO` | Ativação: 5 falhas por IP em 10 min (modelo 2.6) | Mostra "aguarde 30 min" | sim |
@@ -4034,9 +4047,9 @@ sequenceDiagram
   alt online
     P->>A: GET /sync/consultas/vales/VC010200000080
     A-->>P: id, status ativo, saldo 4.50, disponivel 4.50, validade, versao, exige_conferencia
-    P->>A: POST /sync/consultas/vales/{id}/reservar {valor 4.50, venda_id, pagamento_venda_id, requisicao_id, conferencia}
-    A->>A: select for update no vale, saldo − reservas ativas de outros pagamentos ≥ 4.50 ? grava reservas_vale ativa (expira_em +10 min)
-    A-->>P: 200 {reserva_id, expira_em} ou 409 SALDO_INSUFICIENTE<br/>ou 422 CONFERENCIA_INVALIDA
+    P->>A: POST /sync/consultas/vales/{id}/reservar {venda_id, pagamento_venda_id, valor 4.50, conferencia}<br/>cabeçalho X-Requisicao-Id (o mesmo em toda tentativa da mesma reserva)
+    A->>A: confere os 4 dígitos (o bloqueio de erros antes do resumo), depois for update no vale e na reserva do mesmo pagamento<br/>saldo − reservas ativas de outros pagamentos ≥ 4.50 ? grava reservas_vale ativa (expira_em +10 min)
+    A-->>P: 201 {reserva_id, expira_em, saldo, disponivel} ou 409 SALDO_INSUFICIENTE<br/>ou 422 CONFERENCIA_INVALIDA (429 LIMITE_TAXA com 5 erros no vale ou 10 no terminal)
     P->>P: grava o pagamento localmente
     P->>A: PUT /sync/consultas/vales/{id}/reservas/{pagamento_venda_id}/em-uso
     A->>A: em_uso_desde = now(), expira_em = now() + pdv.dias_max_offline dias
@@ -4059,6 +4072,19 @@ sequenceDiagram
 | Vale emitido pelo ERP (caixa `00`) | Desce no fluxo `pessoas`; antes disso, o caixa só o acha online |
 | Reserva órfã (PDV caiu após reservar, antes de gravar o pagamento) | Sem `em-uso`, vence em 10 min (`expirada`) |
 | Caixa gravou o pagamento e caiu offline | Com `em-uso` (ou com o `pagamento_venda_id` informado em `reservas_vale_em_uso` no heartbeat, 21.1, quando a chamada online falhou), `expira_em` passa a `now() + pdv.dias_max_offline dias`: o saldo continua reservado até o `venda.finalizada` chegar e consumir a reserva |
+
+**As rotas online do vale (F3-B45; README da API › decisão 271).** A consulta devolve o vale de qualquer loja da
+empresa com o `saldo`, o `reservado` (as reservas `ativa` não vencidas de todos os pagamentos), o `disponivel`
+(`saldo − reservado`, nunca abaixo de zero), a `validade`, a `versao` e o `exige_conferencia` (a chave ligada na loja do
+terminal **e** o vale com o resumo), nunca o resumo (D214). A reserva confere os 4 dígitos **antes** de travar o vale (o
+bloqueio de 5 erros por vale e 10 por terminal em 15 min, 429, antes do resumo; ausente ou errado, 422; a auditoria
+`vale_conferencia_recusada` e o contador ficam gravados fora da transação desfeita), trava o vale e depois a reserva do
+mesmo pagamento (o vale sempre antes da reserva, a mesma trava do push), e grava a reserva `ativa` por 10 min; o mesmo
+pagamento do mesmo terminal, vale e venda refaz a reserva com o valor novo, e o de outro terminal, vale ou venda, ou já
+baixado pela venda, é 409 `RESERVA_DIVERGENTE`. As rotas que gravam **não** pegam a 7300001 (só gravam `reservas_vale`,
+que não desce). O em-uso estende a reserva viva a `pdv.dias_max_offline` dias (7 com a chave nula), traz de volta a
+vencida se o disponível ainda a cobre e deixa a consumida como está; o `DELETE` libera a ativa. A tarefa por minuto
+expira as vencidas em lotes com `skip locked` (nunca espera uma linha travada, e o disponível já ignora a vencida).
 
 `vales` é projeção de `movimentos_vale` (modelo 3.13.2): o saldo da nuvem é sempre recalculável; o saldo local é
 `vales.saldo + Σ movimentos_vale não refletidos` (modelo 4.5), incluindo vales emitidos no próprio caixa.
@@ -4635,7 +4661,9 @@ asserção auditada).
 | `POST /sync/push` por terminal | 60 / min | |
 | `POST /sync/heartbeat` por terminal | 6 / min | |
 | `GET /sync/arquivos/*` por terminal | 300 / min | |
-| Endpoints online por terminal | 120 / min | |
+| Endpoints online por terminal | 120 / min | Desde o F3-B45: a consulta e as reservas de vale e as consultas de venda (`SYNC_ONLINE_POR_MINUTO`); o F4 "Outras lojas" tem o próprio (30 / min) |
+| Busca de vendas por CPF/CNPJ por terminal | 10 / min | F3-B45 (`SYNC_CONSULTA_CLIENTE_POR_MINUTO`), além do limite dos endpoints online; limites de privacidade (20.7) |
+| Conferência de 4 dígitos do vale na reserva online | 5 erros por vale e 10 por terminal em 15 min | D214 (F3-B45): conferido antes do resumo; só o dígito errado conta; `Retry-After` até o erro mais antigo sair da janela |
 | Por empresa (soma dos terminais) | 3.000 / min | Protege o banco da empresa |
 
 Resposta `429 LIMITE_TAXA` com `Retry-After`.
@@ -4674,7 +4702,9 @@ altera estado (`/sync/consultas/*`, endpoint `online`: exige o hardware registra
    `X-Genesis-Resposta-Repetida: 1` (só para log e diagnóstico).
 4. A repetição confere a rota (`endpoint`) e o resumo do pedido (`corpo_sha256` = SHA-256 do JCS de
    `{parametros, corpo}`, os parâmetros do caminho e o corpo como chegou): o mesmo id com outra rota ou outro pedido é
-   `422 REQUISICAO_DIVERGENTE` (`detalhes.motivo` = `operacao` ou `pedido`), sem efeito e sem a resposta da outra.
+   `422 REQUISICAO_DIVERGENTE` (`detalhes.motivo` = `operacao` ou `pedido`), sem efeito e sem a resposta da outra. A
+   reserva de vale deixa a `conferencia` fora do resumo (um SHA-256 sem custo, ao lado da resposta, entregaria os 4
+   dígitos; README da API › decisão 271): a repetição com outro código devolve a mesma reserva.
 5. O id de **outro terminal** é outra chave: isolado, faz o próprio efeito. O erro do efeito (regra de negócio ou falha)
    desfaz tudo, inclusive a linha: só o sucesso fica gravado, e a repetição avalia de novo (nunca dois efeitos).
 6. Retenção: a tarefa por minuto da API (`genesis-manutencao-online`) apaga as linhas com mais de 24 h, em lotes, nas
@@ -4685,7 +4715,9 @@ queda de conexão, de um 502/504 sem o envelope da API e do `409 REQUISICAO_EM_A
 com teto de 3 s), 3 tentativas no total, 500 ms entre elas; qualquer outra resposta (inclusive o 422) sobe na hora, e
 esgotadas as tentativas o chamador consulta o estado antes do caminho offline. Cada tentativa tem o prazo das chamadas
 online que alteram estado (`TemposLimiteSync.Outras`, 30 s): com a API que aceita a conexão e não responde, o pior caso é
-3 × 30 s + 2 × 0,5 s ≈ 91 s. O prazo próprio das chamadas do balcão (como os 3 s das consultas) é decidido no F3-B45.
+3 × 30 s + 2 × 0,5 s ≈ 91 s. As reservas com o cliente no balcão (F3-B45; README do PDV › decisão 131) usam a
+`RepeticaoOnline.Balcao`: cada tentativa com o `TemposLimiteSync.Balcao` (5 s), pior caso 3 × 5 s + 2 × 0,5 s = 16 s;
+as consultas só de leitura do balcão (o vale, o estado e a busca da venda) usam os 3 s do `TemposLimiteSync.Consulta`.
 
 ### 20.5 Terminal clonado ou copiado
 
@@ -4727,6 +4759,11 @@ são do cliente e recusá-los criaria perda). A recusa vale só para pull/heartb
 - Backups locais são cifrados (PDV 32.5); logs técnicos nunca têm CPF completo, senha, token, CSC ou cartão
   (PDV 32.1).
 - Payloads em `eventos_recebidos` são anulados após 13 meses quando aplicados (modelo 3.15.2).
+- Busca de vendas por CPF/CNPJ do cliente pelo caixa (`GET /sync/consultas/vendas/busca?cpf=`, F3-B45): só a janela de
+  `pdv.dias_validade_cupom_troca` da loja do terminal, no máximo 20 vendas, o documento mascarado na resposta
+  (`***.456.789-**`), 10 buscas por minuto por terminal e a auditoria `consulta_cliente` (o documento mascarado e o
+  operador informado pelo caixa, só como registro); o cliente excluído não religa o histórico pelo documento. O estado
+  da venda (`GET /sync/consultas/vendas/{id}/estado`) não leva dado de cliente.
 
 ---
 
@@ -4786,7 +4823,7 @@ lá). Intervalo: 30 s sem SSE, 60 s com SSE (18.2). Requisição:
 | `estado_local` | `ativo`, `desativando` ou `desativando_confirmado`. `desativando_confirmado` só é enviado depois que o PDV gravou localmente que parou de vender (3.8), com `eventos_pendentes = 0`, `nfce_contingencia_pendentes = 0`, `inutilizacoes_pendentes = 0`; nesse heartbeat `ultima_sequencia_gerada`, `venda_ultimo_numero`, `nfce_ultimo_numero` e `vale_ultimo_numero` são os **números finais** do terminal. A nuvem confere que recebeu tudo até eles e grava `terminais.desativacao_confirmada_em` + os números (13.3) |
 | `venda_ultimo_numero`, `vale_ultimo_numero` | Inteiros a partir de 0: o de venda até 999.999.999.999 (o que cabe no número exibido da venda, 13.1); o de vale até 9.999.999 (os 7 dígitos do sequencial no código do vale, 13.4); fora disso, 400 `REQUISICAO_INVALIDA`. `terminais` guarda o **maior** já informado (`greatest`: um heartbeat menor, como o de um backup antigo restaurado, não baixa o contador), e tanto a ativação seguinte do caixa (13.3) quanto o `numeracoes` do `GET /sync/estado` (5) só o consideram até o que a nuvem conhece + a margem (README da API › decisão 212) |
 | `vendas_cancelamento_pendente` | Ids de vendas com `venda.cancelada` gravado no outbox e ainda não confirmado (no máximo 50); usado pelo ERP para não cancelar a mesma venda (10.4). **O PDV ainda não preenche** (vai `[]`); a API já grava e o cancelamento pelo ERP já lê |
-| `reservas_vale_em_uso` | `pagamento_venda_id` dos pagamentos com vale gravados localmente cujo `venda.finalizada` ainda não foi confirmado (no máximo 50). A nuvem marca `em_uso_desde` e estende `expira_em` das `reservas_vale` ativas correspondentes, como `PUT /sync/consultas/vales/{id}/reservas/{pagamento_venda_id}/em-uso` (14.4, modelo 3.13.2) |
+| `reservas_vale_em_uso` | `pagamento_venda_id` dos pagamentos com vale gravados localmente cujo `venda.finalizada` ainda não foi confirmado (no máximo 50). A nuvem marca `em_uso_desde` e estende `expira_em` das `reservas_vale` ativas correspondentes, como `PUT /sync/consultas/vales/{id}/reservas/{pagamento_venda_id}/em-uso` (14.4, modelo 3.13.2). Desde o F3-B45 a API aplica: só as reservas **vivas** (`ativa` e não vencida) **deste terminal**, numa transação à parte depois da do heartbeat (o vale travado antes da reserva); a vencida não volta por aqui (quem decide é o `PUT`, com o disponível). Campo opcional (padrão `[]`): o caixa instalado não manda; o PDV da R4 (F3-B46) preenche |
 | `eventos_resolvidos_ack` | `evento_id` dos itens de `eventos_resolvidos` que o PDV já aplicou localmente (inclusive os que já estavam aplicados: repetição). A nuvem grava `eventos_recebidos.resolucao_entregue_em` e para de reenviá-los |
 | `comandos_resultado` | Também é o **ack** dos comandos: `recebido` (gravado no PDV, ainda não executado), `executado`, `falhou` (com `resultado.erro`). Um comando sem ack continua sendo reenviado. No máximo 100 por heartbeat: a resposta nunca traz mais de 100 comandos (os demais, por ordem de criação, nos heartbeats seguintes) e o PDV manda os acks em fatias de até 100 |
 

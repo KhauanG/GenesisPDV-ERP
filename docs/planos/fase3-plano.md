@@ -1755,9 +1755,11 @@ corpo do PR-17.
 - **Migração e decisões:** uma migração só, com o número livre na hora do bloco, conferido no `apps/api/drizzle/empresa`; as decisões dos
   READMEs, idem.
 - **Compatibilidade:** além dos checks, o job `compatibilidade` do `scripts/verificar-local.sh` (F3-B37A; sem ele, o
-  `test/e2e-pdv/compatibilidade.sh pdv-v0.13.0 pdv-v0.14.0` à mão). O `test/e2e-pdv/servidor.ts` já semeia um vale ativo; ganha um com
-  saldo negativo, um cancelado e uma venda do caixa com `devolucao = 'parcial'` em `vendas_status_pdv`, para provar que o caixa
-  instalado recebe as linhas novas e segue vendendo. O resultado vai na tabela do corpo do PR.
+  `test/e2e-pdv/compatibilidade.sh pdv-v0.13.0 pdv-v0.14.0` à mão). O `test/e2e-pdv/servidor.ts` já semeia um vale ativo; ganha só
+  uma venda do caixa com `devolucao = 'parcial'` em `vendas_status_pdv`, para provar que o caixa instalado recebe a linha nova e segue
+  vendendo. O vale com saldo negativo e o cancelado **ficam fora** do e2e (o `PontaAPontaTests` da tag pdv-v0.14.0 confere exatamente
+  um vale no espelho; nota do F3-B45 e README da API › decisão 271): a cobertura deles é só a do PDV da árvore (`AplicadorPullTests`),
+  não a do caixa instalado, e o corpo do PR diz isso. O resultado vai na tabela do corpo do PR.
 - **Decisões desta revisão:** D212 a D223 (roadmap §16; `docs/planos/decisoes-do-dono.md`).
 
 #### F3-B41 – Vales: `vale.*`, saldo e alertas (SYNC 9.17; MD 3.13.2)
@@ -1959,6 +1961,17 @@ corpo do PR-17.
   429, CPF mascarado na resposta e na auditoria; 404 numa API antiga tratado no Sync.Tests.
 - **Pronto:** critério 23.3 "vale-troca do caixa 1 aceito no caixa 2 online, saldo parcial" do lado da API, com os 4 dígitos conferidos.
 - **Depende de:** F3-B6, F3-B41, F3-B43 (o devolvido por item).
+- **[Feito (F3-B45)]** README da API › decisão 271, do PDV › decisão 131; sem migração (a busca por CPF mediu 3 ms na massa
+  de carga, contra a meta de 1 s: o índice parcial não foi preciso). As rotas em `sync/online/{vales-online,vendas-online,
+  limites-online}.ts`, os contratos em `packages/shared/src/sync/consultas-online.ts` e o cliente `ConsultasOnline` do PDV
+  (sem tela). Códigos novos `409 SALDO_INSUFICIENTE`, `409 RESERVA_DIVERGENTE` (o pagamento de outra reserva ou já baixado)
+  e `422 CONFERENCIA_INVALIDA`; o limite da conferência conta só o dígito errado, e a recusa (o contador e a auditoria) é
+  gravada fora da transação desfeita pelo gancho `RotaOnline.aoFalhar`. A expiração usa `skip locked` (nunca espera uma
+  linha travada); o em-uso traz de volta a reserva vencida se o disponível ainda a cobre. O prazo do balcão ficou em 5 s
+  por tentativa (pior caso 16 s). Com o fim do PR, o `test/e2e-pdv/servidor.ts` ganhou o status de uma venda do caixa 01
+  com `devolucao = 'parcial'` (de uma venda e um terminal revogado inventados); o vale com saldo negativo e o cancelado
+  ficaram fora, porque o e2e da tag 0.14.0 confere um vale só no espelho (o espelho não tem CHECK, e o
+  `AplicadorPullTests` já aplica o vale de saldo negativo).
 
 ### PR-26 – Vales e trocas: caixa e ERP
 

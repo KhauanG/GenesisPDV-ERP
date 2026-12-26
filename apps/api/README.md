@@ -9804,6 +9804,123 @@ pela recomendação, aval do dono de 24/12/2026).
      `ignorados`, o devolvido limitado e um só `TROCA_ACIMA_DO_VENDIDO` do acerto, também com a venda de novo); a
      avaria na venda cancelada; o casco cobrado na venda cancelada (sem entrada nenhuma) e na troca antes da venda (o
      `TROCA_COM_CASCO` do acerto); o razão idêntico ao `recalcular-saldos` no fim).
+271. **Consultas e reservas online de vale, e a busca da venda para a troca** (Fase 3, F3-B45; SYNC 1.4, 2.5, 14.4,
+     20.3, 20.4, 21.1; MD 3.13.2; D96, D143 item 6, D214, D222, D223, F3-Q23; sem migração; `sync/online/vales-online.ts`,
+     `sync/online/vendas-online.ts` e `sync/online/limites-online.ts` (novos), `sync/sync.controller.ts`,
+     `sync/atendimento.ts` (`RotaOnline.aoFalhar`), `sync/heartbeat.ts`, `sync/online/manutencao-online.ts`,
+     `sync/terminal.ts` (endpoint `consulta-online`), `sync/erros.ts`; os contratos em
+     `packages/shared/src/sync/consultas-online.ts`, as fixtures `vale.consulta.resposta.json`,
+     `vale.reserva.{requisicao,resposta}.json`, `venda.estado.resposta.json` e `vendas.busca.resposta.json`). Rotas
+     online **fora do T13** (nenhum tipo nem versão em `versoes_schema`), no `/sync/consultas/*` como a decisão 182: a
+     API antiga responde 404 sem `detalhes` e o caixa segue pelo caminho offline; todo 404 das rotas novas traz
+     `detalhes` (o `codigo` ou o `vale_id` do vale, o `venda_id`, o `pagamento_venda_id`). Nada fica utilizável no caixa
+     instalado: o 0.13.0 e o 0.14.0 não chamam as rotas; quem as usa é o caixa da R4 (F3-B46, F3-B47).
+     - **Admissão comum** (`admitirOnline`): o hardware registrado (endpoint `consulta-online` nas leituras, `online` nas
+       que gravam; 409 `HARDWARE_ALTERADO`), o terminal em desativação recusado (403 `ESCOPO_INVALIDO`, SYNC 3.8) e o
+       limite de **120 chamadas por minuto por terminal** da SYNC 20.3 (`SYNC_ONLINE_POR_MINUTO`; 429 `LIMITE_TAXA` com
+       `Retry-After: 60`), na memória da instância como os outros limites.
+     - **`GET /sync/consultas/vales/:codigo`**: o código normalizado e com o dígito verificador conferido
+       (`codigoValeParamSchema`; errado é 400), o vale de qualquer loja da empresa (a troca e o uso em outra loja), o
+       `saldo`, o `reservado` (as reservas `ativa` com `expira_em > now()` de todos os pagamentos), o `disponivel`
+       (`saldo − reservado`, nunca abaixo de zero), a `validade` (a nuvem não vence vale, F3-Q17: o caixa decide), a
+       `versao` e o `exige_conferencia` (`pdv.vale_exige_conferencia` ligada na loja do terminal **e** o vale com o
+       resumo). **Nunca** o `conferencia_hash` (D214: com ele, os 10.000 códigos se testariam no próprio caixa).
+     - **`POST /sync/consultas/vales/:id/reservar`** (201), pela idempotência do F3-B6, **sem** `travaVersao` (só grava
+       `reservas_vale`, que não desce). Ordem: o vale lido sem trava; a **conferência** (D96, D214), antes de travar o
+       vale para o PBKDF2 não segurar a linha: com a chave ligada e o resumo no vale, o bloqueio de erros (abaixo) é
+       conferido **antes** do resumo, a conferência ausente e a errada são 422 `CONFERENCIA_INVALIDA` (sem reserva);
+       depois o vale travado (`travarVales`, a mesma trava do push; sempre o vale antes da reserva); a reserva do mesmo
+       pagamento travada; o disponível. O mesmo pagamento **do mesmo terminal, vale e venda** refaz a reserva com o
+       valor novo (o disponível desconta só os **outros** pagamentos, MD 3.13.2), também a liberada e a expirada; de
+       outro terminal, vale ou venda, ou já baixado pela venda (reserva `consumida` ou `movimentos_vale` de
+       `utilizacao` do pagamento), 409 `RESERVA_DIVERGENTE` (`detalhes.motivo`: `outra_reserva`, `consumida`). Vale
+       cancelado ou sem disponível, 409 `SALDO_INSUFICIENTE` com o saldo e o disponível. A reserva nasce `ativa` por 10
+       min (`RESERVA_VALE_TTL_MINUTOS`). A resposta traz a reserva e o vale depois dela (o `disponivel` já sem ela).
+     - **Limite da conferência (D214):** 5 erros por vale e 10 por terminal em 15 min (`ContadorErros`, janela
+       deslizante na memória da instância) → 429 `LIMITE_TAXA` com o `Retry-After` até o erro mais antigo sair da janela
+       (`detalhes.escopo`: `vale` ou `terminal`), mesmo com os dígitos certos. Só o dígito errado conta (a conferência
+       ausente não ajuda a adivinhar); o acerto não zera a conta. O erro do efeito desfaz a transação da idempotência
+       (nada fica em `requisicoes_terminal`), então o contador e a auditoria **`vale_conferencia_recusada`** (ação nova,
+       reservada ao servidor, `entidade = 'vales'`, com o vale, o código do vale, o motivo — `ausente`, `errada` ou
+       `limite` — e as contagens; **nunca os dígitos**) são gravados fora dela, pelo gancho `RotaOnline.aoFalhar`
+       que o `atenderOnline` chama com a transação já desfeita e ainda no contexto da empresa
+       (`registrarRecusaConferencia`). A repetição de uma reserva que deu certo devolve a resposta gravada sem passar
+       pela conferência de novo.
+     - **Os 4 dígitos fora do resumo da idempotência** (revisão do F3-B45): o `corpo_sha256` da reserva é o JCS de
+       `{parametros, corpo}` **sem** a `conferencia` (`corpoReservaNoResumo`, pelo `RotaOnline.resumo`). O resumo é um
+       SHA-256 simples na mesma linha da `resposta`, que traz todos os outros campos do corpo: com os dígitos dentro,
+       quem lesse uma cópia do banco ou do backup acharia os 4 dígitos de cada vale reservado online nas últimas 24 h
+       com 10.000 SHA-256, sem o custo do PBKDF2 do `conferencia_hash` (decisão 224). Escolhido em vez de um HMAC com
+       segredo do servidor (mais uma chave para guardar e girar, sem ganho aqui): os dígitos não mudam o efeito gravado,
+       e a repetição com o mesmo id e outro código devolve a mesma reserva, o efeito que o próprio terminal já fez
+       (nada que outro caixa alcance). As outras rotas online seguem com o corpo inteiro no resumo.
+     - **`PUT …/reservas/:pagamento_venda_id/em-uso`** e **`DELETE …/reservas/:pagamento_venda_id`**: o vale travado e
+       depois a reserva **deste terminal** (a de outro terminal é a mesma 404 da que não existe). O em-uso passa a
+       reserva viva a `pdv.dias_max_offline` dias da loja do terminal (7 com a chave nula, D35) e marca `em_uso_desde`;
+       a vencida ou já expirada volta se o disponível ainda a cobre (senão 409 `SALDO_INSUFICIENTE`), a consumida fica
+       como está (a venda já chegou) e a liberada é 409 `RESERVA_DIVERGENTE`. O `DELETE` passa a `ativa` a `liberada` e
+       devolve as outras como estão (repetir não é erro).
+     - **Expiração** (`expirarReservasVencidas`, na tarefa por minuto `genesis-manutencao-online`, em lotes de 5.000):
+       `ativa` com `expira_em` vencido → `expirada`, pegando só as linhas livres (`for update skip locked`): a tarefa não
+       trava o vale antes (seria a ordem certa) porque nunca espera nenhuma linha, então não entra num ciclo de travas
+       com o push nem com as rotas; a linha pulada vence no minuto seguinte, e o disponível já ignora a vencida
+       (`expira_em > now()`). O push (`venda.finalizada` v3) continua consumindo a `ativa` e a `expirada` do mesmo
+       pagamento (decisão 268).
+     - **`reservas_vale_em_uso` no heartbeat** (até 50, opcional, o padrão é a lista vazia: o caixa instalado não manda e a
+       API antiga ignora): faz o mesmo que o em-uso nas reservas **vivas** deste terminal, numa transação à parte depois
+       da do heartbeat (que atualiza a linha do terminal): os vales travados antes das reservas, em ordem de id. A
+       vencida não volta por aqui (sem a conta do disponível na hora, quem decide é o `PUT`).
+     - **`GET /sync/consultas/vendas/:id/estado`** (D143 item 6, D222): só a venda **do caixa** do terminal (`caixa_id`;
+       o substituto vê as vendas do antigo), com o status, a devolução, o `cancelada_em` e o vendido, o devolvido e o
+       cancelado de cada item; nenhum dado de cliente. A de outro caixa e a que ainda não chegou são a mesma 404 com
+       `detalhes.venda_id`. O caixa pergunta com o prazo de 3 s e, sem resposta, segue pelo que sabe (F3-B47).
+     - **`GET /sync/consultas/vendas/busca`** (F3-Q23, D223), na empresa toda (a troca da venda de outra loja; a
+       mercadoria entra no estoque da loja que recebe a troca, F3-B43): `codigo_ct` (o cupom de troca, com o DV), ou
+       `loja` + `caixa` + `numero` (o `numero` sem os dois é 400: só é único por loja e caixa), ou `cpf` (CPF ou CNPJ,
+       com o DV). Só os campos da troca (o item com o vendido, o devolvido, o líquido, o lote, o kit e o casco; nenhum
+       custo), o cliente só pelo id e o `cpf_cnpj_nota` mascarado. Pelo cupom ou pelo número, no máximo uma venda, sem
+       janela (a troca fora do prazo é liberada no caixa, F3-Q17).
+     - **Limites de privacidade da busca por cliente** (SYNC 20.7): só as vendas dentro de
+       `pdv.dias_validade_cupom_troca` da loja do terminal (um dia a mais na janela, porque o dia da venda conta
+       inteiro), no máximo 20 (`MAXIMO_VENDAS_BUSCA_CLIENTE`; `truncado` diz que havia mais), o documento mascarado na
+       resposta (`mascararDocumento`, o mesmo formato do caixa: `***.456.789-**`), o limite próprio de **10 por minuto
+       por terminal** (`SYNC_CONSULTA_CLIENTE_POR_MINUTO`) e a auditoria **`consulta_cliente`** (ação nova, reservada ao
+       servidor, `entidade = 'vendas'`) com o documento mascarado, quantas achou, a janela e o operador que o caixa
+       informou (`operador_id` da query, em `depois.operador_informado_id`: só registro, sem autoridade, e fora do
+       `usuario_id`, que tem FK). O documento acha a venda pelo `cpf_cnpj_nota` e pelo cliente cadastrado com ele,
+       **sem** o cliente excluído (o documento de quem foi excluído não religa o histórico dele, F3-B37).
+     - **Custo da busca** (`sqlVendasDoCliente`): a janela loja a loja (`cross join lateral` por loja, cada uma pelo
+       `ix_vendas_loja_finalizada`, com o filtro do documento) e 21 linhas no máximo. Medida na massa de carga dos
+       relatórios (`carga:relatorios-vendas`, que agora põe o CPF na nota de 1 em cada 97 vendas e no cadastro do 1º
+       cliente): 3 ms no pior de 3 com 1 ano de uma loja (182.500 vendas, a janela de 30 dias, a lista cortada em 21),
+       contra a meta de 1 s; o índice parcial em `vendas (cpf_cnpj_nota, finalizada_em)` não foi preciso, e a migração
+       do PR fica só com a `0033` (do F3-B41) e a `0034` (do F3-B43).
+     - **Códigos novos** (`CODIGOS_SYNC`, SYNC 2.5): 409 `SALDO_INSUFICIENTE`, 409 `RESERVA_DIVERGENTE`, 422
+       `CONFERENCIA_INVALIDA`. As duas ações novas entram em `ACOES_AUDITORIA` e em `ACOES_AUDITORIA_SO_SERVIDOR` (o push
+       recusa o lote do caixa que as traga), com o rótulo em `ROTULOS_ACAO_AUDITORIA`; o `vales` ganha o rótulo de
+       entidade. O catálogo do PDV (`CatalogosNuvem.AcoesAuditoria`, conferido pelo `CicloOnlineTests`) e o
+       `DescritorAuditoria` acompanham (o caixa nunca as grava). Os links de `vales` e `trocas` na tela de Auditoria são
+       do F3-B50.
+     - **Fora:** as telas do caixa que usam as rotas (o pagamento com vale e o limite local de tentativas, F3-B46; a
+       troca e a consulta antes de cancelar, F3-B47), o anúncio (F3-B53). O `test/e2e-pdv/servidor.ts` ganha, no fim do
+       PR-25, o status de uma venda do caixa 01 com `devolucao = 'parcial'` (de uma venda e um terminal revogado
+       inventados), para a matriz de compatibilidade provar que o caixa instalado recebe a linha e segue vendendo. O vale
+       com saldo negativo e o cancelado ficaram fora dele: o e2e do 0.14.0 (e o desta árvore) confere **um** vale só no
+       espelho depois da carga inicial (`PontaAPontaTests`), e mais vales reprovariam a tag sem defeito nenhum do caixa;
+       o espelho dos vales não tem CHECK de saldo nem de status, e o `AplicadorPullTests` já aplica o vale de saldo
+       negativo.
+     Testes: `limites-online.spec.ts` (a janela deslizante e o `Retry-After`); `contratos.spec.ts` do shared (o código
+     pelo DV, a reserva, o modo único da busca, o número sem loja e caixa, o CPF válido, o mascaramento, o resumo e o
+     custo fora das respostas); `test/integracao/consultas-online-vales.test.ts` (o vale de outro caixa pelo código com
+     o reservado e o disponível; o vale sem resumo e a chave desligada; duas reservas de R$ 3,00 num vale de R$ 4,50, a
+     segunda 409; o mesmo pagamento refeito, o de outro caixa e o já baixado; o vale cancelado e o desconhecido; a reserva
+     ao mesmo tempo que o push de uma venda com o vale, com a linha do vale travada pelo teste; a reserva que vence na
+     tarefa com o relógio injetado; o em-uso pela rota, pelo heartbeat e com `pdv.dias_max_offline` da loja; o `DELETE`;
+     a repetição com o mesmo `X-Requisicao-Id` em sequência e ao mesmo tempo, e o divergente; a conferência ausente e
+     errada, os limites por vale e por terminal com a auditoria gravada e a reserva não; o estado do próprio caixa, de
+     outro caixa e da venda não recebida; a busca pelo cupom e pelo número de outra loja, o número sem loja e caixa; a
+     busca por CPF da nota e do cliente cadastrado, a janela curta, o vazio, o cliente excluído, o documento mascarado na
+     resposta e na auditoria e o 429; outra empresa).
 
 ## O que ainda não foi feito (Fase 0)
 

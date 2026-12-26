@@ -9,6 +9,7 @@ import { lerCorpoJson, limiteDaFaixa, type OpcoesCorpoJson } from '../comum/corp
 import type { RequisicaoGenesis } from '../comum/requisicao.js';
 import type { Servicos } from '../servicos.js';
 import type { ClienteEmpresa, DbEmpresa } from '../tenancy/tenancy.js';
+import type { RespostaOnline } from './online/idempotencia.js';
 import { exigirHardware, type EndpointSync, type TerminalAutenticado } from './terminal.js';
 
 /** Autentica o terminal e roda `fn` no contexto da empresa dele; toda resposta leva o `X-Agora-Servidor`. */
@@ -64,12 +65,22 @@ export interface RotaOnline<C> {
   parametros?: Record<string, unknown>;
   /** O corpo `adiado` da rota (o mesmo `@CorpoJson` do decorator); sem ele, a rota não tem corpo. */
   corpo?: OpcoesCorpoJson;
+  /**
+   * O corpo como entra no resumo do pedido (`requisicoes_terminal.corpo_sha256`; padrão: o corpo inteiro). Tira o que
+   * não muda o efeito e não pode ficar num SHA-256 sem custo ao lado da resposta (os 4 dígitos do vale, F3-B45).
+   */
+  resumo?: (corpo: unknown) => unknown;
   /** Validação do corpo (e dos parâmetros) antes da transação: o 400 sai sem tocar em `requisicoes_terminal`. */
   validar?: (corpo: unknown) => C;
   /** Status do sucesso (padrão 200). */
   status?: number;
   /** O efeito grava tabela que desce: a 7300001 é a primeira instrução da transação (`PedidoOnline.travaVersao`). */
   travaVersao?: boolean;
+  /**
+   * Chamado com o erro do efeito, já com a transação desfeita e ainda no contexto da empresa: o que tem de ficar
+   * gravado mesmo com a recusa (a auditoria e o contador da conferência do vale, F3-B45). O erro sobe depois.
+   */
+  aoFalhar?: (erro: unknown, terminal: TerminalAutenticado) => Promise<void>;
 }
 
 /**
@@ -87,17 +98,23 @@ export function atenderOnline<C, T>(
   return noTerminal(s, req, res, 'online', async (t) => {
     const bruto = rota.corpo ? await corpoDoTerminal(s, req, t, rota.corpo) : undefined;
     const corpo = rota.validar ? rota.validar(bruto) : (bruto as C);
-    const r = await s.idempotencia.executar(
-      t,
-      {
-        operacao: rota.operacao,
-        parametros: rota.parametros,
-        corpo: bruto,
-        status: rota.status,
-        travaVersao: rota.travaVersao,
-      },
-      (tx, cliente) => efeito({ terminal: t, corpo, tx, cliente }),
-    );
+    let r: RespostaOnline<T>;
+    try {
+      r = await s.idempotencia.executar(
+        t,
+        {
+          operacao: rota.operacao,
+          parametros: rota.parametros,
+          corpo: rota.resumo ? rota.resumo(bruto) : bruto,
+          status: rota.status,
+          travaVersao: rota.travaVersao,
+        },
+        (tx, cliente) => efeito({ terminal: t, corpo, tx, cliente }),
+      );
+    } catch (e) {
+      if (rota.aoFalhar) await rota.aoFalhar(e, t);
+      throw e;
+    }
     res.status(r.status);
     if (r.repetida) res.setHeader(CABECALHO_RESPOSTA_REPETIDA, '1');
     return r.corpo;

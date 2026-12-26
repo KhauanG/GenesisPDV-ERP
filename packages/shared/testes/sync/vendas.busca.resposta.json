@@ -1,0 +1,57 @@
+{
+  "agora_servidor": "2026-12-26T14:05:00.120Z",
+  "vendas": [
+    {
+      "id": "01a18762-3d4e-7f5a-8b6c-7d8e9f0a1b01",
+      "loja_id": "01a18753-1a2b-7c3d-8e4f-5a6b7c8d9e10",
+      "loja_codigo": 2,
+      "numero_caixa": 1,
+      "numero": 126,
+      "numero_exibicao": "L02-C01-000126",
+      "status": "finalizada",
+      "devolucao": "parcial",
+      "finalizada_em": "2026-12-20T18:41:07.000Z",
+      "dia_operacional": "2026-12-20",
+      "total": "19.80",
+      "cliente_id": null,
+      "cpf_cnpj_nota": "***.456.789-**",
+      "itens": [
+        {
+          "id": "01a18762-3d4e-7f5a-8b6c-7d8e9f0a1b02",
+          "sequencia": 1,
+          "produto_id": "01a18753-5e6f-7a8b-9c0d-1e2f3a4b5c01",
+          "variacao_id": null,
+          "descricao": "CERVEJA LATA 350ML",
+          "unidade": "UN",
+          "quantidade": "2.000",
+          "quantidade_devolvida": "1.000",
+          "valor_liquido": "9.90",
+          "lote_id": null,
+          "lote": null,
+          "kit_grupo_id": null,
+          "kit_produto_id": null,
+          "vasilhame_item_origem_id": null,
+          "cancelado": false
+        },
+        {
+          "id": "01a18762-3d4e-7f5a-8b6c-7d8e9f0a1b03",
+          "sequencia": 2,
+          "produto_id": "01a18753-5e6f-7a8b-9c0d-1e2f3a4b5c02",
+          "variacao_id": null,
+          "descricao": "REFRIGERANTE 2L",
+          "unidade": "UN",
+          "quantidade": "1.000",
+          "quantidade_devolvida": "0.000",
+          "valor_liquido": "9.90",
+          "lote_id": null,
+          "lote": null,
+          "kit_grupo_id": null,
+          "kit_produto_id": null,
+          "vasilhame_item_origem_id": null,
+          "cancelado": true
+        }
+      ]
+    }
+  ],
+  "truncado": false
+}

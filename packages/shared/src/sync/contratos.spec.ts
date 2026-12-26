@@ -43,6 +43,16 @@ import {
   respostaSaldosOutrasLojasSchema,
   saldosOutrasLojasQuerySchema,
 } from './contratos.js';
+import {
+  buscaVendasQuerySchema,
+  codigoValeParamSchema,
+  mascararDocumento,
+  reservarValeSchema,
+  respostaBuscaVendasSchema,
+  respostaConsultaValeSchema,
+  respostaEstadoVendaSchema,
+  respostaReservaValeSchema,
+} from './consultas-online.js';
 import { chavesDescartadas, lerFixtureSync as ler, pastaFixturesSync as pasta } from './fixtures.teste.js';
 
 /**
@@ -65,6 +75,11 @@ const SCHEMAS: Record<string, z.ZodType> = {
   'eventos-status.resposta.json': respostaEventosStatusSchema,
   'recuperar.resposta.json': respostaRecuperarSchema,
   'saldos-outras-lojas.resposta.json': respostaSaldosOutrasLojasSchema,
+  'vale.consulta.resposta.json': respostaConsultaValeSchema,
+  'vale.reserva.requisicao.json': reservarValeSchema,
+  'vale.reserva.resposta.json': respostaReservaValeSchema,
+  'venda.estado.resposta.json': respostaEstadoVendaSchema,
+  'vendas.busca.resposta.json': respostaBuscaVendasSchema,
   'token.renovar.requisicao.json': renovarTokenSchema,
   'token.renovar.resposta.json': respostaRenovarTokenSchema,
   'auditoria.registros.payload.json': payloadAuditoriaRegistrosSchema,
@@ -82,6 +97,7 @@ const REQUISICOES = [
   'heartbeat.requisicao.json',
   'token.renovar.requisicao.json',
   'auditoria.registros.payload.json',
+  'vale.reserva.requisicao.json',
 ];
 
 describe('fixtures do protocolo de sincronização', () => {
@@ -379,6 +395,65 @@ describe('fixtures do protocolo de sincronização', () => {
         respostaSaldosOutrasLojasSchema.safeParse({ ...r, locais: [{ ...local, ...ruim }] }).success,
       ).toBe(false);
     }
+  });
+
+  it('consultas online de vale e venda (F3-B45): o código pelo DV, a reserva, o resumo nunca na resposta', () => {
+    expect(codigoValeParamSchema.parse(' vc010200000080\n')).toBe('VC010200000080');
+    expect(codigoValeParamSchema.safeParse('VC010200000081').success).toBe(false);
+    expect(codigoValeParamSchema.safeParse('VC01020000008').success).toBe(false);
+    const pedido = ler('vale.reserva.requisicao.json') as Record<string, unknown>;
+    expect(reservarValeSchema.parse({ ...pedido, conferencia: undefined }).conferencia).toBeUndefined();
+    for (const ruim of [
+      { valor: '0.00' },
+      { valor: '3' },
+      { valor: 3 },
+      { conferencia: '427' },
+      { conferencia: '04a7' },
+    ]) {
+      expect(reservarValeSchema.safeParse({ ...pedido, ...ruim }).success, JSON.stringify(ruim)).toBe(false);
+    }
+    const vale = respostaConsultaValeSchema.parse(ler('vale.consulta.resposta.json'));
+    expect(respostaConsultaValeSchema.safeParse({ ...vale, conferencia_hash: 'x' }).success).toBe(false);
+    expect(respostaConsultaValeSchema.safeParse({ ...vale, disponivel: '-1.00' }).success).toBe(false);
+    // O saldo pode ficar negativo (D89); o disponível, não.
+    expect(
+      respostaConsultaValeSchema.safeParse({ ...vale, saldo: '-1.50', disponivel: '0.00' }).success,
+    ).toBe(true);
+  });
+
+  it('busca da venda para a troca (F3-B45, D223): um modo só, o número com a loja e o caixa, o CPF válido', () => {
+    expect(buscaVendasQuerySchema.parse({ codigo_ct: ' ct02010000000001267 ' }).codigo_ct).toMatchObject({
+      lojaCodigo: 2,
+      numeroCaixa: 1,
+      numeroVenda: 126,
+    });
+    expect(buscaVendasQuerySchema.safeParse({ codigo_ct: 'CT02010000000001268' }).success).toBe(false);
+    expect(buscaVendasQuerySchema.parse({ loja: '2', caixa: '0', numero: '126' })).toMatchObject({
+      loja: 2,
+      caixa: 0,
+      numero: 126,
+    });
+    // O número só é único por loja e caixa: sem os dois, 400.
+    expect(buscaVendasQuerySchema.safeParse({ numero: '126' }).success).toBe(false);
+    expect(buscaVendasQuerySchema.safeParse({ loja: '2', numero: '126' }).success).toBe(false);
+    expect(buscaVendasQuerySchema.safeParse({}).success).toBe(false);
+    expect(
+      buscaVendasQuerySchema.safeParse({ codigo_ct: 'CT02010000000001267', cpf: '52998224725' }).success,
+    ).toBe(false);
+    expect(buscaVendasQuerySchema.parse({ cpf: '529.982.247-25' }).cpf).toBe('52998224725');
+    expect(buscaVendasQuerySchema.safeParse({ cpf: '52998224724' }).success).toBe(false);
+    expect(buscaVendasQuerySchema.parse({ cpf: '11.222.333/0001-81' }).cpf).toBe('11222333000181');
+    expect(mascararDocumento('52998224725')).toBe('***.982.247-**');
+    expect(mascararDocumento('11222333000181')).toBe('**.222.333/0001-**');
+    expect(mascararDocumento(null)).toBeNull();
+    const busca = respostaBuscaVendasSchema.parse(ler('vendas.busca.resposta.json'));
+    const item = busca.vendas[0]!.itens[0]!;
+    expect(
+      respostaBuscaVendasSchema.safeParse({
+        ...busca,
+        vendas: [{ ...busca.vendas[0]!, itens: [{ ...item, custo_unitario: '1.0000' }] }],
+      }).success,
+    ).toBe(false);
   });
 
   it('respostas são estritas: campo novo na API sem fixture/record C# quebra o contrato', () => {

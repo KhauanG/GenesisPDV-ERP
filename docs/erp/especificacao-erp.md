@@ -4398,7 +4398,11 @@ situação (`ativo`, `utilizado`, `expirado`, `cancelado`) e, no detalhe `/venda
 Regra de uso (a do **PDV 16.11 / sync 14.4**): online, o PDV confirma o saldo na nuvem e **reserva** o valor, pelas
 rotas `/sync/consultas/vales/*` (o ERP usa `/api/vales`), com os 4 dígitos conferidos na reserva (D214); offline, aceita qualquer vale **conhecido localmente**, ativo, dentro da validade e com saldo estimado suficiente — e recusa se
 `pdv.vale_exige_online` estiver ligado. Uso do mesmo vale offline em dois caixas é aceito pela nuvem, deixa o saldo
-negativo e gera o alerta `VALE_SALDO_NEGATIVO`. O **Ciente** dos alertas de vale é de quem pode cancelar venda (D231).
+negativo e gera o alerta `VALE_SALDO_NEGATIVO`. O **Ciente** dos alertas de vale é de quem pode cancelar venda (D231). As
+rotas existem desde o F3-B45 (README da API › decisão 271): a conferência recusada na reserva aparece na Auditoria como
+**Conferência do vale recusada** (`vale_conferencia_recusada`, o vale e o motivo, nunca os dígitos) e a busca de vendas
+pelo CPF do cliente no caixa, como **Consulta de vendas do cliente** (`consulta_cliente`, com o documento mascarado); os
+links das linhas de `vales` e `trocas` na tela de Auditoria são do F3-B50.
 
 **Cancelar vale** (`vendas.cancelar` + motivo): grava `movimentos_vale` `tipo = 'cancelamento'` (zera o saldo),
 `vales.status = 'cancelado'` e as colunas de cancelamento; o vale cancelado desce aos PDVs (fluxo `pessoas`). Se um

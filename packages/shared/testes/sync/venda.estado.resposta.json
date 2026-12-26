@@ -1,0 +1,23 @@
+{
+  "agora_servidor": "2026-12-26T14:05:00.120Z",
+  "venda_id": "01a18762-3d4e-7f5a-8b6c-7d8e9f0a1b01",
+  "status": "finalizada",
+  "devolucao": "parcial",
+  "cancelada_em": null,
+  "itens": [
+    {
+      "item_venda_id": "01a18762-3d4e-7f5a-8b6c-7d8e9f0a1b02",
+      "sequencia": 1,
+      "quantidade": "2.000",
+      "quantidade_devolvida": "1.000",
+      "cancelado": false
+    },
+    {
+      "item_venda_id": "01a18762-3d4e-7f5a-8b6c-7d8e9f0a1b03",
+      "sequencia": 2,
+      "quantidade": "1.000",
+      "quantidade_devolvida": "0.000",
+      "cancelado": true
+    }
+  ]
+}

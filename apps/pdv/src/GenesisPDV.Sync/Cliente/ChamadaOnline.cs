@@ -4,15 +4,21 @@ namespace GenesisPDV.Sync.Cliente;
 
 /// <summary>
 /// Quantas vezes e com que espera a chamada online que altera estado é repetida com o mesmo <c>X-Requisicao-Id</c>
-/// (SYNC 20.4; F3-B6), e quem chama decide o caminho offline (9.20) depois da última tentativa. A política só controla
-/// as tentativas e a espera <b>entre</b> elas: o prazo de cada tentativa é o da rota no <see cref="ClienteSyncHttp"/>
-/// (<see cref="TemposLimiteSync.Outras"/>, 30 s, o mesmo da renovação do token). Com a API que aceita a conexão e não
-/// responde, o pior caso do padrão é 3 × 30 s + 2 × 0,5 s ≈ 91 s com o cliente no balcão; o prazo próprio das chamadas
-/// do balcão (como o <see cref="TemposLimiteSync.Consulta"/> das consultas) é pendência do F3-B45, junto com as rotas.
+/// (SYNC 20.4; F3-B6), e quem chama decide o caminho offline (9.20) depois da última tentativa. A política controla as
+/// tentativas, a espera <b>entre</b> elas e qual prazo da rota no <see cref="ClienteSyncHttp"/> cada tentativa usa: o
+/// <see cref="TemposLimiteSync.Outras"/> (30 s, o da renovação do token; pior caso 3 × 30 s + 2 × 0,5 s ≈ 91 s) no
+/// <see cref="Padrao"/>, e o <see cref="TemposLimiteSync.Balcao"/> (5 s; pior caso ≈ 16 s) na <see cref="Balcao"/>, a das
+/// reservas com o cliente no balcão (F3-B45, README › decisão 131).
 /// </summary>
 public sealed record RepeticaoOnline
 {
     public static readonly RepeticaoOnline Padrao = new();
+
+    /// <summary>As reservas com o cliente no balcão (F3-B45): cada tentativa com o prazo de <see cref="TemposLimiteSync.Balcao"/>.</summary>
+    public static readonly RepeticaoOnline Balcao = new() { NoBalcao = true };
+
+    /// <summary>Cada tentativa com o prazo do balcão (<see cref="TemposLimiteSync.Balcao"/>) em vez de <see cref="TemposLimiteSync.Outras"/>.</summary>
+    public bool NoBalcao { get; init; }
 
     /// <summary>Tentativas no total (a primeira e as repetições); no mínimo 1.</summary>
     public int Tentativas { get; init; } = 3;
@@ -61,7 +67,7 @@ public static class ChamadaOnline
         {
             try
             {
-                return await cliente.AlterarAsync<T>(metodo, rota, corpo, requisicaoId, ct).ConfigureAwait(false);
+                return await cliente.AlterarAsync<T>(metodo, rota, corpo, requisicaoId, ct, p.NoBalcao).ConfigureAwait(false);
             }
             catch (Exception e) when (tentativa < tentativas && Repetivel(e, ct))
             {

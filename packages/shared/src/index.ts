@@ -33,6 +33,7 @@ export * from './relatorios.js';
 export * from './relatorios-produtos.js';
 export * from './relatorios-vendas.js';
 export * from './curva-abc.js';
+export * from './sync/consultas-online.js';
 export * from './sync/contratos.js';
 export * from './sync/eventos.js';
 export * from './tarefas.js';
