@@ -2227,6 +2227,36 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     da venda só com `vendas.ver`, nada sem comodato) e `Importacao.test.tsx` (o painel com os críticos de Vendas e os
     links).
 
+122. **As trocas nos relatórios de venda** (Fase 3, F3-B50A; ERP 16.11, 16.13, 16.15, 16.17 e 6; D131, D221; README da
+    API › decisão 275; sem rota nova). A devolução abate no **dia operacional da troca** e a venda original continua
+    com o total; as telas mostram o que a API manda, com as mesmas colunas do Excel:
+    - **Vendas geral** (`VendasGeral.tsx`): o Tipo **"Trocas"** abre uma visão própria (`key="trocas"`, como o agrupado)
+      com as colunas do Excel (Loja, Caixa, Troca, Origem, Cliente, Dia operacional, Data/hora no fuso da loja, Usuário,
+      Venda de origem com o `LinkVenda` (só com a venda na nuvem) ou o texto do `textoVendaOrigemTroca` ("Sem venda de
+      origem" na registrada sem origem; "Venda ainda não sincronizada" na de outro terminal que ainda não chegou),
+      Resolução, Motivo, Itens, Custo da entrada só com
+      `vendas.ver_lucro`, Valor devolvido), os cards "Qtd trocas", "Devolvido" e "Custo da entrada" e a nota da regra do
+      dia. Com o Tipo "Trocas", o "Agrupado por" e a "Forma de pagamento" ficam desabilitados (`desabilitado`; o link
+      antigo não os manda: a API recusaria). No Tipo "Vendas", os cards ganham **Devolvido** e **Líquido** depois do
+      Total (só quando a API manda, isto é, sem a forma de pagamento; a nota diz que, com a forma, as trocas ficam fora).
+    - **Produtos vendidos**: as colunas **Quantidade devolvida** e **Devolvido** depois do Total (o Total, a Quantidade, o
+      custo e o lucro já vêm líquidos), o devolvido na linha de totais e a nota (o produto só devolvido aparece negativo).
+    - **Curva ABC**: a coluna **Devolvido** no fim, o card e o total; a nota diz que o produto só devolvido fica em C.
+    - **Produtos x Clientes**: a coluna **Tipo** ("Venda" ou "Devolução (troca N)"), a linha da devolução negativa com o
+      link da venda de origem (ou "—" sem ela), o card **Devolvido** e a nota.
+    - **Evolução de vendas**: as colunas e os cards **Devolvido** e **Líquido** de cada ano, depois da Variação %; o
+      gráfico segue o total vendido.
+    - **Início (Dashboard)**: o card "Vendas no mês" mostra o devolvido e o líquido quando houve troca; a tabela por loja
+      ganha "Devolvido hoje" e "Devolvido no mês" (e a largura mínima de 720 px).
+    - **Vendas por forma de pagamento** não muda; a nota explica que as trocas não abatem ali.
+
+    Testes: `VendasGeral.test.tsx` (os cards Devolvido e Líquido; o Tipo "Trocas" com as colunas do Excel, o link da
+    venda de origem, os cards, a nota e os filtros que não se aplicam fora da consulta; sem `vendas.ver_lucro`; a nota
+    com a forma de pagamento), `ProdutosVendidos.test.tsx` (as colunas e o produto só devolvido, negativo),
+    `CurvaAbc.test.tsx` (a coluna, o card e a nota), `ProdutosClientes.test.tsx` (a linha da devolução, com e sem venda
+    de origem), `EvolucaoVendas.test.tsx` (as colunas, os totais e os cards), `VendasFormaPagamento.test.tsx` (a nota),
+    `Vendas.test.tsx` (o Dashboard com o devolvido) e `Importacao.test.tsx` (o tipo do Dashboard).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

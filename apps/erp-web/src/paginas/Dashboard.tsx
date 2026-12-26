@@ -181,7 +181,13 @@ export function Dashboard() {
               icone={<IconChartBar size={22} />}
               titulo="Vendas no mês"
               valor={reais(d.vendas.total)}
-              detalhe={`${formatarInteiro(d.vendas.quantidade)} venda(s) · ticket médio ${reais(d.vendas.ticketMedio)}`}
+              detalhe={
+                // F3-B50A: as trocas do mês (pelo dia da troca) abatem no líquido; a venda continua com o total.
+                `${formatarInteiro(d.vendas.quantidade)} venda(s) · ticket médio ${reais(d.vendas.ticketMedio)}` +
+                (Number(d.vendas.devolvido) !== 0
+                  ? ` · devolvido ${reais(d.vendas.devolvido)} · líquido ${reais(d.vendas.liquido)}`
+                  : '')
+              }
               link={
                 pode('vendas.ver')
                   ? `/vendas${query({
@@ -224,7 +230,7 @@ export function Dashboard() {
                 Nenhuma loja ativa no filtro.
               </Text>
             ) : (
-              <Table.ScrollContainer minWidth={520}>
+              <Table.ScrollContainer minWidth={720}>
                 <Table aria-label="Vendas por loja" striped>
                   <Table.Thead>
                     <Table.Tr>
@@ -233,6 +239,8 @@ export function Dashboard() {
                       <Table.Th ta="right">Total hoje</Table.Th>
                       <Table.Th ta="right">Vendas no mês</Table.Th>
                       <Table.Th ta="right">Total no mês</Table.Th>
+                      <Table.Th ta="right">Devolvido hoje</Table.Th>
+                      <Table.Th ta="right">Devolvido no mês</Table.Th>
                     </Table.Tr>
                   </Table.Thead>
                   <Table.Tbody>
@@ -250,6 +258,8 @@ export function Dashboard() {
                         <Table.Td ta="right">{reais(l.totalDia)}</Table.Td>
                         <Table.Td ta="right">{formatarInteiro(l.quantidadeMes)}</Table.Td>
                         <Table.Td ta="right">{reais(l.totalMes)}</Table.Td>
+                        <Table.Td ta="right">{reais(l.devolvidoDia)}</Table.Td>
+                        <Table.Td ta="right">{reais(l.devolvidoMes)}</Table.Td>
                       </Table.Tr>
                     ))}
                   </Table.Tbody>
@@ -258,7 +268,9 @@ export function Dashboard() {
             )}
             <Text size="xs" c="dimmed" mt="xs">
               Vendas do PDV finalizadas, pelo dia operacional (o "hoje" de cada loja segue o fuso e a hora de
-              corte dela); as canceladas abatem do total.
+              corte dela); as canceladas abatem do total. O devolvido é o das trocas, pelo dia operacional da
+              troca (não o da venda): a venda continua com o total, e o líquido do mês é o total menos o
+              devolvido.
             </Text>
           </Paper>
 

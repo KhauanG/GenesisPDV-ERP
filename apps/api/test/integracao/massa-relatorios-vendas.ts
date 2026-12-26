@@ -24,7 +24,7 @@
  */
 import { createHash, generateKeyPairSync, type KeyObject } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { CONTRATOS_EVENTOS, jcs, respostaPushSchema, type Ativar } from '@genesis/shared';
+import { CONTRATOS_EVENTOS, jcs, montarCodigoVale, respostaPushSchema, type Ativar } from '@genesis/shared';
 import { uuidv7 } from 'uuidv7';
 import { expect } from 'vitest';
 import { consultar, criarLoja, criarUsuario, type Ambiente, type EmpresaTeste } from './ambiente.js';
@@ -1366,6 +1366,8 @@ export const ESPERADO_CLIENTES_CENTRO_17_11 = {
   vendas: 4,
   /** 5 + 10 (Ana) + 5 + 8 + 10 (Cliente Teste). */
   valor: '38.00',
+  /** Sem troca no dia (F3-B50A). */
+  devolvido: '0.00',
 } as const;
 
 export interface ExtrasClientes {
@@ -1609,4 +1611,508 @@ export async function carregarExtrasCurvaAbc(
   });
   await m.aplicar(c, 'venda.finalizada', v.payload);
   return { carvao, venda: v.venda };
+}
+
+export const DIA_TROCAS = '2026-11-21';
+/** O dia das trocas da Loja Bairro (a de dois itens e a da venda que ainda não chegou), fora das contas de 21/11. */
+export const DIA_TROCAS_BAIRRO = '2026-11-23';
+
+export interface ExtrasTrocas {
+  /** O caixa novo da Loja Centro, com a sessão de 21/11 (as vendas e as trocas do dia). */
+  ponto: PontoMassa;
+  /** O caixa novo da Loja Bairro, com a sessão de 23/11 (a VB e as trocas T8 e T9). */
+  pontoBairro: PontoMassa;
+  /** O usuário vendedor da VB (o vendedor da venda de origem da T8). */
+  vendedor: string;
+  /** A venda que a T9 cita e que a nuvem ainda não recebeu (de outro terminal, F3-B44). */
+  vendaNaoSincronizadaId: string;
+  /** "Caipirinha" (o produzido, R$ 15,00) e o insumo "Limão" (custo 1,50; 2 por caipirinha). */
+  caipirinha: ProdutoMassa;
+  limao: ProdutoMassa;
+  vendas: {
+    vt1: VendaMassa;
+    vt2: VendaMassa;
+    vt3: VendaMassa;
+    vt4: VendaMassa;
+    vt5: VendaMassa;
+    vb: VendaMassa;
+  };
+  /** O id e o código de cada troca (o código é o da nuvem, `trocas.codigo`). */
+  trocas: Record<
+    't1' | 't2' | 't3' | 't4' | 't5' | 't6' | 't7' | 't8' | 't9' | 'erp' | 'treino',
+    { id: string; codigo: number }
+  >;
+}
+
+/** Um item da troca: o item da venda de origem (sem ele, a troca sem venda de origem, D92) ou o produto. */
+interface ItemTrocaMassa {
+  origem?: { id: string; produto_id: string };
+  produto?: string;
+  quantidade: string;
+  valor: string;
+  destino?: 'estoque' | 'avaria';
+}
+
+/**
+ * Os dados extras das trocas nos relatórios de venda (F3-B50A; D221; a regra dos dados extras da massa): em
+ * **21/11/2026**, na Loja Centro, num caixa novo com a sessão do dia 21/11, pelo push real (`troca.registrada` v1):
+ *
+ * - **as vendas do dia** (dinheiro): VT1 4 Latas 20,00 (Cliente Teste; custo 12,00), VT2 1 Gelo 10,00 (custo 4,00), VT3
+ *   2 Latas 10,00 (custo 6,00), VT4 1 Caipirinha 15,00 (o produzido: a ficha baixa 2 Limões, custo 3,00; Cliente Teste)
+ *   e VT5 2 Latas 10,00 (a venda nova da troca imediata; custo 6,00; o pagamento com o vale é do F3-B42, e aqui o
+ *   dinheiro basta: os relatórios não leem a forma da venda nova). Σ 65,00 em 5 vendas;
+ * - **as trocas** (Σ devolvido 100,00 nas registradas): T1 **parcial** (1 Lata da VT1, 5,00, vale-troca; entra no
+ *   estoque a 3,00); T2 **total com avaria** (o Gelo da VT2, 10,00, dinheiro; entra na avaria a 4,00); T3 **feita num
+ *   dia posterior ao da venda** (o Fardo da V2 de 10/11, 50,00, vale-troca; entra a 40,00), às 06:30 de 22/11, ainda
+ *   na sessão de 21/11: conta em 21/11 (o dia da sessão, não o do corte); T4 **de produzido** (a Caipirinha da VT4,
+ *   15,00, vale-troca; os insumos não voltam: custo devolvido zero); T5 **sem venda de origem** (1 Gelo, 10,00,
+ *   dinheiro, com o Cliente Teste na troca; entra pelo custo médio); T6 **cancelada** (1 Lata da VT1, 5,00: fora de
+ *   tudo; o cancelamento pela nuvem não existe ainda, e a linha muda por SQL, como os outros dados que só um fluxo
+ *   futuro grava); T7 **troca imediata** (as 2 Latas da VT3, 10,00, vale usado na VT5; entram a 6,00);
+ * - **a troca feita no ERP** (origem `erp`, sem sessão; gravada por SQL: a tela de troca do ERP não existe ainda), na
+ *   Loja Bairro, da venda da Loja Bairro de 10/11 (1 Lata, 5,00, dinheiro), às 04:30 de 22/11: pelo corte das 05:00,
+ *   conta em **21/11** (o dia operacional de `ocorrida_em`). Sem entrada no estoque (custo devolvido zero);
+ * - **a troca do ERP na loja de treino** (a mesma gravação por SQL), do Gelo da venda de treino de 10/11 (10,00), às
+ *   12:00 de 21/11: fora por padrão, como a venda de treino.
+ *
+ * Em **23/11** (`DIA_TROCAS_BAIRRO`), na Loja Bairro, num caixa novo com a sessão do dia, pelo push real:
+ * - **VB:** 1 Lata 5,00 + 1 Gelo 10,00 = 15,00 (dinheiro; custo 3,00 + 4,00), com o vendedor (`vendedor`) no cabeçalho;
+ * - **T8, a troca com dois itens** (a Lata e o Gelo da VB, 15,00, vale-troca; entram a 3,00 e a 4,00, cada um no seu
+ *   item): o custo da entrada casa por item, e com o filtro de produto entra a troca inteira;
+ * - **T9, a troca de uma venda que a nuvem ainda não recebeu** (`vendaNaoSincronizadaId`, de outro terminal: a troca
+ *   tem origem, `sem_venda_origem` falso; 1 Lata, 5,00, vale-troca; entra pelo custo médio, F3-B44).
+ *
+ * Não mudam os números dos outros dias (o dia da V2, 10/11, continua o de antes da troca) nem os de 21/11 da Loja
+ * Centro e da Loja Bairro.
+ */
+export async function carregarExtrasTrocas(
+  amb: Ambiente,
+  emp: EmpresaTeste,
+  tokenAdmin: string,
+  m: MassaVendas,
+): Promise<ExtrasTrocas> {
+  const banco = emp.nomeBanco;
+  const auth = { Authorization: `Bearer ${tokenAdmin}` };
+  const unidades = (await amb.http().get('/api/referencias/unidades').set(auth)).body as Array<{
+    id: string;
+    sigla: string;
+  }>;
+  const un = unidades.find((u) => u.sigla === 'UN')!.id;
+  const produto = async (nome: string, precoVenda: string, precoCusto: string): Promise<ProdutoMassa> => {
+    const r = await amb
+      .http()
+      .post('/api/produtos')
+      .set(auth)
+      .send({ nome, unidadeId: un, precoVenda, precoCusto });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    return { id: r.body.id as string, codigo: Number(r.body.codigo), nome };
+  };
+  const caipirinha = await produto('Caipirinha', '15', '0');
+  const limao = await produto('Limão', '1', '1.5');
+
+  const p = await m.novoPonto(m.lojas.centro, 1);
+  await m.aplicar(p, 'caixa.aberto', {
+    sessoes_caixa: {
+      id: p.sessao,
+      loja_id: p.loja,
+      caixa_id: p.caixa,
+      numero_caixa: p.numero,
+      terminal_id: p.terminal,
+      operador_id: m.operador,
+      status: 'aberta',
+      dia_operacional: DIA_TROCAS,
+      aberta_em: '2026-11-21T11:00:00.000Z',
+      abertura_automatica: false,
+      fundo_troco: '0.00',
+      sessao_anterior_id: null,
+      valor_recebido_anterior: null,
+      diferenca_recebimento: null,
+      fechada_em: null,
+    },
+    movimentos_caixa: [],
+    contagem_cedulas: null,
+  });
+
+  const { lata, gelo, fardo } = m.produtos;
+  type ItemPayload = { id: string; produto_id: string };
+  const gravarNo = async (
+    pt: PontoMassa,
+    dia: string,
+    finalizadaEm: string,
+    itens: ItemMassa[],
+    valor: string,
+    clienteId?: string,
+    vendedorId?: string,
+  ) => {
+    const v = m.venda(pt, {
+      dia,
+      finalizadaEm,
+      itens,
+      clienteId: clienteId ?? null,
+      pagamentos: [{ forma: m.formas.dinheiro, tipo: 'dinheiro', valor }],
+    });
+    if (vendedorId) (v.payload.vendas as Payload).vendedor_id = vendedorId;
+    await m.aplicar(pt, 'venda.finalizada', v.payload);
+    return { venda: v.venda, itens: v.payload.itens_venda as ItemPayload[] };
+  };
+  const gravar = (finalizadaEm: string, itens: ItemMassa[], valor: string, clienteId?: string) =>
+    gravarNo(p, DIA_TROCAS, finalizadaEm, itens, valor, clienteId);
+
+  let vale = 0;
+  const trocas = {} as ExtrasTrocas['trocas'];
+  const trocar = (
+    nome: keyof ExtrasTrocas['trocas'],
+    vendaOrigemId: string | null,
+    itens: ItemTrocaMassa[],
+    resolucao: 'vale_troca' | 'troca_imediata' | 'dinheiro',
+    ocorrida: string,
+    clienteId: string | null = null,
+  ) => trocarNo(p, nome, vendaOrigemId, itens, resolucao, ocorrida, clienteId);
+  async function trocarNo(
+    pt: PontoMassa,
+    nome: keyof ExtrasTrocas['trocas'],
+    vendaOrigemId: string | null,
+    itens: ItemTrocaMassa[],
+    resolucao: 'vale_troca' | 'troca_imediata' | 'dinheiro',
+    ocorrida: string,
+    clienteId: string | null = null,
+  ) {
+    const id = uuidv7();
+    const total = itens.reduce((t, i) => t + Number(i.valor), 0).toFixed(2);
+    const comVale = resolucao !== 'dinheiro';
+    const valeId = comVale ? uuidv7() : null;
+    const movimentoCaixaId = comVale ? null : uuidv7();
+    const linha = { loja_id: pt.loja, caixa_id: pt.caixa, numero_caixa: pt.numero, terminal_id: pt.terminal };
+    await m.aplicar(pt, 'troca.registrada', {
+      trocas: {
+        id,
+        ...linha,
+        sessao_caixa_id: pt.sessao,
+        venda_origem_id: vendaOrigemId,
+        sem_venda_origem: vendaOrigemId === null,
+        cliente_id: clienteId,
+        operador_id: m.operador,
+        autorizado_por_id: m.operador,
+        motivo: 'Embalagem danificada',
+        resolucao,
+        valor_total: total,
+        vale_id: valeId,
+        venda_nova_id: null,
+        movimento_caixa_id: movimentoCaixaId,
+        documento_fiscal_id: null,
+        ocorrida_em: ocorrida,
+        status: 'registrada',
+      },
+      itens_troca: itens.map((i, n) => ({
+        id: uuidv7(),
+        troca_id: id,
+        sequencia: n + 1,
+        item_venda_origem_id: i.origem?.id ?? null,
+        produto_id: i.origem?.produto_id ?? i.produto!,
+        variacao_id: null,
+        lote_id: null,
+        quantidade: i.quantidade,
+        valor_unitario: (Number(i.valor) / Number(i.quantidade)).toFixed(4),
+        valor_total: i.valor,
+        destino: i.destino ?? 'estoque',
+        motivo: null,
+      })),
+      vales: comVale
+        ? [
+            {
+              id: valeId,
+              codigo: montarCodigoVale(pt.codigoLoja, pt.numero, ++vale),
+              tipo: 'vale_troca',
+              pessoa_id: null,
+              loja_emissao_id: pt.loja,
+              terminal_emissao_id: pt.terminal,
+              valor_original: total,
+              saldo: total,
+              validade: '2027-02-19',
+              status: 'ativo',
+              origem_tipo: 'troca',
+              origem_id: id,
+              conferencia_hash: null,
+              emitido_em: ocorrida,
+              emitido_por_id: m.operador,
+            },
+          ]
+        : [],
+      movimentos_vale: comVale
+        ? [
+            {
+              id: uuidv7(),
+              vale_id: valeId,
+              tipo: 'emissao',
+              valor: total,
+              venda_id: null,
+              pagamento_venda_id: null,
+              troca_id: id,
+              terminal_id: pt.terminal,
+              usuario_id: m.operador,
+              ocorrido_em: ocorrida,
+            },
+          ]
+        : [],
+      movimentos_caixa: comVale
+        ? []
+        : [
+            {
+              id: movimentoCaixaId,
+              sessao_caixa_id: pt.sessao,
+              ...linha,
+              tipo: 'devolucao_troca',
+              forma_pagamento_id: null,
+              valor: total,
+              operador_id: m.operador,
+              quem_retira_usuario_id: null,
+              quem_retira_nome: null,
+              observacao: 'Devolução da troca',
+              inf_adicionais: null,
+              ocorrido_em: ocorrida,
+              autorizado_por_id: m.operador,
+              troca_id: id,
+            },
+          ],
+    });
+    const [{ codigo }] = (await consultar<{ codigo: number }>(
+      banco,
+      'select codigo from trocas where id = $1',
+      [id],
+    )) as [{ codigo: number }];
+    trocas[nome] = { id, codigo: Number(codigo) };
+  }
+
+  // Horas de Brasília (UTC−3).
+  const vt1 = await gravar(
+    '2026-11-21T17:00:00.000Z',
+    [{ produto: lata, quantidade: 4, preco: '5.00' }],
+    '20.00',
+    m.cliente.id,
+  );
+  const vt2 = await gravar(
+    '2026-11-21T18:00:00.000Z',
+    [{ produto: gelo, quantidade: 1, preco: '10.00' }],
+    '10.00',
+  );
+  const vt3 = await gravar(
+    '2026-11-21T19:00:00.000Z',
+    [{ produto: lata, quantidade: 2, preco: '5.00' }],
+    '10.00',
+  );
+  const vt4 = await gravar(
+    '2026-11-21T19:30:00.000Z',
+    [
+      {
+        produto: caipirinha,
+        quantidade: 1,
+        preco: '15.00',
+        extra: {
+          componentes_estoque: [
+            { produto_id: limao.id, variacao_id: null, quantidade: '2.000', origem: 'ficha_tecnica' },
+          ],
+        },
+      },
+    ],
+    '15.00',
+    m.cliente.id,
+  );
+  await trocar(
+    't1',
+    vt1.venda.id,
+    [{ origem: vt1.itens[0], quantidade: '1.000', valor: '5.00' }],
+    'vale_troca',
+    '2026-11-21T17:30:00.000Z',
+  );
+  await trocar(
+    't6',
+    vt1.venda.id,
+    [{ origem: vt1.itens[0], quantidade: '1.000', valor: '5.00' }],
+    'vale_troca',
+    '2026-11-21T17:40:00.000Z',
+  );
+  await consultar(
+    banco,
+    "update trocas set status = 'cancelada', cancelada_em = '2026-11-21T17:45:00Z', motivo_cancelamento = 'Teste' where id = $1",
+    [trocas.t6.id],
+  );
+  await trocar(
+    't2',
+    vt2.venda.id,
+    [{ origem: vt2.itens[0], quantidade: '1.000', valor: '10.00', destino: 'avaria' }],
+    'dinheiro',
+    '2026-11-21T18:30:00.000Z',
+  );
+  await trocar(
+    't7',
+    vt3.venda.id,
+    [{ origem: vt3.itens[0], quantidade: '2.000', valor: '10.00' }],
+    'troca_imediata',
+    '2026-11-21T20:00:00.000Z',
+  );
+  const vt5 = await gravar(
+    '2026-11-21T20:10:00.000Z',
+    [{ produto: lata, quantidade: 2, preco: '5.00' }],
+    '10.00',
+  );
+  await trocar(
+    't4',
+    vt4.venda.id,
+    [{ origem: vt4.itens[0], quantidade: '1.000', valor: '15.00' }],
+    'vale_troca',
+    '2026-11-21T21:00:00.000Z',
+  );
+  await trocar(
+    't5',
+    null,
+    [{ produto: gelo.id, quantidade: '1.000', valor: '10.00' }],
+    'dinheiro',
+    '2026-11-21T22:00:00.000Z',
+    m.cliente.id,
+  );
+  // 06:30 de 22/11 em Brasília (09:30Z), depois do corte, ainda na sessão de 21/11.
+  const [itemV2] = (await consultar<ItemPayload>(
+    banco,
+    'select id, produto_id from itens_venda where venda_id = $1',
+    [m.vendas.v2.id],
+  )) as [ItemPayload];
+  expect(itemV2.produto_id).toBe(fardo.id);
+  await trocar(
+    't3',
+    m.vendas.v2.id,
+    [{ origem: itemV2, quantidade: '1.000', valor: '50.00' }],
+    'vale_troca',
+    '2026-11-22T09:30:00.000Z',
+  );
+
+  // A troca do ERP na Loja Bairro (04:30 de 22/11 = 07:30Z, antes do corte das 05:00: dia 21/11).
+  const b = m.pontos.bairro;
+  const [itemBairro] = (await consultar<ItemPayload>(
+    banco,
+    'select id, produto_id from itens_venda where venda_id = $1',
+    [m.vendaBairro.id],
+  )) as [ItemPayload];
+  const erp = uuidv7();
+  const [{ codigo: codigoErp }] = (await consultar<{ codigo: number }>(
+    banco,
+    `insert into trocas (id, origem, loja_id, caixa_id, numero_caixa, venda_origem_id, operador_id, motivo, resolucao,
+                         valor_total, ocorrida_em)
+     values ($1, 'erp', $2, $3, $4, $5, $6, 'Produto vencido', 'dinheiro', 5.00, '2026-11-22T07:30:00Z')
+     returning codigo`,
+    [erp, b.loja, b.caixa, b.numero, m.vendaBairro.id, m.operador],
+  )) as [{ codigo: number }];
+  await consultar(
+    banco,
+    `insert into itens_troca (id, troca_id, sequencia, item_venda_origem_id, produto_id, quantidade, valor_unitario,
+                              valor_total, destino)
+     values ($1, $2, 1, $3, $4, 1, 5.0000, 5.00, 'estoque')`,
+    [uuidv7(), erp, itemBairro.id, itemBairro.produto_id],
+  );
+  trocas.erp = { id: erp, codigo: Number(codigoErp) };
+
+  // A troca do ERP na loja de treino (12:00 de 21/11 = 15:00Z): fora por padrão.
+  const t = m.pontos.treino;
+  const [itemTreino] = (await consultar<ItemPayload>(
+    banco,
+    'select id, produto_id from itens_venda where venda_id = $1',
+    [m.vendaTreino.id],
+  )) as [ItemPayload];
+  const treino = uuidv7();
+  const [{ codigo: codigoTreino }] = (await consultar<{ codigo: number }>(
+    banco,
+    `insert into trocas (id, origem, loja_id, caixa_id, numero_caixa, venda_origem_id, operador_id, motivo, resolucao,
+                         valor_total, ocorrida_em)
+     values ($1, 'erp', $2, $3, $4, $5, $6, 'Produto vencido', 'dinheiro', 10.00, '2026-11-21T15:00:00Z')
+     returning codigo`,
+    [treino, t.loja, t.caixa, t.numero, m.vendaTreino.id, m.operador],
+  )) as [{ codigo: number }];
+  await consultar(
+    banco,
+    `insert into itens_troca (id, troca_id, sequencia, item_venda_origem_id, produto_id, quantidade, valor_unitario,
+                              valor_total, destino)
+     values ($1, $2, 1, $3, $4, 1, 10.0000, 10.00, 'estoque')`,
+    [uuidv7(), treino, itemTreino.id, itemTreino.produto_id],
+  );
+  trocas.treino = { id: treino, codigo: Number(codigoTreino) };
+
+  // 23/11 na Loja Bairro: a VB (com o vendedor), a T8 (dois itens) e a T9 (a venda de origem que ainda não chegou).
+  const vendedor = await criarUsuario(banco, {
+    login: 'vendedortrocas',
+    nome: 'VENDEDOR TROCAS',
+    perfil: 'vendedor',
+    lojas: [m.lojas.bairro],
+  });
+  await consultar(banco, 'update usuarios set vendedor = true where id = $1', [vendedor]);
+  const pb = await m.novoPonto(m.lojas.bairro, 2);
+  await m.aplicar(pb, 'caixa.aberto', {
+    sessoes_caixa: {
+      id: pb.sessao,
+      loja_id: pb.loja,
+      caixa_id: pb.caixa,
+      numero_caixa: pb.numero,
+      terminal_id: pb.terminal,
+      operador_id: m.operador,
+      status: 'aberta',
+      dia_operacional: DIA_TROCAS_BAIRRO,
+      aberta_em: '2026-11-23T11:00:00.000Z',
+      abertura_automatica: false,
+      fundo_troco: '0.00',
+      sessao_anterior_id: null,
+      valor_recebido_anterior: null,
+      diferenca_recebimento: null,
+      fechada_em: null,
+    },
+    movimentos_caixa: [],
+    contagem_cedulas: null,
+  });
+  const vb = await gravarNo(
+    pb,
+    DIA_TROCAS_BAIRRO,
+    '2026-11-23T15:00:00.000Z',
+    [
+      { produto: lata, quantidade: 1, preco: '5.00' },
+      { produto: gelo, quantidade: 1, preco: '10.00' },
+    ],
+    '15.00',
+    undefined,
+    vendedor,
+  );
+  await trocarNo(
+    pb,
+    't8',
+    vb.venda.id,
+    [
+      { origem: vb.itens[0], quantidade: '1.000', valor: '5.00' },
+      { origem: vb.itens[1], quantidade: '1.000', valor: '10.00' },
+    ],
+    'vale_troca',
+    '2026-11-23T16:00:00.000Z',
+  );
+  const vendaNaoSincronizadaId = uuidv7();
+  await trocarNo(
+    pb,
+    't9',
+    vendaNaoSincronizadaId,
+    [{ origem: { id: uuidv7(), produto_id: lata.id }, quantidade: '1.000', valor: '5.00' }],
+    'vale_troca',
+    '2026-11-23T17:00:00.000Z',
+  );
+
+  return {
+    ponto: p,
+    pontoBairro: pb,
+    vendedor,
+    vendaNaoSincronizadaId,
+    caipirinha,
+    limao,
+    vendas: {
+      vt1: vt1.venda,
+      vt2: vt2.venda,
+      vt3: vt3.venda,
+      vt4: vt4.venda,
+      vt5: vt5.venda,
+      vb: vb.venda,
+    },
+    trocas,
+  };
 }

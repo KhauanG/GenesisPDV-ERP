@@ -21,7 +21,10 @@ const LATA = id(70);
 const URL_GERADA = '/relatorios/produtos-clientes?gerado=1&dataInicial=2026-11-17&dataFinal=2026-11-17';
 
 const item = (n: number, extra: Partial<LinhaProdutoCliente> = {}): LinhaProdutoCliente => ({
+  tipo: 'venda',
   itemId: id(n),
+  trocaId: null,
+  trocaCodigo: null,
   vendaId: id(n + 20),
   numeroExibicao: `L01-C01-0000${n}`,
   clienteId: CLIENTE,
@@ -86,7 +89,7 @@ function api(permissoes: string[], opcoes: Opcoes = {}) {
           total: itens.length,
           pagina: 1,
           tamanho: 50,
-          resumo: { clientes: 2, vendas: 2, valor: '23.00' },
+          resumo: { clientes: 2, vendas: 2, valor: '23.00', devolvido: '5.00' },
           referencias: opcoes.referencias ?? { cliente: null, produto: null },
         } satisfies RespostaProdutosClientes,
       };
@@ -116,11 +119,21 @@ describe('<ProdutosClientes> (ERP 16.11; REL-B8)', () => {
     renderizarComSessao(<ProdutosClientes />, URL_GERADA);
     const tabela = await screen.findByRole('table', { name: 'Produtos x Clientes' });
     const cabecalho = [...tabela.querySelectorAll('thead th')].map((c) => c.textContent);
-    expect(cabecalho).toEqual(['Cliente', 'Loja', 'Data/Hora', 'Produto', 'Quantidade', 'Valor', 'Venda']);
+    expect(cabecalho).toEqual([
+      'Cliente',
+      'Loja',
+      'Data/Hora',
+      'Produto',
+      'Quantidade',
+      'Valor',
+      'Venda',
+      'Tipo',
+    ]);
     expect(cardsNaTela()).toEqual([
       ['Clientes', '2'],
       ['Vendas', '2'],
       ['Valor total', 'R$ 23,00'],
+      ['Devolvido', 'R$ 5,00'],
     ]);
     const linhas = [...tabela.querySelectorAll('tbody tr')] as HTMLElement[];
     const celula = (i: number, coluna: string) =>
@@ -145,6 +158,53 @@ describe('<ProdutosClientes> (ERP 16.11; REL-B8)', () => {
     expect(rodape.textContent).toContain('R$ 23,00');
     expect(screen.getByTestId('nota-relatorio').textContent).toContain('com cliente cadastrado');
     expect(screen.getByTestId('nota-relatorio').textContent).toContain('CPF/CNPJ');
+  });
+
+  it('a devolução (F3-B50A): a linha negativa com o número da troca e o link da venda de origem, quando há', async () => {
+    api(TODAS, {
+      itens: [
+        item(1),
+        item(4, {
+          tipo: 'devolucao',
+          itemId: id(4),
+          vendaId: id(21),
+          numeroExibicao: 'L01-C01-00001',
+          trocaId: id(40),
+          trocaCodigo: 12,
+          quantidade: '-1.000',
+          valor: '-5.00',
+        }),
+        // A troca sem venda de origem (do cliente da troca).
+        item(5, {
+          tipo: 'devolucao',
+          vendaId: null,
+          numeroExibicao: null,
+          trocaId: id(41),
+          trocaCodigo: 13,
+          quantidade: '-1.000',
+          valor: '-5.00',
+        }),
+      ],
+    });
+    renderizarComSessao(<ProdutosClientes />, URL_GERADA);
+    const tabela = await screen.findByRole('table', { name: 'Produtos x Clientes' });
+    const cabecalho = [...tabela.querySelectorAll('thead th')].map((c) => c.textContent);
+    const linhas = [...tabela.querySelectorAll('tbody tr')] as HTMLElement[];
+    const celula = (i: number, coluna: string) =>
+      linhas[i]!.querySelectorAll('td')[cabecalho.indexOf(coluna)]!.textContent;
+    expect(linhas.map((_, i) => celula(i, 'Tipo'))).toEqual([
+      'Venda',
+      'Devolução (troca 12)',
+      'Devolução (troca 13)',
+    ]);
+    expect(celula(1, 'Quantidade')).toBe('-1 UN');
+    expect(celula(1, 'Valor')).toBe('R$ -5,00');
+    expect(within(linhas[1]!).getByRole('link', { name: 'L01-C01-00001' })).toHaveAttribute(
+      'href',
+      `/vendas/${id(21)}`,
+    );
+    expect(celula(2, 'Venda')).toBe('—');
+    expect(screen.getByTestId('nota-relatorio').textContent).toContain('entram como "Devolução"');
   });
 
   it('sem vendas.ver: o número da venda sem o link', async () => {

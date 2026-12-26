@@ -29,6 +29,9 @@ export interface VendasLojaDashboard {
   quantidadeDia: number;
   totalMes: string;
   quantidadeMes: number;
+  /** O valor devolvido pelas trocas do dia e do mês (pelo dia operacional da troca; F3-B50A, D221). */
+  devolvidoDia: string;
+  devolvidoMes: string;
 }
 
 /** Máximo de alertas e de sessões listados nos painéis do Dashboard (o total vem à parte). */
@@ -70,10 +73,18 @@ export interface Dashboard {
   pessoas: { ativas: number; novasNoMes: number };
   produtos: { ativos: number; semPreco: number; ncmInvalido: number };
   /**
-   * Vendas finalizadas não canceladas do mês, pelo dia operacional; as canceladas abatem (saem do total) e as
-   * devoluções entram com a Fase 3.
+   * Vendas finalizadas não canceladas do mês, pelo dia operacional; as canceladas abatem (saem do total). As devoluções
+   * (F3-B50A; D221): a venda continua com o total cobrado, e o mês ganha o `devolvido` das trocas (pelo dia operacional
+   * da troca) e o `liquido` = total − devolvido; o ticket médio continua sobre o total.
    */
-  vendas: { total: string; quantidade: number; ticketMedio: string; porLoja: VendasLojaDashboard[] };
+  vendas: {
+    total: string;
+    quantidade: number;
+    ticketMedio: string;
+    devolvido: string;
+    liquido: string;
+    porLoja: VendasLojaDashboard[];
+  };
   /** Vendas por dia operacional do mês (gráfico da Fase 5), com o mesmo dia do mês anterior. */
   vendasPorDia: Array<{ dia: number; total: string; mesAnterior: string }>;
   /** `null` sem `dashboard.ver_financeiro`. */

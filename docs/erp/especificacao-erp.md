@@ -743,6 +743,12 @@ anterior e o card continua nesse mês; o ERP só manda `mes` quando o usuário e
 listagem de Vendas; na tabela por loja a inativa só aparece com venda no período; o estoque abaixo do mínimo e os PDVs
 continuam só com as lojas ativas.
 
+**F3-B50A (D221; README da API › decisão 275, README do ERP › decisão 122)**: as trocas registradas, pelo **dia
+operacional da troca** (o da sessão do caixa; na feita no ERP, o de `ocorrida_em` pelo corte da loja), dão o
+**Devolvido** do mês e o **Líquido** (total − devolvido), no detalhe do card "Vendas no mês" quando houve troca; a
+tabela por loja ganha **Devolvido hoje** e **Devolvido no mês**. A venda continua com o total cobrado (o total, a
+quantidade, o ticket médio e a série por dia não mudam).
+
 **Fase 1C (bloco C14; O11, padrão aplicado, roadmap D40)**: painel mínimo **Alertas críticos** (com `terminais.ver`):
 os alertas `critico` abertos das lojas filtradas e os da empresa (sem loja), com o total por tipo e os 10 mais
 recentes, cada um com o link ao detalhe do terminal (ERP 12.4–12.5), onde se reprocessa, descarta ou dá "Ciente". Só
@@ -4810,6 +4816,10 @@ tipo de estoque nem a variação, então o link de cada linha do produto abre a 
 > Ano 1 × Ano 2 em **linhas** por dia e por semana e em **colunas lado a lado** por mês e por hora, com a legenda; sai na
 > impressão e no PDF. Sem paginação (até 366 linhas). No Excel, as linhas na ordem da tela, sem a linha de totais.
 > **Diferenças com o Nuvem3:** a Variação %, o dia da semana dos dois anos e a semana ISO; as Lojas em multisseleção.
+> **Trocas (F3-B50A, D221; README da API › decisão 275):** cada período ganha **Devolvido** e **Líquido** (total −
+> devolvido) de cada ano, depois da Variação % (tela, cards, totais e Excel): a troca entra no período do **dia
+> operacional da troca** (por hora, na hora local dela), e a venda original continua com o total; a variação e o
+> gráfico são do total vendido.
 
 ### 16.11 Produtos x Clientes
 
@@ -4833,7 +4843,11 @@ Valor. Ação: **Visualizar Venda**.
 > somar quantidades de unidades diferentes). **O CPF/CNPJ do cliente não aparece**, na tela nem no Excel. No Excel,
 > também o código do cliente, o dia operacional, o código do produto, o combo e a unidade. **Diferenças com o Nuvem3:**
 > paginação 20/25/35/50 (a lista inteira sai no Excel), Loja e Caixa novos, as Lojas em multisseleção, o combo ao lado e
-> a venda só com o CPF da nota fora. **Desde o F3-B50A (D221)**, líquido do devolvido no período da troca.
+> a venda só com o CPF da nota fora. **Trocas (F3-B50A, D221; README da API › decisão 275):** o item devolvido numa
+> troca registrada do período entra como linha **"Devolução (troca N)"** (coluna **Tipo**), no **dia operacional da
+> troca**, com a quantidade e o valor negativos, o link da venda de origem (quando há) e o cliente da venda de origem,
+> senão o da troca (a troca sem cliente cadastrado fica fora); o Valor total é o líquido, e o card **Devolvido** soma o
+> que voltou. No Excel, as colunas "Tipo" e "Troca" no fim.
 
 ### 16.12 Produtos x Vendedor
 
@@ -4880,7 +4894,12 @@ Totais por vendedor **(Novo)**.
 > preço alterado no caixa nem etiqueta de balança por valor (com o preço alterado, o Não mostra o preço da regra, maior
 > ou menor que o cobrado; na etiqueta por valor, e no combo e na embalagem, pode diferir em centavos); nos dois, o custo
 > pode diferir em centavos (o custo do item é dividido pela quantidade com 4 casas), e a nota diz isso quando o custo
-> aparece. **Desde o F3-B50A (D221)**, líquido do devolvido no período da troca (o produto só devolvido sai negativo).
+> aparece. **Trocas (F3-B50A, D221; README da API › decisão 275):** as trocas registradas do período, pelo **dia
+> operacional da troca** (não o da venda), abatem a quantidade, o total, o custo e o lucro de cada produto, e as colunas
+> **Quantidade devolvida** e **Devolvido** (depois do Total, na tela e no Excel) mostram o que voltou. O custo devolvido é
+> o da entrada no estoque (zero no produzido e no complemento: os insumos não voltam, e o custo da venda fica inteiro).
+> O produto devolvido e não vendido no período aparece com os valores negativos (Nº vendas 0, valor unitário médio
+> "—"); o valor unitário médio é o do vendido. Os "Não vendidos" excluem o produto com troca no período.
 
 ### 16.14 Recibos x Cupons
 
@@ -4925,9 +4944,18 @@ Totais por vendedor **(Novo)**.
 > venda paga em mais de uma forma entra em cada uma com o valor pago nela, e as demais somas ficam "—"; com a Forma de
 > pagamento filtrada, só ela vira grupo (o "Ver vendas" soma o mesmo que a linha). "Detalhes da
 > venda" é o link do número para o detalhe da venda (15.4.1), só com `vendas.ver`, sem modal novo e sem o documento
-> fiscal. **Tipo "Trocas" e "Devolvido" (F3-B50A, D221; até lá, ausentes):** o Tipo lista
-> uma linha por troca registrada no período, com a venda de origem, a resolução, o valor devolvido e os totais à parte; no Tipo
-> "Vendas", o período ganha o "Devolvido" e o líquido (vendas − devolvido). **Diferenças com o Nuvem3:** sem a expansão do
+> fiscal. **Tipo "Trocas" e "Devolvido" (F3-B50A, D221; README da API › decisão 275, README do ERP › decisão 122):** o
+> Tipo **"Trocas"** lista uma linha por troca registrada (a cancelada fica fora), do caixa ou do ERP, pelo **dia
+> operacional da troca** (o da sessão do caixa; na feita no ERP, o de `ocorrida_em` pelo corte da loja), com Loja,
+> Caixa, Troca, Origem, Cliente (o da venda de origem, senão o da troca), Dia operacional, Data/hora, Usuário, Venda de
+> origem (o link; "Sem venda de origem" na troca registrada sem origem; "Venda ainda não sincronizada" na troca de uma
+> venda de outro caixa que ainda não chegou à nuvem, sem link), Resolução, Motivo, Itens, Custo da entrada* e Valor
+> devolvido; os cards à
+> parte (Qtd trocas, Devolvido e Custo da entrada*); tela e Excel com as mesmas colunas. Só por linha: o "Agrupado por"
+> e a Forma de pagamento não se aplicam (ficam desabilitados). Com o filtro Produto, as trocas que devolveram o
+> produto, com todos os itens; o Vendedor é o da venda de origem. No Tipo **"Vendas"**, sem a forma de pagamento, os
+> cards ganham **Devolvido** (as trocas do período) e **Líquido** (total − devolvido): cada venda continua com o total
+> cobrado, e o dia da venda original nunca muda. **Diferenças com o Nuvem3:** sem a expansão do
 > grupo. **Diferença com a listagem de Vendas (15.4):** ela conta as canceladas na quantidade; os números conferem com
 > ela filtrando a situação "Finalizada".
 
@@ -4954,7 +4982,8 @@ abatido do dinheiro.
 > (horizontal, SVG próprio, sem biblioteca nova) mostra o Total de cada forma, do maior para o menor, acima da tabela;
 > sai na impressão e no PDF. Sem paginação (as formas são poucas). No Excel, as formas na ordem da tela, sem a linha de
 > Total geral (a planilha soma). **Diferenças com o Nuvem3:** Vendas, Ticket médio, Taxa estimada e Líquido estimado
-> novos; as Lojas em multisseleção.
+> novos; as Lojas em multisseleção. **Trocas (F3-B50A, D221):** não abatem aqui (o relatório mostra o que foi recebido
+> em cada forma); a nota explica, e o devolvido e o líquido estão no Vendas geral.
 
 ### 16.17 Curva ABC (Novo)
 
@@ -4981,8 +5010,10 @@ exigem `vendas.ver_lucro`). Menu: Relatórios › Vendas › Curva ABC.
   **finalizadas**, pelo dia operacional, e os itens não cancelados; **faturamento** = Σ do valor do item com os descontos
   e os acréscimos rateados da venda; **quantidade** = Σ das quantidades; **lucro bruto** = Σ do valor dos itens com custo
   gravado − Σ do custo deles (o custo gravado na venda, não o atual; arredondado só na soma), "—" sem item com custo. O
-  **combo** aparece pelos produtos de dentro dele (REL-Q1 ★(A)). Desde o F3-B50A (D221), líquido do devolvido no período da
-  troca; o produto com valor negativo fica em C, fora do 100%.
+  **combo** aparece pelos produtos de dentro dele (REL-Q1 ★(A)). **Trocas (F3-B50A, D221; README da API › decisão 275):**
+  a quantidade, o faturamento e o lucro saem líquidos das trocas registradas do período (pelo dia operacional da troca),
+  com a coluna **Devolvido** (no fim, na tela e no Excel), o card e o total; o produto só devolvido, com valor negativo,
+  fica em C, fora do 100% (como o de lucro negativo).
 - **Classificação:** do maior valor para o menor; no **empate, o código** do produto; o % de cada produto e o %
   acumulado (até ele, inclusive) sobre a soma dos valores positivos, com 2 casas; a classe pelo **acumulado anterior** ao
   produto: A enquanto for menor que o corte A, B enquanto for menor que o corte B, C depois. O produto que cruza o

@@ -81,6 +81,13 @@ export function notaProdutosVendidos(extra: ExtraProdutosVendidos): string {
       'Só as vendas finalizadas, pelo dia operacional; o combo aparece pelos produtos de dentro dele (o que sai do ' +
         'estoque). O custo e o lucro são os gravados na venda; o lucro e a margem são só dos itens com custo.',
     );
+    // F3-B50A (D221): a devolução abate no dia operacional da troca.
+    partes.push(
+      'As trocas do período (pelo dia operacional da troca, não o da venda) abatem a quantidade, o total, o custo e o ' +
+        'lucro: os valores são líquidos das devoluções, e as colunas "Quantidade devolvida" e "Devolvido" mostram o ' +
+        'que voltou. O custo devolvido é o da entrada no estoque. O produto devolvido sem venda no período aparece ' +
+        'com valores negativos; o valor unitário médio é o do vendido.',
+    );
     if (visaoSemPaginacao(extra.visao))
       partes.push(
         `A tabela mostra ${extra.visao === 'mais_vendidos' ? 'os 30 primeiros' : 'os 10 últimos'} de ${formatarInteiro(extra.produtos)} ${extra.produtos === 1 ? 'produto vendido' : 'produtos vendidos'}; os totais e o Excel são da lista inteira.`,
@@ -120,7 +127,9 @@ export function notaProdutosVendidos(extra: ExtraProdutosVendidos): string {
  * (paginados no servidor). O combo aparece pelos produtos de dentro dele (REL-Q1 ★(A)). **Considerar descontos** (Sim,
  * o padrão) mostra o valor com os descontos rateados; Não, o preço de tabela da regra (a nota avisa). Custo, lucro e
  * margem (as colunas, os totais e a ordenação por eles) só com `vendas.ver_lucro`. A linha de totais é do relatório
- * inteiro, sem total de quantidade (unidades misturadas). Exportação pela API: sempre a lista completa.
+ * inteiro, sem total de quantidade (unidades misturadas). Exportação pela API: sempre a lista completa. Desde o
+ * F3-B50A (D221; README do ERP › decisão 122), os valores são líquidos das trocas do período (pelo dia da troca), com
+ * as colunas **Quantidade devolvida** e **Devolvido**.
  */
 export function ProdutosVendidos() {
   const pode = usePode();
@@ -268,6 +277,19 @@ export function ProdutosVendidos() {
         formato: (l) => reais(l.valorUnitarioMedio),
       },
       { campo: 'valorTotal', rotulo: 'Total', alinhamento: 'right', formato: (l) => reais(l.valorTotal) },
+      // F3-B50A: o que voltou nas trocas do período (o Total e a Quantidade já vêm líquidos), na ordem do Excel.
+      {
+        campo: 'quantidadeDevolvida',
+        rotulo: 'Quantidade devolvida',
+        alinhamento: 'right',
+        formato: (l) => qtd(l.quantidadeDevolvida),
+      },
+      {
+        campo: 'valorDevolvido',
+        rotulo: 'Devolvido',
+        alinhamento: 'right',
+        formato: (l) => reais(l.valorDevolvido),
+      },
       ...lucro,
     ];
     const colunasNaoVendidos: ColunaRelatorio<LinhaProdutoNaoVendido>[] = [
@@ -287,6 +309,7 @@ export function ProdutosVendidos() {
     const totais = (s: ResumoProdutosVendidos) => ({
       produto: `Total (${formatarInteiro(s.produtos)} ${s.produtos === 1 ? 'produto vendido' : 'produtos vendidos'})`,
       valorTotal: reais(s.valorTotal),
+      valorDevolvido: reais(s.valorDevolvido),
       ...(verLucro ? { custo: reais(s.custo), lucro: reais(s.lucro), margem: pct(s.margem) } : {}),
     });
 

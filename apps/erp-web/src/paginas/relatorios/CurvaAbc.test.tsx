@@ -37,6 +37,7 @@ const linha = (
   classeFaturamento: extra.classe,
   classeQuantidade: extra.classe,
   classeLucro: 'A',
+  devolvido: '0.00',
   ...extra,
 });
 const ITENS: LinhaCurvaAbc[] = [
@@ -63,11 +64,13 @@ const ITENS: LinhaCurvaAbc[] = [
     acumulado: '100.00',
     classe: 'B',
     classeLucro: null,
+    devolvido: '4.00',
   }),
 ];
 const RESUMO: ResumoCurvaAbc = {
   produtos: 3,
   faturamento: '86.00',
+  devolvido: '4.00',
   lucro: '27.00',
   classes: [
     { classe: 'A', produtos: 2, percentual: '88.37' },
@@ -156,6 +159,7 @@ describe('<CurvaAbc> (ERP 16.17; REL-B10)', () => {
       'Classe por faturamento',
       'Classe por quantidade',
       'Classe por lucro',
+      'Devolvido',
     ]);
     const lata = within(tabela).getByText('Lata 350 ml').closest('tr')!;
     expect(within(lata).getByText('R$ 26,00')).toBeInTheDocument();
@@ -169,7 +173,9 @@ describe('<CurvaAbc> (ERP 16.17; REL-B10)', () => {
     expect(within(lata).getByText('R$ 26,00').style.color).toBe('');
     const gelo = within(tabela).getByText('Gelo 5 kg').closest('tr')!;
     expect(within(gelo).getByLabelText('Classe B')).toBeInTheDocument();
-    expect(gelo.lastElementChild!.textContent).toBe('—');
+    // A classe por lucro (a 13ª coluna) e o devolvido no fim (F3-B50A).
+    expect(gelo.children[12]!.textContent).toBe('—');
+    expect(gelo.lastElementChild!.textContent).toBe('R$ 4,00');
     // Os totais do relatório inteiro, sem a quantidade.
     const rodape = tabela.querySelector('tfoot tr')!.textContent;
     expect(rodape).toContain('Total (3 produtos)');
@@ -180,6 +186,7 @@ describe('<CurvaAbc> (ERP 16.17; REL-B10)', () => {
       ['Classe B', '1 produto · 11,63%'],
       ['Classe C', '0 produtos · 0,00%'],
       ['Faturamento', 'R$ 86,00'],
+      ['Devolvido', 'R$ 4,00'],
       ['Lucro bruto', 'R$ 27,00'],
     ]);
     // O gráfico: o % do faturamento em cada classe, com o resumo para o leitor de tela.
@@ -189,6 +196,9 @@ describe('<CurvaAbc> (ERP 16.17; REL-B10)', () => {
     const nota = screen.getByTestId('nota-relatorio').textContent;
     expect(nota).toContain('Classe A: os produtos que fazem os primeiros 80% do faturamento; B: até 95%');
     expect(nota).toContain('o combo aparece pelos produtos de dentro dele');
+    expect(nota).toContain(
+      'O produto devolvido sem venda no período fica com valor negativo, em C, fora do 100%',
+    );
     expect(nota).toContain('1 produto com custo zero: o lucro dele sai cheio e o empurra para a classe A');
     expect(nota).toContain('1 produto com lucro zero ou negativo');
     // A consulta vai com a página e os padrões (faturamento, 80/95).

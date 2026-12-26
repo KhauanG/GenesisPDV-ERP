@@ -163,6 +163,8 @@ describe('<VendasFormaPagamento> (ERP 16.16; REL-B6)', () => {
         .map((b) => b.querySelector('title')!.textContent),
     ).toEqual(['PIX: R$ 50,00', 'Dinheiro: R$ 20,00', 'Cartão de débito: R$ 16,00']);
     expect(screen.getByTestId('nota-relatorio').textContent).toContain('sem o troco');
+    // F3-B50A: a nota explica por que as trocas não abatem aqui.
+    expect(screen.getByTestId('nota-relatorio').textContent).toContain('As trocas não abatem aqui');
     // Sem paginação: as formas vêm inteiras.
     expect(screen.queryByLabelText('Linhas por página')).toBeNull();
   });

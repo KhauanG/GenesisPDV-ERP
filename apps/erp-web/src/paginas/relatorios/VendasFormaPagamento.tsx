@@ -26,7 +26,9 @@ export const NOTA_VENDAS_FORMA_PAGAMENTO =
   'Os pagamentos aprovados das vendas finalizadas do período, pelo dia operacional (as canceladas ficam fora). O ' +
   'valor de cada forma já vem sem o troco, e o Total geral é a soma das vendas, com a taxa de serviço e a de entrega ' +
   'quando houver. A venda paga em duas formas conta nas duas, e uma vez só nas vendas do Total geral. A taxa ' +
-  'estimada é pelo percentual da maquininha gravado em cada pagamento na hora da venda (não pelo de hoje).';
+  'estimada é pelo percentual da maquininha gravado em cada pagamento na hora da venda (não pelo de hoje). As trocas ' +
+  'não abatem aqui (o relatório mostra o que foi recebido em cada forma): o valor devolvido e o líquido estão no ' +
+  'Vendas geral, e a venda nova paga com o vale-troca aparece na forma de pagamento do vale.';
 
 /** Percentual com 2 casas e o "%" (nulo = "—"). */
 const pct = (v: string | null) => (v === null ? '—' : `${formatarDecimal(Number(v), 2)}%`);

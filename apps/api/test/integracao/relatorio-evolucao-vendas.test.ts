@@ -91,6 +91,18 @@ const novembro = (tipo = 'dia') => ({ ano1: '2025', ano2: '2026', mes: '11', tip
 /** Novembro, 2025 × 2026, da Loja Centro. */
 const centroNov = (tipo = 'dia') => ({ ...novembro(tipo), lojaIds: m.lojas.centro });
 const linhaDe = (body: { itens: Linha[] }, chave: string) => body.itens.find((l) => l.chave === chave)!;
+type Totais = { totalAno1: string | null; totalAno2: string | null; variacao: string | null };
+/**
+ * Sem troca na massa destes testes (F3-B50A): o devolvido zero (nulo onde a linha não existe naquele ano) e o líquido
+ * igual ao total.
+ */
+const semTroca = <T extends Totais>(t: T) => ({
+  ...t,
+  devolvidoAno1: t.totalAno1 === null ? null : '0.00',
+  devolvidoAno2: t.totalAno2 === null ? null : '0.00',
+  liquidoAno1: t.totalAno1,
+  liquidoAno2: t.totalAno2,
+});
 /** As linhas com venda em algum dos anos: [chave, ano 1, ano 2, variação]. */
 const comVenda = (body: { itens: Linha[] }) =>
   body.itens
@@ -138,17 +150,19 @@ describe('por dia', () => {
   it('novembro, 2025 × 2026, Loja Centro: a linha 10 com 70,00 × 86,00 e variação 22,86, em decimal exato', async () => {
     const b = await ok(admin, centroNov());
     expect(b.itens).toHaveLength(30);
-    expect(linhaDe(b, '10')).toEqual({
-      chave: '10',
-      rotulo: '10',
-      // 10/11/2025 é segunda; 10/11/2026, terça.
-      diaSemanaAno1: 1,
-      diaSemanaAno2: 2,
-      totalAno1: '70.00',
-      totalAno2: '86.00',
-      // (86 − 70) ÷ 70 × 100 = 22,857…
-      variacao: '22.86',
-    });
+    expect(linhaDe(b, '10')).toEqual(
+      semTroca({
+        chave: '10',
+        rotulo: '10',
+        // 10/11/2025 é segunda; 10/11/2026, terça.
+        diaSemanaAno1: 1,
+        diaSemanaAno2: 2,
+        totalAno1: '70.00',
+        totalAno2: '86.00',
+        // (86 − 70) ÷ 70 × 100 = 22,857…
+        variacao: '22.86',
+      }),
+    );
     // A V5 das 02:30 de 11/11 conta em 10/11 (o dia operacional); a V4 cancelada fica fora.
     expect(linhaDe(b, '11')).toMatchObject({ totalAno1: '0.00', totalAno2: '0.00', variacao: null });
     // O Ano 1 zero: a variação é nula (não infinita).
@@ -158,7 +172,7 @@ describe('por dia', () => {
       ['16', '0.00', '62.00', null],
     ]);
     // (148 − 70) ÷ 70 × 100 = 111,428…
-    expect(b.totais).toEqual({ totalAno1: '70.00', totalAno2: '148.00', variacao: '111.43' });
+    expect(b.totais).toEqual(semTroca({ totalAno1: '70.00', totalAno2: '148.00', variacao: '111.43' }));
     expect(b.horaCorte).toBe('05:00');
   });
 
@@ -180,18 +194,20 @@ describe('por dia', () => {
   it('o ano inteiro de 2024 × 2025: os 366 dd/mm, com o 29/02 como linha própria, nula no ano não bissexto', async () => {
     const b = await ok(admin, { ano1: '2024', ano2: '2025', tipo: 'dia', lojaIds: m.lojas.centro });
     expect(b.itens).toHaveLength(366);
-    expect(b.itens[59]).toEqual({
-      chave: '02-29',
-      rotulo: '29/02',
-      // 29/02/2024 é quinta.
-      diaSemanaAno1: 4,
-      diaSemanaAno2: null,
-      totalAno1: '5.00',
-      totalAno2: null,
-      variacao: null,
-    });
+    expect(b.itens[59]).toEqual(
+      semTroca({
+        chave: '02-29',
+        rotulo: '29/02',
+        // 29/02/2024 é quinta.
+        diaSemanaAno1: 4,
+        diaSemanaAno2: null,
+        totalAno1: '5.00',
+        totalAno2: null,
+        variacao: null,
+      }),
+    );
     expect(linhaDe(b, '11-10')).toMatchObject({ rotulo: '10/11', totalAno1: '0.00', totalAno2: '70.00' });
-    expect(b.totais).toEqual({ totalAno1: '5.00', totalAno2: '70.00', variacao: '1300.00' });
+    expect(b.totais).toEqual(semTroca({ totalAno1: '5.00', totalAno2: '70.00', variacao: '1300.00' }));
     // Fevereiro de 2024 × 2025: 29 linhas, a última nula no Ano 2.
     const fev = await ok(admin, { ano1: '2024', ano2: '2025', mes: '2', lojaIds: m.lojas.centro });
     expect(fev.itens).toHaveLength(29);
@@ -217,7 +233,7 @@ describe('por hora, semana e mês', () => {
       ['18', '0.00', '16.00', null],
       ['02', '0.00', '10.00', null],
     ]);
-    expect(b.totais).toEqual({ totalAno1: '70.00', totalAno2: '148.00', variacao: '111.43' });
+    expect(b.totais).toEqual(semTroca({ totalAno1: '70.00', totalAno2: '148.00', variacao: '111.43' }));
   });
 
   it('por hora com a Loja Centro de corte 06:00: começa nas 06h; com várias lojas, o corte da empresa', async () => {
@@ -274,7 +290,7 @@ describe('por hora, semana e mês', () => {
       // A semana 49 de 2025 (01 a 07/12) não toca novembro: nula; a de 2026 (30/11 a 06/12) toca.
       ['49', null, '0.00', null],
     ]);
-    expect(b.totais).toEqual({ totalAno1: '70.00', totalAno2: '148.00', variacao: '111.43' });
+    expect(b.totais).toEqual(semTroca({ totalAno1: '70.00', totalAno2: '148.00', variacao: '111.43' }));
   });
 
   it('por semana, dezembro de 2025 × 2026: o 31/12/2025 (semana 1 de 2026) na linha 53, contra a 53 de 2026', async () => {
@@ -311,10 +327,10 @@ describe('por hora, semana e mês', () => {
     ]);
     expect(comVenda(b)).toEqual([['11', '70.00', '148.00', '111.43']]);
     expect(linhaDe(b, '01')).toMatchObject({ totalAno1: '0.00', totalAno2: '0.00', variacao: null });
-    expect(b.totais).toEqual({ totalAno1: '70.00', totalAno2: '148.00', variacao: '111.43' });
+    expect(b.totais).toEqual(semTroca({ totalAno1: '70.00', totalAno2: '148.00', variacao: '111.43' }));
     // Com o mês: só a linha dele.
     expect((await ok(admin, centroNov('mes'))).itens).toEqual([
-      {
+      semTroca({
         chave: '11',
         rotulo: 'nov',
         diaSemanaAno1: null,
@@ -322,7 +338,7 @@ describe('por hora, semana e mês', () => {
         totalAno1: '70.00',
         totalAno2: '148.00',
         variacao: '111.43',
-      },
+      }),
     ]);
   });
 });
@@ -342,9 +358,9 @@ describe('os filtros e o escopo', () => {
 
   it('o caixa (só com uma loja)', async () => {
     const caixa = await ok(admin, { ...centroNov(), numeroCaixa: String(m.pontos.centro.numero) });
-    expect(caixa.totais).toEqual({ totalAno1: '70.00', totalAno2: '148.00', variacao: '111.43' });
+    expect(caixa.totais).toEqual(semTroca({ totalAno1: '70.00', totalAno2: '148.00', variacao: '111.43' }));
     const outro = await ok(admin, { ...centroNov(), numeroCaixa: String(m.pontos.bairro.numero) });
-    expect(outro.totais).toEqual({ totalAno1: '0.00', totalAno2: '0.00', variacao: null });
+    expect(outro.totais).toEqual(semTroca({ totalAno1: '0.00', totalAno2: '0.00', variacao: null }));
     expect(comVenda(outro)).toEqual([]);
     expect((await relatorio(admin, { ...novembro(), numeroCaixa: '1' })).status).toBe(422);
   });
@@ -363,7 +379,7 @@ describe('os filtros e o escopo', () => {
   it('sem loja escolhida, só as permitidas', async () => {
     const b = await ok(centro, novembro());
     expect(linhaDe(b, '10')).toMatchObject({ totalAno1: '70.00', totalAno2: '86.00', variacao: '22.86' });
-    expect(b.totais).toEqual({ totalAno1: '70.00', totalAno2: '148.00', variacao: '111.43' });
+    expect(b.totais).toEqual(semTroca({ totalAno1: '70.00', totalAno2: '148.00', variacao: '111.43' }));
   });
 });
 
@@ -372,21 +388,32 @@ describe('a exportação', () => {
     const r = await exportar(admin, centroNov());
     expect(r.status, r.text).toBe(200);
     const [cabecalho, ...linhas] = linhasCsv(r.text);
-    expect(cabecalho).toEqual(['Dia', 'Dia da semana', 'Total 2025', 'Total 2026', 'Variação %']);
+    expect(cabecalho).toEqual([
+      'Dia',
+      'Dia da semana',
+      'Total 2025',
+      'Total 2026',
+      'Variação %',
+      'Devolvido 2025',
+      'Devolvido 2026',
+      'Líquido 2025',
+      'Líquido 2026',
+    ]);
     expect(linhas).toHaveLength(30);
     expect(linhas[9]!.slice(0, 2)).toEqual(['10', 'seg / ter']);
-    expect(linhas[9]!.slice(2).map(reaisCsv)).toEqual([70, 86, 22.86]);
-    expect(linhas[10]!.slice(2).map(reaisCsv)).toEqual([0, 0, null]);
-    expect(linhas[15]!.slice(2).map(reaisCsv)).toEqual([0, 62, null]);
+    // Sem troca: o devolvido zero e o líquido igual ao total (F3-B50A).
+    expect(linhas[9]!.slice(2).map(reaisCsv)).toEqual([70, 86, 22.86, 0, 0, 70, 86]);
+    expect(linhas[10]!.slice(2, 5).map(reaisCsv)).toEqual([0, 0, null]);
+    expect(linhas[15]!.slice(2, 5).map(reaisCsv)).toEqual([0, 62, null]);
     const hora = await exportar(admin, centroNov('hora'));
     expect(hora.status, hora.text).toBe(200);
     const [cabecalhoHora, ...horas] = linhasCsv(hora.text);
-    expect(cabecalhoHora).toEqual(['Hora', 'Total 2025', 'Total 2026', 'Variação %']);
+    expect(cabecalhoHora!.slice(0, 4)).toEqual(['Hora', 'Total 2025', 'Total 2026', 'Variação %']);
     expect(horas[0]![0]).toBe('05h');
     expect(
       horas
         .find((l) => l[0] === '14h')!
-        .slice(1)
+        .slice(1, 4)
         .map(reaisCsv),
     ).toEqual([70, 10, -85.71]);
     // O 29/02 do ano não bissexto: vazio no arquivo (o "—" da tela).
@@ -394,7 +421,7 @@ describe('a exportação', () => {
       (await exportar(admin, { ano1: '2024', ano2: '2025', lojaIds: m.lojas.centro })).text,
     );
     expect(bissexto[60]!.slice(0, 2)).toEqual(['29/02', 'qui / —']);
-    expect(bissexto[60]!.slice(2).map(reaisCsv)).toEqual([5, null, null]);
+    expect(bissexto[60]!.slice(2).map(reaisCsv)).toEqual([5, null, null, 0, null, 5, null]);
   });
 
   it('só as lojas permitidas; a de fora = 403; sem relatorios.exportar ou sem o relatório = 403; inexistente = 422', async () => {

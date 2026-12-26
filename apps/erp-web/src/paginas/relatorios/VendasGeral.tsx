@@ -2,10 +2,13 @@ import {
   AGRUPAMENTOS_VENDAS_GERAL,
   RELATORIO_VENDAS_GERAL,
   ROTULOS_AGRUPAMENTO_VENDAS_GERAL,
+  ROTULOS_RESOLUCAO_TROCA,
+  textoVendaOrigemTroca,
   ROTULOS_TIPO_VENDAS_GERAL,
   TIPOS_VENDAS_GERAL,
   type AgrupamentoVendasGeral,
   type LinhaGrupoVendaGeral,
+  type LinhaTrocaVendaGeral,
   type LinhaVendaGeral,
   type ProdutoOpcao,
   type RespostaVendasGeral,
@@ -30,7 +33,7 @@ import {
 } from '../../componentes/relatorio/Relatorio';
 import { SeletorPessoa, SeletorProduto } from '../../componentes/seletores';
 import { useLojaContexto } from '../../layout/lojaContexto';
-import { formatarDataHora, formatarInteiro } from '../../util/formato';
+import { formatarData, formatarDataHora, formatarInteiro } from '../../util/formato';
 import {
   diaOperacionalHoje,
   reais,
@@ -71,14 +74,25 @@ const HORAS: OpcaoFiltro[] = Array.from({ length: 24 }, (_, h) => ({
 /** O que a página guarda do resultado para a nota (`extra`). */
 interface ExtraVendasGeral {
   agruparPor: AgrupamentoVendasGeral;
-  /** O Tipo da busca (o texto da nota muda nas canceladas). */
+  /** O Tipo da busca (o texto da nota muda nas canceladas e nas trocas). */
   tipo: TipoVendasGeral;
   semCusto: number | null;
   custoZero: number | null;
+  /** Se a busca filtrou uma forma de pagamento (a devolução não se aplica: F3-B50A). */
+  porFormaPagamento?: boolean;
 }
 
 /** A nota sobre os números (ERP 16.15): as regras da venda que conta e os avisos que dependem do resultado. */
 export function notaVendasGeral(extra: ExtraVendasGeral): string {
+  if (extra.tipo === 'trocas')
+    // F3-B50A (D221): a troca conta no dia operacional dela, numa linha própria; a venda de origem não muda.
+    return (
+      'Só as trocas registradas (as canceladas ficam fora), pelo dia operacional da troca: o do caixa em que foi ' +
+      'feita (a troca feita no ERP, pelo dia da data dela com a hora de corte da loja). A venda de origem não muda de ' +
+      'dia nem de valor. O valor devolvido é o pago pelos itens devolvidos; o custo é o da entrada deles no estoque ' +
+      '(zero no item que não volta ao estoque, como o produzido). Com o filtro de produto, entram as trocas que ' +
+      'devolveram o produto, com todos os itens delas.'
+    );
   const partes = [
     extra.tipo === 'canceladas'
       ? 'Só as vendas canceladas, pelo dia operacional da venda (a venda da madrugada conta no dia anterior), com a ' +
@@ -88,6 +102,13 @@ export function notaVendasGeral(extra: ExtraVendasGeral): string {
         'ficam no Tipo "Canceladas". A listagem de Vendas conta as canceladas na quantidade: compare com ela filtrando ' +
         'a situação "Finalizada". O custo e o lucro são os gravados na venda.',
   ];
+  if (extra.tipo === 'vendas')
+    partes.push(
+      extra.porFormaPagamento
+        ? 'Com a forma de pagamento escolhida, as trocas ficam fora (a devolução não tem a forma da venda).'
+        : 'As trocas do período (pelo dia operacional da troca) entram no card "Devolvido", e o "Líquido" é o total ' +
+            'menos o devolvido; cada venda continua com o total dela. A lista das trocas está no Tipo "Trocas".',
+    );
   if (extra.semCusto)
     partes.push(
       `${formatarInteiro(extra.semCusto)} ${extra.semCusto === 1 ? 'venda sem custo gravado fica' : 'vendas sem custo gravado ficam'} fora do custo e do lucro.`,
@@ -109,14 +130,25 @@ export function notaVendasGeral(extra: ExtraVendasGeral): string {
   return partes.join(' ');
 }
 
-/** Os cards do período (16.15): o markup % e o lucro R$ só com `vendas.ver_lucro`, mais o ticket médio (Novo). */
+/**
+ * Os cards do período (16.15): o markup % e o lucro R$ só com `vendas.ver_lucro`, mais o ticket médio (Novo); no Tipo
+ * "Vendas", o devolvido pelas trocas e o líquido (F3-B50A), quando a API manda.
+ */
 function cards(r: ResumoVendasGeral, verLucro: boolean) {
+  const devolucao =
+    r.devolvido !== null && r.liquido !== null
+      ? [
+          { rotulo: 'Devolvido', valor: reais(r.devolvido) },
+          { rotulo: 'Líquido', valor: reais(r.liquido) },
+        ]
+      : [];
   return [
     { rotulo: 'Qtd vendas', valor: formatarInteiro(r.quantidade) },
     { rotulo: 'SubTotal', valor: reais(r.subtotal) },
     { rotulo: 'Acréscimos', valor: reais(r.acrescimos) },
     { rotulo: 'Descontos', valor: reais(r.descontos) },
     { rotulo: 'Total', valor: reais(r.total) },
+    ...devolucao,
     ...(verLucro
       ? [
           { rotulo: 'Markup %', valor: pct(r.markupPct) },
@@ -127,6 +159,15 @@ function cards(r: ResumoVendasGeral, verLucro: boolean) {
   ];
 }
 
+/** Os cards do Tipo "Trocas" (F3-B50A): a quantidade, o valor devolvido e, com `vendas.ver_lucro`, o custo da entrada. */
+function cardsTrocas(r: ResumoVendasGeral, verLucro: boolean) {
+  return [
+    { rotulo: 'Qtd trocas', valor: formatarInteiro(r.quantidade) },
+    { rotulo: 'Devolvido', valor: reais(r.total) },
+    ...(verLucro ? [{ rotulo: 'Custo da entrada', valor: reais(r.custo) }] : []),
+  ];
+}
+
 /**
  * Relatório **Vendas geral** (ERP 16.15; PR "Relatórios do dia a dia", REL-B2; README do ERP › decisão 99): as vendas do
  * período com o subtotal, o desconto, o acréscimo, o total, o custo gravado e o lucro (as colunas e os cards de lucro só
@@ -134,7 +175,9 @@ function cards(r: ResumoVendasGeral, verLucro: boolean) {
  * venda (com `vendas.ver`). Com **Agrupado por** (cliente, data, hora, loja, caixa, vendedor ou forma de pagamento), uma
  * linha por grupo com as somas e o botão **Ver vendas** (REL-Q3 ★(A), padrão até a confirmação do dono): troca para a
  * lista das vendas do grupo, com os filtros dele na URL; o "Voltar" do navegador volta ao agrupado. Filtros na ordem da
- * 16.15; o Tipo não tem "Trocas" (D131). Exportação pela API (Excel/CSV), da visão escolhida.
+ * 16.15. O Tipo **Trocas** (F3-B50A, D221; README do ERP › decisão 122) lista as trocas do período, uma por linha, pelo
+ * dia operacional da troca, com as mesmas colunas do Excel; no Tipo "Vendas", os cards ganham o **Devolvido** e o
+ * **Líquido**. Exportação pela API (Excel/CSV), da visão escolhida.
  */
 export function VendasGeral() {
   const pode = usePode();
@@ -145,6 +188,7 @@ export function VendasGeral() {
       : 'nenhum'
   ) as AgrupamentoVendasGeral;
   const canceladas = params.get('tipo') === 'canceladas';
+  const trocas = params.get('tipo') === 'trocas';
   const lojas = useOpcoesLojas();
   const { lojaId } = useLojaContexto();
   const treino = useFiltroTreino();
@@ -241,6 +285,8 @@ export function VendasGeral() {
           value: a,
           label: ROTULOS_AGRUPAMENTO_VENDAS_GERAL[a],
         })),
+        // As trocas saem uma por linha (a API recusa o agrupado nelas).
+        desabilitado: (v) => v.tipo === 'trocas',
       },
       {
         campo: 'tipo',
@@ -302,13 +348,21 @@ export function VendasGeral() {
             rotuloOculto: 'Filtrando por um produto',
           },
       formas
-        ? { campo: 'formaPagamentoId', rotulo: 'Forma de pagamento', tipo: 'selecao', opcoes: formas }
+        ? {
+            campo: 'formaPagamentoId',
+            rotulo: 'Forma de pagamento',
+            tipo: 'selecao',
+            opcoes: formas,
+            // A forma de pagamento não se aplica às trocas (a API recusa).
+            desabilitado: (v) => v.tipo === 'trocas',
+          }
         : {
             campo: 'formaPagamentoId',
             rotulo: 'Forma de pagamento',
             tipo: 'texto',
             oculto: true,
             rotuloOculto: 'Filtrando por uma forma de pagamento',
+            desabilitado: (v) => v.tipo === 'trocas',
           },
       {
         campo: 'somenteForma',
@@ -368,6 +422,46 @@ export function VendasGeral() {
             { campo: 'motivo', rotulo: 'Motivo', formato: (l) => l.motivoCancelamento ?? '—' },
           ] satisfies ColunaRelatorio<LinhaVendaGeral>[])
         : []),
+    ];
+
+    // O Tipo "Trocas" (F3-B50A): as mesmas colunas do Excel, na mesma ordem.
+    const colunasTroca: ColunaRelatorio<LinhaTrocaVendaGeral>[] = [
+      { campo: 'loja', rotulo: 'Loja', formato: (t) => `${t.lojaCodigo} - ${t.lojaNome}` },
+      { campo: 'caixa', rotulo: 'Caixa', alinhamento: 'right', formato: (t) => String(t.numeroCaixa) },
+      { campo: 'troca', rotulo: 'Troca', alinhamento: 'right', formato: (t) => String(t.codigo) },
+      { campo: 'origem', rotulo: 'Origem', formato: (t) => (t.origem === 'erp' ? 'ERP' : 'Caixa') },
+      { campo: 'cliente', rotulo: 'Cliente', formato: (t) => t.clienteNome },
+      { campo: 'dia', rotulo: 'Dia operacional', formato: (t) => formatarData(t.diaOperacional) },
+      { campo: 'data', rotulo: 'Data/hora', formato: (t) => formatarDataHora(t.ocorridaEm, t.lojaFuso) },
+      { campo: 'usuario', rotulo: 'Usuário', formato: (t) => t.operadorNome ?? '—' },
+      {
+        campo: 'vendaOrigem',
+        rotulo: 'Venda de origem',
+        // O link só com a venda na nuvem; sem ela, "Sem venda de origem" (a registrada sem origem) ou "Venda ainda
+        // não sincronizada" (a de outro terminal que ainda não chegou), o mesmo texto do Excel.
+        formato: (t) =>
+          t.vendaOrigemId && t.vendaOrigemNumero ? (
+            <LinkVenda id={t.vendaOrigemId} numero={t.vendaOrigemNumero} />
+          ) : (
+            textoVendaOrigemTroca(t)
+          ),
+      },
+      {
+        campo: 'resolucao',
+        rotulo: 'Resolução',
+        formato: (t) => ROTULOS_RESOLUCAO_TROCA[t.resolucao] ?? t.resolucao,
+      },
+      { campo: 'motivo', rotulo: 'Motivo', formato: (t) => t.motivo },
+      { campo: 'itens', rotulo: 'Itens', alinhamento: 'right', formato: (t) => formatarInteiro(t.itens) },
+      ...lucro<LinhaTrocaVendaGeral>([
+        { campo: 'custo', rotulo: 'Custo da entrada', alinhamento: 'right', formato: (t) => reais(t.custo) },
+      ]),
+      {
+        campo: 'valor',
+        rotulo: 'Valor devolvido',
+        alinhamento: 'right',
+        formato: (t) => reais(t.valorDevolvido),
+      },
     ];
 
     const porForma = agruparPor === 'forma_pagamento';
@@ -440,6 +534,25 @@ export function VendasGeral() {
             acrescimo: reais(s.acrescimos),
             ...(verLucro ? { custo: reais(s.custo), lucro: reais(s.lucro), lucroPct: pct(s.lucroPct) } : {}),
           };
+      if (r.tipo === 'trocas') {
+        const qtd = `${formatarInteiro(s.quantidade)} ${s.quantidade === 1 ? 'troca' : 'trocas'}`;
+        return {
+          total: r.total,
+          resumo: cardsTrocas(s, verLucro),
+          totais: {
+            loja: `Total (${qtd})`,
+            valor: reais(s.total),
+            ...(verLucro ? { custo: reais(s.custo) } : {}),
+          },
+          extra: {
+            agruparPor: 'nenhum',
+            tipo: 'trocas',
+            semCusto: null,
+            custoZero: null,
+          } satisfies ExtraVendasGeral,
+          linhas: r.itens as unknown[],
+        };
+      }
       const quantidade = `${formatarInteiro(s.quantidade)} ${s.quantidade === 1 ? 'venda' : 'vendas'}`;
       return {
         total: r.total,
@@ -450,11 +563,12 @@ export function VendasGeral() {
             : { grupo: 'Total', quantidade: formatarInteiro(s.quantidade), total: reais(s.total), ...somas },
         extra: {
           agruparPor: r.agruparPor,
-          tipo: p.tipo === 'canceladas' ? 'canceladas' : 'vendas',
+          tipo: r.tipo,
           semCusto: s.semCusto,
           custoZero: s.custoZero,
+          porFormaPagamento: !!p.formaPagamentoId,
         } satisfies ExtraVendasGeral,
-        linhas: r.itens,
+        linhas: r.itens as unknown[],
       };
     }
 
@@ -486,7 +600,17 @@ export function VendasGeral() {
         return { ...r, linhas: r.linhas as LinhaGrupoVendaGeral[] };
       },
     };
-    return { vendas, grupos };
+    const listaTrocas: ConfigRelatorio<LinhaTrocaVendaGeral> = {
+      ...comum,
+      nome: `${RELATORIO_VENDAS_GERAL}-trocas`,
+      colunas: colunasTroca,
+      chaveLinha: (t) => t.id,
+      buscar: async (p, sinal) => {
+        const r = await buscar(p, sinal);
+        return { ...r, linhas: r.linhas as LinhaTrocaVendaGeral[] };
+      },
+    };
+    return { vendas, grupos, trocas: listaTrocas };
     // `verVendas` só usa o `setParams` (estável), com os parâmetros da hora do clique.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -506,6 +630,7 @@ export function VendasGeral() {
   ]);
 
   // Cada visão monta a própria casca: a linha de uma não passa pela coluna da outra enquanto a nova página chega.
+  if (trocas) return <Relatorio key="trocas" config={configs.trocas} />;
   return agruparPor === 'nenhum' ? (
     <Relatorio key="vendas" config={configs.vendas} />
   ) : (

@@ -96,7 +96,9 @@ export function notaEvolucaoVendas(tipo: TipoEvolucaoVendas, horaCorte: string):
   const base =
     'O total das vendas finalizadas (as canceladas ficam fora), somando as lojas escolhidas. A variação é (Ano 2 − ' +
     'Ano 1) ÷ Ano 1 e fica "—" quando o Ano 1 não tem venda; o "—" no total é o período que não existe naquele ano ' +
-    '(o 29/02 do ano não bissexto, a semana 53, a semana que não toca o mês).';
+    '(o 29/02 do ano não bissexto, a semana 53, a semana que não toca o mês). As trocas entram no "Devolvido" do ' +
+    'período da troca (pelo dia operacional dela, não o da venda), e o "Líquido" é o total menos o devolvido; a ' +
+    'variação é a do total.';
   switch (tipo) {
     case 'dia':
       return `${base} Por dia, pelo dia operacional: a venda depois da meia-noite e antes do corte conta no dia anterior.`;
@@ -120,12 +122,16 @@ export function notaEvolucaoVendas(tipo: TipoEvolucaoVendas, horaCorte: string):
   }
 }
 
-/** Os cards do período inteiro: o total de cada ano e a variação. */
+/** Os cards do período inteiro: o total de cada ano e a variação; o devolvido e o líquido de cada ano (F3-B50A). */
 function cards(t: TotaisEvolucaoVendas, ano1: string, ano2: string) {
   return [
     { rotulo: `Total ${ano1}`, valor: reais(t.totalAno1) },
     { rotulo: `Total ${ano2}`, valor: reais(t.totalAno2) },
     { rotulo: 'Variação', valor: pct(t.variacao) },
+    { rotulo: `Devolvido ${ano1}`, valor: reais(t.devolvidoAno1) },
+    { rotulo: `Devolvido ${ano2}`, valor: reais(t.devolvidoAno2) },
+    { rotulo: `Líquido ${ano1}`, valor: reais(t.liquidoAno1) },
+    { rotulo: `Líquido ${ano2}`, valor: reais(t.liquidoAno2) },
   ];
 }
 
@@ -135,7 +141,8 @@ function cards(t: TotaisEvolucaoVendas, ano1: string, ano2: string) {
  * dia e por semana; colunas lado a lado por mês e por hora) e na tabela com o dia da semana (por dia), o total de cada
  * ano e a **variação %**, com a linha de totais. Os anos e o mês são o período (o mês atual de padrão, ou o "Ano
  * inteiro"); lojas, caixa (com uma loja) e a loja de treino, dos filtros comuns. Sem paginação (até 366 linhas).
- * Exportação pela API (Excel/CSV).
+ * Exportação pela API (Excel/CSV). Desde o F3-B50A (D221; README do ERP › decisão 122), o **Devolvido** pelas trocas
+ * (no período da troca) e o **Líquido** de cada ano, depois da variação, como no Excel; o gráfico segue o total.
  */
 export function EvolucaoVendas() {
   const [params] = useSearchParams();
@@ -204,6 +211,31 @@ export function EvolucaoVendas() {
         alinhamento: 'right',
         formato: (l) => <Variacao valor={l.variacao} />,
       },
+      // F3-B50A: as trocas no período da troca e o líquido (total − devolvido), na ordem do Excel.
+      {
+        campo: 'devolvidoAno1',
+        rotulo: `Devolvido ${ano1}`,
+        alinhamento: 'right',
+        formato: (l) => total(l.devolvidoAno1),
+      },
+      {
+        campo: 'devolvidoAno2',
+        rotulo: `Devolvido ${ano2}`,
+        alinhamento: 'right',
+        formato: (l) => total(l.devolvidoAno2),
+      },
+      {
+        campo: 'liquidoAno1',
+        rotulo: `Líquido ${ano1}`,
+        alinhamento: 'right',
+        formato: (l) => total(l.liquidoAno1),
+      },
+      {
+        campo: 'liquidoAno2',
+        rotulo: `Líquido ${ano2}`,
+        alinhamento: 'right',
+        formato: (l) => total(l.liquidoAno2),
+      },
     );
 
     const exportarArquivo = exportarPelaApi(RELATORIO_EVOLUCAO_VENDAS);
@@ -242,6 +274,10 @@ export function EvolucaoVendas() {
             totalAno1: reais(r.totais.totalAno1),
             totalAno2: reais(r.totais.totalAno2),
             variacao: pct(r.totais.variacao),
+            devolvidoAno1: reais(r.totais.devolvidoAno1),
+            devolvidoAno2: reais(r.totais.devolvidoAno2),
+            liquidoAno1: reais(r.totais.liquidoAno1),
+            liquidoAno2: reais(r.totais.liquidoAno2),
           },
           extra: { horaCorte: r.horaCorte },
         };

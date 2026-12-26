@@ -1,5 +1,6 @@
 import type {
   LinhaGrupoVendaGeral,
+  LinhaTrocaVendaGeral,
   LinhaVendaGeral,
   RespostaVendasGeral,
   ResumoVendasGeral,
@@ -65,7 +66,37 @@ const RESUMO: ResumoVendasGeral = {
   ticketMedio: '21.50',
   semCusto: 0,
   custoZero: 0,
+  // F3-B50A: as trocas do período (pelo dia da troca) e o líquido = total − devolvido.
+  devolvido: '10.00',
+  trocas: 1,
+  liquido: '76.00',
 };
+
+const troca = (n: number, extra: Partial<LinhaTrocaVendaGeral> = {}): LinhaTrocaVendaGeral => ({
+  id: id(60 + n),
+  codigo: n,
+  origem: 'pdv',
+  lojaId: CENTRO,
+  lojaCodigo: 1,
+  lojaNome: 'Loja Centro',
+  lojaTreino: false,
+  lojaFuso: 'America/Sao_Paulo',
+  numeroCaixa: 1,
+  clienteId: null,
+  clienteNome: 'Consumidor',
+  vendaOrigemId: id(1),
+  vendaOrigemNumero: 'L01-C01-000001',
+  semVendaOrigem: false,
+  diaOperacional: '2026-11-10',
+  ocorridaEm: '2026-11-10T18:00:00.000Z',
+  operadorNome: 'OPERADOR UM',
+  resolucao: 'vale_troca',
+  motivo: 'Produto com defeito',
+  itens: 1,
+  valorDevolvido: '10.00',
+  custo: '6.00',
+  ...extra,
+});
 
 const GRUPOS: LinhaGrupoVendaGeral[] = [
   {
@@ -132,7 +163,12 @@ function api(permissoes: string[], opcoes: Opcoes = {}) {
         return { status: 202, corpo: { tarefaId: id(20), linhas: 60_000 } };
       if (url.pathname !== '/api/relatorios/vendas-geral') return undefined;
       if (opcoes.erro) return { status: 422, corpo: { mensagem: 'O período vai até 366 dias' } };
-      const resumo = { ...RESUMO, ...opcoes.resumo };
+      const tipo = url.searchParams.get('tipo') ?? 'vendas';
+      // O devolvido e o líquido só no Tipo "Vendas" sem a forma de pagamento (como a API).
+      const resumo =
+        tipo === 'vendas' && !url.searchParams.get('formaPagamentoId')
+          ? { ...RESUMO, ...opcoes.resumo }
+          : { ...RESUMO, devolvido: null, trocas: null, liquido: null, ...opcoes.resumo };
       const semLucro = <T extends { custo: string | null; lucro: string | null; lucroPct: string | null }>(
         l: T,
       ) => (lucro ? l : { ...l, custo: null, lucro: null, lucroPct: null });
@@ -152,11 +188,35 @@ function api(permissoes: string[], opcoes: Opcoes = {}) {
               custoZero: null,
             },
       };
+      if (tipo === 'trocas') {
+        const trocas = [
+          troca(1),
+          troca(2, {
+            vendaOrigemId: null,
+            vendaOrigemNumero: null,
+            semVendaOrigem: true,
+            resolucao: 'dinheiro',
+          }),
+          // A venda de origem de outro terminal que a nuvem ainda não recebeu (F3-B44): o id sem o número.
+          troca(3, { vendaOrigemId: id(9), vendaOrigemNumero: null }),
+        ];
+        return {
+          corpo: {
+            ...base,
+            resumo: { ...base.resumo, quantidade: 3, total: '30.00', custo: lucro ? '18.00' : null },
+            tipo: 'trocas',
+            agruparPor: 'nenhum',
+            total: trocas.length,
+            itens: trocas.map((t) => (lucro ? t : { ...t, custo: null })),
+          } satisfies RespostaVendasGeral,
+        };
+      }
       const agruparPor = url.searchParams.get('agruparPor');
       if (agruparPor === 'cliente' || agruparPor === 'hora')
         return {
           corpo: {
             ...base,
+            tipo: tipo === 'canceladas' ? 'canceladas' : 'vendas',
             agruparPor,
             total: 2,
             itens: (agruparPor === 'hora' ? HORAS : GRUPOS).map(semLucro),
@@ -169,6 +229,7 @@ function api(permissoes: string[], opcoes: Opcoes = {}) {
       return {
         corpo: {
           ...base,
+          tipo: tipo === 'canceladas' ? 'canceladas' : 'vendas',
           agruparPor: 'nenhum',
           total: itens.length,
           itens: itens.map(semLucro),
@@ -190,7 +251,7 @@ const pedidos = (chamadas: Array<{ url: URL }>) =>
 const TODAS = ['relatorios.vendas_geral', 'relatorios.exportar', 'vendas.ver', 'vendas.ver_lucro'];
 
 describe('<VendasGeral> (ERP 16.15; REL-B2)', () => {
-  it('com vendas.ver_lucro: os 8 cards, as colunas de lucro, a linha de totais e o link da venda', async () => {
+  it('com vendas.ver_lucro: os 10 cards, as colunas de lucro, a linha de totais e o link da venda', async () => {
     api(TODAS);
     renderizarComSessao(<VendasGeral />, URL_GERADA);
     const tabela = await screen.findByRole('table', { name: 'Vendas geral' });
@@ -212,13 +273,15 @@ describe('<VendasGeral> (ERP 16.15; REL-B2)', () => {
       'Lucro %',
       'Forma de pagamento',
     ]);
-    // Os 8 cards da 16.15, na ordem, com o Total do período.
+    // Os 8 cards da 16.15, na ordem, com o Total do período, e o Devolvido e o Líquido depois do Total (F3-B50A).
     expect(cardsNaTela()).toEqual([
       ['Qtd vendas', '4'],
       ['SubTotal', 'R$ 90,00'],
       ['Acréscimos', 'R$ 1,00'],
       ['Descontos', 'R$ 5,00'],
       ['Total', 'R$ 86,00'],
+      ['Devolvido', 'R$ 10,00'],
+      ['Líquido', 'R$ 76,00'],
       ['Markup %', '45,76%'],
       ['Lucro R$', 'R$ 27,00'],
       ['Ticket médio', 'R$ 21,50'],
@@ -234,6 +297,7 @@ describe('<VendasGeral> (ERP 16.15; REL-B2)', () => {
     expect(rodape.textContent).toContain('R$ 86,00');
     expect(rodape.textContent).toContain('R$ 27,00');
     expect(screen.getByTestId('nota-relatorio').textContent).toContain('Só as vendas finalizadas');
+    expect(screen.getByTestId('nota-relatorio').textContent).toContain('entram no card "Devolvido"');
   });
 
   it('sem vendas.ver_lucro: sem custo, lucro, markup; sem vendas.ver: o número sem link', async () => {
@@ -243,13 +307,15 @@ describe('<VendasGeral> (ERP 16.15; REL-B2)', () => {
     const cabecalho = [...tabela.querySelectorAll('thead th')].map((c) => c.textContent);
     for (const c of ['Custo', 'Lucro R$', 'Lucro %']) expect(cabecalho).not.toContain(c);
     expect(cabecalho).toContain('Total');
-    // 6 cards: sem o Markup % e o Lucro R$.
+    // 8 cards: sem o Markup % e o Lucro R$.
     expect(cardsNaTela()).toEqual([
       ['Qtd vendas', '4'],
       ['SubTotal', 'R$ 90,00'],
       ['Acréscimos', 'R$ 1,00'],
       ['Descontos', 'R$ 5,00'],
       ['Total', 'R$ 86,00'],
+      ['Devolvido', 'R$ 10,00'],
+      ['Líquido', 'R$ 76,00'],
       ['Ticket médio', 'R$ 21,50'],
     ]);
     expect(screen.queryByText('Markup %')).toBeNull();
@@ -276,6 +342,16 @@ describe('<VendasGeral> (ERP 16.15; REL-B2)', () => {
     expect(
       notaVendasGeral({ agruparPor: 'forma_pagamento', tipo: 'vendas', semCusto: null, custoZero: null }),
     ).toContain('entra em cada uma, com o valor pago nela');
+    // Com a forma de pagamento, as trocas ficam fora (F3-B50A).
+    expect(
+      notaVendasGeral({
+        agruparPor: 'nenhum',
+        tipo: 'vendas',
+        semCusto: null,
+        custoZero: null,
+        porFormaPagamento: true,
+      }),
+    ).toContain('as trocas ficam fora');
   });
 
   it('os filtros vão na URL e na consulta: período, loja de contexto, tipo e a página', async () => {
@@ -357,6 +433,72 @@ describe('<VendasGeral> (ERP 16.15; REL-B2)', () => {
     expect(nota).toContain('Só as vendas canceladas');
     expect(nota).toContain('data e o motivo do cancelamento');
     expect(nota).not.toContain('Só as vendas finalizadas');
+    // Sem o devolvido nas canceladas (F3-B50A).
+    expect(cardsNaTela().map((c) => c[0])).not.toContain('Devolvido');
+  });
+
+  it('Tipo "Trocas" (F3-B50A): as colunas do Excel, o link da venda de origem, os cards e a nota', async () => {
+    const { chamadas } = api(TODAS);
+    // O agrupado e a forma de pagamento não se aplicam às trocas: o link antigo não os manda.
+    renderizarComSessao(
+      <VendasGeral />,
+      `${URL_GERADA}&tipo=trocas&agruparPor=cliente&formaPagamentoId=${id(30)}`,
+    );
+    const tabela = await screen.findByRole('table', { name: 'Vendas geral' });
+    const cabecalho = [...tabela.querySelectorAll('thead th')].map((c) => c.textContent);
+    expect(cabecalho).toEqual([
+      'Loja',
+      'Caixa',
+      'Troca',
+      'Origem',
+      'Cliente',
+      'Dia operacional',
+      'Data/hora',
+      'Usuário',
+      'Venda de origem',
+      'Resolução',
+      'Motivo',
+      'Itens',
+      'Custo da entrada',
+      'Valor devolvido',
+    ]);
+    const p = pedidos(chamadas).at(-1)!.url.searchParams;
+    expect(p.get('tipo')).toBe('trocas');
+    expect(p.get('agruparPor')).not.toBe('cliente');
+    expect(p.get('formaPagamentoId')).toBeNull();
+    expect(within(tabela).getByRole('link', { name: 'L01-C01-000001' })).toHaveAttribute(
+      'href',
+      `/vendas/${id(1)}`,
+    );
+    // "Sem venda de origem" só na registrada sem origem; a que ainda não chegou, sem link e sem afirmar que não tem.
+    expect(within(tabela).getByText('Sem venda de origem')).toBeInTheDocument();
+    expect(within(tabela).getByText('Venda ainda não sincronizada')).toBeInTheDocument();
+    expect(within(tabela).getAllByRole('link')).toHaveLength(1);
+    expect(within(tabela).getAllByText('Vale-troca')).toHaveLength(2);
+    expect(within(tabela).getAllByText('10/11/2026 15:00')).toHaveLength(3);
+    expect(cardsNaTela()).toEqual([
+      ['Qtd trocas', '3'],
+      ['Devolvido', 'R$ 30,00'],
+      ['Custo da entrada', 'R$ 18,00'],
+    ]);
+    const rodape = tabela.querySelector('tfoot tr')!;
+    expect(rodape.textContent).toContain('Total (3 trocas)');
+    expect(rodape.textContent).toContain('R$ 30,00');
+    expect(screen.getByTestId('nota-relatorio').textContent).toContain('pelo dia operacional da troca');
+  });
+
+  it('Tipo "Trocas" sem vendas.ver_lucro: sem o custo da entrada', async () => {
+    api(['relatorios.vendas_geral']);
+    renderizarComSessao(<VendasGeral />, `${URL_GERADA}&tipo=trocas`);
+    const tabela = await screen.findByRole('table', { name: 'Vendas geral' });
+    const cabecalho = [...tabela.querySelectorAll('thead th')].map((c) => c.textContent);
+    expect(cabecalho).not.toContain('Custo da entrada');
+    expect(cabecalho.at(-1)).toBe('Valor devolvido');
+    expect(cardsNaTela()).toEqual([
+      ['Qtd trocas', '3'],
+      ['Devolvido', 'R$ 30,00'],
+    ]);
+    expect(within(tabela).queryByRole('link')).toBeNull();
   });
 
   it('a Data/Hora e o "Cancelada em" no fuso da loja da venda (como a Hora do filtro e do agrupado)', async () => {

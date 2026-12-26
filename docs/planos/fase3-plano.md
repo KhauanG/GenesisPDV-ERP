@@ -2259,6 +2259,19 @@ corpo do PR-17.
   hoje não mudam; sem `vendas.ver_lucro`, custo e lucro nulos; tela × Excel; carga; vitest.
 - **Pronto:** o critério 23.3 nº 4 ("o ERP mostra a troca no Relatório Geral de Vendas") passa em integração e na tela.
 - **Depende de:** F3-B43, F3-B44, F3-B50.
+- **[Feito (F3-B50A)]** README da API › decisão 275 e do ERP › decisão 122; sem migração (a carga com 5 trocas por dia
+  passou nas metas sem índice novo), sem pacote novo, sem tocar no PDV e sem D nova. A regra comum no `comum-vendas.ts`
+  (`TROCA_CONTA`, `DIA_TROCA`, `CLIENTE_TROCA`, `CUSTO_DEVOLVIDO`, `condicoesTrocas`, `sqlItensDevolvidos`); testes em
+  `apps/api/test/integracao/relatorios-trocas.test.ts`, sobre a massa comum (`carregarExtrasTrocas`). Decisões de
+  implementação (sem pergunta nova ao dono): o custo devolvido é o da entrada no estoque que a troca lançou (zero no
+  produzido, no complemento e no serviço); o Tipo "Trocas" é só por linha (o agrupado e a forma de pagamento dão 422 e
+  ficam desabilitados na tela); com o filtro de produto, entram as trocas que devolveram o produto, com todos os itens;
+  o vendedor da troca é o da venda de origem; o Devolvido do Tipo "Vendas" some com a forma de pagamento filtrada; o
+  valor unitário médio dos Produtos vendidos é o do vendido; a troca de uma venda depois cancelada continua contando; no
+  Início, o ticket médio e o gráfico por dia seguem sobre o total vendido, e a loja inativa só com troca não entra no
+  "por loja"; a Evolução ganhou o Devolvido e o Líquido de cada ano (a variação é a do total). A troca do ERP e o
+  cancelamento da troca da massa são gravados por SQL (a tela de troca do ERP e o cancelamento da troca pela nuvem ainda
+  não existem).
 
 ### PR-27 – Baixa interna e a release R4 (PDV 0.15.0)
 

@@ -10071,6 +10071,76 @@ pela recomendação, aval do dono de 24/12/2026).
      prévia com `vale: null` e o 422 sem a v3), `fila-decisao.test.ts` (o painel sem `terminais.ver` e sem `vendas.ver`)
      e o `vales-erp.spec.ts` do shared (os contratos).
 
+275. **As trocas nos relatórios de venda: a devolução no dia operacional da troca** (Fase 3, F3-B50A; ERP 16.11, 16.13,
+     16.15, 16.17 e 6; D131, D160, D221; sem migração, sem D nova; `src/relatorios/comum-vendas.ts`, `vendas-geral.ts`,
+     `produtos-vendidos.ts`, `curva-abc.ts`, `produtos-clientes.ts`, `evolucao-vendas.ts` e
+     `src/dashboard/dashboard.controller.ts`; contratos em `packages/shared/src/relatorios-vendas.ts` e `dashboard.ts`).
+     Pela D221, a devolução abate no **dia operacional da troca**, em linha ou coluna própria, e o dia da venda original
+     (talvez já fechado e conferido) **nunca muda**: a venda continua com o total cobrado. Sem isso, a troca imediata
+     contaria a mercadoria duas vezes (na venda original e na venda nova paga com o vale).
+     - **A regra comum** (`comum-vendas.ts`): `TROCA_CONTA` (a troca `registrada`; a cancelada fica fora); `DIA_TROCA` =
+       o `dia_operacional` da sessão do caixa em que foi feita (a troca das 02:30 conta no dia da sessão, como a venda)
+       ou, na feita no ERP (sem sessão), o de `ocorrida_em` pelo fuso e pelo corte da loja (`diaOperacionalDe`, agora
+       exportado do `vendas/consultas.ts`, o mesmo cálculo do `diaOperacionalAtual`); `HORA_TROCA` (a hora local);
+       `CLIENTE_TROCA` = o cliente da venda de origem, senão o da troca; `CUSTO_DEVOLVIDO` = o custo da entrada no
+       estoque que a troca lançou (`movimentos_estoque` com `documento_tipo = 'troca'` e a linha da troca como item; a do
+       vendável, a da avaria e a do vazio do casco), sem estornos e compensações: **zero** no item que não volta ao
+       estoque (o produzido, o complemento, o serviço), então o custo da venda fica inteiro e o lucro cai pelo valor
+       devolvido; `condicoesTrocas` aplica os filtros que fazem sentido na troca (as lojas permitidas e a de treino, o
+       caixa e o operador da troca, o vendedor **da venda de origem** — a troca sem venda de origem não tem vendedor —, o
+       cliente e a hora); `sqlItensDevolvidos` dá os itens devolvidos um por linha (valor = `itens_troca.valor_total`, o
+       líquido pago; com "Considerar descontos: Não", a quantidade × o `preco_tabela` do item de origem, e o valor pago na
+       troca sem origem); `produtoDevolvido` casa o filtro de produto pelo produto devolvido ou pelo combo do item de
+       origem.
+     - **Vendas geral:** o Tipo **"Trocas"** (`TIPOS_VENDAS_GERAL`): uma linha por troca registrada, do caixa ou do ERP,
+       com a loja, o caixa, o número, a origem, o cliente, o dia operacional, a data/hora no fuso da loja, o usuário, a
+       venda de origem (`vendaOrigemId` = `trocas.venda_origem_id`, o número só com a venda na nuvem; "Sem venda de
+       origem" só na registrada sem origem, `semVendaOrigem`, e "Venda ainda não sincronizada" na que cita uma venda de
+       outro terminal que ainda não chegou, F3-B44: `textoVendaOrigemTroca`, o mesmo texto na tela e no Excel), a
+       resolução, o motivo, os itens, o custo da entrada (só com
+       `vendas.ver_lucro`) e o valor devolvido; os cards à parte (a quantidade de trocas, o devolvido e o custo); tela e
+       Excel com as mesmas colunas. Só por linha (o "Agrupado por" e a forma de pagamento dão 422: a troca não tem forma
+       da venda); ordenação por data, número, loja, cliente, usuário e total; com o filtro de produto, entram as trocas
+       que devolveram o produto, com todos os itens delas. No Tipo **"Vendas"** sem forma de pagamento, o resumo ganha
+       `devolvido`, `trocas` e `liquido` = total − devolvido (com a forma ou no Tipo "Canceladas", nulos).
+     - **Produtos vendidos e Curva ABC** (`sqlItensLiquidos`, um `full join` dos vendidos com os devolvidos por produto):
+       a quantidade, o valor, o custo e o lucro saem **líquidos** da devolução, com as colunas `quantidadeDevolvida` e
+       `valorDevolvido` (na Curva, `devolvido`); o valor unitário médio é o do vendido (vendido ÷ quantidade vendida); o
+       produto devolvido e não vendido no período aparece com o valor negativo (nº de vendas 0, valor unitário médio nulo)
+       e, na Curva, fica em C, fora do 100% (`classificarCurvaAbc` já põe o não positivo em C, D160). Os "Não vendidos"
+       excluem o produto com troca no período. No Excel, as colunas "Quantidade devolvida" e "Devolvido" vêm depois do
+       Total (na Curva, "Devolvido" no fim), para não mexer nos índices das colunas de antes.
+     - **Produtos x Clientes:** a linha `tipo: 'devolucao'` (no dia da troca, quantidade e valor negativos, a troca e a
+       venda de origem quando há), com o cliente da venda de origem, senão o da troca; a troca sem cliente cadastrado
+       fica fora (como a venda sem cliente). O resumo ganha `devolvido`; o valor total é o líquido; "vendas" conta só as
+       vendas. No Excel, "Tipo" e "Troca" no fim.
+     - **Evolução:** cada período ganha `devolvidoAno1/2` e `liquidoAno1/2` (por hora, pela hora local da troca); a
+       variação continua a do total. No Excel, depois da Variação %.
+     - **Dashboard:** `vendas.devolvido` e `vendas.liquido` do mês e, por loja, `devolvidoDia` e `devolvidoMes` (o "hoje"
+       de cada loja pelo `diaOperacionalAtual`); o ticket médio e o gráfico por dia continuam sobre o total vendido.
+     - **Por forma de pagamento** não muda: mostra o que foi recebido em cada forma (a nota explica).
+     - **Escolhas de implementação** (sem pergunta nova ao dono): a troca de uma venda depois cancelada continua contando
+       (a troca foi registrada; o custo devolvido é o do movimento que ela lançou); a loja inativa que só teve troca não
+       entra no "por loja" do Dashboard; nenhuma tabela nova nem índice (a carga passa nas metas, abaixo).
+     Testes: `test/integracao/relatorios-trocas.test.ts` (26), sobre a massa comum com `carregarExtrasTrocas` (um dia
+     novo, 21/11, com a troca parcial, a total em troca imediata, a com avaria, a de produzido, a sem venda de origem, a
+     cancelada, a do ERP lançada no dia seguinte antes do corte, a do ERP na loja de treino e a do fardo vendido em
+     10/11, num dia posterior, às 06:30 de 22/11 numa sessão de 21/11: conta no dia da sessão; e 23/11 na Loja Bairro,
+     com a troca de dois itens de uma venda com vendedor e a de uma venda que a nuvem ainda não recebeu),
+     com a conta à mão: o 10/11 com os números de antes; o 21/11 com total 65, devolvido 100, líquido −35 e os filtros
+     de cliente e de produto; o Tipo "Trocas" (as linhas, o custo da entrada, a ordenação, o Excel e sem
+     `vendas.ver_lucro`); os Produtos vendidos, a Curva ABC, o Produtos x Clientes, a Evolução e o Dashboard com o mesmo
+     líquido; os filtros do lado da troca (o vendedor da venda de origem, o "sem vendedor", o operador, o caixa, a hora,
+     o "sem cliente", a loja de treino e as lojas permitidas sem `lojaIds`), o "Considerar descontos: Não" (o preço de
+     tabela do item de origem), o custo da entrada casado por item na troca de dois itens, a troca inteira com o filtro
+     de produto, o controle positivo dos "Não vendidos", a exportação (tela × arquivo) dos quatro relatórios e o total
+     de linhas dos Produtos x Clientes com as devoluções, e, no Dashboard, o "Devolvido hoje" (trocas do ERP de agora e
+     de outro dia do mês) e a loja inativa só com troca; e os testes de antes de cada relatório com os campos novos
+     zerados (sem troca, os números não mudam). A
+     carga (`test/carga/relatorios-vendas.ts`) gera 5 trocas por dia por loja (1 em 10 cancelada) e mede o Tipo
+     "Trocas" (47 ms com 1 ano de uma loja); os outros casos, com a devolução, seguem nas metas (o pior, os Produtos
+     vendidos sem os descontos pelo lucro, 1,46 s de 2 s).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

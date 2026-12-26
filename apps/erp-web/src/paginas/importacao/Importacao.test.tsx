@@ -307,6 +307,8 @@ const DASHBOARD: DadosDashboard = {
     total: '0.00',
     quantidade: 0,
     ticketMedio: '0.00',
+    devolvido: '0.00',
+    liquido: '0.00',
     porLoja: [
       {
         lojaId: LOJA,
@@ -317,6 +319,8 @@ const DASHBOARD: DadosDashboard = {
         quantidadeDia: 0,
         totalMes: '0.00',
         quantidadeMes: 0,
+        devolvidoDia: '0.00',
+        devolvidoMes: '0.00',
       },
     ],
   },

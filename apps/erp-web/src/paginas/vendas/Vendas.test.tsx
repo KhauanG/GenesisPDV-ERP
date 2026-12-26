@@ -1143,6 +1143,9 @@ describe('Dashboard com loja de treino (O10)', () => {
                   total: '70.00',
                   quantidade: 2,
                   ticketMedio: '35.00',
+                  // F3-B50A: uma troca de R$ 5,00 no mês (pelo dia da troca).
+                  devolvido: '5.00',
+                  liquido: '65.00',
                   porLoja: [
                     {
                       lojaId: TREINO,
@@ -1153,6 +1156,9 @@ describe('Dashboard com loja de treino (O10)', () => {
                       quantidadeDia: 0,
                       totalMes: '20.00',
                       quantidadeMes: 1,
+                      // A troca de hoje (R$ 2,00) e a do mês (R$ 5,00, ela inclusa): cada uma na sua coluna.
+                      devolvidoDia: '2.00',
+                      devolvidoMes: '5.00',
                     },
                   ],
                 },
@@ -1167,6 +1173,7 @@ describe('Dashboard com loja de treino (O10)', () => {
     renderizarComSessao(<Dashboard />, '/');
     const cards = await screen.findByTestId('cards-dashboard');
     expect(within(cards).getByText('R$ 70,00')).toBeInTheDocument();
+    expect(within(cards).getByText(/devolvido R\$ 5,00 · líquido R\$ 65,00/)).toBeInTheDocument();
     // Sem mês escolhido, a API decide (mês do dia operacional da empresa, D7) e o campo mostra o que ela devolveu.
     const primeira = chamadas.find((c) => c.url.pathname === '/api/dashboard')!;
     expect(primeira.url.searchParams.has('mes')).toBe(false);
@@ -1176,6 +1183,13 @@ describe('Dashboard com loja de treino (O10)', () => {
       '/vendas?dataInicial=2026-10-01&dataFinal=2026-10-31&situacao=finalizada&lojaId=',
     );
     expect(screen.getByRole('table', { name: 'Vendas por loja' })).toHaveTextContent('treino');
+    expect(screen.getByRole('table', { name: 'Vendas por loja' })).toHaveTextContent('Devolvido no mês');
+    // O valor de cada coluna do devolvido (o "hoje" e o do mês não se trocam).
+    const tabelaLojas = screen.getByRole('table', { name: 'Vendas por loja' });
+    const titulos = [...tabelaLojas.querySelectorAll('thead th')].map((c) => c.textContent);
+    const celulas = [...tabelaLojas.querySelectorAll('tbody tr:first-child td')].map((c) => c.textContent);
+    expect(celulas[titulos.indexOf('Devolvido hoje')]).toBe('R$ 2,00');
+    expect(celulas[titulos.indexOf('Devolvido no mês')]).toBe('R$ 5,00');
     await u.click(screen.getByRole('checkbox', { name: 'Incluir loja de treino' }));
     await u.click(screen.getByRole('button', { name: 'Filtrar' }));
     await waitFor(() =>

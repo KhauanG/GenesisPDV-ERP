@@ -32,6 +32,7 @@ import { terminalDoAlerta } from '../terminais/fila-decisao.js';
 import { ALERTA_EVENTOS_NAO_RESOLVIDOS, ALERTA_FORCA_BRUTA } from '../terminais/revogacao.js';
 import { condicoesLoja, diaOperacionalAtual, lojaVisivel } from '../vendas/consultas.js';
 import { lojaEmissaoDoAlertaSql } from '../vendas/vales-erp.js';
+import { DIA_TROCA, TROCA_CONTA } from '../relatorios/comum-vendas.js';
 
 const FUSO = 'America/Sao_Paulo';
 const HORAS_ALERTA_SESSAO = 'pdv.horas_alerta_sessao';
@@ -90,6 +91,12 @@ const diasNoMes = (mes: string) => {
  * `pdv.horas_alerta_sessao`** (com `fechamentos_caixa.ver`; ERP 14.9). Os dois seguem a loja do filtro com a de treino
  * junto, como os PDVs, e trazem o total mais os 10 primeiros. Desde o F3-B50 (D231), o painel traz também os críticos
  * de Vendas (`TIPOS_ALERTA_PAINEL_VENDAS`, com `vendas.ver`), com o link ao vale ou à venda.
+ *
+ * Desde o F3-B50A (D221; README da API › decisão 275), as **devoluções**: a venda continua com o total cobrado, e o mês
+ * e cada loja (dia e mês) ganham o devolvido das trocas registradas pelo **dia operacional da troca** (a regra comum do
+ * `comum-vendas.ts`), na loja da troca, e o líquido = total − devolvido. O ticket médio continua sobre o total cobrado
+ * e o gráfico por dia, com o total das vendas. A loja inativa só com troca no mês entra no devolvido do mês, sem linha
+ * na tabela por loja (a linha vem das vendas).
  */
 @Controller('dashboard')
 export class DashboardController {
@@ -178,6 +185,7 @@ export class DashboardController {
         pessoas,
         produtos,
         lojas,
+        devolvidos,
         porDia,
         pdvs,
         estoque,
@@ -222,6 +230,21 @@ export class DashboardController {
            group by l.id, l.codigo, l.nome, l.treino, l.ativa
           having l.ativa or count(v.id) > 0
            order by l.codigo`),
+        // O devolvido por loja (F3-B50A): as trocas registradas do mês e do dia operacional corrente da loja, pelo dia
+        // operacional da troca (o da sessão do caixa; na do ERP, o de `ocorrida_em` pelo corte da loja).
+        db.execute<{ id: string; devolvido_mes: string; devolvido_dia: string }>(sql`
+          select l.id,
+                 coalesce(sum(x.valor) filter (where d.dia >= ${diaMes}
+                                                 and d.dia < (${diaMes} + interval '1 month')::date), 0)::numeric(15, 2)::text as devolvido_mes,
+                 coalesce(sum(x.valor) filter (where d.dia = h.hoje), 0)::numeric(15, 2)::text as devolvido_dia
+            from trocas tr
+            join lojas l on l.id = tr.loja_id
+            cross join lateral (select ${diaOperacionalAtual} as hoje) h
+            cross join lateral (select ${DIA_TROCA} as dia) d
+            cross join lateral (select sum(it.valor_total) as valor from itens_troca it where it.troca_id = tr.id) x
+           where ${TROCA_CONTA} and ${ondeLojasVendas}
+             and ((d.dia >= ${diaMes} and d.dia < (${diaMes} + interval '1 month')::date) or d.dia = h.hoje)
+           group by l.id`),
         db.execute<{ dia: number; total: string; anterior: string }>(sql`
           select extract(day from v.dia_operacional)::int as dia,
                  coalesce(sum(v.total) filter (where v.dia_operacional >= ${diaMes}), 0)::numeric(15, 2)::text as total,
@@ -320,6 +343,8 @@ export class DashboardController {
       const zero = '0.00';
       const totalMes = lojas.rows.reduce((t, l) => t.plus(dec(l.total_mes)), dec(0));
       const quantidadeMes = lojas.rows.reduce((t, l) => t + l.qtd_mes, 0);
+      const devolvidoPorLoja = new Map(devolvidos.rows.map((d) => [d.id, d]));
+      const devolvidoMes = devolvidos.rows.reduce((t, d) => t.plus(dec(d.devolvido_mes)), dec(0));
       // O mês anterior soma no mesmo dia do mês (o dia 31 de um mês de 30 fica sem a comparação).
       const dias = new Map(porDia.rows.map((d) => [d.dia, d]));
       const resultado: Dashboard = {
@@ -337,6 +362,8 @@ export class DashboardController {
           total: decTexto(totalMes, 2),
           quantidade: quantidadeMes,
           ticketMedio: quantidadeMes > 0 ? decTexto(totalMes.div(quantidadeMes), 2) : zero,
+          devolvido: decTexto(devolvidoMes, 2),
+          liquido: decTexto(totalMes.minus(devolvidoMes), 2),
           porLoja: lojas.rows.map((l) => ({
             lojaId: l.id,
             lojaCodigo: l.codigo,
@@ -346,6 +373,8 @@ export class DashboardController {
             quantidadeDia: l.qtd_dia,
             totalMes: l.total_mes,
             quantidadeMes: l.qtd_mes,
+            devolvidoDia: devolvidoPorLoja.get(l.id)?.devolvido_dia ?? zero,
+            devolvidoMes: devolvidoPorLoja.get(l.id)?.devolvido_mes ?? zero,
           })),
         },
         vendasPorDia: Array.from({ length: diasNoMes(mes) }, (_, i) => ({
