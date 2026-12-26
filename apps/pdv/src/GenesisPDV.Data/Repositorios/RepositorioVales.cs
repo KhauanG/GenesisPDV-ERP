@@ -41,6 +41,26 @@ public sealed class RepositorioVales(IDbContextFactory<PdvDbContext> fabrica, IR
         return vale is null ? null : await ParaPagamentoAsync(db, vale, ct);
     }
 
+    /// <summary>
+    /// O vale do espelho para o resgate e o cancelamento no F11 › C (F3-B48): o saldo estimado (MD 4.5), o status (a linha
+    /// local já cancelada pelo caixa vale), o terminal de emissão e quando foi emitido; nulo se o caixa não o conhece.
+    /// </summary>
+    public async Task<ValeAvulsoNoCaixa?> AvulsoPorCodigoAsync(string codigo, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(codigo);
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        var vale = await db.Set<ValeRegistro>().AsNoTracking().FirstOrDefaultAsync(v => v.Codigo == codigo && v.ExcluidoEm == null, ct);
+        if (vale is null)
+        {
+            return null;
+        }
+
+        var (saldo, linha) = await EstimarAsync(db, vale, ct);
+        // A linha que o caixa cancelou (vale.cancelado pendente) fica cancelada, mesmo com a adiada mais nova da nuvem.
+        var status = vale.Status == StatusVale.Cancelado ? StatusVale.Cancelado : linha.Status;
+        return new ValeAvulsoNoCaixa(vale.Id, vale.Codigo, status, saldo, linha.Validade, vale.TerminalEmissaoId, vale.EmitidoEm);
+    }
+
     private static async Task<ValeParaPagamento> ParaPagamentoAsync(PdvDbContext db, ValeRegistro vale, CancellationToken ct)
     {
         var (saldo, linha) = await EstimarAsync(db, vale, ct);

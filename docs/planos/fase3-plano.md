@@ -2137,6 +2137,18 @@ corpo do PR-17.
 - **Pronto:** as três operações num caixa de teste, com o saldo certo na nuvem; um vale perdido é cancelado e trocado por um avulso com o
   saldo.
 - **Depende de:** F3-B41, F3-B46, F3-B47 (o layout do vale).
+- **[Feito (F3-B48)]** README do PDV › decisão 134 (D97 = F3-Q26 (A), decidida pelo dono); sem migração (local e
+  Drizzle), sem chave nova, a API intocada e sem a `<Version>` subir. `Core/Vales/RegrasValeAvulso.cs`,
+  `Sync/Eventos/FabricaEventosVale.cs`, `Data/Repositorios/RepositorioCaixa.Vales.cs`,
+  `App/Servicos/ServicoVenda.ValesAvulsos.cs`, `App/ViewModels/DialogosVales.cs`; o `RecursoNuvem` ganhou o
+  `ValeUtilizadoR4` e o `ValeCanceladoR4` (a opção "C Vales" só aparece com algum anunciado, e cada operação abre pelo
+  próprio). Decisões de implementação (sem pergunta nova ao dono): o motivo da emissão na auditoria `criar` (o vale não
+  tem a coluna); o vale impresso como "VALE-COMPRA"; o resgate limitado ao dinheiro da gaveta; online, os 4 dígitos
+  conferidos pela reserva da nuvem, liberada só depois de a nuvem confirmar o `vale.utilizado` (ele não consome reserva;
+  revisão do bloco: liberá-la logo depois da gravação abria a janela do resgate duplo); o
+  cancelamento só do vale deste terminal desde a abertura da sessão, nunca o crédito da troca imediata pendente; depois
+  do cancelamento com saldo, a tela já abre a emissão do substituto com o saldo; o comprovante passa a "Vales emitidos:".
+  Testes: `ValeAvulsoTests`, `ContratoValeTests`, `RecuperacaoTests` (os três eventos), `ValeAvulsoTelasTests`.
 
 #### F3-B49 – Cupom de troca, comprovante da troca e crédito do casco em vale (PDV 19.3, 16.11, 10.12; SYNC 9.26)
 - **Tamanho:** M · **Rigor:** completo (dinheiro no crédito do casco)

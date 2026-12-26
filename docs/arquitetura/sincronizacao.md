@@ -3051,6 +3051,21 @@ F3-B53 (o caixa só os gera com a onda da R4, F3-B48).
   conteúdo é `AGREGADO_DIVERGENTE`. O vale renumerado pela ação **Aplicar com novo código** aceita o reenvio com o
   código antigo.
 
+**No caixa (F3-B48; README do PDV › decisão 134).** O `F11` › `C` gera os três, cada um só com o próprio tipo anunciado
+(`RecursoNuvem`; até o F3-B53, nenhum), sempre com a dependência da sessão (o `vale.cancelado`, do vale) e, para o vale
+de uma troca deste caixa ainda não refletida, da troca (8.5). O `observacao` do resgate é "Resgate do vale VC…" e o
+`quem_retira_*` fica nulo. No resgate online, os 4 dígitos vão pela reserva (14.4) com uma `venda_id` nova e o
+`pagamento_venda_id` = o id do movimento `utilizacao`; como o `vale.utilizado` não consome reserva, o caixa a libera
+(`DELETE`) **depois de a nuvem confirmar o `vale.utilizado`** (na leitura de vale seguinte), nunca antes: liberada logo
+depois da gravação, o vale apareceria com o saldo inteiro nos outros caixas enquanto o evento espera na fila; sem a
+confirmação, ela expira sozinha (o valor contado duas vezes no disponível por até 10 min, o lado conservador). Sem
+resposta da reserva, o resgate segue pelo espelho (recusado com `pdv.vale_exige_online`) e a reserva tentada sai em
+qualquer recusa. O vale emitido neste caixa (avulso ou na troca) cujo evento ainda sobe segue pelo espelho no 404 da
+consulta, e a venda paga com o avulso nessa situação declara o vale como dependência (8.5). O `vale.cancelado` só sai
+para o vale emitido neste terminal desde a abertura da sessão aberta, com o `saldo_local_antes` = o menor entre o saldo
+da nuvem (com resposta) e o estimado, o `cancelado_por_id` = quem liberou (ou o operador) e o `usuario_id` do envelope =
+o operador que executou (7.3).
+
 ### 9.18 `pessoa.criada_no_caixa`
 
 Agregado `pessoa` (id local = futuro `pessoas_aliases.alias_id` se houver fusão).

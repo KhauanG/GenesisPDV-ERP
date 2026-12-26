@@ -266,12 +266,12 @@ public class TrocaCaixaTelasTests
         var leitura = await caixa.ResumoDiarioAsync(PeriodoResumo.PorDias(hoje, hoje, fuso, corte), imprimir: false, ct: Ct);
         Assert.Equal((1, credito.Valor - parte), (leitura.Resumo.QtdTrocas, leitura.Resumo.TotalValesEmitidos));
         Assert.Contains("Trocas:", leitura.Texto, StringComparison.Ordinal);
-        Assert.Contains("Vales-troca emitidos:", leitura.Texto, StringComparison.Ordinal);
+        Assert.Contains("Vales emitidos:", leitura.Texto, StringComparison.Ordinal);
         Assert.Contains($"R$ {restante}", leitura.Texto, StringComparison.Ordinal);
         var fechamento = await caixa.PrepararFechamentoAsync(ct: Ct);
         await caixa.ContarFechamentoAsync(fechamento, fechamento.Fechamento.FormasContadas.ToDictionary(f => f.Forma.Id, f => f.Calculado), Ct);
         var fechado = await caixa.FecharAsync(fechamento, fechamento.Fechamento.Confirmar(zeraCaixa: true, null), null, ct: Ct);
-        Assert.Contains("Vales-troca emitidos:", fechado.Relatorio, StringComparison.Ordinal);
+        Assert.Contains("Vales emitidos:", fechado.Relatorio, StringComparison.Ordinal);
         await using var aposFechar = Banco(pdv);
         var resumoFechado = JsonNode.Parse((await aposFechar.EventosSaida.AsNoTracking().SingleAsync(e => e.Tipo == "caixa.fechado", Ct)).Payload)!["fechamentos_caixa"]!["resumo"]!;
         Assert.Equal(1, resumoFechado["qtd_trocas"]!.GetValue<int>());
@@ -330,6 +330,67 @@ public class TrocaCaixaTelasTests
     }
 
     /// <summary>Os textos impressos dos vales de <paramref name="valeId"/> (o trabalho <c>vale</c> da fila).</summary>
+    [AvaloniaFact]
+    public async Task Vale_da_troca_cancelado_na_mesma_sessao_sai_da_soma_do_resumo_e_do_caixa_fechado()
+    {
+        using var pdv = await AmbienteUi.IniciarAsync();
+        await pdv.AtivarDemonstracaoELogarAsync("2", "4321", "100");
+        await ValeCaixaTelasTests.PrepararAsync(pdv);
+        var servico = Servico(pdv);
+        var venda = await VenderAsync(pdv);
+        var repositorio = pdv.Servicos.GetRequiredService<RepositorioCaixa>();
+        var sessao = pdv.Servicos.GetRequiredService<SessaoTerminal>().SessaoCaixa!;
+
+        // A troca por vale-troca (impresso) e o vale cancelado pelo F11 › C › 3 na mesma sessão: a troca fica, o vale sai
+        // da soma (README do PDV › decisão 134).
+        var porVale = await servico.RegistrarTrocaAsync(Pedido(await LocalizarAsync(pdv, venda), 1m, ResolucaoTroca.ValeTroca), null, Ct);
+        var antes = (await repositorio.ApurarAsync(sessao.Id, Ct)).Resumo;
+        Assert.Equal((1, porVale.Valor), (antes.QtdTrocas, antes.TotalValesEmitidos));
+        var cancelar = await servico.ConsultarValeCancelamentoAsync(porVale.CodigoVale!, Ct);
+        Assert.Equal(porVale.TrocaId, cancelar.TrocaDoVale);
+        await servico.CancelarValeAsync(cancelar, "Cliente desistiu do vale", null, Ct);
+        var resumo = (await repositorio.ApurarAsync(sessao.Id, Ct)).Resumo;
+        Assert.Equal((1, 0m), (resumo.QtdTrocas, resumo.TotalValesEmitidos));
+        await using (var db = Banco(pdv))
+        {
+            // A troca ainda subindo é dependência do vale.cancelado (SYNC 8.5).
+            var cancelado = await db.EventosSaida.AsNoTracking().SingleAsync(e => e.Tipo == "vale.cancelado", Ct);
+            Assert.Contains(porVale.TrocaId.ToString(), cancelado.Dependencias, StringComparison.Ordinal);
+        }
+
+        var caixa = pdv.Servicos.GetRequiredService<ServicoCaixa>();
+        var fechamento = await caixa.PrepararFechamentoAsync(ct: Ct);
+        await caixa.ContarFechamentoAsync(fechamento, fechamento.Fechamento.FormasContadas.ToDictionary(f => f.Forma.Id, f => f.Calculado), Ct);
+        await caixa.FecharAsync(fechamento, fechamento.Fechamento.Confirmar(zeraCaixa: true, null), null, ct: Ct);
+        await using var aposFechar = Banco(pdv);
+        var resumoFechado = JsonNode.Parse((await aposFechar.EventosSaida.AsNoTracking().SingleAsync(e => e.Tipo == "caixa.fechado", Ct)).Payload)!["fechamentos_caixa"]!["resumo"]!;
+        Assert.Equal((1, "0.00"), (resumoFechado["qtd_trocas"]!.GetValue<int>(), resumoFechado["total_vales_emitidos"]!.GetValue<string>()));
+    }
+
+    [AvaloniaFact]
+    public async Task Credito_pendente_da_troca_imediata_nao_se_resgata_em_dinheiro()
+    {
+        using var pdv = await AmbienteUi.IniciarAsync();
+        await pdv.AtivarDemonstracaoELogarAsync("2", "4321", "100");
+        await ValeCaixaTelasTests.PrepararAsync(pdv);
+        var servico = Servico(pdv);
+        var venda = await VenderAsync(pdv);
+
+        // O crédito que ainda não saiu sairia impresso depois com o valor inteiro: como no cancelamento, recusado na
+        // leitura e na confirmação, e o crédito continua pendente.
+        var imediata = await servico.RegistrarTrocaAsync(Pedido(await LocalizarAsync(pdv, venda), 1m, ResolucaoTroca.TrocaImediata), null, Ct);
+        var credito = Assert.IsType<CreditoTroca>(servico.CreditoTrocaPendente);
+        var mensagem = $"O vale {credito.Codigo} é o crédito da troca imediata e ainda não saiu: use-o na venda ou cancele a venda.";
+        Assert.Equal(mensagem, (await Assert.ThrowsAsync<RegraNegocioException>(() => servico.ConsultarValeResgateAsync(credito.Codigo, Ct))).Message);
+        var forjado = new ValeParaResgate(
+            new ValeAvulsoNoCaixa(credito.ValeId, credito.Codigo, StatusVale.Ativo, credito.Valor, DateOnly.FromDateTime(DateTime.UtcNow).AddDays(30), null, null),
+            Online: false, ExigeDigitos: false, Vencido: false, TrocaDoVale: imediata.TrocaId, Aviso: null);
+        Assert.Equal(mensagem, (await Assert.ThrowsAsync<RegraNegocioException>(() => servico.ResgatarValeAsync(forjado, null, 5m, null, Ct))).Message);
+        Assert.Same(credito, servico.CreditoTrocaPendente);
+        await using var db = Banco(pdv);
+        Assert.False(await db.EventosSaida.AnyAsync(e => e.Tipo == "vale.utilizado", Ct));
+    }
+
     private static async Task<List<string>> ValesImpressosAsync(AmbienteUi pdv, Guid valeId)
     {
         await using var db = Banco(pdv);

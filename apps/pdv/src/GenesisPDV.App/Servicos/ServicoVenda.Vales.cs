@@ -95,14 +95,15 @@ public sealed partial class ServicoVenda
         }
 
         var local = await vales.PorCodigoAsync(codigo, ct);
+        await LiberarReservasDosResgatesConfirmadosAsync(ct);
         var consulta = consultasOnline is null ? ResultadoOnline<RespostaConsultaVale>.SemResposta : await consultasOnline.ConsultarValeAsync(codigo, ct);
-        if (consulta.Recusa is { Status: System.Net.HttpStatusCode.NotFound } && local is not null
-            && (await repositorioCaixa.TrocasNaoRefletidasDosValesAsync([local.Id], ct)).GetValueOrDefault(local.Id) is { ACaminho: true })
+        if (consulta.Recusa is { Status: System.Net.HttpStatusCode.NotFound } && local is not null && (await ValeACaminhoAsync(local.Id, ct)).ACaminho)
         {
-            // O vale emitido numa troca deste caixa cujo troca.registrada ainda sobe (F3-B47): a nuvem ainda não o recebeu,
-            // e ele segue pelo espelho, como offline. A troca recusada pela nuvem, ou o vale que não é daqui, continua
+            // O vale que este caixa emitiu e a nuvem ainda não recebeu: o de uma troca cujo troca.registrada ainda sobe
+            // (F3-B47) ou o avulso cujo vale.emitido ainda sobe (F3-B48). Segue pelo espelho, como offline (e só existe aqui,
+            // então nem pdv.vale_exige_online o recusa). O evento recusado pela nuvem, ou o vale que não é daqui, continua
             // "não encontrado" (a nuvem é quem sabe).
-            return await PrepararValeOfflineAsync(local, codigo, conferencia, valor, venda, null, ct);
+            return await PrepararValeOfflineAsync(local, codigo, conferencia, valor, venda, null, ct, aCaminho: true);
         }
 
         if (consulta.Recusa is { } recusa)
@@ -114,9 +115,13 @@ public sealed partial class ServicoVenda
         {
             // O espelho do mesmo vale limita o disponível da nuvem (o resumo da classe): o mínimo é conservador.
             var disponivel = DinheiroDoProtocolo(online.Disponivel);
-            var saldo = local is null || local.Id != online.Id ? disponivel : Math.Min(disponivel, local.Saldo);
+            var mesmo = local is not null && local.Id == online.Id;
+            var saldo = mesmo ? Math.Min(disponivel, local!.Saldo) : disponivel;
+            // A linha local que o caixa cancelou (o vale.cancelado ainda subindo, F3-B48) continua cancelada para este caixa,
+            // como no resgate: a nuvem que ainda não o aplicou diria "ativo".
+            var status = mesmo && local!.Status == StatusVale.Cancelado ? StatusVale.Cancelado : online.Status;
             var noCaixa = new ValeParaPagamento(
-                online.Id, online.Codigo, online.Status, saldo, DateOnly.ParseExact(online.Validade, "yyyy-MM-dd", CultureInfo.InvariantCulture),
+                online.Id, online.Codigo, status, saldo, DateOnly.ParseExact(online.Validade, "yyyy-MM-dd", CultureInfo.InvariantCulture),
                 null, Online: true, PagamentoVendaId: IdGerador.Novo());
             await ExigirNaoBloqueadoAsync(noCaixa, ct);
             var (situacao, aPagar) = ConferirSituacao(noCaixa, valor, venda);
@@ -169,15 +174,14 @@ public sealed partial class ServicoVenda
     /// com <c>pdv.vale_exige_online</c> ligada, recusa.
     /// </summary>
     /// <param name="reservaTentada">O id de pagamento da reserva que ficou sem resposta (o pagamento o leva); nulo sem reserva.</param>
+    /// <param name="aCaminho">O vale que este caixa emitiu e a nuvem ainda não tem (o 404 dela): passa com <c>pdv.vale_exige_online</c>.</param>
     private async Task<ValePreparado> PrepararValeOfflineAsync(
-        ValeParaPagamento? local, string codigo, string? conferencia, decimal valor, Venda venda, Guid? reservaTentada, CancellationToken ct)
+        ValeParaPagamento? local, string codigo, string? conferencia, decimal valor, Venda venda, Guid? reservaTentada, CancellationToken ct,
+        bool aCaminho = false)
     {
         // O vale da troca imediata deste caixa passa mesmo com pdv.vale_exige_online: a nuvem ainda não o conhece (F3-B47).
         var doCredito = local is not null && CreditoDoOperador?.ValeId == local.Id;
-        if (!doCredito && sessao.Identidade is { } identidade && await configuracoes.ObterBoolAsync(ChavesConfiguracao.ValeExigeOnline, identidade.LojaId, ct))
-        {
-            throw new RegraNegocioException("Sem conexão com a nuvem: nesta loja o vale só é aceito com o caixa online.");
-        }
+        await ExigirValeOnlineDaLojaAsync(aCaminho || doCredito, ct);
 
         if (local is null)
         {

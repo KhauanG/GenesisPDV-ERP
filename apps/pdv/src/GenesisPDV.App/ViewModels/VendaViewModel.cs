@@ -33,6 +33,9 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
     /// <summary>O <c>troca.registrada</c> v1 anunciado (F3-B47): sem ele, o Ctrl+T bipa com "Ação indisponível".</summary>
     private bool _recursoTroca;
 
+    /// <summary>As operações do F11 › C que a nuvem anunciou (F3-B48), relidas com o mapa (<see cref="RecarregarAtalhosAsync"/>).</summary>
+    public OperacoesVale OperacoesVale { get; private set; } = new(false, false, false);
+
     /// <summary>
     /// Só a chave <c>pdv.altera_preco_pdv</c> da loja, guardada à parte do recurso da onda: sem o recurso, o <c>Ctrl+F6</c>
     /// nem existe nesta versão (o F1 o lista em "Chegam numa próxima versão"); com o recurso e a chave desligada, ele está
@@ -496,6 +499,26 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
         await status.AtualizarAsync();
         AbrirDialogo(status);
     }
+
+    /// <summary>
+    /// F11 › C Vales (PDV 23.2; F3-B48): as operações avulsas (emitir, resgatar em dinheiro, cancelar), só com o caixa livre
+    /// e com alguma delas anunciada pela nuvem (relida aqui: o anúncio pode ter chegado depois do último mapa).
+    /// </summary>
+    public Task AbrirValesAsync() => Executar(async () =>
+    {
+        OperacoesVale = await ServicoVenda.OperacoesValeAsync();
+        if (!OperacoesVale.Alguma)
+        {
+            throw new RegraNegocioException(ServicoVenda.MensagemValesIndisponivel);
+        }
+
+        if (ServicoVenda.VendaAberta)
+        {
+            throw new RegraNegocioException(ServicoVenda.MensagemValeComVendaAberta);
+        }
+
+        AbrirDialogo(new DialogoValesViewModel(this, OperacoesVale));
+    });
 
     /// <summary>
     /// F11 › V (10.12): devolução avulsa de cascos. Com o caixa livre, a entrada dos vazios; com a venda em andamento
@@ -2173,6 +2196,7 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
         var haSuspensas = (await ServicoVenda.SuspensasAsync()).Count > 0;
         var haVendedores = recurso && (await ServicoVenda.VendedoresAsync()).Count > 0;
         var recursoTroca = await ServicoVenda.TrocaDisponivelAsync();
+        OperacoesVale = await ServicoVenda.OperacoesValeAsync();
         var ligadasMudaram = recurso != _recursoOnda || alterarPrecoNaLoja != _alterarPrecoNaLoja || haSuspensas != _haSuspensas
                              || haVendedores != _haVendedores || recursoTroca != _recursoTroca;
         _recursoOnda = recurso;

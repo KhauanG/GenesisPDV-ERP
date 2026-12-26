@@ -36,6 +36,9 @@ public static class LayoutVale
 {
     public const string TipoDocumento = "vale";
     public const string TituloTroca = "VALE-TROCA";
+
+    /// <summary>O vale avulso do F11 › C (F3-B48): o mesmo layout, com este título.</summary>
+    public const string TituloCompra = "VALE-COMPRA";
     public const string MarcaSegundaVia = "*** 2ª VIA ***";
     public const string RotuloConferencia = "Código de conferência:";
     public const string AvisoConferencia = "Guarde: os 4 dígitos são pedidos no uso do vale.";

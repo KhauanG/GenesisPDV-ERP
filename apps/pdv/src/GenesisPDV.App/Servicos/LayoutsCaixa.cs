@@ -142,7 +142,12 @@ public static class LayoutsCaixa
         {
             // F3-B47: o vale da troca imediata conta uma vez, pelo restante impresso.
             p.Colunado("Trocas:", r.QtdTrocas.ToString(NumeroBr.Cultura));
-            p.Colunado("Vales-troca emitidos:", $"R$ {NumeroBr.Dinheiro(r.TotalValesEmitidos)}");
+        }
+
+        if (r.QtdTrocas > 0 || r.TotalValesEmitidos != 0m)
+        {
+            // F3-B48: com o vale avulso (F11 › C); o cancelado na sessão sai da soma.
+            p.Colunado("Vales emitidos:", $"R$ {NumeroBr.Dinheiro(r.TotalValesEmitidos)}");
         }
 
         var movimentos = dados.Linhas.Where(m => m.Tipo is TipoMovimentoCaixa.Sangria or TipoMovimentoCaixa.Reforco).ToList();
@@ -321,7 +326,11 @@ public static class LayoutsCaixa
         if (r.QtdTrocas > 0)
         {
             p.Colunado("Trocas:", r.QtdTrocas.ToString(NumeroBr.Cultura));
-            p.Colunado("Vales-troca emitidos:", $"R$ {NumeroBr.Dinheiro(r.TotalValesEmitidos)}");
+        }
+
+        if (r.QtdTrocas > 0 || r.TotalValesEmitidos != 0m)
+        {
+            p.Colunado("Vales emitidos:", $"R$ {NumeroBr.Dinheiro(r.TotalValesEmitidos)}");
         }
 
         p.Colunado("Sangrias:", r.ValoresOcultos ? r.QtdSangrias.ToString(NumeroBr.Cultura) : $"{r.QtdSangrias}  R$ {NumeroBr.Dinheiro(r.TotalSangrias)}");

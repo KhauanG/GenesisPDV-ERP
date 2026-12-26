@@ -6368,3 +6368,93 @@ reimpresso continua o original, com o número do caixa.
      novo no 404 só com a troca a caminho; sem resposta, a projeção total zerando e a parcial avisando). A auditoria grava a entidade `trocas` (o rótulo
      "Trocas" no filtro do ERP, `packages/shared/src/auditoria.ts`). Fora deste bloco: as operações avulsas
      de vale (F3-B48), o cupom de troca impresso e o Ctrl+Shift+T (F3-B49), o ERP (F3-B50) e o anúncio (F3-B53).
+134. **Operações de vale avulsas no caixa (F11 › C)** (Fase 3, F3-B48; PDV 23, 28.2; MD 4.5; SYNC 9.17, 14.4; D212,
+     D226, D227; D97 = F3-Q26 (A), as três operações no caixa, decidida pelo dono). Sem migração (local e
+     Drizzle), sem pacote novo, sem chave nova, a API intocada e **sem a `<Version>` subir**. A opção "C Vales" do F11
+     (a tecla `C`, livre na PDV 28.2) só aparece com algum dos três tipos anunciados, e **cada operação abre pelo recurso
+     do próprio tipo** (`RecursoNuvem.ValesR4` = `vale.emitido` v1, `ValeUtilizadoR4`, `ValeCanceladoR4`; a demonstração
+     tem os três): até o F3-B53, um caixa de verdade não mostra a opção, a tecla `C` responde "Opção indisponível nesta
+     versão." e o serviço recusa as três (`MensagemValesIndisponivel`). Só sem venda aberta e com o caixa aberto.
+     - **Emitir** (`pdv.vale.emitir`, do catálogo do F3-B3, agora em `PermissoesPdv.ValeEmitir`; o Supervisor de caixa
+       e o Encarregado têm): o valor (> 0, centavos), o **motivo** obrigatório (até 255; o vale não tem a coluna, então
+       ele vai na auditoria `criar` da entidade `vales`, decisão de implementação), o cliente acima de
+       `pdv.vale_exige_cliente_acima` (> 0). O `VC…` sai da mesma sequência local do F3-B47 (`sequencias_locais['vale']`, o código da loja da ativação), validade = hoje + `pdv.vale_compra_validade_dias`,
+       os 4 dígitos com `pdv.vale_exige_conferencia` só na memória até a impressão (o `conferencia_hash` no banco). O vale
+       local nasce `criado_localmente`, saldo 0 e versão 0, com `origem_tipo = 'manual'`, tipo `vale_compra`, o terminal e
+       a hora da emissão; impresso pelo layout do F3-B47 com o título **"VALE-COMPRA"** (`LayoutVale.TituloCompra`,
+       trabalho `vale` da fila; sem impressora, fica pendente para o F7, D226). Um crédito de troca imediata pendente sai
+       impresso antes. `vale.emitido` v1 (`FabricaEventosVale.ValeEmitido`), com a dependência da sessão e da pessoa local.
+     - **Resgatar em dinheiro** (`pdv.troca.devolver_dinheiro`; o vencido também pede `pdv.troca.fora_prazo`): o vale é
+       lido como no pagamento (F3-B46): a consulta online (online vale o menor entre o disponível da nuvem e o estimado do
+       espelho; a linha local já cancelada continua cancelada), sem resposta o espelho (recusado com
+       `pdv.vale_exige_online`), o bloqueio pelos erros nos dígitos (D227) e a situação (o cancelado e o zerado não; o
+       vencido sim). **O vale que este caixa emitiu e a nuvem ainda não tem** (o `troca.registrada` da troca dele, ou o
+       `vale.emitido` do avulso, pendente, enviando ou com erro temporário: `RepositorioCaixa.ValesEmitidosNaoRefletidosAsync`)
+       segue pelo espelho no 404 da consulta, no resgate e no pagamento, e nem `pdv.vale_exige_online` o recusa (só
+       existe neste caixa: nenhum outro o tem para usar ao mesmo tempo; vale também para o da troca no pagamento, que
+       antes a chave recusava); o recusado pela nuvem continua "não encontrado". Assim o substituto do vale perdido se usa
+       na hora, mesmo online. **O crédito da troca imediata que ainda não saiu não se resgata** (como não se cancela: ele
+       sairia impresso depois com o valor inteiro), na leitura e na confirmação. O valor vai até o saldo e até o
+       **dinheiro estimado da gaveta** (senão "faça um reforço antes"). As permissões saem da situação da leitura, e a
+       confirmação confere de novo a validade com a data de agora: se o dia virou e o vale venceu (ou o contrário), recusa
+       e pede uma leitura nova (a liberação de fora do prazo, D88, não seria pedida). Os 4 dígitos: **online, pela reserva
+       da nuvem** (SYNC 14.4: `POST …/reservar` com uma venda nova e o `pagamento_venda_id` = o id do movimento de
+       utilização; o `CONFERENCIA_INVALIDA` conta na `vales_tentativas` como no pagamento); offline, contra o resumo do
+       espelho. **Sem resposta da reserva** (a consulta respondeu), como no pagamento: o espelho, recusado com
+       `pdv.vale_exige_online` (salvo o vale da troca a caminho), e em qualquer recusa (a chave, os dígitos, o vale fora
+       do espelho, a gravação que falha) a reserva tentada sai por garantia. Um commit grava o movimento `utilizacao`
+       (−valor) e a saída da gaveta `devolucao_troca` **sem troca** (observação "Resgate do vale VC…", quem autorizou),
+       com o `vale.utilizado` v1 (`saldo_local_antes` = o saldo lido; dependências da sessão, do vale e da troca a
+       caminho); a gaveta abre. **A reserva fica até a nuvem confirmar o `vale.utilizado`** (decisão de implementação;
+       a feita e a tentada sem resposta): o handler dele não consome reserva (só a venda consome), e liberá-la logo depois
+       da gravação mostraria o saldo inteiro aos outros caixas online enquanto o evento não chega (o envio só é agendado:
+       a fila acumulada de quando o caixa estava offline ou a rede que cai alongam a janela, e o dinheiro sairia duas
+       vezes antes do alerta `VALE_SALDO_NEGATIVO`). O caixa a libera (`DELETE …/reservas/:id`) na leitura de vale seguinte
+       (resgate, cancelamento ou pagamento) depois da confirmação; a do evento recusado, ou com o app fechado antes, expira
+       sozinha em 10 min, contando o valor duas vezes no disponível nesse intervalo (o lado conservador).
+     - **Cancelar** (`pdv.troca.realizar`): **só o vale emitido neste terminal desde a abertura da sessão aberta**
+       (`RegrasValeAvulso.ValidarCancelamento`; o de outro caixa, o do ERP e o de uma sessão anterior: "cancele pelo
+       ERP"), nunca o crédito da troca imediata que ainda não saiu, nem o já cancelado, usado ou expirado (com a nuvem
+       respondendo, também o que ela já cancelou). O motivo é obrigatório. Um commit grava a linha local já `cancelada`
+       (o próximo uso recusa: resgate, cancelamento e pagamento), o movimento `cancelamento` de −saldo (só com saldo;
+       o saldo é o menor entre o da nuvem e o estimado) e o `vale.cancelado` v1 (o objeto `vales` com as colunas do
+       cancelamento e o `saldo_local_antes`; dependência do vale e da troca a caminho). `cancelado_por` é quem liberou, ou
+       o operador; o `usuario_id` do envelope e o do movimento `cancelamento` são o operador que executou (SYNC 7.3), e
+       com a liberação os dois aparecem na nuvem.
+     - **O vale perdido** (o "Pronto" do bloco): cancelado com saldo e com a emissão disponível, a tela abre em seguida a
+       emissão de um vale novo **com o saldo e o motivo "Substitui o vale VC…"** já preenchidos (Enter emite; Esc
+       desiste). Sem "gerar novos dígitos" para o mesmo vale (D226).
+     - **Permissões e liberação:** como na troca (decisão 133), quem não tem pede a liberação e quem libera precisa de
+       **todas** as que faltam ("Liberação negada: … não tem a permissão …"); a liberação grava a auditoria `liberacao`
+       com o motivo. Auditoria `criar`/`cancelar`/`liberacao` na entidade `vales`, localização "PDV › Vales"; os 4 dígitos
+       nunca vão a log, auditoria, evento ou pacote de suporte.
+     - **Resumo do turno e fechamento:** o vale avulso emitido na sessão entra em `total_vales_emitidos` do `Resumo`
+       (`caixa.fechado`, resumo diário, comprovante) e o vale cancelado na mesma sessão sai da soma (o da troca também);
+       a linha do comprovante passa a "Vales emitidos:" (era "Vales-troca emitidos:") e aparece também sem troca. O
+       resgate entra na gaveta como a devolução de troca (`devolucao_troca`).
+     - **A venda paga com o avulso que a nuvem ainda não tem** declara o vale como dependência do `venda.finalizada`
+       (SYNC 8.5, como a troca do vale do F3-B47): o `vale.emitido` retido segura a venda.
+     - **Recuperação:** a `ReidratacaoLocal` recria a linha local do vale do `vale.emitido` (`RecriarLinhasValeAsync`, a
+       mesma da troca), cancela a linha do `vale.cancelado` e liga ao evento os movimentos dos três (a utilização e a
+       saída da gaveta do `vale.utilizado`), sem duplicar.
+     - **Tela** (`DialogoValesViewModel` e `DialogoValeAvulsoViewModel`, `VendaView`): o menu com `1` Emitir, `2`
+       Resgatar e `3` Cancelar (só as disponíveis visíveis; a indisponível responde "Opção indisponível nesta versão.");
+       o formulário em um passo (emitir: valor, cliente, motivo) ou em dois (o código, Enter; depois os dígitos e o valor,
+       ou o motivo; Esc volta ao código). A liberação pede o PIN e volta ao formulário.
+     - **Compatibilidade:** o caixa instalado (0.13.0, 0.14.0, 0.14.1) não conhece o F11 › C nem os tipos; nada entra no
+       anúncio da nuvem (F3-B53).
+     Testes: `ValeAvulsoTests` (Core: as permissões de cada operação, a emissão, o resgate e o cancelamento só da
+     sessão); `ContratoValeTests` (as três fixtures compartilhadas do `FabricaEventosVale`, as dependências e a emissão de
+     outra origem recusada; o operador no envelope do cancelamento liberado); `RecuperacaoTests` (os três eventos
+     reidratados sem duplicar); `ValeAvulsoTelasTests` (a emissão impressa com "VALE-COMPRA", os dígitos só no papel e o
+     motivo na auditoria; o resgate pelo espelho com o erro dos dígitos contando, a gaveta, o resumo e o `caixa.fechado`;
+     o resgate online pela reserva, liberada só depois da confirmação, e a reserva sem resposta recusada pela chave e
+     pelos dígitos, com a tentada solta; o avulso ainda subindo pelo espelho no 404, no resgate e no pagamento, com a
+     venda dependente do vale, e "não encontrado" depois de recusado; o cancelado aqui recusado no pagamento online
+     antes de a nuvem aplicar, e o já cancelado no ERP; o limite da gaveta, a validade que virou desde a leitura e o
+     resumo diário só com o avulso; o vale perdido cancelado e substituído pela tela, recusado no resgate, no
+     cancelamento e no pagamento, e o do ERP fora do cancelamento; as permissões, a liberação, o "Liberação negada" e o
+     operador no movimento e no envelope do cancelamento; antes do anúncio nada existe, e só com o `vale.emitido` só a
+     emissão); `TrocaCaixaTelasTests` (o vale da troca cancelado na sessão fora da soma do resumo e do `caixa.fechado`;
+     o crédito pendente da troca imediata recusado no resgate). Fora deste bloco: o cupom de troca e o crédito do casco em vale (F3-B49), as telas de
+     vales e o alerta no ERP (F3-B50) e o anúncio (F3-B53).

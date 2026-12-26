@@ -36,8 +36,18 @@ public sealed record RecursoNuvem(string Tipo, int Versao)
     /// <summary>A troca no caixa (F3-B47): <c>troca.registrada</c> v1, anunciado no F3-B53.</summary>
     public static RecursoNuvem TrocaR4 { get; } = new("troca.registrada", 1);
 
-    /// <summary>Os eventos do vale avulso no caixa (F3-B48): <c>vale.emitido</c> v1, anunciado no F3-B53.</summary>
+    /// <summary>
+    /// A emissão avulsa de vale no caixa (F11 › C; F3-B48): <c>vale.emitido</c> v1, anunciado no F3-B53. Cada operação do
+    /// F11 › C abre pelo recurso do próprio tipo (<see cref="ValeUtilizadoR4"/>, <see cref="ValeCanceladoR4"/>): a API que
+    /// anunciar só um deles libera só aquela operação.
+    /// </summary>
     public static RecursoNuvem ValesR4 { get; } = new("vale.emitido", 1);
+
+    /// <summary>O resgate do saldo do vale em dinheiro (F11 › C; F3-B48): <c>vale.utilizado</c> v1, anunciado no F3-B53.</summary>
+    public static RecursoNuvem ValeUtilizadoR4 { get; } = new("vale.utilizado", 1);
+
+    /// <summary>O cancelamento do vale deste terminal na sessão (F11 › C; F3-B48): <c>vale.cancelado</c> v1, anunciado no F3-B53.</summary>
+    public static RecursoNuvem ValeCanceladoR4 { get; } = new("vale.cancelado", 1);
 }
 
 /// <summary>

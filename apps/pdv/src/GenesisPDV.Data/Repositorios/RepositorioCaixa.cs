@@ -665,12 +665,30 @@ public sealed partial class RepositorioCaixa(IDbContextFactory<PdvDbContext> fab
                         && m.OcorridoEm >= de && m.OcorridoEm < ate)
             .Select(m => new MovimentoResumo(m.SessaoCaixaId, m.Tipo, m.Valor, m.Cancelado, m.OcorridoEm))
             .ToListAsync(ct);
+        // As sessões do período com troca ou com vale avulso emitido (F3-B48): o vale avulso não tem a sessão na linha, e
+        // vale a sessão aberta no terminal na hora da emissão.
         var trocas = await db.Trocas.AsNoTracking()
             .Where(t => t.Status == "registrada" && t.ExcluidoEm == null && t.OcorridaEm >= de && t.OcorridaEm < ate)
             .Select(t => t.SessaoCaixaId)
             .ToListAsync(ct);
+        var avulsos = await db.Set<ValeRegistro>().AsNoTracking()
+            .Where(v => v.OrigemTipo == OrigemValeAvulso && v.TerminalEmissaoId != null && v.EmitidoEm >= de && v.EmitidoEm < ate)
+            .Select(v => new { v.TerminalEmissaoId, v.EmitidoEm })
+            .ToListAsync(ct);
+        var sessoesAvulsos = new List<Guid>();
+        foreach (var a in avulsos)
+        {
+            if (await db.SessoesCaixa.AsNoTracking()
+                    .Where(x => x.TerminalId == a.TerminalEmissaoId && x.AbertaEm <= a.EmitidoEm && (x.FechadaEm == null || x.FechadaEm > a.EmitidoEm))
+                    .Select(x => (Guid?)x.Id)
+                    .FirstOrDefaultAsync(ct) is { } doVale)
+            {
+                sessoesAvulsos.Add(doVale);
+            }
+        }
+
         var (qtdTrocas, totalVales) = (0, 0m);
-        foreach (var sessao in trocas.Where(s => s is not null).Select(s => s!.Value).Distinct())
+        foreach (var sessao in trocas.Where(s => s is not null).Select(s => s!.Value).Concat(sessoesAvulsos).Distinct())
         {
             var finalizadas = await db.Vendas.AsNoTracking()
                 .Where(x => x.SessaoCaixaId == sessao && x.Status == StatusVenda.Finalizada && x.ExcluidoEm == null)
@@ -751,13 +769,16 @@ public sealed partial class RepositorioCaixa(IDbContextFactory<PdvDbContext> fab
     }
 
     /// <summary>
-    /// As trocas da sessão e o vale-troca emitido nelas (F3-B47): o valor do vale; na troca imediata, menos o que as vendas
-    /// finalizadas da sessão pagaram com ele (a venda nova), para contar uma vez só, pelo restante impresso.
+    /// As trocas da sessão e os vales emitidos nela: o vale-troca (F3-B47), pelo valor; na troca imediata, menos o que as
+    /// vendas finalizadas da sessão pagaram com ele (a venda nova), para contar uma vez só, pelo restante impresso; e, desde o
+    /// F3-B48, o vale avulso emitido no terminal da sessão enquanto ela estava aberta (<c>origem_tipo = 'manual'</c> com o
+    /// terminal de emissão). O vale cancelado na própria sessão (o avulso ou o da troca) sai da soma.
     /// </summary>
     private static async Task<(int Quantidade, decimal Vales)> TrocasDaSessaoAsync(
         PdvDbContext db, Guid sessaoCaixaId, IReadOnlyCollection<Guid> finalizadas, CancellationToken ct,
         DateTimeOffset? de = null, DateTimeOffset? ate = null)
     {
+        var (avulsos, cancelados) = await ValesAvulsosDaSessaoAsync(db, sessaoCaixaId, de, ate, ct);
         var trocas = await db.Trocas.AsNoTracking()
             .Where(t => t.SessaoCaixaId == sessaoCaixaId && t.Status == "registrada" && t.ExcluidoEm == null
                         && (de == null || t.OcorridaEm >= de) && (ate == null || t.OcorridaEm < ate))
@@ -771,9 +792,9 @@ public sealed partial class RepositorioCaixa(IDbContextFactory<PdvDbContext> fab
                 .Select(m => new { m.ValeId, m.Valor })
                 .ToListAsync(ct))
             .GroupBy(m => m.ValeId).ToDictionary(g => g.Key, g => -g.Sum(m => m.Valor));
-        var vales = trocas.Where(t => t.ValeId is not null)
+        var vales = trocas.Where(t => t.ValeId is not null && !cancelados.Contains(t.ValeId.Value))
             .Sum(t => Math.Max(0m, t.ValorTotal - (t.Resolucao == ResolucaoTroca.TrocaImediata ? usados.GetValueOrDefault(t.ValeId!.Value) : 0m)));
-        return (trocas.Count, vales);
+        return (trocas.Count, vales + avulsos);
     }
 
     /// <summary>
@@ -915,7 +936,8 @@ public sealed partial class RepositorioCaixa(IDbContextFactory<PdvDbContext> fab
 /// <summary>
 /// Resumo do turno (<c>fechamentos_caixa.resumo</c>, SYNC 9.6; relatório 21.4), das vendas da sessão. Desde o F3-B47,
 /// <see cref="QtdTrocas"/> e <see cref="TotalValesEmitidos"/> (o vale-troca emitido na sessão; o da troca imediata conta uma
-/// vez, pelo restante que saiu impresso depois da venda nova).
+/// vez, pelo restante que saiu impresso depois da venda nova); desde o F3-B48, também o vale avulso (F11 › C), e o vale
+/// cancelado na sessão sai da soma.
 /// </summary>
 public sealed record ResumoTurno(
     int QtdVendas,

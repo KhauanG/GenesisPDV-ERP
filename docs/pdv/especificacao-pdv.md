@@ -3815,6 +3815,19 @@ F3-B47.
   imediata sai sempre como vale-troca impresso, com o restante como saldo (o "ou dinheiro" fica para quem resgata o vale
   pelo F11, F3-B48). O vale impresso tem o Code128 do código e a 2ª via sai do conteúdo da fila com os mesmos dígitos,
   até o fechamento da sessão (D226). A venda com troca não se cancela no caixa (D228).
+- **Operações de vale avulsas no caixa** (`F11` › `C`, F3-B48, D97 = F3-Q26 (A); README do PDV ›
+  decisão 134), cada uma só com o próprio tipo anunciado (F3-B53) e sem venda aberta:
+  - **Emitir** o vale-compra avulso (`pdv.vale.emitir`; `tipo = 'vale_compra'`, `origem_tipo = 'manual'`): valor,
+    motivo obrigatório (na auditoria), o cliente acima de `pdv.vale_exige_cliente_acima`; mesmo código `VC…`, mesma
+    validade e mesmos 4 dígitos do vale-troca, impresso como "VALE-COMPRA"; sobe no `vale.emitido` (SYNC 9.17).
+  - **Resgatar** o saldo em dinheiro (`pdv.troca.devolver_dinheiro`; o vencido também `pdv.troca.fora_prazo`): até o
+    saldo e o dinheiro da gaveta, os 4 dígitos com o limite de erros (online, pela reserva da nuvem, liberada depois de a
+    nuvem confirmar o `vale.utilizado`); nunca o crédito da troca imediata que ainda não saiu; a saída da gaveta é
+    `devolucao_troca` **sem** `troca_id`; sobe no `vale.utilizado`.
+  - **Cancelar** só o vale emitido neste terminal na sessão aberta (`pdv.troca.realizar`, motivo obrigatório; o resto,
+    pelo ERP): o saldo zera e o próximo uso é recusado; sobe no `vale.cancelado`. O **vale perdido** se cancela e se
+    troca por um avulso com o saldo (a tela oferece a emissão na sequência).
+  - O avulso entra em `total_vales_emitidos` do fechamento ("Vales emitidos"); o cancelado na mesma sessão sai da soma.
 
 ### 23.3 Critérios de aceite – troca
 
@@ -4115,7 +4128,7 @@ Ações do Nuvem3 com a tecla padrão proposta:
 | `S` | Status da sincronização (seção 30.3) | PDV-1 |
 | `R` | Recebimento de crediário / caderneta (pagamento de parcelas no caixa, 16.13) | PDV-2 |
 | `V` | Vasilhames: devolução avulsa de cascos (10.12) | PDV-1 (baixa de comodato e crédito em vale: PDV-2) |
-| `C` | Vales: emitir avulso, resgatar o saldo em dinheiro, cancelar | PDV-2 |
+| `C` | Vales: emitir avulso, resgatar o saldo em dinheiro, cancelar (23.2; só com os tipos anunciados) | PDV-2 |
 
 Fase 1C (C10a e C10b): o menu já tem `1`, `2`, `3`, `6`, `S` e `V`; as demais teclas chegam com as telas delas (o `9`
 e o `8` chegaram na implantação I4; o `8` abre a Central do PDV desde o bloco G3, também pelo botão ⚙ no fim da barra).

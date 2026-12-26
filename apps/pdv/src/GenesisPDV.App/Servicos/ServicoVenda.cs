@@ -2669,6 +2669,10 @@ public sealed partial class ServicoVenda(
         var trocasDosVales = comVale
             ? await repositorioCaixa.TrocasNaoRefletidasDosValesAsync([.. venda.PagamentosEmVale.Select(p => p.ValeId!.Value)], ct)
             : new Dictionary<Guid, TrocaDoValeNaoRefletida>();
+        // F3-B48: o vale avulso deste caixa cujo vale.emitido a nuvem ainda não tem faz do vale uma dependência (SYNC 8.5).
+        var avulsosDosVales = comVale
+            ? await repositorioCaixa.ValesEmitidosNaoRefletidosAsync([.. venda.PagamentosEmVale.Select(p => p.ValeId!.Value)], ct)
+            : new Dictionary<Guid, bool>();
         long sequencia;
         try
         {
@@ -2677,11 +2681,16 @@ public sealed partial class ServicoVenda(
             var clienteLocal = await pessoasLocais.EhLocalAsync(venda.ClienteId, ct);
             var evento = FabricaEventos.VendaFinalizada(venda, eventoId, versao, clienteLocal);
             // O vale nasce no troca.registrada, que sobe antes: a nuvem retém a venda se a troca falhou (SYNC 8.5, 45d).
-            if (trocasDosVales.Count > 0)
+            if (trocasDosVales.Count > 0 || avulsosDosVales.Count > 0)
             {
                 evento = evento with
                 {
-                    Dependencias = [.. evento.Dependencias, .. trocasDosVales.Values.Select(t => t.TrocaId).Distinct().Select(FabricaEventosTroca.Dependencia)],
+                    Dependencias =
+                    [
+                        .. evento.Dependencias,
+                        .. trocasDosVales.Values.Select(t => t.TrocaId).Distinct().Select(FabricaEventosTroca.Dependencia),
+                        .. avulsosDosVales.Keys.Select(FabricaEventosVale.Dependencia),
+                    ],
                 };
             }
 

@@ -187,6 +187,13 @@ public static class PermissoesPdv
     /// </summary>
     public const string TrocaDevolverDinheiro = "pdv.troca.devolver_dinheiro";
 
+    /// <summary>
+    /// Emitir o vale avulso no caixa (F11 › C; PDV 23; Fase 3, F3-B48): o vale-compra sem troca (crédito por reclamação, o
+    /// vale perdido substituído). Nos perfis padrão, o Supervisor de caixa, o Encarregado, o Gerente e o Administrador; o
+    /// operador pede a liberação.
+    /// </summary>
+    public const string ValeEmitir = "pdv.vale.emitir";
+
     /// <summary>As que não admitem liberação por supervisor (<c>semLiberacao</c> no catálogo).</summary>
     public static readonly IReadOnlySet<string> SemLiberacao =
         new HashSet<string>(StringComparer.Ordinal) { Supervisor, VerCalculadoFechamento, ConfigFiscal };

@@ -78,7 +78,7 @@ public static class FabricaEventosTroca
             },
             ["itens_troca"] = new JsonArray([.. itens.OrderBy(i => i.Sequencia).Select(Item)]),
             ["vales"] = vale is null ? new JsonArray() : new JsonArray(Vale(vale)),
-            ["movimentos_vale"] = emissao is null ? new JsonArray() : new JsonArray(Emissao(emissao)),
+            ["movimentos_vale"] = emissao is null ? new JsonArray() : new JsonArray(MovimentoVale(emissao)),
             ["movimentos_caixa"] = movimento is null ? new JsonArray() : new JsonArray(FabricaEventosCaixa.Movimento(movimento)),
         };
         List<DependenciaOutbox> dependencias = [DependenciaOutbox.Sessao(sessao)];
@@ -119,7 +119,7 @@ public static class FabricaEventosTroca
     /// A linha do vale como a nuvem a cria: o saldo é o valor original (a linha local fica com saldo 0 e versão 0 até o pull,
     /// e o saldo estimado conta a emissão pelo <c>movimentos_vale</c>, MD 4.5).
     /// </summary>
-    private static JsonObject Vale(ValeRegistro v) => new()
+    internal static JsonObject Vale(ValeRegistro v) => new()
     {
         ["id"] = F.Uuid(v.Id),
         ["codigo"] = v.Codigo,
@@ -138,7 +138,8 @@ public static class FabricaEventosTroca
         ["emitido_por_id"] = F.Uuid(v.EmitidoPorId),
     };
 
-    private static JsonObject Emissao(MovimentoValeRegistro m) => new()
+    /// <summary>A linha de <c>movimentos_vale</c> (MD 3.13.2): a emissão aqui; no <see cref="FabricaEventosVale"/>, também a utilização e o cancelamento.</summary>
+    internal static JsonObject MovimentoVale(MovimentoValeRegistro m) => new()
     {
         ["id"] = F.Uuid(m.Id),
         ["vale_id"] = F.Uuid(m.ValeId),

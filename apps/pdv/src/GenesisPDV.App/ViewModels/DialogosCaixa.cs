@@ -24,6 +24,11 @@ public sealed partial class DialogoFuncoesViewModel(VendaViewModel venda) : Dial
 {
     public override string Titulo => "Funções";
 
+    /// <summary>"C Vales" (F3-B48): só com alguma operação de vale avulsa anunciada pela nuvem deste caixa.</summary>
+    public bool ValesDisponivel => Venda.OperacoesVale.Alguma;
+
+    public string Dica => ValesDisponivel ? "[1]–[6] [8] [9] [S] [V] [C] ou clique para escolher" : "[1]–[6] [8] [9] [S] [V] ou clique para escolher";
+
     protected override Task AoConfirmarAsync() => Task.CompletedTask;
 
     [RelayCommand]
@@ -73,6 +78,10 @@ public sealed partial class DialogoFuncoesViewModel(VendaViewModel venda) : Dial
             case "9":
                 Venda.FecharDialogo();
                 await Venda.AbrirGavetaAvulsaAsync();
+                break;
+            case "C" when ValesDisponivel:
+                Venda.FecharDialogo();
+                await Venda.AbrirValesAsync();
                 break;
             default:
                 Erro = "Opção indisponível nesta versão.";

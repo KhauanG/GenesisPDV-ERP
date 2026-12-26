@@ -22,7 +22,7 @@ public class ContratosEventosTests
     /// <see cref="FabricaEventosCaixa"/> (testes abaixo, Fase 1C, C9), e a forma A do cancelamento da
     /// <see cref="FabricaEventos.VendaCanceladaFinalizada"/> (C11b), e o alerta da <see cref="FabricaEventos.AlertaCadastro"/>
     /// (F3-B21), e o cadastro rápido de cliente da <see cref="FabricaEventos.PessoaCriadaNoCaixa"/> (F3-B38). As de
-    /// <c>vale.*</c> (F3-B41) ainda não têm gerador (o caixa emite e resgata vale avulso no F3-B48): aqui só o hash do JCS.
+    /// <c>vale.*</c> (F3-B41) saem da <see cref="FabricaEventosVale"/> desde o F3-B48 (<see cref="ContratoValeTests"/>).
     /// As do <c>troca.registrada</c> (F3-B43) saem da <see cref="FabricaEventosTroca"/> desde o F3-B47
     /// (<see cref="ContratoTrocaTests"/>).
     /// </summary>

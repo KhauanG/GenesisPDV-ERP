@@ -1159,6 +1159,7 @@
           <KeyBinding Gesture="NumPad6" Command="{Binding EscolherCommand}" CommandParameter="6" />
           <KeyBinding Gesture="S" Command="{Binding EscolherCommand}" CommandParameter="S" />
           <KeyBinding Gesture="V" Command="{Binding EscolherCommand}" CommandParameter="V" />
+          <KeyBinding Gesture="C" Command="{Binding EscolherCommand}" CommandParameter="C" />
           <KeyBinding Gesture="D7" Command="{Binding EscolherCommand}" CommandParameter="7" />
           <KeyBinding Gesture="NumPad7" Command="{Binding EscolherCommand}" CommandParameter="7" />
           <KeyBinding Gesture="D8" Command="{Binding EscolherCommand}" CommandParameter="8" />
@@ -1179,12 +1180,92 @@
           <Button Classes="opcao" x:Name="OpcaoFuncao6" Content="6  Resumo diário" Command="{Binding EscolherCommand}" CommandParameter="6" />
           <Button Classes="opcao" x:Name="OpcaoFuncaoS" Content="S  Status da sincronização" Command="{Binding EscolherCommand}" CommandParameter="S" />
           <Button Classes="opcao" x:Name="OpcaoFuncaoV" Content="V  Vasilhames (devolução avulsa de cascos)" Command="{Binding EscolherCommand}" CommandParameter="V" />
+          <Button Classes="opcao" x:Name="OpcaoFuncaoC" Content="C  Vales (emitir avulso, resgatar o saldo em dinheiro, cancelar)" Command="{Binding EscolherCommand}" CommandParameter="C"
+                  IsVisible="{Binding ValesDisponivel}" />
           <Button Classes="opcao" x:Name="OpcaoFuncao7" Content="7  Bloquear a tela (a venda fica guardada; também Ctrl+Alt+B)" Command="{Binding EscolherCommand}" CommandParameter="7" />
           <Button Classes="opcao" x:Name="OpcaoFuncao8" Content="8  ⚙ Central do PDV (impressora, gaveta, tela e diagnóstico)" Command="{Binding EscolherCommand}" CommandParameter="8" />
           <Button Classes="opcao" x:Name="OpcaoFuncao9" Content="9  Abrir a gaveta (sem venda)" Command="{Binding EscolherCommand}" CommandParameter="9" />
           <TextBlock Text="{Binding Erro}" Classes="erro" IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
-          <TextBlock Text="[1]–[6] [8] [9] [S] [V] ou clique para escolher" Classes="tecla" />
+          <TextBlock Text="{Binding Dica}" Classes="tecla" />
           <WrapPanel Classes="botoes" HorizontalAlignment="Right">
+            <Button Classes="acao" Content="Voltar [Esc]" Command="{Binding CancelarCommand}" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+
+    <!-- F11 › C Vales (PDV 23.2; F3-B48): o menu das operações avulsas, cada uma com o recurso do próprio tipo. -->
+    <DataTemplate DataType="vm:DialogoValesViewModel">
+      <Border Classes="dialogo" Width="560" Focusable="True" c:Foco.Inicial="True" x:Name="DialogoVales">
+        <Border.KeyBindings>
+          <KeyBinding Gesture="D1" Command="{Binding EscolherCommand}" CommandParameter="1" />
+          <KeyBinding Gesture="NumPad1" Command="{Binding EscolherCommand}" CommandParameter="1" />
+          <KeyBinding Gesture="D2" Command="{Binding EscolherCommand}" CommandParameter="2" />
+          <KeyBinding Gesture="NumPad2" Command="{Binding EscolherCommand}" CommandParameter="2" />
+          <KeyBinding Gesture="D3" Command="{Binding EscolherCommand}" CommandParameter="3" />
+          <KeyBinding Gesture="NumPad3" Command="{Binding EscolherCommand}" CommandParameter="3" />
+          <KeyBinding Gesture="Escape" Command="{Binding CancelarCommand}" />
+        </Border.KeyBindings>
+        <StackPanel Spacing="10">
+          <TextBlock Text="{Binding Titulo}" Classes="titulo" />
+          <Button Classes="opcao" x:Name="OpcaoValeEmitir" Content="1  Emitir vale avulso" Command="{Binding EscolherCommand}" CommandParameter="1"
+                  IsVisible="{Binding Operacoes.Emitir}" />
+          <Button Classes="opcao" x:Name="OpcaoValeResgatar" Content="2  Resgatar o saldo do vale em dinheiro" Command="{Binding EscolherCommand}" CommandParameter="2"
+                  IsVisible="{Binding Operacoes.Resgatar}" />
+          <Button Classes="opcao" x:Name="OpcaoValeCancelar" Content="3  Cancelar vale deste caixa (perdido ou emitido errado)" Command="{Binding EscolherCommand}" CommandParameter="3"
+                  IsVisible="{Binding Operacoes.Cancelar}" />
+          <TextBlock x:Name="TextoErroVales" Text="{Binding Erro}" Classes="erro" TextWrapping="Wrap"
+                     IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <TextBlock Text="[1] [2] [3] ou clique para escolher" Classes="tecla" />
+          <WrapPanel Classes="botoes" HorizontalAlignment="Right">
+            <Button Classes="acao" Content="Voltar [Esc]" Command="{Binding CancelarCommand}" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+
+    <!-- F11 › C: o formulário da emissão avulsa, do resgate em dinheiro ou do cancelamento (F3-B48). -->
+    <DataTemplate DataType="vm:DialogoValeAvulsoViewModel">
+      <Border Classes="dialogo" Width="620" x:Name="DialogoValeAvulso">
+        <Border.KeyBindings>
+          <KeyBinding Gesture="Enter" Command="{Binding ConfirmarCommand}" />
+          <KeyBinding Gesture="Escape" Command="{Binding CancelarCommand}" />
+        </Border.KeyBindings>
+        <StackPanel Spacing="8">
+          <TextBlock Text="{Binding Titulo}" Classes="titulo" />
+          <TextBlock x:Name="TextoAvisoValeAvulso" Text="{Binding Aviso}" Foreground="{DynamicResource PincelAviso}" FontWeight="SemiBold" TextWrapping="Wrap"
+                     IsVisible="{Binding Aviso, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <StackPanel Spacing="4" IsVisible="{Binding PedeCodigo}">
+            <TextBlock Text="Código do vale (VC…): leia o código de barras ou digite" Classes="rotulo" />
+            <TextBox x:Name="CampoCodigoValeAvulso" Text="{Binding Codigo}" MaxLength="20" c:Foco.Inicial="True" IsReadOnly="{Binding ValeLido}"
+                     AutomationProperties.Name="Código do vale" />
+          </StackPanel>
+          <TextBlock x:Name="TextoValeLido" Text="{Binding ValeTexto}" Classes="mono" TextWrapping="Wrap"
+                     IsVisible="{Binding ValeTexto, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <StackPanel Spacing="4" IsVisible="{Binding ResgateLido}">
+            <TextBlock Text="Código de conferência (os 4 dígitos impressos no vale)" Classes="rotulo" />
+            <TextBox x:Name="CampoDigitosValeAvulso" Text="{Binding Digitos}" MaxLength="4" PasswordChar="●" c:Foco.Inicial="{Binding ResgateLido}"
+                     AutomationProperties.Name="Dígitos de conferência" />
+          </StackPanel>
+          <StackPanel Spacing="4" IsVisible="{Binding PedeValor}">
+            <TextBlock Text="Valor (R$)" Classes="rotulo" />
+            <TextBox x:Name="CampoValorValeAvulso" Text="{Binding Valor}" MaxLength="12" c:Foco.Inicial="{Binding EmEmissao}" AutomationProperties.Name="Valor" />
+          </StackPanel>
+          <Grid ColumnDefinitions="*,*" IsVisible="{Binding EmEmissao}">
+            <StackPanel Spacing="4">
+              <TextBlock Text="Cliente (CPF/CNPJ, nome ou código; opcional até o limite da loja)" Classes="rotulo" TextWrapping="Wrap" />
+              <TextBox x:Name="CampoClienteValeAvulso" Text="{Binding Cliente}" MaxLength="60" AutomationProperties.Name="Cliente do vale" />
+            </StackPanel>
+            <TextBlock Grid.Column="1" x:Name="TextoClienteValeAvulso" Text="{Binding ClienteTexto}" VerticalAlignment="Bottom" Margin="12,0,0,6" TextWrapping="Wrap" />
+          </Grid>
+          <StackPanel Spacing="4" IsVisible="{Binding PedeMotivo}">
+            <TextBlock Text="Motivo" Classes="rotulo" />
+            <TextBox x:Name="CampoMotivoValeAvulso" Text="{Binding Motivo}" MaxLength="255" c:Foco.Inicial="{Binding CancelamentoLido}" AutomationProperties.Name="Motivo" />
+          </StackPanel>
+          <TextBlock x:Name="TextoErroValeAvulso" Text="{Binding Erro}" Classes="erro" TextWrapping="Wrap"
+                     IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <WrapPanel Classes="botoes" HorizontalAlignment="Right">
+            <Button Classes="acao" Content="Continuar [Enter]" Command="{Binding ConfirmarCommand}" x:Name="BotaoConfirmarValeAvulso" />
             <Button Classes="acao" Content="Voltar [Esc]" Command="{Binding CancelarCommand}" />
           </WrapPanel>
         </StackPanel>
