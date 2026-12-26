@@ -20,8 +20,10 @@
  * clientes, põe um deles em 1 de cada 5 vendas e mede os Produtos x Clientes (a 1ª página, a última e um cliente;
  * **menos de 1 s** com uma loja). O REL-B10 mede a Curva ABC pelos três critérios (**menos de 1 s** com uma loja). O
  * caso que passa da meta falha a carga (exit 1). O F3-B45 põe um CPF na nota de 1 em cada 97 vendas e no cadastro do 1º
- * cliente, e mede a busca de vendas por CPF da troca (a janela de 30 dias, loja a loja; **menos de 1 s**). Apaga os
- * bancos no fim.
+ * cliente, e mede a busca de vendas por CPF da troca (a janela de 30 dias, loja a loja; **menos de 1 s**). O F3-B50A
+ * gera `TROCAS_DIA` trocas por dia por loja (o 1º item de uma venda do dia, na 1ª sessão do dia; 1 em 10 cancelada),
+ * que os relatórios de venda passam a abater, e mede o Tipo "Trocas" do Vendas geral (**menos de 1 s** com uma loja):
+ * os casos de antes medem também a devolução. Apaga os bancos no fim.
  *
  * Opções: `--lojas=1`, `--dias=365`, `--vendas-dia=500`, `--saida=resultado.json`.
  */
@@ -76,6 +78,8 @@ const LIMITE_UMA_LOJA_EVOLUCAO_MS = 1000;
 const LIMITE_UMA_LOJA_PRODUTOS_CLIENTES_MS = 1000;
 /** A meta da Curva ABC com uma loja (o "Pronto" do REL-B10: 1 ano de uma loja, menos de 1 s). */
 const LIMITE_UMA_LOJA_CURVA_ABC_MS = 1000;
+/** As trocas por dia por loja (F3-B50A): o abatimento da devolução nos relatórios de venda. */
+const TROCAS_DIA = 5;
 /** Os clientes cadastrados da massa (REL-B8) e de quantas em quantas vendas uma tem cliente. */
 const CLIENTES = 500;
 const VENDAS_POR_CLIENTE = 5;
@@ -273,6 +277,40 @@ async function gerarCaixa(c: pg.Client, loja: string, caixa: string, operador: s
   );
 }
 
+/**
+ * Gera as trocas de uma loja (F3-B50A): `TROCAS_DIA` por dia, cada uma do 1º item de uma venda do dia (a quantidade e
+ * o valor dele), na 1ª sessão do dia, metade em vale-troca e metade em dinheiro, 1 em 10 cancelada (dados inventados,
+ * direto nas tabelas, como o resto da massa de carga; sem o vale, o movimento de caixa e a entrada no estoque, que os
+ * relatórios só leem pela troca e pelo `documento_tipo` do movimento).
+ */
+async function gerarTrocas(c: pg.Client, loja: string, operador: string): Promise<void> {
+  await c.query(
+    `insert into trocas (loja_id, caixa_id, terminal_id, sessao_caixa_id, numero_caixa, venda_origem_id, cliente_id,
+                         operador_id, motivo, resolucao, valor_total, ocorrida_em, status, cancelada_em)
+     select v.loja_id, v.caixa_id, s.terminal_id, s.id, 1, v.id, v.cliente_id, $2, 'Carga',
+            case when v.numero % 2 = 0 then 'vale_troca' else 'dinheiro' end, i.valor_liquido,
+            v.finalizada_em + interval '10 minutes',
+            case when v.numero % (10 * $3::int) = 0 then 'cancelada' else 'registrada' end,
+            case when v.numero % (10 * $3::int) = 0 then v.finalizada_em + interval '20 minutes' end
+       from vendas v
+       join lateral (select s.id, s.terminal_id from sessoes_caixa s
+                      where s.loja_id = v.loja_id and s.dia_operacional = v.dia_operacional
+                      order by s.aberta_em limit 1) s on true
+       join itens_venda i on i.venda_id = v.id and i.sequencia = 1
+      where v.loja_id = $1 and v.numero % $3::int = 0`,
+    [loja, operador, Math.max(1, Math.floor(VENDAS_DIA / TROCAS_DIA))],
+  );
+  await c.query(
+    `insert into itens_troca (troca_id, sequencia, item_venda_origem_id, produto_id, quantidade, valor_unitario,
+                              valor_total, destino)
+     select t.id, 1, i.id, i.produto_id, i.quantidade, round(i.valor_liquido / i.quantidade, 4), i.valor_liquido,
+            'estoque'
+       from trocas t join itens_venda i on i.venda_id = t.venda_origem_id and i.sequencia = 1
+      where t.loja_id = $1`,
+    [loja],
+  );
+}
+
 async function principal(): Promise<void> {
   const t0 = Date.now();
   const amb = await criarAmbiente();
@@ -322,13 +360,14 @@ async function principal(): Promise<void> {
       )) as [{ id: string }];
       await gerarLoja(c, { id: loja, codigo: n }, caixa, operador);
       await gerarCaixa(c, loja, caixa, operador);
+      await gerarTrocas(c, loja, operador);
       lojas.push(loja);
       console.log(`  loja ${n}: ${(DIAS * VENDAS_DIA).toLocaleString('pt-BR')} vendas`);
     }
     await c.query(
       `analyze vendas; analyze itens_venda; analyze pagamentos_venda; analyze sessoes_caixa; analyze fechamentos_caixa;
        analyze fechamentos_caixa_formas; analyze conferencias_caixa; analyze conferencias_caixa_formas;
-       analyze movimentos_caixa`,
+       analyze movimentos_caixa; analyze trocas; analyze itens_troca`,
     );
     const contagem = await c.query<{
       vendas: number;
@@ -537,6 +576,9 @@ async function principal(): Promise<void> {
     curvaAbc('por faturamento', { tamanho: '50' });
     curvaAbc('por quantidade', { criterio: 'quantidade', tamanho: '50' });
     curvaAbc('por lucro', { criterio: 'lucro', tamanho: '50' });
+    // F3-B50A (decisão 275): o Tipo "Trocas" do Vendas geral (a lista das trocas do período pelo dia operacional da
+    // troca, com a soma dos itens e o custo da entrada). A meta: 1 s com uma loja e 5 s com todas.
+    vendasGeral('Tipo Trocas', () => ({ tipo: 'trocas', tamanho: '50' }));
 
     // F3-B45 (decisão 271): a busca de vendas por CPF da troca, a consulta da rota (`sqlVendasDoCliente`): a janela de 30
     // dias que termina no fim da massa, loja a loja pelo `ix_vendas_loja_finalizada`, a nota e o cliente cadastrado.

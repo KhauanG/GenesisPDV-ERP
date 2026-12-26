@@ -1805,6 +1805,15 @@ venda do cliente cadastrado com saldo estimado, o `F3` do `F11` › `V` passa po
 comodato**. Com o caixa livre (o cliente veio só devolver os vazios emprestados), o `F3` alterna só a entrada ↔ **baixa
 do comodato** e o diálogo busca o cliente (nome, apelido, CPF/CNPJ ou código, como o F5), sem exigir uma venda. Até o
 saldo do casco, o movimento `baixa_comodato` com a pessoa; o que passar entra à parte, como `entrada`, no mesmo commit.
+Crédito em vale (F3-B49; D86 = F3-Q15 (A); README do PDV › decisão 135): só com o caixa livre e o `vasilhame.movimentado`
+v2 anunciado; o `F3` passa por só a entrada → baixa do comodato (com a chave) → **crédito em vale**. O valor é a
+quantidade × o preço atual do casco (varejo ou promoção vigente), em centavos, com o teto e a liberação da D38
+(`pdv.desconto_cascos_max_sem_supervisor`, padrão R$ 50,00 por operação; sem `pdv.venda.desconto_total`, sempre o
+supervisor); o cliente é opcional (obrigatório acima de `pdv.vale_exige_cliente_acima`). Um commit grava a devolução com
+destino `vale`, o vale-compra local (`manual`, `VC…` da sequência local, validade de `pdv.vale_compra_validade_dias`, os 4
+dígitos com `pdv.vale_exige_conferencia`), a emissão e o `vasilhame.movimentado` v2 com o vale; o vale sai impresso como
+"VALE-COMPRA" (16.11) e entra em `total_vales_emitidos` do fechamento. Com a venda aberta, o `F3` não oferece o vale (o
+desconto na venda continua).
 Fase 1C, C10b (O14 do dono): `F11` › `V` registra a entrada dos vazios — escolhe o casco (produto do tipo
 `vasilhame`, genérico por tamanho) e a quantidade inteira, com o caixa livre; grava `movimentos_vasilhame` destino
 `entrada` e o `vasilhame.movimentado`; não abre a gaveta nem imprime.
@@ -2730,6 +2739,13 @@ Forma com `tPag=05` e Lança Quitada desligada, com `formas_pagamento.tipo_forma
 - Vale não gera troco em dinheiro (flag Permite Troco desligada).
 - Conflito (mesmo vale usado offline em dois caixas): a nuvem aceita ambos, deixa o saldo negativo e gera alerta no
   ERP (o prejuízo é visível e auditável).
+- **No caixa desde o F3-B46** (README do PDV › decisão 132): a forma `vale` só aparece com o `venda.finalizada` v3 anunciado
+  (sem chave nova; desligar a forma na loja desliga o vale), e a venda com vale sai sempre na v3 com o `vale_id`. F10 › a
+  forma › o diálogo do vale (código e os 4 dígitos ocultos; Enter lança, F6 libera o vale bloqueado, Esc volta e libera a
+  reserva). O `VC…` lido no campo da venda responde "Vale: use no pagamento (F10)". O mesmo vale entra uma vez por venda; a
+  venda aberta com vale não se cancela inteira (tira-se o vale antes); o vencido liberado pelo supervisor grava a liberação
+  `forma_pagamento` com o motivo. A utilização local (`movimentos_vale`) nasce no commit da finalização, e o cancelamento
+  devolve o saldo pelo `estorno_utilizacao` local. Padrões até a confirmação do dono nos pontos marcados na decisão 132.
 
 ### 16.12 Critérios de aceite – pagamento
 
@@ -3321,7 +3337,8 @@ estadual, municipal, fonte e chave).
 |---|---|---|
 | DANFE NFC-e | Toda venda em loja NFC-e (seção 18.5) | FISCAL |
 | Comprovantes TEF (via cliente / estabelecimento) | Após o cupom, por transação | PDV-3 |
-| **Cupom de troca** | Se **Imprime cupom de troca** ligado: após o cupom, automático; senão sob demanda (`Ctrl+Shift+T` logo após a venda ou pela Gestão de vendas). Sem preços; itens e quantidades; código de barras `CT` + loja (2) + caixa (2) + número da venda (12) + DV Luhn (sincronizacao.md 13.4; `GenesisPDV.Core/Vales/CodigoVale.cs`, F3-B5); "Válido para troca até dd/mm/aaaa" = data da venda + **Dias de validade do cupom de troca** | PDV-2 |
+| **Cupom de troca** | Se **Imprime cupom de troca** ligado: após o cupom, automático; senão sob demanda (`Ctrl+Shift+T` logo após a venda ou pela Gestão de vendas; D95 = F3-Q24 (A), padrão Não; F3-B49, README do PDV › decisão 135: só com o `troca.registrada` anunciado, antes "Ação indisponível"; a pedido, `pdv.documento.reimprimir` ou o supervisor, com a auditoria `reimpressao`). Sem preços; itens e quantidades; código de barras `CT` + loja (2) + caixa (2) + número da venda (12) + DV Luhn (sincronizacao.md 13.4; `GenesisPDV.Core/Vales/CodigoVale.cs`, F3-B5); "Válido para troca até dd/mm/aaaa" = data da venda + **Dias de validade do cupom de troca** | PDV-2 |
+| Comprovante da troca | Depois de cada troca registrada (seção 23; F3-B49), 1 via pela fila (tipo `troca_comprovante`): a venda de origem (ou "sem a venda"), os itens devolvidos com o valor, o total, o destino do crédito, o código do vale (nunca os 4 dígitos), o cliente, o motivo, o operador e quem liberou; "Documento não fiscal" | PDV-2 |
 | Comprovante de crediário / crédito funcionário | 2 vias com parcelas e assinatura | PDV-2 |
 | Vale-compra / vale-troca | Na emissão: código em barras, valor, saldo, validade, **frases de bloqueio e rodapé do vale compra** (aba Vendas), os 4 dígitos de conferência; falha de impressão reimprime pela fila com os mesmos dígitos; o conteúdo do trabalho impresso é apagado no fechamento da sessão, e em até 7 dias no que não saiu; vale perdido se cancela e se emite outro com o saldo (D226) | PDV-2 |
 | Comprovantes de abertura, sangria, reforço | Se **Imprime sangria automaticamente** (2 vias com assinatura de operador e de quem retira); senão sob demanda | PDV-1 |
@@ -3501,7 +3518,8 @@ Passo 1 – **Contagem cega** (se `pdv.fechamento_cego`, nuvem, padrão ligado; 
 ```
 
 - A linha da forma `vale` é preenchida pelo sistema com o calculado (`preenchido_automatico`), sem mostrar o valor no
-  fechamento cego (D229).
+  fechamento cego (D229). No caixa desde o F3-B46 (README do PDV › decisão 132): a linha nem aparece para digitar, e o
+  relatório cego impresso a omite ("Total contado" é só o que o operador contou).
 - Lista as formas que tiveram movimento na sessão + Dinheiro sempre. Formas TEF (PDV-3) e PIX dinâmico podem vir
   pré-preenchidas e somente leitura se `pdv.fechamento_eletronico_automatico` (nuvem, padrão ligado), pois o valor é
   conhecido com certeza.
@@ -3801,6 +3819,34 @@ F3-B47.
 - O produzido e os complementos devolvem só o valor; os insumos não voltam ao estoque (D93, D218).
 - Troca sem venda de origem: só vale, nunca dinheiro (D92, D220).
 - Exige cliente identificado para vale acima de `pdv.vale_exige_cliente_acima` (nuvem, padrão R$ 0 = nunca exige).
+- **No caixa desde o F3-B47** (README do PDV › decisão 133): `Ctrl+T` só com o `troca.registrada` anunciado (F3-B53) e
+  sem venda aberta. O valor de cada item segue a **regra do restante** (`Arred2(VL×(D+q)/V) − Arred2(VL×D/V)`: devolver
+  aos poucos soma exatamente o líquido da linha); sem a venda de origem, o teto é o preço atual. O restante da troca
+  imediata sai sempre como vale-troca impresso, com o restante como saldo (o "ou dinheiro" fica para quem resgata o vale
+  pelo F11, F3-B48). O vale impresso tem o Code128 do código e a 2ª via sai do conteúdo da fila com os mesmos dígitos,
+  até o fechamento da sessão (D226). A venda com troca não se cancela no caixa (D228). A **busca da venda** (o cupom, o
+  número ou o CPF/CNPJ) já pede `pdv.troca.realizar` ou a liberação de quem a tem, antes de buscar (revisão de
+  segurança D63 do PR-26: o CPF/CNPJ traz o histórico de compras da pessoa); a busca liberada grava a auditoria
+  `liberacao` com o documento mascarado. Essa liberação vale na gravação só para a `pdv.troca.realizar` da venda achada:
+  fora do prazo, sem a venda de origem ou em dinheiro, pede outra com o valor da troca. O vale do crédito da troca
+  imediata nunca sai impresso com mais que o saldo livre (o que uma venda aberta ou suspensa deste caixa já lançou com
+  ele não conta; o resto 0 não sai), e o operador é avisado do que ficou na suspensa; o Del do pagamento com o vale de
+  uma troca que nunca saiu impresso avisa que o valor voltou a um vale sem papel (cancelar e emitir outro).
+- **Operações de vale avulsas no caixa** (`F11` › `C`, F3-B48, D97 = F3-Q26 (A); README do PDV ›
+  decisão 134), cada uma só com o próprio tipo anunciado (F3-B53) e sem venda aberta:
+  - **Emitir** o vale-compra avulso (`pdv.vale.emitir`; `tipo = 'vale_compra'`, `origem_tipo = 'manual'`): valor,
+    motivo obrigatório (na auditoria), o cliente acima de `pdv.vale_exige_cliente_acima`; mesmo código `VC…`, mesma
+    validade e mesmos 4 dígitos do vale-troca, impresso como "VALE-COMPRA"; sobe no `vale.emitido` (SYNC 9.17).
+  - **Resgatar** o saldo em dinheiro (`pdv.troca.devolver_dinheiro`; o vencido também `pdv.troca.fora_prazo`): até o
+    saldo e o dinheiro da gaveta, os 4 dígitos com o limite de erros (online, pela reserva da nuvem, liberada depois de a
+    nuvem confirmar o `vale.utilizado`); nunca o crédito da troca imediata que ainda não saiu; a saída da gaveta é
+    `devolucao_troca` **sem** `troca_id`; sobe no `vale.utilizado`.
+  - **Cancelar** só o vale emitido neste terminal na sessão aberta (`pdv.troca.realizar`, motivo obrigatório; o resto,
+    pelo ERP): o saldo zera e o próximo uso é recusado; sobe no `vale.cancelado`. O **vale perdido** se cancela e se
+    troca por um avulso com o saldo (a tela oferece a emissão na sequência). Com a nuvem respondendo e o vale **em uso**
+    (reserva ativa: uma venda aberta ou suspensa com ele), o cancelamento é recusado ("tente de novo depois"), na leitura
+    e na gravação (revisão de segurança D63 do PR-26); sem a nuvem, vale o saldo estimado pelo caixa, com o aviso.
+  - O avulso entra em `total_vales_emitidos` do fechamento ("Vales emitidos"); o cancelado na mesma sessão sai da soma.
 
 ### 23.3 Critérios de aceite – troca
 
@@ -4101,7 +4147,7 @@ Ações do Nuvem3 com a tecla padrão proposta:
 | `S` | Status da sincronização (seção 30.3) | PDV-1 |
 | `R` | Recebimento de crediário / caderneta (pagamento de parcelas no caixa, 16.13) | PDV-2 |
 | `V` | Vasilhames: devolução avulsa de cascos (10.12) | PDV-1 (baixa de comodato e crédito em vale: PDV-2) |
-| `C` | Vales: emitir avulso, resgatar o saldo em dinheiro, cancelar | PDV-2 |
+| `C` | Vales: emitir avulso, resgatar o saldo em dinheiro, cancelar (23.2; só com os tipos anunciados) | PDV-2 |
 
 Fase 1C (C10a e C10b): o menu já tem `1`, `2`, `3`, `6`, `S` e `V`; as demais teclas chegam com as telas delas (o `9`
 e o `8` chegaram na implantação I4; o `8` abre a Central do PDV desde o bloco G3, também pelo botão ⚙ no fim da barra).

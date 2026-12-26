@@ -249,6 +249,7 @@ export const ROTULOS_ACAO_AUDITORIA: Record<AcaoAuditoria, string> = {
   venda_recuperada: 'Venda recuperada',
   limite_valor_liberado: 'Limite de valor liberado',
   comodato_emprestado: 'Comodato emprestado',
+  vale_conferencia_bloqueada: 'Vale bloqueado por erros na conferência',
 };
 
 export const ROTULOS_ORIGEM_AUDITORIA: Record<OrigemAuditoria, string> = {
@@ -320,6 +321,7 @@ export const ROTULOS_ENTIDADE_AUDITORIA: Readonly<Record<string, string>> = {
   terminais_pdv: 'Terminais de PDV',
   tipos_estoque: 'Tipos de estoque',
   transferencias_estoque: 'Transferências',
+  trocas: 'Trocas',
   usuarios: 'Usuários',
   vales: 'Vales',
   venda: 'Venda (caixa)',

@@ -168,6 +168,32 @@ public static class PermissoesPdv
     /// </summary>
     public const string VasilhameComodato = "pdv.vasilhame.comodato";
 
+    /// <summary>
+    /// Troca/devolução (PDV 13.4; Fase 3): no pagamento com vale (F3-B46), quem a tem libera o vale bloqueado neste caixa
+    /// pelos 5 erros nos 4 dígitos (D227) antes dos 15 minutos.
+    /// </summary>
+    public const string TrocaRealizar = "pdv.troca.realizar";
+
+    /// <summary>
+    /// Troca fora do prazo ou sem a venda de origem (PDV 13.4): no pagamento com vale (F3-B46; F3-Q17; D88), aceita o vale
+    /// vencido com saldo; na troca (F3-B47; F3-Q21; D92), a fora do prazo e a sem venda de origem. Sem ela, quem a tem
+    /// libera: nos perfis padrão, o Encarregado (D224), o Gerente e o Administrador; o Supervisor de caixa não.
+    /// </summary>
+    public const string TrocaForaPrazo = "pdv.troca.fora_prazo";
+
+    /// <summary>
+    /// Devolução em dinheiro na troca e o resgate do vale em dinheiro (PDV 23.2; F3-Q20 = A, D91): nos perfis padrão, o
+    /// Encarregado, o Gerente e o Administrador; o operador pede a liberação.
+    /// </summary>
+    public const string TrocaDevolverDinheiro = "pdv.troca.devolver_dinheiro";
+
+    /// <summary>
+    /// Emitir o vale avulso no caixa (F11 › C; PDV 23; Fase 3, F3-B48): o vale-compra sem troca (crédito por reclamação, o
+    /// vale perdido substituído). Nos perfis padrão, o Supervisor de caixa, o Encarregado, o Gerente e o Administrador; o
+    /// operador pede a liberação.
+    /// </summary>
+    public const string ValeEmitir = "pdv.vale.emitir";
+
     /// <summary>As que não admitem liberação por supervisor (<c>semLiberacao</c> no catálogo).</summary>
     public static readonly IReadOnlySet<string> SemLiberacao =
         new HashSet<string>(StringComparer.Ordinal) { Supervisor, VerCalculadoFechamento, ConfigFiscal };

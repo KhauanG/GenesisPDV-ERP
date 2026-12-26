@@ -1251,6 +1251,46 @@ export const payloadValeEmitidoSchema = z
 export type PayloadValeEmitido = z.infer<typeof payloadValeEmitidoSchema>;
 
 /**
+ * O vale do `vasilhame.movimentado` v2 com destino `vale` (SYNC 9.26; F3-B49; D86): o crédito dos cascos devolvidos, o
+ * conteúdo das listas `vales` e `movimentos_vale` que a v2 deixa livres (a forma é dela; o conteúdo, do handler do
+ * destino, que confere com este schema e devolve `PAYLOAD_INVALIDO`). Como o avulso do `vale.emitido` (9.17): um
+ * vale-compra (`tipo = 'vale_compra'`, `origem_tipo = 'manual'`, sem `origem_id`; a ligação com a devolução fica em
+ * `movimentos_vasilhame.vale_id`) e exatamente o movimento de emissão do valor original, sem venda, pagamento nem troca.
+ * O cliente do vale é o da devolução (`movimentos_vasilhame.pessoa_id`, conferido pelo handler).
+ */
+export const valeDoVasilhameSchema = z
+  .object({
+    vales: z
+      .array(linhaValeSchema.extend({ tipo: z.literal('vale_compra'), origem_tipo: z.literal('manual') }))
+      .length(1),
+    movimentos_vale: z.array(linhaMovimentoValeSchema.extend({ tipo: z.literal('emissao') })).length(1),
+  })
+  .superRefine((p, ctx) => {
+    const v = p.vales[0];
+    const m = p.movimentos_vale[0];
+    if (!v || !m) return;
+    if (v.origem_id != null) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['vales', 0, 'origem_id'],
+        message: 'crédito dos cascos sem origem',
+      });
+    }
+    if (m.vale_id.toLowerCase() !== v.id.toLowerCase()) {
+      ctx.addIssue({ code: 'custom', path: ['movimentos_vale', 0, 'vale_id'], message: 'outro vale' });
+    }
+    if (centavosVale(m.valor) !== centavosVale(v.valor_original)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['movimentos_vale', 0, 'valor'],
+        message: 'a emissão é o valor original do vale',
+      });
+    }
+    conferirMovimentosVale(p.movimentos_vale, ctx, { avulso: true });
+  });
+export type ValeDoVasilhame = z.infer<typeof valeDoVasilhameSchema>;
+
+/**
  * `vale.utilizado` v1 (SYNC 9.17; F3-B41): só o **resgate do saldo em dinheiro** (`pdv.troca.devolver_dinheiro`),
  * agregado `vale` (o vale resgatado). O uso do vale como pagamento de venda nunca vem aqui: é o `venda.finalizada` v3
  * (F3-B42). Exatamente o movimento de utilização (negativo) e a saída da gaveta (`devolucao_troca` sem `troca_id`) do

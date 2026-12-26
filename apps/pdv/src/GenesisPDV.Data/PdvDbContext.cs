@@ -34,6 +34,11 @@ public class PdvDbContext(DbContextOptions<PdvDbContext> options) : DbContext(op
     public DbSet<FechamentoCaixaRegistro> FechamentosCaixa => Set<FechamentoCaixaRegistro>();
     public DbSet<FechamentoCaixaFormaRegistro> FechamentosCaixaFormas => Set<FechamentoCaixaFormaRegistro>();
     public DbSet<MovimentoVasilhameRegistro> MovimentosVasilhame => Set<MovimentoVasilhameRegistro>();
+    public DbSet<TrocaRegistro> Trocas => Set<TrocaRegistro>();
+    public DbSet<ItemTrocaRegistro> ItensTroca => Set<ItemTrocaRegistro>();
+    public DbSet<MovimentoValeRegistro> MovimentosVale => Set<MovimentoValeRegistro>();
+    public DbSet<AlteracaoAdiada> AlteracoesAdiadas => Set<AlteracaoAdiada>();
+    public DbSet<ValeTentativa> ValesTentativas => Set<ValeTentativa>();
     public DbSet<ProdutoRegistro> Produtos => Set<ProdutoRegistro>();
     public DbSet<ProdutoCodigoBarrasRegistro> ProdutosCodigosBarras => Set<ProdutoCodigoBarrasRegistro>();
     public DbSet<ProdutoLojaRegistro> ProdutosLojas => Set<ProdutoLojaRegistro>();
@@ -399,7 +404,22 @@ public class PdvDbContext(DbContextOptions<PdvDbContext> options) : DbContext(op
             e.HasKey(x => x.ComandoId);
         });
 
+        // F3-B46 (MD 4.4.12): a linha do pull adiada pelo evento local pendente do agregado; só a alteração mais nova.
+        modelBuilder.Entity<AlteracaoAdiada>(e =>
+        {
+            e.ToTable("alteracoes_adiadas", t => t.HasCheckConstraint("ck_alteracoes_adiadas_linha", "json_valid(linha)"));
+            e.HasKey(x => new { x.Tabela, x.RegistroId });
+        });
+
+        // F3-B46 (MD 4.4.16; D96, D227): os erros seguidos dos 4 dígitos de conferência por vale, neste caixa.
+        modelBuilder.Entity<ValeTentativa>(e =>
+        {
+            e.ToTable("vales_tentativas", t => t.HasCheckConstraint("ck_vales_tentativas_erros", "erros >= 0"));
+            e.HasKey(x => x.ValeId);
+        });
+
         ConfigurarCaixa(modelBuilder);
+        ConfigurarTrocasVales(modelBuilder);
         ConfigurarEspelhos(modelBuilder);
         AplicarConvencoes(modelBuilder);
     }
@@ -475,6 +495,69 @@ public class PdvDbContext(DbContextOptions<PdvDbContext> options) : DbContext(op
             });
             e.HasIndex(x => x.SessaoCaixaId).HasDatabaseName("ix_movimentos_vasilhame_sessao_caixa_id");
             e.HasOne<SessaoCaixaRegistro>().WithMany().HasForeignKey(x => x.SessaoCaixaId).HasConstraintName("fk_movimentos_vasilhame_sessao_caixa_id");
+        });
+    }
+
+    /// <summary>
+    /// Troca, itens da troca e movimentos do vale (MD 3.13, 4.3; F3-B46): os CHECKs da nuvem com a mesma expressão, a FK
+    /// só entre as tabelas de movimento (o item na troca) e os índices da nuvem, mais o <c>evento_id</c> do movimento do
+    /// vale (o "refletido" do saldo estimado, a purga e a linha adiada o procuram por ele). A unicidade do movimento por
+    /// pagamento (<c>uq_movimentos_vale_pagamento</c>) vale também aqui: o reenvio local não baixa o vale duas vezes.
+    /// </summary>
+    private static void ConfigurarTrocasVales(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<TrocaRegistro>(e =>
+        {
+            e.ToTable("trocas", t =>
+            {
+                t.HasCheckConstraint("ck_trocas_cancelada", "status <> 'cancelada' or cancelada_em is not null");
+                t.HasCheckConstraint("ck_trocas_erp", "origem = 'pdv' or (venda_origem_id is not null and resolucao <> 'troca_imediata')");
+                t.HasCheckConstraint("ck_trocas_origem", "origem in ('pdv','erp')");
+                t.HasCheckConstraint("ck_trocas_pdv", "origem = 'erp' or (terminal_id is not null and sessao_caixa_id is not null)");
+                t.HasCheckConstraint("ck_trocas_resolucao", "resolucao in ('troca_imediata','vale_troca','dinheiro')");
+                t.HasCheckConstraint("ck_trocas_status", "status in ('registrada','cancelada')");
+                t.HasCheckConstraint("ck_trocas_valor", "valor_total >= 0");
+                t.HasCheckConstraint("ck_trocas_venda_origem", "venda_origem_id is not null or sem_venda_origem");
+            });
+            e.Property(x => x.Origem).HasMaxLength(4);
+            e.Property(x => x.Motivo).HasMaxLength(255);
+            e.Property(x => x.Resolucao).HasMaxLength(14);
+            e.Property(x => x.Status).HasMaxLength(10);
+            e.Property(x => x.MotivoCancelamento).HasMaxLength(255);
+            e.HasIndex(x => x.VendaOrigemId).HasDatabaseName("ix_trocas_venda_origem_id");
+            e.HasIndex(x => x.SessaoCaixaId).HasDatabaseName("ix_trocas_sessao_caixa_id");
+        });
+
+        modelBuilder.Entity<ItemTrocaRegistro>(e =>
+        {
+            e.ToTable("itens_troca", t =>
+            {
+                t.HasCheckConstraint("ck_itens_troca_destino", "destino in ('estoque','avaria')");
+                t.HasCheckConstraint("ck_itens_troca_quantidade", "quantidade > 0");
+                t.HasCheckConstraint("ck_itens_troca_valores", "valor_unitario >= 0 and valor_total >= 0");
+            });
+            e.Property(x => x.Destino).HasMaxLength(8);
+            e.Property(x => x.Motivo).HasMaxLength(255);
+            e.HasIndex(x => new { x.TrocaId, x.Sequencia }).IsUnique().HasDatabaseName("uq_itens_troca_sequencia");
+            e.HasOne<TrocaRegistro>().WithMany().HasForeignKey(x => x.TrocaId).HasConstraintName("fk_itens_troca_troca_id");
+        });
+
+        modelBuilder.Entity<MovimentoValeRegistro>(e =>
+        {
+            e.ToTable("movimentos_vale", t =>
+            {
+                t.HasCheckConstraint(
+                    "ck_movimentos_vale_sinal",
+                    "(tipo not in ('emissao','estorno_utilizacao') or valor > 0) and (tipo <> 'utilizacao' or valor < 0)");
+                t.HasCheckConstraint(
+                    "ck_movimentos_vale_tipo", "tipo in ('emissao','utilizacao','estorno_utilizacao','cancelamento','expiracao','ajuste')");
+                t.HasCheckConstraint("ck_movimentos_vale_valor", "valor <> 0");
+            });
+            e.Property(x => x.Tipo).HasMaxLength(20);
+            e.HasIndex(x => x.ValeId).HasDatabaseName("ix_movimentos_vale_vale_id");
+            e.HasIndex(x => x.EventoId).HasDatabaseName("ix_movimentos_vale_evento_id");
+            e.HasIndex(x => new { x.PagamentoVendaId, x.Tipo }).IsUnique().HasFilter("pagamento_venda_id is not null")
+                .HasDatabaseName("uq_movimentos_vale_pagamento");
         });
     }
 

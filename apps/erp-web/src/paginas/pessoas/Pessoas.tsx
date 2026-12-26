@@ -55,6 +55,7 @@ import { semAmbiguidade } from '../../componentes/grade/decimal';
 import { Listagem, type ConfigListagem } from '../../componentes/listagem/Listagem';
 import { formatarDataHora } from '../../util/formato';
 import { NaoEncontrado } from '../Erros';
+import { ComodatoDaPessoa } from './ComodatoPessoa';
 
 export const ROTA_PESSOAS = '/pessoas';
 
@@ -747,8 +748,9 @@ export function FormularioPessoa() {
             <Stack>
               {p?.origem === 'pdv' && <Badge>Cadastrada no caixa</Badge>}
               <CadastrosCaixa cadastros={p?.cadastrosCaixa ?? []} />
+              {p && <ComodatoDaPessoa pessoaId={p.id} />}
               {emBreve(
-                'Crédito em aberto, últimas vendas, contas a receber/pagar e vasilhames chegam com as vendas e o financeiro.',
+                'Crédito em aberto, últimas vendas e contas a receber/pagar chegam com as vendas e o financeiro.',
               )}
             </Stack>
           ),

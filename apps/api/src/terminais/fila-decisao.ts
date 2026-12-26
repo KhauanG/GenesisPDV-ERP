@@ -163,8 +163,14 @@ export function resumoDoAgregado(
       );
     }
     case 'vasilhame.movimentado': {
+      // F3-B49: no crédito em vale, o código impresso (o do "Aplicar com novo código" vem no resultado) e o valor.
       const m = objeto(p.movimentos_vasilhame);
-      return partes('Devolução de cascos', texto(m?.quantidade) ? `${Number(m!.quantidade)} un.` : null);
+      const v = m?.destino === 'vale' && Array.isArray(p.vales) ? objeto(p.vales[0]) : null;
+      return partes(
+        v ? `Devolução de cascos em vale ${texto(v.codigo) ?? ''}`.trim() : 'Devolução de cascos',
+        texto(m?.quantidade) ? `${Number(m!.quantidade)} un.` : null,
+        v ? reais(v.valor_original) : null,
+      );
     }
     case 'vale.emitido': {
       // F3-B41: o código impresso é o que o cliente tem na mão (o do "Aplicar com novo código" vem no resultado).

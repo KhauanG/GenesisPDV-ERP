@@ -163,9 +163,12 @@ describe('os números por produto', () => {
         produtoNome: 'Lata 350 ml',
         unidade: 'UN',
         quantidade: '5.000',
+        // Sem troca no dia (F3-B50A): nada devolvido, os números de antes.
+        quantidadeDevolvida: '0.000',
         numVendas: 2,
         valorUnitarioMedio: '5.20',
         valorTotal: '26.00',
+        valorDevolvido: '0.00',
         custo: '15.00',
         lucro: '11.00',
         margem: '42.31',
@@ -196,6 +199,7 @@ describe('os números por produto', () => {
     expect(b.resumo).toEqual({
       produtos: 3,
       valorTotal: ESPERADO_CENTRO_10_11.total,
+      valorDevolvido: '0.00',
       custo: ESPERADO_CENTRO_10_11.custo,
       lucro: ESPERADO_CENTRO_10_11.lucro,
       margem: ESPERADO_CENTRO_10_11.lucroPct,
@@ -351,6 +355,7 @@ describe('as visões', () => {
     expect(vazio.resumo).toEqual({
       produtos: 0,
       valorTotal: '0.00',
+      valorDevolvido: '0.00',
       custo: '0.00',
       lucro: '0.00',
       margem: null,
@@ -420,6 +425,7 @@ describe('o lucro só com vendas.ver_lucro', () => {
     expect(b.resumo).toEqual({
       produtos: 3,
       valorTotal: '86.00',
+      valorDevolvido: '0.00',
       custo: null,
       lucro: null,
       margem: null,
@@ -476,14 +482,16 @@ describe('a exportação', () => {
       'Nº vendas',
       'Valor unitário médio',
       'Total',
+      'Quantidade devolvida',
+      'Devolvido',
       'Custo',
       'Lucro R$',
       'Margem %',
     ]);
-    expect(linhas.map((l) => [l[1], nCsv(l[3]), nCsv(l[6]), nCsv(l[8])])).toEqual([
-      ['Lata 350 ml', 5, 26, 11],
-      ['Fardo 12 latas', 1, 50, 10],
-      ['Gelo 5 kg', 1, 10, 6],
+    expect(linhas.map((l) => [l[1], nCsv(l[3]), nCsv(l[6]), nCsv(l[8]), nCsv(l[10])])).toEqual([
+      ['Lata 350 ml', 5, 26, 0, 11],
+      ['Fardo 12 latas', 1, 50, 0, 10],
+      ['Gelo 5 kg', 1, 10, 0, 6],
     ]);
     const menos = linhasCsv(
       (await exportar(admin, centro10({ visao: 'menos_vendidos', ordenar: 'valor_total:desc' }))).text,

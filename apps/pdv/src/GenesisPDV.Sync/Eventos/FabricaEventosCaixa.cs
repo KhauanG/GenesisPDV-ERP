@@ -203,18 +203,36 @@ public static class FabricaEventosCaixa
     /// <summary>
     /// <c>vasilhame.movimentado</c> (9.26), agregado <c>movimento_vasilhame</c>, depende da sessão e, com a pessoa do
     /// cadastro rápido deste caixa (<paramref name="pessoaLocal"/>; F3-B38), dela. <c>vales</c> e <c>movimentos_vale</c>
-    /// chegam com o vale (Fase 3) e vão vazios.
+    /// vão vazios, menos no destino <c>vale</c> (F3-B49): o vale-compra do crédito dos cascos (<paramref name="vale"/>,
+    /// o avulso: <c>origem_tipo = 'manual'</c>, sem origem, o cliente da devolução) e a emissão do valor original
+    /// (<paramref name="emissao"/>), com o <c>conferencia_hash</c> e nunca os 4 dígitos.
     /// </summary>
     /// <remarks>
-    /// A <c>baixa_comodato</c> (F3-B40) sai na <see cref="VersaoVasilhameComodato"/>; o caixa só a grava com o recurso da
-    /// nuvem (<c>RecursoNuvem.ComodatoR4</c>). Os outros destinos, na v1.
+    /// A <c>baixa_comodato</c> (F3-B40) e o <c>vale</c> (F3-B49) saem na <see cref="VersaoVasilhameComodato"/>; o caixa só
+    /// os grava com o recurso da nuvem (<c>RecursoNuvem.ComodatoR4</c>). A <c>entrada</c>, na v1.
     /// </remarks>
-    public static EventoParaOutbox VasilhameMovimentado(MovimentoVasilhameRegistro movimento, Guid eventoId, bool pessoaLocal = false)
+    public static EventoParaOutbox VasilhameMovimentado(
+        MovimentoVasilhameRegistro movimento, Guid eventoId, bool pessoaLocal = false, ValeRegistro? vale = null, MovimentoValeRegistro? emissao = null)
     {
         ArgumentNullException.ThrowIfNull(movimento);
         if (movimento.Destino == "baixa_comodato" && movimento.PessoaId is null)
         {
             throw new InvalidOperationException("A baixa do comodato exige a pessoa.");
+        }
+
+        var emVale = movimento.Destino == RepositorioCaixa.DestinoVasilhameVale;
+        if (emVale != (vale is not null) || emVale != (emissao is not null))
+        {
+            throw new InvalidOperationException("O vale e a emissão vão só no destino vale, e o destino vale exige os dois.");
+        }
+
+        if (emVale && (movimento.ValeId != vale!.Id || vale.OrigemTipo != RepositorioCaixa.OrigemValeAvulso || vale.OrigemId is not null
+                       || vale.Tipo != RepositorioCaixa.TipoValeAvulso || vale.PessoaId != movimento.PessoaId
+                       || emissao!.Tipo != TipoMovimentoVale.Emissao || emissao.ValeId != vale.Id || emissao.Valor != vale.ValorOriginal
+                       || emissao.VendaId is not null || emissao.PagamentoVendaId is not null || emissao.TrocaId is not null))
+        {
+            throw new InvalidOperationException(
+                "vasilhame.movimentado com vale: o vale-compra da devolução (manual, sem origem, o mesmo cliente) e a emissão do valor original.");
         }
 
         var payload = new JsonObject
@@ -234,8 +252,8 @@ public static class FabricaEventosCaixa
                 ["vale_id"] = F.Uuid(movimento.ValeId),
                 ["ocorrido_em"] = F.DataHora(movimento.OcorridoEm),
             },
-            ["vales"] = new JsonArray(),
-            ["movimentos_vale"] = new JsonArray(),
+            ["vales"] = emVale ? new JsonArray(FabricaEventosTroca.Vale(vale!)) : new JsonArray(),
+            ["movimentos_vale"] = emVale ? new JsonArray(FabricaEventosTroca.MovimentoVale(emissao!)) : new JsonArray(),
         };
         List<DependenciaOutbox> dependencias = [DependenciaOutbox.Sessao(movimento.SessaoCaixaId)];
         if (pessoaLocal && movimento.PessoaId is { } pessoa)
@@ -245,7 +263,7 @@ public static class FabricaEventosCaixa
 
         return Montar("vasilhame.movimentado", "movimento_vasilhame", movimento.Id, movimento.OcorridoEm, payload, eventoId,
             movimento.OperadorId, movimento.SessaoCaixaId, dependencias,
-            movimento.Destino == "baixa_comodato" ? VersaoVasilhameComodato : VersaoSchema);
+            movimento.Destino == "baixa_comodato" || emVale ? VersaoVasilhameComodato : VersaoSchema);
     }
 
     private static EventoParaOutbox MovimentoAvulso(

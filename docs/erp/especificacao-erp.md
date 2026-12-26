@@ -743,6 +743,12 @@ anterior e o card continua nesse mês; o ERP só manda `mes` quando o usuário e
 listagem de Vendas; na tabela por loja a inativa só aparece com venda no período; o estoque abaixo do mínimo e os PDVs
 continuam só com as lojas ativas.
 
+**F3-B50A (D221; README da API › decisão 275, README do ERP › decisão 122)**: as trocas registradas, pelo **dia
+operacional da troca** (o da sessão do caixa; na feita no ERP, o de `ocorrida_em` pelo corte da loja), dão o
+**Devolvido** do mês e o **Líquido** (total − devolvido), no detalhe do card "Vendas no mês" quando houve troca; a
+tabela por loja ganha **Devolvido hoje** e **Devolvido no mês**. A venda continua com o total cobrado (o total, a
+quantidade, o ticket médio e a série por dia não mudam).
+
 **Fase 1C (bloco C14; O11, padrão aplicado, roadmap D40)**: painel mínimo **Alertas críticos** (com `terminais.ver`):
 os alertas `critico` abertos das lojas filtradas e os da empresa (sem loja), com o total por tipo e os 10 mais
 recentes, cada um com o link ao detalhe do terminal (ERP 12.4–12.5), onde se reprocessa, descarta ou dá "Ciente". Só
@@ -4365,8 +4371,8 @@ stateDiagram-v2
 | Finalizar (ERP) | Numa transação: confirma o número reservado no rascunho (caixa 0 da loja, `numeracoes` `venda`, dono `nuvem`), grava `finalizada_em`/`dia_operacional`, gera `VENDA_ERP` (e `BAIXA_INSUMO`/componentes de kit) no estoque vinculado da loja com custo gravado, gera contas a receber (14.10) e grava a comissão prevista por item em `itens_venda.comissao_pct` e `itens_venda.valor_comissao` (não há tabela de comissões). Depois de finalizada, itens, valores, cliente e pagamentos ficam somente leitura (data de entrega, observações, modalidade e tipo do frete, volumes e transportadora continuam editáveis enquanto a venda não for cancelada nem tiver NF-e autorizada; o **valor do frete não**, porque entra no total; D247). Contas a receber só na Fase 4 (D111). Permissão: `vendas.editar`, ou `vendas.criar` no rascunho do próprio usuário (D244) |
 | Vendas do PDV | Chegam pelo evento `venda.finalizada` (sync 9.7: itens, complementos, pagamentos, parcelas, TEF, PIX, operador, vendedor, sessão); o **documento fiscal** chega em eventos próprios `nfce.*` (`nfce.autorizada`, `nfce.contingencia`, `nfce.rejeitada`, `nfce.cancelada`, sync 9.10–9.14), que atualizam `documentos_fiscais` e `vendas.status_fiscal`. São **somente leitura** no ERP. Se a venda referir cliente criado no caixa (`pessoa.criada_no_caixa`), aplica 7.2 (mescla por CPF/CNPJ via `pessoas_aliases`) |
 | Cancelar venda | Exige motivo (15–255 caracteres), `vendas.cancelar` e `vendas.ver` (a gravação devolve o detalhe). **Prevenção (venda de PDV, sync 10.4)**: antes de cancelar, o ERP consulta o terminal de origem em `terminais` — se o último heartbeat informou a venda em `terminais.vendas_cancelamento_pendente` (o PDV ainda não envia o campo), **bloqueia** ("o caixa já cancelou esta venda; aguarde a sincronização"), e bloqueia também quando o `venda.cancelada` do caixa já chegou e parou na fila (`eventos_recebidos` em `recebido`, `erro` ou `retido`: "resolva-o na aba Eventos com erro do terminal"); se o terminal está offline (`ultimo_contato_em` antigo) ou com `eventos_pendentes > 0`, **avisa** ("o caixa está offline com N eventos pendentes; um cancelamento feito lá ainda pode chegar") e exige confirmação. Venda com **NFC-e/NF-e autorizada**: só dentro do prazo legal de cancelamento (10.3.3; NF-e 24 h), e a nuvem envia o evento de cancelamento à SEFAZ [P6] (`documentos_fiscais_eventos`, `origem = 'erp'`) — sem autorização do evento, a venda não é cancelada. Fora do prazo: bloqueado, com orientação para devolução. Efeitos: `CANC_VENDA_*` no estoque, cancelamento/estorno das contas a receber (14.10), estorno de comissão, `cancelamento_origem = 'erp'`. **`vendas` não desce ao PDV** (modelo 6.2): o cancelamento chega ao terminal de origem pela **projeção de status das vendas** do fluxo `operacao` (sync 16.3, ajuste M13), que impede troca/reimpressão da venda cancelada |
-| Cancelamento de venda de sessão fechada | Pede a **forma de devolução ao cliente** (dinheiro do cofre → saída na conta corrente escolhida; estorno no cartão → informativo; vale compra → gera vale, a partir do anúncio da v3, na R4: emitido pelo caixa `00`, com os 4 dígitos mostrados uma vez, pelo total menos a parte paga com vale; D230) |
-| Cancelar venda do PDV na Fase 3 (F3-B11; D112, D113) | `GET /vendas/:id/cancelamento` (a prévia do modal) e `POST /vendas/:id/cancelar` (`vendas.cancelar`, motivo de 15 a 255). **Sessão ainda aberta: bloqueado** com "cancele no caixa" (D112: o dinheiro está na gaveta e o fechamento ficaria errado). **Sessão fechada** com valor: escolher a forma de devolução — dinheiro do cofre, estorno no cartão ou devolução por PIX (o vale aparece desabilitado até o anúncio da v3, na R4; F3-B50, D230) —, **só registrada** até a Fase 4 (na auditoria do cancelamento e no detalhe da venda; nenhum movimento de caixa nem conta corrente) (D113). Bloqueados também: venda com troca ("cancele a troca primeiro"), venda com documento fiscal (fase fiscal) e a venda que o caixa já cancelou e ainda não sincronizou. O caixa de origem offline ou com eventos pendentes pede o "Estou ciente"; o caixa abaixo do PDV 0.14.0 é só avisado de que não verá o cancelamento até atualizar. Efeitos: o estoque volta ao custo da venda (`CANC_VENDA_PDV`, os vazios conforme `pdv.cancelamento_devolve_vazios`), os pagamentos ficam `estornado`, `cancelamento_origem = 'erp'` e a projeção `vendas_status_pdv` desce ao caixa (sync 16.3). Na venda paga com vale, o valor em vale volta ao vale e a forma de devolução vale só para o resto; paga só com vale, não pede forma (D215; **implementado no F3-B42**: a prévia traz `valorVoltaAoVale` e `valorADevolver`, o modal mostra "R$ X voltam ao vale" e "Devolver R$ Y ao cliente", e a auditoria grava os dois; README da API › decisão 268, do ERP › decisão 120). A baixa interna também não pede forma de devolução (D235). A prévia avisa "recolher N cascos do cliente" na venda com comodato (F3-B39). README da API › decisão 229 |
+| Cancelamento de venda de sessão fechada | Pede a **forma de devolução ao cliente** (dinheiro do cofre → saída na conta corrente escolhida; estorno no cartão → informativo; vale compra → gera vale, a partir do anúncio da v3, na R4: emitido pelo caixa `00`, com os 4 dígitos mostrados uma vez, pelo total menos a parte paga com vale; D230; **implementado no F3-B50**: um `vale_compra` com `origem_tipo = 'venda'`, a validade por `pdv.vale_compra_validade_dias`, o cliente da venda ou o escolhido no modal, obrigatório acima de `pdv.vale_exige_cliente_acima`, a conferência conforme `pdv.vale_exige_conferencia`, o "Imprimir vale" pelo navegador; os dígitos nunca vão a log, auditoria nem outra tela; README da API › decisão 274, do ERP › decisão 121) |
+| Cancelar venda do PDV na Fase 3 (F3-B11; D112, D113) | `GET /vendas/:id/cancelamento` (a prévia do modal) e `POST /vendas/:id/cancelar` (`vendas.cancelar`, motivo de 15 a 255). **Sessão ainda aberta: bloqueado** com "cancele no caixa" (D112: o dinheiro está na gaveta e o fechamento ficaria errado). **Sessão fechada** com valor: escolher a forma de devolução — dinheiro do cofre, estorno no cartão ou devolução por PIX (o vale aparece desabilitado até o anúncio da v3, na R4, e emite o vale do caixa `00` depois dela; F3-B50, D230) —, **só registrada** até a Fase 4 (na auditoria do cancelamento e no detalhe da venda; nenhum movimento de caixa nem conta corrente) (D113). Bloqueados também: venda com troca ("cancele a troca primeiro"), venda com documento fiscal (fase fiscal) e a venda que o caixa já cancelou e ainda não sincronizou. O caixa de origem offline ou com eventos pendentes pede o "Estou ciente"; o caixa abaixo do PDV 0.14.0 é só avisado de que não verá o cancelamento até atualizar. Efeitos: o estoque volta ao custo da venda (`CANC_VENDA_PDV`, os vazios conforme `pdv.cancelamento_devolve_vazios`), os pagamentos ficam `estornado`, `cancelamento_origem = 'erp'` e a projeção `vendas_status_pdv` desce ao caixa (sync 16.3). Na venda paga com vale, o valor em vale volta ao vale e a forma de devolução vale só para o resto; paga só com vale, não pede forma (D215; **implementado no F3-B42**: a prévia traz `valorVoltaAoVale` e `valorADevolver`, o modal mostra "R$ X voltam ao vale" e "Devolver R$ Y ao cliente", e a auditoria grava os dois; README da API › decisão 268, do ERP › decisão 120). A baixa interna também não pede forma de devolução (D235). A prévia avisa "recolher N cascos do cliente" na venda com comodato (F3-B39). README da API › decisão 229 |
 | Cancelar venda do ERP (F3-B57, D248) | O mesmo endpoint: sem terminal nem sessão, `CANC_VENDA_ERP` e `ESTORNO_BAIXA_INSUMO`; pede a forma de devolução ao cliente quando o total é maior que zero, só registrada até a Fase 4 |
 | Devolução (Novo) | Seleciona itens/quantidades devolvidos de uma venda finalizada e grava uma **troca** com `trocas.origem = 'erp'` (abaixo); NF-e de devolução de venda com NF-e em P6 |
 | Emitir NF-e [P6] | Para vendas finalizadas tipo `venda`, ou tipo `pdv` **sem** documento fiscal (cliente pediu nota depois). Venda com NFC-e autorizada não pode receber NF-e (duplicidade). Validações: cliente com CPF/CNPJ e endereço completo, indicador de IE, "Bloqueia PF fora do estado", itens com NCM/CFOP/CST/origem, volumes se "Valida volumes NFe"; CFOP dentro/fora do estado escolhido pela UF do destinatário; transmissão pela API com o certificado A1 da loja; contingência SVC-AN/SVC-RS quando a SEFAZ autorizadora estiver fora. Situações: Processando → Autorizada / Rejeitada (mostra motivo; corrigir e reenviar com o mesmo número) / Denegada. Ações: DANFE, XML, e-mail ao cliente (e-mails com "recebe documentos"), **Carta de correção** (até 20 por nota, 15–1.000 caracteres), **Cancelar NF-e** |
@@ -4391,9 +4397,18 @@ com estas diferenças (modelo 3.13.1 e seed 7.3): `trocas.origem = 'erp'` (`erp`
 #### 15.4.4 Vales compra / créditos de cliente (Novo)
 
 **Rota**: `/vendas/vales` · **Permissão**: `vendas.ver`. Listagem de `vales` (modelo 3.13.2) gerados em trocas/devoluções
-(PDV ou ERP) e emissões avulsas: código (`VC` + 12 dígitos), tipo (`vale_troca`/`vale_compra`), cliente, loja de
-emissão, valor original, saldo (projeção de `movimentos_vale`), validade (emissão + `pdv.vale_compra_validade_dias`),
-situação (`ativo`, `utilizado`, `expirado`, `cancelado`) e, no detalhe `/vendas/vales/:id`, o extrato de `movimentos_vale`.
+(PDV ou ERP), no cancelamento pelo ERP e em emissões avulsas, pelas lojas permitidas **pela loja de emissão**: código
+(`VC` + 12 dígitos; o código inteiro lido acha o vale exato, um trecho filtra), tipo (`vale_troca`/`vale_compra`),
+cliente, loja de emissão e caixa, valor original, saldo (projeção de `movimentos_vale`), validade (emissão +
+`pdv.vale_compra_validade_dias`) e a **situação derivada** (D88): `ativo`, `vencido` com saldo (o saldo continua
+registrado; a nuvem não vence vale), `utilizado`, `saldo negativo` e `cancelado`; o rodapé soma o saldo em aberto (ativos e
+vencidos com saldo). No detalhe `/vendas/vales/:id`: a origem (a venda, com o link), "Conferência: Sim/Não" (os 4 dígitos
+e o resumo nunca saem da nuvem, D214), o extrato de `movimentos_vale` com o saldo depois de cada movimento, as reservas
+dos caixas online, os alertas do vale com o "Ciente" e o histórico. Acima da listagem, os `VALE_DESCONHECIDO` abertos
+(o caixa usou um vale que a nuvem ainda não tem), com o "Ciente". O detalhe também abre para a loja de um alerta do vale
+ou de um caixa que o movimentou (o vale vale em qualquer loja: o link do alerta no Dashboard leva até ele), só para ver e
+dar o "Ciente"; cancelar e liberar reserva ficam com a loja de emissão. **Implementado no F3-B50** (README da API ›
+decisão 274, do ERP › decisão 121).
 
 Regra de uso (a do **PDV 16.11 / sync 14.4**): online, o PDV confirma o saldo na nuvem e **reserva** o valor, pelas
 rotas `/sync/consultas/vales/*` (o ERP usa `/api/vales`), com os 4 dígitos conferidos na reserva (D214); offline, aceita qualquer vale **conhecido localmente**, ativo, dentro da validade e com saldo estimado suficiente — e recusa se
@@ -4402,12 +4417,28 @@ negativo e gera o alerta `VALE_SALDO_NEGATIVO`. O **Ciente** dos alertas de vale
 rotas existem desde o F3-B45 (README da API › decisão 271): a conferência recusada na reserva aparece na Auditoria como
 **Conferência do vale recusada** (`vale_conferencia_recusada`, o vale e o motivo, nunca os dígitos) e a busca de vendas
 pelo CPF do cliente no caixa, como **Consulta de vendas do cliente** (`consulta_cliente`, com o documento mascarado); os
-links das linhas de `vales` e `trocas` na tela de Auditoria são do F3-B50.
+links das linhas de `vales` e `trocas` na tela de Auditoria chegaram no F3-B50 (a troca abre a página própria,
+`/vendas/trocas/:id`, que também aparece no bloco "Trocas" do detalhe da venda).
 
 **Cancelar vale** (`vendas.cancelar` + motivo): grava `movimentos_vale` `tipo = 'cancelamento'` (zera o saldo),
 `vales.status = 'cancelado'` e as colunas de cancelamento; o vale cancelado desce aos PDVs (fluxo `pessoas`). Se um
-caixa offline ainda o utilizar depois, a nuvem aplica e gera o alerta `VALE_INVALIDO_UTILIZADO` (sync 14.4). **Liberar reserva** (`vendas.cancelar` + motivo) solta a
-reserva presa de um caixa parado, com auditoria.
+caixa offline ainda o utilizar depois, a nuvem aplica e gera o alerta `VALE_INVALIDO_UTILIZADO` (sync 14.4). As reservas
+ativas são liberadas junto. O vale com **saldo negativo não se cancela** (zeraria a dívida sem conferência): o alerta se
+resolve com o "Ciente". Com uma **reserva em uso** (o caixa já gravou o pagamento com o vale e a venda ainda não chegou)
+o cancelamento é recusado com o valor e o caixa: esse valor já foi gasto, e cancelar o saldo inteiro deixaria o vale
+negativo quando a venda chegasse (um alerta de uso duplo falso, e o avulso "com o saldo" pago em dobro). Espera-se o
+caixa sincronizar (aí o cancelamento lança só o resto) ou libera-se a reserva antes, de propósito. A venda paga com um
+vale que depois foi cancelado, quando cancelada pelo ERP, não devolve a parte do vale a ele (nenhum caixa o aceita
+mais): ela entra no valor a devolver ao cliente. O cancelamento feito no caixa emissor sem internet depois do
+cancelamento pelo ERP é aceito sem novo movimento. **Liberar reserva** (`vendas.cancelar` + motivo) solta a reserva presa de um caixa parado, com
+auditoria.
+
+**Alertas de vale e de troca** (D231): `VALE_SALDO_NEGATIVO`, `VALE_INVALIDO_UTILIZADO` e
+`CANCELAMENTO_DE_VENDA_COM_TROCA` são críticos no painel do Dashboard para quem tem `vendas.ver`, com o link ao vale ou à
+venda (os dos terminais continuam com `terminais.ver`); os demais alertas de troca são avisos no detalhe da venda. O
+"Ciente" é de quem tem `vendas.cancelar`, pede o que foi conferido e fica na auditoria; o `VALE_SALDO_NEGATIVO` também fecha
+sozinho quando o saldo volta a zero ou mais. Na ficha da pessoa, os cascos em comodato e o extrato (F3-B39, aba "Vendas e
+Financeiro").
 
 **Entidades (Vendas)** (modelo 3.11, 3.13, 3.14): `vendas`, `itens_venda`, `itens_venda_complementos`,
 `pagamentos_venda`, `parcelas_venda`, `transacoes_tef`, `cobrancas_pix`, `documentos_fiscais`,
@@ -4785,6 +4816,10 @@ tipo de estoque nem a variação, então o link de cada linha do produto abre a 
 > Ano 1 × Ano 2 em **linhas** por dia e por semana e em **colunas lado a lado** por mês e por hora, com a legenda; sai na
 > impressão e no PDF. Sem paginação (até 366 linhas). No Excel, as linhas na ordem da tela, sem a linha de totais.
 > **Diferenças com o Nuvem3:** a Variação %, o dia da semana dos dois anos e a semana ISO; as Lojas em multisseleção.
+> **Trocas (F3-B50A, D221; README da API › decisão 275):** cada período ganha **Devolvido** e **Líquido** (total −
+> devolvido) de cada ano, depois da Variação % (tela, cards, totais e Excel): a troca entra no período do **dia
+> operacional da troca** (por hora, na hora local dela), e a venda original continua com o total; a variação e o
+> gráfico são do total vendido.
 
 ### 16.11 Produtos x Clientes
 
@@ -4808,7 +4843,11 @@ Valor. Ação: **Visualizar Venda**.
 > somar quantidades de unidades diferentes). **O CPF/CNPJ do cliente não aparece**, na tela nem no Excel. No Excel,
 > também o código do cliente, o dia operacional, o código do produto, o combo e a unidade. **Diferenças com o Nuvem3:**
 > paginação 20/25/35/50 (a lista inteira sai no Excel), Loja e Caixa novos, as Lojas em multisseleção, o combo ao lado e
-> a venda só com o CPF da nota fora. **Desde o F3-B50A (D221)**, líquido do devolvido no período da troca.
+> a venda só com o CPF da nota fora. **Trocas (F3-B50A, D221; README da API › decisão 275):** o item devolvido numa
+> troca registrada do período entra como linha **"Devolução (troca N)"** (coluna **Tipo**), no **dia operacional da
+> troca**, com a quantidade e o valor negativos, o link da venda de origem (quando há) e o cliente da venda de origem,
+> senão o da troca (a troca sem cliente cadastrado fica fora); o Valor total é o líquido, e o card **Devolvido** soma o
+> que voltou. No Excel, as colunas "Tipo" e "Troca" no fim.
 
 ### 16.12 Produtos x Vendedor
 
@@ -4855,7 +4894,12 @@ Totais por vendedor **(Novo)**.
 > preço alterado no caixa nem etiqueta de balança por valor (com o preço alterado, o Não mostra o preço da regra, maior
 > ou menor que o cobrado; na etiqueta por valor, e no combo e na embalagem, pode diferir em centavos); nos dois, o custo
 > pode diferir em centavos (o custo do item é dividido pela quantidade com 4 casas), e a nota diz isso quando o custo
-> aparece. **Desde o F3-B50A (D221)**, líquido do devolvido no período da troca (o produto só devolvido sai negativo).
+> aparece. **Trocas (F3-B50A, D221; README da API › decisão 275):** as trocas registradas do período, pelo **dia
+> operacional da troca** (não o da venda), abatem a quantidade, o total, o custo e o lucro de cada produto, e as colunas
+> **Quantidade devolvida** e **Devolvido** (depois do Total, na tela e no Excel) mostram o que voltou. O custo devolvido é
+> o da entrada no estoque (zero no produzido e no complemento: os insumos não voltam, e o custo da venda fica inteiro).
+> O produto devolvido e não vendido no período aparece com os valores negativos (Nº vendas 0, valor unitário médio
+> "—"); o valor unitário médio é o do vendido. Os "Não vendidos" excluem o produto com troca no período.
 
 ### 16.14 Recibos x Cupons
 
@@ -4900,9 +4944,18 @@ Totais por vendedor **(Novo)**.
 > venda paga em mais de uma forma entra em cada uma com o valor pago nela, e as demais somas ficam "—"; com a Forma de
 > pagamento filtrada, só ela vira grupo (o "Ver vendas" soma o mesmo que a linha). "Detalhes da
 > venda" é o link do número para o detalhe da venda (15.4.1), só com `vendas.ver`, sem modal novo e sem o documento
-> fiscal. **Tipo "Trocas" e "Devolvido" (F3-B50A, D221; até lá, ausentes):** o Tipo lista
-> uma linha por troca registrada no período, com a venda de origem, a resolução, o valor devolvido e os totais à parte; no Tipo
-> "Vendas", o período ganha o "Devolvido" e o líquido (vendas − devolvido). **Diferenças com o Nuvem3:** sem a expansão do
+> fiscal. **Tipo "Trocas" e "Devolvido" (F3-B50A, D221; README da API › decisão 275, README do ERP › decisão 122):** o
+> Tipo **"Trocas"** lista uma linha por troca registrada (a cancelada fica fora), do caixa ou do ERP, pelo **dia
+> operacional da troca** (o da sessão do caixa; na feita no ERP, o de `ocorrida_em` pelo corte da loja), com Loja,
+> Caixa, Troca, Origem, Cliente (o da venda de origem, senão o da troca), Dia operacional, Data/hora, Usuário, Venda de
+> origem (o link; "Sem venda de origem" na troca registrada sem origem; "Venda ainda não sincronizada" na troca de uma
+> venda de outro caixa que ainda não chegou à nuvem, sem link), Resolução, Motivo, Itens, Custo da entrada* e Valor
+> devolvido; os cards à
+> parte (Qtd trocas, Devolvido e Custo da entrada*); tela e Excel com as mesmas colunas. Só por linha: o "Agrupado por"
+> e a Forma de pagamento não se aplicam (ficam desabilitados). Com o filtro Produto, as trocas que devolveram o
+> produto, com todos os itens; o Vendedor é o da venda de origem. No Tipo **"Vendas"**, sem a forma de pagamento, os
+> cards ganham **Devolvido** (as trocas do período) e **Líquido** (total − devolvido): cada venda continua com o total
+> cobrado, e o dia da venda original nunca muda. **Diferenças com o Nuvem3:** sem a expansão do
 > grupo. **Diferença com a listagem de Vendas (15.4):** ela conta as canceladas na quantidade; os números conferem com
 > ela filtrando a situação "Finalizada".
 
@@ -4929,7 +4982,8 @@ abatido do dinheiro.
 > (horizontal, SVG próprio, sem biblioteca nova) mostra o Total de cada forma, do maior para o menor, acima da tabela;
 > sai na impressão e no PDF. Sem paginação (as formas são poucas). No Excel, as formas na ordem da tela, sem a linha de
 > Total geral (a planilha soma). **Diferenças com o Nuvem3:** Vendas, Ticket médio, Taxa estimada e Líquido estimado
-> novos; as Lojas em multisseleção.
+> novos; as Lojas em multisseleção. **Trocas (F3-B50A, D221):** não abatem aqui (o relatório mostra o que foi recebido
+> em cada forma); a nota explica, e o devolvido e o líquido estão no Vendas geral.
 
 ### 16.17 Curva ABC (Novo)
 
@@ -4956,8 +5010,10 @@ exigem `vendas.ver_lucro`). Menu: Relatórios › Vendas › Curva ABC.
   **finalizadas**, pelo dia operacional, e os itens não cancelados; **faturamento** = Σ do valor do item com os descontos
   e os acréscimos rateados da venda; **quantidade** = Σ das quantidades; **lucro bruto** = Σ do valor dos itens com custo
   gravado − Σ do custo deles (o custo gravado na venda, não o atual; arredondado só na soma), "—" sem item com custo. O
-  **combo** aparece pelos produtos de dentro dele (REL-Q1 ★(A)). Desde o F3-B50A (D221), líquido do devolvido no período da
-  troca; o produto com valor negativo fica em C, fora do 100%.
+  **combo** aparece pelos produtos de dentro dele (REL-Q1 ★(A)). **Trocas (F3-B50A, D221; README da API › decisão 275):**
+  a quantidade, o faturamento e o lucro saem líquidos das trocas registradas do período (pelo dia operacional da troca),
+  com a coluna **Devolvido** (no fim, na tela e no Excel), o card e o total; o produto só devolvido, com valor negativo,
+  fica em C, fora do 100% (como o de lucro negativo).
 - **Classificação:** do maior valor para o menor; no **empate, o código** do produto; o % de cada produto e o %
   acumulado (até ele, inclusive) sobre a soma dos valores positivos, com 2 casas; a classe pelo **acumulado anterior** ao
   produto: A enquanto for menor que o corte A, B enquanto for menor que o corte B, C depois. O produto que cruza o

@@ -83,7 +83,9 @@ public static class LayoutsCaixa
         // pelo menos um espaço antes — no 80 mm, sempre na prática; senão (58 mm, valor grande) um valor por linha. Nenhum
         // valor é partido no meio nem encosta no vizinho.
         var largura = (p.Colunas - 3) / 3;
+        // A forma preenchida pelo sistema (o vale, F3-B46) só sai no relatório com o calculado: o cego não a mostra.
         var valores = conferido.Formas
+            .Where(f => imprimeCalculado || !f.PreenchidoAutomatico)
             .Select(f => (f.Apurada.Forma.Descricao, Calculado: NumeroBr.Dinheiro(f.Apurada.Calculado), Contado: NumeroBr.Dinheiro(f.Digitado), Diferenca: NumeroBr.Dinheiro(f.Diferenca)))
             .ToList();
         var titulos = ("Calculado".PadLeft(largura) + "Contado".PadLeft(largura) + "Diferença".PadLeft(largura)).TrimStart();
@@ -117,7 +119,7 @@ public static class LayoutsCaixa
             }
         }
 
-        p.Colunado("Total contado:", NumeroBr.Dinheiro(conferido.TotalDigitado));
+        p.Colunado("Total contado:", NumeroBr.Dinheiro(imprimeCalculado ? conferido.TotalDigitado : conferido.TotalContadoPeloOperador));
         if (imprimeCalculado)
         {
             p.Colunado("Total calculado:", NumeroBr.Dinheiro(conferido.TotalCalculado));
@@ -136,6 +138,18 @@ public static class LayoutsCaixa
         p.Colunado("Vendas canceladas:", $"{r.QtdCanceladas}  R$ {NumeroBr.Dinheiro(r.TotalCanceladas)}");
         p.Colunado("Itens cancelados:", $"{r.QtdItensCancelados}  R$ {NumeroBr.Dinheiro(r.TotalItensCancelados)}");
         p.Colunado("Descontos:", $"R$ {NumeroBr.Dinheiro(r.TotalDescontos)} ({r.QtdLiberacoes} liberados)");
+        if (r.QtdTrocas > 0)
+        {
+            // F3-B47: o vale da troca imediata conta uma vez, pelo restante impresso.
+            p.Colunado("Trocas:", r.QtdTrocas.ToString(NumeroBr.Cultura));
+        }
+
+        if (r.QtdTrocas > 0 || r.TotalValesEmitidos != 0m)
+        {
+            // F3-B48: com o vale avulso (F11 › C); o cancelado na sessão sai da soma.
+            p.Colunado("Vales emitidos:", $"R$ {NumeroBr.Dinheiro(r.TotalValesEmitidos)}");
+        }
+
         var movimentos = dados.Linhas.Where(m => m.Tipo is TipoMovimentoCaixa.Sangria or TipoMovimentoCaixa.Reforco).ToList();
         if (movimentos.Count > 0)
         {
@@ -309,6 +323,16 @@ public static class LayoutsCaixa
         p.Colunado("Vendas canceladas:", $"{r.QtdCanceladas}  R$ {NumeroBr.Dinheiro(r.TotalCanceladas)}");
         p.Colunado("Itens cancelados:", $"{r.QtdItensCancelados}  R$ {NumeroBr.Dinheiro(r.TotalItensCancelados)}");
         p.Colunado("Descontos:", $"R$ {NumeroBr.Dinheiro(r.TotalDescontos)}");
+        if (r.QtdTrocas > 0)
+        {
+            p.Colunado("Trocas:", r.QtdTrocas.ToString(NumeroBr.Cultura));
+        }
+
+        if (r.QtdTrocas > 0 || r.TotalValesEmitidos != 0m)
+        {
+            p.Colunado("Vales emitidos:", $"R$ {NumeroBr.Dinheiro(r.TotalValesEmitidos)}");
+        }
+
         p.Colunado("Sangrias:", r.ValoresOcultos ? r.QtdSangrias.ToString(NumeroBr.Cultura) : $"{r.QtdSangrias}  R$ {NumeroBr.Dinheiro(r.TotalSangrias)}");
         p.Colunado("Reforços:", r.ValoresOcultos ? r.QtdReforcos.ToString(NumeroBr.Cultura) : $"{r.QtdReforcos}  R$ {NumeroBr.Dinheiro(r.TotalReforcos)}");
         if (r.QtdMovimentosCancelados > 0)

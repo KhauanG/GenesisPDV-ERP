@@ -33,14 +33,16 @@ public static class PurgaJanelas
     /// <summary>
     /// Vales fora da janela (D90): sem mudança há mais de 90 dias e não utilizáveis — vencidos há mais de 90 dias,
     /// zerados (ou negativos, D89), usados, expirados ou cancelados. Ficam sempre o vale emitido aqui e ainda não
-    /// confirmado pela nuvem (<c>criado_localmente</c>, MD 4.2), o que está numa venda em curso e o de um evento ainda a
-    /// subir. "Hoje" é a data no fuso da empresa, como o <c>hojeNaEmpresa</c> da API. Devolve quantos saíram.
+    /// confirmado pela nuvem (<c>criado_localmente</c>, MD 4.2), o que está numa venda em curso, o de um evento ainda a
+    /// subir e, desde o F3-B46, o que tem movimento local ainda não refletido ou a linha adiada (<see cref="SeguraValeSql"/>).
+    /// "Hoje" é a data no fuso da empresa, como o <c>hojeNaEmpresa</c> da API. Devolve quantos saíram.
     /// </summary>
     public static async Task<int> PurgarValesAsync(SqliteConnection conexao, SqliteTransaction? tx, DateTimeOffset agora, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(conexao);
         var fuso = DiaOperacional.ObterFuso(await FusoDaEmpresaAsync(conexao, tx, ct));
         var hoje = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(agora, fuso).DateTime);
+        var segura = await SeguraValeSql(conexao, tx, ct);
         await using var cmd = conexao.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = $"""
@@ -51,6 +53,7 @@ public static class PurgaJanelas
                and not exists (select 1 from pagamentos_venda p join vendas v on v.id = p.venda_id
                                 where p.vale_id = vales.id and v.status not in ('finalizada', 'cancelada'))
                and not exists (select 1 from eventos_saida e where e.status in ({EmCurso}) and e.agregado_id = vales.id)
+               {segura}
             """;
         cmd.Parameters.AddWithValue("$limite", DataHoraUtcTexto.Formatar(agora.AddDays(-DiasJanela)));
         cmd.Parameters.AddWithValue("$validade_minima", hoje.AddDays(-DiasJanela).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
@@ -80,6 +83,7 @@ public static class PurgaJanelas
     public static async Task<int> DescartarCopiaAsync(SqliteConnection conexao, SqliteTransaction? tx, string tabela, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(conexao);
+        var segura = tabela == "vales" ? await SeguraValeSql(conexao, tx, ct) : string.Empty;
         await using var cmd = conexao.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = tabela switch
@@ -90,11 +94,44 @@ public static class PurgaJanelas
                    and not exists (select 1 from pagamentos_venda p join vendas v on v.id = p.venda_id
                                     where p.vale_id = vales.id and v.status not in ('finalizada', 'cancelada'))
                    and not exists (select 1 from eventos_saida e where e.status in ({EmCurso}) and e.agregado_id = vales.id)
+                   {segura}
                 """,
             "vendas_status_pdv" => "delete from vendas_status_pdv where criado_localmente = 0",
             _ => throw new ArgumentOutOfRangeException(nameof(tabela), tabela, "Tabela sem janela por tempo."),
         };
         return await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    /// <summary>
+    /// O que segura o vale além do evento em curso (F3-B46; README › decisão 132): um movimento de <c>movimentos_vale</c>
+    /// cujo evento ainda não está refletido pela regra da MD 4.5 (não confirmado e não descartado no ERP, ou confirmado
+    /// com a linha do vale ainda sem a versão dele e o cursor de <c>pessoas</c> antes do fim dele) — o caixa parado além da
+    /// janela com a venda em vale ainda na fila não perde o vale nem o desconto do saldo — e a linha de <c>vales</c> adiada
+    /// (MD 4.4.12: nunca sai sem ser aplicada). Vazio no banco de uma versão anterior, sem as tabelas (o aplicador também
+    /// roda sobre ele nos testes de compatibilidade).
+    /// </summary>
+    private static async Task<string> SeguraValeSql(SqliteConnection conexao, SqliteTransaction? tx, CancellationToken ct)
+    {
+        await using var cmd = conexao.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "select count(*) from sqlite_master where type = 'table' and name in ('movimentos_vale', 'alteracoes_adiadas')";
+        if (Convert.ToInt64(await cmd.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture) < 2)
+        {
+            return string.Empty;
+        }
+
+        // O descartado no ERP (`resultado.descartado = true`) deixa de contar; o CASE garante que o json_extract só roda no
+        // texto válido (o resultado vem da nuvem).
+        return $"""
+            and not exists (select 1 from movimentos_vale m join eventos_saida e on e.id = m.evento_id
+                             where m.vale_id = vales.id
+                               and coalesce(case when json_valid(e.resultado) then json_extract(e.resultado, '$.descartado') end, 0) <> 1
+                               and (e.status <> '{StatusEventoSaida.Confirmado}'
+                                    or ((e.versao_nuvem is null or vales.versao <= e.versao_nuvem)
+                                        and (e.versao_nuvem_fim is null
+                                             or coalesce((select s.cursor from estado_sincronizacao s where s.fluxo = 'pessoas'), 0) < e.versao_nuvem_fim))))
+               and not exists (select 1 from alteracoes_adiadas a where a.tabela = 'vales' and a.registro_id = vales.id)
+            """;
     }
 
     private static async Task<string?> FusoDaEmpresaAsync(SqliteConnection conexao, SqliteTransaction? tx, CancellationToken ct)

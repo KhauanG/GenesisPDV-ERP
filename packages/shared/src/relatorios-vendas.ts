@@ -172,12 +172,17 @@ export const ROTULOS_AGRUPAMENTO_VENDAS_GERAL: Record<AgrupamentoVendasGeral, st
   forma_pagamento: 'Forma de pagamento',
 };
 
-/** Tipo (ERP 16.15): as vendas que contam ou só as canceladas. Sem "Trocas" (D131: as trocas são do F3-B43). */
-export const TIPOS_VENDAS_GERAL = ['vendas', 'canceladas'] as const;
+/**
+ * Tipo (ERP 16.15): as vendas que contam, só as canceladas ou as **trocas** (F3-B50A; D221): uma linha por troca
+ * registrada (não cancelada), do caixa ou do ERP, pelo dia operacional da troca, com os totais à parte, como as
+ * canceladas. As trocas só na visão por linha (sem "Agrupado por") e sem o filtro de forma de pagamento.
+ */
+export const TIPOS_VENDAS_GERAL = ['vendas', 'canceladas', 'trocas'] as const;
 export type TipoVendasGeral = (typeof TIPOS_VENDAS_GERAL)[number];
 export const ROTULOS_TIPO_VENDAS_GERAL: Record<TipoVendasGeral, string> = {
   vendas: 'Vendas',
   canceladas: 'Canceladas',
+  trocas: 'Trocas',
 };
 
 /** Ordenações da visão por venda (`agruparPor=nenhum`); o desempate é sempre a data, a hora e o id. */
@@ -210,6 +215,18 @@ export const ORDENACOES_VENDAS_GERAL_AGRUPADO = [
 ] as const;
 /** As ordenações que leem o custo da venda (exigem `vendas.ver_lucro`: 403 sem ela). */
 export const ORDENACOES_VENDAS_GERAL_LUCRO: readonly string[] = ['custo', 'lucro', 'lucro_pct'];
+/**
+ * Ordenações do Tipo "Trocas" (F3-B50A): a data (o dia operacional da troca e a hora), o número da troca, a loja e o
+ * caixa, o cliente, o operador e o valor devolvido (`total`); o desempate é sempre a data, a hora e o id.
+ */
+export const ORDENACOES_VENDAS_GERAL_TROCAS = [
+  'data',
+  'numero',
+  'loja',
+  'cliente',
+  'usuario',
+  'total',
+] as const;
 
 const uuidOpcionalVendas = z.preprocess(vazioIndefinido, z.uuid().optional());
 
@@ -275,10 +292,14 @@ type EntradaRegrasVendasGeral = Parameters<typeof regrasFiltrosVendas>[0] & {
   formaPagamentoId?: string | undefined;
   somenteForma?: boolean;
   agruparPor?: AgrupamentoVendasGeral;
+  tipo?: TipoVendasGeral;
   ordenar?: string | undefined;
 };
 
-/** As regras comuns mais as do Vendas geral: os pares que se excluem, a forma exigida e a ordenação da visão. */
+/**
+ * As regras comuns mais as do Vendas geral: os pares que se excluem, a forma exigida, a ordenação da visão e, no Tipo
+ * "Trocas", a visão por linha sem a forma de pagamento.
+ */
 function regrasVendasGeral(v: EntradaRegrasVendasGeral, ctx: z.RefinementCtx): void {
   regrasFiltrosVendas(v, ctx);
   if (v.vendedorId && v.semVendedor)
@@ -291,10 +312,26 @@ function regrasVendasGeral(v: EntradaRegrasVendasGeral, ctx: z.RefinementCtx): v
       path: ['somenteForma'],
       message: 'Escolha a forma de pagamento para "Somente a forma selecionada"',
     });
+  const trocas = v.tipo === 'trocas';
+  if (trocas && (v.agruparPor ?? 'nenhum') !== 'nenhum')
+    ctx.addIssue({
+      code: 'custom',
+      path: ['agruparPor'],
+      message: 'As trocas saem uma por linha, sem "Agrupado por"',
+    });
+  if (trocas && v.formaPagamentoId)
+    ctx.addIssue({
+      code: 'custom',
+      path: ['formaPagamentoId'],
+      message: 'A forma de pagamento não se aplica às trocas',
+    });
   if (v.ordenar) {
     const campo = v.ordenar.split(':')[0]!;
-    const validos: readonly string[] =
-      (v.agruparPor ?? 'nenhum') === 'nenhum' ? ORDENACOES_VENDAS_GERAL : ORDENACOES_VENDAS_GERAL_AGRUPADO;
+    const validos: readonly string[] = trocas
+      ? ORDENACOES_VENDAS_GERAL_TROCAS
+      : (v.agruparPor ?? 'nenhum') === 'nenhum'
+        ? ORDENACOES_VENDAS_GERAL
+        : ORDENACOES_VENDAS_GERAL_AGRUPADO;
     if (!validos.includes(campo))
       ctx.addIssue({ code: 'custom', path: ['ordenar'], message: `Use um de: ${validos.join(', ')}` });
   }
@@ -354,6 +391,67 @@ export interface LinhaVendaGeral {
 }
 
 /**
+ * Uma troca do Tipo "Trocas" do Vendas geral (F3-B50A; D221): a troca registrada (não cancelada), do caixa ou do ERP,
+ * no **dia operacional da troca** (o da sessão do caixa; na feita no ERP, o de `ocorrida_em` pelo corte da loja). O
+ * valor devolvido é a regra da devolução (Σ `itens_troca.valor_total`); o custo é o da entrada no estoque (o produzido e
+ * o complemento não devolvem os insumos: custo zero), nulo sem `vendas.ver_lucro`.
+ */
+export interface LinhaTrocaVendaGeral {
+  id: string;
+  /** O número da troca na nuvem (`trocas.codigo`). */
+  codigo: number;
+  origem: 'pdv' | 'erp';
+  lojaId: string;
+  lojaCodigo: number;
+  lojaNome: string;
+  lojaTreino: boolean;
+  /** O fuso da loja: a Data/Hora sai nele. */
+  lojaFuso: string;
+  numeroCaixa: number;
+  /** O cliente da venda de origem, senão o da troca; nulo sem cliente cadastrado. */
+  clienteId: string | null;
+  /** O nome do cliente, ou "Consumidor". */
+  clienteNome: string;
+  /**
+   * A venda de origem (`trocas.venda_origem_id`): nula só na troca registrada sem venda de origem (`semVendaOrigem`).
+   * O número fica nulo também enquanto a venda, de outro terminal, ainda não chegou à nuvem (F3-B44): a tela e o arquivo
+   * mostram então "Venda ainda não sincronizada" (`textoVendaOrigemTroca`), sem link.
+   */
+  vendaOrigemId: string | null;
+  vendaOrigemNumero: string | null;
+  /** A troca registrada sem venda de origem (`trocas.sem_venda_origem`, D92): "Sem venda de origem". */
+  semVendaOrigem: boolean;
+  diaOperacional: string;
+  /** `ocorrida_em` (ISO, UTC). */
+  ocorridaEm: string;
+  operadorNome: string | null;
+  resolucao: 'vale_troca' | 'troca_imediata' | 'dinheiro';
+  motivo: string;
+  /** Os itens devolvidos (linhas de `itens_troca`). */
+  itens: number;
+  /** Σ `itens_troca.valor_total`, 2 casas. */
+  valorDevolvido: string;
+  /** O custo da entrada no estoque (2 casas); nulo sem `vendas.ver_lucro`. */
+  custo: string | null;
+}
+
+export const TEXTO_SEM_VENDA_ORIGEM = 'Sem venda de origem';
+export const TEXTO_VENDA_ORIGEM_NAO_SINCRONIZADA = 'Venda ainda não sincronizada';
+
+/**
+ * O texto da "Venda de origem" do Tipo "Trocas" (tela e arquivo iguais): o número da venda; "Sem venda de origem" só na
+ * troca registrada sem origem (F3-Q21, ERP 16.15); "Venda ainda não sincronizada" na troca que cita uma venda que a
+ * nuvem ainda não recebeu (de outro terminal, F3-B44), para o relatório não afirmar que a troca não tem origem.
+ */
+export function textoVendaOrigemTroca(t: {
+  semVendaOrigem: boolean;
+  vendaOrigemNumero: string | null;
+}): string {
+  if (t.vendaOrigemNumero !== null) return t.vendaOrigemNumero;
+  return t.semVendaOrigem ? TEXTO_SEM_VENDA_ORIGEM : TEXTO_VENDA_ORIGEM_NAO_SINCRONIZADA;
+}
+
+/**
  * Uma linha do agrupado: o grupo (`chave` estável e `rotulo` para mostrar), as somas e os `filtros` que o "Ver vendas"
  * acrescenta aos da tela (com `agruparPor=nenhum`) para listar as vendas do grupo. No agrupado por **Forma de
  * pagamento**, a venda entra em cada forma que usou com o valor pago nela (`total` = Σ dos pagamentos da forma), e as
@@ -373,7 +471,10 @@ export interface LinhaGrupoVendaGeral {
   filtros: Record<string, string>;
 }
 
-/** Os cards do período inteiro (não da página). */
+/**
+ * Os cards do período inteiro (não da página). No Tipo "Trocas" (F3-B50A), `quantidade` = as trocas, `total` = o valor
+ * devolvido e `custo` = o custo da entrada; o subtotal, os acréscimos e os descontos ficam zerados e o resto nulo.
+ */
 export interface ResumoVendasGeral {
   quantidade: number;
   subtotal: string;
@@ -390,6 +491,14 @@ export interface ResumoVendasGeral {
   semCusto: number | null;
   /** Vendas com custo gravado zero (o lucro delas está inflado); nulo sem `vendas.ver_lucro`. */
   custoZero: number | null;
+  /**
+   * F3-B50A (D221): no Tipo "Vendas", o valor devolvido pelas trocas do período (pelo dia operacional da troca, com os
+   * filtros que se aplicam a ela), as trocas e o total líquido = total − devolvido (a venda continua com o total
+   * cobrado). Nulos no Tipo "Canceladas", com o filtro de forma de pagamento (a troca não tem forma) e no Tipo "Trocas".
+   */
+  devolvido: string | null;
+  trocas: number | null;
+  liquido: string | null;
 }
 
 interface RespostaVendasGeralBase {
@@ -406,11 +515,17 @@ interface RespostaVendasGeralBase {
 }
 
 export type RespostaVendasGeral =
-  | (RespostaVendasGeralBase & { agruparPor: 'nenhum'; itens: LinhaVendaGeral[] })
   | (RespostaVendasGeralBase & {
+      tipo: Exclude<TipoVendasGeral, 'trocas'>;
+      agruparPor: 'nenhum';
+      itens: LinhaVendaGeral[];
+    })
+  | (RespostaVendasGeralBase & {
+      tipo: Exclude<TipoVendasGeral, 'trocas'>;
       agruparPor: Exclude<AgrupamentoVendasGeral, 'nenhum'>;
       itens: LinhaGrupoVendaGeral[];
-    });
+    })
+  | (RespostaVendasGeralBase & { tipo: 'trocas'; agruparPor: 'nenhum'; itens: LinhaTrocaVendaGeral[] });
 
 // ---------------------------------------------------------------- Produtos vendidos (ERP 16.13; REL-B3)
 
@@ -563,6 +678,11 @@ export type ConsultaProdutosVendidos = z.output<typeof consultaProdutosVendidosS
  * custo = Σ `custo_unitario × quantidade` dos itens com custo gravado, arredondado só na soma; lucro = Σ valor dos itens
  * com custo − o custo; margem = lucro ÷ esse mesmo valor × 100. Sem `vendas.ver_lucro`, o custo, o lucro e a margem vêm
  * nulos; sem item com custo gravado também (o "—").
+ *
+ * **Devolução (F3-B50A; D221):** as trocas do período (pelo dia operacional da troca) entram na coluna "Devolvido"
+ * (`quantidadeDevolvida`, `valorDevolvido`) e a quantidade, o valor, o custo e o lucro saem **líquidos** dela: o custo
+ * devolvido é o da entrada no estoque (o produzido e o complemento não devolvem os insumos, e o custo fica inteiro). O
+ * produto devolvido e não vendido no período aparece com o valor negativo (`numVendas` 0).
  */
 export interface LinhaProdutoVendido {
   produtoId: string;
@@ -570,12 +690,18 @@ export interface LinhaProdutoVendido {
   produtoNome: string;
   /** A sigla da unidade do cadastro do produto (não o snapshot do item). */
   unidade: string;
+  /** A quantidade líquida: a vendida menos a devolvida no período. */
   quantidade: string;
+  /** A quantidade devolvida pelas trocas do período (3 casas; `0.000` sem troca). */
+  quantidadeDevolvida: string;
   /** Nº de vendas com o produto. */
   numVendas: number;
-  /** Valor ÷ quantidade, 2 casas (nulo com quantidade zero). */
+  /** O valor vendido ÷ a quantidade vendida (o preço médio de venda), 2 casas; nulo sem venda. */
   valorUnitarioMedio: string | null;
+  /** O valor líquido: o vendido menos o devolvido. */
   valorTotal: string;
+  /** O valor devolvido pelas trocas do período (`0.00` sem troca). */
+  valorDevolvido: string;
   custo: string | null;
   lucro: string | null;
   margem: string | null;
@@ -598,9 +724,12 @@ export interface LinhaProdutoNaoVendido {
 
 /** Os totais do relatório inteiro (todos os vendidos com os filtros, não só a página ou a visão). Sem total de quantidade (unidades misturadas). */
 export interface ResumoProdutosVendidos {
-  /** Quantos produtos venderam. */
+  /** Quantos produtos venderam (ou foram devolvidos) no período: as linhas. */
   produtos: number;
+  /** Σ valor líquido (o vendido menos o devolvido). */
   valorTotal: string;
+  /** Σ valor devolvido pelas trocas do período (F3-B50A). */
+  valorDevolvido: string;
   custo: string | null;
   lucro: string | null;
   margem: string | null;
@@ -1276,6 +1405,15 @@ export interface LinhaEvolucaoVendas {
   totalAno2: string | null;
   /** (Ano 2 − Ano 1) ÷ Ano 1 × 100, com 2 casas; nula com o Ano 1 zero ou um dos dois nulo. */
   variacao: string | null;
+  /**
+   * F3-B50A (D221): o valor devolvido pelas trocas no pedaço de cada ano (pelo dia operacional da troca; por hora, a hora
+   * local de `ocorrida_em`) e o líquido = total − devolvido. A venda continua com o total cobrado; a variação é a do
+   * total. Nulos onde o total é nulo (a linha não existe naquele ano).
+   */
+  devolvidoAno1: string | null;
+  devolvidoAno2: string | null;
+  liquidoAno1: string | null;
+  liquidoAno2: string | null;
 }
 
 /** Os totais de cada ano (o Σ das linhas: cada venda cai numa linha só) e a variação entre eles. */
@@ -1283,6 +1421,11 @@ export interface TotaisEvolucaoVendas {
   totalAno1: string;
   totalAno2: string;
   variacao: string | null;
+  /** Σ devolvido e Σ líquido das linhas de cada ano (F3-B50A). */
+  devolvidoAno1: string;
+  devolvidoAno2: string;
+  liquidoAno1: string;
+  liquidoAno2: string;
 }
 
 export interface RespostaEvolucaoVendas {
@@ -1330,10 +1473,19 @@ export type ConsultaProdutosClientes = z.output<typeof consultaProdutosClientesS
  * acréscimo da venda), decimal em texto com 2 casas; `quantidade` com 3.
  */
 export interface LinhaProdutoCliente {
-  /** O item (`itens_venda.id`): a chave da linha. */
+  /**
+   * `venda` = o item vendido; `devolucao` = o item devolvido numa troca do período (F3-B50A; D221), no dia operacional
+   * da troca, com a quantidade e o valor **negativos**, o cliente da venda de origem (senão o da troca).
+   */
+  tipo: 'venda' | 'devolucao';
+  /** O item (`itens_venda.id` ou, na devolução, `itens_troca.id`): a chave da linha. */
   itemId: string;
-  vendaId: string;
-  numeroExibicao: string;
+  /** A venda (na devolução, a de origem; nula na troca sem venda de origem). */
+  vendaId: string | null;
+  numeroExibicao: string | null;
+  /** A troca e o número dela (só na devolução). */
+  trocaId: string | null;
+  trocaCodigo: number | null;
   clienteId: string;
   clienteCodigo: number;
   clienteNome: string;
@@ -1344,7 +1496,7 @@ export interface LinhaProdutoCliente {
   /** O fuso da loja (`lojas.fuso_horario`): a Data/Hora sai nele, na tela e no arquivo. */
   lojaFuso: string;
   diaOperacional: string;
-  /** `finalizada_em` (ISO, UTC); a tela e o arquivo mostram no fuso da loja (`lojaFuso`). */
+  /** `finalizada_em` (na devolução, `ocorrida_em` da troca; ISO, UTC); a tela e o arquivo mostram no fuso da loja. */
   finalizadaEm: string | null;
   produtoId: string;
   produtoCodigo: number;
@@ -1362,10 +1514,12 @@ export interface LinhaProdutoCliente {
 export interface ResumoProdutosClientes {
   /** Quantos clientes distintos. */
   clientes: number;
-  /** Quantas vendas distintas. */
+  /** Quantas vendas distintas (só as linhas de venda). */
   vendas: number;
-  /** Σ valor das linhas. */
+  /** Σ valor das linhas: o líquido (as devoluções entram negativas). */
   valor: string;
+  /** Σ valor devolvido (positivo) das linhas de devolução (F3-B50A). */
+  devolvido: string;
 }
 
 export interface RespostaProdutosClientes {
@@ -1473,8 +1627,13 @@ export interface LinhaCurvaAbc {
   unidade: string;
   /** A posição na curva do critério (na quantidade, dentro da unidade). */
   posicao: number;
+  /** A quantidade líquida (a vendida menos a devolvida no período; F3-B50A). */
   quantidade: string;
+  /** O faturamento líquido (o vendido menos o devolvido; o produto só devolvido fica negativo, em C). */
   faturamento: string;
+  /** O valor devolvido pelas trocas do período (`0.00` sem troca; F3-B50A, D221). */
+  devolvido: string;
+  /** O lucro líquido (o custo devolvido é o da entrada no estoque). */
   lucro: string | null;
   /** % do critério (2 casas); nulo no valor zero ou negativo e sem valor. */
   percentual: string | null;
@@ -1494,8 +1653,10 @@ export interface LinhaCurvaAbc {
 export interface ResumoCurvaAbc {
   /** Quantos produtos venderam. */
   produtos: number;
-  /** Σ faturamento. */
+  /** Σ faturamento (líquido). */
   faturamento: string;
+  /** Σ valor devolvido pelas trocas do período (F3-B50A). */
+  devolvido: string;
   /** Σ lucro dos produtos com custo; nulo sem `vendas.ver_lucro` (ou sem nenhum custo gravado). */
   lucro: string | null;
   classes: ClasseResumoCurvaAbc[];

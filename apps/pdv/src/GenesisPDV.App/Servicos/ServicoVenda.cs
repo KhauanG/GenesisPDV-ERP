@@ -157,7 +157,7 @@ public sealed record PixPreparado(decimal Valor, string? Qrcode, string Txid, st
 /// tempo máximo offline (30.6) só vale com a chave preenchida (O18: sem limite).
 /// </para>
 /// </summary>
-public sealed class ServicoVenda(
+public sealed partial class ServicoVenda(
     IRepositorioVendas repositorio,
     ICatalogoProdutos catalogo,
     IRelogio relogio,
@@ -176,7 +176,9 @@ public sealed class ServicoVenda(
     RepositorioPessoasLocais pessoasLocais,
     ServicoCaixa? caixa = null,
     CacheImagens? imagens = null,
-    LogotiposCupom? logotipos = null)
+    LogotiposCupom? logotipos = null,
+    RepositorioVales? vales = null,
+    ConsultasOnline? consultasOnline = null)
 {
     /// <summary>Forma Dinheiro do catálogo de demonstração (só existe nele; o terminal real usa as formas do espelho).</summary>
     public static readonly FormaPagamentoInfo Dinheiro = new(
@@ -444,6 +446,18 @@ public sealed class ServicoVenda(
         if (entrada.Tipo == TipoEntrada.Pesquisa && Cracha.EhCracha(entrada.Codigo) && await RecursoDaOndaAsync(ct))
         {
             throw new RegraNegocioException(Cracha.MensagemNaVenda);
+        }
+
+        // O vale (VC… com o DV certo, F3-B46) lido no campo da venda: vai para o pagamento, em vez da pesquisa.
+        if (entrada.Codigo is { } lidoVale && Core.Vales.CodigoVale.ConferirVale(lidoVale).Valido && await ValeDisponivelAsync(ct))
+        {
+            throw new RegraNegocioException(MensagemValeNoCampo);
+        }
+
+        // O cupom de troca (CT… com o DV certo, F3-B47) lido no campo da venda: a troca é pelo Ctrl+T.
+        if (entrada.Codigo is { } lidoCupom && Core.Vales.CodigoVale.ConferirCupomTroca(lidoCupom).Valido && await TrocaDisponivelAsync(ct))
+        {
+            throw new RegraNegocioException(MensagemCupomTrocaNoCampo);
         }
 
         switch (entrada.Tipo)
@@ -2082,8 +2096,13 @@ public sealed class ServicoVenda(
     /// Formas que o caixa oferece (16.1; C8b): as do espelho que valem na loja, ativas, de uso no PDV, na ordem, menos as
     /// que a 1C não lança (TEF, crediário, boleto, vale…, <see cref="FluxoPagamento.Indisponivel"/>).
     /// </summary>
-    public async Task<IReadOnlyList<FormaPagamentoInfo>> FormasPagamentoAsync(CancellationToken ct = default) =>
-        (await formas.FormasPagamentoAsync(ct)).Select(ParaInfo).Where(f => f.Fluxo != FluxoPagamento.Indisponivel).ToList();
+    public async Task<IReadOnlyList<FormaPagamentoInfo>> FormasPagamentoAsync(CancellationToken ct = default)
+    {
+        // A forma vale (16.11; F3-B46) só com o venda.finalizada v3 anunciado (sem chave nova: a forma ativa e "usa no PDV").
+        var valeLiberado = await ValeDisponivelAsync(ct);
+        return (await formas.FormasPagamentoAsync(ct)).Select(f => ParaInfo(f) with { ValeLiberado = valeLiberado })
+            .Where(f => f.Fluxo != FluxoPagamento.Indisponivel).ToList();
+    }
 
     public static FormaPagamentoInfo ParaInfo(FormaPagamentoRegistro f)
     {
@@ -2172,10 +2191,17 @@ public sealed class ServicoVenda(
         ConfirmacaoPix? pix = null,
         LiberacaoConcedida? liberacao = null,
         OfertaFormaPagamento? oferta = null,
+        ValePreparado? vale = null,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(forma);
         var exigidas = PermissoesParaLancar(forma);
+        // O vale vencido (F3-Q17): sem pdv.troca.fora_prazo, a liberação do supervisor que a tem (a linha forma_pagamento).
+        if (vale is not null && PermissaoDoVale(vale) is { } doVale)
+        {
+            exigidas = [.. exigidas, doVale];
+        }
+
         if (exigidas.Count > 0 && liberacao is null)
         {
             throw new RegraNegocioException($"A forma {forma.Descricao} exige a liberação do supervisor.");
@@ -2195,20 +2221,31 @@ public sealed class ServicoVenda(
         // (F3-B18): a saída do parcelado tem a auditoria tipo_preco_alterado no mesmo commit (PDV 11.2).
         var tipoAntes = Atual?.TipoPreco;
         var totalAntes = Atual?.Total ?? 0m;
-        await ExecutarAsync(
-            v => v.LancarPagamento(forma, valor, relogio.Agora, detalhe, pix, supervisor, oferta),
-            (v, p) =>
-            {
-                var auditoria = AuditoriaPagamento(forma, p, pix, liberacao);
-                if (tipoAntes == TipoPrecoVenda.Parcelado && v.TipoPreco != TipoPrecoVenda.Parcelado)
+        try
+        {
+            await ExecutarAsync(
+                v => v.LancarPagamento(forma, valor, relogio.Agora, detalhe, pix, supervisor, oferta, vale?.Vale),
+                (v, p) =>
                 {
-                    auditoria.Insert(0, AuditoriaParcelado(v, tipoAntes, totalAntes, v.Total,
-                        $"Preço parcelado desfeito na venda {v.NumeroExibicao} (pagamento à vista)", null, null));
-                }
+                    var auditoria = AuditoriaPagamento(forma, p, pix, liberacao);
+                    if (tipoAntes == TipoPrecoVenda.Parcelado && v.TipoPreco != TipoPrecoVenda.Parcelado)
+                    {
+                        auditoria.Insert(0, AuditoriaParcelado(v, tipoAntes, totalAntes, v.Total,
+                            $"Preço parcelado desfeito na venda {v.NumeroExibicao} (pagamento à vista)", null, null));
+                    }
 
-                return auditoria;
-            },
-            ct);
+                    return auditoria;
+                },
+                ct);
+        }
+        catch when (vale?.Vale is { PagamentoVendaId: { } reservado } lido)
+        {
+            // A reserva feita para este pagamento não fica presa na nuvem até expirar (F3-B46).
+            await LiberarReservaValeAsync(lido.Id, reservado, CancellationToken.None);
+            throw;
+        }
+
+        await MarcarValeEmUsoAsync(vale?.Vale, ct);
         return Atual!.Falta == 0m ? await FinalizarAsync(ct) : null;
     }
 
@@ -2263,13 +2300,19 @@ public sealed class ServicoVenda(
 
     /// <summary>
     /// Del na tela de pagamento. Remover o pagamento parcelado volta os preços e o tipo do <c>F8</c> (PDV 11.2; F3-B18), com a
-    /// auditoria <c>tipo_preco_alterado</c> no mesmo commit.
+    /// auditoria <c>tipo_preco_alterado</c> no mesmo commit. Devolve o aviso ao operador, ou nulo: o pagamento com o crédito
+    /// de uma troca cujo vale não saiu impresso (e que não é mais o crédito na memória: o papel saiu só com o saldo livre,
+    /// ou não saiu) devolve o valor a um vale sem papel nem dígitos (<see cref="MensagemCreditoSemPapelRemovido"/>; revisão
+    /// D63 do PR-26). O Del não é recusado: a venda suspensa precisa sair para o caixa fechar, e o vale sem papel se cancela
+    /// e se emite outro.
     /// </summary>
-    public Task RemoverPagamentoAsync(int sequencia, CancellationToken ct = default)
+    public async Task<string?> RemoverPagamentoAsync(int sequencia, CancellationToken ct = default)
     {
         var tipoAntes = Atual?.TipoPreco;
         var totalAntes = Atual?.Total ?? 0m;
-        return ExecutarAsync(
+        // O pagamento em vale removido libera a reserva online dele (F3-B46), depois do commit.
+        var emVale = Atual?.PagamentosAtivos.FirstOrDefault(p => p.Sequencia == sequencia && p.ValeId is not null);
+        await ExecutarAsync(
             v =>
             {
                 v.RemoverPagamento(sequencia);
@@ -2279,6 +2322,17 @@ public sealed class ServicoVenda(
                 ? [AuditoriaParcelado(v, tipoAntes, totalAntes, v.Total, $"Preço parcelado desfeito na venda {v.NumeroExibicao} (pagamento removido)", null, null)]
                 : [],
             ct);
+        if (emVale is { ValeId: { } valeId })
+        {
+            await LiberarReservaValeAsync(valeId, emVale.Id, ct);
+            if (CreditoTrocaPendente?.ValeId != valeId && await repositorioCaixa.CodigoValeTrocaSemPapelAsync(valeId, ct) is { } codigo)
+            {
+                log.LogWarning("Pagamento com o crédito da troca removido: o vale {Codigo} não saiu impresso", codigo);
+                return MensagemCreditoSemPapelRemovido(codigo);
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Lança dinheiro na forma Dinheiro da loja (a primeira do tipo); quitado o total, finaliza.</summary>
@@ -2606,21 +2660,52 @@ public sealed class ServicoVenda(
                      ?? FabricaEventos.VersaoSchemaVenda;
         // O comodato (F3-B40) só sobe na v3. Na demonstração (sem handshake, o recurso sempre disponível) a venda com
         // empréstimo grava a v3; fora dela, a v3 disponível já é a escolhida acima.
-        if (Atual is { TotalEmprestados: > 0 } && versao < FabricaEventos.VersaoVendaFinalizadaComodato
+        // O pagamento em vale (F3-B46) também: sem a v3, a venda não sai (a nuvem antiga não baixaria o vale).
+        var comVale = venda.PagamentosEmVale.Any();
+        if ((Atual is { TotalEmprestados: > 0 } || comVale) && versao < FabricaEventos.VersaoVendaFinalizadaComodato
             && await repositorioCaixa.RecursoDisponivelAsync("venda.finalizada", FabricaEventos.VersaoVendaFinalizadaComodato, ct))
         {
             versao = FabricaEventos.VersaoVendaFinalizadaComodato;
         }
 
+        if (comVale && versao < FabricaEventos.VersaoVendaFinalizadaComodato)
+        {
+            throw new RegraNegocioException(MensagemValeSemV3);
+        }
+
         // Confere de novo na conclusão: a chave, o recurso e o limite podem ter mudado desde o empréstimo.
         await ConferirComodatoAsync(versao, ct);
+        // F3-B47 (SYNC 8.5): o vale emitido numa troca deste caixa que a nuvem ainda não tem (o troca.registrada a subir ou
+        // recusado) faz da troca uma dependência da venda: o crédito da troca imediata, o vale-troca impresso, o restante.
+        var trocasDosVales = comVale
+            ? await repositorioCaixa.TrocasNaoRefletidasDosValesAsync([.. venda.PagamentosEmVale.Select(p => p.ValeId!.Value)], ct)
+            : new Dictionary<Guid, TrocaDoValeNaoRefletida>();
+        // F3-B48: o vale avulso deste caixa cujo vale.emitido a nuvem ainda não tem faz do vale uma dependência (SYNC 8.5).
+        var avulsosDosVales = comVale
+            ? await repositorioCaixa.ValesEmitidosNaoRefletidosAsync([.. venda.PagamentosEmVale.Select(p => p.ValeId!.Value)], ct)
+            : new Dictionary<Guid, bool>();
         long sequencia;
         try
         {
             venda.Finalizar(relogio.Agora, eventoId);
             // O cliente do cadastro rápido deste caixa (F3-B38): a venda declara a pessoa como dependência (SYNC 8.5).
             var clienteLocal = await pessoasLocais.EhLocalAsync(venda.ClienteId, ct);
-            sequencia = await repositorio.EncerrarAsync(venda, FabricaEventos.VendaFinalizada(venda, eventoId, versao, clienteLocal), ct: ct);
+            var evento = FabricaEventos.VendaFinalizada(venda, eventoId, versao, clienteLocal);
+            // O vale nasce no troca.registrada, que sobe antes: a nuvem retém a venda se a troca falhou (SYNC 8.5, 45d).
+            if (trocasDosVales.Count > 0 || avulsosDosVales.Count > 0)
+            {
+                evento = evento with
+                {
+                    Dependencias =
+                    [
+                        .. evento.Dependencias,
+                        .. trocasDosVales.Values.Select(t => t.TrocaId).Distinct().Select(FabricaEventosTroca.Dependencia),
+                        .. avulsosDosVales.Keys.Select(FabricaEventosVale.Dependencia),
+                    ],
+                };
+            }
+
+            sequencia = await repositorio.EncerrarAsync(venda, evento, ct: ct);
         }
         catch
         {
@@ -2638,6 +2723,16 @@ public sealed class ServicoVenda(
         if (venda.TotalEmprestados > 0)
         {
             await ImprimirTermoComodatoAsync(venda, avisos, ct);
+        }
+
+        // O cupom de troca automático (F3-B49; D95): só com pdv.imprime_cupom_troca ligada e a troca anunciada.
+        await ImprimirCupomTrocaAutomaticoAsync(venda, avisos, ct);
+
+        // O vale da troca imediata sai agora, com o saldo que restou (o inteiro, se a venda não pagou com ele; F3-B47).
+        if (CreditoTrocaPendente is { } pendente
+            && await ImprimirCreditoPendenteAsync(pendente.Valor - venda.PagamentosEmVale.Where(p => p.ValeId == pendente.ValeId).Sum(p => p.Valor), ct) is { } avisoVale)
+        {
+            avisos.Add(avisoVale);
         }
 
         // 16.2/19.4 e dono (I4, decisão 63): a gaveta ligada abre só com algum pagamento de forma "Abrir gaveta" (o PIX e
@@ -2678,6 +2773,12 @@ public sealed class ServicoVenda(
         if (liberacao is not null && !liberacao.Supervisor.Tem(PermissoesPdv.CancelarVendaAberta))
         {
             throw new RegraNegocioException($"{liberacao.Supervisor.Nome} não tem a permissão para cancelar a venda em andamento.");
+        }
+
+        // O pagamento em vale sai antes (Del no pagamento, que libera a reserva): a venda cancelada não leva vale (F3-B46).
+        if (venda.PagamentosEmVale.Any())
+        {
+            throw new RegraNegocioException("Remova antes o pagamento em vale (Del na tela de pagamento) e então cancele a venda.");
         }
 
         try
@@ -2728,6 +2829,12 @@ public sealed class ServicoVenda(
         Atual = null;
         _semEstoqueLiberados.Clear();
         AvisoEstoque = null;
+        // A venda da troca imediata não concluída: o vale sai com o saldo livre (F3-B47).
+        if (await ImprimirCreditoPendenteAsync(null, ct) is { } avisoVale)
+        {
+            log.LogWarning("Vale da troca imediata: {Aviso}", avisoVale);
+        }
+
         await sincronizacao.AcordarAsync(ct);
     }
 
@@ -3062,6 +3169,10 @@ public sealed class ServicoVenda(
         {
             throw new RegraNegocioException(recusa);
         }
+
+        // F3-B47 (D228): a venda com troca (deste caixa, ou a que a nuvem já tem como devolvida ou cancelada, D222) não se
+        // cancela no caixa; sem resposta da nuvem em 3 s, segue com o que o caixa sabe.
+        await ExigirSemTrocaAsync(venda.Id, venda.NumeroExibicao, ct);
 
         var pagamentos = venda.Pagamentos.Where(p => p.Status == StatusPagamento.Aprovado)
             .Select(p => new PagamentoACancelar(p, RegrasEstorno.Opcoes(p)))
@@ -3720,6 +3831,7 @@ public sealed class ServicoVenda(
         var loja = sessao.Identidade is { } identidade ? await consultas.DadosLojaAsync(identidade.LojaId, ct) : null;
         var (nomeVendedor, rotuloVendedor) = await VendedorDoCupomAsync(venda, ct);
         var nomesPromocoes = venda is null ? null : await promocoes.NomesAsync(venda.Itens.Select(i => i.PromocaoId).OfType<Guid>(), ct);
+        var valesDoCupom = await ValesDoCupomAsync(venda, ct);
         if (loja is null)
         {
             return new CabecalhoDocumento(
@@ -3735,7 +3847,8 @@ public sealed class ServicoVenda(
                 FusoHorario: sessao.FusoHorario,
                 NomeVendedor: nomeVendedor,
                 RotuloVendedor: rotuloVendedor,
-                Promocoes: nomesPromocoes);
+                Promocoes: nomesPromocoes,
+                Vales: valesDoCupom);
         }
 
         return new CabecalhoDocumento(
@@ -3752,7 +3865,8 @@ public sealed class ServicoVenda(
             LogotipoSha256: await LogotipoDoCupomAsync(loja, ct),
             NomeVendedor: nomeVendedor,
             RotuloVendedor: rotuloVendedor,
-            Promocoes: nomesPromocoes);
+            Promocoes: nomesPromocoes,
+            Vales: valesDoCupom);
     }
 
     private Task<T> ExecutarAsync<T>(Func<Venda, T> acao, CancellationToken ct) => ExecutarAsync(acao, null, ct, null);

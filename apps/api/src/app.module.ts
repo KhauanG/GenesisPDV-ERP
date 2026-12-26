@@ -49,6 +49,7 @@ import { ContextoEmpresaInterceptor } from './tenancy/contexto.interceptor.js';
 import { UsuariosController } from './usuarios/usuarios.controller.js';
 import { MovimentosCaixaController } from './vendas/movimentos-caixa.controller.js';
 import { SessoesCaixaController } from './vendas/sessoes-caixa.controller.js';
+import { ValesController } from './vendas/vales.controller.js';
 import { VendasController } from './vendas/vendas.controller.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -126,6 +127,7 @@ export class AppModule {
         DashboardController,
         ImplantacaoController,
         VendasController,
+        ValesController,
         MovimentosCaixaController,
         SessoesCaixaController,
         SyncController,

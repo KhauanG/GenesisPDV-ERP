@@ -4,7 +4,7 @@ import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
 import { Logger } from 'nestjs-pino';
-import pino from 'pino';
+import pino, { type DestinationStream } from 'pino';
 import { AppModule } from './app.module.js';
 import { FiltroErros } from './comum/filtro-erros.js';
 import type { Configuracao } from './config/configuracao.js';
@@ -15,9 +15,14 @@ export interface Aplicacao {
   servicos: Servicos;
 }
 
-/** Só os testes passam: controllers a mais (a rota de teste da idempotência online, F3-B6). */
+/** Só os testes passam: controllers a mais (a rota de teste da idempotência online, F3-B6) e o destino do log. */
 export interface OpcoesAplicacao {
   controllersExtras?: Type[];
+  /**
+   * Para onde o log vai em vez da saída padrão (F3-B50): o teste que confere que os 4 dígitos do vale emitido pelo ERP
+   * nunca vão ao log lê o que a API escreveu. Ignorado com o log legível (`pino-pretty`).
+   */
+  destinoLog?: DestinationStream;
 }
 
 export async function criarAplicacao(
@@ -25,10 +30,15 @@ export async function criarAplicacao(
   servicos = criarServicos(config),
   opcoes: OpcoesAplicacao = {},
 ): Promise<Aplicacao> {
-  const logger = pino({
-    level: config.log.nivel,
-    ...(config.log.legivel ? { transport: { target: 'pino-pretty', options: { singleLine: true } } } : {}),
-  });
+  const logger =
+    opcoes.destinoLog && !config.log.legivel
+      ? pino({ level: config.log.nivel }, opcoes.destinoLog)
+      : pino({
+          level: config.log.nivel,
+          ...(config.log.legivel
+            ? { transport: { target: 'pino-pretty', options: { singleLine: true } } }
+            : {}),
+        });
   const app = await NestFactory.create<NestExpressApplication>(
     AppModule.registrar(servicos, logger, opcoes.controllersExtras),
     {

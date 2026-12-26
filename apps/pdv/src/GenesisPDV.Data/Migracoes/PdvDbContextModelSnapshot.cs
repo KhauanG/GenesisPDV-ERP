@@ -16,6 +16,39 @@ namespace GenesisPDV.Data.Migracoes
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "10.0.14");
 
+            modelBuilder.Entity("GenesisPDV.Data.Entidades.AlteracaoAdiada", b =>
+                {
+                    b.Property<string>("Tabela")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("tabela");
+
+                    b.Property<string>("RegistroId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("registro_id");
+
+                    b.Property<string>("CriadoEm")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("criado_em");
+
+                    b.Property<string>("Linha")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("linha");
+
+                    b.Property<long>("Versao")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("versao");
+
+                    b.HasKey("Tabela", "RegistroId")
+                        .HasName("pk_alteracoes_adiadas");
+
+                    b.ToTable("alteracoes_adiadas", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_alteracoes_adiadas_linha", "json_valid(linha)");
+                        });
+                });
+
             modelBuilder.Entity("GenesisPDV.Data.Entidades.AtalhoPdvRegistro", b =>
                 {
                     b.Property<string>("Id")
@@ -2560,6 +2593,98 @@ namespace GenesisPDV.Data.Migracoes
                         });
                 });
 
+            modelBuilder.Entity("GenesisPDV.Data.Entidades.ItemTrocaRegistro", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("id");
+
+                    b.Property<string>("AtualizadoEm")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("atualizado_em");
+
+                    b.Property<string>("CriadoEm")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("criado_em");
+
+                    b.Property<string>("Destino")
+                        .IsRequired()
+                        .HasMaxLength(8)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("destino");
+
+                    b.Property<string>("ExcluidoEm")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("excluido_em");
+
+                    b.Property<string>("ItemVendaOrigemId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("item_venda_origem_id");
+
+                    b.Property<string>("LoteId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("lote_id");
+
+                    b.Property<string>("Motivo")
+                        .HasMaxLength(255)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("motivo");
+
+                    b.Property<string>("ProdutoId")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("produto_id");
+
+                    b.Property<long>("Quantidade")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("quantidade");
+
+                    b.Property<int>("Sequencia")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("sequencia");
+
+                    b.Property<string>("TrocaId")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("troca_id");
+
+                    b.Property<long>("ValorTotal")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("valor_total");
+
+                    b.Property<long>("ValorUnitario")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("valor_unitario");
+
+                    b.Property<string>("VariacaoId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("variacao_id");
+
+                    b.Property<long>("Versao")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("versao");
+
+                    b.HasKey("Id")
+                        .HasName("pk_itens_troca");
+
+                    b.HasIndex("TrocaId", "Sequencia")
+                        .IsUnique()
+                        .HasDatabaseName("uq_itens_troca_sequencia");
+
+                    b.ToTable("itens_troca", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_itens_troca_destino", "destino in ('estoque','avaria')");
+
+                            t.HasCheckConstraint("ck_itens_troca_id_uuid", "length(id) = 36");
+
+                            t.HasCheckConstraint("ck_itens_troca_quantidade", "quantidade > 0");
+
+                            t.HasCheckConstraint("ck_itens_troca_valores", "valor_unitario >= 0 and valor_total >= 0");
+                        });
+                });
+
             modelBuilder.Entity("GenesisPDV.Data.Entidades.ItemVendaComplementoRegistro", b =>
                 {
                     b.Property<string>("Id")
@@ -3782,6 +3907,100 @@ namespace GenesisPDV.Data.Migracoes
                             t.HasCheckConstraint("ck_movimentos_caixa_tipo", "tipo in ('abertura','reforco','sangria','sangria_fechamento','devolucao_troca','estorno_venda')");
 
                             t.HasCheckConstraint("ck_movimentos_caixa_valor", "valor > 0");
+                        });
+                });
+
+            modelBuilder.Entity("GenesisPDV.Data.Entidades.MovimentoValeRegistro", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("id");
+
+                    b.Property<string>("AtualizadoEm")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("atualizado_em");
+
+                    b.Property<string>("CriadoEm")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("criado_em");
+
+                    b.Property<string>("EventoId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("evento_id");
+
+                    b.Property<string>("ExcluidoEm")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("excluido_em");
+
+                    b.Property<string>("OcorridoEm")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("ocorrido_em");
+
+                    b.Property<string>("PagamentoVendaId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("pagamento_venda_id");
+
+                    b.Property<string>("TerminalId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("terminal_id");
+
+                    b.Property<string>("Tipo")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("tipo");
+
+                    b.Property<string>("TrocaId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("troca_id");
+
+                    b.Property<string>("UsuarioId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("usuario_id");
+
+                    b.Property<string>("ValeId")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("vale_id");
+
+                    b.Property<long>("Valor")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("valor");
+
+                    b.Property<string>("VendaId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("venda_id");
+
+                    b.Property<long>("Versao")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("versao");
+
+                    b.HasKey("Id")
+                        .HasName("pk_movimentos_vale");
+
+                    b.HasIndex("EventoId")
+                        .HasDatabaseName("ix_movimentos_vale_evento_id");
+
+                    b.HasIndex("ValeId")
+                        .HasDatabaseName("ix_movimentos_vale_vale_id");
+
+                    b.HasIndex("PagamentoVendaId", "Tipo")
+                        .IsUnique()
+                        .HasDatabaseName("uq_movimentos_vale_pagamento")
+                        .HasFilter("pagamento_venda_id is not null");
+
+                    b.ToTable("movimentos_vale", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_movimentos_vale_id_uuid", "length(id) = 36");
+
+                            t.HasCheckConstraint("ck_movimentos_vale_sinal", "(tipo not in ('emissao','estorno_utilizacao') or valor > 0) and (tipo <> 'utilizacao' or valor < 0)");
+
+                            t.HasCheckConstraint("ck_movimentos_vale_tipo", "tipo in ('emissao','utilizacao','estorno_utilizacao','cancelamento','expiracao','ajuste')");
+
+                            t.HasCheckConstraint("ck_movimentos_vale_valor", "valor <> 0");
                         });
                 });
 
@@ -8156,6 +8375,168 @@ namespace GenesisPDV.Data.Migracoes
                         });
                 });
 
+            modelBuilder.Entity("GenesisPDV.Data.Entidades.TrocaRegistro", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("id");
+
+                    b.Property<string>("AtualizadoEm")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("atualizado_em");
+
+                    b.Property<string>("AutorizadoPorId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("autorizado_por_id");
+
+                    b.Property<string>("CaixaId")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("caixa_id");
+
+                    b.Property<string>("CanceladaEm")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("cancelada_em");
+
+                    b.Property<string>("ClienteId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("cliente_id");
+
+                    b.Property<int?>("Codigo")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("codigo");
+
+                    b.Property<string>("CriadoEm")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("criado_em");
+
+                    b.Property<string>("DocumentoFiscalId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("documento_fiscal_id");
+
+                    b.Property<string>("ExcluidoEm")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("excluido_em");
+
+                    b.Property<string>("LojaId")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("loja_id");
+
+                    b.Property<string>("Motivo")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("motivo");
+
+                    b.Property<string>("MotivoCancelamento")
+                        .HasMaxLength(255)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("motivo_cancelamento");
+
+                    b.Property<string>("MovimentoCaixaId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("movimento_caixa_id");
+
+                    b.Property<short>("NumeroCaixa")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("numero_caixa");
+
+                    b.Property<string>("OcorridaEm")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("ocorrida_em");
+
+                    b.Property<string>("OperadorId")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("operador_id");
+
+                    b.Property<string>("Origem")
+                        .IsRequired()
+                        .HasMaxLength(4)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("origem");
+
+                    b.Property<string>("Resolucao")
+                        .IsRequired()
+                        .HasMaxLength(14)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("resolucao");
+
+                    b.Property<bool>("SemVendaOrigem")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("sem_venda_origem");
+
+                    b.Property<string>("SessaoCaixaId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("sessao_caixa_id");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("status");
+
+                    b.Property<string>("TerminalId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("terminal_id");
+
+                    b.Property<string>("ValeId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("vale_id");
+
+                    b.Property<long>("ValorTotal")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("valor_total");
+
+                    b.Property<string>("VendaNovaId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("venda_nova_id");
+
+                    b.Property<string>("VendaOrigemId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("venda_origem_id");
+
+                    b.Property<long>("Versao")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("versao");
+
+                    b.HasKey("Id")
+                        .HasName("pk_trocas");
+
+                    b.HasIndex("SessaoCaixaId")
+                        .HasDatabaseName("ix_trocas_sessao_caixa_id");
+
+                    b.HasIndex("VendaOrigemId")
+                        .HasDatabaseName("ix_trocas_venda_origem_id");
+
+                    b.ToTable("trocas", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_trocas_cancelada", "status <> 'cancelada' or cancelada_em is not null");
+
+                            t.HasCheckConstraint("ck_trocas_erp", "origem = 'pdv' or (venda_origem_id is not null and resolucao <> 'troca_imediata')");
+
+                            t.HasCheckConstraint("ck_trocas_id_uuid", "length(id) = 36");
+
+                            t.HasCheckConstraint("ck_trocas_origem", "origem in ('pdv','erp')");
+
+                            t.HasCheckConstraint("ck_trocas_pdv", "origem = 'erp' or (terminal_id is not null and sessao_caixa_id is not null)");
+
+                            t.HasCheckConstraint("ck_trocas_resolucao", "resolucao in ('troca_imediata','vale_troca','dinheiro')");
+
+                            t.HasCheckConstraint("ck_trocas_sem_venda_origem", "sem_venda_origem in (0,1)");
+
+                            t.HasCheckConstraint("ck_trocas_status", "status in ('registrada','cancelada')");
+
+                            t.HasCheckConstraint("ck_trocas_valor", "valor_total >= 0");
+
+                            t.HasCheckConstraint("ck_trocas_venda_origem", "venda_origem_id is not null or sem_venda_origem");
+                        });
+                });
+
             modelBuilder.Entity("GenesisPDV.Data.Entidades.UfRegistro", b =>
                 {
                     b.Property<string>("Sigla")
@@ -8697,6 +9078,35 @@ namespace GenesisPDV.Data.Migracoes
                         });
                 });
 
+            modelBuilder.Entity("GenesisPDV.Data.Entidades.ValeTentativa", b =>
+                {
+                    b.Property<string>("ValeId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("vale_id");
+
+                    b.Property<string>("AtualizadoEm")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("atualizado_em");
+
+                    b.Property<string>("BloqueadoAte")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("bloqueado_ate");
+
+                    b.Property<int>("Erros")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("erros");
+
+                    b.HasKey("ValeId")
+                        .HasName("pk_vales_tentativas");
+
+                    b.ToTable("vales_tentativas", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_vales_tentativas_erros", "erros >= 0");
+                        });
+                });
+
             modelBuilder.Entity("GenesisPDV.Data.Entidades.VendaRegistro", b =>
                 {
                     b.Property<string>("Id")
@@ -9178,6 +9588,16 @@ namespace GenesisPDV.Data.Migracoes
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_fechamentos_caixa_sessao_caixa_id");
+                });
+
+            modelBuilder.Entity("GenesisPDV.Data.Entidades.ItemTrocaRegistro", b =>
+                {
+                    b.HasOne("GenesisPDV.Data.Entidades.TrocaRegistro", null)
+                        .WithMany()
+                        .HasForeignKey("TrocaId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_itens_troca_troca_id");
                 });
 
             modelBuilder.Entity("GenesisPDV.Data.Entidades.ItemVendaComplementoRegistro", b =>

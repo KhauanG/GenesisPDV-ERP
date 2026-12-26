@@ -172,6 +172,8 @@ describe('as classes da Loja Centro em 10/11 (cortes 80/95)', () => {
         posicao: 1,
         quantidade: '1.000',
         faturamento: '50.00',
+        // Sem troca no dia (F3-B50A): nada devolvido.
+        devolvido: '0.00',
         lucro: '10.00',
         percentual: '58.14',
         acumulado: '58.14',
@@ -209,6 +211,7 @@ describe('as classes da Loja Centro em 10/11 (cortes 80/95)', () => {
     expect(b.resumo).toEqual({
       produtos: 3,
       faturamento: ESPERADO_CENTRO_10_11.total,
+      devolvido: '0.00',
       lucro: ESPERADO_CENTRO_10_11.lucro,
       classes: [
         { classe: 'A', produtos: 2, percentual: '88.37' },
@@ -464,6 +467,7 @@ describe('a exportação', () => {
       'Classe por faturamento',
       'Classe por quantidade',
       'Classe por lucro',
+      'Devolvido',
     ]);
     expect(
       linhas.map((l) => [

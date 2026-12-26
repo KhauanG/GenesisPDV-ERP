@@ -82,6 +82,10 @@ export function notaCurvaAbc(extra: ExtraCurvaAbc): string {
       `B: até ${corteB}%; C: o resto. O produto que passa do corte fica na classe de cima, e o empate vai pelo código.`,
     'Só as vendas finalizadas, pelo dia operacional; o combo aparece pelos produtos de dentro dele, e o faturamento é ' +
       'o valor com os descontos (e os acréscimos) rateados nos itens.',
+    // F3-B50A (D221): a devolução abate no dia operacional da troca.
+    'As trocas do período (pelo dia operacional da troca) abatem a quantidade, o faturamento e o lucro de cada ' +
+      'produto; a coluna "Devolvido" mostra o valor que voltou. O produto devolvido sem venda no período fica com ' +
+      'valor negativo, em C, fora do 100%.',
   ];
   if (criterio === 'quantidade')
     partes.push(
@@ -118,6 +122,7 @@ function cards(r: RespostaCurvaAbc, verLucro: boolean) {
       r.criterio === 'quantidade' ? produtos(c.produtos) : `${produtos(c.produtos)} · ${pct(c.percentual)}`,
   }));
   lista.push({ rotulo: 'Faturamento', valor: reais(r.resumo.faturamento) });
+  lista.push({ rotulo: 'Devolvido', valor: reais(r.resumo.devolvido) });
   if (verLucro) lista.push({ rotulo: 'Lucro bruto', valor: reais(r.resumo.lucro) });
   return lista;
 }
@@ -128,7 +133,9 @@ function cards(r: RespostaCurvaAbc, verLucro: boolean) {
  * resto), pelo **Critério** escolhido (faturamento, quantidade ou lucro bruto) e pelos **cortes** (80/95 de padrão,
  * ajustáveis), com as três classes de cada produto lado a lado e o **gráfico de barras** do % do critério em cada
  * classe (na quantidade, quantos produtos em cada uma). A lista inteira é classificada na API e paginada. O critério
- * lucro, a coluna de lucro e a classe por lucro só com `vendas.ver_lucro`. Exportação pela API (Excel/CSV).
+ * lucro, a coluna de lucro e a classe por lucro só com `vendas.ver_lucro`. Exportação pela API (Excel/CSV). Desde o
+ * F3-B50A (D221; README do ERP › decisão 122), os valores são líquidos das trocas do período, com a coluna
+ * **Devolvido**.
  */
 export function CurvaAbc() {
   const pode = usePode();
@@ -275,12 +282,15 @@ export function CurvaAbc() {
           formato: (l) => l.classeLucro ?? '—',
         },
       ]),
+      // F3-B50A: o valor devolvido nas trocas do período (o faturamento já vem líquido), no fim, como no Excel.
+      { campo: 'devolvido', rotulo: 'Devolvido', alinhamento: 'right', formato: (l) => reais(l.devolvido) },
     ];
 
     /** Os totais do relatório inteiro: o faturamento e o lucro (sem a quantidade: unidades misturadas). */
     const totais = (s: ResumoCurvaAbc) => ({
       produto: `Total (${produtos(s.produtos)})`,
       faturamento: reais(s.faturamento),
+      devolvido: reais(s.devolvido),
       ...(verLucro ? { lucro: reais(s.lucro) } : {}),
     });
 

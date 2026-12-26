@@ -253,6 +253,34 @@ public class ImpressoraTests
     }
 
     [Fact]
+    public void Relatorio_cego_omite_o_vale_preenchido_pelo_sistema_e_o_total_contado_fica_so_com_o_do_operador()
+    {
+        // F3-B46 (PDV 21.2): o vale entra no fechamento com o calculado, sem o operador contar; o relatório cego não o
+        // mostra (seria o calculado na mão do operador) e o "Total contado" é só o que ele contou. Com o calculado, sai tudo.
+        var fuso = TimeZoneInfo.Utc;
+        var cabecalho = new Servicos.CabecalhoCaixa("Ice Beer Hermes", 2, "Maria", fuso);
+        var sessao = new Data.Entidades.SessaoCaixaRegistro { AbertaEm = DateTimeOffset.UnixEpoch, FundoTroco = 0m };
+        var fechamento = new Data.Entidades.FechamentoCaixaRegistro { OcorridoEm = DateTimeOffset.UnixEpoch.AddHours(8) };
+        var dinheiro = new Core.Caixa.FormaApurada(new Core.Caixa.FormaCaixa(Guid.Empty, "Dinheiro", "dinheiro"), 120.00m, 3);
+        var vale = new Core.Caixa.FormaApurada(new Core.Caixa.FormaCaixa(Guid.Empty, "Vale-troca", "vale"), 37.40m, 2);
+        var conferido = new Core.Caixa.FechamentoConferido(
+            [new Core.Caixa.FormaContada(dinheiro, 120.00m, null), new Core.Caixa.FormaContada(vale, 37.40m, null, PreenchidoAutomatico: true)],
+            ZeraCaixa: true, null, false, true);
+        var dados = new Data.Repositorios.DadosApuracaoSessao(sessao, [], [], [], new Data.Repositorios.ResumoTurno(5, 0m, 0, 0m, 0, 0m, 0m, 0));
+
+        var cego = RenderizadorEscPos.RenderizarTexto(Servicos.LayoutsCaixa.Fechamento(cabecalho, sessao, fechamento, conferido, imprimeCalculado: false, dados, 48), 48);
+        Assert.DoesNotContain("Vale-troca", cego, StringComparison.Ordinal);
+        Assert.DoesNotContain("37,40", cego, StringComparison.Ordinal);
+        Assert.DoesNotContain("157,40", cego, StringComparison.Ordinal);
+        Assert.Matches(@"Total contado:\s+120,00", cego);
+
+        var comCalculado = RenderizadorEscPos.RenderizarTexto(Servicos.LayoutsCaixa.Fechamento(cabecalho, sessao, fechamento, conferido, imprimeCalculado: true, dados, 48), 48);
+        Assert.Contains("Vale-troca", comCalculado, StringComparison.Ordinal);
+        Assert.Contains("37,40", comCalculado, StringComparison.Ordinal);
+        Assert.Matches(@"Total contado:\s+157,40", comCalculado);
+    }
+
+    [Fact]
     public void Texto_longo_quebra_na_palavra_e_o_valor_nunca_e_partido()
     {
         var linhas = RenderizadorEscPos.Renderizar(new ConstrutorEscPos(32)

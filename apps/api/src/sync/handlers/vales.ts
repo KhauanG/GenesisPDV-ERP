@@ -16,9 +16,10 @@
  * O saldo do vale é sempre a soma dos movimentos (`recalcularSaldoVale`) e o status, derivado dele (F3-Q17: a nuvem
  * nunca vence nem zera um vale sozinha). Toda gravação trava antes a linha do vale (`travarVales`, `for update`, por
  * id), a mesma trava da reserva do caixa online (14.4, F3-B45): o saldo e o status só são lidos aqui no `aplicar`,
- * nunca no `preparar`, e a ordem é sempre o vale antes da reserva. Alertas gravados aqui (o painel, o link, a permissão
- * e o fechamento pela tela são do F3-B50): `VALE_SALDO_NEGATIVO` e `VALE_INVALIDO_UTILIZADO` (críticos) e
- * `VALE_DESCONHECIDO` (aviso). README da API › decisão 267.
+ * nunca no `preparar`, e a ordem é sempre o vale antes da reserva. Alertas gravados aqui: `VALE_SALDO_NEGATIVO` e
+ * `VALE_INVALIDO_UTILIZADO` (críticos) e `VALE_DESCONHECIDO` (aviso); o painel, o link, a permissão e o "Ciente" pela tela
+ * são do F3-B50 (`src/vendas/vales-erp.ts`), e o saldo negativo fecha sozinho com o saldo de volta a ≥ 0. README da API ›
+ * decisões 267 e 274.
  */
 import {
   ALERTA_VALE_DESCONHECIDO,
@@ -73,6 +74,9 @@ const caixa2 = (n: number) => String(n).padStart(2, '0');
 
 type LinhaValeGravada = typeof vales.$inferSelect;
 
+/** Resolução do `VALE_SALDO_NEGATIVO` que fecha sozinho quando o saldo volta a zero ou mais (F3-B50; D231). */
+export const RESOLUCAO_SALDO_VOLTOU = 'O saldo do vale voltou a zero ou mais.';
+
 /** Resolução dos `VALE_DESCONHECIDO` fechados quando o vale chega (`lancarUtilizacoesPendentes`). */
 const RESOLUCAO_VALE_RECEBIDO = 'Vale recebido: a utilização foi lançada no saldo.';
 
@@ -125,8 +129,8 @@ export interface MovimentoComSaldoLocal {
  * negativo → `utilizado`; senão `ativo` (o `expirado` gravado por outro caminho fica enquanto houver saldo: a nuvem não
  * vence vale sozinha). Saldo negativo abre ou atualiza o `VALE_SALDO_NEGATIVO` (crítico, um por vale), com as
  * utilizações em `dados` e, quando vem (`ultimo`), o movimento do caixa que recalculou com o saldo que o caixa via
- * (`ultimo_movimento`; a atualização sem ele mantém o anterior); o fechamento automático, quando o saldo volta a zero ou
- * mais, é do F3-B50. Chamar com a linha do vale já travada (`travarVales`).
+ * (`ultimo_movimento`; a atualização sem ele mantém o anterior); quando o saldo volta a zero ou mais, o alerta aberto
+ * fecha sozinho (F3-B50; D231). Chamar com a linha do vale já travada (`travarVales`).
  */
 export async function recalcularSaldoVale(
   ctx: Pick<ContextoHandler, 'tx'>,
@@ -154,7 +158,21 @@ export async function recalcularSaldoVale(
     returning v.saldo::text as saldo, v.status, v.codigo, v.loja_emissao_id, v.saldo < 0 as negativo`);
   const r = rows[0];
   if (!r) throw new Error(`Vale ${valeId} sumiu durante o recálculo`);
-  if (!r.negativo) return { saldo: r.saldo, status: r.status, alertas: [] };
+  if (!r.negativo) {
+    // F3-B50 (D231): o saldo voltou a zero ou mais (o estorno de uma utilização, o cancelamento do vale pelo ERP ou
+    // pelo caixa): o `VALE_SALDO_NEGATIVO` aberto fecha sozinho.
+    await tx
+      .update(alertas)
+      .set({ resolvidoEm: new Date(), resolucao: RESOLUCAO_SALDO_VOLTOU })
+      .where(
+        and(
+          eq(alertas.chaveDeduplicacao, `vale_saldo_negativo:${valeId}`),
+          isNull(alertas.resolvidoEm),
+          isNull(alertas.excluidoEm),
+        ),
+      );
+    return { saldo: r.saldo, status: r.status, alertas: [] };
+  }
   const { rows: usos } = await tx.execute<{
     movimento_vale_id: string;
     venda_id: string | null;
@@ -909,12 +927,12 @@ export async function liberarReservasDaVenda(
 }
 
 /**
- * O próximo código do caixa `00` da loja ("Aplicar com novo código", D213): a numeração `vale` do caixa do sistema
- * (dono `nuvem`, `numeracoes`), travada até o fim da transação, que pula os sequenciais cujo código já existe (um vale
- * do ERP gravado por outro caminho). Sem número que caiba no sequencial (7 dígitos) → `VALE_CODIGO_DUPLICADO` de novo,
- * com o motivo (a ação nunca daria certo).
+ * O próximo código do caixa `00` da loja ("Aplicar com novo código", D213; e o vale emitido pelo ERP, F3-B50): a
+ * numeração `vale` do caixa do sistema (dono `nuvem`, `numeracoes`), travada até o fim da transação, que pula os
+ * sequenciais cujo código já existe (um vale do ERP gravado por outro caminho). Sem número que caiba no sequencial (7
+ * dígitos) → `VALE_CODIGO_DUPLICADO` de novo, com o motivo (a ação nunca daria certo; o ERP o traduz em 422).
  */
-async function proximoCodigoNuvem(tx: DbEmpresa, lojaId: string, lojaCodigo: number): Promise<string> {
+export async function proximoCodigoNuvem(tx: DbEmpresa, lojaId: string, lojaCodigo: number): Promise<string> {
   const [caixa0] = await tx
     .select({ id: caixas.id })
     .from(caixas)
@@ -1354,6 +1372,15 @@ async function prepararCancelado(ctx: ContextoHandler, p: PayloadValeCancelado):
   return null;
 }
 
+/** O vale foi cancelado pelo ERP (`POST /vales/:id/cancelar`, F3-B50): a auditoria `cancelar` de origem `erp` dele. */
+async function canceladoPeloErp(tx: DbEmpresa, valeId: string): Promise<boolean> {
+  const { rows } = await tx.execute<{ existe: boolean }>(sql`
+    select exists (select 1 from auditoria a
+                    where a.entidade = 'vales' and a.registro_id = ${valeId} and a.acao = 'cancelar'
+                      and a.origem = 'erp') as existe`);
+  return rows[0]?.existe === true;
+}
+
 async function aplicarCancelado(ctx: ContextoHandler, p: PayloadValeCancelado) {
   const { tx, terminal } = ctx;
   const c = p.vales;
@@ -1376,7 +1403,38 @@ async function aplicarCancelado(ctx: ContextoHandler, p: PayloadValeCancelado) {
   };
   if (vale.canceladoEm) {
     const divergentes = colunasDivergentes(vale, cancelamento);
-    if (divergentes.length) throw agregadoDivergente('vales', valeId, divergentes);
+    if (divergentes.length) {
+      // F3-B50 (README da API › decisão 274): o vale cancelado pelo ERP enquanto o caixa emissor, sem internet, também
+      // o cancelava. Os dois cancelamentos são legítimos e o do ERP chegou primeiro: o do caixa fica como já existente
+      // (sem o movimento dele, que levaria o saldo zerado pelo ERP abaixo de zero), com a auditoria do caixa. Outra
+      // divergência (o mesmo caixa reenviando outro cancelamento) continua `AGREGADO_DIVERGENTE`.
+      if (!(await canceladoPeloErp(tx, valeId))) throw agregadoDivergente('vales', valeId, divergentes);
+      await registrarAuditoriaPdv(ctx, {
+        entidade: 'vales',
+        registroId: valeId,
+        acao: 'cancelar',
+        localizacao: 'PDV › Vales',
+        descricao:
+          `Vale ${vale.codigo} cancelado no caixa ${caixa2(terminal.numeroCaixa)} depois de já cancelado no ERP ` +
+          `(sem novo movimento): ${c.motivo_cancelamento}`,
+        usuarioId: cancelamento.canceladoPorId,
+        ocorridoEm: cancelamento.canceladoEm,
+        antes: { status: vale.status, saldo: vale.saldo, saldo_local: p.saldo_local_antes },
+        depois: {
+          status: vale.status,
+          saldo: vale.saldo,
+          motivo: c.motivo_cancelamento,
+          cancelado_no_erp_em: vale.canceladoEm.toISOString(),
+        },
+      });
+      return {
+        vale_id: valeId,
+        saldo: vale.saldo,
+        status: vale.status,
+        ja_existia: true,
+        cancelado_no_erp: true,
+      };
+    }
   }
   const saldoAntes = vale.saldo;
   if (!vale.canceladoEm) {

@@ -34,6 +34,7 @@ import {
   payloadVendaFinalizadaV3Schema,
   QUANTIDADE_MAXIMA_LINHA_PDV,
   type TipoEventoContratado,
+  valeDoVasilhameSchema,
 } from './eventos.js';
 import { chavesDescartadas, lerFixtureSync, pastaFixturesSync as pasta } from './fixtures.teste.js';
 
@@ -98,6 +99,12 @@ const FIXTURES: Record<string, { tipo: TipoEventoContratado; schema: z.ZodType; 
   'vasilhame.movimentado.payload.json': {
     tipo: 'vasilhame.movimentado',
     schema: payloadVasilhameMovimentadoSchema,
+  },
+  // F3-B49: o crédito dos cascos em vale (destino `vale`, só na v2), com o vale-compra e a emissão no mesmo payload.
+  'vasilhame.movimentado.vale.payload.json': {
+    tipo: 'vasilhame.movimentado',
+    schema: payloadVasilhameMovimentadoV2Schema,
+    versao: 2,
   },
   'alerta.cadastro.payload.json': { tipo: 'alerta.cadastro', schema: payloadAlertaCadastroSchema },
   // F3-B37: o cadastro rápido de cliente (SYNC 9.18), com o CPF de teste; a fábrica do PDV chega no F3-B38.
@@ -644,6 +651,41 @@ describe('comodato: venda.finalizada v3 e vasilhame.movimentado v2 (F3-B39; SYNC
     expect(problemas(payloadVasilhameMovimentadoV2Schema, outroVale)).toEqual([
       'vales: um vale, o do vale_id',
     ]);
+  });
+
+  it('o conteúdo do vale do destino vale (F3-B49): o vale-compra sem origem e a emissão do valor original', () => {
+    const nome = 'vasilhame.movimentado.vale.payload.json';
+    expect(problemas(valeDoVasilhameSchema, ler(nome))).toEqual([]);
+    const troca = com(nome, (p) => {
+      p.vales[0].tipo = 'vale_troca';
+      p.vales[0].origem_tipo = 'troca';
+    });
+    expect(problemas(valeDoVasilhameSchema, troca)).toEqual([
+      'vales.0.tipo: Invalid input: expected "vale_compra"',
+      'vales.0.origem_tipo: Invalid input: expected "manual"',
+    ]);
+    const comOrigem = com(nome, (p) => {
+      p.vales[0].origem_id = p.movimentos_vasilhame.id;
+    });
+    expect(problemas(valeDoVasilhameSchema, comOrigem)).toEqual([
+      'vales.0.origem_id: crédito dos cascos sem origem',
+    ]);
+    const valorDiferente = com(nome, (p) => {
+      p.movimentos_vale[0].valor = '8.00';
+    });
+    expect(problemas(valeDoVasilhameSchema, valorDiferente)).toEqual([
+      'movimentos_vale.0.valor: a emissão é o valor original do vale',
+    ]);
+    const daTroca = com(nome, (p) => {
+      p.movimentos_vale[0].troca_id = '01a1875f-0000-7000-8000-0000000000e9';
+    });
+    expect(problemas(valeDoVasilhameSchema, daTroca)).toEqual([
+      'movimentos_vale.0: movimento avulso sem venda, pagamento nem troca',
+    ]);
+    const doisMovimentos = com(nome, (p) => {
+      p.movimentos_vale.push({ ...p.movimentos_vale[0], id: '01a1875f-0000-7000-8000-0000000000ea' });
+    });
+    expect(problemas(valeDoVasilhameSchema, doisMovimentos)).not.toEqual([]);
   });
 });
 

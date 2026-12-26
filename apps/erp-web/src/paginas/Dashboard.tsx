@@ -1,4 +1,4 @@
-import type { Dashboard as DadosDashboard } from '@genesis/shared';
+import { NOMES_ALERTA_VENDAS, type Dashboard as DadosDashboard } from '@genesis/shared';
 import {
   Alert,
   Anchor,
@@ -181,7 +181,13 @@ export function Dashboard() {
               icone={<IconChartBar size={22} />}
               titulo="Vendas no mês"
               valor={reais(d.vendas.total)}
-              detalhe={`${formatarInteiro(d.vendas.quantidade)} venda(s) · ticket médio ${reais(d.vendas.ticketMedio)}`}
+              detalhe={
+                // F3-B50A: as trocas do mês (pelo dia da troca) abatem no líquido; a venda continua com o total.
+                `${formatarInteiro(d.vendas.quantidade)} venda(s) · ticket médio ${reais(d.vendas.ticketMedio)}` +
+                (Number(d.vendas.devolvido) !== 0
+                  ? ` · devolvido ${reais(d.vendas.devolvido)} · líquido ${reais(d.vendas.liquido)}`
+                  : '')
+              }
               link={
                 pode('vendas.ver')
                   ? `/vendas${query({
@@ -224,7 +230,7 @@ export function Dashboard() {
                 Nenhuma loja ativa no filtro.
               </Text>
             ) : (
-              <Table.ScrollContainer minWidth={520}>
+              <Table.ScrollContainer minWidth={720}>
                 <Table aria-label="Vendas por loja" striped>
                   <Table.Thead>
                     <Table.Tr>
@@ -233,6 +239,8 @@ export function Dashboard() {
                       <Table.Th ta="right">Total hoje</Table.Th>
                       <Table.Th ta="right">Vendas no mês</Table.Th>
                       <Table.Th ta="right">Total no mês</Table.Th>
+                      <Table.Th ta="right">Devolvido hoje</Table.Th>
+                      <Table.Th ta="right">Devolvido no mês</Table.Th>
                     </Table.Tr>
                   </Table.Thead>
                   <Table.Tbody>
@@ -250,6 +258,8 @@ export function Dashboard() {
                         <Table.Td ta="right">{reais(l.totalDia)}</Table.Td>
                         <Table.Td ta="right">{formatarInteiro(l.quantidadeMes)}</Table.Td>
                         <Table.Td ta="right">{reais(l.totalMes)}</Table.Td>
+                        <Table.Td ta="right">{reais(l.devolvidoDia)}</Table.Td>
+                        <Table.Td ta="right">{reais(l.devolvidoMes)}</Table.Td>
                       </Table.Tr>
                     ))}
                   </Table.Tbody>
@@ -258,7 +268,9 @@ export function Dashboard() {
             )}
             <Text size="xs" c="dimmed" mt="xs">
               Vendas do PDV finalizadas, pelo dia operacional (o "hoje" de cada loja segue o fuso e a hora de
-              corte dela); as canceladas abatem do total.
+              corte dela); as canceladas abatem do total. O devolvido é o das trocas, pelo dia operacional da
+              troca (não o da venda): a venda continua com o total, e o líquido do mês é o total menos o
+              devolvido.
             </Text>
           </Paper>
 
@@ -328,8 +340,12 @@ export function Dashboard() {
   );
 }
 
-/** Tipos de alerta da 1C em português (o painel completo, com todos os tipos, é da Fase 5). */
+/**
+ * Tipos de alerta da 1C em português e os críticos de Vendas (F3-B50; D231); o painel completo, com todos os tipos, é
+ * da Fase 5.
+ */
 const NOMES_ALERTA: Record<string, string> = {
+  ...NOMES_ALERTA_VENDAS,
   EVENTO_DESCARTADO: 'Evento descartado',
   EVENTO_COM_ERRO: 'Evento com erro',
   EVENTO_DIVERGENTE: 'Evento divergente',
@@ -341,10 +357,25 @@ const NOMES_ALERTA: Record<string, string> = {
 };
 
 /**
- * Alertas críticos abertos (O11): total por tipo e os mais recentes, cada um levando ao terminal, onde se decide; o de
- * força bruta na ativação, sem terminal, leva à listagem (o "Liberar ativações" fica lá).
+ * Onde o alerta se decide: o vale ou a venda (os críticos de Vendas, F3-B50, com o "Ciente" lá), o terminal, ou a
+ * listagem dos terminais (o de força bruta na ativação, sem terminal: o "Liberar ativações" fica lá).
+ */
+export function destinoAlertaCritico(a: {
+  valeId: string | null;
+  vendaId: string | null;
+  terminalId: string | null;
+}): string {
+  if (a.valeId) return `/vendas/vales/${a.valeId}`;
+  if (a.vendaId) return `/vendas/${a.vendaId}`;
+  return a.terminalId ? `/cadastros/pdvs/${a.terminalId}` : '/cadastros/pdvs';
+}
+
+/**
+ * Alertas críticos abertos (O11): total por tipo e os mais recentes, cada um levando aonde se decide
+ * (`destinoAlertaCritico`). Os dos terminais vêm com `terminais.ver`; os de vales e trocas, com `vendas.ver` (D231).
  */
 function PainelAlertas({ alertas }: { alertas: NonNullable<DadosDashboard['alertasCriticos']> }) {
+  const pode = usePode();
   return (
     <Paper p="md" withBorder style={{ borderColor: 'var(--mantine-color-red-4)' }}>
       <Group justify="space-between" mb="xs">
@@ -354,9 +385,18 @@ function PainelAlertas({ alertas }: { alertas: NonNullable<DadosDashboard['alert
           </ThemeIcon>
           <Text fw={600}>Alertas críticos ({formatarInteiro(alertas.total)})</Text>
         </Group>
-        <Anchor component={Link} to="/cadastros/pdvs" size="sm">
-          PDVs / Terminais
-        </Anchor>
+        <Group gap="md">
+          {pode('vendas.ver') && (
+            <Anchor component={Link} to="/vendas/vales" size="sm">
+              Vales
+            </Anchor>
+          )}
+          {pode('terminais.ver') && (
+            <Anchor component={Link} to="/cadastros/pdvs" size="sm">
+              PDVs / Terminais
+            </Anchor>
+          )}
+        </Group>
       </Group>
       <Group gap={6} mb="xs">
         {alertas.porTipo.map((t) => (
@@ -370,12 +410,7 @@ function PainelAlertas({ alertas }: { alertas: NonNullable<DadosDashboard['alert
           {alertas.recentes.map((a) => (
             <Table.Tr key={a.id}>
               <Table.Td>
-                <Anchor
-                  component={Link}
-                  to={a.terminalId ? `/cadastros/pdvs/${a.terminalId}` : '/cadastros/pdvs'}
-                  size="sm"
-                  fw={500}
-                >
+                <Anchor component={Link} to={destinoAlertaCritico(a)} size="sm" fw={500}>
                   {a.titulo}
                 </Anchor>
                 {a.mensagem && (

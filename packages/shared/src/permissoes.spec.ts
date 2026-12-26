@@ -113,17 +113,20 @@ describe('Central do PDV e perfil Encarregado (decisão 66 do README do PDV)', (
       for (const c of [...CONSULTA, ...SO_GERENTE]) expect(perfil(chave).has(c), `${chave}: ${c}`).toBe(true);
   });
 
-  it('Encarregado = Supervisor (PC-8) + cancelar a venda paga (dono, 05/11/2026) + devolver dinheiro (D91), sem configuração, histórico de uso nem ERP', () => {
+  it('Encarregado = Supervisor (PC-8) + cancelar a venda paga (dono, 05/11/2026) + devolver dinheiro (D91) + troca fora do prazo (D224), sem configuração, histórico de uso nem ERP', () => {
     const encarregado = perfil('encarregado');
     const supervisor = perfil('supervisor_caixa');
     // Decisão 78 do README do PDV: o cancelamento da venda paga (do caixa aberto: a de caixa fechado não tem permissão
-    // nenhuma, D23); D91 (F3-B3): a devolução em dinheiro na troca e o resgate do vale. O Supervisor continua sem as duas.
+    // nenhuma, D23); D91 (F3-B3): a devolução em dinheiro na troca e o resgate do vale; D224 (F3-B47): a troca fora do
+    // prazo, sem a venda de origem e o vale vencido. O Supervisor continua sem as três.
     expect([...encarregado].filter((c) => !supervisor.has(c))).toEqual([
       'pdv.venda.cancelar_venda_finalizada',
       'pdv.troca.devolver_dinheiro',
+      'pdv.troca.fora_prazo',
     ]);
     expect(supervisor.has('pdv.venda.cancelar_venda_finalizada')).toBe(false);
     expect(supervisor.has('pdv.troca.devolver_dinheiro')).toBe(false);
+    expect(supervisor.has('pdv.troca.fora_prazo')).toBe(false);
     for (const c of supervisor) expect(encarregado.has(c), c).toBe(true);
     // O que o dono pediu para o encarregado liberar no lugar dele.
     for (const c of [
@@ -159,12 +162,16 @@ describe('Central do PDV e perfil Encarregado (decisão 66 do README do PDV)', (
     expect(encarregado.descricao).toMatch(/^Perfil do sistema/);
     expect(encarregado.descricao).toContain('cancelar a venda paga do caixa aberto');
     expect(encarregado.descricao).toContain('devolver dinheiro na troca');
+    expect(encarregado.descricao).toContain('liberar a troca fora do prazo');
     expect(encarregado.descricao.length).toBeLessThanOrEqual(255);
-    // A do G1 e a de antes da D91 (F3-B3): o pós-migração troca a que a empresa não reescreveu.
-    expect(encarregado.descricoesAnteriores).toHaveLength(2);
+    // A do G1, a de antes da D91 (F3-B3) e a de antes da D224 (F3-B47): o pós-migração troca a que a empresa não
+    // reescreveu.
+    expect(encarregado.descricoesAnteriores).toHaveLength(3);
     expect(encarregado.descricoesAnteriores).not.toContain(encarregado.descricao);
     expect(encarregado.descricoesAnteriores![0]).toContain('as mesmas permissões do Supervisor de caixa');
     expect(encarregado.descricoesAnteriores![1]).not.toContain('devolver dinheiro');
+    expect(encarregado.descricoesAnteriores![2]).toContain('devolver dinheiro na troca');
+    expect(encarregado.descricoesAnteriores![2]).not.toContain('fora do prazo');
   });
 });
 
@@ -222,8 +229,8 @@ describe('Fase 3 (F3-B3): promoções, comodato e a matriz dos perfis que libera
 
   /**
    * PDV 31.2 nas permissões que a Fase 3 usa: ✔ = no perfil; L = pede a liberação. O Encarregado tem a coluna do
-   * Supervisor mais o cancelamento da venda paga (decisão 78 do PDV) e a devolução em dinheiro (D91); Gerente e
-   * Administrador têm todas.
+   * Supervisor mais o cancelamento da venda paga (decisão 78 do PDV), a devolução em dinheiro (D91) e a troca fora do
+   * prazo ou sem a venda de origem (D224, F3-B47); Gerente e Administrador têm todas.
    */
   const MATRIZ_FASE3: Record<string, { operador: boolean; supervisor: boolean; encarregado: boolean }> = {
     'pdv.vasilhame.comodato': { operador: true, supervisor: true, encarregado: true },
@@ -235,7 +242,7 @@ describe('Fase 3 (F3-B3): promoções, comodato e a matriz dos perfis que libera
     'pdv.venda.exceder_limite_valor': { operador: false, supervisor: true, encarregado: true },
     'pdv.pagamento.consumo_interno': { operador: false, supervisor: true, encarregado: true },
     'pdv.troca.realizar': { operador: false, supervisor: true, encarregado: true },
-    'pdv.troca.fora_prazo': { operador: false, supervisor: false, encarregado: false },
+    'pdv.troca.fora_prazo': { operador: false, supervisor: false, encarregado: true },
     'pdv.troca.devolver_dinheiro': { operador: false, supervisor: false, encarregado: true },
     'pdv.vale.emitir': { operador: false, supervisor: true, encarregado: true },
     'pdv.cliente.cadastro_rapido': { operador: true, supervisor: true, encarregado: true },

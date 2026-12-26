@@ -348,6 +348,8 @@ public sealed class ServicoCaixa(
 
         await caixa.AbrirAsync(registro, movimento, evento, ct, auditoria);
         sessao.DefinirSessaoCaixa(registro);
+        // D226 (F3-B47): o conteúdo do vale que não saiu (o app fechado antes do fechamento) some em 7 dias.
+        await caixa.LimparConteudoValesAsync(fechamento: false, ct);
         _limiteLiberado = null;
         await AtualizarGavetaAsync(ct, recarregarRegras: false);
         log.LogInformation("Caixa aberto: sessão {Sessao}, fundo {Fundo}{Automatica}", registro.Id, fundo, automatica ? " (automática)" : string.Empty);
@@ -488,7 +490,7 @@ public sealed class ServicoCaixa(
             ValorCalculado = f.Apurada.Calculado,
             ValorDigitado = f.Digitado,
             QuantidadePagamentos = f.Apurada.QuantidadePagamentos,
-            PreenchidoAutomatico = false,
+            PreenchidoAutomatico = f.PreenchidoAutomatico,
             ValorPrimeiraContagem = f.PrimeiraContagem,
         }).ToList();
         MovimentoCaixaRegistro? sangria = null;
@@ -512,6 +514,8 @@ public sealed class ServicoCaixa(
         }
         await caixa.FecharAsync(fechamento, formas, sangria, agora, evento, ct, auditoria);
         sessao.DefinirSessaoCaixa(null);
+        // D226 (F3-B47): os dígitos do vale impresso saem da fila com a sessão (e os do que não saiu, em 7 dias).
+        await caixa.LimparConteudoValesAsync(fechamento: true, ct);
         Gaveta = AvaliacaoGaveta.Normal;
         _limiteLiberado = null;
         log.LogInformation("Caixa fechado ({Tipo}): sessão {Sessao}, contado {Contado}", fechamento.Tipo, aberta.Id, conferido.TotalDigitado);
@@ -1129,7 +1133,7 @@ public sealed class ServicoCaixa(
             Depois = depois,
         };
 
-    /// <summary><c>fechamentos_caixa.resumo</c> (SYNC 9.6), com as chaves da fixture; troca, vale e NFC-e ainda não existem.</summary>
+    /// <summary><c>fechamentos_caixa.resumo</c> (SYNC 9.6), com as chaves da fixture; a troca e o vale-troca desde o F3-B47 (a NFC-e ainda não existe).</summary>
     private static string Resumo(ResumoTurno r, long ultimaSequencia) => new JsonObject
     {
         ["qtd_vendas"] = r.QtdVendas,
@@ -1141,8 +1145,8 @@ public sealed class ServicoCaixa(
         ["total_itens_cancelados"] = FormatoProtocolo.Dinheiro(r.TotalItensCancelados),
         ["total_descontos"] = FormatoProtocolo.Dinheiro(r.TotalDescontos),
         ["qtd_liberacoes"] = r.QtdLiberacoes,
-        ["qtd_trocas"] = 0,
-        ["total_vales_emitidos"] = FormatoProtocolo.Dinheiro(0m),
+        ["qtd_trocas"] = r.QtdTrocas,
+        ["total_vales_emitidos"] = FormatoProtocolo.Dinheiro(r.TotalValesEmitidos),
         ["nfce_emitidas"] = 0,
         ["nfce_contingencia"] = 0,
         ["nfce_pendentes"] = 0,

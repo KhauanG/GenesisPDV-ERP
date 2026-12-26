@@ -6,7 +6,9 @@
  * caixa 0 e os dois tipos de estorno. O diagnóstico da preparação conta as colunas que o PDV ainda não preenche.
  * Também os CHECKs (um caso inválido por restrição), a imutabilidade (troca, item da troca, movimento do vale e o item
  * da venda fechada), a exclusão física proibida, o saldo negativo aceito e as chaves únicas, direto no banco.
- * Desde o F3-B7 só `vales` está num fluxo (`pessoas`); nenhuma tabela nova está em `TABELAS_MOVIMENTO_PDV`.
+ * Desde o F3-B7 só `vales` está num fluxo (`pessoas`). Desde o F3-B46 (a R4 no caixa) `trocas`, `itens_troca` e
+ * `movimentos_vale` são tabelas de movimento do PDV (`TABELAS_MOVIMENTO_PDV`, MD 4.3); as reservas e o registro das
+ * requisições continuam só da nuvem.
  */
 import { randomBytes } from 'node:crypto';
 import type pg from 'pg';
@@ -414,10 +416,12 @@ describe('migração 0029_fase3_vales_trocas (F3-B1)', () => {
         'uq_itens_troca_sequencia',
       ]),
     );
-    // Nenhuma tabela nova é movimento do PDV; só `vales` desce (no fluxo `pessoas` desde o F3-B7), as demais sobem por
-    // evento ou não saem da nuvem.
+    // Só `vales` desce (no fluxo `pessoas` desde o F3-B7). A troca, os itens dela e os movimentos do vale nascem no caixa
+    // desde a R4 (F3-B46: tabelas de movimento do PDV, sobem por evento); as reservas e as requisições não saem da nuvem.
+    const MOVIMENTO_DO_PDV = ['trocas', 'itens_troca', 'movimentos_vale'];
     for (const t of TABELAS) {
-      expect(TABELAS_MOVIMENTO_PDV as readonly string[]).not.toContain(t);
+      if (MOVIMENTO_DO_PDV.includes(t)) expect(TABELAS_MOVIMENTO_PDV as readonly string[]).toContain(t);
+      else expect(TABELAS_MOVIMENTO_PDV as readonly string[]).not.toContain(t);
       if (t === 'vales') expect(TABELAS_DOS_FLUXOS).toContain(t);
       else expect(TABELAS_DOS_FLUXOS).not.toContain(t);
     }

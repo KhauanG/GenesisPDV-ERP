@@ -19,8 +19,13 @@
  *   inexistente; o caixa só com uma loja).
  * - **A ordem:** o cliente (nome, depois código), a venda mais recente primeiro (dia operacional, hora e id) e o item na
  *   sequência da venda; estável para a paginação.
- * - **Os totais** (`resumo`) do relatório inteiro: quantos clientes, quantas vendas e Σ valor. Sem total de quantidade
- *   (UN × KG).
+ * - **Devolução (F3-B50A; D221; README da API › decisão 275):** o item devolvido numa troca do período entra em linha
+ *   própria (`tipo` = `devolucao`), no **dia operacional da troca** (a regra comum do `comum-vendas.ts`), com a
+ *   quantidade e o valor **negativos** (`itens_troca.valor_total`), o cliente da venda de origem (senão o da troca; sem
+ *   nenhum dos dois, fica fora, como a venda sem cliente), o número da troca e o da venda de origem (vazio na troca sem
+ *   venda de origem). A loja e o caixa são os da troca. O dia da venda original não muda.
+ * - **Os totais** (`resumo`) do relatório inteiro: quantos clientes, quantas vendas, Σ valor (o líquido: as devoluções
+ *   entram negativas) e o devolvido. Sem total de quantidade (UN × KG).
  *
  * A mesma base (`comBase`, a ordem estável pela posição do cliente) serve à exportação (`sqlProdutosClientes`, o
  * provedor da rota comum) e à tela, que lê a página, o total e os totais numa ida só (`sqlPagina`). Só leitura.
@@ -39,11 +44,14 @@ import { naHoraDoFuso, type ColunaExportacao } from '../comum/exportacao.js';
 import type { ProvedorRelatorio } from '../tarefas/exportar-relatorio.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
 import {
+  CLIENTE_TROCA,
   condicoesLojas,
   garantirCaixaComUmaLoja,
   garantirLojasExistem,
   ITEM_CONTA,
   periodoVendas,
+  produtoDevolvido,
+  sqlItensDevolvidos,
   VENDA_CONTA,
 } from './comum-vendas.js';
 
@@ -83,51 +91,85 @@ function condicoes(sessao: Sessao, f: FiltrosProdutosClientes): SQL[] {
 }
 
 /**
- * As CTEs comuns: `b` = os itens que contam com os filtros (só as colunas da ordem e dos totais, lidos uma vez) e `k` =
- * a posição de cada cliente deles pelo nome (sem acento nem caixa) e pelo código. A ordem das linhas usa a posição
- * (um inteiro) no lugar do nome: o `fn_unaccent` roda uma vez por cliente, não por item, e a ordenação das linhas fica
- * só com números e datas (a última página de 1 ano de uma loja caía de 1,4 s para a meta de 1 s; README › decisão 250).
+ * Os itens devolvidos que contam (F3-B50A): os das trocas do período com cliente (o da venda de origem, senão o da
+ * troca), nas lojas e no caixa da troca, com o cliente e o produto filtrados.
+ */
+function sqlDevolucoes(sessao: Sessao, f: FiltrosProdutosClientes): SQL {
+  const extras: SQL[] = [sql`${CLIENTE_TROCA} is not null`];
+  if (f.produtoId) extras.push(produtoDevolvido(f.produtoId));
+  return sqlItensDevolvidos(sessao, f, extras);
+}
+
+/**
+ * As CTEs comuns: `b` = os itens que contam com os filtros, os vendidos e os devolvidos (F3-B50A, com o valor negativo;
+ * só as colunas da ordem e dos totais, lidos uma vez) e `k` = a posição de cada cliente deles pelo nome (sem acento nem
+ * caixa) e pelo código. A ordem das linhas usa a posição (um inteiro) no lugar do nome: o `fn_unaccent` roda uma vez por
+ * cliente, não por item, e a ordenação das linhas fica só com números e datas (a última página de 1 ano de uma loja
+ * caía de 1,4 s para a meta de 1 s; README › decisão 250). `doc_id` = a venda, ou a troca na devolução.
  */
 function comBase(sessao: Sessao, f: FiltrosProdutosClientes): SQL {
   return sql`
     with b as materialized (
-           select i.id as item_id, i.venda_id, v.cliente_id, v.dia_operacional, v.finalizada_em, i.sequencia,
-                  i.valor_liquido
+           select 'venda'::text as tipo, i.id as item_id, i.venda_id, i.venda_id as doc_id, v.cliente_id,
+                  v.dia_operacional, v.finalizada_em, i.sequencia, i.valor_liquido
              from itens_venda i
              join vendas v on v.id = i.venda_id
              join lojas l on l.id = v.loja_id
-            where ${sql.join(condicoes(sessao, f), sql` and `)}),
+            where ${sql.join(condicoes(sessao, f), sql` and `)}
+           union all
+           select 'devolucao', d.item_id, null, d.troca_id, d.cliente_id, d.dia, d.ocorrida_em, d.sequencia, -d.valor
+             from (${sqlDevolucoes(sessao, f)}) d),
          k as materialized (
            select c.id, row_number() over (order by lower(fn_unaccent(c.nome)), c.codigo) as posicao
              from pessoas c
             where c.id in (select distinct b.cliente_id from b))`;
 }
 
-/** A ordem estável das linhas (alias `b` e `k`): o cliente, a venda mais recente primeiro e o item na sequência. */
-const ORDEM = sql`k.posicao, b.dia_operacional desc, b.finalizada_em desc nulls last, b.venda_id desc, b.sequencia`;
+/**
+ * A ordem estável das linhas (alias `b` e `k`): o cliente, o documento mais recente primeiro (a venda ou a troca) e o
+ * item na sequência.
+ */
+const ORDEM = sql`k.posicao, b.dia_operacional desc, b.finalizada_em desc nulls last, b.doc_id desc, b.sequencia`;
 
-/** As colunas de uma linha (alias `o` = a linha ordenada, com o `item_id`, a `venda_id` e a `ordem`). */
-const COLUNAS = sql`i.id as item_id, v.id as venda_id, v.numero_exibicao, c.id as cliente_id,
+/** A linha ordenada (o que os detalhes leem): o tipo, o item, o cliente, o dia, o instante, o valor e a ordem. */
+const LINHA_ORDENADA = sql`b.tipo, b.item_id, b.cliente_id, b.dia_operacional, b.finalizada_em, b.valor_liquido`;
+
+/**
+ * As colunas de uma linha (alias `o` = a linha ordenada). Na devolução: a venda é a de origem (nula sem ela), a troca e
+ * o número dela, a quantidade negativa e a unidade e o combo do item de origem (sem ele, a unidade do cadastro).
+ */
+const COLUNAS = sql`o.tipo, o.item_id, v.id as venda_id, v.numero_exibicao, tr.id as troca_id,
+           tr.codigo as troca_codigo, c.id as cliente_id,
            c.codigo as cliente_codigo, c.nome as cliente_nome, l.id as loja_id, l.codigo as loja_codigo,
-           l.nome as loja_nome, l.treino, l.fuso_horario as loja_fuso, v.dia_operacional::text as dia,
-           to_char(v.finalizada_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as finalizada_em,
-           p.id as produto_id, p.codigo as produto_codigo, p.nome as produto_nome, i.unidade,
-           case when i.kit_produto_id is not null then i.kit_descricao end as kit_descricao,
-           round(i.quantidade, 3)::text as quantidade, i.valor_liquido::numeric(15, 2)::text as valor, o.ordem`;
+           l.nome as loja_nome, l.treino, l.fuso_horario as loja_fuso, o.dia_operacional::text as dia,
+           to_char(o.finalizada_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as finalizada_em,
+           p.id as produto_id, p.codigo as produto_codigo, p.nome as produto_nome,
+           coalesce(i.unidade, io.unidade, u.sigla) as unidade,
+           case when coalesce(i.kit_produto_id, io.kit_produto_id) is not null
+                then coalesce(i.kit_descricao, io.kit_descricao) end as kit_descricao,
+           round(coalesce(i.quantidade, -it.quantidade), 3)::text as quantidade,
+           o.valor_liquido::numeric(15, 2)::text as valor, o.ordem`;
 
-/** Os detalhes da linha ordenada `o`: o item, a venda, a loja, o cliente (só o código e o nome) e o produto. */
-const DETALHES = sql`join itens_venda i on i.id = o.item_id
-  join vendas v on v.id = o.venda_id
-  join lojas l on l.id = v.loja_id
-  join pessoas c on c.id = v.cliente_id
-  join produtos p on p.id = i.produto_id`;
+/**
+ * Os detalhes da linha ordenada `o`: o item (o vendido ou o devolvido, com a troca e o item de origem), a venda (a de
+ * origem na devolução), a loja (a da troca na devolução), o cliente (só o código e o nome) e o produto.
+ */
+const DETALHES = sql`left join itens_venda i on o.tipo = 'venda' and i.id = o.item_id
+  left join itens_troca it on o.tipo = 'devolucao' and it.id = o.item_id
+  left join trocas tr on tr.id = it.troca_id
+  left join itens_venda io on io.id = it.item_venda_origem_id
+  left join vendas v on v.id = coalesce(i.venda_id, tr.venda_origem_id)
+  join lojas l on l.id = coalesce(tr.loja_id, v.loja_id)
+  join pessoas c on c.id = o.cliente_id
+  join produtos p on p.id = coalesce(i.produto_id, it.produto_id)
+  join unidades_medida u on u.id = p.unidade_id`;
 
 /** Todos os itens com os filtros, na ordem estável (a exportação). */
 export function sqlProdutosClientes(sessao: Sessao, f: FiltrosProdutosClientes): SQL {
   return sql`
     ${comBase(sessao, f)}
     select ${COLUNAS}
-      from (select b.item_id, b.venda_id, row_number() over (order by ${ORDEM}) as ordem
+      from (select ${LINHA_ORDENADA}, row_number() over (order by ${ORDEM}) as ordem
               from b join k on k.id = b.cliente_id) o
       ${DETALHES}
      order by o.ordem`;
@@ -145,13 +187,15 @@ function sqlPagina(sessao: Sessao, f: FiltrosProdutosClientes, pagina: Pagina): 
     ${comBase(sessao, f)},
          r as (select count(*)::int as r_total, count(distinct b.cliente_id)::int as r_clientes,
                       count(distinct b.venda_id)::int as r_vendas,
-                      coalesce(sum(b.valor_liquido), 0)::numeric(15, 2)::text as r_valor
+                      coalesce(sum(b.valor_liquido), 0)::numeric(15, 2)::text as r_valor,
+                      coalesce(-sum(b.valor_liquido) filter (where b.tipo = 'devolucao'), 0)::numeric(15, 2)::text
+                        as r_devolvido
                  from b)
     select r.*, x.*
       from r
       left join lateral (
         select ${COLUNAS}
-          from (select b.item_id, b.venda_id, row_number() over (order by ${ORDEM}) as ordem
+          from (select ${LINHA_ORDENADA}, row_number() over (order by ${ORDEM}) as ordem
                   from b join k on k.id = b.cliente_id
                  order by ${ORDEM}
                  limit ${pagina.limite} offset ${pagina.deslocamento}) o
@@ -160,9 +204,12 @@ function sqlPagina(sessao: Sessao, f: FiltrosProdutosClientes, pagina: Pagina): 
 }
 
 interface LinhaBanco {
+  tipo: 'venda' | 'devolucao';
   item_id: string;
-  venda_id: string;
-  numero_exibicao: string;
+  venda_id: string | null;
+  numero_exibicao: string | null;
+  troca_id: string | null;
+  troca_codigo: number | string | null;
   cliente_id: string;
   cliente_codigo: number | string;
   cliente_nome: string;
@@ -184,9 +231,12 @@ interface LinhaBanco {
 }
 
 const linha = (r: LinhaBanco): LinhaProdutoCliente => ({
+  tipo: r.tipo,
   itemId: r.item_id,
   vendaId: r.venda_id,
   numeroExibicao: r.numero_exibicao,
+  trocaId: r.troca_id,
+  trocaCodigo: r.troca_codigo === null ? null : Number(r.troca_codigo),
   clienteId: r.cliente_id,
   clienteCodigo: Number(r.cliente_codigo),
   clienteNome: r.cliente_nome,
@@ -243,7 +293,12 @@ export async function paginaProdutosClientes(
     total: Number(r.r_total),
     pagina: q.pagina,
     tamanho: q.tamanho,
-    resumo: { clientes: Number(r.r_clientes), vendas: Number(r.r_vendas), valor: r.r_valor as string },
+    resumo: {
+      clientes: Number(r.r_clientes),
+      vendas: Number(r.r_vendas),
+      valor: r.r_valor as string,
+      devolvido: r.r_devolvido as string,
+    },
     referencias: await referencias(db, f),
   };
 }
@@ -252,7 +307,8 @@ const numero = (v: unknown) => (v === null || v === undefined ? null : Number(v)
 
 /**
  * As colunas do arquivo, na ordem da 16.11 (Cliente, Data/Hora, Produto, Quantidade, Valor), mais o código do cliente,
- * a loja, o dia operacional, o número da venda, o código do produto, o combo e a unidade. **Sem CPF/CNPJ.**
+ * a loja, o dia operacional, o número da venda, o código do produto, o combo, a unidade e, desde o F3-B50A, o tipo
+ * (Venda ou Devolução) e o número da troca. **Sem CPF/CNPJ.**
  */
 export const COLUNAS_PRODUTOS_CLIENTES: readonly ColunaExportacao<LinhaBanco>[] = [
   { rotulo: 'Código do cliente', valor: (r) => Number(r.cliente_codigo) },
@@ -270,6 +326,9 @@ export const COLUNAS_PRODUTOS_CLIENTES: readonly ColunaExportacao<LinhaBanco>[] 
   { rotulo: 'Unidade', valor: (r) => r.unidade },
   { rotulo: 'Quantidade', valor: (r) => numero(r.quantidade) },
   { rotulo: 'Valor', valor: (r) => numero(r.valor) },
+  // F3-B50A: a devolução (a quantidade e o valor negativos) e o número da troca.
+  { rotulo: 'Tipo', valor: (r) => (r.tipo === 'devolucao' ? 'Devolução' : 'Venda') },
+  { rotulo: 'Troca', valor: (r) => numero(r.troca_codigo) },
 ];
 
 /**
@@ -293,9 +352,10 @@ export function provedorProdutosClientes(): ProvedorRelatorio<
     consulta: (sessao, f) => sqlProdutosClientes(sessao, f),
     contar: async (db, sessao, f) => {
       const { rows } = await db.execute<{ n: number }>(
-        sql`select count(*)::int as n
-              from itens_venda i join vendas v on v.id = i.venda_id join lojas l on l.id = v.loja_id
-             where ${sql.join(condicoes(sessao, f), sql` and `)}`,
+        sql`select (select count(*)
+                      from itens_venda i join vendas v on v.id = i.venda_id join lojas l on l.id = v.loja_id
+                     where ${sql.join(condicoes(sessao, f), sql` and `)})::int
+                 + (select count(*) from (${sqlDevolucoes(sessao, f)}) d)::int as n`,
       );
       return Number(rows[0]!.n);
     },

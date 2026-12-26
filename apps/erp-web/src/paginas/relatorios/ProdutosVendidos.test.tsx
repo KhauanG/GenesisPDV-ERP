@@ -28,9 +28,11 @@ const produto = (n: number, extra: Partial<LinhaProdutoVendido> = {}): LinhaProd
   produtoNome: `Produto ${n}`,
   unidade: 'UN',
   quantidade: '5.000',
+  quantidadeDevolvida: '0.000',
   numVendas: 2,
   valorUnitarioMedio: '5.20',
   valorTotal: '26.00',
+  valorDevolvido: '0.00',
   custo: '15.00',
   lucro: '11.00',
   margem: '42.31',
@@ -51,6 +53,7 @@ const NAO_VENDIDO: LinhaProdutoNaoVendido = {
 const RESUMO: ResumoProdutosVendidos = {
   produtos: 3,
   valorTotal: '86.00',
+  valorDevolvido: '12.50',
   custo: '59.00',
   lucro: '27.00',
   margem: '31.40',
@@ -112,6 +115,19 @@ function api(permissoes: string[], opcoes: Opcoes = {}) {
         opcoes.itens ?? [
           produto(1, { produtoNome: 'Lata 350 ml' }),
           produto(2, { lucro: '-1.00', margem: '-2.00' }),
+          // Devolvido numa troca do período sem venda nele (F3-B50A): os valores negativos.
+          produto(3, {
+            produtoNome: 'Fardo devolvido',
+            quantidade: '-1.000',
+            quantidadeDevolvida: '1.000',
+            numVendas: 0,
+            valorUnitarioMedio: null,
+            valorTotal: '-12.50',
+            valorDevolvido: '12.50',
+            custo: '-7.00',
+            lucro: '-5.50',
+            margem: null,
+          }),
         ]
       ).map((l) =>
         lucro
@@ -152,6 +168,8 @@ describe('<ProdutosVendidos> (ERP 16.13; REL-B3)', () => {
       'Nº vendas',
       'Valor unitário médio',
       'Total',
+      'Quantidade devolvida',
+      'Devolvido',
       'Custo',
       'Lucro R$',
       'Margem %',
@@ -169,7 +187,14 @@ describe('<ProdutosVendidos> (ERP 16.13; REL-B3)', () => {
     expect(rodape.textContent).toContain('R$ 86,00');
     expect(rodape.textContent).toContain('R$ 27,00');
     expect(rodape.textContent).toContain('31,40%');
+    // O devolvido do período (F3-B50A) e o produto só devolvido, negativo.
+    expect(rodape.textContent).toContain('R$ 12,50');
+    const fardo = within(tabela).getByText('Fardo devolvido').closest('tr')!;
+    expect(within(fardo).getByText('-1')).toBeInTheDocument();
+    expect(within(fardo).getByText('R$ 12,50')).toBeInTheDocument();
+    expect(within(fardo).getByText(/-R\$\s?12,50|R\$\s?-12,50/)).toBeInTheDocument();
     const nota = screen.getByTestId('nota-relatorio').textContent;
+    expect(nota).toContain('pelo dia operacional da troca, não o da venda');
     expect(nota).toContain('o combo aparece pelos produtos de dentro dele');
     expect(nota).toContain('os 30 primeiros de 3 produtos vendidos');
     expect(nota).not.toContain('Valores sem descontos');

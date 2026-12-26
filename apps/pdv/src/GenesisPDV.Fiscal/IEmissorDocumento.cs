@@ -12,6 +12,10 @@ namespace GenesisPDV.Fiscal;
 /// <param name="NomeVendedor">O vendedor da venda (PDV 15; F3-B28), na linha "Vendedor: X"; nulo = sem a linha.</param>
 /// <param name="RotuloVendedor">"Vendedor" ou "Atendente" (<c>pdv.atendente_ao_inves_vendedor</c>).</param>
 /// <param name="Promocoes">Os nomes das promoções dos itens (PDV 19.2; F3-B36); a que falta sai como "PROMOÇÃO".</param>
+/// <param name="Vales">
+/// O saldo que fica e a validade de cada vale que pagou a venda, pelo id do vale (PDV 16.11; F3-B46): a linha "Saldo restante
+/// do vale" embaixo do pagamento; o vale fora dele sai sem a linha.
+/// </param>
 public sealed record CabecalhoDocumento(
     string NomeLoja,
     string RazaoSocial,
@@ -27,7 +31,11 @@ public sealed record CabecalhoDocumento(
     string? LogotipoSha256 = null,
     string? NomeVendedor = null,
     string RotuloVendedor = "Vendedor",
-    IReadOnlyDictionary<Guid, NomePromocao>? Promocoes = null);
+    IReadOnlyDictionary<Guid, NomePromocao>? Promocoes = null,
+    IReadOnlyDictionary<Guid, ValeNoCupom>? Vales = null);
+
+/// <summary>O vale no cupom (PDV 16.11; F3-B46): o saldo depois deste pagamento e a validade.</summary>
+public sealed record ValeNoCupom(decimal SaldoRestante, DateOnly Validade);
 
 /// <param name="StatusFiscal">Valor para <c>vendas.status_fiscal</c>.</param>
 /// <param name="Impressao">Documento pronto para a impressora (ESC/POS), que vai para a <c>fila_impressao</c>.</param>

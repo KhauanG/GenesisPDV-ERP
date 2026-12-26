@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using GenesisPDV.App.Servicos;
 using GenesisPDV.Core.Atalhos;
+using GenesisPDV.Core.Caixa;
 using GenesisPDV.Core.Comum;
 using GenesisPDV.Core.Numeros;
 using GenesisPDV.Core.Produtos;
@@ -29,6 +30,12 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
     /// <c>F8</c> (F3-B17) só com o recurso.
     /// </summary>
     private bool _recursoOnda;
+
+    /// <summary>O <c>troca.registrada</c> v1 anunciado (F3-B47): sem ele, o Ctrl+T bipa com "Ação indisponível".</summary>
+    private bool _recursoTroca;
+
+    /// <summary>As operações do F11 › C que a nuvem anunciou (F3-B48), relidas com o mapa (<see cref="RecarregarAtalhosAsync"/>).</summary>
+    public OperacoesVale OperacoesVale { get; private set; } = new(false, false, false);
 
     /// <summary>
     /// Só a chave <c>pdv.altera_preco_pdv</c> da loja, guardada à parte do recurso da onda: sem o recurso, o <c>Ctrl+F6</c>
@@ -88,6 +95,10 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
             [AcoesAtalho.TabelaPrecos] = TabelaPrecosCommand,
             // F3-B28 (PDV 15): o F7 Vendedor só com o recurso da onda (AcaoLigada), como as outras telas da R3.
             [AcoesAtalho.Vendedor] = VendedorCommand,
+            // F3-B47 (PDV 23): o Ctrl+T Troca só com o troca.registrada anunciado (RecursoNuvem.TrocaR4; AcaoLigada).
+            [AcoesAtalho.TrocaProdutos] = TrocaCommand,
+            // F3-B49 (PDV 19.3; D95): o Ctrl+Shift+T Cupom de troca, com o mesmo portão do Ctrl+T (o cupom é lido nele).
+            [AcoesAtalho.CupomTrocaUltima] = CupomTrocaCommand,
             // F3-B23 (PDV 22.3): suspender só com o recurso da onda; recuperar também sem ele, enquanto houver suspensa.
             [AcoesAtalho.SuspenderVenda] = SuspenderCommand,
             [AcoesAtalho.RecuperarVenda] = VendasSuspensasCommand,
@@ -493,6 +504,26 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>
+    /// F11 › C Vales (PDV 23.2; F3-B48): as operações avulsas (emitir, resgatar em dinheiro, cancelar), só com o caixa livre
+    /// e com alguma delas anunciada pela nuvem (relida aqui: o anúncio pode ter chegado depois do último mapa).
+    /// </summary>
+    public Task AbrirValesAsync() => Executar(async () =>
+    {
+        OperacoesVale = await ServicoVenda.OperacoesValeAsync();
+        if (!OperacoesVale.Alguma)
+        {
+            throw new RegraNegocioException(ServicoVenda.MensagemValesIndisponivel);
+        }
+
+        if (ServicoVenda.VendaAberta)
+        {
+            throw new RegraNegocioException(ServicoVenda.MensagemValeComVendaAberta);
+        }
+
+        AbrirDialogo(new DialogoValesViewModel(this, OperacoesVale));
+    });
+
+    /// <summary>
     /// F11 › V (10.12): devolução avulsa de cascos. Com o caixa livre, a entrada dos vazios; com a venda em andamento
     /// (C11c), também o desconto nela pelo valor do casco — só antes do pagamento (F10), como os demais descontos.
     /// </summary>
@@ -522,6 +553,12 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
         {
             await AbrirSuspensasAsync(Data.Repositorios.RepositorioCaixa.MensagemVendasSuspensas(suspensas, _atalhos.TeclaRecuperarVenda));
             return;
+        }
+
+        // O vale da troca imediata sem a venda seguinte sai antes do fechamento, com o saldo livre (F3-B47).
+        if (await ServicoVenda.ImprimirCreditoPendenteAsync(null) is { } avisoVale)
+        {
+            MostrarMensagem(avisoVale, erro: true);
         }
 
         var operador = Sessao.Operador ?? throw new InvalidOperationException("Nenhum operador logado.");
@@ -1013,6 +1050,83 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
         FecharDialogo(item.Sequencia, $"{item.Descricao} incluído: {lote.Texto}.{complemento}");
         AbrirCascosSeNecessario(item);
     }
+
+    /// <summary>
+    /// <c>Ctrl+T</c> Troca e devolução (PDV 23; F3-B47): só com o caixa livre e o <c>troca.registrada</c> anunciado (fora
+    /// disso a tecla bipa, <see cref="AcaoLigada"/>). Um crédito de troca imediata anterior sem uso sai impresso antes.
+    /// </summary>
+    [RelayCommand]
+    private Task Troca() => Executar(async () =>
+    {
+        if (Dialogo is not null)
+        {
+            return;
+        }
+
+        if (!_recursoTroca)
+        {
+            _atalhos.Bipe();
+            throw new RegraNegocioException(MensagemAcaoIndisponivel);
+        }
+
+        if (ServicoVenda.VendaAberta)
+        {
+            throw new RegraNegocioException(ServicoVenda.MensagemTrocaComVendaAberta);
+        }
+
+        if (await ServicoVenda.ImprimirCreditoPendenteAsync(null) is { } aviso)
+        {
+            MostrarMensagem(aviso, erro: true);
+        }
+
+        AbrirDialogo(new DialogoTrocaViewModel(this));
+    });
+
+    /// <summary>
+    /// <c>Ctrl+Shift+T</c> Cupom de troca (PDV 19.3; F3-B49; D95): o da última venda paga desta sessão, logo depois dela;
+    /// sem preços, com o código <c>CT…</c> que o Ctrl+T lê; sem <c>pdv.documento.reimprimir</c>, a liberação do supervisor.
+    /// Só com o <c>troca.registrada</c> anunciado (fora disso a tecla bipa, <see cref="AcaoLigada"/>). Não mexe na venda em
+    /// andamento.
+    /// </summary>
+    [RelayCommand]
+    private Task CupomTroca() => Executar(async () =>
+    {
+        if (Dialogo is not null)
+        {
+            return;
+        }
+
+        if (!_recursoTroca)
+        {
+            _atalhos.Bipe();
+            throw new RegraNegocioException(MensagemAcaoIndisponivel);
+        }
+
+        var operador = Sessao.Operador ?? throw new InvalidOperationException("Nenhum operador logado.");
+        if (operador.Tem(PermissoesPdv.Reimprimir))
+        {
+            await CupomTrocaAsync(null);
+            return;
+        }
+
+        PedirLiberacao(PermissoesPdv.Reimprimir, "Cupom de troca da última venda", CupomTrocaAsync);
+    });
+
+    private async Task CupomTrocaAsync(LiberacaoConcedida? liberacao)
+    {
+        var (texto, aviso) = await ServicoVenda.ImprimirCupomTrocaAsync(null, liberacao);
+        if (liberacao is not null && Dialogo is DialogoLiberacaoViewModel)
+        {
+            // O pedido do supervisor atendido sai da tela (o callback da liberação não fecha o diálogo sozinho).
+            FecharDialogo();
+        }
+
+        MostrarCupom(texto);
+        MostrarMensagem(aviso ?? "Cupom de troca da última venda impresso.", erro: aviso is not null);
+    }
+
+    /// <summary>A gestão de vendas (F12) oferece o cupom de troca da venda escolhida (F3-B49): o mesmo portão do Ctrl+Shift+T.</summary>
+    public bool CupomTrocaDisponivel => _recursoTroca;
 
     /// <summary>
     /// <c>Alt+V</c> Produtos vencidos (PDV 27.3; F3-B20): os lotes da loja com os filtros; só com o recurso da onda (fora
@@ -2075,6 +2189,10 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
         // suspensa (o recurso que some com vendas suspensas: elas ainda voltam à tela e se resolvem).
         AcoesAtalho.SuspenderVenda => _recursoOnda,
         AcoesAtalho.RecuperarVenda => _recursoOnda || _haSuspensas,
+        // O Ctrl+T (F3-B47) grava o troca.registrada: só com ele anunciado (F3-B53); até lá, "Ação indisponível".
+        AcoesAtalho.TrocaProdutos => _recursoTroca,
+        // O Ctrl+Shift+T (F3-B49) imprime o cupom que o Ctrl+T lê: o mesmo portão; até o anúncio, "Ação indisponível".
+        AcoesAtalho.CupomTrocaUltima => _recursoTroca,
         _ => true,
     };
 
@@ -2128,9 +2246,12 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
         var alterarPrecoNaLoja = await ServicoVenda.AlteraPrecoNaLojaAsync();
         var haSuspensas = (await ServicoVenda.SuspensasAsync()).Count > 0;
         var haVendedores = recurso && (await ServicoVenda.VendedoresAsync()).Count > 0;
+        var recursoTroca = await ServicoVenda.TrocaDisponivelAsync();
+        OperacoesVale = await ServicoVenda.OperacoesValeAsync();
         var ligadasMudaram = recurso != _recursoOnda || alterarPrecoNaLoja != _alterarPrecoNaLoja || haSuspensas != _haSuspensas
-                             || haVendedores != _haVendedores;
+                             || haVendedores != _haVendedores || recursoTroca != _recursoTroca;
         _recursoOnda = recurso;
+        _recursoTroca = recursoTroca;
         _alterarPrecoNaLoja = alterarPrecoNaLoja;
         _haSuspensas = haSuspensas;
         _haVendedores = haVendedores;

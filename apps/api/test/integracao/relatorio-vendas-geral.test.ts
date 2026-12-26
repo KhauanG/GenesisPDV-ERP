@@ -150,6 +150,10 @@ describe('a visão por venda e os cards', () => {
       ticketMedio: e.ticketMedio,
       semCusto: 0,
       custoZero: 0,
+      // Sem troca no dia: o devolvido zero e o líquido igual ao total (F3-B50A).
+      devolvido: '0.00',
+      trocas: 0,
+      liquido: e.total,
     });
     // As regras puras do shared são a conta de referência do SQL.
     expect(lucroPct(b.resumo.lucro, b.resumo.total)).toBe(b.resumo.lucroPct);
@@ -239,7 +243,8 @@ describe('a visão por venda e os cards', () => {
       canceladaEm: '2026-11-10T23:10:00.000Z',
     });
     expect(b.resumo).toMatchObject({ quantidade: 1, total: ESPERADO_CENTRO_10_11.totalCanceladas });
-    const r = await relatorio(admin, { ...centro10(), tipo: 'trocas' });
+    // O Tipo "Trocas" (F3-B50A) é só por linha: com "Agrupado por", 422.
+    const r = await relatorio(admin, { ...centro10(), tipo: 'trocas', agruparPor: 'loja' });
     expect(r.status).toBe(422);
   });
 

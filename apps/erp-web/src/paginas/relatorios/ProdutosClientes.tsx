@@ -31,7 +31,9 @@ export const NOTA_PRODUTOS_CLIENTES =
   'digitado na nota (sem cadastro) e a cancelada ficam fora. O cadastro rápido do caixa já mesclado aparece como o ' +
   'cliente em que foi mesclado. O combo aparece pelos produtos de dentro dele, com o nome do combo ao lado. O valor ' +
   'é o do item com os descontos e os acréscimos rateados da venda. O documento (CPF/CNPJ) do cliente não aparece ' +
-  'aqui nem no Excel.';
+  'aqui nem no Excel. As trocas do período entram como "Devolução" (no dia operacional da troca, não no da venda), ' +
+  'com a quantidade e o valor negativos e o cliente da venda de origem (senão o da troca); a troca sem cliente ' +
+  'cadastrado fica fora. O Valor total é o líquido das devoluções.';
 
 /** Quantidade sem os zeros à direita (até 3 casas: "5", "1,25"). */
 const qtd = (v: string) => formatarDecimal(Number(v), 3);
@@ -42,6 +44,7 @@ function cards(r: ResumoProdutosClientes) {
     { rotulo: 'Clientes', valor: formatarInteiro(r.clientes) },
     { rotulo: 'Vendas', valor: formatarInteiro(r.vendas) },
     { rotulo: 'Valor total', valor: reais(r.valor) },
+    { rotulo: 'Devolvido', valor: reais(r.devolvido) },
   ];
 }
 
@@ -52,7 +55,9 @@ function cards(r: ResumoProdutosClientes) {
  * dono), só as vendas com cliente cadastrado; pela REL-Q1 ★(A), o combo aparece pelos produtos de dentro dele, com o
  * nome do combo ao lado. O número da venda é o link **Visualizar venda** (`/vendas/:id`, só com `vendas.ver`). Os
  * seletores de Cliente e de Produto exigem `pessoas.ver` e `produtos.ver`; sem elas, o filtro que chegou pelo link
- * aparece oculto, com "Remover". Exportação pela API (Excel/CSV), sem o documento do cliente.
+ * aparece oculto, com "Remover". Exportação pela API (Excel/CSV), sem o documento do cliente. Desde o F3-B50A (D221;
+ * README do ERP › decisão 122), o item devolvido numa troca do período entra como linha de **Devolução** (negativa),
+ * com o número da troca e o link da venda de origem, quando houver.
  */
 export function ProdutosClientes() {
   const pode = usePode();
@@ -173,7 +178,17 @@ export function ProdutosClientes() {
       {
         campo: 'venda',
         rotulo: 'Venda',
-        formato: (l) => <LinkVenda id={l.vendaId} numero={l.numeroExibicao} />,
+        formato: (l) =>
+          l.vendaId && l.numeroExibicao ? <LinkVenda id={l.vendaId} numero={l.numeroExibicao} /> : '—',
+      },
+      // F3-B50A: a linha da devolução (negativa) mostra o número da troca (o contrato o garante na devolução).
+      {
+        campo: 'tipo',
+        rotulo: 'Tipo',
+        formato: (l) => {
+          if (l.tipo !== 'devolucao') return 'Venda';
+          return l.trocaCodigo === null ? 'Devolução' : `Devolução (troca ${l.trocaCodigo})`;
+        },
       },
     ];
 

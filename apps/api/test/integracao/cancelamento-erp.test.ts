@@ -457,9 +457,12 @@ describe('cancelar venda pelo ERP (F3-B11)', () => {
       cascosARecolher: 0,
       valorVoltaAoVale: '0.00',
       valorADevolver: v.vendas.total,
+      valorValeCancelado: '0.00',
       avisos: [],
+      vale: null,
     });
-    // A venda de caixa fechado pede a forma de devolução (D113); o vale só com os vales (F3-B50); o motivo de 15 a 255.
+    // A venda de caixa fechado pede a forma de devolução (D113); o vale só com a v3 do `venda.finalizada` anunciada
+    // (F3-B50, D230: `vales-erp.test.ts` cobre o vale emitido); o motivo de 15 a 255.
     const semForma = await cancelar(v.vendas.id, {});
     expect(semForma.status).toBe(422);
     expect(semForma.body.campos).toHaveProperty('formaDevolucao');

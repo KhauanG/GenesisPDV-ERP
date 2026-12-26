@@ -195,6 +195,11 @@ public static class LayoutComprovanteVenda
                 ? $" {bandeira.ToUpperInvariant()}" + (pagamento.Parcelas > 1 ? $" {pagamento.Parcelas}X" : string.Empty)
                 : string.Empty;
             p.Colunado(pagamento.DescricaoForma + detalhe, NumeroBr.Dinheiro(pagamento.ValorRecebido ?? pagamento.Valor));
+            // O vale (PDV 16.11; F3-B46): o saldo que fica com o cliente e até quando vale (o travessão vira hífen: página 860).
+            if (pagamento.ValeId is { } valeId && c.Vales?.GetValueOrDefault(valeId) is { } vale)
+            {
+                p.Linha($"Saldo restante do vale: R$ {NumeroBr.Dinheiro(vale.SaldoRestante)} - válido até {vale.Validade.ToString("dd/MM/yyyy", NumeroBr.Cultura)}");
+            }
         }
 
         if (venda.Troco > 0m)

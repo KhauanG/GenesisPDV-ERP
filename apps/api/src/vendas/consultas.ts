@@ -44,17 +44,22 @@ export function intervaloDia(coluna: SQL, inicial?: string, final?: string): SQL
 }
 
 /**
- * Dia operacional corrente de cada loja (alias `l`): a hora local no fuso da loja menos a hora de corte efetiva
- * (`geral.dia_operacional_hora_corte`, D7: 05:00 na empresa, ajustável por loja; MD 1.2), a mesma conta do PDV
- * (`DiaOperacional.Calcular`).
+ * Dia operacional de um instante (`timestamptz`) em cada loja (alias `l`): a hora local no fuso da loja menos a hora de
+ * corte efetiva (`geral.dia_operacional_hora_corte`, D7: 05:00 na empresa, ajustável por loja; MD 1.2), a mesma conta
+ * do PDV (`DiaOperacional.Calcular`). O corte em vigor é o de agora (a configuração não tem histórico).
  */
 const HORA_CORTE = 'geral.dia_operacional_hora_corte';
-export const diaOperacionalAtual = sql`((now() at time zone l.fuso_horario) - coalesce(
+export const diaOperacionalDe = (
+  instante: SQL,
+): SQL => sql`((${instante} at time zone l.fuso_horario) - coalesce(
     (select (c.valor #>> '{}')::interval from configuracoes c
       where c.chave = ${HORA_CORTE} and c.excluido_em is null and c.escopo = 'loja' and c.loja_id = l.id),
     (select (c.valor #>> '{}')::interval from configuracoes c
       where c.chave = ${HORA_CORTE} and c.excluido_em is null and c.escopo = 'empresa'),
     ${String(CONFIGURACOES_POR_CHAVE.get(HORA_CORTE)?.padrao ?? '00:00')}::interval))::date`;
+
+/** Dia operacional corrente de cada loja (alias `l`): o `diaOperacionalDe` de agora. */
+export const diaOperacionalAtual = diaOperacionalDe(sql`now()`);
 
 export const iso = (v: unknown): string | null => (v ? new Date(v as string).toISOString() : null);
 export const texto = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));

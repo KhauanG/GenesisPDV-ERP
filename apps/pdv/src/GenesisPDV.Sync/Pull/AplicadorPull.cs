@@ -48,8 +48,11 @@ public sealed record ResultadoPagina(int Recebidas, int Gravadas, int Ignoradas,
 /// das marcas e categorias gravadas é recalculado na mesma transação, sob um <c>SAVEPOINT</c> (a falha desfaz só o índice
 /// e marca a reconstrução, que o próprio pull tenta de novo a cada <see cref="IntervaloReconstrucaoIndice"/>).</item>
 /// </list>
-/// A linha adiada por evento local pendente (MD 4.4.12) entra com os espelhos que têm escrita local (vales, comandas),
-/// em fases seguintes: os fluxos da Fase 1B são todos mestres na nuvem.
+/// A linha adiada por evento local pendente (MD 4.4.12; SYNC 6.10; F3-B46): a linha de <c>vales</c> cujo vale tem evento
+/// local ainda não confirmado nem descartado (o próprio agregado ou um movimento de <c>movimentos_vale</c> que o cita) vai
+/// para <c>alteracoes_adiadas</c>, só a mais nova, e não toca o espelho; no começo de cada página, as adiadas cujo evento
+/// já foi confirmado ou descartado passam pelo mesmo upsert (só se ainda forem mais novas que a local) e saem, na mesma
+/// transação. As comandas e os orçamentos entram nas fases deles.
 /// </summary>
 /// <param name="relogio">Relógio do SO: hora do cursor (<c>ultimo_pull_em</c>) e intervalos locais.</param>
 /// <param name="relogioNuvem">Relógio corrigido pelo desvio para a nuvem, só para as janelas por tempo; nulo (testes e
@@ -69,6 +72,23 @@ public sealed class AplicadorPull(FabricaPdvDb fabrica, IRelogio relogio, ILogge
         "pessoas_categorias", "pessoas_enderecos", "pessoas_telefones", "saldos_credito_pessoas", "parcelas_credito_pessoas",
         "saldos_vasilhame_pessoas",
     ];
+
+    /// <summary>Tabelas cuja linha o pull adia enquanto o agregado tem evento local pendente (MD 4.4.12; F3-B46).</summary>
+    private static readonly HashSet<string> TabelasComAdiamento = new(StringComparer.Ordinal) { "vales" };
+
+    /// <summary>
+    /// O evento local do vale ainda pendente (SYNC 6.10): a subir ou recusado e não descartado no ERP; o do próprio
+    /// agregado (os <c>vale.*</c>) ou o que leva um movimento dele (a venda, o cancelamento, a troca). <c>$id</c> é o vale.
+    /// </summary>
+    private static readonly string ValePendenteSql = $"""
+        select exists (select 1 from eventos_saida e where e.agregado_id = $id and {Pendente("e")})
+            or exists (select 1 from movimentos_vale m join eventos_saida e on e.id = m.evento_id where m.vale_id = $id and {Pendente("e")})
+        """;
+
+    private static string Pendente(string e) =>
+        $"({e}.status in ('{StatusEventoSaida.Pendente}', '{StatusEventoSaida.Enviando}', '{StatusEventoSaida.ErroTemporario}') " +
+        $"or ({e}.status = '{StatusEventoSaida.Rejeitado}' " +
+        $"and coalesce(case when json_valid({e}.resultado) then json_extract({e}.resultado, '$.descartado') end, 0) <> 1))";
 
     /// <summary>Tabela com janela por tempo de cada fluxo (D90; MD 6.2): purgada na última página, recarregada no fluxo parado.</summary>
     private static readonly Dictionary<string, string> TabelaComJanela = new(StringComparer.Ordinal)
@@ -169,9 +189,13 @@ public sealed class AplicadorPull(FabricaPdvDb fabrica, IRelogio relogio, ILogge
             ["categorias"] = new(StringComparer.Ordinal),
         };
         int gravadas = 0, ignoradas = 0;
+        var temAdiadas = (await ColunasLocaisAsync(conexao, tx, "alteracoes_adiadas", ct)).Count > 0;
+        // As adiadas liberadas (o evento confirmado ou descartado) vêm antes da página: a mesma linha mais nova na página
+        // ganha pelo upsert por versão.
+        var liberadas = temAdiadas ? await AdiadasLiberadasAsync(conexao, tx, ct) : [];
         try
         {
-            foreach (var alt in pagina.Alteracoes)
+            foreach (var alt in liberadas.Concat(pagina.Alteracoes))
             {
                 var tabela = EsquemaNuvem.Tabela(alt.Tabela);
                 var locais = tabela is { Papel: PapelTabela.Espelho } ? await ColunasLocaisAsync(conexao, tx, alt.Tabela, ct) : null;
@@ -190,6 +214,14 @@ public sealed class AplicadorPull(FabricaPdvDb fabrica, IRelogio relogio, ILogge
                 if (!tabela.Chave.All(valores.ContainsKey))
                 {
                     log.LogWarning("Pull {Fluxo}: linha de {Tabela} sem a chave {Chave} ignorada", pagina.Fluxo, alt.Tabela, string.Join(",", tabela.Chave));
+                    ignoradas++;
+                    continue;
+                }
+
+                if (temAdiadas && TabelasComAdiamento.Contains(alt.Tabela) && valores.GetValueOrDefault("id") is string registro
+                    && await ValePendenteAsync(conexao, tx, registro, ct))
+                {
+                    await AdiarAsync(conexao, tx, alt, registro, ct);
                     ignoradas++;
                     continue;
                 }
@@ -293,7 +325,7 @@ public sealed class AplicadorPull(FabricaPdvDb fabrica, IRelogio relogio, ILogge
                     pagina.Fluxo, falha.Message);
             }
 
-            return new ResultadoPagina(pagina.Alteracoes.Count, gravadas, ignoradas, purgadas);
+            return new ResultadoPagina(pagina.Alteracoes.Count + liberadas.Count, gravadas, ignoradas, purgadas);
         }
         finally
         {
@@ -302,6 +334,73 @@ public sealed class AplicadorPull(FabricaPdvDb fabrica, IRelogio relogio, ILogge
                 await comando.DisposeAsync();
             }
         }
+    }
+
+    /// <summary>O vale tem evento local pendente (<see cref="ValePendenteSql"/>): a linha que desce fica adiada.</summary>
+    private static async Task<bool> ValePendenteAsync(SqliteConnection conexao, SqliteTransaction tx, string valeId, CancellationToken ct)
+    {
+        await using var cmd = conexao.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = ValePendenteSql;
+        cmd.Parameters.AddWithValue("$id", valeId);
+        return Convert.ToInt64(await cmd.ExecuteScalarAsync(ct), System.Globalization.CultureInfo.InvariantCulture) != 0;
+    }
+
+    /// <summary>Guarda a linha adiada (MD 4.4.12): só a alteração mais nova por <c>(tabela, registro_id)</c>.</summary>
+    private async Task AdiarAsync(SqliteConnection conexao, SqliteTransaction tx, AlteracaoPull alt, string registro, CancellationToken ct)
+    {
+        await using var cmd = conexao.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            insert into alteracoes_adiadas (tabela, registro_id, versao, linha, criado_em) values ($tabela, $registro, $versao, $linha, $agora)
+            on conflict (tabela, registro_id) do update set versao = excluded.versao, linha = excluded.linha, criado_em = excluded.criado_em
+             where excluded.versao > alteracoes_adiadas.versao
+            """;
+        cmd.Parameters.AddWithValue("$tabela", alt.Tabela);
+        cmd.Parameters.AddWithValue("$registro", registro);
+        cmd.Parameters.AddWithValue("$versao", alt.Versao);
+        cmd.Parameters.AddWithValue("$linha", alt.Linha.GetRawText());
+        cmd.Parameters.AddWithValue("$agora", DataHoraUtcTexto.Formatar(relogio.Agora));
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    /// <summary>
+    /// As linhas adiadas cujo vale já não tem evento pendente (confirmado ou descartado): saem da tabela e voltam como
+    /// alterações do pull, na transação da página (o upsert só aplica a que ainda é mais nova que a local).
+    /// </summary>
+    private static async Task<List<AlteracaoPull>> AdiadasLiberadasAsync(SqliteConnection conexao, SqliteTransaction tx, CancellationToken ct)
+    {
+        var adiadas = new List<(string Tabela, string Registro, long Versao, string Linha)>();
+        await using (var cmd = conexao.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = "select tabela, registro_id, versao, linha from alteracoes_adiadas order by criado_em";
+            await using var leitor = await cmd.ExecuteReaderAsync(ct);
+            while (await leitor.ReadAsync(ct))
+            {
+                adiadas.Add((leitor.GetString(0), leitor.GetString(1), leitor.GetInt64(2), leitor.GetString(3)));
+            }
+        }
+
+        var liberadas = new List<AlteracaoPull>();
+        foreach (var a in adiadas)
+        {
+            if (TabelasComAdiamento.Contains(a.Tabela) && await ValePendenteAsync(conexao, tx, a.Registro, ct))
+            {
+                continue;
+            }
+
+            using var doc = JsonDocument.Parse(a.Linha);
+            liberadas.Add(new AlteracaoPull(a.Tabela, a.Versao, doc.RootElement.Clone()));
+            await using var apagar = conexao.CreateCommand();
+            apagar.Transaction = tx;
+            apagar.CommandText = "delete from alteracoes_adiadas where tabela = $tabela and registro_id = $registro";
+            apagar.Parameters.AddWithValue("$tabela", a.Tabela);
+            apagar.Parameters.AddWithValue("$registro", a.Registro);
+            await apagar.ExecuteNonQueryAsync(ct);
+        }
+
+        return liberadas;
     }
 
     /// <summary>Colunas da linha que existem no espelho local, já convertidas; <c>versao</c> = a da alteração.</summary>

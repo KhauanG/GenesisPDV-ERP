@@ -9924,6 +9924,222 @@ pela recomendação, aval do dono de 24/12/2026).
      outro caixa e da venda não recebida; a busca pelo cupom e pelo número de outra loja, o número sem loja e caixa; a
      busca por CPF da nota e do cliente cadastrado, a janela curta, o vazio, o cliente excluído, o documento mascarado na
      resposta e na auditoria e o 429; outra empresa).
+272. **`pdv.troca.fora_prazo` também no perfil Encarregado** (Fase 3, F3-B47; D224; PDV 23; sem migração;
+     `packages/shared/src/perfis-padrao.ts`, a matriz do `permissoes.spec.ts` e o MD 2.4). A troca fora do prazo, sem a
+     venda de origem e o vale vencido passam a ser do Encarregado (`PDV_ENCARREGADO`), ao lado da devolução em dinheiro
+     (D91); o Supervisor de caixa continua sem ela, e o PIN dele dá "Liberação negada" no caixa. A descrição do perfil
+     mudou (a anterior foi para `descricoesAnteriores`, para o seed reconhecer a do sistema). Numa empresa que já existia,
+     o seed do pós-migração (`posMigracaoEmpresa`, o `db:migrate:empresas` de cada implantação) acrescenta a linha ao
+     perfil e sobe a `permissoes_versao` de quem o usa (o ERP e o PDV recarregam as permissões), pelo mesmo caminho do
+     F3-B3; a permissão que a empresa tirou do perfil (a linha excluída) não volta. Testes:
+     `test/integracao/seed-troca-fora-prazo.test.ts` (a empresa antiga ganha a permissão no Encarregado com a versão
+     subindo e o Supervisor sem ela; a linha excluída pela empresa continua excluída e reaplicar não sobe a versão).
+273. **`vasilhame.movimentado` v2 com o destino `vale`: o crédito dos cascos vira vale-compra** (Fase 3, F3-B49; D86 =
+     F3-Q15 (A); SYNC 9.26; PDV 10.12; sem migração; `src/sync/handlers/vasilhame.ts`, `valeDoVasilhameSchema` em
+     `packages/shared/src/sync/eventos.ts`, `src/terminais/fila-decisao.ts`). A devolução avulsa de cascos com o destino
+     `vale` dá a mesma entrada no `vasilhame_vazio` da `entrada` e grava **dentro** do evento o vale do crédito, pela
+     função do `vale.emitido` (`gravarValeEmitido`, D213): o código do terminal, a conferência dos 4 dígitos, a numeração
+     `vale`, as utilizações que chegaram antes (`lancarUtilizacoesPendentes`) e o `VALE_CODIGO_DUPLICADO` com o "Aplicar
+     com novo código" da fila (que passa a aceitar este evento e troca só o código). O vale é um `vale_compra` com
+     `origem_tipo = 'manual'` e `origem_id` nulo (o `ck_vales_origem` não muda; a ligação é o
+     `movimentos_vasilhame.vale_id`, que já existia), o valor é o da emissão (quantidade × preço do casco, que o caixa
+     calcula e o teto/liberação da D38 confere lá) e o cliente é o da devolução (outro cliente, um `vale_troca`, uma
+     origem, a emissão de valor diferente ou de outro caixa → `PAYLOAD_INVALIDO`). O vale é gravado antes do movimento (a
+     ordem das travas, SYNC 14.4); o reenvio igual volta `ja_existia` e nunca emite o vale duas vezes; a auditoria do
+     evento registra também o vale. A devolução **nova** (outro `movimentos_vasilhame.id`) que traz um vale já gravado,
+     de outra devolução ou um avulso do `vale.emitido` do mesmo terminal (a mesma forma: nada na linha do vale a prende
+     à devolução), é `AGREGADO_DIVERGENTE` antes de gravar qualquer coisa (`conferirValeAindaLivre`): sem isso, o
+     `jaExistia` do vale deixaria uma segunda entrada dos vazios sem casco devolvido e o mesmo vale com duas devoluções.
+     A conferência fica no handler; um índice único parcial em `movimentos_vasilhame (vale_id)` pediria migração. O resumo da fila de decisão diz "Devolução de cascos em vale CÓDIGO · N un. · R$ X".
+     A v1 continua aceitando só a `entrada` (o `vale` nela é `PAYLOAD_INVALIDO`, também no Reprocessar, pela
+     `versaoOrigem`), igual para os caixas 0.13.0 a 0.14.1; a v2 segue `anunciada: false` até o F3-B53. Testes:
+     `test/integracao/vasilhame-vale-eventos.test.ts` (o vale aparece e os vazios entram; o mesmo conteúdo num evento novo
+     não emite de novo; o movimento novo sobre um vale já gravado; o caixa restaurado de backup com o código repetido;
+     a v1 recusada; o vale fora do contrato), a
+     fixture `packages/shared/testes/sync/vasilhame.movimentado.vale.payload.json` (conferida também pelo PDV) e o
+     `fila-decisao.spec.ts`.
+274. **Vales, trocas e alertas no ERP; o vale na devolução do cancelamento pelo ERP** (Fase 3, F3-B50; ERP 15.4.3,
+     15.4.4; D88, D96, D214, D215, D230, D231; sem migração; `src/vendas/vales-erp.ts` e `src/vendas/vales.controller.ts`,
+     novos; `cancelamento-erp.ts`, `vendas.controller.ts`, `dashboard.controller.ts`, `pessoas.controller.ts` e
+     `sync/handlers/vales.ts`; contratos em `packages/shared/src/vales-erp.ts`). As rotas:
+     - `GET /vales` (`vendas.ver`): pelas lojas permitidas **pela loja de emissão**; o código inteiro (`VC` + 12 dígitos,
+       maiúsculas ou não) é busca exata, o resto é trecho; filtros por cliente (nome ou CPF/CNPJ, ou o id), loja, tipo,
+       data de emissão no fuso da loja e a **situação derivada** (D88: `cancelado`, `saldo_negativo`, `utilizado`,
+       `vencido` com saldo e `ativo`, uma conta só, em SQL, `situacaoValeSql`, coberta caso a caso pela integração: o
+       cancelado vence o saldo negativo, o saldo exatamente zero é `utilizado`);
+       os totais trazem o saldo em aberto (ativos e vencidos com saldo). A loja fora das permitidas no filtro é 403.
+     - `GET /vales/:id` (`vendas.ver`): o detalhe com o extrato (o saldo depois de cada movimento, na ordem
+       `ocorrido_em`, id), as reservas (as ativas e as 20 últimas), os alertas do vale e a venda de origem. Abre para
+       quem tem a loja de emissão **ou a loja de um alerta do vale ou de um caixa que o movimentou** (`valeVisivelSql`):
+       o vale vale em qualquer loja, o `VALE_INVALIDO_UTILIZADO` fica na loja do caixa que o usou, e o link do alerta no
+       Dashboard leva a este detalhe (sem isso, o gerente da loja do caixa via o alerta e recebia 404, e o "Ciente" só
+       existe nessa tela). `lojaEmissaoPermitida` diz se quem vê pode cancelar e liberar reserva (só na loja de
+       emissão); fora disso, é só ver e dar o "Ciente". Vale de nenhuma das lojas permitidas: 404. **Nenhuma resposta
+       leva o `conferencia_hash`**: só `comConferencia` (`is not null`, D214).
+     - `POST /vales/:id/cancelar` (`vendas.ver` + `vendas.cancelar`, motivo de 15 a 255, com a 7300001 porque `vales`
+       desce): o vale travado (`travarVales`) antes das reservas; já cancelado 409 `ja_cancelado`; **com saldo negativo,
+       422 `saldo_negativo`** (cancelar zeraria a dívida sem conferência: resolve-se pelo "Ciente" do alerta); **com uma
+       reserva em uso** (`em_uso_desde`: o caixa já gravou o pagamento e a venda ainda não chegou), **409
+       `reserva_em_uso`** com `valor_em_uso` e o caixa na mensagem: esse valor já foi gasto, e cancelar o saldo inteiro
+       deixaria o vale negativo quando a venda chegasse (um `VALE_SALDO_NEGATIVO` de "uso duplo" falso, a auditoria
+       dizendo que o saldo inteiro foi cancelado e, no vale perdido, o avulso "com o saldo" pago em dobro). Espera-se o
+       caixa sincronizar (a venda consome a reserva e o cancelamento lança só o resto) ou, se ele não vai mais
+       sincronizar, libera-se a reserva antes, de propósito (o modal da liberação avisa do saldo negativo). As reservas
+       em uso são lidas `for update` com o vale travado; o PUT em-uso e o heartbeat travam o vale antes da reserva, então
+       esperam este commit e encontram a reserva liberada. As outras reservas ativas (o caixa online ainda no meio da
+       venda) são liberadas; o movimento `cancelamento` é −saldo só com saldo > 0 (o vale já zerado só muda o status); o
+       saldo pela soma; a auditoria `cancelar` com o antes, o depois e as reservas liberadas. O vale cancelado desce aos
+       caixas no fluxo `pessoas` (janela da D90: `atualizado_em` recente), e o uso depois por um caixa sem internet abre o
+       `VALE_INVALIDO_UTILIZADO` (a utilização entra mesmo assim e, abaixo de zero, abre também o saldo negativo).
+     - `POST /vales/:id/liberar-reserva` (`vendas.ver` + `vendas.cancelar`, `reservaId` e o motivo; sem a 7300001, porque
+       `reservas_vale` não desce): o vale e a reserva travados; reserva de outro vale 404, não ativa 409 `reserva_inativa`;
+       a auditoria `liberacao` com o valor, o terminal e o motivo.
+     - `GET /vales/alertas` (`vendas.ver`): os `VALE_DESCONHECIDO` abertos das lojas permitidas (o vale, o valor e o
+       caixa dos `dados`), com o "Ciente" em `POST /vales/alertas/:alertaId/ciente`.
+     - `GET /vendas/trocas/:id` (`vendas.ver`; a troca de loja não permitida é 404) e o detalhe da venda com `trocas`
+       (as em que ela é a origem ou a venda nova, com os itens e os alertas de troca) e `alertas` (o
+       `CANCELAMENTO_DE_VENDA_COM_TROCA` e os da entidade `vendas` do acerto); `POST /vendas/alertas/:alertaId/ciente`.
+     - `GET /pessoas/:id/comodato` (`pessoas.ver`): o saldo de cascos da pessoa (≠ 0) e os 200 movimentos mais recentes,
+       só das lojas permitidas (o saldo é da pessoa, sem loja); pessoa inexistente 404.
+
+     O **"Ciente"** (`cienteAlertaVendas`, `vendas.ver` + `vendas.cancelar`, D231): só os tipos de
+     `ALERTAS_CIENTE_VENDAS` (os de vale, os de troca e o da venda trocada cancelada; outro tipo é 404); a loja permitida
+     é a do alerta ou a de emissão do vale (senão 403); o alerta é travado, o já fechado não muda nada (idempotente) e o
+     fechamento grava quem, quando e o texto, com a auditoria `conferir` na entidade do alerta. O **saldo negativo fecha
+     sozinho** quando o saldo volta a ≥ 0 (`recalcularSaldoVale`, com `RESOLUCAO_SALDO_VOLTOU`): pelo estorno do
+     cancelamento de uma das vendas, por exemplo.
+
+     O **Dashboard** (`alertasCriticos`): os críticos de Vendas (`ALERTAS_PAINEL_VENDAS`: `VALE_SALDO_NEGATIVO`,
+     `VALE_INVALIDO_UTILIZADO`, `CANCELAMENTO_DE_VENDA_COM_TROCA`) para quem tem `vendas.ver`, os dos terminais para quem
+     tem `terminais.ver`; sem nenhuma das duas, `null`. O alerta de vale aparece pela loja do alerta **e pela loja de
+     emissão do vale** (`lojaEmissaoDoAlertaSql`, também no filtro `lojaId`): o gerente da loja de emissão vê o uso do
+     vale dela num caixa de outra loja, e o da loja do caixa abre o vale pelo link (o detalhe acima). A chave do cache leva as duas permissões; cada alerta traz
+     `valeId` (entidade `vales`), `vendaId` (os de Vendas na entidade `vendas`) e o `terminalId` só nos dos terminais. Os
+     demais alertas de troca são avisos no detalhe da venda, fora do painel.
+
+     O **vale já cancelado na venda cancelada pelo ERP**: a parte paga com um vale que foi cancelado depois (o ERP
+     cancela qualquer vale não negativo, até o zerado) **não volta a ele** (nenhum caixa o aceita, ele não se cancela
+     de novo e o saldo ficaria parado sem alerta): `lerVendaParaCancelar` separa `valorValeCancelado` do `valorVale`,
+     então ela fica no `valorADevolver` (a forma de devolução ou o vale novo), a prévia a mostra
+     (`valorValeCancelado`, com o aviso no modal) e o estorno não é lançado nesse vale (o `VALE_DESCONHECIDO` dos
+     pagamentos fecha do mesmo jeito); a auditoria leva `valor_vale_cancelado`. O cancelamento do vale e o da venda
+     pegam a 7300001, então o vale não muda de situação entre a leitura e o estorno. O mesmo caso no `venda.cancelada`
+     do caixa (o estorno ao vale cancelado) fica como está: anterior a este bloco.
+
+     O **cancelamento do caixa depois do do ERP** (`aplicarCancelado`): o avulso emitido num caixa pode ser cancelado
+     no ERP enquanto o caixa emissor, sem internet, também o cancela. Quando o `vale.cancelado` do caixa chega com o vale
+     já cancelado e as colunas diferentes, e o cancelamento foi do ERP (a auditoria `cancelar` de origem `erp` do vale),
+     ele fica como **já existente** (`ja_existia`, `cancelado_no_erp`): sem o movimento do caixa (o −saldo dele levaria
+     abaixo de zero o saldo que o ERP zerou), com a auditoria do caixa ("depois de já cancelado no ERP"). Outra
+     divergência (o mesmo caixa reenviando outro cancelamento do vale que ele mesmo cancelou) continua
+     `AGREGADO_DIVERGENTE`.
+
+     O **vale na devolução do cancelamento pelo ERP** (D230; `emitirValeDoCancelamento`): a forma `vale` só existe com a
+     v3 do `venda.finalizada` anunciada (`valeNoErpDisponivel`, lido do catálogo na hora; antes disso fica fora da
+     prévia e a gravação é 422 em `formaDevolucao`): o caixa que não lê a v3 não saberia receber o vale do caixa 00 com a
+     origem `venda`. Com ela, depois do estorno e no mesmo commit: o valor é o total menos a parte paga com vale (o que a
+     D215 devolve ao próprio vale); o código pelo `proximoCodigoNuvem` (a numeração `vale` do caixa 0, travada: dois
+     cancelamentos ao mesmo tempo não repetem o código); a validade pela data local da loja + `pdv.vale_compra_validade_dias`;
+     o cliente é o da venda ou, sem ele, o `clienteValeId` do modal (ativo e não anonimizado), obrigatório acima de
+     `pdv.vale_exige_cliente_acima` (422 em `campos.clienteValeId`); um `vale_compra` com `origem_tipo = 'venda'`,
+     `origem_id` = a venda, sem terminal; o movimento `emissao` sem `venda_id` (a ligação é o `origem_id`); com
+     `pdv.vale_exige_conferencia`, os 4 dígitos (`gerarCodigoConferenciaVale`) e o resumo PBKDF2 (o custo de 100 mil
+     iterações fica dentro da transação com a 7300001: aceito, porque o cancelamento pelo ERP é raro). Os dígitos voltam
+     **uma única vez**, em `valeEmitido.conferencia` da resposta do `POST /vendas/:id/cancelar`; nunca vão ao log, à
+     auditoria (a `criar` em `vales` grava só `com_conferencia`; a `cancelar` da venda, o `vale_emitido` com o id e o
+     código) nem a outra consulta. A resposta também traz `fraseBloqueio` e `rodape` (`vendas.vale_frase_bloqueio` e
+     `vendas.vale_rodape` da loja), e o vale impresso pelo navegador tem o conteúdo do vale do caixa (`LayoutVale`): o
+     código em texto e em Code128 (o `code128.ts` do shared, o mesmo do crachá, para o leitor do caixa bipar), a frase e
+     o rodapé. A repetição do pedido é 409 (venda já cancelada), sem outro vale. O espelho dos vales
+     no PDV não tem CHECK de origem, então o vale `venda` desce sem quebrar o caixa instalado. A auditoria do
+     cancelamento mantém `pendente_fase_4` com `forma_devolucao: 'vale'` (o vale já é o lançamento; o financeiro chega
+     com a Fase 4).
+
+     Para o teste conferir o log, `criarAplicacao` aceita `destinoLog` (só dos testes; ignorado com o `pino-pretty`).
+     Testes: `test/integracao/vales-erp.test.ts` (16: listagem e detalhe sem o resumo; 403 e loja não permitida; o
+     cancelamento que desce e o uso depois com o alerta no Dashboard e o "Ciente" (a situação `cancelado` do vale que
+     ficou negativo); a liberação da reserva; o vale da loja 1 usado num caixa da loja 2 (o restrito à loja 2 vê o
+     alerta, abre o vale com `lojaEmissaoPermitida: false`, não cancela e dá o "Ciente"; o restrito à loja 1 vê o
+     alerta; a loja 3, 404); a reserva em uso (409 `reserva_em_uso`, a venda que chega e o cancelamento só do resto); o
+     `vale.cancelado` do caixa depois do ERP (já existente, sem movimento) e o divergente do próprio caixa; a venda
+     paga com vale depois cancelado (a prévia, a devolução e a auditoria); o saldo negativo no Dashboard com só
+     `vendas.ver`, só `terminais.ver` e os dois, a situação `saldo_negativo` no filtro e no detalhe, o 422 do
+     cancelamento e o fechamento com o saldo exatamente em zero; sem a v3, fora da prévia e 422; com a v3, o vale com os
+     dígitos (e a frase de bloqueio) aceito pela reserva do caixa, fora do log e da auditoria (a data esperada no fuso
+     da loja, como a API), a repetição sem outro vale, a venda mista emitindo só o resto e os cancelamentos
+     simultâneos; as trocas e os alertas da venda; o `VALE_DESCONHECIDO`; o comodato), `cancelamento-erp.test.ts` (a
+     prévia com `vale: null` e o 422 sem a v3), `fila-decisao.test.ts` (o painel sem `terminais.ver` e sem `vendas.ver`)
+     e o `vales-erp.spec.ts` do shared (os contratos).
+
+275. **As trocas nos relatórios de venda: a devolução no dia operacional da troca** (Fase 3, F3-B50A; ERP 16.11, 16.13,
+     16.15, 16.17 e 6; D131, D160, D221; sem migração, sem D nova; `src/relatorios/comum-vendas.ts`, `vendas-geral.ts`,
+     `produtos-vendidos.ts`, `curva-abc.ts`, `produtos-clientes.ts`, `evolucao-vendas.ts` e
+     `src/dashboard/dashboard.controller.ts`; contratos em `packages/shared/src/relatorios-vendas.ts` e `dashboard.ts`).
+     Pela D221, a devolução abate no **dia operacional da troca**, em linha ou coluna própria, e o dia da venda original
+     (talvez já fechado e conferido) **nunca muda**: a venda continua com o total cobrado. Sem isso, a troca imediata
+     contaria a mercadoria duas vezes (na venda original e na venda nova paga com o vale).
+     - **A regra comum** (`comum-vendas.ts`): `TROCA_CONTA` (a troca `registrada`; a cancelada fica fora); `DIA_TROCA` =
+       o `dia_operacional` da sessão do caixa em que foi feita (a troca das 02:30 conta no dia da sessão, como a venda)
+       ou, na feita no ERP (sem sessão), o de `ocorrida_em` pelo fuso e pelo corte da loja (`diaOperacionalDe`, agora
+       exportado do `vendas/consultas.ts`, o mesmo cálculo do `diaOperacionalAtual`); `HORA_TROCA` (a hora local);
+       `CLIENTE_TROCA` = o cliente da venda de origem, senão o da troca; `CUSTO_DEVOLVIDO` = o custo da entrada no
+       estoque que a troca lançou (`movimentos_estoque` com `documento_tipo = 'troca'` e a linha da troca como item; a do
+       vendável, a da avaria e a do vazio do casco), sem estornos e compensações: **zero** no item que não volta ao
+       estoque (o produzido, o complemento, o serviço), então o custo da venda fica inteiro e o lucro cai pelo valor
+       devolvido; `condicoesTrocas` aplica os filtros que fazem sentido na troca (as lojas permitidas e a de treino, o
+       caixa e o operador da troca, o vendedor **da venda de origem** — a troca sem venda de origem não tem vendedor —, o
+       cliente e a hora); `sqlItensDevolvidos` dá os itens devolvidos um por linha (valor = `itens_troca.valor_total`, o
+       líquido pago; com "Considerar descontos: Não", a quantidade × o `preco_tabela` do item de origem, e o valor pago na
+       troca sem origem); `produtoDevolvido` casa o filtro de produto pelo produto devolvido ou pelo combo do item de
+       origem.
+     - **Vendas geral:** o Tipo **"Trocas"** (`TIPOS_VENDAS_GERAL`): uma linha por troca registrada, do caixa ou do ERP,
+       com a loja, o caixa, o número, a origem, o cliente, o dia operacional, a data/hora no fuso da loja, o usuário, a
+       venda de origem (`vendaOrigemId` = `trocas.venda_origem_id`, o número só com a venda na nuvem; "Sem venda de
+       origem" só na registrada sem origem, `semVendaOrigem`, e "Venda ainda não sincronizada" na que cita uma venda de
+       outro terminal que ainda não chegou, F3-B44: `textoVendaOrigemTroca`, o mesmo texto na tela e no Excel), a
+       resolução, o motivo, os itens, o custo da entrada (só com
+       `vendas.ver_lucro`) e o valor devolvido; os cards à parte (a quantidade de trocas, o devolvido e o custo); tela e
+       Excel com as mesmas colunas. Só por linha (o "Agrupado por" e a forma de pagamento dão 422: a troca não tem forma
+       da venda); ordenação por data, número, loja, cliente, usuário e total; com o filtro de produto, entram as trocas
+       que devolveram o produto, com todos os itens delas. No Tipo **"Vendas"** sem forma de pagamento, o resumo ganha
+       `devolvido`, `trocas` e `liquido` = total − devolvido (com a forma ou no Tipo "Canceladas", nulos).
+     - **Produtos vendidos e Curva ABC** (`sqlItensLiquidos`, um `full join` dos vendidos com os devolvidos por produto):
+       a quantidade, o valor, o custo e o lucro saem **líquidos** da devolução, com as colunas `quantidadeDevolvida` e
+       `valorDevolvido` (na Curva, `devolvido`); o valor unitário médio é o do vendido (vendido ÷ quantidade vendida); o
+       produto devolvido e não vendido no período aparece com o valor negativo (nº de vendas 0, valor unitário médio nulo)
+       e, na Curva, fica em C, fora do 100% (`classificarCurvaAbc` já põe o não positivo em C, D160). Os "Não vendidos"
+       excluem o produto com troca no período. No Excel, as colunas "Quantidade devolvida" e "Devolvido" vêm depois do
+       Total (na Curva, "Devolvido" no fim), para não mexer nos índices das colunas de antes.
+     - **Produtos x Clientes:** a linha `tipo: 'devolucao'` (no dia da troca, quantidade e valor negativos, a troca e a
+       venda de origem quando há), com o cliente da venda de origem, senão o da troca; a troca sem cliente cadastrado
+       fica fora (como a venda sem cliente). O resumo ganha `devolvido`; o valor total é o líquido; "vendas" conta só as
+       vendas. No Excel, "Tipo" e "Troca" no fim.
+     - **Evolução:** cada período ganha `devolvidoAno1/2` e `liquidoAno1/2` (por hora, pela hora local da troca); a
+       variação continua a do total. No Excel, depois da Variação %.
+     - **Dashboard:** `vendas.devolvido` e `vendas.liquido` do mês e, por loja, `devolvidoDia` e `devolvidoMes` (o "hoje"
+       de cada loja pelo `diaOperacionalAtual`); o ticket médio e o gráfico por dia continuam sobre o total vendido.
+     - **Por forma de pagamento** não muda: mostra o que foi recebido em cada forma (a nota explica).
+     - **Escolhas de implementação** (sem pergunta nova ao dono): a troca de uma venda depois cancelada continua contando
+       (a troca foi registrada; o custo devolvido é o do movimento que ela lançou); a loja inativa que só teve troca não
+       entra no "por loja" do Dashboard; nenhuma tabela nova nem índice (a carga passa nas metas, abaixo).
+     Testes: `test/integracao/relatorios-trocas.test.ts` (26), sobre a massa comum com `carregarExtrasTrocas` (um dia
+     novo, 21/11, com a troca parcial, a total em troca imediata, a com avaria, a de produzido, a sem venda de origem, a
+     cancelada, a do ERP lançada no dia seguinte antes do corte, a do ERP na loja de treino e a do fardo vendido em
+     10/11, num dia posterior, às 06:30 de 22/11 numa sessão de 21/11: conta no dia da sessão; e 23/11 na Loja Bairro,
+     com a troca de dois itens de uma venda com vendedor e a de uma venda que a nuvem ainda não recebeu),
+     com a conta à mão: o 10/11 com os números de antes; o 21/11 com total 65, devolvido 100, líquido −35 e os filtros
+     de cliente e de produto; o Tipo "Trocas" (as linhas, o custo da entrada, a ordenação, o Excel e sem
+     `vendas.ver_lucro`); os Produtos vendidos, a Curva ABC, o Produtos x Clientes, a Evolução e o Dashboard com o mesmo
+     líquido; os filtros do lado da troca (o vendedor da venda de origem, o "sem vendedor", o operador, o caixa, a hora,
+     o "sem cliente", a loja de treino e as lojas permitidas sem `lojaIds`), o "Considerar descontos: Não" (o preço de
+     tabela do item de origem), o custo da entrada casado por item na troca de dois itens, a troca inteira com o filtro
+     de produto, o controle positivo dos "Não vendidos", a exportação (tela × arquivo) dos quatro relatórios e o total
+     de linhas dos Produtos x Clientes com as devoluções, e, no Dashboard, o "Devolvido hoje" (trocas do ERP de agora e
+     de outro dia do mês) e a loja inativa só com troca; e os testes de antes de cada relatório com os campos novos
+     zerados (sem troca, os números não mudam). A
+     carga (`test/carga/relatorios-vendas.ts`) gera 5 trocas por dia por loja (1 em 10 cancelada) e mede o Tipo
+     "Trocas" (47 ms com 1 ano de uma loja); os outros casos, com a devolução, seguem nas metas (o pior, os Produtos
+     vendidos sem os descontos pelo lucro, 1,46 s de 2 s).
 
 ## O que ainda não foi feito (Fase 0)
 

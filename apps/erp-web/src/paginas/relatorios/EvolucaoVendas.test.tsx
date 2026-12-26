@@ -18,16 +18,26 @@ const CENTRO = id(90);
 const URL_GERADA = '/relatorios/evolucao-vendas?gerado=1';
 const TITULO = 'Evolução de vendas';
 
-const linha = (chave: string, extra: Partial<LinhaEvolucaoVendas> = {}): LinhaEvolucaoVendas => ({
-  chave,
-  rotulo: chave,
-  diaSemanaAno1: null,
-  diaSemanaAno2: null,
-  totalAno1: '0.00',
-  totalAno2: '0.00',
-  variacao: null,
-  ...extra,
-});
+const linha = (chave: string, extra: Partial<LinhaEvolucaoVendas> = {}): LinhaEvolucaoVendas => {
+  const l = {
+    chave,
+    rotulo: chave,
+    diaSemanaAno1: null,
+    diaSemanaAno2: null,
+    totalAno1: '0.00' as string | null,
+    totalAno2: '0.00' as string | null,
+    variacao: null,
+    ...extra,
+  };
+  // Sem troca (F3-B50A): o devolvido zero (nulo onde o período não existe) e o líquido igual ao total.
+  return {
+    devolvidoAno1: l.totalAno1 === null ? null : '0.00',
+    devolvidoAno2: l.totalAno2 === null ? null : '0.00',
+    liquidoAno1: l.totalAno1,
+    liquidoAno2: l.totalAno2,
+    ...l,
+  };
+};
 
 /** A massa da API, novembro de 2025 × 2026 na Loja Centro, só os dias 10, 11 e 16 (por dia). */
 const POR_DIA: LinhaEvolucaoVendas[] = [
@@ -39,7 +49,14 @@ const POR_DIA: LinhaEvolucaoVendas[] = [
     variacao: '22.86',
   }),
   linha('11', { diaSemanaAno1: 2, diaSemanaAno2: 3 }),
-  linha('16', { diaSemanaAno1: 7, diaSemanaAno2: 1, totalAno2: '62.00' }),
+  // Uma troca de R$ 12,00 no dia 16/11/2026 (pelo dia da troca): o líquido é 50.
+  linha('16', {
+    diaSemanaAno1: 7,
+    diaSemanaAno2: 1,
+    totalAno2: '62.00',
+    devolvidoAno2: '12.00',
+    liquidoAno2: '50.00',
+  }),
 ];
 
 /** Por mês, 2025 × 2026: fevereiro e novembro. */
@@ -73,7 +90,15 @@ function api(
       return {
         corpo: {
           itens: opcoes.itens ?? POR_DIA,
-          totais: { totalAno1: '70.00', totalAno2: '148.00', variacao: '111.43' },
+          totais: {
+            totalAno1: '70.00',
+            totalAno2: '148.00',
+            variacao: '111.43',
+            devolvidoAno1: '0.00',
+            devolvidoAno2: '12.00',
+            liquidoAno1: '70.00',
+            liquidoAno2: '136.00',
+          },
           horaCorte: opcoes.horaCorte ?? '05:00',
         } satisfies RespostaEvolucaoVendas,
       };
@@ -103,18 +128,42 @@ describe('<EvolucaoVendas> (ERP 16.10; REL-B7)', () => {
     renderizarComSessao(<EvolucaoVendas />, URL_GERADA);
     const tabela = await screen.findByRole('table', { name: TITULO });
     expect(tabelaNaTela(tabela)).toEqual({
-      cabecalho: ['Dia', 'Dia da semana', 'Total 2025', 'Total 2026', 'Variação %'],
-      linhas: [
-        ['10', 'seg / ter', 'R$ 70,00', 'R$ 86,00', '22,86%'],
-        ['11', 'ter / qua', 'R$ 0,00', 'R$ 0,00', '—'],
-        ['16', 'dom / seg', 'R$ 0,00', 'R$ 62,00', '—'],
+      cabecalho: [
+        'Dia',
+        'Dia da semana',
+        'Total 2025',
+        'Total 2026',
+        'Variação %',
+        'Devolvido 2025',
+        'Devolvido 2026',
+        'Líquido 2025',
+        'Líquido 2026',
       ],
-      totais: ['Total', '', 'R$ 70,00', 'R$ 148,00', '111,43%'],
+      linhas: [
+        ['10', 'seg / ter', 'R$ 70,00', 'R$ 86,00', '22,86%', 'R$ 0,00', 'R$ 0,00', 'R$ 70,00', 'R$ 86,00'],
+        ['11', 'ter / qua', 'R$ 0,00', 'R$ 0,00', '—', 'R$ 0,00', 'R$ 0,00', 'R$ 0,00', 'R$ 0,00'],
+        ['16', 'dom / seg', 'R$ 0,00', 'R$ 62,00', '—', 'R$ 0,00', 'R$ 12,00', 'R$ 0,00', 'R$ 50,00'],
+      ],
+      totais: [
+        'Total',
+        '',
+        'R$ 70,00',
+        'R$ 148,00',
+        '111,43%',
+        'R$ 0,00',
+        'R$ 12,00',
+        'R$ 70,00',
+        'R$ 136,00',
+      ],
     });
     expect(cardsNaTela()).toEqual([
       ['Total 2025', 'R$ 70,00'],
       ['Total 2026', 'R$ 148,00'],
       ['Variação', '111,43%'],
+      ['Devolvido 2025', 'R$ 0,00'],
+      ['Devolvido 2026', 'R$ 12,00'],
+      ['Líquido 2025', 'R$ 70,00'],
+      ['Líquido 2026', 'R$ 136,00'],
     ]);
     // O gráfico: duas séries em linhas (um ponto por dia em cada), com a legenda dos anos.
     const grafico = screen.getByTestId('grafico-series');
@@ -136,8 +185,13 @@ describe('<EvolucaoVendas> (ERP 16.10; REL-B7)', () => {
     api(TODAS, { itens: POR_MES });
     renderizarComSessao(<EvolucaoVendas />, `${URL_GERADA}&tipo=mes&ano1=2024&ano2=2025&mes=ano`);
     const tabela = await screen.findByRole('table', { name: TITULO });
-    expect(tabelaNaTela(tabela).cabecalho).toEqual(['Mês', 'Total 2024', 'Total 2025', 'Variação %']);
-    expect(tabelaNaTela(tabela).linhas[1]).toEqual(['nov', 'R$ 70,00', 'R$ 148,00', '111,43%']);
+    expect(tabelaNaTela(tabela).cabecalho.slice(0, 4)).toEqual([
+      'Mês',
+      'Total 2024',
+      'Total 2025',
+      'Variação %',
+    ]);
+    expect(tabelaNaTela(tabela).linhas[1]!.slice(0, 4)).toEqual(['nov', 'R$ 70,00', 'R$ 148,00', '111,43%']);
     expect(cardsNaTela()[0]).toEqual(['Total 2024', 'R$ 70,00']);
     const grafico = screen.getByTestId('grafico-series');
     // 4 colunas (2 meses × 2 anos), mesmo as de zero; nenhuma linha.
@@ -149,7 +203,9 @@ describe('<EvolucaoVendas> (ERP 16.10; REL-B7)', () => {
     api(TODAS, { itens: [BISSEXTO] });
     renderizarComSessao(<EvolucaoVendas />, `${URL_GERADA}&ano1=2024&ano2=2025&mes=ano`);
     const tabela = await screen.findByRole('table', { name: TITULO });
-    expect(tabelaNaTela(tabela).linhas).toEqual([['29/02', 'qui / —', 'R$ 5,00', '—', '—']]);
+    expect(tabelaNaTela(tabela).linhas).toEqual([
+      ['29/02', 'qui / —', 'R$ 5,00', '—', '—', 'R$ 0,00', '—', 'R$ 5,00', '—'],
+    ]);
     expect(within(screen.getByTestId('grafico-series')).getAllByTestId('ponto')).toHaveLength(1);
   });
 

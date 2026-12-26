@@ -3,6 +3,10 @@
  * os produtos vendidos no período divididos em A (os que fazem os primeiros 80% do critério), B (os 15% seguintes) e C
  * (o resto), por **faturamento**, **quantidade** ou **lucro bruto**, com as três classes de cada produto lado a lado.
  *
+ * - **Devolução (F3-B50A; D221; README da API › decisão 275):** a agregação é a líquida das trocas do período
+ *   (`sqlItensLiquidos`): a quantidade, o faturamento e o lucro saem menos o devolvido (o custo devolvido é o da entrada
+ *   no estoque), com a coluna "Devolvido". O produto devolvido e não vendido no período fica com o valor negativo: em C,
+ *   fora da base e do 100%, como o de lucro negativo (D160; a regra do `classificarCurvaAbc`).
  * - **A agregação** é a dos Produtos vendidos (`sqlItensVendidos`, REL-B3), "considerando descontos": faturamento = Σ
  *   `valor_liquido` dos itens que contam; quantidade = Σ `quantidade`; lucro bruto pela regra única dos relatórios por
  *   produto (Σ valor dos itens com custo gravado − Σ custo deles, o custo arredondado só na soma). As regras comuns
@@ -53,7 +57,7 @@ import {
   semLucro,
   type ColunaVenda,
 } from './comum-vendas.js';
-import { sqlItensVendidos } from './produtos-vendidos.js';
+import { sqlItensLiquidos } from './produtos-vendidos.js';
 
 /** Localização da auditoria da exportação. */
 export const LOCALIZACAO_CURVA_ABC = 'Relatórios › Curva ABC';
@@ -71,6 +75,7 @@ interface ProdutoBanco {
   sigla: string;
   quantidade: string;
   faturamento: string;
+  devolvido: string;
   lucro: string | null;
   base_lucro: string | null;
   custo: string | null;
@@ -110,10 +115,10 @@ async function produtosVendidos(
   limite: number,
 ): Promise<ProdutoBanco[]> {
   // Sem operador nem vendedor (a 16.17 não os tem) e sempre "considerando descontos".
-  const agregacao = sqlItensVendidos(sessao, { ...f, considerarDescontos: true });
+  const agregacao = sqlItensLiquidos(sessao, { ...f, considerarDescontos: true });
   const { rows } = await db.execute<ProdutoBanco>(sql`
     select p.id, p.codigo, p.nome, u.sigla, round(g.quantidade, 3)::text as quantidade,
-           round(g.valor, 2)::text as faturamento,
+           round(g.valor, 2)::text as faturamento, round(g.valor_devolvido, 2)::text as devolvido,
            (g.base_lucro - round(g.custo, 2))::numeric(15, 2)::text as lucro,
            g.base_lucro::text as base_lucro, g.custo::text as custo,
            g.itens_sem_custo, g.itens_custo_zero
@@ -185,6 +190,7 @@ function classificar(produtos: ProdutoBanco[], f: FiltrosCurvaAbc, lucro: boolea
       posicao: c.posicao,
       quantidade: p.quantidade,
       faturamento: p.faturamento,
+      devolvido: p.devolvido,
       lucro: lucro ? p.lucro : null,
       percentual: c.percentual,
       acumulado: c.acumulado,
@@ -218,6 +224,10 @@ function classificar(produtos: ProdutoBanco[], f: FiltrosCurvaAbc, lucro: boolea
     produtos: produtos.length,
     faturamento: decTexto(
       produtos.reduce((t, p) => t.plus(dec(p.faturamento)), dec(0)),
+      2,
+    ),
+    devolvido: decTexto(
+      produtos.reduce((t, p) => t.plus(dec(p.devolvido)), dec(0)),
       2,
     ),
     lucro: lucro && comLucro.length ? decTexto(somaBase.minus(somaCusto.toDecimalPlaces(2)), 2) : null,
@@ -304,6 +314,8 @@ function colunas(f: FiltrosCurvaAbc): ColunaVenda<LinhaExportacao>[] {
     { rotulo: 'Classe por faturamento', valor: (r) => r.linha.classeFaturamento },
     { rotulo: 'Classe por quantidade', valor: (r) => r.linha.classeQuantidade },
     { rotulo: 'Classe por lucro', valor: (r) => r.linha.classeLucro, lucro: true },
+    // F3-B50A: o devolvido no período (a quantidade, o faturamento e o lucro acima já saem líquidos dele).
+    { rotulo: 'Devolvido', valor: (r) => numero(r.linha.devolvido) },
   ];
 }
 

@@ -2048,6 +2048,23 @@ corpo do PR-17.
 - **Pronto:** um vale emitido pela API de teste paga parte de uma venda online e offline, o saldo restante sai no cupom, e cancelar essa
   venda devolve o saldo ao vale sem tirar dinheiro da gaveta.
 - **Depende de:** F3-B41, F3-B42, F3-B45.
+- **[Feito (F3-B46)]** README do PDV › decisão 132; migração EF `20261226054522_TrocasVales` (só local, sem volta de
+  cursor); Drizzle: nenhuma; sem chave nova para ligar o vale (as duas chaves `pdv.vale_exige_online` e
+  `pdv.vale_exige_conferencia`, que já existiam na nuvem, entram no `ChavesConfiguracao` e no catálogo da Central). Num só
+  commit (não precisou do corte em dois). Padrões até a confirmação do dono (decisão 132): o estimado desconta também os
+  pagamentos em vale das vendas abertas; a utilização nasce no commit da finalização e o `estorno_utilizacao` local no
+  cancelamento; as adiadas liberadas entram no começo de cada página de qualquer fluxo; o vencido liberado vira a linha
+  `forma_pagamento` de `liberacoes`; o mesmo vale uma vez por venda; a finalização com vale sem a v3 é recusada; a venda
+  aberta com vale não se cancela inteira; no fechamento, o vale nem aparece para digitar e sai do relatório cego impresso;
+  no cupom, hífen no lugar do travessão (página 860). Além do plano: o `reservas_vale_em_uso` do heartbeat (SYNC 21.1),
+  que a nuvem já aplicava desde o F3-B45. Ficaram para os blocos seguintes: a reserva da venda suspensa ou abandonada sem o
+  Esc expira pelo prazo da nuvem (liberação de melhor esforço). Cobertura: o caminho online pelo serviço do caixa está em
+  `ValeOnlineTelasTests` (com a nuvem dublê: a reserva com os 4 dígitos, o 422, o 409, o 429, a reserva sem resposta que
+  segue pelo espelho com o id tentado, `pdv.vale_exige_online`, o 5º erro com a auditoria e a liberação, o vencido); o
+  `ConsultasOnlineTests` (Sync) cobre só o cliente HTTP das rotas; o espelho, o portão da v3 e o fechamento, em
+  `ValeCaixaTelasTests`. Correções da revisão: online vale o menor entre a nuvem e o estimado; o pedido acima do saldo
+  paga o saldo (`RegrasVale.ValorSugerido`); a reserva sem resposta mantém o id tentado; a linha adiada é a base do
+  estimado até a próxima página; a situação lê `utilizado` (o status real); o `vale_id` sai nulo na v1/v2.
 
 #### F3-B47 – Troca e devolução no caixa (Ctrl+T) e o vale impresso (PDV 19.3, 23)
 - **Tamanho:** G · **Rigor:** completo (dinheiro, estoque, permissões)
@@ -2094,6 +2111,26 @@ corpo do PR-17.
 - **Pronto:** os critérios 23.3 nº 1 a 3 num caixa de teste, com o vale impresso usado na venda seguinte (o nº 4, do relatório, é do
   F3-B50A).
 - **Depende de:** F3-B43, F3-B44, F3-B45, F3-B46.
+- **[Feito (F3-B47)]** README do PDV › decisão 133 e da API › decisão 272; sem migração (local e Drizzle), sem chave nova e
+  sem a `<Version>` subir. `Core/Vendas/Troca.cs` (`RegrasTroca`), `Hardware/Impressora/LayoutVale.cs`,
+  `Sync/Eventos/FabricaEventosTroca.cs`, `Data/Repositorios/RepositorioCaixa.Trocas.cs`, `App/Servicos/ServicoVenda.Trocas.cs`
+  e o `DialogoTrocaViewModel`. O código do vale leva o código da loja da ativação (a sessão), não o espelho `lojas`; o
+  `conteudo` do vale é apagado também na abertura do caixa (o de mais de 7 dias) e a 2ª via vai como trabalho `vale_2via`;
+  a liberação exige que quem libera tenha todas as permissões que faltam; a devolução em dinheiro confere o dinheiro na
+  gaveta; o crédito da troca imediata fica só na memória. Decisões de implementação (sem pergunta nova ao dono): a lista na busca por
+  CPF/CNPJ, `Ctrl+1/2/3` para a resolução e a liberação com todas as permissões (a venda suspensa com o crédito, que
+  ficava sem tratamento próprio, foi revista na revisão D63 do PR-26, abaixo). Com o `Ctrl+T` na ordem padrão, o `Ctrl+L` sai da barra (fica na tecla e no F1). Testes: `TrocaTests`,
+  `LayoutValeTests`, `ContratoTrocaTests`, `TrocaDadosTests`, `RecuperacaoTests`, `TrocaCaixaTelasTests`,
+  `TrocaOnlineTelasTests` (a consulta do estado com resposta, sem resposta e na API antiga), `seed-troca-fora-prazo.test.ts`.
+  **Revisão de segurança D63 do PR-26** (decisão 133): a busca da venda no Ctrl+T passa a pedir `pdv.troca.realizar`
+  ou a liberação antes de buscar (a busca liberada pelo CPF/CNPJ grava a auditoria `liberacao` com o documento
+  mascarado; a 2ª via fica fora do portão). Essa liberação vale só para a busca daquele texto e, na gravação, só para a
+  `pdv.troca.realizar` da venda achada: fora do prazo, sem a venda de origem ou em dinheiro, a tela pede outra com
+  "Troca de R$ …" (o supervisor da busca não viu o valor); outro texto na busca ou o Enter vazio a descartam. O vale do
+  crédito da troca imediata nunca sai impresso com mais que o saldo livre (a venda suspensa paga com ele deixa de
+  imprimir o valor inteiro); o que ficou na suspensa vira aviso ao operador (no Ctrl+T, no F11 › C, na troca seguinte e
+  na saída do app, que diz o valor impresso ou que nada saiu), e o Del do pagamento com o vale de uma troca que nunca
+  saiu impresso avisa que o valor voltou a um vale sem papel (cancelar e emitir outro: F11 › C › 3 ou ERP › Vales).
 
 #### F3-B48 – Operações de vale avulsas no caixa (SYNC 9.17) — conforme a F3-Q26
 - **Tamanho:** M · **Rigor:** completo (dinheiro)
@@ -2109,6 +2146,20 @@ corpo do PR-17.
 - **Pronto:** as três operações num caixa de teste, com o saldo certo na nuvem; um vale perdido é cancelado e trocado por um avulso com o
   saldo.
 - **Depende de:** F3-B41, F3-B46, F3-B47 (o layout do vale).
+- **[Feito (F3-B48)]** README do PDV › decisão 134 (D97 = F3-Q26 (A), decidida pelo dono); sem migração (local e
+  Drizzle), sem chave nova, a API intocada e sem a `<Version>` subir. `Core/Vales/RegrasValeAvulso.cs`,
+  `Sync/Eventos/FabricaEventosVale.cs`, `Data/Repositorios/RepositorioCaixa.Vales.cs`,
+  `App/Servicos/ServicoVenda.ValesAvulsos.cs`, `App/ViewModels/DialogosVales.cs`; o `RecursoNuvem` ganhou o
+  `ValeUtilizadoR4` e o `ValeCanceladoR4` (a opção "C Vales" só aparece com algum anunciado, e cada operação abre pelo
+  próprio). Decisões de implementação (sem pergunta nova ao dono): o motivo da emissão na auditoria `criar` (o vale não
+  tem a coluna); o vale impresso como "VALE-COMPRA"; o resgate limitado ao dinheiro da gaveta; online, os 4 dígitos
+  conferidos pela reserva da nuvem, liberada só depois de a nuvem confirmar o `vale.utilizado` (ele não consome reserva;
+  revisão do bloco: liberá-la logo depois da gravação abria a janela do resgate duplo); o
+  cancelamento só do vale deste terminal desde a abertura da sessão, nunca o crédito da troca imediata pendente; depois
+  do cancelamento com saldo, a tela já abre a emissão do substituto com o saldo; o comprovante passa a "Vales emitidos:".
+  **Revisão de segurança D63 do PR-26** (decisão 134): com a nuvem respondendo e o vale em uso (reserva ativa), o
+  cancelamento é recusado na leitura e na gravação, em vez de cancelar pelo saldo e oferecer o substituto.
+  Testes: `ValeAvulsoTests`, `ContratoValeTests`, `RecuperacaoTests` (os três eventos), `ValeAvulsoTelasTests`.
 
 #### F3-B49 – Cupom de troca, comprovante da troca e crédito do casco em vale (PDV 19.3, 16.11, 10.12; SYNC 9.26)
 - **Tamanho:** M · **Rigor:** completo (dinheiro no crédito do casco)
@@ -2132,6 +2183,22 @@ corpo do PR-17.
   continua recusada; o resumo do fechamento com o crédito do casco.
 - **Pronto:** o cupom de troca impresso é lido no Ctrl+T e acha a venda; o casco devolvido vira vale.
 - **Depende de:** F3-B39, F3-B41, F3-B47.
+- **[Feito (F3-B49)]** README do PDV › decisão 135 e da API › decisão 273 (D86 = F3-Q15 (A) e D95 = F3-Q24 (A), decididas
+  pelo dono); sem migração (local e Drizzle), sem pacote novo e sem a `<Version>` subir. Os arquivos ficaram fora dos
+  previstos: `Core/Vales/CreditoCascos.cs`, `Hardware/Impressora/LayoutCupomTroca.cs`,
+  `App/Servicos/{ServicoVenda.CascosEmVale.cs,ServicoVenda.CupomTroca.cs}`, `Data/Repositorios/RepositorioCaixa.Vales.cs`
+  (`RegistrarCascosEmValeAsync`, um commit), `Sync/Eventos/FabricaEventosCaixa.cs`, `Sync/Recuperacao/ReidratacaoLocal.cs`,
+  `ViewModels/{DialogosCaixa.cs,VendaViewModel.cs,DialogosGestaoVendas.cs}`; na API, `vasilhame.ts` e `fila-decisao.ts`,
+  com o `valeDoVasilhameSchema` no shared e a fixture `vasilhame.movimentado.vale.payload.json`. Decisões de implementação
+  (sem pergunta nova ao dono): o vale do casco é um `vale_compra` `manual` sem origem, ligado pelo
+  `movimentos_vasilhame.vale_id` (o `ck_vales_origem` não muda); o destino só com o caixa livre (com a venda, o desconto
+  da D38 continua); o portão é o `ComodatoR4` (a v2), não a chave do comodato; a liberação do supervisor acima do teto
+  pede `pdv.venda.desconto_total`, como o desconto dos cascos; o cupom de troca a pedido segue a reimpressão
+  (`pdv.documento.reimprimir`, auditoria `reimpressao`) e todo o cupom (tecla, botão e chave) só com o `troca.registrada`
+  anunciado; o comprovante da troca sai depois de toda troca, uma via. Não coberto: o Code128 do `CT…` (20 caracteres)
+  na bobina de 58 mm (passa da largura útil; fica no roteiro do primeiro caixa). Testes: `CreditoCascosTests`,
+  `ContratosEventosTests`, `RecuperacaoTests`, `LayoutCupomTrocaTests`, `CascosEmValeTelasTests`,
+  `vasilhame-vale-eventos.test.ts`, `fila-decisao.spec.ts`, `eventos.spec.ts`.
 
 #### F3-B50 – ERP: vales, trocas na venda, comodato na pessoa, alertas e o vale no cancelamento (ERP 15.4.3, 15.4.4)
 - **Tamanho:** M/G · **Rigor:** completo (dinheiro: emite e cancela vale e libera reserva)
@@ -2169,6 +2236,15 @@ corpo do PR-17.
 - **Pronto:** o alerta do vale negativo aparece no Dashboard e leva ao vale; o dono acha qualquer vale pelo código; o vale emitido no
   cancelamento pelo ERP é aceito no caixa.
 - **Depende de:** F3-B11, F3-B39, F3-B42, F3-B43, F3-B45.
+- **[Feito (F3-B50)]** README da API › decisão 274 e do ERP › decisão 121; sem migração, sem pacote novo, sem tocar no PDV e
+  sem D nova. Arquivos novos: `apps/api/src/vendas/{vales-erp.ts,vales.controller.ts}`, `packages/shared/src/vales-erp.ts` e,
+  no ERP, `paginas/vendas/{Vales.tsx,Trocas.tsx,AlertasVendas.tsx}` e `paginas/pessoas/ComodatoPessoa.tsx`. Decisões de
+  implementação (sem pergunta nova ao dono): o vale com saldo negativo não se cancela (422; o alerta se resolve com o
+  "Ciente", senão a dívida sumiria sem conferência); o cancelamento libera as reservas ativas e só lança o movimento com
+  saldo > 0; a liberação da reserva não trava a 7300001 (`reservas_vale` não desce); o `VALE_DESCONHECIDO` sai em
+  `GET /vales/alertas`; a página da troca (`/vendas/trocas/:id`) dá destino ao link da Auditoria; o vale do cancelamento
+  é um `vale_compra` com `origem_tipo = 'venda'`, sem terminal, e o movimento `emissao` sem `venda_id`; o filtro
+  "Devolução" da listagem de Vendas só foi conferido (não mudou).
 
 #### F3-B50A – Trocas e devoluções nos relatórios de venda (ERP 16.11, 16.13, 16.15, 16.17; D131)
 - **Tamanho:** M · **Rigor:** completo (dinheiro; muda números que o dono já usa)
@@ -2194,6 +2270,19 @@ corpo do PR-17.
   hoje não mudam; sem `vendas.ver_lucro`, custo e lucro nulos; tela × Excel; carga; vitest.
 - **Pronto:** o critério 23.3 nº 4 ("o ERP mostra a troca no Relatório Geral de Vendas") passa em integração e na tela.
 - **Depende de:** F3-B43, F3-B44, F3-B50.
+- **[Feito (F3-B50A)]** README da API › decisão 275 e do ERP › decisão 122; sem migração (a carga com 5 trocas por dia
+  passou nas metas sem índice novo), sem pacote novo, sem tocar no PDV e sem D nova. A regra comum no `comum-vendas.ts`
+  (`TROCA_CONTA`, `DIA_TROCA`, `CLIENTE_TROCA`, `CUSTO_DEVOLVIDO`, `condicoesTrocas`, `sqlItensDevolvidos`); testes em
+  `apps/api/test/integracao/relatorios-trocas.test.ts`, sobre a massa comum (`carregarExtrasTrocas`). Decisões de
+  implementação (sem pergunta nova ao dono): o custo devolvido é o da entrada no estoque que a troca lançou (zero no
+  produzido, no complemento e no serviço); o Tipo "Trocas" é só por linha (o agrupado e a forma de pagamento dão 422 e
+  ficam desabilitados na tela); com o filtro de produto, entram as trocas que devolveram o produto, com todos os itens;
+  o vendedor da troca é o da venda de origem; o Devolvido do Tipo "Vendas" some com a forma de pagamento filtrada; o
+  valor unitário médio dos Produtos vendidos é o do vendido; a troca de uma venda depois cancelada continua contando; no
+  Início, o ticket médio e o gráfico por dia seguem sobre o total vendido, e a loja inativa só com troca não entra no
+  "por loja"; a Evolução ganhou o Devolvido e o Líquido de cada ano (a variação é a do total). A troca do ERP e o
+  cancelamento da troca da massa são gravados por SQL (a tela de troca do ERP e o cancelamento da troca pela nuvem ainda
+  não existem).
 
 ### PR-27 – Baixa interna e a release R4 (PDV 0.15.0)
 

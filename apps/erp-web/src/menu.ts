@@ -330,6 +330,8 @@ export const MENU: GrupoMenu[] = [
         pronto: true,
       },
       { rotulo: 'Vendas', rota: '/vendas', permissao: 'vendas.ver', fase: 'Fase 1', pronto: true },
+      // F3-B50 (README do ERP › decisão 121): os vales emitidos pelos caixas e pelo ERP, com o extrato.
+      { rotulo: 'Vales', rota: '/vendas/vales', permissao: 'vendas.ver', fase: 'Fase 3', pronto: true },
     ],
   },
   {

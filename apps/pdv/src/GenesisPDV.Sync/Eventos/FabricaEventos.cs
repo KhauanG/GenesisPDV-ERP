@@ -65,6 +65,13 @@ public static class FabricaEventos
             throw new InvalidOperationException("Cascos emprestados (comodato) só sobem no venda.finalizada v3.");
         }
 
+        if (versao < VersaoVendaFinalizadaComodato && venda.PagamentosEmVale.Any())
+        {
+            // F3-B46 (SYNC 14.4): na v3 a nuvem exige o `vale_id` do pagamento em vale e recusa o `vale_id` fora dele; a
+            // v1/v2 não leva o vale (ele não baixaria). O serviço confere a versão antes de concluir.
+            throw new InvalidOperationException("Pagamento em vale só sobe no venda.finalizada v3.");
+        }
+
         return Montar("venda.finalizada", venda, eventoId, venda.FinalizadaEm.Value, venda.OperadorId, versao, clienteLocal);
     }
 
@@ -368,8 +375,8 @@ public static class FabricaEventos
                 ["data_pagamento"] = F.Data(p.DataPagamento),
 
                 // POS (16.5: tpIntegra 2, bandeira, NSU, autorização; O9c), a cobrança do PIX estático/manual (16.7) e o
-                // supervisor que liberou a forma (C11a). Cliente da forma (crediário), CNPJ do pagamento, credenciadora, TEF
-                // e vale chegam com cada forma (PDV-2, Fase 6, Fase 3).
+                // supervisor que liberou a forma (C11a). Cliente da forma (crediário), CNPJ do pagamento, credenciadora e TEF
+                // chegam com cada forma (PDV-2, Fase 6); o vale-troca da loja, desde o F3-B46 (só na v3, conferido acima).
                 ["pessoa_id"] = null,
                 ["cnpj_pagamento"] = null,
                 ["uf_pagamento"] = null,
@@ -385,7 +392,8 @@ public static class FabricaEventos
                 ["id_terminal_pagamento"] = null,
                 ["tef_transacao_id"] = null,
                 ["pix_cobranca_id"] = F.Uuid(p.Detalhe.PixCobrancaId),
-                ["vale_id"] = null,
+                // Também o pagamento em vale removido (Del, cancelado): a v1/v2 (e o venda.cancelada v1) não leva vale.
+                ["vale_id"] = versao >= VersaoVendaFinalizadaComodato ? F.Uuid(p.ValeId) : null,
                 ["autorizado_por_id"] = F.Uuid(p.Detalhe.AutorizadoPorId),
                 ["transferido_de_id"] = null,
             });

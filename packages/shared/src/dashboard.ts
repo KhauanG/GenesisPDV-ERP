@@ -29,6 +29,9 @@ export interface VendasLojaDashboard {
   quantidadeDia: number;
   totalMes: string;
   quantidadeMes: number;
+  /** O valor devolvido pelas trocas do dia e do mês (pelo dia operacional da troca; F3-B50A, D221). */
+  devolvidoDia: string;
+  devolvidoMes: string;
 }
 
 /** Máximo de alertas e de sessões listados nos painéis do Dashboard (o total vem à parte). */
@@ -43,6 +46,10 @@ export interface AlertaCriticoDashboard {
   lojaNome: string | null;
   /** Terminal do alerta (o detalhe dele, ERP 12.4, é onde se decide: reprocessar, descartar, "Ciente"). */
   terminalId: string | null;
+  /** O vale do alerta de vale (F3-B50; D231): o link leva a `/vendas/vales/:id`, onde fica o "Ciente". */
+  valeId: string | null;
+  /** A venda do `CANCELAMENTO_DE_VENDA_COM_TROCA` (F3-B50; D231): o link leva ao detalhe dela, com o "Ciente". */
+  vendaId: string | null;
   criadoEm: string;
 }
 
@@ -66,10 +73,18 @@ export interface Dashboard {
   pessoas: { ativas: number; novasNoMes: number };
   produtos: { ativos: number; semPreco: number; ncmInvalido: number };
   /**
-   * Vendas finalizadas não canceladas do mês, pelo dia operacional; as canceladas abatem (saem do total) e as
-   * devoluções entram com a Fase 3.
+   * Vendas finalizadas não canceladas do mês, pelo dia operacional; as canceladas abatem (saem do total). As devoluções
+   * (F3-B50A; D221): a venda continua com o total cobrado, e o mês ganha o `devolvido` das trocas (pelo dia operacional
+   * da troca) e o `liquido` = total − devolvido; o ticket médio continua sobre o total.
    */
-  vendas: { total: string; quantidade: number; ticketMedio: string; porLoja: VendasLojaDashboard[] };
+  vendas: {
+    total: string;
+    quantidade: number;
+    ticketMedio: string;
+    devolvido: string;
+    liquido: string;
+    porLoja: VendasLojaDashboard[];
+  };
   /** Vendas por dia operacional do mês (gráfico da Fase 5), com o mesmo dia do mês anterior. */
   vendasPorDia: Array<{ dia: number; total: string; mesAnterior: string }>;
   /** `null` sem `dashboard.ver_financeiro`. */
@@ -84,8 +99,10 @@ export interface Dashboard {
    * da empresa (sem loja), mais recentes primeiro, só dos tipos que têm onde decidir, todos do PDV e dos terminais
    * (`EVENTO_DESCARTADO`, `EVENTO_COM_ERRO` crítico, `EVENTO_DIVERGENTE`, `TERMINAL_DESATIVADO_COM_EVENTOS`,
    * `TOKEN_ANTERIOR_REUTILIZADO`, `ATIVACAO_FORCA_BRUTA`), cada um com o terminal para o link ao detalhe, onde se
-   * decide (a força bruta, sem terminal, leva à listagem): `null` sem `terminais.ver`. O painel completo (todos os tipos
-   * e severidades, "Ciente" no próprio painel) é da Fase 5.
+   * decide (a força bruta, sem terminal, leva à listagem). Desde o F3-B50 (D231), também os críticos de Vendas
+   * (`VALE_SALDO_NEGATIVO`, `VALE_INVALIDO_UTILIZADO`, `CANCELAMENTO_DE_VENDA_COM_TROCA`), com o link ao vale ou à
+   * venda, para quem tem `vendas.ver`; os dos terminais continuam com `terminais.ver`. `null` sem nenhuma das duas. O
+   * painel completo (todos os tipos e severidades, "Ciente" no próprio painel) é da Fase 5.
    */
   alertasCriticos: {
     total: number;

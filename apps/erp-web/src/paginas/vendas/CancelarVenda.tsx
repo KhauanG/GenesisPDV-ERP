@@ -1,31 +1,43 @@
 import {
   FORMAS_DEVOLUCAO_CANCELAMENTO,
+  modulosCode128B,
+  SILENCIO_CODE128,
   MOTIVO_CANCELAMENTO_VENDA_MAX,
   MOTIVO_CANCELAMENTO_VENDA_MIN,
   ROTULOS_FORMA_DEVOLUCAO_CANCELAMENTO,
   type CancelarVendaEntrada,
   type FormaDevolucaoCancelamento,
   type PreviaCancelamentoVenda,
+  type RespostaCancelarVenda,
+  type ValeEmitidoErp,
   type VendaDetalhe,
 } from '@genesis/shared';
 import { Alert, Button, Checkbox, Group, Modal, Radio, Skeleton, Stack, Text, Textarea } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
-import { IconAlertTriangle, IconBan, IconInfoCircle } from '@tabler/icons-react';
+import { IconAlertTriangle, IconBan, IconInfoCircle, IconPrinter } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { segmento } from '../../api/caminho';
 import { apiErp } from '../../api/clientes';
 import { ErroRequisicao } from '../../api/http';
+import { usePode } from '../../auth/permissoes';
+import { SeletorPessoa } from '../../componentes/seletores/SeletorPessoa';
+import { formatarData, formatarDataHora } from '../../util/formato';
 import { reais } from './comum';
 
 /**
  * Modal "Cancelar venda" (ERP 15.4.3; Fase 3, F3-B11; D112, D113): lê a prévia da API (`GET /vendas/:id/cancelamento`)
  * e mostra o bloqueio (sessão ainda aberta: "cancele no caixa"; o caixa já cancelou e não sincronizou; venda com troca
  * ou com documento fiscal) ou o formulário: o motivo (15 a 255, como no caixa), a forma de devolução ao cliente na
- * venda de caixa fechado (o vale desabilitado até os vales entrarem; só registrada até a Fase 4) e os avisos do caixa de
- * origem — offline ou com eventos pendentes pede o "estou ciente"; abaixo da versão que lê a projeção, só informa. Com
- * pagamento em vale (F3-B42; D215), "R$ X voltam ao vale" e a forma vale só para o resto ("Devolver R$ Y ao cliente"):
- * a venda paga só com vale não pede forma.
+ * venda de caixa fechado (só registrada até a Fase 4) e os avisos do caixa de origem — offline ou com eventos pendentes
+ * pede o "estou ciente"; abaixo da versão que lê a projeção, só informa. Com pagamento em vale (F3-B42; D215), "R$ X
+ * voltam ao vale" e a forma só para o resto ("Devolver R$ Y ao cliente"): a venda paga só com vale não pede forma.
+ *
+ * Desde o F3-B50 (D230), a forma **vale** emite um vale-compra do caixa 00 com o resto, quando a prévia a oferece (só
+ * com a versão do caixa que lê o vale do ERP anunciada; antes disso fica desabilitada): o cliente é pedido acima de
+ * `pdv.vale_exige_cliente_acima` quando a venda não tem cliente. Gravado, o modal mostra o vale com os 4 dígitos de
+ * conferência **uma única vez** (não ficam no cache da venda nem em outra tela) e o "Imprimir vale" abre a impressão
+ * pelo navegador; fechou sem imprimir, cancela-se o vale e emite-se um avulso no caixa.
  */
 export function ModalCancelarVenda({
   venda,
@@ -37,9 +49,12 @@ export function ModalCancelarVenda({
   aoFechar: () => void;
 }) {
   const queryClient = useQueryClient();
+  const pode = usePode();
   const [motivo, setMotivo] = useState('');
   const [forma, setForma] = useState<FormaDevolucaoCancelamento | null>(null);
   const [ciente, setCiente] = useState(false);
+  const [clienteValeId, setClienteValeId] = useState<string | null>(null);
+  const [emitido, setEmitido] = useState<ValeEmitidoErp | null>(null);
   const previa = useQuery({
     queryKey: ['venda-cancelamento', venda.id],
     queryFn: ({ signal }) =>
@@ -51,22 +66,28 @@ export function ModalCancelarVenda({
     setMotivo('');
     setForma(null);
     setCiente(false);
+    setClienteValeId(null);
+    setEmitido(null);
     cancelar.reset();
     aoFechar();
   };
   const cancelar = useMutation({
     mutationFn: () =>
-      apiErp.post<VendaDetalhe>(`/vendas/${segmento(venda.id)}/cancelar`, {
+      apiErp.post<RespostaCancelarVenda>(`/vendas/${segmento(venda.id)}/cancelar`, {
         motivo,
         formaDevolucao: p?.exigeFormaDevolucao ? forma : null,
         confirmarAvisos: ciente,
+        clienteValeId: pedeCliente ? clienteValeId : null,
       } satisfies CancelarVendaEntrada),
-    onSuccess: (d) => {
-      queryClient.setQueryData(['venda', venda.id], d);
+    onSuccess: ({ valeEmitido, ...detalhe }) => {
+      // O vale emitido (com os 4 dígitos) fica só no estado do modal, fora do cache da venda.
+      queryClient.setQueryData<VendaDetalhe>(['venda', venda.id], detalhe);
       void queryClient.invalidateQueries({ queryKey: ['listagem', 'vendas'] });
+      void queryClient.invalidateQueries({ queryKey: ['listagem', 'vales'] });
       void queryClient.invalidateQueries({ queryKey: ['auditoria', 'vendas', venda.id] });
       notifications.show({ color: 'green', message: `Venda ${venda.numeroExibicao} cancelada.` });
-      fechar();
+      if (valeEmitido) setEmitido(valeEmitido);
+      else fechar();
     },
     onError: (e) => {
       // A situação mudou entre a prévia e a gravação (novo aviso, o cancelamento do caixa chegou, outro usuário já
@@ -81,6 +102,7 @@ export function ModalCancelarVenda({
     },
   });
   const p = previa.data;
+  const pedeCliente = forma === 'vale' && !!p?.vale?.exigeCliente && !p.vale.clienteId;
   const tamanho = motivo.trim().length;
   const motivoValido = tamanho >= MOTIVO_CANCELAMENTO_VENDA_MIN && tamanho <= MOTIVO_CANCELAMENTO_VENDA_MAX;
   const exigeCiencia = p?.avisos.some((a) => a.exigeConfirmacao) ?? false;
@@ -88,12 +110,15 @@ export function ModalCancelarVenda({
     !!p?.podeCancelar &&
     motivoValido &&
     (!p.exigeFormaDevolucao || forma !== null) &&
+    (!pedeCliente || clienteValeId !== null) &&
     (!exigeCiencia || ciente);
   const erro = cancelar.error as Error | null;
   const erroCampos = cancelar.error instanceof ErroRequisicao ? cancelar.error.campos : undefined;
   return (
     <Modal opened={aberto} onClose={fechar} title={`Cancelar a venda ${venda.numeroExibicao}`} size="lg">
-      {previa.isError ? (
+      {emitido ? (
+        <ValeEmitido vale={emitido} aoFechar={fechar} />
+      ) : previa.isError ? (
         <Alert color="red">{(previa.error as Error).message}</Alert>
       ) : !p ? (
         <Skeleton h={160} />
@@ -128,6 +153,13 @@ export function ModalCancelarVenda({
               {Number(p.valorADevolver) > 0
                 ? ` e só o resto (${reais(p.valorADevolver)}) é devolvido de outra forma.`
                 : ', e não há nada a devolver de outra forma.'}
+            </Alert>
+          )}
+          {Number(p.valorValeCancelado) > 0 && (
+            <Alert color="orange" icon={<IconAlertTriangle size={16} />} p="xs" data-testid="vale-cancelado">
+              {reais(p.valorValeCancelado)} foram pagos com um vale que já foi cancelado: o valor não volta a
+              ele (nenhum caixa o aceita mais) e entra na devolução ao cliente
+              {p.exigeFormaDevolucao ? ` (${reais(p.valorADevolver)})` : ''}.
             </Alert>
           )}
           {p.avisos.map((a) => (
@@ -172,13 +204,37 @@ export function ModalCancelarVenda({
                       label={
                         disponivel
                           ? ROTULOS_FORMA_DEVOLUCAO_CANCELAMENTO[f]
-                          : `${ROTULOS_FORMA_DEVOLUCAO_CANCELAMENTO[f]} (disponível quando os vales entrarem)`
+                          : `${ROTULOS_FORMA_DEVOLUCAO_CANCELAMENTO[f]} (disponível quando os caixas forem atualizados para a versão que lê os vales do ERP)`
                       }
                     />
                   );
                 })}
               </Stack>
             </Radio.Group>
+          )}
+          {forma === 'vale' && p.vale && (
+            <Alert color="blue" icon={<IconInfoCircle size={16} />} p="xs" data-testid="vale-a-emitir">
+              Será emitido um vale-compra de {reais(p.valorADevolver)}, válido por {p.vale.validadeDias} dias
+              {p.vale.clienteNome ? `, no nome de ${p.vale.clienteNome}` : ''}
+              {p.vale.exigeConferencia
+                ? ', com os 4 dígitos de conferência (mostrados só uma vez, para imprimir)'
+                : ''}
+              .
+            </Alert>
+          )}
+          {pedeCliente && (
+            <SeletorPessoa
+              label="Cliente do vale"
+              description={`Obrigatório para vale acima de ${reais(p.vale!.exigeClienteAcima)}.`}
+              required
+              disabled={!pode('pessoas.ver')}
+              placeholder={
+                pode('pessoas.ver') ? 'Nome, código ou CPF/CNPJ' : 'Sem permissão para buscar pessoas'
+              }
+              value={clienteValeId}
+              onChange={(id) => setClienteValeId(id)}
+              error={erroCampos?.clienteValeId?.[0]}
+            />
           )}
           {exigeCiencia && (
             <Checkbox
@@ -209,5 +265,97 @@ export function ModalCancelarVenda({
         </Stack>
       )}
     </Modal>
+  );
+}
+
+/** Escapa o texto para o HTML da janela de impressão do vale. */
+const html = (t: string) =>
+  t.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+
+/** Largura do módulo do código de barras do vale no papel (0,33 mm, a do crachá: o código inteiro cabe em 72 mm). */
+const MODULO_VALE_MM = 0.33;
+
+/**
+ * O Code128 do código do vale em SVG (texto, para a janela de impressão), com a zona de silêncio: o mesmo desenho do
+ * crachá (`CodigoBarras`), para o leitor do caixa bipar o vale do ERP como bipa o do caixa (`LayoutVale`).
+ */
+export function svgCode128Vale(codigo: string): string {
+  const modulos = modulosCode128B(codigo);
+  const total = modulos.length + 2 * SILENCIO_CODE128;
+  const barras: string[] = [];
+  for (let i = 0; i < modulos.length; i++) {
+    if (modulos[i] !== '1') continue;
+    let fim = i;
+    while (modulos[fim + 1] === '1') fim++;
+    barras.push(`<rect x="${SILENCIO_CODE128 + i}" y="0" width="${fim - i + 1}" height="10"/>`);
+    i = fim;
+  }
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Código de barras ${html(codigo)}" ` +
+    `data-modulos="${modulos}" viewBox="0 0 ${total} 10" preserveAspectRatio="none" shape-rendering="crispEdges" ` +
+    `style="width:${(total * MODULO_VALE_MM).toFixed(2)}mm;height:12mm;display:block;margin:2mm auto">` +
+    `${barras.join('')}</svg>`
+  );
+}
+
+/**
+ * Imprime o vale pelo navegador numa janela própria (a página do ERP não tem rota com os dígitos: eles não vão a URL,
+ * histórico nem log); a janela se fecha depois da impressão. O conteúdo é o do vale do caixa (PDV › impressões,
+ * `LayoutVale`): o código em texto e em Code128, o valor, a validade, o cliente, os 4 dígitos, a frase de bloqueio
+ * (`vendas.vale_frase_bloqueio`) e o rodapé (`vendas.vale_rodape`) da loja. Todo texto vai escapado (`html`).
+ */
+export function imprimirVale(v: ValeEmitidoErp) {
+  const janela = window.open('', '_blank', 'width=420,height=600');
+  if (!janela) {
+    notifications.show({
+      color: 'red',
+      message: 'O navegador bloqueou a janela de impressão. Libere os pop-ups.',
+    });
+    return;
+  }
+  janela.document
+    .write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Vale ${html(v.codigo)}</title>
+<style>body{font-family:monospace;width:72mm;margin:4mm auto;font-size:13px}h1{font-size:16px;text-align:center}
+.grande{font-size:20px;font-weight:bold;text-align:center;letter-spacing:2px}p{margin:4px 0}
+.centro{text-align:center;white-space:pre-line}</style></head><body>
+<h1>VALE-COMPRA</h1><p>${html(v.lojaNome)}</p>${svgCode128Vale(v.codigo)}<p class="grande">${html(v.codigo)}</p>
+<p>Valor: <b>${html(reais(v.valor))}</b></p><p>Válido até: ${html(formatarData(v.validade))}</p>
+${v.pessoaNome ? `<p>Cliente: ${html(v.pessoaNome)}</p>` : ''}
+${v.conferencia ? `<p>Conferência: <b>${html(v.conferencia)}</b></p>` : ''}
+${v.fraseBloqueio ? `<p class="centro"><b>${html(v.fraseBloqueio)}</b></p>` : ''}
+<p>Emitido em ${html(formatarDataHora(v.emitidoEm))}</p>
+${v.rodape ? `<p class="centro">${html(v.rodape)}</p>` : ''}</body></html>`);
+  janela.document.close();
+  janela.focus();
+  janela.print();
+  janela.close();
+}
+
+/** O vale emitido no cancelamento: os 4 dígitos uma única vez, com o "Imprimir vale". */
+function ValeEmitido({ vale: v, aoFechar }: { vale: ValeEmitidoErp; aoFechar: () => void }) {
+  return (
+    <Stack data-testid="vale-emitido">
+      <Alert color="green" icon={<IconInfoCircle size={18} />} title={`Vale ${v.codigo} emitido`}>
+        <Text size="sm">
+          Vale-compra de <b>{reais(v.valor)}</b>, válido até {formatarData(v.validade)}
+          {v.pessoaNome ? `, no nome de ${v.pessoaNome}` : ''}.
+        </Text>
+        {v.conferencia && (
+          <Text size="sm" mt={4}>
+            Conferência: <b data-testid="conferencia-vale">{v.conferencia}</b>. Estes 4 dígitos aparecem só
+            agora: imprima o vale antes de fechar. Fechou sem imprimir? Cancele o vale em Vendas › Vales e
+            emita um avulso no caixa.
+          </Text>
+        )}
+      </Alert>
+      <Group justify="flex-end">
+        <Button variant="default" onClick={aoFechar}>
+          Fechar
+        </Button>
+        <Button leftSection={<IconPrinter size={16} />} onClick={() => imprimirVale(v)}>
+          Imprimir vale
+        </Button>
+      </Group>
+    </Stack>
   );
 }

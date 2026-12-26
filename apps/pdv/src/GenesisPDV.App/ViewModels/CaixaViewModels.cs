@@ -814,7 +814,8 @@ public sealed partial class FechamentoCaixaViewModel : TelaCaixaViewModel
     private void MontarFormas()
     {
         Formas.Clear();
-        foreach (var forma in Cego.Formas)
+        // O vale (F3-B46) entra sozinho com o calculado: não aparece para contar.
+        foreach (var forma in Cego.FormasContadas)
         {
             Formas.Add(new FormaFechamentoViewModel(forma, Cego.CalculadoVisivel));
         }

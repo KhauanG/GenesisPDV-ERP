@@ -536,8 +536,8 @@ export const CODIGO_RENUMERACAO_SEM_NUMERO = 'RENUMERACAO_SEM_NUMERO';
 export const CODIGO_VALE_CODIGO_DUPLICADO = 'VALE_CODIGO_DUPLICADO';
 /**
  * Os eventos que emitem vale no caixa (SYNC 9.16, 9.17, 9.26): o `vale.emitido` (F3-B41), o `troca.registrada` com o
- * vale da troca (F3-B43) e o `vasilhame.movimentado` v2 com destino `vale` (F3-B49). Os dois últimos só passam a
- * chegar com o código duplicado quando os handlers deles gravarem o vale.
+ * vale da troca (F3-B43) e o `vasilhame.movimentado` v2 com destino `vale` (F3-B49, o crédito dos cascos): os três
+ * gravam o vale pela mesma função (`gravarValeEmitido`) e devolvem `codigo_vale`/`codigo_vale_original` no resultado.
  */
 export const TIPOS_EVENTO_EMITEM_VALE = [
   'vale.emitido',

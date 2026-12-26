@@ -2,10 +2,13 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using GenesisPDV.Core.Comum;
+using GenesisPDV.Core.Vales;
+using GenesisPDV.Core.Vendas;
 using GenesisPDV.Data;
 using GenesisPDV.Data.Entidades;
 using GenesisPDV.Data.Repositorios;
 using GenesisPDV.Sync.Cliente;
+using GenesisPDV.Sync.Eventos;
 using GenesisPDV.Sync.Protocolo;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -56,7 +59,14 @@ public sealed record ReidratacaoPendente(long Desde, bool Regressao, DateTimeOff
 /// Linha parcial (o fechamento da sessão, o cancelamento do movimento ou da venda finalizada) só atualiza a linha que
 /// existe: sem a linha, nada é criado (falta o evento que a criou, que é o caso da lacuna). O documento de venda
 /// (<c>venda.finalizada</c>, <c>venda.cancelada</c> forma B) substitui as linhas filhas da venda em andamento que o backup
-/// tinha; os cascos emprestados em comodato (F3-B40) voltam do bloco <c>vasilhames</c>, sem o item. Ficam de fora a
+/// tinha; os cascos emprestados em comodato (F3-B40) voltam do bloco <c>vasilhames</c>, sem o item. O vale (F3-B46): a
+/// troca e os movimentos que vierem no payload voltam às tabelas deles, e o <c>venda.finalizada</c> v3 refaz a utilização
+/// de cada pagamento em vale (e o cancelamento com <c>vale_restituido</c>, o estorno dela), ligada ao evento, para o saldo
+/// estimado do vale (<see cref="RecriarMovimentosValeAsync"/>); o <c>troca.registrada</c> (F3-B47) traz também a linha
+/// local do vale que a troca emitiu (<see cref="RecriarValeDaTrocaAsync"/>); os <c>vale.*</c> do F11 › C (F3-B48), a
+/// emissão, a utilização ou o cancelamento ligados ao evento, a saída da gaveta do resgate e a linha local do vale
+/// (<see cref="RecriarValeAvulsoAsync"/>); o <c>vasilhame.movimentado</c> v2 do crédito dos cascos em vale (F3-B49), a
+/// devolução (destino <c>vale</c>), a linha local do vale e a emissão ligada ao evento (<see cref="RecriarValeDosCascosAsync"/>). Ficam de fora a
 /// auditoria (os registros já estão na nuvem), os cascos descontados na venda (tabela só local, sem
 /// payload próprio: a reimpressão da venda recuperada sai sem a linha do desconto pelos cascos) e o snapshot dos produtos.
 /// </summary>
@@ -67,6 +77,8 @@ public sealed class ReidratacaoLocal(IClienteSync cliente, IDbContextFactory<Pdv
     [
         "sessoes_caixa", "vendas", "itens_venda", "itens_venda_complementos", "pagamentos_venda", "parcelas_venda", "cobrancas_pix",
         "fechamentos_caixa", "fechamentos_caixa_formas", "movimentos_caixa", "movimentos_vasilhame",
+        // F3-B46 (MD 4.3): a troca e os movimentos do vale, desde a R4 (os eventos da troca e do vale, F3-B47 e F3-B48).
+        "trocas", "itens_troca", "movimentos_vale",
     ];
 
     private static readonly string[] Enviaveis = [StatusEventoSaida.Pendente, StatusEventoSaida.Enviando, StatusEventoSaida.ErroTemporario];
@@ -408,6 +420,25 @@ public sealed class ReidratacaoLocal(IClienteSync cliente, IDbContextFactory<Pdv
             }
         }
 
+        await RecriarMovimentosValeAsync(db, env, payload, agora, ct);
+        if (env.Tipo == FabricaEventosTroca.Tipo)
+        {
+            await RecriarValeDaTrocaAsync(db, env, payload, agora, ct);
+            return;
+        }
+
+        if (FabricaEventosVale.Tipos.Contains(env.Tipo))
+        {
+            await RecriarValeAvulsoAsync(db, env, payload, agora, ct);
+            return;
+        }
+
+        if (env.Tipo == RepositorioCaixa.TipoEventoVasilhame)
+        {
+            await RecriarValeDosCascosAsync(db, env, payload, agora, ct);
+            return;
+        }
+
         if (vendaId is not { } vid)
         {
             return;
@@ -465,6 +496,191 @@ public sealed class ReidratacaoLocal(IClienteSync cliente, IDbContextFactory<Pdv
         }
 
         await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// Os movimentos locais do vale que o evento levava (F3-B46; MD 4.5): a utilização de cada pagamento aprovado em vale do
+    /// <c>venda.finalizada</c> v3 e o estorno de cada pagamento <c>vale_restituido</c> do <c>venda.cancelada</c> forma A
+    /// (só sobre a utilização que existe), ligados ao evento. O que já está no banco fica (<c>uq_movimentos_vale_pagamento</c>).
+    /// </summary>
+    private static async Task RecriarMovimentosValeAsync(PdvDbContext db, EnvelopeEvento env, JsonObject payload, DateTimeOffset agora, CancellationToken ct)
+    {
+        var finalizada = env.Tipo == "venda.finalizada" && env.VersaoSchema >= FabricaEventos.VersaoVendaFinalizadaComodato;
+        var cancelada = env.Tipo == "venda.cancelada";
+        if ((!finalizada && !cancelada) || payload["pagamentos_venda"] is not JsonArray pagamentos || payload["vendas"] is not JsonObject venda)
+        {
+            return;
+        }
+
+        var vendaId = Guid.ParseExact(venda["id"]!.GetValue<string>(), "D");
+        var ocorrido = DataHora(env.OcorridoEm);
+        foreach (var p in pagamentos.OfType<JsonObject>())
+        {
+            var pagamentoId = Guid.ParseExact(p["id"]!.GetValue<string>(), "D");
+            if (finalizada)
+            {
+                if (p["vale_id"] is not JsonValue vale || p["tipo_forma"]?.GetValue<string>() != RegrasFormaPagamento.TipoVale
+                    || (p["status"]?.GetValue<string>() ?? StatusPagamento.Aprovado) != StatusPagamento.Aprovado
+                    || await db.MovimentosVale.AnyAsync(m => m.PagamentoVendaId == pagamentoId && m.Tipo == TipoMovimentoVale.Utilizacao, ct))
+                {
+                    continue;
+                }
+
+                db.MovimentosVale.Add(new MovimentoValeRegistro
+                {
+                    Id = IdGerador.Novo(),
+                    CriadoEm = agora,
+                    AtualizadoEm = agora,
+                    ValeId = Guid.ParseExact(vale.GetValue<string>(), "D"),
+                    Tipo = TipoMovimentoVale.Utilizacao,
+                    Valor = -decimal.Parse(p["valor"]!.GetValue<string>(), CultureInfo.InvariantCulture),
+                    VendaId = vendaId,
+                    PagamentoVendaId = pagamentoId,
+                    TerminalId = env.TerminalId,
+                    UsuarioId = env.UsuarioId,
+                    OcorridoEm = ocorrido,
+                    EventoId = env.EventoId,
+                });
+            }
+            else if (p["estorno"]?.GetValue<string>() == EstornoPagamento.ValeRestituido
+                     && await db.MovimentosVale.AsNoTracking().FirstOrDefaultAsync(m => m.PagamentoVendaId == pagamentoId && m.Tipo == TipoMovimentoVale.Utilizacao, ct) is { } u
+                     && !await db.MovimentosVale.AnyAsync(m => m.PagamentoVendaId == pagamentoId && m.Tipo == TipoMovimentoVale.EstornoUtilizacao, ct))
+            {
+                db.MovimentosVale.Add(new MovimentoValeRegistro
+                {
+                    Id = IdGerador.Novo(),
+                    CriadoEm = agora,
+                    AtualizadoEm = agora,
+                    ValeId = u.ValeId,
+                    Tipo = TipoMovimentoVale.EstornoUtilizacao,
+                    Valor = -u.Valor,
+                    VendaId = vendaId,
+                    PagamentoVendaId = pagamentoId,
+                    TerminalId = env.TerminalId,
+                    UsuarioId = env.UsuarioId,
+                    OcorridoEm = ocorrido,
+                    EventoId = env.EventoId,
+                });
+            }
+        }
+
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// O vale do <c>troca.registrada</c> (F3-B47): a linha de <c>vales</c> que o banco perdeu volta como a do caixa
+    /// (<c>criado_localmente</c>, saldo 0 e versão 0; a do espelho, se o pull já a trouxe, fica), e a emissão recriada pela
+    /// tabela <c>movimentos_vale</c> é ligada ao evento, para o saldo estimado (MD 4.5) e a purga a tratarem como a da troca
+    /// feita aqui.
+    /// </summary>
+    private static async Task RecriarValeDaTrocaAsync(PdvDbContext db, EnvelopeEvento env, JsonObject payload, DateTimeOffset agora, CancellationToken ct)
+    {
+        await RecriarLinhasValeAsync(db, payload["vales"] as JsonArray, agora, ct);
+        var trocaId = Guid.ParseExact(payload["trocas"]!["id"]!.GetValue<string>(), "D");
+        await db.MovimentosVale.Where(m => m.TrocaId == trocaId && m.Tipo == TipoMovimentoVale.Emissao && m.EventoId == null)
+            .ExecuteUpdateAsync(u => u.SetProperty(m => m.EventoId, env.EventoId), ct);
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// As operações de vale avulsas do F11 › C (F3-B48; SYNC 9.17): os movimentos do payload (a emissão, a utilização ou o
+    /// cancelamento), já recriados pela tabela <c>movimentos_vale</c>, são ligados ao evento (o saldo estimado, MD 4.5); o
+    /// <c>vale.emitido</c> traz a linha local do vale (como a da troca); o <c>vale.cancelado</c> cancela a linha local que
+    /// existir (o pull a substitui pela da nuvem), para o vale continuar recusado no pagamento e no resgate.
+    /// </summary>
+    private static async Task RecriarValeAvulsoAsync(PdvDbContext db, EnvelopeEvento env, JsonObject payload, DateTimeOffset agora, CancellationToken ct)
+    {
+        if (env.Tipo == FabricaEventosVale.TipoEmitido)
+        {
+            await RecriarLinhasValeAsync(db, payload["vales"] as JsonArray, agora, ct);
+        }
+        else if (env.Tipo == FabricaEventosVale.TipoCancelado && payload["vales"] is JsonObject c)
+        {
+            var id = Guid.ParseExact(c["id"]!.GetValue<string>(), "D");
+            if (await db.Set<ValeRegistro>().FirstOrDefaultAsync(v => v.Id == id, ct) is { CanceladoEm: null } vale)
+            {
+                vale.Status = StatusVale.Cancelado;
+                vale.CanceladoEm = DataHora(c["cancelado_em"]!.GetValue<string>());
+                vale.CanceladoPorId = Guid.ParseExact(c["cancelado_por_id"]!.GetValue<string>(), "D");
+                vale.MotivoCancelamento = c["motivo_cancelamento"]?.GetValue<string>();
+                vale.AtualizadoEm = agora;
+            }
+        }
+
+        var movimentos = (payload["movimentos_vale"] as JsonArray ?? []).OfType<JsonObject>()
+            .Select(m => Guid.ParseExact(m["id"]!.GetValue<string>(), "D"))
+            .ToList();
+        if (movimentos.Count > 0)
+        {
+            await db.MovimentosVale.Where(m => movimentos.Contains(m.Id) && m.EventoId == null)
+                .ExecuteUpdateAsync(u => u.SetProperty(m => m.EventoId, env.EventoId), ct);
+        }
+
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// O crédito dos cascos em vale (F3-B49; SYNC 9.26): a devolução já voltou pela tabela <c>movimentos_vasilhame</c> (com o
+    /// <c>vale_id</c>) e a emissão pela <c>movimentos_vale</c>; a linha local do vale volta como a do avulso e a emissão é
+    /// ligada ao evento (o saldo estimado, MD 4.5). A devolução sem vale (a entrada e a baixa do comodato) não tem nada aqui.
+    /// </summary>
+    private static async Task RecriarValeDosCascosAsync(PdvDbContext db, EnvelopeEvento env, JsonObject payload, DateTimeOffset agora, CancellationToken ct)
+    {
+        if (payload["vales"] is not JsonArray { Count: > 0 } vales)
+        {
+            return;
+        }
+
+        await RecriarLinhasValeAsync(db, vales, agora, ct);
+        var movimentos = (payload["movimentos_vale"] as JsonArray ?? []).OfType<JsonObject>()
+            .Select(m => Guid.ParseExact(m["id"]!.GetValue<string>(), "D"))
+            .ToList();
+        if (movimentos.Count > 0)
+        {
+            await db.MovimentosVale.Where(m => movimentos.Contains(m.Id) && m.EventoId == null)
+                .ExecuteUpdateAsync(u => u.SetProperty(m => m.EventoId, env.EventoId), ct);
+        }
+
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// As linhas de <c>vales</c> do payload (a troca, a emissão avulsa e o crédito dos cascos) que o banco perdeu voltam como as do caixa
+    /// (<c>criado_localmente</c>, saldo 0 e versão 0); a do espelho, se o pull já a trouxe, fica.
+    /// </summary>
+    private static async Task RecriarLinhasValeAsync(PdvDbContext db, JsonArray? vales, DateTimeOffset agora, CancellationToken ct)
+    {
+        foreach (var v in (vales ?? []).OfType<JsonObject>())
+        {
+            var id = Guid.ParseExact(v["id"]!.GetValue<string>(), "D");
+            if (await db.Set<ValeRegistro>().AnyAsync(x => x.Id == id, ct))
+            {
+                continue;
+            }
+
+            db.Set<ValeRegistro>().Add(new ValeRegistro
+            {
+                Id = id,
+                CriadoEm = agora,
+                AtualizadoEm = agora,
+                Versao = 0,
+                CriadoLocalmente = true,
+                Codigo = v["codigo"]!.GetValue<string>(),
+                Tipo = v["tipo"]!.GetValue<string>(),
+                PessoaId = v["pessoa_id"] is JsonValue pessoa ? Guid.ParseExact(pessoa.GetValue<string>(), "D") : null,
+                LojaEmissaoId = Guid.ParseExact(v["loja_emissao_id"]!.GetValue<string>(), "D"),
+                TerminalEmissaoId = v["terminal_emissao_id"] is JsonValue terminal ? Guid.ParseExact(terminal.GetValue<string>(), "D") : null,
+                ValorOriginal = decimal.Parse(v["valor_original"]!.GetValue<string>(), CultureInfo.InvariantCulture),
+                Saldo = 0m,
+                Validade = DateOnly.ParseExact(v["validade"]!.GetValue<string>(), "yyyy-MM-dd", CultureInfo.InvariantCulture),
+                Status = v["status"]!.GetValue<string>(),
+                OrigemTipo = v["origem_tipo"]!.GetValue<string>(),
+                OrigemId = v["origem_id"] is JsonValue origem ? Guid.ParseExact(origem.GetValue<string>(), "D") : null,
+                ConferenciaHash = v["conferencia_hash"]?.GetValue<string>(),
+                EmitidoEm = DataHora(v["emitido_em"]!.GetValue<string>()),
+                EmitidoPorId = Guid.ParseExact(v["emitido_por_id"]!.GetValue<string>(), "D"),
+            });
+        }
     }
 
     /// <summary>

@@ -13,6 +13,7 @@ import { z } from 'zod';
 import { textoOpcional } from './campos.js';
 import { dec, decTexto, type Valor } from './decimal.js';
 import { paginacaoQuerySchema } from './paginacao.js';
+import type { AlertaVendasErp, TrocaDetalhe, ValeEmitidoErp } from './vales-erp.js';
 import {
   CANAIS_VENDA,
   MOTIVO_CANCELAMENTO_VENDA_MAX,
@@ -299,6 +300,16 @@ export interface VendaDetalhe {
   formaDevolucaoCancelamento: FormaDevolucaoCancelamento | null;
   itens: ItemVendaDetalhe[];
   pagamentos: PagamentoVendaDetalhe[];
+  /**
+   * O bloco "Trocas" (F3-B50): as trocas em que a venda é a origem ou a venda nova (a troca imediata), com os itens, o
+   * vale e os avisos de cada uma; vazio sem troca.
+   */
+  trocas: TrocaDetalhe[];
+  /**
+   * Os alertas da venda com o "Ciente" (F3-B50; D231): o `CANCELAMENTO_DE_VENDA_COM_TROCA` (crítico, a devolução em
+   * dobro), abertos primeiro.
+   */
+  alertas: AlertaVendasErp[];
   /** `null` sem `vendas.ver_lucro` (ERP 15.4.2, aba Financeiro: custo, lucro R$ e margem %). */
   lucro: { custo: string; lucro: string; margemPct: string | null } | null;
 }
@@ -326,8 +337,9 @@ export const ROTULOS_FORMA_DEVOLUCAO_CANCELAMENTO: Record<FormaDevolucaoCancelam
   vale: 'Vale compra',
 };
 /**
- * As formas que já valem: o vale só vira vale de verdade quando os vales entrarem no ERP (F3-B50); até lá a opção
- * aparece desabilitada e a API a recusa.
+ * As formas que valem sempre. O vale (F3-B50; D230) entra na lista da prévia **só com a v3 do `venda.finalizada`
+ * anunciada** (`versoes_schema`, a release R4, F3-B53): antes disso nenhum caixa aceita vale, e a opção aparece
+ * desabilitada e a API a recusa (422).
  */
 export const FORMAS_DEVOLUCAO_DISPONIVEIS: readonly FormaDevolucaoCancelamento[] = [
   'dinheiro_cofre',
@@ -365,6 +377,14 @@ export const cancelarVendaSchema = z.object({
     .nullable()
     .default(null),
   confirmarAvisos: z.boolean().default(false),
+  /**
+   * O cliente do vale da devolução (F3-B50; D230) quando a venda não tem cliente e o vale passa de
+   * `pdv.vale_exige_cliente_acima`: escolhido no modal. Com a venda de cliente, o vale é dele e este campo é ignorado.
+   */
+  clienteValeId: z.preprocess(
+    (v) => (v === '' ? null : v),
+    z.uuid('Cliente inválido').nullable().default(null),
+  ),
 });
 export type CancelarVenda = z.infer<typeof cancelarVendaSchema>;
 export type CancelarVendaEntrada = z.input<typeof cancelarVendaSchema>;
@@ -414,6 +434,12 @@ export interface PreviaCancelamentoVenda {
   valorVoltaAoVale: string;
   /** O que se devolve ao cliente fora do vale: o total menos `valorVoltaAoVale` (D215). */
   valorADevolver: string;
+  /**
+   * A parte paga com um vale que **já foi cancelado** (F3-B50; README da API › decisão 274): não volta ao vale (nenhum
+   * caixa o aceita mais e ele não se cancela de novo), entra no `valorADevolver` e na forma de devolução ou no vale
+   * novo. `"0.00"` sem ela.
+   */
+  valorValeCancelado: string;
   /** `pdv.cancelamento_devolve_vazios` da loja (D29): os vazios trazidos na venda voltam ao cliente. */
   devolveVazios: boolean;
   /**
@@ -422,6 +448,27 @@ export interface PreviaCancelamentoVenda {
    */
   cascosARecolher: number;
   avisos: AvisoCancelamentoVenda[];
+  /**
+   * O vale da devolução (F3-B50; D230), quando a forma vale está disponível (`formasDevolucao` com `vale`): o valor
+   * (o `valorADevolver`), a validade em dias da loja, o cliente da venda e o limite acima do qual o cliente é
+   * obrigatório (`pdv.vale_exige_cliente_acima`, `"0.00"` = nunca). `null` sem a forma vale.
+   */
+  vale: {
+    validadeDias: number;
+    exigeClienteAcima: string;
+    exigeCliente: boolean;
+    exigeConferencia: boolean;
+    clienteId: string | null;
+    clienteNome: string | null;
+  } | null;
+}
+
+/**
+ * A resposta do `POST /vendas/:id/cancelar`: o detalhe da venda e, na devolução em vale (F3-B50; D230), o vale emitido
+ * com os 4 dígitos, que só aparecem aqui.
+ */
+export interface RespostaCancelarVenda extends VendaDetalhe {
+  valeEmitido: ValeEmitidoErp | null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

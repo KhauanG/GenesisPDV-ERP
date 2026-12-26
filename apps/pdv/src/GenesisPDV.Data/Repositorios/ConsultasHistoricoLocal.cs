@@ -437,7 +437,9 @@ public sealed class ConsultasHistoricoLocal(IDbContextFactory<PdvDbContext> fabr
                 : r.GetProperty(nome).GetDecimal();
             return new ResumoTurno(
                 Inteiro("qtd_vendas"), Dinheiro("total_vendas"), Inteiro("qtd_canceladas"), Dinheiro("total_canceladas"),
-                Inteiro("qtd_itens_cancelados"), Dinheiro("total_itens_cancelados"), Dinheiro("total_descontos"), Inteiro("qtd_liberacoes"));
+                Inteiro("qtd_itens_cancelados"), Dinheiro("total_itens_cancelados"), Dinheiro("total_descontos"), Inteiro("qtd_liberacoes"),
+                r.TryGetProperty("qtd_trocas", out _) ? Inteiro("qtd_trocas") : 0,
+                r.TryGetProperty("total_vales_emitidos", out _) ? Dinheiro("total_vales_emitidos") : 0m);
         }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException or OverflowException)
         {

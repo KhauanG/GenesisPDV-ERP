@@ -149,6 +149,12 @@ public sealed class RepositorioVendas(IDbContextFactory<PdvDbContext> fabrica, I
             sequencia = gravado.Sequencia;
             // T5: a venda finalizada sem hora confiável fica marcada (a nuvem lê o mesmo do envelope).
             db.Vendas.Local.Single(v => v.Id == venda.Id).RelogioConfiavel = gravado.Hora.Confiavel;
+            // F3-B46 (MD 4.3, 4.5): a utilização de cada pagamento em vale, ligada ao `venda.finalizada` v3 que a leva, para o
+            // saldo estimado do vale até a nuvem refletir.
+            if (venda.Status == StatusVenda.Finalizada)
+            {
+                db.MovimentosVale.AddRange(RepositorioVales.Utilizacoes(venda, evento.Id, relogio.Agora));
+            }
         }
 
         var estado = await ObterEstadoOperacaoAsync(db, ct);

@@ -1502,13 +1502,22 @@ describe('Dashboard: alertas críticos e caixas abertos há muito tempo (C14; O1
     expect(resolvido.alertasCriticos!.total).toBe(antes.alertasCriticos!.total);
     expect(resolvido.alertasCriticos!.recentes.some((a) => a.terminalId === p.terminal)).toBe(false);
 
-    // Sem terminais.ver e sem fechamentos_caixa.ver, os dois painéis não vêm.
+    // Sem terminais.ver, vendas.ver (os críticos de vales e trocas, F3-B50) e fechamentos_caixa.ver, os dois painéis
+    // não vêm; só sem terminais.ver, o painel de alertas vem sem os dos terminais.
     const login = `sem_paineis_${p.numero}`;
     const sem = await criarUsuario(emp.nomeBanco, { login, perfil: 'gerente', lojas: [loja] });
     await consultar(
       emp.nomeBanco,
       `insert into usuarios_permissoes (usuario_id, permissao, efeito)
        values ($1, 'terminais.ver', 'negar'), ($1, 'fechamentos_caixa.ver', 'negar')`,
+      [sem],
+    );
+    const soVendas = await dashboard(await amb.entrar(emp.codigo, login, SENHA_TESTE));
+    expect(soVendas.alertasCriticos).not.toBeNull();
+    expect(soVendas.alertasCriticos!.recentes.some((a) => a.terminalId !== null)).toBe(false);
+    await consultar(
+      emp.nomeBanco,
+      `insert into usuarios_permissoes (usuario_id, permissao, efeito) values ($1, 'vendas.ver', 'negar')`,
       [sem],
     );
     const semPaineis = await dashboard(await amb.entrar(emp.codigo, login, SENHA_TESTE));

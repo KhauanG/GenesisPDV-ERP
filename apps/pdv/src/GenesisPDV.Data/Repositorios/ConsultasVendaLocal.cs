@@ -343,7 +343,9 @@ public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
     /// os insumos de <c>componentes_estoque</c>; os componentes do combo já são itens. Desde o F3-B15, na v2, também os
     /// complementos do item não cancelado: os insumos da <c>componentes_estoque</c> da linha ou o vinculado com saldo
     /// próprio (o mesmo <c>Venda.BaixasEstimadas</c> da venda em andamento). A venda finalizada cancelada no caixa
-    /// (<c>venda.cancelada</c> forma A, C11b) devolve a baixa até o estorno se refletir.
+    /// (<c>venda.cancelada</c> forma A, C11b) devolve a baixa até o estorno se refletir. Desde o F3-B47, o item do
+    /// <c>troca.registrada</c> com destino "estoque" (só o produto com saldo próprio) soma até a entrada se refletir, e a
+    /// venda trocada e depois cancelada devolve só o vendido − o devolvido nas trocas deste caixa.
     /// </summary>
     public async Task<IReadOnlyDictionary<Guid, decimal>> SaldosEstimadosAsync(IReadOnlyCollection<Guid> produtos, CancellationToken ct = default)
     {
@@ -418,6 +420,9 @@ public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
             }
         }
 
+        // F3-B47 (F3-B44): a venda trocada aqui e cancelada depois devolve só o vendido − o devolvido (a troca já
+        // devolveu o resto, ao estoque ou à avaria). As trocas vêm das tabelas locais, refletidas ou não.
+        var devolvidoNaVenda = await DevolvidoPorVendaAsync(db, vendasCanceladas, ct);
         foreach (var c in cancelamentos.Where(c => !Descartado(c.Resultado)))
         {
             // Forma B (venda em andamento) não tem `venda.finalizada`: não baixou nada.
@@ -426,17 +431,97 @@ public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
                 continue;
             }
 
-            foreach (var (produtoId, quantidade) in Baixas(lido, vinculados))
+            var devolvido = devolvidoNaVenda.GetValueOrDefault(c.AgregadoId) ?? [];
+            foreach (var (produtoId, baixa) in Baixas(lido, vinculados))
             {
+                var jaVoltou = Math.Min(baixa, devolvido.GetValueOrDefault(produtoId));
+                devolvido[produtoId] = devolvido.GetValueOrDefault(produtoId) - jaVoltou;
+                var quantidade = baixa - jaVoltou;
                 var refletido = c.Status == StatusEventoSaida.Confirmado && c.VersaoNuvem is { } v && versaoLinha.GetValueOrDefault(produtoId) > v;
-                if (resultado.ContainsKey(produtoId) && !refletido)
+                if (resultado.ContainsKey(produtoId) && !refletido && quantidade > 0m)
                 {
                     resultado[produtoId] += quantidade;
                 }
             }
         }
 
+        // F3-B47 (PDV 29.1; MD 4.5): o item da troca que volta ao estoque entra no estimado até a nuvem refletir a
+        // entrada; a avaria, o produzido, o kit, o serviço e o produto sem controle de estoque nunca (D93, D218).
+        foreach (var (status, versaoNuvem, produtoId, quantidade) in await EntradasDeTrocaAsync(db, resultado.Keys, cursor, ct))
+        {
+            var refletido = status == StatusEventoSaida.Confirmado && versaoNuvem is { } v && versaoLinha.GetValueOrDefault(produtoId) > v;
+            if (!refletido)
+            {
+                resultado[produtoId] += quantidade;
+            }
+        }
+
         return resultado;
+    }
+
+    /// <summary>
+    /// Os itens dos <c>troca.registrada</c> ainda não refletidos (o mesmo filtro dos eventos de venda) com destino
+    /// "estoque" e produto com saldo próprio no espelho, só dos <paramref name="produtos"/> pedidos.
+    /// </summary>
+    private static async Task<List<(string Status, long? VersaoNuvem, Guid Produto, decimal Quantidade)>> EntradasDeTrocaAsync(
+        PdvDbContext db, IEnumerable<Guid> produtos, long cursor, CancellationToken ct)
+    {
+        var eventos = await db.EventosSaida.AsNoTracking()
+            .Where(e => e.Tipo == "troca.registrada"
+                        && (e.Status != StatusEventoSaida.Confirmado || e.VersaoNuvemFim == null || e.VersaoNuvemFim > cursor))
+            .Select(e => new { e.Status, e.VersaoNuvem, e.Payload, e.Resultado })
+            .ToListAsync(ct);
+        var pedidos = produtos.ToHashSet();
+        var linhas = new List<(string, long?, Guid, decimal)>();
+        foreach (var e in eventos.Where(e => !Descartado(e.Resultado)))
+        {
+            using var doc = JsonDocument.Parse(e.Payload);
+            if (!doc.RootElement.TryGetProperty("itens_troca", out var itens) || itens.ValueKind != JsonValueKind.Array)
+            {
+                continue;
+            }
+
+            foreach (var i in itens.EnumerateArray())
+            {
+                var produto = Guid.Parse(i.GetProperty("produto_id").GetString()!);
+                if (i.GetProperty("destino").GetString() == "estoque" && pedidos.Contains(produto))
+                {
+                    linhas.Add((e.Status, e.VersaoNuvem, produto, Decimal(i.GetProperty("quantidade"))));
+                }
+            }
+        }
+
+        if (linhas.Count == 0)
+        {
+            return [];
+        }
+
+        var ids = linhas.Select(l => l.Item3).Distinct().ToList();
+        var semBaixaPropria = new[] { TipoProduto.Kit, TipoProduto.Produzido, TipoProduto.Servico };
+        var comSaldo = await db.Produtos.AsNoTracking()
+            .Where(p => ids.Contains(p.Id) && p.ControlaEstoque && !semBaixaPropria.Contains(p.Tipo))
+            .Select(p => p.Id)
+            .ToListAsync(ct);
+        return linhas.Where(l => comSaldo.Contains(l.Item3)).ToList();
+    }
+
+    /// <summary>O devolvido por produto em cada venda, pelas trocas registradas neste caixa (o cancelamento da venda trocada).</summary>
+    private static async Task<Dictionary<Guid, Dictionary<Guid, decimal>>> DevolvidoPorVendaAsync(
+        PdvDbContext db, IReadOnlyCollection<Guid> vendas, CancellationToken ct)
+    {
+        if (vendas.Count == 0)
+        {
+            return [];
+        }
+
+        var linhas = await (
+                from i in db.ItensTroca.AsNoTracking()
+                join t in db.Trocas.AsNoTracking() on i.TrocaId equals t.Id
+                where t.VendaOrigemId != null && vendas.Contains(t.VendaOrigemId.Value) && t.Status == "registrada"
+                select new { Venda = t.VendaOrigemId!.Value, i.ProdutoId, i.Quantidade })
+            .ToListAsync(ct);
+        return linhas.GroupBy(l => l.Venda)
+            .ToDictionary(g => g.Key, g => g.GroupBy(l => l.ProdutoId).ToDictionary(p => p.Key, p => p.Sum(l => l.Quantidade)));
     }
 
     /// <summary>

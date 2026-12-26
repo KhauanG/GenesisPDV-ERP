@@ -20,6 +20,14 @@
  *   o `custo: true` do custo de cadastro, por `produtos.ver_custo`, que estes relatórios não mostram).
  * - **Hora de corte** (`horaDeCorte`): a ordem das horas do agrupado por Hora e da Evolução começa no corte em vigor: o
  *   da loja com **uma** loja escolhida; o da empresa com nenhuma ou várias.
+ * - **A devolução** (F3-B50A; D221; README da API › decisão 275): a troca registrada (`TROCA_CONTA`; a cancelada fica
+ *   fora) abate no **dia operacional da troca** (`DIA_TROCA`: o da sessão do caixa; na feita no ERP, sem sessão, o de
+ *   `ocorrida_em` pelo fuso e pelo corte da loja), em linha própria: o dia da venda original, talvez já fechado e
+ *   conferido, **nunca muda**. O valor devolvido = Σ `itens_troca.valor_total` (o líquido pago); a quantidade = a do item
+ *   da troca; o custo devolvido = o da **entrada** no estoque (`CUSTO_DEVOLVIDO`, inclusive a da avaria; o produzido e
+ *   o complemento não devolvem os insumos, então o custo deles fica inteiro na venda). A loja é a que recebeu a troca
+ *   (D94), o caixa e o operador são os da troca, o cliente é o da venda de origem (senão o da troca) e o vendedor, o da
+ *   venda de origem (`sqlItensDevolvidos`). A troca de venda já cancelada também conta: o dinheiro ou o vale saiu.
  */
 import { CONFIGURACOES_POR_CHAVE, type FiltroTreino } from '@genesis/shared';
 import { sql, type SQL } from 'drizzle-orm';
@@ -29,7 +37,7 @@ import { ErroApi } from '../comum/erros.js';
 import type { ColunaExportacao } from '../comum/exportacao.js';
 import { lerConfiguracao } from '../configuracoes/valores.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
-import { intervaloDia, lojaVisivel } from '../vendas/consultas.js';
+import { diaOperacionalDe, intervaloDia, lojaVisivel } from '../vendas/consultas.js';
 
 /** Venda que conta nos relatórios (alias `v` = `vendas`). */
 export const VENDA_CONTA = sql`(v.status = 'finalizada' and v.dia_operacional is not null)`;
@@ -150,3 +158,106 @@ export function ordemDaHora(hora: SQL, corte: string): SQL {
     throw new Error(`Hora de corte inválida: ${corte}`);
   return sql`((${hora} - ${sql.raw(String(inicio))} + 24) % 24)`;
 }
+
+// ---------------------------------------------------------------- A devolução (F3-B50A; D221)
+
+/** Troca que conta (alias `tr` = `trocas`): a registrada; a cancelada fica fora. */
+export const TROCA_CONTA = sql`(tr.status = 'registrada')`;
+
+/**
+ * O dia operacional da troca (alias `tr` e `l` = a loja da troca): o da sessão do caixa em que foi feita (a troca das
+ * 02:30 numa sessão de 10/11 conta em 10/11, como a venda); na feita no ERP, sem sessão, o de `ocorrida_em` pelo fuso
+ * e pelo corte da loja (D7).
+ */
+export const DIA_TROCA = sql`coalesce((select sc.dia_operacional from sessoes_caixa sc where sc.id = tr.sessao_caixa_id),
+    ${diaOperacionalDe(sql`tr.ocorrida_em`)})`;
+
+/** A hora local da troca (0–23) no fuso da loja (alias `tr`, `l`), como a `HORA_LOCAL` da venda. */
+export const HORA_TROCA = sql`extract(hour from tr.ocorrida_em at time zone l.fuso_horario)::int`;
+
+/** O cliente da troca (alias `vo` = a venda de origem, `tr`): o da venda de origem, senão o da troca. */
+export const CLIENTE_TROCA = sql`coalesce(vo.cliente_id, tr.cliente_id)`;
+
+/** A troca com a loja dela e a venda de origem (alias `tr`, `l`, `vo`; a venda de origem pode não ter chegado). */
+export const DE_TROCAS = sql`from trocas tr join lojas l on l.id = tr.loja_id left join vendas vo on vo.id = tr.venda_origem_id`;
+
+/**
+ * O custo devolvido de um item da troca (alias `it` = `itens_troca`): o da entrada no estoque que a troca lançou
+ * (`documento_tipo = 'troca'`, a linha da troca como item; a do vendável, a da avaria e a do vazio do casco), sem os
+ * estornos e as compensações. Zero no item que não volta ao estoque (o produzido, o complemento, o produto que não
+ * controla estoque e o da venda já cancelada, que o estorno devolveu).
+ */
+export const CUSTO_DEVOLVIDO = sql`(select coalesce(sum(m.custo_total), 0) from movimentos_estoque m
+     where m.documento_tipo = 'troca' and m.documento_id = it.troca_id and m.documento_item_id = it.id
+       and m.estorno_de_id is null and m.compensa_movimento_id is null)`;
+
+/** O período pelo dia operacional da troca, as pontas incluídas. */
+export function periodoTrocas(f: { dataInicial: string; dataFinal: string }): SQL[] {
+  return intervaloDia(DIA_TROCA, f.dataInicial, f.dataFinal);
+}
+
+/** Os filtros da devolução que os relatórios de venda têm em comum (o vendedor é o da venda de origem). */
+export interface FiltrosDevolucao extends FiltroLojasRelatorio {
+  dataInicial: string;
+  dataFinal: string;
+  numeroCaixa?: number | undefined;
+  operadorId?: string | undefined;
+  vendedorId?: string | undefined;
+  semVendedor?: boolean | undefined;
+  clienteId?: string | undefined;
+  semCliente?: boolean | undefined;
+  hora?: number | undefined;
+}
+
+/**
+ * As condições da troca (alias `tr`, `l`, `vo`): a que conta, no período pelo dia da troca, nas lojas permitidas (a de
+ * treino fora por padrão) e com os filtros que se aplicam a ela: o caixa e o operador da troca, o vendedor da venda de
+ * origem (a troca sem venda de origem não tem vendedor), o cliente (`CLIENTE_TROCA`) e a hora local da troca.
+ */
+export function condicoesTrocas(sessao: Pick<SessaoErp, 'lojas'>, f: FiltrosDevolucao): SQL[] {
+  const c: SQL[] = [TROCA_CONTA, ...periodoTrocas(f), ...condicoesLojas(sessao, f)];
+  if (f.numeroCaixa !== undefined) c.push(sql`tr.numero_caixa = ${f.numeroCaixa}`);
+  if (f.operadorId) c.push(sql`tr.operador_id = ${f.operadorId}`);
+  if (f.vendedorId) c.push(sql`vo.vendedor_id = ${f.vendedorId}`);
+  if (f.semVendedor) c.push(sql`vo.vendedor_id is null`);
+  if (f.clienteId) c.push(sql`${CLIENTE_TROCA} = ${f.clienteId}`);
+  if (f.semCliente) c.push(sql`${CLIENTE_TROCA} is null`);
+  if (f.hora !== undefined) c.push(sql`${HORA_TROCA} = ${f.hora}`);
+  return c;
+}
+
+/**
+ * Os itens devolvidos que contam, um por linha de `itens_troca` (alias de fora livre): o produto, a quantidade, o valor
+ * (`valor_total`, o líquido pago; com `considerarDescontos` falso, quantidade × o preço de tabela do item de origem,
+ * como o "Não" dos Produtos vendidos, e o valor pago na troca sem venda de origem), o custo da entrada (só com `custo`;
+ * quem chama confere o `vendas.ver_lucro`), o cliente, a troca, a venda de origem, a loja, o dia e o instante da troca.
+ * `extras` = condições a mais sobre o item (alias `it`, `io` = o item de origem, `p` = o produto devolvido).
+ */
+export function sqlItensDevolvidos(
+  sessao: Pick<SessaoErp, 'lojas'>,
+  f: FiltrosDevolucao,
+  extras: SQL[] = [],
+  opcoes: { considerarDescontos?: boolean; custo?: boolean } = {},
+): SQL {
+  const valor =
+    opcoes.considerarDescontos === false
+      ? sql`coalesce(round(it.quantidade * io.preco_tabela, 2), it.valor_total)`
+      : sql`it.valor_total`;
+  const custo = opcoes.custo ? CUSTO_DEVOLVIDO : sql`null::numeric`;
+  const onde = sql.join([...condicoesTrocas(sessao, f), ...extras], sql` and `);
+  return sql`
+    select it.id as item_id, it.troca_id, tr.codigo as troca_codigo, it.produto_id, it.quantidade,
+           ${valor} as valor, ${custo} as custo, ${CLIENTE_TROCA} as cliente_id, tr.venda_origem_id,
+           tr.loja_id, ${DIA_TROCA} as dia, tr.ocorrida_em, it.sequencia, it.item_venda_origem_id
+      from itens_troca it
+      join trocas tr on tr.id = it.troca_id
+      join lojas l on l.id = tr.loja_id
+      join produtos p on p.id = it.produto_id
+      left join vendas vo on vo.id = tr.venda_origem_id
+      left join itens_venda io on io.id = it.item_venda_origem_id
+     where ${onde}`;
+}
+
+/** O filtro do produto no item devolvido (alias `it`, `io`): o produto, ou o combo pelo componente vendido por ele. */
+export const produtoDevolvido = (produtoId: string): SQL =>
+  sql`(it.produto_id = ${produtoId} or io.kit_produto_id = ${produtoId})`;

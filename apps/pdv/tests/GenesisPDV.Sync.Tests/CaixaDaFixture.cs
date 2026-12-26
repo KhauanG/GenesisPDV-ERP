@@ -1,3 +1,4 @@
+using GenesisPDV.Core.Vales;
 using GenesisPDV.Data.Entidades;
 
 namespace GenesisPDV.Sync.Tests;
@@ -135,6 +136,48 @@ internal static class CaixaDaFixture
         Destino = "entrada",
         OcorridoEm = Instante("2026-10-29T15:20:00.000Z"),
     };
+
+    /// <summary>
+    /// O crédito em vale de 6 garrafas 600 ml vazias (F11 › V destino <c>vale</c>; F3-B49): a devolução, o vale-compra de
+    /// R$ 9,00 (6 × R$ 1,50) e a emissão da fixture <c>vasilhame.movimentado.vale.payload.json</c>.
+    /// </summary>
+    public static (MovimentoVasilhameRegistro Movimento, ValeRegistro Vale, MovimentoValeRegistro Emissao) DevolucaoEmVale()
+    {
+        var valeId = Guid.Parse("01a187b0-4a1b-7c2d-8e3f-4a5b6c7d8e05");
+        var em = Instante("2026-10-29T15:20:00.000Z");
+        var movimento = DevolucaoAvulsa();
+        movimento.Id = Guid.Parse("01a187a2-3d4e-7f60-9a1b-2c3d4e5f6a05");
+        movimento.Destino = "vale";
+        movimento.ValeId = valeId;
+        var vale = new ValeRegistro
+        {
+            Id = valeId,
+            Codigo = "VC010200000817",
+            Tipo = "vale_compra",
+            LojaEmissaoId = Loja,
+            TerminalEmissaoId = Terminal,
+            ValorOriginal = 9.00m,
+            Saldo = 0m,
+            Validade = new DateOnly(2027, 1, 27),
+            Status = StatusVale.Ativo,
+            OrigemTipo = "manual",
+            ConferenciaHash = "pbkdf2-sha256$100000$AAECAwQFBgcICQoLDA0ODw$ikJeRxkRQc7UOPfs4DsxnbzhKgJRKFj4QIXFxhkGzJY",
+            EmitidoEm = em,
+            EmitidoPorId = Maria,
+            CriadoLocalmente = true,
+        };
+        var emissao = new MovimentoValeRegistro
+        {
+            Id = Guid.Parse("01a187b0-4a1b-7c2d-8e3f-4a5b6c7d8e06"),
+            ValeId = valeId,
+            Tipo = TipoMovimentoVale.Emissao,
+            Valor = 9.00m,
+            TerminalId = Terminal,
+            UsuarioId = Maria,
+            OcorridoEm = em,
+        };
+        return (movimento, vale, emissao);
+    }
 
     private static MovimentoCaixaRegistro Movimento(Guid id, string tipo, decimal valor, DateTimeOffset em) => new()
     {

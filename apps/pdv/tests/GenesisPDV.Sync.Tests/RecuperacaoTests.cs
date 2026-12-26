@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using GenesisPDV.Core.Comum;
+using GenesisPDV.Core.Vendas;
 using GenesisPDV.Data.Backup;
 using GenesisPDV.Data.Entidades;
 using GenesisPDV.Sync.Cliente;
@@ -208,6 +209,177 @@ public class RecuperacaoTests
         var de_novo = await Reidratacao(amb).ExecutarAsync(0, Ct);
         Assert.Equal((0, 2), (de_novo.Recriados, de_novo.JaExistiam));
         Assert.Equal(1L, amb.Escalar("select count(*) from cascos_emprestados_venda"));
+    }
+
+    [Fact]
+    public async Task Venda_v3_paga_com_vale_reidratada_recria_a_utilizacao_sem_duplicar_e_o_cancelamento_a_estorna()
+    {
+        // F3-B46 (MD 4.5): o banco restaurado perdeu o movimento do vale; sem ele, o saldo estimado voltaria a mostrar o
+        // valor já usado até a linha do vale descer. A utilização volta ligada ao evento (que a nuvem já aplicou); o
+        // venda.cancelada forma A com `vale_restituido` recria o estorno dela, uma vez só.
+        using var amb = await AtivadoAsync();
+        var venda = Payload("venda.finalizada.cascos.payload.json");
+        var vale = Guid.Parse("01a187c0-0000-7000-8000-0000000000f1");
+        var pagamento = venda["pagamentos_venda"]!.AsArray()[0]!.AsObject();
+        (pagamento["tipo_forma"], pagamento["descricao_forma"], pagamento["meio_pagamento_fiscal"]) = ("vale", "Vale-troca", "99");
+        (pagamento["vale_id"], pagamento["valor_recebido"], pagamento["troco"]) = (vale.ToString("D"), null, "0.00");
+        var vendaId = Guid.Parse(venda["vendas"]!["id"]!.GetValue<string>());
+        NaNuvem(amb, 1, "caixa.aberto", "sessao_caixa", Sessao, Payload("caixa.aberto.payload.json"));
+        var evento = NaNuvem(amb, 2, "venda.finalizada", "venda", vendaId, venda, versao: 3);
+        using var ciclo = amb.CriarCiclo();
+
+        var h = await ciclo.HandshakeAsync(Ct);
+
+        Assert.True(h.Desfecho == DesfechoHandshake.Liberado, string.Join("\n", amb.Log.Linhas.Where(l => l.StartsWith("Error", StringComparison.Ordinal))));
+        await using (var db = amb.Fabrica.CreateDbContext())
+        {
+            var movimento = await db.MovimentosVale.AsNoTracking().SingleAsync(Ct);
+            Assert.Equal((vale, TipoMovimentoVale.Utilizacao, -33.24m, (Guid?)vendaId, (Guid?)evento),
+                (movimento.ValeId, movimento.Tipo, movimento.Valor, movimento.VendaId, movimento.EventoId));
+        }
+
+        // O banco que perdeu só o evento (o movimento ficou): o documento volta pelo caminho que recria, e a utilização
+        // que já está no banco não se repete (uq_movimentos_vale_pagamento).
+        amb.Escalar("delete from eventos_saida where tipo = 'venda.finalizada'");
+        var sem_o_evento = await Reidratacao(amb).ExecutarAsync(0, Ct);
+        Assert.Equal((1, 1), (sem_o_evento.Recriados, sem_o_evento.JaExistiam));
+        Assert.Equal(1L, amb.Escalar("select count(*) from movimentos_vale"));
+
+        // O cancelamento da venda na sessão devolve o vale (nada sai da gaveta): o estorno da utilização, ligado ao evento.
+        var cancelamento = Payload("venda.cancelada.finalizada.payload.json");
+        cancelamento["vendas"]!["id"] = vendaId.ToString("D");
+        cancelamento["pagamentos_venda"] = new JsonArray(new JsonObject
+        {
+            ["id"] = pagamento["id"]!.GetValue<string>(),
+            ["status"] = "estornado",
+            ["estorno"] = EstornoPagamento.ValeRestituido,
+        });
+        cancelamento["movimentos_caixa"] = new JsonArray();
+        var cancelada = NaNuvem(amb, 3, "venda.cancelada", "venda", vendaId, cancelamento);
+        var com_o_cancelamento = await Reidratacao(amb).ExecutarAsync(0, Ct);
+        Assert.Equal((1, 2), (com_o_cancelamento.Recriados, com_o_cancelamento.JaExistiam));
+        await using (var db = amb.Fabrica.CreateDbContext())
+        {
+            var estorno = await db.MovimentosVale.AsNoTracking().SingleAsync(m => m.Tipo == TipoMovimentoVale.EstornoUtilizacao, Ct);
+            Assert.Equal((vale, 33.24m, (Guid?)cancelada), (estorno.ValeId, estorno.Valor, estorno.EventoId));
+            Assert.Equal(0m, (await db.MovimentosVale.AsNoTracking().ToListAsync(Ct)).Sum(m => m.Valor));
+        }
+
+        amb.Escalar("delete from eventos_saida where tipo = 'venda.cancelada'");
+        await Reidratacao(amb).ExecutarAsync(0, Ct);
+        Assert.Equal(2L, amb.Escalar("select count(*) from movimentos_vale"));
+    }
+
+    [Fact]
+    public async Task Troca_reidratada_recria_o_vale_local_a_emissao_e_a_saida_da_gaveta()
+    {
+        // F3-B47: o banco restaurado perdeu a troca. O troca.registrada traz a troca, os itens, a emissão do vale (ligada ao
+        // evento) e a linha local do vale (criado_localmente, saldo 0: o estimado conta a emissão); o da devolução em
+        // dinheiro traz a saída da gaveta. Rodar de novo não duplica nada.
+        using var amb = await AtivadoAsync();
+        var venda = Payload("venda.finalizada.payload.json");
+        var vendaId = Guid.Parse(venda["vendas"]!["id"]!.GetValue<string>());
+        NaNuvem(amb, 1, "caixa.aberto", "sessao_caixa", Sessao, Payload("caixa.aberto.payload.json"));
+        NaNuvem(amb, 2, "venda.finalizada", "venda", vendaId, venda);
+        var vale = Payload("troca.registrada.payload.json");
+        var trocaVale = Guid.Parse(vale["trocas"]!["id"]!.GetValue<string>());
+        var eventoVale = NaNuvem(amb, 3, "troca.registrada", "troca", trocaVale, vale);
+        var dinheiro = Payload("troca.registrada.dinheiro.payload.json");
+        var trocaDinheiro = Guid.Parse(dinheiro["trocas"]!["id"]!.GetValue<string>());
+        NaNuvem(amb, 4, "troca.registrada", "troca", trocaDinheiro, dinheiro);
+        using var ciclo = amb.CriarCiclo();
+
+        var h = await ciclo.HandshakeAsync(Ct);
+
+        Assert.True(h.Desfecho == DesfechoHandshake.Liberado, string.Join("\n", amb.Log.Linhas.Where(l => l.StartsWith("Error", StringComparison.Ordinal))));
+        await using (var db = amb.Fabrica.CreateDbContext())
+        {
+            Assert.Equal(2, await db.Trocas.CountAsync(Ct));
+            Assert.Equal(2, await db.ItensTroca.CountAsync(Ct));
+            var linha = await db.Set<ValeRegistro>().AsNoTracking().SingleAsync(Ct);
+            Assert.Equal(("VC010200000080", true, 0m, 0L, 4.50m), (linha.Codigo, linha.CriadoLocalmente, linha.Saldo, linha.Versao, linha.ValorOriginal));
+            var emissao = await db.MovimentosVale.AsNoTracking().SingleAsync(Ct);
+            Assert.Equal((linha.Id, TipoMovimentoVale.Emissao, 4.50m, (Guid?)eventoVale), (emissao.ValeId, emissao.Tipo, emissao.Valor, emissao.EventoId));
+            var gaveta = await db.MovimentosCaixa.AsNoTracking().SingleAsync(m => m.Tipo == TipoMovimentoCaixa.DevolucaoTroca, Ct);
+            Assert.Equal((2.25m, (Guid?)trocaDinheiro), (gaveta.Valor, gaveta.TrocaId));
+        }
+
+        var de_novo = await Reidratacao(amb).ExecutarAsync(0, Ct);
+        Assert.Equal(0, de_novo.Recriados);
+        Assert.Equal(1L, amb.Escalar("select count(*) from vales"));
+        Assert.Equal(1L, amb.Escalar("select count(*) from movimentos_vale"));
+    }
+
+    [Fact]
+    public async Task Credito_dos_cascos_em_vale_reidratado_recria_a_devolucao_o_vale_e_a_emissao()
+    {
+        // F3-B49: o banco restaurado perdeu o crédito dos cascos (F11 › V destino vale). O vasilhame.movimentado v2 traz a
+        // devolução com o vale_id, a linha local do vale (criado_localmente, saldo 0) e a emissão ligada ao evento, para o
+        // saldo estimado e o total de vales do resumo. Rodar de novo não duplica nada.
+        using var amb = await AtivadoAsync();
+        NaNuvem(amb, 1, "caixa.aberto", "sessao_caixa", Sessao, Payload("caixa.aberto.payload.json"));
+        var payload = Payload("vasilhame.movimentado.vale.payload.json");
+        var movimentoId = Guid.Parse(payload["movimentos_vasilhame"]!["id"]!.GetValue<string>());
+        var evento = NaNuvem(amb, 2, "vasilhame.movimentado", "movimento_vasilhame", movimentoId, payload, versao: 2);
+        using var ciclo = amb.CriarCiclo();
+
+        var h = await ciclo.HandshakeAsync(Ct);
+
+        Assert.True(h.Desfecho == DesfechoHandshake.Liberado, string.Join("\n", amb.Log.Linhas.Where(l => l.StartsWith("Error", StringComparison.Ordinal))));
+        await using (var db = amb.Fabrica.CreateDbContext())
+        {
+            var vale = await db.Set<ValeRegistro>().AsNoTracking().SingleAsync(Ct);
+            Assert.Equal(("VC010200000817", true, 0m, 0L, 9m, "manual", (Guid?)null), (vale.Codigo, vale.CriadoLocalmente, vale.Saldo, vale.Versao, vale.ValorOriginal, vale.OrigemTipo, vale.OrigemId));
+            var devolucao = await db.MovimentosVasilhame.AsNoTracking().SingleAsync(Ct);
+            Assert.Equal(("vale", (Guid?)vale.Id, 6m), (devolucao.Destino, devolucao.ValeId, devolucao.Quantidade));
+            var emissao = await db.MovimentosVale.AsNoTracking().SingleAsync(Ct);
+            Assert.Equal((vale.Id, TipoMovimentoVale.Emissao, 9m, (Guid?)evento), (emissao.ValeId, emissao.Tipo, emissao.Valor, emissao.EventoId));
+        }
+
+        var de_novo = await Reidratacao(amb).ExecutarAsync(0, Ct);
+        Assert.Equal(0, de_novo.Recriados);
+        Assert.Equal(1L, amb.Escalar("select count(*) from vales"));
+        Assert.Equal(1L, amb.Escalar("select count(*) from movimentos_vale"));
+        Assert.Equal(1L, amb.Escalar("select count(*) from movimentos_vasilhame"));
+    }
+
+    [Fact]
+    public async Task Operacoes_de_vale_avulsas_reidratadas_recriam_o_vale_os_movimentos_e_a_saida_da_gaveta()
+    {
+        // F3-B48: o banco restaurado perdeu as operações do F11 › C. O vale.emitido traz a linha local do vale
+        // (criado_localmente, saldo 0) e a emissão ligada ao evento; o vale.utilizado, a utilização ligada ao evento e a
+        // saída devolucao_troca da gaveta (sem troca); o vale.cancelado, o movimento de cancelamento e a linha local
+        // cancelada (o próximo uso recusa). Rodar de novo não duplica nada.
+        using var amb = await AtivadoAsync();
+        NaNuvem(amb, 1, "caixa.aberto", "sessao_caixa", Sessao, Payload("caixa.aberto.payload.json"));
+        var emitido = Payload("vale.emitido.payload.json");
+        var valeId = Guid.Parse(emitido["vales"]![0]!["id"]!.GetValue<string>());
+        var eventoEmitido = NaNuvem(amb, 2, "vale.emitido", "vale", valeId, emitido);
+        var eventoUtilizado = NaNuvem(amb, 3, "vale.utilizado", "vale", valeId, Payload("vale.utilizado.payload.json"));
+        var eventoCancelado = NaNuvem(amb, 4, "vale.cancelado", "vale", valeId, Payload("vale.cancelado.payload.json"));
+        using var ciclo = amb.CriarCiclo();
+
+        var h = await ciclo.HandshakeAsync(Ct);
+
+        Assert.True(h.Desfecho == DesfechoHandshake.Liberado, string.Join("\n", amb.Log.Linhas.Where(l => l.StartsWith("Error", StringComparison.Ordinal))));
+        await using (var db = amb.Fabrica.CreateDbContext())
+        {
+            var linha = await db.Set<ValeRegistro>().AsNoTracking().SingleAsync(Ct);
+            Assert.Equal(("VC010200000080", true, 0m, 0L, 25m, "manual"), (linha.Codigo, linha.CriadoLocalmente, linha.Saldo, linha.Versao, linha.ValorOriginal, linha.OrigemTipo));
+            Assert.Equal(("cancelado", "Emitido com o valor errado"), (linha.Status, linha.MotivoCancelamento));
+            Assert.NotNull(linha.CanceladoEm);
+            var movimentos = await db.MovimentosVale.AsNoTracking().ToListAsync(Ct);
+            Assert.Equal((Guid?)eventoEmitido, movimentos.Single(m => m.Tipo == TipoMovimentoVale.Emissao).EventoId);
+            Assert.Equal((Guid?)eventoUtilizado, movimentos.Single(m => m.Tipo == TipoMovimentoVale.Utilizacao).EventoId);
+            Assert.Equal((Guid?)eventoCancelado, movimentos.Single(m => m.Tipo == TipoMovimentoVale.Cancelamento).EventoId);
+            var gaveta = await db.MovimentosCaixa.AsNoTracking().SingleAsync(m => m.Tipo == TipoMovimentoCaixa.DevolucaoTroca, Ct);
+            Assert.Equal((25m, (Guid?)null, "Resgate do vale VC010200000080"), (gaveta.Valor, gaveta.TrocaId, gaveta.Observacao));
+        }
+
+        var de_novo = await Reidratacao(amb).ExecutarAsync(0, Ct);
+        Assert.Equal(0, de_novo.Recriados);
+        Assert.Equal(1L, amb.Escalar("select count(*) from vales"));
+        Assert.Equal(3L, amb.Escalar("select count(*) from movimentos_vale"));
     }
 
     [Fact]

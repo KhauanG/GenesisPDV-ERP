@@ -23,17 +23,33 @@
  * - **Pagamento que conta:** o aprovado nas vendas; nas canceladas, também o estornado pelo cancelamento (senão a venda
  *   cancelada não teria forma nenhuma).
  *
+ * - **Trocas (F3-B50A; D221; README da API › decisão 275):** o Tipo "Trocas" lista uma linha por troca registrada (a
+ *   cancelada fica fora), do caixa ou do ERP, pelo dia operacional da troca (`DIA_TROCA`), com a loja, o caixa, o
+ *   cliente (o da venda de origem, senão o da troca), a venda de origem (ou "sem venda de origem" na registrada sem
+ *   origem, e "venda ainda não sincronizada" na que cita uma venda que a nuvem ainda não recebeu: o id vem da troca, o
+ *   número da venda, quando chega), a resolução e o valor devolvido (a regra da devolução do `comum-vendas.ts`), com os totais à parte, como as canceladas; só na visão por
+ *   linha e sem a forma de pagamento (o zod recusa). No Tipo "Vendas", cada venda continua com o total cobrado e os
+ *   cards do período ganham o "Devolvido" das trocas do período (com os mesmos filtros de loja, caixa, operador,
+ *   vendedor, cliente, hora e produto, aplicados à troca) e o total líquido = total − devolvido: sem isso, a troca
+ *   imediata contaria a mercadoria duas vezes (na venda original e na venda nova paga com o vale). Com o filtro de forma
+ *   de pagamento, o devolvido não se aplica (nulo; a troca não tem forma).
+ *
  * Uma consulta por visão (`sqlVendasGeral`, a ordem estável) serve à exportação (o provedor da rota comum) e à tela, que
  * lê a página, o total e, numa segunda ida, os cards. Só leitura.
  */
 import {
   ORDENACOES_VENDAS_GERAL_LUCRO,
   RELATORIO_VENDAS_GERAL,
+  ROTULOS_RESOLUCAO_TROCA,
+  textoVendaOrigemTroca,
+  dec,
+  decTexto,
   filtrosVendasGeralSchema,
   type AgrupamentoVendasGeral,
   type ConsultaVendasGeral,
   type FiltrosVendasGeral,
   type LinhaGrupoVendaGeral,
+  type LinhaTrocaVendaGeral,
   type LinhaVendaGeral,
   type RespostaVendasGeral,
   type ResumoVendasGeral,
@@ -46,7 +62,12 @@ import { naHoraDoFuso, type ColunaExportacao } from '../comum/exportacao.js';
 import type { ProvedorRelatorio } from '../tarefas/exportar-relatorio.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
 import {
+  CLIENTE_TROCA,
   condicoesLojas,
+  condicoesTrocas,
+  CUSTO_DEVOLVIDO,
+  DE_TROCAS,
+  DIA_TROCA,
   garantirCaixaComUmaLoja,
   garantirLojasExistem,
   horaDeCorte,
@@ -54,6 +75,7 @@ import {
   ordemDaHora,
   PAGAMENTO_CONTA,
   periodoVendas,
+  produtoDevolvido,
   semColunasLucro,
   semLucro,
   VENDA_CONTA,
@@ -357,8 +379,83 @@ function sqlAgrupado(sessao: Sessao, f: FiltrosVendasGeralPreparados, pagina: Pa
      ${pagina ? sql`limit ${pagina.limite} offset ${pagina.deslocamento}` : sql``}`;
 }
 
+// ---------------------------------------------------------------- O Tipo "Trocas" e o devolvido (F3-B50A; D221)
+
+/**
+ * As condições da troca (alias `tr`, `l`, `vo`): as comuns da devolução (`condicoesTrocas`: o período pelo dia da
+ * troca, as lojas, o caixa, o operador e o cliente da troca, o vendedor da venda de origem e a hora local da troca) e o
+ * produto (a troca com um item dele, ou de um componente vendido pelo combo escolhido), como na venda.
+ */
+function condicoesTroca(sessao: Sessao, f: FiltrosVendasGeral): SQL[] {
+  const c = condicoesTrocas(sessao, f);
+  if (f.produtoId)
+    c.push(sql`exists (select 1 from itens_troca it left join itens_venda io on io.id = it.item_venda_origem_id
+                         where it.troca_id = tr.id and ${produtoDevolvido(f.produtoId)})`);
+  return c;
+}
+
+/** As somas de cada troca (alias `x`): os itens, o valor devolvido e o custo da entrada (nulo sem `vendas.ver_lucro`). */
+const somasTroca = (sessao: Sessao): SQL => sql`cross join lateral (
+      select count(*)::int as itens, sum(it.valor_total) as valor,
+             ${semLucro(sessao) ? sql`null::numeric` : sql`sum(${CUSTO_DEVOLVIDO})`} as custo
+        from itens_troca it where it.troca_id = tr.id) x`;
+
+/** Colunas da ordenação do Tipo "Trocas"; o desempate é sempre a data, a hora e o id. */
+const ORDEM_TROCA: Record<string, SQL> = {
+  data: DIA_TROCA,
+  numero: sql`tr.codigo`,
+  loja: sql`l.codigo * 1000 + tr.numero_caixa`,
+  cliente: sql`lower(fn_unaccent(coalesce(p.nome, 'Consumidor')))`,
+  usuario: sql`lower(fn_unaccent(u.nome))`,
+  total: sql`x.valor`,
+};
+
+/** O Tipo "Trocas": uma linha por troca que conta, na ordem pedida com o desempate estável (poucas: sem a CTE da página). */
+function sqlTrocas(sessao: Sessao, f: FiltrosVendasGeral, pagina: Pagina): SQL {
+  const { coluna, direcao } = ordenacao(f, sessao, ORDEM_TROCA, 'data:asc');
+  const ordem =
+    coluna === ORDEM_TROCA.data
+      ? sql`${DIA_TROCA} ${direcao}, tr.ocorrida_em ${direcao}, tr.id`
+      : sql`${coluna} ${direcao} nulls last, ${DIA_TROCA}, tr.ocorrida_em, tr.id`;
+  return sql`
+    select tr.id, tr.codigo, tr.origem, l.id as loja_id, l.codigo as loja_codigo, l.nome as loja_nome, l.treino,
+           l.fuso_horario as loja_fuso, tr.numero_caixa, ${CLIENTE_TROCA} as cliente_id,
+           coalesce(p.nome, 'Consumidor') as cliente_nome, tr.venda_origem_id, tr.sem_venda_origem,
+           vo.numero_exibicao as venda_origem_numero, ${DIA_TROCA}::text as dia,
+           to_char(tr.ocorrida_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as ocorrida_em,
+           u.nome as operador_nome, tr.resolucao, tr.motivo, x.itens,
+           coalesce(x.valor, 0)::numeric(15, 2)::text as valor, round(x.custo, 2)::text as custo
+      ${DE_TROCAS}
+      left join pessoas p on p.id = ${CLIENTE_TROCA}
+      left join usuarios u on u.id = tr.operador_id
+      ${somasTroca(sessao)}
+     where ${sql.join(condicoesTroca(sessao, f), sql` and `)}
+     order by ${ordem}
+     ${pagina ? sql`limit ${pagina.limite} offset ${pagina.deslocamento}` : sql``}`;
+}
+
+/** Os cards do Tipo "Trocas": as trocas, o valor devolvido e o custo da entrada (com `vendas.ver_lucro`). */
+function sqlResumoTrocas(sessao: Sessao, f: FiltrosVendasGeral): SQL {
+  return sql`
+    select count(*)::int as quantidade, coalesce(sum(x.valor), 0)::numeric(15, 2)::text as total,
+           round(coalesce(sum(x.custo), 0), 2)::text as custo
+      ${DE_TROCAS}
+      ${somasTroca(sessao)}
+     where ${sql.join(condicoesTroca(sessao, f), sql` and `)}`;
+}
+
+/** O devolvido do período no Tipo "Vendas" (os cards): as trocas e o Σ valor devolvido, com os filtros da troca. */
+function sqlDevolvido(sessao: Sessao, f: FiltrosVendasGeral): SQL {
+  return sql`
+    select count(*)::int as trocas,
+           coalesce(sum((select sum(it.valor_total) from itens_troca it where it.troca_id = tr.id)), 0)::numeric(15, 2)::text as devolvido
+      ${DE_TROCAS}
+     where ${sql.join(condicoesTroca(sessao, f), sql` and `)}`;
+}
+
 /** A consulta inteira da visão escolhida (a exportação lê tudo pelo cursor; a tela, a página). */
 export function sqlVendasGeral(sessao: Sessao, f: FiltrosVendasGeralPreparados, pagina: Pagina = null): SQL {
+  if (f.tipo === 'trocas') return sqlTrocas(sessao, f, pagina);
   return f.agruparPor === 'nenhum' ? sqlAnalitico(sessao, f, pagina) : sqlAgrupado(sessao, f, pagina);
 }
 
@@ -385,8 +482,10 @@ function sqlResumo(sessao: Sessao, f: FiltrosVendasGeral): SQL {
      where ${sql.join(condicoes(sessao, f), sql` and `)}`;
 }
 
-/** O total de linhas da visão (vendas ou grupos). */
+/** O total de linhas da visão (vendas, grupos ou trocas). */
 function sqlContar(sessao: Sessao, f: FiltrosVendasGeralPreparados): SQL {
+  if (f.tipo === 'trocas')
+    return sql`select count(*)::int as n ${DE_TROCAS} where ${sql.join(condicoesTroca(sessao, f), sql` and `)}`;
   if (f.agruparPor === 'nenhum')
     return sql`select count(*)::int as n ${DE} where ${sql.join(condicoes(sessao, f), sql` and `)}`;
   return sql`select count(*)::int as n from (${sqlGrupos(sessao, f)}) g`;
@@ -437,7 +536,59 @@ interface LinhaBancoGrupo {
   [k: string]: unknown;
 }
 
-type LinhaBanco = LinhaBancoVenda | LinhaBancoGrupo;
+interface LinhaBancoTroca {
+  id: string;
+  codigo: number | string;
+  origem: 'pdv' | 'erp';
+  loja_id: string;
+  loja_codigo: number;
+  loja_nome: string;
+  treino: boolean;
+  loja_fuso: string;
+  numero_caixa: number;
+  cliente_id: string | null;
+  cliente_nome: string;
+  /** `trocas.venda_origem_id`: a venda citada, mesmo a que ainda não chegou (o número, do `vo`, fica nulo). */
+  venda_origem_id: string | null;
+  sem_venda_origem: boolean;
+  venda_origem_numero: string | null;
+  dia: string;
+  ocorrida_em: string;
+  operador_nome: string | null;
+  resolucao: 'vale_troca' | 'troca_imediata' | 'dinheiro';
+  motivo: string;
+  itens: number;
+  valor: string;
+  custo: string | null;
+  [k: string]: unknown;
+}
+
+type LinhaBanco = LinhaBancoVenda | LinhaBancoGrupo | LinhaBancoTroca;
+
+const linhaTroca = (r: LinhaBancoTroca): LinhaTrocaVendaGeral => ({
+  id: r.id,
+  codigo: Number(r.codigo),
+  origem: r.origem,
+  lojaId: r.loja_id,
+  lojaCodigo: Number(r.loja_codigo),
+  lojaNome: r.loja_nome,
+  lojaTreino: r.treino,
+  lojaFuso: r.loja_fuso,
+  numeroCaixa: Number(r.numero_caixa),
+  clienteId: r.cliente_id,
+  clienteNome: r.cliente_nome,
+  vendaOrigemId: r.venda_origem_id,
+  vendaOrigemNumero: r.venda_origem_numero,
+  semVendaOrigem: r.sem_venda_origem,
+  diaOperacional: r.dia,
+  ocorridaEm: r.ocorrida_em,
+  operadorNome: r.operador_nome,
+  resolucao: r.resolucao,
+  motivo: r.motivo,
+  itens: Number(r.itens),
+  valorDevolvido: r.valor,
+  custo: r.custo,
+});
 
 const linhaVenda = (r: LinhaBancoVenda): LinhaVendaGeral => ({
   id: r.id,
@@ -538,6 +689,7 @@ export async function paginaVendasGeral(
 ): Promise<RespostaVendasGeral> {
   const f = await prepararVendasGeral(db, sessao, q);
   const pagina = { limite: q.tamanho, deslocamento: (q.pagina - 1) * q.tamanho };
+  if (f.tipo === 'trocas') return paginaTrocas(db, sessao, f, q, pagina);
   // Em sequência: a consulta tem uma conexão só, e o `pg` deixa de aceitar consultas paralelas no mesmo cliente.
   const { rows } = await db.execute<LinhaBanco>(sqlVendasGeral(sessao, f, pagina));
   // O agrupado traz o total de grupos na própria página (`total_linhas`); a visão por venda e a página além do fim
@@ -547,10 +699,17 @@ export async function paginaVendasGeral(
       ? Number((rows[0] as LinhaBancoGrupo | undefined)?.total_linhas ?? 0)
       : Number((await db.execute<{ n: number }>(sqlContar(sessao, f))).rows[0]!.n);
   const { rows: resumo } = await db.execute<Record<string, string | number | null>>(sqlResumo(sessao, f));
+  // O devolvido do período só no Tipo "Vendas" e sem a forma de pagamento (a troca não tem forma).
+  const devolvido =
+    f.tipo === 'vendas' && !f.formaPagamentoId
+      ? (await db.execute<{ trocas: number; devolvido: string }>(sqlDevolvido(sessao, f))).rows[0]!
+      : null;
   const refs = await referencias(db, f);
   const r = resumo[0]!;
   const lucro = !semLucro(sessao);
+  const tipo = f.tipo as Exclude<typeof f.tipo, 'trocas'>;
   const base = {
+    tipo,
     total,
     pagina: q.pagina,
     tamanho: q.tamanho,
@@ -568,6 +727,9 @@ export async function paginaVendasGeral(
       ticketMedio: r.ticket as string | null,
       semCusto: lucro ? Number(r.sem_custo) : null,
       custoZero: lucro ? Number(r.custo_zero) : null,
+      devolvido: devolvido?.devolvido ?? null,
+      trocas: devolvido ? Number(devolvido.trocas) : null,
+      liquido: devolvido ? decTexto(dec(r.total as string).minus(dec(devolvido.devolvido)), 2) : null,
     } satisfies ResumoVendasGeral,
   };
   if (f.agruparPor === 'nenhum')
@@ -577,6 +739,48 @@ export async function paginaVendasGeral(
     ...base,
     agruparPor,
     itens: (rows as LinhaBancoGrupo[]).map((g) => linhaGrupo(g, agruparPor)),
+  };
+}
+
+/** A página do Tipo "Trocas", o total de trocas e os cards (as trocas, o devolvido e o custo da entrada). */
+async function paginaTrocas(
+  db: DbEmpresa,
+  sessao: Sessao,
+  f: FiltrosVendasGeralPreparados,
+  q: ConsultaVendasGeral,
+  pagina: { limite: number; deslocamento: number },
+): Promise<RespostaVendasGeral> {
+  const { rows } = await db.execute<LinhaBancoTroca>(sqlTrocas(sessao, f, pagina));
+  const total = Number((await db.execute<{ n: number }>(sqlContar(sessao, f))).rows[0]!.n);
+  const r = (
+    await db.execute<{ quantidade: number; total: string; custo: string }>(sqlResumoTrocas(sessao, f))
+  ).rows[0]!;
+  const lucro = !semLucro(sessao);
+  return {
+    tipo: 'trocas',
+    agruparPor: 'nenhum',
+    total,
+    pagina: q.pagina,
+    tamanho: q.tamanho,
+    referencias: await referencias(db, f),
+    resumo: {
+      quantidade: Number(r.quantidade),
+      subtotal: '0.00',
+      acrescimos: '0.00',
+      descontos: '0.00',
+      total: r.total,
+      custo: lucro ? r.custo : null,
+      lucro: null,
+      lucroPct: null,
+      markupPct: null,
+      ticketMedio: null,
+      semCusto: null,
+      custoZero: null,
+      devolvido: null,
+      trocas: null,
+      liquido: null,
+    },
+    itens: rows.map(linhaTroca),
   };
 }
 
@@ -612,6 +816,29 @@ function colunasAnalitico(f: FiltrosVendasGeral): ColunaVenda<LinhaBancoVenda>[]
     );
   return colunas;
 }
+
+/** As colunas do arquivo no Tipo "Trocas" (F3-B50A): as da tela, com o custo da entrada marcado (`vendas.ver_lucro`). */
+const COLUNAS_TROCAS: ColunaVenda<LinhaBancoTroca>[] = [
+  { rotulo: 'Loja', valor: (r) => `${r.loja_codigo} - ${r.loja_nome}`, largura: 24 },
+  { rotulo: 'Caixa', valor: (r) => Number(r.numero_caixa) },
+  { rotulo: 'Troca', valor: (r) => Number(r.codigo) },
+  { rotulo: 'Origem', valor: (r) => (r.origem === 'erp' ? 'ERP' : 'Caixa') },
+  { rotulo: 'Cliente', valor: (r) => r.cliente_nome, largura: 30 },
+  { rotulo: 'Dia operacional', valor: (r) => r.dia },
+  { rotulo: 'Data/hora', valor: (r) => instante(r.ocorrida_em, r.loja_fuso) },
+  { rotulo: 'Usuário', valor: (r) => r.operador_nome },
+  {
+    rotulo: 'Venda de origem',
+    valor: (r) =>
+      textoVendaOrigemTroca({ semVendaOrigem: r.sem_venda_origem, vendaOrigemNumero: r.venda_origem_numero }),
+    largura: 28,
+  },
+  { rotulo: 'Resolução', valor: (r) => ROTULOS_RESOLUCAO_TROCA[r.resolucao] ?? r.resolucao, largura: 20 },
+  { rotulo: 'Motivo', valor: (r) => r.motivo, largura: 30 },
+  { rotulo: 'Itens', valor: (r) => Number(r.itens) },
+  { rotulo: 'Custo da entrada', valor: (r) => numero(r.custo), lucro: true },
+  { rotulo: 'Valor devolvido', valor: (r) => numero(r.valor) },
+];
 
 /** As colunas do arquivo na visão agrupada. */
 function colunasAgrupado(f: FiltrosVendasGeral): ColunaVenda<LinhaBancoGrupo>[] {
@@ -660,9 +887,11 @@ export function provedorVendasGeral(): ProvedorRelatorio<
     filtros: filtrosVendasGeralSchema,
     preparar: (db, sessao, f) => prepararVendasGeral(db, sessao, f),
     colunas: (sessao, f) =>
-      (f.agruparPor === 'nenhum'
-        ? semColunasLucro(colunasAnalitico(f), sessao)
-        : semColunasLucro(colunasAgrupado(f), sessao)) as ColunaExportacao<LinhaBanco>[],
+      (f.tipo === 'trocas'
+        ? semColunasLucro(COLUNAS_TROCAS, sessao)
+        : f.agruparPor === 'nenhum'
+          ? semColunasLucro(colunasAnalitico(f), sessao)
+          : semColunasLucro(colunasAgrupado(f), sessao)) as ColunaExportacao<LinhaBanco>[],
     consulta: (sessao, f) => sqlVendasGeral(sessao, f),
     contar: async (db, sessao, f) => {
       const { rows } = await db.execute<{ n: number }>(sqlContar(sessao, f));

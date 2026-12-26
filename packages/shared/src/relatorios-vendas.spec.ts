@@ -9,6 +9,7 @@ import {
   consultaProdutosClientesSchema,
   consultaSangriaReforcoSchema,
   consultaVendasGeralSchema,
+  ROTULOS_TIPO_VENDAS_GERAL,
   custoProdutoRelatorio,
   DIAS_SEMANA_CURTOS,
   filtrosEvolucaoVendasSchema,
@@ -33,6 +34,7 @@ import {
   RELATORIO_PRODUTOS_CLIENTES,
   RELATORIO_VENDAS_FORMA_PAGAMENTO,
   SUBTIPOS_SANGRIA_REFORCO,
+  textoVendaOrigemTroca,
   ticketMedio,
   variacaoPct,
   visaoSemPaginacao,
@@ -219,7 +221,7 @@ describe('filtros do Vendas geral (REL-B2)', () => {
     expect(consultaVendasGeralSchema.parse(base)).toMatchObject({ pagina: 1, tamanho: 50 });
   });
 
-  it('os booleanos da query, a hora de 0 a 23 e o Tipo sem "Trocas" (D131)', () => {
+  it('os booleanos da query e a hora de 0 a 23', () => {
     expect(
       filtrosVendasGeralSchema.parse({ ...base, semCliente: 'true', semVendedor: '1', hora: '2' }),
     ).toMatchObject({ semCliente: true, semVendedor: true, hora: 2 });
@@ -227,7 +229,7 @@ describe('filtros do Vendas geral (REL-B2)', () => {
     expect(erros({ hora: '24' })).toEqual(['hora: Hora inválida']);
     expect(erros({ hora: '-1' })).toEqual(['hora: Hora inválida']);
     expect(erros({ hora: '2.5' })).toEqual(['hora: Hora inválida']);
-    expect(erros({ tipo: 'trocas' })).toHaveLength(1);
+    expect(erros({ tipo: 'devolvidas' })).toHaveLength(1);
     expect(erros({ agruparPor: 'produto' })).toHaveLength(1);
     expect(erros({ semCliente: 'talvez' })).toEqual(['semCliente: Use true ou false']);
   });
@@ -256,6 +258,38 @@ describe('filtros do Vendas geral (REL-B2)', () => {
     expect(erros({ agruparPor: 'hora', ordenar: 'numero:asc' })).toHaveLength(1);
     expect(erros({ ordenar: 'total' })).toEqual(['ordenar: Use campo:asc ou campo:desc']);
     expect(erros({ ordenar: 'total:asc; drop table vendas' })).toHaveLength(1);
+  });
+
+  it('o Tipo "Trocas" (F3-B50A, D221): só por linha, sem a forma de pagamento e com as ordenações da troca', () => {
+    expect(filtrosVendasGeralSchema.parse({ ...base, tipo: 'trocas' })).toMatchObject({
+      tipo: 'trocas',
+      agruparPor: 'nenhum',
+    });
+    expect(erros({ tipo: 'trocas', agruparPor: 'loja' })).toEqual([
+      'agruparPor: As trocas saem uma por linha, sem "Agrupado por"',
+    ]);
+    expect(erros({ tipo: 'trocas', formaPagamentoId: id(5) })).toEqual([
+      'formaPagamentoId: A forma de pagamento não se aplica às trocas',
+    ]);
+    expect(erros({ tipo: 'trocas', ordenar: 'total:desc' })).toEqual([]);
+    expect(erros({ tipo: 'trocas', ordenar: 'numero:asc' })).toEqual([]);
+    expect(erros({ tipo: 'trocas', ordenar: 'lucro:desc' })).toEqual([
+      'ordenar: Use um de: data, numero, loja, cliente, usuario, total',
+    ]);
+    expect(ROTULOS_TIPO_VENDAS_GERAL.trocas).toBe('Trocas');
+  });
+
+  it('a "Venda de origem" da troca: o número, "Sem venda de origem" só na sem origem, e a que ainda não chegou', () => {
+    expect(textoVendaOrigemTroca({ semVendaOrigem: false, vendaOrigemNumero: 'L01-C01-000001' })).toBe(
+      'L01-C01-000001',
+    );
+    expect(textoVendaOrigemTroca({ semVendaOrigem: true, vendaOrigemNumero: null })).toBe(
+      'Sem venda de origem',
+    );
+    // A venda de outro terminal que a nuvem ainda não recebeu (F3-B44): a troca tem origem.
+    expect(textoVendaOrigemTroca({ semVendaOrigem: false, vendaOrigemNumero: null })).toBe(
+      'Venda ainda não sincronizada',
+    );
   });
 
   it('as regras comuns continuam: o período até 366 dias e o caixa com uma loja só', () => {

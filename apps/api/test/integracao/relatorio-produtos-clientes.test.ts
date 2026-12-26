@@ -129,7 +129,7 @@ describe('as linhas', () => {
   it('Loja Centro em 10/11: as 2 linhas do Cliente Teste (V3 e V2, a mais recente primeiro); V1 e V5, sem cliente, fora', async () => {
     const b = await ok(admin, centro10());
     expect(b.total).toBe(2);
-    expect(b.resumo).toEqual({ clientes: 1, vendas: 2, valor: '66.00' });
+    expect(b.resumo).toEqual({ clientes: 1, vendas: 2, valor: '66.00', devolvido: '0.00' });
     const [lata, fardo] = b.itens;
     const comum = {
       clienteId: m.cliente.id,
@@ -143,6 +143,10 @@ describe('as linhas', () => {
       diaOperacional: DIA_MASSA,
       unidade: 'UN',
       kitDescricao: null,
+      // A linha de venda (a devolução é do F3-B50A).
+      tipo: 'venda',
+      trocaId: null,
+      trocaCodigo: null,
     };
     expect(lata).toEqual({
       ...comum,
@@ -214,9 +218,12 @@ describe('as linhas', () => {
     expect(texto).not.toContain('12345678909');
     expect(Object.keys(b.itens[0]).sort()).toEqual(
       [
+        'tipo',
         'itemId',
         'vendaId',
         'numeroExibicao',
+        'trocaId',
+        'trocaCodigo',
         'clienteId',
         'clienteCodigo',
         'clienteNome',
@@ -248,7 +255,7 @@ describe('os filtros', () => {
   it('o cliente', async () => {
     const ana = await ok(admin, { ...centro17(), clienteId: x.ana.id });
     expect(vendas(ana)).toEqual([x.vendas.madrugada.id, x.vendas.gelo.id]);
-    expect(ana.resumo).toEqual({ clientes: 1, vendas: 2, valor: '15.00' });
+    expect(ana.resumo).toEqual({ clientes: 1, vendas: 2, valor: '15.00', devolvido: '0.00' });
     // O alias não é cliente: o filtro é pelo definitivo gravado.
     expect((await ok(admin, { ...centro17(), clienteId: x.alias })).total).toBe(0);
   });
@@ -263,7 +270,7 @@ describe('os filtros', () => {
     });
     const combo = await ok(admin, { ...centro17(), produtoId: xv.combo.id });
     expect(combo.itens.map((l: Linha) => l.produtoId)).toEqual([m.produtos.lata.id, m.produtos.gelo.id]);
-    expect(combo.resumo).toEqual({ clientes: 1, vendas: 1, valor: '18.00' });
+    expect(combo.resumo).toEqual({ clientes: 1, vendas: 1, valor: '18.00', devolvido: '0.00' });
     // O combo de 12/11 (sem cliente) não entra.
     expect(
       (await ok(admin, { dataInicial: DIA_EXTRAS, dataFinal: DIA_EXTRAS, produtoId: xv.combo.id })).total,
@@ -273,7 +280,7 @@ describe('os filtros', () => {
   it('todas as lojas permitidas: a Loja Bairro junto; a de treino fora por padrão, com o filtro', async () => {
     const todas = await ok(admin, dia17());
     expect(todas.total).toBe(6);
-    expect(todas.resumo).toEqual({ clientes: 2, vendas: 5, valor: '43.00' });
+    expect(todas.resumo).toEqual({ clientes: 2, vendas: 5, valor: '43.00', devolvido: '0.00' });
     expect(vendas(todas)).toContain(x.vendas.bairro.id);
     expect(vendas(todas)).not.toContain(x.vendas.treino.id);
     const incluir = await ok(admin, { ...dia17(), treino: 'incluir' });
@@ -336,6 +343,8 @@ describe('a exportação', () => {
       'Unidade',
       'Quantidade',
       'Valor',
+      'Tipo',
+      'Troca',
     ]);
     const col = (nome: string) => cabecalho!.indexOf(nome);
     expect(linhas).toHaveLength(5);
