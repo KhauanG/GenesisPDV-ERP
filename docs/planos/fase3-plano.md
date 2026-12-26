@@ -2225,6 +2225,15 @@ corpo do PR-17.
 - **Pronto:** o alerta do vale negativo aparece no Dashboard e leva ao vale; o dono acha qualquer vale pelo código; o vale emitido no
   cancelamento pelo ERP é aceito no caixa.
 - **Depende de:** F3-B11, F3-B39, F3-B42, F3-B43, F3-B45.
+- **[Feito (F3-B50)]** README da API › decisão 274 e do ERP › decisão 121; sem migração, sem pacote novo, sem tocar no PDV e
+  sem D nova. Arquivos novos: `apps/api/src/vendas/{vales-erp.ts,vales.controller.ts}`, `packages/shared/src/vales-erp.ts` e,
+  no ERP, `paginas/vendas/{Vales.tsx,Trocas.tsx,AlertasVendas.tsx}` e `paginas/pessoas/ComodatoPessoa.tsx`. Decisões de
+  implementação (sem pergunta nova ao dono): o vale com saldo negativo não se cancela (422; o alerta se resolve com o
+  "Ciente", senão a dívida sumiria sem conferência); o cancelamento libera as reservas ativas e só lança o movimento com
+  saldo > 0; a liberação da reserva não trava a 7300001 (`reservas_vale` não desce); o `VALE_DESCONHECIDO` sai em
+  `GET /vales/alertas`; a página da troca (`/vendas/trocas/:id`) dá destino ao link da Auditoria; o vale do cancelamento
+  é um `vale_compra` com `origem_tipo = 'venda'`, sem terminal, e o movimento `emissao` sem `venda_id`; o filtro
+  "Devolução" da listagem de Vendas só foi conferido (não mudou).
 
 #### F3-B50A – Trocas e devoluções nos relatórios de venda (ERP 16.11, 16.13, 16.15, 16.17; D131)
 - **Tamanho:** M · **Rigor:** completo (dinheiro; muda números que o dono já usa)

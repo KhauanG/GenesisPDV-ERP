@@ -43,6 +43,10 @@ export interface AlertaCriticoDashboard {
   lojaNome: string | null;
   /** Terminal do alerta (o detalhe dele, ERP 12.4, é onde se decide: reprocessar, descartar, "Ciente"). */
   terminalId: string | null;
+  /** O vale do alerta de vale (F3-B50; D231): o link leva a `/vendas/vales/:id`, onde fica o "Ciente". */
+  valeId: string | null;
+  /** A venda do `CANCELAMENTO_DE_VENDA_COM_TROCA` (F3-B50; D231): o link leva ao detalhe dela, com o "Ciente". */
+  vendaId: string | null;
   criadoEm: string;
 }
 
@@ -84,8 +88,10 @@ export interface Dashboard {
    * da empresa (sem loja), mais recentes primeiro, só dos tipos que têm onde decidir, todos do PDV e dos terminais
    * (`EVENTO_DESCARTADO`, `EVENTO_COM_ERRO` crítico, `EVENTO_DIVERGENTE`, `TERMINAL_DESATIVADO_COM_EVENTOS`,
    * `TOKEN_ANTERIOR_REUTILIZADO`, `ATIVACAO_FORCA_BRUTA`), cada um com o terminal para o link ao detalhe, onde se
-   * decide (a força bruta, sem terminal, leva à listagem): `null` sem `terminais.ver`. O painel completo (todos os tipos
-   * e severidades, "Ciente" no próprio painel) é da Fase 5.
+   * decide (a força bruta, sem terminal, leva à listagem). Desde o F3-B50 (D231), também os críticos de Vendas
+   * (`VALE_SALDO_NEGATIVO`, `VALE_INVALIDO_UTILIZADO`, `CANCELAMENTO_DE_VENDA_COM_TROCA`), com o link ao vale ou à
+   * venda, para quem tem `vendas.ver`; os dos terminais continuam com `terminais.ver`. `null` sem nenhuma das duas. O
+   * painel completo (todos os tipos e severidades, "Ciente" no próprio painel) é da Fase 5.
    */
   alertasCriticos: {
     total: number;

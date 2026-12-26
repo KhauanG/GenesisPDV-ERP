@@ -1,4 +1,4 @@
-import type { Dashboard as DadosDashboard } from '@genesis/shared';
+import { NOMES_ALERTA_VENDAS, type Dashboard as DadosDashboard } from '@genesis/shared';
 import {
   Alert,
   Anchor,
@@ -328,8 +328,12 @@ export function Dashboard() {
   );
 }
 
-/** Tipos de alerta da 1C em português (o painel completo, com todos os tipos, é da Fase 5). */
+/**
+ * Tipos de alerta da 1C em português e os críticos de Vendas (F3-B50; D231); o painel completo, com todos os tipos, é
+ * da Fase 5.
+ */
 const NOMES_ALERTA: Record<string, string> = {
+  ...NOMES_ALERTA_VENDAS,
   EVENTO_DESCARTADO: 'Evento descartado',
   EVENTO_COM_ERRO: 'Evento com erro',
   EVENTO_DIVERGENTE: 'Evento divergente',
@@ -341,10 +345,25 @@ const NOMES_ALERTA: Record<string, string> = {
 };
 
 /**
- * Alertas críticos abertos (O11): total por tipo e os mais recentes, cada um levando ao terminal, onde se decide; o de
- * força bruta na ativação, sem terminal, leva à listagem (o "Liberar ativações" fica lá).
+ * Onde o alerta se decide: o vale ou a venda (os críticos de Vendas, F3-B50, com o "Ciente" lá), o terminal, ou a
+ * listagem dos terminais (o de força bruta na ativação, sem terminal: o "Liberar ativações" fica lá).
+ */
+export function destinoAlertaCritico(a: {
+  valeId: string | null;
+  vendaId: string | null;
+  terminalId: string | null;
+}): string {
+  if (a.valeId) return `/vendas/vales/${a.valeId}`;
+  if (a.vendaId) return `/vendas/${a.vendaId}`;
+  return a.terminalId ? `/cadastros/pdvs/${a.terminalId}` : '/cadastros/pdvs';
+}
+
+/**
+ * Alertas críticos abertos (O11): total por tipo e os mais recentes, cada um levando aonde se decide
+ * (`destinoAlertaCritico`). Os dos terminais vêm com `terminais.ver`; os de vales e trocas, com `vendas.ver` (D231).
  */
 function PainelAlertas({ alertas }: { alertas: NonNullable<DadosDashboard['alertasCriticos']> }) {
+  const pode = usePode();
   return (
     <Paper p="md" withBorder style={{ borderColor: 'var(--mantine-color-red-4)' }}>
       <Group justify="space-between" mb="xs">
@@ -354,9 +373,18 @@ function PainelAlertas({ alertas }: { alertas: NonNullable<DadosDashboard['alert
           </ThemeIcon>
           <Text fw={600}>Alertas críticos ({formatarInteiro(alertas.total)})</Text>
         </Group>
-        <Anchor component={Link} to="/cadastros/pdvs" size="sm">
-          PDVs / Terminais
-        </Anchor>
+        <Group gap="md">
+          {pode('vendas.ver') && (
+            <Anchor component={Link} to="/vendas/vales" size="sm">
+              Vales
+            </Anchor>
+          )}
+          {pode('terminais.ver') && (
+            <Anchor component={Link} to="/cadastros/pdvs" size="sm">
+              PDVs / Terminais
+            </Anchor>
+          )}
+        </Group>
       </Group>
       <Group gap={6} mb="xs">
         {alertas.porTipo.map((t) => (
@@ -370,12 +398,7 @@ function PainelAlertas({ alertas }: { alertas: NonNullable<DadosDashboard['alert
           {alertas.recentes.map((a) => (
             <Table.Tr key={a.id}>
               <Table.Td>
-                <Anchor
-                  component={Link}
-                  to={a.terminalId ? `/cadastros/pdvs/${a.terminalId}` : '/cadastros/pdvs'}
-                  size="sm"
-                  fw={500}
-                >
+                <Anchor component={Link} to={destinoAlertaCritico(a)} size="sm" fw={500}>
                   {a.titulo}
                 </Anchor>
                 {a.mensagem && (

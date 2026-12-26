@@ -2175,6 +2175,57 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     a v3 anunciada no F3-B53): até lá o aviso nunca aparece e o texto mostra o total, como antes. Testes:
     `Vendas.test.tsx` (a venda mista com o aviso e a forma para o resto; a paga só com vale sem a forma, com o corpo do
     POST; sem vale, sem o aviso).
+121. **Vendas › Vales, as trocas da venda, os alertas com o "Ciente" e o vale no cancelamento** (Fase 3, F3-B50; ERP
+    15.4.3, 15.4.4; D88, D214, D230, D231; README da API › decisão 274; `src/paginas/vendas/Vales.tsx`, `Trocas.tsx`,
+    `AlertasVendas.tsx` e `src/paginas/pessoas/ComodatoPessoa.tsx`, novos; `CancelarVenda.tsx`, `Vendas.tsx`,
+    `Dashboard.tsx`, `Pessoas.tsx`, `menu.ts`, `rotas.tsx` e `paginas/auditoria/entidades.ts`).
+    - **Vales** (`/vendas/vales`, item "Vales" no grupo Vendas, `vendas.ver`): a listagem pela loja de emissão com a
+      situação derivada (o vencido com saldo aparece como "Vencido com saldo", com o saldo, D88), o código (o lido pelo
+      leitor acha o vale exato), o cliente, a loja, o tipo e o período, e o saldo em aberto no rodapé. Acima dela, os
+      vales ainda desconhecidos que um caixa usou (`VALE_DESCONHECIDO`), com o "Ciente". O detalhe
+      (`/vendas/vales/:id`) tem os dados (a origem com o link da venda, "Conferência (4 dígitos): Sim/Não", nunca os
+      dígitos), os alertas com o "Ciente", o extrato com o saldo depois de cada movimento e o link da venda ou da troca,
+      as reservas dos caixas online e o histórico. "Cancelar vale" e "Liberar reserva" (`vendas.cancelar`) pedem o
+      motivo de 15 a 255 num modal (`ModalMotivo`); o vale com saldo negativo não oferece o cancelamento (o alerta se
+      resolve com o "Ciente"). Os dois botões só aparecem para quem tem a **loja de emissão** (`lojaEmissaoPermitida`):
+      o gerente da loja de um caixa que usou o vale chega ao detalhe pelo link do alerta no Dashboard e só vê e dá o
+      "Ciente". Com uma **reserva em uso** (um caixa já gravou o pagamento e ainda não enviou a venda), o modal de
+      cancelar avisa o valor e que o cancelamento será recusado (409 `reserva_em_uso` da API): espera-se o caixa
+      sincronizar ou libera-se a reserva antes, na aba Reservas.
+    - **Trocas** (`CartaoTroca`): o bloco "Trocas" no detalhe da venda (as trocas em que ela é a origem ou a venda nova,
+      com os itens, o destino, o vale e os avisos da troca) e a página da troca (`/vendas/trocas/:id`, `vendas.ver`, com
+      o histórico), aberta pelo link da Auditoria. Os alertas da venda (o crítico da venda trocada cancelada no caixa)
+      aparecem acima das abas.
+    - **"Ciente"** (`ListaAlertasVendas`): o botão só com `vendas.cancelar` (D231), pede o que foi conferido (3 a 255) e
+      relê a tela e o Dashboard; o alerta fechado mostra quem, quando e o texto.
+    - **Cancelar venda com vale** (D230): a forma "Vale compra" fica habilitada quando a prévia a oferece (a v3 do
+      `venda.finalizada` anunciada, na R4); antes disso, desabilitada com "(disponível quando os caixas forem
+      atualizados para a versão que lê os vales do ERP)". Escolhida, o modal diz o valor e a validade do vale e pede o
+      **cliente do vale** (`SeletorPessoa`) quando a venda não tem cliente e o valor passa de
+      `pdv.vale_exige_cliente_acima`. Gravado, o modal mostra o vale emitido com os **4 dígitos uma única vez** e o
+      "Imprimir vale", que abre uma janela própria com o vale e chama a impressão do navegador (nada de rota com os
+      dígitos: não vão a URL, histórico nem log); os dígitos ficam só no estado do modal, fora do cache da venda, e somem
+      ao fechar. Fechou sem imprimir: cancela-se o vale e emite-se um avulso no caixa. O vale impresso tem o conteúdo do
+      vale do caixa: o código em texto e em **Code128** (`svgCode128Vale`, o `code128.ts` do shared, o mesmo do crachá,
+      para o leitor do caixa bipar), a **frase de bloqueio** e o **rodapé** da loja (`vendas.vale_frase_bloqueio`,
+      `vendas.vale_rodape`), tudo escapado.
+    - **Venda paga com um vale já cancelado**: a prévia traz `valorValeCancelado` e o modal avisa que esse valor não
+      volta ao vale (nenhum caixa o aceita mais) e entra na devolução ao cliente.
+    - **Dashboard**: os críticos de Vendas (`NOMES_ALERTA_VENDAS`) no mesmo painel, cada um levando ao vale ou à venda
+      (`destinoAlertaCritico`); o link "PDVs / Terminais" só com `terminais.ver` e o "Vales" só com `vendas.ver`.
+    - **Pessoa**: os cascos em comodato e o extrato na aba "Vendas e Financeiro" (`ComodatoDaPessoa`), só quando há.
+    - **Auditoria**: as entidades `vales` e `trocas` ganham o link do registro (`FORMULARIOS_AUDITORIA`).
+
+    Testes: `Vales.test.tsx` (o menu e as entidades da Auditoria; a listagem com o rodapé, o filtro do código e o
+    desconhecido com o "Ciente"; o detalhe com o extrato, a liberação e o cancelamento com o motivo; sem
+    `vendas.cancelar` e com saldo negativo, sem as ações; aberto fora da loja de emissão, só o "Ciente"; a reserva em
+    uso avisada no modal), `Vendas.test.tsx` (o vale desabilitado sem a v3; com ela, o cliente obrigatório, os 4
+    dígitos uma vez e fora da página depois de fechar; o bloco Trocas e o "Ciente" da venda; sem `vendas.cancelar`,
+    sem o "Ciente"; o aviso da parte paga com vale já cancelado), `ImprimirVale.test.tsx` (a janela com o código, o
+    Code128 do shared, a frase e o rodapé escapados; o pop-up bloqueado), `Trocas.test.tsx` (a página da troca com os
+    itens, o vale, os avisos e o "Ciente"; a troca inexistente), `ComodatoPessoa.test.tsx` (o saldo e o extrato, o link
+    da venda só com `vendas.ver`, nada sem comodato) e `Importacao.test.tsx` (o painel com os críticos de Vendas e os
+    links).
 
 ## O que ainda não foi feito (Fase 0)
 

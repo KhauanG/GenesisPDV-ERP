@@ -32,6 +32,7 @@ const venda = (extra: Partial<VendaParaCancelar> = {}): VendaParaCancelar => ({
   cancelamentoOrigem: null,
   total: '25.90',
   valorVale: '0.00',
+  valorValeCancelado: '0.00',
   ...extra,
 });
 

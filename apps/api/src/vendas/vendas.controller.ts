@@ -2,6 +2,7 @@ import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query } from '@ne
 import {
   CANAIS_POR_TIPO_VENDA,
   cancelarVendaSchema,
+  cienteAlertaSchema,
   dec,
   decTexto,
   filtroVendasSchema,
@@ -9,6 +10,8 @@ import {
   tipoExibidoVenda,
   type PaginaVendas,
   type PreviaCancelamentoVenda,
+  type RespostaCancelarVenda,
+  type TrocaDetalhe,
   type VendaDetalhe,
 } from '@genesis/shared';
 import { sql, type SQL } from 'drizzle-orm';
@@ -21,8 +24,20 @@ import { origemDaRequisicao, Req, Sessao, type RequisicaoGenesis } from '../comu
 import { SERVICOS } from '../comum/tokens-nest.js';
 import { validar } from '../comum/zod.js';
 import type { Servicos } from '../servicos.js';
-import { cancelarVendaPeloErp, formaDevolucaoGravada, previaCancelamento } from './cancelamento-erp.js';
+import {
+  cancelarVendaPeloErp,
+  formaDevolucaoGravada,
+  LOCALIZACAO_VENDAS,
+  previaCancelamento,
+} from './cancelamento-erp.js';
 import { condicoesLoja, intervaloDia, iso, lojaVisivel, texto } from './consultas.js';
+import {
+  alertaDaLinha,
+  alertasDaVendaSql,
+  cienteAlertaVendas,
+  lerAlertasVendas,
+  lerTrocas,
+} from './vales-erp.js';
 
 const colunasOrdenacao: Record<string, SQL> = {
   cliente: sql`lower(fn_unaccent(coalesce(p.nome, v.nome_nota, v.cpf_cnpj_nota, '')))`,
@@ -47,7 +62,8 @@ const lista = (valores: readonly string[]) =>
  * (sem a loja de treino por padrão, O10), caixa, tipo, situação, devolução, operador, vendedor (F3-B28), forma de
  * pagamento e sessão de caixa, e os totalizadores; detalhe com Dados gerais, itens, pagamentos e o lucro
  * (`vendas.ver_lucro`). Desde o F3-B11, o cancelamento pelo ERP (`vendas.cancelar`, `cancelamento-erp.ts`), com a
- * prévia do modal. A venda ERP e a devolução são de blocos seguintes da Fase 3; o documento fiscal, da fase fiscal.
+ * prévia do modal; desde o F3-B50, as trocas e os alertas da venda no detalhe (com o "Ciente"), a página da troca e o
+ * vale-compra na devolução do cancelamento (D230). A venda ERP e a devolução são de blocos seguintes da Fase 3; o documento fiscal, da fase fiscal.
  */
 @Controller('vendas')
 export class VendasController {
@@ -180,7 +196,8 @@ export class VendasController {
          where v.id = ${vendaId} and v.status <> 'rascunho' ${visivel ? sql`and ${visivel}` : sql``}`);
       const v = rows[0];
       if (!v) throw ErroApi.naoEncontrado('Venda não encontrada.');
-      const [{ rows: itens }, { rows: pagamentos }, formaDevolucao] = await Promise.all([
+      const visivelTroca = lojaVisivel(sessao, sql`t.loja_id`);
+      const [{ rows: itens }, { rows: pagamentos }, formaDevolucao, trocas, alertas] = await Promise.all([
         db.execute<Record<string, unknown>>(sql`
           select i.id, i.sequencia, i.produto_id, pr.codigo as produto_codigo, i.descricao, i.codigo_lido, i.unidade,
                  i.quantidade::text as quantidade, i.preco_tabela::text as preco_tabela,
@@ -199,6 +216,8 @@ export class VendasController {
             from pagamentos_venda pg left join usuarios ua on ua.id = pg.autorizado_por_id
            where pg.venda_id = ${vendaId} order by pg.sequencia`),
         v.cancelamento_origem === 'erp' ? formaDevolucaoGravada(db, vendaId) : Promise.resolve(null),
+        lerTrocas(db, { vendaId }, visivelTroca),
+        lerAlertasVendas(db, alertasDaVendaSql(vendaId)),
       ]);
       const total = dec(v.total as string);
       return {
@@ -290,6 +309,8 @@ export class VendasController {
           autorizacao: texto(pg.autorizacao),
           autorizadoPorNome: texto(pg.autorizado_por_nome),
         })),
+        trocas,
+        alertas: alertas.map(alertaDaLinha),
         // Custo gravado pela nuvem na aplicação (`custo_total`, C6b); sem ele (venda sem custo), sem lucro.
         lucro:
           lucro && v.custo_total !== null
@@ -337,10 +358,11 @@ export class VendasController {
     @Body() corpo: unknown,
     @Sessao() sessao: SessaoErp,
     @Req() req: RequisicaoGenesis,
-  ): Promise<VendaDetalhe> {
+  ): Promise<RespostaCancelarVenda> {
     const vendaId = validar(z.uuid(), id);
     const dados = validar(cancelarVendaSchema, corpo ?? {});
-    await this.s.tenancy
+    // Os 4 dígitos do vale (D230) só nesta resposta: o retorno não passa por log nem auditoria.
+    const { valeEmitido } = await this.s.tenancy
       .cx()
       .transacao(
         (tx) =>
@@ -353,6 +375,47 @@ export class VendasController {
           ),
         { travaVersao: true },
       );
-    return this.detalhar(vendaId, sessao);
+    return { ...(await this.detalhar(vendaId, sessao)), valeEmitido };
+  }
+
+  /** A troca (F3-B50): o link da Auditoria e do bloco "Trocas"; a loja permitida é a da troca. */
+  @Permissao('vendas.ver')
+  @Get('trocas/:id')
+  async detalharTroca(@Param('id') id: string, @Sessao() sessao: SessaoErp): Promise<TrocaDetalhe> {
+    const trocaId = validar(z.uuid(), id);
+    const [troca] = await this.s.tenancy
+      .cx()
+      .consulta((db) => lerTrocas(db, { trocaId }, lojaVisivel(sessao, sql`t.loja_id`)));
+    if (!troca) throw ErroApi.naoEncontrado('Troca não encontrada.');
+    return troca;
+  }
+
+  /**
+   * O "Ciente" de um alerta da venda ou da troca dela (D231; `vendas.cancelar`): o crítico da venda trocada cancelada
+   * no caixa e os avisos de troca, com a auditoria `conferir`.
+   */
+  @Permissao('vendas.ver', 'vendas.cancelar')
+  @Post('alertas/:alertaId/ciente')
+  @HttpCode(204)
+  async ciente(
+    @Param('alertaId') alertaId: string,
+    @Body() corpo: unknown,
+    @Sessao() sessao: SessaoErp,
+    @Req() req: RequisicaoGenesis,
+  ): Promise<void> {
+    const id = validar(z.uuid(), alertaId);
+    const dados = validar(cienteAlertaSchema, corpo ?? {});
+    await this.s.tenancy
+      .cx()
+      .transacao((tx) =>
+        cienteAlertaVendas(
+          tx,
+          { auditoria: this.s.auditoria, origem: origemDaRequisicao(req) },
+          sessao,
+          id,
+          dados,
+          LOCALIZACAO_VENDAS,
+        ),
+      );
   }
 }

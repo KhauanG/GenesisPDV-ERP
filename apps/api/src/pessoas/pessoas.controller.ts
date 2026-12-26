@@ -25,6 +25,7 @@ import {
   normalizarCnpj,
   ROTULOS_CATEGORIA_PESSOA,
   type CategoriaPessoa,
+  type ComodatoPessoa,
   type CriarPessoa,
   type ExportacaoEmTarefa,
   type FiltroPessoas,
@@ -65,6 +66,8 @@ import {
 } from '../database/empresa/schema/index.js';
 import { garantirMunicipio } from '../lojas/municipio.js';
 import { garantirLimiteHash, gerarHashPin } from '../seguranca/senhas.js';
+import { lojaVisivel } from '../vendas/consultas.js';
+import { comodatoDaPessoa } from '../vendas/vales-erp.js';
 import { textoBusca } from './busca.js';
 import { acharOuCriarFornecedorPorDocumento, opcoesPessoaPorId } from './fornecedores.js';
 import { manterNoPdv, recalcularRelevancia } from './relevancia.js';
@@ -261,6 +264,23 @@ export class PessoasController {
     const d = await this.s.tenancy.cx().consulta((db) => detalhe(db, pessoaId));
     if (!d) throw ErroApi.naoEncontrado('Pessoa não encontrada.');
     return d;
+  }
+
+  /**
+   * Os cascos em comodato da pessoa (F3-B39) e o extrato de `movimentos_comodato` (F3-B50; aba "Vendas e Financeiro"):
+   * o saldo é da pessoa em todas as lojas; os movimentos, só das lojas permitidas (os 200 mais recentes).
+   */
+  @Permissao('pessoas.ver')
+  @Get(':id/comodato')
+  async comodato(@Param('id') id: string, @Sessao() sessao: SessaoErp): Promise<ComodatoPessoa> {
+    const pessoaId = validar(z.uuid(), id);
+    return this.s.tenancy.cx().consulta(async (db) => {
+      const { rows } = await db.execute<{ id: string }>(
+        sql`select id from pessoas where id = ${pessoaId} and excluido_em is null`,
+      );
+      if (!rows[0]) throw ErroApi.naoEncontrado('Pessoa não encontrada.');
+      return comodatoDaPessoa(db, pessoaId, lojaVisivel(sessao, sql`m.loja_id`));
+    });
   }
 
   @Permissao('pessoas.criar')

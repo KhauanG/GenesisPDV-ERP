@@ -1,6 +1,7 @@
 import type {
   PaginaVendas,
   PreviaCancelamentoVenda,
+  RespostaCancelarVenda,
   SessaoCaixaDetalhe,
   VendaDetalhe,
 } from '@genesis/shared';
@@ -275,6 +276,8 @@ const DETALHE: VendaDetalhe = {
     },
   ],
   lucro: null,
+  trocas: [],
+  alertas: [],
 };
 
 describe('<DetalheVenda> (ERP 15.4.2, C12)', () => {
@@ -356,7 +359,9 @@ const PREVIA: PreviaCancelamentoVenda = {
   cascosARecolher: 0,
   valorVoltaAoVale: '0.00',
   valorADevolver: '80.00',
+  valorValeCancelado: '0.00',
   avisos: [],
+  vale: null,
 };
 
 /** A API do detalhe com a prévia e o cancelamento; `previa` troca a prévia e o POST devolve a venda cancelada. */
@@ -373,7 +378,8 @@ function apiDoCancelamento(permissoes: string[], previa: PreviaCancelamentoVenda
           motivoCancelamento: 'Venda registrada com erro no caixa',
           cancelamentoOrigem: 'erp',
           formaDevolucaoCancelamento: 'estorno_cartao',
-        } satisfies VendaDetalhe,
+          valeEmitido: null,
+        } satisfies RespostaCancelarVenda,
       };
     if (url.pathname === `/api/vendas/${VENDA}`) return { corpo: FINALIZADA };
     return undefined;
@@ -399,7 +405,7 @@ describe('Cancelar venda pelo ERP (F3-B11; D112, D113)', () => {
     expect(screen.queryByRole('button', { name: 'Cancelar venda' })).not.toBeInTheDocument();
   }, 30_000);
 
-  it('caixa fechado: motivo de 15 a 255 e a forma de devolução (o vale desabilitado); grava e mostra a forma', async () => {
+  it('caixa fechado: motivo de 15 a 255 e a forma de devolução (o vale desabilitado sem a v3 anunciada, F3-B50); grava e mostra a forma', async () => {
     const u = userEvent.setup();
     const { chamadas } = apiDoCancelamento(['vendas.ver', 'vendas.cancelar']);
     renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
@@ -411,6 +417,9 @@ describe('Cancelar venda pelo ERP (F3-B11; D112, D113)', () => {
     const confirmar = within(modal).getByRole('button', { name: 'Cancelar venda' });
     expect(confirmar).toBeDisabled();
     expect(within(modal).getByRole('radio', { name: /Vale compra/ })).toBeDisabled();
+    expect(within(modal).getByRole('radio', { name: /Vale compra/ })).toHaveAccessibleName(
+      /disponível quando os caixas forem atualizados/,
+    );
     await u.type(within(modal).getByRole('textbox', { name: /Motivo do cancelamento/ }), 'curto');
     await u.click(within(modal).getByRole('radio', { name: 'Estorno no cartão' }));
     expect(confirmar).toBeDisabled();
@@ -426,6 +435,7 @@ describe('Cancelar venda pelo ERP (F3-B11; D112, D113)', () => {
       motivo: 'curto demais? nao: registrada com erro',
       formaDevolucao: 'estorno_cartao',
       confirmarAvisos: false,
+      clienteValeId: null,
     });
     expect(await screen.findByTestId('forma-devolucao')).toHaveTextContent(
       'Devolução ao cliente: Estorno no cartão',
@@ -462,6 +472,23 @@ describe('Cancelar venda pelo ERP (F3-B11; D112, D113)', () => {
     expect(within(modal).getByRole('radio', { name: 'Dinheiro do cofre' })).toBeInTheDocument();
   }, 30_000);
 
+  it('parte paga com vale já cancelado (F3-B50): o aviso de que não volta ao vale e entra na devolução', async () => {
+    const u = userEvent.setup();
+    apiDoCancelamento(['vendas.ver', 'vendas.cancelar'], {
+      ...PREVIA,
+      valorVoltaAoVale: '0.00',
+      valorADevolver: '80.00',
+      valorValeCancelado: '30.00',
+    });
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    await u.click(await screen.findByRole('button', { name: 'Cancelar venda' }));
+    const modal = await screen.findByRole('dialog');
+    expect(await within(modal).findByTestId('vale-cancelado')).toHaveTextContent(
+      'R$ 30,00 foram pagos com um vale que já foi cancelado: o valor não volta a ele (nenhum caixa o aceita mais) e entra na devolução ao cliente (R$ 80,00).',
+    );
+    expect(within(modal).queryByTestId('volta-ao-vale')).not.toBeInTheDocument();
+  }, 30_000);
+
   it('venda paga só com vale (D215): não pede a forma de devolução e cancela sem ela', async () => {
     const u = userEvent.setup();
     const { chamadas } = apiDoCancelamento(['vendas.ver', 'vendas.cancelar'], {
@@ -488,6 +515,7 @@ describe('Cancelar venda pelo ERP (F3-B11; D112, D113)', () => {
       motivo: 'Venda registrada com erro no caixa',
       formaDevolucao: null,
       confirmarAvisos: false,
+      clienteValeId: null,
     });
   }, 30_000);
 
@@ -543,6 +571,7 @@ describe('Cancelar venda pelo ERP (F3-B11; D112, D113)', () => {
       motivo: 'Venda registrada com erro no caixa',
       formaDevolucao: null,
       confirmarAvisos: true,
+      clienteValeId: null,
     });
   }, 30_000);
 
@@ -666,6 +695,243 @@ describe('Cancelar venda pelo ERP (F3-B11; D112, D113)', () => {
     expect(await within(modal).findByText(/cancele no caixa/)).toBeInTheDocument();
     expect(within(modal).queryByRole('textbox')).not.toBeInTheDocument();
     expect(within(modal).queryByRole('button', { name: 'Cancelar venda' })).not.toBeInTheDocument();
+  }, 30_000);
+});
+
+describe('Cancelar venda com vale e as trocas da venda (F3-B50; D230, D231)', () => {
+  const VALE = {
+    validadeDias: 90,
+    exigeClienteAcima: '50.00',
+    exigeCliente: true,
+    exigeConferencia: true,
+    clienteId: null,
+    clienteNome: null,
+  };
+
+  it('com a forma vale oferecida: pede o cliente acima do limite, mostra os 4 dígitos uma vez e não os guarda na venda', async () => {
+    const u = userEvent.setup();
+    const { chamadas } = simularApi(
+      ...rotasSessao({
+        permissoes: ['vendas.ver', 'vendas.cancelar', 'pessoas.ver'],
+        lojas: LOJAS,
+        todasLojas: true,
+      }),
+      ({ url, metodo }) => {
+        if (url.pathname === `/api/vendas/${VENDA}/cancelamento`)
+          return {
+            corpo: {
+              ...PREVIA,
+              formasDevolucao: ['dinheiro_cofre', 'estorno_cartao', 'estorno_pix', 'vale'],
+              vale: VALE,
+            } satisfies PreviaCancelamentoVenda,
+          };
+        if (url.pathname === '/api/pessoas')
+          return {
+            corpo: {
+              itens: [
+                {
+                  id: 'cli1',
+                  codigo: 12,
+                  tipo: 'PF',
+                  nome: 'CLIENTE DO VALE',
+                  apelido: null,
+                  cpfCnpj: null,
+                  ativa: true,
+                },
+              ],
+              total: 1,
+              pagina: 1,
+              tamanho: 20,
+            },
+          };
+        if (url.pathname === `/api/vendas/${VENDA}/cancelar` && metodo === 'POST')
+          return {
+            corpo: {
+              ...FINALIZADA,
+              status: 'cancelada',
+              canceladaEm: '2026-12-26T15:00:00.000Z',
+              cancelamentoOrigem: 'erp',
+              formaDevolucaoCancelamento: 'vale',
+              valeEmitido: {
+                id: 'vale1',
+                codigo: 'VC010000000003',
+                valor: '80.00',
+                validade: '2027-03-26',
+                conferencia: '4821',
+                lojaNome: 'Loja 1 - Centro',
+                pessoaNome: 'CLIENTE DO VALE',
+                emitidoEm: '2026-12-26T15:00:00.000Z',
+                fraseBloqueio: 'Não é válido como dinheiro',
+                rodape: null,
+              },
+            } satisfies RespostaCancelarVenda,
+          };
+        if (url.pathname === `/api/vendas/${VENDA}`) return { corpo: FINALIZADA };
+        return undefined;
+      },
+    );
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    await u.click(await screen.findByRole('button', { name: 'Cancelar venda' }));
+    const modal = await screen.findByRole('dialog');
+    await u.type(
+      await within(modal).findByRole('textbox', { name: /Motivo do cancelamento/ }),
+      'Venda registrada com erro no caixa',
+    );
+    const vale = within(modal).getByRole('radio', { name: /Vale compra/ });
+    expect(vale).toBeEnabled();
+    await u.click(vale);
+    expect(within(modal).getByTestId('vale-a-emitir')).toHaveTextContent('válido por 90 dias');
+    const confirmar = within(modal).getByRole('button', { name: 'Cancelar venda' });
+    // Acima de R$ 50,00 e sem cliente na venda: o cliente do vale é obrigatório.
+    expect(confirmar).toBeDisabled();
+    await u.type(within(modal).getByRole('combobox', { name: /Cliente do vale/ }), 'CLI');
+    await u.click(await screen.findByRole('option', { name: /CLIENTE DO VALE/, hidden: true }));
+    expect(confirmar).toBeEnabled();
+    await u.click(confirmar);
+    const emitido = await within(modal).findByTestId('vale-emitido');
+    expect(emitido).toHaveTextContent('Vale VC010000000003 emitido');
+    expect(within(emitido).getByTestId('conferencia-vale')).toHaveTextContent('4821');
+    expect(chamadas.find((c) => c.url.pathname.endsWith('/cancelar'))!.corpo).toEqual({
+      motivo: 'Venda registrada com erro no caixa',
+      formaDevolucao: 'vale',
+      confirmarAvisos: false,
+      clienteValeId: 'cli1',
+    });
+    expect(within(modal).getByRole('button', { name: 'Imprimir vale' })).toBeInTheDocument();
+    await u.click(within(modal).getByRole('button', { name: 'Fechar' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    // Os dígitos não ficam na página nem no cache da venda.
+    expect(await screen.findByTestId('forma-devolucao')).toHaveTextContent('Vale compra');
+    expect(document.body).not.toHaveTextContent('4821');
+  }, 30_000);
+
+  it('o bloco Trocas e o alerta da venda com o "Ciente" (vendas.cancelar)', async () => {
+    const u = userEvent.setup();
+    const alerta = {
+      id: 'al1',
+      tipo: 'CANCELAMENTO_DE_VENDA_COM_TROCA',
+      severidade: 'critico',
+      titulo: 'Venda trocada cancelada no caixa 01',
+      mensagem: 'O caixa cancelou a venda depois da troca.',
+      lojaNome: 'Loja 1 - Centro',
+      criadoEm: '2026-12-20T14:00:00.000Z',
+      resolvidoEm: null,
+      resolvidoPorNome: null,
+      resolucao: null,
+    };
+    const { chamadas } = simularApi(
+      ...rotasSessao({ permissoes: ['vendas.ver', 'vendas.cancelar'], lojas: LOJAS, todasLojas: true }),
+      ({ url, metodo }) => {
+        if (url.pathname === '/api/vendas/alertas/al1/ciente' && metodo === 'POST') return { status: 204 };
+        if (url.pathname === `/api/vendas/${VENDA}`)
+          return {
+            corpo: {
+              ...DETALHE,
+              alertas: [alerta],
+              trocas: [
+                {
+                  id: 'tr1',
+                  codigo: 7,
+                  origem: 'pdv',
+                  status: 'registrada',
+                  lojaId: 'l1',
+                  lojaNome: 'Loja 1 - Centro',
+                  numeroCaixa: 1,
+                  ocorridaEm: '2026-10-30T10:00:00.000Z',
+                  vendaOrigemId: VENDA,
+                  vendaOrigemNumero: 'L01-C01-000002',
+                  semVendaOrigem: false,
+                  vendaNovaId: null,
+                  vendaNovaNumero: null,
+                  clienteId: null,
+                  clienteNome: null,
+                  operadorNome: 'MARIA',
+                  autorizadoPorNome: 'GERENTE',
+                  motivo: 'Lata amassada',
+                  resolucao: 'vale_troca',
+                  valorTotal: '5.00',
+                  valeId: 'vale9',
+                  valeCodigo: 'VC010100000009',
+                  canceladaEm: null,
+                  motivoCancelamento: null,
+                  itens: [
+                    {
+                      id: 'it1',
+                      sequencia: 1,
+                      produtoId: 'p1',
+                      produtoCodigo: 7,
+                      produtoNome: 'CERV BRAHMA LT 350ML',
+                      quantidade: '1.000',
+                      valorUnitario: '5.0000',
+                      valorTotal: '5.00',
+                      destino: 'avaria',
+                      motivo: null,
+                    },
+                  ],
+                  alertas: [],
+                },
+              ],
+            } satisfies VendaDetalhe,
+          };
+        return undefined;
+      },
+    );
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    const trocas = await screen.findByTestId('trocas-da-venda');
+    expect(trocas).toHaveTextContent('Trocas (1)');
+    expect(within(trocas).getByRole('link', { name: 'Troca 7' })).toHaveAttribute(
+      'href',
+      '/vendas/trocas/tr1',
+    );
+    expect(within(trocas).getByRole('link', { name: 'VC010100000009' })).toHaveAttribute(
+      'href',
+      '/vendas/vales/vale9',
+    );
+    expect(within(trocas).getByRole('table', { name: 'Itens da troca 7' })).toHaveTextContent('Avaria');
+    const alertas = screen.getByTestId('alertas-vendas');
+    expect(alertas).toHaveTextContent('Venda trocada cancelada no caixa 01');
+    await u.click(within(alertas).getByRole('button', { name: 'Ciente' }));
+    const modal = await screen.findByRole('dialog', { name: 'Ciente do alerta' });
+    await u.type(
+      within(modal).getByRole('textbox', { name: /O que foi conferido/ }),
+      'Conferido com o cliente',
+    );
+    await u.click(within(modal).getByRole('button', { name: 'Ciente' }));
+    await waitFor(() =>
+      expect(chamadas.find((c) => c.url.pathname === '/api/vendas/alertas/al1/ciente')?.corpo).toEqual({
+        resolucao: 'Conferido com o cliente',
+      }),
+    );
+  }, 30_000);
+
+  it('sem vendas.cancelar, o alerta aparece sem o "Ciente"', async () => {
+    simularApi(...rotasSessao({ permissoes: ['vendas.ver'], lojas: LOJAS, todasLojas: true }), ({ url }) =>
+      url.pathname === `/api/vendas/${VENDA}`
+        ? {
+            corpo: {
+              ...DETALHE,
+              alertas: [
+                {
+                  id: 'al1',
+                  tipo: 'CANCELAMENTO_DE_VENDA_COM_TROCA',
+                  severidade: 'critico',
+                  titulo: 'Venda trocada cancelada no caixa 01',
+                  mensagem: null,
+                  lojaNome: null,
+                  criadoEm: '2026-12-20T14:00:00.000Z',
+                  resolvidoEm: null,
+                  resolvidoPorNome: null,
+                  resolucao: null,
+                },
+              ],
+            } satisfies VendaDetalhe,
+          }
+        : undefined,
+    );
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    const alertas = await screen.findByTestId('alertas-vendas');
+    expect(within(alertas).queryByRole('button', { name: 'Ciente' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('trocas-da-venda')).not.toBeInTheDocument();
   }, 30_000);
 });
 

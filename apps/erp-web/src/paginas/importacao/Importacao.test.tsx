@@ -398,6 +398,8 @@ describe('Dashboard: alertas críticos e caixas esquecidos abertos (Fase 1C, C14
                       mensagem: 'Venda de teste lançada por engano',
                       lojaNome: 'Loja 1 - Ice Beer Hermes',
                       terminalId: 't1',
+                      valeId: null,
+                      vendaId: null,
                       criadoEm: '2026-10-30T14:00:00.000Z',
                     },
                     {
@@ -407,6 +409,8 @@ describe('Dashboard: alertas críticos e caixas esquecidos abertos (Fase 1C, C14
                       mensagem: null,
                       lojaNome: null,
                       terminalId: null,
+                      valeId: null,
+                      vendaId: null,
                       criadoEm: '2026-10-30T13:00:00.000Z',
                     },
                   ],
@@ -449,6 +453,62 @@ describe('Dashboard: alertas críticos e caixas esquecidos abertos (Fase 1C, C14
     ).toHaveAttribute('href', '/financeiro/fechamentos-caixa/s1');
     expect(sessoes).toHaveTextContent('aberto há 52 h');
     expect(sessoes).toHaveTextContent('MARIA');
+  });
+
+  it('os críticos de Vendas (F3-B50; D231) levam ao vale e à venda; sem terminais.ver, sem o link dos PDVs', async () => {
+    simularApi(...rotasSessao({ permissoes: ['dashboard.ver', 'vendas.ver'], lojas: LOJAS }), ({ url }) =>
+      url.pathname === '/api/dashboard'
+        ? {
+            corpo: {
+              ...DASHBOARD,
+              alertasCriticos: {
+                total: 2,
+                porTipo: [
+                  { tipo: 'VALE_SALDO_NEGATIVO', quantidade: 1 },
+                  { tipo: 'CANCELAMENTO_DE_VENDA_COM_TROCA', quantidade: 1 },
+                ],
+                recentes: [
+                  {
+                    id: 'a1',
+                    tipo: 'VALE_SALDO_NEGATIVO',
+                    titulo: 'Vale VC010200000015 com saldo negativo',
+                    mensagem: null,
+                    lojaNome: 'Loja 1 - Ice Beer Hermes',
+                    terminalId: null,
+                    valeId: 'v1',
+                    vendaId: null,
+                    criadoEm: '2026-12-20T14:00:00.000Z',
+                  },
+                  {
+                    id: 'a2',
+                    tipo: 'CANCELAMENTO_DE_VENDA_COM_TROCA',
+                    titulo: 'Venda L01-C02-000123 trocada e cancelada no caixa',
+                    mensagem: null,
+                    lojaNome: 'Loja 1 - Ice Beer Hermes',
+                    terminalId: null,
+                    valeId: null,
+                    vendaId: 'vd1',
+                    criadoEm: '2026-12-20T13:00:00.000Z',
+                  },
+                ],
+              },
+              sessoesAntigas: null,
+            } satisfies DadosDashboard,
+          }
+        : undefined,
+    );
+    renderizarComSessao(<Dashboard />, '/');
+    const alertas = await screen.findByRole('table', { name: 'Alertas críticos' });
+    expect(screen.getByText('Vale com saldo negativo: 1')).toBeInTheDocument();
+    expect(screen.getByText('Venda trocada cancelada no caixa: 1')).toBeInTheDocument();
+    expect(
+      within(alertas).getByRole('link', { name: 'Vale VC010200000015 com saldo negativo' }),
+    ).toHaveAttribute('href', '/vendas/vales/v1');
+    expect(
+      within(alertas).getByRole('link', { name: 'Venda L01-C02-000123 trocada e cancelada no caixa' }),
+    ).toHaveAttribute('href', '/vendas/vd1');
+    expect(screen.getByRole('link', { name: 'Vales' })).toHaveAttribute('href', '/vendas/vales');
+    expect(screen.queryByRole('link', { name: 'PDVs / Terminais' })).not.toBeInTheDocument();
   });
 });
 

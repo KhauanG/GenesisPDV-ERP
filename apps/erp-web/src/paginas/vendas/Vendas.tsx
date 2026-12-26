@@ -39,7 +39,9 @@ import { Historico } from '../../componentes/FormularioEntidade';
 import { formatarDecimal } from '../../componentes/grade/decimal';
 import { Listagem, type ConfigListagem, type FiltroListagem } from '../../componentes/listagem/Listagem';
 import { formatarData, formatarDataHora, formatarInteiro } from '../../util/formato';
+import { ListaAlertasVendas } from './AlertasVendas';
 import { ModalCancelarVenda } from './CancelarVenda';
+import { CartaoTroca } from './Trocas';
 import {
   Bloco,
   Campo,
@@ -243,7 +245,9 @@ const qtd = (v: string) => formatarDecimal(Number(v), 3);
  * Venda (ERP 15.4.2): abas Dados gerais (cabeçalho, cliente e itens), Financeiro (pagamentos, totais e o lucro com
  * `vendas.ver_lucro`), Documento fiscal (vazio até a fase fiscal) e Histórico. Desde o F3-B11, o botão "Cancelar venda"
  * (`vendas.cancelar`, na venda do caixa finalizada) abre o modal do cancelamento pelo ERP (`CancelarVenda.tsx`); a
- * venda cancelada no ERP mostra a forma de devolução registrada. Devolução e emitir NF-e ainda não aparecem.
+ * venda cancelada no ERP mostra a forma de devolução registrada. Desde o F3-B50, os alertas da venda (o crítico da venda
+ * trocada cancelada no caixa) com o "Ciente" e o bloco "Trocas" (as trocas em que ela é a origem ou a venda nova, com os
+ * itens, o vale e os avisos da troca). Emitir NF-e ainda não aparece.
  */
 export function DetalheVenda() {
   const { id, aba } = useParams();
@@ -304,6 +308,7 @@ export function DetalheVenda() {
           )}
         </Alert>
       )}
+      <ListaAlertasVendas alertas={v.alertas} base="/vendas" invalidar={[['venda', v.id]]} />
       {!v.relogioConfiavel && (
         <Alert color="yellow" icon={<IconAlertTriangle size={18} />}>
           O relógio do caixa não estava confiável quando a venda foi feita: data e hora podem estar erradas.
@@ -425,6 +430,16 @@ export function DetalheVenda() {
                 </Table.Tbody>
               </Table>
             </Table.ScrollContainer>
+            {v.trocas.length > 0 && (
+              <Stack gap="xs" data-testid="trocas-da-venda">
+                <Text fw={600} size="sm">
+                  Trocas ({v.trocas.length})
+                </Text>
+                {v.trocas.map((t) => (
+                  <CartaoTroca key={t.id} troca={t} vendaAtualId={v.id} invalidar={[['venda', v.id]]} />
+                ))}
+              </Stack>
+            )}
           </Stack>
         </Tabs.Panel>
         <Tabs.Panel value="financeiro" pt="md">

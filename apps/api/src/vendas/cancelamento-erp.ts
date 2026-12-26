@@ -17,9 +17,11 @@
  *   `sync/handlers/cancelamento.ts`); o caixa abaixo de `VERSAO_PDV_LE_STATUS_VENDA` só informa (ele não lê a
  *   projeção e continua mostrando a venda como finalizada);
  * - **forma de devolução** (D113): a venda de caixa fechado com valor a devolver pede como o cliente foi
- *   reembolsado (dinheiro do cofre, estorno no cartão ou PIX; o vale só com os vales, F3-B50). O valor pago em vale
+ *   reembolsado (dinheiro do cofre, estorno no cartão ou PIX, ou o vale-compra emitido aqui mesmo, F3-B50/D230, só com
+ *   a v3 do `venda.finalizada` anunciada: `emitirValeDoCancelamento`, `vales-erp.ts`). O valor pago em vale
  *   da venda v3 volta ao vale (F3-B42; D215: `estornarValesDaVenda`, o `estorno_utilizacao` de cada pagamento), e a
- *   forma vale só para o resto (`valorADevolver` = total − `valorVale`): a venda paga só com vale não pede forma. Até a
+ *   forma vale só para o resto (`valorADevolver` = total − `valorVale`): a venda paga só com vale não pede forma. O
+ *   pago com um vale **já cancelado** (F3-B50) não volta a ele: entra no resto (`valorValeCancelado`). Até a
  *   Fase 4 a forma só fica na auditoria (`pendente_fase_4`, com o valor a devolver; `valor_volta_ao_vale` e
  *   `valor_a_devolver` ao lado): nenhum movimento de caixa (a sessão já fechou e foi conferida pelo que o caixa
  *   mandou, F3-B9), nenhuma conta corrente;
@@ -39,6 +41,7 @@ import {
   FORMAS_DEVOLUCAO_CANCELAMENTO,
   FORMAS_DEVOLUCAO_DISPONIVEIS,
   ROTULOS_FORMA_DEVOLUCAO_CANCELAMENTO,
+  type ValeEmitidoErp,
   statusConexao,
   VERSAO_PDV_LE_STATUS_VENDA,
   type AvisoCancelamentoVenda,
@@ -57,6 +60,13 @@ import { estornarValesDaVenda, versaoDaVendaSql } from '../sync/handlers/vales.j
 import { registrarStatusPdv } from '../sync/status-pdv.js';
 import { compararVersoes } from '../sync/versoes-app.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
+import {
+  clienteDaVenda,
+  emitirValeDoCancelamento,
+  parametrosValeLoja,
+  valeExigeCliente,
+  valeNoErpDisponivel,
+} from './vales-erp.js';
 import {
   estornarEstoqueDaVenda,
   lerDevolveVazios,
@@ -92,8 +102,15 @@ export interface VendaParaCancelar {
   /**
    * O que volta ao vale (F3-B42; D215): os pagamentos aprovados em vale da venda que nasceu na v3 (os que baixaram o
    * vale, ou que baixarão quando ele chegar) e que ainda não têm estorno. A v1 e a v2 não baixaram vale: ficam no resto.
+   * Sem os do vale **já cancelado** (`valorValeCancelado`).
    */
   valorVale: string;
+  /**
+   * Os mesmos pagamentos, mas de vale já cancelado (F3-B50; README › decisão 274): o valor não volta a um vale que
+   * nenhum caixa aceita e que não se cancela de novo (ficaria parado, sem alerta); fica no resto a devolver
+   * (`valorADevolver` = total − `valorVale`), com a forma de devolução ou o vale novo.
+   */
+  valorValeCancelado: string;
 }
 
 /** Um terminal que importa ao cancelamento: o de origem (se não revogado) e o ativo do caixa da venda. */
@@ -119,13 +136,18 @@ export async function lerVendaParaCancelar(
   const { rows } = await db.execute<Record<string, unknown>>(sql`
     select v.id, v.numero_exibicao, v.loja_id, v.caixa_id, v.numero_caixa, v.terminal_id, v.sessao_caixa_id,
            s.status as sessao_status, v.status, v.status_fiscal, v.cancelamento_origem, v.total::text as total,
-           (select coalesce(sum(pv.valor), 0)::numeric(15,2)::text from pagamentos_venda pv
-             where pv.venda_id = v.id and pv.status = 'aprovado' and pv.tipo_forma = 'vale'
-               and pv.vale_id is not null and pv.excluido_em is null
-               and ${versaoDaVendaSql(sql.raw('v'))} >= 3
-               and not exists (select 1 from movimentos_vale mv
-                                where mv.pagamento_venda_id = pv.id and mv.tipo = 'estorno_utilizacao')) as valor_vale
+           pg.valor_vale, pg.valor_vale_cancelado
       from vendas v left join sessoes_caixa s on s.id = v.sessao_caixa_id
+      cross join lateral (
+        select coalesce(sum(pv.valor) filter (where vl.cancelado_em is null), 0)::numeric(15,2)::text as valor_vale,
+               coalesce(sum(pv.valor) filter (where vl.cancelado_em is not null), 0)::numeric(15,2)::text
+                 as valor_vale_cancelado
+          from pagamentos_venda pv left join vales vl on vl.id = pv.vale_id
+         where pv.venda_id = v.id and pv.status = 'aprovado' and pv.tipo_forma = 'vale'
+           and pv.vale_id is not null and pv.excluido_em is null
+           and ${versaoDaVendaSql(sql.raw('v'))} >= 3
+           and not exists (select 1 from movimentos_vale mv
+                            where mv.pagamento_venda_id = pv.id and mv.tipo = 'estorno_utilizacao')) pg
      where v.id = ${vendaId} and v.status <> 'rascunho'
      ${travar ? sql`for update of v` : sql``}`);
   const r = rows[0];
@@ -144,6 +166,7 @@ export async function lerVendaParaCancelar(
     cancelamentoOrigem: (r.cancelamento_origem as string | null) ?? null,
     total: r.total as string,
     valorVale: r.valor_vale as string,
+    valorValeCancelado: r.valor_vale_cancelado as string,
   };
 }
 
@@ -346,17 +369,40 @@ export async function previaCancelamento(
   const devolveVazios = await lerDevolveVazios(db, v.lojaId);
   const recolher = await cascosARecolher(db, v.id);
   const bloqueio = bloqueioCancelamento(v, terminais, devolvidos.size > 0, naFila);
+  const exige = bloqueio === null && exigeFormaDevolucao(v);
+  // F3-B50 (D230): o vale entra na lista só com a v3 anunciada; o resumo do vale só quando a venda pede a forma.
+  const comVale = valeNoErpDisponivel();
+  let vale: PreviaCancelamentoVenda['vale'] = null;
+  if (comVale && exige) {
+    const params = await parametrosValeLoja(db, v.lojaId);
+    const cliente = await clienteDaVenda(db, v.id);
+    vale = {
+      validadeDias: params.validadeDias,
+      exigeClienteAcima: params.exigeClienteAcima,
+      exigeCliente: valeExigeCliente(valorADevolver(v), params.exigeClienteAcima),
+      exigeConferencia: params.exigeConferencia,
+      clienteId: cliente?.id ?? null,
+      clienteNome: cliente?.nome ?? null,
+    };
+  }
   return {
     podeCancelar: bloqueio === null,
     bloqueio,
-    exigeFormaDevolucao: bloqueio === null && exigeFormaDevolucao(v),
-    formasDevolucao: [...FORMAS_DEVOLUCAO_DISPONIVEIS],
+    exigeFormaDevolucao: exige,
+    formasDevolucao: formasDevolucaoDisponiveis(comVale),
     valorVoltaAoVale: v.valorVale,
     valorADevolver: valorADevolver(v),
+    valorValeCancelado: v.valorValeCancelado,
     devolveVazios,
     cascosARecolher: recolher,
     avisos: bloqueio === null ? avisosCancelamento(terminais) : [],
+    vale,
   };
+}
+
+/** As formas que a gravação aceita agora: as de sempre e o vale com a v3 anunciada (D230). */
+export function formasDevolucaoDisponiveis(comVale = valeNoErpDisponivel()): FormaDevolucaoCancelamento[] {
+  return comVale ? [...FORMAS_DEVOLUCAO_DISPONIVEIS, 'vale'] : [...FORMAS_DEVOLUCAO_DISPONIVEIS];
 }
 
 /** O erro do bloqueio: a já cancelada é conflito (409); as demais, regra de negócio (422). */
@@ -374,10 +420,13 @@ function formaDaDevolucao(v: VendaParaCancelar, forma: FormaDevolucaoCancelament
     throw new ErroApi('VALIDACAO', 'Informe como a devolução ao cliente foi feita.', {
       campos: { formaDevolucao: ['Escolha a forma de devolução ao cliente'] },
     });
-  if (!FORMAS_DEVOLUCAO_DISPONIVEIS.includes(forma))
-    throw new ErroApi('VALIDACAO', 'O vale compra entra com os vales: escolha outra forma de devolução.', {
-      campos: { formaDevolucao: ['O vale compra ainda não está disponível'] },
-    });
+  if (!formasDevolucaoDisponiveis().includes(forma))
+    throw new ErroApi(
+      'VALIDACAO',
+      'O vale-compra só fica disponível quando os caixas aceitarem vale (a atualização do PDV com os vales): ' +
+        'escolha outra forma de devolução.',
+      { campos: { formaDevolucao: ['O vale-compra ainda não está disponível'] } },
+    );
   return forma;
 }
 
@@ -386,6 +435,8 @@ export interface CancelamentoErpGravado {
   vendaId: string;
   movimentos: number;
   compensacoes: number;
+  /** O vale emitido na devolução em vale (D230), com os 4 dígitos que só esta resposta leva. */
+  valeEmitido: ValeEmitidoErp | null;
 }
 
 /**
@@ -420,13 +471,18 @@ export async function cancelarVendaPeloErp(
 
   const canceladaEm = new Date();
   // F3-B42 (SYNC 10.4; D215): o valor pago em vale volta ao vale, com os vales travados antes das outras escritas. O
-  // mesmo critério da baixa e do `valor_vale` da prévia: a forma vale com o `vale_id`.
-  const { rows: pagamentosDaVenda } = await tx.execute<{ id: string }>(sql`
-    select id from pagamentos_venda where venda_id = ${v.id} and tipo_forma = 'vale' and vale_id is not null`);
+  // mesmo critério da baixa e do `valor_vale` da prévia: a forma vale com o `vale_id`. O vale já cancelado (F3-B50)
+  // não recebe o estorno: a parte dele está no `valorADevolver` (o cancelamento do vale e este pegam a 7300001, então
+  // o vale não muda de situação entre a leitura da venda e aqui). O `VALE_DESCONHECIDO` fecha para todos.
+  const { rows: pagamentosDaVenda } = await tx.execute<{ id: string; vale_cancelado: boolean }>(sql`
+    select pv.id, coalesce(vl.cancelado_em is not null, false) as vale_cancelado
+      from pagamentos_venda pv left join vales vl on vl.id = pv.vale_id
+     where pv.venda_id = ${v.id} and pv.tipo_forma = 'vale' and pv.vale_id is not null`);
   const vales = await estornarValesDaVenda(
     tx,
-    pagamentosDaVenda.map((pg) => pg.id),
+    pagamentosDaVenda.filter((pg) => !pg.vale_cancelado).map((pg) => pg.id),
     { ocorridoEm: canceladaEm, usuarioId: sessao.usuarioId, terminalId: null, eventoId: null },
+    pagamentosDaVenda.map((pg) => pg.id),
   );
   const aDevolver = valorADevolver(v);
   const devolveVazios = await lerDevolveVazios(tx, v.lojaId);
@@ -462,6 +518,18 @@ export async function cancelarVendaPeloErp(
     returning id, descricao_forma, tipo_forma, valor::text as valor`);
   // A projeção desce ao caixa da venda (SYNC 16.3): a 7300001 já está presa desde o início da transação.
   await registrarStatusPdv(tx, v.id, 'nuvem');
+  // F3-B50 (D230): a devolução em vale emite o vale-compra do resto na mesma transação (o vale desce aos caixas).
+  const valeEmitido =
+    forma === 'vale'
+      ? await emitirValeDoCancelamento(
+          tx,
+          deps,
+          sessao,
+          { id: v.id, numeroExibicao: v.numeroExibicao, lojaId: v.lojaId },
+          aDevolver,
+          dados.clienteValeId,
+        )
+      : null;
   const devolucao = forma ? ROTULOS_FORMA_DEVOLUCAO_CANCELAMENTO[forma] : null;
   await deps.auditoria.registrar(tx, deps.origem, {
     acao: 'cancelar',
@@ -472,7 +540,9 @@ export async function cancelarVendaPeloErp(
     descricao:
       `Venda ${v.numeroExibicao} de ${reais(v.total)} do ${caixaTexto(v.numeroCaixa)} cancelada no ERP` +
       `${dec(v.valorVale).gt(0) ? `, ${reais(v.valorVale)} voltam ao vale` : ''}` +
-      `${devolucao ? `, devolução ao cliente${dec(v.valorVale).gt(0) ? ` de ${reais(aDevolver)}` : ''}: ${devolucao}` : ''}` +
+      `${dec(v.valorValeCancelado).gt(0) ? `, ${reais(v.valorValeCancelado)} pagos com vale já cancelado entram na devolução` : ''}` +
+      `${devolucao ? `, devolução ao cliente${dec(v.valorVale).gt(0) || dec(v.valorValeCancelado).gt(0) ? ` de ${reais(aDevolver)}` : ''}: ${devolucao}` : ''}` +
+      `${valeEmitido ? ` ${valeEmitido.codigo}` : ''}` +
       `: ${dados.motivo}`,
     antes: { status: v.status },
     depois: {
@@ -484,7 +554,11 @@ export async function cancelarVendaPeloErp(
       // cliente recebeu o total e também o vale).
       valor_volta_ao_vale: v.valorVale,
       valor_a_devolver: aDevolver,
+      // F3-B50: a parte paga com vale já cancelado, que não voltou a ele e está no valor a devolver.
+      ...(dec(v.valorValeCancelado).gt(0) ? { valor_vale_cancelado: v.valorValeCancelado } : {}),
       ...(vales.estornados ? { vales_estornados: vales.estornados } : {}),
+      // O vale da devolução (D230): o id e o código, nunca os dígitos de conferência.
+      ...(valeEmitido ? { vale_emitido: { vale_id: valeEmitido.id, codigo: valeEmitido.codigo } } : {}),
       ...(vales.pendentesFechados ? { vales_pendentes_fechados: vales.pendentesFechados } : {}),
       devolve_vazios: devolveVazios,
       movimentos_estoque: doc.movimentos.length,
@@ -505,7 +579,12 @@ export async function cancelarVendaPeloErp(
       },
     },
   });
-  return { vendaId: v.id, movimentos: doc.movimentos.length, compensacoes: doc.compensacoes.length };
+  return {
+    vendaId: v.id,
+    movimentos: doc.movimentos.length,
+    compensacoes: doc.compensacoes.length,
+    valeEmitido,
+  };
 }
 
 /** A forma de devolução gravada na auditoria do cancelamento pelo ERP (para o detalhe da venda), ou `null`. */

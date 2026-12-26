@@ -1,6 +1,7 @@
 import { Controller, Get, Inject, Query } from '@nestjs/common';
 import {
   ALERTA_EVENTO_COM_ERRO,
+  ALERTAS_PAINEL_VENDAS,
   ALERTA_EVENTO_DESCARTADO,
   ALERTA_EVENTO_DIVERGENTE,
   ALERTA_LACUNA_DECLARADA,
@@ -30,6 +31,7 @@ import type { Servicos } from '../servicos.js';
 import { terminalDoAlerta } from '../terminais/fila-decisao.js';
 import { ALERTA_EVENTOS_NAO_RESOLVIDOS, ALERTA_FORCA_BRUTA } from '../terminais/revogacao.js';
 import { condicoesLoja, diaOperacionalAtual, lojaVisivel } from '../vendas/consultas.js';
+import { lojaEmissaoDoAlertaSql } from '../vendas/vales-erp.js';
 
 const FUSO = 'America/Sao_Paulo';
 const HORAS_ALERTA_SESSAO = 'pdv.horas_alerta_sessao';
@@ -51,6 +53,14 @@ const TIPOS_ALERTA_PAINEL = [
   // C16 (SYNC 12.4): o desvio do relógio acima de 5 min, no detalhe do terminal; fecha sozinho com o desvio normal.
   ALERTA_RELOGIO_DESVIO,
 ] as const;
+
+/**
+ * Os críticos de Vendas no painel (F3-B50; D231): o vale com saldo negativo, o vale cancelado ou vencido usado e a
+ * venda já trocada cancelada inteira no caixa, para quem tem `vendas.ver`, com o link ao vale ou à venda (o "Ciente"
+ * fica lá). A chave do cache separa quem vê estes dos que veem os dos terminais.
+ */
+const TIPOS_ALERTA_PAINEL_VENDAS: readonly string[] = ALERTAS_PAINEL_VENDAS;
+const TIPOS_ALERTA_PAINEL_TERMINAIS: readonly string[] = TIPOS_ALERTA_PAINEL;
 
 const diasNoMes = (mes: string) => {
   const [a, m] = mes.split('-').map(Number);
@@ -78,7 +88,8 @@ const diasNoMes = (mes: string) => {
  * `TIPOS_ALERTA_PAINEL`, todos do PDV e dos terminais e com o terminal para o link (`terminalDoAlerta`), das lojas
  * filtradas e os sem loja (força bruta na ativação), e as **sessões de caixa abertas há mais de
  * `pdv.horas_alerta_sessao`** (com `fechamentos_caixa.ver`; ERP 14.9). Os dois seguem a loja do filtro com a de treino
- * junto, como os PDVs, e trazem o total mais os 10 primeiros.
+ * junto, como os PDVs, e trazem o total mais os 10 primeiros. Desde o F3-B50 (D231), o painel traz também os críticos
+ * de Vendas (`TIPOS_ALERTA_PAINEL_VENDAS`, com `vendas.ver`), com o link ao vale ou à venda.
  */
 @Controller('dashboard')
 export class DashboardController {
@@ -95,6 +106,7 @@ export class DashboardController {
     const mes = q.mes ?? (await this.mesOperacional());
     const verFinanceiro = sessao.permissoes.has('dashboard.ver_financeiro');
     const verPdvs = sessao.permissoes.has('terminais.ver');
+    const verVendas = sessao.permissoes.has('vendas.ver');
     const verEstoque = sessao.permissoes.has('estoque_saldos.ver');
     const verSessoes = sessao.permissoes.has('fechamentos_caixa.ver');
     const chave = [
@@ -106,6 +118,7 @@ export class DashboardController {
       sessao.estoques === null ? '*' : [...sessao.estoques].sort().join(','),
       verFinanceiro,
       verPdvs,
+      verVendas,
       verEstoque,
       verSessoes,
     ].join('|');
@@ -129,15 +142,30 @@ export class DashboardController {
     const anterior = sql`(${diaMes} - interval '1 month')::date`;
     const inicio = sql`(${`${mes}-01`}::date)::timestamp at time zone ${FUSO}`;
     const fim = sql`((${`${mes}-01`}::date + interval '1 month')::timestamp) at time zone ${FUSO}`;
-    // Alertas: os da loja do filtro (ou das permitidas) e os da empresa, sem loja.
+    // Alertas: os da loja do filtro (ou das permitidas) e os da empresa, sem loja. O alerta de vale vale também pela
+    // loja de emissão do vale (README da API › decisão 274): o `VALE_INVALIDO_UTILIZADO` fica na loja do caixa que usou
+    // o vale, e quem tem a loja de emissão também precisa vê-lo (o detalhe do vale abre para as duas).
     const alertasFiltro: SQL[] = [];
-    if (q.lojaId) alertasFiltro.push(sql`(a.loja_id is null or a.loja_id = ${q.lojaId})`);
+    if (q.lojaId)
+      alertasFiltro.push(
+        sql`(a.loja_id is null or a.loja_id = ${q.lojaId} or ${lojaEmissaoDoAlertaSql} = ${q.lojaId})`,
+      );
     const alertaVisivel = lojaVisivel(sessao, sql`a.loja_id`);
-    if (alertaVisivel) alertasFiltro.push(sql`(a.loja_id is null or ${alertaVisivel})`);
+    if (alertaVisivel)
+      alertasFiltro.push(
+        sql`(a.loja_id is null or ${alertaVisivel} or ${lojaVisivel(sessao, lojaEmissaoDoAlertaSql)})`,
+      );
+    // Os tipos do painel pelo que o usuário enxerga (D231): os dos terminais com `terminais.ver`, os de Vendas com
+    // `vendas.ver`; sem nenhum dos dois, o painel é `null`.
+    const tiposPainel = [
+      ...(verPdvs ? TIPOS_ALERTA_PAINEL_TERMINAIS : []),
+      ...(verVendas ? TIPOS_ALERTA_PAINEL_VENDAS : []),
+    ];
+    const verAlertas = tiposPainel.length > 0;
     const ondeAlertas = sql.join(
       [
         sql`a.severidade = 'critico'`,
-        sql`a.tipo = any(${`{${TIPOS_ALERTA_PAINEL.join(',')}}`}::text[])`,
+        sql`a.tipo = any(${`{${(tiposPainel.length ? tiposPainel : ['-']).join(',')}}`}::text[])`,
         sql`a.resolvido_em is null`,
         sql`a.excluido_em is null`,
         ...alertasFiltro,
@@ -231,7 +259,7 @@ export class DashboardController {
                order by coalesce(sum(s.quantidade), 0) - pl.estoque_minimo, p.nome
                limit 10`)
           : null,
-        verPdvs
+        verAlertas
           ? db.execute<{
               id: string;
               tipo: string;
@@ -239,16 +267,23 @@ export class DashboardController {
               mensagem: string | null;
               loja_nome: string | null;
               terminal_id: string | null;
+              vale_id: string | null;
+              venda_id: string | null;
               criado_em: Date | string;
             }>(sql`
               select a.id, a.tipo, a.titulo, a.mensagem, l.nome as loja_nome, a.criado_em,
-                     ${terminalDoAlerta({ entidade: sql`a.entidade`, registroId: sql`a.registro_id`, dados: sql`a.dados` })} as terminal_id
+                     case when a.entidade = 'vales' then a.registro_id end as vale_id,
+                     case when a.entidade = 'vendas' and a.tipo = any(${`{${TIPOS_ALERTA_PAINEL_VENDAS.join(',')}}`}::text[])
+                          then a.registro_id end as venda_id,
+                     case when a.tipo = any(${`{${TIPOS_ALERTA_PAINEL_TERMINAIS.join(',')}}`}::text[])
+                          then ${terminalDoAlerta({ entidade: sql`a.entidade`, registroId: sql`a.registro_id`, dados: sql`a.dados` })}
+                     end as terminal_id
                 from alertas a left join lojas l on l.id = a.loja_id
                where ${ondeAlertas}
                order by a.criado_em desc, a.id desc
                limit ${MAXIMO_ITENS_PAINEL_DASHBOARD}`)
           : null,
-        verPdvs
+        verAlertas
           ? db.execute<{ tipo: string; quantidade: number }>(sql`
               select a.tipo, count(*)::int as quantidade from alertas a
                where ${ondeAlertas}
@@ -337,6 +372,8 @@ export class DashboardController {
                   mensagem: a.mensagem,
                   lojaNome: a.loja_nome,
                   terminalId: a.terminal_id,
+                  valeId: a.vale_id,
+                  vendaId: a.venda_id,
                   criadoEm: new Date(a.criado_em).toISOString(),
                 })),
               }

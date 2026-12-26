@@ -191,6 +191,7 @@ describe('cancelar venda pelo ERP (F3-B11; D112, D113)', () => {
       motivo: 'Venda registrada com erro',
       formaDevolucao: null,
       confirmarAvisos: false,
+      clienteValeId: null,
     });
     for (const motivo of ['curto demais', `   ${'x'.repeat(14)}   `, 'x'.repeat(256), undefined])
       expect(cancelarVendaSchema.safeParse({ motivo }).success, String(motivo)).toBe(false);
@@ -210,7 +211,7 @@ describe('cancelar venda pelo ERP (F3-B11; D112, D113)', () => {
     ).toBe(false);
   });
 
-  it('o vale existe no contrato, mas só passa a valer com os vales (F3-B50)', () => {
+  it('o vale existe no contrato, mas fica fora das formas fixas: entra na prévia só com a v3 do venda.finalizada anunciada (F3-B50, D230)', () => {
     expect(FORMAS_DEVOLUCAO_CANCELAMENTO).toContain('vale');
     expect(FORMAS_DEVOLUCAO_DISPONIVEIS).not.toContain('vale');
     expect(FORMAS_DEVOLUCAO_DISPONIVEIS.every((f) => FORMAS_DEVOLUCAO_CANCELAMENTO.includes(f))).toBe(true);

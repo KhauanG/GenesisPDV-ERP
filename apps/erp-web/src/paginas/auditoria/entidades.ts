@@ -37,6 +37,9 @@ export const FORMULARIOS_AUDITORIA: Readonly<Record<string, { rota: string; perm
   vendas: { rota: '/vendas', permissao: 'vendas.ver' },
   // A trilha da venda gravada pelo caixa (suspensa, recuperada, desconto no total...): o registro é o id da venda.
   venda: { rota: '/vendas', permissao: 'vendas.ver' },
+  // F3-B50: o vale (ERP 15.4.4) e a troca (a página própria, aberta também do bloco "Trocas" da venda).
+  vales: { rota: '/vendas/vales', permissao: 'vendas.ver' },
+  trocas: { rota: '/vendas/trocas', permissao: 'vendas.ver' },
   // O detalhe do fechamento é pela sessão de caixa (15.5).
   sessoes_caixa: { rota: '/financeiro/fechamentos-caixa', permissao: 'fechamentos_caixa.ver' },
 };
