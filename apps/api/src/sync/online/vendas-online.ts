@@ -7,7 +7,9 @@
  *   404 com `detalhes.venda_id` (o 404 sem ele é a rota que a API antiga não tem). Nenhum dado de cliente;
  * - `GET /sync/consultas/vendas/busca`: a venda para a troca **na empresa toda** (F3-Q23: a troca de uma venda de
  *   outra loja), pelo cupom de troca, pela loja + caixa + número (o número só é único por loja e caixa, D223) ou pelo
- *   CPF/CNPJ do cliente. Só os campos da troca, sem custo.
+ *   CPF/CNPJ do cliente. Só os campos da troca, sem custo. Pelo cupom ou pelo número, a venda de **outra loja** sai sem
+ *   o cliente (`cliente_id` e `cpf_cnpj_nota` nulos): sem isso, o número sequencial deixaria varrer o histórico de
+ *   compras dos clientes das outras lojas sem os limites da busca por cliente (revisão de segurança do PR-25).
  *
  * **Limites de privacidade** da busca por cliente (LGPD): só as vendas dentro de `pdv.dias_validade_cupom_troca` da loja
  * do terminal (o dia da venda conta inteiro: um dia a mais na janela), no máximo `MAXIMO_VENDAS_BUSCA_CLIENTE`, o
@@ -147,7 +149,19 @@ export class VendasOnline {
          where l.codigo = ${loja} and v.numero_caixa = ${caixa} and v.numero = ${numero}
            and v.status in ${STATUS_NA_NUVEM} and v.excluido_em is null
          limit 1`);
-      return { agora_servidor: new Date().toISOString(), vendas: await comItens(db, rows), truncado: false };
+      // A venda de outra loja sai sem o cliente (`cliente_id` e `cpf_cnpj_nota` nulos): o número é sequencial por loja e
+      // caixa e esta busca não tem a janela, o limite nem a auditoria da busca por cliente, então devolver o cliente
+      // aqui deixaria um caixa varrer o histórico de compras dos clientes de todas as lojas. A troca só precisa dos
+      // itens, e o cliente de outra loja se informa de novo no caixa. A da própria loja segue com o cliente (o espelho
+      // do caixa já tem os clientes da loja). Revisão de segurança do PR-25 (D63); README da API › decisão 271.
+      const semClienteDeOutraLoja = rows.map((v) =>
+        v.loja_id === terminal.lojaId ? v : { ...v, cliente_id: null, cpf_cnpj_nota: null },
+      );
+      return {
+        agora_servidor: new Date().toISOString(),
+        vendas: await comItens(db, semClienteDeOutraLoja),
+        truncado: false,
+      };
     });
   }
 

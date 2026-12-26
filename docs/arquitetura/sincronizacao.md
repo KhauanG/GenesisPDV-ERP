@@ -4763,7 +4763,9 @@ são do cliente e recusá-los criaria perda). A recusa vale só para pull/heartb
   `pdv.dias_validade_cupom_troca` da loja do terminal, no máximo 20 vendas, o documento mascarado na resposta
   (`***.456.789-**`), 10 buscas por minuto por terminal e a auditoria `consulta_cliente` (o documento mascarado e o
   operador informado pelo caixa, só como registro); o cliente excluído não religa o histórico pelo documento. O estado
-  da venda (`GET /sync/consultas/vendas/{id}/estado`) não leva dado de cliente.
+  da venda (`GET /sync/consultas/vendas/{id}/estado`) não leva dado de cliente. Pelo cupom de troca ou pelo número
+  (loja + caixa + número), a venda de outra loja sai sem o cliente (`cliente_id` e `cpf_cnpj_nota` nulos): o número é
+  sequencial e não pode servir de atalho para o histórico de compras dos clientes das outras lojas.
 
 ---
 

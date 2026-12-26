@@ -26,6 +26,7 @@ import { readFileSync } from 'node:fs';
 import {
   CONTRATOS_EVENTOS,
   jcs,
+  mascararDocumento,
   montarCodigoVale,
   montarCupomTroca,
   respostaBuscaVendasSchema,
@@ -1022,6 +1023,36 @@ describe('estado da venda e busca para a troca (F3-B45; D143 item 6, D222, D223,
       .query({ loja: 2, caixa: p2.numero, numero: v.numero })
       .set(cabecalhos(balcao.token));
     expect(porNumero.body.vendas.map((x: { id: string }) => x.id)).toEqual([v.id]);
+    // A venda de outra loja sai sem o cliente (revisão de segurança do PR-25); a da própria loja, com ele.
+    const cpf = '98765432100';
+    const [{ id: cliente }] = (await consultar<{ id: string }>(
+      emp.nomeBanco,
+      "insert into pessoas (nome, tipo, cpf_cnpj) values ('Cliente de outra loja', 'PF', $1) returning id",
+      [cpf],
+    )) as [{ id: string }];
+    const comCliente = await vendaGravada(p2, '12.00', { cpf, clienteId: cliente });
+    for (const query of [
+      { loja: 2, caixa: p2.numero, numero: comCliente.numero },
+      { codigo_ct: montarCupomTroca(2, p2.numero, comCliente.numero) },
+    ]) {
+      const deOutra = await amb
+        .http()
+        .get('/sync/consultas/vendas/busca')
+        .query(query)
+        .set(cabecalhos(balcao.token));
+      expect(deOutra.status, JSON.stringify(deOutra.body)).toBe(200);
+      expect(deOutra.body.vendas).toMatchObject([
+        { id: comCliente.id, cliente_id: null, cpf_cnpj_nota: null },
+      ]);
+      const daPropria = await amb
+        .http()
+        .get('/sync/consultas/vendas/busca')
+        .query(query)
+        .set(cabecalhos(p2.token));
+      expect(daPropria.body.vendas).toMatchObject([
+        { id: comCliente.id, cliente_id: cliente, cpf_cnpj_nota: mascararDocumento(cpf) },
+      ]);
+    }
     const semLoja = await amb
       .http()
       .get('/sync/consultas/vendas/busca')

@@ -9879,7 +9879,10 @@ pela recomendação, aval do dono de 24/12/2026).
        `loja` + `caixa` + `numero` (o `numero` sem os dois é 400: só é único por loja e caixa), ou `cpf` (CPF ou CNPJ,
        com o DV). Só os campos da troca (o item com o vendido, o devolvido, o líquido, o lote, o kit e o casco; nenhum
        custo), o cliente só pelo id e o `cpf_cnpj_nota` mascarado. Pelo cupom ou pelo número, no máximo uma venda, sem
-       janela (a troca fora do prazo é liberada no caixa, F3-Q17).
+       janela (a troca fora do prazo é liberada no caixa, F3-Q17), e a venda de **outra loja** sai **sem o cliente**
+       (`cliente_id` e `cpf_cnpj_nota` nulos; revisão de segurança do PR-25, D63): o número é sequencial por loja e caixa,
+       e sem isso um caixa varreria o histórico de compras dos clientes das outras lojas sem a janela, o limite e a
+       auditoria da busca por cliente. A troca só precisa dos itens; o cliente de outra loja se informa de novo.
      - **Limites de privacidade da busca por cliente** (SYNC 20.7): só as vendas dentro de
        `pdv.dias_validade_cupom_troca` da loja do terminal (um dia a mais na janela, porque o dia da venda conta
        inteiro), no máximo 20 (`MAXIMO_VENDAS_BUSCA_CLIENTE`; `truncado` diz que havia mais), o documento mascarado na
