@@ -236,6 +236,12 @@ public static class ChavesConfiguracao
 
     public const int DiasValidadeCupomTrocaPadrao = 30;
 
+    /// <summary>
+    /// "Imprime cupom de troca" (PDV 19.3; D95 = F3-Q24 (A), padrão desligada; F3-B49): ligada, o cupom de troca sai depois do
+    /// cupom de toda venda; desligada, só a pedido (Ctrl+Shift+T logo após a venda ou na gestão de vendas).
+    /// </summary>
+    public const string ImprimeCupomTroca = "pdv.imprime_cupom_troca";
+
     /// <summary>Validade do vale emitido no caixa, em dias (D87 = 90; F3-B47).</summary>
     public const string ValeCompraValidadeDias = "pdv.vale_compra_validade_dias";
 

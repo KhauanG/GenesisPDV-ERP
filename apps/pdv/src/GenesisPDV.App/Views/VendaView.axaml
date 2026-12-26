@@ -1431,7 +1431,8 @@
       </Border>
     </DataTemplate>
 
-    <!-- F12 Gestão de vendas (PDV 22.1; C11b): vendas da sessão, detalhes, reimpressão (22.2) e cancelamento da paga (13.3). -->
+    <!-- F12 Gestão de vendas (PDV 22.1; C11b): vendas da sessão, detalhes, reimpressão (22.2), cancelamento da paga (13.3) e,
+         com a troca anunciada, o cupom de troca da escolhida (19.3; F3-B49). -->
     <DataTemplate DataType="vm:DialogoGestaoVendasViewModel">
       <Border Classes="dialogo" Width="820" x:Name="DialogoGestaoVendas">
         <Border.KeyBindings>
@@ -1439,6 +1440,7 @@
           <KeyBinding Gesture="Down" Command="{Binding MoverCommand}" CommandParameter="abaixo" />
           <KeyBinding Gesture="Enter" Command="{Binding ConfirmarCommand}" />
           <KeyBinding Gesture="Ctrl+R" Command="{Binding ReimprimirCommand}" />
+          <KeyBinding Gesture="Ctrl+Shift+T" Command="{Binding CupomTrocaCommand}" />
           <KeyBinding Gesture="Ctrl+Delete" Command="{Binding CancelarSelecionadaCommand}" />
           <KeyBinding Gesture="F3" Command="{Binding CaixasAnterioresCommand}" />
           <KeyBinding Gesture="Escape" Command="{Binding CancelarCommand}" />
@@ -1472,6 +1474,8 @@
           <WrapPanel Classes="botoes" HorizontalAlignment="Right">
             <Button Classes="acao" Content="Detalhes [Enter]" Command="{Binding ConfirmarCommand}" x:Name="BotaoDetalhesVenda" />
             <Button Classes="acao" Content="Reimprimir [Ctrl+R]" Command="{Binding ReimprimirCommand}" x:Name="BotaoReimprimirVenda" />
+            <Button Classes="acao" Content="Cupom de troca [Ctrl+Shift+T]" Command="{Binding CupomTrocaCommand}" x:Name="BotaoCupomTrocaVenda"
+                    IsVisible="{Binding CupomTrocaDisponivel}" />
             <Button Classes="acao" Content="Cancelar venda [Ctrl+Del]" Command="{Binding CancelarSelecionadaCommand}" />
             <Button Classes="acao" x:Name="BotaoCaixasAnteriores" Content="Caixas anteriores [F3]" Command="{Binding CaixasAnterioresCommand}" />
             <Button Classes="acao" Content="Fechar [Esc]" Command="{Binding CancelarCommand}" />
@@ -1697,7 +1701,8 @@
 
     <!-- F11 › V (PDV 10.12): devolução avulsa de cascos — a entrada dos vazios (O14) e, com a venda em andamento, o
          desconto nela pelo valor do casco (C11c; F3 alterna o destino). A baixa do comodato (F3-B40) é do cliente da
-         venda ou, com o caixa livre, do cliente buscado no próprio diálogo. -->
+         venda ou, com o caixa livre, do cliente buscado no próprio diálogo; o crédito em vale (F3-B49), só com o caixa
+         livre, usa a mesma busca (o cliente opcional, para o nome no vale). -->
     <DataTemplate DataType="vm:DialogoVasilhamesViewModel">
       <Border Classes="dialogo" Width="600" x:Name="DialogoVasilhames">
         <Border.KeyBindings>
@@ -1720,7 +1725,7 @@
           </ListBox>
           <StackPanel Spacing="4" IsVisible="{Binding BuscaClienteVisivel}">
             <TextBlock Text="Cliente que devolve (nome, CPF/CNPJ ou código)" Classes="rotulo" />
-            <TextBox x:Name="CampoClienteBaixa" Text="{Binding BuscaCliente}" MaxLength="60" AutomationProperties.Name="Cliente da baixa do comodato">
+            <TextBox x:Name="CampoClienteBaixa" Text="{Binding BuscaCliente}" MaxLength="60" AutomationProperties.Name="Cliente que devolve os cascos">
               <TextBox.KeyBindings>
                 <KeyBinding Gesture="Up" Command="{Binding MoverClienteCommand}" CommandParameter="acima" />
                 <KeyBinding Gesture="Down" Command="{Binding MoverClienteCommand}" CommandParameter="abaixo" />

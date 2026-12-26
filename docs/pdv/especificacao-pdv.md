@@ -1805,6 +1805,15 @@ venda do cliente cadastrado com saldo estimado, o `F3` do `F11` › `V` passa po
 comodato**. Com o caixa livre (o cliente veio só devolver os vazios emprestados), o `F3` alterna só a entrada ↔ **baixa
 do comodato** e o diálogo busca o cliente (nome, apelido, CPF/CNPJ ou código, como o F5), sem exigir uma venda. Até o
 saldo do casco, o movimento `baixa_comodato` com a pessoa; o que passar entra à parte, como `entrada`, no mesmo commit.
+Crédito em vale (F3-B49; D86 = F3-Q15 (A); README do PDV › decisão 135): só com o caixa livre e o `vasilhame.movimentado`
+v2 anunciado; o `F3` passa por só a entrada → baixa do comodato (com a chave) → **crédito em vale**. O valor é a
+quantidade × o preço atual do casco (varejo ou promoção vigente), em centavos, com o teto e a liberação da D38
+(`pdv.desconto_cascos_max_sem_supervisor`, padrão R$ 50,00 por operação; sem `pdv.venda.desconto_total`, sempre o
+supervisor); o cliente é opcional (obrigatório acima de `pdv.vale_exige_cliente_acima`). Um commit grava a devolução com
+destino `vale`, o vale-compra local (`manual`, `VC…` da sequência local, validade de `pdv.vale_compra_validade_dias`, os 4
+dígitos com `pdv.vale_exige_conferencia`), a emissão e o `vasilhame.movimentado` v2 com o vale; o vale sai impresso como
+"VALE-COMPRA" (16.11) e entra em `total_vales_emitidos` do fechamento. Com a venda aberta, o `F3` não oferece o vale (o
+desconto na venda continua).
 Fase 1C, C10b (O14 do dono): `F11` › `V` registra a entrada dos vazios — escolhe o casco (produto do tipo
 `vasilhame`, genérico por tamanho) e a quantidade inteira, com o caixa livre; grava `movimentos_vasilhame` destino
 `entrada` e o `vasilhame.movimentado`; não abre a gaveta nem imprime.
@@ -3328,7 +3337,8 @@ estadual, municipal, fonte e chave).
 |---|---|---|
 | DANFE NFC-e | Toda venda em loja NFC-e (seção 18.5) | FISCAL |
 | Comprovantes TEF (via cliente / estabelecimento) | Após o cupom, por transação | PDV-3 |
-| **Cupom de troca** | Se **Imprime cupom de troca** ligado: após o cupom, automático; senão sob demanda (`Ctrl+Shift+T` logo após a venda ou pela Gestão de vendas). Sem preços; itens e quantidades; código de barras `CT` + loja (2) + caixa (2) + número da venda (12) + DV Luhn (sincronizacao.md 13.4; `GenesisPDV.Core/Vales/CodigoVale.cs`, F3-B5); "Válido para troca até dd/mm/aaaa" = data da venda + **Dias de validade do cupom de troca** | PDV-2 |
+| **Cupom de troca** | Se **Imprime cupom de troca** ligado: após o cupom, automático; senão sob demanda (`Ctrl+Shift+T` logo após a venda ou pela Gestão de vendas; D95 = F3-Q24 (A), padrão Não; F3-B49, README do PDV › decisão 135: só com o `troca.registrada` anunciado, antes "Ação indisponível"; a pedido, `pdv.documento.reimprimir` ou o supervisor, com a auditoria `reimpressao`). Sem preços; itens e quantidades; código de barras `CT` + loja (2) + caixa (2) + número da venda (12) + DV Luhn (sincronizacao.md 13.4; `GenesisPDV.Core/Vales/CodigoVale.cs`, F3-B5); "Válido para troca até dd/mm/aaaa" = data da venda + **Dias de validade do cupom de troca** | PDV-2 |
+| Comprovante da troca | Depois de cada troca registrada (seção 23; F3-B49), 1 via pela fila (tipo `troca_comprovante`): a venda de origem (ou "sem a venda"), os itens devolvidos com o valor, o total, o destino do crédito, o código do vale (nunca os 4 dígitos), o cliente, o motivo, o operador e quem liberou; "Documento não fiscal" | PDV-2 |
 | Comprovante de crediário / crédito funcionário | 2 vias com parcelas e assinatura | PDV-2 |
 | Vale-compra / vale-troca | Na emissão: código em barras, valor, saldo, validade, **frases de bloqueio e rodapé do vale compra** (aba Vendas), os 4 dígitos de conferência; falha de impressão reimprime pela fila com os mesmos dígitos; o conteúdo do trabalho impresso é apagado no fechamento da sessão, e em até 7 dias no que não saiu; vale perdido se cancela e se emite outro com o saldo (D226) | PDV-2 |
 | Comprovantes de abertura, sangria, reforço | Se **Imprime sangria automaticamente** (2 vias com assinatura de operador e de quem retira); senão sob demanda | PDV-1 |

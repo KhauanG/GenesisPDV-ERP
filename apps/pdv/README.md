@@ -6458,3 +6458,61 @@ reimpresso continua o original, com o número do caixa.
      emissão); `TrocaCaixaTelasTests` (o vale da troca cancelado na sessão fora da soma do resumo e do `caixa.fechado`;
      o crédito pendente da troca imediata recusado no resgate). Fora deste bloco: o cupom de troca e o crédito do casco em vale (F3-B49), as telas de
      vales e o alerta no ERP (F3-B50) e o anúncio (F3-B53).
+135. **Cupom de troca, comprovante da troca e o crédito dos cascos em vale** (Fase 3, F3-B49; PDV 19.3, 16.11, 10.12;
+     SYNC 9.26; D86 = F3-Q15 (A) e D95 = F3-Q24 (A), decididas pelo dono). Sem migração (local e Drizzle), sem pacote
+     novo e **sem a `<Version>` subir**; uma chave nova lida pelo caixa (`pdv.imprime_cupom_troca`, booleana, padrão Não,
+     com o rótulo "Imprime cupom de troca" na Central › Configurações).
+     - **Crédito dos cascos em vale (F11 › V, destino `vale`):** com o caixa livre (sem venda aberta) e o
+       `vasilhame.movimentado` v2 anunciado (`RecursoNuvem.ComodatoR4`; na demonstração, sempre), o F3 do diálogo dos
+       vasilhames passa a girar entrada → baixa do comodato (com a chave ligada) → **crédito em vale** → entrada. O valor é
+       a quantidade (inteira, 1 a 9.999) × o **preço atual do casco** (o de varejo ou o da promoção vigente,
+       `MotorPreco.PrecoSemQuantidade`), arredondado a centavos (`CreditoCascos` no Core); o casco sem preço é recusado. O
+       teto e a liberação são os da D38: sem `pdv.venda.desconto_total`, sempre o supervisor; com ela, só acima de
+       `pdv.desconto_cascos_max_sem_supervisor` (padrão R$ 50,00 por operação; 0 = sem teto), e quem libera precisa ter a
+       permissão. O cliente é opcional (obrigatório acima de `pdv.vale_exige_cliente_acima`, como no vale avulso) e vai
+       ao vale e à devolução. **Um commit** grava a devolução (`movimentos_vasilhame` com destino `vale` e o `vale_id`), a
+       linha local do vale (`vale_compra`, `origem_tipo = 'manual'`, sem origem, `criado_localmente`, saldo 0, versão 0,
+       o código `VC…` da mesma sequência local do F3-B47, validade = hoje + `pdv.vale_compra_validade_dias`, os 4 dígitos
+       com `pdv.vale_exige_conferencia`), a emissão (`movimentos_vale` com o id do evento), o
+       `vasilhame.movimentado` **v2** com `vales` e `movimentos_vale` (`FabricaEventosCaixa.VasilhameMovimentado`, que
+       confere o vale e a emissão contra a devolução) e a auditoria `criar` (+ `liberacao`) na entidade `vales`
+       ("PDV › Vales"). O vale sai impresso pelo layout do F3-B47 com o título "VALE-COMPRA" (sem impressora, fica
+       pendente para o F7, D226), entra no `total_vales_emitidos` do resumo (o fechamento conta os vales `manual` do
+       terminal na sessão) e conta como "a caminho" (`ValesEmitidosNaoRefletidosAsync`) até a nuvem ter o evento: a venda
+       paga com ele declara a dependência e o 404 da consulta online passa ao espelho, como o vale avulso. Sem o recurso
+       (um caixa de verdade antes do F3-B53) o destino não existe na tela nem no serviço (`MensagemCascosEmValeIndisponivel`);
+       com a venda aberta, o F11 › V continua descontando os cascos na venda (D38). A quantidade volta a 1 só quando o
+       F3 chega ao vale; buscar o cliente (ou trocar o casco) depois de digitar a quantidade não mexe nela.
+     - **Cupom de troca (D95):** só a pedido: **Ctrl+Shift+T** (`AcoesAtalho.CupomTrocaUltima`) imprime o da última venda
+       paga desta sessão, e a Gestão de vendas (F12) ganha o botão e a tecla Ctrl+Shift+T para a venda escolhida (a
+       cancelada não tem cupom). A pedido, segue a reimpressão (PDV 22.1): `pdv.documento.reimprimir` ou a liberação do
+       supervisor (o pedido atendido fecha e o cupom sai), com a auditoria `reimpressao` (documento `cupom_troca`; "PDV ›
+       Venda" ou "PDV › Gestão de vendas"; quem pediu, quem liberou e o motivo). Com
+       `pdv.imprime_cupom_troca` ligada, sai sozinho depois do cupom da venda (o padrão é Não), sem auditoria. O portão é o mesmo do Ctrl+T (`RecursoNuvem.TrocaR4`, o `troca.registrada`): até o anúncio a tecla bipa com
+       "Ação indisponível", o botão some, o serviço recusa (`MensagemTrocaIndisponivel`) e a chave não imprime nada. O
+       layout (`LayoutCupomTroca.CupomTroca`, trabalho `cupom_troca` da fila) traz a loja, o número da venda e a data, os
+       itens com a quantidade e a unidade **sem nenhum preço** (sem os cascos), o Code128 do `CT…`
+       (`CodigoVale.MontarCupomTroca(loja, caixa, número)`, o mesmo que o Ctrl+T reconhece e acha a venda) e "Válido para
+       troca até" = dia operacional da venda + `pdv.dias_validade_cupom_troca`.
+     - **Comprovante da troca:** toda troca registrada imprime uma via (`LayoutCupomTroca.ComprovanteTroca`, trabalho
+       `troca_comprovante`) com a venda de origem (ou "sem a venda", D224), os itens devolvidos com o valor, o total, o
+       destino do crédito ("Vale-troca", "Dinheiro" ou "Troca imediata"), o código do vale (nunca os 4 dígitos, que só existem no vale), o cliente, o motivo, o operador
+       e quem liberou. A falta de impressora vira aviso, sem desfazer a troca.
+     - **Recuperação:** a `ReidratacaoLocal` recria do `vasilhame.movimentado` v2 a devolução, a linha local do vale e a
+       emissão ligada ao evento, sem duplicar.
+     - **Compatibilidade:** o caixa instalado (0.13.0, 0.14.0, 0.14.1) não conhece o destino nem as teclas; a v1 continua
+       sendo o que o caixa envia sem o `ComodatoR4`, e nada entra no anúncio da nuvem (F3-B53).
+     - **Não coberto na sessão:** o Code128 do `CT…` (20 caracteres) no módulo 2 passa da largura útil de uma bobina de
+       58 mm (~384 pontos); na de 80 mm cabe. Fica no roteiro do primeiro caixa (impressora real de 58 mm, com a leitura
+       pelo leitor do Ctrl+T), como o spooler e o Windows de verdade.
+     Testes: `CreditoCascosTests` (Core: o valor, o teto e a permissão, a quantidade); `ContratosEventosTests` (a fixture
+     compartilhada `vasilhame.movimentado.vale.payload.json` gerada pela fábrica, e as recusas do vale fora da
+     devolução); `RecuperacaoTests` (a devolução em vale reidratada); `LayoutCupomTrocaTests` (o cupom e o comprovante em
+     48 e 32 colunas, sem preço no cupom, o código conferido pelo `ConferirCupomTroca`); `CascosEmValeTelasTests` (o F11 ›
+     V → F3 → vale de 6 cascos = R$ 15,00 com o evento v2, o vale impresso conferido pelo `ConferirVale`, a auditoria e o
+     `total_vales_emitidos`; os 6 cascos digitados antes de buscar o cliente continuam 6 (R$ 15,00 e o `pessoa_id` no
+     evento); 21 cascos acima do teto liberados pelo supervisor; o casco sem preço recusado sem gravar nada; sem o
+     recurso ou com a venda aberta, nada; o Ctrl+Shift+T e a Gestão de vendas imprimindo o cupom que o Ctrl+T lê e acha
+     a venda, com a auditoria `reimpressao` de cada localização; sem `pdv.documento.reimprimir`, o supervisor liberando
+     antes de qualquer impressão, nas duas; o comprovante com o destino de cada resolução; a chave ligada imprimindo com
+     a venda; antes do anúncio, a tecla bipando e nada impresso).

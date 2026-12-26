@@ -303,6 +303,8 @@ public sealed class ServicoImpressao(IImpressora impressora, RepositorioImpressa
         ["vasilhame_termo"] = "Termo de empréstimo de vasilhame",
         [RepositorioCaixa.TipoDocumentoVale] = "Vale-troca",
         [RepositorioCaixa.TipoDocumentoValeSegundaVia] = "2ª via do vale",
+        [LayoutCupomTroca.TipoDocumentoCupom] = "Cupom de troca",
+        [LayoutCupomTroca.TipoDocumentoComprovante] = "Comprovante da troca",
     };
 
     /// <summary>"cupom" → "Cupom da venda"; o tipo desconhecido, "Documento".</summary>

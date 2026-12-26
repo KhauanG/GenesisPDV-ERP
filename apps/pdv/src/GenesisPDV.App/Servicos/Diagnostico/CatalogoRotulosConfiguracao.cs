@@ -116,6 +116,8 @@ public static class CatalogoRotulosConfiguracao
         new(ChavesConfiguracao.ValeExigeConferencia, "Vale exige o código de conferência", TipoRegraLoja.Booleano, "true", AbaAvancado),
         // F3-B47 (PDV 23; D87, D96): a troca no caixa (prazo do cupom, kit parcial, cliente no vale) e o vale impresso.
         new(ChavesConfiguracao.DiasValidadeCupomTroca, "Dias de validade do cupom de troca", TipoRegraLoja.Inteiro, "30", AbaPdv),
+        // F3-B49 (PDV 19.3; D95): o cupom de troca automático em toda venda (desligado: só a pedido).
+        new(ChavesConfiguracao.ImprimeCupomTroca, "Imprime cupom de troca", TipoRegraLoja.Booleano, "false", AbaPdv),
         new(ChavesConfiguracao.ValeCompraValidadeDias, "Validade do vale compra (dias)", TipoRegraLoja.Inteiro, "90", AbaPdv),
         new(ChavesConfiguracao.ValeExigeClienteAcima, "Vale exige cliente acima de (0 = nunca)", TipoRegraLoja.Dinheiro, "\"0.00\"", AbaAvancado, "nunca"),
         new(ChavesConfiguracao.TrocaKitParcial, "Troca parcial de kit", TipoRegraLoja.Booleano, "false", AbaAvancado),

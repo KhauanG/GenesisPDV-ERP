@@ -39,6 +39,13 @@ describe('resumo do agregado (ERP 12.5)', () => {
     expect(resumoDoAgregado('vasilhame.movimentado', { movimentos_vasilhame: { quantidade: '3.000' } })).toBe(
       'Devolução de cascos · 3 un.',
     );
+    // F3-B49: o crédito dos cascos em vale, com o código impresso e o valor.
+    expect(
+      resumoDoAgregado('vasilhame.movimentado', {
+        movimentos_vasilhame: { quantidade: '6.000', destino: 'vale' },
+        vales: [{ codigo: 'VC010200000817', valor_original: '9.00' }],
+      }),
+    ).toBe('Devolução de cascos em vale VC010200000817 · 6 un. · R$ 9,00');
     // F3-B37: o cadastro rápido do caixa; o nome só com `incluirPessoais`, o CPF/CNPJ nunca.
     const cliente = { pessoas_locais: { nome: 'JOAO DA SILVA', cpf_cnpj: '52998224725' } };
     expect(resumoDoAgregado('pessoa.criada_no_caixa', cliente)).toBe('Cadastro de cliente');

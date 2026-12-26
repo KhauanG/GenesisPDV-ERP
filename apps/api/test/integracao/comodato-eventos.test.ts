@@ -6,7 +6,8 @@
  * do evento; o cancelamento pelo caixa e pelo ERP com a chave dos vazios ligada e desligada (o empréstimo volta nos
  * quatro); o cancelamento depois da baixa (saldo negativo com o alerta); o casco que não controla estoque; o cliente
  * mesclado; a compensação do "Definir"; a v1 e a v2 com `emprestados` e a v1 com `baixa_comodato` recusadas no push e
- * no Reprocessar, o destino `vale` recusado na v2 até o F3-B49, e as versões novas fora de `versoes_schema`; a
+ * no Reprocessar, o destino `vale` com o vale fora do contrato recusado na v2 (o bem formado está no
+ * `vasilhame-vale-eventos.test.ts`, F3-B49), e as versões novas fora de `versoes_schema`; a
  * relevância `comodato` (a pessoa continua descendo na loja 2 depois de a `compra` expirar, a linha sai com o saldo 0
  * e a expiração diária tira a linha órfã); a exclusão da pessoa (recusada com saldo positivo, aceita com o negativo) e
  * o empréstimo que chega depois dela (o alerta da pessoa excluída); e o `recalcular-saldos` idêntico com a divergência
@@ -614,7 +615,7 @@ describe('versões (SYNC 17.5)', () => {
     expect(await saldo(cheio)).toBe(24);
   });
 
-  it('v2 com o destino vale bem formado: recusada até o F3-B49, sem estoque e sem comodato', async () => {
+  it('v2 com o destino vale e o vale fora do contrato: recusada, sem estoque e sem comodato', async () => {
     const p = await novoPonto();
     const { casco } = await cascoECheio('600ML VALE V2');
     const cliente = await pessoa('CLIENTE DO VALE DE CASCOS');
@@ -626,7 +627,8 @@ describe('versões (SYNC 17.5)', () => {
       vales: [{ id: valeId, codigo: 'VV0101000000010', saldo: '3.00' }],
       movimentos_vale: [{ id: uuidv7(), vale_id: valeId, tipo: 'emissao', valor: '3.00' }],
     };
-    // O contrato da v2 aceita a forma (o vale do `vale_id` e o movimento): a recusa é a regra do handler.
+    // O contrato da v2 aceita a forma (o vale do `vale_id` e o movimento): a recusa é do handler, que confere o
+    // conteúdo com o `valeDoVasilhameSchema` (F3-B49).
     const [r] = await pushOk(p, [evento(p, 'vasilhame.movimentado', payload, 2)]);
     expect([r!.status, r!.erro?.codigo], JSON.stringify(r)).toEqual(['rejeitado', 'PAYLOAD_INVALIDO']);
     expect(await movimentosDaDevolucao(d.movimentos_vasilhame.id)).toEqual([]);

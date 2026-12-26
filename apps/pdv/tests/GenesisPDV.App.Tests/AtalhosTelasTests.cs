@@ -142,10 +142,10 @@ public class AtalhosTelasTests
         Assert.Contains(ajuda.Atalhos, l => l.StartsWith("Alt+G      Gelada", StringComparison.Ordinal));
         Assert.Contains(ajuda.Atalhos, l => l.StartsWith("Ctrl+L     Consulta de preço", StringComparison.Ordinal));
         Assert.Contains(ajuda.Atalhos, l => l.StartsWith("Ctrl+T     Troca de produtos", StringComparison.Ordinal));
-        Assert.Contains(ajuda.Atalhos, l => l.StartsWith("Chegam numa próxima versão:", StringComparison.Ordinal) && l.Contains("Ctrl+Shift+T Cupom de troca", StringComparison.Ordinal)
-            && !l.Contains("Ctrl+T Troca", StringComparison.Ordinal)
-            && !l.Contains("F8 Tipo de preço", StringComparison.Ordinal) && !l.Contains("Ctrl+L Consulta preço", StringComparison.Ordinal)
-            && !l.Contains("F7 Vendedor", StringComparison.Ordinal));
+        // O Ctrl+Shift+T Cupom de troca (F3-B49) também, com o troca.registrada: na demonstração nenhuma habilitada fica para
+        // uma próxima versão (num caixa de verdade antes do anúncio, o Ctrl+Shift+T e o Ctrl+T voltam para ela).
+        Assert.Contains(ajuda.Atalhos, l => l.StartsWith("Ctrl+Shift+T", StringComparison.Ordinal) && l.Contains("Cupom de troca da última venda", StringComparison.Ordinal));
+        Assert.DoesNotContain(ajuda.Atalhos, l => l.StartsWith("Chegam numa próxima versão:", StringComparison.Ordinal));
         // O F7 Vendedor (F3-B28) já é desta versão, mas a demonstração não tem vendedor na loja (D28): fica desligado na loja.
         Assert.Contains(ajuda.Atalhos, l => l.StartsWith("Desligadas na loja:", StringComparison.Ordinal) && l.Contains("F7 Vendedor", StringComparison.Ordinal));
         Assert.Contains(ajuda.Atalhos, l => l.StartsWith("Desabilitadas no ERP:", StringComparison.Ordinal) && l.Contains("Ctrl+Alt+S Sincronizar", StringComparison.Ordinal));

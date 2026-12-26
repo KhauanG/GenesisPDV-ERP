@@ -9934,6 +9934,30 @@ pela recomendação, aval do dono de 24/12/2026).
      F3-B3; a permissão que a empresa tirou do perfil (a linha excluída) não volta. Testes:
      `test/integracao/seed-troca-fora-prazo.test.ts` (a empresa antiga ganha a permissão no Encarregado com a versão
      subindo e o Supervisor sem ela; a linha excluída pela empresa continua excluída e reaplicar não sobe a versão).
+273. **`vasilhame.movimentado` v2 com o destino `vale`: o crédito dos cascos vira vale-compra** (Fase 3, F3-B49; D86 =
+     F3-Q15 (A); SYNC 9.26; PDV 10.12; sem migração; `src/sync/handlers/vasilhame.ts`, `valeDoVasilhameSchema` em
+     `packages/shared/src/sync/eventos.ts`, `src/terminais/fila-decisao.ts`). A devolução avulsa de cascos com o destino
+     `vale` dá a mesma entrada no `vasilhame_vazio` da `entrada` e grava **dentro** do evento o vale do crédito, pela
+     função do `vale.emitido` (`gravarValeEmitido`, D213): o código do terminal, a conferência dos 4 dígitos, a numeração
+     `vale`, as utilizações que chegaram antes (`lancarUtilizacoesPendentes`) e o `VALE_CODIGO_DUPLICADO` com o "Aplicar
+     com novo código" da fila (que passa a aceitar este evento e troca só o código). O vale é um `vale_compra` com
+     `origem_tipo = 'manual'` e `origem_id` nulo (o `ck_vales_origem` não muda; a ligação é o
+     `movimentos_vasilhame.vale_id`, que já existia), o valor é o da emissão (quantidade × preço do casco, que o caixa
+     calcula e o teto/liberação da D38 confere lá) e o cliente é o da devolução (outro cliente, um `vale_troca`, uma
+     origem, a emissão de valor diferente ou de outro caixa → `PAYLOAD_INVALIDO`). O vale é gravado antes do movimento (a
+     ordem das travas, SYNC 14.4); o reenvio igual volta `ja_existia` e nunca emite o vale duas vezes; a auditoria do
+     evento registra também o vale. A devolução **nova** (outro `movimentos_vasilhame.id`) que traz um vale já gravado,
+     de outra devolução ou um avulso do `vale.emitido` do mesmo terminal (a mesma forma: nada na linha do vale a prende
+     à devolução), é `AGREGADO_DIVERGENTE` antes de gravar qualquer coisa (`conferirValeAindaLivre`): sem isso, o
+     `jaExistia` do vale deixaria uma segunda entrada dos vazios sem casco devolvido e o mesmo vale com duas devoluções.
+     A conferência fica no handler; um índice único parcial em `movimentos_vasilhame (vale_id)` pediria migração. O resumo da fila de decisão diz "Devolução de cascos em vale CÓDIGO · N un. · R$ X".
+     A v1 continua aceitando só a `entrada` (o `vale` nela é `PAYLOAD_INVALIDO`, também no Reprocessar, pela
+     `versaoOrigem`), igual para os caixas 0.13.0 a 0.14.1; a v2 segue `anunciada: false` até o F3-B53. Testes:
+     `test/integracao/vasilhame-vale-eventos.test.ts` (o vale aparece e os vazios entram; o mesmo conteúdo num evento novo
+     não emite de novo; o movimento novo sobre um vale já gravado; o caixa restaurado de backup com o código repetido;
+     a v1 recusada; o vale fora do contrato), a
+     fixture `packages/shared/testes/sync/vasilhame.movimentado.vale.payload.json` (conferida também pelo PDV) e o
+     `fila-decisao.spec.ts`.
 
 ## O que ainda não foi feito (Fase 0)
 

@@ -193,6 +193,44 @@ public sealed partial class DialogoGestaoVendasViewModel(VendaViewModel venda) :
         await VoltarComAvisoAsync(linha.Venda.Id, avisos.Count > 0 ? string.Join(" ", avisos) : $"Venda {linha.Venda.NumeroExibicao} reimpressa (2ª via).");
     }
 
+    /// <summary>O botão e a tecla do cupom de troca (F3-B49): só com o <c>troca.registrada</c> anunciado.</summary>
+    public bool CupomTrocaDisponivel => Venda.CupomTrocaDisponivel;
+
+    /// <summary>
+    /// Ctrl+Shift+T (PDV 19.3, 22.1; F3-B49; D95): o cupom de troca da venda escolhida (sem preços, com o código <c>CT…</c>
+    /// que o Ctrl+T lê); sem <c>pdv.documento.reimprimir</c>, a liberação do supervisor. A cancelada não tem cupom.
+    /// </summary>
+    [RelayCommand]
+    private Task CupomTroca() => Tentar(async () =>
+    {
+        if (!CupomTrocaDisponivel)
+        {
+            throw new RegraNegocioException(VendaViewModel.MensagemAcaoIndisponivel);
+        }
+
+        var linha = Escolhida();
+        if (!linha.Ativa)
+        {
+            throw new RegraNegocioException(linha.Cancelada ? ServicoVenda.MensagemCupomTrocaCancelada : "Só a venda paga tem cupom de troca.");
+        }
+
+        var operador = Venda.Sessao.Operador ?? throw new InvalidOperationException("Nenhum operador logado.");
+        if (operador.Tem(PermissoesPdv.Reimprimir))
+        {
+            await CupomTrocaAsync(linha, null);
+            return;
+        }
+
+        Venda.PedirLiberacao(PermissoesPdv.Reimprimir, $"Cupom de troca da venda {linha.Venda.NumeroExibicao}", concedida => CupomTrocaAsync(linha, concedida));
+    });
+
+    private async Task CupomTrocaAsync(LinhaVendaSessaoViewModel linha, LiberacaoConcedida? liberacao)
+    {
+        var (texto, aviso) = await Venda.ServicoVenda.ImprimirCupomTrocaAsync(linha.Venda.Id, liberacao);
+        Venda.MostrarCupom(texto);
+        await VoltarComAvisoAsync(linha.Venda.Id, aviso ?? $"Cupom de troca da venda {linha.Venda.NumeroExibicao} impresso.");
+    }
+
     /// <summary>Ctrl+Del (13.3): abre o cancelamento da venda paga da sessão.</summary>
     [RelayCommand]
     private Task CancelarSelecionada() => Tentar(async () =>

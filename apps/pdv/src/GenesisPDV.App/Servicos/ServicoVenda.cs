@@ -2714,6 +2714,9 @@ public sealed partial class ServicoVenda(
             await ImprimirTermoComodatoAsync(venda, avisos, ct);
         }
 
+        // O cupom de troca automático (F3-B49; D95): só com pdv.imprime_cupom_troca ligada e a troca anunciada.
+        await ImprimirCupomTrocaAutomaticoAsync(venda, avisos, ct);
+
         // O vale da troca imediata sai agora, com o saldo que restou (o inteiro, se a venda não pagou com ele; F3-B47).
         if (CreditoTrocaPendente is { } pendente
             && await ImprimirCreditoPendenteAsync(pendente.Valor - venda.PagamentosEmVale.Where(p => p.ValeId == pendente.ValeId).Sum(p => p.Valor), ct) is { } avisoVale)

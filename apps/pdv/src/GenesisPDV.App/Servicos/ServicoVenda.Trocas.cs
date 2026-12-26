@@ -410,6 +410,10 @@ public sealed partial class ServicoVenda
             }
         }
 
+        // O comprovante da troca (F3-B49): o que voltou e para onde foi o crédito, depois do vale.
+        var nomeCliente = pedido.NomeCliente ?? (clienteId is { } cid ? (await consultas.ClienteAsync(cid, ct))?.Nome : null);
+        await ImprimirComprovanteTrocaAsync(pedido, troca.Id, valor, gravada.Vale?.Codigo, nomeCliente, liberacao, agora, avisos, ct);
+
         await sincronizacao.AcordarAsync(ct);
         return new ResultadoTroca(troca.Id, troca.Resolucao, valor, gravada.Vale?.Codigo, avisos);
     }

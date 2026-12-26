@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using GenesisPDV.App.Servicos;
 using GenesisPDV.Core.Atalhos;
+using GenesisPDV.Core.Caixa;
 using GenesisPDV.Core.Comum;
 using GenesisPDV.Core.Numeros;
 using GenesisPDV.Core.Produtos;
@@ -96,6 +97,8 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
             [AcoesAtalho.Vendedor] = VendedorCommand,
             // F3-B47 (PDV 23): o Ctrl+T Troca só com o troca.registrada anunciado (RecursoNuvem.TrocaR4; AcaoLigada).
             [AcoesAtalho.TrocaProdutos] = TrocaCommand,
+            // F3-B49 (PDV 19.3; D95): o Ctrl+Shift+T Cupom de troca, com o mesmo portão do Ctrl+T (o cupom é lido nele).
+            [AcoesAtalho.CupomTrocaUltima] = CupomTrocaCommand,
             // F3-B23 (PDV 22.3): suspender só com o recurso da onda; recuperar também sem ele, enquanto houver suspensa.
             [AcoesAtalho.SuspenderVenda] = SuspenderCommand,
             [AcoesAtalho.RecuperarVenda] = VendasSuspensasCommand,
@@ -1078,6 +1081,52 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
 
         AbrirDialogo(new DialogoTrocaViewModel(this));
     });
+
+    /// <summary>
+    /// <c>Ctrl+Shift+T</c> Cupom de troca (PDV 19.3; F3-B49; D95): o da última venda paga desta sessão, logo depois dela;
+    /// sem preços, com o código <c>CT…</c> que o Ctrl+T lê; sem <c>pdv.documento.reimprimir</c>, a liberação do supervisor.
+    /// Só com o <c>troca.registrada</c> anunciado (fora disso a tecla bipa, <see cref="AcaoLigada"/>). Não mexe na venda em
+    /// andamento.
+    /// </summary>
+    [RelayCommand]
+    private Task CupomTroca() => Executar(async () =>
+    {
+        if (Dialogo is not null)
+        {
+            return;
+        }
+
+        if (!_recursoTroca)
+        {
+            _atalhos.Bipe();
+            throw new RegraNegocioException(MensagemAcaoIndisponivel);
+        }
+
+        var operador = Sessao.Operador ?? throw new InvalidOperationException("Nenhum operador logado.");
+        if (operador.Tem(PermissoesPdv.Reimprimir))
+        {
+            await CupomTrocaAsync(null);
+            return;
+        }
+
+        PedirLiberacao(PermissoesPdv.Reimprimir, "Cupom de troca da última venda", CupomTrocaAsync);
+    });
+
+    private async Task CupomTrocaAsync(LiberacaoConcedida? liberacao)
+    {
+        var (texto, aviso) = await ServicoVenda.ImprimirCupomTrocaAsync(null, liberacao);
+        if (liberacao is not null && Dialogo is DialogoLiberacaoViewModel)
+        {
+            // O pedido do supervisor atendido sai da tela (o callback da liberação não fecha o diálogo sozinho).
+            FecharDialogo();
+        }
+
+        MostrarCupom(texto);
+        MostrarMensagem(aviso ?? "Cupom de troca da última venda impresso.", erro: aviso is not null);
+    }
+
+    /// <summary>A gestão de vendas (F12) oferece o cupom de troca da venda escolhida (F3-B49): o mesmo portão do Ctrl+Shift+T.</summary>
+    public bool CupomTrocaDisponivel => _recursoTroca;
 
     /// <summary>
     /// <c>Alt+V</c> Produtos vencidos (PDV 27.3; F3-B20): os lotes da loja com os filtros; só com o recurso da onda (fora
@@ -2142,6 +2191,8 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
         AcoesAtalho.RecuperarVenda => _recursoOnda || _haSuspensas,
         // O Ctrl+T (F3-B47) grava o troca.registrada: só com ele anunciado (F3-B53); até lá, "Ação indisponível".
         AcoesAtalho.TrocaProdutos => _recursoTroca,
+        // O Ctrl+Shift+T (F3-B49) imprime o cupom que o Ctrl+T lê: o mesmo portão; até o anúncio, "Ação indisponível".
+        AcoesAtalho.CupomTrocaUltima => _recursoTroca,
         _ => true,
     };
 

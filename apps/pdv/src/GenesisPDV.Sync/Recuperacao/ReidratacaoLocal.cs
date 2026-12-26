@@ -65,7 +65,8 @@ public sealed record ReidratacaoPendente(long Desde, bool Regressao, DateTimeOff
 /// estimado do vale (<see cref="RecriarMovimentosValeAsync"/>); o <c>troca.registrada</c> (F3-B47) traz também a linha
 /// local do vale que a troca emitiu (<see cref="RecriarValeDaTrocaAsync"/>); os <c>vale.*</c> do F11 › C (F3-B48), a
 /// emissão, a utilização ou o cancelamento ligados ao evento, a saída da gaveta do resgate e a linha local do vale
-/// (<see cref="RecriarValeAvulsoAsync"/>). Ficam de fora a
+/// (<see cref="RecriarValeAvulsoAsync"/>); o <c>vasilhame.movimentado</c> v2 do crédito dos cascos em vale (F3-B49), a
+/// devolução (destino <c>vale</c>), a linha local do vale e a emissão ligada ao evento (<see cref="RecriarValeDosCascosAsync"/>). Ficam de fora a
 /// auditoria (os registros já estão na nuvem), os cascos descontados na venda (tabela só local, sem
 /// payload próprio: a reimpressão da venda recuperada sai sem a linha do desconto pelos cascos) e o snapshot dos produtos.
 /// </summary>
@@ -432,6 +433,12 @@ public sealed class ReidratacaoLocal(IClienteSync cliente, IDbContextFactory<Pdv
             return;
         }
 
+        if (env.Tipo == RepositorioCaixa.TipoEventoVasilhame)
+        {
+            await RecriarValeDosCascosAsync(db, env, payload, agora, ct);
+            return;
+        }
+
         if (vendaId is not { } vid)
         {
             return;
@@ -613,7 +620,32 @@ public sealed class ReidratacaoLocal(IClienteSync cliente, IDbContextFactory<Pdv
     }
 
     /// <summary>
-    /// As linhas de <c>vales</c> do payload (a troca e a emissão avulsa) que o banco perdeu voltam como as do caixa
+    /// O crédito dos cascos em vale (F3-B49; SYNC 9.26): a devolução já voltou pela tabela <c>movimentos_vasilhame</c> (com o
+    /// <c>vale_id</c>) e a emissão pela <c>movimentos_vale</c>; a linha local do vale volta como a do avulso e a emissão é
+    /// ligada ao evento (o saldo estimado, MD 4.5). A devolução sem vale (a entrada e a baixa do comodato) não tem nada aqui.
+    /// </summary>
+    private static async Task RecriarValeDosCascosAsync(PdvDbContext db, EnvelopeEvento env, JsonObject payload, DateTimeOffset agora, CancellationToken ct)
+    {
+        if (payload["vales"] is not JsonArray { Count: > 0 } vales)
+        {
+            return;
+        }
+
+        await RecriarLinhasValeAsync(db, vales, agora, ct);
+        var movimentos = (payload["movimentos_vale"] as JsonArray ?? []).OfType<JsonObject>()
+            .Select(m => Guid.ParseExact(m["id"]!.GetValue<string>(), "D"))
+            .ToList();
+        if (movimentos.Count > 0)
+        {
+            await db.MovimentosVale.Where(m => movimentos.Contains(m.Id) && m.EventoId == null)
+                .ExecuteUpdateAsync(u => u.SetProperty(m => m.EventoId, env.EventoId), ct);
+        }
+
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// As linhas de <c>vales</c> do payload (a troca, a emissão avulsa e o crédito dos cascos) que o banco perdeu voltam como as do caixa
     /// (<c>criado_localmente</c>, saldo 0 e versão 0); a do espelho, se o pull já a trouxe, fica.
     /// </summary>
     private static async Task RecriarLinhasValeAsync(PdvDbContext db, JsonArray? vales, DateTimeOffset agora, CancellationToken ct)

@@ -2172,6 +2172,22 @@ corpo do PR-17.
   continua recusada; o resumo do fechamento com o crédito do casco.
 - **Pronto:** o cupom de troca impresso é lido no Ctrl+T e acha a venda; o casco devolvido vira vale.
 - **Depende de:** F3-B39, F3-B41, F3-B47.
+- **[Feito (F3-B49)]** README do PDV › decisão 135 e da API › decisão 273 (D86 = F3-Q15 (A) e D95 = F3-Q24 (A), decididas
+  pelo dono); sem migração (local e Drizzle), sem pacote novo e sem a `<Version>` subir. Os arquivos ficaram fora dos
+  previstos: `Core/Vales/CreditoCascos.cs`, `Hardware/Impressora/LayoutCupomTroca.cs`,
+  `App/Servicos/{ServicoVenda.CascosEmVale.cs,ServicoVenda.CupomTroca.cs}`, `Data/Repositorios/RepositorioCaixa.Vales.cs`
+  (`RegistrarCascosEmValeAsync`, um commit), `Sync/Eventos/FabricaEventosCaixa.cs`, `Sync/Recuperacao/ReidratacaoLocal.cs`,
+  `ViewModels/{DialogosCaixa.cs,VendaViewModel.cs,DialogosGestaoVendas.cs}`; na API, `vasilhame.ts` e `fila-decisao.ts`,
+  com o `valeDoVasilhameSchema` no shared e a fixture `vasilhame.movimentado.vale.payload.json`. Decisões de implementação
+  (sem pergunta nova ao dono): o vale do casco é um `vale_compra` `manual` sem origem, ligado pelo
+  `movimentos_vasilhame.vale_id` (o `ck_vales_origem` não muda); o destino só com o caixa livre (com a venda, o desconto
+  da D38 continua); o portão é o `ComodatoR4` (a v2), não a chave do comodato; a liberação do supervisor acima do teto
+  pede `pdv.venda.desconto_total`, como o desconto dos cascos; o cupom de troca a pedido segue a reimpressão
+  (`pdv.documento.reimprimir`, auditoria `reimpressao`) e todo o cupom (tecla, botão e chave) só com o `troca.registrada`
+  anunciado; o comprovante da troca sai depois de toda troca, uma via. Não coberto: o Code128 do `CT…` (20 caracteres)
+  na bobina de 58 mm (passa da largura útil; fica no roteiro do primeiro caixa). Testes: `CreditoCascosTests`,
+  `ContratosEventosTests`, `RecuperacaoTests`, `LayoutCupomTrocaTests`, `CascosEmValeTelasTests`,
+  `vasilhame-vale-eventos.test.ts`, `fila-decisao.spec.ts`, `eventos.spec.ts`.
 
 #### F3-B50 – ERP: vales, trocas na venda, comodato na pessoa, alertas e o vale no cancelamento (ERP 15.4.3, 15.4.4)
 - **Tamanho:** M/G · **Rigor:** completo (dinheiro: emite e cancela vale e libera reserva)

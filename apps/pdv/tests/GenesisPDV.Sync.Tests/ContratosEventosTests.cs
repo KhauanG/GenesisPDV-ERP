@@ -44,6 +44,7 @@ public class ContratosEventosTests
         "vale.emitido.payload.json",
         "vale.utilizado.payload.json",
         "vasilhame.movimentado.payload.json",
+        "vasilhame.movimentado.vale.payload.json",
         "venda.cancelada.em_andamento.payload.json",
         "venda.cancelada.finalizada.payload.json",
         "venda.finalizada.payload.json",
@@ -629,6 +630,33 @@ public class ContratosEventosTests
         Assert.Equal(("vasilhame.movimentado", "movimento_vasilhame"), (evento.Tipo, evento.AgregadoTipo));
         Assert.Equal(new[] { DependenciaOutbox.Sessao(Sessao) }, evento.Dependencias);
         AssertMesmoPayload("vasilhame.movimentado.payload.json", evento);
+    }
+
+    [Fact]
+    public void Credito_dos_cascos_em_vale_gera_a_fixture_v2_com_o_vale_e_a_emissao()
+    {
+        // F3-B49 (SYNC 9.26; D86): o destino vale sai na v2 com o vale-compra do avulso e a emissão do valor original.
+        var (movimento, vale, emissao) = CaixaDaFixture.DevolucaoEmVale();
+
+        var evento = FabricaEventosCaixa.VasilhameMovimentado(movimento, Guid.CreateVersion7(), vale: vale, emissao: emissao);
+
+        Assert.Equal(("vasilhame.movimentado", "movimento_vasilhame", movimento.Id, FabricaEventosCaixa.VersaoVasilhameComodato),
+            (evento.Tipo, evento.AgregadoTipo, evento.AgregadoId, evento.VersaoSchema));
+        Assert.Equal(new[] { DependenciaOutbox.Sessao(Sessao) }, evento.Dependencias);
+        AssertMesmoPayload("vasilhame.movimentado.vale.payload.json", evento);
+
+        // O destino vale sem o vale, o vale em outro destino, outro cliente, outra origem ou a emissão de outro valor: nada se monta.
+        Assert.Throws<InvalidOperationException>(() => FabricaEventosCaixa.VasilhameMovimentado(movimento, Guid.CreateVersion7()));
+        Assert.Throws<InvalidOperationException>(() =>
+            FabricaEventosCaixa.VasilhameMovimentado(CaixaDaFixture.DevolucaoAvulsa(), Guid.CreateVersion7(), vale: vale, emissao: emissao));
+        vale.PessoaId = Guid.CreateVersion7();
+        Assert.Throws<InvalidOperationException>(() => FabricaEventosCaixa.VasilhameMovimentado(movimento, Guid.CreateVersion7(), vale: vale, emissao: emissao));
+        vale.PessoaId = null;
+        vale.OrigemTipo = "troca";
+        Assert.Throws<InvalidOperationException>(() => FabricaEventosCaixa.VasilhameMovimentado(movimento, Guid.CreateVersion7(), vale: vale, emissao: emissao));
+        vale.OrigemTipo = "manual";
+        emissao.Valor = 8m;
+        Assert.Throws<InvalidOperationException>(() => FabricaEventosCaixa.VasilhameMovimentado(movimento, Guid.CreateVersion7(), vale: vale, emissao: emissao));
     }
 
     [Fact]

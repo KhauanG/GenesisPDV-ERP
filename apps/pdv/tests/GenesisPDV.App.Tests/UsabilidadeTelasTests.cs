@@ -82,7 +82,7 @@ public class UsabilidadeTelasTests
         Assert.True(pdv.Controle<ItemsControl>("BarraFuncoes").IsVisible);
         Assert.False(pdv.Controle<StackPanel>("LegendaTeclas").IsVisible);
         // F3-B13: a barra sai do mapa de atalhos (as habilitadas que o caixa tem, pela ordem do padrão da nuvem, MD 7.8); as
-        // ações que esta versão ainda não tem (Ctrl+Shift+T…) ficam fora dela, e o F7 Vendedor (F3-B28) também, porque a
+        // ações que esta versão ainda não tem (as de comanda, delivery…) ficam fora dela, e o F7 Vendedor (F3-B28) também, porque a
         // demonstração não tem vendedor na loja (D28: desligado na loja). O F8 (F3-B17), o Alt+G (F3-B18) e o Alt+V
         // (F3-B20) entram com o recurso da onda: a barra fica cheia (as duas linhas de 8) e, com o Alt+V na ordem do padrão
         // (depois do Ctrl+N), o Alt+G, o último pela ordem, fica só na tecla (e no F1). O Ctrl+Espaço e o Ctrl+Shift+Espaço
@@ -103,14 +103,14 @@ public class UsabilidadeTelasTests
         await pdv.EntrarCodigoAsync("7891149103102");
         await pdv.EsperarAsync(() => venda.Itens.Count == 2, "2 itens");
 
-        // Função que esta versão ainda não tem (PDV 28.3): a tecla bipa com "Ação indisponível"; o foco fica no código e o
-        // próximo bipe entra. O Ctrl+Shift+T Cupom de troca é de uma próxima versão (F3-B49; o Ctrl+T Troca já é desta,
-        // F3-B47, e o F7 Vendedor também, F3-B28, e só bipa porque a demonstração não tem vendedor na loja:
-        // VendedorTelasTests e AtalhosTelasTests).
+        // Uma tecla que não abre diálogo nem mexe na venda: o foco fica no código e o próximo bipe entra. O Ctrl+Shift+T
+        // Cupom de troca (F3-B49; a demonstração tem o troca.registrada) sem venda paga na sessão só avisa, sem bipe; antes
+        // do anúncio, num caixa de verdade, ele bipa com "Ação indisponível" (CascosEmValeTelasTests, como o Ctrl+T em
+        // TrocaCaixaTelasTests e o F7 Vendedor em VendedorTelasTests e AtalhosTelasTests).
         pdv.Tecla(Key.T, RawInputModifiers.Control | RawInputModifiers.Shift);
         await AmbienteUi.Pausa();
-        Assert.Equal("Ação indisponível (Ctrl+Shift+T Cupom de troca)", pdv.Texto("TextoMensagem"));
-        Assert.Equal(1, pdv.Servicos.GetRequiredService<ServicoAtalhos>().Bipes);
+        Assert.Equal(ServicoVenda.MensagemSemVendaParaCupomTroca, pdv.Texto("TextoMensagem"));
+        Assert.Equal(0, pdv.Servicos.GetRequiredService<ServicoAtalhos>().Bipes);
         Assert.Null(venda.Dialogo);
         await pdv.EsperarFocoAsync("CampoCodigo");
         await pdv.EntrarCodigoAsync("7896045506873");

@@ -311,6 +311,39 @@ public class RecuperacaoTests
     }
 
     [Fact]
+    public async Task Credito_dos_cascos_em_vale_reidratado_recria_a_devolucao_o_vale_e_a_emissao()
+    {
+        // F3-B49: o banco restaurado perdeu o crédito dos cascos (F11 › V destino vale). O vasilhame.movimentado v2 traz a
+        // devolução com o vale_id, a linha local do vale (criado_localmente, saldo 0) e a emissão ligada ao evento, para o
+        // saldo estimado e o total de vales do resumo. Rodar de novo não duplica nada.
+        using var amb = await AtivadoAsync();
+        NaNuvem(amb, 1, "caixa.aberto", "sessao_caixa", Sessao, Payload("caixa.aberto.payload.json"));
+        var payload = Payload("vasilhame.movimentado.vale.payload.json");
+        var movimentoId = Guid.Parse(payload["movimentos_vasilhame"]!["id"]!.GetValue<string>());
+        var evento = NaNuvem(amb, 2, "vasilhame.movimentado", "movimento_vasilhame", movimentoId, payload, versao: 2);
+        using var ciclo = amb.CriarCiclo();
+
+        var h = await ciclo.HandshakeAsync(Ct);
+
+        Assert.True(h.Desfecho == DesfechoHandshake.Liberado, string.Join("\n", amb.Log.Linhas.Where(l => l.StartsWith("Error", StringComparison.Ordinal))));
+        await using (var db = amb.Fabrica.CreateDbContext())
+        {
+            var vale = await db.Set<ValeRegistro>().AsNoTracking().SingleAsync(Ct);
+            Assert.Equal(("VC010200000817", true, 0m, 0L, 9m, "manual", (Guid?)null), (vale.Codigo, vale.CriadoLocalmente, vale.Saldo, vale.Versao, vale.ValorOriginal, vale.OrigemTipo, vale.OrigemId));
+            var devolucao = await db.MovimentosVasilhame.AsNoTracking().SingleAsync(Ct);
+            Assert.Equal(("vale", (Guid?)vale.Id, 6m), (devolucao.Destino, devolucao.ValeId, devolucao.Quantidade));
+            var emissao = await db.MovimentosVale.AsNoTracking().SingleAsync(Ct);
+            Assert.Equal((vale.Id, TipoMovimentoVale.Emissao, 9m, (Guid?)evento), (emissao.ValeId, emissao.Tipo, emissao.Valor, emissao.EventoId));
+        }
+
+        var de_novo = await Reidratacao(amb).ExecutarAsync(0, Ct);
+        Assert.Equal(0, de_novo.Recriados);
+        Assert.Equal(1L, amb.Escalar("select count(*) from vales"));
+        Assert.Equal(1L, amb.Escalar("select count(*) from movimentos_vale"));
+        Assert.Equal(1L, amb.Escalar("select count(*) from movimentos_vasilhame"));
+    }
+
+    [Fact]
     public async Task Operacoes_de_vale_avulsas_reidratadas_recriam_o_vale_os_movimentos_e_a_saida_da_gaveta()
     {
         // F3-B48: o banco restaurado perdeu as operações do F11 › C. O vale.emitido traz a linha local do vale

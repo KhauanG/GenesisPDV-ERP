@@ -6,6 +6,7 @@ using GenesisPDV.App.Servicos;
 using GenesisPDV.Core.Caixa;
 using GenesisPDV.Core.Comum;
 using GenesisPDV.Core.Numeros;
+using GenesisPDV.Core.Vales;
 using GenesisPDV.Data;
 using GenesisPDV.Data.Entidades;
 using GenesisPDV.Data.Repositorios;
@@ -715,6 +716,9 @@ public sealed partial class DialogoStatusSyncViewModel(VendaViewModel venda, ISe
 /// casco (o estimado, MD 4.5); o excedente entra como devolução comum. Com a venda, a baixa é do cliente cadastrado dela
 /// e só aparece quando ele tem cascos em comodato; com o caixa livre (o cliente veio só devolver os cascos emprestados),
 /// o operador busca o cliente no próprio diálogo (nome, CPF/CNPJ ou código; ↑/↓ no campo escolhem entre os achados).
+/// Com o caixa livre e o recurso da onda R4 (F3-B49; D86), o F3 chega ao <b>crédito em vale</b>: o cliente devolve
+/// cascos que comprou e leva um vale-compra de quantidade × o preço atual do casco, com o teto e a liberação do desconto
+/// dos cascos (D38); o cliente (opcional até <c>pdv.vale_exige_cliente_acima</c>) se busca no mesmo campo.
 /// </summary>
 public sealed partial class DialogoVasilhamesViewModel(VendaViewModel venda) : DialogoViewModel(venda)
 {
@@ -736,6 +740,14 @@ public sealed partial class DialogoVasilhamesViewModel(VendaViewModel venda) : D
     [NotifyPropertyChangedFor(nameof(DestinoTexto), nameof(TeclasTexto), nameof(RotuloQuantidade), nameof(BuscaClienteVisivel))]
     public partial bool BaixarComodato { get; set; }
 
+    /// <summary>O destino é o crédito dos cascos em vale (só com o caixa livre; F3-B49).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DestinoTexto), nameof(TeclasTexto), nameof(RotuloQuantidade), nameof(BuscaClienteVisivel))]
+    public partial bool CreditarEmVale { get; set; }
+
+    /// <summary>O crédito em vale existe neste caixa agora (o caixa livre e o recurso da onda R4).</summary>
+    public bool ValeHabilitado { get; private set; }
+
     /// <summary>O comodato estimado do cliente por casco; vazio sem a baixa disponível ou sem o cliente escolhido.</summary>
     public IReadOnlyDictionary<Guid, int> ComodatoCliente { get; private set; } = new Dictionary<Guid, int>();
 
@@ -748,11 +760,11 @@ public sealed partial class DialogoVasilhamesViewModel(VendaViewModel venda) : D
     /// </summary>
     public bool BaixaDisponivel => ComVenda ? ComodatoCliente.Count > 0 : BaixaHabilitada;
 
-    /// <summary>O F3 tem para onde ir: a venda (desconto e entrada) ou, com o caixa livre, a baixa do comodato.</summary>
-    public bool PodeAlternar => ComVenda || BaixaHabilitada;
+    /// <summary>O F3 tem para onde ir: a venda (desconto e entrada) ou, com o caixa livre, a baixa do comodato ou o vale.</summary>
+    public bool PodeAlternar => ComVenda || BaixaHabilitada || ValeHabilitado;
 
-    /// <summary>O campo de busca do cliente (a baixa com o caixa livre).</summary>
-    public bool BuscaClienteVisivel => !ComVenda && BaixarComodato;
+    /// <summary>O campo de busca do cliente (a baixa e o vale com o caixa livre).</summary>
+    public bool BuscaClienteVisivel => !ComVenda && (BaixarComodato || CreditarEmVale);
 
     /// <summary>A busca do cliente da baixa com o caixa livre (a mesma do F5: nome, apelido, CPF/CNPJ ou código).</summary>
     [ObservableProperty]
@@ -777,9 +789,11 @@ public sealed partial class DialogoVasilhamesViewModel(VendaViewModel venda) : D
     [ObservableProperty]
     public partial string? DescontadoTexto { get; set; }
 
-    public string? DestinoTexto => !ComVenda && !BaixaHabilitada
+    public string? DestinoTexto => !ComVenda && !BaixaHabilitada && !ValeHabilitado
         ? null
-        : BaixarComodato
+        : CreditarEmVale
+            ? "Destino: CRÉDITO EM VALE pelo preço atual do casco (o cliente leva um vale-compra impresso)"
+            : BaixarComodato
             ? "Destino: BAIXA DO COMODATO do cliente (os cascos que ele levou emprestados; o que passar do saldo entra como devolução)"
             : Descontar
                 ? "Destino: DESCONTAR NA VENDA pelo valor do casco (cascos além dos devidos pelos itens)"
@@ -787,20 +801,47 @@ public sealed partial class DialogoVasilhamesViewModel(VendaViewModel venda) : D
                     ? "Destino: SÓ A ENTRADA dos vazios, sem desconto (a venda não muda)"
                     : "Destino: SÓ A ENTRADA dos vazios (devolução comum, sem cliente)";
 
-    public string RotuloQuantidade => BaixarComodato
+    public string RotuloQuantidade => CreditarEmVale
+        ? "Cascos devolvidos (crédito em vale)"
+        : BaixarComodato
         ? "Cascos devolvidos do comodato"
         : ComVenda && Descontar ? "Cascos a descontar (0 tira o desconto do casco)" : "Cascos devolvidos";
 
     /// <summary>
     /// O destino a que o F3 leva: com a venda, descontar → só a entrada → baixa do comodato (com saldo) → descontar; com o
-    /// caixa livre, só a entrada ↔ baixa do comodato.
+    /// caixa livre, só a entrada → baixa do comodato (habilitada) → crédito em vale (habilitado) → só a entrada.
     /// </summary>
     private string ProximoDestino => ComVenda
         ? Descontar ? "Só a entrada" : !BaixarComodato && BaixaDisponivel ? "Baixa do comodato" : "Descontar na venda"
-        : BaixarComodato ? "Só a entrada" : "Baixa do comodato";
+        : DestinoLivreSeguinte() switch
+        {
+            DestinoLivre.Baixa => "Baixa do comodato",
+            DestinoLivre.Vale => "Crédito em vale",
+            _ => "Só a entrada",
+        };
+
+    /// <summary>Os destinos do caixa livre, na ordem do F3 (F3-B49).</summary>
+    private enum DestinoLivre
+    {
+        Entrada,
+        Baixa,
+        Vale,
+    }
+
+    private DestinoLivre DestinoLivreAtual => CreditarEmVale ? DestinoLivre.Vale : BaixarComodato ? DestinoLivre.Baixa : DestinoLivre.Entrada;
+
+    /// <summary>O destino seguinte do caixa livre, pulando os que este caixa não tem.</summary>
+    private DestinoLivre DestinoLivreSeguinte() => DestinoLivreAtual switch
+    {
+        DestinoLivre.Entrada when BaixaHabilitada => DestinoLivre.Baixa,
+        DestinoLivre.Entrada or DestinoLivre.Baixa when ValeHabilitado => DestinoLivre.Vale,
+        _ => DestinoLivre.Entrada,
+    };
+
+    private string AcaoConfirmar => CreditarEmVale ? "Emitir o vale" : BaixarComodato ? "Dar baixa" : Descontar ? "Descontar" : "Registrar a entrada";
 
     public string TeclasTexto => PodeAlternar
-        ? $"[↑↓] Casco   [F3] {ProximoDestino}   [Enter] {(BaixarComodato ? "Dar baixa" : Descontar ? "Descontar" : "Registrar a entrada")}   [Esc] Voltar"
+        ? $"[↑↓] Casco   [F3] {ProximoDestino}   [Enter] {AcaoConfirmar}   [Esc] Voltar"
           + (BuscaClienteVisivel ? "   [Tab] Cliente (↑↓ nos achados)" : string.Empty)
         : "[↑↓] Casco   [Enter] Registrar a entrada   [Esc] Voltar";
 
@@ -809,14 +850,17 @@ public sealed partial class DialogoVasilhamesViewModel(VendaViewModel venda) : D
         ComVenda = Venda.ServicoVenda.VendaAberta;
         Descontar = ComVenda;
         BaixarComodato = false;
+        CreditarEmVale = false;
         BaixaHabilitada = ComVenda
             ? await Venda.ServicoVenda.BaixaComodatoDisponivelAsync()
             : await Venda.ServicoVenda.BaixaComodatoHabilitadaAsync();
+        ValeHabilitado = !ComVenda && await Venda.ServicoVenda.CascosEmValeDisponivelAsync();
         ComodatoCliente = ComVenda && BaixaHabilitada
             ? await Venda.ServicoVenda.ComodatoClienteAsync()
             : new Dictionary<Guid, int>();
         OnPropertyChanged(nameof(ComVenda));
         OnPropertyChanged(nameof(BaixaHabilitada));
+        OnPropertyChanged(nameof(ValeHabilitado));
         OnPropertyChanged(nameof(PodeAlternar));
         OnPropertyChanged(nameof(BuscaClienteVisivel));
         OnPropertyChanged(nameof(Titulo));
@@ -838,6 +882,26 @@ public sealed partial class DialogoVasilhamesViewModel(VendaViewModel venda) : D
     partial void OnDescontarChanged(bool value) => MostrarDescontado();
 
     partial void OnBaixarComodatoChanged(bool value) => MostrarDescontado();
+
+    partial void OnCreditarEmValeChanged(bool value)
+    {
+        // A quantidade volta a 1 só quando o destino passa a ser o vale: escolher o cliente ou o casco depois não mexe no
+        // que o operador digitou (o valor do vale sai da quantidade × o preço do casco, D86).
+        if (value)
+        {
+            Quantidade = "1";
+        }
+
+        MostrarDescontado();
+    }
+
+    partial void OnQuantidadeChanged(string value)
+    {
+        if (CreditarEmVale)
+        {
+            _ = MostrarValorDoValeAsync();
+        }
+    }
 
     partial void OnBuscaClienteChanged(string value) => _ = BuscarClienteAsync();
 
@@ -871,7 +935,15 @@ public sealed partial class DialogoVasilhamesViewModel(VendaViewModel venda) : D
             return;
         }
 
+        // O comodato fica carregado para o F3 até a baixa; no crédito em vale o cliente só põe o nome no vale, e a
+        // quantidade digitada fica (o MostrarDescontado da baixa e da entrada a trocaria).
         ComodatoCliente = comodato;
+        if (CreditarEmVale)
+        {
+            await MostrarValorDoValeAsync();
+            return;
+        }
+
         MostrarDescontado();
     }
 
@@ -890,6 +962,13 @@ public sealed partial class DialogoVasilhamesViewModel(VendaViewModel venda) : D
     /// <summary>O casco já descontado aparece com a quantidade dele, para alterar ou tirar (0).</summary>
     private void MostrarDescontado()
     {
+        if (CreditarEmVale)
+        {
+            // Só o texto do valor: a quantidade é a do operador (o "1" sai do OnCreditarEmValeChanged, na troca de destino).
+            _ = MostrarValorDoValeAsync();
+            return;
+        }
+
         if (BaixarComodato)
         {
             if (!ComVenda && ClienteBaixa is null)
@@ -914,6 +993,25 @@ public sealed partial class DialogoVasilhamesViewModel(VendaViewModel venda) : D
         Quantidade = atual?.Quantidade.ToString(CultureInfo.InvariantCulture) ?? "1";
     }
 
+    /// <summary>O valor do vale pela quantidade digitada e o preço atual do casco (a quantidade inválida só mostra o preço).</summary>
+    private async Task MostrarValorDoValeAsync()
+    {
+        if (Selecionado is not { } casco)
+        {
+            return;
+        }
+
+        var lida = decimal.TryParse(Quantidade, NumberStyles.Number, NumeroBr.Cultura, out var q) && CreditoCascos.QuantidadeValida(q) ? (int)q : 1;
+        var unitario = await Venda.ServicoVenda.ValorCascosEmValeAsync(casco.Id, 1);
+        var total = await Venda.ServicoVenda.ValorCascosEmValeAsync(casco.Id, lida);
+        if (!CreditarEmVale || !ReferenceEquals(casco, Selecionado))
+        {
+            return;
+        }
+
+        DescontadoTexto = $"Vale de R$ {NumeroBr.Dinheiro(total)} ({lida} × R$ {NumeroBr.Dinheiro(unitario)}). Cliente opcional: busque para pôr o nome no vale.";
+    }
+
     [RelayCommand]
     private void Mover(string direcao)
     {
@@ -929,10 +1027,12 @@ public sealed partial class DialogoVasilhamesViewModel(VendaViewModel venda) : D
     [RelayCommand]
     private void AlternarDestino()
     {
-        if (!ComVenda && BaixaHabilitada)
+        if (!ComVenda && (BaixaHabilitada || ValeHabilitado))
         {
-            // Caixa livre (F3-B40): só a entrada ↔ baixa do comodato do cliente buscado aqui.
-            BaixarComodato = !BaixarComodato;
+            // Caixa livre: só a entrada → baixa do comodato do cliente buscado aqui (F3-B40) → crédito em vale (F3-B49).
+            var seguinte = DestinoLivreSeguinte();
+            BaixarComodato = seguinte == DestinoLivre.Baixa;
+            CreditarEmVale = seguinte == DestinoLivre.Vale;
             Erro = null;
             return;
         }
@@ -986,6 +1086,25 @@ public sealed partial class DialogoVasilhamesViewModel(VendaViewModel venda) : D
         }
 
         var quantidade = LerNumero(Quantidade, ServicoCaixa.MensagemQuantidadeCascos);
+        if (CreditarEmVale)
+        {
+            var cliente = ClienteBaixa;
+            var credito = await Venda.ServicoVenda.CreditarCascosEmValeAsync(casco.Id, quantidade, cliente?.Id, cliente?.Nome, null);
+            if (credito.ExigeLiberacao is { } acao)
+            {
+                // D86 = a D38: sem pdv.venda.desconto_total ou acima do teto sem supervisor, ele libera.
+                Venda.PedirLiberacao(PermissoesPdv.DescontoTotal, acao, async concedida =>
+                {
+                    var liberado = await Venda.ServicoVenda.CreditarCascosEmValeAsync(casco.Id, quantidade, cliente?.Id, cliente?.Nome, concedida);
+                    Venda.FecharDialogo(mensagem: MensagemVale(casco, quantidade, liberado.Vale!) + $" Liberado por {concedida.Supervisor.Nome}.");
+                });
+                return;
+            }
+
+            Venda.FecharDialogo(mensagem: MensagemVale(casco, quantidade, credito.Vale!));
+            return;
+        }
+
         if (BaixarComodato)
         {
             var cliente = ComVenda ? null : ClienteBaixa ?? throw new RegraNegocioException(ServicoVenda.MensagemBaixaSemCliente);
@@ -999,6 +1118,10 @@ public sealed partial class DialogoVasilhamesViewModel(VendaViewModel venda) : D
         await Venda.ServicoCaixa.DevolverVasilhamesAsync(casco.Id, quantidade);
         Venda.FecharDialogo(mensagem: $"Devolução de {quantidade:0} casco(s) {casco.Nome} registrada.");
     }
+
+    private static string MensagemVale(ProdutoRegistro casco, decimal quantidade, ResultadoValeAvulso vale) =>
+        $"{quantidade:0} casco(s) {casco.Nome} em vale: {vale.Codigo} de R$ {NumeroBr.Dinheiro(vale.Valor)}."
+        + (vale.Avisos.Count > 0 ? " " + string.Join(" ", vale.Avisos) : string.Empty);
 
     private static string MensagemDescontados(ProdutoRegistro casco, Core.Vendas.CascoDescontado? descontado) => descontado is null
         ? $"Desconto dos cascos {casco.Nome} retirado da venda."
