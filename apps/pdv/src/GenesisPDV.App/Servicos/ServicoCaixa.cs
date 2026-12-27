@@ -396,7 +396,9 @@ public sealed class ServicoCaixa(
         }
 
         var dados = await caixa.ApurarAsync(aberta.Id, ct);
-        var oferecidas = (await catalogo.FormasPagamentoAsync(ct)).Select(f => new FormaCaixa(f.Id, f.Descricao, f.TipoForma)).ToList();
+        // A baixa interna (F3-B52) não aparece na contagem, nem com zero: não houve dinheiro de cliente.
+        var oferecidas = (await catalogo.FormasPagamentoAsync(ct)).Select(f => new FormaCaixa(f.Id, f.Descricao, f.TipoForma))
+            .Where(f => !ApuracaoCaixa.EhBaixaInterna(f)).ToList();
         // A forma Dinheiro desativada ou desvinculada no meio do turno não prende a sessão: vale a do espelho.
         var dinheiro = oferecidas.FirstOrDefault(ApuracaoCaixa.EhDinheiro)
                        ?? dados.Pagamentos.Select(p => p.Forma).FirstOrDefault(ApuracaoCaixa.EhDinheiro)

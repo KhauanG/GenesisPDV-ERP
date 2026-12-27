@@ -2386,6 +2386,15 @@ mesmos números, porque ainda não há baixa interna. O PR não tem migração, 
   gaveta; com a v3 não anunciada, a forma fica escondida; a venda recuperada da nuvem mantém o motivo; TelasTests.
 - **Pronto:** "Avarias" lançada num caixa de teste com supervisor e motivo, sem dinheiro no fechamento, e cancelada sem mexer na gaveta.
 - **Depende de:** F3-B51, F3-B46, F3-B24, F3-B28, F3-B36.
+- **[Feito (F3-B52)]** README do PDV › decisão 136 e da API › decisão 277; sem migração, sem chave nova e sem a `<Version>` subir. Além do
+  plano: a busca online da venda para a troca (`GET /sync/consultas/vendas/busca`) ganhou o `baixa_interna`, para o caixa recusar também
+  a troca de uma baixa de outro caixa (a API anterior não o manda e o instalado o ignora); o vendedor que sai do `F10` volta ao primeiro
+  pagamento comum, e o limite a todo pagamento comum, ainda na tela de pagamento, antes da maquininha, e o serviço confere o limite de novo
+  no lançamento; nenhuma ação nova de auditoria (o motivo vai na própria venda, `vendas.observacao`, e, com liberação, na descrição e no
+  `depois` da auditoria `liberacao`; a linha de `liberacoes` leva o motivo do supervisor). **Revisão do bloco:** o F10 da venda que já tem
+  um pagamento comum confere o limite de novo (o Esc com o pagamento lançado não o contorna); a liberação só da forma com senha, para quem
+  tem a permissão, grava `forma_pagamento`; o preço abaixado à mão (Ctrl+F6) é recusado como desconto; a baixa cancelada sai das
+  canceladas do resumo diário (o resumo do turno não muda); o "Liberado por" vem do próprio pagamento da baixa.
 
 #### F3-B52b – Baixa interna fora das vendas no ERP: relatórios, Dashboard, caixa e cancelamento (ERP 10.2, 15.4, 16)
 - **Tamanho:** M · **Rigor:** completo (dinheiro)

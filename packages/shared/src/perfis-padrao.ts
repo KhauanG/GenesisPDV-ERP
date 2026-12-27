@@ -75,8 +75,8 @@ const PDV_SUPERVISOR = [
   'pdv.pagamento.forma_com_senha',
   'pdv.pagamento.confirmar_pix_manual',
   // Fase 3, F3-B3 (D102; PDV 31.2, coluna "Supervisor" ✔): a baixa interna (avarias e uso na loja) é liberada pelo
-  // supervisor. As formas `consumo_interno` continuam inativas no seed e indisponíveis no caixa (`TiposDaFase`) até o
-  // F3-B52, então nada muda na loja agora.
+  // supervisor. As formas `consumo_interno` continuam inativas no seed; desde o F3-B52 o caixa as lança, só com a v3 do
+  // `venda.finalizada` anunciada (F3-B53) e a forma ativada no ERP com todos os caixas na 0.15.0 (a trava do F3-B51).
   'pdv.pagamento.consumo_interno',
   'pdv.crediario.desconto_juros',
   'pdv.troca.realizar',

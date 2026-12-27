@@ -68,6 +68,13 @@ public sealed class Venda
     /// <summary><c>liberacoes[].motivo</c> do payload (sincronizacao.md 9.7): de 1 a 255 caracteres sem os espaços das pontas.</summary>
     public const int MotivoLiberacaoMaximo = 255;
 
+    /// <summary>
+    /// O motivo da baixa interna (PDV 16.14; F3-B52), gravado em <c>vendas.observacao</c>: de 3 a 255 caracteres contados e
+    /// gravados sem os espaços das pontas ("lata amassada", "consumo da equipe"). O contrato aceita até 500.
+    /// </summary>
+    public const int MotivoBaixaInternaMinimo = 3;
+    public const int MotivoBaixaInternaMaximo = 255;
+
     /// <summary>Valores de <c>vendas.desconto_total_origem</c>.</summary>
     public const string OrigemDescontoOperador = "operador";
     public const string OrigemDescontoCliente = "cliente";
@@ -3112,6 +3119,33 @@ public sealed class Venda
             throw new RegraNegocioException("A venda já está quitada. Pressione F10 para finalizar.");
         }
 
+        // A baixa interna (PDV 16.14; F3-B52) não se mistura com outra forma, nos dois sentidos: a nuvem a aplicaria como venda
+        // comum, com o alerta BAIXA_INTERNA_MISTURADA (F3-B51), e o caixa contaria um dinheiro que não entrou.
+        if (forma.Fluxo == FluxoPagamento.BaixaInterna)
+        {
+            if (PagamentosAtivos.Any())
+            {
+                throw new RegraNegocioException(MensagemBaixaInternaMisturada);
+            }
+
+            if (MotivoBaixaInternaRecusada() is { } recusa)
+            {
+                throw new RegraNegocioException(recusa);
+            }
+
+            if (valorInformado != falta)
+            {
+                throw new RegraNegocioException($"A baixa interna vale pelo total da venda: R$ {NumeroBr.Dinheiro(falta)}.");
+            }
+
+            return (falta, 0m);
+        }
+
+        if (PagamentosAtivos.Any(p => p.TipoForma == RegrasFormaPagamento.TipoBaixaInterna))
+        {
+            throw new RegraNegocioException(MensagemBaixaInternaMisturada);
+        }
+
         if (forma.RestringeIdadeMinima)
         {
             var maximo = MaximoFormasRestritas();
@@ -3179,6 +3213,12 @@ public sealed class Venda
         Atomico(() =>
         {
             var d = detalhe ?? DetalhePagamento.Vazio;
+            if (forma.Fluxo == FluxoPagamento.BaixaInterna)
+            {
+                // O motivo vai junto com o pagamento, na mesma operação (LancarBaixaInterna).
+                throw new RegraNegocioException("Informe o motivo da baixa interna.");
+            }
+
             if (forma.Fluxo == FluxoPagamento.Vale)
             {
                 if (vale is null)
@@ -3229,6 +3269,130 @@ public sealed class Venda
 
             return pagamento;
         });
+
+    /// <summary>
+    /// A baixa interna como a tela a mostra quando uma forma <c>consumo_interno</c> já está lançada (F3-B52): a outra forma
+    /// não entra, e a baixa não entra com outra forma.
+    /// </summary>
+    public const string MensagemBaixaInternaComDesconto = "Remova o desconto (ou o acréscimo) para lançar a baixa interna.";
+
+    /// <summary>
+    /// O preço do item abaixado à mão (Ctrl+F6 ou o preço digitado abaixo da tabela; F3-B16): o Core o trata como desconto
+    /// manual (entra no teto de desconto), e a baixa o recusa como recusa o desconto.
+    /// </summary>
+    public const string MensagemBaixaInternaComPrecoReduzido =
+        "Volte o preço de tabela do item (Ctrl+F6) para lançar a baixa interna: o preço abaixado à mão conta como desconto.";
+
+    public const string MensagemBaixaInternaMisturada =
+        "A baixa interna não se mistura com outra forma: ela vale sozinha pelo total. Remova o pagamento lançado (Del) antes.";
+
+    /// <summary>
+    /// A venda é uma baixa interna (PDV 16.14; F3-B52; a mesma regra da nuvem, F3-B51): tem pagamento ativo e todos são da
+    /// forma <c>consumo_interno</c>. Sai pelo comprovante próprio, fica fora do fechamento e do resumo de vendas e, no
+    /// cancelamento, não devolve dinheiro.
+    /// </summary>
+    public bool BaixaInterna => PagamentosAtivos.Any() && PagamentosAtivos.All(p => p.TipoForma == RegrasFormaPagamento.TipoBaixaInterna);
+
+    /// <summary>
+    /// Por que a venda, como está, não pode ser lançada como baixa interna (PDV 16.14; F3-B52), ou nulo: o desconto ou o
+    /// acréscimo <b>manual</b> (a baixa vale pelo custo, e o desconto do operador mudaria só o número da tela), o preço do item
+    /// abaixado à mão (<see cref="ItemVenda.ReducaoPrecoManual"/>: o Ctrl+F6 ou o preço digitado abaixo da tabela, que o Core
+    /// conta como desconto manual no teto), o crédito do casco excedente, o vazio trazido e o casco emprestado (o caixa não
+    /// manda à nuvem uma baixa com cascos que entram ou saem; se chegar, a nuvem aplica com o tipo próprio, F3-B51). A
+    /// promoção automática (<see cref="ItemVenda.DescontoPromocao"/>) é aceita: não mexe no preço da baixa, que vale pelo
+    /// custo e fica fora das vendas; o preço manual acima da tabela e o preço digitado do produto sem preço também (não
+    /// reduzem nada).
+    /// </summary>
+    public string? MotivoBaixaInternaRecusada()
+    {
+        if (ItensAtivos.Any(i => i.DescontoItem > 0m) || DescontoTotal - DescontoCascos > 0m || AcrescimoTotal > 0m)
+        {
+            return MensagemBaixaInternaComDesconto;
+        }
+
+        if (ItensAtivos.Any(i => i.ReducaoPrecoManual > 0m))
+        {
+            return MensagemBaixaInternaComPrecoReduzido;
+        }
+
+        if (TotalEmprestados > 0)
+        {
+            return "A baixa interna não leva casco emprestado: tire o empréstimo dos cascos (F3 no item) antes.";
+        }
+
+        if (_cascosDescontados.Count > 0)
+        {
+            return "A baixa interna não leva crédito de casco: tire o desconto pelos cascos (F11 › V) antes.";
+        }
+
+        if (ResumoVasilhames().Any(r => r.Devolvidos > 0m))
+        {
+            return "A baixa interna não recebe vazio trazido: tire os cascos trazidos do item (F3 no item) antes.";
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Lança a baixa interna (PDV 16.14; F3-B52): a forma <c>consumo_interno</c> pelo total, sozinha, sem troco, com o
+    /// <paramref name="motivo"/> (3 a 255 sem as pontas, <see cref="ValidarMotivoBaixaInterna"/>) gravado em
+    /// <see cref="Observacao"/> no mesmo passo (o <c>FabricaEventos</c> já o manda em <c>vendas.observacao</c>). A
+    /// <paramref name="liberacao"/> do supervisor vira o <c>autorizado_por_id</c> e a linha de <c>liberacoes</c> da
+    /// <paramref name="acaoLiberacao"/>: <see cref="AcaoLiberacao.ConsumoInterno"/> quando faltou ao operador
+    /// <c>pdv.pagamento.consumo_interno</c> (o supervisor tem a permissão), ou <see cref="AcaoLiberacao.FormaPagamento"/>
+    /// quando o operador a tem e a liberação veio só da forma com senha (como no pagamento comum: o supervisor pode não ter
+    /// a permissão da baixa). Remover o pagamento limpa o motivo.
+    /// </summary>
+    public PagamentoVenda LancarBaixaInterna(
+        FormaPagamentoInfo forma, string? motivo, DateTimeOffset agora, Liberacao? liberacao = null, string acaoLiberacao = AcaoLiberacao.ConsumoInterno) =>
+        Atomico(() =>
+        {
+            ArgumentNullException.ThrowIfNull(forma);
+            if (forma.Fluxo != FluxoPagamento.BaixaInterna)
+            {
+                throw new RegraNegocioException($"A forma {forma.Descricao} não é de baixa interna.");
+            }
+
+            if (acaoLiberacao is not (AcaoLiberacao.ConsumoInterno or AcaoLiberacao.FormaPagamento))
+            {
+                throw new ArgumentException($"A liberação da baixa interna é {AcaoLiberacao.ConsumoInterno} ou {AcaoLiberacao.FormaPagamento}.", nameof(acaoLiberacao));
+            }
+
+            var texto = ValidarMotivoBaixaInterna(motivo);
+            var d = DetalhePagamento.Vazio;
+            if (liberacao is not null)
+            {
+                if (string.IsNullOrWhiteSpace(liberacao.Motivo) || liberacao.Motivo.Trim().Length > MotivoLiberacaoMaximo)
+                {
+                    throw new RegraNegocioException($"Informe o motivo da liberação (até {MotivoLiberacaoMaximo} caracteres).");
+                }
+
+                d = d with { AutorizadoPorId = liberacao.SupervisorId };
+            }
+
+            var pagamento = LancarPagamentoInterno(forma, Falta, agora, d, null);
+            Observacao = texto;
+            if (liberacao is not null)
+            {
+                _liberacoes.Add(new LiberacaoVenda(
+                    IdGerador.Novo(), acaoLiberacao, null, null, liberacao.SupervisorId, liberacao.Motivo.Trim(), liberacao.ConcedidaEm));
+            }
+
+            return pagamento;
+        });
+
+    /// <summary>O motivo da baixa interna (F3-B52): de 3 a 255 caracteres sem os espaços das pontas; devolve o texto aparado.</summary>
+    public static string ValidarMotivoBaixaInterna(string? motivo)
+    {
+        var texto = (motivo ?? string.Empty).Trim();
+        if (texto.Length is < MotivoBaixaInternaMinimo or > MotivoBaixaInternaMaximo)
+        {
+            throw new RegraNegocioException(
+                $"Informe o motivo da baixa interna (de {MotivoBaixaInternaMinimo} a {MotivoBaixaInternaMaximo} caracteres), por exemplo \"lata amassada\".");
+        }
+
+        return texto;
+    }
 
     private PagamentoVenda LancarPagamentoInterno(
         FormaPagamentoInfo forma, decimal valorInformado, DateTimeOffset agora, DetalhePagamento detalhe, ConfirmacaoPix? pix, Guid? idReservado = null)
@@ -3318,6 +3482,12 @@ public sealed class Venda
                         ?? throw new RegraNegocioException($"Pagamento {sequencia} não encontrado.");
         pagamento.Status = StatusPagamento.Cancelado;
         CancelarCobrancas(pagamento.Id);
+        // O motivo da baixa interna sai com ela (F3-B52): a venda que segue em outra forma não leva o texto da baixa.
+        if (pagamento.TipoForma == RegrasFormaPagamento.TipoBaixaInterna)
+        {
+            Observacao = null;
+        }
+
         // Remover o pagamento parcelado volta os preços e o tipo do F8 (PDV 11.2; F3-B18); o da forma com promoção tira o
         // desconto dela (F3-Q9, D80).
         if (!VoltarDoPrecoParcelado())
@@ -3368,6 +3538,23 @@ public sealed class Venda
         if (ClienteId is null && PagamentosAtivos.FirstOrDefault(p => p.ExigePessoa) is { } comPessoa)
         {
             throw new RegraNegocioException($"A forma {comPessoa.DescricaoForma} exige o cliente cadastrado: identifique-o com F5.");
+        }
+
+        // De novo na finalização (F3-B52): a venda mudou depois da baixa lançada (o Esc volta aos itens com ela) e não é mais
+        // uma baixa interna limpa; o Del tira o pagamento.
+        if (PagamentosAtivos.Any(p => p.TipoForma == RegrasFormaPagamento.TipoBaixaInterna))
+        {
+            if (!BaixaInterna)
+            {
+                throw new RegraNegocioException(MensagemBaixaInternaMisturada);
+            }
+
+            if (MotivoBaixaInternaRecusada() is { } recusa)
+            {
+                throw new RegraNegocioException(recusa + " Remova a baixa (Del) e lance de novo.");
+            }
+
+            _ = ValidarMotivoBaixaInterna(Observacao);
         }
 
         Status = StatusVenda.Finalizada;
@@ -3808,7 +3995,7 @@ public sealed class Venda
     public OfertaFormaPagamento? PreverPromocaoDaForma(FormaPagamentoInfo forma, DateTimeOffset agora)
     {
         ArgumentNullException.ThrowIfNull(forma);
-        if (Status != StatusVenda.EmPagamento || _promocoes is null || forma.Fluxo == FluxoPagamento.Indisponivel
+        if (Status != StatusVenda.EmPagamento || _promocoes is null || forma.Fluxo is FluxoPagamento.Indisponivel or FluxoPagamento.BaixaInterna
             || !SoAVista(forma.Id) || !_promocoes.Lista.Any(p => DaForma(p, forma.Id) && p.ValeEm(agora, _fuso, LojaId)))
         {
             return null;
@@ -4246,7 +4433,7 @@ public sealed class Venda
             Status, StatusFiscal, DiaOperacional, DescontoTotal, DescontoTotalPct, DescontoTotalOrigem, AcrescimoTotal,
             FinalizadaEm, CanceladaEm, CanceladaPorId, CancelamentoAutorizadoPorId, MotivoCancelamento, CancelamentoOrigem,
             EventoFinalizacaoId, _tetoDescontoTotalPct, ClienteId, CpfCnpjNota, NomeNota, _descontoTotalOperador, TipoPreco,
-            TipoPrecoAntesParcelado, _promocoes, _formaPromocao));
+            TipoPrecoAntesParcelado, _promocoes, _formaPromocao, Observacao));
 
     private void Reverter(Foto foto)
     {
@@ -4305,6 +4492,7 @@ public sealed class Venda
         TipoPrecoAntesParcelado = c.TipoPrecoAntesParcelado;
         _promocoes = c.Promocoes;
         _formaPromocao = c.FormaPromocao;
+        Observacao = c.Observacao;
         RecalcularTotaisSemRateio();
     }
 
@@ -4356,7 +4544,8 @@ public sealed class Venda
         string TipoPreco,
         string? TipoPrecoAntesParcelado,
         PromocoesDaVenda? Promocoes,
-        Guid? FormaPromocao);
+        Guid? FormaPromocao,
+        string? Observacao);
 
     private static void ValidarQuantidade(decimal quantidade, bool fracionavel)
     {

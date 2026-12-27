@@ -28,7 +28,8 @@
     "lote_vencido",
     "peso_manual",
     "limite_valor",
-    "comodato"
+    "comodato",
+    "consumo_interno"
   ],
   "movimentos_caixa_cancelaveis": ["reforco", "sangria"],
   "payload_sha256": {

@@ -75,6 +75,10 @@ public static class RegrasEstorno
         {
             // O vale-troca da loja só volta ao vale (D215): a nuvem recusa o vale da venda v3 devolvido em dinheiro.
             RegrasFormaPagamento.TipoVale => [new OpcaoEstorno(EstornoPagamento.ValeRestituido, "Devolver o saldo ao vale (nada sai da gaveta)")],
+            // A baixa interna (PDV 16.14; F3-B52) não recebeu dinheiro de cliente: só cancela o lançamento. Sem este caso a forma
+            // quitada cairia no "Devolver em dinheiro" padrão, e a gaveta pagaria um dinheiro que nunca entrou. A nuvem devolve a
+            // mercadoria pelo ESTORNO_BAIXA_INTERNA (F3-B51).
+            RegrasFormaPagamento.TipoBaixaInterna => [new OpcaoEstorno(EstornoPagamento.CreditoCancelado, "Cancelar a baixa (nada sai da gaveta)")],
             "dinheiro" =>
             [
                 new OpcaoEstorno(EstornoPagamento.DinheiroDevolvido, "Devolver o dinheiro (sai da gaveta)"),

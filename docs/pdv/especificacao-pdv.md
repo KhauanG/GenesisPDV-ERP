@@ -2806,25 +2806,33 @@ quiser registrar no caixa usa o Acerto de saída no ERP (ERP 13.5).
 1. **Seleção da forma**: na tela de pagamento (16.1), a forma aparece na lista como as demais (ativa, uso PDV, da loja
    ou sem loja). O valor é sempre o **total da venda** (não editável): a baixa é integral. Com desconto ou acréscimo
    **manual** na venda, a forma é recusada ("Remova o desconto (ou o acréscimo) para lançar a baixa interna"); a promoção
-   automática é aceita e não muda o preço (D234). Com casco emprestado, vazio trazido ou crédito de casco, também é recusada (é
-   operação com cliente; D232). A forma só aparece com o `venda.finalizada` v3 anunciado (SYNC 17.5).
-2. **Sem mistura**: só é aceita se não houver outro pagamento lançado ("Baixa interna não pode ser combinada com outra
-   forma: remova os pagamentos lançados"); lançada a baixa, nenhuma outra forma é aceita na venda. Pagamento eletrônico
+   automática é aceita e não muda o preço (D234). O preço do item abaixado à mão (Ctrl+F6, ou o preço digitado abaixo da
+   tabela) conta como desconto manual e também é recusado ("Volte o preço de tabela do item (Ctrl+F6) para lançar a baixa
+   interna: o preço abaixado à mão conta como desconto."); o preço acima da tabela é aceito. Com casco emprestado, vazio
+   trazido ou crédito de casco, também é recusada (é operação com cliente; D232). A forma só aparece com o `venda.finalizada` v3 anunciado (SYNC 17.5).
+2. **Sem mistura**: só é aceita se não houver outro pagamento lançado ("A baixa interna não se mistura com outra forma:
+   ela vale sozinha pelo total. Remova o pagamento lançado (Del) antes."); lançada a baixa, nenhuma outra forma é aceita
+   na venda (a mesma mensagem). Pagamento eletrônico
    aprovado (TEF, PIX dinâmico) precisa ser estornado antes (16.1).
 3. **Liberação**: exige `pdv.pagamento.consumo_interno` (liberação de supervisor, 31.3), registrada em auditoria (32.1).
-   Quem tem a permissão lança sem supervisor, com o motivo do mesmo jeito. A baixa não pede vendedor (15) nem passa pelo limite
-   de valor da venda (29.3): com a forma oferecida na loja, essas duas perguntas saem do `F10` e vão para o primeiro pagamento
-   comum.
+   Quem tem a permissão lança sem supervisor, com o motivo do mesmo jeito. A linha de `liberacoes` é `consumo_interno` quando
+   faltou a permissão ao operador; na forma com "exige supervisor" ou senha lançada por quem tem a permissão, a liberação é só
+   da forma (linha `forma_pagamento`, 16.2). A baixa não pede vendedor (15) nem passa pelo limite de valor da venda (29.3):
+   com a forma oferecida na loja, o vendedor sai do `F10` e vai para o primeiro pagamento comum, e o limite é conferido em
+   todo pagamento comum (e de novo no `F10` da venda que já tem um, depois do Esc).
 4. **Motivo obrigatório** (3–255 caracteres, ex.: "Garrafa quebrada na reposição", "Consumo da equipe"), gravado em
-   `vendas.observacao` e na auditoria da liberação.
+   `vendas.observacao` e, quando há liberação, na descrição e no `depois` (`motivo_baixa`) da auditoria `liberacao`; o
+   motivo da auditoria e da linha de `liberacoes` é o que o supervisor digitou. Quem tem a permissão lança sem auditoria de
+   liberação: o motivo fica só em `vendas.observacao`.
 5. **Sem troco, sem gaveta, sem pessoa**: a forma tem `permite_troco`, `abrir_gaveta` e `exige_pessoa` desligados
    (`ck_formas_pagamento_consumo_interno`); o PDV não pergunta CPF na nota e não abre a gaveta. Nada entra no dinheiro
    da gaveta (20.4). A forma não aparece na contagem do fechamento (21.2), nem com zero; no resumo diário (21.6) tem linha
-   própria, fora do total.
+   própria, fora do total, e a baixa cancelada não entra nas canceladas.
 6. **Finalização**: `status_fiscal = 'nao_aplicavel'` **também em loja NFC-e** (exceção (c) do modelo 3.6.3; 17.2), sem
    número de NFC-e reservado; `meio_pagamento_fiscal` 90 só porque a coluna é obrigatória. Funciona offline.
-7. **Comprovante não fiscal** (1 via): "BAIXA INTERNA — NÃO É DOCUMENTO FISCAL", itens, quantidades, motivo, operador,
-   supervisor que liberou, data/hora.
+7. **Comprovante não fiscal** (1 via): "BAIXA INTERNA — NÃO É DOCUMENTO FISCAL" (impresso com hífen: a página 860 da
+   impressora não tem o travessão), itens, quantidades, motivo, operador, supervisor que liberou (ou o operador com a
+   permissão), data/hora; sem preço, sem cliente/CPF (F3-B52; README do PDV › decisão 136).
 8. **Sincronização**: sobe no `venda.finalizada` como qualquer venda. A nuvem identifica a forma `consumo_interno` e,
    no lugar de `VENDA_PDV`, `VASILHAME_VENDIDO` e `BAIXA_INSUMO` (item, componente, casco cobrado, insumo e complemento) e da conta a receber, grava a saída de estoque com o tipo de movimento **`BAIXA_INTERNA`**
    no estoque vinculado e uma **despesa já quitada** pelo **custo** dos itens no plano de contas da forma
@@ -2834,11 +2842,14 @@ quiser registrar no caixa usa o Acerto de saída no ERP (ERP 13.5).
 9. **Cancelamento**: segue o caminho da venda não fiscal (13.3) mesmo em loja NFC-e; a nuvem estorna a saída de estoque
    e a despesa. No caixa, a única opção é "Cancelar a baixa (nada sai da gaveta)" (`credito_cancelado`); no ERP, sem forma de
    devolução.
+10. **Troca**: a venda paga só com a forma de baixa interna não tem troca ("Baixa interna não tem troca; para desfazer,
+   cancele a baixa"): a local pelos pagamentos, a de outro caixa pelo `baixa_interna` da busca online (F3-B52). A nuvem, se
+   a troca chegar assim mesmo, devolve o estoque pela regra do F3-B51.
 
 Critérios de aceite:
 - [ ] (loja NFC-e: Fase 3F) Em loja NFC-e, uma venda paga só com a forma "Avarias" finaliza sem NFC-e (`status_fiscal = 'nao_aplicavel'`),
   com motivo e liberação de supervisor, e o comprovante sai como não fiscal.
-- [ ] Tentar lançar "Avarias" numa venda com dinheiro já lançado (ou o contrário) é recusado.
+- [x] Tentar lançar "Avarias" numa venda com dinheiro já lançado (ou o contrário) é recusado (F3-B52; `BaixaInternaTests`).
 - [ ] Após o push, o ERP mostra a saída como `BAIXA_INTERNA` na Movimentação e nada no relatório de vendas nem no
   Dashboard (Fase 3).
 - [ ] A despesa aparece quitada pelo custo; nada em contas a receber (Fase 4).

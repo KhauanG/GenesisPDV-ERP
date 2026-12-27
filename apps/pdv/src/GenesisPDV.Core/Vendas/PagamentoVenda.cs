@@ -13,6 +13,11 @@ namespace GenesisPDV.Core.Vendas;
 /// A forma <c>vale</c> (o vale-troca da loja, MD 3.13.2) pode ser lançada neste caixa (PDV 16.11; F3-B46; D225): a nuvem
 /// anuncia o <c>venda.finalizada</c> v3 (<c>RecursoNuvem.OndaR4</c>). Sem isso a forma continua fora da tela, como na 1C.
 /// </param>
+/// <param name="BaixaInternaLiberada">
+/// A forma <c>consumo_interno</c> (avaria e consumo na loja, PDV 16.14; F3-B52; D102) pode ser lançada neste caixa: o mesmo
+/// portão do vale, a v3 do <c>venda.finalizada</c> anunciada (<c>RecursoNuvem.OndaR4</c>), porque só a venda que nasce na
+/// v3 vira <c>BAIXA_INTERNA</c> no estoque da nuvem (F3-B51). Sem isso, <see cref="FluxoPagamento.Indisponivel"/>, como hoje.
+/// </param>
 public sealed record FormaPagamentoInfo(
     Guid Id,
     string Descricao,
@@ -30,15 +35,18 @@ public sealed record FormaPagamentoInfo(
     int ParcelasMaximo = 1,
     bool ExigePessoa = false,
     bool RestringeIdadeMinima = false,
-    bool ValeLiberado = false)
+    bool ValeLiberado = false,
+    bool BaixaInternaLiberada = false)
 {
     /// <summary>
     /// "Dá troco" que vale no caixa (16.4; O23 do dono): só a forma marcada, sem integração e fora de cartão e PIX — a
     /// marca num cartão ou PIX (cadastro antigo) não faz o cartão passar do total. O vale nunca dá troco (PDV 16.11):
-    /// paga no máximo o que falta.
+    /// paga no máximo o que falta. A baixa interna também não (PDV 16.14; o <c>ck_formas_pagamento_consumo_interno</c> já
+    /// proíbe a marca): vale sempre pelo total.
     /// </summary>
     public bool DaTroco => PermiteTroco && Integracao == IntegracaoForma.Nenhuma && !RegrasFormaPagamento.EhCartao(TipoForma)
-                           && TipoForma != "pix" && TipoForma != RegrasFormaPagamento.TipoVale;
+                           && TipoForma != "pix" && TipoForma != RegrasFormaPagamento.TipoVale
+                           && TipoForma != RegrasFormaPagamento.TipoBaixaInterna;
 
     /// <summary>Como o caixa lança a forma na Fase 1C (PDV 16.4, 16.5, 16.7).</summary>
     public FluxoPagamento Fluxo => RegrasFormaPagamento.Fluxo(this);
@@ -72,6 +80,13 @@ public enum FluxoPagamento
     /// </summary>
     Vale,
 
+    /// <summary>
+    /// Baixa interna (avaria, consumo na loja; PDV 16.14; F3-B52): a forma <c>consumo_interno</c>, sempre pelo total, sozinha
+    /// na venda, sem troco nem gaveta, com o motivo e a liberação de quem tem <c>pdv.pagamento.consumo_interno</c>. Não é
+    /// venda: a nuvem dá a saída como <c>BAIXA_INTERNA</c> (F3-B51) e o fechamento não a conta.
+    /// </summary>
+    BaixaInterna,
+
     /// <summary>Forma que o caixa não lança (TEF, crediário, boleto, o vale sem a onda R4…): não aparece na tela.</summary>
     Indisponivel,
 }
@@ -88,6 +103,12 @@ public static class RegrasFormaPagamento
     /// <see cref="FormaPagamentoInfo.ValeLiberado"/>, a onda R4 anunciada.
     /// </summary>
     public const string TipoVale = "vale";
+
+    /// <summary>
+    /// <c>formas_pagamento.tipo_forma</c> da baixa interna ("Avarias", "Baixas de utilização em loja"; MD 3.10.1, PDV 16.14).
+    /// Também fora de <see cref="TiposDaFase"/>: só entra com <see cref="FormaPagamentoInfo.BaixaInternaLiberada"/> (F3-B52).
+    /// </summary>
+    public const string TipoBaixaInterna = "consumo_interno";
 
     public const int NsuMaximo = 12;
     public const int AutorizacaoMaxima = 6;
@@ -115,6 +136,12 @@ public static class RegrasFormaPagamento
         {
             // Sem chave liga/desliga própria (D225): aparece com a v3 anunciada e a forma ativa e "usa no PDV".
             return forma.ValeLiberado && forma.Integracao == IntegracaoForma.Nenhuma ? FluxoPagamento.Vale : FluxoPagamento.Indisponivel;
+        }
+
+        if (forma.TipoForma == TipoBaixaInterna)
+        {
+            // Sem chave própria: a trava é na forma, no ERP (F3-B51, D237); no caixa, a v3 anunciada e a forma ativa e "usa no PDV".
+            return forma.BaixaInternaLiberada && forma.Integracao == IntegracaoForma.Nenhuma ? FluxoPagamento.BaixaInterna : FluxoPagamento.Indisponivel;
         }
 
         if (!TiposDaFase.Contains(forma.TipoForma) || forma.Integracao == IntegracaoForma.Tef)

@@ -69,6 +69,13 @@ public static class PermissoesPdv
     /// <summary>Usar forma com senha de liberação ou "exige supervisor" (16.2; C8b): o supervisor que libera precisa dela.</summary>
     public const string FormaComSenha = "pdv.pagamento.forma_com_senha";
 
+    /// <summary>
+    /// Lançar a baixa interna (forma <c>consumo_interno</c>: avaria, consumo na loja; PDV 16.14; Fase 3, F3-B52): nos perfis
+    /// padrão, o Supervisor de caixa, o Encarregado, o Gerente e o Administrador; o operador pede a liberação (a linha
+    /// <c>consumo_interno</c>). Quem a tem também informa o motivo.
+    /// </summary>
+    public const string ConsumoInterno = "pdv.pagamento.consumo_interno";
+
     /// <summary>Vender sem estoque com o bloqueio ligado (29.1).</summary>
     public const string VenderSemEstoque = "pdv.venda.vender_sem_estoque";
 

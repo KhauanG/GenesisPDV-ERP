@@ -6553,3 +6553,82 @@ reimpresso continua o original, com o número do caixa.
      a venda, com a auditoria `reimpressao` de cada localização; sem `pdv.documento.reimprimir`, o supervisor liberando
      antes de qualquer impressão, nas duas; o comprovante com o destino de cada resolução; a chave ligada imprimindo com
      a venda; antes do anúncio, a tecla bipando e nada impresso).
+136. **Baixa interna no caixa (avaria e consumo na loja)** (Fase 3, F3-B52; PDV 16.14, 13.3, 21.2, 21.6; SYNC 9.7; D102,
+     D232 a D237). Sem migração (local e Drizzle), sem pacote novo, sem chave nova e **sem a `<Version>` subir** (a R4 é do
+     F3-B53). A forma `consumo_interno` ("Avarias", "Baixas de utilização em loja") é uma forma de pagamento com regras
+     próprias (`FluxoPagamento.BaixaInterna`):
+     - **Portão:** só com o `venda.finalizada` v3 anunciado (`RecursoNuvem.OndaR4`, o mesmo do vale;
+       `FormaPagamentoInfo.BaixaInternaLiberada`), porque só a venda que nasce na v3 vira `BAIXA_INTERNA` no estoque da
+       nuvem (F3-B51); sem ele, `Indisponivel`, como hoje. A trava de ativar a forma é no ERP (F3-B51, D237). A venda com a
+       forma só sobe na v3 (`FabricaEventos` recusa a v1/v2; o `FinalizarAsync` força a v3 disponível ou recusa com
+       `MensagemBaixaInternaSemV3`).
+     - **No Core (`Venda.LancarBaixaInterna`):** sempre pelo **total**, sem mistura nos dois sentidos
+       (`MensagemBaixaInternaMisturada`, conferida também na finalização), sem troco (`DaTroco` falso), sem gaveta, sem
+       CPF nem cliente obrigatório. O **motivo** (3 a 255 sem as pontas, `ValidarMotivoBaixaInterna`) vai em
+       `vendas.observacao` na mesma operação atômica (a `Observacao` entrou na foto do `Atomico`), e sai com o pagamento
+       removido (Del). Recusas com o motivo na tela (`MotivoBaixaInternaRecusada`): desconto ou acréscimo **manual**
+       ("Remova o desconto (ou o acréscimo) para lançar a baixa interna"), o preço do item **abaixado à mão**
+       (`ReducaoPrecoManual` do Ctrl+F6 ou do preço digitado abaixo da tabela, que o Core já conta como desconto manual no
+       teto: `MensagemBaixaInternaComPrecoReduzido`, "Volte o preço de tabela do item (Ctrl+F6)…"; revisão do bloco),
+       casco emprestado, vazio trazido e crédito de casco; a promoção automática é aceita (só o `DescontoPromocao`, nunca o
+       `DescontoItem`), o preço manual acima da tabela e o casco cobrado também (a nuvem dá a saída dele como
+       `BAIXA_INTERNA`). O `LancarPagamento` comum recusa a forma (o motivo vai junto).
+     - **Liberação:** `pdv.pagamento.consumo_interno` no `PermissoesParaLancar` (soma com a forma com senha; o supervisor
+       precisa de todas). Liberada por faltar a permissão ao operador, vira a linha `consumo_interno` (da venda toda, item e
+       % nulos; a ação passou de `ACOES_LIBERACAO_FASE3` para `ACOES_LIBERACAO_VENDA` no shared e entrou no
+       `AcaoLiberacao`, conferidas pelo `eventos.conferencias.json`). Na forma de baixa com "exige supervisor" ou senha
+       lançada por quem **tem** a permissão, a liberação é só da forma (o supervisor só precisou de
+       `pdv.pagamento.forma_com_senha` e pode não ter a da baixa): a linha é `forma_pagamento`, como no pagamento comum
+       (revisão do bloco). Nos dois casos, a auditoria `liberacao` do mesmo commit leva o **motivo da baixa** na descrição
+       ("Baixa interna (Avarias) de R$ X liberada por Y: <motivo>") e no `depois` (`motivo_baixa`), ao lado do motivo que o
+       supervisor digitou (o `motivo` da auditoria e da linha), como pede a PDV 16.14 item 4. Quem tem a permissão lança sem
+       a linha e sem auditoria, mas informa o motivo, que fica em `vendas.observacao`. Nenhuma ação nova de auditoria.
+     - **Tela:** a forma aparece na lista do F10 (com "(supervisor)" para quem não tem a permissão) e abre o diálogo da
+       baixa (`DialogoBaixaInternaViewModel`: o valor de venda dos itens, o aviso da liberação, o campo do motivo; Enter
+       lança e finaliza, Esc volta ao pagamento). **Vendedor e limite de valor:** com uma forma de baixa oferecida na loja
+       (`BaixaInternaOferecidaAsync`), o `pdv.solicita_vendedor_finalizacao` sai do F10 e passa ao **primeiro pagamento que
+       não seja a baixa** (`ConfereNoPrimeiroPagamentoAsync`), e o `ConferirLimiteValorAsync` passa a **todo pagamento que
+       não seja a baixa** (`ConfereLimiteNoPagamentoAsync`), sempre antes da maquininha; a tela volta ao pagamento com
+       "confirme o pagamento (Enter)", e o serviço confere o limite de novo no lançamento (defesa). O F10 e a tela de
+       pagamento reaberta voltam a conferir o limite quando a venda já tem um pagamento que não é a baixa
+       (`LimiteNoF10Async`): o Esc volta aos itens com o pagamento lançado, e sem isso o item incluído depois passaria do
+       limite sem o supervisor (achado alto da revisão do bloco). A conferência repetida é idempotente pelo
+       `LimiteValorLiberadoAte` (até o total já liberado, nada é pedido de novo). Sem a forma oferecida, nada muda.
+     - **Comprovante:** `LayoutComprovanteVenda.GerarBaixaInterna` (1 via; "BAIXA INTERNA - NÃO É DOCUMENTO FISCAL" no
+       topo e no rodapé, com hífen porque a página 860 não tem o travessão): a loja, a forma, o número, a data e a hora,
+       o operador, quem liberou (`CabecalhoDocumento.LiberouBaixaInterna`: o supervisor do `autorizado_por_id` do próprio
+       pagamento da baixa, ou "<operador> (com a permissão)"; nunca a linha de um pagamento apagado antes com Del, que fica
+       na venda; também na reimpressão da baixa cancelada), o motivo e os itens com as quantidades, **sem preço, sem
+       cliente/CPF, sem logotipo nem frase**.
+     - **Fechamento e resumo:** a forma fica fora das `oferecidas` do `PrepararFechamentoAsync`, dos pagamentos do
+       `ApurarAsync` e do `ApuracaoCaixa.Calcular` (as duas origens; não aparece nem com zero). O `ResumoDiario` ganha a
+       linha "Baixa interna" (quantidade e valor de venda), fora do total, do ticket e das formas, e visível mesmo no
+       fechamento cego (não compõe o esperado). A baixa **cancelada** sai também das canceladas do resumo diário (o
+       `VendaResumo` leva os pagamentos estornados só para reconhecê-la: na cancelada não sobra aprovado), como o ERP a tira
+       do `VENDA_CANCELADA` (F3-B52b). O `ResumoTurno` do `caixa.fechado` (e a leitura do fechamento) não muda de propósito:
+       continua contando a baixa nas vendas e, cancelada, nas canceladas, e a nuvem concilia com "Baixas internas: N" no
+       resumo da sessão (F3-B52b).
+     - **Cancelamento:** `RegrasEstorno.Opcoes` dá só `credito_cancelado` ("Cancelar a baixa (nada sai da gaveta)"): sem
+       movimento de caixa; a nuvem devolve a mercadoria pelo `ESTORNO_BAIXA_INTERNA` (F3-B51).
+     - **Troca:** a venda de origem paga só com a forma é recusada (`RecusaTroca.BaixaInterna`: "Baixa interna não tem
+       troca; para desfazer, cancele a baixa"), já na escolha da venda: a local pelos pagamentos, a da nuvem pelo campo
+       novo `baixa_interna` da busca (README da API › decisão 277; a API anterior não o manda, e a venda segue comum).
+     - **Compatibilidade:** o caixa instalado (0.13.0, 0.14.0, 0.14.1) esconde a forma (fora do `TiposDaFase`) e ignora o
+       campo novo da busca; nada muda nele. Até o anúncio da v3 (F3-B53) nenhum caixa oferece a forma.
+     - **Recuperação:** a venda reidratada da nuvem traz o `vendas.observacao` (a `ReidratacaoLocal` grava as colunas do
+       payload), e o motivo volta com ela, com o `autorizado_por_id` do pagamento e a linha de liberação
+       (`RecuperacaoTests.Baixa_interna_v3_reidratada_volta_com_o_motivo_e_quem_liberou`).
+     Testes: `BaixaInternaTests` (Core: o portão, o total, a mistura nas duas ordens, cada recusa, o preço abaixado à mão
+     recusado e o acima da tabela aceito, a promoção automática aceita, o motivo nas bordas e na remoção, a liberação
+     `consumo_interno` e a `forma_pagamento`, o cancelamento sem gaveta, a troca recusada, o fechamento pelas duas origens,
+     o resumo e a baixa cancelada fora das canceladas); `LayoutComprovanteTests` (o comprovante da baixa sem preço e sem
+     CPF); `BaixaInternaTelasTests` (a "Avarias" pelo teclado com o supervisor e o motivo, a v3 com a observação e a linha
+     `consumo_interno`, o motivo da baixa na auditoria da liberação, o comprovante e o fechamento sem a forma; o
+     cancelamento sem movimento de caixa, a troca recusada e a baixa cancelada fora do resumo diário; o limite que sai do
+     F10 para o pagamento comum e o Esc com um pagamento lançado que não o contorna; pelo teclado, com o vendedor na
+     finalização ligado, a baixa sem vendedor e a venda comum com o vendedor e o limite na tela de pagamento; quem tem a
+     permissão "(com a permissão)" mesmo com a linha de um pagamento apagado, e a forma com senha liberada por quem só tem
+     `forma_com_senha` gravando `forma_pagamento`; sem a v3 anunciada, a forma escondida); `TrocaOnlineTelasTests` (a
+     baixa de outro caixa achada na busca online recusada na escolha, e a API antiga sem o campo seguindo comum);
+     `ContratosTests` (o `baixa_interna` ausente chega nulo); `RecuperacaoTests` (a baixa reidratada com o motivo).
+     **Não coberto na sessão:** a impressão real do comprovante e o roteiro da Treino (F3-B53).

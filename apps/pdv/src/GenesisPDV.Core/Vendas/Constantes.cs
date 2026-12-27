@@ -73,6 +73,16 @@ public static class AcaoLiberacao
     /// % nulo; o empréstimo dentro do limite, por quem tem a permissão, não gera a linha.
     /// </summary>
     public const string Comodato = "comodato";
+
+    /// <summary>
+    /// Baixa interna (forma <c>consumo_interno</c>, PDV 16.14; Fase 3, F3-B52; D102) liberada pelo PIN de quem tem
+    /// <c>pdv.supervisor</c> e <c>pdv.pagamento.consumo_interno</c>: o operador sem a permissão. Da venda toda (item e %
+    /// nulos), com o motivo do supervisor; quem tem a permissão lança sem a linha, mas informa o motivo da baixa do mesmo
+    /// jeito (ele vai em <c>vendas.observacao</c> e na descrição da auditoria <c>liberacao</c>). Na forma de baixa com
+    /// "exige supervisor" ou senha lançada por quem tem a permissão, a liberação é só da forma: a linha é
+    /// <see cref="FormaPagamento"/>, como no pagamento comum.
+    /// </summary>
+    public const string ConsumoInterno = "consumo_interno";
 }
 
 /// <summary>Valores de <c>itens_venda.origem_entrada</c> (modelo 3.11.3, <c>ck_itens_venda_origem_entrada</c>; PDV 6.4, 10.7).</summary>

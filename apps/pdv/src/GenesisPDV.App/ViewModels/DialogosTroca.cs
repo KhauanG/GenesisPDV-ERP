@@ -85,7 +85,7 @@ public sealed class LinhaVendaTrocaViewModel(VendaParaTroca venda)
 
     public string Data => Venda.Venda.DataVenda.ToString("dd/MM/yyyy", NumeroBr.Cultura);
 
-    public string Situacao => Venda.Venda.Cancelada ? "cancelada" : Venda.ForaDoPrazo ? "fora do prazo" : string.Empty;
+    public string Situacao => Venda.Venda.Cancelada ? "cancelada" : Venda.Venda.BaixaInterna ? "baixa interna" : Venda.ForaDoPrazo ? "fora do prazo" : string.Empty;
 }
 
 /// <summary>
@@ -400,6 +400,12 @@ public sealed partial class DialogoTrocaViewModel(VendaViewModel venda) : Dialog
         if (achada.Venda.Cancelada)
         {
             throw new RegraNegocioException(RegrasTroca.Mensagem(RecusaTroca.VendaCancelada));
+        }
+
+        // A baixa interna não tem troca (F3-B52): o vale ou o dinheiro sairiam por um item que ninguém pagou.
+        if (achada.Venda.BaixaInterna)
+        {
+            throw new RegraNegocioException(RegrasTroca.Mensagem(RecusaTroca.BaixaInterna));
         }
 
         Origem = achada;

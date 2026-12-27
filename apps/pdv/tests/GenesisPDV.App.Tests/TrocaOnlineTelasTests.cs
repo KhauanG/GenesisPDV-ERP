@@ -94,6 +94,50 @@ public class TrocaOnlineTelasTests
         }
     }
 
+    [AvaloniaFact]
+    public async Task Baixa_interna_de_outro_caixa_achada_na_nuvem_e_recusada_na_escolha_e_a_API_antiga_segue_comum()
+    {
+        // F3-B52 (decisão 277 da API): a busca online traz `baixa_interna`; a baixa feita no caixa 9 não se troca aqui. Sem o
+        // campo (a API de antes), a venda segue comum.
+        var nuvem = new ClienteSyncVales();
+        using var pdv = await AmbienteUi.IniciarAsync(ajustar: ClienteSyncVales.Registrar(nuvem));
+        var tela = await pdv.AtivarDemonstracaoELogarAsync("2", "4321");
+        await ValeCaixaTelasTests.PrepararAsync(pdv);
+        var servico = Servico(pdv);
+        var sessao = pdv.Servicos.GetRequiredService<SessaoTerminal>();
+        var numero = Venda.FormatarNumeroExibicao(sessao.LojaCodigo, 9, 77);
+        bool? baixa = true;
+        VendaTroca DaNuvem() => new(
+            Guid.Parse("01a18799-0000-7000-8000-0000000000a1"), sessao.Identidade!.LojaId, sessao.LojaCodigo, 9, 77, numero, StatusVenda.Finalizada,
+            "nenhuma", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture), null, "12.90", null, null,
+            [
+                new ItemVendaTroca(Guid.Parse("01a18799-0000-7000-8000-0000000000a2"), 1, CatalogoDemonstracao.Produto(44), null, "GELO ESCAMA 5KG",
+                    "UN", "1.000", "0.000", "12.90", null, null, null, null, null, false),
+            ],
+            baixa);
+        nuvem.Consulta = rota => rota.StartsWith("sync/consultas/vendas/busca", StringComparison.Ordinal)
+            ? new RespostaBuscaVendas("2026-12-26T12:00:00.000Z", [DaNuvem()], false)
+            : throw new HttpRequestException("Só a busca de vendas neste teste.");
+
+        var achada = Assert.Single(await servico.LocalizarVendasTrocaAsync(numero, Ct));
+        Assert.True(achada.Online);
+        Assert.True(achada.Venda.BaixaInterna);
+
+        // Na tela (Ctrl+T), a recusa vem já na escolha da venda.
+        pdv.Tecla(Avalonia.Input.Key.T, Avalonia.Input.RawInputModifiers.Control);
+        await pdv.EsperarFocoAsync("CampoBuscaTroca");
+        var dialogo = Assert.IsType<GenesisPDV.App.ViewModels.DialogoTrocaViewModel>(tela.Dialogo);
+        dialogo.Busca = numero;
+        pdv.Tecla(Avalonia.Input.Key.Enter);
+        await pdv.EsperarAsync(() => dialogo.Erro is not null, "a recusa da baixa");
+        Assert.Equal(RegrasTroca.Mensagem(RecusaTroca.BaixaInterna), dialogo.Erro);
+        Assert.Null(dialogo.Origem);
+
+        // A API de antes do F3-B52 (sem o campo): a venda segue comum.
+        baixa = null;
+        Assert.False(Assert.Single(await servico.LocalizarVendasTrocaAsync(numero, Ct)).Venda.BaixaInterna);
+    }
+
     private static PdvDbContext Banco(AmbienteUi pdv) => pdv.Servicos.GetRequiredService<FabricaPdvDb>().CreateDbContext();
 
     /// <summary>Uma venda de uma linha com 2 unidades de "0044", paga em dinheiro.</summary>

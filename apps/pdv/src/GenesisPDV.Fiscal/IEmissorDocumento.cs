@@ -16,6 +16,10 @@ namespace GenesisPDV.Fiscal;
 /// O saldo que fica e a validade de cada vale que pagou a venda, pelo id do vale (PDV 16.11; F3-B46): a linha "Saldo restante
 /// do vale" embaixo do pagamento; o vale fora dele sai sem a linha.
 /// </param>
+/// <param name="LiberouBaixaInterna">
+/// Quem liberou a baixa interna (PDV 16.14; F3-B52): o supervisor da liberação <c>consumo_interno</c>, ou o operador com a
+/// permissão; vai no comprovante da baixa ("Liberado por"). Nulo fora da baixa.
+/// </param>
 public sealed record CabecalhoDocumento(
     string NomeLoja,
     string RazaoSocial,
@@ -32,7 +36,8 @@ public sealed record CabecalhoDocumento(
     string? NomeVendedor = null,
     string RotuloVendedor = "Vendedor",
     IReadOnlyDictionary<Guid, NomePromocao>? Promocoes = null,
-    IReadOnlyDictionary<Guid, ValeNoCupom>? Vales = null);
+    IReadOnlyDictionary<Guid, ValeNoCupom>? Vales = null,
+    string? LiberouBaixaInterna = null);
 
 /// <summary>O vale no cupom (PDV 16.11; F3-B46): o saldo depois deste pagamento e a validade.</summary>
 public sealed record ValeNoCupom(decimal SaldoRestante, DateOnly Validade);

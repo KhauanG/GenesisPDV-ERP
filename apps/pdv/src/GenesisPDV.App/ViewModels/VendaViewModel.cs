@@ -1586,7 +1586,7 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
         return true;
     }
 
-    private async Task AbrirDialogoVendedorAsync(DialogoVendedorViewModel dialogo)
+    public async Task AbrirDialogoVendedorAsync(DialogoVendedorViewModel dialogo)
     {
         AbrirDialogo(dialogo);
         await dialogo.AtualizarAsync();
@@ -1835,8 +1835,9 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
         }
 
         // PDV 15 ("Solicita vendedor na finalização"; F3-B28): a venda sem vendedor pede o vendedor antes do pagamento;
-        // o Esc segue sem ele, salvo com a "Força escolha" (aí volta aos itens).
-        if (await ServicoVenda.VendedorNaFinalizacaoAsync())
+        // o Esc segue sem ele, salvo com a "Força escolha" (aí volta aos itens). Com a baixa interna oferecida na loja
+        // (F3-B52), a pergunta passa ao primeiro pagamento que não seja a baixa (a baixa não tem vendedor).
+        if (await ServicoVenda.VendedorNaFinalizacaoAsync() && !await ServicoVenda.BaixaInternaOferecidaAsync())
         {
             var configuracao = await ServicoVenda.ConfiguracaoVendedorAsync();
             await AbrirDialogoVendedorAsync(new DialogoVendedorViewModel(this, configuracao, ModoEscolhaVendedor.Finalizacao, IrAoPagamentoAsync));
@@ -1874,8 +1875,13 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
             // A tela de pagamento reaberta (a liberação da forma negada a fechou) não mostra o "Falta" do preço parcelado sem
             // o pagamento parcelado: os preços voltam aos do F8 antes, com a auditoria (F3-B18).
             await ServicoVenda.VoltarDoPrecoParceladoAsync();
-            // A venda que voltou ao pagamento depois de uma queda (32.3) também passa pelo limite (F3-B24).
-            await ServicoVenda.ConferirLimiteValorAsync(liberacaoLimite);
+            // A venda que voltou ao pagamento depois de uma queda (32.3) também passa pelo limite (F3-B24); com a baixa
+            // interna oferecida (F3-B52), o limite fica para os pagamentos que não sejam a baixa, salvo se a venda já tem um.
+            if (await ServicoVenda.LimiteNoF10Async())
+            {
+                await ServicoVenda.ConferirLimiteValorAsync(liberacaoLimite);
+            }
+
             await ServicoVenda.CarregarRegrasPagamentoAsync();
         }
 

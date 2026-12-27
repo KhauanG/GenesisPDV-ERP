@@ -28,6 +28,7 @@ import {
 } from '@genesis/shared';
 import { sql, type SQL } from 'drizzle-orm';
 import type { AuditoriaService } from '../../auditoria/auditoria.service.js';
+import { TIPO_FORMA_BAIXA_INTERNA } from '../../vendas/baixa-interna.js';
 import { lerConfiguracao } from '../../configuracoes/valores.js';
 import type { DbEmpresa, Tenancy } from '../../tenancy/tenancy.js';
 import { ErroSync } from '../erros.js';
@@ -40,7 +41,7 @@ export const CHAVE_DIAS_VALIDADE_CUPOM_TROCA = 'pdv.dias_validade_cupom_troca';
 /** Os status de venda que chegam à nuvem (o rascunho do ERP fica fora). */
 const STATUS_NA_NUVEM = sql`('pedido_pendente', 'finalizada', 'cancelada')`;
 
-type LinhaVenda = Omit<VendaTroca, 'itens'>;
+type LinhaVenda = Omit<VendaTroca, 'itens' | 'baixa_interna'>;
 type LinhaItem = VendaTroca['itens'][number] & { venda_id: string };
 
 const COLUNAS_VENDA = sql`v.id, v.loja_id, l.codigo::int as loja_codigo, v.numero_caixa::int as numero_caixa,
@@ -88,12 +89,22 @@ async function comItens(db: DbEmpresa, vendas: LinhaVenda[]): Promise<VendaTroca
     lista.push(item);
     porVenda.set(venda_id, lista);
   }
+  // A baixa interna (F3-B52; a regra do F3-B51, `classificarBaixaInterna`): todos os pagamentos aprovados (ou estornados,
+  // na cancelada) são `consumo_interno` no pagamento e no cadastro da forma. O caixa recusa a troca dela.
+  const { rows: baixas } = await db.execute<{ venda_id: string }>(sql`
+    select p.venda_id
+      from pagamentos_venda p join formas_pagamento f on f.id = p.forma_pagamento_id
+     where p.venda_id = any(${ids}::uuid[]) and p.status in ('aprovado', 'estornado') and p.excluido_em is null
+     group by p.venda_id
+    having bool_and(p.tipo_forma = ${TIPO_FORMA_BAIXA_INTERNA} and f.tipo_forma = ${TIPO_FORMA_BAIXA_INTERNA})`);
+  const deBaixa = new Set(baixas.map((b) => b.venda_id));
   return vendas.map((v) => ({
     ...v,
     numero: Number(v.numero),
     finalizada_em: v.finalizada_em ? new Date(v.finalizada_em).toISOString() : null,
     cpf_cnpj_nota: mascararDocumento(v.cpf_cnpj_nota),
     itens: porVenda.get(v.id) ?? [],
+    baixa_interna: deBaixa.has(v.id),
   }));
 }
 

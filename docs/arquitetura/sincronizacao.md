@@ -164,6 +164,8 @@ online, 4.1), `GET /cep/{cep}`. Todo endpoint online que altera estado exige `X-
 > pelo caminho offline. Contratos em `packages/shared/src/sync/consultas-online.ts` = `Protocolo/Contratos.cs` do PDV,
 > com as fixtures `vale.consulta.resposta.json`, `vale.reserva.{requisicao,resposta}.json`, `venda.estado.resposta.json`
 > e `vendas.busca.resposta.json`. As regras de cada uma estão na 14.4 (vale) e na 20.7 (a busca por cliente).
+> Desde o F3-B52 (README da API › decisão 277), cada venda da busca traz `baixa_interna` (todos os pagamentos com a forma
+> `consumo_interno` no pagamento e no cadastro): o caixa 0.15.0 recusa a troca dela; o instalado ignora o campo.
 
 ---
 

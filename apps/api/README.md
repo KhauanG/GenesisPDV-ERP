@@ -10216,6 +10216,16 @@ pela recomendação, aval do dono de 24/12/2026).
      caixa de fora sem detalhes e a da outra loja é 403); e o `verificarSaldos` idêntico no fim. `baixa-interna.spec.ts`
      (a classificação) e `cancelamento.spec.ts` (o `BAIXA_INTERNA` entre os estornados sempre).
 
+277. **A busca da venda para a troca marca a baixa interna** (Fase 3, F3-B52; PDV 16.14, 23; SYNC 1.4). O
+     `GET /sync/consultas/vendas/busca` ganha `baixa_interna` (booleano) em cada venda: todos os pagamentos aprovados (ou
+     estornados, na cancelada) com `tipo_forma = 'consumo_interno'` no pagamento **e** no cadastro da forma (a regra do
+     `classificarBaixaInterna`, F3-B51), numa consulta só para as vendas da página. O caixa 0.15.0 recusa a troca dela
+     ("Baixa interna não tem troca; para desfazer, cancele a baixa"); o instalado (0.13.0, 0.14.x) ignora o campo (o
+     `System.Text.Json` não recusa campo desconhecido) e a nuvem continua aplicando a troca que chegar (F3-B51). Sem
+     migração. A ação `consumo_interno` passou de `ACOES_LIBERACAO_FASE3` para `ACOES_LIBERACAO_VENDA` no shared (o
+     campo de `liberacoes[].acao` continua texto livre: nada muda no handler). Teste: `consultas-online-vales.test.ts`
+     (a venda comum com `false`, a baixa com `true`).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

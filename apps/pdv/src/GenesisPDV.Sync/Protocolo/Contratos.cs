@@ -632,6 +632,10 @@ public sealed record RespostaBuscaVendas(
     [property: JsonPropertyName("truncado")] bool Truncado);
 
 /// <summary>Uma venda achada: só os campos da troca; o documento da nota já mascarado e o cliente só pelo id.</summary>
+/// <param name="BaixaInterna">
+/// A venda é uma baixa interna (paga só com a forma <c>consumo_interno</c>; F3-B52): a troca é recusada. Nulo na API de
+/// antes do F3-B52, que não manda o campo (a venda segue como comum; a nuvem aplica a troca que chegar, F3-B51).
+/// </param>
 public sealed record VendaTroca(
     [property: JsonPropertyName("id")] Guid Id,
     [property: JsonPropertyName("loja_id")] Guid LojaId,
@@ -646,7 +650,8 @@ public sealed record VendaTroca(
     [property: JsonPropertyName("total")] string Total,
     [property: JsonPropertyName("cliente_id")] Guid? ClienteId,
     [property: JsonPropertyName("cpf_cnpj_nota")] string? CpfCnpjNota,
-    [property: JsonPropertyName("itens")] IReadOnlyList<ItemVendaTroca> Itens);
+    [property: JsonPropertyName("itens")] IReadOnlyList<ItemVendaTroca> Itens,
+    [property: JsonPropertyName("baixa_interna")] bool? BaixaInterna = null);
 
 /// <summary>
 /// Um item da venda para a troca (PDV 23.2): o vendido, o já devolvido e o líquido pago (o valor devolvido é o líquido

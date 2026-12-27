@@ -747,7 +747,8 @@ public sealed partial class ServicoVenda
             v.Itens.Select(i => new ItemOrigemTroca(
                 i.Id, i.Sequencia, i.ProdutoId, i.VariacaoId, i.LoteId, i.Descricao, DinheiroDoProtocolo(i.Quantidade), DinheiroDoProtocolo(i.ValorLiquido),
                 Math.Max(DinheiroDoProtocolo(i.QuantidadeDevolvida) + naoEnviados.GetValueOrDefault(i.Id), locais.GetValueOrDefault(i.Id)), i.Cancelado, i.KitGrupoId,
-                i.VasilhameItemOrigemId is not null, produtos.TryGetValue(i.ProdutoId, out var p) && p.SoValor)).ToList());
+                i.VasilhameItemOrigemId is not null, produtos.TryGetValue(i.ProdutoId, out var p) && p.SoValor)).ToList(),
+            v.BaixaInterna == true);
         return new VendaParaTroca(venda, v.NumeroExibicao, !RegrasTroca.DentroDoPrazo(dia, Hoje, dias), Online: true, null);
     }
 

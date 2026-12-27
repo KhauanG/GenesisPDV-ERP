@@ -72,6 +72,13 @@ public static class FabricaEventos
             throw new InvalidOperationException("Pagamento em vale só sobe no venda.finalizada v3.");
         }
 
+        if (versao < VersaoVendaFinalizadaComodato && venda.Pagamentos.Any(p => p.Ativo && p.TipoForma == RegrasFormaPagamento.TipoBaixaInterna))
+        {
+            // F3-B52: só a venda que nasce na v3 vira BAIXA_INTERNA no estoque da nuvem (F3-B51); na v1/v2 a avaria entraria
+            // como venda. O serviço confere a versão antes de concluir.
+            throw new InvalidOperationException("Baixa interna só sobe no venda.finalizada v3.");
+        }
+
         return Montar("venda.finalizada", venda, eventoId, venda.FinalizadaEm.Value, venda.OperadorId, versao, clienteLocal);
     }
 
