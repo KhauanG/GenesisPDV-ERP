@@ -54,7 +54,8 @@ commit.
   3136 MiB), o `shellcheck` dos scripts de `infra/producao` e os testes de unidade do script de backup
   (`infra/producao/backup/testar-genesis-backup.sh`), do `preparar-b2.ps1` da cópia fora da VPS
   (`infra/producao/backup/testar-preparar-b2.sh`; sem o `pwsh`, só o formato do arquivo) e dos logs guardados pelo `implantar.sh`
-  (`infra/producao/teste/testar-implantar-logs.sh`), do `instalar.sh` (`infra/producao/teste/testar-instalar.sh`), da
+  (`infra/producao/teste/testar-implantar-logs.sh`), do `implantar.sh pdv minima`
+  (`infra/producao/teste/testar-implantar-pdv-minima.sh`), do `instalar.sh` (`infra/producao/teste/testar-instalar.sh`), da
   migração do Cloud SQL (`infra/producao/teste/testar-migrar-banco.sh`) e da implantação sem o Actions (`infra/producao/teste/testar-implantar-sem-actions.sh`),
   e o dos dois endereços da página de download (`infra/producao/teste/testar-dominios-download.sh`: os routers no
   compose e os nomes que o nginx da imagem do ERP atende; OP-B10),

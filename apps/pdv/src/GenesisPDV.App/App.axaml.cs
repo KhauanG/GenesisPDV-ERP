@@ -71,6 +71,8 @@ public partial class App : Application
 
                 desktop.Shutdown();
             };
+            // A volta à versão anterior (F3-B52c): fecha sem reabrir, para o suporte instalar a versão anterior.
+            shell.AoEncerrar = () => desktop.Shutdown();
             desktop.Exit += (_, _) =>
             {
                 // PDV 32.5: backup de saída e o encerramento.json; fora da thread da tela, com prazo (nunca prende a saída).

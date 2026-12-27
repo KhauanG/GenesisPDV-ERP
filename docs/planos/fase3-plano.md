@@ -2470,6 +2470,17 @@ mesmos números, porque ainda não há baixa interna. O PR não tem migração, 
 - **Pronto:** "falha de migração com o banco intacto" da Definição de pronto demonstrada sem o PR-22; "canal beta e atualização
   automática" continua pendente do PR-22.
 - **Depende de:** F3-B51 (a trava da forma), F3-B12.
+- **[Feito (F3-B52c)]** README da API › decisão 279, do ERP › decisão 125 e do PDV › decisão 137; sem migração (Drizzle e
+  local), sem chave nova e sem a `<Version>` subir. A mínima: `terminais/versao-minima-pdv.ts` + `cli/pdv-versao.ts`
+  (`minima`, `desfazer`, `estado`), com a auditoria da plataforma, e o `implantar.sh pdv minima` (confere o
+  `atual.json`, o instalador, o `.sha256` e o tamanho; o endereço pelo `DOWNLOAD_DOMINIO`). O alerta é **derivado** (sem
+  linha em `alertas`: some sozinho quando o caixa atualiza ou o recurso é desligado): `recursosAcimaDaVersao` em cada
+  terminal (a marca "cobra diferente" na listagem e a linha no detalhe) e o painel `caixasAbaixoDeRecurso` no Início.
+  No caixa: `MigracaoBancoFalhouException` e `DevolverBancoDaCopia` no `InicializadorBanco`, a tela "A atualização do
+  caixa não deu certo", e o F2 "Voltar à versão anterior" no Restaurar backup (`VOLTAR`, ou `VOLTAR <n> SUPORTE` com a
+  fila cheia; fecha sem reabrir; a auditoria com `volta_de_versao`). O roteiro em
+  `docs/implantacao/roteiro-volta-versao-pdv.md`. **Não coberto na sessão:** a volta com o PDV da tag `pdv-v0.14.0`
+  re-hidratando eventos v3 (vai para o ensaio da R4, F3-B53) e o Windows de verdade.
 
 #### F3-B53 – Release R4 (PDV 0.15.0): anúncio da v3 e ensaio
 - **Tamanho:** M · **Rigor:** enxuto (versão e documentação), mas com o ensaio completo

@@ -53,6 +53,14 @@ public sealed partial class ShellViewModel(IServiceProvider servicos, ILogger<Sh
 
     public void Reiniciar() => (AoReiniciar ?? throw new InvalidOperationException("Reinício do aplicativo não configurado."))();
 
+    /// <summary>
+    /// Fecha o aplicativo sem reabrir (a volta à versão anterior, F3-B52c: reabrir esta versão migraria o banco de novo). O
+    /// <c>App</c> define o de verdade; os testes trocam para conferir.
+    /// </summary>
+    public Action? AoEncerrar { get; set; }
+
+    public void Encerrar() => (AoEncerrar ?? throw new InvalidOperationException("Encerramento do aplicativo não configurado."))();
+
     public T Servico<T>() where T : notnull => servicos.GetRequiredService<T>();
 
     public async Task IniciarAsync()
@@ -162,6 +170,15 @@ public sealed partial class ShellViewModel(IServiceProvider servicos, ILogger<Sh
                 "ela gravou. Nada foi alterado. Instale de novo a versão mais nova pelo instalador (a da página de Releases), por " +
                 "cima desta, e abra o GenesisPDV. Se não souber qual era, chame o suporte.");
         }
+        catch (MigracaoBancoFalhouException e)
+        {
+            // F3-B52c (D240): a atualização do banco não deu certo e o banco já voltou pela cópia de antes dela (o log do dia
+            // guarda a migração e o erro). Nenhuma venda se perde: a falha é antes do login. A saída não faz backup (o banco
+            // não passou pela inicialização neste processo).
+            log.LogCritical(e, "Migração do banco local falhou ({Migracoes}); banco devolvido pela cópia {Copia}: {Devolvido}",
+                string.Join(", ", e.MigracoesPendentes), e.Copia, e.BancoDevolvido);
+            PaginaAtual = new ErroFatalViewModel(this, TituloAtualizacaoFalhou, MensagemAtualizacaoFalhou(e, caminhos));
+        }
         catch (Exception e) when (e is not OperationCanceledException)
         {
             // Qualquer outra falha na abertura (o App não espera esta Task): sem isto a janela ficaria vazia, sem mensagem.
@@ -177,6 +194,26 @@ public sealed partial class ShellViewModel(IServiceProvider servicos, ILogger<Sh
             Iniciando = false;
         }
     }
+
+    public const string TituloAtualizacaoFalhou = "A atualização do caixa não deu certo";
+
+    /// <summary>Onde estão os instaladores do GenesisPDV: a página de download e, com as versões anteriores, os Releases.</summary>
+    public const string EnderecoInstaladores = "https://downloadgenesis.grupoicebeer.com.br";
+
+    public const string EnderecoVersoesAnteriores = "https://github.com/KhauanG/GenesisPDV-ERP/releases";
+
+    /// <summary>
+    /// A tela da migração que falhou (F3-B52c; PDV 32.6; D240): com o banco devolvido, reinstalar a versão anterior; se nem a
+    /// volta deu certo (raro: disco cheio, arquivo preso), chamar o suporte, que restaura a cópia indicada.
+    /// </summary>
+    internal static string MensagemAtualizacaoFalhou(MigracaoBancoFalhouException e, CaminhosPdv caminhos) => e.BancoDevolvido
+        ? $"Nada foi perdido: o banco do caixa voltou a ser o de antes da atualização. Instale de novo a versão anterior do " +
+          $"GenesisPDV (a que estava neste caixa: o instalador fica em {EnderecoVersoesAnteriores}; a mais nova está em " +
+          $"{EnderecoInstaladores}), por cima desta, e avise o suporte. Abrir esta versão de novo tenta a atualização outra " +
+          $"vez. O que deu errado ficou no log do dia (pasta {caminhos.PastaLogs})."
+        : $"A atualização falhou e a volta automática do banco também não deu certo. Não use este caixa: chame o suporte. " +
+          $"Nada foi apagado: a cópia de antes da atualização está em {e.Copia}, e o que deu errado ficou no log do dia " +
+          $"(pasta {caminhos.PastaLogs}).";
 
     /// <summary>Aplica o desfecho do handshake; devolve se a tela foi trocada (o terminal não segue para o login).</summary>
     internal async Task<bool> AplicarHandshakeAsync(ResultadoHandshake handshake)

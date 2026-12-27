@@ -492,6 +492,30 @@ export const VERSAO_PDV_DA_FORMA: Readonly<Partial<Record<TipoFormaPagamento, Ve
 export const chaveDaForma = (tipo: TipoFormaPagamento): string => `tipo_forma:${tipo}`;
 
 /**
+ * O nome de balcão de cada chave com trava (F3-B52c; D239), para o aviso do caixa abaixo da versão de um recurso já
+ * ligado (ERP › Terminais e Dashboard). O `configuracoes.spec.ts` confere que toda chave com `trava` tem o seu.
+ */
+export const NOME_RECURSO_COM_TRAVA: Readonly<Record<string, string>> = {
+  'pdv.promocoes': 'Promoções',
+  'pdv.vasilhame_comodato': 'Comodato de cascos',
+};
+
+/**
+ * Um recurso com trava **já ligado** que o caixa não entende (F3-B52c; D239): a chave com `trava` ligada na loja do
+ * terminal, ou a forma de tipo com trava (`VERSAO_PDV_DA_FORMA`) oferecida no PDV nessa loja. O terminal ativo abaixo
+ * da `versao` cobra diferente dos caixas novos: o ERP avisa na linha do terminal e no Dashboard. O aviso é calculado a
+ * cada leitura, então some sozinho quando o caixa atualiza ou o recurso é desligado.
+ */
+export interface RecursoAcimaDaVersao {
+  /** A chave (`pdv.promocoes`) ou `forma:<id da forma>`. */
+  recurso: string;
+  /** "Promoções", "Forma de pagamento Avarias". */
+  nome: string;
+  /** A versão do PDV que o recurso pede. */
+  versao: string;
+}
+
+/**
  * A chave tem versão mínima do PDV? Com `Object.hasOwn`, não com `in`: o `in` também enxerga o protótipo do objeto
  * (`toString`, `constructor`, `__proto__`), e `?chave=toString` passaria na validação e quebraria a comparação de
  * versões com 500.

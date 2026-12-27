@@ -4830,7 +4830,8 @@ no PIX, a liberação do gerente), p50 0,59 s e p95 1,6 s; outbox vazio 0,5 s de
   existe (falha só no log), numa subpasta com o `terminal_id` (a pasta de rede comum a vários caixas não mistura a
   lista nem a retenção). Retenção: tudo dos últimos 7 dias e o mais novo de cada semana até 4 semanas, nas duas
   pastas, menos o `antes-restauracao` (pode ser a única cópia do que o banco substituído não enviou), que nunca é
-  apagado automaticamente. **Sem cifra até a 1D** (a chave em custódia chega com o SQLCipher). "Restaurar backup": Ctrl+Alt+C no login
+  apagado automaticamente, e o `antes-migracao` mais novo (a volta à versão anterior depois de atualizar bem, 32.6), que
+  fica até a migração seguinte. **Sem cifra até a 1D** (a chave em custódia chega com o SQLCipher). "Restaurar backup": Ctrl+Alt+C no login
   (a configuração do terminal da Fase 1 começa por aqui) com a liberação de `pdv.config.terminal` e a confirmação
   dupla (digitar `RESTAURAR`; com eventos ainda não enviados no banco em uso, a tela mostra quantos e exige
   `RESTAURAR <quantidade>`); ou sozinha, na tela do banco que falhou no `integrity_check` (sem liberação: não há banco
@@ -4892,6 +4893,15 @@ no PIX, a liberação do gerente), p50 0,59 s e p95 1,6 s; outbox vazio 0,5 s de
   login chegam com a atualização automática (PDV-2). Desde a R4 (F3-B52c, D239 e D240), a migração local que falha devolve
   sozinha o banco de antes da atualização e a tela manda reinstalar a versão anterior; a volta depois de atualizar bem é "Voltar
   à versão anterior", no Restaurar backup. A mínima é marcada por `implantar.sh pdv minima` na VPS.
+  - **A tela da falha:** "A atualização do caixa não deu certo", com o banco já devolvido pela cópia `antes-migracao`
+    (temporário conferido pelo `integrity_check`, troca do arquivo sem o `-wal` e o `-shm`), o endereço das versões
+    anteriores e a pasta do log do dia; abrir de novo a versão nova tenta outra vez, com a mesma volta.
+  - **"Voltar à versão anterior":** F2 na cópia "antes de atualizar o banco" do Restaurar backup; a mesma conferência e
+    liberação, a confirmação `VOLTAR` com a fila de envio vazia ou `VOLTAR <n> SUPORTE` com eventos não enviados (só com
+    o suporte), e o programa **fecha** em vez de reabrir. Roteiro: `docs/implantacao/roteiro-volta-versao-pdv.md`.
+    A volta existe enquanto a cópia da última atualização está na pasta de backup: a retenção (32.5) a guarda até a
+    migração seguinte, sem o limite de 7 dias; depois de outra atualização, a volta é para a versão de antes dela. Sem
+    a cópia, só uma versão corrigida por cima.
 
 Critérios de aceite – atualização, backup e recuperação:
 - [ ] A atualização nunca é aplicada com venda em andamento ou caixa aberto sem confirmação.

@@ -4385,7 +4385,10 @@ fica para a 3F; a consulta à API antes de cancelar ou trocar venda antiga é a 
   entende virou a mínima — o PDV antigo ignora colunas e chaves de configuração que não conhece.
 - Desde o F3-B52c (D239), `implantar.sh pdv minima <versão>` grava a versão publicada na página de download como mínima do
   canal `estavel`; os 3 dias (`atualizar_ate`) e a exigência no login seguem com o PR-22 (até lá, só o aviso no login e o 426
-  na ativação).
+  na ativação). O `--desfazer` que deixa o canal sem mínima marcada, com versão publicada, faz o heartbeat e o
+  `/sync/estado` mandarem `versao_minima: "0.0.0"` em vez do nulo: o PDV instalado só grava a mínima não nula, e a
+  desfeita ficaria gravada no caixa (o aviso do login pedindo a versão retirada); a neutra sobrescreve e nenhuma versão
+  fica abaixo dela. Sem nenhuma versão publicada no canal, continua nulo.
 
 ### 17.4 Migrações do SQLite local
 

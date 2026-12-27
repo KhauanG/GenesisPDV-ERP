@@ -61,6 +61,7 @@ const terminal = (extra: Partial<TerminalResumo>): TerminalResumo => ({
   versaoApp: '1.0.0',
   versaoMinima: null,
   abaixoDaMinima: false,
+  recursosAcimaDaVersao: [],
   operadorNome: null,
   carenciaAte: null,
   revogadoEm: null,
@@ -82,6 +83,7 @@ const LISTA: ListagemTerminais = {
       versaoApp: '0.9.0',
       versaoMinima: '1.0.0',
       abaixoDaMinima: true,
+      recursosAcimaDaVersao: [{ recurso: 'pdv.promocoes', nome: 'Promoções', versao: '0.15.0' }],
       hardwareAlterado: true,
       // Computador 6 min adiantado (desvio = servidor − local) e sem amostra confiável no boot.
       desvioRelogioMs: -6 * 60_000,
@@ -327,6 +329,9 @@ describe('<ListagemTerminais> (ERP 12.2)', () => {
     expect(within(linha).getByText('Com pendências')).toBeInTheDocument();
     expect(within(linha).getByText('Hardware alterado')).toBeInTheDocument();
     expect(within(linha).getByText('desatualizado')).toBeInTheDocument();
+    // F3-B52c (D239): o recurso com trava já ligado que o caixa não entende, só na linha dele.
+    expect(within(linha).getByTestId(`recursos-acima-${T2}`)).toHaveTextContent('cobra diferente');
+    expect(screen.queryByTestId(`recursos-acima-${T1}`)).not.toBeInTheDocument();
     expect(within(linha).getByText('CAIXA-02')).toBeInTheDocument();
     // Coluna "Relógio" (SYNC 21.2): vermelho acima de 5 min, com o sentido; até 2 min, só o valor.
     expect(screen.getByRole('columnheader', { name: 'Relógio' })).toBeInTheDocument();
@@ -757,6 +762,34 @@ describe('<DetalheTerminal> (ERP 12.4)', () => {
     expect(within(bloco).getByText('2,0 GB')).toBeInTheDocument();
     expect(within(bloco).getByText('4 comprovantes não impressos')).not.toHaveAttribute('data-nivel');
     expect(bloco.querySelector('[data-nivel]')).toBeNull();
+  });
+
+  it('"Cobra diferente" (F3-B52c): o recurso ligado na loja que o caixa não entende, com o nome e a versão', async () => {
+    renderizarDetalhe(
+      DETALHE({
+        versaoApp: '0.14.1',
+        recursosAcimaDaVersao: [
+          { recurso: 'pdv.promocoes', nome: 'Promoções', versao: '0.15.0' },
+          {
+            recurso: 'forma:0194f2a0-0000-7000-8000-000000000001',
+            nome: 'Forma de pagamento Avarias',
+            versao: '0.15.0',
+          },
+        ],
+      }),
+      ['terminais.ver'],
+    );
+    const rotulo = await screen.findByText('Cobra diferente');
+    expect(rotulo.parentElement).toHaveTextContent(
+      'Promoções (PDV 0.15.0), Forma de pagamento Avarias (PDV 0.15.0): ligado na loja e não entendido por este caixa. ' +
+        'Atualize o PDV dele.',
+    );
+    cleanup();
+
+    // Sem recurso acima da versão, a linha não aparece.
+    renderizarDetalhe(DETALHE(), ['terminais.ver']);
+    await screen.findByText('Versão do app');
+    expect(screen.queryByText('Cobra diferente')).not.toBeInTheDocument();
   });
 
   it('só terminais.ver: nenhuma ação', async () => {

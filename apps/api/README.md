@@ -10298,6 +10298,67 @@ pela recomendação, aval do dono de 24/12/2026).
      forma de pagamento 0,56 s, Produtos x Clientes 0,50 s, Vendas geral 0,39 s no pior agrupado, os não vendidos
      0,34 s (eram 45 ms: a conferência da baixa entra na subconsulta de cada produto; dentro da meta de 2 s).
 
+279. **Versão mínima do PDV sem o PR-22 e o aviso do caixa abaixo da versão de um recurso já ligado** (Fase 3, F3-B52c;
+     SYNC 17.3; ERP 12.2, 12.4 e 6; D239; sem migração, sem chave nova, sem a `<Version>` subir;
+     `terminais/versao-minima-pdv.ts` (novo: `marcarVersaoMinima`, `desfazerVersaoMinima`, `contarTerminaisAbaixo`,
+     `versaoMinimaEfetiva`), `cli/pdv-versao.ts` (novo, `pnpm --filter api pdv:versao`), `configuracoes/versao-pdv.ts`
+     (`recursosComTravaPorLoja`, `recursosAcimaDoTerminal`, `terminaisAbaixoDeRecursoLigado`),
+     `terminais/terminais.service.ts`, `dashboard/dashboard.controller.ts`; no shared, `NOME_RECURSO_COM_TRAVA` e
+     `RecursoAcimaDaVersao` em `configuracoes.ts`, o `recursosAcimaDaVersao` do `TerminalResumo` e o
+     `caixasAbaixoDeRecurso` do `Dashboard`; na VPS, o `implantar.sh pdv minima`, README de `infra/producao` › Versão
+     mínima do PDV).
+     - **A mínima:** até aqui nada gravava em `versoes_app_pdv`, então a trava das chaves e da forma só conferia os caixas
+       na hora de ligar o recurso, e um caixa reinstalado depois com um instalador antigo ativava e cobrava outro preço.
+       Agora o dono roda `implantar.sh pdv minima <X.Y.Z>` na VPS, que confere o instalador **publicado** na página de
+       download (o `atual.json`, o arquivo, o `.sha256` e o tamanho conferem entre si; a versão pedida tem de ser a
+       publicada) e chama `node dist/cli/pdv-versao.js minima` pela mesma `tarefa` da API, com o endereço
+       `https://<DOWNLOAD_DOMINIO>/pdv/GenesisPDV-Setup-<X.Y.Z>.exe`, o sha256, o tamanho e a data de publicação. A tarefa
+       grava (ou acerta) a linha `windows_x64`/`estavel` com `versao_minima = true` e a auditoria da plataforma
+       (`pdv_versao_minima_marcada`, com quem rodou, a contagem e se foi forçada). Sem tabela nova: o heartbeat (o aviso
+       no login do caixa abaixo da mínima, `app.versao_minima`, o contrato de sempre) e a ativação (426
+       `PROTOCOLO_NAO_SUPORTADO` com `versao_minima` nos detalhes) já liam a tabela. Recusa, sem mudar nada, enquanto
+       houver terminal ativo (`ativo`/`desativando`, de empresa não cancelada nem excluída) abaixo dela ou sem versão
+       conhecida em **alguma** empresa, pela versão do controle (`terminais_pdv.versao_app`), mostrando só a contagem
+       (a VPS não mostra dado de empresa); `--forcar` marca assim mesmo. `--desfazer` tira a marca da versão (não precisa
+       estar publicada: a volta de um caixa pode já ter trocado a página), e vale a mínima marcada anterior, se houver
+       (`pdv_versao_minima_desfeita`). Sem nenhuma marcada (e com versão publicada no canal, que hoje só a marca cria), o
+       heartbeat e o `/sync/estado` mandam a `VERSAO_MINIMA_NEUTRA` (`"0.0.0"`) em vez do nulo: o PDV instalado (0.13.0,
+       0.14.x e o desta árvore, `ServicoSincronizacaoHttp`) só grava a mínima que não é nula, e com o nulo a versão
+       desfeita ficava gravada no `estado_conexao` do caixa para sempre (o login e a Saúde pedindo a versão retirada, o
+       caso provável da primeira vez, quando ainda não há mínima anterior). A neutra sobrescreve e `VersaoApp.AbaixoDe`
+       dá falso para qualquer versão; a ativação continua lendo só as marcadas; sem nenhuma versão publicada no canal,
+       continua o nulo de sempre. Sem argumentos, mostra a mínima em vigor. Rodar de novo não duplica nem muda a
+       data de publicação. A marca vale para o Windows (a plataforma das lojas) no canal `estavel`; a empresa no canal
+       `beta` (nenhuma hoje) não a lê, e o canal por terminal continua com o PR-22.
+     - **Efeito colateral conferido:** a linha publicada também passa a ser a `versao_disponivel` e o `url_pacote` do
+       heartbeat. O PDV instalado (0.13.0, 0.14.0, 0.14.1) só lê a `versao_minima` (`ServicoSincronizacaoHttp`), e a tela
+       de Terminais só a mínima (`versoesMinimas`): nada muda neles além do aviso.
+     - **O aviso do caixa abaixo da versão de um recurso já ligado:** calculado a cada leitura, sem linha em `alertas`
+       (não há nada a abrir nem fechar: some quando o caixa atualiza ou o recurso é desligado). Os recursos por loja
+       (`recursosComTravaPorLoja`): as chaves com `trava` da `VERSAO_PDV_DA_CHAVE` com o valor efetivo ligado na loja (a
+       da loja, senão a da empresa, senão o padrão, a conta da `conferirTravaVersao`), com o nome de balcão do
+       `NOME_RECURSO_COM_TRAVA` ("Promoções", "Comodato de cascos"; o `configuracoes.spec.ts` confere que toda chave com
+       trava tem o seu), e cada forma de tipo com trava da `VERSAO_PDV_DA_FORMA` ativa, com "Usa no PDV" e vínculo vivo
+       na loja (o de loja nula vale em todas), como "Forma de pagamento <descrição>". Na listagem e no detalhe de
+       Terminais, cada terminal que ainda vende ganha `recursosAcimaDaVersao` (os da loja dele que pedem versão acima da
+       do último heartbeat; o revogado e o que provisiona, vazio). No Dashboard, `caixasAbaixoDeRecurso` (com
+       `terminais.ver`; as lojas do filtro ou as permitidas, com a de treino junto como os PDVs; o total e os 10
+       primeiros), no mesmo cache de 60 s. A trava continua só na hora de ligar; o aviso cobre o caixa ativado depois,
+       com o instalador antigo, antes de a mínima ser marcada.
+     - **Por que derivado e não em `alertas`:** um alerta gravado pediria um trabalho periódico para abrir e fechar (a
+       versão muda no heartbeat; o recurso, em várias telas), e o "Ciente" não faria sentido: o caixa continua cobrando
+       diferente até atualizar.
+     Testes: `versao-minima-pdv.test.ts` (6: a recusa do que não é o instalador publicado no formato; o heartbeat com a
+     mínima nula sem nada publicado; a recusa com caixa ativo abaixo, só com a contagem, e o `--forcar`; a ativação com o
+     instalador antigo recusada com 426 e o novo ativando; o heartbeat do 0.13.0, do 0.14.0 e do 0.14.1 com a mínima no
+     contrato de sempre; a marca repetida, com outra data de publicação, numa linha só e com a data da primeira, e a
+     auditoria; o `--desfazer` devolvendo a mínima anterior e o instalador antigo ativando de novo, com o heartbeat e o
+     `/sync/estado` mandando a neutra quando não sobra nenhuma; o revogado, o da empresa cancelada e o da excluída fora
+     da contagem; o detalhe do terminal (`GET /api/terminais/:id`) com o `recursosAcimaDaVersao`; o aviso: nada ligado, a promoção ligada antes da ativação do caixa antigo, a loja que desliga para si, a
+     "Avarias" oferecida só numa loja, sem "Usa no PDV", o Dashboard filtrado por loja, e o fechamento quando o caixa
+     atualiza, quando o recurso é desligado e no revogado); `configuracoes.spec.ts` (+1); o
+     `testar-implantar-pdv-minima.sh` do `implantar.sh`.
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

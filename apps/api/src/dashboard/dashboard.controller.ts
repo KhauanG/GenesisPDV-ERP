@@ -25,6 +25,7 @@ import { terminaisPdv } from '../database/controle/schema.js';
 import { Sessao } from '../comum/requisicao.js';
 import { SERVICOS } from '../comum/tokens-nest.js';
 import { validar } from '../comum/zod.js';
+import { terminaisAbaixoDeRecursoLigado } from '../configuracoes/versao-pdv.js';
 import { estoqueVisivel } from '../estoques/permitidos.js';
 import { ncmVigente } from '../produtos/ncm.js';
 import type { Servicos } from '../servicos.js';
@@ -103,6 +104,12 @@ const diasNoMes = (mes: string) => {
  * `consumo_interno`, `baixaInterna` do `comum-vendas.ts`) fica fora das duas consultas de venda (por loja e por dia),
  * como nos relatórios e na listagem de Vendas: uma avaria não muda o total, a quantidade nem o ticket médio. A loja
  * inativa só com baixa interna fica fora da tabela por loja.
+ *
+ * Desde o F3-B52c (D239; README da API › decisão 279), os **caixas abaixo da versão de um recurso com trava já ligado**
+ * (`terminaisAbaixoDeRecursoLigado`: as promoções ou o comodato ligados na loja, ou a forma de baixa interna oferecida
+ * no PDV), com `terminais.ver`: o caixa ativado antes da trava, ou depois com um instalador antigo, cobra diferente dos
+ * atualizados. É calculado a cada leitura (o cache de 60 s vale), então some quando o caixa atualiza ou o recurso é
+ * desligado.
  */
 @Controller('dashboard')
 export class DashboardController {
@@ -346,6 +353,11 @@ export class DashboardController {
                limit ${MAXIMO_ITENS_PAINEL_DASHBOARD}`)
           : null,
       ]);
+      // F3-B52c (D239): os caixas ativos abaixo da versão de um recurso com trava já ligado, das lojas do filtro (ou das
+      // permitidas), com a de treino junto como os PDVs. Calculado na hora: some quando o caixa atualiza.
+      const abaixoDeRecurso = verPdvs
+        ? await terminaisAbaixoDeRecursoLigado(db, q.lojaId ? [q.lojaId] : (sessao.lojas ?? undefined))
+        : null;
       const zero = '0.00';
       const totalMes = lojas.rows.reduce((t, l) => t.plus(dec(l.total_mes)), dec(0));
       const quantidadeMes = lojas.rows.reduce((t, l) => t + l.qtd_mes, 0);
@@ -423,6 +435,19 @@ export class DashboardController {
                 operadorNome: r.operador_nome,
                 abertaEm: new Date(r.aberta_em).toISOString(),
                 horas: r.horas,
+              })),
+            }
+          : null,
+        caixasAbaixoDeRecurso: abaixoDeRecurso
+          ? {
+              total: abaixoDeRecurso.length,
+              recentes: abaixoDeRecurso.slice(0, MAXIMO_ITENS_PAINEL_DASHBOARD).map((t) => ({
+                terminalId: t.id,
+                lojaNome: t.lojaNome,
+                numeroCaixa: t.numeroCaixa,
+                descricao: t.descricao,
+                versaoApp: t.versaoApp,
+                recursos: t.recursos,
               })),
             }
           : null,

@@ -234,6 +234,11 @@ jobs:
       - name: Logs do implantar.sh (testes de unidade)
         run: bash infra/producao/teste/testar-implantar-logs.sh
 
+      # Sem Docker (um `docker` dublê): o `implantar.sh pdv minima` (F3-B52c; D239) — só a versão publicada na página
+      # de download, com o arquivo, o tamanho e o sha256 dela, as recusas sem chamar a tarefa, o --forcar e o --desfazer.
+      - name: pdv minima do implantar.sh (testes de unidade)
+        run: bash infra/producao/teste/testar-implantar-pdv-minima.sh
+
       # Sem Docker nem root (dublês de docker, id e chown): o genesis-servicos.env do instalar.sh (banco-na-vps BV-B2) —
       # adiado na execução que criou o .env a partir do modelo, o aviso do endpoint público, a recusa de gerar outro com
       # o volume do banco já com um banco e a VPS do tempo do Cloud SQL.

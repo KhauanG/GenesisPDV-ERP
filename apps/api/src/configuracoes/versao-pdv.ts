@@ -7,7 +7,9 @@ import {
   VERSAO_PDV_DA_CHAVE,
   VERSAO_PDV_DA_FORMA,
   valorGravadoValido,
+  NOME_RECURSO_COM_TRAVA,
   type ChaveComTerminaisDesatualizados,
+  type RecursoAcimaDaVersao,
   type TipoFormaPagamento,
   type VersaoPdvDaChave,
 } from '@genesis/shared';
@@ -15,7 +17,14 @@ import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import type { SessaoErp } from '../auth/auth.service.js';
 import { lojaPermitida } from '../autorizacao/lojas.js';
 import { ErroApi } from '../comum/erros.js';
-import { caixas, configuracoes, lojas, terminais } from '../database/empresa/schema/index.js';
+import {
+  caixas,
+  configuracoes,
+  formasPagamento,
+  formasPagamentoLojas,
+  lojas,
+  terminais,
+} from '../database/empresa/schema/index.js';
 import { compararVersoes } from '../sync/versoes-app.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
 import { valorJson } from './valores.js';
@@ -245,4 +254,120 @@ export async function conferirTravaVersaoForma(
       detalhes: { codigo: CODIGO_TERMINAIS_DESATUALIZADOS, chaves: [r] },
     },
   );
+}
+
+/**
+ * Os recursos com trava **já ligados** em cada loja viva (F3-B52c; D239; README da API › decisão 279): as chaves com
+ * `trava` da `VERSAO_PDV_DA_CHAVE` com o valor efetivo ligado na loja (o da loja, senão o da empresa, senão o padrão,
+ * a mesma conta da `conferirTravaVersao`) e as formas de tipo com trava da `VERSAO_PDV_DA_FORMA` oferecidas no PDV
+ * (ativa, "Usa no PDV", não excluída) na loja (o vínculo de loja nula vale em todas). Calculado a cada leitura: não há
+ * linha de alerta para abrir nem fechar.
+ */
+export async function recursosComTravaPorLoja(db: DbEmpresa): Promise<Map<string, RecursoAcimaDaVersao[]>> {
+  const todasLojas = (await db.select({ id: lojas.id }).from(lojas).where(isNull(lojas.excluidoEm))).map(
+    (l) => l.id,
+  );
+  const porLoja = new Map<string, RecursoAcimaDaVersao[]>(todasLojas.map((id) => [id, []]));
+  const chaves = Object.keys(VERSAO_PDV_DA_CHAVE).filter((c) => VERSAO_PDV_DA_CHAVE[c]!.trava);
+  if (chaves.length) {
+    const linhas = (
+      await db
+        .select({
+          chave: configuracoes.chave,
+          escopo: configuracoes.escopo,
+          lojaId: configuracoes.lojaId,
+          valor: valorJson,
+        })
+        .from(configuracoes)
+        .leftJoin(lojas, eq(lojas.id, configuracoes.lojaId))
+        .where(
+          and(
+            inArray(configuracoes.chave, chaves),
+            isNull(configuracoes.excluidoEm),
+            isNull(lojas.excluidoEm),
+          ),
+        )
+    ).filter((l) => valorGravadoValido(l.chave, l.valor));
+    for (const chave of chaves) {
+      const padrao = CONFIGURACOES_POR_CHAVE.get(chave)!.padrao;
+      const empresa = linhas.find((l) => l.chave === chave && l.escopo === 'empresa');
+      for (const lojaId of todasLojas) {
+        const propria = linhas.find((l) => l.chave === chave && l.escopo === 'loja' && l.lojaId === lojaId);
+        const efetivo = propria ? propria.valor : empresa ? empresa.valor : padrao;
+        if (chaveLigada(efetivo))
+          porLoja.get(lojaId)!.push({
+            recurso: chave,
+            nome: NOME_RECURSO_COM_TRAVA[chave] ?? chave,
+            versao: VERSAO_PDV_DA_CHAVE[chave]!.versao,
+          });
+      }
+    }
+  }
+  const tipos = (Object.keys(VERSAO_PDV_DA_FORMA) as TipoFormaPagamento[]).filter(
+    (t) => VERSAO_PDV_DA_FORMA[t]!.trava,
+  );
+  if (tipos.length) {
+    const formas = await db
+      .select({
+        id: formasPagamento.id,
+        descricao: formasPagamento.descricao,
+        tipoForma: formasPagamento.tipoForma,
+        lojaId: formasPagamentoLojas.lojaId,
+      })
+      .from(formasPagamento)
+      .innerJoin(
+        formasPagamentoLojas,
+        and(
+          eq(formasPagamentoLojas.formaPagamentoId, formasPagamento.id),
+          isNull(formasPagamentoLojas.excluidoEm),
+        ),
+      )
+      .where(
+        and(
+          inArray(formasPagamento.tipoForma, tipos),
+          eq(formasPagamento.ativa, true),
+          eq(formasPagamento.usaPdv, true),
+          isNull(formasPagamento.excluidoEm),
+        ),
+      )
+      .orderBy(asc(formasPagamento.descricao));
+    const vistas = new Set<string>();
+    for (const f of formas) {
+      const recurso = `forma:${f.id}`;
+      for (const lojaId of f.lojaId === null ? todasLojas : [f.lojaId]) {
+        const lista = porLoja.get(lojaId);
+        if (!lista || vistas.has(`${recurso}|${lojaId}`)) continue;
+        vistas.add(`${recurso}|${lojaId}`);
+        lista.push({
+          recurso,
+          nome: `Forma de pagamento ${f.descricao}`,
+          versao: VERSAO_PDV_DA_FORMA[f.tipoForma as TipoFormaPagamento]!.versao,
+        });
+      }
+    }
+  }
+  return porLoja;
+}
+
+/** Os recursos ligados na loja que o terminal, pela versão do último heartbeat, não entende. */
+export const recursosAcimaDoTerminal = (
+  porLoja: ReadonlyMap<string, readonly RecursoAcimaDaVersao[]>,
+  t: { lojaId: string; versaoApp: string | null },
+): RecursoAcimaDaVersao[] => (porLoja.get(t.lojaId) ?? []).filter((r) => abaixoDaVersao(t, r.versao));
+
+/**
+ * Os terminais ativos (de todas as lojas ou só das pedidas) abaixo da versão de algum recurso com trava já ligado na
+ * loja deles (F3-B52c; D239): o caixa cobra diferente dos atualizados, porque foi ativado antes da trava, ou depois
+ * com um instalador antigo e sem a versão mínima marcada. É o aviso do Dashboard.
+ */
+export async function terminaisAbaixoDeRecursoLigado(
+  db: DbEmpresa,
+  lojaIds?: readonly string[],
+): Promise<Array<TerminalAtivo & { recursos: RecursoAcimaDaVersao[] }>> {
+  const ativos = await terminaisAtivos(db, lojaIds);
+  if (!ativos.length) return [];
+  const porLoja = await recursosComTravaPorLoja(db);
+  return ativos
+    .map((t) => ({ ...t, recursos: recursosAcimaDoTerminal(porLoja, t) }))
+    .filter((t) => t.recursos.length > 0);
 }

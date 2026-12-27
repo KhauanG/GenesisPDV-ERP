@@ -329,6 +329,7 @@ const DASHBOARD: DadosDashboard = {
   pdvs: { total: 2, online: 1, offline: 1, comPendencias: 0 },
   alertasCriticos: { total: 0, porTipo: [], recentes: [] },
   sessoesAntigas: { total: 0, recentes: [] },
+  caixasAbaixoDeRecurso: { total: 0, recentes: [] },
   estoqueBaixo: [
     {
       produtoId: 'p1',
@@ -361,6 +362,9 @@ describe('Dashboard (ERP 6, casca)', () => {
     // Sem nada a resolver, os painéis do C14 não aparecem.
     expect(screen.queryByRole('table', { name: 'Alertas críticos' })).not.toBeInTheDocument();
     expect(screen.queryByRole('table', { name: 'Caixas abertos há muito tempo' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('table', { name: 'Caixas com o PDV antigo para o que está ligado' }),
+    ).not.toBeInTheDocument();
     // Mês/ano em pt-BR (MonthPickerInput): abre o seletor e escolhe setembro.
     await usuario.click(screen.getByLabelText('Mês/Ano'));
     await usuario.click(await screen.findByRole('button', { name: 'set', hidden: true }));
@@ -459,6 +463,47 @@ describe('Dashboard: alertas críticos e caixas esquecidos abertos (Fase 1C, C14
     expect(sessoes).toHaveTextContent('MARIA');
   });
 
+  it('F3-B52c (D239): os caixas abaixo da versão de um recurso já ligado, com o recurso, a versão e o link', async () => {
+    simularApi(...rotasSessao({ permissoes: ['dashboard.ver', 'terminais.ver'], lojas: LOJAS }), ({ url }) =>
+      url.pathname === '/api/dashboard'
+        ? {
+            corpo: {
+              ...DASHBOARD,
+              caixasAbaixoDeRecurso: {
+                total: 1,
+                recentes: [
+                  {
+                    terminalId: 't9',
+                    lojaNome: 'Loja 1 - Ice Beer Hermes',
+                    numeroCaixa: 3,
+                    descricao: null,
+                    versaoApp: '0.14.1',
+                    recursos: [
+                      { recurso: 'pdv.promocoes', nome: 'Promoções', versao: '0.15.0' },
+                      { recurso: 'forma:f1', nome: 'Forma de pagamento Avarias', versao: '0.15.0' },
+                    ],
+                  },
+                ],
+              },
+            } satisfies DadosDashboard,
+          }
+        : undefined,
+    );
+    renderizarComSessao(<Dashboard />, '/');
+    const tabela = await screen.findByRole('table', {
+      name: 'Caixas com o PDV antigo para o que está ligado',
+    });
+    expect(screen.getByText('Caixas com o PDV antigo para o que está ligado (1)')).toBeInTheDocument();
+    expect(within(tabela).getByRole('link', { name: 'Loja 1 - Ice Beer Hermes · Caixa 03' })).toHaveAttribute(
+      'href',
+      '/cadastros/pdvs/t9',
+    );
+    expect(tabela).toHaveTextContent('PDV 0.14.1');
+    expect(tabela).toHaveTextContent(
+      'Promoções (pede o PDV 0.15.0), Forma de pagamento Avarias (pede o PDV 0.15.0)',
+    );
+  });
+
   it('os críticos de Vendas (F3-B50; D231) levam ao vale e à venda; sem terminais.ver, sem o link dos PDVs', async () => {
     simularApi(...rotasSessao({ permissoes: ['dashboard.ver', 'vendas.ver'], lojas: LOJAS }), ({ url }) =>
       url.pathname === '/api/dashboard'
@@ -497,6 +542,7 @@ describe('Dashboard: alertas críticos e caixas esquecidos abertos (Fase 1C, C14
                 ],
               },
               sessoesAntigas: null,
+              caixasAbaixoDeRecurso: null,
             } satisfies DadosDashboard,
           }
         : undefined,

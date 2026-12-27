@@ -10,6 +10,7 @@ import {
   faixaConfiguracao,
   GRUPOS_CONFIGURACAO,
   grupoDaChave,
+  NOME_RECURSO_COM_TRAVA,
   REGEX_CHAVE_CONFIGURACAO,
   temVersaoPdv,
   valorGravadoValido,
@@ -199,6 +200,15 @@ describe('catálogo de configurações (MD 3.1.2)', () => {
       pdv: true,
     });
     expect(Object.values(VERSAO_PDV_DA_CHAVE).filter((v) => v.trava)).toHaveLength(2);
+  });
+
+  it('F3-B52c: toda chave com trava tem o nome de balcão do aviso do caixa abaixo da versão', () => {
+    const comTrava = Object.entries(VERSAO_PDV_DA_CHAVE)
+      .filter(([, v]) => v.trava)
+      .map(([c]) => c)
+      .sort();
+    expect(Object.keys(NOME_RECURSO_COM_TRAVA).sort()).toEqual(comTrava);
+    for (const nome of Object.values(NOME_RECURSO_COM_TRAVA)) expect(nome.trim()).not.toBe('');
   });
 
   it('F3-B12: a consulta de terminais desatualizados aceita só chaves com versão', () => {

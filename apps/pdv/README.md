@@ -6632,3 +6632,54 @@ reimpresso continua o original, com o número do caixa.
      baixa de outro caixa achada na busca online recusada na escolha, e a API antiga sem o campo seguindo comum);
      `ContratosTests` (o `baixa_interna` ausente chega nulo); `RecuperacaoTests` (a baixa reidratada com o motivo).
      **Não coberto na sessão:** a impressão real do comprovante e o roteiro da Treino (F3-B53).
+
+137. **A migração local que falha volta sozinha e a volta à versão anterior pelo Restaurar backup, sem o Velopack**
+     (Fase 3, F3-B52c; PDV 32.5, 32.6; SYNC 22.2; D240). Sem migração (local e Drizzle), sem pacote novo, sem chave nova e
+     **sem a `<Version>` subir** (a R4 é do F3-B53). A parte do PR-22 que a R4 não pode esperar (README da API › decisão
+     279 traz a versão mínima, marcada na VPS):
+     - **Migração que falha** (`InicializadorBanco`): com banco anterior e migração pendente, o caixa já fazia a cópia
+       `antes-migracao` (pela API de backup online do SQLite); agora, se o `MigrateAsync` lança, ele fecha as conexões,
+       devolve o banco pela própria cópia (`DevolverBancoDaCopia`: cópia num temporário `.voltando-*` na pasta do banco,
+       `integrity_check` nele antes de qualquer troca, o `-wal` e o `-shm` do banco apagados, o temporário no lugar do
+       `pdv.db`) e lança `MigracaoBancoFalhouException` (as migrações pendentes, a cópia e se a volta deu certo). O
+       `ShellViewModel` mostra **"A atualização do caixa não deu certo"**: "Nada foi perdido: o banco do caixa voltou a
+       ser o de antes da atualização. Instale de novo a versão anterior do GenesisPDV …", com o endereço das versões
+       anteriores (os Releases do GitHub) e da página de download, e a pasta do log do dia, onde ficam a migração, o erro
+       e a cópia. Abrir de novo a versão nova tenta outra vez, com outra cópia e a mesma volta. Nenhuma venda se perde: a
+       falha é antes do login; a fila de envio volta inteira, e a saída não faz backup (o banco não passou pela
+       inicialização neste processo). Se nem a volta der certo (disco cheio, arquivo preso), a mensagem manda chamar o
+       suporte com o caminho da cópia. O banco novo (sem banco anterior) não tem cópia e segue o erro de sempre.
+     - **Volta depois de atualizar bem** (`RestaurarBackupViewModel`; Central › 3 Impressora e gaveta › F9, ou a
+       restauração automática): na cópia "antes de atualizar o banco", o **F2 "Voltar à versão anterior"** (o rodapé e
+       uma linha na lista avisam, os dois acompanhando a linha escolhida pelas setas) faz a mesma conferência, a mesma liberação e a mesma restauração (a auditoria
+       `restaurar` com "volta à versão anterior" e `volta_de_versao`), mas **fecha** o programa em vez de reabrir
+       (`ShellViewModel.Encerrar`; reabrir esta versão migraria de novo). Com a fila de envio vazia, a confirmação é
+       `VOLTAR`; com eventos ainda não enviados (ou o banco em uso ilegível), só com a confirmação do suporte:
+       `VOLTAR <n> SUPORTE` (`VOLTAR SUPORTE` sem a contagem). As vendas já enviadas voltam da nuvem pela re-hidratação
+       quando a versão anterior abrir (a restauração fica pendente para o handshake, SYNC 22.1/22.2); as não enviadas
+       ficam na cópia `antes-restauracao`. O Enter comum na mesma cópia continua sendo a restauração que reabre. O
+       caminho preferido continua sendo uma versão corrigida por cima; o roteiro está em
+       `docs/implantacao/roteiro-volta-versao-pdv.md`, com a ordem: com a mínima marcada, o `implantar.sh pdv minima
+       <X.Y.Z> --desfazer` antes de voltar um caixa (senão a reinstalação do instalador anterior não ativa).
+     - **A cópia de antes da atualização fica até a migração seguinte** (`BackupLocal.AplicarRetencao`): a retenção da
+       PDV 32.5 apagava o `antes-migracao` depois de 7 dias (ele quase nunca é o mais novo da semana, com o periódico e o
+       do fechamento depois dele), e um defeito achado no décimo dia ficava sem volta. Agora o `antes-migracao` **mais
+       novo** da pasta fica fora da retenção, como o `antes-restauracao` (sem ocupar o lugar do semanal da semana dele);
+       o de uma migração antiga segue a regra comum assim que a seguinte grava outro. A volta é sempre para a versão de
+       antes da última atualização; sem a cópia (apagada à mão), só a versão corrigida por cima.
+     Testes: `VoltaMigracaoTests` (Data: a migração que falha de propósito na primeira pendente e no meio de duas, com o
+     banco igual ao da cópia, a fila pendente, as migrações que a versão anterior conhece, a segunda abertura com a mesma
+     volta e a migração normal depois de corrigido, com as pendentes calculadas pelo próprio EF (uma migração local nova
+     depois da `TrocasVales` não quebra o teste); a troca do arquivo sem o `-wal` antigo; a cópia que não confere sem
+     tocar no banco); `BackupLocalTests` (a cópia de antes da atualização guardada por 60 dias de backups periódicos, sem
+     tomar o lugar do semanal, e apagada pela regra comum depois da atualização seguinte); `VoltaVersaoTelasTests` (App:
+     a tela da atualização que falhou com o banco devolvido e a cópia; o texto da volta que também falhou, "chame o
+     suporte" com o caminho da cópia, sem "Nada foi perdido"; o F2 só na cópia de antes da atualização, abaixo de um
+     backup mais novo, com a linha do F2 e o texto do rodapé na tela acompanhando as setas; o `VOLTAR <n> SUPORTE` com
+     evento pendente, o Esc que desfaz o modo da volta, o `VOLTAR` com a fila vazia, o programa fechado sem reabrir e a
+     auditoria). **Não coberto na sessão:** a volta com o
+     PDV da tag `pdv-v0.14.0` re-hidratando eventos v3 que ele não conhece (fica para o ensaio da R4, F3-B53: a matriz de
+     compatibilidade roda os testes da própria tag, que não enviam v3), o `InicializadorBanco` com a própria volta
+     falhando (o ramo `bancoDevolvido: false`: sem como fazer o `DevolverBancoDaCopia` falhar de propósito no meio do
+     `InicializarAsync` sem mexer no código de produção; o texto da tela é coberto), e o Windows de verdade (o arquivo
+     preso por outro processo na troca, a reinstalação do instalador anterior por cima).

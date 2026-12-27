@@ -23,6 +23,10 @@
 #                                     # instalador do PDV da página de download: o sha256 do publicado, publica o
 #                                     # que chega em tar na entrada, ou tira todos (a página volta a dizer "ainda não
 #                                     # foi publicado") (README › Página de download do PDV)
+#   implantar.sh pdv minima [<X.Y.Z> [--forcar] | <X.Y.Z> --desfazer]
+#                                     # versão mínima do PDV: marca a publicada na página (a ativação de um caixa
+#                                     # abaixo dela é recusada), tira a marca, ou mostra a atual (README › Versão
+#                                     # mínima do PDV)
 #   implantar.sh logs [guardar]       # logs da API guardados antes de cada troca do container (e os reinícios do
 #                                     # atual); `guardar` guarda agora (README › A API reiniciou sozinha)
 #   implantar.sh migrar-banco <pasta das cópias do dia> [--sem-arquivos] [--recomecar-outro-dia]
@@ -768,6 +772,62 @@ pdv_retirar() {
   fi
 }
 
+# Versão mínima do PDV (F3-B52c; D239; README › Versão mínima do PDV): marca como mínima, em versoes_app_pdv do
+# controle, a versão do instalador **publicado** na página de download (o arquivo, o tamanho e o sha256 conferidos
+# pelo pdv_atual e pelo atual.json), pela tarefa `pdv-versao` da API (a mesma imagem e o mesmo segredo do `tarefa`).
+# A tarefa recusa, sem mudar nada, enquanto houver terminal ativo abaixo dela em alguma empresa (mostra só a contagem),
+# salvo --forcar. Com --desfazer, tira a marca da versão (não precisa estar publicada); sem argumentos, mostra a mínima
+# em vigor. Depois da marca, o heartbeat avisa no login do caixa abaixo dela e a ativação dele é recusada (426).
+USO_MINIMA='uso: implantar.sh pdv minima [<X.Y.Z> [--forcar] | <X.Y.Z> --desfazer] (README › Versão mínima do PDV)'
+pdv_minima() {
+  local versao='' forcar=0 desfazer=0 a
+  for a in "$@"; do
+    case "$a" in
+      --forcar) forcar=1 ;;
+      --desfazer) desfazer=1 ;;
+      -*) erro "opção desconhecida: '$a'. $USO_MINIMA" ;;
+      *)
+        [ -z "$versao" ] || erro "uma versão só. $USO_MINIMA"
+        versao=$a
+        ;;
+    esac
+  done
+  if [ -z "$versao" ]; then
+    [ "$forcar" = 0 ] && [ "$desfazer" = 0 ] || erro "falta a versão. $USO_MINIMA"
+    tarefa pdv-versao estado
+    return
+  fi
+  [[ $versao =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]] || erro "versão inválida: '$versao' (X.Y.Z). $USO_MINIMA"
+  if [ "$desfazer" = 1 ]; then
+    [ "$forcar" = 0 ] || erro "o --desfazer não leva --forcar. $USO_MINIMA"
+    tarefa pdv-versao desfazer --versao "$versao"
+    return
+  fi
+  local sha publicada arquivo tamanho publicado_em dominio extra=()
+  # O pdv_atual só imprime o sha256 quando o atual.json, o instalador e o .sha256 conferem entre si.
+  sha=$(pdv_atual)
+  [ -n "$sha" ] ||
+    erro "a página de download não tem um instalador do PDV publicado e conferido (implantar.sh pdv atual não deu o sha256): a mínima só marca a versão que as lojas baixam dali. Nada mudou."
+  publicada=$(campo_pdv versao)
+  [ "$publicada" = "$versao" ] ||
+    erro "o PDV publicado na página de download é o ${publicada:-(nenhum)}, não o $versao: a mínima só marca a versão publicada (um caixa reinstalado baixa dali). Nada mudou."
+  arquivo=$(campo_pdv arquivo)
+  [ "$arquivo" = "GenesisPDV-Setup-$versao.exe" ] ||
+    erro "o atual.json da página aponta $arquivo, não GenesisPDV-Setup-$versao.exe. Nada mudou."
+  tamanho=$(stat -c %s "$DOWNLOAD_PDV/$arquivo")
+  [ "$(campo_pdv tamanho_bytes)" = "$tamanho" ] ||
+    erro "o tamanho de $arquivo ($tamanho bytes) não confere com o do atual.json ($(campo_pdv tamanho_bytes)). Nada mudou."
+  publicado_em=$(campo_pdv publicado_em)
+  [[ $publicado_em =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] ||
+    erro "data de publicação fora do formato no atual.json: '$publicado_em'. Nada mudou."
+  dominio=$(valor "$PASTA/.env" DOWNLOAD_DOMINIO 2>/dev/null || true)
+  [[ $dominio =~ ^[A-Za-z0-9.-]+$ ]] ||
+    erro "falta o DOWNLOAD_DOMINIO no $PASTA/.env (o endereço da página de download). Nada mudou."
+  [ "$forcar" = 1 ] && extra=(--forcar)
+  tarefa pdv-versao minima --versao "$versao" --url "https://$dominio/pdv/$arquivo" --sha256 "$sha" \
+    --tamanho "$tamanho" --publicada-em "$publicado_em" "${extra[@]}"
+}
+
 pdv() {
   local sub=${1:-}
   shift || true
@@ -775,7 +835,8 @@ pdv() {
     atual) pdv_atual ;;
     publicar) pdv_publicar "$@" ;;
     retirar) pdv_retirar ;;
-    *) erro "uso: implantar.sh pdv <atual|publicar <versao> <publicado_em>|retirar> (README › Página de download do PDV)" ;;
+    minima) pdv_minima "$@" ;;
+    *) erro "uso: implantar.sh pdv <atual|publicar <versao> <publicado_em>|retirar|minima [<X.Y.Z> [--forcar|--desfazer]]> (README › Página de download do PDV)" ;;
   esac
 }
 
@@ -1611,7 +1672,7 @@ case "$acao" in
   pdv) pdv "$@" ;;
   migrar-banco) migrar_banco "$@" ;;
   *)
-    sed -n '5,33p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '5,37p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

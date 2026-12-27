@@ -29,7 +29,12 @@ public static class MotivosBackup
     /// </summary>
     public const string AntesRestauracao = "antes-restauracao";
 
-    /// <summary>Antes de aplicar migrações pendentes (<see cref="InicializadorBanco"/>, sem compactar: o schema é o antigo).</summary>
+    /// <summary>
+    /// Antes de aplicar migrações pendentes (<see cref="InicializadorBanco"/>, sem compactar: o schema é o antigo). O mais
+    /// novo da pasta fica fora da retenção automática até a migração seguinte: é a única volta à versão anterior depois
+    /// de atualizar bem (o F2 do Restaurar backup, README do PDV › decisão 137), e um defeito achado em uso pode aparecer
+    /// depois de uma semana.
+    /// </summary>
     public const string AntesMigracao = "antes-migracao";
 
     /// <summary>
@@ -88,7 +93,8 @@ public sealed record ResultadoBackup(string Arquivo, string Sha256, DateTimeOffs
 /// cópia vai para a pasta secundária (<c>backup.pasta_secundaria</c>, pendrive ou rede; falha só no log), numa subpasta
 /// com o <c>terminal_id</c> (<see cref="PastaSecundariaAsync"/>): a pasta de rede comum a vários caixas não mistura os
 /// arquivos nem a retenção de um apaga os do outro. Retenção: os últimos 7 dias completos e o mais novo de cada semana
-/// até 4 semanas, nas duas pastas, menos o <see cref="MotivosBackup.AntesRestauracao"/>. Sem cifra até a 1D (decisão
+/// até 4 semanas, nas duas pastas, menos o <see cref="MotivosBackup.AntesRestauracao"/> e o <see cref="MotivosBackup.AntesMigracao"/>
+/// mais novo. Sem cifra até a 1D (decisão
 /// do dono O12; a chave de backup em custódia, SYNC 22.3, chega com o SQLCipher).
 /// </summary>
 public sealed class BackupLocal(FabricaPdvDb fabrica, CaminhosPdv caminhos, IRelogio relogio, OpcoesBackup? opcoes = null)
@@ -199,7 +205,9 @@ public sealed class BackupLocal(FabricaPdvDb fabrica, CaminhosPdv caminhos, IRel
     /// <see cref="OpcoesBackup.SemanasUmPorSemana"/> semanas atrás, o mais novo de cada semana <b>do calendário</b> (de segunda
     /// a domingo, em UTC); o resto é apagado. A semana sai só da data do arquivo: contada para trás a partir de agora, ela
     /// andava um dia por dia, e o semanal guardado ontem caía hoje na semana de um mais novo e era apagado — nunca sobrava
-    /// nada com mais de uma semana e um dia (0.14.1, README › decisão 122). Só arquivos com o nome do PDV, e nunca o <see cref="MotivosBackup.AntesRestauracao"/>.
+    /// nada com mais de uma semana e um dia (0.14.1, README › decisão 122). Só arquivos com o nome do PDV, nunca o <see cref="MotivosBackup.AntesRestauracao"/>
+    /// e nunca o <see cref="MotivosBackup.AntesMigracao"/> mais novo da pasta (a volta à versão anterior; o de uma migração
+    /// antiga segue a regra comum assim que há um mais novo). Ele também não conta como o semanal da semana dele.
     /// </summary>
     public IReadOnlyList<string> AplicarRetencao(string pasta, DateTimeOffset agora)
     {
@@ -207,9 +215,11 @@ public sealed class BackupLocal(FabricaPdvDb fabrica, CaminhosPdv caminhos, IRel
         var completos = agora - TimeSpan.FromDays(Opcoes.DiasCompletos);
         var semanaLimite = SemanaDoCalendario(agora) - Opcoes.SemanasUmPorSemana;
         var semanasGuardadas = new HashSet<int>();
-        foreach (var a in Listar(pasta))
+        var arquivos = Listar(pasta);
+        var ultimaAntesMigracao = arquivos.FirstOrDefault(a => a.Motivo == MotivosBackup.AntesMigracao)?.Caminho;
+        foreach (var a in arquivos)
         {
-            if (a.FeitoEm >= completos || a.Motivo == MotivosBackup.AntesRestauracao)
+            if (a.FeitoEm >= completos || a.Motivo == MotivosBackup.AntesRestauracao || a.Caminho == ultimaAntesMigracao)
             {
                 continue;
             }

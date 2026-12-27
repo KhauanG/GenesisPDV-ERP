@@ -2295,6 +2295,24 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     Testes: `Vendas.test.tsx` (3 novos: a marca, o rodapé e o filtro na lista; a marca, o motivo e o cancelamento sem a
     forma de devolução; a linha "Baixas internas" no fechamento); a frase nas notas, nos testes de cada relatório.
 
+125. **O caixa abaixo da versão de um recurso já ligado, em Terminais e no Início** (Fase 3, F3-B52c; ERP 12.2, 12.4, 6;
+    D239; README da API › decisão 279; sem rota nova). A API manda, para cada terminal que ainda vende, os recursos com
+    trava já ligados na loja dele que ele não entende (`recursosAcimaDaVersao`: as promoções, o comodato, a forma de
+    baixa interna oferecida no PDV), e o Dashboard os caixas nessa situação (`caixasAbaixoDeRecurso`). É calculado a
+    cada leitura: some quando o caixa atualiza ou o recurso é desligado, sem "Ciente".
+    - **Terminais (lista):** ao lado da versão, a marca laranja **"cobra diferente"**, com a dica "Ligado na loja e não
+      entendido por este caixa: Promoções (PDV 0.15.0), … Atualize o PDV deste caixa." (a vermelha "desatualizado" da
+      versão mínima continua à parte).
+    - **Terminal (detalhe):** no bloco da sincronização, a linha "Cobra diferente" com os recursos e a versão que pedem.
+    - **Início:** o painel **"Caixas com o PDV antigo para o que está ligado (N)"** (com `terminais.ver`), ao lado dos
+      alertas críticos e dos caixas esquecidos abertos, só quando há algum: loja e caixa com o link ao detalhe do
+      terminal, a versão do PDV e os recursos ("Promoções (pede o PDV 0.15.0)").
+    - **A versão mínima** que impede a ativação de um caixa antigo é marcada na VPS (`implantar.sh pdv minima`), não no
+      ERP: a tela 19.5 de versões continua com o PR-22.
+    Testes: `Terminais.test.tsx` (a marca só na linha do terminal com o recurso; a linha "Cobra diferente" do detalhe com
+    o nome e a versão de cada recurso, e escondida sem nenhum); `Importacao.test.tsx` (o painel do
+    Início com o link, a versão e os recursos, e escondido quando não há nenhum).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

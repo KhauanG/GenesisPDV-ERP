@@ -768,6 +768,11 @@ Junto, **Caixas abertos há muito tempo** (com `fechamentos_caixa.ver`): sessõe
 só aparecem com algo a resolver e seguem a loja do filtro com a de treino junto, como o painel PDVs. O painel completo
 (todos os tipos e severidades, "Ciente" no próprio painel) fica para a Fase 5.
 
+**Fase 3 (F3-B52c; D239)**: painel **Caixas com o PDV antigo para o que está ligado** (com `terminais.ver`): os caixas
+ativos das lojas filtradas abaixo da versão de um recurso com trava **já ligado** na loja deles (as promoções ou o
+comodato ligados, ou a forma de baixa interna oferecida no PDV), com a versão do PDV, os recursos e a versão que pedem,
+e o link ao detalhe do terminal. É calculado a cada leitura: some quando o caixa atualiza ou o recurso é desligado.
+
 ---
 
 ## 7. Pessoas
@@ -2722,7 +2727,7 @@ Status de conexão de um terminal **Ativo** (calculado pelo último contato):
 | Eventos com erro | eventos com status `erro` ou `retido` aguardando ação (12.5) |
 | NFC-e em contingência | quantidade não transmitida |
 | Relógio **(Novo, C16)** | desvio do relógio do computador no último heartbeat (sync 21.2): o valor até 2 min; acima disso em âmbar e acima de 5 min em vermelho, com o sentido ("6 min adiantado"); "hora não confirmada" quando o caixa não tem amostra confiável desde que o computador ligou (`relogio_confiavel = false`, sync 12.2); "—" sem amostra ou revogado |
-| Versão do app | com alerta se abaixo da versão mínima (19.5) |
+| Versão do app | com alerta se abaixo da versão mínima (19.5); desde o F3-B52c (D239), a marca "cobra diferente" quando a loja tem um recurso com trava ligado que esta versão não entende (as promoções, o comodato, a forma de baixa interna), com os recursos na dica; o detalhe (12.4) mostra a linha "Cobra diferente" |
 | Operador atual | usuário com sessão de caixa aberta, se houver |
 
 Topo da tela: **Gerar código de ativação** (permissão `terminais.ativar`), contadores (online/offline/sem contato), e
