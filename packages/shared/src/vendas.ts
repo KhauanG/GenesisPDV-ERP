@@ -307,7 +307,7 @@ export interface VendaDetalhe {
   trocas: TrocaDetalhe[];
   /**
    * Os alertas da venda com o "Ciente" (F3-B50; D231): o `CANCELAMENTO_DE_VENDA_COM_TROCA` (crítico, a devolução em
-   * dobro), abertos primeiro.
+   * dobro) e o `BAIXA_INTERNA_MISTURADA` (crítico, F3-B51; D233), abertos primeiro.
    */
   alertas: AlertaVendasErp[];
   /** `null` sem `vendas.ver_lucro` (ERP 15.4.2, aba Financeiro: custo, lucro R$ e margem %). */

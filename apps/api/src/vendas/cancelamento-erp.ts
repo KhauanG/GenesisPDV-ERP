@@ -60,6 +60,7 @@ import { estornarValesDaVenda, versaoDaVendaSql } from '../sync/handlers/vales.j
 import { registrarStatusPdv } from '../sync/status-pdv.js';
 import { compararVersoes } from '../sync/versoes-app.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
+import { fecharAlertaBaixaInternaMisturada } from './baixa-interna.js';
 import {
   clienteDaVenda,
   emitirValeDoCancelamento,
@@ -501,6 +502,8 @@ export async function cancelarVendaPeloErp(
     origem,
     'cancelamento de venda pelo ERP',
   );
+  // F3-B51 (D233): a baixa interna misturada cancelada não tem mais o que conferir.
+  const misturadaFechada = await fecharAlertaBaixaInternaMisturada(tx, v.id);
   await tx.execute(sql`
     update vendas
        set status = 'cancelada', cancelada_em = ${canceladaEm}, cancelada_por_id = ${sessao.usuarioId},
@@ -564,6 +567,7 @@ export async function cancelarVendaPeloErp(
       movimentos_estoque: doc.movimentos.length,
       compensacoes: doc.compensacoes.length,
       ...(doc.comodato.lancados ? { comodato_estornado: doc.comodato.lancados } : {}),
+      ...(misturadaFechada ? { baixa_interna_misturada_fechada: true } : {}),
       avisos_confirmados: avisos.filter((a) => a.exigeConfirmacao).map((a) => a.codigo),
       // O financeiro (a saída do cofre na conta corrente, a conta a receber, a consolidação) é da Fase 4: o que o
       // cancelamento deixou registrado para ela.

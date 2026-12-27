@@ -2275,8 +2275,8 @@ receber falsas, receita inexistente e saída de estoque com tipo `VENDA_PDV`. No
 | Comissão | nenhuma (`comissao_pct` e `valor_comissao` nulos, D142) |
 | Uso no PDV | exige permissão `pdv.pagamento.consumo_interno` (liberação de supervisor) e motivo; `exige_pessoa = false`, `permite_troco = false`, `abrir_gaveta = false` |
 | Seed | duas formas inativas por padrão: "Avarias" e "Baixas de utilização em loja" (`tipo_forma = 'consumo_interno'`), que o dono ativa no ERP (uso confirmado, D102) depois de todos os caixas na 0.15.0 |
-| Ativação | ativar com uso no PDV, ou acrescentar loja, é recusado com 422 `TERMINAIS_DESATUALIZADOS` enquanto houver terminal ativo abaixo da 0.15.0 nas lojas da forma (F3-B51, D237) |
-| Tipo da forma | o `tipo_forma` de qualquer forma já usada em venda não muda (422; D238) |
+| Ativação | a gravação que passa a oferecer a forma no PDV numa loja (criar já ativa, ativar, ligar "Usa no PDV", mudar o tipo para `consumo_interno`, acrescentar loja ou deixar a forma sem loja, isto é, em todas) é recusada com 422 `TERMINAIS_DESATUALIZADOS` enquanto houver terminal ativo abaixo da 0.15.0 nessas lojas; a tela mostra o aviso "Caixas com o PDV antigo" com a lista. Desativar, tirar loja e regravar o que já valia sempre podem (F3-B51, D237; README da API › decisão 276, do ERP › decisão 123) |
+| Tipo da forma | o `tipo_forma` de qualquer forma já usada em venda não muda (422 no campo Tipo; a tela o desabilita com a explicação; D238) |
 | Alternativa | quem não quiser registrar no caixa usa um **Acerto de saída** no ERP (13.5, motivos "Avaria"/"Consumo interno"), que já não gera financeiro |
 
 O uso real dessas formas no Nuvem3 e como migrar o histórico delas ficam na questão 20 (seção 23.2). No modelo:

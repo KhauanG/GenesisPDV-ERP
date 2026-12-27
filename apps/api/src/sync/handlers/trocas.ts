@@ -25,9 +25,9 @@
  *   direto no `avaria` (D93, sem entrada seguida de saída), no estoque da loja que recebeu a troca (D94), **ao custo e no
  *   lote da saída original** (`entradasDoItem`: a parte que o `partesDevolvidas` do F3-B10 dá a mais com o devolvido
  *   acumulado, a mesma conta do cancelamento, que assim estorna só os lotes que a troca não devolveu). Só voltam os
- *   movimentos `VENDA_PDV` do próprio item: o produzido (ficha técnica) e o complemento devolvem só o valor (D93, D218);
- *   a linha do casco cobrado, que o caixa não oferece (D219), entra como vazio (`vasilhame_vazio`, ao custo médio) e abre
- *   `TROCA_COM_CASCO`;
+ *   movimentos `VENDA_PDV` do próprio item (na baixa interna da v3, a `BAIXA_INTERNA` do produto do item, F3-B51): o
+ *   produzido (ficha técnica) e o complemento devolvem só o valor (D93, D218); a linha do casco cobrado, que o caixa não
+ *   oferece (D219), entra como vazio (`vasilhame_vazio`, ao custo médio) e abre `TROCA_COM_CASCO`;
  * - `itens_venda.quantidade_devolvida` (limitada ao vendido; acima dele, ou acima do líquido do item, `TROCA_ACIMA_DO_
  *   VENDIDO`, e a entrada do que passou, sem lote, ao custo da saída: D283), `vendas.devolucao` e a projeção
  *   `vendas_status_pdv` quando a venda é de outro terminal (`registrarStatusPdv`).
@@ -104,8 +104,15 @@ type ItemTroca = PayloadTrocaRegistrada['itens_troca'][number];
  * Os tipos de movimento da venda que a troca devolve: só a mercadoria do próprio item. O `VASILHAME_VENDIDO` (a linha do
  * casco cobrado) fica de fora: o casco que vier na troca entra como vazio, ao custo médio, e nunca no lote e no custo da
  * saída (D219; o ramo `origem.casco` do `aplicar`).
+ *
+ * A venda de baixa interna da v3 (F3-B51) grava a saída do item como `BAIXA_INTERNA`, o mesmo tipo do insumo da ficha e
+ * do componente do combo (com o mesmo `documento_item_id`): dela só volta o movimento do **próprio produto e variação do
+ * item** (`lerOrigem`), o equivalente do `VENDA_PDV`. Sem isso a troca subia a `quantidade_devolvida` sem entrada, e o
+ * cancelamento seguinte estornava só o vendido menos o devolvido: a mercadoria que voltou nunca entrava no saldo. O caixa
+ * não oferece a troca de uma baixa interna (F3-B52); se o evento chegar, a nuvem aplica (P6) e o estoque fecha.
  */
 const MOVIMENTOS_DEVOLVIDOS = ['VENDA_PDV'] as const;
+const MOVIMENTO_BAIXA_INTERNA = 'BAIXA_INTERNA';
 
 /** Um item da venda de origem, como a troca o lê (MD 3.11.3). */
 interface ItemOrigem {
@@ -132,12 +139,12 @@ export type MovimentoDeOrigem = {
   custo_unitario: string;
 };
 
-/** A venda de origem como a troca a lê: a linha, os itens citados e os movimentos `VENDA_PDV` deles. */
+/** A venda de origem como a troca a lê: a linha, os itens citados e os movimentos de saída deles. */
 interface OrigemLida {
   /** Nula quando a nuvem ainda não tem a venda (F3-B44, `TROCA_ORIGEM_DESCONHECIDA`). */
   vendaOrigem: { id: string; numeroExibicao: string; status: 'finalizada' | 'cancelada' } | null;
   itensOrigem: Map<string, ItemOrigem>;
-  /** Os movimentos `VENDA_PDV` de cada item de origem, em ordem de id. */
+  /** Os movimentos `VENDA_PDV` (ou a `BAIXA_INTERNA` do produto do item) de cada item de origem, em ordem de id. */
   movimentos: Map<string, MovimentoDeOrigem[]>;
 }
 
@@ -256,11 +263,11 @@ export function juntarEntradas(linhas: readonly NovoMovimento[]): NovoMovimento[
 }
 
 /**
- * A venda de origem, os itens citados e os movimentos `VENDA_PDV` deles (o movimento de estoque é imutável: pode ser
- * lido fora da 7300001). A venda que a nuvem ainda não tem volta nula (F3-B44: a troca entra pelo custo médio, com o
- * alerta); a cancelada volta com os itens e os movimentos (a conta do excedente, D283). O item que não é da venda de
- * origem, ou de outro produto ou variação, é defeito do caixa (`PAYLOAD_INVALIDO`); a venda em outro estado,
- * `TRANSICAO_INVALIDA`.
+ * A venda de origem, os itens citados e as saídas deles que a troca devolve (`MOVIMENTOS_DEVOLVIDOS`; o movimento de
+ * estoque é imutável: pode ser lido fora da 7300001). A venda que a nuvem ainda não tem volta nula (F3-B44: a troca
+ * entra pelo custo médio, com o alerta); a cancelada volta com os itens e os movimentos (a conta do excedente, D283). O
+ * item que não é da venda de origem, ou de outro produto ou variação, é defeito do caixa (`PAYLOAD_INVALIDO`); a venda
+ * em outro estado, `TRANSICAO_INVALIDA`.
  */
 async function lerOrigem(tx: DbEmpresa, vendaId: string, p: PayloadTrocaRegistrada): Promise<OrigemLida> {
   const itensOrigem = new Map<string, ItemOrigem>();
@@ -318,13 +325,18 @@ async function lerOrigem(tx: DbEmpresa, vendaId: string, p: PayloadTrocaRegistra
       itens: invalidos,
     });
   }
+  // A `BAIXA_INTERNA` só do produto e da variação do item: o insumo e o componente do combo, no mesmo tipo e item, não
+  // voltam (como o `BAIXA_INSUMO` da venda comum; D93, D218).
   const { rows: movs } = await tx.execute<MovimentoDeOrigem>(sql`
     select m.id, m.documento_item_id, m.tipo_movimento, m.produto_id, m.variacao_id, m.lote_id,
            m.quantidade::text, m.custo_unitario::text
       from movimentos_estoque m
+      join itens_venda iv on iv.id = m.documento_item_id
      where m.documento_tipo = 'venda' and m.documento_id = ${vendaId}
        and m.documento_item_id = any(${`{${citados.join(',')}}`}::uuid[])
-       and m.tipo_movimento = any(${`{${MOVIMENTOS_DEVOLVIDOS.join(',')}}`}::text[])
+       and (m.tipo_movimento = any(${`{${MOVIMENTOS_DEVOLVIDOS.join(',')}}`}::text[])
+            or (m.tipo_movimento = ${MOVIMENTO_BAIXA_INTERNA} and m.produto_id = iv.produto_id
+                and m.variacao_id is not distinct from iv.variacao_id))
        and m.estorno_de_id is null
      order by m.id`);
   for (const m of movs) agruparEm(movimentos, minusculo(m.documento_item_id), m);

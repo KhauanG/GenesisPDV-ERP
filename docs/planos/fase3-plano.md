@@ -2312,6 +2312,11 @@ mesmos números, porque ainda não há baixa interna. O PR não tem migração, 
     cancele." e o link para a venda. Fecha com o cancelamento da venda ou pelo "Ciente" do F3-B50;
   - **cancelamento** (caixa e ERP): `BAIXA_INTERNA: 'ESTORNO_BAIXA_INTERNA'` no mapa `ESTORNO_DO_MOVIMENTO`, ao custo da saída original.
     Sem essa linha o cancelamento não devolve nada ao estoque e não dá erro;
+  - **troca de uma venda de baixa interna** (achado da revisão do bloco): o caixa não a oferece (F3-B52), mas a nuvem aplica o evento que
+    chegar (P6). O `troca.registrada` devolve a `BAIXA_INTERNA` do **produto e da variação do próprio item**, como o `VENDA_PDV` (a entrada
+    `TROCA_PDV` ao custo e no lote da saída; o insumo da ficha e o componente do combo, no mesmo tipo e item, não voltam, D93, D218). Sem
+    isso a troca subia a `quantidade_devolvida` sem entrada e o cancelamento seguinte estornava só o vendido menos o devolvido: a
+    mercadoria que voltou nunca entraria no saldo;
   - **comissão:** nada a fazer; o F3-B28 já grava `comissao_pct` e `valor_comissao` **nulos** (D142), não 0. A detecção nova não muda isso;
   - **`tipo_forma` de forma usada não muda:** `PUT /formas-pagamento/:id` recusa com 422 no campo `tipoForma` quando existe pagamento com
     a forma (`ix_pagamentos_venda_forma_pagamento_id`), e a tela desabilita o campo com a explicação. Vale para todas as formas: a
@@ -2332,6 +2337,8 @@ mesmos números, porque ainda não há baixa interna. O PR não tem migração, 
   - FEFO por lote, custo médio, combo, ficha técnica, complemento e casco cobrado, todos como `BAIXA_INTERNA`; vazio trazido e casco
     emprestado forjados mantêm o tipo próprio;
   - cancelamento pelo **caixa** e pelo **ERP** devolvendo tudo ao custo original, com combo, ficha técnica e complemento;
+  - troca forjada de uma baixa interna (o item volta ao custo da saída, o insumo da ficha não) seguida do cancelamento, que estorna só o
+    resto;
   - mistura e forma divergente aplicadas como venda, com um alerta só no reenvio; a detecção sem vendedor na venda;
   - a **v1 e a v2** iguais a hoje (o 0.14.0 grava a v2); o Reprocessar dando o mesmo resultado;
   - `tipo_forma` de forma usada recusado; a primeira venda chegando ao mesmo tempo que a edição, nas duas ordens;
@@ -2364,14 +2371,17 @@ mesmos números, porque ainda não há baixa interna. O PR não tem migração, 
     `ApuracaoCaixa.Calcular`, para a forma não aparecer na contagem nem com zero; no resumo diário (`ResumoDiario`), linha própria
     "Baixa interna" (quantidade e valor de venda), fora do total e do ticket;
   - **cancelamento:** caso próprio no `RegrasEstorno.Opcoes` só com `credito_cancelado` ("Cancelar a baixa (nada sai da gaveta)"). Hoje a
-    forma quitada cai em "Devolver em dinheiro" como padrão, e o caixa devolveria um dinheiro que nunca entrou.
-- **Arquivos:** `apps/pdv/src/GenesisPDV.Core/Vendas/{PagamentoVenda.cs,CancelamentoVenda.cs,Constantes.cs,Venda.cs}`,
+    forma quitada cai em "Devolver em dinheiro" como padrão, e o caixa devolveria um dinheiro que nunca entrou;
+  - **troca:** a venda de origem paga com a forma `consumo_interno` é recusada na troca (`RegrasTroca.Validar`: "Baixa interna não tem
+    troca; para desfazer, cancele a baixa"), porque o vale ou o dinheiro sairiam por um item que ninguém pagou. A nuvem, se o evento
+    chegar assim mesmo, devolve o estoque pela regra do F3-B51.
+- **Arquivos:** `apps/pdv/src/GenesisPDV.Core/Vendas/{PagamentoVenda.cs,CancelamentoVenda.cs,Constantes.cs,Venda.cs,Troca.cs}`,
   `GenesisPDV.Core/Caixa/{ApuracaoCaixa.cs,ResumoDiario.cs,PermissoesPdv.cs}`, `GenesisPDV.Data/Repositorios/RepositorioCaixa.cs`,
   `GenesisPDV.App/Servicos/{ServicoVenda.cs,ServicoCaixa.cs}`, `GenesisPDV.App/ViewModels/VendaViewModel.cs`,
   `GenesisPDV.Fiscal/LayoutComprovanteVenda.cs`, `packages/shared/src/sync/eventos.ts`.
 - **Migrações:** nenhuma.
 - **Testes:** os critérios 16.14 do caixa (o da loja NFC-e fica para a 3F e o da despesa para a Fase 4); mistura recusada nas duas ordens;
-  cada recusa; promoção automática aceita; limite e vendedor pedidos só na venda comum; motivo (bordas, remoção do pagamento); a forma
+  cada recusa (também a troca de uma baixa interna); promoção automática aceita; limite e vendedor pedidos só na venda comum; motivo (bordas, remoção do pagamento); a forma
   ausente do fechamento pelas **duas origens** (oferecidas e pagamentos), com e sem baixa na sessão; o cancelamento não tira dinheiro da
   gaveta; com a v3 não anunciada, a forma fica escondida; a venda recuperada da nuvem mantém o motivo; TelasTests.
 - **Pronto:** "Avarias" lançada num caixa de teste com supervisor e motivo, sem dinheiro no fechamento, e cancelada sem mexer na gaveta.

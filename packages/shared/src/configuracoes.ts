@@ -15,6 +15,7 @@ import {
   TOLERANCIA_CONFERENCIA_TOTAL_PADRAO,
 } from './conferencia.js';
 import { REGIMES_FISCAIS } from './enums.js';
+import type { TipoFormaPagamento } from './formas-pagamento.js';
 import { CHAVE_ASSINATURA_INVALIDA, MODOS_ASSINATURA_INVALIDA } from './notas-entrada.js';
 import {
   CHAVE_COMPRA_ATUALIZA_PRECO_CUSTO,
@@ -473,6 +474,22 @@ export const VERSAO_PDV_DA_CHAVE: Readonly<Record<string, VersaoPdvDaChave>> = {
   'pdv.orcamento_pdv': aviso(VERSAO_PDV_R5),
   'vendas.solicita_id_orcamento': aviso(VERSAO_PDV_R5),
 };
+
+/**
+ * As formas de pagamento que o PDV instalado não entende, pelo `tipo_forma`, com a versão que as entende (F3-B51; D237).
+ * A baixa interna é uma forma, não uma chave, e a `VERSAO_PDV_DA_CHAVE` não a cobre: o caixa abaixo da R4 lançaria a
+ * forma como um pagamento comum (com gaveta e na contagem do fechamento). Por isso a trava fica na própria forma:
+ * gravar a forma de modo que ela **passe** a ser oferecida no PDV (ativa, "Usa no PDV") numa loja é recusado (422
+ * `TERMINAIS_DESATUALIZADOS`) enquanto houver terminal ativo abaixo da versão nessa loja (forma sem loja = todas).
+ * Desativar, tirar loja e regravar o que já valia sempre pode. A chave da lista (`ChaveComTerminaisDesatualizados.chave`)
+ * é `chaveDaForma(tipo)`.
+ */
+export const VERSAO_PDV_DA_FORMA: Readonly<Partial<Record<TipoFormaPagamento, VersaoPdvDaChave>>> = {
+  consumo_interno: { versao: VERSAO_PDV_R4, trava: true },
+};
+
+/** A chave que a trava da forma usa na lista de terminais desatualizados (`tipo_forma:consumo_interno`). */
+export const chaveDaForma = (tipo: TipoFormaPagamento): string => `tipo_forma:${tipo}`;
 
 /**
  * A chave tem versão mínima do PDV? Com `Object.hasOwn`, não com `in`: o `in` também enxerga o protótipo do objeto

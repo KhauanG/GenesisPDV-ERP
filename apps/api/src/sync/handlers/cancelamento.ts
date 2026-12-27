@@ -8,11 +8,12 @@
  * - **forma A** (venda finalizada cancelada na sessão aberta, PDV 13.3): as colunas de cancelamento da venda,
  *   `pagamentos_venda.status = 'estornado'`, os `estorno_venda` da sessão do cancelamento, as transações TEF de
  *   cancelamento e o estorno do estoque. Cada saída da venda (`VENDA_PDV` e o `VASILHAME_VENDIDO` do casco cobrado →
- *   `CANC_VENDA_PDV`; `BAIXA_INSUMO` → `ESTORNO_BAIXA_INSUMO`) volta com `estorno_de_id`, a mesma quantidade com sinal
- *   oposto, ao **custo da saída original** (motor do C6a, T20) e `data_movimento = cancelada_em`, no mesmo estoque,
- *   tipo, lote e item. O casco emprestado em comodato (`VASILHAME_EMPRESTADO` → `ESTORNO_VASILHAME_EMPRESTADO`, no tipo
- *   padrão de onde saiu) volta sempre, com o saldo do cliente abatido (`movimentos_comodato`, F3-B39; D85, D203). Os
- *   vazios trazidos (`VASILHAME_DEVOLVIDO` do bloco `vasilhames`) voltam ao cliente com a
+ *   `CANC_VENDA_PDV`; `BAIXA_INSUMO` → `ESTORNO_BAIXA_INSUMO`; a baixa interna `BAIXA_INTERNA` → `ESTORNO_BAIXA_INTERNA`,
+ *   F3-B51, que também fecha o `BAIXA_INTERNA_MISTURADA` da venda) volta com `estorno_de_id`, a mesma quantidade com
+ *   sinal oposto, ao **custo da saída original** (motor do C6a, T20) e `data_movimento = cancelada_em`, no mesmo
+ *   estoque, tipo, lote e item. O casco emprestado em comodato (`VASILHAME_EMPRESTADO` → `ESTORNO_VASILHAME_EMPRESTADO`,
+ *   no tipo padrão de onde saiu) volta sempre, com o saldo do cliente abatido (`movimentos_comodato`, F3-B39; D85,
+ *   D203). Os vazios trazidos (`VASILHAME_DEVOLVIDO` do bloco `vasilhames`) voltam ao cliente com a
  *   venda (`ESTORNO_VASILHAME_DEVOLVIDO`, saída do `vasilhame_vazio` ao custo médio da linha) quando a loja tem
  *   `pdv.cancelamento_devolve_vazios` (ligada por padrão, decisão do dono D29; desligada, os vazios ficam na
  *   loja, a T24 original). O estorno anterior à contagem de um "Definir" ganha a compensação (15.3), como a venda.
@@ -109,6 +110,7 @@ import {
   type DocumentoConferido,
   type IdsDesconhecidos,
 } from './vendas.js';
+import { fecharAlertaBaixaInternaMisturada } from '../../vendas/baixa-interna.js';
 import {
   estornarValesDaVenda,
   liberarReservasDaVenda,
@@ -554,6 +556,8 @@ async function aplicarFinalizada(
     origemDoEstorno(ctx, p),
   );
   const compensacoes = doc.compensacoes;
+  // F3-B51 (D233): a baixa interna misturada cancelada não tem mais o que conferir.
+  const misturadaFechada = await fecharAlertaBaixaInternaMisturada(tx, vendaId);
   await tx
     .update(vendas)
     .set({
@@ -643,6 +647,7 @@ async function aplicarFinalizada(
       compensacoes: compensacoes.length,
       ...(doc.comodato.lancados ? { comodato_estornado: doc.comodato.lancados } : {}),
       ...resumoValesEstornados(vales),
+      ...(misturadaFechada ? { baixa_interna_misturada_fechada: true } : {}),
     },
   });
   // O próprio terminal cancelou: a projeção só é regravada se a nuvem já tinha mudado a venda (SYNC 16.3; senão a

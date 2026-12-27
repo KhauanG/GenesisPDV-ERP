@@ -10141,6 +10141,81 @@ pela recomendação, aval do dono de 24/12/2026).
      "Trocas" (47 ms com 1 ano de uma loja); os outros casos, com a devolução, seguem nas metas (o pior, os Produtos
      vendidos sem os descontos pelo lucro, 1,46 s de 2 s).
 
+276. **Baixa interna na nuvem: uma detecção só, `BAIXA_INTERNA` no estoque da v3, a mistura com alerta, o tipo da forma
+     usada fixo e a trava por versão na forma** (Fase 3, F3-B51; PDV 16.14; ERP 10.2; MD 7.3; SYNC 10.1, 10.2, 10.4;
+     D102, D232, D233, D237, D238; sem migração (os tipos de movimento vieram na 0029); `src/vendas/baixa-interna.ts`,
+     novo; `sync/handlers/vendas.ts`, `sync/handlers/cancelamento.ts`, `vendas/cancelamento-erp.ts`,
+     `vendas/estorno-venda.ts`, `configuracoes/versao-pdv.ts`, `formas-pagamento/formas-pagamento.controller.ts` e o
+     comentário do `dashboard.controller.ts`; no shared, `ALERTA_BAIXA_INTERNA_MISTURADA` em `vales-erp.ts` (no painel e
+     no "Ciente" de Vendas), `VERSAO_PDV_DA_FORMA` e `chaveDaForma` em `configuracoes.ts`, `usadaEmVenda` e
+     `MENSAGEM_TIPO_FORMA_USADA` em `formas-pagamento.ts`).
+     - **Uma detecção só** (`classificarBaixaInterna`, pura, com o cadastro lido por `lerTiposForma` no `preparar`): a
+       venda é **baixa interna** quando há pagamento aprovado e **todos** os aprovados têm `tipo_forma = 'consumo_interno'`
+       no evento **e** no cadastro da forma; **misturada** quando algum aprovado é de baixa interna por um dos dois lados e
+       a regra anterior falha (com forma comum, ou o tipo do evento diferente do cadastro, nos dois sentidos, ou a forma
+       que o cadastro não tem); **comum** no resto (o recusado e o estornado não contam). Roda em toda venda, com ou sem
+       vendedor, e serve à comissão (o `dadosComissao` deixou de ter a detecção dele e recebe o resultado: a comissão da
+       baixa interna continua nula, D142), ao tipo de movimento e ao alerta.
+     - **Estoque, só no evento que nasceu na v3** (`ctx.versaoOrigem >= 3`, também no Reprocessar e no "Aplicar com novo
+       número"): na baixa interna, `montarMovimentos` troca `VENDA_PDV`, `VASILHAME_VENDIDO` e `BAIXA_INSUMO` por
+       `BAIXA_INTERNA` (o item, com o lote do FEFO e o custo médio de sempre; o componente do combo; o insumo da ficha
+       técnica; o complemento próprio e o pela ficha; o casco cobrado). Os `VASILHAME_DEVOLVIDO` e `VASILHAME_EMPRESTADO`
+       do bloco `vasilhames` ficam com o tipo próprio (o caixa recusa a forma com eles, F3-B52; forjados, a nuvem aplica).
+       A v1 e a v2 seguem com os movimentos de hoje, mesmo pagas só com a forma de baixa interna.
+     - **Mistura** (a v1 e a v2 também): aplica como venda comum (nunca recusa) e abre o crítico
+       `BAIXA_INTERNA_MISTURADA` na loja do terminal, com `entidade = 'vendas'` e o id da venda (o link do Dashboard), o
+       título "Venda <número> do caixa <n>: baixa interna misturada com outra forma; entrou como venda. Confira e, se for o
+       caso, cancele.", os pagamentos (o tipo do evento e o do cadastro de cada um) em `dados` e a deduplicação
+       `baixa_interna_misturada:<venda_id>`: o reenvio e a mesma venda num evento novo não abrem outro. Entra no painel de
+       críticos de Vendas (`ALERTAS_PAINEL_VENDAS`, D40) e no detalhe da venda, e fecha pelo "Ciente" do F3-B50
+       (`ALERTAS_CIENTE_VENDAS`) ou com o cancelamento da venda, pelo caixa ou pelo ERP (`fecharAlertaBaixaInternaMisturada`,
+       com a resolução "Venda cancelada: a mercadoria voltou ao estoque." e `baixa_interna_misturada_fechada` na auditoria
+       do cancelamento). A auditoria da venda grava `baixa_interna: 'baixa_interna' | 'misturada'`.
+     - **Cancelamento:** `BAIXA_INTERNA: 'ESTORNO_BAIXA_INTERNA'` no `ESTORNO_DO_MOVIMENTO`, ao custo e no lote da saída
+       (T20), no caixa (sempre, como o comodato: não depende da chave dos vazios) e no ERP.
+     - **Troca de uma venda de baixa interna:** o caixa não a oferece (F3-B52), mas a nuvem aplica o evento que chegar
+       (P6). O `troca.registrada` devolve, além do `VENDA_PDV`, a `BAIXA_INTERNA` do **produto e da variação do próprio
+       item** (`lerOrigem` em `sync/handlers/trocas.ts`): a entrada `TROCA_PDV` sai ao custo e no lote da saída, como na
+       venda, e o insumo da ficha e o componente do combo, gravados no mesmo tipo e item, ficam de fora (o produzido
+       devolve só o valor, D93, D218). Sem isso a troca subia a `quantidade_devolvida` sem entrada e o cancelamento
+       seguinte estornava só o vendido menos o devolvido: a mercadoria que voltou nunca entrava no saldo.
+     - **O `tipo_forma` de forma usada não muda (D238), para todas as formas:** o `PUT /formas-pagamento/:id` com o tipo
+       diferente responde 422 `VALIDACAO` no campo `tipoForma` (`MENSAGEM_TIPO_FORMA_USADA`) quando há pagamento com a
+       forma (`ix_pagamentos_venda_forma_pagamento_id`); o resto da forma grava; o detalhe traz `usadaEmVenda`. **A corrida
+       com a primeira venda:** a gravação da forma e a aplicação do evento passam pela 7300001 (`travaVersao` e
+       `fn_trava_versao`) e se enfileiram. Se a venda vem antes, a edição vê o pagamento e recusa. Se a edição vem antes, a
+       venda já classificou com o tipo de antes no `preparar`: depois do `INSERT` dos pagamentos (a FK segura a linha da
+       forma), `conferirTiposFormaInalterados` relê o cadastro e, mudado, lança `TipoFormaMudouNoMeio` com
+       `code = '40001'`, que o `Tenancy.transacao` do push repete inteiro (o `preparar` também): a venda reclassifica com o
+       tipo novo e entra como misturada, com o alerta. Coberto nas duas ordens pela integração, segurando a 7300001 numa
+       conexão de teste e soltando com as duas na fila.
+     - **Trava por versão na forma (D237):** a baixa interna é uma forma, não uma chave. `VERSAO_PDV_DA_FORMA` (shared)
+       dá ao `consumo_interno` a `VERSAO_PDV_R4` com trava; `conferirTravaVersaoForma`, no `POST` e no `PUT` (dentro da
+       transação, depois da validação), calcula as lojas em que a forma é **oferecida** (ativa e com "Usa no PDV"; sem
+       loja = todas as vivas) antes e depois, e só as que **entram** contam: com terminal ativo abaixo da versão nelas,
+       422 `REGRA_NEGOCIO` com `detalhes.codigo = 'TERMINAIS_DESATUALIZADOS'` e a lista pela regra de detalhes da trava das
+       chaves (`chaveComDesatualizados`, com a chave `tipo_forma:consumo_interno`: os caixas das lojas permitidas com loja,
+       caixa e versão; os de fora só contados em `outrasLojas`; sem `terminais.ver`, `semDetalhes`). O erro vai no campo
+       que fez a forma passar a valer: `tipoForma` (forma nova ou tipo mudado), `ativa`, `usaPdv` ou `lojaIds`. Desativar,
+       tirar "Usa no PDV", tirar loja e regravar o que já valia sempre podem; a forma com loja fora do acesso continua 403
+       antes da trava (`garantirLoja`). O terminal sem versão conhecida conta como desatualizado (a regra das chaves).
+     - **Escolhas de implementação** (sem pergunta nova ao dono): a mistura também alerta na v1 e na v2 (o 0.14.0 não
+       oferece a forma, então só chega forjada ou por cadastro mudado); a forma de baixa interna inativa recebe venda
+       (o handler aplica a forma do cadastro esteja ativa ou não, como as outras); a marca da baixa interna nos
+       relatórios continua saindo dos pagamentos, sem coluna `vendas.baixa_interna` (a condição é do F3-B52b).
+     Testes: `test/integracao/baixa-interna-eventos.test.ts` (14): a venda completa v3 (lote do FEFO, custo médio,
+     combo, ficha, complemento próprio e pela ficha, casco cobrado como `BAIXA_INTERNA`; o vazio trazido e o emprestado
+     forjados com o tipo próprio) e o cancelamento pelo caixa e pelo ERP ao custo da saída, mesmo com o custo médio
+     mudado depois; a troca de uma baixa interna (a água volta ao custo da saída, o limão da ficha não) seguida do
+     cancelamento, que estorna só o resto; a mistura e a forma divergente nos dois sentidos (um alerta só no reenvio e no evento novo, sem
+     vendedor, no painel e no detalhe, fechado pelo cancelamento do caixa, do ERP e pelo "Ciente"); a v1 e a v2 iguais a
+     hoje e a misturada da v2 com alerta; o "Aplicar com novo número" da v2 e da v3; o tipo de forma usada recusado e o
+     da forma nunca usada mudando; a corrida com a primeira venda nas duas ordens; a trava (criar já ativa, em todas e na
+     loja de outro terminal; ativar, ligar "Usa no PDV", acrescentar loja, passar a forma para "todas", mudar o tipo para
+     baixa interna; regravar, desativar; o caixa atualizado libera; o gerente de uma loja só: a forma de todas conta o
+     caixa de fora sem detalhes e a da outra loja é 403); e o `verificarSaldos` idêntico no fim. `baixa-interna.spec.ts`
+     (a classificação) e `cancelamento.spec.ts` (o `BAIXA_INTERNA` entre os estornados sempre).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

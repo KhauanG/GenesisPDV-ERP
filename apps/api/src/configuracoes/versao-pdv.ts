@@ -1,11 +1,15 @@
 import {
+  chaveDaForma,
   chaveLigada,
   CODIGO_TERMINAIS_DESATUALIZADOS,
   CONFIGURACOES_POR_CHAVE,
   temVersaoPdv,
   VERSAO_PDV_DA_CHAVE,
+  VERSAO_PDV_DA_FORMA,
   valorGravadoValido,
   type ChaveComTerminaisDesatualizados,
+  type TipoFormaPagamento,
+  type VersaoPdvDaChave,
 } from '@genesis/shared';
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import type { SessaoErp } from '../auth/auth.service.js';
@@ -75,8 +79,10 @@ export function chaveComDesatualizados(
   sessao: SessaoErp,
   chave: string,
   ativos: readonly TerminalAtivo[],
+  // A da forma de pagamento (F3-B51, `VERSAO_PDV_DA_FORMA`) vem de fora; a da chave, do catálogo.
+  versaoDaChave: VersaoPdvDaChave = VERSAO_PDV_DA_CHAVE[chave]!,
 ): ChaveComTerminaisDesatualizados {
-  const { versao, trava } = VERSAO_PDV_DA_CHAVE[chave]!;
+  const { versao, trava } = versaoDaChave;
   const antigos = ativos.filter((t) => abaixoDaVersao(t, versao));
   const permitidos = antigos.filter((t) => lojaPermitida(sessao, t.lojaId));
   const detalhes = veDetalhesTerminais(sessao);
@@ -168,5 +174,75 @@ export async function conferirTravaVersao(
     'REGRA_NEGOCIO',
     'Há caixas com o PDV antigo: a configuração mudaria o preço ou o pagamento só nos caixas novos.',
     { campos, detalhes: { codigo: CODIGO_TERMINAIS_DESATUALIZADOS, chaves: bloqueadas } },
+  );
+}
+
+/** O estado da forma de pagamento que a trava por versão olha (F3-B51): o tipo, se vale no PDV e as lojas. */
+export interface FormaParaTrava {
+  tipoForma: TipoFormaPagamento;
+  ativa: boolean;
+  usaPdv: boolean;
+  /** Lojas dos vínculos vivos; vazio = todas. */
+  lojaIds: readonly string[];
+}
+
+/**
+ * Trava por versão na forma de pagamento (F3-B51; D237): a baixa interna é uma forma, não uma chave, e a
+ * `VERSAO_PDV_DA_CHAVE` não a cobre. A gravação que **passa** a oferecer no PDV (ativa e com "Usa no PDV") uma forma de
+ * tipo com trava (`VERSAO_PDV_DA_FORMA`: o `consumo_interno`, na R4) numa loja é recusada (422 `REGRA_NEGOCIO`,
+ * `detalhes.codigo = 'TERMINAIS_DESATUALIZADOS'` com a lista, pela mesma regra de detalhes da trava das chaves)
+ * enquanto houver terminal ativo abaixo da versão nessa loja; a forma sem loja vale em todas, inclusive as novas.
+ * Desativar, tirar loja e regravar o que já valia sempre pode (só as lojas que **entram** contam). `antes` nulo = forma
+ * nova. O erro vai no campo que fez a forma passar a valer (Ativa, "Usa no PDV", o tipo ou as lojas). Roda na
+ * transação da gravação, que já tem a 7300001 (`travaVersao`).
+ */
+export async function conferirTravaVersaoForma(
+  tx: DbEmpresa,
+  sessao: SessaoErp,
+  antes: FormaParaTrava | null,
+  depois: FormaParaTrava,
+): Promise<void> {
+  const versaoDaForma = VERSAO_PDV_DA_FORMA[depois.tipoForma];
+  if (!versaoDaForma?.trava || !depois.ativa || !depois.usaPdv) return;
+  const todas = async () =>
+    (await tx.select({ id: lojas.id }).from(lojas).where(isNull(lojas.excluidoEm))).map((l) => l.id);
+  const oferecidaEm = async (f: FormaParaTrava): Promise<string[]> =>
+    f.tipoForma === depois.tipoForma && f.ativa && f.usaPdv
+      ? f.lojaIds.length
+        ? [...f.lojaIds]
+        : await todas()
+      : [];
+  const jaValia = new Set(antes ? await oferecidaEm(antes) : []);
+  const entrando = (await oferecidaEm(depois)).filter((l) => !jaValia.has(l));
+  if (!entrando.length) return;
+  const r = chaveComDesatualizados(
+    sessao,
+    chaveDaForma(depois.tipoForma),
+    await terminaisAtivos(tx, entrando),
+    versaoDaForma,
+  );
+  const n = r.terminais.length + r.outrasLojas + (r.semDetalhes ?? 0);
+  if (!n) return;
+  const campo =
+    antes === null || antes.tipoForma !== depois.tipoForma
+      ? 'tipoForma'
+      : !antes.ativa
+        ? 'ativa'
+        : !antes.usaPdv
+          ? 'usaPdv'
+          : 'lojaIds';
+  throw new ErroApi(
+    'REGRA_NEGOCIO',
+    `Há caixas com o PDV antigo: a forma só passa a valer no caixa com todos os caixas das lojas dela no PDV ` +
+      `${r.versaoMinima} ou mais novo (${n} caixa(s) desatualizado(s)).`,
+    {
+      campos: {
+        [campo]: [
+          `Só vale no PDV com todos os caixas das lojas dela no PDV ${r.versaoMinima} ou mais novo: ${n} caixa(s) ` +
+            'desatualizado(s). Atualize ou desative esses caixas antes.',
+        ],
+      },
+      detalhes: { codigo: CODIGO_TERMINAIS_DESATUALIZADOS, chaves: [r] },
+    },
   );
 }

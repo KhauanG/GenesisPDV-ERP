@@ -3,7 +3,8 @@
  * `venda.cancelada` (`sync/handlers/cancelamento.ts`, forma A) para o cancelamento pelo ERP (F3-B11) e o cancelamento
  * de venda com troca (F3-B44) usarem a mesma regra, sem a cópia divergir:
  * - os movimentos da venda que o cancelamento estorna (`movimentosParaEstornar`): as saídas (`VENDA_PDV`, o casco
- *   cobrado `VASILHAME_VENDIDO`, `BAIXA_INSUMO`, o casco emprestado `VASILHAME_EMPRESTADO`) e, com
+ *   cobrado `VASILHAME_VENDIDO`, `BAIXA_INSUMO`, o casco emprestado `VASILHAME_EMPRESTADO`, a baixa interna
+ *   `BAIXA_INTERNA` do F3-B51) e, com
  *   `pdv.cancelamento_devolve_vazios` da loja (`lerDevolveVazios`; ligada por padrão, D29), a entrada dos vazios trazidos
  *   (`VASILHAME_DEVOLVIDO`), só os que ainda não têm estorno. O empréstimo volta **sempre** (D85, D203; F3-B39), ao tipo
  *   de estoque de onde saiu (o padrão, D200);
@@ -42,6 +43,9 @@ export const ESTORNO_DO_MOVIMENTO: Readonly<Record<string, string>> = {
   BAIXA_INSUMO: 'ESTORNO_BAIXA_INSUMO',
   VASILHAME_DEVOLVIDO: 'ESTORNO_VASILHAME_DEVOLVIDO',
   VASILHAME_EMPRESTADO: 'ESTORNO_VASILHAME_EMPRESTADO',
+  // F3-B51 (MD 7.3; D102): a baixa interna (avaria e consumo no caixa) volta ao custo da saída original. Sem esta linha
+  // o cancelamento não devolveria nada ao estoque e não daria erro.
+  BAIXA_INTERNA: 'ESTORNO_BAIXA_INTERNA',
 };
 
 /**

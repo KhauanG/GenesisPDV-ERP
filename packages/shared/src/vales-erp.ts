@@ -289,20 +289,34 @@ export const ALERTAS_TROCA = [
 ] as const;
 
 /**
+ * Crítico (F3-B51; D233): a venda do caixa pagou com uma forma de baixa interna (`consumo_interno`) junto com outra
+ * forma, ou com o `tipo_forma` do pagamento diferente do cadastro da forma. A nuvem nunca recusa (Padrões da Fase 3):
+ * a venda entra como venda comum (estoque `VENDA_PDV`, nos relatórios de venda) e o ERP confere. Um por venda
+ * (`baixa_interna_misturada:<venda_id>`, `entidade = 'vendas'`); fecha com o cancelamento da venda (pelo caixa ou
+ * pelo ERP) ou pelo "Ciente".
+ */
+export const ALERTA_BAIXA_INTERNA_MISTURADA = 'BAIXA_INTERNA_MISTURADA';
+
+/**
  * Os críticos de Vendas no painel do Dashboard (D231): para quem tem `vendas.ver`, com o link ao vale ou à venda. Os
- * dos terminais continuam com `terminais.ver`.
+ * dos terminais continuam com `terminais.ver`. Desde o F3-B51 (D233), também a baixa interna misturada.
  */
 export const ALERTAS_PAINEL_VENDAS = [
   ALERTA_VALE_SALDO_NEGATIVO,
   ALERTA_VALE_INVALIDO_UTILIZADO,
   ALERTA_CANCELAMENTO_DE_VENDA_COM_TROCA,
+  ALERTA_BAIXA_INTERNA_MISTURADA,
 ] as const;
 
-/** Os alertas que o "Ciente" de Vendas fecha (`vendas.cancelar`): os de vale, os de troca e o da venda trocada cancelada. */
+/**
+ * Os alertas que o "Ciente" de Vendas fecha (`vendas.cancelar`): os de vale, os de troca, o da venda trocada cancelada
+ * e o da baixa interna misturada (F3-B51).
+ */
 export const ALERTAS_CIENTE_VENDAS: readonly string[] = [
   ...ALERTAS_VALE,
   ...ALERTAS_TROCA,
   ALERTA_CANCELAMENTO_DE_VENDA_COM_TROCA,
+  ALERTA_BAIXA_INTERNA_MISTURADA,
 ];
 
 export const NOMES_ALERTA_VENDAS: Record<string, string> = {
@@ -310,6 +324,7 @@ export const NOMES_ALERTA_VENDAS: Record<string, string> = {
   [ALERTA_VALE_INVALIDO_UTILIZADO]: 'Vale cancelado ou vencido usado',
   [ALERTA_VALE_DESCONHECIDO]: 'Vale ainda desconhecido usado',
   [ALERTA_CANCELAMENTO_DE_VENDA_COM_TROCA]: 'Venda trocada cancelada no caixa',
+  [ALERTA_BAIXA_INTERNA_MISTURADA]: 'Baixa interna misturada com outra forma',
   [ALERTA_TROCA_ACIMA_DO_VENDIDO]: 'Troca acima do vendido',
   [ALERTA_TROCA_COM_CASCO]: 'Casco devolvido pela troca',
   [ALERTA_TROCA_ORIGEM_DESCONHECIDA]: 'Troca de venda ainda desconhecida',

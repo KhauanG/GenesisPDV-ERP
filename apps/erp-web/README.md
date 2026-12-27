@@ -2257,6 +2257,21 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     de origem), `EvolucaoVendas.test.tsx` (as colunas, os totais e os cards), `VendasFormaPagamento.test.tsx` (a nota),
     `Vendas.test.tsx` (o Dashboard com o devolvido) e `Importacao.test.tsx` (o tipo do Dashboard).
 
+123. **Formas de pagamento: o tipo da forma usada e a trava por versão da baixa interna** (Fase 3, F3-B51; ERP 10.2;
+    D237, D238; README da API › decisão 276; sem rota nova). Em `FormasPagamento.tsx`:
+    - **Tipo** desabilitado na forma já usada em venda (`usadaEmVenda` do detalhe), com a explicação
+      (`MENSAGEM_TIPO_FORMA_USADA`: "A forma já foi usada em venda: o tipo não muda mais. Para outro tipo, crie uma forma
+      nova e inative esta."); na forma nova e na nunca usada, o campo segue livre. A API recusa do mesmo jeito (422 no
+      `tipoForma`), e o erro cai no campo pelo `ErroRequisicao` de sempre.
+    - **A trava por versão:** a gravação que passa a oferecer no PDV uma forma de baixa interna numa loja com caixa abaixo
+      da 0.15.0 volta 422 com `detalhes.codigo = 'TERMINAIS_DESATUALIZADOS'`; a tela mostra o erro no campo que a API
+      marcou (Ativa, "Usa no PDV", Tipo ou Lojas) e o aviso laranja **"Caixas com o PDV antigo"**
+      (`AvisoCaixasDesatualizados`, no alto das abas Dados e PDV) com a lista dos caixas (loja, caixa e versão, pelo
+      `descreverTerminal` da tela de Configurações), "N caixa(s) de outras lojas, fora do seu acesso" e o aviso de quem
+      não vê os terminais. Nada se desabilita antes do salvar: a regra é da API (as lojas e os caixas mudam).
+    Testes: `FormasPagamento.test.tsx` (3 novos: o Tipo desabilitado com a explicação na forma usada, livre na nunca
+    usada, e a ativação recusada com o aviso e a lista).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar
