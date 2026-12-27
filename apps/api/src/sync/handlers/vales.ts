@@ -1,6 +1,6 @@
 /**
- * Handlers dos vales avulsos (SYNC 9.17, 10.2, 14.4; MD 3.13.2; F3-B41; D212, D213), agregado `vale`, aceitos e **fora**
- * de `versoes_schema` até o F3-B53 (`anunciada: false`):
+ * Handlers dos vales avulsos (SYNC 9.17, 10.2, 14.4; MD 3.13.2; F3-B41; D212, D213), agregado `vale`, na v1 e
+ * anunciados em `versoes_schema` desde o F3-B53 (release R4, PDV 0.15.0; antes, `anunciada: false`):
  *
  * - `vale.emitido`: a emissão avulsa no caixa (`origem_tipo = 'manual'`). Grava o vale e o movimento de emissão e
  *   lança as utilizações que chegaram antes dele (`lancarUtilizacoesPendentes`). O código tem de ser do terminal (loja
@@ -1484,7 +1484,6 @@ export const HANDLERS_VALE: CatalogoHandlers = {
   'vale.emitido': {
     1: {
       schema: payloadValeEmitidoSchema,
-      anunciada: false,
       entidades: (p) => [{ tipo: 'vale', id: minusculo((p as PayloadValeEmitido).vales[0]!.id) }],
       async dependencias(_ctx, p: PayloadValeEmitido): Promise<DependenciaEvento[]> {
         const pessoa = p.vales[0]!.pessoa_id;
@@ -1497,7 +1496,6 @@ export const HANDLERS_VALE: CatalogoHandlers = {
   'vale.utilizado': {
     1: {
       schema: payloadValeUtilizadoSchema,
-      anunciada: false,
       async dependencias(_ctx, p: PayloadValeUtilizado): Promise<DependenciaEvento[]> {
         return [
           { agregado_tipo: 'sessao_caixa', agregado_id: p.movimentos_caixa[0]!.sessao_caixa_id },
@@ -1511,7 +1509,6 @@ export const HANDLERS_VALE: CatalogoHandlers = {
   'vale.cancelado': {
     1: {
       schema: payloadValeCanceladoSchema,
-      anunciada: false,
       async dependencias(_ctx, p: PayloadValeCancelado): Promise<DependenciaEvento[]> {
         return [dependenciaVale(p.vales.id)];
       },

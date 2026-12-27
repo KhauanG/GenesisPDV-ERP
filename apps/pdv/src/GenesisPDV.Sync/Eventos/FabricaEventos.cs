@@ -27,8 +27,8 @@ public static class FabricaEventos
     /// <summary>
     /// <c>venda.finalizada</c> v3 (onda da R4, SYNC 17.5; F3-B39 na nuvem, F3-B40 no caixa): o schema da v2 com o comodato
     /// (<c>vasilhames[].emprestados &gt; 0</c>, com a pessoa). É também o recurso que libera o "Emprestar cascos"
-    /// (<c>RecursoDisponivel("venda.finalizada", 3)</c>). Fica fora do anúncio da nuvem até o F3-B53: até lá o caixa grava
-    /// a v2 (ou a v1), como antes.
+    /// (<c>RecursoDisponivel("venda.finalizada", 3)</c>). Anunciada em <c>versoes_schema</c> desde o F3-B53 (release R4, PDV
+    /// 0.15.0); diante de uma API anterior, o caixa grava a v2 (ou a v1), como antes.
     /// </summary>
     public const int VersaoVendaFinalizadaComodato = 3;
 

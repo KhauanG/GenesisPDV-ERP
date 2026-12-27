@@ -2313,6 +2313,22 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     o nome e a versão de cada recurso, e escondida sem nenhum); `Importacao.test.tsx` (o painel do
     Início com o link, a versão e os recursos, e escondido quando não há nenhum).
 
+126. **O ERP com a release R4 do caixa (PDV 0.15.0)** (Fase 3, F3-B53; README da API › decisão 280, do PDV › decisão
+    138; sem código novo no ERP, sem rota nova). A API passa a anunciar a v3 do `venda.finalizada` e os tipos da onda, e
+    o que o ERP já tinha pronto para isso acende sozinho:
+    - **Cancelar venda (modal):** a forma **"Vale"** da devolução da venda de caixa fechado deixa de ficar desabilitada
+      (D230: a prévia a traz em `formasDevolucao` e o resumo do vale com a validade e a exigência do cliente), porque o
+      caixa da 0.15.0 lê o vale do ERP. O resto do modal não muda.
+    - **Formas de pagamento:** "Avarias" e "Baixas de utilização em loja" continuam inativas e a trava por versão
+      continua (F3-B51, decisão 123): o ERP recusa ativá-las numa loja com caixa ativo abaixo da 0.15.0, com a lista
+      dos caixas. As chaves de promoções e comodato, a trava dura de sempre (decisão 97). Os relatórios dão os mesmos
+      números no dia do merge (não há baixa interna ainda).
+    - **Vales, Trocas e o comodato na pessoa** (decisões 121 e 122) passam a receber os dados dos caixas da 0.15.0.
+    - A ordem do que ligar, com a tela de cada recurso, está em `docs/implantacao/checklist-ligar-fase3.md`; o roteiro
+      do dono, em `docs/implantacao/roteiro-release-r4.md`.
+    Testes: os do ERP não mudam (a tela lê o que a API manda: `Vendas.test.tsx` já cobre o vale desabilitado e o
+    habilitado); a prévia com o vale anunciado está no `cancelamento-erp.test.ts` da API.
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

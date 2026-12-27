@@ -2414,7 +2414,7 @@ são selecionáveis).
   (padrão 0: crediário só depois de aprovado no ERP; sincronizacao.md 9.18). Pessoa já existente na nuvem com
   `limite_compras` nulo usa o fallback geral `financeiro.limite_credito_padrao`.
 - **Implementado no F3-B38** (README do PDV › decisão 129): o `Ins` só abre com o tipo no `versoes_schema` do último
-  handshake (`RecursoDisponivel`, fora do anúncio até o F3-B53); sem a permissão, o supervisor libera; o documento já
+  handshake (`RecursoDisponivel`, anunciado desde o F3-B53, a release R4); sem a permissão, o supervisor libera; o documento já
   cadastrado (espelho ou `pessoas_locais`) não duplica: o diálogo mostra o achado e o `Enter` o usa (o inativo não: o
   aviso manda reativar pelo ERP ou usar só o CPF na nota); a busca do F5 dá um resultado por cliente (a local até a
   pessoa final chegar ao espelho; depois de chegar, não volta mais, mesmo que a pessoa seja purgada ou excluída, e os
@@ -4902,6 +4902,13 @@ no PIX, a liberação do gerente), p50 0,59 s e p95 1,6 s; outbox vazio 0,5 s de
     A volta existe enquanto a cópia da última atualização está na pasta de backup: a retenção (32.5) a guarda até a
     migração seguinte, sem o limite de 7 dias; depois de outra atualização, a volta é para a versão de antes dela. Sem
     a cópia, só uma versão corrigida por cima.
+  - **A publicação da R4 (PDV 0.15.0; F3-B53, D241, D282, D284):** sem o canal beta por terminal (PR-22), o release
+    que o workflow "PDV release" cria no merge fica marcado como **pre-release** pelo dono (o vigia e a página o
+    ignoram; o merge liberado entre 17h e 22h dá o tempo de marcar antes da meia-noite) até o `docs/implantacao/roteiro-release-r4.md` ser
+    aprovado no caixa da loja Treino; nenhum caixa muda sozinho, e só depois o dono desmarca, atualiza os outros caixas
+    e marca a mínima (`implantar.sh pdv minima 0.15.0`) antes de ligar os recursos. No release de reserva pelo site, o
+    `preparar-release-manual.sh --pre-release` prepara os dois momentos e confere o pre-release (README do PDV ›
+    decisão 138). Padrão até a confirmação do dono (D284).
 
 Critérios de aceite – atualização, backup e recuperação:
 - [ ] A atualização nunca é aplicada com venda em andamento ou caixa aberto sem confirmação.

@@ -1,13 +1,15 @@
 /**
  * API para o e2e PDV ↔ API da Fase 1B (`apps/pdv/tests/GenesisPDV.E2E.Tests`): banco de controle próprio, faixa de
  * códigos de empresa 600000–699999 (separada da 700000 do e2e do ERP e da 800000+ da integração), uma empresa com loja,
- * seis caixas (o quarto é o da recuperação do backup de 2 h, C17; o quinto, o da venda suspensa, F3-B23; o sexto, o do
- * ensaio da release R3, F3-B30), um operador
+ * sete caixas (o quarto é o da recuperação do backup de 2 h, C17; o quinto, o da venda suspensa, F3-B23; o sexto, o do
+ * ensaio da release R3, F3-B30; o sétimo, o do ensaio da release R4, F3-B53), um operador
  * com PIN definido pela rota do ERP e um produto com EAN, e a API escutando em `E2E_PORTA_API` (padrão 3399). Fase 1C
  * (C13): a loja é a "Treino" do piloto (O10 do dono: `lojas.treino`, não fiscal), com o gerente que libera o
  * cancelamento da venda paga (O6), e o catálogo do caixa da Ice Beer no ERP — lata com o DUN do fardo de 12, cerveja
  * retornável com o casco e o combo de whisky com a troca do energético —, com saldo por um acerto de Entrada, e o
- * catálogo do ensaio da R3 (F3-B30: porção com molho, lote, pesável com PLU, gelada e atacado, vendedor). O estado
+ * catálogo do ensaio da R3 (F3-B30: porção com molho, lote, pesável com PLU, gelada e atacado, vendedor) e o da R4
+ * (F3-B53: a lata da promoção, as chaves `pdv.promocoes` e `pdv.vasilhame_comodato` ligadas e a forma "Avarias" ativa,
+ * todas pelas rotas do ERP antes de qualquer terminal, como o dono faria). O estado
  * (URL, empresa, credenciais do ERP, PIN, ids) vai para `E2E_ESTADO` só depois que tudo está pronto: o teste do PDV
  * espera o arquivo aparecer, com o formato conferido contra o exemplo versionado `estado.exemplo.json` (o mesmo que o
  * `EstadoE2ETests` do PDV lê). O bloco de 1.000 códigos fica sob uma trava consultiva até o fim do processo; ao receber
@@ -150,7 +152,7 @@ async function preparar(): Promise<void> {
     empresa.nomeBanco,
     `insert into caixas (loja_id, numero, descricao)
      values ($1, 1, 'Caixa 01'), ($1, 2, 'Caixa 02'), ($1, 3, 'Caixa 03'), ($1, 4, 'Caixa 04'), ($1, 5, 'Caixa 05'),
-            ($1, 6, 'Caixa 06') returning id`,
+            ($1, 6, 'Caixa 06'), ($1, 7, 'Caixa 07') returning id`,
     [lojaId],
   );
   // O10 do dono (D39): o piloto roda na loja "Treino" dentro da empresa real, não fiscal. O e2e confere pelo ERP que as
@@ -380,6 +382,15 @@ async function preparar(): Promise<void> {
   const lidoR3 = await chamar<{ versao: number }>('GET', `/api/acertos/${acertoR3.id}`, undefined, admin);
   await chamar('POST', `/api/acertos/${acertoR3.id}/efetivar`, { versao: lidoR3.versao }, admin);
 
+  // Ensaio da release R4 (F3-B53; plano da Fase 3 › F3-B53): promoção, cliente novo, comodato, vale, troca e a baixa
+  // interna com o cancelamento dela, pelo PDV desta árvore no sétimo caixa (`ReleaseR4E2ETests`). Tudo pelas rotas do
+  // ERP, antes de qualquer terminal ativo: a trava por versão (F3-B12 nas chaves, F3-B51 na forma) não tem caixa abaixo
+  // da 0.15.0 para recusar. O PDV instalado das tags antigas (matriz de compatibilidade) recebe no pull as duas chaves e a
+  // forma "Avarias" ativa ao lado da "Baixas de utilização em loja" inativa, e não usa nada disso: a 0.13.0 e a 0.14.x
+  // escondem a forma `consumo_interno` e a `vale` e não conhecem as chaves. A promoção ativa da lata, o próprio ensaio a
+  // cria pelo ERP: o e2e das tags (0.14.x) confere uma promoção só no espelho, a inativa do `semearFase3`.
+  const r4 = await prepararR4(chamar, admin, { lojaId, estoqueId, gtin, criarProduto });
+
   const estado = {
     api: `${base}/`,
     codigoEmpresa: empresa.codigo,
@@ -405,6 +416,7 @@ async function preparar(): Promise<void> {
       queijo: { id: queijo, ean: r3.queijo.ean, etiqueta: r3.queijo.etiqueta },
       vendedor,
     },
+    r4,
     bancoControle,
     nomeBanco: empresa.nomeBanco,
   };
@@ -557,6 +569,72 @@ async function semearR3(
   )) as [{ id: string }];
   await consultar(banco, 'insert into usuarios_lojas (usuario_id, loja_id) values ($1, $2)', [id, lojaId]);
   return { id, nome };
+}
+
+type Chamar = <T>(metodo: string, rota: string, corpo?: unknown, token?: string) => Promise<T>;
+
+/**
+ * O catálogo e as chaves do ensaio da R4 (F3-B53), pelas rotas do ERP: a lata "CERV R4" (R$ 6,00, com o saldo para a
+ * venda, a troca e a baixa; o "leve 3 pague 2" ativo dela o ensaio cria), `pdv.promocoes` e `pdv.vasilhame_comodato`
+ * ligadas na empresa e a forma "Avarias" (`consumo_interno`, do seed) ativa. O CPF do cliente novo (de teste, inventado)
+ * é o que o caixa cadastra pelo F5 › Ins: nenhuma pessoa da nuvem o tem.
+ */
+async function prepararR4(
+  chamar: Chamar,
+  admin: string,
+  c: {
+    lojaId: string;
+    estoqueId: string;
+    gtin: (base: string) => string;
+    criarProduto: (corpo: Record<string, unknown>) => Promise<string>;
+  },
+): Promise<{ lata: { id: string; ean: string }; formaBaixa: { id: string }; cpfClienteNovo: string }> {
+  const ean = c.gtin('789199104000');
+  const lata = await c.criarProduto({
+    nome: 'CERV R4 LT 350ML',
+    precoVenda: '6.00',
+    precoCusto: '2',
+    codigosBarras: [{ codigo: ean, principal: true }],
+  });
+  await chamar(
+    'PUT',
+    '/api/configuracoes',
+    { valores: { 'pdv.promocoes': true, 'pdv.vasilhame_comodato': true } },
+    admin,
+  );
+  const formas = await chamar<{ itens: Array<{ id: string; descricao: string; tipoForma: string }> }>(
+    'GET',
+    '/api/formas-pagamento?tamanho=todos&situacao=inativos',
+    undefined,
+    admin,
+  );
+  const avarias = formas.itens.find((f) => f.tipoForma === 'consumo_interno' && f.descricao === 'Avarias');
+  if (!avarias) throw new Error('e2e PDV: a forma "Avarias" do seed não existe');
+  const {
+    id: _i,
+    criadoEm: _c,
+    atualizadoEm: _a,
+    atualizadoPorNome: _n,
+    senhaLiberacaoDefinida: _s,
+    usadaEmVenda: _u,
+    ...corpo
+  } = await chamar<Record<string, unknown>>('GET', `/api/formas-pagamento/${avarias.id}`, undefined, admin);
+  await chamar('PUT', `/api/formas-pagamento/${avarias.id}`, { ...corpo, ativa: true }, admin);
+  const acerto = await chamar<{ id: string }>(
+    'POST',
+    '/api/acertos',
+    {
+      estoqueId: c.estoqueId,
+      tipoAjuste: 'entrada',
+      dataContagem: new Date(Date.now() - 3_600_000).toISOString(),
+      motivo: 'Saldo inicial do ensaio da R4',
+      itens: [{ produtoId: lata, quantidade: '5000', custoUnitario: '2' }],
+    },
+    admin,
+  );
+  const lido = await chamar<{ versao: number }>('GET', `/api/acertos/${acerto.id}`, undefined, admin);
+  await chamar('POST', `/api/acertos/${acerto.id}/efetivar`, { versao: lido.versao }, admin);
+  return { lata: { id: lata, ean }, formaBaixa: { id: avarias.id }, cpfClienteNovo: '39053344705' };
 }
 
 let encerrando = false;

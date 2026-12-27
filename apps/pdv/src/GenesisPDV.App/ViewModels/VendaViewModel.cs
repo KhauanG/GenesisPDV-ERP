@@ -2195,7 +2195,7 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
         // suspensa (o recurso que some com vendas suspensas: elas ainda voltam à tela e se resolvem).
         AcoesAtalho.SuspenderVenda => _recursoOnda,
         AcoesAtalho.RecuperarVenda => _recursoOnda || _haSuspensas,
-        // O Ctrl+T (F3-B47) grava o troca.registrada: só com ele anunciado (F3-B53); até lá, "Ação indisponível".
+        // O Ctrl+T (F3-B47) grava o troca.registrada: só com ele anunciado (desde o F3-B53); antes, "Ação indisponível".
         AcoesAtalho.TrocaProdutos => _recursoTroca,
         // O Ctrl+Shift+T (F3-B49) imprime o cupom que o Ctrl+T lê: o mesmo portão; até o anúncio, "Ação indisponível".
         AcoesAtalho.CupomTrocaUltima => _recursoTroca,

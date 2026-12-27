@@ -574,7 +574,8 @@ public class ValeAvulsoTelasTests
     [AvaloniaFact]
     public async Task Antes_do_anuncio_nada_do_F11_C_existe_e_cada_operacao_abre_pelo_proprio_recurso()
     {
-        // Um terminal real (a nuvem das consultas fora do ar) contra a API que ainda não anuncia os vale.* (até o F3-B53).
+        // Um terminal real (a nuvem das consultas fora do ar) contra uma API anterior à R4, que não anuncia os vale.* (o
+        // anúncio é do F3-B53).
         using var pdv = await AmbienteUi.IniciarAsync(ajustar: ClienteSyncVales.Registrar(new ClienteSyncVales { ForaDoAr = true }));
         var venda = await pdv.AtivarDemonstracaoELogarAsync("2", "4321", "100");
         var servico = Servico(pdv);

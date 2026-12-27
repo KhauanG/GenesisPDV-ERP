@@ -498,6 +498,14 @@ meia-noite (horário de Brasília); a conferência diz se `https://download.grup
 a versão e o sha256 (senão, rode de novo mais tarde). A sessão conta o resultado ao dono. Depois, a atualização dos
 caixas continua com o dono, um de cada vez, começando pela "Conferência no primeiro caixa" (acima).
 
+**Com a loja Treino primeiro (`--pre-release`; release R4, F3-B53, decisão 138):** `preparar-release-manual.sh X.Y.Z
+--pre-release` prepara o mesmo, mas o `PASSO-A-PASSO.txt` manda **marcar** "Set as a pre-release" (e desmarcar "Set as
+the latest release"): o vigia e a página de download ignoram o pre-release, e o caixa da Treino instala pelo arquivo do
+próprio release. `--conferir --pre-release` exige a marca, confere a tag e os dois arquivos como sempre e diz que a
+versão ainda não está na página. O mesmo roteiro traz o segundo momento: com o roteiro da Treino aprovado, o dono edita
+o release, desmarca o pre-release e a sessão confere de novo com `--conferir` (sem `--pre-release`); só então o vigia
+publica para todos.
+
 ### Linux (.deb) — sem distribuição desde a decisão 80
 
 O Linux deixou de ser plataforma de distribuição: nem o CI nem o **PDV release** geram ou testam o `.deb`, e a página
@@ -522,7 +530,7 @@ dados.
 
 ### Gerar o instalador e publicar uma versão (desenvolvimento)
 
-- **Versão única:** a `<Version>` do `apps/pdv/Directory.Build.props` (hoje `0.14.1`: a `0.9.0` abriu o piloto, decisão 62; a `0.9.1` trouxe a usabilidade da decisão 65; a `0.10.0` traz a Central do PDV, decisões 66 a 79; a `0.11.0`, a R1 da Fase 2, decisões 81 a 84; a `0.12.0`, a R2 da Fase 2, decisões 85 e 86; a `0.13.0`, os reforços do caixa do PR-15 de segurança, decisões 88 a 90; a `0.14.0`, a R3 da Fase 3, o balcão, decisões 95 a 117; a `0.14.1`, só correções, decisões 118 a 125). A mesma aparece no
+- **Versão única:** a `<Version>` do `apps/pdv/Directory.Build.props` (hoje `0.15.0`: a `0.9.0` abriu o piloto, decisão 62; a `0.9.1` trouxe a usabilidade da decisão 65; a `0.10.0` traz a Central do PDV, decisões 66 a 79; a `0.11.0`, a R1 da Fase 2, decisões 81 a 84; a `0.12.0`, a R2 da Fase 2, decisões 85 e 86; a `0.13.0`, os reforços do caixa do PR-15 de segurança, decisões 88 a 90; a `0.14.0`, a R3 da Fase 3, o balcão, decisões 95 a 117; a `0.14.1`, só correções, decisões 118 a 125; a `0.15.0`, a R4 da Fase 3 (promoções, cliente no caixa, comodato, vales e trocas, baixa interna), decisões 126, 127 e 129 a 138). A mesma aparece no
   nome do instalador, no rodapé do login e do assistente e no `versao_app` que vai à nuvem.
 - **Windows** (SDK do .NET 10; o Inno Setup 6 vem pelo Chocolatey se faltar):
   `pwsh apps/pdv/instalador/windows/gerar-instalador.ps1 [-Versao X.Y.Z] [-UrlApi https://...]` →
@@ -6116,8 +6124,9 @@ reimpresso continua o original, com o número do caixa.
        as versões ficam fora do anúncio e a `pdv.vasilhame_comodato` segue com a trava dura no 0.15.0); o e2e-sync com
        empréstimo e baixa contra a API de verdade: a API já aplica a v3 e o vasilhame v2 sem o anúncio (`anunciada: false`
        só os tira do `versoes_schema`), mas com o handshake de verdade o caixa só grava a v3 anunciada, e o ensaio
-       `ReleaseR4E2ETests` do F3-B53 (o PDV desta árvore contra a API desta árvore, com o comodato e a baixa) é o que cobre
-       o contrato ponta a ponta; o
+       `ReleaseR4E2ETests` do F3-B53 (o PDV desta árvore contra a API desta árvore, com o empréstimo, a baixa no F11 › V
+       com o excedente e o crédito de casco em vale) é o que cobre o contrato ponta a ponta, e a trava da chave fica com
+       a integração do F3-B12 (`parametros-pdv.test.ts`); o
        tratamento fiscal da remessa em comodato (com o contador, D210; nada fiscal é emitido).
      Testes: `ComodatoTests` (Core: em parte e todos, recusas, liberação, quantidade e cancelamento do item, cliente trocado
      e retirado, venda restaurada, empréstimo sem item, o empréstimo sem item da venda reidratada com os cheios fora dos
@@ -6683,3 +6692,60 @@ reimpresso continua o original, com o número do caixa.
      falhando (o ramo `bancoDevolvido: false`: sem como fazer o `DevolverBancoDaCopia` falhar de propósito no meio do
      `InicializarAsync` sem mexer no código de produção; o texto da tela é coberto), e o Windows de verdade (o arquivo
      preso por outro processo na troca, a reinstalação do instalador anterior por cima).
+
+138. **A release R4 (PDV 0.15.0): a versão, o ensaio, a atualização direta e o pre-release da Treino** (Fase 3, F3-B53;
+     SYNC 17.5; PDV 32.6; D242, D282, D284; README da API › decisão 280, do ERP › decisão 126). Sem migração (local e
+     Drizzle), sem pacote novo e sem chave nova: a `<Version>` sobe para **0.15.0** (`Directory.Build.props` e os
+     exemplos do `GenesisPDV.iss` e do `gerar-instalador.ps1`), e a API desta árvore anuncia a onda R4 (o `venda.finalizada`
+     `[1, 2, 3]`, o `vasilhame.movimentado` `[1, 2]` e os tipos novos na v1). Nada muda no código do caixa: as telas da
+     onda já abriam pelo `RecursoNuvem.OndaR4` e pelos `RecursoDisponivel` de cada tipo.
+     - **Atualização direta** (`AtualizacaoReleaseR4Tests`): o banco do 0.13.0 (que passa também pelas migrações da R3) e
+       o do 0.14.x, cada um com a venda pendente na versão que ele grava (a v1 e a v2) e o último anúncio guardado, o
+       `[1, 2]` da API desde a R3 (o caixa grava o anúncio como chega, e o 0.13.0 ligado à API da R3 também o tem), pela
+       inicialização de verdade: a cópia "antes de atualizar o banco", as migrações da onda R4 (`PessoasLocais`,
+       `CascosEmprestados`, `TrocasVales`) depois das da tag instalada e nessa ordem, as tabelas locais novas vazias, a
+       venda pendente intacta (sobe igual, na versão dela) e o anúncio de antes guardado: até o primeiro handshake o caixa
+       grava a v2 e abre a R3 (também o que veio do 0.13.0, com o espelho da R3 recém-migrado), e os recursos da R4 ficam
+       fechados (decisão 96); com a v3 anunciada, abrem e a venda nova vai na v3.
+     - **Ensaio** (`ReleaseR4E2ETests`, o sétimo caixa do `servidor.ts`): o handshake grava o anúncio da R4 (a v2
+       continua); o "leve 3 pague 2" da lata cadastrado pelo ERP no próprio ensaio e descido no pull (o desconto da
+       promoção no item), o cliente novo pelo F5 › Ins e 2
+       cascos emprestados a ele, numa venda paga em dinheiro (a v3 e o `pessoa.criada_no_caixa` confirmados); a baixa do
+       comodato no F11 › V com o caixa livre (o cliente novo devolve os 2 cascos e 1 a mais: a `baixa_comodato` na v2 e
+       o excedente como `entrada` na v1, os dois confirmados, e o saldo da nuvem de volta a zero); a troca de
+       1 lata por vale-troca (o vale de 4,00, o líquido da lata com a promoção, com os 4 dígitos lidos do vale impresso);
+       a venda seguinte paga com esse vale (a reserva online) e o resto em dinheiro; a baixa interna "Avarias" de 1 lata,
+       com o motivo, e o cancelamento dela pelo F12 com o gerente (só "Cancelar a baixa", nenhum estorno na gaveta); o
+       crédito de 1 casco em vale-compra no F11 › V (o destino `vale` na v2, decisão 135). Na nuvem: o líquido do item, o
+       cliente novo na venda, os 2 cascos no comodato dele e a baixa, a troca na venda de origem, o vale zerado, o
+       pagamento em vale, a baixa marcada com o motivo e depois cancelada, o estoque da lata saindo e voltando, o vale dos
+       cascos com o saldo inteiro e nenhum evento em erro. A trava da chave `pdv.vasilhame_comodato` não entra (o
+       `servidor.ts` liga as chaves antes de existir terminal): a cobre a integração do F3-B12 (`parametros-pdv.test.ts`).
+       A matriz de compatibilidade ganha a `pdv-v0.14.1`.
+     - **Publicação e o pre-release da Treino** (D241; como fazer com a publicação automática: **D284**, padrão até a
+       confirmação do dono): a D241 pede o release primeiro como pre-release, instalado só na Treino; desde a D282 o merge
+       que sobe a `<Version>` cria o release já publicado pelo workflow "PDV release", que o vigia põe na página. O
+       caminho aplicado: o merge do PR-27 liberado entre 17h e 22h (o vigia só publica o PDV depois da meia-noite, e o
+       release leva de 20 a 40 minutos: um merge mais tarde o faria nascer já fora da janela), o dono marca o release
+       automático como pre-release no site antes da meia-noite (se não der tempo, marca mesmo assim: marcar depois não
+       tira a 0.15.0 da página na hora), espera o "ok" da implantação da API, instala na Treino pelo arquivo do release,
+       roda o roteiro da R4 (`docs/implantacao/roteiro-release-r4.md`) e só então desmarca. Se a página receber a 0.15.0
+       antes da marca, nada muda nas lojas (nenhum caixa se atualiza sozinho, e o dono instala a Treino
+       primeiro); as formas de baixa interna e as chaves de promoções e comodato só ligam com todos os caixas na 0.15.0
+       (as travas), e a mínima é marcada antes de ligar. No release de reserva pelo site (D120), o
+       `preparar-release-manual.sh --pre-release` prepara os dois momentos e o `--conferir --pre-release` exige a marca e
+       diz que a versão ainda não está na página (acima, em Release pelo site do GitHub); o `publicar-release.sh` recusa a
+       opção na publicação pela sessão.
+     - **Documentos:** as notas da versão (`docs/implantacao/notas-versao-pdv-0.15.0.md`, com "as formas de baixa
+       interna só se ativam com todos os caixas na 0.15.0"), o roteiro manual numerado da R4 (instalação com venda
+       pendente, promoção, cliente novo, comodato, troca e vale, a baixa interna e o cancelamento dela, o fechamento sem
+       a forma, a volta de versão, com a tabela "coberto na sessão / no roteiro / não coberto") e a parte da R4 da lista
+       única do que ligar (`docs/implantacao/checklist-ligar-fase3.md`, D271).
+     Testes: `AtualizacaoReleaseR4Tests` (Data, 2), `ReleaseR4E2ETests` (E2E, com a API do `servidor.ts`),
+     `EstadoE2ETests` (o exemplo com os 7 caixas e a chave `r4`), o `PontaAPontaTests` (a promoção e o vale semeados
+     pelo nome e pelo caixa 00, porque o ensaio da R4 cria outros na mesma API) e o `ReleaseR3E2ETests` (a venda da
+     R3 sobe na v3, a maior anunciada; o 0.14.x das tags continua na v2), o `testar-publicar-release.sh` (o roteiro com os dois
+     momentos, a conferência do pre-release que exige a marca, a página sem a versão e a recusa na publicação pela
+     sessão). **Não coberto na sessão:** o `dotnet test` no Windows do dono, o roteiro da Treino (a impressora, a gaveta,
+     o leitor e o instalador de verdade) e a volta com o PDV da tag re-hidratando as vendas da v3 (só no roteiro, se
+     precisar).

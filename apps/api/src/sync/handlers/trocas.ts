@@ -1,6 +1,7 @@
 /**
  * Handler do `troca.registrada` v1 (SYNC 9.16, 10.1; PDV 23; MD 3.13.1; F3-B43; D93, D213, D218, D219), agregado
- * `troca`, aceito e **fora** de `versoes_schema` até o F3-B53 (`anunciada: false`): nenhum caixa instalado grava a troca.
+ * `troca`, anunciado em `versoes_schema` desde o F3-B53 (release R4, PDV 0.15.0; o caixa instalado antes dela não grava a
+ * troca).
  * Cobre a troca com a venda de origem conhecida da nuvem (F3-B43), a sem venda de origem (D92, pelo custo médio; em
  * dinheiro, `TROCA_SEM_ORIGEM_EM_DINHEIRO`, D220) e, desde o F3-B44 (README da API › decisão 270), a troca fora da ordem,
  * que a nuvem sempre aplica (fato consumado, P6):
@@ -954,7 +955,6 @@ export const HANDLERS_TROCA: CatalogoHandlers = {
   'troca.registrada': {
     1: {
       schema: payloadTrocaRegistradaSchema,
-      anunciada: false,
       // A troca e o vale dela: o `vale.utilizado` e o `vale.cancelado` do mesmo terminal esperam por este evento.
       entidades: (payload) => {
         const p = payload as PayloadTrocaRegistrada;

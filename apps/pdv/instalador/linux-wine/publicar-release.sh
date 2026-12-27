@@ -4,8 +4,8 @@
 #
 #   apps/pdv/instalador/linux-wine/publicar-release.sh X.Y.Z [--simular] [--commit <sha>] [--instalador <exe>]
 #       [--aceitar-referencia X.Y.Z] [--aceitar-disparo]
-#   apps/pdv/instalador/linux-wine/publicar-release.sh X.Y.Z --preparar-manual [--saida <pasta>] [...]
-#   apps/pdv/instalador/linux-wine/publicar-release.sh X.Y.Z --conferir-publicado [...]
+#   apps/pdv/instalador/linux-wine/publicar-release.sh X.Y.Z --preparar-manual [--saida <pasta>] [--pre-release] [...]
+#   apps/pdv/instalador/linux-wine/publicar-release.sh X.Y.Z --conferir-publicado [--pre-release] [...]
 #
 # Desde a D120 (25/11/2026), a rede da sessão recusa escrita no GitHub (git/refs e releases): o release quem cria é o
 # dono, pelo site (README do PDV › decisão 94 e "Release pelo site do GitHub"). --preparar-manual (o mesmo que o
@@ -16,7 +16,11 @@
 # --conferir), depois que o dono publicou: a tag no commit do instalador, o release publicado (sem rascunho nem
 # pre-release) só com os dois arquivos do tamanho certo, o download público com o mesmo sha256 e o mesmo .sha256, e
 # diz se a página de download já serve a versão (o vigia publica; GENESIS_URL_DOWNLOAD troca o endereço). Sem escrita
-# nenhuma nos dois modos. Na publicação pela sessão, uma escrita recusada com HTTP 403 (a rede da sessão) avisa do
+# nenhuma nos dois modos. --pre-release (release R4, F3-B53; README do PDV › decisão 138): o release começa marcado como
+# pre-release, que o vigia e a página de download ignoram, para o dono instalar só no caixa da loja Treino pelo arquivo
+# do release; no preparo, o passo a passo traz os dois momentos (publicar marcado como pre-release e, com o roteiro da
+# Treino aprovado, desmarcar); na conferência, exige a marca, confere a tag e os dois arquivos como sempre e diz que a
+# versão ainda não está na página (a conferência sem --pre-release, depois de desmarcar, é a de sempre). Na publicação pela sessão, uma escrita recusada com HTTP 403 (a rede da sessão) avisa do
 # caminho manual.
 #
 # Antes de qualquer escrita no GitHub, recusa (saída 1) se:
@@ -65,6 +69,7 @@ aceitar_referencia=''
 saida=''
 simular=false
 aceitar_disparo=false
+pre_release=false
 # publicar (pela sessão, com escrita no GitHub), manual (prepara a pasta do dono) ou conferir (o que o dono publicou).
 modo=publicar
 
@@ -82,6 +87,10 @@ while (($#)); do
       ;;
     --aceitar-disparo)
       aceitar_disparo=true
+      shift
+      ;;
+    --pre-release)
+      pre_release=true
       shift
       ;;
     --preparar-manual | --conferir-publicado)
@@ -125,6 +134,8 @@ if [ "$modo" != publicar ]; then
   ! $aceitar_disparo || erro '--aceitar-disparo é da publicação pela sessão (quem cria a tag aqui é o dono, com o workflow desligado)'
 fi
 [ -z "$saida" ] || [ "$modo" = manual ] || erro '--saida só vale com --preparar-manual'
+! $pre_release || [ "$modo" != publicar ] ||
+  erro '--pre-release só vale com --preparar-manual ou --conferir-publicado (o release pela sessão sai sempre publicado)'
 [[ -z $aceitar_referencia || $aceitar_referencia =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
   erro "--aceitar-referencia precisa da versão X.Y.Z de um release publicado (recebido: '$aceitar_referencia')"
 for comando in gh git jq curl sha256sum; do
@@ -373,14 +384,32 @@ if [ "$modo" = manual ]; then
     echo "   de notas-do-release.md."
     echo "4. Anexe os dois arquivos acima (arraste para \"Attach binaries by dropping them here or selecting them\") e espere"
     echo "   as duas barras de envio terminarem."
-    echo "5. Deixe \"Set as a pre-release\" DESMARCADO e \"Set as the latest release\" marcado."
+    if $pre_release; then
+      echo "5. MARQUE \"Set as a pre-release\" e DESMARQUE \"Set as the latest release\": o vigia e a página de download"
+      echo "   ignoram o pre-release, e a versão fica só no GitHub, para o caixa da loja Treino."
+    else
+      echo "5. Deixe \"Set as a pre-release\" DESMARCADO e \"Set as the latest release\" marcado."
+    fi
     if [ "$rascunho" = true ] || [ -z "$id" ]; then
       echo "6. Clique em \"Publish release\" (não em \"Save draft\")."
     else
       echo "6. Clique em \"Update release\"."
     fi
-    echo "7. Avise a sessão: ela confere o que foi publicado (preparar-release-manual.sh $versao --conferir) e acompanha a"
-    echo "   página de download, que o vigia atualiza sozinho fora das 17h à meia-noite (horário de Brasília)."
+    if $pre_release; then
+      echo "7. Avise a sessão: ela confere o pre-release (preparar-release-manual.sh $versao --conferir --pre-release)."
+      echo "   A página de download continua com a versão anterior."
+      echo
+      echo "Segundo momento: só depois do roteiro da loja Treino rodado e aprovado (o caixa da Treino instalado pelo"
+      echo "$nome do release, baixado de https://github.com/$REPO/releases/tag/$tag):"
+      echo "8. Em https://github.com/$REPO/releases/tag/$tag, clique no lápis (Edit), DESMARQUE \"Set as a pre-release\","
+      echo "   MARQUE \"Set as the latest release\" e clique em \"Update release\". Os arquivos não mudam."
+      echo "9. Avise a sessão: ela confere o release (preparar-release-manual.sh $versao --conferir) e acompanha a página de"
+      echo "   download, que o vigia atualiza sozinho fora das 17h à meia-noite (horário de Brasília). Só então os outros"
+      echo "   caixas se atualizam, um de cada vez."
+    else
+      echo "7. Avise a sessão: ela confere o que foi publicado (preparar-release-manual.sh $versao --conferir) e acompanha a"
+      echo "   página de download, que o vigia atualiza sozinho fora das 17h à meia-noite (horário de Brasília)."
+    fi
     echo "Se a conferência apontar um arquivo errado, não troque os arquivos do release: a correção é uma versão nova."
     echo
     echo "Título: $titulo"
@@ -391,7 +420,11 @@ if [ "$modo" = manual ]; then
   echo "  tag $tag no commit $commit ($sobre_commit); workflow \"PDV release\": ${estado_workflow:-tag já existe}"
   [ "$estado_workflow" != active ] ||
     echo "aviso: o workflow \"PDV release\" está ligado: o passo 1 do roteiro (desligá-lo) vem antes de publicar" >&2
-  echo "Próximo passo: mandar ao dono os dois arquivos e o $roteiro; depois que ele publicar, preparar-release-manual.sh $versao --conferir"
+  if $pre_release; then
+    echo "Próximo passo: mandar ao dono os dois arquivos e o $roteiro (os dois momentos); depois que ele publicar o pre-release, preparar-release-manual.sh $versao --conferir --pre-release"
+  else
+    echo "Próximo passo: mandar ao dono os dois arquivos e o $roteiro; depois que ele publicar, preparar-release-manual.sh $versao --conferir"
+  fi
   exit 0
 fi
 
@@ -399,8 +432,13 @@ fi
 if [ "$modo" = conferir ]; then
   [ -n "$id" ] || erro "a tag $tag existe, mas não há release dela: falta criar o release (README do PDV › Release pelo site do GitHub)"
   [ "$rascunho" != true ] || erro "o release $tag ainda está em rascunho: falta o \"Publish release\""
-  [ "$(jq -r '.prerelease // false' <<<"$release")" != true ] ||
-    erro "o release $tag está marcado como pre-release, e a página de download só oferece release sem a marca: Edit › desmarque \"Set as a pre-release\" › Update release"
+  if $pre_release; then
+    [ "$(jq -r '.prerelease // false' <<<"$release")" = true ] ||
+      erro "o release $tag não está marcado como pre-release: o vigia já o publica na página de download para todas as lojas; para segurar, Edit › marque \"Set as a pre-release\" › Update release (antes da próxima rodada do vigia), ou confira sem --pre-release"
+  else
+    [ "$(jq -r '.prerelease // false' <<<"$release")" != true ] ||
+      erro "o release $tag está marcado como pre-release, e a página de download só oferece release sem a marca: Edit › desmarque \"Set as a pre-release\" › Update release"
+  fi
   for arquivo in "$nome" "$nome.sha256"; do
     tamanho=$(stat -c %s "$pasta/$arquivo")
     # shellcheck disable=SC2016 # $n e $t são variáveis do jq.
@@ -417,6 +455,13 @@ if [ "$modo" = conferir ]; then
     erro "o $nome público não tem o sha256 $hash do instalador conferido: o arquivo anexado é outro (não o troque: a correção é uma versão nova)"
   cmp -s "$temporario/$nome.sha256" "$instalador.sha256" ||
     erro "o $nome.sha256 público não é o daqui: o arquivo anexado é outro (não o troque: a correção é uma versão nova)"
+  if $pre_release; then
+    echo "release $tag conferido como pre-release: no commit $commit, só os dois arquivos, download público com o sha256 $hash"
+    echo "a versão $versao ainda não está na página de download (o vigia ignora o pre-release): instale no caixa da loja Treino pelo $nome do release; com o roteiro aprovado, o dono desmarca o pre-release e a sessão confere de novo sem --pre-release"
+    [ "$estado_workflow" != active ] ||
+      echo "aviso: o workflow \"PDV release\" continua ligado: a tag pode ter disparado uma execução (sem cota, falha no log público); desligue-o (D71)" >&2
+    exit 0
+  fi
   echo "release $tag conferido: publicado no commit $commit, só os dois arquivos, download público com o sha256 $hash"
   [ "$estado_workflow" != active ] ||
     echo "aviso: o workflow \"PDV release\" continua ligado: a tag pode ter disparado uma execução (sem cota, falha no log público); desligue-o (D71)" >&2

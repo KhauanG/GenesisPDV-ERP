@@ -10359,6 +10359,62 @@ pela recomendação, aval do dono de 24/12/2026).
      atualiza, quando o recurso é desligado e no revogado); `configuracoes.spec.ts` (+1); o
      `testar-implantar-pdv-minima.sh` do `implantar.sh`.
 
+280. **O anúncio da onda R4: a release R4 (PDV 0.15.0)** (Fase 3, F3-B53; SYNC 17.5; plano da Fase 3 › "Anúncio no fim da
+     onda"; D242; README do PDV › decisão 138, do ERP › decisão 126). Sem migração, sem evento novo, sem versão nova de
+     payload e sem mudança de regra: os handlers da onda perdem o `anunciada: false`, e o `GET /sync/estado` passa a dizer
+     `venda.finalizada: [1, 2, 3]`, `vasilhame.movimentado: [1, 2]` e, na v1, `troca.registrada`, `vale.emitido`,
+     `vale.utilizado`, `vale.cancelado` e `pessoa.criada_no_caixa`.
+     - **A v2 do `venda.finalizada` não sai** (D242): o caixa 0.14.0/0.14.1 só abre as telas da R3 com a v2 exata na
+       lista (`RecursoNuvem.OndaR3`); com `[1, 3]` ele perderia complementos, gelada, F8, lote e suspensão e voltaria a
+       gravar a v1. A v1 continua (o 0.13.0 grava a v1). O `contratos-eventos.spec.ts` confere a lista exata, com a v2
+       exigida, e que nenhuma versão aceita ficou com `anunciada: false` no fim da onda (a próxima onda volta a usá-lo
+       enquanto o caixa dela não sai).
+     - **Quem grava o quê.** A 0.15.0 grava a v3 e os tipos novos depois do primeiro handshake com esta API (até lá, a
+       versão do último anúncio guardado, e os recursos da R4 fechados; `AtualizacaoReleaseR4Tests` do PDV); o PDV
+       instalado (0.13.0, 0.14.0, 0.14.1) continua na v1 ou na v2, que a nuvem aplica pelo upcast identidade com as regras
+       da versão de origem (sem empréstimo, sem baixar vale, sem `BAIXA_INTERNA`), e não conhece os tipos novos (o T13: só
+       grava o tipo anunciado que conhece).
+     - **O que muda no ERP no dia do merge:** a forma "vale" entra na devolução do cancelamento pelo ERP (D230:
+       `valeNoErpDisponivel` lê o anúncio) e o vale como pagamento aparece na 0.15.0 com a forma "Vale Compra" ativa e
+       com "usa no PDV" (D225, sem chave nem trava). O resto continua travado: as formas de baixa interna inativas e sem
+       ativar enquanto houver caixa abaixo da 0.15.0 (F3-B51), as chaves de promoções e comodato com a trava dura
+       (F3-B12), e os relatórios com os mesmos números (não há baixa interna ainda). Os caixas instalados não mudam.
+       **A devolução em vale do ERP vale para todas as lojas no dia do merge**, mas o vale só se gasta num caixa 0.15.0
+       (a 0.13.0 e a 0.14.x escondem a forma `vale`): até a loja ter um caixa na 0.15.0, o vale ficaria parado. Sem
+       trava no código (como a D225 no pagamento): o roteiro da R4 (passo 0.1), o `checklist-ligar-fase3.md` (linha 0) e
+       as notas da 0.15.0 mandam usar a devolução em vale só numa loja que já tem caixa na 0.15.0, e o vale escolhido sem
+       querer se cancela em Vendas › Vales (D230) — **padrão até a confirmação do dono, D285**. A alternativa (B) da D285
+       é a regra na API: oferecer e aceitar o vale só com caixa ativo da loja da venda na 0.15.0 (a consulta dos
+       terminais desatualizados por loja, como a trava do F3-B51).
+     - **Ordem de publicação** (SYNC 17.2; D119, D282): o merge implanta esta API pelo vigia e, ao subir a `<Version>`
+       para 0.15.0, o workflow "PDV release" cria o release `pdv-v0.15.0` (20 a 40 minutos depois), que o vigia põe na
+       página fora das 17h à meia-noite. Os caixas só mudam quando o dono instala; pela D241, o release fica como
+       pre-release (marcado pelo dono no site antes da meia-noite, com o merge liberado entre 17h e 22h: um merge mais
+       tarde faz o release nascer já fora da janela, e o vigia pode publicá-lo antes da marca) até o roteiro da Treino ser
+       aprovado (padrão até a confirmação do dono, D284; README do PDV › decisão 138). A Treino só instala a 0.15.0
+       depois do "ok" da implantação desta API (o roteiro da R4 › passos 0.3 e 2).
+     - **Ensaio** (`test/e2e-pdv`): o `servidor.ts` semeia um sétimo caixa e o catálogo da R4 pelas rotas do ERP, antes
+       de qualquer terminal (a trava não tem caixa abaixo para recusar): a lata "CERV R4", `pdv.promocoes` e
+       `pdv.vasilhame_comodato` ligadas na empresa, a forma "Avarias" ativa e o CPF de teste do cliente novo (a chave
+       `r4` do `estado.exemplo.json`, que as tags antigas ignoram). O "leve 3 pague 2" ativo da lata o próprio ensaio
+       cria pelo ERP: o e2e das tags 0.14.x confere uma promoção só no espelho (a inativa do `semearFase3`), e o
+       `PontaAPontaTests` desta árvore passou a contar a semeada pelo nome e o vale do ERP pelo caixa 00. O
+       `ReleaseR4E2ETests` do PDV junta promoção, cliente novo, comodato (o empréstimo e a baixa no `F11` › V, a
+       `baixa_comodato` na v2 e o excedente como `entrada` na v1), troca, vale, o crédito de casco em vale (o destino
+       `vale` na v2) e a baixa interna com o cancelamento dela, e confere a nuvem (o líquido do item, o cliente, o saldo
+       de comodato e a volta dele a zero, a troca, o vale zerado, o vale dos cascos, a baixa marcada e cancelada, o
+       estoque de volta, nenhum evento em erro). A trava das chaves fica de fora (o servidor as liga sem terminal): a
+       cobre a integração do F3-B12 (`parametros-pdv.test.ts`). A matriz (`tags-compatibilidade.txt`) ganha a `pdv-v0.14.1`, a última publicada:
+       o 0.13.0, o 0.14.0 e o 0.14.1 vendem contra esta API com a v3 anunciada, as chaves ligadas e a "Avarias" ativa
+       ao lado da "Baixas de utilização em loja" inativa descendo no pull (as duas versões escondem `consumo_interno` e
+       `vale`, e não conhecem as chaves nem o motor de promoções); o 0.14.x continua gravando a v2.
+     Testes: `contratos-eventos.spec.ts` (a lista exata, a v2 exigida e nenhuma versão fora do anúncio),
+     `versoes-eventos.test.ts` (o `/sync/estado` com as listas novas), `venda-eventos.test.ts`, `vales-eventos.test.ts`,
+     `trocas-eventos.test.ts`, `pessoa-caixa-eventos.test.ts`, `comodato-eventos.test.ts`, `vasilhame-vale-eventos.test.ts`,
+     `cancelamento-vasilhame-eventos.test.ts` (o catálogo de cada tipo anunciado), `cancelamento-erp.test.ts` (a prévia
+     com o vale) e `vales-erp.test.ts` (o vale do ERP contra o anúncio real, e o portão sem a v3, desligando-a só nesse
+     teste).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

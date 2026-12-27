@@ -507,10 +507,10 @@ afterAll(async () => {
 });
 
 describe('catálogo (T13)', () => {
-  it('anuncia venda.cancelada, vasilhame.movimentado e alerta.cadastro v1 em versoes_schema', () => {
+  it('anuncia venda.cancelada, vasilhame.movimentado (a v2 desde a R4, F3-B53) e alerta.cadastro v1 em versoes_schema', () => {
     expect(versoesSchemaAceitas()).toMatchObject({
       'venda.cancelada': [1],
-      'vasilhame.movimentado': [1],
+      'vasilhame.movimentado': [1, 2],
       'alerta.cadastro': [1],
     });
   });

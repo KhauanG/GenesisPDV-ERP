@@ -7,7 +7,7 @@
  * quatro); o cancelamento depois da baixa (saldo negativo com o alerta); o casco que não controla estoque; o cliente
  * mesclado; a compensação do "Definir"; a v1 e a v2 com `emprestados` e a v1 com `baixa_comodato` recusadas no push e
  * no Reprocessar, o destino `vale` com o vale fora do contrato recusado na v2 (o bem formado está no
- * `vasilhame-vale-eventos.test.ts`, F3-B49), e as versões novas fora de `versoes_schema`; a
+ * `vasilhame-vale-eventos.test.ts`, F3-B49), e as versões novas em `versoes_schema` desde o F3-B53; a
  * relevância `comodato` (a pessoa continua descendo na loja 2 depois de a `compra` expirar, a linha sai com o saldo 0
  * e a expiração diária tira a linha órfã); a exclusão da pessoa (recusada com saldo positivo, aceita com o negativo) e
  * o empréstimo que chega depois dela (o alerta da pessoa excluída); e o `recalcular-saldos` idêntico com a divergência
@@ -577,10 +577,10 @@ afterAll(async () => {
 });
 
 describe('versões (SYNC 17.5)', () => {
-  it('a v3 da venda e a v2 do vasilhame ficam fora de versoes_schema até o F3-B53', () => {
+  it('a v3 da venda e a v2 do vasilhame entram em versoes_schema desde o F3-B53 (a v1 e a v2 da venda continuam)', () => {
     expect(versoesSchemaAceitas()).toMatchObject({
-      'venda.finalizada': [1, 2],
-      'vasilhame.movimentado': [1],
+      'venda.finalizada': [1, 2, 3],
+      'vasilhame.movimentado': [1, 2],
     });
   });
 

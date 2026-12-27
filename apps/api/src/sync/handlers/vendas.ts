@@ -2105,15 +2105,16 @@ function dependenciasDaVenda(p: PayloadVendaFinalizadaV2): DependenciaEvento[] {
 export const HANDLERS_VENDA: CatalogoHandlers = {
   'venda.finalizada': {
     /**
-     * v3 (F3-B39; SYNC 17.5): o comodato (`vasilhames[].emprestados > 0`) e (F3-B42) o pagamento em vale que baixa o
-     * vale, a onda da R4. O mesmo schema da v2 (só a semântica muda), **fora** de `versoes_schema` até o F3-B53
-     * (`anunciada: false`): o caixa instalado (0.13.0, 0.14.0, 0.14.1) continua gravando a v1 ou a v2, que chegam aqui
-     * pelo upcast (identidade) e, pela `versaoOrigem` (também no Reprocessar), continuam recusando o empréstimo e sem
-     * baixar vale. A v1 e a v2 continuam anunciadas.
+     * v3 (F3-B39; SYNC 17.5): o comodato (`vasilhames[].emprestados > 0`), (F3-B42) o pagamento em vale que baixa o
+     * vale e (F3-B51) a baixa interna, a onda da R4. O mesmo schema da v2 (só a semântica muda), **anunciada** desde o
+     * F3-B53 (release R4, PDV 0.15.0): a lista fica `[1, 2, 3]`. A v2 **não sai** (D242): o caixa 0.14.0/0.14.1 só abre
+     * as telas da R3 com a v2 na lista (`RecursoNuvem.OndaR3`) e, com `[1, 3]`, voltaria a gravar a v1 sem complemento,
+     * gelada, F8, lote e suspensão. O caixa instalado (0.13.0, 0.14.0, 0.14.1) continua gravando a v1 ou a v2, que
+     * chegam aqui pelo upcast (identidade) e, pela `versaoOrigem` (também no Reprocessar), continuam recusando o
+     * empréstimo, sem baixar vale e sem `BAIXA_INTERNA`.
      */
     3: {
       schema: payloadVendaFinalizadaV3Schema,
-      anunciada: false,
       versoes: {
         1: { schema: payloadVendaFinalizadaSchema, upcast: (p: PayloadVendaFinalizada) => p },
         2: { schema: payloadVendaFinalizadaV2Schema, upcast: (p: PayloadVendaFinalizadaV2) => p },

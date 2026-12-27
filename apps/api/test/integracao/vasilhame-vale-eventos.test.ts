@@ -7,8 +7,8 @@
  * um backup (o código do vale já usado) para em `VALE_CODIGO_DUPLICADO` sem gravar nada, com o resgate do vale retido
  * atrás dele, e o "Aplicar com novo código" grava um vale só, com o código novo, e uma entrada só dos vazios (o resgate
  * liberado em seguida); a v1 com o destino `vale` continua recusada, também no Reprocessar; e o vale fora do contrato
- * (vale-troca, com origem, de outro cliente, de outro caixa) é `PAYLOAD_INVALIDO`. A v2 continua fora de
- * `versoes_schema` até o F3-B53. Cada teste usa caixas e cascos próprios: roda sozinho (`-t`) e em qualquer ordem.
+ * (vale-troca, com origem, de outro cliente, de outro caixa) é `PAYLOAD_INVALIDO`. A v2 entra em
+ * `versoes_schema` no F3-B53 (a v1 continua). Cada teste usa caixas e cascos próprios: roda sozinho (`-t`) e em qualquer ordem.
  */
 import { createHash, generateKeyPairSync, type KeyObject } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -410,8 +410,8 @@ afterAll(async () => {
 });
 
 describe('crédito dos cascos em vale (F3-B49; SYNC 9.26)', () => {
-  it('a v2 do vasilhame continua fora de versoes_schema até o F3-B53', () => {
-    expect(versoesSchemaAceitas()).toMatchObject({ 'vasilhame.movimentado': [1] });
+  it('a v2 do vasilhame entra em versoes_schema desde o F3-B53 (a v1 continua)', () => {
+    expect(versoesSchemaAceitas()).toMatchObject({ 'vasilhame.movimentado': [1, 2] });
   });
 
   it('o vale aparece e os vazios entram; o mesmo conteúdo num evento novo não emite o vale de novo', async () => {

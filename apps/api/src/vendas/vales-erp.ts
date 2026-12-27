@@ -55,7 +55,9 @@ const reais = (v: string) => `R$ ${v.replace('.', ',')}`;
 /**
  * A forma "vale" da devolução do cancelamento pelo ERP só vale com a v3 do `venda.finalizada` anunciada no
  * `versoesSchemaAceitas()` (D230; a release R4, F3-B53): antes disso nenhum caixa paga com vale (a v3 é a que baixa o
- * vale), e o vale do ERP ficaria parado. Lido na hora, como o anúncio (o teste liga a v3 no catálogo).
+ * vale), e o vale do ERP ficaria parado. Lido na hora, como o anúncio (o teste do portão tira a v3 do catálogo). Vale
+ * para todas as lojas, sem olhar a versão dos caixas: a loja sem caixa na 0.15.0 não gasta o vale, e o roteiro da R4 e
+ * a lista do que ligar mandam não usá-lo nela (D285, padrão até a confirmação do dono; a (B) seria filtrar aqui).
  */
 export function valeNoErpDisponivel(catalogo?: CatalogoHandlers): boolean {
   return (versoesSchemaAceitas(catalogo)['venda.finalizada'] ?? []).includes(3);

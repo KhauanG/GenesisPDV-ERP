@@ -351,10 +351,16 @@ describe('versões por tipo e upcasters (SYNC 17.5; F3-B4)', () => {
     const anunciadas = versoesSchemaAceitas();
     expect(anunciadas['venda.finalizada']).toContain(1);
     expect(anunciadas['vasilhame.movimentado']).toContain(1);
-    // A onda da R3 (F3-B30, PDV 0.14.0): o `venda.finalizada` v2 anunciado junto com a v1, e nenhuma outra versão nova.
-    expect(anunciadas['venda.finalizada']).toEqual([1, 2]);
-    expect(Object.entries(anunciadas).filter(([, versoes]) => versoes.some((v) => v > 1))).toEqual([
-      ['venda.finalizada', [1, 2]],
+    // A onda da R3 (F3-B30, PDV 0.14.0) anunciou o `venda.finalizada` v2; a da R4 (F3-B53, PDV 0.15.0), a v3 e o
+    // `vasilhame.movimentado` v2. A v2 da venda é **exigida** (D242): o caixa 0.14.0/0.14.1 só abre as telas da R3
+    // (complementos, gelada, F8, lote, suspensão) com a v2 exata na lista (`RecursoNuvem.OndaR3`); com `[1, 3]`
+    // voltaria a gravar a v1. Nenhuma outra versão nova.
+    expect(anunciadas['venda.finalizada']).toEqual([1, 2, 3]);
+    expect(anunciadas['vasilhame.movimentado']).toEqual([1, 2]);
+    const comVersaoNova = Object.entries(anunciadas).filter(([, versoes]) => versoes.some((v) => v > 1));
+    expect(comVersaoNova.sort(([a], [b]) => a.localeCompare(b))).toEqual([
+      ['vasilhame.movimentado', [1, 2]],
+      ['venda.finalizada', [1, 2, 3]],
     ]);
     // O formato do `GET /sync/estado` não muda: tipo → versões inteiras em ordem, e os da 1B continuam na v1.
     for (const [tipo, versoes] of Object.entries(anunciadas)) {
@@ -363,14 +369,27 @@ describe('versões por tipo e upcasters (SYNC 17.5; F3-B4)', () => {
     }
     expect(anunciadas['auditoria.registros']).toEqual([1]);
     expect(anunciadas['terminal.configuracao_alterada']).toEqual([1]);
-    // F3-B37: o cadastro rápido do caixa é aceito, mas fica fora até o F3-B53 (o PDV instalado nunca o grava).
+    // Os tipos novos da onda da R4, anunciados na v1 desde o F3-B53: o cadastro rápido do caixa (F3-B37), os vales
+    // avulsos (F3-B41) e a troca (F3-B43). O caixa instalado antes da 0.15.0 nunca os grava.
     const { HANDLERS } = await import('./eventos.js');
-    expect(HANDLERS['pessoa.criada_no_caixa']?.[1]).toBeDefined();
-    expect(anunciadas).not.toHaveProperty('pessoa.criada_no_caixa');
-    // F3-B41: os vales avulsos também (a onda da R4, anunciada no F3-B53), e a troca (F3-B43).
-    for (const tipo of ['vale.emitido', 'vale.utilizado', 'vale.cancelado', 'troca.registrada']) {
+    for (const tipo of [
+      'pessoa.criada_no_caixa',
+      'vale.emitido',
+      'vale.utilizado',
+      'vale.cancelado',
+      'troca.registrada',
+    ]) {
       expect(HANDLERS[tipo]?.[1]).toBeDefined();
-      expect(anunciadas).not.toHaveProperty(tipo);
+      expect(anunciadas[tipo]).toEqual([1]);
     }
+    // Nenhuma versão aceita fica de fora do anúncio no fim da onda (a próxima onda, a da R5, volta a usar o
+    // `anunciada: false` enquanto o caixa dela não sai).
+    const aceitas = Object.entries(HANDLERS).flatMap(([tipo, porVersao]) =>
+      Object.entries(porVersao).flatMap(([n, h]) => [
+        [tipo, Number(n), h.anunciada],
+        ...Object.entries(h.versoes ?? {}).map(([m, v]) => [tipo, Number(m), v.anunciada]),
+      ]),
+    );
+    expect(aceitas.filter(([, , anunciada]) => anunciada === false)).toEqual([]);
   });
 });

@@ -18,7 +18,9 @@
 # a passo (o link do formulário, o estado do workflow, a tag e o rascunho que já existam), as recusas do preparo (fora
 # da main, versão, sem conferência, árvore suja, release publicado com arquivos, pasta com outros arquivos, opções da
 # publicação), e a conferência do que o dono publicou (a tag, o rascunho, o pre-release, os arquivos, o download
-# público e a página de download), tudo sem escrita.
+# público e a página de download), tudo sem escrita. E o --pre-release (release R4, F3-B53): o passo a passo com os dois
+# momentos, a conferência que exige a marca e diz que a versão ainda não está na página, e a opção recusada na
+# publicação pela sessão.
 #
 #   bash apps/pdv/instalador/linux-wine/teste/testar-publicar-release.sh
 # Precisa de bash, git, jq e coreutils.
@@ -611,5 +613,40 @@ rm "$DUBLE/curl-corrompido"
 touch "$DUBLE/curl-sha256-outro"
 recusa_manual 'conferência do .sha256 público trocado' "$NOME.sha256 público não é o daqui" 0.14.0 --conferir
 confere 'recusas da conferência sem escrita: sem tag, rascunho, pre-release, outro commit, arquivo pela metade ou a mais, sem release, download trocado'
+
+# 11. --pre-release (release R4, F3-B53): o preparo com os dois momentos e a conferência do pre-release, sem escrita.
+zerar
+limpar_saida
+preparar "$C_014"
+manual 0.14.0 --pre-release
+[[ $STATUS == 0 ]] || falha "preparo do pre-release saiu com $STATUS"
+sem_escrita 'preparo do pre-release'
+grep -qF 'MARQUE "Set as a pre-release" e DESMARQUE "Set as the latest release"' "$ROTEIRO" || falha 'o roteiro não manda marcar o pre-release'
+grep -qF 'Set as a pre-release" DESMARCADO' "$ROTEIRO" && falha 'o roteiro do pre-release manda deixar desmarcado'
+grep -qF 'Segundo momento: só depois do roteiro da loja Treino' "$ROTEIRO" || falha 'sem o segundo momento'
+grep -qF 'DESMARQUE "Set as a pre-release"' "$ROTEIRO" || falha 'o segundo momento não manda desmarcar'
+grep -qF 'preparar-release-manual.sh 0.14.0 --conferir --pre-release' "$ROTEIRO" || falha 'sem a conferência do pre-release no roteiro'
+grep -qF 'preparar-release-manual.sh 0.14.0 --conferir --pre-release' "$T/saida" || falha 'sem o próximo passo do pre-release'
+publicado
+rel '.prerelease = true'
+jq -n --arg h "$HASH_013" '{versao: "0.13.0", sha256: $h}' >"$DUBLE/atual.json"
+manual 0.14.0 --conferir --pre-release
+[[ $STATUS == 0 ]] || falha "conferência do pre-release saiu com $STATUS"
+sem_escrita 'conferência do pre-release'
+grep -qF "release pdv-v0.14.0 conferido como pre-release: no commit $C_014" "$T/saida" || falha 'sem o resultado da conferência do pre-release'
+grep -qF 'ainda não está na página de download' "$T/saida" || falha 'sem dizer que a versão ainda não está na página'
+grep -qF "releases/download/pdv-v0.14.0/$NOME" "$REGISTRO" || falha 'não baixou o .exe público do pre-release'
+rel '.prerelease = false'
+recusa_manual 'conferência com --pre-release do release já sem a marca' 'não está marcado como pre-release' 0.14.0 --conferir --pre-release
+publicado
+rel '.prerelease = true | .assets[0].size = 10'
+recusa_manual 'conferência do pre-release com um arquivo pela metade' "não tem $NOME inteiro" 0.14.0 --conferir --pre-release
+zerar
+preparar "$C_014"
+rodar 0.14.0 --pre-release
+[[ $STATUS == 1 ]] && grep -qF -- '--pre-release só vale com --preparar-manual ou --conferir-publicado' "$T/saida" ||
+  falha '--pre-release na publicação pela sessão'
+sem_escrita '--pre-release na publicação pela sessão'
+confere '--pre-release: o roteiro com os dois momentos, a conferência que exige a marca (página ainda sem a versão), recusado na publicação'
 
 echo 'publicar-release.sh: todos os testes passaram'

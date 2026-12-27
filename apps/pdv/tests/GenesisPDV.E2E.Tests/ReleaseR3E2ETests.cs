@@ -18,8 +18,9 @@ namespace GenesisPDV.E2E.Tests;
 /// teclado junta o que a onda trouxe ao balcão: o vendedor (F7, antes do primeiro item), a lata gelada (<c>Alt+G</c>) no
 /// atacado (F8, com a permissão do Supervisor de caixa), a porção com o molho (o diálogo dos complementos), o iogurte com o
 /// lote da lista, o queijo com o peso digitado (o diálogo "Peso (kg)") e a etiqueta de balança por valor do mesmo queijo.
-/// A venda sobe na v2 e a nuvem a aplica sem erro: o tipo de preço, o vendedor, o lote, a origem e o peso digitado de
-/// cada item no detalhe do ERP, a baixa do molho vinculado (só a v2 baixa o complemento) e as auditorias novas da onda.
+/// A venda sobe na v2 (desde a R4, F3-B53, na v3, o mesmo documento) e a nuvem a aplica sem erro: o tipo de preço, o vendedor, o lote, a origem e o peso digitado de
+/// cada item no detalhe do ERP, a baixa do molho vinculado (a v2 e a v3 baixam o complemento; a v1, não) e as auditorias
+/// novas da onda.
 /// O PDV instalado (0.13.0) contra a mesma API é a matriz <c>apps/api/test/e2e-pdv/compatibilidade.sh</c>.
 /// </summary>
 public sealed class ReleaseR3E2ETests
@@ -105,11 +106,13 @@ public sealed class ReleaseR3E2ETests
         await RoteiroE2E.PagarEmDinheiroAsync(pdv, venda);
         await RoteiroE2E.EsperarAsync(() => Task.FromResult(sync.Situacao is { Online: true, Pendentes: 0 }), "venda da R3 enviada", Esvaziar);
 
-        // 8. No caixa: a venda subiu na v2, com o molho dentro do item e confirmada pela nuvem.
+        // 8. No caixa: a venda subiu na maior versão anunciada, com o molho dentro do item e confirmada pela nuvem. Desde a
+        //    R4 (F3-B53) a API desta árvore anuncia também a v3, e o PDV desta árvore (0.15.0) a grava; a v3 tem o mesmo
+        //    documento da v2 (o molho, o vendedor, o lote). O 0.14.x das tags continua na v2 (a matriz de compatibilidade).
         await using (var db = fabrica.CreateDbContext())
         {
             var evento = await db.EventosSaida.AsNoTracking().SingleAsync(e => e.Tipo == "venda.finalizada" && e.AgregadoId == vendaId);
-            Assert.Equal((2, StatusEventoSaida.Confirmado), (evento.VersaoSchema, evento.Status));
+            Assert.Equal((3, StatusEventoSaida.Confirmado), (evento.VersaoSchema, evento.Status));
             var payload = JsonNode.Parse(evento.Payload)!;
             Assert.Equal(r3.Vendedor.Id.ToString(), payload["vendas"]!["vendedor_id"]!.GetValue<string>());
             var complemento = Assert.Single(payload["itens_venda_complementos"]!.AsArray())!;
@@ -134,7 +137,7 @@ public sealed class ReleaseR3E2ETests
         Assert.Equal((false, "etiqueta"), (itens[4]["pesoDigitado"]!.GetValue<bool>(), itens[4]["origemEntrada"]!.GetValue<string>()));
         Assert.Equal(0, (await erp.ObterAsync($"api/terminais/{terminal:D}/eventos-erro"))["total"]!.GetValue<int>());
 
-        // O molho vinculado baixou 1 (a porção × o molho × a quantidade de baixa): só a v2 baixa o complemento.
+        // O molho vinculado baixou 1 (a porção × o molho × a quantidade de baixa): a v2 e a v3 baixam o complemento.
         await RoteiroE2E.EsperarAsync(async () =>
                 (await RoteiroE2E.SaldosAsync(erp, estado, r3.Molho.Id, "MOLHO BARBECUE R3")).Values.Sum() == molhoAntes - 1m,
             "baixa do molho na nuvem", TimeSpan.FromSeconds(30));

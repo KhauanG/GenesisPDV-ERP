@@ -22,7 +22,8 @@ public static class FabricaEventosCaixa
     /// <summary>
     /// <c>vasilhame.movimentado</c> v2 (onda da R4, SYNC 17.5; F3-B39 na nuvem, F3-B40 no caixa): o schema da v1 com o
     /// destino <c>baixa_comodato</c> (com a pessoa). Só a baixa do comodato vai na v2; a <c>entrada</c> continua na v1 (o
-    /// excedente da baixa também). Fora do anúncio da nuvem até o F3-B53 (<c>RecursoNuvem.ComodatoR4</c>).
+    /// excedente da baixa também). Anunciado em <c>versoes_schema</c> desde o F3-B53 (release R4, PDV 0.15.0;
+    /// <c>RecursoNuvem.ComodatoR4</c>).
     /// </summary>
     public const int VersaoVasilhameComodato = 2;
 

@@ -5,3 +5,4 @@
 # sai. Tag ausente no clone falha a matriz, com o comando para buscá-la.
 pdv-v0.13.0 # o mais antigo em uso
 pdv-v0.14.0
+pdv-v0.14.1 # a última publicada antes da 0.15.0 (F3-B53)

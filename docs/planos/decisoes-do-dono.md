@@ -913,6 +913,48 @@ determinou em 24/12/2026 que **toda dúvida segue a recomendação**. Cada item 
   Na loja hoje: nada, porque nenhum caixa grava troca antes do F3-B47 e o anúncio é do F3-B53; dá para trocar para (B)
   antes disso. Registro: README da API › decisão 269; roadmap §16 (D283).
 
+## A devolução em vale do ERP antes de a loja ter caixa na 0.15.0 (F3-B53, 27/12/2026)
+
+- **D285 — PERGUNTA PENDENTE (padrão até a confirmação do dono: (A)).** Com a API da R4 no ar, o cancelamento pelo ERP
+  de uma venda de caixa fechado passa a oferecer a devolução em **"Vale compra"** (D230) em **todas** as lojas. Só que o
+  cliente só gasta esse vale num caixa 0.15.0: a 0.13.0 e a 0.14.x escondem a forma "Vale". Como os caixas que vendem só
+  sobem para a 0.15.0 depois do roteiro da Treino aprovado (D241, D284), pode haver dias em que uma loja ofereceria um
+  vale que nenhum caixa dela aceita. Pergunta: **o que fazer nesse intervalo?**
+  - ★**(A) recomendada (a aplicada): sem trava no código, com o aviso nos documentos.** O roteiro da R4 (passo 0.1), a
+    lista do que ligar (`checklist-ligar-fase3.md`, linha 0) e as notas da 0.15.0 mandam usar a devolução em vale só
+    numa loja que já tem caixa na 0.15.0; antes disso, devolver pelo cofre, pelo cartão ou pelo PIX. O vale escolhido
+    sem querer se cancela no ERP › Vendas › Vales e a devolução é feita de outro jeito (D230). É o mesmo caminho do vale
+    como pagamento (D225, sem trava), e o intervalo acaba quando as lojas atualizam.
+  - (B) Regra na API: o ERP só oferece (e a API só aceita) o vale no cancelamento quando a loja da venda tem pelo menos
+    um caixa ativo na 0.15.0, pela mesma consulta dos caixas desatualizados da trava das formas (F3-B51). Mais seguro,
+    mas é código novo num bloco que só anuncia.
+  Na loja hoje: nada; vale a partir da implantação da API do PR-27. Registro: README da API › decisão 280; roadmap §16
+  (D285).
+
+## A release R4 com a publicação automática (F3-B53, 27/12/2026)
+
+- **D284 — PERGUNTA PENDENTE (padrão até a confirmação do dono: (A)).** A D241 (aval de 24/12/2026) pede o release
+  `pdv-v0.15.0` primeiro como **pre-release** (o vigia e a página de download o ignoram), instalado só no caixa da loja
+  Treino até o roteiro da R4 ser aprovado. A D282 (25/12/2026) fez o merge que sobe a versão do PDV criar o release já
+  **publicado** pelo workflow "PDV release", e o vigia o põe na página. Na loja, nada muda sozinho: os caixas só se
+  atualizam quando o dono instala, um de cada vez. Pergunta: **como fazer a Treino primeiro com a publicação automática?**
+  - ★**(A) recomendada (a aplicada): manter a D241 dentro da D282.** O merge do PR-27 é liberado entre 17h e 22h (o
+    vigia só publica o PDV depois da meia-noite; o release leva de 20 a 40 minutos, e um merge mais tarde o faria nascer
+    já fora da janela, com o vigia podendo publicá-lo antes da marca). Quando o release `pdv-v0.15.0` aparecer em
+    Releases, o dono o marca como pre-release no site antes da meia-noite (o lápis, Edit › "Set as a pre-release" ›
+    Update release; se não der tempo, marca mesmo assim: a página pode ficar com a 0.15.0 até a próxima implantação, e
+    nada muda nas lojas), espera o "ok" da implantação da API (a sessão avisa depois da meia-noite), instala no caixa da
+    Treino pelo arquivo do release, roda o `docs/implantacao/roteiro-release-r4.md` e só então desmarca; o vigia publica para todos. Se a página receber a 0.15.0 antes da marca, nada muda nas lojas
+    (nenhum caixa se atualiza sozinho, e a Treino continua primeiro pela ordem de instalação), e as travas seguram o que
+    muda preço e pagamento (as chaves de promoções e comodato e as formas de baixa interna só ligam com todos os caixas
+    na 0.15.0). Com todos atualizados, a versão mínima (`implantar.sh pdv minima 0.15.0`) e só então os recursos. No
+    release de reserva pelo site (quando o Actions não roda), o `preparar-release-manual.sh 0.15.0 --pre-release`
+    prepara os dois momentos e a sessão confere cada um.
+  - (B) Sem pre-release: a página recebe a 0.15.0 no merge, e a Treino primeiro fica só pela ordem de instalação do dono.
+  - (C) Separar a subida da versão num PR só dela, depois do roteiro (mas o roteiro precisaria de um instalador gerado
+    antes do merge, fora do caminho automático).
+  Na loja hoje: nada; vale a partir do merge do PR-27. Registro: README do PDV › decisão 138; roadmap §16 (D284).
+
 ## Publicação automática do PDV pelo GitHub Actions (25/12/2026)
 
 - **D282 — RESPONDIDA (25/12/2026): (A).** "Legal, faz dessa forma então" e "Libero o merge na main do PR da publicação automática do PDV (OP-B11), depois que a verificação completa e a revisão de segurança passarem, e autorizo religar o workflow PDV release e rodá-lo para publicar a 0.14.1 do commit d593ffe." A sessão religa o workflow e o roda para a 0.14.1 pela API depois do merge; se a API ou a rede recusar, os dois passos ficam com o dono, pelo celular (README do PDV › Release automático pelo Actions). Pedido do dono (25/12/2026):

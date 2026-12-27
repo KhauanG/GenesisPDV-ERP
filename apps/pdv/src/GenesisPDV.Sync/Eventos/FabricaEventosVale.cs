@@ -20,8 +20,9 @@ namespace GenesisPDV.Sync.Eventos;
 /// com o saldo zerado, e feito pelo operador), com o <c>saldo_local_antes</c>; o <c>usuario_id</c> é o operador, e quem
 /// liberou fica no <c>cancelado_por_id</c>.</item>
 /// </list>
-/// Fora do anúncio da nuvem até o F3-B53 (<see cref="Push.RecursoNuvem.ValesR4"/>, <see cref="Push.RecursoNuvem.ValeUtilizadoR4"/>,
-/// <see cref="Push.RecursoNuvem.ValeCanceladoR4"/>): o caixa só gera cada um com o próprio tipo anunciado. O
+/// Anunciados em <c>versoes_schema</c> desde o F3-B53 (release R4, PDV 0.15.0; <see cref="Push.RecursoNuvem.ValesR4"/>,
+/// <see cref="Push.RecursoNuvem.ValeUtilizadoR4"/>, <see cref="Push.RecursoNuvem.ValeCanceladoR4"/>): o caixa só gera cada
+/// um com o próprio tipo anunciado. O
 /// <c>ContratoValeTests</c> confere os payloads contra as fixtures <c>vale.*.payload.json</c>.
 /// </summary>
 public static class FabricaEventosVale

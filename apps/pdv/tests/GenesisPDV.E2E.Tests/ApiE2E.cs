@@ -9,8 +9,8 @@ namespace GenesisPDV.E2E.Tests;
 /// <summary>
 /// Estado gravado pelo servidor do e2e (<c>apps/api/test/e2e-pdv/servidor.ts</c>) em <c>GENESIS_E2E_ESTADO</c>: URL da
 /// API, empresa, credenciais do ERP, operador e gerente com PIN, os ids de loja (a "Treino" do piloto, O10), estoque,
-/// caixas e produto, o catálogo do caixa da Fase 1C (lata com fardo, retornável com casco e combo) e o do ensaio da
-/// release R3 (F3-B30).
+/// caixas e produto, o catálogo do caixa da Fase 1C (lata com fardo, retornável com casco e combo) e os dos ensaios da
+/// release R3 (F3-B30) e da R4 (F3-B53).
 /// </summary>
 public sealed record EstadoE2E(
     [property: JsonPropertyName("api")] string Api,
@@ -23,7 +23,8 @@ public sealed record EstadoE2E(
     [property: JsonPropertyName("caixas")] IReadOnlyList<Guid> Caixas,
     [property: JsonPropertyName("produto")] ProdutoE2E Produto,
     [property: JsonPropertyName("catalogo")] CatalogoE2E Catalogo,
-    [property: JsonPropertyName("r3")] CatalogoR3E2E? R3 = null)
+    [property: JsonPropertyName("r3")] CatalogoR3E2E? R3 = null,
+    [property: JsonPropertyName("r4")] CatalogoR4E2E? R4 = null)
 {
     public const string VariavelApi = "GENESIS_E2E_API";
     public const string VariavelEstado = "GENESIS_E2E_ESTADO";
@@ -105,6 +106,16 @@ public sealed record CatalogoR3E2E(
     [property: JsonPropertyName("iogurte")] ProdutoLoteE2E Iogurte,
     [property: JsonPropertyName("queijo")] ProdutoBalancaE2E Queijo,
     [property: JsonPropertyName("vendedor")] VendedorE2E Vendedor);
+
+/// <summary>
+/// Catálogo do ensaio da release R4 (F3-B53) criado no servidor do e2e: a lata da promoção (o "leve 3 pague 2" ativo, o
+/// ensaio cria pelo ERP), a forma "Avarias" (<c>consumo_interno</c>) ativada pelo ERP e o CPF de teste do cliente que o
+/// caixa cadastra (F5 › Ins). As chaves <c>pdv.promocoes</c> e <c>pdv.vasilhame_comodato</c> vêm ligadas na empresa.
+/// </summary>
+public sealed record CatalogoR4E2E(
+    [property: JsonPropertyName("lata")] CodigoE2E Lata,
+    [property: JsonPropertyName("formaBaixa")] CodigoE2E FormaBaixa,
+    [property: JsonPropertyName("cpfClienteNovo")] string CpfClienteNovo);
 
 public sealed record ProdutoLoteE2E(
     [property: JsonPropertyName("id")] Guid Id,
@@ -190,6 +201,13 @@ public sealed class ErpE2E : IDisposable
     public async Task<JsonNode> ObterAsync(string rota)
     {
         using var r = await _http.GetAsync(new Uri(rota, UriKind.Relative));
+        return await LerAsync(r);
+    }
+
+    /// <summary>Um <c>POST</c> de cadastro do ERP (ex.: a promoção do ensaio da R4, ERP › Promoções), o corpo em JSON.</summary>
+    public async Task<JsonNode> CriarAsync(string rota, object corpo)
+    {
+        using var r = await _http.PostAsJsonAsync(new Uri(rota, UriKind.Relative), corpo);
         return await LerAsync(r);
     }
 

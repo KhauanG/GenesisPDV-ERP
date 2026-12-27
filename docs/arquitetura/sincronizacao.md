@@ -2917,8 +2917,8 @@ Agregado `troca`; depende da sessão (e da venda de origem, se for deste termina
 - Código de vale repetido por um caixa restaurado de backup: `VALE_CODIGO_DUPLICADO` (11.2; D213), também no `vale.emitido`
   (9.17) e no `vasilhame.movimentado` com destino `vale` (9.26).
 
-**Aplicação na nuvem (F3-B43 e F3-B44; README da API › decisões 269 e 270).** O tipo nasce na v1, fora de
-`versoes_schema` até o F3-B53 (o caixa só o gera com a onda da R4, F3-B47). A venda de origem de outro terminal que ainda
+**Aplicação na nuvem (F3-B43 e F3-B44; README da API › decisões 269 e 270).** O tipo nasce na v1, anunciado em
+`versoes_schema` desde o F3-B53 (a release R4; o caixa só o gera com a onda da R4, F3-B47). A venda de origem de outro terminal que ainda
 não chegou e a venda já cancelada aplicam desde o F3-B44 (bullet "Fora da ordem" abaixo).
 
 - **Contrato v1.** `sem_venda_origem` exatamente quando não há `venda_origem_id`; com a venda, todo item cita o item de
@@ -3015,8 +3015,8 @@ Vale que a nuvem não conhece (D212): o `movimentos_caixa` do resgate é gravado
 `VALE_DESCONHECIDO` (um por uso); quem insere o vale lança as utilizações pendentes na mesma transação e fecha os alertas
 (F3-B41).
 
-**Aplicação na nuvem (F3-B41; README da API › decisão 267).** Os três tipos nascem na v1 fora de `versoes_schema` até o
-F3-B53 (o caixa só os gera com a onda da R4, F3-B48).
+**Aplicação na nuvem (F3-B41; README da API › decisão 267).** Os três tipos nascem na v1, anunciados em `versoes_schema`
+desde o F3-B53 (release R4, PDV 0.15.0; o caixa só os gera com a onda da R4, F3-B48).
 
 - **Contrato v1.** `vale.emitido`: exatamente um vale `origem_tipo = 'manual'` (sem `origem_id`) e um movimento
   `emissao` do mesmo vale com o `valor_original`. `vale.utilizado`: um movimento `utilizacao` (negativo, sem venda,
@@ -3055,7 +3055,7 @@ F3-B53 (o caixa só os gera com a onda da R4, F3-B48).
   código antigo.
 
 **No caixa (F3-B48; README do PDV › decisão 134).** O `F11` › `C` gera os três, cada um só com o próprio tipo anunciado
-(`RecursoNuvem`; até o F3-B53, nenhum), sempre com a dependência da sessão (o `vale.cancelado`, do vale) e, para o vale
+(`RecursoNuvem`; os três anunciados desde o F3-B53), sempre com a dependência da sessão (o `vale.cancelado`, do vale) e, para o vale
 de uma troca deste caixa ainda não refletida, da troca (8.5). O `observacao` do resgate é "Resgate do vale VC…" e o
 `quem_retira_*` fica nulo. No resgate online, os 4 dígitos vão pela reserva (14.4) com uma `venda_id` nova e o
 `pagamento_venda_id` = o id do movimento `utilizacao`; como o `vale.utilizado` não consome reserva, o caixa a libera
@@ -3118,7 +3118,7 @@ retida atrás do evento): CPF/CNPJ com dígito errado → cadastro sem documento
 inválidos ou incompletos (inclusive o município de outra UF ou fora dos 7 dígitos do IBGE) ficam de fora; nome vazio →
 "CLIENTE CADASTRADO NO CAIXA"; a categoria é sempre `cliente`. Os campos mexidos vão em `resultado.higienizados` (só os nomes). A pessoa final ganha a
 relevância `compra` da loja do terminal; o alias desce a todos os caixas no fluxo `pessoas`. Repetição do mesmo id local →
-o mesmo resultado com `ja_existia`. O tipo fica fora de `versoes_schema` até o F3-B53.
+o mesmo resultado com `ja_existia`. O tipo é anunciado em `versoes_schema` na v1 desde o F3-B53 (a release R4).
 
 ### 9.19 `orcamento.criado_no_caixa` e `orcamento.convertido`
 
@@ -3484,7 +3484,7 @@ Agregado `movimento_vasilhame`; `agregado_id` = `id` do movimento. Devolução *
 | Campo | Regra |
 |---|---|
 | `destino` | `entrada` (Fase 1: só a entrada dos vazios no estoque `vasilhame_vazio` da loja, `VASILHAME_DEVOLVIDO` com `documento_tipo = 'vasilhame'`; `pessoa_id` opcional, `vale_id` nulo; decisão técnica T2 da Fase 1C, confirmada pelo dono), `baixa_comodato` (Fase 3: cliente identificado com saldo em `saldos_vasilhame_pessoas`) ou `vale` (Fase 3: crédito pelo valor do casco como vale, 16.11: `vales` + `movimentos_vale` `emissao` no mesmo payload, `vale_id` preenchido). A v1 recusa `baixa_comodato` e `vale` (erro permanente); a v2, com os três destinos no contrato, aceita `baixa_comodato` (F3-B39) e `vale` (F3-B49: o vale `vale_compra` `manual`, sem origem, do cliente da devolução, com a emissão do valor original, gravado pela mesma função do `vale.emitido`, com o `VALE_CODIGO_DUPLICADO` e o "Aplicar com novo código"; reenvio igual não emite de novo). O desconto na venda atual não usa este evento: vai como `devolvidos` no `vasilhames` da venda, com o valor no `desconto_total` de origem `cliente` (9.7; C11c) |
-| Crédito em vale (destino `vale`, F3-B49; D86) | O caixa calcula o valor (quantidade × preço atual do casco, em centavos) e confere o teto/liberação da D38 antes de gravar; só monta a v2 com o `vasilhame.movimentado` v2 anunciado (até o F3-B53, não). A nuvem grava primeiro o vale (`vales` + `movimentos_vale` `emissao`, a numeração `vale`, as utilizações que chegaram antes) e depois a devolução com a entrada dos vazios, como na `entrada`, e o `movimentos_vasilhame.vale_id` apontando para o vale. Outro cliente, `vale_troca`, origem, emissão de valor diferente ou de outro caixa → `PAYLOAD_INVALIDO`. O `vale.utilizado`/`vale.cancelado` do mesmo terminal declaram o evento como dependência enquanto ele não chegou (8.5). |
+| Crédito em vale (destino `vale`, F3-B49; D86) | O caixa calcula o valor (quantidade × preço atual do casco, em centavos) e confere o teto/liberação da D38 antes de gravar; só monta a v2 com o `vasilhame.movimentado` v2 anunciado (desde o F3-B53). A nuvem grava primeiro o vale (`vales` + `movimentos_vale` `emissao`, a numeração `vale`, as utilizações que chegaram antes) e depois a devolução com a entrada dos vazios, como na `entrada`, e o `movimentos_vasilhame.vale_id` apontando para o vale. Outro cliente, `vale_troca`, origem, emissão de valor diferente ou de outro caixa → `PAYLOAD_INVALIDO`. O `vale.utilizado`/`vale.cancelado` do mesmo terminal declaram o evento como dependência enquanto ele não chegou (8.5). |
 | Baixa de comodato maior que o saldo da nuvem | Aplica inteira (projeção comutativa): o saldo pode ficar negativo por um tempo, com o alerta `VASILHAME_COMODATO_NEGATIVO`, que se fecha sozinho quando volta a ≥ 0 (D202). O caixa só oferece a baixa até o saldo estimado e registra o excedente como `entrada` |
 | Estoque (destino `entrada`, Fase 1C) | `VASILHAME_DEVOLVIDO` de `quantidade` no `vasilhame_vazio` do `contexto.estoque_id` (se ainda válido e da loja do terminal; senão o da loja, com `ESTOQUE_CONTEXTO_INVALIDO`, como a venda, 10.2), ao custo médio da linha ou ao de referência do casco, `data_movimento = ocorrido_em`; `documento_id = documento_item_id` = o `id` do movimento (o documento tem uma linha só; decisão técnica T26 da Fase 1C). Casco que não controla estoque grava só o movimento; entrada anterior a um "Definir" ganha a compensação (15.3). `produto_vasilhame_id` de produto que não é casco (`tipo` diferente de `vasilhame`, modelo 3.12.6) → `PAYLOAD_INVALIDO`, como no bloco `vasilhames` do `venda.finalizada`. Reenvio igual → `ja_existia`; outro conteúdo com o mesmo `id` → `AGREGADO_DIVERGENTE` |
 
@@ -4373,7 +4373,7 @@ fica para a 3F; a consulta à API antes de cancelar ou trocar venda antiga é a 
 | Fora da janela | `426 PROTOCOLO_NAO_SUPORTADO` em pull/heartbeat; push só pela recuperação assistida (22.3) |
 | Como a API conta (F3-B5) | `JANELA_PROTOCOLO` em `apps/api/src/sync/terminal.ts`: o atual e, para cada anterior, a data em que deixou de ser o atual (a API com o seguinte em produção). O anterior vale em todo endpoint por 12 meses dessa data; o push aceita também o anterior ao anterior, até 18 meses depois de cada um deixar de ser o atual. Um protocolo abaixo do atual sem data (o `0`, que nunca existiu) está fora: `426` com `protocolo_minimo`. O cabeçalho ausente, negativo ou não inteiro continua `400 REQUISICAO_INVALIDA`, e o inteiro acima de `Number.MAX_SAFE_INTEGER` passou a ser também (antes do F3-B5 era atendido como o atual); acima do atual, dentro desse limite, é atendido como o atual (a ordem de implantação não deixa acontecer). O `protocolo.minimo` do heartbeat é o do pull. Hoje só existe o protocolo `1` (README da API › decisão 224) |
 | Ordem de implantação | **API primeiro, PDV depois**: nenhuma versão do PDV é publicada antes de a API em produção aceitar seus `versao_schema` e protocolo |
-| Como se confere (F3-B37A, D211) | A matriz de compatibilidade: o PDV instalado nas lojas, compilado de cada tag de `apps/api/test/e2e-pdv/tags-compatibilidade.txt` (o mais antigo em uso e as versões publicadas desde ele; hoje `pdv-v0.13.0` e `pdv-v0.14.0`), ativa, puxa, vende e fecha o caixa contra a API da árvore (`apps/api/test/e2e-pdv/compatibilidade.sh`). É o job `compatibilidade` do `scripts/verificar-local.sh`, obrigatório em todo PR que muda `apps/api` (as migrações inclusive) ou `packages/shared`, mesmo só de nuvem, com a linha dele na tabela do PR; a tag ausente no clone reprova o job. A linha nova que um PR faz descer entra no `test/e2e-pdv/servidor.ts`, para o PDV das tags a receber (README da API › decisão 264) |
+| Como se confere (F3-B37A, D211) | A matriz de compatibilidade: o PDV instalado nas lojas, compilado de cada tag de `apps/api/test/e2e-pdv/tags-compatibilidade.txt` (o mais antigo em uso e as versões publicadas desde ele; hoje `pdv-v0.13.0`, `pdv-v0.14.0` e `pdv-v0.14.1`, desde o F3-B53), ativa, puxa, vende e fecha o caixa contra a API da árvore (`apps/api/test/e2e-pdv/compatibilidade.sh`). É o job `compatibilidade` do `scripts/verificar-local.sh`, obrigatório em todo PR que muda `apps/api` (as migrações inclusive) ou `packages/shared`, mesmo só de nuvem, com a linha dele na tabela do PR; a tag ausente no clone reprova o job. A linha nova que um PR faz descer entra no `test/e2e-pdv/servidor.ts`, para o PDV das tags a receber (README da API › decisão 264) |
 
 ### 17.3 Versão mínima do aplicativo
 
@@ -4478,8 +4478,14 @@ export function upcast(v: number, p: unknown): VendaFinalizadaV2 {
   janela de 12 meses. O PDV grava a **maior versão comum anunciada**; sem nenhum handshake depois da atualização, a
   v1, e os recursos novos (`RecursoDisponivel(tipo, versao)`, o portão das telas da onda e das ações novas de
   auditoria, 9.22) ficam indisponíveis até o primeiro handshake (README da API › decisão 223; do PDV › decisão 96).
-- **`venda.finalizada` v3 e `vasilhame.movimentado` v2 (onda da R4, F3-B53, D242):** a lista passa a `[1, 2, 3]` e `[1, 2]`.
-  A v2 continua anunciada: o 0.14.0 abre as telas da R3 só com a versão 2 exata na lista.
+- **`venda.finalizada` v3 e `vasilhame.movimentado` v2 (onda da R4, F3-B53, D242):** anunciados desde a **release R4**
+  (PR-27, com o PDV 0.15.0): a lista passa a `venda.finalizada: [1, 2, 3]` e `vasilhame.movimentado: [1, 2]`, e os tipos
+  novos da onda entram na v1 (`troca.registrada`, `vale.emitido`, `vale.utilizado`, `vale.cancelado`,
+  `pessoa.criada_no_caixa`). A v2 continua anunciada: o 0.14.0/0.14.1 abre as telas da R3 só com a versão 2 exata na
+  lista e, com `[1, 3]`, voltaria a gravar a v1. A 0.15.0 grava a v3 depois do primeiro handshake (até lá, a versão do
+  último anúncio guardado); o PDV instalado continua na v1 ou na v2, aplicadas com as regras da versão de origem (sem
+  empréstimo, sem baixar vale, sem `BAIXA_INTERNA`). Nenhuma versão aceita fica fora do anúncio no fim da onda (README da
+  API › decisão 280; do PDV › decisão 138).
 - `SCHEMA_DESCONHECIDO` é **transitório** com backoff de 10 min e alerta para a plataforma: o evento é válido, a API é
   que está atrasada.
 - `itens_venda.fiscal_snapshot` tem versão própria (`schema_fiscal`, modelo 3.11.3), independente de

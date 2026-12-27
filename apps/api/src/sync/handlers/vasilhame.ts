@@ -9,7 +9,7 @@
  * grava o movimento sem estoque. Entrada anterior a um "Definir" ganha a compensação (15.3). Produto que não é casco
  * (`tipo` diferente de `vasilhame`, MD 3.12.6) → `PAYLOAD_INVALIDO`.
  *
- * v2 (F3-B39; SYNC 17.5; fora de `versoes_schema` até o F3-B53): o contrato com os três destinos. A `baixa_comodato`
+ * v2 (F3-B39; SYNC 17.5; anunciada em `versoes_schema` desde o F3-B53, release R4): o contrato com os três destinos. A `baixa_comodato`
  * (cliente identificado, `pessoa_id` obrigatório, o alias resolvido) dá a mesma entrada dos vazios e abate o saldo de
  * comodato do cliente com um lançamento `baixa` (−) em `movimentos_comodato` (`documento_tipo = 'vasilhame'`, o
  * movimento como documento), **comutativo**: aplica inteira mesmo acima do saldo da nuvem (a baixa que chega antes do
@@ -358,13 +358,12 @@ function dependenciasDevolucao(p: PayloadVasilhameMovimentado): DependenciaEvent
 export const HANDLERS_VASILHAME: CatalogoHandlers = {
   'vasilhame.movimentado': {
     /**
-     * v2 (F3-B39): a `baixa_comodato` e o `vale` (F3-B49), a onda da R4; fora de `versoes_schema` até o F3-B53
-     * (`anunciada: false`). A v1 chega pelo upcast (identidade: o contrato é o mesmo, com a conferência do vale a mais)
-     * e continua só com a `entrada`, pela `versaoOrigem`. A v1 continua anunciada.
+     * v2 (F3-B39): a `baixa_comodato` e o `vale` (F3-B49), a onda da R4; anunciada desde o F3-B53 (release R4, PDV
+     * 0.15.0), com a lista `[1, 2]`. A v1 chega pelo upcast (identidade: o contrato é o mesmo, com a conferência do vale
+     * a mais) e continua só com a `entrada`, pela `versaoOrigem`. A v1 nunca sai (o caixa instalado a grava).
      */
     2: {
       schema: payloadVasilhameMovimentadoV2Schema,
-      anunciada: false,
       // O vale do crédito dos cascos: o `vale.utilizado` e o `vale.cancelado` do mesmo terminal esperam por este evento.
       entidades: (payload) => {
         const p = payload as PayloadVasilhameMovimentadoV2;

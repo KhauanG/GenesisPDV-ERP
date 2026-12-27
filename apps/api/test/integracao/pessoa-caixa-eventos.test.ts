@@ -8,7 +8,7 @@
  * acima de 0 (a relevância `crediario`); a repetição; a venda retida pela pessoa e liberada pelo reprocessamento com o
  * cliente definitivo; o alias descendo no fluxo `pessoas`; o resumo da fila de decisão; o município fora da faixa
  * do IBGE (acima de `integer`); o id local de uma pessoa do ERP ou de outro caixa (`AGREGADO_DIVERGENTE`); o autor que
- * não existe em `usuarios`; o limite padrão ilegível; e o tipo fora de `versoes_schema`. Cada teste usa um caixa e um terminal só seus (`novoPonto`) e CPFs próprios (`cpfTeste`).
+ * não existe em `usuarios`; o limite padrão ilegível; e o tipo em `versoes_schema` desde o F3-B53. Cada teste usa um caixa e um terminal só seus (`novoPonto`) e CPFs próprios (`cpfTeste`).
  */
 import { createHash, generateKeyPairSync, type KeyObject } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -417,8 +417,8 @@ afterAll(async () => {
 });
 
 describe('catálogo (F3-B37)', () => {
-  it('o tipo é aceito, mas fica fora de versoes_schema até o F3-B53', () => {
-    expect(versoesSchemaAceitas()).not.toHaveProperty('pessoa.criada_no_caixa');
+  it('o tipo entra em versoes_schema na v1 desde o F3-B53 (release R4, o caixa 0.15.0 com o cadastro rápido)', () => {
+    expect(versoesSchemaAceitas()['pessoa.criada_no_caixa']).toEqual([1]);
   });
 });
 
