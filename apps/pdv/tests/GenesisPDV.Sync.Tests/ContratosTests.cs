@@ -98,6 +98,21 @@ public class ContratosTests
     }
 
     [Fact]
+    public void Busca_de_vendas_da_API_de_antes_do_F3_B52_sem_baixa_interna_chega_nula()
+    {
+        // F3-B52 (decisão 277 da API): a API anterior não manda `baixa_interna`; a venda segue como comum (o caixa só recusa
+        // a troca com `true`). Com o campo, o valor chega.
+        var resposta = JsonNode.Parse(Fixtures.Sync("vendas.busca.resposta.json"))!;
+        var venda = resposta["vendas"]!.AsArray()[0]!.AsObject();
+        Assert.False(JsonSerializer.Deserialize<RespostaBuscaVendas>(resposta.ToJsonString(), Fixtures.Estritas)!.Vendas[0].BaixaInterna);
+        venda["baixa_interna"] = true;
+        Assert.True(JsonSerializer.Deserialize<RespostaBuscaVendas>(resposta.ToJsonString(), Fixtures.Estritas)!.Vendas[0].BaixaInterna);
+        venda.Remove("baixa_interna");
+        Assert.Null(JsonSerializer.Deserialize<RespostaBuscaVendas>(resposta.ToJsonString(), Fixtures.Estritas)!.Vendas[0].BaixaInterna);
+        Assert.Null(JsonSerializer.Deserialize<RespostaBuscaVendas>(resposta.ToJsonString(), ContratosJson.Opcoes)!.Vendas[0].BaixaInterna);
+    }
+
+    [Fact]
     public void Push_recalcula_o_payload_sha256_pelo_jcs_do_payload()
     {
         var lote = Fixtures.Ler<RequisicaoPush>("push.auditoria.requisicao.json");

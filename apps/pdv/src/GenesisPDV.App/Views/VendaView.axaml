@@ -401,6 +401,31 @@
       </Border>
     </DataTemplate>
 
+    <!-- Baixa interna (PDV 16.14; F3-B52): o motivo, pelo total, sem troco nem gaveta; sem a permissão, o supervisor. -->
+    <DataTemplate DataType="vm:DialogoBaixaInternaViewModel">
+      <Border Classes="dialogo" Width="620">
+        <Border.KeyBindings>
+          <KeyBinding Gesture="Enter" Command="{Binding ConfirmarCommand}" />
+          <KeyBinding Gesture="Escape" Command="{Binding CancelarCommand}" />
+        </Border.KeyBindings>
+        <StackPanel Spacing="8">
+          <TextBlock Text="{Binding Titulo}" Classes="titulo" />
+          <TextBlock Text="{Binding Instrucao}" TextWrapping="Wrap" />
+          <TextBlock x:Name="TextoTotalBaixaInterna" Text="{Binding TotalTexto}" FontWeight="SemiBold" />
+          <TextBlock x:Name="TextoLiberacaoBaixaInterna" Text="{Binding AvisoLiberacao}" Foreground="{DynamicResource PincelAviso}" TextWrapping="Wrap"
+                     IsVisible="{Binding AvisoLiberacao, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <TextBlock Text="Motivo da baixa" Classes="rotulo" />
+          <TextBox x:Name="CampoMotivoBaixaInterna" Text="{Binding Motivo}" MaxLength="255" c:Foco.Inicial="True" AutomationProperties.Name="Motivo da baixa interna" />
+          <TextBlock x:Name="TextoErroBaixaInterna" Text="{Binding Erro}" Classes="erro" TextWrapping="Wrap"
+                     IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <WrapPanel Classes="botoes" HorizontalAlignment="Left">
+            <Button Classes="acao" Content="Lançar a baixa [Enter]" Command="{Binding ConfirmarCommand}" />
+            <Button Classes="acao" Content="Voltar [Esc]" Command="{Binding CancelarCommand}" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+
     <!-- Vale como pagamento (PDV 16.11; F3-B46): o código VC… e os 4 dígitos; F6 desbloqueia (D227). -->
     <DataTemplate DataType="vm:DialogoValeViewModel">
       <Border Classes="dialogo" Width="620">

@@ -403,11 +403,15 @@ const digitosSoltos = (digitos: string) => new RegExp(`(?<![\\w.:/-])${digitos}(
 /** Nenhum campo de conferência com um valor de 4 algarismos (`"conferencia":"1234"`, `conferencia=1234`). */
 const semCampoConferencia = (texto: string) => expect(texto).not.toMatch(/conferencia\W{1,4}\d{4}(?!\d)/i);
 
-/** Liga a v3 do `venda.finalizada` no anúncio durante `fn` (a R4, F3-B53): o vale do ERP só vale com ela (D230). */
-async function comV3Anunciada<T>(fn: () => Promise<T>): Promise<T> {
+/**
+ * Tira a v3 do `venda.finalizada` do anúncio durante `fn`: o vale do ERP só vale com ela (D230). Desde a release R4
+ * (F3-B53) ela é anunciada, e os testes "com a v3" rodam contra o anúncio real (falham se ela sair do `versoes_schema`);
+ * só o teste do portão a desliga, para conferir que ele continua de pé (a próxima onda pode precisar).
+ */
+async function semV3Anunciada<T>(fn: () => Promise<T>): Promise<T> {
   const v3 = HANDLERS['venda.finalizada']![3] as { anunciada?: boolean };
   const antes = v3.anunciada;
-  v3.anunciada = true;
+  v3.anunciada = false;
   try {
     return await fn();
   } finally {
@@ -991,200 +995,196 @@ describe('VALE_SALDO_NEGATIVO no Dashboard (F3-B50; D40, D231)', () => {
 
 describe('o vale na devolução do cancelamento pelo ERP (F3-B50; D230)', () => {
   it('sem a v3 anunciada: fora da prévia e 422 na gravação (nenhuma opção nova utilizável antes da hora)', async () => {
-    const p = await novoPonto();
-    const v = await vendaGravada(p, '10.00');
-    await fecharSessao(p);
-    const pr = await amb.http().get(`/api/vendas/${v.id}/cancelamento`).set(bearer());
-    expect(pr.body).toMatchObject({
-      exigeFormaDevolucao: true,
-      formasDevolucao: ['dinheiro_cofre', 'estorno_cartao', 'estorno_pix'],
-      vale: null,
-    });
-    const r = await cancelarVenda(v.id, { formaDevolucao: 'vale' });
-    expect(r.status, JSON.stringify(r.body)).toBe(422);
-    expect(r.body.campos).toHaveProperty('formaDevolucao');
-    const [{ n }] = (await consultar<{ n: number }>(
-      emp.nomeBanco,
-      'select count(*)::int as n from vales where origem_id = $1',
-      [v.id],
-    )) as [{ n: number }];
-    expect(n).toBe(0);
-  });
-
-  it('com a v3: o vale do caixa 00 com os 4 dígitos só na resposta; aceito no caixa com os dígitos; a repetição não emite outro; fora do log e da auditoria', async () => {
-    await comV3Anunciada(async () => {
+    await semV3Anunciada(async () => {
       const p = await novoPonto();
       const v = await vendaGravada(p, '10.00');
       await fecharSessao(p);
-      // O cliente é obrigatório acima de R$ 5,00 nesta loja.
-      await consultar(
+      const pr = await amb.http().get(`/api/vendas/${v.id}/cancelamento`).set(bearer());
+      expect(pr.body).toMatchObject({
+        exigeFormaDevolucao: true,
+        formasDevolucao: ['dinheiro_cofre', 'estorno_cartao', 'estorno_pix'],
+        vale: null,
+      });
+      const r = await cancelarVenda(v.id, { formaDevolucao: 'vale' });
+      expect(r.status, JSON.stringify(r.body)).toBe(422);
+      expect(r.body.campos).toHaveProperty('formaDevolucao');
+      const [{ n }] = (await consultar<{ n: number }>(
         emp.nomeBanco,
-        `insert into configuracoes (escopo, loja_id, chave, valor) values ('loja', $1, 'pdv.vale_exige_cliente_acima', '"5.00"')`,
-        [loja],
-      );
-      // A frase de bloqueio da loja vai impressa no vale do ERP, como no do caixa.
-      await consultar(
-        emp.nomeBanco,
-        `insert into configuracoes (escopo, loja_id, chave, valor)
-         values ('loja', $1, 'vendas.vale_frase_bloqueio', '"Não é válido como dinheiro"')`,
-        [loja],
-      );
-      try {
-        const pr = await amb.http().get(`/api/vendas/${v.id}/cancelamento`).set(bearer());
-        expect(pr.status, JSON.stringify(pr.body)).toBe(200);
-        expect(pr.body.formasDevolucao).toEqual(['dinheiro_cofre', 'estorno_cartao', 'estorno_pix', 'vale']);
-        expect(pr.body.vale).toEqual({
-          validadeDias: 90,
-          exigeClienteAcima: '5.00',
-          exigeCliente: true,
-          exigeConferencia: true,
-          clienteId: null,
-          clienteNome: null,
-        });
-        const semCliente = await cancelarVenda(v.id, { formaDevolucao: 'vale' });
-        expect(semCliente.status, JSON.stringify(semCliente.body)).toBe(422);
-        expect(semCliente.body.campos).toHaveProperty('clienteValeId');
-        expect((await cancelarVenda(v.id, { formaDevolucao: 'vale', clienteValeId: uuidv7() })).status).toBe(
-          422,
-        );
-        const [cliente] = await consultar<{ id: string }>(
-          emp.nomeBanco,
-          "insert into pessoas (nome, tipo) values ('CLIENTE DO VALE', 'PF') returning id",
-        );
-
-        const inicioLog = log.length;
-        const r = await cancelarVenda(v.id, { formaDevolucao: 'vale', clienteValeId: cliente!.id });
-        expect(r.status, JSON.stringify(r.body)).toBe(200);
-        const emitido = r.body.valeEmitido as {
-          id: string;
-          codigo: string;
-          conferencia: string;
-          valor: string;
-          pessoaNome: string;
-        };
-        expect(emitido).toMatchObject({
-          valor: '10.00',
-          pessoaNome: 'CLIENTE DO VALE',
-          lojaNome: 'Loja 1 - Centro',
-          fraseBloqueio: 'Não é válido como dinheiro',
-          rodape: null,
-        });
-        expect(emitido.conferencia).toMatch(/^\d{4}$/);
-        expect(emitido.codigo).toMatch(/^VC0100\d{8}$/);
-        expect(r.body).toMatchObject({ status: 'cancelada', formaDevolucaoCancelamento: 'vale' });
-        semResumo(r.body);
-        const gravado = await valeGravado(emitido.id);
-        expect(gravado).toMatchObject({
-          codigo: emitido.codigo,
-          status: 'ativo',
-          saldo: '10.00',
-          origem_tipo: 'venda',
-          origem_id: v.id,
-          terminal_emissao_id: null,
-          pessoa_id: cliente!.id,
-          tem_resumo: true,
-          validade: daquiDias(90),
-        });
-        expect(await movimentos(emitido.id)).toEqual([{ tipo: 'emissao', valor: '10.00' }]);
-
-        // Os dígitos nunca vão à auditoria nem ao log; o detalhe do vale não os mostra de novo.
-        const auds = [
-          ...(await auditorias('vales', emitido.id)),
-          ...(await auditorias('vendas', v.id)).filter((a) => a.acao === 'cancelar'),
-        ];
-        expect(auds.map((a) => a.acao)).toEqual(['criar', 'cancelar']);
-        expect(auds[0]!.depois).toMatchObject({
-          codigo: emitido.codigo,
-          com_conferencia: true,
-          valor_original: '10.00',
-        });
-        expect(auds[1]!.depois).toMatchObject({
-          forma_devolucao: 'vale',
-          vale_emitido: { vale_id: emitido.id, codigo: emitido.codigo },
-        });
-        expect(JSON.stringify(auds)).not.toMatch(digitosSoltos(emitido.conferencia));
-        semCampoConferencia(JSON.stringify(auds));
-        expect(log.length).toBeGreaterThan(inicioLog);
-        expect(log.slice(inicioLog).join('\n')).not.toMatch(digitosSoltos(emitido.conferencia));
-        semCampoConferencia(log.slice(inicioLog).join('\n'));
-        const detalhe = await amb.http().get(`/api/vales/${emitido.id}`).set(bearer());
-        expect(detalhe.body).toMatchObject({ comConferencia: true, origemVendaId: v.id, numeroCaixa: 0 });
-        expect(JSON.stringify(detalhe.body)).not.toMatch(digitosSoltos(emitido.conferencia));
-        semCampoConferencia(JSON.stringify(detalhe.body));
-        semResumo(detalhe.body);
-
-        // A repetição do pedido: 409 (já cancelada), nenhum vale novo.
-        const de = await cancelarVenda(v.id, { formaDevolucao: 'vale', clienteValeId: cliente!.id });
-        expect(de.status).toBe(409);
-        expect(de.body).not.toHaveProperty('valeEmitido');
-        const [{ n }] = (await consultar<{ n: number }>(
-          emp.nomeBanco,
-          'select count(*)::int as n from vales where origem_id = $1',
-          [v.id],
-        )) as [{ n: number }];
-        expect(n).toBe(1);
-
-        // O caixa de teste aceita o vale com os 4 dígitos (a reserva online) e a venda paga com ele baixa o saldo.
-        const outro = await novoPonto();
-        errosConferenciaVale.limpar();
-        const errada = emitido.conferencia === '9999' ? '0000' : '9999';
-        expect((await reservar(outro, emitido.id, '10.00', errada)).status).toBe(422);
-        errosConferenciaVale.limpar();
-        const reserva = await reservar(outro, emitido.id, '10.00', emitido.conferencia);
-        expect(reserva.status, JSON.stringify(reserva.body)).toBe(201);
-        await vendaGravada(outro, '10.00', [{ valor: '10.00', valeId: emitido.id }]);
-        expect(await valeGravado(emitido.id)).toMatchObject({ status: 'utilizado', saldo: '0.00' });
-      } finally {
-        await consultar(
-          emp.nomeBanco,
-          `delete from configuracoes where chave in ('pdv.vale_exige_cliente_acima', 'vendas.vale_frase_bloqueio')
-              and loja_id = $1`,
-          [loja],
-        );
-      }
+        'select count(*)::int as n from vales where origem_id = $1',
+        [v.id],
+      )) as [{ n: number }];
+      expect(n).toBe(0);
     });
+  });
+
+  it('com a v3: o vale do caixa 00 com os 4 dígitos só na resposta; aceito no caixa com os dígitos; a repetição não emite outro; fora do log e da auditoria', async () => {
+    const p = await novoPonto();
+    const v = await vendaGravada(p, '10.00');
+    await fecharSessao(p);
+    // O cliente é obrigatório acima de R$ 5,00 nesta loja.
+    await consultar(
+      emp.nomeBanco,
+      `insert into configuracoes (escopo, loja_id, chave, valor) values ('loja', $1, 'pdv.vale_exige_cliente_acima', '"5.00"')`,
+      [loja],
+    );
+    // A frase de bloqueio da loja vai impressa no vale do ERP, como no do caixa.
+    await consultar(
+      emp.nomeBanco,
+      `insert into configuracoes (escopo, loja_id, chave, valor)
+       values ('loja', $1, 'vendas.vale_frase_bloqueio', '"Não é válido como dinheiro"')`,
+      [loja],
+    );
+    try {
+      const pr = await amb.http().get(`/api/vendas/${v.id}/cancelamento`).set(bearer());
+      expect(pr.status, JSON.stringify(pr.body)).toBe(200);
+      expect(pr.body.formasDevolucao).toEqual(['dinheiro_cofre', 'estorno_cartao', 'estorno_pix', 'vale']);
+      expect(pr.body.vale).toEqual({
+        validadeDias: 90,
+        exigeClienteAcima: '5.00',
+        exigeCliente: true,
+        exigeConferencia: true,
+        clienteId: null,
+        clienteNome: null,
+      });
+      const semCliente = await cancelarVenda(v.id, { formaDevolucao: 'vale' });
+      expect(semCliente.status, JSON.stringify(semCliente.body)).toBe(422);
+      expect(semCliente.body.campos).toHaveProperty('clienteValeId');
+      expect((await cancelarVenda(v.id, { formaDevolucao: 'vale', clienteValeId: uuidv7() })).status).toBe(
+        422,
+      );
+      const [cliente] = await consultar<{ id: string }>(
+        emp.nomeBanco,
+        "insert into pessoas (nome, tipo) values ('CLIENTE DO VALE', 'PF') returning id",
+      );
+
+      const inicioLog = log.length;
+      const r = await cancelarVenda(v.id, { formaDevolucao: 'vale', clienteValeId: cliente!.id });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      const emitido = r.body.valeEmitido as {
+        id: string;
+        codigo: string;
+        conferencia: string;
+        valor: string;
+        pessoaNome: string;
+      };
+      expect(emitido).toMatchObject({
+        valor: '10.00',
+        pessoaNome: 'CLIENTE DO VALE',
+        lojaNome: 'Loja 1 - Centro',
+        fraseBloqueio: 'Não é válido como dinheiro',
+        rodape: null,
+      });
+      expect(emitido.conferencia).toMatch(/^\d{4}$/);
+      expect(emitido.codigo).toMatch(/^VC0100\d{8}$/);
+      expect(r.body).toMatchObject({ status: 'cancelada', formaDevolucaoCancelamento: 'vale' });
+      semResumo(r.body);
+      const gravado = await valeGravado(emitido.id);
+      expect(gravado).toMatchObject({
+        codigo: emitido.codigo,
+        status: 'ativo',
+        saldo: '10.00',
+        origem_tipo: 'venda',
+        origem_id: v.id,
+        terminal_emissao_id: null,
+        pessoa_id: cliente!.id,
+        tem_resumo: true,
+        validade: daquiDias(90),
+      });
+      expect(await movimentos(emitido.id)).toEqual([{ tipo: 'emissao', valor: '10.00' }]);
+
+      // Os dígitos nunca vão à auditoria nem ao log; o detalhe do vale não os mostra de novo.
+      const auds = [
+        ...(await auditorias('vales', emitido.id)),
+        ...(await auditorias('vendas', v.id)).filter((a) => a.acao === 'cancelar'),
+      ];
+      expect(auds.map((a) => a.acao)).toEqual(['criar', 'cancelar']);
+      expect(auds[0]!.depois).toMatchObject({
+        codigo: emitido.codigo,
+        com_conferencia: true,
+        valor_original: '10.00',
+      });
+      expect(auds[1]!.depois).toMatchObject({
+        forma_devolucao: 'vale',
+        vale_emitido: { vale_id: emitido.id, codigo: emitido.codigo },
+      });
+      expect(JSON.stringify(auds)).not.toMatch(digitosSoltos(emitido.conferencia));
+      semCampoConferencia(JSON.stringify(auds));
+      expect(log.length).toBeGreaterThan(inicioLog);
+      expect(log.slice(inicioLog).join('\n')).not.toMatch(digitosSoltos(emitido.conferencia));
+      semCampoConferencia(log.slice(inicioLog).join('\n'));
+      const detalhe = await amb.http().get(`/api/vales/${emitido.id}`).set(bearer());
+      expect(detalhe.body).toMatchObject({ comConferencia: true, origemVendaId: v.id, numeroCaixa: 0 });
+      expect(JSON.stringify(detalhe.body)).not.toMatch(digitosSoltos(emitido.conferencia));
+      semCampoConferencia(JSON.stringify(detalhe.body));
+      semResumo(detalhe.body);
+
+      // A repetição do pedido: 409 (já cancelada), nenhum vale novo.
+      const de = await cancelarVenda(v.id, { formaDevolucao: 'vale', clienteValeId: cliente!.id });
+      expect(de.status).toBe(409);
+      expect(de.body).not.toHaveProperty('valeEmitido');
+      const [{ n }] = (await consultar<{ n: number }>(
+        emp.nomeBanco,
+        'select count(*)::int as n from vales where origem_id = $1',
+        [v.id],
+      )) as [{ n: number }];
+      expect(n).toBe(1);
+
+      // O caixa de teste aceita o vale com os 4 dígitos (a reserva online) e a venda paga com ele baixa o saldo.
+      const outro = await novoPonto();
+      errosConferenciaVale.limpar();
+      const errada = emitido.conferencia === '9999' ? '0000' : '9999';
+      expect((await reservar(outro, emitido.id, '10.00', errada)).status).toBe(422);
+      errosConferenciaVale.limpar();
+      const reserva = await reservar(outro, emitido.id, '10.00', emitido.conferencia);
+      expect(reserva.status, JSON.stringify(reserva.body)).toBe(201);
+      await vendaGravada(outro, '10.00', [{ valor: '10.00', valeId: emitido.id }]);
+      expect(await valeGravado(emitido.id)).toMatchObject({ status: 'utilizado', saldo: '0.00' });
+    } finally {
+      await consultar(
+        emp.nomeBanco,
+        `delete from configuracoes where chave in ('pdv.vale_exige_cliente_acima', 'vendas.vale_frase_bloqueio')
+            and loja_id = $1`,
+        [loja],
+      );
+    }
   });
 
   it('com a v3: a venda paga em parte com vale emite só o restante (a parte do vale volta ao próprio vale)', async () => {
-    await comV3Anunciada(async () => {
-      const p = await novoPonto();
-      const original = await valeEmitido(p, '4.00');
-      const v = await vendaGravada(p, '10.00', [{ valor: '4.00', valeId: original.id }, { valor: '6.00' }]);
-      expect((await valeGravado(original.id)).saldo).toBe('0.00');
-      await fecharSessao(p);
-      const pr = await amb.http().get(`/api/vendas/${v.id}/cancelamento`).set(bearer());
-      expect(pr.body).toMatchObject({
-        valorVoltaAoVale: '4.00',
-        valorADevolver: '6.00',
-        exigeFormaDevolucao: true,
-      });
-      expect(pr.body.vale).toMatchObject({ exigeCliente: false, exigeClienteAcima: '0.00' });
-      const r = await cancelarVenda(v.id, { formaDevolucao: 'vale' });
-      expect(r.status, JSON.stringify(r.body)).toBe(200);
-      expect(r.body.valeEmitido).toMatchObject({ valor: '6.00', pessoaNome: null });
-      expect((await valeGravado(original.id)).saldo).toBe('4.00');
-      expect((await valeGravado(r.body.valeEmitido.id)).saldo).toBe('6.00');
+    const p = await novoPonto();
+    const original = await valeEmitido(p, '4.00');
+    const v = await vendaGravada(p, '10.00', [{ valor: '4.00', valeId: original.id }, { valor: '6.00' }]);
+    expect((await valeGravado(original.id)).saldo).toBe('0.00');
+    await fecharSessao(p);
+    const pr = await amb.http().get(`/api/vendas/${v.id}/cancelamento`).set(bearer());
+    expect(pr.body).toMatchObject({
+      valorVoltaAoVale: '4.00',
+      valorADevolver: '6.00',
+      exigeFormaDevolucao: true,
     });
+    expect(pr.body.vale).toMatchObject({ exigeCliente: false, exigeClienteAcima: '0.00' });
+    const r = await cancelarVenda(v.id, { formaDevolucao: 'vale' });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.valeEmitido).toMatchObject({ valor: '6.00', pessoaNome: null });
+    expect((await valeGravado(original.id)).saldo).toBe('4.00');
+    expect((await valeGravado(r.body.valeEmitido.id)).saldo).toBe('6.00');
   });
 
   it('com a v3: dois cancelamentos ao mesmo tempo não repetem o código (a numeração do caixa 00 travada)', async () => {
-    await comV3Anunciada(async () => {
-      const p = await novoPonto();
-      const a = await vendaGravada(p, '3.00');
-      const b = await vendaGravada(p, '4.00');
-      await fecharSessao(p);
-      const [ra, rb] = await Promise.all([
-        cancelarVenda(a.id, { formaDevolucao: 'vale' }),
-        cancelarVenda(b.id, { formaDevolucao: 'vale' }),
-      ]);
-      expect(ra.status, JSON.stringify(ra.body)).toBe(200);
-      expect(rb.status, JSON.stringify(rb.body)).toBe(200);
-      expect(ra.body.valeEmitido.codigo).not.toBe(rb.body.valeEmitido.codigo);
-      const sequenciais = [ra.body.valeEmitido.codigo, rb.body.valeEmitido.codigo]
-        .map((c: string) => Number(c.slice(6, 13)))
-        .sort((x, y) => x - y);
-      expect(sequenciais[1]! - sequenciais[0]!).toBe(1);
-    });
+    const p = await novoPonto();
+    const a = await vendaGravada(p, '3.00');
+    const b = await vendaGravada(p, '4.00');
+    await fecharSessao(p);
+    const [ra, rb] = await Promise.all([
+      cancelarVenda(a.id, { formaDevolucao: 'vale' }),
+      cancelarVenda(b.id, { formaDevolucao: 'vale' }),
+    ]);
+    expect(ra.status, JSON.stringify(ra.body)).toBe(200);
+    expect(rb.status, JSON.stringify(rb.body)).toBe(200);
+    expect(ra.body.valeEmitido.codigo).not.toBe(rb.body.valeEmitido.codigo);
+    const sequenciais = [ra.body.valeEmitido.codigo, rb.body.valeEmitido.codigo]
+      .map((c: string) => Number(c.slice(6, 13)))
+      .sort((x, y) => x - y);
+    expect(sequenciais[1]! - sequenciais[0]!).toBe(1);
   });
 });
 

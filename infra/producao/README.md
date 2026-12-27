@@ -62,7 +62,7 @@ ao Traefik por labels.
 | `implantar-sem-actions.sh` | Implantação pela própria VPS, sem o GitHub Actions (D70): baixa o commit da `main`, monta as imagens na VPS e roda o `instalar.sh` e o `implantar.sh` ([Implantar sem o GitHub Actions](#implantar-sem-o-github-actions-d70)) |
 | `vigia/` | Vigia da implantação (D70, OP-B4 e OP-B7): `vigia-implantacao.sh` (uma rodada: a tag de pedido do dono, a ponta nova da `main` fora da janela ou o release novo do PDV → `implantar-sem-actions.sh`), `genesis-vigia.service` + `genesis-vigia.timer` (a cada 2 minutos) e `instalar-vigia.sh` (instalar, `--estado`, `--desligar` e o `--autoatualizar` que o vigia roda depois de cada `ok`, OP-B9; uma cópia dele fica em `/opt/genesis/vigia`) ([Vigia da implantação](#vigia-da-implantação-d70-op-b4-e-op-b7)) |
 | `backup/` | Imagem do `genesis-backup` (`Dockerfile`), o script `genesis-backup.sh` (agendar, agora, estado, listar, restaurar, copia-externa) e os testes de unidade dele (`testar-genesis-backup.sh`, sem Docker; rodam no CI); e o `preparar-b2.ps1`, que o dono roda uma vez no computador dele para criar o bucket e a chave limitada no Backblaze ([Cópia fora da VPS](#cópia-fora-da-vps)), com o teste dele (`testar-preparar-b2.sh`) |
-| `teste/` | Teste local da stack (`testar-local.sh`: a instalação nova com o compose de produção e um Traefik local, `docker-compose.teste.yml`, e o ensaio da migração do Cloud SQL com a versão daquele tempo, `docker-compose.teste-cloudsql.yml`; com `--sem-actions`, também o ensaio do `implantar-sem-actions.sh`) e os testes de unidade dos logs guardados pelo `implantar.sh` (`testar-implantar-logs.sh`), do `genesis-servicos.env` do `instalar.sh` (`testar-instalar.sh`), do `implantar.sh migrar-banco` (`testar-migrar-banco.sh`), do `implantar-sem-actions.sh` (`testar-implantar-sem-actions.sh`) e do vigia da implantação (`testar-vigia-implantacao.sh`), sem Docker; e o dos domínios da página de download (`testar-dominios-download.sh`: os dois routers no compose, com e sem a variável nova, e os nomes que o nginx da imagem do ERP atende como download; OP-B10), com o Docker; rodam no CI e no `scripts/verificar-local.sh` |
+| `teste/` | Teste local da stack (`testar-local.sh`: a instalação nova com o compose de produção e um Traefik local, `docker-compose.teste.yml`, e o ensaio da migração do Cloud SQL com a versão daquele tempo, `docker-compose.teste-cloudsql.yml`; com `--sem-actions`, também o ensaio do `implantar-sem-actions.sh`) e os testes de unidade dos logs guardados pelo `implantar.sh` (`testar-implantar-logs.sh`), do `implantar.sh pdv minima` (`testar-implantar-pdv-minima.sh`, F3-B52c), do `genesis-servicos.env` do `instalar.sh` (`testar-instalar.sh`), do `implantar.sh migrar-banco` (`testar-migrar-banco.sh`), do `implantar-sem-actions.sh` (`testar-implantar-sem-actions.sh`) e do vigia da implantação (`testar-vigia-implantacao.sh`), sem Docker; e o dos domínios da página de download (`testar-dominios-download.sh`: os dois routers no compose, com e sem a variável nova, e os nomes que o nginx da imagem do ERP atende como download; OP-B10), com o Docker; rodam no CI e no `scripts/verificar-local.sh` |
 
 Na VPS fica assim (o `instalar.sh`, o `implantar.sh` e o vigia criam tudo; os dois arquivos do Google são do tempo do
 Cloud SQL e ficam só como registro):
@@ -972,6 +972,36 @@ correção com versão maior.
 - **Memória**: nada muda nos limites (o `genesis-web` continua com 128 MB; o nginx só serve o arquivo do disco).
 - **Dois endereços, um router para cada** (D281; [Decisões técnicas (a página de download em dois
   endereços)](#decisões-técnicas-a-página-de-download-em-dois-endereços-op-b10-25122026)).
+
+## Versão mínima do PDV
+
+(F3-B52c; D239; README da API › decisão 279.) Marca a versão do PDV abaixo da qual um caixa **não ativa mais** (a
+ativação recebe 426 e o PDV diz "atualize") e o caixa já instalado abaixo dela **avisa no login** (continua vendendo).
+É o que segura um caixa reinstalado com um instalador antigo depois que um recurso com trava foi ligado (promoções,
+comodato, a forma de baixa interna). Fica no banco do controle (`versoes_app_pdv`, Windows, canal estável), sem tabela
+nova; a tela 19.5 de versões é do PR-22.
+
+Quando: **depois** que todos os caixas estiverem na versão nova (ERP › Terminais, coluna Versão) e **antes** de ligar os
+recursos (roteiro da release, F3-B53). Na VPS, como root:
+
+```bash
+/opt/genesis/implantar.sh pdv minima 0.15.0            # marca a versão publicada na página de download
+/opt/genesis/implantar.sh pdv minima                   # mostra a mínima em vigor
+/opt/genesis/implantar.sh pdv minima 0.15.0 --desfazer # tira a marca (antes de voltar um caixa à versão anterior)
+```
+
+- **Só a versão publicada:** o comando lê o `download/pdv/atual.json` e confere o instalador, o `.sha256` e o tamanho
+  (o mesmo `pdv atual`); outra versão, a página sem instalador ou com o arquivo trocado é recusada sem mudar nada. O
+  endereço gravado é o da página (`https://<DOWNLOAD_DOMINIO>/pdv/GenesisPDV-Setup-X.Y.Z.exe`, do `.env`).
+- **Caixa ativo abaixo:** a tarefa recusa, mostrando só a contagem ("N terminal(is) ativo(s) abaixo do PDV X.Y.Z em
+  alguma empresa"), sem mudar nada. Confira no ERP › Terminais quais são (o caixa desligado há tempos também conta:
+  revogue o que não volta). `--forcar` marca assim mesmo (o caixa antigo continua vendendo, só não reativa).
+- **Desfazer:** tira a marca da versão; vale a mínima marcada antes, se houver. Não precisa da versão publicada. Sem
+  nenhuma marcada, a nuvem manda aos caixas a mínima neutra `0.0.0` (o caixa instalado só troca a mínima guardada por
+  uma não nula): o aviso de atualizar some do login no próximo contato do caixa, também no que já o tinha guardado.
+- **Por dentro:** roda a tarefa `pdv-versao` da imagem da API em produção (a mesma do `tarefa`, com a trava do banco
+  vazio), e cada marca vai para a auditoria da plataforma (`pdv_versao_minima_marcada`/`_desfeita`). Testes sem Docker:
+  `bash infra/producao/teste/testar-implantar-pdv-minima.sh`.
 
 ## Banco e arquivos na VPS
 

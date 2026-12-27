@@ -77,12 +77,13 @@ public sealed class PontaAPontaTests
             }, "cursor_pull do catálogo no teto", CicloAte);
 
             // 4b. Fase 3 (F3-B7): a promoção, o vale e o orçamento que o servidor.ts semeou desceram ao SQLite na carga
-            // inicial, com a `valido_ate` do orçamento calculada aqui (o pull não a grava).
+            // inicial, com a `valido_ate` do orçamento calculada aqui (o pull não a grava). O ensaio da R4 (F3-B53) cria
+            // outra promoção e vales na mesma API: conta-se a promoção semeada pelo nome, e o vale do ERP pelo caixa 00.
             await using (var db = pdv.Servicos.GetRequiredService<FabricaPdvDb>().CreateDbContext())
             {
-                Assert.Equal(1, await db.Set<PromocaoRegistro>().CountAsync());
-                Assert.Equal(1, await db.Set<PromocaoItemRegistro>().CountAsync());
-                Assert.Equal(1, await db.Set<ValeRegistro>().CountAsync());
+                var semeada = await db.Set<PromocaoRegistro>().SingleAsync(p => p.Nome == "E2E LEVE 3 PAGUE 2");
+                Assert.Equal(1, await db.Set<PromocaoItemRegistro>().CountAsync(i => i.PromocaoId == semeada.Id));
+                Assert.Equal(1, await db.Set<ValeRegistro>().CountAsync(v => v.Codigo.StartsWith("VC0100")));
                 var orcamento = await db.Set<OrcamentoRegistro>().SingleAsync();
                 Assert.Equal(orcamento.Data.AddDays(orcamento.DiasValidade), orcamento.ValidoAte);
                 Assert.Equal(1, await db.Set<ItemOrcamentoRegistro>().CountAsync(i => i.OrcamentoId == orcamento.Id));

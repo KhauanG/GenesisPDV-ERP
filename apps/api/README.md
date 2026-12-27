@@ -10141,6 +10141,280 @@ pela recomendação, aval do dono de 24/12/2026).
      "Trocas" (47 ms com 1 ano de uma loja); os outros casos, com a devolução, seguem nas metas (o pior, os Produtos
      vendidos sem os descontos pelo lucro, 1,46 s de 2 s).
 
+276. **Baixa interna na nuvem: uma detecção só, `BAIXA_INTERNA` no estoque da v3, a mistura com alerta, o tipo da forma
+     usada fixo e a trava por versão na forma** (Fase 3, F3-B51; PDV 16.14; ERP 10.2; MD 7.3; SYNC 10.1, 10.2, 10.4;
+     D102, D232, D233, D237, D238; sem migração (os tipos de movimento vieram na 0029); `src/vendas/baixa-interna.ts`,
+     novo; `sync/handlers/vendas.ts`, `sync/handlers/cancelamento.ts`, `vendas/cancelamento-erp.ts`,
+     `vendas/estorno-venda.ts`, `configuracoes/versao-pdv.ts`, `formas-pagamento/formas-pagamento.controller.ts` e o
+     comentário do `dashboard.controller.ts`; no shared, `ALERTA_BAIXA_INTERNA_MISTURADA` em `vales-erp.ts` (no painel e
+     no "Ciente" de Vendas), `VERSAO_PDV_DA_FORMA` e `chaveDaForma` em `configuracoes.ts`, `usadaEmVenda` e
+     `MENSAGEM_TIPO_FORMA_USADA` em `formas-pagamento.ts`).
+     - **Uma detecção só** (`classificarBaixaInterna`, pura, com o cadastro lido por `lerTiposForma` no `preparar`): a
+       venda é **baixa interna** quando há pagamento aprovado e **todos** os aprovados têm `tipo_forma = 'consumo_interno'`
+       no evento **e** no cadastro da forma; **misturada** quando algum aprovado é de baixa interna por um dos dois lados e
+       a regra anterior falha (com forma comum, ou o tipo do evento diferente do cadastro, nos dois sentidos, ou a forma
+       que o cadastro não tem); **comum** no resto (o recusado e o estornado não contam). Roda em toda venda, com ou sem
+       vendedor, e serve à comissão (o `dadosComissao` deixou de ter a detecção dele e recebe o resultado: a comissão da
+       baixa interna continua nula, D142), ao tipo de movimento e ao alerta.
+     - **Estoque, só no evento que nasceu na v3** (`ctx.versaoOrigem >= 3`, também no Reprocessar e no "Aplicar com novo
+       número"): na baixa interna, `montarMovimentos` troca `VENDA_PDV`, `VASILHAME_VENDIDO` e `BAIXA_INSUMO` por
+       `BAIXA_INTERNA` (o item, com o lote do FEFO e o custo médio de sempre; o componente do combo; o insumo da ficha
+       técnica; o complemento próprio e o pela ficha; o casco cobrado). Os `VASILHAME_DEVOLVIDO` e `VASILHAME_EMPRESTADO`
+       do bloco `vasilhames` ficam com o tipo próprio (o caixa recusa a forma com eles, F3-B52; forjados, a nuvem aplica).
+       A v1 e a v2 seguem com os movimentos de hoje, mesmo pagas só com a forma de baixa interna.
+     - **Mistura** (a v1 e a v2 também): aplica como venda comum (nunca recusa) e abre o crítico
+       `BAIXA_INTERNA_MISTURADA` na loja do terminal, com `entidade = 'vendas'` e o id da venda (o link do Dashboard), o
+       título "Venda <número> do caixa <n>: baixa interna misturada com outra forma; entrou como venda. Confira e, se for o
+       caso, cancele.", os pagamentos (o tipo do evento e o do cadastro de cada um) em `dados` e a deduplicação
+       `baixa_interna_misturada:<venda_id>`: o reenvio e a mesma venda num evento novo não abrem outro. Entra no painel de
+       críticos de Vendas (`ALERTAS_PAINEL_VENDAS`, D40) e no detalhe da venda, e fecha pelo "Ciente" do F3-B50
+       (`ALERTAS_CIENTE_VENDAS`) ou com o cancelamento da venda, pelo caixa ou pelo ERP (`fecharAlertaBaixaInternaMisturada`,
+       com a resolução "Venda cancelada: a mercadoria voltou ao estoque." e `baixa_interna_misturada_fechada` na auditoria
+       do cancelamento). A auditoria da venda grava `baixa_interna: 'baixa_interna' | 'misturada'`.
+     - **Cancelamento:** `BAIXA_INTERNA: 'ESTORNO_BAIXA_INTERNA'` no `ESTORNO_DO_MOVIMENTO`, ao custo e no lote da saída
+       (T20), no caixa (sempre, como o comodato: não depende da chave dos vazios) e no ERP.
+     - **Troca de uma venda de baixa interna:** o caixa não a oferece (F3-B52), mas a nuvem aplica o evento que chegar
+       (P6). O `troca.registrada` devolve, além do `VENDA_PDV`, a `BAIXA_INTERNA` do **produto e da variação do próprio
+       item** (`lerOrigem` em `sync/handlers/trocas.ts`): a entrada `TROCA_PDV` sai ao custo e no lote da saída, como na
+       venda, e o insumo da ficha e o componente do combo, gravados no mesmo tipo e item, ficam de fora (o produzido
+       devolve só o valor, D93, D218). Sem isso a troca subia a `quantidade_devolvida` sem entrada e o cancelamento
+       seguinte estornava só o vendido menos o devolvido: a mercadoria que voltou nunca entrava no saldo.
+     - **O `tipo_forma` de forma usada não muda (D238), para todas as formas:** o `PUT /formas-pagamento/:id` com o tipo
+       diferente responde 422 `VALIDACAO` no campo `tipoForma` (`MENSAGEM_TIPO_FORMA_USADA`) quando há pagamento com a
+       forma (`ix_pagamentos_venda_forma_pagamento_id`); o resto da forma grava; o detalhe traz `usadaEmVenda`. **A corrida
+       com a primeira venda:** a gravação da forma e a aplicação do evento passam pela 7300001 (`travaVersao` e
+       `fn_trava_versao`) e se enfileiram. Se a venda vem antes, a edição vê o pagamento e recusa. Se a edição vem antes, a
+       venda já classificou com o tipo de antes no `preparar`: depois do `INSERT` dos pagamentos (a FK segura a linha da
+       forma), `conferirTiposFormaInalterados` relê o cadastro e, mudado, lança `TipoFormaMudouNoMeio` com
+       `code = '40001'`, que o `Tenancy.transacao` do push repete inteiro (o `preparar` também): a venda reclassifica com o
+       tipo novo e entra como misturada, com o alerta. Coberto nas duas ordens pela integração, segurando a 7300001 numa
+       conexão de teste e soltando com as duas na fila.
+     - **Trava por versão na forma (D237):** a baixa interna é uma forma, não uma chave. `VERSAO_PDV_DA_FORMA` (shared)
+       dá ao `consumo_interno` a `VERSAO_PDV_R4` com trava; `conferirTravaVersaoForma`, no `POST` e no `PUT` (dentro da
+       transação, depois da validação), calcula as lojas em que a forma é **oferecida** (ativa e com "Usa no PDV"; sem
+       loja = todas as vivas) antes e depois, e só as que **entram** contam: com terminal ativo abaixo da versão nelas,
+       422 `REGRA_NEGOCIO` com `detalhes.codigo = 'TERMINAIS_DESATUALIZADOS'` e a lista pela regra de detalhes da trava das
+       chaves (`chaveComDesatualizados`, com a chave `tipo_forma:consumo_interno`: os caixas das lojas permitidas com loja,
+       caixa e versão; os de fora só contados em `outrasLojas`; sem `terminais.ver`, `semDetalhes`). O erro vai no campo
+       que fez a forma passar a valer: `tipoForma` (forma nova ou tipo mudado), `ativa`, `usaPdv` ou `lojaIds`. Desativar,
+       tirar "Usa no PDV", tirar loja e regravar o que já valia sempre podem; a forma com loja fora do acesso continua 403
+       antes da trava (`garantirLoja`). O terminal sem versão conhecida conta como desatualizado (a regra das chaves).
+     - **Escolhas de implementação** (sem pergunta nova ao dono): a mistura também alerta na v1 e na v2 (o 0.14.0 não
+       oferece a forma, então só chega forjada ou por cadastro mudado); a forma de baixa interna inativa recebe venda
+       (o handler aplica a forma do cadastro esteja ativa ou não, como as outras); a marca da baixa interna nos
+       relatórios continua saindo dos pagamentos, sem coluna `vendas.baixa_interna` (a condição é do F3-B52b).
+     Testes: `test/integracao/baixa-interna-eventos.test.ts` (14): a venda completa v3 (lote do FEFO, custo médio,
+     combo, ficha, complemento próprio e pela ficha, casco cobrado como `BAIXA_INTERNA`; o vazio trazido e o emprestado
+     forjados com o tipo próprio) e o cancelamento pelo caixa e pelo ERP ao custo da saída, mesmo com o custo médio
+     mudado depois; a troca de uma baixa interna (a água volta ao custo da saída, o limão da ficha não) seguida do
+     cancelamento, que estorna só o resto; a mistura e a forma divergente nos dois sentidos (um alerta só no reenvio e no evento novo, sem
+     vendedor, no painel e no detalhe, fechado pelo cancelamento do caixa, do ERP e pelo "Ciente"); a v1 e a v2 iguais a
+     hoje e a misturada da v2 com alerta; o "Aplicar com novo número" da v2 e da v3; o tipo de forma usada recusado e o
+     da forma nunca usada mudando; a corrida com a primeira venda nas duas ordens; a trava (criar já ativa, em todas e na
+     loja de outro terminal; ativar, ligar "Usa no PDV", acrescentar loja, passar a forma para "todas", mudar o tipo para
+     baixa interna; regravar, desativar; o caixa atualizado libera; o gerente de uma loja só: a forma de todas conta o
+     caixa de fora sem detalhes e a da outra loja é 403); e o `verificarSaldos` idêntico no fim. `baixa-interna.spec.ts`
+     (a classificação) e `cancelamento.spec.ts` (o `BAIXA_INTERNA` entre os estornados sempre).
+
+277. **A busca da venda para a troca marca a baixa interna** (Fase 3, F3-B52; PDV 16.14, 23; SYNC 1.4). O
+     `GET /sync/consultas/vendas/busca` ganha `baixa_interna` (booleano) em cada venda: todos os pagamentos aprovados (ou
+     estornados, na cancelada) com `tipo_forma = 'consumo_interno'` no pagamento **e** no cadastro da forma (a regra do
+     `classificarBaixaInterna`, F3-B51), numa consulta só para as vendas da página. O caixa 0.15.0 recusa a troca dela
+     ("Baixa interna não tem troca; para desfazer, cancele a baixa"); o instalado (0.13.0, 0.14.x) ignora o campo (o
+     `System.Text.Json` não recusa campo desconhecido) e a nuvem continua aplicando a troca que chegar (F3-B51). Sem
+     migração. A ação `consumo_interno` passou de `ACOES_LIBERACAO_FASE3` para `ACOES_LIBERACAO_VENDA` no shared (o
+     campo de `liberacoes[].acao` continua texto livre: nada muda no handler). Teste: `consultas-online-vales.test.ts`
+     (a venda comum com `false`, a baixa com `true`).
+
+278. **A baixa interna fora das vendas no ERP: uma condição só nos relatórios, no Dashboard, na sessão de caixa, na
+     listagem e no cancelamento** (Fase 3, F3-B52b; PDV 16.14; ERP 10.2, 15.4, 14.9, 16 e 6; D102, D235, D236; sem
+     migração; `relatorios/comum-vendas.ts` (`baixaInterna`, `NAO_BAIXA_INTERNA` e o `VENDA_CONTA` com ela),
+     `relatorios/vendas-geral.ts` (o Tipo "Canceladas"), `dashboard/dashboard.controller.ts` (as duas consultas de
+     venda), `vendas/sessoes-caixa.controller.ts` (o resumo da sessão), `vendas/vendas.controller.ts` (a marca, o filtro e
+     os totais da listagem; a marca no detalhe), `vendas/cancelamento-erp.ts` (sem forma de devolução) e
+     `sync/online/vendas-online.ts` (a busca da troca passa a usar a mesma condição); no shared, em `vendas.ts`,
+     `BAIXA_INTERNA_FILTRO_VENDA`, `ROTULOS_BAIXA_INTERNA_FILTRO`, o `baixaInterna` do filtro, da linha, do detalhe e da
+     prévia do cancelamento, o `totais.baixasInternas` da página e o `vendas.baixasInternas`/`totalBaixasInternas` da
+     sessão).
+     - **A condição** (a regra do F3-B51, `classificarBaixaInterna`, agora em SQL): a venda tem um pagamento
+       `consumo_interno` que conta e nenhum que conta fora dela, no pagamento **ou** no cadastro da forma; o pagamento que
+       conta é o aprovado e, na venda cancelada, também o estornado (o cancelamento estorna todos). O pagamento guarda o
+       `tipo_forma` da venda, e o do cadastro não muda depois de usado (D238): o resultado de um período fechado não
+       muda. Sem coluna `vendas.baixa_interna` (Padrões da Fase 3). O conjunto das baixas (`VENDAS_BAIXA_INTERNA`) não
+       cita a venda de fora e tem duas formas: **`baixaInterna(alias)`**, correlata (`exists` pelo
+       `uq_pagamentos_venda_sequencia`), para a marca linha a linha (listagem, detalhe, sessão, cancelamento, busca da
+       troca); e **`NAO_BAIXA_INTERNA`**, para as somas: o conjunto montado **uma vez** por consulta num objeto JSON com os
+       ids (`jsonb_object_agg`, uma subconsulta sem correlação que vira InitPlan) e conferido em cada venda pelo `?`.
+       **Por que assim (a carga):** o `not exists` correlato virou um *Parallel Hash Right Anti Join* que soltava as
+       vendas num processo só, e o `not in` virou um SubPlan com Gather dentro, que tirava o paralelismo da consulta de
+       fora: os dois levaram os Produtos vendidos a 2,8 s e 1,9 s (meta 2 s) e a Curva ABC a 1,05 s (meta 1 s). O
+       InitPlan roda antes do Gather, e as consultas continuam paralelas, no tempo de antes. Um índice parcial em
+       `pagamentos_venda` não resolvia (o Postgres continuava escolhendo os mesmos planos) e pediria migração.
+     - **Onde:** o `VENDA_CONTA` (Vendas geral, Produtos vendidos, Vendas por forma de pagamento, Evolução, Produtos x
+       Clientes e Curva ABC), o `VENDA_CANCELADA` do Vendas geral (a baixa cancelada não aparece nas Canceladas), as duas
+       consultas de venda do Dashboard (por loja, na condição do `left join`, e por dia; a loja inativa só com baixa
+       interna fica fora do "por loja"), o resumo de vendas da sessão (`vendas.quantidade`, `total`, `canceladas` e
+       `totalCanceladas` sem as baixas, como no resumo diário do caixa, F3-B52; `baixasInternas` e `totalBaixasInternas`
+       com as finalizadas, à parte) e a listagem de Vendas (a baixa aparece, com `baixaInterna` em cada linha; o filtro
+       `baixaInterna` = `todas` | `somente` | `sem`; nos totais, `quantidade`, `canceladas` e os valores sem as baixas e
+       `baixasInternas` com as do filtro; o `total` da paginação conta todas as linhas). O relatório Fechamento de caixa
+       não muda (não soma vendas, e a forma não chega à contagem, F3-B52). A venda **misturada** (com forma comum, ou com o
+       tipo do pagamento diferente do cadastro) conta como venda, como a nuvem a aplicou (com o alerta do F3-B51). A
+       **troca** forjada de uma baixa interna continua abatendo a devolução (o dinheiro ou o vale saiu, como na troca de
+       venda já cancelada, decisão 275).
+     - **Detalhe da venda:** `baixaInterna` (a mesma condição) e o motivo, que já vinha em `observacao` (F3-B52).
+     - **Cancelar pelo ERP:** `VendaParaCancelar.baixaInterna`; `valorADevolver` = `"0.00"` e `exigeFormaDevolucao`
+       falso na baixa (nenhum cliente pagou: a forma enviada é ignorada, como na venda paga só com vale); a prévia traz
+       `baixaInterna`; a auditoria diz "Baixa interna … cancelada no ERP, a mercadoria volta ao estoque e não há dinheiro
+       a devolver" e grava `baixa_interna: true`. O estoque volta pelo `ESTORNO_BAIXA_INTERNA` do F3-B51.
+     - **Na nuvem, o `devolvido_em_dinheiro` de um `consumo_interno` cancelado no caixa não é recusado** (fato consumado):
+       aplica como hoje, com o `estorno_venda` em dinheiro na gaveta (D24). Coberto pela integração, sem mudança no
+       handler.
+     - **Busca da venda para a troca** (decisão 277): a consulta própria (`bool_and` sobre os pagamentos aprovados e os
+       estornados, com `excluido_em is null`) passou a usar `baixaInterna`, em que na venda **finalizada** só o
+       aprovado conta. Mudam dois casos da finalizada: com a baixa interna aprovada e um pagamento comum **estornado**,
+       ela passa a sair marcada (antes não saía, e agora o caixa recusa a troca dela); só com o `consumo_interno`
+       estornado, sem nenhum aprovado, deixa de sair marcada (antes saía). Pelo caixa de verdade, nenhum dos dois
+       acontece: o pagamento desfeito durante a venda fica `cancelado`, e o `estornado` só vem do cancelamento da venda
+       (que a torna cancelada). O filtro `excluido_em` também saiu: nenhum código exclui um pagamento de venda (ele vem
+       do evento do caixa), e o `PAGAMENTO_CONTA` dos relatórios também não o filtra.
+     - **Fase 4** (escrita no roadmap, D236): a despesa já quitada pelo custo (PDV 16.14, item 8), gerada também para as
+       baixas gravadas antes dela, a partir do `custo_total` da venda e do `plano_contas_id` da forma, sem as canceladas
+       (a mesma condição).
+     Testes: `test/integracao/relatorios-baixa-interna.test.ts` (11), sobre a massa comum e os dados extras de 25/11
+     (`carregarExtrasBaixaInterna` na `massa-relatorios-vendas.ts`: a venda comum, a baixa interna com o motivo, a baixa
+     cancelada no caixa e a misturada, pelo push real): a marca no detalhe; em cada relatório (Vendas geral com as
+     Canceladas, a forma filtrada e o agrupado por forma; Produtos vendidos com os não vendidos; Vendas por forma de
+     pagamento; Evolução; Produtos x Clientes; Curva ABC), no Dashboard (o mês, o por loja e o por dia), no resumo da
+     sessão e nos totais e no filtro da listagem, a baixa fora, a misturada dentro e o mesmo total (65,00 em 2 vendas), e
+     o 10/11 da massa sem mudança; `baixa-interna-eventos.test.ts` (+2: a prévia do cancelamento pelo ERP sem a forma e
+     sem valor a devolver, o cancelamento sem a forma e a auditoria; o `devolvido_em_dinheiro` forjado aplicado; e, no
+     do `tipo_forma` diferente do cadastro, a marca falsa no detalhe e a prévia que pede a forma de devolução da venda
+     só com `consumo_interno` no pagamento e a forma Dinheiro no cadastro, que trava o lado do cadastro da condição);
+     `consultas-online-vales.test.ts` (os dois casos da busca da troca que mudaram);
+     `cancelamento-erp.spec.ts` (+1); os de antes com os campos novos. **Carga** (`carga:relatorios-vendas`, 1 ano de uma
+     loja, agora com 1 baixa interna em cada 50 vendas, `VENDAS_POR_BAIXA`; PostgreSQL 16 local, pior de 3): todos nas
+     metas — Produtos vendidos 1,00 s e 1,19 s pelo lucro sem os descontos (meta 2 s), Curva ABC 0,47 s (1 s), Vendas por
+     forma de pagamento 0,56 s, Produtos x Clientes 0,50 s, Vendas geral 0,39 s no pior agrupado, os não vendidos
+     0,34 s (eram 45 ms: a conferência da baixa entra na subconsulta de cada produto; dentro da meta de 2 s).
+
+279. **Versão mínima do PDV sem o PR-22 e o aviso do caixa abaixo da versão de um recurso já ligado** (Fase 3, F3-B52c;
+     SYNC 17.3; ERP 12.2, 12.4 e 6; D239; sem migração, sem chave nova, sem a `<Version>` subir;
+     `terminais/versao-minima-pdv.ts` (novo: `marcarVersaoMinima`, `desfazerVersaoMinima`, `contarTerminaisAbaixo`,
+     `versaoMinimaEfetiva`), `cli/pdv-versao.ts` (novo, `pnpm --filter api pdv:versao`), `configuracoes/versao-pdv.ts`
+     (`recursosComTravaPorLoja`, `recursosAcimaDoTerminal`, `terminaisAbaixoDeRecursoLigado`),
+     `terminais/terminais.service.ts`, `dashboard/dashboard.controller.ts`; no shared, `NOME_RECURSO_COM_TRAVA` e
+     `RecursoAcimaDaVersao` em `configuracoes.ts`, o `recursosAcimaDaVersao` do `TerminalResumo` e o
+     `caixasAbaixoDeRecurso` do `Dashboard`; na VPS, o `implantar.sh pdv minima`, README de `infra/producao` › Versão
+     mínima do PDV).
+     - **A mínima:** até aqui nada gravava em `versoes_app_pdv`, então a trava das chaves e da forma só conferia os caixas
+       na hora de ligar o recurso, e um caixa reinstalado depois com um instalador antigo ativava e cobrava outro preço.
+       Agora o dono roda `implantar.sh pdv minima <X.Y.Z>` na VPS, que confere o instalador **publicado** na página de
+       download (o `atual.json`, o arquivo, o `.sha256` e o tamanho conferem entre si; a versão pedida tem de ser a
+       publicada) e chama `node dist/cli/pdv-versao.js minima` pela mesma `tarefa` da API, com o endereço
+       `https://<DOWNLOAD_DOMINIO>/pdv/GenesisPDV-Setup-<X.Y.Z>.exe`, o sha256, o tamanho e a data de publicação. A tarefa
+       grava (ou acerta) a linha `windows_x64`/`estavel` com `versao_minima = true` e a auditoria da plataforma
+       (`pdv_versao_minima_marcada`, com quem rodou, a contagem e se foi forçada). Sem tabela nova: o heartbeat (o aviso
+       no login do caixa abaixo da mínima, `app.versao_minima`, o contrato de sempre) e a ativação (426
+       `PROTOCOLO_NAO_SUPORTADO` com `versao_minima` nos detalhes) já liam a tabela. Recusa, sem mudar nada, enquanto
+       houver terminal ativo (`ativo`/`desativando`, de empresa não cancelada nem excluída) abaixo dela ou sem versão
+       conhecida em **alguma** empresa, pela versão do controle (`terminais_pdv.versao_app`), mostrando só a contagem
+       (a VPS não mostra dado de empresa); `--forcar` marca assim mesmo. `--desfazer` tira a marca da versão (não precisa
+       estar publicada: a volta de um caixa pode já ter trocado a página), e vale a mínima marcada anterior, se houver
+       (`pdv_versao_minima_desfeita`). Sem nenhuma marcada (e com versão publicada no canal, que hoje só a marca cria), o
+       heartbeat e o `/sync/estado` mandam a `VERSAO_MINIMA_NEUTRA` (`"0.0.0"`) em vez do nulo: o PDV instalado (0.13.0,
+       0.14.x e o desta árvore, `ServicoSincronizacaoHttp`) só grava a mínima que não é nula, e com o nulo a versão
+       desfeita ficava gravada no `estado_conexao` do caixa para sempre (o login e a Saúde pedindo a versão retirada, o
+       caso provável da primeira vez, quando ainda não há mínima anterior). A neutra sobrescreve e `VersaoApp.AbaixoDe`
+       dá falso para qualquer versão; a ativação continua lendo só as marcadas; sem nenhuma versão publicada no canal,
+       continua o nulo de sempre. Sem argumentos, mostra a mínima em vigor. Rodar de novo não duplica nem muda a
+       data de publicação. A marca vale para o Windows (a plataforma das lojas) no canal `estavel`; a empresa no canal
+       `beta` (nenhuma hoje) não a lê, e o canal por terminal continua com o PR-22.
+     - **Efeito colateral conferido:** a linha publicada também passa a ser a `versao_disponivel` e o `url_pacote` do
+       heartbeat. O PDV instalado (0.13.0, 0.14.0, 0.14.1) só lê a `versao_minima` (`ServicoSincronizacaoHttp`), e a tela
+       de Terminais só a mínima (`versoesMinimas`): nada muda neles além do aviso.
+     - **O aviso do caixa abaixo da versão de um recurso já ligado:** calculado a cada leitura, sem linha em `alertas`
+       (não há nada a abrir nem fechar: some quando o caixa atualiza ou o recurso é desligado). Os recursos por loja
+       (`recursosComTravaPorLoja`): as chaves com `trava` da `VERSAO_PDV_DA_CHAVE` com o valor efetivo ligado na loja (a
+       da loja, senão a da empresa, senão o padrão, a conta da `conferirTravaVersao`), com o nome de balcão do
+       `NOME_RECURSO_COM_TRAVA` ("Promoções", "Comodato de cascos"; o `configuracoes.spec.ts` confere que toda chave com
+       trava tem o seu), e cada forma de tipo com trava da `VERSAO_PDV_DA_FORMA` ativa, com "Usa no PDV" e vínculo vivo
+       na loja (o de loja nula vale em todas), como "Forma de pagamento <descrição>". Na listagem e no detalhe de
+       Terminais, cada terminal que ainda vende ganha `recursosAcimaDaVersao` (os da loja dele que pedem versão acima da
+       do último heartbeat; o revogado e o que provisiona, vazio). No Dashboard, `caixasAbaixoDeRecurso` (com
+       `terminais.ver`; as lojas do filtro ou as permitidas, com a de treino junto como os PDVs; o total e os 10
+       primeiros), no mesmo cache de 60 s. A trava continua só na hora de ligar; o aviso cobre o caixa ativado depois,
+       com o instalador antigo, antes de a mínima ser marcada.
+     - **Por que derivado e não em `alertas`:** um alerta gravado pediria um trabalho periódico para abrir e fechar (a
+       versão muda no heartbeat; o recurso, em várias telas), e o "Ciente" não faria sentido: o caixa continua cobrando
+       diferente até atualizar.
+     Testes: `versao-minima-pdv.test.ts` (6: a recusa do que não é o instalador publicado no formato; o heartbeat com a
+     mínima nula sem nada publicado; a recusa com caixa ativo abaixo, só com a contagem, e o `--forcar`; a ativação com o
+     instalador antigo recusada com 426 e o novo ativando; o heartbeat do 0.13.0, do 0.14.0 e do 0.14.1 com a mínima no
+     contrato de sempre; a marca repetida, com outra data de publicação, numa linha só e com a data da primeira, e a
+     auditoria; o `--desfazer` devolvendo a mínima anterior e o instalador antigo ativando de novo, com o heartbeat e o
+     `/sync/estado` mandando a neutra quando não sobra nenhuma; o revogado, o da empresa cancelada e o da excluída fora
+     da contagem; o detalhe do terminal (`GET /api/terminais/:id`) com o `recursosAcimaDaVersao`; o aviso: nada ligado, a promoção ligada antes da ativação do caixa antigo, a loja que desliga para si, a
+     "Avarias" oferecida só numa loja, sem "Usa no PDV", o Dashboard filtrado por loja, e o fechamento quando o caixa
+     atualiza, quando o recurso é desligado e no revogado); `configuracoes.spec.ts` (+1); o
+     `testar-implantar-pdv-minima.sh` do `implantar.sh`.
+
+280. **O anúncio da onda R4: a release R4 (PDV 0.15.0)** (Fase 3, F3-B53; SYNC 17.5; plano da Fase 3 › "Anúncio no fim da
+     onda"; D242; README do PDV › decisão 138, do ERP › decisão 126). Sem migração, sem evento novo, sem versão nova de
+     payload e sem mudança de regra: os handlers da onda perdem o `anunciada: false`, e o `GET /sync/estado` passa a dizer
+     `venda.finalizada: [1, 2, 3]`, `vasilhame.movimentado: [1, 2]` e, na v1, `troca.registrada`, `vale.emitido`,
+     `vale.utilizado`, `vale.cancelado` e `pessoa.criada_no_caixa`.
+     - **A v2 do `venda.finalizada` não sai** (D242): o caixa 0.14.0/0.14.1 só abre as telas da R3 com a v2 exata na
+       lista (`RecursoNuvem.OndaR3`); com `[1, 3]` ele perderia complementos, gelada, F8, lote e suspensão e voltaria a
+       gravar a v1. A v1 continua (o 0.13.0 grava a v1). O `contratos-eventos.spec.ts` confere a lista exata, com a v2
+       exigida, e que nenhuma versão aceita ficou com `anunciada: false` no fim da onda (a próxima onda volta a usá-lo
+       enquanto o caixa dela não sai).
+     - **Quem grava o quê.** A 0.15.0 grava a v3 e os tipos novos depois do primeiro handshake com esta API (até lá, a
+       versão do último anúncio guardado, e os recursos da R4 fechados; `AtualizacaoReleaseR4Tests` do PDV); o PDV
+       instalado (0.13.0, 0.14.0, 0.14.1) continua na v1 ou na v2, que a nuvem aplica pelo upcast identidade com as regras
+       da versão de origem (sem empréstimo, sem baixar vale, sem `BAIXA_INTERNA`), e não conhece os tipos novos (o T13: só
+       grava o tipo anunciado que conhece).
+     - **O que muda no ERP no dia do merge:** a forma "vale" entra na devolução do cancelamento pelo ERP (D230:
+       `valeNoErpDisponivel` lê o anúncio) e o vale como pagamento aparece na 0.15.0 com a forma "Vale Compra" ativa e
+       com "usa no PDV" (D225, sem chave nem trava). O resto continua travado: as formas de baixa interna inativas e sem
+       ativar enquanto houver caixa abaixo da 0.15.0 (F3-B51), as chaves de promoções e comodato com a trava dura
+       (F3-B12), e os relatórios com os mesmos números (não há baixa interna ainda). Os caixas instalados não mudam.
+       **A devolução em vale do ERP vale para todas as lojas no dia do merge**, mas o vale só se gasta num caixa 0.15.0
+       (a 0.13.0 e a 0.14.x escondem a forma `vale`): até a loja ter um caixa na 0.15.0, o vale ficaria parado. Sem
+       trava no código (como a D225 no pagamento): o roteiro da R4 (passo 0.1), o `checklist-ligar-fase3.md` (linha 0) e
+       as notas da 0.15.0 mandam usar a devolução em vale só numa loja que já tem caixa na 0.15.0, e o vale escolhido sem
+       querer se cancela em Vendas › Vales (D230) — **padrão até a confirmação do dono, D285**. A alternativa (B) da D285
+       é a regra na API: oferecer e aceitar o vale só com caixa ativo da loja da venda na 0.15.0 (a consulta dos
+       terminais desatualizados por loja, como a trava do F3-B51).
+     - **Ordem de publicação** (SYNC 17.2; D119, D282): o merge implanta esta API pelo vigia e, ao subir a `<Version>`
+       para 0.15.0, o workflow "PDV release" cria o release `pdv-v0.15.0` (20 a 40 minutos depois), que o vigia põe na
+       página fora das 17h à meia-noite. Os caixas só mudam quando o dono instala; pela D241, o release fica como
+       pre-release (marcado pelo dono no site antes da meia-noite, com o merge liberado entre 17h e 22h: um merge mais
+       tarde faz o release nascer já fora da janela, e o vigia pode publicá-lo antes da marca) até o roteiro da Treino ser
+       aprovado (padrão até a confirmação do dono, D284; README do PDV › decisão 138). A Treino só instala a 0.15.0
+       depois do "ok" da implantação desta API (o roteiro da R4 › passos 0.3 e 2).
+     - **Ensaio** (`test/e2e-pdv`): o `servidor.ts` semeia um sétimo caixa e o catálogo da R4 pelas rotas do ERP, antes
+       de qualquer terminal (a trava não tem caixa abaixo para recusar): a lata "CERV R4", `pdv.promocoes` e
+       `pdv.vasilhame_comodato` ligadas na empresa, a forma "Avarias" ativa e o CPF de teste do cliente novo (a chave
+       `r4` do `estado.exemplo.json`, que as tags antigas ignoram). O "leve 3 pague 2" ativo da lata o próprio ensaio
+       cria pelo ERP: o e2e das tags 0.14.x confere uma promoção só no espelho (a inativa do `semearFase3`), e o
+       `PontaAPontaTests` desta árvore passou a contar a semeada pelo nome e o vale do ERP pelo caixa 00. O
+       `ReleaseR4E2ETests` do PDV junta promoção, cliente novo, comodato (o empréstimo e a baixa no `F11` › V, a
+       `baixa_comodato` na v2 e o excedente como `entrada` na v1), troca, vale, o crédito de casco em vale (o destino
+       `vale` na v2) e a baixa interna com o cancelamento dela, e confere a nuvem (o líquido do item, o cliente, o saldo
+       de comodato e a volta dele a zero, a troca, o vale zerado, o vale dos cascos, a baixa marcada e cancelada, o
+       estoque de volta, nenhum evento em erro). A trava das chaves fica de fora (o servidor as liga sem terminal): a
+       cobre a integração do F3-B12 (`parametros-pdv.test.ts`). A matriz (`tags-compatibilidade.txt`) ganha a `pdv-v0.14.1`, a última publicada:
+       o 0.13.0, o 0.14.0 e o 0.14.1 vendem contra esta API com a v3 anunciada, as chaves ligadas e a "Avarias" ativa
+       ao lado da "Baixas de utilização em loja" inativa descendo no pull (as duas versões escondem `consumo_interno` e
+       `vale`, e não conhecem as chaves nem o motor de promoções); o 0.14.x continua gravando a v2.
+     Testes: `contratos-eventos.spec.ts` (a lista exata, a v2 exigida e nenhuma versão fora do anúncio),
+     `versoes-eventos.test.ts` (o `/sync/estado` com as listas novas), `venda-eventos.test.ts`, `vales-eventos.test.ts`,
+     `trocas-eventos.test.ts`, `pessoa-caixa-eventos.test.ts`, `comodato-eventos.test.ts`, `vasilhame-vale-eventos.test.ts`,
+     `cancelamento-vasilhame-eventos.test.ts` (o catálogo de cada tipo anunciado), `cancelamento-erp.test.ts` (a prévia
+     com o vale) e `vales-erp.test.ts` (o vale do ERP contra o anúncio real, e o portão sem a v3, desligando-a só nesse
+     teste).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

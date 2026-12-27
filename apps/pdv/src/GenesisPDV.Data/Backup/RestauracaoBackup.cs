@@ -96,7 +96,12 @@ public sealed class RestauracaoBackup(FabricaPdvDb fabrica, CaminhosPdv caminhos
         }
     }
 
-    public async Task<ResultadoRestauracao> RestaurarAsync(string arquivo, Guid? usuarioId, Guid? autorizadoPorId, CancellationToken ct = default)
+    /// <param name="voltaDeVersao">
+    /// A volta à versão anterior (F3-B52c; D240): a mesma restauração, marcada na auditoria (<c>volta_de_versao</c>); quem
+    /// chama fecha o programa em vez de reabrir.
+    /// </param>
+    public async Task<ResultadoRestauracao> RestaurarAsync(
+        string arquivo, Guid? usuarioId, Guid? autorizadoPorId, CancellationToken ct = default, bool voltaDeVersao = false)
     {
         var agora = relogio.Agora;
         var temporario = Temporario();
@@ -109,7 +114,7 @@ public sealed class RestauracaoBackup(FabricaPdvDb fabrica, CaminhosPdv caminhos
                 MarcadorEncerramento.Confere(caminhos.PastaDados, arquivo),
                 restaurado.SequenciaEvento,
                 restaurado.UltimoBackupEm);
-            Gravar(temporario, agora, pendente, atual, usuarioId, autorizadoPorId, restaurado.SoOIndiceCorrompido);
+            Gravar(temporario, agora, pendente, atual, usuarioId, autorizadoPorId, restaurado.SoOIndiceCorrompido, voltaDeVersao);
 
             var anterior = await GuardarBancoEmUsoAsync(emUso is not null, ct);
             SqliteConnection.ClearAllPools();
@@ -304,7 +309,8 @@ public sealed class RestauracaoBackup(FabricaPdvDb fabrica, CaminhosPdv caminhos
     /// <paramref name="descartarIndice"/>, a FTS5 corrompida sai e fica a reconstrução pendente (a abertura refaz).
     /// </summary>
     private static void Gravar(
-        string arquivo, DateTimeOffset agora, RestauracaoPendente pendente, BancoLido? emUso, Guid? usuarioId, Guid? autorizadoPorId, bool descartarIndice)
+        string arquivo, DateTimeOffset agora, RestauracaoPendente pendente, BancoLido? emUso, Guid? usuarioId, Guid? autorizadoPorId, bool descartarIndice,
+        bool voltaDeVersao = false)
     {
         using var c = new SqliteConnection(BackupLocal.Conexao(arquivo, SqliteOpenMode.ReadWrite));
         c.Open();
@@ -357,13 +363,15 @@ public sealed class RestauracaoBackup(FabricaPdvDb fabrica, CaminhosPdv caminhos
             ("$agora", DataHoraUtcTexto.Formatar(agora)),
             ("$usuario", usuarioId?.ToString("D")),
             ("$autorizado", autorizadoPorId?.ToString("D")),
-            ("$descricao", $"Backup local restaurado ({pendente.Arquivo}){(pendente.BackupDeSaida ? ", backup de saída conferido" : string.Empty)}"),
+            ("$descricao", $"Backup local restaurado ({pendente.Arquivo}){(pendente.BackupDeSaida ? ", backup de saída conferido" : string.Empty)}" +
+                (voltaDeVersao ? ", volta à versão anterior" : string.Empty)),
             ("$depois", JsonSerializer.Serialize(new Dictionary<string, object?>
             {
                 ["arquivo"] = pendente.Arquivo,
                 ["ultimo_backup_em"] = pendente.UltimoBackupEm is { } u ? DataHoraUtcTexto.Formatar(u) : null,
                 ["sequencia_backup"] = pendente.SequenciaBackup,
                 ["backup_de_saida"] = pendente.BackupDeSaida,
+                ["volta_de_versao"] = voltaDeVersao,
             })));
         tx.Commit();
     }

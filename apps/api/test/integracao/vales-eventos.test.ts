@@ -462,10 +462,10 @@ afterAll(async () => {
 });
 
 describe('vales avulsos pelo push (F3-B41; SYNC 9.17)', () => {
-  it('os vale.* ficam fora de versoes_schema até o F3-B53', () => {
+  it('os vale.* entram em versoes_schema na v1 desde o F3-B53 (release R4)', () => {
     const anunciadas = versoesSchemaAceitas();
     for (const tipo of ['vale.emitido', 'vale.utilizado', 'vale.cancelado']) {
-      expect(anunciadas).not.toHaveProperty(tipo);
+      expect(anunciadas[tipo]).toEqual([1]);
     }
   });
 

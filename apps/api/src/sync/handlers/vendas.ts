@@ -58,8 +58,20 @@
  * `INSERT` sempre que há vendedor válido, **em qualquer versão**: o caixa novo que volta a gravar a v1 (a API deixou de
  * anunciar a v2 entre abrir e finalizar a venda) manda o vendedor e não pode ficar sem comissão para sempre (o item é
  * imutável); a v1 do caixa instalado, também no Reprocessar, tem o vendedor sempre nulo e segue sem comissão, como
- * antes. O vendedor do item é o dele ou, sem ele, o da venda; o item cancelado e a venda paga só com `consumo_interno`
- * (baixa interna) ficam sem comissão. Nunca reescrita.
+ * antes. O vendedor do item é o dele ou, sem ele, o da venda; o item cancelado e a venda de baixa interna ficam sem
+ * comissão. Nunca reescrita.
+ *
+ * Baixa interna (F3-B51; PDV 16.14; MD 7.3; D102, D232, D233; README da API › decisão 276): uma detecção só, em toda
+ * venda e em qualquer versão (`classificarBaixaInterna`, `vendas/baixa-interna.ts`): há pagamento aprovado e **todos**
+ * têm `tipo_forma = 'consumo_interno'` no evento e no cadastro da forma. Ela serve à comissão (sem comissão), ao estoque
+ * e ao alerta. No estoque, só no evento que nasceu na v3 (`versaoOrigem >= 3`, também no Reprocessar): as saídas do
+ * item, do componente do combo, do casco cobrado, do insumo da ficha técnica e do complemento (próprio ou por ficha)
+ * saem como `BAIXA_INTERNA` no lugar de `VENDA_PDV`, `VASILHAME_VENDIDO` e `BAIXA_INSUMO`; os vazios trazidos e os cascos
+ * emprestados (que o caixa não aceita com a forma; se chegarem, aplica) ficam com o tipo próprio. A v1 e a v2 continuam
+ * com os movimentos de sempre. A mistura com forma comum, ou o `tipo_forma` do evento diferente do cadastro, entra como
+ * venda comum (nunca recusa) com o alerta crítico `BAIXA_INTERNA_MISTURADA` (um por venda). O `tipo_forma` lido no
+ * `preparar` é relido depois do `INSERT` dos pagamentos (`conferirTiposFormaInalterados`): mudou no meio (a edição da
+ * forma gravou antes da 7300001 da venda), a transação do evento é refeita.
  *
  * Lote (F3-B20; PDV 10.8, 10.10; MD 3.6.9; D76, D126): o item com o `lote_id` baixa desse lote, se ele é do produto,
  * da variação e do estoque do movimento (ou sem estoque); senão (outro estoque, outro produto) o `lote_id` vira nulo no
@@ -73,6 +85,7 @@
  * `NUMERO_VENDA_DUPLICADO` (13.1; o 23505 de `uq_vendas_numero` é a segunda barreira, `traduzirErroBanco`).
  */
 import {
+  ALERTA_BAIXA_INTERNA_MISTURADA,
   CODIGO_NUMERO_VENDA_IMPLAUSIVEL,
   CODIGO_RENUMERACAO_SEM_NUMERO,
   comissaoPrevista,
@@ -129,6 +142,12 @@ import {
   type DependenciaEvento,
 } from './comum.js';
 import { acertarTrocasDaVenda, type AcertoTrocas } from './trocas-acerto.js';
+import {
+  classificarBaixaInterna,
+  conferirTiposFormaInalterados,
+  lerTiposForma,
+  type BaixaInternaDetectada,
+} from '../../vendas/baixa-interna.js';
 import {
   conferirPagamentosV3,
   lancarValesDaVenda,
@@ -383,6 +402,11 @@ interface VendaPreparada extends DocumentoConferido, IdsDesconhecidos {
    * (minúsculas; nulo = sem o % próprio, vale o do vendedor) e se a venda é de baixa interna (sem comissão).
    */
   comissao: { produtos: Map<string, string | null>; consumoInterno: boolean } | null;
+  /**
+   * F3-B51: a detecção da baixa interna (em toda venda) e o `tipo_forma` do cadastro de cada forma dos pagamentos,
+   * como o `preparar` o leu (relido depois do `INSERT` dos pagamentos, `conferirTiposFormaInalterados`).
+   */
+  baixaInterna: BaixaInternaDetectada & { tiposForma: Map<string, string> };
 }
 
 /** O produto com variações que o caixa vendeu sem a variação (F2-B34; SYNC 15.1): o primeiro item que o mostrou. */
@@ -926,6 +950,12 @@ async function prepararVenda(ctx: ContextoHandler, p: PayloadVendaFinalizadaV2):
     'da venda',
   );
   const estoque = await escolherEstoque(ctx, cadastros);
+  // F3-B51: a detecção da baixa interna roda em toda venda (antes, só com vendedor, dentro do `dadosComissao`).
+  const tiposForma = await lerTiposForma(
+    tx,
+    p.pagamentos_venda.map((pg) => pg.forma_pagamento_id),
+  );
+  const baixaInterna = { ...classificarBaixaInterna(p.pagamentos_venda, tiposForma), tiposForma };
   return {
     ...conferido,
     cadastros,
@@ -935,31 +965,26 @@ async function prepararVenda(ctx: ContextoHandler, p: PayloadVendaFinalizadaV2):
     ...(await idsDesconhecidos(tx, p, conferido)),
     lotesPeloTexto: await lotesPeloTexto(tx, p, estoque.estoqueId),
     // F3-B28: em qualquer versão (a v1 do caixa novo também traz o vendedor; a do instalado, nunca).
-    comissao: conferido.vendedores.size ? await dadosComissao(tx, p) : null,
+    comissao: conferido.vendedores.size
+      ? await dadosComissao(tx, p, baixaInterna.situacao === 'baixa_interna')
+      : null,
+    baixaInterna,
   };
 }
 
 /**
- * O que a comissão prevista lê (F3-B28): o `comissao_pct` dos produtos dos itens e o `tipo_forma` das formas dos
- * pagamentos aprovados. A venda é de baixa interna (sem comissão, MD 3.10.1) quando **todos** os pagamentos aprovados
- * são de forma `consumo_interno`; misturada, é venda comum (padrões da Fase 3). Só lê.
+ * O que a comissão prevista lê (F3-B28): o `comissao_pct` dos produtos dos itens. A venda de baixa interna (a detecção
+ * única do F3-B51, `classificarBaixaInterna`) fica sem comissão (MD 3.10.1; D142: nulos, não 0); a misturada é venda
+ * comum (padrões da Fase 3). Só lê.
  */
 async function dadosComissao(
   tx: DbEmpresa,
   p: PayloadVendaFinalizadaV2,
+  consumoInterno: boolean,
 ): Promise<NonNullable<VendaPreparada['comissao']>> {
   const produtos = [...new Set(p.itens_venda.map((i) => minusculo(i.produto_id)))];
   const { rows } = await tx.execute<{ id: string; comissao_pct: string | null }>(sql`
     select id::text, comissao_pct::text from produtos where id = any(${`{${produtos.join(',')}}`}::uuid[])`);
-  const aprovados = p.pagamentos_venda.filter((pg) => (pg.status ?? 'aprovado') === 'aprovado');
-  const formas = [...new Set(aprovados.map((pg) => minusculo(pg.forma_pagamento_id)))];
-  let consumoInterno = false;
-  if (formas.length) {
-    const { rows: tipos } = await tx.execute<{ id: string; tipo_forma: string }>(sql`
-      select id::text, tipo_forma from formas_pagamento where id = any(${`{${formas.join(',')}}`}::uuid[])`);
-    const tipo = new Map(tipos.map((t) => [t.id, t.tipo_forma]));
-    consumoInterno = formas.every((f) => tipo.get(f) === 'consumo_interno');
-  }
   return { produtos: new Map(rows.map((r) => [r.id, r.comissao_pct])), consumoInterno };
 }
 
@@ -1348,6 +1373,12 @@ function montarMovimentos(
   const { cadastros: cad } = prep;
   const v = p.vendas;
   const finalizada = new Date(v.finalizada_em!);
+  // F3-B51 (D232): na baixa interna que nasceu na v3, as saídas da mercadoria (item, componente do combo, casco cobrado,
+  // insumo da ficha e complemento) saem como `BAIXA_INTERNA`; os vazios e o comodato ficam com o tipo próprio. A v1 e a
+  // v2 continuam como venda, também no Reprocessar.
+  const baixaInterna = ctx.versaoOrigem >= 3 && prep.baixaInterna.situacao === 'baixa_interna';
+  const saida = (tipo: 'VENDA_PDV' | 'VASILHAME_VENDIDO' | 'BAIXA_INSUMO') =>
+    baixaInterna ? 'BAIXA_INTERNA' : tipo;
   const precisaTipo = (id: string | null, nome: string): string => {
     if (!id) throw new Error(`Empresa sem o tipo de estoque ${nome}`);
     return id;
@@ -1375,7 +1406,7 @@ function montarMovimentos(
         produtoId: c.produto_id,
         variacaoId: c.variacao_id ?? null,
         tipoEstoqueId: precisaTipo(cad.tipoEstoquePadraoId, 'padrão'),
-        tipoMovimento: 'BAIXA_INSUMO',
+        tipoMovimento: saida('BAIXA_INSUMO'),
         quantidade: decTexto(dec(c.quantidade).neg(), 3),
         custoReferencia: insumo.precoCusto,
         precoVenda: null,
@@ -1394,7 +1425,7 @@ function montarMovimentos(
       produtoId: item.produto_id,
       variacaoId: item.variacao_id ?? null,
       tipoEstoqueId: precisaTipo(cad.tipoEstoquePadraoId, 'padrão'),
-      tipoMovimento: item.vasilhame_item_origem_id ? 'VASILHAME_VENDIDO' : 'VENDA_PDV',
+      tipoMovimento: saida(item.vasilhame_item_origem_id ? 'VASILHAME_VENDIDO' : 'VENDA_PDV'),
       quantidade: decTexto(dec(item.quantidade).neg(), 3),
       custoReferencia: produto.precoCusto,
       precoVenda: item.preco_unitario,
@@ -1420,7 +1451,7 @@ function montarMovimentos(
           produtoId: c.produto_id,
           variacaoId: c.variacao_id ?? null,
           tipoEstoqueId: precisaTipo(cad.tipoEstoquePadraoId, 'padrão'),
-          tipoMovimento: 'BAIXA_INSUMO',
+          tipoMovimento: saida('BAIXA_INSUMO'),
           quantidade: decTexto(dec(c.quantidade).neg(), 3),
           custoReferencia: insumo.precoCusto,
           precoVenda: null,
@@ -1435,7 +1466,7 @@ function montarMovimentos(
         produtoId: baixa.produtoId,
         variacaoId: null,
         tipoEstoqueId: precisaTipo(cad.tipoEstoquePadraoId, 'padrão'),
-        tipoMovimento: 'VENDA_PDV',
+        tipoMovimento: saida('VENDA_PDV'),
         quantidade: decTexto(dec(baixa.quantidade).neg(), 3),
         custoReferencia: vinculado.precoCusto,
         // O preço do complemento está no item (`preco_unitario` + Σ adicionais, PDV 10.2): o movimento não o divide.
@@ -1780,6 +1811,9 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
     ...comissoes[n],
   }));
   await gravarLinhasVenda(tx, { ...linhas, venda: { ...linhas.venda, custoTotal: custo }, itens });
+  // F3-B51 (D238): o `tipo_forma` que classificou a venda (lido no `preparar`, sem trava) relido com a linha da forma
+  // presa pela FK dos pagamentos; mudou no meio, a transação do evento é refeita.
+  await conferirTiposFormaInalterados(tx, prep.baixaInterna.tiposForma);
   // O número que o PDV usou, mesmo na venda renumerada (a faixa da renumeração fica fora de `numeracoes`), salvo o
   // que estava acima da margem do caixa (decisão 212).
   if (!renumeracao || renumeracao.original.avancaNumeracao)
@@ -1912,6 +1946,34 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
   // F3-B14 (padrões da Fase 3): os ids dos itens que a nuvem não conhece não recusam a venda; o ERP é avisado.
   alertasGerados.push(...(await alertarIdsDesconhecidos(ctx, v, prep, 'finalizada')));
 
+  // F3-B51 (D233): a baixa interna misturada com forma comum (ou com o tipo do evento diferente do cadastro) entrou como
+  // venda; o ERP confere e, se for o caso, cancela.
+  if (prep.baixaInterna.situacao === 'misturada') {
+    const novo = await gravarAlerta(tx, {
+      tipo: ALERTA_BAIXA_INTERNA_MISTURADA,
+      severidade: 'critico',
+      titulo: (
+        `Venda ${v.numero_exibicao} do caixa ${caixa}: baixa interna misturada com outra forma; entrou como venda. ` +
+        'Confira e, se for o caso, cancele.'
+      ).slice(0, 150),
+      mensagem:
+        'A venda pagou com uma forma de baixa interna (avaria ou consumo) junto com outra forma, ou com o tipo da forma ' +
+        'diferente do cadastro. Ela foi gravada como venda comum: o estoque saiu como venda e ela conta nos relatórios ' +
+        'de venda. Se era uma baixa interna, cancele a venda e lance a baixa de novo, só com a forma de baixa interna.',
+      lojaId: terminal.lojaId,
+      entidade: 'vendas',
+      registroId: minusculo(v.id),
+      dados: {
+        venda_id: minusculo(v.id),
+        numero_exibicao: v.numero_exibicao,
+        pagamentos: prep.baixaInterna.pagamentos,
+        versao_origem: ctx.versaoOrigem,
+      },
+      chaveDeduplicacao: `baixa_interna_misturada:${minusculo(v.id)}`,
+    });
+    if (novo) alertasGerados.push(ALERTA_BAIXA_INTERNA_MISTURADA);
+  }
+
   // SYNC 9.7 (P6): somas que não fecham não recusam; a venda grava como veio e o ERP é avisado.
   const diferencas = conferirSomasVenda(p);
   if (diferencas.length) {
@@ -1957,6 +2019,7 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
       ...(trocasLigadas ? { trocas_imediatas: trocasLigadas } : {}),
       ...(acerto ? { trocas_acertadas: resumoAcerto(acerto) } : {}),
       estoque_id: prep.estoqueId,
+      ...(prep.baixaInterna.situacao !== 'comum' ? { baixa_interna: prep.baixaInterna.situacao } : {}),
       liberacoes: p.liberacoes,
       ...resultadoRenumeracao(renumeracao),
     },
@@ -2042,15 +2105,16 @@ function dependenciasDaVenda(p: PayloadVendaFinalizadaV2): DependenciaEvento[] {
 export const HANDLERS_VENDA: CatalogoHandlers = {
   'venda.finalizada': {
     /**
-     * v3 (F3-B39; SYNC 17.5): o comodato (`vasilhames[].emprestados > 0`) e (F3-B42) o pagamento em vale que baixa o
-     * vale, a onda da R4. O mesmo schema da v2 (só a semântica muda), **fora** de `versoes_schema` até o F3-B53
-     * (`anunciada: false`): o caixa instalado (0.13.0, 0.14.0, 0.14.1) continua gravando a v1 ou a v2, que chegam aqui
-     * pelo upcast (identidade) e, pela `versaoOrigem` (também no Reprocessar), continuam recusando o empréstimo e sem
-     * baixar vale. A v1 e a v2 continuam anunciadas.
+     * v3 (F3-B39; SYNC 17.5): o comodato (`vasilhames[].emprestados > 0`), (F3-B42) o pagamento em vale que baixa o
+     * vale e (F3-B51) a baixa interna, a onda da R4. O mesmo schema da v2 (só a semântica muda), **anunciada** desde o
+     * F3-B53 (release R4, PDV 0.15.0): a lista fica `[1, 2, 3]`. A v2 **não sai** (D242): o caixa 0.14.0/0.14.1 só abre
+     * as telas da R3 com a v2 na lista (`RecursoNuvem.OndaR3`) e, com `[1, 3]`, voltaria a gravar a v1 sem complemento,
+     * gelada, F8, lote e suspensão. O caixa instalado (0.13.0, 0.14.0, 0.14.1) continua gravando a v1 ou a v2, que
+     * chegam aqui pelo upcast (identidade) e, pela `versaoOrigem` (também no Reprocessar), continuam recusando o
+     * empréstimo, sem baixar vale e sem `BAIXA_INTERNA`.
      */
     3: {
       schema: payloadVendaFinalizadaV3Schema,
-      anunciada: false,
       versoes: {
         1: { schema: payloadVendaFinalizadaSchema, upcast: (p: PayloadVendaFinalizada) => p },
         2: { schema: payloadVendaFinalizadaV2Schema, upcast: (p: PayloadVendaFinalizadaV2) => p },

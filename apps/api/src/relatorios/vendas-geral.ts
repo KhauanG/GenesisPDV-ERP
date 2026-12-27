@@ -6,7 +6,7 @@
  * do grupo com os filtros dele na URL; o "Voltar" do navegador volta ao agrupado).
  *
  * As regras são as comuns (`comum-vendas.ts`, decisão 243): a venda que conta (`VENDA_CONTA`; o Tipo "Canceladas" lista
- * só as canceladas, com os totais delas), o período pelo dia operacional, as lojas permitidas (a de treino fora por
+ * só as canceladas, com os totais delas; a baixa interna, finalizada ou cancelada, fica fora dos dois, F3-B52b), o período pelo dia operacional, as lojas permitidas (a de treino fora por
  * padrão), o caixa com uma loja só e o lucro pelo custo **gravado** (`vendas.custo_total`), só com `vendas.ver_lucro`
  * (sem ela, o custo, o lucro e as porcentagens saem nulos, inclusive do SQL e do arquivo, e ordenar por eles é 403). A
  * venda sem custo gravado fica fora do custo e do lucro (o lucro % e o markup % sobre a mesma base) e é contada em
@@ -72,6 +72,7 @@ import {
   garantirLojasExistem,
   horaDeCorte,
   ITEM_CONTA,
+  NAO_BAIXA_INTERNA,
   ordemDaHora,
   PAGAMENTO_CONTA,
   periodoVendas,
@@ -90,8 +91,11 @@ export type FiltrosVendasGeralPreparados = FiltrosVendasGeral & { corte: string 
 
 type Sessao = Pick<SessaoErp, 'lojas' | 'permissoes'>;
 
-/** A venda cancelada (o Tipo "Canceladas"), com o dia operacional, como a que conta. */
-const VENDA_CANCELADA = sql`(v.status = 'cancelada' and v.dia_operacional is not null)`;
+/**
+ * A venda cancelada (o Tipo "Canceladas"), com o dia operacional, como a que conta: sem a baixa interna cancelada
+ * (F3-B52b), que não foi venda (o pagamento estornado de baixa interna a marca, `baixaInterna`).
+ */
+const VENDA_CANCELADA = sql`(v.status = 'cancelada' and v.dia_operacional is not null and ${NAO_BAIXA_INTERNA})`;
 
 /** A hora local da venda (0–23) no fuso da loja (alias `l`); a cancelada sem finalização usa o início. */
 const HORA_LOCAL = sql`extract(hour from coalesce(v.finalizada_em, v.iniciada_em) at time zone l.fuso_horario)::int`;

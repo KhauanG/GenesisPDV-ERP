@@ -4,6 +4,7 @@
  * mínimo são reais; o financeiro vem com a Fase 4 (zero).
  */
 import { z } from 'zod';
+import type { RecursoAcimaDaVersao } from './configuracoes.js';
 import { FILTROS_TREINO } from './vendas.js';
 
 export const dashboardQuerySchema = z.object({
@@ -51,6 +52,19 @@ export interface AlertaCriticoDashboard {
   /** A venda do `CANCELAMENTO_DE_VENDA_COM_TROCA` (F3-B50; D231): o link leva ao detalhe dela, com o "Ciente". */
   vendaId: string | null;
   criadoEm: string;
+}
+
+/**
+ * Caixa ativo abaixo da versão de um recurso com trava já ligado na loja dele (F3-B52c; D239): as promoções ou o
+ * comodato ligados, ou a forma de baixa interna oferecida no PDV. Ele cobra diferente dos caixas atualizados.
+ */
+export interface CaixaAbaixoDeRecursoDashboard {
+  terminalId: string;
+  lojaNome: string | null;
+  numeroCaixa: number;
+  descricao: string | null;
+  versaoApp: string | null;
+  recursos: RecursoAcimaDaVersao[];
 }
 
 /** Sessão de caixa aberta há mais de `pdv.horas_alerta_sessao` (ERP 14.9: "Alerta no Dashboard"). */
@@ -114,6 +128,11 @@ export interface Dashboard {
    * da mais antiga para a mais nova: `null` sem `fechamentos_caixa.ver`.
    */
   sessoesAntigas: { total: number; recentes: SessaoAntigaDashboard[] } | null;
+  /**
+   * Caixas ativos das lojas filtradas abaixo da versão de um recurso com trava já ligado (F3-B52c; D239), calculado na
+   * hora: some quando o caixa atualiza ou o recurso é desligado. `null` sem `terminais.ver`.
+   */
+  caixasAbaixoDeRecurso: { total: number; recentes: CaixaAbaixoDeRecursoDashboard[] } | null;
   /** `null` sem `estoque_saldos.ver`: produtos abaixo do estoque mínimo nas lojas filtradas (top 10). */
   estoqueBaixo: Array<{
     produtoId: string;

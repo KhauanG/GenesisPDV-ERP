@@ -658,8 +658,8 @@ afterAll(async () => {
 });
 
 describe('troca.registrada com a venda de origem conhecida (F3-B43; SYNC 9.16)', () => {
-  it('fica fora de versoes_schema até o F3-B53', () => {
-    expect(versoesSchemaAceitas()).not.toHaveProperty('troca.registrada');
+  it('entra em versoes_schema na v1 desde o F3-B53 (release R4)', () => {
+    expect(versoesSchemaAceitas()['troca.registrada']).toEqual([1]);
   });
 
   it('vale-troca parcial e o restante em dinheiro: o líquido com o desconto, a entrada ao custo da saída, a devolução parcial e a total; o reenvio sem efeito', async () => {

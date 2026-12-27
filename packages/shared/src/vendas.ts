@@ -108,6 +108,13 @@ export const ROTULOS_STATUS_VENDA: Record<string, string> = {
   cancelada: 'Cancelada',
 };
 export const DEVOLUCOES_FILTRO_VENDA = ['todas', 'nenhuma', 'parcial', 'total'] as const;
+/** O filtro "Baixa interna" da listagem de Vendas (F3-B52b). */
+export const BAIXA_INTERNA_FILTRO_VENDA = ['todas', 'somente', 'sem'] as const;
+export const ROTULOS_BAIXA_INTERNA_FILTRO: Record<(typeof BAIXA_INTERNA_FILTRO_VENDA)[number], string> = {
+  todas: 'Todas',
+  somente: 'Só as baixas internas',
+  sem: 'Sem as baixas internas',
+};
 export const ROTULOS_DEVOLUCAO_VENDA: Record<string, string> = {
   nenhuma: 'Sem devolução',
   parcial: 'Parcial',
@@ -152,6 +159,8 @@ export const filtroVendasSchema = paginacaoQuerySchema.extend({
   pesoDigitado: z
     .preprocess(vazioIndefinido, z.enum(['true', 'false']).default('false'))
     .transform((v) => v === 'true'),
+  /** "Baixa interna" (F3-B52b): todas (padrão), só as baixas internas ou sem elas. */
+  baixaInterna: z.preprocess(vazioIndefinido, z.enum(BAIXA_INTERNA_FILTRO_VENDA).default('todas')),
 });
 export type FiltroVendas = z.infer<typeof filtroVendasSchema>;
 
@@ -180,6 +189,11 @@ export interface VendaResumo {
   operadorNome: string | null;
   /** Vendedor da venda (PDV 15; F3-B28); `null` sem vendedor (a loja não usa, D28) ou anulado pela nuvem. */
   vendedorNome: string | null;
+  /**
+   * Baixa interna (F3-B52b; PDV 16.14): paga só com a forma `consumo_interno` (a avaria ou o consumo lançados no caixa).
+   * Não é venda: a marca na lista e fora dos totais e dos relatórios.
+   */
+  baixaInterna: boolean;
 }
 
 export interface PaginaVendas {
@@ -187,13 +201,18 @@ export interface PaginaVendas {
   total: number;
   pagina: number;
   tamanho: number | 'todos';
-  /** Totais de todas as vendas do filtro (não só da página); as canceladas entram na quantidade e não nos valores. */
+  /**
+   * Totais de todas as vendas do filtro (não só da página); as canceladas entram na quantidade e não nos valores. A
+   * baixa interna (F3-B52b) aparece na lista, mas fica fora da quantidade, das canceladas e dos valores: contada à
+   * parte em `baixasInternas` (finalizadas e canceladas do filtro).
+   */
   totais: {
     quantidade: number;
     canceladas: number;
     totalBruto: string;
     descontos: string;
     totalLiquido: string;
+    baixasInternas: number;
   };
 }
 
@@ -286,7 +305,10 @@ export interface VendaDetalhe {
   acrescimoTotal: string;
   total: string;
   troco: string;
+  /** Na baixa interna (F3-B52), o motivo que o caixa pediu (3 a 255 caracteres). */
   observacao: string | null;
+  /** Baixa interna (F3-B52b; PDV 16.14): a marca e o motivo no detalhe; fora dos totais e dos relatórios. */
+  baixaInterna: boolean;
   relogioConfiavel: boolean;
   canceladaEm: string | null;
   canceladaPorNome: string | null;
@@ -307,7 +329,7 @@ export interface VendaDetalhe {
   trocas: TrocaDetalhe[];
   /**
    * Os alertas da venda com o "Ciente" (F3-B50; D231): o `CANCELAMENTO_DE_VENDA_COM_TROCA` (crítico, a devolução em
-   * dobro), abertos primeiro.
+   * dobro) e o `BAIXA_INTERNA_MISTURADA` (crítico, F3-B51; D233), abertos primeiro.
    */
   alertas: AlertaVendasErp[];
   /** `null` sem `vendas.ver_lucro` (ERP 15.4.2, aba Financeiro: custo, lucro R$ e margem %). */
@@ -423,9 +445,14 @@ export interface PreviaCancelamentoVenda {
   bloqueio: { codigo: BloqueioCancelamentoVenda; mensagem: string } | null;
   /**
    * A venda de caixa fechado com valor a devolver fora do vale pede a forma de devolução (D113, D215): a paga só com
-   * vale não pede, e a mista pede só para o resto (`valorADevolver`).
+   * vale não pede, e a mista pede só para o resto (`valorADevolver`). A baixa interna nunca pede (F3-B52b).
    */
   exigeFormaDevolucao: boolean;
+  /**
+   * A venda é baixa interna (F3-B52b; PDV 16.14): nenhum cliente pagou, então não há dinheiro a devolver
+   * (`valorADevolver` = `"0.00"`) e o modal diz que a mercadoria volta ao estoque.
+   */
+  baixaInterna: boolean;
   formasDevolucao: FormaDevolucaoCancelamento[];
   /**
    * O valor pago em vale que volta ao vale com o cancelamento (F3-B42; D215): os pagamentos em vale da venda que nasceu
@@ -720,8 +747,19 @@ export interface SessaoCaixaDetalhe extends SessaoCaixaResumo {
     sangriaFechamento: string;
   };
   movimentos: MovimentoSessaoDetalhe[];
-  /** Vendas gravadas na sessão: as canceladas entram na quantidade delas, não no total. */
-  vendas: { quantidade: number; total: string; canceladas: number; totalCanceladas: string };
+  /**
+   * Vendas gravadas na sessão: as canceladas entram na quantidade delas, não no total. A baixa interna (F3-B52b; PDV
+   * 16.14), finalizada ou cancelada, fica fora das duas, como no resumo diário do caixa; a finalizada é contada em
+   * `baixasInternas`, com o valor de venda em `totalBaixasInternas` (não é faturamento).
+   */
+  vendas: {
+    quantidade: number;
+    total: string;
+    canceladas: number;
+    totalCanceladas: string;
+    baixasInternas: number;
+    totalBaixasInternas: string;
+  };
   /** A conferência do gerente (F3-B9); `null` enquanto ninguém conferiu. */
   conferencia: ConferenciaCaixaDetalhe | null;
   /**

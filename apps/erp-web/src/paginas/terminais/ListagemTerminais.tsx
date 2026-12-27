@@ -309,6 +309,20 @@ function LinhaTerminal({ t }: { t: TerminalResumo }) {
             </Badge>
           </Tooltip>
         )}
+        {t.recursosAcimaDaVersao.length > 0 && (
+          // F3-B52c (D239): um recurso com trava já ligado na loja que este caixa não entende (cobra diferente).
+          <Tooltip
+            multiline
+            w={320}
+            label={`Ligado na loja e não entendido por este caixa: ${t.recursosAcimaDaVersao
+              .map((r) => `${r.nome} (PDV ${r.versao})`)
+              .join(', ')}. Atualize o PDV deste caixa.`}
+          >
+            <Badge color="orange" size="xs" variant="filled" data-testid={`recursos-acima-${t.id}`}>
+              cobra diferente
+            </Badge>
+          </Tooltip>
+        )}
       </Table.Td>
       <Table.Td>{t.operadorNome ?? '—'}</Table.Td>
     </Table.Tr>

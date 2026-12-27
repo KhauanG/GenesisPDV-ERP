@@ -279,3 +279,102 @@ describe('<FormularioFormaPagamento> – taxa com 3 casas (README do ERP › dec
     expect(alterarFormaPagamentoSchema.parse(put()!.corpo).taxaPct).toBe('2.5000');
   }, 30_000);
 });
+
+describe('<FormularioFormaPagamento> – baixa interna (F3-B51; README do ERP › decisão 123)', () => {
+  const ID = '01928f3a-0000-7000-8000-0000000000f7';
+  const detalheBaixa = (extra: Record<string, unknown>) => ({
+    id: ID,
+    versao: 4,
+    criadoEm: '2026-12-01T12:00:00.000Z',
+    atualizadoEm: '2026-12-01T12:00:00.000Z',
+    atualizadoPorNome: null,
+    descricao: 'Avarias',
+    descricaoFiscal: null,
+    tipoForma: 'consumo_interno',
+    meioPagamentoFiscal: '90',
+    lojaIds: [],
+    taxaPct: '0',
+    parcelaValorMinimo: null,
+    planoContasId: '01928f3a-0000-7000-8000-0000000000c1',
+    senhaLiberacaoDefinida: false,
+    ativa: false,
+    usaPdv: true,
+    lancaQuitada: true,
+    ...extra,
+  });
+  const abrir = (extra: Record<string, unknown>, put?: () => { status: number; corpo: unknown }) => {
+    const { chamadas } = simularApi(
+      ...sessao(['formas_pagamento.ver', 'formas_pagamento.editar']),
+      opcoes,
+      ({ url, metodo }) =>
+        url.pathname !== `/api/formas-pagamento/${ID}`
+          ? undefined
+          : metodo === 'PUT' && put
+            ? put()
+            : { corpo: detalheBaixa(extra) },
+    );
+    renderizarComSessao(<FormularioFormaPagamento />, `/${ID}`, '/:id');
+    return { put: () => chamadas.find((c) => c.metodo === 'PUT') };
+  };
+
+  it('forma já usada em venda: o tipo fica desabilitado, com a explicação', async () => {
+    abrir({ usadaEmVenda: true });
+    const tipo = await screen.findByRole('combobox', { name: /^Tipo da forma/ });
+    await waitFor(() => expect(tipo).toBeDisabled());
+    expect(screen.getByText(/já foi usada em venda: o tipo não muda mais/)).toBeInTheDocument();
+  });
+
+  it('forma nunca usada: o tipo continua editável', async () => {
+    abrir({ usadaEmVenda: false });
+    const tipo = await screen.findByRole('combobox', { name: /^Tipo da forma/ });
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: /^Descrição( \*)?$/ })).toHaveValue('Avarias'),
+    );
+    expect(tipo).not.toBeDisabled();
+    expect(screen.queryByText(/já foi usada em venda/)).not.toBeInTheDocument();
+  });
+
+  it('ativar com caixa antigo na loja: erro no Ativa e a lista dos caixas desatualizados', async () => {
+    const u = userEvent.setup();
+    const { put } = abrir({ usadaEmVenda: false }, () => ({
+      status: 422,
+      corpo: {
+        codigo: 'REGRA_NEGOCIO',
+        mensagem: 'Há caixas com o PDV antigo.',
+        campos: { ativa: ['Só vale no PDV com todos os caixas das lojas dela no PDV 0.15.0 ou mais novo.'] },
+        detalhes: {
+          codigo: 'TERMINAIS_DESATUALIZADOS',
+          chaves: [
+            {
+              chave: 'tipo_forma:consumo_interno',
+              versaoMinima: '0.15.0',
+              trava: true,
+              terminais: [
+                {
+                  id: 't1',
+                  lojaNome: 'Loja 1 - Hermes',
+                  numeroCaixa: 2,
+                  descricao: null,
+                  versaoApp: '0.14.1',
+                },
+              ],
+              outrasLojas: 1,
+            },
+          ],
+        },
+      },
+    }));
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: /^Descrição( \*)?$/ })).toHaveValue('Avarias'),
+    );
+    await u.click(screen.getByRole('switch', { name: 'Ativa' }));
+    await u.click(screen.getByRole('button', { name: /Salvar/ }));
+    await waitFor(() => expect(put()).toBeDefined());
+    expect(put()!.corpo).toMatchObject({ ativa: true, tipoForma: 'consumo_interno' });
+    const aviso = await screen.findByTestId('aviso-caixas-desatualizados');
+    expect(within(aviso).getByText('Loja 1 - Hermes – caixa 02: versão 0.14.1')).toBeInTheDocument();
+    expect(within(aviso).getByText('1 caixa(s) de outras lojas, fora do seu acesso')).toBeInTheDocument();
+    expect(within(aviso).getByText(/no PDV 0\.15\.0 ou mais novo/)).toBeInTheDocument();
+    expect(screen.getByText(/Só vale no PDV com todos os caixas/)).toBeInTheDocument();
+  }, 30_000);
+});

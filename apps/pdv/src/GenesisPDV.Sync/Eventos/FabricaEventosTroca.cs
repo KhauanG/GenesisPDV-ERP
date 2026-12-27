@@ -12,8 +12,8 @@ namespace GenesisPDV.Sync.Eventos;
 /// <see cref="FabricaEventosCaixa"/>: chaves = tabelas, campos = colunas, sem as padrão nem as que só a nuvem preenche
 /// (<c>trocas.codigo</c>, <c>origem</c>, o cancelamento). O vale da troca imediata e do vale-troca sobe <b>dentro</b> do
 /// evento (nunca um <c>vale.emitido</c> à parte), com o <c>conferencia_hash</c> e nunca os 4 dígitos; a devolução em
-/// dinheiro leva a saída <c>devolucao_troca</c> da gaveta. Fora do anúncio da nuvem até o F3-B53
-/// (<c>RecursoNuvem.TrocaR4</c>): o caixa só o gera com o recurso anunciado. O <c>ContratosEventosTests</c> confere o
+/// dinheiro leva a saída <c>devolucao_troca</c> da gaveta. Anunciado em <c>versoes_schema</c> desde o F3-B53 (release R4,
+/// PDV 0.15.0; <c>RecursoNuvem.TrocaR4</c>): o caixa só o gera com o recurso anunciado. O <c>ContratosEventosTests</c> confere o
 /// payload contra as fixtures <c>troca.registrada*.payload.json</c>.
 /// </summary>
 public static class FabricaEventosTroca

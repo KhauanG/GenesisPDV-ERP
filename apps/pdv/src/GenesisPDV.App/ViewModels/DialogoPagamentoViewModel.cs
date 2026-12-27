@@ -145,7 +145,8 @@ public sealed partial class DialogoPagamentoViewModel : DialogoViewModel
 
         FormaSelecionada = linha;
         RotuloValor = linha?.Forma.DaTroco == true ? "Valor recebido (R$)" : "Valor (R$)";
-        ValorRecebido = NumeroBr.Dinheiro(linha?.Forma.SempreZeradoNoPdv == true ? 0m : VendaAtual.Falta);
+        // A baixa interna (F3-B52) vale sempre pelo total, mesmo na forma "Sempre zerado".
+        ValorRecebido = NumeroBr.Dinheiro(linha?.Forma is { SempreZeradoNoPdv: true, Fluxo: not FluxoPagamento.BaixaInterna } ? 0m : VendaAtual.Falta);
         _valorDigitado = false;
         PreverTroco();
         if (Formas.Count == 0 && !VendaAtual.Quitada)
@@ -206,6 +207,13 @@ public sealed partial class DialogoPagamentoViewModel : DialogoViewModel
                                             + "confira o valor e confirme de novo.");
         }
 
+        // Com a baixa interna oferecida (F3-B52), o vendedor (no primeiro pagamento que não seja a baixa) e o limite de valor
+        // (em todo pagamento que não seja a baixa) vêm aqui, antes da maquininha.
+        if (await ConferirAntesDoPrimeiroPagamentoAsync(forma))
+        {
+            return;
+        }
+
         var valor = LerDinheiro(ValorRecebido, "Informe o valor, por exemplo 50,00.");
         VendaAtual.PreverPagamento(forma, valor);
         // Antes de cobrar (e da oferta): a forma que exige o cliente seria recusada só depois de o cartão passar.
@@ -245,6 +253,10 @@ public sealed partial class DialogoPagamentoViewModel : DialogoViewModel
                 // O vale (16.11; F3-B46): o código e os 4 dígitos antes de lançar; nunca dá troco.
                 Venda.AbrirDialogo(new DialogoValeViewModel(Venda, this, forma, valor));
                 return;
+            case FluxoPagamento.BaixaInterna:
+                // A baixa interna (16.14; F3-B52): o motivo e, sem a permissão, o supervisor; vale pelo total.
+                Venda.AbrirDialogo(new DialogoBaixaInternaViewModel(Venda, this, forma));
+                return;
             case FluxoPagamento.PixManual:
                 var pix = new DialogoPixViewModel(Venda, this, forma, valor, oferta);
                 await pix.CarregarAsync();
@@ -265,6 +277,65 @@ public sealed partial class DialogoPagamentoViewModel : DialogoViewModel
                 return;
         }
     }
+
+    /// <summary>O vendedor já foi perguntado nesta tela (o Esc segue sem ele): não pergunta de novo a cada Enter.</summary>
+    private bool _vendedorPerguntado;
+
+    /// <summary>
+    /// Com a forma de baixa interna oferecida na loja (F3-B52), o pagamento que não é a baixa confere o que o <c>F10</c>
+    /// deixou de conferir: no primeiro, o vendedor (<c>pdv.solicita_vendedor_finalizacao</c>, com a "Força escolha"); em
+    /// todos, o limite de valor (o supervisor libera; até o total já liberado, nada é pedido de novo). Devolve <c>true</c>
+    /// quando abriu outra tela: a tela de pagamento volta depois, e o Enter lança.
+    /// </summary>
+    private async Task<bool> ConferirAntesDoPrimeiroPagamentoAsync(FormaPagamentoInfo forma)
+    {
+        var servico = Venda.ServicoVenda;
+        if (!await servico.ConfereLimiteNoPagamentoAsync(forma))
+        {
+            return false;
+        }
+
+        if (!_vendedorPerguntado && await servico.ConfereNoPrimeiroPagamentoAsync(forma) && await servico.VendedorNaFinalizacaoAsync())
+        {
+            var configuracao = await servico.ConfiguracaoVendedorAsync();
+            // Com a "Força escolha", pergunta enquanto faltar; sem ela, uma vez (o Esc segue sem vendedor).
+            _vendedorPerguntado = !configuracao.Obrigatorio;
+            await Venda.AbrirDialogoVendedorAsync(new DialogoVendedorViewModel(Venda, configuracao, ModoEscolhaVendedor.Finalizacao, VoltarParaLancar));
+            return true;
+        }
+
+        try
+        {
+            await servico.ConferirLimiteValorAsync();
+        }
+        catch (LimiteValorExigeLiberacaoException e)
+        {
+            Venda.PedirLiberacao(Core.Caixa.PermissoesPdv.ExcederLimiteValor, e.Acao, async concedida =>
+            {
+                await servico.ConferirLimiteValorAsync(concedida);
+                await VoltarParaLancar();
+            }, aoDesistir: () =>
+            {
+                Venda.AbrirDialogo(this);
+                Erro = e.Message;
+                return Task.CompletedTask;
+            });
+            return true;
+        }
+
+        return false;
+
+        Task VoltarParaLancar()
+        {
+            Recarregar();
+            Venda.AbrirDialogo(this);
+            Erro = MensagemConfirmarPagamento;
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>A tela de pagamento de volta depois do vendedor ou do limite (F3-B52): o Enter lança.</summary>
+    public const string MensagemConfirmarPagamento = "Confira a forma e o valor e confirme o pagamento (Enter).";
 
     private static string DescreverForma(FormaPagamentoInfo forma, decimal valor) => $"{forma.Descricao} de R$ {NumeroBr.Dinheiro(valor)}";
 
@@ -709,6 +780,92 @@ public sealed partial class DialogoPixViewModel(
     protected override Task AoCancelarAsync()
     {
         Venda.AbrirDialogo(pagamento);
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>
+/// A baixa interna (avaria, consumo na loja; PDV 16.14; F3-B52): a forma <c>consumo_interno</c> pelo total da venda, sem
+/// troco nem gaveta, com o motivo (3 a 255 caracteres, em <c>vendas.observacao</c>). Quem não tem
+/// <c>pdv.pagamento.consumo_interno</c> pede o supervisor (PIN e motivo da liberação); quem tem lança, mas informa o motivo
+/// da baixa do mesmo jeito. As recusas (desconto ou acréscimo manual, cascos emprestados, trazidos ou descontados) aparecem
+/// ao abrir. Enter lança e finaliza (o comprovante da baixa sai); Esc volta ao pagamento.
+/// </summary>
+public sealed partial class DialogoBaixaInternaViewModel : DialogoViewModel
+{
+    private readonly DialogoPagamentoViewModel _pagamento;
+    private readonly FormaPagamentoInfo _forma;
+
+    public DialogoBaixaInternaViewModel(VendaViewModel venda, DialogoPagamentoViewModel pagamento, FormaPagamentoInfo forma)
+        : base(venda)
+    {
+        _pagamento = pagamento;
+        _forma = forma;
+        Erro = VendaAtual.MotivoBaixaInternaRecusada();
+    }
+
+    private Venda VendaAtual => Venda.ServicoVenda.Atual ?? throw new InvalidOperationException("Sem venda.");
+
+    public override string Titulo => $"Baixa interna · {_forma.Descricao}";
+
+    public string Instrucao =>
+        "A baixa interna tira os itens do estoque pelo custo, sem dinheiro e fora das vendas (não entra no fechamento). " +
+        $"Informe o motivo, de {Core.Vendas.Venda.MotivoBaixaInternaMinimo} a {Core.Vendas.Venda.MotivoBaixaInternaMaximo} caracteres.";
+
+    /// <summary>O valor de venda dos itens (o total), só para conferência: a nuvem dá a saída pelo custo.</summary>
+    public string TotalTexto => $"Valor de venda dos itens: R$ {NumeroBr.Dinheiro(VendaAtual.Falta)}";
+
+    /// <summary>"Liberação do supervisor" quando o operador não tem a permissão (ou a forma pede senha).</summary>
+    public string? AvisoLiberacao => Venda.ServicoVenda.PermissaoParaLancar(_forma) is null ? null : "Pede a liberação do supervisor (PIN).";
+
+    [ObservableProperty]
+    public partial string Motivo { get; set; } = string.Empty;
+
+    protected override Task AoConfirmarAsync()
+    {
+        var motivo = Core.Vendas.Venda.ValidarMotivoBaixaInterna(Motivo);
+        if (VendaAtual.MotivoBaixaInternaRecusada() is { } recusa)
+        {
+            throw new RegraNegocioException(recusa);
+        }
+
+        if (Venda.ServicoVenda.PermissaoParaLancar(_forma) is not { } permissao)
+        {
+            return EfetivarAsync(motivo, null);
+        }
+
+        Venda.PedirLiberacao(permissao, $"Baixa interna ({_forma.Descricao}) de R$ {NumeroBr.Dinheiro(VendaAtual.Falta)}: {motivo}",
+            concedida => EfetivarAsync(motivo, concedida),
+            aoDesistir: () =>
+            {
+                Venda.AbrirDialogo(this);
+                return Task.CompletedTask;
+            });
+        return Task.CompletedTask;
+    }
+
+    private async Task EfetivarAsync(string motivo, LiberacaoConcedida? liberacao)
+    {
+        ResultadoFinalizacao finalizacao;
+        try
+        {
+            finalizacao = await Venda.ServicoVenda.LancarBaixaInternaAsync(_forma, motivo, liberacao);
+        }
+        catch (RegraNegocioException e) when (VendaAtual.Quitada)
+        {
+            // A baixa entrou e só a finalização foi recusada: a tela de pagamento, com o motivo (o Del tira a baixa).
+            _pagamento.Recarregar();
+            Venda.AbrirDialogo(_pagamento);
+            _pagamento.Erro = e.Message;
+            return;
+        }
+
+        Venda.VendaFinalizada(finalizacao);
+    }
+
+    protected override Task AoCancelarAsync()
+    {
+        Venda.AbrirDialogo(_pagamento);
         return Task.CompletedTask;
     }
 }

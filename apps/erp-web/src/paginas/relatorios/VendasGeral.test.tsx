@@ -10,6 +10,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderizarComSessao, rotasSessao, simularApi } from '../../teste/utilidades';
 import { notaVendasGeral, VendasGeral } from './VendasGeral';
+import { NOTA_BAIXA_INTERNA } from './filtrosVendas';
 
 // Data fixa: o "hoje" do dia operacional dos padrões.
 vi.mock('../vendas/comum', async (original) => ({
@@ -298,6 +299,8 @@ describe('<VendasGeral> (ERP 16.15; REL-B2)', () => {
     expect(rodape.textContent).toContain('R$ 27,00');
     expect(screen.getByTestId('nota-relatorio').textContent).toContain('Só as vendas finalizadas');
     expect(screen.getByTestId('nota-relatorio').textContent).toContain('entram no card "Devolvido"');
+    // F3-B52b: a baixa interna (finalizada, com o pagamento aprovado) não é venda e fica fora.
+    expect(screen.getByTestId('nota-relatorio').textContent).toContain(NOTA_BAIXA_INTERNA);
   });
 
   it('sem vendas.ver_lucro: sem custo, lucro, markup; sem vendas.ver: o número sem link', async () => {
@@ -433,6 +436,7 @@ describe('<VendasGeral> (ERP 16.15; REL-B2)', () => {
     expect(nota).toContain('Só as vendas canceladas');
     expect(nota).toContain('data e o motivo do cancelamento');
     expect(nota).not.toContain('Só as vendas finalizadas');
+    expect(nota).toContain('A baixa interna cancelada (a avaria ou o consumo lançados no caixa');
     // Sem o devolvido nas canceladas (F3-B50A).
     expect(cardsNaTela().map((c) => c[0])).not.toContain('Devolvido');
   });

@@ -9,6 +9,7 @@
   <UserControl.KeyBindings>
     <KeyBinding Gesture="Enter" Command="{Binding AvancarCommand}" />
     <KeyBinding Gesture="Escape" Command="{Binding VoltarCommand}" />
+    <KeyBinding Gesture="F2" Command="{Binding VoltarVersaoCommand}" />
     <KeyBinding Gesture="Up" Command="{Binding MoverCommand}" CommandParameter="-1" />
     <KeyBinding Gesture="Down" Command="{Binding MoverCommand}" CommandParameter="1" />
   </UserControl.KeyBindings>
@@ -30,6 +31,8 @@
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>
+          <TextBlock x:Name="TextoVoltarVersao" Classes="rotulo" TextWrapping="Wrap" IsVisible="{Binding PodeVoltarVersao}"
+                     Text="F2: Voltar à versão anterior (restaura esta cópia de antes da atualização e fecha o programa, para instalar a versão anterior; só com a fila de envio vazia ou com o suporte)" />
         </StackPanel>
         <StackPanel Spacing="8" IsVisible="{Binding Liberando}">
           <TextBlock Text="Liberação: usuário e PIN de quem tem a permissão de configurar o terminal" Classes="rotulo" />
@@ -48,7 +51,7 @@
       </StackPanel>
     </Border>
     <Border Grid.Row="2" Classes="barra" Padding="20,8">
-      <TextBlock Classes="secundario" Text="{Binding Rodape}" />
+      <TextBlock x:Name="TextoRodapeRestauracao" Classes="secundario" Text="{Binding Rodape}" />
     </Border>
   </Grid>
 </UserControl>

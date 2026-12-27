@@ -440,8 +440,8 @@ afterAll(async () => {
 });
 
 describe('catálogo (T13)', () => {
-  it('anuncia venda.finalizada v1 e, desde a release R3 (F3-B30), a v2 em versoes_schema', () => {
-    expect(versoesSchemaAceitas()).toMatchObject({ 'venda.finalizada': [1, 2] });
+  it('anuncia venda.finalizada v1, a v2 desde a release R3 (F3-B30) e a v3 desde a R4 (F3-B53) em versoes_schema', () => {
+    expect(versoesSchemaAceitas()).toMatchObject({ 'venda.finalizada': [1, 2, 3] });
   });
 });
 
@@ -2592,8 +2592,8 @@ describe('complementos na nuvem: baixa e custo (F3-B14; MD 3.6.8, 3.11.3; D43)',
     expect(contagem).toEqual({ n: 4 });
   });
 
-  it('o PDV instalado (v1): os complementos gravam como antes, sem baixa nem custo; a v1 continua anunciada com a v2', async () => {
-    expect(versoesSchemaAceitas()['venda.finalizada']).toEqual([1, 2]);
+  it('o PDV instalado (v1): os complementos gravam como antes, sem baixa nem custo; a v1 continua anunciada com a v2 e a v3', async () => {
+    expect(versoesSchemaAceitas()['venda.finalizada']).toEqual([1, 2, 3]);
     const k = await porcaoComMolhos('B14C');
     const v = venda(p, [{ produto: k.porcao, quantidade: '2.000', preco: '30.0000' }]);
     const molhos = [complemento(v, 0, k.opCheddar, 'Cheddar', '1.000')].map(

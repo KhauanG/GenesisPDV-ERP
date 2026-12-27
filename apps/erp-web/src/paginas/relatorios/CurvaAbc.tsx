@@ -29,7 +29,7 @@ import {
 import { SeletorProduto } from '../../componentes/seletores';
 import { formatarInteiro } from '../../util/formato';
 import { reais } from '../vendas/comum';
-import { colunasLucro, useFiltrosVendas } from './filtrosVendas';
+import { colunasLucro, NOTA_BAIXA_INTERNA, useFiltrosVendas } from './filtrosVendas';
 
 export const ROTA_CURVA_ABC = '/relatorios/curva-abc';
 
@@ -82,6 +82,7 @@ export function notaCurvaAbc(extra: ExtraCurvaAbc): string {
       `B: até ${corteB}%; C: o resto. O produto que passa do corte fica na classe de cima, e o empate vai pelo código.`,
     'Só as vendas finalizadas, pelo dia operacional; o combo aparece pelos produtos de dentro dele, e o faturamento é ' +
       'o valor com os descontos (e os acréscimos) rateados nos itens.',
+    NOTA_BAIXA_INTERNA,
     // F3-B50A (D221): a devolução abate no dia operacional da troca.
     'As trocas do período (pelo dia operacional da troca) abatem a quantidade, o faturamento e o lucro de cada ' +
       'produto; a coluna "Devolvido" mostra o valor que voltou. O produto devolvido sem venda no período fica com ' +

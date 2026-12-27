@@ -4,10 +4,12 @@ import {
   criarFormaPagamentoSchema,
   filtroFormasPagamentoSchema,
   limiteDeslocamento,
+  MENSAGEM_TIPO_FORMA_USADA,
   type FormaPagamentoDetalhe,
   type FormaPagamentoResumo,
   type OpcoesFormaPagamento,
   type Pagina,
+  type TipoFormaPagamento,
 } from '@genesis/shared';
 import { and, asc, count, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
@@ -16,6 +18,7 @@ import type { SessaoErp } from '../auth/auth.service.js';
 import { Permissao } from '../autorizacao/decorators.js';
 import { garantirLoja, lojaPermitida } from '../autorizacao/lojas.js';
 import { conflitoVersao, contem, garantirSemConflito, metadados, ordemDaQuery } from '../comum/cadastro.js';
+import { conferirTravaVersaoForma } from '../configuracoes/versao-pdv.js';
 import { ErroApi } from '../comum/erros.js';
 import { origemDaRequisicao, Req, Sessao, type RequisicaoGenesis } from '../comum/requisicao.js';
 import { SERVICOS } from '../comum/tokens-nest.js';
@@ -81,7 +84,21 @@ const lojasDaForma = sql<FormaPagamentoResumo['lojas']>`coalesce((
     from formas_pagamento_lojas fl join lojas l on l.id = fl.loja_id
    where fl.forma_pagamento_id = ${idDaForma} and fl.excluido_em is null), '[]'::json)`;
 
-/** Formas de pagamento (ERP 10.2; MD 3.10.1), com todas as flags do MVP e a senha de liberação (argon2id). */
+/**
+ * A forma já foi usada em algum pagamento de venda (F3-B51; D238), pelo `ix_pagamentos_venda_forma_pagamento_id`: o
+ * `tipo_forma` dela não muda mais (a comissão, o tipo do movimento de estoque e os relatórios leem o tipo do cadastro).
+ */
+async function formaUsadaEmVenda(db: DbEmpresa, formaId: string): Promise<boolean> {
+  const { rows } = await db.execute<{ usada: boolean }>(sql`
+    select exists (select 1 from pagamentos_venda where forma_pagamento_id = ${formaId}) as usada`);
+  return rows[0]?.usada ?? false;
+}
+
+/**
+ * Formas de pagamento (ERP 10.2; MD 3.10.1), com todas as flags do MVP e a senha de liberação (argon2id). Desde o
+ * F3-B51: o `tipo_forma` de forma já usada em venda não muda (D238) e a forma de baixa interna só passa a valer no PDV
+ * com os caixas das lojas dela na R4 (`conferirTravaVersaoForma`, D237).
+ */
 @Controller('formas-pagamento')
 export class FormasPagamentoController {
   constructor(@Inject(SERVICOS) private readonly s: Servicos) {}
@@ -216,6 +233,8 @@ export class FormasPagamentoController {
     const id = await this.s.tenancy.cx().transacao(
       async (tx) => {
         await validarReferencias(tx, dados, lojaIds, null);
+        // F3-B51 (D237): a forma nova já oferecida no PDV passa pela trava por versão.
+        await conferirTravaVersaoForma(tx, sessao, null, { ...dados, lojaIds });
         const [f] = await tx
           .insert(formasPagamento)
           .values({
@@ -272,6 +291,24 @@ export class FormasPagamentoController {
     await this.s.tenancy.cx().transacao(
       async (tx) => {
         const { forma: antes, lojaIds: lojasAntes } = await conferir(tx, true);
+        // F3-B51 (D238): com a linha da forma travada (`for update`), que espera a venda que acabou de usá-la (a FK dos
+        // pagamentos segura a linha com `for key share`), o tipo de forma já usada em venda não muda. A venda que
+        // classificou com o tipo de antes e grava depois desta edição relê o cadastro e refaz a transação dela.
+        if (dados.tipoForma !== antes.tipoForma && (await formaUsadaEmVenda(tx, id)))
+          throw new ErroApi('VALIDACAO', 'Verifique os campos destacados.', {
+            campos: { tipoForma: [MENSAGEM_TIPO_FORMA_USADA] },
+          });
+        await conferirTravaVersaoForma(
+          tx,
+          sessao,
+          {
+            tipoForma: antes.tipoForma as TipoFormaPagamento,
+            ativa: antes.ativa,
+            usaPdv: antes.usaPdv,
+            lojaIds: lojasAntes,
+          },
+          { ...dados, lojaIds },
+        );
         const [depois] = await tx
           .update(formasPagamento)
           .set({
@@ -513,5 +550,6 @@ async function detalhe(db: DbEmpresa, id: string, sessao: SessaoErp): Promise<Fo
     >),
     lojaIds,
     senhaLiberacaoDefinida: senhaLiberacaoHash !== null,
+    usadaEmVenda: await formaUsadaEmVenda(db, id),
   };
 }

@@ -2414,7 +2414,7 @@ são selecionáveis).
   (padrão 0: crediário só depois de aprovado no ERP; sincronizacao.md 9.18). Pessoa já existente na nuvem com
   `limite_compras` nulo usa o fallback geral `financeiro.limite_credito_padrao`.
 - **Implementado no F3-B38** (README do PDV › decisão 129): o `Ins` só abre com o tipo no `versoes_schema` do último
-  handshake (`RecursoDisponivel`, fora do anúncio até o F3-B53); sem a permissão, o supervisor libera; o documento já
+  handshake (`RecursoDisponivel`, anunciado desde o F3-B53, a release R4); sem a permissão, o supervisor libera; o documento já
   cadastrado (espelho ou `pessoas_locais`) não duplica: o diálogo mostra o achado e o `Enter` o usa (o inativo não: o
   aviso manda reativar pelo ERP ou usar só o CPF na nota); a busca do F5 dá um resultado por cliente (a local até a
   pessoa final chegar ao espelho; depois de chegar, não volta mais, mesmo que a pessoa seja purgada ou excluída, e os
@@ -2806,41 +2806,54 @@ quiser registrar no caixa usa o Acerto de saída no ERP (ERP 13.5).
 1. **Seleção da forma**: na tela de pagamento (16.1), a forma aparece na lista como as demais (ativa, uso PDV, da loja
    ou sem loja). O valor é sempre o **total da venda** (não editável): a baixa é integral. Com desconto ou acréscimo
    **manual** na venda, a forma é recusada ("Remova o desconto (ou o acréscimo) para lançar a baixa interna"); a promoção
-   automática é aceita e não muda o preço (D234). Com casco emprestado, vazio trazido ou crédito de casco, também é recusada (é
-   operação com cliente; D232). A forma só aparece com o `venda.finalizada` v3 anunciado (SYNC 17.5).
-2. **Sem mistura**: só é aceita se não houver outro pagamento lançado ("Baixa interna não pode ser combinada com outra
-   forma: remova os pagamentos lançados"); lançada a baixa, nenhuma outra forma é aceita na venda. Pagamento eletrônico
+   automática é aceita e não muda o preço (D234). O preço do item abaixado à mão (Ctrl+F6, ou o preço digitado abaixo da
+   tabela) conta como desconto manual e também é recusado ("Volte o preço de tabela do item (Ctrl+F6) para lançar a baixa
+   interna: o preço abaixado à mão conta como desconto."); o preço acima da tabela é aceito. Com casco emprestado, vazio
+   trazido ou crédito de casco, também é recusada (é operação com cliente; D232). A forma só aparece com o `venda.finalizada` v3 anunciado (SYNC 17.5).
+2. **Sem mistura**: só é aceita se não houver outro pagamento lançado ("A baixa interna não se mistura com outra forma:
+   ela vale sozinha pelo total. Remova o pagamento lançado (Del) antes."); lançada a baixa, nenhuma outra forma é aceita
+   na venda (a mesma mensagem). Pagamento eletrônico
    aprovado (TEF, PIX dinâmico) precisa ser estornado antes (16.1).
 3. **Liberação**: exige `pdv.pagamento.consumo_interno` (liberação de supervisor, 31.3), registrada em auditoria (32.1).
-   Quem tem a permissão lança sem supervisor, com o motivo do mesmo jeito. A baixa não pede vendedor (15) nem passa pelo limite
-   de valor da venda (29.3): com a forma oferecida na loja, essas duas perguntas saem do `F10` e vão para o primeiro pagamento
-   comum.
+   Quem tem a permissão lança sem supervisor, com o motivo do mesmo jeito. A linha de `liberacoes` é `consumo_interno` quando
+   faltou a permissão ao operador; na forma com "exige supervisor" ou senha lançada por quem tem a permissão, a liberação é só
+   da forma (linha `forma_pagamento`, 16.2). A baixa não pede vendedor (15) nem passa pelo limite de valor da venda (29.3):
+   com a forma oferecida na loja, o vendedor sai do `F10` e vai para o primeiro pagamento comum, e o limite é conferido em
+   todo pagamento comum (e de novo no `F10` da venda que já tem um, depois do Esc).
 4. **Motivo obrigatório** (3–255 caracteres, ex.: "Garrafa quebrada na reposição", "Consumo da equipe"), gravado em
-   `vendas.observacao` e na auditoria da liberação.
+   `vendas.observacao` e, quando há liberação, na descrição e no `depois` (`motivo_baixa`) da auditoria `liberacao`; o
+   motivo da auditoria e da linha de `liberacoes` é o que o supervisor digitou. Quem tem a permissão lança sem auditoria de
+   liberação: o motivo fica só em `vendas.observacao`.
 5. **Sem troco, sem gaveta, sem pessoa**: a forma tem `permite_troco`, `abrir_gaveta` e `exige_pessoa` desligados
    (`ck_formas_pagamento_consumo_interno`); o PDV não pergunta CPF na nota e não abre a gaveta. Nada entra no dinheiro
    da gaveta (20.4). A forma não aparece na contagem do fechamento (21.2), nem com zero; no resumo diário (21.6) tem linha
-   própria, fora do total.
+   própria, fora do total, e a baixa cancelada não entra nas canceladas.
 6. **Finalização**: `status_fiscal = 'nao_aplicavel'` **também em loja NFC-e** (exceção (c) do modelo 3.6.3; 17.2), sem
    número de NFC-e reservado; `meio_pagamento_fiscal` 90 só porque a coluna é obrigatória. Funciona offline.
-7. **Comprovante não fiscal** (1 via): "BAIXA INTERNA — NÃO É DOCUMENTO FISCAL", itens, quantidades, motivo, operador,
-   supervisor que liberou, data/hora.
+7. **Comprovante não fiscal** (1 via): "BAIXA INTERNA — NÃO É DOCUMENTO FISCAL" (impresso com hífen: a página 860 da
+   impressora não tem o travessão), itens, quantidades, motivo, operador, supervisor que liberou (ou o operador com a
+   permissão), data/hora; sem preço, sem cliente/CPF (F3-B52; README do PDV › decisão 136).
 8. **Sincronização**: sobe no `venda.finalizada` como qualquer venda. A nuvem identifica a forma `consumo_interno` e,
    no lugar de `VENDA_PDV`, `VASILHAME_VENDIDO` e `BAIXA_INSUMO` (item, componente, casco cobrado, insumo e complemento) e da conta a receber, grava a saída de estoque com o tipo de movimento **`BAIXA_INTERNA`**
    no estoque vinculado e uma **despesa já quitada** pelo **custo** dos itens no plano de contas da forma
    (`plano_contas_id`; a despesa é da Fase 4, que a gera também para as baixas já gravadas, D236); sem comissão
    (`comissao_pct` e `valor_comissao` **nulos**, D142). O registro fica fora dos relatórios de vendas, lucro e
-   Dashboard (ERP 10.2).
+   Dashboard (ERP 10.2; F3-B52b: também do resumo da sessão de caixa, com "Baixas internas: N" à parte, e dos totais
+   da listagem de Vendas, onde aparece marcado e com filtro).
 9. **Cancelamento**: segue o caminho da venda não fiscal (13.3) mesmo em loja NFC-e; a nuvem estorna a saída de estoque
    e a despesa. No caixa, a única opção é "Cancelar a baixa (nada sai da gaveta)" (`credito_cancelado`); no ERP, sem forma de
    devolução.
+10. **Troca**: a venda paga só com a forma de baixa interna não tem troca ("Baixa interna não tem troca; para desfazer,
+   cancele a baixa"): a local pelos pagamentos, a de outro caixa pelo `baixa_interna` da busca online (F3-B52). A nuvem, se
+   a troca chegar assim mesmo, devolve o estoque pela regra do F3-B51.
 
 Critérios de aceite:
 - [ ] (loja NFC-e: Fase 3F) Em loja NFC-e, uma venda paga só com a forma "Avarias" finaliza sem NFC-e (`status_fiscal = 'nao_aplicavel'`),
   com motivo e liberação de supervisor, e o comprovante sai como não fiscal.
-- [ ] Tentar lançar "Avarias" numa venda com dinheiro já lançado (ou o contrário) é recusado.
-- [ ] Após o push, o ERP mostra a saída como `BAIXA_INTERNA` na Movimentação e nada no relatório de vendas nem no
-  Dashboard (Fase 3).
+- [x] Tentar lançar "Avarias" numa venda com dinheiro já lançado (ou o contrário) é recusado (F3-B52; `BaixaInternaTests`).
+- [x] Após o push, o ERP mostra a saída como `BAIXA_INTERNA` na Movimentação (F3-B51) e nada no relatório de vendas nem no
+  Dashboard (F3-B52b: a condição única `baixaInterna` nos relatórios, no Dashboard, no resumo da sessão e nos totais da
+  listagem de Vendas, onde a baixa aparece marcada; `relatorios-baixa-interna.test.ts`).
 - [ ] A despesa aparece quitada pelo custo; nada em contas a receber (Fase 4).
 
 ---
@@ -4817,7 +4830,8 @@ no PIX, a liberação do gerente), p50 0,59 s e p95 1,6 s; outbox vazio 0,5 s de
   existe (falha só no log), numa subpasta com o `terminal_id` (a pasta de rede comum a vários caixas não mistura a
   lista nem a retenção). Retenção: tudo dos últimos 7 dias e o mais novo de cada semana até 4 semanas, nas duas
   pastas, menos o `antes-restauracao` (pode ser a única cópia do que o banco substituído não enviou), que nunca é
-  apagado automaticamente. **Sem cifra até a 1D** (a chave em custódia chega com o SQLCipher). "Restaurar backup": Ctrl+Alt+C no login
+  apagado automaticamente, e o `antes-migracao` mais novo (a volta à versão anterior depois de atualizar bem, 32.6), que
+  fica até a migração seguinte. **Sem cifra até a 1D** (a chave em custódia chega com o SQLCipher). "Restaurar backup": Ctrl+Alt+C no login
   (a configuração do terminal da Fase 1 começa por aqui) com a liberação de `pdv.config.terminal` e a confirmação
   dupla (digitar `RESTAURAR`; com eventos ainda não enviados no banco em uso, a tela mostra quantos e exige
   `RESTAURAR <quantidade>`); ou sozinha, na tela do banco que falhou no `integrity_check` (sem liberação: não há banco
@@ -4879,6 +4893,22 @@ no PIX, a liberação do gerente), p50 0,59 s e p95 1,6 s; outbox vazio 0,5 s de
   login chegam com a atualização automática (PDV-2). Desde a R4 (F3-B52c, D239 e D240), a migração local que falha devolve
   sozinha o banco de antes da atualização e a tela manda reinstalar a versão anterior; a volta depois de atualizar bem é "Voltar
   à versão anterior", no Restaurar backup. A mínima é marcada por `implantar.sh pdv minima` na VPS.
+  - **A tela da falha:** "A atualização do caixa não deu certo", com o banco já devolvido pela cópia `antes-migracao`
+    (temporário conferido pelo `integrity_check`, troca do arquivo sem o `-wal` e o `-shm`), o endereço das versões
+    anteriores e a pasta do log do dia; abrir de novo a versão nova tenta outra vez, com a mesma volta.
+  - **"Voltar à versão anterior":** F2 na cópia "antes de atualizar o banco" do Restaurar backup; a mesma conferência e
+    liberação, a confirmação `VOLTAR` com a fila de envio vazia ou `VOLTAR <n> SUPORTE` com eventos não enviados (só com
+    o suporte), e o programa **fecha** em vez de reabrir. Roteiro: `docs/implantacao/roteiro-volta-versao-pdv.md`.
+    A volta existe enquanto a cópia da última atualização está na pasta de backup: a retenção (32.5) a guarda até a
+    migração seguinte, sem o limite de 7 dias; depois de outra atualização, a volta é para a versão de antes dela. Sem
+    a cópia, só uma versão corrigida por cima.
+  - **A publicação da R4 (PDV 0.15.0; F3-B53, D241, D282, D284):** sem o canal beta por terminal (PR-22), o release
+    que o workflow "PDV release" cria no merge fica marcado como **pre-release** pelo dono (o vigia e a página o
+    ignoram; o merge liberado entre 17h e 22h dá o tempo de marcar antes da meia-noite) até o `docs/implantacao/roteiro-release-r4.md` ser
+    aprovado no caixa da loja Treino; nenhum caixa muda sozinho, e só depois o dono desmarca, atualiza os outros caixas
+    e marca a mínima (`implantar.sh pdv minima 0.15.0`) antes de ligar os recursos. No release de reserva pelo site, o
+    `preparar-release-manual.sh --pre-release` prepara os dois momentos e confere o pre-release (README do PDV ›
+    decisão 138). Padrão até a confirmação do dono (D284).
 
 Critérios de aceite – atualização, backup e recuperação:
 - [ ] A atualização nunca é aplicada com venda em andamento ou caixa aberto sem confirmação.

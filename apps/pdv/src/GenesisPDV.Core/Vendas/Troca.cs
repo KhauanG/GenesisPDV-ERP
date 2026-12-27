@@ -53,6 +53,10 @@ public sealed record ItemOrigemTroca(
 /// <param name="DataVenda">O dia da venda no fuso da empresa (o prazo é "data da venda + dias").</param>
 /// <param name="Cancelada">Cancelada (no caixa ou no ERP, F3-B29): não se troca.</param>
 /// <param name="DoCaixa">A venda é deste caixa (antes de trocar, a consulta do estado na nuvem, D222).</param>
+/// <param name="BaixaInterna">
+/// A venda é uma baixa interna (paga só com a forma <c>consumo_interno</c>, PDV 16.14; F3-B52): não tem troca, porque o
+/// vale ou o dinheiro sairiam por um item que ninguém pagou. Para desfazer, cancela-se a baixa.
+/// </param>
 public sealed record VendaOrigemTroca(
     Guid VendaId,
     long Numero,
@@ -61,7 +65,8 @@ public sealed record VendaOrigemTroca(
     Guid? ClienteId,
     bool Cancelada,
     bool DoCaixa,
-    IReadOnlyList<ItemOrigemTroca> Itens);
+    IReadOnlyList<ItemOrigemTroca> Itens,
+    bool BaixaInterna = false);
 
 /// <summary>Um item escolhido para devolver (da venda de origem ou, sem ela, informado pelo operador).</summary>
 /// <param name="Origem">A linha da venda de origem; nula na troca sem venda de origem (D92).</param>
@@ -98,6 +103,7 @@ public enum RecusaTroca
     DinheiroSemOrigem,
     MotivoObrigatorio,
     ClienteObrigatorio,
+    BaixaInterna,
 }
 
 /// <summary>
@@ -202,6 +208,11 @@ public static class RegrasTroca
         if (venda is { Cancelada: true })
         {
             return RecusaTroca.VendaCancelada;
+        }
+
+        if (venda is { BaixaInterna: true })
+        {
+            return RecusaTroca.BaixaInterna;
         }
 
         if (string.IsNullOrWhiteSpace(motivo))
@@ -316,6 +327,9 @@ public static class RegrasTroca
         return true;
     }
 
+    /// <summary>A recusa da troca de uma baixa interna (F3-B52), também na busca da venda.</summary>
+    public const string MensagemBaixaInterna = "Baixa interna não tem troca; para desfazer, cancele a baixa.";
+
     /// <summary>A mensagem da recusa para a tela (PDV 23).</summary>
     public static string Mensagem(RecusaTroca recusa) => recusa switch
     {
@@ -329,6 +343,7 @@ public static class RegrasTroca
         RecusaTroca.AcimaDoPrecoAtual => "Sem a venda de origem, o valor não passa do preço de venda atual.",
         RecusaTroca.DinheiroSemOrigem => "Sem a venda de origem, a troca é só em vale.",
         RecusaTroca.MotivoObrigatorio => "Informe o motivo da troca.",
+        RecusaTroca.BaixaInterna => MensagemBaixaInterna,
         RecusaTroca.ClienteObrigatorio => "Identifique o cliente no campo Cliente da troca (CPF/CNPJ, nome ou código) para emitir este vale.",
         _ => string.Empty,
     };

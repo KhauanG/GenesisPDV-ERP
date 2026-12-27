@@ -15,6 +15,7 @@ import {
   TOLERANCIA_CONFERENCIA_TOTAL_PADRAO,
 } from './conferencia.js';
 import { REGIMES_FISCAIS } from './enums.js';
+import type { TipoFormaPagamento } from './formas-pagamento.js';
 import { CHAVE_ASSINATURA_INVALIDA, MODOS_ASSINATURA_INVALIDA } from './notas-entrada.js';
 import {
   CHAVE_COMPRA_ATUALIZA_PRECO_CUSTO,
@@ -473,6 +474,46 @@ export const VERSAO_PDV_DA_CHAVE: Readonly<Record<string, VersaoPdvDaChave>> = {
   'pdv.orcamento_pdv': aviso(VERSAO_PDV_R5),
   'vendas.solicita_id_orcamento': aviso(VERSAO_PDV_R5),
 };
+
+/**
+ * As formas de pagamento que o PDV instalado não entende, pelo `tipo_forma`, com a versão que as entende (F3-B51; D237).
+ * A baixa interna é uma forma, não uma chave, e a `VERSAO_PDV_DA_CHAVE` não a cobre: o caixa abaixo da R4 lançaria a
+ * forma como um pagamento comum (com gaveta e na contagem do fechamento). Por isso a trava fica na própria forma:
+ * gravar a forma de modo que ela **passe** a ser oferecida no PDV (ativa, "Usa no PDV") numa loja é recusado (422
+ * `TERMINAIS_DESATUALIZADOS`) enquanto houver terminal ativo abaixo da versão nessa loja (forma sem loja = todas).
+ * Desativar, tirar loja e regravar o que já valia sempre pode. A chave da lista (`ChaveComTerminaisDesatualizados.chave`)
+ * é `chaveDaForma(tipo)`.
+ */
+export const VERSAO_PDV_DA_FORMA: Readonly<Partial<Record<TipoFormaPagamento, VersaoPdvDaChave>>> = {
+  consumo_interno: { versao: VERSAO_PDV_R4, trava: true },
+};
+
+/** A chave que a trava da forma usa na lista de terminais desatualizados (`tipo_forma:consumo_interno`). */
+export const chaveDaForma = (tipo: TipoFormaPagamento): string => `tipo_forma:${tipo}`;
+
+/**
+ * O nome de balcão de cada chave com trava (F3-B52c; D239), para o aviso do caixa abaixo da versão de um recurso já
+ * ligado (ERP › Terminais e Dashboard). O `configuracoes.spec.ts` confere que toda chave com `trava` tem o seu.
+ */
+export const NOME_RECURSO_COM_TRAVA: Readonly<Record<string, string>> = {
+  'pdv.promocoes': 'Promoções',
+  'pdv.vasilhame_comodato': 'Comodato de cascos',
+};
+
+/**
+ * Um recurso com trava **já ligado** que o caixa não entende (F3-B52c; D239): a chave com `trava` ligada na loja do
+ * terminal, ou a forma de tipo com trava (`VERSAO_PDV_DA_FORMA`) oferecida no PDV nessa loja. O terminal ativo abaixo
+ * da `versao` cobra diferente dos caixas novos: o ERP avisa na linha do terminal e no Dashboard. O aviso é calculado a
+ * cada leitura, então some sozinho quando o caixa atualiza ou o recurso é desligado.
+ */
+export interface RecursoAcimaDaVersao {
+  /** A chave (`pdv.promocoes`) ou `forma:<id da forma>`. */
+  recurso: string;
+  /** "Promoções", "Forma de pagamento Avarias". */
+  nome: string;
+  /** A versão do PDV que o recurso pede. */
+  versao: string;
+}
 
 /**
  * A chave tem versão mínima do PDV? Com `Object.hasOwn`, não com `in`: o `in` também enxerga o protótipo do objeto

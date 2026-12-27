@@ -2257,6 +2257,78 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     de origem), `EvolucaoVendas.test.tsx` (as colunas, os totais e os cards), `VendasFormaPagamento.test.tsx` (a nota),
     `Vendas.test.tsx` (o Dashboard com o devolvido) e `Importacao.test.tsx` (o tipo do Dashboard).
 
+123. **Formas de pagamento: o tipo da forma usada e a trava por versão da baixa interna** (Fase 3, F3-B51; ERP 10.2;
+    D237, D238; README da API › decisão 276; sem rota nova). Em `FormasPagamento.tsx`:
+    - **Tipo** desabilitado na forma já usada em venda (`usadaEmVenda` do detalhe), com a explicação
+      (`MENSAGEM_TIPO_FORMA_USADA`: "A forma já foi usada em venda: o tipo não muda mais. Para outro tipo, crie uma forma
+      nova e inative esta."); na forma nova e na nunca usada, o campo segue livre. A API recusa do mesmo jeito (422 no
+      `tipoForma`), e o erro cai no campo pelo `ErroRequisicao` de sempre.
+    - **A trava por versão:** a gravação que passa a oferecer no PDV uma forma de baixa interna numa loja com caixa abaixo
+      da 0.15.0 volta 422 com `detalhes.codigo = 'TERMINAIS_DESATUALIZADOS'`; a tela mostra o erro no campo que a API
+      marcou (Ativa, "Usa no PDV", Tipo ou Lojas) e o aviso laranja **"Caixas com o PDV antigo"**
+      (`AvisoCaixasDesatualizados`, no alto das abas Dados e PDV) com a lista dos caixas (loja, caixa e versão, pelo
+      `descreverTerminal` da tela de Configurações), "N caixa(s) de outras lojas, fora do seu acesso" e o aviso de quem
+      não vê os terminais. Nada se desabilita antes do salvar: a regra é da API (as lojas e os caixas mudam).
+    Testes: `FormasPagamento.test.tsx` (3 novos: o Tipo desabilitado com a explicação na forma usada, livre na nunca
+    usada, e a ativação recusada com o aviso e a lista).
+
+124. **A baixa interna nas Vendas e no Fechamento de caixa** (Fase 3, F3-B52b; ERP 10.2, 15.4, 14.9; PDV 16.14; D235;
+    README da API › decisão 278; sem rota nova). A baixa interna (a avaria ou o consumo lançados no caixa pela forma
+    `consumo_interno`) não é venda: a API a tira dos totais e dos relatórios, e as telas a mostram assim.
+    - **Vendas (lista):** a marca laranja **"Baixa interna"** (`BadgeBaixaInterna`) ao lado da situação; o filtro
+      **"Baixa interna"** (Todas, padrão; "Só as baixas internas"; "Sem as baixas internas"; `baixaInterna` da query); no
+      rodapé, os totais sem as baixas e, quando há alguma no filtro, "Baixas internas: N (fora dos totais)".
+    - **Venda (detalhe):** a marca no título e o aviso "Baixa interna" com o motivo (a observação que o caixa pediu, 3 a
+      255 caracteres, F3-B52), além da Observação de sempre nos Dados gerais.
+    - **Cancelar venda:** com `baixaInterna` na prévia, o texto da devolução vira "Esta é uma baixa interna (avaria ou
+      consumo da loja), não uma venda. A mercadoria volta ao estoque; não há dinheiro a devolver." e a forma de devolução
+      não aparece (a API não a pede: `exigeFormaDevolucao` falso e `valorADevolver` zero).
+    - **Fechamento de caixa (detalhe da sessão):** no bloco Vendas, a linha **"Baixas internas"** com a quantidade e, quando
+      há, o valor a preço de venda "(fora das vendas)": as vendas e as canceladas da sessão já vêm sem as baixas, como no
+      resumo diário do caixa, e a contagem à parte evita que a quantidade do caixa e a do ERP pareçam divergentes.
+    - **Notas dos relatórios de venda** (`nota-relatorio`, ERP 16): a frase comum `NOTA_BAIXA_INTERNA`
+      (`relatorios/filtrosVendas.tsx`: "A baixa interna (a avaria ou o consumo lançados no caixa com a forma de baixa
+      interna) não é venda e fica fora; a venda que mistura essa forma com outra conta.") no Vendas geral (no Tipo
+      "Canceladas", a da baixa cancelada), nos Produtos vendidos (também nos não vendidos), na Evolução, nos Produtos x
+      Clientes e na Curva ABC; no Vendas por forma de pagamento, também que a forma de baixa interna mostra só o que foi
+      pago nela nas vendas misturadas.
+    Testes: `Vendas.test.tsx` (3 novos: a marca, o rodapé e o filtro na lista; a marca, o motivo e o cancelamento sem a
+    forma de devolução; a linha "Baixas internas" no fechamento); a frase nas notas, nos testes de cada relatório.
+
+125. **O caixa abaixo da versão de um recurso já ligado, em Terminais e no Início** (Fase 3, F3-B52c; ERP 12.2, 12.4, 6;
+    D239; README da API › decisão 279; sem rota nova). A API manda, para cada terminal que ainda vende, os recursos com
+    trava já ligados na loja dele que ele não entende (`recursosAcimaDaVersao`: as promoções, o comodato, a forma de
+    baixa interna oferecida no PDV), e o Dashboard os caixas nessa situação (`caixasAbaixoDeRecurso`). É calculado a
+    cada leitura: some quando o caixa atualiza ou o recurso é desligado, sem "Ciente".
+    - **Terminais (lista):** ao lado da versão, a marca laranja **"cobra diferente"**, com a dica "Ligado na loja e não
+      entendido por este caixa: Promoções (PDV 0.15.0), … Atualize o PDV deste caixa." (a vermelha "desatualizado" da
+      versão mínima continua à parte).
+    - **Terminal (detalhe):** no bloco da sincronização, a linha "Cobra diferente" com os recursos e a versão que pedem.
+    - **Início:** o painel **"Caixas com o PDV antigo para o que está ligado (N)"** (com `terminais.ver`), ao lado dos
+      alertas críticos e dos caixas esquecidos abertos, só quando há algum: loja e caixa com o link ao detalhe do
+      terminal, a versão do PDV e os recursos ("Promoções (pede o PDV 0.15.0)").
+    - **A versão mínima** que impede a ativação de um caixa antigo é marcada na VPS (`implantar.sh pdv minima`), não no
+      ERP: a tela 19.5 de versões continua com o PR-22.
+    Testes: `Terminais.test.tsx` (a marca só na linha do terminal com o recurso; a linha "Cobra diferente" do detalhe com
+    o nome e a versão de cada recurso, e escondida sem nenhum); `Importacao.test.tsx` (o painel do
+    Início com o link, a versão e os recursos, e escondido quando não há nenhum).
+
+126. **O ERP com a release R4 do caixa (PDV 0.15.0)** (Fase 3, F3-B53; README da API › decisão 280, do PDV › decisão
+    138; sem código novo no ERP, sem rota nova). A API passa a anunciar a v3 do `venda.finalizada` e os tipos da onda, e
+    o que o ERP já tinha pronto para isso acende sozinho:
+    - **Cancelar venda (modal):** a forma **"Vale"** da devolução da venda de caixa fechado deixa de ficar desabilitada
+      (D230: a prévia a traz em `formasDevolucao` e o resumo do vale com a validade e a exigência do cliente), porque o
+      caixa da 0.15.0 lê o vale do ERP. O resto do modal não muda.
+    - **Formas de pagamento:** "Avarias" e "Baixas de utilização em loja" continuam inativas e a trava por versão
+      continua (F3-B51, decisão 123): o ERP recusa ativá-las numa loja com caixa ativo abaixo da 0.15.0, com a lista
+      dos caixas. As chaves de promoções e comodato, a trava dura de sempre (decisão 97). Os relatórios dão os mesmos
+      números no dia do merge (não há baixa interna ainda).
+    - **Vales, Trocas e o comodato na pessoa** (decisões 121 e 122) passam a receber os dados dos caixas da 0.15.0.
+    - A ordem do que ligar, com a tela de cada recurso, está em `docs/implantacao/checklist-ligar-fase3.md`; o roteiro
+      do dono, em `docs/implantacao/roteiro-release-r4.md`.
+    Testes: os do ERP não mudam (a tela lê o que a API manda: `Vendas.test.tsx` já cobre o vale desabilitado e o
+    habilitado); a prévia com o vale anunciado está no `cancelamento-erp.test.ts` da API.
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

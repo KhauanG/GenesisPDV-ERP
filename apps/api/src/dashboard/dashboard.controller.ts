@@ -25,6 +25,7 @@ import { terminaisPdv } from '../database/controle/schema.js';
 import { Sessao } from '../comum/requisicao.js';
 import { SERVICOS } from '../comum/tokens-nest.js';
 import { validar } from '../comum/zod.js';
+import { terminaisAbaixoDeRecursoLigado } from '../configuracoes/versao-pdv.js';
 import { estoqueVisivel } from '../estoques/permitidos.js';
 import { ncmVigente } from '../produtos/ncm.js';
 import type { Servicos } from '../servicos.js';
@@ -32,7 +33,7 @@ import { terminalDoAlerta } from '../terminais/fila-decisao.js';
 import { ALERTA_EVENTOS_NAO_RESOLVIDOS, ALERTA_FORCA_BRUTA } from '../terminais/revogacao.js';
 import { condicoesLoja, diaOperacionalAtual, lojaVisivel } from '../vendas/consultas.js';
 import { lojaEmissaoDoAlertaSql } from '../vendas/vales-erp.js';
-import { DIA_TROCA, TROCA_CONTA } from '../relatorios/comum-vendas.js';
+import { DIA_TROCA, NAO_BAIXA_INTERNA, TROCA_CONTA } from '../relatorios/comum-vendas.js';
 
 const FUSO = 'America/Sao_Paulo';
 const HORAS_ALERTA_SESSAO = 'pdv.horas_alerta_sessao';
@@ -56,9 +57,10 @@ const TIPOS_ALERTA_PAINEL = [
 ] as const;
 
 /**
- * Os críticos de Vendas no painel (F3-B50; D231): o vale com saldo negativo, o vale cancelado ou vencido usado e a
- * venda já trocada cancelada inteira no caixa, para quem tem `vendas.ver`, com o link ao vale ou à venda (o "Ciente"
- * fica lá). A chave do cache separa quem vê estes dos que veem os dos terminais.
+ * Os críticos de Vendas no painel (F3-B50; D231): o vale com saldo negativo, o vale cancelado ou vencido usado, a
+ * venda já trocada cancelada inteira no caixa e, desde o F3-B51 (D233), a baixa interna misturada com outra forma, para
+ * quem tem `vendas.ver`, com o link ao vale ou à venda (o "Ciente" fica lá). A chave do cache separa quem vê estes dos
+ * que veem os dos terminais.
  */
 const TIPOS_ALERTA_PAINEL_VENDAS: readonly string[] = ALERTAS_PAINEL_VENDAS;
 const TIPOS_ALERTA_PAINEL_TERMINAIS: readonly string[] = TIPOS_ALERTA_PAINEL;
@@ -97,6 +99,17 @@ const diasNoMes = (mes: string) => {
  * `comum-vendas.ts`), na loja da troca, e o líquido = total − devolvido. O ticket médio continua sobre o total cobrado
  * e o gráfico por dia, com o total das vendas. A loja inativa só com troca no mês entra no devolvido do mês, sem linha
  * na tabela por loja (a linha vem das vendas).
+ *
+ * Desde o F3-B52b (README da API › decisão 278), a **baixa interna** (a avaria e o consumo lançados no caixa pela forma
+ * `consumo_interno`, `baixaInterna` do `comum-vendas.ts`) fica fora das duas consultas de venda (por loja e por dia),
+ * como nos relatórios e na listagem de Vendas: uma avaria não muda o total, a quantidade nem o ticket médio. A loja
+ * inativa só com baixa interna fica fora da tabela por loja.
+ *
+ * Desde o F3-B52c (D239; README da API › decisão 279), os **caixas abaixo da versão de um recurso com trava já ligado**
+ * (`terminaisAbaixoDeRecursoLigado`: as promoções ou o comodato ligados na loja, ou a forma de baixa interna oferecida
+ * no PDV), com `terminais.ver`: o caixa ativado antes da trava, ou depois com um instalador antigo, cobra diferente dos
+ * atualizados. É calculado a cada leitura (o cache de 60 s vale), então some quando o caixa atualiza ou o recurso é
+ * desligado.
  */
 @Controller('dashboard')
 export class DashboardController {
@@ -223,7 +236,7 @@ export class DashboardController {
                  count(v.id) filter (where v.dia_operacional = h.hoje)::int as qtd_dia
             from lojas l
             cross join lateral (select ${diaOperacionalAtual} as hoje) h
-            left join vendas v on v.loja_id = l.id and v.status = 'finalizada'
+            left join vendas v on v.loja_id = l.id and v.status = 'finalizada' and ${NAO_BAIXA_INTERNA}
                               and ((v.dia_operacional >= ${diaMes} and v.dia_operacional < (${diaMes} + interval '1 month')::date)
                                    or v.dia_operacional = h.hoje)
            where ${ondeLojasVendas}
@@ -250,7 +263,7 @@ export class DashboardController {
                  coalesce(sum(v.total) filter (where v.dia_operacional >= ${diaMes}), 0)::numeric(15, 2)::text as total,
                  coalesce(sum(v.total) filter (where v.dia_operacional < ${diaMes}), 0)::numeric(15, 2)::text as anterior
             from vendas v join lojas l on l.id = v.loja_id
-           where v.status = 'finalizada' and ${ondeLojasVendas}
+           where v.status = 'finalizada' and ${NAO_BAIXA_INTERNA} and ${ondeLojasVendas}
              and v.dia_operacional >= ${anterior} and v.dia_operacional < (${diaMes} + interval '1 month')::date
            group by 1`),
         verPdvs
@@ -340,6 +353,11 @@ export class DashboardController {
                limit ${MAXIMO_ITENS_PAINEL_DASHBOARD}`)
           : null,
       ]);
+      // F3-B52c (D239): os caixas ativos abaixo da versão de um recurso com trava já ligado, das lojas do filtro (ou das
+      // permitidas), com a de treino junto como os PDVs. Calculado na hora: some quando o caixa atualiza.
+      const abaixoDeRecurso = verPdvs
+        ? await terminaisAbaixoDeRecursoLigado(db, q.lojaId ? [q.lojaId] : (sessao.lojas ?? undefined))
+        : null;
       const zero = '0.00';
       const totalMes = lojas.rows.reduce((t, l) => t.plus(dec(l.total_mes)), dec(0));
       const quantidadeMes = lojas.rows.reduce((t, l) => t + l.qtd_mes, 0);
@@ -417,6 +435,19 @@ export class DashboardController {
                 operadorNome: r.operador_nome,
                 abertaEm: new Date(r.aberta_em).toISOString(),
                 horas: r.horas,
+              })),
+            }
+          : null,
+        caixasAbaixoDeRecurso: abaixoDeRecurso
+          ? {
+              total: abaixoDeRecurso.length,
+              recentes: abaixoDeRecurso.slice(0, MAXIMO_ITENS_PAINEL_DASHBOARD).map((t) => ({
+                terminalId: t.id,
+                lojaNome: t.lojaNome,
+                numeroCaixa: t.numeroCaixa,
+                descricao: t.descricao,
+                versaoApp: t.versaoApp,
+                recursos: t.recursos,
               })),
             }
           : null,

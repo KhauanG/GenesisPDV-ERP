@@ -32,10 +32,32 @@ public static class LayoutComprovanteVenda
         return [.. marca, .. original];
     }
 
+    /// <summary>
+    /// O topo e o rodapé do comprovante da baixa interna (PDV 16.14; F3-B52). O travessão do plano vira hífen: a página 860
+    /// da impressora não o tem.
+    /// </summary>
+    public const string AvisoBaixaInterna = "BAIXA INTERNA - NÃO É DOCUMENTO FISCAL";
+
+    /// <summary>
+    /// A venda paga só com a forma de baixa interna (aprovada, ou estornada depois do cancelamento): sai pelo
+    /// <see cref="GerarBaixaInterna"/>, nunca como comprovante de venda.
+    /// </summary>
+    public static bool EhBaixaInterna(Venda venda)
+    {
+        ArgumentNullException.ThrowIfNull(venda);
+        var pagos = venda.Pagamentos.Where(p => p.Status is StatusPagamento.Aprovado or StatusPagamento.Estornado).ToList();
+        return pagos.Count > 0 && pagos.All(p => p.TipoForma == RegrasFormaPagamento.TipoBaixaInterna);
+    }
+
     public static byte[] Gerar(Venda venda, CabecalhoDocumento c, int colunas = 48, bool imprimeItensCancelados = false)
     {
         ArgumentNullException.ThrowIfNull(venda);
         ArgumentNullException.ThrowIfNull(c);
+        if (EhBaixaInterna(venda))
+        {
+            return GerarBaixaInterna(venda, c, colunas);
+        }
+
         var fuso = DiaOperacional.ObterFuso(c.FusoHorario);
         var quando = TimeZoneInfo.ConvertTime(venda.FinalizadaEm ?? venda.IniciadaEm, fuso);
         var p = new ConstrutorEscPos(colunas);
@@ -220,6 +242,51 @@ public static class LayoutComprovanteVenda
 
         NomePromocao? Promocao(ItemVenda item) => item.PromocaoId is { } id ? c.Promocoes?.GetValueOrDefault(id) : null;
         bool DaForma(ItemVenda item) => Promocao(item) is { DaFormaDePagamento: true };
+    }
+
+    /// <summary>
+    /// Comprovante da baixa interna (PDV 16.14; F3-B52), uma via: "BAIXA INTERNA - NÃO É DOCUMENTO FISCAL" no topo e no
+    /// rodapé, a loja, a forma ("Avarias", "Baixas de utilização em loja"), o número e a data e hora, o operador, quem
+    /// liberou, o motivo e os itens com as quantidades, sem preço (a baixa vale pelo custo, na nuvem), sem cliente nem
+    /// CPF e sem logotipo nem frase de rodapé: é um registro interno, não um cupom para o cliente.
+    /// </summary>
+    public static byte[] GerarBaixaInterna(Venda venda, CabecalhoDocumento c, int colunas = 48)
+    {
+        ArgumentNullException.ThrowIfNull(venda);
+        ArgumentNullException.ThrowIfNull(c);
+        var fuso = DiaOperacional.ObterFuso(c.FusoHorario);
+        var quando = TimeZoneInfo.ConvertTime(venda.FinalizadaEm ?? venda.IniciadaEm, fuso);
+        var forma = venda.Pagamentos.FirstOrDefault(p => p.TipoForma == RegrasFormaPagamento.TipoBaixaInterna)?.DescricaoForma ?? "Baixa interna";
+        var p = new ConstrutorEscPos(colunas);
+        p.Centro(AvisoBaixaInterna, negrito: true);
+        p.Separador();
+        p.Centro(c.NomeLoja.ToUpperInvariant(), negrito: true);
+        p.Centro(forma.ToUpperInvariant());
+        p.Colunado($"Venda: {venda.NumeroExibicao}", quando.ToString("dd/MM/yyyy HH:mm", NumeroBr.Cultura));
+        p.Linha($"Caixa: {venda.NumeroCaixa:00}  Operador: {c.NomeOperador.ToUpperInvariant()}");
+        if (c.LiberouBaixaInterna is { } liberou)
+        {
+            p.Linha($"Liberado por: {liberou.ToUpperInvariant()}");
+        }
+
+        p.Linha($"Motivo: {venda.Observacao ?? "-"}");
+        p.Separador();
+        p.Colunado("#  Descrição", "Qtd");
+        p.Separador();
+        foreach (var item in venda.ItensAtivos)
+        {
+            p.Colunado($"{item.Sequencia,-2} {item.Descricao}{(item.EhCasco ? " (casco)" : string.Empty)}",
+                $"{NumeroBr.Quantidade(item.Quantidade)} {item.Unidade}");
+        }
+
+        p.Separador();
+        p.Linha($"Itens: {venda.QtdItens}");
+        p.Linha("Fora das vendas: a saída vale pelo custo.");
+        p.Separador();
+        p.Centro(AvisoBaixaInterna, negrito: true);
+        p.Centro($"GenesisPDV v{c.VersaoApp}");
+        p.Cortar();
+        return p.ParaBytes();
     }
 
     /// <summary>

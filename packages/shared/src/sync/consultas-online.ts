@@ -262,6 +262,11 @@ export const vendaTrocaSchema = z.strictObject({
   cliente_id: uuid.nullable(),
   cpf_cnpj_nota: z.string().max(20).nullable(),
   itens: z.array(itemVendaTrocaSchema),
+  /**
+   * A venda é uma baixa interna (F3-B52): todos os pagamentos aprovados (ou estornados, na cancelada) com a forma
+   * `consumo_interno` no pagamento e no cadastro. O caixa recusa a troca dela; o PDV de antes do F3-B52 ignora o campo.
+   */
+  baixa_interna: z.boolean(),
 });
 export type VendaTroca = z.infer<typeof vendaTrocaSchema>;
 

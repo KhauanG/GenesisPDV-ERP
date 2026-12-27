@@ -117,7 +117,8 @@ export interface ItemMassa {
 
 export interface PagamentoMassa {
   forma: string;
-  tipo: 'dinheiro' | 'pix' | 'cartao_debito';
+  /** `consumo_interno` = a forma de baixa interna ("Avarias" do seed; F3-B52b). */
+  tipo: 'dinheiro' | 'pix' | 'cartao_debito' | 'consumo_interno';
   valor: string;
   valorRecebido?: string;
   troco?: string;
@@ -142,11 +143,13 @@ const MEIO_FISCAL: Record<PagamentoMassa['tipo'], string> = {
   dinheiro: '01',
   pix: '17',
   cartao_debito: '04',
+  consumo_interno: '90',
 };
 const DESCRICAO_FORMA: Record<PagamentoMassa['tipo'], string> = {
   dinheiro: 'Dinheiro',
   pix: 'PIX',
   cartao_debito: 'Cartão de débito',
+  consumo_interno: 'Avarias',
 };
 const dinheiro2 = (n: number) => n.toFixed(2);
 
@@ -370,7 +373,7 @@ export async function carregarMassaVendas(
       ...(pg.troco ? { valor_recebido: pg.valorRecebido, troco: pg.troco } : {}),
       ...(pg.taxaPct ? { taxa_pct: pg.taxaPct } : {}),
       ...(pg.status ? { status: pg.status } : {}),
-      lanca_quitada: pg.tipo === 'dinheiro',
+      lanca_quitada: pg.tipo === 'dinheiro' || pg.tipo === 'consumo_interno',
     }));
     const payload: Payload = {
       vendas: {
@@ -2115,4 +2118,140 @@ export async function carregarExtrasTrocas(
     },
     trocas,
   };
+}
+
+/** O dia da baixa interna nos relatórios (F3-B52b): fora dos dias dos outros dados extras. */
+export const DIA_BAIXA_INTERNA = '2026-11-25';
+
+/**
+ * Os números de 25/11/2026 da Loja Centro (`carregarExtrasBaixaInterna`), conferidos à mão: só a venda comum (5,00,
+ * custo 3,00) e a misturada (60,00, custo 40,00) contam; a baixa interna (10,00) e a baixa cancelada (10,00) ficam fora
+ * de tudo, inclusive das canceladas.
+ */
+export const ESPERADO_CENTRO_BAIXA_INTERNA = {
+  quantidade: 2,
+  total: '65.00',
+  custo: '43.00',
+  lucro: '22.00',
+  canceladas: 0,
+  /** A baixa interna finalizada (a cancelada não conta como baixa nem como venda). */
+  baixasInternas: 1,
+  totalBaixasInternas: '10.00',
+} as const;
+
+/** O motivo da baixa interna (a `observacao` da venda, que o caixa pede, F3-B52). */
+export const MOTIVO_BAIXA = 'Latas amassadas no estoque';
+
+export interface ExtrasBaixaInterna {
+  /** O caixa novo da Loja Centro, com a sessão de 25/11 (as quatro vendas do dia). */
+  ponto: PontoMassa;
+  /** A forma de baixa interna do seed ("Avarias", `consumo_interno`). */
+  formaBaixa: string;
+  vendas: {
+    /** 1 Lata 5,00 em dinheiro, com o Cliente Teste; custo 3,00. */
+    comum: VendaMassa;
+    /**
+     * 2 Latas 10,00 pagas só com a forma de baixa interna, com o motivo (`MOTIVO_BAIXA`) e o Cliente Teste (forjado: o
+     * caixa não pede cliente).
+     */
+    baixa: VendaMassa;
+    /** 1 Gelo 10,00 pago só com a forma de baixa interna, cancelado no caixa (`credito_cancelado`). */
+    baixaCancelada: VendaMassa;
+    /** 1 Fardo 60,00 = 40,00 na forma de baixa interna + 20,00 em dinheiro, com o Cliente Teste: entra como venda. */
+    misturada: VendaMassa;
+  };
+}
+
+/**
+ * Os dados extras da baixa interna nos relatórios de venda (F3-B52b; PDV 16.14; README da API › decisão 278; a regra
+ * dos dados extras da massa): em **25/11/2026**, na Loja Centro, num caixa novo com a sessão do dia, pelo push real
+ * (`venda.finalizada` e `venda.cancelada` v1: a condição dos relatórios lê só os pagamentos, qualquer que seja a versão
+ * do evento), a venda comum, a baixa interna, a baixa cancelada e a misturada (com o alerta `BAIXA_INTERNA_MISTURADA`
+ * do F3-B51). Não mudam os números dos outros dias.
+ */
+export async function carregarExtrasBaixaInterna(
+  emp: EmpresaTeste,
+  m: MassaVendas,
+): Promise<ExtrasBaixaInterna> {
+  const [{ id: formaBaixa }] = (await consultar<{ id: string }>(
+    emp.nomeBanco,
+    "select id from formas_pagamento where tipo_forma = 'consumo_interno' and excluido_em is null order by ordem limit 1",
+  )) as [{ id: string }];
+  const p = await m.novoPonto(m.lojas.centro, 1);
+  await m.aplicar(p, 'caixa.aberto', {
+    sessoes_caixa: {
+      id: p.sessao,
+      loja_id: p.loja,
+      caixa_id: p.caixa,
+      numero_caixa: p.numero,
+      terminal_id: p.terminal,
+      operador_id: m.operador,
+      status: 'aberta',
+      dia_operacional: DIA_BAIXA_INTERNA,
+      aberta_em: '2026-11-25T11:00:00.000Z',
+      abertura_automatica: false,
+      fundo_troco: '0.00',
+      sessao_anterior_id: null,
+      valor_recebido_anterior: null,
+      diferenca_recebimento: null,
+      fechada_em: null,
+    },
+    movimentos_caixa: [],
+    contagem_cedulas: null,
+  });
+  const { lata, gelo, fardo } = m.produtos;
+  const gravar = async (d: Omit<DadosVenda, 'dia'>, observacao?: string) => {
+    const v = m.venda(p, { dia: DIA_BAIXA_INTERNA, ...d });
+    if (observacao) (v.payload.vendas as Payload).observacao = observacao;
+    await m.aplicar(p, 'venda.finalizada', v.payload);
+    return v.venda;
+  };
+  // Horas de Brasília (UTC−3): 14:00 = 17:00Z.
+  const comum = await gravar({
+    finalizadaEm: '2026-11-25T17:00:00.000Z',
+    clienteId: m.cliente.id,
+    itens: [{ produto: lata, quantidade: 1, preco: '5.00' }],
+    pagamentos: [{ forma: m.formas.dinheiro, tipo: 'dinheiro', valor: '5.00' }],
+  });
+  const baixa = await gravar(
+    {
+      finalizadaEm: '2026-11-25T17:30:00.000Z',
+      clienteId: m.cliente.id,
+      itens: [{ produto: lata, quantidade: 2, preco: '5.00' }],
+      pagamentos: [{ forma: formaBaixa, tipo: 'consumo_interno', valor: '10.00' }],
+    },
+    MOTIVO_BAIXA,
+  );
+  const baixaCancelada = await gravar({
+    finalizadaEm: '2026-11-25T18:00:00.000Z',
+    itens: [{ produto: gelo, quantidade: 1, preco: '10.00' }],
+    pagamentos: [{ forma: formaBaixa, tipo: 'consumo_interno', valor: '10.00' }],
+  });
+  await m.aplicar(p, 'venda.cancelada', {
+    vendas: {
+      id: baixaCancelada.id,
+      status: 'cancelada',
+      cancelada_em: '2026-11-25T18:10:00.000Z',
+      cancelada_por_id: m.operador,
+      cancelamento_autorizado_por_id: m.operador,
+      motivo_cancelamento: 'Baixa lançada no produto errado',
+      cancelamento_origem: 'pdv',
+    },
+    sessao_caixa_cancelamento_id: p.sessao,
+    pagamentos_venda: [
+      { id: baixaCancelada.pagamentos[0], status: 'estornado', estorno: 'credito_cancelado' },
+    ],
+    movimentos_caixa: [],
+    transacoes_tef: [],
+  });
+  const misturada = await gravar({
+    finalizadaEm: '2026-11-25T19:00:00.000Z',
+    clienteId: m.cliente.id,
+    itens: [{ produto: fardo, quantidade: 1, preco: '60.00' }],
+    pagamentos: [
+      { forma: formaBaixa, tipo: 'consumo_interno', valor: '40.00' },
+      { forma: m.formas.dinheiro, tipo: 'dinheiro', valor: '20.00' },
+    ],
+  });
+  return { ponto: p, formaBaixa, vendas: { comum, baixa, baixaCancelada, misturada } };
 }

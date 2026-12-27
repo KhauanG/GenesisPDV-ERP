@@ -218,7 +218,8 @@ export const TIPOS_ALERTA_CADASTRO = [
  * de quem tem `pdv.supervisor` e `pdv.venda.exceder_limite_valor`, no F10 ou no preço parcelado; da venda toda, item e %
  * nulos; PDV 29.3) e, desde o F3-B40, `comodato` (o empréstimo de cascos acima de
  * `pdv.vasilhame_comodato_max_por_cliente`, ou sem `pdv.vasilhame.comodato`, liberado pelo PIN de quem tem as duas; com o
- * item cheio, % nulo; PDV 10.12 [PDV-2]). O campo é texto livre no contrato: uma ação nova num PDV mais novo não pode recusar a venda
+ * item cheio, % nulo; PDV 10.12 [PDV-2]) e, desde o F3-B52, `consumo_interno` (a baixa interna lançada pelo operador sem
+ * `pdv.pagamento.consumo_interno`, liberada pelo PIN de quem a tem; da venda toda, item e % nulos; PDV 16.14). O campo é texto livre no contrato: uma ação nova num PDV mais novo não pode recusar a venda
  * inteira (é só registro, não muda estoque nem valor).
  */
 export const ACOES_LIBERACAO_VENDA = [
@@ -233,23 +234,19 @@ export const ACOES_LIBERACAO_VENDA = [
   'peso_manual',
   'limite_valor',
   'comodato',
+  'consumo_interno',
 ] as const;
 
 /**
  * Ações de `liberacoes` que o caixa da Fase 3 vai gerar (F3-B3; plano da Fase 3 › Padrões): só constantes, para o PDV e
  * a API usarem o mesmo texto. O campo continua texto livre no contrato (acima), então nenhuma delas muda o
  * `venda.finalizada` v1 nem recusa a venda do PDV instalado. Ficam fora de `ACOES_LIBERACAO_VENDA` (as que o PDV já
- * gera, conferidas pelos dois lados) até o bloco que as gera: `consumo_interno` (F3-B52), `troca_fora_prazo`,
- * `troca_dinheiro` e `vale_avulso` (F3-B47, F3-B48; ligadas à troca ou ao vale, não à venda). README da API › decisão
- * 222. A `lote_vencido` passou às que o PDV gera no F3-B20, a `peso_manual` no F3-B21, a `limite_valor` no F3-B24 e a
- * `comodato` no F3-B40.
+ * gera, conferidas pelos dois lados) até o bloco que as gera: `troca_fora_prazo`, `troca_dinheiro` e `vale_avulso`
+ * (F3-B47, F3-B48; ligadas à troca ou ao vale, não à venda). README da API › decisão 222. A `lote_vencido` passou às que
+ * o PDV gera no F3-B20, a `peso_manual` no F3-B21, a `limite_valor` no F3-B24, a `comodato` no F3-B40 e a
+ * `consumo_interno` no F3-B52.
  */
-export const ACOES_LIBERACAO_FASE3 = [
-  'consumo_interno',
-  'troca_fora_prazo',
-  'troca_dinheiro',
-  'vale_avulso',
-] as const;
+export const ACOES_LIBERACAO_FASE3 = ['troca_fora_prazo', 'troca_dinheiro', 'vale_avulso'] as const;
 
 /**
  * `vendas.motivo_cancelamento` no cancelamento da venda (O6, dono): texto livre de 15 a 255 caracteres, contados e
@@ -896,8 +893,8 @@ export type PayloadVendaFinalizadaV2 = z.infer<typeof payloadVendaFinalizadaV2Sc
  * `venda.finalizada` **v3** (onda da R4, SYNC 17.5; F3-B39): o mesmo documento da v2, com a semântica nova da nuvem para
  * os `emprestados` do bloco `vasilhames` (comodato, PDV 10.12; D200, D201): só o evento que **nasceu** na v3 empresta
  * (`VASILHAME_EMPRESTADO` no tipo de estoque padrão e o `movimentos_comodato` do cliente). A v1 e a v2 com `emprestados >
- * 0` continuam recusadas, também no Reprocessar (pela versão de origem). Aceita e **fora** de `versoes_schema` até o
- * F3-B53 (o anúncio da R4): nenhum caixa a grava antes; os campos da forma de pagamento `vale` da v3 (F3-B42) entram
+ * 0` continuam recusadas, também no Reprocessar (pela versão de origem). Anunciada em `versoes_schema` desde o
+ * F3-B53 (o anúncio da R4, PDV 0.15.0; a v1 e a v2 continuam); os campos da forma de pagamento `vale` da v3 (F3-B42) entram
  * na mesma versão, sem mudar o schema.
  */
 export const payloadVendaFinalizadaV3Schema = payloadVendaFinalizadaV2Schema;
@@ -1051,7 +1048,7 @@ export type PayloadVasilhameMovimentado = z.infer<typeof payloadVasilhameMovimen
  * comodato do cliente; `vale` (F3-B49) leva o vale emitido pelo crédito do casco **no mesmo payload**: exatamente uma
  * linha em `vales` com o id do `vale_id` e ao menos uma em `movimentos_vale`. As colunas dessas linhas são as das
  * tabelas (`COLUNAS_FORA_DO_PAYLOAD`), conferidas pelo handler do destino `vale` com o schema do vale (F3-B41); aqui só
- * a forma. Fora do destino `vale` as duas listas ficam vazias. Aceita e **fora** de `versoes_schema` até o F3-B53.
+ * a forma. Fora do destino `vale` as duas listas ficam vazias. Anunciada em `versoes_schema` desde o F3-B53.
  */
 export const payloadVasilhameMovimentadoV2Schema = payloadVasilhameMovimentadoSchema.superRefine((p, ctx) => {
   const m = p.movimentos_vasilhame;
@@ -1222,7 +1219,7 @@ function conferirMovimentosVale(
  * agregado `vale`. Exatamente o vale (`origem_tipo = 'manual'`, sem origem) e o movimento de emissão dele, com o valor
  * original. O vale da troca e o da devolução de cascos sobem nos eventos deles, nunca aqui (evita a emissão em
  * dobro). Sem `saldo_local_antes`: na emissão não há saldo anterior (só o `vale.utilizado` e o `vale.cancelado` o
- * levam). Aceito e **fora** de `versoes_schema` até o F3-B53.
+ * levam). Anunciado em `versoes_schema` desde o F3-B53.
  */
 export const payloadValeEmitidoSchema = z
   .object({
@@ -1296,7 +1293,7 @@ export type ValeDoVasilhame = z.infer<typeof valeDoVasilhameSchema>;
  * (F3-B42). Exatamente o movimento de utilização (negativo) e a saída da gaveta (`devolucao_troca` sem `troca_id`) do
  * mesmo valor. `saldo_local_antes` (só payload) é o saldo que o caixa enxergava (MD 4.5): vai para o resultado, para a
  * auditoria e, quando o saldo fica negativo, para o `VALE_SALDO_NEGATIVO` (`dados.ultimo_movimento`, ao lado do saldo
- * da nuvem). Aceito e **fora** de `versoes_schema` até o F3-B53.
+ * da nuvem). Anunciado em `versoes_schema` desde o F3-B53.
  */
 export const payloadValeUtilizadoSchema = z
   .object({
@@ -1330,7 +1327,7 @@ export type PayloadValeUtilizado = z.infer<typeof payloadValeUtilizadoSchema>;
  * `vale.cancelado` v1 (SYNC 9.17; F3-B41): o cancelamento do vale emitido **neste terminal**, na sessão aberta
  * (`pdv.troca.realizar`), agregado `vale`. Só as colunas de cancelamento (como o `caixa.movimento_cancelado`) e o
  * movimento `cancelamento` de −saldo do caixa (`saldo_local_antes`); com o saldo local zerado, sem movimento
- * (`ck_movimentos_vale_valor` não aceita zero). Aceito e **fora** de `versoes_schema` até o F3-B53.
+ * (`ck_movimentos_vale_valor` não aceita zero). Anunciado em `versoes_schema` desde o F3-B53.
  */
 export const payloadValeCanceladoSchema = z
   .object({
@@ -1425,7 +1422,7 @@ const itemTrocaSchema = z.object({
  *   com esse vale no `venda.finalizada` seguinte, e o restante fica como saldo do mesmo vale;
  * - `dinheiro`: exatamente a saída `devolucao_troca` da gaveta, com o `troca_id` e o `valor_total`, na sessão da troca.
  * `sem_venda_origem` é o contrário de ter `venda_origem_id`; com a venda, todo item cita o item de origem, e sem ela
- * nenhum. Σ `itens_troca.valor_total` = `valor_total`. Aceito e **fora** de `versoes_schema` até o F3-B53.
+ * nenhum. Σ `itens_troca.valor_total` = `valor_total`. Anunciado em `versoes_schema` desde o F3-B53.
  */
 export const payloadTrocaRegistradaSchema = z
   .object({
@@ -1529,7 +1526,7 @@ export interface ContratoEvento {
  * Tipos de evento de caixa, venda, vasilhame e alerta com contrato fixado (Fase 1C), o cadastro rápido de cliente
  * (F3-B37), os `vale.*` (F3-B41) e o `troca.registrada` (F3-B43). Contrato aqui não é handler: a nuvem só anuncia o
  * tipo em `versoes_schema` (`/sync/estado`) quando o handler existe (`HANDLERS` da API) e não está marcado
- * `anunciada: false` (o `pessoa.criada_no_caixa`, os `vale.*` e o `troca.registrada` ficam fora até o F3-B53), e o PDV
+ * `anunciada: false` (o `pessoa.criada_no_caixa`, os `vale.*` e o `troca.registrada` entraram no F3-B53, a R4), e o PDV
  * só grava o tipo anunciado (T13).
  */
 export const CONTRATOS_EVENTOS = {

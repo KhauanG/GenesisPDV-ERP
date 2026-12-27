@@ -77,4 +77,41 @@ public class LayoutComprovanteTests
         // Sem o saldo no cabeçalho (a reimpressão sem o espelho), a linha não sai.
         Assert.DoesNotContain("Saldo restante", RenderizadorEscPos.RenderizarTexto(LayoutComprovanteVenda.Gerar(venda, cabecalho with { Vales = null })));
     }
+
+    [Fact]
+    public void Baixa_interna_sai_no_comprovante_proprio_sem_precos_com_motivo_e_quem_liberou()
+    {
+        // F3-B52: a avaria de 2 latas, liberada pelo supervisor; uma via, "BAIXA INTERNA - NÃO É DOCUMENTO FISCAL" (hífen:
+        // a página 860 não tem o travessão), os itens e as quantidades, o motivo, o operador, quem liberou, a data e a hora.
+        var agora = new DateTimeOffset(2026, 12, 26, 15, 0, 0, TimeSpan.Zero);
+        var venda = Venda.Iniciar(Guid.CreateVersion7(), 9, new ContextoVenda(Guid.CreateVersion7(), Guid.CreateVersion7(), 1, Guid.CreateVersion7(), 2, null),
+            Guid.CreateVersion7(), agora);
+        venda.AdicionarItem(new ProdutoResolvido(new ProdutoVenda(Guid.CreateVersion7(), 10, "0010", "CERV BRAHMA LT 350ML", "UN", 3.49m)), 2m, "0010", agora);
+        venda.IdentificarCliente("52998224725", null, null);
+        venda.IniciarPagamento();
+        var forma = new FormaPagamentoInfo(Guid.CreateVersion7(), "Avarias", "90", RegrasFormaPagamento.TipoBaixaInterna, PermiteTroco: false,
+            BaixaInternaLiberada: true);
+        venda.LancarBaixaInterna(forma, "Lata amassada no estoque", agora, new Liberacao(Guid.CreateVersion7(), 0m, "conferido", agora));
+        venda.Finalizar(agora, Guid.CreateVersion7());
+        var cabecalho = new CabecalhoDocumento("Loja Treino", "Razão", "00.000.000/0001-00", null, null, null, "Maria", FraseRodape: "Volte sempre",
+            LiberouBaixaInterna: "João Supervisor");
+
+        var texto = RenderizadorEscPos.RenderizarTexto(LayoutComprovanteVenda.Gerar(venda, cabecalho));
+
+        Assert.True(LayoutComprovanteVenda.EhBaixaInterna(venda));
+        Assert.Equal(2, texto.Split(LayoutComprovanteVenda.AvisoBaixaInterna).Length - 1);
+        Assert.Contains("AVARIAS", texto);
+        Assert.Contains("Motivo: Lata amassada no estoque", texto);
+        Assert.Contains("Liberado por: JOÃO SUPERVISOR", texto);
+        Assert.Contains("Operador: MARIA", texto);
+        Assert.Contains("26/12/2026", texto);
+        Assert.Contains("CERV BRAHMA LT 350ML", texto);
+        Assert.Contains("2,000 UN", texto);
+        // Sem preço, sem CPF, sem o comprovante de venda nem a frase do rodapé.
+        Assert.DoesNotContain("6,98", texto);
+        Assert.DoesNotContain("TOTAL", texto);
+        Assert.DoesNotContain("CPF", texto);
+        Assert.DoesNotContain(LayoutComprovanteVenda.AvisoNaoFiscal, texto);
+        Assert.DoesNotContain("Volte sempre", texto);
+    }
 }

@@ -463,6 +463,8 @@ job_imagens() {
   passo 'Preparar o Backblaze (testes de unidade; sem o pwsh, só o formato)' \
     bash infra/producao/backup/testar-preparar-b2.sh || return 1
   passo 'Logs do implantar.sh (testes de unidade)' bash infra/producao/teste/testar-implantar-logs.sh || return 1
+  passo 'pdv minima do implantar.sh (testes de unidade)' bash infra/producao/teste/testar-implantar-pdv-minima.sh ||
+    return 1
   passo 'instalar.sh (testes de unidade)' bash infra/producao/teste/testar-instalar.sh || return 1
   passo 'migrar-banco do implantar.sh (testes de unidade)' bash infra/producao/teste/testar-migrar-banco.sh || return 1
   passo 'Implantação sem o Actions (testes de unidade)' bash infra/producao/teste/testar-implantar-sem-actions.sh ||

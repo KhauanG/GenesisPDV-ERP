@@ -284,6 +284,42 @@ public class BackupLocalTests
     }
 
     [Fact]
+    public void Retencao_guarda_a_copia_de_antes_da_ultima_atualizacao_ate_a_migracao_seguinte()
+    {
+        // A volta à versão anterior depois de atualizar bem (F2 do Restaurar backup, decisão 137) só existe com essa cópia:
+        // o defeito achado no décimo dia, com backups periódicos todo dia, ainda tem por onde voltar.
+        using var banco = new BancoTemporario();
+        var pasta = banco.Caminhos.PastaBackup;
+        var atualizacao = new DateTimeOffset(2026, 11, 2, 9, 0, 0, TimeSpan.Zero);
+        var antesMigracao = Path.Combine(pasta, BackupLocal.NomeArquivo(atualizacao, MotivosBackup.AntesMigracao));
+        File.WriteAllText(antesMigracao, "x");
+        var relogio = new RelogioFixo(atualizacao);
+        var backup = new BackupLocal(banco.Fabrica, banco.Caminhos, relogio);
+        for (var dia = 0; dia < 60; dia++)
+        {
+            var agora = atualizacao.AddDays(dia).AddHours(3);
+            foreach (var hora in new[] { 0, 2, 4 })
+            {
+                File.WriteAllText(Path.Combine(pasta, BackupLocal.NomeArquivo(agora.AddHours(hora), MotivosBackup.Periodico) + ".gz"), "x");
+            }
+
+            backup.AplicarRetencao(pasta, agora.AddHours(4));
+            Assert.True(File.Exists(antesMigracao), $"dia {dia}");
+        }
+
+        // Ela não toma o lugar do semanal da semana dela: a semana da atualização (já fora das 4) não guarda mais nada.
+        var fim = atualizacao.AddDays(59).AddHours(7);
+        Assert.DoesNotContain(BackupLocal.Listar(pasta), a => a.Motivo == MotivosBackup.Periodico && (fim - a.FeitoEm).TotalDays > 35);
+
+        // A atualização seguinte grava outra cópia: a antiga passa a seguir a regra comum e sai.
+        var seguinte = Path.Combine(pasta, BackupLocal.NomeArquivo(fim.AddMinutes(1), MotivosBackup.AntesMigracao));
+        File.WriteAllText(seguinte, "x");
+        var apagados = backup.AplicarRetencao(pasta, fim.AddMinutes(2));
+        Assert.Contains(antesMigracao, apagados);
+        Assert.True(File.Exists(seguinte));
+    }
+
+    [Fact]
     public async Task Marcador_de_encerramento_e_apagado_na_inicializacao_so_com_o_banco_integro()
     {
         var (banco, _, backup) = await AtivadoAsync();

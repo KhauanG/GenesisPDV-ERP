@@ -404,12 +404,19 @@ public sealed partial class RepositorioCaixa
             .Select(p => new { p.Id, p.Tipo, p.ControlaEstoque })
             .ToDictionaryAsync(p => p.Id, p => !p.ControlaEstoque || p.Tipo == TipoProduto.Kit || p.Tipo == TipoProduto.Produzido || p.Tipo == TipoProduto.Servico, ct);
         var dia = venda.DiaOperacional ?? DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(venda.FinalizadaEm!.Value, fuso).DateTime);
+        // A baixa interna (F3-B52): paga só com a forma consumo_interno (os aprovados, ou os estornados da cancelada).
+        var formasPagas = await db.PagamentosVenda.AsNoTracking()
+            .Where(p => p.VendaId == vendaId && (p.Status == StatusPagamento.Aprovado || p.Status == StatusPagamento.Estornado))
+            .Select(p => p.TipoForma)
+            .ToListAsync(ct);
+        var baixaInterna = formasPagas.Count > 0 && formasPagas.All(t => t == RegrasFormaPagamento.TipoBaixaInterna);
         return new VendaOrigemTroca(
             venda.Id, venda.Numero, venda.NumeroCaixa, dia, venda.ClienteId, venda.Status == StatusVenda.Cancelada, DoCaixa: true,
             itens.Select(i => new ItemOrigemTroca(
                 i.Id, i.Sequencia, i.ProdutoId, i.VariacaoId, i.LoteId, i.Descricao, i.Quantidade, i.ValorLiquido,
                 devolvidos.GetValueOrDefault(i.Id), i.Cancelado, i.KitGrupoId, i.VasilhameItemOrigemId is not null,
-                soValor.GetValueOrDefault(i.ProdutoId))).ToList());
+                soValor.GetValueOrDefault(i.ProdutoId))).ToList(),
+            baixaInterna);
     }
 
     /// <summary>

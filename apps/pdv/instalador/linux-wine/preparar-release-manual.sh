@@ -5,9 +5,9 @@
 # confere o release publicado. Nada é escrito no GitHub.
 #
 #   apps/pdv/instalador/linux-wine/preparar-release-manual.sh X.Y.Z [--saida <pasta>] [--commit <sha>]
-#       [--instalador <exe>] [--aceitar-referencia X.Y.Z]
+#       [--instalador <exe>] [--aceitar-referencia X.Y.Z] [--pre-release]
 #   apps/pdv/instalador/linux-wine/preparar-release-manual.sh X.Y.Z --conferir [--commit <sha>] [--instalador <exe>]
-#       [--aceitar-referencia X.Y.Z]
+#       [--aceitar-referencia X.Y.Z] [--pre-release]
 #
 # O preparo faz as mesmas conferências do publicar-release.sh antes de publicar (o .sha256 conferido, o .conferido do
 # testar-instalador.sh e a origem do gerar-instalador.sh deste mesmo arquivo, com a árvore limpa; a URL da API de
@@ -19,6 +19,9 @@
 # --conferir, depois que o dono publicou: a tag no commit do instalador, o release publicado sem pre-release só com os
 # dois arquivos inteiros, o download público com o mesmo sha256 e o mesmo .sha256, e se a página de download já serve
 # a versão (o vigia publica fora das 17h à meia-noite). Saída 1 em qualquer recusa, com o motivo.
+# --pre-release (release R4, F3-B53): o release começa como pre-release, que o vigia e a página ignoram, para o caixa da
+# loja Treino; o PASSO-A-PASSO.txt traz os dois momentos (publicar marcado e, com o roteiro da Treino aprovado,
+# desmarcar), e o --conferir --pre-release exige a marca e diz que a versão ainda não está na página.
 # É o publicar-release.sh com --preparar-manual (ou --conferir-publicado); as variáveis dele valem aqui.
 set -euo pipefail
 

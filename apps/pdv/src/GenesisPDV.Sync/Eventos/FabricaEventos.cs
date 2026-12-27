@@ -27,8 +27,8 @@ public static class FabricaEventos
     /// <summary>
     /// <c>venda.finalizada</c> v3 (onda da R4, SYNC 17.5; F3-B39 na nuvem, F3-B40 no caixa): o schema da v2 com o comodato
     /// (<c>vasilhames[].emprestados &gt; 0</c>, com a pessoa). É também o recurso que libera o "Emprestar cascos"
-    /// (<c>RecursoDisponivel("venda.finalizada", 3)</c>). Fica fora do anúncio da nuvem até o F3-B53: até lá o caixa grava
-    /// a v2 (ou a v1), como antes.
+    /// (<c>RecursoDisponivel("venda.finalizada", 3)</c>). Anunciada em <c>versoes_schema</c> desde o F3-B53 (release R4, PDV
+    /// 0.15.0); diante de uma API anterior, o caixa grava a v2 (ou a v1), como antes.
     /// </summary>
     public const int VersaoVendaFinalizadaComodato = 3;
 
@@ -70,6 +70,13 @@ public static class FabricaEventos
             // F3-B46 (SYNC 14.4): na v3 a nuvem exige o `vale_id` do pagamento em vale e recusa o `vale_id` fora dele; a
             // v1/v2 não leva o vale (ele não baixaria). O serviço confere a versão antes de concluir.
             throw new InvalidOperationException("Pagamento em vale só sobe no venda.finalizada v3.");
+        }
+
+        if (versao < VersaoVendaFinalizadaComodato && venda.Pagamentos.Any(p => p.Ativo && p.TipoForma == RegrasFormaPagamento.TipoBaixaInterna))
+        {
+            // F3-B52: só a venda que nasce na v3 vira BAIXA_INTERNA no estoque da nuvem (F3-B51); na v1/v2 a avaria entraria
+            // como venda. O serviço confere a versão antes de concluir.
+            throw new InvalidOperationException("Baixa interna só sobe no venda.finalizada v3.");
         }
 
         return Montar("venda.finalizada", venda, eventoId, venda.FinalizadaEm.Value, venda.OperadorId, versao, clienteLocal);

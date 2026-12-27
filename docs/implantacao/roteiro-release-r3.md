@@ -111,8 +111,10 @@ Continua desligado (ou sem limite) até o dono mudar, a critério dele:
   é vendedor da loja (D142 item 6). Quem não quer o vendedor no caixa desmarca o "É vendedor" antes de atualizar.
 - **Balança serial** no caixa (D129): roteiro próprio, `docs/implantacao/roteiro-balanca-serial.md`.
 
-As chaves que mudam o preço ou o pagamento (promoções, comodato, vale como pagamento, baixa interna) chegam nas
-próximas versões; o ERP só as deixa ligar com **todos** os caixas ativos na versão que as entende.
+As chaves que mudam o preço ou o pagamento (promoções e comodato) e as formas de baixa interna chegam na R4 (PDV
+0.15.0); o ERP só as deixa ligar (as formas, ativar) com **todos** os caixas ativos da loja na versão que as entende. O
+vale como pagamento não tem chave nem trava (D225): aparece com a forma "Vale Compra" ativa, e o caixa antigo a esconde
+(a ordem de ligar está no `checklist-ligar-fase3.md`).
 
 ## Coberto na sessão × neste roteiro × não coberto
 

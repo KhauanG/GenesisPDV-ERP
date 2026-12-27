@@ -65,6 +65,7 @@ let loja2: string;
 let tokenAdmin: string;
 let operador: string;
 let dinheiro: string;
+let avarias: string;
 let produto: string;
 
 type Payload = Record<string, unknown>;
@@ -261,6 +262,8 @@ interface OpcoesVenda {
   clienteId?: string;
   finalizadaHorasAtras?: number;
   quantidade?: string;
+  /** Paga com a forma de baixa interna (`consumo_interno`, F3-B52), com o motivo na observação. */
+  baixaInterna?: boolean;
 }
 
 /** Uma venda finalizada de um item de R$ `valor`, paga em dinheiro ou com o vale (o pagamento com `vale_id`). */
@@ -286,6 +289,7 @@ function venda(p: Ponto, valor: string, o: OpcoesVenda = {}) {
         ...(o.cpf ? { cpf_cnpj_nota: o.cpf, nome_nota: 'Fulano' } : {}),
         subtotal_bruto: valor,
         total: valor,
+        ...(o.baixaInterna ? { observacao: 'Lata amassada' } : {}),
         iniciada_em: finalizada,
         finalizada_em: finalizada,
       },
@@ -307,30 +311,42 @@ function venda(p: Ponto, valor: string, o: OpcoesVenda = {}) {
         },
       ],
       pagamentos_venda: [
-        o.valeId
+        o.baixaInterna
           ? {
-              id: o.pagamentoId ?? uuidv7(),
-              venda_id: id,
-              sequencia: 1,
-              forma_pagamento_id: dinheiro,
-              descricao_forma: 'Vale',
-              meio_pagamento_fiscal: '99',
-              tipo_forma: 'vale',
-              valor,
-              lanca_quitada: true,
-              vale_id: o.valeId,
-            }
-          : {
               id: uuidv7(),
               venda_id: id,
               sequencia: 1,
-              forma_pagamento_id: dinheiro,
-              descricao_forma: 'Dinheiro',
-              meio_pagamento_fiscal: '01',
-              tipo_forma: 'dinheiro',
+              forma_pagamento_id: avarias,
+              descricao_forma: 'Avarias',
+              meio_pagamento_fiscal: '90',
+              tipo_forma: 'consumo_interno',
               valor,
               lanca_quitada: true,
-            },
+            }
+          : o.valeId
+            ? {
+                id: o.pagamentoId ?? uuidv7(),
+                venda_id: id,
+                sequencia: 1,
+                forma_pagamento_id: dinheiro,
+                descricao_forma: 'Vale',
+                meio_pagamento_fiscal: '99',
+                tipo_forma: 'vale',
+                valor,
+                lanca_quitada: true,
+                vale_id: o.valeId,
+              }
+            : {
+                id: uuidv7(),
+                venda_id: id,
+                sequencia: 1,
+                forma_pagamento_id: dinheiro,
+                descricao_forma: 'Dinheiro',
+                meio_pagamento_fiscal: '01',
+                tipo_forma: 'dinheiro',
+                valor,
+                lanca_quitada: true,
+              },
       ],
       vasilhames: [],
     },
@@ -453,6 +469,10 @@ beforeAll(async () => {
   [{ id: dinheiro }] = (await consultar<{ id: string }>(
     emp.nomeBanco,
     "select id from formas_pagamento where tipo_forma = 'dinheiro' and excluido_em is null order by ordem limit 1",
+  )) as [{ id: string }];
+  [{ id: avarias }] = (await consultar<{ id: string }>(
+    emp.nomeBanco,
+    "select id from formas_pagamento where tipo_forma = 'consumo_interno' and excluido_em is null order by ordem limit 1",
   )) as [{ id: string }];
   const unidades = (
     await amb
@@ -1017,6 +1037,51 @@ describe('estado da venda e busca para a troca (F3-B45; D143 item 6, D222, D223,
       },
     ]);
     expect(JSON.stringify(porCt.body)).not.toMatch(/custo/);
+    expect(corpo.vendas[0]!.baixa_interna).toBe(false);
+    // A baixa interna (F3-B52) vem marcada: o caixa recusa a troca dela.
+    const baixa = await vendaGravada(p2, '7.00', { baixaInterna: true });
+    const daBaixa = await amb
+      .http()
+      .get('/sync/consultas/vendas/busca')
+      .query({ loja: 2, caixa: p2.numero, numero: baixa.numero })
+      .set(cabecalhos(balcao.token));
+    expect(daBaixa.status, JSON.stringify(daBaixa.body)).toBe(200);
+    expect(respostaBuscaVendasSchema.parse(daBaixa.body).vendas).toMatchObject([
+      { id: baixa.id, baixa_interna: true },
+    ]);
+    // F3-B52b (README da API › decisão 278): a busca usa a condição única (`baixaInterna`), em que na venda finalizada
+    // só o pagamento aprovado conta. Os dois casos que mudaram em relação à consulta própria de antes (o `bool_and`
+    // sobre os aprovados e os estornados), montados direto no banco (o caixa não grava pagamento estornado em venda
+    // finalizada: o desfeito durante a venda fica `cancelado`): com um pagamento comum estornado e a baixa aprovada, a
+    // venda sai marcada (antes, não); só com o `consumo_interno` estornado, sem aprovado, não sai (antes, sim).
+    const busca = async (numero: number) =>
+      respostaBuscaVendasSchema.parse(
+        (
+          await amb
+            .http()
+            .get('/sync/consultas/vendas/busca')
+            .query({ loja: 2, caixa: p2.numero, numero })
+            .set(cabecalhos(balcao.token))
+        ).body,
+      ).vendas;
+    const comEstornado = await vendaGravada(p2, '6.00', { baixaInterna: true });
+    const estornado = await consultar(
+      emp.nomeBanco,
+      `insert into pagamentos_venda
+       select (jsonb_populate_record(null::pagamentos_venda, to_jsonb(p) || jsonb_build_object(
+                 'id', $2::uuid, 'sequencia', 2, 'forma_pagamento_id', $3::uuid, 'descricao_forma', 'Dinheiro',
+                 'meio_pagamento_fiscal', '01', 'tipo_forma', 'dinheiro', 'status', 'estornado'))).*
+         from pagamentos_venda p where p.venda_id = $1
+       returning id`,
+      [comEstornado.id, uuidv7(), dinheiro],
+    );
+    expect(estornado).toHaveLength(1);
+    expect(await busca(comEstornado.numero)).toMatchObject([{ id: comEstornado.id, baixa_interna: true }]);
+    const soEstornada = await vendaGravada(p2, '5.00', { baixaInterna: true });
+    await consultar(emp.nomeBanco, "update pagamentos_venda set status = 'estornado' where venda_id = $1", [
+      soEstornada.id,
+    ]);
+    expect(await busca(soEstornada.numero)).toMatchObject([{ id: soEstornada.id, baixa_interna: false }]);
     const porNumero = await amb
       .http()
       .get('/sync/consultas/vendas/busca')

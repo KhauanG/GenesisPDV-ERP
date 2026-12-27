@@ -26,8 +26,9 @@
  *
  * A pessoa final (criada ou juntada) ganha a relevância `compra` da loja do terminal (a regra da venda, com o teto do
  * relógio, `relevanciaCompra`) e o `recalcularRelevancia` (com o limite padrão acima de zero, a `crediario`), para descer
- * aos caixas; o alias desce a todos. Resultado `{pessoa_id_final, mesclada, codigo, motivo}`. O tipo fica **fora** de
- * `versoes_schema` (`anunciada: false`) até o F3-B53: nenhum caixa o grava antes.
+ * aos caixas; o alias desce a todos. Resultado `{pessoa_id_final, mesclada, codigo, motivo}`. O tipo é anunciado em
+ * `versoes_schema` desde o F3-B53 (release R4, PDV 0.15.0, o caixa com o cadastro rápido); o caixa instalado antes dela
+ * nunca o grava.
  */
 import {
   municipioCampo,
@@ -563,8 +564,6 @@ export const HANDLERS_PESSOA: CatalogoHandlers = {
   'pessoa.criada_no_caixa': {
     1: {
       schema: payloadPessoaCriadaNoCaixaSchema,
-      // Fora de `versoes_schema` até o F3-B53 (o caixa 0.15.0 com o cadastro rápido): o PDV instalado nunca o grava.
-      anunciada: false,
       preparar: prepararPessoa,
       aplicar: aplicarPessoa,
     },

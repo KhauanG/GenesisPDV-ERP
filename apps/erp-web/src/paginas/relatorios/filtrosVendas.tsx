@@ -19,6 +19,14 @@ import { ROTA_VENDAS } from '../vendas/Vendas';
  * **link da venda** (só com `vendas.ver`).
  */
 
+/**
+ * A frase da baixa interna nas notas dos relatórios de venda (F3-B52b; ERP 16, "Venda que conta"; README do ERP ›
+ * decisão 124): a API tira a baixa interna de todos eles (o `VENDA_CONTA`), mesmo finalizada e com o pagamento aprovado.
+ */
+export const NOTA_BAIXA_INTERNA =
+  'A baixa interna (a avaria ou o consumo lançados no caixa com a forma de baixa interna) não é venda e fica fora; a ' +
+  'venda que mistura essa forma com outra conta.';
+
 /** O período padrão: do primeiro dia do mês do dia operacional de hoje até hoje (D7). */
 export function periodoPadrao(hoje: string = diaOperacionalHoje()): {
   dataInicial: string;

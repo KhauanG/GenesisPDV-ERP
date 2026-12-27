@@ -9,6 +9,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderizarComSessao, rotasSessao, simularApi } from '../../teste/utilidades';
 import { notaProdutosVendidos, ProdutosVendidos } from './ProdutosVendidos';
+import { NOTA_BAIXA_INTERNA } from './filtrosVendas';
 
 // Data fixa: o "hoje" do dia operacional dos padrões.
 vi.mock('../vendas/comum', async (original) => ({
@@ -196,6 +197,7 @@ describe('<ProdutosVendidos> (ERP 16.13; REL-B3)', () => {
     const nota = screen.getByTestId('nota-relatorio').textContent;
     expect(nota).toContain('pelo dia operacional da troca, não o da venda');
     expect(nota).toContain('o combo aparece pelos produtos de dentro dele');
+    expect(nota).toContain(NOTA_BAIXA_INTERNA);
     expect(nota).toContain('os 30 primeiros de 3 produtos vendidos');
     expect(nota).not.toContain('Valores sem descontos');
     expect(nota).toContain('O custo pode diferir do "Preço de custo" do Vendas geral em centavos');

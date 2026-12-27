@@ -36,7 +36,8 @@ public sealed record ResultadoApuracao(decimal DinheiroGaveta, IReadOnlyList<For
 /// O movimento <c>abertura</c> é o próprio fundo (já somado por <c>fundo_troco</c>) e não conta de novo. A venda cancelada
 /// continua somando na sessão em que foi paga; o estorno subtrai na sessão em que o dinheiro saiu (nunca em dobro). As
 /// formas do tipo <c>dinheiro</c> são todas a mesma gaveta: o fechamento conta uma linha só, a da forma Dinheiro
-/// informada. Recebimento de crediário (16.13) é da PDV-2.
+/// informada. Recebimento de crediário (16.13) é da PDV-2. A forma de baixa interna (<c>consumo_interno</c>, F3-B52) fica
+/// de fora inteira: não houve dinheiro de cliente, e ela não aparece na contagem nem com zero.
 /// </summary>
 public static class ApuracaoCaixa
 {
@@ -54,7 +55,9 @@ public static class ApuracaoCaixa
         ArgumentNullException.ThrowIfNull(pagamentos);
         ArgumentNullException.ThrowIfNull(movimentos);
         ArgumentNullException.ThrowIfNull(dinheiro);
-        var listaPagamentos = pagamentos.ToList();
+        // A baixa interna (PDV 16.14; F3-B52) não é dinheiro de cliente: a forma não aparece na contagem, nem com zero, venha
+        // ela dos pagamentos da sessão ou das formas oferecidas na loja.
+        var listaPagamentos = pagamentos.Where(p => !EhBaixaInterna(p.Forma)).ToList();
         var validos = movimentos.Where(m => !m.Cancelado).ToList();
         var gaveta = DinheiroGaveta(fundoTroco, listaPagamentos, validos);
 
@@ -65,7 +68,7 @@ public static class ApuracaoCaixa
         var outras = listaPagamentos.Select(p => p.Forma)
             .Concat(validos.Where(m => m.Tipo == TiposMovimento.EstornoVenda && m.Forma is not null).Select(m => m.Forma!))
             .Concat(formasOferecidas ?? [])
-            .Where(f => !EhDinheiro(f))
+            .Where(f => !EhDinheiro(f) && !EhBaixaInterna(f))
             .DistinctBy(f => f.Id);
         foreach (var forma in outras)
         {
@@ -101,6 +104,13 @@ public static class ApuracaoCaixa
     {
         ArgumentNullException.ThrowIfNull(forma);
         return forma.TipoForma == TipoDinheiro;
+    }
+
+    /// <summary>A forma de baixa interna (<c>consumo_interno</c>; F3-B52): fora do fechamento e do resumo de vendas.</summary>
+    public static bool EhBaixaInterna(FormaCaixa forma)
+    {
+        ArgumentNullException.ThrowIfNull(forma);
+        return forma.TipoForma == Vendas.RegrasFormaPagamento.TipoBaixaInterna;
     }
 
     private static decimal Soma(IEnumerable<MovimentoApurado> movimentos, string tipo) => movimentos.Where(m => m.Tipo == tipo).Sum(m => m.Valor);

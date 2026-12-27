@@ -333,6 +333,12 @@ public static class LayoutsCaixa
             p.Colunado("Vales emitidos:", $"R$ {NumeroBr.Dinheiro(r.TotalValesEmitidos)}");
         }
 
+        // A baixa interna (F3-B52): fora das vendas, do total e do ticket; o valor é o de venda dos itens (não compõe o esperado).
+        if (r.QtdBaixasInternas > 0)
+        {
+            p.Colunado("Baixa interna:", $"{r.QtdBaixasInternas}  R$ {NumeroBr.Dinheiro(r.TotalBaixasInternas)}");
+        }
+
         p.Colunado("Sangrias:", r.ValoresOcultos ? r.QtdSangrias.ToString(NumeroBr.Cultura) : $"{r.QtdSangrias}  R$ {NumeroBr.Dinheiro(r.TotalSangrias)}");
         p.Colunado("Reforços:", r.ValoresOcultos ? r.QtdReforcos.ToString(NumeroBr.Cultura) : $"{r.QtdReforcos}  R$ {NumeroBr.Dinheiro(r.TotalReforcos)}");
         if (r.QtdMovimentosCancelados > 0)

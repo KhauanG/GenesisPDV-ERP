@@ -657,6 +657,10 @@ public sealed partial class RepositorioCaixa(IDbContextFactory<PdvDbContext> fab
                     cancelados.Count, cancelados.Sum(i => i.ValorBruto),
                     v.Pagamentos.Where(p => p.Status == StatusPagamento.Aprovado)
                         .Select(p => new PagamentoApurado(new FormaCaixa(p.FormaPagamentoId, p.DescricaoForma, p.TipoForma), p.Valor))
+                        .ToList(),
+                    // Os estornados só reconhecem a baixa interna cancelada (F3-B52): ela fica fora das canceladas.
+                    v.Pagamentos.Where(p => p.Status == StatusPagamento.Estornado)
+                        .Select(p => new PagamentoApurado(new FormaCaixa(p.FormaPagamentoId, p.DescricaoForma, p.TipoForma), p.Valor))
                         .ToList());
             })
             .ToList();
@@ -708,7 +712,7 @@ public sealed partial class RepositorioCaixa(IDbContextFactory<PdvDbContext> fab
     /// e continua somando, e o estorno efetivado subtrai pela linha <c>estorno_venda</c>, C11b), os movimentos (com a
     /// forma do estorno, do espelho) e o resumo do turno (SYNC 9.6). O lançamento a prazo cancelado
     /// (<see cref="EstornoPagamento.SaiDoCalculado"/>) não gera linha nem deixa nada a contar: sai do calculado da forma
-    /// (fica só o troco, se houve).
+    /// (fica só o troco, se houve). Os pagamentos da baixa interna (forma <c>consumo_interno</c>, F3-B52) ficam de fora.
     /// </summary>
     public async Task<DadosApuracaoSessao> ApurarAsync(Guid sessaoCaixaId, CancellationToken ct = default)
     {
@@ -722,9 +726,10 @@ public sealed partial class RepositorioCaixa(IDbContextFactory<PdvDbContext> fab
             .ToListAsync(ct);
         var pagas = vendas.Where(v => v.FinalizadaEm is not null && (v.Status == StatusVenda.Finalizada || v.Status == StatusVenda.Cancelada)).ToList();
         var escolhidos = await EstornosEscolhidosAsync(db, pagas.Where(v => v.Status == StatusVenda.Cancelada).Select(v => v.Id).ToList(), ct);
+        // A baixa interna (PDV 16.14; F3-B52) fica fora da apuração: a forma não entra na contagem nem com zero.
         var pagamentos = pagas
             .SelectMany(v => v.Pagamentos)
-            .Where(p => p.Status is StatusPagamento.Aprovado or StatusPagamento.Estornado)
+            .Where(p => p.Status is StatusPagamento.Aprovado or StatusPagamento.Estornado && p.TipoForma != RegrasFormaPagamento.TipoBaixaInterna)
             .OrderBy(p => p.VendaId).ThenBy(p => p.Sequencia)
             .Select(p => (
                 Pagamento: p,

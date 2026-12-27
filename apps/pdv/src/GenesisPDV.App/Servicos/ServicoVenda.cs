@@ -2008,7 +2008,14 @@ public sealed partial class ServicoVenda(
     public async Task IniciarPagamentoAsync(LiberacaoConcedida? liberacaoLimite, CancellationToken ct = default)
     {
         await ExigirSessaoDaVendaAsync(ct);
-        await ConferirLimiteValorAsync(liberacaoLimite, ct: ct);
+        // Com a baixa interna oferecida na loja (F3-B52), o limite passa aos pagamentos que não sejam a baixa: a baixa não
+        // tem limite de valor (a forma já pede o supervisor). A venda que já tem um pagamento comum (o Esc voltou aos itens
+        // com ele) confere aqui de novo, como antes do bloco.
+        if (await LimiteNoF10Async(ct))
+        {
+            await ConferirLimiteValorAsync(liberacaoLimite, ct: ct);
+        }
+
         await ConferirComodatoAsync(null, ct);
         await CarregarRegrasPagamentoAsync(ct);
         await ExecutarAsync(v => v.IniciarPagamento(), ct);
@@ -2098,9 +2105,11 @@ public sealed partial class ServicoVenda(
     /// </summary>
     public async Task<IReadOnlyList<FormaPagamentoInfo>> FormasPagamentoAsync(CancellationToken ct = default)
     {
-        // A forma vale (16.11; F3-B46) só com o venda.finalizada v3 anunciado (sem chave nova: a forma ativa e "usa no PDV").
+        // A forma vale (16.11; F3-B46) só com o venda.finalizada v3 anunciado (sem chave nova: a forma ativa e "usa no PDV");
+        // a baixa interna (16.14; F3-B52) também, pelo mesmo recurso (a trava da forma é no ERP, F3-B51).
         var valeLiberado = await ValeDisponivelAsync(ct);
-        return (await formas.FormasPagamentoAsync(ct)).Select(f => ParaInfo(f) with { ValeLiberado = valeLiberado })
+        var baixaLiberada = await BaixaInternaDisponivelAsync(ct);
+        return (await formas.FormasPagamentoAsync(ct)).Select(f => ParaInfo(f) with { ValeLiberado = valeLiberado, BaixaInternaLiberada = baixaLiberada })
             .Where(f => f.Fluxo != FluxoPagamento.Indisponivel).ToList();
     }
 
@@ -2119,12 +2128,18 @@ public sealed partial class ServicoVenda(
     /// "exige supervisor" ou senha de liberação (C8b, 16.2): <c>pdv.pagamento.forma_com_senha</c>. PIX manual: sempre com
     /// <c>pdv.pix_manual_exige_supervisor</c> (O9b, padrão), ou quando o operador não tem
     /// <c>pdv.pagamento.confirmar_pix_manual</c>. As duas regras se somam (PDV 16.2, ERP 10.2): uma liberação só cobre
-    /// as duas, e o supervisor precisa das duas permissões.
+    /// as duas, e o supervisor precisa das duas permissões. Baixa interna (16.14; F3-B52): o operador sem
+    /// <c>pdv.pagamento.consumo_interno</c> pede a liberação de quem a tem (soma com a forma com senha).
     /// </summary>
     public IReadOnlyList<string> PermissoesParaLancar(FormaPagamentoInfo forma)
     {
         ArgumentNullException.ThrowIfNull(forma);
         var lista = new List<string>(2);
+        if (forma.Fluxo == FluxoPagamento.BaixaInterna && !Operador.Tem(PermissoesPdv.ConsumoInterno))
+        {
+            lista.Add(PermissoesPdv.ConsumoInterno);
+        }
+
         if (forma.ExigeSupervisor)
         {
             lista.Add(PermissoesPdv.FormaComSenha);
@@ -2211,6 +2226,14 @@ public sealed partial class ServicoVenda(
         if (liberacao is not null && exigidas.FirstOrDefault(p => !liberacao.Supervisor.Tem(p)) is { } faltando)
         {
             throw new RegraNegocioException($"{liberacao.Supervisor.Nome} não tem a permissão {faltando} para liberar {forma.Descricao}.");
+        }
+
+        // Com a baixa interna oferecida (F3-B52), o limite de valor sai do F10 para cada pagamento que não seja a baixa (não só
+        // o primeiro: o item incluído depois do Esc com um pagamento lançado também passa por ele): a tela confere antes da
+        // maquininha; aqui é a defesa, sem a liberação (a da tela já ficou na venda; idempotente pelo já liberado).
+        if (await ConfereLimiteNoPagamentoAsync(forma, ct))
+        {
+            await ConferirLimiteValorAsync(ct: ct);
         }
 
         var supervisor = liberacao is null
@@ -2672,6 +2695,9 @@ public sealed partial class ServicoVenda(
         {
             throw new RegraNegocioException(MensagemValeSemV3);
         }
+
+        // A baixa interna (F3-B52) também só sobe na v3: na v1/v2 a avaria entraria como venda na nuvem (F3-B51).
+        versao = await VersaoDaBaixaInternaAsync(venda, versao, ct);
 
         // Confere de novo na conclusão: a chave, o recurso e o limite podem ter mudado desde o empréstimo.
         await ConferirComodatoAsync(versao, ct);
@@ -3832,6 +3858,7 @@ public sealed partial class ServicoVenda(
         var (nomeVendedor, rotuloVendedor) = await VendedorDoCupomAsync(venda, ct);
         var nomesPromocoes = venda is null ? null : await promocoes.NomesAsync(venda.Itens.Select(i => i.PromocaoId).OfType<Guid>(), ct);
         var valesDoCupom = await ValesDoCupomAsync(venda, ct);
+        var liberouBaixa = await QuemLiberouBaixaAsync(venda, nomeOperador, ct);
         if (loja is null)
         {
             return new CabecalhoDocumento(
@@ -3848,7 +3875,8 @@ public sealed partial class ServicoVenda(
                 NomeVendedor: nomeVendedor,
                 RotuloVendedor: rotuloVendedor,
                 Promocoes: nomesPromocoes,
-                Vales: valesDoCupom);
+                Vales: valesDoCupom,
+                LiberouBaixaInterna: liberouBaixa);
         }
 
         return new CabecalhoDocumento(
@@ -3866,7 +3894,8 @@ public sealed partial class ServicoVenda(
             NomeVendedor: nomeVendedor,
             RotuloVendedor: rotuloVendedor,
             Promocoes: nomesPromocoes,
-            Vales: valesDoCupom);
+            Vales: valesDoCupom,
+            LiberouBaixaInterna: liberouBaixa);
     }
 
     private Task<T> ExecutarAsync<T>(Func<Venda, T> acao, CancellationToken ct) => ExecutarAsync(acao, null, ct, null);

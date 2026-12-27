@@ -27,6 +27,7 @@ import {
   type FiltroTerminais,
   type ListagemEventosComErro,
   type ListagemTerminais,
+  type RecursoAcimaDaVersao,
   type MensagemTerminal,
   type RessincronizarTerminal,
   type ResolverAlertaTerminal,
@@ -41,6 +42,7 @@ import type { SessaoErp } from '../auth/auth.service.js';
 import type { AuditoriaService, OrigemAcao } from '../auditoria/auditoria.service.js';
 import { filtroLojas, garantirLoja } from '../autorizacao/lojas.js';
 import { erroCampo } from '../comum/cadastro.js';
+import { recursosAcimaDoTerminal, recursosComTravaPorLoja } from '../configuracoes/versao-pdv.js';
 import { ErroApi } from '../comum/erros.js';
 import type { BancoControle } from '../database/controle/conexao.js';
 import { ativacoesPdv, empresas, terminaisPdv, versoesAppPdv } from '../database/controle/schema.js';
@@ -172,7 +174,7 @@ export class TerminaisErp {
     const minimas = await this.versoesMinimas(sessao.empresa.empresaId);
     const ids = doControle.map((t) => t.id);
     const lojaIds = [...new Set(doControle.map((t) => t.lojaId))];
-    const { daEmpresa, lojasPorId, erros, operadores, abertos } = await this.tenancy
+    const { daEmpresa, lojasPorId, erros, operadores, abertos, recursos } = await this.tenancy
       .cx()
       .consulta(async (db) => {
         const daEmpresa = ids.length
@@ -193,7 +195,9 @@ export class TerminaisErp {
               .where(inArray(usuarios.id, operadorIds))
           : [];
         const abertos = await this.alertasAbertos(db, sessao);
-        return { daEmpresa, lojasPorId, erros, operadores, abertos };
+        // F3-B52c (D239): os recursos com trava já ligados por loja, para o aviso na linha do terminal.
+        const recursos = ids.length ? await recursosComTravaPorLoja(db) : new Map();
+        return { daEmpresa, lojasPorId, erros, operadores, abertos, recursos };
       });
     const empresaPorId = new Map(daEmpresa.map((t) => [t.id, t]));
     const lojaPorId = new Map(lojasPorId.map((l) => [l.id, l]));
@@ -205,6 +209,7 @@ export class TerminaisErp {
         eventosComErro: erros.get(t.id) ?? 0,
         operadorNome: operadorPorId.get(empresaPorId.get(t.id)?.operadorId ?? '') ?? null,
         minimas,
+        recursos,
         agora,
       }),
     );
@@ -267,14 +272,16 @@ export class TerminaisErp {
       const erros = await this.contarEventosComErro(db, [id]);
       const historico = await this.historico(db, id);
       const abertos = await this.alertasAbertos(db, sessao, id);
-      return { e, loja, caixa, nomes, venda, erros, historico, abertos };
+      const recursos = await recursosComTravaPorLoja(db);
+      return { e, loja, caixa, nomes, venda, erros, historico, abertos, recursos };
     });
-    const { e, loja, caixa, nomes, venda, erros, historico, abertos } = dados;
+    const { e, loja, caixa, nomes, venda, erros, historico, abertos, recursos } = dados;
     const resumo = this.resumo(t, e, {
       loja,
       eventosComErro: erros.get(id) ?? 0,
       operadorNome: e?.operadorId ? (nomes.get(e.operadorId) ?? null) : null,
       minimas,
+      recursos,
       agora: Date.now(),
     });
     return {
@@ -933,6 +940,8 @@ export class TerminaisErp {
       eventosComErro: number;
       operadorNome: string | null;
       minimas: Map<string, string>;
+      /** Os recursos com trava já ligados por loja (F3-B52c; `recursosComTravaPorLoja`). */
+      recursos: ReadonlyMap<string, readonly RecursoAcimaDaVersao[]>;
       agora: number;
     },
   ): TerminalResumo {
@@ -967,6 +976,11 @@ export class TerminaisErp {
       versaoApp,
       versaoMinima,
       abaixoDaMinima: !!versaoMinima && !!versaoApp && compararVersoes(versaoApp, versaoMinima) < 0,
+      // Só o terminal que ainda vende (o revogado e o que provisiona não cobram nada).
+      recursosAcimaDaVersao:
+        t.status === 'ativo' || t.status === 'desativando'
+          ? recursosAcimaDoTerminal(extra.recursos, { lojaId: t.lojaId, versaoApp })
+          : [],
       operadorNome: extra.operadorNome,
       carenciaAte: iso(t.carenciaAte),
       revogadoEm: iso(t.revogadoEm),

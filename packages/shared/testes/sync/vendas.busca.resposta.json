@@ -50,7 +50,8 @@
           "vasilhame_item_origem_id": null,
           "cancelado": true
         }
-      ]
+      ],
+      "baixa_interna": false
     }
   ],
   "truncado": false

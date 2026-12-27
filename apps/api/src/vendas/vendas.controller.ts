@@ -23,6 +23,7 @@ import { ErroApi } from '../comum/erros.js';
 import { origemDaRequisicao, Req, Sessao, type RequisicaoGenesis } from '../comum/requisicao.js';
 import { SERVICOS } from '../comum/tokens-nest.js';
 import { validar } from '../comum/zod.js';
+import { baixaInterna } from '../relatorios/comum-vendas.js';
 import type { Servicos } from '../servicos.js';
 import {
   cancelarVendaPeloErp,
@@ -63,7 +64,10 @@ const lista = (valores: readonly string[]) =>
  * pagamento e sessão de caixa, e os totalizadores; detalhe com Dados gerais, itens, pagamentos e o lucro
  * (`vendas.ver_lucro`). Desde o F3-B11, o cancelamento pelo ERP (`vendas.cancelar`, `cancelamento-erp.ts`), com a
  * prévia do modal; desde o F3-B50, as trocas e os alertas da venda no detalhe (com o "Ciente"), a página da troca e o
- * vale-compra na devolução do cancelamento (D230). A venda ERP e a devolução são de blocos seguintes da Fase 3; o documento fiscal, da fase fiscal.
+ * vale-compra na devolução do cancelamento (D230). Desde o F3-B52b, a baixa interna (`baixaInterna` do
+ * `relatorios/comum-vendas.ts`): a marca na lista e no detalhe, o filtro "Baixa interna" e, nos totais, fora da quantidade
+ * e dos valores (contada à parte). A venda ERP e a devolução são de blocos seguintes da Fase 3; o documento fiscal, da
+ * fase fiscal.
  */
 @Controller('vendas')
 export class VendasController {
@@ -111,8 +115,13 @@ export class VendasController {
         sql`exists (select 1 from pagamentos_venda pg where pg.venda_id = v.id
           and pg.forma_pagamento_id = ${q.formaPagamentoId} and pg.status in ('aprovado', 'estornado'))`,
       );
+    // F3-B52b (PDV 16.14; README › decisão 278): o filtro "Baixa interna" pela condição única dos relatórios (o `b` do
+    // `de`, a mesma conta da marca e dos totais).
+    if (q.baixaInterna === 'somente') c.push(sql`b.baixa`);
+    if (q.baixaInterna === 'sem') c.push(sql`not b.baixa`);
     const onde = sql.join(c, sql` and `);
-    const de = sql`from vendas v join lojas l on l.id = v.loja_id left join pessoas p on p.id = v.cliente_id`;
+    const de = sql`from vendas v join lojas l on l.id = v.loja_id left join pessoas p on p.id = v.cliente_id
+      cross join lateral (select ${baixaInterna()} as baixa) b`;
     return this.s.tenancy.cx().consulta(async (db) => {
       const { rows } = await db.execute<Record<string, unknown>>(sql`
         select v.id, v.numero, v.numero_exibicao, v.cliente_id,
@@ -120,17 +129,21 @@ export class VendasController {
                v.finalizada_em, v.canal, v.status, v.devolucao, v.status_fiscal, v.subtotal_bruto::text as bruto,
                (v.desconto_itens + v.desconto_total)::text as descontos, v.total::text as total,
                l.id as loja_id, l.codigo as loja_codigo, l.nome as loja_nome, l.treino, v.numero_caixa,
-               u.nome as operador_nome, uv.nome as vendedor_nome
+               u.nome as operador_nome, uv.nome as vendedor_nome, b.baixa as baixa_interna
           ${de} left join usuarios u on u.id = v.operador_id left join usuarios uv on uv.id = v.vendedor_id
          where ${onde}
          order by ${sql.join(ordem, sql`, `)}
          limit ${limite} offset ${deslocamento}`);
-      // Os valores somam só as não canceladas (o total líquido do Dashboard e da ERP 15.4.1 abate o cancelamento).
+      // Os valores somam só as não canceladas (o total líquido do Dashboard e da ERP 15.4.1 abate o cancelamento). A
+      // baixa interna (F3-B52b) fica fora da quantidade, das canceladas e dos valores, contada à parte; o `n` (a
+      // paginação) conta todas as linhas da lista.
       const { rows: tot } = await db.execute<Record<string, unknown>>(sql`
-        select count(*)::int as n, count(*) filter (where v.status = 'cancelada')::int as canceladas,
-               coalesce(sum(v.subtotal_bruto) filter (where v.status <> 'cancelada'), 0)::numeric(15, 2)::text as bruto,
-               coalesce(sum(v.desconto_itens + v.desconto_total) filter (where v.status <> 'cancelada'), 0)::numeric(15, 2)::text as descontos,
-               coalesce(sum(v.total) filter (where v.status <> 'cancelada'), 0)::numeric(15, 2)::text as liquido
+        select count(*)::int as n, count(*) filter (where not b.baixa)::int as quantidade,
+               count(*) filter (where v.status = 'cancelada' and not b.baixa)::int as canceladas,
+               coalesce(sum(v.subtotal_bruto) filter (where v.status <> 'cancelada' and not b.baixa), 0)::numeric(15, 2)::text as bruto,
+               coalesce(sum(v.desconto_itens + v.desconto_total) filter (where v.status <> 'cancelada' and not b.baixa), 0)::numeric(15, 2)::text as descontos,
+               coalesce(sum(v.total) filter (where v.status <> 'cancelada' and not b.baixa), 0)::numeric(15, 2)::text as liquido,
+               count(*) filter (where b.baixa)::int as baixas
           ${de} where ${onde}`);
       const t = tot[0]!;
       return {
@@ -157,16 +170,18 @@ export class VendasController {
           numeroCaixa: r.numero_caixa as number,
           operadorNome: texto(r.operador_nome),
           vendedorNome: texto(r.vendedor_nome),
+          baixaInterna: r.baixa_interna === true,
         })),
         total: t.n as number,
         pagina: q.pagina,
         tamanho: q.tamanho,
         totais: {
-          quantidade: t.n as number,
+          quantidade: t.quantidade as number,
           canceladas: t.canceladas as number,
           totalBruto: t.bruto as string,
           descontos: t.descontos as string,
           totalLiquido: t.liquido as string,
+          baixasInternas: t.baixas as number,
         },
       };
     });
@@ -185,7 +200,8 @@ export class VendasController {
                uc.nome as cancelada_por_nome, ua.nome as cancelamento_autorizado_por_nome, uv.nome as vendedor_nome,
                v.subtotal_bruto::text as subtotal_bruto, v.desconto_itens::text as desconto_itens,
                v.desconto_total::text as desconto_total, v.acrescimo_total::text as acrescimo_total,
-               v.total::text as total, v.troco::text as troco, v.custo_total::text as custo_total
+               v.total::text as total, v.troco::text as troco, v.custo_total::text as custo_total,
+               ${baixaInterna()} as baixa_interna
           from vendas v join lojas l on l.id = v.loja_id
           left join terminais t on t.id = v.terminal_id
           left join usuarios u on u.id = v.operador_id
@@ -259,6 +275,7 @@ export class VendasController {
         total: v.total as string,
         troco: v.troco as string,
         observacao: texto(v.observacao),
+        baixaInterna: v.baixa_interna === true,
         relogioConfiavel: v.relogio_confiavel as boolean,
         canceladaEm: iso(v.cancelada_em),
         canceladaPorNome: texto(v.cancelada_por_nome),

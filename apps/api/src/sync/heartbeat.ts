@@ -25,6 +25,7 @@ import {
 } from '../database/empresa/schema/index.js';
 import type { DbEmpresa, Tenancy } from '../tenancy/tenancy.js';
 import { alertarEventosNaoResolvidos, liberarCaixa, MOTIVOS_REVOGACAO } from '../terminais/revogacao.js';
+import { VERSAO_MINIMA_NEUTRA } from '../terminais/versao-minima-pdv.js';
 import { INTERVALOS_PADRAO } from './ativacao.js';
 import { garantirComandoRevogar } from './comandos.js';
 import type {
@@ -490,7 +491,11 @@ export class HeartbeatSync {
     const disponivel = ordenadas.at(-1);
     const minima = ordenadas.filter((v) => v.versaoMinima).at(-1);
     return {
-      versao_minima: minima?.versaoApp ?? null,
+      // Sem mínima marcada, mas com versão publicada no canal (hoje só a marca do `pdv-versao.js` cria a linha): houve
+      // uma mínima e ela foi desfeita. O PDV instalado (0.13.0 em diante) só grava a mínima que não é nula, e o nulo
+      // deixaria a desfeita gravada no caixa para sempre (o login e a Saúde pedindo a versão retirada); a neutra
+      // sobrescreve e não fica acima de nenhuma versão (README da API › decisão 279).
+      versao_minima: minima?.versaoApp ?? (ordenadas.length > 0 ? VERSAO_MINIMA_NEUTRA : null),
       versao_disponivel: disponivel?.versaoApp ?? null,
       url_pacote: disponivel?.urlPacote ?? null,
       sha256: disponivel?.sha256 ?? null,

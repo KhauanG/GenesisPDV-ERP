@@ -184,7 +184,17 @@ export interface FormaPagamentoResumo {
 export interface FormaPagamentoDetalhe
   extends MetadadosRegistro, Omit<CamposForma, 'senhaLiberacao' | 'removerSenhaLiberacao'> {
   senhaLiberacaoDefinida: boolean;
+  /**
+   * A forma já foi usada em algum pagamento de venda (F3-B51; D238): o `tipo_forma` não muda mais (a comissão, o tipo
+   * do movimento de estoque e os relatórios leem o tipo do cadastro, e o Reprocessar tem de dar o mesmo resultado). A
+   * tela desabilita o campo com a explicação; a API recusa com 422 no campo `tipoForma`.
+   */
+  usadaEmVenda: boolean;
 }
+
+/** A mensagem do campo `tipoForma` da forma já usada em venda (F3-B51; D238), na API e na tela. */
+export const MENSAGEM_TIPO_FORMA_USADA =
+  'A forma já foi usada em venda: o tipo não muda mais. Para outro tipo, crie uma forma nova e inative esta.';
 
 /** Opções dos seletores do formulário (`GET /formas-pagamento/opcoes`). */
 export interface OpcoesFormaPagamento {

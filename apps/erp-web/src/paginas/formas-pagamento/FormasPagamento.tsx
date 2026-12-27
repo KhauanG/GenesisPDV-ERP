@@ -1,22 +1,27 @@
 import {
   alterarFormaPagamentoSchema,
+  CODIGO_TERMINAIS_DESATUALIZADOS,
   criarFormaPagamentoSchema,
   INTEGRACOES_FORMA,
+  MENSAGEM_TIPO_FORMA_USADA,
   ROTULOS_INTEGRACAO_FORMA,
   ROTULOS_TIPO_FORMA,
   TIPOS_FORMA_PAGAMENTO,
   TIPOS_SEM_TROCO,
+  type ChaveComTerminaisDesatualizados,
   type FormaPagamentoDetalhe,
   type FormaPagamentoResumo,
   type OpcoesFormaPagamento,
   type Pagina,
 } from '@genesis/shared';
 import {
+  Alert,
   Anchor,
   Badge,
   Checkbox,
   Grid,
   Group,
+  List,
   MultiSelect,
   NumberInput,
   PasswordInput,
@@ -33,13 +38,14 @@ import { useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { apiErp } from '../../api/clientes';
-import { query } from '../../api/http';
+import { ErroRequisicao, query } from '../../api/http';
 import { usePode } from '../../auth/permissoes';
 import { useEu } from '../../auth/sessao';
 import { abaDoErro, useCadastro } from '../../componentes/cadastro';
 import { FormularioEntidade } from '../../componentes/FormularioEntidade';
 import { semAmbiguidade } from '../../componentes/grade/decimal';
 import { Listagem, type ConfigListagem } from '../../componentes/listagem/Listagem';
+import { descreverTerminal } from '../configuracoes/CamposConfiguracoes';
 import { NaoEncontrado } from '../Erros';
 import { badgeAtivo, OPCOES_SITUACAO } from '../estoques/Estoques';
 
@@ -245,6 +251,49 @@ const paraCorpo = (v: Valores) => ({
   parcelaValorMinimo: v.parcelaValorMinimo === '' ? null : String(v.parcelaValorMinimo),
 });
 
+/**
+ * F3-B51 (D237): a forma de baixa interna que passaria a valer no PDV com caixa abaixo da R4 nas lojas dela volta com
+ * 422 `TERMINAIS_DESATUALIZADOS`; o campo que a fez valer ganha o erro e este aviso lista os caixas (pela mesma regra de
+ * detalhes da trava das chaves).
+ */
+function caixasDesatualizados(erro: unknown): ChaveComTerminaisDesatualizados[] | null {
+  const detalhes = erro instanceof ErroRequisicao ? erro.corpo.detalhes : undefined;
+  if (detalhes?.codigo !== CODIGO_TERMINAIS_DESATUALIZADOS || !Array.isArray(detalhes.chaves)) return null;
+  return detalhes.chaves as ChaveComTerminaisDesatualizados[];
+}
+
+function AvisoCaixasDesatualizados({ chaves }: { chaves: ChaveComTerminaisDesatualizados[] }) {
+  const versao = chaves[0]?.versaoMinima;
+  return (
+    <Alert color="orange" title="Caixas com o PDV antigo" data-testid="aviso-caixas-desatualizados">
+      <Text size="sm">
+        {`Esta forma só passa a valer no caixa com todos os caixas ativos das lojas dela no PDV ${versao ?? ''} ou ` +
+          'mais novo. Atualize esses caixas (ou desative os que não usam mais) e grave de novo; enquanto isso, ' +
+          'grave a forma sem "Usa no PDV" ou inativa.'}
+      </Text>
+      <List size="sm" mt="xs">
+        {chaves.flatMap((c) => [
+          ...c.terminais.map((t) => <List.Item key={`${c.chave}-${t.id}`}>{descreverTerminal(t)}</List.Item>),
+          ...(c.semDetalhes
+            ? [
+                <List.Item key={`${c.chave}-sem`}>
+                  {`${c.semDetalhes} caixa(s) das suas lojas (os detalhes pedem "PDVs/Terminais: Ver")`}
+                </List.Item>,
+              ]
+            : []),
+          ...(c.outrasLojas
+            ? [
+                <List.Item
+                  key={`${c.chave}-outras`}
+                >{`${c.outrasLojas} caixa(s) de outras lojas, fora do seu acesso`}</List.Item>,
+              ]
+            : []),
+        ])}
+      </List>
+    </Alert>
+  );
+}
+
 const ABAS_CAMPOS = {
   dados: ['descricao', 'ordem', 'tipoForma', 'meioPagamentoFiscal', 'descricaoFiscal', 'lojaIds', 'ativa'],
   pdv: ['integracao', 'tipoPinpad', 'senhaLiberacao', 'parcelasMaximo', ...FLAGS_PDV.map(([k]) => k)],
@@ -294,6 +343,7 @@ export function FormularioFormaPagamento() {
       label: `${m.codigo} - ${m.descricao}${m.ativo ? '' : ' (não vale mais na NFC-e)'}`,
     }));
   const comTroco = podeDarTroco(v);
+  const travaVersao = caixasDesatualizados(c.erro);
   /** Tipo ou integração que não dá troco desliga a flag (O23). */
   const semTrocoSe = (campo: 'tipoForma' | 'integracao', valor: string) => {
     if (!podeDarTroco({ ...v, [campo]: valor })) form.setFieldValue('permiteTroco', false);
@@ -344,6 +394,11 @@ export function FormularioFormaPagamento() {
           comErro: erros('dados'),
           conteudo: (
             <Grid>
+              {travaVersao && (
+                <Grid.Col span={12}>
+                  <AvisoCaixasDesatualizados chaves={travaVersao} />
+                </Grid.Col>
+              )}
               <Grid.Col span={{ base: 12, sm: 6 }}>
                 <TextInput label="Descrição" required maxLength={40} {...form.getInputProps('descricao')} />
               </Grid.Col>
@@ -361,6 +416,9 @@ export function FormularioFormaPagamento() {
                   label="Tipo da forma"
                   required
                   allowDeselect={false}
+                  // F3-B51 (D238): a forma já usada em venda não muda de tipo (a API recusaria com 422).
+                  disabled={!c.novo && f?.usadaEmVenda === true}
+                  description={!c.novo && f?.usadaEmVenda ? MENSAGEM_TIPO_FORMA_USADA : undefined}
                   data={TIPOS_FORMA_PAGAMENTO.map((t) => ({ value: t, label: ROTULOS_TIPO_FORMA[t] }))}
                   {...form.getInputProps('tipoForma')}
                   onChange={(val) => {
@@ -409,6 +467,7 @@ export function FormularioFormaPagamento() {
           comErro: erros('pdv'),
           conteudo: (
             <Stack gap="md">
+              {travaVersao && <AvisoCaixasDesatualizados chaves={travaVersao} />}
               <Grid>
                 <Grid.Col span={{ base: 12, sm: 4 }}>
                   <Select

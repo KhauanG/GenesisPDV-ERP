@@ -32,7 +32,7 @@ import {
 import { SeletorProduto } from '../../componentes/seletores';
 import { formatarInteiro } from '../../util/formato';
 import { reais } from '../vendas/comum';
-import { colunasLucro, useFiltrosVendas } from './filtrosVendas';
+import { colunasLucro, NOTA_BAIXA_INTERNA, useFiltrosVendas } from './filtrosVendas';
 
 export const ROTA_PRODUTOS_VENDIDOS = '/relatorios/produtos-vendidos';
 
@@ -75,11 +75,13 @@ export function notaProdutosVendidos(extra: ExtraProdutosVendidos): string {
     partes.push(
       'Os produtos ativos (sem os combos e as matérias-primas) sem venda finalizada no período, nas lojas, no caixa ' +
         'e do vendedor e do usuário escolhidos. O Excel leva a lista inteira.',
+      NOTA_BAIXA_INTERNA,
     );
   else {
     partes.push(
       'Só as vendas finalizadas, pelo dia operacional; o combo aparece pelos produtos de dentro dele (o que sai do ' +
         'estoque). O custo e o lucro são os gravados na venda; o lucro e a margem são só dos itens com custo.',
+      NOTA_BAIXA_INTERNA,
     );
     // F3-B50A (D221): a devolução abate no dia operacional da troca.
     partes.push(

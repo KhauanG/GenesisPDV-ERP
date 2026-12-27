@@ -17,6 +17,33 @@ public sealed class BancoDeVersaoMaisNovaException(IReadOnlyList<string> desconh
     public IReadOnlyList<string> MigracoesDesconhecidas { get; } = desconhecidas;
 }
 
+/// <summary>
+/// Uma migração do banco local falhou na abertura da versão nova (F3-B52c; PDV 32.5, 32.6; D240): o
+/// <see cref="InicializadorBanco"/> já devolveu o banco pela cópia <c>antes-migracao</c> que ele mesmo tinha acabado de
+/// fazer (<see cref="BancoDevolvido"/>), e a versão anterior do GenesisPDV o abre como estava. A falha acontece antes do
+/// login, então nenhuma venda se perde; abrir de novo a versão nova tenta outra vez, com a mesma volta.
+/// </summary>
+/// <param name="pendentes">As migrações que a versão nova tentou aplicar.</param>
+/// <param name="copia">A cópia <c>antes-migracao</c> (fica na pasta de backup).</param>
+/// <param name="bancoDevolvido">Falso só quando a própria volta falhou (<paramref name="falhaVolta"/>): o suporte restaura a cópia.</param>
+public sealed class MigracaoBancoFalhouException(
+    IReadOnlyList<string> pendentes, string copia, bool bancoDevolvido, Exception erroMigracao, Exception? falhaVolta = null)
+    : Exception(
+        $"Migração do banco local falhou ({string.Join(", ", pendentes)}): {erroMigracao.Message}. " +
+        (bancoDevolvido
+            ? $"O banco foi devolvido pela cópia {Path.GetFileName(copia)}."
+            : $"A volta pela cópia {copia} também falhou: {falhaVolta?.Message}"),
+        erroMigracao)
+{
+    public IReadOnlyList<string> MigracoesPendentes { get; } = pendentes;
+
+    public string Copia { get; } = copia;
+
+    public bool BancoDevolvido { get; } = bancoDevolvido;
+
+    public Exception? FalhaVolta { get; } = falhaVolta;
+}
+
 /// <param name="IndiceBusca">
 /// A conferência do índice da pesquisa F2 (F2-B36; <see cref="Repositorios.IndiceBuscaProdutos"/>); nula se ela falhou (o
 /// erro em <paramref name="ErroIndiceBusca"/>: a pesquisa usa a busca em memória e o caixa abre do mesmo jeito).
@@ -38,7 +65,9 @@ public sealed record ResultadoInicializacao(
 /// backup de saída o confere (SYNC 22.1). Um banco com migrações que este executável não conhece (versão mais antiga
 /// instalada por cima da nova) não é aberto (<see cref="BancoDeVersaoMaisNovaException"/>; I3). Por fim confere o índice
 /// da pesquisa F2 (F2-B36): a primeira abertura depois da migração o preenche com o espelho; a falha dele nunca impede a
-/// abertura. A FTS5 corrompida (só ela no <c>integrity_check</c>) é descartada e refeita, sem bloquear o caixa.
+/// abertura. A FTS5 corrompida (só ela no <c>integrity_check</c>) é descartada e refeita, sem bloquear o caixa. A migração
+/// que falha (F3-B52c; D240) devolve o banco pela cópia <c>antes-migracao</c> e lança
+/// <see cref="MigracaoBancoFalhouException"/>: o caixa manda reinstalar a versão anterior, sem perder nada.
 /// </summary>
 public static class InicializadorBanco
 {
@@ -87,7 +116,29 @@ public static class InicializadorBanco
             backup = FazerBackup(fabrica, pastaBackup, agora, Backup.MotivosBackup.AntesMigracao);
         }
 
-        await db.Database.MigrateAsync(ct);
+        try
+        {
+            await db.Database.MigrateAsync(ct);
+        }
+        catch (Exception e) when (backup is not null && e is not OperationCanceledException)
+        {
+            // F3-B52c (D240): a migração que falha não deixa o caixa num banco pela metade. Fecha as conexões e devolve o
+            // banco pela cópia que acabou de ser feita; a versão anterior o abre, e esta tenta de novo na próxima abertura.
+            await db.Database.CloseConnectionAsync();
+            await db.DisposeAsync();
+            SqliteConnection.ClearAllPools();
+            try
+            {
+                DevolverBancoDaCopia(arquivo, backup);
+            }
+            catch (Exception v) when (v is IOException or UnauthorizedAccessException or SqliteException or BancoCorrompidoException)
+            {
+                throw new MigracaoBancoFalhouException(pendentes, backup, bancoDevolvido: false, e, v);
+            }
+
+            throw new MigracaoBancoFalhouException(pendentes, backup, bancoDevolvido: true, e);
+        }
+
         await CriarLinhasUnicasAsync(db, agora, ct);
         // .deb com mais de uma conta no grupo (I3): o SQLite criou o banco com 0644; a próxima conta precisa escrever.
         PermissoesGrupo.LiberarParaOGrupo(arquivo);
@@ -104,6 +155,56 @@ public static class InicializadorBanco
         }
 
         return new ResultadoInicializacao(!existia, pendentes, backup, indice, erroIndice, indiceDescartado);
+    }
+
+    /// <summary>
+    /// Devolve o banco <paramref name="arquivo"/> pela cópia <paramref name="copia"/> (F3-B52c; D240): a cópia vai para um
+    /// temporário na pasta do banco, conferido (<c>integrity_check</c>) antes de qualquer troca, e só então substitui o
+    /// arquivo, com o <c>-wal</c> e o <c>-shm</c> do banco antigo apagados antes (o conteúdo deles é o da migração que
+    /// falhou). Quem chama já fechou as conexões. A cópia que não confere lança <see cref="BancoCorrompidoException"/> sem
+    /// tocar no banco. A cópia fica onde estava.
+    /// </summary>
+    public static void DevolverBancoDaCopia(string arquivo, string copia)
+    {
+        var pasta = Path.GetDirectoryName(Path.GetFullPath(arquivo))!;
+        var temporario = Path.Combine(pasta, $".voltando-{Guid.NewGuid():N}.db");
+        try
+        {
+            File.Copy(copia, temporario);
+            using (var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = temporario, Pooling = false }.ToString()))
+            {
+                c.Open();
+                using var cmd = c.CreateCommand();
+                cmd.CommandText = "PRAGMA integrity_check(1);";
+                var resposta = cmd.ExecuteScalar() as string;
+                if (!string.Equals(resposta, "ok", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new BancoCorrompidoException($"A cópia {Path.GetFileName(copia)} não passou na verificação de integridade: {resposta}");
+                }
+            }
+
+            SqliteConnection.ClearAllPools();
+            foreach (var sufixo in new[] { "-wal", "-shm" })
+            {
+                if (File.Exists(arquivo + sufixo))
+                {
+                    File.Delete(arquivo + sufixo);
+                }
+            }
+
+            File.Move(temporario, arquivo, overwrite: true);
+            PermissoesGrupo.LiberarParaOGrupo(arquivo);
+        }
+        finally
+        {
+            foreach (var sobra in new[] { temporario, temporario + "-wal", temporario + "-shm" })
+            {
+                if (File.Exists(sobra))
+                {
+                    File.Delete(sobra);
+                }
+            }
+        }
     }
 
     /// <summary>Cópia consistente do banco em uso (API de backup online do SQLite).</summary>

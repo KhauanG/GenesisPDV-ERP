@@ -271,6 +271,47 @@ public class RecuperacaoTests
     }
 
     [Fact]
+    public async Task Baixa_interna_v3_reidratada_volta_com_o_motivo_e_quem_liberou()
+    {
+        // F3-B52 (fase3-plano › F3-B52 › Testes): o caixa reinstalado que recupera o dia pela nuvem tem a baixa com o motivo
+        // (vendas.observacao: a reimpressão sai com "Motivo:"), a marca de baixa (os pagamentos consumo_interno), o
+        // autorizado_por_id do pagamento (o "Liberado por:" do comprovante) e a linha consumo_interno.
+        using var amb = await AtivadoAsync();
+        var venda = Payload("venda.finalizada.payload.json");
+        var supervisor = "01a18755-09d1-76b6-8b81-48f6b38a088c";
+        venda["vendas"]!["observacao"] = "Garrafa quebrada na reposição";
+        venda["vendas"]!["troco"] = "0.00";
+        var pagamento = venda["pagamentos_venda"]!.AsArray()[0]!.AsObject();
+        (pagamento["tipo_forma"], pagamento["descricao_forma"], pagamento["meio_pagamento_fiscal"]) = ("consumo_interno", "Avarias", "90");
+        (pagamento["valor_recebido"], pagamento["troco"], pagamento["autorizado_por_id"]) = (null, "0.00", supervisor);
+        venda["liberacoes"] = new JsonArray(new JsonObject
+        {
+            ["acao"] = AcaoLiberacao.ConsumoInterno,
+            ["autorizado_por_id"] = supervisor,
+            ["item_venda_id"] = null,
+            ["motivo"] = "ok",
+            ["ocorrido_em"] = "2026-10-29T17:33:00.000Z",
+            ["valor_pct"] = null,
+        });
+        var vendaId = Guid.Parse(venda["vendas"]!["id"]!.GetValue<string>());
+        NaNuvem(amb, 1, "caixa.aberto", "sessao_caixa", Sessao, Payload("caixa.aberto.payload.json"));
+        NaNuvem(amb, 2, "venda.finalizada", "venda", vendaId, venda, versao: 3);
+        using var ciclo = amb.CriarCiclo();
+
+        var h = await ciclo.HandshakeAsync(Ct);
+
+        Assert.True(h.Desfecho == DesfechoHandshake.Liberado, string.Join("\n", amb.Log.Linhas.Where(l => l.StartsWith("Error", StringComparison.Ordinal))));
+        var reidratada = await new GenesisPDV.Data.Repositorios.RepositorioVendas(amb.Fabrica, amb.Relogio).ObterAsync(vendaId, Ct);
+        Assert.NotNull(reidratada);
+        Assert.Equal("Garrafa quebrada na reposição", reidratada.Observacao);
+        Assert.True(reidratada.BaixaInterna);
+        var pago = Assert.Single(reidratada.Pagamentos);
+        Assert.Equal((RegrasFormaPagamento.TipoBaixaInterna, (Guid?)Guid.Parse(supervisor)), (pago.TipoForma, pago.Detalhe.AutorizadoPorId));
+        var linha = Assert.Single(reidratada.Liberacoes);
+        Assert.Equal((AcaoLiberacao.ConsumoInterno, "ok"), (linha.Acao, linha.Motivo));
+    }
+
+    [Fact]
     public async Task Troca_reidratada_recria_o_vale_local_a_emissao_e_a_saida_da_gaveta()
     {
         // F3-B47: o banco restaurado perdeu a troca. O troca.registrada traz a troca, os itens, a emissão do vale (ligada ao

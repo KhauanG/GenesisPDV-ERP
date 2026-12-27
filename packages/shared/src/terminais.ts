@@ -4,6 +4,7 @@
  */
 import { z } from 'zod';
 import { vazioParaNulo } from './campos.js';
+import type { RecursoAcimaDaVersao } from './configuracoes.js';
 import type { StatusTerminal } from './enums.js';
 import { FLUXOS, type Fluxo } from './sync/contratos.js';
 
@@ -350,6 +351,11 @@ export interface TerminalResumo {
   /** Mínima publicada para a plataforma e o canal da empresa (ERP 19.5); `null` = nenhuma. */
   versaoMinima: string | null;
   abaixoDaMinima: boolean;
+  /**
+   * Os recursos com trava **já ligados** na loja que este terminal não entende (F3-B52c; D239): a chave com trava ligada
+   * ou a forma de baixa interna oferecida no PDV, com a versão que pedem. Vazio no terminal revogado ou atualizado.
+   */
+  recursosAcimaDaVersao: RecursoAcimaDaVersao[];
   operadorNome: string | null;
   carenciaAte: string | null;
   revogadoEm: string | null;

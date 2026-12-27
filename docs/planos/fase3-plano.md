@@ -1740,7 +1740,9 @@ corpo do PR-17.
   depois do pull, e da orientação de recolher no cancelamento. Fica para o F3-B53 o e2e-sync com empréstimo e baixa contra
   a API: a API já aplica a v3 e o vasilhame v2 sem o anúncio (`anunciada: false` só os tira do `versoes_schema`), mas com o
   handshake de verdade o caixa só grava a v3 anunciada; o ensaio `ReleaseR4E2ETests` do F3-B53 cobre o contrato ponta a
-  ponta, com o anúncio, a 0.15.0 e a trava da chave.
+  ponta, com o anúncio, a 0.15.0, o empréstimo e a baixa no F11 › V (a v2, com o excedente na v1). A trava da chave
+  `pdv.vasilhame_comodato` fica com a integração do F3-B12 (`parametros-pdv.test.ts`, "trava dura por versão"): o
+  servidor do ensaio liga as chaves antes de existir terminal.
 
 ### PR-25 – Vales e trocas: nuvem
 
@@ -2312,6 +2314,11 @@ mesmos números, porque ainda não há baixa interna. O PR não tem migração, 
     cancele." e o link para a venda. Fecha com o cancelamento da venda ou pelo "Ciente" do F3-B50;
   - **cancelamento** (caixa e ERP): `BAIXA_INTERNA: 'ESTORNO_BAIXA_INTERNA'` no mapa `ESTORNO_DO_MOVIMENTO`, ao custo da saída original.
     Sem essa linha o cancelamento não devolve nada ao estoque e não dá erro;
+  - **troca de uma venda de baixa interna** (achado da revisão do bloco): o caixa não a oferece (F3-B52), mas a nuvem aplica o evento que
+    chegar (P6). O `troca.registrada` devolve a `BAIXA_INTERNA` do **produto e da variação do próprio item**, como o `VENDA_PDV` (a entrada
+    `TROCA_PDV` ao custo e no lote da saída; o insumo da ficha e o componente do combo, no mesmo tipo e item, não voltam, D93, D218). Sem
+    isso a troca subia a `quantidade_devolvida` sem entrada e o cancelamento seguinte estornava só o vendido menos o devolvido: a
+    mercadoria que voltou nunca entraria no saldo;
   - **comissão:** nada a fazer; o F3-B28 já grava `comissao_pct` e `valor_comissao` **nulos** (D142), não 0. A detecção nova não muda isso;
   - **`tipo_forma` de forma usada não muda:** `PUT /formas-pagamento/:id` recusa com 422 no campo `tipoForma` quando existe pagamento com
     a forma (`ix_pagamentos_venda_forma_pagamento_id`), e a tela desabilita o campo com a explicação. Vale para todas as formas: a
@@ -2332,6 +2339,8 @@ mesmos números, porque ainda não há baixa interna. O PR não tem migração, 
   - FEFO por lote, custo médio, combo, ficha técnica, complemento e casco cobrado, todos como `BAIXA_INTERNA`; vazio trazido e casco
     emprestado forjados mantêm o tipo próprio;
   - cancelamento pelo **caixa** e pelo **ERP** devolvendo tudo ao custo original, com combo, ficha técnica e complemento;
+  - troca forjada de uma baixa interna (o item volta ao custo da saída, o insumo da ficha não) seguida do cancelamento, que estorna só o
+    resto;
   - mistura e forma divergente aplicadas como venda, com um alerta só no reenvio; a detecção sem vendedor na venda;
   - a **v1 e a v2** iguais a hoje (o 0.14.0 grava a v2); o Reprocessar dando o mesmo resultado;
   - `tipo_forma` de forma usada recusado; a primeira venda chegando ao mesmo tempo que a edição, nas duas ordens;
@@ -2364,18 +2373,30 @@ mesmos números, porque ainda não há baixa interna. O PR não tem migração, 
     `ApuracaoCaixa.Calcular`, para a forma não aparecer na contagem nem com zero; no resumo diário (`ResumoDiario`), linha própria
     "Baixa interna" (quantidade e valor de venda), fora do total e do ticket;
   - **cancelamento:** caso próprio no `RegrasEstorno.Opcoes` só com `credito_cancelado` ("Cancelar a baixa (nada sai da gaveta)"). Hoje a
-    forma quitada cai em "Devolver em dinheiro" como padrão, e o caixa devolveria um dinheiro que nunca entrou.
-- **Arquivos:** `apps/pdv/src/GenesisPDV.Core/Vendas/{PagamentoVenda.cs,CancelamentoVenda.cs,Constantes.cs,Venda.cs}`,
+    forma quitada cai em "Devolver em dinheiro" como padrão, e o caixa devolveria um dinheiro que nunca entrou;
+  - **troca:** a venda de origem paga com a forma `consumo_interno` é recusada na troca (`RegrasTroca.Validar`: "Baixa interna não tem
+    troca; para desfazer, cancele a baixa"), porque o vale ou o dinheiro sairiam por um item que ninguém pagou. A nuvem, se o evento
+    chegar assim mesmo, devolve o estoque pela regra do F3-B51.
+- **Arquivos:** `apps/pdv/src/GenesisPDV.Core/Vendas/{PagamentoVenda.cs,CancelamentoVenda.cs,Constantes.cs,Venda.cs,Troca.cs}`,
   `GenesisPDV.Core/Caixa/{ApuracaoCaixa.cs,ResumoDiario.cs,PermissoesPdv.cs}`, `GenesisPDV.Data/Repositorios/RepositorioCaixa.cs`,
   `GenesisPDV.App/Servicos/{ServicoVenda.cs,ServicoCaixa.cs}`, `GenesisPDV.App/ViewModels/VendaViewModel.cs`,
   `GenesisPDV.Fiscal/LayoutComprovanteVenda.cs`, `packages/shared/src/sync/eventos.ts`.
 - **Migrações:** nenhuma.
 - **Testes:** os critérios 16.14 do caixa (o da loja NFC-e fica para a 3F e o da despesa para a Fase 4); mistura recusada nas duas ordens;
-  cada recusa; promoção automática aceita; limite e vendedor pedidos só na venda comum; motivo (bordas, remoção do pagamento); a forma
+  cada recusa (também a troca de uma baixa interna); promoção automática aceita; limite e vendedor pedidos só na venda comum; motivo (bordas, remoção do pagamento); a forma
   ausente do fechamento pelas **duas origens** (oferecidas e pagamentos), com e sem baixa na sessão; o cancelamento não tira dinheiro da
   gaveta; com a v3 não anunciada, a forma fica escondida; a venda recuperada da nuvem mantém o motivo; TelasTests.
 - **Pronto:** "Avarias" lançada num caixa de teste com supervisor e motivo, sem dinheiro no fechamento, e cancelada sem mexer na gaveta.
 - **Depende de:** F3-B51, F3-B46, F3-B24, F3-B28, F3-B36.
+- **[Feito (F3-B52)]** README do PDV › decisão 136 e da API › decisão 277; sem migração, sem chave nova e sem a `<Version>` subir. Além do
+  plano: a busca online da venda para a troca (`GET /sync/consultas/vendas/busca`) ganhou o `baixa_interna`, para o caixa recusar também
+  a troca de uma baixa de outro caixa (a API anterior não o manda e o instalado o ignora); o vendedor que sai do `F10` volta ao primeiro
+  pagamento comum, e o limite a todo pagamento comum, ainda na tela de pagamento, antes da maquininha, e o serviço confere o limite de novo
+  no lançamento; nenhuma ação nova de auditoria (o motivo vai na própria venda, `vendas.observacao`, e, com liberação, na descrição e no
+  `depois` da auditoria `liberacao`; a linha de `liberacoes` leva o motivo do supervisor). **Revisão do bloco:** o F10 da venda que já tem
+  um pagamento comum confere o limite de novo (o Esc com o pagamento lançado não o contorna); a liberação só da forma com senha, para quem
+  tem a permissão, grava `forma_pagamento`; o preço abaixado à mão (Ctrl+F6) é recusado como desconto; a baixa cancelada sai das
+  canceladas do resumo diário (o resumo do turno não muda); o "Liberado por" vem do próprio pagamento da baixa.
 
 #### F3-B52b – Baixa interna fora das vendas no ERP: relatórios, Dashboard, caixa e cancelamento (ERP 10.2, 15.4, 16)
 - **Tamanho:** M · **Rigor:** completo (dinheiro)
@@ -2407,6 +2428,12 @@ mesmos números, porque ainda não há baixa interna. O PR não tem migração, 
 - **Pronto:** a parte "nada aparece no relatório de vendas" do critério 16.14; uma avaria não muda nenhum número de faturamento, lucro ou
   quantidade de vendas.
 - **Depende de:** F3-B51.
+- **[Feito (F3-B52b)]** README da API › decisão 278 e do ERP › decisão 124; sem migração, sem chave nova e sem a `<Version>` subir. A
+  condição única tem duas formas do mesmo conjunto (`baixaInterna`, correlata, para a marca linha a linha; `NAO_BAIXA_INTERNA`, um
+  InitPlan com os ids num objeto JSON, para as somas), porque o `not exists` e o `not in` tiravam o paralelismo dos relatórios na carga
+  (Produtos vendidos e Curva ABC passavam das metas); com o InitPlan, todos ficaram nas metas e não foi preciso índice. Além do plano:
+  o resumo da sessão traz também o valor das baixas (`totalBaixasInternas`, "a preço de venda"); a busca da venda para a troca (F3-B52)
+  passou a usar a mesma condição; a troca forjada de uma baixa interna continua abatendo a devolução (o dinheiro ou o vale saiu).
 
 #### F3-B52c – Versão mínima do caixa e a volta de uma atualização que falha, sem o Velopack (SYNC 17.3, 17.4; PDV 32.5, 32.6)
 - **Tamanho:** M · **Rigor:** completo (banco do caixa, ativação)
@@ -2445,6 +2472,17 @@ mesmos números, porque ainda não há baixa interna. O PR não tem migração, 
 - **Pronto:** "falha de migração com o banco intacto" da Definição de pronto demonstrada sem o PR-22; "canal beta e atualização
   automática" continua pendente do PR-22.
 - **Depende de:** F3-B51 (a trava da forma), F3-B12.
+- **[Feito (F3-B52c)]** README da API › decisão 279, do ERP › decisão 125 e do PDV › decisão 137; sem migração (Drizzle e
+  local), sem chave nova e sem a `<Version>` subir. A mínima: `terminais/versao-minima-pdv.ts` + `cli/pdv-versao.ts`
+  (`minima`, `desfazer`, `estado`), com a auditoria da plataforma, e o `implantar.sh pdv minima` (confere o
+  `atual.json`, o instalador, o `.sha256` e o tamanho; o endereço pelo `DOWNLOAD_DOMINIO`). O alerta é **derivado** (sem
+  linha em `alertas`: some sozinho quando o caixa atualiza ou o recurso é desligado): `recursosAcimaDaVersao` em cada
+  terminal (a marca "cobra diferente" na listagem e a linha no detalhe) e o painel `caixasAbaixoDeRecurso` no Início.
+  No caixa: `MigracaoBancoFalhouException` e `DevolverBancoDaCopia` no `InicializadorBanco`, a tela "A atualização do
+  caixa não deu certo", e o F2 "Voltar à versão anterior" no Restaurar backup (`VOLTAR`, ou `VOLTAR <n> SUPORTE` com a
+  fila cheia; fecha sem reabrir; a auditoria com `volta_de_versao`). O roteiro em
+  `docs/implantacao/roteiro-volta-versao-pdv.md`. **Não coberto na sessão:** a volta com o PDV da tag `pdv-v0.14.0`
+  re-hidratando eventos v3 (vai para o ensaio da R4, F3-B53) e o Windows de verdade.
 
 #### F3-B53 – Release R4 (PDV 0.15.0): anúncio da v3 e ensaio
 - **Tamanho:** M · **Rigor:** enxuto (versão e documentação), mas com o ensaio completo
@@ -2488,6 +2526,21 @@ mesmos números, porque ainda não há baixa interna. O PR não tem migração, 
 - **Pronto:** a API da onda em produção antes do release; `verificar-local.sh` verde com a matriz na tabela do PR; D63 feita; `dotnet test`
   do PDV no Windows do dono; o roteiro da Treino registrado **antes** de desmarcar o pre-release.
 - **Depende de:** F3-B34..B52c, inclusive o B37A e o B50A; F3-B71; BV-B5.
+- **[Feito (F3-B53)]** README da API › decisão 280, do ERP › decisão 126 e do PDV › decisão 138; SYNC 17.5; sem migração
+  (Drizzle e local), sem evento, handler, pacote ou chave novos. A API anuncia `venda.finalizada: [1, 2, 3]` (a v2
+  exigida), `vasilhame.movimentado: [1, 2]` e os tipos novos na v1; a `<Version>` 0.15.0. O ensaio `ReleaseR4E2ETests`
+  (sétimo caixa do `servidor.ts`; promoção criada pelo ERP no próprio ensaio, porque o e2e das tags 0.14.x confere uma
+  promoção só no espelho; a baixa do comodato no F11 › V e o crédito de casco em vale, o `vasilhame.movimentado` v2 que
+  o PDV monta passando pelo handler; a trava da chave fica com a integração do F3-B12) e o `AtualizacaoReleaseR4Tests` (a atualização direta do banco do 0.13.0 e do 0.14.x com a
+  venda pendente); a matriz com a `pdv-v0.14.1`; o `--pre-release` do `preparar-release-manual.sh` e o teste do dublê;
+  as notas da 0.15.0, o roteiro da R4 e a parte da R4 do `checklist-ligar-fase3.md`. **Publicação:** com a D282 o merge
+  cria o release já publicado; a D241 (pre-release na Treino primeiro) segue pelo dono, que marca o release automático
+  como pre-release no site antes da meia-noite (o merge entre 17h e 22h dá o tempo) e só instala na Treino depois do
+  "ok" da implantação da API: **D284**, padrão até a confirmação do dono. A devolução em vale do ERP, que vale em todas
+  as lojas com a API nova, só numa loja que já tem caixa na 0.15.0: **D285**, padrão até a confirmação do dono. **Não
+  coberto na sessão:** o `dotnet test` no Windows, o roteiro da Treino e a volta com o PDV da tag re-hidratando as vendas
+  da v3 (só no roteiro, se precisar); os pré-requisitos (roteiro da R3, restauração da cópia fora da VPS, F3-B71) ficam
+  com o dono antes do release.
 
 ### PR-28 – Venda no ERP e devolução
 

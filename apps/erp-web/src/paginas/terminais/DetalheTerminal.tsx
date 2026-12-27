@@ -623,6 +623,15 @@ function Blocos({ t }: { t: TerminalDetalhe }) {
             {t.versaoApp ?? '—'}
             {t.abaixoDaMinima ? ` (abaixo da mínima ${t.versaoMinima})` : ''}
           </Campo>
+          {t.recursosAcimaDaVersao.length > 0 && (
+            // F3-B52c (D239): recurso com trava já ligado na loja que este caixa não entende.
+            <Campo rotulo="Cobra diferente">
+              <Text size="sm" c="orange.8">
+                {t.recursosAcimaDaVersao.map((r) => `${r.nome} (PDV ${r.versao})`).join(', ')}: ligado na loja
+                e não entendido por este caixa. Atualize o PDV dele.
+              </Text>
+            </Campo>
+          )}
           <Campo rotulo="Relógio">
             <DesvioRelogio desvioMs={t.desvioRelogioMs} confiavel={t.relogioConfiavel} />
           </Campo>

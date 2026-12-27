@@ -498,6 +498,14 @@ meia-noite (horário de Brasília); a conferência diz se `https://download.grup
 a versão e o sha256 (senão, rode de novo mais tarde). A sessão conta o resultado ao dono. Depois, a atualização dos
 caixas continua com o dono, um de cada vez, começando pela "Conferência no primeiro caixa" (acima).
 
+**Com a loja Treino primeiro (`--pre-release`; release R4, F3-B53, decisão 138):** `preparar-release-manual.sh X.Y.Z
+--pre-release` prepara o mesmo, mas o `PASSO-A-PASSO.txt` manda **marcar** "Set as a pre-release" (e desmarcar "Set as
+the latest release"): o vigia e a página de download ignoram o pre-release, e o caixa da Treino instala pelo arquivo do
+próprio release. `--conferir --pre-release` exige a marca, confere a tag e os dois arquivos como sempre e diz que a
+versão ainda não está na página. O mesmo roteiro traz o segundo momento: com o roteiro da Treino aprovado, o dono edita
+o release, desmarca o pre-release e a sessão confere de novo com `--conferir` (sem `--pre-release`); só então o vigia
+publica para todos.
+
 ### Linux (.deb) — sem distribuição desde a decisão 80
 
 O Linux deixou de ser plataforma de distribuição: nem o CI nem o **PDV release** geram ou testam o `.deb`, e a página
@@ -522,7 +530,7 @@ dados.
 
 ### Gerar o instalador e publicar uma versão (desenvolvimento)
 
-- **Versão única:** a `<Version>` do `apps/pdv/Directory.Build.props` (hoje `0.14.1`: a `0.9.0` abriu o piloto, decisão 62; a `0.9.1` trouxe a usabilidade da decisão 65; a `0.10.0` traz a Central do PDV, decisões 66 a 79; a `0.11.0`, a R1 da Fase 2, decisões 81 a 84; a `0.12.0`, a R2 da Fase 2, decisões 85 e 86; a `0.13.0`, os reforços do caixa do PR-15 de segurança, decisões 88 a 90; a `0.14.0`, a R3 da Fase 3, o balcão, decisões 95 a 117; a `0.14.1`, só correções, decisões 118 a 125). A mesma aparece no
+- **Versão única:** a `<Version>` do `apps/pdv/Directory.Build.props` (hoje `0.15.0`: a `0.9.0` abriu o piloto, decisão 62; a `0.9.1` trouxe a usabilidade da decisão 65; a `0.10.0` traz a Central do PDV, decisões 66 a 79; a `0.11.0`, a R1 da Fase 2, decisões 81 a 84; a `0.12.0`, a R2 da Fase 2, decisões 85 e 86; a `0.13.0`, os reforços do caixa do PR-15 de segurança, decisões 88 a 90; a `0.14.0`, a R3 da Fase 3, o balcão, decisões 95 a 117; a `0.14.1`, só correções, decisões 118 a 125; a `0.15.0`, a R4 da Fase 3 (promoções, cliente no caixa, comodato, vales e trocas, baixa interna), decisões 126, 127 e 129 a 138). A mesma aparece no
   nome do instalador, no rodapé do login e do assistente e no `versao_app` que vai à nuvem.
 - **Windows** (SDK do .NET 10; o Inno Setup 6 vem pelo Chocolatey se faltar):
   `pwsh apps/pdv/instalador/windows/gerar-instalador.ps1 [-Versao X.Y.Z] [-UrlApi https://...]` →
@@ -6116,8 +6124,9 @@ reimpresso continua o original, com o número do caixa.
        as versões ficam fora do anúncio e a `pdv.vasilhame_comodato` segue com a trava dura no 0.15.0); o e2e-sync com
        empréstimo e baixa contra a API de verdade: a API já aplica a v3 e o vasilhame v2 sem o anúncio (`anunciada: false`
        só os tira do `versoes_schema`), mas com o handshake de verdade o caixa só grava a v3 anunciada, e o ensaio
-       `ReleaseR4E2ETests` do F3-B53 (o PDV desta árvore contra a API desta árvore, com o comodato e a baixa) é o que cobre
-       o contrato ponta a ponta; o
+       `ReleaseR4E2ETests` do F3-B53 (o PDV desta árvore contra a API desta árvore, com o empréstimo, a baixa no F11 › V
+       com o excedente e o crédito de casco em vale) é o que cobre o contrato ponta a ponta, e a trava da chave fica com
+       a integração do F3-B12 (`parametros-pdv.test.ts`); o
        tratamento fiscal da remessa em comodato (com o contador, D210; nada fiscal é emitido).
      Testes: `ComodatoTests` (Core: em parte e todos, recusas, liberação, quantidade e cancelamento do item, cliente trocado
      e retirado, venda restaurada, empréstimo sem item, o empréstimo sem item da venda reidratada com os cheios fora dos
@@ -6553,3 +6562,190 @@ reimpresso continua o original, com o número do caixa.
      a venda, com a auditoria `reimpressao` de cada localização; sem `pdv.documento.reimprimir`, o supervisor liberando
      antes de qualquer impressão, nas duas; o comprovante com o destino de cada resolução; a chave ligada imprimindo com
      a venda; antes do anúncio, a tecla bipando e nada impresso).
+136. **Baixa interna no caixa (avaria e consumo na loja)** (Fase 3, F3-B52; PDV 16.14, 13.3, 21.2, 21.6; SYNC 9.7; D102,
+     D232 a D237). Sem migração (local e Drizzle), sem pacote novo, sem chave nova e **sem a `<Version>` subir** (a R4 é do
+     F3-B53). A forma `consumo_interno` ("Avarias", "Baixas de utilização em loja") é uma forma de pagamento com regras
+     próprias (`FluxoPagamento.BaixaInterna`):
+     - **Portão:** só com o `venda.finalizada` v3 anunciado (`RecursoNuvem.OndaR4`, o mesmo do vale;
+       `FormaPagamentoInfo.BaixaInternaLiberada`), porque só a venda que nasce na v3 vira `BAIXA_INTERNA` no estoque da
+       nuvem (F3-B51); sem ele, `Indisponivel`, como hoje. A trava de ativar a forma é no ERP (F3-B51, D237). A venda com a
+       forma só sobe na v3 (`FabricaEventos` recusa a v1/v2; o `FinalizarAsync` força a v3 disponível ou recusa com
+       `MensagemBaixaInternaSemV3`).
+     - **No Core (`Venda.LancarBaixaInterna`):** sempre pelo **total**, sem mistura nos dois sentidos
+       (`MensagemBaixaInternaMisturada`, conferida também na finalização), sem troco (`DaTroco` falso), sem gaveta, sem
+       CPF nem cliente obrigatório. O **motivo** (3 a 255 sem as pontas, `ValidarMotivoBaixaInterna`) vai em
+       `vendas.observacao` na mesma operação atômica (a `Observacao` entrou na foto do `Atomico`), e sai com o pagamento
+       removido (Del). Recusas com o motivo na tela (`MotivoBaixaInternaRecusada`): desconto ou acréscimo **manual**
+       ("Remova o desconto (ou o acréscimo) para lançar a baixa interna"), o preço do item **abaixado à mão**
+       (`ReducaoPrecoManual` do Ctrl+F6 ou do preço digitado abaixo da tabela, que o Core já conta como desconto manual no
+       teto: `MensagemBaixaInternaComPrecoReduzido`, "Volte o preço de tabela do item (Ctrl+F6)…"; revisão do bloco),
+       casco emprestado, vazio trazido e crédito de casco; a promoção automática é aceita (só o `DescontoPromocao`, nunca o
+       `DescontoItem`), o preço manual acima da tabela e o casco cobrado também (a nuvem dá a saída dele como
+       `BAIXA_INTERNA`). O `LancarPagamento` comum recusa a forma (o motivo vai junto).
+     - **Liberação:** `pdv.pagamento.consumo_interno` no `PermissoesParaLancar` (soma com a forma com senha; o supervisor
+       precisa de todas). Liberada por faltar a permissão ao operador, vira a linha `consumo_interno` (da venda toda, item e
+       % nulos; a ação passou de `ACOES_LIBERACAO_FASE3` para `ACOES_LIBERACAO_VENDA` no shared e entrou no
+       `AcaoLiberacao`, conferidas pelo `eventos.conferencias.json`). Na forma de baixa com "exige supervisor" ou senha
+       lançada por quem **tem** a permissão, a liberação é só da forma (o supervisor só precisou de
+       `pdv.pagamento.forma_com_senha` e pode não ter a da baixa): a linha é `forma_pagamento`, como no pagamento comum
+       (revisão do bloco). Nos dois casos, a auditoria `liberacao` do mesmo commit leva o **motivo da baixa** na descrição
+       ("Baixa interna (Avarias) de R$ X liberada por Y: <motivo>") e no `depois` (`motivo_baixa`), ao lado do motivo que o
+       supervisor digitou (o `motivo` da auditoria e da linha), como pede a PDV 16.14 item 4. Quem tem a permissão lança sem
+       a linha e sem auditoria, mas informa o motivo, que fica em `vendas.observacao`. Nenhuma ação nova de auditoria.
+     - **Tela:** a forma aparece na lista do F10 (com "(supervisor)" para quem não tem a permissão) e abre o diálogo da
+       baixa (`DialogoBaixaInternaViewModel`: o valor de venda dos itens, o aviso da liberação, o campo do motivo; Enter
+       lança e finaliza, Esc volta ao pagamento). **Vendedor e limite de valor:** com uma forma de baixa oferecida na loja
+       (`BaixaInternaOferecidaAsync`), o `pdv.solicita_vendedor_finalizacao` sai do F10 e passa ao **primeiro pagamento que
+       não seja a baixa** (`ConfereNoPrimeiroPagamentoAsync`), e o `ConferirLimiteValorAsync` passa a **todo pagamento que
+       não seja a baixa** (`ConfereLimiteNoPagamentoAsync`), sempre antes da maquininha; a tela volta ao pagamento com
+       "confirme o pagamento (Enter)", e o serviço confere o limite de novo no lançamento (defesa). O F10 e a tela de
+       pagamento reaberta voltam a conferir o limite quando a venda já tem um pagamento que não é a baixa
+       (`LimiteNoF10Async`): o Esc volta aos itens com o pagamento lançado, e sem isso o item incluído depois passaria do
+       limite sem o supervisor (achado alto da revisão do bloco). A conferência repetida é idempotente pelo
+       `LimiteValorLiberadoAte` (até o total já liberado, nada é pedido de novo). Sem a forma oferecida, nada muda.
+     - **Comprovante:** `LayoutComprovanteVenda.GerarBaixaInterna` (1 via; "BAIXA INTERNA - NÃO É DOCUMENTO FISCAL" no
+       topo e no rodapé, com hífen porque a página 860 não tem o travessão): a loja, a forma, o número, a data e a hora,
+       o operador, quem liberou (`CabecalhoDocumento.LiberouBaixaInterna`: o supervisor do `autorizado_por_id` do próprio
+       pagamento da baixa, ou "<operador> (com a permissão)"; nunca a linha de um pagamento apagado antes com Del, que fica
+       na venda; também na reimpressão da baixa cancelada), o motivo e os itens com as quantidades, **sem preço, sem
+       cliente/CPF, sem logotipo nem frase**.
+     - **Fechamento e resumo:** a forma fica fora das `oferecidas` do `PrepararFechamentoAsync`, dos pagamentos do
+       `ApurarAsync` e do `ApuracaoCaixa.Calcular` (as duas origens; não aparece nem com zero). O `ResumoDiario` ganha a
+       linha "Baixa interna" (quantidade e valor de venda), fora do total, do ticket e das formas, e visível mesmo no
+       fechamento cego (não compõe o esperado). A baixa **cancelada** sai também das canceladas do resumo diário (o
+       `VendaResumo` leva os pagamentos estornados só para reconhecê-la: na cancelada não sobra aprovado), como o ERP a tira
+       do `VENDA_CANCELADA` (F3-B52b). O `ResumoTurno` do `caixa.fechado` (e a leitura do fechamento) não muda de propósito:
+       continua contando a baixa nas vendas e, cancelada, nas canceladas, e a nuvem concilia com "Baixas internas: N" no
+       resumo da sessão (F3-B52b).
+     - **Cancelamento:** `RegrasEstorno.Opcoes` dá só `credito_cancelado` ("Cancelar a baixa (nada sai da gaveta)"): sem
+       movimento de caixa; a nuvem devolve a mercadoria pelo `ESTORNO_BAIXA_INTERNA` (F3-B51).
+     - **Troca:** a venda de origem paga só com a forma é recusada (`RecusaTroca.BaixaInterna`: "Baixa interna não tem
+       troca; para desfazer, cancele a baixa"), já na escolha da venda: a local pelos pagamentos, a da nuvem pelo campo
+       novo `baixa_interna` da busca (README da API › decisão 277; a API anterior não o manda, e a venda segue comum).
+     - **Compatibilidade:** o caixa instalado (0.13.0, 0.14.0, 0.14.1) esconde a forma (fora do `TiposDaFase`) e ignora o
+       campo novo da busca; nada muda nele. Até o anúncio da v3 (F3-B53) nenhum caixa oferece a forma.
+     - **Recuperação:** a venda reidratada da nuvem traz o `vendas.observacao` (a `ReidratacaoLocal` grava as colunas do
+       payload), e o motivo volta com ela, com o `autorizado_por_id` do pagamento e a linha de liberação
+       (`RecuperacaoTests.Baixa_interna_v3_reidratada_volta_com_o_motivo_e_quem_liberou`).
+     Testes: `BaixaInternaTests` (Core: o portão, o total, a mistura nas duas ordens, cada recusa, o preço abaixado à mão
+     recusado e o acima da tabela aceito, a promoção automática aceita, o motivo nas bordas e na remoção, a liberação
+     `consumo_interno` e a `forma_pagamento`, o cancelamento sem gaveta, a troca recusada, o fechamento pelas duas origens,
+     o resumo e a baixa cancelada fora das canceladas); `LayoutComprovanteTests` (o comprovante da baixa sem preço e sem
+     CPF); `BaixaInternaTelasTests` (a "Avarias" pelo teclado com o supervisor e o motivo, a v3 com a observação e a linha
+     `consumo_interno`, o motivo da baixa na auditoria da liberação, o comprovante e o fechamento sem a forma; o
+     cancelamento sem movimento de caixa, a troca recusada e a baixa cancelada fora do resumo diário; o limite que sai do
+     F10 para o pagamento comum e o Esc com um pagamento lançado que não o contorna; pelo teclado, com o vendedor na
+     finalização ligado, a baixa sem vendedor e a venda comum com o vendedor e o limite na tela de pagamento; quem tem a
+     permissão "(com a permissão)" mesmo com a linha de um pagamento apagado, e a forma com senha liberada por quem só tem
+     `forma_com_senha` gravando `forma_pagamento`; sem a v3 anunciada, a forma escondida); `TrocaOnlineTelasTests` (a
+     baixa de outro caixa achada na busca online recusada na escolha, e a API antiga sem o campo seguindo comum);
+     `ContratosTests` (o `baixa_interna` ausente chega nulo); `RecuperacaoTests` (a baixa reidratada com o motivo).
+     **Não coberto na sessão:** a impressão real do comprovante e o roteiro da Treino (F3-B53).
+
+137. **A migração local que falha volta sozinha e a volta à versão anterior pelo Restaurar backup, sem o Velopack**
+     (Fase 3, F3-B52c; PDV 32.5, 32.6; SYNC 22.2; D240). Sem migração (local e Drizzle), sem pacote novo, sem chave nova e
+     **sem a `<Version>` subir** (a R4 é do F3-B53). A parte do PR-22 que a R4 não pode esperar (README da API › decisão
+     279 traz a versão mínima, marcada na VPS):
+     - **Migração que falha** (`InicializadorBanco`): com banco anterior e migração pendente, o caixa já fazia a cópia
+       `antes-migracao` (pela API de backup online do SQLite); agora, se o `MigrateAsync` lança, ele fecha as conexões,
+       devolve o banco pela própria cópia (`DevolverBancoDaCopia`: cópia num temporário `.voltando-*` na pasta do banco,
+       `integrity_check` nele antes de qualquer troca, o `-wal` e o `-shm` do banco apagados, o temporário no lugar do
+       `pdv.db`) e lança `MigracaoBancoFalhouException` (as migrações pendentes, a cópia e se a volta deu certo). O
+       `ShellViewModel` mostra **"A atualização do caixa não deu certo"**: "Nada foi perdido: o banco do caixa voltou a
+       ser o de antes da atualização. Instale de novo a versão anterior do GenesisPDV …", com o endereço das versões
+       anteriores (os Releases do GitHub) e da página de download, e a pasta do log do dia, onde ficam a migração, o erro
+       e a cópia. Abrir de novo a versão nova tenta outra vez, com outra cópia e a mesma volta. Nenhuma venda se perde: a
+       falha é antes do login; a fila de envio volta inteira, e a saída não faz backup (o banco não passou pela
+       inicialização neste processo). Se nem a volta der certo (disco cheio, arquivo preso), a mensagem manda chamar o
+       suporte com o caminho da cópia. O banco novo (sem banco anterior) não tem cópia e segue o erro de sempre.
+     - **Volta depois de atualizar bem** (`RestaurarBackupViewModel`; Central › 3 Impressora e gaveta › F9, ou a
+       restauração automática): na cópia "antes de atualizar o banco", o **F2 "Voltar à versão anterior"** (o rodapé e
+       uma linha na lista avisam, os dois acompanhando a linha escolhida pelas setas) faz a mesma conferência, a mesma liberação e a mesma restauração (a auditoria
+       `restaurar` com "volta à versão anterior" e `volta_de_versao`), mas **fecha** o programa em vez de reabrir
+       (`ShellViewModel.Encerrar`; reabrir esta versão migraria de novo). Com a fila de envio vazia, a confirmação é
+       `VOLTAR`; com eventos ainda não enviados (ou o banco em uso ilegível), só com a confirmação do suporte:
+       `VOLTAR <n> SUPORTE` (`VOLTAR SUPORTE` sem a contagem). As vendas já enviadas voltam da nuvem pela re-hidratação
+       quando a versão anterior abrir (a restauração fica pendente para o handshake, SYNC 22.1/22.2); as não enviadas
+       ficam na cópia `antes-restauracao`. O Enter comum na mesma cópia continua sendo a restauração que reabre. O
+       caminho preferido continua sendo uma versão corrigida por cima; o roteiro está em
+       `docs/implantacao/roteiro-volta-versao-pdv.md`, com a ordem: com a mínima marcada, o `implantar.sh pdv minima
+       <X.Y.Z> --desfazer` antes de voltar um caixa (senão a reinstalação do instalador anterior não ativa).
+     - **A cópia de antes da atualização fica até a migração seguinte** (`BackupLocal.AplicarRetencao`): a retenção da
+       PDV 32.5 apagava o `antes-migracao` depois de 7 dias (ele quase nunca é o mais novo da semana, com o periódico e o
+       do fechamento depois dele), e um defeito achado no décimo dia ficava sem volta. Agora o `antes-migracao` **mais
+       novo** da pasta fica fora da retenção, como o `antes-restauracao` (sem ocupar o lugar do semanal da semana dele);
+       o de uma migração antiga segue a regra comum assim que a seguinte grava outro. A volta é sempre para a versão de
+       antes da última atualização; sem a cópia (apagada à mão), só a versão corrigida por cima.
+     Testes: `VoltaMigracaoTests` (Data: a migração que falha de propósito na primeira pendente e no meio de duas, com o
+     banco igual ao da cópia, a fila pendente, as migrações que a versão anterior conhece, a segunda abertura com a mesma
+     volta e a migração normal depois de corrigido, com as pendentes calculadas pelo próprio EF (uma migração local nova
+     depois da `TrocasVales` não quebra o teste); a troca do arquivo sem o `-wal` antigo; a cópia que não confere sem
+     tocar no banco); `BackupLocalTests` (a cópia de antes da atualização guardada por 60 dias de backups periódicos, sem
+     tomar o lugar do semanal, e apagada pela regra comum depois da atualização seguinte); `VoltaVersaoTelasTests` (App:
+     a tela da atualização que falhou com o banco devolvido e a cópia; o texto da volta que também falhou, "chame o
+     suporte" com o caminho da cópia, sem "Nada foi perdido"; o F2 só na cópia de antes da atualização, abaixo de um
+     backup mais novo, com a linha do F2 e o texto do rodapé na tela acompanhando as setas; o `VOLTAR <n> SUPORTE` com
+     evento pendente, o Esc que desfaz o modo da volta, o `VOLTAR` com a fila vazia, o programa fechado sem reabrir e a
+     auditoria). **Não coberto na sessão:** a volta com o
+     PDV da tag `pdv-v0.14.0` re-hidratando eventos v3 que ele não conhece (fica para o ensaio da R4, F3-B53: a matriz de
+     compatibilidade roda os testes da própria tag, que não enviam v3), o `InicializadorBanco` com a própria volta
+     falhando (o ramo `bancoDevolvido: false`: sem como fazer o `DevolverBancoDaCopia` falhar de propósito no meio do
+     `InicializarAsync` sem mexer no código de produção; o texto da tela é coberto), e o Windows de verdade (o arquivo
+     preso por outro processo na troca, a reinstalação do instalador anterior por cima).
+
+138. **A release R4 (PDV 0.15.0): a versão, o ensaio, a atualização direta e o pre-release da Treino** (Fase 3, F3-B53;
+     SYNC 17.5; PDV 32.6; D242, D282, D284; README da API › decisão 280, do ERP › decisão 126). Sem migração (local e
+     Drizzle), sem pacote novo e sem chave nova: a `<Version>` sobe para **0.15.0** (`Directory.Build.props` e os
+     exemplos do `GenesisPDV.iss` e do `gerar-instalador.ps1`), e a API desta árvore anuncia a onda R4 (o `venda.finalizada`
+     `[1, 2, 3]`, o `vasilhame.movimentado` `[1, 2]` e os tipos novos na v1). Nada muda no código do caixa: as telas da
+     onda já abriam pelo `RecursoNuvem.OndaR4` e pelos `RecursoDisponivel` de cada tipo.
+     - **Atualização direta** (`AtualizacaoReleaseR4Tests`): o banco do 0.13.0 (que passa também pelas migrações da R3) e
+       o do 0.14.x, cada um com a venda pendente na versão que ele grava (a v1 e a v2) e o último anúncio guardado, o
+       `[1, 2]` da API desde a R3 (o caixa grava o anúncio como chega, e o 0.13.0 ligado à API da R3 também o tem), pela
+       inicialização de verdade: a cópia "antes de atualizar o banco", as migrações da onda R4 (`PessoasLocais`,
+       `CascosEmprestados`, `TrocasVales`) depois das da tag instalada e nessa ordem, as tabelas locais novas vazias, a
+       venda pendente intacta (sobe igual, na versão dela) e o anúncio de antes guardado: até o primeiro handshake o caixa
+       grava a v2 e abre a R3 (também o que veio do 0.13.0, com o espelho da R3 recém-migrado), e os recursos da R4 ficam
+       fechados (decisão 96); com a v3 anunciada, abrem e a venda nova vai na v3.
+     - **Ensaio** (`ReleaseR4E2ETests`, o sétimo caixa do `servidor.ts`): o handshake grava o anúncio da R4 (a v2
+       continua); o "leve 3 pague 2" da lata cadastrado pelo ERP no próprio ensaio e descido no pull (o desconto da
+       promoção no item), o cliente novo pelo F5 › Ins e 2
+       cascos emprestados a ele, numa venda paga em dinheiro (a v3 e o `pessoa.criada_no_caixa` confirmados); a baixa do
+       comodato no F11 › V com o caixa livre (o cliente novo devolve os 2 cascos e 1 a mais: a `baixa_comodato` na v2 e
+       o excedente como `entrada` na v1, os dois confirmados, e o saldo da nuvem de volta a zero); a troca de
+       1 lata por vale-troca (o vale de 4,00, o líquido da lata com a promoção, com os 4 dígitos lidos do vale impresso);
+       a venda seguinte paga com esse vale (a reserva online) e o resto em dinheiro; a baixa interna "Avarias" de 1 lata,
+       com o motivo, e o cancelamento dela pelo F12 com o gerente (só "Cancelar a baixa", nenhum estorno na gaveta); o
+       crédito de 1 casco em vale-compra no F11 › V (o destino `vale` na v2, decisão 135). Na nuvem: o líquido do item, o
+       cliente novo na venda, os 2 cascos no comodato dele e a baixa, a troca na venda de origem, o vale zerado, o
+       pagamento em vale, a baixa marcada com o motivo e depois cancelada, o estoque da lata saindo e voltando, o vale dos
+       cascos com o saldo inteiro e nenhum evento em erro. A trava da chave `pdv.vasilhame_comodato` não entra (o
+       `servidor.ts` liga as chaves antes de existir terminal): a cobre a integração do F3-B12 (`parametros-pdv.test.ts`).
+       A matriz de compatibilidade ganha a `pdv-v0.14.1`.
+     - **Publicação e o pre-release da Treino** (D241; como fazer com a publicação automática: **D284**, padrão até a
+       confirmação do dono): a D241 pede o release primeiro como pre-release, instalado só na Treino; desde a D282 o merge
+       que sobe a `<Version>` cria o release já publicado pelo workflow "PDV release", que o vigia põe na página. O
+       caminho aplicado: o merge do PR-27 liberado entre 17h e 22h (o vigia só publica o PDV depois da meia-noite, e o
+       release leva de 20 a 40 minutos: um merge mais tarde o faria nascer já fora da janela), o dono marca o release
+       automático como pre-release no site antes da meia-noite (se não der tempo, marca mesmo assim: marcar depois não
+       tira a 0.15.0 da página na hora), espera o "ok" da implantação da API, instala na Treino pelo arquivo do release,
+       roda o roteiro da R4 (`docs/implantacao/roteiro-release-r4.md`) e só então desmarca. Se a página receber a 0.15.0
+       antes da marca, nada muda nas lojas (nenhum caixa se atualiza sozinho, e o dono instala a Treino
+       primeiro); as formas de baixa interna e as chaves de promoções e comodato só ligam com todos os caixas na 0.15.0
+       (as travas), e a mínima é marcada antes de ligar. No release de reserva pelo site (D120), o
+       `preparar-release-manual.sh --pre-release` prepara os dois momentos e o `--conferir --pre-release` exige a marca e
+       diz que a versão ainda não está na página (acima, em Release pelo site do GitHub); o `publicar-release.sh` recusa a
+       opção na publicação pela sessão.
+     - **Documentos:** as notas da versão (`docs/implantacao/notas-versao-pdv-0.15.0.md`, com "as formas de baixa
+       interna só se ativam com todos os caixas na 0.15.0"), o roteiro manual numerado da R4 (instalação com venda
+       pendente, promoção, cliente novo, comodato, troca e vale, a baixa interna e o cancelamento dela, o fechamento sem
+       a forma, a volta de versão, com a tabela "coberto na sessão / no roteiro / não coberto") e a parte da R4 da lista
+       única do que ligar (`docs/implantacao/checklist-ligar-fase3.md`, D271).
+     Testes: `AtualizacaoReleaseR4Tests` (Data, 2), `ReleaseR4E2ETests` (E2E, com a API do `servidor.ts`),
+     `EstadoE2ETests` (o exemplo com os 7 caixas e a chave `r4`), o `PontaAPontaTests` (a promoção e o vale semeados
+     pelo nome e pelo caixa 00, porque o ensaio da R4 cria outros na mesma API) e o `ReleaseR3E2ETests` (a venda da
+     R3 sobe na v3, a maior anunciada; o 0.14.x das tags continua na v2), o `testar-publicar-release.sh` (o roteiro com os dois
+     momentos, a conferência do pre-release que exige a marca, a página sem a versão e a recusa na publicação pela
+     sessão). **Não coberto na sessão:** o `dotnet test` no Windows do dono, o roteiro da Treino (a impressora, a gaveta,
+     o leitor e o instalador de verdade) e a volta com o PDV da tag re-hidratando as vendas da v3 (só no roteiro, se
+     precisar).

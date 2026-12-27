@@ -91,6 +91,7 @@ export function Dashboard() {
   const d = dados.data;
   const alertas = d?.alertasCriticos?.total ? d.alertasCriticos : null;
   const sessoes = d?.sessoesAntigas?.total ? d.sessoesAntigas : null;
+  const abaixoDeRecurso = d?.caixasAbaixoDeRecurso?.total ? d.caixasAbaixoDeRecurso : null;
 
   return (
     <Stack gap="lg">
@@ -275,10 +276,13 @@ export function Dashboard() {
           </Paper>
 
           {/* Só aparecem com algo a resolver: sem alerta e sem caixa esquecido, o Dashboard fica como era. */}
-          {(alertas || sessoes) && (
-            <SimpleGrid cols={{ base: 1, md: alertas && sessoes ? 2 : 1 }}>
+          {(alertas || sessoes || abaixoDeRecurso) && (
+            <SimpleGrid
+              cols={{ base: 1, md: [alertas, sessoes, abaixoDeRecurso].filter(Boolean).length > 1 ? 2 : 1 }}
+            >
               {alertas && <PainelAlertas alertas={alertas} />}
               {sessoes && <PainelSessoes sessoes={sessoes} />}
+              {abaixoDeRecurso && <PainelCaixasAbaixoDeRecurso caixas={abaixoDeRecurso} />}
             </SimpleGrid>
           )}
 
@@ -470,6 +474,53 @@ function PainelSessoes({ sessoes }: { sessoes: NonNullable<DadosDashboard['sesso
                 </Text>
                 <Text size="xs" c="dimmed">
                   desde {formatarDataHora(s.abertaEm)}
+                </Text>
+              </Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </Paper>
+  );
+}
+
+/**
+ * Caixas ativos abaixo da versão de um recurso com trava já ligado na loja deles (F3-B52c; D239): as promoções ou o
+ * comodato ligados, ou a forma de baixa interna oferecida no PDV. Eles cobram diferente dos atualizados; cada linha
+ * leva ao detalhe do terminal. Some sozinho quando o caixa atualiza ou o recurso é desligado.
+ */
+function PainelCaixasAbaixoDeRecurso({
+  caixas,
+}: {
+  caixas: NonNullable<DadosDashboard['caixasAbaixoDeRecurso']>;
+}) {
+  return (
+    <Paper p="md">
+      <Group gap="sm" mb="xs">
+        <ThemeIcon variant="light" color="orange">
+          <IconAlertTriangle size={18} />
+        </ThemeIcon>
+        <Text fw={600}>Caixas com o PDV antigo para o que está ligado ({formatarInteiro(caixas.total)})</Text>
+      </Group>
+      <Text size="xs" c="dimmed" mb="xs">
+        Estes caixas não entendem um recurso já ligado na loja deles e cobram diferente dos outros. Atualize o
+        PDV deles (ou desligue o recurso).
+      </Text>
+      <Table aria-label="Caixas com o PDV antigo para o que está ligado">
+        <Table.Tbody>
+          {caixas.recentes.map((c) => (
+            <Table.Tr key={c.terminalId}>
+              <Table.Td>
+                <Anchor component={Link} to={`/cadastros/pdvs/${c.terminalId}`} size="sm">
+                  {c.lojaNome ?? '—'} · Caixa {String(c.numeroCaixa).padStart(2, '0')}
+                </Anchor>
+                <Text size="xs" c="dimmed">
+                  PDV {c.versaoApp ?? 'sem versão informada'}
+                </Text>
+              </Table.Td>
+              <Table.Td>
+                <Text size="sm">
+                  {c.recursos.map((r) => `${r.nome} (pede o PDV ${r.versao})`).join(', ')}
                 </Text>
               </Table.Td>
             </Table.Tr>

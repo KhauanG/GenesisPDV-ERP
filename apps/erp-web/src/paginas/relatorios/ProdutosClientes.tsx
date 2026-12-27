@@ -21,7 +21,7 @@ import {
 import { SeletorPessoa, SeletorProduto } from '../../componentes/seletores';
 import { formatarDataHora, formatarInteiro } from '../../util/formato';
 import { reais, RotuloLoja } from '../vendas/comum';
-import { LinkVenda, useFiltrosVendas } from './filtrosVendas';
+import { LinkVenda, NOTA_BAIXA_INTERNA, useFiltrosVendas } from './filtrosVendas';
 
 export const ROTA_PRODUTOS_CLIENTES = '/relatorios/produtos-clientes';
 
@@ -33,7 +33,8 @@ export const NOTA_PRODUTOS_CLIENTES =
   'é o do item com os descontos e os acréscimos rateados da venda. O documento (CPF/CNPJ) do cliente não aparece ' +
   'aqui nem no Excel. As trocas do período entram como "Devolução" (no dia operacional da troca, não no da venda), ' +
   'com a quantidade e o valor negativos e o cliente da venda de origem (senão o da troca); a troca sem cliente ' +
-  'cadastrado fica fora. O Valor total é o líquido das devoluções.';
+  'cadastrado fica fora. O Valor total é o líquido das devoluções. ' +
+  NOTA_BAIXA_INTERNA;
 
 /** Quantidade sem os zeros à direita (até 3 casas: "5", "1,25"). */
 const qtd = (v: string) => formatarDecimal(Number(v), 3);
