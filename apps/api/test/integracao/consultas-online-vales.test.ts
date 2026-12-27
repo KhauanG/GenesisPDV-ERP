@@ -1049,6 +1049,39 @@ describe('estado da venda e busca para a troca (F3-B45; D143 item 6, D222, D223,
     expect(respostaBuscaVendasSchema.parse(daBaixa.body).vendas).toMatchObject([
       { id: baixa.id, baixa_interna: true },
     ]);
+    // F3-B52b (README da API › decisão 278): a busca usa a condição única (`baixaInterna`), em que na venda finalizada
+    // só o pagamento aprovado conta. Os dois casos que mudaram em relação à consulta própria de antes (o `bool_and`
+    // sobre os aprovados e os estornados), montados direto no banco (o caixa não grava pagamento estornado em venda
+    // finalizada: o desfeito durante a venda fica `cancelado`): com um pagamento comum estornado e a baixa aprovada, a
+    // venda sai marcada (antes, não); só com o `consumo_interno` estornado, sem aprovado, não sai (antes, sim).
+    const busca = async (numero: number) =>
+      respostaBuscaVendasSchema.parse(
+        (
+          await amb
+            .http()
+            .get('/sync/consultas/vendas/busca')
+            .query({ loja: 2, caixa: p2.numero, numero })
+            .set(cabecalhos(balcao.token))
+        ).body,
+      ).vendas;
+    const comEstornado = await vendaGravada(p2, '6.00', { baixaInterna: true });
+    const estornado = await consultar(
+      emp.nomeBanco,
+      `insert into pagamentos_venda
+       select (jsonb_populate_record(null::pagamentos_venda, to_jsonb(p) || jsonb_build_object(
+                 'id', $2::uuid, 'sequencia', 2, 'forma_pagamento_id', $3::uuid, 'descricao_forma', 'Dinheiro',
+                 'meio_pagamento_fiscal', '01', 'tipo_forma', 'dinheiro', 'status', 'estornado'))).*
+         from pagamentos_venda p where p.venda_id = $1
+       returning id`,
+      [comEstornado.id, uuidv7(), dinheiro],
+    );
+    expect(estornado).toHaveLength(1);
+    expect(await busca(comEstornado.numero)).toMatchObject([{ id: comEstornado.id, baixa_interna: true }]);
+    const soEstornada = await vendaGravada(p2, '5.00', { baixaInterna: true });
+    await consultar(emp.nomeBanco, "update pagamentos_venda set status = 'estornado' where venda_id = $1", [
+      soEstornada.id,
+    ]);
+    expect(await busca(soEstornada.numero)).toMatchObject([{ id: soEstornada.id, baixa_interna: false }]);
     const porNumero = await amb
       .http()
       .get('/sync/consultas/vendas/busca')

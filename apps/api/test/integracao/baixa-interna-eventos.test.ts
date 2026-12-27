@@ -1036,10 +1036,23 @@ describe('baixa interna misturada (F3-B51; D233)', () => {
     expect((await alertasMisturada(a.vendas.id))[0]!.dados.pagamentos).toEqual([
       expect.objectContaining({ tipo_forma: 'consumo_interno', tipo_forma_cadastro: 'dinheiro' }),
     ]);
+    // F3-B52b: a condição única (`baixaInterna`) também olha o cadastro da forma. A `a`, só com o `consumo_interno` no
+    // pagamento e a forma Dinheiro no cadastro, não é baixa interna: é venda (fica nos totais e nos relatórios) e o
+    // cancelamento pelo ERP pede a forma de devolução do dinheiro que o cliente pagou.
+    for (const x of [a, b]) {
+      const detalhe = await amb.http().get(`/api/vendas/${x.vendas.id}`).set(bearer());
+      expect(detalhe.status, JSON.stringify(detalhe.body)).toBe(200);
+      expect(detalhe.body).toMatchObject({ baixaInterna: false });
+    }
 
     await fecharSessao(p);
+    const previa = await amb.http().get(`/api/vendas/${a.vendas.id}/cancelamento`).set(bearer());
+    expect(previa.status, JSON.stringify(previa.body)).toBe(200);
+    expect(previa.body).toMatchObject({ baixaInterna: false, exigeFormaDevolucao: true });
+    expect(Number(previa.body.valorADevolver)).toBeGreaterThan(0);
     const c = await cancelarNoErp(a.vendas.id);
     expect(c.status, JSON.stringify(c.body)).toBe(200);
+    expect(c.body).toMatchObject({ status: 'cancelada', baixaInterna: false });
     expect((await alertasMisturada(a.vendas.id))[0]!.resolvido_em).not.toBeNull();
     const [alertaB] = await alertasMisturada(b.vendas.id);
     const ciente = await amb
@@ -1419,6 +1432,103 @@ describe('trava por versão da forma de baixa interna (F3-B51; D237)', () => {
     expect(chave.outrasLojas).toBeGreaterThanOrEqual(1);
     expect((await formaBaixa({ lojaIds: [lojaA] }, gerenteB)).status).toBe(403);
     expect((await formaBaixa({ lojaIds: [lojaB] }, gerenteB)).status).toBe(201);
+  });
+});
+
+describe('cancelamento de uma baixa interna sem dinheiro de cliente (F3-B52b)', () => {
+  it('pelo ERP: a prévia não pede a forma de devolução e não tem valor a devolver; cancela sem a forma e registra a baixa', async () => {
+    const p = await novoPonto();
+    const agua = await criarProduto({ nome: 'AGUA PREVIA B52B' });
+    await entrada([[agua, '10', '2']]);
+    const v = venda(p, [{ produto: agua, quantidade: '2.000' }]);
+    const [r] = await pushOk(p, [evento(p, 'venda.finalizada', v)]);
+    expect(r, JSON.stringify(r)).toMatchObject({ status: 'aplicado' });
+    // A venda comum do mesmo caixa fechado, para comparar: essa pede a forma.
+    const comum = venda(p, [{ produto: agua, quantidade: '1.000' }], {
+      pagamentos: [[dinheiro, 'dinheiro', null]],
+    });
+    expect((await pushOk(p, [evento(p, 'venda.finalizada', comum)]))[0]).toMatchObject({
+      status: 'aplicado',
+    });
+    await fecharSessao(p);
+    const previa = await amb.http().get(`/api/vendas/${v.vendas.id}/cancelamento`).set(bearer());
+    expect(previa.status, JSON.stringify(previa.body)).toBe(200);
+    expect(previa.body).toMatchObject({
+      podeCancelar: true,
+      exigeFormaDevolucao: false,
+      baixaInterna: true,
+      valorADevolver: '0.00',
+      vale: null,
+    });
+    const previaComum = await amb.http().get(`/api/vendas/${comum.vendas.id}/cancelamento`).set(bearer());
+    expect(previaComum.body).toMatchObject({
+      exigeFormaDevolucao: true,
+      baixaInterna: false,
+      valorADevolver: '5.00',
+    });
+    const c = await amb
+      .http()
+      .post(`/api/vendas/${v.vendas.id}/cancelar`)
+      .set(bearer())
+      .send({ motivo: MOTIVO_ERP, confirmarAvisos: true });
+    expect(c.status, JSON.stringify(c.body)).toBe(200);
+    expect(c.body).toMatchObject({ status: 'cancelada', baixaInterna: true });
+    await conferirEstornos(v.vendas.id, ['BAIXA_INTERNA'], 'ESTORNO_BAIXA_INTERNA');
+    expect(await saldo(agua)).toBe(9);
+    const [auditoria] = await consultar<{ descricao: string; depois: Record<string, unknown> }>(
+      emp.nomeBanco,
+      "select descricao, depois from auditoria where entidade = 'vendas' and registro_id = $1 and acao = 'cancelar'",
+      [v.vendas.id],
+    );
+    expect(auditoria!.descricao).toMatch(/^Baixa interna .* não há dinheiro a devolver/);
+    expect(auditoria!.depois).toMatchObject({
+      baixa_interna: true,
+      forma_devolucao: null,
+      valor_a_devolver: '0.00',
+      pendente_fase_4: { forma_devolucao: null, valor: null },
+    });
+  });
+
+  it('pelo caixa, o devolvido_em_dinheiro forjado de uma baixa interna não é recusado (fato consumado): aplica como hoje', async () => {
+    const p = await novoPonto();
+    const agua = await criarProduto({ nome: 'AGUA DINHEIRO B52B' });
+    await entrada([[agua, '10', '2']]);
+    const v = venda(p, [{ produto: agua, quantidade: '2.000' }]);
+    expect((await pushOk(p, [evento(p, 'venda.finalizada', v)]))[0]).toMatchObject({ status: 'aplicado' });
+    const cancelamento = cancelamentoA(p, v);
+    cancelamento.pagamentos_venda = cancelamento.pagamentos_venda.map((pg) => ({
+      ...pg,
+      estorno: 'devolvido_em_dinheiro',
+    }));
+    // O dinheiro que o caixa diz ter devolvido sai da gaveta na forma Dinheiro (D24), como em qualquer forma.
+    cancelamento.movimentos_caixa = [
+      {
+        id: uuidv7(),
+        sessao_caixa_id: p.sessao,
+        ...linhaDoPonto(p),
+        tipo: 'estorno_venda',
+        forma_pagamento_id: dinheiro,
+        valor: v.vendas.total,
+        operador_id: operador,
+        quem_retira_usuario_id: null,
+        quem_retira_nome: null,
+        observacao: `Estorno da venda ${v.vendas.numero_exibicao}`,
+        inf_adicionais: null,
+        ocorrido_em: agora(),
+        autorizado_por_id: operador,
+        troca_id: null,
+      },
+    ];
+    const [c] = await pushOk(p, [evento(p, 'venda.cancelada', cancelamento, 1)]);
+    expect(c, JSON.stringify(c)).toMatchObject({ status: 'aplicado' });
+    await conferirEstornos(v.vendas.id, ['BAIXA_INTERNA'], 'ESTORNO_BAIXA_INTERNA');
+    expect(await saldo(agua)).toBe(10);
+    const [mov] = await consultar<{ valor: string }>(
+      emp.nomeBanco,
+      "select valor::text as valor from movimentos_caixa where sessao_caixa_id = $1 and tipo = 'estorno_venda'",
+      [p.sessao],
+    );
+    expect(mov!.valor).toBe('10.00');
   });
 });
 

@@ -37,6 +37,14 @@ describe('consultas de vendas e caixa (C12)', () => {
     expect(filtroVendasSchema.safeParse({ dataInicial: '29/10/2026' }).success).toBe(false);
   });
 
+  it('filtro "Baixa interna" (F3-B52b): todas por padrão (também vazio na URL), só elas ou sem elas', () => {
+    expect(filtroVendasSchema.parse({}).baixaInterna).toBe('todas');
+    expect(filtroVendasSchema.parse({ baixaInterna: '' }).baixaInterna).toBe('todas');
+    expect(filtroVendasSchema.parse({ baixaInterna: 'somente' }).baixaInterna).toBe('somente');
+    expect(filtroVendasSchema.parse({ baixaInterna: 'sem' }).baixaInterna).toBe('sem');
+    expect(filtroVendasSchema.safeParse({ baixaInterna: 'true' }).success).toBe(false);
+  });
+
   it('data impossível é recusada no zod (422), não no `::date` do PostgreSQL (500)', () => {
     for (const dataInicial of ['2026-02-31', '2026-13-01', '2026-04-31', '2025-02-29']) {
       expect(filtroVendasSchema.safeParse({ dataInicial }).success, dataInicial).toBe(false);

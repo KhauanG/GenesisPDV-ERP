@@ -10226,6 +10226,78 @@ pela recomendação, aval do dono de 24/12/2026).
      campo de `liberacoes[].acao` continua texto livre: nada muda no handler). Teste: `consultas-online-vales.test.ts`
      (a venda comum com `false`, a baixa com `true`).
 
+278. **A baixa interna fora das vendas no ERP: uma condição só nos relatórios, no Dashboard, na sessão de caixa, na
+     listagem e no cancelamento** (Fase 3, F3-B52b; PDV 16.14; ERP 10.2, 15.4, 14.9, 16 e 6; D102, D235, D236; sem
+     migração; `relatorios/comum-vendas.ts` (`baixaInterna`, `NAO_BAIXA_INTERNA` e o `VENDA_CONTA` com ela),
+     `relatorios/vendas-geral.ts` (o Tipo "Canceladas"), `dashboard/dashboard.controller.ts` (as duas consultas de
+     venda), `vendas/sessoes-caixa.controller.ts` (o resumo da sessão), `vendas/vendas.controller.ts` (a marca, o filtro e
+     os totais da listagem; a marca no detalhe), `vendas/cancelamento-erp.ts` (sem forma de devolução) e
+     `sync/online/vendas-online.ts` (a busca da troca passa a usar a mesma condição); no shared, em `vendas.ts`,
+     `BAIXA_INTERNA_FILTRO_VENDA`, `ROTULOS_BAIXA_INTERNA_FILTRO`, o `baixaInterna` do filtro, da linha, do detalhe e da
+     prévia do cancelamento, o `totais.baixasInternas` da página e o `vendas.baixasInternas`/`totalBaixasInternas` da
+     sessão).
+     - **A condição** (a regra do F3-B51, `classificarBaixaInterna`, agora em SQL): a venda tem um pagamento
+       `consumo_interno` que conta e nenhum que conta fora dela, no pagamento **ou** no cadastro da forma; o pagamento que
+       conta é o aprovado e, na venda cancelada, também o estornado (o cancelamento estorna todos). O pagamento guarda o
+       `tipo_forma` da venda, e o do cadastro não muda depois de usado (D238): o resultado de um período fechado não
+       muda. Sem coluna `vendas.baixa_interna` (Padrões da Fase 3). O conjunto das baixas (`VENDAS_BAIXA_INTERNA`) não
+       cita a venda de fora e tem duas formas: **`baixaInterna(alias)`**, correlata (`exists` pelo
+       `uq_pagamentos_venda_sequencia`), para a marca linha a linha (listagem, detalhe, sessão, cancelamento, busca da
+       troca); e **`NAO_BAIXA_INTERNA`**, para as somas: o conjunto montado **uma vez** por consulta num objeto JSON com os
+       ids (`jsonb_object_agg`, uma subconsulta sem correlação que vira InitPlan) e conferido em cada venda pelo `?`.
+       **Por que assim (a carga):** o `not exists` correlato virou um *Parallel Hash Right Anti Join* que soltava as
+       vendas num processo só, e o `not in` virou um SubPlan com Gather dentro, que tirava o paralelismo da consulta de
+       fora: os dois levaram os Produtos vendidos a 2,8 s e 1,9 s (meta 2 s) e a Curva ABC a 1,05 s (meta 1 s). O
+       InitPlan roda antes do Gather, e as consultas continuam paralelas, no tempo de antes. Um índice parcial em
+       `pagamentos_venda` não resolvia (o Postgres continuava escolhendo os mesmos planos) e pediria migração.
+     - **Onde:** o `VENDA_CONTA` (Vendas geral, Produtos vendidos, Vendas por forma de pagamento, Evolução, Produtos x
+       Clientes e Curva ABC), o `VENDA_CANCELADA` do Vendas geral (a baixa cancelada não aparece nas Canceladas), as duas
+       consultas de venda do Dashboard (por loja, na condição do `left join`, e por dia; a loja inativa só com baixa
+       interna fica fora do "por loja"), o resumo de vendas da sessão (`vendas.quantidade`, `total`, `canceladas` e
+       `totalCanceladas` sem as baixas, como no resumo diário do caixa, F3-B52; `baixasInternas` e `totalBaixasInternas`
+       com as finalizadas, à parte) e a listagem de Vendas (a baixa aparece, com `baixaInterna` em cada linha; o filtro
+       `baixaInterna` = `todas` | `somente` | `sem`; nos totais, `quantidade`, `canceladas` e os valores sem as baixas e
+       `baixasInternas` com as do filtro; o `total` da paginação conta todas as linhas). O relatório Fechamento de caixa
+       não muda (não soma vendas, e a forma não chega à contagem, F3-B52). A venda **misturada** (com forma comum, ou com o
+       tipo do pagamento diferente do cadastro) conta como venda, como a nuvem a aplicou (com o alerta do F3-B51). A
+       **troca** forjada de uma baixa interna continua abatendo a devolução (o dinheiro ou o vale saiu, como na troca de
+       venda já cancelada, decisão 275).
+     - **Detalhe da venda:** `baixaInterna` (a mesma condição) e o motivo, que já vinha em `observacao` (F3-B52).
+     - **Cancelar pelo ERP:** `VendaParaCancelar.baixaInterna`; `valorADevolver` = `"0.00"` e `exigeFormaDevolucao`
+       falso na baixa (nenhum cliente pagou: a forma enviada é ignorada, como na venda paga só com vale); a prévia traz
+       `baixaInterna`; a auditoria diz "Baixa interna … cancelada no ERP, a mercadoria volta ao estoque e não há dinheiro
+       a devolver" e grava `baixa_interna: true`. O estoque volta pelo `ESTORNO_BAIXA_INTERNA` do F3-B51.
+     - **Na nuvem, o `devolvido_em_dinheiro` de um `consumo_interno` cancelado no caixa não é recusado** (fato consumado):
+       aplica como hoje, com o `estorno_venda` em dinheiro na gaveta (D24). Coberto pela integração, sem mudança no
+       handler.
+     - **Busca da venda para a troca** (decisão 277): a consulta própria (`bool_and` sobre os pagamentos aprovados e os
+       estornados, com `excluido_em is null`) passou a usar `baixaInterna`, em que na venda **finalizada** só o
+       aprovado conta. Mudam dois casos da finalizada: com a baixa interna aprovada e um pagamento comum **estornado**,
+       ela passa a sair marcada (antes não saía, e agora o caixa recusa a troca dela); só com o `consumo_interno`
+       estornado, sem nenhum aprovado, deixa de sair marcada (antes saía). Pelo caixa de verdade, nenhum dos dois
+       acontece: o pagamento desfeito durante a venda fica `cancelado`, e o `estornado` só vem do cancelamento da venda
+       (que a torna cancelada). O filtro `excluido_em` também saiu: nenhum código exclui um pagamento de venda (ele vem
+       do evento do caixa), e o `PAGAMENTO_CONTA` dos relatórios também não o filtra.
+     - **Fase 4** (escrita no roadmap, D236): a despesa já quitada pelo custo (PDV 16.14, item 8), gerada também para as
+       baixas gravadas antes dela, a partir do `custo_total` da venda e do `plano_contas_id` da forma, sem as canceladas
+       (a mesma condição).
+     Testes: `test/integracao/relatorios-baixa-interna.test.ts` (11), sobre a massa comum e os dados extras de 25/11
+     (`carregarExtrasBaixaInterna` na `massa-relatorios-vendas.ts`: a venda comum, a baixa interna com o motivo, a baixa
+     cancelada no caixa e a misturada, pelo push real): a marca no detalhe; em cada relatório (Vendas geral com as
+     Canceladas, a forma filtrada e o agrupado por forma; Produtos vendidos com os não vendidos; Vendas por forma de
+     pagamento; Evolução; Produtos x Clientes; Curva ABC), no Dashboard (o mês, o por loja e o por dia), no resumo da
+     sessão e nos totais e no filtro da listagem, a baixa fora, a misturada dentro e o mesmo total (65,00 em 2 vendas), e
+     o 10/11 da massa sem mudança; `baixa-interna-eventos.test.ts` (+2: a prévia do cancelamento pelo ERP sem a forma e
+     sem valor a devolver, o cancelamento sem a forma e a auditoria; o `devolvido_em_dinheiro` forjado aplicado; e, no
+     do `tipo_forma` diferente do cadastro, a marca falsa no detalhe e a prévia que pede a forma de devolução da venda
+     só com `consumo_interno` no pagamento e a forma Dinheiro no cadastro, que trava o lado do cadastro da condição);
+     `consultas-online-vales.test.ts` (os dois casos da busca da troca que mudaram);
+     `cancelamento-erp.spec.ts` (+1); os de antes com os campos novos. **Carga** (`carga:relatorios-vendas`, 1 ano de uma
+     loja, agora com 1 baixa interna em cada 50 vendas, `VENDAS_POR_BAIXA`; PostgreSQL 16 local, pior de 3): todos nas
+     metas — Produtos vendidos 1,00 s e 1,19 s pelo lucro sem os descontos (meta 2 s), Curva ABC 0,47 s (1 s), Vendas por
+     forma de pagamento 0,56 s, Produtos x Clientes 0,50 s, Vendas geral 0,39 s no pior agrupado, os não vendidos
+     0,34 s (eram 45 ms: a conferência da baixa entra na subconsulta de cada produto; dentro da meta de 2 s).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

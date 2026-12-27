@@ -28,8 +28,8 @@ import {
 } from '@genesis/shared';
 import { sql, type SQL } from 'drizzle-orm';
 import type { AuditoriaService } from '../../auditoria/auditoria.service.js';
-import { TIPO_FORMA_BAIXA_INTERNA } from '../../vendas/baixa-interna.js';
 import { lerConfiguracao } from '../../configuracoes/valores.js';
+import { baixaInterna } from '../../relatorios/comum-vendas.js';
 import type { DbEmpresa, Tenancy } from '../../tenancy/tenancy.js';
 import { ErroSync } from '../erros.js';
 import type { TerminalAutenticado } from '../terminal.js';
@@ -90,13 +90,10 @@ async function comItens(db: DbEmpresa, vendas: LinhaVenda[]): Promise<VendaTroca
     porVenda.set(venda_id, lista);
   }
   // A baixa interna (F3-B52; a regra do F3-B51, `classificarBaixaInterna`): todos os pagamentos aprovados (ou estornados,
-  // na cancelada) são `consumo_interno` no pagamento e no cadastro da forma. O caixa recusa a troca dela.
+  // na cancelada) são `consumo_interno` no pagamento e no cadastro da forma, pela condição única dos relatórios
+  // (`baixaInterna`, F3-B52b). O caixa recusa a troca dela.
   const { rows: baixas } = await db.execute<{ venda_id: string }>(sql`
-    select p.venda_id
-      from pagamentos_venda p join formas_pagamento f on f.id = p.forma_pagamento_id
-     where p.venda_id = any(${ids}::uuid[]) and p.status in ('aprovado', 'estornado') and p.excluido_em is null
-     group by p.venda_id
-    having bool_and(p.tipo_forma = ${TIPO_FORMA_BAIXA_INTERNA} and f.tipo_forma = ${TIPO_FORMA_BAIXA_INTERNA})`);
+    select v.id as venda_id from vendas v where v.id = any(${ids}::uuid[]) and ${baixaInterna()}`);
   const deBaixa = new Set(baixas.map((b) => b.venda_id));
   return vendas.map((v) => ({
     ...v,

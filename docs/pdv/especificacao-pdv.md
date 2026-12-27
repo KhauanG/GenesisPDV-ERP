@@ -2838,7 +2838,8 @@ quiser registrar no caixa usa o Acerto de saída no ERP (ERP 13.5).
    no estoque vinculado e uma **despesa já quitada** pelo **custo** dos itens no plano de contas da forma
    (`plano_contas_id`; a despesa é da Fase 4, que a gera também para as baixas já gravadas, D236); sem comissão
    (`comissao_pct` e `valor_comissao` **nulos**, D142). O registro fica fora dos relatórios de vendas, lucro e
-   Dashboard (ERP 10.2).
+   Dashboard (ERP 10.2; F3-B52b: também do resumo da sessão de caixa, com "Baixas internas: N" à parte, e dos totais
+   da listagem de Vendas, onde aparece marcado e com filtro).
 9. **Cancelamento**: segue o caminho da venda não fiscal (13.3) mesmo em loja NFC-e; a nuvem estorna a saída de estoque
    e a despesa. No caixa, a única opção é "Cancelar a baixa (nada sai da gaveta)" (`credito_cancelado`); no ERP, sem forma de
    devolução.
@@ -2850,8 +2851,9 @@ Critérios de aceite:
 - [ ] (loja NFC-e: Fase 3F) Em loja NFC-e, uma venda paga só com a forma "Avarias" finaliza sem NFC-e (`status_fiscal = 'nao_aplicavel'`),
   com motivo e liberação de supervisor, e o comprovante sai como não fiscal.
 - [x] Tentar lançar "Avarias" numa venda com dinheiro já lançado (ou o contrário) é recusado (F3-B52; `BaixaInternaTests`).
-- [ ] Após o push, o ERP mostra a saída como `BAIXA_INTERNA` na Movimentação e nada no relatório de vendas nem no
-  Dashboard (Fase 3).
+- [x] Após o push, o ERP mostra a saída como `BAIXA_INTERNA` na Movimentação (F3-B51) e nada no relatório de vendas nem no
+  Dashboard (F3-B52b: a condição única `baixaInterna` nos relatórios, no Dashboard, no resumo da sessão e nos totais da
+  listagem de Vendas, onde a baixa aparece marcada; `relatorios-baixa-interna.test.ts`).
 - [ ] A despesa aparece quitada pelo custo; nada em contas a receber (Fase 4).
 
 ---

@@ -464,6 +464,7 @@ describe('turno aplicado pelas fixtures do C4', () => {
         totalBruto: '50.00',
         descontos: '0.00',
         totalLiquido: '50.00',
+        baixasInternas: 0,
       });
     });
 
@@ -739,7 +740,14 @@ describe('turno aplicado pelas fixtures do C4', () => {
         expect.arrayContaining(['abertura', 'reforco', 'sangria', 'estorno_venda', 'sangria_fechamento']),
       );
       expect(d.movimentos).toHaveLength(6);
-      expect(d.vendas).toEqual({ quantidade: 2, total: '60.00', canceladas: 1, totalCanceladas: '80.00' });
+      expect(d.vendas).toEqual({
+        quantidade: 2,
+        total: '60.00',
+        canceladas: 1,
+        totalCanceladas: '80.00',
+        baixasInternas: 0,
+        totalBaixasInternas: '0.00',
+      });
     });
 
     it('a sessão ainda aberta sai sem fechamento e com o esperado até agora; sem fechamentos_caixa.ver é 403', async () => {

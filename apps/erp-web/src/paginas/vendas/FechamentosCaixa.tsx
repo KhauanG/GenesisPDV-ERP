@@ -419,6 +419,16 @@ export function DetalheFechamentoCaixa() {
           <Campo rotulo="Canceladas">
             {formatarInteiro(s.vendas.canceladas)} · {reais(s.vendas.totalCanceladas)}
           </Campo>
+          {/* F3-B52b (PDV 16.14): a baixa interna fica fora das vendas, como no resumo do caixa; contada à parte para a
+              quantidade de vendas do caixa e a daqui não parecerem divergentes. */}
+          <Campo rotulo="Baixas internas">
+            <span data-testid="baixas-internas-sessao">
+              {formatarInteiro(s.vendas.baixasInternas)}
+              {s.vendas.baixasInternas > 0
+                ? ` · ${reais(s.vendas.totalBaixasInternas)} a preço de venda (fora das vendas)`
+                : ''}
+            </span>
+          </Campo>
           {pode('vendas.ver') && (
             <Anchor
               component={Link}

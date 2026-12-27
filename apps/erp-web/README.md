@@ -2272,6 +2272,29 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     Testes: `FormasPagamento.test.tsx` (3 novos: o Tipo desabilitado com a explicação na forma usada, livre na nunca
     usada, e a ativação recusada com o aviso e a lista).
 
+124. **A baixa interna nas Vendas e no Fechamento de caixa** (Fase 3, F3-B52b; ERP 10.2, 15.4, 14.9; PDV 16.14; D235;
+    README da API › decisão 278; sem rota nova). A baixa interna (a avaria ou o consumo lançados no caixa pela forma
+    `consumo_interno`) não é venda: a API a tira dos totais e dos relatórios, e as telas a mostram assim.
+    - **Vendas (lista):** a marca laranja **"Baixa interna"** (`BadgeBaixaInterna`) ao lado da situação; o filtro
+      **"Baixa interna"** (Todas, padrão; "Só as baixas internas"; "Sem as baixas internas"; `baixaInterna` da query); no
+      rodapé, os totais sem as baixas e, quando há alguma no filtro, "Baixas internas: N (fora dos totais)".
+    - **Venda (detalhe):** a marca no título e o aviso "Baixa interna" com o motivo (a observação que o caixa pediu, 3 a
+      255 caracteres, F3-B52), além da Observação de sempre nos Dados gerais.
+    - **Cancelar venda:** com `baixaInterna` na prévia, o texto da devolução vira "Esta é uma baixa interna (avaria ou
+      consumo da loja), não uma venda. A mercadoria volta ao estoque; não há dinheiro a devolver." e a forma de devolução
+      não aparece (a API não a pede: `exigeFormaDevolucao` falso e `valorADevolver` zero).
+    - **Fechamento de caixa (detalhe da sessão):** no bloco Vendas, a linha **"Baixas internas"** com a quantidade e, quando
+      há, o valor a preço de venda "(fora das vendas)": as vendas e as canceladas da sessão já vêm sem as baixas, como no
+      resumo diário do caixa, e a contagem à parte evita que a quantidade do caixa e a do ERP pareçam divergentes.
+    - **Notas dos relatórios de venda** (`nota-relatorio`, ERP 16): a frase comum `NOTA_BAIXA_INTERNA`
+      (`relatorios/filtrosVendas.tsx`: "A baixa interna (a avaria ou o consumo lançados no caixa com a forma de baixa
+      interna) não é venda e fica fora; a venda que mistura essa forma com outra conta.") no Vendas geral (no Tipo
+      "Canceladas", a da baixa cancelada), nos Produtos vendidos (também nos não vendidos), na Evolução, nos Produtos x
+      Clientes e na Curva ABC; no Vendas por forma de pagamento, também que a forma de baixa interna mostra só o que foi
+      pago nela nas vendas misturadas.
+    Testes: `Vendas.test.tsx` (3 novos: a marca, o rodapé e o filtro na lista; a marca, o motivo e o cancelamento sem a
+    forma de devolução; a linha "Baixas internas" no fechamento); a frase nas notas, nos testes de cada relatório.
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

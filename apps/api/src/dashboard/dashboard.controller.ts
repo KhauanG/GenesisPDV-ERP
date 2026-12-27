@@ -32,7 +32,7 @@ import { terminalDoAlerta } from '../terminais/fila-decisao.js';
 import { ALERTA_EVENTOS_NAO_RESOLVIDOS, ALERTA_FORCA_BRUTA } from '../terminais/revogacao.js';
 import { condicoesLoja, diaOperacionalAtual, lojaVisivel } from '../vendas/consultas.js';
 import { lojaEmissaoDoAlertaSql } from '../vendas/vales-erp.js';
-import { DIA_TROCA, TROCA_CONTA } from '../relatorios/comum-vendas.js';
+import { DIA_TROCA, NAO_BAIXA_INTERNA, TROCA_CONTA } from '../relatorios/comum-vendas.js';
 
 const FUSO = 'America/Sao_Paulo';
 const HORAS_ALERTA_SESSAO = 'pdv.horas_alerta_sessao';
@@ -98,6 +98,11 @@ const diasNoMes = (mes: string) => {
  * `comum-vendas.ts`), na loja da troca, e o líquido = total − devolvido. O ticket médio continua sobre o total cobrado
  * e o gráfico por dia, com o total das vendas. A loja inativa só com troca no mês entra no devolvido do mês, sem linha
  * na tabela por loja (a linha vem das vendas).
+ *
+ * Desde o F3-B52b (README da API › decisão 278), a **baixa interna** (a avaria e o consumo lançados no caixa pela forma
+ * `consumo_interno`, `baixaInterna` do `comum-vendas.ts`) fica fora das duas consultas de venda (por loja e por dia),
+ * como nos relatórios e na listagem de Vendas: uma avaria não muda o total, a quantidade nem o ticket médio. A loja
+ * inativa só com baixa interna fica fora da tabela por loja.
  */
 @Controller('dashboard')
 export class DashboardController {
@@ -224,7 +229,7 @@ export class DashboardController {
                  count(v.id) filter (where v.dia_operacional = h.hoje)::int as qtd_dia
             from lojas l
             cross join lateral (select ${diaOperacionalAtual} as hoje) h
-            left join vendas v on v.loja_id = l.id and v.status = 'finalizada'
+            left join vendas v on v.loja_id = l.id and v.status = 'finalizada' and ${NAO_BAIXA_INTERNA}
                               and ((v.dia_operacional >= ${diaMes} and v.dia_operacional < (${diaMes} + interval '1 month')::date)
                                    or v.dia_operacional = h.hoje)
            where ${ondeLojasVendas}
@@ -251,7 +256,7 @@ export class DashboardController {
                  coalesce(sum(v.total) filter (where v.dia_operacional >= ${diaMes}), 0)::numeric(15, 2)::text as total,
                  coalesce(sum(v.total) filter (where v.dia_operacional < ${diaMes}), 0)::numeric(15, 2)::text as anterior
             from vendas v join lojas l on l.id = v.loja_id
-           where v.status = 'finalizada' and ${ondeLojasVendas}
+           where v.status = 'finalizada' and ${NAO_BAIXA_INTERNA} and ${ondeLojasVendas}
              and v.dia_operacional >= ${anterior} and v.dia_operacional < (${diaMes} + interval '1 month')::date
            group by 1`),
         verPdvs

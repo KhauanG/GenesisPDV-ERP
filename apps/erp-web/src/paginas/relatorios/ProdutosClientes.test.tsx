@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderizarComSessao, rotasSessao, simularApi } from '../../teste/utilidades';
 import { ProdutosClientes } from './ProdutosClientes';
+import { NOTA_BAIXA_INTERNA } from './filtrosVendas';
 
 // Data fixa: o "hoje" do dia operacional dos padrões.
 vi.mock('../vendas/comum', async (original) => ({
@@ -158,6 +159,7 @@ describe('<ProdutosClientes> (ERP 16.11; REL-B8)', () => {
     expect(rodape.textContent).toContain('R$ 23,00');
     expect(screen.getByTestId('nota-relatorio').textContent).toContain('com cliente cadastrado');
     expect(screen.getByTestId('nota-relatorio').textContent).toContain('CPF/CNPJ');
+    expect(screen.getByTestId('nota-relatorio').textContent).toContain(NOTA_BAIXA_INTERNA);
   });
 
   it('a devolução (F3-B50A): a linha negativa com o número da troca e o link da venda de origem, quando há', async () => {

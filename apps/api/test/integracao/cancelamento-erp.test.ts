@@ -452,6 +452,7 @@ describe('cancelar venda pelo ERP (F3-B11)', () => {
       podeCancelar: true,
       bloqueio: null,
       exigeFormaDevolucao: true,
+      baixaInterna: false,
       formasDevolucao: ['dinheiro_cofre', 'estorno_cartao', 'estorno_pix'],
       devolveVazios: true,
       cascosARecolher: 0,

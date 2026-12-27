@@ -33,6 +33,7 @@ const venda = (extra: Partial<VendaParaCancelar> = {}): VendaParaCancelar => ({
   total: '25.90',
   valorVale: '0.00',
   valorValeCancelado: '0.00',
+  baixaInterna: false,
   ...extra,
 });
 
@@ -121,6 +122,11 @@ describe('exigeFormaDevolucao (D113, D215)', () => {
     expect(exigeFormaDevolucao(venda({ valorVale: '25.90' }))).toBe(false);
     // Nunca abaixo de zero (o vale não devolve dinheiro).
     expect(valorADevolver(venda({ valorVale: '30.00' }))).toBe('0.00');
+  });
+
+  it('F3-B52b: a baixa interna não tem valor a devolver nem pede a forma (nenhum cliente pagou)', () => {
+    expect(valorADevolver(venda({ baixaInterna: true }))).toBe('0.00');
+    expect(exigeFormaDevolucao(venda({ baixaInterna: true }))).toBe(false);
   });
 });
 

@@ -50,12 +50,20 @@ const PAGINA: PaginaVendas = {
       numeroCaixa: 1,
       operadorNome: 'MARIA',
       vendedorNome: 'JOAO VENDEDOR',
+      baixaInterna: false,
     },
   ],
   total: 1,
   pagina: 1,
   tamanho: 20,
-  totais: { quantidade: 1, canceladas: 1, totalBruto: '0.00', descontos: '0.00', totalLiquido: '0.00' },
+  totais: {
+    quantidade: 1,
+    canceladas: 1,
+    totalBruto: '0.00',
+    descontos: '0.00',
+    totalLiquido: '0.00',
+    baixasInternas: 0,
+  },
 };
 
 describe('diaOperacionalHoje (D7)', () => {
@@ -183,6 +191,52 @@ describe('<ListaVendas> (ERP 15.4.1, C12)', () => {
           .at(-1)!
           .url.searchParams.get('pesoDigitado'),
       ).toBe('true'),
+    );
+  }, 30_000);
+
+  it('a baixa interna na lista: a marca, fora dos totais (contada à parte), e o filtro "Baixa interna" (F3-B52b)', async () => {
+    const u = userEvent.setup();
+    const baixa = {
+      ...PAGINA.itens[0]!,
+      id: 'b1',
+      numeroExibicao: 'L01-C01-000003',
+      status: 'finalizada',
+      baixaInterna: true,
+    };
+    const { chamadas } = simularApi(
+      ...rotasSessao({ permissoes: ['vendas.ver'], lojas: [LOJAS[0]!], todasLojas: true }),
+      ({ url }) =>
+        url.pathname === '/api/vendas'
+          ? {
+              corpo: {
+                ...PAGINA,
+                itens: [...PAGINA.itens, baixa],
+                total: 2,
+                totais: { ...PAGINA.totais, baixasInternas: 1 },
+              } satisfies PaginaVendas,
+            }
+          : undefined,
+    );
+    renderizarComSessao(<ListaVendas />, '/vendas');
+    const linha = (await screen.findByText('L01-C01-000003')).closest('tr')!;
+    expect(within(linha).getByTestId('badge-baixa-interna')).toHaveTextContent('Baixa interna');
+    expect(
+      within(screen.getByText('L01-C01-000002').closest('tr')!).queryByTestId('badge-baixa-interna'),
+    ).toBeNull();
+    expect(screen.getByTestId('totais-baixas-internas')).toHaveTextContent(
+      'Baixas internas: 1 (fora dos totais)',
+    );
+    expect(screen.getByRole('combobox', { name: 'Baixa interna' })).toHaveValue('Todas');
+    await u.click(screen.getByRole('combobox', { name: 'Baixa interna' }));
+    await u.click(await screen.findByRole('option', { name: 'Sem as baixas internas', hidden: true }));
+    await u.click(screen.getByRole('button', { name: 'Pesquisar' }));
+    await waitFor(() =>
+      expect(
+        chamadas
+          .filter((c) => c.url.pathname === '/api/vendas')
+          .at(-1)!
+          .url.searchParams.get('baixaInterna'),
+      ).toBe('sem'),
     );
   }, 30_000);
 
@@ -354,6 +408,7 @@ const PREVIA: PreviaCancelamentoVenda = {
   podeCancelar: true,
   bloqueio: null,
   exigeFormaDevolucao: true,
+  baixaInterna: false,
   formasDevolucao: ['dinheiro_cofre', 'estorno_cartao', 'estorno_pix'],
   devolveVazios: true,
   cascosARecolher: 0,
@@ -517,6 +572,52 @@ describe('Cancelar venda pelo ERP (F3-B11; D112, D113)', () => {
       confirmarAvisos: false,
       clienteValeId: null,
     });
+  }, 30_000);
+
+  it('a baixa interna (F3-B52b): a marca e o motivo no detalhe; o modal diz que não há dinheiro a devolver e não pede a forma', async () => {
+    const u = userEvent.setup();
+    const { chamadas } = simularApi(
+      ...rotasSessao({ permissoes: ['vendas.ver', 'vendas.cancelar'], lojas: LOJAS, todasLojas: true }),
+      ({ url, metodo }) => {
+        if (url.pathname === `/api/vendas/${VENDA}/cancelamento`)
+          return {
+            corpo: {
+              ...PREVIA,
+              exigeFormaDevolucao: false,
+              baixaInterna: true,
+              valorADevolver: '0.00',
+            } satisfies PreviaCancelamentoVenda,
+          };
+        if (url.pathname === `/api/vendas/${VENDA}/cancelar` && metodo === 'POST')
+          return { corpo: { ...DETALHE, baixaInterna: true } };
+        if (url.pathname === `/api/vendas/${VENDA}`)
+          return {
+            corpo: {
+              ...FINALIZADA,
+              baixaInterna: true,
+              observacao: 'Latas amassadas no estoque',
+            } satisfies VendaDetalhe,
+          };
+        return undefined;
+      },
+    );
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    expect(await screen.findByTestId('badge-baixa-interna')).toHaveTextContent('Baixa interna');
+    expect(screen.getByTestId('aviso-baixa-interna')).toHaveTextContent('Motivo: Latas amassadas no estoque');
+    await u.click(await screen.findByRole('button', { name: 'Cancelar venda' }));
+    const modal = await screen.findByRole('dialog');
+    expect(await within(modal).findByTestId('cancelar-baixa-interna')).toHaveTextContent(
+      'A mercadoria volta ao estoque; não há dinheiro a devolver.',
+    );
+    expect(within(modal).queryByRole('radio')).not.toBeInTheDocument();
+    await u.type(
+      within(modal).getByRole('textbox', { name: /Motivo do cancelamento/ }),
+      'Baixa lançada no produto errado',
+    );
+    await u.click(within(modal).getByRole('button', { name: 'Cancelar venda' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    const post = chamadas.find((c) => c.url.pathname.endsWith('/cancelar'))!;
+    expect(post.corpo).toMatchObject({ motivo: 'Baixa lançada no produto errado', formaDevolucao: null });
   }, 30_000);
 
   it('sem comodato o modal não fala em recolher cascos', async () => {
@@ -1020,7 +1121,14 @@ const SESSAO_DETALHE: SessaoCaixaDetalhe = {
       cancelado: true,
     },
   ],
-  vendas: { quantidade: 2, total: '60.00', canceladas: 1, totalCanceladas: '80.00' },
+  vendas: {
+    quantidade: 2,
+    total: '60.00',
+    canceladas: 1,
+    totalCanceladas: '80.00',
+    baixasInternas: 0,
+    totalBaixasInternas: '0.00',
+  },
   conferencia: null,
   toleranciaConferencia: '0.00',
   motivoSemConferencia: null,
@@ -1051,6 +1159,29 @@ describe('<DetalheFechamentoCaixa> (ERP 14.9, C12; O3)', () => {
     expect(screen.getByRole('link', { name: 'Ver as vendas da sessão' })).toHaveAttribute(
       'href',
       `/vendas?sessaoCaixaId=${SESSAO}&lojaId=${CENTRO}&dataInicial=&dataFinal=`,
+    );
+  }, 30_000);
+
+  it('as baixas internas da sessão à parte das vendas (F3-B52b; PDV 16.14)', async () => {
+    simularApi(
+      ...rotasSessao({ permissoes: ['fechamentos_caixa.ver'], lojas: LOJAS, todasLojas: true }),
+      ({ url }) =>
+        url.pathname === `/api/sessoes-caixa/${SESSAO}`
+          ? {
+              corpo: {
+                ...SESSAO_DETALHE,
+                vendas: { ...SESSAO_DETALHE.vendas, baixasInternas: 2, totalBaixasInternas: '15.00' },
+              },
+            }
+          : undefined,
+    );
+    renderizarComSessao(
+      <DetalheFechamentoCaixa />,
+      `/financeiro/fechamentos-caixa/${SESSAO}`,
+      'financeiro/fechamentos-caixa/:id',
+    );
+    expect(await screen.findByTestId('baixas-internas-sessao')).toHaveTextContent(
+      '2 · R$ 15,00 a preço de venda (fora das vendas)',
     );
   }, 30_000);
 

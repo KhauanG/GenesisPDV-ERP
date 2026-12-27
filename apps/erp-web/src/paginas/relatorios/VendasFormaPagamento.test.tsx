@@ -8,6 +8,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderizarComSessao, rotasSessao, simularApi } from '../../teste/utilidades';
 import { VendasFormaPagamento } from './VendasFormaPagamento';
+import { NOTA_BAIXA_INTERNA } from './filtrosVendas';
 
 // Data fixa: o "hoje" do dia operacional dos padrões.
 vi.mock('../vendas/comum', async (original) => ({
@@ -165,6 +166,11 @@ describe('<VendasFormaPagamento> (ERP 16.16; REL-B6)', () => {
     expect(screen.getByTestId('nota-relatorio').textContent).toContain('sem o troco');
     // F3-B50A: a nota explica por que as trocas não abatem aqui.
     expect(screen.getByTestId('nota-relatorio').textContent).toContain('As trocas não abatem aqui');
+    // F3-B52b: a baixa interna pura fica fora, e a forma dela mostra só a parte das vendas misturadas.
+    expect(screen.getByTestId('nota-relatorio').textContent).toContain(NOTA_BAIXA_INTERNA);
+    expect(screen.getByTestId('nota-relatorio').textContent).toContain(
+      'só o que foi pago nela nas vendas misturadas',
+    );
     // Sem paginação: as formas vêm inteiras.
     expect(screen.queryByLabelText('Linhas por página')).toBeNull();
   });

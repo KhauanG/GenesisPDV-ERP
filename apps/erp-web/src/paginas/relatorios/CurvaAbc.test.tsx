@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderizarComSessao, rotasSessao, simularApi } from '../../teste/utilidades';
 import { CurvaAbc, notaCurvaAbc } from './CurvaAbc';
+import { NOTA_BAIXA_INTERNA } from './filtrosVendas';
 
 // Data fixa: o "hoje" do dia operacional dos padrões.
 vi.mock('../vendas/comum', async (original) => ({
@@ -196,6 +197,7 @@ describe('<CurvaAbc> (ERP 16.17; REL-B10)', () => {
     const nota = screen.getByTestId('nota-relatorio').textContent;
     expect(nota).toContain('Classe A: os produtos que fazem os primeiros 80% do faturamento; B: até 95%');
     expect(nota).toContain('o combo aparece pelos produtos de dentro dele');
+    expect(nota).toContain(NOTA_BAIXA_INTERNA);
     expect(nota).toContain(
       'O produto devolvido sem venda no período fica com valor negativo, em C, fora do 100%',
     );

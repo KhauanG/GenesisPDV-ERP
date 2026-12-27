@@ -26,6 +26,7 @@ import { origemDaRequisicao, Req, Sessao, type RequisicaoGenesis } from '../comu
 import { SERVICOS } from '../comum/tokens-nest.js';
 import { validar } from '../comum/zod.js';
 import { lerConfiguracao } from '../configuracoes/valores.js';
+import { baixaInterna } from '../relatorios/comum-vendas.js';
 import type { Servicos } from '../servicos.js';
 import { eventosPendentesDoTurno } from '../sync/handlers/caixa.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
@@ -386,12 +387,17 @@ async function detalheSessao(
             coalesce(sum(m.valor) filter (where m.tipo = 'sangria_fechamento'), 0)::numeric(15, 2)::text as sangria_fechamento
             from movimentos_caixa m left join formas_pagamento fp on fp.id = m.forma_pagamento_id
            where m.sessao_caixa_id = ${sessaoId} and not m.cancelado`),
+    // F3-B52b (README › decisão 278): a baixa interna (`baixaInterna`) fica fora das vendas e das canceladas, como no
+    // resumo diário do caixa (PDV 16.14), e é contada à parte (a finalizada), para a quantidade do caixa bater.
     db.execute<Record<string, unknown>>(sql`
-          select count(*) filter (where status = 'finalizada')::int as quantidade,
-                 coalesce(sum(total) filter (where status = 'finalizada'), 0)::numeric(15, 2)::text as total,
-                 count(*) filter (where status = 'cancelada')::int as canceladas,
-                 coalesce(sum(total) filter (where status = 'cancelada'), 0)::numeric(15, 2)::text as total_canceladas
-            from vendas where sessao_caixa_id = ${sessaoId}`),
+          select count(*) filter (where v.status = 'finalizada' and not b.baixa)::int as quantidade,
+                 coalesce(sum(v.total) filter (where v.status = 'finalizada' and not b.baixa), 0)::numeric(15, 2)::text as total,
+                 count(*) filter (where v.status = 'cancelada' and not b.baixa)::int as canceladas,
+                 coalesce(sum(v.total) filter (where v.status = 'cancelada' and not b.baixa), 0)::numeric(15, 2)::text as total_canceladas,
+                 count(*) filter (where v.status = 'finalizada' and b.baixa)::int as baixas_internas,
+                 coalesce(sum(v.total) filter (where v.status = 'finalizada' and b.baixa), 0)::numeric(15, 2)::text as total_baixas_internas
+            from vendas v cross join lateral (select ${baixaInterna()} as baixa) b
+           where v.sessao_caixa_id = ${sessaoId}`),
   ]);
   const d = dinheiro[0]!;
   const esperado = dec(r.fundo_troco as string)
@@ -517,6 +523,8 @@ async function detalheSessao(
       total: v.total as string,
       canceladas: v.canceladas as number,
       totalCanceladas: v.total_canceladas as string,
+      baixasInternas: v.baixas_internas as number,
+      totalBaixasInternas: v.total_baixas_internas as string,
     },
     conferencia,
     toleranciaConferencia: decTexto(tolerancia ?? '0', 2),

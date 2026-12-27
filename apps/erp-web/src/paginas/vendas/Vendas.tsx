@@ -1,7 +1,9 @@
 import {
+  BAIXA_INTERNA_FILTRO_VENDA,
   dec,
   decTexto,
   DEVOLUCOES_FILTRO_VENDA,
+  ROTULOS_BAIXA_INTERNA_FILTRO,
   ROTULOS_DEVOLUCAO_VENDA,
   ROTULOS_FORMA_DEVOLUCAO_CANCELAMENTO,
   ROTULOS_STATUS_VENDA,
@@ -63,6 +65,18 @@ const ROTULOS_SITUACAO_FILTRO: Record<(typeof SITUACOES_FILTRO_VENDA)[number], s
   pedido_pendente: 'Pedido pendente',
 };
 
+/**
+ * A marca da baixa interna (F3-B52b; PDV 16.14): a avaria ou o consumo lançados no caixa pela forma de baixa interna,
+ * que não é venda (fora dos totais e dos relatórios).
+ */
+export function BadgeBaixaInterna() {
+  return (
+    <Badge variant="light" color="orange" data-testid="badge-baixa-interna">
+      Baixa interna
+    </Badge>
+  );
+}
+
 export function BadgeSituacaoVenda({ status }: { status: string }) {
   const cor = status === 'finalizada' ? 'green' : status === 'cancelada' ? 'red' : 'gray';
   return (
@@ -76,7 +90,9 @@ export function BadgeSituacaoVenda({ status }: { status: string }) {
  * Vendas (ERP 15.4.1), só leitura das vendas do PDV (Fase 1C, bloco C12): filtros pelo dia operacional (padrão
  * hoje, D7), loja de contexto, caixa, tipo, situação, devolução, operador, vendedor (F3-B28), forma de pagamento e loja
  * de treino (O10, fora por padrão), com a coluna Vendedor; totalizadores de todas as vendas do filtro, com as
- * canceladas fora dos valores. A "Nova venda" (venda ERP) é da Fase 3 e a coluna do documento fiscal, da 1D.
+ * canceladas fora dos valores. Desde o F3-B52b, a baixa interna aparece com a marca "Baixa interna", fora dos totais
+ * (contada à parte), e o filtro "Baixa interna" (todas, só elas, sem elas). A "Nova venda" (venda ERP) é da Fase 3 e a
+ * coluna do documento fiscal, da 1D.
  */
 export function ListaVendas() {
   const lojas = useOpcoesLojas();
@@ -130,6 +146,14 @@ export function ListaVendas() {
         opcoes: formas,
       });
     if (treino) filtros.push(treino);
+    // F3-B52b (PDV 16.14): a baixa interna aparece na lista, com a marca e fora dos totais; o filtro a separa.
+    filtros.push({
+      campo: 'baixaInterna',
+      rotulo: 'Baixa interna',
+      tipo: 'selecao',
+      padrao: 'todas',
+      opcoes: BAIXA_INTERNA_FILTRO_VENDA.map((b) => ({ value: b, label: ROTULOS_BAIXA_INTERNA_FILTRO[b] })),
+    });
     // F3-B21 (PDV 10.7): as vendas com item de peso digitado no caixa (o relatório por operador fica na Fase 5).
     filtros.push({
       campo: 'pesoDigitado',
@@ -180,7 +204,12 @@ export function ListaVendas() {
           campo: 'situacao',
           rotulo: 'Situação',
           ordenavel: true,
-          formato: (v) => <BadgeSituacaoVenda status={v.status} />,
+          formato: (v) => (
+            <Group gap={4} wrap="nowrap">
+              <BadgeSituacaoVenda status={v.status} />
+              {v.baixaInterna && <BadgeBaixaInterna />}
+            </Group>
+          ),
         },
         {
           campo: 'total_bruto',
@@ -230,6 +259,11 @@ export function ListaVendas() {
             <Text size="sm">
               Total líquido: <b>{reais(t.totalLiquido)}</b>
             </Text>
+            {t.baixasInternas > 0 && (
+              <Text size="sm" c="dimmed" data-testid="totais-baixas-internas">
+                Baixas internas: <b>{formatarInteiro(t.baixasInternas)}</b> (fora dos totais)
+              </Text>
+            )}
           </Group>
         );
       },
@@ -247,7 +281,8 @@ const qtd = (v: string) => formatarDecimal(Number(v), 3);
  * (`vendas.cancelar`, na venda do caixa finalizada) abre o modal do cancelamento pelo ERP (`CancelarVenda.tsx`); a
  * venda cancelada no ERP mostra a forma de devolução registrada. Desde o F3-B50, os alertas da venda (o crítico da venda
  * trocada cancelada no caixa) com o "Ciente" e o bloco "Trocas" (as trocas em que ela é a origem ou a venda nova, com os
- * itens, o vale e os avisos da troca). Emitir NF-e ainda não aparece.
+ * itens, o vale e os avisos da troca). Desde o F3-B52b, a baixa interna com a marca e o motivo (a observação que o
+ * caixa pediu). Emitir NF-e ainda não aparece.
  */
 export function DetalheVenda() {
   const { id, aba } = useParams();
@@ -276,6 +311,7 @@ export function DetalheVenda() {
           Venda {v.numeroExibicao}
         </Title>
         <BadgeSituacaoVenda status={v.status} />
+        {v.baixaInterna && <BadgeBaixaInterna />}
         {v.lojaTreino && (
           <Badge variant="light" color="grape">
             Loja de treino
@@ -306,6 +342,17 @@ export function DetalheVenda() {
               (registrada; o lançamento no financeiro chega com a Fase 4).
             </Text>
           )}
+        </Alert>
+      )}
+      {v.baixaInterna && (
+        <Alert
+          color="orange"
+          icon={<IconAlertTriangle size={18} />}
+          title="Baixa interna"
+          data-testid="aviso-baixa-interna"
+        >
+          Avaria ou consumo da loja lançado no caixa com a forma de baixa interna: não é venda e fica fora dos
+          totais e dos relatórios de venda. Motivo: {v.observacao ?? '—'}
         </Alert>
       )}
       <ListaAlertasVendas alertas={v.alertas} base="/vendas" invalidar={[['venda', v.id]]} />

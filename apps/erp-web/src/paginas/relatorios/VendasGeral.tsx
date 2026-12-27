@@ -50,6 +50,7 @@ import {
   filtroPeriodo,
   filtroVendedor,
   LinkVenda,
+  NOTA_BAIXA_INTERNA,
 } from './filtrosVendas';
 
 export const ROTA_VENDAS_GERAL = '/relatorios/vendas-geral';
@@ -97,10 +98,12 @@ export function notaVendasGeral(extra: ExtraVendasGeral): string {
     extra.tipo === 'canceladas'
       ? 'Só as vendas canceladas, pelo dia operacional da venda (a venda da madrugada conta no dia anterior), com a ' +
         'data e o motivo do cancelamento; os cards e os totais são os do que foi cancelado. O custo e o lucro são ' +
-        'os gravados na venda.'
+        'os gravados na venda. A baixa interna cancelada (a avaria ou o consumo lançados no caixa com a forma de ' +
+        'baixa interna) não foi venda e fica fora.'
       : 'Só as vendas finalizadas, pelo dia operacional (a venda da madrugada conta no dia anterior); as canceladas ' +
         'ficam no Tipo "Canceladas". A listagem de Vendas conta as canceladas na quantidade: compare com ela filtrando ' +
-        'a situação "Finalizada". O custo e o lucro são os gravados na venda.',
+        'a situação "Finalizada" (os totais dela também vêm sem a baixa interna). O custo e o lucro são os gravados na ' +
+        `venda. ${NOTA_BAIXA_INTERNA}`,
   ];
   if (extra.tipo === 'vendas')
     partes.push(

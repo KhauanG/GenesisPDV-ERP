@@ -2426,6 +2426,12 @@ mesmos números, porque ainda não há baixa interna. O PR não tem migração, 
 - **Pronto:** a parte "nada aparece no relatório de vendas" do critério 16.14; uma avaria não muda nenhum número de faturamento, lucro ou
   quantidade de vendas.
 - **Depende de:** F3-B51.
+- **[Feito (F3-B52b)]** README da API › decisão 278 e do ERP › decisão 124; sem migração, sem chave nova e sem a `<Version>` subir. A
+  condição única tem duas formas do mesmo conjunto (`baixaInterna`, correlata, para a marca linha a linha; `NAO_BAIXA_INTERNA`, um
+  InitPlan com os ids num objeto JSON, para as somas), porque o `not exists` e o `not in` tiravam o paralelismo dos relatórios na carga
+  (Produtos vendidos e Curva ABC passavam das metas); com o InitPlan, todos ficaram nas metas e não foi preciso índice. Além do plano:
+  o resumo da sessão traz também o valor das baixas (`totalBaixasInternas`, "a preço de venda"); a busca da venda para a troca (F3-B52)
+  passou a usar a mesma condição; a troca forjada de uma baixa interna continua abatendo a devolução (o dinheiro ou o vale saiu).
 
 #### F3-B52c – Versão mínima do caixa e a volta de uma atualização que falha, sem o Velopack (SYNC 17.3, 17.4; PDV 32.5, 32.6)
 - **Tamanho:** M · **Rigor:** completo (banco do caixa, ativação)

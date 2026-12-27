@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderizarComSessao, rotasSessao, simularApi } from '../../teste/utilidades';
 import { EvolucaoVendas, notaEvolucaoVendas, paraApi } from './EvolucaoVendas';
+import { NOTA_BAIXA_INTERNA } from './filtrosVendas';
 
 // Data fixa: o "hoje" do dia operacional dos padrões (os anos e o mês).
 vi.mock('../vendas/comum', async (original) => ({
@@ -288,6 +289,8 @@ describe('<EvolucaoVendas> (ERP 16.10; REL-B7)', () => {
     expect(notaEvolucaoVendas('semana', '05:00')).toContain('diferente do total do ano');
     expect(notaEvolucaoVendas('semana', '05:00')).toContain('nenhum dia do mês fica fora');
     expect(notaEvolucaoVendas('mes', '05:00')).toContain('Por mês');
+    // F3-B52b: a baixa interna fica fora em todos os tipos.
+    expect(notaEvolucaoVendas('dia', '05:00')).toContain(NOTA_BAIXA_INTERNA);
     expect(notaEvolucaoVendas('hora', '07:00')).toContain('(07:00)');
   });
 });

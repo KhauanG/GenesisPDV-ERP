@@ -23,7 +23,9 @@
  * cliente, e mede a busca de vendas por CPF da troca (a janela de 30 dias, loja a loja; **menos de 1 s**). O F3-B50A
  * gera `TROCAS_DIA` trocas por dia por loja (o 1º item de uma venda do dia, na 1ª sessão do dia; 1 em 10 cancelada),
  * que os relatórios de venda passam a abater, e mede o Tipo "Trocas" do Vendas geral (**menos de 1 s** com uma loja):
- * os casos de antes medem também a devolução. Apaga os bancos no fim.
+ * os casos de antes medem também a devolução. O F3-B52b põe 1 baixa interna em cada `VENDAS_POR_BAIXA` vendas (paga só
+ * com a forma `consumo_interno`): os casos de antes medem também a condição da baixa interna, que fica fora das vendas.
+ * Apaga os bancos no fim.
  *
  * Opções: `--lojas=1`, `--dias=365`, `--vendas-dia=500`, `--saida=resultado.json`.
  */
@@ -91,6 +93,8 @@ const CPF_CARGA = '52998224725';
 const VENDAS_POR_CPF_NOTA = 97;
 /** A meta da busca por CPF (F3-B45): até 1 s, com folga no prazo de 3 s da consulta do caixa. */
 const LIMITE_BUSCA_CPF_MS = 1000;
+/** F3-B52b: de quantas em quantas vendas uma é baixa interna (10 por dia com 500 vendas). */
+const VENDAS_POR_BAIXA = 50;
 /** Sessões de caixa por dia por loja (a troca de turno e o fechamento). */
 const SESSOES_DIA = 2;
 const REPETICOES = 3;
@@ -172,14 +176,22 @@ async function gerarLoja(
       where tipo_forma in ('dinheiro', 'pix', 'cartao_debito') and excluido_em is null order by tipo_forma, ordem`,
   );
   const [f0, f1, f2] = [...new Map(formas.rows.map((f) => [f.tipo_forma, f])).values()];
+  const baixa = await c.query<{ id: string; nome: string }>(
+    `select id, descricao as nome from formas_pagamento
+      where tipo_forma = 'consumo_interno' and excluido_em is null order by ordem limit 1`,
+  );
+  // F3-B52b: 1 venda em `VENDAS_POR_BAIXA` é baixa interna (paga só com a forma `consumo_interno`), que os relatórios,
+  // o Dashboard e a listagem deixam fora das vendas (`baixaInterna` do `comum-vendas.ts`).
   await c.query(
     `insert into pagamentos_venda (venda_id, sequencia, forma_pagamento_id, descricao_forma, meio_pagamento_fiscal, tipo_forma,
                                    valor, lanca_quitada, taxa_pct)
-     select v.id, 1, f.id, f.nome, f.meio, f.tipo_forma, v.total, f.tipo_forma = 'dinheiro',
+     select v.id, 1, f.id, f.nome, f.meio, f.tipo_forma, v.total, f.tipo_forma in ('dinheiro', 'consumo_interno'),
             case when f.tipo_forma = 'cartao_debito' then 1.99 else 0 end
        from vendas v
-       join (values (0, $2::uuid, $3, '01', $4), (1, $5::uuid, $6, '17', $7), (2, $8::uuid, $9, '04', $10))
-            as f(n, id, nome, meio, tipo_forma) on f.n = v.numero % 3
+       join (values (0, $2::uuid, $3, '01', $4), (1, $5::uuid, $6, '17', $7), (2, $8::uuid, $9, '04', $10),
+                    (3, $11::uuid, $12, '90', 'consumo_interno'))
+            as f(n, id, nome, meio, tipo_forma)
+         on f.n = case when v.numero % ${VENDAS_POR_BAIXA} = 0 then 3 else v.numero % 3 end
       where v.loja_id = $1`,
     [
       loja.id,
@@ -192,6 +204,8 @@ async function gerarLoja(
       f2!.id,
       f2!.nome.slice(0, 40),
       f2!.tipo_forma,
+      baixa.rows[0]!.id,
+      baixa.rows[0]!.nome.slice(0, 40),
     ],
   );
 }

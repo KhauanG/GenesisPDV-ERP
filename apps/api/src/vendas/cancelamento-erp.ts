@@ -16,6 +16,9 @@
  *   (`confirmarAvisos`; um cancelamento feito lá ainda pode chegar e vira `CANCELAMENTO_DUPLO`, com o físico aplicado,
  *   `sync/handlers/cancelamento.ts`); o caixa abaixo de `VERSAO_PDV_LE_STATUS_VENDA` só informa (ele não lê a
  *   projeção e continua mostrando a venda como finalizada);
+ * - **baixa interna** (F3-B52b; PDV 16.14): a venda paga só com a forma `consumo_interno` cancela sem forma de
+ *   devolução e com o valor a devolver zero (nenhum cliente pagou); o estoque volta pelo `ESTORNO_BAIXA_INTERNA`
+ *   (F3-B51) e a auditoria grava `baixa_interna: true`;
  * - **forma de devolução** (D113): a venda de caixa fechado com valor a devolver pede como o cliente foi
  *   reembolsado (dinheiro do cofre, estorno no cartão ou PIX, ou o vale-compra emitido aqui mesmo, F3-B50/D230, só com
  *   a v3 do `venda.finalizada` anunciada: `emitirValeDoCancelamento`, `vales-erp.ts`). O valor pago em vale
@@ -58,6 +61,7 @@ import { lojaPermitida } from '../autorizacao/lojas.js';
 import { ErroApi } from '../comum/erros.js';
 import { estornarValesDaVenda, versaoDaVendaSql } from '../sync/handlers/vales.js';
 import { registrarStatusPdv } from '../sync/status-pdv.js';
+import { baixaInterna } from '../relatorios/comum-vendas.js';
 import { compararVersoes } from '../sync/versoes-app.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
 import { fecharAlertaBaixaInternaMisturada } from './baixa-interna.js';
@@ -112,6 +116,12 @@ export interface VendaParaCancelar {
    * (`valorADevolver` = total − `valorVale`), com a forma de devolução ou o vale novo.
    */
   valorValeCancelado: string;
+  /**
+   * A venda é baixa interna (F3-B52b; PDV 16.14; `baixaInterna` do `relatorios/comum-vendas.ts`): nenhum cliente
+   * pagou, então não há valor a devolver nem forma de devolução; a mercadoria volta ao estoque
+   * (`ESTORNO_BAIXA_INTERNA`, F3-B51).
+   */
+  baixaInterna: boolean;
 }
 
 /** Um terminal que importa ao cancelamento: o de origem (se não revogado) e o ativo do caixa da venda. */
@@ -137,7 +147,7 @@ export async function lerVendaParaCancelar(
   const { rows } = await db.execute<Record<string, unknown>>(sql`
     select v.id, v.numero_exibicao, v.loja_id, v.caixa_id, v.numero_caixa, v.terminal_id, v.sessao_caixa_id,
            s.status as sessao_status, v.status, v.status_fiscal, v.cancelamento_origem, v.total::text as total,
-           pg.valor_vale, pg.valor_vale_cancelado
+           pg.valor_vale, pg.valor_vale_cancelado, ${baixaInterna()} as baixa_interna
       from vendas v left join sessoes_caixa s on s.id = v.sessao_caixa_id
       cross join lateral (
         select coalesce(sum(pv.valor) filter (where vl.cancelado_em is null), 0)::numeric(15,2)::text as valor_vale,
@@ -168,6 +178,7 @@ export async function lerVendaParaCancelar(
     total: r.total as string,
     valorVale: r.valor_vale as string,
     valorValeCancelado: r.valor_vale_cancelado as string,
+    baixaInterna: r.baixa_interna === true,
   };
 }
 
@@ -286,20 +297,24 @@ export function bloqueioCancelamento(
 }
 
 /**
- * O valor a devolver ao cliente fora do vale (D215): o total menos o que volta ao vale (nunca abaixo de zero). Função
- * pura (`cancelamento-erp.spec.ts`).
+ * O valor a devolver ao cliente fora do vale (D215): o total menos o que volta ao vale (nunca abaixo de zero); na baixa
+ * interna, zero (F3-B52b: nenhum cliente pagou). Função pura (`cancelamento-erp.spec.ts`).
  */
-export function valorADevolver(v: Pick<VendaParaCancelar, 'total' | 'valorVale'>): string {
+export function valorADevolver(
+  v: Pick<VendaParaCancelar, 'total' | 'valorVale'> & Partial<Pick<VendaParaCancelar, 'baixaInterna'>>,
+): string {
+  if (v.baixaInterna) return '0.00';
   const resto = dec(v.total).minus(v.valorVale);
   return decTexto(resto.gt(0) ? resto : dec(0), 2);
 }
 
 /**
  * A venda de caixa fechado com valor a devolver fora do vale pede a forma de devolução ao cliente (D113, D215): a
- * venda paga só com vale não pede forma, e a mista pede só para o resto.
+ * venda paga só com vale não pede forma, e a mista pede só para o resto. A baixa interna nunca pede (F3-B52b).
  */
 export function exigeFormaDevolucao(
-  v: Pick<VendaParaCancelar, 'sessaoStatus' | 'total' | 'valorVale'>,
+  v: Pick<VendaParaCancelar, 'sessaoStatus' | 'total' | 'valorVale'> &
+    Partial<Pick<VendaParaCancelar, 'baixaInterna'>>,
 ): boolean {
   return v.sessaoStatus === 'fechada' && dec(valorADevolver(v)).gt(0);
 }
@@ -390,6 +405,7 @@ export async function previaCancelamento(
     podeCancelar: bloqueio === null,
     bloqueio,
     exigeFormaDevolucao: exige,
+    baixaInterna: v.baixaInterna,
     formasDevolucao: formasDevolucaoDisponiveis(comVale),
     valorVoltaAoVale: v.valorVale,
     valorADevolver: valorADevolver(v),
@@ -541,7 +557,9 @@ export async function cancelarVendaPeloErp(
     localizacao: LOCALIZACAO_VENDAS,
     lojaId: v.lojaId,
     descricao:
-      `Venda ${v.numeroExibicao} de ${reais(v.total)} do ${caixaTexto(v.numeroCaixa)} cancelada no ERP` +
+      `${v.baixaInterna ? 'Baixa interna' : 'Venda'} ${v.numeroExibicao} de ${reais(v.total)} do ` +
+      `${caixaTexto(v.numeroCaixa)} cancelada no ERP` +
+      `${v.baixaInterna ? ', a mercadoria volta ao estoque e não há dinheiro a devolver' : ''}` +
       `${dec(v.valorVale).gt(0) ? `, ${reais(v.valorVale)} voltam ao vale` : ''}` +
       `${dec(v.valorValeCancelado).gt(0) ? `, ${reais(v.valorValeCancelado)} pagos com vale já cancelado entram na devolução` : ''}` +
       `${devolucao ? `, devolução ao cliente${dec(v.valorVale).gt(0) || dec(v.valorValeCancelado).gt(0) ? ` de ${reais(aDevolver)}` : ''}: ${devolucao}` : ''}` +
@@ -568,6 +586,8 @@ export async function cancelarVendaPeloErp(
       compensacoes: doc.compensacoes.length,
       ...(doc.comodato.lancados ? { comodato_estornado: doc.comodato.lancados } : {}),
       ...(misturadaFechada ? { baixa_interna_misturada_fechada: true } : {}),
+      // F3-B52b: a baixa interna não teve pagamento de cliente (sem forma nem valor a devolver).
+      ...(v.baixaInterna ? { baixa_interna: true } : {}),
       avisos_confirmados: avisos.filter((a) => a.exigeConfirmacao).map((a) => a.codigo),
       // O financeiro (a saída do cofre na conta corrente, a conta a receber, a consolidação) é da Fase 4: o que o
       // cancelamento deixou registrado para ela.

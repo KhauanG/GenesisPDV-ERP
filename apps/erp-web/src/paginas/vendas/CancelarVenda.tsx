@@ -38,6 +38,9 @@ import { reais } from './comum';
  * `pdv.vale_exige_cliente_acima` quando a venda não tem cliente. Gravado, o modal mostra o vale com os 4 dígitos de
  * conferência **uma única vez** (não ficam no cache da venda nem em outra tela) e o "Imprimir vale" abre a impressão
  * pelo navegador; fechou sem imprimir, cancela-se o vale e emite-se um avulso no caixa.
+ *
+ * Desde o F3-B52b, a baixa interna (`baixaInterna` da prévia; PDV 16.14) troca o texto da devolução por "A mercadoria
+ * volta ao estoque; não há dinheiro a devolver." e nunca pede a forma de devolução (a API não a exige).
  */
 export function ModalCancelarVenda({
   venda,
@@ -135,11 +138,18 @@ export function ModalCancelarVenda({
         </Stack>
       ) : (
         <Stack>
-          <Text size="sm">
-            O cancelamento devolve ao estoque o que a venda baixou, ao custo da venda
-            {p.devolveVazios ? ', e os cascos vazios que o cliente trouxe voltam para ele' : ''}. O caixa de
-            origem fica sabendo pela sincronização.
-          </Text>
+          {p.baixaInterna ? (
+            <Text size="sm" data-testid="cancelar-baixa-interna">
+              Esta é uma baixa interna (avaria ou consumo da loja), não uma venda. A mercadoria volta ao
+              estoque; não há dinheiro a devolver. O caixa de origem fica sabendo pela sincronização.
+            </Text>
+          ) : (
+            <Text size="sm">
+              O cancelamento devolve ao estoque o que a venda baixou, ao custo da venda
+              {p.devolveVazios ? ', e os cascos vazios que o cliente trouxe voltam para ele' : ''}. O caixa de
+              origem fica sabendo pela sincronização.
+            </Text>
+          )}
           {p.cascosARecolher > 0 && (
             <Alert color="yellow" icon={<IconInfoCircle size={16} />} p="xs" data-testid="cascos-a-recolher">
               Recolher {p.cascosARecolher.toLocaleString('pt-BR')}{' '}

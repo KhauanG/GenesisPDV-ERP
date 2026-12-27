@@ -23,7 +23,7 @@ import {
   type ResultadoRelatorio,
 } from '../../componentes/relatorio/Relatorio';
 import { diaOperacionalHoje, reais } from '../vendas/comum';
-import { useFiltrosVendas } from './filtrosVendas';
+import { NOTA_BAIXA_INTERNA, useFiltrosVendas } from './filtrosVendas';
 
 export const ROTA_EVOLUCAO_VENDAS = '/relatorios/evolucao-vendas';
 
@@ -98,7 +98,7 @@ export function notaEvolucaoVendas(tipo: TipoEvolucaoVendas, horaCorte: string):
     'Ano 1) ÷ Ano 1 e fica "—" quando o Ano 1 não tem venda; o "—" no total é o período que não existe naquele ano ' +
     '(o 29/02 do ano não bissexto, a semana 53, a semana que não toca o mês). As trocas entram no "Devolvido" do ' +
     'período da troca (pelo dia operacional dela, não o da venda), e o "Líquido" é o total menos o devolvido; a ' +
-    'variação é a do total.';
+    `variação é a do total. ${NOTA_BAIXA_INTERNA}`;
   switch (tipo) {
     case 'dia':
       return `${base} Por dia, pelo dia operacional: a venda depois da meia-noite e antes do corte conta no dia anterior.`;
