@@ -10828,6 +10828,87 @@ pela recomendação, aval do dono de 24/12/2026).
      `emUso` do recibo com `vendas.usa_recibo` ligada e desligada) e `templates-documentos.test.ts`
      sem mudança.
 
+286. **A devolução feita no ERP** (Fase 3, F3-B59; ERP 15.4.3; MD 3.13.1; SYNC 15.4; D230, D244, D245, F3-Q45 (A),
+     D115). Sem migração (as tabelas `trocas`/`itens_troca` já aceitam `origem = 'erp'`, com o `ck_trocas_erp`, e o seed
+     já tem `DEVOLUCAO_ERP` e `ESTORNO_DEVOLUCAO_ERP`), sem evento novo, sem mudança no protocolo com os caixas
+     (`versoes_schema` igual; o PDV continua 0.15.0) e sem permissão nova. A tela está no README do ERP › decisão 129.
+     - **As rotas** (`vendas/devolucao-erp.ts`): `GET /vendas/:id/devolucoes/previa` (`vendas.cancelar`, sem trava), `POST
+       /vendas/:id/devolucoes` e `POST /vendas/:id/devolucoes/:trocaId/cancelar` (`vendas.ver` e `vendas.cancelar`, D244,
+       como o cancelamento: a resposta é o detalhe da venda; `travaVersao`, a 7300001 primeiro, e então a linha da venda
+       com `for update`). A gravação devolve o detalhe com `devolucaoGravada` e `valeEmitido`.
+     - **Bloqueios e avisos comuns com o cancelamento** (D245): `bloqueioDaVendaNoErp` e `avisosDaVendaNoErp` do
+       `cancelamento-erp.ts`, com os textos de cada ação (`AcaoNaVendaErp`); `bloqueioCancelamento` e
+       `avisosCancelamento` continuam com os mesmos textos. Na devolução não entram o `com_troca` (devolver o resto de
+       uma venda já devolvida em parte é permitido) nem o `nao_pdv` (a venda de integração e a do ERP se devolvem; o
+       cancelamento da de integração continua na plataforma); a sessão aberta diz "faça a troca no caixa"; entram a baixa
+       interna (não tem troca, F3-B52) e o "nada a devolver". Os três avisos do caixa de origem **pedem todos o "Estou
+       ciente"** na devolução, inclusive o da versão abaixo da `VERSAO_PDV_LE_STATUS_VENDA` (no cancelamento ele só
+       informa): o caixa antigo não sabe da devolução e pode trocar de novo o que voltou. Sem o ciente, 409
+       `CONFIRMAR_AVISOS` com a lista, como no cancelamento.
+     - **Os itens**: quantidade ≤ vendida − já devolvida (lida com a venda travada); o item cancelado e o casco cobrado
+       (`vasilhame_item_origem_id`, D219) não se devolvem; o combo (`kit_grupo_id`) volta inteiro e na mesma proporção
+       (`gruposDeKitIncompletos` do shared, a regra `KitsInteiros` do caixa) com `pdv.troca_kit_parcial` desligada; o
+       valor pela **regra do restante** (`valorDevolvidoDoItem` do shared, `RegrasTroca.ValorDevolvido` do caixa: a última
+       unidade leva os centavos que sobram) e o unitário com 4 casas.
+     - **O custo e o lote** (a pergunta aberta do MD 3.13.1 e do SYNC 15.4, fechada aqui): o `DEVOLUCAO_ERP` segue a
+       **regra da troca do caixa** (decisão 269), não o `itens_venda.custo_unitario`: cada saída da venda (`VENDA_PDV`,
+       `VENDA_ERP`, `VENDA_INTEGRACAO` ou a `BAIXA_INTERNA` do próprio produto, sem estorno; `movimentosDevolvidosDosItens`,
+       extraído do `sync/handlers/trocas.ts`) volta no lote e ao `custo_unitario` dela, na parte que `partesDevolvidas` (F3-B10) dá a
+       mais com o devolvido acumulado (`entradasDoItem`, a mesma função da troca). Na venda de um lote só os dois dão o
+       mesmo número; na saída dividida em lotes (FEFO), só a regra da troca acerta o lote. O estoque é o da loja da venda
+       (`lojas.estoque_id`), no tipo padrão ou, com destino `avaria`, no tipo Avaria; `documento_tipo = 'troca'`,
+       `documento_id` = a troca e `documento_item_id` = o item da troca (o que o `CUSTO_DEVOLVIDO` dos relatórios lê),
+       sem terminal nem evento, com o usuário. Sem saída própria (o Produzido pela ficha, o serviço, o produto sem
+       controle de estoque), só o valor volta (D93). A `VENDA_INTEGRACAO` (o tipo do seed para a saída da venda de
+       integração, Fase 7) já está na lista (`MOVIMENTOS_DEVOLVIDOS`, a mesma da troca do caixa; o `trocas.spec.ts`
+       confere que ela tem as três saídas de venda do seed): a venda de integração se devolve com a mercadoria de volta, e
+       a integração que gravar a saída com outro tipo revisa a lista. O lote de outro estoque é anulado como na troca
+       (`anularLotesForaDoEstoque`, extraído) e o saldo negativo nunca é recusado; o "Definir" ganha a compensação.
+     - **A troca gravada**: `origem = 'erp'`, o caixa 0 da loja (`caixas.sistema`; 422 sem ele) com `numero_caixa = 0`,
+       sem terminal nem sessão, o usuário como operador, o cliente da venda (ou o do vale), `ocorrida_em` = agora (o
+       dia operacional da devolução é o que os relatórios e o Dashboard abatem, D221). Depois, `quantidade_devolvida` de
+       cada item, `vendas.devolucao` (`atualizarDevolucaoDaVenda`) e, na venda que não é do ERP, a projeção
+       `vendas_status_pdv` (`registrarStatusPdv` com a origem `'nuvem'`, por último).
+     - **A resolução**: `dinheiro` só fica registrado até a Fase 4 (F3-Q45 (A), D115): a auditoria leva
+       `pendente_fase_4`; `vale_troca` emite pelo ERP o vale do caixa 00 do F3-B50 (`emitirValeNoErp`, a emissão do
+       cancelamento generalizada: `tipo = 'vale_troca'`, `origem_tipo = 'troca'`, `origem_id` = a troca e o
+       `movimentos_vale.troca_id`), só com a v3 do `venda.finalizada` anunciada (D230) e com valor; o cliente acima de
+       `pdv.vale_exige_cliente_acima`. O vale é gravado antes da troca (a FK `trocas.vale_id`). Os 4 dígitos voltam uma
+       única vez, na resposta; nunca na auditoria nem no log.
+     - **A idempotência**: o `id` da devolução vem da tela (gerado ao abrir o modal). A repetição do mesmo pedido
+       (mesma venda, motivo, resolução e linhas) devolve a troca gravada com `jaExistia` (nenhum vale novo, sem os
+       dígitos); outro pedido com o mesmo id é 409 `devolucao_divergente`. A tela só troca o id com a recusa (4xx): sem
+       resposta ou com 5xx (o proxy, ou a leitura do detalhe depois do commit) ele fica, e a repetição acha a gravada.
+     - **O cancelamento da devolução**: só a de `origem = 'erp'` (a troca do caixa é 422); o vale travado primeiro, depois
+       a venda, depois a troca (a ordem da troca do caixa). 409 já cancelada; 409 `vale_usado` (uma utilização do vale
+       sem o estorno, pela soma de `utilizacao` e `estorno_utilizacao` do `movimentos_vale`, **mesmo com o vale já
+       cancelado** em Vendas › Vales, que cancela o vale usado em parte; ou o saldo abaixo do emitido no vale ativo) e
+       `vale_reservado` (reserva ativa de um caixa); 422 `venda_cancelada` quando o cancelamento do caixa chegou
+       depois da devolução (ele estornou só o resto; desfazer agora tiraria do estoque o que o cliente devolveu). Estorna
+       cada `DEVOLUCAO_ERP` com um `ESTORNO_DEVOLUCAO_ERP` (`estorno_de_id`, a saída ao custo médio vigente com a
+       referência no custo da entrada, no mesmo lote e tipo), põe a troca em `cancelada` com o motivo, refaz
+       `quantidade_devolvida` de cada item tocado pela soma das trocas que continuam registradas (limitada ao vendido),
+       cancela o vale (o movimento `cancelamento` com o `troca_id`) e refaz a situação e a projeção da venda. Quem
+       cancelou fica na auditoria (`cancelada_por_id` no `depois`; a `trocas` não tem a coluna).
+     - **Limite conhecido**: cancelada a devolução do ERP de um item que depois teve troca no caixa, a divisão por lote
+       das duas pode não ser a de uma troca só (como a D217); o total do produto fica certo.
+     Testes: `devolucao-erp.spec.ts` (os bloqueios e os avisos da devolução, offline e com eventos pendentes, as
+     resoluções), `trocas.spec.ts` (as saídas devolvidas = as de venda do seed) e, no shared,
+     `devolucao-erp.spec.ts` (o contrato, a regra do restante, o combo inteiro); `devolucao-erp.test.ts` (integração no
+     PostgreSQL local: a parcial e a total com o resto na última unidade, o custo da saída, a projeção do caixa, o
+     `pendente_fase_4`, a repetição e o divergente, a quantidade acima; a avaria e a saída em lotes; o combo inteiro, o
+     parcial com `pdv.troca_kit_parcial` e o Produzido; a sessão aberta, o cancelamento parado no caixa e o caixa 0.13.0
+     com o ciente; duas devoluções ao mesmo tempo; a troca offline do caixa depois (acima do vendido, com o alerta) e o
+     `venda.cancelada` do caixa depois (estorna só o resto, alerta, e a devolução não se cancela mais); o vale-troca com
+     os dígitos fora da auditoria e do log, recusado no caixa com o código errado e aceito com o certo, o cancelamento
+     com o vale reservado e usado recusado (também o usado em parte e depois cancelado em Vendas › Vales), e com o vale
+     intacto cancelando o vale; o cliente do vale acima de `pdv.vale_exige_cliente_acima` (422 antes do estoque; com
+     ele, o vale e o `trocas.cliente_id` no nome dele); a venda feita no ERP (`VENDA_ERP` em FEFO: volta aos lotes e ao
+     custo da saída, sem avisos e sem linha em `vendas_status_pdv`, e o cancelamento da devolução dela); o Vendas geral e o Dashboard
+     abatendo pelo dia da devolução e deixando de abater a cancelada; 403 e a loja não permitida; o razão e o
+     `recalcular-saldos` idênticos); `cancelamento-erp.test.ts`, `vales-erp.test.ts`, `trocas-eventos.test.ts` e
+     `relatorios-trocas.test.ts` sem mudança.
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

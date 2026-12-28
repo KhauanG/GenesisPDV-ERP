@@ -258,22 +258,64 @@ export async function cancelamentoNaFila(
   return rows[0]?.status ?? null;
 }
 
-/** O bloqueio, com a mensagem para a tela; `null` = pode cancelar. Função pura (`cancelamento-erp.spec.ts`). */
-export function bloqueioCancelamento(
+/**
+ * A ação do ERP que confere a venda (D245): o cancelamento (F3-B11) e a devolução (F3-B59) têm os mesmos bloqueios e
+ * avisos do caixa de origem, numa função comum, com os textos de cada ação. O `com_troca` é só do cancelamento (devolver
+ * o resto de uma venda já devolvida em parte é permitido), e o da integração também (a venda de integração se cancela na
+ * plataforma de origem, mas a mercadoria que o cliente devolve na loja se devolve aqui, ERP 15.4.3).
+ */
+export type AcaoNaVendaErp = 'cancelamento' | 'devolucao';
+
+/** Os bloqueios comuns às duas ações (`bloqueioDaVendaNoErp`). */
+export type BloqueioComumVenda = Exclude<BloqueioCancelamentoVenda, 'com_troca'>;
+
+const TEXTOS_ACAO: Record<
+  AcaoNaVendaErp,
+  { verbo: string; participio: string; fiscal: string; noCaixa: string; aviso: string }
+> = {
+  cancelamento: {
+    verbo: 'cancelar',
+    participio: 'cancelada',
+    fiscal: 'o cancelamento dela fica para a fase fiscal, que cancela também a nota',
+    noCaixa: 'cancele no caixa',
+    aviso:
+      'um cancelamento feito lá ainda pode chegar (aí o ERP registra o que o caixa devolveu e avisa da devolução em dobro)',
+  },
+  devolucao: {
+    verbo: 'devolver',
+    participio: 'devolvida',
+    fiscal: 'a devolução dela fica para a fase fiscal, que emite também a nota de devolução',
+    noCaixa: 'faça a troca no caixa',
+    aviso:
+      'uma troca ou um cancelamento desta venda feito lá ainda pode chegar (aí o ERP limita a troca ao vendido e ' +
+      'avisa da devolução em dobro)',
+  },
+};
+
+/**
+ * O bloqueio comum do cancelamento e da devolução pelo ERP, com a mensagem da ação; `null` = pode seguir. Na ordem: já
+ * cancelada (409); não finalizada; venda de integração (só no cancelamento); documento fiscal; o cancelamento do caixa
+ * parado na fila ou chegando; o caixa que já cancelou e não sincronizou; a sessão ainda aberta (D112, D245). Função pura
+ * (`cancelamento-erp.spec.ts`).
+ */
+export function bloqueioDaVendaNoErp(
   v: VendaParaCancelar,
   terminais: readonly TerminalDaVenda[],
-  comTroca: boolean,
-  naFila: SituacaoCancelamentoNaFila | null = null,
-): { codigo: BloqueioCancelamentoVenda; mensagem: string } | null {
+  naFila: SituacaoCancelamentoNaFila | null,
+  acao: AcaoNaVendaErp,
+): { codigo: BloqueioComumVenda; mensagem: string } | null {
+  const t = TEXTOS_ACAO[acao];
   if (v.status === 'cancelada')
     return {
       codigo: 'ja_cancelada',
-      mensagem: `A venda ${v.numeroExibicao} já está cancelada (${v.cancelamentoOrigem === 'erp' ? 'no ERP' : 'no caixa'}).`,
+      mensagem:
+        `A venda ${v.numeroExibicao} já está cancelada (${v.cancelamentoOrigem === 'erp' ? 'no ERP' : 'no caixa'})` +
+        `${acao === 'devolucao' ? ': não há o que devolver' : ''}.`,
     };
   if (v.status !== 'finalizada')
-    return { codigo: 'nao_finalizada', mensagem: 'Só a venda finalizada pode ser cancelada.' };
+    return { codigo: 'nao_finalizada', mensagem: `Só a venda finalizada pode ser ${t.participio}.` };
   // F3-B57: a venda do ERP (caixa 0) se cancela por aqui; a de integração, na plataforma de origem.
-  if (tipoExibidoVenda(v.canal) === 'integracao')
+  if (acao === 'cancelamento' && tipoExibidoVenda(v.canal) === 'integracao')
     return {
       codigo: 'nao_pdv',
       mensagem:
@@ -281,25 +323,21 @@ export function bloqueioCancelamento(
         'aqui.',
     };
   if (v.statusFiscal !== 'nao_aplicavel')
-    return {
-      codigo: 'documento_fiscal',
-      mensagem:
-        'A venda tem documento fiscal: o cancelamento dela fica para a fase fiscal, que cancela também a nota.',
-    };
+    return { codigo: 'documento_fiscal', mensagem: `A venda tem documento fiscal: ${t.fiscal}.` };
   if (naFila === 'erro' || naFila === 'retido')
     return {
       codigo: 'cancelamento_pendente_no_caixa',
       mensagem:
         `O ${caixaTexto(v.numeroCaixa)} já cancelou esta venda, mas o cancelamento dele parou na sincronização ` +
         `(${naFila === 'erro' ? 'com erro' : 'retido'}): resolva-o na aba "Eventos com erro" do terminal em vez de ` +
-        'cancelar aqui, senão o cliente recebe a devolução duas vezes.',
+        `${t.verbo} aqui, senão o cliente recebe a devolução duas vezes.`,
     };
   if (naFila === 'recebido')
     return {
       codigo: 'cancelamento_pendente_no_caixa',
       mensagem: `O ${caixaTexto(v.numeroCaixa)} já cancelou esta venda e o cancelamento está chegando; aguarde a sincronização.`,
     };
-  const pendente = terminais.find((t) => t.origem && t.vendasCancelamentoPendente.includes(v.id));
+  const pendente = terminais.find((x) => x.origem && x.vendasCancelamentoPendente.includes(v.id));
   if (pendente)
     return {
       codigo: 'cancelamento_pendente_no_caixa',
@@ -309,9 +347,21 @@ export function bloqueioCancelamento(
     return {
       codigo: 'sessao_aberta',
       mensagem:
-        `A sessão do ${caixaTexto(v.numeroCaixa)} desta venda ainda está aberta: cancele no caixa (o dinheiro ` +
+        `A sessão do ${caixaTexto(v.numeroCaixa)} desta venda ainda está aberta: ${t.noCaixa} (o dinheiro ` +
         'está na gaveta e o fechamento ficaria errado). Se o caixa já fechou, aguarde o fechamento chegar.',
     };
+  return null;
+}
+
+/** O bloqueio do cancelamento, com a mensagem para a tela; `null` = pode cancelar. Função pura (`cancelamento-erp.spec.ts`). */
+export function bloqueioCancelamento(
+  v: VendaParaCancelar,
+  terminais: readonly TerminalDaVenda[],
+  comTroca: boolean,
+  naFila: SituacaoCancelamentoNaFila | null = null,
+): { codigo: BloqueioCancelamentoVenda; mensagem: string } | null {
+  const comum = bloqueioDaVendaNoErp(v, terminais, naFila, 'cancelamento');
+  if (comum) return comum;
   if (comTroca)
     return {
       codigo: 'com_troca',
@@ -353,16 +403,20 @@ const nomeTerminal = (t: TerminalDaVenda) =>
   `${caixaTexto(t.numeroCaixa)}${t.descricao ? ` (${t.descricao})` : ''}`;
 
 /**
- * Os avisos do cancelamento (SYNC 10.4): o terminal de origem offline (último contato há 2 min ou mais, ERP 12.1, ou
- * nenhum) ou com eventos pendentes no último heartbeat → confirmação; qualquer terminal da venda abaixo da versão que
- * lê a projeção (ou sem versão conhecida) → só aviso. Função pura (`cancelamento-erp.spec.ts`).
+ * Os avisos do cancelamento e da devolução pelo ERP (SYNC 10.4; D245): o terminal de origem offline (último contato há
+ * 2 min ou mais, ERP 12.1, ou nenhum) ou com eventos pendentes no último heartbeat → confirmação; qualquer terminal da
+ * venda abaixo da versão que lê a projeção (ou sem versão conhecida) → no cancelamento, só aviso; na devolução, também
+ * confirmação (o caixa que não lê a projeção ainda oferece a troca do que já voltou: o ERP limita ao vendido e abre o
+ * `TROCA_ACIMA_DO_VENDIDO`). Função pura (`cancelamento-erp.spec.ts`).
  */
-export function avisosCancelamento(
+export function avisosDaVendaNoErp(
   terminais: readonly TerminalDaVenda[],
+  acao: AcaoNaVendaErp,
   agora: Date = new Date(),
 ): AvisoCancelamentoVenda[] {
+  const t = TEXTOS_ACAO[acao];
   const avisos: AvisoCancelamentoVenda[] = [];
-  const origem = terminais.find((t) => t.origem);
+  const origem = terminais.find((x) => x.origem);
   if (origem) {
     const conexao = statusConexao(origem.ultimoContatoEm, agora);
     const pendentes =
@@ -370,33 +424,40 @@ export function avisosCancelamento(
     if (conexao !== 'online')
       avisos.push({
         codigo: 'terminal_offline',
-        mensagem:
-          `O ${nomeTerminal(origem)} está offline${pendentes}: um cancelamento feito lá ainda pode chegar ` +
-          '(aí o ERP registra o que o caixa devolveu e avisa da devolução em dobro).',
+        mensagem: `O ${nomeTerminal(origem)} está offline${pendentes}: ${t.aviso}.`,
         exigeConfirmacao: true,
       });
     else if (origem.eventosPendentes > 0)
       avisos.push({
         codigo: 'eventos_pendentes',
-        mensagem:
-          `O ${nomeTerminal(origem)} está${pendentes} para enviar: um cancelamento feito lá ainda pode chegar ` +
-          '(aí o ERP registra o que o caixa devolveu e avisa da devolução em dobro).',
+        mensagem: `O ${nomeTerminal(origem)} está${pendentes} para enviar: ${t.aviso}.`,
         exigeConfirmacao: true,
       });
   }
   const antigos = terminais.filter(
-    (t) => !t.versaoApp || compararVersoes(t.versaoApp, VERSAO_PDV_LE_STATUS_VENDA) < 0,
+    (x) => !x.versaoApp || compararVersoes(x.versaoApp, VERSAO_PDV_LE_STATUS_VENDA) < 0,
   );
   if (antigos.length)
     avisos.push({
       codigo: 'versao_sem_status',
       mensagem:
-        `${antigos.map((t) => `O ${nomeTerminal(t)} está no PDV ${t.versaoApp ?? 'de versão desconhecida'}`).join('; ')}: ` +
-        `o caixa só fica sabendo do cancelamento feito no ERP a partir do PDV ${VERSAO_PDV_LE_STATUS_VENDA}; até lá, ` +
-        'a Gestão de vendas dele continua mostrando a venda como finalizada.',
-      exigeConfirmacao: false,
+        `${antigos.map((x) => `O ${nomeTerminal(x)} está no PDV ${x.versaoApp ?? 'de versão desconhecida'}`).join('; ')}: ` +
+        (acao === 'cancelamento'
+          ? `o caixa só fica sabendo do cancelamento feito no ERP a partir do PDV ${VERSAO_PDV_LE_STATUS_VENDA}; até lá, ` +
+            'a Gestão de vendas dele continua mostrando a venda como finalizada.'
+          : `o caixa só fica sabendo da devolução feita no ERP a partir do PDV ${VERSAO_PDV_LE_STATUS_VENDA}; até lá, ` +
+            'ele ainda oferece a troca do que já voltou (o ERP limita ao vendido e avisa da devolução em dobro).'),
+      exigeConfirmacao: acao === 'devolucao',
     });
   return avisos;
+}
+
+/** Os avisos do cancelamento (`avisosDaVendaNoErp` com os textos do cancelamento). */
+export function avisosCancelamento(
+  terminais: readonly TerminalDaVenda[],
+  agora: Date = new Date(),
+): AvisoCancelamentoVenda[] {
+  return avisosDaVendaNoErp(terminais, 'cancelamento', agora);
 }
 
 /** A prévia do modal (`GET /vendas/:id/cancelamento`), sem travar: o que a gravação conferirá de novo. */
@@ -452,8 +513,8 @@ export function formasDevolucaoDisponiveis(comVale = valeNoErpDisponivel()): For
   return comVale ? [...FORMAS_DEVOLUCAO_DISPONIVEIS, 'vale'] : [...FORMAS_DEVOLUCAO_DISPONIVEIS];
 }
 
-/** O erro do bloqueio: a já cancelada é conflito (409); as demais, regra de negócio (422). */
-function erroDoBloqueio(b: { codigo: BloqueioCancelamentoVenda; mensagem: string }): ErroApi {
+/** O erro do bloqueio: a já cancelada é conflito (409); as demais, regra de negócio (422). Também da devolução. */
+export function erroDoBloqueio(b: { codigo: string; mensagem: string }): ErroApi {
   const codigo = b.codigo === 'cancelamento_pendente_no_caixa' ? CANCELAMENTO_PENDENTE_NO_CAIXA : b.codigo;
   return new ErroApi(b.codigo === 'ja_cancelada' ? 'CONFLITO' : 'REGRA_NEGOCIO', b.mensagem, {
     detalhes: { codigo },

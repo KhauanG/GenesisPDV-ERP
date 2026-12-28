@@ -4471,10 +4471,13 @@ com estas diferenças (modelo 3.13.1 e seed 7.3): `trocas.origem = 'erp'` (`erp`
 |---|---|
 | Quando | venda do PDV só com a sessão **fechada** (aberta: "faça a troca no caixa"; D245); os mesmos bloqueios e avisos do cancelamento; `vendas.cancelar` e `vendas.ver` (D244); motivo de 15 a 255 |
 | Origem | venda finalizada (do ERP, do PDV ou de integração), `venda_origem_id` obrigatório; quantidades ≤ `quantidade − quantidade_devolvida` de cada item |
-| Estoque | `DEVOLUCAO_ERP` (+) por item no estoque vinculado da loja, ao `itens_venda.custo_unitario` do item de origem; `itens_troca.destino = 'avaria'` entra no tipo de estoque Avaria |
+| Estoque | `DEVOLUCAO_ERP` (+) por item no estoque vinculado da loja, com a regra da troca do caixa (README da API › decisões 269 e 286): no lote e ao custo de cada saída da venda (`VENDA_PDV`, `VENDA_ERP` ou a `BAIXA_INTERNA` do produto), sem o custo dos complementos e da ficha; o Produzido pela ficha e o serviço só devolvem o valor; `itens_troca.destino = 'avaria'` entra no tipo de estoque Avaria. O combo volta inteiro, na mesma proporção, com `pdv.troca_kit_parcial` desligada; o casco cobrado não se devolve (F11 › V no caixa); o valor pela regra do restante (a última unidade leva os centavos) |
 | Venda de origem | atualiza `itens_venda.quantidade_devolvida` e `vendas.devolucao` (`parcial`/`total`); o terminal de origem fica sabendo pela projeção de status (sync 16.3) |
 | Resolução (`trocas.resolucao`) | `vale_troca` (gera `vales` + `movimentos_vale` `emissao`, código `VC` do caixa 0, sync 13.4) ou `dinheiro` (estorno: cancela parcelas em aberto / saída na conta corrente escolhida). `troca_imediata` não existe no ERP (faça uma venda nova). Até a Fase 4 o dinheiro só fica registrado (D115); o código de conferência do vale aparece uma única vez, na emissão (D230) |
-| Cancelamento | `POST /api/vendas/:id/devolucoes/:trocaId/cancelar`, com motivo: `trocas.status = 'cancelada'`, `ESTORNO_DEVOLUCAO_ERP` e o vale cancelado; 409 se o vale já foi utilizado ou tem reserva ativa |
+| Cancelamento | `POST /api/vendas/:id/devolucoes/:trocaId/cancelar`, com motivo: `trocas.status = 'cancelada'`, `ESTORNO_DEVOLUCAO_ERP` e o vale cancelado; 409 se o vale já foi utilizado ou tem reserva ativa; 422 na venda cancelada depois da devolução e na troca do caixa (que não se cancela pelo ERP) |
+| Tela | "Devolver itens" no detalhe da venda finalizada (prévia `GET /api/vendas/:id/devolucoes/previa`, gravação `POST /api/vendas/:id/devolucoes` com o id gerado na tela: a repetição devolve a mesma devolução); a devolução aparece no bloco "Trocas" do detalhe, com o "Cancelar devolução". O vale-troca sai impresso pelo navegador (VALE-TROCA). O documento fiscal da devolução é da fase fiscal |
+
+**Implementado no F3-B59** (README da API › decisão 286, do ERP › decisão 129).
 
 #### 15.4.4 Vales compra / créditos de cliente (Novo)
 

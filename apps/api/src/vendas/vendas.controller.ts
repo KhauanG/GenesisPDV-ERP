@@ -15,11 +15,13 @@ import {
 import {
   alterarComplementosVendaSchema,
   alterarRascunhoVendaSchema,
+  cancelarDevolucaoSchema,
   cancelarVendaSchema,
   cienteAlertaSchema,
   criarRascunhoVendaSchema,
   dec,
   decTexto,
+  devolverVendaSchema,
   EXPORTACAO_VENDAS,
   filtroVendasSchema,
   finalizarVendaSchema,
@@ -31,7 +33,9 @@ import {
   type PaginaVendas,
   type PreviaVendaErp,
   type PreviaCancelamentoVenda,
+  type PreviaDevolucaoVenda,
   type RespostaCancelarVenda,
+  type RespostaDevolverVenda,
   type RespostaFinalizarVenda,
   type TrocaDetalhe,
   type VendaDetalhe,
@@ -53,6 +57,7 @@ import {
   LOCALIZACAO_VENDAS,
   previaCancelamento,
 } from './cancelamento-erp.js';
+import { cancelarDevolucaoPeloErp, devolverVendaPeloErp, previaDevolucao } from './devolucao-erp.js';
 import { finalizarVendaErp } from './finalizar-erp.js';
 import { iso, lojaVisivel, texto } from './consultas.js';
 import { opcoesVendaErp, previaVendaErp } from './formulario-erp.js';
@@ -86,8 +91,9 @@ const verLucro = (s: SessaoErp) => s.permissoes.has('vendas.ver_lucro');
  * `relatorios/comum-vendas.ts`): a marca na lista e no detalhe, o filtro "Baixa interna" e, nos totais, fora da quantidade
  * e dos valores (contada à parte). Desde o F3-B56, o rascunho da venda do ERP (`rascunho-erp.ts`): criar, gravar,
  * excluir e os complementos, o filtro Rascunho e o detalhe com o que o formulário precisa. Desde o F3-B57, o Finalizar
- * (`finalizar-erp.ts`) e o cancelamento da venda do ERP pelo mesmo endpoint do caixa. A devolução é de um bloco seguinte
- * da Fase 3; o documento fiscal, da fase fiscal.
+ * (`finalizar-erp.ts`) e o cancelamento da venda do ERP pelo mesmo endpoint do caixa. Desde o F3-B59, a devolução
+ * feita no ERP (`devolucao-erp.ts`): a prévia do modal, a gravação e o cancelamento dela. O documento fiscal é da fase
+ * fiscal.
  */
 @Controller('vendas')
 export class VendasController {
@@ -585,6 +591,77 @@ export class VendasController {
         { travaVersao: true },
       );
     return { ...(await this.detalhar(vendaId, sessao)), valeEmitido };
+  }
+
+  /** O que o modal "Devolver itens" mostra antes de gravar (F3-B59): o bloqueio, os avisos, os itens e as resoluções. */
+  @Permissao('vendas.cancelar')
+  @Get(':id/devolucoes/previa')
+  async previaDevolucao(@Param('id') id: string, @Sessao() sessao: SessaoErp): Promise<PreviaDevolucaoVenda> {
+    const vendaId = validar(z.uuid(), id);
+    return this.s.tenancy.cx().consulta((db) => previaDevolucao(db, sessao, vendaId));
+  }
+
+  /**
+   * Grava a devolução feita no ERP (ERP 15.4.3; F3-B59; D244, D245): a 7300001 primeiro (`travaVersao`) e depois a linha
+   * da venda, como o cancelamento. Devolve o detalhe atualizado (por isso também `vendas.ver`, como o cancelamento), a
+   * devolução e o vale-troca emitido, com os 4 dígitos só nesta resposta (D230).
+   */
+  @Permissao('vendas.ver', 'vendas.cancelar')
+  @Post(':id/devolucoes')
+  @HttpCode(200)
+  async devolver(
+    @Param('id') id: string,
+    @Body() corpo: unknown,
+    @Sessao() sessao: SessaoErp,
+    @Req() req: RequisicaoGenesis,
+  ): Promise<RespostaDevolverVenda> {
+    const vendaId = validar(z.uuid(), id);
+    const dados = validar(devolverVendaSchema, corpo ?? {});
+    const { devolucao, valeEmitido } = await this.s.tenancy
+      .cx()
+      .transacao(
+        (tx) =>
+          devolverVendaPeloErp(
+            tx,
+            { auditoria: this.s.auditoria, origem: origemDaRequisicao(req) },
+            sessao,
+            vendaId,
+            dados,
+          ),
+        { travaVersao: true },
+      );
+    return { ...(await this.detalhar(vendaId, sessao)), devolucaoGravada: devolucao, valeEmitido };
+  }
+
+  /** Cancela a devolução feita no ERP (F3-B59): o estorno, a quantidade e a situação da venda, o vale cancelado. */
+  @Permissao('vendas.ver', 'vendas.cancelar')
+  @Post(':id/devolucoes/:trocaId/cancelar')
+  @HttpCode(200)
+  async cancelarDevolucao(
+    @Param('id') id: string,
+    @Param('trocaId') trocaIdBruto: string,
+    @Body() corpo: unknown,
+    @Sessao() sessao: SessaoErp,
+    @Req() req: RequisicaoGenesis,
+  ): Promise<VendaDetalhe> {
+    const vendaId = validar(z.uuid(), id);
+    const trocaId = validar(z.uuid(), trocaIdBruto);
+    const dados = validar(cancelarDevolucaoSchema, corpo ?? {});
+    await this.s.tenancy
+      .cx()
+      .transacao(
+        (tx) =>
+          cancelarDevolucaoPeloErp(
+            tx,
+            { auditoria: this.s.auditoria, origem: origemDaRequisicao(req) },
+            sessao,
+            vendaId,
+            trocaId,
+            dados,
+          ),
+        { travaVersao: true },
+      );
+    return this.detalhar(vendaId, sessao);
   }
 
   /** A troca (F3-B50): o link da Auditoria e do bloco "Trocas"; a loja permitida é a da troca. */

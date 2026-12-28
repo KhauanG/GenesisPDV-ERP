@@ -2451,6 +2451,48 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     Dinheiro no Financeiro, Finalizar, os complementos depois de finalizada, o saldo baixado e o Caixa "ERP" na
     listagem).
 
+129. **A devolução feita no ERP** (Fase 3, F3-B59; ERP 15.4.3; D230, D244, D245; F3-Q45 (A), D115; README da API ›
+    decisão 286).
+    - **"Devolver itens"** no cabeçalho do detalhe da venda (`DetalheVenda`) finalizada que não é baixa interna nem está
+      toda devolvida, com `vendas.cancelar` e `vendas.ver` (D244); vale para a venda do caixa, a do ERP e a de
+      integração. Abre o `ModalDevolverVenda` (`paginas/vendas/DevolverVenda.tsx`), que lê a prévia
+      (`GET /vendas/:id/devolucoes/previa`) a cada abertura: com bloqueio, só a mensagem (a sessão aberta diz "faça a
+      troca no caixa"); senão, a tabela com o vendido, o já devolvido, a quantidade a devolver (com vírgula, até o
+      devolvível, e o "Tudo", que preenche sem o ponto de milhar: "1200", nunca o "1.200" ambíguo que o próprio campo
+      recusa, decisão 109), o destino (Estoque ou Avaria) e o valor da linha pela regra do restante do shared
+      (`valorDevolvidoDoItem`, a mesma da API e do caixa), o total, o motivo (15 a 255) e a resolução. O combo pela
+      metade, com `pdv.troca_kit_parcial` desligada, mostra o aviso e trava o botão (`gruposDeKitIncompletos`, a regra
+      da API); a linha "só o valor" (Produzido, serviço) diz que não há estoque a devolver.
+    - **A resolução:** "Vale-troca" só quando a prévia o oferece (a v3 anunciada, D230), com o aviso do valor, da
+      validade e do nome; o cliente do vale (`SeletorPessoa`) quando a venda não tem cliente e o total passa de
+      `pdv.vale_exige_cliente_acima`. "Dinheiro" diz que até o financeiro (Fase 4) só fica registrado (F3-Q45 (A)).
+      Os avisos do caixa de origem que pedem confirmação mostram o "Estou ciente".
+    - **O id da devolução** nasce ao abrir o modal (`novoUuid`) e só muda com a recusa da API (4xx: nada foi gravado)
+      ou ao fechar. Sem resposta (`ErroRequisicao` com status 0, a rede caída) ou com 5xx (o 502/504 do proxy, a
+      leitura do detalhe depois do commit) o id fica: a devolução pode estar gravada, e o mesmo pedido de novo devolve a
+      gravada (decisão 286 da API) em vez de devolver e emitir o vale outra vez. O 409 (e o 422 sem campo) relê a prévia
+      e o detalhe atrás do modal. A repetição que volta com `jaExistia` e vale-troca não traz os 4 dígitos: o modal
+      fica aberto com o aviso de que a devolução já tinha sido gravada e de que, se o vale não foi impresso, a saída é
+      cancelar a devolução no bloco Trocas e refazê-la; com dinheiro, a notificação diz "já estava gravada".
+    - **O vale emitido** aparece no próprio modal com o `ValeEmitido` do cancelamento (agora exportado, com o texto do
+      que fazer se a impressão falhar por parâmetro): os 4 dígitos uma única vez e o Imprimir, que sai com o título
+      **VALE-TROCA** (o `imprimirVale` escolhe o título pelo `tipo` do vale; o do cancelamento continua VALE-COMPRA). O
+      vale e os dígitos ficam só no estado do modal; o cache da venda recebe o detalhe sem eles. Com o vale na tela, o
+      modal **não fecha por Esc, clique fora nem X** (`closeOnEscape`/`closeOnClickOutside`/`withCloseButton`
+      desligados), só pelo "Fechar". A impressão fica no botão "Imprimir vale" e não abre sozinha na hora (o plano pedia
+      "a impressão aberta na hora"): o `window.open` depois do `await` da gravação sai do gesto do usuário e o navegador
+      o bloqueia como pop-up; o clique no botão é o gesto que o libera.
+    - **"Cancelar devolução"** no `CartaoTroca` (o bloco Trocas do detalhe e a página da troca) da devolução do ERP ainda
+      registrada, com `vendas.cancelar` e `vendas.ver`; a troca do caixa não tem o botão. O `ModalCancelarDevolucao`
+      pede o motivo (15 a 255), explica que a mercadoria sai de novo e o vale é cancelado se ainda não foi usado, e as
+      recusas da API (vale usado ou reservado, venda cancelada depois) aparecem nele. Na resposta, o detalhe da venda
+      entra no cache e a troca é relida.
+    Testes: `Vendas.test.tsx` (sem `vendas.cancelar` sem o botão; a sessão aberta com o bloqueio; a quantidade acima do
+    devolvível, o total, o vale-troca com os 4 dígitos uma vez, o Esc que não fecha e o corpo do POST; o combo pela
+    metade travando sozinho e o "Estou ciente"; o "Tudo" de 1.200 gravando 1200; o cliente do vale acima do limite; a
+    409 trocando o id, a rede caída e o 504 mantendo-o e a repetição `jaExistia` com o aviso do vale sem os dígitos), `Trocas.test.tsx` (a troca do caixa e a devolução sem `vendas.cancelar` sem o botão; o
+    cancelamento com o motivo e o POST na rota da venda) e `ImprimirVale.test.tsx` (o título VALE-TROCA e VALE-COMPRA).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

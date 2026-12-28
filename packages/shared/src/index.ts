@@ -11,6 +11,7 @@ export * from './configuracoes.js';
 export * from './cracha.js';
 export * from './dashboard.js';
 export * from './decimal.js';
+export * from './devolucao-erp.js';
 export * from './enums.js';
 export * from './erros.js';
 export * from './estoque.js';

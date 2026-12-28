@@ -4093,11 +4093,12 @@ trazidos, cobrados e emprestados **numa venda** não usam esta tabela: vão no b
 - Imutável depois de gravada (migração 0029): só mudam `venda_nova_id` (de nulo para a venda; desde a 0034, também
   de uma venda **cancelada** para outra, a do "Cancelar e refazer", nunca de volta a nulo; README da API › decisão
   269), `status` (`registrada` → `cancelada`, terminal) e as colunas de cancelamento; exclusão física proibida.
-  Devolução do ERP: estoque `DEVOLUCAO_ERP` (+) ao `itens_venda.custo_unitario` do item de origem (a `TROCA_PDV`
-  entra no lote e ao custo de cada movimento `VENDA_PDV` do item, sem o custo dos complementos e da ficha, decisão
-  269; o F3-B50 decide se a devolução do ERP segue a mesma regra ou registra a diferença); cancelamento
-  (`status = 'cancelada'`) gera `ESTORNO_DEVOLUCAO_ERP` e é bloqueado se o vale gerado já foi utilizado ou tem
-  reserva ativa.
+  Devolução do ERP: estoque `DEVOLUCAO_ERP` (+) com a **mesma regra da `TROCA_PDV`** (decidido no F3-B59, README da
+  API › decisão 286): no lote e ao custo de cada saída da venda (`VENDA_PDV`, `VENDA_ERP`, `VENDA_INTEGRACAO` ou a
+  `BAIXA_INTERNA` do produto) do item, sem o custo dos complementos e da ficha (decisão 269), e não ao
+  `itens_venda.custo_unitario`; cancelamento (`status = 'cancelada'`) gera `ESTORNO_DEVOLUCAO_ERP` e é bloqueado se o
+  vale gerado já foi utilizado (uma utilização não estornada, mesmo com o vale cancelado depois) ou tem reserva ativa
+  (e se a venda foi cancelada depois da devolução).
 
 `itens_troca`: CP, `troca_id uuid not null`, `sequencia integer not null`, `item_venda_origem_id uuid null → itens_venda`,
 `produto_id uuid not null`, `variacao_id uuid null`, `lote_id uuid null`, `quantidade numeric(15,3) not null`,

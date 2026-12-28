@@ -1,8 +1,21 @@
 import { ROTULOS_DESTINO_ITEM_TROCA, ROTULOS_RESOLUCAO_TROCA, type TrocaDetalhe } from '@genesis/shared';
-import { Alert, Anchor, Badge, Group, Paper, Skeleton, Stack, Table, Text, Title } from '@mantine/core';
+import {
+  Alert,
+  Anchor,
+  Badge,
+  Button,
+  Group,
+  Paper,
+  Skeleton,
+  Stack,
+  Table,
+  Text,
+  Title,
+} from '@mantine/core';
 import { useDocumentTitle } from '@mantine/hooks';
-import { IconArrowLeft } from '@tabler/icons-react';
+import { IconArrowLeft, IconBan } from '@tabler/icons-react';
 import { useQuery, type QueryKey } from '@tanstack/react-query';
+import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { segmento } from '../../api/caminho';
 import { apiErp } from '../../api/clientes';
@@ -11,6 +24,7 @@ import { Historico } from '../../componentes/FormularioEntidade';
 import { formatarDecimal } from '../../componentes/grade/decimal';
 import { formatarDataHora } from '../../util/formato';
 import { ListaAlertasVendas } from './AlertasVendas';
+import { ModalCancelarDevolucao } from './DevolverVenda';
 import { reais } from './comum';
 
 const qtd = (v: string) => formatarDecimal(Number(v), 3);
@@ -19,6 +33,8 @@ const qtd = (v: string) => formatarDecimal(Number(v), 3);
  * Uma troca ou devolução (MD 3.13.1; F3-B50; README do ERP › decisão 121): o cabeçalho (caixa, operador, quem
  * autorizou, resolução, o vale e a venda nova da troca imediata), os itens com o destino (estoque ou avaria) e os
  * alertas da troca (avisos, D231) com o "Ciente". Usado no bloco "Trocas" do detalhe da venda e na página da troca.
+ * Desde o F3-B59, a devolução feita no ERP ainda registrada tem o "Cancelar devolução" (`vendas.cancelar` e
+ * `vendas.ver`); a troca do caixa não se cancela pelo ERP.
  */
 export function CartaoTroca({
   troca: t,
@@ -31,6 +47,13 @@ export function CartaoTroca({
   invalidar: QueryKey[];
 }) {
   const pode = usePode();
+  const [cancelando, setCancelando] = useState(false);
+  const cancelavel =
+    t.origem === 'erp' &&
+    t.status === 'registrada' &&
+    !!t.vendaOrigemId &&
+    pode('vendas.cancelar') &&
+    pode('vendas.ver');
   const linkVenda = (id: string | null, numero: string | null) =>
     id && id !== vendaAtualId ? (
       <Anchor component={Link} to={`/vendas/${id}`} size="sm">
@@ -55,7 +78,22 @@ export function CartaoTroca({
           <Text size="sm" c="dimmed">
             {formatarDataHora(t.ocorridaEm)} · {t.lojaNome}
           </Text>
+          {cancelavel && (
+            <Button
+              size="compact-sm"
+              color="red"
+              variant="subtle"
+              ml="auto"
+              leftSection={<IconBan size={14} />}
+              onClick={() => setCancelando(true)}
+            >
+              Cancelar devolução
+            </Button>
+          )}
         </Group>
+        {cancelavel && (
+          <ModalCancelarDevolucao troca={t} aberto={cancelando} aoFechar={() => setCancelando(false)} />
+        )}
         <Text size="sm">
           {ROTULOS_RESOLUCAO_TROCA[t.resolucao] ?? t.resolucao}: <b>{reais(t.valorTotal)}</b>
           {t.valeId && (

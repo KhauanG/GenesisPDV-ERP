@@ -1,5 +1,6 @@
 import type { TrocaDetalhe } from '@genesis/shared';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { renderizarComSessao, rotasSessao, simularApi } from '../../teste/utilidades';
 import { DetalheTroca } from './Trocas';
@@ -68,7 +69,9 @@ const DETALHE: TrocaDetalhe = {
 };
 
 function api(permissoes: string[], troca: TrocaDetalhe | null = DETALHE) {
-  return simularApi(...rotasSessao({ permissoes, lojas: LOJAS, todasLojas: true }), ({ url }) => {
+  return simularApi(...rotasSessao({ permissoes, lojas: LOJAS, todasLojas: true }), ({ url, metodo }) => {
+    if (url.pathname === `/api/vendas/vd1/devolucoes/${TROCA}/cancelar` && metodo === 'POST')
+      return { corpo: { id: 'vd1' } };
     if (url.pathname === `/api/vendas/trocas/${TROCA}`)
       return troca
         ? { corpo: troca }
@@ -107,5 +110,48 @@ describe('DetalheTroca (F3-B50)', () => {
     api(['vendas.ver'], null);
     renderizarComSessao(<DetalheTroca />, `/vendas/trocas/${TROCA}`, 'vendas/trocas/:id');
     expect(await screen.findByText('Troca não encontrada.')).toBeInTheDocument();
+  }, 30_000);
+});
+
+describe('Cancelar a devolução feita no ERP (F3-B59)', () => {
+  const DO_ERP: TrocaDetalhe = {
+    ...DETALHE,
+    origem: 'erp',
+    numeroCaixa: 0,
+    autorizadoPorNome: null,
+    alertas: [],
+  };
+
+  it('a troca do caixa e a devolução sem vendas.cancelar não têm o botão', async () => {
+    api(['vendas.ver', 'vendas.cancelar']);
+    const { unmount } = renderizarComSessao(<DetalheTroca />, `/vendas/trocas/${TROCA}`, 'vendas/trocas/:id');
+    expect(await screen.findByRole('heading', { name: 'Troca 7' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cancelar devolução' })).not.toBeInTheDocument();
+    unmount();
+    api(['vendas.ver'], DO_ERP);
+    renderizarComSessao(<DetalheTroca />, `/vendas/trocas/${TROCA}`, 'vendas/trocas/:id');
+    expect(await screen.findByRole('heading', { name: 'Troca 7' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cancelar devolução' })).not.toBeInTheDocument();
+  }, 30_000);
+
+  it('a devolução do ERP registrada: o motivo de 15 a 255 e o POST na rota da venda', async () => {
+    const u = userEvent.setup();
+    const { chamadas } = api(['vendas.ver', 'vendas.cancelar'], DO_ERP);
+    renderizarComSessao(<DetalheTroca />, `/vendas/trocas/${TROCA}`, 'vendas/trocas/:id');
+    await u.click(await screen.findByRole('button', { name: 'Cancelar devolução' }));
+    const modal = await screen.findByRole('dialog', { name: 'Cancelar a devolução 7' });
+    expect(modal).toHaveTextContent('o vale da devolução é cancelado');
+    const confirmar = within(modal).getByRole('button', { name: 'Cancelar devolução' });
+    await u.type(within(modal).getByRole('textbox', { name: /Motivo do cancelamento/ }), 'curto');
+    expect(confirmar).toBeDisabled();
+    await u.type(
+      within(modal).getByRole('textbox', { name: /Motivo do cancelamento/ }),
+      ' demais: lançada errada',
+    );
+    await u.click(confirmar);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    const post = chamadas.find((c) => c.url.pathname.endsWith('/cancelar'))!;
+    expect(post.url.pathname).toBe(`/api/vendas/vd1/devolucoes/${TROCA}/cancelar`);
+    expect(post.corpo).toEqual({ motivo: 'curto demais: lançada errada' });
   }, 30_000);
 });

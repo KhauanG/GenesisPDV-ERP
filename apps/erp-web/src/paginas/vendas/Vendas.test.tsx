@@ -1,6 +1,8 @@
 import type {
   PaginaVendas,
   PreviaCancelamentoVenda,
+  PreviaDevolucaoVenda,
+  RespostaDevolverVenda,
   RespostaCancelarVenda,
   SessaoCaixaDetalhe,
   VendaDetalhe,
@@ -1407,5 +1409,372 @@ describe('Dashboard com loja de treino (O10)', () => {
         '/vendas?dataInicial=2026-10-01&dataFinal=2026-10-31&situacao=finalizada&treino=incluir&lojaId=',
       ),
     );
+  }, 30_000);
+});
+
+/** A prévia da devolução no ERP (F3-B59): os 16 de R$ 80,00 devolvíveis, o vale-troca e o dinheiro. */
+const PREVIA_DEVOLUCAO: PreviaDevolucaoVenda = {
+  podeDevolver: true,
+  bloqueio: null,
+  avisos: [],
+  itens: [
+    {
+      itemVendaId: 'i1',
+      sequencia: 1,
+      produtoId: 'p1',
+      produtoCodigo: 7,
+      descricao: 'CERV BRAHMA LT 350ML',
+      unidade: 'UN',
+      quantidade: '16.000',
+      quantidadeDevolvida: '0.000',
+      devolvivel: '16.000',
+      valorLiquido: '80.00',
+      kitGrupoId: null,
+      kitDescricao: null,
+      soValor: false,
+    },
+  ],
+  kitParcial: false,
+  resolucoes: ['vale_troca', 'dinheiro'],
+  vale: {
+    validadeDias: 90,
+    exigeClienteAcima: '0.00',
+    exigeConferencia: true,
+    clienteId: null,
+    clienteNome: null,
+  },
+};
+
+/** O POST da devolução: a resposta de cada chamada, na ordem (a que lança simula a rede caída). */
+type RespostaPost = (n: number) => { status?: number; corpo?: unknown } | undefined;
+
+function apiDaDevolucao(
+  permissoes: string[],
+  previa: PreviaDevolucaoVenda = PREVIA_DEVOLUCAO,
+  post?: RespostaPost,
+) {
+  let posts = 0;
+  return simularApi(...rotasSessao({ permissoes, lojas: LOJAS, todasLojas: true }), ({ url, metodo }) => {
+    if (url.pathname === `/api/vendas/${VENDA}/devolucoes/previa`) return { corpo: previa };
+    if (url.pathname === '/api/pessoas')
+      return {
+        corpo: {
+          itens: [
+            {
+              id: 'cli1',
+              codigo: 12,
+              tipo: 'PF',
+              nome: 'CLIENTE DO VALE',
+              apelido: null,
+              cpfCnpj: null,
+              ativa: true,
+            },
+          ],
+          total: 1,
+          pagina: 1,
+          tamanho: 20,
+        },
+      };
+    if (url.pathname === `/api/vendas/${VENDA}/devolucoes` && metodo === 'POST' && post) return post(++posts);
+    if (url.pathname === `/api/vendas/${VENDA}/devolucoes` && metodo === 'POST')
+      return {
+        corpo: {
+          ...FINALIZADA,
+          devolucao: 'parcial',
+          devolucaoGravada: {
+            trocaId: 't1',
+            codigo: 12,
+            valorTotal: '15.00',
+            resolucao: 'vale_troca',
+            jaExistia: false,
+          },
+          valeEmitido: {
+            id: 'vale1',
+            codigo: 'VC010000000004',
+            tipo: 'vale_troca',
+            valor: '15.00',
+            validade: '2027-03-28',
+            conferencia: '3907',
+            lojaNome: 'Loja 1 - Centro',
+            pessoaNome: null,
+            emitidoEm: '2026-12-28T15:00:00.000Z',
+            fraseBloqueio: null,
+            rodape: null,
+          },
+        } satisfies RespostaDevolverVenda,
+      };
+    if (url.pathname === `/api/vendas/${VENDA}`) return { corpo: FINALIZADA };
+    return undefined;
+  });
+}
+
+describe('Devolver itens pelo ERP (F3-B59; D230, D245)', () => {
+  it('sem vendas.cancelar não há o botão; a sessão aberta mostra o bloqueio da prévia', async () => {
+    apiDaDevolucao(['vendas.ver']);
+    const { unmount } = renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    expect(await screen.findByRole('heading', { name: 'Venda L01-C01-000002' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Devolver itens' })).not.toBeInTheDocument();
+    unmount();
+
+    const u = userEvent.setup();
+    apiDaDevolucao(['vendas.ver', 'vendas.cancelar'], {
+      ...PREVIA_DEVOLUCAO,
+      podeDevolver: false,
+      bloqueio: {
+        codigo: 'sessao_aberta',
+        mensagem: 'A sessão do caixa ainda está aberta: faça a troca no caixa.',
+      },
+    });
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    await u.click(await screen.findByRole('button', { name: 'Devolver itens' }));
+    const modal = await screen.findByRole('dialog', { name: 'Devolver itens da venda L01-C01-000002' });
+    expect(await within(modal).findByText(/faça a troca no caixa/)).toBeInTheDocument();
+  }, 30_000);
+
+  it('a quantidade acima do devolvível trava; grava com o vale-troca e mostra os 4 dígitos uma vez', async () => {
+    const u = userEvent.setup();
+    const { chamadas } = apiDaDevolucao(['vendas.ver', 'vendas.cancelar']);
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    await u.click(await screen.findByRole('button', { name: 'Devolver itens' }));
+    const modal = await screen.findByRole('dialog', { name: 'Devolver itens da venda L01-C01-000002' });
+    const quantidade = await within(modal).findByRole('textbox', { name: /Quantidade a devolver/ });
+    await u.type(quantidade, '17');
+    expect(within(modal).getByText('Até 16')).toBeInTheDocument();
+    await u.clear(quantidade);
+    await u.type(quantidade, '3');
+    expect(within(modal).getByTestId('total-devolucao')).toHaveTextContent('R$ 15,00');
+    await u.type(
+      within(modal).getByRole('textbox', { name: /Motivo da devolução/ }),
+      'Cliente devolveu na loja',
+    );
+    const confirmar = within(modal).getByRole('button', { name: /^Devolver R\$/ });
+    expect(confirmar).toBeDisabled();
+    await u.click(within(modal).getByRole('radio', { name: 'Vale-troca' }));
+    expect(within(modal).getByTestId('vale-a-emitir')).toHaveTextContent('vale-troca de R$ 15,00');
+    expect(confirmar).toBeEnabled();
+    await u.click(confirmar);
+    expect(await within(modal).findByTestId('conferencia-vale')).toHaveTextContent('3907');
+    expect(within(modal).getByText(/Imprima agora: este código não aparece de novo/)).toBeInTheDocument();
+    expect(within(modal).getByText(/Vale-troca de/)).toBeInTheDocument();
+    // Com o vale na tela, o Esc não fecha (os dígitos se perderiam); só o "Fechar".
+    await u.keyboard('{Escape}');
+    expect(
+      screen.getByRole('dialog', { name: 'Devolver itens da venda L01-C01-000002' }),
+    ).toBeInTheDocument();
+    expect(within(modal).getByTestId('conferencia-vale')).toHaveTextContent('3907');
+    const post = chamadas.find((c) => c.url.pathname.endsWith('/devolucoes') && c.metodo === 'POST')!;
+    expect(post.corpo).toEqual({
+      id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      motivo: 'Cliente devolveu na loja',
+      resolucao: 'vale_troca',
+      itens: [{ itemVendaId: 'i1', quantidade: '3', destino: 'estoque' }],
+      confirmarAvisos: false,
+      clienteValeId: null,
+    });
+    await u.click(within(modal).getByRole('button', { name: 'Fechar' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  }, 30_000);
+
+  it('o combo pela metade avisa e não grava; o aviso do caixa pede o "Estou ciente"', async () => {
+    const u = userEvent.setup();
+    const combo = { kitGrupoId: 'g1', kitDescricao: 'COMBO WHISKY' };
+    apiDaDevolucao(['vendas.ver', 'vendas.cancelar'], {
+      ...PREVIA_DEVOLUCAO,
+      avisos: [
+        {
+          codigo: 'versao_sem_status',
+          mensagem: 'O caixa 01 está numa versão que não lê a devolução feita no ERP.',
+          exigeConfirmacao: true,
+        },
+      ],
+      itens: [
+        {
+          ...PREVIA_DEVOLUCAO.itens[0]!,
+          ...combo,
+          quantidade: '1.000',
+          devolvivel: '1.000',
+          valorLiquido: '90.00',
+        },
+        {
+          ...PREVIA_DEVOLUCAO.itens[0]!,
+          ...combo,
+          itemVendaId: 'i2',
+          sequencia: 2,
+          descricao: 'GELO',
+          quantidade: '2.000',
+          devolvivel: '2.000',
+          valorLiquido: '10.00',
+        },
+      ],
+    });
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    await u.click(await screen.findByRole('button', { name: 'Devolver itens' }));
+    const modal = await screen.findByRole('dialog', { name: 'Devolver itens da venda L01-C01-000002' });
+    await u.type(
+      await within(modal).findByRole('textbox', { name: /Motivo da devolução/ }),
+      'Cliente devolveu na loja',
+    );
+    await u.click(within(modal).getByRole('radio', { name: /Dinheiro/ }));
+    const confirmar = within(modal).getByRole('button', { name: /^Devolver R\$/ });
+    // Sem o "Estou ciente", travado.
+    await u.click(within(modal).getByRole('button', { name: 'Devolver tudo de GELO' }));
+    expect(confirmar).toBeDisabled();
+    await u.click(within(modal).getByRole('checkbox', { name: /Estou ciente/ }));
+    // Motivo, resolução e ciente prontos: só o combo pela metade trava.
+    expect(within(modal).getByTestId('combo-incompleto')).toBeInTheDocument();
+    expect(confirmar).toBeDisabled();
+    await u.click(within(modal).getByRole('button', { name: 'Devolver tudo de CERV BRAHMA LT 350ML' }));
+    expect(within(modal).queryByTestId('combo-incompleto')).not.toBeInTheDocument();
+    expect(confirmar).toBeEnabled();
+  }, 30_000);
+
+  it('o "Tudo" de 1.200 unidades preenche sem o ponto de milhar e grava 1200', async () => {
+    const u = userEvent.setup();
+    const { chamadas } = apiDaDevolucao(
+      ['vendas.ver', 'vendas.cancelar'],
+      {
+        ...PREVIA_DEVOLUCAO,
+        itens: [
+          {
+            ...PREVIA_DEVOLUCAO.itens[0]!,
+            quantidade: '1200.000',
+            devolvivel: '1200.000',
+            valorLiquido: '6000.00',
+          },
+        ],
+      },
+      () => ({
+        corpo: {
+          ...FINALIZADA,
+          devolucao: 'total',
+          devolucaoGravada: {
+            trocaId: 't1',
+            codigo: 13,
+            valorTotal: '6000.00',
+            resolucao: 'dinheiro',
+            jaExistia: false,
+          },
+          valeEmitido: null,
+        } satisfies RespostaDevolverVenda,
+      }),
+    );
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    await u.click(await screen.findByRole('button', { name: 'Devolver itens' }));
+    const modal = await screen.findByRole('dialog', { name: 'Devolver itens da venda L01-C01-000002' });
+    await u.click(
+      await within(modal).findByRole('button', { name: 'Devolver tudo de CERV BRAHMA LT 350ML' }),
+    );
+    expect(within(modal).getByRole('textbox', { name: /Quantidade a devolver/ })).toHaveValue('1200');
+    expect(within(modal).queryByText(/^Até /)).not.toBeInTheDocument();
+    expect(within(modal).getByTestId('total-devolucao')).toHaveTextContent('R$ 6.000,00');
+    await u.type(
+      within(modal).getByRole('textbox', { name: /Motivo da devolução/ }),
+      'Cliente devolveu o pedido inteiro',
+    );
+    await u.click(within(modal).getByRole('radio', { name: /Dinheiro/ }));
+    const confirmar = within(modal).getByRole('button', { name: /^Devolver R\$/ });
+    expect(confirmar).toBeEnabled();
+    await u.click(confirmar);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    const post = chamadas.find((c) => c.url.pathname.endsWith('/devolucoes') && c.metodo === 'POST')!;
+    expect(post.corpo).toMatchObject({
+      itens: [{ itemVendaId: 'i1', quantidade: '1200', destino: 'estoque' }],
+    });
+  }, 30_000);
+
+  it('o vale acima de pdv.vale_exige_cliente_acima pede o cliente do vale; abaixo, não', async () => {
+    const u = userEvent.setup();
+    const { chamadas } = apiDaDevolucao(['vendas.ver', 'vendas.cancelar', 'pessoas.ver'], {
+      ...PREVIA_DEVOLUCAO,
+      vale: { ...PREVIA_DEVOLUCAO.vale!, exigeClienteAcima: '50.00' },
+    });
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    await u.click(await screen.findByRole('button', { name: 'Devolver itens' }));
+    const modal = await screen.findByRole('dialog', { name: 'Devolver itens da venda L01-C01-000002' });
+    const quantidade = await within(modal).findByRole('textbox', { name: /Quantidade a devolver/ });
+    await u.type(quantidade, '3');
+    await u.type(
+      within(modal).getByRole('textbox', { name: /Motivo da devolução/ }),
+      'Cliente devolveu na loja',
+    );
+    await u.click(within(modal).getByRole('radio', { name: 'Vale-troca' }));
+    const confirmar = within(modal).getByRole('button', { name: /^Devolver R\$/ });
+    // R$ 15,00 não passa de R$ 50,00: sem o cliente do vale.
+    expect(within(modal).queryByRole('combobox', { name: /Cliente do vale/ })).not.toBeInTheDocument();
+    expect(confirmar).toBeEnabled();
+    // R$ 80,00 passa: o cliente do vale é obrigatório.
+    await u.clear(quantidade);
+    await u.type(quantidade, '16');
+    expect(confirmar).toBeDisabled();
+    await u.type(within(modal).getByRole('combobox', { name: /Cliente do vale/ }), 'CLI');
+    await u.click(await screen.findByRole('option', { name: /CLIENTE DO VALE/, hidden: true }));
+    expect(confirmar).toBeEnabled();
+    await u.click(confirmar);
+    await within(modal).findByTestId('vale-emitido');
+    const post = chamadas.find((c) => c.url.pathname.endsWith('/devolucoes') && c.metodo === 'POST')!;
+    expect(post.corpo).toMatchObject({ resolucao: 'vale_troca', clienteValeId: 'cli1' });
+  }, 30_000);
+
+  it('a recusa troca o id; a rede caída e o 504 mantêm; a repetição já gravada com vale avisa e não fecha', async () => {
+    const u = userEvent.setup();
+    const { chamadas } = apiDaDevolucao(['vendas.ver', 'vendas.cancelar'], PREVIA_DEVOLUCAO, (n) => {
+      if (n === 1)
+        return { status: 409, corpo: { codigo: 'CONFLITO', mensagem: 'A situação da venda mudou.' } };
+      if (n === 2) throw new TypeError('Failed to fetch');
+      if (n === 3) return { status: 504, corpo: { codigo: 'ERRO', mensagem: 'Gateway Timeout' } };
+      return {
+        corpo: {
+          ...FINALIZADA,
+          devolucao: 'parcial',
+          devolucaoGravada: {
+            trocaId: 't1',
+            codigo: 12,
+            valorTotal: '15.00',
+            resolucao: 'vale_troca',
+            jaExistia: true,
+          },
+          valeEmitido: null,
+        } satisfies RespostaDevolverVenda,
+      };
+    });
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    await u.click(await screen.findByRole('button', { name: 'Devolver itens' }));
+    const modal = await screen.findByRole('dialog', { name: 'Devolver itens da venda L01-C01-000002' });
+    await u.type(await within(modal).findByRole('textbox', { name: /Quantidade a devolver/ }), '3');
+    await u.type(
+      within(modal).getByRole('textbox', { name: /Motivo da devolução/ }),
+      'Cliente devolveu na loja',
+    );
+    await u.click(within(modal).getByRole('radio', { name: 'Vale-troca' }));
+    const confirmar = within(modal).getByRole('button', { name: /^Devolver R\$/ });
+    const ids = () =>
+      chamadas
+        .filter((c) => c.url.pathname.endsWith('/devolucoes') && c.metodo === 'POST')
+        .map((c) => (c.corpo as { id: string }).id);
+    await u.click(confirmar);
+    expect(await within(modal).findByText('A situação da venda mudou.')).toBeInTheDocument();
+    await waitFor(() => expect(confirmar).toBeEnabled());
+    await u.click(confirmar);
+    await waitFor(() => expect(ids()).toHaveLength(2));
+    await waitFor(() => expect(confirmar).toBeEnabled());
+    await u.click(confirmar);
+    await waitFor(() => expect(ids()).toHaveLength(3));
+    await waitFor(() => expect(confirmar).toBeEnabled());
+    await u.click(confirmar);
+    // A 409 trocou o id; depois da rede caída e do 504, o mesmo id volta à API.
+    const [primeiro, segundo, terceiro, quarto] = ids();
+    expect(segundo).not.toBe(primeiro);
+    expect(terceiro).toBe(segundo);
+    expect(quarto).toBe(segundo);
+    // A repetição achou a devolução gravada: o vale existe, mas sem os 4 dígitos; o modal fica com o aviso.
+    const aviso = await within(modal).findByTestId('vale-sem-digitos');
+    expect(aviso).toHaveTextContent('A devolução 12 já tinha sido gravada');
+    expect(aviso).toHaveTextContent('cancele esta devolução no bloco Trocas');
+    await u.keyboard('{Escape}');
+    expect(
+      screen.getByRole('dialog', { name: 'Devolver itens da venda L01-C01-000002' }),
+    ).toBeInTheDocument();
+    await u.click(within(modal).getByRole('button', { name: 'Fechar' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   }, 30_000);
 });

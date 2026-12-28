@@ -2816,6 +2816,22 @@ mesmos números, porque ainda não há baixa interna. O PR não tem migração, 
   cancelada deixando de abater**, pelo dia da devolução (D221); 403 e loja não permitida; `recalcular-saldos` idêntico.
 - **Pronto:** estoque e caixa corretos na nuvem para a devolução do ERP, e o vale emitido no ERP usado num caixa.
 - **Depende de:** F3-B41, F3-B43, F3-B44, F3-B50, F3-B50A (o abatimento das devoluções nos relatórios), F3-B57.
+- **[Feito (F3-B59)]** README da API › decisão 286, do ERP › decisão 129; ERP 15.4.3; MD 3.13.1; SYNC 15.4; sem migração, sem
+  evento novo, sem mudança no `versoes_schema` (o PDV continua 0.15.0) e sem D nova. Na API, `vendas/devolucao-erp.ts` com a prévia, a
+  gravação e o cancelamento; os bloqueios e avisos comuns com o cancelamento (`bloqueioDaVendaNoErp`/`avisosDaVendaNoErp`, com os textos
+  de cada ação); no shared, o contrato e a regra do restante e do combo inteiro (`devolucao-erp.ts`); a emissão do vale pelo ERP
+  generalizada (`emitirValeNoErp`) e, do handler da troca, `movimentosDevolvidosDosItens` e `anularLotesForaDoEstoque`. No ERP, o modal
+  "Devolver itens" fica no **detalhe** da venda finalizada (a venda finalizada, do caixa ou do ERP, abre no detalhe; o formulário é só do
+  rascunho) e o "Cancelar devolução" no `CartaoTroca`. Escolhas técnicas: o custo e o lote do `DEVOLUCAO_ERP` seguem a regra da troca do
+  caixa (cada saída da venda no lote e ao custo dela) em vez do `itens_venda.custo_unitario`, que soma os complementos e a ficha; os três
+  avisos do caixa pedem o "Estou ciente" na devolução; a venda de integração e a do ERP se devolvem; a devolução não se cancela na venda
+  cancelada depois dela; o caixa que troca depois o mesmo item acima do vendido entra no excedente (D283) com o alerta; a
+  `VENDA_INTEGRACAO` entra nas saídas devolvidas; o vale usado e depois cancelado em Vendas › Vales também barra o cancelamento
+  da devolução. No modal, o id só muda com a recusa (4xx), a repetição já gravada com vale avisa que os dígitos não voltam, e o
+  vale na tela não fecha por Esc nem clique fora; a impressão fica no botão (o navegador bloqueia o `window.open` depois do
+  `await`), em vez de abrir na hora (README do ERP › decisão 129). Testes:
+  `devolucao-erp.test.ts` (integração no PostgreSQL 16 local), `devolucao-erp.spec.ts` (API e shared), `Vendas.test.tsx`,
+  `Trocas.test.tsx` e `ImprimirVale.test.tsx`; o PostgreSQL 18 e a matriz de compatibilidade ficam para a verificação local completa do PR.
 
 ### PR-29 – Orçamentos e a release R5 (PDV 0.16.0)
 

@@ -33,7 +33,7 @@ import {
   Title,
 } from '@mantine/core';
 import { useDocumentTitle } from '@mantine/hooks';
-import { IconAlertTriangle, IconArrowLeft, IconBan } from '@tabler/icons-react';
+import { IconAlertTriangle, IconArrowBackUp, IconArrowLeft, IconBan } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -48,6 +48,7 @@ import { Listagem, type ConfigListagem, type FiltroListagem } from '../../compon
 import { formatarData, formatarDataHora, formatarInteiro } from '../../util/formato';
 import { ListaAlertasVendas } from './AlertasVendas';
 import { ModalCancelarVenda } from './CancelarVenda';
+import { ModalDevolverVenda } from './DevolverVenda';
 import {
   AvisoSemDocumento,
   BotaoImprimirVenda,
@@ -340,7 +341,9 @@ const ROTULOS_ORIGEM_ITEM: Record<string, string> = {
  * caixa pediu). Desde o F3-B58, o rascunho da venda do ERP abre no formulário (`FormularioVenda.tsx`) para quem pode
  * alterá-lo (D244); a venda do ERP finalizada tem a aba Complementos editável (menos o valor do frete, D247), o
  * Imprimir (`impressao_venda`), o Cancelar e o aviso fixo da F3-Q38; os itens mostram o lote, a promoção, a origem do
- * preço, o peso digitado e os complementos. Emitir NF-e é da fase fiscal (3F).
+ * preço, o peso digitado e os complementos. Desde o F3-B59, o "Devolver itens" (`vendas.cancelar` e `vendas.ver`, na
+ * venda finalizada que não é baixa interna) abre a devolução feita no ERP (`DevolverVenda.tsx`); a devolução aparece no
+ * bloco "Trocas", com o "Cancelar devolução". Emitir NF-e é da fase fiscal (3F).
  */
 export function DetalheVenda() {
   const { id, aba } = useParams();
@@ -354,6 +357,7 @@ export function DetalheVenda() {
   });
   const v = r.data;
   const [cancelando, setCancelando] = useState(false);
+  const [devolvendo, setDevolvendo] = useState(false);
   useDocumentTitle(`${v ? `Venda ${v.numeroExibicao}` : 'Venda'} · GenesisPDV`);
   const atual = (ABAS as readonly string[]).includes(aba ?? '') ? aba! : 'dados';
   if (r.isError) return <Alert color="red">{(r.error as Error).message}</Alert>;
@@ -382,6 +386,19 @@ export function DetalheVenda() {
           </Badge>
         )}
         <BotaoImprimirVenda venda={v} ml="auto" />
+        {v.status === 'finalizada' &&
+          !v.baixaInterna &&
+          v.devolucao !== 'total' &&
+          pode('vendas.cancelar') &&
+          pode('vendas.ver') && (
+            <Button
+              variant="light"
+              leftSection={<IconArrowBackUp size={16} />}
+              onClick={() => setDevolvendo(true)}
+            >
+              Devolver itens
+            </Button>
+          )}
         {v.status === 'finalizada' && (v.tipo === 'pdv' || erp) && pode('vendas.cancelar') && (
           <Button
             color="red"
@@ -394,6 +411,7 @@ export function DetalheVenda() {
         )}
       </Group>
       <ModalCancelarVenda venda={v} aberto={cancelando} aoFechar={() => setCancelando(false)} />
+      <ModalDevolverVenda venda={v} aberto={devolvendo} aoFechar={() => setDevolvendo(false)} />
       {erp && <AvisoSemDocumento />}
       {v.status === 'cancelada' && (
         <Alert color="red" icon={<IconAlertTriangle size={18} />} title="Venda cancelada">
