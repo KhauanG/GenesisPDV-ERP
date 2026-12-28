@@ -2760,6 +2760,27 @@ mesmos números, porque ainda não há baixa interna. O PR não tem migração, 
   permissão retirada antes da tarefa recusa; loja não permitida); e2e Playwright fora do CI, rodado localmente.
 - **Pronto:** um usuário sem treino faz uma venda ERP do começo ao fim.
 - **Depende de:** F3-B57, F3-B55.
+- **[Feito (F3-B58)]** README da API › decisão 285, do ERP › decisão 128; ERP 15.4.1 e 15.4.2; sem migração, sem evento
+  novo, sem mudança no protocolo com os caixas, sem a `<Version>` subir, sem D nova. No ERP, `paginas/vendas/FormularioVenda.tsx`
+  (`/vendas/nova` antes de `/vendas/:id/:aba?`, o rascunho de quem pode alterá-lo no mesmo formulário, a grade com Produto,
+  Lote, Qtd, Preço, Desconto, Total e Saldo, as escolhas do combo e dos complementos, as abas, os botões com os modais de
+  confirmação, as recusas do Finalizar e o aviso fixo da F3-Q38), os Complementos editáveis depois de finalizada sem o valor do
+  frete, o detalhe com o lote, os complementos, a promoção e a origem do preço, o Imprimir com o recibo não fiscal quando a
+  loja usa recibo, e a listagem com Nova venda, o filtro "Documento fiscal: Sem documento" e o Exportar (o `Listagem` aceita
+  a exportação em tarefa); as três chaves saem do "sem efeito ainda" (a `VENDA_ERP` saiu de `rotulos.ts`). Na API, `GET
+  /vendas/opcoes-erp` (as formas aceitas, os vendedores e as chaves, para o Vendedor sem `formas_pagamento.ver`), `POST
+  /vendas/previa` (o cálculo da gravação sem gravar, com o cadastro e o aviso do limite), `vendas/listagem.ts` (as
+  condições comuns à tela e ao arquivo) e o provedor `GET /vendas/exportacao` (o acesso conferido de novo na tarefa; custo e
+  lucro só com `vendas.ver_lucro`), o filtro `documentoFiscal` e o `emUso` do padrão do `recibo_venda`. Escolhas técnicas: os
+  totais ao vivo saem do `calcularVenda` do shared sobre as linhas da prévia do servidor (o preço tem uma regra só, a que
+  grava); as parcelas mensais foram para o shared (`parcelasMensaisVenda`, a mesma conta da tela e do servidor); a embalagem
+  não é escolhida na tela. Na revisão do bloco: o Finalizar recusado da venda nova abre o rascunho que criou (sem outro
+  `POST /vendas` nem número gasto); `/vendas/nova` só com `vendas.criar` (D244); o modal "Preço parcelado" com o novo
+  total (ERP 15.4.2); o aviso do limite de desconto antes de gravar; a prévia sem o saldo do estoque da loja fora dos
+  estoques permitidos (decisões 89/149); uma função só para as alternativas do combo (`alternativaOferecida`); a ajuda de
+  `vendas.gera_datas_parcelamento` falando da forma a prazo. Testes: `FormularioVenda.test.tsx` (vitest), `telas-venda-erp.test.ts` (integração no PostgreSQL
+  16 local) e o e2e `e2e/fluxo-venda-erp.spec.ts` (Playwright, rodado localmente: a venda do começo ao fim, verde); o
+  PostgreSQL 18 e a matriz de compatibilidade ficam para a verificação local completa do PR.
 
 #### F3-B59 – Devolução no ERP (ERP 15.4.3)
 - **Tamanho:** G · **Rigor:** completo (estoque, dinheiro)

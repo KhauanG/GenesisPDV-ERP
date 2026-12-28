@@ -136,10 +136,15 @@ export class TemplatesController {
         )
         .orderBy(sql`${templatesDocumentos.lojaId} nulls last`)
         .limit(1);
+      // F3-B58: o recibo não fiscal da venda do ERP só é oferecido com `vendas.usa_recibo` ligada na loja.
+      const emUso =
+        q.tipo !== 'recibo_venda' ||
+        (await lerConfiguracoes(db, ['vendas.usa_recibo'], q.lojaId)).get('vendas.usa_recibo') !== false;
       return {
         template: t ? await detalhe(db, t.id) : null,
         valoresBase: base.valores,
         fuso: base.fuso,
+        emUso,
       };
     });
   }

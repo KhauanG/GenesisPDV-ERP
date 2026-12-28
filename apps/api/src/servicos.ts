@@ -60,6 +60,7 @@ import { PoolsEmpresas } from './tenancy/pools-empresas.js';
 import { SaudeDetalhada } from './saude/saude-detalhada.js';
 import { ResolvedorEmpresas, type ExigenciaSchema } from './tenancy/resolvedor.js';
 import { Tenancy } from './tenancy/tenancy.js';
+import { provedorListagemVendas } from './vendas/listagem.js';
 
 /** O banco da empresa precisa estar ao menos na última migração do journal com que esta versão foi publicada. */
 function exigenciaSchemaEmpresa(): ExigenciaSchema {
@@ -238,6 +239,8 @@ export function criarServicos(config: Configuracao, opcoes: { executadoPor?: str
   // A exportação do catálogo de ida e volta (F2-B40, decisão 186): produtos e clientes, com o acesso do cadastro.
   exportacoes.registrar(provedorCatalogoProdutos());
   exportacoes.registrar(provedorCatalogoClientes());
+  // A listagem de Vendas (F3-B58, decisão 285): os filtros da tela, com o acesso da tela (`vendas.exportar`).
+  exportacoes.registrar(provedorListagemVendas());
   const terminalAuth = new AutenticacaoTerminal(controle, resolvedor);
   const ativacao = new AtivacaoTerminais(controle, resolvedor, tenancy, auditoria, cifra);
   const manutencaoTerminais = new ManutencaoTerminais(controle, resolvedor, tenancy, auditoria, ativacao);

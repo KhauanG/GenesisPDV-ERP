@@ -4286,6 +4286,15 @@ e NF-e (Fase 6). **Fase 3 (PR-28)**: Nova venda, Rascunho, Complementos, Devolu�
 `relatorios.exportar`, com `vendas.ver`; custo e lucro só com `vendas.ver_lucro`). **Fase 3 (F3-B52b, D235)**: a venda paga só
 com `consumo_interno` (baixa interna, 10.2) aparece marcada, com filtro próprio ("Baixa interna": todas, só elas, sem elas), e
 fica fora dos totais (contada à parte no rodapé); no detalhe, a marca e o motivo (implementado; README do ERP › decisão 124).
+**Implementado no F3-B58 (README da API › decisão 285, do ERP › decisão 128):** o botão **Nova venda** (com
+`vendas.criar`, abre `/vendas/nova`); o filtro **Documento fiscal** com "Todos" e "Sem documento" (a venda sem documento em
+transmissão, autorizado, em contingência ou cancelado: a venda do ERP sai assim até a fase fiscal e a nota é emitida à mão
+no Nuvem3, F3-Q38 = D108; as outras opções da tabela chegam com a fase fiscal); o Caixa "ERP" na coluna Loja/Caixa da
+venda do caixa 0; e o **Exportar** (`GET /vendas/exportacao`, CSV ou Excel, na hora ou em segundo plano pela fila de
+tarefas, com os filtros e a ordenação da tela; o acesso conferido de novo quando a tarefa roda; custo e lucro só com
+`vendas.ver_lucro`). No detalhe, os complementos do item, o lote com a validade, a promoção e a origem do preço
+("Preço digitado", "Atacado"...), o frete nos totais, os vencimentos de cada pagamento e a aba Complementos da venda do
+ERP. A coluna Documento fiscal e a chave de acesso continuam com a fase fiscal.
 
 | Filtro | Tipo | Padrão |
 |---|---|---|
@@ -4338,6 +4347,34 @@ estoque com `vendas.valida_estoque`, com a lista do que falta), e o limite de cr
 forma a prazo que chega sem vencimentos ganha as parcelas mensais a partir do dia da venda com
 `vendas.gera_datas_parcelamento` (o servidor só completa o que faltar; os vencimentos editáveis são da tela). O botão e a
 tela são do F3-B58.
+
+**Implementado no F3-B58 (as telas; README do ERP › decisão 128, da API › decisão 285):** `/vendas/nova` (registrada antes
+de `/vendas/:id/:aba?`; exige `vendas.ver` e `vendas.criar`, como o `POST /vendas`: pela D244, criar é só com
+`vendas.criar`, e o `vendas.editar` vale para o rascunho que já existe) abre o formulário vazio, e o rascunho de quem
+pode alterá-lo (D244) reabre no mesmo formulário em `/vendas/:id/:aba`. O aviso fixo "Sem documento fiscal: emita a
+nota no Nuvem3 até a fase fiscal." (F3-Q38) fica no topo, e a aba Documento fiscal diz "Fase 3F". **Dados Gerais**: loja,
+cliente (com os endereços dele), vendedor, tipo de preço, CPF/CNPJ e nome na nota e a grade Produto (com a variação, as
+posições do combo com as alternativas e os complementos), Lote (FEFO ou um lote com a validade e o saldo), Qtd, Preço (o
+do cadastro como dica; editável só no produto que pede preço ou com `vendas.alterar_preco`), Desconto (R$ ou %), Total e
+Saldo (em vermelho quando falta, com "Valida estoque"; vazio quando o estoque da loja está fora dos estoques permitidos do
+usuário, a regra da 8.2.11). O preço e o bruto de cada linha vêm da prévia do servidor (`POST /vendas/previa`, o mesmo
+cálculo da gravação, que também marca a linha repetida com `vendas.permite_produtos_iguais` = Não) e os totais são
+calculados na hora pelo shared, sem esperar a rede. O desconto acima do limite do usuário (`usuarios.limite_desconto_pct`,
+a mesma conta da gravação) aparece como aviso no topo antes de gravar, salvo com `vendas.desconto_acima_limite`.
+**Complementos**: os campos da aba; depois de finalizada, continuam editáveis (`PUT /vendas/:id/complementos`), menos o
+valor do frete (só leitura). **Financeiro**: o aviso do limite de crédito (só aviso, D246), desconto e acréscimo no total,
+o desconto do cliente (pode ser retirado), os totais e a grade de pagamentos só com as formas que a venda do ERP aceita na
+loja (`GET /vendas/opcoes-erp`); a forma a prazo, com `vendas.gera_datas_parcelamento` = Sim, gera os vencimentos mensais
+(a primeira parcela um mês depois, a sobra dos centavos na primeira), editáveis, e "Gerar vencimentos mensais" refaz;
+quando as parcelas de uma forma que permite parcelar põem o preço parcelado nos itens (a prévia marca a linha), o modal
+"Preço parcelado" mostra o novo total para confirmar, e não confirmar volta os pagamentos a 1 parcela (o rascunho que já
+abre parcelado vale como confirmado); "Falta pagar" mostra a diferença. **Botões**: Voltar, Cancelar (o rascunho é
+excluído com confirmação; a venda nova só volta), Imprimir (o `impressao_venda`; na venda do ERP sem documento fiscal, também o recibo não fiscal `recibo_venda`
+quando a loja usa recibo, `vendas.usa_recibo`), Gravar e Finalizar (com confirmação; as recusas do servidor aparecem no
+topo, com a lista do que falta no estoque, e o aviso do limite volta como notificação). Na venda nova, o Finalizar grava
+o rascunho antes de finalizar; se o servidor recusa, a tela passa a ser a desse rascunho (`/vendas/:id`, com a recusa no
+topo), e a nova tentativa vai para o mesmo rascunho, sem criar outro nem gastar outro número. A finalizada abre no detalhe,
+com o Cancelar venda.
 
 Abas: **Dados Gerais** · **Complementos** · **Financeiro** · **Documento fiscal (Novo)** · **Histórico (Novo)**.
 

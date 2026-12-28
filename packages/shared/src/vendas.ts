@@ -131,6 +131,49 @@ export const ROTULOS_DEVOLUCAO_VENDA: Record<string, string> = {
   total: 'Total',
 };
 
+/**
+ * O filtro "Documento fiscal" da listagem (ERP 15.4.1; Fase 3, F3-B58; D108 = F3-Q38 (A)): por ora só "Sem documento",
+ * para achar a venda do ERP lançada sem nota (o aviso fixo manda emitir a nota no Nuvem3 até a fase fiscal). As outras
+ * opções da 15.4.1 (NFC-e autorizada, em contingência, NF-e, rejeitada, cancelada) chegam com a fase fiscal.
+ */
+export const DOCUMENTOS_FISCAIS_FILTRO_VENDA = ['todos', 'sem_documento'] as const;
+export const ROTULOS_DOCUMENTO_FISCAL_FILTRO: Record<
+  (typeof DOCUMENTOS_FISCAIS_FILTRO_VENDA)[number],
+  string
+> = {
+  todos: 'Todos',
+  sem_documento: 'Sem documento',
+};
+/**
+ * As situações fiscais em que a venda tem (ou teve) um documento: em transmissão, autorizado, em contingência ou
+ * cancelado na SEFAZ. "Sem documento" é qualquer outra (`nao_aplicavel`, a pendente, a rejeitada, a denegada, a
+ * inutilizada e a NF-e só pedida).
+ */
+export const STATUS_FISCAL_COM_DOCUMENTO = [
+  'transmitindo',
+  'autorizada',
+  'contingencia',
+  'cancelamento_pendente',
+  'cancelada',
+] as const;
+/** A situação fiscal da venda (`vendas.status_fiscal`) em palavras, para o detalhe e o arquivo da listagem. */
+export const ROTULOS_STATUS_FISCAL_VENDA: Record<string, string> = {
+  nao_aplicavel: 'Sem documento',
+  pendente: 'Pendente',
+  transmitindo: 'Transmitindo',
+  autorizada: 'Autorizada',
+  contingencia: 'Em contingência',
+  rejeitada: 'Rejeitada',
+  denegada: 'Denegada',
+  cancelamento_pendente: 'Cancelamento pendente',
+  cancelada: 'Cancelada',
+  inutilizada: 'Inutilizada',
+  nfe_solicitada: 'NF-e solicitada',
+};
+/** O aviso fixo da venda do ERP sem nota (D108): a fase fiscal (3F) é a última. */
+export const AVISO_VENDA_ERP_SEM_DOCUMENTO =
+  'Sem documento fiscal: emita a nota no Nuvem3 até a fase fiscal.';
+
 export const ORDENACOES_VENDAS = [
   'cliente',
   'codigo',
@@ -171,6 +214,8 @@ export const filtroVendasSchema = paginacaoQuerySchema.extend({
     .transform((v) => v === 'true'),
   /** "Baixa interna" (F3-B52b): todas (padrão), só as baixas internas ou sem elas. */
   baixaInterna: z.preprocess(vazioIndefinido, z.enum(BAIXA_INTERNA_FILTRO_VENDA).default('todas')),
+  /** "Documento fiscal" (F3-B58; D108): todos (padrão) ou só as vendas sem documento fiscal. */
+  documentoFiscal: z.preprocess(vazioIndefinido, z.enum(DOCUMENTOS_FISCAIS_FILTRO_VENDA).default('todos')),
 });
 export type FiltroVendas = z.infer<typeof filtroVendasSchema>;
 
@@ -683,6 +728,180 @@ export interface RespostaFinalizarVenda extends VendaDetalhe {
   jaFinalizada: boolean;
   avisos: AvisoFinalizarVenda[];
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// As telas da venda do ERP (ERP 15.4; Fase 3, F3-B58; D108, D244, D246, D247; README da API › decisão 285, do ERP ›
+// decisão 128)
+
+/** Uma forma que a venda do ERP aceita na loja (D246): as comuns ativas, sem vale, baixa interna, TEF nem PIX dinâmico. */
+export interface FormaPagamentoVendaErp {
+  id: string;
+  descricao: string;
+  tipoForma: string;
+  aPrazo: boolean;
+  exigePessoa: boolean;
+  permiteParcelar: boolean;
+  parcelasMaximo: number;
+}
+
+/** Um vendedor que a venda do ERP aceita (o usuário ativo marcado "É vendedor", F3-B28). */
+export interface VendedorVendaErp {
+  id: string;
+  codigo: number;
+  nome: string;
+}
+
+/**
+ * `GET /vendas/opcoes-erp?lojaId=` (`vendas.ver` com `vendas.criar` ou `vendas.editar`): o que o formulário da venda do
+ * ERP precisa e que o perfil Vendedor não lê pelas telas de cadastro (as formas, os vendedores e as chaves em vigor na
+ * loja). As chaves dizem o que o Finalizar vai conferir, para a tela avisar antes.
+ */
+export interface OpcoesVendaErp {
+  lojaId: string;
+  formas: FormaPagamentoVendaErp[];
+  vendedores: VendedorVendaErp[];
+  configuracoes: {
+    /** `vendas.gera_datas_parcelamento`: a tela gera os vencimentos mensais (editáveis) do pagamento numa forma a prazo. */
+    geraDatasParcelamento: boolean;
+    /** `vendas.exige_tipo_frete`: o Finalizar recusa sem a modalidade do frete (aba Complementos). */
+    exigeTipoFrete: boolean;
+    /** `pdv.forca_escolha_vendedor`: o Finalizar recusa sem vendedor. */
+    forcaEscolhaVendedor: boolean;
+    /** `vendas.valida_estoque` (D109): o Finalizar recusa o item sem saldo. */
+    validaEstoque: boolean;
+    /**
+     * `vendas.permite_produtos_iguais`: Não = o mesmo produto (e variação) em duas linhas é recusado. O aviso antes de
+     * gravar é o da prévia (`erro.item` na linha repetida); o campo fica para quem lê as chaves.
+     */
+    permiteProdutosIguais: boolean;
+  };
+  /**
+   * O limite de desconto do usuário (`usuarios.limite_desconto_pct`): a tela confere os totais ao vivo com o
+   * `vendaCabeNoLimite` e avisa antes de gravar (salvo com `vendas.desconto_acima_limite`).
+   */
+  limiteDescontoPct: string;
+}
+
+/** O corpo do `POST /vendas/previa`: o mesmo do `POST /vendas` (a loja e o conteúdo do rascunho), sem gravar nada. */
+export const previaVendaErpSchema = criarRascunhoVendaSchema;
+export type PreviaVendaErpEntrada = z.input<typeof previaVendaErpSchema>;
+
+/** Uma linha que a venda gravaria (o combo vira uma por posição), com o preço e o bruto pelo cadastro. */
+export interface LinhaPreviaVenda {
+  produtoId: string;
+  variacaoId: string | null;
+  descricao: string;
+  unidade: string;
+  quantidade: string;
+  precoTabela: string;
+  precoUnitario: string;
+  origemPreco: string;
+  valorBruto: string;
+  /** O grupo das linhas do mesmo combo (só nesta prévia: a gravação sorteia outro); nulo fora do combo. */
+  kitGrupoId: string | null;
+  kitComponenteId: string | null;
+  kitAlternativaId: string | null;
+}
+
+/** Uma posição do combo e as opções da escolha (o padrão primeiro, `alternativaId` nulo). */
+export interface PosicaoComboPrevia {
+  componenteId: string;
+  rotulo: string;
+  quantidade: string;
+  opcoes: { alternativaId: string | null; produtoId: string; nome: string; acrescimo: string }[];
+}
+
+/** Um grupo de complementos do produto (`com_complementos`, D75) e as opções ativas. */
+export interface GrupoComplementosPrevia {
+  nome: string;
+  minimo: number;
+  maximo: number;
+  opcoes: { id: string; descricao: string; precoAdicional: string }[];
+}
+
+/** Um lote do produto no estoque da loja (ou sem estoque), em ordem FEFO, com o saldo dele (tipo padrão). */
+export interface LotePrevia {
+  id: string;
+  variacaoId: string | null;
+  lote: string;
+  validade: string | null;
+  /** O saldo do lote no estoque da loja; nulo quando esse estoque está fora dos estoques permitidos do usuário. */
+  saldo: string | null;
+}
+
+/** O cadastro de um produto da venda, para as escolhas da linha (variação, combo, complementos, lote) e o Saldo. */
+export interface ProdutoPreviaVenda {
+  id: string;
+  codigo: number;
+  nome: string;
+  tipo: string;
+  unidade: string;
+  fracionavel: boolean;
+  /** O genérico e o "Solicita preço" exigem o preço digitado (`precoManual`). */
+  pedePreco: boolean;
+  variacoes: { id: string; nome: string }[];
+  combo: PosicaoComboPrevia[];
+  complementos: GrupoComplementosPrevia[];
+  lotes: LotePrevia[];
+  /**
+   * O saldo no estoque da loja, tipo padrão, por variação (`null` = sem variação); vazio no produto sem saldo próprio
+   * (combo, serviço, produzido, sem controle de estoque), na loja sem estoque e quando o estoque da loja está fora dos
+   * estoques permitidos do usuário (decisões 89/149 da API: liberar a loja não libera o estoque dela).
+   */
+  saldos: { variacaoId: string | null; quantidade: string }[];
+}
+
+/**
+ * A resposta do `POST /vendas/previa`: o cálculo do servidor (o mesmo da gravação, F3-B54) sem gravar, com o cadastro
+ * dos produtos. `itens` (um por item da tela, com as linhas que ele gravaria) é nulo quando o cálculo recusa (`erro`,
+ * com o item da tela quando é dele); o cadastro volta mesmo assim, para a tela oferecer a escolha que falta. Os totais
+ * a tela calcula ao vivo pelo `calcularVenda` do shared, sobre estas linhas.
+ */
+export interface PreviaVendaErp {
+  itens: { linhas: LinhaPreviaVenda[] }[] | null;
+  erro: { mensagem: string; item: number | null } | null;
+  /** O desconto padrão do cliente (`pessoas.desconto_pct`, origem `cliente`); nulo sem cliente ou sem desconto. */
+  descontoClientePct: string | null;
+  produtos: ProdutoPreviaVenda[];
+  /**
+   * O aviso do limite de crédito da aba Financeiro (D246), antes do Finalizar: a mesma conta do Finalizar sobre os
+   * pagamentos a prazo da tela; vazio sem cliente, sem forma a prazo ou quando o cálculo recusa.
+   */
+  avisos: AvisoFinalizarVenda[];
+}
+
+/** Soma `n` meses a uma data `aaaa-mm-dd` (o dia que não existe no mês cai no último dia dele). */
+function somarMesesVenda(dia: string, n: number): string {
+  const [a, m, d] = dia.split('-').map(Number) as [number, number, number];
+  const alvo = new Date(Date.UTC(a, m - 1 + n, 1));
+  const ultimo = new Date(Date.UTC(alvo.getUTCFullYear(), alvo.getUTCMonth() + 1, 0)).getUTCDate();
+  alvo.setUTCDate(Math.min(d, ultimo));
+  return alvo.toISOString().slice(0, 10);
+}
+
+/**
+ * As parcelas mensais do pagamento parcelado (`vendas.gera_datas_parcelamento`, ERP 15.4.2; F3-B57/F3-B58): a primeira
+ * um mês depois do dia da venda (o dia que não existe no mês cai no último dele); o valor dividido em centavos, com a
+ * sobra na primeira. A tela gera assim os vencimentos (editáveis) e o Finalizar completa assim os que não vierem.
+ */
+export function parcelasMensaisVenda(
+  diaVenda: string,
+  valor: Valor,
+  parcelas: number,
+): { numero: number; vencimento: string; valor: string }[] {
+  const n = Math.max(1, parcelas);
+  const centavos = dec(valor).times(100).toDecimalPlaces(0);
+  const base = centavos.div(n).floor();
+  const sobra = centavos.minus(base.times(n));
+  return Array.from({ length: n }, (_, i) => ({
+    numero: i + 1,
+    vencimento: somarMesesVenda(diaVenda, i + 1),
+    valor: decTexto((i === 0 ? base.plus(sobra) : base).div(100), 2),
+  }));
+}
+
+/** A chave da exportação da listagem de Vendas (`GET /vendas/exportacao`, ERP 15.4.1; F3-B58). */
+export const EXPORTACAO_VENDAS = 'listagem-vendas';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Cancelar venda pelo ERP (ERP 15.4.3; SYNC 10.4, 16.3; Fase 3, F3-B11; D112, D113)

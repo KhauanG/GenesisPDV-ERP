@@ -2370,6 +2370,87 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     `documentoImpressao` escapando o texto) e `Configuracoes.test.tsx` (as abas Orçamentos e Vendas pedem os tipos certos;
     a edição de um template sem gravar pergunta ao trocar de aba, e "Continuar editando" mantém a edição).
 
+128. **As telas da venda do ERP e a listagem completa de Vendas** (Fase 3, F3-B58; ERP 15.4.1, 15.4.2; D108, D244, D246,
+    D247; F3-Q38 (A); README da API › decisão 285).
+    - **Rotas:** `/vendas/nova` fica **antes** de `/vendas/:id/:aba?` (senão "nova" seria lida como id), com
+      `vendas.ver` e `vendas.criar` (`ExigePermissao` com `acesso`; D244: criar é só com `vendas.criar`, como o
+      `POST /vendas`, e o `vendas.editar` vale para o rascunho que já existe; no formulário novo, Gravar e Finalizar
+      também pedem `vendas.criar`). O detalhe (`DetalheVenda`) abre o
+      **formulário** (`paginas/vendas/FormularioVenda.tsx`) para o rascunho do ERP de quem pode alterá-lo (D244:
+      `vendas.editar`, ou `vendas.criar` no próprio rascunho), com `key` = id e versão (a gravação de outra pessoa
+      recarrega a tela limpa); o rascunho de outro usuário, só com `vendas.criar`, abre no detalhe só para leitura.
+    - **O formulário:** o aviso fixo "Sem documento fiscal: emita a nota no Nuvem3 até a fase fiscal."
+      (`AVISO_VENDA_ERP_SEM_DOCUMENTO`, F3-Q38 = D108) e as abas Dados gerais, Complementos, Financeiro, Documento fiscal
+      ("Fase 3F") e Histórico (na venda gravada; as abas vão na URL só depois de gravada). Dados gerais: loja (travada
+      depois de criado o rascunho), cliente (com os endereços de entrega e faturamento lidos do cadastro, com
+      `pessoas.ver`), vendedor, tipo de preço, CPF/CNPJ e nome na nota e a `GradeItens` Produto (com a variação, as
+      posições do combo com as alternativas e os grupos de complementos), Lote (FEFO ou o lote com validade e saldo),
+      Qtd, Preço (o do cadastro como dica; editável só no produto que pede preço ou com `vendas.alterar_preco`), Desconto
+      (R$ com vírgula ou %: `lerDescontoTela`), Total e Saldo (vermelho quando falta, com `vendas.valida_estoque`; vazio,
+      e o lote sem o saldo, quando o estoque da loja está fora dos estoques permitidos: a prévia não o manda, decisão
+      285 da API). A embalagem (código de barras) não é oferecida: fica a que o rascunho já tinha.
+    - **Limite de desconto:** os totais ao vivo passam pelo `vendaCabeNoLimite` do shared com o `limiteDescontoPct` das
+      opções (a mesma conta da gravação); fora do limite, sem `vendas.desconto_acima_limite`, o aviso amarelo no topo
+      diz que o Gravar e o Finalizar vão recusar. O mesmo produto em duas linhas com `vendas.permite_produtos_iguais` =
+      Não é marcado na linha pela própria prévia (o `erro.item`); o campo `permiteProdutosIguais` fica nas opções só
+      para quem lê as chaves.
+    - **Totais ao vivo** (escolha técnica): a tela manda o corpo do rascunho à **prévia** do servidor
+      (`POST /vendas/previa`, com 400 ms de espera depois da última mudança e o resultado anterior mantido na tela),
+      que devolve o preço e o bruto de cada linha pela mesma regra da gravação e o cadastro dos produtos; os **totais**
+      saem do `calcularVenda` do shared (F3-B54) sobre essas linhas (`totaisAoVivo`), então o desconto, o acréscimo, o
+      desconto do cliente e o frete mudam o total na hora, sem rede. A prévia só vale para os itens que ela recebeu (a
+      tela compara as chaves das linhas). A gravação e o Finalizar recalculam tudo no servidor (decisões 283 e 284 da
+      API).
+    - **Financeiro:** o aviso do limite de crédito (os `avisos` da prévia, D246: só avisa), desconto e acréscimo no total,
+      o desconto do cliente (Switch, quando o cliente tem um), os totais e a grade de pagamentos só com as formas de
+      `GET /vendas/opcoes-erp` (as que a venda do ERP aceita na loja, sem precisar de `formas_pagamento.ver`). A forma
+      a prazo com `vendas.gera_datas_parcelamento` gera os **vencimentos mensais** pela regra do shared
+      (`parcelasMensaisVenda`, a mesma do servidor: a primeira um mês depois, a sobra dos centavos na primeira), refeitos
+      quando o valor ou as parcelas mudam até a pessoa editar uma data ou um valor; "Gerar vencimentos mensais" refaz.
+      **Preço parcelado** (ERP 15.4.2): quando a prévia volta com uma linha de origem `parcelado` e há pagamento em mais
+      de uma parcela, o modal "Preço parcelado" mostra o novo total; "Confirmar o novo total" fica com ele e "Voltar a 1
+      parcela" (ou fechar o modal) desfaz as parcelas. O rascunho que já abre com o preço parcelado vale como
+      confirmado, e sem pagamento parcelado a confirmação zera (a próxima entrada no parcelado pergunta de novo).
+      "Falta pagar" mostra a diferença para o total.
+    - **Botões:** Voltar; Cancelar (o rascunho é excluído com um modal de confirmação; a venda nova só volta à
+      listagem); Imprimir; Gravar (o primeiro cria o rascunho e abre `/vendas/:id`; os seguintes mandam a `versao`, e o
+      409 avisa e recarrega); Finalizar (modal "Confirmar e finalizar"; na venda nova cria o rascunho antes, e se o
+      `/finalizar` recusar, o rascunho criado entra no cache e a tela abre `/vendas/:id` com a recusa no `state` da
+      navegação, lida uma vez: a nova tentativa vai para o mesmo id, sem outro `POST /vendas` nem outro número). As recusas do
+      servidor (`detalhes.codigo`) aparecem no topo, com a lista do que falta no estoque; o aviso do limite volta como
+      notificação. Os modais são `Modal` do Mantine com estado (sem o `ModalsProvider`, para os testes).
+    - **Imprimir** (`BotaoImprimirVenda`, no formulário e no detalhe): o template padrão `impressao_venda` (decisão 127);
+      na venda do ERP sem documento fiscal, quando a loja usa recibo (`vendas.usa_recibo`, pelo `emUso` do padrão do
+      `recibo_venda`) e tem o template, vira um menu com "Venda (A4)" e "Recibo não fiscal" — o que a ajuda da chave
+      prometia desde o F3-B55.
+    - **Complementos depois de finalizada** (`ComplementosFinalizada`, D247): a aba da venda do ERP no detalhe, editável
+      com a mesma regra de quem altera (com a `versao`), menos o **valor do frete**, só leitura (ele entrou no total).
+    - **O detalhe** mostra, por item, o lote e a validade, os complementos, a promoção e a origem do preço ("Preço
+      digitado", "Atacado"...), além das marcas de peso digitado que já existiam; o frete nos totais, os vencimentos de
+      cada pagamento, o Caixa "ERP" (`rotuloCaixaVenda`) e, na aba Documento fiscal, "Fase 3F" com a situação fiscal em
+      palavras. O Cancelar venda aparece também na venda do ERP finalizada.
+    - **Listagem:** o filtro **Documento fiscal** ("Todos" / "Sem documento"), **Nova venda** (com `vendas.criar`), o
+      Caixa "ERP" e o **Exportar** (`GET /vendas/exportacao`). O `Listagem` passou a aceitar a resposta em tarefa
+      (`baixarOuTarefa`): a exportação grande vai para a fila e a tela avisa "Exportação em segundo plano" e atualiza o
+      ícone Tarefas.
+    - **Configurações › Vendas:** `vendas.gera_datas_parcelamento`, `vendas.exige_tipo_frete` e
+      `vendas.permite_produtos_iguais` saem do "sem efeito ainda", com a ajuda do efeito real; a constante `VENDA_ERP`
+      de `rotulos.ts` saiu.
+    Testes: `FormularioVenda.test.tsx` (o desconto digitado; os totais ao vivo pelo shared com desconto do item, do
+    total e frete, e a recusa do shared; os vencimentos mensais; nenhuma chave da venda do ERP com "sem efeito ainda";
+    a listagem com Nova venda, o Caixa "ERP" e o filtro "Sem documento" na API; o Exportar em tarefa; `/vendas/nova`
+    abrindo o formulário pela árvore de rotas e sem permissão sem `vendas.criar` (também com só `vendas.editar`); o
+    Finalizar recusado da venda nova abrindo o rascunho criado, com um único `POST /vendas` na segunda tentativa; o
+    rascunho reaberto com o Saldo e o total mudando sem nova prévia (conferido depois da folga de 400 ms, e a última
+    prévia sem o desconto do total); o aviso do limite de desconto, e sem ele com `vendas.desconto_acima_limite`; o
+    modal do preço parcelado, desfeito e depois confirmado; a forma a prazo gerando os vencimentos, editados e mandados
+    no Finalizar; a recusa sem estoque; o rascunho de outro usuário só para leitura; a venda finalizada com o lote, a origem do preço,
+    o menu Imprimir com o recibo e os complementos gravados sem o frete), `Vendas.test.tsx`, `ParametrosPdv.test.tsx` e
+    `Listagem.test.tsx` sem mudança, e o e2e `e2e/fluxo-venda-erp.spec.ts` (Playwright, fora do CI, rodado localmente:
+    empresa nova, a loja e a cerveja com saldo pela API; no ERP, Nova venda, o item com o total ao vivo, Gravar,
+    Dinheiro no Financeiro, Finalizar, os complementos depois de finalizada, o saldo baixado e o Caixa "ERP" na
+    listagem).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

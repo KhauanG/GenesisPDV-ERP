@@ -1,4 +1,10 @@
-import { LIMITE_TODOS, TAMANHOS_PAGINA, type FormatoExportacao, type Pagina } from '@genesis/shared';
+import {
+  LIMITE_TODOS,
+  TAMANHOS_PAGINA,
+  type ExportacaoEmTarefa,
+  type FormatoExportacao,
+  type Pagina,
+} from '@genesis/shared';
 import {
   ActionIcon,
   Alert,
@@ -38,7 +44,7 @@ import {
   IconSortAscending,
   IconSortDescending,
 } from '@tabler/icons-react';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   rowSortingFeature,
   tableFeatures,
@@ -55,6 +61,7 @@ import { usePode } from '../../auth/permissoes';
 import { useLojaContexto } from '../../layout/lojaContexto';
 import { gravarLocal, lerLocal } from '../../util/armazenamento';
 import { salvarArquivo } from '../../util/arquivos';
+import { CHAVE_LISTA_TAREFAS } from '../tarefas/tarefas';
 import { formatarInteiro } from '../../util/formato';
 import { lembrarFiltros } from './voltar';
 
@@ -138,9 +145,13 @@ export interface ConfigListagem<T> {
   buscar: (params: Record<string, string>, sinal: AbortSignal) => Promise<Pagina<T>>;
   /**
    * `GET /api/<recurso>/exportar?formato=&<filtros>&ordenar=` (ERP 1.8) com os filtros e a ordenação atuais, sem
-   * paginação. Sem ela, o botão Exportar não aparece.
+   * paginação. Sem ela, o botão Exportar não aparece. A exportação pelo mecanismo comum (F2-B29) pode voltar a tarefa
+   * (`202`, a listagem de Vendas, F3-B58): o aviso "em segundo plano" e o link no ícone Tarefas.
    */
-  exportar?: (params: Record<string, string>, formato: FormatoExportacao) => Promise<ArquivoBaixado>;
+  exportar?: (
+    params: Record<string, string>,
+    formato: FormatoExportacao,
+  ) => Promise<ArquivoBaixado | ExportacaoEmTarefa>;
   /** Linha de totais abaixo da tabela (ex.: custo e venda total dos saldos, ERP 16.4), com a página carregada. */
   rodape?: (pagina: Pagina<T>) => ReactNode;
 }
@@ -327,6 +338,7 @@ export function Listagem<T extends RowData>({
     !!config.exportar &&
     (config.permissoesExportar ?? [`${config.recurso}.exportar`, 'relatorios.exportar']).some(pode);
   const [exportando, setExportando] = useState<FormatoExportacao | null>(null);
+  const queryClient = useQueryClient();
 
   function irPara(p: number) {
     atualizarUrl({ pagina: p <= 1 ? null : String(Math.min(p, paginas)) });
@@ -376,9 +388,18 @@ export function Listagem<T extends RowData>({
     for (const [k, v] of Object.entries(filtrosAplicados)) if (v) params[k] = v;
     setExportando(formato);
     try {
-      const { blob, nome } = await config.exportar(params, formato);
-      salvarArquivo(blob, nome);
-      notifications.show({ color: 'green', message: `Arquivo ${nome} gerado` });
+      const r = await config.exportar(params, formato);
+      if ('tarefaId' in r) {
+        void queryClient.invalidateQueries({ queryKey: CHAVE_LISTA_TAREFAS });
+        notifications.show({
+          color: 'blue',
+          title: 'Exportação em segundo plano',
+          message: `${formatarInteiro(r.linhas)} linhas: o arquivo é gerado em segundo plano e o link aparece no ícone Tarefas quando terminar.`,
+        });
+        return;
+      }
+      salvarArquivo(r.blob, r.nome);
+      notifications.show({ color: 'green', message: `Arquivo ${r.nome} gerado` });
     } catch (e) {
       notifications.show({
         color: 'red',

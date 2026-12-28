@@ -174,7 +174,7 @@ const erroItem = (item: number, mensagem: string) => regra(`Item ${item}: ${mens
 
 // ---------------------------------------------------------------- o cadastro que o cálculo lê
 
-interface ProdutoCadastro {
+export interface ProdutoCadastro {
   id: string;
   nome: string;
   tipo: string;
@@ -196,7 +196,7 @@ interface ProdutoCadastro {
  * loja", a promoção vigente agora (o preço promocional do produto; o motor de promoções fica fora da venda do ERP,
  * D110), as faixas por quantidade sem variação (a da loja e a geral) e o grupo ativo com as suas faixas.
  */
-async function lerProdutos(
+export async function lerProdutos(
   tx: DbEmpresa,
   ids: readonly string[],
   lojaId: string,
@@ -291,7 +291,7 @@ function motivoProibidoNoCombo(p: ProdutoCadastro): string | null {
   return p.tipo === 'produzido' ? 'produto produzido (ficha técnica) não pode ser componente de combo' : null;
 }
 
-interface PosicaoCadastro {
+export interface PosicaoCadastro {
   id: string;
   rotulo: string | null;
   quantidade: string;
@@ -302,7 +302,17 @@ interface PosicaoCadastro {
 }
 
 /** As posições dos kits (`produtos_componentes` tipo `kit`) e as alternativas ativas, na ordem do cadastro. */
-async function lerPosicoesCombo(
+/**
+ * A alternativa do combo que a venda oferece (10.9.1): ativa na loja, vendável e que não é combo. A única regra para o
+ * cálculo (abaixo) e para as opções da prévia do formulário (`formulario-erp.ts`, F3-B58).
+ */
+export function alternativaOferecida(
+  p: { ativo: boolean; vendavel: boolean; tipo: string } | undefined,
+): boolean {
+  return !!p && p.ativo && p.vendavel && p.tipo !== 'kit';
+}
+
+export async function lerPosicoesCombo(
   tx: DbEmpresa,
   kits: readonly string[],
 ): Promise<Map<string, PosicaoCadastro[]>> {
@@ -346,7 +356,7 @@ async function lerPosicoesCombo(
   return mapa;
 }
 
-interface GrupoComplementos {
+export interface GrupoComplementos {
   nome: string;
   minimoEfetivo: number;
   maximo: number;
@@ -357,7 +367,7 @@ interface GrupoComplementos {
  * Os grupos de complementos dos produtos `com_complementos` e as opções ativas (o `ComplementosAsync` do caixa): a
  * descrição é a da opção ou, sem ela, o nome do produto vinculado; a opção sem nenhuma das duas não é oferecida.
  */
-async function lerComplementos(
+export async function lerComplementos(
   tx: DbEmpresa,
   ids: readonly string[],
 ): Promise<Map<string, GrupoComplementos[]>> {
@@ -497,6 +507,8 @@ export interface PagamentoGravar {
 
 export interface Calculado {
   linhas: LinhaGravar[];
+  /** As mesmas linhas por item da tela (o combo ocupa uma por posição): a prévia do formulário (F3-B58). */
+  linhasPorItem: LinhaGravar[][];
   calc: VendaCalculada;
   pagamentos: PagamentoGravar[];
   parcelado: boolean;
@@ -592,7 +604,7 @@ async function conferirPagamentos(
  * grupo na venda, o tipo de preço, o parcelado, a embalagem e o preço manual), os complementos (o adicional por unidade),
  * o combo expandido e rateado, e os totais com o desconto do cliente, o do operador, o acréscimo e o frete.
  */
-async function calcular(
+export async function calcular(
   tx: DbEmpresa,
   lojaId: string,
   dados: ConteudoRascunho,
@@ -839,7 +851,7 @@ async function calcular(
                   acrescimo: a.acrescimo,
                 }))
                 // 10.9.1: a alternativa inativa na loja, não vendável ou kit não é oferecida.
-                .filter((o) => o.produto && o.produto.ativo && o.produto.vendavel && o.produto.tipo !== 'kit')
+                .filter((o) => alternativaOferecida(o.produto))
             : []),
         ];
         const escolha = escolhas.find((e) => e.componenteId === posicao.id);
@@ -909,7 +921,8 @@ async function calcular(
   }
 
   // Na ordem da tela; a sequência conta as linhas gravadas (o combo ocupa uma por posição).
-  const linhas = itens.flatMap((_, i) => porItem.get(i + 1) ?? []);
+  const linhasPorItem = itens.map((_, i) => porItem.get(i + 1) ?? []);
+  const linhas = linhasPorItem.flat();
   linhas.forEach((l, i) => (l.sequencia = i + 1));
   const entradaCalculo: ItemCalculoVenda[] = linhas.map((l) => ({
     sequencia: l.sequencia,
@@ -936,7 +949,7 @@ async function calcular(
       valorFrete: dados.valorFrete,
     }),
   );
-  return { linhas, calc, pagamentos, parcelado, precoAlterado };
+  return { linhas, linhasPorItem, calc, pagamentos, parcelado, precoAlterado };
 }
 
 // ---------------------------------------------------------------- cliente, vendedor, endereços e transportadora

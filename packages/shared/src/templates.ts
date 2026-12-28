@@ -581,6 +581,11 @@ export interface TemplatePadraoEmVigor {
   valoresBase: Record<string, string | null>;
   /** O fuso da loja, para a data e a hora do documento. */
   fuso: string;
+  /**
+   * O documento está em uso na loja (F3-B58): o `recibo_venda` só com `vendas.usa_recibo` ligada (o Imprimir da venda do
+   * ERP sem documento fiscal oferece o recibo por ela); os demais tipos, sempre.
+   */
+  emUso: boolean;
 }
 
 /** `POST /templates-documentos/pre-visualizar`: o conteúdo sanitizado e renderizado com os dados de exemplo. */

@@ -10762,6 +10762,72 @@ pela recomendação, aval do dono de 24/12/2026).
      `VendasGeral.test.tsx` do ERP (o "ERP" na coluna Caixa) e o `vendas.spec.ts` do handler sem mudança de
      comportamento. Fora (F3-B58): o botão Finalizar e a tela que mostra as recusas, a lista do que falta e os avisos.
 
+285. **O que as telas da venda do ERP leem e a exportação da listagem de Vendas** (Fase 3, F3-B58; ERP 15.4.1, 15.4.2;
+     D108, D244, D246; F3-Q38 (A)). Sem migração, sem evento novo, sem mudança no protocolo com os caixas
+     (`versoes_schema` igual; o PDV continua 0.15.0) e sem permissão nova. As telas estão no README do ERP › decisão 128.
+     - **`GET /vendas/opcoes-erp?lojaId=`** (`vendas/formulario-erp.ts`, `opcoesVendaErp`; `vendas.ver` e, pela
+       `garantirPodeLancar`, `vendas.criar` ou `vendas.editar`; a loja entre as permitidas): as formas que a venda do ERP
+       aceita na loja, com a mesma condição da gravação (ativas, na loja ou em todas, fora do vale, da baixa interna e
+       das com TEF ou Pix dinâmico, D246), os vendedores (`usuarios.vendedor`, ativos, não excluídos), as chaves em
+       vigor na loja que o Finalizar confere (`vendas.gera_datas_parcelamento`, `vendas.exige_tipo_frete`,
+       `pdv.forca_escolha_vendedor`, `vendas.valida_estoque`, `vendas.permite_produtos_iguais`) e o limite de desconto
+       do usuário. É uma rota própria porque o perfil Vendedor (D244) não tem `formas_pagamento.ver` nem `usuarios.ver`
+       e precisa terminar a própria venda.
+     - **`POST /vendas/previa`** (`previaVendaErp`; as mesmas permissões e a loja): o **mesmo cálculo da gravação**
+       (`calcular` do `rascunho-erp.ts`, que passou a devolver as linhas de cada item, `linhasPorItem`) sobre o corpo do
+       rascunho, **sem gravar** (a transação de consulta). Devolve, por item, as linhas como a gravação as faria (preço
+       de tabela, preço, origem, bruto; o combo expandido com a posição e a alternativa), a recusa do cálculo em `erro`
+       (com o item; o cadastro vem mesmo assim, para a tela mostrar a linha), o desconto do cliente em vigor e o
+       cadastro de cada produto citado (`ProdutoPreviaVenda`: código, nome, tipo, unidade, fracionável, pede preço, as
+       variações, as posições do combo com as alternativas aceitas, os grupos de complementos, os lotes do estoque da
+       loja em FEFO com o saldo e o saldo da loja por variação). As alternativas oferecidas e as que o cálculo aceita
+       saem de uma função só (`alternativaOferecida`, 10.9.1: ativa na loja, vendável, não combo). O **saldo** (do
+       produto e de cada lote) segue a regra única das telas de saldo (decisões 89/149, ERP 8.2.11: liberar a loja não
+       libera o estoque dela): com o estoque da loja fora dos estoques permitidos do usuário (`estoquePermitido`,
+       `ver`), a prévia devolve `saldos` vazio e o `saldo` de cada lote nulo (`LotePrevia.saldo` passou a aceitar nulo);
+       os lotes continuam para a escolha. Os **totais** a tela calcula ao vivo pelo
+       `calcularVenda` do shared (F3-B54) sobre essas linhas: o desconto, o acréscimo e o frete mudam o total sem ir ao
+       servidor. Escolha técnica: o preço sai de uma regra só (a do servidor, que é a que grava), e o servidor continua
+       sem confiar na tela (a gravação e o Finalizar recalculam tudo).
+     - **O aviso do limite de crédito antes do Finalizar** (D246): a prévia devolve em `avisos` o mesmo
+       `limite_credito` do Finalizar (`avisoLimiteCredito`, agora exportado, com o texto do momento: "pode ser
+       finalizada, mas confira"), lido com o `financeiro.limite_credito_padrao` da loja. Só avisa; não recusa.
+     - **As parcelas mensais no shared:** a regra das parcelas mensais do Finalizar (decisão 284) foi para o shared
+       (`parcelasMensaisVenda`), e o `finalizar-erp.ts` usa a mesma (`parcelasMensais`): a tela gera os vencimentos
+       editáveis com a mesma conta que o servidor usa para completar os que faltam.
+     - **O filtro "Documento fiscal: Sem documento"** (`documentoFiscal` do `filtroVendasSchema`, `todos` |
+       `sem_documento`; F3-Q38 (A), D108): a venda com `status_fiscal` fora de `STATUS_FISCAL_COM_DOCUMENTO` (em
+       transmissão, autorizado, em contingência, cancelado). É o filtro de quem emite à mão no Nuvem3 a nota da venda do
+       ERP até a fase fiscal. Nada fiscal muda: só a leitura do campo que já existia.
+     - **A listagem num arquivo só** (`vendas/listagem.ts`): as condições (`condicoesListagemVendas`), a ordenação
+       (`ordemListagemVendas`) e o `from` (`DE_LISTAGEM_VENDAS`) saíram do controller para a tela (`GET /vendas`) e a
+       exportação lerem as mesmas: o arquivo traz exatamente as vendas da tela, na mesma ordem.
+     - **`GET /vendas/exportacao`** (`provedorListagemVendas`, `EXPORTACAO_VENDAS`), no mecanismo comum
+       (`ExportacaoRelatorios`: CSV ou Excel na hora, ou em tarefa acima do limite, com a auditoria `exportar` em
+       "Vendas › Exportar"), com o **provedor de acesso próprio**, como o do catálogo: `garantirPodeExportar(sessao,
+       'vendas')` (`vendas.exportar` ou `relatorios.exportar`) e `vendas.ver`, conferidos no pedido e **de novo na
+       execução da tarefa** (a permissão tirada entre os dois faz a tarefa falhar sem arquivo nem auditoria); a loja fora
+       das permitidas é recusada (403, a mesma regra da tela) e, sem loja, o arquivo fica nas permitidas. As colunas: as
+       da tela, a Data/hora no fuso da loja, o Caixa "ERP" no caixa 0 (número no PDV, como no Vendas geral), o frete, a
+       baixa interna e o documento fiscal; o **custo e o lucro só com `vendas.ver_lucro`** (lida na execução, e sem ela o
+       custo nem sai do banco). As rotas `exportacao`, `opcoes-erp` e `previa` ficam antes de `:id` no controller.
+     - **O recibo não fiscal no Imprimir** (a promessa da ajuda do `vendas.usa_recibo`, decisão 282 e ERP › 127): o
+       `GET /templates-documentos/padrao` devolve `emUso` (`TemplatePadraoEmVigor`), falso só no `recibo_venda` com
+       `vendas.usa_recibo` desligada na loja; a tela da venda do ERP sem documento fiscal oferece o recibo por ele, sem
+       precisar de `configuracoes.ver`.
+     Testes: `telas-venda-erp.test.ts` (integração no PostgreSQL local: a exportação com as vendas da tela na mesma
+     ordem, o Caixa "ERP", o documento fiscal e o custo com `vendas.ver_lucro`; o Vendedor sem `vendas.exportar`
+     recusado e, com ela, sem o custo e o lucro; a loja fora das permitidas recusada e, sem loja, só as permitidas; a
+     tarefa pedida pela rota (202) de quem perde `vendas.exportar`, ou só `vendas.ver`, antes da execução, falhando
+     sem arquivo nem auditoria; a exportação na hora gravando uma auditoria `exportar` a mais, com os filtros dela; o
+     filtro "Sem documento" na tela e no arquivo; as opções só com as formas aceitas e as recusas 403; a prévia com o
+     preço e o bruto da gravação, os lotes em FEFO e o saldo; a prévia a prazo sem gravar venda, item, pagamento,
+     parcela nem movimento de estoque; o combo com as opções aceitas (sem a inativa nem o combo dentro do combo), cada
+     opção devolvida calculando e a inativa recusada, a variação com o saldo dela e os complementos; o estoque da loja
+     fora dos permitidos sem o saldo nem o do lote; a recusa do cálculo com o cadastro; o aviso do limite de crédito; o
+     `emUso` do recibo com `vendas.usa_recibo` ligada e desligada) e `templates-documentos.test.ts`
+     sem mudança.
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

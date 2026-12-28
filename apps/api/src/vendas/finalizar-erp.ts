@@ -3,6 +3,7 @@ import {
   componentesDaFichaComplemento,
   dec,
   decTexto,
+  parcelasMensaisVenda,
   type AvisoFinalizarVenda,
   type ComponenteFichaCalculo,
   type FaltaEstoqueFinalizar,
@@ -245,44 +246,23 @@ async function faltasDeEstoque(
   });
 }
 
-/** Soma `n` meses a uma data `aaaa-mm-dd` (o dia que não existe no mês cai no último dia dele). */
-function somarMeses(dia: string, n: number): string {
-  const [a, m, d] = dia.split('-').map(Number) as [number, number, number];
-  const alvo = new Date(Date.UTC(a, m - 1 + n, 1));
-  const ultimo = new Date(Date.UTC(alvo.getUTCFullYear(), alvo.getUTCMonth() + 1, 0)).getUTCDate();
-  alvo.setUTCDate(Math.min(d, ultimo));
-  return alvo.toISOString().slice(0, 10);
-}
-
 /**
- * As parcelas mensais do pagamento a prazo sem as datas da tela (`vendas.gera_datas_parcelamento`, ERP 15.4.2): a
- * primeira um mês depois do dia da venda; o valor dividido em centavos, com a sobra na primeira.
+ * As parcelas mensais do pagamento a prazo sem as datas da tela (`vendas.gera_datas_parcelamento`, ERP 15.4.2): a regra
+ * do shared (`parcelasMensaisVenda`, F3-B58), a mesma que a tela usa para mostrar e deixar editar os vencimentos.
  */
-export function parcelasMensais(
-  diaVenda: string,
-  valor: string,
-  parcelas: number,
-): { numero: number; vencimento: string; valor: string }[] {
-  const n = Math.max(1, parcelas);
-  const centavos = dec(valor).times(100).toDecimalPlaces(0);
-  const base = centavos.div(n).floor();
-  const sobra = centavos.minus(base.times(n));
-  return Array.from({ length: n }, (_, i) => ({
-    numero: i + 1,
-    vencimento: somarMeses(diaVenda, i + 1),
-    valor: decTexto((i === 0 ? base.plus(sobra) : base).div(100), 2),
-  }));
-}
+export const parcelasMensais = parcelasMensaisVenda;
 
 /**
  * O aviso do limite de crédito (D246; só avisa até a Fase 4): o cliente bloqueado para o crédito, ou o valor a prazo da
  * venda acima do limite dele (`limite_compras`; nulo = `financeiro.limite_credito_padrao`; R$ 0,00 = sem crediário).
  */
-async function avisoLimiteCredito(
+export async function avisoLimiteCredito(
   tx: DbEmpresa,
   clienteId: string | null,
-  r: Calculado,
+  r: Pick<Calculado, 'pagamentos'>,
   limitePadrao: string,
+  /** `previa`: o aviso da tela antes do Finalizar (F3-B58), sem o "a venda foi registrada". */
+  momento: 'finalizar' | 'previa' = 'finalizar',
 ): Promise<AvisoFinalizarVenda | null> {
   const aPrazo = r.pagamentos
     .filter((p) => p.forma.a_prazo === true)
@@ -296,13 +276,17 @@ async function avisoLimiteCredito(
     return {
       codigo: 'limite_credito',
       mensagem:
-        'O cliente está bloqueado para o crédito: a venda a prazo foi registrada, confira antes de entregar a mercadoria.',
+        momento === 'previa'
+          ? 'O cliente está bloqueado para o crédito: a venda a prazo pode ser finalizada, mas confira antes de entregar a mercadoria.'
+          : 'O cliente está bloqueado para o crédito: a venda a prazo foi registrada, confira antes de entregar a mercadoria.',
     };
   const limite = c.limite ?? limitePadrao;
   if (aPrazo.lte(dec(limite))) return null;
   return {
     codigo: 'limite_credito',
-    mensagem: `O valor a prazo (${reais(decTexto(aPrazo, 2))}) passa do limite de crédito do cliente (${reais(limite)}). A venda foi registrada; o limite só avisa até o financeiro (Fase 4), que soma o que ele já deve.`,
+    mensagem: `O valor a prazo (${reais(decTexto(aPrazo, 2))}) passa do limite de crédito do cliente (${reais(limite)}). ${
+      momento === 'previa' ? 'A venda pode ser finalizada' : 'A venda foi registrada'
+    }; o limite só avisa até o financeiro (Fase 4), que soma o que ele já deve.`,
   };
 }
 

@@ -1,29 +1,46 @@
-import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Put, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Inject,
+  Param,
+  Post,
+  Put,
+  Query,
+  Res,
+  type StreamableFile,
+} from '@nestjs/common';
 import {
   alterarComplementosVendaSchema,
   alterarRascunhoVendaSchema,
-  CANAIS_POR_TIPO_VENDA,
   cancelarVendaSchema,
   cienteAlertaSchema,
   criarRascunhoVendaSchema,
   dec,
   decTexto,
+  EXPORTACAO_VENDAS,
   filtroVendasSchema,
   finalizarVendaSchema,
   limiteDeslocamento,
+  previaVendaErpSchema,
   tipoExibidoVenda,
+  type ExportacaoEmTarefa,
+  type OpcoesVendaErp,
   type PaginaVendas,
+  type PreviaVendaErp,
   type PreviaCancelamentoVenda,
   type RespostaCancelarVenda,
   type RespostaFinalizarVenda,
   type TrocaDetalhe,
   type VendaDetalhe,
 } from '@genesis/shared';
-import { sql, type SQL } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
+import type { Response } from 'express';
 import { z } from 'zod';
 import type { SessaoErp } from '../auth/auth.service.js';
 import { Permissao } from '../autorizacao/decorators.js';
-import { contem, ordemDaQuery } from '../comum/cadastro.js';
 import { ErroApi } from '../comum/erros.js';
 import { origemDaRequisicao, Req, Sessao, type RequisicaoGenesis } from '../comum/requisicao.js';
 import { SERVICOS } from '../comum/tokens-nest.js';
@@ -37,7 +54,9 @@ import {
   previaCancelamento,
 } from './cancelamento-erp.js';
 import { finalizarVendaErp } from './finalizar-erp.js';
-import { condicoesLoja, diaOperacionalDe, intervaloDia, iso, lojaVisivel, texto } from './consultas.js';
+import { iso, lojaVisivel, texto } from './consultas.js';
+import { opcoesVendaErp, previaVendaErp } from './formulario-erp.js';
+import { condicoesListagemVendas, DE_LISTAGEM_VENDAS, ordemListagemVendas } from './listagem.js';
 import {
   alterarComplementosVendaErp,
   alterarRascunhoErp,
@@ -55,23 +74,7 @@ import {
   lerTrocas,
 } from './vales-erp.js';
 
-const colunasOrdenacao: Record<string, SQL> = {
-  cliente: sql`lower(fn_unaccent(coalesce(p.nome, v.nome_nota, v.cpf_cnpj_nota, '')))`,
-  codigo: sql`v.numero_exibicao`,
-  data: sql`coalesce(v.finalizada_em, v.iniciada_em)`,
-  tipo: sql`v.canal`,
-  situacao: sql`v.status`,
-  total_bruto: sql`v.subtotal_bruto`,
-  total: sql`v.total`,
-  loja: sql`l.codigo * 1000 + v.numero_caixa`,
-};
-
 const verLucro = (s: SessaoErp) => s.permissoes.has('vendas.ver_lucro');
-const lista = (valores: readonly string[]) =>
-  sql.join(
-    valores.map((v) => sql`${v}`),
-    sql`, `,
-  );
 
 /**
  * Vendas (ERP 15.4), as vendas do PDV (Fase 1C, bloco C12): listagem com os filtros pelo dia operacional (D7), loja
@@ -94,65 +97,10 @@ export class VendasController {
   @Get()
   async listar(@Query() query: unknown, @Sessao() sessao: SessaoErp): Promise<PaginaVendas> {
     const q = validar(filtroVendasSchema, query);
-    const ordem = ordemDaQuery(q, colunasOrdenacao, 'data:desc', sql`v.id`);
+    const ordem = ordemListagemVendas(q);
     const { limite, deslocamento } = limiteDeslocamento(q);
-    // F3-B56 (D249): "Todas" continua sem o rascunho; com o filtro Rascunho, o período vale sobre o dia da criação
-    // (`iniciada_em`, o rascunho não tem dia operacional), e o rascunho excluído (exclusão lógica) não aparece nunca.
-    const rascunho = q.situacao === 'rascunho';
-    const c: SQL[] = [
-      rascunho ? sql`v.excluido_em is null` : sql`v.status <> 'rascunho'`,
-      ...condicoesLoja(sessao, q),
-    ];
-    c.push(
-      ...intervaloDia(
-        rascunho ? diaOperacionalDe(sql`v.iniciada_em`) : sql`v.dia_operacional`,
-        q.dataInicial,
-        q.dataFinal,
-      ),
-    );
-    const codigo = q.codigo?.trim();
-    if (codigo) {
-      c.push(
-        /^\d{1,12}$/.test(codigo)
-          ? sql`v.numero = ${Number(codigo)}`
-          : sql`upper(v.numero_exibicao) = ${codigo.toUpperCase()}`,
-      );
-    }
-    if (q.clienteId) c.push(sql`v.cliente_id = ${q.clienteId}`);
-    const termo = contem(q.cliente);
-    if (termo) {
-      const digitos = q.cliente!.replace(/\D/g, '');
-      c.push(sql`(p.busca like lower(fn_unaccent(${termo})) or lower(fn_unaccent(coalesce(v.nome_nota, ''))) like lower(fn_unaccent(${termo}))
-        ${digitos.length >= 11 ? sql`or v.cpf_cnpj_nota = ${digitos}` : sql``})`);
-    }
-    if (q.numeroCaixa !== undefined) c.push(sql`v.numero_caixa = ${q.numeroCaixa}`);
-    if (q.tipo) c.push(sql`v.canal in (${lista(CANAIS_POR_TIPO_VENDA[q.tipo])})`);
-    if (q.situacao !== 'todas') c.push(sql`v.status = ${q.situacao}`);
-    if (q.devolucao !== 'todas') c.push(sql`v.devolucao = ${q.devolucao}`);
-    if (q.operadorId) c.push(sql`v.operador_id = ${q.operadorId}`);
-    if (q.vendedorId) c.push(sql`v.vendedor_id = ${q.vendedorId}`);
-    if (q.sessaoCaixaId) c.push(sql`v.sessao_caixa_id = ${q.sessaoCaixaId}`);
-    // F3-B21 (PDV 10.7): "Peso digitado", as vendas com algum item vivo de peso digitado no caixa.
-    if (q.pesoDigitado)
-      c.push(
-        sql`exists (select 1 from itens_venda iv where iv.venda_id = v.id and iv.peso_digitado and not iv.cancelado
-                   and iv.excluido_em is null)`,
-      );
-    // Só o pagamento que vale: o removido na tela de pagamento do caixa sobe `cancelado` e não pagou a venda. O
-    // `estornado` fica, para a venda cancelada continuar na forma em que foi paga (os totais já a deixam de fora).
-    if (q.formaPagamentoId)
-      c.push(
-        sql`exists (select 1 from pagamentos_venda pg where pg.venda_id = v.id
-          and pg.forma_pagamento_id = ${q.formaPagamentoId} and pg.status in ('aprovado', 'estornado')
-          and pg.excluido_em is null)`,
-      );
-    // F3-B52b (PDV 16.14; README › decisão 278): o filtro "Baixa interna" pela condição única dos relatórios (o `b` do
-    // `de`, a mesma conta da marca e dos totais).
-    if (q.baixaInterna === 'somente') c.push(sql`b.baixa`);
-    if (q.baixaInterna === 'sem') c.push(sql`not b.baixa`);
-    const onde = sql.join(c, sql` and `);
-    const de = sql`from vendas v join lojas l on l.id = v.loja_id left join pessoas p on p.id = v.cliente_id
-      cross join lateral (select ${baixaInterna()} as baixa) b`;
+    const onde = condicoesListagemVendas(sessao, q);
+    const de = DE_LISTAGEM_VENDAS;
     return this.s.tenancy.cx().consulta(async (db) => {
       const { rows } = await db.execute<Record<string, unknown>>(sql`
         select v.id, v.numero, v.numero_exibicao, v.cliente_id,
@@ -217,6 +165,54 @@ export class VendasController {
         },
       };
     });
+  }
+
+  /**
+   * Exportação da listagem (ERP 15.4.1; F3-B58; README da API › decisão 285): as vendas dos filtros da tela, na mesma
+   * ordem. Até o teto do mecanismo comum responde o arquivo (`200`); acima, `202` com a tarefa (o ícone Tarefas). O
+   * acesso (`vendas.exportar` ou `relatorios.exportar`, com `vendas.ver`), a loja permitida e o lucro são do provedor
+   * (`provedorListagemVendas`). Declarada antes de `:id`.
+   */
+  @Permissao('vendas.ver')
+  @Get('exportacao')
+  async exportacao(
+    @Query() query: Record<string, unknown>,
+    @Sessao() sessao: SessaoErp,
+    @Req() req: RequisicaoGenesis,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile | ExportacaoEmTarefa> {
+    const r = await this.s.exportacoes.exportar(
+      sessao,
+      origemDaRequisicao(req),
+      EXPORTACAO_VENDAS,
+      query ?? {},
+    );
+    if (r.tipo === 'arquivo') return r.arquivo;
+    res.status(202);
+    return r.tarefa;
+  }
+
+  /**
+   * O que o formulário da venda do ERP precisa na loja (F3-B58, `formulario-erp.ts`): as formas aceitas (D246), os
+   * vendedores e as chaves que o Finalizar confere. `vendas.ver` e (no serviço) `vendas.criar` ou `vendas.editar`.
+   */
+  @Permissao('vendas.ver')
+  @Get('opcoes-erp')
+  async opcoesErp(@Query() query: unknown, @Sessao() sessao: SessaoErp): Promise<OpcoesVendaErp> {
+    const { lojaId } = validar(z.object({ lojaId: z.uuid() }), query);
+    return this.s.tenancy.cx().consulta((db) => opcoesVendaErp(db, sessao, lojaId));
+  }
+
+  /**
+   * A prévia do formulário (F3-B58): o cálculo da gravação sobre o corpo do rascunho, sem gravar, com o cadastro dos
+   * produtos (variações, combo, complementos, lotes e saldo). Os totais a tela calcula pelo shared.
+   */
+  @Permissao('vendas.ver')
+  @Post('previa')
+  @HttpCode(200)
+  async previa(@Body() body: unknown, @Sessao() sessao: SessaoErp): Promise<PreviaVendaErp> {
+    const dados = validar(previaVendaErpSchema, body);
+    return this.s.tenancy.cx().consulta((db) => previaVendaErp(db, sessao, dados));
   }
 
   @Permissao('vendas.ver')
