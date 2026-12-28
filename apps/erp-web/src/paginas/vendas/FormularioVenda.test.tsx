@@ -105,6 +105,7 @@ function previaFalsa(corpo: CriarRascunhoVendaEntrada, parcelado = false): Previ
     })),
     erro: null,
     descontoClientePct: null,
+    orcamento: null,
     produtos: [
       {
         id: CERVEJA,
@@ -177,6 +178,8 @@ const ITEM = {
   kitComponenteId: null,
   kitAlternativaId: null,
   kitAcrescimo: '0.0000',
+  itemOrcamentoId: null,
+  descontoItemOrcamento: null,
   complementos: [],
 } satisfies VendaDetalhe['itens'][number];
 
@@ -230,6 +233,7 @@ const RASCUNHO: VendaDetalhe = {
   itens: [ITEM],
   pagamentos: [],
   trocas: [],
+  orcamento: null,
   alertas: [],
   lucro: null,
   versao: 4,
@@ -283,6 +287,7 @@ describe('as contas da tela (F3-B58)', () => {
       desconto: '10%',
       complementos: [],
       combo: {},
+      doOrcamento: null,
     };
     const previa = previaFalsa({ lojaId: LOJA, itens: [{ produtoId: CERVEJA, quantidade: '4' }] });
     const t = totaisAoVivo(previa, [linha], {
@@ -553,6 +558,112 @@ describe('o formulário da venda do ERP (F3-B58; ERP 15.4.2)', () => {
     expect(ultima.corpo).not.toHaveProperty('descontoTotal');
     // 10% cabe no limite do usuário (10%): sem o aviso do limite.
     expect(screen.queryByTestId('aviso-limite-desconto')).not.toBeInTheDocument();
+  }, 30_000);
+
+  it('a venda convertida de um orçamento (F3-B62, D258): o aviso, o desconto da linha só o do usuário, a prévia com o rascunho e o vínculo', async () => {
+    const u = userEvent.setup();
+    const REFRI = '01928f3a-0000-7000-8000-0000000000e2';
+    const ITEM_ORC = '01928f3a-0000-7000-8000-0000000000c2';
+    const ORC = '01928f3a-0000-7000-8000-0000000000c1';
+    const DO_ORCAMENTO: VendaDetalhe = {
+      ...RASCUNHO,
+      operadorId: '01928f3a-7c1e-7b2d-9a40-5e2f1c3d4b5a',
+      orcamento: { id: ORC, codigo: 12, precos: 'manter' },
+      descontoItens: '3.00',
+      descontoTotal: '1.00',
+      descontoTotalOrigem: 'orcamento',
+      total: '16.00',
+      // R$ 1,00 do usuário e R$ 2,00 do orçamento no item.
+      itens: [
+        {
+          ...ITEM,
+          origemPreco: 'orcamento',
+          descontoItem: '3.00',
+          valorLiquido: '16.00',
+          itemOrcamentoId: ITEM_ORC,
+          descontoItemOrcamento: '2.00',
+        },
+      ],
+    };
+    const { chamadas } = simularApi(
+      ...rotasSessao({
+        permissoes: ['vendas.ver', 'vendas.editar', 'orcamentos.ver'],
+        lojas: LOJAS,
+        todasLojas: false,
+      }),
+      ({ url, metodo, corpo }) =>
+        metodo === 'POST' && url.pathname === '/api/vendas/previa'
+          ? {
+              corpo: {
+                ...previaFalsa(corpo as CriarRascunhoVendaEntrada),
+                orcamento: {
+                  id: ORC,
+                  codigo: 12,
+                  precos: 'manter',
+                  descontoOrcamento: '1.00',
+                  descontoItensOrcamento: ['2.00'],
+                },
+              } satisfies PreviaVendaErp,
+            }
+          : undefined,
+      ({ url }) =>
+        url.pathname === '/api/produtos/busca'
+          ? {
+              corpo: [
+                {
+                  id: REFRI,
+                  codigo: 8,
+                  nome: 'REFRI LATA',
+                  tipo: 'simples',
+                  ativo: true,
+                  unidadeId: 'u1',
+                  unidadeSigla: 'UN',
+                  permiteFracao: false,
+                  controlaEstoque: true,
+                  ean: null,
+                  precoVenda: '4.0000',
+                  precoAtacado: null,
+                  qtdMinimaAtacado: null,
+                  precoCusto: null,
+                  grupoPrecoQuantidadeId: null,
+                } satisfies ProdutoOpcao,
+              ],
+            }
+          : undefined,
+      ...rotasVendaErp(DO_ORCAMENTO),
+    );
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    const aviso = await screen.findByTestId('aviso-orcamento-da-venda');
+    expect(aviso).toHaveTextContent('Venda do orçamento 12 com os preços do orçamento');
+    expect(within(aviso).getByRole('link', { name: '12' })).toHaveAttribute(
+      'href',
+      `/vendas/orcamentos/${ORC}`,
+    );
+    // 20,00 − 1,00 (do usuário) − 2,00 (do orçamento no item) − 1,00 (do orçamento no total).
+    await waitFor(() => expect(screen.getAllByTestId('total-venda')[0]).toHaveTextContent('R$ 16,00'));
+    expect(screen.getByDisplayValue('1,00')).toBeInTheDocument();
+    const previa = chamadas.filter((c) => c.url.pathname === '/api/vendas/previa').at(-1)!;
+    expect(previa.corpo).toMatchObject({
+      vendaId: VENDA,
+      itens: [
+        { produtoId: CERVEJA, quantidade: '4', descontoItem: { valor: '1.00' }, itemOrcamentoId: ITEM_ORC },
+      ],
+    });
+    // Os descontos do orçamento ficam fora do limite (10%): R$ 1,00 do usuário em R$ 20,00 não avisa.
+    expect(screen.queryByTestId('aviso-limite-desconto')).not.toBeInTheDocument();
+    // Trocar o produto da linha solta o vínculo (D258: vira item novo; a API recusaria o item de outro produto).
+    const grade = screen.getByRole('table', { name: 'Itens da venda' });
+    const campo = within(grade).getByLabelText('Produto da linha 1');
+    await u.clear(campo);
+    await u.type(campo, 'refri');
+    await u.click(
+      await screen.findByRole('option', { name: '8 - REFRI LATA', hidden: true }, { timeout: 3000 }),
+    );
+    await waitFor(() =>
+      expect(chamadas.filter((c) => c.url.pathname === '/api/vendas/previa').at(-1)!.corpo).toMatchObject({
+        itens: [{ produtoId: REFRI, itemOrcamentoId: null }],
+      }),
+    );
   }, 30_000);
 
   it('o lote vencido não é oferecido (D287 (A)); o já gravado que venceu aparece para ser trocado', async () => {

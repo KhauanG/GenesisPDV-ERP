@@ -332,6 +332,15 @@ export interface ItemVendaDetalhe {
   kitAlternativaId: string | null;
   kitAcrescimo: string;
   complementos: ComplementoItemVendaDetalhe[];
+  /** O item do orçamento de onde a linha veio (F3-B62, F3-B63; sem FK); nulo fora do orçamento. */
+  itemOrcamentoId: string | null;
+  /**
+   * Na venda do ERP convertida de um orçamento (F3-B62; D258), em qualquer situação (rascunho, finalizada ou
+   * cancelada): a parte de `descontoItem` que veio do orçamento (R$, na proporção da quantidade, fora do limite); o
+   * resto é o desconto que o usuário deu por cima, que o formulário do rascunho mostra no campo do item. Nulo na venda
+   * sem orçamento, na do caixa e na linha sem desconto do orçamento (ou sem o vínculo).
+   */
+  descontoItemOrcamento: string | null;
 }
 
 /** Um complemento escolhido no item (`itens_venda_complementos`, MD 3.11.3). */
@@ -453,6 +462,11 @@ export interface VendaDetalhe {
    * reabrir: com os dois descontos juntos a venda guarda só a soma, e o acréscimo só em R$. Nulo fora do rascunho.
    */
   formularioRascunho: FormularioRascunhoVenda | null;
+  /**
+   * O orçamento que a venda converteu (`vendas.orcamento_id`; F3-B62, F3-B63), com o código e, na do ERP, como os
+   * preços vieram ("Manter preços" ou "Atualizar", lido da conversão); nulo sem orçamento.
+   */
+  orcamento: OrcamentoDaVendaDetalhe | null;
   valorFrete: string;
   enderecoEntregaId: string | null;
   /** O endereço de entrega como estava ao gravar (o snapshot de `vendas.endereco_entrega`). */
@@ -463,6 +477,19 @@ export interface VendaDetalhe {
   complementos: ComplementosVenda;
   transportadoraNome: string | null;
 }
+
+/** O orçamento da venda (`VendaDetalhe.orcamento`). */
+export interface OrcamentoDaVendaDetalhe {
+  id: string;
+  /** Nulo quando o orçamento não chegou à nuvem (a venda do caixa que o importou antes). */
+  codigo: number | null;
+  /** Só na venda do ERP convertida (F3-B62): `manter` (os preços do orçamento) ou `atualizar` (os do cadastro). */
+  precos: PrecosConversaoOrcamento | null;
+}
+
+/** "Manter preços do orçamento" ou "Atualizar para os preços atuais" (ERP 15.1 › Converter no ERP; F3-B62). */
+export const PRECOS_CONVERSAO_ORCAMENTO = ['manter', 'atualizar'] as const;
+export type PrecosConversaoOrcamento = (typeof PRECOS_CONVERSAO_ORCAMENTO)[number];
 
 // ---------------------------------------------------------------------------------------------------------------
 // Rascunho da venda do ERP (ERP 15.4.2; Fase 3, F3-B56; D244, D246, D247, D249; README da API › decisão 283)
@@ -603,7 +630,11 @@ export interface EnderecoEntregaVenda {
  * - `combo`: a escolha de cada posição do kit (`componenteId` = `produtos_componentes.id`; a posição sem escolha leva o
  *   produto padrão); nulo fora do combo;
  * - `loteId`: o lote escolhido (`produtos_lotes`), do produto, da variação e do estoque da loja (ou sem estoque); nulo
- *   = sem lote (o Finalizar do F3-B57 baixa pelo FEFO). O combo não leva lote.
+ *   = sem lote (o Finalizar do F3-B57 baixa pelo FEFO). O combo não leva lote;
+ * - `itemOrcamentoId`: na venda convertida de um orçamento (F3-B62), o item do orçamento de onde a linha veio (o mesmo
+ *   produto e a mesma variação, uma linha por item). É o que mantém o preço do orçamento ("Manter preços") e põe o
+ *   desconto do item do orçamento, na proporção da quantidade e fora do limite do usuário, por baixo do `descontoItem`
+ *   (que é só o que o usuário dá por cima; D258); a linha nova vai sem ele, a preço do cadastro.
  */
 export const itemRascunhoVendaSchema = z.object({
   produtoId: z.uuid(),
@@ -619,6 +650,7 @@ export const itemRascunhoVendaSchema = z.object({
     .max(50)
     .nullable()
     .default(null),
+  itemOrcamentoId: uuidNulo,
 });
 export type ItemRascunhoVenda = z.infer<typeof itemRascunhoVendaSchema>;
 
@@ -786,7 +818,10 @@ export interface OpcoesVendaErp {
 }
 
 /** O corpo do `POST /vendas/previa`: o mesmo do `POST /vendas` (a loja e o conteúdo do rascunho), sem gravar nada. */
-export const previaVendaErpSchema = criarRascunhoVendaSchema;
+export const previaVendaErpSchema = criarRascunhoVendaSchema.extend({
+  /** O rascunho que a tela edita: na venda convertida de um orçamento, a prévia segue a conversão (F3-B62). */
+  vendaId: uuidNulo,
+});
 export type PreviaVendaErpEntrada = z.input<typeof previaVendaErpSchema>;
 
 /** Uma linha que a venda gravaria (o combo vira uma por posição), com o preço e o bruto pelo cadastro. */
@@ -872,10 +907,25 @@ export interface PreviaVendaErp {
   descontoClientePct: string | null;
   produtos: ProdutoPreviaVenda[];
   /**
+   * A venda convertida de um orçamento (F3-B62; D258): a parcela do desconto do orçamento no total e, por item da tela
+   * (na ordem de `itens`), a parte do desconto do item que veio do orçamento, as duas em R$ e na proporção da quantidade
+   * que ficou, fora do limite do usuário (a tela as passa ao `calcularVenda`). Nulo sem orçamento.
+   */
+  orcamento: OrcamentoPreviaVenda | null;
+  /**
    * O aviso do limite de crédito da aba Financeiro (D246), antes do Finalizar: a mesma conta do Finalizar sobre os
    * pagamentos a prazo da tela; vazio sem cliente, sem forma a prazo ou quando o cálculo recusa.
    */
   avisos: AvisoFinalizarVenda[];
+}
+
+/** {@link PreviaVendaErp.orcamento}. */
+export interface OrcamentoPreviaVenda {
+  id: string;
+  codigo: number;
+  precos: PrecosConversaoOrcamento;
+  descontoOrcamento: string;
+  descontoItensOrcamento: string[];
 }
 
 /** Soma `n` meses a uma data `aaaa-mm-dd` (o dia que não existe no mês cai no último dia dele). */

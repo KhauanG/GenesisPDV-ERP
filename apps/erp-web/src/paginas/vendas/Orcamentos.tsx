@@ -15,6 +15,8 @@ import {
   validadeOrcamento,
   valoresDoOrcamento,
   type AlterarOrcamentoEntrada,
+  type ConversaoOrcamento,
+  type ConverterOrcamentoEntrada,
   type CriarOrcamentoEntrada,
   type DescontoInformadoVenda,
   type ItemOrcamentoEntrada,
@@ -27,6 +29,7 @@ import {
   type PessoaDetalhe,
   type PessoaOpcao,
   type PreviaOrcamento,
+  type PrecosConversaoOrcamento,
   type PreviaOrcamentoEntrada,
   type ProdutoOpcao,
   type ProdutoPreviaOrcamento,
@@ -65,6 +68,7 @@ import {
   IconMessageCheck,
   IconPlus,
   IconPrinter,
+  IconShoppingCart,
   IconTrash,
 } from '@tabler/icons-react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -96,7 +100,9 @@ import { lerDescontoTela } from './FormularioVenda';
  * folga) e a tela soma ao vivo pelo `calcularOrcamento` do shared: a mesma conta da gravação, nunca uma segunda. O item
  * reaberto que não muda de produto, variação nem quantidade mantém o preço do orçamento. Imprimir usa o template
  * `orcamento_logado`; "Copiar texto" leva o orçamento ao WhatsApp à mão (sem envio, D116). Com a reserva vigente de
- * um caixa, a tela fica só de leitura e oferece "Liberar reserva" a quem tem `vendas.cancelar`.
+ * um caixa, a tela fica só de leitura e oferece "Liberar reserva" a quem tem `vendas.cancelar`. "Converter em venda"
+ * (F3-B62; README do ERP › decisão 132) pergunta "Manter preços" ou "Atualizar" (no expirado, Atualizar e a
+ * confirmação) e abre o rascunho da venda criado.
  */
 
 export const ROTA_ORCAMENTOS = '/vendas/orcamentos';
@@ -485,7 +491,9 @@ export function FormularioOrcamento({ orcamento }: { orcamento: OrcamentoDetalhe
   );
   const [mostrarErros, setMostrarErros] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
-  const [modal, setModal] = useState<null | 'excluir' | 'cancelar' | 'resposta' | 'liberar'>(null);
+  const [modal, setModal] = useState<null | 'excluir' | 'cancelar' | 'resposta' | 'liberar' | 'converter'>(
+    null,
+  );
   const [abaNova, setAbaNova] = useState<string>('dados');
   const atual = orcamento ? ((ABAS as readonly string[]).includes(aba ?? '') ? aba! : 'dados') : abaNova;
   const mudar = (f: (e: EstadoOrcamento) => EstadoOrcamento) => {
@@ -660,6 +668,27 @@ export function FormularioOrcamento({ orcamento }: { orcamento: OrcamentoDetalhe
       aoGravar(o, 'Reserva liberada.');
     },
   });
+  const converter = useMutation({
+    mutationFn: (c: Omit<ConverterOrcamentoEntrada, 'versao'>) =>
+      apiErp.post<ConversaoOrcamento>(`/orcamentos/${segmento(orcamento!.id)}/converter`, {
+        versao: orcamento!.versao,
+        ...c,
+      } satisfies ConverterOrcamentoEntrada),
+    onSuccess: (c) => {
+      setModal(null);
+      void queryClient.invalidateQueries({ queryKey: ['listagem', 'orcamentos'] });
+      void queryClient.invalidateQueries({ queryKey: chave });
+      notifications.show({
+        color: 'green',
+        message: `Orçamento ${orcamento!.codigo} convertido no rascunho da venda ${c.vendaNumeroExibicao}.`,
+      });
+      navigate(`/vendas/${c.vendaId}`);
+    },
+    onError: (e) => {
+      setModal(null);
+      aoErro(e);
+    },
+  });
   const excluir = useMutation({
     mutationFn: () => apiErp.del(`/orcamentos/${segmento(orcamento!.id)}`),
     onSuccess: () => {
@@ -673,7 +702,12 @@ export function FormularioOrcamento({ orcamento }: { orcamento: OrcamentoDetalhe
     },
   });
   const ocupado =
-    gravar.isPending || cancelar.isPending || responder.isPending || duplicar.isPending || excluir.isPending;
+    gravar.isPending ||
+    cancelar.isPending ||
+    responder.isPending ||
+    duplicar.isPending ||
+    excluir.isPending ||
+    converter.isPending;
 
   // ------------------------------------------------ o que vale
   const reserva = orcamento?.reserva ?? null;
@@ -920,6 +954,23 @@ export function FormularioOrcamento({ orcamento }: { orcamento: OrcamentoDetalhe
                   onClick={() => duplicar.mutate()}
                 >
                   Duplicar
+                </Button>
+              )}
+              {aberto && pode('orcamentos.converter') && pode('vendas.criar') && pode('vendas.ver') && (
+                <Button
+                  variant="default"
+                  leftSection={<IconShoppingCart size={16} />}
+                  disabled={ocupado || !!reserva || !orcamento.ativo}
+                  title={
+                    !orcamento.ativo
+                      ? 'Orçamento inativo não se converte: ative-o antes.'
+                      : reserva
+                        ? 'Reservado por um caixa: não se converte enquanto o caixa o usa.'
+                        : undefined
+                  }
+                  onClick={() => setModal('converter')}
+                >
+                  Converter em venda
                 </Button>
               )}
               {aberto && pode('orcamentos.editar') && (
@@ -1257,6 +1308,14 @@ export function FormularioOrcamento({ orcamento }: { orcamento: OrcamentoDetalhe
               </Group>
             </Stack>
           </Modal>
+          {modal === 'converter' && (
+            <ModalConverter
+              orcamento={orcamento}
+              pendente={converter.isPending}
+              aoConfirmar={(c) => converter.mutate(c)}
+              aoFechar={() => setModal(null)}
+            />
+          )}
           <ModalResposta
             aberto={modal === 'resposta'}
             atual={orcamento.respondido}
@@ -1283,6 +1342,66 @@ export function FormularioOrcamento({ orcamento }: { orcamento: OrcamentoDetalhe
         </>
       )}
     </Stack>
+  );
+}
+
+/**
+ * "Converter em venda" (ERP 15.1 › Converter no ERP; F3-B62; D257): "Manter preços do orçamento" (o padrão no válido) ou
+ * "Atualizar para os preços atuais" (o padrão no expirado, que pede a confirmação). Os descontos do orçamento vão para
+ * a venda fora do limite do usuário (D258); o que ele der por cima no formulário da venda conta.
+ */
+export function ModalConverter({
+  orcamento,
+  pendente,
+  aoConfirmar,
+  aoFechar,
+}: {
+  orcamento: Pick<OrcamentoDetalhe, 'codigo' | 'situacao' | 'validoAte'>;
+  pendente: boolean;
+  aoConfirmar: (c: { precos: PrecosConversaoOrcamento; confirmarExpirado: boolean }) => void;
+  aoFechar: () => void;
+}) {
+  const expirado = orcamento.situacao === 'expirado';
+  const [precos, setPrecos] = useState<PrecosConversaoOrcamento>(expirado ? 'atualizar' : 'manter');
+  const [confirmado, setConfirmado] = useState(false);
+  return (
+    <Modal opened onClose={aoFechar} title={`Converter o orçamento ${orcamento.codigo} em venda`}>
+      <Stack>
+        <Text size="sm">
+          Cria o rascunho da venda com o cliente, o vendedor, os itens, os descontos e as observações do
+          orçamento, e o orçamento fica Convertido. Os descontos do orçamento não contam no seu limite;
+          excluir o rascunho devolve o orçamento.
+        </Text>
+        <SegmentedControl
+          value={precos}
+          onChange={(v) => setPrecos(v as PrecosConversaoOrcamento)}
+          data={[
+            { value: 'manter', label: 'Manter preços do orçamento' },
+            { value: 'atualizar', label: 'Atualizar para os preços atuais' },
+          ]}
+        />
+        {expirado && (
+          <Checkbox
+            label={`O orçamento venceu em ${formatarData(orcamento.validoAte)}: converter mesmo assim`}
+            checked={confirmado}
+            onChange={(ev) => setConfirmado(ev.currentTarget.checked)}
+          />
+        )}
+        <Group justify="flex-end">
+          <Button variant="default" onClick={aoFechar}>
+            Voltar
+          </Button>
+          <Button
+            leftSection={<IconShoppingCart size={16} />}
+            loading={pendente}
+            disabled={expirado && !confirmado}
+            onClick={() => aoConfirmar({ precos, confirmarExpirado: expirado && confirmado })}
+          >
+            Converter em venda
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
   );
 }
 

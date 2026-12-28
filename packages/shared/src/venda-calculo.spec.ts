@@ -13,6 +13,7 @@ import {
   expandirCombo,
   motivoQuantidadeInvalida,
   PRECO_MANUAL_MAXIMO,
+  precoKitMantido,
   precoSemQuantidade,
   QUANTIDADE_MAXIMA_LINHA_CAIXA,
   ratearCombo,
@@ -20,6 +21,7 @@ import {
   resolverPrecoDec,
   VALOR_BRUTO_MAXIMO,
   valorDaLinha,
+  valorDaLinhaMantida,
   vendaCabeNoLimite,
   type DescontoInformado,
   type FaixaPrecoDec,
@@ -700,6 +702,146 @@ describe('totais.vetores.json: calcularVenda = Venda.Recalcular do caixa (PDV 12
     expect([operador.descontoTotalOrigem, operador.limite.desconto]).toEqual(['operador', '10.01']);
     expect(cabeNoLimiteDesconto(operador.limite, '10')).toBe(false);
     expect(cabeNoLimiteDesconto(operador.limite, '10.01')).toBe(true);
+  });
+
+  it('F3-B62 (D258): a parcela do orçamento e a parte do item que veio dele ficam fora do limite; o F6 por cima conta', () => {
+    const itens = [
+      { sequencia: 1, quantidade: '2', precoTabela: '50.00', valorBruto: '100.00', origemPreco: 'orcamento' },
+      { sequencia: 2, quantidade: '1', precoTabela: '20.00', valorBruto: '20.00', origemPreco: 'varejo' },
+    ] as const;
+    const so = calcularVenda({
+      itens: [{ ...itens[0], descontoItemOrcamento: '10.00' }, itens[1]],
+      descontoOrcamento: '5.00',
+    });
+    expect([so.descontoTotal, so.descontoTotalOrigem, so.descontoTotalPct, so.total]).toEqual([
+      '5.00',
+      'orcamento',
+      null,
+      '105.00',
+    ]);
+    expect([so.itens[0]!.descontoItem, so.limite.desconto, so.itens[0]!.limite!.desconto]).toEqual([
+      '10.00',
+      '0.00',
+      '0.00',
+    ]);
+    expect(vendaCabeNoLimite(so, '0')).toBe(true);
+    // O desconto do operador por cima: a origem passa a `operador`, e só a parte dele conta (e o que o item passou
+    // da parte do orçamento).
+    const f6 = calcularVenda({
+      itens: [{ ...itens[0], descontoItem: { valor: '2.00' }, descontoItemOrcamento: '10.00' }, itens[1]],
+      descontoOrcamento: '5.00',
+      descontoTotal: { percentual: '5' },
+    });
+    expect([f6.descontoTotal, f6.descontoTotalOrigem, f6.descontoTotalPct]).toEqual([
+      '10.40',
+      'operador',
+      null,
+    ]);
+    expect([f6.itens[0]!.descontoItem, f6.limite.desconto, f6.itens[0]!.limite!.desconto]).toEqual([
+      '12.00',
+      '7.40',
+      '2.00',
+    ]);
+    // O informado cabe no que o do orçamento deixou no item.
+    expect(
+      recusa(() =>
+        calcularVenda({
+          itens: [{ ...itens[0], descontoItem: { valor: '90.00' }, descontoItemOrcamento: '10.00' }],
+        }),
+      ),
+    ).toMatchObject({
+      codigo: 'DESCONTO_ITEM_INVALIDO',
+      mensagem: 'O desconto do item 1 deve ser maior que zero e menor que R$ 90,00.',
+    });
+    // Com o do cliente: as três parcelas somadas, e a do orçamento continua fora; sem o operador, origem `orcamento`.
+    const cliente = calcularVenda({
+      itens,
+      descontoCliente: { percentual: '10' },
+      descontoOrcamento: '5.00',
+    });
+    expect([cliente.descontoTotal, cliente.descontoTotalOrigem, cliente.limite.desconto]).toEqual([
+      '17.00',
+      'orcamento',
+      '0.00',
+    ]);
+    // A parcela nunca recusa: o que passa do líquido mínimo fica de fora (o operador não tem mais o que dar).
+    const caiu = calcularVenda({
+      itens: [
+        { sequencia: 1, quantidade: '1', precoTabela: '4.00', valorBruto: '4.00', origemPreco: 'varejo' },
+      ],
+      descontoOrcamento: '9.00',
+    });
+    expect([caiu.descontoTotal, caiu.total]).toEqual(['3.99', '0.01']);
+    const itemCaiu = calcularVenda({
+      itens: [
+        {
+          sequencia: 1,
+          quantidade: '1',
+          precoTabela: '4.00',
+          valorBruto: '4.00',
+          origemPreco: 'varejo',
+          descontoItemOrcamento: '6.00',
+        },
+      ],
+    });
+    expect([itemCaiu.itens[0]!.descontoItem, itemCaiu.total, itemCaiu.limite.desconto]).toEqual([
+      '3.99',
+      '0.01',
+      '0.00',
+    ]);
+    expect(
+      recusa(() =>
+        calcularVenda({
+          itens: [
+            { sequencia: 1, quantidade: '1', precoTabela: '4.00', valorBruto: '4.00', origemPreco: 'varejo' },
+          ],
+          descontoOrcamento: '3.00',
+          descontoTotal: { valor: '1.00' },
+        }),
+      ),
+    ).toMatchObject({ codigo: 'DESCONTO_ACIMA_DO_MAXIMO' });
+  });
+
+  it('F3-B62 "Manter preços": as unidades a mais pelo cadastro, e o preço de volume perdido conta no limite', () => {
+    const orc = { quantidade: '10', precoUnitario: '4.00' };
+    const linha = (l: ReturnType<typeof valorDaLinhaMantida>) => [
+      l.valorBruto,
+      l.precoUnitario,
+      l.precoTabela,
+    ];
+    // Até a quantidade do orçamento: o preço dele, igual de tabela (o cadastro que subiu para 5,00 não conta).
+    expect(linha(valorDaLinhaMantida(orc, '10', '5.00', '5.00'))).toEqual(['40.00', '4.0000', '4.0000']);
+    expect(linha(valorDaLinhaMantida(orc, '9', '5.00', '5.00'))).toEqual(['36.00', '4.0000', '4.0000']);
+    // Acima: só a 11ª pelo cadastro (10 × 4,00 + 5,00), a média em 4 casas e a tabela truncada (nunca acima do valor).
+    expect(linha(valorDaLinhaMantida(orc, '11', '5.00', '5.00'))).toEqual(['45.00', '4.0909', '4.0909']);
+    expect(linha(valorDaLinhaMantida(orc, '12', '5.00', '5.00'))).toEqual(['50.00', '4.1667', '4.1666']);
+    // Os complementos somam por unidade, nas duas partes.
+    expect(linha(valorDaLinhaMantida(orc, '11', '5.00', '5.00', '1.00'))).toEqual([
+      '56.00',
+      '5.0909',
+      '5.0909',
+    ]);
+    // O atacado de 12 (4,50 contra 5,00) que a venda perdeu ao ficar com 1: a diferença vai na tabela.
+    const atacado = { quantidade: '12', precoUnitario: '4.50' };
+    expect(linha(valorDaLinhaMantida(atacado, '1', '5.00', '4.50'))).toEqual(['4.50', '4.5000', '5.0000']);
+    // Mais quantidade baixa o cadastro: não há perda, e o preço do orçamento fica (a regra não sobe nem desce o dele).
+    expect(linha(valorDaLinhaMantida(atacado, '12', '4.50', '5.00'))).toEqual(['54.00', '4.5000', '4.5000']);
+    const comLinha = (l: ReturnType<typeof valorDaLinhaMantida>, quantidade: string) =>
+      calcularVenda({ itens: [{ sequencia: 1, quantidade, ...l }] });
+    // A redução do volume perdido conta no limite (10%), como a do preço manual; o arredondamento da média, nunca.
+    const uma = comLinha(valorDaLinhaMantida(atacado, '1', '5.00', '4.50'), '1');
+    expect([uma.itens[0]!.reducaoPrecoManual, uma.limite.desconto]).toEqual(['0.50', '0.50']);
+    expect(vendaCabeNoLimite(uma, '9')).toBe(false);
+    expect(vendaCabeNoLimite(uma, '10')).toBe(true);
+    for (const q of ['11', '12', '13', '17', '23.5', '9999']) {
+      const l = valorDaLinhaMantida({ quantidade: '3', precoUnitario: '3.3333' }, q, '7.77', '7.77');
+      expect(vendaCabeNoLimite(comLinha(l, q), '0'), q).toBe(true);
+    }
+    // O combo: até a quantidade do orçamento o preço do kit dele, os a mais pelo do cadastro (a média, sem arredondar).
+    expect(precoKitMantido({ quantidade: '2', precoUnitario: '20.00' }, '1', '25.00').toString()).toBe('20');
+    expect(
+      decTexto(precoKitMantido({ quantidade: '2', precoUnitario: '20.00' }, '3', '25.00').times(3), 2),
+    ).toBe('65.00');
   });
 
   it('recusa o valor informado fora das bordas da leitura do caixa (Desconto.Ler), com códigos próprios', () => {

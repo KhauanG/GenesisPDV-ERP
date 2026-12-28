@@ -1,5 +1,6 @@
 import {
   calcularOrcamento,
+  type ConversaoOrcamento,
   dataNoFuso,
   DIAS_VALIDADE_ORCAMENTO_PADRAO,
   type OpcoesOrcamento,
@@ -175,6 +176,15 @@ function api(permissoes: string[], detalhe: OrcamentoDetalhe = DETALHE, opcoes: 
         };
       if (url.pathname === `/api/orcamentos/${ORC}` && metodo === 'PUT')
         return { corpo: { ...detalhe, versao: detalhe.versao + 1 } };
+      if (url.pathname === `/api/orcamentos/${ORC}/converter` && metodo === 'POST')
+        return {
+          status: 201,
+          corpo: {
+            vendaId: '01928f3a-0000-7000-8000-0000000000f9',
+            vendaNumeroExibicao: 'L01-C00-000010',
+            precos: (corpo as { precos: 'manter' | 'atualizar' }).precos,
+          } satisfies ConversaoOrcamento,
+        };
       if (url.pathname === `/api/orcamentos/${ORC}/liberar-reserva` && metodo === 'POST')
         return { corpo: { ...detalhe, reserva: null, versao: detalhe.versao + 1 } };
       if (url.pathname === `/api/orcamentos/${ORC}`) return { corpo: detalhe };
@@ -401,5 +411,74 @@ describe('Vendas › Orçamentos (F3-B61)', () => {
     expect(await screen.findByDisplayValue('2027-01-03')).toBeInTheDocument();
     expect(await screen.findByDisplayValue('1 - MARIA SILVA')).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'Histórico' })).not.toBeInTheDocument();
+  }, 30_000);
+
+  it('Converter em venda (F3-B62): com orcamentos.converter, vendas.criar e vendas.ver; Manter ou Atualizar; abre a venda; o expirado pede a confirmação', async () => {
+    const u = userEvent.setup();
+    const pagina = () =>
+      renderizarComSessao(<PaginaOrcamento />, `/vendas/orcamentos/${ORC}`, 'vendas/orcamentos/:id/:aba?');
+    const pode = ['orcamentos.ver', 'orcamentos.converter', 'vendas.criar', 'vendas.ver'];
+    // Sem vendas.criar ou sem vendas.ver (a venda criada abre em seguida; ou sem orcamentos.converter), o botão não
+    // aparece; reservado por um caixa ou inativo, fica desabilitado, com o motivo no title.
+    for (const sem of ['vendas.criar', 'vendas.ver']) {
+      api(pode.filter((x) => x !== sem));
+      const r0 = pagina();
+      expect(await screen.findByRole('button', { name: 'Imprimir' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Converter em venda' }), sem).not.toBeInTheDocument();
+      r0.unmount();
+    }
+    api(pode, { ...DETALHE, ativo: false });
+    let r = pagina();
+    expect(await screen.findByRole('button', { name: 'Converter em venda' })).toBeDisabled();
+    r.unmount();
+    api(pode, { ...DETALHE, reserva: { numeroCaixa: 3, reservadoAte: '2026-12-28T20:00:00.000Z' } });
+    r = pagina();
+    const reservado = await screen.findByRole('button', { name: 'Converter em venda' });
+    expect(reservado).toBeDisabled();
+    expect(reservado).toHaveAttribute('title', expect.stringContaining('Reservado por um caixa'));
+    r.unmount();
+
+    // O válido: "Manter preços" é o padrão; o usuário escolhe Atualizar.
+    let simulada = api(pode);
+    r = pagina();
+    await u.click(await screen.findByRole('button', { name: 'Converter em venda' }));
+    let modal = await screen.findByRole('dialog', { name: 'Converter o orçamento 12 em venda' });
+    expect(within(modal).getByRole('radio', { name: 'Manter preços do orçamento' })).toBeChecked();
+    await u.click(within(modal).getByText('Atualizar para os preços atuais'));
+    await u.click(within(modal).getByRole('button', { name: 'Converter em venda' }));
+    await waitFor(() =>
+      expect(simulada.chamadas.find((c) => c.url.pathname.endsWith('/converter'))?.corpo).toEqual({
+        versao: DETALHE.versao,
+        precos: 'atualizar',
+        confirmarExpirado: false,
+      }),
+    );
+    // Convertido, a tela abre o rascunho da venda (README do ERP › decisão 132).
+    await waitFor(() =>
+      expect(r.router.state.location.pathname).toBe('/vendas/01928f3a-0000-7000-8000-0000000000f9'),
+    );
+    r.unmount();
+
+    // O expirado: Atualizar é o padrão e o botão espera a confirmação.
+    simulada = api(pode, {
+      ...DETALHE,
+      situacao: 'expirado',
+      validoAte: '2026-12-21',
+    });
+    pagina();
+    await u.click(await screen.findByRole('button', { name: 'Converter em venda' }));
+    modal = await screen.findByRole('dialog', { name: 'Converter o orçamento 12 em venda' });
+    expect(within(modal).getByRole('radio', { name: 'Atualizar para os preços atuais' })).toBeChecked();
+    const converter = within(modal).getByRole('button', { name: 'Converter em venda' });
+    expect(converter).toBeDisabled();
+    await u.click(within(modal).getByRole('checkbox', { name: /venceu em 21\/12\/2026/ }));
+    await u.click(converter);
+    await waitFor(() =>
+      expect(simulada.chamadas.find((c) => c.url.pathname.endsWith('/converter'))?.corpo).toEqual({
+        versao: DETALHE.versao,
+        precos: 'atualizar',
+        confirmarExpirado: true,
+      }),
+    );
   }, 30_000);
 });

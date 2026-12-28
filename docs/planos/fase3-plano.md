@@ -2951,6 +2951,19 @@ conferida, e o merge fica para depois das 17h (o vigia implanta após a meia-noi
 - **Testes:** duas conversões em corrida; inativo recusado; expirado; `orcamentos.converter`; loja não permitida; reserva vigente;
   **excluir o rascunho reabre**, excluir depois da conversão pelo caixa não reabre, cancelar a venda finalizada não reabre.
 - **Depende de:** F3-B56, F3-B61.
+- **[Feito (F3-B62)]** README da API › decisão 291, do ERP › decisão 132; ERP 15.1 (a regra Converter no ERP e a rota); sem
+  migração, sem permissão nova, sem D nova e sem mudança no `versoes_schema` (nada desce diferente ao caixa: o orçamento convertido
+  já descia pelo `operacao`). No shared, a parcela do orçamento no `calcularVenda` (`descontoOrcamento` no total e
+  `descontoItemOrcamento` por item, fora do limite; o que o usuário dá por cima conta e a origem passa a `operador`), o
+  `converterOrcamentoSchema` e o `vendaId` da prévia. Na API, `orcamentos/conversao.ts` (o rascunho a partir do orçamento),
+  `vendas/orcamento-da-venda.ts` (o modo de preço lido da auditoria, as parcelas na proporção da quantidade e a devolução do
+  orçamento ao excluir o rascunho) e o `rascunho-erp.ts` (Manter na linha do orçamento: as unidades até a quantidade dele
+  com o preço dele e as a mais pelo cadastro, o preço de volume perdido no `preco_tabela`, que conta no limite; o vínculo
+  `item_orcamento_id` conferido). A rota pede também `vendas.ver`, como o `POST /vendas`. O `desconto_total_origem` fica `orcamento` quando o orçamento tem desconto no total e o usuário não
+  deu nada por cima (sem desconto no total, nulo, como em qualquer venda). No ERP, o botão e o `ModalConverter` em `Orcamentos.tsx` e
+  o aviso e as parcelas no `FormularioVenda.tsx`. Testes: o bloco F3-B62 do `orcamentos-erp.test.ts`, os dois do
+  `orcamentos-eventos-online.test.ts` (a reserva vigente; o caixa que também converteu), o `venda-calculo.spec.ts`,
+  `Orcamentos.test.tsx` e `FormularioVenda.test.tsx`. Fora: o caixa (F3-B63) e o anúncio (F3-B65).
 
 #### F3-B63 – Orçamento no caixa: importar (F9) e criar
 - **Tamanho:** G · **Rigor:** completo (dinheiro)

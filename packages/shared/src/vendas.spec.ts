@@ -282,6 +282,8 @@ describe('rascunho da venda do ERP (F3-B56)', () => {
       descontoItem: null,
       complementos: [],
       combo: null,
+      // O vínculo com o item do orçamento (F3-B62): nulo na venda que não veio de um.
+      itemOrcamentoId: null,
     });
     // O lote escolhido (F3-B56) passa pelo contrato; o vazio vira nulo e o que não é uuid é recusado.
     const comLote = alterarRascunhoVendaSchema.parse({

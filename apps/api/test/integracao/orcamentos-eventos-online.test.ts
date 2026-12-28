@@ -1241,4 +1241,66 @@ describe('o orçamento do ERP e o caixa (F3-B61; ERP 15.1; PDV 24.3)', () => {
     expect((await consultarOrcamento(a, o.codigo)).body).toMatchObject({ excluido: true });
     expect((await reservar(a, o.id)).status).toBe(409);
   });
+
+  // F3-B62: o "Converter em venda" do ERP (o rascunho da venda do ERP é do caixa 0 da loja).
+  const converterNoErp = (id: string, versao: number) =>
+    api().post(`/api/orcamentos/${id}/converter`).set(bearer()).send({ versao });
+  const caixaZero = async () => {
+    await consultar(
+      emp.nomeBanco,
+      `insert into caixas (loja_id, numero, sistema)
+       select $1, 0, true where not exists (select 1 from caixas where loja_id = $1 and numero = 0)`,
+      [loja],
+    );
+  };
+
+  it('F3-B62: com a reserva vigente de um caixa, converter no ERP é 409; solta a reserva, converte e desce Convertido', async () => {
+    await caixaZero();
+    const a = await novoPonto();
+    const o = await criarNoErp([{ produtoId: produto, quantidade: '2' }]);
+    expect((await reservar(a, o.id)).status).toBe(201);
+    const r = await converterNoErp(o.id, o.versao);
+    expect(r.status, JSON.stringify(r.body)).toBe(409);
+    expect(r.body.detalhes).toMatchObject({ motivo: 'orcamento_reservado', numero_caixa: a.numero });
+    expect((await linhaOrcamento(o.id)).status).toBe('aberto');
+    const lib = await api()
+      .post(`/api/orcamentos/${o.id}/liberar-reserva`)
+      .set(bearer())
+      .send({ motivo: 'O cliente veio fechar a compra no escritório' });
+    expect(lib.status, JSON.stringify(lib.body)).toBe(200);
+    const ok = await converterNoErp(o.id, lib.body.versao);
+    expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+    const cab = (await puxar(a))
+      .filter((l) => l.tabela === 'orcamentos' && l.linha.id === o.id)
+      .at(-1)?.linha;
+    expect(cab).toMatchObject({ status: 'convertido', venda_id: ok.body.vendaId });
+    // Excluir o rascunho devolve o orçamento: desce Aberto, e o caixa volta a poder reservá-lo.
+    expect((await api().delete(`/api/vendas/${ok.body.vendaId}`).set(bearer())).status).toBe(204);
+    const volta = (await puxar(a))
+      .filter((l) => l.tabela === 'orcamentos' && l.linha.id === o.id)
+      .at(-1)?.linha;
+    expect(volta).toMatchObject({ status: 'aberto', venda_id: null, convertido_em: null });
+    expect((await reservar(a, o.id)).status).toBe(201);
+  });
+
+  it('F3-B62: o caixa também converteu (offline): excluir o rascunho não reabre, o orçamento aponta para a venda do caixa', async () => {
+    await caixaZero();
+    const a = await novoPonto();
+    const o = await criarNoErp([{ produtoId: produto, quantidade: '1' }]);
+    const erp = await converterNoErp(o.id, o.versao);
+    expect(erp.status, JSON.stringify(erp.body)).toBe(201);
+    // O caixa tinha importado o orçamento sem internet e converteu depois: a nuvem aceita a venda e alerta (PDV 24.3).
+    const { vendaId, resultado } = await converter(a, o.id);
+    expect(resultado.resultado).toMatchObject({ venda_id: erp.body.vendaId, convertido_duas_vezes: true });
+    expect((await linhaOrcamento(o.id)).venda_id).toBe(erp.body.vendaId);
+    expect((await api().delete(`/api/vendas/${erp.body.vendaId}`).set(bearer())).status).toBe(204);
+    expect(await linhaOrcamento(o.id)).toMatchObject({ status: 'convertido', venda_id: vendaId });
+    const [aud] = await consultar<{ descricao: string }>(
+      emp.nomeBanco,
+      `select descricao from auditoria where entidade = 'orcamentos' and registro_id = $1 and acao = 'editar'
+        order by ocorrido_em desc limit 1`,
+      [o.id],
+    );
+    expect(aud?.descricao).toContain('continua convertido');
+  });
 });

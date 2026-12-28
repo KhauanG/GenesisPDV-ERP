@@ -9,7 +9,12 @@
  * A reserva de um caixa de verdade (as quatro recusas, a liberação e o tombstone no pull) fica no
  * `orcamentos-eventos-online.test.ts`, onde há terminais ativados.
  */
-import { calcularOrcamento, situacaoOrcamento, type OrcamentoDetalhe } from '@genesis/shared';
+import {
+  calcularOrcamento,
+  situacaoOrcamento,
+  type OrcamentoDetalhe,
+  type VendaDetalhe,
+} from '@genesis/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   consultar,
@@ -809,6 +814,516 @@ describe('itens casados pelo id (F3-B61; MD 3.11.1)', () => {
       );
     } finally {
       await consultar(emp.nomeBanco, 'update produtos set preco_venda = 4.00 where id = $1', [p.refri]);
+    }
+  });
+});
+
+describe('Converter em venda no ERP (F3-B62; ERP 15.1; D257, D258)', () => {
+  let dinheiro = '';
+  const converter = (token: string, id: string, corpo: Record<string, unknown>) =>
+    amb.http().post(`/api/orcamentos/${id}/converter`).set(bearer(token)).send(corpo);
+  const venda = async (token: string, id: string) => {
+    const r = await amb.http().get(`/api/vendas/${id}`).set(bearer(token));
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    return r.body as VendaDetalhe;
+  };
+  async function convertidaOk(
+    token: string,
+    o: OrcamentoDetalhe,
+    extras: Record<string, unknown> = {},
+  ): Promise<{ vendaId: string; vendaNumeroExibicao: string; precos: string }> {
+    const r = await converter(token, o.id, { versao: o.versao, ...extras });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    return r.body as { vendaId: string; vendaNumeroExibicao: string; precos: string };
+  }
+  /** O corpo do PUT do rascunho a partir do detalhe: os itens como estão, com o que o teste muda. */
+  const corpoDoRascunho = (v: VendaDetalhe, extras: Record<string, unknown> = {}) => ({
+    versao: v.versao,
+    clienteId: v.clienteId,
+    nomeNota: v.nomeNota,
+    vendedorId: v.vendedorId,
+    descontoCliente: false,
+    itens: v.itens
+      .filter((i) => !i.kitGrupoId)
+      .map((i) => ({
+        produtoId: i.produtoId,
+        variacaoId: i.variacaoId,
+        quantidade: i.quantidade,
+        precoManual: i.origemPreco === 'manual' ? i.precoUnitario : null,
+        itemOrcamentoId: i.itemOrcamentoId,
+      })),
+    ...extras,
+  });
+  const gravarVenda = (token: string, id: string, corpo: Record<string, unknown>) =>
+    amb.http().put(`/api/vendas/${id}`).set(bearer(token)).send(corpo);
+
+  beforeAll(async () => {
+    await consultar(emp.nomeBanco, 'insert into caixas (loja_id, numero, sistema) values ($1, 0, true)', [
+      loja1,
+    ]);
+    [{ id: dinheiro }] = (await consultar<{ id: string }>(
+      emp.nomeBanco,
+      "select id from formas_pagamento where descricao = 'Dinheiro' and excluido_em is null",
+    )) as [{ id: string }];
+  });
+
+  it('Manter preços: o rascunho com cliente, vendedor, itens, descontos e observações; o orçamento vira Convertido', async () => {
+    // O gerente deu R$ 1,00 no item e R$ 2,00 no total (acima do limite de 5% do Vendedor, que converte).
+    const o = await criarOk(
+      gerente,
+      base({
+        vendedorId,
+        observacoes: 'Entregar na portaria',
+        condicoesPagamento: 'PIX na entrega',
+        descontoTotal: { valor: '2,00' },
+        itens: [
+          { produtoId: p.cerveja, quantidade: '2', descontoItem: { valor: '1,00' } },
+          { produtoId: p.refri, quantidade: '3' },
+        ],
+      }),
+    );
+    expect(o.total).toBe('19.00');
+    await consultar(emp.nomeBanco, 'update produtos set preco_venda = 6.00 where id = $1', [p.cerveja]);
+    try {
+      const c = await convertidaOk(vendedor, o);
+      expect(c.precos).toBe('manter');
+      expect(await detalhe(vendedor, o.id)).toMatchObject({
+        status: 'convertido',
+        situacao: 'convertido',
+        vendaId: c.vendaId,
+        vendaNumeroExibicao: c.vendaNumeroExibicao,
+      });
+      const v = await venda(vendedor, c.vendaId);
+      expect(v).toMatchObject({
+        status: 'rascunho',
+        canal: 'erp',
+        lojaId: loja1,
+        vendedorId,
+        nomeNota: 'CLIENTE ORCAMENTO',
+        orcamento: { id: o.id, codigo: o.codigo, precos: 'manter' },
+        subtotalBruto: '22.00',
+        descontoItens: '1.00',
+        descontoTotal: '2.00',
+        descontoTotalOrigem: 'orcamento',
+        total: o.total,
+        formularioRascunho: { descontoCliente: false, descontoTotal: null },
+      });
+      expect(v.complementos.observacao).toBe('Entregar na portaria\nCondições de pagamento: PIX na entrega');
+      expect(
+        v.itens.map((i) => [
+          i.precoUnitario,
+          i.precoTabela,
+          i.origemPreco,
+          i.descontoItem,
+          i.descontoItemOrcamento,
+        ]),
+      ).toEqual([
+        ['5.0000', '5.0000', 'orcamento', '1.00', '1.00'],
+        ['4.0000', '4.0000', 'orcamento', '0.00', null],
+      ]);
+      expect(v.itens.map((i) => i.itemOrcamentoId)).toEqual(o.itens.map((i) => i.id));
+      const [conv] = await consultar<{ descricao: string; depois: Record<string, unknown> }>(
+        emp.nomeBanco,
+        "select descricao, depois from auditoria where entidade = 'orcamentos' and registro_id = $1 and acao = 'converter'",
+        [o.id],
+      );
+      expect(conv?.descricao).toContain(c.vendaNumeroExibicao);
+      expect(conv?.depois).toMatchObject({ status: 'convertido', venda_id: c.vendaId, precos: 'manter' });
+      // Gravar de novo o rascunho como está (o Vendedor, dono dele) não pede liberação: os descontos são do orçamento.
+      const g = await gravarVenda(vendedor, v.id, corpoDoRascunho(v));
+      expect(g.status, JSON.stringify(g.body)).toBe(200);
+      expect(g.body).toMatchObject({ total: '19.00', descontoTotalOrigem: 'orcamento' });
+    } finally {
+      await consultar(emp.nomeBanco, 'update produtos set preco_venda = 5.00 where id = $1', [p.cerveja]);
+    }
+  });
+
+  it('Atualizar: os preços do cadastro, os descontos do orçamento continuam; o combo mantém o preço do kit no Manter', async () => {
+    const o = await criarOk(
+      gerente,
+      base({
+        descontoTotal: { valor: '2,00' },
+        itens: [
+          { produtoId: p.cerveja, quantidade: '2', descontoItem: { valor: '1,00' } },
+          { produtoId: p.kit, quantidade: '1' },
+        ],
+      }),
+    );
+    const o2 = await criarOk(gerente, base({ itens: [{ produtoId: p.kit, quantidade: '1' }] }));
+    await consultar(emp.nomeBanco, 'update produtos set preco_venda = 6.00 where id = $1', [p.cerveja]);
+    await consultar(emp.nomeBanco, 'update produtos set preco_venda = 25.00 where id = $1', [p.kit]);
+    try {
+      const c = await convertidaOk(gerente, o, { precos: 'atualizar' });
+      expect(c.precos).toBe('atualizar');
+      const v = await venda(gerente, c.vendaId);
+      // 2 × 6,00 − 1,00 + 25,00 − 2,00.
+      expect(v).toMatchObject({ orcamento: { precos: 'atualizar' }, total: '34.00', descontoTotal: '2.00' });
+      expect(v.itens[0]).toMatchObject({
+        precoUnitario: '6.0000',
+        origemPreco: 'varejo',
+        descontoItem: '1.00',
+      });
+      // O combo no Manter: o preço do kit do orçamento (20,00), na composição padrão, todas as posições com o vínculo.
+      const k = await convertidaOk(gerente, o2);
+      const vk = await venda(gerente, k.vendaId);
+      expect(vk.total).toBe('20.00');
+      expect(vk.itens.every((i) => i.kitGrupoId !== null && i.itemOrcamentoId === o2.itens[0]!.id)).toBe(
+        true,
+      );
+    } finally {
+      await consultar(emp.nomeBanco, 'update produtos set preco_venda = 5.00 where id = $1', [p.cerveja]);
+      await consultar(emp.nomeBanco, 'update produtos set preco_venda = 20.00 where id = $1', [p.kit]);
+    }
+  });
+
+  it('o expirado só com a confirmação, recalculando por padrão; o inativo, o convertido e o cancelado não convertem', async () => {
+    const venceu = await criarOk(gerente, base({ data: await hojeDaLoja(loja1, -1), diasValidade: 0 }));
+    const sem = await converter(gerente, venceu.id, { versao: venceu.versao });
+    expect(sem.status).toBe(422);
+    expect(sem.body.detalhes).toMatchObject({ motivo: 'orcamento_expirado' });
+    expect((await detalhe(gerente, venceu.id)).status).toBe('aberto');
+    const ok = await convertidaOk(gerente, venceu, { confirmarExpirado: true });
+    expect(ok.precos).toBe('atualizar');
+    expect((await venda(gerente, ok.vendaId)).itens[0]?.origemPreco).toBe('varejo');
+    // A segunda conversão do mesmo orçamento: já convertido.
+    const deNovo = await converter(gerente, venceu.id, {
+      versao: (await detalhe(gerente, venceu.id)).versao,
+    });
+    expect(deNovo.status).toBe(422);
+    expect(deNovo.body.detalhes).toMatchObject({ motivo: 'orcamento_convertido' });
+
+    const inativo = await criarOk(gerente, base({ ativo: false }));
+    const r = await converter(gerente, inativo.id, { versao: inativo.versao });
+    expect(r.status).toBe(422);
+    expect(r.body.detalhes).toMatchObject({ motivo: 'orcamento_inativo' });
+    const cancelado = await criarOk(gerente, base());
+    await amb.http().post(`/api/orcamentos/${cancelado.id}/cancelar`).set(bearer(gerente));
+    const rc = await converter(gerente, cancelado.id, { versao: cancelado.versao });
+    expect(rc.status).toBe(422);
+    expect(rc.body.detalhes).toMatchObject({ motivo: 'orcamento_cancelado' });
+  });
+
+  it('orcamentos.converter, vendas.criar e vendas.ver; a loja não permitida é 404; a versão que mudou é 409', async () => {
+    const o = await criarOk(gerente, base());
+    expect((await converter(estoquista, o.id, { versao: o.versao })).status).toBe(403);
+    const semConverter = await criarUsuario(emp.nomeBanco, {
+      login: 'vendedor_sem_converter_b62',
+      perfil: 'vendedor',
+      lojas: [loja1],
+    });
+    await consultar(
+      emp.nomeBanco,
+      "insert into usuarios_permissoes (usuario_id, permissao, efeito) values ($1, 'orcamentos.converter', 'negar')",
+      [semConverter],
+    );
+    const token = await amb.entrar(emp.codigo, 'vendedor_sem_converter_b62', SENHA_TESTE);
+    const r = await converter(token, o.id, { versao: o.versao });
+    expect(r.status).toBe(403);
+    expect(r.body.detalhes).toMatchObject({ permissoes: ['orcamentos.converter'] });
+    // Sem `vendas.ver` (como o `POST /vendas`): o rascunho criado ficaria fora do alcance de quem converteu.
+    const semVer = await criarUsuario(emp.nomeBanco, {
+      login: 'vendedor_sem_ver_b62',
+      perfil: 'vendedor',
+      lojas: [loja1],
+    });
+    await consultar(
+      emp.nomeBanco,
+      "insert into usuarios_permissoes (usuario_id, permissao, efeito) values ($1, 'vendas.ver', 'negar')",
+      [semVer],
+    );
+    const tokenSemVer = await amb.entrar(emp.codigo, 'vendedor_sem_ver_b62', SENHA_TESTE);
+    const rv = await converter(tokenSemVer, o.id, { versao: o.versao });
+    expect(rv.status).toBe(403);
+    expect(rv.body.detalhes).toMatchObject({ permissoes: ['vendas.ver'] });
+    const deOutra = await criarOk(admin, base({ lojaId: loja2 }));
+    expect((await converter(vendedor, deOutra.id, { versao: deOutra.versao })).status).toBe(404);
+    const velha = await converter(vendedor, o.id, { versao: o.versao + 7 });
+    expect(velha.status).toBe(409);
+    expect((await detalhe(vendedor, o.id)).status).toBe('aberto');
+  });
+
+  it('duas conversões em corrida: uma cria o rascunho, a outra vê o Convertido (422); uma venda só', async () => {
+    const o = await criarOk(gerente, base());
+    const rs = await Promise.all([
+      converter(gerente, o.id, { versao: o.versao }),
+      converter(admin, o.id, { versao: o.versao }),
+    ]);
+    expect(rs.map((r) => r.status).sort()).toEqual([201, 422]);
+    expect(rs.find((r) => r.status === 422)!.body.detalhes).toMatchObject({ motivo: 'orcamento_convertido' });
+    const vendas = await consultar<{ id: string }>(
+      emp.nomeBanco,
+      'select id from vendas where orcamento_id = $1 and excluido_em is null',
+      [o.id],
+    );
+    expect(vendas.map((x) => x.id)).toEqual([rs.find((r) => r.status === 201)!.body.vendaId]);
+  });
+
+  it('excluir o rascunho reabre o orçamento (com auditoria); finalizar e cancelar a venda não reabrem', async () => {
+    const o = await criarOk(gerente, base());
+    const c = await convertidaOk(vendedor, o);
+    expect((await amb.http().delete(`/api/vendas/${c.vendaId}`).set(bearer(vendedor))).status).toBe(204);
+    const reaberto = await detalhe(vendedor, o.id);
+    expect(reaberto).toMatchObject({
+      status: 'aberto',
+      situacao: 'aberto',
+      vendaId: null,
+      convertidoEm: null,
+    });
+    expect((await auditorias(o.id)).at(-1)?.descricao).toContain('reaberto');
+    // Reaberto, converte de novo; a venda finalizada e depois cancelada deixa o orçamento Convertido.
+    const c2 = await convertidaOk(admin, reaberto);
+    const v = await venda(admin, c2.vendaId);
+    const fin = await amb
+      .http()
+      .post(`/api/vendas/${v.id}/finalizar`)
+      .set(bearer(admin))
+      .send(corpoDoRascunho(v, { pagamentos: [{ formaPagamentoId: dinheiro, valor: v.total }] }));
+    expect(fin.status, JSON.stringify(fin.body)).toBe(200);
+    expect(fin.body).toMatchObject({ status: 'finalizada', descontoTotalOrigem: null });
+    expect((await amb.http().delete(`/api/vendas/${v.id}`).set(bearer(admin))).status).toBe(422);
+    const canc = await amb
+      .http()
+      .post(`/api/vendas/${v.id}/cancelar`)
+      .set(bearer(admin))
+      .send({ motivo: 'Cliente desistiu da compra no balcão', formaDevolucao: 'dinheiro_cofre' });
+    expect(canc.status, JSON.stringify(canc.body)).toBe(200);
+    expect(await detalhe(admin, o.id)).toMatchObject({ status: 'convertido', vendaId: v.id });
+  });
+
+  it('D258: o desconto extra do usuário conta só a parte dele (origem operador); reduzir a quantidade reduz o do orçamento', async () => {
+    // 10 refris a R$ 4,00 com 10% no total (R$ 4,00) e um item com R$ 2,00 de desconto.
+    const o = await criarOk(
+      gerente,
+      base({
+        descontoTotal: { percentual: '10' },
+        itens: [
+          { produtoId: p.refri, quantidade: '10' },
+          { produtoId: p.cerveja, quantidade: '4', descontoItem: { valor: '2,00' } },
+        ],
+      }),
+    );
+    // (40 + 20 − 2) − 10% = 58 − 5,80.
+    expect(o.total).toBe('52.20');
+    const c = await convertidaOk(vendedor, o);
+    const v = await venda(vendedor, c.vendaId);
+    expect([v.total, v.descontoTotal, v.descontoTotalOrigem]).toEqual(['52.20', '5.80', 'orcamento']);
+    // 5% por cima (R$ 2,90 da base de R$ 58,00): cabe no limite de 5% do Vendedor; a origem passa a operador.
+    const cinco = await gravarVenda(
+      vendedor,
+      v.id,
+      corpoDoRascunho(v, { descontoTotal: { percentual: '5' } }),
+    );
+    expect(cinco.status, JSON.stringify(cinco.body)).toBe(200);
+    expect(cinco.body).toMatchObject({
+      descontoTotal: '8.70',
+      descontoTotalOrigem: 'operador',
+      total: '49.30',
+    });
+    const v2 = cinco.body as VendaDetalhe;
+    const seis = await gravarVenda(
+      vendedor,
+      v.id,
+      corpoDoRascunho(v2, { descontoTotal: { percentual: '6' } }),
+    );
+    expect(seis.status).toBe(403);
+    expect(seis.body.mensagem).toContain('limite (5%)');
+    // Metade dos refris e das cervejas: o desconto do item vira R$ 1,00 e o do total, a metade (R$ 2,90).
+    const metade = corpoDoRascunho(v2);
+    metade.itens[0]!.quantidade = '5';
+    metade.itens[1]!.quantidade = '2';
+    const r = await gravarVenda(vendedor, v.id, metade);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const v3 = r.body as VendaDetalhe;
+    expect([v3.descontoItens, v3.descontoTotal, v3.descontoTotalOrigem, v3.total]).toEqual([
+      '1.00',
+      '2.90',
+      'orcamento',
+      '26.10',
+    ]);
+    expect(v3.itens[1]).toMatchObject({ descontoItem: '1.00', descontoItemOrcamento: '1.00' });
+    // A prévia do formulário com o rascunho segue a conversão e devolve as parcelas do orçamento.
+    const pv = await amb
+      .http()
+      .post('/api/vendas/previa')
+      .set(bearer(vendedor))
+      .send({ lojaId: loja1, vendaId: v.id, ...corpoDoRascunho(v3), versao: undefined });
+    expect(pv.status, JSON.stringify(pv.body)).toBe(200);
+    expect(pv.body.orcamento).toMatchObject({
+      id: o.id,
+      precos: 'manter',
+      descontoOrcamento: '2.90',
+      descontoItensOrcamento: ['0.00', '1.00'],
+    });
+    // Sem os itens do orçamento e com um item novo: a preço do cadastro, sem desconto do orçamento.
+    const novo = await gravarVenda(vendedor, v.id, {
+      versao: v3.versao,
+      descontoCliente: false,
+      itens: [{ produtoId: p.cerveja, quantidade: '1' }],
+    });
+    expect(novo.status, JSON.stringify(novo.body)).toBe(200);
+    expect(novo.body).toMatchObject({ total: '5.00', descontoTotal: '0.00', descontoTotalOrigem: null });
+    expect(novo.body.itens[0]).toMatchObject({ origemPreco: 'varejo', itemOrcamentoId: null });
+  });
+
+  it('Manter acima da quantidade do orçamento: só as unidades a mais pelo cadastro; os descontos dele não crescem', async () => {
+    // 10 refris a R$ 4,00 com R$ 2,00 no item e R$ 3,00 no total; depois o refri sobe para R$ 5,00.
+    const o = await criarOk(
+      gerente,
+      base({
+        descontoTotal: { valor: '3,00' },
+        itens: [{ produtoId: p.refri, quantidade: '10', descontoItem: { valor: '2,00' } }],
+      }),
+    );
+    expect(o.total).toBe('35.00');
+    await consultar(emp.nomeBanco, 'update produtos set preco_venda = 5.00 where id = $1', [p.refri]);
+    try {
+      const c = await convertidaOk(vendedor, o);
+      const v = await venda(vendedor, c.vendaId);
+      const onze = corpoDoRascunho(v);
+      onze.itens[0]!.quantidade = '11';
+      // O Vendedor (limite de 5%) grava: o preço do orçamento nas 10 e o do cadastro na 11ª não pesam no limite.
+      const r = await gravarVenda(vendedor, v.id, onze);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      const v2 = r.body as VendaDetalhe;
+      // 10 × 4,00 + 1 × 5,00 = 45,00 (não 11 × 5,00 = 55,00); o unitário é a média em 4 casas.
+      expect(v2.itens[0]).toMatchObject({
+        quantidade: '11.000',
+        valorBruto: '45.00',
+        precoUnitario: '4.0909',
+        precoTabela: '4.0909',
+        origemPreco: 'orcamento',
+        descontoItem: '2.00',
+        descontoItemOrcamento: '2.00',
+      });
+      // Os descontos do orçamento ficam no valor cheio dele (a proporção para em 1): 45 − 2 − 3.
+      expect([
+        v2.subtotalBruto,
+        v2.descontoItens,
+        v2.descontoTotal,
+        v2.descontoTotalOrigem,
+        v2.total,
+      ]).toEqual(['45.00', '2.00', '3.00', 'orcamento', '40.00']);
+      // O combo a mais também entra pelo preço do kit no cadastro: 1 × 20,00 do orçamento + 1 × 25,00.
+      const ok = await criarOk(gerente, base({ itens: [{ produtoId: p.kit, quantidade: '1' }] }));
+      await consultar(emp.nomeBanco, 'update produtos set preco_venda = 25.00 where id = $1', [p.kit]);
+      const ck = await convertidaOk(vendedor, ok);
+      const vk = await venda(vendedor, ck.vendaId);
+      expect(vk.total).toBe('20.00');
+      const rk = await gravarVenda(vendedor, vk.id, {
+        versao: vk.versao,
+        descontoCliente: false,
+        itens: [{ produtoId: p.kit, quantidade: '2', itemOrcamentoId: ok.itens[0]!.id }],
+      });
+      expect(rk.status, JSON.stringify(rk.body)).toBe(200);
+      expect(rk.body.total).toBe('45.00');
+    } finally {
+      await consultar(emp.nomeBanco, 'update produtos set preco_venda = 4.00 where id = $1', [p.refri]);
+      await consultar(emp.nomeBanco, 'update produtos set preco_venda = 20.00 where id = $1', [p.kit]);
+    }
+  });
+
+  it('Manter abaixo da quantidade do preço de volume: o preço do orçamento fica, e o volume perdido conta no limite', async () => {
+    // 12 cervejas pegam o atacado (R$ 4,50, a partir de 12); o orçamento guarda o 4,50.
+    const o = await criarOk(gerente, base({ itens: [{ produtoId: p.cerveja, quantidade: '12' }] }));
+    expect(o.itens[0]!.precoUnitario).toBe('4.5000');
+    const c = await convertidaOk(vendedor, o);
+    const v = await venda(vendedor, c.vendaId);
+    expect(v.itens[0]).toMatchObject({
+      precoUnitario: '4.5000',
+      precoTabela: '4.5000',
+      origemPreco: 'orcamento',
+    });
+    // 1 (ou 11) a R$ 4,50 contra o varejo de R$ 5,00: 10% de redução, acima do limite de 5% do Vendedor.
+    for (const quantidade of ['1', '11']) {
+      const menos = corpoDoRascunho(v);
+      menos.itens[0]!.quantidade = quantidade;
+      const r = await gravarVenda(vendedor, v.id, menos);
+      expect(r.status, quantidade).toBe(403);
+      expect(r.body.mensagem).toContain('limite (5%)');
+    }
+    // Quem tem a liberação grava: o preço do orçamento, com o varejo como tabela (a redução fica registrada).
+    const uma = corpoDoRascunho(v);
+    uma.itens[0]!.quantidade = '1';
+    const g = await gravarVenda(admin, v.id, uma);
+    expect(g.status, JSON.stringify(g.body)).toBe(200);
+    expect((g.body as VendaDetalhe).itens[0]).toMatchObject({
+      precoUnitario: '4.5000',
+      precoTabela: '5.0000',
+      valorBruto: '4.50',
+      origemPreco: 'orcamento',
+    });
+    // De volta às 12 do orçamento, o Vendedor grava sem liberação.
+    const doze = corpoDoRascunho(g.body as VendaDetalhe);
+    doze.itens[0]!.quantidade = '12';
+    const r12 = await gravarVenda(vendedor, v.id, doze);
+    expect(r12.status, JSON.stringify(r12.body)).toBe(200);
+    expect((r12.body as VendaDetalhe).itens[0]).toMatchObject({ precoTabela: '4.5000', valorBruto: '54.00' });
+  });
+
+  it('o que vai ao rascunho: a pessoa ativa sem o desconto padrão dela, sem o vendedor inativo, o genérico com o preço do orçamento', async () => {
+    const [{ id: pessoa }] = (await consultar<{ id: string }>(
+      emp.nomeBanco,
+      "insert into pessoas (nome, tipo, desconto_pct) values ('CLIENTE CONVERTER B62', 'PF', 10) returning id",
+    )) as [{ id: string }];
+    const o = await criarOk(
+      gerente,
+      base({
+        pessoaId: pessoa,
+        vendedorId: outroVendedorId,
+        itens: [
+          { produtoId: p.refri, quantidade: '2' },
+          { produtoId: p.generico, quantidade: '1', precoManual: '7,90' },
+        ],
+      }),
+    );
+    await consultar(emp.nomeBanco, 'update usuarios set ativo = false where id = $1', [outroVendedorId]);
+    try {
+      for (const precos of ['manter', 'atualizar']) {
+        const orc = await detalhe(gerente, o.id);
+        const c = await convertidaOk(gerente, orc, { precos });
+        const v = await venda(gerente, c.vendaId);
+        expect(v, precos).toMatchObject({
+          clienteId: pessoa,
+          nomeNota: null,
+          vendedorId: null,
+          formularioRascunho: { descontoCliente: false },
+          descontoTotal: '0.00',
+          total: '15.90',
+        });
+        expect(v.itens[1], precos).toMatchObject({
+          produtoId: p.generico,
+          origemPreco: 'manual',
+          precoUnitario: '7.9000',
+          itemOrcamentoId: o.itens[1]!.id,
+        });
+        // Excluído o rascunho, o orçamento volta a Aberto para a conversão seguinte.
+        expect((await amb.http().delete(`/api/vendas/${c.vendaId}`).set(bearer(gerente))).status).toBe(204);
+      }
+    } finally {
+      await consultar(emp.nomeBanco, 'update usuarios set ativo = true where id = $1', [outroVendedorId]);
+    }
+  });
+
+  it('o vínculo com o item do orçamento: de outro orçamento, de outro produto ou repetido é 422', async () => {
+    const o = await criarOk(gerente, base({ itens: [{ produtoId: p.refri, quantidade: '2' }] }));
+    const outro = await criarOk(gerente, base({ itens: [{ produtoId: p.refri, quantidade: '2' }] }));
+    const c = await convertidaOk(gerente, o);
+    const v = await venda(gerente, c.vendaId);
+    const casos: [Record<string, unknown>[], string][] = [
+      [[{ produtoId: p.refri, quantidade: '1', itemOrcamentoId: outro.itens[0]!.id }], 'não é desta venda'],
+      [[{ produtoId: p.cerveja, quantidade: '1', itemOrcamentoId: o.itens[0]!.id }], 'outro produto'],
+      [
+        [
+          { produtoId: p.refri, quantidade: '1', itemOrcamentoId: o.itens[0]!.id },
+          { produtoId: p.refri, quantidade: '1', itemOrcamentoId: o.itens[0]!.id },
+        ],
+        'uma vez só',
+      ],
+    ];
+    for (const [itens, mensagem] of casos) {
+      const r = await gravarVenda(gerente, v.id, { versao: v.versao, descontoCliente: false, itens });
+      expect(r.status, JSON.stringify(r.body)).toBe(422);
+      expect(r.body.mensagem).toContain(mensagem);
     }
   });
 });

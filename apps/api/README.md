@@ -11134,6 +11134,80 @@ pela recomendação, aval do dono de 24/12/2026).
      validade, o `orcamentoCabeNoLimite`, os schemas, a paridade com a fixture do caixa e os vetores de totais, o texto
      do "Copiar texto" e as variáveis do `orcamento_logado`).
 
+291. **Converter orçamento em venda no ERP** (Fase 3, F3-B62; ERP 15.1 › Converter no ERP; D252, D257, D258; README do
+     ERP › decisão 132; sem migração nem permissão nova). A rota fica em `orcamentos.controller.ts`, a montagem do
+     rascunho em `src/orcamentos/conversao.ts` e o que o rascunho e a exclusão leem do orçamento em
+     `src/vendas/orcamento-da-venda.ts`; os contratos (`converterOrcamentoSchema`, `ConversaoOrcamento`,
+     `PRECOS_CONVERSAO_ORCAMENTO`) e a parcela do orçamento no `calcularVenda` ficam no shared.
+     - **`POST /orcamentos/:id/converter`** (`orcamentos.ver`, `orcamentos.converter`, `vendas.criar` **e** `vendas.ver`,
+       como o `POST /vendas`: sem `vendas.ver` o rascunho criado ficaria fora do alcance de quem converteu; `{ versao,
+       precos: 'manter' | 'atualizar' | null, confirmarExpirado }`, `201` com `{ vendaId, vendaNumeroExibicao, precos }`).
+       Numa transação só (`travaVersao`: o orçamento desce pelo `operacao`), trava o orçamento (`for update`) e confere,
+       nesta ordem: o status `aberto` (o convertido e o cancelado são `422` com `orcamento_convertido` /
+       `orcamento_cancelado`), o ativo (`422 orcamento_inativo`), a reserva vigente de um caixa (a guarda do F3-B60,
+       `409 orcamento_reservado` com o caixa), a versão (`409`) e o vencido (`422 orcamento_expirado` sem
+       `confirmarExpirado`). Cria o rascunho da venda do ERP (`criarRascunhoErp`, a numeração do caixa 0, a mesma da
+       Nova venda) com `orcamento_id` e o `item_orcamento_id` de cada linha, e o orçamento vira `convertido` (`venda_id`,
+       `convertido_em`, a reserva zerada) na mesma transação. Duas conversões em corrida: a segunda espera a trava e vê
+       o Convertido (`422`); uma venda só. A loja fora das permitidas é `404`.
+     - **Manter ou Atualizar (D257):** o padrão é Manter no válido e Atualizar no expirado (que só converte com a
+       confirmação). Manter vale para a linha do orçamento sem `precoManual` e sem embalagem (`valorDaLinhaMantida` do
+       shared, `origem_preco = 'orcamento'`): as unidades **até a quantidade do orçamento** ficam com o preço dele, e o
+       `preco_tabela` dessas unidades é o preço do orçamento (o cadastro que subiu desde o orçamento não pesa no limite);
+       as unidades **acima** dela entram pelo preço do cadastro (D258 e F3-B63: "quantidade aumentada entra a preço
+       normal", as unidades a mais e não a linha inteira; o desconto do orçamento para em 100%). A linha fica com
+       `valor_bruto = arred2(m × p_orç + e × p_cad)` (m até a quantidade do orçamento, e o que passou; os complementos por
+       unidade nas duas), o unitário em 4 casas e o `preco_tabela` truncado em 4 casas. O **preço de volume** que o
+       orçamento tinha e a venda perdeu (a faixa por quantidade, o mix do grupo e o atacado pela quantidade mínima, com
+       a quantidade reduzida ou o outro item do grupo tirado) vai no `preco_tabela` das unidades do orçamento: é o preço da
+       regra com as quantidades da venda menos o com as do orçamento (a soma do produto e a do grupo, como o
+       `precificarOrcamento` as fez), e o `calcularVenda` o conta no limite como a redução do preço manual (o
+       `reducaoPrecoManual` vale também para a origem `orcamento`). Assim 12 a R$ 8,00 de atacado reduzidas a 1 ficam a
+       R$ 8,00 com tabela de R$ 10,00 (20% no limite, a liberação acima dele), como a ERP 15.1 › Limite de desconto pede
+       para reduzir a quantidade mantendo o valor; a diferença que não vem da quantidade continua fora. O combo mantém o
+       preço do kit nos combos até a quantidade do orçamento e os a mais pelo preço do kit no cadastro (o kit não tem preço
+       por quantidade). Atualizar precifica pelo cadastro, como a Nova venda. A escolha fica na auditoria `criar` da venda (`depois.orcamento.precos`, sem coluna
+       nova); o rascunho reaberto a relê (`lerOrcamentoDaVenda`; sem ela, Atualizar).
+     - **O que vai:** o cliente só se ativo (senão o nome do orçamento como nome da nota), o vendedor só se ativo e
+       vendedor, o tipo de preço varejo, sem o desconto do cliente (o orçamento já tem o seu), as observações e as
+       condições de pagamento na observação da venda, o genérico e o "Solicita preço" com o preço do orçamento como
+       `precoManual`, o lote em FEFO e o combo na composição padrão. Os complementos obrigatórios ficam para o
+       formulário (a conversão não os escolhe: o Gravar e o Finalizar seguintes os exigem).
+     - **Os descontos do orçamento (D258):** entram como parcelas fora do limite do usuário: a do item
+       (`descontoItemOrcamento`, somada ao desconto que o usuário der na linha) e a do total (`descontoOrcamento`, depois
+       do desconto do cliente e antes do operador), as duas na proporção da quantidade (`min(1, qtd ÷ qtd do
+       orçamento)`; a do total pela soma dos `valor_total` dos itens do orçamento que ficaram). Reduzir a quantidade ou
+       tirar um item reduz o desconto; o item novo entra com o preço normal e sem desconto do orçamento; trocar o produto
+       ou a variação de uma linha a torna item novo (o vínculo de outro produto, de outro orçamento ou repetido é `422`).
+       O que o usuário dá por cima segue a regra do F3-B63: só a parte dele conta no `limite_desconto_pct`, e a origem do
+       desconto do total passa a `operador` (`orcamento` quando só há o do orçamento; `descontoTotalPct` nulo com a
+       parcela do orçamento). A prévia aceita o `vendaId` do rascunho e devolve as parcelas (`orcamento`), para a tela
+       somar igual; o detalhe da venda devolve o `orcamento` e, por item, o `itemOrcamentoId` e o
+       `descontoItemOrcamento` (a tela mostra no campo só o desconto do usuário).
+     - **Excluir o rascunho devolve o orçamento:** o `DELETE /vendas/:id` da venda com `orcamento_id` roda com
+       `travaVersao` e, na mesma transação, trava o orçamento: se ele aponta para este rascunho, volta a `aberto` (`venda_id`
+       e `convertido_em` nulos), com a auditoria `editar` ("reaberto: o rascunho … foi excluído"); se um caixa também o
+       converteu (offline, `ORCAMENTO_CONVERTIDO_DUAS_VEZES`), continua Convertido e passa a apontar para a venda do caixa
+       (a auditoria diz qual). Cancelar a venda finalizada não reabre (o orçamento foi usado; Duplicar faz outro).
+     - **Auditoria:** `converter` no orçamento (localização "Vendas › Orçamentos › Converter", com a venda e o modo de
+       preço) e `criar` na venda com a mesma localização (as duas pelo `LOCALIZACAO_ORCAMENTOS`) e o `depois.orcamento`.
+       O `descontoItemOrcamento` do detalhe vem em toda venda do ERP com orçamento (rascunho, finalizada ou cancelada).
+
+     Testes: o bloco F3-B62 do `orcamentos-erp.test.ts` (Manter com o preço do cadastro que subiu, os descontos e as
+     observações, gravar de novo sem liberação; Manter acima da quantidade do orçamento (só a unidade a mais pelo
+     cadastro, o desconto do item e o do total inteiros, o combo a mais pelo kit do cadastro); Manter abaixo do atacado
+     (o `403` do limite com 1 e com 11, a tabela do varejo com a liberação, as 12 sem); o que vai ao rascunho (a pessoa
+     ativa sem o desconto padrão, sem o vendedor inativo, o genérico com o preço do orçamento no Manter e no Atualizar);
+     Atualizar; o combo no Manter; o expirado só com a confirmação e
+     recalculando; inativo, convertido e cancelado; `orcamentos.converter` e `vendas.ver` negados e o estoquista; a loja não permitida; a
+     versão; a corrida; excluir o rascunho reabre e reconverte; finalizar e cancelar não reabrem; o desconto extra do
+     Vendedor com a origem `operador` e o `403` acima do limite; reduzir a quantidade reduz as duas parcelas; a prévia com
+     o `vendaId`; o item novo a preço normal; os vínculos inválidos); no `orcamentos-eventos-online.test.ts`, a reserva
+     vigente do caixa recusa a conversão (`409`) e o orçamento desce Convertido e, excluído o rascunho, Aberto; o caixa
+     que também converteu fica com o orçamento; e o `venda-calculo.spec.ts` do shared (as parcelas, o teto e a origem; o
+     `valorDaLinhaMantida` acima e abaixo da quantidade, o volume perdido no limite e a média sem virar desconto; o
+     `precoKitMantido`).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

@@ -2557,6 +2557,29 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     `vendas.cancelar`, o convertido e o `/novo` com o "hoje" da loja);
     `Login.test.tsx` passou a usar Contas a pagar (Fase 4) como a tela "Em construção".
 
+132. **Converter orçamento em venda no ERP** (Fase 3, F3-B62; ERP 15.1 › Converter no ERP; D257, D258; README da API ›
+     decisão 291).
+    - **No orçamento** (`Orcamentos.tsx`): o botão **Converter em venda** aparece no orçamento aberto (Aberto,
+      Aprovado, Recusado ou Expirado) para quem tem `orcamentos.converter`, `vendas.criar` **e** `vendas.ver` (a API pede
+      os três, como o `POST /vendas`: a tela abre a venda criada logo depois), desabilitado no inativo e com a reserva vigente de um caixa (com a explicação no `title`). O `ModalConverter`
+      pergunta "Manter preços do orçamento" (o padrão no válido) ou "Atualizar para os preços atuais" (o padrão no
+      expirado, que só converte com a caixa "converter mesmo assim" marcada) e manda o `POST /orcamentos/:id/converter`
+      com a `versao`; feito, abre o rascunho da venda criado (`/vendas/:id`). As recusas (versão, reserva) seguem o
+      caminho das outras ações da tela.
+    - **Na venda** (`FormularioVenda.tsx`): a venda que veio de um orçamento mostra o aviso "Venda do orçamento N" (o
+      código abre o orçamento com `orcamentos.ver`), com o modo de preço, que os descontos do orçamento não contam no
+      limite do usuário e acompanham a quantidade, e que excluir o rascunho devolve o orçamento. A linha guarda o item do
+      orçamento de que veio (`doOrcamento`) e o manda de volta (`itemOrcamentoId`) enquanto o produto e a variação forem
+      os do orçamento; trocados, a linha vira item novo. O campo Desconto da linha mostra só o desconto do usuário (o
+      gravado menos o da promoção e o do orçamento). A prévia leva o `vendaId` do rascunho e devolve as parcelas do
+      orçamento (a do total e a de cada item, já na proporção da quantidade), que o `totaisAoVivo` passa ao
+      `calcularVenda` como parcelas fora do limite: a tela soma e avisa do limite igual ao servidor.
+    Testes: `Orcamentos.test.tsx` (sem `vendas.criar` ou sem `vendas.ver` não há o botão; inativo e reservado por um
+    caixa desabilitados, com o `title`; Manter por padrão e Atualizar escolhido, com a versão, e a tela abrindo
+    `/vendas/:id`; o expirado com Atualizar por padrão e o botão preso à confirmação) e `FormularioVenda.test.tsx` (o
+    aviso com o link do orçamento, o total com as parcelas do orçamento, o campo com só o desconto do usuário, a prévia
+    com o `vendaId` e o `itemOrcamentoId`, sem o aviso do limite, e o vínculo solto ao trocar o produto da linha).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

@@ -32,7 +32,7 @@ import {
   type OrigemPrecoItem,
   type VendaCalculada,
 } from './venda-calculo.js';
-import { descontoInformadoSchema, numeroDecimalVenda } from './vendas.js';
+import { descontoInformadoSchema, numeroDecimalVenda, PRECOS_CONVERSAO_ORCAMENTO } from './vendas.js';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Situação
@@ -394,6 +394,27 @@ export const liberarReservaOrcamentoSchema = z.object({
     ),
 });
 export type LiberarReservaOrcamentoEntrada = z.input<typeof liberarReservaOrcamentoSchema>;
+
+/**
+ * `POST /orcamentos/:id/converter` (`orcamentos.converter` e `vendas.criar`; ERP 15.1 › Converter no ERP; F3-B62;
+ * D257, D258; README da API › decisão 291): cria o rascunho da venda do ERP com o cliente, os itens, os descontos e as
+ * observações, e o orçamento vira Convertido na mesma transação. `precos` é a pergunta "Manter preços do orçamento" ou
+ * "Atualizar para os preços atuais" (ausente: manter no válido, atualizar no expirado, que recalcula por padrão); o
+ * expirado só converte com `confirmarExpirado`. A `versao` é a lida pela tela (409 se mudou).
+ */
+export const converterOrcamentoSchema = z.object({
+  versao: z.coerce.number().int().min(0),
+  precos: z.enum(PRECOS_CONVERSAO_ORCAMENTO).nullable().default(null),
+  confirmarExpirado: z.boolean().default(false),
+});
+export type ConverterOrcamentoEntrada = z.input<typeof converterOrcamentoSchema>;
+
+/** A resposta da conversão: o rascunho criado, que a tela abre. */
+export interface ConversaoOrcamento {
+  vendaId: string;
+  vendaNumeroExibicao: string;
+  precos: (typeof PRECOS_CONVERSAO_ORCAMENTO)[number];
+}
 
 const vazioIndefinido = (v: unknown) => (v === '' ? undefined : v);
 const uuidFiltro = z.preprocess(vazioIndefinido, z.uuid().optional());

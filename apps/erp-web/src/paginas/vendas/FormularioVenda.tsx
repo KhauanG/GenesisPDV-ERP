@@ -25,6 +25,7 @@ import {
   type PessoaDetalhe,
   type PessoaOpcao,
   type PreviaVendaErp,
+  type PreviaVendaErpEntrada,
   type ProdutoOpcao,
   type ProdutoPreviaVenda,
   type RespostaFinalizarVenda,
@@ -117,6 +118,11 @@ interface LinhaVenda {
   complementos: string[];
   /** A escolha de cada posição do combo (`componenteId` → alternativa; '' = o produto padrão). */
   combo: Record<string, string>;
+  /**
+   * O item do orçamento de que a linha veio (F3-B62): vai de volta enquanto o produto e a variação forem os do
+   * orçamento; trocados, a linha vira item novo (preço normal, sem o desconto do orçamento, D258).
+   */
+  doOrcamento: { itemId: string; produtoId: string; variacaoId: string } | null;
 }
 
 interface VencimentoForm {
@@ -186,6 +192,7 @@ const linhaVazia = (): LinhaVenda => ({
   desconto: '',
   complementos: [],
   combo: {},
+  doOrcamento: null,
 });
 
 const pagamentoVazio = (): PagamentoForm => ({
@@ -267,12 +274,18 @@ function linhasDoRascunho(itens: readonly ItemVendaDetalhe[]): LinhaVenda[] {
         produto: produtoDoItem(i.kitProdutoId, null, i.kitDescricao ?? i.descricao, 'UN', true),
         quantidade: qtdTela(i.kitQuantidade ?? '1'),
         combo: i.kitComponenteId && i.kitAlternativaId ? { [i.kitComponenteId]: i.kitAlternativaId } : {},
+        doOrcamento: i.itemOrcamentoId
+          ? { itemId: i.itemOrcamentoId, produtoId: i.kitProdutoId, variacaoId: '' }
+          : null,
       };
       combos.set(i.kitGrupoId, l);
       linhas.push(l);
       continue;
     }
-    const desconto = dec(i.descontoItem).minus(dec(i.descontoPromocao));
+    // O desconto do item na tela é só o do usuário: o da promoção e o do orçamento (F3-B62) o servidor põe sozinho.
+    const desconto = dec(i.descontoItem)
+      .minus(dec(i.descontoPromocao))
+      .minus(dec(i.descontoItemOrcamento ?? '0'));
     linhas.push({
       ...linhaVazia(),
       produto: produtoDoItem(i.produtoId, i.produtoCodigo, i.descricao, i.unidade, false),
@@ -283,6 +296,9 @@ function linhasDoRascunho(itens: readonly ItemVendaDetalhe[]): LinhaVenda[] {
       preco: i.origemPreco === 'manual' ? dinheiroTela(i.precoUnitario) : '',
       desconto: desconto.gt(0) ? dinheiroTela(decTexto(desconto, 2)) : '',
       complementos: i.complementos.flatMap((c) => (c.complementoId ? [c.complementoId] : [])),
+      doOrcamento: i.itemOrcamentoId
+        ? { itemId: i.itemOrcamentoId, produtoId: i.produtoId, variacaoId: i.variacaoId ?? '' }
+        : null,
     });
   }
   return linhas;
@@ -395,6 +411,7 @@ const linhaEnviavel = (l: LinhaVenda) => l.produto !== null && quantidadeValida(
 function itemDaLinha(l: LinhaVenda, cadastro: ProdutoPreviaVenda | undefined): ItemRascunhoVenda {
   const kit = (cadastro?.tipo ?? l.produto!.tipo) === 'kit';
   const desconto = lerDescontoTela(l.desconto);
+  const o = l.doOrcamento;
   return {
     produtoId: l.produto!.id,
     variacaoId: kit ? null : l.variacaoId || null,
@@ -412,6 +429,8 @@ function itemDaLinha(l: LinhaVenda, cadastro: ProdutoPreviaVenda | undefined): I
           }))
         : null
       : null,
+    itemOrcamentoId:
+      o && o.produtoId === l.produto!.id && o.variacaoId === (kit ? '' : l.variacaoId) ? o.itemId : null,
   };
 }
 
@@ -484,10 +503,14 @@ export interface TotaisAoVivo {
 /**
  * Os totais da tela pelo `calcularVenda` do shared (F3-B54), sobre as linhas que a prévia do servidor devolveu e com o
  * que a tela tem agora: o desconto de cada item, o do cliente (`descontoClientePct` da prévia, se ligado), o do total,
- * o acréscimo e o frete. O combo leva um grupo por linha da grade (o rateio dele não é desconto).
+ * o acréscimo e o frete. O combo leva um grupo por linha da grade (o rateio dele não é desconto). Na venda convertida
+ * de um orçamento (F3-B62, D258), a prévia devolve as parcelas do orçamento (a do total e a de cada item, já na
+ * proporção da quantidade): entram como parcelas fora do limite, e o que a tela tem é o que o usuário dá por cima.
  */
 export function totaisAoVivo(
-  previa: Pick<PreviaVendaErp, 'itens' | 'descontoClientePct'> | null,
+  previa:
+    | (Pick<PreviaVendaErp, 'itens' | 'descontoClientePct'> & Partial<Pick<PreviaVendaErp, 'orcamento'>>)
+    | null,
   enviadas: readonly LinhaVenda[],
   estado: Pick<EstadoVenda, 'descontoTotal' | 'acrescimoTotal' | 'descontoCliente' | 'valorFrete'>,
 ): TotaisAoVivo {
@@ -511,6 +534,8 @@ export function totaisAoVivo(
         valorBruto: l.valorBruto,
         origemPreco: l.origemPreco as OrigemPrecoItem,
         descontoItem: !combo && item.linhas.length === 1 ? (desconto ?? null) : null,
+        descontoItemOrcamento:
+          !combo && item.linhas.length === 1 ? previa.orcamento?.descontoItensOrcamento[i] : undefined,
         kitGrupoId: combo ? `combo-${linha.chave}` : null,
       });
     }
@@ -527,6 +552,7 @@ export function totaisAoVivo(
         estado.descontoCliente && previa.descontoClientePct
           ? { percentual: previa.descontoClientePct }
           : null,
+      descontoOrcamento: previa.orcamento?.descontoOrcamento ?? null,
       acrescimoTotal: lerDescontoTela(estado.acrescimoTotal) ?? null,
       valorFrete: textoDecimal(estado.valorFrete) ?? '0',
     });
@@ -721,6 +747,8 @@ export function FormularioVenda({ venda }: { venda: VendaDetalhe | null }) {
         ? JSON.stringify({
             chaves: enviadas.map((l) => l.chave),
             lojaId,
+            // O rascunho que já existe: a prévia segue a conversão do orçamento dele (F3-B62).
+            vendaId: venda?.id ?? null,
             clienteId: corpo.clienteId,
             tipoPreco: corpo.tipoPreco,
             descontoCliente: corpo.descontoCliente,
@@ -728,13 +756,13 @@ export function FormularioVenda({ venda }: { venda: VendaDetalhe | null }) {
             pagamentos: corpo.pagamentos,
           })
         : null,
-    [lojaId, corpo, enviadas],
+    [lojaId, corpo, enviadas, venda?.id],
   );
   const [corpoAtrasado] = useDebouncedValue(corpoPrevia, 400);
   const previa = useQuery({
     queryKey: ['venda-previa', corpoAtrasado],
     queryFn: async ({ signal }) => {
-      const { chaves, ...pedido } = JSON.parse(corpoAtrasado!) as CriarRascunhoVendaEntrada & {
+      const { chaves, ...pedido } = JSON.parse(corpoAtrasado!) as PreviaVendaErpEntrada & {
         chaves: string[];
       };
       const r = await apiErp.post<PreviaVendaErp>('/vendas/previa', pedido, { sinal: signal });
@@ -1211,6 +1239,25 @@ export function FormularioVenda({ venda }: { venda: VendaDetalhe | null }) {
         </Group>
       </Group>
       <AvisoSemDocumento />
+      {venda?.orcamento && (
+        <Alert color="teal" data-testid="aviso-orcamento-da-venda">
+          Venda do orçamento{' '}
+          {venda.orcamento.codigo !== null && pode('orcamentos.ver') ? (
+            <Anchor component={Link} to={`/vendas/orcamentos/${venda.orcamento.id}`}>
+              {venda.orcamento.codigo}
+            </Anchor>
+          ) : (
+            (venda.orcamento.codigo ?? '')
+          )}
+          {venda.orcamento.precos === 'manter'
+            ? ' com os preços do orçamento'
+            : venda.orcamento.precos === 'atualizar'
+              ? ' com os preços atuais'
+              : ''}
+          . Os descontos do orçamento não contam no seu limite e acompanham a quantidade (menos quantidade,
+          menos desconto); o que você der por cima conta. Excluir o rascunho devolve o orçamento.
+        </Alert>
+      )}
       {descontoAcimaDoLimite && (
         <Alert color="yellow" icon={<IconAlertTriangle size={18} />} data-testid="aviso-limite-desconto">
           O desconto passa do seu limite ({dec(limiteDesconto!).toString().replace('.', ',')}%): o Gravar e o

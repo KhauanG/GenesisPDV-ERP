@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Put, Query } from '@nestjs/common';
 import {
   alterarOrcamentoSchema,
+  converterOrcamentoSchema,
   criarOrcamentoSchema,
   dec,
   decTexto,
@@ -12,6 +13,7 @@ import {
   orcamentoCabeNoLimite,
   previaOrcamentoSchema,
   referenciaLimiteOrcamento,
+  type ConversaoOrcamento,
   type CriarOrcamento,
   type DescontoInformado,
   type ItemOrcamento,
@@ -45,6 +47,7 @@ import { itensOrcamento, orcamentos } from '../database/empresa/schema/index.js'
 import type { Servicos } from '../servicos.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
 import { iso, lojaVisivel, texto } from '../vendas/consultas.js';
+import { LOCALIZACAO_ORCAMENTOS } from '../vendas/orcamento-da-venda.js';
 import { regra } from '../vendas/rascunho-erp.js';
 import {
   precificarOrcamento,
@@ -52,9 +55,8 @@ import {
   type ItemGravadoOrcamento,
   type LinhaOrcamento,
 } from './calculo.js';
+import { converterOrcamentoErp } from './conversao.js';
 import { exigirSemReservaVigente, reservaVigenteOrcamento } from './reserva.js';
-
-export const LOCALIZACAO_ORCAMENTOS = 'Vendas › Orçamentos';
 
 /** A situação derivada (ERP 15.1; MD 3.11.1) com o "hoje" no fuso da loja (alias `o` e `l`): a do `situacaoOrcamento`. */
 const situacaoSql = sql`(case when o.status = 'cancelado' then 'cancelado'
@@ -979,6 +981,40 @@ export class OrcamentosController {
       { travaVersao: true },
     );
     return this.s.tenancy.cx().consulta((db) => this.lerDetalhe(db, sessao, novoId));
+  }
+
+  /**
+   * "Converter em venda" (ERP 15.1; F3-B62; D257, D258; README da API › decisão 291): cria o rascunho da venda do ERP
+   * do orçamento e o deixa Convertido na mesma transação ({@link converterOrcamentoErp}). Exige `orcamentos.converter`,
+   * `vendas.criar` e `vendas.ver`, como o `POST /vendas` (o rascunho é do usuário, D244, e a tela o abre logo depois:
+   * sem `vendas.ver` ele ficaria criado e fora do alcance de quem converteu). Recusa o convertido e o cancelado (422), o inativo (422
+   * `orcamento_inativo`), a reserva vigente de um caixa (409 `orcamento_reservado`, F3-B60) e a versão que mudou (409);
+   * o expirado pede `confirmarExpirado`. A trava do orçamento põe duas conversões em fila: a segunda vê o Convertido.
+   */
+  @Permissao('orcamentos.ver', 'orcamentos.converter', 'vendas.ver', 'vendas.criar')
+  @Post(':id/converter')
+  @HttpCode(201)
+  async converter(
+    @Param('id') id: string,
+    @Body() corpo: unknown,
+    @Sessao() sessao: SessaoErp,
+    @Req() req: RequisicaoGenesis,
+  ): Promise<ConversaoOrcamento> {
+    const orcamentoId = validar(z.uuid(), id);
+    const dados = validar(converterOrcamentoSchema, corpo ?? {});
+    const origem = this.origem(req);
+    return this.s.tenancy.cx().transacao(
+      async (tx) => {
+        const o = await travarOrcamento(tx, sessao, orcamentoId);
+        exigirAberto(o, 'converter');
+        if (!o.ativo)
+          throw regra('Orçamento inativo não se converte: ative-o antes.', { motivo: 'orcamento_inativo' });
+        await exigirSemReservaVigente(tx, orcamentoId);
+        if (o.versao !== dados.versao) await conflitoVersao(tx, o);
+        return converterOrcamentoErp(tx, { auditoria: this.s.auditoria, origem }, sessao, o, dados);
+      },
+      { travaVersao: true },
+    );
   }
 
   /**

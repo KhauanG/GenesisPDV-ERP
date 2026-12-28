@@ -8,10 +8,12 @@ import {
   INTEGRACOES_FORA_DA_VENDA_ERP,
   loteVencido,
   motivoQuantidadeInvalida,
+  precoKitMantido,
   precoSemQuantidade,
   resolverPrecoDec,
   TIPOS_FORMA_FORA_DA_VENDA_ERP,
   valorDaLinha,
+  valorDaLinhaMantida,
   vendaCabeNoLimite,
   type ComboCalculo,
   type ComplementosVenda,
@@ -44,6 +46,15 @@ import {
 import { lerNumeracaoVendaErp } from '../lojas/numeracao-venda-erp.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
 import { LOCALIZACAO_VENDAS } from './cancelamento-erp.js';
+import {
+  descontoItemDoOrcamento,
+  devolverOrcamentoDoRascunho,
+  LOCALIZACAO_ORCAMENTOS,
+  lerOrcamentoDaVenda,
+  parcelaDoOrcamento,
+  type ItemOrcamentoDaVenda,
+  type OrcamentoDaVenda,
+} from './orcamento-da-venda.js';
 
 /**
  * O rascunho da venda do ERP (ERP 15.4.2; Fase 3, F3-B56; D244, D246, D247, D249; README da API › decisão 283):
@@ -415,9 +426,13 @@ function conferirComplementos(
   produto: ProdutoCadastro,
   grupos: GrupoComplementos[] | undefined,
   escolhas: readonly string[],
+  pendentes = false,
 ): { grupoNome: string; complementoId: string; descricao: string; precoAdicional: string }[] {
   const temComplementos =
     produto.tipo === 'com_complementos' && (grupos ?? []).some((g) => g.opcoes.length > 0);
+  // A conversão do orçamento (F3-B62): o orçamento não guarda complementos; o rascunho nasce sem eles e o usuário os
+  // escolhe no formulário (a gravação seguinte e o Finalizar conferem o mínimo de cada grupo).
+  if (pendentes && escolhas.length === 0) return [];
   if (!temComplementos) {
     if (escolhas.length > 0)
       throw new ErroApi('REGRA_NEGOCIO', `${produto.nome} não tem complementos a escolher.`);
@@ -485,6 +500,10 @@ export interface LinhaGravar {
   descontoItem: ItemRascunhoVenda['descontoItem'];
   /** O lote escolhido, conferido (produto, variação e estoque da loja), com o texto e a validade do cadastro. */
   lote: { id: string; texto: string; validade: string | null } | null;
+  /** O item do orçamento de onde a linha veio (F3-B62; o combo leva o mesmo em todas as posições). */
+  itemOrcamentoId: string | null;
+  /** O desconto do item do orçamento que a linha leva (R$, na proporção; fora do limite, D258); nulo sem ele. */
+  descontoItemOrcamento: string | null;
   kit: {
     grupoId: string;
     produtoId: string;
@@ -515,6 +534,18 @@ export interface Calculado {
   parcelado: boolean;
   /** Algum item com o "Alterar preço" (o preço manual de um produto que não pede o preço). */
   precoAlterado: boolean;
+  /** A venda convertida de um orçamento (F3-B62): a parcela do total e o desconto do item dele, por item da tela. */
+  orcamento: {
+    orcamento: OrcamentoDaVenda;
+    parcela: string;
+    descontosItens: string[];
+  } | null;
+}
+
+/** As opções do recálculo: o orçamento da venda (F3-B62) e os complementos ainda por escolher (só na conversão). */
+export interface OpcoesCalculo {
+  orcamento?: OrcamentoDaVenda | null;
+  complementosPendentes?: boolean;
 }
 
 const valorPositivo2 = (v: string) => {
@@ -603,14 +634,17 @@ async function conferirPagamentos(
 /**
  * O recálculo do rascunho pelo cadastro (F3-B54): o preço de cada linha pela regra do caixa (a soma do produto e a do
  * grupo na venda, o tipo de preço, o parcelado, a embalagem e o preço manual), os complementos (o adicional por unidade),
- * o combo expandido e rateado, e os totais com o desconto do cliente, o do operador, o acréscimo e o frete.
+ * o combo expandido e rateado, e os totais com o desconto do cliente, o do operador, o acréscimo e o frete. Na venda
+ * convertida de um orçamento (F3-B62), o preço mantido e os descontos dele ({@link lerOrcamentoDaVenda}).
  */
 export async function calcular(
   tx: DbEmpresa,
   lojaId: string,
   dados: ConteudoRascunho,
   descontoClientePct: string | null,
+  opcoes: OpcoesCalculo = {},
 ): Promise<Calculado> {
+  const orcamento = opcoes.orcamento ?? null;
   const [usaPrecoVolume, permiteIguais] = await Promise.all([
     lerConfiguracao<boolean>(tx, 'pdv.usa_preco_volume', lojaId),
     lerConfiguracao<boolean>(tx, 'vendas.permite_produtos_iguais', lojaId),
@@ -625,6 +659,8 @@ export async function calcular(
   const idsProdutos = [
     ...itens.map((i) => i.produtoId),
     ...[...kits.values()].flat().flatMap((p) => [p.componenteId, ...p.alternativas.map((a) => a.produtoId)]),
+    // Os produtos do orçamento (F3-B62), para o grupo do mix das quantidades dele no "Manter preços".
+    ...(orcamento ? [...orcamento.itens.values()].map((i) => i.produtoId) : []),
   ];
   const idsLotes = itens.flatMap((i) => (i.loteId ? [i.loteId.toLowerCase()] : []));
   const [produtos, complementos, { rows: variacoes }, { rows: embalagens }, { rows: lotes }, { rows: loja }] =
@@ -666,10 +702,37 @@ export async function calcular(
     embalagem: { id: string; fator: string; preco: string | null } | null;
     lote: LinhaGravar['lote'];
     complementos: ReturnType<typeof conferirComplementos>;
+    orc: ItemOrcamentoDaVenda | null;
   };
   const simples: Simples[] = [];
-  const combos: { n: number; item: ItemRascunhoVenda; kit: ProdutoCadastro }[] = [];
+  const combos: {
+    n: number;
+    item: ItemRascunhoVenda;
+    kit: ProdutoCadastro;
+    orc: ItemOrcamentoDaVenda | null;
+  }[] = [];
   const vistos = new Set<string>();
+  // O vínculo com o item do orçamento (F3-B62): do orçamento da venda, do mesmo produto e variação, uma vez só.
+  const usadosOrcamento = new Set<string>();
+  const itemDoOrcamento = (
+    n: number,
+    item: ItemRascunhoVenda,
+    produto: ProdutoCadastro,
+    variacaoId: string | null,
+  ): ItemOrcamentoDaVenda | null => {
+    if (!item.itemOrcamentoId) return null;
+    const id = item.itemOrcamentoId.toLowerCase();
+    const io = orcamento?.itens.get(id);
+    if (!io) throw erroItem(n, 'o item do orçamento não é desta venda.');
+    if (io.produtoId !== produto.id || io.variacaoId !== variacaoId)
+      throw erroItem(
+        n,
+        'o item do orçamento é de outro produto (ou de outra variação): inclua-o como item novo.',
+      );
+    if (usadosOrcamento.has(id)) throw erroItem(n, 'cada item do orçamento entra uma vez só na venda.');
+    usadosOrcamento.add(id);
+    return io;
+  };
   // `vendas.permite_produtos_iguais` = Não: a chave é o produto e a variação já resolvida (a que veio ou a da embalagem),
   // para a mesma variação não passar como outra quando uma linha a traz e a outra chega a ela pelo código de barras.
   const conferirIgual = (n: number, produto: ProdutoCadastro, variacaoId: string | null) => {
@@ -696,7 +759,7 @@ export async function calcular(
       if (item.variacaoId !== null || item.codigoBarrasId !== null || item.loteId !== null)
         throw erroItem(n, 'o combo não tem variação, embalagem nem lote.');
       conferirIgual(n, produto, null);
-      combos.push({ n, item, kit: produto });
+      combos.push({ n, item, kit: produto, orc: itemDoOrcamento(n, item, produto, null) });
       return;
     }
     if (item.combo !== null) throw erroItem(n, `${produto.nome} não é um combo.`);
@@ -769,12 +832,18 @@ export async function calcular(
     if (qtdMotivo) throw erroItem(n, qtdMotivo);
     let escolhidas: ReturnType<typeof conferirComplementos>;
     try {
-      escolhidas = conferirComplementos(produto, complementos.get(produto.id), item.complementos);
+      escolhidas = conferirComplementos(
+        produto,
+        complementos.get(produto.id),
+        item.complementos,
+        opcoes.complementosPendentes === true,
+      );
     } catch (e) {
       if (e instanceof ErroApi) throw erroItem(n, e.message);
       throw e;
     }
-    simples.push({ n, item, produto, variacaoId, descricao, embalagem, lote, complementos: escolhidas });
+    const orc = itemDoOrcamento(n, item, produto, variacaoId);
+    simples.push({ n, item, produto, variacaoId, descricao, embalagem, lote, complementos: escolhidas, orc });
   });
 
   // PDV 11.3: a quantidade do produto e a do grupo ativo somam as linhas simples da venda (o combo não conta).
@@ -794,10 +863,24 @@ export async function calcular(
     parcelado,
   };
   const porItem = new Map<number, LinhaGravar[]>();
+  // "Manter preços" (F3-B62): a linha do item do orçamento (sem preço digitado e sem embalagem, na linha simples).
+  const mantem = orcamento?.precos === 'manter';
+  // As quantidades do orçamento (a do produto e a do grupo, como o `precificarOrcamento` as somou): o preço da regra com
+  // elas é o que o orçamento tinha de volume, e o que a venda perdeu dele conta no limite (`valorDaLinhaMantida`).
+  const porProdutoOrcamento = new Map<string, ReturnType<typeof dec>>();
+  const porGrupoOrcamento = new Map<string, ReturnType<typeof dec>>();
+  if (mantem)
+    for (const io of orcamento.itens.values()) {
+      const p = produtos.get(io.produtoId);
+      if (!p || p.tipo === 'kit') continue;
+      const q = dec(io.quantidade);
+      porProdutoOrcamento.set(p.id, (porProdutoOrcamento.get(p.id) ?? dec(0)).plus(q));
+      if (p.grupoId) porGrupoOrcamento.set(p.grupoId, (porGrupoOrcamento.get(p.grupoId) ?? dec(0)).plus(q));
+    }
   for (const s of simples) {
     const pedePreco = s.produto.solicitaPreco || s.produto.generico;
     const linha = traduzirCalculo(() => {
-      const resolvido = resolverPrecoDec(
+      const regraPreco = resolverPrecoDec(
         s.produto.preco,
         porProduto.get(s.produto.id)!,
         s.produto.grupoId ? porGrupo.get(s.produto.grupoId)! : null,
@@ -808,9 +891,30 @@ export async function calcular(
         },
       );
       const acrescimo = s.complementos.reduce((t, c) => t.plus(dec(c.precoAdicional)), dec(0));
+      if (mantem && s.orc && !pedePreco && s.item.precoManual === null && s.embalagem === null) {
+        // As unidades do orçamento com o preço dele (o de tabela, como o mantido na revisão do F3-B61: o cadastro que
+        // subiu não conta no limite), mais o preço de volume que a venda perdeu; as que passarem dele, pelo cadastro
+        // (D258: a quantidade aumentada entra a preço normal). Os complementos somam por cima, como no preço da regra.
+        const doOrcamento = resolverPrecoDec(
+          s.produto.preco,
+          porProdutoOrcamento.get(s.produto.id) ?? dec(s.orc.quantidade),
+          s.produto.grupoId ? (porGrupoOrcamento.get(s.produto.grupoId) ?? dec(s.orc.quantidade)) : null,
+          parametros,
+        );
+        return {
+          resolvido: { porGrupo: false },
+          linha: valorDaLinhaMantida(
+            s.orc,
+            s.item.quantidade,
+            regraPreco.preco,
+            doOrcamento.preco,
+            acrescimo,
+          ),
+        };
+      }
       return {
-        resolvido,
-        linha: valorDaLinha(resolvido, s.item.quantidade, {
+        resolvido: regraPreco,
+        linha: valorDaLinha(regraPreco, s.item.quantidade, {
           embalagem: s.embalagem,
           acrescimoUnitario: acrescimo,
         }),
@@ -833,6 +937,9 @@ export async function calcular(
         grupoPrecoQuantidadeId: linha.resolvido.porGrupo ? s.produto.grupoId : null,
         descontoItem: s.item.descontoItem,
         lote: s.lote,
+        itemOrcamentoId: s.orc?.id ?? null,
+        descontoItemOrcamento:
+          s.orc && dec(s.orc.descontoItem).gt(0) ? descontoItemDoOrcamento(s.orc, s.item.quantidade) : null,
         kit: null,
         complementos: s.complementos,
       },
@@ -851,7 +958,12 @@ export async function calcular(
     const combo: ComboCalculo = {
       kitProdutoId: c.kit.id,
       kitDescricao: c.kit.nome,
-      precoKit: precoSemQuantidade(c.kit.preco).preco,
+      // "Manter preços": o combo com o preço do kit do orçamento (a linha única dele) até a quantidade do orçamento; os
+      // combos a mais, pelo preço do kit no cadastro.
+      precoKit:
+        mantem && c.orc
+          ? precoKitMantido(c.orc, c.item.quantidade, precoSemQuantidade(c.kit.preco).preco)
+          : precoSemQuantidade(c.kit.preco).preco,
       posicoes: posicoes.map((posicao) => {
         const padrao = produtos.get(posicao.componenteId);
         const rotulo = posicao.rotulo ?? padrao?.nome ?? 'Componente';
@@ -919,6 +1031,8 @@ export async function calcular(
           grupoPrecoQuantidadeId: null,
           descontoItem: null,
           lote: null,
+          itemOrcamentoId: c.orc?.id ?? null,
+          descontoItemOrcamento: null,
           kit: {
             grupoId,
             produtoId: l.kitProdutoId,
@@ -946,8 +1060,15 @@ export async function calcular(
     valorBruto: l.valorBruto,
     origemPreco: l.origemPreco as ItemCalculoVenda['origemPreco'],
     descontoItem: l.descontoItem,
+    descontoItemOrcamento: l.descontoItemOrcamento ?? undefined,
     kitGrupoId: l.kit?.grupoId ?? null,
   }));
+  // A parcela do desconto no total do orçamento, na proporção do que ficou dele (D258).
+  const usados = [
+    ...simples.flatMap((s) => (s.orc ? [{ item: s.orc, quantidade: s.item.quantidade }] : [])),
+    ...combos.flatMap((c) => (c.orc ? [{ item: c.orc, quantidade: c.item.quantidade }] : [])),
+  ];
+  const parcela = orcamento ? parcelaDoOrcamento(orcamento, usados) : '0.00';
   const calc = traduzirCalculo(() =>
     calcularVenda({
       itens: entradaCalculo,
@@ -960,11 +1081,28 @@ export async function calcular(
         linhas.length > 0
           ? { percentual: descontoClientePct }
           : null,
+      descontoOrcamento: dec(parcela).gt(0) ? parcela : null,
       acrescimoTotal: dados.acrescimoTotal,
       valorFrete: dados.valorFrete,
     }),
   );
-  return { linhas, linhasPorItem, calc, pagamentos, parcelado, precoAlterado };
+  return {
+    linhas,
+    linhasPorItem,
+    calc,
+    pagamentos,
+    parcelado,
+    precoAlterado,
+    orcamento: orcamento
+      ? {
+          orcamento,
+          parcela,
+          descontosItens: linhasPorItem.map((ls) =>
+            ls.length === 1 && ls[0]!.descontoItemOrcamento ? ls[0]!.descontoItemOrcamento : '0.00',
+          ),
+        }
+      : null,
+  };
 }
 
 // ---------------------------------------------------------------- cliente, vendedor, endereços e transportadora
@@ -1062,12 +1200,19 @@ export async function gravarConteudo(
   vendaId: string,
   sessao: SessaoErp,
   dados: ConteudoRascunho,
+  opcoes: OpcoesCalculo = {},
 ): Promise<Calculado> {
   const pessoas = await conferirPessoas(tx, dados);
   const { rows } = await tx.execute<{ loja_id: string }>(
     sql`select loja_id from vendas where id = ${vendaId}`,
   );
-  const resultado = await calcular(tx, rows[0]!.loja_id, dados, pessoas.descontoClientePct);
+  // O orçamento da venda convertida (F3-B62): a conversão o passa pronto; as gravações seguintes o leem da venda.
+  const orcamento =
+    opcoes.orcamento !== undefined ? opcoes.orcamento : await lerOrcamentoDaVenda(tx, vendaId);
+  const resultado = await calcular(tx, rows[0]!.loja_id, dados, pessoas.descontoClientePct, {
+    ...opcoes,
+    orcamento,
+  });
   const { calc, linhas, pagamentos } = resultado;
   if (resultado.precoAlterado && !sessao.permissoes.has('vendas.alterar_preco'))
     throw ErroApi.semPermissao('Alterar o preço de um item exige a permissão Vendas: Alterar preço.');
@@ -1156,6 +1301,7 @@ export async function gravarConteudo(
       kitComponenteId: l.kit?.componenteId ?? null,
       kitAlternativaId: l.kit?.alternativaId ?? null,
       kitAcrescimo: l.kit?.acrescimo ?? '0',
+      itemOrcamentoId: l.itemOrcamentoId,
       vendedorId: dados.vendedorId,
       incluidoEm: agora,
       excluidoEm: null,
@@ -1255,14 +1401,17 @@ export async function formularioRascunhoGravado(
 
 /**
  * `POST /vendas`: reserva o número (a trava do contador do caixa 0, F3-B12) e grava o rascunho. O contador fica com o
- * número usado (o "Nº da próxima venda" passa a ser o seguinte), e o `uq_vendas_numero` segura o resto.
+ * número usado (o "Nº da próxima venda" passa a ser o seguinte), e o `uq_vendas_numero` segura o resto. Na conversão do
+ * orçamento (F3-B62, `conversao`), a venda nasce com o `orcamento_id`, o cálculo segue o orçamento, os complementos
+ * ficam por escolher, e a auditoria `criar` guarda a escolha de preços (`depois.orcamento`, que o recálculo lê).
  */
 export async function criarRascunhoErp(
   tx: DbEmpresa,
   ctx: ContextoRascunho,
   sessao: SessaoErp,
   dados: ConteudoRascunho & { lojaId: string },
-): Promise<string> {
+  conversao: { orcamento: OrcamentoDaVenda } | null = null,
+): Promise<{ vendaId: string; numeroExibicao: string }> {
   garantirLoja(sessao, dados.lojaId);
   const numeracao = await lerNumeracaoVendaErp(tx, dados.lojaId, true);
   const numero = numeracao.proximoNumero;
@@ -1286,25 +1435,36 @@ export async function criarRascunhoErp(
     canal: 'erp',
     status: 'rascunho',
     operadorId: sessao.usuarioId,
+    orcamentoId: conversao?.orcamento.id ?? null,
     iniciadaEm: new Date(),
     criadoPorId: sessao.usuarioId,
     atualizadoPorId: sessao.usuarioId,
   });
-  const r = await gravarConteudo(tx, vendaId, sessao, dados);
+  const r = await gravarConteudo(
+    tx,
+    vendaId,
+    sessao,
+    dados,
+    conversao ? { orcamento: conversao.orcamento, complementosPendentes: true } : { orcamento: null },
+  );
+  const o = conversao?.orcamento;
   await ctx.auditoria.registrar(tx, ctx.origem, {
     acao: 'criar',
     entidade: 'vendas',
     registroId: vendaId,
     lojaId: dados.lojaId,
-    localizacao: LOCALIZACAO_VENDAS,
-    descricao: `Rascunho da venda ${numeroExibicao} criado`,
+    localizacao: o ? `${LOCALIZACAO_ORCAMENTOS} › Converter` : LOCALIZACAO_VENDAS,
+    descricao: o
+      ? `Rascunho da venda ${numeroExibicao} criado do orçamento ${o.codigo}`
+      : `Rascunho da venda ${numeroExibicao} criado`,
     depois: {
       numero_exibicao: numeroExibicao,
       numeracao_propria: numeracao.numeracaoPropria,
       ...resumoAuditoria(r, dados),
+      ...(o ? { orcamento: { id: o.id, codigo: o.codigo, precos: o.precos } } : {}),
     },
   });
-  return vendaId;
+  return { vendaId, numeroExibicao };
 }
 
 /** A venda que o `PUT` e o `DELETE` do rascunho mexem: existe, está visível, é rascunho e o usuário pode. */
@@ -1343,7 +1503,11 @@ export async function alterarRascunhoErp(
   });
 }
 
-/** `DELETE /vendas/:id`: exclusão lógica do rascunho; o número não volta ao contador. */
+/**
+ * `DELETE /vendas/:id`: exclusão lógica do rascunho; o número não volta ao contador. O rascunho convertido de um
+ * orçamento (F3-B62; D257) devolve o orçamento na mesma transação ({@link devolverOrcamentoDoRascunho}): volta a
+ * `aberto`, ou continua Convertido na venda do caixa que também o converteu.
+ */
 export async function excluirRascunhoErp(
   tx: DbEmpresa,
   ctx: ContextoRascunho,
@@ -1363,6 +1527,7 @@ export async function excluirRascunhoErp(
     localizacao: LOCALIZACAO_VENDAS,
     descricao: `Rascunho da venda ${v.numeroExibicao} excluído`,
   });
+  await devolverOrcamentoDoRascunho(tx, ctx, sessao, v);
 }
 
 /**
