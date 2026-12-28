@@ -9,7 +9,8 @@
  * `venda.cancelada` nas formas A e B (`handlers/cancelamento.ts`), o `vasilhame.movimentado` (`handlers/vasilhame.ts`)
  * e o `alerta.cadastro` (`handlers/alertas.ts`), bloco C7. Fase 3: o `pessoa.criada_no_caixa` (`handlers/pessoas.ts`,
  * F3-B37), os `vale.emitido`, `vale.utilizado` e `vale.cancelado` (`handlers/vales.ts`, F3-B41) e o `troca.registrada`
- * (`handlers/trocas.ts`, F3-B43), anunciados em `versoes_schema` desde o F3-B53 (release R4). Os demais tipos do catálogo chegam como
+ * (`handlers/trocas.ts`, F3-B43), anunciados em `versoes_schema` desde o F3-B53 (release R4), e os `orcamento.criado_no_caixa`
+ * e `orcamento.convertido` (`handlers/orcamentos.ts`, F3-B60), fora da lista até o F3-B65 (release R5). Os demais tipos do catálogo chegam como
  * `SCHEMA_DESCONHECIDO` (transitório): o PDV os mantém no outbox até a fase que os aplica, e só gera o tipo que
  * `versoes_schema` anuncia (T13).
  */
@@ -39,6 +40,7 @@ import {
   versoesAnunciadas,
   type CatalogoHandlers,
 } from './handlers/comum.js';
+import { HANDLERS_ORCAMENTO } from './handlers/orcamentos.js';
 import { HANDLERS_PESSOA } from './handlers/pessoas.js';
 import { HANDLERS_TROCA } from './handlers/trocas.js';
 import { HANDLERS_VALE } from './handlers/vales.js';
@@ -262,6 +264,7 @@ export const HANDLERS: CatalogoHandlers = {
   ...HANDLERS_PESSOA,
   ...HANDLERS_VALE,
   ...HANDLERS_TROCA,
+  ...HANDLERS_ORCAMENTO,
 };
 
 /**

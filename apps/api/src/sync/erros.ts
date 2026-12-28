@@ -29,6 +29,12 @@ export const CODIGOS_SYNC = {
    * foi liberada (SYNC 14.4; F3-B45): defeito do caixa, `detalhes.motivo`. Não se repete.
    */
   RESERVA_DIVERGENTE: 409,
+  /**
+   * O orçamento não pode ser reservado (PDV 24.1; F3-B60): outro caixa com a reserva vigente (`detalhes.numero_caixa` e
+   * `reservado_ate`), ou já convertido, cancelado, inativo ou excluído (`detalhes.motivo`). O caixa não repete: avisa e
+   * não importa.
+   */
+  ORCAMENTO_INDISPONIVEL: 409,
   LOTE_GRANDE_DEMAIS: 413,
   CODIGO_INVALIDO: 422,
   CODIGO_EXPIRADO: 422,

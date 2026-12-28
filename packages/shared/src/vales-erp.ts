@@ -13,6 +13,12 @@
  * - o **vale emitido no cancelamento** da venda pelo ERP (D230): os 4 dígitos voltam uma única vez na resposta.
  */
 import { z } from 'zod';
+import {
+  ALERTA_ORCAMENTO_CANCELADO_CONVERTIDO,
+  ALERTA_ORCAMENTO_CONVERTIDO_DUAS_VEZES,
+  ALERTA_ORCAMENTO_DESCONHECIDO,
+  ALERTAS_ORCAMENTO_VENDA,
+} from './orcamentos.js';
 import { paginacaoQuerySchema } from './paginacao.js';
 import {
   ALERTA_CANCELAMENTO_DE_VENDA_COM_TROCA,
@@ -299,24 +305,27 @@ export const ALERTA_BAIXA_INTERNA_MISTURADA = 'BAIXA_INTERNA_MISTURADA';
 
 /**
  * Os críticos de Vendas no painel do Dashboard (D231): para quem tem `vendas.ver`, com o link ao vale ou à venda. Os
- * dos terminais continuam com `terminais.ver`. Desde o F3-B51 (D233), também a baixa interna misturada.
+ * dos terminais continuam com `terminais.ver`. Desde o F3-B51 (D233), também a baixa interna misturada; desde o F3-B60,
+ * o orçamento convertido duas vezes (o link à segunda venda).
  */
 export const ALERTAS_PAINEL_VENDAS = [
   ALERTA_VALE_SALDO_NEGATIVO,
   ALERTA_VALE_INVALIDO_UTILIZADO,
   ALERTA_CANCELAMENTO_DE_VENDA_COM_TROCA,
   ALERTA_BAIXA_INTERNA_MISTURADA,
+  ALERTA_ORCAMENTO_CONVERTIDO_DUAS_VEZES,
 ] as const;
 
 /**
- * Os alertas que o "Ciente" de Vendas fecha (`vendas.cancelar`): os de vale, os de troca, o da venda trocada cancelada
- * e o da baixa interna misturada (F3-B51).
+ * Os alertas que o "Ciente" de Vendas fecha (`vendas.cancelar`): os de vale, os de troca, o da venda trocada cancelada,
+ * o da baixa interna misturada (F3-B51) e os de orçamento da venda (F3-B60).
  */
 export const ALERTAS_CIENTE_VENDAS: readonly string[] = [
   ...ALERTAS_VALE,
   ...ALERTAS_TROCA,
   ALERTA_CANCELAMENTO_DE_VENDA_COM_TROCA,
   ALERTA_BAIXA_INTERNA_MISTURADA,
+  ...ALERTAS_ORCAMENTO_VENDA,
 ];
 
 export const NOMES_ALERTA_VENDAS: Record<string, string> = {
@@ -330,6 +339,9 @@ export const NOMES_ALERTA_VENDAS: Record<string, string> = {
   [ALERTA_TROCA_ORIGEM_DESCONHECIDA]: 'Troca de venda ainda desconhecida',
   [ALERTA_TROCA_DE_VENDA_CANCELADA]: 'Troca de venda cancelada',
   [ALERTA_TROCA_SEM_ORIGEM_EM_DINHEIRO]: 'Troca sem cupom devolvida em dinheiro',
+  [ALERTA_ORCAMENTO_CONVERTIDO_DUAS_VEZES]: 'Orçamento convertido em duas vendas',
+  [ALERTA_ORCAMENTO_CANCELADO_CONVERTIDO]: 'Orçamento cancelado ou excluído convertido no caixa',
+  [ALERTA_ORCAMENTO_DESCONHECIDO]: 'Venda com orçamento desconhecido',
 };
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -3918,7 +3918,8 @@ Orçamento** (aba Vendas).
 ### 24.3 Critérios de aceite
 
 - [ ] Orçamento válido importado mantém preços e desconto; vencido recalcula e avisa.
-- [ ] O mesmo orçamento não é convertido em dois caixas online.
+- [ ] O mesmo orçamento não é convertido em dois caixas online. — A nuvem, no F3-B60: a segunda reserva é `409
+  ORCAMENTO_INDISPONIVEL` com o caixa que segura (`orcamentos-eventos-online.test.ts`); o caixa chamando a reserva, no F3-B63.
 - [ ] Orçamento criado no PDV aparece em Vendas › Orçamentos do ERP.
 
 ---

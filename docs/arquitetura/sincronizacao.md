@@ -246,6 +246,7 @@ escala com `zod` (`/^-?\d{1,13}\.\d{2}$/` para dinheiro etc.) e recusa número J
 | 409 | `REQUISICAO_EM_ANDAMENTO` | Chamada online que altera estado repetida enquanto a original (mesmo terminal e `X-Requisicao-Id`) ainda está sendo atendida, além da espera de 10 s (20.4) | Repete com o mesmo id depois do `Retry-After` | sim |
 | 409 | `SALDO_INSUFICIENTE` | Reserva online do vale (14.4; F3-B45) que não cabe no disponível (o saldo menos as reservas ativas dos outros pagamentos), ou vale cancelado; `detalhes` com o saldo e o disponível | Mostra o disponível; com outra forma ou outro valor | não |
 | 409 | `RESERVA_DIVERGENTE` | O pagamento da reserva já é de outra reserva (outro terminal, vale ou venda), já foi baixado pela venda, ou a reserva foi liberada (`detalhes.motivo`; 14.4) | Bug do caixa: registra em `log_local`, não repete | não |
+| 409 | `ORCAMENTO_INDISPONIVEL` | Reserva online do orçamento (9.19; F3-B60) recusada: `detalhes.motivo` `reservado` (a reserva vigente de outro terminal, com `numero_caixa` e `reservado_ate`), `convertido`, `cancelado`, `inativo` ou `excluido` | Mostra o motivo ("em uso no caixa 02 até 15:40"); o orçamento não é importado | não |
 | 413 | `LOTE_GRANDE_DEMAIS` | Lote acima dos limites (19.2) | Divide o lote ao meio e reenvia | sim |
 | 422 | `CODIGO_INVALIDO`, `CODIGO_EXPIRADO`, `CODIGO_USADO` (só a repetição da mesma requisição: tardia ou com o token já usado), `LIMITE_PLANO`, `CAIXA_OCUPADO` | Ativação (3.3); código usado/cancelado por outra ativação responde `CODIGO_INVALIDO` genérico | Mensagem específica no assistente | não |
 | 422 | `LIBERACAO_INVALIDA` | `autorizado_por_id` de `declarar_lacuna`/`recuperar_lacuna` não é usuário ativo da empresa com `pdv.config.fiscal` e acesso à loja do terminal (8.6); nada do lote é processado | Mensagem na tela; outro supervisor libera | não |
@@ -1503,7 +1504,7 @@ novo (`pagamentos_venda.vale_id`, `cliente_id`, `pagamentos_venda.pessoa_id`, `s
 | `caixa.reforco`, `caixa.sangria` | `sessoes_caixa` da sessão |
 | `caixa.movimento_cancelado` | o movimento |
 | `caixa.fechado` | a sessão |
-| `venda.finalizada` | sessão; pessoa local (`cliente_id` ou `pagamentos_venda.pessoa_id` criados no caixa); vales emitidos no caixa usados como pagamento — **inclusive o vale-troca criado no `troca.registrada` deste terminal** (troca imediata: o PDV declara `{agregado_tipo: "troca", agregado_id}` e a nuvem acha a troca por `entidades_evento` do vale); comanda/orçamento criados no caixa |
+| `venda.finalizada` | sessão; pessoa local (`cliente_id` ou `pagamentos_venda.pessoa_id` criados no caixa); vales emitidos no caixa usados como pagamento — **inclusive o vale-troca criado no `troca.registrada` deste terminal** (troca imediata: o PDV declara `{agregado_tipo: "troca", agregado_id}` e a nuvem acha a troca por `entidades_evento` do vale); comanda/orçamento criados no caixa (o orçamento **só pelo evento que o criou**: `{agregado_tipo: "orcamento_criado", agregado_id}`, que nenhum evento tem como agregado e só casa por `entidades_evento` do `orcamento.criado_no_caixa`; nunca `orcamento`, que casaria com o `orcamento.convertido`, que depende da venda, e as duas ficariam presas, F3-B60) |
 | `venda.cancelada` | forma A: a venda; sessão em que o cancelamento ocorreu. Forma B: como o `venda.finalizada` (sessão e pessoas locais) |
 | `tef.resolvida` | a venda |
 | `nfce.*` | a venda (`documentos_fiscais.venda_id`) |
@@ -3165,9 +3166,14 @@ o mesmo resultado com `ja_existia`. O tipo é anunciado em `versoes_schema` na v
 }
 ```
 
-Resultado: `{ "codigo": 321 }` (o PDV grava em `orcamentos.codigo` local para imprimir/importar como `ORC00321`).
-`pessoa_id` e `vendedor_id` têm FK na nuvem e são conferidos antes da gravação: a pessoa mesclada é trocada pela do alias, a
-inexistente vira nulo com alerta (o `nome` fica) e o vendedor inválido vira nulo com `VENDA_VENDEDOR_INVALIDO`. Sem o
+Resultado: `{ "orcamento_id": "…", "codigo": 321 }` (o PDV grava em `orcamentos.codigo` local para imprimir/importar
+como `ORC00321`). A nuvem grava `origem = 'pdv'`, a loja e o `origem_terminal_id` **do terminal do evento** (os do payload
+diferentes → `ESCOPO_INVALIDO`). `pessoa_id` e `vendedor_id` têm FK na nuvem e são conferidos antes da gravação: a pessoa
+mesclada é trocada pela do alias, a inexistente vira nulo com o aviso `ORCAMENTO_PESSOA_INEXISTENTE` (o `nome` fica) e o
+vendedor inválido vira nulo com `VENDA_VENDEDOR_INVALIDO`. O evento depende da pessoa local (8.5): o
+`pessoa.criada_no_caixa` em `erro` ou `retido` o retém, e o Reprocessar da pessoa o aplica. O mesmo orçamento de novo é
+sem efeito (`ja_existia`, o mesmo código); com outro conteúdo, `AGREGADO_DIVERGENTE` (F3-B60; README da API › decisão
+289). Os dois tipos ficam fora do `versoes_schema` até o release R5 (F3-B65). Sem o
 resultado no prazo do balcão, o caixa mostra o orçamento com o número pendente e oferece a impressão quando ele chegar;
 nunca cria outro (D254).
 
@@ -3178,8 +3184,32 @@ nunca cria outro (D254).
 ```
 
 Já convertido pela mesma venda → sem efeito. Já convertido por **outra** venda (dois caixas offline) → aplica mesmo
-assim (registra a segunda venda em `auditoria`) e alerta `ORCAMENTO_CONVERTIDO_DUAS_VEZES` (PDV 24.1). A conversão limpa a
-reserva. Orçamento cancelado → aplica com alerta (16.2).
+assim (mantém a primeira, registra a segunda venda em `auditoria`) e alerta o **crítico** `ORCAMENTO_CONVERTIDO_DUAS_VEZES`
+(no painel do Dashboard; PDV 24.1). A conversão limpa a reserva. Orçamento cancelado → aplica com o aviso
+`ORCAMENTO_CANCELADO_CONVERTIDO` (16.2); o **excluído** no ERP (exclusão lógica, F3-B61) também, com
+`dados.excluido = true` (a linha continua excluída e fica convertida; o aviso no detalhe da venda é o rastro). A venda tem
+de existir, ser da loja e ter importado este orçamento (`vendas.orcamento_id`): a venda que não chegou e o orçamento que
+não chegou → `REFERENCIA_INEXISTENTE`; a venda ou o orçamento de outra loja → `ESCOPO_INVALIDO`; a venda com outro
+`orcamento_id` (ou nenhum) → `PAYLOAD_INVALIDO`. O evento depende do orçamento e da venda (8.5). O `venda.finalizada`
+confere o `orcamento_id` sem recusar: o que a nuvem não tem (ou é de outra loja) fica como veio, com o aviso
+`ORCAMENTO_DESCONHECIDO`; ele depende só do `orcamento.criado_no_caixa` pendente do mesmo caixa (8.5).
+
+**Consulta e reserva online** (F3-B60; PDV 24.1, 24.3; D255), só da **loja do terminal**, recusadas ao terminal
+`desativando` (403 `ESCOPO_INVALIDO`) e no limite de taxa das chamadas online (20.3):
+
+- `GET /sync/consultas/orcamentos/{codigo}` (`ORC00321`, `321`): status, `ativo`, `excluido`, `valido_ate` e `vencido` (no
+  fuso da loja), a venda e a reserva vigente (`propria`, `numero_caixa`, `reservado_ate`; nunca o terminal) e a `versao`;
+  os itens o caixa lê do espelho (fluxo `operacao`). O 404 leva `detalhes.codigo` (a API antiga responde 404 sem
+  `detalhes`: o caixa cai no caminho offline).
+- `POST /sync/consultas/orcamentos/{id}/reservar`: reserva por 2 h; o mesmo terminal **renova**; 409
+  `ORCAMENTO_INDISPONIVEL` (`detalhes.motivo`: `reservado` por outro terminal, `convertido`, `cancelado`, `inativo`,
+  `excluido`); o **vencido** reserva (importa recalculando, PDV 24.2).
+- `DELETE /sync/consultas/orcamentos/{id}/reservar`: solta só a reserva do próprio terminal; idempotente.
+
+As duas que alteram passam pela idempotência de 20.4 (`X-Requisicao-Id`) e pegam a trava de ordenação 7300001 antes da
+linha do orçamento, na mesma ordem do push. A reserva vale enquanto `reservado_ate > now()`: não há tarefa que a vença.
+O ERP não edita, cancela, exclui nem converte o orçamento com a reserva vigente (`409 CONFLITO`,
+`detalhes.motivo = 'orcamento_reservado'`).
 
 ### 9.20 Comandas
 
@@ -4311,7 +4341,7 @@ desce ao PDV. Só o saldo desce.
 | `lojas.estoque_id` alterado | Comando `ressincronizar_fluxo {estoque}`; vendas já feitas sobem com `contexto.estoque_id` antigo | Usa o estoque do contexto, que foi da loja (10.2) |
 | Limite de crédito reduzido no ERP | Vale após o pull | Venda feita com o limite antigo é aplicada; alerta se excedeu |
 | Vale cancelado no ERP e usado offline | Aceito (não sabia) | Aplica + `VALE_INVALIDO_UTILIZADO` |
-| Orçamento editado/cancelado no ERP depois de importado no caixa | Mantém o importado; online, a reserva de 2 h (`POST /sync/consultas/orcamentos/{id}/reservar`) impede editar, cancelar, excluir e converter no ERP enquanto válida; o caixa a solta (`DELETE`) ao cancelar ou esvaziar a venda, e o mesmo terminal pode renová-la (D255) | `orcamento.convertido` de orçamento cancelado → aplica + alerta |
+| Orçamento editado/cancelado no ERP depois de importado no caixa | Mantém o importado; online, a reserva de 2 h (`POST /sync/consultas/orcamentos/{id}/reservar`) impede editar, cancelar, excluir e converter no ERP enquanto válida; o caixa a solta (`DELETE`) ao cancelar ou esvaziar a venda, e o mesmo terminal pode renová-la (D255) | `orcamento.convertido` de orçamento cancelado ou excluído → aplica + alerta (`ORCAMENTO_CANCELADO_CONVERTIDO`, F3-B60) |
 | Comanda alterada em dois caixas | Online: `CONFLITO_VERSAO` e recarga; offline: eventos | Aplica + alertas (9.20) |
 | ERP cancela uma venda do PDV | Ver 16.3 | `cancelamento_origem = 'erp'` |
 | Certificado trocado no ERP | Pull de `certificados_digitais`; a próxima emissão usa o novo | — |
@@ -4962,10 +4992,11 @@ descartes) e as abas "Eventos com erro" (11.4) e "Perdas prováveis" (22.4).
 | `SESSAO_FECHADA_POR_SUBSTITUICAO` | Sessão de caixa fechada pela nuvem na substituição ou revogação do terminal, ou aberta depois disso pelo terminal antigo (MD 3.12.1; T16, 9.3); um por sessão | aviso |
 | `SANGRIA_ACIMA_DO_ESTIMADO`, `FECHAMENTO_EVENTOS_PENDENTES` | Sangria acima do `dinheiro_estimado_antes` (9.4); fechamento com eventos do turno em `erro`/`retido` (9.6) | aviso |
 | `VALE_SALDO_NEGATIVO`, `VALE_INVALIDO_UTILIZADO` | Vale usado além do saldo, vencido ou cancelado (14.4); no painel do Dashboard; o do saldo fecha sozinho quando volta a ≥ 0 (D231) | crítico |
+| `ORCAMENTO_CONVERTIDO_DUAS_VEZES` | O mesmo orçamento convertido por duas vendas (dois caixas offline, 9.19; F3-B60): aplica mantendo a primeira; um por orçamento e segunda venda, no painel do Dashboard e no "Ciente" da venda | crítico |
 | `CANCELAMENTO_DE_VENDA_COM_TROCA`, `BAIXA_INTERNA_MISTURADA` | Dinheiro ou mercadoria em dobro a conferir (10.4; D216); baixa interna que entrou como venda comum (10.2; D233) | crítico |
 | `VALE_DESCONHECIDO`, `TROCA_COM_CASCO`, `TROCA_SEM_ORIGEM_EM_DINHEIRO` | Uso de vale que a nuvem ainda não tem (9.17; fecha sozinho quando o vale chega); troca fora da regra do caixa (9.16) | aviso |
 | `TROCA_ACIMA_DO_VENDIDO`, `TROCA_ORIGEM_DESCONHECIDA`, `TROCA_DE_VENDA_CANCELADA` | Devolvido acima do vendido, com a `quantidade_devolvida` limitada (9.16); venda de origem de outro terminal que ainda não chegou, com a entrada ao custo médio e sem lote (9.16; D217); troca de venda já cancelada, sem a entrada que o estorno já deu (9.16, 10.4). No detalhe da venda, fora do painel do Dashboard (D231) | aviso |
-| `ESTOQUE_NEGATIVO`, `LIMITE_CREDITO_EXCEDIDO`, `ORCAMENTO_CONVERTIDO_DUAS_VEZES`, `COMANDA_CONFLITO`, `COMANDA_ITENS_APOS_FECHAMENTO`, `VENDA_INCONSISTENTE`, `PRODUTO_INATIVO_VENDIDO`, `CANCELAMENTO_DUPLO`, `ESTORNO_PENDENTE`, `RECEBIMENTO_CREDIARIO_A_MAIOR`, `VASILHAME_COMODATO_NEGATIVO`, `VASILHAME_COMODATO_PESSOA_EXCLUIDA` | Regra de negócio aplicada com conflito (9.20, 9.25, 9.26, 10.4; o da pessoa excluída: o empréstimo de um caixa offline que chega depois da exclusão do cliente, F3-B39) | aviso |
+| `ESTOQUE_NEGATIVO`, `LIMITE_CREDITO_EXCEDIDO`, `ORCAMENTO_CANCELADO_CONVERTIDO`, `ORCAMENTO_DESCONHECIDO`, `ORCAMENTO_PESSOA_INEXISTENTE`, `COMANDA_CONFLITO`, `COMANDA_ITENS_APOS_FECHAMENTO`, `VENDA_INCONSISTENTE`, `PRODUTO_INATIVO_VENDIDO`, `CANCELAMENTO_DUPLO`, `ESTORNO_PENDENTE`, `RECEBIMENTO_CREDIARIO_A_MAIOR`, `VASILHAME_COMODATO_NEGATIVO`, `VASILHAME_COMODATO_PESSOA_EXCLUIDA` | Regra de negócio aplicada com conflito (9.20, 9.25, 9.26, 10.4; o da pessoa excluída: o empréstimo de um caixa offline que chega depois da exclusão do cliente, F3-B39) | aviso |
 | `CADASTRO_PRODUTO` | Aviso de cadastro do caixa (`alerta.cadastro`, 9.24), um aberto por motivo e produto | aviso |
 | `TEF_DESFEITO_EM_VENDA_FINALIZADA`, `LACUNA_DECLARADA`, `TERMINAL_CLONADO`, `HARDWARE_ALTERADO`, `VENDAS_DIVERGENTES`, `REGRESSAO_DETECTADA`, `PERDA_PROVAVEL` | Integridade (20.5, 22.1, 22.4) | crítico |
 | `LACUNA_RECUPERADA` | Eventos reais substituíram placeholders de lacuna (8.6) | aviso |

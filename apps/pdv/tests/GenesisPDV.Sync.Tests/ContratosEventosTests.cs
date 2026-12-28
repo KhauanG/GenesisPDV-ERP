@@ -24,7 +24,8 @@ public class ContratosEventosTests
     /// (F3-B21), e o cadastro rápido de cliente da <see cref="FabricaEventos.PessoaCriadaNoCaixa"/> (F3-B38). As de
     /// <c>vale.*</c> (F3-B41) saem da <see cref="FabricaEventosVale"/> desde o F3-B48 (<see cref="ContratoValeTests"/>).
     /// As do <c>troca.registrada</c> (F3-B43) saem da <see cref="FabricaEventosTroca"/> desde o F3-B47
-    /// (<see cref="ContratoTrocaTests"/>).
+    /// (<see cref="ContratoTrocaTests"/>). As de <c>orcamento.*</c> (F3-B60) só têm o hash conferido aqui até a fábrica
+    /// do caixa, no F3-B63.
     /// </summary>
     public static readonly string[] Payloads =
     [
@@ -36,6 +37,8 @@ public class ContratosEventosTests
         "caixa.movimento_cancelado.payload.json",
         "caixa.reforco.payload.json",
         "caixa.sangria.payload.json",
+        "orcamento.convertido.payload.json",
+        "orcamento.criado_no_caixa.payload.json",
         "pessoa.criada_no_caixa.payload.json",
         "troca.registrada.payload.json",
         "troca.registrada.dinheiro.payload.json",

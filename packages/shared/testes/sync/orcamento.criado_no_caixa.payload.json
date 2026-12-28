@@ -1,0 +1,40 @@
+{
+  "orcamentos": {
+    "id": "01a18770-2398-7803-b8cd-a88b436d76e2",
+    "loja_id": "01a18752-3782-7bda-ad3c-2d6d1a3d1fa7",
+    "pessoa_id": null,
+    "nome": "BAR DO ZE",
+    "email": null,
+    "telefone": "11999990000",
+    "data": "2026-10-29",
+    "dias_validade": 15,
+    "ativo": true,
+    "status": "aberto",
+    "vendedor_id": "01a18790-e1a7-7f5c-8e8f-a8e0284d82e5",
+    "desconto_tipo": "percentual",
+    "desconto_valor": "19.14",
+    "desconto_pct": "5.0000",
+    "subtotal_bruto": "382.80",
+    "total": "363.66",
+    "condicoes_pagamento": "PIX na retirada",
+    "observacoes": "Retira sábado",
+    "origem": "pdv",
+    "origem_terminal_id": "01a18751-a521-7238-b924-56de3eb13b90"
+  },
+  "itens_orcamento": [
+    {
+      "id": "01a18770-b44c-7e9a-81f7-6d1c2dbc2134",
+      "orcamento_id": "01a18770-2398-7803-b8cd-a88b436d76e2",
+      "sequencia": 1,
+      "produto_id": "01a1875b-4061-7e2a-9e57-4f7aa0ee89ae",
+      "variacao_id": null,
+      "descricao": "CERV BRAHMA LT 350ML",
+      "unidade": "UN",
+      "quantidade": "120.000",
+      "preco_unitario": "3.1900",
+      "desconto_item": "0.00",
+      "valor_total": "382.80",
+      "observacao": null
+    }
+  ]
+}

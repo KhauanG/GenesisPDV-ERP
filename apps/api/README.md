@@ -10967,6 +10967,87 @@ pela recomendação, aval do dono de 24/12/2026).
      `estoque.spec.ts` do shared (`loteVencido`); `rascunho-venda-erp.test.ts` (o que vence hoje passa; o vencido e o
      inativo recusados ao gravar; o que venceu depois de gravado recusado ao finalizar; a prévia com o vencido marcado e
      sem o inativo); `telas-venda-erp.test.ts`; `FormularioVenda.test.tsx` no ERP.
+289. **Orçamentos na nuvem: os eventos do caixa e a reserva online** (Fase 3, F3-B60; SYNC 9.19, 9.20, 16.2, 20.4;
+     PDV 24.1, 24.2, 24.3; MD 3.11.1; D118, D254, D255; sem migração). Os contratos v1 `orcamento.criado_no_caixa`
+     (agregado `orcamento`, o cabeçalho e os itens, `status` sempre `aberto` e `origem` sempre `pdv`) e
+     `orcamento.convertido` (`{orcamento_id, venda_id, convertido_em}`) ficam em `packages/shared/src/sync/eventos.ts`,
+     com as fixtures `orcamento.*.payload.json` (hash conferido no Vitest e no xUnit do PDV), e os handlers em
+     `src/sync/handlers/orcamentos.ts`, os dois **`anunciada: false`** até o F3-B65 (release R5): nenhum caixa instalado
+     (0.13.0 a 0.15.0) os grava, e o `contratos-eventos.spec.ts` confere que só eles ficam fora do anúncio.
+     - **Criado no caixa:** grava `origem = 'pdv'`, a loja e o terminal **do evento** (o `loja_id` e o
+       `origem_terminal_id` do payload diferentes → `ESCOPO_INVALIDO`) e devolve `{orcamento_id, codigo}` (o caixa
+       imprime o "ORC" com ele). A pessoa e o vendedor têm FK, então o `preparar` os confere antes do insert: a pessoa
+       mesclada vira a do alias (`resolverAliases`), a que não existe vira nula com o aviso `ORCAMENTO_PESSOA_INEXISTENTE`
+       (o `nome` fica), e o vendedor inexistente, excluído ou não vendedor vira nulo com o `VENDA_VENDEDOR_INVALIDO`
+       (`entidade = 'orcamentos'`, deduplicado pelo vendedor como na venda). O produto que a nuvem não tem bate na FK
+       (`REFERENCIA_INEXISTENTE`). O evento **depende da pessoa local** (`dependencias`: o `pessoa.criada_no_caixa` do
+       mesmo caixa em `erro` ou `retido` o retém, e o Reprocessar da pessoa o aplica junto). O mesmo orçamento de novo
+       (outro evento) é `ja_existia` com o mesmo código; com outro conteúdo, `AGREGADO_DIVERGENTE` (fora da comparação
+       o status, `ativo`, a pessoa e o vendedor, que o cadastro e o ERP mudam depois). O autor é o operador do envelope,
+       se ele existe em `usuarios`.
+     - **Convertido:** depende do orçamento e da venda (a venda que importou vem antes, no mesmo lote local); a venda
+       tem de existir, ser da loja e ter importado **este** orçamento (`REFERENCIA_INEXISTENTE` / `ESCOPO_INVALIDO` /
+       `PAYLOAD_INVALIDO` com `colunas = ['orcamento_id']`, antes da trava: o caixa grava a conversão na mesma transação
+       local da venda, então outro `vendas.orcamento_id`, ou nenhum, é defeito do caixa, e aplicar ligaria o orçamento a
+       uma venda qualquer da loja). Com a linha do orçamento travada (`for update`, depois da 7300001): o orçamento que
+       a nuvem não tem é `REFERENCIA_INEXISTENTE`, o de outra loja `ESCOPO_INVALIDO`; a mesma venda de novo não tem
+       efeito (`ja_existia`); sem venda, grava `status = 'convertido'`, `venda_id`, `convertido_em` e limpa a reserva; o
+       **cancelado** ou o **excluído** (a exclusão lógica do F3-B61, `excluido_em`) no ERP aplica do mesmo jeito, com o
+       aviso `ORCAMENTO_CANCELADO_CONVERTIDO` (a venda é um fato consumado; `dados.cancelado` e `dados.excluido` dizem
+       qual; o excluído continua excluído, fora das listagens, e o aviso no detalhe da venda é o rastro); **outra venda**
+       (a conversão offline em dois caixas, PDV 24.3) aplica mantendo a primeira, limpa a reserva, registra a segunda
+       venda na auditoria `converter` do orçamento (`depois.segunda_venda_id`) e abre o **crítico**
+       `ORCAMENTO_CONVERTIDO_DUAS_VEZES` (`entidade = 'vendas'`, a segunda venda; um por orçamento e venda), que entra no
+       painel do Dashboard e no "Ciente" da venda (`ALERTAS_PAINEL_VENDAS`, `ALERTAS_CIENTE_VENDAS`; a SYNC o listava
+       como aviso). O `venda.finalizada` confere o `orcamento_id` (sem FK, decisão 220) **sem recusar**: o que a nuvem não
+       tem ou é de outra loja grava como veio, com o aviso `ORCAMENTO_DESCONHECIDO` (um por venda; `dados.outra_loja`);
+       a venda ganhou a dependência do orçamento **só pelo evento que o criou**: o `orcamento.criado_no_caixa` pendente
+       do mesmo caixa a retém, e nada mais. Por isso ela é declarada com `agregado_tipo = 'orcamento_criado'`, que
+       nenhum evento tem: o `bloqueadoresDoEvento` casa pelo agregado ou pela entidade criada (`entidades_evento`, só
+       pelo id, gravada também em `erro`/`retido`), e só o criado registra o orçamento ali. Com `agregado_tipo =
+       'orcamento'`, o próprio `orcamento.convertido` (agregado `orcamento`, que depende da venda) casaria: a venda em
+       `erro` deixava a conversão `retido`, e no Reprocessar a venda voltava a `retido` esperando a conversão, as duas
+       presas para sempre. O caixa (F3-B63) não declara no envelope a venda dependendo do agregado `orcamento` (vale a
+       união com as recalculadas, SYNC 8.5). Os tipos de alerta ficam em `packages/shared/src/orcamentos.ts`.
+     - **Rotas online** (`src/sync/online/orcamentos-online.ts`, fora do T13; a API antiga responde 404 sem `detalhes`):
+       `GET /sync/consultas/orcamentos/:codigo` (`ORC00321`, `orc321` ou `321`; só a **loja do terminal**: o status,
+       `ativo`, `excluido`, `valido_ate` e `vencido` no fuso da loja, a venda, a reserva vigente com `propria` e o número
+       do caixa, nunca o terminal, e a `versao`; os itens o caixa lê do espelho); `POST …/:id/reservar` (2 h,
+       `RESERVA_ORCAMENTO_TTL_HORAS`; o mesmo terminal com outro `X-Requisicao-Id` **renova**; `409
+       ORCAMENTO_INDISPONIVEL`, código novo, com `detalhes.motivo` `reservado` (e o caixa e até quando), `convertido`,
+       `cancelado`, `inativo` ou `excluido`; o **vencido reserva**, porque se importa recalculando); `DELETE
+       …/:id/reservar` (solta só a reserva do próprio terminal, vigente ou vencida; a de outro, ou nenhuma, fica, `200` com
+       o estado). O 404 leva `detalhes.codigo` ou `detalhes.orcamento_id`. O `POST` e o `DELETE` passam pela idempotência
+       do F3-B6 **com `travaVersao`** (`orcamentos` desce: a 7300001 antes de `requisicoes_terminal` e da linha do
+       orçamento, a mesma ordem do push do `orcamento.convertido`, decisão 225; o teste da corrida no mesmo terminal
+       prende a linha, o push e a reserva e confere que a reserva vê o convertido, sem deadlock). A recusa do terminal
+       `desativando` e o limite de 120 chamadas por minuto (`admitirOnline`) vêm **antes** da transação, pelo gancho novo
+       `RotaOnline.admitir` (`atendimento.ts`): a recusa não abre transação nem pega a 7300001 (as rotas do vale seguem
+       admitindo dentro do efeito, que não pega a 7300001). Não há tarefa que vença a reserva: ela vale enquanto
+       `reservado_ate > now()`, e a vencida fica na linha até a próxima reserva, a liberação ou a conversão. A reserva e
+       a liberação não gravam auditoria (como a reserva do vale): a conversão grava.
+     - **A guarda do ERP** (`src/orcamentos/reserva.ts`): `reservaVigenteOrcamento` e `exigirSemReservaVigente` (a
+       linha travada, `409 CONFLITO` com `detalhes.motivo = 'orcamento_reservado'`, o número do caixa e até quando), a
+       única regra "com reserva vigente" que a tela do orçamento (F3-B61: editar, cancelar, excluir) e a conversão no ERP
+       (F3-B62) vão chamar na transação da gravação.
+     - **Fora daqui:** as telas do ERP (F3-B61, F3-B62), o caixa (cliente das rotas, o prazo curto do balcão do F3-B45,
+       as fixtures das respostas online e a fábrica dos eventos, F3-B63) e o anúncio (F3-B65).
+     - **A medir (F3-B66; D261):** o fluxo `operacao` manda **todos** os orçamentos da loja, sem janela de tempo (os vales
+       e o status da venda têm 90 dias), e cada reserva, liberação e conversão muda a `versao` do orçamento, que desce de
+       novo a todos os caixas da loja. Se fizer falta, a janela de 90 dias passa a valer para o convertido, o cancelado e o
+       vencido, com a purga local pelo complemento exato (`PurgaJanelas` do PDV).
+
+     Testes: `orcamentos-eventos-online.test.ts` (o critério 24.3 com dois caixas, a renovação, a liberação só pelo dono,
+     a reserva vencida, o vencido que reserva e os motivos de recusa, a repetição com o mesmo `X-Requisicao-Id`, outra
+     loja, o terminal `desativando` e o limite de taxa recusados com a 7300001 presa por outra conexão (sem esperá-la), a
+     corrida reserva × push do mesmo terminal (a reserva presa na espera `advisory`), a guarda do ERP, a pessoa mesclada,
+     a inexistente e a local em `erro`, o vendedor inválido, o terminal de outro caixa no criado, a conversão dupla (no
+     painel do Dashboard), o cancelado, o excluído, as recusas da conversão (a venda que não chegou, de outra loja ou que
+     não importou o orçamento; o orçamento que não chegou ou de outra loja), o orçamento desconhecido e o de outra loja
+     na venda, as dependências (o criado em `erro` retém a venda e a conversão, a venda em `erro` retém a conversão, e o
+     Reprocessar aplica todas em ordem), os dois tipos fora do `versoes_schema` e a descida pelo `operacao`); `contratos-eventos.spec.ts`
+     (as colunas das duas tabelas contra as `COLUNAS_FORA_DO_PAYLOAD` e os CHECKs; só os `orcamento.*` fora do anúncio);
+     `eventos.spec.ts` e `contratos.spec.ts` do shared; `ContratosEventosTests` do PDV (o hash das fixtures).
 
 ## O que ainda não foi feito (Fase 0)
 

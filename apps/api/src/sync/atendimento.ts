@@ -77,6 +77,12 @@ export interface RotaOnline<C> {
   /** O efeito grava tabela que desce: a 7300001 é a primeira instrução da transação (`PedidoOnline.travaVersao`). */
   travaVersao?: boolean;
   /**
+   * A admissão do terminal (o `desativando` e o limite por minuto, `admitirOnline`) **antes** da transação da
+   * idempotência: a recusa não abre transação nem pega a 7300001 da rota com `travaVersao` (F3-B60). Sem ela, a rota
+   * admite dentro do efeito (as do vale, F3-B45).
+   */
+  admitir?: (terminal: TerminalAutenticado) => void;
+  /**
    * Chamado com o erro do efeito, já com a transação desfeita e ainda no contexto da empresa: o que tem de ficar
    * gravado mesmo com a recusa (a auditoria e o contador da conferência do vale, F3-B45). O erro sobe depois.
    */
@@ -98,6 +104,7 @@ export function atenderOnline<C, T>(
   return noTerminal(s, req, res, 'online', async (t) => {
     const bruto = rota.corpo ? await corpoDoTerminal(s, req, t, rota.corpo) : undefined;
     const corpo = rota.validar ? rota.validar(bruto) : (bruto as C);
+    rota.admitir?.(t);
     let r: RespostaOnline<T>;
     try {
       r = await s.idempotencia.executar(

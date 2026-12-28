@@ -2883,6 +2883,16 @@ conferida, e o merge fica para depois das 17h (o vigia implanta após a meia-noi
 - **A medir, sem travar o bloco:** o fluxo `operacao` manda todos os orçamentos da loja, sem janela de tempo (os vales e o status da
   venda têm 90 dias), e cada reserva desce de novo aos caixas da loja. Registrar no README da API e medir no F3-B66; se fizer falta,
   a janela de 90 dias vale para convertido, cancelado e vencido, com a purga local pelo complemento exato (`PurgaJanelas`).
+- **[Feito (F3-B60)]** README da API › decisão 289; SYNC 2.5 (o `409 ORCAMENTO_INDISPONIVEL`), 9.19 e 21.3; PDV 24.3; sem
+  migração, sem D nova e sem mudança no `versoes_schema` (os dois `orcamento.*` v1 `anunciada: false` até o F3-B65; o PDV continua
+  0.15.0). No shared, os contratos e as fixtures (`orcamento.*.payload.json`, o hash conferido também no xUnit do PDV), a resposta da
+  consulta online (`respostaOrcamentoOnlineSchema`, `MOTIVOS_ORCAMENTO_INDISPONIVEL`, `RESERVA_ORCAMENTO_TTL_HORAS`) e os alertas
+  (`orcamentos.ts`; o `ORCAMENTO_CONVERTIDO_DUAS_VEZES` crítico no painel do Dashboard). Na API, `sync/handlers/orcamentos.ts`,
+  `sync/online/orcamentos-online.ts` (o gancho novo `RotaOnline.admitir` põe a recusa do `desativando` e o limite de taxa antes da
+  transação), a guarda única do ERP em `orcamentos/reserva.ts` (`exigirSemReservaVigente`, para o F3-B61 e o F3-B62) e, no
+  `venda.finalizada`, a dependência do orçamento (só pelo `orcamento.criado_no_caixa`, `agregado_tipo = 'orcamento_criado'`, sem ciclo
+  com a conversão) e o aviso `ORCAMENTO_DESCONHECIDO`. Teste: `orcamentos-eventos-online.test.ts`. O
+  "a medir" ficou registrado na decisão 289, para o F3-B66.
 
 #### F3-B61 – Orçamentos no ERP: cadastro, situação e impressão (ERP 15.1)
 - **Tamanho:** M/G · **Rigor:** completo (dinheiro, permissões)
@@ -2948,7 +2958,9 @@ conferida, e o merge fica para depois das 17h (o vigia implanta após a meia-noi
     offline e o aviso, e a regra de canal único (PDV 24.1); o casco não vem do orçamento, entra pela regra normal da venda. Produto com
     grupo de complemento obrigatório, com lote ou pesável abre o diálogo normal, e só o preço do orçamento é mantido (o adicional do
     complemento escolhido na hora soma por cima). `orcamento.convertido` na mesma transação do `venda.finalizada`, com a linha local
-    marcada como convertida;
+    marcada como convertida; nas `dependencias` do envelope da venda, o orçamento só como `{agregado_tipo: "orcamento_criado"}`
+    (ou nada: a nuvem recalcula), **nunca** `orcamento`, que casaria com a própria conversão e prenderia as duas (SYNC 8.5; README
+    da API › decisão 289);
   - **soltar a reserva:** cancelar a venda, tirar o orçamento dela ou esvaziá-la chama o `DELETE` do F3-B60, com melhor esforço
     (offline, vence sozinha em 2 h); a venda suspensa **mantém** a reserva até vencer, e recuperá-la renova;
   - **o desconto do orçamento é uma terceira parcela** do desconto no total no Core (hoje só há a do operador e o crédito dos cascos,

@@ -45,12 +45,14 @@ import {
 } from './contratos.js';
 import {
   buscaVendasQuerySchema,
+  codigoOrcamentoParamSchema,
   codigoValeParamSchema,
   mascararDocumento,
   reservarValeSchema,
   respostaBuscaVendasSchema,
   respostaConsultaValeSchema,
   respostaEstadoVendaSchema,
+  respostaOrcamentoOnlineSchema,
   respostaReservaValeSchema,
 } from './consultas-online.js';
 import { chavesDescartadas, lerFixtureSync as ler, pastaFixturesSync as pasta } from './fixtures.teste.js';
@@ -395,6 +397,43 @@ describe('fixtures do protocolo de sincronização', () => {
         respostaSaldosOutrasLojasSchema.safeParse({ ...r, locais: [{ ...local, ...ruim }] }).success,
       ).toBe(false);
     }
+  });
+
+  it('consulta e reserva online do orçamento (F3-B60): o código com ou sem ORC, a reserva vigente na resposta', () => {
+    expect(codigoOrcamentoParamSchema.parse('ORC00321')).toBe(321);
+    expect(codigoOrcamentoParamSchema.parse(' orc321 ')).toBe(321);
+    expect(codigoOrcamentoParamSchema.parse('321')).toBe(321);
+    for (const ruim of ['', 'ORC', '0', 'ORC-321', '32a', '2147483648', 'VC010200000080']) {
+      expect(codigoOrcamentoParamSchema.safeParse(ruim).success, ruim).toBe(false);
+    }
+    // A fixture do caixa chega com o cliente do PDV (F3-B63); aqui a forma da resposta.
+    const resposta = {
+      agora_servidor: '2026-11-01T13:00:00.000Z',
+      id: '01a18770-2398-7803-b8cd-a88b436d76e2',
+      codigo: 321,
+      status: 'aberto',
+      ativo: true,
+      excluido: false,
+      data: '2026-10-29',
+      dias_validade: 15,
+      valido_ate: '2026-11-13',
+      vencido: false,
+      venda_id: null,
+      convertido_em: null,
+      reserva: { propria: true, numero_caixa: 1, reservado_ate: '2026-11-01T15:00:00.000Z' },
+      versao: 1234,
+    };
+    expect(respostaOrcamentoOnlineSchema.parse(resposta)).toEqual(resposta);
+    expect(respostaOrcamentoOnlineSchema.safeParse({ ...resposta, reserva: null }).success).toBe(true);
+    // Nada além do que decide a importação (o terminal da reserva não sai, só o número do caixa).
+    expect(respostaOrcamentoOnlineSchema.safeParse({ ...resposta, itens: [] }).success).toBe(false);
+    expect(
+      respostaOrcamentoOnlineSchema.safeParse({
+        ...resposta,
+        reserva: { ...resposta.reserva, terminal_id: resposta.id },
+      }).success,
+    ).toBe(false);
+    expect(respostaOrcamentoOnlineSchema.safeParse({ ...resposta, status: 'vencido' }).success).toBe(false);
   });
 
   it('consultas online de vale e venda (F3-B45): o código pelo DV, a reserva, o resumo nunca na resposta', () => {
