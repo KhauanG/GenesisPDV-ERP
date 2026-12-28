@@ -10950,8 +10950,8 @@ pela recomendação, aval do dono de 24/12/2026).
      caixa sem a prazo; o Vendas geral › Trocas com o abatido); `relatorios-vendas.spec.ts` (`textoResolucaoTroca`);
      `Vendas.test.tsx` (a prévia velha relida no 422 da resolução), `Trocas.test.tsx` e `VendasGeral.test.tsx` no ERP.
 
-288. **O lote vencido ou inativo na venda do ERP** (Fase 3, revisão de segurança do PR-28, D63; D287 (A), pergunta
-     pendente ao dono; ERP 15.4.2; PDV 10.7). A gravação do rascunho (`rascunho-erp.ts`, também rodada pelo Finalizar)
+288. **O lote vencido ou inativo na venda do ERP** (Fase 3, revisão de segurança do PR-28, D63; D287 (A), respondida
+     pelo dono em 28/12/2026; ERP 15.4.2; PDV 10.7). A gravação do rascunho (`rascunho-erp.ts`, também rodada pelo Finalizar)
      recusa o lote escolhido **inativo** (`produtos_lotes.ativo = false`) e o **vencido**: validade antes de hoje, sendo
      hoje a data de calendário no fuso da loja (`now() at time zone fuso_horario`), a mesma conta do caixa
      (`RegrasLote.Hoje` e `Vencido`); no dia da validade ainda vende. A recusa é a 422 do item ("Item N: o lote X venceu

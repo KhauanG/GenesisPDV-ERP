@@ -2494,7 +2494,7 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     cancelamento com o motivo e o POST na rota da venda) e `ImprimirVale.test.tsx` (o título VALE-TROCA e VALE-COMPRA).
 
 130. **A devolução com a prazo e o lote vencido na venda do ERP** (Fase 3, revisão de segurança do PR-28, D63; README
-    da API › decisões 287 e 288; D287 (A), pergunta pendente).
+    da API › decisões 287 e 288; D287 (A), respondida pelo dono).
     - **`DevolverVenda.tsx`**: com o `valorAPrazo` da prévia acima de zero, o modal avisa que o valor devolvido abate
       primeiro o a prazo ainda não pago e mostra "Abate do a prazo" e "volta ao cliente" pela `divisaoDaDevolucao` do
       shared (a mesma conta da API). Sem nada a devolver, a escolha da resolução some (o texto diz que só a mercadoria

@@ -917,10 +917,10 @@ A revisão de segurança do PR-28 (D63) achou um defeito, corrigido no próprio 
 **a prazo** devolvia ao cliente o valor inteiro em dinheiro ou vale, quando o cancelamento já descontava o a prazo nunca
 recebido: README da API › decisão 287), e quatro pontos que são regra da loja, abaixo.
 
-- **D287 — PERGUNTA PENDENTE (padrão até a confirmação do dono: (A)).** A venda feita no ERP (Vendas › Nova venda)
+- **D287 — RESPONDIDA (28/12/2026, 11h44 de Brasília): (A).** Palavras do dono, à pergunta "1A, 2A e 3A?" das D287, D288 e D289: "Sim, 1A, 2A e 3A". A venda feita no ERP (Vendas › Nova venda)
   deixava escolher um lote **vencido** ou **inativo** no item. O caixa nunca vende o lote vencido sem a liberação do
   gerente (PDV 10.7), mas o ERP não tem essa liberação. Pergunta: **o ERP pode vender um lote vencido ou inativo?**
-  - ★**(A) recomendada (a aplicada): não.** O ERP recusa sempre o lote inativo e o lote vencido (validade antes de hoje,
+  - ★**(A) recomendada (a aplicada, a escolhida pelo dono): não.** O ERP recusa sempre o lote inativo e o lote vencido (validade antes de hoje,
     no fuso da loja, a mesma conta do caixa: no próprio dia da validade ainda vende), ao gravar e ao finalizar; a tela
     não oferece o vencido na lista de lotes, e o lote já gravado que venceu depois aparece marcado "vencido: escolha
     outro". Quem precisa vender um vencido (doação, desconto de ponta de estoque) acerta a validade do lote no cadastro
@@ -932,21 +932,21 @@ recebido: README da API › decisão 287), e quatro pontos que são regra da loj
   Na loja hoje: nada, porque nenhuma loja usa o Genesis (D286); vale a partir do merge do PR-28. Registro: README da
   API › decisão 288; roadmap §16 (D287).
 
-- **D288 — PERGUNTA PENDENTE (padrão até a confirmação do dono: (A)).** Na venda do ERP com **frete**, o frete é
+- **D288 — RESPONDIDA (28/12/2026, 11h44 de Brasília): (A).** Palavras do dono, à pergunta "1A, 2A e 3A?" das D287, D288 e D289: "Sim, 1A, 2A e 3A". Na venda do ERP com **frete**, o frete é
   rateado entre os itens e entra no valor de cada um (o `valor_liquido`). A devolução de parte dos itens devolve, junto,
   a parte do frete daqueles itens. Pergunta: **a devolução parcial devolve a parte do frete?**
-  - ★**(A) recomendada (a aplicada): sim, em proporção.** O cliente que devolve metade dos itens recebe a metade do
+  - ★**(A) recomendada (a aplicada, a escolhida pelo dono): sim, em proporção.** O cliente que devolve metade dos itens recebe a metade do
     frete deles; a devolução de tudo devolve o frete inteiro. É a conta que já está gravada no item (a mesma regra da
     devolução do caixa, item a item), sem caso especial.
   - (B) Não devolver o frete na devolução parcial (só na total ou no cancelamento da venda).
   Na loja hoje: nada (D286). Registro: roadmap §16 (D288).
 
-- **D289 — PERGUNTA PENDENTE (padrão até a confirmação do dono: (A)).** Na venda do ERP, o tipo de preço **Atacado**
+- **D289 — RESPONDIDA (28/12/2026, 11h44 de Brasília): (A).** Palavras do dono, à pergunta "1A, 2A e 3A?" das D287, D288 e D289: "Sim, 1A, 2A e 3A". Na venda do ERP, o tipo de preço **Atacado**
   pode ser escolhido por quem cria a venda, sem permissão própria e sem quantidade mínima (a regra das permissões da
   venda do ERP, D244). **No caixa é diferente:** o Atacado (F8) pede a permissão `pdv.venda.tipo_preco_atacado`, que o
   perfil operador não tem (o supervisor libera na hora); no ERP, quem cria a venda escolhe o Atacado sem essa
   permissão. Pergunta: **o atacado no ERP precisa de permissão?**
-  - ★**(A) recomendada (a aplicada): manter como está.** Quem cria a venda escolhe o tipo de preço; o desconto acima do
+  - ★**(A) recomendada (a aplicada, a escolhida pelo dono): manter como está.** Quem cria a venda escolhe o tipo de preço; o desconto acima do
     limite do usuário continua pedindo a permissão, e a auditoria mostra o tipo de preço de cada venda.
   - (B) Exigir uma permissão para o atacado no ERP (o vendedor sem ela só vende no varejo).
   Na loja hoje: nada (D286). Registro: roadmap §16 (D289).

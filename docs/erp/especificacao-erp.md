@@ -4334,7 +4334,7 @@ combo, complementos, rateios e totais pelo cadastro (a conta da tela não é ace
 rascunho (o número fica usado); `PUT /vendas/:id/complementos` grava a aba Complementos também depois de finalizada
 (só na venda do ERP não cancelada, D247). O item leva o lote escolhido (do produto, da variação e do estoque da loja;
 nunca o lote inativo nem o vencido, validade antes de hoje no fuso da loja, recusados ao gravar e ao finalizar, e a tela
-não oferece o vencido: README da API › decisão 288, D287 (A), pergunta pendente; o item deixado em FEFO, sem lote
+não oferece o vencido: README da API › decisão 288, D287 (A), respondida pelo dono; o item deixado em FEFO, sem lote
 escolhido, ainda baixa o vencido primeiro pelo motor de estoque, D290, pergunta pendente),
 e o detalhe devolve o que o formulário informou (o desconto do cliente ligado ou retirado, o do operador e o acréscimo
 em R$ ou %) para reabrir o rascunho. A listagem ganhou a situação **Rascunho** (o período e a coluna Data pela data de
