@@ -63,6 +63,8 @@ const ROTULOS_SITUACAO_FILTRO: Record<(typeof SITUACOES_FILTRO_VENDA)[number], s
   finalizada: 'Finalizada (OK)',
   cancelada: 'Cancelada',
   pedido_pendente: 'Pedido pendente',
+  // F3-B56 (D249): o rascunho da venda do ERP, pelo período da criação (`iniciada_em`).
+  rascunho: 'Rascunho',
 };
 
 /**
@@ -190,14 +192,23 @@ export function ListaVendas() {
           campo: 'data',
           rotulo: 'Data',
           ordenavel: true,
-          formato: (v) => (
-            <Stack gap={0}>
-              <span>{formatarDataHora(v.finalizadaEm)}</span>
-              <Text size="xs" c="dimmed">
-                Dia {formatarData(v.diaOperacional)}
-              </Text>
-            </Stack>
-          ),
+          // O rascunho (F3-B56; D249) não tem finalização nem dia operacional: mostra a criação, que o período filtra.
+          formato: (v) =>
+            v.status === 'rascunho' ? (
+              <Stack gap={0}>
+                <span>{formatarDataHora(v.iniciadaEm)}</span>
+                <Text size="xs" c="dimmed">
+                  Criado (rascunho)
+                </Text>
+              </Stack>
+            ) : (
+              <Stack gap={0}>
+                <span>{formatarDataHora(v.finalizadaEm)}</span>
+                <Text size="xs" c="dimmed">
+                  Dia {formatarData(v.diaOperacional)}
+                </Text>
+              </Stack>
+            ),
         },
         { campo: 'tipo', rotulo: 'Tipo', ordenavel: true, formato: (v) => ROTULOS_TIPO_VENDA[v.tipo] },
         {

@@ -1,8 +1,11 @@
-import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Put, Query } from '@nestjs/common';
 import {
+  alterarComplementosVendaSchema,
+  alterarRascunhoVendaSchema,
   CANAIS_POR_TIPO_VENDA,
   cancelarVendaSchema,
   cienteAlertaSchema,
+  criarRascunhoVendaSchema,
   dec,
   decTexto,
   filtroVendasSchema,
@@ -31,7 +34,16 @@ import {
   LOCALIZACAO_VENDAS,
   previaCancelamento,
 } from './cancelamento-erp.js';
-import { condicoesLoja, intervaloDia, iso, lojaVisivel, texto } from './consultas.js';
+import { condicoesLoja, diaOperacionalDe, intervaloDia, iso, lojaVisivel, texto } from './consultas.js';
+import {
+  alterarComplementosVendaErp,
+  alterarRascunhoErp,
+  criarRascunhoErp,
+  excluirRascunhoErp,
+  formularioRascunhoGravado,
+  versaoRascunhoSql,
+  volumesDoBanco,
+} from './rascunho-erp.js';
 import {
   alertaDaLinha,
   alertasDaVendaSql,
@@ -66,8 +78,9 @@ const lista = (valores: readonly string[]) =>
  * prévia do modal; desde o F3-B50, as trocas e os alertas da venda no detalhe (com o "Ciente"), a página da troca e o
  * vale-compra na devolução do cancelamento (D230). Desde o F3-B52b, a baixa interna (`baixaInterna` do
  * `relatorios/comum-vendas.ts`): a marca na lista e no detalhe, o filtro "Baixa interna" e, nos totais, fora da quantidade
- * e dos valores (contada à parte). A venda ERP e a devolução são de blocos seguintes da Fase 3; o documento fiscal, da
- * fase fiscal.
+ * e dos valores (contada à parte). Desde o F3-B56, o rascunho da venda do ERP (`rascunho-erp.ts`): criar, gravar,
+ * excluir e os complementos, o filtro Rascunho e o detalhe com o que o formulário precisa. O Finalizar e a devolução são
+ * de blocos seguintes da Fase 3; o documento fiscal, da fase fiscal.
  */
 @Controller('vendas')
 export class VendasController {
@@ -79,8 +92,20 @@ export class VendasController {
     const q = validar(filtroVendasSchema, query);
     const ordem = ordemDaQuery(q, colunasOrdenacao, 'data:desc', sql`v.id`);
     const { limite, deslocamento } = limiteDeslocamento(q);
-    const c: SQL[] = [sql`v.status <> 'rascunho'`, ...condicoesLoja(sessao, q)];
-    c.push(...intervaloDia(sql`v.dia_operacional`, q.dataInicial, q.dataFinal));
+    // F3-B56 (D249): "Todas" continua sem o rascunho; com o filtro Rascunho, o período vale sobre o dia da criação
+    // (`iniciada_em`, o rascunho não tem dia operacional), e o rascunho excluído (exclusão lógica) não aparece nunca.
+    const rascunho = q.situacao === 'rascunho';
+    const c: SQL[] = [
+      rascunho ? sql`v.excluido_em is null` : sql`v.status <> 'rascunho'`,
+      ...condicoesLoja(sessao, q),
+    ];
+    c.push(
+      ...intervaloDia(
+        rascunho ? diaOperacionalDe(sql`v.iniciada_em`) : sql`v.dia_operacional`,
+        q.dataInicial,
+        q.dataFinal,
+      ),
+    );
     const codigo = q.codigo?.trim();
     if (codigo) {
       c.push(
@@ -126,7 +151,7 @@ export class VendasController {
       const { rows } = await db.execute<Record<string, unknown>>(sql`
         select v.id, v.numero, v.numero_exibicao, v.cliente_id,
                coalesce(p.nome, v.nome_nota, v.cpf_cnpj_nota) as cliente_nome, v.dia_operacional::text as dia,
-               v.finalizada_em, v.canal, v.status, v.devolucao, v.status_fiscal, v.subtotal_bruto::text as bruto,
+               v.iniciada_em, v.finalizada_em, v.canal, v.status, v.devolucao, v.status_fiscal, v.subtotal_bruto::text as bruto,
                (v.desconto_itens + v.desconto_total)::text as descontos, v.total::text as total,
                l.id as loja_id, l.codigo as loja_codigo, l.nome as loja_nome, l.treino, v.numero_caixa,
                u.nome as operador_nome, uv.nome as vendedor_nome, b.baixa as baixa_interna
@@ -154,6 +179,7 @@ export class VendasController {
           clienteId: texto(r.cliente_id),
           clienteNome: texto(r.cliente_nome),
           diaOperacional: texto(r.dia),
+          iniciadaEm: iso(r.iniciada_em)!,
           finalizadaEm: iso(r.finalizada_em),
           tipo: tipoExibidoVenda(r.canal as string),
           canal: r.canal as string,
@@ -201,40 +227,63 @@ export class VendasController {
                v.subtotal_bruto::text as subtotal_bruto, v.desconto_itens::text as desconto_itens,
                v.desconto_total::text as desconto_total, v.acrescimo_total::text as acrescimo_total,
                v.total::text as total, v.troco::text as troco, v.custo_total::text as custo_total,
+               v.desconto_total_pct::text as desconto_total_pct, v.valor_frete::text as valor_frete,
+               v.data_entrega::text as data_entrega_texto, p.desconto_pct::text as cliente_desconto_pct,
+               tr.nome as transportadora_nome, ${versaoRascunhoSql} as versao_composta,
                ${baixaInterna()} as baixa_interna
           from vendas v join lojas l on l.id = v.loja_id
+          left join pessoas tr on tr.id = v.transportadora_id
           left join terminais t on t.id = v.terminal_id
           left join usuarios u on u.id = v.operador_id
           left join usuarios uv on uv.id = v.vendedor_id
           left join pessoas p on p.id = v.cliente_id
           left join usuarios uc on uc.id = v.cancelada_por_id
           left join usuarios ua on ua.id = v.cancelamento_autorizado_por_id
-         where v.id = ${vendaId} and v.status <> 'rascunho' ${visivel ? sql`and ${visivel}` : sql``}`);
+         where v.id = ${vendaId} and v.excluido_em is null ${visivel ? sql`and ${visivel}` : sql``}`);
       const v = rows[0];
       if (!v) throw ErroApi.naoEncontrado('Venda não encontrada.');
       const visivelTroca = lojaVisivel(sessao, sql`t.loja_id`);
-      const [{ rows: itens }, { rows: pagamentos }, formaDevolucao, trocas, alertas] = await Promise.all([
-        db.execute<Record<string, unknown>>(sql`
+      const rascunhoErp = v.status === 'rascunho' && v.canal === 'erp';
+      const [{ rows: itens }, { rows: pagamentos }, formaDevolucao, trocas, alertas, formulario] =
+        await Promise.all([
+          db.execute<Record<string, unknown>>(sql`
           select i.id, i.sequencia, i.produto_id, pr.codigo as produto_codigo, i.descricao, i.codigo_lido, i.unidade,
                  i.quantidade::text as quantidade, i.preco_tabela::text as preco_tabela,
                  i.preco_unitario::text as preco_unitario, i.origem_preco, i.valor_bruto::text as valor_bruto,
                  (i.desconto_item + i.desconto_promocao)::text as desconto_item,
                  i.desconto_rateado::text as desconto_rateado, i.valor_liquido::text as valor_liquido, i.kit_descricao,
-                 i.vasilhame_item_origem_id, i.lote, i.origem_entrada, i.peso_digitado, i.cancelado, i.cancelado_em, uc.nome as cancelado_por_nome,
-                 i.motivo_cancelamento, i.custo_unitario::text as custo_unitario
+                 i.vasilhame_item_origem_id, i.lote, i.lote_id, i.validade_lote::text as validade_lote, i.origem_entrada, i.peso_digitado, i.cancelado, i.cancelado_em, uc.nome as cancelado_por_nome,
+                 i.motivo_cancelamento, i.custo_unitario::text as custo_unitario, i.variacao_id, i.codigo_barras_id,
+                 i.desconto_promocao::text as desconto_promocao, i.promocao_id,
+                 i.acrescimo_rateado::text as acrescimo_rateado, i.frete_rateado::text as frete_rateado,
+                 i.quantidade_referencia_preco::text as quantidade_referencia_preco, i.grupo_preco_quantidade_id,
+                 i.kit_grupo_id, i.kit_produto_id, i.kit_quantidade::text as kit_quantidade,
+                 i.kit_preco_unitario::text as kit_preco_unitario, i.kit_componente_id, i.kit_alternativa_id,
+                 i.kit_acrescimo::text as kit_acrescimo,
+                 coalesce((select json_agg(json_build_object('id', c.id, 'complementoId', c.complemento_id,
+                            'grupoNome', c.grupo_nome, 'descricao', c.descricao, 'quantidade', c.quantidade::text,
+                            'precoAdicional', c.preco_adicional::text) order by c.id)
+                             from itens_venda_complementos c where c.item_venda_id = i.id and c.excluido_em is null),
+                          '[]'::json) as complementos
             from itens_venda i left join produtos pr on pr.id = i.produto_id
             left join usuarios uc on uc.id = i.cancelado_por_id
-           where i.venda_id = ${vendaId} order by i.sequencia`),
-        db.execute<Record<string, unknown>>(sql`
+           -- O rascunho do ERP (F3-B56) reaproveita a posição e deixa excluídas as linhas que sobraram.
+           where i.venda_id = ${vendaId} and i.excluido_em is null order by i.sequencia`),
+          db.execute<Record<string, unknown>>(sql`
           select pg.id, pg.sequencia, pg.forma_pagamento_id, pg.descricao_forma, pg.tipo_forma, pg.valor::text as valor,
                  pg.valor_recebido::text as valor_recebido, pg.troco::text as troco, pg.parcelas, pg.status,
-                 pg.bandeira_nome, pg.nsu, pg.autorizacao, ua.nome as autorizado_por_nome
+                 pg.bandeira_nome, pg.nsu, pg.autorizacao, ua.nome as autorizado_por_nome,
+                 coalesce((select json_agg(json_build_object('numero', pa.numero, 'vencimento', pa.vencimento::text,
+                            'valor', pa.valor::text) order by pa.numero)
+                             from parcelas_venda pa where pa.pagamento_venda_id = pg.id and pa.excluido_em is null),
+                          '[]'::json) as vencimentos
             from pagamentos_venda pg left join usuarios ua on ua.id = pg.autorizado_por_id
-           where pg.venda_id = ${vendaId} order by pg.sequencia`),
-        v.cancelamento_origem === 'erp' ? formaDevolucaoGravada(db, vendaId) : Promise.resolve(null),
-        lerTrocas(db, { vendaId }, visivelTroca),
-        lerAlertasVendas(db, alertasDaVendaSql(vendaId)),
-      ]);
+           where pg.venda_id = ${vendaId} and pg.excluido_em is null order by pg.sequencia`),
+          v.cancelamento_origem === 'erp' ? formaDevolucaoGravada(db, vendaId) : Promise.resolve(null),
+          lerTrocas(db, { vendaId }, visivelTroca),
+          lerAlertasVendas(db, alertasDaVendaSql(vendaId)),
+          rascunhoErp ? formularioRascunhoGravado(db, vendaId) : Promise.resolve(null),
+        ]);
       const total = dec(v.total as string);
       return {
         id: v.id as string,
@@ -302,6 +351,8 @@ export class VendasController {
           kitDescricao: texto(i.kit_descricao),
           vasilhameItemOrigemId: texto(i.vasilhame_item_origem_id),
           lote: texto(i.lote),
+          loteId: texto(i.lote_id),
+          validadeLote: texto(i.validade_lote),
           origemEntrada: texto(i.origem_entrada),
           pesoDigitado: i.peso_digitado === true,
           cancelado: i.cancelado as boolean,
@@ -309,6 +360,22 @@ export class VendasController {
           canceladoPorNome: texto(i.cancelado_por_nome),
           motivoCancelamento: texto(i.motivo_cancelamento),
           custoUnitario: lucro ? texto(i.custo_unitario) : null,
+          variacaoId: texto(i.variacao_id),
+          codigoBarrasId: texto(i.codigo_barras_id),
+          descontoPromocao: i.desconto_promocao as string,
+          promocaoId: texto(i.promocao_id),
+          acrescimoRateado: i.acrescimo_rateado as string,
+          freteRateado: i.frete_rateado as string,
+          quantidadeReferenciaPreco: texto(i.quantidade_referencia_preco),
+          grupoPrecoQuantidadeId: texto(i.grupo_preco_quantidade_id),
+          kitGrupoId: texto(i.kit_grupo_id),
+          kitProdutoId: texto(i.kit_produto_id),
+          kitQuantidade: texto(i.kit_quantidade),
+          kitPrecoUnitario: texto(i.kit_preco_unitario),
+          kitComponenteId: texto(i.kit_componente_id),
+          kitAlternativaId: texto(i.kit_alternativa_id),
+          kitAcrescimo: i.kit_acrescimo as string,
+          complementos: i.complementos as VendaDetalhe['itens'][number]['complementos'],
         })),
         pagamentos: pagamentos.map((pg) => ({
           id: pg.id as string,
@@ -325,7 +392,33 @@ export class VendasController {
           nsu: texto(pg.nsu),
           autorizacao: texto(pg.autorizacao),
           autorizadoPorNome: texto(pg.autorizado_por_nome),
+          vencimentos: pg.vencimentos as VendaDetalhe['pagamentos'][number]['vencimentos'],
         })),
+        versao: Number(v.versao_composta),
+        descontoTotalPct: texto(v.desconto_total_pct),
+        clienteDescontoPct:
+          v.cliente_id && v.cliente_desconto_pct !== null && dec(v.cliente_desconto_pct as string).gt(0)
+            ? (v.cliente_desconto_pct as string)
+            : null,
+        // Sem a última gravação (o rascunho anterior a ela), o padrão do contrato: o desconto do cliente ligado.
+        formularioRascunho: rascunhoErp
+          ? (formulario ?? { descontoCliente: true, descontoTotal: null, acrescimoTotal: null })
+          : null,
+        valorFrete: v.valor_frete as string,
+        enderecoEntregaId: texto(v.endereco_entrega_id),
+        enderecoEntrega: (v.endereco_entrega as VendaDetalhe['enderecoEntrega']) ?? null,
+        enderecoFaturamentoId: texto(v.endereco_faturamento_id),
+        qtdParcelas: (v.qtd_parcelas as number | null) ?? null,
+        complementos: {
+          dataEntrega: texto(v.data_entrega_texto),
+          observacao: texto(v.observacao),
+          observacaoNfe: texto(v.observacao_nfe),
+          freteModalidade: (v.frete_modalidade as VendaDetalhe['complementos']['freteModalidade']) ?? null,
+          freteTipo: (v.frete_tipo as VendaDetalhe['complementos']['freteTipo']) ?? null,
+          transportadoraId: texto(v.transportadora_id),
+          volumes: volumesDoBanco(v.volumes),
+        },
+        transportadoraNome: texto(v.transportadora_nome),
         trocas,
         alertas: alertas.map(alertaDaLinha),
         // Custo gravado pela nuvem na aplicação (`custo_total`, C6b); sem ele (venda sem custo), sem lucro.
@@ -347,6 +440,78 @@ export class VendasController {
             : null,
       };
     });
+  }
+
+  /**
+   * O rascunho da venda do ERP (F3-B56, `rascunho-erp.ts`): criar com `vendas.criar`; gravar, excluir e os complementos
+   * com `vendas.editar` ou com `vendas.criar` no rascunho do próprio usuário (D244, conferido no `rascunho-erp.ts`,
+   * porque o `@Permissao` exige todas as que lista). As rotas que devolvem o detalhe exigem também `vendas.ver`; o
+   * `DELETE` (204, sem corpo) não, e confere antes da transação que o usuário tem uma das duas.
+   */
+  @Permissao('vendas.ver', 'vendas.criar')
+  @Post()
+  async criarRascunho(
+    @Body() corpo: unknown,
+    @Sessao() sessao: SessaoErp,
+    @Req() req: RequisicaoGenesis,
+  ): Promise<VendaDetalhe> {
+    const dados = validar(criarRascunhoVendaSchema, corpo ?? {});
+    const vendaId = await this.s.tenancy
+      .cx()
+      .transacao((tx) => criarRascunhoErp(tx, this.ctxRascunho(req), sessao, dados));
+    return this.detalhar(vendaId, sessao);
+  }
+
+  @Permissao('vendas.ver')
+  @Put(':id')
+  async alterarRascunho(
+    @Param('id') id: string,
+    @Body() corpo: unknown,
+    @Sessao() sessao: SessaoErp,
+    @Req() req: RequisicaoGenesis,
+  ): Promise<VendaDetalhe> {
+    const vendaId = validar(z.uuid(), id);
+    const dados = validar(alterarRascunhoVendaSchema, corpo ?? {});
+    await this.s.tenancy
+      .cx()
+      .transacao((tx) => alterarRascunhoErp(tx, this.ctxRascunho(req), sessao, vendaId, dados));
+    return this.detalhar(vendaId, sessao);
+  }
+
+  @Delete(':id')
+  @HttpCode(204)
+  async excluirRascunho(
+    @Param('id') id: string,
+    @Sessao() sessao: SessaoErp,
+    @Req() req: RequisicaoGenesis,
+  ): Promise<void> {
+    // Sem `@Permissao` (o "ou" da D244 não cabe nele): sem nenhuma das duas, 403 antes de ler a venda.
+    if (!sessao.permissoes.has('vendas.editar') && !sessao.permissoes.has('vendas.criar'))
+      throw ErroApi.semPermissao();
+    const vendaId = validar(z.uuid(), id);
+    await this.s.tenancy
+      .cx()
+      .transacao((tx) => excluirRascunhoErp(tx, this.ctxRascunho(req), sessao, vendaId));
+  }
+
+  @Permissao('vendas.ver')
+  @Put(':id/complementos')
+  async alterarComplementos(
+    @Param('id') id: string,
+    @Body() corpo: unknown,
+    @Sessao() sessao: SessaoErp,
+    @Req() req: RequisicaoGenesis,
+  ): Promise<VendaDetalhe> {
+    const vendaId = validar(z.uuid(), id);
+    const dados = validar(alterarComplementosVendaSchema, corpo ?? {});
+    await this.s.tenancy
+      .cx()
+      .transacao((tx) => alterarComplementosVendaErp(tx, this.ctxRascunho(req), sessao, vendaId, dados));
+    return this.detalhar(vendaId, sessao);
+  }
+
+  private ctxRascunho(req: RequisicaoGenesis) {
+    return { auditoria: this.s.auditoria, origem: origemDaRequisicao(req) };
   }
 
   /** O que o modal "Cancelar venda" mostra antes de gravar (F3-B11): o bloqueio, os avisos e se pede a forma. */

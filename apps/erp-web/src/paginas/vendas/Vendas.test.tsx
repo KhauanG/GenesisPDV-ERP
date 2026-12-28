@@ -34,6 +34,7 @@ const PAGINA: PaginaVendas = {
       clienteId: null,
       clienteNome: null,
       diaOperacional: '2026-10-29',
+      iniciadaEm: '2026-10-29T19:55:00.000Z',
       finalizadaEm: '2026-10-29T20:00:00.000Z',
       tipo: 'pdv',
       canal: 'pdv',
@@ -240,6 +241,35 @@ describe('<ListaVendas> (ERP 15.4.1, C12)', () => {
     );
   }, 30_000);
 
+  it('o rascunho (F3-B56; D249) mostra a data da criação no lugar da finalização e do dia operacional', async () => {
+    const rascunho = {
+      ...PAGINA.itens[0]!,
+      id: 'r1',
+      numeroExibicao: 'L01-C00-000007',
+      canal: 'erp',
+      tipo: 'venda',
+      status: 'rascunho',
+      numeroCaixa: 0,
+      diaOperacional: null,
+      finalizadaEm: null,
+      iniciadaEm: '2026-12-26T13:30:00.000Z',
+    } satisfies PaginaVendas['itens'][number];
+    simularApi(
+      ...rotasSessao({ permissoes: ['vendas.ver'], lojas: [LOJAS[0]!], todasLojas: true }),
+      ({ url }) =>
+        url.pathname === '/api/vendas'
+          ? { corpo: { ...PAGINA, itens: [...PAGINA.itens, rascunho], total: 2 } satisfies PaginaVendas }
+          : undefined,
+    );
+    renderizarComSessao(<ListaVendas />, '/vendas');
+    const linha = (await screen.findByText('L01-C00-000007')).closest('tr')!;
+    expect(linha).toHaveTextContent('26/12/2026');
+    expect(linha).toHaveTextContent('Criado (rascunho)');
+    expect(linha).not.toHaveTextContent('Dia');
+    // A venda finalizada continua com a finalização e o dia operacional.
+    expect(screen.getByText('L01-C01-000002').closest('tr')!).toHaveTextContent('Dia 29/10/2026');
+  }, 30_000);
+
   it('sem a sessão no link, as datas padrão são o dia operacional de hoje', async () => {
     const { chamadas } = simularApi(
       ...rotasSessao({ permissoes: ['vendas.ver'], lojas: [LOJAS[0]!], todasLojas: true }),
@@ -309,6 +339,24 @@ const DETALHE: VendaDetalhe = {
       canceladoPorNome: null,
       motivoCancelamento: null,
       custoUnitario: null,
+      loteId: null,
+      validadeLote: null,
+      variacaoId: null,
+      codigoBarrasId: null,
+      descontoPromocao: '0.00',
+      promocaoId: null,
+      acrescimoRateado: '0.00',
+      freteRateado: '0.00',
+      quantidadeReferenciaPreco: null,
+      grupoPrecoQuantidadeId: null,
+      kitGrupoId: null,
+      kitProdutoId: null,
+      kitQuantidade: null,
+      kitPrecoUnitario: null,
+      kitComponenteId: null,
+      kitAlternativaId: null,
+      kitAcrescimo: '0.0000',
+      complementos: [],
     },
   ],
   pagamentos: [
@@ -327,9 +375,29 @@ const DETALHE: VendaDetalhe = {
       nsu: '123',
       autorizacao: null,
       autorizadoPorNome: null,
+      vencimentos: [],
     },
   ],
   lucro: null,
+  versao: 1,
+  descontoTotalPct: null,
+  clienteDescontoPct: null,
+  formularioRascunho: null,
+  valorFrete: '0.00',
+  enderecoEntregaId: null,
+  enderecoEntrega: null,
+  enderecoFaturamentoId: null,
+  qtdParcelas: null,
+  complementos: {
+    dataEntrega: null,
+    observacao: null,
+    observacaoNfe: null,
+    freteModalidade: null,
+    freteTipo: null,
+    transportadoraId: null,
+    volumes: [],
+  },
+  transportadoraNome: null,
   trocas: [],
   alertas: [],
 };

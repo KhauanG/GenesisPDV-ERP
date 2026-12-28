@@ -10553,6 +10553,108 @@ pela recomendação, aval do dono de 24/12/2026).
      (F3-B58) e do orçamento (F3-B61), que usam o `GET /padrao`; o caixa lendo `impressao_venda` (não desce: não está em
      `TEMPLATES_PDV`).
 
+283. **O rascunho da venda do ERP** (Fase 3, F3-B56; ERP 15.4.2; MD 3.11.2; D244, D246, D247, D249). Migração
+     `0035_vendas_erp` (só triggers, sem coluna nova), sem evento novo, sem mudança no que desce aos caixas
+     (`versoes_schema` igual; o rascunho é do caixa 0, que nenhum terminal usa) e sem permissão nova.
+     - **Rotas** (`vendas.controller.ts` + `vendas/rascunho-erp.ts`): `POST /vendas` (201) cria o rascunho no caixa 0 da
+       loja (`status = 'rascunho'`, `canal = 'erp'`, `tipo = 'venda'`, `operador_id` = usuário, `iniciada_em` = agora,
+       sem dia operacional); `PUT /vendas/:id` grava o rascunho inteiro (cabeçalho, itens, complementos, pagamentos e
+       parcelas) com a `versao` lida pela tela; `DELETE /vendas/:id` (204) é a exclusão lógica (`excluido_em`) e só vale
+       para rascunho; `PUT /vendas/:id/complementos` grava a aba Complementos (data de entrega, observação, observação da
+       NF-e, modalidade e tipo do frete, transportadora, volumes) no rascunho **e** na venda do ERP finalizada (D247). As
+       `POST`, o `PUT` e o dos complementos devolvem o detalhe (`GET /vendas/:id`). Cada gravação numa transação, com a
+       venda travada `for update` (excluída fora), 409 `CONFLITO_VERSAO` se a versão mudou e auditoria (`vendas`,
+       criar/editar/excluir; a dos complementos com antes × depois). A trava e a leitura da versão são **dois
+       comandos**: em READ COMMITTED, o comando que espera a trava de outra gravação relê depois só a linha travada
+       (EvalPlanQual), e as subconsultas da versão composta ficariam com a foto de antes da espera; um `PUT` que mudou só
+       as linhas (o cabeçalho igual não sobe `vendas.versao`) passaria sem o 409. O comando seguinte à trava tira foto
+       nova, já com o commit da outra transação.
+     - **Número:** o `lerNumeracaoVendaErp(tx, lojaId, true)` do F3-B12 (trava a linha do contador do caixa 0 e considera o
+       maior número já gravado nele, excluídos inclusive) dá o número, gravado em `numeracoes.ultimo_numero` na mesma
+       transação; ele passou a devolver também o caixa 0 (a rota do "Nº da próxima venda" responde igual). Dois rascunhos
+       ao mesmo tempo e um rascunho contra o "Nº da próxima venda" ficam em fila pela trava; o contador atrasado não repete
+       número; a "Numeração própria" vale para o rascunho; o excluído não devolve o número (o `uq_vendas_numero` segura o
+       resto). `numero_exibicao` = `L<loja 2>-C00-<número 6>`.
+     - **O servidor recalcula tudo** pelo cadastro com o cálculo do F3-B54 (`venda-calculo.ts` do shared) e não aceita
+       conta pronta: o contrato do item só leva produto, variação, embalagem (código de barras), quantidade, preço
+       digitado, desconto do item, complementos escolhidos e as escolhas do combo; preço (varejo/atacado/faixa por
+       produto e por grupo, `pdv.usa_preco_volume` da loja, parcelado quando algum pagamento tem mais de uma parcela),
+       combo expandido e rateado (padrão ou alternativa permitida, `kit_grupo_id` novo a cada gravação), adicional dos
+       complementos (as regras e mensagens do `RegrasComplementos` do caixa, na ordem do cadastro), rateios e totais
+       saem do servidor. A ficha técnica não é gravada no item (o Finalizar do F3-B57 a calcula). O **lote escolhido**
+       (`loteId` do item) é conferido como no acerto e no motor (`conferirLotesItens`): existe e não foi excluído, é do
+       produto e da variação da linha (a resolvida pela embalagem inclusive) e do estoque da loja (`lojas.estoque_id`)
+       ou sem estoque; vai a `lote_id`, `lote` e `validade_lote` da linha, e o detalhe devolve `loteId` e
+       `validadeLote`. O combo não leva lote. A baixa dele (e o FEFO sem lote, e o vencido) é do Finalizar. O produto inativo na
+       loja, não vendável, sem preço, com variação obrigatória, a embalagem de outro produto ou fora do múltiplo do fator,
+       a quantidade fracionada do produto inteiro e o combo dentro de combo dão 422 `REGRA_NEGOCIO` com "Item N: …".
+       A variação usa o preço do produto (como no caixa). `vendas.permite_produtos_iguais` = Não recusa o mesmo produto e
+       variação em duas linhas, com a variação já resolvida (a linha que chega a ela só pela embalagem conta igual).
+     - **Desconto do cliente** (ERP 7.2): nada novo na venda. O `descontoCliente` (padrão `true`) do contrato diz se o
+       `pessoas.desconto_pct` do cliente entra; ele é relido a cada gravação, entra como desconto no total com a origem
+       `cliente` e fica fora do limite do usuário, e o detalhe devolve `clienteDescontoPct` para a tela mostrar e tirar.
+     - **O formulário de volta** (`formularioRascunho` do detalhe): os totais gravados não bastam para reabrir (com o
+       desconto do cliente e o do operador juntos, a venda guarda só a soma, com a origem `operador` e sem %; o acréscimo,
+       só em R$). A auditoria `criar`/`editar` do rascunho leva `formulario` (`desconto_cliente`, `desconto_total` e
+       `acrescimo_total` como digitados, R$ ou %), e o detalhe do rascunho do ERP devolve o da última gravação
+       (`formularioRascunhoGravado`), como a forma de devolução do cancelamento (F3-B11) é lida da auditoria; sem
+       coluna nova (a `vendas` está no `Esquema.g.cs` e no contrato dos eventos). Fora do rascunho, nulo.
+     - **Pagamentos:** a forma tem de estar ativa e liberada na loja (`formas_pagamento_lojas`); vale e consumo interno
+       (D246) e as formas com integração (TEF, Pix dinâmico) ficam fora da venda do ERP; parcelas exigem `permite_parcelar`,
+       respeitam `parcelas_maximo` e `parcela_valor_minimo`, e os vencimentos informados têm de somar o valor e bater com a
+       quantidade. Todos gravados `pendente` (o Finalizar aprova); a forma que pede pessoa leva o cliente da venda (a falta
+       dele é conferida no Finalizar).
+     - **Permissões** (D244): `POST` com `vendas.criar` (+ `vendas.ver`, que devolve o detalhe); `PUT`, `DELETE` e
+       Complementos com `vendas.editar`, **ou** `vendas.criar` quando o rascunho é do próprio usuário (o Vendedor termina a
+       própria venda e recebe 403 na de outro); o `PUT` e o dos Complementos devolvem o detalhe e pedem também
+       `vendas.ver`; o `DELETE` (204, sem corpo) não, e sem `vendas.editar` nem `vendas.criar` dá 403 antes de ler a venda; o preço digitado num produto que não pede preço exige
+       `vendas.alterar_preco`, e o desconto acima do limite do usuário (`vendaCabeNoLimite`), `vendas.desconto_acima_limite`
+       (403). A loja fora das permitidas: 403 ao criar e 404 nas outras rotas e no detalhe.
+     - **As linhas regravadas** (escolha técnica): a role do runtime não apaga as tabelas com `versao` (MD 1.4), e os
+       `uq_itens_venda_sequencia`, `uq_pagamentos_venda_sequencia` e `uq_parcelas_venda` não são parciais. Então o `PUT`
+       exclui logicamente todas as linhas vivas e grava as novas com `on conflict do update` na mesma posição (a linha
+       volta viva com os valores novos, o mesmo id); a que sobra fica excluída; os complementos do item saem e entram de
+       novo (sem índice único; o id uuidv7 gerado na API guarda a ordem do cadastro). O detalhe filtra `excluido_em is
+       null` nas quatro tabelas. **Pendência do F3-B57:** os relatórios, o estoque, o estorno e as trocas leem
+       `itens_venda`/`pagamentos_venda` sem esse filtro (a venda do caixa nunca tem linha excluída); o Finalizar tem de
+       garantir que a venda do ERP finalizada só conte as linhas vivas.
+     - **Versão** (`versaoRascunhoSql`): a maior entre a da venda e as das linhas (excluídas inclusive). O `fn_versao_local`
+       não sobe a da venda quando só as linhas mudam; a linha regravada ou excluída leva uma versão nova, então tirar uma
+       linha também muda a versão que a tela confere.
+     - **Leitura:** `SITUACOES_FILTRO_VENDA` ganhou `rascunho`; com ele o período vale sobre o dia de `iniciada_em` no fuso
+       da operação (`diaOperacionalDe`: o rascunho não tem dia operacional, e o filtro padrão "hoje" o esconderia) e só os
+       não excluídos entram; "Todas" continua sem o rascunho. A lista (`VendaResumo`) traz `iniciadaEm`, e o ERP mostra a
+       data da criação na coluna Data do rascunho (sem finalização nem dia operacional). Os relatórios não mudaram: a condição deles
+       (`status = 'finalizada'` e dia operacional) já deixa o rascunho de fora. A prévia e o cancelamento continuam
+       recusando rascunho (404). O `GET /vendas/:id` lê o rascunho e devolve o que o formulário precisa: `versao`, colunas
+       do combo, promoção, variação e embalagem do item, os complementos do item, frete e rateios, `descontoTotalPct`,
+       `clienteDescontoPct`, endereço de entrega (o retrato gravado) e de faturamento, `qtdParcelas`, os vencimentos de
+       cada pagamento, a aba Complementos (`complementos`, com os volumes em camelCase) e o nome da transportadora.
+     - **Triggers (0035):** o `tg_vendas_imutavel` foi **recriado** com `data_entrega`, `observacao`, `observacao_nfe`,
+       `frete_modalidade`, `frete_tipo`, `volumes` e `transportadora_id` na lista livre (os mesmos estados abertos, que o
+       `vendas-schema.test.ts` confere), e o `fn_vendas_complementos_erp` novo (`tg_vendas_complementos_erp`) recusa mudar
+       essas colunas na venda fechada quando `canal <> 'erp'` ou `status = 'cancelada'` (`DOCUMENTO_IMUTAVEL`). A função
+       escreve a condição pelos dois estados fechados (`finalizada` e `cancelada`, os que o `vendas-schema` fixa), não
+       pela lista dos abertos: um estado aberto novo fica livre sem mexer nela. O
+       `valor_frete` **fica de fora**: entra no total e não muda depois de finalizada. O caixa nunca atualiza essas
+       colunas na venda finalizada, então nada muda para os PDVs instalados.
+     Testes: `rascunho-venda-erp.test.ts` (integração no PostgreSQL local: número e auditoria; dois rascunhos em corrida;
+     rascunho × "Nº da próxima venda"; "Numeração própria" e contador atrasado; excluído sem devolver o número, fora da
+     lista, do detalhe, de "Todas" e do Vendas geral; o filtro Rascunho de três dias antes; preço de tela ignorado com o
+     atacado, os complementos e o combo com alternativa; desconto do cliente e a retirada dele; 409; as linhas
+     excluídas e revividas; combo, complemento, quantidade, genérico sem preço, vale e parcela adulterados → 422;
+     parcelado com vencimentos; produtos iguais, também pela embalagem da variação; a versão composta (tirar o
+     complemento de R$ 0,00 e trocar por um produto do mesmo preço, com `vendas.versao` igual, e o 409 da versão
+     anterior); dois `PUT` ao mesmo tempo que mudam só as linhas (um 200 e um 409; com a leitura no mesmo comando da
+     trava, os dois gravavam); o lote escolhido gravado e devolvido, e o de outro produto, de outro estoque,
+     inexistente e no combo → 422; o formulário de volta (os dois descontos juntos × o do cliente retirado, o mesmo
+     cabeçalho); a data da criação na lista; o Vendedor no próprio e no de outro, preço e desconto sem permissão,
+     o gerente; o `DELETE` com só `vendas.editar` (204) e com só `vendas.ver` (403); loja não permitida; a aba Complementos no rascunho, na do ERP finalizada, na do caixa e na cancelada;
+     os triggers por SQL direto), `vendas-schema.test.ts` e `contratos-eventos.spec` sem mudança. Fora (F3-B57/B58):
+     Finalizar (estoque, financeiro, aprovação dos pagamentos, a baixa do lote escolhido e o FEFO, comissão, `vendas.exige_tipo_frete`, vendedor
+     obrigatório, a pessoa das formas que a pedem, as parcelas geradas sozinhas), o cancelamento da venda do ERP e as
+     telas.
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

@@ -10,14 +10,17 @@ import { garantirNumeracoesLoja } from './numeracoes.js';
  * "Nº da próxima venda" do ERP (ERP 9.10; MD 3.1.4; F3-B12): a numeração `venda` do caixa 0 da loja (o caixa do
  * sistema, dono `nuvem`). O "último usado" é o maior entre o contador e o maior número de venda do caixa 0 já gravado
  * (`uq_vendas_numero` atende): um contador que ficou para trás não deixa repetir um número. Com `travar`, a linha do
- * contador fica com `for update` até o fim da transação, a mesma trava que a venda do ERP (F3-B54) vai pegar para
- * tirar o número: dois "próximo número" ao mesmo tempo, ou um deles com uma venda, ficam em fila.
+ * contador fica com `for update` até o fim da transação, a mesma trava que o rascunho da venda do ERP (F3-B56,
+ * `vendas/rascunho-erp.ts`) pega para reservar o número: dois "próximo número" ao mesmo tempo, ou um deles com um
+ * rascunho, ficam em fila. Devolve também o caixa 0 (`caixa`), onde o rascunho é gravado.
  */
 export async function lerNumeracaoVendaErp(
   tx: DbEmpresa,
   lojaId: string,
   travar: boolean,
-): Promise<NumeracaoVendaErp & { numeracaoId: string | null; contador: number }> {
+): Promise<
+  NumeracaoVendaErp & { numeracaoId: string | null; contador: number; caixa: { id: string; numero: number } }
+> {
   const [loja] = await tx
     .select({ id: lojas.id })
     .from(lojas)
@@ -57,5 +60,6 @@ export async function lerNumeracaoVendaErp(
     ultimoNumero,
     proximoNumero: ultimoNumero + 1,
     numeracaoPropria,
+    caixa: caixa0,
   };
 }

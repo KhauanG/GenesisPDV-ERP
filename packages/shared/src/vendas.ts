@@ -10,9 +10,10 @@
  * mesmo que seja de treino.
  */
 import { z } from 'zod';
-import { textoOpcional } from './campos.js';
+import { dataOpcionalValida, textoOpcional, vazioParaNulo } from './campos.js';
 import { dec, decTexto, type Valor } from './decimal.js';
 import { paginacaoQuerySchema } from './paginacao.js';
+import { normalizarCnpj, somenteDigitos, validarCnpj, validarCpf } from './validadores.js';
 import type { AlertaVendasErp, TrocaDetalhe, ValeEmitidoErp } from './vales-erp.js';
 import {
   CANAIS_VENDA,
@@ -96,8 +97,17 @@ export function tipoExibidoVenda(canal: string): TipoExibidoVenda {
   return 'integracao';
 }
 
-/** Situações filtráveis (ERP 15.4.1); `todas` = todas exceto Rascunho (o padrão). */
-export const SITUACOES_FILTRO_VENDA = ['todas', 'finalizada', 'cancelada', 'pedido_pendente'] as const;
+/**
+ * Situações filtráveis (ERP 15.4.1); `todas` = todas exceto Rascunho (o padrão). Com `rascunho` (o da venda do ERP,
+ * F3-B56; D249), o período vale sobre `iniciada_em`: o rascunho não tem dia operacional.
+ */
+export const SITUACOES_FILTRO_VENDA = [
+  'todas',
+  'finalizada',
+  'cancelada',
+  'pedido_pendente',
+  'rascunho',
+] as const;
 export const ROTULOS_STATUS_VENDA: Record<string, string> = {
   rascunho: 'Rascunho',
   em_andamento: 'Em andamento',
@@ -172,6 +182,11 @@ export interface VendaResumo {
   /** Nome do cliente cadastrado, ou o nome da nota, ou o CPF/CNPJ da nota; `null` = consumidor final. */
   clienteNome: string | null;
   diaOperacional: string | null;
+  /**
+   * O começo da venda (`iniciada_em`). No rascunho do ERP (F3-B56; D249), sem dia operacional nem finalização, é a data
+   * da criação, a mesma que o filtro Rascunho usa no período.
+   */
+  iniciadaEm: string;
   finalizadaEm: string | null;
   tipo: TipoExibidoVenda;
   canal: string;
@@ -237,6 +252,9 @@ export interface ItemVendaDetalhe {
   /** Casco cobrado (faltante) do item de origem. */
   vasilhameItemOrigemId: string | null;
   lote: string | null;
+  /** O lote escolhido (`produtos_lotes`) e a validade dele; nulos sem lote ou com o lote que a nuvem não conhece. */
+  loteId: string | null;
+  validadeLote: string | null;
   /** `origem_entrada` (PDV 6.4, 10.7): `leitor`, `teclado`, `etiqueta` (de balança), `busca`… */
   origemEntrada: string | null;
   /** O peso foi digitado no caixa (PDV 10.7; F3-B21): a marca "peso digitado" do detalhe. */
@@ -247,6 +265,46 @@ export interface ItemVendaDetalhe {
   motivoCancelamento: string | null;
   /** `null` sem `vendas.ver_lucro`. */
   custoUnitario: string | null;
+  /**
+   * O que o formulário da venda do ERP precisa para reabrir o rascunho (F3-B56): a variação, a embalagem lida, a
+   * promoção, os rateios do acréscimo e do frete, a quantidade que definiu o preço, as colunas do combo e os complementos.
+   */
+  variacaoId: string | null;
+  codigoBarrasId: string | null;
+  /** A parte de `descontoItem` que veio de promoção (a venda do ERP não aplica promoção automática, D110). */
+  descontoPromocao: string;
+  promocaoId: string | null;
+  acrescimoRateado: string;
+  freteRateado: string;
+  quantidadeReferenciaPreco: string | null;
+  grupoPrecoQuantidadeId: string | null;
+  /** Linha de combo: o grupo das linhas do mesmo combo e o kit (`kit_*`, MD 3.11.3); nulos fora do combo. */
+  kitGrupoId: string | null;
+  kitProdutoId: string | null;
+  kitQuantidade: string | null;
+  kitPrecoUnitario: string | null;
+  kitComponenteId: string | null;
+  kitAlternativaId: string | null;
+  kitAcrescimo: string;
+  complementos: ComplementoItemVendaDetalhe[];
+}
+
+/** Um complemento escolhido no item (`itens_venda_complementos`, MD 3.11.3). */
+export interface ComplementoItemVendaDetalhe {
+  id: string;
+  /** A opção do cadastro (`produtos_complementos`); nula quando a nuvem não a conhece. */
+  complementoId: string | null;
+  grupoNome: string;
+  descricao: string;
+  quantidade: string;
+  precoAdicional: string;
+}
+
+/** Um vencimento do pagamento parcelado (`parcelas_venda`, MD 3.11.4). */
+export interface ParcelaVendaDetalhe {
+  numero: number;
+  vencimento: string;
+  valor: string;
 }
 
 export interface PagamentoVendaDetalhe {
@@ -264,6 +322,8 @@ export interface PagamentoVendaDetalhe {
   nsu: string | null;
   autorizacao: string | null;
   autorizadoPorNome: string | null;
+  /** Os vencimentos (`parcelas_venda`), na ordem; vazio sem vencimento definido. */
+  vencimentos: ParcelaVendaDetalhe[];
 }
 
 export interface VendaDetalhe {
@@ -334,7 +394,236 @@ export interface VendaDetalhe {
   alertas: AlertaVendasErp[];
   /** `null` sem `vendas.ver_lucro` (ERP 15.4.2, aba Financeiro: custo, lucro R$ e margem %). */
   lucro: { custo: string; lucro: string; margemPct: string | null } | null;
+  /**
+   * A versão que o `PUT` do rascunho confere (F3-B56; 409 se mudou): a maior entre a da venda e as dos itens, dos
+   * complementos, dos pagamentos e das parcelas (README da API › decisão 283).
+   */
+  versao: number;
+  descontoTotalPct: string | null;
+  /** O desconto padrão do cliente no cadastro (`pessoas.desconto_pct`, ERP 7.2); nulo sem cliente ou sem desconto. */
+  clienteDescontoPct: string | null;
+  /**
+   * O que o formulário informou na última gravação do rascunho do ERP (F3-B56): se o desconto do cliente estava
+   * aplicado, o desconto do operador e o acréscimo como foram digitados (R$ ou %). Os totais gravados não bastam para
+   * reabrir: com os dois descontos juntos a venda guarda só a soma, e o acréscimo só em R$. Nulo fora do rascunho.
+   */
+  formularioRascunho: FormularioRascunhoVenda | null;
+  valorFrete: string;
+  enderecoEntregaId: string | null;
+  /** O endereço de entrega como estava ao gravar (o snapshot de `vendas.endereco_entrega`). */
+  enderecoEntrega: EnderecoEntregaVenda | null;
+  enderecoFaturamentoId: string | null;
+  qtdParcelas: number | null;
+  /** A aba Complementos (ERP 15.4.2): editável também depois de finalizada, salvo o valor do frete (D247). */
+  complementos: ComplementosVenda;
+  transportadoraNome: string | null;
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Rascunho da venda do ERP (ERP 15.4.2; Fase 3, F3-B56; D244, D246, D247, D249; README da API › decisão 283)
+
+/**
+ * `vendas.frete_modalidade` (`modFrete` da NF-e): 0 emitente, 1 destinatário, 2 terceiros, 3 e 4 próprio, 9 sem frete
+ * (os rótulos são os da nota de entrada, `ROTULOS_MODALIDADE_FRETE`).
+ */
+export const MODALIDADES_FRETE_VENDA = ['0', '1', '2', '3', '4', '9'] as const;
+export type ModalidadeFreteVenda = (typeof MODALIDADES_FRETE_VENDA)[number];
+/** `vendas.frete_tipo` (o "Tipo" do frete, ERP 15.4.2). */
+export const TIPOS_FRETE_VENDA = ['entrega_propria', 'transportadora', 'retirada', 'correios'] as const;
+export type TipoFreteVenda = (typeof TIPOS_FRETE_VENDA)[number];
+export const ROTULOS_TIPO_FRETE: Record<TipoFreteVenda, string> = {
+  entrega_propria: 'Entrega própria',
+  transportadora: 'Transportadora',
+  retirada: 'Retirada na loja',
+  correios: 'Correios',
+};
+
+/**
+ * As formas que a venda do ERP não aceita (D246): o vale (é do caixa), a baixa interna e as integradas ao caixa (TEF e
+ * PIX dinâmico, que precisam do terminal).
+ */
+export const TIPOS_FORMA_FORA_DA_VENDA_ERP = ['vale', 'consumo_interno'] as const;
+export const INTEGRACOES_FORA_DA_VENDA_ERP = ['tef', 'pix_dinamico'] as const;
+
+/** Itens, pagamentos e volumes por rascunho: as bordas do corpo da requisição (a tela não chega perto). */
+export const ITENS_RASCUNHO_MAXIMO = 500;
+export const PAGAMENTOS_RASCUNHO_MAXIMO = 20;
+export const VOLUMES_VENDA_MAXIMO = 50;
+export const OBSERVACAO_VENDA_MAX = 500;
+export const OBSERVACAO_NFE_VENDA_MAX = 2000;
+
+/**
+ * Número decimal que trafega como texto ("12", "12.5" ou "12,5"; nunca float na API): só o formato. As casas, o
+ * "maior que zero" e o máximo de cada campo são do cálculo da venda (`venda-calculo.ts`), com a mensagem do caixa.
+ */
+const numeroDecimal = z.union([z.number(), z.string().trim()]).transform((v, ctx) => {
+  const texto = typeof v === 'number' ? (Number.isFinite(v) ? v.toString() : '') : v.replace(',', '.');
+  if (!/^\d{1,13}(\.\d{1,6})?$/.test(texto)) {
+    ctx.addIssue({ code: 'custom', message: 'Informe um número, por exemplo 12,50.' });
+    return z.NEVER;
+  }
+  return texto;
+});
+
+/** O desconto ou o acréscimo informado: em R$ (`valor`) ou em % (`percentual`), como o `DescontoInformado`. */
+export const descontoInformadoSchema = z.union([
+  z.strictObject({ valor: numeroDecimal }),
+  z.strictObject({ percentual: numeroDecimal }),
+]);
+
+export type DescontoInformadoVenda = z.infer<typeof descontoInformadoSchema>;
+
+/** O estado do formulário que o rascunho guarda para reabrir (`VendaDetalhe.formularioRascunho`). */
+export interface FormularioRascunhoVenda {
+  descontoCliente: boolean;
+  descontoTotal: DescontoInformadoVenda | null;
+  acrescimoTotal: DescontoInformadoVenda | null;
+}
+
+/** CPF (11 dígitos) ou CNPJ (14, também o alfanumérico) da nota, só os caracteres (`ck_vendas_cpf_cnpj_nota`). */
+const cpfCnpjNota = z.preprocess(
+  vazioParaNulo,
+  z
+    .string()
+    .trim()
+    .transform((v, ctx) => {
+      const cpf = somenteDigitos(v);
+      if (cpf.length === 11 && validarCpf(cpf)) return cpf;
+      const cnpj = normalizarCnpj(v);
+      if (cnpj.length === 14 && validarCnpj(cnpj)) return cnpj;
+      ctx.addIssue({ code: 'custom', message: 'CPF ou CNPJ inválido' });
+      return z.NEVER;
+    })
+    .nullable()
+    .default(null),
+);
+
+const uuidNulo = z.preprocess(vazioParaNulo, z.uuid().nullable().default(null));
+
+/** Um volume da NF-e (`vendas.volumes`, o `vol`): quantidade, espécie, marca, numeração e os pesos em kg. */
+export const volumeVendaSchema = z.object({
+  quantidade: z.coerce.number().int().min(1, 'Quantidade inválida').max(999_999_999).nullable().default(null),
+  especie: textoOpcional(60),
+  marca: textoOpcional(60),
+  numeracao: textoOpcional(60),
+  pesoLiquido: numeroDecimal.nullable().default(null),
+  pesoBruto: numeroDecimal.nullable().default(null),
+});
+export type VolumeVenda = z.infer<typeof volumeVendaSchema>;
+
+/**
+ * A aba Complementos (ERP 15.4.2): o que `PUT /vendas/:id/complementos` grava também na venda do ERP finalizada (D247;
+ * o `fn_vendas_complementos_erp` da 0035). O valor do frete fica fora: entra no total e não muda depois de finalizada.
+ */
+export const complementosVendaSchema = z.object({
+  dataEntrega: dataOpcionalValida,
+  observacao: textoOpcional(OBSERVACAO_VENDA_MAX),
+  observacaoNfe: textoOpcional(OBSERVACAO_NFE_VENDA_MAX),
+  freteModalidade: z.preprocess(vazioParaNulo, z.enum(MODALIDADES_FRETE_VENDA).nullable().default(null)),
+  freteTipo: z.preprocess(vazioParaNulo, z.enum(TIPOS_FRETE_VENDA).nullable().default(null)),
+  transportadoraId: uuidNulo,
+  volumes: z.array(volumeVendaSchema).max(VOLUMES_VENDA_MAXIMO).default([]),
+});
+export type ComplementosVenda = z.infer<typeof complementosVendaSchema>;
+export type ComplementosVendaEntrada = z.input<typeof complementosVendaSchema>;
+
+export const alterarComplementosVendaSchema = complementosVendaSchema.extend({
+  versao: z.coerce.number().int().min(0),
+});
+export type AlterarComplementosVendaEntrada = z.input<typeof alterarComplementosVendaSchema>;
+
+/** O endereço de entrega gravado no rascunho (o snapshot de `pessoas_enderecos`). */
+export interface EnderecoEntregaVenda {
+  cep: string | null;
+  logradouro: string | null;
+  numero: string | null;
+  complemento: string | null;
+  bairro: string | null;
+  municipioIbge: number | null;
+  municipioNome: string | null;
+  uf: string | null;
+}
+
+/**
+ * Uma linha do rascunho como a tela a manda: o servidor recalcula tudo pelo cadastro (o preço, o combo, os complementos,
+ * o rateio e os totais, F3-B54) e não aceita conta pronta da tela.
+ * - `quantidade` na unidade do produto (o fardo já multiplicado pelo fator da embalagem `codigoBarrasId`); no combo, a
+ *   quantidade de combos;
+ * - `precoManual`: o preço digitado do produto genérico ou "Solicita preço" (obrigatório nele) ou, nos demais, o
+ *   "Alterar preço" (exige `vendas.alterar_preco`);
+ * - `complementos`: as opções escolhidas (cada uma uma vez por unidade do item, D75);
+ * - `combo`: a escolha de cada posição do kit (`componenteId` = `produtos_componentes.id`; a posição sem escolha leva o
+ *   produto padrão); nulo fora do combo;
+ * - `loteId`: o lote escolhido (`produtos_lotes`), do produto, da variação e do estoque da loja (ou sem estoque); nulo
+ *   = sem lote (o Finalizar do F3-B57 baixa pelo FEFO). O combo não leva lote.
+ */
+export const itemRascunhoVendaSchema = z.object({
+  produtoId: z.uuid(),
+  variacaoId: uuidNulo,
+  codigoBarrasId: uuidNulo,
+  loteId: uuidNulo,
+  quantidade: numeroDecimal,
+  precoManual: numeroDecimal.nullable().default(null),
+  descontoItem: descontoInformadoSchema.nullable().default(null),
+  complementos: z.array(z.uuid()).max(50).default([]),
+  combo: z
+    .array(z.object({ componenteId: z.uuid(), alternativaId: uuidNulo }))
+    .max(50)
+    .nullable()
+    .default(null),
+});
+export type ItemRascunhoVenda = z.infer<typeof itemRascunhoVendaSchema>;
+
+/**
+ * Um pagamento do rascunho: gravado `pendente` (o Finalizar do F3-B57 aprova). `vencimentos`, quando vêm, são as
+ * parcelas (`parcelas_venda`): tantas quanto `parcelas`, somando o valor.
+ */
+export const pagamentoRascunhoVendaSchema = z.object({
+  formaPagamentoId: z.uuid(),
+  valor: numeroDecimal,
+  parcelas: z.coerce.number().int().min(1, 'Parcelas inválidas').max(99, 'Parcelas inválidas').default(1),
+  vencimentos: z
+    .array(z.object({ vencimento: z.iso.date('Data inválida'), valor: numeroDecimal }))
+    .max(99)
+    .nullable()
+    .default(null),
+});
+export type PagamentoRascunhoVenda = z.infer<typeof pagamentoRascunhoVendaSchema>;
+
+const camposRascunhoVenda = {
+  clienteId: uuidNulo,
+  cpfCnpjNota,
+  nomeNota: textoOpcional(60),
+  vendedorId: uuidNulo,
+  /** O seletor da tela (8.2.2): `parcelado` é gravado sozinho pelo pagamento parcelado. */
+  tipoPreco: z.enum(['varejo', 'atacado']).default('varejo'),
+  enderecoEntregaId: uuidNulo,
+  enderecoFaturamentoId: uuidNulo,
+  descontoTotal: descontoInformadoSchema.nullable().default(null),
+  acrescimoTotal: descontoInformadoSchema.nullable().default(null),
+  /**
+   * O desconto padrão do cliente (`pessoas.desconto_pct`, origem `cliente`, fora do limite do operador) entra sozinho
+   * (ERP 7.2); `false` = o operador o tirou. Refeito a cada gravação pelo cadastro da pessoa.
+   */
+  descontoCliente: z.boolean().default(true),
+  valorFrete: numeroDecimal.default('0'),
+  itens: z.array(itemRascunhoVendaSchema).max(ITENS_RASCUNHO_MAXIMO).default([]),
+  pagamentos: z.array(pagamentoRascunhoVendaSchema).max(PAGAMENTOS_RASCUNHO_MAXIMO).default([]),
+  complementos: complementosVendaSchema.prefault({}),
+};
+
+/** `POST /vendas`: o rascunho nasce na loja (o número é do caixa 0 dela, e a loja não muda depois). */
+export const criarRascunhoVendaSchema = z.object({ lojaId: z.uuid(), ...camposRascunhoVenda });
+export type CriarRascunhoVendaEntrada = z.input<typeof criarRascunhoVendaSchema>;
+export type CriarRascunhoVenda = z.infer<typeof criarRascunhoVendaSchema>;
+
+/** `PUT /vendas/:id`: o rascunho inteiro, com a `versao` lida pela tela (409 se mudou). */
+export const alterarRascunhoVendaSchema = z.object({
+  versao: z.coerce.number().int().min(0),
+  ...camposRascunhoVenda,
+});
+export type AlterarRascunhoVendaEntrada = z.input<typeof alterarRascunhoVendaSchema>;
+export type AlterarRascunhoVenda = z.infer<typeof alterarRascunhoVendaSchema>;
 
 // ---------------------------------------------------------------------------------------------------------------
 // Cancelar venda pelo ERP (ERP 15.4.3; SYNC 10.4, 16.3; Fase 3, F3-B11; D112, D113)

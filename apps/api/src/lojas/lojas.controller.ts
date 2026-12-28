@@ -180,6 +180,7 @@ export class LojasController {
     const {
       numeracaoId: _id,
       contador: _c,
+      caixa: _caixa,
       ...r
     } = await this.s.tenancy.cx().consulta((db) => lerNumeracaoVendaErp(db, lojaId, false));
     return r;
@@ -216,7 +217,7 @@ export class LojasController {
             proximoNumero: [`Tem de ser maior que o último número usado (${atual.ultimoNumero}).`],
           },
         });
-      const { numeracaoId, contador, ...r } = atual;
+      const { numeracaoId, contador, caixa: _caixa, ...r } = atual;
       // Repetir o próximo atual não grava, a não ser que o contador tenha ficado atrás da maior venda do caixa 0.
       if (proximoNumero - 1 === contador) return r;
       await tx

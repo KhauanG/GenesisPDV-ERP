@@ -4319,6 +4319,16 @@ Totalizadores no rodapé (quantidade, total bruto, descontos, total líquido). B
 
 #### 15.4.2 Formulário (`Venda.aspx` → `/vendas/:id/:aba`)
 
+**Implementado no F3-B56 (a API do rascunho; README da API › decisão 283):** `POST /vendas` cria o rascunho no caixa 0
+com o número reservado; `PUT /vendas/:id` grava o rascunho inteiro com a `versao` (409 se mudou), recalculando preço,
+combo, complementos, rateios e totais pelo cadastro (a conta da tela não é aceita); `DELETE /vendas/:id` exclui o
+rascunho (o número fica usado); `PUT /vendas/:id/complementos` grava a aba Complementos também depois de finalizada
+(só na venda do ERP não cancelada, D247). O item leva o lote escolhido (do produto, da variação e do estoque da loja),
+e o detalhe devolve o que o formulário informou (o desconto do cliente ligado ou retirado, o do operador e o acréscimo
+em R$ ou %) para reabrir o rascunho. A listagem ganhou a situação **Rascunho** (o período e a coluna Data pela data de
+criação); "Todas" e os relatórios continuam sem ele. Permissões da D244 (o Vendedor termina o próprio rascunho). Finalizar,
+cancelar a venda do ERP e as telas ficam com o F3-B57/B58.
+
 Abas: **Dados Gerais** · **Complementos** · **Financeiro** · **Documento fiscal (Novo)** · **Histórico (Novo)**.
 
 **Aba Dados Gerais**

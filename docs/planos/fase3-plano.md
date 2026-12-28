@@ -2669,6 +2669,21 @@ mesmos números, porque ainda não há baixa interna. O PR não tem migração, 
   `contratos-eventos.spec` sem mudança.
 - **Pronto:** um rascunho criado, editado e excluído pela API, com o número certo e sem aparecer em nenhum relatório.
 - **Depende de:** F3-B54, F3-B12.
+- **[Feito (F3-B56)]** README da API › decisão 283; ERP 15.4.2; MD 3.11.2 e 3.11.3; migração `0035_vendas_erp` (só
+  triggers), sem evento novo, sem mudança no que desce aos caixas, sem a `<Version>` subir, sem D nova. `vendas/rascunho-erp.ts`
+  (criar, gravar, excluir e a aba Complementos, com o recálculo pelo F3-B54), as rotas no `vendas.controller.ts`, o
+  `lerNumeracaoVendaErp` devolvendo o caixa 0, os contratos do rascunho e o detalhe ampliado no `vendas.ts` do shared, a
+  situação Rascunho no filtro do ERP. Escolha técnica (decisão 283): a role do runtime não apaga as linhas com `versao`,
+  então o `PUT` exclui logicamente as linhas vivas e regrava cada posição na mesma linha (`on conflict` nos índices únicos
+  da sequência), e o detalhe lê só as vivas; a versão do rascunho é a maior entre a da venda e a das linhas, lida num
+  comando depois da trava (lida no mesmo comando, um `PUT` concorrente que mudou só as linhas passava sem o 409). Também
+  no contrato: o lote escolhido do item (`loteId`, conferido e gravado em `lote_id`/`lote`/`validade_lote`, devolvido
+  no detalhe; a baixa e o FEFO são do F3-B57), o `formularioRascunho` do detalhe (o desconto do cliente ligado ou
+  retirado, o do operador e o acréscimo como digitados, lidos da auditoria da última gravação) e o `iniciadaEm` da
+  lista. **Para o
+  F3-B57:** os relatórios, o estoque, o estorno e as trocas leem `itens_venda`/`pagamentos_venda` sem `excluido_em is null`
+  (a venda do caixa nunca tem linha excluída): o Finalizar tem de garantir que a venda do ERP só conte as linhas vivas.
+  Os triggers foram conferidos no PostgreSQL 16 local; o 18 fica para a verificação local completa do PR.
 
 #### F3-B57 – Finalizar a venda ERP
 - **Tamanho:** G · **Rigor:** completo (estoque, dinheiro)
