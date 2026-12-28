@@ -330,7 +330,9 @@ Em cada pergunta, "na loja" diz o que muda para quem está no balcão.
 - **Ordem de publicação:** a API sempre antes do PDV (SYNC 17.2). **O merge é a implantação** (D119): o vigia da VPS põe cada commit novo
   da `main` no ar sozinho, menos das 17h à meia-noite. Por isso:
   - PR com migração, índice ou ressincronização pede ao dono, no corpo, para liberar o merge **depois das 17h**: a implantação sai depois da
-    meia-noite, com as lojas fechadas;
+    meia-noite, com as lojas fechadas. **D286 (28/12/2026):** enquanto nenhuma loja usa o Genesis, o dono liberou o merge assim que
+    a verificação completa e a revisão de segurança passarem, sem esperar as 17h (o vigia continua sem implantar das 17h à
+    meia-noite); a regra das 17h volta quando a primeira loja usar o Genesis;
   - todo PR com mudança na nuvem traz a linha **"o que muda no ERP e no caixa instalado no dia do merge"**, com o teste de que nenhum menu,
     chave ou tipo novo fica utilizável antes da hora;
   - o release do PDV só é criado depois do "ok" da API da onda.

@@ -898,6 +898,19 @@ determinou em 24/12/2026 que **toda dúvida segue a recomendação**. Cada item 
   downloadgenesis.grupoicebeer.com.br (OP-B10), depois que a verificação completa e a revisão de segurança passarem,
   e o vigia pode implantar."
 
+## Merges da Fase 3 sem esperar as 17h (28/12/2026)
+
+- **D286 — RESPONDIDA (28/12/2026, 08h43 de Brasília).** Palavras do dono: "Olha, não estamos utilizando o Genesis em
+  loja, se quiser fazer os merges o quanto antes, vocês tem meu aval". Enquanto nenhuma loja usar o Genesis, o merge de
+  cada PR da Fase 3 sai assim que a verificação local completa e a revisão de segurança do PR passarem (as duas
+  condições da D280 continuam), sem esperar as 17h que o plano pedia aos PRs com migração, trigger, índice ou
+  ressincronização (`fase3-plano.md` › Padrões) nem a faixa das 17h às 22h da D284. O que não muda: o vigia da VPS
+  continua sem implantar das 17h à meia-noite (a trava é do próprio vigia, D119), então um merge de dia vai para o ar em
+  5 a 15 minutos e um merge depois das 17h, depois da meia-noite; e o PR que sobe a `<Version>` do PDV continua criando
+  o release que o dono marca como pre-release (D284). Num merge de dia, a página de download pode receber a versão nova
+  antes da marca; sem loja usando o Genesis, isso não muda nada no balcão. Quando a primeira loja passar a usar o
+  Genesis, volta a regra das 17h. Registro: roadmap §16 (D286).
+
 ## Troca acima do vendido: o que passa entra no estoque? (F3-B43, 26/12/2026)
 
 - **D283 — PERGUNTA PENDENTE (padrão até a confirmação do dono: (A)).** Quando dois caixas sem internet trocam o mesmo
