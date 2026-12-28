@@ -911,6 +911,62 @@ determinou em 24/12/2026 que **toda dúvida segue a recomendação**. Cada item 
   antes da marca; sem loja usando o Genesis, isso não muda nada no balcão. Quando a primeira loja passar a usar o
   Genesis, volta a regra das 17h. Registro: roadmap §16 (D286).
 
+## Venda e devolução no ERP: perguntas da revisão do PR-28 (28/12/2026)
+
+A revisão de segurança do PR-28 (D63) achou um defeito, corrigido no próprio PR (a devolução da venda do ERP com parte
+**a prazo** devolvia ao cliente o valor inteiro em dinheiro ou vale, quando o cancelamento já descontava o a prazo nunca
+recebido: README da API › decisão 287), e quatro pontos que são regra da loja, abaixo.
+
+- **D287 — PERGUNTA PENDENTE (padrão até a confirmação do dono: (A)).** A venda feita no ERP (Vendas › Nova venda)
+  deixava escolher um lote **vencido** ou **inativo** no item. O caixa nunca vende o lote vencido sem a liberação do
+  gerente (PDV 10.7), mas o ERP não tem essa liberação. Pergunta: **o ERP pode vender um lote vencido ou inativo?**
+  - ★**(A) recomendada (a aplicada): não.** O ERP recusa sempre o lote inativo e o lote vencido (validade antes de hoje,
+    no fuso da loja, a mesma conta do caixa: no próprio dia da validade ainda vende), ao gravar e ao finalizar; a tela
+    não oferece o vencido na lista de lotes, e o lote já gravado que venceu depois aparece marcado "vencido: escolha
+    outro". Quem precisa vender um vencido (doação, desconto de ponta de estoque) acerta a validade do lote no cadastro
+    ou vende pelo caixa com a liberação do gerente.
+  - (B) Deixar vender o vencido no ERP com um aviso (e só o inativo recusado).
+  - (C) Uma permissão nova ("vender lote vencido no ERP") para o gerente.
+  Atenção: a recusa vale só para o lote **escolhido** no item. O item deixado em "FEFO (o que vence primeiro)", a
+  opção padrão da tela, **ainda baixa o lote vencido primeiro** (a pergunta própria é a D290, logo abaixo).
+  Na loja hoje: nada, porque nenhuma loja usa o Genesis (D286); vale a partir do merge do PR-28. Registro: README da
+  API › decisão 288; roadmap §16 (D287).
+
+- **D288 — PERGUNTA PENDENTE (padrão até a confirmação do dono: (A)).** Na venda do ERP com **frete**, o frete é
+  rateado entre os itens e entra no valor de cada um (o `valor_liquido`). A devolução de parte dos itens devolve, junto,
+  a parte do frete daqueles itens. Pergunta: **a devolução parcial devolve a parte do frete?**
+  - ★**(A) recomendada (a aplicada): sim, em proporção.** O cliente que devolve metade dos itens recebe a metade do
+    frete deles; a devolução de tudo devolve o frete inteiro. É a conta que já está gravada no item (a mesma regra da
+    devolução do caixa, item a item), sem caso especial.
+  - (B) Não devolver o frete na devolução parcial (só na total ou no cancelamento da venda).
+  Na loja hoje: nada (D286). Registro: roadmap §16 (D288).
+
+- **D289 — PERGUNTA PENDENTE (padrão até a confirmação do dono: (A)).** Na venda do ERP, o tipo de preço **Atacado**
+  pode ser escolhido por quem cria a venda, sem permissão própria e sem quantidade mínima (a regra das permissões da
+  venda do ERP, D244). **No caixa é diferente:** o Atacado (F8) pede a permissão `pdv.venda.tipo_preco_atacado`, que o
+  perfil operador não tem (o supervisor libera na hora); no ERP, quem cria a venda escolhe o Atacado sem essa
+  permissão. Pergunta: **o atacado no ERP precisa de permissão?**
+  - ★**(A) recomendada (a aplicada): manter como está.** Quem cria a venda escolhe o tipo de preço; o desconto acima do
+    limite do usuário continua pedindo a permissão, e a auditoria mostra o tipo de preço de cada venda.
+  - (B) Exigir uma permissão para o atacado no ERP (o vendedor sem ela só vende no varejo).
+  Na loja hoje: nada (D286). Registro: roadmap §16 (D289).
+
+- **D290 — PERGUNTA PENDENTE (padrão até a confirmação do dono: (B), como está hoje).** Na venda do ERP, o item que
+  fica **sem lote escolhido** ("FEFO, o que vence primeiro", a opção padrão da tela) vai para o Finalizar sem lote, e
+  quem escolhe o lote é o motor de estoque: ele baixa dos lotes com saldo, do que vence antes para o que vence depois,
+  **sem pular o vencido nem o inativo**. Ou seja: com um lote vencido ainda com saldo, a venda do ERP baixa justamente
+  ele, mesmo com a D287 recusando o vencido escolhido à mão. No caixa, o produto com "Solicita Lote PDV" pede o lote
+  ao operador, e o vencido só sai com a liberação do gerente (PDV 10.7); o produto sem essa opção vai sem lote, o caixa
+  só avisa do vencimento, e a nuvem baixa pelo mesmo FEFO (também sem pular o vencido). Pergunta: **o FEFO da venda do
+  ERP deve pular o lote vencido e o inativo?**
+  - ★**(A) recomendada: sim, só na venda do ERP.** A escolha automática usa só os lotes ativos e não vencidos (no fuso
+    da loja); sem nenhum, baixa sem lote (como o produto sem saldo de lote). A venda do caixa continua como está (o
+    caixa já avisa do vencimento na hora). É uma mudança no motor de estoque (bloco próprio, com a revisão completa),
+    por isso não entrou na correção do PR-28.
+  - (C) Pular o vencido e o inativo no FEFO de todas as vendas, do ERP e do caixa sem lote.
+  - (B) Manter como está: o FEFO do ERP baixa o vencido primeiro (quem não quer isso escolhe o lote no item).
+  Na loja hoje: nada (D286). Registro: README da API › decisão 288; roadmap §16 (D290).
+
 ## Troca acima do vendido: o que passa entra no estoque? (F3-B43, 26/12/2026)
 
 - **D283 — PERGUNTA PENDENTE (padrão até a confirmação do dono: (A)).** Quando dois caixas sem internet trocam o mesmo

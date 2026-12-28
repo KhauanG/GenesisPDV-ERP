@@ -1436,6 +1436,7 @@ const PREVIA_DEVOLUCAO: PreviaDevolucaoVenda = {
   ],
   kitParcial: false,
   resolucoes: ['vale_troca', 'dinheiro'],
+  valorAPrazo: '0.00',
   vale: {
     validadeDias: 90,
     exigeClienteAcima: '0.00',
@@ -1485,6 +1486,8 @@ function apiDaDevolucao(
             trocaId: 't1',
             codigo: 12,
             valorTotal: '15.00',
+            valorADevolver: '15.00',
+            valorAPrazoAbatido: '0.00',
             resolucao: 'vale_troca',
             jaExistia: false,
           },
@@ -1651,6 +1654,8 @@ describe('Devolver itens pelo ERP (F3-B59; D230, D245)', () => {
             trocaId: 't1',
             codigo: 13,
             valorTotal: '6000.00',
+            valorADevolver: '6000.00',
+            valorAPrazoAbatido: '0.00',
             resolucao: 'dinheiro',
             jaExistia: false,
           },
@@ -1715,6 +1720,132 @@ describe('Devolver itens pelo ERP (F3-B59; D230, D245)', () => {
     expect(post.corpo).toMatchObject({ resolucao: 'vale_troca', clienteValeId: 'cli1' });
   }, 30_000);
 
+  it('a venda do ERP com a prazo (decisão 287): o valor abate primeiro o a prazo; sem nada a devolver, não pede a resolução', async () => {
+    const u = userEvent.setup();
+    const { chamadas } = apiDaDevolucao(
+      ['vendas.ver', 'vendas.cancelar'],
+      { ...PREVIA_DEVOLUCAO, valorAPrazo: '50.00' },
+      () => ({
+        corpo: {
+          ...FINALIZADA,
+          devolucao: 'parcial',
+          devolucaoGravada: {
+            trocaId: 't1',
+            codigo: 14,
+            valorTotal: '15.00',
+            valorADevolver: '0.00',
+            valorAPrazoAbatido: '15.00',
+            resolucao: 'dinheiro',
+            jaExistia: false,
+          },
+          valeEmitido: null,
+        } satisfies RespostaDevolverVenda,
+      }),
+    );
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    await u.click(await screen.findByRole('button', { name: 'Devolver itens' }));
+    const modal = await screen.findByRole('dialog', { name: 'Devolver itens da venda L01-C01-000002' });
+    const quantidade = await within(modal).findByRole('textbox', { name: /Quantidade a devolver/ });
+    expect(within(modal).getByTestId('a-prazo-devolucao')).toHaveTextContent('R$ 50,00 a prazo');
+    await u.type(
+      within(modal).getByRole('textbox', { name: /Motivo da devolução/ }),
+      'Cliente devolveu na loja',
+    );
+    // R$ 80,00: R$ 50,00 abatem o a prazo e R$ 30,00 voltam (o vale de R$ 30,00, não de R$ 80,00).
+    await u.type(quantidade, '16');
+    expect(within(modal).getByTestId('a-prazo-devolucao')).toHaveTextContent(
+      'Abate do a prazo: R$ 50,00; volta ao cliente: R$ 30,00.',
+    );
+    // O valor da mercadoria não se chama "a devolver": o que volta e o botão dizem R$ 30,00.
+    expect(within(modal).getByTestId('total-devolucao')).toHaveTextContent(
+      'Valor da mercadoria devolvida: R$ 80,00 · Volta ao cliente: R$ 30,00',
+    );
+    expect(within(modal).getByTestId('total-devolucao')).not.toHaveTextContent('Total a devolver');
+    expect(within(modal).getByRole('button', { name: 'Devolver R$ 30,00' })).toBeInTheDocument();
+    await u.click(within(modal).getByRole('radio', { name: 'Vale-troca' }));
+    expect(within(modal).getByTestId('vale-a-emitir')).toHaveTextContent('vale-troca de R$ 30,00');
+    // R$ 15,00 cabem no a prazo: nada volta, sem a resolução nem o vale.
+    await u.clear(quantidade);
+    await u.type(quantidade, '3');
+    expect(within(modal).getByTestId('a-prazo-devolucao')).toHaveTextContent(
+      'Abate do a prazo: R$ 15,00; volta ao cliente: R$ 0,00.',
+    );
+    expect(within(modal).getByTestId('nada-a-devolver')).toBeInTheDocument();
+    expect(within(modal).queryByRole('radio', { name: 'Vale-troca' })).not.toBeInTheDocument();
+    expect(within(modal).queryByTestId('vale-a-emitir')).not.toBeInTheDocument();
+    expect(within(modal).getByTestId('total-devolucao')).toHaveTextContent(
+      'Valor da mercadoria devolvida: R$ 15,00 · Volta ao cliente: R$ 0,00',
+    );
+    expect(within(modal).queryByRole('button', { name: /^Devolver R\$/ })).not.toBeInTheDocument();
+    const confirmar = within(modal).getByRole('button', { name: 'Devolver os itens' });
+    expect(confirmar).toBeEnabled();
+    await u.click(confirmar);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    const post = chamadas.find((c) => c.url.pathname.endsWith('/devolucoes') && c.metodo === 'POST')!;
+    expect(post.corpo).toMatchObject({ resolucao: null, itens: [{ itemVendaId: 'i1', quantidade: '3' }] });
+  }, 30_000);
+
+  it('a prévia velha (decisão 287): a API pede a resolução que a tela escondia, a prévia é relida e a escolha aparece', async () => {
+    const u = userEvent.setup();
+    // A prévia muda entre a leitura e a gravação: outra devolução da venda foi cancelada e o a prazo não abate mais.
+    const previa = { ...PREVIA_DEVOLUCAO, valorAPrazo: '50.00' };
+    const { chamadas } = apiDaDevolucao(['vendas.ver', 'vendas.cancelar'], previa, (n) => {
+      if (n === 1) {
+        previa.valorAPrazo = '0.00';
+        return {
+          status: 422,
+          corpo: {
+            codigo: 'REGRA',
+            mensagem: 'Escolha como o valor volta ao cliente',
+            campos: { resolucao: ['Escolha como o valor volta ao cliente'] },
+          },
+        };
+      }
+      return {
+        corpo: {
+          ...FINALIZADA,
+          devolucao: 'parcial',
+          devolucaoGravada: {
+            trocaId: 't1',
+            codigo: 15,
+            valorTotal: '15.00',
+            valorADevolver: '15.00',
+            valorAPrazoAbatido: '0.00',
+            resolucao: 'dinheiro',
+            jaExistia: false,
+          },
+          valeEmitido: null,
+        } satisfies RespostaDevolverVenda,
+      };
+    });
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    await u.click(await screen.findByRole('button', { name: 'Devolver itens' }));
+    const modal = await screen.findByRole('dialog', { name: 'Devolver itens da venda L01-C01-000002' });
+    await u.type(await within(modal).findByRole('textbox', { name: /Quantidade a devolver/ }), '3');
+    await u.type(
+      within(modal).getByRole('textbox', { name: /Motivo da devolução/ }),
+      'Cliente devolveu na loja',
+    );
+    expect(within(modal).getByTestId('nada-a-devolver')).toBeInTheDocument();
+    await u.click(within(modal).getByRole('button', { name: 'Devolver os itens' }));
+    // A prévia relida não tem mais a prazo: a escolha aparece com o erro da API, e o botão volta ao valor inteiro.
+    expect(await within(modal).findByText('Escolha como o valor volta ao cliente')).toBeInTheDocument();
+    await waitFor(() => expect(within(modal).queryByTestId('a-prazo-devolucao')).not.toBeInTheDocument());
+    expect(within(modal).queryByTestId('nada-a-devolver')).not.toBeInTheDocument();
+    expect(within(modal).getByTestId('total-devolucao')).toHaveTextContent('Total a devolver: R$ 15,00');
+    expect(
+      chamadas.filter((c) => c.url.pathname.endsWith('/devolucoes/previa')).length,
+    ).toBeGreaterThanOrEqual(2);
+    const confirmar = within(modal).getByRole('button', { name: 'Devolver R$ 15,00' });
+    expect(confirmar).toBeDisabled();
+    await u.click(within(modal).getByRole('radio', { name: /^Dinheiro/ }));
+    await waitFor(() => expect(confirmar).toBeEnabled());
+    await u.click(confirmar);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    const posts = chamadas.filter((c) => c.url.pathname.endsWith('/devolucoes') && c.metodo === 'POST');
+    expect(posts.map((c) => (c.corpo as { resolucao: string | null }).resolucao)).toEqual([null, 'dinheiro']);
+  }, 30_000);
+
   it('a recusa troca o id; a rede caída e o 504 mantêm; a repetição já gravada com vale avisa e não fecha', async () => {
     const u = userEvent.setup();
     const { chamadas } = apiDaDevolucao(['vendas.ver', 'vendas.cancelar'], PREVIA_DEVOLUCAO, (n) => {
@@ -1730,6 +1861,8 @@ describe('Devolver itens pelo ERP (F3-B59; D230, D245)', () => {
             trocaId: 't1',
             codigo: 12,
             valorTotal: '15.00',
+            valorADevolver: '15.00',
+            valorAPrazoAbatido: '0.00',
             resolucao: 'vale_troca',
             jaExistia: true,
           },

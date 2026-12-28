@@ -827,6 +827,11 @@ export interface LotePrevia {
   validade: string | null;
   /** O saldo do lote no estoque da loja; nulo quando esse estoque está fora dos estoques permitidos do usuário. */
   saldo: string | null;
+  /**
+   * Validade anterior a hoje no fuso da loja (`loteVencido`, a regra do caixa): a venda do ERP recusa o lote vencido
+   * (README da API › decisão 288; D287), então a tela não o oferece.
+   */
+  vencido: boolean;
 }
 
 /** O cadastro de um produto da venda, para as escolhas da linha (variação, combo, complementos, lote) e o Saldo. */

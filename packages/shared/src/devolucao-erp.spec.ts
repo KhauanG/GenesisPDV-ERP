@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  aPrazoAindaNaoAbatido,
   cancelarDevolucaoSchema,
   devolverVendaSchema,
+  divisaoDaDevolucao,
   devolvivelDoItem,
   gruposDeKitIncompletos,
   valorDevolvidoDoItem,
@@ -143,5 +145,72 @@ describe('combo inteiro (RegrasTroca.KitsInteiros do caixa)', () => {
         { itemVendaId: ITEM_B, quantidade: '4' },
       ]),
     ).toEqual([]);
+  });
+});
+
+describe('a devolução da venda do ERP com parte a prazo (README da API › decisão 287)', () => {
+  it('a resolução pode faltar (null): é a devolução sem nada a devolver', () => {
+    const d = devolverVendaSchema.parse({
+      id: ID,
+      motivo: MOTIVO,
+      itens: [{ itemVendaId: ITEM_A, quantidade: '1' }],
+    });
+    expect(d.resolucao).toBeNull();
+    expect(
+      devolverVendaSchema.parse({
+        id: ID,
+        motivo: MOTIVO,
+        resolucao: null,
+        itens: [{ itemVendaId: ITEM_A, quantidade: '1' }],
+      }).resolucao,
+    ).toBeNull();
+  });
+
+  it('a venda inteira a prazo: o valor devolvido só abate, nada volta ao cliente', () => {
+    expect(divisaoDaDevolucao('30.00', aPrazoAindaNaoAbatido('100.00', []))).toEqual({
+      abateAPrazo: '30.00',
+      volta: '0.00',
+    });
+    // Devolvida inteira: abate tudo e nada volta.
+    expect(divisaoDaDevolucao('100.00', '100.00')).toEqual({ abateAPrazo: '100.00', volta: '0.00' });
+  });
+
+  it('a venda mista (R$ 60 à vista e R$ 40 a prazo): abate primeiro o a prazo, o resto volta', () => {
+    expect(divisaoDaDevolucao('25.00', '40.00')).toEqual({ abateAPrazo: '25.00', volta: '0.00' });
+    expect(divisaoDaDevolucao('70.00', '40.00')).toEqual({ abateAPrazo: '40.00', volta: '30.00' });
+  });
+
+  it('duas devoluções: a segunda vê só o a prazo que a primeira não abateu', () => {
+    const primeira = divisaoDaDevolucao('25.00', aPrazoAindaNaoAbatido('40.00', []));
+    expect(primeira).toEqual({ abateAPrazo: '25.00', volta: '0.00' });
+    const restante = aPrazoAindaNaoAbatido('40.00', [
+      { cancelada: false, aPrazoAbatido: primeira.abateAPrazo },
+    ]);
+    expect(restante).toBe('15.00');
+    expect(divisaoDaDevolucao('35.00', restante)).toEqual({ abateAPrazo: '15.00', volta: '20.00' });
+    // Abatido por inteiro: a terceira devolve tudo.
+    expect(
+      aPrazoAindaNaoAbatido('40.00', [
+        { cancelada: false, aPrazoAbatido: '25.00' },
+        { cancelada: false, aPrazoAbatido: '15.00' },
+      ]),
+    ).toBe('0.00');
+    expect(divisaoDaDevolucao('10.00', '0.00')).toEqual({ abateAPrazo: '0.00', volta: '10.00' });
+  });
+
+  it('a devolução cancelada desfaz o abatimento: o a prazo dela volta a abater', () => {
+    expect(
+      aPrazoAindaNaoAbatido('40.00', [
+        { cancelada: true, aPrazoAbatido: '25.00' },
+        { cancelada: false, aPrazoAbatido: '10.00' },
+      ]),
+    ).toBe('30.00');
+    // Nunca negativo, nem com o registro antigo maior que o a prazo.
+    expect(aPrazoAindaNaoAbatido('10.00', [{ cancelada: false, aPrazoAbatido: '25.00' }])).toBe('0.00');
+  });
+
+  it('sem a prazo (venda à vista ou do caixa): tudo volta, como antes', () => {
+    expect(divisaoDaDevolucao('12.34', '0.00')).toEqual({ abateAPrazo: '0.00', volta: '12.34' });
+    expect(divisaoDaDevolucao('0.00', '40.00')).toEqual({ abateAPrazo: '0.00', volta: '0.00' });
   });
 });

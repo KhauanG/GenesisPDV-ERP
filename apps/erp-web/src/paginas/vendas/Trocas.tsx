@@ -1,4 +1,10 @@
-import { ROTULOS_DESTINO_ITEM_TROCA, ROTULOS_RESOLUCAO_TROCA, type TrocaDetalhe } from '@genesis/shared';
+import {
+  dec,
+  decTexto,
+  ROTULOS_DESTINO_ITEM_TROCA,
+  ROTULOS_RESOLUCAO_TROCA,
+  type TrocaDetalhe,
+} from '@genesis/shared';
 import {
   Alert,
   Anchor,
@@ -48,6 +54,8 @@ export function CartaoTroca({
 }) {
   const pode = usePode();
   const [cancelando, setCancelando] = useState(false);
+  const abatido = t.valorAPrazoAbatido && dec(t.valorAPrazoAbatido).gt(0) ? t.valorAPrazoAbatido : null;
+  const volta = abatido ? decTexto(dec(t.valorTotal).minus(abatido), 2) : t.valorTotal;
   const cancelavel =
     t.origem === 'erp' &&
     t.status === 'registrada' &&
@@ -95,7 +103,24 @@ export function CartaoTroca({
           <ModalCancelarDevolucao troca={t} aberto={cancelando} aoFechar={() => setCancelando(false)} />
         )}
         <Text size="sm">
-          {ROTULOS_RESOLUCAO_TROCA[t.resolucao] ?? t.resolucao}: <b>{reais(t.valorTotal)}</b>
+          {abatido ? (
+            // Decisão 287 da API: a parte que abateu o a prazo da venda do ERP não voltou ao cliente.
+            <span data-testid="a-prazo-abatido">
+              Devolvido: <b>{reais(t.valorTotal)}</b>
+              {` · ${reais(abatido)} abatidos do a prazo · `}
+              {dec(volta).gt(0) ? (
+                <>
+                  {ROTULOS_RESOLUCAO_TROCA[t.resolucao] ?? t.resolucao}: <b>{reais(volta)}</b>
+                </>
+              ) : (
+                'nada voltou ao cliente'
+              )}
+            </span>
+          ) : (
+            <>
+              {ROTULOS_RESOLUCAO_TROCA[t.resolucao] ?? t.resolucao}: <b>{reais(t.valorTotal)}</b>
+            </>
+          )}
           {t.valeId && (
             <>
               {' · vale '}

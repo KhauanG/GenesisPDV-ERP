@@ -1077,6 +1077,200 @@ describe('devolução no ERP: valores, estoque e repetição (F3-B59)', () => {
   });
 });
 
+describe('a devolução da venda do ERP com parte a prazo (README da API › decisão 287)', () => {
+  it('o valor devolvido abate primeiro o a prazo ainda não abatido; o cancelamento da devolução desfaz o abatimento', async () => {
+    const prod = await criarProduto('CERV DEVOLUCAO A PRAZO');
+    await entrada([{ produto: prod, quantidade: '20' }]);
+    const [{ id: caderneta }] = (await consultar<{ id: string }>(
+      emp.nomeBanco,
+      "select id from formas_pagamento where descricao = 'Caderneta' and excluido_em is null",
+    )) as [{ id: string }];
+    const [{ id: cliente }] = (await consultar<{ id: string }>(
+      emp.nomeBanco,
+      "insert into pessoas (nome, tipo, limite_compras) values ('Cliente Devolucao A Prazo', 'PF', 500) returning id",
+    )) as [{ id: string }];
+    // R$ 50,00: R$ 30,00 no dinheiro e R$ 20,00 na Caderneta (nunca recebidos até a Fase 4).
+    const rascunho = await amb.http().post('/api/vendas').set(bearer()).send({ lojaId: loja });
+    expect(rascunho.status, JSON.stringify(rascunho.body)).toBe(201);
+    const fin = await amb
+      .http()
+      .post(`/api/vendas/${rascunho.body.id}/finalizar`)
+      .set(bearer())
+      .send({
+        versao: rascunho.body.versao,
+        clienteId: cliente,
+        itens: [{ produtoId: prod, quantidade: '10' }],
+        pagamentos: [
+          { formaPagamentoId: dinheiro, valor: '30.00' },
+          { formaPagamentoId: caderneta, valor: '20.00', parcelas: 2 },
+        ],
+      });
+    expect(fin.status, JSON.stringify(fin.body)).toBe(200);
+    const vendaId = fin.body.id as string;
+    const [item] = await consultar<{ id: string }>(
+      emp.nomeBanco,
+      'select id from itens_venda where venda_id = $1 and excluido_em is null',
+      [vendaId],
+    );
+    const aPrazoDaPrevia = async () => {
+      const pr = await previa(vendaId);
+      expect(pr.status, JSON.stringify(pr.body)).toBe(200);
+      return pr.body.valorAPrazo as string;
+    };
+    expect(await aPrazoDaPrevia()).toBe('20.00');
+    const [{ n: valesAntes }] = (await consultar<{ n: number }>(
+      emp.nomeBanco,
+      'select count(*)::int as n from vales',
+    )) as [{ n: number }];
+
+    // 1ª: R$ 15,00 cabem no a prazo: nada volta, sem resolução nem vale; só a mercadoria entra.
+    const primeira = uuidv7();
+    const r1 = await devolver(vendaId, {
+      id: primeira,
+      resolucao: null,
+      itens: [{ itemVendaId: item!.id, quantidade: '3' }],
+    });
+    expect(r1.status, JSON.stringify(r1.body)).toBe(200);
+    expect(r1.body).toMatchObject({
+      devolucao: 'parcial',
+      devolucaoGravada: {
+        trocaId: primeira,
+        valorTotal: '15.00',
+        valorADevolver: '0.00',
+        valorAPrazoAbatido: '15.00',
+        resolucao: 'dinheiro',
+        jaExistia: false,
+      },
+      valeEmitido: null,
+    });
+    expect(await trocaGravada(primeira)).toMatchObject({
+      resolucao: 'dinheiro',
+      valor_total: '15.00',
+      vale_id: null,
+    });
+    const [criar1] = await auditorias('trocas', primeira);
+    expect(criar1!.descricao).toContain('R$ 15,00 abatidos do a prazo');
+    expect(criar1!.depois).toMatchObject({
+      valor_a_devolver: '0.00',
+      valor_a_prazo: '20.00',
+      valor_a_prazo_abatido: '15.00',
+      pendente_fase_4: { forma: null, valor: null, a_prazo_abatido: '15.00' },
+    });
+    // A repetição do mesmo pedido, mesmo com outra resolução (não há valor a resolver), devolve a gravada.
+    const rep = await devolver(vendaId, {
+      id: primeira,
+      resolucao: 'vale_troca',
+      itens: [{ itemVendaId: item!.id, quantidade: '3' }],
+    });
+    expect(rep.status, JSON.stringify(rep.body)).toBe(200);
+    expect(rep.body.devolucaoGravada).toMatchObject({ jaExistia: true, valorADevolver: '0.00' });
+    expect(await saldo(prod)).toBe(13);
+    expect(await aPrazoDaPrevia()).toBe('5.00');
+
+    // 2ª: R$ 20,00, os R$ 5,00 que faltam abatem e R$ 15,00 voltam; sem a resolução é 422 sem nada gravado.
+    const segunda = uuidv7();
+    const corpo2 = { id: segunda, itens: [{ itemVendaId: item!.id, quantidade: '4' }] };
+    const semResolucao = await devolver(vendaId, { ...corpo2, resolucao: null });
+    expect(semResolucao.status, JSON.stringify(semResolucao.body)).toBe(422);
+    expect(semResolucao.body.campos).toHaveProperty('resolucao');
+    expect(await trocaGravada(segunda)).toBeUndefined();
+    const r2 = await devolver(vendaId, { ...corpo2, resolucao: 'vale_troca' });
+    expect(r2.status, JSON.stringify(r2.body)).toBe(200);
+    expect(r2.body.devolucaoGravada).toMatchObject({
+      valorTotal: '20.00',
+      valorADevolver: '15.00',
+      valorAPrazoAbatido: '5.00',
+      resolucao: 'vale_troca',
+    });
+    expect(r2.body.valeEmitido).toMatchObject({ valor: '15.00', tipo: 'vale_troca' });
+    expect(await valeGravado(r2.body.valeEmitido.id as string)).toMatchObject({
+      saldo: '15.00',
+      status: 'ativo',
+    });
+    const [criar2] = await auditorias('trocas', segunda);
+    expect(criar2!.depois).toMatchObject({ valor_a_devolver: '15.00', valor_a_prazo_abatido: '5.00' });
+    expect(await aPrazoDaPrevia()).toBe('0.00');
+    // O detalhe da troca mostra o abatido.
+    const det = await amb.http().get(`/api/vendas/trocas/${segunda}`).set(bearer());
+    expect(det.status, JSON.stringify(det.body)).toBe(200);
+    expect(det.body).toMatchObject({ valorTotal: '20.00', valorAPrazoAbatido: '5.00' });
+
+    // Cancelar a 1ª: os R$ 15,00 dela voltam ao a prazo (a 2ª continua com os R$ 5,00).
+    const c1 = await cancelarDevolucao(vendaId, primeira);
+    expect(c1.status, JSON.stringify(c1.body)).toBe(200);
+    const canc1 = (await auditorias('trocas', primeira)).find((a) => a.acao !== 'criar')!;
+    expect(canc1.descricao).toContain('R$ 15,00 voltam ao a prazo da venda');
+    expect(canc1.depois).toMatchObject({ valor_a_prazo_abatido_desfeito: '15.00' });
+    expect(await aPrazoDaPrevia()).toBe('15.00');
+    // Uma 3ª de R$ 10,00 agora só abate (não usa o abatimento da cancelada duas vezes).
+    const terceira = uuidv7();
+    const r3 = await devolver(vendaId, {
+      id: terceira,
+      resolucao: null,
+      itens: [{ itemVendaId: item!.id, quantidade: '2' }],
+    });
+    expect(r3.status, JSON.stringify(r3.body)).toBe(200);
+    expect(r3.body.devolucaoGravada).toMatchObject({ valorADevolver: '0.00', valorAPrazoAbatido: '10.00' });
+    expect(await aPrazoDaPrevia()).toBe('5.00');
+    // O Vendas geral › Trocas traz o abatido de cada devolução viva (a 1ª, cancelada, fica fora do relatório).
+    const dia = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString().slice(0, 10);
+    const rel = await amb
+      .http()
+      .get('/api/relatorios/vendas-geral')
+      .query({ tipo: 'trocas', dataInicial: dia(-2), dataFinal: dia(2), lojaIds: loja })
+      .set(bearer());
+    expect(rel.status, JSON.stringify(rel.body)).toBe(200);
+    const linhas = (
+      rel.body.itens as Array<{ id: string; valorDevolvido: string; valorAPrazoAbatido: string | null }>
+    )
+      .filter((t) => [primeira, segunda, terceira].includes(t.id))
+      .map((t) => [t.id, t.valorDevolvido, t.valorAPrazoAbatido]);
+    expect(linhas.sort()).toEqual(
+      [
+        [segunda, '20.00', '5.00'],
+        [terceira, '10.00', '10.00'],
+      ].sort(),
+    );
+
+    // Canceladas todas (o vale da 2ª intacto é cancelado junto), o a prazo inteiro volta, e o cancelamento da venda
+    // devolve só o à vista (total − a prazo), como antes de qualquer devolução.
+    for (const t of [segunda, terceira]) {
+      const c = await cancelarDevolucao(vendaId, t);
+      expect(c.status, JSON.stringify(c.body)).toBe(200);
+    }
+    expect(await aPrazoDaPrevia()).toBe('20.00');
+    expect(await saldo(prod)).toBe(10);
+    const [{ n: valesDepois }] = (await consultar<{ n: number }>(
+      emp.nomeBanco,
+      "select count(*)::int as n from vales where status <> 'cancelado'",
+    )) as [{ n: number }];
+    expect(valesDepois).toBeLessThanOrEqual(valesAntes);
+    const cv = await amb.http().get(`/api/vendas/${vendaId}/cancelamento`).set(bearer());
+    expect(cv.status, JSON.stringify(cv.body)).toBe(200);
+    expect(cv.body).toMatchObject({ podeCancelar: true, valorADevolver: '30.00', exigeFormaDevolucao: true });
+  });
+
+  it('a venda do caixa (PDV) continua devolvendo o valor inteiro: a prévia sem a prazo', async () => {
+    const p = await novoPonto();
+    const { v } = await vendaFechada(p, 'CERV DEVOLUCAO PDV SEM A PRAZO', [
+      { quantidade: '2.000', preco: '5.0000' },
+    ]);
+    const pr = await previa(v.vendas.id);
+    expect(pr.status, JSON.stringify(pr.body)).toBe(200);
+    expect(pr.body.valorAPrazo).toBe('0.00');
+    const r = await devolver(v.vendas.id, {
+      itens: [{ itemVendaId: v.itens_venda[0]!.id, quantidade: '1' }],
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.devolucaoGravada).toMatchObject({
+      valorTotal: '5.00',
+      valorADevolver: '5.00',
+      valorAPrazoAbatido: '0.00',
+      resolucao: 'dinheiro',
+    });
+  });
+});
+
 describe('devolução no ERP e o caixa (F3-B59; D245)', () => {
   it('sessão aberta e cancelamento parado no caixa bloqueiam; o caixa 0.13.0 pede o "Estou ciente"', async () => {
     const p = await novoPonto();

@@ -21,24 +21,34 @@
  *   (F3-B10) dá a mais com o devolvido acumulado, no estoque da loja da venda (`lojas.estoque_id`); destino `avaria` no
  *   tipo Avaria. Sem saída própria (o Produzido pela ficha, o serviço, o produto sem controle de estoque) só o valor
  *   volta. A compensação do "Definir" como na troca;
+ * - **a parte a prazo** da venda do ERP (README da API › decisão 287; a regra do cancelamento, F3-B57): o valor
+ *   devolvido abate primeiro o a prazo ainda não abatido (`aPrazoAindaNaoAbatido`: o `valorAPrazo` da venda menos o
+ *   que as devoluções do ERP ainda registradas já abateram, pela auditoria da gravação delas) e só o resto volta ao
+ *   cliente (`divisaoDaDevolucao` do shared). O que abate não se devolve nem vira vale (o crediário nunca foi recebido;
+ *   as parcelas são da Fase 4: `pendente_fase_4.a_prazo_abatido`). Com nada a devolver, não há vale nem forma: só a
+ *   mercadoria entra, e a troca grava `dinheiro` com o valor a devolver zero (a coluna não aceita nulo). A venda do
+ *   caixa e a de integração não têm a prazo pelo ERP: tudo volta, como antes;
  * - **resolução** `vale_troca` (o vale do caixa 00 pela emissão do ERP do F3-B50, `emitirValeNoErp`: `origem_tipo =
  *   'troca'`, `movimentos_vale.troca_id`, só com a v3 do `venda.finalizada` anunciada, D230) ou `dinheiro` (só
- *   registrado até a Fase 4, F3-Q45: na auditoria, `pendente_fase_4`). Os 4 dígitos do vale voltam uma única vez, na
- *   resposta; nunca na auditoria nem no log;
+ *   registrado até a Fase 4, F3-Q45: na auditoria, `pendente_fase_4`), do valor que volta. Os 4 dígitos do vale voltam
+ *   uma única vez, na resposta; nunca na auditoria nem no log;
  * - **idempotência**: o `id` da devolução vem da tela; a repetição do mesmo pedido devolve a troca gravada (sem outro
  *   vale e sem os dígitos), e outro pedido com o mesmo id é 409;
  * - **venda de origem**: `itens_venda.quantidade_devolvida`, `vendas.devolucao` (`atualizarDevolucaoDaVenda`) e, na
  *   venda do caixa, a projeção `vendas_status_pdv` (`registrarStatusPdv` com a origem `'nuvem'`, por último).
  *
  * O **cancelamento da devolução** (`cancelarDevolucaoPeloErp`) estorna as entradas (`ESTORNO_DEVOLUCAO_ERP`, cada uma
- * com `estorno_de_id`), devolve a quantidade e a situação da venda e cancela o vale; 409 com o vale já usado (uma
+ * com `estorno_de_id`), devolve a quantidade e a situação da venda e cancela o vale (e desfaz o abatimento do a prazo:
+ * a devolução cancelada sai da conta da próxima); 409 com o vale já usado (uma
  * utilização não estornada, mesmo com o vale cancelado depois em Vendas › Vales, ou o saldo abaixo do emitido) ou com
  * reserva ativa de um caixa. Quem cancelou fica na auditoria (a `trocas` não tem a coluna).
  */
 import {
+  aPrazoAindaNaoAbatido,
   dec,
   decTexto,
   devolvivelDoItem,
+  divisaoDaDevolucao,
   gruposDeKitIncompletos,
   ROTULOS_RESOLUCAO_DEVOLUCAO_ERP,
   valorDevolvidoDoItem,
@@ -184,6 +194,54 @@ export function resolucoesDisponiveis(comVale = valeNoErpDisponivel()): Resoluca
   return comVale ? ['vale_troca', 'dinheiro'] : ['dinheiro'];
 }
 
+/** Uma devolução do ERP da venda com o que a gravação dela registrou (decisão 287). */
+export interface DevolucaoErpAnterior {
+  trocaId: string;
+  cancelada: boolean;
+  valorTotal: string;
+  /** O que ela abateu do a prazo (`depois.valor_a_prazo_abatido` da auditoria; `'0.00'` sem o campo). */
+  aPrazoAbatido: string;
+  /** O que voltou ao cliente (`depois.valor_a_devolver`; sem o campo, a de antes da decisão 287: o valor inteiro). */
+  valorADevolver: string;
+}
+
+/**
+ * As devoluções feitas no ERP da venda (ou a de `trocaId`), com o abatido do a prazo e o que voltou ao cliente, lidos
+ * da auditoria `criar` da gravação (`ix_auditoria_entidade_registro_id`): a `trocas` não tem a coluna, e a tabela é
+ * espelhada no caixa (uma coluna nova pediria migração no PDV). Com a venda travada, a lista é a vigente.
+ */
+export async function devolucoesErpDaVenda(
+  db: DbEmpresa,
+  vendaId: string,
+  trocaId?: string,
+): Promise<DevolucaoErpAnterior[]> {
+  const { rows } = await db.execute<{
+    id: string;
+    status: string;
+    valor_total: string;
+    abatido: string | null;
+    devolver: string | null;
+  }>(sql`
+    select t.id, t.status, t.valor_total::text as valor_total, a.depois ->> 'valor_a_prazo_abatido' as abatido,
+           a.depois ->> 'valor_a_devolver' as devolver
+      from trocas t
+      left join lateral (
+        select au.depois from auditoria au
+         where au.entidade = 'trocas' and au.registro_id = t.id and au.acao = 'criar'
+         order by au.ocorrido_em, au.id
+         limit 1) a on true
+     where t.venda_origem_id = ${vendaId} and t.origem = 'erp' and t.excluido_em is null
+       ${trocaId ? sql`and t.id = ${trocaId}` : sql``}
+     order by t.ocorrida_em, t.id`);
+  return rows.map((r) => ({
+    trocaId: r.id,
+    cancelada: r.status === 'cancelada',
+    valorTotal: r.valor_total,
+    aPrazoAbatido: decTexto(r.abatido ?? '0', 2),
+    valorADevolver: decTexto(r.devolver ?? r.valor_total, 2),
+  }));
+}
+
 async function kitParcialDaLoja(db: DbEmpresa, lojaId: string): Promise<boolean> {
   const c = await lerConfiguracoes(db, [CHAVE_TROCA_KIT_PARCIAL], lojaId);
   return c.get(CHAVE_TROCA_KIT_PARCIAL) === true;
@@ -210,6 +268,9 @@ export async function previaDevolucao(
     oferecidos.map((i) => i.id),
   );
   const comVale = valeNoErpDisponivel();
+  const valorAPrazo = dec(v.valorAPrazo).gt(0)
+    ? aPrazoAindaNaoAbatido(v.valorAPrazo, await devolucoesErpDaVenda(db, v.id))
+    : '0.00';
   let vale: PreviaDevolucaoVenda['vale'] = null;
   if (comVale && !bloqueio) {
     const params = await parametrosValeLoja(db, v.lojaId);
@@ -243,6 +304,7 @@ export async function previaDevolucao(
     })),
     kitParcial: await kitParcialDaLoja(db, v.lojaId),
     resolucoes: resolucoesDisponiveis(comVale),
+    valorAPrazo,
     vale,
   };
 }
@@ -274,6 +336,10 @@ async function devolucaoRepetida(
   if (!lojaPermitida(sessao, t.lojaId))
     throw ErroApi.semPermissao('A loja está fora das suas lojas permitidas.');
   const itens = await tx.select().from(itensTroca).where(eq(itensTroca.trocaId, t.id));
+  const [gravada] = t.vendaOrigemId ? await devolucoesErpDaVenda(tx, t.vendaOrigemId, t.id) : [];
+  // Com nada a devolver (o a prazo cobriu o valor, decisão 287), a resolução do pedido não foi usada: qualquer uma
+  // (ou nenhuma) é o mesmo pedido.
+  const semValor = !!gravada && !dec(gravada.valorADevolver).gt(0);
   const pedido = new Map(
     dados.itens.map((i) => [i.itemVendaId.toLowerCase(), { quantidade: i.quantidade, destino: i.destino }]),
   );
@@ -281,7 +347,7 @@ async function devolucaoRepetida(
     t.origem === 'erp' &&
     t.vendaOrigemId === vendaId &&
     t.motivo === dados.motivo &&
-    t.resolucao === dados.resolucao &&
+    (semValor || t.resolucao === dados.resolucao) &&
     itens.length === pedido.size &&
     itens.every((i) => {
       const p = i.itemVendaOrigemId ? pedido.get(i.itemVendaOrigemId) : undefined;
@@ -298,6 +364,8 @@ async function devolucaoRepetida(
       trocaId: t.id,
       codigo: t.codigo,
       valorTotal: t.valorTotal,
+      valorADevolver: gravada?.valorADevolver ?? decTexto(t.valorTotal, 2),
+      valorAPrazoAbatido: gravada?.aPrazoAbatido ?? '0.00',
       resolucao: t.resolucao as ResolucaoDevolucaoErp,
       jaExistia: true,
     },
@@ -335,14 +403,6 @@ export async function devolverVendaPeloErp(
     throw new ErroApi('CONFLITO', aConfirmar.map((a) => a.mensagem).join(' '), {
       detalhes: { codigo: CONFIRMAR_AVISOS_CANCELAMENTO, avisos },
     });
-  if (!resolucoesDisponiveis().includes(dados.resolucao))
-    throw new ErroApi(
-      'VALIDACAO',
-      'O vale-troca só fica disponível quando os caixas aceitarem vale (a atualização do PDV com os vales): ' +
-        'escolha dinheiro.',
-      { campos: { resolucao: ['O vale-troca ainda não está disponível'] } },
-    );
-
   // As linhas: do item da venda, oferecidas, dentro do devolvível; o combo inteiro sem `pdv.troca_kit_parcial`.
   const porId = new Map(itensVenda.map((i) => [i.id, i]));
   const linhas = dados.itens.map((pedido, n) => {
@@ -398,20 +458,37 @@ export async function devolverVendaPeloErp(
     linhas.reduce((s, l) => s.plus(l.valor), dec(0)),
     2,
   );
-  if (dados.resolucao === 'vale_troca' && !dec(valorTotal).gt(0))
-    throw new ErroApi('VALIDACAO', 'A devolução não tem valor: não há vale a emitir. Escolha dinheiro.', {
-      campos: { resolucao: ['Sem valor para o vale'] },
+  // Decisão 287: o valor devolvido abate primeiro o a prazo da venda do ERP ainda não abatido (lido com a venda
+  // travada: as devoluções e os cancelamentos delas entram em fila), e só o resto volta ao cliente.
+  const aPrazoRestante = dec(v.valorAPrazo).gt(0)
+    ? aPrazoAindaNaoAbatido(v.valorAPrazo, await devolucoesErpDaVenda(tx, v.id))
+    : '0.00';
+  const { abateAPrazo, volta } = divisaoDaDevolucao(valorTotal, aPrazoRestante);
+  const comValor = dec(volta).gt(0);
+  // Sem valor a devolver não há vale nem forma (a resolução do pedido é ignorada; a coluna grava `dinheiro`).
+  const resolucao: ResolucaoDevolucaoErp = comValor && dados.resolucao ? dados.resolucao : 'dinheiro';
+  if (comValor && !dados.resolucao)
+    throw new ErroApi('VALIDACAO', 'Escolha como o valor volta ao cliente.', {
+      campos: { resolucao: ['Escolha como o valor volta ao cliente'] },
     });
+  if (comValor && !resolucoesDisponiveis().includes(resolucao))
+    throw new ErroApi(
+      'VALIDACAO',
+      'O vale-troca só fica disponível quando os caixas aceitarem vale (a atualização do PDV com os vales): ' +
+        'escolha dinheiro.',
+      { campos: { resolucao: ['O vale-troca ainda não está disponível'] } },
+    );
+  const emVale = comValor && resolucao === 'vale_troca';
 
   const { rows: caixa0 } = await tx.execute<{ id: string }>(sql`
     select id from caixas where loja_id = ${v.lojaId} and sistema and excluido_em is null limit 1`);
   if (!caixa0[0]) throw new ErroApi('REGRA_NEGOCIO', 'A loja não tem o caixa 0 das vendas do ERP.');
   const cliente = await clienteDaVenda(tx, v.id);
   if (
-    dados.resolucao === 'vale_troca' &&
+    emVale &&
     !cliente &&
     !dados.clienteValeId &&
-    valeExigeCliente(valorTotal, (await parametrosValeLoja(tx, v.lojaId)).exigeClienteAcima)
+    valeExigeCliente(volta, (await parametrosValeLoja(tx, v.lojaId)).exigeClienteAcima)
   )
     throw new ErroApi('VALIDACAO', 'O vale desta devolução precisa de cliente: escolha o cliente do vale.', {
       campos: { clienteValeId: ['Escolha o cliente do vale'] },
@@ -500,25 +577,24 @@ export async function devolverVendaPeloErp(
   const compensacoes = await compensarDefinir(tx, doc.movimentos, 'devolução no ERP');
 
   // O vale antes da troca (a FK `trocas.vale_id`); o movimento da emissão leva o `troca_id` (sem FK).
-  const valeEmitido =
-    dados.resolucao === 'vale_troca'
-      ? await emitirValeNoErp(
-          tx,
-          deps,
-          sessao,
-          {
-            lojaId: v.lojaId,
-            vendaId: v.id,
-            tipo: 'vale_troca',
-            origemTipo: 'troca',
-            origemId: trocaId,
-            trocaId,
-            descricao: `pela devolução da venda ${v.numeroExibicao}`,
-          },
-          valorTotal,
-          dados.clienteValeId,
-        )
-      : null;
+  const valeEmitido = emVale
+    ? await emitirValeNoErp(
+        tx,
+        deps,
+        sessao,
+        {
+          lojaId: v.lojaId,
+          vendaId: v.id,
+          tipo: 'vale_troca',
+          origemTipo: 'troca',
+          origemId: trocaId,
+          trocaId,
+          descricao: `pela devolução da venda ${v.numeroExibicao}`,
+        },
+        volta,
+        dados.clienteValeId,
+      )
+    : null;
   const clienteId =
     cliente?.id ??
     (valeEmitido
@@ -541,7 +617,7 @@ export async function devolverVendaPeloErp(
       operadorId: sessao.usuarioId,
       autorizadoPorId: null,
       motivo: dados.motivo,
-      resolucao: dados.resolucao,
+      resolucao,
       valorTotal,
       valeId: valeEmitido?.id ?? null,
       movimentoCaixaId: null,
@@ -558,7 +634,8 @@ export async function devolverVendaPeloErp(
   const devolucao = await atualizarDevolucaoDaVenda(tx, v.id);
   if (v.canal !== 'erp') await registrarStatusPdv(tx, v.id, 'nuvem');
 
-  const rotulo = ROTULOS_RESOLUCAO_DEVOLUCAO_ERP[dados.resolucao];
+  const rotulo = comValor ? ROTULOS_RESOLUCAO_DEVOLUCAO_ERP[resolucao] : 'nada a devolver';
+  const abateu = dec(abateAPrazo).gt(0);
   await deps.auditoria.registrar(tx, deps.origem, {
     acao: 'criar',
     entidade: 'trocas',
@@ -567,12 +644,19 @@ export async function devolverVendaPeloErp(
     lojaId: v.lojaId,
     descricao:
       `Devolução ${codigo ?? ''} de ${reais(valorTotal)} da venda ${v.numeroExibicao} feita no ERP ` +
-      `(${linhas.length} item(ns)), ${rotulo}${valeEmitido ? ` ${valeEmitido.codigo}` : ''}: ${dados.motivo}`,
+      `(${linhas.length} item(ns))` +
+      `${abateu ? `, ${reais(abateAPrazo)} abatidos do a prazo não recebido (nada a devolver deles)` : ''}` +
+      `, ${rotulo}${abateu && comValor ? ` de ${reais(volta)}` : ''}${valeEmitido ? ` ${valeEmitido.codigo}` : ''}: ` +
+      `${dados.motivo}`,
     depois: {
       origem: 'erp',
       venda_origem_id: v.id,
-      resolucao: dados.resolucao,
+      resolucao,
       valor_total: valorTotal,
+      // Decisão 287: o que voltou ao cliente (vale ou dinheiro) e o que abateu o a prazo da venda do ERP (a próxima
+      // devolução e o detalhe da venda leem estes dois campos).
+      valor_a_devolver: volta,
+      ...(abateu ? { valor_a_prazo: v.valorAPrazo, valor_a_prazo_abatido: abateAPrazo } : {}),
       motivo: dados.motivo,
       devolucao_da_venda: devolucao,
       itens: linhasItens.map((i) => ({
@@ -586,10 +670,19 @@ export async function devolverVendaPeloErp(
       // O vale da devolução (D230): o id e o código, nunca os dígitos de conferência.
       ...(valeEmitido ? { vale_emitido: { vale_id: valeEmitido.id, codigo: valeEmitido.codigo } } : {}),
       avisos_confirmados: aConfirmar.map((a: AvisoCancelamentoVenda) => a.codigo),
-      // F3-Q45: o dinheiro só fica registrado até o financeiro (a saída do cofre na conta corrente é da Fase 4).
-      ...(dados.resolucao === 'dinheiro'
-        ? { pendente_fase_4: { forma: 'dinheiro', valor: valorTotal } }
-        : {}),
+      // F3-Q45: o dinheiro só fica registrado até o financeiro (a saída do cofre na conta corrente é da Fase 4), e o
+      // abatido do crediário também (as contas a receber da venda são da Fase 4, que as reduz por ele).
+      ...(comValor && resolucao === 'dinheiro'
+        ? {
+            pendente_fase_4: {
+              forma: 'dinheiro',
+              valor: volta,
+              ...(abateu ? { a_prazo_abatido: abateAPrazo } : {}),
+            },
+          }
+        : abateu
+          ? { pendente_fase_4: { forma: null, valor: null, a_prazo_abatido: abateAPrazo } }
+          : {}),
     },
   });
   return {
@@ -597,7 +690,9 @@ export async function devolverVendaPeloErp(
       trocaId,
       codigo,
       valorTotal,
-      resolucao: dados.resolucao,
+      valorADevolver: volta,
+      valorAPrazoAbatido: abateAPrazo,
+      resolucao,
       jaExistia: false,
     },
     valeEmitido,
@@ -780,6 +875,9 @@ export async function cancelarDevolucaoPeloErp(
   }
   const devolucao = await atualizarDevolucaoDaVenda(tx, v.id);
   if (v.canal !== 'erp') await registrarStatusPdv(tx, v.id, 'nuvem');
+  // Decisão 287: o abatimento do a prazo sai da conta com a troca cancelada (a próxima devolução volta a vê-lo).
+  const [gravada] = await devolucoesErpDaVenda(tx, v.id, trocaId);
+  const desfeito = gravada && dec(gravada.aPrazoAbatido).gt(0) ? gravada.aPrazoAbatido : null;
   await deps.auditoria.registrar(tx, deps.origem, {
     acao: 'cancelar',
     entidade: 'trocas',
@@ -788,7 +886,8 @@ export async function cancelarDevolucaoPeloErp(
     lojaId: lida.lojaId,
     descricao:
       `Devolução ${t!.codigo ?? ''} de ${reais(t!.valorTotal)} da venda ${v.numeroExibicao} cancelada no ERP` +
-      `${valeCancelado ? `, o vale ${valeCancelado.codigo} cancelado junto` : ''}: ${dados.motivo}`,
+      `${valeCancelado ? `, o vale ${valeCancelado.codigo} cancelado junto` : ''}` +
+      `${desfeito ? `, ${reais(desfeito)} voltam ao a prazo da venda` : ''}: ${dados.motivo}`,
     antes: { status: t!.status },
     depois: {
       status: 'cancelada',
@@ -802,6 +901,7 @@ export async function cancelarDevolucaoPeloErp(
       ...(valeCancelado
         ? { vale_cancelado: { vale_id: valeCancelado.id, codigo: valeCancelado.codigo } }
         : {}),
+      ...(desfeito ? { valor_a_prazo_abatido_desfeito: desfeito } : {}),
     },
   });
   return { trocaId, movimentos: doc.movimentos.length };

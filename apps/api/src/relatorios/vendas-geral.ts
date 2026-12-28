@@ -40,7 +40,7 @@
 import {
   ORDENACOES_VENDAS_GERAL_LUCRO,
   RELATORIO_VENDAS_GERAL,
-  ROTULOS_RESOLUCAO_TROCA,
+  textoResolucaoTroca,
   textoVendaOrigemTroca,
   dec,
   decTexto,
@@ -432,11 +432,17 @@ function sqlTrocas(sessao: Sessao, f: FiltrosVendasGeral, pagina: Pagina): SQL {
            vo.numero_exibicao as venda_origem_numero, ${DIA_TROCA}::text as dia,
            to_char(tr.ocorrida_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as ocorrida_em,
            u.nome as operador_nome, tr.resolucao, tr.motivo, x.itens,
-           coalesce(x.valor, 0)::numeric(15, 2)::text as valor, round(x.custo, 2)::text as custo
+           coalesce(x.valor, 0)::numeric(15, 2)::text as valor, round(x.custo, 2)::text as custo, ab.abatido
       ${DE_TROCAS}
       left join pessoas p on p.id = ${CLIENTE_TROCA}
       left join usuarios u on u.id = tr.operador_id
       ${somasTroca(sessao)}
+      -- Decisão 287: o que a devolução do ERP abateu do a prazo (a auditoria da gravação, como no lerTrocas).
+      left join lateral (
+        select au.depois ->> 'valor_a_prazo_abatido' as abatido from auditoria au
+         where tr.origem = 'erp' and au.entidade = 'trocas' and au.registro_id = tr.id and au.acao = 'criar'
+         order by au.ocorrido_em, au.id
+         limit 1) ab on true
      where ${sql.join(condicoesTroca(sessao, f), sql` and `)}
      order by ${ordem}
      ${pagina ? sql`limit ${pagina.limite} offset ${pagina.deslocamento}` : sql``}`;
@@ -568,6 +574,7 @@ interface LinhaBancoTroca {
   itens: number;
   valor: string;
   custo: string | null;
+  abatido: string | null;
   [k: string]: unknown;
 }
 
@@ -595,6 +602,7 @@ const linhaTroca = (r: LinhaBancoTroca): LinhaTrocaVendaGeral => ({
   motivo: r.motivo,
   itens: Number(r.itens),
   valorDevolvido: r.valor,
+  valorAPrazoAbatido: r.abatido ?? null,
   custo: r.custo,
 });
 
@@ -846,7 +854,12 @@ const COLUNAS_TROCAS: ColunaVenda<LinhaBancoTroca>[] = [
       textoVendaOrigemTroca({ semVendaOrigem: r.sem_venda_origem, vendaOrigemNumero: r.venda_origem_numero }),
     largura: 28,
   },
-  { rotulo: 'Resolução', valor: (r) => ROTULOS_RESOLUCAO_TROCA[r.resolucao] ?? r.resolucao, largura: 20 },
+  {
+    rotulo: 'Resolução',
+    valor: (r) =>
+      textoResolucaoTroca({ resolucao: r.resolucao, valorDevolvido: r.valor, valorAPrazoAbatido: r.abatido }),
+    largura: 20,
+  },
   { rotulo: 'Motivo', valor: (r) => r.motivo, largura: 30 },
   { rotulo: 'Itens', valor: (r) => Number(r.itens) },
   { rotulo: 'Custo da entrada', valor: (r) => numero(r.custo), lucro: true },

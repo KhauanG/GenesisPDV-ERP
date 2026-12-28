@@ -95,6 +95,7 @@ const troca = (n: number, extra: Partial<LinhaTrocaVendaGeral> = {}): LinhaTroca
   motivo: 'Produto com defeito',
   itens: 1,
   valorDevolvido: '10.00',
+  valorAPrazoAbatido: null,
   custo: '6.00',
   ...extra,
 });
@@ -197,6 +198,9 @@ function api(permissoes: string[], opcoes: Opcoes = {}) {
             vendaOrigemNumero: null,
             semVendaOrigem: true,
             resolucao: 'dinheiro',
+            // A devolução do ERP que o a prazo cobriu inteira (decisão 287 da API): a coluna diz "dinheiro".
+            origem: 'erp',
+            valorAPrazoAbatido: '10.00',
           }),
           // A venda de origem de outro terminal que a nuvem ainda não recebeu (F3-B44): o id sem o número.
           troca(3, { vendaOrigemId: id(9), vendaOrigemNumero: null }),
@@ -479,6 +483,8 @@ describe('<VendasGeral> (ERP 16.15; REL-B2)', () => {
     expect(within(tabela).getByText('Venda ainda não sincronizada')).toBeInTheDocument();
     expect(within(tabela).getAllByRole('link')).toHaveLength(1);
     expect(within(tabela).getAllByText('Vale-troca')).toHaveLength(2);
+    expect(within(tabela).getByText('Abatido do a prazo (nada voltou ao cliente)')).toBeInTheDocument();
+    expect(within(tabela).queryByText('Dinheiro')).not.toBeInTheDocument();
     expect(within(tabela).getAllByText('10/11/2026 15:00')).toHaveLength(3);
     expect(cardsNaTela()).toEqual([
       ['Qtd trocas', '3'],

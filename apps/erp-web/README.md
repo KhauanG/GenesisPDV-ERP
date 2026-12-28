@@ -2493,6 +2493,31 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     409 trocando o id, a rede caída e o 504 mantendo-o e a repetição `jaExistia` com o aviso do vale sem os dígitos), `Trocas.test.tsx` (a troca do caixa e a devolução sem `vendas.cancelar` sem o botão; o
     cancelamento com o motivo e o POST na rota da venda) e `ImprimirVale.test.tsx` (o título VALE-TROCA e VALE-COMPRA).
 
+130. **A devolução com a prazo e o lote vencido na venda do ERP** (Fase 3, revisão de segurança do PR-28, D63; README
+    da API › decisões 287 e 288; D287 (A), pergunta pendente).
+    - **`DevolverVenda.tsx`**: com o `valorAPrazo` da prévia acima de zero, o modal avisa que o valor devolvido abate
+      primeiro o a prazo ainda não pago e mostra "Abate do a prazo" e "volta ao cliente" pela `divisaoDaDevolucao` do
+      shared (a mesma conta da API). Sem nada a devolver, a escolha da resolução some (o texto diz que só a mercadoria
+      entra), o corpo vai com `resolucao: null` e o botão libera sem ela; o vale e o cliente do vale acima do limite
+      usam o valor que volta, não o total. A notificação diz o abatido; o aviso da repetição com vale usa o
+      `valorADevolver`. Com o abatimento, o total se chama "Valor da mercadoria devolvida" ao lado de "Volta ao cliente",
+      e o botão diz o que volta ("Devolver R$ X", ou "Devolver os itens" quando nada volta), para ninguém entregar ao
+      cliente o valor da mercadoria. A 422 da resolução com a prévia velha (outra devolução cancelada no meio) relê a
+      prévia e mostra a escolha. O `ModalCancelarDevolucao` diz que o abatido volta ao a prazo da venda e não fala do
+      dinheiro quando nada voltou.
+    - **`VendasGeral.tsx`** (Tipo Trocas): a Resolução pela `textoResolucaoTroca` do shared ("Abatido do a prazo (nada
+      voltou ao cliente)" ou "Dinheiro (R$ X abatidos do a prazo)"), o mesmo texto do Excel.
+    - **`CartaoTroca`** (`Trocas.tsx`): a devolução que abateu mostra "Devolvido", o abatido e o que voltou (ou "nada
+      voltou ao cliente").
+    - **`FormularioVenda.tsx`**: a lista de lotes não oferece o vencido (`LotePrevia.vencido`; o inativo nem vem da
+      prévia); o lote já gravado que venceu depois aparece com "vencido: escolha outro" (e o inativo como "Lote gravado
+      (inativo): escolha outro"), para o usuário trocar antes de gravar, que a API recusaria.
+    Testes: `Vendas.test.tsx` (a venda com R$ 50,00 a prazo: R$ 80,00 abate R$ 50,00 e o vale é de R$ 30,00, com o
+    total e o botão pelo que volta; R$ 15,00 sem a resolução, o botão "Devolver os itens" e o POST com `resolucao:
+    null`; a prévia velha relida na 422 da resolução), `Trocas.test.tsx` (o abatido no cartão e no modal do
+    cancelamento), `VendasGeral.test.tsx` (a Resolução da devolução só abatida) e `FormularioVenda.test.tsx` (o vencido
+    fora da lista e o gravado vencido marcado).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

@@ -76,13 +76,18 @@ export type ItemDevolucaoVenda = z.infer<typeof itemDevolucaoVendaSchema>;
  * `POST /vendas/:id/devolucoes`: o `id` (UUID gerado pela tela ao abrir o modal: a idempotência), o motivo (15 a 255,
  * a regra do cancelamento: `trocas.motivo` não aceita nulo), a resolução, as linhas (um item da venda uma vez só),
  * `confirmarAvisos` (o "Estou ciente" dos avisos do caixa de origem) e o cliente do vale quando a venda não tem cliente
- * e o vale passa de `pdv.vale_exige_cliente_acima`.
+ * e o vale passa de `pdv.vale_exige_cliente_acima`. A resolução pode vir nula quando nada volta ao cliente (a venda do
+ * ERP com a parte a prazo que cobre o valor devolvido, README da API › decisão 287): a API a exige só quando há valor a
+ * devolver.
  */
 export const devolverVendaSchema = z
   .object({
     id: z.uuid('Devolução inválida'),
     motivo,
-    resolucao: z.enum(RESOLUCOES_DEVOLUCAO_ERP, 'Escolha como o valor volta ao cliente'),
+    resolucao: z
+      .enum(RESOLUCOES_DEVOLUCAO_ERP, 'Escolha como o valor volta ao cliente')
+      .nullable()
+      .default(null),
     itens: z
       .array(itemDevolucaoVendaSchema)
       .min(1, 'Escolha ao menos um item para devolver')
@@ -166,6 +171,13 @@ export interface PreviaDevolucaoVenda {
   kitParcial: boolean;
   /** As resoluções aceitas agora: o vale-troca só com a v3 do `venda.finalizada` anunciada (D230). */
   resolucoes: ResolucaoDevolucaoErp[];
+  /**
+   * A parte a prazo da venda do ERP **ainda não abatida** (README da API › decisão 287): o a prazo dos pagamentos
+   * aprovados (o crediário nunca recebido até a Fase 4) menos o que as devoluções anteriores ainda registradas (não
+   * canceladas) já abateram. O valor devolvido abate primeiro esta parte (`divisaoDaDevolucao`), e só o resto volta ao
+   * cliente. `'0.00'` na venda do caixa e na de integração.
+   */
+  valorAPrazo: string;
   /** O vale-troca a emitir (validade, cliente e conferência da loja); `null` sem a resolução vale. */
   vale: {
     validadeDias: number;
@@ -180,7 +192,16 @@ export interface PreviaDevolucaoVenda {
 export interface DevolucaoGravada {
   trocaId: string;
   codigo: number | null;
+  /** O valor da mercadoria devolvida (`trocas.valor_total`), o que os relatórios abatem da venda. */
   valorTotal: string;
+  /**
+   * O que voltou ao cliente (o vale-troca ou o dinheiro): `valorTotal` menos `valorAPrazoAbatido` (decisão 287). Zero:
+   * nenhum vale nem dinheiro, só a mercadoria entrou.
+   */
+  valorADevolver: string;
+  /** O que a devolução abateu da parte a prazo da venda do ERP (não volta ao cliente; as parcelas são da Fase 4). */
+  valorAPrazoAbatido: string;
+  /** A resolução gravada; com nada a devolver, `dinheiro` (a coluna não aceita nulo) e valor zero. */
   resolucao: ResolucaoDevolucaoErp;
   jaExistia: boolean;
 }
@@ -227,6 +248,39 @@ export function valorDevolvidoDoItem(item: ItemVendaParaDevolucao, quantidade: V
   const ateValor = vl.times(ate).div(vendido).toDecimalPlaces(2);
   const antesValor = vl.times(devolvida).div(vendido).toDecimalPlaces(2);
   return decTexto(ateValor.minus(antesValor), 2);
+}
+
+/**
+ * A parte a prazo da venda do ERP que ainda pode ser abatida (README da API › decisão 287): o a prazo da venda (os
+ * pagamentos aprovados e vivos de forma `a_prazo`, `valorAPrazo` do cancelamento) menos o que cada devolução anterior
+ * **ainda registrada** abateu (a cancelada não conta: o cancelamento dela desfez o abatimento), nunca abaixo de zero. O
+ * abatido de cada devolução é o que ela gravou (não se refaz a conta: a devolução que veio depois de uma cancelada já
+ * devolveu ao cliente o que devolveu).
+ */
+export function aPrazoAindaNaoAbatido(
+  aPrazoDaVenda: Valor,
+  devolucoesAnteriores: ReadonlyArray<{ cancelada: boolean; aPrazoAbatido: Valor }>,
+): string {
+  const abatido = devolucoesAnteriores
+    .filter((d) => !d.cancelada)
+    .reduce((s, d) => s.plus(dec(d.aPrazoAbatido)), dec(0));
+  const resto = dec(aPrazoDaVenda).minus(abatido);
+  return decTexto(resto.gt(0) ? resto : 0, 2);
+}
+
+/**
+ * Como o valor devolvido se divide (decisão 287; a regra do cancelamento da venda do ERP, F3-B57): primeiro abate a
+ * parte a prazo ainda não abatida (o cliente não pagou essa parte, então ela não volta nem vira vale) e o resto volta
+ * ao cliente (vale-troca ou dinheiro), nunca abaixo de zero. Na venda sem a prazo, tudo volta.
+ */
+export function divisaoDaDevolucao(
+  valorDevolvido: Valor,
+  aPrazoNaoAbatido: Valor,
+): { abateAPrazo: string; volta: string } {
+  const valor = dec(valorDevolvido).gt(0) ? dec(valorDevolvido) : dec(0);
+  const aPrazo = dec(aPrazoNaoAbatido).gt(0) ? dec(aPrazoNaoAbatido) : dec(0);
+  const abate = valor.lt(aPrazo) ? valor : aPrazo;
+  return { abateAPrazo: decTexto(abate, 2), volta: decTexto(valor.minus(abate), 2) };
 }
 
 /** O `valor_unitario` do item da troca (`RegrasTroca.ValorUnitario`): o total ÷ a quantidade, em 4 casas. */

@@ -686,6 +686,75 @@ describe('gravação: o servidor refaz a conta pelo cadastro (F3-B54)', () => {
     }
   });
 
+  it('o lote inativo e o vencido (validade antes de hoje no fuso da loja) são recusados; o que vence hoje passa (decisão 288)', async () => {
+    const [{ hoje, ontem }] = (await consultar<{ hoje: string; ontem: string }>(
+      emp.nomeBanco,
+      `select (now() at time zone fuso_horario)::date::text as hoje,
+              ((now() at time zone fuso_horario)::date - 1)::text as ontem
+         from lojas where id = $1`,
+      [loja1],
+    )) as [{ hoje: string; ontem: string }];
+    const vencido = await inserir(
+      "insert into produtos_lotes (produto_id, lote, validade) values ($1, 'L-VENCIDO', $2)",
+      [p.cerveja, ontem],
+    );
+    const venceHoje = await inserir(
+      "insert into produtos_lotes (produto_id, lote, validade) values ($1, 'L-HOJE', $2)",
+      [p.cerveja, hoje],
+    );
+    const inativo = await inserir(
+      "insert into produtos_lotes (produto_id, lote, validade, ativo) values ($1, 'L-INATIVO', '2099-12-31', false)",
+      [p.cerveja],
+    );
+    const v = await criarOk(admin, { lojaId: loja1 });
+    const ok = await gravar(admin, v.id, {
+      versao: v.versao,
+      itens: [{ produtoId: p.cerveja, quantidade: '1', loteId: venceHoje }],
+    });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(ok.body.itens[0]).toMatchObject({ loteId: venceHoje, lote: 'L-HOJE' });
+    const dia = ontem.split('-').reverse().join('/');
+    for (const [loteId, mensagem] of [
+      [vencido, `o lote L-VENCIDO venceu em ${dia}: escolha outro lote`],
+      [inativo, 'o lote L-INATIVO está inativo'],
+    ] as const) {
+      const e = await gravar(admin, v.id, {
+        versao: ok.body.versao,
+        itens: [{ produtoId: p.cerveja, quantidade: '1', loteId }],
+      });
+      expect(e.status, JSON.stringify(e.body)).toBe(422);
+      expect(e.body.mensagem).toContain(`Item 1: ${mensagem}`);
+    }
+    // O Finalizar refaz a gravação: o lote que venceu (ou foi inativado) depois de gravado também é recusado.
+    await consultar(emp.nomeBanco, 'update produtos_lotes set validade = $2 where id = $1', [
+      venceHoje,
+      ontem,
+    ]);
+    const fin = await amb
+      .http()
+      .post(`/api/vendas/${v.id}/finalizar`)
+      .set(bearer(admin))
+      .send({
+        versao: ok.body.versao,
+        itens: [{ produtoId: p.cerveja, quantidade: '1', loteId: venceHoje }],
+      });
+    expect(fin.status, JSON.stringify(fin.body)).toBe(422);
+    expect(fin.body.mensagem).toContain('o lote L-HOJE venceu');
+    // A prévia da tela marca o vencido (a tela não o oferece) e nem traz o inativo.
+    const pr = await amb
+      .http()
+      .post('/api/vendas/previa')
+      .set(bearer(admin))
+      .send({ lojaId: loja1, itens: [{ produtoId: p.cerveja, quantidade: '1' }] });
+    expect(pr.status, JSON.stringify(pr.body)).toBe(200);
+    const lotes = (
+      pr.body.produtos as Array<{ id: string; lotes: Array<{ lote: string; vencido: boolean }> }>
+    ).find((x) => x.id === p.cerveja)!.lotes;
+    expect(lotes.find((l) => l.lote === 'L-VENCIDO')).toMatchObject({ vencido: true });
+    expect(lotes.find((l) => l.lote === 'L-123')).toMatchObject({ vencido: false });
+    expect(lotes.some((l) => l.lote === 'L-INATIVO')).toBe(false);
+  });
+
   it('o formulário volta no detalhe: o desconto do cliente ligado ou retirado, o do operador e o acréscimo como digitados', async () => {
     const v = await criarOk(admin, { lojaId: loja1 });
     expect(v.formularioRascunho).toEqual({

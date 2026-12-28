@@ -443,8 +443,14 @@ export async function lerTrocas(
            t.venda_nova_id, vn.numero_exibicao as venda_nova_numero, t.cliente_id, p.nome as cliente_nome,
            uo.nome as operador_nome, ua.nome as autorizado_por_nome, t.motivo, t.resolucao,
            t.valor_total::text as valor_total, t.vale_id, va.codigo as vale_codigo, t.cancelada_em,
-           t.motivo_cancelamento
+           t.motivo_cancelamento, ab.abatido
       from trocas t join lojas l on l.id = t.loja_id
+      -- Decisão 287: o que a devolução do ERP abateu do a prazo (a auditoria da gravação; a coluna não existe).
+      left join lateral (
+        select au.depois ->> 'valor_a_prazo_abatido' as abatido from auditoria au
+         where t.origem = 'erp' and au.entidade = 'trocas' and au.registro_id = t.id and au.acao = 'criar'
+         order by au.ocorrido_em, au.id
+         limit 1) ab on true
       left join vendas vo on vo.id = t.venda_origem_id
       left join vendas vn on vn.id = t.venda_nova_id
       left join pessoas p on p.id = t.cliente_id
@@ -490,6 +496,7 @@ export async function lerTrocas(
     motivo: t.motivo as string,
     resolucao: t.resolucao as string,
     valorTotal: t.valor_total as string,
+    valorAPrazoAbatido: texto(t.abatido),
     valeId: texto(t.vale_id),
     valeCodigo: texto(t.vale_codigo),
     canceladaEm: iso(t.cancelada_em),

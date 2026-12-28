@@ -489,6 +489,8 @@ describe('prévia do formulário (POST /vendas/previa)', () => {
       ['B58-A', 30 - 5],
       ['B58-B', 20],
     ]);
+    // Nenhum dos dois venceu (decisão 288): a tela oferece os dois.
+    expect(cadastro.lotes.map((l) => l.vencido)).toEqual([false, false]);
     expect(cadastro.saldos.map((s) => Number(s.quantidade))).toEqual([45]);
     const [depois] = await consultar<{ n: string }>(emp.nomeBanco, 'select count(*)::text as n from vendas');
     expect(depois).toEqual(antes);

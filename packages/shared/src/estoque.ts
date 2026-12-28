@@ -384,6 +384,14 @@ export interface LoteDisponivel {
   disponivel: Valor;
 }
 
+/**
+ * O lote vencido (PDV 10.10, regra 9; `RegrasLote.Vencido` do caixa): a validade anterior a `hoje`, a data de
+ * calendário (`AAAA-MM-DD`) no fuso da loja; o que vence hoje ainda vende. Sem validade, nunca vence.
+ */
+export function loteVencido(validade: string | null | undefined, hoje: string): boolean {
+  return !!validade && validade.slice(0, 10) < hoje.slice(0, 10);
+}
+
 /** Ordem FEFO (MD 3.6.9): validade crescente, sem validade por último, e o id do lote no empate. */
 export function ordenarLotesFefo<T extends Pick<LoteDisponivel, 'loteId' | 'validade'>>(
   lotes: readonly T[],

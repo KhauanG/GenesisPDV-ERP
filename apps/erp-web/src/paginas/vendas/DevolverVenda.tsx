@@ -1,6 +1,7 @@
 import {
   dec,
   decTexto,
+  divisaoDaDevolucao,
   gruposDeKitIncompletos,
   MOTIVO_CANCELAMENTO_VENDA_MAX,
   MOTIVO_CANCELAMENTO_VENDA_MIN,
@@ -85,7 +86,10 @@ const quantidadeDigitada = (t: string): string | null => {
  * quantidade e o destino (estoque ou avaria) de cada item, com o valor pela regra do restante (o do caixa), o motivo (15
  * a 255) e a resolução — vale-troca (quando a prévia o oferece) ou dinheiro (só registrado até a Fase 4). O combo volta
  * inteiro, na mesma proporção, com `pdv.troca_kit_parcial` desligada; a linha "só o valor" (produzido, serviço) não
- * volta ao estoque. Os avisos do caixa de origem pedem o "Estou ciente".
+ * volta ao estoque. Os avisos do caixa de origem pedem o "Estou ciente". Na venda do ERP com parte a prazo (README da
+ * API › decisão 287), o valor devolvido abate primeiro o a prazo ainda não abatido (`valorAPrazo` da prévia) e só o
+ * resto volta ao cliente: o modal mostra as duas partes, e com nada a devolver não pede a resolução nem emite vale (só
+ * a mercadoria entra).
  *
  * O id da devolução nasce ao abrir o modal e só muda com a recusa da API (4xx) ou ao fechar: o clique repetido (ou a
  * resposta perdida, a rede caída, o 5xx) não devolve duas vezes. Gravado com vale, o modal mostra o vale com os 4
@@ -113,6 +117,9 @@ export function ModalDevolverVenda({
   const [emitido, setEmitido] = useState<ValeEmitidoErp | null>(null);
   // A repetição que voltou com `jaExistia` e vale-troca: o vale existe, mas os 4 dígitos não voltam de novo.
   const [valeSemDigitos, setValeSemDigitos] = useState<DevolucaoGravada | null>(null);
+  // A API pediu a resolução (422 em `campos.resolucao`) com a prévia dizendo que nada voltava: outra devolução da venda
+  // foi cancelada entre a prévia e a gravação. A escolha aparece até a prévia relida ou a mudança dos itens.
+  const [resolucaoPedida, setResolucaoPedida] = useState(false);
   const previa = useQuery({
     queryKey: ['venda-devolucao', venda.id],
     queryFn: ({ signal }) =>
@@ -130,6 +137,7 @@ export function ModalDevolverVenda({
     setClienteValeId(null);
     setEmitido(null);
     setValeSemDigitos(null);
+    setResolucaoPedida(false);
     devolver.reset();
     aoFechar();
   };
@@ -151,6 +159,11 @@ export function ModalDevolverVenda({
     escolhidas.reduce((s, e) => s.plus(e.valor), dec(0)),
     2,
   );
+  // Decisão 287 da API (a conta do shared, a mesma da gravação): o a prazo ainda não abatido sai primeiro.
+  const { abateAPrazo, volta } = divisaoDaDevolucao(total, p?.valorAPrazo ?? '0');
+  const abate = dec(abateAPrazo).gt(0);
+  const comValor = dec(volta).gt(0);
+  const pedeResolucao = comValor || resolucaoPedida;
   const combosIncompletos =
     p && !p.kitParcial
       ? gruposDeKitIncompletos(
@@ -163,12 +176,12 @@ export function ModalDevolverVenda({
           escolhidas.map((e) => ({ itemVendaId: e.item.itemVendaId, quantidade: e.quantidade })),
         )
       : [];
-  const comVale = resolucao === 'vale_troca' && !!p?.vale;
+  const comVale = comValor && resolucao === 'vale_troca' && !!p?.vale;
   const pedeCliente =
     comVale &&
     !p!.vale!.clienteId &&
     dec(p!.vale!.exigeClienteAcima).gt(0) &&
-    dec(total).gt(p!.vale!.exigeClienteAcima);
+    dec(volta).gt(p!.vale!.exigeClienteAcima);
   const tamanho = motivo.trim().length;
   const motivoValido = tamanho >= MOTIVO_CANCELAMENTO_VENDA_MIN && tamanho <= MOTIVO_CANCELAMENTO_VENDA_MAX;
   const exigeCiencia = p?.avisos.some((a) => a.exigeConfirmacao) ?? false;
@@ -178,8 +191,7 @@ export function ModalDevolverVenda({
     invalidas.length === 0 &&
     combosIncompletos.length === 0 &&
     motivoValido &&
-    resolucao !== null &&
-    (resolucao !== 'vale_troca' || dec(total).gt(0)) &&
+    (!pedeResolucao || resolucao !== null) &&
     (!pedeCliente || clienteValeId !== null) &&
     (!exigeCiencia || ciente);
 
@@ -188,7 +200,8 @@ export function ModalDevolverVenda({
       apiErp.post<RespostaDevolverVenda>(`/vendas/${segmento(venda.id)}/devolucoes`, {
         id: idDevolucao,
         motivo,
-        resolucao: resolucao!,
+        // Com nada a devolver (o a prazo cobriu o valor), a resolução não vai: não há vale nem dinheiro.
+        resolucao: pedeResolucao ? resolucao : null,
         itens: escolhidas.map((e) => ({
           itemVendaId: e.item.itemVendaId,
           quantidade: e.quantidade,
@@ -207,6 +220,10 @@ export function ModalDevolverVenda({
         color: 'green',
         message: `Devolução ${devolucaoGravada.codigo ?? ''} de ${reais(devolucaoGravada.valorTotal)} ${
           devolucaoGravada.jaExistia ? 'já estava gravada' : 'gravada'
+        }${
+          dec(devolucaoGravada.valorAPrazoAbatido).gt(0)
+            ? ` (${reais(devolucaoGravada.valorAPrazoAbatido)} abatidos do a prazo; ${reais(devolucaoGravada.valorADevolver)} voltam ao cliente)`
+            : ''
         }.`,
       });
       if (valeEmitido) setEmitido(valeEmitido);
@@ -218,11 +235,17 @@ export function ModalDevolverVenda({
     onError: (e) => {
       // A situação mudou entre a prévia e a gravação (outra devolução, a troca do caixa chegou, novo aviso): relê a
       // prévia e o detalhe atrás do modal.
-      if (e instanceof ErroRequisicao && (e.status === 409 || (e.status === 422 && !e.campos))) {
+      // O 422 da resolução com a prévia dizendo que nada voltava é o mesmo caso: o a prazo ainda não abatido mudou.
+      const pediuResolucao = e instanceof ErroRequisicao && e.status === 422 && !!e.campos?.resolucao;
+      if (
+        e instanceof ErroRequisicao &&
+        (e.status === 409 || (e.status === 422 && !e.campos) || pediuResolucao)
+      ) {
         setCiente(false);
         void previa.refetch();
         void queryClient.invalidateQueries({ queryKey: ['venda', venda.id] });
       }
+      if (pediuResolucao) setResolucaoPedida(true);
       // A API recusou (4xx): nada foi gravado, e o próximo pedido leva outro id. Sem resposta (a rede caiu) ou com 5xx,
       // o id fica: o mesmo pedido de novo devolve a devolução gravada, se a primeira chegou.
       if (recusaDefinitiva(e)) setIdDevolucao(novoUuid());
@@ -230,11 +253,13 @@ export function ModalDevolverVenda({
   });
   const erro = devolver.error as Error | null;
   const erroCampos = devolver.error instanceof ErroRequisicao ? devolver.error.campos : undefined;
-  const alterar = (id: string, mudanca: Partial<Linha>) =>
+  const alterar = (id: string, mudanca: Partial<Linha>) => {
+    setResolucaoPedida(false);
     setLinhas((atual) => ({
       ...atual,
       [id]: { quantidade: '', destino: 'estoque', ...atual[id], ...mudanca },
     }));
+  };
 
   // Com o vale na tela (os 4 dígitos uma vez só), o modal não fecha por Esc, clique fora nem X: só pelo "Fechar".
   const segurar = !!emitido || !!valeSemDigitos;
@@ -261,7 +286,7 @@ export function ModalDevolverVenda({
             icon={<IconAlertTriangle size={18} />}
             title={`A devolução ${valeSemDigitos.codigo ?? ''} já tinha sido gravada`}
           >
-            O vale-troca de {reais(valeSemDigitos.valorTotal)} foi emitido na primeira vez, e o código de
+            O vale-troca de {reais(valeSemDigitos.valorADevolver)} foi emitido na primeira vez, e o código de
             conferência do vale não aparece de novo. Se o vale não foi impresso, cancele esta devolução no
             bloco Trocas da venda (o vale, ainda não usado, é cancelado junto) e faça-a de novo.
           </Alert>
@@ -395,9 +420,30 @@ export function ModalDevolverVenda({
               </Table.Tbody>
             </Table>
           </Table.ScrollContainer>
+          {/* Com o a prazo abatendo, o valor da mercadoria não é o que volta ao cliente: os dois aparecem com nome próprio. */}
           <Text size="sm" ta="right" data-testid="total-devolucao">
-            Total a devolver: <b>{reais(total)}</b>
+            {abate ? (
+              <>
+                Valor da mercadoria devolvida: <b>{reais(total)}</b> · Volta ao cliente: <b>{reais(volta)}</b>
+              </>
+            ) : (
+              <>
+                Total a devolver: <b>{reais(total)}</b>
+              </>
+            )}
           </Text>
+          {dec(p.valorAPrazo).gt(0) && (
+            <Alert color="blue" icon={<IconInfoCircle size={16} />} p="xs" data-testid="a-prazo-devolucao">
+              Esta venda tem {reais(p.valorAPrazo)} a prazo ainda não pagos: o valor devolvido abate primeiro
+              essa parte (não volta ao cliente nem vira vale; as parcelas são acertadas no financeiro).
+              {escolhidas.length > 0 && (
+                <>
+                  {' '}
+                  Abate do a prazo: <b>{reais(abateAPrazo)}</b>; volta ao cliente: <b>{reais(volta)}</b>.
+                </>
+              )}
+            </Alert>
+          )}
           {combosIncompletos.length > 0 && (
             <Alert
               color="orange"
@@ -420,36 +466,43 @@ export function ModalDevolverVenda({
             onChange={(e) => setMotivo(e.currentTarget.value)}
             error={erroCampos?.motivo?.[0]}
           />
-          <Radio.Group
-            label="Como o valor volta ao cliente"
-            required
-            value={resolucao}
-            onChange={(v) => setResolucao(v as ResolucaoDevolucaoErp)}
-            error={erroCampos?.resolucao?.[0]}
-          >
-            <Stack gap={6} mt="xs">
-              {RESOLUCOES_DEVOLUCAO_ERP.map((r) => {
-                const disponivel = p.resolucoes.includes(r);
-                return (
-                  <Radio
-                    key={r}
-                    value={r}
-                    disabled={!disponivel}
-                    label={
-                      !disponivel
-                        ? `${ROTULOS_RESOLUCAO_DEVOLUCAO_ERP[r]} (disponível quando os caixas forem atualizados para a versão que lê os vales do ERP)`
-                        : r === 'dinheiro'
-                          ? `${ROTULOS_RESOLUCAO_DEVOLUCAO_ERP[r]} (devolvido fora do caixa; até o financeiro, a Fase 4, só fica registrado)`
-                          : ROTULOS_RESOLUCAO_DEVOLUCAO_ERP[r]
-                    }
-                  />
-                );
-              })}
-            </Stack>
-          </Radio.Group>
+          {abate && !pedeResolucao ? (
+            <Text size="sm" data-testid="nada-a-devolver">
+              Nada volta ao cliente: o valor inteiro abate o a prazo da venda. Não há vale nem dinheiro; só a
+              mercadoria entra no estoque.
+            </Text>
+          ) : (
+            <Radio.Group
+              label="Como o valor volta ao cliente"
+              required
+              value={resolucao}
+              onChange={(v) => setResolucao(v as ResolucaoDevolucaoErp)}
+              error={erroCampos?.resolucao?.[0]}
+            >
+              <Stack gap={6} mt="xs">
+                {RESOLUCOES_DEVOLUCAO_ERP.map((r) => {
+                  const disponivel = p.resolucoes.includes(r);
+                  return (
+                    <Radio
+                      key={r}
+                      value={r}
+                      disabled={!disponivel}
+                      label={
+                        !disponivel
+                          ? `${ROTULOS_RESOLUCAO_DEVOLUCAO_ERP[r]} (disponível quando os caixas forem atualizados para a versão que lê os vales do ERP)`
+                          : r === 'dinheiro'
+                            ? `${ROTULOS_RESOLUCAO_DEVOLUCAO_ERP[r]} (devolvido fora do caixa; até o financeiro, a Fase 4, só fica registrado)`
+                            : ROTULOS_RESOLUCAO_DEVOLUCAO_ERP[r]
+                      }
+                    />
+                  );
+                })}
+              </Stack>
+            </Radio.Group>
+          )}
           {comVale && (
             <Alert color="blue" icon={<IconInfoCircle size={16} />} p="xs" data-testid="vale-a-emitir">
-              Será emitido um vale-troca de {reais(total)}, válido por {p.vale!.validadeDias} dias
+              Será emitido um vale-troca de {reais(volta)}, válido por {p.vale!.validadeDias} dias
               {p.vale!.clienteNome ? `, no nome de ${p.vale!.clienteNome}` : ''}
               {p.vale!.exigeConferencia
                 ? ', com os 4 dígitos de conferência (mostrados só uma vez, para imprimir)'
@@ -493,7 +546,11 @@ export function ModalDevolverVenda({
               loading={devolver.isPending}
               onClick={() => devolver.mutate()}
             >
-              Devolver {reais(total)}
+              {abate
+                ? comValor
+                  ? `Devolver ${reais(volta)}`
+                  : 'Devolver os itens'
+                : `Devolver ${reais(total)}`}
             </Button>
           </Group>
         </Stack>
@@ -547,8 +604,11 @@ export function ModalCancelarDevolucao({
         <Text size="sm">
           A mercadoria sai de novo do estoque, a quantidade volta à venda
           {troca.valeId ? ' e o vale da devolução é cancelado (só se ainda não foi usado)' : ''}.
-          {troca.resolucao === 'dinheiro'
+          {troca.resolucao === 'dinheiro' && dec(troca.valorTotal).gt(dec(troca.valorAPrazoAbatido ?? '0'))
             ? ' O dinheiro devolvido ao cliente fica por sua conta acertar.'
+            : ''}
+          {dec(troca.valorAPrazoAbatido ?? '0').gt(0)
+            ? ` Os ${reais(troca.valorAPrazoAbatido!)} que ela abateu voltam ao a prazo da venda.`
             : ''}
         </Text>
         <Textarea

@@ -950,20 +950,34 @@ export function FormularioVenda({ venda }: { venda: VendaDetalhe | null }) {
       largura: 170,
       editor: ({ linha, campo }) => {
         const cad = cadastroDe(linha);
-        const lotes = (cad?.lotes ?? []).filter(
+        const daVariacao = (cad?.lotes ?? []).filter(
           (x) => !x.variacaoId || x.variacaoId === (linha.variacaoId || null),
         );
-        if (!cad || cad.tipo === 'kit' || lotes.length === 0)
+        // O vencido não é oferecido (a API o recusa, decisão 288 / D287); o inativo nem vem na prévia.
+        const lotes = daVariacao.filter((x) => !x.vencido);
+        const gravado = linha.loteId && !lotes.some((x) => x.id === linha.loteId) ? linha.loteId : null;
+        const gravadoVencido = gravado ? daVariacao.find((x) => x.id === gravado) : undefined;
+        const rotuloLote = (x: (typeof daVariacao)[number]) =>
+          `${x.lote}${x.validade ? ` · val. ${x.validade.split('-').reverse().join('/')}` : ''}${x.saldo === null ? '' : ` (${qtdTela(x.saldo)})`}`;
+        if (!cad || cad.tipo === 'kit' || (lotes.length === 0 && !gravado))
           return <Text size="sm">{linha.loteId ? 'Lote gravado' : '—'}</Text>;
         return (
           <NativeSelect
             size="xs"
             data={[
               { value: '', label: 'FEFO (o que vence primeiro)' },
-              ...lotes.map((x) => ({
-                value: x.id,
-                label: `${x.lote}${x.validade ? ` · val. ${x.validade.split('-').reverse().join('/')}` : ''}${x.saldo === null ? '' : ` (${qtdTela(x.saldo)})`}`,
-              })),
+              ...lotes.map((x) => ({ value: x.id, label: rotuloLote(x) })),
+              // O lote já gravado que venceu ou foi inativado depois: fica visível para o usuário trocá-lo.
+              ...(gravado
+                ? [
+                    {
+                      value: gravado,
+                      label: gravadoVencido
+                        ? `${rotuloLote(gravadoVencido)} · vencido: escolha outro`
+                        : 'Lote gravado (inativo): escolha outro',
+                    },
+                  ]
+                : []),
             ]}
             value={linha.loteId}
             onChange={(ev) => {

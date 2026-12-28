@@ -2,7 +2,7 @@ import {
   AGRUPAMENTOS_VENDAS_GERAL,
   RELATORIO_VENDAS_GERAL,
   ROTULOS_AGRUPAMENTO_VENDAS_GERAL,
-  ROTULOS_RESOLUCAO_TROCA,
+  textoResolucaoTroca,
   textoVendaOrigemTroca,
   ROTULOS_TIPO_VENDAS_GERAL,
   rotuloCaixaVenda,
@@ -463,7 +463,8 @@ export function VendasGeral() {
       {
         campo: 'resolucao',
         rotulo: 'Resolução',
-        formato: (t) => ROTULOS_RESOLUCAO_TROCA[t.resolucao] ?? t.resolucao,
+        // A devolução do ERP que abateu o a prazo diz isso (decisão 287 da API), o mesmo texto do Excel.
+        formato: (t) => textoResolucaoTroca(t),
       },
       { campo: 'motivo', rotulo: 'Motivo', formato: (t) => t.motivo },
       { campo: 'itens', rotulo: 'Itens', alinhamento: 'right', formato: (t) => formatarInteiro(t.itens) },

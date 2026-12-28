@@ -370,6 +370,11 @@ export interface TrocaDetalhe {
   motivo: string;
   resolucao: string;
   valorTotal: string;
+  /**
+   * Na devolução feita no ERP de venda do ERP com parte a prazo (README da API › decisão 287): o que ela abateu do a
+   * prazo (não voltou ao cliente). Ausente ou nulo: nada abatido (a troca do caixa, a venda sem a prazo).
+   */
+  valorAPrazoAbatido?: string | null;
   valeId: string | null;
   valeCodigo: string | null;
   canceladaEm: string | null;

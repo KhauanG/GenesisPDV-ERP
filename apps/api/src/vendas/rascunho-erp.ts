@@ -6,6 +6,7 @@ import {
   ErroCalculoVenda,
   expandirCombo,
   INTEGRACOES_FORA_DA_VENDA_ERP,
+  loteVencido,
   motivoQuantidadeInvalida,
   precoSemQuantidade,
   resolverPrecoDec,
@@ -644,12 +645,16 @@ export async function calcular(
        where b.id = any(${`{${itens.flatMap((i) => (i.codigoBarrasId ? [i.codigoBarrasId] : [])).join(',')}}`}::uuid[])
          and b.usa_venda and b.excluido_em is null`),
       tx.execute<Record<string, unknown>>(sql`
-      select l.id, l.produto_id, l.variacao_id, l.estoque_id, l.lote, l.validade::text as validade
+      select l.id, l.produto_id, l.variacao_id, l.estoque_id, l.lote, l.validade::text as validade, l.ativo
         from produtos_lotes l
        where l.id = any(${`{${idsLotes.join(',')}}`}::uuid[]) and l.excluido_em is null`),
-      tx.execute<{ estoque_id: string | null }>(sql`select estoque_id from lojas where id = ${lojaId}`),
+      tx.execute<{ estoque_id: string | null; hoje: string }>(
+        sql`select estoque_id, (now() at time zone fuso_horario)::date::text as hoje from lojas where id = ${lojaId}`,
+      ),
     ]);
   const estoqueLoja = loja[0]?.estoque_id ?? null;
+  // O "hoje" do vencimento do lote: a data de calendário no fuso da loja (`RegrasLote.Hoje` do caixa; decisão 288).
+  const hoje = loja[0]?.hoje ?? new Date().toISOString().slice(0, 10);
 
   // As linhas simples primeiro (cadastro, quantidade e embalagem), para somar o produto e o grupo antes do preço.
   type Simples = {
@@ -730,7 +735,9 @@ export async function calcular(
       throw erroItem(n, `escolha a variação de ${produto.nome}.`);
     }
     // O lote escolhido (MD 3.6.9; a regra do `conferirLotesItens` do acerto e do motor): do produto, da variação da
-    // linha e do estoque da loja, ou sem estoque. O Finalizar (F3-B57) baixa dele; sem lote, pelo FEFO.
+    // linha e do estoque da loja, ou sem estoque; ativo e não vencido (decisão 288, D287 (A): o ERP não tem a
+    // liberação `pdv.venda.vender_vencido` do caixa). O Finalizar (F3-B57) grava de novo por aqui, então o lote que
+    // venceu ou foi inativado depois do rascunho também é recusado nele. Sem lote, pelo FEFO.
     let lote: Simples['lote'] = null;
     if (item.loteId) {
       const l = lotes.find((x) => x.id === item.loteId!.toLowerCase());
@@ -739,6 +746,14 @@ export async function calcular(
         throw erroItem(n, `o lote ${l.lote as string} não é deste produto (ou desta variação).`);
       if (l.estoque_id !== null && l.estoque_id !== estoqueLoja)
         throw erroItem(n, `o lote ${l.lote as string} é de outro estoque, não do estoque da loja.`);
+      if (l.ativo !== true) throw erroItem(n, `o lote ${l.lote as string} está inativo: escolha outro lote.`);
+      const validade = (l.validade as string | null) ?? null;
+      if (loteVencido(validade, hoje))
+        throw erroItem(
+          n,
+          `o lote ${l.lote as string} venceu em ${validade!.slice(0, 10).split('-').reverse().join('/')}: escolha ` +
+            'outro lote.',
+        );
       lote = {
         id: l.id as string,
         texto: l.lote as string,

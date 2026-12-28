@@ -1,5 +1,6 @@
 import {
   INTEGRACOES_FORA_DA_VENDA_ERP,
+  loteVencido,
   TIPOS_FORMA_FORA_DA_VENDA_ERP,
   type CriarRascunhoVenda,
   type OpcoesVendaErp,
@@ -142,9 +143,13 @@ async function produtosDaPrevia(
          where v.produto_id = any(${lista(ids)}) and v.ativo and v.excluido_em is null order by v.nome, v.id`),
       db.execute<Record<string, unknown>>(sql`
         select p.id, p.codigo, p.controla_estoque from produtos p where p.id = any(${lista(ids)})`),
-      db.execute<{ estoque_id: string | null }>(sql`select estoque_id from lojas where id = ${lojaId}`),
+      db.execute<{ estoque_id: string | null; hoje: string }>(
+        sql`select estoque_id, (now() at time zone fuso_horario)::date::text as hoje from lojas where id = ${lojaId}`,
+      ),
     ]);
   const estoqueId = loja[0]?.estoque_id ?? null;
+  // O "hoje" do vencimento: a data de calendário no fuso da loja (a regra do caixa, `RegrasLote.Hoje`; decisão 288).
+  const hoje = loja[0]?.hoje ?? new Date().toISOString().slice(0, 10);
   const saldoVisivel = estoqueId !== null && estoquePermitido(sessao, estoqueId, 'ver');
   // Os nomes das opções do combo (o padrão e as alternativas), que não estão entre os produtos das linhas.
   const idsOpcoes = [...posicoes.values()]
@@ -231,6 +236,7 @@ async function produtosDaPrevia(
             lote: l.lote as string,
             validade: (l.validade as string | null) ?? null,
             saldo: saldoVisivel ? (l.q as string) : null,
+            vencido: loteVencido((l.validade as string | null) ?? null, hoje),
           })),
         saldos: comSaldo
           ? saldos

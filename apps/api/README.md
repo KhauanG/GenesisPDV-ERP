@@ -10909,6 +10909,65 @@ pela recomendação, aval do dono de 24/12/2026).
      `recalcular-saldos` idênticos); `cancelamento-erp.test.ts`, `vales-erp.test.ts`, `trocas-eventos.test.ts` e
      `relatorios-trocas.test.ts` sem mudança.
 
+287. **A devolução da venda do ERP com parte a prazo** (Fase 3, revisão de segurança do PR-28, D63; ERP 15.4.3;
+     decisões 284 e 286). O defeito: a devolução de uma venda feita no ERP paga em parte numa forma a prazo (o
+     crediário, a Caderneta) devolvia o valor inteiro ao cliente, em dinheiro ou vale, quando o cancelamento da mesma
+     venda já descontava o a prazo nunca recebido (`valorADevolver` = total − vale − a prazo, decisão 284): o cliente que
+     comprou fiado e devolveu recebia dinheiro que nunca pagou. A regra agora:
+     - **O que volta** = valor devolvido − o a prazo **ainda não abatido**, nunca abaixo de zero
+       (`divisaoDaDevolucao` do shared). O a prazo ainda não abatido é o a prazo da venda (os pagamentos aprovados e
+       vivos de forma a prazo, `lerVendaParaCancelar`) menos o que as devoluções anteriores vivas (não canceladas) já
+       abateram (`aPrazoAindaNaoAbatido`). Lido sob a trava da venda (`for update` e a 7300001), então duas devoluções
+       ao mesmo tempo não abatem a mesma parte.
+     - **O abatido não volta nem vira vale**: fica na auditoria da devolução (`depois.valor_a_devolver`,
+       `valor_a_prazo` e `valor_a_prazo_abatido`; `pendente_fase_4.a_prazo_abatido` para o crediário acertar as
+       parcelas na Fase 4). O abatido de cada devolução fica gravado na auditoria (`criar` da `trocas`), e não numa
+       coluna: a `trocas` é espelhada no caixa (`Esquema.g.cs`), e uma coluna nova pediria migração no PDV. Reler o
+       abatido gravado (e não refazer a conta em ordem) é o que mantém a regra certa quando uma devolução anterior é
+       cancelada depois de uma posterior ter devolvido dinheiro.
+     - **Nada a devolver** (o a prazo cobriu tudo): sem vale e sem forma; a `resolucao` (que não aceita nulo) fica
+       `dinheiro`, a `pendente_fase_4` fica `{forma: null, valor: null, a_prazo_abatido}`, e só a mercadoria entra no
+       estoque. O contrato (`devolverVendaSchema`) aceita `resolucao: null`; com valor a devolver, sem a resolução é 422
+       (`campos.resolucao`). A repetição do mesmo pedido sem valor devolve a gravada qualquer que seja a resolução.
+     - **O cancelamento da devolução desfaz o abatimento** (a auditoria do cancelamento leva
+       `valor_a_prazo_abatido_desfeito`): o a prazo dela volta a ser abatido pela próxima devolução. Com todas as
+       devoluções canceladas, o cancelamento da venda devolve de novo total − a prazo (a `quantidade_devolvida` volta a
+       zero).
+     - A prévia (`GET /vendas/:id/devolucoes/previa`) traz `valorAPrazo` (o ainda não abatido; `'0.00'` na venda do
+       caixa e na sem a prazo), a resposta da gravação traz `valorADevolver` e `valorAPrazoAbatido`, e o detalhe da
+       troca (`TrocaDetalhe.valorAPrazoAbatido`) mostra o abatido. A tela (`DevolverVenda.tsx`) mostra as duas partes,
+       e sem nada a devolver não pede a resolução. Se a prévia ficou velha (outra devolução da venda cancelada no meio)
+       e a API pede a resolução (422 em `campos.resolucao`), a tela relê a prévia e mostra a escolha.
+     - **O relatório Vendas geral › Trocas** lê o abatido pela mesma auditoria (`LinhaTrocaVendaGeral.valorAPrazoAbatido`,
+       só na `origem = 'erp'`) e a coluna Resolução (tela e Excel, `textoResolucaoTroca` do shared) diz "Abatido do a
+       prazo (nada voltou ao cliente)" na devolução que o a prazo cobriu inteira (a `resolucao` gravada `dinheiro`) e
+       "Dinheiro (R$ X abatidos do a prazo)" na que abateu uma parte; o Valor devolvido continua o da mercadoria.
+     - **A venda do caixa não muda**: o `valorAPrazo` só existe no canal `erp`.
+     Testes: `devolucao-erp.spec.ts` do shared (a venda inteira a prazo, a mista, duas devoluções, a cancelada, sem a
+     prazo, a resolução nula); `devolucao-erp.test.ts` (integração: a prévia, a devolução sem nada a devolver, a
+     repetição, a 422 sem a resolução, a segunda que abate o resto e emite o vale só do que volta, o detalhe da troca, o
+     cancelamento que desfaz, a terceira que reabate, o cancelamento da venda depois de todas canceladas, e a venda do
+     caixa sem a prazo; o Vendas geral › Trocas com o abatido); `relatorios-vendas.spec.ts` (`textoResolucaoTroca`);
+     `Vendas.test.tsx` (a prévia velha relida no 422 da resolução), `Trocas.test.tsx` e `VendasGeral.test.tsx` no ERP.
+
+288. **O lote vencido ou inativo na venda do ERP** (Fase 3, revisão de segurança do PR-28, D63; D287 (A), pergunta
+     pendente ao dono; ERP 15.4.2; PDV 10.7). A gravação do rascunho (`rascunho-erp.ts`, também rodada pelo Finalizar)
+     recusa o lote escolhido **inativo** (`produtos_lotes.ativo = false`) e o **vencido**: validade antes de hoje, sendo
+     hoje a data de calendário no fuso da loja (`now() at time zone fuso_horario`), a mesma conta do caixa
+     (`RegrasLote.Hoje` e `Vencido`); no dia da validade ainda vende. A recusa é a 422 do item ("Item N: o lote X venceu
+     em dd/mm/aaaa: escolha outro lote"). O ERP não tem a liberação do gerente do caixa, então não há como vender o
+     vencido **escolhido** por ele. A prévia do formulário (`formulario-erp.ts`) já não trazia o inativo e agora marca
+     o vencido (`LotePrevia.vencido`, pela `loteVencido` do shared); a tela não o oferece, e o lote já gravado que
+     venceu depois aparece marcado para ser trocado. **Não mudou**: o FEFO do motor de estoque (`dividirFefo` /
+     `dividirSaidaFefo`), usado quando o item fica sem lote escolhido (o "FEFO" da tela, a opção padrão), não pula o
+     lote vencido nem o inativo: baixa do que tem saldo, do que vence antes, então a venda do ERP sem lote ainda baixa o
+     vencido primeiro. É o mesmo motor da venda do caixa sem lote (em que o caixa só avisa do vencimento), e a mudança
+     é a pergunta D290 ao dono (★(A): pular o vencido e o inativo só na origem `erp`, num bloco próprio do motor de
+     estoque). Testes:
+     `estoque.spec.ts` do shared (`loteVencido`); `rascunho-venda-erp.test.ts` (o que vence hoje passa; o vencido e o
+     inativo recusados ao gravar; o que venceu depois de gravado recusado ao finalizar; a prévia com o vencido marcado e
+     sem o inativo); `telas-venda-erp.test.ts`; `FormularioVenda.test.tsx` no ERP.
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

@@ -154,4 +154,24 @@ describe('Cancelar a devolução feita no ERP (F3-B59)', () => {
     expect(post.url.pathname).toBe(`/api/vendas/vd1/devolucoes/${TROCA}/cancelar`);
     expect(post.corpo).toEqual({ motivo: 'curto demais: lançada errada' });
   }, 30_000);
+
+  it('a devolução do ERP que abateu o a prazo (decisão 287 da API): o abatido e o que voltou; o cancelamento avisa', async () => {
+    const u = userEvent.setup();
+    api(['vendas.ver', 'vendas.cancelar'], {
+      ...DO_ERP,
+      resolucao: 'dinheiro',
+      valorTotal: '10.00',
+      valorAPrazoAbatido: '10.00',
+      valeId: null,
+      valeCodigo: null,
+    });
+    renderizarComSessao(<DetalheTroca />, `/vendas/trocas/${TROCA}`, 'vendas/trocas/:id');
+    expect(await screen.findByTestId('a-prazo-abatido')).toHaveTextContent(
+      'Devolvido: R$ 10,00 · R$ 10,00 abatidos do a prazo · nada voltou ao cliente',
+    );
+    await u.click(screen.getByRole('button', { name: 'Cancelar devolução' }));
+    const modal = await screen.findByRole('dialog', { name: 'Cancelar a devolução 7' });
+    expect(modal).toHaveTextContent('Os R$ 10,00 que ela abateu voltam ao a prazo da venda.');
+    expect(modal).not.toHaveTextContent('O dinheiro devolvido ao cliente fica por sua conta acertar.');
+  }, 30_000);
 });

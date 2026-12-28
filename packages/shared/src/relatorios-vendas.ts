@@ -14,6 +14,8 @@ import { CORTES_CURVA_ABC_PADRAO, type ClasseCurvaAbc, type ClasseResumoCurvaAbc
 import { dec, decTexto, type Valor } from './decimal.js';
 import { camposPagina } from './relatorios-produtos.js';
 import { conferirPeriodo, listaDaQuery, MAXIMO_DIAS_MOVIMENTACAO } from './relatorios.js';
+import { reaisTemplate } from './templates.js';
+import { ROTULOS_RESOLUCAO_TROCA } from './vales-erp.js';
 import {
   FILTROS_TREINO,
   SITUACOES_MOVIMENTO_CAIXA,
@@ -438,8 +440,29 @@ export interface LinhaTrocaVendaGeral {
   itens: number;
   /** Σ `itens_troca.valor_total`, 2 casas. */
   valorDevolvido: string;
+  /**
+   * Na devolução da venda do ERP com parte a prazo (README da API › decisão 287), o que o valor devolvido abateu do a
+   * prazo e não voltou ao cliente (a auditoria da gravação); nulo na troca do caixa e na devolução sem o abatimento.
+   */
+  valorAPrazoAbatido: string | null;
   /** O custo da entrada no estoque (2 casas); nulo sem `vendas.ver_lucro`. */
   custo: string | null;
+}
+
+/**
+ * O texto da "Resolução" do Tipo "Trocas" (tela e arquivo iguais). A devolução do ERP que o a prazo cobriu inteira grava
+ * `dinheiro` (a coluna não aceita nulo) sem nenhum dinheiro sair: o relatório diz "Abatido do a prazo"; a que abateu
+ * uma parte diz quanto (decisão 287 da API). O valor devolvido continua o da mercadoria.
+ */
+export function textoResolucaoTroca(t: {
+  resolucao: string;
+  valorDevolvido: Valor;
+  valorAPrazoAbatido: Valor | null;
+}): string {
+  const rotulo = ROTULOS_RESOLUCAO_TROCA[t.resolucao] ?? t.resolucao;
+  if (t.valorAPrazoAbatido === null || !dec(t.valorAPrazoAbatido).gt(0)) return rotulo;
+  if (!dec(t.valorDevolvido).gt(t.valorAPrazoAbatido)) return 'Abatido do a prazo (nada voltou ao cliente)';
+  return `${rotulo} (${reaisTemplate(t.valorAPrazoAbatido)} abatidos do a prazo)`;
 }
 
 export const TEXTO_SEM_VENDA_ORIGEM = 'Sem venda de origem';

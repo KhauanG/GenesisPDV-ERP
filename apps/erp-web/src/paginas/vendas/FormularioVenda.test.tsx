@@ -117,7 +117,16 @@ function previaFalsa(corpo: CriarRascunhoVendaEntrada, parcelado = false): Previ
         variacoes: [],
         combo: [],
         complementos: [],
-        lotes: [{ id: 'lt1', variacaoId: null, lote: 'L-A', validade: '2027-01-31', saldo: '30.000' }],
+        lotes: [
+          {
+            id: 'lt1',
+            variacaoId: null,
+            lote: 'L-A',
+            validade: '2027-01-31',
+            saldo: '30.000',
+            vencido: false,
+          },
+        ],
         saldos: [{ variacaoId: null, quantidade: '45.000' }],
       },
     ],
@@ -544,6 +553,52 @@ describe('o formulário da venda do ERP (F3-B58; ERP 15.4.2)', () => {
     expect(ultima.corpo).not.toHaveProperty('descontoTotal');
     // 10% cabe no limite do usuário (10%): sem o aviso do limite.
     expect(screen.queryByTestId('aviso-limite-desconto')).not.toBeInTheDocument();
+  }, 30_000);
+
+  it('o lote vencido não é oferecido (D287 (A)); o já gravado que venceu aparece para ser trocado', async () => {
+    const lotes = [
+      { id: 'lt1', variacaoId: null, lote: 'L-A', validade: '2027-01-31', saldo: '30.000', vencido: false },
+      { id: 'lt2', variacaoId: null, lote: 'L-V', validade: '2026-12-01', saldo: '5.000', vencido: true },
+    ];
+    const comLotes = ({ url, metodo, corpo }: { url: URL; metodo: string; corpo: unknown }) => {
+      if (metodo !== 'POST' || url.pathname !== '/api/vendas/previa') return undefined;
+      const previa = previaFalsa(corpo as CriarRascunhoVendaEntrada);
+      return { corpo: { ...previa, produtos: previa.produtos.map((p) => ({ ...p, lotes })) } };
+    };
+    const opcoesDoLote = async () => {
+      const lote = await screen.findByRole('combobox', { name: 'Lote da linha 1' });
+      await waitFor(() => expect(within(lote).getAllByRole('option').length).toBeGreaterThan(1));
+      return within(lote)
+        .getAllByRole('option')
+        .map((o) => o.textContent);
+    };
+    simularApi(
+      ...rotasSessao({ permissoes: ['vendas.ver', 'vendas.editar'], lojas: LOJAS, todasLojas: false }),
+      comLotes,
+      ...rotasVendaErp(),
+    );
+    const { unmount } = renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    expect(await screen.findByRole('heading', { name: 'Venda L01-C00-000003' })).toBeInTheDocument();
+    expect(await opcoesDoLote()).toEqual(['FEFO (o que vence primeiro)', 'L-A · val. 31/01/2027 (30)']);
+    unmount();
+
+    // O rascunho gravado com o lote que venceu depois: a opção fica, marcada, para o usuário escolher outro.
+    simularApi(
+      ...rotasSessao({ permissoes: ['vendas.ver', 'vendas.editar'], lojas: LOJAS, todasLojas: false }),
+      comLotes,
+      ...rotasVendaErp({
+        ...RASCUNHO,
+        itens: [{ ...ITEM, lote: 'L-V', loteId: 'lt2', validadeLote: '2026-12-01' }],
+      }),
+    );
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    expect(await screen.findByRole('heading', { name: 'Venda L01-C00-000003' })).toBeInTheDocument();
+    expect(await opcoesDoLote()).toEqual([
+      'FEFO (o que vence primeiro)',
+      'L-A · val. 31/01/2027 (30)',
+      'L-V · val. 01/12/2026 (5) · vencido: escolha outro',
+    ]);
+    expect(screen.getByRole('combobox', { name: 'Lote da linha 1' })).toHaveValue('lt2');
   }, 30_000);
 
   it('o desconto acima do limite do usuário (limiteDescontoPct) avisa antes de gravar; com a permissão, não', async () => {
