@@ -2329,6 +2329,47 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     Testes: os do ERP não mudam (a tela lê o que a API manda: `Vendas.test.tsx` já cobre o vale desabilitado e o
     habilitado); a prévia com o vale anunciado está no `cancelamento-erp.test.ts` da API.
 
+127. **Templates de documentos nas Configurações e a impressão pelo padrão** (Fase 3, F3-B55; ERP 9.6, 9.10, 15.4.2;
+    D251; README da API › decisão 282).
+    - **Onde:** aba **Orçamentos** nova em Cadastros › Configurações (`/cadastros/configuracoes/orcamentos`), com os
+      templates de orçamento (impressão e envio; link público), e um bloco na aba **Vendas** com os de impressão da venda e
+      do recibo. É o mesmo componente (`TemplatesDocumentos`): a lista (tipo, nome, loja, "Padrão"/"Inativo"), "Novo
+      template" e, ao abrir, tipo, loja (vazio = todas), nome, descrição, assunto (só no e-mail ao cliente: o orçamento
+      não vai por e-mail enquanto vale a D116, e o assunto já gravado nele é devolvido como está na gravação), padrão,
+      ativo, o conteúdo e a lista das variáveis do tipo (clique insere; a dica mostra a descrição e os sinônimos aceitos).
+      **Tipo e loja ficam travados depois de gravados** (D251); num template novo, trocar o tipo para um de outro formato
+      (a impressão da venda em `html` × o recibo em `texto`) apaga o conteúdo, com confirmação se havia algo digitado
+      (as marcas HTML sairiam literais na térmica). Gravar, Pré-visualizar, Excluir; o erro da API vai no
+      campo (a variável desconhecida no conteúdo). A alteração sem gravar entra no aviso da aba (decisão 115). Quem só tem
+      `configuracoes.ver` vê ("Ver") e pré-visualiza, sem gravar.
+    - **Editor pelo formato do tipo:** `html` no Tiptap do Mantine (`@mantine/tiptap` 9.7.4 com `@tiptap/react`,
+      `starter-kit`, `pm` e `extension-link` 3.35.3; negrito, itálico, sublinhado, riscado, títulos, listas, citação,
+      linha, link, desfazer), carregado sob demanda (`lazy`, e o `vite.config.ts` deixa o Tiptap, o ProseMirror e o `@mantine/tiptap` fora dos grupos `mantine` e `vendor`: o editor, ~440 kB, só é baixado quando um template HTML abre, não na abertura do ERP); `texto` (recibo, vale,
+      cupom) num campo de texto simples em fonte fixa, como sai na impressora térmica. O editor não é a barreira contra
+      XSS: a API sanitiza.
+    - **Pré-visualização:** `POST /templates-documentos/pre-visualizar` com o conteúdo ainda não gravado e os dados
+      inventados da API; o resultado abre num `<iframe sandbox="">` (sem script, sem formulário, sem navegação) com o
+      documento de `documentoImpressao`, que leva uma CSP `default-src 'none'` (só estilo embutido e imagem `data:`). As
+      variáveis desconhecidas aparecem num aviso.
+    - **Impressão pelo padrão** (`util/impressao-template.ts`): `carregarTemplatePadrao(tipo, lojaId)` lê o padrão em vigor
+      (da loja, senão o de todas), `renderizarPadrao` junta os `valoresBase` da API aos do documento (`valoresDaVenda` do
+      shared na venda) e `imprimirDocumento` abre a janela de impressão com o mesmo documento (CSP e estilo: A4 no `html`,
+      72 mm em `<pre>` no `texto`). É o que o Imprimir da venda (F3-B58) e do orçamento (F3-B61) chamam.
+    - **Ajuda da aba Orçamentos:** o de "impressão e envio" é o do Imprimir/PDF do orçamento (F3-B61), e o envio ao cliente
+      é o "Copiar texto" colado no WhatsApp; o do "link público" fica guardado, sem uso, até o envio voltar (D116: sem
+      e-mail e sem link público por ora).
+    - **Ajudas da aba Vendas:** `vendas.titulo_recibo` e `vendas.usa_recibo` saem do "sem efeito ainda": o título entra no
+      recibo pela variável `{{configuracao.vendas.titulo_recibo}}` e o "Usa recibo" é o que o Imprimir da venda do ERP sem
+      documento fiscal consulta para oferecer o recibo (o botão é do F3-B58, no mesmo PR-28: a ajuda descreve o efeito no
+      merge); as duas dizem que o caixa ainda não as lê. O rodapé da página não
+      lista mais Orçamentos entre as abas que faltam.
+    Testes: `TemplatesDocumentos.test.tsx` (o recibo em texto com a variável inserida e o `PUT` com o formato do tipo e a
+    versão, tipo e loja travados, sem assunto no texto; o erro da API no campo e a pré-visualização no quadro isolado com a
+    CSP; o somente leitura com o Tiptap aberto desabilitado; o orçamento sem o campo Assunto e com o assunto gravado
+    devolvido no `PUT`; a troca de tipo entre formatos com a confirmação, o "Manter o tipo" e o conteúdo apagado; o
+    `documentoImpressao` escapando o texto) e `Configuracoes.test.tsx` (as abas Orçamentos e Vendas pedem os tipos certos;
+    a edição de um template sem gravar pergunta ao trocar de aba, e "Continuar editando" mantém a edição).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

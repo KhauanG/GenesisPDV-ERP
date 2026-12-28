@@ -315,6 +315,7 @@ export const ROTULOS_ENTIDADE_AUDITORIA: Readonly<Record<string, string>> = {
   sessoes_caixa: 'Sessões de caixa',
   sessoes_usuario: 'Sessões do ERP',
   tarefas: 'Tarefas',
+  templates_documentos: 'Templates de documentos',
   tela_pdv: 'Tela do PDV',
   terminal: 'Terminal (caixa)',
   terminais: 'Terminais',

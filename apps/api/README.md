@@ -10488,6 +10488,71 @@ pela recomendação, aval do dono de 24/12/2026).
      acréscimo e frete, passa no `conferirSomasVenda`, inclusive a soma do combo). Fora: o desconto do item no combo, o
      gelado e o casco (só do caixa), e quem usa o cálculo (o rascunho, a finalização e as telas: F3-B56, F3-B57).
 
+282. **Templates de documentos: catálogo de variáveis, sanitização e CRUD** (Fase 3, F3-B55; ERP 9.6, 9.10; MD 3.1.3;
+     D251; README do ERP › decisão 127). Sem migração (o índice de um padrão por tipo e loja é do F3-B2), sem evento novo,
+     sem mudança no que desce aos caixas além do que a tabela já levava (`TEMPLATES_PDV`).
+     - **Catálogo único no shared** (`packages/shared/src/templates.ts`): `TIPOS_TEMPLATE` mudou do schema para lá (o
+       schema reexporta) e cada tipo editável tem a lista das variáveis com descrição e exemplo
+       (`CATALOGO_VARIAVEIS_TEMPLATE`). Os nomes do seed (`{{orcamento.codigo}}`, `{{orcamento.itens}}`,
+       `{{venda.itens}}`, `{{venda.total}}`…) e os da ERP 9.6 (`{{orcamento.numero}}`, `{{itens}}`, `{{totais.total}}`,
+       `{{venda.numero}}`, `{{venda.data}}`) são **sinônimos** do mesmo valor (`nomeCanonicoVariavel`). O
+       `renderizarTemplate(tipo, conteudo, dados)` troca cada marcação pelo valor **escapado** no `html` (a tabela dos
+       itens, `<table class="itens">`, montada pelo shared) e limpo de caracteres de controle no `texto` (impressora
+       térmica: nada de ESC/POS injetado por um nome de cliente); variável sem valor sai vazia. O `valoresDaVenda` monta os
+       valores da venda (número, data no fuso da loja, cliente com o CPF/CNPJ da nota formatado, itens, totais,
+       pagamentos) para o Imprimir do F3-B58. O catálogo da venda só oferece o que o papel preenche: o cliente da venda é
+       o nome e o documento da nota (sem `cliente.telefone` e `cliente.email`, que o orçamento e o e-mail mantêm), e as
+       chaves que o `GET /padrao` traz prontas estão em `VARIAVEIS_BASE_TEMPLATE` (o tipo do `valoresBase` da API vem
+       dela).
+     - **Formato pelo tipo** (D251): `recibo_venda`, `vale_compra` e `cupom_*` são `texto`; os demais editáveis, `html`
+       (`formatoDoTipo`). O formato divergente é recusado com 422 em `campos.formato`.
+     - **Tipos editáveis** (escolha técnica, complemento da D251): só os que têm catálogo (`TIPOS_TEMPLATE_EDITAVEIS`: cupom,
+       recibo e impressão da venda, vale, os dois de orçamento, e-mail ao cliente e os recibos do financeiro). Os de OS,
+       remessa de boleto e WhatsApp ficam com a fase deles: a gravação dá 422.
+     - **Sanitização no servidor** (`configuracoes/templates-html.ts`, `sanitize-html` 2.19.0, lista do que fica):
+       parágrafos, títulos h1–h4, negrito/itálico/sublinhado/riscado, listas, citação, linha, código, `span`, tabela
+       (com `colspan`/`rowspan` numéricos de 1 a 99) e link. Sai todo o resto, com o conteúdo de `script`/`style`,
+       todo atributo de evento (`onerror`, `onclick`…), `style`, `class`, `iframe`, `form`, `svg`, comentário
+       condicional. O `href` só fica com `https://`, `http://` ou `mailto:` e **sem variável** (o valor de uma variável não
+       vira destino de link: o `javascript:` não entra por um cadastro); `target="_blank"` leva `rel="noopener noreferrer
+       nofollow"`. O texto dos `texto` perde os caracteres de controle (fica a quebra de linha). O ERP ainda mostra o
+       resultado num quadro sem script (README do ERP › decisão 127): a sanitização é a barreira, o quadro a segunda.
+     - **Rotas** (`/templates-documentos`, `TemplatesController`): `GET` (lista com `?tipos=`, `configuracoes.ver`, só as
+       lojas que o usuário vê), `GET /:id`, `POST`, `PUT /:id` (com `versao`: 409 se mudou), `DELETE /:id` (exclusão
+       lógica, 204), com `configuracoes.editar` nas gravações; `POST /pre-visualizar` (`configuracoes.ver`: sanitiza e
+       renderiza com os dados inventados de `DADOS_EXEMPLO_TEMPLATE`, devolvendo também as desconhecidas) e `GET /padrao?
+       tipo=&lojaId=` (o padrão ativo da loja, senão o de todas, com os `valoresBase` da empresa, da loja e das
+       configurações `vendas.titulo_recibo`, `vendas.vale_rodape` e `vendas.vale_frase_bloqueio` em vigor na loja, e o
+       fuso), aberta a quem imprime: `vendas.ver` nos da venda, `orcamentos.ver` nos do orçamento, `configuracoes.ver` nos
+       demais (ou `configuracoes.ver` em qualquer um), sempre com a loja permitida ao usuário.
+     - **Regras da gravação:** variável desconhecida no conteúdo ou no assunto → 422 com a lista (`{{cliente.apelido}}`);
+       conteúdo vazio depois da limpeza → 422; **tipo e loja não mudam** depois de gravados (422 em `campos.tipo` /
+       `campos.lojaId`, antes do `tg_templates_documentos_filtro_imutavel`, que fica de rede); marcar padrão desmarca o
+       padrão anterior do mesmo tipo e loja na mesma transação (um padrão por tipo e loja, o índice do F3-B2 de rede), e o
+       que perdeu a marca ganha a sua linha de auditoria (`editar`, "padrão retirado", antes × depois), como o tipo de
+       estoque padrão: a troca fica no histórico dos dois templates;
+       padrão tem de estar ativo; o **padrão de todas as lojas** não se desmarca, não se desativa nem se exclui (422:
+       marque outro como padrão), para a impressão nunca ficar sem template (escolha técnica, complemento da D251). Toda
+       gravação com `travaVersao` (a tabela desce aos caixas) e auditoria (`templates_documentos`, criar/editar/excluir,
+       inclusive a do padrão retirado).
+     - **Seed:** `TEMPLATES_PADRAO` ganha o `impressao_venda` (HTML: loja, número e data da venda, cliente, itens, totais,
+       pagamentos, "Documento sem valor fiscal."). O `aplicarSeedEmpresa` já insere o padrão de todas as lojas só quando o
+       tipo não tem um, e a pós-migração o roda nas empresas existentes: o `impressao_venda` aparece nelas no deploy e não
+       é recriado nem sobrescrito depois de editado ou trocado.
+     Testes: `templates.spec.ts` do shared (formato, catálogo, sinônimos com o mesmo resultado, escape, controle no
+     texto, `valoresDaVenda` com o documento formatado, e toda variável do catálogo da venda com valor vindo de
+     `VARIAVEIS_BASE_TEMPLATE` + `valoresDaVenda`), `configuracoes/templates.spec.ts` (todo `TEMPLATES_PADRAO` renderizado sem variável
+     desconhecida nem vazia; o seed passa intacto pela sanitização; XSS: `<script>`, `onerror`, `javascript:`, `data:`,
+     link com variável, `iframe`/`form`/`svg`) e `templates-documentos.test.ts` (integração: o `impressao_venda` numa
+     empresa nova e numa existente pela pós-migração, sem recriar; sanitização gravada; desconhecida; formato divergente;
+     tipo sem uso; loja e tipo imutáveis; 409; um padrão por tipo e loja, pelo `POST` e pelo `PUT` de um já gravado, com a
+     auditoria do padrão retirado; o padrão inativo recusado; as regras do padrão global; auditoria; 403 e loja não
+     permitida; a permissão do `GET /padrao` por tipo (o vendedor lê os da venda e do orçamento e não os do financeiro nem
+     o do e-mail; só `configuracoes.ver` basta); o padrão em vigor da loja × o de todas, e `template: null` sem padrão
+     ativo; a pré-visualização). Fora: os botões Imprimir da venda
+     (F3-B58) e do orçamento (F3-B61), que usam o `GET /padrao`; o caixa lendo `impressao_venda` (não desce: não está em
+     `TEMPLATES_PDV`).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

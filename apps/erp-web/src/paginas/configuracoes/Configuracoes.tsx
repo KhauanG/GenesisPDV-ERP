@@ -35,13 +35,15 @@ import { AvisoSaida, useAvisarPendente } from '../../componentes/AvisoSaida';
 import { SeletorLoja } from '../../componentes/seletores';
 import { CamposConfiguracoes } from './CamposConfiguracoes';
 import { ABA_GERAL, ABA_PARAMETROS, ABA_PDV, ABA_VENDAS, ROTULOS_ACOES_ATALHO } from './rotulos';
+import { TemplatesDocumentos } from './TemplatesDocumentos';
 
 const ROTA = '/cadastros/configuracoes';
-const ABAS = ['geral', 'parametros', 'pdv', 'vendas'] as const;
+const ABAS = ['geral', 'parametros', 'pdv', 'vendas', 'orcamentos'] as const;
 
 /**
- * Cadastros › Configurações (ERP 9): abas Geral, Parâmetros (PDV), PDV com a tabela de atalhos e Vendas com o "Nº da
- * próxima venda" por loja (F3-B12).
+ * Cadastros › Configurações (ERP 9): abas Geral, Parâmetros (PDV), PDV com a tabela de atalhos, Vendas com o "Nº da
+ * próxima venda" por loja (F3-B12) e os templates da impressão da venda e do recibo, e Orçamentos com os templates do
+ * orçamento (F3-B55).
  */
 export function Configuracoes() {
   useDocumentTitle('Configurações · GenesisPDV');
@@ -52,6 +54,8 @@ export function Configuracoes() {
   // Cada bloco tem o próprio Gravar e guarda a própria edição; trocar de aba o desmonta, então também pergunta.
   const [campos, setCampos] = useState(false);
   const [outro, setOutro] = useState(false);
+  // Os templates têm estado próprio: dividem a aba Vendas com o "Nº da próxima venda" e um não limpa o aviso do outro.
+  const [templates, setTemplates] = useState(false);
   const ativa = (ABAS as readonly string[]).includes(aba ?? '') ? aba! : 'geral';
   return (
     <Stack gap="md">
@@ -73,6 +77,7 @@ export function Configuracoes() {
           <Tabs.Tab value="parametros">Parâmetros</Tabs.Tab>
           <Tabs.Tab value="pdv">PDV</Tabs.Tab>
           <Tabs.Tab value="vendas">Vendas</Tabs.Tab>
+          <Tabs.Tab value="orcamentos">Orçamentos</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="geral">
           <CamposConfiguracoes itens={ABA_GERAL} somenteLeitura={somenteLeitura} aoPendente={setCampos} />
@@ -94,15 +99,38 @@ export function Configuracoes() {
           <Stack gap="lg">
             <CamposConfiguracoes itens={ABA_VENDAS} somenteLeitura={somenteLeitura} aoPendente={setCampos} />
             <ProximaVendaErp somenteLeitura={somenteLeitura} aoPendente={setOutro} />
+            <TemplatesDocumentos
+              tipos={['impressao_venda', 'recibo_venda']}
+              titulo="Templates de impressão da venda e do recibo"
+              ajuda={
+                'O Imprimir da venda do ERP usa o template padrão de "Impressão da venda" da loja (ou o de todas as ' +
+                'lojas); o recibo não fiscal, o de "Recibo de venda". Os caixas ainda não leem estes templates.'
+              }
+              somenteLeitura={somenteLeitura}
+              aoPendente={setTemplates}
+            />
           </Stack>
+        </Tabs.Panel>
+        <Tabs.Panel value="orcamentos">
+          <TemplatesDocumentos
+            tipos={['orcamento_logado', 'orcamento_nao_logado']}
+            titulo="Templates de orçamento"
+            ajuda={
+              'O de "impressão e envio" é o do Imprimir/PDF do orçamento; para mandar ao cliente, use o "Copiar texto" ' +
+              'e cole no WhatsApp. Por ora o orçamento não vai por e-mail nem por link (decisão D116): o do "link ' +
+              'público" fica guardado, sem uso, até o envio voltar. Vale o padrão da loja, senão o de todas as lojas.'
+            }
+            somenteLeitura={somenteLeitura}
+            aoPendente={setTemplates}
+          />
         </Tabs.Panel>
       </Tabs>
       <Text size="xs" c="dimmed">
-        As abas Ordem de Serviço, Fiscal, Tributação, Orçamentos, Financeiro e CFOP&apos;s entram com as fases
-        que usam essas configurações. Valores por loja: Lojas › Parâmetros.
+        As abas Ordem de Serviço, Fiscal, Tributação, Financeiro e CFOP&apos;s entram com as fases que usam
+        essas configurações. Valores por loja: Lojas › Parâmetros.
       </Text>
       <AvisoSaida
-        ativo={campos || outro}
+        ativo={campos || outro || templates}
         texto="Há configurações não gravadas nesta aba. Se sair agora, elas serão perdidas."
       />
     </Stack>

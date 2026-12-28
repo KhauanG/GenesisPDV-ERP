@@ -1975,7 +1975,7 @@ Editor de templates de orçamento (`templates_documentos`, modelo 3.1.3, com `ti
 | Template | seleção: existentes + **Novo Template** | |
 | Tipo (o "uso" do Nuvem3) | enum `orcamento_logado` (impressão/envio pelo usuário do ERP ou PDV) / `orcamento_nao_logado` (página pública do orçamento aberta pelo cliente pelo link) | coluna `tipo` |
 | Descrição | texto(255) | coluna `descricao`; `nome` = nome curto do template |
-| Assunto | texto(150) | assunto do e-mail ao enviar o orçamento; aceita variáveis |
+| Assunto | texto(150) | assunto do e-mail ao enviar o orçamento; aceita variáveis. **Sem uso por ora (D116: sem e-mail e sem link público)**: a tela não mostra o campo no orçamento, e o assunto já gravado fica guardado para quando o envio voltar |
 | Conteúdo | editor de texto rico (Tiptap/Mantine RichTextEditor, no lugar do CKEditor do Nuvem3), `formato = 'html'` | variáveis do catálogo único do shared (F3-B55): `{{empresa.*}}`, `{{loja.*}}`, `{{cliente.*}}`, `{{orcamento.codigo}}` (ou `{{orcamento.numero}}`), `{{orcamento.validade}}`, `{{orcamento.itens}}` (ou `{{itens}}`), `{{orcamento.total}}`, `{{totais.*}}`, `{{condicoes_pagamento}}`; os nomes dos templates já gravados e os desta tabela são sinônimos; variável desconhecida é recusada ao gravar |
 | Loja | →`lojas` ou vazio (todas) | coluna `loja_id` |
 | Padrão | booleano | um padrão por (tipo, loja) — `uq_templates_documentos_padrao`; é o template usado (não há chave de configuração) |
@@ -1984,6 +1984,18 @@ O formato é definido pelo tipo (D251): `recibo_venda`, `vale_compra` e `cupom_*
 de texto simples); os demais, `html`. A loja não muda depois de gravada.
 
 Botões: **Gravar**, **Pré-visualizar** (com um orçamento de exemplo), **Excluir template**.
+
+**Implementado no F3-B55** (README da API › decisão 282, do ERP › decisão 127): rotas `/templates-documentos` (lista,
+detalhe, gravação com `versao`, exclusão lógica, `pre-visualizar` e `padrao`, o padrão em vigor da loja, senão o de todas,
+que o Imprimir da venda e do orçamento leem); o HTML é sanitizado na API (sem script, atributo de evento, `style` nem link
+que não seja `https`/`http`/`mailto`) e a pré-visualização abre num quadro isolado, sem script. O **tipo** também não muda
+depois de gravado; marcar um padrão desmarca o anterior do mesmo tipo e loja; o padrão de todas as lojas não se desmarca,
+desativa nem exclui (marque outro), e o que perdeu a marca ganha a sua linha na auditoria. Os tipos sem catálogo ainda (OS,
+remessa de boleto, WhatsApp) ficam para a fase deles.
+
+**Uso de cada template enquanto vale a D116** (F3-Q46 = A): o `orcamento_logado` é o do **Imprimir/PDF** do orçamento
+(F3-B61), e o envio ao cliente é o **"Copiar texto"**, colado no WhatsApp à mão; o `orcamento_nao_logado` (link público) fica
+guardado, sem uso, até o envio por e-mail e pelo link voltar (o F3-B64 não entra). A ajuda da aba diz isso.
 
 ### 9.7 Aba 7 – Financeiro [P4]
 
@@ -2155,7 +2167,10 @@ botão **Restaurar padrão**.
 
 Na tela (Fase 3, F3-B12): Usa Remessa, Bloqueia PF fora do estado e Valida volumes NFe aparecem desabilitadas, com o selo
 "Fase 6" (NF-e); as que nem o caixa nem a nuvem leem levam "sem efeito ainda"; as da venda do ERP passam a valer no PR-28
-(F3-B56 a B58), e os dois templates são escolhidos aqui (F3-B55).
+(F3-B56 a B58), e os dois templates são escolhidos aqui (F3-B55: o bloco "Templates de impressão da venda e do recibo",
+com o mesmo editor da aba Orçamentos; o recibo em texto simples). Título do recibo e Usa Recibo saem do "sem efeito ainda"
+no F3-B55 (o título entra no recibo pela variável `{{configuracao.vendas.titulo_recibo}}`), com o aviso de que o caixa
+ainda não os lê.
 
 ---
 

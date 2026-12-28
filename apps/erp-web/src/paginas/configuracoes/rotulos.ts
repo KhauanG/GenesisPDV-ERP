@@ -405,8 +405,15 @@ export const ABA_VENDAS: RotuloConfiguracao[] = [
     semEfeito: VENDA_ERP,
   }),
   r('vendas.usa_remessa', 'Usa remessa', 'bool', 'Vendas', { fase: 'Fase 6' }),
-  r('vendas.usa_recibo', 'Usa recibo', 'bool', 'Vendas', { semEfeito: SEM_LEITOR_PDV }),
-  r('vendas.titulo_recibo', 'Título do recibo', 'texto', 'Vendas', { semEfeito: SEM_LEITOR_PDV }),
+  // F3-B55: saem do "sem efeito ainda": o ERP as lê (o caixa ainda não).
+  r('vendas.usa_recibo', 'Usa recibo', 'bool', 'Vendas', {
+    ajuda:
+      'No ERP, a venda sem documento fiscal oferece o recibo não fiscal (template "Recibo de venda") no Imprimir. O caixa ainda não lê esta configuração',
+  }),
+  r('vendas.titulo_recibo', 'Título do recibo', 'texto', 'Vendas', {
+    ajuda:
+      'Entra no recibo pela variável {{configuracao.vendas.titulo_recibo}} (o template padrão já a usa). O caixa ainda não lê esta configuração',
+  }),
   r('vendas.quatro_casas_decimais', '4 casas decimais no preço unitário', 'bool', 'Vendas', {
     semEfeito: SEM_LEITOR_PDV,
   }),

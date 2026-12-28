@@ -2624,6 +2624,16 @@ mesmos números, porque ainda não há baixa interna. O PR não tem migração, 
   do tipo e troca de loja recusados; um padrão por tipo e loja; 403 e loja não permitida.
 - **Pronto:** imprimir venda e orçamento usa o template padrão, com os templates que as empresas já têm.
 - **Depende de:** F3-B2, F3-B12.
+- **[Feito (F3-B55)]** README da API › decisão 282 e do ERP › decisão 127; ERP 9.6, 9.10; sem migração, sem evento, sem
+  mudança no que desce aos caixas, sem a `<Version>` subir. Pacotes novos: `sanitize-html` na API; `@mantine/tiptap` e o
+  Tiptap 3 no ERP (carregado sob demanda). O `templates.ts` do shared (catálogo, sinônimos, `renderizarTemplate` com
+  escape, `formatoDoTipo`, `valoresDaVenda`, contratos), o `impressao_venda` no seed (criado nas empresas existentes pela
+  pós-migração), as rotas `/templates-documentos` (CRUD, `pre-visualizar` e `padrao`, o padrão em vigor que o Imprimir do
+  F3-B58 e do F3-B61 lê) e, no ERP, a aba Orçamentos, o bloco dos templates da venda e do recibo na aba Vendas, a
+  pré-visualização num quadro isolado e o `util/impressao-template.ts`. Escolhas técnicas registradas na decisão 282
+  (complementos da D251, sem pergunta nova ao dono): só os tipos com catálogo são editáveis (OS, remessa de boleto e
+  WhatsApp ficam com a fase deles); o tipo também não muda depois de gravado; o padrão de todas as lojas não se desmarca,
+  desativa nem exclui (marca-se outro). Os botões Imprimir são do F3-B58 e do F3-B61. Sem D nova.
 
 #### F3-B56 – Rascunho da venda ERP
 - **Tamanho:** M/G · **Rigor:** completo (grava documento, migração)

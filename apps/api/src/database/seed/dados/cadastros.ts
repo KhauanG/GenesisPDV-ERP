@@ -257,6 +257,19 @@ export const TEMPLATES_PADRAO = [
       '{{configuracao.vendas.titulo_recibo}}\nVenda {{venda.numero_exibicao}} – {{venda.finalizada_em}}\n{{venda.itens}}\nTotal: {{venda.total}}',
   },
   {
+    // F3-B55: o Imprimir da venda (ERP 15.4.2). Faltava no seed; a pós-migração o cria também nas empresas existentes
+    // (o seed é idempotente: não recria se a empresa já tem um padrão do tipo para todas as lojas).
+    tipo: 'impressao_venda',
+    nome: 'Impressão da venda',
+    formato: 'html',
+    conteudo:
+      '<h2>{{loja.nome_fantasia}}</h2><p>{{loja.endereco}} – CNPJ {{loja.cnpj}}</p>' +
+      '<h1>Venda {{venda.numero_exibicao}}</h1><p>Data: {{venda.finalizada_em}}</p><p>Cliente: {{cliente.nome}}</p>' +
+      '{{venda.itens}}<p>Subtotal: {{totais.subtotal}} – Desconto: {{totais.desconto}} – Frete: {{totais.frete}}</p>' +
+      '<p><strong>Total: {{venda.total}}</strong></p><p>Pagamento: {{venda.pagamentos}}</p>' +
+      '<p>Documento sem valor fiscal.</p>',
+  },
+  {
     tipo: 'orcamento_logado',
     nome: 'Orçamento padrão',
     formato: 'html',

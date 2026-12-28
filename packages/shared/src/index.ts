@@ -37,6 +37,7 @@ export * from './sync/consultas-online.js';
 export * from './sync/contratos.js';
 export * from './sync/eventos.js';
 export * from './tarefas.js';
+export * from './templates.js';
 export * from './terminais.js';
 export * from './transferencias.js';
 export * from './vales.js';
