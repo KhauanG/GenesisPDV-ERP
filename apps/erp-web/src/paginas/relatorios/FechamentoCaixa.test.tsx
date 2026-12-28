@@ -238,6 +238,10 @@ describe('<FechamentoCaixa> (ERP 16.7; REL-B4)', () => {
     expect(notaFechamentoCaixa({ sessoesSemFechamento: 0, verEsperado: true })).not.toContain(
       'sessão aberta',
     );
+    // F3-B57: a venda do ERP fica fora (sem sessão).
+    expect(notaFechamentoCaixa({ sessoesSemFechamento: 0, verEsperado: false })).toContain(
+      'A venda feita no ERP fica fora (não tem sessão de caixa)',
+    );
   });
 
   it('os filtros vão na URL e na consulta: período, loja de contexto, ordenação e a página', async () => {

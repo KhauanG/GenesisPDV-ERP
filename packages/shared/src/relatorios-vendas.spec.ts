@@ -30,6 +30,7 @@ import {
   percentual,
   periodosEvolucao,
   regrasFiltrosVendas,
+  rotuloCaixaVenda,
   RELATORIO_EVOLUCAO_VENDAS,
   RELATORIO_PRODUTOS_CLIENTES,
   RELATORIO_VENDAS_FORMA_PAGAMENTO,
@@ -789,5 +790,13 @@ describe('Produtos x Clientes (REL-B8)', () => {
         tamanho: '20',
       }),
     ).toMatchObject({ lojaIds: [id(1)], numeroCaixa: 2, pagina: 3, tamanho: 20 });
+  });
+});
+
+describe('rotuloCaixaVenda (F3-B57)', () => {
+  it('o caixa 0 é o da venda feita no ERP; os demais, o número', () => {
+    expect(rotuloCaixaVenda(0)).toBe('ERP');
+    expect(rotuloCaixaVenda(2)).toBe('2');
+    expect(rotuloCaixaVenda(10)).toBe('10');
   });
 });

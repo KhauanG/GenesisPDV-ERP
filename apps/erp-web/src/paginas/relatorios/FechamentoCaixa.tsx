@@ -41,6 +41,9 @@ interface ExtraFechamentoCaixa {
 export function notaFechamentoCaixa(extra: ExtraFechamentoCaixa): string {
   const partes = [
     'Os fechamentos e as trocas de turno que o caixa enviou, pelo dia operacional da sessão.',
+    // F3-B57: a venda do ERP (caixa 0) não abre sessão.
+    'A venda feita no ERP fica fora (não tem sessão de caixa): a soma dos fechamentos pode ser menor que o Vendas ' +
+      'geral do mesmo período.',
     extra.verEsperado
       ? 'A Diferença é o valor digitado menos o calculado, mostrada sem o sinal: em vermelho é falta, em azul é ' +
         'sobra. A linha de totais soma as diferenças sem o sinal; o saldo líquido (no quadro de cima) soma com o ' +

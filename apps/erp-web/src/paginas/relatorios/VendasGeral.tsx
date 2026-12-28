@@ -5,6 +5,7 @@ import {
   ROTULOS_RESOLUCAO_TROCA,
   textoVendaOrigemTroca,
   ROTULOS_TIPO_VENDAS_GERAL,
+  rotuloCaixaVenda,
   TIPOS_VENDAS_GERAL,
   type AgrupamentoVendasGeral,
   type LinhaGrupoVendaGeral,
@@ -382,7 +383,12 @@ export function VendasGeral() {
     const lucro = <T,>(colunas: ColunaRelatorio<T>[]) => colunasLucro<T>(pode, colunas);
     const colunasVenda: ColunaRelatorio<LinhaVendaGeral>[] = [
       { campo: 'loja', rotulo: 'Loja', formato: (l) => `${l.lojaCodigo} - ${l.lojaNome}` },
-      { campo: 'caixa', rotulo: 'Caixa', alinhamento: 'right', formato: (l) => String(l.numeroCaixa) },
+      {
+        campo: 'caixa',
+        rotulo: 'Caixa',
+        alinhamento: 'right',
+        formato: (l) => rotuloCaixaVenda(l.numeroCaixa),
+      },
       {
         campo: 'numero',
         rotulo: 'Venda',
@@ -430,7 +436,12 @@ export function VendasGeral() {
     // O Tipo "Trocas" (F3-B50A): as mesmas colunas do Excel, na mesma ordem.
     const colunasTroca: ColunaRelatorio<LinhaTrocaVendaGeral>[] = [
       { campo: 'loja', rotulo: 'Loja', formato: (t) => `${t.lojaCodigo} - ${t.lojaNome}` },
-      { campo: 'caixa', rotulo: 'Caixa', alinhamento: 'right', formato: (t) => String(t.numeroCaixa) },
+      {
+        campo: 'caixa',
+        rotulo: 'Caixa',
+        alinhamento: 'right',
+        formato: (t) => rotuloCaixaVenda(t.numeroCaixa),
+      },
       { campo: 'troca', rotulo: 'Troca', alinhamento: 'right', formato: (t) => String(t.codigo) },
       { campo: 'origem', rotulo: 'Origem', formato: (t) => (t.origem === 'erp' ? 'ERP' : 'Caixa') },
       { campo: 'cliente', rotulo: 'Cliente', formato: (t) => t.clienteNome },

@@ -2,7 +2,8 @@
  * Núcleo do estorno de estoque da venda (SYNC 10.4; MD 7.3; F3-B10, README da API › decisão 228). Separado do handler
  * `venda.cancelada` (`sync/handlers/cancelamento.ts`, forma A) para o cancelamento pelo ERP (F3-B11) e o cancelamento
  * de venda com troca (F3-B44) usarem a mesma regra, sem a cópia divergir:
- * - os movimentos da venda que o cancelamento estorna (`movimentosParaEstornar`): as saídas (`VENDA_PDV`, o casco
+ * - os movimentos da venda que o cancelamento estorna (`movimentosParaEstornar`): as saídas (`VENDA_PDV`, a da venda do
+ *   ERP `VENDA_ERP` do F3-B57, o casco
  *   cobrado `VASILHAME_VENDIDO`, `BAIXA_INSUMO`, o casco emprestado `VASILHAME_EMPRESTADO`, a baixa interna
  *   `BAIXA_INTERNA` do F3-B51) e, com
  *   `pdv.cancelamento_devolve_vazios` da loja (`lerDevolveVazios`; ligada por padrão, D29), a entrada dos vazios trazidos
@@ -39,6 +40,9 @@ import type { DbEmpresa } from '../tenancy/tenancy.js';
  */
 export const ESTORNO_DO_MOVIMENTO: Readonly<Record<string, string>> = {
   VENDA_PDV: 'CANC_VENDA_PDV',
+  // F3-B57: a saída da venda do ERP (caixa 0), do item e do complemento com baixa própria. Sem esta linha a venda do ERP
+  // cancelaria sem devolver a mercadoria (o insumo da ficha sai como `BAIXA_INSUMO` e já volta pela linha dele).
+  VENDA_ERP: 'CANC_VENDA_ERP',
   VASILHAME_VENDIDO: 'CANC_VENDA_PDV',
   BAIXA_INSUMO: 'ESTORNO_BAIXA_INSUMO',
   VASILHAME_DEVOLVIDO: 'ESTORNO_VASILHAME_DEVOLVIDO',
@@ -128,11 +132,12 @@ export async function quantidadesDevolvidas(
   const { rows } = await tx.execute<{ id: string; quantidade: string; devolvida: string }>(sql`
     select i.id, i.quantidade::text as quantidade, i.quantidade_devolvida::text as devolvida
       from itens_venda i
-     where i.venda_id = ${vendaId} and i.quantidade_devolvida > 0
+     where i.venda_id = ${vendaId} and i.quantidade_devolvida > 0 and i.excluido_em is null
     union all
     select c.id, i.quantidade::text, i.quantidade_devolvida::text
       from itens_venda_complementos c join itens_venda i on i.id = c.item_venda_id
-     where i.venda_id = ${vendaId} and i.quantidade_devolvida > 0`);
+     where i.venda_id = ${vendaId} and i.quantidade_devolvida > 0 and i.excluido_em is null
+       and c.excluido_em is null`);
   return new Map(rows.map((r) => [r.id.toLowerCase(), { quantidade: r.quantidade, devolvida: r.devolvida }]));
 }
 

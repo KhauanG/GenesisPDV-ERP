@@ -65,6 +65,13 @@ export const camposLojasRelatorio = {
   numeroCaixa: z.preprocess(vazioIndefinido, z.coerce.number().int().min(0).max(999).optional()),
 };
 
+/**
+ * O caixa como a tela dos relatórios de venda o mostra (F3-B57): o 0 é o da venda feita no ERP, `"ERP"`; os demais, o
+ * número (`"2"`). No arquivo, só o 0 vira texto: o caixa do PDV continua número na planilha (ordenar e filtrar).
+ */
+export const rotuloCaixaVenda = (numeroCaixa: number): string =>
+  numeroCaixa === 0 ? 'ERP' : String(numeroCaixa);
+
 /** A página comum dos relatórios de venda (`pagina` e `tamanho` de `TAMANHOS_PAGINA`, padrão 50). */
 export const camposPaginaRelatorio = camposPagina;
 

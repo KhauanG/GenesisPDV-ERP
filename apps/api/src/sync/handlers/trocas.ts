@@ -112,7 +112,8 @@ type ItemTroca = PayloadTrocaRegistrada['itens_troca'][number];
  * cancelamento seguinte estornava só o vendido menos o devolvido: a mercadoria que voltou nunca entrava no saldo. O caixa
  * não oferece a troca de uma baixa interna (F3-B52); se o evento chegar, a nuvem aplica (P6) e o estoque fecha.
  */
-const MOVIMENTOS_DEVOLVIDOS = ['VENDA_PDV'] as const;
+// F3-B57: a venda do ERP (caixa 0), que o caixa acha pelo código (`L01-C00-…`, a busca da troca), sai como `VENDA_ERP`.
+const MOVIMENTOS_DEVOLVIDOS = ['VENDA_PDV', 'VENDA_ERP'] as const;
 const MOVIMENTO_BAIXA_INTERNA = 'BAIXA_INTERNA';
 
 /** Um item da venda de origem, como a troca o lê (MD 3.11.3). */
@@ -296,7 +297,7 @@ async function lerOrigem(tx: DbEmpresa, vendaId: string, p: PayloadTrocaRegistra
   }>(sql`
     select id, venda_id, produto_id, variacao_id, quantidade::text, valor_liquido::text, cancelado,
            vasilhame_item_origem_id is not null as casco
-      from itens_venda where id = any(${`{${citados.join(',')}}`}::uuid[])`);
+      from itens_venda where id = any(${`{${citados.join(',')}}`}::uuid[]) and excluido_em is null`);
   for (const i of itens) {
     itensOrigem.set(i.id, {
       id: i.id,

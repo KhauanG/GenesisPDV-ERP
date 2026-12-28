@@ -10655,6 +10655,113 @@ pela recomendação, aval do dono de 24/12/2026).
      obrigatório, a pessoa das formas que a pedem, as parcelas geradas sozinhas), o cancelamento da venda do ERP e as
      telas.
 
+284. **Finalizar a venda do ERP** (Fase 3, F3-B57; ERP 15.4.2, 15.4.3; MD 3.7, 3.11.2; D109, D244, D246; F3-Q39 (A),
+     F3-Q41 (A)). Sem migração, sem evento novo, sem mudança no protocolo com os caixas (`versoes_schema` igual; o PDV
+     continua 0.15.0; desce o que já descia: o estoque, os alertas e o cliente da venda no fluxo `pessoas`) e sem
+     permissão nova.
+     - **A extração** (`vendas/movimentos-venda.ts`): a montagem dos movimentos da venda (`montarMovimentos`), a baixa do
+       complemento (`baixaDoComplemento`), o custo (`custoDosItens`, `custoDosComplementos`) e a comissão prevista
+       (`comissoesDosItens`) saíram do `sync/handlers/vendas.ts` com a **origem explícita**
+       (`OrigemMovimentosVenda`: estoque, loja, usuário, terminal e evento — nulos no ERP —, `VENDA_PDV` ou `VENDA_ERP`,
+       a data do movimento, a pessoa e a baixa interna). O handler do caixa monta a origem dele e continua igual
+       (`vendas.spec.ts`, `venda-eventos.test.ts` e a matriz de compatibilidade).
+     - **`POST /vendas/:id/finalizar`** (`vendas/finalizar-erp.ts`; `vendas.ver` e, como o `PUT`, `vendas.editar` ou
+       `vendas.criar` no rascunho do próprio usuário), numa transação com a trava 7300001 (`travaVersao`: o estoque e os
+       alertas descem aos caixas) e a venda travada `for update`. O corpo é o do `PUT` (`finalizarVendaSchema =
+       alterarRascunhoVendaSchema`): grava o rascunho recalculado pelo cadastro (F3-B54) e finaliza na mesma transação,
+       sem confiar numa gravação anterior nem em conta da tela; 409 `CONFLITO_VERSAO` se a versão mudou. Responde o
+       detalhe com `jaFinalizada` e `avisos` (`RespostaFinalizarVenda`).
+     - **O segundo clique** (ou a repetição do pedido): a venda do ERP já finalizada volta como está (`jaFinalizada:
+       true`), sem lançar nada e sem olhar o corpo. Dois Finalizar ao mesmo tempo ficam em fila pela trava da linha (e
+       pela 7300001): o segundo encontra a venda finalizada. A venda cancelada dá 422; a do caixa (outro canal), 422
+       ("a do caixa chega finalizada").
+     - **As recusas** (422 `REGRA_NEGOCIO` com `detalhes.codigo`, `RECUSAS_FINALIZAR_VENDA` do shared), antes de
+       qualquer lançamento: `sem_itens`; `pagamentos_diferentes_do_total` (o ERP não dá troco); `vendedor_obrigatorio`
+       (`pdv.forca_escolha_vendedor`, a mesma chave do caixa); `frete_obrigatorio` (`vendas.exige_tipo_frete`: a
+       modalidade do frete da aba Complementos); `forma_exige_cliente` (a forma com `exige_pessoa` ou `a_prazo` sem o
+       cliente); `sem_estoque` (abaixo). As formas fora da venda do ERP (vale, consumo interno e as com TEF ou Pix
+       dinâmico, D246) o rascunho já recusa.
+     - **O estoque** (D109 = F3-Q39 (A)): as saídas do estoque da loja (`lojas.estoque_id`) com o motor
+       (`lancarDocumento` + `compensarDefinir`), na hora do Finalizar (`data_movimento` = agora: a regra dos 60 s do
+       motor vale para o documento do ERP), sem terminal e sem evento (`usuario_id` = quem finalizou). O item e o
+       complemento com saldo próprio saem como `VENDA_ERP`; a ficha técnica do Produzido (do item e do complemento
+       vinculado a um Produzido, calculada aqui pelo `componentesDaFicha`/`componentesDaFichaComplemento` do shared,
+       já que o rascunho não a grava) como `BAIXA_INSUMO`; o combo sai pelos componentes (cada um é uma linha da venda,
+       sem ficha). O lote escolhido no item sai dele; sem lote, o FEFO do motor (`estoque.lote_baixa_sem_informar`). A
+       venda do ERP não mexe em vasilhame (troca de vazios e comodato são do balcão). Com `vendas.valida_estoque`, o
+       saldo final de alguma linha abaixo de zero recusa com `detalhes.itens` (`FaltaEstoqueFinalizar`: produto,
+       variação e quanto falta — o saldo que ficaria, limitado ao que a venda tira) e a transação inteira volta; sem a
+       chave, finaliza e abre o `ESTOQUE_NEGATIVO` com a mesma chave de deduplicação do caixa ("depois de uma venda do
+       ERP"). A ajuda da chave no ERP diz que ela vale para a venda do ERP e para os caixas.
+     - **Custo e comissão:** as mesmas contas do caixa, gravadas nas linhas (`custo_unitario`, `comissao_pct`,
+       `valor_comissao`) e no `custo_total` da venda; o vendedor é o da venda (`usuarios.vendedor`, não excluído).
+     - **Pagamentos e parcelas** (F3-Q41 (A)): os pagamentos vivos passam a `aprovado`; os vencimentos informados ficam
+       gravados (`parcelas_venda`), sem contas a receber (a Fase 4 as gera das vendas antigas). A forma a prazo sem
+       vencimentos na tela ganha as parcelas mensais a partir do dia da venda (a primeira um mês depois; o valor em
+       centavos, a sobra na primeira; o dia que não existe no mês cai no último) quando `vendas.gera_datas_parcelamento`
+       está ligada (o padrão). É escolha técnica, não pergunta ao dono: quem gera os vencimentos mensais editáveis é a
+       tela do F3-B58 (a chave, ERP 15.4.2 e MD 3.1); o servidor só completa as datas que faltarem (uma chamada da API
+       ou uma tela antiga que mande a forma a prazo sem vencimentos), e com a chave desligada a parcela fica sem datas.
+       Os vencimentos que chegam da tela são gravados como vieram.
+     - **O limite de crédito só avisa** (D246, até a Fase 4, que soma o que o cliente já deve): o cliente bloqueado para
+       o crédito ou o valor a prazo desta venda acima do `limite_compras` dele (nulo = `financeiro.limite_credito_padrao`)
+       volta em `avisos` (`limite_credito`); a venda é registrada.
+     - **O cabeçalho por último:** `finalizada`, `finalizada_em` = agora, o `dia_operacional` pelo fuso e pelo corte da
+       loja (`diaOperacionalDe`), o `custo_total`. As linhas mudam antes, com a venda ainda aberta (`tg_vendas_imutavel`
+       e a 0035). A auditoria `efetivar` leva o resumo, o formulário (só registro: o detalhe devolve o
+       `formularioRascunho` só no rascunho, e o `formularioRascunhoGravado` lê só o `criar`/`editar`), o dia, o custo,
+       o número de saldos negativos, a relevância `compra` (abaixo) e os avisos.
+     - **Só as linhas vivas** (a pendência da decisão 283): o `excluido_em is null` entrou nas condições comuns dos
+       relatórios (`ITEM_CONTA`, `PAGAMENTO_CONTA`, `contaNaBaixa` do `comum-vendas.ts`; as canceladas do Vendas geral),
+       no estorno (`quantidadesDevolvidas`), no cancelamento (os pagamentos estornados), nas trocas (os itens citados) e
+       nos filtros da listagem (peso digitado, forma de pagamento). A venda do caixa não tem linha excluída: nada muda
+       para ela.
+     - **A relevância `compra` do cliente** (MD 3.5.4, "comprou na loja"): a linha é da **loja**, não do caixa, então o
+       Finalizar a grava na loja da venda, na mesma transação (a 7300001 já está presa), pela `relevanciaCompraNaLoja`
+       (o núcleo da `relevanciaCompra` do caixa com a loja explícita, como o `montarMovimentos`), com a data do
+       Finalizar. A linha nova toca a pessoa, que desce ao espelho de todos os caixas da loja no fluxo `pessoas`; sem
+       ela, o cliente cadastrado no ERP que só compra pela venda do ERP (sem limite próprio, funcionário ou comodato)
+       não chegaria ao balcão, e o caixa faria um cadastro rápido duplicado.
+     - **Fora da venda do ERP:** a `vendas_status_pdv` (a projeção é por caixa, e nenhum caixa lê o caixa 0); o
+       `indicador_pagamento` fiscal fica no padrão (fase fiscal).
+     - **O cancelamento da venda do ERP** (`cancelamento-erp.ts`): o `nao_pdv` passou a valer só para a venda de
+       integração (iFood, loja virtual, cardápio: cancela na plataforma); a do ERP cancela pelo mesmo fluxo, com o
+       estorno `VENDA_ERP` → `CANC_VENDA_ERP` (`ESTORNO_DO_MOVIMENTO`; a ficha volta pelo `ESTORNO_BAIXA_INSUMO`, no
+       mesmo lote de cada saída), pede **sempre** a forma de devolução quando há valor a devolver (não tem sessão nem
+       gaveta), não grava a `vendas_status_pdv` e a auditoria diz "do ERP". O que ficou **a prazo** (os pagamentos
+       aprovados e vivos de forma `a_prazo`, o crediário da D246) sai do valor a devolver, como o vale (`valorAPrazo`):
+       não foi recebido (sem contas a receber até a Fase 4, F3-Q41), então não se devolve em dinheiro nem vira
+       vale-compra; a venda só a prazo não pede forma, a mista pede só para o recebido, e a auditoria grava o
+       `valor_a_prazo` (as parcelas a Fase 4 cancela). Escolha técnica (não devolver o que não foi pago); a venda do
+       caixa de sessão fechada mantém a conta de antes (o crediário do caixa fica para a Fase 4). As trocas aceitam a venda do ERP como
+       origem (`MOVIMENTOS_DEVOLVIDOS` com `VENDA_ERP`).
+     - **Relatórios:** a venda do caixa 0 conta como as outras (a condição única); o Caixa mostra **"ERP"** na tela
+       (`rotuloCaixaVenda` do shared) e no arquivo do Vendas geral (a célula "ERP" só no caixa 0: o caixa do PDV
+       continua número no Excel, para ordenar e filtrar como antes); o agrupado por caixa passa a dizer "ERP · <loja>"
+       no caixa 0 (antes saía "Caixa 00"); o filtro de caixa
+       aceita o 0 (`numeroCaixa` com uma loja); o Fechamento de caixa não a tem (não tem sessão) e a nota dele avisa que
+       a soma dos fechamentos pode ficar menor que o Vendas geral.
+     Testes: `finalizar-venda-erp.test.ts` (integração no PostgreSQL local: combo com alternativa, ficha do item,
+     complemento com baixa própria e com ficha, lote escolhido e FEFO, sem terminal nem evento; custo e comissão; os
+     pagamentos aprovados e as parcelas mensais (com a chave `vendas.gera_datas_parcelamento` desligada, sem parcelas;
+     os vencimentos da tela gravados como vieram); a relevância `compra` do cliente na loja de cada venda, com a pessoa
+     tocada; a auditoria; o segundo clique; dois Finalizar ao mesmo tempo; estoque negativo com `vendas.valida_estoque`
+     ligada e desligada; cada forma recusada (vale, baixa interna, TEF, Pix dinâmico), sem itens, soma diferente,
+     cliente da forma a prazo, vendedor e frete obrigatórios; o limite que só avisa e o cliente bloqueado; o
+     cancelamento devolvendo tudo, com a forma de devolução só do recebido (a mista devolve só o dinheiro; a só a prazo
+     não pede forma nem emite vale); uma venda do caixa 0 gravada com mais linhas e finalizada com menos (só as vivas
+     no estoque, nos pagamentos aprovados, nas parcelas, na `GET /vendas?formaPagamentoId=` e no estorno), finalizada e
+     depois cancelada no Dashboard, Movimentação, Vendas geral (o Caixa "ERP" também no Excel), Produtos vendidos, Por
+     forma, Evolução, Produtos x Clientes e Curva ABC, com o mesmo total, e fora do Fechamento de caixa; o
+     `recalcular-saldos` idêntico), `finalizar-erp.spec.ts` (as parcelas mensais com datas fixas: fim de mês, ano
+     bissexto, virada de ano e a sobra dos centavos na primeira), `trocas-eventos.test.ts` (a troca no caixa de uma
+     venda do ERP com o lote escolhido: o mesmo lote, o custo da saída, sem `TROCA_ORIGEM_DESCONHECIDA`),
+     `relatorio-vendas-geral.test.ts` (no Excel, o Caixa do PDV continua número), `cancelamento-erp.spec.ts` (o
+     `nao_pdv` só na integração, a forma pedida na do ERP e o a prazo fora do valor a devolver), `cancelamento.spec.ts`
+     (o `VENDA_ERP` nos tipos estornados), o `relatorios-vendas.spec.ts` do shared (`rotuloCaixaVenda`), o
+     `VendasGeral.test.tsx` do ERP (o "ERP" na coluna Caixa) e o `vendas.spec.ts` do handler sem mudança de
+     comportamento. Fora (F3-B58): o botão Finalizar e a tela que mostra as recusas, a lista do que falta e os avisos.
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

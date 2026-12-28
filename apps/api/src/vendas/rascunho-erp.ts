@@ -71,7 +71,7 @@ export interface ContextoRascunho {
 }
 
 /** O conteúdo gravável do rascunho: o corpo do `POST` e do `PUT` sem a loja e sem a versão. */
-type ConteudoRascunho = Omit<CriarRascunhoVenda, 'lojaId'>;
+export type ConteudoRascunho = Omit<CriarRascunhoVenda, 'lojaId'>;
 
 /**
  * A versão do rascunho que a tela lê e o `PUT` confere: a maior entre a da venda e as das linhas (itens, complementos,
@@ -87,7 +87,7 @@ export const versaoRascunhoSql = sql`greatest(v.versao,
     where pg.venda_id = v.id))`;
 
 /** A venda que a gravação trava (`for update`), com o que as regras do rascunho e dos complementos conferem. */
-interface VendaTravada {
+export interface VendaTravada {
   id: string;
   lojaId: string;
   numeroExibicao: string;
@@ -100,7 +100,7 @@ interface VendaTravada {
   complementos: Record<string, unknown>;
 }
 
-async function travarVenda(tx: DbEmpresa, vendaId: string): Promise<VendaTravada | null> {
+export async function travarVenda(tx: DbEmpresa, vendaId: string): Promise<VendaTravada | null> {
   // Só a linha da venda é travada: as linhas filhas saem por exclusão lógica e são regravadas dentro da mesma trava.
   // A trava e a leitura são dois comandos. Em READ COMMITTED, o comando que espera a trava de outra gravação relê depois
   // só a linha travada (EvalPlanQual); as subconsultas da versão composta ficariam com a foto tirada antes da espera e
@@ -153,7 +153,7 @@ export function garantirDonoOuEditar(sessao: SessaoErp, operadorId: string): voi
   );
 }
 
-const regra = (mensagem: string, detalhes?: Record<string, unknown>) =>
+export const regra = (mensagem: string, detalhes?: Record<string, unknown>) =>
   new ErroApi('REGRA_NEGOCIO', mensagem, detalhes ? { detalhes } : {});
 
 /** O erro do cálculo (F3-B54) vira 422 com o código da regra; o do item leva o número da linha da tela. */
@@ -457,7 +457,7 @@ function conferirComplementos(
 
 // ---------------------------------------------------------------- o cálculo do rascunho
 
-interface LinhaGravar {
+export interface LinhaGravar {
   sequencia: number;
   produtoId: string;
   variacaoId: string | null;
@@ -487,7 +487,7 @@ interface LinhaGravar {
   complementos: ReturnType<typeof conferirComplementos>;
 }
 
-interface PagamentoGravar {
+export interface PagamentoGravar {
   sequencia: number;
   forma: Record<string, unknown>;
   valor: string;
@@ -495,7 +495,7 @@ interface PagamentoGravar {
   vencimentos: { numero: number; vencimento: string; valor: string }[];
 }
 
-interface Calculado {
+export interface Calculado {
   linhas: LinhaGravar[];
   calc: VendaCalculada;
   pagamentos: PagamentoGravar[];
@@ -1029,7 +1029,7 @@ const colunasComplementos = (c: ComplementosVenda) => ({
  * Grava o cabeçalho calculado e as linhas do rascunho: as linhas vivas saem por exclusão lógica e cada posição é
  * regravada na mesma linha (`on conflict do update`); quem lê as linhas da venda filtra `excluido_em is null`.
  */
-async function gravarConteudo(
+export async function gravarConteudo(
   tx: DbEmpresa,
   vendaId: string,
   sessao: SessaoErp,
@@ -1190,7 +1190,7 @@ async function gravarConteudo(
  * os dois descontos juntos, a soma; o acréscimo, em R$), e a tela precisa disso para reabrir o rascunho: o detalhe o lê
  * da última gravação ({@link formularioRascunhoGravado}), como a forma de devolução do cancelamento (F3-B11).
  */
-const resumoAuditoria = (r: Calculado, dados: ConteudoRascunho) => ({
+export const resumoAuditoria = (r: Calculado, dados: ConteudoRascunho) => ({
   total: r.calc.total,
   qtd_itens: r.calc.qtdItens,
   desconto_total: r.calc.descontoTotal,

@@ -17,13 +17,11 @@ import { describe, expect, it } from 'vitest';
 import type { CadastroProdutoEstoque } from '../../estoques/movimentos.js';
 import {
   baixaDoComplemento,
-  conferirSomasVenda,
   custoDosComplementos,
   custoDosItens,
-  ordenarCheiosAntes,
-  pessoasDaVenda,
   type ComplementoDaVenda,
-} from './vendas.js';
+} from '../../vendas/movimentos-venda.js';
+import { conferirSomasVenda, ordenarCheiosAntes, pessoasDaVenda } from './vendas.js';
 
 const FIXTURE = new URL(
   '../../../../../packages/shared/testes/sync/venda.finalizada.payload.json',

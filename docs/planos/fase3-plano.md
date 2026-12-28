@@ -2720,6 +2720,23 @@ mesmos números, porque ainda não há baixa interna. O PR não tem migração, 
   mesmo total em Dashboard, Vendas geral, Por forma e Curva ABC, e fora do Fechamento de caixa; `recalcular-saldos` idêntico.
 - **Pronto:** "Venda feita no ERP (caixa 0) baixa o estoque da loja e aparece nos relatórios junto com as do PDV".
 - **Depende de:** F3-B56, F3-B11, F3-B39, F3-B42, F3-B51 (as mudanças do `montarMovimentos` e do estorno já juntadas).
+- **[Feito (F3-B57)]** README da API › decisão 284; ERP 15.4.2 e 15.4.3; sem migração, sem evento novo, sem mudança no
+  protocolo com os caixas, sem a `<Version>` subir, sem D nova. `vendas/movimentos-venda.ts` (a extração com a origem explícita; o
+  handler do caixa monta a dele), `vendas/finalizar-erp.ts` e a rota `POST /vendas/:id/finalizar` (o corpo é o do `PUT`:
+  grava o rascunho recalculado e finaliza na mesma transação; o segundo clique volta `jaFinalizada`), os contratos
+  (`finalizarVendaSchema`, `RECUSAS_FINALIZAR_VENDA`, `FaltaEstoqueFinalizar`, `RespostaFinalizarVenda`,
+  `rotuloCaixaVenda`) no shared, o cancelamento da venda do ERP (`CANC_VENDA_ERP`, `nao_pdv` só na integração, a forma de
+  devolução sempre pedida quando há valor recebido a devolver, sem o que ficou a prazo, "do ERP" na auditoria), a
+  relevância `compra` do cliente na loja da venda (MD 3.5.4), as trocas aceitando a venda do ERP como origem, o Caixa "ERP" na tela e
+  no Excel do Vendas geral, a nota do Fechamento de caixa e a ajuda do `vendas.valida_estoque`. Escolhas técnicas (decisão
+  284): o movimento leva a hora do Finalizar, sem terminal nem evento; a ficha técnica é calculada no Finalizar (o rascunho
+  não a grava); a venda do ERP não mexe em vasilhame nem grava a `vendas_status_pdv`; o `excluido_em is null` (a
+  pendência do F3-B56) entrou nas condições dos relatórios, no estorno, no cancelamento, nas trocas e nos filtros da
+  listagem; a forma a prazo que chega sem vencimentos ganha as parcelas mensais a partir do dia da venda com
+  `vendas.gera_datas_parcelamento` ligada (o servidor só completa o que faltar: os vencimentos editáveis são da tela do
+  F3-B58). Os testes de integração rodaram no
+  PostgreSQL 16 local; o 18 e a matriz de compatibilidade ficam para a verificação local completa do PR. A tela (o botão
+  Finalizar, as recusas, a lista do que falta e os avisos) é do F3-B58.
 
 #### F3-B58 – Telas da venda ERP e listagem completa (ERP 15.4)
 - **Tamanho:** M · **Rigor:** enxuto (tela)

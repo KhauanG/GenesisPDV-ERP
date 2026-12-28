@@ -419,7 +419,9 @@ export const ABA_VENDAS: RotuloConfiguracao[] = [
   }),
   r('vendas.exige_tipo_frete', 'Exige tipo de frete', 'bool', 'Vendas', { semEfeito: VENDA_ERP }),
   r('vendas.valida_estoque', 'Valida estoque', 'bool', 'Vendas', {
-    ajuda: 'No caixa, liga o mesmo bloqueio de "Bloqueia venda sem estoque" (Parâmetros)',
+    // F3-B57 (D109): o Finalizar da venda do ERP recusa o item sem saldo; nos caixas, o bloqueio de "Bloqueia venda
+    // sem estoque" (Parâmetros).
+    ajuda: 'Vale para a venda do ERP e para todos os caixas',
   }),
   r('vendas.solicita_id_orcamento', 'Solicita o número do orçamento ao iniciar a venda', 'bool', 'Vendas'),
   r('vendas.numeracao_propria', 'Numeração própria', 'bool', 'Vendas', {

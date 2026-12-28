@@ -626,6 +626,65 @@ export type AlterarRascunhoVendaEntrada = z.input<typeof alterarRascunhoVendaSch
 export type AlterarRascunhoVenda = z.infer<typeof alterarRascunhoVendaSchema>;
 
 // ---------------------------------------------------------------------------------------------------------------
+// Finalizar a venda do ERP (ERP 15.4.2; Fase 3, F3-B57; D109, D246; F3-Q39, F3-Q41; README da API › decisão 284)
+
+/**
+ * `POST /vendas/:id/finalizar` (`vendas.ver` e, como o `PUT`, `vendas.editar` ou `vendas.criar` no rascunho do
+ * próprio usuário, D244): o rascunho inteiro, com a `versao` lida pela tela (o mesmo corpo do `PUT`). A API grava o
+ * rascunho recalculado pelo cadastro (F3-B54) e finaliza na mesma transação: o Finalizar não confia numa gravação
+ * anterior nem em conta pronta da tela. Na venda já finalizada (o segundo clique), o corpo é ignorado e volta o detalhe.
+ */
+export const finalizarVendaSchema = alterarRascunhoVendaSchema;
+export type FinalizarVendaEntrada = z.input<typeof finalizarVendaSchema>;
+export type FinalizarVenda = z.infer<typeof finalizarVendaSchema>;
+
+/**
+ * Os códigos do 422 do Finalizar (em `detalhes.codigo`), além dos do rascunho (item, pagamento, cálculo):
+ * `sem_itens`; `pagamentos_diferentes_do_total` (Σ pagamentos ≠ total; o ERP não dá troco); `vendedor_obrigatorio`
+ * (`pdv.forca_escolha_vendedor`); `frete_obrigatorio` (`vendas.exige_tipo_frete`: a modalidade do frete); `forma_exige_cliente`
+ * (a forma que exige a pessoa, como o crediário); `sem_estoque` (`vendas.valida_estoque`, F3-Q39/D109: `detalhes.itens`
+ * com o que falta).
+ */
+export const RECUSAS_FINALIZAR_VENDA = [
+  'sem_itens',
+  'pagamentos_diferentes_do_total',
+  'vendedor_obrigatorio',
+  'frete_obrigatorio',
+  'forma_exige_cliente',
+  'sem_estoque',
+] as const;
+export type RecusaFinalizarVenda = (typeof RECUSAS_FINALIZAR_VENDA)[number];
+
+/** Um produto sem saldo na recusa `sem_estoque`: a linha do estoque da loja que esta venda deixaria negativa. */
+export interface FaltaEstoqueFinalizar {
+  produtoId: string;
+  variacaoId: string | null;
+  produto: string;
+  /**
+   * O que falta para esta venda, na unidade base, 3 casas: o saldo que ficaria, sem o sinal, limitado ao que a venda
+   * tira da linha (a linha que já estava negativa falta só o que a venda pediu: em -10, a venda de 2 falta `"2.000"`).
+   */
+  falta: string;
+}
+
+/**
+ * Aviso do Finalizar (não impede, D246): `limite_credito` — o valor a prazo da venda passa do limite de crédito do
+ * cliente, ou o cliente está bloqueado para o crédito. Até a Fase 4 só avisa: ainda não há contas a receber para somar
+ * o que o cliente já deve.
+ */
+export interface AvisoFinalizarVenda {
+  codigo: 'limite_credito';
+  mensagem: string;
+}
+
+/** A resposta do `POST /vendas/:id/finalizar`: o detalhe da venda finalizada, os avisos e se ela já estava finalizada. */
+export interface RespostaFinalizarVenda extends VendaDetalhe {
+  /** O segundo clique (ou a repetição do pedido): a venda já estava finalizada e nada foi lançado de novo. */
+  jaFinalizada: boolean;
+  avisos: AvisoFinalizarVenda[];
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Cancelar venda pelo ERP (ERP 15.4.3; SYNC 10.4, 16.3; Fase 3, F3-B11; D112, D113)
 
 /**
@@ -702,7 +761,8 @@ export type CancelarVendaEntrada = z.input<typeof cancelarVendaSchema>;
 
 /**
  * Por que a venda não se cancela pelo ERP (o `codigo` vai também em `detalhes.codigo` do erro da API):
- * `ja_cancelada` (409), `nao_finalizada`, `nao_pdv` (a venda ERP ganha o cancelamento com ela, F3-B57),
+ * `ja_cancelada` (409), `nao_finalizada`, `nao_pdv` (a venda de integração — iFood, loja virtual, cardápio digital —,
+ * que se cancela na plataforma de origem; desde o F3-B57 a venda do ERP se cancela por aqui),
  * `documento_fiscal` (fase fiscal), `sessao_aberta` (D112: "cancele no caixa"), `cancelamento_pendente_no_caixa` (o
  * caixa já cancelou e ainda não sincronizou, SYNC 10.4) e `com_troca` ("cancele a troca primeiro", Padrões da Fase 3).
  */

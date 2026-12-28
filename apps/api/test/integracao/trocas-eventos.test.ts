@@ -9,7 +9,9 @@
  * estorna só o resto (os lotes voltam ao que eram); a troca imediata com o vale usado na venda nova (o restante no mesmo
  * vale, a venda nova ligada, nos dois sentidos da chegada); o código do vale repetido (`VALE_CODIGO_DUPLICADO` e
  * "Aplicar com novo código"); a Definição de pronto (o vale-troca de uma loja usado na outra, com o estoque e o caixa
- * certos); a troca sem venda de origem (custo médio, sem lote); a recusa do item de outra venda. A troca fora da ordem
+ * certos); a troca sem venda de origem (custo médio, sem lote); a recusa do item de outra venda; a troca no caixa de
+ * uma venda feita no ERP (F3-B57, `VENDA_ERP` com o lote escolhido: volta ao mesmo lote, ao custo da saída, sem o alerta
+ * de origem desconhecida). A troca fora da ordem
  * (F3-B44; SYNC 9.16, 10.4; D216, D217, D220; README da API › decisão 270): a troca antes da venda de outro caixa (o
  * custo médio sem lote, o `TROCA_ORIGEM_DESCONHECIDA`, o acerto quando a venda chega e, cancelada inteira pelo caixa
  * dela, o desvio por lote aceito e o `CANCELAMENTO_DE_VENDA_COM_TROCA`); a troca depois do cancelamento pelo ERP e pelo
@@ -1166,6 +1168,62 @@ describe('troca.registrada com a venda de origem conhecida (F3-B43; SYNC 9.16)',
     });
     expect([await saldoLote(a), await saldoLote(b)]).toEqual([2, 5]);
     expect(await saldo(prod)).toBe(7);
+  });
+
+  it('venda feita no ERP (F3-B57, `VENDA_ERP`) com o lote escolhido: a troca no caixa devolve ao mesmo lote e ao custo da saída, sem o alerta de origem', async () => {
+    const p = await novoPonto();
+    const prod = await criarProduto('CERV LATA TROCA VENDA ERP');
+    const lote = async (nome: string, validade: string) =>
+      (
+        (await consultar<{ id: string }>(
+          emp.nomeBanco,
+          'insert into produtos_lotes (produto_id, estoque_id, lote, validade) values ($1, $2, $3, $4) returning id',
+          [prod, estoqueLoja, nome, validade],
+        )) as [{ id: string }]
+      )[0].id;
+    const a = await lote('A-ERP', daquiDias(10));
+    const b = await lote('B-ERP', daquiDias(40));
+    await entrada([
+      { produto: prod, quantidade: '5', custo: '2.40', loteId: a },
+      { produto: prod, quantidade: '5', custo: '2.40', loteId: b },
+    ]);
+    // A venda do ERP (caixa 0, sem terminal) escolhe o lote B (o FEFO tiraria do A).
+    const rascunho = await amb.http().post('/api/vendas').set(bearer()).send({ lojaId: loja });
+    expect(rascunho.status, JSON.stringify(rascunho.body)).toBe(201);
+    const fin = await amb
+      .http()
+      .post(`/api/vendas/${rascunho.body.id}/finalizar`)
+      .set(bearer())
+      .send({
+        versao: rascunho.body.versao,
+        itens: [{ produtoId: prod, quantidade: '3', loteId: b }],
+        pagamentos: [{ formaPagamentoId: dinheiro, valor: '15.00' }],
+      });
+    expect(fin.status, JSON.stringify(fin.body)).toBe(200);
+    expect(fin.body).toMatchObject({ status: 'finalizada', numeroCaixa: 0 });
+    expect([await saldoLote(a), await saldoLote(b)]).toEqual([5, 2]);
+    const [item] = await consultar<{ id: string; produto_id: string }>(
+      emp.nomeBanco,
+      'select id, produto_id from itens_venda where venda_id = $1 and excluido_em is null',
+      [fin.body.id],
+    );
+    // A venda de origem é a do ERP: o caixa a acha pelo código (`L01-C00-…`, a busca da troca).
+    const origem = { vendas: { id: fin.body.id as string } } as unknown as Venda;
+    const t = troca(
+      p,
+      origem,
+      [{ origem: item as unknown as ItemVendido, quantidade: '2.000', valor: '10.00' }],
+      'vale_troca',
+    );
+    await aplicar(p, 'troca.registrada', t);
+    expect(await movimentosDaTroca(t.trocas.id)).toMatchObject([
+      { tipo_movimento: 'TROCA_PDV', lote_id: b, quantidade: '2.000', custo_unitario: '2.4000' },
+    ]);
+    expect([await saldoLote(a), await saldoLote(b)]).toEqual([5, 4]);
+    expect(await itemVendido(item!.id)).toBe('2.000');
+    expect(await devolucaoDaVenda(fin.body.id)).toBe('parcial');
+    expect(await alertasDaTroca('TROCA_ORIGEM_DESCONHECIDA', t.trocas.id)).toHaveLength(0);
+    expect(await alertasDaTroca('TROCA_ACIMA_DO_VENDIDO', t.trocas.id)).toHaveLength(0);
   });
 
   it('troca imediata: a venda nova paga com o vale, o restante fica no mesmo vale e a venda nova fica ligada (nos dois sentidos da chegada)', async () => {

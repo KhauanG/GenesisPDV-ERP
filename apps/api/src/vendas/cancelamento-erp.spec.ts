@@ -26,6 +26,7 @@ const venda = (extra: Partial<VendaParaCancelar> = {}): VendaParaCancelar => ({
   numeroCaixa: 2,
   terminalId: TERMINAL,
   sessaoCaixaId: '0190a000-0000-7000-8000-000000000033',
+  canal: 'pdv',
   sessaoStatus: 'fechada',
   status: 'finalizada',
   statusFiscal: 'nao_aplicavel',
@@ -33,6 +34,7 @@ const venda = (extra: Partial<VendaParaCancelar> = {}): VendaParaCancelar => ({
   total: '25.90',
   valorVale: '0.00',
   valorValeCancelado: '0.00',
+  valorAPrazo: '0.00',
   baixaInterna: false,
   ...extra,
 });
@@ -55,11 +57,11 @@ describe('bloqueioCancelamento', () => {
     expect(bloqueioCancelamento(venda(), [terminal()], false)).toBeNull();
   });
 
-  it('na ordem: já cancelada, não finalizada, sem terminal, fiscal, na fila, pendente no caixa, sessão aberta, troca', () => {
+  it('na ordem: já cancelada, não finalizada, integração, fiscal, na fila, pendente no caixa, sessão aberta, troca', () => {
     // Cada caso tem também verdadeiras as condições de todos os bloqueios seguintes: trocar dois ifs de lugar em
     // `bloqueioCancelamento` muda o código (ou a mensagem, entre os dois do caixa) de pelo menos um caso.
     const pendente = terminal({ vendasCancelamentoPendente: [VENDA] });
-    const seguintes = { terminalId: null, statusFiscal: 'autorizada', sessaoStatus: 'aberta' } as const;
+    const seguintes = { canal: 'ifood', statusFiscal: 'autorizada', sessaoStatus: 'aberta' } as const;
     const bloqueio = (v: VendaParaCancelar, naFila: 'erro' | null = 'erro') =>
       bloqueioCancelamento(v, [pendente], true, naFila);
     expect(bloqueio(venda({ ...seguintes, status: 'cancelada', cancelamentoOrigem: 'erp' }))).toMatchObject({
@@ -68,7 +70,7 @@ describe('bloqueioCancelamento', () => {
     });
     expect(bloqueio(venda({ ...seguintes, status: 'pedido_pendente' }))?.codigo).toBe('nao_finalizada');
     expect(bloqueio(venda(seguintes))?.codigo).toBe('nao_pdv');
-    expect(bloqueio(venda({ ...seguintes, terminalId: TERMINAL }))?.codigo).toBe('documento_fiscal');
+    expect(bloqueio(venda({ ...seguintes, canal: 'pdv' }))?.codigo).toBe('documento_fiscal');
     const aberta = venda({ sessaoStatus: 'aberta' });
     expect(bloqueio(aberta)).toMatchObject({
       codigo: 'cancelamento_pendente_no_caixa',
@@ -113,6 +115,26 @@ describe('exigeFormaDevolucao (D113, D215)', () => {
     expect(exigeFormaDevolucao(venda())).toBe(true);
     expect(exigeFormaDevolucao(venda({ total: '0.00' }))).toBe(false);
     expect(exigeFormaDevolucao(venda({ sessaoStatus: null }))).toBe(false);
+  });
+
+  it('F3-B57: a venda do ERP (sem sessão) pede a forma sempre que há valor a devolver; a de integração, não', () => {
+    const erp = { canal: 'erp', sessaoStatus: null, sessaoCaixaId: null, terminalId: null, numeroCaixa: 0 };
+    expect(exigeFormaDevolucao(venda(erp))).toBe(true);
+    expect(exigeFormaDevolucao(venda({ ...erp, total: '0.00' }))).toBe(false);
+    expect(exigeFormaDevolucao(venda({ ...erp, canal: 'ifood' }))).toBe(false);
+    expect(bloqueioCancelamento(venda(erp), [], false)).toBeNull();
+    expect(bloqueioCancelamento(venda({ ...erp, canal: 'woocommerce' }), [], false)?.codigo).toBe('nao_pdv');
+  });
+
+  it('F3-B57: o que ficou a prazo na venda do ERP não se devolve (nunca foi recebido); a mista pede só o recebido', () => {
+    const erp = { canal: 'erp', sessaoStatus: null, sessaoCaixaId: null, terminalId: null, numeroCaixa: 0 };
+    // Toda no crediário: nada a devolver, não pede forma (nem emite vale).
+    expect(valorADevolver(venda({ ...erp, valorAPrazo: '25.90' }))).toBe('0.00');
+    expect(exigeFormaDevolucao(venda({ ...erp, valorAPrazo: '25.90' }))).toBe(false);
+    // À vista + a prazo: só o à vista; com vale também, sai o vale e o a prazo.
+    expect(valorADevolver(venda({ ...erp, valorAPrazo: '20.00' }))).toBe('5.90');
+    expect(exigeFormaDevolucao(venda({ ...erp, valorAPrazo: '20.00' }))).toBe(true);
+    expect(valorADevolver(venda({ ...erp, valorAPrazo: '20.00', valorVale: '5.90' }))).toBe('0.00');
   });
 
   it('D215: a forma vale só para o total menos o que volta ao vale; a paga só com vale não pede', () => {

@@ -7,7 +7,10 @@
  *   `pedido_pendente`, `rascunho` e `cancelada` ficam fora (a listagem de Vendas conta as canceladas na quantidade e
  *   soma o `pedido_pendente`: a comparação dos testes usa a `GET /vendas?situacao=finalizada`). **Item que conta** (`ITEM_CONTA`): o não cancelado,
  *   com a quantidade inteira (a `quantidade_devolvida` é do F3-B43). **Pagamento que conta** (`PAGAMENTO_CONTA`): o
- *   aprovado (o estorno do cancelamento fica `estornado`).
+ *   aprovado (o estorno do cancelamento fica `estornado`). Os dois só com a linha viva (`excluido_em is null`).
+ * - **A venda do ERP** (caixa 0, `canal = 'erp'`; F3-B57, README da API › decisão 284) conta como a do caixa, pela mesma
+ *   `VENDA_CONTA`: o operador é quem lançou no ERP, sem vendedor ela cai em "Sem vendedor", o filtro de caixa aceita o 0
+ *   e a coluna Caixa mostra "ERP" (`rotuloCaixa`). Fica fora do Fechamento de caixa, que é por sessão.
  * - **Período** (`periodoVendas`): sempre sobre o `dia_operacional` gravado (D7), que cada loja já grava no próprio fuso
  *   e com o próprio corte; "Todas as lojas" não converte nada.
  * - **Lojas** (`condicoesLojas`): a variante de `condicoesLoja` com uma lista; só monta SQL (alias `l` = `lojas`). Loja
@@ -52,7 +55,8 @@ import { diaOperacionalDe, intervaloDia, lojaVisivel } from '../vendas/consultas
 const CONSUMO_INTERNO = sql.raw(`'consumo_interno'`);
 
 const contaNaBaixa = (pg: string) =>
-  sql`(${sql.raw(pg)}.status = 'aprovado' or (${sql.raw(pg)}.status = 'estornado' and va.status = 'cancelada'))`;
+  sql`(${sql.raw(pg)}.excluido_em is null
+        and (${sql.raw(pg)}.status = 'aprovado' or (${sql.raw(pg)}.status = 'estornado' and va.status = 'cancelada')))`;
 
 /**
  * As vendas de baixa interna (os ids; F3-B52b, a regra do F3-B51): há um pagamento `consumo_interno` que conta e nenhum
@@ -90,10 +94,14 @@ export const NAO_BAIXA_INTERNA = sql`not coalesce((select jsonb_object_agg(bx.ve
 
 /** Venda que conta nos relatórios (alias `v` = `vendas`): a finalizada com o dia gravado, sem a baixa interna. */
 export const VENDA_CONTA = sql`(v.status = 'finalizada' and v.dia_operacional is not null and ${NAO_BAIXA_INTERNA})`;
-/** Item que conta (alias `i` = `itens_venda`): o não cancelado, com a quantidade inteira. */
-export const ITEM_CONTA = sql`(not i.cancelado)`;
-/** Pagamento que conta (alias `pv` = `pagamentos_venda`): o aprovado. */
-export const PAGAMENTO_CONTA = sql`(pv.status = 'aprovado')`;
+/**
+ * Item que conta (alias `i` = `itens_venda`): o não cancelado e vivo, com a quantidade inteira. A venda do ERP
+ * (F3-B56/F3-B57) guarda as linhas que o rascunho tirou com `excluido_em` (a posição é reaproveitada, não apagada); a do
+ * caixa nunca tem linha excluída.
+ */
+export const ITEM_CONTA = sql`(not i.cancelado and i.excluido_em is null)`;
+/** Pagamento que conta (alias `pv` = `pagamentos_venda`): o aprovado e vivo (a linha tirada do rascunho fica `pendente`). */
+export const PAGAMENTO_CONTA = sql`(pv.status = 'aprovado' and pv.excluido_em is null)`;
 
 /** Os filtros de loja comuns (`camposLojasRelatorio` do shared). */
 export interface FiltroLojasRelatorio {

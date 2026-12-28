@@ -526,6 +526,19 @@ describe('<VendasGeral> (ERP 16.15; REL-B2)', () => {
     expect(within(brasilia).getByText('11/11/2026 03:10')).toBeInTheDocument();
   });
 
+  it('F3-B57: a venda feita no ERP (caixa 0) mostra "ERP" na coluna Caixa; a do caixa, o número', async () => {
+    api(TODAS, {
+      itens: [venda(1, { numeroCaixa: 0, numeroExibicao: 'L01-C00-000001' }), venda(2, { numeroCaixa: 2 })],
+    });
+    renderizarComSessao(<VendasGeral />, URL_GERADA);
+    const tabela = await screen.findByRole('table', { name: 'Vendas geral' });
+    const coluna = [...tabela.querySelectorAll('thead th')].findIndex((c) => c.textContent === 'Caixa');
+    const caixa = (numero: string) =>
+      within(tabela).getByText(numero).closest('tr')!.querySelectorAll('td')[coluna]!.textContent;
+    expect(caixa('L01-C00-000001')).toBe('ERP');
+    expect(caixa('L01-C01-000002')).toBe('2');
+  });
+
   it('vazio e erro da API', async () => {
     api(TODAS, { itens: [], resumo: { quantidade: 0 } });
     const { unmount } = renderizarComSessao(<VendasGeral />, URL_GERADA);

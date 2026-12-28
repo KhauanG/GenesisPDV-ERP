@@ -9,11 +9,13 @@ import {
   dec,
   decTexto,
   filtroVendasSchema,
+  finalizarVendaSchema,
   limiteDeslocamento,
   tipoExibidoVenda,
   type PaginaVendas,
   type PreviaCancelamentoVenda,
   type RespostaCancelarVenda,
+  type RespostaFinalizarVenda,
   type TrocaDetalhe,
   type VendaDetalhe,
 } from '@genesis/shared';
@@ -34,6 +36,7 @@ import {
   LOCALIZACAO_VENDAS,
   previaCancelamento,
 } from './cancelamento-erp.js';
+import { finalizarVendaErp } from './finalizar-erp.js';
 import { condicoesLoja, diaOperacionalDe, intervaloDia, iso, lojaVisivel, texto } from './consultas.js';
 import {
   alterarComplementosVendaErp,
@@ -79,8 +82,9 @@ const lista = (valores: readonly string[]) =>
  * vale-compra na devolução do cancelamento (D230). Desde o F3-B52b, a baixa interna (`baixaInterna` do
  * `relatorios/comum-vendas.ts`): a marca na lista e no detalhe, o filtro "Baixa interna" e, nos totais, fora da quantidade
  * e dos valores (contada à parte). Desde o F3-B56, o rascunho da venda do ERP (`rascunho-erp.ts`): criar, gravar,
- * excluir e os complementos, o filtro Rascunho e o detalhe com o que o formulário precisa. O Finalizar e a devolução são
- * de blocos seguintes da Fase 3; o documento fiscal, da fase fiscal.
+ * excluir e os complementos, o filtro Rascunho e o detalhe com o que o formulário precisa. Desde o F3-B57, o Finalizar
+ * (`finalizar-erp.ts`) e o cancelamento da venda do ERP pelo mesmo endpoint do caixa. A devolução é de um bloco seguinte
+ * da Fase 3; o documento fiscal, da fase fiscal.
  */
 @Controller('vendas')
 export class VendasController {
@@ -131,14 +135,16 @@ export class VendasController {
     // F3-B21 (PDV 10.7): "Peso digitado", as vendas com algum item vivo de peso digitado no caixa.
     if (q.pesoDigitado)
       c.push(
-        sql`exists (select 1 from itens_venda iv where iv.venda_id = v.id and iv.peso_digitado and not iv.cancelado)`,
+        sql`exists (select 1 from itens_venda iv where iv.venda_id = v.id and iv.peso_digitado and not iv.cancelado
+                   and iv.excluido_em is null)`,
       );
     // Só o pagamento que vale: o removido na tela de pagamento do caixa sobe `cancelado` e não pagou a venda. O
     // `estornado` fica, para a venda cancelada continuar na forma em que foi paga (os totais já a deixam de fora).
     if (q.formaPagamentoId)
       c.push(
         sql`exists (select 1 from pagamentos_venda pg where pg.venda_id = v.id
-          and pg.forma_pagamento_id = ${q.formaPagamentoId} and pg.status in ('aprovado', 'estornado'))`,
+          and pg.forma_pagamento_id = ${q.formaPagamentoId} and pg.status in ('aprovado', 'estornado')
+          and pg.excluido_em is null)`,
       );
     // F3-B52b (PDV 16.14; README › decisão 278): o filtro "Baixa interna" pela condição única dos relatórios (o `b` do
     // `de`, a mesma conta da marca e dos totais).
@@ -508,6 +514,31 @@ export class VendasController {
       .cx()
       .transacao((tx) => alterarComplementosVendaErp(tx, this.ctxRascunho(req), sessao, vendaId, dados));
     return this.detalhar(vendaId, sessao);
+  }
+
+  /**
+   * O Finalizar da venda do ERP (F3-B57, `finalizar-erp.ts`): grava o rascunho do corpo, recalcula, confere, lança o
+   * estoque e finaliza, numa transação com a 7300001 primeiro (`travaVersao`: o saldo e os alertas descem ao caixa). As
+   * permissões são as do rascunho (D244, conferidas no módulo); devolve o detalhe, e por isso exige `vendas.ver`. O
+   * segundo clique devolve a venda já finalizada com `jaFinalizada`, sem lançar de novo.
+   */
+  @Permissao('vendas.ver')
+  @Post(':id/finalizar')
+  @HttpCode(200)
+  async finalizar(
+    @Param('id') id: string,
+    @Body() corpo: unknown,
+    @Sessao() sessao: SessaoErp,
+    @Req() req: RequisicaoGenesis,
+  ): Promise<RespostaFinalizarVenda> {
+    const vendaId = validar(z.uuid(), id);
+    const dados = validar(finalizarVendaSchema, corpo ?? {});
+    const r = await this.s.tenancy
+      .cx()
+      .transacao((tx) => finalizarVendaErp(tx, this.ctxRascunho(req), sessao, vendaId, dados), {
+        travaVersao: true,
+      });
+    return { ...(await this.detalhar(vendaId, sessao)), ...r };
   }
 
   private ctxRascunho(req: RequisicaoGenesis) {

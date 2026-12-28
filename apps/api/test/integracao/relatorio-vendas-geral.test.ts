@@ -19,6 +19,7 @@ import {
   ticketMedio,
 } from '@genesis/shared';
 import type { SQL } from 'drizzle-orm';
+import ExcelJS from 'exceljs';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -751,6 +752,24 @@ describe('a exportação', () => {
       DIA_MASSA,
     ]);
     expect(linhas[1]![col('Cliente')]).toBe('Cliente Teste');
+  });
+
+  it('o Excel: a célula Caixa do caixa do PDV continua número (só o caixa 0 vira o texto "ERP", F3-B57)', async () => {
+    const r = await exportar(admin, { ...centro10(), formato: 'xlsx' })
+      .buffer(true)
+      .parse((res, cb) => {
+        const partes: Buffer[] = [];
+        res.on('data', (b: Buffer) => partes.push(b));
+        res.on('end', () => cb(null, Buffer.concat(partes)));
+      });
+    expect(r.status).toBe(200);
+    const livro = new ExcelJS.Workbook();
+    await livro.xlsx.load(r.body as unknown as ArrayBuffer);
+    const linhas: unknown[][] = [];
+    livro.worksheets[0]!.eachRow((l) => linhas.push((l.values as unknown[]).slice(1)));
+    const [cabecalho, ...dados] = linhas as [string[], ...unknown[][]];
+    expect(dados).toHaveLength(4);
+    for (const l of dados) expect(typeof l[cabecalho.indexOf('Caixa')]).toBe('number');
   });
 
   it('o agrupado sai agrupado; o Tipo "Canceladas" leva o motivo', async () => {
