@@ -1068,3 +1068,177 @@ describe('versões e descida (F3-B60)', () => {
     ).toHaveLength(1);
   });
 });
+
+describe('o orçamento do ERP e o caixa (F3-B61; ERP 15.1; PDV 24.3)', () => {
+  const api = () => amb.http();
+  /** Todas as linhas do fluxo `operacao` que o caixa `p` recebe desde o início. */
+  async function puxar(p: Ponto): Promise<Array<{ tabela: string; linha: Payload }>> {
+    const linhas: Array<{ tabela: string; linha: Payload }> = [];
+    let cursor = '0';
+    for (let i = 0; i < 100; i++) {
+      const r = await api()
+        .get(`/sync/pull?fluxo=operacao&desde=${cursor}&limite=2000`)
+        .set(cabecalhos(p.token));
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      linhas.push(...r.body.alteracoes);
+      cursor = r.body.novo_cursor;
+      if (!r.body.tem_mais) break;
+    }
+    return linhas;
+  }
+  const criarNoErp = async (itens: Array<Record<string, unknown>>) => {
+    const r = await api()
+      .post('/api/orcamentos')
+      .set(bearer())
+      .send({ lojaId: loja, nome: 'CLIENTE ERP', data: agora().slice(0, 10), diasValidade: 15, itens });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    return r.body as {
+      id: string;
+      codigo: number;
+      versao: number;
+      itens: Array<{ id: string; sequencia: number }>;
+    };
+  };
+
+  it('o salvo no caixa aparece em Vendas › Orçamentos (critério 24.3) com a origem e o caixa', async () => {
+    const a = await novoPonto();
+    const o = await salvarOrcamento(a);
+    const lista = await api()
+      .get(`/api/orcamentos?nome=${encodeURIComponent('bar do ze')}`)
+      .set(bearer());
+    expect(lista.status, JSON.stringify(lista.body)).toBe(200);
+    expect(lista.body.itens.find((x: { id: string }) => x.id === o.id)).toMatchObject({
+      codigo: o.codigo,
+      origem: 'pdv',
+      situacao: 'aberto',
+      total: '363.66',
+      subtotalBruto: '382.80',
+    });
+    const det = await api().get(`/api/orcamentos/${o.id}`).set(bearer());
+    expect(det.status).toBe(200);
+    expect(det.body).toMatchObject({
+      origemNumeroCaixa: a.numero,
+      descontoTipo: 'percentual',
+      reserva: null,
+    });
+    expect(det.body.itens).toHaveLength(1);
+  });
+
+  it('o do ERP o caixa consulta e reserva; reservado, o ERP não edita, cancela nem exclui; Liberar reserva solta', async () => {
+    const a = await novoPonto();
+    const o = await criarNoErp([{ produtoId: produto, quantidade: '3' }]);
+    const c = await consultarOrcamento(a, o.codigo);
+    expect(c.status, JSON.stringify(c.body)).toBe(200);
+    expect(respostaOrcamentoOnlineSchema.parse(c.body)).toMatchObject({
+      id: o.id,
+      status: 'aberto',
+      vencido: false,
+    });
+    const r = await reservar(a, o.id);
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+
+    const det = (await api().get(`/api/orcamentos/${o.id}`).set(bearer())).body;
+    expect(det.reserva).toMatchObject({ numeroCaixa: a.numero });
+    const corpo = {
+      versao: det.versao,
+      nome: 'CLIENTE ERP',
+      data: det.data,
+      diasValidade: 15,
+      itens: [{ id: det.itens[0].id, produtoId: produto, quantidade: '4' }],
+    };
+    // O horário da reserva vai na mensagem, no fuso da loja (a tela mostra a mensagem como veio).
+    const [{ hora }] = (await consultar<{ hora: string }>(
+      emp.nomeBanco,
+      `select to_char(o.reservado_ate at time zone l.fuso_horario, 'HH24:MI') as hora
+         from orcamentos o join lojas l on l.id = o.loja_id where o.id = $1`,
+      [o.id],
+    )) as [{ hora: string }];
+    for (const recusa of [
+      await api().put(`/api/orcamentos/${o.id}`).set(bearer()).send(corpo),
+      await api().post(`/api/orcamentos/${o.id}/cancelar`).set(bearer()),
+      await api().delete(`/api/orcamentos/${o.id}`).set(bearer()),
+    ]) {
+      expect(recusa.status, JSON.stringify(recusa.body)).toBe(409);
+      expect(recusa.body.detalhes).toMatchObject({ motivo: 'orcamento_reservado', numero_caixa: a.numero });
+      // (a reserva que passa da meia-noite da loja leva também o dia: "até 29/12 00:10")
+      expect(recusa.body.mensagem).toMatch(
+        new RegExp(
+          `caixa ${String(a.numero).padStart(2, '0')} o importou e o reservou até (\\d{2}/\\d{2} )?${hora}\\.`,
+        ),
+      );
+    }
+    // A resposta do cliente não mexe no que o caixa importa: a reserva não a impede.
+    const resp = await api()
+      .post(`/api/orcamentos/${o.id}/resposta`)
+      .set(bearer())
+      .send({ versao: det.versao, respondido: 'aprovado' });
+    expect(resp.status, JSON.stringify(resp.body)).toBe(200);
+
+    const lib = await api()
+      .post(`/api/orcamentos/${o.id}/liberar-reserva`)
+      .set(bearer())
+      .send({ motivo: 'O caixa travou com a venda aberta' });
+    expect(lib.status, JSON.stringify(lib.body)).toBe(200);
+    expect(lib.body.reserva).toBeNull();
+    expect((await linhaOrcamento(o.id)).reservado_terminal_id).toBeNull();
+    const [aud] = await consultar<{ descricao: string }>(
+      emp.nomeBanco,
+      "select descricao from auditoria where entidade = 'orcamentos' and acao = 'liberacao' and registro_id = $1",
+      [o.id],
+    );
+    expect(aud?.descricao).toContain('O caixa travou com a venda aberta');
+    // Sem reserva vigente, liberar de novo é 409; editar agora passa (e volta a resposta a "sem resposta").
+    expect(
+      (
+        await api()
+          .post(`/api/orcamentos/${o.id}/liberar-reserva`)
+          .set(bearer())
+          .send({ motivo: 'De novo, sem reserva' })
+      ).status,
+    ).toBe(409);
+    const ok = await api()
+      .put(`/api/orcamentos/${o.id}`)
+      .set(bearer())
+      .send({ ...corpo, versao: lib.body.versao });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(ok.body).toMatchObject({ respondido: 'nao', total: '40.00' });
+    // O caixa que a reservou de novo converte normalmente (a reserva do ERP não muda a conversão).
+    expect((await reservar(a, o.id)).status).toBe(201);
+    await converter(a, o.id);
+    expect(await linhaOrcamento(o.id)).toMatchObject({ status: 'convertido', reservado_terminal_id: null });
+  });
+
+  it('o item removido e o orçamento excluído descem como excluídos (tombstone) pelo operacao', async () => {
+    const a = await novoPonto();
+    const o = await criarNoErp([
+      { produtoId: produto, quantidade: '1' },
+      { produtoId: produto, quantidade: '2' },
+    ]);
+    const [primeiro, segundo] = o.itens;
+    const sem = await api()
+      .put(`/api/orcamentos/${o.id}`)
+      .set(bearer())
+      .send({
+        versao: o.versao,
+        nome: 'CLIENTE ERP',
+        data: agora().slice(0, 10),
+        diasValidade: 15,
+        itens: [{ id: segundo!.id, produtoId: produto, quantidade: '2' }],
+      });
+    expect(sem.status, JSON.stringify(sem.body)).toBe(200);
+    let linhas = await puxar(a);
+    const item = (id: string) =>
+      linhas.filter((l) => l.tabela === 'itens_orcamento' && l.linha.id === id).at(-1)?.linha;
+    expect(item(primeiro!.id)?.excluido_em).not.toBeNull();
+    expect(item(segundo!.id)?.excluido_em ?? null).toBeNull();
+
+    expect((await api().delete(`/api/orcamentos/${o.id}`).set(bearer())).status).toBe(204);
+    linhas = await puxar(a);
+    const cab = linhas.filter((l) => l.tabela === 'orcamentos' && l.linha.id === o.id).at(-1)?.linha;
+    expect(cab?.excluido_em).not.toBeNull();
+    expect(item(segundo!.id)?.excluido_em).not.toBeNull();
+    // O caixa vê o excluído como excluído na consulta online (não importa).
+    expect((await consultarOrcamento(a, o.codigo)).body).toMatchObject({ excluido: true });
+    expect((await reservar(a, o.id)).status).toBe(409);
+  });
+});

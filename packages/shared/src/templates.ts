@@ -514,6 +514,79 @@ export function valoresDaVenda(
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Valores de um orçamento (Imprimir/PDF do orçamento, ERP 15.1; F3-B61)
+
+/** O que o orçamento precisa para virar valores de template (o `OrcamentoDetalhe` tem tudo isto). */
+export interface OrcamentoParaTemplate {
+  codigo: number;
+  data: string;
+  validoAte: string;
+  vendedorNome: string | null;
+  nome: string;
+  pessoaDocumento: string | null;
+  telefone: string | null;
+  email: string | null;
+  observacoes: string | null;
+  condicoesPagamento: string | null;
+  subtotalBruto: string;
+  descontoValor: string;
+  total: string;
+  itens: ReadonlyArray<{
+    produtoCodigo: number | null;
+    descricao: string;
+    quantidade: string;
+    unidade: string;
+    precoUnitario: string;
+    descontoItem: string;
+    valorTotal: string;
+  }>;
+}
+
+const dataTemplate = (d: string) => d.slice(0, 10).split('-').reverse().join('/');
+
+/**
+ * Os valores do orçamento para o `orcamento_logado` (o Imprimir/PDF da ERP 15.1): o cliente (o nome digitado ou o do
+ * cadastro, o documento formatado, o telefone e o e-mail), as datas, o vendedor, os itens na ordem gravada e os totais
+ * (o desconto soma o dos itens e o do total; o orçamento não tem acréscimo nem frete). A empresa e a loja vêm de
+ * `valoresBase` (o `GET /templates-documentos/padrao`).
+ */
+export function valoresDoOrcamento(
+  o: OrcamentoParaTemplate,
+  valoresBase: ValoresTemplate['valores'] = {},
+): ValoresTemplate {
+  const descontoItens = o.itens.reduce((t, i) => t.plus(dec(i.descontoItem)), dec(0));
+  return {
+    valores: {
+      ...valoresBase,
+      'cliente.nome': o.nome,
+      'cliente.documento': o.pessoaDocumento ? formatarCpfCnpj(o.pessoaDocumento) : null,
+      'cliente.telefone': o.telefone,
+      'cliente.email': o.email,
+      'orcamento.codigo': String(o.codigo),
+      'orcamento.data': dataTemplate(o.data),
+      'orcamento.validade': dataTemplate(o.validoAte),
+      'orcamento.vendedor': o.vendedorNome,
+      'orcamento.observacoes': o.observacoes,
+      'totais.subtotal': reaisTemplate(o.subtotalBruto),
+      'totais.desconto': reaisTemplate(descontoItens.plus(dec(o.descontoValor))),
+      'totais.acrescimo': reaisTemplate(0),
+      'totais.frete': reaisTemplate(0),
+      'orcamento.total': reaisTemplate(o.total),
+      condicoes_pagamento: o.condicoesPagamento,
+    },
+    itens: o.itens.map((i) => ({
+      codigo: i.produtoCodigo === null ? '' : String(i.produtoCodigo),
+      descricao: i.descricao,
+      quantidade: quantidadeTemplate(i.quantidade),
+      unidade: i.unidade,
+      precoUnitario: reaisTemplate(i.precoUnitario),
+      desconto: reaisTemplate(i.descontoItem),
+      total: reaisTemplate(i.valorTotal),
+    })),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Contratos do CRUD `/templates-documentos`
 
 export const filtroTemplatesSchema = z.object({

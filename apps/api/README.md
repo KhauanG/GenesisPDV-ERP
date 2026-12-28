@@ -11049,6 +11049,91 @@ pela recomendação, aval do dono de 24/12/2026).
      (as colunas das duas tabelas contra as `COLUNAS_FORA_DO_PAYLOAD` e os CHECKs; só os `orcamento.*` fora do anúncio);
      `eventos.spec.ts` e `contratos.spec.ts` do shared; `ContratosEventosTests` do PDV (o hash das fixtures).
 
+290. **Orçamentos no ERP: o cadastro, a situação, a reserva e a impressão** (Fase 3, F3-B61; ERP 15.1; MD 3.11.1;
+     SYNC 16.2; D116, D252, D256; README do ERP › decisão 131; sem migração nem permissão nova). As rotas ficam em
+     `src/orcamentos/orcamentos.controller.ts` e a precificação em `src/orcamentos/calculo.ts`; os contratos (zod, a
+     situação e a conta) em `packages/shared/src/orcamentos-erp.ts`, e os valores do template `orcamento_logado` no
+     `valoresDoOrcamento` de `templates.ts`. Toda gravação é `transacao(…, { travaVersao: true })` (as duas tabelas descem
+     pelo `operacao`) e trava a linha do orçamento (`for update`) antes de conferir a reserva e a versão.
+     - **Rotas:** `GET /orcamentos` (`orcamentos.ver`; Nome, Código, Data inicial/final, Situação em lista, Loja e
+       Vendedor; só as lojas permitidas), `GET /orcamentos/opcoes` (os vendedores ativos, o limite de desconto do usuário
+       e o "hoje" da loja: o perfil Vendedor não tem `usuarios.ver`), `POST /orcamentos/previa` (as linhas pelo cadastro,
+       sem gravar; a recusa da precificação volta em `erro` com o item, não como 4xx), `GET /orcamentos/:id`, `POST`
+       (`orcamentos.criar`), `PUT /:id` (`orcamentos.editar`), `DELETE /:id` (`orcamentos.excluir`), `POST
+       /:id/resposta` ("Marcar resposta", `orcamentos.editar`), `POST /:id/cancelar` (`orcamentos.editar`), `POST
+       /:id/duplicar` (`orcamentos.criar`) e `POST /:id/liberar-reserva` (`orcamentos.ver` **e** `vendas.cancelar`, o
+       motivo de 15 a 255; sem reserva vigente, `409` com `detalhes.motivo = 'sem_reserva'`). A loja fora das permitidas
+       é `403` na criação e `404` nas outras (não se revela o orçamento de outra loja); a loja só se escolhe na criação
+       (o `tg_orcamentos_filtro_imutavel` do 0030 a prende).
+     - **Uma conta só:** `subtotal_bruto`, `desconto_valor`, `desconto_pct`, o `desconto_item` e o `valor_total` de cada
+       item e o `total` saem do `calcularOrcamento` do shared, que chama o `calcularVenda` do F3-B54 (sem frete,
+       acréscimo nem desconto do cliente); a tela soma com a mesma função sobre as linhas da prévia. O desconto zerado
+       informado vira "sem desconto" (o `calcularVenda` recusa o zero). A precificação é a do caixa
+       (`resolverPrecoDec`, varejo, o `pdv.usa_preco_volume` e as somas do atacado por produto e grupo), sem embalagem,
+       lote, complemento nem troca de componente do combo (o `itens_orcamento` não tem essas colunas; o caixa e a
+       conversão escolhem ao importar). O **combo** é uma linha só com o preço do kit (`valorBrutoComboOrcamento`),
+       quantidade inteira, sem variação, sem desconto do item e sem "Alterar preço", e só com a composição válida. O
+       genérico e o "Solicita preço" exigem o `precoManual`; nos outros, o `precoManual` diferente do preço é o "Alterar
+       preço" (`vendas.alterar_preco`). As recusas do `calcularVenda` viram `422 REGRA_NEGOCIO` com `detalhes.codigo` e,
+       quando a mensagem é de um item, `detalhes.item`.
+     - **Revisar mantém o preço:** o item gravado (casado pelo `id`) que volta com o mesmo produto, a mesma variação e a
+       mesma quantidade, sem `precoManual` (ou com o mesmo preço), mantém o preço do orçamento (`origem_preco =
+       'orcamento'`); mudar um deles refaz o preço pelo cadastro. O id que não é deste orçamento, ou repetido no mesmo
+       corpo, é `422` com o item (as duas linhas gravariam no mesmo item e o cabeçalho somaria as duas). O Duplicar é o
+       contrário: código novo, a data de hoje no fuso da loja, sem resposta, os preços atuais (o `precoManual` só no que
+       pede preço), o mesmo desconto (o do total pelo tipo gravado, o dos itens em R$), sem a pessoa e o vendedor que
+       saíram do cadastro ou ficaram inativos (`p.ativa`, `u.ativo`); vale para qualquer status (o cancelado e o
+       convertido se refazem por ele). O vendedor do `POST`/`PUT` tem de ser ativo, como na lista do `GET /opcoes`; o
+       inativo só passa quando já é o gravado no orçamento (revisar o texto não obriga a trocá-lo).
+     - **O limite do usuário** (`limite_desconto_pct`; `vendas.desconto_acima_limite` passa) é o `orcamentoCabeNoLimite`
+       do shared, o mesmo na tela e no servidor: cada medida do `vendaCabeNoLimite` (cada item e o total, contra o valor
+       de tabela e **com a redução do "Alterar preço"**, como na venda do ERP) cabe no limite do usuário **ou não passa do
+       % efetivo do orçamento de referência** (`referenciaLimiteOrcamento`: o desconto gravado ÷ a base gravada, no total
+       e por item casado pelo `id`, com o mesmo produto e a mesma variação; em produto cruzado, com a folga de meio
+       centavo por arredondamento). Na criação não há referência (confere sempre, também o preço alterado sem desconto);
+       na revisão, a referência é o gravado; no Duplicar, o orçamento de origem, linha a linha. Assim o vendedor que
+       revisa o texto do orçamento em que o gerente deu 12% (ou o duplica, D257) não precisa de liberação, mas reduzir a
+       quantidade, tirar um item, baixar o preço ou o preço do cadastro que caiu com o mesmo desconto em R$ sobem o %
+       efetivo e pedem (comparar só o valor digitado deixava passar 50% "sem mudar o desconto"). O orçamento é o único
+       portão desse desconto: o caixa o importa sem consumir o limite do operador (PDV 24) e a conversão confere só a
+       parte nova (F3-B62).
+     - **Status e situação:** só o `aberto` se edita, se cancela e recebe a resposta (`422` com `detalhes.motivo` nos
+       outros); o **convertido não se exclui, não se edita nem se cancela** (`orcamento_convertido`, D252). O `PUT`
+       devolve a resposta a "sem resposta" (`respondido = 'nao'`, o orçamento mudou). A situação (Aberto, Aprovado,
+       Recusado, Expirado, Convertido, Cancelado) é derivada no SQL da listagem (`situacaoSql`, a que a API devolve e a
+       tela mostra) e no `situacaoOrcamento` do shared, a mesma regra (o teste de integração compara as duas), com o
+       "hoje" **no fuso da loja** (o `valido_ate` gerado do 0030 contra a data local: o vencido na virada do dia do
+       orçamento de ontem com 0 dia de validade); dias de validade de 0 a 365 (o CHECK do 0030 e o zod).
+     - **A reserva do caixa:** com a reserva vigente, editar, cancelar e excluir são recusados pela guarda única do
+       F3-B60 (`exigirSemReservaVigente`, `409 CONFLITO` com o caixa e o horário na mensagem, no fuso da loja: "o caixa 02
+       o importou e o reservou até 15:40", com o dia quando passa da meia-noite da loja; a tela mostra a mensagem como
+       veio); a resposta do cliente não
+       mexe no que o caixa importa e passa. A versão confere só a do cabeçalho (toda gravação toca o cabeçalho); a
+       reserva do caixa também sobe a versão, então a tela aberta antes de uma reserva recebe o `409` de versão e recarrega.
+     - **Itens casados pelo `id`:** o removido recebe `excluido_em` (o banco proíbe o `DELETE`, `tg_*_sem_delete`); o novo
+       recebe a sequência acima da maior **já usada, contando os excluídos** (o `uq_itens_orcamento_sequencia` não é
+       parcial); reordenar (a ordem dos mantidos mudou, ou um novo antes de um mantido) dá a todos os vivos sequências
+       novas acima da maior, na ordem da tela. A tela e o caixa mostram pela ordem da `sequencia`, sem supor 1..N.
+     - **Excluir** é lógico: o cabeçalho e os itens vivos recebem `excluido_em`, que desce ao caixa como exclusão
+       (tombstone); a consulta online do caixa vê `excluido` e a reserva é recusada.
+     - **Auditoria** (`entidade = 'orcamentos'`, localização "Vendas › Orçamentos"): `criar` (e o Duplicar, "› Duplicar",
+       com a cópia de qual), `editar` (e "› Marcar resposta"), `cancelar`, `excluir` e `liberacao` (o motivo na descrição).
+
+     Testes: `orcamentos-erp.test.ts` (as permissões e a loja não permitida, a prévia com o erro do item, os totais iguais
+     aos do `calcularOrcamento`, o limite pelo % efetivo (revisar o texto passa; reduzir a quantidade ou tirar um item
+     com o mesmo R$, no total e no item, é `403`), o "Alterar preço" acima do limite sem desconto é `403`, o genérico, o
+     combo numa linha, o id repetido, o vendedor inativo, a virada do dia no fuso da loja (também em duas lojas em
+     +14 e −11, onde a data local difere da UTC a qualquer hora, comparada com o `situacaoOrcamento`) e o filtro
+     Expirado, 0 a 365 dias, Marcar resposta e o `409` da versão, o convertido recusado nas três ações, a exclusão
+     lógica, remover e incluir de novo, reordenar, o preço mantido na revisão, o Duplicar com o preço novo do cadastro e
+     sem a pessoa e o vendedor inativos, o Duplicar e o limite contra o de origem, e o Liberar reserva sem
+     `vendas.cancelar`); o bloco F3-B61 do `orcamentos-eventos-online.test.ts` (o salvo no caixa aparece na listagem,
+     critério 24.3; o do ERP o caixa consulta e reserva; reservado, o ERP recusa editar, cancelar e excluir com o caixa
+     e o horário na mensagem; o Liberar reserva com a auditoria; o item removido e o orçamento excluído descem pelo
+     `operacao` como excluídos); `orcamentos-erp.spec.ts` do shared (a situação na virada em São Paulo e em Manaus, a
+     validade, o `orcamentoCabeNoLimite`, os schemas, a paridade com a fixture do caixa e os vetores de totais, o texto
+     do "Copiar texto" e as variáveis do `orcamento_logado`).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

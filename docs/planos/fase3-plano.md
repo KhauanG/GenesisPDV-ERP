@@ -2922,6 +2922,18 @@ conferida, e o merge fica para depois das 17h (o vigia implanta após a meia-noi
   aos do `calcularVenda`; "Abrir registro" da Auditoria; vitest.
 - **Pronto:** critério 24.3 "orçamento criado no PDV aparece em Vendas › Orçamentos"; um orçamento do ERP importável pelo caixa.
 - **Depende de:** F3-B54, F3-B55, F3-B60.
+- **[Feito (F3-B61)]** README da API › decisão 290, do ERP › decisão 131; ERP 15.1 (as regras Revisar, Limite de desconto, Combo e
+  Duplicar e as rotas); sem migração, sem permissão nova, sem D nova e sem mudança no `versoes_schema`. No shared,
+  `orcamentos-erp.ts` (zod, `situacaoOrcamento` no fuso da loja, `calcularOrcamento` sobre o `calcularVenda`, `textoOrcamento` do
+  "Copiar texto") e o `valoresDoOrcamento` do `orcamento_logado` em `templates.ts`. Na API, `orcamentos/orcamentos.controller.ts`
+  (CRUD, prévia, opções, Marcar resposta, Cancelar, Duplicar, Liberar reserva com `vendas.cancelar`) e `orcamentos/calculo.ts` (a
+  precificação do caixa, o combo numa linha com o preço do kit, o preço mantido na revisão, o id repetido recusado); o limite do
+  usuário é o `orcamentoCabeNoLimite` do shared (a tela e o servidor): cada medida cabe no limite ou não passa do % efetivo do
+  orçamento gravado (no Duplicar, o de origem), com a redução do "Alterar preço" contando, então revisar o texto não pede
+  liberação, mas reduzir a quantidade ou tirar um item com o mesmo R$ pede. No ERP, `paginas/vendas/Orcamentos.tsx`. Testes: `orcamentos-erp.test.ts`, o bloco F3-B61 do
+  `orcamentos-eventos-online.test.ts` (o critério 24.3 na listagem, o do ERP importável pelo caixa e os tombstones pelo
+  `operacao`), `orcamentos-erp.spec.ts` e `Orcamentos.test.tsx`. Fora: a conversão no ERP (F3-B62), o caixa (F3-B63), o envio por
+  e-mail e o link público (D116) e o anúncio (F3-B65).
 
 #### F3-B62 – Converter orçamento em venda no ERP
 - **Tamanho:** M · **Rigor:** completo (grava documento)

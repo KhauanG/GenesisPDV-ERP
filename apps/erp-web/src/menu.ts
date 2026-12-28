@@ -314,7 +314,13 @@ export const MENU: GrupoMenu[] = [
     rotulo: 'Vendas',
     icone: 'vendas',
     itens: [
-      { rotulo: 'Orçamentos', rota: '/vendas/orcamentos', permissao: 'orcamentos.ver', fase: 'Fase 3' },
+      {
+        rotulo: 'Orçamentos',
+        rota: '/vendas/orcamentos',
+        permissao: 'orcamentos.ver',
+        fase: 'Fase 3',
+        pronto: true,
+      },
       {
         rotulo: 'Reforço de caixa',
         rota: '/vendas/reforcos',

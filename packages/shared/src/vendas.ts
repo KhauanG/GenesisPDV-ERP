@@ -510,6 +510,9 @@ const numeroDecimal = z.union([z.number(), z.string().trim()]).transform((v, ctx
   return texto;
 });
 
+/** O número decimal em texto da venda do ERP, também nos itens do orçamento (F3-B61): o mesmo formato e a mesma mensagem. */
+export const numeroDecimalVenda = numeroDecimal;
+
 /** O desconto ou o acréscimo informado: em R$ (`valor`) ou em % (`percentual`), como o `DescontoInformado`. */
 export const descontoInformadoSchema = z.union([
   z.strictObject({ valor: numeroDecimal }),

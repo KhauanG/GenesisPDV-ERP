@@ -22,6 +22,7 @@ export * from './importacao.js';
 export * from './jcs.js';
 export * from './notas-entrada.js';
 export * from './orcamentos.js';
+export * from './orcamentos-erp.js';
 export * from './paginacao.js';
 export * from './perfis-padrao.js';
 export * from './permissoes.js';

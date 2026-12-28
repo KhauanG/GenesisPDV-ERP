@@ -4191,9 +4191,14 @@ cancelado.
 | Estoque | Orçamento não reserva estoque |
 | Reserva | Com um caixa usando o orçamento (reserva de 2 h), editar, cancelar, excluir e converter são recusados; Liberar reserva a solta (D255, D256) |
 | Excluir | Exclusão lógica; convertido não se exclui (D252) |
+| Revisar | Os itens casam pelo id; o item que volta com o mesmo produto, variação e quantidade **mantém o preço do orçamento**; mudar um deles refaz o preço pelo cadastro (a regra de preço do caixa, F3-B54). Só o Aberto se edita, cancela e recebe a resposta; gravar volta a resposta a "sem resposta" (F3-B61) |
+| Limite de desconto | O % efetivo (desconto ÷ valor de tabela, por item e no total, com a redução do preço alterado à mão, como na venda) cabe no limite do usuário ou não passa do % que o orçamento gravado já tinha (no Duplicar, o de origem): revisar o texto ou duplicar um orçamento com o desconto do gerente não pede liberação; subir o desconto, baixar o preço, reduzir a quantidade ou tirar um item mantendo o mesmo R$ pedem `vendas.desconto_acima_limite` (F3-B61) |
+| Combo | Uma linha com o preço do kit e a composição padrão, quantidade inteira, sem desconto do item; o caixa e a conversão montam os componentes (F3-B61) |
+| Duplicar | Código novo, hoje (no fuso da loja), sem resposta, preços atuais e o mesmo desconto, sem o cliente do cadastro e o vendedor que ficaram inativos; vale para qualquer situação (F3-B61) |
 
-**Entidades**: `orcamentos`, `itens_orcamento`, `templates_documentos`. **API**: `/api/orcamentos`,
-`POST /api/orcamentos/:id/converter`, `POST /api/orcamentos/:id/enviar`, `GET /publico/orcamentos/:token` (página
+**Entidades**: `orcamentos`, `itens_orcamento`, `templates_documentos`. **API**: `/api/orcamentos` (CRUD, `GET
+/opcoes`, `POST /previa`, `POST /:id/resposta`, `/:id/cancelar`, `/:id/duplicar` e `/:id/liberar-reserva`; F3-B61, README
+da API › decisão 290), `POST /api/orcamentos/:id/converter`, `POST /api/orcamentos/:id/enviar`, `GET /publico/orcamentos/:token` (página
 pública, token aleatório de 32 bytes, expira com a validade); os dois últimos adiados (D116).
 
 ### 15.2 Reforço de caixa (e abertura)

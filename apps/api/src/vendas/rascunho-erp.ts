@@ -279,7 +279,7 @@ export async function lerProdutos(
 }
 
 /** `ValidarComponente` do caixa: ativo, vendável e preço ≥ 0 (o componente de combo e a alternativa). */
-function motivoComponente(p: ProdutoCadastro): string | null {
+export function motivoComponente(p: ProdutoCadastro): string | null {
   if (!p.ativo) return `Produto inativo — não pode ser vendido (${p.nome}).`;
   if (!p.vendavel) return `Produto não é vendável (${p.nome}).`;
   if (dec(p.precoBase).isNeg()) return `Produto com preço negativo — procure o gerente (${p.nome}).`;
@@ -287,7 +287,7 @@ function motivoComponente(p: ProdutoCadastro): string | null {
 }
 
 /** `Venda.MotivoComponenteProibido` do caixa (decisão 23 do PDV): o retornável e o produzido não entram em combo. */
-function motivoProibidoNoCombo(p: ProdutoCadastro): string | null {
+export function motivoProibidoNoCombo(p: ProdutoCadastro): string | null {
   if (p.vasilhameProdutoId) return 'produto retornável não pode ser componente de combo';
   return p.tipo === 'produzido' ? 'produto produzido (ficha técnica) não pode ser componente de combo' : null;
 }
