@@ -13,6 +13,7 @@ import {
   escolherLotePeloTexto,
   errosRegraTipoEstoque,
   movimentoDeCompra,
+  loteVencido,
   ordenarLotesFefo,
   quantidadeMovimento,
   quantidadeMovimentoTexto,
@@ -425,5 +426,17 @@ describe('lote pelo texto (PDV 10.10, regras 8, 11 e 15; D76; F3-B20)', () => {
       l('0', 'B', '2026-12-01'),
     ];
     expect([...lista].sort(compararLotesCaixa).map((x) => x.id)).toEqual(['0', '1', '2', '4', '3']);
+  });
+});
+
+describe('lote vencido (RegrasLote.Vencido do caixa; README da API › decisão 288)', () => {
+  it('vence no dia seguinte à validade: no próprio dia ainda vende; sem validade nunca vence', () => {
+    expect(loteVencido('2026-12-27', '2026-12-28')).toBe(true);
+    expect(loteVencido('2026-12-28', '2026-12-28')).toBe(false);
+    expect(loteVencido('2026-12-29', '2026-12-28')).toBe(false);
+    expect(loteVencido(null, '2026-12-28')).toBe(false);
+    expect(loteVencido(undefined, '2026-12-28')).toBe(false);
+    // Data com hora (vinda de um timestamp): conta só o dia.
+    expect(loteVencido('2026-12-27T23:00:00.000Z', '2026-12-28')).toBe(true);
   });
 });

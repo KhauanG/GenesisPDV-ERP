@@ -83,3 +83,15 @@ describe('imprimirVale (F3-B50)', () => {
     expect(svg).toContain('<rect x="10" y="0"');
   });
 });
+
+describe('imprimirVale do vale-troca (F3-B59)', () => {
+  it('o vale da devolução no ERP sai com o título VALE-TROCA; o do cancelamento, VALE-COMPRA', () => {
+    const { escrito } = janelaSimulada();
+    imprimirVale({ ...VALE, tipo: 'vale_troca' });
+    expect(escrito()).toContain('<h1>VALE-TROCA</h1>');
+    vi.restoreAllMocks();
+    const outra = janelaSimulada();
+    imprimirVale({ ...VALE, tipo: 'vale_compra' });
+    expect(outra.escrito()).toContain('<h1>VALE-COMPRA</h1>');
+  });
+});

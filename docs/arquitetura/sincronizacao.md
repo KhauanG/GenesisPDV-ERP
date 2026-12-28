@@ -4270,7 +4270,8 @@ sequenceDiagram
   cada movimento `VENDA_PDV` do item de origem (9.16; README da API › decisão 269), e não ao
   `itens_venda.custo_unitario`, que soma o custo dos complementos e da ficha técnica, que não voltam; a mercadoria acima
   do vendido entra sem lote, ao custo da saída (D283); sem venda de origem, ao custo médio atual. A devolução pelo ERP
-  (`DEVOLUCAO_ERP`, MD 3.13.1) ainda diz `itens_venda.custo_unitario`: o F3-B50 decide se segue a regra da troca.
+  (`DEVOLUCAO_ERP`, MD 3.13.1) segue a mesma regra, desde a saída `VENDA_ERP` da venda do ERP e a `VENDA_INTEGRACAO`
+  da de integração (F3-B59, README da API › decisão 286).
 
 ### 15.5 Volume de sincronização do estoque
 

@@ -40,7 +40,7 @@
 import {
   ORDENACOES_VENDAS_GERAL_LUCRO,
   RELATORIO_VENDAS_GERAL,
-  ROTULOS_RESOLUCAO_TROCA,
+  textoResolucaoTroca,
   textoVendaOrigemTroca,
   dec,
   decTexto,
@@ -102,7 +102,9 @@ const HORA_LOCAL = sql`extract(hour from coalesce(v.finalizada_em, v.iniciada_em
 
 /** O pagamento que conta no Tipo (alias `pv`): o aprovado; nas canceladas, também o estornado pelo cancelamento. */
 const pagamentoDoTipo = (f: Pick<FiltrosVendasGeral, 'tipo'>): SQL =>
-  f.tipo === 'canceladas' ? sql`(pv.status in ('aprovado', 'estornado'))` : PAGAMENTO_CONTA;
+  f.tipo === 'canceladas'
+    ? sql`(pv.status in ('aprovado', 'estornado') and pv.excluido_em is null)`
+    : PAGAMENTO_CONTA;
 
 /**
  * Confere a ordenação por custo e lucro (`vendas.ver_lucro`, 403), as lojas (entre as permitidas, 403; existentes,
@@ -309,7 +311,9 @@ function grupo(agruparPor: Exclude<AgrupamentoVendasGeral, 'nenhum'>, corte: str
         bruta: [sql`v.loja_id`, sql`v.numero_caixa`],
         junta: sql`join lojas lg on lg.id = a.k1`,
         chave: sql`lg.id::text || ':' || a.k2`,
-        rotulo: sql`'Caixa ' || lpad(a.k2::text, 2, '0') || ' · ' || lg.codigo || ' - ' || lg.nome`,
+        // F3-B57: o caixa 0 é o da venda feita no ERP.
+        rotulo: sql`case when a.k2 = 0 then 'ERP' else 'Caixa ' || lpad(a.k2::text, 2, '0') end
+                    || ' · ' || lg.codigo || ' - ' || lg.nome`,
         ordem: sql`lpad(lg.codigo::text, 6, '0') || lpad(a.k2::text, 3, '0')`,
       };
     case 'forma_pagamento':
@@ -428,11 +432,17 @@ function sqlTrocas(sessao: Sessao, f: FiltrosVendasGeral, pagina: Pagina): SQL {
            vo.numero_exibicao as venda_origem_numero, ${DIA_TROCA}::text as dia,
            to_char(tr.ocorrida_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as ocorrida_em,
            u.nome as operador_nome, tr.resolucao, tr.motivo, x.itens,
-           coalesce(x.valor, 0)::numeric(15, 2)::text as valor, round(x.custo, 2)::text as custo
+           coalesce(x.valor, 0)::numeric(15, 2)::text as valor, round(x.custo, 2)::text as custo, ab.abatido
       ${DE_TROCAS}
       left join pessoas p on p.id = ${CLIENTE_TROCA}
       left join usuarios u on u.id = tr.operador_id
       ${somasTroca(sessao)}
+      -- Decisão 287: o que a devolução do ERP abateu do a prazo (a auditoria da gravação, como no lerTrocas).
+      left join lateral (
+        select au.depois ->> 'valor_a_prazo_abatido' as abatido from auditoria au
+         where tr.origem = 'erp' and au.entidade = 'trocas' and au.registro_id = tr.id and au.acao = 'criar'
+         order by au.ocorrido_em, au.id
+         limit 1) ab on true
      where ${sql.join(condicoesTroca(sessao, f), sql` and `)}
      order by ${ordem}
      ${pagina ? sql`limit ${pagina.limite} offset ${pagina.deslocamento}` : sql``}`;
@@ -564,6 +574,7 @@ interface LinhaBancoTroca {
   itens: number;
   valor: string;
   custo: string | null;
+  abatido: string | null;
   [k: string]: unknown;
 }
 
@@ -591,6 +602,7 @@ const linhaTroca = (r: LinhaBancoTroca): LinhaTrocaVendaGeral => ({
   motivo: r.motivo,
   itens: Number(r.itens),
   valorDevolvido: r.valor,
+  valorAPrazoAbatido: r.abatido ?? null,
   custo: r.custo,
 });
 
@@ -789,6 +801,11 @@ async function paginaTrocas(
 }
 
 const numero = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+/**
+ * A coluna Caixa do arquivo (F3-B57): o caixa 0 (a venda feita no ERP) sai como "ERP"; o do PDV continua número, para
+ * a planilha ordenar e filtrar como antes (a tela usa o `rotuloCaixaVenda` do shared).
+ */
+const caixaDoArquivo = (v: unknown): number | string => (Number(v) === 0 ? 'ERP' : Number(v));
 /** O instante na hora de parede do fuso da loja (a exportação mostra a hora de Brasília; `naHoraDoFuso`). */
 const instante = (v: unknown, fuso: string) => (v ? naHoraDoFuso(new Date(v as string), fuso) : null);
 
@@ -796,7 +813,7 @@ const instante = (v: unknown, fuso: string) => (v ? naHoraDoFuso(new Date(v as s
 function colunasAnalitico(f: FiltrosVendasGeral): ColunaVenda<LinhaBancoVenda>[] {
   const colunas: ColunaVenda<LinhaBancoVenda>[] = [
     { rotulo: 'Loja', valor: (r) => `${r.loja_codigo} - ${r.loja_nome}`, largura: 24 },
-    { rotulo: 'Caixa', valor: (r) => Number(r.numero_caixa) },
+    { rotulo: 'Caixa', valor: (r) => caixaDoArquivo(r.numero_caixa) },
     { rotulo: 'Venda', valor: (r) => r.numero_exibicao, largura: 18 },
     { rotulo: 'Cliente', valor: (r) => r.cliente_nome, largura: 30 },
     { rotulo: 'Dia operacional', valor: (r) => r.dia },
@@ -824,7 +841,7 @@ function colunasAnalitico(f: FiltrosVendasGeral): ColunaVenda<LinhaBancoVenda>[]
 /** As colunas do arquivo no Tipo "Trocas" (F3-B50A): as da tela, com o custo da entrada marcado (`vendas.ver_lucro`). */
 const COLUNAS_TROCAS: ColunaVenda<LinhaBancoTroca>[] = [
   { rotulo: 'Loja', valor: (r) => `${r.loja_codigo} - ${r.loja_nome}`, largura: 24 },
-  { rotulo: 'Caixa', valor: (r) => Number(r.numero_caixa) },
+  { rotulo: 'Caixa', valor: (r) => caixaDoArquivo(r.numero_caixa) },
   { rotulo: 'Troca', valor: (r) => Number(r.codigo) },
   { rotulo: 'Origem', valor: (r) => (r.origem === 'erp' ? 'ERP' : 'Caixa') },
   { rotulo: 'Cliente', valor: (r) => r.cliente_nome, largura: 30 },
@@ -837,7 +854,12 @@ const COLUNAS_TROCAS: ColunaVenda<LinhaBancoTroca>[] = [
       textoVendaOrigemTroca({ semVendaOrigem: r.sem_venda_origem, vendaOrigemNumero: r.venda_origem_numero }),
     largura: 28,
   },
-  { rotulo: 'Resolução', valor: (r) => ROTULOS_RESOLUCAO_TROCA[r.resolucao] ?? r.resolucao, largura: 20 },
+  {
+    rotulo: 'Resolução',
+    valor: (r) =>
+      textoResolucaoTroca({ resolucao: r.resolucao, valorDevolvido: r.valor, valorAPrazoAbatido: r.abatido }),
+    largura: 20,
+  },
   { rotulo: 'Motivo', valor: (r) => r.motivo, largura: 30 },
   { rotulo: 'Itens', valor: (r) => Number(r.itens) },
   { rotulo: 'Custo da entrada', valor: (r) => numero(r.custo), lucro: true },

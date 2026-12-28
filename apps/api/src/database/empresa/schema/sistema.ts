@@ -2,6 +2,7 @@
  * MD 3.1 – configurações, templates, numerações, arquivos, tarefas, alertas e mensagens.
  * `auditoria` (particionada por mês) é criada em SQL na migração customizada; ver `../auditoria.ts`.
  */
+import { TIPOS_TEMPLATE } from '@genesis/shared';
 import { sql } from 'drizzle-orm';
 import {
   bigint,
@@ -48,25 +49,8 @@ export const configuracoes = pgTable(
   ],
 );
 
-export const TIPOS_TEMPLATE = [
-  'orcamento_logado',
-  'orcamento_nao_logado',
-  'email_cliente',
-  'recibo_remessa_boleto',
-  'recibo_receber',
-  'recibo_pagar',
-  'recibo_venda',
-  'impressao_venda',
-  'cupom_cabecalho',
-  'cupom_rodape',
-  'vale_compra',
-  'ordem_servico',
-  'whatsapp_cupom',
-  'whatsapp_orcamento',
-  'whatsapp_cobranca',
-  'whatsapp_pedido_pronto',
-  'whatsapp_pesquisa',
-] as const;
+/** Os tipos do template (MD 3.1.3): a lista é do shared, com o catálogo de variáveis de cada tipo (F3-B55). */
+export { TIPOS_TEMPLATE };
 
 const listaSql = (valores: readonly string[]) => sql.raw(valores.map((v) => `'${v}'`).join(','));
 

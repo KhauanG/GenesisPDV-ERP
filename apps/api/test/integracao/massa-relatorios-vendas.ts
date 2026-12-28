@@ -288,7 +288,9 @@ export async function carregarMassaVendas(
       .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/g, hora)
       .replace(/"dia_operacional": "\d{4}-\d{2}-\d{2}"/g, `"dia_operacional": "${DIA_MASSA}"`)
       .replace(/"numero_caixa": 2/g, `"numero_caixa": ${p.numero}`);
-    expect(texto).not.toMatch(/01a18/);
+    // Nenhum id da fixture sobrou: procura o id inteiro (o trecho "01a18" pode aparecer por acaso no meio de um id
+    // sorteado pelo uuidv7, e o primeiro bloco do id novo é a hora de agora, nunca 01a18…).
+    expect(texto).not.toMatch(/01a18[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/);
     return JSON.parse(texto) as Payload;
   }
 

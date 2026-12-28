@@ -1975,7 +1975,7 @@ Editor de templates de orçamento (`templates_documentos`, modelo 3.1.3, com `ti
 | Template | seleção: existentes + **Novo Template** | |
 | Tipo (o "uso" do Nuvem3) | enum `orcamento_logado` (impressão/envio pelo usuário do ERP ou PDV) / `orcamento_nao_logado` (página pública do orçamento aberta pelo cliente pelo link) | coluna `tipo` |
 | Descrição | texto(255) | coluna `descricao`; `nome` = nome curto do template |
-| Assunto | texto(150) | assunto do e-mail ao enviar o orçamento; aceita variáveis |
+| Assunto | texto(150) | assunto do e-mail ao enviar o orçamento; aceita variáveis. **Sem uso por ora (D116: sem e-mail e sem link público)**: a tela não mostra o campo no orçamento, e o assunto já gravado fica guardado para quando o envio voltar |
 | Conteúdo | editor de texto rico (Tiptap/Mantine RichTextEditor, no lugar do CKEditor do Nuvem3), `formato = 'html'` | variáveis do catálogo único do shared (F3-B55): `{{empresa.*}}`, `{{loja.*}}`, `{{cliente.*}}`, `{{orcamento.codigo}}` (ou `{{orcamento.numero}}`), `{{orcamento.validade}}`, `{{orcamento.itens}}` (ou `{{itens}}`), `{{orcamento.total}}`, `{{totais.*}}`, `{{condicoes_pagamento}}`; os nomes dos templates já gravados e os desta tabela são sinônimos; variável desconhecida é recusada ao gravar |
 | Loja | →`lojas` ou vazio (todas) | coluna `loja_id` |
 | Padrão | booleano | um padrão por (tipo, loja) — `uq_templates_documentos_padrao`; é o template usado (não há chave de configuração) |
@@ -1984,6 +1984,18 @@ O formato é definido pelo tipo (D251): `recibo_venda`, `vale_compra` e `cupom_*
 de texto simples); os demais, `html`. A loja não muda depois de gravada.
 
 Botões: **Gravar**, **Pré-visualizar** (com um orçamento de exemplo), **Excluir template**.
+
+**Implementado no F3-B55** (README da API › decisão 282, do ERP › decisão 127): rotas `/templates-documentos` (lista,
+detalhe, gravação com `versao`, exclusão lógica, `pre-visualizar` e `padrao`, o padrão em vigor da loja, senão o de todas,
+que o Imprimir da venda e do orçamento leem); o HTML é sanitizado na API (sem script, atributo de evento, `style` nem link
+que não seja `https`/`http`/`mailto`) e a pré-visualização abre num quadro isolado, sem script. O **tipo** também não muda
+depois de gravado; marcar um padrão desmarca o anterior do mesmo tipo e loja; o padrão de todas as lojas não se desmarca,
+desativa nem exclui (marque outro), e o que perdeu a marca ganha a sua linha na auditoria. Os tipos sem catálogo ainda (OS,
+remessa de boleto, WhatsApp) ficam para a fase deles.
+
+**Uso de cada template enquanto vale a D116** (F3-Q46 = A): o `orcamento_logado` é o do **Imprimir/PDF** do orçamento
+(F3-B61), e o envio ao cliente é o **"Copiar texto"**, colado no WhatsApp à mão; o `orcamento_nao_logado` (link público) fica
+guardado, sem uso, até o envio por e-mail e pelo link voltar (o F3-B64 não entra). A ajuda da aba diz isso.
 
 ### 9.7 Aba 7 – Financeiro [P4]
 
@@ -2155,7 +2167,10 @@ botão **Restaurar padrão**.
 
 Na tela (Fase 3, F3-B12): Usa Remessa, Bloqueia PF fora do estado e Valida volumes NFe aparecem desabilitadas, com o selo
 "Fase 6" (NF-e); as que nem o caixa nem a nuvem leem levam "sem efeito ainda"; as da venda do ERP passam a valer no PR-28
-(F3-B56 a B58), e os dois templates são escolhidos aqui (F3-B55).
+(F3-B56 a B58), e os dois templates são escolhidos aqui (F3-B55: o bloco "Templates de impressão da venda e do recibo",
+com o mesmo editor da aba Orçamentos; o recibo em texto simples). Título do recibo e Usa Recibo saem do "sem efeito ainda"
+no F3-B55 (o título entra no recibo pela variável `{{configuracao.vendas.titulo_recibo}}`), com o aviso de que o caixa
+ainda não os lê.
 
 ---
 
@@ -4271,6 +4286,15 @@ e NF-e (Fase 6). **Fase 3 (PR-28)**: Nova venda, Rascunho, Complementos, Devolu�
 `relatorios.exportar`, com `vendas.ver`; custo e lucro só com `vendas.ver_lucro`). **Fase 3 (F3-B52b, D235)**: a venda paga só
 com `consumo_interno` (baixa interna, 10.2) aparece marcada, com filtro próprio ("Baixa interna": todas, só elas, sem elas), e
 fica fora dos totais (contada à parte no rodapé); no detalhe, a marca e o motivo (implementado; README do ERP › decisão 124).
+**Implementado no F3-B58 (README da API › decisão 285, do ERP › decisão 128):** o botão **Nova venda** (com
+`vendas.criar`, abre `/vendas/nova`); o filtro **Documento fiscal** com "Todos" e "Sem documento" (a venda sem documento em
+transmissão, autorizado, em contingência ou cancelado: a venda do ERP sai assim até a fase fiscal e a nota é emitida à mão
+no Nuvem3, F3-Q38 = D108; as outras opções da tabela chegam com a fase fiscal); o Caixa "ERP" na coluna Loja/Caixa da
+venda do caixa 0; e o **Exportar** (`GET /vendas/exportacao`, CSV ou Excel, na hora ou em segundo plano pela fila de
+tarefas, com os filtros e a ordenação da tela; o acesso conferido de novo quando a tarefa roda; custo e lucro só com
+`vendas.ver_lucro`). No detalhe, os complementos do item, o lote com a validade, a promoção e a origem do preço
+("Preço digitado", "Atacado"...), o frete nos totais, os vencimentos de cada pagamento e a aba Complementos da venda do
+ERP. A coluna Documento fiscal e a chave de acesso continuam com a fase fiscal.
 
 | Filtro | Tipo | Padrão |
 |---|---|---|
@@ -4303,6 +4327,57 @@ fica fora dos totais (contada à parte no rodapé); no detalhe, a marca e o moti
 Totalizadores no rodapé (quantidade, total bruto, descontos, total líquido). Botão **Nova venda** (venda ERP).
 
 #### 15.4.2 Formulário (`Venda.aspx` → `/vendas/:id/:aba`)
+
+**Implementado no F3-B56 (a API do rascunho; README da API › decisão 283):** `POST /vendas` cria o rascunho no caixa 0
+com o número reservado; `PUT /vendas/:id` grava o rascunho inteiro com a `versao` (409 se mudou), recalculando preço,
+combo, complementos, rateios e totais pelo cadastro (a conta da tela não é aceita); `DELETE /vendas/:id` exclui o
+rascunho (o número fica usado); `PUT /vendas/:id/complementos` grava a aba Complementos também depois de finalizada
+(só na venda do ERP não cancelada, D247). O item leva o lote escolhido (do produto, da variação e do estoque da loja;
+nunca o lote inativo nem o vencido, validade antes de hoje no fuso da loja, recusados ao gravar e ao finalizar, e a tela
+não oferece o vencido: README da API › decisão 288, D287 (A), respondida pelo dono; o item deixado em FEFO, sem lote
+escolhido, ainda baixa o vencido primeiro pelo motor de estoque, D290, pergunta pendente),
+e o detalhe devolve o que o formulário informou (o desconto do cliente ligado ou retirado, o do operador e o acréscimo
+em R$ ou %) para reabrir o rascunho. A listagem ganhou a situação **Rascunho** (o período e a coluna Data pela data de
+criação); "Todas" e os relatórios continuam sem ele. Permissões da D244 (o Vendedor termina o próprio rascunho). Finalizar,
+cancelar a venda do ERP e as telas ficam com o F3-B57/B58.
+
+**Implementado no F3-B57 (a API do Finalizar; README da API › decisão 284):** `POST /vendas/:id/finalizar` recebe o
+mesmo corpo do `PUT` (com a `versao`), grava o rascunho recalculado pelo cadastro e finaliza na mesma transação; o
+segundo clique devolve a venda já finalizada (`jaFinalizada`), sem lançar de novo. As recusas voltam com o código em
+`detalhes.codigo` (sem itens; pagamentos diferentes do total, sem troco; vendedor obrigatório com
+`pdv.forca_escolha_vendedor`; modalidade do frete com `vendas.exige_tipo_frete`; a forma que exige o cliente; a falta de
+estoque com `vendas.valida_estoque`, com a lista do que falta), e o limite de crédito do cliente só avisa (`avisos`). A
+forma a prazo que chega sem vencimentos ganha as parcelas mensais a partir do dia da venda com
+`vendas.gera_datas_parcelamento` (o servidor só completa o que faltar; os vencimentos editáveis são da tela). O botão e a
+tela são do F3-B58.
+
+**Implementado no F3-B58 (as telas; README do ERP › decisão 128, da API › decisão 285):** `/vendas/nova` (registrada antes
+de `/vendas/:id/:aba?`; exige `vendas.ver` e `vendas.criar`, como o `POST /vendas`: pela D244, criar é só com
+`vendas.criar`, e o `vendas.editar` vale para o rascunho que já existe) abre o formulário vazio, e o rascunho de quem
+pode alterá-lo (D244) reabre no mesmo formulário em `/vendas/:id/:aba`. O aviso fixo "Sem documento fiscal: emita a
+nota no Nuvem3 até a fase fiscal." (F3-Q38) fica no topo, e a aba Documento fiscal diz "Fase 3F". **Dados Gerais**: loja,
+cliente (com os endereços dele), vendedor, tipo de preço, CPF/CNPJ e nome na nota e a grade Produto (com a variação, as
+posições do combo com as alternativas e os complementos), Lote (FEFO ou um lote com a validade e o saldo), Qtd, Preço (o
+do cadastro como dica; editável só no produto que pede preço ou com `vendas.alterar_preco`), Desconto (R$ ou %), Total e
+Saldo (em vermelho quando falta, com "Valida estoque"; vazio quando o estoque da loja está fora dos estoques permitidos do
+usuário, a regra da 8.2.11). O preço e o bruto de cada linha vêm da prévia do servidor (`POST /vendas/previa`, o mesmo
+cálculo da gravação, que também marca a linha repetida com `vendas.permite_produtos_iguais` = Não) e os totais são
+calculados na hora pelo shared, sem esperar a rede. O desconto acima do limite do usuário (`usuarios.limite_desconto_pct`,
+a mesma conta da gravação) aparece como aviso no topo antes de gravar, salvo com `vendas.desconto_acima_limite`.
+**Complementos**: os campos da aba; depois de finalizada, continuam editáveis (`PUT /vendas/:id/complementos`), menos o
+valor do frete (só leitura). **Financeiro**: o aviso do limite de crédito (só aviso, D246), desconto e acréscimo no total,
+o desconto do cliente (pode ser retirado), os totais e a grade de pagamentos só com as formas que a venda do ERP aceita na
+loja (`GET /vendas/opcoes-erp`); a forma a prazo, com `vendas.gera_datas_parcelamento` = Sim, gera os vencimentos mensais
+(a primeira parcela um mês depois, a sobra dos centavos na primeira), editáveis, e "Gerar vencimentos mensais" refaz;
+quando as parcelas de uma forma que permite parcelar põem o preço parcelado nos itens (a prévia marca a linha), o modal
+"Preço parcelado" mostra o novo total para confirmar, e não confirmar volta os pagamentos a 1 parcela (o rascunho que já
+abre parcelado vale como confirmado); "Falta pagar" mostra a diferença. **Botões**: Voltar, Cancelar (o rascunho é
+excluído com confirmação; a venda nova só volta), Imprimir (o `impressao_venda`; na venda do ERP sem documento fiscal, também o recibo não fiscal `recibo_venda`
+quando a loja usa recibo, `vendas.usa_recibo`), Gravar e Finalizar (com confirmação; as recusas do servidor aparecem no
+topo, com a lista do que falta no estoque, e o aviso do limite volta como notificação). Na venda nova, o Finalizar grava
+o rascunho antes de finalizar; se o servidor recusa, a tela passa a ser a desse rascunho (`/vendas/:id`, com a recusa no
+topo), e a nova tentativa vai para o mesmo rascunho, sem criar outro nem gastar outro número. A finalizada abre no detalhe,
+com o Cancelar venda.
 
 Abas: **Dados Gerais** · **Complementos** · **Financeiro** · **Documento fiscal (Novo)** · **Histórico (Novo)**.
 
@@ -4377,11 +4452,13 @@ stateDiagram-v2
 | Regra | Detalhe |
 |---|---|
 | Finalizar (ERP) | Numa transação: confirma o número reservado no rascunho (caixa 0 da loja, `numeracoes` `venda`, dono `nuvem`), grava `finalizada_em`/`dia_operacional`, gera `VENDA_ERP` (e `BAIXA_INSUMO`/componentes de kit) no estoque vinculado da loja com custo gravado, gera contas a receber (14.10) e grava a comissão prevista por item em `itens_venda.comissao_pct` e `itens_venda.valor_comissao` (não há tabela de comissões). Depois de finalizada, itens, valores, cliente e pagamentos ficam somente leitura (data de entrega, observações, modalidade e tipo do frete, volumes e transportadora continuam editáveis enquanto a venda não for cancelada nem tiver NF-e autorizada; o **valor do frete não**, porque entra no total; D247). Contas a receber só na Fase 4 (D111). Permissão: `vendas.editar`, ou `vendas.criar` no rascunho do próprio usuário (D244) |
+| Cálculo da venda (F3-B54) | Uma conta só para a tela e para o servidor, igual à do caixa: `packages/shared/src/venda-calculo.ts`, em decimal. Preço pela regra do PDV 11.3 (loja, quantidade, mix, atacado, embalagem; sem promoção automática, D110; o preço manual guarda o `preco_tabela` para o limite), combo rateado pelo varejo dos componentes (nenhuma linha abaixo de R$ 0,01), ficha técnica com a perda em 3 casas, desconto do item e no total com o líquido mínimo de R$ 0,01 por item, o desconto padrão do cliente (origem `cliente`) fora do limite do operador, acréscimo e frete rateados pela mesma base. O que passaria do máximo é recusado (o caixa ajusta ao recalcular); o desconto de um item de combo vai no total. Paridade com o caixa pelos vetores de `packages/shared/testes/precos/` (README da API › decisão 281) |
 | Vendas do PDV | Chegam pelo evento `venda.finalizada` (sync 9.7: itens, complementos, pagamentos, parcelas, TEF, PIX, operador, vendedor, sessão); o **documento fiscal** chega em eventos próprios `nfce.*` (`nfce.autorizada`, `nfce.contingencia`, `nfce.rejeitada`, `nfce.cancelada`, sync 9.10–9.14), que atualizam `documentos_fiscais` e `vendas.status_fiscal`. São **somente leitura** no ERP. Se a venda referir cliente criado no caixa (`pessoa.criada_no_caixa`), aplica 7.2 (mescla por CPF/CNPJ via `pessoas_aliases`) |
 | Cancelar venda | Exige motivo (15–255 caracteres), `vendas.cancelar` e `vendas.ver` (a gravação devolve o detalhe). **Prevenção (venda de PDV, sync 10.4)**: antes de cancelar, o ERP consulta o terminal de origem em `terminais` — se o último heartbeat informou a venda em `terminais.vendas_cancelamento_pendente` (o PDV ainda não envia o campo), **bloqueia** ("o caixa já cancelou esta venda; aguarde a sincronização"), e bloqueia também quando o `venda.cancelada` do caixa já chegou e parou na fila (`eventos_recebidos` em `recebido`, `erro` ou `retido`: "resolva-o na aba Eventos com erro do terminal"); se o terminal está offline (`ultimo_contato_em` antigo) ou com `eventos_pendentes > 0`, **avisa** ("o caixa está offline com N eventos pendentes; um cancelamento feito lá ainda pode chegar") e exige confirmação. Venda com **NFC-e/NF-e autorizada**: só dentro do prazo legal de cancelamento (10.3.3; NF-e 24 h), e a nuvem envia o evento de cancelamento à SEFAZ [P6] (`documentos_fiscais_eventos`, `origem = 'erp'`) — sem autorização do evento, a venda não é cancelada. Fora do prazo: bloqueado, com orientação para devolução. Efeitos: `CANC_VENDA_*` no estoque, cancelamento/estorno das contas a receber (14.10), estorno de comissão, `cancelamento_origem = 'erp'`. **`vendas` não desce ao PDV** (modelo 6.2): o cancelamento chega ao terminal de origem pela **projeção de status das vendas** do fluxo `operacao` (sync 16.3, ajuste M13), que impede troca/reimpressão da venda cancelada |
 | Cancelamento de venda de sessão fechada | Pede a **forma de devolução ao cliente** (dinheiro do cofre → saída na conta corrente escolhida; estorno no cartão → informativo; vale compra → gera vale, a partir do anúncio da v3, na R4: emitido pelo caixa `00`, com os 4 dígitos mostrados uma vez, pelo total menos a parte paga com vale; D230; **implementado no F3-B50**: um `vale_compra` com `origem_tipo = 'venda'`, a validade por `pdv.vale_compra_validade_dias`, o cliente da venda ou o escolhido no modal, obrigatório acima de `pdv.vale_exige_cliente_acima`, a conferência conforme `pdv.vale_exige_conferencia`, o "Imprimir vale" pelo navegador; os dígitos nunca vão a log, auditoria nem outra tela; README da API › decisão 274, do ERP › decisão 121) |
 | Cancelar venda do PDV na Fase 3 (F3-B11; D112, D113) | `GET /vendas/:id/cancelamento` (a prévia do modal) e `POST /vendas/:id/cancelar` (`vendas.cancelar`, motivo de 15 a 255). **Sessão ainda aberta: bloqueado** com "cancele no caixa" (D112: o dinheiro está na gaveta e o fechamento ficaria errado). **Sessão fechada** com valor: escolher a forma de devolução — dinheiro do cofre, estorno no cartão ou devolução por PIX (o vale aparece desabilitado até o anúncio da v3, na R4, e emite o vale do caixa `00` depois dela; F3-B50, D230) —, **só registrada** até a Fase 4 (na auditoria do cancelamento e no detalhe da venda; nenhum movimento de caixa nem conta corrente) (D113). Bloqueados também: venda com troca ("cancele a troca primeiro"), venda com documento fiscal (fase fiscal) e a venda que o caixa já cancelou e ainda não sincronizou. O caixa de origem offline ou com eventos pendentes pede o "Estou ciente"; o caixa abaixo do PDV 0.14.0 é só avisado de que não verá o cancelamento até atualizar. Efeitos: o estoque volta ao custo da venda (`CANC_VENDA_PDV`, os vazios conforme `pdv.cancelamento_devolve_vazios`), os pagamentos ficam `estornado`, `cancelamento_origem = 'erp'` e a projeção `vendas_status_pdv` desce ao caixa (sync 16.3). Na venda paga com vale, o valor em vale volta ao vale e a forma de devolução vale só para o resto; paga só com vale, não pede forma (D215; **implementado no F3-B42**: a prévia traz `valorVoltaAoVale` e `valorADevolver`, o modal mostra "R$ X voltam ao vale" e "Devolver R$ Y ao cliente", e a auditoria grava os dois; README da API › decisão 268, do ERP › decisão 120). A baixa interna também não pede forma de devolução (D235; implementado no F3-B52b: a prévia traz `baixaInterna`, `exigeFormaDevolucao` falso e `valorADevolver` zero, e o modal diz "A mercadoria volta ao estoque; não há dinheiro a devolver."). A prévia avisa "recolher N cascos do cliente" na venda com comodato (F3-B39). README da API › decisão 229 |
-| Cancelar venda do ERP (F3-B57, D248) | O mesmo endpoint: sem terminal nem sessão, `CANC_VENDA_ERP` e `ESTORNO_BAIXA_INSUMO`; pede a forma de devolução ao cliente quando o total é maior que zero, só registrada até a Fase 4 |
+| Cancelar venda do ERP (F3-B57, D248) | O mesmo endpoint: sem terminal nem sessão, `CANC_VENDA_ERP` e `ESTORNO_BAIXA_INSUMO` (cada saída volta no lote dela); pede a forma de devolução ao cliente quando o total é maior que zero, só registrada até a Fase 4; a auditoria diz "do ERP". A venda de integração continua bloqueada (cancela na plataforma) |
+| Finalizar (ERP) — o que a Fase 3 grava (F3-B57; D109, D246, F3-Q39, F3-Q41) | As saídas na hora do Finalizar, no estoque da loja, sem terminal: o item e o complemento com saldo próprio como `VENDA_ERP`, a ficha técnica (do item e do complemento ligado a um Produzido) como `BAIXA_INSUMO`, o combo pelos componentes; o lote escolhido ou o FEFO. Com `vendas.valida_estoque` (a mesma chave dos caixas), o saldo que ficaria negativo recusa com a lista; sem ela, finaliza e abre o `ESTOQUE_NEGATIVO`. Custo e comissão prevista pelas contas do caixa. Pagamentos `aprovado` e parcelas gravadas, sem contas a receber (Fase 4). Formas recusadas: vale, consumo interno, TEF e Pix dinâmico. Limite de crédito só avisa. A venda do ERP não mexe em vasilhame. Nos relatórios ela conta como as do caixa, com o Caixa **"ERP"** (o filtro aceita o 0); o Fechamento de caixa não a tem (sem sessão) |
 | Devolução (Novo) | Seleciona itens/quantidades devolvidos de uma venda finalizada e grava uma **troca** com `trocas.origem = 'erp'` (abaixo); NF-e de devolução de venda com NF-e em P6 |
 | Emitir NF-e [P6] | Para vendas finalizadas tipo `venda`, ou tipo `pdv` **sem** documento fiscal (cliente pediu nota depois). Venda com NFC-e autorizada não pode receber NF-e (duplicidade). Validações: cliente com CPF/CNPJ e endereço completo, indicador de IE, "Bloqueia PF fora do estado", itens com NCM/CFOP/CST/origem, volumes se "Valida volumes NFe"; CFOP dentro/fora do estado escolhido pela UF do destinatário; transmissão pela API com o certificado A1 da loja; contingência SVC-AN/SVC-RS quando a SEFAZ autorizadora estiver fora. Situações: Processando → Autorizada / Rejeitada (mostra motivo; corrigir e reenviar com o mesmo número) / Denegada. Ações: DANFE, XML, e-mail ao cliente (e-mails com "recebe documentos"), **Carta de correção** (até 20 por nota, 15–1.000 caracteres), **Cancelar NF-e** |
 | Comissão | Base = valor líquido do item (após rateio de descontos); % do produto prevalece sobre o % do vendedor (snapshot em `itens_venda.comissao_pct`, valor em `itens_venda.valor_comissao`); cancelamentos e devoluções estornam |
@@ -4397,10 +4474,14 @@ com estas diferenças (modelo 3.13.1 e seed 7.3): `trocas.origem = 'erp'` (`erp`
 |---|---|
 | Quando | venda do PDV só com a sessão **fechada** (aberta: "faça a troca no caixa"; D245); os mesmos bloqueios e avisos do cancelamento; `vendas.cancelar` e `vendas.ver` (D244); motivo de 15 a 255 |
 | Origem | venda finalizada (do ERP, do PDV ou de integração), `venda_origem_id` obrigatório; quantidades ≤ `quantidade − quantidade_devolvida` de cada item |
-| Estoque | `DEVOLUCAO_ERP` (+) por item no estoque vinculado da loja, ao `itens_venda.custo_unitario` do item de origem; `itens_troca.destino = 'avaria'` entra no tipo de estoque Avaria |
+| Estoque | `DEVOLUCAO_ERP` (+) por item no estoque vinculado da loja, com a regra da troca do caixa (README da API › decisões 269 e 286): no lote e ao custo de cada saída da venda (`VENDA_PDV`, `VENDA_ERP` ou a `BAIXA_INTERNA` do produto), sem o custo dos complementos e da ficha; o Produzido pela ficha e o serviço só devolvem o valor; `itens_troca.destino = 'avaria'` entra no tipo de estoque Avaria. O combo volta inteiro, na mesma proporção, com `pdv.troca_kit_parcial` desligada; o casco cobrado não se devolve (F11 › V no caixa); o valor pela regra do restante (a última unidade leva os centavos) |
 | Venda de origem | atualiza `itens_venda.quantidade_devolvida` e `vendas.devolucao` (`parcial`/`total`); o terminal de origem fica sabendo pela projeção de status (sync 16.3) |
 | Resolução (`trocas.resolucao`) | `vale_troca` (gera `vales` + `movimentos_vale` `emissao`, código `VC` do caixa 0, sync 13.4) ou `dinheiro` (estorno: cancela parcelas em aberto / saída na conta corrente escolhida). `troca_imediata` não existe no ERP (faça uma venda nova). Até a Fase 4 o dinheiro só fica registrado (D115); o código de conferência do vale aparece uma única vez, na emissão (D230) |
-| Cancelamento | `POST /api/vendas/:id/devolucoes/:trocaId/cancelar`, com motivo: `trocas.status = 'cancelada'`, `ESTORNO_DEVOLUCAO_ERP` e o vale cancelado; 409 se o vale já foi utilizado ou tem reserva ativa |
+| Venda do ERP com parte a prazo | O valor devolvido abate primeiro o a prazo **ainda não abatido** (o a prazo da venda menos o que as devoluções vivas já abateram) e só o resto volta ao cliente, em vale ou dinheiro: o a prazo nunca recebido não se devolve nem vira vale (a mesma regra do cancelamento da venda do ERP). Sem nada a devolver, não há vale nem resolução a escolher, só a mercadoria entra. O abatido fica na auditoria (`valor_a_prazo_abatido`, `pendente_fase_4.a_prazo_abatido` para as parcelas da Fase 4), a prévia traz o `valorAPrazo` e a tela mostra as duas partes; o cancelamento da devolução desfaz o abatimento. O frete rateado no item volta em proporção na devolução parcial (D288 (A)). No relatório Vendas geral › Trocas, a Resolução diz "Abatido do a prazo (nada voltou ao cliente)" ou o quanto abateu. A venda do caixa não muda. README da API › decisão 287 |
+| Cancelamento | `POST /api/vendas/:id/devolucoes/:trocaId/cancelar`, com motivo: `trocas.status = 'cancelada'`, `ESTORNO_DEVOLUCAO_ERP` e o vale cancelado; 409 se o vale já foi utilizado ou tem reserva ativa; 422 na venda cancelada depois da devolução e na troca do caixa (que não se cancela pelo ERP) |
+| Tela | "Devolver itens" no detalhe da venda finalizada (prévia `GET /api/vendas/:id/devolucoes/previa`, gravação `POST /api/vendas/:id/devolucoes` com o id gerado na tela: a repetição devolve a mesma devolução); a devolução aparece no bloco "Trocas" do detalhe, com o "Cancelar devolução". O vale-troca sai impresso pelo navegador (VALE-TROCA). O documento fiscal da devolução é da fase fiscal |
+
+**Implementado no F3-B59** (README da API › decisão 286, do ERP › decisão 129).
 
 #### 15.4.4 Vales compra / créditos de cliente (Novo)
 

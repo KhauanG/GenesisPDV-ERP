@@ -5,18 +5,23 @@
  * F3-B14, o que cada complemento faz no estoque (`baixaDoComplemento`) e o custo dele somado ao item.
  */
 import { readFileSync } from 'node:fs';
-import { payloadVendaFinalizadaSchema, type PayloadVendaFinalizada } from '@genesis/shared';
+import {
+  calcularVenda,
+  expandirCombo,
+  payloadVendaFinalizadaSchema,
+  resolverPrecoDec,
+  valorDaLinha,
+  type PayloadVendaFinalizada,
+} from '@genesis/shared';
 import { describe, expect, it } from 'vitest';
 import type { CadastroProdutoEstoque } from '../../estoques/movimentos.js';
 import {
   baixaDoComplemento,
-  conferirSomasVenda,
   custoDosComplementos,
   custoDosItens,
-  ordenarCheiosAntes,
-  pessoasDaVenda,
   type ComplementoDaVenda,
-} from './vendas.js';
+} from '../../vendas/movimentos-venda.js';
+import { conferirSomasVenda, ordenarCheiosAntes, pessoasDaVenda } from './vendas.js';
 
 const FIXTURE = new URL(
   '../../../../../packages/shared/testes/sync/venda.finalizada.payload.json',
@@ -75,6 +80,143 @@ describe('conferirSomasVenda (SYNC 9.7)', () => {
     expect(conferirSomasVenda(p)).toEqual([
       { regra: 'kit', calculado: '120.00', informado: '131.90', kit_grupo_id: grupo },
     ]);
+  });
+});
+
+/**
+ * F3-B54: a venda calculada pelo shared (o cálculo da venda do ERP) passa na mesma conferência que a venda do caixa: o
+ * combo (Σ das linhas = combos × preço do combo), o frete rateado, os descontos e o acréscimo no total.
+ */
+describe('calcularVenda do shared passa no conferirSomasVenda (F3-B54)', () => {
+  it('venda com combo, embalagem, preço manual, desconto do item e do total, acréscimo, frete e um cancelado', () => {
+    const p = fixture();
+    const modelo = p.itens_venda[0]!;
+    const parametros = { usaPrecoVolume: false, lojaId: p.vendas.loja_id };
+    const fardo = resolverPrecoDec({ precoVenda: '3.49' }, '24', null, parametros, {
+      embalagem: { preco: '37.90', fator: '12' },
+    });
+    const manual = resolverPrecoDec({ precoVenda: '10.00' }, '3', null, parametros, {
+      manual: { preco: '8.00' },
+    });
+    const combo = expandirCombo(
+      {
+        kitProdutoId: '01a18770-9a2e-7c11-9f3d-5b7e0c4d2a10',
+        kitDescricao: 'COMBO DE WHISKY 1L',
+        precoKit: '129.9000',
+        posicoes: [
+          {
+            componenteId: '01a18773-0000-7000-8000-000000000001',
+            rotulo: 'Whisky',
+            quantidade: '1',
+            opcoes: [{ alternativaId: null, produtoId: 'a', precoVarejo: '99.90' }],
+          },
+          {
+            componenteId: '01a18773-0000-7000-8000-000000000002',
+            rotulo: 'Energético',
+            quantidade: '1',
+            opcoes: [
+              { alternativaId: null, produtoId: 'b', precoVarejo: '22.90' },
+              {
+                alternativaId: '01a18776-0000-7000-8000-000000000001',
+                produtoId: 'c',
+                precoVarejo: '24.90',
+                acrescimo: '2.00',
+              },
+            ],
+          },
+          {
+            componenteId: '01a18773-0000-7000-8000-000000000003',
+            rotulo: 'Gelo de coco',
+            quantidade: '2',
+            opcoes: [{ alternativaId: null, produtoId: 'd', precoVarejo: '4.50' }],
+          },
+        ],
+      },
+      [0, 1, 0],
+      '2',
+    );
+    const kitGrupoId = '01a18772-0000-7000-8000-0000000000aa';
+    const linhas = [
+      {
+        ...valorDaLinha(fardo, '24', { embalagem: { preco: '37.90', fator: '12' } }),
+        quantidade: '24.000',
+        origemPreco: fardo.origem,
+      },
+      { ...valorDaLinha(manual, '3'), quantidade: '3.000', origemPreco: manual.origem },
+      {
+        precoTabela: '5.0000',
+        precoUnitario: '5.0000',
+        valorBruto: '5.00',
+        quantidade: '1.000',
+        origemPreco: 'varejo' as const,
+      },
+      ...combo.linhas,
+    ];
+    const r = calcularVenda({
+      itens: linhas.map((l, i) => ({
+        sequencia: i + 1,
+        quantidade: l.quantidade,
+        precoTabela: l.precoTabela,
+        valorBruto: l.valorBruto,
+        origemPreco: l.origemPreco,
+        descontoItem: i === 0 ? { percentual: '5' } : null,
+        cancelado: i === 2,
+        kitGrupoId: 'kitProdutoId' in l ? kitGrupoId : null,
+      })),
+      descontoTotal: { valor: '7.77' },
+      acrescimoTotal: { percentual: '2.5' },
+      valorFrete: '19.90',
+    });
+    p.itens_venda = r.itens.map((i, k) => {
+      const l = linhas[k]!;
+      const kit = 'kitProdutoId' in l ? l : null;
+      return {
+        ...modelo,
+        id: `01a18758-0000-7000-8000-${String(k + 1).padStart(12, '0')}`,
+        sequencia: i.sequencia,
+        quantidade: l.quantidade,
+        preco_tabela: l.precoTabela,
+        preco_unitario: l.precoUnitario,
+        origem_preco: l.origemPreco,
+        cancelado: i.cancelado,
+        valor_bruto: i.valorBruto,
+        desconto_item: i.descontoItem,
+        desconto_promocao: i.descontoPromocao,
+        desconto_rateado: i.descontoRateado,
+        acrescimo_rateado: i.acrescimoRateado,
+        frete_rateado: i.freteRateado,
+        valor_liquido: i.valorLiquido,
+        kit_grupo_id: kit ? kitGrupoId : null,
+        kit_produto_id: kit?.kitProdutoId ?? null,
+        kit_descricao: kit?.kitDescricao ?? null,
+        kit_quantidade: kit?.kitQuantidade ?? null,
+        kit_preco_unitario: kit?.kitPrecoUnitario ?? null,
+        kit_componente_id: kit?.kitComponenteId ?? null,
+        kit_alternativa_id: kit?.kitAlternativaId ?? null,
+        kit_acrescimo: kit?.kitAcrescimo ?? '0.0000',
+      };
+    });
+    Object.assign(p.vendas, {
+      subtotal_bruto: r.subtotalBruto,
+      desconto_itens: r.descontoItens,
+      desconto_total: r.descontoTotal,
+      desconto_total_origem: r.descontoTotalOrigem,
+      acrescimo_total: r.acrescimoTotal,
+      valor_frete: r.valorFrete,
+      total: r.total,
+      troco: '0.00',
+    });
+    p.pagamentos_venda = [
+      { ...p.pagamentos_venda[0]!, valor: r.total, troco: '0.00', valor_recebido: r.total },
+    ];
+    p.liberacoes = []; // as da fixture apontam para os itens dela
+
+    expect(payloadVendaFinalizadaSchema.safeParse(p).error?.issues).toBeUndefined();
+    expect(conferirSomasVenda(p)).toEqual([]);
+    // O combo fecha pela regra do kit (Σ das linhas = 2 × 131,90) e o frete entra inteiro no total.
+    expect(combo.valor).toBe('263.80');
+    expect(r.itens.reduce((s, i) => s + Number(i.freteRateado), 0).toFixed(2)).toBe('19.90');
+    expect(r.descontoTotalOrigem).toBe('operador');
   });
 });
 

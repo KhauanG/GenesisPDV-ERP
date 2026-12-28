@@ -69,6 +69,7 @@ import {
 import { ComprovanteMovimentoImpressao } from './paginas/vendas/MovimentosCaixaComprovante';
 import { DetalheTroca } from './paginas/vendas/Trocas';
 import { DetalheVale, ListaVales } from './paginas/vendas/Vales';
+import { NovaVenda } from './paginas/vendas/FormularioVenda';
 import { DetalheVenda, ListaVendas } from './paginas/vendas/Vendas';
 import { ListaUsuarios } from './paginas/usuarios/ListaUsuarios';
 import { DetalheEmpresa } from './plataforma/DetalheEmpresa';
@@ -542,6 +543,19 @@ export const rotas: RouteObject[] = [
                 path: '/vendas/trocas/:id',
                 element: (
                   <ExigePermissao permissao="vendas.ver">{comId(<DetalheTroca />, '/vendas')}</ExigePermissao>
+                ),
+              },
+              // F3-B58: `/vendas/nova` antes de `/vendas/:id/:aba?` (senão "nova" seria lida como id).
+              {
+                path: '/vendas/nova',
+                element: (
+                  // D244: criar a venda é só com `vendas.criar` (o `POST /vendas`); `vendas.editar` é do rascunho.
+                  <ExigePermissao
+                    permissao="vendas.criar"
+                    acesso={(pode) => pode('vendas.ver') && pode('vendas.criar')}
+                  >
+                    <NovaVenda />
+                  </ExigePermissao>
                 ),
               },
               ...consulta('/vendas', 'vendas.ver', <ListaVendas />, <DetalheVenda />, ':id/:aba?'),

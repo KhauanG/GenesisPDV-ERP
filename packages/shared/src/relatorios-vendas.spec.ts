@@ -30,10 +30,12 @@ import {
   percentual,
   periodosEvolucao,
   regrasFiltrosVendas,
+  rotuloCaixaVenda,
   RELATORIO_EVOLUCAO_VENDAS,
   RELATORIO_PRODUTOS_CLIENTES,
   RELATORIO_VENDAS_FORMA_PAGAMENTO,
   SUBTIPOS_SANGRIA_REFORCO,
+  textoResolucaoTroca,
   textoVendaOrigemTroca,
   ticketMedio,
   variacaoPct,
@@ -277,6 +279,31 @@ describe('filtros do Vendas geral (REL-B2)', () => {
       'ordenar: Use um de: data, numero, loja, cliente, usuario, total',
     ]);
     expect(ROTULOS_TIPO_VENDAS_GERAL.trocas).toBe('Trocas');
+  });
+
+  it('a "Resolução" da troca: a devolução do ERP que o a prazo abateu diz isso (decisão 287 da API)', () => {
+    // A troca do caixa e a devolução sem o abatimento: o rótulo da resolução.
+    expect(
+      textoResolucaoTroca({ resolucao: 'vale_troca', valorDevolvido: '10.00', valorAPrazoAbatido: null }),
+    ).toBe('Vale-troca');
+    expect(
+      textoResolucaoTroca({ resolucao: 'dinheiro', valorDevolvido: '10.00', valorAPrazoAbatido: '0.00' }),
+    ).toBe('Dinheiro');
+    // O a prazo cobriu tudo: a coluna diz "dinheiro", mas nada saiu.
+    expect(
+      textoResolucaoTroca({ resolucao: 'dinheiro', valorDevolvido: '15.00', valorAPrazoAbatido: '15.00' }),
+    ).toBe('Abatido do a prazo (nada voltou ao cliente)');
+    // Uma parte abateu: a resolução do que voltou e quanto abateu.
+    expect(
+      textoResolucaoTroca({ resolucao: 'dinheiro', valorDevolvido: '70.00', valorAPrazoAbatido: '40.00' }),
+    ).toBe('Dinheiro (R$ 40,00 abatidos do a prazo)');
+    expect(
+      textoResolucaoTroca({
+        resolucao: 'vale_troca',
+        valorDevolvido: '1500.00',
+        valorAPrazoAbatido: '1234.50',
+      }),
+    ).toBe('Vale-troca (R$ 1.234,50 abatidos do a prazo)');
   });
 
   it('a "Venda de origem" da troca: o número, "Sem venda de origem" só na sem origem, e a que ainda não chegou', () => {
@@ -789,5 +816,13 @@ describe('Produtos x Clientes (REL-B8)', () => {
         tamanho: '20',
       }),
     ).toMatchObject({ lojaIds: [id(1)], numeroCaixa: 2, pagina: 3, tamanho: 20 });
+  });
+});
+
+describe('rotuloCaixaVenda (F3-B57)', () => {
+  it('o caixa 0 é o da venda feita no ERP; os demais, o número', () => {
+    expect(rotuloCaixaVenda(0)).toBe('ERP');
+    expect(rotuloCaixaVenda(2)).toBe('2');
+    expect(rotuloCaixaVenda(10)).toBe('10');
   });
 });

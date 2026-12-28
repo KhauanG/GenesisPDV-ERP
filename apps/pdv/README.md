@@ -6749,3 +6749,28 @@ reimpresso continua o original, com o número do caixa.
      sessão). **Não coberto na sessão:** o `dotnet test` no Windows do dono, o roteiro da Treino (a impressora, a gaveta,
      o leitor e o instalador de verdade) e a volta com o PDV da tag re-hidratando as vendas da v3 (só no roteiro, se
      precisar).
+139. **A paridade do cálculo da venda com o shared** (Fase 3, F3-B54; PDV 10.2, 10.4, 10.5, 10.9.1, 10.9.2, 11.3,
+     12.2–12.4; README da API › decisão 281). Sem mudança no caixa, sem migração e sem a `<Version>` subir (continua
+     0.15.0): o `venda-calculo.ts` do shared, a conta da venda do ERP e da API, é conferido contra a regra do caixa nos
+     mesmos vetores de `packages/shared/testes/precos/`, ligados ao `GenesisPDV.Core.Tests` como os da regra de preço.
+     - **`PrecosVetoresTests`:** o `MotorPreco.Resolver` recebe a embalagem do vetor (o fardo; o preço dela comparado em 4
+       casas, porque o candidato é `preço ÷ fator` sem arredondar) e, nos casos com a linha inteira, a própria `Venda`
+       inclui o item (o fardo pelo `Fardo`, o digitado pelo `PrecoDigitado` com o Solicita preço, o Ctrl+F6 pelo
+       `AlterarPrecoItem`) e confere quantidade, `preco_tabela`, unitário, `valor_bruto` e origem, também com o adicional
+       de um complemento (`acrescimo_unitario`: no Ctrl+F6 o digitado já é o unitário inteiro e o adicional fica só no
+       `preco_tabela`; no digitado da inclusão entra por cima) e com a promoção fora da vigência pelo `PromocaoFim`. Os
+       preços manuais recusados (zero, negativo, mais de 2 casas, acima de R$ 999.999,99) saem do
+       `RegrasPrecoManual.ValidarPreco` na inclusão ou no Ctrl+F6 com a mesma mensagem do vetor.
+     - **`VendaCalculoVetoresTests`:** o `rateio.vetores.json` pelo `Rateio.Distribuir`, o `combo.vetores.json` pelo
+       `RateioCombo.Distribuir` e pela `Venda.AdicionarCombo` (o kit com promocional fora da vigência pelo `PromocaoFim`
+       passado), o `ficha.vetores.json` pela `Venda.ComponentesEstoque` do item e do complemento, e o
+       `totais.vetores.json` por uma `Venda` montada na ordem do vetor (inclusões, preço manual, cancelamentos, descontos
+       dos itens, desconto no total, acréscimo), com a medida do limite lida da `MedidaVenda` privada por reflexão (para
+       não abrir a regra), o `desconto_item_pct`, a `reducao_preco_manual`, o `qtd_itens` e o `desconto_total_pct` (o
+       `DescontoTotalPctDocumento`). Nos casos com `limite_operador_pct`, uma segunda `Venda` faz as mesmas operações com
+       esse limite e confere o `cabe_no_limite` do vetor (todas `Aplicado`, sem liberação): é aí que a folga de meio
+       centavo do shared é conferida contra o `AvaliarLimite` (a do `MedidaVenda` é a da reconferência, outra conta). Num
+       caso recusado, as inclusões passam fora do `Record.Exception` e só a operação de desconto pode recusar, com o trecho
+       da mensagem do vetor. O que o caixa não tem (o frete, o desconto do cliente pela pessoa, a etiqueta por valor montada
+       à mão) é conferido pelo `Rateio` com as mesmas bases e a fórmula do `Recalcular`.
+     Um caso que dá diferente aqui e no `venda-calculo.spec.ts` é o caixa e o ERP calculando diferente.

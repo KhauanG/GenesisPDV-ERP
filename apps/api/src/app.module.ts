@@ -17,6 +17,7 @@ import { RecebimentosController } from './entradas/recebimentos.controller.js';
 import { CategoriasController } from './catalogo/categorias.controller.js';
 import { MarcasController } from './catalogo/marcas.controller.js';
 import { ConfiguracoesController } from './configuracoes/configuracoes.controller.js';
+import { TemplatesController } from './configuracoes/templates.controller.js';
 import { AcertosController } from './estoques/acertos.controller.js';
 import { EstoquesController } from './estoques/estoques.controller.js';
 import { SaldosEstoqueController } from './estoques/saldos.controller.js';
@@ -107,6 +108,7 @@ export class AppModule {
         AuditoriaController,
         FormasPagamentoController,
         ConfiguracoesController,
+        TemplatesController,
         PessoasController,
         MarcasController,
         CategoriasController,

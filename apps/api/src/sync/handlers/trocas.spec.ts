@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { TIPOS_MOVIMENTO_ESTOQUE } from '../../database/seed/dados/tabelas-md.js';
 import type { NovoMovimento } from '../../estoques/movimentos.js';
 import { quantidadesAEstornar } from '../../vendas/estorno-venda.js';
-import { entradasDoItem, juntarEntradas, type MovimentoDeOrigem } from './trocas.js';
+import { entradasDoItem, juntarEntradas, MOVIMENTOS_DEVOLVIDOS, type MovimentoDeOrigem } from './trocas.js';
 
 const ITEM = '0190a1b2-0000-7000-8000-0000000000a1';
 const PRODUTO = '0190a1b2-0000-7000-8000-0000000000b1';
@@ -115,5 +116,15 @@ describe('juntarEntradas', () => {
   it('com uma parte sem custo (o casco, o sem origem), o custo fica para o motor (o médio da linha)', () => {
     const r = juntarEntradas([linha({ custoUnitario: null }), linha({ custoUnitario: '3.0000' })]);
     expect(r).toEqual([expect.objectContaining({ quantidade: '2.000', custoUnitario: null })]);
+  });
+});
+
+describe('as saídas da venda que a troca e a devolução no ERP devolvem (F3-B59)', () => {
+  it('as três saídas de venda do seed (o caixa, o ERP e a integração) e nenhuma outra', () => {
+    const saidasDeVenda = TIPOS_MOVIMENTO_ESTOQUE.filter(
+      (t) => t.documentoTipo === 'venda' && t.sinal === -1 && t.codigo.startsWith('VENDA_'),
+    ).map((t) => t.codigo);
+    expect([...MOVIMENTOS_DEVOLVIDOS].sort()).toEqual(['VENDA_ERP', 'VENDA_INTEGRACAO', 'VENDA_PDV']);
+    expect([...MOVIMENTOS_DEVOLVIDOS].sort()).toEqual([...saidasDeVenda].sort());
   });
 });

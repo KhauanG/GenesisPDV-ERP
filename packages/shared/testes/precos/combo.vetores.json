@@ -1,0 +1,729 @@
+{
+  "descricao": "Combo (kit, PDV 10.9.1; F3-B54): o rateio do valor do combo entre os componentes (o ratearCombo do shared e o RateioCombo.Distribuir do PDV) e o combo expandido em linhas (o expandirCombo do shared e o Venda.AdicionarCombo do PDV, VendaCalculoVetoresTests). O kit vale pelo preço sem quantidade (varejo ou loja, ou o promocional vigente que não passa do varejo); as opções de cada posição estão na ordem do cadastro (0 = o padrão); escolhas = o índice escolhido por posição. Valores em texto decimal; erro = a regra recusou.",
+  "rateio": [
+    {
+      "nome": "pesos pelo varejo: a diferença de centavos na linha de maior peso",
+      "valor": "129.90",
+      "linhas": [
+        {
+          "peso": "99.90",
+          "quantidade": "1"
+        },
+        {
+          "peso": "22.90",
+          "quantidade": "1"
+        },
+        {
+          "peso": "9.00",
+          "quantidade": "2"
+        }
+      ],
+      "esperado": ["98.46", "22.57", "8.87"]
+    },
+    {
+      "nome": "componente de preço zero (brinde) recebe R$ 0,01 da maior parte",
+      "valor": "10.00",
+      "linhas": [
+        {
+          "peso": "8.00",
+          "quantidade": "1"
+        },
+        {
+          "peso": "0",
+          "quantidade": "1"
+        }
+      ],
+      "esperado": ["9.99", "0.01"]
+    },
+    {
+      "nome": "todos os pesos zero: rateio pela quantidade",
+      "valor": "9.00",
+      "linhas": [
+        {
+          "peso": "0",
+          "quantidade": "1"
+        },
+        {
+          "peso": "0",
+          "quantidade": "2"
+        }
+      ],
+      "esperado": ["3.00", "6.00"]
+    },
+    {
+      "nome": "empate de peso: a âncora é a primeira linha",
+      "valor": "10.00",
+      "linhas": [
+        {
+          "peso": "3.00",
+          "quantidade": "1"
+        },
+        {
+          "peso": "3.00",
+          "quantidade": "1"
+        },
+        {
+          "peso": "3.00",
+          "quantidade": "1"
+        }
+      ],
+      "esperado": ["3.34", "3.33", "3.33"]
+    },
+    {
+      "nome": "valor menor que R$ 0,01 por componente: recusado",
+      "valor": "0.02",
+      "linhas": [
+        {
+          "peso": "1.00",
+          "quantidade": "1"
+        },
+        {
+          "peso": "1.00",
+          "quantidade": "1"
+        },
+        {
+          "peso": "1.00",
+          "quantidade": "1"
+        }
+      ],
+      "erro": "COMBO_ABAIXO_DO_MINIMO"
+    },
+    {
+      "nome": "exatamente R$ 0,01 por componente",
+      "valor": "0.03",
+      "linhas": [
+        {
+          "peso": "5.00",
+          "quantidade": "1"
+        },
+        {
+          "peso": "1.00",
+          "quantidade": "1"
+        },
+        {
+          "peso": "0",
+          "quantidade": "1"
+        }
+      ],
+      "esperado": ["0.01", "0.01", "0.01"]
+    }
+  ],
+  "combos": [
+    {
+      "nome": "combo do whisky com o padrão",
+      "kit": {
+        "preco_venda": "129.90"
+      },
+      "posicoes": [
+        {
+          "quantidade": "1",
+          "opcoes": [
+            {
+              "preco": "99.90"
+            }
+          ]
+        },
+        {
+          "quantidade": "1",
+          "opcoes": [
+            {
+              "preco": "22.90"
+            },
+            {
+              "preco": "24.90",
+              "acrescimo": "2.00"
+            },
+            {
+              "preco": "19.90"
+            }
+          ]
+        },
+        {
+          "quantidade": "2",
+          "opcoes": [
+            {
+              "preco": "4.50"
+            },
+            {
+              "preco": "4.50"
+            }
+          ]
+        }
+      ],
+      "escolhas": [0, 0, 0],
+      "quantidade_combos": "1",
+      "esperado": {
+        "preco_kit": "129.9000",
+        "valor": "129.90",
+        "preco_unitario_combo": "129.9000",
+        "linhas": [
+          {
+            "quantidade": "1.000",
+            "valor_bruto": "98.46",
+            "preco_unitario": "98.4600",
+            "kit_acrescimo": "0.0000"
+          },
+          {
+            "quantidade": "1.000",
+            "valor_bruto": "22.57",
+            "preco_unitario": "22.5700",
+            "kit_acrescimo": "0.0000"
+          },
+          {
+            "quantidade": "2.000",
+            "valor_bruto": "8.87",
+            "preco_unitario": "4.4350",
+            "kit_acrescimo": "0.0000"
+          }
+        ]
+      }
+    },
+    {
+      "nome": "alternativa com acréscimo e dois combos",
+      "kit": {
+        "preco_venda": "129.90"
+      },
+      "posicoes": [
+        {
+          "quantidade": "1",
+          "opcoes": [
+            {
+              "preco": "99.90"
+            }
+          ]
+        },
+        {
+          "quantidade": "1",
+          "opcoes": [
+            {
+              "preco": "22.90"
+            },
+            {
+              "preco": "24.90",
+              "acrescimo": "2.00"
+            },
+            {
+              "preco": "19.90"
+            }
+          ]
+        },
+        {
+          "quantidade": "2",
+          "opcoes": [
+            {
+              "preco": "4.50"
+            },
+            {
+              "preco": "4.50"
+            }
+          ]
+        }
+      ],
+      "escolhas": [0, 1, 1],
+      "quantidade_combos": "2",
+      "esperado": {
+        "preco_kit": "129.9000",
+        "valor": "263.80",
+        "preco_unitario_combo": "131.9000",
+        "linhas": [
+          {
+            "quantidade": "2.000",
+            "valor_bruto": "196.97",
+            "preco_unitario": "98.4850",
+            "kit_acrescimo": "0.0000"
+          },
+          {
+            "quantidade": "2.000",
+            "valor_bruto": "49.09",
+            "preco_unitario": "24.5450",
+            "kit_acrescimo": "2.0000"
+          },
+          {
+            "quantidade": "4.000",
+            "valor_bruto": "17.74",
+            "preco_unitario": "4.4350",
+            "kit_acrescimo": "0.0000"
+          }
+        ]
+      }
+    },
+    {
+      "nome": "alternativa sem acréscimo mais barata",
+      "kit": {
+        "preco_venda": "129.90"
+      },
+      "posicoes": [
+        {
+          "quantidade": "1",
+          "opcoes": [
+            {
+              "preco": "99.90"
+            }
+          ]
+        },
+        {
+          "quantidade": "1",
+          "opcoes": [
+            {
+              "preco": "22.90"
+            },
+            {
+              "preco": "24.90",
+              "acrescimo": "2.00"
+            },
+            {
+              "preco": "19.90"
+            }
+          ]
+        },
+        {
+          "quantidade": "2",
+          "opcoes": [
+            {
+              "preco": "4.50"
+            },
+            {
+              "preco": "4.50"
+            }
+          ]
+        }
+      ],
+      "escolhas": [0, 2, 0],
+      "quantidade_combos": "1",
+      "esperado": {
+        "preco_kit": "129.9000",
+        "valor": "129.90",
+        "preco_unitario_combo": "129.9000",
+        "linhas": [
+          {
+            "quantidade": "1.000",
+            "valor_bruto": "100.75",
+            "preco_unitario": "100.7500",
+            "kit_acrescimo": "0.0000"
+          },
+          {
+            "quantidade": "1.000",
+            "valor_bruto": "20.07",
+            "preco_unitario": "20.0700",
+            "kit_acrescimo": "0.0000"
+          },
+          {
+            "quantidade": "2.000",
+            "valor_bruto": "9.08",
+            "preco_unitario": "4.5400",
+            "kit_acrescimo": "0.0000"
+          }
+        ]
+      }
+    },
+    {
+      "nome": "promocional vigente do kit",
+      "kit": {
+        "preco_venda": "129.90",
+        "preco_promocional": "119.90",
+        "promocao_vigente": true
+      },
+      "posicoes": [
+        {
+          "quantidade": "1",
+          "opcoes": [
+            {
+              "preco": "99.90"
+            }
+          ]
+        },
+        {
+          "quantidade": "1",
+          "opcoes": [
+            {
+              "preco": "22.90"
+            },
+            {
+              "preco": "24.90",
+              "acrescimo": "2.00"
+            },
+            {
+              "preco": "19.90"
+            }
+          ]
+        },
+        {
+          "quantidade": "2",
+          "opcoes": [
+            {
+              "preco": "4.50"
+            },
+            {
+              "preco": "4.50"
+            }
+          ]
+        }
+      ],
+      "escolhas": [0, 0, 0],
+      "quantidade_combos": "1",
+      "esperado": {
+        "preco_kit": "119.9000",
+        "valor": "119.90",
+        "preco_unitario_combo": "119.9000",
+        "linhas": [
+          {
+            "quantidade": "1.000",
+            "valor_bruto": "90.88",
+            "preco_unitario": "90.8800",
+            "kit_acrescimo": "0.0000"
+          },
+          {
+            "quantidade": "1.000",
+            "valor_bruto": "20.83",
+            "preco_unitario": "20.8300",
+            "kit_acrescimo": "0.0000"
+          },
+          {
+            "quantidade": "2.000",
+            "valor_bruto": "8.19",
+            "preco_unitario": "4.0950",
+            "kit_acrescimo": "0.0000"
+          }
+        ]
+      }
+    },
+    {
+      "nome": "promocional fora da vigência não vale",
+      "kit": {
+        "preco_venda": "129.90",
+        "preco_promocional": "119.90",
+        "promocao_vigente": false
+      },
+      "posicoes": [
+        {
+          "quantidade": "1",
+          "opcoes": [
+            {
+              "preco": "99.90"
+            }
+          ]
+        },
+        {
+          "quantidade": "1",
+          "opcoes": [
+            {
+              "preco": "22.90"
+            },
+            {
+              "preco": "24.90",
+              "acrescimo": "2.00"
+            },
+            {
+              "preco": "19.90"
+            }
+          ]
+        },
+        {
+          "quantidade": "2",
+          "opcoes": [
+            {
+              "preco": "4.50"
+            },
+            {
+              "preco": "4.50"
+            }
+          ]
+        }
+      ],
+      "escolhas": [0, 0, 0],
+      "quantidade_combos": "1",
+      "esperado": {
+        "preco_kit": "129.9000",
+        "valor": "129.90",
+        "preco_unitario_combo": "129.9000",
+        "linhas": [
+          {
+            "quantidade": "1.000",
+            "valor_bruto": "98.46",
+            "preco_unitario": "98.4600",
+            "kit_acrescimo": "0.0000"
+          },
+          {
+            "quantidade": "1.000",
+            "valor_bruto": "22.57",
+            "preco_unitario": "22.5700",
+            "kit_acrescimo": "0.0000"
+          },
+          {
+            "quantidade": "2.000",
+            "valor_bruto": "8.87",
+            "preco_unitario": "4.4350",
+            "kit_acrescimo": "0.0000"
+          }
+        ]
+      }
+    },
+    {
+      "nome": "promocional maior que o varejo não vale",
+      "kit": {
+        "preco_venda": "129.90",
+        "preco_promocional": "139.90",
+        "promocao_vigente": true
+      },
+      "posicoes": [
+        {
+          "quantidade": "1",
+          "opcoes": [
+            {
+              "preco": "99.90"
+            }
+          ]
+        },
+        {
+          "quantidade": "1",
+          "opcoes": [
+            {
+              "preco": "22.90"
+            },
+            {
+              "preco": "24.90",
+              "acrescimo": "2.00"
+            },
+            {
+              "preco": "19.90"
+            }
+          ]
+        },
+        {
+          "quantidade": "2",
+          "opcoes": [
+            {
+              "preco": "4.50"
+            },
+            {
+              "preco": "4.50"
+            }
+          ]
+        }
+      ],
+      "escolhas": [0, 0, 0],
+      "quantidade_combos": "1",
+      "esperado": {
+        "preco_kit": "129.9000",
+        "valor": "129.90",
+        "preco_unitario_combo": "129.9000",
+        "linhas": [
+          {
+            "quantidade": "1.000",
+            "valor_bruto": "98.46",
+            "preco_unitario": "98.4600",
+            "kit_acrescimo": "0.0000"
+          },
+          {
+            "quantidade": "1.000",
+            "valor_bruto": "22.57",
+            "preco_unitario": "22.5700",
+            "kit_acrescimo": "0.0000"
+          },
+          {
+            "quantidade": "2.000",
+            "valor_bruto": "8.87",
+            "preco_unitario": "4.4350",
+            "kit_acrescimo": "0.0000"
+          }
+        ]
+      }
+    },
+    {
+      "nome": "preço da loja do kit",
+      "kit": {
+        "preco_venda": "129.90",
+        "preco_loja": "125.00"
+      },
+      "posicoes": [
+        {
+          "quantidade": "1",
+          "opcoes": [
+            {
+              "preco": "99.90"
+            }
+          ]
+        },
+        {
+          "quantidade": "1",
+          "opcoes": [
+            {
+              "preco": "22.90"
+            },
+            {
+              "preco": "24.90",
+              "acrescimo": "2.00"
+            },
+            {
+              "preco": "19.90"
+            }
+          ]
+        },
+        {
+          "quantidade": "2",
+          "opcoes": [
+            {
+              "preco": "4.50"
+            },
+            {
+              "preco": "4.50"
+            }
+          ]
+        }
+      ],
+      "escolhas": [0, 0, 0],
+      "quantidade_combos": "3",
+      "esperado": {
+        "preco_kit": "125.0000",
+        "valor": "375.00",
+        "preco_unitario_combo": "125.0000",
+        "linhas": [
+          {
+            "quantidade": "3.000",
+            "valor_bruto": "284.23",
+            "preco_unitario": "94.7433",
+            "kit_acrescimo": "0.0000"
+          },
+          {
+            "quantidade": "3.000",
+            "valor_bruto": "65.16",
+            "preco_unitario": "21.7200",
+            "kit_acrescimo": "0.0000"
+          },
+          {
+            "quantidade": "6.000",
+            "valor_bruto": "25.61",
+            "preco_unitario": "4.2683",
+            "kit_acrescimo": "0.0000"
+          }
+        ]
+      }
+    },
+    {
+      "nome": "brinde de preço zero no combo",
+      "kit": {
+        "preco_venda": "10.00"
+      },
+      "posicoes": [
+        {
+          "quantidade": "1",
+          "opcoes": [
+            {
+              "preco": "8.00"
+            }
+          ]
+        },
+        {
+          "quantidade": "1",
+          "opcoes": [
+            {
+              "preco": "0"
+            }
+          ]
+        }
+      ],
+      "escolhas": [0, 0],
+      "quantidade_combos": "1",
+      "esperado": {
+        "preco_kit": "10.0000",
+        "valor": "10.00",
+        "preco_unitario_combo": "10.0000",
+        "linhas": [
+          {
+            "quantidade": "1.000",
+            "valor_bruto": "9.99",
+            "preco_unitario": "9.9900",
+            "kit_acrescimo": "0.0000"
+          },
+          {
+            "quantidade": "1.000",
+            "valor_bruto": "0.01",
+            "preco_unitario": "0.0100",
+            "kit_acrescimo": "0.0000"
+          }
+        ]
+      }
+    },
+    {
+      "nome": "combo de R$ 0,02 com três componentes: recusado",
+      "kit": {
+        "preco_venda": "0.02"
+      },
+      "posicoes": [
+        {
+          "quantidade": "1",
+          "opcoes": [
+            {
+              "preco": "1.00"
+            }
+          ]
+        },
+        {
+          "quantidade": "1",
+          "opcoes": [
+            {
+              "preco": "1.00"
+            }
+          ]
+        },
+        {
+          "quantidade": "1",
+          "opcoes": [
+            {
+              "preco": "1.00"
+            }
+          ]
+        }
+      ],
+      "escolhas": [0, 0, 0],
+      "quantidade_combos": "1",
+      "erro": "COMBO_ABAIXO_DO_MINIMO"
+    },
+    {
+      "nome": "componente fracionado: 0,5 kg por combo",
+      "kit": {
+        "preco_venda": "45.00"
+      },
+      "posicoes": [
+        {
+          "quantidade": "0.5",
+          "opcoes": [
+            {
+              "preco": "59.90",
+              "fracionavel": true
+            }
+          ]
+        },
+        {
+          "quantidade": "2",
+          "opcoes": [
+            {
+              "preco": "6.99"
+            }
+          ]
+        }
+      ],
+      "escolhas": [0, 0],
+      "quantidade_combos": "3",
+      "esperado": {
+        "preco_kit": "45.0000",
+        "valor": "135.00",
+        "preco_unitario_combo": "45.0000",
+        "linhas": [
+          {
+            "quantidade": "1.500",
+            "valor_bruto": "92.04",
+            "preco_unitario": "61.3600",
+            "kit_acrescimo": "0.0000"
+          },
+          {
+            "quantidade": "6.000",
+            "valor_bruto": "42.96",
+            "preco_unitario": "7.1600",
+            "kit_acrescimo": "0.0000"
+          }
+        ]
+      }
+    }
+  ]
+}

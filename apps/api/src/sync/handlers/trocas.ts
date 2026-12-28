@@ -112,7 +112,11 @@ type ItemTroca = PayloadTrocaRegistrada['itens_troca'][number];
  * cancelamento seguinte estornava só o vendido menos o devolvido: a mercadoria que voltou nunca entrava no saldo. O caixa
  * não oferece a troca de uma baixa interna (F3-B52); se o evento chegar, a nuvem aplica (P6) e o estoque fecha.
  */
-const MOVIMENTOS_DEVOLVIDOS = ['VENDA_PDV'] as const;
+// F3-B57: a venda do ERP (caixa 0), que o caixa acha pelo código (`L01-C00-…`, a busca da troca), sai como `VENDA_ERP`.
+// F3-B59: a venda de integração (Fase 7) sai como `VENDA_INTEGRACAO` (o seed) e se devolve no ERP (README da API ›
+// decisão 286): a saída dela já fica na lista, para a mercadoria voltar ao estoque e ao lote quando a integração gravar.
+// A integração que gravar a saída com outro tipo revisa esta lista.
+export const MOVIMENTOS_DEVOLVIDOS = ['VENDA_PDV', 'VENDA_ERP', 'VENDA_INTEGRACAO'] as const;
 const MOVIMENTO_BAIXA_INTERNA = 'BAIXA_INTERNA';
 
 /** Um item da venda de origem, como a troca o lê (MD 3.11.3). */
@@ -296,7 +300,7 @@ async function lerOrigem(tx: DbEmpresa, vendaId: string, p: PayloadTrocaRegistra
   }>(sql`
     select id, venda_id, produto_id, variacao_id, quantidade::text, valor_liquido::text, cancelado,
            vasilhame_item_origem_id is not null as casco
-      from itens_venda where id = any(${`{${citados.join(',')}}`}::uuid[])`);
+      from itens_venda where id = any(${`{${citados.join(',')}}`}::uuid[]) and excluido_em is null`);
   for (const i of itens) {
     itensOrigem.set(i.id, {
       id: i.id,
@@ -326,21 +330,8 @@ async function lerOrigem(tx: DbEmpresa, vendaId: string, p: PayloadTrocaRegistra
       itens: invalidos,
     });
   }
-  // A `BAIXA_INTERNA` só do produto e da variação do item: o insumo e o componente do combo, no mesmo tipo e item, não
-  // voltam (como o `BAIXA_INSUMO` da venda comum; D93, D218).
-  const { rows: movs } = await tx.execute<MovimentoDeOrigem>(sql`
-    select m.id, m.documento_item_id, m.tipo_movimento, m.produto_id, m.variacao_id, m.lote_id,
-           m.quantidade::text, m.custo_unitario::text
-      from movimentos_estoque m
-      join itens_venda iv on iv.id = m.documento_item_id
-     where m.documento_tipo = 'venda' and m.documento_id = ${vendaId}
-       and m.documento_item_id = any(${`{${citados.join(',')}}`}::uuid[])
-       and (m.tipo_movimento = any(${`{${MOVIMENTOS_DEVOLVIDOS.join(',')}}`}::text[])
-            or (m.tipo_movimento = ${MOVIMENTO_BAIXA_INTERNA} and m.produto_id = iv.produto_id
-                and m.variacao_id is not distinct from iv.variacao_id))
-       and m.estorno_de_id is null
-     order by m.id`);
-  for (const m of movs) agruparEm(movimentos, minusculo(m.documento_item_id), m);
+  for (const [id, lista] of await movimentosDevolvidosDosItens(tx, vendaId, citados))
+    movimentos.set(id, lista);
   return {
     vendaOrigem: {
       id: v.id,
@@ -350,6 +341,66 @@ async function lerOrigem(tx: DbEmpresa, vendaId: string, p: PayloadTrocaRegistra
     itensOrigem,
     movimentos,
   };
+}
+
+/**
+ * As saídas da venda que a troca devolve, por item de origem e em ordem de id (`MOVIMENTOS_DEVOLVIDOS`, ou a
+ * `BAIXA_INTERNA` do próprio produto e variação do item: o insumo e o componente do combo, no mesmo tipo e item, não
+ * voltam, como o `BAIXA_INSUMO` da venda comum; D93, D218). O movimento de estoque é imutável: pode ser lido fora da
+ * 7300001. Também da devolução no ERP (F3-B59, `vendas/devolucao-erp.ts`).
+ */
+export async function movimentosDevolvidosDosItens(
+  tx: DbEmpresa,
+  vendaId: string,
+  itemIds: readonly string[],
+): Promise<Map<string, MovimentoDeOrigem[]>> {
+  const movimentos = new Map<string, MovimentoDeOrigem[]>();
+  if (!itemIds.length) return movimentos;
+  const { rows: movs } = await tx.execute<MovimentoDeOrigem>(sql`
+    select m.id, m.documento_item_id, m.tipo_movimento, m.produto_id, m.variacao_id, m.lote_id,
+           m.quantidade::text, m.custo_unitario::text
+      from movimentos_estoque m
+      join itens_venda iv on iv.id = m.documento_item_id
+     where m.documento_tipo = 'venda' and m.documento_id = ${vendaId}
+       and m.documento_item_id = any(${`{${itemIds.join(',')}}`}::uuid[])
+       and (m.tipo_movimento = any(${`{${MOVIMENTOS_DEVOLVIDOS.join(',')}}`}::text[])
+            or (m.tipo_movimento = ${MOVIMENTO_BAIXA_INTERNA} and m.produto_id = iv.produto_id
+                and m.variacao_id is not distinct from iv.variacao_id))
+       and m.estorno_de_id is null
+     order by m.id`);
+  for (const m of movs) agruparEm(movimentos, minusculo(m.documento_item_id), m);
+  return movimentos;
+}
+
+/**
+ * O lote que não vale no estoque da entrada (a venda de outra loja, D94) fica sem lote antes do motor, para o
+ * `juntarEntradas` somar as partes que viram a mesma chave (o `conferirLotes` do motor também anula, mas lá duas linhas
+ * da mesma chave com custos diferentes são recusadas pelo `somarLinhasIguais`). Muda as linhas no lugar. Também da
+ * devolução no ERP (F3-B59).
+ */
+export async function anularLotesForaDoEstoque(tx: DbEmpresa, linhas: NovoMovimento[]): Promise<void> {
+  const lotesDaEntrada = [...new Set(linhas.flatMap((l) => (l.loteId ? [l.loteId] : [])))];
+  if (!lotesDaEntrada.length) return;
+  const { rows } = await tx.execute<{
+    id: string;
+    produto_id: string;
+    variacao_id: string | null;
+    estoque_id: string | null;
+  }>(sql`
+    select id, produto_id, variacao_id, estoque_id from produtos_lotes
+     where id = any(${`{${lotesDaEntrada.join(',')}}`}::uuid[])`);
+  const validos = new Map(rows.map((r) => [r.id, r]));
+  for (const l of linhas) {
+    const lote = l.loteId ? validos.get(l.loteId) : undefined;
+    if (
+      l.loteId &&
+      (!lote ||
+        lote.produto_id !== l.produtoId ||
+        lote.variacao_id !== l.variacaoId ||
+        (lote.estoque_id !== null && lote.estoque_id !== l.estoqueId))
+    )
+      l.loteId = null;
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -678,32 +729,7 @@ async function aplicarTroca(ctx: ContextoHandler, p: PayloadTrocaRegistrada, pre
     }
   }
 
-  // O lote que não vale no estoque da troca (a venda de outra loja, D94) fica sem lote antes do motor, para o
-  // `juntarEntradas` somar as partes que viram a mesma chave (o `conferirLotes` do motor também anula, mas lá duas
-  // linhas da mesma chave com custos diferentes são recusadas pelo `somarLinhasIguais`).
-  const lotesDaEntrada = [...new Set(linhas.flatMap((l) => (l.loteId ? [l.loteId] : [])))];
-  if (lotesDaEntrada.length) {
-    const { rows } = await tx.execute<{
-      id: string;
-      produto_id: string;
-      variacao_id: string | null;
-      estoque_id: string | null;
-    }>(sql`
-      select id, produto_id, variacao_id, estoque_id from produtos_lotes
-       where id = any(${`{${lotesDaEntrada.join(',')}}`}::uuid[])`);
-    const validos = new Map(rows.map((r) => [r.id, r]));
-    for (const l of linhas) {
-      const lote = l.loteId ? validos.get(l.loteId) : undefined;
-      if (
-        l.loteId &&
-        (!lote ||
-          lote.produto_id !== l.produtoId ||
-          lote.variacao_id !== l.variacaoId ||
-          (lote.estoque_id !== null && lote.estoque_id !== l.estoqueId))
-      )
-        l.loteId = null;
-    }
-  }
+  await anularLotesForaDoEstoque(tx, linhas);
   const doc = await lancarDocumento(tx, juntarEntradas(linhas));
   const compensacoes = await compensarDefinir(tx, doc.movimentos, 'troca');
 

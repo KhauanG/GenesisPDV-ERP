@@ -480,3 +480,85 @@ describe('<Configuracoes> com alteração sem gravar (README do ERP › decisão
     await waitFor(() => expect(router.state.location.pathname).toBe('/cadastros/configuracoes/geral'));
   }, 30_000);
 });
+
+describe('<Configuracoes> templates de documentos (F3-B55)', () => {
+  it('aba Orçamentos lista os templates de orçamento; a aba Vendas, os da venda e do recibo', async () => {
+    const u = userEvent.setup();
+    const { chamadas } = simularApi(
+      ...rotasSessao({ permissoes: ['configuracoes.ver', 'configuracoes.editar'] }),
+      ({ url }) =>
+        url.pathname === '/api/templates-documentos' || url.pathname === '/api/configuracoes'
+          ? { corpo: [] }
+          : undefined,
+    );
+    renderizarComSessao(
+      <Configuracoes />,
+      '/cadastros/configuracoes/orcamentos',
+      'cadastros/configuracoes/:aba?',
+    );
+    expect(await screen.findByText('Templates de orçamento')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        chamadas.some(
+          (c) =>
+            c.url.pathname === '/api/templates-documentos' &&
+            c.url.searchParams.get('tipos') === 'orcamento_logado,orcamento_nao_logado',
+        ),
+      ).toBe(true),
+    );
+    await u.click(screen.getByRole('tab', { name: 'Vendas' }));
+    expect(await screen.findByText('Templates de impressão da venda e do recibo')).toBeInTheDocument();
+  }, 30_000);
+
+  it('a edição do template sem gravar entra no aviso da aba (decisão 115)', async () => {
+    const u = userEvent.setup();
+    const id = '01928f3a-0000-7000-8000-0000000000b1';
+    const recibo = {
+      id,
+      tipo: 'recibo_venda',
+      nome: 'Recibo de venda',
+      descricao: null,
+      formato: 'texto',
+      lojaId: null,
+      lojaNome: null,
+      padrao: true,
+      ativo: true,
+      versao: 1,
+    };
+    simularApi(...rotasSessao({ permissoes: ['configuracoes.ver', 'configuracoes.editar'] }), ({ url }) => {
+      if (url.pathname === '/api/templates-documentos')
+        return { corpo: url.searchParams.get('tipos')?.includes('recibo_venda') ? [recibo] : [] };
+      if (url.pathname === `/api/templates-documentos/${id}`) {
+        return {
+          corpo: {
+            ...recibo,
+            assunto: null,
+            conteudo: 'Total: {{venda.total}}',
+            criadoEm: '2026-12-01T12:00:00.000Z',
+            atualizadoEm: '2026-12-01T12:00:00.000Z',
+            atualizadoPorNome: null,
+          },
+        };
+      }
+      if (url.pathname === '/api/configuracoes' || url.pathname.startsWith('/api/lojas'))
+        return { corpo: [] };
+      return undefined;
+    });
+    const { router } = renderizarComSessao(
+      <Configuracoes />,
+      '/cadastros/configuracoes/vendas',
+      'cadastros/configuracoes/:aba?',
+    );
+    await u.click(await screen.findByRole('button', { name: 'Editar' }));
+    const nome = await screen.findByRole('textbox', { name: 'Nome' });
+    await u.type(nome, ' 2');
+    await u.click(screen.getByRole('tab', { name: 'Orçamentos' }));
+    expect(await screen.findByText('Descartar alterações?')).toBeInTheDocument();
+    await u.click(screen.getByRole('button', { name: 'Continuar editando' }));
+    expect(router.state.location.pathname).toBe('/cadastros/configuracoes/vendas');
+    expect(screen.getByRole('textbox', { name: 'Nome' })).toHaveValue('Recibo de venda 2');
+    await u.click(screen.getByRole('tab', { name: 'Orçamentos' }));
+    await u.click(await screen.findByRole('button', { name: 'Descartar' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/cadastros/configuracoes/orcamentos'));
+  }, 30_000);
+});

@@ -2329,6 +2329,195 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     Testes: os do ERP não mudam (a tela lê o que a API manda: `Vendas.test.tsx` já cobre o vale desabilitado e o
     habilitado); a prévia com o vale anunciado está no `cancelamento-erp.test.ts` da API.
 
+127. **Templates de documentos nas Configurações e a impressão pelo padrão** (Fase 3, F3-B55; ERP 9.6, 9.10, 15.4.2;
+    D251; README da API › decisão 282).
+    - **Onde:** aba **Orçamentos** nova em Cadastros › Configurações (`/cadastros/configuracoes/orcamentos`), com os
+      templates de orçamento (impressão e envio; link público), e um bloco na aba **Vendas** com os de impressão da venda e
+      do recibo. É o mesmo componente (`TemplatesDocumentos`): a lista (tipo, nome, loja, "Padrão"/"Inativo"), "Novo
+      template" e, ao abrir, tipo, loja (vazio = todas), nome, descrição, assunto (só no e-mail ao cliente: o orçamento
+      não vai por e-mail enquanto vale a D116, e o assunto já gravado nele é devolvido como está na gravação), padrão,
+      ativo, o conteúdo e a lista das variáveis do tipo (clique insere; a dica mostra a descrição e os sinônimos aceitos).
+      **Tipo e loja ficam travados depois de gravados** (D251); num template novo, trocar o tipo para um de outro formato
+      (a impressão da venda em `html` × o recibo em `texto`) apaga o conteúdo, com confirmação se havia algo digitado
+      (as marcas HTML sairiam literais na térmica). Gravar, Pré-visualizar, Excluir; o erro da API vai no
+      campo (a variável desconhecida no conteúdo). A alteração sem gravar entra no aviso da aba (decisão 115). Quem só tem
+      `configuracoes.ver` vê ("Ver") e pré-visualiza, sem gravar.
+    - **Editor pelo formato do tipo:** `html` no Tiptap do Mantine (`@mantine/tiptap` 9.7.4 com `@tiptap/react`,
+      `starter-kit`, `pm` e `extension-link` 3.35.3; negrito, itálico, sublinhado, riscado, títulos, listas, citação,
+      linha, link, desfazer), carregado sob demanda (`lazy`, e o `vite.config.ts` deixa o Tiptap, o ProseMirror e o `@mantine/tiptap` fora dos grupos `mantine` e `vendor`: o editor, ~440 kB, só é baixado quando um template HTML abre, não na abertura do ERP); `texto` (recibo, vale,
+      cupom) num campo de texto simples em fonte fixa, como sai na impressora térmica. O editor não é a barreira contra
+      XSS: a API sanitiza.
+    - **Pré-visualização:** `POST /templates-documentos/pre-visualizar` com o conteúdo ainda não gravado e os dados
+      inventados da API; o resultado abre num `<iframe sandbox="">` (sem script, sem formulário, sem navegação) com o
+      documento de `documentoImpressao`, que leva uma CSP `default-src 'none'` (só estilo embutido e imagem `data:`). As
+      variáveis desconhecidas aparecem num aviso.
+    - **Impressão pelo padrão** (`util/impressao-template.ts`): `carregarTemplatePadrao(tipo, lojaId)` lê o padrão em vigor
+      (da loja, senão o de todas), `renderizarPadrao` junta os `valoresBase` da API aos do documento (`valoresDaVenda` do
+      shared na venda) e `imprimirDocumento` abre a janela de impressão com o mesmo documento (CSP e estilo: A4 no `html`,
+      72 mm em `<pre>` no `texto`). É o que o Imprimir da venda (F3-B58) e do orçamento (F3-B61) chamam.
+    - **Ajuda da aba Orçamentos:** o de "impressão e envio" é o do Imprimir/PDF do orçamento (F3-B61), e o envio ao cliente
+      é o "Copiar texto" colado no WhatsApp; o do "link público" fica guardado, sem uso, até o envio voltar (D116: sem
+      e-mail e sem link público por ora).
+    - **Ajudas da aba Vendas:** `vendas.titulo_recibo` e `vendas.usa_recibo` saem do "sem efeito ainda": o título entra no
+      recibo pela variável `{{configuracao.vendas.titulo_recibo}}` e o "Usa recibo" é o que o Imprimir da venda do ERP sem
+      documento fiscal consulta para oferecer o recibo (o botão é do F3-B58, no mesmo PR-28: a ajuda descreve o efeito no
+      merge); as duas dizem que o caixa ainda não as lê. O rodapé da página não
+      lista mais Orçamentos entre as abas que faltam.
+    Testes: `TemplatesDocumentos.test.tsx` (o recibo em texto com a variável inserida e o `PUT` com o formato do tipo e a
+    versão, tipo e loja travados, sem assunto no texto; o erro da API no campo e a pré-visualização no quadro isolado com a
+    CSP; o somente leitura com o Tiptap aberto desabilitado; o orçamento sem o campo Assunto e com o assunto gravado
+    devolvido no `PUT`; a troca de tipo entre formatos com a confirmação, o "Manter o tipo" e o conteúdo apagado; o
+    `documentoImpressao` escapando o texto) e `Configuracoes.test.tsx` (as abas Orçamentos e Vendas pedem os tipos certos;
+    a edição de um template sem gravar pergunta ao trocar de aba, e "Continuar editando" mantém a edição).
+
+128. **As telas da venda do ERP e a listagem completa de Vendas** (Fase 3, F3-B58; ERP 15.4.1, 15.4.2; D108, D244, D246,
+    D247; F3-Q38 (A); README da API › decisão 285).
+    - **Rotas:** `/vendas/nova` fica **antes** de `/vendas/:id/:aba?` (senão "nova" seria lida como id), com
+      `vendas.ver` e `vendas.criar` (`ExigePermissao` com `acesso`; D244: criar é só com `vendas.criar`, como o
+      `POST /vendas`, e o `vendas.editar` vale para o rascunho que já existe; no formulário novo, Gravar e Finalizar
+      também pedem `vendas.criar`). O detalhe (`DetalheVenda`) abre o
+      **formulário** (`paginas/vendas/FormularioVenda.tsx`) para o rascunho do ERP de quem pode alterá-lo (D244:
+      `vendas.editar`, ou `vendas.criar` no próprio rascunho), com `key` = id e versão (a gravação de outra pessoa
+      recarrega a tela limpa); o rascunho de outro usuário, só com `vendas.criar`, abre no detalhe só para leitura.
+    - **O formulário:** o aviso fixo "Sem documento fiscal: emita a nota no Nuvem3 até a fase fiscal."
+      (`AVISO_VENDA_ERP_SEM_DOCUMENTO`, F3-Q38 = D108) e as abas Dados gerais, Complementos, Financeiro, Documento fiscal
+      ("Fase 3F") e Histórico (na venda gravada; as abas vão na URL só depois de gravada). Dados gerais: loja (travada
+      depois de criado o rascunho), cliente (com os endereços de entrega e faturamento lidos do cadastro, com
+      `pessoas.ver`), vendedor, tipo de preço, CPF/CNPJ e nome na nota e a `GradeItens` Produto (com a variação, as
+      posições do combo com as alternativas e os grupos de complementos), Lote (FEFO ou o lote com validade e saldo),
+      Qtd, Preço (o do cadastro como dica; editável só no produto que pede preço ou com `vendas.alterar_preco`), Desconto
+      (R$ com vírgula ou %: `lerDescontoTela`), Total e Saldo (vermelho quando falta, com `vendas.valida_estoque`; vazio,
+      e o lote sem o saldo, quando o estoque da loja está fora dos estoques permitidos: a prévia não o manda, decisão
+      285 da API). A embalagem (código de barras) não é oferecida: fica a que o rascunho já tinha.
+    - **Limite de desconto:** os totais ao vivo passam pelo `vendaCabeNoLimite` do shared com o `limiteDescontoPct` das
+      opções (a mesma conta da gravação); fora do limite, sem `vendas.desconto_acima_limite`, o aviso amarelo no topo
+      diz que o Gravar e o Finalizar vão recusar. O mesmo produto em duas linhas com `vendas.permite_produtos_iguais` =
+      Não é marcado na linha pela própria prévia (o `erro.item`); o campo `permiteProdutosIguais` fica nas opções só
+      para quem lê as chaves.
+    - **Totais ao vivo** (escolha técnica): a tela manda o corpo do rascunho à **prévia** do servidor
+      (`POST /vendas/previa`, com 400 ms de espera depois da última mudança e o resultado anterior mantido na tela),
+      que devolve o preço e o bruto de cada linha pela mesma regra da gravação e o cadastro dos produtos; os **totais**
+      saem do `calcularVenda` do shared (F3-B54) sobre essas linhas (`totaisAoVivo`), então o desconto, o acréscimo, o
+      desconto do cliente e o frete mudam o total na hora, sem rede. A prévia só vale para os itens que ela recebeu (a
+      tela compara as chaves das linhas). A gravação e o Finalizar recalculam tudo no servidor (decisões 283 e 284 da
+      API).
+    - **Financeiro:** o aviso do limite de crédito (os `avisos` da prévia, D246: só avisa), desconto e acréscimo no total,
+      o desconto do cliente (Switch, quando o cliente tem um), os totais e a grade de pagamentos só com as formas de
+      `GET /vendas/opcoes-erp` (as que a venda do ERP aceita na loja, sem precisar de `formas_pagamento.ver`). A forma
+      a prazo com `vendas.gera_datas_parcelamento` gera os **vencimentos mensais** pela regra do shared
+      (`parcelasMensaisVenda`, a mesma do servidor: a primeira um mês depois, a sobra dos centavos na primeira), refeitos
+      quando o valor ou as parcelas mudam até a pessoa editar uma data ou um valor; "Gerar vencimentos mensais" refaz.
+      **Preço parcelado** (ERP 15.4.2): quando a prévia volta com uma linha de origem `parcelado` e há pagamento em mais
+      de uma parcela, o modal "Preço parcelado" mostra o novo total; "Confirmar o novo total" fica com ele e "Voltar a 1
+      parcela" (ou fechar o modal) desfaz as parcelas. O rascunho que já abre com o preço parcelado vale como
+      confirmado, e sem pagamento parcelado a confirmação zera (a próxima entrada no parcelado pergunta de novo).
+      "Falta pagar" mostra a diferença para o total.
+    - **Botões:** Voltar; Cancelar (o rascunho é excluído com um modal de confirmação; a venda nova só volta à
+      listagem); Imprimir; Gravar (o primeiro cria o rascunho e abre `/vendas/:id`; os seguintes mandam a `versao`, e o
+      409 avisa e recarrega); Finalizar (modal "Confirmar e finalizar"; na venda nova cria o rascunho antes, e se o
+      `/finalizar` recusar, o rascunho criado entra no cache e a tela abre `/vendas/:id` com a recusa no `state` da
+      navegação, lida uma vez: a nova tentativa vai para o mesmo id, sem outro `POST /vendas` nem outro número). As recusas do
+      servidor (`detalhes.codigo`) aparecem no topo, com a lista do que falta no estoque; o aviso do limite volta como
+      notificação. Os modais são `Modal` do Mantine com estado (sem o `ModalsProvider`, para os testes).
+    - **Imprimir** (`BotaoImprimirVenda`, no formulário e no detalhe): o template padrão `impressao_venda` (decisão 127);
+      na venda do ERP sem documento fiscal, quando a loja usa recibo (`vendas.usa_recibo`, pelo `emUso` do padrão do
+      `recibo_venda`) e tem o template, vira um menu com "Venda (A4)" e "Recibo não fiscal" — o que a ajuda da chave
+      prometia desde o F3-B55.
+    - **Complementos depois de finalizada** (`ComplementosFinalizada`, D247): a aba da venda do ERP no detalhe, editável
+      com a mesma regra de quem altera (com a `versao`), menos o **valor do frete**, só leitura (ele entrou no total).
+    - **O detalhe** mostra, por item, o lote e a validade, os complementos, a promoção e a origem do preço ("Preço
+      digitado", "Atacado"...), além das marcas de peso digitado que já existiam; o frete nos totais, os vencimentos de
+      cada pagamento, o Caixa "ERP" (`rotuloCaixaVenda`) e, na aba Documento fiscal, "Fase 3F" com a situação fiscal em
+      palavras. O Cancelar venda aparece também na venda do ERP finalizada.
+    - **Listagem:** o filtro **Documento fiscal** ("Todos" / "Sem documento"), **Nova venda** (com `vendas.criar`), o
+      Caixa "ERP" e o **Exportar** (`GET /vendas/exportacao`). O `Listagem` passou a aceitar a resposta em tarefa
+      (`baixarOuTarefa`): a exportação grande vai para a fila e a tela avisa "Exportação em segundo plano" e atualiza o
+      ícone Tarefas.
+    - **Configurações › Vendas:** `vendas.gera_datas_parcelamento`, `vendas.exige_tipo_frete` e
+      `vendas.permite_produtos_iguais` saem do "sem efeito ainda", com a ajuda do efeito real; a constante `VENDA_ERP`
+      de `rotulos.ts` saiu.
+    Testes: `FormularioVenda.test.tsx` (o desconto digitado; os totais ao vivo pelo shared com desconto do item, do
+    total e frete, e a recusa do shared; os vencimentos mensais; nenhuma chave da venda do ERP com "sem efeito ainda";
+    a listagem com Nova venda, o Caixa "ERP" e o filtro "Sem documento" na API; o Exportar em tarefa; `/vendas/nova`
+    abrindo o formulário pela árvore de rotas e sem permissão sem `vendas.criar` (também com só `vendas.editar`); o
+    Finalizar recusado da venda nova abrindo o rascunho criado, com um único `POST /vendas` na segunda tentativa; o
+    rascunho reaberto com o Saldo e o total mudando sem nova prévia (conferido depois da folga de 400 ms, e a última
+    prévia sem o desconto do total); o aviso do limite de desconto, e sem ele com `vendas.desconto_acima_limite`; o
+    modal do preço parcelado, desfeito e depois confirmado; a forma a prazo gerando os vencimentos, editados e mandados
+    no Finalizar; a recusa sem estoque; o rascunho de outro usuário só para leitura; a venda finalizada com o lote, a origem do preço,
+    o menu Imprimir com o recibo e os complementos gravados sem o frete), `Vendas.test.tsx`, `ParametrosPdv.test.tsx` e
+    `Listagem.test.tsx` sem mudança, e o e2e `e2e/fluxo-venda-erp.spec.ts` (Playwright, fora do CI, rodado localmente:
+    empresa nova, a loja e a cerveja com saldo pela API; no ERP, Nova venda, o item com o total ao vivo, Gravar,
+    Dinheiro no Financeiro, Finalizar, os complementos depois de finalizada, o saldo baixado e o Caixa "ERP" na
+    listagem).
+
+129. **A devolução feita no ERP** (Fase 3, F3-B59; ERP 15.4.3; D230, D244, D245; F3-Q45 (A), D115; README da API ›
+    decisão 286).
+    - **"Devolver itens"** no cabeçalho do detalhe da venda (`DetalheVenda`) finalizada que não é baixa interna nem está
+      toda devolvida, com `vendas.cancelar` e `vendas.ver` (D244); vale para a venda do caixa, a do ERP e a de
+      integração. Abre o `ModalDevolverVenda` (`paginas/vendas/DevolverVenda.tsx`), que lê a prévia
+      (`GET /vendas/:id/devolucoes/previa`) a cada abertura: com bloqueio, só a mensagem (a sessão aberta diz "faça a
+      troca no caixa"); senão, a tabela com o vendido, o já devolvido, a quantidade a devolver (com vírgula, até o
+      devolvível, e o "Tudo", que preenche sem o ponto de milhar: "1200", nunca o "1.200" ambíguo que o próprio campo
+      recusa, decisão 109), o destino (Estoque ou Avaria) e o valor da linha pela regra do restante do shared
+      (`valorDevolvidoDoItem`, a mesma da API e do caixa), o total, o motivo (15 a 255) e a resolução. O combo pela
+      metade, com `pdv.troca_kit_parcial` desligada, mostra o aviso e trava o botão (`gruposDeKitIncompletos`, a regra
+      da API); a linha "só o valor" (Produzido, serviço) diz que não há estoque a devolver.
+    - **A resolução:** "Vale-troca" só quando a prévia o oferece (a v3 anunciada, D230), com o aviso do valor, da
+      validade e do nome; o cliente do vale (`SeletorPessoa`) quando a venda não tem cliente e o total passa de
+      `pdv.vale_exige_cliente_acima`. "Dinheiro" diz que até o financeiro (Fase 4) só fica registrado (F3-Q45 (A)).
+      Os avisos do caixa de origem que pedem confirmação mostram o "Estou ciente".
+    - **O id da devolução** nasce ao abrir o modal (`novoUuid`) e só muda com a recusa da API (4xx: nada foi gravado)
+      ou ao fechar. Sem resposta (`ErroRequisicao` com status 0, a rede caída) ou com 5xx (o 502/504 do proxy, a
+      leitura do detalhe depois do commit) o id fica: a devolução pode estar gravada, e o mesmo pedido de novo devolve a
+      gravada (decisão 286 da API) em vez de devolver e emitir o vale outra vez. O 409 (e o 422 sem campo) relê a prévia
+      e o detalhe atrás do modal. A repetição que volta com `jaExistia` e vale-troca não traz os 4 dígitos: o modal
+      fica aberto com o aviso de que a devolução já tinha sido gravada e de que, se o vale não foi impresso, a saída é
+      cancelar a devolução no bloco Trocas e refazê-la; com dinheiro, a notificação diz "já estava gravada".
+    - **O vale emitido** aparece no próprio modal com o `ValeEmitido` do cancelamento (agora exportado, com o texto do
+      que fazer se a impressão falhar por parâmetro): os 4 dígitos uma única vez e o Imprimir, que sai com o título
+      **VALE-TROCA** (o `imprimirVale` escolhe o título pelo `tipo` do vale; o do cancelamento continua VALE-COMPRA). O
+      vale e os dígitos ficam só no estado do modal; o cache da venda recebe o detalhe sem eles. Com o vale na tela, o
+      modal **não fecha por Esc, clique fora nem X** (`closeOnEscape`/`closeOnClickOutside`/`withCloseButton`
+      desligados), só pelo "Fechar". A impressão fica no botão "Imprimir vale" e não abre sozinha na hora (o plano pedia
+      "a impressão aberta na hora"): o `window.open` depois do `await` da gravação sai do gesto do usuário e o navegador
+      o bloqueia como pop-up; o clique no botão é o gesto que o libera.
+    - **"Cancelar devolução"** no `CartaoTroca` (o bloco Trocas do detalhe e a página da troca) da devolução do ERP ainda
+      registrada, com `vendas.cancelar` e `vendas.ver`; a troca do caixa não tem o botão. O `ModalCancelarDevolucao`
+      pede o motivo (15 a 255), explica que a mercadoria sai de novo e o vale é cancelado se ainda não foi usado, e as
+      recusas da API (vale usado ou reservado, venda cancelada depois) aparecem nele. Na resposta, o detalhe da venda
+      entra no cache e a troca é relida.
+    Testes: `Vendas.test.tsx` (sem `vendas.cancelar` sem o botão; a sessão aberta com o bloqueio; a quantidade acima do
+    devolvível, o total, o vale-troca com os 4 dígitos uma vez, o Esc que não fecha e o corpo do POST; o combo pela
+    metade travando sozinho e o "Estou ciente"; o "Tudo" de 1.200 gravando 1200; o cliente do vale acima do limite; a
+    409 trocando o id, a rede caída e o 504 mantendo-o e a repetição `jaExistia` com o aviso do vale sem os dígitos), `Trocas.test.tsx` (a troca do caixa e a devolução sem `vendas.cancelar` sem o botão; o
+    cancelamento com o motivo e o POST na rota da venda) e `ImprimirVale.test.tsx` (o título VALE-TROCA e VALE-COMPRA).
+
+130. **A devolução com a prazo e o lote vencido na venda do ERP** (Fase 3, revisão de segurança do PR-28, D63; README
+    da API › decisões 287 e 288; D287 (A), respondida pelo dono).
+    - **`DevolverVenda.tsx`**: com o `valorAPrazo` da prévia acima de zero, o modal avisa que o valor devolvido abate
+      primeiro o a prazo ainda não pago e mostra "Abate do a prazo" e "volta ao cliente" pela `divisaoDaDevolucao` do
+      shared (a mesma conta da API). Sem nada a devolver, a escolha da resolução some (o texto diz que só a mercadoria
+      entra), o corpo vai com `resolucao: null` e o botão libera sem ela; o vale e o cliente do vale acima do limite
+      usam o valor que volta, não o total. A notificação diz o abatido; o aviso da repetição com vale usa o
+      `valorADevolver`. Com o abatimento, o total se chama "Valor da mercadoria devolvida" ao lado de "Volta ao cliente",
+      e o botão diz o que volta ("Devolver R$ X", ou "Devolver os itens" quando nada volta), para ninguém entregar ao
+      cliente o valor da mercadoria. A 422 da resolução com a prévia velha (outra devolução cancelada no meio) relê a
+      prévia e mostra a escolha. O `ModalCancelarDevolucao` diz que o abatido volta ao a prazo da venda e não fala do
+      dinheiro quando nada voltou.
+    - **`VendasGeral.tsx`** (Tipo Trocas): a Resolução pela `textoResolucaoTroca` do shared ("Abatido do a prazo (nada
+      voltou ao cliente)" ou "Dinheiro (R$ X abatidos do a prazo)"), o mesmo texto do Excel.
+    - **`CartaoTroca`** (`Trocas.tsx`): a devolução que abateu mostra "Devolvido", o abatido e o que voltou (ou "nada
+      voltou ao cliente").
+    - **`FormularioVenda.tsx`**: a lista de lotes não oferece o vencido (`LotePrevia.vencido`; o inativo nem vem da
+      prévia); o lote já gravado que venceu depois aparece com "vencido: escolha outro" (e o inativo como "Lote gravado
+      (inativo): escolha outro"), para o usuário trocar antes de gravar, que a API recusaria.
+    Testes: `Vendas.test.tsx` (a venda com R$ 50,00 a prazo: R$ 80,00 abate R$ 50,00 e o vale é de R$ 30,00, com o
+    total e o botão pelo que volta; R$ 15,00 sem a resolução, o botão "Devolver os itens" e o POST com `resolucao:
+    null`; a prévia velha relida na 422 da resolução), `Trocas.test.tsx` (o abatido no cartão e no modal do
+    cancelamento), `VendasGeral.test.tsx` (a Resolução da devolução só abatida) e `FormularioVenda.test.tsx` (o vencido
+    fora da lista e o gravado vencido marcado).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

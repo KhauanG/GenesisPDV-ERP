@@ -1,5 +1,5 @@
 {
-  "descricao": "Regra de preço do PDV 11.3/11.3.1 com o tipo de preço do F8 (11.2; F3-B17) e o parcelado do passo 9 (11.2; F3-B18): o mesmo arquivo que o resolverPreco do shared (precos.spec.ts) e o MotorPreco do PDV (PrecosVetoresTests) conferem. Sem a embalagem (o fardo é candidato só no caixa até o F3-B54). Valores em texto decimal; loja = a do terminal, outra = outra loja, nulo = todas; parcelado ausente = falso.",
+  "descricao": "Regra de preço do PDV 11.3/11.3.1 com o tipo de preço do F8 (11.2; F3-B17), o parcelado do passo 9 (11.2; F3-B18), a embalagem lida (o fardo, 10.2) e o preço manual (10.4 digitado e 10.5 alterado; F3-B54): o mesmo arquivo que o resolverPreco/resolverPrecoDec do shared (precos.spec.ts, venda-calculo.spec.ts) e o MotorPreco do PDV (PrecosVetoresTests) conferem. Valores em texto decimal; loja = a do terminal, outra = outra loja, nulo = todas; parcelado ausente = falso. embalagem = o fardo lido na linha (preço nulo = só o fator); o preço da embalagem entra sem arredondar (preço ÷ fator) e o esperado dela fica em 4 casas. preco_manual = o preço digitado (digitado = o do Solicita preço, na inclusão; sem ele, o Alterar preço do Ctrl+F6), com o preco_tabela esperado da regra (antes dos adicionais); esperado.erro + mensagem = o preço recusado pelas bordas do caixa (RegrasPrecoManual.ValidarPreco), com a mensagem dele. acrescimo_unitario = o adicional dos complementos por unidade (no caixa, um complemento com esse preço): no digitado entra por cima do preço, no alterado (Ctrl+F6) o digitado já é o unitário inteiro e o adicional entra só no preco_tabela. esperado.linha = a linha inteira (quantidade em unidade base, igual a qtd_total), conferida pela Venda do caixa: aí o vetor é sem grupo, no varejo e sem o parcelado.",
   "casos": [
     {
       "nome": "sem tabela: varejo",
@@ -785,6 +785,689 @@
       "esperado": {
         "preco": "3.49",
         "origem": "varejo"
+      }
+    },
+    {
+      "nome": "embalagem com preço: o fardo por unidade é menor",
+      "produto": {
+        "preco_venda": "3.49"
+      },
+      "qtd_total": "12",
+      "qtd_grupo": null,
+      "usa_preco_volume": false,
+      "tipo_preco": "varejo",
+      "promocao_vigente": true,
+      "embalagem": {
+        "preco": "37.80",
+        "fator": "12"
+      },
+      "esperado": {
+        "preco": "3.15",
+        "origem": "embalagem",
+        "linha": {
+          "quantidade": "12.000",
+          "preco_tabela": "3.1500",
+          "preco_unitario": "3.1500",
+          "valor_bruto": "37.80"
+        }
+      }
+    },
+    {
+      "nome": "embalagem sem arredondar perde para o atacado de 4 casas",
+      "produto": {
+        "preco_venda": "3.49",
+        "preco_atacado": "3.1583",
+        "qtd_minima_atacado": "12"
+      },
+      "qtd_total": "12",
+      "qtd_grupo": null,
+      "usa_preco_volume": false,
+      "tipo_preco": "varejo",
+      "promocao_vigente": true,
+      "embalagem": {
+        "preco": "37.90",
+        "fator": "12"
+      },
+      "esperado": {
+        "preco": "3.1583",
+        "origem": "atacado",
+        "linha": {
+          "quantidade": "12.000",
+          "preco_tabela": "3.1583",
+          "preco_unitario": "3.1583",
+          "valor_bruto": "37.90"
+        }
+      }
+    },
+    {
+      "nome": "empate embalagem × atacado: embalagem",
+      "produto": {
+        "preco_venda": "3.49",
+        "preco_atacado": "3.19",
+        "qtd_minima_atacado": "12"
+      },
+      "qtd_total": "12",
+      "qtd_grupo": null,
+      "usa_preco_volume": false,
+      "tipo_preco": "varejo",
+      "promocao_vigente": true,
+      "embalagem": {
+        "preco": "38.28",
+        "fator": "12"
+      },
+      "esperado": {
+        "preco": "3.19",
+        "origem": "embalagem",
+        "linha": {
+          "quantidade": "12.000",
+          "preco_tabela": "3.1900",
+          "preco_unitario": "3.1900",
+          "valor_bruto": "38.28"
+        }
+      }
+    },
+    {
+      "nome": "embalagem mais cara que o atacado: o atacado",
+      "produto": {
+        "preco_venda": "3.49",
+        "preco_atacado": "3.19",
+        "qtd_minima_atacado": "12"
+      },
+      "qtd_total": "12",
+      "qtd_grupo": null,
+      "usa_preco_volume": false,
+      "tipo_preco": "varejo",
+      "promocao_vigente": true,
+      "embalagem": {
+        "preco": "39.00",
+        "fator": "12"
+      },
+      "esperado": {
+        "preco": "3.19",
+        "origem": "atacado",
+        "linha": {
+          "quantidade": "12.000",
+          "preco_tabela": "3.1900",
+          "preco_unitario": "3.1900",
+          "valor_bruto": "38.28"
+        }
+      }
+    },
+    {
+      "nome": "embalagem sem preço: só multiplica a quantidade",
+      "produto": {
+        "preco_venda": "3.49",
+        "preco_atacado": "3.19",
+        "qtd_minima_atacado": "12"
+      },
+      "qtd_total": "36",
+      "qtd_grupo": null,
+      "usa_preco_volume": false,
+      "tipo_preco": "varejo",
+      "promocao_vigente": true,
+      "embalagem": {
+        "preco": null,
+        "fator": "12"
+      },
+      "esperado": {
+        "preco": "3.19",
+        "origem": "atacado",
+        "linha": {
+          "quantidade": "36.000",
+          "preco_tabela": "3.1900",
+          "preco_unitario": "3.1900",
+          "valor_bruto": "114.84"
+        }
+      }
+    },
+    {
+      "nome": "embalagem de 37,90: o unitário em 4 casas e o valor do fardo",
+      "produto": {
+        "preco_venda": "3.49"
+      },
+      "qtd_total": "12",
+      "qtd_grupo": null,
+      "usa_preco_volume": false,
+      "tipo_preco": "varejo",
+      "promocao_vigente": true,
+      "embalagem": {
+        "preco": "37.90",
+        "fator": "12"
+      },
+      "esperado": {
+        "preco": "3.1583",
+        "origem": "embalagem",
+        "linha": {
+          "quantidade": "12.000",
+          "preco_tabela": "3.1583",
+          "preco_unitario": "3.1583",
+          "valor_bruto": "37.90"
+        }
+      }
+    },
+    {
+      "nome": "dois fardos de 37,90: o valor é o do fardo × 2",
+      "produto": {
+        "preco_venda": "3.49"
+      },
+      "qtd_total": "24",
+      "qtd_grupo": null,
+      "usa_preco_volume": false,
+      "tipo_preco": "varejo",
+      "promocao_vigente": true,
+      "embalagem": {
+        "preco": "37.90",
+        "fator": "12"
+      },
+      "esperado": {
+        "preco": "3.1583",
+        "origem": "embalagem",
+        "linha": {
+          "quantidade": "24.000",
+          "preco_tabela": "3.1583",
+          "preco_unitario": "3.1583",
+          "valor_bruto": "75.80"
+        }
+      }
+    },
+    {
+      "nome": "embalagem com promocional menor: o promocional",
+      "produto": {
+        "preco_venda": "3.49",
+        "preco_promocional": "2.99"
+      },
+      "qtd_total": "12",
+      "qtd_grupo": null,
+      "usa_preco_volume": false,
+      "tipo_preco": "varejo",
+      "promocao_vigente": true,
+      "embalagem": {
+        "preco": "37.80",
+        "fator": "12"
+      },
+      "esperado": {
+        "preco": "2.99",
+        "origem": "promocional",
+        "linha": {
+          "quantidade": "12.000",
+          "preco_tabela": "2.9900",
+          "preco_unitario": "2.9900",
+          "valor_bruto": "35.88"
+        }
+      }
+    },
+    {
+      "nome": "embalagem com o F8 Atacado: vale o menor",
+      "produto": {
+        "preco_venda": "3.49",
+        "preco_atacado": "3.19"
+      },
+      "qtd_total": "12",
+      "qtd_grupo": null,
+      "usa_preco_volume": false,
+      "tipo_preco": "atacado",
+      "promocao_vigente": true,
+      "embalagem": {
+        "preco": "37.80",
+        "fator": "12"
+      },
+      "esperado": {
+        "preco": "3.15",
+        "origem": "embalagem"
+      }
+    },
+    {
+      "nome": "parcelado substitui a embalagem",
+      "produto": {
+        "preco_venda": "3.49",
+        "preco_parcelado": "3.69"
+      },
+      "qtd_total": "12",
+      "qtd_grupo": null,
+      "usa_preco_volume": false,
+      "tipo_preco": "varejo",
+      "parcelado": true,
+      "promocao_vigente": true,
+      "embalagem": {
+        "preco": "37.80",
+        "fator": "12"
+      },
+      "esperado": {
+        "preco": "3.69",
+        "origem": "parcelado"
+      }
+    },
+    {
+      "nome": "preço manual sobre o varejo: a tabela é o varejo",
+      "produto": {
+        "preco_venda": "3.49"
+      },
+      "qtd_total": "2",
+      "qtd_grupo": null,
+      "usa_preco_volume": false,
+      "tipo_preco": "varejo",
+      "promocao_vigente": true,
+      "preco_manual": {
+        "preco": "3.00"
+      },
+      "esperado": {
+        "preco": "3.00",
+        "origem": "manual",
+        "preco_tabela": "3.4900",
+        "linha": {
+          "quantidade": "2.000",
+          "preco_tabela": "3.4900",
+          "preco_unitario": "3.0000",
+          "valor_bruto": "6.00"
+        }
+      }
+    },
+    {
+      "nome": "preço manual sobre o atacado: a tabela é o varejo, se maior",
+      "produto": {
+        "preco_venda": "3.49",
+        "preco_atacado": "3.19",
+        "qtd_minima_atacado": "12"
+      },
+      "qtd_total": "12",
+      "qtd_grupo": null,
+      "usa_preco_volume": false,
+      "tipo_preco": "varejo",
+      "promocao_vigente": true,
+      "preco_manual": {
+        "preco": "3.00"
+      },
+      "esperado": {
+        "preco": "3.00",
+        "origem": "manual",
+        "preco_tabela": "3.4900",
+        "linha": {
+          "quantidade": "12.000",
+          "preco_tabela": "3.4900",
+          "preco_unitario": "3.0000",
+          "valor_bruto": "36.00"
+        }
+      }
+    },
+    {
+      "nome": "preço manual sobre a faixa: a tabela é o varejo, se maior",
+      "produto": {
+        "preco_venda": "3.49",
+        "faixas": [
+          {
+            "loja": null,
+            "quantidade_inicial": "6",
+            "quantidade_final": null,
+            "preco": "3.29"
+          }
+        ]
+      },
+      "qtd_total": "6",
+      "qtd_grupo": null,
+      "usa_preco_volume": true,
+      "tipo_preco": "varejo",
+      "promocao_vigente": true,
+      "preco_manual": {
+        "preco": "3.10"
+      },
+      "esperado": {
+        "preco": "3.10",
+        "origem": "manual",
+        "preco_tabela": "3.4900",
+        "linha": {
+          "quantidade": "6.000",
+          "preco_tabela": "3.4900",
+          "preco_unitario": "3.1000",
+          "valor_bruto": "18.60"
+        }
+      }
+    },
+    {
+      "nome": "preço manual sobre o promocional: a tabela é o promocional",
+      "produto": {
+        "preco_venda": "3.49",
+        "preco_promocional": "2.99"
+      },
+      "qtd_total": "1",
+      "qtd_grupo": null,
+      "usa_preco_volume": false,
+      "tipo_preco": "varejo",
+      "promocao_vigente": true,
+      "preco_manual": {
+        "preco": "2.50"
+      },
+      "esperado": {
+        "preco": "2.50",
+        "origem": "manual",
+        "preco_tabela": "2.9900",
+        "linha": {
+          "quantidade": "1.000",
+          "preco_tabela": "2.9900",
+          "preco_unitario": "2.5000",
+          "valor_bruto": "2.50"
+        }
+      }
+    },
+    {
+      "nome": "preço manual acima da tabela: a tabela não muda",
+      "produto": {
+        "preco_venda": "3.49"
+      },
+      "qtd_total": "1",
+      "qtd_grupo": null,
+      "usa_preco_volume": false,
+      "tipo_preco": "varejo",
+      "promocao_vigente": true,
+      "preco_manual": {
+        "preco": "4.00"
+      },
+      "esperado": {
+        "preco": "4.00",
+        "origem": "manual",
+        "preco_tabela": "3.4900",
+        "linha": {
+          "quantidade": "1.000",
+          "preco_tabela": "3.4900",
+          "preco_unitario": "4.0000",
+          "valor_bruto": "4.00"
+        }
+      }
+    },
+    {
+      "nome": "preço manual sobre a embalagem: a tabela é o varejo, se maior",
+      "produto": {
+        "preco_venda": "3.49"
+      },
+      "qtd_total": "12",
+      "qtd_grupo": null,
+      "usa_preco_volume": false,
+      "tipo_preco": "varejo",
+      "promocao_vigente": true,
+      "embalagem": {
+        "preco": "37.80",
+        "fator": "12"
+      },
+      "preco_manual": {
+        "preco": "3.00"
+      },
+      "esperado": {
+        "preco": "3.00",
+        "origem": "manual",
+        "preco_tabela": "3.4900",
+        "linha": {
+          "quantidade": "12.000",
+          "preco_tabela": "3.4900",
+          "preco_unitario": "3.0000",
+          "valor_bruto": "36.00"
+        }
+      }
+    },
+    {
+      "nome": "preço manual sobre o preço da loja: a tabela é a da loja",
+      "produto": {
+        "preco_venda": "3.49",
+        "preco_loja": "3.29"
+      },
+      "qtd_total": "3",
+      "qtd_grupo": null,
+      "usa_preco_volume": false,
+      "tipo_preco": "varejo",
+      "promocao_vigente": true,
+      "preco_manual": {
+        "preco": "3.00"
+      },
+      "esperado": {
+        "preco": "3.00",
+        "origem": "manual",
+        "preco_tabela": "3.2900",
+        "linha": {
+          "quantidade": "3.000",
+          "preco_tabela": "3.2900",
+          "preco_unitario": "3.0000",
+          "valor_bruto": "9.00"
+        }
+      }
+    },
+    {
+      "nome": "preço digitado do Solicita preço: a tabela é o digitado",
+      "produto": {
+        "preco_venda": "0"
+      },
+      "qtd_total": "2",
+      "qtd_grupo": null,
+      "usa_preco_volume": false,
+      "tipo_preco": "varejo",
+      "promocao_vigente": true,
+      "preco_manual": {
+        "preco": "12.50",
+        "digitado": true
+      },
+      "esperado": {
+        "preco": "12.50",
+        "origem": "manual",
+        "preco_tabela": "12.5000",
+        "linha": {
+          "quantidade": "2.000",
+          "preco_tabela": "12.5000",
+          "preco_unitario": "12.5000",
+          "valor_bruto": "25.00"
+        }
+      }
+    },
+    {
+      "nome": "preço alterado (Ctrl+F6) com complemento: o digitado já é o unitário inteiro",
+      "produto": {
+        "preco_venda": "10.00"
+      },
+      "qtd_total": "1",
+      "qtd_grupo": null,
+      "usa_preco_volume": false,
+      "tipo_preco": "varejo",
+      "promocao_vigente": true,
+      "acrescimo_unitario": "2.00",
+      "preco_manual": {
+        "preco": "11.00"
+      },
+      "esperado": {
+        "preco": "11.00",
+        "origem": "manual",
+        "preco_tabela": "10.0000",
+        "linha": {
+          "quantidade": "1.000",
+          "preco_tabela": "12.0000",
+          "preco_unitario": "11.0000",
+          "valor_bruto": "11.00"
+        }
+      }
+    },
+    {
+      "nome": "preço alterado com complemento sobre o atacado: a tabela é o varejo com o adicional",
+      "produto": {
+        "preco_venda": "10.00",
+        "preco_atacado": "9.00",
+        "qtd_minima_atacado": "2"
+      },
+      "qtd_total": "2",
+      "qtd_grupo": null,
+      "usa_preco_volume": false,
+      "tipo_preco": "varejo",
+      "promocao_vigente": true,
+      "acrescimo_unitario": "2.00",
+      "preco_manual": {
+        "preco": "10.50"
+      },
+      "esperado": {
+        "preco": "10.50",
+        "origem": "manual",
+        "preco_tabela": "10.0000",
+        "linha": {
+          "quantidade": "2.000",
+          "preco_tabela": "12.0000",
+          "preco_unitario": "10.5000",
+          "valor_bruto": "21.00"
+        }
+      }
+    },
+    {
+      "nome": "preço digitado do Solicita preço com complemento: o adicional entra por cima",
+      "produto": {
+        "preco_venda": "0"
+      },
+      "qtd_total": "1",
+      "qtd_grupo": null,
+      "usa_preco_volume": false,
+      "tipo_preco": "varejo",
+      "promocao_vigente": true,
+      "acrescimo_unitario": "2.00",
+      "preco_manual": {
+        "preco": "12.50",
+        "digitado": true
+      },
+      "esperado": {
+        "preco": "12.50",
+        "origem": "manual",
+        "preco_tabela": "12.5000",
+        "linha": {
+          "quantidade": "1.000",
+          "preco_tabela": "14.5000",
+          "preco_unitario": "14.5000",
+          "valor_bruto": "14.50"
+        }
+      }
+    },
+    {
+      "nome": "preço alterado no máximo do caixa: aceito",
+      "produto": {
+        "preco_venda": "3.49"
+      },
+      "qtd_total": "1",
+      "qtd_grupo": null,
+      "usa_preco_volume": false,
+      "tipo_preco": "varejo",
+      "promocao_vigente": true,
+      "preco_manual": {
+        "preco": "999999.99"
+      },
+      "esperado": {
+        "preco": "999999.99",
+        "origem": "manual",
+        "preco_tabela": "3.4900",
+        "linha": {
+          "quantidade": "1.000",
+          "preco_tabela": "3.4900",
+          "preco_unitario": "999999.9900",
+          "valor_bruto": "999999.99"
+        }
+      }
+    },
+    {
+      "nome": "preço alterado zero: recusado",
+      "produto": {
+        "preco_venda": "3.49"
+      },
+      "qtd_total": "1",
+      "qtd_grupo": null,
+      "usa_preco_volume": false,
+      "tipo_preco": "varejo",
+      "promocao_vigente": true,
+      "preco_manual": {
+        "preco": "0"
+      },
+      "esperado": {
+        "erro": "PRECO_INVALIDO",
+        "mensagem": "Informe um preço maior que zero, por exemplo 12,50."
+      }
+    },
+    {
+      "nome": "preço alterado negativo: recusado",
+      "produto": {
+        "preco_venda": "3.49"
+      },
+      "qtd_total": "1",
+      "qtd_grupo": null,
+      "usa_preco_volume": false,
+      "tipo_preco": "varejo",
+      "promocao_vigente": true,
+      "preco_manual": {
+        "preco": "-1.00"
+      },
+      "esperado": {
+        "erro": "PRECO_INVALIDO",
+        "mensagem": "Informe um preço maior que zero, por exemplo 12,50."
+      }
+    },
+    {
+      "nome": "preço alterado com 3 casas: recusado",
+      "produto": {
+        "preco_venda": "3.49"
+      },
+      "qtd_total": "10",
+      "qtd_grupo": null,
+      "usa_preco_volume": false,
+      "tipo_preco": "varejo",
+      "promocao_vigente": true,
+      "preco_manual": {
+        "preco": "2.555"
+      },
+      "esperado": {
+        "erro": "PRECO_INVALIDO",
+        "mensagem": "O preço deve ter no máximo 2 casas decimais."
+      }
+    },
+    {
+      "nome": "preço digitado com 3 casas: recusado (o bruto de 0,01 não salva)",
+      "produto": {
+        "preco_venda": "0"
+      },
+      "qtd_total": "3",
+      "qtd_grupo": null,
+      "usa_preco_volume": false,
+      "tipo_preco": "varejo",
+      "promocao_vigente": true,
+      "preco_manual": {
+        "preco": "0.004",
+        "digitado": true
+      },
+      "esperado": {
+        "erro": "PRECO_INVALIDO",
+        "mensagem": "O preço deve ter no máximo 2 casas decimais."
+      }
+    },
+    {
+      "nome": "preço alterado acima do máximo do caixa: recusado",
+      "produto": {
+        "preco_venda": "3.49"
+      },
+      "qtd_total": "1",
+      "qtd_grupo": null,
+      "usa_preco_volume": false,
+      "tipo_preco": "varejo",
+      "promocao_vigente": true,
+      "preco_manual": {
+        "preco": "1000000.00"
+      },
+      "esperado": {
+        "erro": "PRECO_INVALIDO",
+        "mensagem": "Preço acima do máximo do caixa (R$ 999.999,99). Confira o valor digitado."
+      }
+    },
+    {
+      "nome": "preço digitado acima do máximo do caixa: recusado",
+      "produto": {
+        "preco_venda": "0"
+      },
+      "qtd_total": "1",
+      "qtd_grupo": null,
+      "usa_preco_volume": false,
+      "tipo_preco": "varejo",
+      "promocao_vigente": true,
+      "preco_manual": {
+        "preco": "200000000000",
+        "digitado": true
+      },
+      "esperado": {
+        "erro": "PRECO_INVALIDO",
+        "mensagem": "Preço acima do máximo do caixa (R$ 999.999,99). Confira o valor digitado."
       }
     }
   ]

@@ -3449,7 +3449,8 @@ Venda do PDV (nasce no PDV, chega por evento) ou do ERP (Venda.aspx). Mesmas col
   `ck_vendas_cancelada (status <> 'cancelada' or (cancelada_em is not null and motivo_cancelamento is not null))`;
   `ck_vendas_idade_confirmada ((idade_confirmada_por_id is null) = (idade_confirmada_em is null))`.
 - Imutável após `finalizada` (liberadas: `status`, `status_fiscal`, `devolucao`, `custo_total` e colunas de cancelamento).
-  Desde a migração do F3-B56 (D247), o `tg_vendas_imutavel` libera também `data_entrega`, `observacao`, `observacao_nfe`,
+  Desde a migração do F3-B56 (`0035_vendas_erp`, D247), o `tg_vendas_imutavel` libera também `data_entrega`,
+  `observacao`, `observacao_nfe`,
   `frete_modalidade`, `frete_tipo`, `volumes` e `transportadora_id`, e o `fn_vendas_complementos_erp` recusa mudá-las na
   venda fechada com `canal <> 'erp'` ou `cancelada`. O `valor_frete` nunca é liberado (entra no total).
   Na migração `0012_vendas_caixa`: `tg_vendas_imutavel` com os estados abertos `rascunho`, `em_andamento`,
@@ -3539,6 +3540,11 @@ Venda do PDV (nasce no PDV, chega por evento) ou do ERP (Venda.aspx). Mesmas col
   `atualizado_em`, e a exclusão é recusada (`DOCUMENTO_IMUTAVEL`); com a venda aberta (o rascunho do ERP) incluir,
   alterar e excluir são livres. O INSERT não passa pelo trigger: o `venda.finalizada` grava o cabeçalho já finalizado e
   depois as linhas.
+- **Rascunho do ERP regravado** (F3-B56; README da API › decisão 283): a role do runtime não apaga linha de tabela com
+  `versao`, então o `PUT /vendas/:id` exclui logicamente as linhas vivas (itens, complementos, pagamentos e parcelas) e
+  regrava cada posição na mesma linha (`on conflict` no `uq_itens_venda_sequencia`, no `uq_pagamentos_venda_sequencia`
+  e no `uq_parcelas_venda`, voltando `excluido_em` a nulo); a posição que sobra fica excluída. Quem lê as linhas de uma
+  venda do ERP filtra `excluido_em is null` (a venda do caixa nunca tem linha excluída).
 
 `fiscal_snapshot` (`schema_fiscal: 2`; o 1 era o bloco plano anterior e é lido por upcaster, sincronizacao.md 17.5).
 Valores monetários em string decimal, percentuais em string com 4 casas; blocos ausentes = tributo não aplicável.
@@ -4087,11 +4093,12 @@ trazidos, cobrados e emprestados **numa venda** não usam esta tabela: vão no b
 - Imutável depois de gravada (migração 0029): só mudam `venda_nova_id` (de nulo para a venda; desde a 0034, também
   de uma venda **cancelada** para outra, a do "Cancelar e refazer", nunca de volta a nulo; README da API › decisão
   269), `status` (`registrada` → `cancelada`, terminal) e as colunas de cancelamento; exclusão física proibida.
-  Devolução do ERP: estoque `DEVOLUCAO_ERP` (+) ao `itens_venda.custo_unitario` do item de origem (a `TROCA_PDV`
-  entra no lote e ao custo de cada movimento `VENDA_PDV` do item, sem o custo dos complementos e da ficha, decisão
-  269; o F3-B50 decide se a devolução do ERP segue a mesma regra ou registra a diferença); cancelamento
-  (`status = 'cancelada'`) gera `ESTORNO_DEVOLUCAO_ERP` e é bloqueado se o vale gerado já foi utilizado ou tem
-  reserva ativa.
+  Devolução do ERP: estoque `DEVOLUCAO_ERP` (+) com a **mesma regra da `TROCA_PDV`** (decidido no F3-B59, README da
+  API › decisão 286): no lote e ao custo de cada saída da venda (`VENDA_PDV`, `VENDA_ERP`, `VENDA_INTEGRACAO` ou a
+  `BAIXA_INTERNA` do produto) do item, sem o custo dos complementos e da ficha (decisão 269), e não ao
+  `itens_venda.custo_unitario`; cancelamento (`status = 'cancelada'`) gera `ESTORNO_DEVOLUCAO_ERP` e é bloqueado se o
+  vale gerado já foi utilizado (uma utilização não estornada, mesmo com o vale cancelado depois) ou tem reserva ativa
+  (e se a venda foi cancelada depois da devolução).
 
 `itens_troca`: CP, `troca_id uuid not null`, `sequencia integer not null`, `item_venda_origem_id uuid null → itens_venda`,
 `produto_id uuid not null`, `variacao_id uuid null`, `lote_id uuid null`, `quantidade numeric(15,3) not null`,

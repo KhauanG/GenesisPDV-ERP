@@ -3,11 +3,15 @@ import {
   dec,
   decTexto,
   DEVOLUCOES_FILTRO_VENDA,
+  DOCUMENTOS_FISCAIS_FILTRO_VENDA,
   ROTULOS_BAIXA_INTERNA_FILTRO,
+  ROTULOS_DOCUMENTO_FISCAL_FILTRO,
   ROTULOS_DEVOLUCAO_VENDA,
   ROTULOS_FORMA_DEVOLUCAO_CANCELAMENTO,
+  ROTULOS_STATUS_FISCAL_VENDA,
   ROTULOS_STATUS_VENDA,
   ROTULOS_TIPO_VENDA,
+  rotuloCaixaVenda,
   SITUACOES_FILTRO_VENDA,
   TIPOS_EXIBIDOS_VENDA,
   type PaginaVendas,
@@ -29,7 +33,7 @@ import {
   Title,
 } from '@mantine/core';
 import { useDocumentTitle } from '@mantine/hooks';
-import { IconAlertTriangle, IconArrowLeft, IconBan } from '@tabler/icons-react';
+import { IconAlertTriangle, IconArrowBackUp, IconArrowLeft, IconBan } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -37,12 +41,20 @@ import { segmento } from '../../api/caminho';
 import { apiErp } from '../../api/clientes';
 import { query } from '../../api/http';
 import { usePode } from '../../auth/permissoes';
+import { useEu } from '../../auth/sessao';
 import { Historico } from '../../componentes/FormularioEntidade';
 import { formatarDecimal } from '../../componentes/grade/decimal';
 import { Listagem, type ConfigListagem, type FiltroListagem } from '../../componentes/listagem/Listagem';
 import { formatarData, formatarDataHora, formatarInteiro } from '../../util/formato';
 import { ListaAlertasVendas } from './AlertasVendas';
 import { ModalCancelarVenda } from './CancelarVenda';
+import { ModalDevolverVenda } from './DevolverVenda';
+import {
+  AvisoSemDocumento,
+  BotaoImprimirVenda,
+  ComplementosFinalizada,
+  FormularioVenda,
+} from './FormularioVenda';
 import { CartaoTroca } from './Trocas';
 import {
   Bloco,
@@ -63,6 +75,8 @@ const ROTULOS_SITUACAO_FILTRO: Record<(typeof SITUACOES_FILTRO_VENDA)[number], s
   finalizada: 'Finalizada (OK)',
   cancelada: 'Cancelada',
   pedido_pendente: 'Pedido pendente',
+  // F3-B56 (D249): o rascunho da venda do ERP, pelo período da criação (`iniciada_em`).
+  rascunho: 'Rascunho',
 };
 
 /**
@@ -91,8 +105,10 @@ export function BadgeSituacaoVenda({ status }: { status: string }) {
  * hoje, D7), loja de contexto, caixa, tipo, situação, devolução, operador, vendedor (F3-B28), forma de pagamento e loja
  * de treino (O10, fora por padrão), com a coluna Vendedor; totalizadores de todas as vendas do filtro, com as
  * canceladas fora dos valores. Desde o F3-B52b, a baixa interna aparece com a marca "Baixa interna", fora dos totais
- * (contada à parte), e o filtro "Baixa interna" (todas, só elas, sem elas). A "Nova venda" (venda ERP) é da Fase 3 e a
- * coluna do documento fiscal, da 1D.
+ * (contada à parte), e o filtro "Baixa interna" (todas, só elas, sem elas). Desde o F3-B58 (ERP 15.4.1; D108), a
+ * "Nova venda" (o formulário da venda do ERP, `vendas.criar`), o filtro "Documento fiscal: Sem documento" e o Exportar
+ * (`GET /vendas/exportacao`, na hora ou em tarefa; custo e lucro só com `vendas.ver_lucro`); a venda do ERP mostra o
+ * caixa como "ERP".
  */
 export function ListaVendas() {
   const lojas = useOpcoesLojas();
@@ -154,6 +170,17 @@ export function ListaVendas() {
       padrao: 'todas',
       opcoes: BAIXA_INTERNA_FILTRO_VENDA.map((b) => ({ value: b, label: ROTULOS_BAIXA_INTERNA_FILTRO[b] })),
     });
+    // F3-B58 (ERP 15.4.1; D108): as vendas sem documento fiscal (a venda do ERP até a fase fiscal).
+    filtros.push({
+      campo: 'documentoFiscal',
+      rotulo: 'Documento fiscal',
+      tipo: 'selecao',
+      padrao: 'todos',
+      opcoes: DOCUMENTOS_FISCAIS_FILTRO_VENDA.map((d) => ({
+        value: d,
+        label: ROTULOS_DOCUMENTO_FISCAL_FILTRO[d],
+      })),
+    });
     // F3-B21 (PDV 10.7): as vendas com item de peso digitado no caixa (o relatório por operador fica na Fase 5).
     filtros.push({
       campo: 'pesoDigitado',
@@ -174,7 +201,9 @@ export function ListaVendas() {
       recurso: 'vendas',
       titulo: 'Vendas',
       ordenacaoPadrao: 'data:desc',
-      permissaoNovo: null,
+      rotaNovo: `${ROTA_VENDAS}/nova`,
+      rotuloNovo: 'Nova venda',
+      permissaoNovo: 'vendas.criar',
       rotaEdicao: (v) => `${ROTA_VENDAS}/${v.id}`,
       chaveLinha: (v) => v.id,
       filtros,
@@ -190,14 +219,23 @@ export function ListaVendas() {
           campo: 'data',
           rotulo: 'Data',
           ordenavel: true,
-          formato: (v) => (
-            <Stack gap={0}>
-              <span>{formatarDataHora(v.finalizadaEm)}</span>
-              <Text size="xs" c="dimmed">
-                Dia {formatarData(v.diaOperacional)}
-              </Text>
-            </Stack>
-          ),
+          // O rascunho (F3-B56; D249) não tem finalização nem dia operacional: mostra a criação, que o período filtra.
+          formato: (v) =>
+            v.status === 'rascunho' ? (
+              <Stack gap={0}>
+                <span>{formatarDataHora(v.iniciadaEm)}</span>
+                <Text size="xs" c="dimmed">
+                  Criado (rascunho)
+                </Text>
+              </Stack>
+            ) : (
+              <Stack gap={0}>
+                <span>{formatarDataHora(v.finalizadaEm)}</span>
+                <Text size="xs" c="dimmed">
+                  Dia {formatarData(v.diaOperacional)}
+                </Text>
+              </Stack>
+            ),
         },
         { campo: 'tipo', rotulo: 'Tipo', ordenavel: true, formato: (v) => ROTULOS_TIPO_VENDA[v.tipo] },
         {
@@ -233,7 +271,7 @@ export function ListaVendas() {
             <Group gap={4} wrap="nowrap">
               <RotuloLoja codigo={v.lojaCodigo} nome={v.lojaNome} treino={v.lojaTreino} />
               <Text span size="sm" c="dimmed">
-                · Cx {v.numeroCaixa}
+                · Cx {rotuloCaixaVenda(v.numeroCaixa)}
               </Text>
             </Group>
           ),
@@ -242,6 +280,8 @@ export function ListaVendas() {
         { campo: 'vendedor', rotulo: 'Vendedor', formato: (v) => v.vendedorNome ?? '—' },
       ],
       buscar: (params, sinal) => apiErp.get<PaginaVendas>(`/vendas${query(params)}`, { sinal }),
+      exportar: (params, formato) =>
+        apiErp.baixarOuTarefa(`/vendas/exportacao${query({ ...params, formato })}`),
       rodape: (p) => {
         const t = (p as PaginaVendas).totais;
         return (
@@ -272,8 +312,24 @@ export function ListaVendas() {
   return <Listagem config={config} />;
 }
 
-const ABAS = ['dados', 'financeiro', 'fiscal', 'historico'] as const;
+const ABAS = ['dados', 'complementos', 'financeiro', 'fiscal', 'historico'] as const;
 const qtd = (v: string) => formatarDecimal(Number(v), 3);
+
+/** As origens do preço que a tabela de preços não tem (`ROTULOS_ORIGEM_PRECO` é a do motor, F2). */
+const ROTULOS_ORIGEM_ITEM: Record<string, string> = {
+  varejo: 'Varejo',
+  loja: 'Preço da loja',
+  promocional: 'Promocional',
+  atacado: 'Atacado',
+  quantidade: 'Faixa por quantidade',
+  grupo_mix: 'Mix (grupo)',
+  parcelado: 'Parcelado',
+  manual: 'Preço digitado',
+  balanca: 'Balança',
+  orcamento: 'Orçamento',
+  kit_rateio: 'Rateio do combo',
+  embalagem: 'Embalagem',
+};
 
 /**
  * Venda (ERP 15.4.2): abas Dados gerais (cabeçalho, cliente e itens), Financeiro (pagamentos, totais e o lucro com
@@ -282,12 +338,18 @@ const qtd = (v: string) => formatarDecimal(Number(v), 3);
  * venda cancelada no ERP mostra a forma de devolução registrada. Desde o F3-B50, os alertas da venda (o crítico da venda
  * trocada cancelada no caixa) com o "Ciente" e o bloco "Trocas" (as trocas em que ela é a origem ou a venda nova, com os
  * itens, o vale e os avisos da troca). Desde o F3-B52b, a baixa interna com a marca e o motivo (a observação que o
- * caixa pediu). Emitir NF-e ainda não aparece.
+ * caixa pediu). Desde o F3-B58, o rascunho da venda do ERP abre no formulário (`FormularioVenda.tsx`) para quem pode
+ * alterá-lo (D244); a venda do ERP finalizada tem a aba Complementos editável (menos o valor do frete, D247), o
+ * Imprimir (`impressao_venda`), o Cancelar e o aviso fixo da F3-Q38; os itens mostram o lote, a promoção, a origem do
+ * preço, o peso digitado e os complementos. Desde o F3-B59, o "Devolver itens" (`vendas.cancelar` e `vendas.ver`, na
+ * venda finalizada que não é baixa interna) abre a devolução feita no ERP (`DevolverVenda.tsx`); a devolução aparece no
+ * bloco "Trocas", com o "Cancelar devolução". Emitir NF-e é da fase fiscal (3F).
  */
 export function DetalheVenda() {
   const { id, aba } = useParams();
   const navigate = useNavigate();
   const pode = usePode();
+  const eu = useEu();
   const r = useQuery({
     queryKey: ['venda', id],
     queryFn: ({ signal }) => apiErp.get<VendaDetalhe>(`/vendas/${segmento(id)}`, { sinal: signal }),
@@ -295,10 +357,16 @@ export function DetalheVenda() {
   });
   const v = r.data;
   const [cancelando, setCancelando] = useState(false);
+  const [devolvendo, setDevolvendo] = useState(false);
   useDocumentTitle(`${v ? `Venda ${v.numeroExibicao}` : 'Venda'} · GenesisPDV`);
   const atual = (ABAS as readonly string[]).includes(aba ?? '') ? aba! : 'dados';
   if (r.isError) return <Alert color="red">{(r.error as Error).message}</Alert>;
   if (!v) return <Skeleton h={300} />;
+  const erp = v.canal === 'erp';
+  // D244: o rascunho é do usuário que o criou (`vendas.criar`); o dos outros, só com `vendas.editar`.
+  const alteraEsta = pode('vendas.editar') || (pode('vendas.criar') && v.operadorId === eu.usuario.id);
+  if (erp && v.status === 'rascunho' && alteraEsta)
+    return <FormularioVenda key={`${v.id}:${v.versao}`} venda={v} />;
   return (
     <Stack gap="md">
       <Anchor component={Link} to={ROTA_VENDAS} size="sm">
@@ -317,9 +385,22 @@ export function DetalheVenda() {
             Loja de treino
           </Badge>
         )}
-        {v.status === 'finalizada' && v.tipo === 'pdv' && pode('vendas.cancelar') && (
+        <BotaoImprimirVenda venda={v} ml="auto" />
+        {v.status === 'finalizada' &&
+          !v.baixaInterna &&
+          v.devolucao !== 'total' &&
+          pode('vendas.cancelar') &&
+          pode('vendas.ver') && (
+            <Button
+              variant="light"
+              leftSection={<IconArrowBackUp size={16} />}
+              onClick={() => setDevolvendo(true)}
+            >
+              Devolver itens
+            </Button>
+          )}
+        {v.status === 'finalizada' && (v.tipo === 'pdv' || erp) && pode('vendas.cancelar') && (
           <Button
-            ml="auto"
             color="red"
             variant="light"
             leftSection={<IconBan size={16} />}
@@ -330,6 +411,8 @@ export function DetalheVenda() {
         )}
       </Group>
       <ModalCancelarVenda venda={v} aberto={cancelando} aoFechar={() => setCancelando(false)} />
+      <ModalDevolverVenda venda={v} aberto={devolvendo} aoFechar={() => setDevolvendo(false)} />
+      {erp && <AvisoSemDocumento />}
       {v.status === 'cancelada' && (
         <Alert color="red" icon={<IconAlertTriangle size={18} />} title="Venda cancelada">
           {formatarDataHora(v.canceladaEm)} no {v.cancelamentoOrigem === 'erp' ? 'ERP' : 'PDV'}
@@ -367,6 +450,7 @@ export function DetalheVenda() {
       >
         <Tabs.List>
           <Tabs.Tab value="dados">Dados gerais</Tabs.Tab>
+          {erp && <Tabs.Tab value="complementos">Complementos</Tabs.Tab>}
           <Tabs.Tab value="financeiro">Financeiro</Tabs.Tab>
           <Tabs.Tab value="fiscal">Documento fiscal</Tabs.Tab>
           <Tabs.Tab value="historico">Histórico</Tabs.Tab>
@@ -386,7 +470,7 @@ export function DetalheVenda() {
                 <Campo rotulo="Loja">
                   <RotuloLoja codigo={v.lojaCodigo} nome={v.lojaNome} treino={v.lojaTreino} />
                 </Campo>
-                <Campo rotulo="Caixa">{v.numeroCaixa}</Campo>
+                <Campo rotulo="Caixa">{rotuloCaixaVenda(v.numeroCaixa)}</Campo>
                 <Campo rotulo="Terminal">{v.terminalDescricao ?? '—'}</Campo>
                 <Campo rotulo="Operador">{v.operadorNome ?? '—'}</Campo>
                 <Campo rotulo="Vendedor">{v.vendedorNome ?? '—'}</Campo>
@@ -426,6 +510,7 @@ export function DetalheVenda() {
                     <Table.Th>Produto</Table.Th>
                     <Table.Th ta="right">Quantidade</Table.Th>
                     <Table.Th>Un.</Table.Th>
+                    <Table.Th>Lote</Table.Th>
                     <Table.Th ta="right">Preço unitário</Table.Th>
                     <Table.Th ta="right">Desconto</Table.Th>
                     <Table.Th ta="right">Total</Table.Th>
@@ -449,6 +534,27 @@ export function DetalheVenda() {
                                 : ''}
                             </Text>
                           )}
+                          {i.complementos.length > 0 && (
+                            <Text size="xs" c="dimmed" data-testid="complementos-item">
+                              {i.complementos
+                                .map(
+                                  (c) =>
+                                    `${c.grupoNome}: ${c.descricao}${dec(c.precoAdicional).gt(0) ? ` (+ ${reais(c.precoAdicional)})` : ''}`,
+                                )
+                                .join(' · ')}
+                            </Text>
+                          )}
+                          <Group gap={4}>
+                            <Badge size="xs" color="gray" variant="outline" data-testid="origem-preco">
+                              {ROTULOS_ORIGEM_ITEM[i.origemPreco] ?? i.origemPreco}
+                            </Badge>
+                            {(i.promocaoId || dec(i.descontoPromocao).gt(0)) && (
+                              <Badge size="xs" color="teal" variant="light" data-testid="promocao-item">
+                                Promoção
+                                {dec(i.descontoPromocao).gt(0) ? ` −${reais(i.descontoPromocao)}` : ''}
+                              </Badge>
+                            )}
+                          </Group>
                           {(i.pesoDigitado || i.origemEntrada === 'etiqueta') && (
                             <Group gap={4}>
                               {i.pesoDigitado && (
@@ -467,6 +573,20 @@ export function DetalheVenda() {
                       </Table.Td>
                       <Table.Td ta="right">{qtd(i.quantidade)}</Table.Td>
                       <Table.Td>{i.unidade}</Table.Td>
+                      <Table.Td>
+                        {i.lote ? (
+                          <Stack gap={0}>
+                            <span>{i.lote}</span>
+                            {i.validadeLote && (
+                              <Text size="xs" c="dimmed">
+                                val. {formatarData(i.validadeLote)}
+                              </Text>
+                            )}
+                          </Stack>
+                        ) : (
+                          '—'
+                        )}
+                      </Table.Td>
                       <Table.Td ta="right">{`R$ ${formatarDecimal(Number(i.precoUnitario), 4)}`}</Table.Td>
                       <Table.Td ta="right">
                         {reais(decTexto(dec(i.descontoItem).plus(dec(i.descontoRateado)), 2))}
@@ -489,6 +609,17 @@ export function DetalheVenda() {
             )}
           </Stack>
         </Tabs.Panel>
+        {erp && (
+          <Tabs.Panel value="complementos" pt="md">
+            {atual === 'complementos' && (
+              <ComplementosFinalizada
+                key={v.versao}
+                venda={v}
+                editavel={v.status === 'finalizada' && alteraEsta}
+              />
+            )}
+          </Tabs.Panel>
+        )}
         <Tabs.Panel value="financeiro" pt="md">
           <Stack gap="md">
             <Table.ScrollContainer minWidth={600}>
@@ -518,7 +649,14 @@ export function DetalheVenda() {
                           pg.autorizacao && `Aut. ${pg.autorizacao}`,
                         ]
                           .filter(Boolean)
-                          .join(' · ') || '—'}
+                          .join(' · ') || (pg.vencimentos.length ? '' : '—')}
+                        {pg.vencimentos.length > 0 && (
+                          <Text size="xs" data-testid="vencimentos-pagamento">
+                            {pg.vencimentos
+                              .map((x) => `${x.numero}ª ${formatarData(x.vencimento)} ${reais(x.valor)}`)
+                              .join(' · ')}
+                          </Text>
+                        )}
                       </Table.Td>
                     </Table.Tr>
                   ))}
@@ -531,6 +669,7 @@ export function DetalheVenda() {
                 <Campo rotulo="Desconto nos itens">{reais(v.descontoItens)}</Campo>
                 <Campo rotulo="Desconto no total">{reais(v.descontoTotal)}</Campo>
                 <Campo rotulo="Acréscimo">{reais(v.acrescimoTotal)}</Campo>
+                {dec(v.valorFrete).gt(0) && <Campo rotulo="Frete">{reais(v.valorFrete)}</Campo>}
                 <Campo rotulo="Total">
                   <b>{reais(v.total)}</b>
                 </Campo>
@@ -549,8 +688,9 @@ export function DetalheVenda() {
           </Stack>
         </Tabs.Panel>
         <Tabs.Panel value="fiscal" pt="md">
-          <Text c="dimmed">
-            Sem documento fiscal: a NFC-e chega com a Fase 1D. Situação fiscal da venda: {v.statusFiscal}.
+          <Text c="dimmed" data-testid="documento-fiscal">
+            Documento fiscal: Fase 3F (a emissão da NFC-e e da NF-e chega com a fase fiscal). Situação fiscal
+            da venda: {ROTULOS_STATUS_FISCAL_VENDA[v.statusFiscal] ?? v.statusFiscal}.
           </Text>
         </Tabs.Panel>
         <Tabs.Panel value="historico" pt="md">

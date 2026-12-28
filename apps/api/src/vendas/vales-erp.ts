@@ -146,7 +146,7 @@ export async function clienteDaVenda(
  * com vale, que volta ao próprio vale pelo `estorno_utilizacao`). Os 4 dígitos voltam só no retorno; a auditoria leva
  * o código, o valor e se tem conferência.
  */
-export async function emitirValeDoCancelamento(
+export function emitirValeDoCancelamento(
   tx: DbEmpresa,
   deps: { auditoria: AuditoriaService; origem: OrigemAcao },
   sessao: SessaoErp,
@@ -154,7 +154,55 @@ export async function emitirValeDoCancelamento(
   valor: string,
   clienteValeId: string | null,
 ): Promise<ValeEmitidoErp> {
-  if (!dec(valor).gt(0)) throw new Error('Vale do cancelamento sem valor');
+  return emitirValeNoErp(
+    tx,
+    deps,
+    sessao,
+    {
+      lojaId: venda.lojaId,
+      vendaId: venda.id,
+      tipo: 'vale_compra',
+      origemTipo: 'venda',
+      origemId: venda.id,
+      trocaId: null,
+      descricao: `pela devolução do cancelamento da venda ${venda.numeroExibicao}`,
+    },
+    valor,
+    clienteValeId,
+  );
+}
+
+/** O que o vale emitido pelo ERP é: o tipo, a origem (`origem_tipo`/`origem_id`) e o texto da auditoria. */
+export interface PedidoValeErp {
+  lojaId: string;
+  /** A venda de origem: o vale é do cliente dela; sem cliente, do `clienteValeId`. */
+  vendaId: string;
+  tipo: 'vale_troca' | 'vale_compra';
+  origemTipo: 'venda' | 'troca';
+  origemId: string;
+  /** A troca da devolução no ERP (F3-B59): vai no `movimentos_vale.troca_id` da emissão. */
+  trocaId: string | null;
+  /** O fim da descrição da auditoria ("pela devolução do cancelamento da venda L01-C02-000010"). */
+  descricao: string;
+}
+
+/**
+ * Emite um vale pelo ERP (o caixa 00, `CAIXA_ERP`; D230): o vale-compra da devolução do cancelamento (F3-B50) e o
+ * vale-troca da devolução no ERP (F3-B59), na transação de quem chama (a 7300001 já presa). A validade por
+ * `pdv.vale_compra_validade_dias`, o cliente da venda ou o escolhido (obrigatório acima de
+ * `pdv.vale_exige_cliente_acima`), a conferência conforme `pdv.vale_exige_conferencia` e o movimento `emissao`. Os 4
+ * dígitos voltam só no retorno; a auditoria leva o código, o valor e se tem conferência.
+ */
+export async function emitirValeNoErp(
+  tx: DbEmpresa,
+  deps: { auditoria: AuditoriaService; origem: OrigemAcao },
+  sessao: SessaoErp,
+  pedido: PedidoValeErp,
+  valor: string,
+  clienteValeId: string | null,
+): Promise<ValeEmitidoErp> {
+  const venda = { id: pedido.vendaId, lojaId: pedido.lojaId };
+  if (!dec(valor).gt(0)) throw new Error('Vale do ERP sem valor');
   const params = await parametrosValeLoja(tx, venda.lojaId);
   const { rows: lojas } = await tx.execute<{ codigo: number; nome: string; validade: string }>(sql`
     select l.codigo, l.nome,
@@ -198,7 +246,7 @@ export async function emitirValeDoCancelamento(
   await tx.insert(vales).values({
     id: valeId,
     codigo,
-    tipo: 'vale_compra',
+    tipo: pedido.tipo,
     pessoaId: pessoa?.id ?? null,
     lojaEmissaoId: venda.lojaId,
     terminalEmissaoId: null,
@@ -206,8 +254,8 @@ export async function emitirValeDoCancelamento(
     saldo: '0',
     validade: loja.validade,
     status: 'ativo',
-    origemTipo: 'venda',
-    origemId: venda.id,
+    origemTipo: pedido.origemTipo,
+    origemId: pedido.origemId,
     conferenciaHash,
     emitidoEm,
     emitidoPorId: sessao.usuarioId,
@@ -216,6 +264,7 @@ export async function emitirValeDoCancelamento(
     valeId,
     tipo: 'emissao',
     valor,
+    trocaId: pedido.trocaId,
     usuarioId: sessao.usuarioId,
     ocorridoEm: emitidoEm,
   });
@@ -233,16 +282,16 @@ export async function emitirValeDoCancelamento(
     localizacao: LOCALIZACAO_VALES,
     lojaId: venda.lojaId,
     descricao:
-      `Vale-compra ${codigo} de ${reais(valor)} emitido no ERP pela devolução do cancelamento da venda ` +
-      `${venda.numeroExibicao}${pessoa ? ` para ${pessoa.nome}` : ''}`,
+      `${pedido.tipo === 'vale_troca' ? 'Vale-troca' : 'Vale-compra'} ${codigo} de ${reais(valor)} emitido no ERP ` +
+      `${pedido.descricao}${pessoa ? ` para ${pessoa.nome}` : ''}`,
     depois: {
       codigo,
-      tipo: 'vale_compra',
+      tipo: pedido.tipo,
       valor_original: valor,
       validade: loja.validade,
       pessoa_id: pessoa?.id ?? null,
-      origem_tipo: 'venda',
-      origem_id: venda.id,
+      origem_tipo: pedido.origemTipo,
+      origem_id: pedido.origemId,
       numero_caixa: CAIXA_ERP,
       com_conferencia: conferencia !== null,
     },
@@ -258,6 +307,7 @@ export async function emitirValeDoCancelamento(
     emitidoEm: emitidoEm.toISOString(),
     fraseBloqueio: textoImpresso(CHAVE_VALE_FRASE_BLOQUEIO),
     rodape: textoImpresso(CHAVE_VALE_RODAPE),
+    tipo: pedido.tipo,
   };
 }
 
@@ -393,8 +443,14 @@ export async function lerTrocas(
            t.venda_nova_id, vn.numero_exibicao as venda_nova_numero, t.cliente_id, p.nome as cliente_nome,
            uo.nome as operador_nome, ua.nome as autorizado_por_nome, t.motivo, t.resolucao,
            t.valor_total::text as valor_total, t.vale_id, va.codigo as vale_codigo, t.cancelada_em,
-           t.motivo_cancelamento
+           t.motivo_cancelamento, ab.abatido
       from trocas t join lojas l on l.id = t.loja_id
+      -- Decisão 287: o que a devolução do ERP abateu do a prazo (a auditoria da gravação; a coluna não existe).
+      left join lateral (
+        select au.depois ->> 'valor_a_prazo_abatido' as abatido from auditoria au
+         where t.origem = 'erp' and au.entidade = 'trocas' and au.registro_id = t.id and au.acao = 'criar'
+         order by au.ocorrido_em, au.id
+         limit 1) ab on true
       left join vendas vo on vo.id = t.venda_origem_id
       left join vendas vn on vn.id = t.venda_nova_id
       left join pessoas p on p.id = t.cliente_id
@@ -440,6 +496,7 @@ export async function lerTrocas(
     motivo: t.motivo as string,
     resolucao: t.resolucao as string,
     valorTotal: t.valor_total as string,
+    valorAPrazoAbatido: texto(t.abatido),
     valeId: texto(t.vale_id),
     valeCodigo: texto(t.vale_codigo),
     canceladaEm: iso(t.cancelada_em),

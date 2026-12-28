@@ -312,7 +312,8 @@ export function svgCode128Vale(codigo: string): string {
  * Imprime o vale pelo navegador numa janela própria (a página do ERP não tem rota com os dígitos: eles não vão a URL,
  * histórico nem log); a janela se fecha depois da impressão. O conteúdo é o do vale do caixa (PDV › impressões,
  * `LayoutVale`): o código em texto e em Code128, o valor, a validade, o cliente, os 4 dígitos, a frase de bloqueio
- * (`vendas.vale_frase_bloqueio`) e o rodapé (`vendas.vale_rodape`) da loja. Todo texto vai escapado (`html`).
+ * (`vendas.vale_frase_bloqueio`) e o rodapé (`vendas.vale_rodape`) da loja. Todo texto vai escapado (`html`). O título
+ * segue o tipo do vale: "VALE-TROCA" no da devolução feita no ERP (F3-B59), "VALE-COMPRA" no do cancelamento.
  */
 export function imprimirVale(v: ValeEmitidoErp) {
   const janela = window.open('', '_blank', 'width=420,height=600');
@@ -328,7 +329,7 @@ export function imprimirVale(v: ValeEmitidoErp) {
 <style>body{font-family:monospace;width:72mm;margin:4mm auto;font-size:13px}h1{font-size:16px;text-align:center}
 .grande{font-size:20px;font-weight:bold;text-align:center;letter-spacing:2px}p{margin:4px 0}
 .centro{text-align:center;white-space:pre-line}</style></head><body>
-<h1>VALE-COMPRA</h1><p>${html(v.lojaNome)}</p>${svgCode128Vale(v.codigo)}<p class="grande">${html(v.codigo)}</p>
+<h1>${v.tipo === 'vale_troca' ? 'VALE-TROCA' : 'VALE-COMPRA'}</h1><p>${html(v.lojaNome)}</p>${svgCode128Vale(v.codigo)}<p class="grande">${html(v.codigo)}</p>
 <p>Valor: <b>${html(reais(v.valor))}</b></p><p>Válido até: ${html(formatarData(v.validade))}</p>
 ${v.pessoaNome ? `<p>Cliente: ${html(v.pessoaNome)}</p>` : ''}
 ${v.conferencia ? `<p>Conferência: <b>${html(v.conferencia)}</b></p>` : ''}
@@ -341,20 +342,32 @@ ${v.rodape ? `<p class="centro">${html(v.rodape)}</p>` : ''}</body></html>`);
   janela.close();
 }
 
-/** O vale emitido no cancelamento: os 4 dígitos uma única vez, com o "Imprimir vale". */
-function ValeEmitido({ vale: v, aoFechar }: { vale: ValeEmitidoErp; aoFechar: () => void }) {
+/**
+ * O vale emitido no cancelamento (vale-compra) ou na devolução (vale-troca, F3-B59): os 4 dígitos uma única vez, com o
+ * "Imprimir vale". `semImprimir` é o que fazer se o vale não sair impresso (no cancelamento, cancelar o vale e emitir um
+ * avulso no caixa; na devolução, cancelar a devolução, que cancela o vale, e refazê-la).
+ */
+export function ValeEmitido({
+  vale: v,
+  aoFechar,
+  semImprimir = 'Fechou sem imprimir? Cancele o vale em Vendas › Vales e emita um avulso no caixa.',
+}: {
+  vale: ValeEmitidoErp;
+  aoFechar: () => void;
+  semImprimir?: string;
+}) {
   return (
     <Stack data-testid="vale-emitido">
       <Alert color="green" icon={<IconInfoCircle size={18} />} title={`Vale ${v.codigo} emitido`}>
         <Text size="sm">
-          Vale-compra de <b>{reais(v.valor)}</b>, válido até {formatarData(v.validade)}
+          {v.tipo === 'vale_troca' ? 'Vale-troca' : 'Vale-compra'} de <b>{reais(v.valor)}</b>, válido até{' '}
+          {formatarData(v.validade)}
           {v.pessoaNome ? `, no nome de ${v.pessoaNome}` : ''}.
         </Text>
         {v.conferencia && (
           <Text size="sm" mt={4}>
-            Conferência: <b data-testid="conferencia-vale">{v.conferencia}</b>. Estes 4 dígitos aparecem só
-            agora: imprima o vale antes de fechar. Fechou sem imprimir? Cancele o vale em Vendas › Vales e
-            emita um avulso no caixa.
+            Conferência: <b data-testid="conferencia-vale">{v.conferencia}</b>. Imprima agora: este código não
+            aparece de novo. {semImprimir}
           </Text>
         )}
       </Alert>

@@ -236,9 +236,10 @@ describe('estornosDaVenda (SYNC 10.4; T20, D29)', () => {
   it('os vazios trazidos (VASILHAME_DEVOLVIDO) voltam com a chave ligada (padrão, D29) e ficam com ela desligada', () => {
     expect(tiposEstornados(true)).toContain('VASILHAME_DEVOLVIDO');
     // O casco emprestado (comodato) volta sempre, com a chave ligada ou desligada (F3-B39; D203); a baixa interna da
-    // v3 também (F3-B51; D232).
+    // v3 também (F3-B51; D232). A saída da venda do ERP (F3-B57) está no mapa comum (a do caixa nunca a tem).
     expect(tiposEstornados(false)).toEqual([
       'VENDA_PDV',
+      'VENDA_ERP',
       'VASILHAME_VENDIDO',
       'BAIXA_INSUMO',
       'VASILHAME_EMPRESTADO',

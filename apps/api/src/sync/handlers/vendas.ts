@@ -88,7 +88,6 @@ import {
   ALERTA_BAIXA_INTERNA_MISTURADA,
   CODIGO_NUMERO_VENDA_IMPLAUSIVEL,
   CODIGO_RENUMERACAO_SEM_NUMERO,
-  comissaoPrevista,
   dec,
   decTexto,
   escolherLotePeloTexto,
@@ -108,14 +107,12 @@ import { agruparEm } from '../../comum/colecoes.js';
 import { lancarComodato } from '../../estoques/comodato.js';
 import { compensarDefinir } from '../../estoques/compensacao.js';
 import {
-  itemDerivadoDocumento,
   lancarDocumento,
   LINHAS_POR_COMANDO,
   lerCadastrosEstoque,
   type CadastroProdutoEstoque,
   type CadastrosEstoque,
   type MovimentoDoDocumento,
-  type NovoMovimento,
 } from '../../estoques/movimentos.js';
 import {
   cobrancasPix,
@@ -127,6 +124,15 @@ import {
   vendas,
 } from '../../database/empresa/schema/index.js';
 import type { DbEmpresa } from '../../tenancy/tenancy.js';
+import {
+  baixaDoComplemento,
+  comissoesDosItens,
+  custoDosComplementos,
+  custoDosItens,
+  montarMovimentos,
+  type ComplementoDaVenda,
+  type ComplementoNuvem,
+} from '../../vendas/movimentos-venda.js';
 import { tocarPessoas } from '../toque.js';
 import { ErroRegraEvento } from '../erros.js';
 import { dentroDaMargem, margemNumeracaoCaixa, ultimoNumeroConhecido } from '../numeracao.js';
@@ -181,9 +187,6 @@ export const ALERTA_PROMOCAO_DESCONHECIDA = 'PROMOCAO_DESCONHECIDA';
  */
 export const ALERTA_VENDA_VENDEDOR_INVALIDO = 'VENDA_VENDEDOR_INVALIDO';
 
-/** Tipos de produto sem saldo próprio: o combo baixa os componentes (itens), o produzido a ficha, o serviço nada. */
-const TIPOS_SEM_BAIXA_PROPRIA: readonly string[] = ['kit', 'produzido', 'servico'];
-
 /**
  * T15 (desvio da MD 3.5.4): a linha `compra` que já existe só tem `ultima_ocorrencia_em` atualizada quando a venda é
  * pelo menos este intervalo mais nova. Cada UPDATE dá versão nova e desce a todos os PDVs da loja: o cliente que compra
@@ -192,7 +195,6 @@ const TIPOS_SEM_BAIXA_PROPRIA: readonly string[] = ['kit', 'produzido', 'servico
 export const INTERVALO_RELEVANCIA_COMPRA = '1 day';
 
 type ItemVenda = PayloadVendaFinalizada['itens_venda'][number];
-type ComplementoVenda = PayloadVendaFinalizadaV2['itens_venda_complementos'][number];
 type Linha = Record<string, unknown>;
 
 /**
@@ -364,13 +366,6 @@ export interface LoteNuvem {
   produtoId: string;
   variacaoId: string | null;
   estoqueId: string | null;
-}
-
-/** O complemento como a nuvem o tem hoje (MD 3.6.8): o produto vinculado (nulo no livre) e a baixa. */
-export interface ComplementoNuvem {
-  produtoId: string | null;
-  baixaEstoque: boolean;
-  quantidadeBaixa: string;
 }
 
 /** Os ids dos itens que a nuvem não conhece e que não recusam o documento (F3-B14): os alertas. */
@@ -989,28 +984,6 @@ async function dadosComissao(
 }
 
 /**
- * A comissão prevista de cada item (F3-B28; `comissaoPrevista`), na ordem dos itens, com o vendedor já conferido na
- * linha (o do item ou, sem ele, o da venda). Sem `prep.comissao` (nenhum vendedor válido), tudo nulo.
- */
-export function comissoesDosItens(
-  itens: readonly ItemVenda[],
-  linhas: Pick<LinhasVenda, 'venda' | 'itens'>,
-  prep: Pick<VendaPreparada, 'vendedores' | 'comissao'>,
-): Array<{ comissaoPct: string | null; valorComissao: string | null }> {
-  return itens.map((item, n) => {
-    const vendedor = (linhas.itens[n]?.vendedorId ?? linhas.venda.vendedorId ?? null) as string | null;
-    if (!prep.comissao || !vendedor) return { comissaoPct: null, valorComissao: null };
-    return comissaoPrevista({
-      valorLiquido: item.valor_liquido,
-      pctProduto: prep.comissao.produtos.get(minusculo(item.produto_id)) ?? null,
-      pctVendedor: prep.vendedores.get(vendedor)?.comissaoPct ?? null,
-      cancelado: item.cancelado,
-      consumoInterno: prep.comissao.consumoInterno,
-    });
-  });
-}
-
-/**
  * O lote que o caixa digitou fora da lista (D76 = F3-Q5 (A); PDV 10.8 e 10.10, regra 15; MD 3.6.9; F3-B20): o item
  * não cancelado sem `lote_id` e com o texto do lote é procurado pelo código **só entre os lotes vivos do produto (e da
  * variação) com `estoque_id` nulo ou igual ao estoque do movimento**, pela mesma escolha do caixa
@@ -1260,59 +1233,10 @@ export async function conferirVendaGravada(
 
 // ---------------------------------------------------------------- estoque
 
-/** O item baixa o próprio produto (SYNC 10.2 "Quem baixa"), pelo cadastro **atual** da nuvem. */
-function baixaPropria(cad: CadastrosEstoque, item: ItemVenda): boolean {
-  const p = cad.produtos.get(minusculo(item.produto_id))!;
-  return p.controlaEstoque && !TIPOS_SEM_BAIXA_PROPRIA.includes(p.tipo) && !item.componentes_estoque.length;
-}
-
 /**
- * O que um complemento escolhido faz no estoque e no custo (F3-B14; MD 3.6.8; SYNC 10.2), pelo cadastro **atual** da
- * nuvem (`produtos_complementos` e o produto vinculado, como o `controla_estoque` do item):
- * - `nenhuma`: livre, sem `baixa_estoque`, desconhecido (`complemento_id` nulo ou que a nuvem não tem), do item
- *   cancelado, ou de um evento que nasceu na v1 (a v1 nunca baixou complemento: o upcast não muda o que ela faz);
- * - `ficha`: a linha traz a `componentes_estoque` (o vinculado Produzido, calculada no caixa): os insumos que controlam
- *   estoque baixam como `BAIXA_INSUMO`, os outros entram no custo pelo de referência (T22), como a ficha do item;
- * - `propria`: o vinculado tem saldo próprio (controla estoque e não é `kit`, `produzido` nem `servico`): `VENDA_PDV`
- *   de quantidade do item × quantidade do complemento × `quantidade_baixa`;
- * - `referencia`: o vinculado não baixa (não controla estoque, ou é Produzido sem a ficha no payload): só o custo de
- *   referência dele (`preco_custo` × a mesma quantidade, 2 casas).
+ * Os complementos da venda com o item dono e o que cada um faz no estoque (`baixaDoComplemento`, pela versão em que o
+ * evento nasceu: a v1 nunca baixou complemento).
  */
-export type BaixaComplemento =
-  | { tipo: 'nenhuma' }
-  | { tipo: 'ficha' }
-  | { tipo: 'propria' | 'referencia'; produtoId: string; quantidade: string };
-
-export function baixaDoComplemento(
-  versaoOrigem: number,
-  item: Pick<ItemVenda, 'quantidade' | 'cancelado'>,
-  linha: Pick<ComplementoVenda, 'quantidade' | 'componentes_estoque'>,
-  complemento: ComplementoNuvem | undefined,
-  cad: Pick<CadastrosEstoque, 'produtos'>,
-): BaixaComplemento {
-  if (versaoOrigem < 2 || item.cancelado || !complemento?.baixaEstoque || !complemento.produtoId)
-    return { tipo: 'nenhuma' };
-  if (linha.componentes_estoque.length) return { tipo: 'ficha' };
-  const quantidade = decTexto(
-    dec(item.quantidade)
-      .times(dec(linha.quantidade ?? '1'))
-      .times(dec(complemento.quantidadeBaixa)),
-    3,
-  );
-  // A conta que arredonda a zero (item fracionado × baixa mínima) não tem o que baixar nem custo.
-  if (dec(quantidade).isZero()) return { tipo: 'nenhuma' };
-  const vinculado = cad.produtos.get(minusculo(complemento.produtoId))!;
-  const propria = vinculado.controlaEstoque && !TIPOS_SEM_BAIXA_PROPRIA.includes(vinculado.tipo);
-  return { tipo: propria ? 'propria' : 'referencia', produtoId: vinculado.id, quantidade };
-}
-
-/** Os complementos da venda com o item dono e o que cada um faz no estoque (`baixaDoComplemento`). */
-export interface ComplementoDaVenda {
-  linha: ComplementoVenda;
-  itemId: string;
-  baixa: BaixaComplemento;
-}
-
 function complementosDaVenda(
   ctx: Pick<ContextoHandler, 'versaoOrigem'>,
   p: PayloadVendaFinalizadaV2,
@@ -1330,6 +1254,54 @@ function complementosDaVenda(
       baixa: baixaDoComplemento(ctx.versaoOrigem, itens.get(itemId)!, linha, complemento, prep.cadastros),
     };
   });
+}
+
+/**
+ * As linhas de movimento da venda do caixa (`montarMovimentos` de `vendas/movimentos-venda.ts`, F3-B57) com a origem do
+ * evento: o terminal, o evento, o operador, a saída `VENDA_PDV` e a baixa interna só no evento que nasceu na v3 (D232).
+ * O lote de cada item: o informado (o que a nuvem não conhece e o de outro produto, variação ou estoque viram nulo, como
+ * no item) ou, sem o id, o achado pelo texto (F3-B20; D76); nenhum, a baixa cai no FEFO.
+ */
+function movimentosDaVenda(
+  ctx: ContextoHandler,
+  p: PayloadVendaFinalizadaV2,
+  prep: VendaPreparada,
+  complementos: readonly ComplementoDaVenda[],
+) {
+  const v = p.vendas;
+  const porId = new Map(p.itens_venda.map((i) => [i.id, i]));
+  return montarMovimentos(
+    {
+      estoqueId: prep.estoqueId,
+      lojaId: ctx.terminal.lojaId,
+      usuarioId: v.operador_id,
+      terminalId: ctx.terminal.terminalId,
+      eventoId: ctx.evento.evento_id,
+      tipoVenda: 'VENDA_PDV',
+      vendaId: v.id,
+      dataMovimento: new Date(v.finalizada_em!),
+      pessoaId: prep.clienteId,
+      baixaInterna: ctx.versaoOrigem >= 3 && prep.baixaInterna.situacao === 'baixa_interna',
+    },
+    prep.cadastros,
+    {
+      itens: p.itens_venda,
+      loteDoMovimento: (m) => {
+        const item = porId.get(m.id)!;
+        return item.lote_id
+          ? loteDoItem(prep, item, prep.estoqueId)
+          : (prep.lotesPeloTexto.get(minusculo(item.id)) ?? null);
+      },
+      complementos,
+      vasilhames: p.vasilhames.map((x) => ({
+        produto_vasilhame_id: x.produto_vasilhame_id,
+        devolvidos: x.devolvidos,
+        emprestados: x.emprestados,
+        pessoaEmprestimoId: x.emprestados > 0 ? pessoaDoComodato(prep, x) : null,
+        pessoaDevolucaoId: resolverPessoa(prep, x.pessoa_id) ?? prep.clienteId,
+      })),
+    },
+  );
 }
 
 /**
@@ -1363,242 +1335,7 @@ function emprestimosDaVenda(ctx: ContextoHandler, p: PayloadVendaFinalizadaV2, p
     }));
 }
 
-/** As linhas de movimento do documento (antes de somar as iguais e travar, `lancarDocumento`). */
-function montarMovimentos(
-  ctx: ContextoHandler,
-  p: PayloadVendaFinalizadaV2,
-  prep: VendaPreparada,
-  complementos: readonly ComplementoDaVenda[],
-): NovoMovimento[] {
-  const { cadastros: cad } = prep;
-  const v = p.vendas;
-  const finalizada = new Date(v.finalizada_em!);
-  // F3-B51 (D232): na baixa interna que nasceu na v3, as saídas da mercadoria (item, componente do combo, casco cobrado,
-  // insumo da ficha e complemento) saem como `BAIXA_INTERNA`; os vazios e o comodato ficam com o tipo próprio. A v1 e a
-  // v2 continuam como venda, também no Reprocessar.
-  const baixaInterna = ctx.versaoOrigem >= 3 && prep.baixaInterna.situacao === 'baixa_interna';
-  const saida = (tipo: 'VENDA_PDV' | 'VASILHAME_VENDIDO' | 'BAIXA_INSUMO') =>
-    baixaInterna ? 'BAIXA_INTERNA' : tipo;
-  const precisaTipo = (id: string | null, nome: string): string => {
-    if (!id) throw new Error(`Empresa sem o tipo de estoque ${nome}`);
-    return id;
-  };
-  const base = {
-    estoqueId: prep.estoqueId,
-    lojaId: ctx.terminal.lojaId,
-    usuarioId: v.operador_id,
-    documentoTipo: 'venda' as const,
-    documentoId: v.id,
-    dataMovimento: finalizada,
-    terminalId: ctx.terminal.terminalId,
-    eventoId: ctx.evento.evento_id,
-    pessoaId: prep.clienteId,
-  };
-  const linhas: NovoMovimento[] = [];
-  for (const item of p.itens_venda) {
-    if (item.cancelado) continue;
-    const produto = cad.produtos.get(minusculo(item.produto_id))!;
-    for (const c of item.componentes_estoque) {
-      const insumo = cad.produtos.get(minusculo(c.produto_id))!;
-      if (!insumo.controlaEstoque) continue;
-      linhas.push({
-        ...base,
-        produtoId: c.produto_id,
-        variacaoId: c.variacao_id ?? null,
-        tipoEstoqueId: precisaTipo(cad.tipoEstoquePadraoId, 'padrão'),
-        tipoMovimento: saida('BAIXA_INSUMO'),
-        quantidade: decTexto(dec(c.quantidade).neg(), 3),
-        custoReferencia: insumo.precoCusto,
-        precoVenda: null,
-        documentoItemId: item.id,
-        unidadeDocumento: insumo.sigla,
-      });
-    }
-    if (!baixaPropria(cad, item)) continue;
-    // Embalagem lida (fardo de 12): a quantidade já vem em unidades base; o código dá a sigla e o fator (SYNC 10.2).
-    const codigo = item.codigo_barras_id
-      ? cad.codigosBarras.get(minusculo(item.codigo_barras_id))
-      : undefined;
-    const doProduto = codigo && codigo.produtoId === minusculo(item.produto_id) ? codigo : undefined;
-    linhas.push({
-      ...base,
-      produtoId: item.produto_id,
-      variacaoId: item.variacao_id ?? null,
-      tipoEstoqueId: precisaTipo(cad.tipoEstoquePadraoId, 'padrão'),
-      tipoMovimento: saida(item.vasilhame_item_origem_id ? 'VASILHAME_VENDIDO' : 'VENDA_PDV'),
-      quantidade: decTexto(dec(item.quantidade).neg(), 3),
-      custoReferencia: produto.precoCusto,
-      precoVenda: item.preco_unitario,
-      documentoItemId: item.id,
-      // F3-B20 (D76): o lote informado (o que a nuvem não conhece e o de outro produto, variação ou estoque viram nulo,
-      // como no item) ou, sem o id, o achado pelo texto; nenhum, a baixa cai no FEFO.
-      loteId: item.lote_id
-        ? loteDoItem(prep, item, prep.estoqueId)
-        : (prep.lotesPeloTexto.get(minusculo(item.id)) ?? null),
-      unidadeDocumento: doProduto ? (doProduto.sigla ?? produto.sigla) : produto.sigla,
-      fator: doProduto ? doProduto.fator : '1',
-    });
-  }
-  // F3-B14: o complemento baixa como item próprio do documento (`documento_item_id` = a linha dele, T4), depois dos
-  // itens. A ficha do vinculado Produzido vem calculada do caixa (já multiplicada), como a do item.
-  for (const { linha, baixa } of complementos) {
-    if (baixa.tipo === 'ficha') {
-      for (const c of linha.componentes_estoque) {
-        const insumo = cad.produtos.get(minusculo(c.produto_id))!;
-        if (!insumo.controlaEstoque) continue;
-        linhas.push({
-          ...base,
-          produtoId: c.produto_id,
-          variacaoId: c.variacao_id ?? null,
-          tipoEstoqueId: precisaTipo(cad.tipoEstoquePadraoId, 'padrão'),
-          tipoMovimento: saida('BAIXA_INSUMO'),
-          quantidade: decTexto(dec(c.quantidade).neg(), 3),
-          custoReferencia: insumo.precoCusto,
-          precoVenda: null,
-          documentoItemId: linha.id,
-          unidadeDocumento: insumo.sigla,
-        });
-      }
-    } else if (baixa.tipo === 'propria') {
-      const vinculado = cad.produtos.get(baixa.produtoId)!;
-      linhas.push({
-        ...base,
-        produtoId: baixa.produtoId,
-        variacaoId: null,
-        tipoEstoqueId: precisaTipo(cad.tipoEstoquePadraoId, 'padrão'),
-        tipoMovimento: saida('VENDA_PDV'),
-        quantidade: decTexto(dec(baixa.quantidade).neg(), 3),
-        custoReferencia: vinculado.precoCusto,
-        // O preço do complemento está no item (`preco_unitario` + Σ adicionais, PDV 10.2): o movimento não o divide.
-        precoVenda: null,
-        documentoItemId: linha.id,
-        unidadeDocumento: vinculado.sigla,
-      });
-    }
-  }
-  for (const x of p.vasilhames) {
-    const casco = cad.produtos.get(minusculo(x.produto_vasilhame_id))!;
-    if (x.emprestados > 0 && casco.controlaEstoque) {
-      // F3-B39 (D200): o casco emprestado sai da loja junto com o cheio, do tipo padrão (o do casco cobrado), e não da
-      // pilha de vazios; ao custo médio da linha, sem entrar no custo da venda (item derivado, como os vazios).
-      linhas.push({
-        ...base,
-        produtoId: x.produto_vasilhame_id,
-        variacaoId: null,
-        tipoEstoqueId: precisaTipo(cad.tipoEstoquePadraoId, 'padrão'),
-        tipoMovimento: 'VASILHAME_EMPRESTADO',
-        quantidade: decTexto(dec(x.emprestados).neg(), 3),
-        custoUnitario: null,
-        custoReferencia: casco.precoCusto,
-        precoVenda: null,
-        documentoItemId: itemDerivadoDocumento(v.id, 'vasilhames'),
-        pessoaId: pessoaDoComodato(prep, x),
-        unidadeDocumento: casco.sigla,
-      });
-    }
-    if (x.devolvidos <= 0 || !casco.controlaEstoque) continue;
-    linhas.push({
-      ...base,
-      produtoId: x.produto_vasilhame_id,
-      variacaoId: null,
-      tipoEstoqueId: precisaTipo(cad.tipoEstoqueVasilhameVazioId, 'vasilhame_vazio'),
-      tipoMovimento: 'VASILHAME_DEVOLVIDO',
-      quantidade: decTexto(x.devolvidos, 3),
-      // Entrada dos vazios ao custo médio da linha (ou ao de referência do casco): não traz custo novo.
-      custoUnitario: null,
-      custoReferencia: casco.precoCusto,
-      precoVenda: null,
-      documentoItemId: itemDerivadoDocumento(v.id, 'vasilhames'),
-      pessoaId: resolverPessoa(prep, x.pessoa_id) ?? prep.clienteId,
-      unidadeDocumento: casco.sigla,
-    });
-  }
-  return linhas;
-}
-
 // ---------------------------------------------------------------- aplicar
-
-/** Σ custo de referência (`preco_custo × quantidade`, 2 casas) dos insumos de uma ficha que não controlam estoque. */
-function referenciaDaFicha(
-  componentes: ReadonlyArray<{ produto_id: string; quantidade: string }>,
-  cad: Pick<CadastrosEstoque, 'produtos'>,
-): Dec {
-  let soma = dec(0);
-  for (const c of componentes) {
-    const insumo = cad.produtos.get(minusculo(c.produto_id))!;
-    if (!insumo.controlaEstoque) soma = soma.plus(decTexto(dec(insumo.precoCusto).times(c.quantidade), 2));
-  }
-  return soma;
-}
-
-/**
- * Custo dos complementos por item (F3-B14; SYNC 10.2), em minúsculas: Σ `custo_total` dos movimentos de cada linha
- * (`custoPorItem` pelo id dela) mais o de referência do que não baixa — o insumo da ficha sem controle de estoque e o
- * vinculado sem saldo próprio (`referencia`), 2 casas como o `custo_total` do movimento. O livre e o sem baixa não têm
- * custo.
- */
-export function custoDosComplementos(
-  complementos: readonly ComplementoDaVenda[],
-  cad: Pick<CadastrosEstoque, 'produtos'>,
-  custoPorItem: ReadonlyMap<string, string>,
-): Map<string, Dec> {
-  const porItem = new Map<string, Dec>();
-  for (const { linha, itemId, baixa } of complementos) {
-    let custo: Dec;
-    if (baixa.tipo === 'nenhuma') continue;
-    if (baixa.tipo === 'ficha') {
-      custo = dec(custoPorItem.get(minusculo(linha.id))).plus(
-        referenciaDaFicha(linha.componentes_estoque, cad),
-      );
-    } else if (baixa.tipo === 'propria') {
-      custo = dec(custoPorItem.get(minusculo(linha.id)));
-    } else {
-      custo = dec(decTexto(dec(cad.produtos.get(baixa.produtoId)!.precoCusto).times(baixa.quantidade), 2));
-    }
-    porItem.set(itemId, (porItem.get(itemId) ?? dec(0)).plus(custo));
-  }
-  return porItem;
-}
-
-/**
- * Custo de cada item (SYNC 10.2, T22), na ordem de `itens`, e o `vendas.custo_total` (2 casas): Σ `custo_total` dos
- * movimentos do item (`custoPorItem`) ÷ quantidade (4 casas). No item com ficha (`componentes_estoque`), o insumo que
- * não controla estoque não baixa, mas entra pelo custo de referência (`preco_custo × quantidade`, 2 casas como o
- * `custo_total` do movimento): sem isso a caipirinha com cachaça controlada e limão sem controle ficava só com o custo
- * da cachaça e a margem saía inflada. O item sem nenhuma baixa e sem ficha fica com o `preco_custo` do cadastro; o
- * cancelado, sem custo (nulo) e fora do total. O custo dos complementos do item (`custoDosComplementos`, F3-B14) soma
- * antes da divisão: a porção com 2 molhos custa a porção mais os molhos.
- */
-export function custoDosItens(
-  itens: readonly ItemVenda[],
-  cad: Pick<CadastrosEstoque, 'produtos'>,
-  custoPorItem: ReadonlyMap<string, string>,
-  custoComplementos: ReadonlyMap<string, Dec> = new Map(),
-): { unitarios: Array<string | null>; total: string } {
-  let total = dec(0);
-  const unitarios = itens.map((item) => {
-    if (item.cancelado) return null;
-    const movimentos = custoPorItem.get(minusculo(item.id));
-    const complementos = custoComplementos.get(minusculo(item.id));
-    let soma: Dec;
-    if (item.componentes_estoque.length) {
-      soma = dec(movimentos).plus(referenciaDaFicha(item.componentes_estoque, cad));
-    } else if (movimentos !== undefined) {
-      soma = dec(movimentos);
-    } else {
-      const referencia = decTexto(cad.produtos.get(minusculo(item.produto_id))!.precoCusto, 4);
-      if (!complementos) {
-        total = total.plus(dec(referencia).times(item.quantidade));
-        return referencia;
-      }
-      soma = dec(referencia).times(item.quantidade);
-    }
-    if (complementos) soma = soma.plus(complementos);
-    total = total.plus(soma);
-    return decTexto(soma.div(dec(item.quantidade)), 4);
-  });
-  return { unitarios, total: decTexto(total, 2) };
-}
 
 /**
  * Os itens cheios antes dos cascos cobrados (`vasilhame_item_origem_id`, que aponta para o cheio da mesma venda): a
@@ -1792,7 +1529,7 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
   const valesTravados = await travarValesDaVenda(tx, comVale);
   // Estoque antes do documento (C6a): o custo de cada item já entra no INSERT, sem UPDATE na venda finalizada.
   const complementos = complementosDaVenda(ctx, p, prep);
-  const doc = await lancarDocumento(tx, montarMovimentos(ctx, p, prep, complementos));
+  const doc = await lancarDocumento(tx, movimentosDaVenda(ctx, p, prep, complementos));
   const compensacoes = await compensarDefinir(tx, doc.movimentos);
   // F3-B39: o empréstimo de cascos no saldo do cliente (o alerta do comodato negativo e a relevância `comodato` juntos).
   const comodato = await lancarComodato(tx, emprestimosDaVenda(ctx, p, prep));
@@ -1804,7 +1541,11 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
   );
   const custo = custos.total;
   // F3-B28: a comissão prevista entra no próprio INSERT (o item finalizado é imutável), em qualquer versão com vendedor.
-  const comissoes = comissoesDosItens(p.itens_venda, linhas, prep);
+  const comissoes = comissoesDosItens(
+    p.itens_venda,
+    linhas.itens.map((l) => (l.vendedorId ?? linhas.venda.vendedorId ?? null) as string | null),
+    prep.comissao ? { ...prep.comissao, vendedores: prep.vendedores } : null,
+  );
   const itens = linhas.itens.map((linha, n) => ({
     ...linha,
     custoUnitario: custos.unitarios[n] ?? null,
@@ -2069,14 +1810,28 @@ function resumoValesDaVenda(r: ValesDaVenda) {
  * que já está no futuro, gravada antes deste teto, volta para a data da venda nova, mesmo que mais velha. O teto vale
  * só para o prazo: as datas do movimento seguem a do caixa (SYNC 12.4).
  */
-export async function relevanciaCompra(
+export function relevanciaCompra(
   { tx, terminal }: Pick<ContextoHandler, 'tx' | 'terminal'>,
+  pessoaId: string,
+  quando: string | null,
+): Promise<'criada' | 'atualizada' | null> {
+  return relevanciaCompraNaLoja(tx, terminal.lojaId, pessoaId, quando);
+}
+
+/**
+ * O núcleo da `relevanciaCompra` com a loja explícita (como o `montarMovimentos`): a venda do ERP (F3-B57) não tem
+ * terminal, mas a relevância é da loja da venda e desce a todos os caixas dela (MD 3.5.4: "comprou na loja"). Exige a
+ * 7300001 já presa na transação (a pessoa tocada desce no fluxo `pessoas`).
+ */
+export async function relevanciaCompraNaLoja(
+  tx: DbEmpresa,
+  lojaId: string,
   pessoaId: string,
   quando: string | null,
 ): Promise<'criada' | 'atualizada' | null> {
   const { rows } = await tx.execute<{ nova: boolean }>(sql`
     insert into pessoas_relevancia_loja (pessoa_id, loja_id, motivo, ultima_ocorrencia_em)
-    values (${pessoaId}, ${terminal.lojaId}, 'compra', least(${quando}::timestamptz, now()))
+    values (${pessoaId}, ${lojaId}, 'compra', least(${quando}::timestamptz, now()))
     on conflict (pessoa_id, loja_id, motivo) where excluido_em is null
     do update set ultima_ocorrencia_em = excluded.ultima_ocorrencia_em
      where pessoas_relevancia_loja.ultima_ocorrencia_em

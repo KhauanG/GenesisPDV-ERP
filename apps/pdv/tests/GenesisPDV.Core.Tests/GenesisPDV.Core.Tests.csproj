@@ -15,10 +15,15 @@
     <None Include="..\..\..\..\packages\shared\testes\sync\vale.codigo.vetores.json" Link="fixtures\sync\vale.codigo.vetores.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- Atalhos do caixa (F3-B13): os vetores da tecla (cadastros.spec.ts do shared) e o seed da nuvem com o padrão de cada ação. -->
     <None Include="..\..\..\..\packages\shared\testes\sync\atalhos.teclas.vetores.json" Link="fixtures\sync\atalhos.teclas.vetores.json" CopyToOutputDirectory="PreserveNewest" />
-    <!-- Vetores da regra de preço com o F8 (precos.spec.ts do shared; F3-B17). -->
+    <!-- Vetores da regra de preço com o F8 (precos.spec.ts do shared; F3-B17), a embalagem e o manual (venda-calculo.spec.ts; F3-B54). -->
     <None Include="..\..\..\..\packages\shared\testes\precos\regra-preco.vetores.json" Link="fixtures\precos\regra-preco.vetores.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- Vetores do motor de promoções (promocoes.spec.ts do shared confere que o ERP grava estas promoções; F3-B35). -->
     <None Include="..\..\..\..\packages\shared\testes\precos\promocoes.vetores.json" Link="fixtures\precos\promocoes.vetores.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Vetores do cálculo da venda (venda-calculo.spec.ts do shared: o rateio, o combo, a ficha e os totais; F3-B54). -->
+    <None Include="..\..\..\..\packages\shared\testes\precos\rateio.vetores.json" Link="fixtures\precos\rateio.vetores.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\..\packages\shared\testes\precos\combo.vetores.json" Link="fixtures\precos\combo.vetores.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\..\packages\shared\testes\precos\ficha.vetores.json" Link="fixtures\precos\ficha.vetores.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\..\packages\shared\testes\precos\totais.vetores.json" Link="fixtures\precos\totais.vetores.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- A escolha do lote digitado (estoque.spec.ts do shared, escolherLotePeloTexto; F3-B20). -->
     <None Include="..\..\..\..\packages\shared\testes\sync\lote.texto.vetores.json" Link="fixtures\sync\lote.texto.vetores.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- O crachá do supervisor (cracha.spec.ts do shared; F3-B27). -->

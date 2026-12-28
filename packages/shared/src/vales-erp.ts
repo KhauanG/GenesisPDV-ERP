@@ -370,6 +370,11 @@ export interface TrocaDetalhe {
   motivo: string;
   resolucao: string;
   valorTotal: string;
+  /**
+   * Na devolução feita no ERP de venda do ERP com parte a prazo (README da API › decisão 287): o que ela abateu do a
+   * prazo (não voltou ao cliente). Ausente ou nulo: nada abatido (a troca do caixa, a venda sem a prazo).
+   */
+  valorAPrazoAbatido?: string | null;
   valeId: string | null;
   valeCodigo: string | null;
   canceladaEm: string | null;
@@ -409,6 +414,11 @@ export interface ValeEmitidoErp {
   fraseBloqueio: string | null;
   /** `vendas.vale_rodape` da loja, impresso no pé do vale como no do caixa; `null` sem texto. */
   rodape: string | null;
+  /**
+   * O tipo do vale (F3-B59): o `vale_troca` da devolução no ERP imprime "VALE-TROCA"; sem o campo (o vale do
+   * cancelamento, F3-B50), o vale-compra.
+   */
+  tipo?: 'vale_troca' | 'vale_compra';
 }
 
 /** Os cascos em comodato de uma pessoa (F3-B39) e o extrato (`GET /pessoas/:id/comodato`, `pessoas.ver`). */

@@ -23,7 +23,6 @@ export interface RotuloConfiguracao {
 }
 
 const SEM_LEITOR_PDV = 'Nenhuma versão do PDV lê esta configuração ainda';
-const VENDA_ERP = 'Vale para a venda do ERP, que ainda não existe (Fase 3, PR-28)';
 
 const r = (
   chave: string,
@@ -401,24 +400,40 @@ export const ABA_PDV: RotuloConfiguracao[] = [
 
 /** Aba Vendas (ERP 9.10). As de NF-e ficam desabilitadas até a Fase 6. O "Nº da próxima venda" é por loja, à parte. */
 export const ABA_VENDAS: RotuloConfiguracao[] = [
+  // F3-B58: saem do "sem efeito ainda" as chaves da venda do ERP (o formulário e o Finalizar as leem).
   r('vendas.gera_datas_parcelamento', 'Gera datas de parcelamento', 'bool', 'Vendas', {
-    semEfeito: VENDA_ERP,
+    ajuda:
+      'Sim: na venda do ERP, o pagamento numa forma a prazo ganha os vencimentos mensais (um por parcela) a partir do dia da venda, editáveis antes de finalizar',
   }),
   r('vendas.usa_remessa', 'Usa remessa', 'bool', 'Vendas', { fase: 'Fase 6' }),
-  r('vendas.usa_recibo', 'Usa recibo', 'bool', 'Vendas', { semEfeito: SEM_LEITOR_PDV }),
-  r('vendas.titulo_recibo', 'Título do recibo', 'texto', 'Vendas', { semEfeito: SEM_LEITOR_PDV }),
+  // F3-B55: saem do "sem efeito ainda": o ERP as lê (o caixa ainda não).
+  r('vendas.usa_recibo', 'Usa recibo', 'bool', 'Vendas', {
+    ajuda:
+      'No ERP, a venda sem documento fiscal oferece o recibo não fiscal (template "Recibo de venda") no Imprimir. O caixa ainda não lê esta configuração',
+  }),
+  r('vendas.titulo_recibo', 'Título do recibo', 'texto', 'Vendas', {
+    ajuda:
+      'Entra no recibo pela variável {{configuracao.vendas.titulo_recibo}} (o template padrão já a usa). O caixa ainda não lê esta configuração',
+  }),
   r('vendas.quatro_casas_decimais', '4 casas decimais no preço unitário', 'bool', 'Vendas', {
     semEfeito: SEM_LEITOR_PDV,
   }),
-  r('vendas.exige_tipo_frete', 'Exige tipo de frete', 'bool', 'Vendas', { semEfeito: VENDA_ERP }),
+  r('vendas.exige_tipo_frete', 'Exige tipo de frete', 'bool', 'Vendas', {
+    ajuda: 'Sim: a venda do ERP só finaliza com a modalidade do frete (aba Complementos) escolhida',
+  }),
   r('vendas.valida_estoque', 'Valida estoque', 'bool', 'Vendas', {
-    ajuda: 'No caixa, liga o mesmo bloqueio de "Bloqueia venda sem estoque" (Parâmetros)',
+    // F3-B57 (D109): o Finalizar da venda do ERP recusa o item sem saldo; nos caixas, o bloqueio de "Bloqueia venda
+    // sem estoque" (Parâmetros).
+    ajuda: 'Vale para a venda do ERP e para todos os caixas',
   }),
   r('vendas.solicita_id_orcamento', 'Solicita o número do orçamento ao iniciar a venda', 'bool', 'Vendas'),
   r('vendas.numeracao_propria', 'Numeração própria', 'bool', 'Vendas', {
     ajuda: 'Sim: o número das vendas do ERP de cada loja pode ser definido em "Nº da próxima venda" (abaixo)',
   }),
-  r('vendas.permite_produtos_iguais', 'Permite produtos iguais', 'bool', 'Vendas', { semEfeito: VENDA_ERP }),
+  r('vendas.permite_produtos_iguais', 'Permite produtos iguais', 'bool', 'Vendas', {
+    ajuda:
+      'Não: a venda do ERP recusa o mesmo produto (e variação) em duas linhas; some a quantidade na linha que já existe',
+  }),
   r('vendas.bloqueia_pf_fora_estado', 'Bloqueia NF-e para pessoa física de outro estado', 'bool', 'Vendas', {
     fase: 'Fase 6',
   }),

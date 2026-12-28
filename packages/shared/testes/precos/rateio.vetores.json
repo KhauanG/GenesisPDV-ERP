@@ -1,0 +1,236 @@
+{
+  "descricao": "Rateio do desconto e do acréscimo no total entre os itens (PDV 12.4; F3-B54): o mesmo arquivo que o ratearVenda do shared (venda-calculo.spec.ts) e o Rateio.Distribuir do PDV (VendaCalculoVetoresTests) conferem. Valores em texto decimal; esperado = a parte de cada item por sequência; erro = a regra recusou (o desconto acima do máximo, que deixaria item abaixo de R$ 0,01).",
+  "casos": [
+    {
+      "nome": "desconto proporcional à base, o resto na âncora",
+      "tipo": "desconto",
+      "valor": "1.50",
+      "bases": [
+        {
+          "sequencia": 1,
+          "base": "10.00"
+        },
+        {
+          "sequencia": 2,
+          "base": "5.00"
+        }
+      ],
+      "esperado": {
+        "1": "1.00",
+        "2": "0.50"
+      }
+    },
+    {
+      "nome": "bases iguais: a menor sequência é a âncora",
+      "tipo": "desconto",
+      "valor": "0.01",
+      "bases": [
+        {
+          "sequencia": 2,
+          "base": "5.00"
+        },
+        {
+          "sequencia": 1,
+          "base": "5.00"
+        }
+      ],
+      "esperado": {
+        "1": "0.00",
+        "2": "0.01"
+      }
+    },
+    {
+      "nome": "outros arredondados para cima passam do valor: os centavos voltam do fim da ordem",
+      "tipo": "desconto",
+      "valor": "0.03",
+      "bases": [
+        {
+          "sequencia": 1,
+          "base": "2.00"
+        },
+        {
+          "sequencia": 2,
+          "base": "1.00"
+        },
+        {
+          "sequencia": 3,
+          "base": "1.00"
+        },
+        {
+          "sequencia": 4,
+          "base": "1.00"
+        },
+        {
+          "sequencia": 5,
+          "base": "1.00"
+        }
+      ],
+      "esperado": {
+        "1": "0.00",
+        "2": "0.01",
+        "3": "0.01",
+        "4": "0.01",
+        "5": "0.00"
+      }
+    },
+    {
+      "nome": "a âncora passa do próprio limite: o excedente vai, centavo a centavo, aos próximos",
+      "tipo": "desconto",
+      "valor": "0.38",
+      "bases": [
+        {
+          "sequencia": 1,
+          "base": "0.17"
+        },
+        {
+          "sequencia": 2,
+          "base": "0.05"
+        },
+        {
+          "sequencia": 3,
+          "base": "0.17"
+        },
+        {
+          "sequencia": 4,
+          "base": "0.03"
+        }
+      ],
+      "esperado": {
+        "1": "0.16",
+        "2": "0.04",
+        "3": "0.16",
+        "4": "0.02"
+      }
+    },
+    {
+      "nome": "desconto no máximo: todo item fica com R$ 0,01",
+      "tipo": "desconto",
+      "valor": "4.96",
+      "bases": [
+        {
+          "sequencia": 1,
+          "base": "3.49"
+        },
+        {
+          "sequencia": 2,
+          "base": "1.00"
+        },
+        {
+          "sequencia": 3,
+          "base": "0.50"
+        }
+      ],
+      "esperado": {
+        "1": "3.48",
+        "2": "0.99",
+        "3": "0.49"
+      }
+    },
+    {
+      "nome": "desconto acima do máximo: recusado",
+      "tipo": "desconto",
+      "valor": "4.97",
+      "bases": [
+        {
+          "sequencia": 1,
+          "base": "3.49"
+        },
+        {
+          "sequencia": 2,
+          "base": "1.00"
+        },
+        {
+          "sequencia": 3,
+          "base": "0.50"
+        }
+      ],
+      "erro": "DESCONTO_ACIMA_DO_MAXIMO"
+    },
+    {
+      "nome": "valor zero: nada a ratear",
+      "tipo": "desconto",
+      "valor": "0.00",
+      "bases": [
+        {
+          "sequencia": 1,
+          "base": "3.49"
+        },
+        {
+          "sequencia": 2,
+          "base": "1.00"
+        }
+      ],
+      "esperado": {
+        "1": "0.00",
+        "2": "0.00"
+      }
+    },
+    {
+      "nome": "acréscimo sem limite por item",
+      "tipo": "acrescimo",
+      "valor": "10.00",
+      "bases": [
+        {
+          "sequencia": 1,
+          "base": "0.02"
+        },
+        {
+          "sequencia": 2,
+          "base": "0.01"
+        }
+      ],
+      "esperado": {
+        "1": "6.67",
+        "2": "3.33"
+      }
+    },
+    {
+      "nome": "acréscimo em três itens de base igual",
+      "tipo": "acrescimo",
+      "valor": "1.00",
+      "bases": [
+        {
+          "sequencia": 3,
+          "base": "1.00"
+        },
+        {
+          "sequencia": 1,
+          "base": "1.00"
+        },
+        {
+          "sequencia": 2,
+          "base": "1.00"
+        }
+      ],
+      "esperado": {
+        "1": "0.34",
+        "2": "0.33",
+        "3": "0.33"
+      }
+    },
+    {
+      "nome": "desconto de 10% de uma venda de três itens",
+      "tipo": "desconto",
+      "valor": "5.54",
+      "bases": [
+        {
+          "sequencia": 1,
+          "base": "34.90"
+        },
+        {
+          "sequencia": 2,
+          "base": "12.49"
+        },
+        {
+          "sequencia": 3,
+          "base": "7.99"
+        }
+      ],
+      "esperado": {
+        "1": "3.49",
+        "2": "1.25",
+        "3": "0.80"
+      }
+    }
+  ]
+}

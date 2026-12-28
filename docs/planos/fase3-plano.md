@@ -330,7 +330,9 @@ Em cada pergunta, "na loja" diz o que muda para quem está no balcão.
 - **Ordem de publicação:** a API sempre antes do PDV (SYNC 17.2). **O merge é a implantação** (D119): o vigia da VPS põe cada commit novo
   da `main` no ar sozinho, menos das 17h à meia-noite. Por isso:
   - PR com migração, índice ou ressincronização pede ao dono, no corpo, para liberar o merge **depois das 17h**: a implantação sai depois da
-    meia-noite, com as lojas fechadas;
+    meia-noite, com as lojas fechadas. **D286 (28/12/2026):** enquanto nenhuma loja usa o Genesis, o dono liberou o merge assim que
+    a verificação completa e a revisão de segurança passarem, sem esperar as 17h (o vigia continua sem implantar das 17h à
+    meia-noite); a regra das 17h volta quando a primeira loja usar o Genesis;
   - todo PR com mudança na nuvem traz a linha **"o que muda no ERP e no caixa instalado no dia do merge"**, com o teste de que nenhum menu,
     chave ou tipo novo fica utilizável antes da hora;
   - o release do PDV só é criado depois do "ok" da API da onda.
@@ -2590,6 +2592,17 @@ mesmos números, porque ainda não há baixa interna. O PR não tem migração, 
   resultados de antes; nenhum vetor exige `valor_bruto = preço × quantidade` com `origem_preco = 'balanca'`.
 - **Pronto:** o ERP e a API calculam igual ao caixa, do preço à ficha técnica.
 - **Depende de:** F3-B17, F3-B18, F3-B35, F3-B36 (a regra geral do líquido mínimo em C# nasce com as promoções).
+- **[Feito (F3-B54)]** README da API › decisão 281 e do PDV › decisão 139; ERP 15.4.3; sem migração (Drizzle e local), sem
+  evento, rota, pacote ou chave novos, sem a `<Version>` subir. O `venda-calculo.ts` com `resolverPrecoDec` (a embalagem
+  sem arredondar e o manual, com o `preco_tabela` do `PrecoTabelaParaPrecoManual`), `valorDaLinha`, `precoSemQuantidade`,
+  `ratearCombo`/`expandirCombo`, `componentesDaFicha`/`componentesDaFichaComplemento`, `ratearVenda` e `calcularVenda`
+  (o desconto do cliente primeiro e fora do limite, o frete rateado como acréscimo pela mesma base); o `resolverPreco`
+  e o `faixaAplicavel` do Simular por cima dele. Os vetores: 18 casos novos no `regra-preco.vetores.json` (embalagem e
+  manual, 16 com a linha inteira conferida pela `Venda`) e os arquivos `rateio`, `combo`, `ficha` e `totais`
+  (`VendaCalculoVetoresTests` no PDV). Duas escolhas registradas na decisão 281: o shared **recusa** o que o caixa
+  ajusta em silêncio ao recalcular (o desconto acima do máximo), porque recebe a venda inteira de uma vez; e o desconto
+  do item numa linha de combo é recusado (o caixa o reparte pelo combo, `AplicarDescontoCombo`, que fica fora; no ERP o
+  desconto do combo vai no total). Sem D nova.
 
 #### F3-B55 – Templates de documentos (ERP 9.6)
 - **Tamanho:** M · **Rigor:** completo (XSS)
@@ -2613,6 +2626,16 @@ mesmos números, porque ainda não há baixa interna. O PR não tem migração, 
   do tipo e troca de loja recusados; um padrão por tipo e loja; 403 e loja não permitida.
 - **Pronto:** imprimir venda e orçamento usa o template padrão, com os templates que as empresas já têm.
 - **Depende de:** F3-B2, F3-B12.
+- **[Feito (F3-B55)]** README da API › decisão 282 e do ERP › decisão 127; ERP 9.6, 9.10; sem migração, sem evento, sem
+  mudança no que desce aos caixas, sem a `<Version>` subir. Pacotes novos: `sanitize-html` na API; `@mantine/tiptap` e o
+  Tiptap 3 no ERP (carregado sob demanda). O `templates.ts` do shared (catálogo, sinônimos, `renderizarTemplate` com
+  escape, `formatoDoTipo`, `valoresDaVenda`, contratos), o `impressao_venda` no seed (criado nas empresas existentes pela
+  pós-migração), as rotas `/templates-documentos` (CRUD, `pre-visualizar` e `padrao`, o padrão em vigor que o Imprimir do
+  F3-B58 e do F3-B61 lê) e, no ERP, a aba Orçamentos, o bloco dos templates da venda e do recibo na aba Vendas, a
+  pré-visualização num quadro isolado e o `util/impressao-template.ts`. Escolhas técnicas registradas na decisão 282
+  (complementos da D251, sem pergunta nova ao dono): só os tipos com catálogo são editáveis (OS, remessa de boleto e
+  WhatsApp ficam com a fase deles); o tipo também não muda depois de gravado; o padrão de todas as lojas não se desmarca,
+  desativa nem exclui (marca-se outro). Os botões Imprimir são do F3-B58 e do F3-B61. Sem D nova.
 
 #### F3-B56 – Rascunho da venda ERP
 - **Tamanho:** M/G · **Rigor:** completo (grava documento, migração)
@@ -2648,6 +2671,21 @@ mesmos números, porque ainda não há baixa interna. O PR não tem migração, 
   `contratos-eventos.spec` sem mudança.
 - **Pronto:** um rascunho criado, editado e excluído pela API, com o número certo e sem aparecer em nenhum relatório.
 - **Depende de:** F3-B54, F3-B12.
+- **[Feito (F3-B56)]** README da API › decisão 283; ERP 15.4.2; MD 3.11.2 e 3.11.3; migração `0035_vendas_erp` (só
+  triggers), sem evento novo, sem mudança no que desce aos caixas, sem a `<Version>` subir, sem D nova. `vendas/rascunho-erp.ts`
+  (criar, gravar, excluir e a aba Complementos, com o recálculo pelo F3-B54), as rotas no `vendas.controller.ts`, o
+  `lerNumeracaoVendaErp` devolvendo o caixa 0, os contratos do rascunho e o detalhe ampliado no `vendas.ts` do shared, a
+  situação Rascunho no filtro do ERP. Escolha técnica (decisão 283): a role do runtime não apaga as linhas com `versao`,
+  então o `PUT` exclui logicamente as linhas vivas e regrava cada posição na mesma linha (`on conflict` nos índices únicos
+  da sequência), e o detalhe lê só as vivas; a versão do rascunho é a maior entre a da venda e a das linhas, lida num
+  comando depois da trava (lida no mesmo comando, um `PUT` concorrente que mudou só as linhas passava sem o 409). Também
+  no contrato: o lote escolhido do item (`loteId`, conferido e gravado em `lote_id`/`lote`/`validade_lote`, devolvido
+  no detalhe; a baixa e o FEFO são do F3-B57), o `formularioRascunho` do detalhe (o desconto do cliente ligado ou
+  retirado, o do operador e o acréscimo como digitados, lidos da auditoria da última gravação) e o `iniciadaEm` da
+  lista. **Para o
+  F3-B57:** os relatórios, o estoque, o estorno e as trocas leem `itens_venda`/`pagamentos_venda` sem `excluido_em is null`
+  (a venda do caixa nunca tem linha excluída): o Finalizar tem de garantir que a venda do ERP só conte as linhas vivas.
+  Os triggers foram conferidos no PostgreSQL 16 local; o 18 fica para a verificação local completa do PR.
 
 #### F3-B57 – Finalizar a venda ERP
 - **Tamanho:** G · **Rigor:** completo (estoque, dinheiro)
@@ -2684,6 +2722,23 @@ mesmos números, porque ainda não há baixa interna. O PR não tem migração, 
   mesmo total em Dashboard, Vendas geral, Por forma e Curva ABC, e fora do Fechamento de caixa; `recalcular-saldos` idêntico.
 - **Pronto:** "Venda feita no ERP (caixa 0) baixa o estoque da loja e aparece nos relatórios junto com as do PDV".
 - **Depende de:** F3-B56, F3-B11, F3-B39, F3-B42, F3-B51 (as mudanças do `montarMovimentos` e do estorno já juntadas).
+- **[Feito (F3-B57)]** README da API › decisão 284; ERP 15.4.2 e 15.4.3; sem migração, sem evento novo, sem mudança no
+  protocolo com os caixas, sem a `<Version>` subir, sem D nova. `vendas/movimentos-venda.ts` (a extração com a origem explícita; o
+  handler do caixa monta a dele), `vendas/finalizar-erp.ts` e a rota `POST /vendas/:id/finalizar` (o corpo é o do `PUT`:
+  grava o rascunho recalculado e finaliza na mesma transação; o segundo clique volta `jaFinalizada`), os contratos
+  (`finalizarVendaSchema`, `RECUSAS_FINALIZAR_VENDA`, `FaltaEstoqueFinalizar`, `RespostaFinalizarVenda`,
+  `rotuloCaixaVenda`) no shared, o cancelamento da venda do ERP (`CANC_VENDA_ERP`, `nao_pdv` só na integração, a forma de
+  devolução sempre pedida quando há valor recebido a devolver, sem o que ficou a prazo, "do ERP" na auditoria), a
+  relevância `compra` do cliente na loja da venda (MD 3.5.4), as trocas aceitando a venda do ERP como origem, o Caixa "ERP" na tela e
+  no Excel do Vendas geral, a nota do Fechamento de caixa e a ajuda do `vendas.valida_estoque`. Escolhas técnicas (decisão
+  284): o movimento leva a hora do Finalizar, sem terminal nem evento; a ficha técnica é calculada no Finalizar (o rascunho
+  não a grava); a venda do ERP não mexe em vasilhame nem grava a `vendas_status_pdv`; o `excluido_em is null` (a
+  pendência do F3-B56) entrou nas condições dos relatórios, no estorno, no cancelamento, nas trocas e nos filtros da
+  listagem; a forma a prazo que chega sem vencimentos ganha as parcelas mensais a partir do dia da venda com
+  `vendas.gera_datas_parcelamento` ligada (o servidor só completa o que faltar: os vencimentos editáveis são da tela do
+  F3-B58). Os testes de integração rodaram no
+  PostgreSQL 16 local; o 18 e a matriz de compatibilidade ficam para a verificação local completa do PR. A tela (o botão
+  Finalizar, as recusas, a lista do que falta e os avisos) é do F3-B58.
 
 #### F3-B58 – Telas da venda ERP e listagem completa (ERP 15.4)
 - **Tamanho:** M · **Rigor:** enxuto (tela)
@@ -2707,6 +2762,27 @@ mesmos números, porque ainda não há baixa interna. O PR não tem migração, 
   permissão retirada antes da tarefa recusa; loja não permitida); e2e Playwright fora do CI, rodado localmente.
 - **Pronto:** um usuário sem treino faz uma venda ERP do começo ao fim.
 - **Depende de:** F3-B57, F3-B55.
+- **[Feito (F3-B58)]** README da API › decisão 285, do ERP › decisão 128; ERP 15.4.1 e 15.4.2; sem migração, sem evento
+  novo, sem mudança no protocolo com os caixas, sem a `<Version>` subir, sem D nova. No ERP, `paginas/vendas/FormularioVenda.tsx`
+  (`/vendas/nova` antes de `/vendas/:id/:aba?`, o rascunho de quem pode alterá-lo no mesmo formulário, a grade com Produto,
+  Lote, Qtd, Preço, Desconto, Total e Saldo, as escolhas do combo e dos complementos, as abas, os botões com os modais de
+  confirmação, as recusas do Finalizar e o aviso fixo da F3-Q38), os Complementos editáveis depois de finalizada sem o valor do
+  frete, o detalhe com o lote, os complementos, a promoção e a origem do preço, o Imprimir com o recibo não fiscal quando a
+  loja usa recibo, e a listagem com Nova venda, o filtro "Documento fiscal: Sem documento" e o Exportar (o `Listagem` aceita
+  a exportação em tarefa); as três chaves saem do "sem efeito ainda" (a `VENDA_ERP` saiu de `rotulos.ts`). Na API, `GET
+  /vendas/opcoes-erp` (as formas aceitas, os vendedores e as chaves, para o Vendedor sem `formas_pagamento.ver`), `POST
+  /vendas/previa` (o cálculo da gravação sem gravar, com o cadastro e o aviso do limite), `vendas/listagem.ts` (as
+  condições comuns à tela e ao arquivo) e o provedor `GET /vendas/exportacao` (o acesso conferido de novo na tarefa; custo e
+  lucro só com `vendas.ver_lucro`), o filtro `documentoFiscal` e o `emUso` do padrão do `recibo_venda`. Escolhas técnicas: os
+  totais ao vivo saem do `calcularVenda` do shared sobre as linhas da prévia do servidor (o preço tem uma regra só, a que
+  grava); as parcelas mensais foram para o shared (`parcelasMensaisVenda`, a mesma conta da tela e do servidor); a embalagem
+  não é escolhida na tela. Na revisão do bloco: o Finalizar recusado da venda nova abre o rascunho que criou (sem outro
+  `POST /vendas` nem número gasto); `/vendas/nova` só com `vendas.criar` (D244); o modal "Preço parcelado" com o novo
+  total (ERP 15.4.2); o aviso do limite de desconto antes de gravar; a prévia sem o saldo do estoque da loja fora dos
+  estoques permitidos (decisões 89/149); uma função só para as alternativas do combo (`alternativaOferecida`); a ajuda de
+  `vendas.gera_datas_parcelamento` falando da forma a prazo. Testes: `FormularioVenda.test.tsx` (vitest), `telas-venda-erp.test.ts` (integração no PostgreSQL
+  16 local) e o e2e `e2e/fluxo-venda-erp.spec.ts` (Playwright, rodado localmente: a venda do começo ao fim, verde); o
+  PostgreSQL 18 e a matriz de compatibilidade ficam para a verificação local completa do PR.
 
 #### F3-B59 – Devolução no ERP (ERP 15.4.3)
 - **Tamanho:** G · **Rigor:** completo (estoque, dinheiro)
@@ -2742,6 +2818,22 @@ mesmos números, porque ainda não há baixa interna. O PR não tem migração, 
   cancelada deixando de abater**, pelo dia da devolução (D221); 403 e loja não permitida; `recalcular-saldos` idêntico.
 - **Pronto:** estoque e caixa corretos na nuvem para a devolução do ERP, e o vale emitido no ERP usado num caixa.
 - **Depende de:** F3-B41, F3-B43, F3-B44, F3-B50, F3-B50A (o abatimento das devoluções nos relatórios), F3-B57.
+- **[Feito (F3-B59)]** README da API › decisão 286, do ERP › decisão 129; ERP 15.4.3; MD 3.13.1; SYNC 15.4; sem migração, sem
+  evento novo, sem mudança no `versoes_schema` (o PDV continua 0.15.0) e sem D nova. Na API, `vendas/devolucao-erp.ts` com a prévia, a
+  gravação e o cancelamento; os bloqueios e avisos comuns com o cancelamento (`bloqueioDaVendaNoErp`/`avisosDaVendaNoErp`, com os textos
+  de cada ação); no shared, o contrato e a regra do restante e do combo inteiro (`devolucao-erp.ts`); a emissão do vale pelo ERP
+  generalizada (`emitirValeNoErp`) e, do handler da troca, `movimentosDevolvidosDosItens` e `anularLotesForaDoEstoque`. No ERP, o modal
+  "Devolver itens" fica no **detalhe** da venda finalizada (a venda finalizada, do caixa ou do ERP, abre no detalhe; o formulário é só do
+  rascunho) e o "Cancelar devolução" no `CartaoTroca`. Escolhas técnicas: o custo e o lote do `DEVOLUCAO_ERP` seguem a regra da troca do
+  caixa (cada saída da venda no lote e ao custo dela) em vez do `itens_venda.custo_unitario`, que soma os complementos e a ficha; os três
+  avisos do caixa pedem o "Estou ciente" na devolução; a venda de integração e a do ERP se devolvem; a devolução não se cancela na venda
+  cancelada depois dela; o caixa que troca depois o mesmo item acima do vendido entra no excedente (D283) com o alerta; a
+  `VENDA_INTEGRACAO` entra nas saídas devolvidas; o vale usado e depois cancelado em Vendas › Vales também barra o cancelamento
+  da devolução. No modal, o id só muda com a recusa (4xx), a repetição já gravada com vale avisa que os dígitos não voltam, e o
+  vale na tela não fecha por Esc nem clique fora; a impressão fica no botão (o navegador bloqueia o `window.open` depois do
+  `await`), em vez de abrir na hora (README do ERP › decisão 129). Testes:
+  `devolucao-erp.test.ts` (integração no PostgreSQL 16 local), `devolucao-erp.spec.ts` (API e shared), `Vendas.test.tsx`,
+  `Trocas.test.tsx` e `ImprimirVale.test.tsx`; o PostgreSQL 18 e a matriz de compatibilidade ficam para a verificação local completa do PR.
 
 ### PR-29 – Orçamentos e a release R5 (PDV 0.16.0)
 

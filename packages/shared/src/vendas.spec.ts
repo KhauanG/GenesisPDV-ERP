@@ -5,6 +5,9 @@ import {
   cancelarVendaSchema,
   CANAIS_POR_TIPO_VENDA,
   conferirSessaoSchema,
+  alterarComplementosVendaSchema,
+  alterarRascunhoVendaSchema,
+  criarRascunhoVendaSchema,
   FORMAS_DEVOLUCAO_CANCELAMENTO,
   FORMAS_DEVOLUCAO_DISPONIVEIS,
   diaOperacionalEm,
@@ -33,7 +36,9 @@ describe('consultas de vendas e caixa (C12)', () => {
       numeroCaixa: 2,
       tipo: 'pdv',
     });
-    expect(filtroVendasSchema.safeParse({ situacao: 'rascunho' }).success).toBe(false);
+    // F3-B56 (D249): o Rascunho é uma situação do filtro (fora de "Todas"); valor fora da lista continua recusado.
+    expect(filtroVendasSchema.parse({ situacao: 'rascunho' }).situacao).toBe('rascunho');
+    expect(filtroVendasSchema.safeParse({ situacao: 'em_andamento' }).success).toBe(false);
     expect(filtroVendasSchema.safeParse({ dataInicial: '29/10/2026' }).success).toBe(false);
   });
 
@@ -223,5 +228,100 @@ describe('cancelar venda pelo ERP (F3-B11; D112, D113)', () => {
     expect(FORMAS_DEVOLUCAO_CANCELAMENTO).toContain('vale');
     expect(FORMAS_DEVOLUCAO_DISPONIVEIS).not.toContain('vale');
     expect(FORMAS_DEVOLUCAO_DISPONIVEIS.every((f) => FORMAS_DEVOLUCAO_CANCELAMENTO.includes(f))).toBe(true);
+  });
+});
+
+describe('rascunho da venda do ERP (F3-B56)', () => {
+  const LOJA = '0190a000-0000-7000-8000-000000000001';
+  const PRODUTO = '0190a000-0000-7000-8000-000000000002';
+  const FORMA = '0190a000-0000-7000-8000-000000000003';
+
+  it('padrões do POST: rascunho vazio, varejo, desconto do cliente ligado, frete zero e complementos vazios', () => {
+    expect(criarRascunhoVendaSchema.parse({ lojaId: LOJA })).toEqual({
+      lojaId: LOJA,
+      clienteId: null,
+      cpfCnpjNota: null,
+      nomeNota: null,
+      vendedorId: null,
+      tipoPreco: 'varejo',
+      enderecoEntregaId: null,
+      enderecoFaturamentoId: null,
+      descontoTotal: null,
+      acrescimoTotal: null,
+      descontoCliente: true,
+      valorFrete: '0',
+      itens: [],
+      pagamentos: [],
+      complementos: {
+        dataEntrega: null,
+        observacao: null,
+        observacaoNfe: null,
+        freteModalidade: null,
+        freteTipo: null,
+        transportadoraId: null,
+        volumes: [],
+      },
+    });
+  });
+
+  it('só o que a tela escolhe: a conta pronta some, a vírgula vira ponto e o desconto é em R$ ou em %', () => {
+    const r = alterarRascunhoVendaSchema.parse({
+      versao: '7',
+      itens: [{ produtoId: PRODUTO, quantidade: '1,5', precoUnitario: '0.01', total: '0.01' }],
+      pagamentos: [{ formaPagamentoId: FORMA, valor: 10 }],
+      descontoTotal: { percentual: '5' },
+    });
+    expect(r.versao).toBe(7);
+    expect(r.itens[0]).toEqual({
+      produtoId: PRODUTO,
+      variacaoId: null,
+      codigoBarrasId: null,
+      loteId: null,
+      quantidade: '1.5',
+      precoManual: null,
+      descontoItem: null,
+      complementos: [],
+      combo: null,
+    });
+    // O lote escolhido (F3-B56) passa pelo contrato; o vazio vira nulo e o que não é uuid é recusado.
+    const comLote = alterarRascunhoVendaSchema.parse({
+      versao: 1,
+      itens: [
+        { produtoId: PRODUTO, quantidade: '1', loteId: FORMA },
+        { produtoId: PRODUTO, quantidade: '1', loteId: '' },
+      ],
+    });
+    expect(comLote.itens.map((i) => i.loteId)).toEqual([FORMA, null]);
+    expect(
+      alterarRascunhoVendaSchema.safeParse({
+        versao: 1,
+        itens: [{ produtoId: PRODUTO, quantidade: '1', loteId: 'L-123' }],
+      }).success,
+    ).toBe(false);
+    expect(r.pagamentos[0]).toMatchObject({ valor: '10', parcelas: 1, vencimentos: null });
+    expect(r.descontoTotal).toEqual({ percentual: '5' });
+    for (const ruim of [{ valor: '1', percentual: '1' }, { valor: '-1' }, { valor: '1e3' }])
+      expect(alterarRascunhoVendaSchema.safeParse({ versao: 1, descontoTotal: ruim }).success).toBe(false);
+    expect(alterarRascunhoVendaSchema.safeParse({ versao: 1, tipoPreco: 'parcelado' }).success).toBe(false);
+  });
+
+  it('CPF/CNPJ da nota só válido (com ou sem máscara); frete e volumes da aba Complementos', () => {
+    expect(criarRascunhoVendaSchema.parse({ lojaId: LOJA, cpfCnpjNota: '529.982.247-25' }).cpfCnpjNota).toBe(
+      '52998224725',
+    );
+    expect(criarRascunhoVendaSchema.parse({ lojaId: LOJA, cpfCnpjNota: '' }).cpfCnpjNota).toBeNull();
+    expect(criarRascunhoVendaSchema.safeParse({ lojaId: LOJA, cpfCnpjNota: '111.111.111-11' }).success).toBe(
+      false,
+    );
+    const c = alterarComplementosVendaSchema.parse({
+      versao: 3,
+      freteModalidade: '9',
+      freteTipo: 'retirada',
+      volumes: [{ quantidade: '2', pesoBruto: '10,5' }],
+    });
+    expect(c.volumes).toEqual([
+      { quantidade: 2, especie: null, marca: null, numeracao: null, pesoLiquido: null, pesoBruto: '10.5' },
+    ]);
+    expect(alterarComplementosVendaSchema.safeParse({ versao: 3, freteModalidade: '5' }).success).toBe(false);
   });
 });
