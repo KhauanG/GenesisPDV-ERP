@@ -2590,6 +2590,17 @@ mesmos números, porque ainda não há baixa interna. O PR não tem migração, 
   resultados de antes; nenhum vetor exige `valor_bruto = preço × quantidade` com `origem_preco = 'balanca'`.
 - **Pronto:** o ERP e a API calculam igual ao caixa, do preço à ficha técnica.
 - **Depende de:** F3-B17, F3-B18, F3-B35, F3-B36 (a regra geral do líquido mínimo em C# nasce com as promoções).
+- **[Feito (F3-B54)]** README da API › decisão 281 e do PDV › decisão 139; ERP 15.4.3; sem migração (Drizzle e local), sem
+  evento, rota, pacote ou chave novos, sem a `<Version>` subir. O `venda-calculo.ts` com `resolverPrecoDec` (a embalagem
+  sem arredondar e o manual, com o `preco_tabela` do `PrecoTabelaParaPrecoManual`), `valorDaLinha`, `precoSemQuantidade`,
+  `ratearCombo`/`expandirCombo`, `componentesDaFicha`/`componentesDaFichaComplemento`, `ratearVenda` e `calcularVenda`
+  (o desconto do cliente primeiro e fora do limite, o frete rateado como acréscimo pela mesma base); o `resolverPreco`
+  e o `faixaAplicavel` do Simular por cima dele. Os vetores: 18 casos novos no `regra-preco.vetores.json` (embalagem e
+  manual, 16 com a linha inteira conferida pela `Venda`) e os arquivos `rateio`, `combo`, `ficha` e `totais`
+  (`VendaCalculoVetoresTests` no PDV). Duas escolhas registradas na decisão 281: o shared **recusa** o que o caixa
+  ajusta em silêncio ao recalcular (o desconto acima do máximo), porque recebe a venda inteira de uma vez; e o desconto
+  do item numa linha de combo é recusado (o caixa o reparte pelo combo, `AplicarDescontoCombo`, que fica fora; no ERP o
+  desconto do combo vai no total). Sem D nova.
 
 #### F3-B55 – Templates de documentos (ERP 9.6)
 - **Tamanho:** M · **Rigor:** completo (XSS)

@@ -45,3 +45,4 @@ export * from './validadores.js';
 export * from './zod-pt.js';
 export * from './usuarios.js';
 export * from './vendas.js';
+export * from './venda-calculo.js';

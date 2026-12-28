@@ -1,0 +1,1084 @@
+{
+  "descricao": "Totais da venda (PDV 12.2–12.4; MD 3.11.2, 3.11.3; F3-B54): o calcularVenda do shared (venda-calculo.spec.ts) e a Venda do caixa (VendaCalculoVetoresTests: os itens, o desconto no item e no total do operador, o acréscimo e o cancelamento pelas operações do caixa, nessa ordem: cancelamentos, descontos dos itens, desconto no total, acréscimo). so_erp = o que o caixa não tem (o frete, o desconto padrão do cliente pela pessoa, a etiqueta por valor montada à mão): o PDV confere o rateio pelo Rateio.Distribuir com as mesmas bases e a fórmula do total. preco = o preço unitário e o de tabela (preco_tabela à parte no manual); valor_bruto = arred2(quantidade × preço), salvo quando informado. limite_* = o desconto que conta no limite do operador (itens, a redução do manual e o do operador no total, sem o do cliente) e a base (Σ valor de tabela). qtd_itens = os itens vivos; desconto_total_pct = o % quando o desconto no total inteiro veio de um só % (nulo com o do cliente e o do operador juntos); desconto_item_pct e reducao_preco_manual por item; limite_arredondamentos = a folga de meio centavo do limite (o % informado e a redução do manual sem desconto do item, como o caixa ao conceder). limite_operador_pct + cabe_no_limite = a venda cabe no limite do operador sem liberação (no caixa, todas as operações Aplicado com esse limite). erro = a regra recusou; mensagem = um trecho da recusa que o caixa também dá (no caixa, a operação de desconto que recusa, depois das inclusões).",
+  "casos": [
+    {
+      "nome": "dois itens sem desconto",
+      "itens": [
+        {
+          "preco": "3.49",
+          "quantidade": "2"
+        },
+        {
+          "preco": "12.90",
+          "quantidade": "1"
+        }
+      ],
+      "esperado": {
+        "itens": [
+          {
+            "valor_bruto": "6.98",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "0.00",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "6.98",
+            "reducao_preco_manual": "0.00"
+          },
+          {
+            "valor_bruto": "12.90",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "0.00",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "12.90",
+            "reducao_preco_manual": "0.00"
+          }
+        ],
+        "qtd_itens": 2,
+        "subtotal_bruto": "19.88",
+        "desconto_itens": "0.00",
+        "desconto_total": "0.00",
+        "desconto_total_pct": null,
+        "desconto_total_origem": null,
+        "acrescimo_total": "0.00",
+        "valor_frete": "0.00",
+        "total": "19.88",
+        "limite_desconto": "0.00",
+        "limite_base": "19.88",
+        "limite_arredondamentos": 0
+      }
+    },
+    {
+      "nome": "desconto no item em R$ e em %",
+      "itens": [
+        {
+          "preco": "10.00",
+          "quantidade": "1",
+          "desconto_item": {
+            "valor": "1.50"
+          }
+        },
+        {
+          "preco": "7.99",
+          "quantidade": "3",
+          "desconto_item": {
+            "percentual": "10"
+          }
+        }
+      ],
+      "esperado": {
+        "itens": [
+          {
+            "valor_bruto": "10.00",
+            "desconto_item": "1.50",
+            "desconto_item_pct": null,
+            "desconto_rateado": "0.00",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "8.50",
+            "reducao_preco_manual": "0.00"
+          },
+          {
+            "valor_bruto": "23.97",
+            "desconto_item": "2.40",
+            "desconto_item_pct": "10",
+            "desconto_rateado": "0.00",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "21.57",
+            "reducao_preco_manual": "0.00"
+          }
+        ],
+        "qtd_itens": 2,
+        "subtotal_bruto": "33.97",
+        "desconto_itens": "3.90",
+        "desconto_total": "0.00",
+        "desconto_total_pct": null,
+        "desconto_total_origem": null,
+        "acrescimo_total": "0.00",
+        "valor_frete": "0.00",
+        "total": "30.07",
+        "limite_desconto": "3.90",
+        "limite_base": "33.97",
+        "limite_arredondamentos": 1
+      }
+    },
+    {
+      "nome": "desconto no total em R$ rateado pela base",
+      "itens": [
+        {
+          "preco": "34.90",
+          "quantidade": "1"
+        },
+        {
+          "preco": "12.49",
+          "quantidade": "1"
+        },
+        {
+          "preco": "7.99",
+          "quantidade": "1"
+        }
+      ],
+      "desconto_total": {
+        "valor": "5.54"
+      },
+      "esperado": {
+        "itens": [
+          {
+            "valor_bruto": "34.90",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "3.49",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "31.41",
+            "reducao_preco_manual": "0.00"
+          },
+          {
+            "valor_bruto": "12.49",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "1.25",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "11.24",
+            "reducao_preco_manual": "0.00"
+          },
+          {
+            "valor_bruto": "7.99",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "0.80",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "7.19",
+            "reducao_preco_manual": "0.00"
+          }
+        ],
+        "qtd_itens": 3,
+        "subtotal_bruto": "55.38",
+        "desconto_itens": "0.00",
+        "desconto_total": "5.54",
+        "desconto_total_pct": null,
+        "desconto_total_origem": "operador",
+        "acrescimo_total": "0.00",
+        "valor_frete": "0.00",
+        "total": "49.84",
+        "limite_desconto": "5.54",
+        "limite_base": "55.38",
+        "limite_arredondamentos": 0
+      }
+    },
+    {
+      "nome": "desconto no total em % sobre a base depois do desconto do item",
+      "itens": [
+        {
+          "preco": "34.90",
+          "quantidade": "1",
+          "desconto_item": {
+            "valor": "4.90"
+          }
+        },
+        {
+          "preco": "12.49",
+          "quantidade": "1"
+        }
+      ],
+      "desconto_total": {
+        "percentual": "10"
+      },
+      "esperado": {
+        "itens": [
+          {
+            "valor_bruto": "34.90",
+            "desconto_item": "4.90",
+            "desconto_item_pct": null,
+            "desconto_rateado": "3.00",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "27.00",
+            "reducao_preco_manual": "0.00"
+          },
+          {
+            "valor_bruto": "12.49",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "1.25",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "11.24",
+            "reducao_preco_manual": "0.00"
+          }
+        ],
+        "qtd_itens": 2,
+        "subtotal_bruto": "47.39",
+        "desconto_itens": "4.90",
+        "desconto_total": "4.25",
+        "desconto_total_pct": "10",
+        "desconto_total_origem": "operador",
+        "acrescimo_total": "0.00",
+        "valor_frete": "0.00",
+        "total": "38.24",
+        "limite_desconto": "9.15",
+        "limite_base": "47.39",
+        "limite_arredondamentos": 1
+      }
+    },
+    {
+      "nome": "acréscimo no total em %",
+      "itens": [
+        {
+          "preco": "3.49",
+          "quantidade": "6"
+        },
+        {
+          "preco": "5.99",
+          "quantidade": "1"
+        }
+      ],
+      "acrescimo_total": {
+        "percentual": "10"
+      },
+      "esperado": {
+        "itens": [
+          {
+            "valor_bruto": "20.94",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "0.00",
+            "acrescimo_rateado": "2.09",
+            "frete_rateado": "0.00",
+            "valor_liquido": "23.03",
+            "reducao_preco_manual": "0.00"
+          },
+          {
+            "valor_bruto": "5.99",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "0.00",
+            "acrescimo_rateado": "0.60",
+            "frete_rateado": "0.00",
+            "valor_liquido": "6.59",
+            "reducao_preco_manual": "0.00"
+          }
+        ],
+        "qtd_itens": 2,
+        "subtotal_bruto": "26.93",
+        "desconto_itens": "0.00",
+        "desconto_total": "0.00",
+        "desconto_total_pct": null,
+        "desconto_total_origem": null,
+        "acrescimo_total": "2.69",
+        "valor_frete": "0.00",
+        "total": "29.62",
+        "limite_desconto": "0.00",
+        "limite_base": "26.93",
+        "limite_arredondamentos": 0
+      }
+    },
+    {
+      "nome": "desconto e acréscimo juntos",
+      "itens": [
+        {
+          "preco": "100.00",
+          "quantidade": "1"
+        },
+        {
+          "preco": "0.99",
+          "quantidade": "1"
+        }
+      ],
+      "desconto_total": {
+        "valor": "10.00"
+      },
+      "acrescimo_total": {
+        "valor": "5.00"
+      },
+      "esperado": {
+        "itens": [
+          {
+            "valor_bruto": "100.00",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "9.90",
+            "acrescimo_rateado": "4.95",
+            "frete_rateado": "0.00",
+            "valor_liquido": "95.05",
+            "reducao_preco_manual": "0.00"
+          },
+          {
+            "valor_bruto": "0.99",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "0.10",
+            "acrescimo_rateado": "0.05",
+            "frete_rateado": "0.00",
+            "valor_liquido": "0.94",
+            "reducao_preco_manual": "0.00"
+          }
+        ],
+        "qtd_itens": 2,
+        "subtotal_bruto": "100.99",
+        "desconto_itens": "0.00",
+        "desconto_total": "10.00",
+        "desconto_total_pct": null,
+        "desconto_total_origem": "operador",
+        "acrescimo_total": "5.00",
+        "valor_frete": "0.00",
+        "total": "95.99",
+        "limite_desconto": "10.00",
+        "limite_base": "100.99",
+        "limite_arredondamentos": 0
+      }
+    },
+    {
+      "nome": "item cancelado fica fora das somas e do rateio",
+      "itens": [
+        {
+          "preco": "3.49",
+          "quantidade": "1"
+        },
+        {
+          "preco": "9.99",
+          "quantidade": "1",
+          "cancelado": true
+        },
+        {
+          "preco": "5.00",
+          "quantidade": "1"
+        }
+      ],
+      "desconto_total": {
+        "valor": "0.85"
+      },
+      "esperado": {
+        "itens": [
+          {
+            "valor_bruto": "3.49",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "0.35",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "3.14",
+            "reducao_preco_manual": "0.00"
+          },
+          {
+            "valor_bruto": "9.99",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "0.00",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "9.99",
+            "reducao_preco_manual": "0.00"
+          },
+          {
+            "valor_bruto": "5.00",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "0.50",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "4.50",
+            "reducao_preco_manual": "0.00"
+          }
+        ],
+        "qtd_itens": 2,
+        "subtotal_bruto": "8.49",
+        "desconto_itens": "0.00",
+        "desconto_total": "0.85",
+        "desconto_total_pct": null,
+        "desconto_total_origem": "operador",
+        "acrescimo_total": "0.00",
+        "valor_frete": "0.00",
+        "total": "7.64",
+        "limite_desconto": "0.85",
+        "limite_base": "8.49",
+        "limite_arredondamentos": 0
+      }
+    },
+    {
+      "nome": "desconto no total no máximo: todo item com R$ 0,01",
+      "itens": [
+        {
+          "preco": "3.49",
+          "quantidade": "1"
+        },
+        {
+          "preco": "1.00",
+          "quantidade": "1"
+        }
+      ],
+      "desconto_total": {
+        "valor": "4.47"
+      },
+      "esperado": {
+        "itens": [
+          {
+            "valor_bruto": "3.49",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "3.48",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "0.01",
+            "reducao_preco_manual": "0.00"
+          },
+          {
+            "valor_bruto": "1.00",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "0.99",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "0.01",
+            "reducao_preco_manual": "0.00"
+          }
+        ],
+        "qtd_itens": 2,
+        "subtotal_bruto": "4.49",
+        "desconto_itens": "0.00",
+        "desconto_total": "4.47",
+        "desconto_total_pct": null,
+        "desconto_total_origem": "operador",
+        "acrescimo_total": "0.00",
+        "valor_frete": "0.00",
+        "total": "0.02",
+        "limite_desconto": "4.47",
+        "limite_base": "4.49",
+        "limite_arredondamentos": 0
+      }
+    },
+    {
+      "nome": "desconto no total acima do máximo: recusado",
+      "itens": [
+        {
+          "preco": "3.49",
+          "quantidade": "1"
+        },
+        {
+          "preco": "1.00",
+          "quantidade": "1"
+        }
+      ],
+      "desconto_total": {
+        "valor": "4.48"
+      },
+      "erro": "DESCONTO_ACIMA_DO_MAXIMO",
+      "mensagem": "O desconto no total deve ser maior que zero e no máximo R$ 4,47."
+    },
+    {
+      "nome": "desconto do item igual ao valor: recusado",
+      "itens": [
+        {
+          "preco": "3.49",
+          "quantidade": "1",
+          "desconto_item": {
+            "valor": "3.49"
+          }
+        }
+      ],
+      "erro": "DESCONTO_ITEM_INVALIDO",
+      "mensagem": "deve ser maior que zero e menor que R$ 3,49."
+    },
+    {
+      "nome": "preço manual abaixo da tabela conta no limite",
+      "itens": [
+        {
+          "preco": "8.00",
+          "quantidade": "1",
+          "origem": "manual",
+          "preco_tabela": "10.00"
+        },
+        {
+          "preco": "5.00",
+          "quantidade": "2"
+        }
+      ],
+      "desconto_total": {
+        "valor": "1.00"
+      },
+      "esperado": {
+        "itens": [
+          {
+            "valor_bruto": "8.00",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "0.44",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "7.56",
+            "reducao_preco_manual": "2.00"
+          },
+          {
+            "valor_bruto": "10.00",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "0.56",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "9.44",
+            "reducao_preco_manual": "0.00"
+          }
+        ],
+        "qtd_itens": 2,
+        "subtotal_bruto": "18.00",
+        "desconto_itens": "0.00",
+        "desconto_total": "1.00",
+        "desconto_total_pct": null,
+        "desconto_total_origem": "operador",
+        "acrescimo_total": "0.00",
+        "valor_frete": "0.00",
+        "total": "17.00",
+        "limite_desconto": "3.00",
+        "limite_base": "20.00",
+        "limite_arredondamentos": 1
+      }
+    },
+    {
+      "nome": "frete rateado pela base (só na venda do ERP)",
+      "so_erp": true,
+      "itens": [
+        {
+          "preco": "34.90",
+          "quantidade": "1"
+        },
+        {
+          "preco": "12.49",
+          "quantidade": "2"
+        }
+      ],
+      "valor_frete": "15.00",
+      "esperado": {
+        "itens": [
+          {
+            "valor_bruto": "34.90",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "0.00",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "8.74",
+            "valor_liquido": "43.64",
+            "reducao_preco_manual": "0.00"
+          },
+          {
+            "valor_bruto": "24.98",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "0.00",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "6.26",
+            "valor_liquido": "31.24",
+            "reducao_preco_manual": "0.00"
+          }
+        ],
+        "qtd_itens": 2,
+        "subtotal_bruto": "59.88",
+        "desconto_itens": "0.00",
+        "desconto_total": "0.00",
+        "desconto_total_pct": null,
+        "desconto_total_origem": null,
+        "acrescimo_total": "0.00",
+        "valor_frete": "15.00",
+        "total": "74.88",
+        "limite_desconto": "0.00",
+        "limite_base": "59.88",
+        "limite_arredondamentos": 0
+      }
+    },
+    {
+      "nome": "desconto do cliente fora do limite do operador (só na venda do ERP)",
+      "so_erp": true,
+      "itens": [
+        {
+          "preco": "50.00",
+          "quantidade": "1"
+        },
+        {
+          "preco": "30.00",
+          "quantidade": "1"
+        }
+      ],
+      "desconto_cliente": {
+        "percentual": "5"
+      },
+      "esperado": {
+        "itens": [
+          {
+            "valor_bruto": "50.00",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "2.50",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "47.50",
+            "reducao_preco_manual": "0.00"
+          },
+          {
+            "valor_bruto": "30.00",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "1.50",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "28.50",
+            "reducao_preco_manual": "0.00"
+          }
+        ],
+        "qtd_itens": 2,
+        "subtotal_bruto": "80.00",
+        "desconto_itens": "0.00",
+        "desconto_total": "4.00",
+        "desconto_total_pct": "5",
+        "desconto_total_origem": "cliente",
+        "acrescimo_total": "0.00",
+        "valor_frete": "0.00",
+        "total": "76.00",
+        "limite_desconto": "0.00",
+        "limite_base": "80.00",
+        "limite_arredondamentos": 0
+      }
+    },
+    {
+      "nome": "desconto do cliente e do operador: o do operador cabe no que sobra (só na venda do ERP)",
+      "so_erp": true,
+      "itens": [
+        {
+          "preco": "50.00",
+          "quantidade": "1"
+        },
+        {
+          "preco": "30.00",
+          "quantidade": "1"
+        }
+      ],
+      "desconto_cliente": {
+        "percentual": "5"
+      },
+      "desconto_total": {
+        "valor": "2.00"
+      },
+      "esperado": {
+        "itens": [
+          {
+            "valor_bruto": "50.00",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "3.75",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "46.25",
+            "reducao_preco_manual": "0.00"
+          },
+          {
+            "valor_bruto": "30.00",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "2.25",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "27.75",
+            "reducao_preco_manual": "0.00"
+          }
+        ],
+        "qtd_itens": 2,
+        "subtotal_bruto": "80.00",
+        "desconto_itens": "0.00",
+        "desconto_total": "6.00",
+        "desconto_total_pct": null,
+        "desconto_total_origem": "operador",
+        "acrescimo_total": "0.00",
+        "valor_frete": "0.00",
+        "total": "74.00",
+        "limite_desconto": "2.00",
+        "limite_base": "80.00",
+        "limite_arredondamentos": 0
+      }
+    },
+    {
+      "nome": "desconto do cliente acima do máximo: recusado (só na venda do ERP)",
+      "so_erp": true,
+      "itens": [
+        {
+          "preco": "1.00",
+          "quantidade": "1"
+        },
+        {
+          "preco": "1.00",
+          "quantidade": "1"
+        }
+      ],
+      "desconto_cliente": {
+        "valor": "1.99"
+      },
+      "erro": "DESCONTO_ACIMA_DO_MAXIMO",
+      "mensagem": "deixaria item com valor zero. Máximo: R$ 1,98."
+    },
+    {
+      "nome": "etiqueta de balança por valor: o valor da etiqueta não é quantidade × preço",
+      "so_erp": true,
+      "itens": [
+        {
+          "preco": "39.90",
+          "quantidade": "0.452",
+          "origem": "balanca",
+          "valor_bruto": "18.00"
+        },
+        {
+          "preco": "3.49",
+          "quantidade": "1"
+        }
+      ],
+      "desconto_total": {
+        "valor": "1.00"
+      },
+      "esperado": {
+        "itens": [
+          {
+            "valor_bruto": "18.00",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "0.84",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "17.16",
+            "reducao_preco_manual": "0.00"
+          },
+          {
+            "valor_bruto": "3.49",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "0.16",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "3.33",
+            "reducao_preco_manual": "0.00"
+          }
+        ],
+        "qtd_itens": 2,
+        "subtotal_bruto": "21.49",
+        "desconto_itens": "0.00",
+        "desconto_total": "1.00",
+        "desconto_total_pct": null,
+        "desconto_total_origem": "operador",
+        "acrescimo_total": "0.00",
+        "valor_frete": "0.00",
+        "total": "20.49",
+        "limite_desconto": "1.00",
+        "limite_base": "21.52",
+        "limite_arredondamentos": 0
+      }
+    },
+    {
+      "nome": "limite: desconto do item em R$ não tem a folga do arredondamento",
+      "itens": [
+        {
+          "preco": "10.05",
+          "quantidade": "1",
+          "desconto_item": {
+            "valor": "1.01"
+          }
+        }
+      ],
+      "limite_operador_pct": "10",
+      "esperado": {
+        "itens": [
+          {
+            "valor_bruto": "10.05",
+            "desconto_item": "1.01",
+            "desconto_item_pct": null,
+            "desconto_rateado": "0.00",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "9.04",
+            "reducao_preco_manual": "0.00"
+          }
+        ],
+        "qtd_itens": 1,
+        "subtotal_bruto": "10.05",
+        "desconto_itens": "1.01",
+        "desconto_total": "0.00",
+        "desconto_total_pct": null,
+        "desconto_total_origem": null,
+        "acrescimo_total": "0.00",
+        "valor_frete": "0.00",
+        "total": "9.04",
+        "limite_desconto": "1.01",
+        "limite_base": "10.05",
+        "limite_arredondamentos": 0,
+        "cabe_no_limite": false
+      }
+    },
+    {
+      "nome": "limite: desconto do item em % tem meio centavo de folga",
+      "itens": [
+        {
+          "preco": "10.05",
+          "quantidade": "1",
+          "desconto_item": {
+            "percentual": "10"
+          }
+        }
+      ],
+      "limite_operador_pct": "10",
+      "esperado": {
+        "itens": [
+          {
+            "valor_bruto": "10.05",
+            "desconto_item": "1.01",
+            "desconto_item_pct": "10",
+            "desconto_rateado": "0.00",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "9.04",
+            "reducao_preco_manual": "0.00"
+          }
+        ],
+        "qtd_itens": 1,
+        "subtotal_bruto": "10.05",
+        "desconto_itens": "1.01",
+        "desconto_total": "0.00",
+        "desconto_total_pct": null,
+        "desconto_total_origem": null,
+        "acrescimo_total": "0.00",
+        "valor_frete": "0.00",
+        "total": "9.04",
+        "limite_desconto": "1.01",
+        "limite_base": "10.05",
+        "limite_arredondamentos": 1,
+        "cabe_no_limite": true
+      }
+    },
+    {
+      "nome": "limite: desconto no total em R$ não tem a folga do arredondamento",
+      "itens": [
+        {
+          "preco": "10.05",
+          "quantidade": "1"
+        }
+      ],
+      "desconto_total": {
+        "valor": "1.01"
+      },
+      "limite_operador_pct": "10",
+      "esperado": {
+        "itens": [
+          {
+            "valor_bruto": "10.05",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "1.01",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "9.04",
+            "reducao_preco_manual": "0.00"
+          }
+        ],
+        "qtd_itens": 1,
+        "subtotal_bruto": "10.05",
+        "desconto_itens": "0.00",
+        "desconto_total": "1.01",
+        "desconto_total_pct": null,
+        "desconto_total_origem": "operador",
+        "acrescimo_total": "0.00",
+        "valor_frete": "0.00",
+        "total": "9.04",
+        "limite_desconto": "1.01",
+        "limite_base": "10.05",
+        "limite_arredondamentos": 0,
+        "cabe_no_limite": false
+      }
+    },
+    {
+      "nome": "limite: desconto no total em % tem meio centavo de folga",
+      "itens": [
+        {
+          "preco": "10.05",
+          "quantidade": "1"
+        }
+      ],
+      "desconto_total": {
+        "percentual": "10"
+      },
+      "limite_operador_pct": "10",
+      "esperado": {
+        "itens": [
+          {
+            "valor_bruto": "10.05",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "1.01",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "9.04",
+            "reducao_preco_manual": "0.00"
+          }
+        ],
+        "qtd_itens": 1,
+        "subtotal_bruto": "10.05",
+        "desconto_itens": "0.00",
+        "desconto_total": "1.01",
+        "desconto_total_pct": "10",
+        "desconto_total_origem": "operador",
+        "acrescimo_total": "0.00",
+        "valor_frete": "0.00",
+        "total": "9.04",
+        "limite_desconto": "1.01",
+        "limite_base": "10.05",
+        "limite_arredondamentos": 1,
+        "cabe_no_limite": true
+      }
+    },
+    {
+      "nome": "limite: a redução do preço manual tem a folga dos dois arredondamentos",
+      "itens": [
+        {
+          "preco": "9.04",
+          "quantidade": "1",
+          "origem": "manual",
+          "preco_tabela": "10.05"
+        }
+      ],
+      "limite_operador_pct": "10",
+      "esperado": {
+        "itens": [
+          {
+            "valor_bruto": "9.04",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "0.00",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "9.04",
+            "reducao_preco_manual": "1.01"
+          }
+        ],
+        "qtd_itens": 1,
+        "subtotal_bruto": "9.04",
+        "desconto_itens": "0.00",
+        "desconto_total": "0.00",
+        "desconto_total_pct": null,
+        "desconto_total_origem": null,
+        "acrescimo_total": "0.00",
+        "valor_frete": "0.00",
+        "total": "9.04",
+        "limite_desconto": "1.01",
+        "limite_base": "10.05",
+        "limite_arredondamentos": 1,
+        "cabe_no_limite": true
+      }
+    },
+    {
+      "nome": "limite: a redução do preço manual acima da folga pede liberação",
+      "itens": [
+        {
+          "preco": "9.03",
+          "quantidade": "1",
+          "origem": "manual",
+          "preco_tabela": "10.05"
+        }
+      ],
+      "limite_operador_pct": "10",
+      "esperado": {
+        "itens": [
+          {
+            "valor_bruto": "9.03",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "0.00",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "9.03",
+            "reducao_preco_manual": "1.02"
+          }
+        ],
+        "qtd_itens": 1,
+        "subtotal_bruto": "9.03",
+        "desconto_itens": "0.00",
+        "desconto_total": "0.00",
+        "desconto_total_pct": null,
+        "desconto_total_origem": null,
+        "acrescimo_total": "0.00",
+        "valor_frete": "0.00",
+        "total": "9.03",
+        "limite_desconto": "1.02",
+        "limite_base": "10.05",
+        "limite_arredondamentos": 1,
+        "cabe_no_limite": false
+      }
+    },
+    {
+      "nome": "desconto no total negativo: recusado",
+      "itens": [
+        {
+          "preco": "3.49",
+          "quantidade": "1"
+        }
+      ],
+      "desconto_total": {
+        "valor": "-1.00"
+      },
+      "erro": "DESCONTO_INVALIDO",
+      "mensagem": "O desconto no total deve ser maior que zero e no máximo R$ 3,48."
+    },
+    {
+      "nome": "desconto do cliente e do operador em %: o desconto_total_pct fica nulo (só na venda do ERP)",
+      "so_erp": true,
+      "itens": [
+        {
+          "preco": "50.00",
+          "quantidade": "1"
+        },
+        {
+          "preco": "30.00",
+          "quantidade": "1"
+        }
+      ],
+      "desconto_cliente": {
+        "percentual": "5"
+      },
+      "desconto_total": {
+        "percentual": "2"
+      },
+      "esperado": {
+        "itens": [
+          {
+            "valor_bruto": "50.00",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "3.50",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "46.50",
+            "reducao_preco_manual": "0.00"
+          },
+          {
+            "valor_bruto": "30.00",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "2.10",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "27.90",
+            "reducao_preco_manual": "0.00"
+          }
+        ],
+        "qtd_itens": 2,
+        "subtotal_bruto": "80.00",
+        "desconto_itens": "0.00",
+        "desconto_total": "5.60",
+        "desconto_total_pct": null,
+        "desconto_total_origem": "operador",
+        "acrescimo_total": "0.00",
+        "valor_frete": "0.00",
+        "total": "74.40",
+        "limite_desconto": "1.60",
+        "limite_base": "80.00",
+        "limite_arredondamentos": 1
+      }
+    }
+  ]
+}

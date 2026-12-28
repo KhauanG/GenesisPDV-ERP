@@ -6,6 +6,7 @@
  */
 
 import { dec, decNumero, decTexto, type Dec, type Valor } from './decimal.js';
+import { faixaAplicavelDec, resolverPrecoDec, type OrigemPrecoRegra } from './venda-calculo.js';
 
 // ---------------------------------------------------------------- GTIN (ERP 1.6, 8.2.1, 8.2.3)
 
@@ -244,22 +245,8 @@ export function combosMontaveis(posicoes: readonly PosicaoSaldo[]): {
 
 // ---------------------------------------------------------------- Preço por quantidade (PDV 11.3, 11.3.1)
 
-export type OrigemPreco =
-  'embalagem' | 'promocional' | 'grupo_mix' | 'quantidade' | 'atacado' | 'loja' | 'varejo' | 'parcelado';
-
-/**
- * Desempate do PDV 11.3 (passo 10): embalagem > promocional > grupo_mix > quantidade > atacado > loja > varejo. O
- * `parcelado` (passo 9) não disputa: quando vale, substitui todos.
- */
-const ORDEM_DESEMPATE: readonly OrigemPreco[] = [
-  'embalagem',
-  'promocional',
-  'grupo_mix',
-  'quantidade',
-  'atacado',
-  'loja',
-  'varejo',
-];
+/** As origens da regra 11.3 (o desempate é o `ORDEM_DESEMPATE_PRECO` de `venda-calculo.ts`). */
+export type OrigemPreco = OrigemPrecoRegra;
 
 export interface FaixaPrecoCalculo {
   lojaId: string | null;
@@ -307,28 +294,16 @@ export function faixaAplicavel(
   quantidade: number,
   lojaId: string | null,
 ): FaixaPrecoCalculo | null {
-  if (!faixas?.length || !(quantidade > 0)) return null;
-  // Limites inclusivos (PDV 11.3: `qtd_inicial ≤ Q ≤ qtd_final`, `FaixaPreco.Contem`); entre faixas que se tocam
-  // (6–12 e 12+) vence a de maior início.
-  const contem = (f: FaixaPrecoCalculo) =>
-    quantidade >= f.quantidadeInicial && (f.quantidadeFinal === null || quantidade <= f.quantidadeFinal);
-  const maior = (l: FaixaPrecoCalculo[]) =>
-    l.reduce<FaixaPrecoCalculo | null>(
-      (m, f) => (!m || f.quantidadeInicial > m.quantidadeInicial ? f : m),
-      null,
-    );
-  return (
-    (lojaId ? maior(faixas.filter((f) => f.lojaId === lojaId && contem(f))) : null) ??
-    maior(faixas.filter((f) => f.lojaId === null && contem(f)))
-  );
+  return faixaAplicavelDec(faixas, quantidade, lojaId);
 }
 
 /**
  * Preço unitário da linha pela regra do PDV 11.3 (passos 3–7 e 9, sem preço manual, orçamento nem embalagem): o menor
  * candidato vale. `qtdTotal` é a soma do produto na venda; `qtdGrupo`, a soma de todos os membros do grupo (mix). Com
  * `tipoPreco: 'atacado'` (o `F8` do caixa, PDV 11.2; F3-B17), o atacado entra sem a quantidade mínima; com `parcelado`
- * (F3-B18), o `precoParcelado > 0` substitui todos os candidatos. O espelho do `MotorPreco` do PDV, conferido pelos dois
- * lados em `testes/precos/regra-preco.vetores.json` (`precos.spec.ts`).
+ * (F3-B18), o `precoParcelado > 0` substitui todos os candidatos. A conta é a do `resolverPrecoDec` (`venda-calculo.ts`,
+ * F3-B54), em decimal, que a venda do ERP usa com a embalagem e o manual: uma regra só, o espelho do `MotorPreco` do
+ * PDV, conferido pelos dois lados em `testes/precos/regra-preco.vetores.json`.
  */
 export function resolverPreco(
   p: ProdutoPrecoCalculo,
@@ -336,37 +311,16 @@ export function resolverPreco(
   qtdGrupo: number | null,
   parametros: ParametrosPrecoCalculo,
 ): { preco: number; origem: OrigemPreco; candidatos: CandidatoPreco[] } {
-  const grupo = p.grupo ?? null;
-  const somaDoGrupo = grupo !== null && qtdGrupo !== null;
-  const q = somaDoGrupo && grupo.modo === 'produto' ? qtdGrupo : qtdTotal;
-  const candidatos: CandidatoPreco[] = [
-    p.precoLoja != null ? { origem: 'loja', preco: p.precoLoja } : { origem: 'varejo', preco: p.precoVenda },
-  ];
-  if (p.promocaoVigente && (p.precoPromocional ?? 0) > 0) {
-    candidatos.push({ origem: 'promocional', preco: p.precoPromocional! });
-  }
-  if (parametros.usaPrecoVolume) {
-    const f = faixaAplicavel(p.faixas, q, parametros.lojaId);
-    if (f) candidatos.push({ origem: 'quantidade', preco: f.preco, limiar: f.quantidadeInicial });
-  }
-  if (parametros.usaPrecoVolume && somaDoGrupo && grupo.modo === 'grupo') {
-    const f = faixaAplicavel(grupo.faixas, qtdGrupo, parametros.lojaId);
-    if (f) candidatos.push({ origem: 'grupo_mix', preco: f.preco, limiar: f.quantidadeInicial });
-  }
-  if ((p.precoAtacado ?? 0) > 0) {
-    if (parametros.tipoPreco === 'atacado') candidatos.push({ origem: 'atacado', preco: p.precoAtacado! });
-    else if (p.qtdMinimaAtacado != null && q >= p.qtdMinimaAtacado) {
-      candidatos.push({ origem: 'atacado', preco: p.precoAtacado!, limiar: p.qtdMinimaAtacado });
-    }
-  }
-  if (parametros.parcelado && (p.precoParcelado ?? 0) > 0) {
-    candidatos.push({ origem: 'parcelado', preco: p.precoParcelado! });
-    return { preco: p.precoParcelado!, origem: 'parcelado', candidatos };
-  }
-  const vencedor = [...candidatos].sort(
-    (a, b) => a.preco - b.preco || ORDEM_DESEMPATE.indexOf(a.origem) - ORDEM_DESEMPATE.indexOf(b.origem),
-  )[0]!;
-  return { preco: vencedor.preco, origem: vencedor.origem, candidatos };
+  const r = resolverPrecoDec(p, qtdTotal, qtdGrupo, parametros);
+  return {
+    preco: r.preco.toNumber(),
+    origem: r.origemRegra,
+    candidatos: r.candidatos.map((c) => ({
+      origem: c.origem,
+      preco: c.preco.toNumber(),
+      ...(c.limiar ? { limiar: c.limiar.toNumber() } : {}),
+    })),
+  };
 }
 
 export interface LinhaSimulacaoGrupo {

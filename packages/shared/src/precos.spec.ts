@@ -28,13 +28,20 @@ interface CasoVetor {
   /** O pagamento parcelado (F3-B18): ausente = não. */
   parcelado?: boolean;
   promocao_vigente: boolean;
+  embalagem?: unknown;
+  preco_manual?: unknown;
   esperado: { preco: string; origem: OrigemPreco };
 }
 
-/** O mesmo arquivo do `PrecosVetoresTests` do PDV (GenesisPDV.Core.Tests; F3-B17, F3-B18). */
-const V = JSON.parse(
+/**
+ * O mesmo arquivo do `PrecosVetoresTests` do PDV (GenesisPDV.Core.Tests; F3-B17, F3-B18). Os casos da embalagem e do
+ * preço manual (F3-B54) são da linha da venda, que o `resolverPreco` do Simular não tem: quem os confere é o
+ * `venda-calculo.spec.ts`, pelo `resolverPrecoDec`.
+ */
+const TODOS = JSON.parse(
   readFileSync(new URL('../testes/precos/regra-preco.vetores.json', import.meta.url), 'utf8'),
 ) as { casos: CasoVetor[] };
+const V = { casos: TODOS.casos.filter((c) => !c.embalagem && !c.preco_manual) };
 
 const LOJA = '01a18752-0000-7000-8000-000000000001';
 const OUTRA = '01a18752-0000-7000-8000-000000000002';
@@ -49,7 +56,7 @@ const faixas = (l: FaixaVetor[] | undefined): FaixaPrecoCalculo[] =>
 
 describe('regra-preco.vetores.json: resolverPreco = MotorPreco do caixa (PDV 11.2, 11.3)', () => {
   it('os casos têm nomes únicos e cobrem o F8 e o parcelado', () => {
-    expect(new Set(V.casos.map((c) => c.nome)).size).toBe(V.casos.length);
+    expect(new Set(TODOS.casos.map((c) => c.nome)).size).toBe(TODOS.casos.length);
     expect(V.casos.filter((c) => c.tipo_preco === 'atacado').length).toBeGreaterThan(5);
     expect(V.casos.filter((c) => c.parcelado).length).toBeGreaterThan(3);
   });

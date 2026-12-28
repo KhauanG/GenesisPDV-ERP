@@ -10415,6 +10415,79 @@ pela recomendação, aval do dono de 24/12/2026).
      com o vale) e `vales-erp.test.ts` (o vale do ERP contra o anúncio real, e o portão sem a v3, desligando-a só nesse
      teste).
 
+281. **O cálculo da venda no shared, em decimal e com paridade com o caixa** (Fase 3, F3-B54; PDV 10.2, 10.4, 10.5,
+     10.9.1, 10.9.2, 11.3, 11.3.1, 12.2–12.4; MD 3.11; F3-Q40 = D110; README do PDV › decisão 139). O
+     `packages/shared/src/venda-calculo.ts` é a conta que a venda do ERP vai fazer na tela e que a API vai refazer pelo
+     cadastro ao gravar (F3-B56, F3-B57): uma regra só, em `Dec` (ADR-05), com a saída em texto nas casas da coluna (2
+     dinheiro, 3 quantidade, 4 preço). Sem migração, sem evento novo, sem rota nova e sem mudança no que o caixa grava:
+     nada lê o módulo ainda além do `resolverPreco` do Simular do mix, que passa a usá-lo por baixo com os mesmos números.
+     - **Preço:** `resolverPrecoDec` é o `MotorPreco` do caixa (menor candidato; desempate embalagem > promocional >
+       grupo_mix > quantidade > atacado > loja > varejo; o F8 Atacado sem o mínimo; o parcelado do passo 9 no lugar de
+       todos) com a **embalagem** lida (candidato `preço ÷ fator` sem arredondar, que o desempate compara exato: o fardo
+       de 37,90 com 12 perde para o atacado de 3,1583) e o preço **manual**, com as bordas do caixa
+       (`RegrasPrecoManual.ValidarPreco`: maior que zero, até 2 casas e até `PRECO_MANUAL_MAXIMO` = R$ 999.999,99, as
+       mesmas mensagens, código `PRECO_INVALIDO`): o digitado do Solicita preço vira também o `preco_tabela`; o do Alterar
+       preço guarda o `preco_tabela` da regra, salvo no atacado, na faixa, no mix e na embalagem, em que fica o maior
+       entre ele e o varejo (`PrecoTabelaParaPrecoManual` do caixa, para o desconto real não sumir do limite). Sem
+       promoção automática (D110). `valorDaLinha` dá a linha: na embalagem com preço, o valor do fardo é o autoritativo
+       (`arred2(preço × quantidade ÷ fator)` e o unitário em 4 casas, como o `Venda.AplicarPreco`); nas outras,
+       `arred2(quantidade × preço)`; o `valor_bruto` abaixo de R$ 0,01 ou acima do máximo do contrato é recusado. O
+       adicional dos complementos por unidade entra no unitário e na tabela, **salvo no Alterar preço** (`manual =
+       'alterado'`): ali o número digitado já é o unitário inteiro (`Venda.AlterarPrecoItem` grava `preço` sem somar o
+       adicional) e o adicional entra só no `preco_tabela`; no digitado da inclusão entra por cima dele
+       (`IncluirComPrecoDigitado`). A quantidade da linha é a do caixa (`QUANTIDADE_MAXIMA_LINHA_CAIXA`, 9.999,999),
+       não o teto do contrato (`QUANTIDADE_MAXIMA_LINHA_PDV`).
+     - **Combo:** `expandirCombo` (o `Venda.AdicionarCombo`): o kit pelo preço sem quantidade (`precoSemQuantidade`:
+       varejo ou loja, ou o promocional vigente que não passa do varejo), o valor `arred2(combos × (kit + Σ acréscimos))`
+       rateado pelo `ratearCombo` (o `RateioCombo` linha a linha: peso = varejo × quantidade, pela quantidade quando
+       todos os pesos são zero, a diferença dos centavos na maior, cada linha com R$ 0,01 tirado da maior parte e a
+       recusa com menos de R$ 0,01 por componente) e uma linha por posição com as colunas `kit_*` (origem
+       `kit_rateio`).
+     - **Ficha técnica:** `componentesDaFicha` (o `Venda.ComponentesEstoque(item)`: só o Produzido, fora do combo,
+       `arred3(quantidade × insumo × (1 + perda ÷ 100))`, sem os que arredondam a zero) e `componentesDaFichaComplemento`
+       (o do complemento com baixa e vinculado produzido: item × complemento × quantidade da baixa × ficha).
+     - **Totais:** `ratearVenda` é o `Rateio.Distribuir` (proporcional à base, a âncora na maior base, os centavos que
+       passam devolvidos do fim da ordem e, no desconto, o excedente da âncora distribuído centavo a centavo, com cada
+       item em pelo menos R$ 0,01; o desconto acima do máximo é recusado). `calcularVenda` faz o `Venda.Recalcular`: o
+       desconto do item (R$ ou % do `valor_bruto`, maior que zero e menor que `valor_bruto − desconto_promocao`), o
+       desconto no total sobre a base dos itens, o **do cliente primeiro** (origem `cliente`, fora do limite do operador,
+       como o crédito dos cascos no caixa) e o do operador no que sobra até o máximo, o acréscimo (maior que zero e menor
+       que a base, como o F6 › 3) e o **frete rateado como acréscimo pela mesma base** em `frete_rateado` (o caixa não tem
+       frete: o PDV o confere pelo `Rateio`). O valor informado passa pelas bordas da leitura do caixa (`Desconto.Ler`:
+       o % menor que 100 com até 4 casas, o R$ com até 2). A medida do limite (12.3) é a do caixa: Σ desconto do item + a
+       redução do preço manual + o desconto do operador no total, sobre Σ valor de tabela, com meio centavo de folga por
+       valor que veio de um arredondamento, contado **como o caixa ao conceder** (`AplicarDescontoItem`,
+       `AlterarPrecoItem`, `AplicarDescontoTotal`), não como na reconferência (`MedidaItem`/`MedidaVenda`, que dá folga a
+       todo desconto): o desconto informado em % tem folga, o em R$ não; a redução do preço manual sem desconto do item
+       tem a dos dois arred2 (com desconto do item vale a dele, que no caixa vem depois do Ctrl+F6). Na venda, a soma das
+       folgas dos itens e a do desconto do operador em %: o caixa, ao conceder um desconto, dá folga também aos descontos
+       em R$ que já estavam nos outros itens; como a venda do ERP chega inteira e o tipo de cada desconto é conhecido, o
+       shared não dá (no máximo meio centavo mais estrito por desconto em R$). `vendaCabeNoLimite` confere o item e a
+       venda; quem passa o limite do usuário é quem chama.
+     - **Recusar em vez de ajustar.** O caixa, ao recalcular a venda, reduz ou tira em silêncio o desconto que passou do
+       limite ou do máximo (com aviso na tela); o cálculo do shared recebe a venda inteira de uma vez e recusa
+       (`ErroCalculoVenda`), para a API devolver 422 e a tela mostrar o motivo. A mensagem é a do caixa onde ele tem a
+       mesma regra (o preço manual, o desconto no total, a escolha do combo com o rótulo da posição, a leitura do valor),
+       com o número do item quando a regra é de um item; o frete e o desconto do cliente, que o caixa não tem, têm
+       mensagem própria. O código separa o valor inválido (`DESCONTO_INVALIDO`, `FRETE_INVALIDO`) do acima do máximo
+       (`DESCONTO_ACIMA_DO_MAXIMO`), para a tela marcar o campo certo. O
+       desconto do item numa linha de combo também é recusado: o caixa o reparte pelo combo inteiro
+       (`AplicarDescontoCombo`), que este bloco não espelha; na venda do ERP o desconto do combo é dado no total.
+     - **A linha de balança não é refeita.** O `valor_bruto` entra pronto (a etiqueta por valor não é quantidade ×
+       preço); nenhum vetor exige `valor_bruto = preço × quantidade` com `origem_preco = 'balanca'`.
+     - **Vetores** (`packages/shared/testes/precos/`): o `regra-preco.vetores.json` ganha a embalagem e o manual (com o
+       `preco_tabela` e, nos casos sem grupo, no varejo e sem o parcelado, a linha inteira, também com o adicional de um
+       complemento; e as recusas do preço manual com a mensagem do caixa); os arquivos novos `rateio`, `combo`, `ficha`
+       e `totais` são lidos pelo `venda-calculo.spec.ts` e pelo `VendaCalculoVetoresTests` do PDV (os totais por uma
+       `Venda` de verdade, com o `desconto_total_pct`, o `qtd_itens`, o % e a redução de cada item, a folga do limite e,
+       nos casos de limite, o `cabe_no_limite` conferido pelo `AvaliarLimite` de cada operação; o frete, o cliente e a
+       etiqueta de balança pelo `Rateio`; nas recusas, a operação que recusa e o trecho da mensagem).
+     Testes: `venda-calculo.spec.ts` (os vetores, as propriedades Σ partes = valor e líquido mínimo de R$ 0,01 em milhares
+     de casos gerados, o Simular do mix com os mesmos resultados), `precos.spec.ts` (sem mudança de resultado) e, na API,
+     `sync/handlers/vendas.spec.ts` (a venda calculada pelo shared, com embalagem, manual, combo, cancelado, descontos,
+     acréscimo e frete, passa no `conferirSomasVenda`, inclusive a soma do combo). Fora: o desconto do item no combo, o
+     gelado e o casco (só do caixa), e quem usa o cálculo (o rascunho, a finalização e as telas: F3-B56, F3-B57).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

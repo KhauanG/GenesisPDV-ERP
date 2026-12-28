@@ -1,0 +1,199 @@
+{
+  "descricao": "Ficha técnica (PDV 10.9.2; D17; F3-B54): os componentes_estoque do item produzido (o componentesDaFicha do shared e o Venda.ComponentesEstoque(item) do PDV) e os do complemento com baixa cujo vinculado é produzido (o componentesDaFichaComplemento e o Venda.ComponentesEstoque(item, complemento); a quantidade do complemento é sempre 1 no caixa, F3-Q4). Quantidade do insumo por unidade e a perda em %; esperado = o índice do insumo na ficha e a baixa em 3 casas, sem os que arredondam a zero.",
+  "itens": [
+    {
+      "nome": "produzido com perda: os insumos multiplicados em 3 casas",
+      "tipo": "produzido",
+      "quantidade": "3",
+      "ficha": [
+        {
+          "quantidade": "0.35",
+          "perda_pct": "10"
+        },
+        {
+          "quantidade": "0.02",
+          "perda_pct": "0"
+        },
+        {
+          "quantidade": "1",
+          "perda_pct": "2.5"
+        }
+      ],
+      "esperado": [
+        {
+          "indice": 0,
+          "quantidade": "1.155"
+        },
+        {
+          "indice": 1,
+          "quantidade": "0.060"
+        },
+        {
+          "indice": 2,
+          "quantidade": "3.075"
+        }
+      ]
+    },
+    {
+      "nome": "produzido fracionado: 1,5 porção",
+      "tipo": "produzido",
+      "quantidade": "1.5",
+      "ficha": [
+        {
+          "quantidade": "0.333",
+          "perda_pct": "0"
+        },
+        {
+          "quantidade": "0.0005",
+          "perda_pct": "0"
+        }
+      ],
+      "esperado": [
+        {
+          "indice": 0,
+          "quantidade": "0.500"
+        },
+        {
+          "indice": 1,
+          "quantidade": "0.001"
+        }
+      ]
+    },
+    {
+      "nome": "insumo que arredonda a zero sai da lista",
+      "tipo": "produzido",
+      "quantidade": "1",
+      "ficha": [
+        {
+          "quantidade": "0.0004",
+          "perda_pct": "0"
+        },
+        {
+          "quantidade": "0.2",
+          "perda_pct": "0"
+        }
+      ],
+      "esperado": [
+        {
+          "indice": 1,
+          "quantidade": "0.200"
+        }
+      ]
+    },
+    {
+      "nome": "arredondamento meio para longe do zero",
+      "tipo": "produzido",
+      "quantidade": "1",
+      "ficha": [
+        {
+          "quantidade": "0.0125",
+          "perda_pct": "20"
+        },
+        {
+          "quantidade": "0.0005",
+          "perda_pct": "0"
+        }
+      ],
+      "esperado": [
+        {
+          "indice": 0,
+          "quantidade": "0.015"
+        },
+        {
+          "indice": 1,
+          "quantidade": "0.001"
+        }
+      ]
+    },
+    {
+      "nome": "simples com ficha (só de custo): nada a baixar",
+      "tipo": "simples",
+      "quantidade": "2",
+      "ficha": [
+        {
+          "quantidade": "0.35",
+          "perda_pct": "10"
+        }
+      ],
+      "esperado": []
+    },
+    {
+      "nome": "produzido sem ficha: nada a baixar",
+      "tipo": "produzido",
+      "quantidade": "2",
+      "ficha": [],
+      "esperado": []
+    }
+  ],
+  "complementos": [
+    {
+      "nome": "complemento produzido com baixa: item × complemento × quantidade da baixa × ficha",
+      "quantidade_item": "2",
+      "quantidade_complemento": "1",
+      "baixa_estoque": true,
+      "quantidade_baixa": "1",
+      "ficha": [
+        {
+          "quantidade": "0.08",
+          "perda_pct": "5"
+        }
+      ],
+      "esperado": [
+        {
+          "indice": 0,
+          "quantidade": "0.168"
+        }
+      ]
+    },
+    {
+      "nome": "quantidade da baixa fracionada",
+      "quantidade_item": "3",
+      "quantidade_complemento": "1",
+      "baixa_estoque": true,
+      "quantidade_baixa": "0.5",
+      "ficha": [
+        {
+          "quantidade": "0.08",
+          "perda_pct": "5"
+        },
+        {
+          "quantidade": "0.015",
+          "perda_pct": "0"
+        }
+      ],
+      "esperado": [
+        {
+          "indice": 0,
+          "quantidade": "0.126"
+        },
+        {
+          "indice": 1,
+          "quantidade": "0.023"
+        }
+      ]
+    },
+    {
+      "nome": "sem baixa de estoque: nada a baixar",
+      "quantidade_item": "2",
+      "quantidade_complemento": "1",
+      "baixa_estoque": false,
+      "quantidade_baixa": "1",
+      "ficha": [
+        {
+          "quantidade": "0.08",
+          "perda_pct": "5"
+        }
+      ],
+      "esperado": []
+    },
+    {
+      "nome": "vinculado sem ficha (simples ou matéria-prima): a nuvem baixa pelo cadastro",
+      "quantidade_item": "2",
+      "quantidade_complemento": "1",
+      "baixa_estoque": true,
+      "quantidade_baixa": "1",
+      "ficha": [],
+      "esperado": []
+    }
+  ]
+}
