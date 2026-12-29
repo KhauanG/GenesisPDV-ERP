@@ -28,7 +28,9 @@
  * sem o lote. A saída sem lote (venda do PDV-1, acerto sem lote) de produto com saldo de lote naquele estoque é
  * dividida em FEFO (`dividirSaidaFefo`, `estoque.lote_baixa_sem_informar` = 'fefo'): um movimento por lote, ao custo
  * médio da linha, e a sobra sem saldo de lote sem `lote_id`. Estorno e compensação nunca são divididos: herdam o lote
- * do movimento que desfazem. A entrada de compra (`RECEB_MANUAL`, `RECEB_NFE`) grava a última compra da linha.
+ * do movimento que desfazem. A entrada de compra (`RECEB_MANUAL`, `RECEB_NFE`) grava a última compra da linha. Só a
+ * venda do ERP (Fase 3, F3-B72; D290 (A); README da API › decisão 298) pede a divisão só com os lotes vendáveis
+ * (`fefoLotesVendaveis`: ativos, não excluídos e não vencidos no fuso da loja); os outros documentos dividem como antes.
  */
 import {
   CHAVE_LOTE_BAIXA_SEM_INFORMAR,
@@ -36,6 +38,7 @@ import {
   dec,
   decTexto,
   dividirSaidaFefo,
+  loteVencido,
   movimentoDeCompra,
   saidaAoCustoInformado,
   type LoteDisponivel,
@@ -270,6 +273,16 @@ export interface OpcoesLancamento {
    * contra ele, e não contra o `Date.now()` de cada chamada. Sem ele, "agora".
    */
   inicioDocumento?: Date;
+  /**
+   * A divisão FEFO da saída sem lote só com os lotes **vendáveis** (Fase 3, F3-B72; D290 (A), respondida pelo dono em
+   * 29/12/2026; README da API › decisão 298): ativos (`produtos_lotes.ativo`), não excluídos e não vencidos em `hoje`
+   * (`AAAA-MM-DD`, a data de calendário no fuso da loja, já resolvida por quem chama: `loteVencido` do shared, a regra
+   * da D287; no dia da validade ainda vende). O lote de fora não entra na divisão: a parte que os vendáveis não cobrem
+   * sai sem lote, como o produto sem saldo de lote. Só o Finalizar da venda do ERP passa; sem a opção (a venda do
+   * caixa, a baixa interna, as transferências, os acertos, a produção e o resto), a divisão usa todo lote com saldo,
+   * como sempre. O lote informado na linha, o estorno e a compensação não mudam (não passam pela divisão).
+   */
+  fefoLotesVendaveis?: { hoje: string };
 }
 
 /**
@@ -673,7 +686,7 @@ export async function lancarDocumento(
   }
   const chaves = ordenarChaves([...grupos.values()].map((g) => g[0]!));
   const saldos = await travarSaldos(tx, chaves, porComando);
-  const lotes = await prepararLotes(tx, chaves, grupos, porComando);
+  const lotes = await prepararLotes(tx, chaves, grupos, porComando, opcoes.fefoLotesVendaveis);
   const porChave: MovimentoCalculado[][] = [];
   const negativos: SaldoNegativo[] = [];
   chaves.forEach((chave, i) => {
@@ -733,9 +746,10 @@ async function prepararLotes(
   chaves: readonly ChaveSaldo[],
   grupos: Map<string, NovoMovimento[]>,
   porComando: number,
+  soVendaveis: OpcoesLancamento['fefoLotesVendaveis'],
 ): Promise<Map<string, SaldoLoteTravado>> {
   await conferirLotes(tx, grupos);
-  await dividirFefo(tx, chaves, grupos, porComando);
+  await dividirFefo(tx, chaves, grupos, porComando, soVendaveis);
   const porLote = new Map<string, ChaveSaldo>();
   for (const g of grupos.values()) {
     for (const l of g) if (l.loteId && !porLote.has(chaveLoteTexto(l))) porLote.set(chaveLoteTexto(l), l);
@@ -822,13 +836,16 @@ async function conferirLotes(tx: DbEmpresa, grupos: Map<string, NovoMovimento[]>
  * lote é reservada antes): seguir a ordem do documento deixava a saída sem lote que vem antes consumir o lote que a
  * linha seguinte pediu, e o lote terminava negativo com o outro ainda com saldo. As saídas sem lote dividem entre si na
  * ordem do documento. A chave só é lida quando há lote com saldo: a venda de produto sem lote paga uma consulta
- * indexada, nada mais.
+ * indexada, nada mais. Com `soVendaveis` (a venda do ERP, decisão 298), o lote inativo, o excluído e o vencido em
+ * `soVendaveis.hoje` ficam fora da lista antes de tudo: não recebem parte nenhuma, e sem nenhum vendável com saldo a
+ * linha não se divide (a saída fica sem lote).
  */
 async function dividirFefo(
   tx: DbEmpresa,
   chaves: readonly ChaveSaldo[],
   grupos: Map<string, NovoMovimento[]>,
   porComando: number,
+  soVendaveis: OpcoesLancamento['fefoLotesVendaveis'],
 ): Promise<void> {
   const candidatas = chaves.filter((c) => grupos.get(chaveTexto(c))!.some(saidaSemLote));
   if (!candidatas.length) return;
@@ -839,8 +856,10 @@ async function dividirFefo(
       lote_id: string;
       quantidade: string;
       validade: string | null;
+      vendavel: boolean;
     }>(sql`
-      select v.ordem, l.lote_id, l.quantidade::text, pl.validade::text
+      select v.ordem, l.lote_id, l.quantidade::text, pl.validade::text,
+             (pl.ativo and pl.excluido_em is null) as vendavel
         from (values ${sql.join(
           bloco.map(
             (c, i) =>
@@ -853,6 +872,7 @@ async function dividirFefo(
                           and l.tipo_estoque_id = v.tipo_estoque_id and l.quantidade > 0
         join produtos_lotes pl on pl.id = l.lote_id`);
     for (const r of rows) {
+      if (soVendaveis && (!r.vendavel || loteVencido(r.validade, soVendaveis.hoje))) continue;
       const k = chaveTexto(bloco[Number(r.ordem)]!);
       const lista = disponiveis.get(k) ?? [];
       lista.push({ loteId: r.lote_id, validade: r.validade, disponivel: r.quantidade });

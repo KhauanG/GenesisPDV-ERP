@@ -108,7 +108,7 @@ interface LinhaVenda {
   variacaoId: string;
   /** A embalagem do rascunho reaberto (a tela não oferece a escolha; vai de volta como veio). */
   codigoBarrasId: string | null;
-  /** '' = FEFO (o que vence primeiro) no Finalizar. */
+  /** '' = FEFO (o que vence primeiro, sem os vencidos nem os inativos: decisão 298 da API) no Finalizar. */
   loteId: string;
   quantidade: string;
   /** O preço digitado (pt-BR); vazio = o preço do cadastro. */
@@ -993,7 +993,7 @@ export function FormularioVenda({ venda }: { venda: VendaDetalhe | null }) {
           <NativeSelect
             size="xs"
             data={[
-              { value: '', label: 'FEFO (o que vence primeiro)' },
+              { value: '', label: 'FEFO (o que vence primeiro, sem os vencidos)' },
               ...lotes.map((x) => ({ value: x.id, label: rotuloLote(x) })),
               // O lote já gravado que venceu ou foi inativado depois: fica visível para o usuário trocá-lo.
               ...(gravado

@@ -965,7 +965,9 @@ recebido: README da API › decisão 287), e quatro pontos que são regra da loj
     por isso não entrou na correção do PR-28.
   - (C) Pular o vencido e o inativo no FEFO de todas as vendas, do ERP e do caixa sem lote.
   - (B) Manter como está: o FEFO do ERP baixa o vencido primeiro (quem não quer isso escolhe o lote no item).
-  Na loja hoje: nada (D286). Registro: README da API › decisão 288; roadmap §16 (D290).
+  Na loja hoje: nada (D286). Registro: README da API › decisão 288; roadmap §16 (D290). **Entregue no F3-B72**
+  (README da API › decisão 298): o Finalizar da venda do ERP divide o FEFO só entre os lotes ativos, não excluídos e não
+  vencidos no fuso da loja; a venda do caixa e os outros documentos seguem como estavam.
 
 ## A release R5 sem o resto do orçamento no caixa (F3-B65, 29/12/2026)
 

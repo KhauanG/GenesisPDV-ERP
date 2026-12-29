@@ -58,7 +58,8 @@ import {
  * - **o estoque** (D109 = F3-Q39 (A)): as saídas do estoque da loja como `VENDA_ERP` (o item e o complemento com saldo
  *   próprio), `BAIXA_INSUMO` (a ficha técnica do Produzido, do item e do complemento) e os componentes do combo (cada um
  *   é uma linha da venda), pelo `montarMovimentos` do caixa com a origem do ERP (sem terminal e sem evento), na hora do
- *   Finalizar; o lote escolhido no item ou, sem ele, o FEFO do motor. Com `vendas.valida_estoque`, o saldo que ficaria
+ *   Finalizar; o lote escolhido no item ou, sem ele, o FEFO do motor só com os lotes vendáveis (ativos e não vencidos
+ *   no fuso da loja: `fefoLotesVendaveis`, D290 (A), decisão 298). Com `vendas.valida_estoque`, o saldo que ficaria
  *   negativo recusa com a lista (`sem_estoque`, a transação inteira volta); sem ela, finaliza e abre o
  *   `ESTOQUE_NEGATIVO` como a venda do caixa;
  * - **custo e comissão** pelas mesmas contas do caixa (`custoDosItens`, `custoDosComplementos`, `comissoesDosItens`);
@@ -397,8 +398,10 @@ export async function finalizarVendaErp(
     };
   });
 
-  const { rows: loja } = await tx.execute<{ estoque_id: string }>(
-    sql`select estoque_id::text from lojas where id = ${v.lojaId}`,
+  // O "hoje" do vencimento do lote no fuso da loja (a conta da gravação, decisão 288; o `now()` é o da transação, o
+  // mesmo da recusa do lote escolhido em `gravarConteudo`).
+  const { rows: loja } = await tx.execute<{ estoque_id: string; hoje: string }>(
+    sql`select estoque_id::text, (now() at time zone fuso_horario)::date::text as hoje from lojas where id = ${v.lojaId}`,
   );
   const estoqueId = loja[0]!.estoque_id;
   const cad = await lerCadastrosEstoque(tx, {
@@ -438,14 +441,16 @@ export async function finalizarVendaErp(
       cad,
       {
         itens,
-        // O lote escolhido e conferido na gravação (`lote_id`); sem ele, o FEFO do motor.
+        // O lote escolhido e conferido na gravação (`lote_id`); sem ele, o FEFO do motor só com os lotes vendáveis.
         loteDoMovimento: (item) => porId.get(item.id)?.lote_id ?? null,
         complementos,
         // Os cascos (troca de vazios, comodato) são do balcão: a venda do ERP não mexe em vasilhame.
         vasilhames: [],
       },
     ),
-    { inicioDocumento: agora },
+    // D290 (A), decisão 298: a saída sem lote (o item, a ficha técnica e o componente do combo) não baixa o lote
+    // vencido, inativo nem excluído; a venda do caixa e os outros documentos seguem com o FEFO de todo lote com saldo.
+    { inicioDocumento: agora, fefoLotesVendaveis: { hoje: loja[0]!.hoje } },
   );
   const compensacoes = await compensarDefinir(tx, doc.movimentos);
 

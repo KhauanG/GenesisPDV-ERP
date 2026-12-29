@@ -12,7 +12,10 @@
  * venda concorrentes no mesmo produto com lote, 20 vezes, sem deadlock (sob a 7300001; a ordem das travas de linha é
  * dos testes unitários de `movimentos.spec.ts`); e o `db:recalcular-saldos` acusa e refaz `saldos_lote` e a última
  * compra. A divisão FEFO é conferida pelas quantidades esperadas e pelo `conferirFefo`, e o razão refaz as duas
- * projeções idênticas (`conferirRazaoDoBanco`). Cada teste usa produtos e caixas próprios.
+ * projeções idênticas (`conferirRazaoDoBanco`). Cada teste usa produtos e caixas próprios. A divisão só com os lotes
+ * vendáveis (`fefoLotesVendaveis`, F3-B72; D290 (A); decisão 298) pelo motor direto, com o `hoje` na fronteira, e a
+ * regra que não vaza: a venda do caixa e a Saída do acerto sem lote continuam baixando o vencido e o inativo primeiro
+ * (a venda do ERP é do `finalizar-venda-erp.test.ts`).
  */
 import { createHash, generateKeyPairSync, type KeyObject } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -28,7 +31,12 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import type pg from 'pg';
 import { uuidv7 } from 'uuidv7';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ErroLoteInvalido, lancarDocumento, type NovoMovimento } from '../../src/estoques/movimentos.js';
+import {
+  ErroLoteInvalido,
+  lancarDocumento,
+  type NovoMovimento,
+  type OpcoesLancamento,
+} from '../../src/estoques/movimentos.js';
 import { corrigirDivergencias, projecaoIdentica, verificarSaldos } from '../../src/estoques/recalcular.js';
 import type { DbEmpresa } from '../../src/tenancy/tenancy.js';
 import {
@@ -470,11 +478,11 @@ async function puxar(p: Ponto, fluxo: 'estoque' | 'catalogo', desde: number) {
 const puxarEstoque = (p: Ponto, desde: number) => puxar(p, 'estoque', desde);
 
 /** O motor direto, numa transação da role dona com a 7300001 (como `seq-lancamento`). */
-async function lancarDireto(linhas: NovoMovimento[]) {
+async function lancarDireto(linhas: NovoMovimento[], opcoes: OpcoesLancamento = {}) {
   await dona.query('begin');
   try {
     await dona.query('select fn_trava_versao()');
-    const r = await lancarDocumento(drizzle(dona) as unknown as DbEmpresa, linhas);
+    const r = await lancarDocumento(drizzle(dona) as unknown as DbEmpresa, linhas, opcoes);
     await dona.query('commit');
     return r;
   } catch (e) {
@@ -1054,6 +1062,109 @@ describe('saldos_lote mantido pelo motor (F2-B6; MD 3.7.4; F2-Q7)', () => {
     expect(projecaoIdentica(await verificarSaldos(dona))).toBe(true);
     expect(await lotes(prod)).toEqual({ [a]: '10.000', [b]: '0.000' });
     expect(await lotes(sem)).toEqual({ [c]: '0.000' });
+    await recalcularIdentico();
+  });
+});
+
+describe('o FEFO só dos lotes vendáveis é da venda do ERP (F3-B72; D290 (A); decisão 298)', () => {
+  /** A data de calendário da loja deslocada de `dias` (a conta do `now() at time zone fuso_horario`). */
+  const diaDaLoja = async (dias: number) =>
+    (
+      await consultar<{ d: string }>(
+        emp.nomeBanco,
+        'select ((now() at time zone fuso_horario)::date + $2::int)::text as d from lojas where id = $1',
+        [loja, dias],
+      )
+    )[0]!.d;
+
+  /**
+   * Os quatro lotes do cenário, com saldo: o vencido ontem (2), o inativo (2), o excluído (2), todos vencendo antes do
+   * válido (5, daqui a 30 dias). A entrada vai com os quatro vendáveis; o vencimento, a inativação e a exclusão vêm
+   * depois, direto no cadastro (o acerto recusaria a entrada no lote vencido ou inativo).
+   */
+  async function cenario(nome: string) {
+    const prod = await criarProduto(nome);
+    const vencido = await criarLote(prod, 'V-1', await diaDaLoja(1));
+    const inativo = await criarLote(prod, 'I-1', await diaDaLoja(2));
+    const excluido = await criarLote(prod, 'E-1', await diaDaLoja(3));
+    const valido = await criarLote(prod, 'A-1', await diaDaLoja(30));
+    await entradaLotes(prod, [
+      [vencido, '2'],
+      [inativo, '2'],
+      [excluido, '2'],
+      [valido, '5'],
+    ]);
+    await consultar(emp.nomeBanco, 'update produtos_lotes set validade = $2 where id = $1', [
+      vencido,
+      await diaDaLoja(-1),
+    ]);
+    await consultar(emp.nomeBanco, 'update produtos_lotes set ativo = false where id = $1', [inativo]);
+    await consultar(emp.nomeBanco, 'update produtos_lotes set excluido_em = now() where id = $1', [excluido]);
+    return { prod, vencido, inativo, excluido, valido };
+  }
+
+  it('a venda do caixa sem lote, no mesmo cenário, continua baixando o vencido e o inativo primeiro (a regra não vaza)', async () => {
+    const c = await cenario('CERV FEFO CAIXA D290');
+    const p = await novoPonto();
+    const v = venda(p, [[c.prod, '7.000']]);
+    await aplicar(p, 'venda.finalizada', v);
+    expect((await movimentosDoDocumento(v.vendas.id, c.prod)).map((m) => [m.lote_id, m.quantidade])).toEqual([
+      [c.vencido, '-2.000'],
+      [c.inativo, '-2.000'],
+      [c.excluido, '-2.000'],
+      [c.valido, '-1.000'],
+    ]);
+    await conferirFefo(c.prod);
+    await recalcularIdentico();
+  });
+
+  it('a Saída do acerto sem lote (a perda) também não muda: baixa do vencido primeiro', async () => {
+    const c = await cenario('CERV FEFO PERDA D290');
+    const saida = await acerto('saida', [{ produtoId: c.prod, quantidade: '3' }]);
+    expect((await movimentosDoDocumento(saida, c.prod)).map((m) => [m.lote_id, m.quantidade])).toEqual([
+      [c.vencido, '-2.000'],
+      [c.inativo, '-1.000'],
+    ]);
+    await conferirFefo(c.prod);
+    await recalcularIdentico();
+  });
+
+  it('o motor com `fefoLotesVendaveis`: só os vendáveis dividem; o que vence no `hoje` entra e o da véspera não; a sobra sai sem lote', async () => {
+    const c = await cenario('CERV FEFO MOTOR D290');
+    const saida = (quantidade: string) =>
+      movimento(c.prod, {
+        tipoMovimento: 'VENDA_ERP',
+        documentoTipo: 'venda',
+        quantidade,
+        custoUnitario: null,
+      });
+    // `hoje` daqui a 30 dias: o válido vence nele e ainda entra (no dia da validade ainda vende).
+    const m1 = saida('-3');
+    await lancarDireto([m1], { fefoLotesVendaveis: { hoje: await diaDaLoja(30) } });
+    expect(
+      (await movimentosDoDocumento(m1.documentoId!, c.prod)).map((m) => [m.lote_id, m.quantidade]),
+    ).toEqual([[c.valido, '-3.000']]);
+    // Um dia depois ele venceu: nenhum vendável, a saída inteira sem lote.
+    const m2 = saida('-1');
+    await lancarDireto([m2], { fefoLotesVendaveis: { hoje: await diaDaLoja(31) } });
+    expect(
+      (await movimentosDoDocumento(m2.documentoId!, c.prod)).map((m) => [m.lote_id, m.quantidade]),
+    ).toEqual([[null, '-1.000']]);
+    // Com o `hoje` de verdade: os 2 que restam no válido e a sobra sem lote; os de fora ficam como estavam.
+    const m3 = saida('-5');
+    await lancarDireto([m3], { fefoLotesVendaveis: { hoje: await diaDaLoja(0) } });
+    expect(
+      (await movimentosDoDocumento(m3.documentoId!, c.prod)).map((m) => [m.lote_id, m.quantidade]),
+    ).toEqual([
+      [c.valido, '-2.000'],
+      [null, '-3.000'],
+    ]);
+    expect(await lotes(c.prod)).toEqual({
+      [c.vencido]: '2.000',
+      [c.inativo]: '2.000',
+      [c.excluido]: '2.000',
+      [c.valido]: '0.000',
+    });
     await recalcularIdentico();
   });
 });

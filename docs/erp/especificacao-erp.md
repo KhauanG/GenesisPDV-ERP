@@ -4340,7 +4340,9 @@ rascunho (o número fica usado); `PUT /vendas/:id/complementos` grava a aba Comp
 (só na venda do ERP não cancelada, D247). O item leva o lote escolhido (do produto, da variação e do estoque da loja;
 nunca o lote inativo nem o vencido, validade antes de hoje no fuso da loja, recusados ao gravar e ao finalizar, e a tela
 não oferece o vencido: README da API › decisão 288, D287 (A), respondida pelo dono; o item deixado em FEFO, sem lote
-escolhido, ainda baixa o vencido primeiro pelo motor de estoque, D290, pergunta pendente),
+escolhido, baixa no Finalizar só dos lotes ativos e não vencidos no fuso da loja, do que vence antes, e a parte que eles não
+cobrem sai sem lote; a opção da tela é "FEFO (o que vence primeiro, sem os vencidos)": README da API › decisão 298, D290 (A),
+respondida pelo dono; a venda do caixa sem lote continua com o FEFO de todo lote com saldo),
 e o detalhe devolve o que o formulário informou (o desconto do cliente ligado ou retirado, o do operador e o acréscimo
 em R$ ou %) para reabrir o rascunho. A listagem ganhou a situação **Rascunho** (o período e a coluna Data pela data de
 criação); "Todas" e os relatórios continuam sem ele. Permissões da D244 (o Vendedor termina o próprio rascunho). Finalizar,

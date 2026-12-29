@@ -11,7 +11,11 @@
  * prazo não se devolve, e a venda só a prazo não pede forma nem emite vale); uma venda do caixa 0 gravada com mais linhas
  * e finalizada com menos (só as vivas no estoque, nos pagamentos, nas parcelas, na listagem por forma e no estorno),
  * finalizada e depois cancelada, em cada relatório (com o mesmo total no Dashboard, no Vendas geral, no Por forma e na
- * Curva ABC; o Caixa "ERP" também no Excel) e fora do Fechamento de caixa; e o `recalcular-saldos` idêntico no fim.
+ * Curva ABC; o Caixa "ERP" também no Excel) e fora do Fechamento de caixa; o FEFO do item sem lote, da ficha técnica e
+ * do componente do combo só com os lotes vendáveis (F3-B72; D290 (A); decisão 298: o vencido no fuso da loja, o
+ * inativo e o excluído ficam fora, a sobra sai sem lote, o cancelamento volta aos mesmos lotes, e o modo `nao_baixar`
+ * não divide; a venda do caixa e a Saída do acerto, que não mudam, estão no `lotes-motor.test.ts`); e o
+ * `recalcular-saldos` idêntico no fim.
  */
 import type { RespostaFinalizarVenda, VendaDetalhe } from '@genesis/shared';
 import ExcelJS from 'exceljs';
@@ -1029,6 +1033,220 @@ describe('a venda do caixa 0 nos relatórios (finalizada e depois cancelada)', (
     expect(mov.itens).toHaveLength(2);
     expect(await saldo(p.refri, estoque2)).toBe(10);
     expect((await relatorio('/api/relatorios/fechamento-caixa', filtro())).total).toBe(0);
+  });
+});
+
+describe('o FEFO da venda do ERP só com os lotes vendáveis (F3-B72; D290 (A); decisão 298)', () => {
+  /** A data de calendário da loja deslocada de `dias` (a conta do `now() at time zone fuso_horario`). */
+  const diaDaLoja = async (lojaId: string, dias: number) =>
+    (
+      await consultar<{ d: string }>(
+        emp.nomeBanco,
+        'select ((now() at time zone fuso_horario)::date + $2::int)::text as d from lojas where id = $1',
+        [lojaId, dias],
+      )
+    )[0]!.d;
+
+  const novoLote = (produtoId: string, texto: string, validade: string) =>
+    inserir('insert into produtos_lotes (produto_id, lote, validade) values ($1, $2, $3)', [
+      produtoId,
+      texto,
+      validade,
+    ]);
+
+  /**
+   * O produto com os quatro lotes com saldo no estoque da loja: o vencido ontem (2), o inativo (2) e o excluído (2), os
+   * três vencendo antes do válido (`validos`, daqui a 30 dias e depois). A entrada vai com todos vendáveis; o
+   * vencimento, a inativação e a exclusão vêm depois, no cadastro (o acerto recusaria a entrada no lote vencido).
+   */
+  async function cenario(
+    produtoId: string,
+    validos: Array<[texto: string, quantidade: string]>,
+    { lojaId = loja1, estoqueId = estoque1, custo = '2.00' } = {},
+  ) {
+    const fora = {
+      vencido: await novoLote(produtoId, `${produtoId.slice(-4)}-V`, await diaDaLoja(lojaId, 1)),
+      inativo: await novoLote(produtoId, `${produtoId.slice(-4)}-I`, await diaDaLoja(lojaId, 2)),
+      excluido: await novoLote(produtoId, `${produtoId.slice(-4)}-E`, await diaDaLoja(lojaId, 3)),
+    };
+    const ids: string[] = [];
+    for (const [i, [texto]] of validos.entries())
+      ids.push(await novoLote(produtoId, texto, await diaDaLoja(lojaId, 30 + i)));
+    await entrada(
+      [
+        ...Object.values(fora).map((loteId) => ({ produto: produtoId, quantidade: '2', custo, loteId })),
+        ...validos.map(([, quantidade], i) => ({ produto: produtoId, quantidade, custo, loteId: ids[i]! })),
+      ],
+      estoqueId,
+    );
+    await consultar(emp.nomeBanco, 'update produtos_lotes set validade = $2 where id = $1', [
+      fora.vencido,
+      await diaDaLoja(lojaId, -1),
+    ]);
+    await consultar(emp.nomeBanco, 'update produtos_lotes set ativo = false where id = $1', [fora.inativo]);
+    await consultar(emp.nomeBanco, 'update produtos_lotes set excluido_em = now() where id = $1', [
+      fora.excluido,
+    ]);
+    return { ...fora, validos: ids };
+  }
+
+  const saldosLote = async (ids: string[]) => {
+    const r: number[] = [];
+    for (const id of ids) r.push(await saldoLote(id));
+    return r;
+  };
+
+  /** As saídas da venda de `produtoId`: [tipo, lote, quantidade], na ordem de lançamento. */
+  const saidas = async (vendaId: string, produtoId: string) =>
+    (await movimentos(vendaId))
+      .filter((m) => m.produto_id === produtoId)
+      .map((m) => [m.tipo_movimento, m.lote_id, m.quantidade]);
+
+  it('sem lote escolhido: só o válido baixa; a sobra além dele sai sem lote; o cancelamento devolve aos mesmos lotes', async () => {
+    const prod = await produto('CERVEJA FEFO D290', '5.00');
+    const c = await cenario(prod, [['FV-1', '3']]);
+    const r = await finalizarOk({
+      itens: [{ produtoId: prod, quantidade: '5' }],
+      pagamentos: [{ formaPagamentoId: dinheiro, valor: '25.00' }],
+    });
+    expect(await saidas(r.id, prod)).toEqual([
+      ['VENDA_ERP', c.validos[0], '-3.000'],
+      ['VENDA_ERP', null, '-2.000'],
+    ]);
+    // O vencido, o inativo e o excluído ficam como estavam (2 cada).
+    expect(await saldosLote([c.vencido, c.inativo, c.excluido, c.validos[0]!])).toEqual([2, 2, 2, 0]);
+    // O item continua sem lote escolhido (o lote de cada parte fica nos movimentos, como no FEFO de antes).
+    const det = await amb.http().get(`/api/vendas/${r.id}`).set(bearer(admin));
+    expect(det.status, JSON.stringify(det.body)).toBe(200);
+    expect(det.body.itens[0]).toMatchObject({ produtoId: prod, loteId: null });
+
+    const cc = await cancelar(r.id, { formaDevolucao: 'dinheiro_cofre' });
+    expect(cc.status, JSON.stringify(cc.body)).toBe(200);
+    expect((await saidas(r.id, prod)).filter(([t]) => t === 'CANC_VENDA_ERP')).toEqual([
+      ['CANC_VENDA_ERP', c.validos[0], '3.000'],
+      ['CANC_VENDA_ERP', null, '2.000'],
+    ]);
+    expect(await saldosLote([c.vencido, c.inativo, c.excluido, c.validos[0]!])).toEqual([2, 2, 2, 3]);
+  });
+
+  it('com só o vencido, o inativo e o excluído com saldo, a saída fica sem lote', async () => {
+    const prod = await produto('AGUA FEFO D290', '3.00');
+    const c = await cenario(prod, []);
+    const r = await finalizarOk({
+      itens: [{ produtoId: prod, quantidade: '4' }],
+      pagamentos: [{ formaPagamentoId: dinheiro, valor: '12.00' }],
+    });
+    expect(await saidas(r.id, prod)).toEqual([['VENDA_ERP', null, '-4.000']]);
+    expect(await saldosLote([c.vencido, c.inativo, c.excluido])).toEqual([2, 2, 2]);
+    expect(await saldo(prod)).toBe(2);
+  });
+
+  it('o lote que vence hoje no fuso da loja entra e o de ontem não, com o dia da loja diferente do dia em UTC', async () => {
+    // O fuso que deixa a data da loja diferente da do UTC, com o dia da loja, o de ontem e o do UTC numa consulta só
+    // (o mesmo `now()`, sem um segundo relógio do JS): 12 h atrás das 0 h às 11 h (UTC), 14 h à frente das 11 h em
+    // diante. A meia-noite da loja (12 h UTC num, 10 h UTC no outro) fica a pelo menos 1 h, então o Finalizar, mais
+    // tarde, lê o mesmo dia; a virada do dia em UTC no meio do teste não muda o dia da loja.
+    const [{ fuso, hoje, ontem, utc }] = (await consultar<{
+      fuso: string;
+      hoje: string;
+      ontem: string;
+      utc: string;
+    }>(
+      emp.nomeBanco,
+      `select f.fuso, (now() at time zone f.fuso)::date::text as hoje,
+              ((now() at time zone f.fuso)::date - 1)::text as ontem, (now() at time zone 'UTC')::date::text as utc
+         from (select case when extract(hour from now() at time zone 'UTC') < 11 then 'Etc/GMT+12'
+                           else 'Pacific/Kiritimati' end as fuso) f`,
+    )) as [{ fuso: string; hoje: string; ontem: string; utc: string }];
+    expect(hoje).not.toBe(utc);
+    const loja3 = await criarLoja(emp.nomeBanco, 3, 'Loja 3 - Fuso');
+    await consultar(emp.nomeBanco, 'update lojas set fuso_horario = $2 where id = $1', [loja3, fuso]);
+    await consultar(emp.nomeBanco, 'insert into caixas (loja_id, numero, sistema) values ($1, 0, true)', [
+      loja3,
+    ]);
+    const [{ id: estoque3 }] = (await consultar<{ id: string }>(
+      emp.nomeBanco,
+      'select estoque_id as id from lojas where id = $1',
+      [loja3],
+    )) as [{ id: string }];
+    expect(await diaDaLoja(loja3, 0)).toBe(hoje);
+    const prod = await produto('REFRI FUSO D290', '4.00');
+    const venceHoje = await novoLote(prod, 'FH-1', await diaDaLoja(loja3, 1));
+    const venceuOntem = await novoLote(prod, 'FO-1', await diaDaLoja(loja3, 2));
+    await entrada(
+      [
+        { produto: prod, quantidade: '2', custo: '1.50', loteId: venceHoje },
+        { produto: prod, quantidade: '2', custo: '1.50', loteId: venceuOntem },
+      ],
+      estoque3,
+    );
+    for (const [loteId, validade] of [
+      [venceHoje, hoje],
+      [venceuOntem, ontem],
+    ] as const)
+      await consultar(emp.nomeBanco, 'update produtos_lotes set validade = $2 where id = $1', [
+        loteId,
+        validade,
+      ]);
+    const r = await finalizarOk(
+      {
+        itens: [{ produtoId: prod, quantidade: '3' }],
+        pagamentos: [{ formaPagamentoId: dinheiro, valor: '12.00' }],
+      },
+      loja3,
+    );
+    expect(await saidas(r.id, prod)).toEqual([
+      ['VENDA_ERP', venceHoje, '-2.000'],
+      ['VENDA_ERP', null, '-1.000'],
+    ]);
+    expect([await saldoLote(venceHoje), await saldoLote(venceuOntem)]).toEqual([0, 2]);
+  });
+
+  it('a ficha técnica e o componente do combo seguem a mesma regra', async () => {
+    const insumo = await produto('FARINHA FEFO D290', '0', { tipo: 'materia_prima' }, kg);
+    const produzido = await produto('PAO FEFO D290', '6.00', { tipo: 'produzido', usa_ficha_tecnica: true });
+    await inserir(
+      `insert into produtos_componentes (produto_id, tipo, componente_id, quantidade, perda_pct) values ($1, 'ficha_tecnica', $2, 0.500, 0)`,
+      [produzido, insumo],
+    );
+    const componente = await produto('SUCO FEFO D290', '3.00');
+    const combo = await produto('COMBO FEFO D290', '9.00', { tipo: 'kit' });
+    await inserir(
+      `insert into produtos_componentes (produto_id, tipo, componente_id, quantidade, ordem) values ($1, 'kit', $2, 3, 1)`,
+      [combo, componente],
+    );
+    const ci = await cenario(insumo, [['FI-1', '1']], { custo: '4.00' });
+    const cc = await cenario(componente, [['FC-1', '5']], { custo: '1.00' });
+    const r = await finalizarOk({
+      itens: [
+        { produtoId: produzido, quantidade: '3' },
+        { produtoId: combo, quantidade: '1' },
+      ],
+      pagamentos: [{ formaPagamentoId: dinheiro, valor: '27.00' }],
+    });
+    // A ficha: 3 × 0,500 = 1,500 de farinha, 1 do lote válido e a sobra sem lote; o combo: 3 sucos do válido.
+    expect(await saidas(r.id, insumo)).toEqual([
+      ['BAIXA_INSUMO', ci.validos[0], '-1.000'],
+      ['BAIXA_INSUMO', null, '-0.500'],
+    ]);
+    expect(await saidas(r.id, componente)).toEqual([['VENDA_ERP', cc.validos[0], '-3.000']]);
+    for (const c of [ci, cc]) expect(await saldosLote([c.vencido, c.inativo, c.excluido])).toEqual([2, 2, 2]);
+  });
+
+  it('com `estoque.lote_baixa_sem_informar` diferente de `fefo`, nada se divide (como antes)', async () => {
+    const prod = await produto('GELO FEFO D290', '10.00');
+    const c = await cenario(prod, [['FG-1', '5']]);
+    expect((await configurar({ 'estoque.lote_baixa_sem_informar': 'nao_baixar' })).status).toBe(200);
+    try {
+      const r = await finalizarOk({
+        itens: [{ produtoId: prod, quantidade: '2' }],
+        pagamentos: [{ formaPagamentoId: dinheiro, valor: '20.00' }],
+      });
+      expect(await saidas(r.id, prod)).toEqual([['VENDA_ERP', null, '-2.000']]);
+      expect(await saldoLote(c.validos[0]!)).toBe(5);
+    } finally {
+      expect((await configurar({ 'estoque.lote_baixa_sem_informar': 'fefo' })).status).toBe(200);
+    }
   });
 });
 

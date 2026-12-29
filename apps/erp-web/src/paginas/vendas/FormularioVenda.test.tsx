@@ -666,7 +666,7 @@ describe('o formulário da venda do ERP (F3-B58; ERP 15.4.2)', () => {
     );
   }, 30_000);
 
-  it('o lote vencido não é oferecido (D287 (A)); o já gravado que venceu aparece para ser trocado', async () => {
+  it('o lote vencido não é oferecido (D287 (A)) e o FEFO diz que pula o vencido (D290 (A)); o já gravado que venceu aparece para ser trocado', async () => {
     const lotes = [
       { id: 'lt1', variacaoId: null, lote: 'L-A', validade: '2027-01-31', saldo: '30.000', vencido: false },
       { id: 'lt2', variacaoId: null, lote: 'L-V', validade: '2026-12-01', saldo: '5.000', vencido: true },
@@ -690,7 +690,10 @@ describe('o formulário da venda do ERP (F3-B58; ERP 15.4.2)', () => {
     );
     const { unmount } = renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
     expect(await screen.findByRole('heading', { name: 'Venda L01-C00-000003' })).toBeInTheDocument();
-    expect(await opcoesDoLote()).toEqual(['FEFO (o que vence primeiro)', 'L-A · val. 31/01/2027 (30)']);
+    expect(await opcoesDoLote()).toEqual([
+      'FEFO (o que vence primeiro, sem os vencidos)',
+      'L-A · val. 31/01/2027 (30)',
+    ]);
     unmount();
 
     // O rascunho gravado com o lote que venceu depois: a opção fica, marcada, para o usuário escolher outro.
@@ -705,7 +708,7 @@ describe('o formulário da venda do ERP (F3-B58; ERP 15.4.2)', () => {
     renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
     expect(await screen.findByRole('heading', { name: 'Venda L01-C00-000003' })).toBeInTheDocument();
     expect(await opcoesDoLote()).toEqual([
-      'FEFO (o que vence primeiro)',
+      'FEFO (o que vence primeiro, sem os vencidos)',
       'L-A · val. 31/01/2027 (30)',
       'L-V · val. 01/12/2026 (5) · vencido: escolha outro',
     ]);
