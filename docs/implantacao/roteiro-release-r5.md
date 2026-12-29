@@ -31,7 +31,8 @@ roteiro aprovado.**
    o PR-29**: cadastro, impressão, "Copiar texto", converter em venda e liberar reserva (Vendas › Orçamentos).
 2. O mesmo merge sobe a versão para 0.16.0, e o workflow **"PDV release"** cria sozinho o release `pdv-v0.16.0` (uns 20 a
    40 minutos, D282). **Os caixas não se atualizam sozinhos**: nenhum caixa muda enquanto o dono não instalar.
-3. **O pre-release da Treino (D284):** assim que o release `pdv-v0.16.0` aparecer em *Releases* no GitHub, abra-o › lápis
+3. **O pre-release da Treino (D284; suspenso pela D295 enquanto nenhuma loja usa o Genesis: a versão vai direto para a
+   página, e este passo volta quando a primeira loja entrar):** assim que o release `pdv-v0.16.0` aparecer em *Releases* no GitHub, abra-o › lápis
    (**Edit**) › marque **"Set as a pre-release"** › **Update release**. Com o merge de dia, o vigia pode pôr a 0.16.0 na
    página de download antes da marca (D286); sem loja usando o Genesis, isso não muda nada no balcão, e a marca vale
    assim mesmo (o vigia e a página ignoram o pre-release a partir da próxima volta). Baixe o instalador do caixa da
@@ -195,5 +196,5 @@ Respondida pelo dono em 29/12/2026: (A).
 | O instalador | gerado e testado no Windows do GitHub pelo "PDV release" (D282); de reserva, gerado e conferido no Wine | passo 2 |
 | Os testes do PDV no Windows | — | passo 1 |
 | Impressora térmica de verdade (o cupom da venda com orçamento) | os layouts simulados (goldens) | passo 4 |
-| O "Salvar como orçamento" no caixa | — | **não está nesta versão** (o resto do F3-B63; pela F3-Q49 ★(A), numa 0.16.1) |
+| O "Salvar como orçamento" no caixa | — | **não está nesta versão** (o resto do F3-B63; pela F3-Q49 = D291 (A), veio na 0.16.1: `roteiro-pdv-0.16.1.md`) |
 | Smart App Control, permissões das pastas, AppMutex | — | **não coberto** (o roteiro do primeiro caixa) |

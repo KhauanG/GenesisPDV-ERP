@@ -3933,7 +3933,10 @@ Orçamento** (aba Vendas).
   PDV** no ERP liga também o F9 da empresa na tabela de atalhos, se a tecla estiver livre (README da API › decisão 292).
 - Release (F3-B65): a nuvem anuncia os dois `orcamento.*` desde a **R5 (PDV 0.16.0)**; o caixa abaixo da 0.16.0 não tem
   a tela (o F9 bipa), e as duas chaves só avisam a versão (a mínima continua a da R4). Roteiro do dono:
-  `docs/implantacao/roteiro-release-r5.md` (README do PDV › decisão 141).
+  `docs/implantacao/roteiro-release-r5.md` (README do PDV › decisão 141). O resto (o "Salvar como orçamento", 24.2, e os
+  diálogos na importação, a reserva ao esvaziar e ao recuperar a suspensa) chega com a **0.16.1** (F3-B75; D291 (A)), sem
+  migração e sem tipo novo a anunciar; a mínima não muda. Roteiro curto: `docs/implantacao/roteiro-pdv-0.16.1.md` (README
+  do PDV › decisão 146).
 
 ### 24.2 Criar orçamento / pré-venda no PDV
 

@@ -4525,7 +4525,8 @@ export function upcast(v: number, p: unknown): VendaFinalizadaV2 {
   número com os dois anunciados e grava o `orcamento.convertido` depois do primeiro handshake; o PDV instalado não
   conhece os tipos nem a ação do F9. O `orcamento.criado_no_caixa` fica anunciado antes de haver caixa que o grave (o
   "Salvar como orçamento" ficou para um bloco seguinte do F3-B63). Nenhuma versão aceita fica fora do anúncio no fim da
-  onda (README da API › decisão 293; do PDV › decisão 141).
+  onda (README da API › decisão 293; do PDV › decisão 141). O primeiro caixa que grava o `orcamento.criado_no_caixa` é
+  a **0.16.1** (F3-B73, F3-B75), sem anúncio novo (o tipo já estava na v1; README do PDV › decisão 146).
 - `SCHEMA_DESCONHECIDO` é **transitório** com backoff de 10 min e alerta para a plataforma: o evento é válido, a API é
   que está atrasada.
 - `itens_venda.fiscal_snapshot` tem versão própria (`schema_fiscal`, modelo 3.11.3), independente de

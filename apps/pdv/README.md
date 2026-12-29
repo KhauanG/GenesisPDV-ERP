@@ -7171,3 +7171,49 @@ reimpresso continua o original, com o número do caixa.
        diálogo, com o aviso). Os achados da revisão do F3-B74 acrescentaram ao Core o produto de preço zero sem as marcas
        que não passa da quantidade do orçamento, o F4 no combo que esvazia a venda e o `DesvincularOrcamentoSemItens` com
        uma linha do orçamento viva.
+146. **A PDV 0.16.1: a versão, a atualização direta com a suspensa que importou um orçamento e a publicação sem o
+     pre-release** (Fase 3, F3-B75; PR-29b; SYNC 17.5; PDV 24.1 a 24.3, 32.6; D282, D291 (A), D295 (A); completa as
+     decisões 141, 142, 144 e 145). Sem migração (nem EF nem Drizzle: conferido, a última migração local continua a
+     `OrcamentosCaixa` da 0.16.0), sem evento, chave, permissão ou pacote novos e sem mudança na API: a `<Version>` sobe
+     para **0.16.1** (`Directory.Build.props` e os exemplos do `GenesisPDV.iss` e do `gerar-instalador.ps1`). Nenhum tipo
+     de evento a anunciar: o `orcamento.criado_no_caixa` que o "Salvar como orçamento" grava já é anunciado desde a R5
+     (F3-B65), e o portão é o mesmo `RecursoNuvem.OrcamentoR5` do `F9`. Saem juntos o "Salvar como orçamento" (decisão
+     144), os diálogos na importação e a reserva ao esvaziar e ao recuperar a suspensa (decisão 145) e **a parte do caixa
+     do F3-B71** (decisões 142 e 143: a marca `ressincronizar = 1` atendida no próprio ciclo do pull), que está no código
+     desde o PR #36 e não tinha saído em versão nenhuma: a 0.16.0 é de antes dele.
+     - **Atualização direta** (`AtualizacaoPdv0161Tests`): o banco da 0.16.0 (`OrcamentosCaixa`) e o do 0.13.0 (`FaseDois`,
+       o mais antigo em uso), cada um com a venda pendente na versão que ele grava (a v3 e a v1) e o anúncio da R5 guardado
+       (a API no ar), pela inicialização de verdade. O da 0.16.0 abre **sem migração pendente e sem a cópia "antes de
+       atualizar o banco"** (a cópia só acompanha uma migração; o caso afirma a lista vazia e a cópia ausente, então uma
+       migração por engano na 0.16.1 o reprova, e uma versão seguinte com migração revê o teste), com uma **venda suspensa que importou um orçamento**: o
+       orçamento 42 do ERP no espelho, reservado por este caixa, com o desconto no total e o desconto de um item, e a venda
+       com o vínculo (`vendas_orcamento_locais`) e as duas linhas com o preço do orçamento
+       (`itens_venda_orcamento_locais`), gravada pelo `RepositorioVendas` (a gravação da venda com orçamento é a da
+       0.16.0: os F3-B73 e F3-B74 só acrescentaram a do orçamento salvo no caixa; vale enquanto o esquema dessas tabelas
+       for o da `OrcamentosCaixa`, e uma migração que mude uma delas passa a preparação para SQL cru, como no
+       `AtualizacaoReleaseR5Tests`). Depois da abertura, a suspensa está na
+       lista com o mesmo total e volta com o orçamento (o vínculo, a parcela do desconto, as linhas com a origem
+       "orçamento"), o que a renovação da reserva ao recuperá-la compara com o espelho (o desconto do total, a base e cada
+       linha: a quantidade, o preço, o desconto e o valor) confere igual, e a importação do mesmo orçamento em outra venda
+       do caixa continua barrada por ela (`VendaAbertaComOrcamentoAsync`, a suspensa). O do 0.13.0 recebe todas as
+       migrações desde a dele, a `OrcamentosCaixa` por último, com a cópia e as duas tabelas do orçamento vazias (o 0.13.0
+       não suspende venda: a `vendas_suspensas_locais` chegou na 0.14.0). Nos dois, a venda pendente sobe igual e o
+       recurso da R5 abre pelo anúncio guardado, sem esperar o handshake; a venda nova continua na v3.
+     - **A matriz de compatibilidade** ganha a `pdv-v0.16.0` (`tags-compatibilidade.txt`, a da R5, a última antes da
+       0.16.1): o caixa da 0.16.0, com o roteiro dos testes da tag (inclusive o `ReleaseR5E2ETests` dela), continua
+       vendendo e importando orçamento contra a API desta árvore.
+     - **Publicação sem o pre-release** (D295 (A), padrão até a confirmação do dono; substitui, enquanto nenhuma loja usa
+       o Genesis, a marca das D241 e D284 da decisão 141): o merge do PR-29b sobe a `<Version>` e o workflow "PDV release"
+       (D282) cria o release `pdv-v0.16.1` já publicado; o vigia o põe na página de download, e ninguém marca pre-release
+       (a sessão não consegue, D120, e o dono pediu para a sessão seguir sozinha). Sem loja usando o Genesis (D286) e sem
+       caixa que se atualize sozinho, a versão na página não muda nada no balcão. O roteiro curto da 0.16.1 na Treino
+       (`docs/implantacao/roteiro-pdv-0.16.1.md`) fica para quando a primeira loja entrar: aí voltam as D241 e D284
+       (pre-release até o roteiro aprovado), e o roteiro roda antes de qualquer caixa que vende receber a 0.16.1.
+     - **A mínima não muda** (a da R4, 0.15.0): nenhuma chave nova, e as duas do orçamento continuam só avisando (o caixa
+       da 0.16.0 com elas ligadas importa o orçamento e só não tem o "Salvar como orçamento" e os diálogos).
+     - **Documentos:** as notas da versão (`docs/implantacao/notas-versao-pdv-0.16.1.md`) e o roteiro curto
+       (`docs/implantacao/roteiro-pdv-0.16.1.md`: o "Salvar como orçamento", os diálogos na importação, a reserva ao
+       esvaziar e ao recuperar a suspensa, com a tabela "coberto na sessão / no roteiro / não coberto"); a R5 do
+       `checklist-ligar-fase3.md` passa a dizer que o "Salvar como orçamento" vale da 0.16.1 em diante.
+     Testes: `AtualizacaoPdv0161Tests` (Data, 2) e a matriz com a tag 0.16.0. **Não coberto na sessão:** o `dotnet test`
+     no Windows do dono, a impressora térmica de verdade no orçamento salvo e o roteiro da Treino (adiado pela D295).

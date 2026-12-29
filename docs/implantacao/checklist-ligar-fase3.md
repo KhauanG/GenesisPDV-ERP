@@ -49,6 +49,8 @@ Os orçamentos do ERP (linha 0) já valem com a API da R5 no ar, antes de tudo i
 | 1 | Orçamento no caixa (`F9` e ORC + número) | Configurações › PDV › "Orçamento PDV" (`pdv.orcamento_pdv`), na loja; liga também a tecla `F9` "Pedidos/Orçamentos" da empresa (Configurações › Atalhos; com o `F9` ocupado por outra ação, a chave grava e a tecla não: troque a tecla na aba Atalhos) | Sim, nas lojas que fazem orçamento | 0.16.0 (o caixa antigo bipa no `F9`) | aviso ("N caixas desatualizados") | `pdv.orcamento.importar` (Operador, Supervisor de caixa e Encarregado); tirar o orçamento da venda (`F9` › `Ctrl+Del`) segue o `F4`: `pdv.venda.cancelar_item` ou o supervisor libera | importar um orçamento de teste pelo `F9` (ou ORC + número), conferir "Reservado pelo caixa NN" no ERP, pagar e ver o orçamento "Convertido" com a venda |
 | 2 | "Nº do orçamento" no início da venda | Configurações › Vendas › "Solicita o número do orçamento ao iniciar a venda" (`vendas.solicita_id_orcamento`), na loja; só vale com a linha 1 ligada | Não (só a loja que vende quase tudo por orçamento) | 0.16.0 | aviso | `pdv.orcamento.importar` (sem ela, a venda começa direto) | a primeira leitura abre "Nº do orçamento"; Enter vazio segue sem orçamento |
 
-Fica para depois (não ligue ainda, não está nesta versão): o "Salvar como orçamento" no caixa (`pdv.orcamento.criar`, já
-nos perfis, sem efeito na 0.16.0). Para desligar, a mesma tela: o `F9` volta a bipar no caixa no próximo pull (a tecla
+**Da 0.16.1 em diante** (F3-B75, sem chave nova): o "Salvar como orçamento" no caixa (`F9` › `Ctrl+S`, com a linha 1
+ligada e a permissão `pdv.orcamento.criar`, já nos perfis e sem efeito na 0.16.0) e os diálogos de complemento, lote,
+peso, combo e preço na importação vêm sozinhos com a versão; o teste no balcão está no `roteiro-pdv-0.16.1.md`. A mínima
+continua a da R4. Para desligar, a mesma tela: o `F9` volta a bipar no caixa no próximo pull (a tecla
 continua na tabela de Atalhos). O F3-B69 confere e fecha esta lista.

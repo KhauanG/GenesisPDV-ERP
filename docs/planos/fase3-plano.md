@@ -3198,6 +3198,21 @@ confirmação do dono; (B) segurar a R5. **O corpo do PR e o pedido de liberaç�
 - **Migrações:** nenhuma além das dos blocos F3-B73 e F3-B74, se houver.
 - **Pronto:** `verificar-local.sh` verde com a matriz na tabela do PR; D63 feita; o corpo do PR diz que o merge publica o PDV.
 - **Depende de:** F3-B73, F3-B74.
+- **[Feito (F3-B75)]** README do PDV › decisão 146; PDV 24.1; SYNC 17.5; sem migração (conferido: nem EF nem Drizzle, a
+  última local continua a `OrcamentosCaixa`), sem evento, chave, permissão ou pacote novos e sem mudança na API. A
+  `<Version>` 0.16.1 (`Directory.Build.props` e os exemplos do instalador); a `pdv-v0.16.0` na matriz
+  (`tags-compatibilidade.txt`, a da R5, a última antes da 0.16.1); a atualização direta do banco da 0.16.0 (sem migração
+  pendente nem a cópia "antes de atualizar o banco", com a venda pendente na v3 e a **suspensa com o orçamento
+  importado**, que volta com o vínculo, as linhas com o preço do orçamento e o que a renovação da reserva compara igual ao
+  espelho) e do 0.13.0 (todas as migrações, a `OrcamentosCaixa` por último, com a venda pendente na v1; o 0.13.0 não
+  suspende venda) no `AtualizacaoPdv0161Tests`; `docs/implantacao/notas-versao-pdv-0.16.1.md` (com a parte do caixa do
+  F3-B71, que sai pela primeira vez em versão) e o roteiro curto num arquivo próprio, `docs/implantacao/roteiro-pdv-0.16.1.md`;
+  a R5 do `checklist-ligar-fase3.md` diz que o "Salvar como orçamento" vale da 0.16.1 em diante. A mínima não muda (a da
+  R4). **Revisto na hora do bloco:** sem o pre-release marcado pelo dono (D284) — pela **D295 (A)** (padrão até a
+  confirmação do dono), enquanto nenhuma loja usa o Genesis a 0.16.1 vai direto para a página de download no merge (o
+  workflow "PDV release", D282), e o roteiro na Treino fica para quando a primeira loja entrar (aí voltam as D241 e D284).
+  Ficam com a sessão principal: a revisão de segurança D63, o `verificar-local.sh` completo com a tabela no PR e o corpo
+  do PR dizendo que o merge publica o PDV 0.16.1.
 
 ### PR-30 – Escala, ressincronização e fechamento
 
