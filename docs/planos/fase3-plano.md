@@ -3135,6 +3135,52 @@ confirmação do dono; (B) segurar a R5. **O corpo do PR e o pedido de liberaç�
 - **Pronto:** depois de uma restauração, o preço alterado no ERP chega ao caixa instalado sem ninguém mexer nele.
 - **Depende de:** F3-B7.
 
+#### F3-B72 – O FEFO da venda do ERP pula o lote vencido e o inativo (D290 (A); ERP 15.4.2; README da API › decisão 288)
+- **Tamanho:** P · **Rigor:** completo (motor de estoque)
+- **Quando:** PR próprio e pequeno (branch `claude/fase3-d290-fefo-erp`), antes do PR-30 e da 0.16.1. Respondida pelo dono em
+  29/12/2026: "Sim, A nas quatro".
+- **Hoje:** na venda do ERP, o item sem lote escolhido ("FEFO (o que vence primeiro)", a opção padrão da tela) vai ao Finalizar
+  sem lote, e o motor de estoque (`dividirFefo` em `apps/api/src/estoques/movimentos.ts`, `dividirSaidaFefo` do shared) baixa dos
+  lotes com saldo do que vence antes para o que vence depois, **sem pular o vencido nem o inativo**. Com um lote vencido ainda com
+  saldo, a venda do ERP baixa justamente ele, mesmo com a D287 recusando o vencido escolhido à mão.
+- **Entregas:**
+  - **só na venda do ERP** (o Finalizar do `finalizar-erp.ts`: as saídas `VENDA_ERP` e as `BAIXA_INSUMO` da ficha técnica e dos
+    componentes da mesma venda), a divisão FEFO usa só os lotes **ativos** (`produtos_lotes.ativo = true`) e **não vencidos**:
+    validade nula, ou validade maior ou igual a hoje, sendo hoje a data de calendário no fuso da loja da venda (a mesma conta da
+    D287: `loteVencido` do shared e `now() at time zone fuso_horario`; no dia da validade ainda vende). O lote excluído
+    logicamente segue a mesma regra do inativo, se a coluna existir. Sem nenhum lote válido com saldo, a saída fica **sem lote**
+    (como o produto sem saldo de lote), e a parte da quantidade que passa do saldo dos lotes válidos também;
+  - o caminho do motor é uma **opção explícita** de quem chama (ex.: um filtro de lotes elegíveis por documento ou por linha, com a
+    data de hoje já resolvida no fuso da loja), sem mudar o padrão: a venda do caixa (`venda.finalizada` sem lote, em qualquer
+    versão), a baixa interna, as transferências, o consumo, as perdas, a produção e os demais documentos continuam baixando como
+    hoje (D290 (A), não a (C)). O estorno, a compensação e a devolução continuam herdando o lote do fato;
+  - a chave `estoque.lote_baixa_sem_informar` continua mandando: com o modo diferente de `fefo`, nada se divide, como hoje;
+  - o lote escolhido à mão continua como na D287 (recusado vencido ou inativo ao gravar e ao finalizar);
+  - a tela da venda do ERP: o rótulo da opção padrão do lote diz que pula o vencido (ex.: "FEFO (o que vence primeiro, sem os
+    vencidos)"), e a ajuda ou o detalhe da venda continua mostrando o lote de cada saída;
+  - documentos: README da API › decisão 288 (o "Não mudou" vira a regra nova) e uma decisão nova (o próximo número livre,
+    conferido), ERP 15.4.2 da especificação, `docs/andamento.md`, roadmap §16 (D290 entregue) e este plano.
+- **Migrações:** nenhuma.
+- **Testes:** integração nos PostgreSQL 16 e 18 (`apps/api/test/integracao`): a venda do ERP sem lote com um lote vencido e um
+  válido baixa só o válido; com só o vencido e o inativo, sai sem lote; a sobra além do saldo dos válidos sai sem lote; o lote que
+  vence hoje no fuso da loja entra (e o de ontem não), com o fuso da loja diferente do UTC na virada do dia; a ficha técnica e o
+  componente do combo da venda do ERP seguem a mesma regra; o cancelamento devolve ao mesmo lote da saída; a **venda do caixa** sem
+  lote, com o mesmo cenário, continua baixando o vencido primeiro (a regra não vaza); um documento que não é venda do ERP
+  (transferência ou perda) também não muda; o modo `estoque.lote_baixa_sem_informar` diferente de `fefo` não divide. Unitário do
+  shared, se a filtragem ficar lá. Vitest do ERP do rótulo.
+- **Pronto:** a venda do ERP sem lote escolhido nunca baixa um lote vencido nem inativo; a do caixa segue como está.
+- **Depende de:** F3-B57, PR-28 (D287).
+- **[Feito (F3-B72)]** README da API › decisão 298 (e a 288 atualizada), do ERP: só o rótulo; ERP 15.4.2; sem migração, sem
+  contrato, evento, chave ou pacote novos, sem mudança no `versoes_schema` (nada desce diferente ao caixa). No motor, a opção
+  `OpcoesLancamento.fefoLotesVendaveis: { hoje }` do `lancarDocumento` (por documento: o Finalizar só lança as saídas da venda):
+  com ela, o `dividirFefo` tira da lista o lote inativo, o excluído e o vencido em `hoje` (`loteVencido` do shared) antes de
+  dividir, e sem nenhum vendável com saldo a saída fica sem lote. O Finalizar (`vendas/finalizar-erp.ts`) resolve o `hoje`
+  no fuso da loja (`now() at time zone fuso_horario`, o `now()` da transação, o mesmo da recusa do lote escolhido) e passa a
+  opção; nenhum outro chamador passa. A filtragem ficou na API (não há função nova no shared: a regra do vencido é a
+  `loteVencido`, já com unitário). No ERP, o rótulo "FEFO (o que vence primeiro, sem os vencidos)". Testes de integração em
+  `finalizar-venda-erp.test.ts` e `lotes-motor.test.ts` (os casos da lista acima; o "perda" é a Saída do acerto sem lote) e o
+  vitest do `FormularioVenda.test.tsx`.
+
 #### F3-B66 – Catálogos grandes e longo período offline (SYNC 6.13, 19.3; PDV 32.4)
 - **Tamanho:** M · **Rigor:** completo (migração de índices, desempenho)
 - **Entregas:**

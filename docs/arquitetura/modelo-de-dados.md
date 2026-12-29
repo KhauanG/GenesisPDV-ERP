@@ -2543,7 +2543,10 @@ dele ou sem estoque (trigger `tg_movimentos_estoque_lote`, migração 0020); o p
 depois de gravados. A saída sem lote de produto com lote de saldo positivo é dividida por lote em FEFO (validade, depois
 o id do lote), com a sobra sem lote, conforme `estoque.lote_baixa_sem_informar` (padrão `fefo`; `nao_baixar` deixa o
 saldo por lote só com o que informa o lote; roadmap D48); o lote informado em outra linha do mesmo documento (ou em
-outro item do mesmo acerto) é reservado antes da divisão. Estorno e compensação voltam ao lote do movimento desfeito, e o
+outro item do mesmo acerto) é reservado antes da divisão. Na venda do ERP (Fase 3, F3-B72; D290 (A); README da API ›
+decisão 298), a divisão usa só os lotes vendáveis (`fefoLotesVendaveis`: ativos, não excluídos e não vencidos no fuso
+da loja): sem vendável com saldo, a saída fica sem lote, e a parte que eles não cobrem também sai sem lote; o lote de
+fora fica com o saldo (a venda do caixa e os outros documentos seguem a regra geral). Estorno e compensação voltam ao lote do movimento desfeito, e o
 estorno do ERP confere também o saldo do lote (a mesma regra do saldo negativo). Como o saldo do lote é a soma dos
 movimentos com ele, Σ `saldos_lote` + a parte sem lote = `saldos_estoque` da linha em qualquer modo.
 

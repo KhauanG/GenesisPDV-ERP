@@ -800,7 +800,8 @@ export async function calcular(
     // O lote escolhido (MD 3.6.9; a regra do `conferirLotesItens` do acerto e do motor): do produto, da variação da
     // linha e do estoque da loja, ou sem estoque; ativo e não vencido (decisão 288, D287 (A): o ERP não tem a
     // liberação `pdv.venda.vender_vencido` do caixa). O Finalizar (F3-B57) grava de novo por aqui, então o lote que
-    // venceu ou foi inativado depois do rascunho também é recusado nele. Sem lote, pelo FEFO.
+    // venceu ou foi inativado depois do rascunho também é recusado nele. Sem lote, pelo FEFO só dos lotes vendáveis
+    // (o vencido e o inativo ficam fora da divisão do motor: decisão 298, D290 (A)).
     let lote: Simples['lote'] = null;
     if (item.loteId) {
       const l = lotes.find((x) => x.id === item.loteId!.toLowerCase());
