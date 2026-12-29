@@ -588,3 +588,46 @@ public class ComandoRecebido
     /// <summary>JSON do resultado (<c>CHECK (json_valid)</c>).</summary>
     public string? Resultado { get; set; }
 }
+
+/// <summary>
+/// <c>vendas_orcamento_locais</c> (só local, não sobe; PDV 24.1; Fase 3, F3-B63; README › decisão 140): o orçamento importado
+/// na venda, com o que ele dizia do desconto no total (o <see cref="Core.Vendas.VinculoOrcamento"/>) e a parcela dele no
+/// <c>desconto_total</c> gravado (<see cref="DescontoOrcamento"/>), para a venda relida (a queda de energia, a suspensa
+/// recuperada) separar a parte do operador. A coluna da nuvem é só a <c>vendas.orcamento_id</c>: nada mais muda no evento.
+/// Fora do <c>Esquema.g.cs</c>; a linha fica depois do encerramento (a reimpressão e a marca do orçamento convertido).
+/// </summary>
+public class VendaOrcamentoLocal
+{
+    public Guid VendaId { get; set; }
+    public Guid OrcamentoId { get; set; }
+    public string Codigo { get; set; } = string.Empty;
+    [Escala(Escalas.Dinheiro)] public decimal DescontoValor { get; set; }
+    [Escala(Escalas.Dinheiro)] public decimal BaseValorTotal { get; set; }
+    public bool Vencido { get; set; }
+    [Escala(Escalas.Dinheiro)] public decimal DescontoOrcamento { get; set; }
+    public DateTimeOffset RegistradoEm { get; set; }
+}
+
+/// <summary>
+/// <c>itens_venda_orcamento_locais</c> (só local, não sobe; F3-B63; README › decisão 140): o que o orçamento dizia do item
+/// importado (o <see cref="Core.Vendas.DadosItemOrcamento"/>) e a parte do desconto do item que veio dele. Na nuvem vai só o
+/// <c>itens_venda.item_orcamento_id</c>. Espelha as linhas do orçamento na venda; fora do <c>Esquema.g.cs</c>. O
+/// <see cref="OrcamentoId"/> é o orçamento de onde a linha veio (a cancelada de um orçamento tirado da venda continua
+/// dele, e o evento não a liga ao importado depois); as duas quantidades do orçamento inteiro dão o preço de volume dele
+/// (<see cref="Core.Vendas.DadosItemOrcamento"/>).
+/// </summary>
+public class ItemVendaOrcamentoLocal
+{
+    public Guid ItemVendaId { get; set; }
+    public Guid VendaId { get; set; }
+    public Guid OrcamentoId { get; set; }
+    public Guid ItemOrcamentoId { get; set; }
+    [Escala(Escalas.Quantidade)] public decimal Quantidade { get; set; }
+    [Escala(Escalas.Preco)] public decimal PrecoUnitario { get; set; }
+    [Escala(Escalas.Dinheiro)] public decimal DescontoItem { get; set; }
+    [Escala(Escalas.Dinheiro)] public decimal ValorTotal { get; set; }
+    public bool MantemPreco { get; set; }
+    [Escala(Escalas.Dinheiro)] public decimal DescontoItemOrcamento { get; set; }
+    [Escala(Escalas.Quantidade)] public decimal? QuantidadeProdutoOrcamento { get; set; }
+    [Escala(Escalas.Quantidade)] public decimal? QuantidadeGrupoOrcamento { get; set; }
+}

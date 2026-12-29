@@ -201,6 +201,34 @@ public static class FabricaEventos
     }
 
     /// <summary>
+    /// <c>orcamento.convertido</c> v1 (SYNC 9.19; PDV 24.1; F3-B63): a venda finalizada que importou o orçamento, gravado no
+    /// mesmo commit do <c>venda.finalizada</c> e logo depois dele na fila (a sequência seguinte). Agregado <c>orcamento</c>;
+    /// depende da venda (a nuvem aplica a conversão só com a venda gravada). Quem executou é o operador da venda.
+    /// </summary>
+    public static EventoParaOutbox OrcamentoConvertido(Venda venda, Guid eventoId)
+    {
+        ArgumentNullException.ThrowIfNull(venda);
+        if (venda.Status != StatusVenda.Finalizada || venda.FinalizadaEm is not { } finalizadaEm || venda.OrcamentoId is not { } orcamentoId)
+        {
+            throw new InvalidOperationException("orcamento.convertido exige a venda finalizada com o orçamento importado.");
+        }
+
+        var payload = new JsonObject
+        {
+            ["orcamento_id"] = F.Uuid(orcamentoId),
+            ["venda_id"] = F.Uuid(venda.Id),
+            ["convertido_em"] = F.DataHora(finalizadaEm),
+        };
+        var jcs = Jcs.Serializar(payload);
+        return new EventoParaOutbox(eventoId, "orcamento.convertido", 1, "orcamento", orcamentoId, finalizadaEm, jcs, Jcs.Sha256Hex(jcs))
+        {
+            UsuarioId = venda.OperadorId,
+            SessaoCaixaId = venda.SessaoCaixaId,
+            Dependencias = [new DependenciaOutbox("venda", venda.Id)],
+        };
+    }
+
+    /// <summary>
     /// <c>pessoa.criada_no_caixa</c> v1 (SYNC 9.18; PDV 14.3; F3-B38): o cadastro rápido do caixa, agregado <c>pessoa</c>
     /// com o id local, gravado no mesmo commit da linha de <c>pessoas_locais</c>. O payload é a linha (o <c>endereco</c>
     /// guardado em JSON vira o objeto), mais o <c>nascimento</c> e a categoria <c>cliente</c> fora dela, como no contrato.
@@ -325,14 +353,18 @@ public static class FabricaEventos
                 ["vasilhame_item_origem_id"] = F.Uuid(i.VasilhameItemOrigemId),
 
                 // Lote (PDV 10.8; F3-B20): o da lista com o id e a validade, o digitado fora dela só com o texto (a nuvem o
-                // procura pelo código, D76), nulos sem lote. Comanda e orçamento (PDV-3) ainda sem dado. O vendedor do item é
+                // procura pelo código, D76), nulos sem lote. A comanda (PDV-3) ainda sem dado. O vendedor do item é
                 // o da venda (PDV 15; F3-B28: o caixa não tem vendedor por item, que é da comanda): a nuvem calcula a
                 // comissão pelo dele e anula o que não vale.
                 ["lote_id"] = F.Uuid(i.Lote?.Id),
                 ["lote"] = i.Lote?.Codigo,
                 ["validade_lote"] = F.Data(i.Lote?.Validade),
                 ["item_comanda_id"] = null,
-                ["item_orcamento_id"] = null,
+                // Só a linha do orçamento que a venda leva tem o vínculo (F3-B63): a de um orçamento tirado da venda fica
+                // cancelada e sem ele, mesmo com outro orçamento importado depois.
+                ["item_orcamento_id"] = F.Uuid(i.Orcamento is { } doOrcamento && doOrcamento.OrcamentoId == v.OrcamentoId
+                    ? doOrcamento.ItemOrcamentoId
+                    : null),
                 ["vendedor_id"] = F.Uuid(v.VendedorId),
 
                 // Snapshot fiscal (modelo 3.11.3, schema_fiscal 2): chega com a NFC-e (1D); a loja não fiscal manda nulo.
@@ -432,7 +464,7 @@ public static class FabricaEventos
                 ["cpf_cnpj_nota"] = v.CpfCnpjNota,
                 ["nome_nota"] = v.NomeNota,
                 ["tipo_preco"] = v.TipoPreco,
-                ["orcamento_id"] = null,
+                ["orcamento_id"] = F.Uuid(v.OrcamentoId),
                 ["comanda_id"] = null,
                 ["pedido_id"] = null,
                 ["qtd_itens"] = v.QtdItens,

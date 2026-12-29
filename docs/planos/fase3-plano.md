@@ -2967,6 +2967,7 @@ conferida, e o merge fica para depois das 17h (o vigia implanta após a meia-noi
 
 #### F3-B63 – Orçamento no caixa: importar (F9) e criar
 - **Tamanho:** G · **Rigor:** completo (dinheiro)
+- **[Feito em parte (F3-B63)]** README do PDV › decisão 140, da API › decisão 292; PDV 24.1; migração EF só local `OrcamentosCaixa` (`vendas_orcamento_locais`, `itens_venda_orcamento_locais`); nenhuma na nuvem. Entregue: o portão da onda, a tecla (a API liga o F9 da empresa), a pergunta do início, importar (F9 e `ORC`), a reserva e o canal único com o fallback offline (a consulta antes da reserva, a versão nova no ERP recusa e chama a sincronização, o `POST` sem resposta conferido pela consulta, o evento pendente do caixa), o mesmo orçamento numa venda só do caixa, o cliente e as observações como na conversão do ERP, os "Cascos trazidos" das retornáveis, o preço da linha mantida igual ao do `rascunho-erp.ts` (vetores no shared), tirar o orçamento com a regra do F4 e a auditoria, a terceira parcela do desconto, o `orcamento.convertido` no mesmo commit com o espelho Convertido, soltar ao cancelar e ao tirar o orçamento e a linha adiada. Fica para um bloco seguinte do PR-29: **criar** ("Salvar como orçamento", o encerramento sem venda e a impressão), os diálogos normais na importação (hoje o item com complemento obrigatório, lote, balança, variação, combo ou preço digitado fica de fora com o aviso), soltar ao esvaziar a venda, renovar ao recuperar a suspensa, o aviso do ERP com o botão para a tabela de atalhos (hoje a ajuda da chave) e o aviso do ERP com só `vendas.solicita_id_orcamento` ligada (hoje só a ajuda dela diz que depende de `pdv.orcamento_pdv`; lacuna registrada).
 - **Entregas:**
   - **portão da onda:** `RecursoNuvem.OrcamentoR5 = ("orcamento.criado_no_caixa", 1)`, ao lado do `OndaR3` e do `ComodatoR4`; abre o
     F9, o `ORC` + código e a pergunta do início. Sem o anúncio, o F9 bipa e a venda segue normal;
@@ -2974,10 +2975,11 @@ conferida, e o merge fica para depois das 17h (o vigia implanta após a meia-noi
     ligar só `pdv.orcamento_pdv` não bastaria. Ao gravar a chave = Sim, na empresa ou numa loja, a API liga a linha
     `pedidos_orcamentos` **da empresa** na mesma transação, com auditoria; a loja sem a chave continua bipando, porque o `AcaoLigada`
     do caixa exige a chave e o recurso da onda. Se a tecla já estiver em uso por outra ação habilitada, a chave é gravada, a linha não,
-    e o ERP avisa com um botão para a tabela de atalhos. Desligar a chave não mexe na linha;
+    e o ERP avisa com um botão para a tabela de atalhos (no F3-B63, só a ajuda da chave diz; o aviso com o botão fica para
+    depois). Desligar a chave não mexe na linha;
   - **a pergunta no início da venda** ("Nº do orçamento") só aparece com `vendas.solicita_id_orcamento` **e** `pdv.orcamento_pdv`
     ligadas, o recurso da onda e `pdv.orcamento.importar` no operador; senão a venda começa direto. O ERP avisa quando só a primeira
-    está ligada;
+    está ligada (no F3-B63, só a ajuda estática de `vendas.solicita_id_orcamento`; o aviso pela chave em vigor fica para depois);
   - **importar** (`pdv.orcamento.importar`): F9 › Importar (a lista local dos abertos da loja) ou `ORC` + código; válido mantém o
     preço (`origem_preco = 'orcamento'`) e o desconto; vencido recalcula, sem o desconto, com aviso; reserva online com o fallback
     offline e o aviso, e a regra de canal único (PDV 24.1); o casco não vem do orçamento, entra pela regra normal da venda. Produto com

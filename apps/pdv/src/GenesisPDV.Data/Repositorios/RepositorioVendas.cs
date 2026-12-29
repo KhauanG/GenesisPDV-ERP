@@ -95,7 +95,8 @@ public sealed class RepositorioVendas(IDbContextFactory<PdvDbContext> fabrica, I
         return MapeadorVenda.ParaDominio(
             registro, liberacoes, await CobrancasAsync(db, id, ct), await FormasAsync(db, registro, ct),
             await CascosDescontadosAsync(db, id, ct), await GeladosAsync(db, id, ct), estado.TipoPrecoAntesParcelado,
-            await LimiteValorLiberadoAteAsync(db, id, liberacoes, ct), await CascosEmprestadosAsync(db, id, ct));
+            await LimiteValorLiberadoAteAsync(db, id, liberacoes, ct), await CascosEmprestadosAsync(db, id, ct),
+            await OrcamentoAsync(db, id, ct), await ItensOrcamentoAsync(db, id, ct));
     }
 
     public async Task<Venda?> ObterAsync(Guid id, CancellationToken ct = default)
@@ -114,10 +115,13 @@ public sealed class RepositorioVendas(IDbContextFactory<PdvDbContext> fabrica, I
             registro, liberacoes, await CobrancasAsync(db, id, ct), await FormasAsync(db, registro, ct),
             await CascosDescontadosAsync(db, id, ct), await GeladosAsync(db, id, ct),
             estado?.VendaAtualId == id ? estado.TipoPrecoAntesParcelado : null,
-            await LimiteValorLiberadoAteAsync(db, id, liberacoes, ct), await CascosEmprestadosAsync(db, id, ct));
+            await LimiteValorLiberadoAteAsync(db, id, liberacoes, ct), await CascosEmprestadosAsync(db, id, ct),
+            await OrcamentoAsync(db, id, ct), await ItensOrcamentoAsync(db, id, ct));
     }
 
-    public async Task<long> EncerrarAsync(Venda venda, EventoParaOutbox? evento, RegistroAuditoria? auditoria = null, CancellationToken ct = default)
+    public async Task<long> EncerrarAsync(
+        Venda venda, EventoParaOutbox? evento, RegistroAuditoria? auditoria = null, CancellationToken ct = default,
+        IReadOnlyList<EventoParaOutbox>? seguintes = null)
     {
         ArgumentNullException.ThrowIfNull(venda);
         if (venda.Aberta)
@@ -154,6 +158,23 @@ public sealed class RepositorioVendas(IDbContextFactory<PdvDbContext> fabrica, I
             if (venda.Status == StatusVenda.Finalizada)
             {
                 db.MovimentosVale.AddRange(RepositorioVales.Utilizacoes(venda, evento.Id, relogio.Agora));
+            }
+
+            foreach (var seguinte in seguintes ?? [])
+            {
+                await _gravador.GravarAsync(db, seguinte, ct);
+            }
+
+            // F3-B63 (PDV 24.1): o orçamento importado fica convertido no espelho já no commit da venda; a linha que descer
+            // antes de a nuvem aplicar a conversão espera em `alteracoes_adiadas` (AplicadorPull), sem desfazê-la.
+            if (venda.Status == StatusVenda.Finalizada && venda.OrcamentoId is { } orcamentoId
+                && await db.Set<OrcamentoRegistro>().FirstOrDefaultAsync(o => o.Id == orcamentoId, ct) is { } orcamento)
+            {
+                orcamento.Status = "convertido";
+                orcamento.VendaId = venda.Id;
+                orcamento.ConvertidoEm = venda.FinalizadaEm;
+                orcamento.ReservadoTerminalId = null;
+                orcamento.ReservadoAte = null;
             }
         }
 
@@ -450,6 +471,13 @@ public sealed class RepositorioVendas(IDbContextFactory<PdvDbContext> fabrica, I
             db.CascosEmprestadosVenda.RemoveRange(emprestados.Values);
         }
 
+        // O orçamento importado (F3-B63): a linha da venda e as dos itens espelham o Core; a venda que nunca teve orçamento
+        // não tem linha (nem consulta as tabelas).
+        if (venda.TeveOrcamento)
+        {
+            await GravarOrcamentoAsync(db, venda, ct);
+        }
+
         // A marca do gelado (F3-B18): espelha os itens gelados — o acréscimo muda com o Alt+G, e o gelado tirado sai.
         var gelados = await db.ItensVendaGelados.Where(g => g.VendaId == venda.Id).ToDictionaryAsync(g => g.ItemVendaId, ct);
         foreach (var item in venda.Itens.Where(i => i.Gelado))
@@ -478,6 +506,46 @@ public sealed class RepositorioVendas(IDbContextFactory<PdvDbContext> fabrica, I
             MapeadorVenda.CopiarCobranca(venda, cobranca, linha, relogio.Agora);
         }
     }
+
+    private async Task GravarOrcamentoAsync(PdvDbContext db, Venda venda, CancellationToken ct)
+    {
+        var linha = await db.VendasOrcamento.FirstOrDefaultAsync(o => o.VendaId == venda.Id, ct);
+        if (venda.Orcamento is { } orcamento)
+        {
+            if (linha is null)
+            {
+                db.VendasOrcamento.Add(MapeadorVenda.ParaLinha(venda.Id, orcamento, venda.DescontoOrcamento, relogio.Agora));
+            }
+            else
+            {
+                linha.DescontoOrcamento = venda.DescontoOrcamento;
+            }
+        }
+        else if (linha is not null)
+        {
+            db.VendasOrcamento.Remove(linha);
+        }
+
+        var itens = await db.ItensVendaOrcamento.Where(i => i.VendaId == venda.Id).ToDictionaryAsync(i => i.ItemVendaId, ct);
+        foreach (var item in venda.Itens.Where(i => i.Orcamento is not null))
+        {
+            if (itens.Remove(item.Id, out var existente))
+            {
+                existente.DescontoItemOrcamento = item.DescontoItemOrcamento;
+                continue;
+            }
+
+            db.ItensVendaOrcamento.Add(MapeadorVenda.ParaLinhaOrcamento(venda.Id, item));
+        }
+
+        db.ItensVendaOrcamento.RemoveRange(itens.Values);
+    }
+
+    private static Task<VendaOrcamentoLocal?> OrcamentoAsync(PdvDbContext db, Guid vendaId, CancellationToken ct) =>
+        db.VendasOrcamento.AsNoTracking().FirstOrDefaultAsync(o => o.VendaId == vendaId, ct);
+
+    private static async Task<List<ItemVendaOrcamentoLocal>> ItensOrcamentoAsync(PdvDbContext db, Guid vendaId, CancellationToken ct) =>
+        await db.ItensVendaOrcamento.AsNoTracking().Where(i => i.VendaId == vendaId).ToListAsync(ct);
 
     /// <summary>Linhas do espelho das formas dos pagamentos da venda (as regras sem coluna em <c>pagamentos_venda</c>).</summary>
     private static async Task<Dictionary<Guid, FormaPagamentoRegistro>> FormasAsync(PdvDbContext db, VendaRegistro venda, CancellationToken ct)

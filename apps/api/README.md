@@ -11207,6 +11207,18 @@ pela recomendação, aval do dono de 24/12/2026).
      que também converteu fica com o orçamento; e o `venda-calculo.spec.ts` do shared (as parcelas, o teto e a origem; o
      `valorDaLinhaMantida` acima e abaixo da quantidade, o volume perdido no limite e a média sem virar desconto; o
      `precoKitMantido`).
+292. **O F9 da empresa liga com "Orçamento no PDV"** (Fase 3, F3-B63; PDV 24.1, 28.1; README do PDV › decisão 140; sem
+     migração). O F9 (`pedidos_orcamentos`) nasce desligado no seed e no catálogo do `MapaAtalhos`, então ligar só
+     `pdv.orcamento_pdv` não bastaria. No `PUT /configuracoes`, a gravação que muda a chave para Sim (na empresa ou no
+     "Personalizar" de uma loja) liga a linha `pedidos_orcamentos` **da empresa** na mesma transação
+     (`ligarAtalhoOrcamento`), com a auditoria `editar` em `atalhos_pdv`; a loja sem a chave continua bipando, porque o caixa
+     exige a chave e o recurso da onda. Com a tecla dela em uso por outra ação habilitada da empresa
+     (`uq_atalhos_pdv_tecla`), a chave grava e a linha não; o ERP só diz isso na ajuda da chave (trocar a tecla na aba
+     Atalhos) — o aviso com o botão para a tabela, como o plano pedia, fica para depois. Desligar a chave não mexe na
+     linha. O ERP também diz, na ajuda de `vendas.solicita_id_orcamento`, que ela só vale com `pdv.orcamento_pdv`. Nada
+     muda no handler do `venda.finalizada` nem do `orcamento.convertido` (o caixa já manda o que a decisão 289 pede).
+     Teste: o caso do F3-B63 no `formas-configuracoes.test.ts` (tecla ocupada não liga; ligada na empresa liga com a
+     auditoria; desligar não mexe).
 
 ## O que ainda não foi feito (Fase 0)
 

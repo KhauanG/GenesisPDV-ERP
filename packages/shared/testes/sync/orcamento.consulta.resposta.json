@@ -1,0 +1,20 @@
+{
+  "agora_servidor": "2026-12-28T15:10:00.250Z",
+  "id": "01a18760-5a6b-7c8d-9e0f-1a2b3c4d5f21",
+  "codigo": 321,
+  "status": "aberto",
+  "ativo": true,
+  "excluido": false,
+  "data": "2026-12-27",
+  "dias_validade": 7,
+  "valido_ate": "2027-01-03",
+  "vencido": false,
+  "venda_id": null,
+  "convertido_em": null,
+  "reserva": {
+    "propria": true,
+    "numero_caixa": 2,
+    "reservado_ate": "2026-12-28T17:10:00.250Z"
+  },
+  "versao": 1904417
+}

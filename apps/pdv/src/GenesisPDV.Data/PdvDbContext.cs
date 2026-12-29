@@ -58,6 +58,8 @@ public class PdvDbContext(DbContextOptions<PdvDbContext> options) : DbContext(op
     public DbSet<CascoEmprestadoVendaLocal> CascosEmprestadosVenda => Set<CascoEmprestadoVendaLocal>();
     public DbSet<ItemVendaGeladoLocal> ItensVendaGelados => Set<ItemVendaGeladoLocal>();
     public DbSet<VendaSuspensaLocal> VendasSuspensas => Set<VendaSuspensaLocal>();
+    public DbSet<VendaOrcamentoLocal> VendasOrcamento => Set<VendaOrcamentoLocal>();
+    public DbSet<ItemVendaOrcamentoLocal> ItensVendaOrcamento => Set<ItemVendaOrcamentoLocal>();
     public DbSet<PessoaLocalRegistro> PessoasLocais => Set<PessoaLocalRegistro>();
     public DbSet<BloqueioSenhaLocal> BloqueiosSenhaLocal => Set<BloqueioSenhaLocal>();
     public DbSet<ComandoRecebido> ComandosRecebidos => Set<ComandoRecebido>();
@@ -372,6 +374,37 @@ public class PdvDbContext(DbContextOptions<PdvDbContext> options) : DbContext(op
             e.HasKey(x => x.VendaId);
             e.HasOne<VendaRegistro>().WithMany().HasForeignKey(x => x.VendaId)
                 .HasConstraintName("fk_vendas_suspensas_locais_venda_id").OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // F3-B63: o orçamento importado na venda e os itens dele (só locais, README › decisão 140).
+        modelBuilder.Entity<VendaOrcamentoLocal>(e =>
+        {
+            e.ToTable("vendas_orcamento_locais", t =>
+            {
+                t.HasCheckConstraint("ck_vendas_orcamento_locais_desconto", "desconto_valor >= 0 and base_valor_total >= 0 and desconto_orcamento >= 0");
+            });
+            e.HasKey(x => x.VendaId);
+            e.HasIndex(x => x.OrcamentoId).HasDatabaseName("ix_vendas_orcamento_locais_orcamento_id");
+            e.HasOne<VendaRegistro>().WithMany().HasForeignKey(x => x.VendaId)
+                .HasConstraintName("fk_vendas_orcamento_locais_venda_id").OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<ItemVendaOrcamentoLocal>(e =>
+        {
+            e.ToTable("itens_venda_orcamento_locais", t =>
+            {
+                t.HasCheckConstraint("ck_itens_venda_orcamento_locais_quantidade", "quantidade > 0");
+                t.HasCheckConstraint("ck_itens_venda_orcamento_locais_desconto", "desconto_item >= 0 and desconto_item_orcamento >= 0");
+                t.HasCheckConstraint(
+                    "ck_itens_venda_orcamento_locais_quantidades_orcamento",
+                    "(quantidade_produto_orcamento is null or quantidade_produto_orcamento > 0) and (quantidade_grupo_orcamento is null or quantidade_grupo_orcamento > 0)");
+            });
+            e.HasKey(x => x.ItemVendaId);
+            e.HasIndex(x => x.VendaId).HasDatabaseName("ix_itens_venda_orcamento_locais_venda_id");
+            e.HasOne<VendaRegistro>().WithMany().HasForeignKey(x => x.VendaId)
+                .HasConstraintName("fk_itens_venda_orcamento_locais_venda_id").OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<ItemVendaRegistro>().WithMany().HasForeignKey(x => x.ItemVendaId)
+                .HasConstraintName("fk_itens_venda_orcamento_locais_item_venda_id").OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<PessoaLocalRegistro>(e =>

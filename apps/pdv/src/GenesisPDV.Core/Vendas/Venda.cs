@@ -46,7 +46,7 @@ public sealed record EstadoVenda(
 /// Agregado da venda do PDV: itens, descontos, pagamentos, totais e troco (PDV 10–17, 34.1). Toda regra de valor
 /// mora aqui; quem chama só persiste o resultado depois de cada operação (PDV 32.3).
 /// </summary>
-public sealed class Venda
+public sealed partial class Venda
 {
     public const int MaximoItens = 990;
     public const int MaximoPagamentos = 10;
@@ -78,6 +78,7 @@ public sealed class Venda
     /// <summary>Valores de <c>vendas.desconto_total_origem</c>.</summary>
     public const string OrigemDescontoOperador = "operador";
     public const string OrigemDescontoCliente = "cliente";
+    public const string OrigemDescontoOrcamento = "orcamento";
 
     private readonly List<ItemVenda> _itens = [];
     private readonly List<PagamentoVenda> _pagamentos = [];
@@ -197,7 +198,7 @@ public sealed class Venda
     /// <c>desconto_total_pct</c> do documento (sincronizacao.md 9.7): o % do operador só quando ele é o desconto inteiro;
     /// com o crédito dos cascos somado, o <c>desconto_total</c> não é mais esse % da venda e o campo vai nulo (C11c).
     /// </summary>
-    public decimal? DescontoTotalPctDocumento => DescontoCascos > 0m ? null : DescontoTotalPct;
+    public decimal? DescontoTotalPctDocumento => DescontoCascos > 0m || DescontoOrcamento > 0m ? null : DescontoTotalPct;
 
     /// <summary>
     /// <c>operador</c> quando o operador deu desconto no total (com ou sem os cascos); <c>cliente</c> quando o desconto é
@@ -337,9 +338,13 @@ public sealed class Venda
         IEnumerable<CobrancaPixVenda>? cobrancasPix = null,
         IEnumerable<CascoDescontado>? cascosDescontados = null,
         decimal? limiteValorLiberadoAte = null,
-        IEnumerable<CascoEmprestado>? cascosEmprestados = null)
+        IEnumerable<CascoEmprestado>? cascosEmprestados = null,
+        VinculoOrcamento? orcamento = null,
+        decimal descontoOrcamento = 0m)
     {
         var venda = new Venda(estado, fusoHorario, horaCorte, usaPrecoVolume);
+        venda.Orcamento = orcamento;
+        venda.TeveOrcamento = orcamento is not null;
         venda._itens.AddRange(itens.OrderBy(i => i.Sequencia));
         venda._pagamentos.AddRange(pagamentos.OrderBy(p => p.Sequencia));
         venda._liberacoes.AddRange((liberacoes ?? []).OrderBy(l => l.OcorridoEm).ThenBy(l => l.Id));
@@ -347,8 +352,9 @@ public sealed class Venda
         venda._cascosDescontados.AddRange((cascosDescontados ?? []).OrderBy(c => c.RegistradoEm).ThenBy(c => c.ProdutoVasilhameId));
         venda._cascosEmprestados.AddRange((cascosEmprestados ?? []).OrderBy(c => c.ProdutoVasilhameId).ThenBy(c => c.Id));
         venda.TeveCascosEmprestados = venda._cascosEmprestados.Count > 0;
-        // O `desconto_total` gravado soma os dois: a parte do operador é o que sobra do crédito dos cascos.
-        venda._descontoTotalOperador = Math.Max(0m, estado.DescontoTotal - venda.DescontoCascos);
+        // O `desconto_total` gravado soma as parcelas: a do operador é o que sobra do crédito dos cascos e da parcela do
+        // orçamento (F3-B63; a gravada na tabela local, refeita pelo recálculo logo abaixo).
+        venda._descontoTotalOperador = Math.Max(0m, estado.DescontoTotal - venda.DescontoCascos - (orcamento is null ? 0m : descontoOrcamento));
         venda.Recalcular(promocoes: ModoPromocoes.Manter);
         venda._avisos.Clear();
         // A linha `limite_valor` (F3-B24) volta liberada só até o total que o supervisor liberou (a auditoria dele), nunca
@@ -444,7 +450,7 @@ public sealed class Venda
             }
 
             item.PrecoVarejo ??= registrado.Produto.PrecoBase;
-            if (!item.Cancelado && ContaParaPreco(item) && OrigemPreco.PorQuantidade(item.OrigemPreco))
+            if (!item.Cancelado && PrecoPelaRegra(item) && OrigemPreco.PorQuantidade(item.OrigemPreco))
             {
                 var r = Resolver(registrado, item, porProduto, porGrupo);
                 // O gravado tem a camada de acréscimos (complementos e gelado) por cima do preço da regra.
@@ -515,7 +521,8 @@ public sealed class Venda
         bool liberaSemPreco = false,
         LoteItem? lote = null,
         AutorizacaoVencido? autorizacaoVencido = null,
-        AutorizacaoPeso? pesoDigitado = null) =>
+        AutorizacaoPeso? pesoDigitado = null,
+        DadosItemOrcamento? orcamento = null) =>
         Atomico(() =>
         {
             var vencido = ExigirAutorizacaoDoVencido(lote, autorizacaoVencido, agora);
@@ -525,8 +532,8 @@ public sealed class Venda
             }
 
             var item = AdicionarItemInterno(
-                resolvido!, multiplicador, codigoLido, agora, agrupar && pesoDigitado is null,
-                pesoDigitado is null ? origemEntrada : OrigemEntradaItem.Teclado, complementos, precoDigitado, liberaSemPreco, lote);
+                resolvido!, multiplicador, codigoLido, agora, agrupar && pesoDigitado is null && orcamento is null,
+                pesoDigitado is null ? origemEntrada : OrigemEntradaItem.Teclado, complementos, precoDigitado, liberaSemPreco, lote, orcamento);
             if (pesoDigitado is not null)
             {
                 item.PesoDigitado = true;
@@ -763,10 +770,16 @@ public sealed class Venda
         IReadOnlyCollection<Guid>? complementos,
         PrecoDigitado? precoDigitado,
         bool liberaSemPreco,
-        LoteItem? lote)
+        LoteItem? lote,
+        DadosItemOrcamento? orcamento = null)
     {
         ArgumentNullException.ThrowIfNull(resolvido);
         ExigirStatus(StatusVenda.EmAndamento, "incluir itens");
+        if (orcamento is not null && (Orcamento is null || precoDigitado is not null))
+        {
+            // O item do orçamento entra pelo orçamento ligado à venda (F3-B63), com o preço dele ou o do cadastro.
+            throw new InvalidOperationException("O item do orçamento entra com o orçamento ligado à venda e sem preço digitado.");
+        }
         var produto = resolvido.Produto;
         if (lote is not null && RegrasLote.MotivoTexto(lote.Codigo) is { } motivoLote)
         {
@@ -847,6 +860,7 @@ public sealed class Venda
                 && !i.EhKit
                 && !i.EhCasco
                 && OrigemPreco.Recalculavel(i.OrigemPreco)
+                && i.Orcamento is null
                 && i.DescontoItem == 0m
                 && !i.Gelado
                 && RegrasComplementos.Mesmos(i.Complementos, escolhidos)
@@ -867,6 +881,8 @@ public sealed class Venda
         }
 
         ExigirEspacoItens(1);
+        // F3-B63: o item do orçamento válido começa no preço dele (o recálculo aplica a regra da linha do orçamento).
+        var precoInicial = (orcamento is { MantemPreco: true } o ? o.PrecoUnitario : registrado.Produto.PrecoBase) + acrescimo;
         var item = new ItemVenda(
             id: IdGerador.Novo(),
             sequencia: ProximaSequencia(),
@@ -877,15 +893,17 @@ public sealed class Venda
             unidade: produto.Unidade,
             fracionavel: produto.Fracionavel,
             quantidade: quantidade,
-            precoTabela: registrado.Produto.PrecoBase + acrescimo,
-            precoUnitario: registrado.Produto.PrecoBase + acrescimo,
-            origemPreco: registrado.Produto.Precos?.PrecoVendaLoja is not null ? OrigemPreco.Loja : OrigemPreco.Varejo,
-            valorBruto: ValorBrutoValido(quantidade, registrado.Produto.PrecoBase + acrescimo),
+            precoTabela: precoInicial,
+            precoUnitario: precoInicial,
+            origemPreco: orcamento is { MantemPreco: true } ? OrigemPreco.Orcamento
+                : registrado.Produto.Precos?.PrecoVendaLoja is not null ? OrigemPreco.Loja : OrigemPreco.Varejo,
+            valorBruto: ValorBrutoValido(quantidade, precoInicial),
             descontoItem: 0m,
             incluidoEm: agora,
             origemEntrada: origemEntrada,
             complementos: escolhidos,
-            lote: lote)
+            lote: lote,
+            orcamento: orcamento)
         {
             Embalagem = embalagem,
             PrecoVarejo = registrado.Produto.PrecoBase,
@@ -1280,7 +1298,9 @@ public sealed class Venda
             }
 
             ExigirMultiploDoFator(item, q, "O cancelamento parcial");
-            if (item.DescontoItem > 0m || (item.DescontoPromocao > 0m && !ReavaliaPromocoes))
+            // O desconto que veio do orçamento (F3-B63; D258) não impede: o restante leva o vínculo, e o recálculo refaz a
+            // parte dele na proporção da quantidade que ficou. Só o do operador precisa sair antes.
+            if (item.DescontoNoLimite > 0m || (item.DescontoPromocao > 0m && !ReavaliaPromocoes))
             {
                 throw new RegraNegocioException("Item com desconto: remova o desconto antes do cancelamento parcial.");
             }
@@ -1310,7 +1330,10 @@ public sealed class Venda
                 quantidadeReferenciaPreco: item.QuantidadeReferenciaPreco,
                 complementos: RegrasComplementos.Copiar(item.Complementos),
                 acrescimoGelada: item.AcrescimoGelada,
-                lote: item.Lote)
+                lote: item.Lote,
+                // A linha do orçamento continua dele (o item_orcamento_id, o preço até a quantidade dele e a parte na
+                // parcela do total, F3-B63): sem o vínculo, o restante sairia da proporção e da precificação do orçamento.
+                orcamento: item.Orcamento)
             {
                 Embalagem = item.Embalagem,
                 PrecoVarejo = item.PrecoVarejo,
@@ -1931,7 +1954,7 @@ public sealed class Venda
     public DicaFaixa? DicaPreco(ItemVenda item)
     {
         ArgumentNullException.ThrowIfNull(item);
-        if (item.Cancelado || !ContaParaPreco(item) || !_produtos.TryGetValue(item.ProdutoId, out var registrado))
+        if (item.Cancelado || !PrecoPelaRegra(item) || !_produtos.TryGetValue(item.ProdutoId, out var registrado))
         {
             return null;
         }
@@ -1989,8 +2012,15 @@ public sealed class Venda
         return registrado;
     }
 
-    /// <summary>Linhas que somam na quantidade de referência: não contam combo, casco (11.3.1) nem orçamento.</summary>
+    /// <summary>
+    /// Linhas que somam na quantidade de referência: não contam combo nem casco (11.3.1). A linha com o preço do orçamento
+    /// conta (F3-B63; o <c>porProduto</c>/<c>porGrupo</c> do <c>rascunho-erp.ts</c>: o cliente leva a quantidade), mas o
+    /// preço dela segue o orçamento (<see cref="PrecoPelaRegra"/>).
+    /// </summary>
     private static bool ContaParaPreco(ItemVenda item) => !item.EhKit && !item.EhCasco;
+
+    /// <summary>A linha cujo preço segue a regra 11.3: soma na referência e não tem o preço do orçamento.</summary>
+    private static bool PrecoPelaRegra(ItemVenda item) => ContaParaPreco(item) && !item.PrecoDoOrcamento;
 
     private (Dictionary<Guid, decimal> PorProduto, Dictionary<Guid, decimal> PorGrupo) QuantidadesDeReferencia()
     {
@@ -2032,7 +2062,7 @@ public sealed class Venda
         }
 
         var (porProduto, porGrupo) = QuantidadesDeReferencia();
-        foreach (var item in ItensAtivos.Where(i => ContaParaPreco(i) && !i.PrecoFixado && OrigemPreco.Recalculavel(i.OrigemPreco)).ToList())
+        foreach (var item in ItensAtivos.Where(i => PrecoPelaRegra(i) && !i.PrecoFixado && OrigemPreco.Recalculavel(i.OrigemPreco)).ToList())
         {
             if (!_produtos.TryGetValue(item.ProdutoId, out var registrado))
             {
@@ -2040,6 +2070,15 @@ public sealed class Venda
             }
 
             AplicarPreco(item, Resolver(registrado, item, porProduto, porGrupo));
+        }
+
+        // F3-B63: a linha com o preço do orçamento segue o orçamento até a quantidade dele e o cadastro no que passar.
+        foreach (var item in ItensAtivos.Where(i => i.PrecoDoOrcamento && !i.EhKit && !i.PrecoFixado).ToList())
+        {
+            if (_produtos.TryGetValue(item.ProdutoId, out var registrado))
+            {
+                PrecificarLinhaDoOrcamento(item, registrado, porProduto, porGrupo);
+            }
         }
     }
 
@@ -2242,7 +2281,8 @@ public sealed class Venda
             return AplicarDescontoCombo(item, kit, desconto, limiteOperadorPct, liberacao);
         }
 
-        var maximo = item.ValorBruto - item.DescontoPromocao;
+        // F3-B63 (D258): o desconto do operador entra por cima da parte do orçamento, que fica de fora do limite.
+        var maximo = item.ValorBruto - item.DescontoPromocao - item.DescontoItemOrcamento;
         var valor = desconto.ValorSobre(item.ValorBruto);
         if (valor <= 0m || valor >= maximo)
         {
@@ -2255,9 +2295,9 @@ public sealed class Venda
         var ativos = ItensAtivos.ToList();
         var medidaItem = new MedidaDesconto(valor + item.ReducaoPrecoManual, item.ValorTabela, arredondaAgora);
         var medidaVenda = new MedidaDesconto(
-            ativos.Sum(i => i.Sequencia == sequencia ? valor : i.DescontoItem) + ativos.Sum(i => i.ReducaoPrecoManual) + DescontoTotalDoOperador,
+            ativos.Sum(i => i.Sequencia == sequencia ? valor : i.DescontoNoLimite) + ativos.Sum(i => i.ReducaoPrecoManual) + DescontoTotalDoOperador,
             ativos.Sum(i => i.ValorTabela),
-            ativos.Count(i => i.Sequencia != sequencia && i.DescontoItem > 0m) + (DescontoTotalDoOperador > 0m ? 1 : 0) + arredondaAgora);
+            ativos.Count(i => i.Sequencia != sequencia && i.DescontoNoLimite > 0m) + (DescontoTotalDoOperador > 0m ? 1 : 0) + arredondaAgora);
 
         var resultado = AvaliarLimite([medidaItem, medidaVenda], valor, limiteOperadorPct, liberacao);
         if (!resultado.Aplicado)
@@ -2267,8 +2307,9 @@ public sealed class Venda
 
         Atomico(() =>
         {
-            item.DescontoItem = valor;
-            item.DescontoItemPct = desconto.Tipo == TipoDesconto.Percentual ? desconto.Valor : null;
+            item.DescontoItem = valor + item.DescontoItemOrcamento;
+            // O % só descreve o desconto inteiro do item: com a parte do orçamento (em R$), não é reaplicado.
+            item.DescontoItemPct = desconto.Tipo == TipoDesconto.Percentual && item.DescontoItemOrcamento == 0m ? desconto.Valor : null;
             item.TetoDescontoPct = Math.Max(limiteOperadorPct, medidaItem.Percentual);
             AceitarNoTetoDoTotal(medidaVenda, limiteOperadorPct, resultado.PorLiberacao);
             if (resultado.PorLiberacao)
@@ -2309,14 +2350,17 @@ public sealed class Venda
         ExigirStatus(StatusVenda.EmAndamento, "remover desconto");
         var item = ObterItemAtivo(sequencia);
         var linhas = item.Kit is { } kit ? LinhasDoCombo(kit.GrupoId) : [item];
-        if (linhas.All(l => l.DescontoItem == 0m))
+        if (linhas.All(l => l.DescontoNoLimite == 0m))
         {
-            throw new RegraNegocioException($"O item {sequencia} não tem desconto.");
+            throw new RegraNegocioException(linhas.Any(l => l.DescontoItemOrcamento > 0m)
+                ? $"O item {sequencia} só tem o desconto do orçamento, que fica com ele."
+                : $"O item {sequencia} não tem desconto.");
         }
 
         foreach (var linha in linhas)
         {
-            linha.DescontoItem = 0m;
+            // F3-B63: a parte do orçamento fica (sai com o item ou com o orçamento).
+            linha.DescontoItem = linha.DescontoItemOrcamento;
             linha.DescontoItemPct = null;
             linha.TetoDescontoPct = null;
         }
@@ -2355,6 +2399,12 @@ public sealed class Venda
             throw new RegraNegocioException($"O item {sequencia} é de etiqueta de balança por valor: o valor é o impresso (cancele e bipe de novo).");
         }
 
+        if (item.PrecoDoOrcamento)
+        {
+            // F3-B63: o preço é o do orçamento importado; o desconto do operador entra por cima (F6).
+            throw new RegraNegocioException($"O item {sequencia} veio do orçamento com o preço dele: dê desconto (F6) em vez de alterar o preço.");
+        }
+
         // O preço digitado tira a promoção da linha (ela não vale no preço manual), então só o desconto do operador impede.
         if (item.DescontoItem > 0m || (item.DescontoPromocao > 0m && !ReavaliaPromocoes))
         {
@@ -2378,9 +2428,9 @@ public sealed class Venda
         var ativos = ItensAtivos.ToList();
         var medidaItem = new MedidaDesconto(reducao, valorTabela, reducao > 0m ? 1 : 0);
         var medidaVenda = new MedidaDesconto(
-            ativos.Sum(i => i.DescontoItem) + ativos.Sum(i => i.Sequencia == sequencia ? reducao : i.ReducaoPrecoManual) + DescontoTotalDoOperador,
+            ativos.Sum(i => i.DescontoNoLimite) + ativos.Sum(i => i.Sequencia == sequencia ? reducao : i.ReducaoPrecoManual) + DescontoTotalDoOperador,
             ativos.Sum(i => i.Sequencia == sequencia ? valorTabela : i.ValorTabela),
-            ativos.Count(i => i.DescontoItem > 0m) + (DescontoTotalDoOperador > 0m ? 1 : 0) + medidaItem.Arredondamentos);
+            ativos.Count(i => i.DescontoNoLimite > 0m) + (DescontoTotalDoOperador > 0m ? 1 : 0) + medidaItem.Arredondamentos);
         // A alteração que não aumenta a redução do item (subir o preço, ou reduzir menos) só diminui o desconto da venda:
         // passa sem o limite, mesmo que outra redução já aceita (liberada) esteja acima do limite deste operador.
         var resultado = exigeLiberacao
@@ -2727,9 +2777,9 @@ public sealed class Venda
         var ativos = ItensAtivos.ToList();
         var medidaItem = new MedidaDesconto(valor, valorCombo, arredondaAgora);
         var medidaVenda = new MedidaDesconto(
-            ativos.Where(i => !doGrupo.Contains(i.Sequencia)).Sum(i => i.DescontoItem) + valor + ativos.Sum(i => i.ReducaoPrecoManual) + DescontoTotalDoOperador,
+            ativos.Where(i => !doGrupo.Contains(i.Sequencia)).Sum(i => i.DescontoNoLimite) + valor + ativos.Sum(i => i.ReducaoPrecoManual) + DescontoTotalDoOperador,
             ativos.Sum(i => i.ValorTabela),
-            ativos.Count(i => !doGrupo.Contains(i.Sequencia) && i.DescontoItem > 0m) + (DescontoTotalDoOperador > 0m ? 1 : 0) + arredondaAgora);
+            ativos.Count(i => !doGrupo.Contains(i.Sequencia) && i.DescontoNoLimite > 0m) + (DescontoTotalDoOperador > 0m ? 1 : 0) + arredondaAgora);
         var resultado = AvaliarLimite([medidaItem, medidaVenda], valor, limiteOperadorPct, liberacao);
         if (!resultado.Aplicado)
         {
@@ -2780,8 +2830,9 @@ public sealed class Venda
 
         var bases = BasesRateio(ativos);
         var valor = desconto.ValorSobre(bases.Sum(b => b.Base));
-        // O crédito dos cascos descontados (C11c) já ocupa parte do total: o do operador vem por cima dele.
-        var maximo = Rateio.DescontoMaximo(bases) - DescontoCascos;
+        // O crédito dos cascos descontados (C11c) e a parcela do orçamento (F3-B63) já ocupam parte do total: o do
+        // operador vem por cima deles.
+        var maximo = Rateio.DescontoMaximo(bases) - DescontoCascos - DescontoOrcamento;
         if (valor <= 0m || valor > maximo)
         {
             throw new RegraNegocioException(
@@ -2789,9 +2840,9 @@ public sealed class Venda
         }
 
         var medida = new MedidaDesconto(
-            ativos.Sum(i => i.DescontoItem) + ativos.Sum(i => i.ReducaoPrecoManual) + valor,
+            ativos.Sum(i => i.DescontoNoLimite) + ativos.Sum(i => i.ReducaoPrecoManual) + valor,
             ativos.Sum(i => i.ValorTabela),
-            ativos.Count(i => i.DescontoItem > 0m) + (desconto.Tipo == TipoDesconto.Percentual ? 1 : 0));
+            ativos.Count(i => i.DescontoNoLimite > 0m) + (desconto.Tipo == TipoDesconto.Percentual ? 1 : 0));
         var resultado = AvaliarLimite([medida], valor, limiteOperadorPct, liberacao);
         if (!resultado.Aplicado)
         {
@@ -4156,6 +4207,7 @@ public sealed class Venda
             AplicarPromocoes(forma);
         }
 
+        AtualizarDescontosItemOrcamento();
         var ativos = ItensAtivos.ToList();
         QtdItens = ativos.Count;
         SubtotalBruto = ativos.Sum(i => i.ValorBruto);
@@ -4177,6 +4229,7 @@ public sealed class Venda
             _descontoTotalOperador = 0m;
             DescontoTotalPct = null;
             _cascosDescontados.Clear();
+            DescontoOrcamento = 0m;
             AcrescimoTotal = 0m;
         }
         else
@@ -4192,7 +4245,7 @@ public sealed class Venda
             else if (ajustarDescontoTotalAoTeto && _descontoTotalOperador > 0m && _tetoDescontoTotalPct is { } teto)
             {
                 // Desconto no total em R$ (decisão 27): o recálculo do preço não pode levar o % da venda além do teto aceito.
-                var outros = ativos.Sum(i => i.DescontoItem + i.ReducaoPrecoManual);
+                var outros = ativos.Sum(i => i.DescontoNoLimite + i.ReducaoPrecoManual);
                 var permitido = Math.Max(0m, Arredondamento.Truncar2((ativos.Sum(i => i.ValorTabela) * teto / 100m) - outros));
                 if (_descontoTotalOperador > permitido)
                 {
@@ -4211,7 +4264,9 @@ public sealed class Venda
                 _cascosDescontados.Clear();
             }
 
-            if (_descontoTotalOperador > maximo - DescontoCascos)
+            // F3-B63 (D258): a parcela do orçamento entra depois da dos cascos e nunca recusa: o que não couber fica de fora.
+            DescontoOrcamento = Math.Min(DescontoOrcamentoPedido(ativos), Math.Max(0m, maximo - DescontoCascos));
+            if (_descontoTotalOperador > maximo - DescontoCascos - DescontoOrcamento)
             {
                 _avisos.Add($"Desconto no total de R$ {NumeroBr.Dinheiro(_descontoTotalOperador)} removido: ficou maior que o subtotal.");
                 _descontoTotalOperador = 0m;
@@ -4224,8 +4279,9 @@ public sealed class Venda
             }
         }
 
-        DescontoTotal = _descontoTotalOperador + DescontoCascos;
+        DescontoTotal = _descontoTotalOperador + DescontoCascos + DescontoOrcamento;
         DescontoTotalOrigem = _descontoTotalOperador > 0m ? OrigemDescontoOperador
+            : DescontoOrcamento > 0m ? OrigemDescontoOrcamento
             : DescontoTotal > 0m ? OrigemDescontoCliente
             : null;
 
@@ -4302,13 +4358,13 @@ public sealed class Venda
     {
         var ativos = ItensAtivos.ToList();
         return new MedidaDesconto(
-            ativos.Sum(i => i.DescontoItem + i.ReducaoPrecoManual) + DescontoTotalDoOperador,
+            ativos.Sum(i => i.DescontoNoLimite + i.ReducaoPrecoManual) + DescontoTotalDoOperador,
             ativos.Sum(i => i.ValorTabela),
-            ativos.Count(i => i.DescontoItem > 0m) + (DescontoTotalDoOperador > 0m ? 1 : 0));
+            ativos.Count(i => i.DescontoNoLimite > 0m) + (DescontoTotalDoOperador > 0m ? 1 : 0));
     }
 
     private static MedidaDesconto MedidaItem(ItemVenda item) =>
-        new(item.DescontoItem + item.ReducaoPrecoManual, item.ValorTabela, item.DescontoItem > 0m ? 1 : 0);
+        new(item.DescontoNoLimite + item.ReducaoPrecoManual, item.ValorTabela, item.DescontoNoLimite > 0m ? 1 : 0);
 
     private MedidasLimite MedirLimite(ItemVenda? item) => new(MedidaVenda(), item is null ? null : MedidaItem(item));
 
@@ -4433,7 +4489,7 @@ public sealed class Venda
             Status, StatusFiscal, DiaOperacional, DescontoTotal, DescontoTotalPct, DescontoTotalOrigem, AcrescimoTotal,
             FinalizadaEm, CanceladaEm, CanceladaPorId, CancelamentoAutorizadoPorId, MotivoCancelamento, CancelamentoOrigem,
             EventoFinalizacaoId, _tetoDescontoTotalPct, ClienteId, CpfCnpjNota, NomeNota, _descontoTotalOperador, TipoPreco,
-            TipoPrecoAntesParcelado, _promocoes, _formaPromocao, Observacao));
+            TipoPrecoAntesParcelado, _promocoes, _formaPromocao, Observacao, Orcamento, DescontoOrcamento));
 
     private void Reverter(Foto foto)
     {
@@ -4493,6 +4549,8 @@ public sealed class Venda
         _promocoes = c.Promocoes;
         _formaPromocao = c.FormaPromocao;
         Observacao = c.Observacao;
+        Orcamento = c.Orcamento;
+        DescontoOrcamento = c.DescontoOrcamento;
         RecalcularTotaisSemRateio();
     }
 
@@ -4545,7 +4603,9 @@ public sealed class Venda
         string? TipoPrecoAntesParcelado,
         PromocoesDaVenda? Promocoes,
         Guid? FormaPromocao,
-        string? Observacao);
+        string? Observacao,
+        VinculoOrcamento? Orcamento,
+        decimal DescontoOrcamento);
 
     private static void ValidarQuantidade(decimal quantidade, bool fracionavel)
     {

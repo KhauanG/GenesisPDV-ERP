@@ -27,6 +27,12 @@ public sealed record RecursoNuvem(string Tipo, int Versao)
     public static RecursoNuvem ComodatoR4 { get; } = new("vasilhame.movimentado", 2);
 
     /// <summary>
+    /// Onda R5 da Fase 3, os orçamentos (F3-B63; PDV 24): <c>orcamento.criado_no_caixa</c> v1, anunciado junto com o
+    /// <c>orcamento.convertido</c> no F3-B65. Abre o F9, o <c>ORC</c> + código e a pergunta do início da venda.
+    /// </summary>
+    public static RecursoNuvem OrcamentoR5 { get; } = new("orcamento.criado_no_caixa", 1);
+
+    /// <summary>
     /// Onda R4 da Fase 3, o vale como pagamento (F3-B46; D225): <c>venda.finalizada</c> v3, anunciado no F3-B53. Libera a
     /// forma <c>vale</c> na tela de pagamento, o <c>vale_id</c> no evento e a ação <c>vale_conferencia_bloqueada</c>; sem
     /// ele a forma fica escondida e a venda sobe na v2, como antes.

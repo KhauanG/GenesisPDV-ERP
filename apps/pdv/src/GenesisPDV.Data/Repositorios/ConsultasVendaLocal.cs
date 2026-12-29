@@ -89,12 +89,83 @@ public sealed record VendaDaSessao(
 }
 
 /// <summary>
+/// O orçamento do espelho (<c>orcamentos</c> e os <c>itens_orcamento</c> vivos, na ordem da <c>sequencia</c>) para a
+/// importação no caixa (F3-B63; PDV 24.1).
+/// </summary>
+public sealed record OrcamentoLocal(OrcamentoRegistro Orcamento, IReadOnlyList<ItemOrcamentoRegistro> Itens);
+
+/// <summary>A venda deste caixa ainda não encerrada que já tem o orçamento (F3-B63): o número e se está suspensa.</summary>
+public sealed record VendaComOrcamento(Guid VendaId, string NumeroExibicao, bool Suspensa);
+
+/// <summary>
 /// Consultas da venda real nos espelhos e no outbox (Fase 1C, C11a): cabeçalho do comprovante, cliente do F5, saldo
 /// estimado (SYNC 15.2; PDV 29.1) e a situação do tempo offline (30.6). Só leitura.
 /// </summary>
 public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
 {
     public const int LimiteBuscaClientes = 30;
+
+    /// <summary>Quantos orçamentos abertos a lista do F9 mostra (os mais novos primeiro).</summary>
+    public const int LimiteOrcamentosAbertos = 30;
+
+    /// <summary>
+    /// O orçamento da loja pelo código (F3-B63), em qualquer status (a tela diz por que o convertido ou o cancelado não
+    /// importa), sem o excluído; nulo quando o espelho não o tem.
+    /// </summary>
+    public async Task<OrcamentoLocal?> OrcamentoAsync(Guid lojaId, int codigo, CancellationToken ct = default)
+    {
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        var orcamento = await db.Set<OrcamentoRegistro>().AsNoTracking()
+            .FirstOrDefaultAsync(o => o.LojaId == lojaId && o.Codigo == codigo && o.ExcluidoEm == null, ct);
+        if (orcamento is null)
+        {
+            return null;
+        }
+
+        var itens = await db.Set<ItemOrcamentoRegistro>().AsNoTracking()
+            .Where(i => i.OrcamentoId == orcamento.Id && i.ExcluidoEm == null).OrderBy(i => i.Sequencia).ToListAsync(ct);
+        return new OrcamentoLocal(orcamento, itens);
+    }
+
+    /// <summary>
+    /// A venda deste caixa ainda não encerrada (em andamento, em pagamento ou suspensa) que já importou o orçamento
+    /// (<c>vendas_orcamento_locais</c>; F3-B63), fora a <paramref name="excetoVendaId"/>; nula sem nenhuma. A reserva da
+    /// nuvem não separa as duas (o mesmo terminal renova), e o espelho só passa a Convertido na finalização.
+    /// </summary>
+    public async Task<VendaComOrcamento?> VendaAbertaComOrcamentoAsync(Guid orcamentoId, Guid? excetoVendaId, CancellationToken ct = default)
+    {
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        return await (
+                from o in db.VendasOrcamento.AsNoTracking()
+                join v in db.Vendas.AsNoTracking() on o.VendaId equals v.Id
+                where o.OrcamentoId == orcamentoId && v.Id != excetoVendaId && v.ExcluidoEm == null
+                      && (v.Status == StatusVenda.EmAndamento || v.Status == StatusVenda.EmPagamento || v.Status == StatusVenda.Suspensa)
+                select new VendaComOrcamento(v.Id, v.NumeroExibicao, v.Status == StatusVenda.Suspensa))
+            .FirstOrDefaultAsync(ct);
+    }
+
+    /// <summary>
+    /// O orçamento tem um <c>orcamento.*</c> deste caixa ainda não confirmado em <c>eventos_saida</c> (a enviar, ou recusado
+    /// sem o descarte; F3-B63, PDV 24.1 › canal único): a reserva online não é chamada antes de ele subir.
+    /// </summary>
+    public async Task<bool> OrcamentoComEventoPendenteAsync(Guid orcamentoId, CancellationToken ct = default)
+    {
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        var abertos = await db.EventosSaida.AsNoTracking()
+            .Where(e => e.AgregadoId == orcamentoId && e.Tipo.StartsWith("orcamento.") && e.Status != StatusEventoSaida.Confirmado)
+            .Select(e => new { e.Status, e.Resultado })
+            .ToListAsync(ct);
+        return abertos.Any(e => e.Status != StatusEventoSaida.Rejeitado || !Descartado(e.Resultado));
+    }
+
+    /// <summary>Os orçamentos abertos e ativos da loja para a lista do F9 (F3-B63), os mais novos primeiro.</summary>
+    public async Task<IReadOnlyList<OrcamentoRegistro>> OrcamentosAbertosAsync(Guid lojaId, CancellationToken ct = default)
+    {
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        return await db.Set<OrcamentoRegistro>().AsNoTracking()
+            .Where(o => o.LojaId == lojaId && o.Status == "aberto" && o.Ativo && o.ExcluidoEm == null)
+            .OrderByDescending(o => o.Codigo).Take(LimiteOrcamentosAbertos).ToListAsync(ct);
+    }
 
     /// <summary>
     /// F12 Gestão de vendas (PDV 22.1; Fase 1C, C11b): as vendas encerradas da sessão de caixa (finalizadas e canceladas),

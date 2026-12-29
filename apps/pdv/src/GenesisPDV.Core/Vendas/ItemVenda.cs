@@ -36,6 +36,35 @@ public sealed record ComplementoItem(
 }
 
 /// <summary>
+/// O item do orçamento que a linha importou (PDV 24.1; Fase 3, F3-B63): <c>itens_venda.item_orcamento_id</c> e o que o
+/// orçamento dizia dele, fixos desde a importação. Com <paramref name="MantemPreco"/> (o orçamento válido), as unidades até
+/// a <paramref name="Quantidade"/> do orçamento ficam com o <paramref name="PrecoUnitario"/> dele e as que passarem entram
+/// pelo cadastro (o <c>valorDaLinhaMantida</c> do <c>@genesis/shared</c>, F3-B62), e o <paramref name="DescontoItem"/>
+/// entra na proporção da quantidade (fora do limite do operador, D258). Sem ele (o orçamento vencido), a linha segue o
+/// cadastro, sem o desconto, e fica só o vínculo. <paramref name="ValorTotal"/> é o <c>itens_orcamento.valor_total</c>, a
+/// base da proporção da parcela do orçamento no total. <paramref name="OrcamentoId"/> é o orçamento de onde a linha veio: a
+/// linha de um orçamento tirado da venda (cancelada) não sobe ligada ao orçamento importado depois.
+/// <paramref name="QuantidadeProdutoOrcamento"/> e <paramref name="QuantidadeGrupoOrcamento"/> são as quantidades do
+/// orçamento inteiro (todos os itens dele, menos o combo) do produto e do grupo de preço ativo dele, como o
+/// <c>rascunho-erp.ts</c> as soma: o preço da regra com elas é o preço de volume que o orçamento tinha; nulas, a
+/// <paramref name="Quantidade"/> do item.
+/// </summary>
+public sealed record DadosItemOrcamento(
+    Guid OrcamentoId,
+    Guid ItemOrcamentoId,
+    decimal Quantidade,
+    decimal PrecoUnitario,
+    decimal DescontoItem,
+    decimal ValorTotal,
+    bool MantemPreco,
+    decimal? QuantidadeProdutoOrcamento = null,
+    decimal? QuantidadeGrupoOrcamento = null)
+{
+    /// <summary>A parte da linha que ficou do orçamento: <c>min(1, quantidade da venda ÷ quantidade do orçamento)</c>.</summary>
+    public decimal Proporcao(decimal quantidade) => Quantidade <= 0m ? 0m : Math.Min(1m, quantidade / Quantidade);
+}
+
+/// <summary>
 /// Linha de <c>itens_venda</c>. Só a <see cref="Venda"/> altera o item; o construtor público existe para reconstituir
 /// a venda gravada no banco local (recuperação após queda, PDV 32.3).
 /// </summary>
@@ -76,7 +105,9 @@ public sealed class ItemVenda
         DadosKit? kit = null,
         IReadOnlyList<ComplementoItem>? complementos = null,
         decimal acrescimoGelada = 0m,
-        LoteItem? lote = null)
+        LoteItem? lote = null,
+        DadosItemOrcamento? orcamento = null,
+        decimal descontoItemOrcamento = 0m)
     {
         Id = id;
         Sequencia = sequencia;
@@ -103,6 +134,8 @@ public sealed class ItemVenda
         Complementos = complementos ?? [];
         AcrescimoGelada = acrescimoGelada;
         Lote = lote;
+        Orcamento = orcamento;
+        DescontoItemOrcamento = Math.Min(Math.Max(0m, descontoItemOrcamento), descontoItem);
         DescontoRateado = descontoRateado;
         AcrescimoRateado = acrescimoRateado;
         FreteRateado = freteRateado;
@@ -139,6 +172,25 @@ public sealed class ItemVenda
 
     public decimal ValorBruto { get; internal set; }
     public decimal DescontoItem { get; internal set; }
+
+    /// <summary>
+    /// A parte do <see cref="DescontoItem"/> que veio do orçamento importado (F3-B63; D258): o desconto do item do orçamento
+    /// na proporção da quantidade, refeito a cada recálculo, até o líquido mínimo da linha. Fica fora do limite do operador
+    /// (<see cref="DescontoNoLimite"/>); o desconto do operador no item entra por cima dele.
+    /// </summary>
+    public decimal DescontoItemOrcamento { get; internal set; }
+
+    /// <summary>O desconto do item que conta no limite do operador (PDV 12.3): o do item sem a parte do orçamento.</summary>
+    public decimal DescontoNoLimite => DescontoItem - DescontoItemOrcamento;
+
+    /// <summary>O item do orçamento importado (F3-B63); nulo na linha que não veio de orçamento.</summary>
+    public DadosItemOrcamento? Orcamento { get; }
+
+    /// <summary>
+    /// A linha ficou com o preço do orçamento (o orçamento válido, F3-B63): não agrupa nem segue a regra 11.3 (a quantidade
+    /// dela soma na referência das outras linhas, como no <c>rascunho-erp.ts</c>).
+    /// </summary>
+    public bool PrecoDoOrcamento => Orcamento is { MantemPreco: true };
 
     /// <summary>Desconto de promoção (PDV 11.4): vai em <c>vDesc</c> e não consome o limite do operador.</summary>
     public decimal DescontoPromocao { get; internal set; }
@@ -269,9 +321,12 @@ public sealed class ItemVenda
     /// <summary>
     /// <c>reducao_preco_manual</c> (12.3): só preço digitado reduz em relação à tabela. Atacado, mix, embalagem e o
     /// rateio do combo não são desconto (11.3) — no combo e na embalagem o valor autoritativo pode diferir 1 centavo
-    /// de <c>arred2(qtd × preço)</c>.
+    /// de <c>arred2(qtd × preço)</c>. A linha com o preço do orçamento (F3-B62, F3-B63) também: o <c>preco_tabela</c> dela
+    /// leva o preço de volume que o orçamento tinha e a venda perdeu, que conta no limite como a redução do manual.
     /// </summary>
-    public decimal ReducaoPrecoManual => OrigemPreco == Vendas.OrigemPreco.Manual ? Math.Max(0m, ValorTabela - ValorBruto) : 0m;
+    public decimal ReducaoPrecoManual => OrigemPreco is Vendas.OrigemPreco.Manual or Vendas.OrigemPreco.Orcamento
+        ? Math.Max(0m, ValorTabela - ValorBruto)
+        : 0m;
 
     /// <summary>
     /// Etiqueta da coluna de preço: "ATAC 12+" (atacado/faixa) ou "MIX 12+" (grupo), PDV 11.3.1; "PARC" no preço parcelado
@@ -298,7 +353,8 @@ public sealed class ItemVenda
         Quantidade, PrecoTabela, PrecoUnitario, OrigemPreco, GrupoPrecoQuantidadeId, QuantidadeReferenciaPreco,
         ValorBruto, DescontoItem, DescontoPromocao, PromocaoId, DescontoRateado, AcrescimoRateado, FreteRateado,
         ValorLiquido, Cancelado, CanceladoEm, CanceladoPorId, AutorizadoPorId, MotivoCancelamento,
-        Embalagem, PrecoVarejo, LimiarPreco, NomeGrupoPreco, DescontoItemPct, TetoDescontoPct, AcrescimoGelada, PesoDigitado);
+        Embalagem, PrecoVarejo, LimiarPreco, NomeGrupoPreco, DescontoItemPct, TetoDescontoPct, AcrescimoGelada, PesoDigitado,
+        DescontoItemOrcamento);
 
     internal void Restaurar(EstadoItem e)
     {
@@ -329,6 +385,7 @@ public sealed class ItemVenda
         TetoDescontoPct = e.TetoDescontoPct;
         AcrescimoGelada = e.AcrescimoGelada;
         PesoDigitado = e.PesoDigitado;
+        DescontoItemOrcamento = e.DescontoItemOrcamento;
     }
 
     internal readonly record struct EstadoItem(
@@ -358,5 +415,6 @@ public sealed class ItemVenda
         decimal? DescontoItemPct,
         decimal? TetoDescontoPct,
         decimal AcrescimoGelada,
-        bool PesoDigitado);
+        bool PesoDigitado,
+        decimal DescontoItemOrcamento);
 }

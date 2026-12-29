@@ -104,6 +104,9 @@ public static class CatalogoRotulosConfiguracao
         // F3-B24 (PDV 29.3, 9.1; D15, D101): o limite de valor da venda e a foto no painel do item.
         new(ChavesConfiguracao.LimiteValorVenda, "Limite de valor de vendas PDV (acima pede supervisor)", TipoRegraLoja.Dinheiro, "null", AbaPdv, "sem limite"),
         new(ChavesConfiguracao.ExibeFotoProduto, "Exibe foto do produto no PDV", TipoRegraLoja.Booleano, "false", AbaPdv),
+        // F3-B63 (PDV 24.1): o orçamento no caixa (F9 ou ORC + número) e a pergunta no início da venda.
+        new(ChavesConfiguracao.OrcamentoPdv, "Orçamento PDV", TipoRegraLoja.Booleano, "false", AbaPdv),
+        new(ChavesConfiguracao.SolicitaIdOrcamento, "Solicita o número do orçamento ao iniciar a venda", TipoRegraLoja.Booleano, "false", AbaVendas),
         // F3-B28 (PDV 15; D28): as três chaves do vendedor (desligadas por padrão: a loja não usa vendedor).
         new(ChavesConfiguracao.ForcaEscolhaVendedor, "Força escolha do vendedor", TipoRegraLoja.Booleano, "false", AbaPdv),
         new(ChavesConfiguracao.SolicitaVendedorFinalizacao, "Solicita vendedor na finalização", TipoRegraLoja.Booleano, "false", AbaPdv),

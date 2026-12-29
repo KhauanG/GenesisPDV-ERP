@@ -125,6 +125,34 @@ public sealed class ConsultasOnline(
                 HttpMethod.Delete, $"sync/consultas/vales/{valeId:D}/reservas/{pagamentoVendaId:D}", null, requisicaoId, _repeticao, ct),
             ct);
 
+    /// <summary>
+    /// <c>GET /sync/consultas/orcamentos/{codigo}</c> (F3-B60; F3-B63 no caixa): o orçamento da loja do terminal pelo
+    /// código (com ou sem o <c>ORC</c> e os zeros). O 404 com <c>detalhes</c> é o orçamento que a nuvem não tem.
+    /// </summary>
+    public Task<ResultadoOnline<RespostaOrcamentoOnline>> ConsultarOrcamentoAsync(int codigo, CancellationToken ct = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(codigo, 1);
+        return ExecutarAsync(
+            c => c.ConsultarAsync<RespostaOrcamentoOnline>("sync/consultas/orcamentos/" + codigo.ToString(CultureInfo.InvariantCulture), ct), ct);
+    }
+
+    /// <summary>
+    /// <c>POST /sync/consultas/orcamentos/{id}/reservar</c>: 2 h; o mesmo terminal renova. O <c>409
+    /// ORCAMENTO_INDISPONIVEL</c> traz o motivo em <c>detalhes.motivo</c> (outro caixa, convertido, cancelado…).
+    /// </summary>
+    public Task<ResultadoOnline<RespostaOrcamentoOnline>> ReservarOrcamentoAsync(Guid orcamentoId, Guid requisicaoId, CancellationToken ct = default) =>
+        ExecutarAsync(
+            c => c.AlterarComRepeticaoAsync<RespostaOrcamentoOnline>(
+                HttpMethod.Post, $"sync/consultas/orcamentos/{orcamentoId:D}/reservar", null, requisicaoId, _repeticao, ct),
+            ct);
+
+    /// <summary><c>DELETE /sync/consultas/orcamentos/{id}/reservar</c>: idempotente; de outro terminal, sem efeito.</summary>
+    public Task<ResultadoOnline<RespostaOrcamentoOnline>> LiberarReservaOrcamentoAsync(Guid orcamentoId, Guid requisicaoId, CancellationToken ct = default) =>
+        ExecutarAsync(
+            c => c.AlterarComRepeticaoAsync<RespostaOrcamentoOnline>(
+                HttpMethod.Delete, $"sync/consultas/orcamentos/{orcamentoId:D}/reservar", null, requisicaoId, _repeticao, ct),
+            ct);
+
     /// <summary><c>GET /sync/consultas/vendas/{id}/estado</c>: a venda deste caixa antes de cancelar ou trocar (D222).</summary>
     public Task<ResultadoOnline<RespostaEstadoVenda>> EstadoVendaAsync(Guid vendaId, CancellationToken ct = default) =>
         ExecutarAsync(c => c.ConsultarAsync<RespostaEstadoVenda>($"sync/consultas/vendas/{vendaId:D}/estado", ct), ct);

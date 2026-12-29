@@ -29,6 +29,9 @@ public static class Arredondamento
     /// <summary>Trunca em 2 casas (para baixo, valor ≥ 0): teto de desconto que nunca passa do % permitido.</summary>
     public static decimal Truncar2(decimal valor) => decimal.Round(valor, CasasDinheiro, MidpointRounding.ToZero);
 
+    /// <summary>Trunca em 4 casas (o <c>preco_tabela</c> da linha do orçamento, F3-B63: o arredondamento não vira redução).</summary>
+    public static decimal Truncar4(decimal valor) => decimal.Round(valor, CasasPreco, MidpointRounding.ToZero);
+
     /// <summary>Verdadeiro quando o valor não tem mais casas decimais significativas que <paramref name="casas"/>.</summary>
     public static bool CabeEm(decimal valor, int casas) => decimal.Round(valor, casas) == valor;
 

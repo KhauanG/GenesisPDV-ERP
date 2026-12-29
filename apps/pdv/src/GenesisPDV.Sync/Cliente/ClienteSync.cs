@@ -120,11 +120,12 @@ public sealed class ErroSyncException(HttpStatusCode status, ErroApi? erro, stri
 
     /// <summary>
     /// Transitório = vale repetir com backoff (tabela 2.5). Os 409 das reservas de vale (<c>SALDO_INSUFICIENTE</c>,
-    /// <c>RESERVA_DIVERGENTE</c>; F3-B45) são recusas de regra: repetir não muda o desfecho.
+    /// <c>RESERVA_DIVERGENTE</c>; F3-B45) e a do orçamento (<c>ORCAMENTO_INDISPONIVEL</c>; F3-B60) são recusas de regra:
+    /// repetir não muda o desfecho.
     /// </summary>
     public bool Transitorio => (int)Status is 409 or 413 or 429 or >= 500
                                && Codigo is not ("REGRESSAO_DETECTADA" or "TERMINAL_CLONADO" or "HARDWARE_ALTERADO"
-                                   or "SALDO_INSUFICIENTE" or "RESERVA_DIVERGENTE");
+                                   or "SALDO_INSUFICIENTE" or "RESERVA_DIVERGENTE" or "ORCAMENTO_INDISPONIVEL");
 }
 
 public sealed record ConfiguracaoClienteSync(string VersaoApp, string Plataforma, string IdHardware, int Protocolo = 1);

@@ -568,6 +568,8 @@ interface ItemTotais {
   preco_tabela?: string;
   valor_bruto?: string;
   desconto_item?: DescontoInformado;
+  /** A parte do desconto do item que veio do orçamento importado (F3-B63; D258), já na proporção da quantidade. */
+  desconto_item_orcamento?: string;
   cancelado?: boolean;
 }
 interface CasoTotais {
@@ -576,6 +578,8 @@ interface CasoTotais {
   itens: ItemTotais[];
   desconto_total?: DescontoInformado;
   desconto_cliente?: DescontoInformado;
+  /** A parcela do orçamento importado no total (F3-B63; D258), em R$, já na proporção do que ficou dele. */
+  desconto_orcamento?: string;
   acrescimo_total?: DescontoInformado;
   valor_frete?: string;
   /** O limite de desconto do operador: o caso confere se a venda cabe nele sem liberação (`cabe_no_limite`). */
@@ -609,12 +613,14 @@ const itensDoVetor = (c: CasoTotais): ItemCalculoVenda[] =>
     origemPreco: i.origem ?? 'varejo',
     valorBruto: i.valor_bruto ?? decTexto(dec(i.quantidade).times(dec(i.preco)), 2),
     descontoItem: i.desconto_item ?? null,
+    descontoItemOrcamento: i.desconto_item_orcamento ?? 0,
     cancelado: i.cancelado ?? false,
   }));
 const entradaDoVetor = (c: CasoTotais) => ({
   itens: itensDoVetor(c),
   descontoTotal: c.desconto_total ?? null,
   descontoCliente: c.desconto_cliente ?? null,
+  descontoOrcamento: c.desconto_orcamento ?? null,
   acrescimoTotal: c.acrescimo_total ?? null,
   valorFrete: c.valor_frete ?? '0',
 });
@@ -842,6 +848,33 @@ describe('totais.vetores.json: calcularVenda = Venda.Recalcular do caixa (PDV 12
     expect(
       decTexto(precoKitMantido({ quantidade: '2', precoUnitario: '20.00' }, '3', '25.00').times(3), 2),
     ).toBe('65.00');
+  });
+
+  it.each(
+    ler<{
+      casos: {
+        nome: string;
+        orcamento: { quantidade: string; precoUnitario: string };
+        quantidade: string;
+        precoCadastro: string;
+        precoCadastroOrcamento: string;
+        acrescimo?: string;
+        esperado: { valorBruto: string; precoUnitario: string; precoTabela: string };
+      }[];
+    }>('linha-mantida.vetores.json').casos,
+  )('linha-mantida.vetores.json (= Venda.ValorDaLinhaMantida do caixa): $nome', (c) => {
+    const l = valorDaLinhaMantida(
+      c.orcamento,
+      c.quantidade,
+      c.precoCadastro,
+      c.precoCadastroOrcamento,
+      c.acrescimo,
+    );
+    expect({
+      valorBruto: l.valorBruto,
+      precoUnitario: l.precoUnitario,
+      precoTabela: l.precoTabela,
+    }).toEqual(c.esperado);
   });
 
   it('recusa o valor informado fora das bordas da leitura do caixa (Desconto.Ler), com códigos próprios', () => {

@@ -77,6 +77,7 @@ const SCHEMAS: Record<string, z.ZodType> = {
   'eventos-status.resposta.json': respostaEventosStatusSchema,
   'recuperar.resposta.json': respostaRecuperarSchema,
   'saldos-outras-lojas.resposta.json': respostaSaldosOutrasLojasSchema,
+  'orcamento.consulta.resposta.json': respostaOrcamentoOnlineSchema,
   'vale.consulta.resposta.json': respostaConsultaValeSchema,
   'vale.reserva.requisicao.json': reservarValeSchema,
   'vale.reserva.resposta.json': respostaReservaValeSchema,

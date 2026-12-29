@@ -34,6 +34,9 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
     /// <summary>O <c>troca.registrada</c> v1 anunciado (F3-B47): sem ele, o Ctrl+T bipa com "Ação indisponível".</summary>
     private bool _recursoTroca;
 
+    /// <summary>O F9 e o <c>ORC</c> + código (F3-B63): <c>pdv.orcamento_pdv</c> na loja e o <see cref="RecursoNuvem.OrcamentoR5"/>.</summary>
+    private bool _orcamentoDisponivel;
+
     /// <summary>As operações do F11 › C que a nuvem anunciou (F3-B48), relidas com o mapa (<see cref="RecarregarAtalhosAsync"/>).</summary>
     public OperacoesVale OperacoesVale { get; private set; } = new(false, false, false);
 
@@ -99,6 +102,8 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
             [AcoesAtalho.TrocaProdutos] = TrocaCommand,
             // F3-B49 (PDV 19.3; D95): o Ctrl+Shift+T Cupom de troca, com o mesmo portão do Ctrl+T (o cupom é lido nele).
             [AcoesAtalho.CupomTrocaUltima] = CupomTrocaCommand,
+            // F3-B63 (PDV 24.1): o F9 só com pdv.orcamento_pdv e o orcamento.criado_no_caixa anunciado (OrcamentoR5; AcaoLigada).
+            [AcoesAtalho.PedidosOrcamentos] = OrcamentoCommand,
             // F3-B23 (PDV 22.3): suspender só com o recurso da onda; recuperar também sem ele, enquanto houver suspensa.
             [AcoesAtalho.SuspenderVenda] = SuspenderCommand,
             [AcoesAtalho.RecuperarVenda] = VendasSuspensasCommand,
@@ -1484,10 +1489,133 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
         + (r.LinhasAlteradas == 1 ? "1 item recalculado" : $"{r.LinhasAlteradas} itens recalculados")
         + $", total de R$ {NumeroBr.Dinheiro(r.TotalAntes)} para R$ {NumeroBr.Dinheiro(r.TotalDepois)}.";
 
+    // ---------------------------------------------------------------- orçamento (PDV 24.1; F3-B63)
+
+    /// <summary>
+    /// <c>F9</c> Pedidos/Orçamentos › Importar (PDV 24.1; F3-B63): o número ou a lista dos abertos da loja. Só com a chave da
+    /// loja e o recurso da onda (fora disso a tecla bipa, <see cref="AcaoLigada"/>); o "Salvar como orçamento" ainda não.
+    /// </summary>
+    [RelayCommand]
+    private Task Orcamento() => Executar(async () =>
+    {
+        if (Dialogo is not null)
+        {
+            return;
+        }
+
+        var naVenda = ServicoVenda.Atual is { Aberta: true, Orcamento: { } vinculo } ? vinculo.Codigo : null;
+        if (!_orcamentoDisponivel && naVenda is null)
+        {
+            _atalhos.Bipe();
+            throw new RegraNegocioException(MensagemAcaoIndisponivel);
+        }
+
+        var abertos = naVenda is null ? await ServicoVenda.OrcamentosAbertosAsync() : [];
+        AbrirDialogo(new DialogoOrcamentoViewModel(this, abertos, naVenda, null));
+    });
+
+    /// <summary>
+    /// Importa o orçamento do diálogo (ou da pergunta do início), fecha com o aviso, pergunta os "Cascos trazidos" de cada
+    /// retornável que entrou (PDV 10.12, na ordem do orçamento) e só então segue com o <paramref name="depois"/>.
+    /// </summary>
+    public async Task ImportarOrcamentoAsync(string codigo, Func<Task>? depois)
+    {
+        var importado = await ServicoVenda.ImportarOrcamentoAsync(codigo);
+        LimparPosVenda();
+        FecharDialogo(mensagem: MensagemOrcamentoImportado(importado));
+        await AbrirCascosDoOrcamentoAsync(importado, depois is null ? null : () => ContinuarAposVendedorAsync(depois));
+    }
+
+    /// <summary>
+    /// Os "Cascos trazidos" das linhas do orçamento importado, uma de cada vez (o diálogo de cada uma abre o da seguinte);
+    /// no fim, a mensagem da importação volta (o aviso de sem internet, vencido ou itens de fora não se perde) e roda o
+    /// <paramref name="depois"/>.
+    /// </summary>
+    private Task AbrirCascosDoOrcamentoAsync(OrcamentoImportado importado, Func<Task>? depois)
+    {
+        var mensagem = MensagemOrcamentoImportado(importado);
+        var abriu = false;
+        Task Pendentes(int indice)
+        {
+            for (var i = indice; i < importado.Sequencias.Count; i++)
+            {
+                if (ServicoVenda.Atual?.Itens.FirstOrDefault(x => x.Sequencia == importado.Sequencias[i]) is { Cancelado: false } item
+                    && ServicoVenda.ExigeCascos(item))
+                {
+                    abriu = true;
+                    var seguinte = i + 1;
+                    AbrirDialogo(new DialogoCascosViewModel(this, item.Sequencia, () => Pendentes(seguinte)));
+                    return Task.CompletedTask;
+                }
+            }
+
+            if (abriu)
+            {
+                MostrarMensagem(mensagem, erro: false);
+            }
+
+            return depois?.Invoke() ?? Task.CompletedTask;
+        }
+
+        return Pendentes(0);
+    }
+
+    /// <summary>
+    /// Tira o orçamento da venda (F9 › Ctrl+Del): as linhas dele saem canceladas (com os cascos e o comodato delas) e a
+    /// reserva é solta. É um cancelamento de item (PDV 13.1): sem poder cancelar item sozinho, o supervisor com
+    /// <c>pdv.venda.cancelar_item</c> libera.
+    /// </summary>
+    public async Task RemoverOrcamentoAsync()
+    {
+        if (!await ServicoVenda.CancelarItemExigeLiberacaoAsync())
+        {
+            await ServicoVenda.RemoverOrcamentoAsync();
+            FecharDialogo(mensagem: MensagemOrcamentoRetirado);
+            return;
+        }
+
+        var codigo = ServicoVenda.Atual?.Orcamento?.Codigo ?? "da venda";
+        PedirLiberacao(Core.Caixa.PermissoesPdv.CancelarItem, $"Tirar o orçamento {codigo} da venda (os itens dele saem cancelados)", async concedida =>
+        {
+            await ServicoVenda.RemoverOrcamentoAsync(concedida);
+            FecharDialogo(mensagem: $"{MensagemOrcamentoRetirado} Liberado por {concedida.Supervisor.Nome}.");
+        });
+    }
+
+    public const string MensagemOrcamentoRetirado = "Orçamento retirado da venda: os itens dele foram cancelados.";
+
+    /// <summary>
+    /// A pergunta "Nº do orçamento" antes do primeiro item (PDV 24.1): com as duas chaves, o recurso e a permissão, abre o
+    /// diálogo e devolve <c>true</c>; o <paramref name="depois"/> (o código lido) roda depois da importação ou do "sem orçamento".
+    /// </summary>
+    private async Task<bool> PerguntarOrcamentoAntesDoItemAsync(string texto, Func<Task> depois)
+    {
+        if (ServicoVenda.EhCodigoOrcamento(texto) || !await ServicoVenda.PerguntaOrcamentoNoInicioAsync())
+        {
+            return false;
+        }
+
+        AbrirDialogo(new DialogoOrcamentoViewModel(this, [], null, depois));
+        return true;
+    }
+
     [RelayCommand]
     private Task ProcessarEntrada() => Executar(async () =>
     {
         var texto = CodigoEntrada;
+        // PDV 24.1 (F3-B63): com "Solicita o número do orçamento", a venda começa pela pergunta; o código lido fica guardado
+        // (e ainda passa pela escolha do vendedor, se a loja a força).
+        if (!string.IsNullOrWhiteSpace(texto) && await PerguntarOrcamentoAntesDoItemAsync(texto, () => ProcessarComVendedorAsync(texto)))
+        {
+            CodigoEntrada = string.Empty;
+            return;
+        }
+
+        await ProcessarComVendedorAsync(texto);
+    }, limparCodigoEmErro: true);
+
+    private async Task ProcessarComVendedorAsync(string texto)
+    {
         // PDV 15 ("Força escolha do vendedor"; F3-B28): o primeiro item espera o vendedor; o código lido fica guardado e
         // é processado logo depois da escolha.
         if (!string.IsNullOrWhiteSpace(texto) && await AbrirVendedorAntesDoItemAsync(() => ProcessarTextoAsync(texto)))
@@ -1497,7 +1625,7 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
         }
 
         await ProcessarTextoAsync(texto);
-    }, limparCodigoEmErro: true);
+    }
 
     /// <summary>O código do campo da venda (ou o guardado pela escolha do vendedor) processado: inclui, pesquisa ou abre o diálogo.</summary>
     private async Task ProcessarTextoAsync(string texto)
@@ -1543,7 +1671,22 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
                 AtualizarTela(resultado.Item?.Sequencia);
                 AbrirCascosSeNecessario(resultado.Item);
                 break;
+            case TipoResultadoEntrada.OrcamentoImportado:
+                MultiplicadorPendente = null;
+                LimparPosVenda();
+                Mensagem = MensagemOrcamentoImportado(resultado.Orcamento!);
+                AtualizarTela();
+                await AbrirCascosDoOrcamentoAsync(resultado.Orcamento!, null);
+                break;
         }
+    }
+
+    /// <summary>A linha de status depois da importação do orçamento (F3-B63): o código, os itens e o aviso, se houver.</summary>
+    public static string MensagemOrcamentoImportado(OrcamentoImportado importado)
+    {
+        ArgumentNullException.ThrowIfNull(importado);
+        var texto = $"Orçamento {importado.Codigo} importado ({importado.Itens} item(ns)).";
+        return importado.Aviso is { } aviso ? $"{texto} {aviso}" : texto;
     }
 
     [RelayCommand]
@@ -2199,6 +2342,8 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
         AcoesAtalho.TrocaProdutos => _recursoTroca,
         // O Ctrl+Shift+T (F3-B49) imprime o cupom que o Ctrl+T lê: o mesmo portão; até o anúncio, "Ação indisponível".
         AcoesAtalho.CupomTrocaUltima => _recursoTroca,
+        // O F9 (F3-B63) importa o orçamento: a chave da loja e o recurso da onda R5; a venda que já tem um ainda o tira.
+        AcoesAtalho.PedidosOrcamentos => _orcamentoDisponivel || ServicoVenda.Atual is { Aberta: true, Orcamento: not null },
         _ => true,
     };
 
@@ -2253,11 +2398,13 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
         var haSuspensas = (await ServicoVenda.SuspensasAsync()).Count > 0;
         var haVendedores = recurso && (await ServicoVenda.VendedoresAsync()).Count > 0;
         var recursoTroca = await ServicoVenda.TrocaDisponivelAsync();
+        var orcamento = await ServicoVenda.OrcamentoDisponivelAsync();
         OperacoesVale = await ServicoVenda.OperacoesValeAsync();
         var ligadasMudaram = recurso != _recursoOnda || alterarPrecoNaLoja != _alterarPrecoNaLoja || haSuspensas != _haSuspensas
-                             || haVendedores != _haVendedores || recursoTroca != _recursoTroca;
+                             || haVendedores != _haVendedores || recursoTroca != _recursoTroca || orcamento != _orcamentoDisponivel;
         _recursoOnda = recurso;
         _recursoTroca = recursoTroca;
+        _orcamentoDisponivel = orcamento;
         _alterarPrecoNaLoja = alterarPrecoNaLoja;
         _haSuspensas = haSuspensas;
         _haVendedores = haVendedores;

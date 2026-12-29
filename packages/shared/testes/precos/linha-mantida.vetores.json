@@ -1,0 +1,126 @@
+{
+  "descricao": "A linha com o preço do orçamento (\"Manter preços\"; D258; F3-B62 no ERP, F3-B63 no caixa): o mesmo arquivo que o valorDaLinhaMantida do shared (venda-calculo.spec.ts) e o Venda.ValorDaLinhaMantida do PDV (VendaCalculoVetoresTests) conferem. precoCadastro é a regra 11.3 com as quantidades da venda (as linhas do orçamento somam, sem contar a da linha duas vezes) e precoCadastroOrcamento a regra com as quantidades do orçamento inteiro, por produto e por grupo (o combo fora); acrescimo é o adicional dos complementos por unidade. Valores em texto decimal.",
+  "casos": [
+    {
+      "nome": "até a quantidade do orçamento: o preço dele (o cadastro que subiu não conta)",
+      "orcamento": {
+        "quantidade": "10",
+        "precoUnitario": "4.00"
+      },
+      "quantidade": "10",
+      "precoCadastro": "5.00",
+      "precoCadastroOrcamento": "5.00",
+      "esperado": {
+        "valorBruto": "40.00",
+        "precoUnitario": "4.0000",
+        "precoTabela": "4.0000"
+      }
+    },
+    {
+      "nome": "quantidade reduzida sem faixa: o preço do orçamento",
+      "orcamento": {
+        "quantidade": "10",
+        "precoUnitario": "4.00"
+      },
+      "quantidade": "9",
+      "precoCadastro": "5.00",
+      "precoCadastroOrcamento": "5.00",
+      "esperado": {
+        "valorBruto": "36.00",
+        "precoUnitario": "4.0000",
+        "precoTabela": "4.0000"
+      }
+    },
+    {
+      "nome": "acima do orçamento: só a unidade a mais pelo cadastro, a tabela truncada",
+      "orcamento": {
+        "quantidade": "10",
+        "precoUnitario": "4.00"
+      },
+      "quantidade": "12",
+      "precoCadastro": "5.00",
+      "precoCadastroOrcamento": "5.00",
+      "esperado": {
+        "valorBruto": "50.00",
+        "precoUnitario": "4.1667",
+        "precoTabela": "4.1666"
+      }
+    },
+    {
+      "nome": "complementos somam por unidade nas duas partes",
+      "orcamento": {
+        "quantidade": "10",
+        "precoUnitario": "4.00"
+      },
+      "quantidade": "11",
+      "precoCadastro": "5.00",
+      "precoCadastroOrcamento": "5.00",
+      "acrescimo": "1.00",
+      "esperado": {
+        "valorBruto": "56.00",
+        "precoUnitario": "5.0909",
+        "precoTabela": "5.0909"
+      }
+    },
+    {
+      "nome": "atacado de 12 perdido ao ficar com 1: a diferença vai na tabela",
+      "orcamento": {
+        "quantidade": "12",
+        "precoUnitario": "4.50"
+      },
+      "quantidade": "1",
+      "precoCadastro": "5.00",
+      "precoCadastroOrcamento": "4.50",
+      "esperado": {
+        "valorBruto": "4.50",
+        "precoUnitario": "4.5000",
+        "precoTabela": "5.0000"
+      }
+    },
+    {
+      "nome": "mix reduzido: o outro item do grupo saiu; o cadastro com as quantidades da venda (grupo 6) acima do com as do orçamento inteiro (grupo 12)",
+      "orcamento": {
+        "quantidade": "6",
+        "precoUnitario": "3.19"
+      },
+      "quantidade": "6",
+      "precoCadastro": "3.49",
+      "precoCadastroOrcamento": "3.19",
+      "esperado": {
+        "valorBruto": "19.14",
+        "precoUnitario": "3.1900",
+        "precoTabela": "3.4900"
+      }
+    },
+    {
+      "nome": "quantidade reduzida abaixo da faixa do produto: o volume perdido conta no limite",
+      "orcamento": {
+        "quantidade": "12",
+        "precoUnitario": "3.10"
+      },
+      "quantidade": "6",
+      "precoCadastro": "3.49",
+      "precoCadastroOrcamento": "3.19",
+      "esperado": {
+        "valorBruto": "18.60",
+        "precoUnitario": "3.1000",
+        "precoTabela": "3.4000"
+      }
+    },
+    {
+      "nome": "quantidade aumentada até a faixa: as a mais pelo cadastro de volume, sem perda",
+      "orcamento": {
+        "quantidade": "6",
+        "precoUnitario": "3.30"
+      },
+      "quantidade": "12",
+      "precoCadastro": "3.19",
+      "precoCadastroOrcamento": "3.49",
+      "esperado": {
+        "valorBruto": "38.94",
+        "precoUnitario": "3.2450",
+        "precoTabela": "3.2450"
+      }
+    }
+  ]
+}

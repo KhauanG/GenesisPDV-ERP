@@ -2000,7 +2000,7 @@ Regras:
 
 | Tema | Regra |
 |---|---|
-| Linhas que contam na soma | Linhas não canceladas do produto/membros, em **unidade base**, de todas as variações e embalagens. **Não** contam: componentes de kit (`kit_grupo_id`, preço fechado do kit), itens de casco (`vasilhame_item_origem_id`) e itens de orçamento. Linhas com preço manual ou de balança tipo Valor contam (o cliente levou a quantidade), mas o preço delas não é recalculado |
+| Linhas que contam na soma | Linhas não canceladas do produto/membros, em **unidade base**, de todas as variações e embalagens. **Não** contam: componentes de kit (`kit_grupo_id`, preço fechado do kit), itens de casco (`vasilhame_item_origem_id`). As linhas do orçamento importado (24.1) contam na soma das outras, como na conversão do ERP (F3-B63), mas o preço delas segue a regra da linha mantida (24.1). Linhas com preço manual ou de balança tipo Valor contam (o cliente levou a quantidade), mas o preço delas não é recalculado |
 | Fardo (embalagem com fator, 10.2) | O fardo conta `fator × multiplicador` unidades no produto e no grupo: **um fardo de 12 sozinho já ativa o "12+"** e baixa 12 UN do estoque. O preço da embalagem é mais um candidato (`preco ÷ fator`): se o atacado/mix for menor, a linha do fardo cai para ele; se o fardo for menor, a linha do fardo fica com o preço do fardo e as unidades avulsas usam o atacado/mix ativado pela soma. Fardo e avulsas ficam em linhas separadas (10.2) |
 | Recalcular | Toda inclusão, cancelamento ou alteração de quantidade recalcula, numa única transação local, todas as linhas afetadas (do produto e do grupo) e o rateio; cancelar a 12ª lata volta todas ao varejo |
 | Venda em pagamento | Itens só mudam na tela de venda; voltar da tela de pagamento (`Esc`) para incluir/cancelar itens recalcula tudo e o "Falta". Com pagamento eletrônico aprovado os itens ficam bloqueados (16.1), portanto o preço não muda mais |
@@ -3903,6 +3903,20 @@ Orçamento** (aba Vendas).
   leva `X-Requisicao-Id`; depois de um timeout, repete com o **mesmo** id e, se continuar sem resposta, consulta
   `GET /sync/consultas/orcamentos/{codigo}` antes de cair para o caminho offline.
 - Itens do orçamento inativos ou sem estoque seguem as regras normais (seções 10.2 e 29.1).
+- No caixa (F3-B63; README do PDV › decisão 140): antes de reservar, o `GET` confere a situação na nuvem (excluído,
+  convertido, cancelado, inativo e a reserva de outro caixa recusam, mesmo com o espelho atrasado) e a versão: a da nuvem
+  maior que a do espelho recusa ("foi alterado no ERP: aguarde a sincronização") e chama a sincronização. O `POST` sem
+  resposta consulta o `GET` de novo (a reserva deste caixa segue sem o aviso; a de outro recusa); só sem nenhuma resposta
+  segue offline com o aviso. O mesmo orçamento não entra em duas vendas abertas do caixa (também a suspensa). O cliente é
+  a pessoa do orçamento ativa no espelho, senão o nome vai para a nota; as observações e as condições de pagamento vão
+  para a observação da venda. Cada retornável importado pergunta os "Cascos trazidos" (10.12). A linha mantida tem o
+  preço da conversão do ERP: até a quantidade do orçamento, o preço dele; o resto pelo cadastro; o preço de volume que o
+  orçamento inteiro tinha e a venda perdeu (o mix reduzido) fica no `preco_tabela` e conta no limite do operador. Tirar o
+  orçamento (F9 › `Ctrl+Del`) é um cancelamento de item (13.1): a permissão ou a liberação do supervisor, as linhas com o
+  casco e o comodato delas canceladas e a auditoria de cada uma.
+- Portão (F3-B63): o F9, o `ORC` + código e a pergunta do início só com o `orcamento.criado_no_caixa` v1 anunciado pela
+  nuvem (a onda R5) **e** **Orçamento PDV** ligado na loja; senão o F9 bipa e o `ORC…` vai para a pesquisa. Ligar **Orçamento
+  PDV** no ERP liga também o F9 da empresa na tabela de atalhos, se a tecla estiver livre (README da API › decisão 292).
 
 ### 24.2 Criar orçamento / pré-venda no PDV
 
@@ -3918,8 +3932,15 @@ Orçamento** (aba Vendas).
 ### 24.3 Critérios de aceite
 
 - [ ] Orçamento válido importado mantém preços e desconto; vencido recalcula e avisa.
+  — No caixa, F3-B63 (`OrcamentoCaixaTelasTests`, `OrcamentoVendaTests`): o válido com o preço e as duas parcelas do
+  desconto fora do limite; o vencido pelo cadastro, sem o desconto e com o aviso. Fica para depois: o item que pede um
+  diálogo na inclusão (complemento obrigatório, lote, balança) ainda não entra pela importação, só pela leitura normal.
 - [ ] O mesmo orçamento não é convertido em dois caixas online. — A nuvem, no F3-B60: a segunda reserva é `409
   ORCAMENTO_INDISPONIVEL` com o caixa que segura (`orcamentos-eventos-online.test.ts`); o caixa chamando a reserva, no F3-B63.
+  O caixa (F3-B63; README do PDV › decisão 140): o 409 recusa a importação com o número do caixa que segura
+  (`OrcamentoCaixaTelasTests`); a consulta antes da reserva também recusa a de outro caixa, e o `POST` sem resposta é
+  conferido pela consulta antes de seguir offline; só sem nenhuma resposta importa com o aviso. No mesmo caixa, o
+  orçamento já numa venda aberta ou suspensa recusa.
 - [ ] Orçamento criado no PDV aparece em Vendas › Orçamentos do ERP.
 
 ---
