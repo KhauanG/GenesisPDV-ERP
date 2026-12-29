@@ -10,7 +10,8 @@
 #   implantar.sh tarefa <comando> [argumentos...]
 #                                     # comando da API na imagem atual: admin-criar, empresa-criar, migrar-controle,
 #                                     # migrar-empresas, empresa-provisionamento, ncm-atualizar, particoes,
-#                                     # referencias
+#                                     # referencias, pos-restauracao (com a API parada, depois de restaurar o
+#                                     # banco de uma empresa: README › Restaurar)
 #   implantar.sh backup <agora|estado|listar|restaurar|psql> [argumentos...]
 #                                     # o genesis-backup do container em execução (README › Backup)
 #   implantar.sh copia-externa <configurar|testar|agora|estado|listar|baixar <dia ou mês> <pasta>|baixar-arquivos|ensaiar>
@@ -579,6 +580,12 @@ tarefa() {
   local atual
   atual=$(ler_versao atual)
   [ -n "$atual" ] || erro "nenhuma versão implantada ainda."
+  # O pos-restauracao (F3-B71) só com a API parada: a conferência dele no banco (as conexões da role de runtime) não vê
+  # a API ociosa, que fecha as conexões com a empresa em até 30 s; o container rodando é o sinal que não depende de
+  # tráfego. Enquanto ele roda, a trava das implantações (o flock do fim) segura o vigia.
+  if [ "$comando" = pos-restauracao ] && [ "$(docker inspect -f '{{.State.Running}}' genesis-api 2>/dev/null || true)" = true ]; then
+    erro "o container genesis-api está rodando: pare a API antes (docker stop genesis-api) e rode de novo. Nada foi feito."
+  fi
   # A trava do banco vazio também aqui (um `tarefa migrar-controle` criaria o controle vazio), salvo
   # GENESIS_BANCO_NOVO=1.
   [ "${GENESIS_BANCO_NOVO:-}" = 1 ] || exigir_controle "$PASTA/releases/$atual/implantar.sh"

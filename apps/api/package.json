@@ -25,6 +25,7 @@
     "db:particoes": "tsx src/cli/particoes.ts",
     "db:preencher-seq-lancamento": "tsx src/cli/preencher-seq-lancamento.ts",
     "db:recalcular-saldos": "tsx src/cli/recalcular-saldos.ts",
+    "db:pos-restauracao": "tsx src/cli/pos-restauracao.ts",
     "pdv:versao": "tsx src/cli/pdv-versao.ts",
     "carga:razao": "node --expose-gc --import tsx test/carga/massa-razao.ts",
     "carga:exportacao": "node --expose-gc --max-old-space-size=1536 --import tsx test/carga/exportacao-razao.ts",

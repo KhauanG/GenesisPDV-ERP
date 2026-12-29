@@ -85,6 +85,7 @@ curl -X POST localhost:3000/api/auth/login -H 'content-type: application/json' \
 | `db:referencias [--empresas=…]`                                                                                                       | Recarrega referências nacionais, catálogo de permissões e seed em todas as empresas                                                                                                                 |
 | `db:ncm:atualizar [--simular] [--empresas=…] [--arquivo=<caminho>\|-] [--url=…] [--permitir-encerramento-em-massa]` | Baixa a tabela NCM vigente do Siscomex (`SISCOMEX_NCM_URL`) ou lê o arquivo, confere o formato e aplica em cada empresa com o relatório (incluídos, encerrados, produtos com NCM inválido) e o `ressincronizar_fluxo referencia` (decisão 193) |
 | `db:particoes`                                                                                                                        | Garante as partições mensais de `auditoria` (12 meses à frente) — agendar mensalmente                                                                                                               |
+| `db:pos-restauracao --empresa <codigo>` | Depois de restaurar o banco de uma empresa de um backup e do `migrar-empresas`, **com a API parada** (na VPS o `implantar.sh` recusa com o container `genesis-api` rodando; a CLI recusa se a role de runtime estiver conectada, antes de cada passo): salta a `seq_versao` acima dos cursores dos caixas, toca as linhas que descem a eles, acerta a `numeracoes` e pede `ressincronizar` aos terminais; repetível, só contagens (decisão 295) |
 | `db:preencher-seq-lancamento [--empresas=…] [--saida=quebras.csv]` | Dá a ordem de lançamento (`seq_lancamento`) aos movimentos de estoque antigos, cria o índice da linha e relata as linhas do razão com a cadeia quebrada, também depois da migração, sem nada a preencher (decisão 146); o `db:migrate:empresas` já roda o preenchimento antes da `0017` |
 | `db:recalcular-saldos (--empresa=100001[,…] \| --todas) [--estoque=<id>] [--produto=<id>] [--corrigir] [--saida=relatorio.csv]` | Refaz `saldos_estoque` pelo razão (replay por `seq_lancamento`) e confere `produtos.custo_medio`: diz "idêntico" ou lista cada linha divergente (gravado, recalculado, diferença, primeiro movimento divergente); `--corrigir` regrava só a projeção, sob a trava, e o saldo certo desce ao PDV. Sem filtro e idêntico, resolve o `RAZAO_SALDO_DIVERGENTE` aberto. Sai com 2 se diverge sem `--corrigir` (decisão 147) |
 | `empresa:criar --razao-social … --cnpj … [--plano padrao] [--regime simples_nacional] [--codigo N] [--admin-login admin] [--canario]` | Provisiona uma empresa                                                                                                                                                                              |
@@ -11282,6 +11283,68 @@ pela recomendação, aval do dono de 24/12/2026).
      herdando a referência (D257: "vale para qualquer situação"), agora limitada ao R$ de origem.
      Testes: `orcamentos-erp.spec.ts` do shared (o item novo e a quantidade a mais com o mesmo %, no total e no item) e
      `orcamentos-erp.test.ts` (os dois casos são `403` para o Vendedor e `200` para o gerente).
+295. **Banco da empresa restaurado: o `db:pos-restauracao`** (Fase 3, F3-B71; SYNC 6.3, 22.5; D262; README do PDV ›
+     decisão 142; `src/database/pos-restauracao.ts`, fora do `sync/` porque abre a conexão com a role dona, e `src/cli/pos-restauracao.ts`; sem migração). O banco que volta de um
+     backup esquece o que veio depois, e os caixas não: o cursor deles está à frente, a linha que o ERP mudar depois
+     ganha `versao` abaixo dele e não desce, e a linha que o caixa guarda com `versao` maior que a restaurada nunca é
+     trocada (`excluded.versao > versao`), nem com o cursor em 0. O comando, com a **role dona do banco** (a conexão do
+     `servidores.conectar`, a mesma das migrações) e a **API parada**, faz, nesta ordem e sem transação longa:
+     (1) `setval('seq_versao', greatest(last_value, maior terminais.cursor_pull) + 1.000.000.000)` (o cursor lido do
+     jsonb só quando é número de até 18 dígitos; o salto deixa espaço para qualquer versão que um caixa guarde e para
+     o uso normal depois). Só contam os cursores dos terminais `ativo`/`desativando` e não excluídos (o revogado não
+     puxa mais) e só os **plausíveis**, até o `last_value` restaurado mais o salto: o caixa informa o cursor no
+     heartbeat e o contrato não tem limite de cima, e um valor absurdo (terminal com defeito ou adulterado) levaria a
+     sequência da empresa inteira acima de 2^53, onde a API, que lê `versao`, teto e cursor como `number`, deixa de
+     distinguir vizinhos (e o zod do `desde` recusa); um cursor legítimo não passa do valor real da sequência na hora
+     do desastre. Os ignorados são contados (`cursoresIgnorados`, a saída diz quantos). E se o resultado passaria de
+     `TETO_SEQ_VERSAO` (`Number.MAX_SAFE_INTEGER` menos mil saltos), recusa antes de mudar qualquer coisa (saída 1);
+     (2) o **toque** em cada tabela de `TABELAS_DOS_FLUXOS`, em lotes de 500 por transação
+     ordenados pela chave primária (lida do `pg_index`, com o tipo de cada coluna; o lote seguinte começa depois da
+     última chave do anterior, sem `offset`), com `fn_trava_versao()` (a trava 7300001 do pull, como toda gravação
+     versionada) e `genesis.forcar_versao` ligado só dentro da transação: o `update ... set atualizado_em = now()` faz
+     o `fn_versao` dar `versao` nova a cada linha e não muda mais nada (o conteúdo é o mesmo, o teste confere por
+     hash). Em `vales` e `vendas_status_pdv`, só a janela de 90 dias do caixa (o predicado do pull para os vales, o
+     `atualizado_em` para o status; D90): o toque muda o `atualizado_em` e traria as antigas de volta; (3) `numeracoes`
+     de cada caixa não excluído, de `venda` e `vale`: o maior entre o valor restaurado, o maior número gravado (as
+     vendas da loja e do número de caixa, fora a faixa de renumeração acima de `INICIO_FAIXA_RENUMERACAO`, e a
+     sequência dos códigos de vale da loja de emissão e do caixa do código) e o último informado pelos terminais do
+     caixa (`venda_ultimo_numero`, `vale_ultimo_numero`). O informado só entra **dentro da margem**
+     (`dentroDaMargem`, a do heartbeat, `NUMERACAO_MARGEM_CAIXA`) acima dos outros dois: o número absurdo de um
+     terminal revogado não salta a numeração de todos (é contado e ignorado, a saída diz quantos). Só sobe, nunca
+     desce (`on conflict ... where numeracoes.ultimo_numero < excluded.ultimo_numero`), com o `dono` do caixa (`nuvem`
+     no caixa de sistema, `terminal` nos outros); (4) o comando `ressincronizar` a cada terminal `ativo` ou
+     `desativando` (`enfileirarComandos`), que no caixa volta o cursor a 0 e limpa a marca do teto abaixo do cursor.
+     **API parada:** com a API no ar, um pull no meio do toque daria ao caixa um teto entre lotes, e o push gravaria
+     numeração no meio do acerto. A trava de verdade é o `implantar.sh tarefa pos-restauracao`, que recusa (sem chamar
+     a tarefa) com o container `genesis-api` rodando (`docker inspect -f '{{.State.Running}}'`); enquanto o comando
+     roda, a trava das implantações (o `flock` do `implantar.sh`) segura o vigia. A CLI, além disso, conta as conexões
+     da role de runtime (`<banco>_app`) ao banco no `pg_stat_activity` e recusa (saída 1, "nada foi feito") se houver
+     alguma, antes de começar, e repete a conta antes de cada passo e de cada tabela do toque (o `antesDoPasso` do
+     `posRestauracao`; o que já foi feito fica, e rodar de novo é seguro). Essa conta **não prova** a API parada: a API
+     não mantém conexão fixa com o banco da empresa (o pool fecha as ociosas em até 30 s, `tenancy/pools-empresas.ts`),
+     e a API no ar sem tráfego para a empresa passa por ela; ela pega a API que está atendendo. **Repetir é seguro:**
+     salta e toca de novo (as versões só crescem) e a numeração já acertada não muda; a saída só tem contagens (a
+     sequência antes e depois, as linhas por tabela, os lotes, as numerações, os terminais), nunca linhas. Na VPS,
+     `implantar.sh tarefa pos-restauracao --empresa <codigo>` (o `tarefa` já roda qualquer `dist/cli/<comando>.js`),
+     nos dois roteiros do `infra/producao/README.md` › Restaurar, depois do `migrar-empresas` e antes de a API subir,
+     e no ensaio de desastre do `testar-local.sh` (duas vezes: a segunda não avança numeração). O `implantar.sh
+     migrar-banco` não mudou: a migração da VPS já estava concluída, e o roteiro de uma vez só vai no corpo do PR.
+     **Limite conhecido:** o cadastro criado no ERP depois do backup não existe mais na nuvem e continua no caixa até a
+     sombra (F3-B68); recriar o produto nesse intervalo deixa dois no caixa com o mesmo código. Compatibilidade: nada
+     muda no protocolo; o caixa do 0.13.0 em diante aplica as linhas tocadas como qualquer alteração (versão maior que
+     a local) e executa o `ressincronizar`, que já conhece (o ensaio com o PDV compilado das tags é a F3-Q50, D292,
+     padrão até a confirmação do dono: ★(A) num PR próprio logo depois deste). Testes: `test/integracao/pos-restauracao.test.ts` (o banco
+     copiado como "backup", mudanças depois, a cópia restaurada no lugar e o `migrar-empresas`: a recusa com a API
+     conectada, pela CLI de verdade; a `seq_versao` acima do maior cursor; nenhuma linha dos fluxos com `versao` ≤ o
+     cursor do caixa, fora o vale e o status de fora da janela, que ficam como estavam; o conteúdo igual por hash; a
+     numeração nunca menor, com o informado fora da margem ignorado e a venda do caixa 02 que só o documento conhece
+     (30); um `ressincronizar` só para o terminal ativo; o cursor absurdo do terminal revogado fora do salto; o pull do
+     cursor antigo traz o preço restaurado e, depois, o preço novo do ERP; a repetição com lotes de 7; a API que volta
+     no meio, parando o comando antes das numerações; o cursor absurdo de um terminal ativo ignorado e contado; e a
+     sequência perto do maior valor seguro, recusada sem mudar nada) e o `testar-implantar-logs.sh` (o `tarefa
+     pos-restauracao` recusa com o container rodando, sem chamar a tarefa; parado ou sem o container, roda). A janela
+     do status de venda é o mesmo predicado do pull (`statusVendaNaJanela`, exportado de `sync/fluxos.ts`, como o
+     `valeNaJanela`).
 
 ## O que ainda não foi feito (Fase 0)
 

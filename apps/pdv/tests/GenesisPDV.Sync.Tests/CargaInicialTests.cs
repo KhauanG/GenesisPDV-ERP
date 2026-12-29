@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using GenesisPDV.Data.Entidades;
+using GenesisPDV.Data.Repositorios;
 using GenesisPDV.Sync.Cliente;
 using GenesisPDV.Sync.Pull;
 using Microsoft.EntityFrameworkCore;
@@ -134,7 +135,7 @@ public sealed class CargaInicialTests
         amb.Api.AoPuxar = null;
         amb.Api.Nuvem.RemoveAll(l => l.Versao >= cursor - 10);
         var erro = await Assert.ThrowsAsync<InvalidOperationException>(() => amb.Carga.ExecutarAsync(ct: Ct));
-        Assert.Contains("Chame o suporte", erro.Message, StringComparison.Ordinal);
+        Assert.Contains("Tente de novo", erro.Message, StringComparison.Ordinal);
         var catalogo = Pulls(amb.Api).Last();
         Assert.Equal(("catalogo", cursor), (catalogo.Fluxo, catalogo.Desde));
 
@@ -149,6 +150,24 @@ public sealed class CargaInicialTests
 
         Assert.False(await CargaInicial.LoginLiberadoAsync(amb.Fabrica, Ct));
         Assert.Equal(CargaInicial.Limite, amb.Contar("marcas"));
+
+        // A tentativa seguinte (F3-B71) atende a marca: o catálogo recomeça do cursor 0, conclui no teto da nuvem
+        // restaurada e libera o login; as marcas que a nuvem não tem mais continuam no caixa (nada é apagado).
+        var antes = Pulls(amb.Api).Count;
+        await amb.Carga.ExecutarAsync(ct: Ct);
+        Assert.Equal(("catalogo", 0L), Pulls(amb.Api).Skip(antes).Select(p => (p.Fluxo, p.Desde)).First(p => p.Fluxo == "catalogo"));
+        await using (var db = amb.Fabrica.CreateDbContext())
+        {
+            var estado = await db.EstadoSincronizacao.SingleAsync(e => e.Fluxo == "catalogo", Ct);
+            Assert.True(estado.CargaInicialConcluida);
+            Assert.False(estado.Ressincronizar);
+            Assert.Null(estado.UltimoErro);
+            Assert.Equal(amb.Api.Nuvem.Max(l => l.Versao), estado.Cursor);
+        }
+
+        Assert.True(await CargaInicial.LoginLiberadoAsync(amb.Fabrica, Ct));
+        Assert.Equal(CargaInicial.Limite, amb.Contar("marcas"));
+        Assert.Equal(1L, amb.Escalar($"select count(*) from log_local where detalhes like '%\"{CodigoOcorrencia.NuvemRestaurada.Codigo}\"%'"));
     }
 
     [Fact]

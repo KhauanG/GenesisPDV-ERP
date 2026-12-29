@@ -987,6 +987,24 @@ recebido: README da API › decisão 287), e quatro pontos que são regra da loj
   `docs/implantacao/roteiro-release-r5.md` › Perguntas ao dono, nº 2. Registro: plano › F3-Q49 e F3-B65; README do PDV ›
   decisão 141; roadmap §16 (D291).
 
+## O ensaio do banco restaurado com o PDV instalado (F3-B71, 29/12/2026)
+
+- **D292 (F3-Q50) — PERGUNTA PENDENTE (padrão até a confirmação do dono: ★(A)).** O F3-B71 (o `db:pos-restauracao`,
+  que faz os caixas voltarem a receber o ERP depois de restaurar o banco da nuvem de um backup) pedia um ensaio com o
+  PDV que está nas lojas: o caixa compilado das versões 0.13.0 e 0.14.0, o banco restaurado, o comando rodado, um preço
+  mudado no ERP e o preço conferido no banco do caixa. Esse ensaio não coube no PR do bloco: o teste de compatibilidade
+  roda os testes da própria versão antiga, que não têm esse cenário, e montar um cenário novo para cada versão é um
+  trabalho à parte. O que o PR confere: pela API, que o caixa no cursor antigo recebe o preço restaurado e depois o novo
+  (com o número de versão acima do que o caixa já viu, que qualquer caixa desde a 0.13.0 aceita); e o caixa novo
+  (0.16.1) inteiro. Pergunta: **o PR do F3-B71 segue sem o ensaio?**
+  - ★**(A) recomendada (a aplicada até a resposta): seguir.** O ensaio entra num PR próprio logo depois, antes da
+    0.16.1 e antes de a primeira loja usar o Genesis (D286); até lá, o roteiro de uma vez só do PR confere à mão, num
+    caixa da Treino, que o preço mudado no ERP chega.
+  - (B) Segurar o merge do F3-B71 até o ensaio entrar no próprio PR.
+  - (C) Ficar com a cobertura atual, sem o ensaio.
+  Na loja hoje: nada (D286). O pedido de liberação do merge diz isso. Registro: plano › F3-Q50 e F3-B71; README da API ›
+  decisão 295; roadmap §16 (D292).
+
 ## Troca acima do vendido: o que passa entra no estoque? (F3-B43, 26/12/2026)
 
 - **D283 — PERGUNTA PENDENTE (padrão até a confirmação do dono: (A)).** Quando dois caixas sem internet trocam o mesmo

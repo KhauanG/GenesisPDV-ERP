@@ -1644,12 +1644,36 @@ docker stop genesis-api
   -c 'alter database genesis_emp_1001 rename to genesis_emp_1001_antigo' \
   -c 'alter database genesis_emp_1001_restauro rename to genesis_emp_1001'
 /opt/genesis/implantar.sh tarefa migrar-empresas                     # privilégios da role da empresa no banco novo
+/opt/genesis/implantar.sh tarefa pos-restauracao --empresa 1001      # os caixas voltam a receber o ERP (abaixo)
 docker start genesis-api
 ```
 
-Os caixas reenviam sozinhos o que a nuvem não tem (eventos idempotentes); o suporte pode forçar com o comando
-`ressincronizar` do ERP. Apague o `_antigo` só depois de conferido:
+Apague o `_antigo` só depois de conferido:
 `implantar.sh backup psql postgres -c 'drop database genesis_emp_1001_antigo'`.
+
+**O `pos-restauracao`, depois de restaurar o banco de uma empresa** (F3-B71; README da API › decisão 295). O banco
+voltou no tempo, os caixas não: cada um guarda até onde já recebeu da nuvem (o cursor) e só pede o que vem depois. Sem
+o comando, o que o ERP mudar depois da restauração ganha um número de versão abaixo do que o caixa já viu e **não desce**
+(o preço novo não chega ao caixa), e a numeração das vendas e dos vales pode repetir um número já usado. Com a API
+**parada** (`docker stop genesis-api` antes: com o container `genesis-api` rodando, o `implantar.sh` recusa e não faz
+nada; e o comando confere, antes de começar e antes de cada passo, que a API não está conectada ao banco da empresa,
+saindo com o código 1 se estiver; essa segunda conferência sozinha não bastaria, porque a API ligada sem movimento fica
+sem conexão com o banco), ele: (1) salta a sequência de versões da empresa um bilhão acima da maior entre a restaurada
+e o cursor que os caixas ativos informaram (um cursor absurdo, acima da sequência mais o salto, é ignorado e contado na
+saída; se o salto passaria do maior número seguro, recusa sem mudar nada: chame a sessão); (2) "toca" todas as linhas
+que descem aos caixas, em lotes de 500, sem mudar o conteúdo (só a versão; dos vales e do status das vendas, só os dos
+últimos 90 dias, a janela do caixa); (3) acerta a numeração de cada caixa no maior entre o valor restaurado, os números
+das vendas e dos vales gravados e o último que o caixa informou (dentro da margem da numeração; o heartbeat e o envio
+seguintes completam); (4) pede `ressincronizar` a cada caixa ativo ou em desativação. Pode rodar de novo (o resultado é o
+mesmo) e só imprime contagens. Depois, os caixas reenviam sozinhos as vendas e os eventos que a nuvem não tem (eventos
+idempotentes) e baixam o cadastro inteiro de novo, com a nuvem vencendo; o caixa do 0.13.0 em diante aceita as
+versões novas sem atualização. **Limite conhecido:** um cadastro criado no ERP **depois** do backup não existe mais na
+nuvem, mas continua no caixa até a sombra do catálogo (F3-B68): nesse intervalo, recriar o produto no ERP deixa dois no
+caixa com o mesmo código (chame a sessão antes de recriar). Sem o comando (uma restauração feita antes dele), o caixa
+desde a 0.16.1 percebe a nuvem restaurada (o teto abaixo do cursor) e baixa o fluxo do zero sozinho, com a nuvem
+vencendo e o que ainda não subiu preservado (o vale e o orçamento com mudança ainda por subir esperam o envio e então
+recebem a linha da nuvem); o de antes para o fluxo até o `ressincronizar` (README do PDV › decisão
+142), e o `pos-restauracao` rodado depois resolve os dois.
 
 **Tudo (os bancos perdidos ou estragados no `genesis-postgres`).** Com a API parada, restaure todos do backup de um
 dia e recrie as roles das empresas. A restauração nunca escreve por cima: um banco estragado que ainda existe é recusado
@@ -1665,6 +1689,8 @@ docker stop genesis-api
 echo 'alter database "genesis_emp_1001" rename to "genesis_emp_1001_antigo"' | docker exec -i genesis-postgres psql -U postgres
 /opt/genesis/implantar.sh backup restaurar 2026-12-24 todos             # genesis_control e todas as empresas
 /opt/genesis/implantar.sh tarefa migrar-empresas                        # recria a role de runtime de cada empresa
+# um por empresa (os códigos: implantar.sh backup psql genesis_control -c 'select codigo from empresas where excluido_em is null'):
+/opt/genesis/implantar.sh tarefa pos-restauracao --empresa 1001          # o pos-restauracao (acima)
 cd /opt/genesis && docker compose up -d --wait
 ```
 
@@ -1676,7 +1702,7 @@ parada e o banco restaurado pela metade fora do caminho, o mesmo `alter database
 `genesis-api` está parada (`bash /opt/genesis/implantar.sh estado`) e que não há backup nem tarefa rodando, e tente de
 novo. Perde-se o que foi feito no ERP desde o backup da madrugada; as vendas dos caixas sobem de novo. Este
 roteiro inteiro (os bancos apagados no `genesis-postgres` → `restaurar todos` do bucket → contagens de linhas e colação
-iguais às de antes → `migrar-empresas` → login no ERP) roda a cada `testar-local.sh` (o ensaio de desastre, [Teste local
+iguais às de antes → `migrar-empresas` → `pos-restauracao` → login no ERP) roda a cada `testar-local.sh` (o ensaio de desastre, [Teste local
 da stack](#teste-local-da-stack)); a restauração num servidor vazio (o `genesis-postgres` recém-criado, só com a role
 `genesis`) é coberta pelo ensaio da migração, que restaura nele as cópias do "Cloud SQL".
 
@@ -1703,7 +1729,10 @@ Backblaze). Precisa do **cofre** (`genesis-app.env`, `genesis-servicos.env`, `ge
 
 4. Restaure os bancos com o comando que o `baixar` mostra no fim, já com o dia certo: copie e cole as duas linhas (é o
    `restaurar <dia> todos --pasta /resgate`, abaixo).
-5. Implante de novo a mesma versão: agora ela encontra os bancos e termina.
+5. Implante de novo a mesma versão: agora ela encontra os bancos e termina. Logo depois, pare a API, rode o
+   `pos-restauracao` de cada empresa (como no roteiro de cima) e suba a API de novo:
+   `docker stop genesis-api`, `bash /opt/genesis/implantar.sh tarefa pos-restauracao --empresa <codigo>` e
+   `docker start genesis-api`.
 6. Devolva os arquivos das empresas: `bash /opt/genesis/implantar.sh copia-externa baixar-arquivos`.
 7. Confira o ERP (login, os últimos lançamentos, uma foto), apague a `/root/genesis-de-fora` (são os bancos **abertos**)
    e faça um backup e uma cópia novos, nesta ordem (o armazenamento da VPS nova nasceu sem nenhum backup, e a cópia de

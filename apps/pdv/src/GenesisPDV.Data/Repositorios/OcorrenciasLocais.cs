@@ -102,6 +102,12 @@ public sealed class CodigoOcorrencia
     /// <summary>O ERP mandou uma mensagem ao operador (comando <c>mensagem</c>).</summary>
     public static CodigoOcorrencia MensagemErp { get; } = new("MENSAGEM_ERP", OrigensOcorrencia.Sync);
 
+    /// <summary>
+    /// O banco da nuvem voltou de um backup (F3-B71; SYNC 6.3, 22.5): o teto ficou abaixo do cursor do caixa, e o fluxo
+    /// baixou tudo de novo com a nuvem vencendo (a versão local zerada, fora o que ainda não subiu).
+    /// </summary>
+    public static CodigoOcorrencia NuvemRestaurada { get; } = new("NUVEM_RESTAURADA", OrigensOcorrencia.Sync);
+
     /// <summary>A recuperação da 22.1 no handshake (regressão, perda provável ou restauração): o salto da numeração.</summary>
     public static CodigoOcorrencia Recuperacao { get; } = new("RECUPERACAO_NUMERACAO", OrigensOcorrencia.Sync);
 
@@ -145,7 +151,7 @@ public sealed class CodigoOcorrencia
     public static IReadOnlyList<CodigoOcorrencia> Todos { get; } =
     [
         ImpressaoFalhou, ImpressaoFalhouSemFila, FilaImpressaoParou, ConfiguracaoAlterada, GavetaFalhou, GavetaVoltou, RegistroRecusado, RegistroResolvidoErp,
-        ComandoFalhou, MensagemErp, Recuperacao, BackupFalhou, BackupCopiaFalhou, BackupManual, RestauradoOffline, PinForaDosLimites,
+        ComandoFalhou, MensagemErp, NuvemRestaurada, Recuperacao, BackupFalhou, BackupCopiaFalhou, BackupManual, RestauradoOffline, PinForaDosLimites,
         ParametroAlterado, PacoteGerado, AtalhoInvalido, ErroInesperado,
     ];
 

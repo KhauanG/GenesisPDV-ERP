@@ -62,6 +62,7 @@ case "$1" in
     s=${s//'{{.Config.Image}}'/"$(cat "$DUBLE/imagem")"}
     s=${s//'{{.State.StartedAt}}'/"$(cat "$DUBLE/iniciado")"}
     s=${s//'{{.RestartCount}}'/"$(cat "$DUBLE/reinicios")"}
+    s=${s//'{{.State.Running}}'/"$([ -e "$DUBLE/parado" ] && echo false || echo true)"}
     echo "$s"
     ;;
   logs)
@@ -528,6 +529,26 @@ grep -q 'genesis-tarefa node dist/cli/particoes.js' "$DUBLE/chamadas" || falha "
 rm -f "$DUBLE/sem-controle"
 implantar tarefa particoes >/dev/null 2>&1 || falha "com o genesis_control o tarefa deveria rodar"
 confere "banco vazio: implantar e tarefa recusam sem migrar; GENESIS_BANCO_NOVO=1 implanta e roda a tarefa"
+
+# O pos-restauracao (F3-B71) recusa com o container genesis-api rodando, sem chamar a tarefa; parado ou sem o
+# container, roda. As outras tarefas não olham o container.
+existia=$([ -e "$DUBLE/existe" ] && echo 1 || echo 0)
+touch "$DUBLE/existe"
+: >"$DUBLE/chamadas"
+saida=$(implantar tarefa pos-restauracao --empresa 1001 2>&1) && falha "pos-restauracao com a API rodando deveria recusar"
+grep -qF "o container genesis-api está rodando: pare a API antes (docker stop genesis-api)" <<<"$saida" ||
+  falha "pos-restauracao com a API rodando sem a mensagem: $saida"
+! grep -q 'genesis-tarefa' "$DUBLE/chamadas" || falha "pos-restauracao com a API rodando chamou a tarefa"
+implantar tarefa particoes >/dev/null 2>&1 || falha "com a API rodando as outras tarefas deveriam rodar"
+touch "$DUBLE/parado"
+implantar tarefa pos-restauracao --empresa 1001 >/dev/null 2>&1 || falha "pos-restauracao com a API parada deveria rodar"
+grep -q 'genesis-tarefa node dist/cli/pos-restauracao.js --empresa 1001' "$DUBLE/chamadas" || falha "pos-restauracao com a API parada não rodou"
+rm -f "$DUBLE/parado" "$DUBLE/existe"
+: >"$DUBLE/chamadas"
+implantar tarefa pos-restauracao --empresa 1001 >/dev/null 2>&1 || falha "pos-restauracao sem o container deveria rodar"
+grep -q 'genesis-tarefa node dist/cli/pos-restauracao.js' "$DUBLE/chamadas" || falha "pos-restauracao sem o container não rodou"
+[ "$existia" = 0 ] || touch "$DUBLE/existe"
+confere "pos-restauracao: recusa com o container genesis-api rodando sem chamar a tarefa; parado ou sem o container, roda"
 
 # A versão do tempo do Cloud SQL: o implantar e o voltar recusam sem subir nada; e a falha de uma versão nova com a
 # anterior do Cloud SQL não volta para ela.
