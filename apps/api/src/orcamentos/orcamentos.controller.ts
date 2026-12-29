@@ -225,9 +225,10 @@ async function conferirPessoaEVendedor(
  * O limite de desconto do usuário (`limite_desconto_pct`; acima dele, `vendas.desconto_acima_limite`) e o "Alterar
  * preço" (`vendas.alterar_preco`), pela regra única do shared ({@link orcamentoCabeNoLimite}): cada medida (cada item e
  * o total, com a redução do preço alterado à mão, como na venda) cabe no limite do usuário ou não passa do % efetivo
- * do orçamento de `referencia` (o gravado, na revisão; o de origem, no Duplicar; nula na criação, que confere sempre).
- * Revisar o texto de um orçamento que o gerente fez com mais desconto não pede a liberação de novo; reduzir a
- * quantidade, tirar um item ou baixar o preço mantendo o desconto em R$ aumenta o % efetivo e pede.
+ * nem do R$ do orçamento de `referencia` (o gravado, na revisão; o de origem, no Duplicar; nula na criação, que confere
+ * sempre). Revisar o texto de um orçamento que o gerente fez com mais desconto não pede a liberação de novo; reduzir a
+ * quantidade, tirar um item ou baixar o preço mantendo o desconto em R$ aumenta o % efetivo e pede; acrescentar um item
+ * ou aumentar a quantidade mantendo o % aumenta o R$ e pede (README › decisão 294).
  */
 function conferirLimites(
   sessao: SessaoErp,
@@ -938,9 +939,10 @@ export class OrcamentosController {
         if (!vivos[0]?.vendedor) dados.vendedorId = null;
         const linhas = await precificarOrcamento(tx, dados.lojaId, itens);
         const calc = totaisOrcamento(linhas, descontoTotal);
-        // O limite contra o % efetivo do orçamento de origem (ERP 15.1: "o mesmo desconto; vale para qualquer
-        // situação"; D257): a cópia linha a linha (pela posição) não pede a liberação de novo; o preço do cadastro que
-        // caiu desde então, com o mesmo desconto em R$, sobe o % e pede.
+        // O limite contra o % efetivo e o R$ do orçamento de origem (ERP 15.1: "o mesmo desconto; vale para qualquer
+        // situação"; D257; README › decisão 294): a cópia linha a linha (pela posição) não pede a liberação de novo; o
+        // preço do cadastro que caiu desde então, com o mesmo desconto em R$, sobe o % e pede; o que subiu, com o
+        // desconto em %, sobe o R$ e pede.
         conferirLimites(
           sessao,
           linhas,

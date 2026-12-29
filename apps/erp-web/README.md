@@ -2537,9 +2537,9 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
       itens, e o item que não mudou de produto, variação nem quantidade mantém o preço gravado (o campo Preço fica vazio,
       com o preço no placeholder); o Preço só se digita no genérico, no "Solicita preço" ou com `vendas.alterar_preco`;
       o combo não tem desconto do item. O aviso do limite de desconto é o `orcamentoCabeNoLimite` do shared, a regra da
-      API: na revisão, o que não passa do % efetivo gravado não avisa (abrir o orçamento em que o gerente deu 10% não
-      avisa); subir o desconto, reduzir a quantidade ou tirar um item com o mesmo R$, ou o "Alterar preço" além do
-      limite, avisam.
+      API: na revisão, o que não passa do % efetivo nem do R$ gravados não avisa (abrir o orçamento em que o gerente deu
+      10% não avisa); subir o desconto, reduzir a quantidade ou tirar um item com o mesmo R$, acrescentar um item ou
+      aumentar a quantidade com o mesmo % (README da API › decisão 294), ou o "Alterar preço" além do limite, avisam.
       Os itens aparecem pela `sequencia` gravada e são numerados na exibição.
     - **Ações:** Gravar (o `PUT` com a `versao`; o `409` de versão recarrega a tela), Novo, Voltar, Imprimir (o template
       `orcamento_logado` em vigor na loja, pelo `valoresDoOrcamento` do shared e a janela de impressão da decisão 127),

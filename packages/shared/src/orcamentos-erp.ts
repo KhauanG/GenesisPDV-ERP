@@ -206,7 +206,7 @@ export interface MedidaDescontoGravada {
 }
 
 /**
- * A referência do limite na revisão e no Duplicar: o % efetivo do orçamento gravado, no total e por linha da conta
+ * A referência do limite na revisão e no Duplicar: o desconto do orçamento gravado (o R$ e o % efetivo), no total e por linha da conta
  * nova (na mesma ordem dela). A linha sem item gravado correspondente (item novo, ou o produto ou a variação trocados)
  * fica nula: o desconto dela é novo.
  */
@@ -255,25 +255,30 @@ export function referenciaLimiteOrcamento(
 const MEIO_CENTAVO = dec('0.005');
 
 /**
- * A medida nova não passa do % efetivo gravado: `desconto ÷ base ≤ desconto gravado ÷ base gravada`, em produto cruzado
- * (sem dízima), com a mesma folga de meio centavo por arredondamento do {@link cabeNoLimiteDesconto}.
+ * A medida nova não passa do desconto gravado, **no % efetivo e no valor**: `desconto ÷ base ≤ desconto gravado ÷ base
+ * gravada` (em produto cruzado, sem dízima) e `desconto ≤ desconto gravado` (o R$ que quem gravou liberou), os dois com
+ * a mesma folga de meio centavo por arredondamento do {@link cabeNoLimiteDesconto}. Só o % deixava o mesmo 30% valer
+ * para o item novo ou a quantidade a mais (R$ 30 liberados viravam R$ 630; README da API › decisão 294).
  */
 function naoPassaDaGravada(m: MedidaDescontoVenda, g: MedidaDescontoGravada): boolean {
   const desconto = dec(m.desconto);
   if (!desconto.gt(0)) return true;
   const baseGravada = dec(g.base);
   if (!baseGravada.gt(0)) return false;
-  return desconto
-    .times(baseGravada)
-    .lte(dec(g.desconto).times(dec(m.base)).plus(MEIO_CENTAVO.times(m.arredondamentos).times(baseGravada)));
+  const folga = MEIO_CENTAVO.times(m.arredondamentos);
+  return (
+    desconto.lte(dec(g.desconto).plus(folga)) &&
+    desconto.times(baseGravada).lte(dec(g.desconto).times(dec(m.base)).plus(folga.times(baseGravada)))
+  );
 }
 
 /**
  * O orçamento cabe no limite do usuário sem `vendas.desconto_acima_limite` (ERP 15.1; README da API › decisão 290): cada
  * medida do `vendaCabeNoLimite` (cada item e o total, com a redução do "Alterar preço") cabe no limite do usuário **ou**
- * não passa do % efetivo que o orçamento gravado já tinha (`referencia`; nula no orçamento novo). Revisar o texto do
- * orçamento em que o gerente deu 12% não pede a liberação de novo; reduzir a quantidade, tirar um item ou baixar o preço
- * com o mesmo desconto em R$ aumenta o % efetivo e pede. A tela e o servidor usam esta mesma regra.
+ * não passa do desconto que o orçamento gravado já tinha, no % efetivo e no R$ (`referencia`; nula no orçamento novo).
+ * Revisar o texto do orçamento em que o gerente deu 12% não pede a liberação de novo; reduzir a quantidade, tirar um
+ * item ou baixar o preço com o mesmo desconto em R$ aumenta o % efetivo e pede; acrescentar um item ou aumentar a
+ * quantidade com o mesmo % aumenta o R$ e pede. A tela e o servidor usam esta mesma regra.
  */
 export function orcamentoCabeNoLimite(
   calc: OrcamentoCalculado,

@@ -288,6 +288,57 @@ describe('calcularOrcamento: a conta do calcularVenda (F3-B54), uma só na tela 
     expect(orcamentoCabeNoLimite(alterado, '50', null)).toBe(true);
   });
 
+  it('orcamentoCabeNoLimite: o gravado limita também o R$ (o mesmo % no item novo ou na quantidade a mais pede)', () => {
+    const linha = (qtd: string, sequencia = 1) => ({
+      sequencia,
+      quantidade: qtd,
+      precoTabela: '100.00',
+      valorBruto: decTexto(dec(qtd).times(dec('100.00')), 2),
+      origemPreco: 'varejo' as const,
+    });
+    // O gerente: 1 un × R$ 100,00 com 30% no total (R$ 30,00).
+    const gravado = {
+      subtotalBruto: '100.00',
+      descontoValor: '30.00',
+      itens: [{ id: 'i1', produtoId: 'p1', variacaoId: null, descontoItem: '0.00', valorTotal: '100.00' }],
+    };
+    const casada = { id: 'i1', produtoId: 'p1', variacaoId: null };
+    const ref = referenciaLimiteOrcamento(gravado, [casada]);
+    expect(orcamentoCabeNoLimite(calcularOrcamento([linha('1')], { percentual: '30' }), '5', ref)).toBe(true);
+    // Um item novo de R$ 2.000,00 com os mesmos 30% no total: R$ 630,00, o mesmo %, 21 vezes o R$ liberado.
+    const refComNovo = referenciaLimiteOrcamento(gravado, [
+      casada,
+      { id: null, produtoId: 'p2', variacaoId: null },
+    ]);
+    for (const desconto of [{ percentual: '30' }, { valor: '630' }])
+      expect(
+        orcamentoCabeNoLimite(calcularOrcamento([linha('1'), linha('20', 2)], desconto), '5', refComNovo),
+      ).toBe(false);
+    // Com o R$ liberado (R$ 30,00 sobre os R$ 2.100,00), cabe.
+    expect(
+      orcamentoCabeNoLimite(
+        calcularOrcamento([linha('1'), linha('20', 2)], { valor: '30' }),
+        '5',
+        refComNovo,
+      ),
+    ).toBe(true);
+    // A quantidade de 1 para 100 com o mesmo %: R$ 3.000,00.
+    expect(orcamentoCabeNoLimite(calcularOrcamento([linha('100')], { percentual: '30' }), '5', ref)).toBe(
+      false,
+    );
+    // No item: 30% em 1 un (R$ 30,00) gravado; 100 un com os mesmos 30% não cabem; 1 un, sim.
+    const comItem = {
+      subtotalBruto: '100.00',
+      descontoValor: '0.00',
+      itens: [{ ...gravado.itens[0]!, descontoItem: '30.00', valorTotal: '70.00' }],
+    };
+    const refItem = referenciaLimiteOrcamento(comItem, [casada]);
+    const item = (qtd: string) =>
+      calcularOrcamento([{ ...linha(qtd), descontoItem: { percentual: '30' } }], null);
+    expect(orcamentoCabeNoLimite(item('1'), '5', refItem)).toBe(true);
+    expect(orcamentoCabeNoLimite(item('100'), '5', refItem)).toBe(false);
+  });
+
   it('o desconto do item é gravado em R$ e o valor_total fica antes do desconto do total', () => {
     const r = calcularOrcamento(
       [

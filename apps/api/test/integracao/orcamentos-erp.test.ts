@@ -1,7 +1,7 @@
 /**
  * Vendas › Orçamentos no ERP (Fase 3, F3-B61; ERP 15.1; MD 3.11.1; D116, D252, D256; README da API › decisão 290): o
  * cadastro pela API com `orcamentos.*` e a loja não permitida; o limite de desconto do usuário (pelo % efetivo contra o
- * gravado: revisar o texto passa, reduzir a base com o mesmo R$ não); o "Alterar preço" (que conta no limite) e o genérico; o combo numa linha; os totais iguais aos do `calcularOrcamento` do
+ * gravado e pelo R$ gravado: revisar o texto passa, reduzir a base com o mesmo R$ ou aumentá-la com o mesmo % não); o "Alterar preço" (que conta no limite) e o genérico; o combo numa linha; os totais iguais aos do `calcularOrcamento` do
  * shared; a situação derivada no fuso da loja (a virada do dia) e o filtro; os dias de validade 0–365; o convertido
  * que não se exclui, não se edita nem se cancela; os itens casados pelo `id` (remover e incluir de novo, reordenar, a
  * sequência acima da maior usada, os excluídos ficando); o preço mantido na revisão; Marcar resposta, Duplicar e a
@@ -361,6 +361,70 @@ describe('preço, desconto e totais (F3-B61; F3-B54)', () => {
         )
       ).status,
     ).toBe(200);
+  });
+
+  it('o limite vale também pelo R$ liberado: acrescentar um item ou aumentar a quantidade com o mesmo % é 403', async () => {
+    // O gerente deu 30% no total sobre 1 refri (R$ 1,20 de R$ 4,00): acima do limite de 5% do Vendedor.
+    const o = await criarOk(
+      gerente,
+      base({ descontoTotal: { percentual: '30' }, itens: [{ produtoId: p.refri, quantidade: '1' }] }),
+    );
+    const refri = { id: o.itens[0]!.id, produtoId: p.refri, quantidade: '1' };
+    // Acrescentar 10 cervejas (R$ 50,00) com os mesmos 30% no total: R$ 16,20, o mesmo % e 13 vezes o R$ liberado.
+    for (const descontoTotal of [{ percentual: '30' }, { valor: '16.20' }]) {
+      const mais = await gravar(
+        vendedor,
+        o.id,
+        revisao(o, { descontoTotal, itens: [refri, { produtoId: p.cerveja, quantidade: '10' }] }),
+      );
+      expect(mais.status, JSON.stringify(mais.body)).toBe(403);
+      expect(mais.body.mensagem).toContain('limite (5%)');
+    }
+    // Revisar só o texto com os mesmos 30% passa; o gerente grava o item a mais.
+    expect(
+      (
+        await gravar(
+          vendedor,
+          o.id,
+          revisao(o, { descontoTotal: { percentual: '30' }, observacoes: 'Portaria' }),
+        )
+      ).status,
+    ).toBe(200);
+    const atual = await detalhe(gerente, o.id);
+    expect(
+      (
+        await gravar(
+          gerente,
+          o.id,
+          revisao(atual, {
+            descontoTotal: { percentual: '30' },
+            itens: [refri, { produtoId: p.cerveja, quantidade: '10' }],
+          }),
+        )
+      ).status,
+    ).toBe(200);
+
+    // No item: 30% em 1 refri (R$ 1,20); 10 refris com os mesmos 30% dão R$ 12,00 e pedem a liberação.
+    const comItem = await criarOk(
+      gerente,
+      base({ itens: [{ produtoId: p.refri, quantidade: '1', descontoItem: { percentual: '30' } }] }),
+    );
+    expect(comItem.itens[0]!.descontoItem).toBe('1.20');
+    const item = (quantidade: string) => ({
+      id: comItem.itens[0]!.id,
+      produtoId: p.refri,
+      quantidade,
+      descontoItem: { percentual: '30' },
+    });
+    const dez = await gravar(vendedor, comItem.id, revisao(comItem, { itens: [item('10')] }));
+    expect(dez.status, JSON.stringify(dez.body)).toBe(403);
+    expect(dez.body.mensagem).toContain('limite (5%)');
+    // A mesma quantidade com os mesmos 30% passa.
+    expect((await gravar(vendedor, comItem.id, revisao(comItem, { itens: [item('1')] }))).status).toBe(200);
+    // Nada mudou no orçamento recusado: continua 1 refri com R$ 1,20.
+    expect(
+      (await detalhe(gerente, comItem.id)).itens.map((i) => [Number(i.quantidade), i.descontoItem]),
+    ).toEqual([[1, '1.20']]);
   });
 
   it('o "Alterar preço" conta no limite: a redução acima do limite, sem desconto nenhum, é 403', async () => {

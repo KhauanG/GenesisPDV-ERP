@@ -11088,13 +11088,14 @@ pela recomendação, aval do dono de 24/12/2026).
      - **O limite do usuário** (`limite_desconto_pct`; `vendas.desconto_acima_limite` passa) é o `orcamentoCabeNoLimite`
        do shared, o mesmo na tela e no servidor: cada medida do `vendaCabeNoLimite` (cada item e o total, contra o valor
        de tabela e **com a redução do "Alterar preço"**, como na venda do ERP) cabe no limite do usuário **ou não passa do
-       % efetivo do orçamento de referência** (`referenciaLimiteOrcamento`: o desconto gravado ÷ a base gravada, no total
-       e por item casado pelo `id`, com o mesmo produto e a mesma variação; em produto cruzado, com a folga de meio
-       centavo por arredondamento). Na criação não há referência (confere sempre, também o preço alterado sem desconto);
+       % efetivo nem do R$ do orçamento de referência** (`referenciaLimiteOrcamento`: o desconto gravado ÷ a base
+       gravada e o desconto gravado, no total e por item casado pelo `id`, com o mesmo produto e a mesma variação; em
+       produto cruzado, com a folga de meio centavo por arredondamento; o R$ desde a decisão 294). Na criação não há referência (confere sempre, também o preço alterado sem desconto);
        na revisão, a referência é o gravado; no Duplicar, o orçamento de origem, linha a linha. Assim o vendedor que
        revisa o texto do orçamento em que o gerente deu 12% (ou o duplica, D257) não precisa de liberação, mas reduzir a
        quantidade, tirar um item, baixar o preço ou o preço do cadastro que caiu com o mesmo desconto em R$ sobem o %
-       efetivo e pedem (comparar só o valor digitado deixava passar 50% "sem mudar o desconto"). O orçamento é o único
+       efetivo e pedem (comparar só o valor digitado deixava passar 50% "sem mudar o desconto"); acrescentar um item ou
+       aumentar a quantidade com o mesmo % sobem o R$ e pedem (decisão 294). O orçamento é o único
        portão desse desconto: o caixa o importa sem consumir o limite do operador (PDV 24) e a conversão confere só a
        parte nova (F3-B62).
      - **Status e situação:** só o `aberto` se edita, se cancela e recebe a resposta (`422` com `detalhes.motivo` nos
@@ -11264,6 +11265,23 @@ pela recomendação, aval do dono de 24/12/2026).
        os criou, e a matriz da 0.15.0 recusava a rodada por linhas que não são da semeadura (achado da verificação
        final). O `PontaAPontaTests` desta árvore confere os quatro no espelho do segundo terminal.
      Testes: `contratos-eventos.spec.ts`, `versoes-eventos.test.ts`, `orcamentos-eventos-online.test.ts` e o e2e acima.
+294. **O orçamento de referência limita também o R$ do desconto** (Fase 3, PR-29; revisão de segurança D63; ERP 15.1 ›
+     Limite de desconto; corrige a regra da decisão 290). A referência da revisão (`PUT /orcamentos/:id`) e do Duplicar
+     só comparava o % efetivo (desconto ÷ base) com o gravado, e a base nova podia crescer: no orçamento de 1 item de
+     R$ 100,00 com 30% no total dados pelo gerente, o Vendedor (limite de 5%) acrescentava R$ 2.000,00 em produtos com
+     os mesmos 30% (R$ 630,00, o mesmo %), ou subia a quantidade do item com 30% de 1 para 100, e o desconto passava sem
+     `vendas.desconto_acima_limite`; depois convertia (a parcela do orçamento fica fora do limite, D258) ou o caixa o
+     importava sem gastar o limite do operador (PDV 24). Agora o `naoPassaDaGravada` do shared exige **as duas**
+     condições: o % efetivo não sobe **e** o desconto em R$ não passa do gravado (no total, Σ desconto dos itens +
+     desconto no total gravados; no item casado, o `desconto_item` gravado), com a mesma folga de meio centavo por
+     arredondamento. O que passar disso volta a conferir contra o limite do usuário. Revisar o texto, tirar desconto ou
+     acrescentar item mantendo o R$ liberado continuam passando; acrescentar item ou aumentar a quantidade com o mesmo %
+     pedem a liberação, e no Duplicar também o preço do cadastro que **subiu** com o desconto em % (o R$ cresce). A
+     tela usa a mesma função (o aviso do limite muda junto); nada muda no caixa nem no protocolo (o caixa importa o
+     orçamento gravado, que já passou por esta conferência). O Duplicar de orçamento cancelado ou convertido continua
+     herdando a referência (D257: "vale para qualquer situação"), agora limitada ao R$ de origem.
+     Testes: `orcamentos-erp.spec.ts` do shared (o item novo e a quantidade a mais com o mesmo %, no total e no item) e
+     `orcamentos-erp.test.ts` (os dois casos são `403` para o Vendedor e `200` para o gerente).
 
 ## O que ainda não foi feito (Fase 0)
 
