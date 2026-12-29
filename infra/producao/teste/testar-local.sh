@@ -625,19 +625,21 @@ testar_instalacao_nova() {
   bkp psql postgres -qc "drop database ${empresa_banco}_copia" >/dev/null || falha "backup psql: drop database da cópia"
   impl $VERSAO_A tarefa migrar-empresas >/dev/null || falha "migrar-empresas depois da restauração"
   # O pos-restauracao (F3-B71) com a API ainda parada, como no README › Restaurar: salta a seq_versao, toca as linhas
-  # dos fluxos e pede ressincronizar; repetir é seguro (a segunda rodada não avança numeração nenhuma).
+  # dos fluxos e pede ressincronizar; repetir é seguro (a segunda rodada só avança o caixa 00 de cada loja, com a folga
+  # de novo: venda e vale de cada um).
   impl $VERSAO_A tarefa pos-restauracao --empresa "$codigo" >"$P/pos-restauracao.log" 2>&1 ||
     falha "pos-restauracao depois da restauração: $(tail -c 600 "$P/pos-restauracao.log")"
   grep -q "^$codigo: seq_versao " "$P/pos-restauracao.log" || falha "pos-restauracao sem o salto da seq_versao: $(head -c 600 "$P/pos-restauracao.log")"
   grep -q "linha(s) tocada(s)" "$P/pos-restauracao.log" || falha "pos-restauracao sem o toque: $(head -c 600 "$P/pos-restauracao.log")"
   impl $VERSAO_A tarefa pos-restauracao --empresa "$codigo" >"$P/pos-restauracao-2.log" 2>&1 ||
     falha "pos-restauracao repetido: $(tail -c 600 "$P/pos-restauracao-2.log")"
-  grep -q "^$codigo: 0 numeração(ões) de venda/vale avançada(s)" "$P/pos-restauracao-2.log" || falha "pos-restauracao repetido avançou numeração: $(head -c 600 "$P/pos-restauracao-2.log")"
+  numeracoes_00=$(bkp psql "$empresa_banco" -Atc 'select 2 * count(*) from caixas where sistema and excluido_em is null')
+  grep -q "^$codigo: $numeracoes_00 numeração(ões) de venda/vale avançada(s)" "$P/pos-restauracao-2.log" || falha "pos-restauracao repetido avançou outra numeração além do caixa 00: $(head -c 600 "$P/pos-restauracao-2.log")"
   compose_v $VERSAO_A up -d --wait --wait-timeout 120 genesis-api >/dev/null || falha "API não voltou depois da restauração"
   esperar_api
   resposta=$(login "$codigo" "$senha_nova")
   jq -e '.usuario.senhaProvisoria == false' <<<"$resposta" >/dev/null || falha "login no ERP depois da restauração: $(head -c 300 <<<"$resposta")"
-  confere "bancos apagados → restaurar todos do bucket: contagens de linhas e colação iguais às de antes; por cima recusa; --como restaura ao lado; migrar-empresas recria a role de runtime; pos-restauracao salta, toca e repete sem avançar; o ERP entra"
+  confere "bancos apagados → restaurar todos do bucket: contagens de linhas e colação iguais às de antes; por cima recusa; --como restaura ao lado; migrar-empresas recria a role de runtime; pos-restauracao salta, toca e repete avançando só o caixa 00; o ERP entra"
 
   passo "Limites de memória (BV-Q4 → D165: 3136 MiB somados)"
   local total=0 m c soma limite_tarefa maior

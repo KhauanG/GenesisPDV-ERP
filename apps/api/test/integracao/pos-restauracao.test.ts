@@ -216,6 +216,7 @@ afterAll(async () => {
   if (emp) {
     await consultar('postgres', `drop database if exists "${emp.nomeBanco}_copia" with (force)`);
     await consultar('postgres', `drop database if exists "${emp.nomeBanco}_copia2" with (force)`);
+    await consultar('postgres', `drop database if exists "${emp.nomeBanco}_copia3" with (force)`);
   }
   await amb?.fechar();
 });
@@ -389,7 +390,7 @@ describe('db:pos-restauracao (F3-B71; SYNC 6.3, 22.5)', () => {
         where empresa_id = $1 and acao = $2 order by criado_em, id`,
       [emp.empresaId, ACAO_POS_RESTAURACAO],
     );
-    expect(marcas.map((m) => m.fase)).toEqual(['salto', 'concluida']);
+    expect(marcas.map((m) => m.fase)).toEqual(['salto', 'numeracoes', 'concluida']);
     expect(ok.stdout).not.toContain(produto);
 
     // 1. A sequência acima do maior cursor gravado (o do backup) mais o salto; o do revogado fica de fora.
@@ -470,11 +471,10 @@ describe('db:pos-restauracao (F3-B71; SYNC 6.3, 22.5)', () => {
     const c = await conectar(banco);
     try {
       const conteudoMeio = await conteudo(banco);
-      // A API gravou depois da execução (o preço de 7,25): o caixa 00 ganha a folga de novo (não é a repetição pura).
+      // O caixa 00 ganha a folga de novo em toda execução (uma lacuna de números, nunca um número repetido).
       const r = await posRestauracao(c, { porLote: 7, historico: await historico(), aoRegistrar: registrar });
       expect(r.seqAntes).toBeGreaterThanOrEqual(seq);
       expect(r.seqDepois).toBeGreaterThanOrEqual(r.seqAntes + SALTO_SEQ_VERSAO);
-      expect(r.saltoNumeracaoNuvem).toBe(true);
       expect(r.numeracoesAvancadas).toBe(2);
       expect(r.informadosForaDaMargem).toBe(1);
       expect(r.documentosForaDaMargem).toBe(1);
@@ -483,21 +483,21 @@ describe('db:pos-restauracao (F3-B71; SYNC 6.3, 22.5)', () => {
       expect(r.tocadas.vendas_status_pdv).toBe(1);
       expect(r.cursoresIgnorados).toBe(0);
       expect(await conteudo(banco)).toEqual(conteudoMeio);
-      // A repetição pura (nada gravado desde o fim da anterior): nenhuma numeração muda, nem a do caixa 00.
+      // Nada gravado desde o fim da anterior (a mesma seq_versao): só o caixa 00 avança, com mais uma folga (a seq igual
+      // não prova que o ERP não numerou: o backup tirado logo depois da execução tem a mesma, terceiro teste).
       const puro = await posRestauracao(c, {
         tabelas: [],
         historico: await historico(),
         aoRegistrar: registrar,
       });
       expect(puro.seqAntes).toBe(r.seqFim);
-      expect(puro.saltoNumeracaoNuvem).toBe(false);
-      expect(puro.numeracoesAvancadas).toBe(0);
+      expect(puro.numeracoesAvancadas).toBe(2);
       expect(
         await umValor<string>(
           "select ultimo_numero::text as v from numeracoes where caixa_id = $1 and tipo = 'vale' and excluido_em is null",
           [caixa0],
         ),
-      ).toBe(String(40 + 2 * SALTO_NUMERACAO_NUVEM));
+      ).toBe(String(40 + 3 * SALTO_NUMERACAO_NUVEM));
 
       // A API que volta no meio (o vigia, ou o operador que pulou o `docker stop`): a conferência repetida antes de
       // cada passo para o comando ali; os passos de antes ficam (repetir é seguro).
@@ -579,7 +579,6 @@ describe('db:pos-restauracao (F3-B71; SYNC 6.3, 22.5)', () => {
         expect({ t, n }).toEqual({ t, n: t === 'vales' || t === 'vendas_status_pdv' ? 1 : 0 });
       }
       // O caixa 00 acima do que as execuções anteriores deixaram (o ERP já usou a folga delas), não só do backup.
-      expect(r.saltoNumeracaoNuvem).toBe(true);
       expect(
         Number(
           await umValor<string>(
@@ -587,11 +586,80 @@ describe('db:pos-restauracao (F3-B71; SYNC 6.3, 22.5)', () => {
             [caixa0],
           ),
         ),
-      ).toBe(40 + 3 * SALTO_NUMERACAO_NUVEM);
+      ).toBe(40 + 4 * SALTO_NUMERACAO_NUVEM);
       // O caixa, do cursor que tinha, recebe o catálogo da nuvem restaurada de novo.
       const depois = await puxar('catalogo', cursorDepoisDaPrimeira);
       expect(depois.teto).toBeGreaterThan(cursorDepoisDaPrimeira);
       expect(depois.alteracoes.find((x) => x.linha.id === produto)?.linha.preco_venda).toBe('5.0000');
+    } finally {
+      await c.end();
+    }
+  }, 300_000);
+
+  it('a execução parada depois das numerações e o backup tirado logo depois de uma concluída: o caixa 00 nunca repete', async () => {
+    const banco = emp.nomeBanco;
+    const valeDo00 = async () =>
+      Number(
+        await umValor<string>(
+          "select ultimo_numero::text as v from numeracoes where caixa_id = $1 and tipo = 'vale' and excluido_em is null",
+          [caixa0],
+        ),
+      );
+    await derrubarConexoes(banco);
+    let c = await conectar(banco);
+    let seqFim: number;
+    try {
+      // A API sobe depois das numerações (o comando para antes do ressincronizar): a folga já gravada no banco vale no
+      // controle, e o ERP pode numerar acima dela antes de outra execução.
+      const parou = await posRestauracao(c, {
+        tabelas: [],
+        historico: await historico(),
+        aoRegistrar: registrar,
+        antesDoPasso: async (passo) => {
+          if (passo === 'ressincronizar') throw new Error('a API subiu');
+        },
+      }).then(
+        () => null,
+        (e: Error) => e,
+      );
+      expect(parou?.message).toBe('a API subiu');
+      const depoisDaParada = await historico();
+      expect(depoisDaParada.numeracoesNuvem?.[`${caixa0}:vale`]).toBe(await valeDo00());
+      // Uma execução concluída e, logo depois, o backup (nada gravado no meio: a mesma seq_versao do fim dela).
+      seqFim = (await posRestauracao(c, { tabelas: [], historico: depoisDaParada, aoRegistrar: registrar }))
+        .seqFim;
+    } finally {
+      await c.end();
+    }
+    const numeroNoBackup = await valeDo00();
+    await derrubarConexoes(banco);
+    await consultar('postgres', `create database "${banco}_copia3" template "${banco}"`);
+    // O ERP emite três vales do caixa 00 depois do backup (o cliente leva o papel), e o banco se perde.
+    await consultar(
+      banco,
+      "update numeracoes set ultimo_numero = ultimo_numero + 3 where caixa_id = $1 and tipo = 'vale'",
+      [caixa0],
+    );
+    await derrubarConexoes(banco);
+    await consultar('postgres', `drop database "${banco}" with (force)`);
+    await consultar('postgres', `alter database "${banco}_copia3" rename to "${banco}"`);
+    const m = await amb.servicos.migrador.migrarTodas({
+      codigos: [emp.codigo],
+      posMigracao: posMigracaoSemAdmin(amb.servicos.controle),
+    });
+    expect(m.falhas).toBe(0);
+    await derrubarConexoes(banco);
+    c = await conectar(banco);
+    try {
+      const r = await posRestauracao(c, {
+        tabelas: [],
+        historico: await historico(),
+        aoRegistrar: registrar,
+      });
+      // A seq_versao restaurada é a do fim da execução anterior, e mesmo assim o 00 salta acima dos vales emitidos.
+      expect(r.seqAntes).toBe(seqFim);
+      expect(await valeDo00()).toBe(numeroNoBackup + SALTO_NUMERACAO_NUVEM);
+      expect(await valeDo00()).toBeGreaterThan(numeroNoBackup + 3);
     } finally {
       await c.end();
     }

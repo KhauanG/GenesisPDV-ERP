@@ -19,8 +19,8 @@ import { argumentos, executarCli } from './comum.js';
  * recusa com o container `genesis-api` rodando (a API ociosa não tem conexão com o banco da empresa); aqui, a conexão
  * da role de runtime é conferida antes de começar e de novo antes de cada passo.
  * Com a role dona do banco. As marcas de cada execução ficam no `genesis_control` (`auditoria_plataforma`, ação
- * `pos_restauracao`), fora do banco restaurado: o piso do salto da próxima e a repetição pura, em que o caixa `00` não
- * salta de novo. Repetir é seguro. Imprime contagens, nunca linhas; erro sai com 1.
+ * `pos_restauracao`), fora do banco restaurado: o piso do salto da próxima e a base da folga do caixa `00`, que toda
+ * execução dá de novo. Repetir é seguro. Imprime contagens, nunca linhas; erro sai com 1.
  */
 const args = argumentos({ empresa: { type: 'string' } });
 
@@ -82,9 +82,7 @@ await executarCli(async (s) => {
         (r.documentosForaDaMargem
           ? `; ${r.documentosForaDaMargem} documento(s) com o número acima da margem, fora da conta`
           : '') +
-        (r.saltoNumeracaoNuvem
-          ? `; caixa 00 de cada loja com a folga de ${SALTO_NUMERACAO_NUVEM} (o que o ERP emitiu depois do backup)`
-          : '; caixa 00 sem folga nova (repetição sem nada gravado no meio)'),
+        `; caixa 00 de cada loja com a folga de ${SALTO_NUMERACAO_NUVEM} (o que o ERP emitiu depois do backup)`,
     );
     console.log(
       `${codigo}: ressincronizar pedido a ${r.terminaisRessincronizados} terminal(is) ativo(s) ou em desativação; ` +

@@ -15,14 +15,15 @@
  * 3. `numeracoes` de venda e vale de cada caixa = o maior entre o valor restaurado, o maior número gravado nos
  *    documentos e o último informado pelos terminais, os dois dentro da margem da decisão 212 (o heartbeat e o push
  *    seguintes completam o que o backup perdeu); no caixa de sistema (`00`, numerado pela própria nuvem, sem terminal
- *    que informe), mais `SALTO_NUMERACAO_NUVEM`, fora da repetição pura;
+ *    que informe), mais `SALTO_NUMERACAO_NUVEM` em toda execução (a marca `numeracoes` vai ao controle antes da
+ *    gravação);
  * 4. `ressincronizar` a todos os terminais `ativo`/`desativando`, que também limpa a marca de erro do caixa.
  *
- * Repetir é seguro: só salta a sequência e toca de novo (o caixa `00` só salta de novo se o banco mudou desde a
- * execução anterior). O resultado são contagens, nunca linhas. `aoRegistrar` recebe a marca de cada execução (depois do
- * passo 1 e no fim) para a CLI gravar no `genesis_control` (`registrarPosRestauracao`). Antes de cada passo
- * (e de cada tabela do toque) `antesDoPasso` pode recusar: a CLI confere ali, de novo, que a API não se conectou
- * (`exigirApiParada`).
+ * Repetir é seguro: só salta a sequência e toca de novo (o caixa `00` ganha mais uma folga: uma lacuna de números não
+ * fiscais, nunca um número repetido). O resultado são contagens, nunca linhas. `aoRegistrar` recebe as marcas de cada
+ * execução (depois do passo 1, antes de gravar o passo 3 e no fim) para a CLI gravar no `genesis_control`
+ * (`registrarPosRestauracao`). Antes de cada passo (e de cada tabela do toque) `antesDoPasso` pode recusar: a CLI
+ * confere ali, de novo, que a API não se conectou (`exigirApiParada`).
  */
 import { VALE_NUMERO_MAXIMO } from '@genesis/shared';
 import { sql, type SQL } from 'drizzle-orm';
@@ -64,28 +65,28 @@ export const ACAO_POS_RESTAURACAO = 'pos_restauracao';
 
 /**
  * O que as execuções anteriores deixaram no `genesis_control` (`lerHistoricoPosRestauracao`): `piso` = a maior
- * `seq_versao` a que alguma levou a empresa (os caixas podem ter puxado até ela, e um backup de antes a esquece);
- * `seqFimUltima` = a `seq_versao` no fim da última execução concluída, nula se a última não concluiu (a igualdade com a
- * `seq_versao` de agora é a repetição pura, sem nada gravado no meio).
+ * `seq_versao` a que alguma levou a empresa (os caixas podem ter puxado até ela, e um backup de antes a esquece).
  */
 export interface HistoricoPosRestauracao {
   piso: number;
-  seqFimUltima: number | null;
   /**
-   * O maior número de cada numeração do caixa `00` (`<caixa_id>:<tipo>`) no fim das execuções anteriores: o backup
-   * restaurado de novo volta a numeração para antes delas, e o ERP já usou os números da folga.
+   * O maior número de cada numeração do caixa `00` (`<caixa_id>:<tipo>`) das execuções anteriores (de qualquer marca:
+   * a `numeracoes`, gravada antes do passo 3 mudar o banco, e a `concluida`): o backup restaurado de novo volta a
+   * numeração para antes delas, e o ERP já usou os números da folga.
    */
   numeracoesNuvem?: Readonly<Record<string, number>>;
 }
 
-/** A marca de uma execução: depois do salto (`fase: 'salto'`) e no fim (`fase: 'concluida'`, com `seq_fim`). */
+/**
+ * A marca de uma execução: depois do salto (`fase: 'salto'`), antes de gravar as numerações (`fase: 'numeracoes'`, com
+ * o alvo do caixa `00`: a folga vale mesmo se o resto falhar) e no fim (`fase: 'concluida'`, com `seq_fim`).
+ */
 export interface MarcaPosRestauracao {
-  fase: 'salto' | 'concluida';
+  fase: 'salto' | 'numeracoes' | 'concluida';
   seq_antes: number;
   seq_depois: number;
   seq_fim?: number;
-  salto_numeracao_nuvem: boolean;
-  /** No fim: o `ultimo_numero` de cada numeração do caixa `00` (`<caixa_id>:<tipo>`). */
+  /** Nas marcas `numeracoes` e `concluida`: o `ultimo_numero` de cada numeração do caixa `00` (`<caixa_id>:<tipo>`). */
   numeracoes_nuvem?: Record<string, number>;
 }
 
@@ -121,8 +122,6 @@ export interface ResultadoPosRestauracao {
   informadosForaDaMargem: number;
   /** Documentos (vendas, códigos de vale) com o número acima da margem do restaurado, fora da conta. */
   documentosForaDaMargem: number;
-  /** O caixa `00` levou a folga `SALTO_NUMERACAO_NUVEM` (falso só na repetição pura). */
-  saltoNumeracaoNuvem: boolean;
   terminaisRessincronizados: number;
 }
 
@@ -295,14 +294,17 @@ interface LinhaNumeracao {
  * (decisão 212): o vale de um caixa com o sequencial fora da margem entra na nuvem sem mover a numeração
  * (`avancarNumeracaoVale`), e um `VC…9999998…` gravado por um terminal com defeito levaria a numeração ao fim da faixa
  * (a ativação seguinte passaria do `VALE_NUMERO_MAXIMO`). No caixa de sistema (`00`), a nuvem numera sozinha e o que ela
- * emitiu depois do backup não deixou rastro no banco: com `saltarNuvem`, o maior entre esse e o do fim das execuções
- * anteriores (`anterioresNuvem`, o mesmo backup restaurado de novo) mais `SALTO_NUMERACAO_NUVEM` (até o maior número
- * que o tipo aceita). Só sobe (o `where` do upsert); a linha que falta nasce com o dono do caixa.
+ * emitiu depois do backup não deixou rastro no banco: sempre o maior entre esse e o das execuções anteriores
+ * (`anterioresNuvem`, o mesmo backup restaurado de novo) mais `SALTO_NUMERACAO_NUVEM` (até o maior número que o tipo
+ * aceita). Nem a `seq_versao` igual à do fim da execução anterior prova que nada foi emitido: o backup tirado logo
+ * depois dela tem a mesma, e o ERP pode ter numerado depois do backup. Só sobe (o `where` do upsert); a linha que falta
+ * nasce com o dono do caixa. `antesDeGravar` recebe o alvo do caixa `00` antes de qualquer gravação (a marca
+ * `numeracoes` no controle: a folga aplicada vale mesmo se o resto falhar; se ela falha, nada foi gravado aqui).
  */
 async function acertarNumeracoes(
   cliente: pg.Client,
-  saltarNuvem: boolean,
   anterioresNuvem: Readonly<Record<string, number>>,
+  antesDeGravar: (nuvem: Record<string, number>) => Promise<void>,
 ): Promise<{ avancadas: number; foraDaMargem: number; documentosForaDaMargem: number }> {
   const margem = margemNumeracaoCaixa();
   const { rows } = await cliente.query<LinhaNumeracao>(
@@ -337,9 +339,10 @@ async function acertarNumeracoes(
       order by c.loja_id, c.numero, x.tipo`,
     [INICIO_FAIXA_RENUMERACAO, margem],
   );
-  let avancadas = 0;
   let foraDaMargem = 0;
   let documentosForaDaMargem = 0;
+  const gravar: { linha: LinhaNumeracao; alvo: number }[] = [];
+  const nuvem: Record<string, number> = {};
   for (const l of rows) {
     const restaurado = Number(l.restaurado ?? 0);
     const conhecido = Math.max(restaurado, Number(l.documentos ?? 0));
@@ -351,12 +354,19 @@ async function acertarNumeracoes(
       if (dentroDaMargem(informado, conhecido, margem)) alvo = Math.max(alvo, informado);
       else foraDaMargem++;
     }
-    if (l.sistema && saltarNuvem) {
+    if (l.sistema) {
       const maximo = l.tipo === 'vale' ? VALE_NUMERO_MAXIMO : INICIO_FAIXA_RENUMERACAO - 1;
       const base = Math.max(alvo, Math.min(anterioresNuvem[`${l.caixa_id}:${l.tipo}`] ?? 0, maximo));
       alvo = Math.max(alvo, Math.min(base + SALTO_NUMERACAO_NUVEM, maximo));
+      const chave = `${l.caixa_id}:${l.tipo}`;
+      nuvem[chave] = Math.max(nuvem[chave] ?? 0, alvo, restaurado);
     }
     if (alvo <= restaurado || alvo <= 0) continue;
+    gravar.push({ linha: l, alvo });
+  }
+  await antesDeGravar(nuvem);
+  let avancadas = 0;
+  for (const { linha: l, alvo } of gravar) {
     const r = await cliente.query(
       `insert into numeracoes (tipo, loja_id, caixa_id, ultimo_numero, dono)
        values ($1, $2, $3, $4, $5)
@@ -396,7 +406,8 @@ async function numeracoesNuvem(cliente: pg.Client): Promise<Record<string, numbe
 /**
  * O histórico das execuções na empresa, do `genesis_control` (as marcas de `aoRegistrar`, gravadas pela CLI com
  * `registrarPosRestauracao`): o banco restaurado não guarda nada do que veio depois do backup, inclusive uma execução
- * anterior deste comando. Só os números com cara de número contam (o `depois` é jsonb).
+ * anterior deste comando. Só os números com cara de número contam (o `depois` é jsonb). O `genesis_control`
+ * restaurado junto (o roteiro "Tudo", a VPS perdida) volta sem as marcas de depois do backup dele.
  */
 export async function lerHistoricoPosRestauracao(
   controle: DbControle,
@@ -404,12 +415,9 @@ export async function lerHistoricoPosRestauracao(
 ): Promise<HistoricoPosRestauracao> {
   const numero = (campo: string) =>
     sql.raw(`case when depois->>'${campo}' ~ '^[0-9]{1,18}$' then (depois->>'${campo}')::bigint end`);
-  const { rows } = await controle.execute<{ piso: string | null; fim: string | null }>(sql`
-    select (select max(greatest(${numero('seq_depois')}, ${numero('seq_fim')}))::text
-              from auditoria_plataforma where empresa_id = ${empresaId} and acao = ${ACAO_POS_RESTAURACAO}) as piso,
-           (select (case when depois->>'fase' = 'concluida' then ${numero('seq_fim')} end)::text
-              from auditoria_plataforma where empresa_id = ${empresaId} and acao = ${ACAO_POS_RESTAURACAO}
-             order by criado_em desc, id desc limit 1) as fim`);
+  const { rows } = await controle.execute<{ piso: string | null }>(sql`
+    select max(greatest(${numero('seq_depois')}, ${numero('seq_fim')}))::text as piso
+      from auditoria_plataforma where empresa_id = ${empresaId} and acao = ${ACAO_POS_RESTAURACAO}`);
   const r = rows[0];
   const { rows: nuvem } = await controle.execute<{ chave: string; n: string }>(sql`
     select n.key as chave, max(n.value::bigint)::text as n
@@ -420,7 +428,6 @@ export async function lerHistoricoPosRestauracao(
      group by n.key`);
   return {
     piso: Number(r?.piso ?? 0),
-    seqFimUltima: r?.fim == null ? null : Number(r.fim),
     numeracoesNuvem: Object.fromEntries(nuvem.map((l) => [l.chave, Number(l.n)])),
   };
 }
@@ -445,9 +452,8 @@ export async function registrarPosRestauracao(
  * salta e toca de novo, sem estrago). `tabelas` troca a lista dos fluxos (testes). `antesDoPasso` roda antes de cada
  * passo e de cada tabela do toque (`seq_versao`, `toque:<tabela>`, `numeracoes`, `ressincronizar`); o erro dele para
  * o comando ali. `historico` é o das execuções anteriores (`lerHistoricoPosRestauracao`; sem ele, nenhuma): o piso do
- * salto e a repetição pura, a única em que o caixa `00` não salta de novo (a `seq_versao` igual à do fim da última
- * execução concluída: nada foi gravado nem restaurado no meio). `aoRegistrar` recebe a marca logo depois do salto (o
- * piso já vale se o resto falhar) e no fim.
+ * salto e a base da folga do caixa `00`. `aoRegistrar` recebe a marca logo depois do salto (o piso já vale se o resto
+ * falhar), antes de gravar as numerações (a folga do `00` já vale) e no fim.
  */
 export async function posRestauracao(
   cliente: pg.Client,
@@ -466,12 +472,7 @@ export async function posRestauracao(
   const piso = opcoes.historico?.piso ?? 0;
   await antes('seq_versao');
   const seq = await saltarSeqVersao(cliente, piso);
-  const saltoNumeracaoNuvem = opcoes.historico?.seqFimUltima !== seq.seqAntes;
-  const marca = {
-    seq_antes: seq.seqAntes,
-    seq_depois: seq.seqDepois,
-    salto_numeracao_nuvem: saltoNumeracaoNuvem,
-  };
+  const marca = { seq_antes: seq.seqAntes, seq_depois: seq.seqDepois };
   await registrar({ fase: 'salto', ...marca });
   const tocadas: Record<string, number> = {};
   let totalTocadas = 0;
@@ -485,10 +486,8 @@ export async function posRestauracao(
     opcoes.aoTocar?.(tabela, r.tocadas);
   }
   await antes('numeracoes');
-  const numeracoes = await acertarNumeracoes(
-    cliente,
-    saltoNumeracaoNuvem,
-    opcoes.historico?.numeracoesNuvem ?? {},
+  const numeracoes = await acertarNumeracoes(cliente, opcoes.historico?.numeracoesNuvem ?? {}, (nuvem) =>
+    registrar({ fase: 'numeracoes', ...marca, numeracoes_nuvem: nuvem }),
   );
   await antes('ressincronizar');
   const terminaisRessincronizados = await ressincronizarTerminais(cliente);
@@ -510,7 +509,6 @@ export async function posRestauracao(
     numeracoesAvancadas: numeracoes.avancadas,
     informadosForaDaMargem: numeracoes.foraDaMargem,
     documentosForaDaMargem: numeracoes.documentosForaDaMargem,
-    saltoNumeracaoNuvem,
     terminaisRessincronizados,
   };
 }
