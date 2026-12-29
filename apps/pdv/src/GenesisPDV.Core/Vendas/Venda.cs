@@ -775,20 +775,29 @@ public sealed partial class Venda
     {
         ArgumentNullException.ThrowIfNull(resolvido);
         ExigirStatus(StatusVenda.EmAndamento, "incluir itens");
-        if (orcamento is not null && (Orcamento is null || precoDigitado is not null))
+        if (orcamento is not null && (Orcamento is null || (precoDigitado is not null && orcamento.MantemPreco)))
         {
-            // O item do orçamento entra pelo orçamento ligado à venda (F3-B63), com o preço dele ou o do cadastro.
-            throw new InvalidOperationException("O item do orçamento entra com o orçamento ligado à venda e sem preço digitado.");
+            // O item do orçamento entra pelo orçamento ligado à venda (F3-B63), com o preço dele ou o do cadastro; o preço
+            // digitado só no do orçamento vencido (F3-B74: o diálogo do preço, como na leitura normal).
+            throw new InvalidOperationException("O item do orçamento entra com o orçamento ligado à venda e, com o preço dele, sem preço digitado.");
         }
+
         var produto = resolvido.Produto;
+        // F3-B74 (PDV 24.1): o preço do orçamento válido é o preço do item, também no que pede o preço no caixa (o genérico
+        // e o "Solicita preço PDV", de cadastro zero): o orçamento já tem o preço que o diálogo pediria.
+        var precoDoOrcamento = orcamento is { MantemPreco: true, PrecoUnitario: > 0m } comPreco ? comPreco.PrecoUnitario : (decimal?)null;
         if (lote is not null && RegrasLote.MotivoTexto(lote.Codigo) is { } motivoLote)
         {
             throw new RegraNegocioException(motivoLote);
         }
 
-        if (precoDigitado is null)
+        if (precoDigitado is null && precoDoOrcamento is null)
         {
             ValidarVendavel(produto);
+        }
+        else if (precoDigitado is null)
+        {
+            ValidarComponente(produto);
         }
         else
         {
@@ -838,12 +847,13 @@ public sealed partial class Venda
         var acrescimo = RegrasComplementos.Adicional(escolhidos);
         var quantidade = resolvido.Fator * multiplicador;
         ValidarQuantidade(quantidade, produto.Fracionavel);
-        _ = ValorBrutoValido(quantidade, (precoDigitado?.Preco ?? produto.PrecoBase) + acrescimo);
+        _ = ValorBrutoValido(quantidade, (precoDigitado?.Preco ?? precoDoOrcamento ?? produto.PrecoBase) + acrescimo);
         var totalAntes = Total;
         var registrado = Registrar(produto, agora, resolvido.Embalagem);
         if (precoDigitado is not null)
         {
-            return IncluirComPrecoDigitado(resolvido, registrado, quantidade, codigoLido, agora, origemEntrada, escolhidos, acrescimo, precoDigitado, totalAntes, lote);
+            return IncluirComPrecoDigitado(
+                resolvido, registrado, quantidade, codigoLido, agora, origemEntrada, escolhidos, acrescimo, precoDigitado, totalAntes, lote, orcamento);
         }
 
         // O fardo também segue o snapshot: o preço do fardo da primeira inclusão (mesmo código e mesmo fator).
@@ -931,7 +941,8 @@ public sealed partial class Venda
         decimal acrescimo,
         PrecoDigitado precoDigitado,
         decimal totalAntes,
-        LoteItem? lote)
+        LoteItem? lote,
+        DadosItemOrcamento? orcamento)
     {
         var produto = resolvido.Produto;
         var descricao = precoDigitado.Descricao is { } d ? RegrasPrecoManual.DescricaoGenerico(d) : produto.Descricao;
@@ -955,7 +966,9 @@ public sealed partial class Venda
             incluidoEm: agora,
             origemEntrada: origemEntrada,
             complementos: escolhidos,
-            lote: lote)
+            lote: lote,
+            // O item do orçamento vencido (F3-B74): o preço do diálogo e só o vínculo (sem o desconto do orçamento).
+            orcamento: orcamento)
         {
             Embalagem = resolvido.Embalagem is { } lida
                 ? registrado.Produto.Precos?.Embalagens?.FirstOrDefault(e => e.CodigoBarrasId == lida.CodigoBarrasId) ?? lida
@@ -974,14 +987,21 @@ public sealed partial class Venda
     /// rateado pelo preço de varejo dos componentes escolhidos.
     /// </summary>
     /// <param name="escolhas">Índice da opção escolhida em cada posição (0 = padrão), na ordem de <see cref="ComboResolvido.Posicoes"/>.</param>
+    /// <param name="orcamento">
+    /// O item do orçamento importado que é este combo (F3-B74; PDV 24.1), com a quantidade dele: com o preço do orçamento,
+    /// o valor do combo é o <c>valor_total</c> do item do orçamento (o preço do kit dele já com o desconto do item) mais os
+    /// acréscimos das alternativas escolhidas na hora, rateado como sempre; vencido, o preço do cadastro. Cada linha leva o
+    /// vínculo (o <c>item_orcamento_id</c>), e a parcela do total conta o combo uma vez.
+    /// </param>
     public IReadOnlyList<ItemVenda> AdicionarCombo(
         ComboResolvido combo,
         IReadOnlyList<int> escolhas,
         decimal quantidadeCombos,
         string? codigoLido,
         DateTimeOffset agora,
-        string? origemEntrada = null) =>
-        Atomico(() => AdicionarComboInterno(combo, escolhas, quantidadeCombos, codigoLido, agora, origemEntrada));
+        string? origemEntrada = null,
+        DadosItemOrcamento? orcamento = null) =>
+        Atomico(() => AdicionarComboInterno(combo, escolhas, quantidadeCombos, codigoLido, agora, origemEntrada, orcamento));
 
     private IReadOnlyList<ItemVenda> AdicionarComboInterno(
         ComboResolvido combo,
@@ -989,11 +1009,17 @@ public sealed partial class Venda
         decimal quantidadeCombos,
         string? codigoLido,
         DateTimeOffset agora,
-        string? origemEntrada)
+        string? origemEntrada,
+        DadosItemOrcamento? orcamento = null)
     {
         ArgumentNullException.ThrowIfNull(combo);
         ArgumentNullException.ThrowIfNull(escolhas);
         ExigirStatus(StatusVenda.EmAndamento, "incluir itens");
+        if (orcamento is not null && (Orcamento is null || quantidadeCombos != orcamento.Quantidade))
+        {
+            throw new InvalidOperationException("O combo do orçamento entra com o orçamento ligado à venda e na quantidade dele.");
+        }
+
         var kit = combo.Kit;
         ValidarVendavel(kit);
         if (!kit.EhKit || combo.Posicoes.Count == 0)
@@ -1044,9 +1070,19 @@ public sealed partial class Venda
             opcoes.Add(opcao);
         }
 
-        var precoKit = PrecoKit(kit, agora);
-        var precoUnitarioCombo = precoKit + opcoes.Sum(o => o.Acrescimo);
-        var valorGrupo = Arredondamento.Arred2(quantidadeCombos * precoUnitarioCombo);
+        decimal precoUnitarioCombo;
+        decimal valorGrupo;
+        if (orcamento is { MantemPreco: true, ValorTotal: > 0m } doOrcamento)
+        {
+            valorGrupo = doOrcamento.ValorTotal + Arredondamento.Arred2(quantidadeCombos * opcoes.Sum(o => o.Acrescimo));
+            precoUnitarioCombo = Arredondamento.Arred4(valorGrupo / quantidadeCombos);
+        }
+        else
+        {
+            precoUnitarioCombo = PrecoKit(kit, agora) + opcoes.Sum(o => o.Acrescimo);
+            valorGrupo = Arredondamento.Arred2(quantidadeCombos * precoUnitarioCombo);
+        }
+
         var quantidades = combo.Posicoes.Select(p => quantidadeCombos * p.Quantidade).ToList();
         for (var i = 0; i < quantidades.Count; i++)
         {
@@ -1087,7 +1123,8 @@ public sealed partial class Venda
                 origemEntrada: origemEntrada,
                 kit: new DadosKit(
                     grupoId, kit.Id, kit.Descricao, quantidadeCombos, precoUnitarioCombo,
-                    combo.Posicoes[i].ComponenteId, opcao.AlternativaId, opcao.Acrescimo))
+                    combo.Posicoes[i].ComponenteId, opcao.AlternativaId, opcao.Acrescimo),
+                orcamento: orcamento)
             {
                 PrecoVarejo = opcao.Produto.PrecoBase,
             };
@@ -1145,6 +1182,16 @@ public sealed partial class Venda
         if (item.EhCasco)
         {
             throw new RegraNegocioException("Item de casco: informe os cascos trazidos no item do produto cheio.");
+        }
+
+        // F3-B74: o item do orçamento sem preço no cadastro (o genérico, o "Solicita preço PDV" e o de preço zero sem as
+        // marcas, o mesmo critério da inclusão com a liberação do sem preço) tem só o preço do orçamento, até a quantidade
+        // dele: o cadastro não tem preço para o que passar (as unidades a mais sairiam a R$ 0,00).
+        if (item.Orcamento is { MantemPreco: true } doOrcamento && quantidade > doOrcamento.Quantidade
+            && _produtos.TryGetValue(item.ProdutoId, out var doItem) && PedePreco(doItem.Produto, liberaSemPreco: true))
+        {
+            throw new RegraNegocioException(
+                $"{item.Descricao}: o preço é o do orçamento até a quantidade dele; inclua o que passar pela leitura normal.");
         }
 
         ValidarQuantidade(quantidade, item.Fracionavel);
@@ -1278,6 +1325,7 @@ public sealed partial class Venda
                 MarcarCancelado(linha, operadorId, agora, motivo, autorizadoPorId);
             }
 
+            DesvincularOrcamentoDaVendaVazia();
             Recalcular(limiteConferidoDepois: true);
             ExigirLimiteMantido(antesKit, null, limiteOperadorPct, "cancelar o combo");
             return null;
@@ -1358,6 +1406,7 @@ public sealed partial class Venda
             _itens.Add(restante);
         }
 
+        DesvincularOrcamentoDaVendaVazia();
         Recalcular(limiteConferidoDepois: true);
         ExigirLimiteMantido(antes, restante, limiteOperadorPct, "cancelar o item");
         return restante;

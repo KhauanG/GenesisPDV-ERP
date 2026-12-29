@@ -297,4 +297,188 @@ public class OrcamentoVendaTests
         Assert.Equal(1m, restaurada.Itens[0].DescontoItemOrcamento);
         Assert.Equal(Venda.OrigemDescontoOperador, restaurada.DescontoTotalOrigem);
     }
+
+    // ------------------------------------------------ F3-B74: os diálogos na importação (README do PDV › decisão 145)
+
+    [Fact]
+    public void Complemento_do_orcamento_soma_o_adicional_por_cima_do_preco_dele()
+    {
+        var venda = NovaVenda();
+        venda.VincularOrcamento(Vinculo());
+        var item = venda.AdicionarItem(
+            new ProdutoResolvido(ComplementosTests.Porcao()), 2m, "0300", Agora,
+            complementos: [ComplementosTests.Rose, ComplementosTests.Cheddar], orcamento: ItemOrc(2m, 22m, desconto: 1m));
+
+        // 22,00 do orçamento (o cadastro é 25,00) + 4,50 do cheddar, por unidade; o desconto do item do orçamento fica.
+        Assert.Equal(OrigemPreco.Orcamento, item.OrigemPreco);
+        Assert.Equal((26.50m, 53.00m, 1m), (item.PrecoUnitario, item.ValorBruto, item.DescontoItemOrcamento));
+        Assert.Equal(52.00m, venda.Total);
+    }
+
+    [Fact]
+    public void Lote_vai_na_linha_do_orcamento_com_o_preco_dele()
+    {
+        var venda = NovaVenda();
+        venda.VincularOrcamento(Vinculo());
+        var lote = new LoteItem(Guid.CreateVersion7(), "L-B", DateOnly.FromDateTime(Agora.UtcDateTime).AddDays(5));
+        var item = venda.AdicionarItem(
+            new ProdutoResolvido(CatalogoTeste.Produto("IOGURTE NATURAL 170G", 3.50m) with { SolicitaLote = true }), 2m, null, Agora,
+            lote: lote, orcamento: ItemOrc(2m, 3m));
+
+        Assert.Equal((3m, 6m, lote), (item.PrecoUnitario, item.ValorBruto, item.Lote));
+        Assert.NotNull(item.Orcamento);
+    }
+
+    [Fact]
+    public void Pesavel_do_orcamento_leva_o_preco_por_quilo_dele_no_peso_e_o_peso_menor_encolhe_o_desconto()
+    {
+        var queijo = new ProdutoResolvido(
+            CatalogoTeste.Produto("QUEIJO COALHO KG", 39.90m, unidade: "KG") with { BalancaTipo = TipoBalancaProduto.Peso, BalancaPlu = 123 });
+
+        // O peso acima do orçamento (0,600 de 0,500): o serviço sobe a quantidade do orçamento na linha, e o preço por quilo
+        // dele vale no peso todo.
+        var acima = NovaVenda();
+        acima.VincularOrcamento(Vinculo());
+        var item = acima.AdicionarItem(queijo, 0.600m, null, Agora, orcamento: ItemOrc(0.500m, 36m) with { Quantidade = 0.600m });
+        Assert.Equal((36m, 21.60m), (item.PrecoUnitario, item.ValorBruto));
+
+        // O peso abaixo (0,400 de 0,500, R$ 1,00 de desconto no item): o desconto na proporção.
+        var abaixo = NovaVenda();
+        abaixo.VincularOrcamento(Vinculo());
+        item = abaixo.AdicionarItem(queijo, 0.400m, null, Agora, orcamento: ItemOrc(0.500m, 36m, desconto: 1m));
+        Assert.Equal((14.40m, 0.80m), (item.ValorBruto, item.DescontoItemOrcamento));
+    }
+
+    [Fact]
+    public void Preco_digitado_do_orcamento_valido_e_o_dele_ate_a_quantidade_e_o_vencido_abre_o_dialogo()
+    {
+        var generico = new ProdutoResolvido(CatalogoTeste.Produto("PRODUTO GENÉRICO", 0m) with { Generico = true });
+        var venda = NovaVenda();
+        venda.VincularOrcamento(Vinculo());
+        var item = venda.AdicionarItem(generico, 2m, null, Agora, orcamento: ItemOrc(2m, 15m));
+        Assert.Equal((15m, 30m, OrigemPreco.Orcamento), (item.PrecoUnitario, item.ValorBruto, item.OrigemPreco));
+
+        // Acima da quantidade do orçamento não há preço (o cadastro é zero): recusa e a linha fica; abaixo, encolhe.
+        var recusa = Assert.Throws<RegraNegocioException>(() => venda.AlterarQuantidade(item.Sequencia, 3m, 0m));
+        Assert.Contains("o preço é o do orçamento até a quantidade dele", recusa.Message, StringComparison.Ordinal);
+        Assert.Equal(2m, item.Quantidade);
+        venda.AlterarQuantidade(item.Sequencia, 1m, 0m);
+        Assert.Equal(15m, item.ValorBruto);
+
+        // O preço digitado junto do preço do orçamento é erro de quem chama.
+        Assert.Throws<InvalidOperationException>(() =>
+            venda.AdicionarItem(generico, 1m, null, Agora, precoDigitado: new PrecoDigitado(9m), orcamento: ItemOrc(1m, 15m)));
+
+        // O vencido segue o cadastro: o preço vem do diálogo, com o vínculo.
+        var vencida = NovaVenda();
+        vencida.VincularOrcamento(Vinculo(vencido: true));
+        var digitado = vencida.AdicionarItem(generico, 2m, null, Agora, precoDigitado: new PrecoDigitado(12m), orcamento: ItemOrc(2m, 15m, mantem: false));
+        Assert.Equal((12m, 24m), (digitado.PrecoUnitario, digitado.ValorBruto));
+        Assert.NotNull(digitado.Orcamento);
+    }
+
+    [Fact]
+    public void Produto_de_preco_zero_sem_as_marcas_do_orcamento_valido_tambem_nao_passa_da_quantidade_dele()
+    {
+        // O cadastro foi a zero depois do orçamento, sem Genérico nem "Solicita preço PDV": entra com o preço do orçamento,
+        // mas as unidades a mais sairiam a R$ 0,00 pelo cadastro.
+        var semPreco = new ProdutoResolvido(CatalogoTeste.Produto("PRODUTO SEM PRECO", 0m));
+        var venda = NovaVenda();
+        venda.VincularOrcamento(Vinculo());
+        var item = venda.AdicionarItem(semPreco, 1m, null, Agora, orcamento: ItemOrc(1m, 50m));
+        Assert.Equal((50m, 50m, OrigemPreco.Orcamento), (item.PrecoUnitario, item.ValorBruto, item.OrigemPreco));
+
+        var recusa = Assert.Throws<RegraNegocioException>(() => venda.AlterarQuantidade(item.Sequencia, 10m, 0m));
+        Assert.Contains("o preço é o do orçamento até a quantidade dele", recusa.Message, StringComparison.Ordinal);
+        Assert.Throws<RegraNegocioException>(() => venda.IncrementarUltimoItem(1, 0m));
+        Assert.Equal((1m, 50m), (item.Quantidade, venda.Total));
+
+        // O com preço no cadastro passa da quantidade, e o que passa vem do cadastro (o caso normal, sem a trava).
+        var comPreco = venda.AdicionarItem(Produto(10m, "COM PRECO"), 1m, null, Agora, orcamento: ItemOrc(1m, 8m));
+        venda.AlterarQuantidade(comPreco.Sequencia, 2m, 0m);
+        Assert.Equal(18m, comPreco.ValorBruto);
+    }
+
+    [Fact]
+    public void Combo_do_orcamento_vale_o_valor_dele_mais_os_acrescimos_e_conta_uma_vez_na_parcela()
+    {
+        var venda = NovaVenda();
+        venda.VincularOrcamento(Vinculo(desconto: 10m, baseTotal: 200m));
+        var combo = CatalogoTeste.ComboWhisky();
+
+        // A quantidade de combos é a do orçamento (a importação não muda a quantidade do combo).
+        Assert.Throws<InvalidOperationException>(() =>
+            venda.AdicionarCombo(combo, [0, 1, 0], 2m, "0500", Agora, orcamento: ItemOrc(1m, 120m)));
+
+        // 120,00 do orçamento (o cadastro é 129,90) + 2,00 da troca pelo MONSTER.
+        var linhas = venda.AdicionarCombo(combo, [0, 1, 0], 1m, "0500", Agora, orcamento: ItemOrc(1m, 120m));
+        Assert.Equal(122.00m, linhas.Sum(l => l.ValorBruto));
+        Assert.All(linhas, l => Assert.NotNull(l.Orcamento));
+        var outro = venda.AdicionarItem(Produto(40m, "OUTRO"), 2m, null, Agora, orcamento: ItemOrc(2m, 40m));
+        Assert.Equal(10m, venda.DescontoOrcamento);
+
+        // Uma unidade do outro: ficaram 120 + 40 = 160 dos 200 (as três linhas do combo contam uma vez): 8,00.
+        venda.AlterarQuantidade(outro.Sequencia, 1m, 0m);
+        Assert.Equal(8.00m, venda.DescontoOrcamento);
+        Assert.Equal(122m + 40m - 8m, venda.Total);
+    }
+
+    [Fact]
+    public void Venda_esvaziada_pelo_F4_sai_do_orcamento_e_com_item_avulso_fica_com_ele()
+    {
+        var venda = NovaVenda();
+        venda.VincularOrcamento(Vinculo(desconto: 2m, baseTotal: 20m));
+        var a = venda.AdicionarItem(Produto(10m), 1m, null, Agora, orcamento: ItemOrc(1m, 10m));
+        var b = venda.AdicionarItem(Produto(10m, "OUTRO"), 1m, null, Agora, orcamento: ItemOrc(1m, 10m));
+
+        // Com item na venda, nada muda; o último cancelado esvazia a venda, que sai do orçamento (a parcela vai a zero).
+        _ = venda.CancelarItem(a.Sequencia, Operador, Agora, 0m);
+        Assert.Equal(OrcamentoId, venda.OrcamentoId);
+        _ = venda.CancelarItem(b.Sequencia, Operador, Agora, 0m);
+        Assert.Null(venda.OrcamentoId);
+        Assert.Equal((0m, 0m), (venda.DescontoOrcamento, venda.Total));
+
+        // O avulso que fica segura a venda com o vínculo (a reserva só sai quando a venda esvazia, PDV 24.1).
+        var comAvulso = NovaVenda();
+        _ = comAvulso.AdicionarItem(Produto(3m, "AVULSO"), 1m, null, Agora);
+        comAvulso.VincularOrcamento(Vinculo(desconto: 2m, baseTotal: 10m));
+        var c = comAvulso.AdicionarItem(Produto(10m), 1m, null, Agora, orcamento: ItemOrc(1m, 10m));
+        _ = comAvulso.CancelarItem(c.Sequencia, Operador, Agora, 0m);
+        Assert.Equal(OrcamentoId, comAvulso.OrcamentoId);
+        Assert.Equal((0m, 3m), (comAvulso.DescontoOrcamento, comAvulso.Total));
+    }
+
+    [Fact]
+    public void F4_no_combo_que_esvazia_a_venda_tambem_sai_do_orcamento()
+    {
+        var venda = NovaVenda();
+        venda.VincularOrcamento(Vinculo(desconto: 10m, baseTotal: 120m));
+        var linhas = venda.AdicionarCombo(CatalogoTeste.ComboWhisky(), [0, 0, 0], 1m, "0500", Agora, orcamento: ItemOrc(1m, 120m));
+
+        // O ramo do combo do F4 cancela o grupo inteiro e, com a venda vazia, tira o vínculo (a parcela vai a zero).
+        _ = venda.CancelarItem(linhas[0].Sequencia, Operador, Agora, 0m);
+        Assert.Empty(venda.ItensAtivos);
+        Assert.Null(venda.OrcamentoId);
+        Assert.Equal((0m, 0m), (venda.DescontoOrcamento, venda.Total));
+    }
+
+    [Fact]
+    public void Desvincular_a_venda_sem_item_do_orcamento_devolve_o_vinculo()
+    {
+        var venda = NovaVenda();
+        venda.VincularOrcamento(Vinculo(desconto: 2m, baseTotal: 20m));
+
+        var vinculo = venda.DesvincularOrcamentoSemItens();
+        Assert.Equal(OrcamentoId, vinculo!.OrcamentoId);
+        Assert.Null(venda.OrcamentoId);
+        Assert.Null(venda.DesvincularOrcamentoSemItens());
+
+        // Com uma linha do orçamento viva, nada sai: nulo, e o vínculo e a parcela ficam.
+        var comLinha = NovaVenda();
+        comLinha.VincularOrcamento(Vinculo(desconto: 2m, baseTotal: 20m));
+        _ = comLinha.AdicionarItem(Produto(10m), 2m, null, Agora, orcamento: ItemOrc(2m, 10m));
+        Assert.Null(comLinha.DesvincularOrcamentoSemItens());
+        Assert.Equal(OrcamentoId, comLinha.OrcamentoId);
+        Assert.Equal((2m, 18m), (comLinha.DescontoOrcamento, comLinha.Total));
+    }
 }

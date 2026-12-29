@@ -3166,6 +3166,20 @@ confirmação do dono; (B) segurar a R5. **O corpo do PR e o pedido de liberaç�
   avisos (vitest).
 - **Pronto:** um orçamento com complemento, lote e pesável importado no caixa de teste com o preço do orçamento.
 - **Depende de:** F3-B63, F3-B73 (o mesmo PR).
+- **[Feito (F3-B74)]** README do PDV › decisão 145, da API › decisão 299, do ERP › decisão 134; PDV 24.1 e o critério nº 1
+  da 24.3; sem migração (conferido: nem EF nem Drizzle), sem evento, chave, permissão ou pacote novos, sem versão nova
+  (F3-B75); a API só ganhou o campo opcional `atalhoOcupado` na resposta do `PUT /configuracoes`. Na importação, a
+  primeira leva entra junta e, dali em diante, um item por vez na ordem do orçamento: o complemento obrigatório, o lote, o
+  pesável, o combo montável e o preço digitado do orçamento **vencido** abrem o diálogo normal (o do orçamento válido entra
+  direto com o preço dele, como a conversão do ERP, até a quantidade dele); os cascos e a mensagem com os avisos no fim. O
+  cancelar de um diálogo, a liberação negada e a recusa na inclusão deixam o item de fora com o aviso; nenhum item, a venda
+  sai do orçamento e a reserva é solta. O F4 no último item tira o orçamento e solta a reserva (o caixa não tem "Limpar
+  venda"). Recuperar a suspensa renova a reserva: recusada, a pergunta (S tira o orçamento, Esc segue com os preços); sem
+  internet, o aviso. A "versão nova no ERP" da renovação é o espelho conferido contra o que a venda importou (o desconto,
+  a base e cada linha), mais a versão da nuvem acima da do espelho, fora com a reserva vigente deste caixa (a versão que a
+  própria reserva sobe). Fora: a variação continua de fora (o caixa ainda não vende variação, D44), o item de balança que
+  não é o pesável (o vendido pela etiqueta) também, e o Del da lista das suspensas (recuperar para cancelar) não renova. O
+  `OrcamentoDialogosTelasTests` cobre o "Pronto".
 
 #### F3-B75 – Release PDV 0.16.1
 - **Tamanho:** P · **Rigor:** enxuto (versão e documentação), mas com o ensaio completo

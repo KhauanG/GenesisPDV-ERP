@@ -24,6 +24,9 @@ export interface RotuloConfiguracao {
 
 const SEM_LEITOR_PDV = 'Nenhuma versão do PDV lê esta configuração ainda';
 
+/** O `id` da tabela de atalhos do PDV (aba PDV): o aviso do F9 ocupado abre a aba e rola até ela (F3-B74). */
+export const ID_TABELA_ATALHOS = 'tabela-atalhos';
+
 const r = (
   chave: string,
   rotulo: string,
