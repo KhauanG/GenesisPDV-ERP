@@ -1044,6 +1044,22 @@ recebido: README da API › decisão 287), e quatro pontos que são regra da loj
   Na loja hoje: nada (D286). Registro: plano › F3-Q51, F3-B73 e F3-B76; README do PDV › decisão 144; roadmap §16
   (D294).
 
+## A marca de pre-release enquanto nenhuma loja usa o Genesis (29/12/2026)
+
+- **D295 — ABERTA (29/12/2026); padrão até a confirmação do dono: (A).** Pelas D241 e D284, cada release do PDV sai
+  primeiro como **pre-release** (o dono marca no site do GitHub), a página de download a ignora e só o caixa da Treino
+  a recebe até o roteiro passar. O dono avisou (recado de 29/12/2026, pela outra sessão): "Da última vez não foi feito
+  também. Tô sem tempo para ficar acompanhando o pessoal. Vocês têm que rodar de forma autônoma". A sessão não consegue
+  marcar (D120: sem escrita no GitHub). Como nenhuma loja usa o Genesis (D286) e nenhum caixa se atualiza sozinho (o
+  Velopack ainda não entrou), a versão ir direto para a página não muda nada no balcão. Pergunta: **continuar marcando
+  pre-release?**
+  - ★**(A) recomendada (a aplicada até a resposta):** não marcar pre-release enquanto nenhuma loja usar o Genesis
+    (vale para a 0.16.0, a 0.16.1 e as próximas); a release vai direto para a página no merge. Quando a primeira loja
+    entrar, volta a regra das D241 e D284 (pre-release até o roteiro da Treino).
+  - (B) O workflow "PDV release" criar a release já como pre-release: nenhuma versão chega à página sem o dono
+    desmarcar no site.
+  Na loja hoje: nada (D286). Registro: roadmap §16 (D295).
+
 ## Troca acima do vendido: o que passa entra no estoque? (F3-B43, 26/12/2026)
 
 - **D283 — PERGUNTA PENDENTE (padrão até a confirmação do dono: (A)).** Quando dois caixas sem internet trocam o mesmo
