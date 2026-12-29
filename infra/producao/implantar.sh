@@ -1679,7 +1679,7 @@ case "$acao" in
   pdv) pdv "$@" ;;
   migrar-banco) migrar_banco "$@" ;;
   *)
-    sed -n '5,37p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '5,38p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac
