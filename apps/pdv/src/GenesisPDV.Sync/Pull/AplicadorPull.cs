@@ -52,7 +52,9 @@ public sealed record ResultadoPagina(int Recebidas, int Gravadas, int Ignoradas,
 /// local ainda não confirmado nem descartado (o próprio agregado ou um movimento de <c>movimentos_vale</c> que o cita) vai
 /// para <c>alteracoes_adiadas</c>, só a mais nova, e não toca o espelho; no começo de cada página, as adiadas cujo evento
 /// já foi confirmado ou descartado passam pelo mesmo upsert (só se ainda forem mais novas que a local) e saem, na mesma
-/// transação. As comandas e os orçamentos entram nas fases deles.
+/// transação. Desde o F3-B63, também as de <c>orcamentos</c> e <c>itens_orcamento</c> do orçamento com o
+/// <c>orcamento.criado_no_caixa</c> ou o <c>orcamento.convertido</c> local pendente (a conversão local não se desfaz).
+/// As comandas entram na fase delas.
 /// </summary>
 /// <param name="relogio">Relógio do SO: hora do cursor (<c>ultimo_pull_em</c>) e intervalos locais.</param>
 /// <param name="relogioNuvem">Relógio corrigido pelo desvio para a nuvem, só para as janelas por tempo; nulo (testes e
@@ -73,9 +75,6 @@ public sealed class AplicadorPull(FabricaPdvDb fabrica, IRelogio relogio, ILogge
         "saldos_vasilhame_pessoas",
     ];
 
-    /// <summary>Tabelas cuja linha o pull adia enquanto o agregado tem evento local pendente (MD 4.4.12; F3-B46).</summary>
-    private static readonly HashSet<string> TabelasComAdiamento = new(StringComparer.Ordinal) { "vales" };
-
     /// <summary>
     /// O evento local do vale ainda pendente (SYNC 6.10): a subir ou recusado e não descartado no ERP; o do próprio
     /// agregado (os <c>vale.*</c>) ou o que leva um movimento dele (a venda, o cancelamento, a troca). <c>$id</c> é o vale.
@@ -84,6 +83,25 @@ public sealed class AplicadorPull(FabricaPdvDb fabrica, IRelogio relogio, ILogge
         select exists (select 1 from eventos_saida e where e.agregado_id = $id and {Pendente("e")})
             or exists (select 1 from movimentos_vale m join eventos_saida e on e.id = m.evento_id where m.vale_id = $id and {Pendente("e")})
         """;
+
+    /// <summary>
+    /// O evento local do orçamento ainda pendente (F3-B63; SYNC 6.10): o <c>orcamento.criado_no_caixa</c> ou o
+    /// <c>orcamento.convertido</c> (os dois com o agregado <c>orcamento</c>). <c>$id</c> é o orçamento.
+    /// </summary>
+    private static readonly string OrcamentoPendenteSql = $"""
+        select exists (select 1 from eventos_saida e where e.agregado_tipo = 'orcamento' and e.agregado_id = $id and {Pendente("e")})
+        """;
+
+    /// <summary>
+    /// Tabelas cuja linha o pull adia enquanto o agregado tem evento local pendente (MD 4.4.12; F3-B46, F3-B63): a coluna
+    /// da linha que dá o agregado (o próprio <c>id</c>, ou o <c>orcamento_id</c> do item) e a consulta da pendência.
+    /// </summary>
+    private static readonly Dictionary<string, (string ColunaAgregado, string PendenteSql)> TabelasComAdiamento = new(StringComparer.Ordinal)
+    {
+        ["vales"] = ("id", ValePendenteSql),
+        ["orcamentos"] = ("id", OrcamentoPendenteSql),
+        ["itens_orcamento"] = ("orcamento_id", OrcamentoPendenteSql),
+    };
 
     private static string Pendente(string e) =>
         $"({e}.status in ('{StatusEventoSaida.Pendente}', '{StatusEventoSaida.Enviando}', '{StatusEventoSaida.ErroTemporario}') " +
@@ -218,8 +236,9 @@ public sealed class AplicadorPull(FabricaPdvDb fabrica, IRelogio relogio, ILogge
                     continue;
                 }
 
-                if (temAdiadas && TabelasComAdiamento.Contains(alt.Tabela) && valores.GetValueOrDefault("id") is string registro
-                    && await ValePendenteAsync(conexao, tx, registro, ct))
+                if (temAdiadas && TabelasComAdiamento.TryGetValue(alt.Tabela, out var adiamento) && valores.GetValueOrDefault("id") is string registro
+                    && valores.GetValueOrDefault(adiamento.ColunaAgregado) is string agregado
+                    && await AgregadoPendenteAsync(conexao, tx, adiamento.PendenteSql, agregado, ct))
                 {
                     await AdiarAsync(conexao, tx, alt, registro, ct);
                     ignoradas++;
@@ -336,13 +355,16 @@ public sealed class AplicadorPull(FabricaPdvDb fabrica, IRelogio relogio, ILogge
         }
     }
 
-    /// <summary>O vale tem evento local pendente (<see cref="ValePendenteSql"/>): a linha que desce fica adiada.</summary>
-    private static async Task<bool> ValePendenteAsync(SqliteConnection conexao, SqliteTransaction tx, string valeId, CancellationToken ct)
+    /// <summary>
+    /// O agregado tem evento local pendente (<see cref="ValePendenteSql"/>, <see cref="OrcamentoPendenteSql"/>): a linha que
+    /// desce fica adiada.
+    /// </summary>
+    private static async Task<bool> AgregadoPendenteAsync(SqliteConnection conexao, SqliteTransaction tx, string pendenteSql, string agregadoId, CancellationToken ct)
     {
         await using var cmd = conexao.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = ValePendenteSql;
-        cmd.Parameters.AddWithValue("$id", valeId);
+        cmd.CommandText = pendenteSql;
+        cmd.Parameters.AddWithValue("$id", agregadoId);
         return Convert.ToInt64(await cmd.ExecuteScalarAsync(ct), System.Globalization.CultureInfo.InvariantCulture) != 0;
     }
 
@@ -363,6 +385,9 @@ public sealed class AplicadorPull(FabricaPdvDb fabrica, IRelogio relogio, ILogge
         cmd.Parameters.AddWithValue("$agora", DataHoraUtcTexto.Formatar(relogio.Agora));
         await cmd.ExecuteNonQueryAsync(ct);
     }
+
+    private static string? ColunaTexto(JsonElement linha, string coluna) =>
+        linha.TryGetProperty(coluna, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
     /// <summary>
     /// As linhas adiadas cujo vale já não tem evento pendente (confirmado ou descartado): saem da tabela e voltam como
@@ -385,12 +410,14 @@ public sealed class AplicadorPull(FabricaPdvDb fabrica, IRelogio relogio, ILogge
         var liberadas = new List<AlteracaoPull>();
         foreach (var a in adiadas)
         {
-            if (TabelasComAdiamento.Contains(a.Tabela) && await ValePendenteAsync(conexao, tx, a.Registro, ct))
+            using var doc = JsonDocument.Parse(a.Linha);
+            if (TabelasComAdiamento.TryGetValue(a.Tabela, out var adiamento)
+                && (adiamento.ColunaAgregado == "id" ? a.Registro : ColunaTexto(doc.RootElement, adiamento.ColunaAgregado)) is string agregado
+                && await AgregadoPendenteAsync(conexao, tx, adiamento.PendenteSql, agregado, ct))
             {
                 continue;
             }
 
-            using var doc = JsonDocument.Parse(a.Linha);
             liberadas.Add(new AlteracaoPull(a.Tabela, a.Versao, doc.RootElement.Clone()));
             await using var apagar = conexao.CreateCommand();
             apagar.Transaction = tx;

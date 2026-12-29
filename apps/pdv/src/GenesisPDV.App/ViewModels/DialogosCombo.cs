@@ -230,10 +230,14 @@ public sealed partial class DialogoCascosViewModel : DialogoViewModel
 {
     private readonly int _sequencia;
 
-    public DialogoCascosViewModel(VendaViewModel venda, int sequencia)
+    /// <summary>O que vem depois de responder (o próximo retornável do orçamento importado, F3-B63); nulo na leitura normal.</summary>
+    private readonly Func<Task>? _depois;
+
+    public DialogoCascosViewModel(VendaViewModel venda, int sequencia, Func<Task>? depois = null)
         : base(venda)
     {
         _sequencia = sequencia;
+        _depois = depois;
         var vendaAtual = venda.ServicoVenda.Atual ?? throw new InvalidOperationException("Sem venda.");
         var item = vendaAtual.ObterItem(sequencia);
         var situacao = vendaAtual.Cascos(sequencia);
@@ -324,6 +328,7 @@ public sealed partial class DialogoCascosViewModel : DialogoViewModel
         {
             var casco = await Venda.ServicoVenda.RegistrarCascosAsync(_sequencia, trazidos);
             FecharComMensagem(casco, trazidos, 0);
+            await SeguirAsync();
             return;
         }
 
@@ -334,20 +339,29 @@ public sealed partial class DialogoCascosViewModel : DialogoViewModel
             // pergunta volta (é obrigatória).
             var sequencia = _sequencia;
             var venda = Venda;
+            var depois = _depois;
             venda.PedirLiberacao(PermissoesPdv.VasilhameComodato, acao, async concedida =>
             {
                 var liberado = await venda.ServicoVenda.RegistrarCascosAsync(sequencia, trazidos, emprestados, concedida);
                 venda.FecharDialogo(sequencia, Mensagem(liberado.Casco, trazidos, emprestados) + $" Liberado por {concedida.Supervisor.Nome}.");
+                if (depois is not null)
+                {
+                    await depois();
+                }
             }, () =>
             {
-                venda.AbrirCascosSeNecessario(venda.ServicoVenda.Atual?.ObterItem(sequencia));
+                // A pergunta volta (é obrigatória), com o mesmo seguinte.
+                venda.AbrirDialogo(new DialogoCascosViewModel(venda, sequencia, depois));
                 return Task.CompletedTask;
             });
             return;
         }
 
         FecharComMensagem(resultado.Casco, trazidos, emprestados);
+        await SeguirAsync();
     }
+
+    private Task SeguirAsync() => _depois?.Invoke() ?? Task.CompletedTask;
 
     private void FecharComMensagem(ItemVenda? casco, decimal trazidos, int emprestados) =>
         Venda.FecharDialogo(_sequencia, Mensagem(casco, trazidos, emprestados));

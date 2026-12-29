@@ -1510,6 +1510,104 @@ export const payloadTrocaRegistradaSchema = z
 export type PayloadTrocaRegistrada = z.infer<typeof payloadTrocaRegistradaSchema>;
 
 // ---------------------------------------------------------------------------------------------------------------
+// Orçamentos (MD 3.11.1; SYNC 9.19; PDV 24; F3-B60)
+// ---------------------------------------------------------------------------------------------------------------
+
+/** `ck_orcamentos_desconto_tipo` (0030). */
+export const TIPOS_DESCONTO_ORCAMENTO = ['valor', 'percentual'] as const;
+
+/**
+ * `orcamento.criado_no_caixa` v1 (SYNC 9.19; PDV 24.2; D118, D254; F3-B60): o orçamento que o caixa online cria ("Salvar
+ * como orçamento" no F9), agregado `orcamento`, com os itens. Nasce `aberto`, com `origem = 'pdv'` e o terminal de
+ * origem (o handler confere que são a loja e o terminal do evento); o `codigo` vem no resultado do push (`{codigo}`).
+ * Cada item é deste orçamento, com `sequencia` e id próprios. A pessoa e o vendedor têm FK na nuvem: o que não vale vira
+ * nulo com alerta no handler, nunca recusa (padrões da Fase 3). Anunciado em `versoes_schema` desde o F3-B65 (release R5).
+ */
+export const payloadOrcamentoCriadoNoCaixaSchema = z
+  .object({
+    orcamentos: z.object({
+      id: uuid,
+      loja_id: uuid,
+      pessoa_id: anulavel(uuid),
+      nome: textoPreenchido(150),
+      email: anulavel(texto(254)),
+      telefone: anulavel(texto(20)),
+      data,
+      dias_validade: z.number().int().min(0).max(365),
+      ativo: z.boolean(),
+      status: z.literal('aberto'),
+      vendedor_id: anulavel(uuid),
+      desconto_tipo: anulavel(z.enum(TIPOS_DESCONTO_ORCAMENTO)),
+      desconto_valor: dinheiro,
+      desconto_pct: anulavel(percentual.refine((v) => Number(v) <= 100, 'percentual até 100')),
+      subtotal_bruto: dinheiro,
+      total: dinheiro,
+      // `text` na nuvem: sem limite próprio além do tamanho do lote (SYNC 19.2).
+      condicoes_pagamento: anulavel(z.string()),
+      observacoes: anulavel(z.string()),
+      origem: z.literal('pdv'),
+      origem_terminal_id: uuid,
+    }),
+    itens_orcamento: z
+      .array(
+        z.object({
+          id: uuid,
+          orcamento_id: uuid,
+          sequencia: z.number().int().min(1),
+          produto_id: uuid,
+          variacao_id: anulavel(uuid),
+          descricao: textoPreenchido(120),
+          unidade: textoPreenchido(6),
+          quantidade: maiorQueZero(quantidade),
+          preco_unitario: preco,
+          desconto_item: dinheiro,
+          valor_total: dinheiro,
+          observacao: anulavel(texto(255)),
+        }),
+      )
+      .min(1),
+  })
+  .superRefine((p, ctx) => {
+    const id = p.orcamentos.id.toLowerCase();
+    const sequencias = new Set<number>();
+    const ids = new Set<string>();
+    p.itens_orcamento.forEach((i, n) => {
+      if (i.orcamento_id.toLowerCase() !== id) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['itens_orcamento', n, 'orcamento_id'],
+          message: 'outro orçamento',
+        });
+      }
+      if (sequencias.has(i.sequencia)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['itens_orcamento', n, 'sequencia'],
+          message: 'sequência repetida',
+        });
+      }
+      if (ids.has(i.id.toLowerCase())) {
+        ctx.addIssue({ code: 'custom', path: ['itens_orcamento', n, 'id'], message: 'item repetido' });
+      }
+      sequencias.add(i.sequencia);
+      ids.add(i.id.toLowerCase());
+    });
+  });
+export type PayloadOrcamentoCriadoNoCaixa = z.infer<typeof payloadOrcamentoCriadoNoCaixaSchema>;
+
+/**
+ * `orcamento.convertido` v1 (SYNC 9.19; PDV 24.1; F3-B60): gravado na mesma transação local do `venda.finalizada` que
+ * importou o orçamento, na sequência seguinte; agregado `orcamento`. Sem tabela própria: a nuvem grava `venda_id` e
+ * `convertido_em` no orçamento e limpa a reserva. Anunciado em `versoes_schema` desde o F3-B65 (release R5).
+ */
+export const payloadOrcamentoConvertidoSchema = z.object({
+  orcamento_id: uuid,
+  venda_id: uuid,
+  convertido_em: instante,
+});
+export type PayloadOrcamentoConvertido = z.infer<typeof payloadOrcamentoConvertidoSchema>;
+
+// ---------------------------------------------------------------------------------------------------------------
 // Catálogo
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -1524,10 +1622,10 @@ export interface ContratoEvento {
 
 /**
  * Tipos de evento de caixa, venda, vasilhame e alerta com contrato fixado (Fase 1C), o cadastro rápido de cliente
- * (F3-B37), os `vale.*` (F3-B41) e o `troca.registrada` (F3-B43). Contrato aqui não é handler: a nuvem só anuncia o
- * tipo em `versoes_schema` (`/sync/estado`) quando o handler existe (`HANDLERS` da API) e não está marcado
- * `anunciada: false` (o `pessoa.criada_no_caixa`, os `vale.*` e o `troca.registrada` entraram no F3-B53, a R4), e o PDV
- * só grava o tipo anunciado (T13).
+ * (F3-B37), os `vale.*` (F3-B41), o `troca.registrada` (F3-B43) e os `orcamento.*` (F3-B60). Contrato aqui não é
+ * handler: a nuvem só anuncia o tipo em `versoes_schema` (`/sync/estado`) quando o handler existe (`HANDLERS` da API) e
+ * não está marcado `anunciada: false` (o `pessoa.criada_no_caixa`, os `vale.*` e o `troca.registrada` entraram no
+ * F3-B53, a R4; os `orcamento.*`, no F3-B65, a R5), e o PDV só grava o tipo anunciado (T13).
  */
 export const CONTRATOS_EVENTOS = {
   'caixa.aberto': {
@@ -1604,6 +1702,16 @@ export const CONTRATOS_EVENTOS = {
     versoes: { 1: payloadTrocaRegistradaSchema },
     agregadoId: (p: PayloadTrocaRegistrada) => p.trocas.id,
   },
+  'orcamento.criado_no_caixa': {
+    agregadoTipo: 'orcamento',
+    versoes: { 1: payloadOrcamentoCriadoNoCaixaSchema },
+    agregadoId: (p: PayloadOrcamentoCriadoNoCaixa) => p.orcamentos.id,
+  },
+  'orcamento.convertido': {
+    agregadoTipo: 'orcamento',
+    versoes: { 1: payloadOrcamentoConvertidoSchema },
+    agregadoId: (p: PayloadOrcamentoConvertido) => p.orcamento_id,
+  },
 } as const satisfies Record<string, ContratoEvento>;
 export type TipoEventoContratado = keyof typeof CONTRATOS_EVENTOS;
 
@@ -1654,8 +1762,8 @@ export const COLUNAS_FORA_DO_PAYLOAD = {
   },
   // Tabelas da Fase 3 que sobem por evento (F3-B3; SYNC 9.16, 9.17, 9.19; migrações 0029 e 0030). `vales` e
   // `movimentos_vale` têm contrato desde o F3-B41 (`vale.*`), `trocas` e `itens_troca` desde o F3-B43
-  // (`troca.registrada`), e o `contratos-eventos.spec.ts` as confere; os de `orcamento.*` vêm no F3-B60 em diante, e
-  // até lá ele confere só que estas colunas existem nas tabelas.
+  // (`troca.registrada`), `orcamentos` e `itens_orcamento` desde o F3-B60 (`orcamento.criado_no_caixa`), e o
+  // `contratos-eventos.spec.ts` as confere.
   trocas: {
     /** `codigo` pela sequência da nuvem; `origem` = 'pdv' (o padrão) no que vem do caixa; o cancelamento não tem evento do caixa (SYNC 9.16). */
     nuvem: ['codigo', 'origem', 'cancelada_em', 'motivo_cancelamento'],
@@ -1672,7 +1780,7 @@ export const COLUNAS_FORA_DO_PAYLOAD = {
   orcamentos: {
     /**
      * `codigo` volta no resultado do push (SYNC 9.19); `valido_ate` é gerada; a conversão vem no `orcamento.convertido`
-     * e a reserva é da consulta online (F3-B6, F3-B61).
+     * e a reserva é das rotas online (F3-B60).
      */
     nuvem: ['codigo', 'valido_ate', 'venda_id', 'convertido_em', 'reservado_terminal_id', 'reservado_ate'],
     /** A resposta do cliente ("Marcar resposta" ou o link público, ERP 15.1) só existe no ERP. */

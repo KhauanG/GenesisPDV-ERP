@@ -179,13 +179,15 @@ describe('fluxo de login do ERP', () => {
   it('rota de tela sem a permissão mostra "Sem permissão"; tela futura mostra "Em construção"', async () => {
     simularApi(
       rota('POST', '/api/auth/refresh', () => ({ corpo: respostaLogin() })),
-      rota('GET', '/api/auth/eu', () => ({ corpo: eu(['dashboard.ver', 'produtos.ver', 'orcamentos.ver']) })),
+      rota('GET', '/api/auth/eu', () => ({
+        corpo: eu(['dashboard.ver', 'produtos.ver', 'contas_pagar.ver']),
+      })),
     );
     const { router } = renderizarRotas(rotas, '/cadastros/usuarios');
     expect(await screen.findByRole('heading', { name: 'Sem permissão' })).toBeInTheDocument();
-    // Orçamentos: a tela é de um bloco seguinte da Fase 3 (a de Promoções chegou no F3-B34).
-    await router.navigate('/vendas/orcamentos');
-    expect(await screen.findByText('Em construção · Fase 3')).toBeInTheDocument();
+    // Contas a pagar: a tela é da Fase 4 (a de Orçamentos chegou no F3-B61).
+    await router.navigate('/financeiro/contas-pagar');
+    expect(await screen.findByText('Em construção · Fase 4')).toBeInTheDocument();
     // Exportação sem permissão de exportar (só o ver de produtos): "Sem permissão".
     await router.navigate('/produtos/exportacao');
     expect(await screen.findByRole('heading', { name: 'Sem permissão' })).toBeInTheDocument();

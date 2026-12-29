@@ -1079,6 +1079,107 @@
         "limite_base": "80.00",
         "limite_arredondamentos": 1
       }
+    },
+    {
+      "nome": "orçamento: preço dele, desconto do item e parcela no total fora do limite (F3-B63; D258)",
+      "itens": [
+        {
+          "preco": "8.00",
+          "quantidade": "3",
+          "origem": "orcamento",
+          "desconto_item_orcamento": "2.00"
+        },
+        {
+          "preco": "10.00",
+          "quantidade": "2",
+          "origem": "orcamento"
+        }
+      ],
+      "desconto_orcamento": "3.00",
+      "limite_operador_pct": "0",
+      "esperado": {
+        "itens": [
+          {
+            "valor_bruto": "24.00",
+            "desconto_item": "2.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "1.57",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "20.43",
+            "reducao_preco_manual": "0.00"
+          },
+          {
+            "valor_bruto": "20.00",
+            "desconto_item": "0.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "1.43",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "18.57",
+            "reducao_preco_manual": "0.00"
+          }
+        ],
+        "qtd_itens": 2,
+        "subtotal_bruto": "44.00",
+        "desconto_itens": "2.00",
+        "desconto_total": "3.00",
+        "desconto_total_pct": null,
+        "desconto_total_origem": "orcamento",
+        "acrescimo_total": "0.00",
+        "valor_frete": "0.00",
+        "total": "39.00",
+        "limite_desconto": "0.00",
+        "limite_base": "44.00",
+        "limite_arredondamentos": 0,
+        "cabe_no_limite": true
+      }
+    },
+    {
+      "nome": "orçamento: o desconto do operador por cima, no item e no total, é o único que conta no limite (F3-B63)",
+      "itens": [
+        {
+          "preco": "10.00",
+          "quantidade": "10",
+          "origem": "orcamento",
+          "desconto_item_orcamento": "20.00",
+          "desconto_item": {
+            "valor": "5.00"
+          }
+        }
+      ],
+      "desconto_orcamento": "4.00",
+      "desconto_total": {
+        "valor": "1.00"
+      },
+      "limite_operador_pct": "5",
+      "esperado": {
+        "itens": [
+          {
+            "valor_bruto": "100.00",
+            "desconto_item": "25.00",
+            "desconto_item_pct": null,
+            "desconto_rateado": "5.00",
+            "acrescimo_rateado": "0.00",
+            "frete_rateado": "0.00",
+            "valor_liquido": "70.00",
+            "reducao_preco_manual": "0.00"
+          }
+        ],
+        "qtd_itens": 1,
+        "subtotal_bruto": "100.00",
+        "desconto_itens": "25.00",
+        "desconto_total": "5.00",
+        "desconto_total_pct": null,
+        "desconto_total_origem": "operador",
+        "acrescimo_total": "0.00",
+        "valor_frete": "0.00",
+        "total": "70.00",
+        "limite_desconto": "6.00",
+        "limite_base": "100.00",
+        "limite_arredondamentos": 0,
+        "cabe_no_limite": false
+      }
     }
   ]
 }

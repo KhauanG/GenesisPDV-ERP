@@ -870,7 +870,7 @@ determinou em 24/12/2026 que **toda dúvida segue a recomendação**. Cada item 
 - **D265** — **Índices compostos do pull só com medição** (critério do F2-B28), contando também o custo na gravação, no limite de memória da produção (512 MB) e sem latência injetada (D161). Os índices simples por `versao` ficam.
 - **D266** — **Pendências do terminal sem histórico:** a tela do ERP mostra pendentes, evento mais antigo e o ritmo entre as leituras da própria tela; gráfico histórico fica fora da fase.
 - **D267** — **Homologação no servidor da Oracle opcional** (D106): os roteiros são entregues no F3-B66 e não seguram o PR.
-- **D268** — **A Fase 3 fecha sem esperar o PR-22.** O item da atualização se divide em dois (volta da migração, na R4; canal beta e atualização automática, pendente do PR-22). A passagem para o Velopack é a versão seguinte à que estiver nas lojas, não a 0.14.1. Sem o roteiro do Velopack até a R5, a F3-Q33 volta ao dono e o protótipo sai do repositório.
+- **D268** — **A Fase 3 fecha sem esperar o PR-22.** O item da atualização se divide em dois (volta da migração, na R4; canal beta e atualização automática, pendente do PR-22). A passagem para o Velopack é a versão seguinte à que estiver nas lojas, não a 0.14.1. Sem o roteiro do Velopack até a R5, a F3-Q33 volta ao dono e o protótipo sai do repositório. **No F3-B65 (release R5, 29/12/2026):** o roteiro não foi rodado, e a F3-Q33 voltou ao dono, com as opções e a recomendada (★(A) rodar o roteiro agora na Treino, antes da R6) em `docs/implantacao/roteiro-release-r5.md` › Perguntas ao dono: **pergunta pendente**. O protótipo fica no repositório até a resposta (a opção (A) precisa dele; com (B) ou (C) ele sai) — padrão até a confirmação do dono.
 - **D269** — **"Código pronto" × "item demonstrado":** a Fase 4 pode começar com o código da Fase 3 pronto; os itens que dependem da loja ou do Windows seguem abertos.
 - **D270** — **Dia de operação da loja piloto:** um caixa, num dia fraco, com a NFC-e lançada no Nuvem3 na hora da venda e os totais conferidos no fim do dia. **Falta o dono informar** a loja, a data e quem lança a NFC-e.
 - **D271** — **Lista única do que ligar na loja** (`docs/implantacao/checklist-ligar-fase3.md`), preenchida a cada release e entrada obrigatória do dia de operação.
@@ -966,6 +966,26 @@ recebido: README da API › decisão 287), e quatro pontos que são regra da loj
   - (C) Pular o vencido e o inativo no FEFO de todas as vendas, do ERP e do caixa sem lote.
   - (B) Manter como está: o FEFO do ERP baixa o vencido primeiro (quem não quer isso escolhe o lote no item).
   Na loja hoje: nada (D286). Registro: README da API › decisão 288; roadmap §16 (D290).
+
+## A release R5 sem o resto do orçamento no caixa (F3-B65, 29/12/2026)
+
+- **D291 (F3-Q49) — PERGUNTA PENDENTE (padrão até a confirmação do dono: ★(A)).** O plano prometia a R5 (PDV 0.16.0)
+  com o orçamento completo no caixa: o F3-B65 (a release) depende do F3-B60..B63. O F3-B63 ficou **feito em parte**: o
+  caixa já importa o orçamento do ERP (o `F9` e o ORC + número, com a reserva, o preço e o desconto do orçamento e o
+  "Convertido" depois do pagamento), mas **falta** o "Salvar como orçamento" (criar e imprimir o orçamento no caixa; o
+  critério nº 3 da PDV 24.3, "orçamento criado no PDV aparece em Vendas › Orçamentos do ERP", fica sem cumprir), os
+  diálogos de complemento, lote, balança, variação, combo e preço digitado na importação (hoje esse item fica de fora,
+  com o aviso, e o operador o passa à mão), soltar a reserva ao esvaziar a venda e renová-la ao recuperar a venda
+  suspensa. O merge do PR-29 sobe a `<Version>` e por isso **publica a 0.16.0 sozinho** (D282). Pergunta: **publicar
+  a 0.16.0 assim?**
+  - ★**(A) recomendada (a aplicada até a resposta): seguir.** A 0.16.0 sai como está, e o resto do F3-B63 vem numa
+    **0.16.1** (PR próprio logo depois do PR-29, com o roteiro dele na Treino), com mais uma instalação em cada caixa.
+    Nenhuma loja usa o Genesis ainda (D286), então a instalação a mais custa pouco, e importar o orçamento do ERP já é
+    útil sozinho.
+  - (B) Segurar a R5: o merge do PR-29 espera o resto do F3-B63 entrar no próprio PR (o release só sai com tudo).
+  Na loja hoje: nada (D286). O pedido de liberação do merge do PR-29 diz isso. A pergunta, para o dono responder, está em
+  `docs/implantacao/roteiro-release-r5.md` › Perguntas ao dono, nº 2. Registro: plano › F3-Q49 e F3-B65; README do PDV ›
+  decisão 141; roadmap §16 (D291).
 
 ## Troca acima do vendido: o que passa entra no estoque? (F3-B43, 26/12/2026)
 

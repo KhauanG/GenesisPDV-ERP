@@ -40,6 +40,8 @@ export const FORMULARIOS_AUDITORIA: Readonly<Record<string, { rota: string; perm
   // F3-B50: o vale (ERP 15.4.4) e a troca (a página própria, aberta também do bloco "Trocas" da venda).
   vales: { rota: '/vendas/vales', permissao: 'vendas.ver' },
   trocas: { rota: '/vendas/trocas', permissao: 'vendas.ver' },
+  // F3-B61: o orçamento (ERP 15.1), o do ERP e o salvo no caixa (o registro é o id do orçamento).
+  orcamentos: { rota: '/vendas/orcamentos', permissao: 'orcamentos.ver' },
   // O detalhe do fechamento é pela sessão de caixa (15.5).
   sessoes_caixa: { rota: '/financeiro/fechamentos-caixa', permissao: 'fechamentos_caixa.ver' },
 };

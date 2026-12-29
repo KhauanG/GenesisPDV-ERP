@@ -684,6 +684,50 @@
       </Border>
     </DataTemplate>
 
+    <!-- F9 Pedidos/Orçamentos › Importar (PDV 24.1; F3-B63): o número ou a lista dos abertos da loja; na pergunta do início da
+         venda, Enter vazio ou Esc segue sem orçamento. -->
+    <DataTemplate DataType="vm:DialogoOrcamentoViewModel">
+      <Border Classes="dialogo" Width="640" x:Name="DialogoOrcamento">
+        <Border.KeyBindings>
+          <KeyBinding Gesture="Enter" Command="{Binding ConfirmarCommand}" />
+          <KeyBinding Gesture="Escape" Command="{Binding CancelarCommand}" />
+          <KeyBinding Gesture="Ctrl+Delete" Command="{Binding TirarCommand}" />
+        </Border.KeyBindings>
+        <StackPanel Spacing="8">
+          <TextBlock Text="{Binding Titulo}" Classes="titulo" />
+          <TextBlock Text="{Binding Dica}" Classes="rotulo" TextWrapping="Wrap" />
+          <TextBlock x:Name="TextoOrcamentoNaVenda" Text="{Binding OrcamentoNaVenda, StringFormat='Na venda: {0} (Ctrl+Del tira)'}" Classes="rotulo"
+                     IsVisible="{Binding PodeTirar}" />
+          <TextBox x:Name="CampoCodigoOrcamento" Text="{Binding Codigo}" MaxLength="20" c:Foco.Inicial="True" AutomationProperties.Name="Número do orçamento">
+            <TextBox.KeyBindings>
+              <KeyBinding Gesture="Up" Command="{Binding MoverCommand}" CommandParameter="acima" />
+              <KeyBinding Gesture="Down" Command="{Binding MoverCommand}" CommandParameter="abaixo" />
+            </TextBox.KeyBindings>
+          </TextBox>
+          <ListBox x:Name="ListaOrcamentos" ItemsSource="{Binding Abertos}" SelectedItem="{Binding Selecionado}" MaxHeight="260" Focusable="False"
+                   IsVisible="{Binding TemAbertos}" c:Comandos.DuploClique="{Binding ConfirmarCommand}">
+            <ListBox.ItemTemplate>
+              <DataTemplate DataType="servicos:OrcamentoAberto">
+                <Grid ColumnDefinitions="100,*,110,100">
+                  <TextBlock Text="{Binding CodigoExibicao}" Classes="mono" />
+                  <TextBlock Grid.Column="1" Text="{Binding Nome}" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Grid.Column="2" Text="{Binding Total, StringFormat='R$ {0:N2}'}" HorizontalAlignment="Right" />
+                  <TextBlock Grid.Column="3" Text="{Binding ValidoAte, StringFormat='{}{0:dd/MM/yyyy}'}" HorizontalAlignment="Right" />
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <TextBlock x:Name="TextoErroOrcamento" Text="{Binding Erro}" Classes="erro" TextWrapping="Wrap"
+                     IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <WrapPanel Classes="botoes" HorizontalAlignment="Right">
+            <Button Classes="acao" Content="Importar [Enter]" Command="{Binding ConfirmarCommand}" x:Name="BotaoImportarOrcamento" />
+            <Button Classes="acao" Content="Tirar [Ctrl+Del]" Command="{Binding TirarCommand}" IsVisible="{Binding PodeTirar}" />
+            <Button Classes="acao" Content="{Binding TextoEsc}" Command="{Binding CancelarCommand}" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+
     <!-- Pesquisa F2 (PDV 10.3; F2-B36): código, EAN, descrição, marca, localização, estoque estimado (com a chave
          pdv.exibe_estoque_busca), unidade, varejo, atacado e o promocional vigente destacado. As colunas são um DockPanel
          de larguras fixas (o cabeçalho e a linha iguais): a do estoque some inteira com a chave desligada. -->

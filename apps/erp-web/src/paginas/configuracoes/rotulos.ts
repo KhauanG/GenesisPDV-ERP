@@ -267,7 +267,11 @@ export const ABA_PARAMETROS: RotuloConfiguracao[] = [
 
 export const ABA_PDV: RotuloConfiguracao[] = [
   r('pdv.usa_pdv', 'Usa PDV', 'bool', 'PDV'),
-  r('pdv.orcamento_pdv', 'Orçamento PDV', 'bool', 'PDV'),
+  // F3-B63 (PDV 24.1): ligar a chave liga o F9 da empresa na mesma gravação (README da API › decisão 292).
+  r('pdv.orcamento_pdv', 'Orçamento PDV', 'bool', 'PDV', {
+    ajuda:
+      'Importar orçamento no caixa (F9 ou ORC + número). Ligar também liga o F9 (Pedidos/Orçamentos) nos atalhos do PDV; se a tecla dele estiver em uso por outra ação, troque-a na aba Atalhos',
+  }),
   r('pdv.altera_preco_pdv', 'Altera preço no PDV', 'bool', 'PDV'),
   r('pdv.pedido_pdv', 'Pedido PDV', 'bool', 'PDV', { fut: true }),
   r('pdv.agrupa_produtos', 'Agrupa produtos', 'bool', 'PDV', { semEfeito: SEM_LEITOR_PDV }),
@@ -426,7 +430,9 @@ export const ABA_VENDAS: RotuloConfiguracao[] = [
     // sem estoque" (Parâmetros).
     ajuda: 'Vale para a venda do ERP e para todos os caixas',
   }),
-  r('vendas.solicita_id_orcamento', 'Solicita o número do orçamento ao iniciar a venda', 'bool', 'Vendas'),
+  r('vendas.solicita_id_orcamento', 'Solicita o número do orçamento ao iniciar a venda', 'bool', 'Vendas', {
+    ajuda: 'Só vale com "Orçamento PDV" também ligada (PDV › Orçamento PDV)',
+  }),
   r('vendas.numeracao_propria', 'Numeração própria', 'bool', 'Vendas', {
     ajuda: 'Sim: o número das vendas do ERP de cada loja pode ser definido em "Nº da próxima venda" (abaixo)',
   }),

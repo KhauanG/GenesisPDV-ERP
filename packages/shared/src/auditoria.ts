@@ -302,6 +302,7 @@ export const ROTULOS_ENTIDADE_AUDITORIA: Readonly<Record<string, string>> = {
   ncms: 'NCMs',
   notas_entrada: 'Notas de entrada',
   numeracoes: 'Numerações',
+  orcamentos: 'Orçamentos',
   pagamentos_venda: 'Pagamentos de venda',
   perfis: 'Cargos',
   pessoas: 'Pessoas',

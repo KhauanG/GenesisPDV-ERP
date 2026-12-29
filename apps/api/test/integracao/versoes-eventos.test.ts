@@ -274,7 +274,8 @@ describe('tipo com duas versões (SYNC 17.5)', () => {
     // de teste: a regra do `anunciada: false` se confere na mesma função, com o catálogo do teste (a v2 aceita fica
     // fora; a v1 que ela converte continua anunciada). No endpoint, a v1 dos tipos da 1C continua anunciada, o
     // `venda.finalizada` v2 entra desde a release R3 (F3-B30) e a v3, com o `vasilhame.movimentado` v2, desde a R4
-    // (F3-B53). A v2 da venda **não sai** (D242): o caixa 0.14.x só abre as telas da R3 com ela na lista.
+    // (F3-B53), e os dois `orcamento.*` na v1 desde a R5 (F3-B65). A v2 da venda **não sai** (D242): o caixa 0.14.x só
+    // abre as telas da R3 com ela na lista.
     expect(versoesSchemaAceitas(catalogo)['teste.versionado']).toEqual([1]);
     expect(versoesSchemaAceitas(catalogo)['teste.ligado']).toEqual([1, 2]);
     const estado = await amb.http().get('/sync/estado').set(cabecalhos(token));
@@ -287,6 +288,8 @@ describe('tipo com duas versões (SYNC 17.5)', () => {
       'vale.utilizado',
       'vale.cancelado',
       'pessoa.criada_no_caixa',
+      'orcamento.criado_no_caixa',
+      'orcamento.convertido',
     ]) {
       expect(estado.body.versoes_schema[tipo]).toEqual([1]);
     }

@@ -39,6 +39,7 @@ internal static class MapeadorVenda
         r.CpfCnpjNota = v.CpfCnpjNota;
         r.NomeNota = v.NomeNota;
         r.TipoPreco = v.TipoPreco;
+        r.OrcamentoId = v.OrcamentoId;
         r.QtdItens = v.QtdItens;
         r.SubtotalBruto = v.SubtotalBruto;
         r.DescontoItens = v.DescontoItens;
@@ -127,6 +128,7 @@ internal static class MapeadorVenda
         r.DescontoPromocao = i.DescontoPromocao;
         r.PromocaoId = i.PromocaoId;
         r.VasilhameItemOrigemId = i.VasilhameItemOrigemId;
+        r.ItemOrcamentoId = i.Orcamento?.ItemOrcamentoId;
         r.KitGrupoId = i.Kit?.GrupoId;
         r.KitProdutoId = i.Kit?.ProdutoId;
         r.KitDescricao = i.Kit?.Descricao;
@@ -222,6 +224,36 @@ internal static class MapeadorVenda
         RegistradoEm = agora,
     };
 
+    /// <summary>Linha local do orçamento importado na venda (F3-B63).</summary>
+    public static VendaOrcamentoLocal ParaLinha(Guid vendaId, VinculoOrcamento o, decimal descontoOrcamento, DateTimeOffset agora) => new()
+    {
+        VendaId = vendaId,
+        OrcamentoId = o.OrcamentoId,
+        Codigo = o.Codigo,
+        DescontoValor = o.DescontoValor,
+        BaseValorTotal = o.BaseValorTotal,
+        Vencido = o.Vencido,
+        DescontoOrcamento = descontoOrcamento,
+        RegistradoEm = agora,
+    };
+
+    /// <summary>Linha local do item importado do orçamento (F3-B63).</summary>
+    public static ItemVendaOrcamentoLocal ParaLinhaOrcamento(Guid vendaId, ItemVenda i) => new()
+    {
+        ItemVendaId = i.Id,
+        VendaId = vendaId,
+        OrcamentoId = i.Orcamento!.OrcamentoId,
+        ItemOrcamentoId = i.Orcamento.ItemOrcamentoId,
+        Quantidade = i.Orcamento.Quantidade,
+        PrecoUnitario = i.Orcamento.PrecoUnitario,
+        DescontoItem = i.Orcamento.DescontoItem,
+        ValorTotal = i.Orcamento.ValorTotal,
+        MantemPreco = i.Orcamento.MantemPreco,
+        DescontoItemOrcamento = i.DescontoItemOrcamento,
+        QuantidadeProdutoOrcamento = i.Orcamento.QuantidadeProdutoOrcamento,
+        QuantidadeGrupoOrcamento = i.Orcamento.QuantidadeGrupoOrcamento,
+    };
+
     /// <summary>Linha local do empréstimo em comodato de um item cheio (F3-B40).</summary>
     public static CascoEmprestadoVendaLocal ParaLinha(Guid vendaId, CascoEmprestado c) => new()
     {
@@ -259,6 +291,8 @@ internal static class MapeadorVenda
     /// O total que o supervisor liberou acima do limite de valor (F3-B24; a auditoria dele, sem coluna na venda).
     /// </param>
     /// <param name="cascosEmprestados">Os cascos emprestados em comodato (F3-B40; <c>cascos_emprestados_venda</c>).</param>
+    /// <param name="orcamento">O orçamento importado (F3-B63; <c>vendas_orcamento_locais</c>).</param>
+    /// <param name="itensOrcamento">Os itens importados do orçamento (F3-B63; <c>itens_venda_orcamento_locais</c>).</param>
     public static Venda ParaDominio(
         VendaRegistro r,
         IEnumerable<LiberacaoVendaLocal>? liberacoes = null,
@@ -268,8 +302,11 @@ internal static class MapeadorVenda
         IEnumerable<ItemVendaGeladoLocal>? gelados = null,
         string? tipoPrecoAntesParcelado = null,
         decimal? limiteValorLiberadoAte = null,
-        IEnumerable<CascoEmprestadoVendaLocal>? cascosEmprestados = null)
+        IEnumerable<CascoEmprestadoVendaLocal>? cascosEmprestados = null,
+        VendaOrcamentoLocal? orcamento = null,
+        IEnumerable<ItemVendaOrcamentoLocal>? itensOrcamento = null)
     {
+        var doOrcamento = (itensOrcamento ?? []).ToDictionary(o => o.ItemVendaId);
         var acrescimosGelada = (gelados ?? []).ToDictionary(g => g.ItemVendaId, g => g.AcrescimoUnitario);
         var estado = new EstadoVenda(
             Id: r.Id,
@@ -355,7 +392,13 @@ internal static class MapeadorVenda
                 .Select(c => new ComplementoItem(c.Id, c.ComplementoId, c.GrupoNome, c.Descricao, c.Quantidade, c.PrecoAdicional))
                 .ToList(),
             acrescimoGelada: acrescimosGelada.GetValueOrDefault(i.Id),
-            lote: i.Lote is { } lote ? new LoteItem(i.LoteId, lote, i.ValidadeLote) : null));
+            lote: i.Lote is { } lote ? new LoteItem(i.LoteId, lote, i.ValidadeLote) : null,
+            orcamento: doOrcamento.GetValueOrDefault(i.Id) is { } o
+                ? new DadosItemOrcamento(
+                    o.OrcamentoId, o.ItemOrcamentoId, o.Quantidade, o.PrecoUnitario, o.DescontoItem, o.ValorTotal, o.MantemPreco,
+                    o.QuantidadeProdutoOrcamento, o.QuantidadeGrupoOrcamento)
+                : null,
+            descontoItemOrcamento: doOrcamento.GetValueOrDefault(i.Id)?.DescontoItemOrcamento ?? 0m));
 
         var pagamentos = r.Pagamentos.Select(p => new PagamentoVenda(
             id: p.Id,
@@ -385,6 +428,9 @@ internal static class MapeadorVenda
         var cascos = (cascosDescontados ?? []).Select(c =>
             new CascoDescontado(c.ProdutoVasilhameId, c.Descricao, c.Quantidade, c.PrecoUnitario, c.RegistradoEm));
         return Venda.Restaurar(estado, itens, pagamentos, liberacoes: usadas, cobrancasPix: pix, cascosDescontados: cascos,
-            limiteValorLiberadoAte: limiteValorLiberadoAte, cascosEmprestados: (cascosEmprestados ?? []).Select(ParaDominio));
+            limiteValorLiberadoAte: limiteValorLiberadoAte, cascosEmprestados: (cascosEmprestados ?? []).Select(ParaDominio),
+            orcamento: orcamento is null ? null
+                : new VinculoOrcamento(orcamento.OrcamentoId, orcamento.Codigo, orcamento.DescontoValor, orcamento.BaseValorTotal, orcamento.Vencido),
+            descontoOrcamento: orcamento?.DescontoOrcamento ?? 0m);
     }
 }

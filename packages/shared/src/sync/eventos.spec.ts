@@ -19,6 +19,8 @@ import {
   payloadCaixaMovimentoCanceladoSchema,
   payloadCaixaReforcoSchema,
   payloadCaixaSangriaSchema,
+  payloadOrcamentoConvertidoSchema,
+  payloadOrcamentoCriadoNoCaixaSchema,
   payloadPessoaCriadaNoCaixaSchema,
   payloadTrocaRegistradaSchema,
   payloadValeCanceladoSchema,
@@ -125,6 +127,15 @@ const FIXTURES: Record<string, { tipo: TipoEventoContratado; schema: z.ZodType; 
   'troca.registrada.troca_imediata.payload.json': {
     tipo: 'troca.registrada',
     schema: payloadTrocaRegistradaSchema,
+  },
+  // F3-B60: o orçamento criado no caixa e a conversão (SYNC 9.19); a fábrica do PDV chega no F3-B63.
+  'orcamento.criado_no_caixa.payload.json': {
+    tipo: 'orcamento.criado_no_caixa',
+    schema: payloadOrcamentoCriadoNoCaixaSchema,
+  },
+  'orcamento.convertido.payload.json': {
+    tipo: 'orcamento.convertido',
+    schema: payloadOrcamentoConvertidoSchema,
   },
 };
 const DE_EVENTO = Object.entries(FIXTURES);
@@ -898,5 +909,41 @@ describe('troca.registrada v1 (F3-B43; SYNC 9.16)', () => {
         }),
       ).success,
     ).toBe(true);
+  });
+});
+
+describe('orcamento.* v1 (F3-B60; SYNC 9.19)', () => {
+  const nome = 'orcamento.criado_no_caixa.payload.json';
+  const OUTRO = '01a187b0-4a1b-7c2d-8e3f-4a5b6c7d8e09';
+
+  it('os itens são do orçamento, com sequência e id próprios; nasce aberto, do caixa', () => {
+    const recusa = (mudar: Parameters<typeof com>[1]) =>
+      expect(payloadOrcamentoCriadoNoCaixaSchema.safeParse(com(nome, mudar)).success).toBe(false);
+    recusa((p) => (p.itens_orcamento[0].orcamento_id = OUTRO));
+    recusa((p) => p.itens_orcamento.push({ ...p.itens_orcamento[0], id: OUTRO }));
+    recusa((p) => p.itens_orcamento.push({ ...p.itens_orcamento[0], sequencia: 2 }));
+    recusa((p) => (p.itens_orcamento = []));
+    recusa((p) => (p.orcamentos.status = 'convertido'));
+    recusa((p) => (p.orcamentos.origem = 'erp'));
+    recusa((p) => (p.orcamentos.origem_terminal_id = null));
+    recusa((p) => (p.orcamentos.nome = '  '));
+    recusa((p) => (p.orcamentos.dias_validade = 366));
+    recusa((p) => (p.orcamentos.desconto_pct = '100.0100'));
+    recusa((p) => (p.itens_orcamento[0].quantidade = '0.000'));
+    expect(
+      payloadOrcamentoCriadoNoCaixaSchema.safeParse(
+        com(nome, (p) => p.itens_orcamento.push({ ...p.itens_orcamento[0], id: OUTRO, sequencia: 3 })),
+      ).success,
+    ).toBe(true);
+  });
+
+  it('a conversão leva o orçamento, a venda e o instante; o agregado é o orçamento', () => {
+    const p = ler('orcamento.convertido.payload.json');
+    const contrato = CONTRATOS_EVENTOS['orcamento.convertido'];
+    expect(contrato.agregadoId(payloadOrcamentoConvertidoSchema.parse(p))).toBe(p.orcamento_id);
+    expect(CONTRATOS_EVENTOS['orcamento.criado_no_caixa'].agregadoTipo).toBe('orcamento');
+    expect(payloadOrcamentoConvertidoSchema.safeParse({ ...p, convertido_em: '2026-11-01' }).success).toBe(
+      false,
+    );
   });
 });

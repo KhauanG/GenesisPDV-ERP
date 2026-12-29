@@ -573,6 +573,35 @@ public sealed record RespostaConsultaVale(
     [property: JsonPropertyName("exige_conferencia")] bool ExigeConferencia);
 
 /// <summary>
+/// Resposta das três rotas do orçamento (F3-B60; consulta, reserva e liberação; F3-B63 no caixa): o orçamento como a
+/// nuvem o tem agora, da loja do terminal. Os itens o caixa lê do espelho (fluxo <c>operacao</c>) e compara a
+/// <see cref="Versao"/>; daqui vem só o que decide a importação.
+/// </summary>
+/// <param name="Vencido">O <c>aberto</c> com <c>valido_ate</c> antes de hoje no fuso da loja (importa recalculando).</param>
+/// <param name="Reserva">A reserva vigente (nula sem reserva ou com a vencida); <c>propria</c> = deste terminal.</param>
+public sealed record RespostaOrcamentoOnline(
+    [property: JsonPropertyName("agora_servidor")] string AgoraServidor,
+    [property: JsonPropertyName("id")] Guid Id,
+    [property: JsonPropertyName("codigo")] int Codigo,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("ativo")] bool Ativo,
+    [property: JsonPropertyName("excluido")] bool Excluido,
+    [property: JsonPropertyName("data")] string Data,
+    [property: JsonPropertyName("dias_validade")] int DiasValidade,
+    [property: JsonPropertyName("valido_ate")] string ValidoAte,
+    [property: JsonPropertyName("vencido")] bool Vencido,
+    [property: JsonPropertyName("venda_id")] Guid? VendaId,
+    [property: JsonPropertyName("convertido_em")] string? ConvertidoEm,
+    [property: JsonPropertyName("reserva")] ReservaOrcamentoOnline? Reserva,
+    [property: JsonPropertyName("versao")] long Versao);
+
+/// <summary>A reserva vigente do orçamento: de qual caixa (o número) e até quando.</summary>
+public sealed record ReservaOrcamentoOnline(
+    [property: JsonPropertyName("propria")] bool Propria,
+    [property: JsonPropertyName("numero_caixa")] int NumeroCaixa,
+    [property: JsonPropertyName("reservado_ate")] string ReservadoAte);
+
+/// <summary>
 /// <c>POST /sync/consultas/vales/{id}/reservar</c>: os ids gerados no caixa antes da reserva, o valor e os 4 dígitos
 /// digitados (nulo quando o vale não exige). O mesmo pagamento refaz a reserva com o valor novo.
 /// </summary>

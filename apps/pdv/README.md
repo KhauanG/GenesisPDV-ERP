@@ -6774,3 +6774,146 @@ reimpresso continua o original, com o número do caixa.
        da mensagem do vetor. O que o caixa não tem (o frete, o desconto do cliente pela pessoa, a etiqueta por valor montada
        à mão) é conferido pelo `Rateio` com as mesmas bases e a fórmula do `Recalcular`.
      Um caso que dá diferente aqui e no `venda-calculo.spec.ts` é o caixa e o ERP calculando diferente.
+140. **O orçamento no caixa: importar pelo F9 e pelo `ORC` + número** (Fase 3, F3-B63; PDV 24.1; SYNC 9.19, 9.20, 16.2;
+     D118, D258; README da API › decisões 289 e 292). Sem a `<Version>` subir (continua 0.15.0; a R5 é do F3-B65) e com o
+     `orcamento.*` ainda `anunciada:false` na nuvem: tudo fica atrás do portão da onda.
+     - **O portão:** `RecursoNuvem.OrcamentoR5 = ("orcamento.criado_no_caixa", 1)`, ao lado do `OndaR3` e do `TrocaR4`.
+       O F9 (`pedidos_orcamentos`), o `ORC` + número no campo da venda e a pergunta do início só existem com ele anunciado
+       **e** `pdv.orcamento_pdv` ligada na loja (`AcaoLigada`; sem os dois o F9 bipa com "Ação indisponível" e o `ORC…` vai
+       para a pesquisa como antes). Importar pede `pdv.orcamento.importar` (constantes novas em `PermissoesPdv`; o perfil
+       Operador já a tinha). A pergunta "Nº do orçamento" antes do primeiro item só aparece com
+       `vendas.solicita_id_orcamento` **e** `pdv.orcamento_pdv` ligadas, o recurso e a permissão; o código lido que abriu a
+       venda fica guardado e é processado depois (o Enter vazio e o Esc seguem sem orçamento; a escolha forçada do vendedor
+       vem depois dela). As duas chaves entram no `RepositorioConfiguracoes` com o padrão desligado e no
+       `CatalogoRotulosConfiguracao` (a aba 7 Parâmetros da Central mostra as duas).
+     - **Importar** (`ServicoVenda.Orcamentos.cs`): o código (`321`, `00321`, `ORC00321`, sem diferença de caixa) acha no
+       espelho o orçamento da loja (`ConsultasVendaLocal.OrcamentoAsync`, sem os excluídos; o convertido, o cancelado e o
+       inativo recusam com o motivo). O mesmo orçamento não entra em duas vendas abertas deste caixa
+       (`VendaAbertaComOrcamentoAsync`: "está na venda suspensa nº …: recupere-a ou cancele-a", ou "já está na venda nº …").
+       O canal único da PDV 24.1, nesta ordem: o orçamento criado neste caixa com um `orcamento.*` ainda na fila
+       (`OrcamentoComEventoPendenteAsync`) entra sem consultar a nuvem, com o aviso (ela ainda não o tem); senão, o
+       `GET /sync/consultas/orcamentos/{codigo}` antes de reservar confere a situação na nuvem (excluído, convertido,
+       cancelado, fora de aberto, inativo e a reserva de outro caixa recusam, mesmo com o espelho atrasado) e a versão: a
+       da nuvem maior que a do espelho recusa com "foi alterado no ERP: aguarde a sincronização e importe de novo em
+       alguns segundos" e chama a sincronização na hora (o preço e os itens do espelho estariam velhos). Depois, a reserva
+       de 2 h, o `POST …/reservar` do F3-B60: o 409 `ORCAMENTO_INDISPONIVEL` vira a mensagem pelo `detalhes.motivo` ("em
+       uso no caixa 3", convertido, cancelado, inativo, excluído) e é recusa de regra (fora do `Transitorio` do
+       `ErroSyncException`, como as do vale). O `POST` sem resposta (o prazo estourou no meio) não basta para seguir
+       offline: o `GET` de novo diz se a reserva pegou (a deste caixa importa sem o aviso; a de outro caixa, ou o orçamento
+       que deixou de estar aberto, recusa); só sem nenhuma resposta o orçamento entra sem a reserva e com o aviso. Um
+       efeito aceito: logo depois de este caixa reservar ou soltar (as duas sobem a versão na nuvem), uma nova importação
+       antes do pull pode recusar pela versão até a sincronização que a recusa chama trazer a linha. O vencido vem da
+       resposta (ou, offline, do `valido_ate` contra o dia da loja). Válido: cada item entra com o `DadosItemOrcamento` (o preço do orçamento,
+       `origem_preco = 'orcamento'`, o desconto do item fora do limite do operador) e a venda guarda o vínculo
+       (`VinculoOrcamento`) com a parcela do desconto no total. Vencido: os itens entram pelo cadastro, sem os descontos,
+       com o aviso. Falhou depois da reserva: ela é solta. Como a conversão do ERP (`conversao.ts`), o cliente vem junto: a
+       pessoa do orçamento, se está ativa no espelho (com o CPF/CNPJ dela na nota quando é válido), senão o nome do
+       orçamento como `nome_nota` (até 60); as observações e as condições de pagamento vão para a observação da venda (até
+       500). Só na venda ainda sem cliente, documento ou nome; o vendedor do orçamento não vem (o F7 continua valendo).
+     - **O preço da linha mantida, igual ao do ERP** (`Venda.ValorDaLinhaMantida`, os vetores
+       `packages/shared/testes/precos/linha-mantida.vetores.json` contra o `valorDaLinhaMantida` do shared): as linhas do
+       orçamento somam na quantidade de referência das outras (o mix e a faixa do avulso do mesmo grupo), e o preço de
+       cadastro de comparação é o do orçamento inteiro (as quantidades por produto e por grupo, sem os kits, como o
+       `porProdutoOrcamento`/`porGrupoOrcamento` do `rascunho-erp.ts`), guardadas na linha. O mix reduzido (cancelar a
+       outra cerveja do grupo) perde o preço de volume do orçamento: a diferença fica no `preco_tabela` e conta no limite
+       do operador, como no ERP.
+     - **Os "Cascos trazidos"** (PDV 10.12): depois da importação, cada retornável que entrou pergunta os cascos, um de
+       cada vez na ordem do orçamento (`DialogoCascosViewModel` com o "depois"), antes do código guardado pela pergunta do
+       início; no fim volta a mensagem da importação (o aviso não se perde).
+     - **O que fica de fora da importação (simplificação deste bloco):** o item que pediria um diálogo na inclusão (combo,
+       genérico ou "Solicita preço", balança, variação, lote, complemento obrigatório) e o produto que o caixa não tem ou
+       não vende não entram; a tela diz quais, e o operador os inclui pela leitura normal. A parcela do desconto no total
+       encolhe na proporção, como o item removido. O plano pedia abrir o diálogo normal com o preço do orçamento mantido:
+       fica para um bloco seguinte (a ordem dos diálogos encadeados com a importação é a mesma do vendedor forçado).
+     - **A parcela do desconto do orçamento** é a terceira do desconto no total no Core (ao lado da do operador e do
+       crédito dos cascos), fora do limite do operador como o desconto do item que veio dele; o F6 por cima passa a origem
+       a `operador` e só a parte dele conta no limite; com mais de uma parcela o `desconto_total_pct` fica nulo; item
+       removido e quantidade reduzida recalculam a parcela na proporção (D258). Persistida em duas **tabelas só locais**
+       (migração EF `OrcamentosCaixa`, fora do `Esquema.g.cs`, nenhuma coluna nova em `vendas`):
+       `vendas_orcamento_locais` (`venda_id`, `orcamento_id`, código, a parcela e a base) e
+       `itens_venda_orcamento_locais` (o `item_orcamento_id` e o desconto do orçamento de cada linha), para a queda de
+       energia e a suspensão reconstruírem as parcelas (a linha guarda também o `orcamento_id` e as quantidades do
+       orçamento inteiro para o preço). O cancelamento parcial da linha (F4 com quantidade, a redução) mantém o vínculo no
+       restante; o desconto do item que veio do orçamento não impede o parcial (só o do operador, `DescontoNoLimite`).
+       Tirar o orçamento (F9 › Ctrl+Del) é um cancelamento de item (PDV 13.1): sem poder cancelar item sozinho (ou com
+       `pdv.cancelar_item_exige_supervisor`), o supervisor com `pdv.venda.cancelar_item` libera; as linhas dele saem
+       canceladas com o casco cobrado e o comodato delas, o desconto do operador que ficar não passa do limite, e o mesmo
+       commit grava o `item_cancelado` de cada linha (e a `liberacao`). Só a linha do orçamento atual da venda leva o
+       `item_orcamento_id` no `venda.finalizada` (a cancelada depois do Ctrl+Del sai sem ele).
+     - **A conversão:** a finalização grava o `orcamento.convertido` v1 (`{orcamento_id, venda_id, convertido_em}`,
+       agregado `orcamento`, dependência da venda) **logo depois** do `venda.finalizada`, no mesmo commit
+       (`IRepositorioVendas.EncerrarAsync(…, seguintes)`), e marca o espelho local Convertido (sem a reserva). A venda leva
+       o `orcamento_id` e o `item_orcamento_id` das linhas, e nas dependências o orçamento nunca entra como `orcamento`
+       (README da API › decisão 289). Com a nuvem sem aceitar o tipo, a venda sobe sem ele (o aviso fica no log). O
+       `GravadorOutbox` passou a procurar a sequência primeiro na linha já rastreada: dois eventos no mesmo commit num banco
+       novo davam conflito na `SequenciaLocal`.
+     - **A linha adiada:** a `alteracoes_adiadas` (F3-B46) guarda também a linha de `orcamentos` e de `itens_orcamento`
+       que desce com um evento local daquele orçamento ainda pendente (`AplicadorPull.TabelasComAdiamento`), aplicada
+       quando ele é confirmado ou descartado: o pull não desfaz a conversão local.
+     - **Soltar a reserva:** cancelar a venda e tirar o orçamento chamam o `DELETE …/reservar` com melhor esforço (offline,
+       ela vence sozinha em 2 h). A venda suspensa mantém a reserva até vencer.
+     - **Não entregue neste bloco (fica para os seguintes do PR-29):** o "Salvar como orçamento" (`pdv.orcamento.criar`,
+       o `orcamento.criado_no_caixa`, o encerramento sem venda e a impressão), soltar a reserva ao esvaziar a venda,
+       renovar a reserva ao recuperar a suspensa e os diálogos da importação acima. O F9 abre direto a importação. No ERP,
+       com `vendas.solicita_id_orcamento` = Sim e o `pdv.orcamento_pdv` em vigor = Não, a pergunta não aparece e o ERP só
+       diz isso na ajuda da chave (a lacuna fica registrada: o aviso dinâmico na tela, e o da tecla F9 ocupada com o botão
+       para a tabela de atalhos, ficam para depois). `PermissoesPdv.OrcamentoCriar` fica declarada, ainda sem uso.
+     - **Testes:** `OrcamentoVendaTests` (também o mix e a faixa com as linhas do orçamento, o mix reduzido no limite, o
+       parcial com o vínculo, tirar com a retornável e o limite) e os vetores de totais com orçamento (Core); `OrcamentoVendaDadosTests` (as
+       parcelas na queda de energia; a finalização com os dois eventos em ordem e o espelho Convertido);
+       `OrcamentosPullTests` (a linha adiada); `ConsultasOnlineTests` e `ContratosTests` com a fixture compartilhada
+       `orcamento.consulta.resposta.json`; `VendaCalculoVetoresTests` (a linha mantida igual à do shared);
+       `OrcamentoCaixaTelasTests` (o `ORC` importa com a reserva e a finalização grava o convertido depois da venda, com o
+       `item_orcamento_id`; F9 › número › Enter; a pergunta do início com os cascos da retornável antes do código lido; o
+       vencido; a versão nova no ERP; a reserva de outro caixa pela consulta; o `POST` sem resposta que a consulta
+       confirma; o evento pendente; o 409 de outro caixa; sem resposta; a trava da venda suspensa; o cliente e as
+       observações; o Ctrl+Del com o `DELETE` e a venda sem o vínculo; o Ctrl+Del com a liberação e a auditoria; sem a
+       chave o F9 bipa e o `ORC` vai para a pesquisa; o terminal real sem a onda e sem o `orcamento.convertido`; a pergunta
+       só com as duas chaves; a leitura do código).
+
+141. **A release R5 (PDV 0.16.0): a versão, o ensaio, a atualização direta com a venda suspensa e a volta da migração do
+     orçamento** (Fase 3, F3-B65; SYNC 9.19, 9.20, 17.5; PDV 32.6; D268, D284, D286; README da API › decisão 293, do ERP ›
+     decisão 133). Sem migração nova (a `OrcamentosCaixa` é do F3-B63), sem pacote novo e sem chave nova: a `<Version>`
+     sobe para **0.16.0** (`Directory.Build.props` e os exemplos do `GenesisPDV.iss` e do `gerar-instalador.ps1`), e a API
+     desta árvore anuncia os dois `orcamento.*` na v1. Nada muda no código do caixa: o `F9` e o ORC + número já abriam
+     pelo `RecursoNuvem.OrcamentoR5` com `pdv.orcamento_pdv` em vigor.
+     - **Atualização direta** (`AtualizacaoReleaseR5Tests`): o banco do 0.13.0 (`FaseDois`), do 0.14.x (`LogotipoLoja`) e
+       do 0.15.0 (`TrocasVales`), cada um com a venda pendente na versão que ele grava (v1, v2, v3), o anúncio da R4
+       guardado e, do 0.14.x em diante, uma **venda suspensa** (a `vendas_suspensas_locais` chegou na 0.14.0), pela
+       inicialização de verdade: a cópia "antes de atualizar o banco", as migrações até a `OrcamentosCaixa` depois das da
+       tag instalada, as duas tabelas locais do orçamento vazias, a venda pendente intacta (sobe igual, na versão dela), a
+       suspensa lida pelo EF como antes e sem orçamento; com o anúncio da R4 guardado o recurso da R5 fica fechado (a venda
+       nova continua na v3) e, com o da R5 gravado no `estado_conexao` do banco migrado, abre, lido pelo
+       `RepositorioCaixa.RecursoDisponivelAsync` como o portão do `F9` lê (a chave da loja e a tecla ficam no
+       `OrcamentoCaixaTelasTests` e no ensaio).
+     - **Volta da migração do orçamento** (o caminho da decisão 137, ensaiado com uma falha de propósito): o banco do
+       0.15.0 com uma `itens_venda_orcamento_locais` sabotada (a primeira tabela que a `OrcamentosCaixa` cria) faz a
+       migração falhar; o caixa devolve o banco de antes (`MigracaoBancoFalhouException` com `BancoDevolvido` e a
+       `OrcamentosCaixa` nas pendentes, a cópia `-antes-migracao.db`), com as migrações aplicadas iguais às da 0.15.0, a
+       venda pendente e a suspensa intactas, sem a `vendas_orcamento_locais` e com o banco íntegro; tirada a sabotagem, a
+       inicialização seguinte termina com tudo no lugar.
+     - **Ensaio** (`ReleaseR5E2ETests`, o oitavo caixa do `servidor.ts`): o handshake abre o recurso da R5 (os dois
+       `orcamento.*` v1 e o `venda.finalizada` v3); um orçamento criado pelo ERP no próprio ensaio (6 unidades, R$ 1,00 de
+       desconto no total) desce no pull e entra pelo ORC + número (`ServicoVenda.CodigoOrcamento`) com o desconto no
+       total e a reserva do caixa 08 no ERP; pago em dinheiro, o `venda.finalizada` v3 e o `orcamento.convertido` v1 ficam
+       confirmados, nessa ordem, e o ERP mostra o orçamento convertido com a venda e sem reserva, e a venda com o
+       orçamento e o mesmo total do caixa. Um segundo orçamento é escolhido na lista do `F9` (`DialogoOrcamentoViewModel`:
+       a seta no campo do número até ele, que põe o ORC + número no campo, e o Enter, sem digitar) e a venda é cancelada: a reserva solta no ERP e o orçamento volta a aberto. O "Salvar como
+       orçamento" não entra (fica para um bloco seguinte do F3-B63). O `PontaAPontaTests` confere no espelho do segundo
+       terminal os quatro estados que a matriz exige (aberto, reservado, convertido e excluído), e o `EstadoE2ETests`, os
+       oito caixas.
+     - **Publicação e o pre-release da Treino** (D284, D286): o merge que sobe a `<Version>` cria o release `pdv-v0.16.0`
+       pelo workflow "PDV release", que o dono marca como pre-release até o roteiro da Treino
+       (`docs/implantacao/roteiro-release-r5.md`) ser aprovado. Pela D286 o merge pode sair de dia (nenhuma loja usa o
+       Genesis): o vigia pode pôr a versão na página antes da marca, sem efeito no balcão. A mínima continua a da R4 (as
+       duas chaves do orçamento só avisam).
+     - **A lista do `F9` na sessão** (`OrcamentoCaixaTelasTests`): a seta no campo do número marca o primeiro aberto e
+       põe o ORC + número no campo, e o Enter importa sem digitar (antes, só o número digitado tinha teste).
+     - **A 0.16.0 sem o resto do F3-B63 (F3-Q49, D291; padrão até a confirmação do dono):** o F3-B63 ficou feito em
+       parte (sem o "Salvar como orçamento", os diálogos de complemento, lote e balança na importação, soltar ao esvaziar
+       e renovar ao recuperar a suspensa), e o merge publica a 0.16.0 (D282). Pela recomendação ★(A), a 0.16.0 sai como
+       está e o resto vem numa 0.16.1; a outra opção é segurar a R5. A pergunta está no roteiro da R5 › Perguntas ao
+       dono, nº 2, e o pedido de liberação do merge diz isso.
+     - **A F3-Q33 volta ao dono** (D268): o roteiro do Velopack (F3-B8) não foi rodado até esta release; a pergunta, com
+       as opções e a recomendada, está no roteiro da R5 › Perguntas ao dono. Até a resposta o protótipo
+       (`instalador/velopack-spike`) fica no repositório sem uso, e os caixas seguem pelo instalador.

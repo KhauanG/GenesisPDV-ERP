@@ -464,6 +464,63 @@ export function valorDaLinha(
   };
 }
 
+/**
+ * A linha do item do orçamento com "Manter preços" (F3-B62; ERP 15.1 › Converter no ERP; D257, D258; README da API ›
+ * decisão 291): as unidades até a quantidade do orçamento ficam com o preço dele e as que passarem dela entram pelo
+ * cadastro (`precoCadastro`, o preço da regra com as quantidades da venda), como o item novo. O preço de volume que o
+ * orçamento tinha e a venda perdeu (a quantidade reduzida abaixo da faixa, o outro item do mix que saiu: `precoCadastro`
+ * − `precoCadastroOrcamento`, o da regra com as quantidades do orçamento) vai no `preco_tabela` das unidades do
+ * orçamento, e o {@link calcularVenda} o conta no limite como a redução do preço manual; a diferença que não vem da
+ * quantidade (o cadastro que subiu desde o orçamento) não conta. Com `m = min(q, q_orç)`, `e = q − m` e o adicional `a`
+ * dos complementos por unidade: `valor_bruto = arred2(m × (p_orç + a) + e × (p_cad + a))`, o unitário em 4 casas (com
+ * `e > 0`, como na embalagem, pode diferir de um centavo de `q × unitário`) e o `preco_tabela` truncado em 4 casas, para
+ * o arredondamento não virar desconto nem redução.
+ */
+export function valorDaLinhaMantida(
+  orcamento: { quantidade: Valor; precoUnitario: Valor },
+  quantidade: Valor,
+  precoCadastro: Valor,
+  precoCadastroOrcamento: Valor,
+  acrescimoUnitario: Valor = 0,
+): LinhaPrecificada {
+  const q = dec(quantidade);
+  const qo = dec(orcamento.quantidade);
+  const a = dec(acrescimoUnitario);
+  const cadastro = dec(precoCadastro);
+  const m = Dec.min(q, qo);
+  const e = Dec.max(0, q.minus(m));
+  const perda = Dec.max(0, cadastro.minus(dec(precoCadastroOrcamento)));
+  const valor = m.times(dec(orcamento.precoUnitario).plus(a)).plus(e.times(cadastro.plus(a)));
+  const unitario = valor.div(q);
+  valorBrutoValido(q, unitario); // as bordas da linha (R$ 0,01 e o máximo)
+  return {
+    precoTabela: t4(valor.plus(m.times(perda)).div(q).toDecimalPlaces(4, Dec.ROUND_DOWN)),
+    precoUnitario: t4(unitario),
+    valorBruto: t2(arred2(valor)),
+    origemPreco: 'orcamento',
+    quantidadeReferencia: null,
+  };
+}
+
+/**
+ * O preço de 1 combo do orçamento com "Manter preços" (F3-B62): os combos até a quantidade do orçamento com o preço do
+ * kit dele e os que passarem pelo preço do kit no cadastro (o kit não tem preço por quantidade, então não há preço de
+ * volume a perder); a média, sem arredondar, que o {@link expandirCombo} multiplica e rateia.
+ */
+export function precoKitMantido(
+  orcamento: { quantidade: Valor; precoUnitario: Valor },
+  quantidade: Valor,
+  precoCadastro: Valor,
+): Dec {
+  const q = dec(quantidade);
+  if (!q.gt(0)) return dec(orcamento.precoUnitario); // a quantidade inválida é recusada no combo
+  const m = Dec.min(q, dec(orcamento.quantidade));
+  return m
+    .times(dec(orcamento.precoUnitario))
+    .plus(q.minus(m).times(dec(precoCadastro)))
+    .div(q);
+}
+
 // ---------------------------------------------------------------- combo (Venda.AdicionarCombo, RateioCombo)
 
 /** Uma linha do combo no rateio: peso = preço de varejo do componente escolhido × quantidade da linha. */
@@ -838,6 +895,13 @@ export interface ItemCalculoVenda {
    * espelha; na venda do ERP o desconto do combo é dado no total.
    */
   kitGrupoId?: string | null;
+  /**
+   * O desconto do item que veio do orçamento importado (F3-B62, F3-B63; D258), em R$: soma-se ao `descontoItem`
+   * informado (o do usuário, por cima) e fica fora do limite do operador, que conta só o informado. Quem chama dá o do
+   * orçamento na proporção da quantidade (a quantidade reduzida reduz a parte). Nunca recusa: o que passar do líquido
+   * mínimo do item (o preço que caiu) fica de fora. Zero ou ausente fora do orçamento; o combo não tem.
+   */
+  descontoItemOrcamento?: Valor;
 }
 
 export interface EntradaCalculoVenda {
@@ -850,6 +914,13 @@ export interface EntradaCalculoVenda {
    * pessoa não tem desconto (o informado tem de ser maior que zero, como todo desconto).
    */
   descontoCliente?: DescontoInformado | null;
+  /**
+   * O desconto no total do orçamento importado (F3-B62, F3-B63; D258; `desconto_total_origem = 'orcamento'`), em R$:
+   * uma terceira parcela, fora do limite do operador como a do cliente, que entra depois dela no máximo do rateio. Quem
+   * chama dá a parcela já na proporção do que sobrou do orçamento. Nunca recusa: o que não couber no líquido mínimo
+   * (os preços que caíram) fica de fora. Nulo ou zero sem orçamento.
+   */
+  descontoOrcamento?: Valor | null;
   /** Acréscimo no total (R$ ou %, sobre a mesma base do desconto), rateado em `acrescimo_rateado`. */
   acrescimoTotal?: DescontoInformado | null;
   /** `vendas.valor_frete` (venda ERP/NF-e): entra no total e é rateado em `frete_rateado`. */
@@ -858,7 +929,10 @@ export interface EntradaCalculoVenda {
 
 /** A medida do desconto contra o valor de tabela (o `MedidaDesconto` do caixa, PDV 12.3). */
 export interface MedidaDescontoVenda {
-  /** Desconto que conta no limite (R$): os do item, a redução do preço manual e o do operador no total. */
+  /**
+   * Desconto que conta no limite (R$): os do item (fora a parte que veio do orçamento), a redução do preço manual e o do
+   * operador no total.
+   */
   desconto: string;
   /** Σ valor de tabela (`arred2(quantidade × preco_tabela)`). */
   base: string;
@@ -886,7 +960,10 @@ export interface ItemCalculado {
   acrescimoRateado: string;
   freteRateado: string;
   valorLiquido: string;
-  /** `reducao_preco_manual` (12.3): só o preço manual reduz contra a tabela. */
+  /**
+   * `reducao_preco_manual` (12.3): só o preço manual reduz contra a tabela; e, na venda convertida com "Manter preços"
+   * (F3-B62), o preço de volume do orçamento que a venda perdeu ({@link valorDaLinhaMantida}).
+   */
   reducaoPrecoManual: string;
   /** A medida do item no limite de desconto (nula nas linhas canceladas). */
   limite: MedidaDescontoVenda | null;
@@ -899,7 +976,10 @@ export interface VendaCalculada {
   /** `desconto_itens` = Σ (desconto_item + desconto_promocao). */
   descontoItens: string;
   descontoTotal: string;
-  /** `desconto_total_pct`: o % quando o desconto no total inteiro veio de um só % (o do operador ou o do cliente). */
+  /**
+   * `desconto_total_pct`: o % quando o desconto no total inteiro veio de um só % (o do operador ou o do cliente); nulo
+   * com mais de uma parcela e com a do orçamento (em R$).
+   */
   descontoTotalPct: string | null;
   descontoTotalOrigem: (typeof ORIGENS_DESCONTO_TOTAL_VENDA)[number] | null;
   acrescimoTotal: string;
@@ -907,7 +987,7 @@ export interface VendaCalculada {
   taxaEntrega: string;
   valorFrete: string;
   total: string;
-  /** A medida da venda no limite de desconto do operador (sem o desconto de origem `cliente`). */
+  /** A medida da venda no limite de desconto do operador (sem o desconto de origem `cliente` nem o do orçamento). */
   limite: MedidaDescontoVenda;
 }
 
@@ -968,17 +1048,19 @@ function valorInformado(d: DescontoInformado, base: Dec, nome: string, codigo: C
  * ({@link valorDaLinha}, {@link expandirCombo}):
  * - **item:** o desconto do item (R$ ou % do `valor_bruto`) é maior que zero e menor que `valor_bruto −
  *   desconto_promocao` (o líquido mínimo de R$ 0,01);
- * - **no total:** `base_i = valor_bruto − desconto_item − desconto_promocao`; o desconto do cliente entra primeiro e o
- *   do operador cabe no que sobra até o {@link descontoMaximoRateio} (o líquido mínimo); o acréscimo (maior que zero e
+ * - **no total:** `base_i = valor_bruto − desconto_item − desconto_promocao`; o desconto do cliente entra primeiro, a
+ *   parcela do orçamento depois (até onde couber, F3-B62) e o do operador cabe no que sobra até o
+ *   {@link descontoMaximoRateio} (o líquido mínimo); o acréscimo (maior que zero e
  *   menor que Σ bases, como o F6 › 3 do caixa) e o frete são rateados pela mesma base ({@link ratearVenda});
  * - `valor_liquido = valor_bruto − desconto_item − desconto_promocao − desconto_rateado + acrescimo_rateado +
  *   frete_rateado`; `total = subtotal_bruto − desconto_itens − desconto_total + acrescimo_total + taxa_servico +
  *   taxa_entrega + valor_frete` (a taxa de serviço e a de entrega são do caixa e do delivery: zero aqui);
  * - **limite de desconto** (12.3): o do item e o da venda contra o valor de tabela, com a redução do preço manual e sem
- *   o desconto de origem `cliente`; quem chama confere com {@link vendaCabeNoLimite} e o limite do usuário.
+ *   o desconto de origem `cliente` nem o que veio do orçamento (a parcela no total e a parte do desconto do item, D258);
+ *   quem chama confere com {@link vendaCabeNoLimite} e o limite do usuário.
  *
  * A linha cancelada fica com o rateio zerado e fora das somas, como no caixa. Recusa (sem ajustar em silêncio, como
- * o caixa faz ao recalcular) o que passaria do líquido mínimo.
+ * o caixa faz ao recalcular) o que passaria do líquido mínimo; só a parcela do orçamento se ajusta a ele.
  */
 export function calcularVenda(entrada: EntradaCalculoVenda): VendaCalculada {
   const linhas = entrada.itens.map((i) => {
@@ -991,12 +1073,21 @@ export function calcularVenda(entrada: EntradaCalculoVenda): VendaCalculada {
         `O item ${i.sequencia} é de combo: dê o desconto no total da venda.`,
       );
     }
-    const descontoItem = informado
+    // D258: o do orçamento entra primeiro, até o líquido mínimo do item, e o informado cabe no que sobra.
+    const doOrcamento =
+      i.cancelado || i.kitGrupoId
+        ? dec(0)
+        : Dec.min(
+            arred2(Dec.max(0, dec(i.descontoItemOrcamento ?? 0))),
+            Dec.max(0, bruto.minus(promocao).minus(CENTAVO)),
+          );
+    const descontoInformado = informado
       ? valorInformado(informado, bruto, `desconto do item ${i.sequencia}`, 'DESCONTO_ITEM_INVALIDO')
       : dec(0);
+    const descontoItem = descontoInformado.plus(doOrcamento);
     if (informado) {
-      const maximo = bruto.minus(promocao);
-      if (!descontoItem.gt(0) || descontoItem.gte(maximo)) {
+      const maximo = bruto.minus(promocao).minus(doOrcamento);
+      if (!descontoInformado.gt(0) || descontoInformado.gte(maximo)) {
         throw new ErroCalculoVenda(
           'DESCONTO_ITEM_INVALIDO',
           `O desconto do item ${i.sequencia} deve ser maior que zero e menor que R$ ${dinheiroBr(maximo)}.`,
@@ -1009,14 +1100,25 @@ export function calcularVenda(entrada: EntradaCalculoVenda): VendaCalculada {
       );
     }
     const valorTabela = arred2(dec(i.quantidade).times(dec(i.precoTabela)));
-    const reducao = i.origemPreco === 'manual' ? Dec.max(0, valorTabela.minus(bruto)) : dec(0);
+    // O preço manual e o do orçamento mantido (F3-B62: o `preco_tabela` dele leva o preço de volume perdido) reduzem
+    // contra a tabela; nas outras origens o `preco_tabela` é o próprio preço da regra.
+    const reducao =
+      i.origemPreco === 'manual' || i.origemPreco === 'orcamento'
+        ? Dec.max(0, valorTabela.minus(bruto))
+        : dec(0);
     const emPercentual = informado !== null && 'percentual' in informado;
     return {
       entrada: i,
       bruto,
       promocao,
       descontoItem,
-      descontoItemPct: emPercentual ? dec((informado as { percentual: Valor }).percentual).toString() : null,
+      // D258: o desconto do item que veio do orçamento não conta no limite; só o informado por cima dele.
+      descontoNoLimite: descontoInformado,
+      // O % só quando o desconto do item inteiro veio dele (com a parte do orçamento, em R$, nulo).
+      descontoItemPct:
+        emPercentual && doOrcamento.isZero()
+          ? dec((informado as { percentual: Valor }).percentual).toString()
+          : null,
       // A folga do caixa ao conceder: o desconto do item vem depois do Ctrl+F6 (o caixa recusa alterar o preço do item
       // com desconto), então com desconto vale a dele (só o % tem folga); sem, a da redução do manual (dois arred2).
       folga: informado ? (emPercentual ? 1 : 0) : reducao.gt(0) ? 1 : 0,
@@ -1038,6 +1140,7 @@ export function calcularVenda(entrada: EntradaCalculoVenda): VendaCalculada {
   const cliente = informadoCliente
     ? valorInformado(informadoCliente, somaBases, 'desconto do cliente', 'DESCONTO_INVALIDO')
     : dec(0);
+  const pedidoOrcamento = arred2(Dec.max(0, dec(entrada.descontoOrcamento ?? 0)));
   const operador = informadoOperador
     ? valorInformado(informadoOperador, somaBases, 'desconto', 'DESCONTO_INVALIDO')
     : dec(0);
@@ -1051,16 +1154,18 @@ export function calcularVenda(entrada: EntradaCalculoVenda): VendaCalculada {
       `O desconto do cliente de R$ ${dinheiroBr(cliente)} deixaria item com valor zero. Máximo: R$ ${dinheiroBr(Dec.max(0, maximo))}.`,
     );
   }
-  // `AplicarDescontoTotal`: a mesma mensagem para o zero e para o acima do máximo (o do cliente já ocupa parte, como
-  // o crédito dos cascos no caixa); o código separa os dois.
-  const maximoOperador = Dec.max(0, maximo.minus(cliente));
+  // A parcela do orçamento (D258) entra depois da do cliente e nunca recusa: o que não couber fica de fora.
+  const orcamento = Dec.min(pedidoOrcamento, Dec.max(0, maximo.minus(cliente)));
+  // `AplicarDescontoTotal`: a mesma mensagem para o zero e para o acima do máximo (o do cliente e o do orçamento já
+  // ocupam parte, como o crédito dos cascos no caixa); o código separa os dois.
+  const maximoOperador = Dec.max(0, maximo.minus(cliente).minus(orcamento));
   if (informadoOperador && (!operador.gt(0) || operador.gt(maximoOperador))) {
     throw new ErroCalculoVenda(
       operador.gt(0) ? 'DESCONTO_ACIMA_DO_MAXIMO' : 'DESCONTO_INVALIDO',
       `O desconto no total deve ser maior que zero e no máximo R$ ${dinheiroBr(maximoOperador)}.`,
     );
   }
-  const descontoTotal = cliente.plus(operador);
+  const descontoTotal = cliente.plus(orcamento).plus(operador);
   const acrescimo = entrada.acrescimoTotal
     ? valorInformado(entrada.acrescimoTotal, somaBases, 'acréscimo', 'ACRESCIMO_INVALIDO')
     : dec(0);
@@ -1104,7 +1209,7 @@ export function calcularVenda(entrada: EntradaCalculoVenda): VendaCalculada {
       valorLiquido: t2(l.base.minus(rateado).plus(acrescido).plus(fretado)),
       reducaoPrecoManual: t2(l.reducao),
       // A medida do item ao conceder (`AplicarDescontoItem`, `AlterarPrecoItem`), com a folga de {@link MedidaDescontoVenda}.
-      limite: cancelado ? null : medida(l.descontoItem.plus(l.reducao), l.valorTabela, l.folga),
+      limite: cancelado ? null : medida(l.descontoNoLimite.plus(l.reducao), l.valorTabela, l.folga),
     };
   });
 
@@ -1112,16 +1217,17 @@ export function calcularVenda(entrada: EntradaCalculoVenda): VendaCalculada {
   const descontoItens = somar(vivas.map((l) => l.descontoItem.plus(l.promocao)));
   const pctOperador = informadoOperador !== null && 'percentual' in informadoOperador;
   const pctCliente = informadoCliente !== null && 'percentual' in informadoCliente;
-  // `desconto_total_pct` (MD 3.11.2): o % só quando o desconto no total inteiro veio dele; com os dois, nulo (o total
-  // não é mais esse % da base, como o `DescontoTotalPctDocumento` do caixa com os cascos).
+  // `desconto_total_pct` (MD 3.11.2): o % só quando o desconto no total inteiro veio dele; com dois ou mais, nulo (o
+  // total não é mais esse % da base, como o `DescontoTotalPctDocumento` do caixa com os cascos). A parcela do orçamento
+  // é em R$.
   const descontoTotalPct =
-    operador.gt(0) && cliente.isZero() && pctOperador
+    operador.gt(0) && cliente.isZero() && orcamento.isZero() && pctOperador
       ? dec((informadoOperador as { percentual: Valor }).percentual).toString()
-      : cliente.gt(0) && operador.isZero() && pctCliente
+      : cliente.gt(0) && operador.isZero() && orcamento.isZero() && pctCliente
         ? dec((informadoCliente as { percentual: Valor }).percentual).toString()
         : null;
   const limiteVenda = medida(
-    somar(vivas.map((l) => l.descontoItem.plus(l.reducao))).plus(operador),
+    somar(vivas.map((l) => l.descontoNoLimite.plus(l.reducao))).plus(operador),
     somar(vivas.map((l) => l.valorTabela)),
     // A folga de cada item e a do desconto do operador em % (o caixa: `+ (Tipo == Percentual ? 1 : 0)`).
     vivas.reduce((n, l) => n + l.folga, 0) + (operador.gt(0) && pctOperador ? 1 : 0),
@@ -1133,7 +1239,15 @@ export function calcularVenda(entrada: EntradaCalculoVenda): VendaCalculada {
     descontoItens: t2(descontoItens),
     descontoTotal: t2(descontoTotal),
     descontoTotalPct,
-    descontoTotalOrigem: operador.gt(0) ? 'operador' : descontoTotal.gt(0) ? 'cliente' : null,
+    // D258: o desconto do operador por cima de outro passa a origem a `operador`; sem ele, a do orçamento prevalece
+    // sobre a do cliente.
+    descontoTotalOrigem: operador.gt(0)
+      ? 'operador'
+      : orcamento.gt(0)
+        ? 'orcamento'
+        : cliente.gt(0)
+          ? 'cliente'
+          : null,
     acrescimoTotal: t2(acrescimo),
     taxaServico: '0.00',
     taxaEntrega: '0.00',

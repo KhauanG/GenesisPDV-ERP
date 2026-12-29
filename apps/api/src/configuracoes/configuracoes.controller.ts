@@ -213,6 +213,14 @@ export class ConfiguracoesController {
             depois[chave] = novo ?? null;
           }
         }
+        // F3-B63 (PDV 24.1): o F9 (`pedidos_orcamentos`) nasce desligado na tabela de atalhos; ligar "Orçamento no PDV",
+        // na empresa ou numa loja, liga a linha da empresa na mesma transação (a loja sem a chave continua bipando: o
+        // caixa exige a chave e o recurso da onda). Tecla já ocupada: a chave grava e a linha não; o ERP só diz isso na
+        // ajuda da chave (troque a tecla na aba Atalhos), e o aviso com o botão fica para depois.
+        if (depois[CHAVE_ORCAMENTO_PDV] === true)
+          await ligarAtalhoOrcamento(tx, sessao, (d) =>
+            this.s.auditoria.registrar(tx, origemDaRequisicao(req), d),
+          );
         // F3-B21 (PDV 10.6; 10.10, regra 4): o layout da etiqueta de balança em vigor na empresa e em cada loja tem de
         // caber nos 13 dígitos do EAN, e o menor código em vigor tem de comportar os PLUs já cadastrados.
         await conferirLayoutBalanca(tx, valores);
@@ -396,6 +404,62 @@ export class ConfiguracoesController {
       { travaVersao: true },
     );
   }
+}
+
+/** A chave que liga o F9 da empresa (F3-B63). */
+const CHAVE_ORCAMENTO_PDV = 'pdv.orcamento_pdv';
+
+/** A ação do F9 (PDV 28.1; `AcoesAtalho.PedidosOrcamentos` no caixa). */
+const ACAO_PEDIDOS_ORCAMENTOS = 'pedidos_orcamentos';
+
+/**
+ * Liga a linha `pedidos_orcamentos` da empresa (F3-B63; README da API › decisão 292), com a auditoria em `atalhos_pdv`.
+ * Já ligada, sem a linha, ou com a tecla dela em uso por outra ação habilitada da empresa (`uq_atalhos_pdv_tecla`):
+ * nada muda. O ERP só diz isso na ajuda da chave (troque a tecla na aba Atalhos); o aviso com o botão fica para depois.
+ * Desligar a chave não mexe na linha.
+ */
+async function ligarAtalhoOrcamento(
+  tx: DbEmpresa,
+  sessao: SessaoErp,
+  auditar: (dados: Parameters<Servicos['auditoria']['registrar']>[2]) => Promise<unknown>,
+): Promise<void> {
+  const [f9] = await tx
+    .select()
+    .from(atalhosPdv)
+    .where(
+      and(
+        isNull(atalhosPdv.lojaId),
+        eq(atalhosPdv.acao, ACAO_PEDIDOS_ORCAMENTOS),
+        isNull(atalhosPdv.excluidoEm),
+      ),
+    )
+    .for('update');
+  if (!f9 || f9.habilitado) return;
+  const [ocupada] = await tx
+    .select({ acao: atalhosPdv.acao })
+    .from(atalhosPdv)
+    .where(
+      and(
+        isNull(atalhosPdv.lojaId),
+        isNull(atalhosPdv.excluidoEm),
+        eq(atalhosPdv.habilitado, true),
+        sql`lower(${atalhosPdv.tecla}) = lower(${f9.tecla})`,
+      ),
+    )
+    .limit(1);
+  if (ocupada) return;
+  await tx
+    .update(atalhosPdv)
+    .set({ habilitado: true, atualizadoPorId: sessao.usuarioId })
+    .where(eq(atalhosPdv.id, f9.id));
+  await auditar({
+    acao: 'editar',
+    entidade: 'atalhos_pdv',
+    localizacao: 'Cadastros › Configurações › PDV',
+    descricao: `Atalho ${f9.tecla} (Pedidos e orçamentos) ligado com "Orçamento no PDV"`,
+    antes: [{ acao: f9.acao, tecla: f9.tecla, habilitado: false, ordem: f9.ordem }],
+    depois: [{ acao: f9.acao, tecla: f9.tecla, habilitado: true, ordem: f9.ordem }],
+  });
 }
 
 async function listarAtalhos(db: DbEmpresa): Promise<AtalhoPdv[]> {

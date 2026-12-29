@@ -4184,16 +4184,21 @@ cancelado.
 
 | Regra | Detalhe |
 |---|---|
-| Converter no ERP | Cria uma venda ERP em **rascunho** (15.4) com cliente, itens, desconto e observações; pergunta "Manter preços do orçamento" ou "Atualizar para os preços atuais"; orçamento vira Convertido com link para a venda. Excluir o rascunho devolve o orçamento a Aberto, salvo se um caixa o converteu no meio-tempo; cancelar a venda finalizada não o reabre (usa-se Duplicar; D257) |
+| Converter no ERP | Cria uma venda ERP em **rascunho** (15.4) com cliente, itens, desconto e observações; pergunta "Manter preços do orçamento" ou "Atualizar para os preços atuais"; orçamento vira Convertido com link para a venda. Excluir o rascunho devolve o orçamento a Aberto, salvo se um caixa o converteu no meio-tempo; cancelar a venda finalizada não o reabre (usa-se Duplicar; D257). Exige `orcamentos.converter`, `vendas.criar` e `vendas.ver` (a venda criada abre em seguida); o inativo e o reservado por um caixa não convertem. Os descontos do orçamento vão como parcelas fora do limite do usuário e acompanham a quantidade (menos quantidade ou um item a menos, menos desconto; item novo a preço normal); o que o usuário der por cima conta no limite e a origem passa a do operador (D258). Manter vale para a linha do orçamento: as unidades até a quantidade dele com o preço dele, as a mais pelo preço do cadastro; o preço de volume do orçamento que a venda perdeu (quantidade reduzida abaixo da faixa, do atacado ou do mix) conta no limite do usuário (F3-B62, README da API › decisão 291) |
 | Converter no PDV | Com Configurações › PDV › "Orçamento PDV" (`pdv.orcamento_pdv`) = Sim, o PDV busca o orçamento pelo Id (online, com reserva `reservado_terminal_id`/`reservado_ate`) ou na cópia local — os orçamentos descem pelo fluxo `operacao` com o filtro do **modelo 6.2** (`loja_id` = loja do terminal; o PDV escolhe localmente os `aberto` e não expirados); a venda gerada leva `orcamento_id` e o evento `orcamento.convertido` marca o orçamento como Convertido |
 | Conversão dupla | Se dois caixas converterem o mesmo orçamento offline, a primeira venda que chegar converte; a segunda é aceita normalmente (a venda é fato consumado) e gera alerta "Orçamento convertido duas vezes" na auditoria e no Dashboard |
 | Expirado | Converter um expirado exige confirmação; preços são recalculados por padrão |
 | Estoque | Orçamento não reserva estoque |
 | Reserva | Com um caixa usando o orçamento (reserva de 2 h), editar, cancelar, excluir e converter são recusados; Liberar reserva a solta (D255, D256) |
 | Excluir | Exclusão lógica; convertido não se exclui (D252) |
+| Revisar | Os itens casam pelo id; o item que volta com o mesmo produto, variação e quantidade **mantém o preço do orçamento**; mudar um deles refaz o preço pelo cadastro (a regra de preço do caixa, F3-B54). Só o Aberto se edita, cancela e recebe a resposta; gravar volta a resposta a "sem resposta" (F3-B61) |
+| Limite de desconto | O % efetivo (desconto ÷ valor de tabela, por item e no total, com a redução do preço alterado à mão, como na venda) cabe no limite do usuário ou não passa do desconto que o orçamento gravado já tinha, nem no % nem no R$ (no Duplicar, o de origem): revisar o texto ou duplicar um orçamento com o desconto do gerente não pede liberação; subir o desconto, baixar o preço, reduzir a quantidade ou tirar um item mantendo o mesmo R$, e acrescentar um item ou aumentar a quantidade mantendo o mesmo %, pedem `vendas.desconto_acima_limite` (F3-B61; README da API › decisão 294) |
+| Combo | Uma linha com o preço do kit e a composição padrão, quantidade inteira, sem desconto do item; o caixa e a conversão montam os componentes (F3-B61) |
+| Duplicar | Código novo, hoje (no fuso da loja), sem resposta, preços atuais e o mesmo desconto, sem o cliente do cadastro e o vendedor que ficaram inativos; vale para qualquer situação (F3-B61) |
 
-**Entidades**: `orcamentos`, `itens_orcamento`, `templates_documentos`. **API**: `/api/orcamentos`,
-`POST /api/orcamentos/:id/converter`, `POST /api/orcamentos/:id/enviar`, `GET /publico/orcamentos/:token` (página
+**Entidades**: `orcamentos`, `itens_orcamento`, `templates_documentos`. **API**: `/api/orcamentos` (CRUD, `GET
+/opcoes`, `POST /previa`, `POST /:id/resposta`, `/:id/cancelar`, `/:id/duplicar` e `/:id/liberar-reserva`; F3-B61, README
+da API › decisão 290), `POST /api/orcamentos/:id/converter` (F3-B62, README da API › decisão 291), `POST /api/orcamentos/:id/enviar`, `GET /publico/orcamentos/:token` (página
 pública, token aleatório de 32 bytes, expira com a validade); os dois últimos adiados (D116).
 
 ### 15.2 Reforço de caixa (e abertura)

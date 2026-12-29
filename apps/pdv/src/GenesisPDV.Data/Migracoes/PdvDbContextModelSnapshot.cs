@@ -2780,6 +2780,77 @@ namespace GenesisPDV.Data.Migracoes
                         });
                 });
 
+            modelBuilder.Entity("GenesisPDV.Data.Entidades.ItemVendaOrcamentoLocal", b =>
+                {
+                    b.Property<string>("ItemVendaId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("item_venda_id");
+
+                    b.Property<long>("DescontoItem")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("desconto_item");
+
+                    b.Property<long>("DescontoItemOrcamento")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("desconto_item_orcamento");
+
+                    b.Property<string>("ItemOrcamentoId")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("item_orcamento_id");
+
+                    b.Property<bool>("MantemPreco")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("mantem_preco");
+
+                    b.Property<string>("OrcamentoId")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("orcamento_id");
+
+                    b.Property<long>("PrecoUnitario")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("preco_unitario");
+
+                    b.Property<long>("Quantidade")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("quantidade");
+
+                    b.Property<long?>("QuantidadeGrupoOrcamento")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("quantidade_grupo_orcamento");
+
+                    b.Property<long?>("QuantidadeProdutoOrcamento")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("quantidade_produto_orcamento");
+
+                    b.Property<long>("ValorTotal")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("valor_total");
+
+                    b.Property<string>("VendaId")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("venda_id");
+
+                    b.HasKey("ItemVendaId")
+                        .HasName("pk_itens_venda_orcamento_locais");
+
+                    b.HasIndex("VendaId")
+                        .HasDatabaseName("ix_itens_venda_orcamento_locais_venda_id");
+
+                    b.ToTable("itens_venda_orcamento_locais", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_itens_venda_orcamento_locais_desconto", "desconto_item >= 0 and desconto_item_orcamento >= 0");
+
+                            t.HasCheckConstraint("ck_itens_venda_orcamento_locais_mantem_preco", "mantem_preco in (0,1)");
+
+                            t.HasCheckConstraint("ck_itens_venda_orcamento_locais_quantidade", "quantidade > 0");
+
+                            t.HasCheckConstraint("ck_itens_venda_orcamento_locais_quantidades_orcamento", "(quantidade_produto_orcamento is null or quantidade_produto_orcamento > 0) and (quantidade_grupo_orcamento is null or quantidade_grupo_orcamento > 0)");
+                        });
+                });
+
             modelBuilder.Entity("GenesisPDV.Data.Entidades.ItemVendaRegistro", b =>
                 {
                     b.Property<string>("Id")
@@ -9107,6 +9178,57 @@ namespace GenesisPDV.Data.Migracoes
                         });
                 });
 
+            modelBuilder.Entity("GenesisPDV.Data.Entidades.VendaOrcamentoLocal", b =>
+                {
+                    b.Property<string>("VendaId")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("venda_id");
+
+                    b.Property<long>("BaseValorTotal")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("base_valor_total");
+
+                    b.Property<string>("Codigo")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("codigo");
+
+                    b.Property<long>("DescontoOrcamento")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("desconto_orcamento");
+
+                    b.Property<long>("DescontoValor")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("desconto_valor");
+
+                    b.Property<string>("OrcamentoId")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("orcamento_id");
+
+                    b.Property<string>("RegistradoEm")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("registrado_em");
+
+                    b.Property<bool>("Vencido")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("vencido");
+
+                    b.HasKey("VendaId")
+                        .HasName("pk_vendas_orcamento_locais");
+
+                    b.HasIndex("OrcamentoId")
+                        .HasDatabaseName("ix_vendas_orcamento_locais_orcamento_id");
+
+                    b.ToTable("vendas_orcamento_locais", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_vendas_orcamento_locais_desconto", "desconto_valor >= 0 and base_valor_total >= 0 and desconto_orcamento >= 0");
+
+                            t.HasCheckConstraint("ck_vendas_orcamento_locais_vencido", "vencido in (0,1)");
+                        });
+                });
+
             modelBuilder.Entity("GenesisPDV.Data.Entidades.VendaRegistro", b =>
                 {
                     b.Property<string>("Id")
@@ -9627,6 +9749,23 @@ namespace GenesisPDV.Data.Migracoes
                         .HasConstraintName("fk_itens_venda_gelados_venda_id");
                 });
 
+            modelBuilder.Entity("GenesisPDV.Data.Entidades.ItemVendaOrcamentoLocal", b =>
+                {
+                    b.HasOne("GenesisPDV.Data.Entidades.ItemVendaRegistro", null)
+                        .WithMany()
+                        .HasForeignKey("ItemVendaId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_itens_venda_orcamento_locais_item_venda_id");
+
+                    b.HasOne("GenesisPDV.Data.Entidades.VendaRegistro", null)
+                        .WithMany()
+                        .HasForeignKey("VendaId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_itens_venda_orcamento_locais_venda_id");
+                });
+
             modelBuilder.Entity("GenesisPDV.Data.Entidades.ItemVendaRegistro", b =>
                 {
                     b.HasOne("GenesisPDV.Data.Entidades.VendaRegistro", null)
@@ -9695,6 +9834,16 @@ namespace GenesisPDV.Data.Migracoes
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_produtos_venda_snapshot_venda_id");
+                });
+
+            modelBuilder.Entity("GenesisPDV.Data.Entidades.VendaOrcamentoLocal", b =>
+                {
+                    b.HasOne("GenesisPDV.Data.Entidades.VendaRegistro", null)
+                        .WithMany()
+                        .HasForeignKey("VendaId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_vendas_orcamento_locais_venda_id");
                 });
 
             modelBuilder.Entity("GenesisPDV.Data.Entidades.VendaSuspensaLocal", b =>

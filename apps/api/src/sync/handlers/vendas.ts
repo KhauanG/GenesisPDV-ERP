@@ -86,6 +86,7 @@
  */
 import {
   ALERTA_BAIXA_INTERNA_MISTURADA,
+  ALERTA_ORCAMENTO_DESCONHECIDO,
   CODIGO_NUMERO_VENDA_IMPLAUSIVEL,
   CODIGO_RENUMERACAO_SEM_NUMERO,
   dec,
@@ -586,7 +587,7 @@ const vendedoresCitados = (p: DocumentoVendaCaixa): string[] =>
  * Os vendedores citados que valem hoje (F3-B28; padrões da Fase 3): existe, não está excluído e é vendedor. O inativo
  * continua valendo (a venda offline é um fato consumado; quem não pode vender é barrado no caixa). Só lê.
  */
-async function vendedoresValidos(
+export async function vendedoresValidos(
   tx: DbEmpresa,
   citados: readonly string[],
 ): Promise<Map<string, VendedorNuvem>> {
@@ -802,6 +803,33 @@ export async function alertarIdsDesconhecidos(
     if (novos) gerados.push(tipo);
   }
   return gerados;
+}
+
+/** Abre o `ORCAMENTO_DESCONHECIDO` (F3-B60) da venda cujo `orcamento_id` a nuvem não tem ou é de outra loja. */
+async function alertarOrcamentoDesconhecido(
+  { tx, terminal }: Pick<ContextoHandler, 'tx' | 'terminal'>,
+  v: Pick<DocumentoVendaCaixa['vendas'], 'id' | 'numero_exibicao' | 'orcamento_id'>,
+): Promise<boolean> {
+  const orcamentoId = minusculo(v.orcamento_id!);
+  const { rows } = await tx.execute<{ loja_id: string }>(sql`
+    select loja_id::text from orcamentos where id = ${orcamentoId}`);
+  const loja = rows[0]?.loja_id;
+  if (loja === terminal.lojaId) return false;
+  const caixa = String(terminal.numeroCaixa).padStart(2, '0');
+  return gravarAlerta(tx, {
+    tipo: ALERTA_ORCAMENTO_DESCONHECIDO,
+    severidade: 'aviso',
+    titulo: `Venda ${v.numero_exibicao} com um orçamento que a nuvem não conhece`,
+    mensagem:
+      `O caixa ${caixa} vendeu importando um orçamento que ${loja ? 'é de outra loja' : 'não existe no ERP'}. A ` +
+      'venda foi aceita com o vínculo como veio, e nenhum orçamento foi marcado como convertido. Confira a venda e a ' +
+      'sincronização do terminal.',
+    lojaId: terminal.lojaId,
+    entidade: 'vendas',
+    registroId: minusculo(v.id),
+    dados: { venda_id: minusculo(v.id), orcamento_id: orcamentoId, outra_loja: Boolean(loja) },
+    chaveDeduplicacao: `${ALERTA_ORCAMENTO_DESCONHECIDO.toLowerCase()}:${minusculo(v.id)}`,
+  });
 }
 
 /**
@@ -1686,6 +1714,10 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
 
   // F3-B14 (padrões da Fase 3): os ids dos itens que a nuvem não conhece não recusam a venda; o ERP é avisado.
   alertasGerados.push(...(await alertarIdsDesconhecidos(ctx, v, prep, 'finalizada')));
+  // F3-B60 (SYNC 9.19): o `orcamento_id` sem FK (decisão 220) que a nuvem não tem ou que é de outra loja não recusa a
+  // venda; ela grava como veio e o ERP é avisado. A conversão em si vem no `orcamento.convertido`.
+  if (v.orcamento_id && (await alertarOrcamentoDesconhecido(ctx, v)))
+    alertasGerados.push(ALERTA_ORCAMENTO_DESCONHECIDO);
 
   // F3-B51 (D233): a baixa interna misturada com forma comum (ou com o tipo do evento diferente do cadastro) entrou como
   // venda; o ERP confere e, se for o caso, cancela.
@@ -1847,13 +1879,30 @@ export async function relevanciaCompraNaLoja(
 
 const dependenciaPessoa = (id: string): DependenciaEvento => ({ agregado_tipo: 'pessoa', agregado_id: id });
 
-/** SYNC 9.7, 8.5: a sessão e as pessoas que o caixa pode ter criado (cadastro rápido, 1D) ficam como dependência. */
+/**
+ * A dependência da venda no orçamento que ela importou (F3-B60; SYNC 8.5): só o `orcamento.criado_no_caixa` do mesmo
+ * caixa ainda pendente a retém. Por isso o `agregado_tipo` é um que nenhum evento tem: o `bloqueadoresDoEvento` casa a
+ * dependência pelo agregado (`porAgregado`) **ou** pela entidade criada (`porEntidade`, só pelo id), e o criado registra
+ * o orçamento em `entidades_evento` (também em `erro` ou `retido`). Com `agregado_tipo: 'orcamento'`, o
+ * `orcamento.convertido` (agregado `orcamento`, sequência seguinte) também casaria; como ele depende da venda, a venda em
+ * `erro` deixava a conversão `retido` e, no Reprocessar, voltava a `retido` esperando a conversão: as duas presas.
+ */
+const dependenciaOrcamentoCriado = (id: string): DependenciaEvento => ({
+  agregado_tipo: 'orcamento_criado',
+  agregado_id: id,
+});
+
+/**
+ * SYNC 9.7, 8.5: a sessão, as pessoas que o caixa pode ter criado (cadastro rápido, 1D) e (F3-B60) o orçamento que a
+ * venda importou, se criado no mesmo caixa e ainda pendente (`dependenciaOrcamentoCriado`), ficam como dependência.
+ */
 function dependenciasDaVenda(p: PayloadVendaFinalizadaV2): DependenciaEvento[] {
   const v = p.vendas;
   const pessoas = new Set(pessoasDaVenda(p).map(minusculo));
   return [
     ...(v.sessao_caixa_id ? [{ agregado_tipo: 'sessao_caixa', agregado_id: v.sessao_caixa_id }] : []),
     ...[...pessoas].map(dependenciaPessoa),
+    ...(v.orcamento_id ? [dependenciaOrcamentoCriado(minusculo(v.orcamento_id))] : []),
   ];
 }
 

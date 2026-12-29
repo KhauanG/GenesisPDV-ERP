@@ -67,6 +67,7 @@ import {
   ListaSangrias,
 } from './paginas/vendas/MovimentosCaixa';
 import { ComprovanteMovimentoImpressao } from './paginas/vendas/MovimentosCaixaComprovante';
+import { ListaOrcamentos, PaginaOrcamento } from './paginas/vendas/Orcamentos';
 import { DetalheTroca } from './paginas/vendas/Trocas';
 import { DetalheVale, ListaVales } from './paginas/vendas/Vales';
 import { NovaVenda } from './paginas/vendas/FormularioVenda';
@@ -537,6 +538,8 @@ export const rotas: RouteObject[] = [
                   </ExigePermissao>
                 ),
               },
+              // F3-B61: Orçamentos (ERP 15.1); o segmento fixo ganha do `:id` da venda no roteador.
+              ...cadastro('/vendas/orcamentos', 'orcamentos', <ListaOrcamentos />, <PaginaOrcamento />),
               // F3-B50: Vales e a página da troca (o segmento fixo ganha do `:id` da venda no roteador).
               ...consulta('/vendas/vales', 'vendas.ver', <ListaVales />, <DetalheVale />),
               {

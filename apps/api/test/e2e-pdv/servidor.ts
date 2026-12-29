@@ -1,15 +1,18 @@
 /**
  * API para o e2e PDV ↔ API da Fase 1B (`apps/pdv/tests/GenesisPDV.E2E.Tests`): banco de controle próprio, faixa de
  * códigos de empresa 600000–699999 (separada da 700000 do e2e do ERP e da 800000+ da integração), uma empresa com loja,
- * sete caixas (o quarto é o da recuperação do backup de 2 h, C17; o quinto, o da venda suspensa, F3-B23; o sexto, o do
- * ensaio da release R3, F3-B30; o sétimo, o do ensaio da release R4, F3-B53), um operador
+ * oito caixas (o quarto é o da recuperação do backup de 2 h, C17; o quinto, o da venda suspensa, F3-B23; o sexto, o do
+ * ensaio da release R3, F3-B30; o sétimo, o do ensaio da release R4, F3-B53; o oitavo, o do ensaio da release R5,
+ * F3-B65), um operador
  * com PIN definido pela rota do ERP e um produto com EAN, e a API escutando em `E2E_PORTA_API` (padrão 3399). Fase 1C
  * (C13): a loja é a "Treino" do piloto (O10 do dono: `lojas.treino`, não fiscal), com o gerente que libera o
  * cancelamento da venda paga (O6), e o catálogo do caixa da Ice Beer no ERP — lata com o DUN do fardo de 12, cerveja
  * retornável com o casco e o combo de whisky com a troca do energético —, com saldo por um acerto de Entrada, e o
  * catálogo do ensaio da R3 (F3-B30: porção com molho, lote, pesável com PLU, gelada e atacado, vendedor) e o da R4
  * (F3-B53: a lata da promoção, as chaves `pdv.promocoes` e `pdv.vasilhame_comodato` ligadas e a forma "Avarias" ativa,
- * todas pelas rotas do ERP antes de qualquer terminal, como o dono faria). O estado
+ * todas pelas rotas do ERP antes de qualquer terminal, como o dono faria) e o da R5 (F3-B65: a chave `pdv.orcamento_pdv`
+ * ligada, que liga também o F9 da empresa, e os orçamentos reservado, convertido e excluído que o servidor semeia quando
+ * o primeiro terminal do caixa 01 entra em desativação, `vigiarOrcamentosR5`). O estado
  * (URL, empresa, credenciais do ERP, PIN, ids) vai para `E2E_ESTADO` só depois que tudo está pronto: o teste do PDV
  * espera o arquivo aparecer, com o formato conferido contra o exemplo versionado `estado.exemplo.json` (o mesmo que o
  * `EstadoE2ETests` do PDV lê). O bloco de 1.000 códigos fica sob uma trava consultiva até o fim do processo; ao receber
@@ -152,7 +155,7 @@ async function preparar(): Promise<void> {
     empresa.nomeBanco,
     `insert into caixas (loja_id, numero, descricao)
      values ($1, 1, 'Caixa 01'), ($1, 2, 'Caixa 02'), ($1, 3, 'Caixa 03'), ($1, 4, 'Caixa 04'), ($1, 5, 'Caixa 05'),
-            ($1, 6, 'Caixa 06'), ($1, 7, 'Caixa 07') returning id`,
+            ($1, 6, 'Caixa 06'), ($1, 7, 'Caixa 07'), ($1, 8, 'Caixa 08') returning id`,
     [lojaId],
   );
   // O10 do dono (D39): o piloto roda na loja "Treino" dentro da empresa real, não fiscal. O e2e confere pelo ERP que as
@@ -299,7 +302,7 @@ async function preparar(): Promise<void> {
   // árvore gravá-las e o PDV instalado (tags antigas, `compatibilidade.sh`) descartá-las com o cursor avançando. Desde o
   // PR-25 (F3-B45), também o status de uma venda do caixa 01 com devolução parcial (`vendas_status_pdv`, de uma venda e
   // um terminal revogado inventados).
-  await semearFase3(empresa.nomeBanco, lojaId, produto.id, cascoId, caixas[0]!.id);
+  const fase3 = await semearFase3(empresa.nomeBanco, lojaId, produto.id, cascoId, caixas[0]!.id);
   // A promoção pelo cadastro do ERP (F3-B34), inativa: desce ao SQLite do caixa e não mexe no roteiro.
   await chamar(
     'POST',
@@ -391,6 +394,13 @@ async function preparar(): Promise<void> {
   // cria pelo ERP: o e2e das tags (0.14.x) confere uma promoção só no espelho, a inativa do `semearFase3`.
   const r4 = await prepararR4(chamar, admin, { lojaId, estoqueId, gtin, criarProduto });
 
+  // Ensaio da release R5 (F3-B65; plano da Fase 3 › F3-B65): o orçamento do ERP importado no caixa (F9 e ORC + código),
+  // pelo PDV desta árvore no oitavo caixa (`ReleaseR5E2ETests`, que cria os orçamentos dele pelo ERP). A chave
+  // `pdv.orcamento_pdv` liga antes de qualquer terminal, pela rota do ERP (só avisa: o F9 do PDV instalado abaixo da
+  // 0.16.0 bipa, e a matriz confere que ele segue vendendo); a `vendas.solicita_id_orcamento` fica desligada (a pergunta
+  // abriria em toda venda dos outros roteiros). Os orçamentos nos outros estados entram depois (`vigiarOrcamentosR5`).
+  await chamar('PUT', '/api/configuracoes', { valores: { 'pdv.orcamento_pdv': true } }, admin);
+
   const estado = {
     api: `${base}/`,
     codigoEmpresa: empresa.codigo,
@@ -425,6 +435,7 @@ async function preparar(): Promise<void> {
     JSON.parse(readFileSync(new URL('./estado.exemplo.json', import.meta.url), 'utf8')) as unknown,
   );
   writeFileSync(estadoArquivo, JSON.stringify(estado, null, 2));
+  vigiarOrcamentosR5(empresa.nomeBanco, { lojaId, produtoId: produto.id, caixaId: caixas[0]!.id, ...fase3 });
   console.log(`e2e PDV: API em ${base}, empresa ${empresa.codigo}; estado em ${estadoArquivo}`);
 }
 
@@ -442,7 +453,7 @@ async function semearFase3(
   produtoId: string,
   cascoId: string,
   caixaId: string,
-): Promise<void> {
+): Promise<{ terminalAntigo: string; vendaTrocada: string }> {
   const [{ id: admin }] = (await consultar<{ id: string }>(
     banco,
     "select id from usuarios where login = 'admin'",
@@ -530,6 +541,72 @@ async function semearFase3(
     "insert into pessoas_relevancia_loja (pessoa_id, loja_id, motivo, ultima_ocorrencia_em) values ($1, null, 'comodato', now())",
     [devedor],
   );
+  return { terminalAntigo, vendaTrocada };
+}
+
+/**
+ * Release R5 (F3-B65; padrões da Fase 3 › matriz de compatibilidade): o orçamento reservado (por 2 h, pelo terminal
+ * revogado inventado do `semearFase3`), o convertido (na venda trocada inventada) e o excluído, um item cada, na loja do
+ * roteiro, ao lado do aberto do `semearFase3`. Entram só quando o primeiro terminal do caixa 01 (`PontaAPontaTests`) entra
+ * em desativação, depois de ele conferir o orçamento único no espelho (o e2e das tags 0.14.x e 0.15.0 lê um orçamento só):
+ * o segundo terminal do caixa 01 e os roteiros seguintes os puxam, e o `conferir-compatibilidade.ts` exige que algum
+ * terminal da versão passe deles. A espera consulta o banco a cada 250 ms (o PDV leva segundos do aviso de desativação à
+ * confirmação, e o terminal seguinte só ativa depois dela) e para depois de semear.
+ */
+function vigiarOrcamentosR5(
+  banco: string,
+  c: { lojaId: string; produtoId: string; caixaId: string; terminalAntigo: string; vendaTrocada: string },
+): void {
+  let ocupado = false;
+  const vigia = setInterval(() => {
+    if (ocupado) return;
+    ocupado = true;
+    void (async () => {
+      const [primeiro] = await consultar<{ id: string }>(
+        banco,
+        `select id from terminais where caixa_id = $1 and id <> $2 and status in ('desativando', 'revogado') limit 1`,
+        [c.caixaId, c.terminalAntigo],
+      );
+      if (!primeiro) return;
+      clearInterval(vigia);
+      await semearOrcamentosR5(banco, c);
+      console.log('e2e PDV: orçamentos reservado, convertido e excluído semeados (release R5)');
+    })()
+      .catch((e: unknown) => {
+        clearInterval(vigia);
+        console.error('e2e PDV: falha ao semear os orçamentos da R5', e);
+      })
+      .finally(() => {
+        ocupado = false;
+      });
+  }, 250);
+  vigia.unref();
+}
+
+async function semearOrcamentosR5(
+  banco: string,
+  c: { lojaId: string; produtoId: string; terminalAntigo: string; vendaTrocada: string },
+): Promise<void> {
+  const linhas = await consultar<{ id: string; excluido: boolean }>(
+    banco,
+    `insert into orcamentos (loja_id, nome, subtotal_bruto, total, status, reservado_terminal_id, reservado_ate, venda_id,
+                             convertido_em, excluido_em)
+     values ($1, 'BAR E2E RESERVADO', '9.98', '9.98', 'aberto', $2, now() + interval '2 hours', null, null, null),
+            ($1, 'BAR E2E CONVERTIDO', '9.98', '9.98', 'convertido', null, null, $3, now(), null),
+            ($1, 'BAR E2E EXCLUIDO', '9.98', '9.98', 'aberto', null, null, null, null, now())
+     returning id, excluido_em is not null as excluido`,
+    [c.lojaId, c.terminalAntigo, c.vendaTrocada],
+  );
+  for (const { id, excluido } of linhas) {
+    // O item do excluído sai junto, como no `DELETE /orcamentos/:id`.
+    await consultar(
+      banco,
+      `insert into itens_orcamento (orcamento_id, sequencia, produto_id, descricao, unidade, quantidade, preco_unitario,
+                                    valor_total, excluido_em)
+       values ($1, 1, $2, 'CERV BRAHMA LT 350ML', 'UN', '2.000', '4.9900', '9.98', case when $3 then now() end)`,
+      [id, c.produtoId, excluido],
+    );
+  }
 }
 
 /**

@@ -61,6 +61,7 @@ import { cancelarDevolucaoPeloErp, devolverVendaPeloErp, previaDevolucao } from 
 import { finalizarVendaErp } from './finalizar-erp.js';
 import { iso, lojaVisivel, texto } from './consultas.js';
 import { opcoesVendaErp, previaVendaErp } from './formulario-erp.js';
+import { descontoItemDoOrcamento, lerOrcamentoDaVenda } from './orcamento-da-venda.js';
 import { condicoesListagemVendas, DE_LISTAGEM_VENDAS, ordemListagemVendas } from './listagem.js';
 import {
   alterarComplementosVendaErp,
@@ -238,9 +239,10 @@ export class VendasController {
                v.desconto_total_pct::text as desconto_total_pct, v.valor_frete::text as valor_frete,
                v.data_entrega::text as data_entrega_texto, p.desconto_pct::text as cliente_desconto_pct,
                tr.nome as transportadora_nome, ${versaoRascunhoSql} as versao_composta,
-               ${baixaInterna()} as baixa_interna
+               ${baixaInterna()} as baixa_interna, orc.codigo as orcamento_codigo
           from vendas v join lojas l on l.id = v.loja_id
           left join pessoas tr on tr.id = v.transportadora_id
+          left join orcamentos orc on orc.id = v.orcamento_id
           left join terminais t on t.id = v.terminal_id
           left join usuarios u on u.id = v.operador_id
           left join usuarios uv on uv.id = v.vendedor_id
@@ -252,7 +254,7 @@ export class VendasController {
       if (!v) throw ErroApi.naoEncontrado('Venda não encontrada.');
       const visivelTroca = lojaVisivel(sessao, sql`t.loja_id`);
       const rascunhoErp = v.status === 'rascunho' && v.canal === 'erp';
-      const [{ rows: itens }, { rows: pagamentos }, formaDevolucao, trocas, alertas, formulario] =
+      const [{ rows: itens }, { rows: pagamentos }, formaDevolucao, trocas, alertas, formulario, orcamento] =
         await Promise.all([
           db.execute<Record<string, unknown>>(sql`
           select i.id, i.sequencia, i.produto_id, pr.codigo as produto_codigo, i.descricao, i.codigo_lido, i.unidade,
@@ -267,7 +269,7 @@ export class VendasController {
                  i.quantidade_referencia_preco::text as quantidade_referencia_preco, i.grupo_preco_quantidade_id,
                  i.kit_grupo_id, i.kit_produto_id, i.kit_quantidade::text as kit_quantidade,
                  i.kit_preco_unitario::text as kit_preco_unitario, i.kit_componente_id, i.kit_alternativa_id,
-                 i.kit_acrescimo::text as kit_acrescimo,
+                 i.kit_acrescimo::text as kit_acrescimo, i.item_orcamento_id,
                  coalesce((select json_agg(json_build_object('id', c.id, 'complementoId', c.complemento_id,
                             'grupoNome', c.grupo_nome, 'descricao', c.descricao, 'quantidade', c.quantidade::text,
                             'precoAdicional', c.preco_adicional::text) order by c.id)
@@ -291,7 +293,20 @@ export class VendasController {
           lerTrocas(db, { vendaId }, visivelTroca),
           lerAlertasVendas(db, alertasDaVendaSql(vendaId)),
           rascunhoErp ? formularioRascunhoGravado(db, vendaId) : Promise.resolve(null),
+          // A venda do ERP convertida de um orçamento (F3-B62): a escolha de preços e o desconto do item dele.
+          v.canal === 'erp' && v.orcamento_id ? lerOrcamentoDaVenda(db, vendaId) : Promise.resolve(null),
         ]);
+      // A parte do desconto do item que veio do orçamento (a mesma conta da gravação, com o teto do líquido mínimo).
+      const descontoDoOrcamento = (i: Record<string, unknown>): string | null => {
+        const io = i.item_orcamento_id ? orcamento?.itens.get(i.item_orcamento_id as string) : undefined;
+        if (!io || i.kit_grupo_id || !dec(io.descontoItem).gt(0)) return null;
+        const teto = dec(i.valor_bruto as string)
+          .minus(dec(i.desconto_promocao as string))
+          .minus('0.01');
+        const pedido = dec(descontoItemDoOrcamento(io, i.quantidade as string));
+        const parte = pedido.gt(teto) ? teto : pedido;
+        return parte.gt(0) ? decTexto(parte, 2) : null;
+      };
       const total = dec(v.total as string);
       return {
         id: v.id as string,
@@ -384,6 +399,8 @@ export class VendasController {
           kitAlternativaId: texto(i.kit_alternativa_id),
           kitAcrescimo: i.kit_acrescimo as string,
           complementos: i.complementos as VendaDetalhe['itens'][number]['complementos'],
+          itemOrcamentoId: texto(i.item_orcamento_id),
+          descontoItemOrcamento: descontoDoOrcamento(i),
         })),
         pagamentos: pagamentos.map((pg) => ({
           id: pg.id as string,
@@ -411,6 +428,13 @@ export class VendasController {
         // Sem a última gravação (o rascunho anterior a ela), o padrão do contrato: o desconto do cliente ligado.
         formularioRascunho: rascunhoErp
           ? (formulario ?? { descontoCliente: true, descontoTotal: null, acrescimoTotal: null })
+          : null,
+        orcamento: v.orcamento_id
+          ? {
+              id: v.orcamento_id as string,
+              codigo: (v.orcamento_codigo as number | null) ?? null,
+              precos: orcamento?.precos ?? null,
+            }
           : null,
         valorFrete: v.valor_frete as string,
         enderecoEntregaId: texto(v.endereco_entrega_id),
@@ -464,7 +488,7 @@ export class VendasController {
     @Req() req: RequisicaoGenesis,
   ): Promise<VendaDetalhe> {
     const dados = validar(criarRascunhoVendaSchema, corpo ?? {});
-    const vendaId = await this.s.tenancy
+    const { vendaId } = await this.s.tenancy
       .cx()
       .transacao((tx) => criarRascunhoErp(tx, this.ctxRascunho(req), sessao, dados));
     return this.detalhar(vendaId, sessao);
@@ -497,9 +521,20 @@ export class VendasController {
     if (!sessao.permissoes.has('vendas.editar') && !sessao.permissoes.has('vendas.criar'))
       throw ErroApi.semPermissao();
     const vendaId = validar(z.uuid(), id);
+    // O rascunho convertido de um orçamento (F3-B62) devolve o orçamento, que desce aos caixas: a trava da versão
+    // (7300001) vem antes de qualquer linha. O `orcamento_id` nasce com a venda e não muda, então a leitura antes da
+    // transação decide a trava sem corrida.
+    const doOrcamento = await this.s.tenancy.cx().consulta(async (db) => {
+      const { rows } = await db.execute<{ orcamento_id: string | null }>(
+        sql`select orcamento_id from vendas where id = ${vendaId}`,
+      );
+      return Boolean(rows[0]?.orcamento_id);
+    });
     await this.s.tenancy
       .cx()
-      .transacao((tx) => excluirRascunhoErp(tx, this.ctxRascunho(req), sessao, vendaId));
+      .transacao((tx) => excluirRascunhoErp(tx, this.ctxRascunho(req), sessao, vendaId), {
+        travaVersao: doOrcamento,
+      });
   }
 
   @Permissao('vendas.ver')

@@ -1,13 +1,14 @@
 /**
  * Consultas e reservas online do caixa (Fase 3, F3-B45; SYNC 1.4, 14.4, 20.3, 20.4, 21.1; MD 3.13.2; PDV 16.11, 23.1;
  * README da API › decisão 271): os contratos das rotas `/sync/consultas/vales/*` e `/sync/consultas/vendas/*`, as
- * mesmas fixtures no Vitest e no xUnit do PDV (`packages/shared/testes/sync/`). Ficam num arquivo próprio porque usam
+ * mesmas fixtures no Vitest e no xUnit do PDV (`packages/shared/testes/sync/`), e desde o F3-B60 (decisão 289) os de
+ * `/sync/consultas/orcamentos/*` (a fixture e o cliente do PDV chegam no F3-B63). Ficam num arquivo próprio porque usam
  * o código do vale e do cupom de troca (`vales.ts`, que já importa de `contratos.ts`).
  *
  * São chamadas **fora do T13**: nenhum tipo de evento nem versão nova em `versoes_schema`. A API antiga responde 404
  * sem `detalhes` (a rota não existe) e o caixa segue pelo caminho offline; os 404 de verdade das rotas novas trazem
- * `detalhes` (o vale, a venda ou a reserva procurada). As três que gravam (`reservar`, `em-uso` e o `DELETE` da reserva)
- * passam pela idempotência do F3-B6 (`X-Requisicao-Id`).
+ * `detalhes` (o vale, a venda, o orçamento ou a reserva procurada). As que gravam (`reservar`, `em-uso` e o `DELETE` da
+ * reserva do vale; o `reservar` e o `DELETE` do orçamento) passam pela idempotência do F3-B6 (`X-Requisicao-Id`).
  */
 import { z } from 'zod';
 import { validarCnpj, validarCpf } from '../validadores.js';
@@ -281,3 +282,81 @@ export const respostaBuscaVendasSchema = z.strictObject({
   truncado: z.boolean(),
 });
 export type RespostaBuscaVendas = z.infer<typeof respostaBuscaVendasSchema>;
+
+// ---------------------------------------------------------------------------------------------------------------
+// Orçamento (SYNC 1.4, 9.20, 16.2, 20.4; PDV 24.1; D255; F3-B60)
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * A reserva online do orçamento vale 2 h (PDV 24.1; D255): o caixa que importou o orçamento o segura para nenhum outro
+ * caixa online o converter e o ERP não o editar, cancelar, excluir ou converter. Não há tarefa que a vença: a reserva
+ * vale enquanto `reservado_ate > now()`. O mesmo terminal renova (outra reserva, outro `X-Requisicao-Id`).
+ */
+export const RESERVA_ORCAMENTO_TTL_HORAS = 2;
+
+/** O maior código de orçamento (`orcamentos.codigo` é `integer`). */
+const CODIGO_ORCAMENTO_MAXIMO = 2_147_483_647;
+
+/**
+ * O código do orçamento no caminho (`GET /sync/consultas/orcamentos/:codigo`): os dígitos, com ou sem o prefixo `ORC`
+ * do cupom e os zeros à esquerda (`ORC00321`, `orc321` e `321` são o 321).
+ */
+export const codigoOrcamentoParamSchema = z.string().transform((v, ctx) => {
+  const m = /^(?:ORC)?0*([0-9]{1,10})$/i.exec(v.trim());
+  const codigo = m ? Number(m[1]) : NaN;
+  if (!Number.isInteger(codigo) || codigo < 1 || codigo > CODIGO_ORCAMENTO_MAXIMO) {
+    ctx.addIssue({ code: 'custom', message: 'Código de orçamento inválido' });
+    return z.NEVER;
+  }
+  return codigo;
+});
+
+/** `ck_orcamentos_status` (0030): "vencido" não é status, é o `aberto` com `valido_ate` antes de hoje na loja. */
+export const STATUS_ORCAMENTO = ['aberto', 'convertido', 'cancelado'] as const;
+
+/**
+ * Resposta das três rotas do orçamento (a consulta `200`, a reserva `201` e a liberação `200`): o orçamento como a nuvem
+ * o tem agora, da loja do terminal. O caixa importa pelos itens do espelho (fluxo `operacao`) e compara a `versao` com
+ * a dele; daqui só vem o que decide se pode importar: o status, `ativo`, `excluido`, a validade (`vencido` no fuso da
+ * loja; vencido importa recalculando, PDV 24.1), a conversão e a reserva vigente (`reserva`, nula sem reserva ou com a
+ * vencida; `propria` = deste terminal, senão o caixa que segura e até quando). É também a resposta gravada em
+ * `requisicoes_terminal`: a repetição com o mesmo `X-Requisicao-Id` devolve a mesma (SYNC 20.4).
+ */
+export const respostaOrcamentoOnlineSchema = z.strictObject({
+  agora_servidor: instante,
+  id: uuid,
+  codigo: inteiro.min(1),
+  status: z.enum(STATUS_ORCAMENTO),
+  ativo: z.boolean(),
+  excluido: z.boolean(),
+  data,
+  dias_validade: inteiro.min(0),
+  valido_ate: data,
+  vencido: z.boolean(),
+  venda_id: uuid.nullable(),
+  convertido_em: instante.nullable(),
+  reserva: z
+    .strictObject({
+      propria: z.boolean(),
+      numero_caixa: inteiro.min(0),
+      reservado_ate: instante,
+    })
+    .nullable(),
+  /** `orcamentos.versao`: o caixa compara com a do espelho (os itens que ele tem são os de agora?). */
+  versao: inteiro.min(0),
+});
+export type RespostaOrcamentoOnline = z.infer<typeof respostaOrcamentoOnlineSchema>;
+
+/**
+ * Por que a reserva foi recusada (`409 ORCAMENTO_INDISPONIVEL`, `detalhes.motivo`): outro caixa com a reserva vigente
+ * (`detalhes.numero_caixa` e `reservado_ate`), ou o orçamento já convertido, cancelado, inativo ou excluído. O vencido
+ * reserva (importa recalculando, PDV 24.1).
+ */
+export const MOTIVOS_ORCAMENTO_INDISPONIVEL = [
+  'reservado',
+  'convertido',
+  'cancelado',
+  'inativo',
+  'excluido',
+] as const;
+export type MotivoOrcamentoIndisponivel = (typeof MOTIVOS_ORCAMENTO_INDISPONIVEL)[number];

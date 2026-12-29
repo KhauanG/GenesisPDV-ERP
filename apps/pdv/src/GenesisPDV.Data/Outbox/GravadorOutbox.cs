@@ -117,7 +117,9 @@ public sealed class GravadorOutbox(IRelogioOutbox relogio, string? versaoApp = n
         var ultimo = naTransacao > gravado || gravado is null ? naTransacao : gravado;
         var hora = relogio.HoraDoFato(ultimo, evento.OcorridoEm);
 
-        var sequencia = await db.SequenciasLocais.FirstOrDefaultAsync(s => s.Chave == SequenciaLocal.Evento, ct);
+        // A linha recém-criada por outro evento desta transação (o banco ainda sem nenhum evento) só está no contexto.
+        var sequencia = db.SequenciasLocais.Local.FirstOrDefault(s => s.Chave == SequenciaLocal.Evento)
+            ?? await db.SequenciasLocais.FirstOrDefaultAsync(s => s.Chave == SequenciaLocal.Evento, ct);
         if (sequencia is null)
         {
             sequencia = new SequenciaLocal { Chave = SequenciaLocal.Evento };

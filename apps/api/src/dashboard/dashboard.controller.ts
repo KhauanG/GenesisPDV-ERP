@@ -58,9 +58,9 @@ const TIPOS_ALERTA_PAINEL = [
 
 /**
  * Os críticos de Vendas no painel (F3-B50; D231): o vale com saldo negativo, o vale cancelado ou vencido usado, a
- * venda já trocada cancelada inteira no caixa e, desde o F3-B51 (D233), a baixa interna misturada com outra forma, para
- * quem tem `vendas.ver`, com o link ao vale ou à venda (o "Ciente" fica lá). A chave do cache separa quem vê estes dos
- * que veem os dos terminais.
+ * venda já trocada cancelada inteira no caixa, desde o F3-B51 (D233) a baixa interna misturada com outra forma e, desde
+ * o F3-B60, o orçamento convertido em duas vendas (o link à segunda venda), para quem tem `vendas.ver`, com o link ao
+ * vale ou à venda (o "Ciente" fica lá). A chave do cache separa quem vê estes dos que veem os dos terminais.
  */
 const TIPOS_ALERTA_PAINEL_VENDAS: readonly string[] = ALERTAS_PAINEL_VENDAS;
 const TIPOS_ALERTA_PAINEL_TERMINAIS: readonly string[] = TIPOS_ALERTA_PAINEL;

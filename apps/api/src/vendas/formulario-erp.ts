@@ -15,6 +15,7 @@ import { lerConfiguracoes } from '../configuracoes/valores.js';
 import { estoquePermitido } from '../estoques/permitidos.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
 import { avisoLimiteCredito } from './finalizar-erp.js';
+import { lerOrcamentoDaVenda, type OrcamentoDaVenda } from './orcamento-da-venda.js';
 import {
   alternativaOferecida,
   calcular,
@@ -255,12 +256,13 @@ async function produtosDaPrevia(
  * A prévia do formulário: o cálculo da gravação sobre o corpo, sem gravar. A recusa do cálculo (a regra do item, do
  * pagamento ou do total; o 422 da gravação) volta em `erro`, com o cadastro dos produtos, para a tela mostrar o que
  * falta escolher. Cliente, vendedor, endereços e transportadora não são conferidos aqui (a gravação confere): a prévia
- * só lê o desconto padrão do cliente.
+ * só lê o desconto padrão do cliente. Com o `vendaId` do rascunho convertido de um orçamento (F3-B62), o cálculo segue
+ * a conversão (o preço mantido e os descontos do orçamento) e a prévia devolve as parcelas dele.
  */
 export async function previaVendaErp(
   db: DbEmpresa,
   sessao: SessaoErp,
-  dados: CriarRascunhoVenda,
+  dados: CriarRascunhoVenda & { vendaId: string | null },
 ): Promise<PreviaVendaErp> {
   garantirPodeLancar(sessao);
   garantirLoja(sessao, dados.lojaId);
@@ -268,6 +270,15 @@ export async function previaVendaErp(
     sql`select 1 from lojas where id = ${dados.lojaId} and excluido_em is null`,
   );
   if (!loja[0]) throw ErroApi.naoEncontrado('Loja não encontrada.');
+  let orcamento: OrcamentoDaVenda | null = null;
+  if (dados.vendaId) {
+    // Só o rascunho do ERP da mesma loja (a que a tela edita); outra venda é como nenhuma.
+    const { rows } = await db.execute(sql`
+      select 1 from vendas where id = ${dados.vendaId} and loja_id = ${dados.lojaId} and canal = 'erp'
+         and status = 'rascunho' and excluido_em is null`);
+    if (!rows[0]) throw ErroApi.naoEncontrado('Venda não encontrada.');
+    orcamento = await lerOrcamentoDaVenda(db, dados.vendaId);
+  }
   let descontoClientePct: string | null = null;
   if (dados.clienteId) {
     const { rows } = await db.execute<{ desconto_pct: string | null }>(sql`
@@ -281,9 +292,12 @@ export async function previaVendaErp(
     dados.lojaId,
     dados.itens.map((i) => i.produtoId),
   );
-  const { lojaId: _loja, ...conteudo } = dados;
+  const { lojaId: _loja, vendaId: _venda, ...conteudo } = dados;
+  const resumoOrcamento = orcamento
+    ? { id: orcamento.id, codigo: orcamento.codigo, precos: orcamento.precos }
+    : null;
   try {
-    const r = await calcular(db, dados.lojaId, conteudo, descontoClientePct);
+    const r = await calcular(db, dados.lojaId, conteudo, descontoClientePct, { orcamento });
     const cfg = await lerConfiguracoes(db, ['financeiro.limite_credito_padrao'], dados.lojaId);
     const aviso = await avisoLimiteCredito(
       db,
@@ -312,6 +326,14 @@ export async function previaVendaErp(
       erro: null,
       descontoClientePct,
       produtos,
+      orcamento:
+        resumoOrcamento && r.orcamento
+          ? {
+              ...resumoOrcamento,
+              descontoOrcamento: r.orcamento.parcela,
+              descontoItensOrcamento: r.orcamento.descontosItens,
+            }
+          : null,
       avisos: aviso ? [aviso] : [],
     };
   } catch (e) {
@@ -322,6 +344,9 @@ export async function previaVendaErp(
       erro: { mensagem: e.message, item: typeof item === 'number' ? item : null },
       descontoClientePct,
       produtos,
+      orcamento: resumoOrcamento
+        ? { ...resumoOrcamento, descontoOrcamento: '0.00', descontoItensOrcamento: [] }
+        : null,
       avisos: [],
     };
   }

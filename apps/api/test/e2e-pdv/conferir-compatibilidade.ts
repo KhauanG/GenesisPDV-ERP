@@ -3,8 +3,12 @@
  * decisão 226): depois que o PDV de uma tag antiga rodou o roteiro do e2e contra a API desta árvore, confere no banco da
  * empresa do e2e que algum terminal daquela versão informou no heartbeat (`terminais.cursor_pull`) os cursores do
  * `catalogo`, do `pessoas` e do `operacao` além das linhas da Fase 3 que o `servidor.ts` semeou (promoção, vale e
- * orçamento): o PDV instalado puxou da API nova, descartou as tabelas que não conhece e o cursor avançou. Só imprime
- * versões e cursores (dados inventados do e2e).
+ * orçamento): o PDV instalado puxou da API nova, descartou as tabelas que não conhece e o cursor avançou. Desde a release
+ * R5 (F3-B65), o orçamento desce nos quatro estados (aberto, reservado, convertido e excluído; `servidor.ts ›
+ * vigiarOrcamentosR5`): confere que os quatro existem antes dos cursores. Os mínimos contam só as linhas criadas até a
+ * semeadura da R5 (a última do `servidor.ts`): desde a tag 0.15.0, o roteiro da própria tag cria promoção e vales
+ * (`ReleaseR4E2ETests`) depois do último heartbeat do terminal que os criou, e essas linhas não são da semeadura. Só
+ * imprime versões e cursores (dados inventados do e2e).
  *
  * Uso (pelo `compatibilidade.sh`, com a API ainda no ar): `tsx test/e2e-pdv/conferir-compatibilidade.ts <estado.json>
  * <versão do app>`; sai com 1 quando nenhum terminal da versão passou das linhas.
@@ -26,13 +30,47 @@ const FLUXOS = {
   operacao: ['orcamentos', 'itens_orcamento'],
 } as const;
 
+/** Os estados do orçamento que descem ao caixa (F3-B65): sem um deles, a matriz não conferiu o que diz. */
+const [estados] = await consultar<{
+  aberto: number;
+  reservado: number;
+  convertido: number;
+  excluido: number;
+}>(
+  nomeBanco,
+  `select count(*) filter (where status = 'aberto' and reservado_terminal_id is null and excluido_em is null)::int as aberto,
+          count(*) filter (where reservado_terminal_id is not null and excluido_em is null)::int as reservado,
+          count(*) filter (where status = 'convertido' and excluido_em is null)::int as convertido,
+          count(*) filter (where excluido_em is not null)::int as excluido
+     from orcamentos`,
+);
+const faltam = Object.entries(estados ?? {}).filter(([, n]) => Number(n) === 0);
+if (!estados || faltam.length > 0) {
+  console.error(
+    `compatibilidade: orçamento sem o estado ${faltam.map(([e]) => e).join(', ')} (servidor.ts › vigiarOrcamentosR5)`,
+  );
+  process.exit(1);
+}
+
+/** Fim da semeadura: o último dos três orçamentos da R5 (`servidor.ts › semearOrcamentosR5`). */
+const [{ corte } = { corte: null }] = await consultar<{ corte: string | null }>(
+  nomeBanco,
+  `select max(criado_em)::text as corte from orcamentos
+    where nome in ('BAR E2E RESERVADO', 'BAR E2E CONVERTIDO', 'BAR E2E EXCLUIDO')`,
+);
+if (!corte) {
+  console.error('compatibilidade: sem os orçamentos da R5 (servidor.ts › vigiarOrcamentosR5)');
+  process.exit(1);
+}
+
 const minimos: Record<string, number> = {};
 for (const [fluxo, tabelas] of Object.entries(FLUXOS)) {
   let maior = 0;
   for (const tabela of tabelas) {
     const [linha] = await consultar<{ v: string | null }>(
       nomeBanco,
-      `select max(versao)::text as v from ${tabela}`,
+      `select max(versao)::text as v from ${tabela} where criado_em <= $1::timestamptz`,
+      [corte],
     );
     if (!linha?.v) {
       console.error(`compatibilidade: ${tabela} sem linha semeada (servidor.ts › semearFase3)`);

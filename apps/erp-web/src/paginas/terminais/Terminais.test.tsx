@@ -1472,9 +1472,18 @@ describe('<DetalheTerminal> (ERP 12.4)', () => {
     expect(
       await screen.findByText('Evento nº 2 aplicado como L01-C02-9000001 (número do caixa L01-C02-000123).'),
     ).toBeInTheDocument();
+    // O menu abre só depois de o diálogo anterior sair da tela: com o runner lento, o clique caía no diálogo ainda
+    // fechando (a armadilha de foco dele fechava o menu) e o item não aparecia.
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Aplicar com novo número o evento nº 2' }),
+      ).not.toBeInTheDocument(),
+    );
 
     await u.click(screen.getByRole('button', { name: 'Reprocessar todos com o código' }));
-    await u.click(await screen.findByRole('menuitem', { name: 'NUMERO_VENDA_DUPLICADO (1)' }));
+    await u.click(
+      await screen.findByRole('menuitem', { name: 'NUMERO_VENDA_DUPLICADO (1)' }, { timeout: 5000 }),
+    );
     const lote = await screen.findByRole('dialog', { name: 'Reprocessar todos com NUMERO_VENDA_DUPLICADO' });
     await u.click(within(lote).getByRole('button', { name: 'Reprocessar todos' }));
     expect(

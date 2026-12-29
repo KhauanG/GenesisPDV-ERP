@@ -358,6 +358,8 @@ const DETALHE: VendaDetalhe = {
       kitComponenteId: null,
       kitAlternativaId: null,
       kitAcrescimo: '0.0000',
+      itemOrcamentoId: null,
+      descontoItemOrcamento: null,
       complementos: [],
     },
   ],
@@ -401,6 +403,7 @@ const DETALHE: VendaDetalhe = {
   },
   transportadoraNome: null,
   trocas: [],
+  orcamento: null,
   alertas: [],
 };
 

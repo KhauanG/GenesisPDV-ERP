@@ -27,6 +27,7 @@ public class VendaCalculoVetoresTests
     private static readonly JsonElement VetorCombo = Ler("combo.vetores.json");
     private static readonly JsonElement VetorFicha = Ler("ficha.vetores.json");
     private static readonly JsonElement VetorTotais = Ler("totais.vetores.json");
+    private static readonly JsonElement VetorLinhaMantida = Ler("linha-mantida.vetores.json");
 
     private static TheoryData<string> Nomes(JsonElement vetor, string lista)
     {
@@ -41,6 +42,25 @@ public class VendaCalculoVetoresTests
 
     private static JsonElement Caso(JsonElement vetor, string lista, string nome) =>
         vetor.GetProperty(lista).EnumerateArray().Single(c => c.GetProperty("nome").GetString() == nome);
+
+    // ------------------------------------------------------------ a linha com o preço do orçamento (D258; F3-B63)
+
+    public static TheoryData<string> CasosLinhaMantida() => Nomes(VetorLinhaMantida, "casos");
+
+    [Theory]
+    [MemberData(nameof(CasosLinhaMantida))]
+    public void Linha_do_orcamento_igual_ao_valorDaLinhaMantida_do_shared(string nome)
+    {
+        var caso = Caso(VetorLinhaMantida, "casos", nome);
+        var orcamento = caso.GetProperty("orcamento");
+        var linha = Venda.ValorDaLinhaMantida(
+            Valor(orcamento.GetProperty("quantidade")), Valor(orcamento.GetProperty("precoUnitario")), Valor(caso.GetProperty("quantidade")),
+            Valor(caso.GetProperty("precoCadastro")), Valor(caso.GetProperty("precoCadastroOrcamento")), Opcional(caso, "acrescimo") ?? 0m);
+        var esperado = caso.GetProperty("esperado");
+        Assert.Equal(
+            (Valor(esperado.GetProperty("valorBruto")), Valor(esperado.GetProperty("precoUnitario")), Valor(esperado.GetProperty("precoTabela"))),
+            (linha.ValorBruto, linha.PrecoUnitario, linha.PrecoTabela));
+    }
 
     // ------------------------------------------------------------ rateio do total (12.4)
 
@@ -261,6 +281,7 @@ public class VendaCalculoVetoresTests
         var casos = VetorTotais.GetProperty("casos").EnumerateArray().ToList();
         Assert.Contains(casos, c => c.TryGetProperty("valor_frete", out _));
         Assert.Contains(casos, c => c.TryGetProperty("desconto_cliente", out _));
+        Assert.Contains(casos, c => c.TryGetProperty("desconto_orcamento", out _));
         Assert.Contains(casos, c => c.GetProperty("itens").EnumerateArray().Any(i => i.TryGetProperty("cancelado", out _)));
         Assert.Contains(casos, c => c.GetProperty("itens").EnumerateArray()
             .Any(i => i.TryGetProperty("origem", out var o) && o.GetString() == OrigemPreco.Balanca));
@@ -274,11 +295,25 @@ public class VendaCalculoVetoresTests
     {
         var itens = caso.GetProperty("itens").EnumerateArray().ToList();
         var cabe = true;
+        // F3-B63: o orçamento importado (o preço dele igual ao do cadastro, com tudo o que ele tinha: a proporção é 1, e o
+        // desconto dele no item e no total entra inteiro, como o vetor dá).
+        var doOrcamento = itens.Where(DoOrcamento).ToList();
+        var orcamentoId = Guid.CreateVersion7();
+        if (doOrcamento.Count > 0)
+        {
+            venda.VincularOrcamento(new VinculoOrcamento(
+                orcamentoId, "ORC000001", Opcional(caso, "desconto_orcamento") ?? 0m, doOrcamento.Sum(ValorTotalOrcamento), false));
+        }
+
         foreach (var i in itens)
         {
             var manual = i.TryGetProperty("origem", out var o) && o.GetString() == OrigemPreco.Manual;
             var tabela = manual ? Valor(i.GetProperty("preco_tabela")) : Valor(i.GetProperty("preco"));
-            var item = venda.AdicionarItem(Lido(Produto("ITEM DO VETOR", tabela)), Valor(i.GetProperty("quantidade")), null, Agora);
+            var quantidade = Valor(i.GetProperty("quantidade"));
+            var orcamento = DoOrcamento(i)
+                ? new DadosItemOrcamento(orcamentoId, Guid.CreateVersion7(), quantidade, tabela, Opcional(i, "desconto_item_orcamento") ?? 0m, ValorTotalOrcamento(i), true)
+                : null;
+            var item = venda.AdicionarItem(Lido(Produto("ITEM DO VETOR", tabela)), quantidade, null, Agora, orcamento: orcamento);
             if (manual)
             {
                 cabe &= venda.AlterarPrecoItem(item.Sequencia, Valor(i.GetProperty("preco")), limiteOperadorPct).Aplicado;
@@ -295,6 +330,11 @@ public class VendaCalculoVetoresTests
 
         return cabe;
     }
+
+    private static bool DoOrcamento(JsonElement item) => item.TryGetProperty("origem", out var o) && o.GetString() == OrigemPreco.Orcamento;
+
+    private static decimal ValorTotalOrcamento(JsonElement item) =>
+        Arredondamento.Arred2(Valor(item.GetProperty("quantidade")) * Valor(item.GetProperty("preco"))) - (Opcional(item, "desconto_item_orcamento") ?? 0m);
 
     /// <summary>Depois das inclusões: descontos dos itens, desconto no total e acréscimo, com o limite do operador.</summary>
     /// <returns>Se os descontos couberam no limite (todos <c>Aplicado</c>, sem liberação).</returns>

@@ -2518,6 +2518,80 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     cancelamento), `VendasGeral.test.tsx` (a Resolução da devolução só abatida) e `FormularioVenda.test.tsx` (o vencido
     fora da lista e o gravado vencido marcado).
 
+131. **Vendas › Orçamentos** (Fase 3, F3-B61; ERP 15.1; D116, D252, D256; README da API › decisão 290).
+    `paginas/vendas/Orcamentos.tsx`, nas rotas `/vendas/orcamentos`, `/novo` e `/:id/:aba?` (o `cadastro` do
+    `rotas.tsx`); o item do menu ficou `pronto` e a entidade `orcamentos` entrou no `FORMULARIOS_AUDITORIA` (o "Abrir
+    registro" da Auditoria, com `orcamentos.ver`).
+    - **Listagem:** Nome, Código, Data inicial e final (padrão: os últimos 30 dias), Situação (várias; padrão: Aberto),
+      Loja (a de contexto) e Vendedor (a lista do `GET /orcamentos/opcoes`, que o perfil Vendedor lê sem `usuarios.ver`);
+      as colunas Cód., Nome, Data, Total bruto, Respondido?, Validade, Situação e Total líquido.
+    - **Formulário:** o cabeçalho (a Loja só na criação, o cliente do cadastro que preenche o Nome e, quando vazios, o
+      e-mail e o telefone principais dele; o vendedor, que no orçamento novo vem como o usuário logado quando ele é
+      vendedor; a data, que no orçamento novo vem como o "hoje" da loja do `GET /orcamentos/opcoes` (o fuso dela, de
+      novo ao trocar a loja) enquanto o usuário não a muda; dias de validade com o "válido até", o padrão
+      `DIAS_VALIDADE_ORCAMENTO_PADRAO` do shared; Ativo; o vendedor gravado que ficou inativo aparece "(inativo)" no
+      campo, que a API aceita só como está) e a `GradeItens` (Produto com a variação, Qtd, Preço,
+      Desconto em R$ ou %, Total, Observação). Como na venda (decisão 128), o servidor precifica pela prévia (`POST
+      /orcamentos/previa`, 400 ms de folga, sem os descontos) e os totais andam ao vivo pelo `calcularOrcamento` do
+      shared (`totaisOrcamentoAoVivo`): a mesma conta da gravação. A prévia da edição leva o `orcamentoId` e os ids dos
+      itens, e o item que não mudou de produto, variação nem quantidade mantém o preço gravado (o campo Preço fica vazio,
+      com o preço no placeholder); o Preço só se digita no genérico, no "Solicita preço" ou com `vendas.alterar_preco`;
+      o combo não tem desconto do item. O aviso do limite de desconto é o `orcamentoCabeNoLimite` do shared, a regra da
+      API: na revisão, o que não passa do % efetivo nem do R$ gravados não avisa (abrir o orçamento em que o gerente deu
+      10% não avisa); subir o desconto, reduzir a quantidade ou tirar um item com o mesmo R$, acrescentar um item ou
+      aumentar a quantidade com o mesmo % (README da API › decisão 294), ou o "Alterar preço" além do limite, avisam.
+      Os itens aparecem pela `sequencia` gravada e são numerados na exibição.
+    - **Ações:** Gravar (o `PUT` com a `versao`; o `409` de versão recarrega a tela), Novo, Voltar, Imprimir (o template
+      `orcamento_logado` em vigor na loja, pelo `valoresDoOrcamento` do shared e a janela de impressão da decisão 127),
+      **Copiar texto** (o `textoOrcamento` do shared na área de transferência, para colar no WhatsApp à mão; sem envio
+      nem link, D116), Duplicar, Marcar resposta (aprovado, recusado ou de volta a sem resposta, com a observação),
+      Cancelar orçamento, Excluir (`orcamentos.excluir`; não aparece no convertido) e a aba Histórico.
+    - **Reserva do caixa:** com a reserva vigente, o aviso com o caixa e até quando, a tela só de leitura (Gravar,
+      Cancelar e Excluir desabilitados) e "Liberar reserva" (o `ModalMotivo` do vale, 15 a 255 caracteres) só para quem
+      tem `vendas.cancelar`: o Vendedor edita o orçamento, mas não solta a reserva de um caixa em uso. O convertido mostra
+      a venda e fica só de leitura.
+    Testes: `Orcamentos.test.tsx` (o menu e a Auditoria, os totais ao vivo iguais aos do `calcularOrcamento` e os erros
+    do desconto, a listagem com o padrão, o formulário com a prévia da edição, o total ao vivo, o aviso do limite (e o
+    de 10% do gerente que não avisa ao abrir, mas avisa ao subir o desconto ou ao baixar a quantidade com o mesmo R$; o
+    vendedor inativo marcado), o `PUT` com os ids e o Copiar texto pela ordem gravada, a reserva sem e com
+    `vendas.cancelar`, o convertido e o `/novo` com o "hoje" da loja);
+    `Login.test.tsx` passou a usar Contas a pagar (Fase 4) como a tela "Em construção".
+
+132. **Converter orçamento em venda no ERP** (Fase 3, F3-B62; ERP 15.1 › Converter no ERP; D257, D258; README da API ›
+     decisão 291).
+    - **No orçamento** (`Orcamentos.tsx`): o botão **Converter em venda** aparece no orçamento aberto (Aberto,
+      Aprovado, Recusado ou Expirado) para quem tem `orcamentos.converter`, `vendas.criar` **e** `vendas.ver` (a API pede
+      os três, como o `POST /vendas`: a tela abre a venda criada logo depois), desabilitado no inativo e com a reserva vigente de um caixa (com a explicação no `title`). O `ModalConverter`
+      pergunta "Manter preços do orçamento" (o padrão no válido) ou "Atualizar para os preços atuais" (o padrão no
+      expirado, que só converte com a caixa "converter mesmo assim" marcada) e manda o `POST /orcamentos/:id/converter`
+      com a `versao`; feito, abre o rascunho da venda criado (`/vendas/:id`). As recusas (versão, reserva) seguem o
+      caminho das outras ações da tela.
+    - **Na venda** (`FormularioVenda.tsx`): a venda que veio de um orçamento mostra o aviso "Venda do orçamento N" (o
+      código abre o orçamento com `orcamentos.ver`), com o modo de preço, que os descontos do orçamento não contam no
+      limite do usuário e acompanham a quantidade, e que excluir o rascunho devolve o orçamento. A linha guarda o item do
+      orçamento de que veio (`doOrcamento`) e o manda de volta (`itemOrcamentoId`) enquanto o produto e a variação forem
+      os do orçamento; trocados, a linha vira item novo. O campo Desconto da linha mostra só o desconto do usuário (o
+      gravado menos o da promoção e o do orçamento). A prévia leva o `vendaId` do rascunho e devolve as parcelas do
+      orçamento (a do total e a de cada item, já na proporção da quantidade), que o `totaisAoVivo` passa ao
+      `calcularVenda` como parcelas fora do limite: a tela soma e avisa do limite igual ao servidor.
+    Testes: `Orcamentos.test.tsx` (sem `vendas.criar` ou sem `vendas.ver` não há o botão; inativo e reservado por um
+    caixa desabilitados, com o `title`; Manter por padrão e Atualizar escolhido, com a versão, e a tela abrindo
+    `/vendas/:id`; o expirado com Atualizar por padrão e o botão preso à confirmação) e `FormularioVenda.test.tsx` (o
+    aviso com o link do orçamento, o total com as parcelas do orçamento, o campo com só o desconto do usuário, a prévia
+    com o `vendaId` e o `itemOrcamentoId`, sem o aviso do limite, e o vínculo solto ao trocar o produto da linha).
+
+133. **O ERP com a release R5 do caixa (PDV 0.16.0)** (Fase 3, F3-B65; README da API › decisão 293, do PDV › decisão
+    141; sem código novo no ERP, sem rota nova). A API passa a anunciar os dois `orcamento.*`, e o que o ERP já tinha
+    pronto para o caixa acende sozinho com a 0.16.0 e "Orçamento PDV" ligado:
+    - **Vendas › Orçamentos:** o orçamento importado no caixa mostra "Reservado pelo caixa NN até …" (só leitura;
+      "Liberar reserva" com `vendas.cancelar` e o motivo, decisão 131) e, depois do pagamento, fica "Convertido", com a
+      venda (o `orcamento.convertido`); a venda mostra o orçamento no detalhe.
+    - **Configurações:** as duas chaves (`pdv.orcamento_pdv` e `vendas.solicita_id_orcamento`) continuam com o aviso
+      "N caixas desatualizados" da 0.16.0, sem trava; a mínima continua a da R4.
+    - A ordem do que ligar, com a tela de cada recurso, está em `docs/implantacao/checklist-ligar-fase3.md` › R5; o
+      roteiro do dono, em `docs/implantacao/roteiro-release-r5.md`.
+    Testes: os do ERP não mudam (`Orcamentos.test.tsx` já cobre a reserva e o convertido; a tela lê o que a API manda).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

@@ -22,6 +22,7 @@ import { SERVICOS } from '../comum/tokens-nest.js';
 import type { Servicos } from '../servicos.js';
 import {
   buscaVendasQuerySchema,
+  codigoOrcamentoParamSchema,
   codigoValeParamSchema,
   idParamSchema,
   reservarValeSchema,
@@ -42,6 +43,7 @@ import {
 import { ErroSync } from './erros.js';
 import { atenderOnline, corpoDoTerminal, noTerminal } from './atendimento.js';
 import { admitirOnline } from './online/limites-online.js';
+import { OPERACOES_RESERVA_ORCAMENTO } from './online/orcamentos-online.js';
 import { corpoReservaNoResumo, ErroConferenciaVale, OPERACOES_RESERVA_VALE } from './online/vales-online.js';
 import { lerCabecalhos, type EndpointSync, type TerminalAutenticado } from './terminal.js';
 
@@ -289,6 +291,69 @@ export class SyncController {
         admitirOnline(ctx.terminal);
         return this.s.valesOnline.liberar(ctx, ctx.corpo.valeId, ctx.corpo.pagamentoId);
       },
+    );
+  }
+
+  // -------------------------------------------------------------------------------------------------------------
+  // Consulta e reserva online do orçamento (F3-B60; SYNC 1.4, 9.20, 16.2, 20.4; PDV 24.1; decisão 289). Só a loja do
+  // terminal; a recusa do terminal em desativação e o limite por minuto antes da transação (`admitir`), porque as que
+  // gravam pegam a 7300001 (`travaVersao`: `orcamentos` desce).
+
+  /** O orçamento da loja pelo código (`ORC00321` ou `321`), com a reserva vigente e a `versao`. */
+  @Get('consultas/orcamentos/:codigo')
+  consultarOrcamento(
+    @Param('codigo') codigo: string,
+    @Req() req: RequisicaoGenesis,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return this.noTerminal(req, res, 'consulta-online', (t) => {
+      admitirOnline(t);
+      return this.s.orcamentosOnline.consultar(t, validarSync(codigoOrcamentoParamSchema, codigo));
+    });
+  }
+
+  /** Reserva o orçamento por 2 h para este caixa (o mesmo terminal renova); `201` com o orçamento. */
+  @Post('consultas/orcamentos/:id/reservar')
+  reservarOrcamento(
+    @Param('id') id: string,
+    @Req() req: RequisicaoGenesis,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return atenderOnline(
+      this.s,
+      req,
+      res,
+      {
+        operacao: OPERACOES_RESERVA_ORCAMENTO.reservar,
+        parametros: { id },
+        status: 201,
+        travaVersao: true,
+        validar: () => ({ orcamentoId: validarSync(idParamSchema, id) }),
+        admitir: admitirOnline,
+      },
+      (ctx) => this.s.orcamentosOnline.reservar(ctx, ctx.corpo.orcamentoId),
+    );
+  }
+
+  /** Solta a reserva deste caixa (idempotente; a de outro caixa fica). */
+  @Delete('consultas/orcamentos/:id/reservar')
+  liberarReservaOrcamento(
+    @Param('id') id: string,
+    @Req() req: RequisicaoGenesis,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return atenderOnline(
+      this.s,
+      req,
+      res,
+      {
+        operacao: OPERACOES_RESERVA_ORCAMENTO.liberar,
+        parametros: { id },
+        travaVersao: true,
+        validar: () => ({ orcamentoId: validarSync(idParamSchema, id) }),
+        admitir: admitirOnline,
+      },
+      (ctx) => this.s.orcamentosOnline.liberar(ctx, ctx.corpo.orcamentoId),
     );
   }
 

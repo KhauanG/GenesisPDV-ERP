@@ -360,4 +360,55 @@ describe('Configurações (ERP 9.0, 9.1, 9.3.1, 9.9)', () => {
     expect(padrao.status).toBe(200);
     expect(padrao.body.find((a: { acao: string }) => a.acao === 'pesquisar_produto').tecla).toBe('F2');
   });
+
+  it('F3-B63: "Orçamento no PDV" = Sim liga o F9 da empresa com auditoria; tecla ocupada não liga; desligar não mexe', async () => {
+    const f9 = async () =>
+      (await amb.http().get('/api/atalhos-pdv').set(bearer(admin))).body.find(
+        (a: { acao: string }) => a.acao === 'pedidos_orcamentos',
+      ) as { acao: string; tecla: string; habilitado: boolean; ordem: number };
+    const itensDe = async () =>
+      (await amb.http().get('/api/atalhos-pdv').set(bearer(admin))).body.map(
+        ({ acao, tecla, habilitado, ordem }: Record<string, unknown>) => ({ acao, tecla, habilitado, ordem }),
+      ) as Array<{ acao: string; tecla: string; habilitado: boolean; ordem: number }>;
+    expect((await f9()).habilitado).toBe(false);
+
+    // A tecla do F9 em uso por outra ação habilitada: a chave grava, a linha não.
+    const tecla = (await f9()).tecla;
+    const ocupando = (await itensDe()).map((i) =>
+      i.acao === 'tabela_precos' ? { ...i, tecla, habilitado: true } : i,
+    );
+    expect(
+      (await amb.http().put('/api/atalhos-pdv').set(bearer(admin)).send({ itens: ocupando })).status,
+    ).toBe(200);
+    const naLoja = await amb
+      .http()
+      .put('/api/configuracoes')
+      .set(bearer(admin))
+      .send({ lojaId: loja2, valores: { 'pdv.orcamento_pdv': true } });
+    expect(naLoja.status).toBe(200);
+    expect((await f9()).habilitado).toBe(false);
+
+    // Tecla livre de novo: ligar a chave (agora na empresa) liga a linha da empresa, com a auditoria em atalhos_pdv.
+    expect((await amb.http().post('/api/atalhos-pdv/restaurar-padrao').set(bearer(admin))).status).toBe(200);
+    const naEmpresa = await amb
+      .http()
+      .put('/api/configuracoes')
+      .set(bearer(admin))
+      .send({ valores: { 'pdv.orcamento_pdv': true } });
+    expect(naEmpresa.status).toBe(200);
+    expect((await f9()).habilitado).toBe(true);
+    const auditoria = await consultar<{ descricao: string }>(
+      emp.nomeBanco,
+      `select descricao from auditoria where entidade = 'atalhos_pdv' and descricao like '%Orçamento no PDV%'`,
+    );
+    expect(auditoria).toHaveLength(1);
+
+    // Desligar a chave não mexe na linha.
+    await amb
+      .http()
+      .put('/api/configuracoes')
+      .set(bearer(admin))
+      .send({ valores: { 'pdv.orcamento_pdv': false } });
+    expect((await f9()).habilitado).toBe(true);
+  });
 });

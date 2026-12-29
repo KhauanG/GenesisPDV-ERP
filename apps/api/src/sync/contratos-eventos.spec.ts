@@ -103,6 +103,19 @@ const TABELAS: Array<[keyof typeof contrato.COLUNAS_FORA_DO_PAYLOAD | string, Ta
     // F3-B43: a troca e os itens dela (`troca.registrada`).
     ['trocas', trocasVales.trocas, bloco(contrato.payloadTrocaRegistradaSchema, 'trocas'), []],
     ['itens_troca', trocasVales.itensTroca, bloco(contrato.payloadTrocaRegistradaSchema, 'itens_troca'), []],
+    // F3-B60: o orçamento salvo no caixa e os itens dele (`orcamento.criado_no_caixa`).
+    [
+      'orcamentos',
+      orcamentos.orcamentos,
+      bloco(contrato.payloadOrcamentoCriadoNoCaixaSchema, 'orcamentos'),
+      [],
+    ],
+    [
+      'itens_orcamento',
+      orcamentos.itensOrcamento,
+      bloco(contrato.payloadOrcamentoCriadoNoCaixaSchema, 'itens_orcamento'),
+      [],
+    ],
   ];
 
 /**
@@ -140,6 +153,9 @@ const CHECKS: Record<string, readonly string[]> = {
   'trocas.resolucao': trocasVales.RESOLUCOES_TROCA,
   'trocas.status': trocasVales.STATUS_TROCA,
   'itens_troca.destino': trocasVales.DESTINOS_ITEM_TROCA,
+  'orcamentos.status': orcamentos.STATUS_ORCAMENTO,
+  'orcamentos.desconto_tipo': orcamentos.TIPOS_DESCONTO_ORCAMENTO,
+  'orcamentos.origem': orcamentos.ORIGENS_ORCAMENTO,
 };
 
 /**
@@ -255,20 +271,16 @@ describe('contrato dos payloads × tabelas da nuvem', () => {
     expect([...contrato.RESOLUCOES_TROCA]).toEqual([...trocasVales.RESOLUCOES_TROCA]);
     expect([...contrato.STATUS_TROCA]).toEqual([...trocasVales.STATUS_TROCA]);
     expect([...contrato.DESTINOS_ITEM_TROCA]).toEqual([...trocasVales.DESTINOS_ITEM_TROCA]);
+    expect([...contrato.TIPOS_DESCONTO_ORCAMENTO]).toEqual([...orcamentos.TIPOS_DESCONTO_ORCAMENTO]);
+    expect([...contrato.STATUS_ORCAMENTO]).toEqual([...orcamentos.STATUS_ORCAMENTO]);
   });
 
-  it('COLUNAS_FORA_DO_PAYLOAD só cita colunas que existem, inclusive nas tabelas da Fase 3 ainda sem contrato (F3-B3)', () => {
-    // As da Fase 3 (trocas, vales, orçamentos) ganham contrato nos blocos dos eventos; até lá, um nome errado aqui
-    // passaria calado, porque elas não estão em `TABELAS`.
-    const tabelas: Record<string, Table> = {
-      ...Object.fromEntries(TABELAS.map(([nome, tabela]) => [nome, tabela])),
-      trocas: trocasVales.trocas,
-      itens_troca: trocasVales.itensTroca,
-      vales: trocasVales.vales,
-      movimentos_vale: trocasVales.movimentosVale,
-      orcamentos: orcamentos.orcamentos,
-      itens_orcamento: orcamentos.itensOrcamento,
-    };
+  it('COLUNAS_FORA_DO_PAYLOAD só cita colunas que existem', () => {
+    // As da Fase 3 (trocas, vales, orçamentos) ganharam contrato nos blocos dos eventos (F3-B41, F3-B43, F3-B60) e estão
+    // em `TABELAS`. A tabela nova que entrar em `COLUNAS_FORA_DO_PAYLOAD` antes do contrato dela entra aqui, ao lado.
+    const tabelas: Record<string, Table> = Object.fromEntries(
+      TABELAS.map(([nome, tabela]) => [nome, tabela]),
+    );
     const inexistentes: string[] = [];
     for (const [nome, fora] of Object.entries(
       contrato.COLUNAS_FORA_DO_PAYLOAD as Record<
@@ -382,8 +394,15 @@ describe('versões por tipo e upcasters (SYNC 17.5; F3-B4)', () => {
       expect(HANDLERS[tipo]?.[1]).toBeDefined();
       expect(anunciadas[tipo]).toEqual([1]);
     }
-    // Nenhuma versão aceita fica de fora do anúncio no fim da onda (a próxima onda, a da R5, volta a usar o
-    // `anunciada: false` enquanto o caixa dela não sai).
+    // A onda da R5 (F3-B60), anunciada na v1 desde o F3-B65 (PDV 0.16.0): os dois `orcamento.*` **juntos** (o caixa
+    // que importa um orçamento grava o `orcamento.convertido`; o que salva, o `orcamento.criado_no_caixa`). O caixa
+    // instalado antes da 0.16.0 nunca os grava, e o recurso do F9 é o `orcamento.criado_no_caixa` v1.
+    for (const tipo of ['orcamento.criado_no_caixa', 'orcamento.convertido']) {
+      expect(HANDLERS[tipo]?.[1]).toBeDefined();
+      expect(anunciadas[tipo]).toEqual([1]);
+    }
+    // Nenhuma versão aceita fica de fora do anúncio no fim da onda (a próxima onda volta a usar o `anunciada: false`
+    // enquanto o caixa dela não sai).
     const aceitas = Object.entries(HANDLERS).flatMap(([tipo, porVersao]) =>
       Object.entries(porVersao).flatMap(([n, h]) => [
         [tipo, Number(n), h.anunciada],

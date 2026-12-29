@@ -279,7 +279,7 @@ Em cada pergunta, "na loja" diz o que muda para quem está no balcão.
 
 | Código | Pergunta | Opções (★ = recomendada) | Na loja | Bloqueia |
 |---|---|---|---|---|
-| **F3-Q33** | Como atualizar os caixas? | **★(A)** Velopack por usuário do Windows. A R3 (0.14.0, com as funções novas) sai ainda pelo instalador atual; depois, uma versão **sem nenhuma mudança de venda** (0.14.1) faz a passagem, com **uma** instalação manual em cada caixa, caixa por caixa; daí em diante as versões chegam sozinhas, sem senha de administrador, só com o caixa livre (no login ou depois do fechamento). (B) Manter o instalador atual e atualizar por um serviço do Windows (pede administrador na instalação e roda com privilégio). (C) Continuar manual, só com o aviso de versão. **Revisto em 24/12/2026 (D268):** a passagem é a versão seguinte à que estiver nas lojas, não a 0.14.1; sem o roteiro do Velopack rodado até a R5, a pergunta volta ao dono. **Com (B) ou (C),** o item da Definição de pronto sobre a atualização muda no roadmap (o PR-22 não é feito). | Com (A), ninguém precisa ir a cada loja a cada versão; um problema da passagem não se mistura com um defeito de venda. | F3-B31..B33 |
+| **F3-Q33** | Como atualizar os caixas? | **★(A)** Velopack por usuário do Windows. A R3 (0.14.0, com as funções novas) sai ainda pelo instalador atual; depois, uma versão **sem nenhuma mudança de venda** (0.14.1) faz a passagem, com **uma** instalação manual em cada caixa, caixa por caixa; daí em diante as versões chegam sozinhas, sem senha de administrador, só com o caixa livre (no login ou depois do fechamento). (B) Manter o instalador atual e atualizar por um serviço do Windows (pede administrador na instalação e roda com privilégio). (C) Continuar manual, só com o aviso de versão. **Revisto em 24/12/2026 (D268):** a passagem é a versão seguinte à que estiver nas lojas, não a 0.14.1; sem o roteiro do Velopack rodado até a R5, a pergunta volta ao dono. **Voltou ao dono no F3-B65 (R5):** o roteiro não foi rodado; a pergunta, com as opções e a recomendada (as mesmas letras desta linha), está em `docs/implantacao/roteiro-release-r5.md` › Perguntas ao dono, nº 1. **Com (B) ou (C),** o item da Definição de pronto sobre a atualização muda no roadmap (o PR-22 não é feito). | Com (A), ninguém precisa ir a cada loja a cada versão; um problema da passagem não se mistura com um defeito de venda. | F3-B31..B33 |
 | **F3-Q34** | Canal "beta" (versão de teste antes de todos): | **★(A)** O canal da empresa (já existe) mais uma exceção por terminal no ERP: a Ice Beer é uma empresa só, então sem a exceção o "beta" atualizaria todos os caixas; o beta vai primeiro ao caixa da loja Treino. (B) Só por empresa (ERP 19.3). | Com (A), só o caixa de teste recebe a versão nova primeiro. | F3-B31 |
 | **F3-Q35** | Assinatura das atualizações e do instalador: | **(a) Atualizações: ★(A)** uma chave de assinatura própria, gerada e guardada **no PC do dono** (nunca na VPS nem na sessão); a parte pública vai dentro do PDV e o caixa recusa pacote sem a assinatura certa. Sem custo. (B) Confiar só no HTTPS e no sha256 (não recomendado). **(b) Certificado Authenticode (o "selo" do Windows):** ★ conferir antes se algum PC de caixa tem o "Controle Inteligente de Aplicativos" (Smart App Control) ligado; se tiver, (A) comprar um certificado OV (hoje só vem em token USB ou em nuvem; não existe mais arquivo `.pfx`) e assinar no PC do dono; se não tiver, (C) não comprar por ora, e o roadmap troca "instalador assinado" por "atualização com assinatura própria; Authenticode quando houver Smart App Control". | Sem a assinatura (a), quem invadir o servidor de download poderia mandar um programa falso a todos os caixas. | F3-B32, B33 |
 | **F3-Q36** | O servidor da Oracle (ARM Ampere, 2 CPU, 12 GB) que o dono ofereceu de novo ("quer testar por lá?"). A D70 já o deixou "como opção de homologação na Fase 3"; a pergunta agora é **como**. | **★(A)** Usar como **homologação**, operado por **roteiros que o dono cola no terminal do servidor** (como o OP-B2): um roteiro monta o ambiente (API, ERP e PostgreSQL 18 com dados inventados, TLS e um nome separado, ex.: `homolog.<domínio>`), outro busca o branch e roda os checks, a carga do F3-B66 e o teste de dois caixas do F3-B70 e imprime **só a tabela de resultado**, que o dono cola no chat. A sessão **nunca** recebe chave nem senha. (B) Como (A), mas a sessão opera o servidor pelo **Remote Control** (o dono compartilha uma pasta de trabalho e aprova a conexão): mais rápido, porém pode não estar disponível num servidor Linux sem o aplicativo do Claude; conferir antes. (C) Não usar; tudo na sessão. **Em qualquer caso:** nada de runner do GitHub Actions nele (repositório público); nenhum segredo da produção; Postgres sem porta pública; abrir a porta 443 na "security list" da Oracle **e** no `iptables` da imagem Ubuntu; tudo recriável por roteiro, porque a Oracle pode recuperar uma instância gratuita ociosa por 7 dias. O que ele **não** prova: nada do Windows (instalador, Velopack, impressora, balança, desempenho do caixa). | Com (A), o dono vê o sistema novo funcionando com dados de teste antes de ir à produção. | F3-B66, B70 (opcional) |
@@ -300,6 +300,7 @@ Em cada pergunta, "na loja" diz o que muda para quem está no balcão.
 | **F3-Q46** | Orçamentos: até onde ir? | **★(A)** Orçamento no ERP com impressão/PDF pelo navegador, importado no caixa (F9 ou "ORC" + código) e criado no caixa; sem e-mail e sem link público por ora (o texto se copia para o WhatsApp à mão). (B) Também e-mail e link público para o cliente aprovar. (C) A Ice Beer não usa orçamento: só no backlog. | O atendente monta o orçamento, o cliente volta e o caixa puxa pelo código. | F3-B60..B63 (o F3-B64 só com a (B)) |
 | **F3-Q47** | Pré-venda (o atendente monta a venda num computador e o caixa recebe pelo código): | **★(A)** Não agora (depende de um terminal "utilitário" na loja e de internet entre os terminais); sai do roadmap da Fase 3 e vai para o backlog. (B) Sim. | — | — |
 | **F3-Q48** | Orçamento criado **no caixa sem internet**: o número do orçamento (`ORC00321`) é dado pela nuvem só quando o caixa sobe o orçamento (SYNC 9.19), então a impressão feita offline sairia sem número. | **★(A)** "Salvar como orçamento" só com internet: o caixa sobe na hora e imprime com o número; offline, a tecla avisa "requer conexão". (B) Imprimir um número provisório do caixa (loja + caixa + sequência + dígito, como o vale) e a importação aceitar os dois números. | Com (A), o cliente sempre leva um número que o outro caixa e o ERP acham. | F3-B63 |
+| **F3-Q49** | **Aberta no F3-B65 (29/12/2026, D291):** publicar a R5 (PDV 0.16.0) sem o resto do F3-B63? O F3-B65 depende do F3-B60..B63, mas o F3-B63 ficou feito em parte: faltam o "Salvar como orçamento" (o critério nº 3 da PDV 24.3), os diálogos de complemento, lote, balança, variação, combo e preço na importação, soltar a reserva ao esvaziar a venda e renová-la ao recuperar a suspensa. O merge do PR-29 publica a 0.16.0 sozinho (D282). | **★(A)** Seguir: a 0.16.0 sai como está, e o resto do F3-B63 vem numa **0.16.1** (PR próprio logo depois, com o roteiro na Treino), com mais uma instalação por caixa (barata: nenhuma loja usa o Genesis, D286). (B) Segurar a R5: o merge do PR-29 espera o resto do F3-B63 entrar no próprio PR. **Padrão até a confirmação do dono: (A)**; o pedido de liberação do merge do PR-29 diz isso. Pergunta em `docs/implantacao/roteiro-release-r5.md` › Perguntas ao dono, nº 2. | Com (A), o caixa já importa o orçamento do ERP; criar orçamento no caixa chega na 0.16.1. | F3-B65 (a publicação), o resto do F3-B63 |
 
 ### Padrões aplicados sem pergunta (registrar nos READMEs como "padrão até a confirmação do dono")
 
@@ -2844,6 +2845,12 @@ teste que o prova. Nenhum bloco deste PR prevê migração Drizzle; se um precis
 conferida, e o merge fica para depois das 17h (o vigia implanta após a meia-noite). A migração EF do F3-B63 só chega à loja com a
 0.16.0. Decisões desta revisão: D252 a D261 (roadmap §16; `docs/planos/decisoes-do-dono.md`).
 
+**Revisto no F3-B65 (29/12/2026):** o F3-B63 ficou feito em parte (sem o "Salvar como orçamento", os diálogos na
+importação, soltar ao esvaziar e renovar ao recuperar a suspensa), e o mesmo merge que implanta a API publica a 0.16.0
+(D282). Publicar a R5 assim é a **F3-Q49** (D291): ★(A) seguir e entregar o resto numa 0.16.1, padrão até a
+confirmação do dono; (B) segurar a R5. **O corpo do PR e o pedido de liberação do merge dizem isso com todas as letras**
+(o que a 0.16.0 não traz e que o merge a publica).
+
 #### F3-B60 – Orçamentos na nuvem: eventos e reserva (SYNC 9.19; PDV 24)
 - **Tamanho:** M · **Rigor:** completo (concorrência)
 - **Entregas:**
@@ -2883,6 +2890,16 @@ conferida, e o merge fica para depois das 17h (o vigia implanta após a meia-noi
 - **A medir, sem travar o bloco:** o fluxo `operacao` manda todos os orçamentos da loja, sem janela de tempo (os vales e o status da
   venda têm 90 dias), e cada reserva desce de novo aos caixas da loja. Registrar no README da API e medir no F3-B66; se fizer falta,
   a janela de 90 dias vale para convertido, cancelado e vencido, com a purga local pelo complemento exato (`PurgaJanelas`).
+- **[Feito (F3-B60)]** README da API › decisão 289; SYNC 2.5 (o `409 ORCAMENTO_INDISPONIVEL`), 9.19 e 21.3; PDV 24.3; sem
+  migração, sem D nova e sem mudança no `versoes_schema` (os dois `orcamento.*` v1 `anunciada: false` até o F3-B65; o PDV continua
+  0.15.0). No shared, os contratos e as fixtures (`orcamento.*.payload.json`, o hash conferido também no xUnit do PDV), a resposta da
+  consulta online (`respostaOrcamentoOnlineSchema`, `MOTIVOS_ORCAMENTO_INDISPONIVEL`, `RESERVA_ORCAMENTO_TTL_HORAS`) e os alertas
+  (`orcamentos.ts`; o `ORCAMENTO_CONVERTIDO_DUAS_VEZES` crítico no painel do Dashboard). Na API, `sync/handlers/orcamentos.ts`,
+  `sync/online/orcamentos-online.ts` (o gancho novo `RotaOnline.admitir` põe a recusa do `desativando` e o limite de taxa antes da
+  transação), a guarda única do ERP em `orcamentos/reserva.ts` (`exigirSemReservaVigente`, para o F3-B61 e o F3-B62) e, no
+  `venda.finalizada`, a dependência do orçamento (só pelo `orcamento.criado_no_caixa`, `agregado_tipo = 'orcamento_criado'`, sem ciclo
+  com a conversão) e o aviso `ORCAMENTO_DESCONHECIDO`. Teste: `orcamentos-eventos-online.test.ts`. O
+  "a medir" ficou registrado na decisão 289, para o F3-B66.
 
 #### F3-B61 – Orçamentos no ERP: cadastro, situação e impressão (ERP 15.1)
 - **Tamanho:** M/G · **Rigor:** completo (dinheiro, permissões)
@@ -2912,6 +2929,18 @@ conferida, e o merge fica para depois das 17h (o vigia implanta após a meia-noi
   aos do `calcularVenda`; "Abrir registro" da Auditoria; vitest.
 - **Pronto:** critério 24.3 "orçamento criado no PDV aparece em Vendas › Orçamentos"; um orçamento do ERP importável pelo caixa.
 - **Depende de:** F3-B54, F3-B55, F3-B60.
+- **[Feito (F3-B61)]** README da API › decisão 290, do ERP › decisão 131; ERP 15.1 (as regras Revisar, Limite de desconto, Combo e
+  Duplicar e as rotas); sem migração, sem permissão nova, sem D nova e sem mudança no `versoes_schema`. No shared,
+  `orcamentos-erp.ts` (zod, `situacaoOrcamento` no fuso da loja, `calcularOrcamento` sobre o `calcularVenda`, `textoOrcamento` do
+  "Copiar texto") e o `valoresDoOrcamento` do `orcamento_logado` em `templates.ts`. Na API, `orcamentos/orcamentos.controller.ts`
+  (CRUD, prévia, opções, Marcar resposta, Cancelar, Duplicar, Liberar reserva com `vendas.cancelar`) e `orcamentos/calculo.ts` (a
+  precificação do caixa, o combo numa linha com o preço do kit, o preço mantido na revisão, o id repetido recusado); o limite do
+  usuário é o `orcamentoCabeNoLimite` do shared (a tela e o servidor): cada medida cabe no limite ou não passa do % efetivo do
+  orçamento gravado (no Duplicar, o de origem), com a redução do "Alterar preço" contando, então revisar o texto não pede
+  liberação, mas reduzir a quantidade ou tirar um item com o mesmo R$ pede. No ERP, `paginas/vendas/Orcamentos.tsx`. Testes: `orcamentos-erp.test.ts`, o bloco F3-B61 do
+  `orcamentos-eventos-online.test.ts` (o critério 24.3 na listagem, o do ERP importável pelo caixa e os tombstones pelo
+  `operacao`), `orcamentos-erp.spec.ts` e `Orcamentos.test.tsx`. Fora: a conversão no ERP (F3-B62), o caixa (F3-B63), o envio por
+  e-mail e o link público (D116) e o anúncio (F3-B65).
 
 #### F3-B62 – Converter orçamento em venda no ERP
 - **Tamanho:** M · **Rigor:** completo (grava documento)
@@ -2929,9 +2958,23 @@ conferida, e o merge fica para depois das 17h (o vigia implanta após a meia-noi
 - **Testes:** duas conversões em corrida; inativo recusado; expirado; `orcamentos.converter`; loja não permitida; reserva vigente;
   **excluir o rascunho reabre**, excluir depois da conversão pelo caixa não reabre, cancelar a venda finalizada não reabre.
 - **Depende de:** F3-B56, F3-B61.
+- **[Feito (F3-B62)]** README da API › decisão 291, do ERP › decisão 132; ERP 15.1 (a regra Converter no ERP e a rota); sem
+  migração, sem permissão nova, sem D nova e sem mudança no `versoes_schema` (nada desce diferente ao caixa: o orçamento convertido
+  já descia pelo `operacao`). No shared, a parcela do orçamento no `calcularVenda` (`descontoOrcamento` no total e
+  `descontoItemOrcamento` por item, fora do limite; o que o usuário dá por cima conta e a origem passa a `operador`), o
+  `converterOrcamentoSchema` e o `vendaId` da prévia. Na API, `orcamentos/conversao.ts` (o rascunho a partir do orçamento),
+  `vendas/orcamento-da-venda.ts` (o modo de preço lido da auditoria, as parcelas na proporção da quantidade e a devolução do
+  orçamento ao excluir o rascunho) e o `rascunho-erp.ts` (Manter na linha do orçamento: as unidades até a quantidade dele
+  com o preço dele e as a mais pelo cadastro, o preço de volume perdido no `preco_tabela`, que conta no limite; o vínculo
+  `item_orcamento_id` conferido). A rota pede também `vendas.ver`, como o `POST /vendas`. O `desconto_total_origem` fica `orcamento` quando o orçamento tem desconto no total e o usuário não
+  deu nada por cima (sem desconto no total, nulo, como em qualquer venda). No ERP, o botão e o `ModalConverter` em `Orcamentos.tsx` e
+  o aviso e as parcelas no `FormularioVenda.tsx`. Testes: o bloco F3-B62 do `orcamentos-erp.test.ts`, os dois do
+  `orcamentos-eventos-online.test.ts` (a reserva vigente; o caixa que também converteu), o `venda-calculo.spec.ts`,
+  `Orcamentos.test.tsx` e `FormularioVenda.test.tsx`. Fora: o caixa (F3-B63) e o anúncio (F3-B65).
 
 #### F3-B63 – Orçamento no caixa: importar (F9) e criar
 - **Tamanho:** G · **Rigor:** completo (dinheiro)
+- **[Feito em parte (F3-B63)]** README do PDV › decisão 140, da API › decisão 292; PDV 24.1; migração EF só local `OrcamentosCaixa` (`vendas_orcamento_locais`, `itens_venda_orcamento_locais`); nenhuma na nuvem. Entregue: o portão da onda, a tecla (a API liga o F9 da empresa), a pergunta do início, importar (F9 e `ORC`), a reserva e o canal único com o fallback offline (a consulta antes da reserva, a versão nova no ERP recusa e chama a sincronização, o `POST` sem resposta conferido pela consulta, o evento pendente do caixa), o mesmo orçamento numa venda só do caixa, o cliente e as observações como na conversão do ERP, os "Cascos trazidos" das retornáveis, o preço da linha mantida igual ao do `rascunho-erp.ts` (vetores no shared), tirar o orçamento com a regra do F4 e a auditoria, a terceira parcela do desconto, o `orcamento.convertido` no mesmo commit com o espelho Convertido, soltar ao cancelar e ao tirar o orçamento e a linha adiada. Fica para um bloco seguinte do PR-29: **criar** ("Salvar como orçamento", o encerramento sem venda e a impressão), os diálogos normais na importação (hoje o item com complemento obrigatório, lote, balança, variação, combo ou preço digitado fica de fora com o aviso), soltar ao esvaziar a venda, renovar ao recuperar a suspensa, o aviso do ERP com o botão para a tabela de atalhos (hoje a ajuda da chave) e o aviso do ERP com só `vendas.solicita_id_orcamento` ligada (hoje só a ajuda dela diz que depende de `pdv.orcamento_pdv`; lacuna registrada).
 - **Entregas:**
   - **portão da onda:** `RecursoNuvem.OrcamentoR5 = ("orcamento.criado_no_caixa", 1)`, ao lado do `OndaR3` e do `ComodatoR4`; abre o
     F9, o `ORC` + código e a pergunta do início. Sem o anúncio, o F9 bipa e a venda segue normal;
@@ -2939,16 +2982,19 @@ conferida, e o merge fica para depois das 17h (o vigia implanta após a meia-noi
     ligar só `pdv.orcamento_pdv` não bastaria. Ao gravar a chave = Sim, na empresa ou numa loja, a API liga a linha
     `pedidos_orcamentos` **da empresa** na mesma transação, com auditoria; a loja sem a chave continua bipando, porque o `AcaoLigada`
     do caixa exige a chave e o recurso da onda. Se a tecla já estiver em uso por outra ação habilitada, a chave é gravada, a linha não,
-    e o ERP avisa com um botão para a tabela de atalhos. Desligar a chave não mexe na linha;
+    e o ERP avisa com um botão para a tabela de atalhos (no F3-B63, só a ajuda da chave diz; o aviso com o botão fica para
+    depois). Desligar a chave não mexe na linha;
   - **a pergunta no início da venda** ("Nº do orçamento") só aparece com `vendas.solicita_id_orcamento` **e** `pdv.orcamento_pdv`
     ligadas, o recurso da onda e `pdv.orcamento.importar` no operador; senão a venda começa direto. O ERP avisa quando só a primeira
-    está ligada;
+    está ligada (no F3-B63, só a ajuda estática de `vendas.solicita_id_orcamento`; o aviso pela chave em vigor fica para depois);
   - **importar** (`pdv.orcamento.importar`): F9 › Importar (a lista local dos abertos da loja) ou `ORC` + código; válido mantém o
     preço (`origem_preco = 'orcamento'`) e o desconto; vencido recalcula, sem o desconto, com aviso; reserva online com o fallback
     offline e o aviso, e a regra de canal único (PDV 24.1); o casco não vem do orçamento, entra pela regra normal da venda. Produto com
     grupo de complemento obrigatório, com lote ou pesável abre o diálogo normal, e só o preço do orçamento é mantido (o adicional do
     complemento escolhido na hora soma por cima). `orcamento.convertido` na mesma transação do `venda.finalizada`, com a linha local
-    marcada como convertida;
+    marcada como convertida; nas `dependencias` do envelope da venda, o orçamento só como `{agregado_tipo: "orcamento_criado"}`
+    (ou nada: a nuvem recalcula), **nunca** `orcamento`, que casaria com a própria conversão e prenderia as duas (SYNC 8.5; README
+    da API › decisão 289);
   - **soltar a reserva:** cancelar a venda, tirar o orçamento dela ou esvaziá-la chama o `DELETE` do F3-B60, com melhor esforço
     (offline, vence sozinha em 2 h); a venda suspensa **mantém** a reserva até vencer, e recuperá-la renova;
   - **o desconto do orçamento é uma terceira parcela** do desconto no total no Core (hoje só há a do operador e o crédito dos cascos,
@@ -3017,6 +3063,22 @@ conferida, e o merge fica para depois das 17h (o vigia implanta após a meia-noi
 - **Pronto:** a API da onda em produção antes da 0.16.0; `verificar-local.sh` verde com a matriz de compatibilidade na tabela do PR; D63
   feita; `dotnet test` do PDV no Windows do dono; roteiro registrado.
 - **Depende de:** F3-B60..B63, F3-B53.
+- **[Feito (F3-B65)]** README da API › decisão 293, do PDV › decisão 141, do ERP › decisão 133; SYNC 9.19, 17.5; PDV 24.1;
+  sem migração (nem Drizzle nem EF nova), sem evento, chave ou pacote novo. Os dois `orcamento.*` v1 anunciados juntos;
+  `<Version>` 0.16.0; o ensaio `ReleaseR5E2ETests` (o oitavo caixa: ORC + número, F9, pagamento com o convertido, o
+  cancelamento que solta a reserva); a matriz com a `pdv-v0.15.0` e os quatro estados do orçamento descendo
+  (`vigiarOrcamentosR5` no `servidor.ts`, conferidos no `conferir-compatibilidade.ts`); a atualização direta do 0.13.0,
+  do 0.14.x e do 0.15.0 com a venda pendente e a suspensa e a volta da `OrcamentosCaixa` com a falha de propósito
+  (`AtualizacaoReleaseR5Tests`); `docs/implantacao/roteiro-release-r5.md`, `notas-versao-pdv-0.16.0.md` e a R5 do
+  `checklist-ligar-fase3.md`. **Revisto na hora do bloco:** a publicação não é mais pelo site (D120) e sim pelo workflow
+  "PDV release" no merge (D282), com o pre-release marcado pelo dono (D284) e o merge de dia (D286). O roteiro do
+  Velopack (F3-B8) não foi rodado: **a F3-Q33 volta ao dono** (a pergunta no roteiro da R5; o protótipo fica no
+  repositório até a resposta). **O F3-B63 ficou feito em parte** (o "Salvar como orçamento", os diálogos na importação,
+  soltar ao esvaziar, renovar ao recuperar a suspensa), e este bloco depende dele: publicar a 0.16.0 assim é a
+  **F3-Q49** (D291), com ★(A) seguir e entregar o resto numa 0.16.1 — padrão até a confirmação do dono; o pedido de
+  liberação do merge do PR-29 diz isso. Ficam abertos: o resto do F3-B63, o roteiro da R4 sem registro, e o
+  "Pronto" que depende do dono (a API em produção antes da 0.16.0, o `verificar-local.sh` com a tabela no PR, a D63, o
+  `dotnet test` no Windows e o roteiro registrado).
 
 ### PR-30 – Escala, ressincronização e fechamento
 

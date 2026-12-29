@@ -122,6 +122,18 @@ public static class ChavesConfiguracao
     public const string AlteraPrecoPdv = "pdv.altera_preco_pdv";
 
     /// <summary>
+    /// "Orçamento no PDV" (PDV 24; por loja; padrão desligada; F3-B63): ligada, com o recurso da onda R5 e a tecla
+    /// <c>pedidos_orcamentos</c> habilitada, o F9 importa o orçamento (e o <c>ORC</c> + código no campo da venda).
+    /// </summary>
+    public const string OrcamentoPdv = "pdv.orcamento_pdv";
+
+    /// <summary>
+    /// "Solicita o número do orçamento" no início da venda (PDV 24.1; só PDV; padrão desligada; F3-B63): só vale com a
+    /// <see cref="OrcamentoPdv"/> também ligada.
+    /// </summary>
+    public const string SolicitaIdOrcamento = "vendas.solicita_id_orcamento";
+
+    /// <summary>
     /// Aplica as promoções do cadastro no caixa (PDV 11.4; ERP 8.8; Fase 3, F3-B36; por loja, padrão desligada). O ERP só
     /// deixa ligar com todos os caixas na versão que as aplica (a trava do F3-B12).
     /// </summary>
@@ -280,6 +292,8 @@ public static class ChavesConfiguracao
         [ConsultaOutrasLojas] = true,
         [ExibeEstoqueBusca] = true,
         [AlteraPrecoPdv] = false,
+        [OrcamentoPdv] = false,
+        [SolicitaIdOrcamento] = false,
         [Promocoes] = false,
         [ExibeFotoProduto] = false,
         [ForcaEscolhaVendedor] = false,

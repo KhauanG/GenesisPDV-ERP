@@ -90,6 +90,38 @@ public class ConsultasOnlineTests
     private static RequisicaoReservaVale Pedido(string? conferencia = "0427") => new(Venda, Pagamento, "3.00", conferencia);
 
     [Fact]
+    public async Task Orcamento_consulta_reserva_e_liberacao_pelas_rotas_com_a_fixture()
+    {
+        // F3-B63: as três rotas do F3-B60 respondem o orçamento como a nuvem o tem; o 409 ORCAMENTO_INDISPONIVEL é recusa
+        // (com o motivo), não indisponível.
+        var orcamento = Guid.Parse("01a18760-5a6b-7c8d-9e0f-1a2b3c4d5f21");
+        var conflito = false;
+        var (consultas, api) = Montar((m, _) => Task.FromResult(m.Method == HttpMethod.Post && conflito
+            ? Erro(HttpStatusCode.Conflict, "ORCAMENTO_INDISPONIVEL", """{"motivo":"reservado","numero_caixa":3}""")
+            : Json(m.Method == HttpMethod.Post ? HttpStatusCode.Created : HttpStatusCode.OK, Fixtures.Sync("orcamento.consulta.resposta.json"))));
+
+        var consulta = await consultas.ConsultarOrcamentoAsync(321, Ct);
+        Assert.Equal((321, false, true), (consulta.Resposta!.Codigo, consulta.Resposta.Vencido, consulta.Resposta.Reserva!.Propria));
+        var operacao = Guid.CreateVersion7();
+        Assert.NotNull((await consultas.ReservarOrcamentoAsync(orcamento, operacao, Ct)).Resposta);
+        Assert.NotNull((await consultas.LiberarReservaOrcamentoAsync(orcamento, Guid.CreateVersion7(), Ct)).Resposta);
+        conflito = true;
+        var recusa = await consultas.ReservarOrcamentoAsync(orcamento, Guid.CreateVersion7(), Ct);
+        Assert.Equal("ORCAMENTO_INDISPONIVEL", recusa.Codigo);
+        Assert.False(recusa.Indisponivel);
+
+        Assert.Equal(
+            [
+                "GET /sync/consultas/orcamentos/321",
+                $"POST /sync/consultas/orcamentos/{orcamento:D}/reservar",
+                $"DELETE /sync/consultas/orcamentos/{orcamento:D}/reservar",
+                $"POST /sync/consultas/orcamentos/{orcamento:D}/reservar",
+            ],
+            api.Envios.Select(e => $"{e.Pedido.Method} {e.Pedido.RequestUri!.PathAndQuery}"));
+        Assert.Equal(operacao.ToString("D"), api.Envios[1].Pedido.Headers.GetValues("X-Requisicao-Id").Single());
+    }
+
+    [Fact]
     public async Task Vale_reserva_estado_e_busca_pelas_rotas_com_as_fixtures()
     {
         var (consultas, api) = Montar((m, _) => Task.FromResult(Json(

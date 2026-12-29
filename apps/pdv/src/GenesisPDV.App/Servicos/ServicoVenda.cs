@@ -29,6 +29,9 @@ public enum TipoResultadoEntrada
     /// <summary>Combo com alternativas: a tela abre o diálogo Montar combo (PDV 10.9.1).</summary>
     MontarCombo,
 
+    /// <summary>O <c>ORC</c> + código lido no campo da venda importou o orçamento (PDV 24.1; F3-B63): a tela mostra o aviso.</summary>
+    OrcamentoImportado,
+
     /// <summary>Produto com complementos, com o recurso da onda: a tela abre o diálogo dos complementos (PDV 10.2; F3-B15).</summary>
     EscolherComplementos,
 
@@ -89,7 +92,8 @@ public sealed record ResultadoEntrada(
     string? Codigo = null,
     ProdutoResolvido? Resolvido = null,
     EtiquetaLida? Etiqueta = null,
-    AutorizacaoPeso? Peso = null);
+    AutorizacaoPeso? Peso = null,
+    OrcamentoImportado? Orcamento = null);
 
 public sealed record ResultadoFinalizacao(Venda Venda, long SequenciaEvento, string? TextoCupom, IReadOnlyList<string> Avisos);
 
@@ -458,6 +462,12 @@ public sealed partial class ServicoVenda(
         if (entrada.Codigo is { } lidoCupom && Core.Vales.CodigoVale.ConferirCupomTroca(lidoCupom).Valido && await TrocaDisponivelAsync(ct))
         {
             throw new RegraNegocioException(MensagemCupomTrocaNoCampo);
+        }
+
+        // O orçamento (ORC + código, F3-B63) lido no campo da venda: importa, em vez de procurar o produto.
+        if (entrada.Codigo is { } lidoOrcamento && !entrada.ComMultiplicador && EhCodigoOrcamento(lidoOrcamento) && await OrcamentoDisponivelAsync(ct))
+        {
+            return new ResultadoEntrada(TipoResultadoEntrada.OrcamentoImportado, Orcamento: await ImportarOrcamentoAsync(lidoOrcamento, ct));
         }
 
         switch (entrada.Tipo)
@@ -2731,7 +2741,8 @@ public sealed partial class ServicoVenda(
                 };
             }
 
-            sequencia = await repositorio.EncerrarAsync(venda, evento, ct: ct);
+            // F3-B63 (PDV 24.1): a conversão do orçamento importado sobe logo depois da venda, no mesmo commit.
+            sequencia = await repositorio.EncerrarAsync(venda, evento, ct: ct, seguintes: await EventosDoOrcamentoAsync(venda, ct));
         }
         catch
         {
@@ -2855,6 +2866,8 @@ public sealed partial class ServicoVenda(
         Atual = null;
         _semEstoqueLiberados.Clear();
         AvisoEstoque = null;
+        // O orçamento importado volta a ficar livre para outro caixa (F3-B63): melhor esforço, offline vence em 2 h.
+        await SoltarReservaOrcamentoAsync(venda.OrcamentoId);
         // A venda da troca imediata não concluída: o vale sai com o saldo livre (F3-B47).
         if (await ImprimirCreditoPendenteAsync(null, ct) is { } avisoVale)
         {

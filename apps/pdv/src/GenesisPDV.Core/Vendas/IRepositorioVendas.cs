@@ -108,9 +108,13 @@ public interface IRepositorioVendas
     /// <summary>
     /// Grava a venda finalizada/cancelada, o evento do outbox e a auditoria num único commit; libera a tela. Sem
     /// <paramref name="evento"/> (venda em andamento cancelada no terminal real da Fase 1B, D18) nada vai para o outbox e
-    /// a sequência devolvida é 0.
+    /// a sequência devolvida é 0. <paramref name="seguintes"/>: os eventos que sobem logo depois do <paramref name="evento"/>,
+    /// no mesmo commit (o <c>orcamento.convertido</c> da venda que importou o orçamento, F3-B63); a sequência devolvida é a
+    /// do <paramref name="evento"/>.
     /// </summary>
-    Task<long> EncerrarAsync(Venda venda, EventoParaOutbox? evento, RegistroAuditoria? auditoria = null, CancellationToken ct = default);
+    Task<long> EncerrarAsync(
+        Venda venda, EventoParaOutbox? evento, RegistroAuditoria? auditoria = null, CancellationToken ct = default,
+        IReadOnlyList<EventoParaOutbox>? seguintes = null);
 
     /// <summary>
     /// Grava a venda já suspensa (<c>Venda.Suspender</c>; PDV 22.3; F3-B23) com a linha de <c>vendas_suspensas_locais</c> e
