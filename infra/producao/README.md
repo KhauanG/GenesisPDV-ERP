@@ -1651,21 +1651,25 @@ docker start genesis-api
 Apague o `_antigo` só depois de conferido:
 `implantar.sh backup psql postgres -c 'drop database genesis_emp_1001_antigo'`.
 
-**O `pos-restauracao`, depois de restaurar o banco de uma empresa** (F3-B71; README da API › decisão 295). O banco
+**O `pos-restauracao`, depois de restaurar o banco de uma empresa** (F3-B71; README da API › decisões 295 e 296). O banco
 voltou no tempo, os caixas não: cada um guarda até onde já recebeu da nuvem (o cursor) e só pede o que vem depois. Sem
 o comando, o que o ERP mudar depois da restauração ganha um número de versão abaixo do que o caixa já viu e **não desce**
 (o preço novo não chega ao caixa), e a numeração das vendas e dos vales pode repetir um número já usado. Com a API
 **parada** (`docker stop genesis-api` antes: com o container `genesis-api` rodando, o `implantar.sh` recusa e não faz
 nada; e o comando confere, antes de começar e antes de cada passo, que a API não está conectada ao banco da empresa,
 saindo com o código 1 se estiver; essa segunda conferência sozinha não bastaria, porque a API ligada sem movimento fica
-sem conexão com o banco), ele: (1) salta a sequência de versões da empresa um bilhão acima da maior entre a restaurada
-e o cursor que os caixas ativos informaram (um cursor absurdo, acima da sequência mais o salto, é ignorado e contado na
-saída; se o salto passaria do maior número seguro, recusa sem mudar nada: chame a sessão); (2) "toca" todas as linhas
+sem conexão com o banco), ele: (1) salta a sequência de versões da empresa um bilhão acima da maior entre a restaurada,
+a que as execuções anteriores do comando deixaram (anotada no banco de controle, que a restauração da empresa não
+volta: restaurar o mesmo backup de novo continua seguro) e o cursor que os caixas ativos informaram (um cursor absurdo,
+acima da sequência mais o salto, é ignorado e contado na saída; se o salto passaria do maior número seguro, recusa sem
+mudar nada: chame a sessão); (2) "toca" todas as linhas
 que descem aos caixas, em lotes de 500, sem mudar o conteúdo (só a versão; dos vales e do status das vendas, só os dos
 últimos 90 dias, a janela do caixa); (3) acerta a numeração de cada caixa no maior entre o valor restaurado, os números
-das vendas e dos vales gravados e o último que o caixa informou (dentro da margem da numeração; o heartbeat e o envio
-seguintes completam); (4) pede `ressincronizar` a cada caixa ativo ou em desativação. Pode rodar de novo (o resultado é o
-mesmo) e só imprime contagens. Depois, os caixas reenviam sozinhos as vendas e os eventos que a nuvem não tem (eventos
+das vendas e dos vales gravados e o último que o caixa informou (os dois dentro da margem da numeração; o heartbeat e o
+envio seguintes completam); no caixa 00 de cada loja (o dos vales e das vendas do ERP, que nenhum caixa informa), mais
+uma folga de 10.000 números acima do maior conhecido, para o ERP não repetir o número de um vale ou de uma venda que
+emitiu depois do backup e o cliente tem no papel; (4) pede `ressincronizar` a cada caixa ativo ou em desativação. Pode rodar de novo (o resultado é o
+mesmo; o caixa 00 só ganha a folga de novo se algo foi gravado ou restaurado no meio) e só imprime contagens. Depois, os caixas reenviam sozinhos as vendas e os eventos que a nuvem não tem (eventos
 idempotentes) e baixam o cadastro inteiro de novo, com a nuvem vencendo; o caixa do 0.13.0 em diante aceita as
 versões novas sem atualização. **Limite conhecido:** um cadastro criado no ERP **depois** do backup não existe mais na
 nuvem, mas continua no caixa até a sombra do catálogo (F3-B68): nesse intervalo, recriar o produto no ERP deixa dois no

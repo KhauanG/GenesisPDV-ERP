@@ -444,14 +444,15 @@ public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
         foreach (var l in linhas)
         {
             resultado[l.ProdutoId] += l.Quantidade;
-            versaoLinha[l.ProdutoId] = Math.Max(versaoLinha.GetValueOrDefault(l.ProdutoId), l.Versao);
+            // A maior entre as linhas do produto; negativa só se todas ficaram com a marca da ressincronização.
+            versaoLinha[l.ProdutoId] = versaoLinha.TryGetValue(l.ProdutoId, out var v) ? Math.Max(v, l.Versao) : l.Versao;
         }
 
         var cursor = await db.EstadoSincronizacao.AsNoTracking().Where(e => e.Fluxo == "estoque").Select(e => (long?)e.Cursor).FirstOrDefaultAsync(ct) ?? 0;
         var eventos = await db.EventosSaida.AsNoTracking()
             .Where(e => e.Tipo == "venda.finalizada"
                         && (e.Status != StatusEventoSaida.Confirmado || e.VersaoNuvemFim == null || e.VersaoNuvemFim > cursor))
-            .Select(e => new { e.Status, e.VersaoNuvem, e.VersaoSchema, e.Payload, e.Resultado })
+            .Select(e => new { e.Status, e.VersaoNuvem, e.VersaoNuvemFim, e.VersaoSchema, e.Payload, e.Resultado })
             .ToListAsync(ct);
 
         // C11b: a venda finalizada cancelada no caixa (forma A) devolve o estoque na nuvem; até o estorno se refletir, o
@@ -459,7 +460,7 @@ public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
         var cancelamentos = await db.EventosSaida.AsNoTracking()
             .Where(e => e.Tipo == "venda.cancelada"
                         && (e.Status != StatusEventoSaida.Confirmado || e.VersaoNuvemFim == null || e.VersaoNuvemFim > cursor))
-            .Select(e => new { e.AgregadoId, e.Status, e.VersaoNuvem, e.Resultado })
+            .Select(e => new { e.AgregadoId, e.Status, e.VersaoNuvem, e.VersaoNuvemFim, e.Resultado })
             .ToListAsync(ct);
         var vendasCanceladas = cancelamentos.Where(c => !Descartado(c.Resultado)).Select(c => c.AgregadoId).Distinct().ToList();
         var finalizadas = await db.EventosSaida.AsNoTracking()
@@ -483,8 +484,7 @@ public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
                     continue;
                 }
 
-                var refletido = e.Status == StatusEventoSaida.Confirmado && e.VersaoNuvem is { } v && versaoLinha.GetValueOrDefault(produtoId) > v;
-                if (!refletido)
+                if (!RefletidoNaLinha(e.Status, e.VersaoNuvem, e.VersaoNuvemFim, versaoLinha.GetValueOrDefault(produtoId)))
                 {
                     resultado[produtoId] -= quantidade;
                 }
@@ -508,7 +508,7 @@ public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
                 var jaVoltou = Math.Min(baixa, devolvido.GetValueOrDefault(produtoId));
                 devolvido[produtoId] = devolvido.GetValueOrDefault(produtoId) - jaVoltou;
                 var quantidade = baixa - jaVoltou;
-                var refletido = c.Status == StatusEventoSaida.Confirmado && c.VersaoNuvem is { } v && versaoLinha.GetValueOrDefault(produtoId) > v;
+                var refletido = RefletidoNaLinha(c.Status, c.VersaoNuvem, c.VersaoNuvemFim, versaoLinha.GetValueOrDefault(produtoId));
                 if (resultado.ContainsKey(produtoId) && !refletido && quantidade > 0m)
                 {
                     resultado[produtoId] += quantidade;
@@ -518,10 +518,9 @@ public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
 
         // F3-B47 (PDV 29.1; MD 4.5): o item da troca que volta ao estoque entra no estimado até a nuvem refletir a
         // entrada; a avaria, o produzido, o kit, o serviço e o produto sem controle de estoque nunca (D93, D218).
-        foreach (var (status, versaoNuvem, produtoId, quantidade) in await EntradasDeTrocaAsync(db, resultado.Keys, cursor, ct))
+        foreach (var (status, versaoNuvem, versaoNuvemFim, produtoId, quantidade) in await EntradasDeTrocaAsync(db, resultado.Keys, cursor, ct))
         {
-            var refletido = status == StatusEventoSaida.Confirmado && versaoNuvem is { } v && versaoLinha.GetValueOrDefault(produtoId) > v;
-            if (!refletido)
+            if (!RefletidoNaLinha(status, versaoNuvem, versaoNuvemFim, versaoLinha.GetValueOrDefault(produtoId)))
             {
                 resultado[produtoId] += quantidade;
             }
@@ -534,16 +533,16 @@ public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
     /// Os itens dos <c>troca.registrada</c> ainda não refletidos (o mesmo filtro dos eventos de venda) com destino
     /// "estoque" e produto com saldo próprio no espelho, só dos <paramref name="produtos"/> pedidos.
     /// </summary>
-    private static async Task<List<(string Status, long? VersaoNuvem, Guid Produto, decimal Quantidade)>> EntradasDeTrocaAsync(
+    private static async Task<List<(string Status, long? VersaoNuvem, long? VersaoNuvemFim, Guid Produto, decimal Quantidade)>> EntradasDeTrocaAsync(
         PdvDbContext db, IEnumerable<Guid> produtos, long cursor, CancellationToken ct)
     {
         var eventos = await db.EventosSaida.AsNoTracking()
             .Where(e => e.Tipo == "troca.registrada"
                         && (e.Status != StatusEventoSaida.Confirmado || e.VersaoNuvemFim == null || e.VersaoNuvemFim > cursor))
-            .Select(e => new { e.Status, e.VersaoNuvem, e.Payload, e.Resultado })
+            .Select(e => new { e.Status, e.VersaoNuvem, e.VersaoNuvemFim, e.Payload, e.Resultado })
             .ToListAsync(ct);
         var pedidos = produtos.ToHashSet();
-        var linhas = new List<(string, long?, Guid, decimal)>();
+        var linhas = new List<(string, long?, long?, Guid, decimal)>();
         foreach (var e in eventos.Where(e => !Descartado(e.Resultado)))
         {
             using var doc = JsonDocument.Parse(e.Payload);
@@ -557,7 +556,7 @@ public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
                 var produto = Guid.Parse(i.GetProperty("produto_id").GetString()!);
                 if (i.GetProperty("destino").GetString() == "estoque" && pedidos.Contains(produto))
                 {
-                    linhas.Add((e.Status, e.VersaoNuvem, produto, Decimal(i.GetProperty("quantidade"))));
+                    linhas.Add((e.Status, e.VersaoNuvem, e.VersaoNuvemFim, produto, Decimal(i.GetProperty("quantidade"))));
                 }
             }
         }
@@ -567,13 +566,13 @@ public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
             return [];
         }
 
-        var ids = linhas.Select(l => l.Item3).Distinct().ToList();
+        var ids = linhas.Select(l => l.Item4).Distinct().ToList();
         var semBaixaPropria = new[] { TipoProduto.Kit, TipoProduto.Produzido, TipoProduto.Servico };
         var comSaldo = await db.Produtos.AsNoTracking()
             .Where(p => ids.Contains(p.Id) && p.ControlaEstoque && !semBaixaPropria.Contains(p.Tipo))
             .Select(p => p.Id)
             .ToListAsync(ct);
-        return linhas.Where(l => comSaldo.Contains(l.Item3)).ToList();
+        return linhas.Where(l => comSaldo.Contains(l.Item4)).ToList();
     }
 
     /// <summary>O devolvido por produto em cada venda, pelas trocas registradas neste caixa (o cancelamento da venda trocada).</summary>
@@ -740,13 +739,13 @@ public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
                      .Where(s => s.PessoaId == definitivo && s.ExcluidoEm == null).ToListAsync(ct))
         {
             resultado[l.ProdutoVasilhameId] = resultado.GetValueOrDefault(l.ProdutoVasilhameId) + l.Quantidade;
-            versaoLinha[l.ProdutoVasilhameId] = Math.Max(versaoLinha.GetValueOrDefault(l.ProdutoVasilhameId), l.Versao);
+            versaoLinha[l.ProdutoVasilhameId] = versaoLinha.TryGetValue(l.ProdutoVasilhameId, out var v) ? Math.Max(v, l.Versao) : l.Versao;
         }
 
         var cursor = await db.EstadoSincronizacao.AsNoTracking().Where(e => e.Fluxo == "pessoas").Select(e => (long?)e.Cursor).FirstOrDefaultAsync(ct) ?? 0;
         bool Refletido(string status, long? versaoNuvem, long? versaoNuvemFim, Guid casco) =>
-            status == StatusEventoSaida.Confirmado
-            && ((versaoNuvem is { } v && versaoLinha.GetValueOrDefault(casco) > v) || (versaoNuvemFim is { } fim && cursor >= fim));
+            RefletidoNaLinha(status, versaoNuvem, versaoNuvemFim, versaoLinha.GetValueOrDefault(casco))
+            || (status == StatusEventoSaida.Confirmado && versaoNuvemFim is { } fim && cursor >= fim);
 
         // Pré-filtro de custo no SQL (como o saldo estimado do estoque; a eventos_saida não é purgada e, com a v3 anunciada,
         // toda venda é v3): o evento confirmado com versao_nuvem_fim até o cursor do fluxo pessoas já está refletido (o
@@ -872,6 +871,18 @@ public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
 
     private static decimal Decimal(JsonElement e) =>
         e.ValueKind == JsonValueKind.String ? decimal.Parse(e.GetString()!, CultureInfo.InvariantCulture) : e.GetDecimal();
+
+    /// <summary>
+    /// O evento confirmado já está na linha do espelho (MD 4.5): a linha tem versão acima da <c>versao_nuvem</c> dele ou,
+    /// com a marca da ressincronização (F3-B71; README › decisão 143: a <c>versao</c> negativa, <c>-cursor</c> da hora em
+    /// que a nuvem restaurada foi percebida, que a linha guarda até a nuvem mandar a dela), o fim dele até aquele cursor:
+    /// a linha que a nuvem restaurada não mandou de novo continua com tudo o que o caixa tinha puxado. Sem a regra, a
+    /// emissão e o uso já confirmados de um vale que a nuvem perdeu voltariam a contar (o estimado subiria), e a venda
+    /// confirmada baixaria de novo o saldo do produto.
+    /// </summary>
+    public static bool RefletidoNaLinha(string status, long? versaoNuvem, long? versaoNuvemFim, long versaoLinha) =>
+        status == StatusEventoSaida.Confirmado
+        && ((versaoNuvem is { } v && versaoLinha > v) || (versaoLinha < 0 && versaoNuvemFim is { } fim && fim <= -versaoLinha));
 
     /// <summary>
     /// <c>resultado.descartado = true</c>: o evento foi descartado na fila de decisão do ERP (decisão final na nuvem). Também

@@ -6926,7 +6926,8 @@ reimpresso continua o original, com o número do caixa.
      que via o teto da nuvem abaixo do cursor (o banco da nuvem voltou de um backup) gravava `ressincronizar = 1` e o
      ciclo **pulava o fluxo** até um comando do ERP; e mesmo com o cursor em 0 a linha local com `versao` maior que a
      da nuvem restaurada não era trocada (`excluded.versao > versao`). Agora o
-     `AplicadorPull.AtenderRessincronizacaoAsync(fluxo)` atende a marca, numa transação do SQLite: `versao = 0` nas
+     `AplicadorPull.AtenderRessincronizacaoAsync(fluxo)` atende a marca, numa transação do SQLite: `versao = 0` (desde a
+     decisão 143, a marca `-cursor`, que guarda o cursor de antes para o evento confirmado continuar refletido) nas
      tabelas espelho do fluxo (as do `EsquemaNuvem` com o papel `Espelho`, a coluna conferida no `pragma table_info`),
      **fora** as linhas `criado_localmente = 1` e, nas tabelas **sem** linha adiada, as com evento pendente do próprio
      agregado (o mesmo `Pendente` do adiamento: pendente, enviando, erro temporário ou rejeitado que o ERP não
@@ -6962,3 +6963,33 @@ reimpresso continua o original, com o número do caixa.
      atendido no começo do ciclo, com o primeiro pull já do cursor 0) e o
      `Nuvem_restaurada_com_teto_menor_que_o_cursor_nao_conclui_o_fluxo_e_grava_o_erro` da carga inicial, agora com a
      tentativa seguinte concluindo e liberando o login.
+143. **A marca da ressincronização guarda o cursor de antes na `versao` (negativa), e o evento confirmado continua
+     refletido** (Fase 3, F3-B71, revisão de segurança D63 do PR; corrige a decisão 142; sem migração). Com a
+     `versao` 0 e o cursor 0 gravados juntos, o caixa perdia as duas provas de que um evento já confirmado estava no
+     espelho (a `versao` da linha acima da `versao_nuvem` dele e o cursor do fluxo acima do `versao_nuvem_fim`), e a
+     `eventos_saida` não é purgada: o vale de troca de 100,00 emitido aqui e usado em 30,00 depois do backup, que a
+     nuvem restaurada não tem e não manda de novo, voltava a contar a emissão e o uso (estimado 140,00 em vez de
+     70,00, aceito offline); e a venda confirmada de cada produto baixava de novo o saldo estimado (venda recusada por
+     estoque com o bloqueio ligado). Agora o `AtenderRessincronizacaoAsync` grava, no lugar do 0, a **marca `-cursor`**
+     (o cursor do fluxo na hora em que a nuvem restaurada foi percebida, negativo): `update … set versao = -$cursor
+     where versao <> 0 and versao > -$cursor`, com as mesmas exceções de antes (a versão 0, o `criado_localmente`, e o
+     pendente das tabelas sem adiamento); a marca maior (de uma ressincronização anterior com cursor maior) fica.
+     Qualquer `versao` da nuvem passa da marca, então a nuvem continua vencendo quando manda a linha (o
+     `excluded.versao > versao`, o adiamento e a adiada liberada, `adiada.Versao > vale.Versao`, não mudam). Enquanto a
+     linha tem a marca, o evento confirmado com `versao_nuvem_fim` até aquele cursor está refletido nela
+     (`ConsultasVendaLocal.RefletidoNaLinha`, usado no `RepositorioVales.Refletido`, no `SaldosEstimadosAsync` (venda,
+     cancelamento e troca) e no `ComodatoEstimadoAsync`): a linha que a nuvem não mandou de novo continua com tudo o que
+     o caixa tinha puxado. Quando a linha da nuvem restaurada chega, vale a regra de sempre (o uso que a nuvem perdeu
+     volta a contar até a linha ou o cursor passarem dele). No saldo de estoque e no de comodato, a versão do produto é
+     a maior entre as linhas dele (antes, o 0 de partida escondia a negativa), e a marca só vale com todas as linhas
+     marcadas. Com o cursor 0 na hora (carga inicial do zero), a marca é 0, como antes. **Limite conhecido:** o evento
+     que estava pendente na hora e que a nuvem restaurada confirma com a `versao_nuvem_fim` dela, abaixo do cursor da
+     marca, passa por refletido na linha marcada até a linha da nuvem chegar (a adiada ou a do pull do zero, que vem no
+     mesmo ciclo). Compatibilidade: só o SQLite do caixa; voltando à 0.16.0 com linhas marcadas, a regra antiga trata a
+     negativa como a 0 (o comportamento da decisão 142). A ocorrência `NUVEM_RESTAURADA` continua com o campo
+     `linhas_zeradas` (agora as linhas marcadas). Testes: `NuvemRestauradaTests` (a marca `-cursor` no lugar do 0, a
+     maior que fica e a que acompanha o cursor maior; o vale emitido e usado aqui, já confirmado e perdido pela nuvem:
+     70,00 antes e depois do pull do zero; o vale que a nuvem tem com o saldo de antes do uso: o uso volta a contar
+     quando a linha dela chega) e `CancelamentoFinalizadaDadosTests.Venda_confirmada_continua_refletida_na_linha_marcada_pela_nuvem_restaurada`
+     (a venda confirmada no espelho não baixa de novo com a linha marcada; com a marca de antes dela, baixa; com a linha
+     da nuvem restaurada, a regra de sempre).

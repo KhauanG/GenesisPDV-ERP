@@ -85,7 +85,7 @@ curl -X POST localhost:3000/api/auth/login -H 'content-type: application/json' \
 | `db:referencias [--empresas=…]`                                                                                                       | Recarrega referências nacionais, catálogo de permissões e seed em todas as empresas                                                                                                                 |
 | `db:ncm:atualizar [--simular] [--empresas=…] [--arquivo=<caminho>\|-] [--url=…] [--permitir-encerramento-em-massa]` | Baixa a tabela NCM vigente do Siscomex (`SISCOMEX_NCM_URL`) ou lê o arquivo, confere o formato e aplica em cada empresa com o relatório (incluídos, encerrados, produtos com NCM inválido) e o `ressincronizar_fluxo referencia` (decisão 193) |
 | `db:particoes`                                                                                                                        | Garante as partições mensais de `auditoria` (12 meses à frente) — agendar mensalmente                                                                                                               |
-| `db:pos-restauracao --empresa <codigo>` | Depois de restaurar o banco de uma empresa de um backup e do `migrar-empresas`, **com a API parada** (na VPS o `implantar.sh` recusa com o container `genesis-api` rodando; a CLI recusa se a role de runtime estiver conectada, antes de cada passo): salta a `seq_versao` acima dos cursores dos caixas, toca as linhas que descem a eles, acerta a `numeracoes` e pede `ressincronizar` aos terminais; repetível, só contagens (decisão 295) |
+| `db:pos-restauracao --empresa <codigo>` | Depois de restaurar o banco de uma empresa de um backup e do `migrar-empresas`, **com a API parada** (na VPS o `implantar.sh` recusa com o container `genesis-api` rodando; a CLI recusa se a role de runtime estiver conectada, antes de cada passo): salta a `seq_versao` acima dos cursores dos caixas e do piso das execuções anteriores (no `genesis_control`), toca as linhas que descem a eles, acerta a `numeracoes` (o caixa 00 com a folga de 10.000) e pede `ressincronizar` aos terminais; repetível, só contagens (decisões 295 e 296) |
 | `db:preencher-seq-lancamento [--empresas=…] [--saida=quebras.csv]` | Dá a ordem de lançamento (`seq_lancamento`) aos movimentos de estoque antigos, cria o índice da linha e relata as linhas do razão com a cadeia quebrada, também depois da migração, sem nada a preencher (decisão 146); o `db:migrate:empresas` já roda o preenchimento antes da `0017` |
 | `db:recalcular-saldos (--empresa=100001[,…] \| --todas) [--estoque=<id>] [--produto=<id>] [--corrigir] [--saida=relatorio.csv]` | Refaz `saldos_estoque` pelo razão (replay por `seq_lancamento`) e confere `produtos.custo_medio`: diz "idêntico" ou lista cada linha divergente (gravado, recalculado, diferença, primeiro movimento divergente); `--corrigir` regrava só a projeção, sob a trava, e o saldo certo desce ao PDV. Sem filtro e idêntico, resolve o `RAZAO_SALDO_DIVERGENTE` aberto. Sai com 2 se diverge sem `--corrigir` (decisão 147) |
 | `empresa:criar --razao-social … --cnpj … [--plano padrao] [--regime simples_nacional] [--codigo N] [--admin-login admin] [--canario]` | Provisiona uma empresa                                                                                                                                                                              |
@@ -11329,6 +11329,7 @@ pela recomendação, aval do dono de 24/12/2026).
      nos dois roteiros do `infra/producao/README.md` › Restaurar, depois do `migrar-empresas` e antes de a API subir,
      e no ensaio de desastre do `testar-local.sh` (duas vezes: a segunda não avança numeração). O `implantar.sh
      migrar-banco` não mudou: a migração da VPS já estava concluída, e o roteiro de uma vez só vai no corpo do PR.
+     O piso das execuções anteriores, a folga do caixa `00` e a margem dos documentos vieram na decisão 296.
      **Limite conhecido:** o cadastro criado no ERP depois do backup não existe mais na nuvem e continua no caixa até a
      sombra (F3-B68); recriar o produto nesse intervalo deixa dois no caixa com o mesmo código. Compatibilidade: nada
      muda no protocolo; o caixa do 0.13.0 em diante aplica as linhas tocadas como qualquer alteração (versão maior que
@@ -11345,6 +11346,44 @@ pela recomendação, aval do dono de 24/12/2026).
      pos-restauracao` recusa com o container rodando, sem chamar a tarefa; parado ou sem o container, roda). A janela
      do status de venda é o mesmo predicado do pull (`statusVendaNaJanela`, exportado de `sync/fluxos.ts`, como o
      `valeNaJanela`).
+
+296. **`db:pos-restauracao`: o piso e o caixa `00` guardados no controle, e o documento só dentro da margem** (Fase 3,
+     F3-B71, revisão de segurança D63 do PR; corrige a decisão 295; sem migração). Três brechas da 295: (a) o salto
+     saía só do que vem no próprio backup (`seq_versao.last_value` e `terminais.cursor_pull`), e o mesmo backup
+     restaurado de novo (ou um mais antigo, quando o mais novo está corrompido) depois de uma execução cujas versões os
+     caixas já puxaram dava às linhas tocadas versões **abaixo do cursor** deles: o caixa da 0.13.0 à 0.16.0 recebia o
+     `ressincronizar`, mas guardava a `versao` local maior e recusava a linha (o preço da nuvem não chegava, e o
+     comando imprimia sucesso); (b) o caixa de sistema (`00`) é numerado pela própria nuvem (os vales do ERP,
+     `proximoCodigoNuvem`, e as vendas do ERP, `criarRascunhoErp`) e nenhum terminal informa o último número: o vale ou
+     a venda que o ERP emitiu depois do backup sumia do banco, mas o papel e os espelhos dos caixas ficavam, e o próximo
+     documento do ERP saía **com o mesmo número** (no caixa, dois vales vivos com o mesmo código, o `ix_vales_codigo`
+     não é único); (c) o maior sequencial dos documentos entrava sem margem, e um `VC<loja><caixa>9999998<dv>` gravado
+     por um terminal com defeito (o vale fora da margem entra na nuvem sem mover a numeração, decisão 212) levava a
+     numeração do caixa ao fim da faixa (a ativação seguinte passaria do `VALE_NUMERO_MAXIMO`). Agora: as marcas de cada
+     execução ficam no `genesis_control`, fora do banco restaurado, como `auditoria_plataforma` da empresa com a ação
+     `pos_restauracao` (sem migração; `registrarPosRestauracao`), uma logo depois do salto (`fase: 'salto'`, com
+     `seq_antes`, `seq_depois` e `salto_numeracao_nuvem`) e outra no fim (`fase: 'concluida'`, mais `seq_fim`, a
+     `seq_versao` depois do toque, e `numeracoes_nuvem`, o `ultimo_numero` de cada numeração viva do caixa `00`,
+     `<caixa_id>:<tipo>`). A CLI lê o histórico (`lerHistoricoPosRestauracao`: os números só com cara de número) antes
+     de começar e passa a `posRestauracao`. **(a)** O salto é `greatest(last_value, piso, cursor plausível) + SALTO`,
+     com o **piso** = a maior `seq_depois`/`seq_fim` das execuções anteriores, e o plausível dos cursores vai até
+     `greatest(last_value, piso) + SALTO`; a recusa acima de `TETO_SEQ_VERSAO` continua. **(b)** No caixa `00`
+     (`caixas.sistema`), a numeração de venda e de vale vai ao maior entre o de sempre e o do fim das execuções
+     anteriores, mais **`SALTO_NUMERACAO_NUVEM` (10.000)**, limitado a `VALE_NUMERO_MAXIMO` no vale e a
+     `INICIO_FAIXA_RENUMERACAO - 1` na venda; não salta de novo só na **repetição pura**: a `seq_versao` de agora igual à
+     `seq_fim` da última execução, concluída (nada gravado nem restaurado no meio). Com a API tendo gravado no meio, a
+     repetição salta outra vez (10.000 números a mais, sem estrago). **(c)** O maior número dos documentos só conta até o
+     restaurado mais a margem (`NUMERACAO_MARGEM_CAIXA`; a venda também abaixo da faixa de renumeração), e o que passa
+     dela é contado (`documentosForaDaMargem`, a saída diz quantos) e fica de fora, como o informado. A saída diz também
+     o piso usado e se o caixa `00` ganhou a folga. **Limites conhecidos:** o backup tirado entre o fim do comando e a
+     subida da API tem a `seq_versao` igual à `seq_fim` e, restaurado, conta como repetição pura (o caixa `00` não salta;
+     a janela é de minutos); e o `genesis_control` restaurado junto (a VPS inteira perdida) perde as marcas, como perde
+     o resto. Testes: `test/integracao/pos-restauracao.test.ts` (o caixa `00` com a folga acima do restaurado, o vale 41
+     que o ERP entregou depois do backup não sai de novo; as duas marcas no controle depois da CLI; o vale `…9999998` do
+     caixa 02 fora da conta, a numeração dele no 9; a repetição depois de a API gravar salta o `00` de novo, a pura não
+     muda nada; e o mesmo backup restaurado outra vez: a sequência acima do piso e do cursor que o caixa tinha puxado,
+     nenhuma linha dos fluxos com `versao` até ele, o `00` acima do que as execuções anteriores deixaram, e o caixa
+     recebe o catálogo do cursor dele).
 
 ## O que ainda não foi feito (Fase 0)
 

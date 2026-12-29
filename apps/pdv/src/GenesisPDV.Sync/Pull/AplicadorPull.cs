@@ -197,12 +197,12 @@ public sealed class AplicadorPull(FabricaPdvDb fabrica, IRelogio relogio, ILogge
     /// agregado do evento. Constantes, nunca da rede. O <c>is not null</c> é de propósito: um nulo na lista do
     /// <c>not in</c> faria o <c>update</c> não pegar linha nenhuma.
     /// <para>
-    /// Nas tabelas com adiamento (<see cref="TabelasComAdiamento"/>: vales, orçamentos e itens) a <c>versao</c> zera
-    /// mesmo com evento pendente: o adiamento já segura a linha da nuvem até o evento subir, e a <c>versao</c> antiga (da
+    /// Nas tabelas com adiamento (<see cref="TabelasComAdiamento"/>: vales, orçamentos e itens) a <c>versao</c> ganha a
+    /// marca mesmo com evento pendente: o adiamento já segura a linha da nuvem até o evento subir, e a <c>versao</c> antiga (da
     /// nuvem de antes do backup, acima do teto restaurado) só atrapalharia: a linha da nuvem liberada depois seria
     /// recusada pelo <c>excluded.versao &gt; versao</c>, e o movimento do vale recém-confirmado, com a
     /// <c>versao_nuvem</c> baixa da nuvem restaurada, passaria por refletido (<c>RepositorioVales.Refletido</c>) sem
-    /// estar no saldo do espelho.
+    /// estar no saldo do espelho (com a marca, só enquanto a linha da nuvem não chegou: decisão 143).
     /// </para>
     /// </summary>
     private static readonly string PendentesPorAgregado = $"select e.agregado_id from eventos_saida e where e.agregado_id is not null and {Pendente("e")}";
@@ -210,14 +210,19 @@ public sealed class AplicadorPull(FabricaPdvDb fabrica, IRelogio relogio, ILogge
     /// <summary>
     /// A marca <c>ressincronizar = 1</c> atendida no próprio caixa (F3-B71; SYNC 6.3, 22.5; README › decisão 142): o teto
     /// da nuvem ficou abaixo do cursor (o banco da nuvem voltou de um backup), e a linha local com <c>versao</c> maior que a
-    /// da nuvem restaurada nunca seria trocada (<c>excluded.versao &gt; versao</c>). Numa transação: <c>versao</c> 0 nas
-    /// tabelas espelho do fluxo, fora as linhas <c>criado_localmente = 1</c> e, nas tabelas sem adiamento, as com evento
-    /// local pendente (<see cref="PendentesPorAgregado"/>); as linhas adiadas das tabelas do fluxo descartadas (a
+    /// da nuvem restaurada nunca seria trocada (<c>excluded.versao &gt; versao</c>). Numa transação: a <c>versao</c> das
+    /// tabelas espelho do fluxo vira a marca <c>-cursor</c> (o cursor de agora, negativo; a mais negativa fica, se a linha
+    /// já tinha uma de antes; README › decisão 143), fora as linhas com versão 0 (as <c>criado_localmente = 1</c> e as
+    /// que nunca vieram da nuvem) e, nas tabelas sem adiamento, as com evento local pendente
+    /// (<see cref="PendentesPorAgregado"/>). Qualquer versão da nuvem passa da marca, e a nuvem vence quando manda a
+    /// linha; até lá, o evento confirmado com <c>versao_nuvem_fim</c> até aquele cursor continua refletido na linha
+    /// (<c>ConsultasVendaLocal.RefletidoNaLinha</c>): o vale que a nuvem perdeu e o saldo do produto que ela não manda
+    /// de novo não contam outra vez a emissão, o uso e a venda que o caixa já tinha puxado; as linhas adiadas das tabelas do fluxo descartadas (a
     /// <c>versao</c> delas é da nuvem de antes do backup e barraria a linha restaurada no <c>AdiarAsync</c>; o pull do
     /// cursor 0 manda a linha da nuvem de novo e o adiamento a segura outra vez); e o cursor 0 sem a marca nem o erro; a
     /// ocorrência <see cref="CodigoOcorrencia.NuvemRestaurada"/> vai ao log local. O pull que vem a seguir baixa o fluxo
     /// inteiro e a nuvem vence em cada linha; nada do espelho é apagado (o cadastro que não existe mais na nuvem fica até
-    /// a sombra, F3-B68). Devolve as linhas zeradas; sem a marca no fluxo, não faz nada e devolve nulo.
+    /// a sombra, F3-B68). Devolve as linhas marcadas; sem a marca no fluxo, não faz nada e devolve nulo.
     /// </summary>
     public async Task<long?> AtenderRessincronizacaoAsync(string fluxo, CancellationToken ct = default)
     {
@@ -251,7 +256,9 @@ public sealed class AplicadorPull(FabricaPdvDb fabrica, IRelogio relogio, ILogge
                 continue;
             }
 
-            var sql = new StringBuilder($"update {Id(tabela.Nome)} set {ColunaVersao} = 0 where {ColunaVersao} <> 0");
+            // `versao > -cursor`: a linha da nuvem (positiva) e a marca de uma ressincronização anterior com cursor menor; a
+            // marca maior (mais negativa) e a versão 0 ficam.
+            var sql = new StringBuilder($"update {Id(tabela.Nome)} set {ColunaVersao} = -$cursor where {ColunaVersao} <> 0 and {ColunaVersao} > -$cursor");
             if (locais.ContainsKey(ColunaCriadoLocalmente))
             {
                 sql.Append($" and {ColunaCriadoLocalmente} = 0");
@@ -265,6 +272,7 @@ public sealed class AplicadorPull(FabricaPdvDb fabrica, IRelogio relogio, ILogge
             await using var cmd = conexao.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = sql.ToString();
+            cmd.Parameters.AddWithValue("$cursor", cursor);
             zeradas += await cmd.ExecuteNonQueryAsync(ct);
         }
 
@@ -311,7 +319,7 @@ public sealed class AplicadorPull(FabricaPdvDb fabrica, IRelogio relogio, ILogge
 
         await tx.CommitAsync(ct);
         log.LogWarning(
-            "Pull {Fluxo}: a marca de ressincronizar (teto da nuvem abaixo do cursor {Cursor}) atendida no caixa: {Linhas} linha(s) com a versão zerada, o fluxo baixa do cursor 0",
+            "Pull {Fluxo}: a marca de ressincronizar (teto da nuvem abaixo do cursor {Cursor}) atendida no caixa: {Linhas} linha(s) com a versão marcada (o cursor de antes, negativo), o fluxo baixa do cursor 0",
             fluxo, cursor, zeradas);
         return zeradas;
     }

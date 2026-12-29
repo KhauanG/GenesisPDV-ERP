@@ -1,7 +1,14 @@
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { empresas } from '../database/controle/schema.js';
 import { garantirNomeBancoEmpresa } from '../database/nomes-bancos.js';
-import { conferirApiParada, exigirApiParada, posRestauracao } from '../database/pos-restauracao.js';
+import {
+  conferirApiParada,
+  exigirApiParada,
+  lerHistoricoPosRestauracao,
+  posRestauracao,
+  registrarPosRestauracao,
+  SALTO_NUMERACAO_NUVEM,
+} from '../database/pos-restauracao.js';
 import { argumentos, executarCli } from './comum.js';
 
 /**
@@ -11,7 +18,9 @@ import { argumentos, executarCli } from './comum.js';
  * cada terminal (`database/pos-restauracao.ts`). Na VPS: `implantar.sh tarefa pos-restauracao --empresa <código>`, que
  * recusa com o container `genesis-api` rodando (a API ociosa não tem conexão com o banco da empresa); aqui, a conexão
  * da role de runtime é conferida antes de começar e de novo antes de cada passo.
- * Com a role dona do banco. Repetir é seguro. Imprime contagens, nunca linhas; erro sai com 1.
+ * Com a role dona do banco. As marcas de cada execução ficam no `genesis_control` (`auditoria_plataforma`, ação
+ * `pos_restauracao`), fora do banco restaurado: o piso do salto da próxima e a repetição pura, em que o caixa `00` não
+ * salta de novo. Repetir é seguro. Imprime contagens, nunca linhas; erro sai com 1.
  */
 const args = argumentos({ empresa: { type: 'string' } });
 
@@ -36,7 +45,10 @@ await executarCli(async (s) => {
   try {
     const impedimento = await conferirApiParada(c, e.nomeBanco);
     if (impedimento) throw new Error(`${codigo}: ${impedimento}; nada foi feito`);
+    const historico = await lerHistoricoPosRestauracao(s.controle.db, e.id);
     const r = await posRestauracao(c, {
+      historico,
+      aoRegistrar: (marca) => registrarPosRestauracao(s.controle.db, e.id, marca),
       antesDoPasso: async (passo) => {
         try {
           await exigirApiParada(c, e.nomeBanco);
@@ -51,6 +63,7 @@ await executarCli(async (s) => {
     });
     console.log(
       `${codigo}: seq_versao ${r.seqAntes} → ${r.seqDepois} (maior cursor dos terminais: ${r.maiorCursor}` +
+        (r.piso ? `; piso das execuções anteriores: ${r.piso}` : '') +
         (r.cursoresIgnorados ? `; ${r.cursoresIgnorados} cursor(es) acima do plausível ignorado(s)` : '') +
         ')',
     );
@@ -65,7 +78,13 @@ await executarCli(async (s) => {
       `${codigo}: ${r.numeracoesAvancadas} numeração(ões) de venda/vale avançada(s)` +
         (r.informadosForaDaMargem
           ? `; ${r.informadosForaDaMargem} número(s) informado(s) por terminal acima da margem, ignorado(s)`
-          : ''),
+          : '') +
+        (r.documentosForaDaMargem
+          ? `; ${r.documentosForaDaMargem} documento(s) com o número acima da margem, fora da conta`
+          : '') +
+        (r.saltoNumeracaoNuvem
+          ? `; caixa 00 de cada loja com a folga de ${SALTO_NUMERACAO_NUVEM} (o que o ERP emitiu depois do backup)`
+          : '; caixa 00 sem folga nova (repetição sem nada gravado no meio)'),
     );
     console.log(
       `${codigo}: ressincronizar pedido a ${r.terminaisRessincronizados} terminal(is) ativo(s) ou em desativação; ` +

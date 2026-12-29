@@ -18,10 +18,15 @@ import { nomeRoleAplicacao } from '../../src/database/roles-empresa.js';
 import { posMigracaoSemAdmin } from '../../src/plataforma/provisionamento.js';
 import { TABELAS_DOS_FLUXOS } from '../../src/sync/fluxos.js';
 import {
+  ACAO_POS_RESTAURACAO,
   exigirApiParada,
+  lerHistoricoPosRestauracao,
   posRestauracao,
+  registrarPosRestauracao,
+  SALTO_NUMERACAO_NUVEM,
   SALTO_SEQ_VERSAO,
   TETO_SEQ_VERSAO,
+  type MarcaPosRestauracao,
 } from '../../src/database/pos-restauracao.js';
 import {
   conectar,
@@ -42,6 +47,9 @@ let emp: EmpresaTeste;
 let loja: string;
 let caixa1: string;
 let caixa2: string;
+let caixa0: string;
+/** O cursor do caixa depois da 1ª restauração (o que ele puxou das versões que o comando deu). */
+let cursorDepoisDaPrimeira: number;
 let tokenAdmin: string;
 let admin: string;
 let produto: string;
@@ -128,6 +136,11 @@ async function conteudo(banco: string): Promise<Record<string, string>> {
   }
 }
 
+/** O histórico e o registro no controle, como a CLI faz. */
+const historico = () => lerHistoricoPosRestauracao(amb.servicos.controle.db, emp.empresaId);
+const registrar = (m: MarcaPosRestauracao) =>
+  registrarPosRestauracao(amb.servicos.controle.db, emp.empresaId, m);
+
 const umValor = async <T>(sql: string, params: unknown[] = []) =>
   (await consultar<{ v: T }>(emp.nomeBanco, sql, params))[0]!.v;
 
@@ -146,6 +159,14 @@ beforeAll(async () => {
   );
   caixa1 = caixas[0]!.id;
   caixa2 = caixas[1]!.id;
+  // O caixa de sistema (00), que a nuvem numera sozinha (vales e vendas do ERP).
+  caixa0 = (
+    await consultar<{ id: string }>(
+      emp.nomeBanco,
+      "insert into caixas (loja_id, numero, descricao, sistema) values ($1, 0, 'Caixa 00', true) returning id",
+      [loja],
+    )
+  )[0]!.id;
   const unidades = (await amb.http().get('/api/referencias/unidades').set(bearer())).body as Array<{
     id: string;
     sigla: string;
@@ -192,7 +213,10 @@ beforeAll(async () => {
 
 afterAll(async () => {
   // A cópia do "backup" só sobra se o teste parou antes da restauração; com ela, a role da empresa não sai.
-  if (emp) await consultar('postgres', `drop database if exists "${emp.nomeBanco}_copia" with (force)`);
+  if (emp) {
+    await consultar('postgres', `drop database if exists "${emp.nomeBanco}_copia" with (force)`);
+    await consultar('postgres', `drop database if exists "${emp.nomeBanco}_copia2" with (force)`);
+  }
   await amb?.fechar();
 });
 
@@ -208,8 +232,18 @@ describe('db:pos-restauracao (F3-B71; SYNC 6.3, 22.5)', () => {
        values ($1, 'vale_compra', $3, '20.00', '20.00', 'ativo', current_date + 30, 'manual', now(), $4, now()),
               ($2, 'vale_compra', $3, '10.00', '0.00', 'utilizado', current_date - 200, 'manual',
                now() - interval '220 days', $4, now() - interval '200 days'),
-              ($5, 'vale_compra', $3, '5.00', '5.00', 'ativo', current_date + 30, 'manual', now(), $4, now())`,
-      [montarCodigoVale(1, 1, 7), montarCodigoVale(1, 1, 3), loja, admin, montarCodigoVale(1, 2, 9)],
+              ($5, 'vale_compra', $3, '5.00', '5.00', 'ativo', current_date + 30, 'manual', now(), $4, now()),
+              ($6, 'vale_compra', $3, '1.00', '1.00', 'ativo', current_date + 30, 'manual', now(), $4, now())`,
+      [
+        montarCodigoVale(1, 1, 7),
+        montarCodigoVale(1, 1, 3),
+        loja,
+        admin,
+        montarCodigoVale(1, 2, 9),
+        // O vale de um terminal com defeito, com o sequencial fora da margem: entrou na nuvem, mas não move a numeração
+        // (decisão 212), nem aqui.
+        montarCodigoVale(1, 2, 9_999_998),
+      ],
     );
     const vendaNoCaixa = async (numero: number, dias: number, numeroCaixa = 1) =>
       (
@@ -248,10 +282,11 @@ describe('db:pos-restauracao (F3-B71; SYNC 6.3, 22.5)', () => {
     await consultar(
       banco,
       `insert into numeracoes (tipo, loja_id, caixa_id, ultimo_numero, dono)
-       values ('venda', $1, $2, 100, 'terminal'), ('vale', $1, $2, 50, 'terminal')
+       values ('venda', $1, $2, 100, 'terminal'), ('vale', $1, $2, 50, 'terminal'),
+              ('venda', $1, $3, 5, 'nuvem'), ('vale', $1, $3, 40, 'nuvem')
        on conflict (tipo, loja_id, caixa_id, modelo, serie, ambiente) where excluido_em is null
        do update set ultimo_numero = excluded.ultimo_numero`,
-      [loja, caixa1],
+      [loja, caixa1, caixa0],
     );
     await consultar(banco, 'update terminais set venda_ultimo_numero = 150 where id = $1', [terminal]);
     // A carga do caixa antes do backup, com o cursor informado no heartbeat.
@@ -265,9 +300,15 @@ describe('db:pos-restauracao (F3-B71; SYNC 6.3, 22.5)', () => {
     const copia = `${banco}_copia`;
     await derrubarConexoes(banco);
     await consultar('postgres', `create database "${copia}" template "${banco}"`);
+    // O mesmo backup, para restaurar de novo depois (o segundo teste).
+    await consultar('postgres', `create database "${copia}2" template "${banco}"`);
 
-    // Dias de trabalho depois do backup: muitas versões e o preço novo, que o caixa puxa.
+    // Dias de trabalho depois do backup: muitas versões e o preço novo, que o caixa puxa; e o vale 41 do caixa 00, que o
+    // ERP entregou ao cliente (some com a restauração, mas o papel fica).
     await consultar(banco, "select setval('seq_versao', (select last_value from seq_versao) + 50000)");
+    await consultar(banco, "update numeracoes set ultimo_numero = 41 where caixa_id = $1 and tipo = 'vale'", [
+      caixa0,
+    ]);
     const atual = (await amb.http().get(`/api/produtos/${produto}`).set(bearer())).body;
     const put = await amb
       .http()
@@ -339,6 +380,16 @@ describe('db:pos-restauracao (F3-B71; SYNC 6.3, 22.5)', () => {
     // O cursor absurdo do revogado não conta: o maior é o do terminal ativo.
     expect(ok.stdout).toContain(`(maior cursor dos terminais: ${carga.cursor})`);
     expect(ok.stdout).toContain('ressincronizar pedido a 1 terminal(is)');
+    expect(ok.stdout).toContain(`caixa 00 de cada loja com a folga de ${SALTO_NUMERACAO_NUVEM}`);
+    expect(ok.stdout).toContain('1 documento(s) com o número acima da margem');
+    // As marcas da execução no controle (fora do banco restaurado): depois do salto e no fim.
+    const marcas = await consultar<{ fase: string }>(
+      amb.bancoControle,
+      `select depois->>'fase' as fase from auditoria_plataforma
+        where empresa_id = $1 and acao = $2 order by criado_em, id`,
+      [emp.empresaId, ACAO_POS_RESTAURACAO],
+    );
+    expect(marcas.map((m) => m.fase)).toEqual(['salto', 'concluida']);
     expect(ok.stdout).not.toContain(produto);
 
     // 1. A sequência acima do maior cursor gravado (o do backup) mais o salto; o do revogado fica de fora.
@@ -362,8 +413,9 @@ describe('db:pos-restauracao (F3-B71; SYNC 6.3, 22.5)', () => {
       await consultar(banco, 'select versao, atualizado_em from vendas_status_pdv where id = $1', [antiga]),
     ).toEqual(statusFora);
     // 3. A numeração nunca menor: venda pelo terminal (150, dentro da margem; o revogado fora dela e a renumerada
-    // ignorados), vale do caixa 01 no restaurado (50 > 7), o do caixa 02 criado pelo código do vale (9) e a venda do
-    // caixa 02 criada pelo maior número gravado nas vendas dele (30).
+    // ignorados), vale do caixa 01 no restaurado (50 > 7), o do caixa 02 criado pelo código do vale (9; o 9.999.998,
+    // fora da margem, fica de fora) e a venda do caixa 02 criada pelo maior número gravado nas vendas dele (30). O
+    // caixa 00 com a folga acima do restaurado: o vale 41 que o ERP já entregou não sai de novo.
     const numeracoes = await consultar<{
       caixa_id: string;
       tipo: string;
@@ -372,8 +424,8 @@ describe('db:pos-restauracao (F3-B71; SYNC 6.3, 22.5)', () => {
     }>(
       banco,
       `select caixa_id, tipo, ultimo_numero::text, dono from numeracoes
-        where caixa_id in ($1, $2) and tipo in ('venda', 'vale') and excluido_em is null order by caixa_id, tipo`,
-      [caixa1, caixa2],
+        where caixa_id in ($1, $2, $3) and tipo in ('venda', 'vale') and excluido_em is null order by caixa_id, tipo`,
+      [caixa1, caixa2, caixa0],
     );
     expect(numeracoes).toEqual(
       expect.arrayContaining([
@@ -381,8 +433,11 @@ describe('db:pos-restauracao (F3-B71; SYNC 6.3, 22.5)', () => {
         { caixa_id: caixa1, tipo: 'vale', ultimo_numero: '50', dono: 'terminal' },
         { caixa_id: caixa2, tipo: 'vale', ultimo_numero: '9', dono: 'terminal' },
         { caixa_id: caixa2, tipo: 'venda', ultimo_numero: '30', dono: 'terminal' },
+        { caixa_id: caixa0, tipo: 'venda', ultimo_numero: String(5 + SALTO_NUMERACAO_NUVEM), dono: 'nuvem' },
+        { caixa_id: caixa0, tipo: 'vale', ultimo_numero: String(40 + SALTO_NUMERACAO_NUVEM), dono: 'nuvem' },
       ]),
     );
+    expect(numeracoes).toHaveLength(6);
     // 4. O ressincronizar só do terminal que fala com a nuvem.
     const comandos = await consultar<{ terminal_id: string }>(
       banco,
@@ -409,21 +464,40 @@ describe('db:pos-restauracao (F3-B71; SYNC 6.3, 22.5)', () => {
     ).toBe(200);
     const novo = await puxar('catalogo', depois.cursor);
     expect(novo.alteracoes.find((x) => x.linha.id === produto)?.linha.preco_venda).toBe('7.2500');
+    cursorDepoisDaPrimeira = novo.cursor;
 
     // Repetir é seguro: salta e toca de novo, sem outro comando nem outra numeração, e o dado continua igual.
     const c = await conectar(banco);
     try {
       const conteudoMeio = await conteudo(banco);
-      const r = await posRestauracao(c, { porLote: 7 });
+      // A API gravou depois da execução (o preço de 7,25): o caixa 00 ganha a folga de novo (não é a repetição pura).
+      const r = await posRestauracao(c, { porLote: 7, historico: await historico(), aoRegistrar: registrar });
       expect(r.seqAntes).toBeGreaterThanOrEqual(seq);
       expect(r.seqDepois).toBeGreaterThanOrEqual(r.seqAntes + SALTO_SEQ_VERSAO);
-      expect(r.numeracoesAvancadas).toBe(0);
+      expect(r.saltoNumeracaoNuvem).toBe(true);
+      expect(r.numeracoesAvancadas).toBe(2);
       expect(r.informadosForaDaMargem).toBe(1);
+      expect(r.documentosForaDaMargem).toBe(1);
       expect(r.terminaisRessincronizados).toBe(1);
-      expect(r.tocadas.vales).toBe(2);
+      expect(r.tocadas.vales).toBe(3);
       expect(r.tocadas.vendas_status_pdv).toBe(1);
       expect(r.cursoresIgnorados).toBe(0);
       expect(await conteudo(banco)).toEqual(conteudoMeio);
+      // A repetição pura (nada gravado desde o fim da anterior): nenhuma numeração muda, nem a do caixa 00.
+      const puro = await posRestauracao(c, {
+        tabelas: [],
+        historico: await historico(),
+        aoRegistrar: registrar,
+      });
+      expect(puro.seqAntes).toBe(r.seqFim);
+      expect(puro.saltoNumeracaoNuvem).toBe(false);
+      expect(puro.numeracoesAvancadas).toBe(0);
+      expect(
+        await umValor<string>(
+          "select ultimo_numero::text as v from numeracoes where caixa_id = $1 and tipo = 'vale' and excluido_em is null",
+          [caixa0],
+        ),
+      ).toBe(String(40 + 2 * SALTO_NUMERACAO_NUVEM));
 
       // A API que volta no meio (o vigia, ou o operador que pulou o `docker stop`): a conferência repetida antes de
       // cada passo para o comando ali; os passos de antes ficam (repetir é seguro).
@@ -475,4 +549,51 @@ describe('db:pos-restauracao (F3-B71; SYNC 6.3, 22.5)', () => {
       ),
     ).toBe(1);
   }, 600_000);
+
+  it('o mesmo backup restaurado de novo: o piso do controle põe a sequência acima do que os caixas já puxaram', async () => {
+    const banco = emp.nomeBanco;
+    expect(cursorDepoisDaPrimeira).toBeGreaterThan(0);
+    const anterior = await historico();
+    expect(anterior.piso).toBeGreaterThan(cursorDepoisDaPrimeira);
+    // O backup de antes volta (a sequência e os cursores dele são os de antes da 1ª execução).
+    await derrubarConexoes(banco);
+    await consultar('postgres', `drop database "${banco}" with (force)`);
+    await consultar('postgres', `alter database "${banco}_copia2" rename to "${banco}"`);
+    const m = await amb.servicos.migrador.migrarTodas({
+      codigos: [emp.codigo],
+      posMigracao: posMigracaoSemAdmin(amb.servicos.controle),
+    });
+    expect(m.falhas).toBe(0);
+    await derrubarConexoes(banco);
+    const c = await conectar(banco);
+    try {
+      const r = await posRestauracao(c, { historico: anterior, aoRegistrar: registrar });
+      expect(r.piso).toBe(anterior.piso);
+      // Sem o piso, o salto sairia de novo da sequência do backup, abaixo do cursor do caixa.
+      expect(r.seqAntes + SALTO_SEQ_VERSAO).toBeLessThan(cursorDepoisDaPrimeira);
+      expect(r.seqDepois).toBeGreaterThanOrEqual(anterior.piso + SALTO_SEQ_VERSAO);
+      for (const t of TABELAS_DOS_FLUXOS) {
+        const n = await umValor<number>(`select count(*)::int as v from "${t}" where versao <= $1`, [
+          cursorDepoisDaPrimeira,
+        ]);
+        expect({ t, n }).toEqual({ t, n: t === 'vales' || t === 'vendas_status_pdv' ? 1 : 0 });
+      }
+      // O caixa 00 acima do que as execuções anteriores deixaram (o ERP já usou a folga delas), não só do backup.
+      expect(r.saltoNumeracaoNuvem).toBe(true);
+      expect(
+        Number(
+          await umValor<string>(
+            "select ultimo_numero::text as v from numeracoes where caixa_id = $1 and tipo = 'vale' and excluido_em is null",
+            [caixa0],
+          ),
+        ),
+      ).toBe(40 + 3 * SALTO_NUMERACAO_NUVEM);
+      // O caixa, do cursor que tinha, recebe o catálogo da nuvem restaurada de novo.
+      const depois = await puxar('catalogo', cursorDepoisDaPrimeira);
+      expect(depois.teto).toBeGreaterThan(cursorDepoisDaPrimeira);
+      expect(depois.alteracoes.find((x) => x.linha.id === produto)?.linha.preco_venda).toBe('5.0000');
+    } finally {
+      await c.end();
+    }
+  }, 300_000);
 });

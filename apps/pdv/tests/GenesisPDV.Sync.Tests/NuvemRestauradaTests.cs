@@ -11,8 +11,9 @@ namespace GenesisPDV.Sync.Tests;
 
 /// <summary>
 /// O banco da nuvem restaurado (F3-B71; SYNC 6.3, 22.5; README › decisão 142): o teto abaixo do cursor marca
-/// <c>ressincronizar = 1</c>, e a marca é atendida no próprio caixa, sem o suporte: <c>versao</c> local 0 nas tabelas do
-/// fluxo, fora o que foi criado aqui e o que tem evento pendente, cursor 0, e a nuvem vence no pull seguinte.
+/// <c>ressincronizar = 1</c>, e a marca é atendida no próprio caixa, sem o suporte: a <c>versao</c> local das tabelas do
+/// fluxo vira <c>-cursor</c> (decisão 143), fora o que foi criado aqui e o que tem evento pendente, cursor 0, e a nuvem
+/// vence no pull seguinte; o evento já confirmado continua refletido na linha que a nuvem não manda de novo.
 /// </summary>
 public sealed class NuvemRestauradaTests
 {
@@ -50,7 +51,7 @@ public sealed class NuvemRestauradaTests
     private static JsonObject Marca(string id, string descricao) => new() { ["id"] = id, ["descricao"] = descricao, ["excluido_em"] = null };
 
     [Fact]
-    public async Task Marca_atendida_zera_a_versao_do_fluxo_e_preserva_o_criado_aqui_e_o_pendente_das_tabelas_sem_adiamento()
+    public async Task Marca_atendida_marca_a_versao_do_fluxo_e_preserva_o_criado_aqui_e_o_pendente_das_tabelas_sem_adiamento()
     {
         using var amb = await AmbienteSync.CriarAsync();
         var (livre, comMovimento, doCaixa, proprio) = (Novo(), Novo(), Novo(), Novo());
@@ -59,7 +60,7 @@ public sealed class NuvemRestauradaTests
         await amb.Aplicador.AplicarAsync(Pagina("catalogo", 52, ("marcas", 50, Marca(marca, "MARCA")), ("marcas", 51, Marca(marcaPendente, "PENDENTE")), ("marcas", 52, Marca(marcaConfirmada, "CONFIRMADA"))), ct: Ct);
 
         // Vales (tabela com adiamento): o emitido aqui (criado_localmente) segue como está; o com um movimento cujo evento
-        // ainda não subiu e o com um evento pendente do próprio vale zeram também (o adiamento segura a linha da nuvem). A
+        // ainda não subiu e o com um evento pendente do próprio vale ganham a marca também (o adiamento segura a linha da nuvem). A
         // linha adiada de antes (versão da nuvem de antes do backup) é descartada.
         Executar(amb, $"update vales set criado_localmente = 1 where id = '{doCaixa}'");
         var evento = InserirEvento(amb, "venda.finalizada", "venda", Novo(), "pendente");
@@ -79,7 +80,7 @@ public sealed class NuvemRestauradaTests
         await amb.Aplicador.RegistrarErroAsync("pessoas", "A nuvem devolveu um teto menor que o cursor local (banco restaurado?).", Ct, ressincronizar: true);
         Assert.Equal(3L, await amb.Aplicador.AtenderRessincronizacaoAsync("pessoas", Ct));
 
-        Assert.Equal((0L, 0L, 30L, 0L), (Versao(amb, "vales", livre), Versao(amb, "vales", comMovimento), Versao(amb, "vales", doCaixa), Versao(amb, "vales", proprio)));
+        Assert.Equal((-40L, -40L, 30L, -40L), (Versao(amb, "vales", livre), Versao(amb, "vales", comMovimento), Versao(amb, "vales", doCaixa), Versao(amb, "vales", proprio)));
         Assert.Equal(0L, amb.Contar("alteracoes_adiadas"));
         // Outro fluxo não muda.
         Assert.Equal(50L, Versao(amb, "marcas", marca));
@@ -102,11 +103,22 @@ public sealed class NuvemRestauradaTests
 
         await amb.Aplicador.RegistrarErroAsync("catalogo", "teto menor", Ct, ressincronizar: true);
         Assert.Equal(2L, await amb.Aplicador.AtenderRessincronizacaoAsync("catalogo", Ct));
-        Assert.Equal((0L, 51L, 0L), (Versao(amb, "marcas", marca), Versao(amb, "marcas", marcaPendente), Versao(amb, "marcas", marcaConfirmada)));
+        Assert.Equal((-52L, 51L, -52L), (Versao(amb, "marcas", marca), Versao(amb, "marcas", marcaPendente), Versao(amb, "marcas", marcaConfirmada)));
+
+        // Uma segunda ressincronização com o cursor menor (a nuvem restaurada de novo antes de a linha descer) não perde o
+        // cursor maior da marca; com um cursor maior, a marca acompanha.
+        Executar(amb, "update estado_sincronizacao set cursor = 30 where fluxo = 'catalogo'");
+        await amb.Aplicador.RegistrarErroAsync("catalogo", "teto menor", Ct, ressincronizar: true);
+        Assert.Equal(0L, await amb.Aplicador.AtenderRessincronizacaoAsync("catalogo", Ct));
+        Assert.Equal(-52L, Versao(amb, "marcas", marca));
+        Executar(amb, "update estado_sincronizacao set cursor = 70 where fluxo = 'catalogo'");
+        await amb.Aplicador.RegistrarErroAsync("catalogo", "teto menor", Ct, ressincronizar: true);
+        Assert.Equal(2L, await amb.Aplicador.AtenderRessincronizacaoAsync("catalogo", Ct));
+        Assert.Equal((-70L, 51L, -70L), (Versao(amb, "marcas", marca), Versao(amb, "marcas", marcaPendente), Versao(amb, "marcas", marcaConfirmada)));
     }
 
     [Fact]
-    public async Task Orcamento_com_evento_pendente_zera_e_a_nuvem_restaurada_entra_quando_o_evento_sobe()
+    public async Task Orcamento_com_evento_pendente_ganha_a_marca_e_a_nuvem_restaurada_entra_quando_o_evento_sobe()
     {
         using var amb = await AmbienteSync.CriarAsync();
         var (orcamento, item, outro, itemOutro) = (Novo(), Novo(), Novo(), Novo());
@@ -123,7 +135,7 @@ public sealed class NuvemRestauradaTests
 
         await amb.Aplicador.RegistrarErroAsync("operacao", "teto menor", Ct, ressincronizar: true);
         Assert.Equal(4L, await amb.Aplicador.AtenderRessincronizacaoAsync("operacao", Ct));
-        Assert.Equal(0L, amb.Escalar("select (select count(*) from orcamentos where versao <> 0) + (select count(*) from itens_orcamento where versao <> 0)"));
+        Assert.Equal(0L, amb.Escalar("select (select count(*) from orcamentos where versao <> -6004) + (select count(*) from itens_orcamento where versao <> -6004)"));
 
         // A nuvem restaurada manda o orçamento ainda aberto (versão abaixo da de antes do backup): o adiamento segura as
         // linhas do convertido enquanto o evento não sobe; as do outro entram.
@@ -137,7 +149,7 @@ public sealed class NuvemRestauradaTests
         Assert.Equal(("convertido", 2000L, 2L), ((string)amb.Escalar($"select status from orcamentos where id = '{orcamento}'")!, (long)amb.Escalar($"select quantidade from itens_orcamento where id = '{item}'")!, amb.Contar("alteracoes_adiadas")));
         Assert.Equal(("outro restaurado", 4000L), ((string)amb.Escalar($"select observacoes from orcamentos where id = '{outro}'")!, (long)amb.Escalar($"select quantidade from itens_orcamento where id = '{itemOutro}'")!));
 
-        // O evento subiu: as adiadas entram (versão acima do 0) e a nuvem vence; a linha nova seguinte também.
+        // O evento subiu: as adiadas entram (versão acima da marca) e a nuvem vence; a linha nova seguinte também.
         Executar(amb, $"update eventos_saida set status = 'confirmado', versao_nuvem = 5005, versao_nuvem_fim = 5005 where id = '{evento}'");
         await amb.Aplicador.AplicarAsync(Pagina("operacao", 5006, ("orcamentos", 5006, OrcamentosPullTests.Orcamento(orcamento, "convertido", "convertido na nuvem"))), ct: Ct);
         Assert.Equal(("convertido na nuvem", 5006L), ((string)amb.Escalar($"select observacoes from orcamentos where id = '{orcamento}'")!, Versao(amb, "orcamentos", orcamento)));
@@ -160,7 +172,7 @@ public sealed class NuvemRestauradaTests
         // A nuvem voltou de um backup (seq em 5000) sem o pos-restauracao: a marca é atendida e o fluxo baixa do zero.
         await amb.Aplicador.RegistrarErroAsync("pessoas", "teto menor", Ct, ressincronizar: true);
         Assert.Equal(1L, await amb.Aplicador.AtenderRessincronizacaoAsync("pessoas", Ct));
-        Assert.Equal(0L, Versao(amb, "vales", vale));
+        Assert.Equal(-6000L, Versao(amb, "vales", vale));
         await amb.Aplicador.AplicarAsync(Pagina("pessoas", 5000, ("vales", 4000, Vale(vale, 1))), ct: Ct);
         Assert.Equal(1L, amb.Contar("alteracoes_adiadas"));
         Assert.Equal(30.00m, await vales.SaldoEstimadoAsync(Guid.Parse(vale), Ct));
@@ -170,13 +182,57 @@ public sealed class NuvemRestauradaTests
         Executar(amb, $"update eventos_saida set status = 'confirmado', versao_nuvem = 5001, versao_nuvem_fim = 5002 where id = '{evento}'");
         Assert.Equal(30.00m, await vales.SaldoEstimadoAsync(Guid.Parse(vale), Ct));
 
-        // A linha da nuvem com o desconto desce e entra (versão acima do 0): o movimento passa a refletido nela.
+        // A linha da nuvem com o desconto desce e entra (versão acima da marca): o movimento passa a refletido nela.
         var comDesconto = Vale(vale, 1);
         comDesconto["saldo"] = "30.00";
         await amb.Aplicador.AplicarAsync(Pagina("pessoas", 5002, ("vales", 5002, comDesconto)), ct: Ct);
         Assert.Equal((3000L, 5002L), ((long)amb.Escalar($"select saldo from vales where id = '{vale}'")!, Versao(amb, "vales", vale)));
         Assert.Equal(30.00m, await vales.SaldoEstimadoAsync(Guid.Parse(vale), Ct));
         Assert.Equal(0L, amb.Contar("alteracoes_adiadas"));
+    }
+
+    [Fact]
+    public async Task Vale_emitido_aqui_e_ja_confirmado_que_a_nuvem_restaurada_perdeu_nao_volta_a_contar_a_emissao_e_o_uso()
+    {
+        using var amb = await AmbienteSync.CriarAsync();
+        var vales = new RepositorioVales(amb.Fabrica, amb.Relogio);
+        var (vale, outro) = (Novo(), Novo());
+        // Depois do backup (a nuvem em 5000), o caixa emitiu um vale de troca de 100,00 (confirmado em 6000–6001) e usou
+        // 30,00 dele (6100–6101); a linha da nuvem com o saldo 70,00 desceu na 6101 e o cursor está em 6200.
+        var emitido = Vale(vale, 1);
+        (emitido["valor_original"], emitido["saldo"]) = ("100.00", "70.00");
+        await amb.Aplicador.AplicarAsync(Pagina("pessoas", 6200, ("vales", 6101, emitido)), ct: Ct);
+        InserirMovimento(amb, vale, EventoConfirmado(amb, "vale.emitido", "vale", vale, 6000, 6001), 10000, "emissao");
+        InserirMovimento(amb, vale, EventoConfirmado(amb, "venda.finalizada", "venda", Novo(), 6100, 6101), -3000);
+        Assert.Equal(70.00m, await vales.SaldoEstimadoAsync(Guid.Parse(vale), Ct));
+
+        // A nuvem volta do backup (sem o vale) e o caixa atende a marca: a linha fica com a marca -6200 e o pull do zero
+        // não a manda de novo. O estimado continua 70,00 (com a versão 0 e o cursor 0, seriam 70 + 100 - 30 = 140,00).
+        await amb.Aplicador.RegistrarErroAsync("pessoas", "teto menor", Ct, ressincronizar: true);
+        Assert.Equal(1L, await amb.Aplicador.AtenderRessincronizacaoAsync("pessoas", Ct));
+        Assert.Equal(-6200L, Versao(amb, "vales", vale));
+        Assert.Equal(70.00m, await vales.SaldoEstimadoAsync(Guid.Parse(vale), Ct));
+        await amb.Aplicador.AplicarAsync(Pagina("pessoas", 5000, ("vales", 4000, Vale(outro, 2))), ct: Ct);
+        Assert.Equal(5000L, amb.Escalar("select cursor from estado_sincronizacao where fluxo = 'pessoas'"));
+        Assert.Equal(70.00m, await vales.SaldoEstimadoAsync(Guid.Parse(vale), Ct));
+
+        // Um vale que a nuvem tem, mas sem o uso de depois do backup: o caixa tinha o saldo 30,00 (na 6261, depois do uso
+        // de 20,00 em 6260–6261); a linha da nuvem restaurada (50,00 na 4500) vence e o uso, que ela perdeu, volta a contar
+        // (a regra de sempre: nem a linha nem o cursor passaram dele).
+        var naNuvem = Novo();
+        var usado = Vale(naNuvem, 3);
+        usado["saldo"] = "30.00";
+        await amb.Aplicador.AplicarAsync(Pagina("pessoas", 6300, ("vales", 6261, usado)), ct: Ct);
+        InserirMovimento(amb, naNuvem, EventoConfirmado(amb, "venda.finalizada", "venda", Novo(), 6260, 6261), -2000);
+        Assert.Equal(30.00m, await vales.SaldoEstimadoAsync(Guid.Parse(naNuvem), Ct));
+        await amb.Aplicador.RegistrarErroAsync("pessoas", "teto menor", Ct, ressincronizar: true);
+        await amb.Aplicador.AtenderRessincronizacaoAsync("pessoas", Ct);
+        Assert.Equal((-6300L, -6300L), (Versao(amb, "vales", vale), Versao(amb, "vales", naNuvem)));
+        Assert.Equal(30.00m, await vales.SaldoEstimadoAsync(Guid.Parse(naNuvem), Ct));
+        await amb.Aplicador.AplicarAsync(Pagina("pessoas", 5000, ("vales", 4500, Vale(naNuvem, 3))), ct: Ct);
+        Assert.Equal(4500L, Versao(amb, "vales", naNuvem));
+        Assert.Equal(30.00m, await vales.SaldoEstimadoAsync(Guid.Parse(naNuvem), Ct));
+        Assert.Equal(70.00m, await vales.SaldoEstimadoAsync(Guid.Parse(vale), Ct));
     }
 
     [Fact]
@@ -293,11 +349,19 @@ public sealed class NuvemRestauradaTests
         return id;
     }
 
-    private static void InserirMovimento(AmbienteSync amb, string vale, string evento, long valorCentavos)
+    private static void InserirMovimento(AmbienteSync amb, string vale, string evento, long valorCentavos, string tipo = "utilizacao")
     {
         var agora = DataHoraUtcTexto.Formatar(amb.Relogio.Agora);
         Executar(amb, "insert into movimentos_vale (id, vale_id, tipo, valor, ocorrido_em, evento_id, criado_em, atualizado_em, versao) values "
-            + $"('{Novo()}', '{vale}', 'utilizacao', {valorCentavos}, '{agora}', '{evento}', '{agora}', '{agora}', 0)");
+            + $"('{Novo()}', '{vale}', '{tipo}', {valorCentavos}, '{agora}', '{evento}', '{agora}', '{agora}', 0)");
+    }
+
+    /// <summary>Um evento confirmado pela nuvem com as versões dadas; devolve o id.</summary>
+    private static string EventoConfirmado(AmbienteSync amb, string tipo, string agregadoTipo, string agregadoId, long versaoNuvem, long versaoNuvemFim)
+    {
+        var id = InserirEvento(amb, tipo, agregadoTipo, agregadoId, "confirmado");
+        Executar(amb, $"update eventos_saida set versao_nuvem = {versaoNuvem}, versao_nuvem_fim = {versaoNuvemFim} where id = '{id}'");
+        return id;
     }
 
     private static long Versao(AmbienteSync amb, string tabela, string id) => (long)amb.Escalar($"select versao from {tabela} where id = '{id}'")!;
