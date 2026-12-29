@@ -822,7 +822,7 @@ public sealed class AplicadorPull(FabricaPdvDb fabrica, IRelogio relogio, ILogge
         }
 
         await using (var pendente = Comando(conexao, tx, $"""
-            select exists (select 1 from vendas where cliente_id = $p and status not in ('finalizada', 'cancelada'))
+            select exists (select 1 from vendas where cliente_id = $p and status not in ('finalizada', 'cancelada') and excluido_em is null)
                 or exists (select 1 from eventos_saida e where e.status in ({EmCurso})
                            and (e.agregado_id = $p or e.agregado_id in (select v.id from vendas v where v.cliente_id = $p)))
             """, pessoaId))

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using GenesisPDV.Core.Numeros;
 using GenesisPDV.Core.Vendas;
 using GenesisPDV.Data.Entidades;
@@ -127,6 +128,21 @@ public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
         return new OrcamentoLocal(orcamento, itens);
     }
 
+    /// <summary>O orçamento pelo id (o salvo neste caixa, F3-B73, para a impressão), com os itens; nulo sem ele ou excluído.</summary>
+    public async Task<OrcamentoLocal?> OrcamentoPorIdAsync(Guid id, CancellationToken ct = default)
+    {
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        var orcamento = await db.Set<OrcamentoRegistro>().AsNoTracking().FirstOrDefaultAsync(o => o.Id == id && o.ExcluidoEm == null, ct);
+        if (orcamento is null)
+        {
+            return null;
+        }
+
+        var itens = await db.Set<ItemOrcamentoRegistro>().AsNoTracking()
+            .Where(i => i.OrcamentoId == id && i.ExcluidoEm == null).OrderBy(i => i.Sequencia).ToListAsync(ct);
+        return new OrcamentoLocal(orcamento, itens);
+    }
+
     /// <summary>
     /// A venda deste caixa ainda não encerrada (em andamento, em pagamento ou suspensa) que já importou o orçamento
     /// (<c>vendas_orcamento_locais</c>; F3-B63), fora a <paramref name="excetoVendaId"/>; nula sem nenhuma. A reserva da
@@ -158,13 +174,95 @@ public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
         return abertos.Any(e => e.Status != StatusEventoSaida.Rejeitado || !Descartado(e.Resultado));
     }
 
-    /// <summary>Os orçamentos abertos e ativos da loja para a lista do F9 (F3-B63), os mais novos primeiro.</summary>
+    /// <summary>O código do orçamento ainda pendente na linha local (o <c>orcamentos.codigo</c> da nuvem é sempre ≥ 1; F3-B73).</summary>
+    public const int CodigoOrcamentoPendente = 0;
+
+    /// <summary>
+    /// O número do orçamento criado neste caixa (F3-B73): o da linha local; pendente nela, o <c>codigo</c> do resultado do
+    /// <c>orcamento.criado_no_caixa</c> confirmado (o push grava o resultado cru), que passa a ficar na linha local e na
+    /// <c>vendas_orcamento_locais</c>. Nulo enquanto pendente (o evento não subiu, ou subiu sem o código).
+    /// </summary>
+    public async Task<int?> NumeroDoOrcamentoCriadoAsync(Guid orcamentoId, CancellationToken ct = default)
+    {
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        var linha = await db.Set<OrcamentoRegistro>().FirstOrDefaultAsync(o => o.Id == orcamentoId, ct);
+        if (linha is { Codigo: > CodigoOrcamentoPendente })
+        {
+            return linha.Codigo;
+        }
+
+        var resultado = await db.EventosSaida.AsNoTracking()
+            .Where(e => e.AgregadoId == orcamentoId && e.Tipo == "orcamento.criado_no_caixa" && e.Status == StatusEventoSaida.Confirmado)
+            .Select(e => e.Resultado).FirstOrDefaultAsync(ct);
+        if (CodigoDoResultado(resultado) is not { } codigo)
+        {
+            return null;
+        }
+
+        if (linha is not null && linha.Versao == 0)
+        {
+            linha.Codigo = codigo;
+        }
+
+        await db.VendasOrcamento.Where(v => v.OrcamentoId == orcamentoId && v.Codigo == string.Empty)
+            .ExecuteUpdateAsync(v => v.SetProperty(x => x.Codigo, "ORC" + codigo.ToString("D5", CultureInfo.InvariantCulture)), ct);
+        await db.SaveChangesAsync(ct);
+        return codigo;
+    }
+
+    /// <summary>
+    /// Os orçamentos criados neste caixa cujo <c>orcamento.criado_no_caixa</c> a nuvem recusou (o evento <c>rejeitado</c>: o
+    /// <c>erro</c> ou o <c>retido</c> da nuvem, ou o descarte na fila de decisão do ERP), com <c>true</c> no descartado (F3-B73;
+    /// README › decisão 144): o recusado fica na lista do F9 como "Nº recusado", até o ERP decidir (aplicado, o número chega
+    /// pelo resultado como o de qualquer outro), e o descartado sai da lista (a nuvem nunca terá o orçamento). O evento
+    /// <c>erro_temporario</c> continua pendente (a fila tenta de novo).
+    /// </summary>
+    public async Task<IReadOnlyDictionary<Guid, bool>> OrcamentosCriadosRecusadosAsync(IReadOnlyCollection<Guid> orcamentoIds, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(orcamentoIds);
+        if (orcamentoIds.Count == 0)
+        {
+            return new Dictionary<Guid, bool>();
+        }
+
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        var recusados = await db.EventosSaida.AsNoTracking()
+            .Where(e => orcamentoIds.Contains(e.AgregadoId) && e.Tipo == "orcamento.criado_no_caixa" && e.Status == StatusEventoSaida.Rejeitado)
+            .Select(e => new { e.AgregadoId, e.Resultado })
+            .ToListAsync(ct);
+        return recusados.GroupBy(e => e.AgregadoId).ToDictionary(g => g.Key, g => g.Any(e => Descartado(e.Resultado)));
+    }
+
+    /// <summary>O <c>codigo</c> do resultado do <c>orcamento.criado_no_caixa</c> (<c>{orcamento_id, codigo, ...}</c>); nulo sem ele.</summary>
+    public static int? CodigoDoResultado(string? resultado)
+    {
+        if (string.IsNullOrWhiteSpace(resultado))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonNode.Parse(resultado) is JsonObject o && o["codigo"] is JsonValue v && v.TryGetValue<int>(out var codigo) && codigo > 0
+                ? codigo
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Os orçamentos abertos e ativos da loja para a lista do F9 (F3-B63): os salvos neste caixa com o número pendente
+    /// primeiro (F3-B73), depois os mais novos.
+    /// </summary>
     public async Task<IReadOnlyList<OrcamentoRegistro>> OrcamentosAbertosAsync(Guid lojaId, CancellationToken ct = default)
     {
         await using var db = await fabrica.CreateDbContextAsync(ct);
         return await db.Set<OrcamentoRegistro>().AsNoTracking()
             .Where(o => o.LojaId == lojaId && o.Status == "aberto" && o.Ativo && o.ExcluidoEm == null)
-            .OrderByDescending(o => o.Codigo).Take(LimiteOrcamentosAbertos).ToListAsync(ct);
+            .OrderBy(o => o.Codigo != CodigoOrcamentoPendente).ThenByDescending(o => o.Codigo).Take(LimiteOrcamentosAbertos).ToListAsync(ct);
     }
 
     /// <summary>

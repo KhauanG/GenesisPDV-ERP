@@ -305,6 +305,7 @@ public sealed class ServicoImpressao(IImpressora impressora, RepositorioImpressa
         [RepositorioCaixa.TipoDocumentoValeSegundaVia] = "2ª via do vale",
         [LayoutCupomTroca.TipoDocumentoCupom] = "Cupom de troca",
         [LayoutCupomTroca.TipoDocumentoComprovante] = "Comprovante da troca",
+        [LayoutOrcamento.TipoDocumento] = "Orçamento",
     };
 
     /// <summary>"cupom" → "Cupom da venda"; o tipo desconhecido, "Documento".</summary>

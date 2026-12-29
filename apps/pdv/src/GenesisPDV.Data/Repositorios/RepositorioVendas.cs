@@ -192,6 +192,67 @@ public sealed class RepositorioVendas(IDbContextFactory<PdvDbContext> fabrica, I
         return sequencia;
     }
 
+    public async Task EncerrarComoOrcamentoAsync(
+        Venda venda, NovoOrcamento orcamento, EventoParaOutbox evento, RegistroAuditoria auditoria, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(venda);
+        ArgumentNullException.ThrowIfNull(orcamento);
+        ArgumentNullException.ThrowIfNull(evento);
+        ArgumentNullException.ThrowIfNull(auditoria);
+        if (venda.Status != StatusVenda.EmAndamento)
+        {
+            throw new InvalidOperationException("Só a venda em andamento vira orçamento.");
+        }
+
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (venda.SessaoCaixaId is { } sessaoId
+            && !await db.SessoesCaixa.AsNoTracking().AnyAsync(s => s.Id == sessaoId && s.Status != StatusSessaoCaixa.Fechada && s.ExcluidoEm == null, ct))
+        {
+            throw new RegraNegocioException(MensagemSessaoDaVendaFechada);
+        }
+
+        await GravarAsync(db, venda, ct);
+        var agora = relogio.Agora;
+        // O encerramento sem venda (PDV 24.2; o precedente da decisão 110): o status fica o da nuvem (em andamento), e o
+        // `excluido_em` a tira do fechamento, do resumo, do F12, do backup e da tela recuperada; nada dela sobe.
+        db.Vendas.Local.Single(v => v.Id == venda.Id).ExcluidoEm = agora;
+        await db.ProdutosVendaSnapshot.Where(s => s.VendaId == venda.Id).ExecuteDeleteAsync(ct);
+        await db.VendasSuspensas.Where(s => s.VendaId == venda.Id).ExecuteDeleteAsync(ct);
+        // A linha do orçamento importado e tirado da venda (TeveOrcamento) sai no GravarAsync; a nova entra depois dele.
+        await db.SaveChangesAsync(ct);
+        db.VendasOrcamento.Add(new VendaOrcamentoLocal
+        {
+            VendaId = venda.Id,
+            OrcamentoId = orcamento.Id,
+            Codigo = string.Empty,
+            DescontoValor = orcamento.DescontoValor,
+            BaseValorTotal = orcamento.Itens.Sum(i => i.ValorTotal),
+            Vencido = false,
+            DescontoOrcamento = 0m,
+            RegistradoEm = agora,
+        });
+
+        // A linha local do espelho (MD 4.2): versão 0 e criada localmente, até o pull trazer a da nuvem (o evento ainda
+        // pendente adia a linha que descer, F3-B46); o código fica pendente até o resultado do evento.
+        db.Set<OrcamentoRegistro>().Add(MapeadorVenda.ParaLinha(orcamento, ConsultasVendaLocal.CodigoOrcamentoPendente, evento.UsuarioId, agora));
+        db.Set<ItemOrcamentoRegistro>().AddRange(orcamento.Itens.Select(i => MapeadorVenda.ParaLinha(orcamento.Id, i, agora)));
+        await _gravador.GravarAsync(db, evento, ct);
+        AdicionarAuditoria(db, auditoria, venda.SessaoCaixaId);
+
+        var estado = await ObterEstadoOperacaoAsync(db, ct);
+        if (estado.VendaAtualId == venda.Id)
+        {
+            estado.VendaAtualId = null;
+            estado.TipoPrecoAntesParcelado = null;
+        }
+
+        estado.Modo = "balcao";
+        estado.AtualizadoEm = agora;
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+    }
+
     /// <summary>"0 = não deixa suspender" (<c>pdv.limite_venda_em_aberto</c>, D15 = F3-Q27 (A)).</summary>
     public const string MensagemSuspensaoDesligada =
         "Suspender venda está desligado nesta loja (ERP › Configurações › PDV › Limite de vendas em aberto = 0).";

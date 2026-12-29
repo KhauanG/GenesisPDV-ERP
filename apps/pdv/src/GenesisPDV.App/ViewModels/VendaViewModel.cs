@@ -1493,7 +1493,8 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
 
     /// <summary>
     /// <c>F9</c> Pedidos/Orçamentos › Importar (PDV 24.1; F3-B63): o número ou a lista dos abertos da loja. Só com a chave da
-    /// loja e o recurso da onda (fora disso a tecla bipa, <see cref="AcaoLigada"/>); o "Salvar como orçamento" ainda não.
+    /// loja e o recurso da onda (fora disso a tecla bipa, <see cref="AcaoLigada"/>). Com a venda aberta, o Ctrl+S salva a
+    /// venda como orçamento (PDV 24.2; F3-B73) e o Ctrl+P imprime o escolhido na lista.
     /// </summary>
     [RelayCommand]
     private Task Orcamento() => Executar(async () =>
@@ -1513,6 +1514,29 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
         var abertos = naVenda is null ? await ServicoVenda.OrcamentosAbertosAsync() : [];
         AbrirDialogo(new DialogoOrcamentoViewModel(this, abertos, naVenda, null));
     });
+
+    /// <summary>
+    /// F9 › Ctrl+S › Enter (PDV 24.2; F3-B73): salva a venda como orçamento; a venda sai da tela (encerrada sem venda) e a
+    /// mensagem diz o número (e o aviso da impressora) ou o "número pendente", com os avisos do que se perdeu. A espera do
+    /// número leva até 8 s: o diálogo trava o Esc nela, e o fim só limpa a tela se o <paramref name="dialogo"/> ainda é o
+    /// aberto (nada da venda seguinte, o multiplicador ou um diálogo dela, é desfeito; só a mensagem aparece).
+    /// </summary>
+    public async Task SalvarComoOrcamentoAsync(DadosNovoOrcamento dados, DialogoViewModel? dialogo = null)
+    {
+        var salvo = await ServicoVenda.SalvarComoOrcamentoAsync(dados);
+        if (dialogo is null || ReferenceEquals(Dialogo, dialogo))
+        {
+            VendaRecuperada = false;
+            MultiplicadorPendente = null;
+            FecharDialogo(mensagem: salvo.Mensagem);
+        }
+        else
+        {
+            Mensagem = salvo.Mensagem;
+        }
+
+        _shell.AoMudarSituacao(_sync.Situacao);
+    }
 
     /// <summary>
     /// Importa o orçamento do diálogo (ou da pergunta do início), fecha com o aviso, pergunta os "Cascos trazidos" de cada

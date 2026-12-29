@@ -204,7 +204,7 @@ public static class PermissoesPdv
     /// <summary>Importar um orçamento na venda (F9 › Importar ou <c>ORC</c> + código; PDV 24.1; F3-B63).</summary>
     public const string OrcamentoImportar = "pdv.orcamento.importar";
 
-    /// <summary>"Salvar como orçamento" (F9; PDV 24.2): o caixa ainda não cria orçamento (fora do F3-B63).</summary>
+    /// <summary>"Salvar como orçamento" (F9 › Ctrl+S; PDV 24.2; F3-B73): a venda aberta vira orçamento, só com internet.</summary>
     public const string OrcamentoCriar = "pdv.orcamento.criar";
 
     /// <summary>As que não admitem liberação por supervisor (<c>semLiberacao</c> no catálogo).</summary>

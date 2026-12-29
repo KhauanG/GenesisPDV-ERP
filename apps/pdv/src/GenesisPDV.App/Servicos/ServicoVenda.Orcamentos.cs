@@ -26,10 +26,20 @@ namespace GenesisPDV.App.Servicos;
 /// </param>
 public sealed record OrcamentoImportado(string Codigo, int Itens, string? Aviso, IReadOnlyList<int> Sequencias);
 
-/// <summary>Um orçamento aberto da loja na lista do F9 (o espelho).</summary>
-public sealed record OrcamentoAberto(int Codigo, string Nome, decimal Total, DateOnly ValidoAte, bool Vencido)
+/// <summary>
+/// Um orçamento aberto da loja na lista do F9 (o espelho). O salvo neste caixa que ainda espera o número da nuvem (F3-B73)
+/// vem com <see cref="Pendente"/> e o código 0: a lista o mostra como "número pendente" e não o importa; com o
+/// <c>orcamento.criado_no_caixa</c> recusado pela nuvem (<see cref="Recusado"/>), como "Nº recusado" (README › decisão 144).
+/// </summary>
+public sealed record OrcamentoAberto(int Codigo, string Nome, decimal Total, DateOnly ValidoAte, bool Vencido, Guid Id = default, bool Recusado = false)
 {
-    public string CodigoExibicao => ServicoVenda.CodigoOrcamento(Codigo);
+    public const string ExibicaoPendente = "Nº pendente";
+
+    public const string ExibicaoRecusado = "Nº recusado";
+
+    public bool Pendente => Codigo == ConsultasVendaLocal.CodigoOrcamentoPendente;
+
+    public string CodigoExibicao => Pendente ? (Recusado ? ExibicaoRecusado : ExibicaoPendente) : ServicoVenda.CodigoOrcamento(Codigo);
 }
 
 /// <summary>
@@ -115,7 +125,12 @@ public sealed partial class ServicoVenda
         && await configuracoes.ObterBoolAsync(ChavesConfiguracao.SolicitaIdOrcamento, identidade.LojaId, ct)
         && await OrcamentoDisponivelAsync(ct);
 
-    /// <summary>Os orçamentos abertos da loja (o espelho), para a lista do F9.</summary>
+    /// <summary>
+    /// Os orçamentos abertos da loja (o espelho), para a lista do F9. O salvo neste caixa com o número pendente na linha local
+    /// é resolvido antes (F3-B73): o número que já chegou no resultado do evento entra na linha e na lista (o operador não
+    /// espera o próximo pull para importá-lo); com o evento recusado pela nuvem, "Nº recusado"; descartado no ERP, fora da
+    /// lista (a nuvem nunca terá o orçamento).
+    /// </summary>
     public async Task<IReadOnlyList<OrcamentoAberto>> OrcamentosAbertosAsync(CancellationToken ct = default)
     {
         if (sessao.Identidade is not { } identidade)
@@ -124,7 +139,30 @@ public sealed partial class ServicoVenda
         }
 
         var hoje = Hoje;
-        return [.. (await consultas.OrcamentosAbertosAsync(identidade.LojaId, ct)).Select(o => new OrcamentoAberto(o.Codigo, o.Nome, o.Total, o.ValidoAte, o.ValidoAte < hoje))];
+        var linhas = await consultas.OrcamentosAbertosAsync(identidade.LojaId, ct);
+        var pendentes = new List<Guid>();
+        var codigos = new Dictionary<Guid, int>();
+        foreach (var o in linhas.Where(o => o.Codigo == ConsultasVendaLocal.CodigoOrcamentoPendente))
+        {
+            if (await consultas.NumeroDoOrcamentoCriadoAsync(o.Id, ct) is { } chegou)
+            {
+                codigos[o.Id] = chegou;
+            }
+            else
+            {
+                pendentes.Add(o.Id);
+            }
+        }
+
+        var recusados = await consultas.OrcamentosCriadosRecusadosAsync(pendentes, ct);
+        return
+        [
+            .. linhas
+                .Where(o => !(recusados.TryGetValue(o.Id, out var descartado) && descartado))
+                .Select(o => new OrcamentoAberto(codigos.GetValueOrDefault(o.Id, o.Codigo), o.Nome, o.Total, o.ValidoAte, o.ValidoAte < hoje, o.Id,
+                    recusados.ContainsKey(o.Id)))
+                .OrderBy(o => !o.Pendente).ThenByDescending(o => o.Codigo),
+        ];
     }
 
     /// <summary>Importa o orçamento <paramref name="lido"/> na venda (a ordem está no resumo da classe).</summary>

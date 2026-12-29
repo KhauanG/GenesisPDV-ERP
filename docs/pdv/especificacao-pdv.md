@@ -3929,6 +3929,14 @@ Orçamento** (aba Vendas).
   (D118): sem o número no prazo, o orçamento fica salvo com o número pendente e a impressão é oferecida quando ele chegar
   (D254). Venda com complemento, combo de componente trocado, item de balança por valor ou pagamento lançado não vira orçamento
   (o caixa diz o motivo); o gelado vai dentro do preço (D253).
+- Entregue no F3-B73 (README do PDV › decisão 144): no F9, `Ctrl+S` salva e `Ctrl+P` imprime o escolhido na lista. Também
+  não vira orçamento a venda que veio de um orçamento importado, a em pagamento e a com acréscimo no total (o orçamento
+  não tem acréscimo). No mesmo commit do SQLite: o orçamento local com o número pendente, o evento, a auditoria e o
+  encerramento da venda sem venda (o `excluido_em`, nenhum evento da venda). O caixa espera o número até 8 s; sem ele, a
+  lista do F9 mostra "Nº pendente" e o `Ctrl+P` imprime quando o número chegar; o recusado pela nuvem fica "Nº recusado"
+  e o descartado no ERP sai da lista. O `Ctrl+P` imprime qualquer orçamento aberto da loja, só com `pdv.orcamento.criar`
+  ou `pdv.orcamento.importar`. A impressão é o layout simples da térmica: o template `orcamento` da nuvem (F3-B55) ainda
+  não roda no caixa (F3-Q51 = D294, padrão (A): o bloco F3-B76).
 - **FUT** (F3-Q47 = A, fora da Fase 3): Pré-venda de balcão (vendedor monta no PDV utilitário, caixa recebe): o usuário em modo utilitário salva como
   pré-venda; o caixa importa pelo código (mesmo fluxo de 24.1). Entre terminais, depende de sincronização (online).
 
@@ -3945,8 +3953,10 @@ Orçamento** (aba Vendas).
   conferido pela consulta antes de seguir offline; só sem nenhuma resposta importa com o aviso. No mesmo caixa, o
   orçamento já numa venda aberta ou suspensa recusa.
 - [ ] Orçamento criado no PDV aparece em Vendas › Orçamentos do ERP.
-  Ainda não: o "Salvar como orçamento" é o resto do F3-B63, fora da 0.16.0; publicar a R5 sem ele é a F3-Q49 (D291;
-  padrão até a confirmação do dono: ★(A), o resto numa 0.16.1).
+  — No caixa, F3-B73 (README do PDV › decisão 144), para a 0.16.1 (D291): o e2e `OrcamentoSalvoE2ETests` salva a venda
+  como orçamento num caixa, o número volta da nuvem e sai impresso, o ERP mostra o orçamento com a origem "pdv", o mesmo
+  número e o mesmo total, e outro caixa o importa e converte. Também `OrcamentoSalvoCaixaTelasTests`,
+  `OrcamentoSalvoNoCaixaDadosTests` e `OrcamentoDaVendaTests`. Chega às lojas com a 0.16.1 (F3-B75).
 
 ---
 

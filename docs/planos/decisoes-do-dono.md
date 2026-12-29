@@ -1025,6 +1025,25 @@ recebido: README da API › decisão 287), e quatro pontos que são regra da loj
   O protótipo do Velopack fica no repositório (a (A) precisa dele). **Pendente (dono):** rodar o roteiro na Treino.
   Registro: plano › F3-Q33; roadmap §16 (D103 e D293).
 
+## O orçamento salvo no caixa impresso pelo template da nuvem? (F3-B73, 29/12/2026)
+
+- **D294 (F3-Q51) — ABERTA (29/12/2026); padrão até a confirmação do dono: (A).** O plano do F3-B73 manda imprimir o
+  orçamento salvo no caixa pelo template `orcamento` da nuvem (o que a loja edita no ERP › Configurações › aba
+  Orçamentos, F3-B55), e o layout simples do caixa só quando não houver template. O template é uma página em HTML
+  pensada para a folha A4 do ERP, e o caixa não tem como montar HTML na impressora térmica (a de bobina); por isso o
+  F3-B73 imprime **sempre** o layout simples da térmica: a loja, o número "ORC…" com o código de barras, a data e a
+  validade, o cliente e o telefone, os itens, o subtotal, o desconto, o total, a observação, o operador e "Documento não
+  fiscal". O texto e as condições que a loja personalizar no ERP não saem no orçamento impresso pelo caixa (o do ERP
+  sai com eles). Pergunta: **o orçamento salvo no caixa deve sair com o que a loja configurou no template?**
+  - ★**(A) recomendada (a aplicada até a resposta):** imprimir o layout simples agora (o 0.16.1 sai assim) e fazer um
+    bloco próprio depois, o **F3-B76** (o template de orçamento na térmica do caixa: uma versão em texto do template,
+    com o cabeçalho e as condições da loja, que o caixa imprime no lugar do layout simples). O cliente já leva o número,
+    os itens e o total; o que falta é o texto da loja.
+  - (B) Fazer a versão em texto do template já no PR-29b, antes do 0.16.1 (atrasa a release).
+  - (C) Ficar com o layout simples de vez (o caixa nunca usa o template; o template vale só para o ERP).
+  Na loja hoje: nada (D286). Registro: plano › F3-Q51, F3-B73 e F3-B76; README do PDV › decisão 144; roadmap §16
+  (D294).
+
 ## Troca acima do vendido: o que passa entra no estoque? (F3-B43, 26/12/2026)
 
 - **D283 — PERGUNTA PENDENTE (padrão até a confirmação do dono: (A)).** Quando dois caixas sem internet trocam o mesmo

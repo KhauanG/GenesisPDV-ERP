@@ -30,8 +30,7 @@ namespace GenesisPDV.E2E.Tests;
 /// Nenhum evento em erro. O PDV instalado (0.13.0 a 0.15.0) contra a mesma API é a matriz
 /// <c>apps/api/test/e2e-pdv/compatibilidade.sh</c>, que também confere o orçamento nos quatro estados que descem (aberto,
 /// reservado, convertido e excluído). O "Salvar como orçamento" no caixa (o <c>orcamento.criado_no_caixa</c> gravado pelo
-/// PDV) fica de fora: o F3-B63 o deixou para um bloco seguinte, e a integração da API cobre o handler
-/// (<c>apps/api/test/integracao/orcamentos-eventos-online.test.ts</c>).
+/// PDV, F3-B73) é o <see cref="OrcamentoSalvoE2ETests"/>.
 /// </summary>
 public sealed class ReleaseR5E2ETests
 {

@@ -1,9 +1,10 @@
 /**
  * API para o e2e PDV ↔ API da Fase 1B (`apps/pdv/tests/GenesisPDV.E2E.Tests`): banco de controle próprio, faixa de
  * códigos de empresa 600000–699999 (separada da 700000 do e2e do ERP e da 800000+ da integração), uma empresa com loja,
- * nove caixas (o quarto é o da recuperação do backup de 2 h, C17; o quinto, o da venda suspensa, F3-B23; o sexto, o do
+ * onze caixas (o quarto é o da recuperação do backup de 2 h, C17; o quinto, o da venda suspensa, F3-B23; o sexto, o do
  * ensaio da release R3, F3-B30; o sétimo, o do ensaio da release R4, F3-B53; o oitavo, o do ensaio da release R5,
- * F3-B65; o nono, o do ensaio do banco restaurado com o PDV das tags, F3-B71/F3-Q50), um operador
+ * F3-B65; o nono, o do ensaio do banco restaurado com o PDV das tags, F3-B71/F3-Q50; o décimo e o décimo primeiro, os do
+ * "Salvar como orçamento" no caixa e da importação dele em outro caixa, F3-B73), um operador
  * com PIN definido pela rota do ERP e um produto com EAN, e a API escutando em `E2E_PORTA_API` (padrão 3399). Fase 1C
  * (C13): a loja é a "Treino" do piloto (O10 do dono: `lojas.treino`, não fiscal), com o gerente que libera o
  * cancelamento da venda paga (O6), e o catálogo do caixa da Ice Beer no ERP — lata com o DUN do fardo de 12, cerveja
@@ -176,7 +177,8 @@ async function preparar(): Promise<void> {
     empresa.nomeBanco,
     `insert into caixas (loja_id, numero, descricao)
      values ($1, 1, 'Caixa 01'), ($1, 2, 'Caixa 02'), ($1, 3, 'Caixa 03'), ($1, 4, 'Caixa 04'), ($1, 5, 'Caixa 05'),
-            ($1, 6, 'Caixa 06'), ($1, 7, 'Caixa 07'), ($1, 8, 'Caixa 08'), ($1, 9, 'Caixa 09') returning id`,
+            ($1, 6, 'Caixa 06'), ($1, 7, 'Caixa 07'), ($1, 8, 'Caixa 08'), ($1, 9, 'Caixa 09'), ($1, 10, 'Caixa 10'),
+            ($1, 11, 'Caixa 11') returning id`,
     [lojaId],
   );
   // O10 do dono (D39): o piloto roda na loja "Treino" dentro da empresa real, não fiscal. O e2e confere pelo ERP que as

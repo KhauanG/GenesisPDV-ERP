@@ -302,6 +302,7 @@ Em cada pergunta, "na loja" diz o que muda para quem está no balcão.
 | **F3-Q48** | Orçamento criado **no caixa sem internet**: o número do orçamento (`ORC00321`) é dado pela nuvem só quando o caixa sobe o orçamento (SYNC 9.19), então a impressão feita offline sairia sem número. | **★(A)** "Salvar como orçamento" só com internet: o caixa sobe na hora e imprime com o número; offline, a tecla avisa "requer conexão". (B) Imprimir um número provisório do caixa (loja + caixa + sequência + dígito, como o vale) e a importação aceitar os dois números. | Com (A), o cliente sempre leva um número que o outro caixa e o ERP acham. | F3-B63 |
 | **F3-Q49** | **Aberta no F3-B65 (29/12/2026, D291):** publicar a R5 (PDV 0.16.0) sem o resto do F3-B63? O F3-B65 depende do F3-B60..B63, mas o F3-B63 ficou feito em parte: faltam o "Salvar como orçamento" (o critério nº 3 da PDV 24.3), os diálogos de complemento, lote, balança, variação, combo e preço na importação, soltar a reserva ao esvaziar a venda e renová-la ao recuperar a suspensa. O merge do PR-29 publica a 0.16.0 sozinho (D282). | **★(A)** Seguir: a 0.16.0 sai como está, e o resto do F3-B63 vem numa **0.16.1** (PR próprio logo depois, com o roteiro na Treino), com mais uma instalação por caixa (barata: nenhuma loja usa o Genesis, D286). (B) Segurar a R5: o merge do PR-29 espera o resto do F3-B63 entrar no próprio PR. **Respondida pelo dono em 29/12/2026: (A)** (D291). Pergunta em `docs/implantacao/roteiro-release-r5.md` › Perguntas ao dono, nº 2. | Com (A), o caixa já importa o orçamento do ERP; criar orçamento no caixa chega na 0.16.1. | F3-B65 (a publicação), o resto do F3-B63 |
 | **F3-Q50** | **Ensaio entregue (29/12/2026, README da API › decisão 297; respondida pelo dono em 29/12/2026: (A)).** **Aberta no F3-B71 (29/12/2026, D292):** o ensaio do F3-B71 › Testes com o PDV compilado das tags 0.13.0 e 0.14.0 (restaurar, rodar o `db:pos-restauracao`, mudar um preço no ERP e conferir o preço no SQLite do caixa da tag) não coube no PR do bloco: o `compatibilidade.sh` roda os testes da própria tag, que não têm o cenário. A cobertura é a integração da API (o pull do cursor antigo traz o preço restaurado e depois o novo, com `versao` acima do cursor) e o caixa desta árvore. | **★(A)** O PR do F3-B71 segue, e o ensaio entra num PR próprio logo depois (antes da 0.16.1 e da primeira loja, D286); até lá, o roteiro de uma vez só confere o preço num caixa da Treino. (B) Segurar o merge até o ensaio entrar no próprio PR. (C) Ficar sem o ensaio. **Respondida pelo dono em 29/12/2026: (A)** (D292). | Com (A), o "Pronto" do F3-B71 (o preço chega ao caixa instalado) fica conferido à mão na Treino até o ensaio. | F3-B71 |
+| **F3-Q51** | **Aberta no F3-B73 (29/12/2026, D294):** o orçamento salvo no caixa sai pelo template `orcamento` da nuvem? O plano do F3-B73 manda imprimir pelo template (F3-B55) e o layout simples do caixa só sem template; o template é HTML para o A4 do ERP, e o caixa não monta HTML na térmica, então o F3-B73 imprime sempre o layout simples (`LayoutOrcamento`), sem o texto e as condições que a loja configurou no ERP. | **★(A)** O layout simples no 0.16.1 e um bloco próprio depois (**F3-B76**: uma versão em texto do template na térmica). (B) Fazer a versão em texto já no PR-29b (atrasa o 0.16.1). (C) Ficar com o layout simples de vez (o template vale só no ERP). **Padrão até a confirmação do dono: (A).** | Com (A), o cliente leva o número, os itens e o total; o texto da loja chega no F3-B76. | F3-B73 (a impressão), F3-B76 |
 
 ### Padrões aplicados sem pergunta (registrar nos READMEs como "padrão até a confirmação do dono")
 
@@ -3081,6 +3082,109 @@ confirmação do dono; (B) segurar a R5. **O corpo do PR e o pedido de liberaç�
   "Pronto" que depende do dono (a API em produção antes da 0.16.0, o `verificar-local.sh` com a tabela no PR, a D63, o
   `dotnet test` no Windows e o roteiro registrado).
 
+### PR-29b – O resto do orçamento no caixa e a release PDV 0.16.1 (D291 (A))
+
+> **Aberto em 29/12/2026** pela D291 (A) ("Sim, A nas quatro"): a 0.16.0 saiu sem o resto do F3-B63, e o resto vem
+> numa **0.16.1**, em PR próprio, com o roteiro na Treino. Os três blocos abaixo saem num PR só (branch
+> `claude/fase3-pdv-0-16-1`). O merge sobe a `<Version>` e **publica o PDV** pelo workflow "PDV release" (D282); o dono
+> marca o release como pre-release (D284). Merge de dia pela D286. Os números de decisão dos READMEs são o próximo livre
+> na hora do bloco, conferido.
+
+#### F3-B73 – Orçamento no caixa: "Salvar como orçamento" (o critério nº 3 da PDV 24.3; F3-Q48 = D118)
+- **Tamanho:** M · **Rigor:** completo (dinheiro, sincronização, documento gravado)
+- **Hoje:** o F3-B63 entregou o portão da onda, a tecla, a pergunta do início e a importação; o "Salvar como orçamento" do
+  F9 não existe. A nuvem já aceita o `orcamento.criado_no_caixa` v1 (F3-B60, anunciado no F3-B65), devolve o `codigo` no
+  resultado do evento e desce o orçamento no fluxo `operacao`.
+- **Entregas** (as do F3-B63 › Entregas › **criar**, **o que não vira orçamento** e **o encerramento sem venda**, que valem
+  aqui como escritas; resumo):
+  - F9 › "Salvar como orçamento" com `pdv.orcamento.criar` no operador, a chave `pdv.orcamento_pdv` e o recurso da onda;
+    **só com internet** (D118): sem conexão, a opção avisa "requer conexão" e a venda segue aberta;
+  - as recusas antes de gravar, com o motivo e o item na tela: complemento, combo com componente trocado, item de balança por
+    valor, pagamento já lançado, venda vazia, e a venda que veio de um orçamento importado (não se salva orçamento de
+    orçamento: o operador tira o orçamento antes). O gelado vai dentro do preço unitário, com o aviso de que a marca
+    "GELADO" se perde; o desconto de promoção vai no `desconto_item`; lote e casco não vão; o cliente da venda vai no
+    orçamento (sem cliente, o operador informa o nome, como no ERP);
+  - **no mesmo commit** do SQLite: o orçamento local (`versao = 0`, `criado_localmente = 1`, MD 4.2) com os itens, o
+    `orcamento.criado_no_caixa` no outbox e o **encerramento da venda sem venda** (a linha na `vendas_orcamento_locais` e o
+    `excluido_em` na venda, sem `venda.cancelada`, o número da venda sem uso, o precedente da decisão 110 do PDV). A venda
+    encerrada não aparece no fechamento, no resumo diário, no F12 nem sobe para a nuvem, também depois da reidratação e do
+    reinício;
+  - empurrar a fila na hora com prazo curto; com o `codigo` do resultado, gravá-lo na linha local e **imprimir** (o template
+    `orcamento` da nuvem, F3-B55, pela fila de impressão; sem template, o layout simples do caixa). Sem resposta no prazo
+    (a internet caiu, há eventos na frente): "orçamento salvo, número pendente", e o F9 › Importar mostra o orçamento com o
+    número pendente e oferece a impressão quando o número chegar, **sem criar outro orçamento**. O evento em `erro` ou
+    `retido` aparece na Central como qualquer outro;
+  - a linha adiada (F3-B46) do orçamento criado no caixa: a linha de `orcamentos`/`itens_orcamento` que desce com o evento
+    ainda pendente espera a confirmação, como a do convertido (já entregue no F3-B63; conferir e testar o caso do criado);
+  - auditoria local da criação; a permissão `pdv.orcamento.criar` já existe no shared (conferir) e entra no perfil como no
+    F3-B3.
+- **Migrações:** EF só local se faltar alguma coluna da linha local (o número pendente cabe no `codigo` nulo da linha do
+  espelho? conferir); nenhuma na nuvem.
+- **Testes:** Core e App: cada recusa, o gelado, a promoção, o cliente; o commit único (o orçamento, o evento e o
+  encerramento juntos, ou nada); o timeout **depois** de a nuvem ter aplicado (um orçamento só, o número chega depois e a
+  impressão é oferecida), a fila com eventos na frente, o evento recusado; o encerrado fora do fechamento, do resumo, do F12
+  e da subida, depois da reidratação e do reinício; o `operacao` descendo o orçamento com o `orcamento.criado_no_caixa`
+  pendente; e2e-sync: criar no caixa, a nuvem aplica, o número volta e outro caixa importa o mesmo orçamento.
+- **Pronto:** o critério nº 3 da PDV 24.3 num caixa de teste (o e2e).
+- **Depende de:** F3-B63, F3-B60, F3-B55, F3-B46.
+- **[Feito (F3-B73)]** README do PDV › decisão 144; PDV 24.2 e o critério nº 3 da 24.3; sem migração (nem EF nem Drizzle: o
+  número pendente é o `codigo` 0 da linha local), sem evento, chave, permissão ou pacote novos, sem versão nova (F3-B75). No
+  F9, `Ctrl+S` salva e `Ctrl+P` imprime; as recusas do plano mais duas (a venda em pagamento e o acréscimo no total, que o
+  contrato do orçamento não tem); o commit único com o encerramento sem venda (o `excluido_em`,
+  nenhum evento da venda; a trava do backup e a consulta de cliente do pull passaram a ignorar a venda excluída); a espera
+  pelo número de 8 s (`ServicoVenda.EsperaNumeroOrcamento`) com o "Nº pendente" na lista do F9 e a impressão depois; a linha
+  adiada do criado conferida e testada. Fora: o template `orcamento` da nuvem na impressão (o caixa não tem o renderizador
+  do HTML; imprime sempre o layout simples da térmica, `LayoutOrcamento`, a lacuna registrada na decisão 144, com a
+  F3-Q51 (D294) ao dono e o bloco **F3-B76** no padrão (A)). O e2e
+  `OrcamentoSalvoE2ETests` (os caixas 10 e 11, novos no `servidor.ts` do e2e) cobre o "Pronto".
+
+#### F3-B74 – Orçamento no caixa: os diálogos na importação, a reserva ao esvaziar e ao recuperar, e os avisos do ERP
+- **Tamanho:** M · **Rigor:** completo (dinheiro, reserva na nuvem)
+- **Hoje:** na importação, o item com complemento obrigatório, lote, balança, variação, combo ou preço digitado fica de fora
+  com o aviso (`MontarImportacaoAsync`, `AvisoItensDeFora`); esvaziar a venda não solta a reserva; recuperar a suspensa não a
+  renova; o ERP só tem a ajuda estática das duas chaves.
+- **Entregas:**
+  - **os diálogos normais na importação** (F3-B63 › Entregas › importar): o item que pede complemento obrigatório, lote, peso
+    (pesável), variação, combo montável ou preço digitado abre o mesmo diálogo da venda, um por vez na ordem do orçamento, e
+    só o preço do orçamento é mantido (o adicional do complemento escolhido na hora soma por cima; o peso digitado ou lido
+    multiplica o preço por quilo do orçamento). Cancelar um diálogo deixa aquele item de fora com o aviso de hoje, e os outros
+    seguem. A parcela do desconto do orçamento continua na proporção dos itens que entraram (a regra do Core do F3-B63);
+  - **soltar a reserva ao esvaziar a venda** (remover o último item, ou o "Limpar venda"), pelo mesmo `DELETE` de melhor
+    esforço do cancelamento; a venda continua com o vínculo até sair o último item;
+  - **renovar ao recuperar a suspensa**: a suspensa mantém a reserva até vencer (2 h); recuperar chama a reserva de novo
+    (`ReservarNaNuvemAsync`): reservou, segue; a versão nova no ERP ou outro canal recusou, o caixa avisa e oferece tirar o
+    orçamento (a regra do F4) ou seguir com os preços que estão na venda (a nuvem decide no `orcamento.convertido`, como hoje
+    no offline); sem internet, o aviso do offline de hoje;
+  - **os avisos do ERP** (F3-B63 › a tecla e a pergunta): ao gravar `pdv.orcamento_pdv = Sim` com a tecla do F9 ocupada por
+    outra ação habilitada, a resposta da API diz isso e o ERP mostra o aviso com o botão para a tabela de atalhos; com
+    `vendas.solicita_id_orcamento` ligada e `pdv.orcamento_pdv` desligada (na chave em vigor da empresa ou da loja), a tela das
+    chaves mostra o aviso de que a pergunta não aparece. A ajuda estática continua.
+- **Migrações:** nenhuma prevista (conferir).
+- **Testes:** Core/App: cada diálogo com o preço mantido (complemento com adicional, lote, pesável digitado, variação, combo,
+  preço digitado), o cancelar de um diálogo, a proporção da parcela, a ordem do outbox; esvaziar solta (online e offline);
+  suspender e recuperar renova (reservou, recusado, offline); API: a resposta com a tecla ocupada (integração); ERP: os dois
+  avisos (vitest).
+- **Pronto:** um orçamento com complemento, lote e pesável importado no caixa de teste com o preço do orçamento.
+- **Depende de:** F3-B63, F3-B73 (o mesmo PR).
+
+#### F3-B75 – Release PDV 0.16.1
+- **Tamanho:** P · **Rigor:** enxuto (versão e documentação), mas com o ensaio completo
+- **Entregas:**
+  - `<Version>` 0.16.1 no `apps/pdv/Directory.Build.props`; READMEs; nenhum tipo de evento novo para anunciar (o
+    `orcamento.criado_no_caixa` já foi anunciado no F3-B65);
+  - a matriz `compatibilidade.sh` com a `pdv-v0.16.0` acrescentada em `tags-compatibilidade.txt` (a 0.16.0 publicada), e a
+    atualização direta do banco da 0.16.0 (e da mais antiga em uso) para a 0.16.1 com venda pendente na fila e venda
+    suspensa com orçamento importado;
+  - sai junto a **parte do caixa do F3-B71** (a marca `ressincronizar = 1` atendida no ciclo do pull), já no código desde o
+    PR #36 e sem versão até aqui: as notas de versão dizem isso;
+  - `docs/implantacao/notas-versao-pdv-0.16.1.md` e o roteiro curto na Treino (o "Salvar como orçamento", os diálogos na
+    importação, a reserva ao esvaziar e ao recuperar), no `roteiro-release-r5.md` ou num arquivo próprio; a publicação pelo
+    workflow "PDV release" no merge (D282), o pre-release marcado pelo dono (D284);
+  - a mínima não muda (nenhuma chave nova muda preço num caixa antigo).
+- **Migrações:** nenhuma além das dos blocos F3-B73 e F3-B74, se houver.
+- **Pronto:** `verificar-local.sh` verde com a matriz na tabela do PR; D63 feita; o corpo do PR diz que o merge publica o PDV.
+- **Depende de:** F3-B73, F3-B74.
+
 ### PR-30 – Escala, ressincronização e fechamento
 
 > **Revisto em 24/12/2026** contra a `main` `bb7d007` (auditoria dos planos; escolhas pela recomendação, com o aval do dono). O
@@ -3330,6 +3434,24 @@ confirmação do dono; (B) segurar a R5. **O corpo do PR e o pedido de liberaç�
 - **Pronto:** a Definição de pronto registrada item a item (demonstrado, com a prova, ou pendente, de quem e por quê), sem marcar nada do
   Windows ou da loja antes do roteiro manual executado.
 - **Depende de:** todos os blocos que entrarem na fase, **menos o PR-22**.
+
+#### F3-B76 – O template de orçamento na térmica do caixa (a lacuna do F3-B73; F3-Q51 = D294, padrão (A))
+- **Tamanho:** M · **Rigor:** enxuto (impressão, sem dinheiro nem protocolo novos) · **PR:** a definir com o dono (fora do
+  PR-29b; antes da R6, se a F3-Q51 ficar na (A)).
+- **Hoje:** o "Salvar como orçamento" do F9 (F3-B73) e o Ctrl+P imprimem sempre o layout simples da térmica
+  (`LayoutOrcamento`); o template `orcamento_logado` desce ao espelho do caixa (`TEMPLATES_PDV`), mas é HTML para o A4 do
+  ERP, e o caixa não tem o renderizador. O texto e as condições que a loja configura no ERP › Configurações › aba
+  Orçamentos não saem no orçamento impresso pelo caixa.
+- **Entregas:** uma versão em texto do template de orçamento para a térmica (no shared, com o catálogo de variáveis do
+  F3-B55: a variante de texto do `orcamento_logado`, ou o texto extraído do HTML com as quebras), o ERP com a
+  pré-visualização dela na aba Orçamentos, e o caixa imprimindo essa versão no lugar do layout simples (sem o template no
+  espelho, o layout simples, como hoje). Conferir se o cabeçalho e o rodapé do cupom (`cupom_cabecalho`, `cupom_rodape`),
+  que o caixa também não usa, entram juntos.
+- **Migrações:** a conferir (provavelmente nenhuma: o template já desce no fluxo `operacao`).
+- **Testes:** shared (os vetores do texto), ERP (a pré-visualização), PDV (o Ctrl+P e o salvar com o template no espelho
+  e sem ele).
+- **Pronto:** o orçamento salvo no caixa de teste sai com o texto do template da loja.
+- **Depende de:** F3-B55, F3-B73; a resposta da F3-Q51 (com a (C), o bloco sai do plano).
 
 ---
 
