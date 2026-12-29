@@ -40,19 +40,20 @@
 #   8. conferência pelas URLs públicas; depois, a limpeza das imagens antigas e o resumo.
 # Recusa sem root, com o commit fora da main, com o commit do tempo do Cloud SQL numa VPS com o banco na VPS
 # (banco-na-vps BV-B2: conferir_banco_local), com menos de GENESIS_ESPACO_MINIMO_GB livres no disco do Docker ou do
-# /opt/genesis e com outra implantação em andamento (a trava do implantar.sh ou outra execução deste script). A
+# /opt/genesis mesmo depois da limpeza de emergência (OP-B12: conferir_espaco, com as duas travas, antes do commit) e
+# com outra implantação em andamento (a trava do implantar.sh ou outra execução deste script). A
 # recusa pela trava sai com o código 75 (EX_TEMPFAIL: "tente de novo depois"), o arquivo inválido do release do PDV
 # (sha256 que não confere, .sha256 fora do formato) com 65 (EX_DATAERR) e as outras falhas com 1: o vigia da
 # implantação (vigia/vigia-implantacao.sh, OP-B4) deixa o pedido para a próxima rodada em vez de dá-lo por falho.
 #
 # --so-pdv (OP-B7; D119): as conferências de sempre (root, travas; o espaço só o do instalador,
-# GENESIS_ESPACO_MINIMO_PDV_GB, sem o do build), a versão no ar (versoes/atual, com a release e a imagem do backup
-# dela, de onde vem o jq), as etapas 5 e 7 com as mesmas regras do --publicar-pdv e a página de download pela URL
-# pública. Diferenças: sem release publicado, a página fica como está (nunca retira o instalador sozinho); o GitHub
-# sem responder, o release incompleto ou, com --tag, o release dessa tag ainda não publicado saem com 69
-# (EX_UNAVAILABLE: "tente mais tarde"); o arquivo inválido sai com 65. O vigia só dá por definitiva a falha do 65 (o
-# release com arquivo inválido); o 69, o 1 (o Docker, o espaço, a imagem, a URL que não respondeu) e os outros ele
-# tenta de novo mais tarde.
+# GENESIS_ESPACO_MINIMO_PDV_GB, sem o do build, com a mesma limpeza de emergência), a versão no ar (versoes/atual, com
+# a release e a imagem do backup dela, de onde vem o jq), as etapas 5 e 7 com as mesmas regras do --publicar-pdv e a
+# página de download pela URL pública. Diferenças: sem release publicado, a página fica como está (nunca retira o
+# instalador sozinho); o GitHub sem responder, o release incompleto ou, com --tag, o release dessa tag ainda não
+# publicado saem com 69 (EX_UNAVAILABLE: "tente mais tarde"); o arquivo inválido sai com 65. O vigia só dá por
+# definitiva a falha do 65 (o release com arquivo inválido); o 69, o 1 (o Docker, o espaço, a imagem, a URL que não
+# respondeu) e os outros ele tenta de novo mais tarde.
 #
 # Variáveis: GENESIS_PASTA (padrão /opt/genesis), GENESIS_ESPACO_MINIMO_GB (padrão 5),
 # GENESIS_ESPACO_MINIMO_PDV_GB (padrão 1, só o --so-pdv), GENESIS_MANTER_IMAGENS (padrão 3), GENESIS_API_URL, GENESIS_ERP_URL e GENESIS_DOWNLOAD_URL (padrão: https:// e os domínios do /opt/genesis/.env).
@@ -144,6 +145,12 @@ done
 for n in "$ESPACO_MINIMO_GB" "$ESPACO_MINIMO_PDV_GB" "$MANTER_IMAGENS" "$TENTATIVAS" "$INTERVALO"; do
   [[ $n =~ ^[0-9]+$ ]] || erro "valor numérico inválido numa variável GENESIS_*: '$n'."
 done
+# Em decimal: com o zero à esquerda (08, 09), a conta do bash ($((...))) leria em octal e pararia o script.
+ESPACO_MINIMO_GB=$((10#$ESPACO_MINIMO_GB))
+ESPACO_MINIMO_PDV_GB=$((10#$ESPACO_MINIMO_PDV_GB))
+MANTER_IMAGENS=$((10#$MANTER_IMAGENS))
+TENTATIVAS=$((10#$TENTATIVAS))
+INTERVALO=$((10#$INTERVALO))
 [ "$MANTER_IMAGENS" -ge 2 ] || erro "GENESIS_MANTER_IMAGENS tem de ser 2 ou mais (a atual e a anterior)."
 [ "$ACOMPANHAR" = 0 ] || [ "$#" = 1 ] || erro "--acompanhar vai sozinho (sem commit nem outra opção)."
 if [ "$SO_PDV" = 1 ]; then
@@ -175,16 +182,108 @@ fi
 
 # --- Conferências antes de qualquer coisa -------------------------------------------------------------------------
 
-# GiB livres no sistema de arquivos de $1 (ou da pasta mais próxima que exista: o /opt/genesis na primeira vez).
-livre_gb() {
+# MiB livres no sistema de arquivos de $1 (ou da pasta mais próxima que exista: o /opt/genesis na primeira vez).
+livre_mb() {
   local d=$1
   while [ ! -e "$d" ]; do d=$(dirname "$d"); done
-  df -Pk -- "$d" | awk 'NR == 2 { print int($4 / 1048576) }'
+  df -Pk -- "$d" | awk 'NR == 2 { print int($4 / 1024) }'
 }
+# MiB em GB com uma casa (o "4,7 GB" do log da limpeza de emergência).
+em_gb() { awk -v m="$1" 'BEGIN { s = sprintf("%.1f", m / 1024); sub(/\./, ",", s); print s }'; }
 
 # A trava do implantar.sh (flock em $PASTA/.implantacao.lock) está livre agora: abre, tenta e solta (o subshell
-# fecha o descritor). Este script não a segura: o implantar.sh, chamado na etapa 6, a pega ele mesmo.
+# fecha o descritor). Este script não a segura (só durante a limpeza de emergência, conferir_espaco): o implantar.sh,
+# chamado na etapa 6, a pega ele mesmo.
 trava_do_implantar_livre() { (exec 7>"$PASTA/.implantacao.lock" && flock -n 7); }
+
+# Os discos que esta execução usa e o mínimo deles (definir_discos), e o espaço medido (medir_espaco): os MiB livres
+# de cada disco, na ordem de DISCOS, e as falas dos que estão abaixo do mínimo.
+DISCOS=()
+MINIMO_GB=$ESPACO_MINIMO_GB
+PARA_QUE=''
+LIVRES=()
+ABAIXO=()
+
+# O build precisa do disco do Docker e do /opt/genesis; o --so-pdv, só do lugar do instalador (o temporário e a
+# página de download no /opt/genesis), com um mínimo próprio.
+definir_discos() {
+  local raiz_docker
+  if [ "$SO_PDV" = 1 ]; then
+    MINIMO_GB=$ESPACO_MINIMO_PDV_GB
+    PARA_QUE='o instalador do PDV'
+    DISCOS=("$PASTA" "${TMPDIR:-/tmp}")
+  else
+    MINIMO_GB=$ESPACO_MINIMO_GB
+    PARA_QUE='as imagens e o cache do build'
+    raiz_docker=$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || true)
+    DISCOS=(${raiz_docker:+"$raiz_docker"} "$PASTA")
+  fi
+}
+
+medir_espaco() {
+  local d livre
+  LIVRES=()
+  ABAIXO=()
+  for d in "${DISCOS[@]}"; do
+    livre=$(livre_mb "$d")
+    [[ $livre =~ ^[0-9]+$ ]] || erro "não foi possível medir o espaço livre em $d (df)."
+    LIVRES+=("$livre")
+    [ "$livre" -ge $((MINIMO_GB * 1024)) ] || ABAIXO+=("só $((livre / 1024)) GB livres em $d")
+  done
+}
+
+# As falas dos discos abaixo do mínimo, separadas por "; ".
+abaixo() {
+  local t
+  printf -v t '%s; ' "${ABAIXO[@]}"
+  echo "${t%; }"
+}
+
+# "<disco> <n> GB, ..." do último medir_espaco (o antes e o depois da limpeza de emergência, no log).
+espaco_medido() {
+  local i texto=''
+  for i in "${!DISCOS[@]}"; do texto+="${texto:+, }${DISCOS[$i]} $(em_gb "${LIVRES[$i]}") GB"; done
+  echo "$texto"
+}
+
+# Pouco espaço (OP-B12): antes de recusar, a limpeza de emergência (limpar_imagens emergencia), uma vez por
+# execução, já com a trava deste script (nenhum build em andamento) e segurando a do implantar.sh enquanto limpa
+# (nenhuma implantação, troca ou volta em andamento); depois mede de novo e só recusa se algum disco continuar abaixo
+# do mínimo. Com a trava do implantar.sh presa, não limpa e recusa com o 75, como a trava de sempre. Na simulação,
+# só diz o que faria.
+conferir_espaco() {
+  local antes depois i ganho liberado=0 livres_antes=()
+  definir_discos
+  medir_espaco
+  if [ "${#ABAIXO[@]}" = 0 ]; then
+    ok "espaço livre acima de $MINIMO_GB GB ($(espaco_medido))"
+    return 0
+  fi
+  antes=$(espaco_medido)
+  livres_antes=("${LIVRES[@]}")
+  aviso "pouco espaço: $(abaixo) (mínimo: $MINIMO_GB GB para $PARA_QUE). Antes de recusar, a limpeza de emergência: as imagens antigas do Genesis, as imagens sem nome e o cache inteiro do build (nada de volume, container, banco, backup nem arquivos)."
+  if [ "$SIMULAR" = 1 ]; then
+    limpar_imagens emergencia
+    aviso "na simulação nada é removido: a execução de verdade faz a limpeza acima, mede o espaço de novo e só recusa se continuar abaixo de $MINIMO_GB GB."
+    return 0
+  fi
+  exec 7>"$PASTA/.implantacao.lock"
+  flock -n 7 || ocupado "outra implantação está em andamento (a trava do implantar.sh, $PASTA/.implantacao.lock): com pouco espaço ($(abaixo)), a limpeza de emergência não roda com ela. Espere ela terminar e rode de novo."
+  passo "Limpeza de emergência (pouco espaço; livre antes: $antes)"
+  limpar_imagens emergencia
+  exec 7>&-
+  medir_espaco
+  depois=$(espaco_medido)
+  # O que a limpeza liberou: o maior ganho entre os discos (o do Docker e o /opt/genesis costumam ser o mesmo).
+  for i in "${!LIVRES[@]}"; do
+    ganho=$((LIVRES[i] - livres_antes[i]))
+    [ "$ganho" -le "$liberado" ] || liberado=$ganho
+  done
+  echo "Espaço livre antes da limpeza de emergência: $antes; depois: $depois (liberou $(em_gb "$liberado") GB)."
+  [ "${#ABAIXO[@]}" = 0 ] ||
+    erro "$(abaixo) mesmo depois da limpeza de emergência, que liberou $(em_gb "$liberado") GB (mínimo: $MINIMO_GB GB para $PARA_QUE; antes: $antes; depois: $depois). Nada foi implantado. Confira o que ocupa o disco: docker system df (imagens, containers e volumes), bash $PASTA/implantar.sh estado (os backups no armazenamento da VPS e o disco livre) e os logs (journalctl --disk-usage e $PASTA/logs); libere espaço e rode de novo."
+  ok "a limpeza de emergência liberou $(em_gb "$liberado") GB: espaço livre acima de $MINIMO_GB GB ($depois)"
+}
 
 conferir_requisitos() {
   [ "$(id -u)" = 0 ] ||
@@ -201,26 +300,9 @@ conferir_requisitos() {
   # antigo e falha. O --so-pdv não monta imagem.
   [ "$SO_PDV" = 1 ] || docker buildx version >/dev/null 2>&1 ||
     erro "falta o Docker Buildx (o BuildKit que os Dockerfiles usam): apt-get install -y docker-buildx-plugin."
-  # O build precisa do disco do Docker e do /opt/genesis; o --so-pdv, só do lugar do instalador (o temporário e a
-  # página de download no /opt/genesis), com um mínimo próprio.
-  local raiz_docker livre d minimo=$ESPACO_MINIMO_GB para='as imagens e o cache do build' discos=()
-  if [ "$SO_PDV" = 1 ]; then
-    minimo=$ESPACO_MINIMO_PDV_GB
-    para='o instalador do PDV'
-    discos=("$PASTA" "${TMPDIR:-/tmp}")
-  else
-    raiz_docker=$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || true)
-    discos=(${raiz_docker:+"$raiz_docker"} "$PASTA")
-  fi
-  for d in "${discos[@]}"; do
-    livre=$(livre_gb "$d")
-    [[ $livre =~ ^[0-9]+$ ]] || erro "não foi possível medir o espaço livre em $d (df)."
-    [ "$livre" -ge "$minimo" ] ||
-      erro "só ${livre} GB livres em $d (mínimo: $minimo GB para $para). Libere espaço (docker image prune -a, com cuidado; docker builder prune) e rode de novo."
-  done
   local buildx=' com Buildx'
   [ "$SO_PDV" = 0 ] || buildx=''
-  ok "root, Docker$buildx, git e curl; espaço livre acima de $minimo GB"
+  ok "root, Docker$buildx, git e curl"
   mkdir -p "$PASTA"
   # Uma execução deste script por vez (o build leva minutos, antes de o implantar.sh pegar a trava dele).
   exec 8>"$TRAVA"
@@ -228,6 +310,8 @@ conferir_requisitos() {
   trava_do_implantar_livre ||
     ocupado "outra implantação está em andamento (a trava do implantar.sh, $PASTA/.implantacao.lock): espere ela terminar."
   ok "nenhuma outra implantação em andamento"
+  # O espaço depois das travas: a limpeza de emergência (pouco espaço) não roda com outro build ou implantação.
+  conferir_espaco
 }
 
 # O processo $1 ainda roda: existe e não é zumbi. O zumbi (o filho que já terminou e o bash ainda não recolheu, ou o
@@ -686,8 +770,12 @@ conferir_urls() {
 # Imagens do Genesis além das MANTER_IMAGENS mais recentes de cada nome, nunca a atual nem a anterior (as do
 # `implantar.sh voltar`), e o cache do build com mais de uma semana. Depois de uma implantação boa, o `limpar` do
 # implantar.sh já deixou só a atual e a anterior; isto cobre a que falhou (as imagens novas ficam até a próxima).
+# Com "emergencia" (pouco espaço antes da implantação, conferir_espaco; OP-B12): as mesmas imagens do Genesis, mais
+# as imagens sem nome (as sobras de build, o `docker image prune` sem -a: nunca uma imagem com nome nem uma usada por
+# container) e o cache inteiro do build, sem o filtro de uma semana (a próxima montagem fica mais lenta, não falha).
+# Nunca volume, container, banco, backup nem os arquivos do RustFS.
 limpar_imagens() {
-  local atual anterior nome tag n removidas=0
+  local modo=${1:-} atual anterior nome tag n removidas=0
   atual=$(cat "$PASTA/versoes/atual" 2>/dev/null || true)
   anterior=$(cat "$PASTA/versoes/anterior" 2>/dev/null || true)
   for nome in genesis-api genesis-web genesis-backup; do
@@ -703,6 +791,17 @@ limpar_imagens() {
       fi
     done < <(docker image ls "$nome" --format '{{.CreatedAt}}'$'\t''{{.Tag}}' 2>/dev/null | sort -r)
   done
+  if [ "$modo" = emergencia ]; then
+    if [ "$SIMULAR" = 1 ]; then
+      simulado "docker image prune -f (as imagens sem nome, sobras de build)"
+      simulado "docker builder prune -f (o cache inteiro do build: a próxima montagem fica mais lenta)"
+      return 0
+    fi
+    docker image prune -f >/dev/null 2>&1 || true
+    docker builder prune -f >/dev/null 2>&1 || true
+    ok "limpeza de emergência: $removidas imagem(ns) antiga(s) do Genesis removida(s) (ficam as $MANTER_IMAGENS mais recentes de cada, a atual e a anterior), as imagens sem nome e o cache inteiro do build (a próxima montagem fica mais lenta)"
+    return 0
+  fi
   if [ "$SIMULAR" = 1 ]; then
     simulado "docker builder prune -f --filter until=168h (cache do build com mais de uma semana)"
     return 0

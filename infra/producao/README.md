@@ -461,7 +461,7 @@ VPS, o que leva alguns minutos e usa a CPU e o disco dela (a versão em produç�
 
 | Etapa | O que faz |
 |---|---|
-| Conferências | Recusa se não for `root`, se o commit não tiver o formato do workflow (7 a 40 caracteres hexadecimais), se houver menos de **5 GB livres** no disco do Docker ou do `/opt/genesis` (`GENESIS_ESPACO_MINIMO_GB`) ou se outra implantação estiver rodando (a trava do `implantar.sh` ou outra execução deste script) |
+| Conferências | Recusa se não for `root`, se o commit não tiver o formato do workflow (7 a 40 caracteres hexadecimais) ou se outra implantação estiver rodando (a trava do `implantar.sh` ou outra execução deste script); com menos de **5 GB livres** no disco do Docker ou do `/opt/genesis` (`GENESIS_ESPACO_MINIMO_GB`), faz antes a **limpeza de emergência** (OP-B12: as imagens antigas do Genesis, as imagens sem nome e o cache inteiro do build) e só recusa se continuar abaixo do mínimo |
 | 1. Commit | Clona (na primeira vez) ou atualiza o repositório público em `/opt/genesis/fonte` (root, 700; sem token: o repositório é público) e confere que o commit está no histórico da `main` (commit de outro branch ou de PR é recusado) e, numa VPS com o banco na VPS, que o `docker-compose.yml` dele tem o `genesis-postgres` (o commit do tempo do Cloud SQL é recusado: [Banco e arquivos na VPS](#banco-e-arquivos-na-vps) › Travas) |
 | 2. Versão | O commit em 12 caracteres, como no workflow: a tag das imagens e o nome da release |
 | 3. Imagens | `genesis-api`, `genesis-web` e `genesis-backup` `:<versão>`, com os mesmos Dockerfiles do workflow, montadas na VPS (no lugar do `docker save \| ssh docker load`), com `nice`/`ionice` |
@@ -469,9 +469,20 @@ VPS, o que leva alguns minutos e usa a CPU e o disco dela (a versão em produç�
 | 5. PDV (com `--publicar-pdv`) | Antes da troca: o instalador do GitHub Release `pdv-vX.Y.Z` publicado de versão mais alta e o `.sha256`, baixados e conferidos (sha256 errado ou `.sha256` fora do formato param aqui, com a produção intacta; GitHub fora do ar é só um aviso) |
 | 6. Implantação | `instalar.sh` e `implantar.sh implantar <versão>`: o mesmo de sempre (proxy do banco, migrações, troca, saúde e a volta automática se a nova não ficar saudável) |
 | 7. Página (com `--publicar-pdv`) | `implantar.sh pdv publicar` (ou `pdv retirar`, sem release publicado), como o workflow |
-| Só o PDV (`--so-pdv`, OP-B7) | Sem commit: as conferências de sempre, a versão no ar (com a release e a imagem do backup dela) e as etapas 5 e 7 com as regras do `--publicar-pdv`, sem montar imagem nem trocar a versão; sem release publicado, a página fica como está; pede só o espaço do instalador (1 GB, `GENESIS_ESPACO_MINIMO_PDV_GB`), não o do build; o GitHub fora do ar, o release incompleto e, com `--tag=pdv-vX.Y.Z` (o vigia passa a tag que viu), o release dessa tag ainda não publicado saem com 69, o arquivo inválido com 65 e as outras falhas com 1 (o vigia usa) |
+| Só o PDV (`--so-pdv`, OP-B7) | Sem commit: as conferências de sempre, a versão no ar (com a release e a imagem do backup dela) e as etapas 5 e 7 com as regras do `--publicar-pdv`, sem montar imagem nem trocar a versão; sem release publicado, a página fica como está; pede só o espaço do instalador (1 GB, `GENESIS_ESPACO_MINIMO_PDV_GB`, com a mesma limpeza de emergência abaixo dele), não o do build; o GitHub fora do ar, o release incompleto e, com `--tag=pdv-vX.Y.Z` (o vigia passa a tag que viu), o release dessa tag ainda não publicado saem com 69, o arquivo inválido com 65 e as outras falhas com 1 (o vigia usa) |
 | 8. URLs públicas | A API, o ERP, o painel do monitoramento (401 sem token) e a página de download pelos domínios do `/opt/genesis/.env` (`--sem-conferir-url` pula) |
 | Limpeza | Imagens do Genesis além das 3 mais recentes de cada (nunca a atual nem a anterior, as do `voltar`) e o cache do build com mais de uma semana |
+
+**Pouco disco (OP-B12):** se o espaço livre estiver abaixo do mínimo, o script não recusa logo: com as duas travas
+(nenhum build nem implantação em andamento), faz uma vez a **limpeza de emergência** — a limpeza de sempre, mais as
+imagens sem nome (sobras de build) e o cache inteiro do build (a próxima montagem fica mais lenta, não falha) —,
+mede o disco de novo e segue se bastou. Nunca mexe em volume, container, banco, backup nem nos arquivos do RustFS. A
+saída (e o `ultima-implantacao.log` do vigia, que o `instalar-vigia.sh --estado` aponta) diz o espaço antes e
+depois e quanto foi liberado. Se ainda faltar, recusa com `ERRO: só N GB livres em ... mesmo depois da limpeza de
+emergência`, e aí é conferir à mão o que ocupa o disco: `docker system df` (imagens, containers e volumes),
+`bash /opt/genesis/implantar.sh estado` (os backups no armazenamento da VPS e o disco livre) e os logs
+(`journalctl --disk-usage`, `/opt/genesis/logs`). O vigia, que antes falhava commit após commit até alguém limpar
+no terminal, passa a se resolver sozinho no caso comum (imagens e cache acumulados).
 
 **Se der errado:** a mensagem `ERRO:` diz em que etapa parou e o que fazer (se a aba fechou antes, o
 `--acompanhar` mostra a saída com o erro e o resumo). Até a etapa 5 nada mudou na produção.
@@ -519,6 +530,16 @@ só com a liberação do dono; o vigia só implanta o que já entrou nela.
    mesma tag): apague a linha dela em `/opt/genesis/vigia/pdv-tratados` (ex.: `sed -i '/^pdv-v0.14.0 /d'
    /opt/genesis/vigia/pdv-tratados`; vale na próxima rodada fora da janela) ou publique na hora com `bash
    ~/implantar-sem-actions.sh --so-pdv`.
+
+**Pouco disco (OP-B12):** a implantação que o vigia chama (1, 2 e 3) faz antes, sozinha, a **limpeza de emergência**
+quando o espaço livre está abaixo do mínimo (o parágrafo "Pouco disco" de
+[Implantar sem o GitHub Actions](#implantar-sem-o-github-actions-d70)): no caso comum (imagens e cache do build
+acumulados) não é preciso limpar no terminal. **Se a limpeza não bastar,** o commit da `main` fica `falhou` (código
+1; o motivo, com o espaço antes e depois e o que conferir, no `/opt/genesis/vigia/ultima-implantacao.log`) e, como
+toda falha, só roda de novo no próximo merge ou num pedido manual (1), depois de liberar espaço como aquele parágrafo
+diz. A publicação do PDV (3) tenta de novo a cada 15 minutos, e cada tentativa refaz a limpeza (também o cache
+inteiro do build) antes de medir de novo. Com outra implantação pegando a trava no meio, a limpeza não roda e o vigia
+tenta de novo na próxima rodada (o código 75, sem marcar o commit).
 
 **Horário (a janela):** nada automático (2 e 3) **começa entre as 17:00 e a meia-noite**, no horário de Brasília: o
 movimento das lojas. Um merge feito nesse horário é implantado logo depois da meia-noite. Uma implantação que já
@@ -2210,7 +2231,8 @@ sudo TESTE_IMAGEM_NODE=<node com a CA> TESTE_IMAGEM_ALPINE=<alpine:3.24 com a CA
   Ctrl+C continua só parando de mostrar; a saída que não aceita mais escrita (o terminal que caiu) também.
 - **Espaço mínimo de 5 GB** (`GENESIS_ESPACO_MINIMO_GB`) no disco do Docker e no do `/opt/genesis`: as 3 imagens
   somam ~700 MB, e o cache do build (dependências do pnpm, as camadas intermediárias) passa de 2 GB na primeira
-  montagem; com folga para os logs e o backup. Medido com `df` antes de qualquer coisa.
+  montagem; com folga para os logs e o backup. Medido com `df` antes do commit, já com as travas (OP-B12: abaixo do
+  mínimo, a limpeza de emergência antes de recusar; Decisões técnicas (pouco disco, OP-B12)).
 - **jq sem instalar na VPS.** O `--publicar-pdv` lê a API pública do GitHub (sem token: 60 consultas por hora bastam)
   com o `jq` da imagem `genesis-backup` que acabou de ser montada (`docker run --network none`), mantendo a decisão
   "sem jq na VPS" da página de download. O download do release vai só por `https` (`--proto =https`, também nos
@@ -2231,6 +2253,45 @@ sudo TESTE_IMAGEM_NODE=<node com a CA> TESTE_IMAGEM_ALPINE=<alpine:3.24 com a CA
   uma sessão), `GENESIS_CONFERIR_TENTATIVAS`/`GENESIS_CONFERIR_INTERVALO`. O teste de unidade usa dublês de `docker`,
   `curl`, `df`, `id`, `nice` e `ionice` e o `git` de verdade; o ensaio de ponta a ponta é o `testar-local.sh
   --sem-actions`. Decisão 215 do `apps/api/README.md`.
+
+## Decisões técnicas (pouco disco, OP-B12, 29/12/2026)
+
+Pergunta do dono (29/12/2026): o disco da VPS em 81% de uso, se o vigia limpa sozinho. Limpava só no fim de cada
+implantação (`limpar_imagens` e o `limpar` do `implantar.sh`), e a conferência do espaço recusava antes de tudo: com
+menos de 5 GB livres, a limpeza do fim nunca rodava e o vigia falhava commit após commit.
+
+- **Limpar antes de recusar, uma vez.** Abaixo do mínimo (`GENESIS_ESPACO_MINIMO_GB`, ou o
+  `GENESIS_ESPACO_MINIMO_PDV_GB` do `--so-pdv`), o `conferir_espaco` faz a limpeza de emergência e mede cada disco
+  de novo; só recusa (código 1, como antes) se algum continuar abaixo, com o que liberou e o que conferir. Uma vez
+  por execução: a execução desacoplada (fora do terminal) não confere o espaço de novo.
+- **Só com as travas.** O espaço passou a ser conferido depois de pegar a trava deste script (nenhum build em
+  andamento) e de conferir a do `implantar.sh`, e a limpeza **segura** a do `implantar.sh` enquanto roda (solta
+  antes da etapa 6, que a pega de novo): nenhuma implantação, troca de versão ou `voltar` corre junto. Com a trava
+  do `implantar.sh` presa, não limpa e recusa com o `75` de sempre (o vigia tenta de novo na próxima rodada, em vez
+  de dar o commit por falho), também se ela for pega entre a conferência e a limpeza. Acima do mínimo, nada muda
+  (só a ordem das mensagens de OK: as travas antes do espaço).
+- **O que a limpeza remove:** o `limpar_imagens` de sempre (as imagens do Genesis além das 3 mais recentes de cada,
+  nunca a atual nem a anterior), o `docker image prune -f` (as imagens sem nome, sem o `-a`: nunca uma imagem com
+  nome nem uma usada por container) e o `docker builder prune -f` sem o filtro de uma semana (o cache inteiro do
+  build). Não remove volume, container, imagem de terceiros com nome, banco, backup nem os arquivos do RustFS: o que
+  ocupa o disco por outros motivos (os backups, os logs) fica para o dono conferir, e a mensagem diz onde. Um
+  `docker system prune -a` ou apagar imagens com nome de terceiros podia levar uma imagem que o compose sobe de novo
+  (o PostgreSQL, o RustFS, o Traefik) e deixar a volta sem o que precisa.
+- **O registro:** a saída diz o espaço de cada disco antes e depois (em GB com uma casa) e quanto foi liberado (o
+  maior ganho entre os discos, que costumam ser o mesmo); vai para o `ultima-implantacao.log` do vigia (a saída da
+  chamada inteira, inclusive o que roda antes de desacoplar). O `estado.json` público continua só com
+  `{pedido, commit, resultado, inicio, fim}`.
+- **`--simular`:** diz a limpeza que faria (as imagens que removeria, o `image prune` e o `builder prune`), avisa que
+  nada foi removido e segue a simulação sem recusar (não dá para saber, sem limpar, se bastaria).
+- **Testes** (`teste/testar-implantar-sem-actions.sh`, com os dublês do `df` e do `docker`, que registra as duas
+  travas presas na hora do `image prune` e passa a responder o espaço depois da limpeza): a limpeza que libera
+  (segue, uma vez, as travas presas, a ordem trava → limpeza → nova medida → commit, a trava do `implantar.sh` livre
+  de novo quando o dublê dele a tenta na etapa 6, como o de verdade, e a limpeza do fim continua com o filtro de uma
+  semana), a que não basta (recusa 1 com a mensagem nova, sem implantar), a trava do `implantar.sh` presa antes da
+  conferência e a pega entre ela e a limpeza (o dublê do `df`, que só roda no `conferir_espaco`, a prende; nada
+  limpo, 75), acima do mínimo (nenhuma limpeza no começo), os mínimos com o zero à esquerda (`08`, `09`: lidos em
+  decimal, não em octal), `--simular` e o `--so-pdv` (libera e segue; não basta e recusa antes do GitHub). Decisão
+  300 do `apps/api/README.md`.
 
 ## Decisões técnicas (vigia da implantação, OP-B4, 24/11/2026)
 

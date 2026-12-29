@@ -11502,6 +11502,23 @@ pela recomendação, aval do dono de 24/12/2026).
      sem lote, no mesmo cenário, continuam baixando o vencido, o inativo e o excluído primeiro); `FormularioVenda.test.tsx`
      no ERP (o rótulo).
 
+### Operação – pouco disco: a limpeza de emergência antes de recusar (OP-B12)
+
+300. **Com pouco disco, o `implantar-sem-actions.sh` limpa antes de recusar** (OP-B12; pergunta do dono de 29/12/2026
+     sobre o disco da VPS em 81%; plano `docs/planos/operacao-sem-actions-plano.md`; README de `infra/producao` ›
+     Implantar sem o GitHub Actions (Pouco disco) e Decisões técnicas (pouco disco, OP-B12)). A conferência do espaço
+     recusava antes de tudo, e a limpeza do fim de cada implantação nunca rodava: o vigia falhava commit após commit.
+     Agora o espaço é conferido depois das travas (a deste script pega, a do `implantar.sh` livre) e, abaixo de
+     `GENESIS_ESPACO_MINIMO_GB` (ou do `GENESIS_ESPACO_MINIMO_PDV_GB` do `--so-pdv`), faz uma vez a limpeza de
+     emergência segurando a trava do `implantar.sh`: o `limpar_imagens` de sempre, o `docker image prune -f` (as
+     imagens sem nome) e o `docker builder prune -f` sem o filtro de uma semana; nunca volume, container, imagem com
+     nome de terceiros, banco, backup nem os arquivos do RustFS. Mede de novo e só recusa (1) se continuar abaixo, com
+     quanto liberou e o que conferir (`docker system df`, `implantar.sh estado`, os logs); com a trava do `implantar.sh`
+     presa, não limpa e sai com o 75 (o vigia tenta de novo). O espaço antes e depois vai para a saída (o
+     `ultima-implantacao.log` do vigia); o `estado.json` público não muda. O `--simular` só diz o que faria. Testes no
+     `infra/producao/teste/testar-implantar-sem-actions.sh` (dublês do `df` e do `docker`). Sem migração; API, ERP,
+     PDV e banco sem mudança.
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

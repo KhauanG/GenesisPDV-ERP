@@ -399,3 +399,32 @@ escrever no GitHub e não contorna a recusa da rede dela).
   página; o manual fica de reserva), D282 em `docs/planos/decisoes-do-dono.md` e no `docs/roadmap.md` §16 como
   **pendente do "sim" do dono** (com a pergunta e a recomendação), `docs/andamento.md`; nada muda na API, no ERP, no
   PDV, no banco nem na VPS. **Nada é disparado nem religado no GitHub neste bloco.**
+
+### OP-B12 — Pouco disco: o implantar limpa antes de recusar (29/12/2026)
+
+Pergunta do dono (29/12/2026, pela outra sessão): o disco da VPS em 81% de uso, se o vigia limpa sozinho. Hoje o
+`implantar-sem-actions.sh` limpa no fim de cada implantação (`limpar_imagens`: as imagens antigas do Genesis além das
+`GENESIS_MANTER_IMAGENS` mais recentes, nunca a atual nem a anterior, e o cache do build com mais de uma semana; o
+`limpar` do `implantar.sh` deixa a atual e a anterior). O furo: o `conferir_requisitos` recusa antes de tudo quando o
+espaço livre está abaixo de `GENESIS_ESPACO_MINIMO_GB` (padrão 5), e aí a limpeza do fim nunca roda. O vigia falha
+commit após commit até alguém limpar à mão no terminal.
+
+- **Objetivo:** com pouco espaço, o script tenta liberar antes de recusar, e só recusa se continuar abaixo do mínimo.
+  - A **limpeza de emergência** roda uma vez por execução, só depois de o script ter a trava dele e com a trava do
+    `implantar.sh` livre (não remove imagem nem cache de um build ou de uma implantação em andamento). Ela faz o
+    `limpar_imagens` de sempre, o `docker image prune -f` (as imagens sem nome, sobras de build) e o
+    `docker builder prune -f` sem o filtro de uma semana (o cache inteiro do build: o próximo build fica mais lento,
+    mas não falha). Não toca em volume, container, imagem de terceiros em uso, banco, backup nem arquivos do RustFS.
+  - Depois mede de novo cada disco; abaixo do mínimo ainda, recusa como hoje, com a mensagem dizendo quanto a limpeza
+    liberou e o que conferir (`docker system df`, os backups locais, os logs).
+  - Vale também no `--so-pdv` (o mínimo dele), e no `--simular` só diz o que faria.
+  - O log da implantação (o que o dono vê pelo `instalar-vigia.sh --estado`) registra a limpeza e o espaço antes e
+    depois; o `estado.json` público continua só com `{pedido, commit, resultado, inicio, fim}`.
+- **Teste:** no `infra/producao/teste/testar-implantar-sem-actions.sh`, com o dublê do `df` e do `docker`: abaixo do
+  mínimo e a limpeza libera (segue a implantação, a limpeza roda uma vez, na ordem: trava, limpeza, nova medida);
+  abaixo do mínimo e a limpeza não basta (recusa com a mensagem nova, sem implantar); a trava do `implantar.sh` presa
+  (não limpa e recusa como hoje); acima do mínimo (nada muda, nenhuma limpeza extra no início); `--simular`; o
+  `--so-pdv`. `shellcheck` limpo.
+- **Pronto:** testes verdes; README de `infra/producao` (a limpeza de emergência no vigia e no implantar sem o
+  Actions) e `docs/andamento.md`. Nada muda na API, no ERP, no PDV ou no banco. Entra na VPS na primeira implantação
+  depois do merge (o vigia se atualiza sozinho, OP-B9).

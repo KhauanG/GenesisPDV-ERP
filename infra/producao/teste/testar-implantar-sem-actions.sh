@@ -14,7 +14,10 @@
 # das imagens (também a atual depois de implantações que falharam) e a execução fora do terminal (o terminal morto
 # por SIGHUP/SIGKILL no meio do implantar.sh não interrompe a implantação; o log e o --acompanhar), com o log mostrado
 # até a última linha (OP-B6: o processo zumbi, a ordem ruim forçada e muitas rodadas). E a recusa do commit do tempo
-# do Cloud SQL numa VPS com o banco na VPS (banco-na-vps BV-B2).
+# do Cloud SQL numa VPS com o banco na VPS (banco-na-vps BV-B2). E, com pouco espaço, a limpeza de emergência antes
+# de recusar (OP-B12): uma vez, com as duas travas presas, a nova medida e a trava do implantar.sh solta de novo
+# antes dele; a que não basta, a trava do implantar.sh presa (antes da conferência e pega entre ela e a limpeza),
+# acima do mínimo, os mínimos com o zero à esquerda, o `--simular` e o `--so-pdv`.
 # O ensaio de ponta a ponta, com o Docker e a stack de verdade, é o `testar-local.sh --sem-actions`.
 #
 #   bash infra/producao/teste/testar-implantar-sem-actions.sh
@@ -35,7 +38,7 @@ export GENESIS_REPOSITORIO=$T/remoto
 export GENESIS_CONFERIR_TENTATIVAS=2 GENESIS_CONFERIR_INTERVALO=0
 # Variáveis que o script lê e que o ambiente de quem roda o teste pode ter.
 unset GENESIS_API_URL GENESIS_ERP_URL GENESIS_DOWNLOAD_URL GENESIS_BUILD_OPCOES GENESIS_ESPACO_MINIMO_GB \
-  GENESIS_MANTER_IMAGENS GENESIS_COMPOSE_EXTRA
+  GENESIS_ESPACO_MINIMO_PDV_GB GENESIS_MANTER_IMAGENS GENESIS_COMPOSE_EXTRA
 # Git sem a configuração de quem roda (assinatura de commit, branch padrão...).
 printf '[user]\n\tname = Teste\n\temail = teste@genesis.invalid\n[init]\n\tdefaultBranch = main\n[commit]\n\tgpgsign = false\n' >"$T/gitconfig"
 export GIT_CONFIG_GLOBAL=$T/gitconfig GIT_CONFIG_NOSYSTEM=1
@@ -53,8 +56,11 @@ confere() { printf '\033[1;32m✓\033[0m %s\n' "$*"; }
 # sem-imagem (o `docker image inspect` falha),
 # pagina-versao (o atual.json servido), url-falha (o /saude público não responde), pagina-falha (a raiz da página de
 # download não responde), implantar-espera (o implantar.sh
-# implantar espera o arquivo sumir, com implantar-esperando criado), retirar-sem-efeito (o pdv retirar não tira) e
-# volume-banco (o `docker volume inspect` acha o volume do banco na VPS).
+# implantar espera o arquivo sumir, com implantar-esperando criado), retirar-sem-efeito (o pdv retirar não tira),
+# volume-banco (o `docker volume inspect` acha o volume do banco na VPS) e limpeza-libera-kb (o espaço livre depois
+# do `docker image prune` da limpeza de emergência, que registra também como estão as duas travas) e df-prende-trava
+# (a primeira chamada do `df` prende a trava do implantar.sh até o segura sumir, com o presa criado). O implantar.sh
+# implantar registra a trava dele (trava-implantar livre/presa) e, presa, recusa como o de verdade.
 cat >"$T/bin/docker" <<'DUBLE'
 #!/usr/bin/env bash
 printf 'docker %s\n' "$*" >>"$DUBLE/ordem"
@@ -74,6 +80,15 @@ case "$1" in
       ls) cat "$DUBLE/imagens-$3" 2>/dev/null || true ;;
       rm) ;;
       inspect) [ ! -e "$DUBLE/sem-imagem" ] ;;
+      prune)
+        # A limpeza de emergência (OP-B12): as duas travas, como estão para quem não é o script, e o espaço que ela
+        # libera (o df-livre-kb passa a ser o limpeza-libera-kb).
+        for t in .implantar-sem-actions.lock .implantacao.lock; do
+          if (exec 7>"$GENESIS_PASTA/$t" && flock -n 7) 2>/dev/null; then e=livre; else e=presa; fi
+          printf 'trava %s %s\n' "$t" "$e" >>"$DUBLE/ordem"
+        done
+        [ ! -e "$DUBLE/limpeza-libera-kb" ] || mv -f "$DUBLE/limpeza-libera-kb" "$DUBLE/df-livre-kb"
+        ;;
       *) exit 1 ;;
     esac
     ;;
@@ -123,6 +138,19 @@ DUBLE
 cat >"$T/bin/df" <<'DUBLE'
 #!/usr/bin/env bash
 printf 'df %s\n' "$*" >>"$DUBLE/ordem"
+# A corrida da limpeza de emergência (OP-B12): o df só roda no conferir_espaco, depois da conferência das travas; com
+# o df-prende-trava, a primeira chamada prende a trava do implantar.sh (um processo à parte, sem os descritores do
+# script nem a saída dele) até o teste apagar o segura, e só responde com ela presa.
+if [ -e "$DUBLE/df-prende-trava" ]; then
+  rm -f "$DUBLE/df-prende-trava"
+  (
+    exec 7>&- 8>&- 9>&-
+    exec flock -n "$GENESIS_PASTA/.implantacao.lock" \
+      bash -c 'touch "$DUBLE/presa"; while [ -e "$DUBLE/segura" ]; do sleep 0.1; done'
+  ) </dev/null >/dev/null 2>&1 &
+  for _ in $(seq 1 100); do [ -e "$DUBLE/presa" ] && break; sleep 0.1; done
+  [ -e "$DUBLE/presa" ] || { echo 'dublê do df: a trava do implantar.sh não foi presa' >&2; exit 1; }
+fi
 printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/teste 209715200 0 %s 1%% /\n' \
   "$(cat "$DUBLE/df-livre-kb" 2>/dev/null || echo 104857600)"
 DUBLE
@@ -164,6 +192,11 @@ cat >"$R/infra/producao/implantar.sh" <<'DUBLE'
 printf 'implantar.sh %s\n' "$*" >>"$DUBLE/ordem"
 case "$1" in
   implantar)
+    # A trava, como o implantar.sh de verdade (flock -n na .implantacao.lock; presa, recusa): o descritor que a
+    # limpeza de emergência não soltasse chegaria aqui herdado e a recusaria.
+    if (exec 7>"$GENESIS_PASTA/.implantacao.lock" && flock -n 7) 2>/dev/null; then e=livre; else e=presa; fi
+    printf 'trava-implantar %s\n' "$e" >>"$DUBLE/ordem"
+    [ "$e" = livre ] || { echo 'ERRO: outra implantação está em andamento' >&2; exit 1; }
     [ ! -e "$DUBLE/implantar-falha" ] || { echo 'ERRO: implantação de teste falhou' >&2; exit 1; }
     if [ -e "$DUBLE/implantar-espera" ]; then
       touch "$DUBLE/implantar-esperando"
@@ -286,6 +319,117 @@ rodar "$V1"
 [ "$CODIGO" = 1 ] || falha "sem root: deveria sair com 1 (só a trava sai com 75), saiu $CODIGO"
 rm -f "$DUBLE/uid"
 confere "recusa com outra implantação em andamento (a trava do implantar.sh e a deste script), com o código 75; as outras recusas com 1"
+
+# --- Pouco espaço: a limpeza de emergência antes de recusar (OP-B12) ----------------------------------------------
+# Abaixo do mínimo, a limpeza roda uma vez, com a trava deste script e a do implantar.sh presas, e o espaço é medido
+# de novo; a implantação segue se bastou.
+novo_cenario
+mkdir -p "$GENESIS_PASTA/versoes"
+echo velha1 >"$GENESIS_PASTA/versoes/atual"
+printf '%s\t%s\n' '2026-11-24 10:00:00 +0000 UTC' velha5 '2026-11-23 10:00:00 +0000 UTC' velha4 \
+  '2026-11-22 10:00:00 +0000 UTC' velha3 '2026-11-21 10:00:00 +0000 UTC' velha2 \
+  '2026-11-20 10:00:00 +0000 UTC' velha1 >"$DUBLE/imagens-genesis-api"
+echo $((4 * 1048576)) >"$DUBLE/df-livre-kb"
+echo $((8 * 1048576 + 104858)) >"$DUBLE/limpeza-libera-kb"
+rodar --sem-conferir-url "$V1"
+sucesso "pouco espaço e a limpeza de emergência libera"
+[ "$(grep -c '^docker image prune -f$' "$DUBLE/ordem")" = 1 ] && [ "$(grep -c '^docker builder prune -f$' "$DUBLE/ordem")" = 1 ] ||
+  falha "a limpeza de emergência deveria rodar uma vez (image prune e o cache inteiro do build): $(grep prune "$DUBLE/ordem")"
+grep -qxF 'trava .implantar-sem-actions.lock presa' "$DUBLE/ordem" && grep -qxF 'trava .implantacao.lock presa' "$DUBLE/ordem" ||
+  falha "a limpeza de emergência sem as duas travas presas: $(grep '^trava' "$DUBLE/ordem")"
+antes "^df -Pk -- $DUBLE/raiz-docker\$" '^docker image rm genesis-api:velha2$'
+antes '^docker image rm genesis-api:velha2$' '^docker image prune -f$'
+antes '^docker image prune -f$' '^docker builder prune -f$'
+[ "$(grep -n '^df ' "$DUBLE/ordem" | tail -n 1 | cut -d: -f1)" -gt "$(linha '^docker builder prune -f$')" ] ||
+  falha "o espaço deveria ser medido de novo depois da limpeza: $(cat "$DUBLE/ordem")"
+antes '^docker builder prune -f$' '^git '
+chamou "^implantar\.sh implantar $V1\$" || falha "a limpeza bastou: a implantação deveria seguir"
+# A trava do implantar.sh solta depois da limpeza: o descritor dela não chega à execução fora do terminal nem ao
+# implantar.sh (que recusaria com "outra implantação está em andamento").
+grep -qxF 'trava-implantar livre' "$DUBLE/ordem" ||
+  falha "a trava do implantar.sh deveria estar livre na etapa da implantação: $(grep '^trava' "$DUBLE/ordem")"
+# A limpeza do fim continua a de sempre (o cache da semana fica); a de emergência não repete o filtro.
+[ "$(grep -c '^docker builder prune -f --filter until=168h$' "$DUBLE/ordem")" = 1 ] ||
+  falha "a limpeza do fim deveria rodar uma vez, com o filtro de uma semana: $(grep prune "$DUBLE/ordem")"
+grep -qF "Espaço livre antes da limpeza de emergência: $DUBLE/raiz-docker 4,0 GB, $GENESIS_PASTA 4,0 GB; depois: $DUBLE/raiz-docker 8,1 GB, $GENESIS_PASTA 8,1 GB (liberou 4,1 GB)." <<<"$SAIDA" &&
+  grep -qF 'a limpeza de emergência liberou 4,1 GB: espaço livre acima de 5 GB' <<<"$SAIDA" ||
+  falha "a saída (o log do vigia) sem o espaço antes e depois da limpeza: $SAIDA"
+confere "pouco espaço: a limpeza de emergência (as imagens antigas do Genesis, as sem nome e o cache inteiro do build) roda uma vez, com as duas travas presas, antes do git; o espaço é medido de novo e a implantação segue"
+
+# A limpeza não basta: recusa com o que liberou e o que conferir, sem implantar.
+novo_cenario
+echo $((4 * 1048576)) >"$DUBLE/df-livre-kb"
+echo $((4 * 1048576 + 209716)) >"$DUBLE/limpeza-libera-kb"
+rodar "$V1"
+recusa "pouco espaço e a limpeza não basta" "só 4 GB livres em $DUBLE/raiz-docker; só 4 GB livres em $GENESIS_PASTA mesmo depois da limpeza de emergência, que liberou 0,2 GB"
+[ "$CODIGO" = 1 ] || falha "a limpeza que não basta deveria sair com 1, saiu $CODIGO"
+grep -qF 'docker system df' <<<"$SAIDA" && grep -qF "bash $GENESIS_PASTA/implantar.sh estado" <<<"$SAIDA" &&
+  grep -qF 'journalctl --disk-usage' <<<"$SAIDA" || falha "a recusa sem o que conferir: $SAIDA"
+[ "$(grep -c '^docker image prune -f$' "$DUBLE/ordem")" = 1 ] || falha "a limpeza de emergência deveria rodar uma vez só"
+nao_chamou '^git |^docker build |^instalar\.sh|^implantar\.sh' "a limpeza não basta"
+confere "pouco espaço e a limpeza não basta: recusa (1) dizendo quanto liberou e o que conferir (docker system df, o implantar.sh estado, os logs), sem implantar"
+
+# A trava do implantar.sh presa: não limpa e recusa como a trava de sempre (75: o vigia tenta de novo).
+novo_cenario
+echo $((4 * 1048576)) >"$DUBLE/df-livre-kb"
+mkdir -p "$GENESIS_PASTA"
+exec 9>"$GENESIS_PASTA/.implantacao.lock"
+flock -n 9
+rodar "$V1"
+exec 9>&-
+recusa "pouco espaço com a trava do implantar.sh presa" "outra implantação está em andamento"
+[ "$CODIGO" = 75 ] || falha "pouco espaço com a trava do implantar.sh presa: deveria sair com 75, saiu $CODIGO"
+nao_chamou '^docker (image (rm|prune|ls)|builder)|^git ' "pouco espaço com a trava do implantar.sh presa"
+confere "pouco espaço com a trava do implantar.sh presa: nenhuma limpeza, recusa com o 75"
+
+# A corrida: a trava do implantar.sh livre na conferência das travas e presa logo depois (uma implantação ou um
+# `voltar` que começou no intervalo). O conferir_espaco não pega a trava: não limpa e recusa com o 75.
+novo_cenario
+echo $((4 * 1048576)) >"$DUBLE/df-livre-kb"
+echo $((8 * 1048576)) >"$DUBLE/limpeza-libera-kb"
+mkdir -p "$GENESIS_PASTA"
+touch "$DUBLE/df-prende-trava" "$DUBLE/segura"
+rodar "$V1"
+rm -f "$DUBLE/segura"
+for _ in $(seq 1 100); do (exec 9>"$GENESIS_PASTA/.implantacao.lock" && flock -n 9) && break; sleep 0.1; done
+[ -e "$DUBLE/presa" ] || falha "a corrida da trava do implantar.sh: o dublê do df não prendeu a trava: $SAIDA"
+recusa "pouco espaço com a trava do implantar.sh pega depois da conferência" "a limpeza de emergência não roda com ela"
+[ "$CODIGO" = 75 ] || falha "a trava do implantar.sh pega depois da conferência: deveria sair com 75, saiu $CODIGO"
+nao_chamou '^docker (image (rm|prune|ls)|builder)|^git |^implantar\.sh' "a trava do implantar.sh pega depois da conferência"
+confere "pouco espaço com a trava do implantar.sh pega entre a conferência das travas e a limpeza: nenhuma limpeza, recusa com o 75"
+
+# Os mínimos com o zero à esquerda (08, 09) em decimal: a conta do bash não os lê em octal.
+novo_cenario
+echo $((8 * 1048576 + 524288)) >"$DUBLE/df-livre-kb"
+mkdir -p "$GENESIS_PASTA"
+GENESIS_ESPACO_MINIMO_GB=08 rodar --simular "$V1"
+sucesso "GENESIS_ESPACO_MINIMO_GB=08"
+grep -qF 'espaço livre acima de 8 GB' <<<"$SAIDA" || falha "GENESIS_ESPACO_MINIMO_GB=08: sem o OK do espaço: $SAIDA"
+GENESIS_ESPACO_MINIMO_GB=09 rodar --simular "$V1"
+sucesso "GENESIS_ESPACO_MINIMO_GB=09 com pouco espaço (simulação)"
+grep -qF 'mínimo: 9 GB' <<<"$SAIDA" || falha "GENESIS_ESPACO_MINIMO_GB=09: sem o mínimo de 9 GB: $SAIDA"
+confere "os mínimos com o zero à esquerda (08, 09) lidos em decimal"
+
+# Acima do mínimo: nenhuma limpeza no começo (só a do fim, depois da implantação).
+novo_cenario
+rodar --sem-conferir-url "$V1"
+sucesso "espaço acima do mínimo"
+nao_chamou '^docker image prune|^docker builder prune -f$|^trava ' "espaço acima do mínimo"
+antes "^implantar\.sh implantar $V1\$" '^docker image ls genesis-api'
+grep -qF 'espaço livre acima de 5 GB' <<<"$SAIDA" || falha "espaço acima do mínimo: sem o OK do espaço: $SAIDA"
+confere "acima do mínimo: nada muda (nenhuma limpeza extra no começo)"
+
+# --simular: só diz o que faria (nada removido) e segue a simulação.
+novo_cenario
+echo $((4 * 1048576)) >"$DUBLE/df-livre-kb"
+echo $((8 * 1048576)) >"$DUBLE/limpeza-libera-kb"
+rodar --simular "$V1"
+sucesso "--simular com pouco espaço"
+grep -qF 'faria: docker image prune -f' <<<"$SAIDA" && grep -qF 'faria: docker builder prune -f (o cache inteiro do build' <<<"$SAIDA" &&
+  grep -qF "Simulação de $V1: tudo conferido" <<<"$SAIDA" || falha "--simular com pouco espaço: $SAIDA"
+nao_chamou '^docker (image (rm|prune)|builder)' "--simular com pouco espaço"
+confere "--simular com pouco espaço: diz a limpeza de emergência que faria, sem remover nada"
+
 
 # --- Commit da main -----------------------------------------------------------------------------------------------
 novo_cenario
@@ -699,6 +843,22 @@ rodar --so-pdv
 recusa "--so-pdv sem espaço" "mínimo: 1 GB para o instalador do PDV"
 nao_chamou 'api\.github\.com' "--so-pdv sem espaço"
 confere "--so-pdv: só o espaço do instalador (4 GB livres bastam; menos de 1 GB recusa), sem medir o disco do Docker"
+# Pouco espaço no --so-pdv (OP-B12): com o mínimo dele (1 GB), a mesma limpeza de emergência.
+so_pdv_cenario
+echo 1000 >"$DUBLE/df-livre-kb"
+echo $((2 * 1048576)) >"$DUBLE/limpeza-libera-kb"
+rodar --so-pdv
+sucesso "--so-pdv com pouco espaço e a limpeza libera"
+[ "$(grep -c '^docker image prune -f$' "$DUBLE/ordem")" = 1 ] || falha "--so-pdv: a limpeza de emergência deveria rodar uma vez"
+grep -qF 'espaço livre acima de 1 GB' <<<"$SAIDA" || falha "--so-pdv com pouco espaço: $SAIDA"
+chamou '^implantar\.sh pdv publicar' || falha "--so-pdv: a limpeza bastou, a publicação deveria seguir"
+nao_chamou "^df -Pk -- $DUBLE/raiz-docker\$|^git |^docker build " "--so-pdv com pouco espaço"
+so_pdv_cenario
+echo 1000 >"$DUBLE/df-livre-kb"
+rodar --so-pdv
+recusa "--so-pdv: a limpeza não basta" "mesmo depois da limpeza de emergência"
+nao_chamou 'api\.github\.com' "--so-pdv: a limpeza não basta"
+confere "--so-pdv: a limpeza de emergência abaixo de 1 GB (segue se bastou; senão recusa antes do GitHub)"
 
 # --- O log até o fim (OP-B6) --------------------------------------------------------------------------------------
 # O que mostra a implantação fora do terminal (o desacoplar e o --acompanhar): as funções do script, sozinhas, com
