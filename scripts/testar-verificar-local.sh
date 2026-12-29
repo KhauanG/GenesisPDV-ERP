@@ -11,8 +11,13 @@
 # (inclusive arquivo não commitado), o job opcional pdv-instalador (pulado com o aviso quando falta o Wine) e o job
 # compatibilidade (F3-B37A) com o compatibilidade.sh de verdade e uma lista de tags inventada (as tags da lista, na
 # ordem, com a API e o dotnet dublês; escolhido pela saída e2e do --mudancas; reprovado, sem subir nada e com o `git
-# fetch` na tela, quando falta uma tag no clone); do tags-compatibilidade.txt de verdade, só o formato (ao menos uma
-# tag, todas pdv-vX.Y.Z), porque o conteúdo dele muda com as versões em uso nas lojas. As
+# fetch` na tela, quando falta uma tag no clone), com o ensaio do banco restaurado só na tag da matriz que está na lista
+# dele (o .cs copiado, o controle subido só nela, o roteiro da tag sem a classe do ensaio, a conferência e o ensaio com
+# o controle e sem as opções do `--`), o ensaio que falha (ou o roteiro da tag que falha, e aí o ensaio nem roda)
+# reprovando a tag com a seguinte rodando, e a lista do ensaio conferida (a tag fora da matriz padrão, a fora do formato
+# e a lista ausente saem com 2 sem subir a API; com tags na linha de comando, a de fora só não roda); do
+# tags-compatibilidade.txt e do ensaio-restauracao/tags.txt de verdade, só o formato (ao menos uma tag, todas
+# pdv-vX.Y.Z) e que a do ensaio está na da matriz, porque o conteúdo deles muda com as versões em uso nas lojas. As
 # variáveis de configuração do script vêm sujas do ambiente de propósito: o job `scripts` da verificação de verdade
 # roda este teste com o ambiente dela, e a cópia na raiz falsa não pode usá-las (com VERIFICACAO_LOCAL_LOGS, apagaria
 # e reescreveria os logs reais).
@@ -71,6 +76,13 @@ done
 cp "$AQUI/../apps/api/test/e2e-pdv/compatibilidade.sh" "$RAIZ/apps/api/test/e2e-pdv/"
 printf '# lista do teste\npdv-v9.0.0 # o mais antigo (inventado)\n\n\tpdv-v9.1.0\npdv-v9.1.2\n' \
   >"$RAIZ/apps/api/test/e2e-pdv/tags-compatibilidade.txt"
+# O ensaio do banco restaurado (F3-B71, F3-Q50): a lista do teste tem uma tag da matriz (a do meio: a seguinte roda
+# depois dela), e o .cs é um dublê; o projeto E2E das tags inventadas só precisa existir para receber a cópia.
+mkdir -p "$RAIZ/apps/api/test/e2e-pdv/ensaio-restauracao" "$RAIZ/apps/pdv/tests/GenesisPDV.E2E.Tests"
+LISTA_ENSAIO=$RAIZ/apps/api/test/e2e-pdv/ensaio-restauracao/tags.txt
+printf '# ensaio do teste\npdv-v9.1.0 # da matriz\n' >"$LISTA_ENSAIO"
+echo '// dublê do ensaio' >"$RAIZ/apps/api/test/e2e-pdv/ensaio-restauracao/EnsaioRestauracaoTests.cs"
+echo '<Project />' >"$RAIZ/apps/pdv/tests/GenesisPDV.E2E.Tests/GenesisPDV.E2E.Tests.csproj"
 echo '{}' >"$RAIZ/apps/api/test/e2e-pdv/estado.exemplo.json"
 echo 'root = true' >"$RAIZ/.editorconfig"
 cat >"$RAIZ/apps/api/test/e2e-pdv/rodar.sh" <<'EOF'
@@ -100,12 +112,21 @@ mapfile -t TAGS_REAIS < <(sed 's/#.*//' "$AQUI/../apps/api/test/e2e-pdv/tags-com
 for tag in "${TAGS_REAIS[@]}"; do
   [[ $tag =~ ^pdv-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "tags-compatibilidade.txt: tag fora do formato pdv-vX.Y.Z: $tag" >&2; exit 1; }
 done
+# A lista do ensaio de verdade: ao menos uma tag, no formato, e todas na matriz de verdade (a que saiu da matriz tiraria
+# o ensaio sem aviso; o compatibilidade.sh também recusa, mas só quando roda).
+mapfile -t TAGS_ENSAIO_REAIS < <(sed 's/#.*//' "$AQUI/../apps/api/test/e2e-pdv/ensaio-restauracao/tags.txt" | tr -s ' \t' '\n' | grep . || true)
+((${#TAGS_ENSAIO_REAIS[@]} >= 1)) || { echo 'apps/api/test/e2e-pdv/ensaio-restauracao/tags.txt sem nenhuma tag' >&2; exit 1; }
+for tag in "${TAGS_ENSAIO_REAIS[@]}"; do
+  [[ $tag =~ ^pdv-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "ensaio-restauracao/tags.txt: tag fora do formato pdv-vX.Y.Z: $tag" >&2; exit 1; }
+  [[ " ${TAGS_REAIS[*]} " == *" $tag "* ]] || { echo "ensaio-restauracao/tags.txt: $tag fora do tags-compatibilidade.txt" >&2; exit 1; }
+done
 
 # --- Dublês -----------------------------------------------------------------------------------------------------------
 # pnpm: registra os argumentos, o DATABASE_URL e os tetos da trava. $DUBLE/falhar-pg18: a integração no PostgreSQL 18
 # (porta 55432) falha; $DUBLE/travar-pg18: ela fica parada até ser morta (o teste manda SIGTERM; o PID do sleep vai
 # em $DUBLE/travado); $DUBLE/drizzle-novo: o db:gerar:empresa cria uma migração (schema alterado sem migração). A API
-# do e2e (servidor.ts) grava o estado pronto e fica no ar até o compatibilidade.sh derrubá-la.
+# do e2e (servidor.ts) grava o estado pronto, registra a porta do controle do ensaio que recebeu e fica no ar até o
+# compatibilidade.sh derrubá-la.
 cat >"$BIN/pnpm" <<'EOF'
 #!/usr/bin/env bash
 echo "pnpm $* | DATABASE_URL=${DATABASE_URL:-} TETOS=${TETO_TRAVA_VERSAO_MS:-}/${TETO_TRAVA_CARGA_MS:-}" >>"$REGISTRO"
@@ -122,6 +143,7 @@ case "$*" in
     ;;
   *db:gerar:empresa*) [[ -e $DUBLE/drizzle-novo ]] && echo 'create table x();' >apps/api/drizzle/empresa/0001_novo.sql ;;
   *test/e2e-pdv/servidor.ts*)
+    echo "api do e2e | CONTROLE=${E2E_PORTA_CONTROLE-ausente}" >>"$REGISTRO"
     echo '{"nomeBanco":"genesis_emp_teste"}' >"$E2E_ESTADO"
     echo $$ >>"$DUBLE/apis"
     exec sleep 30
@@ -129,9 +151,15 @@ case "$*" in
 esac
 exit 0
 EOF
+# dotnet: registra os argumentos, o cwd e as variáveis do e2e. $DUBLE/falhar-ensaio: a rodada do ensaio do banco
+# restaurado (`--filter-class`) falha; $DUBLE/falhar-roteiro: o roteiro da tag com o ensaio (`--filter-not-class`) falha.
 cat >"$BIN/dotnet" <<'EOF'
 #!/usr/bin/env bash
-echo "dotnet $* | cwd=$(pwd) TETO=${GENESISPDV_TETO_CONSULTA_MS:-} E2E=${GENESIS_E2E_API:-}" >>"$REGISTRO"
+ensaio=$([[ -f tests/GenesisPDV.E2E.Tests/EnsaioRestauracaoTests.cs ]] && echo sim || echo nao)
+echo "dotnet $* | cwd=$(pwd) TETO=${GENESISPDV_TETO_CONSULTA_MS:-} E2E=${GENESIS_E2E_API:-} CONTROLE=${GENESIS_E2E_CONTROLE:-} ENSAIO=$ensaio" >>"$REGISTRO"
+[[ -e $DUBLE/falhar-ensaio && " $* " == *' --filter-class '* ]] && { echo 'ensaio do banco restaurado falhou (dublê)'; exit 1; }
+[[ -e $DUBLE/falhar-roteiro && " $* " == *' --filter-not-class '* ]] && { echo 'roteiro da tag falhou (dublê)'; exit 1; }
+exit 0
 EOF
 # docker: info ok (com $DUBLE/docker-parado, só depois que o dublê do dockerd subiu), o run do PostgreSQL 18 publica a
 # porta 55432, o compose devolve 2 serviços somando 2.048 MiB.
@@ -427,8 +455,28 @@ rodar "$VL" --so compatibilidade
 [[ $STATUS == 0 && $(resultado compatibilidade) == ok ]] || falha "compatibilidade: saída $STATUS, '$(resultado compatibilidade)'"
 [[ $(grep -c 'test/e2e-pdv/servidor.ts | DATABASE_URL=postgres://genesis:genesis_dev@127.0.0.1:5432/genesis_control' "$REGISTRO") == "${#TAGS_COMPAT[@]}" ]] ||
   falha 'a API do e2e não subiu uma vez por tag, no PostgreSQL 16'
-[[ $(grep -c '^dotnet test --project tests/GenesisPDV.E2E.Tests -c Release --fail-skips on --minimum-expected-tests 5 | cwd=.*/apps/pdv TETO= E2E=http://127.0.0.1:3397/$' "$REGISTRO") == "${#TAGS_COMPAT[@]}" ]] ||
+[[ $(grep -c '^dotnet test --project tests/GenesisPDV.E2E.Tests -c Release --fail-skips on --minimum-expected-tests 5 \(--filter-not-class GenesisPDV.E2E.Tests.EnsaioRestauracaoTests \)\?| cwd=.*/apps/pdv TETO= E2E=http://127.0.0.1:3397/ CONTROLE= ENSAIO=' "$REGISTRO") == "${#TAGS_COMPAT[@]}" ]] ||
   falha 'o e2e da tag não rodou uma vez por tag (no apps/pdv extraído, contra a API do e2e)'
+# O ensaio do banco restaurado só na tag da matriz que está na lista dele (9.1.0): o roteiro da tag sem a classe do
+# ensaio, a conferência e, depois, só o ensaio, sem compilar de novo e com o controle na porta da API - 1 (a 3398 é a do
+# ensaio do piloto), subido só nessa tag (nas outras, o servidor.ts recebe a variável vazia e não o liga).
+[[ $(grep -c 'ENSAIO=sim$' "$REGISTRO") == 2 && $(grep -c '^dotnet .*EnsaioRestauracaoTests' "$REGISTRO") == 2 ]] ||
+  falha 'o ensaio do banco restaurado não entrou só na tag da lista dele (o .cs copiado e as duas rodadas do dotnet)'
+n_linha() { { grep -n -- "$1" "$REGISTRO" || true; } | head -n 1 | cut -d: -f1; }
+ordem_ensaio=("$(n_linha '^dotnet test .* --minimum-expected-tests 5 --filter-not-class GenesisPDV.E2E.Tests.EnsaioRestauracaoTests |')"
+  "$(n_linha 'conferir-compatibilidade\.ts [^ ]* 9\.1\.0 ')"
+  "$(n_linha '^dotnet test --project tests/GenesisPDV.E2E.Tests -c Release --no-build --fail-skips on --minimum-expected-tests 1 --filter-class GenesisPDV.E2E.Tests.EnsaioRestauracaoTests |')"
+  "$(n_linha 'conferir-compatibilidade\.ts [^ ]* 9\.1\.2 ')")
+for i in 1 2 3; do
+  [[ -n ${ordem_ensaio[i - 1]} && -n ${ordem_ensaio[i]} ]] && ((ordem_ensaio[i - 1] < ordem_ensaio[i])) ||
+    falha "o ensaio do banco restaurado fora da ordem (roteiro da tag, conferência, ensaio, a tag seguinte): ${ordem_ensaio[*]}"
+done
+grep -q '^dotnet .*--filter-class GenesisPDV.E2E.Tests.EnsaioRestauracaoTests | cwd=.*/apps/pdv TETO= E2E=http://127.0.0.1:3397/ CONTROLE=http://127.0.0.1:3396/ ENSAIO=sim$' "$REGISTRO" ||
+  falha 'o ensaio do banco restaurado não recebeu a API e o controle do e2e'
+[[ $(grep '^api do e2e | ' "$REGISTRO" | tr '\n' ' ') == 'api do e2e | CONTROLE= api do e2e | CONTROLE=3396 api do e2e | CONTROLE= ' ]] ||
+  falha "o controle do ensaio não subiu só na tag do ensaio: $(grep '^api do e2e | ' "$REGISTRO" | tr '\n' ' ')"
+grep -q 'compatibilidade: pdv-v9.1.0: ok (com o ensaio do banco restaurado)' "$LOGS/compatibilidade.log" ||
+  falha 'o resumo não diz que a tag rodou o ensaio do banco restaurado'
 grep -q "^dotnet .* | cwd=$RAIZ/" "$REGISTRO" && falha 'a matriz rodou o PDV desta árvore, e não o da tag'
 esperado=()
 for tag in "${TAGS_COMPAT[@]}"; do esperado+=("conferir-compatibilidade.ts" "${tag#pdv-v}"); done
@@ -436,7 +484,7 @@ for tag in "${TAGS_COMPAT[@]}"; do esperado+=("conferir-compatibilidade.ts" "${t
   falha "a conferência não seguiu as tags da lista (${TAGS_COMPAT[*]})"
 while read -r api; do kill -0 "$api" 2>/dev/null && falha "a API do e2e (dublê, PID $api) ficou no ar"; done <"$DUBLE/apis"
 grep -q "compatibilidade: ${TAGS_COMPAT[-1]}: ok" "$LOGS/compatibilidade.log" || falha 'o log do job não traz o resumo por tag'
-confere "compatibilidade: as tags do tags-compatibilidade.txt (${TAGS_COMPAT[*]}; a lista de verdade com ${#TAGS_REAIS[@]} tag(s) no formato), na ordem, contra a API desta árvore"
+confere "compatibilidade: as tags do tags-compatibilidade.txt (${TAGS_COMPAT[*]}; a lista de verdade com ${#TAGS_REAIS[@]} tag(s) no formato), na ordem, contra a API desta árvore, e o ensaio do banco restaurado só na 9.1.0"
 
 # 9b. Uma tag da lista ausente no clone: o job falha antes de subir a API, e a tela mostra o `git fetch` que a traz.
 git -C "$RAIZ" tag -d "${TAGS_COMPAT[-1]}" >/dev/null
@@ -447,6 +495,60 @@ grep -q "git fetch origin tag ${TAGS_COMPAT[-1]}\$" "$T/saida" || falha 'tag aus
 grep -q 'servidor.ts\|^dotnet\|conferir-compatibilidade' "$REGISTRO" && falha 'tag ausente: a matriz subiu a API ou rodou o PDV de alguma tag'
 grep -q 'pulado' <<<"$(resultado compatibilidade)" && falha 'tag ausente saiu como pulado'
 confere 'compatibilidade: tag ausente no clone reprova o job sem subir nada, com o git fetch na tela'
+
+# 9c. O ensaio do banco restaurado que falha (ou sai pulado: o --fail-skips on o reprova igual) reprova a tag dele, com
+#     o fim do log da API na tela; a tag seguinte roda, e nenhuma API fica no ar.
+rm -f "$DUBLE/apis"
+touch "$DUBLE/falhar-ensaio"
+rodar "$VL" --so compatibilidade
+rm -f "$DUBLE/falhar-ensaio"
+[[ $STATUS == 1 && $(resultado compatibilidade) == FALHOU ]] || falha "ensaio que falha: saída $STATUS, '$(resultado compatibilidade)'"
+grep -q 'compatibilidade: pdv-v9.1.0: FALHOU$' "$LOGS/compatibilidade.log" || falha 'ensaio que falha: o resumo não reprova a tag dele'
+grep -q 'compatibilidade: pdv-v9.0.0: ok$' "$LOGS/compatibilidade.log" &&
+  grep -q 'compatibilidade: pdv-v9.1.2: ok$' "$LOGS/compatibilidade.log" || falha 'ensaio que falha: as outras tags não saíram ok'
+grep -q 'ensaio do banco restaurado falhou (dublê)' "$LOGS/compatibilidade.log" &&
+  grep -q 'Últimas linhas do log da API' "$LOGS/compatibilidade.log" || falha 'ensaio que falha: sem a saída do teste e o fim do log da API'
+grep -q 'conferir-compatibilidade\.ts [^ ]* 9\.1\.2 ' "$REGISTRO" || falha 'ensaio que falha: a tag seguinte não rodou'
+while read -r api; do kill -0 "$api" 2>/dev/null && falha "ensaio que falha: a API do e2e (dublê, PID $api) ficou no ar"; done <"$DUBLE/apis"
+confere 'compatibilidade: o ensaio que falha reprova a tag dele (FALHOU, com o log da API), e a tag seguinte roda'
+
+# 9d. O roteiro da tag do ensaio que falha: a tag sai FALHOU sem a conferência nem o ensaio (ele troca o banco de uma
+#     API que já reprovou), e a tag seguinte roda.
+touch "$DUBLE/falhar-roteiro"
+rodar "$VL" --so compatibilidade
+rm -f "$DUBLE/falhar-roteiro"
+[[ $STATUS == 1 && $(resultado compatibilidade) == FALHOU ]] || falha "roteiro que falha: saída $STATUS, '$(resultado compatibilidade)'"
+grep -q 'compatibilidade: pdv-v9.1.0: FALHOU$' "$LOGS/compatibilidade.log" || falha 'roteiro que falha: o resumo não reprova a tag'
+grep -q -- '--filter-class' "$REGISTRO" && falha 'roteiro que falha: o ensaio rodou mesmo assim'
+grep -q 'conferir-compatibilidade\.ts [^ ]* 9\.1\.0 ' "$REGISTRO" && falha 'roteiro que falha: a conferência rodou mesmo assim'
+grep -q 'conferir-compatibilidade\.ts [^ ]* 9\.1\.2 ' "$REGISTRO" || falha 'roteiro que falha: a tag seguinte não rodou'
+confere 'compatibilidade: o roteiro da tag que falha a reprova sem rodar a conferência nem o ensaio'
+
+# 9e. A lista do ensaio conferida, pelo compatibilidade.sh direto: com a matriz padrão, a tag do ensaio fora dela (saiu
+#     da matriz, digitada errado) e a fora do formato saem com 2, sem subir a API; com tags na linha de comando, a de
+#     fora só não roda. As opções do `--` vão só para o roteiro da tag, não para a rodada do ensaio. Sem a lista, 2.
+CS="$RAIZ/apps/api/test/e2e-pdv/compatibilidade.sh"
+printf 'pdv-v9.1.0\npdv-v8.0.0 # saiu da matriz\n' >"$LISTA_ENSAIO"
+rodar "$CS"
+[[ $STATUS == 2 ]] || falha "tag do ensaio fora da matriz padrão: saída $STATUS (esperado 2)"
+grep -q 'a tag pdv-v8.0.0 do ensaio .* não está em .*tags-compatibilidade.txt' "$T/saida" || falha 'tag do ensaio fora da matriz: sem a explicação'
+grep -q 'servidor.ts\|^dotnet' "$REGISTRO" && falha 'tag do ensaio fora da matriz: subiu a API ou rodou o PDV'
+rodar "$CS" pdv-v9.0.0 pdv-v9.1.0 -- --opcao-do-roteiro
+[[ $STATUS == 0 ]] || falha "tags na linha de comando com a do ensaio fora delas: saída $STATUS"
+grep -q 'compatibilidade: pdv-v9.1.0: ok (com o ensaio do banco restaurado)' "$T/saida" || falha 'tags na linha de comando: a 9.1.0 sem o ensaio'
+[[ $(grep -c '^dotnet .*--filter-not-class GenesisPDV.E2E.Tests.EnsaioRestauracaoTests --opcao-do-roteiro |' "$REGISTRO") == 1 ]] ||
+  falha 'as opções do -- não foram para o roteiro da tag do ensaio'
+grep -q '^dotnet .*--filter-class .*--opcao-do-roteiro' "$REGISTRO" && falha 'as opções do -- foram também para a rodada do ensaio'
+printf 'pdv-v9.1.O\n' >"$LISTA_ENSAIO"
+rodar "$CS" pdv-v9.1.0
+[[ $STATUS == 2 ]] && grep -q 'tag inválida em .*tags.txt: pdv-v9.1.O' "$T/saida" || falha "tag do ensaio fora do formato: saída $STATUS"
+grep -q 'servidor.ts\|^dotnet' "$REGISTRO" && falha 'tag do ensaio fora do formato: subiu a API ou rodou o PDV'
+rm -f "$LISTA_ENSAIO"
+rodar "$CS"
+[[ $STATUS == 2 ]] && grep -q 'sem a lista do ensaio' "$T/saida" || falha "sem a lista do ensaio: saída $STATUS"
+grep -q 'servidor.ts\|^dotnet' "$REGISTRO" && falha 'sem a lista do ensaio: subiu a API ou rodou o PDV'
+printf '# ensaio do teste\npdv-v9.1.0 # da matriz\n' >"$LISTA_ENSAIO"
+confere 'compatibilidade: a lista do ensaio conferida (fora da matriz padrão, fora do formato e ausente saem com 2) e as opções do -- só no roteiro'
 
 [[ ! -e $VERIFICACAO_LOCAL_LOGS ]] || falha 'uma rodada escreveu na pasta de logs de quem chamou (VERIFICACAO_LOCAL_LOGS)'
 confere 'nenhuma rodada usou VERIFICACAO_LOCAL_LOGS, VERIFICAR_PG16_URL, o mudancas.sh nem a imagem de quem chamou'

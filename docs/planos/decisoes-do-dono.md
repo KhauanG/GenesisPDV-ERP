@@ -1004,6 +1004,12 @@ recebido: README da API › decisão 287), e quatro pontos que são regra da loj
   - (C) Ficar com a cobertura atual, sem o ensaio.
   Na loja hoje: nada (D286). O pedido de liberação do merge diz isso. Registro: plano › F3-Q50 e F3-B71; README da API ›
   decisão 295; roadmap §16 (D292).
+  **Andamento (29/12/2026), seguindo o padrão (A):** o PR do F3-B71 entrou (#36) e o ensaio veio no PR próprio, no
+  branch `claude/fase3-b71-ensaio-tags`: a verificação de compatibilidade agora compila o caixa das versões 0.13.0 e
+  0.14.0 com um teste a mais e, com ele, faz o caminho inteiro (o caixa recebe o cadastro, o banco da nuvem vai para o
+  backup, volta no tempo, o comando roda com a API parada, a API volta) e confere no banco do próprio caixa que o preço
+  restaurado e, depois, o preço novo mudado no ERP chegaram. Passou nas duas versões. Isso só cumpre o (A); a resposta
+  do dono continua pendente (o padrão segue até ela). README da API › decisão 297.
 
 ## Troca acima do vendido: o que passa entra no estoque? (F3-B43, 26/12/2026)
 

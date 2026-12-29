@@ -5,22 +5,35 @@
 # API do e2e DESTA árvore (servidor.ts, que semeia também as linhas da Fase 3), roda o GenesisPDV.E2E.Tests DA TAG
 # contra ela (ativação, carga inicial, venda, caixa, revogação, recuperação do backup) e, com a API ainda no ar, confere
 # que algum terminal daquela versão informou os cursores do catalogo, do pessoas e do operacao além das linhas novas
-# (conferir-compatibilidade.ts). No fim de cada tag derruba a API, que apaga os bancos que criou. Uso, da raiz:
+# (conferir-compatibilidade.ts). Nas tags de ensaio-restauracao/tags.txt (F3-B71, F3-Q50 = D292; README da API › decisão
+# 297), roda em seguida, contra a mesma API, o ensaio do banco restaurado: o EnsaioRestauracaoTests.cs desta árvore,
+# copiado para o projeto E2E da tag extraída, pede ao controle do servidor (E2E_PORTA_CONTROLE, a porta da API - 1,
+# 3396 com o padrão: nenhum outro script do e2e a usa; só nessas tags, nas outras o controle não sobe) o backup, a
+# restauração e o db:pos-restauracao com a API parada e confere no SQLite do caixa da tag que o preço do ERP chega. No
+# fim de cada tag derruba a API, que apaga os bancos que criou. Uso, da raiz:
 #   apps/api/test/e2e-pdv/compatibilidade.sh [pdv-v0.13.0 pdv-v0.14.0 ...] [-- <opções do dotnet test>]
 # Sem tags: as de tags-compatibilidade.txt, ao lado deste script (o mais antigo em uso e as publicadas desde ele; F3-B37A,
-# D211). É o job `compatibilidade` do scripts/verificar-local.sh, obrigatório nos PRs que mudam apps/api ou
-# packages/shared. Todas as tags são conferidas antes de subir a API: a que falta no clone falha (saída 2) com o
+# D211); aí toda tag do ensaio-restauracao/tags.txt tem de estar nela (a que saiu da matriz, ou a digitada errado,
+# falha com saída 2: a cobertura do ensaio não some calada). Com tags na linha de comando, a do ensaio fora delas só
+# não roda. As opções depois do `--` valem só para o roteiro da tag, não para a rodada do ensaio (que tem filtro e
+# contagem próprios). É o job `compatibilidade` do scripts/verificar-local.sh, obrigatório nos PRs que mudam apps/api
+# ou packages/shared. Todas as tags são conferidas antes de subir a API: a que falta no clone falha (saída 2) com o
 # comando para buscá-la, nunca é pulada. Precisa do PostgreSQL de DATABASE_URL, do pnpm e do dotnet do global.json.
 # Local, fora do CI.
 set -euo pipefail
 
 raiz="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
 porta="${E2E_PORTA_API:-3397}"
+porta_controle="$((porta - 1))"
 arquivo_tags="$raiz/apps/api/test/e2e-pdv/tags-compatibilidade.txt"
+pasta_ensaio="$raiz/apps/api/test/e2e-pdv/ensaio-restauracao"
+classe_ensaio="GenesisPDV.E2E.Tests.EnsaioRestauracaoTests"
 tags=()
 while [[ $# -gt 0 && "$1" != "--" ]]; do tags+=("$1"); shift; done
 [[ "${1:-}" == "--" ]] && shift
+matriz_padrao=0
 if ((${#tags[@]} == 0)); then
+  matriz_padrao=1
   [[ -f "$arquivo_tags" ]] || { echo "compatibilidade: sem a lista de tags $arquivo_tags" >&2; exit 2; }
   while IFS= read -r linha || [[ -n "$linha" ]]; do
     linha="${linha%%#*}"
@@ -28,6 +41,27 @@ if ((${#tags[@]} == 0)); then
   done <"$arquivo_tags"
   ((${#tags[@]})) || { echo "compatibilidade: nenhuma tag em $arquivo_tags" >&2; exit 2; }
 fi
+
+# As tags do ensaio do banco restaurado (só rodam as que estão também na matriz desta execução). Com a matriz padrão,
+# todas têm de estar nela: a tag que saiu do tags-compatibilidade.txt (ou digitada errado) não pode tirar o ensaio da
+# matriz sem ninguém ver.
+tags_ensaio=" "
+[[ -f "$pasta_ensaio/tags.txt" ]] || { echo "compatibilidade: sem a lista do ensaio $pasta_ensaio/tags.txt" >&2; exit 2; }
+while IFS= read -r linha || [[ -n "$linha" ]]; do
+  linha="${linha%%#*}"
+  for tag in $linha; do
+    if [[ ! "$tag" =~ ^pdv-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+      echo "compatibilidade: tag inválida em $pasta_ensaio/tags.txt: $tag (esperado pdv-vX.Y.Z)" >&2
+      exit 2
+    fi
+    if ((matriz_padrao)) && [[ " ${tags[*]} " != *" $tag "* ]]; then
+      echo "compatibilidade: a tag $tag do ensaio ($pasta_ensaio/tags.txt) não está em $arquivo_tags;" \
+        "tire-a da lista do ensaio (ou volte-a para a matriz)" >&2
+      exit 2
+    fi
+    tags_ensaio+="$tag "
+  done
+done <"$pasta_ensaio/tags.txt"
 
 # Todas as tags antes de subir a API: uma inválida ou ausente no clone (o clone da sessão pode vir sem as tags) não pode
 # deixar a matriz pela metade nem sair "pulada".
@@ -74,9 +108,23 @@ for tag in "${tags[@]}"; do
   log="$temporario/api.log"
   # O PDV da tag e o exemplo do estado que o projeto E2E dela copia para a saída (o mesmo arquivo desde o 0.10.0).
   git -C "$raiz" archive "$tag" apps/pdv apps/api/test/e2e-pdv/estado.exemplo.json .editorconfig | tar -x -C "$temporario"
+  ensaio=0
+  filtro=()
+  # O controle do ensaio só sobe na tag que roda o ensaio (vazio: o servidor.ts não o liga).
+  controle_da_tag=""
+  if [[ "$tags_ensaio" == *" $tag "* ]]; then
+    # O ensaio desta árvore entra no projeto E2E da tag; o roteiro da tag roda sem ele (o ensaio troca o banco).
+    ensaio=1
+    destino="$temporario/apps/pdv/tests/GenesisPDV.E2E.Tests"
+    [[ -d "$destino" ]] || { echo "compatibilidade: $tag sem o projeto $destino para o ensaio" >&2; exit 1; }
+    cp "$pasta_ensaio"/*.cs "$destino/"
+    filtro=(--filter-not-class "$classe_ensaio")
+    controle_da_tag="$porta_controle"
+  fi
 
   echo "compatibilidade: $tag — subindo a API desta árvore na porta $porta (log em $log)"
-  E2E_ESTADO="$estado" E2E_PORTA_API="$porta" pnpm --dir "$raiz/apps/api" exec tsx test/e2e-pdv/servidor.ts >"$log" 2>&1 &
+  E2E_ESTADO="$estado" E2E_PORTA_API="$porta" E2E_PORTA_CONTROLE="$controle_da_tag" \
+    pnpm --dir "$raiz/apps/api" exec tsx test/e2e-pdv/servidor.ts >"$log" 2>&1 &
   pid=$!
   limite=$((SECONDS + 180))
   until [[ -f "$estado" ]]; do
@@ -92,10 +140,23 @@ for tag in "${tags[@]}"; do
   (
     cd "$temporario/apps/pdv"
     GENESIS_E2E_API="http://127.0.0.1:$porta/" GENESIS_E2E_ESTADO="$estado" GENESIS_E2E_EXIGIR=1 \
-      dotnet test --project tests/GenesisPDV.E2E.Tests -c Release --fail-skips on --minimum-expected-tests 5 "$@"
+      dotnet test --project tests/GenesisPDV.E2E.Tests -c Release --fail-skips on --minimum-expected-tests 5 \
+      "${filtro[@]}" "$@"
   ) || status=$?
   if [[ $status -eq 0 ]]; then
     pnpm --dir "$raiz/apps/api" exec tsx test/e2e-pdv/conferir-compatibilidade.ts "$estado" "$versao" || status=$?
+  fi
+  # Depois da conferência (o ensaio volta o banco a um backup e os cursores do roteiro da tag com ele). Sem as opções
+  # do `--`: um filtro para repetir um teste do roteiro da tag se somaria ao do ensaio, contra o banco restaurado.
+  if [[ $status -eq 0 && $ensaio -eq 1 ]]; then
+    echo "compatibilidade: $tag — ensaio do banco restaurado (controle na porta $porta_controle)"
+    (
+      cd "$temporario/apps/pdv"
+      GENESIS_E2E_API="http://127.0.0.1:$porta/" GENESIS_E2E_ESTADO="$estado" GENESIS_E2E_EXIGIR=1 \
+        GENESIS_E2E_CONTROLE="http://127.0.0.1:$porta_controle/" \
+        dotnet test --project tests/GenesisPDV.E2E.Tests -c Release --no-build --fail-skips on \
+        --minimum-expected-tests 1 --filter-class "$classe_ensaio"
+    ) || status=$?
   fi
   if [[ $status -ne 0 ]]; then
     echo "Últimas linhas do log da API:"
@@ -103,7 +164,9 @@ for tag in "${tags[@]}"; do
     falhou=1
     resumo+=("$tag: FALHOU")
   else
-    resumo+=("$tag: ok")
+    sufixo=""
+    if ((ensaio)); then sufixo=" (com o ensaio do banco restaurado)"; fi
+    resumo+=("$tag: ok$sufixo")
   fi
   encerrar_api
   rm -rf "$temporario"
