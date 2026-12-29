@@ -8,6 +8,7 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import type pg from 'pg';
 import { conectar, consultar, FAIXA_E2E_PDV } from '../integracao/ambiente.js';
+import { bancosDoEnsaio } from './ensaio-restauracao/controle.js';
 
 const TRAVA_FAIXA = 'genesis:e2e-pdv:faixa';
 
@@ -49,9 +50,19 @@ export class RecursosE2ePdv {
     this.controle = true;
   }
 
-  /** Apaga o que foi criado (idempotente): a aplicação, as empresas do bloco e as roles delas e o controle. */
+  /**
+   * Apaga o que foi criado (idempotente): a aplicação, as empresas do bloco e as roles delas, o controle e as cópias do
+   * ensaio do banco restaurado (`ensaio-restauracao/controle.ts`, com o prefixo do controle).
+   */
   async limpar(): Promise<void> {
     await this.app?.close().catch(() => undefined);
+    if (this.controle) {
+      // As cópias do ensaio antes das roles: os objetos delas são da role da empresa (o `drop role` recusaria).
+      const { backup, restaurado } = bancosDoEnsaio(this.bancoControle);
+      for (const banco of [backup, restaurado]) {
+        await consultar('postgres', `drop database if exists "${banco}" with (force)`);
+      }
+    }
     if (this.bloco !== null) {
       // O bloco é deste processo (trava consultiva): toda empresa nele foi criada aqui, até a de um provisionamento
       // que falhou no meio.

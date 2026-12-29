@@ -1,9 +1,9 @@
 /**
  * API para o e2e PDV ↔ API da Fase 1B (`apps/pdv/tests/GenesisPDV.E2E.Tests`): banco de controle próprio, faixa de
  * códigos de empresa 600000–699999 (separada da 700000 do e2e do ERP e da 800000+ da integração), uma empresa com loja,
- * oito caixas (o quarto é o da recuperação do backup de 2 h, C17; o quinto, o da venda suspensa, F3-B23; o sexto, o do
+ * nove caixas (o quarto é o da recuperação do backup de 2 h, C17; o quinto, o da venda suspensa, F3-B23; o sexto, o do
  * ensaio da release R3, F3-B30; o sétimo, o do ensaio da release R4, F3-B53; o oitavo, o do ensaio da release R5,
- * F3-B65), um operador
+ * F3-B65; o nono, o do ensaio do banco restaurado com o PDV das tags, F3-B71/F3-Q50), um operador
  * com PIN definido pela rota do ERP e um produto com EAN, e a API escutando em `E2E_PORTA_API` (padrão 3399). Fase 1C
  * (C13): a loja é a "Treino" do piloto (O10 do dono: `lojas.treino`, não fiscal), com o gerente que libera o
  * cancelamento da venda paga (O6), e o catálogo do caixa da Ice Beer no ERP — lata com o DUN do fardo de 12, cerveja
@@ -17,7 +17,10 @@
  * espera o arquivo aparecer, com o formato conferido contra o exemplo versionado `estado.exemplo.json` (o mesmo que o
  * `EstadoE2ETests` do PDV lê). O bloco de 1.000 códigos fica sob uma trava consultiva até o fim do processo; ao receber
  * SIGINT/SIGTERM, ou se o preparo falhar no meio, apaga os bancos e as roles que criou. Restos de um processo morto à
- * força (`kill -9`) saem com `pnpm --filter api test:limpar`.
+ * força (`kill -9`) saem com `pnpm --filter api test:limpar`. Com `E2E_PORTA_CONTROLE` (só o `compatibilidade.sh`), sobe
+ * também o controle do ensaio do banco restaurado (`ensaio-restauracao/controle.ts`, só em 127.0.0.1): backup,
+ * restauração e `db:pos-restauracao` com a API parada, pedidos pelo `EnsaioRestauracaoTests.cs` (README da API ›
+ * decisão 297).
  *
  * Uso: `pnpm --filter api e2e:pdv:servidor` (ou `tsx test/e2e-pdv/servidor.ts`), com `DATABASE_URL` do servidor local.
  */
@@ -29,6 +32,7 @@ import { carregarConfiguracao } from '../../src/config/configuracao.js';
 import { garantirBanco, migrarControle, seedControle } from '../../src/database/migracoes/controle.js';
 import { criarServicos } from '../../src/servicos.js';
 import { consultar, criarLoja, urlDoBanco } from '../integracao/ambiente.js';
+import { type ControleRestauracao, iniciarControleRestauracao } from './ensaio-restauracao/controle.js';
 import { RecursosE2ePdv } from './recursos.js';
 
 const SENHA_ERP = 'SenhaE2ePdv123';
@@ -40,12 +44,29 @@ const gtin = (base: string) => `${base}${calcularDvGtin(base)}`;
 
 const estadoArquivo = process.env.E2E_ESTADO ?? 'e2e-pdv-estado.json';
 const porta = Number(process.env.E2E_PORTA_API ?? 3399);
+/**
+ * Porta do controle do ensaio do banco restaurado; sem ela (ou vazia), o controle não sobe: o e2e-sync, o ensaio do
+ * piloto e as tags da matriz que não rodam o ensaio.
+ */
+const portaControle = process.env.E2E_PORTA_CONTROLE ? Number(process.env.E2E_PORTA_CONTROLE) : null;
+/** O controle no ar (fechado na limpeza, antes dos bancos: `ensaio-restauracao/controle.ts`). */
+let controleRestauracao: ControleRestauracao | null = null;
+/**
+ * Ligado pelo controle do ensaio enquanto a API está parada e na limpeza: o vigia da R5 não abre conexão com o banco da
+ * empresa.
+ */
+let emManutencao = false;
 const recursos = new RecursosE2ePdv();
 const bancoControle = recursos.bancoControle;
 rmSync(estadoArquivo, { force: true });
 
 /** Apaga o que foi criado (idempotente): bancos, roles e o arquivo de estado (`recursos.ts`). */
 async function limpar(): Promise<void> {
+  // O vigia da R5 não abre mais conexão com o banco da empresa que vai ser apagado.
+  emManutencao = true;
+  // O controle do ensaio fecha e espera a operação em andamento: nenhuma cópia nasce, nem a API sobe de novo, depois
+  // de a limpeza começar.
+  await controleRestauracao?.encerrar();
   await recursos.limpar();
   rmSync(estadoArquivo, { force: true });
 }
@@ -155,7 +176,7 @@ async function preparar(): Promise<void> {
     empresa.nomeBanco,
     `insert into caixas (loja_id, numero, descricao)
      values ($1, 1, 'Caixa 01'), ($1, 2, 'Caixa 02'), ($1, 3, 'Caixa 03'), ($1, 4, 'Caixa 04'), ($1, 5, 'Caixa 05'),
-            ($1, 6, 'Caixa 06'), ($1, 7, 'Caixa 07'), ($1, 8, 'Caixa 08') returning id`,
+            ($1, 6, 'Caixa 06'), ($1, 7, 'Caixa 07'), ($1, 8, 'Caixa 08'), ($1, 9, 'Caixa 09') returning id`,
     [lojaId],
   );
   // O10 do dono (D39): o piloto roda na loja "Treino" dentro da empresa real, não fiscal. O e2e confere pelo ERP que as
@@ -434,6 +455,33 @@ async function preparar(): Promise<void> {
     estado,
     JSON.parse(readFileSync(new URL('./estado.exemplo.json', import.meta.url), 'utf8')) as unknown,
   );
+  if (portaControle !== null) {
+    // O ensaio do banco restaurado (F3-B71, F3-Q50): a API parada é a aplicação Nest fechada (o caixa vê a conexão
+    // recusada) e de volta com os mesmos serviços, na mesma porta; o processo e os bancos ficam (README da API › 297).
+    // A porta ocupada (ou inválida) falha aqui, antes do estado: o preparo é desfeito e o script vê a API não pronta.
+    if (!Number.isInteger(portaControle) || portaControle <= 0) {
+      throw new Error(`E2E_PORTA_CONTROLE inválida: ${process.env.E2E_PORTA_CONTROLE}`);
+    }
+    controleRestauracao = await iniciarControleRestauracao({
+      porta: portaControle,
+      codigoEmpresa: empresa.codigo,
+      nomeBanco: empresa.nomeBanco,
+      bancoControle,
+      servicos,
+      pararApi: async () => {
+        await recursos.app?.close();
+        recursos.app = null;
+      },
+      subirApi: async () => {
+        const { app: nova } = await criarAplicacao(config, servicos);
+        recursos.app = nova;
+        await nova.listen(porta, '127.0.0.1');
+      },
+      emManutencao: (sim) => {
+        emManutencao = sim;
+      },
+    });
+  }
   writeFileSync(estadoArquivo, JSON.stringify(estado, null, 2));
   vigiarOrcamentosR5(empresa.nomeBanco, { lojaId, produtoId: produto.id, caixaId: caixas[0]!.id, ...fase3 });
   console.log(`e2e PDV: API em ${base}, empresa ${empresa.codigo}; estado em ${estadoArquivo}`);
@@ -559,7 +607,7 @@ function vigiarOrcamentosR5(
 ): void {
   let ocupado = false;
   const vigia = setInterval(() => {
-    if (ocupado) return;
+    if (ocupado || emManutencao) return;
     ocupado = true;
     void (async () => {
       const [primeiro] = await consultar<{ id: string }>(

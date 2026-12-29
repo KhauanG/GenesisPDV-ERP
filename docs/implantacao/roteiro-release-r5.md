@@ -147,6 +147,8 @@ voltar um caixa à 0.15.0 à mão, siga o `docs/implantacao/roteiro-volta-versao
 Responda com o número e a letra (ex.: "1A, 2A"). As letras são as mesmas das tabelas de perguntas do
 `docs/planos/fase3-plano.md` (F3-Q33 e F3-Q49), onde a resposta é registrada.
 
+**Respondidas pelo dono em 29/12/2026: 1A e 2A** ("Sim, A nas quatro"; D293 e D291).
+
 **1. Como atualizar os caixas (F3-Q33, de volta pela D268).** O roteiro do Velopack no Windows (F3-B8: o `ROTEIRO.txt`
 do `velopack-spike-roteiro.zip`, num Windows com a conta comum) não foi rodado até esta release. Pela D268, a pergunta
 volta ao dono:
@@ -177,8 +179,7 @@ recuperar a venda suspensa. **O merge do PR-29 publica a 0.16.0 sozinho** (D282:
   então a instalação a mais custa pouco, e importar o orçamento do ERP já é útil sozinho.
 - **(B) Segurar a R5:** o merge do PR-29 espera o resto do F3-B63 entrar no próprio PR (o release só sai com tudo).
 
-Até a resposta vale a (A), a recomendação (padrão até a confirmação do dono); o pedido de liberação do merge do PR-29
-diz isso.
+Respondida pelo dono em 29/12/2026: (A).
 
 ## Coberto na sessão × neste roteiro × não coberto
 

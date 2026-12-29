@@ -11334,8 +11334,8 @@ pela recomendação, aval do dono de 24/12/2026).
      **Limite conhecido:** o cadastro criado no ERP depois do backup não existe mais na nuvem e continua no caixa até a
      sombra (F3-B68); recriar o produto nesse intervalo deixa dois no caixa com o mesmo código. Compatibilidade: nada
      muda no protocolo; o caixa do 0.13.0 em diante aplica as linhas tocadas como qualquer alteração (versão maior que
-     a local) e executa o `ressincronizar`, que já conhece (o ensaio com o PDV compilado das tags é a F3-Q50, D292,
-     padrão até a confirmação do dono: ★(A) num PR próprio logo depois deste). Testes: `test/integracao/pos-restauracao.test.ts` (o banco
+     a local) e executa o `ressincronizar`, que já conhece (o ensaio com o PDV compilado das tags 0.13.0 e 0.14.0, a F3-Q50, D292,
+     veio na decisão 297). Testes: `test/integracao/pos-restauracao.test.ts` (o banco
      copiado como "backup", mudanças depois, a cópia restaurada no lugar e o `migrar-empresas`: a recusa com a API
      conectada, pela CLI de verdade; a `seq_versao` acima do maior cursor; nenhuma linha dos fluxos com `versao` ≤ o
      cursor do caixa, fora o vale e o status de fora da janela, que ficam como estavam; o conteúdo igual por hash; a
@@ -11396,6 +11396,78 @@ pela recomendação, aval do dono de 24/12/2026).
      depois de o ERP emitir três vales do `00`: o `00` salta acima deles; e o mesmo backup restaurado outra vez: a sequência acima do piso e do cursor que o caixa tinha puxado,
      nenhuma linha dos fluxos com `versao` até ele, o `00` acima do que as execuções anteriores deixaram, e o caixa
      recebe o catálogo do cursor dele).
+
+297. **O ensaio do banco restaurado com o PDV das tags 0.13.0 e 0.14.0** (Fase 3, F3-B71 › Testes; F3-Q50 = D292,
+     padrão ★(A) até a confirmação do dono; só teste, nada em `src` nem em `infra`). A decisão 295 cobriu a restauração
+     com o pull pelo protocolo (`pos-restauracao.test.ts`), mas não com o PDV instalado nas lojas. Agora o job
+     `compatibilidade` (o `test/e2e-pdv/compatibilidade.sh`) roda, nas tags de `test/e2e-pdv/ensaio-restauracao/tags.txt`
+     (hoje `pdv-v0.13.0`, o mais antigo em uso, e `pdv-v0.14.0`), depois do roteiro e da conferência da própria tag e
+     contra a mesma API, o ensaio do roteiro de restauração (`infra/producao/README.md` › Restaurar) com o caixa da tag.
+     - **O teste fica nesta árvore e entra na tag extraída.** `ensaio-restauracao/EnsaioRestauracaoTests.cs` é copiado
+       para o `tests/GenesisPDV.E2E.Tests` da tag extraída (no diretório temporário; a tag não muda) e compila com ela.
+       Por isso só usa o que existe igual nas tags da lista (`EstadoE2E`, `ErpE2E.AlterarPrecoAsync`,
+       `RoteiroE2E.AtivarECarregarAsync`, `AmbienteUi`, `IServicoSincronizacao.SincronizarAgora`, `FabricaPdvDb` com
+       `Produtos` e `EstadoSincronizacao`); uma tag entra na lista só se compila com ele. O roteiro da tag roda com
+       `--filter-not-class` do ensaio (o `--minimum-expected-tests 5` continua contando só os dela) e o ensaio, depois,
+       com `--no-build --filter-class ... --fail-skips on --minimum-expected-tests 1` e `GENESIS_E2E_CONTROLE`: um
+       ensaio pulado reprova a tag. A linha do resumo diz `ok (com o ensaio do banco restaurado)`. O ensaio só roda se o
+       roteiro e a conferência da tag passaram. As opções depois do `--` (para repetir um teste do roteiro da tag) vão só
+       para o roteiro: somadas ao filtro do ensaio, repetiriam o teste contra o banco restaurado.
+     - **A lista do ensaio conferida.** Cada tag do `tags.txt` no formato `pdv-vX.Y.Z` e, com a matriz padrão (sem tags
+       na linha de comando), dentro da `tags-compatibilidade.txt`: a que saiu da matriz (ou digitada errado) faz o script
+       sair com 2 antes de subir a API, para a cobertura do ensaio não sumir calada (quem tira uma tag da matriz tira do
+       `tags.txt` também). Com tags na linha de comando, a do ensaio fora delas só não roda. Sem o `tags.txt`, 2. O
+       `testar-verificar-local.sh` confere também a lista de verdade (formato e dentro da matriz de verdade).
+     - **O controle só no e2e.** O `servidor.ts` com `E2E_PORTA_CONTROLE` (o `compatibilidade.sh` passa a porta da API
+       − 1, 3396 com o padrão, que nenhum outro script do e2e usa: a 3398 é a do `ensaio-piloto.sh`; e só nas tags do
+       ensaio, nas outras a variável vai vazia e o controle não sobe) sobe `ensaio-restauracao/controle.ts`, um servidor
+       HTTP em 127.0.0.1 com três passos: `POST /backup` (a
+       cópia do banco da empresa por `create database ... template`, a mesma "foto" do `pos-restauracao.test.ts`),
+       `POST /restaurar` (o banco da empresa trocado por uma cópia do backup, com `drop ... with (force)` e `rename`, e
+       o `migrarTodas` do `migrar-empresas`) e `POST /pos-restauracao` (a CLI `src/cli/pos-restauracao.ts` de verdade,
+       num processo à parte, como na VPS). Uma operação por vez (409 na segunda); erro é 500 com a mensagem. A porta
+       ocupada não derruba o processo depois de pronto: o controle sobe antes de o estado ser gravado e, se o `listen`
+       falha, o preparo é desfeito (bancos e roles apagados) e o script vê a API que não ficou pronta, com o motivo no
+       fim do log.
+     - **A API parada de verdade em cada passo.** Cada passo fecha a aplicação Nest (`app.close()`: o caixa vê a conexão
+       recusada, como no `docker stop genesis-api`), derruba as conexões que sobraram no banco, faz o passo e sobe uma
+       aplicação nova (`criarAplicacao`) na mesma porta, com os mesmos serviços. É o que o roteiro manda (o
+       `db:pos-restauracao` recusa com a API conectada, decisão 295, e o `tarefa pos-restauracao` da VPS recusa com o
+       container rodando). O vigia dos orçamentos do `servidor.ts` (R5) para enquanto o controle trabalha.
+     - **O cenário** (o caixa `09`, o nono, que nenhum roteiro das tags usa; o produto do e2e): o ERP põe 4,11, o caixa
+       ativa e faz a carga inicial (o SQLite com 4,11); o backup; o ERP põe 4,22 e o caixa puxa (o cursor do catálogo
+       acima da `seq_versao` do backup); a restauração, e a API volta **sem** o comando: é a nuvem já restaurada antes
+       do F3-B71 (o "roteiro de uma vez só" do PR #36), e o caixa da tag vê o teto abaixo do cursor, grava a marca
+       `ressincronizar` e fica com 4,22; o `db:pos-restauracao` (a saída com "ressincronizar pedido a" e a `seq_versao`
+       acima do cursor antigo) e a API de volta: o comando chega no heartbeat, a marca sai, e o preço restaurado (4,11)
+       chega ao SQLite do caixa com `versao` acima do cursor antigo; por fim o ERP põe 4,33 e o 4,33 chega ao SQLite. O
+       teste lê o SQLite do caixa (`ProdutoRegistro.PrecoVenda`, `Versao`, `EstadoSincronizacao.Cursor` e
+       `Ressincronizar`), não a tela.
+     - **Limpeza.** As cópias se chamam `<controle>_bkp` e `<controle>_rst` (o prefixo do banco de controle do processo)
+       e saem na limpeza do `servidor.ts` (`RecursosE2ePdv.limpar`, **antes** das roles das empresas: os objetos das
+       cópias são da role da empresa, e o `drop role` recusaria) e, depois de um `kill -9`, no `test:limpar`
+       (`limpar-bancos.ts` reconhece `genesis_e2epdv_<x>_(ctl|bkp|rst)`). Na limpeza, o vigia dos orçamentos da R5 para
+       antes de o banco da empresa sair, e o controle fecha e **espera a operação em andamento** (o SIGTERM do
+       `compatibilidade.sh` no meio de um passo): ela para no próximo passo (a CLI do `db:pos-restauracao` é
+       interrompida), não sobe a API de novo nem desliga a manutenção, e nenhuma cópia nasce depois de a limpeza apagar as
+       cópias (o `drop role` da empresa seria recusado). O `test:limpar` não apaga o que é de uma execução viva: o backup
+       fica parado e sem conexão entre o `/backup` e o `/restaurar`, então a cópia só sai com o controle do mesmo prefixo
+       sem conexão (o controle do ensaio mantém nele uma conexão sentinela); a empresa de um bloco sob a trava consultiva
+       de um processo vivo (do e2e ou da integração) fica, mesmo sem conexão (a API parada no meio do passo); e a role só
+       sai sem dependência em banco nenhum (a cópia com objetos dela, entre o `drop` e o `rename` do `/restaurar`).
+     - **Tempo.** Medido na sessão (29/12/2026): o ensaio leva ~15 s por tag (sem compilar de novo: o build da tag já
+       inclui o arquivo), uns 30 a 40 s a mais no job com a partida do `dotnet test`; o `compatibilidade.sh pdv-v0.13.0
+       pdv-v0.14.0` inteiro levou 9 min 05 s (545 s; eram 541 s sem o ensaio em 25/12, dentro da variação do build).
+     - **Fora daqui:** o ensaio no e2e do PDV desta árvore (a parte do caixa do F3-B71, a marca atendida no ciclo do
+       pull, que sai na 0.16.1, tem os próprios testes: `NuvemRestauradaTests` e `CargaInicialTests`) e nas tags 0.14.1
+       e 0.15.0 (o plano pediu a 0.13.0 e a 0.14.0; as outras entram pelo `tags.txt`, se compilarem com o arquivo).
+     Testes: o próprio ensaio, nas duas tags; `scripts/testar-verificar-local.sh` (o `compatibilidade.sh` de verdade
+     numa raiz falsa: o `.cs` copiado só na tag da lista que está na matriz, o controle subido só nela, o roteiro da tag
+     sem a classe do ensaio, a conferência, o ensaio com a API e o controle do e2e e sem as opções do `--`, a linha do
+     resumo; o ensaio que falha reprovando a tag, com a seguinte rodando; o roteiro da tag que falha sem o ensaio; a
+     lista do ensaio fora da matriz padrão, fora do formato e ausente saindo com 2). A porta ocupada, o SIGTERM no meio
+     do `/backup` e do `/pos-restauracao` e o `test:limpar` com o controle e a trava vivos foram conferidos à mão na
+     sessão (29/12/2026), sem resto no PostgreSQL.
 
 ## O que ainda não foi feito (Fase 0)
 

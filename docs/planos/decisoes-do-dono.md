@@ -395,7 +395,7 @@ nos blocos F2-B22..B26; nada muda no código, só deixam de ser "padrão até a 
 - **D102 (F3-Q32) = (A, se usam)** — Avaria e consumo interno são registrados no caixa hoje (no Nuvem3)? (ERP 23.2, questão 20)
   - Sim: as formas "Avarias" e "Baixas de utilização em loja" são ativadas, com liberação do supervisor e motivo; a baixa sai do estoque e não conta como venda.
 - **D103 (F3-Q33) = (A)** — Como atualizar os caixas?
-  - Velopack por usuário do Windows. A R3 (0.14.0, com as funções novas) sai ainda pelo instalador atual; depois, uma versão **sem nenhuma mudança de venda** (0.14.1) faz a passagem, com **uma** instalação manual em cada caixa, caixa por caixa; daí em diante as versões chegam sozinhas, sem senha de administrador, só com o caixa livre (no login ou depois do fechamento). **Revisto em 24/12/2026 (D268):** a passagem é a versão seguinte à que estiver nas lojas, não a 0.14.1; sem o roteiro do Velopack rodado até a R5, a pergunta volta ao dono.
+  - Velopack por usuário do Windows. A R3 (0.14.0, com as funções novas) sai ainda pelo instalador atual; depois, uma versão **sem nenhuma mudança de venda** (0.14.1) faz a passagem, com **uma** instalação manual em cada caixa, caixa por caixa; daí em diante as versões chegam sozinhas, sem senha de administrador, só com o caixa livre (no login ou depois do fechamento). **Revisto em 24/12/2026 (D268):** a passagem é a versão seguinte à que estiver nas lojas, não a 0.14.1; sem o roteiro do Velopack rodado até a R5, a pergunta volta ao dono. **Reconfirmada pelo dono em 29/12/2026 (D293): (A)**, com o roteiro rodado na Treino antes da R6.
 - **D104 (F3-Q34) = (A)** — Canal "beta" (versão de teste antes de todos)
   - O canal da empresa (já existe) mais uma exceção por terminal no ERP: a Ice Beer é uma empresa só, então sem a exceção o "beta" atualizaria todos os caixas; o beta vai primeiro ao caixa da loja Treino.
 - **D105 (F3-Q35) = ((a) = (A); (b) = conferir o Smart App Control antes)** — Assinatura das atualizações e do instalador
@@ -870,7 +870,7 @@ determinou em 24/12/2026 que **toda dúvida segue a recomendação**. Cada item 
 - **D265** — **Índices compostos do pull só com medição** (critério do F2-B28), contando também o custo na gravação, no limite de memória da produção (512 MB) e sem latência injetada (D161). Os índices simples por `versao` ficam.
 - **D266** — **Pendências do terminal sem histórico:** a tela do ERP mostra pendentes, evento mais antigo e o ritmo entre as leituras da própria tela; gráfico histórico fica fora da fase.
 - **D267** — **Homologação no servidor da Oracle opcional** (D106): os roteiros são entregues no F3-B66 e não seguram o PR.
-- **D268** — **A Fase 3 fecha sem esperar o PR-22.** O item da atualização se divide em dois (volta da migração, na R4; canal beta e atualização automática, pendente do PR-22). A passagem para o Velopack é a versão seguinte à que estiver nas lojas, não a 0.14.1. Sem o roteiro do Velopack até a R5, a F3-Q33 volta ao dono e o protótipo sai do repositório. **No F3-B65 (release R5, 29/12/2026):** o roteiro não foi rodado, e a F3-Q33 voltou ao dono, com as opções e a recomendada (★(A) rodar o roteiro agora na Treino, antes da R6) em `docs/implantacao/roteiro-release-r5.md` › Perguntas ao dono: **pergunta pendente**. O protótipo fica no repositório até a resposta (a opção (A) precisa dele; com (B) ou (C) ele sai) — padrão até a confirmação do dono.
+- **D268** — **A Fase 3 fecha sem esperar o PR-22.** O item da atualização se divide em dois (volta da migração, na R4; canal beta e atualização automática, pendente do PR-22). A passagem para o Velopack é a versão seguinte à que estiver nas lojas, não a 0.14.1. Sem o roteiro do Velopack até a R5, a F3-Q33 volta ao dono e o protótipo sai do repositório. **No F3-B65 (release R5, 29/12/2026):** o roteiro não foi rodado, e a F3-Q33 voltou ao dono, com as opções e a recomendada (★(A) rodar o roteiro agora na Treino, antes da R6) em `docs/implantacao/roteiro-release-r5.md` › Perguntas ao dono: **respondida pelo dono em 29/12/2026: (A)** (D293). O protótipo fica no repositório, e o dono roda o roteiro na Treino antes da R6.
 - **D269** — **"Código pronto" × "item demonstrado":** a Fase 4 pode começar com o código da Fase 3 pronto; os itens que dependem da loja ou do Windows seguem abertos.
 - **D270** — **Dia de operação da loja piloto:** um caixa, num dia fraco, com a NFC-e lançada no Nuvem3 na hora da venda e os totais conferidos no fim do dia. **Falta o dono informar** a loja, a data e quem lança a NFC-e.
 - **D271** — **Lista única do que ligar na loja** (`docs/implantacao/checklist-ligar-fase3.md`), preenchida a cada release e entrada obrigatória do dia de operação.
@@ -951,7 +951,7 @@ recebido: README da API › decisão 287), e quatro pontos que são regra da loj
   - (B) Exigir uma permissão para o atacado no ERP (o vendedor sem ela só vende no varejo).
   Na loja hoje: nada (D286). Registro: roadmap §16 (D289).
 
-- **D290 — PERGUNTA PENDENTE (padrão até a confirmação do dono: (B), como está hoje).** Na venda do ERP, o item que
+- **D290 — RESPONDIDA (29/12/2026, 08h41 de Brasília): (A).** Palavras do dono, à pergunta das D290, D291, D292 e F3-Q33: "Sim, A nas quatro". Até o bloco próprio no motor de estoque, vale o de hoje (o FEFO do ERP ainda baixa o vencido).** Na venda do ERP, o item que
   fica **sem lote escolhido** ("FEFO, o que vence primeiro", a opção padrão da tela) vai para o Finalizar sem lote, e
   quem escolhe o lote é o motor de estoque: ele baixa dos lotes com saldo, do que vence antes para o que vence depois,
   **sem pular o vencido nem o inativo**. Ou seja: com um lote vencido ainda com saldo, a venda do ERP baixa justamente
@@ -959,7 +959,7 @@ recebido: README da API › decisão 287), e quatro pontos que são regra da loj
   ao operador, e o vencido só sai com a liberação do gerente (PDV 10.7); o produto sem essa opção vai sem lote, o caixa
   só avisa do vencimento, e a nuvem baixa pelo mesmo FEFO (também sem pular o vencido). Pergunta: **o FEFO da venda do
   ERP deve pular o lote vencido e o inativo?**
-  - ★**(A) recomendada: sim, só na venda do ERP.** A escolha automática usa só os lotes ativos e não vencidos (no fuso
+  - ★**(A) recomendada (a escolhida pelo dono; bloco próprio a fazer): sim, só na venda do ERP.** A escolha automática usa só os lotes ativos e não vencidos (no fuso
     da loja); sem nenhum, baixa sem lote (como o produto sem saldo de lote). A venda do caixa continua como está (o
     caixa já avisa do vencimento na hora). É uma mudança no motor de estoque (bloco próprio, com a revisão completa),
     por isso não entrou na correção do PR-28.
@@ -969,7 +969,7 @@ recebido: README da API › decisão 287), e quatro pontos que são regra da loj
 
 ## A release R5 sem o resto do orçamento no caixa (F3-B65, 29/12/2026)
 
-- **D291 (F3-Q49) — PERGUNTA PENDENTE (padrão até a confirmação do dono: ★(A)).** O plano prometia a R5 (PDV 0.16.0)
+- **D291 (F3-Q49) — RESPONDIDA (29/12/2026, 08h41 de Brasília): (A).** Palavras do dono, à pergunta das D290, D291, D292 e F3-Q33: "Sim, A nas quatro".** O plano prometia a R5 (PDV 0.16.0)
   com o orçamento completo no caixa: o F3-B65 (a release) depende do F3-B60..B63. O F3-B63 ficou **feito em parte**: o
   caixa já importa o orçamento do ERP (o `F9` e o ORC + número, com a reserva, o preço e o desconto do orçamento e o
   "Convertido" depois do pagamento), mas **falta** o "Salvar como orçamento" (criar e imprimir o orçamento no caixa; o
@@ -978,7 +978,7 @@ recebido: README da API › decisão 287), e quatro pontos que são regra da loj
   com o aviso, e o operador o passa à mão), soltar a reserva ao esvaziar a venda e renová-la ao recuperar a venda
   suspensa. O merge do PR-29 sobe a `<Version>` e por isso **publica a 0.16.0 sozinho** (D282). Pergunta: **publicar
   a 0.16.0 assim?**
-  - ★**(A) recomendada (a aplicada até a resposta): seguir.** A 0.16.0 sai como está, e o resto do F3-B63 vem numa
+  - ★**(A) recomendada (a aplicada, a escolhida pelo dono): seguir.** A 0.16.0 sai como está, e o resto do F3-B63 vem numa
     **0.16.1** (PR próprio logo depois do PR-29, com o roteiro dele na Treino), com mais uma instalação em cada caixa.
     Nenhuma loja usa o Genesis ainda (D286), então a instalação a mais custa pouco, e importar o orçamento do ERP já é
     útil sozinho.
@@ -989,7 +989,7 @@ recebido: README da API › decisão 287), e quatro pontos que são regra da loj
 
 ## O ensaio do banco restaurado com o PDV instalado (F3-B71, 29/12/2026)
 
-- **D292 (F3-Q50) — PERGUNTA PENDENTE (padrão até a confirmação do dono: ★(A)).** O F3-B71 (o `db:pos-restauracao`,
+- **D292 (F3-Q50) — RESPONDIDA (29/12/2026, 08h41 de Brasília): (A).** Palavras do dono, à pergunta das D290, D291, D292 e F3-Q33: "Sim, A nas quatro".** O F3-B71 (o `db:pos-restauracao`,
   que faz os caixas voltarem a receber o ERP depois de restaurar o banco da nuvem de um backup) pedia um ensaio com o
   PDV que está nas lojas: o caixa compilado das versões 0.13.0 e 0.14.0, o banco restaurado, o comando rodado, um preço
   mudado no ERP e o preço conferido no banco do caixa. Esse ensaio não coube no PR do bloco: o teste de compatibilidade
@@ -997,13 +997,31 @@ recebido: README da API › decisão 287), e quatro pontos que são regra da loj
   trabalho à parte. O que o PR confere: pela API, que o caixa no cursor antigo recebe o preço restaurado e depois o novo
   (com o número de versão acima do que o caixa já viu, que qualquer caixa desde a 0.13.0 aceita); e o caixa novo
   (0.16.1) inteiro. Pergunta: **o PR do F3-B71 segue sem o ensaio?**
-  - ★**(A) recomendada (a aplicada até a resposta): seguir.** O ensaio entra num PR próprio logo depois, antes da
+  - ★**(A) recomendada (a aplicada, a escolhida pelo dono): seguir.** O ensaio entra num PR próprio logo depois, antes da
     0.16.1 e antes de a primeira loja usar o Genesis (D286); até lá, o roteiro de uma vez só do PR confere à mão, num
     caixa da Treino, que o preço mudado no ERP chega.
   - (B) Segurar o merge do F3-B71 até o ensaio entrar no próprio PR.
   - (C) Ficar com a cobertura atual, sem o ensaio.
   Na loja hoje: nada (D286). O pedido de liberação do merge diz isso. Registro: plano › F3-Q50 e F3-B71; README da API ›
   decisão 295; roadmap §16 (D292).
+  **Andamento (29/12/2026), seguindo o padrão (A):** o PR do F3-B71 entrou (#36) e o ensaio veio no PR próprio, no
+  branch `claude/fase3-b71-ensaio-tags`: a verificação de compatibilidade agora compila o caixa das versões 0.13.0 e
+  0.14.0 com um teste a mais e, com ele, faz o caminho inteiro (o caixa recebe o cadastro, o banco da nuvem vai para o
+  backup, volta no tempo, o comando roda com a API parada, a API volta) e confere no banco do próprio caixa que o preço
+  restaurado e, depois, o preço novo mudado no ERP chegaram. Passou nas duas versões. README da API › decisão 297.
+
+## A atualização dos caixas, de volta ao dono pela D268 (29/12/2026)
+
+- **D293 (F3-Q33, reconfirma a D103) — RESPONDIDA (29/12/2026, 08h41 de Brasília): (A).** Palavras do dono, à pergunta das D290, D291, D292 e F3-Q33: "Sim, A nas quatro".** O roteiro do Velopack não tinha sido rodado até a R5, e pela
+  D268 a pergunta voltou ao dono (`docs/implantacao/roteiro-release-r5.md` › Perguntas ao dono, nº 1).
+  - ★**(A) recomendada (a escolhida pelo dono): Velopack, rodando o roteiro agora no caixa da Treino, antes da R6
+    (PDV 0.17.0).** A sessão mandou o `velopack-spike-roteiro.zip` (em partes, pelo Google Drive) e o `.sha256`, com o
+    passo a passo; o dono roda e devolve as anotações e os dois logs. Se der certo, o PR-22 entra e a passagem é a
+    versão seguinte à que estiver nas lojas (D268); se falhar, a pergunta volta com o resultado.
+  - (B) Atualizar por um serviço do Windows, mantendo o instalador de hoje.
+  - (C) Continuar manual, só com o aviso de versão.
+  O protótipo do Velopack fica no repositório (a (A) precisa dele). **Pendente (dono):** rodar o roteiro na Treino.
+  Registro: plano › F3-Q33; roadmap §16 (D103 e D293).
 
 ## Troca acima do vendido: o que passa entra no estoque? (F3-B43, 26/12/2026)
 
