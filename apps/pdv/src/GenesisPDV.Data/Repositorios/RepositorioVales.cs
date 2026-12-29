@@ -195,10 +195,13 @@ public sealed class RepositorioVales(IDbContextFactory<PdvDbContext> fabrica, IR
             .ToListAsync(ct);
     }
 
-    /// <summary>A regra "refletido" da MD 4.5 aplicada à linha do vale (<paramref name="versaoLinha"/>).</summary>
+    /// <summary>
+    /// A regra "refletido" da MD 4.5 aplicada à linha do vale (<paramref name="versaoLinha"/>), com a marca da
+    /// ressincronização (<see cref="ConsultasVendaLocal.RefletidoNaLinha"/>: a versão negativa guarda o cursor de antes).
+    /// </summary>
     public static bool Refletido(string status, long? versaoNuvem, long? versaoNuvemFim, long versaoLinha, long cursorPessoas) =>
-        status == StatusEventoSaida.Confirmado
-        && ((versaoNuvem is { } v && versaoLinha > v) || (versaoNuvemFim is { } fim && cursorPessoas >= fim));
+        ConsultasVendaLocal.RefletidoNaLinha(status, versaoNuvem, versaoNuvemFim, versaoLinha)
+        || (status == StatusEventoSaida.Confirmado && versaoNuvemFim is { } fim && cursorPessoas >= fim);
 
     /// <summary>
     /// Os movimentos <c>utilizacao</c> (valor negativo) dos pagamentos em vale da venda finalizada, ligados ao evento que

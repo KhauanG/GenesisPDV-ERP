@@ -146,6 +146,13 @@ export const valeNaJanela = () =>
   sql`t.atualizado_em > now() - make_interval(days => ${DIAS_JANELA_PDV})
     or (t.status = 'ativo' and t.saldo > 0 and t.validade >= ${hojeNaEmpresa} - ${DIAS_JANELA_PDV}::int)`;
 
+/**
+ * Status de venda na janela do caixa (D90; MD 3.11.9): mudou nos últimos 90 dias. A parte do caixa fica no filtro do
+ * fluxo; o `pos-restauracao` (F3-B71) toca a união de todos os caixas com este mesmo predicado.
+ */
+export const statusVendaNaJanela = () =>
+  sql`t.atualizado_em > now() - make_interval(days => ${DIAS_JANELA_PDV})`;
+
 /** Loja nula (todas) ou a loja do terminal. */
 const lojaNulaOuX = (e: EscopoTerminal) => sql`t.loja_id is null or t.loja_id = ${e.lojaId}`;
 /** UF da loja do terminal (tabelas por UF, MD 6.2). */
@@ -436,8 +443,7 @@ export const REGISTRO_FLUXOS: Readonly<Record<Fluxo, readonly TabelaFluxo[]>> = 
     // terminal, para o substituto receber o das vendas antigas; só as mudanças dos últimos 90 dias.
     {
       tabela: vendasStatusPdv,
-      filtro: (e) =>
-        sql`t.caixa_id = ${e.caixaId} and t.atualizado_em > now() - make_interval(days => ${DIAS_JANELA_PDV})`,
+      filtro: (e) => sql`t.caixa_id = ${e.caixaId} and (${statusVendaNaJanela()})`,
     },
   ],
 };

@@ -66,7 +66,12 @@ Fatos que o plano usa (com fonte):
 - O caixa já sabe lidar com a nuvem "voltando no tempo" (SYNC 6.3, 8.6, 22.5): os eventos confirmados depois do dump
   são reenviados sozinhos (o caixa guarda o conteúdo por 90 dias), o cursor maior que o da nuvem marca o fluxo para
   ressincronizar, e a numeração das vendas usa o maior número já visto (`greatest`). O que se perde é **o que foi
-  feito no ERP** entre o dump (03/12, 04:30) e a suspensão.
+  feito no ERP** entre o dump (03/12, 04:30) e a suspensão. **Correção (F3-B71, 29/12/2026):** o reenvio das vendas
+  funciona, mas o cadastro **não** se acertava sozinho: o fluxo marcado ficava parado até um comando do ERP, e o que o
+  ERP mudasse depois da volta ganhava versão abaixo do cursor do caixa e não descia. Depois de restaurar o banco de uma
+  empresa roda o `implantar.sh tarefa pos-restauracao --empresa <codigo>` (com a API parada; `infra/producao/README.md`
+  › Restaurar), e o caixa desde a 0.16.1 atende a marca sozinho. A migração desta seção, já concluída, recebe o
+  roteiro de uma vez só no PR do F3-B71.
 
 ## Fora do escopo
 
@@ -129,7 +134,7 @@ fora da VPS (D163, Backblaze B2) continua no PR seguinte (BV-B5).
 | Os dumps reais de 03/12 (o tamanho, o `CREATE DATABASE` exato, as extensões do Cloud SQL) | A própria rotina de migração na VPS confere o sha256 de cada dump antes e a restauração para no primeiro erro; o filtro da `google_vacuum_mgmt` já é testado com fixture |
 | O bucket do Google com o faturamento suspenso (se ainda deixa ler) | O passo de resgate que o dono roda (mandado em 23/12) e o `copiar-bucket` (BV-B1), que avisa e segue sem os arquivos |
 | O Traefik e o Docker da VPS (versões exatas) | O teste local usa Traefik v3.7.10 e Compose v5; o `instalar.sh` confere o Compose v2.24+ (forma longa do `env_file`) |
-| O caixa de verdade reenviando depois da volta | O protocolo já testado (e2e de sincronização com a nuvem restaurada); o roteiro manda o dono olhar Terminais e Alertas no ERP |
+| O caixa de verdade reenviando depois da volta | O protocolo já testado (e2e de sincronização com a nuvem restaurada) cobre o reenvio das vendas; o cadastro só volta a descer com o `pos-restauracao` do F3-B71 (correção de 29/12/2026: esta linha prometia demais). O roteiro manda o dono olhar Terminais e Alertas no ERP |
 
 ## PRs
 

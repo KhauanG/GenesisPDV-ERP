@@ -971,7 +971,9 @@ Precedência usada nas divergências entre documentos: ADR > MD (modelo de dados
     `novo_cursor ≥ cursor_teto` (o `operacao` vazio termina na 1ª página), com `carga_inicial_concluida = 1` no commit
     da última página. `cursor_teto` menor que o cursor salvo (a nuvem voltou de um backup, SYNC 6.3 e 22.5; a API
     responde página vazia com `novo_cursor = desde`, que pareceria fim de carga) para a carga: nada é aplicado, o fluxo
-    não conclui, fica com `ressincronizar = 1` e o erro "Chame o suporte" em `ultimo_erro`. `synchronous=NORMAL` só nas conexões da carga (as do EF voltam a `FULL` ao abrir). Login liberado
+    não conclui, fica com `ressincronizar = 1` e, desde a 0.16.1, o erro "... Tente de novo: o caixa baixa tudo outra
+    vez" em `ultimo_erro` (até a 0.16.0, "Chame o suporte"); a tentativa seguinte atende a marca e recomeça o fluxo do
+    cursor 0 (decisão 142). `synchronous=NORMAL` só nas conexões da carga (as do EF voltam a `FULL` ao abrir). Login liberado
     quando `configuracao`, `acesso`, `referencia`, `catalogo` e `estoque` concluíram: a tela mostra uma barra por fluxo
     e Enter entra no caixa enquanto `pessoas`/`operacao` terminam em segundo plano. Interrompida, a abertura do app
     volta para a carga (identidade real sem os bloqueantes concluídos) e retoma do cursor de cada fluxo; com o login já
@@ -1178,8 +1180,10 @@ Precedência usada nas divergências entre documentos: ADR > MD (modelo de dados
     de `configuracao` além delas. Por isso a migração EF volta esse cursor a 0 e a `versao` local das formas também
     (sem a segunda, a mesma versão da nuvem, agora com o `exige_supervisor` real, seria ignorada pelo `excluded.versao
     > versao`): o ciclo baixa o fluxo de novo, por upsert, com o caixa funcionando, como o comando
-    `ressincronizar_fluxo`. Não usa `ressincronizar = 1`, que aqui quer dizer "esperar o suporte" (teto menor que o
-    cursor) e faria o pull pular o fluxo. Regra para as próximas migrações: espelho novo num fluxo que já existe, ou
+    `ressincronizar_fluxo`. Não usa `ressincronizar = 1`, que é a marca do teto menor que o cursor (a nuvem restaurada):
+    até a 0.16.0 queria dizer "esperar o suporte" e fazia o pull pular o fluxo; desde a 0.16.1 é atendida no ciclo e
+    zera a `versao` local do fluxo inteiro, fora o criado aqui e o pendente (decisão 142), mais do que uma migração
+    precisa. Regra para as próximas migrações: espelho novo num fluxo que já existe, ou
     coluna nova cujo valor o caixa precisa, volta o cursor do fluxo (e, na coluna, a versão das linhas da tabela).
     Implantação: API primeiro (o app novo se acerta no primeiro pull); na ordem contrária, o caixa fica sem forma até
     a 0014 rodar na API (os vínculos nascem então com versão acima do cursor e descem). Testes:
@@ -6917,3 +6921,75 @@ reimpresso continua o original, com o número do caixa.
      - **A F3-Q33 volta ao dono** (D268): o roteiro do Velopack (F3-B8) não foi rodado até esta release; a pergunta, com
        as opções e a recomendada, está no roteiro da R5 › Perguntas ao dono. Até a resposta o protótipo
        (`instalador/velopack-spike`) fica no repositório sem uso, e os caixas seguem pelo instalador.
+142. **A nuvem restaurada: a marca `ressincronizar` atendida no próprio caixa** (Fase 3, F3-B71; SYNC 6.3, 22.5;
+     README da API › decisão 295; sem migração; sai na primeira release depois do bloco, a 0.16.1). Até aqui, o pull
+     que via o teto da nuvem abaixo do cursor (o banco da nuvem voltou de um backup) gravava `ressincronizar = 1` e o
+     ciclo **pulava o fluxo** até um comando do ERP; e mesmo com o cursor em 0 a linha local com `versao` maior que a
+     da nuvem restaurada não era trocada (`excluded.versao > versao`). Agora o
+     `AplicadorPull.AtenderRessincronizacaoAsync(fluxo)` atende a marca, numa transação do SQLite: `versao = 0` (desde a
+     decisão 143, a marca `-cursor`, que guarda o cursor de antes para o evento confirmado continuar refletido) nas
+     tabelas espelho do fluxo (as do `EsquemaNuvem` com o papel `Espelho`, a coluna conferida no `pragma table_info`),
+     **fora** as linhas `criado_localmente = 1` e, nas tabelas **sem** linha adiada, as com evento pendente do próprio
+     agregado (o mesmo `Pendente` do adiamento: pendente, enviando, erro temporário ou rejeitado que o ERP não
+     descartou; o `not in` filtra os nulos, um nulo na lista anularia o `update` inteiro). Em `vales`, `orcamentos` e
+     `itens_orcamento` (as tabelas com linha adiada, MD 4.4.12) a `versao` **zera mesmo com evento pendente**: o
+     adiamento já segura a linha da nuvem até o evento subir, e a `versao` antiga (da nuvem de antes do backup, acima do
+     teto restaurado) só atrapalharia: a linha da nuvem liberada depois seria recusada pelo `excluded.versao > versao`
+     (o saldo com o desconto, ou o cancelamento do vale no ERP, não desceria até a nuvem passar daquele número), e o
+     movimento do vale recém-confirmado, com a `versao_nuvem` baixa que a nuvem restaurada dá, passaria por refletido
+     (`RepositorioVales.Refletido`: `versao` da linha maior que a do evento) sem estar no saldo do espelho, e o caixa
+     mostraria o saldo sem o uso. Com a `versao` 0, o movimento conta até a linha da nuvem com ele chegar. As linhas
+     adiadas das tabelas do fluxo são **descartadas** (a `versao` delas também é da nuvem de antes do backup e, no
+     `AdiarAsync`, barraria a linha restaurada; o pull do cursor 0 manda a linha da nuvem de novo e o adiamento a segura
+     outra vez). Depois, o cursor 0 com a marca e o erro limpos, e a ocorrência `NUVEM_RESTAURADA` (nível aviso, origem
+     sync, com o fluxo, o cursor anterior, as linhas zeradas e as adiadas descartadas) no log local, com a dica da aba 5
+     da Central. Nada do espelho é apagado: a linha que a nuvem não tem mais fica até a sombra (F3-B68). **Onde é chamado:** no ciclo
+     (`ServicoSincronizacaoHttp.CicloPullAsync`), na hora em que a página mostra o teto abaixo do cursor (marca, atende
+     e baixa o fluxo do cursor 0 **no mesmo ciclo**, uma vez por fluxo e ciclo; se o teto continuasse abaixo, a marca
+     ficaria para o próximo) e no começo do fluxo que já chega marcado (de um ciclo anterior, de uma versão que só
+     marcava ou da carga inicial); na carga inicial (`CargaInicial`), a tentativa que detecta continua parando com o
+     login bloqueado (o texto agora diz "Tente de novo: o caixa baixa tudo outra vez") e a seguinte atende a marca e
+     recomeça o fluxo do zero. O comando `ressincronizar` do ERP continua como estava (cursor 0, a marca limpa). Com o
+     `pos-restauracao` da API rodado logo depois da restauração, o teto fica acima do cursor e nada disso é preciso: o
+     caixa recebe as linhas tocadas como qualquer alteração. Testes: `NuvemRestauradaTests` (o vale emitido no caixa
+     preservado; o com movimento ainda não enviado, o com evento pendente do próprio vale e o livre zerados, e a adiada
+     descartada; na marca, tabela sem adiamento, a com evento pendente do próprio agregado preservada e a com evento já
+     confirmado zerada; o outro fluxo intacto, a ocorrência uma vez, sem a marca não faz nada; o orçamento convertido
+     ainda não enviado e os itens zerados, a linha restaurada adiada até o evento subir e então vencendo; o vale com
+     movimento pendente na versão 6000, a nuvem restaurada confirmando com a `versao_nuvem` 5001: o saldo estimado
+     continua descontado antes e depois da linha da nuvem; o ciclo rodando com a nuvem voltando de um backup: a marca
+     do ERP mudada depois do backup volta ao valor da nuvem, o cursor fica no teto restaurado, sem marca nem erro, com
+     o pull do cursor antigo e o do cursor 0 no mesmo ciclo; e o fluxo que já chega marcado, como o da 0.16.0,
+     atendido no começo do ciclo, com o primeiro pull já do cursor 0) e o
+     `Nuvem_restaurada_com_teto_menor_que_o_cursor_nao_conclui_o_fluxo_e_grava_o_erro` da carga inicial, agora com a
+     tentativa seguinte concluindo e liberando o login.
+143. **A marca da ressincronização guarda o cursor de antes na `versao` (negativa), e o evento confirmado continua
+     refletido** (Fase 3, F3-B71, revisão de segurança D63 do PR; corrige a decisão 142; sem migração). Com a
+     `versao` 0 e o cursor 0 gravados juntos, o caixa perdia as duas provas de que um evento já confirmado estava no
+     espelho (a `versao` da linha acima da `versao_nuvem` dele e o cursor do fluxo acima do `versao_nuvem_fim`), e a
+     `eventos_saida` não é purgada: o vale de troca de 100,00 emitido aqui e usado em 30,00 depois do backup, que a
+     nuvem restaurada não tem e não manda de novo, voltava a contar a emissão e o uso (estimado 140,00 em vez de
+     70,00, aceito offline); e a venda confirmada de cada produto baixava de novo o saldo estimado (venda recusada por
+     estoque com o bloqueio ligado). Agora o `AtenderRessincronizacaoAsync` grava, no lugar do 0, a **marca `-cursor`**
+     (o cursor do fluxo na hora em que a nuvem restaurada foi percebida, negativo): `update … set versao = -$cursor
+     where versao <> 0 and versao > -$cursor`, com as mesmas exceções de antes (a versão 0, o `criado_localmente`, e o
+     pendente das tabelas sem adiamento); a marca maior (de uma ressincronização anterior com cursor maior) fica.
+     Qualquer `versao` da nuvem passa da marca, então a nuvem continua vencendo quando manda a linha (o
+     `excluded.versao > versao`, o adiamento e a adiada liberada, `adiada.Versao > vale.Versao`, não mudam). Enquanto a
+     linha tem a marca, o evento confirmado com `versao_nuvem_fim` até aquele cursor está refletido nela
+     (`ConsultasVendaLocal.RefletidoNaLinha`, usado no `RepositorioVales.Refletido`, no `SaldosEstimadosAsync` (venda,
+     cancelamento e troca) e no `ComodatoEstimadoAsync`): a linha que a nuvem não mandou de novo continua com tudo o que
+     o caixa tinha puxado. Quando a linha da nuvem restaurada chega, vale a regra de sempre (o uso que a nuvem perdeu
+     volta a contar até a linha ou o cursor passarem dele). No saldo de estoque e no de comodato, a versão do produto é
+     a maior entre as linhas dele (antes, o 0 de partida escondia a negativa), e a marca só vale com todas as linhas
+     marcadas. Com o cursor 0 na hora (carga inicial do zero), a marca é 0, como antes. **Limite conhecido:** o evento
+     que estava pendente na hora e que a nuvem restaurada confirma com a `versao_nuvem_fim` dela, abaixo do cursor da
+     marca, passa por refletido na linha marcada até a linha da nuvem chegar (a adiada ou a do pull do zero, que vem no
+     mesmo ciclo). Compatibilidade: só o SQLite do caixa; voltando à 0.16.0 com linhas marcadas, a regra antiga trata a
+     negativa como a 0 (o comportamento da decisão 142). A ocorrência `NUVEM_RESTAURADA` continua com o campo
+     `linhas_zeradas` (agora as linhas marcadas). Testes: `NuvemRestauradaTests` (a marca `-cursor` no lugar do 0, a
+     maior que fica e a que acompanha o cursor maior; o vale emitido e usado aqui, já confirmado e perdido pela nuvem:
+     70,00 antes e depois do pull do zero; o vale que a nuvem tem com o saldo de antes do uso: o uso volta a contar
+     quando a linha dela chega) e `CancelamentoFinalizadaDadosTests.Venda_confirmada_continua_refletida_na_linha_marcada_pela_nuvem_restaurada`
+     (a venda confirmada no espelho não baixa de novo com a linha marcada; com a marca de antes dela, baixa; com a linha
+     da nuvem restaurada, a regra de sempre).

@@ -910,7 +910,7 @@ Beer, dimensionada para 50 mil produtos):
   confirmada pode receber `versao` ≤ `cursor_teto`.
 - `tem_mais = false` significa "em dia". Como nada é apagado e `versao` só cresce, `cursor_teto < desde` só acontece
   se o banco da nuvem voltou no tempo (22.5); nesse caso a API responde `novo_cursor = desde` e o PDV marca o fluxo para
-  ressincronizar.
+  ressincronizar e, desde a 0.16.1 (F3-B71), atende a marca no mesmo ciclo (22.5, item 5).
 
 ### 6.4 Algoritmo no servidor
 
@@ -1068,7 +1068,9 @@ eventosLocais.Publicar(new CadastrosAlterados(pagina.Fluxo));  // telas recarreg
 ### 6.11 Ressincronização (reset) sem parar o caixa
 
 Gatilhos: comando `ressincronizar` (todos os fluxos) ou `ressincronizar_fluxo {fluxo}` (ERP 12.4, modelo 3.15.3),
-flag local `estado_sincronizacao.ressincronizar = 1` (suporte), migração local que exige dados novos (17.4).
+flag local `estado_sincronizacao.ressincronizar = 1` (o teto da nuvem abaixo do cursor, 6.3: até a 0.16.0 o fluxo
+esperava o suporte; desde a 0.16.1 o próprio caixa atende a marca no ciclo, 22.5 item 5), migração local que exige
+dados novos (17.4).
 
 Problema: refazer o pull do cursor 0 **sobre** o espelho atual não remove linhas que saíram do filtro sem tombstone
 (o objetivo da ressincronização). Apagar o espelho antes pararia o caixa. Solução — **ressincronização em sombra**:
@@ -5207,18 +5209,36 @@ plataforma `db:pos-restauracao --empresa <codigo>`):
    - **Toque** em todas as linhas das tabelas que descem (lotes de até 500, `genesis.forcar_versao`; em `vales` e
      `vendas_status_pdv`, só as da janela de 90 dias): sem ele, a linha que o caixa guarda com `versao` maior que a restaurada
      nunca seria substituída, nem com o cursor em 0.
-2. Comando `ressincronizar` para todos os terminais (ressincronização em sombra, 6.11).
+2. Comando `ressincronizar` para todos os terminais `ativo` e `desativando` (`enfileirarComandos`; ressincronização em
+   sombra, 6.11, quando o F3-B68 chegar), que também limpa a marca do caixa.
 3. Os PDVs fazem push normalmente: a nuvem responde `fora_de_ordem` com `proxima_sequencia_esperada` menor; o PDV vê
    que tem esses eventos **confirmados com payload** e os reenvia (8.6). Os que não tiverem mais payload viram lacuna
    declarada pelo suporte.
 4. `numeracoes` = `greatest(valor restaurado, maior número gravado nos documentos, último informado em terminais)`; o
-   heartbeat e o push seguintes completam.
+   heartbeat e o push seguintes completam. O informado pelo terminal só entra dentro da margem da numeração
+   (`NUMERACAO_MARGEM_CAIXA`, a mesma do heartbeat) acima do maior dos outros dois: um valor fora dela é contado e
+   ignorado, e as vendas da faixa de renumeração (acima de 9.000.000) não contam como documento.
 5. Proteção extra no PDV: resposta de pull com `cursor_teto < desde` (a nuvem "voltou no tempo") → o PDV marca o fluxo,
-   alerta e, desde o F3-B71, **atende a marca sozinho** (até a sombra, F3-B68: cursor 0 e `versao` local 0, fora as linhas
-   `criado_localmente` ou com evento pendente); as versões anteriores (até a 0.14.0) esperam o comando `ressincronizar`.
+   alerta e, desde a 0.16.1 (F3-B71), **atende a marca sozinho** (até a sombra, F3-B68): numa transação, `versao` local 0
+   nas tabelas espelho do fluxo, fora as linhas `criado_localmente = 1` e, nas tabelas sem linha adiada, as com evento
+   pendente do próprio agregado; em `vales`, `orcamentos` e `itens_orcamento` a `versao` zera mesmo com evento pendente
+   (a linha adiada, 6.10, já segura a da nuvem até o evento subir, e a `versao` antiga, acima do teto restaurado,
+   recusaria a linha liberada e faria o movimento do vale recém-confirmado, com a `versao_nuvem` baixa, passar por
+   refletido sem estar no saldo); as linhas adiadas das tabelas do fluxo são descartadas (o pull do cursor 0 manda a
+   linha restaurada de novo); cursor 0, a marca e o erro limpos e a ocorrência `NUVEM_RESTAURADA` no log local; o fluxo
+   baixa tudo de novo no mesmo ciclo, e a nuvem vence. Uma vez por fluxo e ciclo. Na carga inicial, a tentativa que detecta para (o login continua bloqueado) e a seguinte atende a marca. As
+   versões anteriores (até a 0.16.0) esperam o comando `ressincronizar`.
 
-O comando é do F3-B71 (D262) e ainda não existe. Roda com a API parada, depois do `migrar-empresas` e antes de a API subir
-(`infra/producao/README.md` › Restaurar). O cadastro criado no ERP depois do backup continua no caixa até a sombra.
+O comando é do F3-B71 (D262; README da API › decisão 295): `apps/api/src/database/pos-restauracao.ts` e a CLI
+`db:pos-restauracao` (na VPS, `implantar.sh tarefa pos-restauracao --empresa <codigo>`), na ordem 1 (o salto e o toque),
+4 e 2. O salto conta só os cursores dos terminais `ativo`/`desativando` e só os plausíveis (até a sequência restaurada
+mais o salto; os acima são contados e ignorados), e recusa sem mudar nada se a sequência passaria do maior inteiro seguro
+do JS menos uma folga. Roda com a API parada: o `implantar.sh` recusa com o container `genesis-api` rodando, e a CLI
+recusa com a role de runtime conectada ao banco, antes de começar e de novo antes de cada passo (a API ociosa não tem
+conexão aberta com a empresa, por isso só esta conferência não bastaria); depois do
+`migrar-empresas` e antes de a API subir (`infra/producao/README.md` › Restaurar); repetir é seguro e a saída só tem
+contagens. O cadastro criado no ERP depois do backup continua no caixa até a sombra; recriar o produto nesse
+intervalo deixa dois no caixa com o mesmo código.
 
 ---
 

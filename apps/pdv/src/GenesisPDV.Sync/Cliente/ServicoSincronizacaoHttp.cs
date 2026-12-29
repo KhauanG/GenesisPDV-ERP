@@ -1338,19 +1338,22 @@ public sealed class ServicoSincronizacaoHttp : IServicoSincronizacao, IAsyncDisp
             }
 
             var estado = estados.FirstOrDefault(e => e.Fluxo == fluxo);
+            var cursor = estado?.Cursor ?? 0;
             if (estado is { Ressincronizar: true })
             {
-                // Teto menor que o cursor (nuvem restaurada, 6.3): espera o suporte ou um comando de ressincronização.
-                continue;
+                // Teto menor que o cursor (nuvem restaurada, 6.3; F3-B71): a marca é atendida aqui, sem esperar o suporte
+                // (a de um ciclo anterior, de uma versão que só marcava ou da carga inicial).
+                await _aplicador.AtenderRessincronizacaoAsync(fluxo, ct);
+                cursor = 0;
             }
 
-            var cursor = estado?.Cursor ?? 0;
             // Fluxo com janela por tempo parado por mais tempo que a janela (F3-B7; SYNC 6.8): recarrega do cursor 0.
             if (await _aplicador.RecarregarJanelaSeParadoAsync(fluxo, ct))
             {
                 cursor = 0;
             }
 
+            var atendida = false;
             for (var pagina = 0; pagina < 1_000; pagina++)
             {
                 RespostaPull r;
@@ -1373,10 +1376,21 @@ public sealed class ServicoSincronizacaoHttp : IServicoSincronizacao, IAsyncDisp
 
                 if (r.CursorTeto < cursor)
                 {
+                    // O banco da nuvem voltou de um backup (SYNC 6.3, 22.5; F3-B71): marca e atende na hora (versão local 0
+                    // fora do que ainda não subiu, cursor 0) e o fluxo baixa tudo de novo neste mesmo ciclo. Uma vez por
+                    // fluxo e ciclo: se o teto continuar abaixo do cursor 0 (não acontece), a marca fica para o próximo.
                     _log.LogError("Pull de {Fluxo}: teto {Teto} menor que o cursor local {Cursor}", fluxo, r.CursorTeto, cursor);
-                    await _aplicador.RegistrarErroAsync(fluxo, "A nuvem devolveu um teto menor que o cursor local (banco restaurado?). Chame o suporte.",
+                    await _aplicador.RegistrarErroAsync(fluxo, "A nuvem devolveu um teto menor que o cursor local (banco restaurado?).",
                         CancellationToken.None, ressincronizar: true);
-                    break;
+                    if (cursor == 0 || atendida)
+                    {
+                        break;
+                    }
+
+                    await _aplicador.AtenderRessincronizacaoAsync(fluxo, ct);
+                    atendida = true;
+                    cursor = 0;
+                    continue;
                 }
 
                 try

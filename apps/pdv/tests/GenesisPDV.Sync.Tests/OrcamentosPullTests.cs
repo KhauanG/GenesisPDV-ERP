@@ -20,7 +20,7 @@ public sealed class OrcamentosPullTests
         new("operacao", 0, novoCursor, TemMais: false, CursorTeto: novoCursor, "2026-12-28T12:00:00.000Z",
             [.. linhas.Select(l => new AlteracaoPull(l.Tabela, l.Versao, JsonSerializer.SerializeToElement(l.Linha)))]);
 
-    private static JsonObject Orcamento(string id, string status, string descricaoObservacao) => new()
+    internal static JsonObject Orcamento(string id, string status, string descricaoObservacao) => new()
     {
         ["id"] = id,
         ["criado_em"] = "2026-12-27T12:00:00.000Z",
@@ -58,7 +58,7 @@ public sealed class OrcamentosPullTests
         ["reservado_ate"] = null,
     };
 
-    private static JsonObject Item(string id, string orcamentoId, string quantidade) => new()
+    internal static JsonObject Item(string id, string orcamentoId, string quantidade) => new()
     {
         ["id"] = id,
         ["criado_em"] = "2026-12-27T12:00:00.000Z",

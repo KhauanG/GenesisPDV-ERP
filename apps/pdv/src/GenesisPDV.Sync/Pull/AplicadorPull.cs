@@ -191,6 +191,139 @@ public sealed class AplicadorPull(FabricaPdvDb fabrica, IRelogio relogio, ILogge
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
+    /// <summary>
+    /// Os ids das linhas com evento local pendente (F3-B71): nas tabelas sem adiamento, a linha que o caixa mudou e ainda
+    /// não subiu (ou que a nuvem recusou e o ERP não descartou) não perde a <c>versao</c> na ressincronização, pelo próprio
+    /// agregado do evento. Constantes, nunca da rede. O <c>is not null</c> é de propósito: um nulo na lista do
+    /// <c>not in</c> faria o <c>update</c> não pegar linha nenhuma.
+    /// <para>
+    /// Nas tabelas com adiamento (<see cref="TabelasComAdiamento"/>: vales, orçamentos e itens) a <c>versao</c> ganha a
+    /// marca mesmo com evento pendente: o adiamento já segura a linha da nuvem até o evento subir, e a <c>versao</c> antiga (da
+    /// nuvem de antes do backup, acima do teto restaurado) só atrapalharia: a linha da nuvem liberada depois seria
+    /// recusada pelo <c>excluded.versao &gt; versao</c>, e o movimento do vale recém-confirmado, com a
+    /// <c>versao_nuvem</c> baixa da nuvem restaurada, passaria por refletido (<c>RepositorioVales.Refletido</c>) sem
+    /// estar no saldo do espelho (com a marca, só enquanto a linha da nuvem não chegou: decisão 143).
+    /// </para>
+    /// </summary>
+    private static readonly string PendentesPorAgregado = $"select e.agregado_id from eventos_saida e where e.agregado_id is not null and {Pendente("e")}";
+
+    /// <summary>
+    /// A marca <c>ressincronizar = 1</c> atendida no próprio caixa (F3-B71; SYNC 6.3, 22.5; README › decisão 142): o teto
+    /// da nuvem ficou abaixo do cursor (o banco da nuvem voltou de um backup), e a linha local com <c>versao</c> maior que a
+    /// da nuvem restaurada nunca seria trocada (<c>excluded.versao &gt; versao</c>). Numa transação: a <c>versao</c> das
+    /// tabelas espelho do fluxo vira a marca <c>-cursor</c> (o cursor de agora, negativo; a mais negativa fica, se a linha
+    /// já tinha uma de antes; README › decisão 143), fora as linhas com versão 0 (as <c>criado_localmente = 1</c> e as
+    /// que nunca vieram da nuvem) e, nas tabelas sem adiamento, as com evento local pendente
+    /// (<see cref="PendentesPorAgregado"/>). Qualquer versão da nuvem passa da marca, e a nuvem vence quando manda a
+    /// linha; até lá, o evento confirmado com <c>versao_nuvem_fim</c> até aquele cursor continua refletido na linha
+    /// (<c>ConsultasVendaLocal.RefletidoNaLinha</c>): o vale que a nuvem perdeu e o saldo do produto que ela não manda
+    /// de novo não contam outra vez a emissão, o uso e a venda que o caixa já tinha puxado; as linhas adiadas das tabelas do fluxo descartadas (a
+    /// <c>versao</c> delas é da nuvem de antes do backup e barraria a linha restaurada no <c>AdiarAsync</c>; o pull do
+    /// cursor 0 manda a linha da nuvem de novo e o adiamento a segura outra vez); e o cursor 0 sem a marca nem o erro; a
+    /// ocorrência <see cref="CodigoOcorrencia.NuvemRestaurada"/> vai ao log local. O pull que vem a seguir baixa o fluxo
+    /// inteiro e a nuvem vence em cada linha; nada do espelho é apagado (o cadastro que não existe mais na nuvem fica até
+    /// a sombra, F3-B68). Devolve as linhas marcadas; sem a marca no fluxo, não faz nada e devolve nulo.
+    /// </summary>
+    public async Task<long?> AtenderRessincronizacaoAsync(string fluxo, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(fluxo);
+        await using var conexao = new SqliteConnection(fabrica.StringConexao);
+        await conexao.OpenAsync(ct);
+        await ExecutarAsync(conexao, null, $"{PragmasSqlite.Comando} PRAGMA synchronous=FULL;", ct);
+        await using var tx = (SqliteTransaction)await conexao.BeginTransactionAsync(ct);
+        long cursor;
+        await using (var cmd = conexao.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = "select cursor from estado_sincronizacao where fluxo = $fluxo and ressincronizar = 1";
+            cmd.Parameters.AddWithValue("$fluxo", fluxo);
+            if (await cmd.ExecuteScalarAsync(ct) is not long lido)
+            {
+                return null;
+            }
+
+            cursor = lido;
+        }
+
+        long zeradas = 0;
+        var tabelasDoFluxo = new List<string>();
+        foreach (var tabela in EsquemaNuvem.Tabelas.Where(t => t is { Papel: PapelTabela.Espelho } && t.Fluxo == fluxo))
+        {
+            tabelasDoFluxo.Add(tabela.Nome);
+            var locais = await ColunasLocaisAsync(conexao, tx, tabela.Nome, ct);
+            if (!locais.ContainsKey(ColunaVersao))
+            {
+                continue;
+            }
+
+            // `versao > -cursor`: a linha da nuvem (positiva) e a marca de uma ressincronização anterior com cursor menor; a
+            // marca maior (mais negativa) e a versão 0 ficam.
+            var sql = new StringBuilder($"update {Id(tabela.Nome)} set {ColunaVersao} = -$cursor where {ColunaVersao} <> 0 and {ColunaVersao} > -$cursor");
+            if (locais.ContainsKey(ColunaCriadoLocalmente))
+            {
+                sql.Append($" and {ColunaCriadoLocalmente} = 0");
+            }
+
+            if (!TabelasComAdiamento.ContainsKey(tabela.Nome) && locais.ContainsKey("id"))
+            {
+                sql.Append($" and id not in ({PendentesPorAgregado})");
+            }
+
+            await using var cmd = conexao.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = sql.ToString();
+            cmd.Parameters.AddWithValue("$cursor", cursor);
+            zeradas += await cmd.ExecuteNonQueryAsync(ct);
+        }
+
+        long adiadasDescartadas = 0;
+        if (tabelasDoFluxo.Count > 0 && (await ColunasLocaisAsync(conexao, tx, "alteracoes_adiadas", ct)).Count > 0)
+        {
+            await using var cmd = conexao.CreateCommand();
+            cmd.Transaction = tx;
+            // Os nomes vêm do EsquemaNuvem (constantes), cada um num parâmetro.
+            cmd.CommandText = $"delete from alteracoes_adiadas where tabela in ({string.Join(", ", tabelasDoFluxo.Select((_, i) => $"$t{i}"))})";
+            for (var i = 0; i < tabelasDoFluxo.Count; i++)
+            {
+                cmd.Parameters.AddWithValue($"$t{i}", tabelasDoFluxo[i]);
+            }
+
+            adiadasDescartadas = await cmd.ExecuteNonQueryAsync(ct);
+        }
+
+        await using (var cmd = conexao.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = "update estado_sincronizacao set cursor = 0, ressincronizar = 0, ultimo_erro = null where fluxo = $fluxo";
+            cmd.Parameters.AddWithValue("$fluxo", fluxo);
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+
+        var ocorrencia = Ocorrencias.Nova(
+            relogio.Agora,
+            NiveisOcorrencia.Aviso,
+            CodigoOcorrencia.NuvemRestaurada,
+            $"A nuvem voltou de um backup: o fluxo {fluxo} baixa tudo de novo e a nuvem vence",
+            new System.Text.Json.Nodes.JsonObject { ["fluxo"] = fluxo, ["cursor_anterior"] = cursor, ["linhas_zeradas"] = zeradas, ["adiadas_descartadas"] = adiadasDescartadas });
+        await using (var cmd = conexao.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = "insert into log_local (ocorrido_em, nivel, origem, mensagem, detalhes) values ($em, $nivel, $origem, $mensagem, $detalhes)";
+            cmd.Parameters.AddWithValue("$em", DataHoraUtcTexto.Formatar(ocorrencia.OcorridoEm));
+            cmd.Parameters.AddWithValue("$nivel", ocorrencia.Nivel);
+            cmd.Parameters.AddWithValue("$origem", ocorrencia.Origem);
+            cmd.Parameters.AddWithValue("$mensagem", ocorrencia.Mensagem);
+            cmd.Parameters.AddWithValue("$detalhes", (object?)ocorrencia.Detalhes ?? DBNull.Value);
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+
+        await tx.CommitAsync(ct);
+        log.LogWarning(
+            "Pull {Fluxo}: a marca de ressincronizar (teto da nuvem abaixo do cursor {Cursor}) atendida no caixa: {Linhas} linha(s) com a versão marcada (o cursor de antes, negativo), o fluxo baixa do cursor 0",
+            fluxo, cursor, zeradas);
+        return zeradas;
+    }
+
     /// <summary>Aplica as alterações na transação de quem chama (sem tocar o cursor).</summary>
     public async Task<ResultadoPagina> AplicarAsync(SqliteConnection conexao, SqliteTransaction tx, RespostaPull pagina, CancellationToken ct = default)
     {

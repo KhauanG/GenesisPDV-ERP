@@ -50,6 +50,11 @@ public static class CatalogoOcorrencias
             "Se o motivo é \"não suportado nesta versão\", é normal: esse pedido chega numa próxima atualização. Senão, peça de novo " +
             "pelo ERP e, se repetir, chame o suporte com o código do terminal (aba 9 Sobre o terminal)."),
         [CodigoOcorrencia.MensagemErp.Codigo] = new("Mensagem do ERP", "Só um registro da mensagem que o ERP mandou para este caixa."),
+        [CodigoOcorrencia.NuvemRestaurada.Codigo] = new(
+            "Nuvem voltou de um backup",
+            "Nada a fazer no caixa: ele baixou de novo os cadastros e ficou com os da nuvem; o que foi vendido aqui e ainda não " +
+            "subiu continua guardado e sobe sozinho. Avise o suporte: um produto cadastrado no ERP depois do backup pode ter de " +
+            "ser conferido (o caixa ainda o mostra)."),
         [CodigoOcorrencia.Recuperacao.Codigo] = new(
             "Numeração recuperada",
             "O caixa ajustou a numeração depois de uma restauração ou de uma perda de dados (para não repetir número de venda). " +

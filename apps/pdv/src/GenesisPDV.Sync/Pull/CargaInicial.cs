@@ -73,6 +73,14 @@ public sealed class CargaInicial(
             }
 
             var inicio = estado?.Cursor ?? 0;
+            if (estado is { Ressincronizar: true })
+            {
+                // A tentativa seguinte (Enter) depois da nuvem restaurada (F3-B71): a marca é atendida e o fluxo recomeça do
+                // cursor 0, com a nuvem vencendo nas linhas que já tinham descido.
+                await aplicador.AtenderRessincronizacaoAsync(fluxo, ct);
+                inicio = 0;
+            }
+
             var cursor = inicio;
             long? teto = null;
             long linhas = 0;
@@ -102,9 +110,10 @@ public sealed class CargaInicial(
                     // O banco da nuvem voltou no tempo (SYNC 6.3, 22.5): a API devolve a página vazia com
                     // `novo_cursor = desde` e `tem_mais = false`, que pareceria fim de carga. As linhas gravadas depois da
                     // restauração teriam versão abaixo do cursor e nunca desceriam: nada é aplicado, o fluxo fica sem
-                    // concluir, marcado para ressincronizar, e não libera o login.
+                    // concluir, marcado para ressincronizar, e não libera o login. A tentativa seguinte atende a marca e
+                    // baixa o fluxo do zero (F3-B71).
                     log.LogError("Carga inicial de {Fluxo}: teto {Teto} menor que o cursor local {Cursor}", fluxo, pagina.CursorTeto, cursor);
-                    const string Mensagem = "A nuvem devolveu um teto menor que o cursor local (banco restaurado?). Chame o suporte.";
+                    const string Mensagem = "A nuvem devolveu um teto menor que o cursor local (banco restaurado?). Tente de novo: o caixa baixa tudo outra vez.";
                     await aplicador.RegistrarErroAsync(fluxo, Mensagem, CancellationToken.None, ressincronizar: true);
                     throw new InvalidOperationException(Mensagem);
                 }

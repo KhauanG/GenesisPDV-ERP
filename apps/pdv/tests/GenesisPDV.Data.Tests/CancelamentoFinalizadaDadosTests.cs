@@ -331,6 +331,69 @@ public class CancelamentoFinalizadaDadosTests
     }
 
     [Fact]
+    public async Task Venda_confirmada_continua_refletida_na_linha_marcada_pela_nuvem_restaurada()
+    {
+        // F3-B71 (README › decisão 143): a venda confirmada e já no espelho (saldo 8 na versão 1000, acima da versao_nuvem
+        // 900 dela) não baixa de novo quando a nuvem restaurada é percebida: a linha fica com a marca -1000 (o cursor de
+        // antes, negativo) e o cursor volta a 0, mas o fim da venda (950) está dentro do cursor da marca.
+        var (banco, sessao, _) = await PrepararAsync();
+        using var descartar = banco;
+        var gelo = Guid.CreateVersion7();
+        var estoque = Guid.CreateVersion7();
+        var agora = banco.Relogio.Agora;
+        await new RepositorioEspelhos(banco.Fabrica).GravarAsync(
+            [new LojaRegistro { Id = Loja, Codigo = 1, Nome = "Loja 1", EstoqueId = estoque, CriadoEm = agora, AtualizadoEm = agora, Versao = 1 }], Ct);
+        await using (var db = banco.Fabrica.CreateDbContext())
+        {
+            db.Set<SaldoEstoqueRegistro>().Add(new SaldoEstoqueRegistro
+            {
+                Id = Guid.CreateVersion7(),
+                EstoqueId = estoque,
+                ProdutoId = gelo,
+                TipoEstoqueId = Guid.CreateVersion7(),
+                Quantidade = 8m,
+                Versao = 1_000,
+                CriadoEm = agora,
+                AtualizadoEm = agora,
+            });
+            db.EstadoSincronizacao.Add(new EstadoSincronizacao { Fluxo = "estoque", Cursor = 1_000 });
+            await db.SaveChangesAsync(Ct);
+        }
+
+        var consultas = new ConsultasVendaLocal(banco.Fabrica);
+        await VendaPagaAsync(banco, sessao.Id, gelo);
+        await using (var db = banco.Fabrica.CreateDbContext())
+        {
+            var finalizada = await db.EventosSaida.SingleAsync(e => e.Tipo == "venda.finalizada", Ct);
+            (finalizada.Status, finalizada.VersaoNuvem, finalizada.VersaoNuvemFim) = (StatusEventoSaida.Confirmado, 900, 950);
+            await db.SaveChangesAsync(Ct);
+        }
+
+        Assert.Equal(8m, (await consultas.SaldosEstimadosAsync([gelo], Ct))[gelo]);
+
+        // O atendimento da marca: versão -1000, cursor 0 (a nuvem restaurada ainda não mandou a linha).
+        async Task MarcarAsync(long versaoLinha, long cursor, decimal? quantidade = null)
+        {
+            await using var db = banco.Fabrica.CreateDbContext();
+            var saldo = await db.Set<SaldoEstoqueRegistro>().SingleAsync(Ct);
+            (saldo.Versao, saldo.Quantidade) = (versaoLinha, quantidade ?? saldo.Quantidade);
+            (await db.EstadoSincronizacao.SingleAsync(e => e.Fluxo == "estoque", Ct)).Cursor = cursor;
+            await db.SaveChangesAsync(Ct);
+        }
+
+        await MarcarAsync(-1_000, 0);
+        Assert.Equal(8m, (await consultas.SaldosEstimadosAsync([gelo], Ct))[gelo]);
+
+        // Com a marca de um cursor anterior à venda (fim 950 acima dos 900), ela ainda não estava no espelho: baixa.
+        await MarcarAsync(-900, 0, 10m);
+        Assert.Equal(8m, (await consultas.SaldosEstimadosAsync([gelo], Ct))[gelo]);
+
+        // A nuvem restaurada manda a linha (versão 400, de antes da venda, que ela perdeu): a regra de sempre, a venda baixa.
+        await MarcarAsync(400, 500, 10m);
+        Assert.Equal(8m, (await consultas.SaldosEstimadosAsync([gelo], Ct))[gelo]);
+    }
+
+    [Fact]
     public async Task Lancamento_a_prazo_cancelado_sai_do_calculado_e_o_quitado_continua()
     {
         var (banco, sessao, caixa) = await PrepararAsync();
