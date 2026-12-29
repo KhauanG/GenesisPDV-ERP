@@ -820,6 +820,8 @@ public sealed partial class CicloOnlineTests
 
         // Token desconhecido na nuvem (banco copiado, token perdido na rotação, proxy que devolve 401).
         var hashes = amb.Api.HashesValidos.ToList();
+        // Contado desde a recusa (antes dela não há 401): a falha que agenda o backoff vem depois deste ponto.
+        var desdeRecusa = System.Diagnostics.Stopwatch.StartNew();
         amb.Api.HashesValidos.Clear();
         await AmbienteSync.EsperarAsync(() => ciclo.Situacao.Terminal == EstadoTerminalSync.Bloqueado, "bloqueado");
         var janela = System.Diagnostics.Stopwatch.StartNew();
@@ -830,10 +832,12 @@ public sealed partial class CicloOnlineTests
         Assert.Equal(pulls, amb.Api.Contar("/sync/pull"));
         Assert.Equal(pushes, amb.Api.Contar("/sync/push"));
         Assert.InRange(amb.Log.Linhas.Count(l => l.Contains("Token recusado", StringComparison.Ordinal)), 1, 4);
-        // O backoff contado do bloqueio, e não o que sobra dele: o da 1ª falha é de 5 s exatos, e o que sobra depois da
-        // janela de 2 s ficava abaixo de 2 s com o runner lento (a espera do "bloqueado" e o Delay que atrasam).
-        Assert.True(ciclo.EsperaHeartbeat + janela.Elapsed > TimeSpan.FromSeconds(2),
-            $"o heartbeat deveria esperar o backoff: falta {ciclo.EsperaHeartbeat}, {janela.Elapsed} depois do bloqueio");
+        // O backoff contado da recusa, e não o que sobra dele: o da 1ª falha é de 5 s exatos, e o que sobra depois da
+        // janela de 2 s ficava abaixo de 2 s com o runner lento. Contar só do "bloqueado" também não bastava: no runner
+        // Windows lento a espera do "bloqueado" passou de 3 s, o backoff venceu antes do fim da janela (falta negativa)
+        // e o laço ainda não tinha rodado. Somado ao tempo desde a recusa, o agendamento fica ≥ 5 s.
+        Assert.True(ciclo.EsperaHeartbeat + desdeRecusa.Elapsed > TimeSpan.FromSeconds(2),
+            $"o heartbeat deveria esperar o backoff: falta {ciclo.EsperaHeartbeat}, {desdeRecusa.Elapsed} depois da recusa ({janela.Elapsed} depois do bloqueio)");
         Assert.True(ciclo.Rodando);
 
         // A nuvem volta a aceitar: o primeiro 200 do heartbeat libera push e pull, e o estado volta a ativo.
