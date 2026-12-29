@@ -2580,6 +2580,18 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     aviso com o link do orçamento, o total com as parcelas do orçamento, o campo com só o desconto do usuário, a prévia
     com o `vendaId` e o `itemOrcamentoId`, sem o aviso do limite, e o vínculo solto ao trocar o produto da linha).
 
+133. **O ERP com a release R5 do caixa (PDV 0.16.0)** (Fase 3, F3-B65; README da API › decisão 293, do PDV › decisão
+    141; sem código novo no ERP, sem rota nova). A API passa a anunciar os dois `orcamento.*`, e o que o ERP já tinha
+    pronto para o caixa acende sozinho com a 0.16.0 e "Orçamento PDV" ligado:
+    - **Vendas › Orçamentos:** o orçamento importado no caixa mostra "Reservado pelo caixa NN até …" (só leitura;
+      "Liberar reserva" com `vendas.cancelar` e o motivo, decisão 131) e, depois do pagamento, fica "Convertido", com a
+      venda (o `orcamento.convertido`); a venda mostra o orçamento no detalhe.
+    - **Configurações:** as duas chaves (`pdv.orcamento_pdv` e `vendas.solicita_id_orcamento`) continuam com o aviso
+      "N caixas desatualizados" da 0.16.0, sem trava; a mínima continua a da R4.
+    - A ordem do que ligar, com a tela de cada recurso, está em `docs/implantacao/checklist-ligar-fase3.md` › R5; o
+      roteiro do dono, em `docs/implantacao/roteiro-release-r5.md`.
+    Testes: os do ERP não mudam (`Orcamentos.test.tsx` já cobre a reserva e o convertido; a tela lê o que a API manda).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

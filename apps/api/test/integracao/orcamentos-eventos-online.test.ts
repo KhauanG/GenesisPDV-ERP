@@ -19,8 +19,8 @@
  *   loja aplica com alerta;
  * - as dependências (SYNC 8.5): o `orcamento.criado_no_caixa` em `erro` retém a venda e a conversão, e o Reprocessar
  *   aplica as três; a venda em `erro` retém a conversão (que não a retém de volta), e o Reprocessar aplica as duas;
- * - os dois tipos fora do `versoes_schema` (até o F3-B65); o orçamento salvo num caixa desce para o outro caixa da loja
- *   pelo fluxo `operacao`.
+ * - os dois tipos anunciados na v1 no `versoes_schema` (desde o F3-B65, release R5); o orçamento salvo num caixa desce
+ *   para o outro caixa da loja pelo fluxo `operacao`.
  */
 import { createHash, generateKeyPairSync, type KeyObject } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -1035,14 +1035,14 @@ describe('dependências da venda e da conversão (F3-B60; SYNC 8.5)', () => {
   });
 });
 
-describe('versões e descida (F3-B60)', () => {
-  it('os dois tipos ficam fora do versoes_schema; o salvo num caixa desce ao outro caixa da loja pelo operacao', async () => {
+describe('versões e descida (F3-B60, F3-B65)', () => {
+  it('os dois tipos anunciados na v1 (release R5); o salvo num caixa desce ao outro caixa da loja pelo operacao', async () => {
     const a = await novoPonto();
     const b = await novoPonto();
     const estado = await amb.http().get('/sync/estado').set(cabecalhos(a.token));
     expect(estado.status).toBe(200);
-    expect(estado.body.versoes_schema['orcamento.criado_no_caixa']).toBeUndefined();
-    expect(estado.body.versoes_schema['orcamento.convertido']).toBeUndefined();
+    expect(estado.body.versoes_schema['orcamento.criado_no_caixa']).toEqual([1]);
+    expect(estado.body.versoes_schema['orcamento.convertido']).toEqual([1]);
 
     const o = await salvarOrcamento(a);
     const linhas: Array<{ tabela: string; linha: Payload }> = [];

@@ -15,7 +15,9 @@
  *   aplica com `ORCAMENTO_CANCELADO_CONVERTIDO` (a venda é um fato consumado; `dados.cancelado`/`dados.excluido`). A
  *   venda tem de ser da loja e ter importado este orçamento (`vendas.orcamento_id`; outro é `PAYLOAD_INVALIDO`).
  *
- * Os dois ficam `anunciada: false` até o F3-B65 (release R5): nenhum caixa instalado os grava antes.
+ * Os dois são anunciados em `versoes_schema` na v1 desde o F3-B65 (release R5, PDV 0.16.0; antes, `anunciada: false`): o
+ * caixa instalado antes dela (0.13.0 a 0.15.0) nunca os grava, e só o 0.16.0 abre o F9 com o `orcamento.criado_no_caixa`
+ * anunciado (`RecursoNuvem.OrcamentoR5`).
  */
 import {
   ALERTA_ORCAMENTO_CANCELADO_CONVERTIDO,
@@ -495,10 +497,9 @@ async function aplicarConvertido(
 
 export const HANDLERS_ORCAMENTO: CatalogoHandlers = {
   'orcamento.criado_no_caixa': {
-    /** v1 (F3-B60): fora de `versoes_schema` até o F3-B65 (release R5, PDV 0.16.0). */
+    /** v1 (F3-B60): anunciada desde o F3-B65 (release R5, PDV 0.16.0). */
     1: {
       schema: payloadOrcamentoCriadoNoCaixaSchema,
-      anunciada: false,
       entidades: (p) => [
         { tipo: 'orcamento', id: minusculo((p as PayloadOrcamentoCriadoNoCaixa).orcamentos.id) },
       ],
@@ -511,10 +512,9 @@ export const HANDLERS_ORCAMENTO: CatalogoHandlers = {
     },
   },
   'orcamento.convertido': {
-    /** v1 (F3-B60): fora de `versoes_schema` até o F3-B65 (release R5, PDV 0.16.0). */
+    /** v1 (F3-B60): anunciada desde o F3-B65 (release R5, PDV 0.16.0), junto com o `orcamento.criado_no_caixa`. */
     1: {
       schema: payloadOrcamentoConvertidoSchema,
-      anunciada: false,
       async dependencias(_ctx, p: PayloadOrcamentoConvertido): Promise<DependenciaEvento[]> {
         return [dependenciaOrcamento(p.orcamento_id), { agregado_tipo: 'venda', agregado_id: p.venda_id }];
       },

@@ -25,7 +25,7 @@ namespace GenesisPDV.E2E.Tests;
 /// <item>Revogar aceitando pendências com a venda aberta: a tela fica na venda até ela ser cancelada, depois vai para a
 /// desativação; a auditoria do login e a do cancelamento sobem e a nuvem confirma a desativação.</item>
 /// <item>Um segundo terminal no mesmo caixa (liberado pela confirmação, sem salto de numeração) revogado imediatamente:
-/// a tela mostra "desativado".</item>
+/// a tela mostra "desativado". Ele recebe o orçamento nos quatro estados que descem (release R5, F3-B65).</item>
 /// </list>
 /// </summary>
 public sealed class PontaAPontaTests
@@ -78,13 +78,14 @@ public sealed class PontaAPontaTests
 
             // 4b. Fase 3 (F3-B7): a promoção, o vale e o orçamento que o servidor.ts semeou desceram ao SQLite na carga
             // inicial, com a `valido_ate` do orçamento calculada aqui (o pull não a grava). O ensaio da R4 (F3-B53) cria
-            // outra promoção e vales na mesma API: conta-se a promoção semeada pelo nome, e o vale do ERP pelo caixa 00.
+            // outra promoção e vales na mesma API: conta-se a promoção semeada pelo nome, e o vale do ERP pelo caixa 00. Os
+            // orçamentos da R5 (F3-B65) entram na nuvem depois deste passo; o semeado se busca pelo nome.
             await using (var db = pdv.Servicos.GetRequiredService<FabricaPdvDb>().CreateDbContext())
             {
                 var semeada = await db.Set<PromocaoRegistro>().SingleAsync(p => p.Nome == "E2E LEVE 3 PAGUE 2");
                 Assert.Equal(1, await db.Set<PromocaoItemRegistro>().CountAsync(i => i.PromocaoId == semeada.Id));
                 Assert.Equal(1, await db.Set<ValeRegistro>().CountAsync(v => v.Codigo.StartsWith("VC0100")));
-                var orcamento = await db.Set<OrcamentoRegistro>().SingleAsync();
+                var orcamento = await db.Set<OrcamentoRegistro>().SingleAsync(o => o.Nome == "BAR E2E");
                 Assert.Equal(orcamento.Data.AddDays(orcamento.DiasValidade), orcamento.ValidoAte);
                 Assert.Equal(1, await db.Set<ItemOrcamentoRegistro>().CountAsync(i => i.OrcamentoId == orcamento.Id));
             }
@@ -127,6 +128,14 @@ public sealed class PontaAPontaTests
         await using (var db = pdv2.Servicos.GetRequiredService<Data.FabricaPdvDb>().CreateDbContext())
         {
             Assert.Equal(vendaFinal, db.SequenciasLocais.Single(s => s.Chave == SequenciaLocal.Venda).UltimoValor);
+
+            // Release R5 (F3-B65): o servidor.ts semeou o reservado, o convertido e o excluído quando o primeiro terminal
+            // entrou em desativação; a carga inicial do segundo os grava ao lado do aberto (o excluído com a lápide).
+            var orcamentos = await db.Set<OrcamentoRegistro>().Where(o => o.Nome.StartsWith("BAR E2E")).ToDictionaryAsync(o => o.Nome);
+            Assert.True(orcamentos["BAR E2E"] is { Status: "aberto", ReservadoTerminalId: null, ExcluidoEm: null });
+            Assert.True(orcamentos["BAR E2E RESERVADO"] is { Status: "aberto", ReservadoTerminalId: not null, ReservadoAte: not null, ExcluidoEm: null });
+            Assert.True(orcamentos["BAR E2E CONVERTIDO"] is { Status: "convertido", VendaId: not null, ConvertidoEm: not null });
+            Assert.NotNull(orcamentos["BAR E2E EXCLUIDO"].ExcluidoEm);
         }
 
         await pdv2.LogarAsync(estado.Operador.Login, estado.Operador.Pin);

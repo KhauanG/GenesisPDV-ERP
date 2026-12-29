@@ -28,7 +28,8 @@ public sealed record RecursoNuvem(string Tipo, int Versao)
 
     /// <summary>
     /// Onda R5 da Fase 3, os orçamentos (F3-B63; PDV 24): <c>orcamento.criado_no_caixa</c> v1, anunciado junto com o
-    /// <c>orcamento.convertido</c> no F3-B65. Abre o F9, o <c>ORC</c> + código e a pergunta do início da venda.
+    /// <c>orcamento.convertido</c> desde o F3-B65 (release R5, PDV 0.16.0). Abre o F9, o <c>ORC</c> + código e a pergunta do
+    /// início da venda.
     /// </summary>
     public static RecursoNuvem OrcamentoR5 { get; } = new("orcamento.criado_no_caixa", 1);
 

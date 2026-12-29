@@ -3917,6 +3917,9 @@ Orçamento** (aba Vendas).
 - Portão (F3-B63): o F9, o `ORC` + código e a pergunta do início só com o `orcamento.criado_no_caixa` v1 anunciado pela
   nuvem (a onda R5) **e** **Orçamento PDV** ligado na loja; senão o F9 bipa e o `ORC…` vai para a pesquisa. Ligar **Orçamento
   PDV** no ERP liga também o F9 da empresa na tabela de atalhos, se a tecla estiver livre (README da API › decisão 292).
+- Release (F3-B65): a nuvem anuncia os dois `orcamento.*` desde a **R5 (PDV 0.16.0)**; o caixa abaixo da 0.16.0 não tem
+  a tela (o F9 bipa), e as duas chaves só avisam a versão (a mínima continua a da R4). Roteiro do dono:
+  `docs/implantacao/roteiro-release-r5.md` (README do PDV › decisão 141).
 
 ### 24.2 Criar orçamento / pré-venda no PDV
 
@@ -3942,6 +3945,8 @@ Orçamento** (aba Vendas).
   conferido pela consulta antes de seguir offline; só sem nenhuma resposta importa com o aviso. No mesmo caixa, o
   orçamento já numa venda aberta ou suspensa recusa.
 - [ ] Orçamento criado no PDV aparece em Vendas › Orçamentos do ERP.
+  Ainda não: o "Salvar como orçamento" é o resto do F3-B63, fora da 0.16.0; publicar a R5 sem ele é a F3-Q49 (D291;
+  padrão até a confirmação do dono: ★(A), o resto numa 0.16.1).
 
 ---
 

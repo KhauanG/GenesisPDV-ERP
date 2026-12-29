@@ -98,7 +98,7 @@ public sealed partial class ServicoVenda
     public async Task<bool> OrcamentoNaLojaAsync(CancellationToken ct = default) =>
         sessao.Identidade is { } identidade && await configuracoes.ObterBoolAsync(ChavesConfiguracao.OrcamentoPdv, identidade.LojaId, ct);
 
-    /// <summary>A onda R5 anunciada: o <c>orcamento.criado_no_caixa</c> v1 (o <c>orcamento.convertido</c> vem junto, F3-B65).</summary>
+    /// <summary>A onda R5 anunciada: o <c>orcamento.criado_no_caixa</c> v1 (o <c>orcamento.convertido</c> vem junto, desde o F3-B65).</summary>
     public Task<bool> RecursoOrcamentoAsync(CancellationToken ct = default) =>
         repositorioCaixa.RecursoDisponivelAsync(RecursoNuvem.OrcamentoR5.Tipo, RecursoNuvem.OrcamentoR5.Versao, ct);
 

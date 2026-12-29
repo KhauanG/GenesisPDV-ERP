@@ -455,6 +455,32 @@ public class OrcamentoCaixaTelasTests
     }
 
     [AvaloniaFact]
+    public async Task F9_escolhido_na_lista_com_a_seta_e_Enter_importa_sem_digitar()
+    {
+        var (pdv, venda, nuvem) = await IniciarAsync();
+        using var _ = pdv;
+        nuvem.Consultar = _ => NaNuvem();
+        await HabilitarF9Async(pdv);
+        await venda.RecarregarAtalhosAsync();
+
+        pdv.Tecla(Key.F9);
+        await pdv.EsperarAsync(() => venda.Dialogo is DialogoOrcamentoViewModel, $"F9 abre a importação ({venda.Mensagem})");
+        await pdv.EsperarFocoAsync("CampoCodigoOrcamento");
+        var dialogo = (DialogoOrcamentoViewModel)venda.Dialogo!;
+        Assert.Equal(321, Assert.Single(dialogo.Abertos).Codigo);
+
+        // A seta (no campo do número, que tem o foco) marca o primeiro da lista e põe o ORC + número no campo; o Enter importa.
+        pdv.Tecla(Key.Down);
+        Assert.Equal((321, "ORC00321"), (dialogo.Selecionado?.Codigo, dialogo.Codigo));
+        pdv.Tecla(Key.Enter);
+        await pdv.EsperarAsync(() => venda.Dialogo is null && venda.Itens.Count == 1, "orçamento importado pela lista do F9");
+
+        Assert.Equal(Orcamento, Servico(pdv).Atual!.OrcamentoId);
+        Assert.Equal("Orçamento ORC00321 importado (1 item(ns)).", venda.Mensagem);
+        Assert.Contains(nuvem.Alteracoes, a => a.Metodo == HttpMethod.Post);
+    }
+
+    [AvaloniaFact]
     public async Task Pergunta_do_inicio_importa_pergunta_os_cascos_de_cada_retornavel_e_so_depois_inclui_o_codigo_lido()
     {
         var (pdv, venda, nuvem) = await IniciarAsync(comCerveja: true);

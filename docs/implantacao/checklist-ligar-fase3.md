@@ -35,3 +35,20 @@ antigo não ativa mais). A linha 0 é a exceção: já vale no dia em que a API 
 Depois de ligar: um caixa que ficar abaixo da versão de um recurso já ligado aparece com "cobra diferente" em
 PDVs/Terminais e no Início (F3-B52c). Para desligar, a mesma tela; a baixa interna desativada some do caixa no próximo
 pull.
+
+## R5 (PDV 0.16.0; F3-B65)
+
+Antes de tudo: o roteiro da R5 aprovado na loja Treino (`roteiro-release-r5.md`) e os caixas que vão usar o orçamento na
+0.16.0 (ERP › PDVs/Terminais). **A versão mínima continua a da R4** (`implantar.sh pdv minima 0.15.0`): as duas chaves
+desta onda só avisam, e o caixa abaixo da 0.16.0 com elas ligadas só bipa no `F9` e segue vendendo (não vê o orçamento).
+Os orçamentos do ERP (linha 0) já valem com a API da R5 no ar, antes de tudo isso.
+
+| Ordem | Recurso | Onde no ERP | Valor sugerido (Ice Beer) | Versão do caixa | Trava | Permissões (padrão) | Teste no balcão |
+|---|---|---|---|---|---|---|---|
+| 0 (já vale) | Orçamentos no ERP (cadastro, impressão, "Copiar texto", converter em venda, liberar reserva) | sem chave: Vendas › Orçamentos | — | — (só o ERP) | — | `orcamentos.ver`, `.criar`, `.editar`, `.excluir` e `.converter` (Gerente: todas; Vendedor: ver, criar, editar e converter); converter pede também `vendas.criar` e `vendas.ver`, e "Liberar reserva", `vendas.cancelar` | — (no ERP: criar um orçamento de teste na Treino e imprimir) |
+| 1 | Orçamento no caixa (`F9` e ORC + número) | Configurações › PDV › "Orçamento PDV" (`pdv.orcamento_pdv`), na loja; liga também a tecla `F9` "Pedidos/Orçamentos" da empresa (Configurações › Atalhos; com o `F9` ocupado por outra ação, a chave grava e a tecla não: troque a tecla na aba Atalhos) | Sim, nas lojas que fazem orçamento | 0.16.0 (o caixa antigo bipa no `F9`) | aviso ("N caixas desatualizados") | `pdv.orcamento.importar` (Operador, Supervisor de caixa e Encarregado); tirar o orçamento da venda (`F9` › `Ctrl+Del`) segue o `F4`: `pdv.venda.cancelar_item` ou o supervisor libera | importar um orçamento de teste pelo `F9` (ou ORC + número), conferir "Reservado pelo caixa NN" no ERP, pagar e ver o orçamento "Convertido" com a venda |
+| 2 | "Nº do orçamento" no início da venda | Configurações › Vendas › "Solicita o número do orçamento ao iniciar a venda" (`vendas.solicita_id_orcamento`), na loja; só vale com a linha 1 ligada | Não (só a loja que vende quase tudo por orçamento) | 0.16.0 | aviso | `pdv.orcamento.importar` (sem ela, a venda começa direto) | a primeira leitura abre "Nº do orçamento"; Enter vazio segue sem orçamento |
+
+Fica para depois (não ligue ainda, não está nesta versão): o "Salvar como orçamento" no caixa (`pdv.orcamento.criar`, já
+nos perfis, sem efeito na 0.16.0). Para desligar, a mesma tela: o `F9` volta a bipar no caixa no próximo pull (a tecla
+continua na tabela de Atalhos). O F3-B69 confere e fecha esta lista.

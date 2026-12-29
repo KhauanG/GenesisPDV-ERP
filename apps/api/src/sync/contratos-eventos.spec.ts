@@ -394,23 +394,21 @@ describe('versões por tipo e upcasters (SYNC 17.5; F3-B4)', () => {
       expect(HANDLERS[tipo]?.[1]).toBeDefined();
       expect(anunciadas[tipo]).toEqual([1]);
     }
-    // A onda da R5 (F3-B60): os `orcamento.*` aceitos e fora do anúncio até o F3-B65 (PDV 0.16.0); nenhuma outra
-    // versão aceita fica de fora. Sem versão anunciada, o tipo nem aparece em `versoes_schema`.
+    // A onda da R5 (F3-B60), anunciada na v1 desde o F3-B65 (PDV 0.16.0): os dois `orcamento.*` **juntos** (o caixa
+    // que importa um orçamento grava o `orcamento.convertido`; o que salva, o `orcamento.criado_no_caixa`). O caixa
+    // instalado antes da 0.16.0 nunca os grava, e o recurso do F9 é o `orcamento.criado_no_caixa` v1.
+    for (const tipo of ['orcamento.criado_no_caixa', 'orcamento.convertido']) {
+      expect(HANDLERS[tipo]?.[1]).toBeDefined();
+      expect(anunciadas[tipo]).toEqual([1]);
+    }
+    // Nenhuma versão aceita fica de fora do anúncio no fim da onda (a próxima onda volta a usar o `anunciada: false`
+    // enquanto o caixa dela não sai).
     const aceitas = Object.entries(HANDLERS).flatMap(([tipo, porVersao]) =>
       Object.entries(porVersao).flatMap(([n, h]) => [
         [tipo, Number(n), h.anunciada],
         ...Object.entries(h.versoes ?? {}).map(([m, v]) => [tipo, Number(m), v.anunciada]),
       ]),
     );
-    expect(
-      aceitas
-        .filter(([, , anunciada]) => anunciada === false)
-        .sort(([a], [b]) => String(a).localeCompare(String(b))),
-    ).toEqual([
-      ['orcamento.convertido', 1, false],
-      ['orcamento.criado_no_caixa', 1, false],
-    ]);
-    expect(anunciadas['orcamento.criado_no_caixa']).toBeUndefined();
-    expect(anunciadas['orcamento.convertido']).toBeUndefined();
+    expect(aceitas.filter(([, , anunciada]) => anunciada === false)).toEqual([]);
   });
 });

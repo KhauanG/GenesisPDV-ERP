@@ -1521,7 +1521,7 @@ export const TIPOS_DESCONTO_ORCAMENTO = ['valor', 'percentual'] as const;
  * como orçamento" no F9), agregado `orcamento`, com os itens. Nasce `aberto`, com `origem = 'pdv'` e o terminal de
  * origem (o handler confere que são a loja e o terminal do evento); o `codigo` vem no resultado do push (`{codigo}`).
  * Cada item é deste orçamento, com `sequencia` e id próprios. A pessoa e o vendedor têm FK na nuvem: o que não vale vira
- * nulo com alerta no handler, nunca recusa (padrões da Fase 3). Fora de `versoes_schema` até o F3-B65 (release R5).
+ * nulo com alerta no handler, nunca recusa (padrões da Fase 3). Anunciado em `versoes_schema` desde o F3-B65 (release R5).
  */
 export const payloadOrcamentoCriadoNoCaixaSchema = z
   .object({
@@ -1598,7 +1598,7 @@ export type PayloadOrcamentoCriadoNoCaixa = z.infer<typeof payloadOrcamentoCriad
 /**
  * `orcamento.convertido` v1 (SYNC 9.19; PDV 24.1; F3-B60): gravado na mesma transação local do `venda.finalizada` que
  * importou o orçamento, na sequência seguinte; agregado `orcamento`. Sem tabela própria: a nuvem grava `venda_id` e
- * `convertido_em` no orçamento e limpa a reserva. Fora de `versoes_schema` até o F3-B65 (release R5).
+ * `convertido_em` no orçamento e limpa a reserva. Anunciado em `versoes_schema` desde o F3-B65 (release R5).
  */
 export const payloadOrcamentoConvertidoSchema = z.object({
   orcamento_id: uuid,
@@ -1625,7 +1625,7 @@ export interface ContratoEvento {
  * (F3-B37), os `vale.*` (F3-B41), o `troca.registrada` (F3-B43) e os `orcamento.*` (F3-B60). Contrato aqui não é
  * handler: a nuvem só anuncia o tipo em `versoes_schema` (`/sync/estado`) quando o handler existe (`HANDLERS` da API) e
  * não está marcado `anunciada: false` (o `pessoa.criada_no_caixa`, os `vale.*` e o `troca.registrada` entraram no
- * F3-B53, a R4; os `orcamento.*` entram no F3-B65, a R5), e o PDV só grava o tipo anunciado (T13).
+ * F3-B53, a R4; os `orcamento.*`, no F3-B65, a R5), e o PDV só grava o tipo anunciado (T13).
  */
 export const CONTRATOS_EVENTOS = {
   'caixa.aberto': {

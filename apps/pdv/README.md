@@ -6870,3 +6870,50 @@ reimpresso continua o original, com o número do caixa.
        observações; o Ctrl+Del com o `DELETE` e a venda sem o vínculo; o Ctrl+Del com a liberação e a auditoria; sem a
        chave o F9 bipa e o `ORC` vai para a pesquisa; o terminal real sem a onda e sem o `orcamento.convertido`; a pergunta
        só com as duas chaves; a leitura do código).
+
+141. **A release R5 (PDV 0.16.0): a versão, o ensaio, a atualização direta com a venda suspensa e a volta da migração do
+     orçamento** (Fase 3, F3-B65; SYNC 9.19, 9.20, 17.5; PDV 32.6; D268, D284, D286; README da API › decisão 293, do ERP ›
+     decisão 133). Sem migração nova (a `OrcamentosCaixa` é do F3-B63), sem pacote novo e sem chave nova: a `<Version>`
+     sobe para **0.16.0** (`Directory.Build.props` e os exemplos do `GenesisPDV.iss` e do `gerar-instalador.ps1`), e a API
+     desta árvore anuncia os dois `orcamento.*` na v1. Nada muda no código do caixa: o `F9` e o ORC + número já abriam
+     pelo `RecursoNuvem.OrcamentoR5` com `pdv.orcamento_pdv` em vigor.
+     - **Atualização direta** (`AtualizacaoReleaseR5Tests`): o banco do 0.13.0 (`FaseDois`), do 0.14.x (`LogotipoLoja`) e
+       do 0.15.0 (`TrocasVales`), cada um com a venda pendente na versão que ele grava (v1, v2, v3), o anúncio da R4
+       guardado e, do 0.14.x em diante, uma **venda suspensa** (a `vendas_suspensas_locais` chegou na 0.14.0), pela
+       inicialização de verdade: a cópia "antes de atualizar o banco", as migrações até a `OrcamentosCaixa` depois das da
+       tag instalada, as duas tabelas locais do orçamento vazias, a venda pendente intacta (sobe igual, na versão dela), a
+       suspensa lida pelo EF como antes e sem orçamento; com o anúncio da R4 guardado o recurso da R5 fica fechado (a venda
+       nova continua na v3) e, com o da R5 gravado no `estado_conexao` do banco migrado, abre, lido pelo
+       `RepositorioCaixa.RecursoDisponivelAsync` como o portão do `F9` lê (a chave da loja e a tecla ficam no
+       `OrcamentoCaixaTelasTests` e no ensaio).
+     - **Volta da migração do orçamento** (o caminho da decisão 137, ensaiado com uma falha de propósito): o banco do
+       0.15.0 com uma `itens_venda_orcamento_locais` sabotada (a primeira tabela que a `OrcamentosCaixa` cria) faz a
+       migração falhar; o caixa devolve o banco de antes (`MigracaoBancoFalhouException` com `BancoDevolvido` e a
+       `OrcamentosCaixa` nas pendentes, a cópia `-antes-migracao.db`), com as migrações aplicadas iguais às da 0.15.0, a
+       venda pendente e a suspensa intactas, sem a `vendas_orcamento_locais` e com o banco íntegro; tirada a sabotagem, a
+       inicialização seguinte termina com tudo no lugar.
+     - **Ensaio** (`ReleaseR5E2ETests`, o oitavo caixa do `servidor.ts`): o handshake abre o recurso da R5 (os dois
+       `orcamento.*` v1 e o `venda.finalizada` v3); um orçamento criado pelo ERP no próprio ensaio (6 unidades, R$ 1,00 de
+       desconto no total) desce no pull e entra pelo ORC + número (`ServicoVenda.CodigoOrcamento`) com o desconto no
+       total e a reserva do caixa 08 no ERP; pago em dinheiro, o `venda.finalizada` v3 e o `orcamento.convertido` v1 ficam
+       confirmados, nessa ordem, e o ERP mostra o orçamento convertido com a venda e sem reserva, e a venda com o
+       orçamento e o mesmo total do caixa. Um segundo orçamento é escolhido na lista do `F9` (`DialogoOrcamentoViewModel`:
+       a seta no campo do número até ele, que põe o ORC + número no campo, e o Enter, sem digitar) e a venda é cancelada: a reserva solta no ERP e o orçamento volta a aberto. O "Salvar como
+       orçamento" não entra (fica para um bloco seguinte do F3-B63). O `PontaAPontaTests` confere no espelho do segundo
+       terminal os quatro estados que a matriz exige (aberto, reservado, convertido e excluído), e o `EstadoE2ETests`, os
+       oito caixas.
+     - **Publicação e o pre-release da Treino** (D284, D286): o merge que sobe a `<Version>` cria o release `pdv-v0.16.0`
+       pelo workflow "PDV release", que o dono marca como pre-release até o roteiro da Treino
+       (`docs/implantacao/roteiro-release-r5.md`) ser aprovado. Pela D286 o merge pode sair de dia (nenhuma loja usa o
+       Genesis): o vigia pode pôr a versão na página antes da marca, sem efeito no balcão. A mínima continua a da R4 (as
+       duas chaves do orçamento só avisam).
+     - **A lista do `F9` na sessão** (`OrcamentoCaixaTelasTests`): a seta no campo do número marca o primeiro aberto e
+       põe o ORC + número no campo, e o Enter importa sem digitar (antes, só o número digitado tinha teste).
+     - **A 0.16.0 sem o resto do F3-B63 (F3-Q49, D291; padrão até a confirmação do dono):** o F3-B63 ficou feito em
+       parte (sem o "Salvar como orçamento", os diálogos de complemento, lote e balança na importação, soltar ao esvaziar
+       e renovar ao recuperar a suspensa), e o merge publica a 0.16.0 (D282). Pela recomendação ★(A), a 0.16.0 sai como
+       está e o resto vem numa 0.16.1; a outra opção é segurar a R5. A pergunta está no roteiro da R5 › Perguntas ao
+       dono, nº 2, e o pedido de liberação do merge diz isso.
+     - **A F3-Q33 volta ao dono** (D268): o roteiro do Velopack (F3-B8) não foi rodado até esta release; a pergunta, com
+       as opções e a recomendada, está no roteiro da R5 › Perguntas ao dono. Até a resposta o protótipo
+       (`instalador/velopack-spike`) fica no repositório sem uso, e os caixas seguem pelo instalador.

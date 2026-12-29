@@ -11207,7 +11207,7 @@ pela recomendação, aval do dono de 24/12/2026).
      que também converteu fica com o orçamento; e o `venda-calculo.spec.ts` do shared (as parcelas, o teto e a origem; o
      `valorDaLinhaMantida` acima e abaixo da quantidade, o volume perdido no limite e a média sem virar desconto; o
      `precoKitMantido`).
-292. **O F9 da empresa liga com "Orçamento no PDV"** (Fase 3, F3-B63; PDV 24.1, 28.1; README do PDV › decisão 140; sem
+292. **O F9 da empresa liga com "Orçamento PDV"** (Fase 3, F3-B63; PDV 24.1, 28.1; README do PDV › decisão 140; sem
      migração). O F9 (`pedidos_orcamentos`) nasce desligado no seed e no catálogo do `MapaAtalhos`, então ligar só
      `pdv.orcamento_pdv` não bastaria. No `PUT /configuracoes`, a gravação que muda a chave para Sim (na empresa ou no
      "Personalizar" de uma loja) liga a linha `pedidos_orcamentos` **da empresa** na mesma transação
@@ -11219,6 +11219,51 @@ pela recomendação, aval do dono de 24/12/2026).
      muda no handler do `venda.finalizada` nem do `orcamento.convertido` (o caixa já manda o que a decisão 289 pede).
      Teste: o caso do F3-B63 no `formas-configuracoes.test.ts` (tecla ocupada não liga; ligada na empresa liga com a
      auditoria; desligar não mexe).
+
+293. **O anúncio dos orçamentos: a release R5 (PDV 0.16.0)** (Fase 3, F3-B65; SYNC 9.19, 9.20, 17.5; plano da Fase 3 ›
+     "Anúncio no fim da onda"; D254, D268, D284, D286; README do PDV › decisão 141, do ERP › decisão 133). Sem migração,
+     sem evento novo, sem versão nova de payload e sem mudança de regra: os dois handlers v1 do
+     `handlers/orcamentos.ts` (`orcamento.criado_no_caixa` e `orcamento.convertido`) perdem o `anunciada: false`
+     **juntos**, e o `GET /sync/estado` passa a dizer `[1]` para os dois; os outros tipos ficam como a R4 os deixou (o
+     `venda.finalizada` `[1, 2, 3]`, com a v2 que o 0.14.x exige). O `contratos-eventos.spec.ts` confere os dois tipos
+     com o handler e o anúncio `[1]`, e que nenhuma versão aceita ficou com `anunciada: false` no fim da onda; o
+     `versoes-eventos.test.ts` e o `orcamentos-eventos-online.test.ts` conferem o `/sync/estado` de verdade.
+     - **Quem grava o quê.** A 0.16.0 abre o `F9` e o ORC + número (`RecursoNuvem.OrcamentoR5`) e grava o
+       `orcamento.convertido` só depois do primeiro handshake com esta API e com `pdv.orcamento_pdv` em vigor; até lá
+       vende como a 0.15.0 (`AtualizacaoReleaseR5Tests` do PDV). O caixa instalado (0.13.0 a 0.15.0) não conhece os
+       tipos (o T13: só grava o tipo anunciado que conhece) nem a ação do `F9` (bipa). O `orcamento.criado_no_caixa`
+       fica anunciado sem caixa que o grave: o "Salvar como orçamento" ficou para um bloco seguinte do F3-B63, e os dois
+       saem juntos para que nenhuma versão do caixa precise de um terceiro anúncio parcial.
+     - **A mínima continua a da R4** (0.15.0, F3-B52c): as duas chaves desta onda (`pdv.orcamento_pdv` e
+       `vendas.solicita_id_orcamento`) só avisam (`VERSAO_PDV_DA_CHAVE` com o aviso da 0.16.0); nenhuma muda preço num
+       caixa antigo.
+     - **Ordem de publicação** (SYNC 17.2; D119, D282, D284, D286): o merge implanta esta API pelo vigia e, ao subir a
+       `<Version>` para 0.16.0, o workflow "PDV release" cria o release `pdv-v0.16.0`, que o dono marca como
+       pre-release (D284) até o roteiro da Treino ser aprovado. Pela D286 o merge pode sair de dia: o vigia implanta em 5
+       a 15 minutos e pode pôr a 0.16.0 na página antes da marca, sem efeito no balcão enquanto nenhuma loja usa o
+       Genesis. A Treino só instala depois do "ok" da implantação (`docs/implantacao/roteiro-release-r5.md` › passos 0 e
+       2).
+     - **Ensaio** (`test/e2e-pdv`): o `servidor.ts` semeia um oitavo caixa e liga `pdv.orcamento_pdv` na empresa (que liga
+       também o `F9` da empresa, decisão 292); `vendas.solicita_id_orcamento` fica desligada (a pergunta do início
+       pararia os roteiros das tags). O `ReleaseR5E2ETests` do PDV cria os seus orçamentos pelo ERP, como a R4 criava a
+       promoção: um importado pelo ORC + número (o desconto do orçamento no total, a reserva "caixa 08" no ERP), pago em
+       dinheiro (o `venda.finalizada` v3 e o `orcamento.convertido` v1 confirmados, nessa ordem; o orçamento
+       "convertido" com a venda, sem reserva; a venda com o orçamento e o mesmo total) e outro escolhido na lista do
+       `F9` (a seta até ele e o Enter, sem digitar) e cancelado com a venda (a reserva solta, o orçamento aberto); nenhum evento em erro.
+     - **A matriz com os quatro estados** (padrões da Fase 3 › matriz de compatibilidade): a `tags-compatibilidade.txt`
+       ganha a `pdv-v0.15.0`, a última antes desta; o 0.13.0, o 0.14.0, o 0.14.1 e o 0.15.0 vendem contra esta API com a
+       chave ligada e o orçamento **aberto, reservado, convertido e excluído** descendo no pull. O e2e das tags 0.14.x e
+       0.15.0 lê **um** orçamento só no espelho (o aberto do `semearFase3`), então os outros três (`vigiarOrcamentosR5`:
+       o reservado por 2 horas pelo terminal revogado inventado, o convertido na venda trocada inventada e o excluído,
+       com o item excluído junto, como o `DELETE /orcamentos/:id`) entram por SQL só quando o primeiro terminal do caixa 01
+       entra em desativação, depois de ele conferir o espelho; o segundo terminal do caixa 01 e os roteiros seguintes os
+       puxam. O `conferir-compatibilidade.ts` recusa a rodada sem um dos quatro estados no banco e, como antes, sem um
+       terminal de cada versão com o cursor além da maior `versao` semeada (o que prova que a versão puxou as quatro
+       linhas sem erro). A maior `versao` conta só as linhas criadas até a semeadura dos três orçamentos: desde a 0.15.0,
+       o roteiro da própria tag (`ReleaseR4E2ETests`) cria promoção e vales depois do último heartbeat do terminal que
+       os criou, e a matriz da 0.15.0 recusava a rodada por linhas que não são da semeadura (achado da verificação
+       final). O `PontaAPontaTests` desta árvore confere os quatro no espelho do segundo terminal.
+     Testes: `contratos-eventos.spec.ts`, `versoes-eventos.test.ts`, `orcamentos-eventos-online.test.ts` e o e2e acima.
 
 ## O que ainda não foi feito (Fase 0)
 

@@ -3173,7 +3173,8 @@ mesclada é trocada pela do alias, a inexistente vira nulo com o aviso `ORCAMENT
 vendedor inválido vira nulo com `VENDA_VENDEDOR_INVALIDO`. O evento depende da pessoa local (8.5): o
 `pessoa.criada_no_caixa` em `erro` ou `retido` o retém, e o Reprocessar da pessoa o aplica. O mesmo orçamento de novo é
 sem efeito (`ja_existia`, o mesmo código); com outro conteúdo, `AGREGADO_DIVERGENTE` (F3-B60; README da API › decisão
-289). Os dois tipos ficam fora do `versoes_schema` até o release R5 (F3-B65). Sem o
+289). Os dois tipos ficaram fora do `versoes_schema` até o release R5 e são anunciados na v1 desde o F3-B65 (PDV
+0.16.0; README da API › decisão 293). Sem o
 resultado no prazo do balcão, o caixa mostra o orçamento com o número pendente e oferece a impressão quando ele chegar;
 nunca cria outro (D254).
 
@@ -4517,6 +4518,12 @@ export function upcast(v: number, p: unknown): VendaFinalizadaV2 {
   último anúncio guardado); o PDV instalado continua na v1 ou na v2, aplicadas com as regras da versão de origem (sem
   empréstimo, sem baixar vale, sem `BAIXA_INTERNA`). Nenhuma versão aceita fica fora do anúncio no fim da onda (README da
   API › decisão 280; do PDV › decisão 138).
+- **`orcamento.criado_no_caixa` e `orcamento.convertido` v1 (onda da R5, F3-B65):** anunciados **juntos** desde a
+  **release R5** (PR-29, com o PDV 0.16.0); os outros tipos ficam como a R4 os deixou. A 0.16.0 abre o F9 e o ORC +
+  número com os dois anunciados e grava o `orcamento.convertido` depois do primeiro handshake; o PDV instalado não
+  conhece os tipos nem a ação do F9. O `orcamento.criado_no_caixa` fica anunciado antes de haver caixa que o grave (o
+  "Salvar como orçamento" ficou para um bloco seguinte do F3-B63). Nenhuma versão aceita fica fora do anúncio no fim da
+  onda (README da API › decisão 293; do PDV › decisão 141).
 - `SCHEMA_DESCONHECIDO` é **transitório** com backoff de 10 min e alerta para a plataforma: o evento é válido, a API é
   que está atrasada.
 - `itens_venda.fiscal_snapshot` tem versão própria (`schema_fiscal`, modelo 3.11.3), independente de

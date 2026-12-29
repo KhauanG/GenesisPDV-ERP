@@ -6,3 +6,4 @@
 pdv-v0.13.0 # o mais antigo em uso
 pdv-v0.14.0
 pdv-v0.14.1 # a última publicada antes da 0.15.0 (F3-B53)
+pdv-v0.15.0 # a da release R4 (F3-B53), a última antes da 0.16.0 (F3-B65)
