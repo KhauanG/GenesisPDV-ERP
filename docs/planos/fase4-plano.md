@@ -529,13 +529,22 @@ não vê nada (nenhuma tabela nova desce) e nenhuma tela muda. Ordem: F4-B1 → 
   `INSERT`; o abatido negativo recusado; a pessoa dispensada só nas origens da lista.
 - **Pronto:** as tabelas e os índices aplicados nos dois Postgres.
 - **Depende de:** nada da fase.
+- **Feito (30/12/2026, PR-31, com o F4-B1b na migração `0036_fase4_financeiro`; README da API › decisão 304; MD 3.8.2 e
+  3.9.3 a 3.9.7; o snapshot no padrão (A) da F4-Q5, D298).** O arquivo é o `schema/financeiro-lancamentos.ts`. Desvios: a
+  `contas_financeiras.origem` ficou em `varchar(30)` (o `recebimento_crediario` tem 21 caracteres e não cabia nos 20); o
+  `ck_cobrancas_recorrentes_termino` ganhou o `termino_meses is not null` (o do MD aceitava o N nulo, porque um CHECK
+  nulo passa); o MD perdeu o `taxa_valor` e o `valor_liquido_previsto` da parcela (a taxa fica no `desconto`, o líquido
+  previsto é o `valor_liquido`) e ganhou a `observacao`; a `conta_corrente_id` da baixa é nula na baixa sem dinheiro
+  (`ck_baixas_financeiras_conta`); os únicos do par da transferência, do movimento da baixa e do estorno do movimento.
+  O `Esquema.g.cs` não mudou.
 
 #### F4-B1b – Esquema do financeiro: triggers, ganchos, FKs, passo de dados e diagnóstico
 - **Tamanho:** M · **Rigor:** completo (migração de banco)
 - **Entregas** (na mesma 0036 e na preparação):
   - **triggers:** versão (`fn_versao_local`: nada disso desce), auditoria, imutabilidade de `movimentos_conta_corrente` (só
     `conciliado`) e de `baixas_financeiras` (só as três colunas de estorno), e a edição da parcela só `em_aberto` e sem baixa (o valor só
-    na origem `manual`);
+    nas origens lançadas pela mão, `manual`, `recorrencia` e `renegociacao`, para o "Alterar valor" do F4-B10 não precisar de migração;
+    README da API › decisão 306);
   - **liberação dos ganchos:** os triggers `tg_movimentos_caixa_imutavel`, `tg_recebimentos_imutavel` e `tg_notas_entrada_imutavel`
     passam a liberar `movimento_conta_corrente_id`, `conta_financeira_id` e (recebimento e nota) `gerar_financeiro` e os
     `financeiro_*` (inclusive as duas colunas novas da nota), como a 0035 fez com o `tg_vendas_imutavel`;
@@ -558,6 +567,13 @@ não vê nada (nenhuma tabela nova desce) e nenhuma tela muda. Ordem: F4-B1 → 
   ensaio do `verificar-local.sh`); a matriz de compatibilidade inteira.
 - **Pronto:** a 0036 aplicada nos dois Postgres e no ensaio de migração, sem mudar nada do que o PDV recebe.
 - **Depende de:** F4-B1.
+- **Feito (30/12/2026, PR-31; README da API › decisões 305 a 307; a D296 no padrão (A) até a confirmação do dono).**
+  Desvios: o `tg_notas_entrada_xml_imutavel` (0024) também libera os ganchos (sem ele as duas colunas novas da nota
+  seriam recusadas na nota importada); "auditoria" ficou nas FKs de autoria (não há trigger de auditoria no banco: ela é
+  da aplicação); o `validarFksGanchosFinanceiro` está pronto e testado em `preparacoes-empresa.ts`, mas só é registrado na
+  chave da 0037 pelo F4-B21; sem índice nas colunas-gancho. A matriz de compatibilidade e o ensaio da base restaurada são
+  da verificação local completa antes do PR (a tag `pdv-v0.17.0` ainda não existe e não entrou em
+  `tags-compatibilidade.txt`).
 
 #### F4-B2 – Regras puras do financeiro no shared, com vetores (ERP 14.2, 14.4, 14.5; PDV 16.8, 16.13)
 - **Tamanho:** M · **Rigor:** completo (dinheiro e arredondamento)
@@ -807,7 +823,8 @@ F4-B7 → F4-B8 → F4-B9 → F4-B10 → F4-B11.
   - com término, as contas de todos os meses de uma vez (origem `recorrencia`, uma conta por mês, chave de origem pela competência);
     indeterminado mantém **3 meses à frente** pela tarefa diária nova (fila `genesis-cobrancas-recorrentes`, Padrões), idempotente pela
     `ultima_competencia_gerada` e pela chave de origem;
-  - "Alterar valor a partir de <mês>" mexe só nas futuras em aberto; "Encerrar recorrência" cancela as futuras em aberto;
+  - "Alterar valor a partir de <mês>" mexe só nas futuras em aberto (um `UPDATE` do `valor` das parcelas, que o
+    `tg_parcelas_financeiras_edicao` libera na origem `recorrencia` desde a 0036); "Encerrar recorrência" cancela as futuras em aberto;
   - o "Enviar automaticamente" fica desabilitado com "Fase 7" (F4-Q15).
 - **Arquivos:** `apps/api/src/financeiro/cobrancas-recorrentes.{controller,tarefa}.ts`, `apps/api/src/infra/fila.ts`, `apps/api/src/servicos.ts`,
   `apps/api/src/implantacao/prontidao.ts`, `apps/erp-web/src/paginas/financeiro/ModalCobrancaMensal.tsx`.

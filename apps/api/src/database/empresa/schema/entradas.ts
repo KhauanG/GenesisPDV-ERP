@@ -50,8 +50,10 @@ export const ATUALIZAR_PRECO_RECEBIMENTO = ['geral', 'loja', 'nao'] as const;
  * estornado. Ao movimentar (F2-B15) gera `RECEB_MANUAL` por item no estoque × tipo de destino; o estorno gera
  * `ESTORNO_RECEB_MANUAL`. A `data_recebimento` (a data do documento) fica só no cabeçalho: o movimento lança no momento
  * da movimentação (regra de data dos documentos do ERP, F2-B4). As colunas `financeiro_*` e `conta_financeira_id`
- * são gravadas e ficam sem uso até a Fase 4 ("Gerar financeiro"); `conta_financeira_id` fica sem FK até
- * `contas_financeiras` existir.
+ * são gravadas e ficam sem uso até o "Gerar financeiro" (F4-B13). Desde a 0036 (F4-B1b) o `tg_recebimentos_imutavel`
+ * as deixa mudar com o recebimento movimentado, e `conta_financeira_id` tem a FK `not valid` para
+ * `contas_financeiras` (`fk_recebimentos_conta_financeira_id`, na migração customizada; validada pela preparação da
+ * migração seguinte; README da API › decisões 305 e 306).
  */
 export const recebimentos = pgTable(
   'recebimentos',
@@ -268,7 +270,10 @@ export const SITUACOES_ASSINATURA_NOTA_ENTRADA = ['valida', 'invalida', 'ausente
  * XML (emitente, totais, transporte, protocolo) e o destino escolhido (loja, estoque e tipo de estoque, entre os
  * permitidos: a nota pode vir com o CNPJ do CD ou de qualquer loja, F2-Q3 = D6). O XML original fica em `arquivos`
  * (`xml_arquivo_id`, categoria `xml_nfe_entrada`). As colunas `financeiro_*` e `conta_financeira_id` ficam gravadas e
- * sem uso até a Fase 4; as duplicatas do XML ficam em `notas_entrada_duplicatas`.
+ * sem uso até o "Gerar financeiro" (F4-B14); as duplicatas do XML ficam em `notas_entrada_duplicatas`. Desde a 0036
+ * (F4-B1b) o `tg_notas_entrada_imutavel` deixa essas colunas mudarem com a nota movimentada, e `conta_financeira_id` tem
+ * a FK `not valid` para `contas_financeiras` (`fk_notas_entrada_conta_financeira_id`, na migração customizada; README
+ * da API › decisões 305 e 306).
  */
 export const notasEntrada = pgTable(
   'notas_entrada',
@@ -350,6 +355,11 @@ export const notasEntrada = pgTable(
     financeiroPlanoContasId: uuid('financeiro_plano_contas_id'),
     contaFinanceiraId: uuid('conta_financeira_id'),
     xmlArquivoId: uuid('xml_arquivo_id').notNull(),
+    // Fase 4 (F4-B1, migração 0036): a grade de parcelas antes do Movimentar, como no recebimento. As
+    // `notas_entrada_duplicatas` continuam a cópia imutável do `cobr/dup`; o vencimento que falta e o código de barras
+    // vivem aqui (`[{numero, vencimento, valor, codigo_barras_pix}]`, o contrato é do F4-B14).
+    financeiroFormaPagamentoId: uuid('financeiro_forma_pagamento_id'),
+    financeiroParcelas: jsonb('financeiro_parcelas'),
   },
   (t) => [
     primaryKey({ name: 'pk_notas_entrada', columns: [t.id] }),
@@ -385,6 +395,11 @@ export const notasEntrada = pgTable(
       foreignColumns: [planosContas.id],
     }),
     foreignKey({
+      name: 'fk_notas_entrada_financeiro_forma_pagamento_id',
+      columns: [t.financeiroFormaPagamentoId],
+      foreignColumns: [formasPagamento.id],
+    }),
+    foreignKey({
       name: 'fk_notas_entrada_xml_arquivo_id',
       columns: [t.xmlArquivoId],
       foreignColumns: [arquivos.id],
@@ -402,6 +417,7 @@ export const notasEntrada = pgTable(
     index('ix_notas_entrada_movimentada_por_id').on(t.movimentadaPorId),
     index('ix_notas_entrada_estornada_por_id').on(t.estornadaPorId),
     index('ix_notas_entrada_financeiro_plano_contas_id').on(t.financeiroPlanoContasId),
+    index('ix_notas_entrada_financeiro_forma_pagamento_id').on(t.financeiroFormaPagamentoId),
     index('ix_notas_entrada_xml_arquivo_id').on(t.xmlArquivoId),
     // CNPJ alfanumérico do emitente nas posições 7–18 (MD 1.2); o DV é conferido na importação.
     check('ck_notas_entrada_chave', sql`chave ~ '^[0-9]{6}[0-9A-Z]{12}[0-9]{26}$'`),

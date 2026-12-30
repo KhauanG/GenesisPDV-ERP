@@ -39,6 +39,10 @@ export const COLUNAS_ISENTAS_VERSAO: Readonly<Record<string, readonly string[]>>
   itens_transferencia: ['diferenca'],
   // Coluna gerada (0030, F3-B2): `data + dias_validade` do orçamento (MD 3.11.1).
   orcamentos: ['valido_ate'],
+  // Colunas geradas (0036, F4-B1): valor + acréscimo − desconto da parcela e o quanto a baixa abate do saldo (MD 3.9.5
+  // e 3.9.6).
+  parcelas_financeiras: ['valor_liquido'],
+  baixas_financeiras: ['valor_abatido'],
 };
 
 export const TABELAS_FN_VERSAO_LOCAL = [
@@ -96,6 +100,12 @@ export const TABELAS_FN_VERSAO_LOCAL = [
   'conferencias_caixa_formas',
   // Fase 3: o registro do comodato (MD 3.5.7, F3-B39) não sai da nuvem (—); o saldo do cliente desce pelo `pessoas`
   'movimentos_comodato',
+  // Fase 4: o financeiro da nuvem (MD 3.9.3 a 3.9.7, F4-B1) não sai da nuvem (—)
+  'movimentos_conta_corrente',
+  'contas_financeiras',
+  'parcelas_financeiras',
+  'baixas_financeiras',
+  'cobrancas_recorrentes',
 ] as const;
 
 /** Tabelas com bloco AU (`criado_por_id`, `atualizado_por_id` → usuarios). */
@@ -170,4 +180,9 @@ export const TABELAS_COM_AUTORIA = [
   'promocoes',
   'orcamentos',
   'conferencias_caixa',
+  // Fase 4, F4-B1: o financeiro (MD 3.9.4 a 3.9.7; o movimento da conta corrente tem só o `usuario_id`)
+  'contas_financeiras',
+  'parcelas_financeiras',
+  'baixas_financeiras',
+  'cobrancas_recorrentes',
 ] as const;

@@ -6,10 +6,11 @@
  * projeção `vendas_status_pdv` (MD 3.11.9; a tabela é do F3-B2, migração 0030, e o fluxo, do F3-B7).
  *
  * Imutabilidade de `vendas` depois de `finalizada` (`fn_protege_imutavel`) e as FKs de autoria ficam na migração
- * customizada (0012). Colunas que apontam para tabelas que ainda não existem (orçamentos, comandas, pedidos,
- * promoções, contas financeiras) ficam sem FK até a tabela entrar; as que o PDV envia (`orcamento_id`, `promocao_id`,
- * `vale_id`, `item_orcamento_id`) ficam sem FK mesmo depois (padrões da Fase 3; README da API › decisão 220). Com a
- * venda finalizada ou cancelada, o item só muda em `quantidade_devolvida` (`tg_itens_venda_imutavel`, 0029).
+ * customizada (0012). Colunas que apontam para tabelas que ainda não existem (comandas, pedidos) ficam sem FK até a
+ * tabela entrar (a de `contas_financeiras` entrou `not valid` na 0036, decisão 305); as que o PDV envia
+ * (`orcamento_id`, `promocao_id`, `vale_id`, `item_orcamento_id`) ficam sem FK mesmo depois (padrões da Fase 3; README
+ * da API › decisão 220). Com a venda finalizada ou cancelada, o item só muda em `quantidade_devolvida`
+ * (`tg_itens_venda_imutavel`, 0029).
  */
 import { sql } from 'drizzle-orm';
 import {
@@ -648,10 +649,12 @@ export const pagamentosVenda = pgTable(
     // → `vales` (0029, F3-B1) sem FK: o PDV envia o id, e a ordem entre terminais não é garantida (um 23503
     // recusaria um fato consumado); o handler da venda confere e abre alerta (padrões da Fase 3, decisão 220; o vale
     // desconhecido, D212, decisão 267: `ix_pagamentos_venda_vale_id`, 0033).
-    // `contas_financeiras` (Fase 4): FK quando a tabela existir.
     valeId: uuid('vale_id'),
     transferidoDeId: uuid('transferido_de_id'),
     autorizadoPorId: uuid('autorizado_por_id'),
+    // → `contas_financeiras`, gravado pela nuvem (o gerador da venda, F4-B15), fora da conferência do reenvio
+    // (`IGNORAR_PAGAMENTO_FINALIZADA`): FK `not valid` na 0036 (`fk_pagamentos_venda_conta_financeira_id`, migração
+    // customizada, validada pela preparação da seguinte sem travar as vendas; README da API › decisão 305).
     contaFinanceiraId: uuid('conta_financeira_id'),
   },
   (t) => [

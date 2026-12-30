@@ -11709,6 +11709,129 @@ pela recomendação, aval do dono de 24/12/2026).
        Testes: `templates-termico.spec.ts` (shared), `templates.spec.ts` (o seed igual à constante; a sanitização não
        muda os blocos) e `templates-documentos.test.ts` (o `termico` do orçamento e o nulo da impressão da venda).
 
+304. **O esquema do financeiro da nuvem** (Fase 4, F4-B1; MD 3.9.3 a 3.9.7; ERP 14.1, 14.4, 14.7; migração empresa
+     **0036** `0036_fase4_financeiro`, com o F4-B1b, decisões 305 a 307). `src/database/empresa/schema/financeiro-lancamentos.ts`
+     (novo, exportado no índice do schema): `movimentos_conta_corrente`, `contas_financeiras`, `parcelas_financeiras`,
+     `baixas_financeiras` e `cobrancas_recorrentes`, todas `fn_versao_local` (nada desce ao caixa; o `Esquema.g.cs` não
+     muda) e, menos o movimento (que tem o `usuario_id`), com autoria (`TABELAS_COM_AUTORIA`). O que difere do MD:
+     - **As chaves de idempotência** da integração (plano › Padrões): `uq_contas_financeiras_origem (origem, origem_id,
+       origem_item) where excluido_em is null`, com o `origem_item varchar(60) not null default ''` (num índice único cada
+       NULL é diferente, e a mesma origem sem item entraria duas vezes); `uq_movimentos_conta_corrente_origem (origem,
+       origem_id, natureza) where origem_id is not null`, com o `origem_id` do documento que move o dinheiro (a sangria
+       são a saída da "Caixa – loja" e a entrada no cofre, com o mesmo `movimento_caixa`); um estorno por baixa e por
+       movimento, um par por movimento e um movimento por baixa (`uq_*_estorno`, `_par`, `_movimento`). Os `ix_*_origem`
+       do MD ficaram nesses únicos.
+     - **Larguras:** `contas_financeiras.origem` em `varchar(30)` (o plano pedia 20, mas `recebimento_crediario` tem 21;
+       desvio registrado no plano) e `baixas_financeiras.origem` e `movimentos_conta_corrente.origem` em `varchar(20)` (o
+       MD tinha 15 e 12). As listas completas ficam nos CHECKs e nas constantes do arquivo (`ORIGENS_CONTA_FINANCEIRA`, 15
+       valores; `ORIGENS_BAIXA_FINANCEIRA`; `ORIGENS_MOVIMENTO_CONTA_CORRENTE`); o `ck_contas_financeiras_pessoa` dispensa a
+       pessoa só nas origens de `ORIGENS_CONTA_SEM_PESSOA` (o cartão, a sessão, o fechamento, a baixa interna, o estorno
+       consolidado, a devolução e a adquirente do crediário).
+     - **O snapshot da forma** na conta (F4-Q5 = **D298, padrão (A) até a confirmação do dono**, sem chave: é como o
+       dado é guardado): `conta_corrente_prevista_id`, `plano_contas_id`, `taxa_pct numeric(7,4)` e `dias_recebimento`
+       gravados quando a conta nasce (`ck_contas_financeiras_snapshot`); mudar a forma vale só para as próximas. A trava
+       das marcas da forma usada (`a_prazo`, `credito_funcionario`, `e_boleto`, `lanca_quitada`) é do F4-B15b.
+     - **A taxa da adquirente fica no `desconto` da parcela** do cartão: o `valor` é o bruto e o `valor_liquido` (coluna
+       gerada `valor + acrescimo - desconto`), o líquido previsto. Saíram do MD o `taxa_valor` e o
+       `valor_liquido_previsto`, que seriam o mesmo dado duas vezes. A parcela ganhou `observacao varchar(255)` (a ERP
+       14.1 a edita) e o `ck_parcelas_financeiras_numero` limita a 120 parcelas.
+     - **A baixa:** `valor_abatido` gerado (`valor_pago - juros - multa + desconto`), nunca negativo na baixa normal e
+       nunca positivo no estorno (`ck_baixas_financeiras_abatido`); o estorno é uma baixa nova com os valores negativos e
+       o `estorno_de_id` (`ck_baixas_financeiras_valores`), e a original só ganha `estornada`, `estornada_em` e
+       `motivo_estorno` (`ck_baixas_financeiras_estornada`). `conta_corrente_id` é nula só na baixa sem dinheiro (a
+       compensação com o crédito do cliente, a despesa da baixa interna, a conta importada já paga): o movimento exige a
+       conta (`ck_baixas_financeiras_conta`). As duas colunas geradas ficam fora dos `INSERT` e isentas no
+       `fn_versao_local` (`COLUNAS_ISENTAS_VERSAO`).
+     - **A recorrência** ganhou `tipo` (pagar ou receber: o "Repetir mensalmente" do pagar) e `primeiro_mes` no dia 1. O
+       `ck_cobrancas_recorrentes_termino` tem o `termino_meses is not null` explícito: o do MD (`termino_meses > 0`)
+       passava com o N nulo, porque um CHECK nulo é aceito (o teste da migração achou).
+     - **A transferência** são dois movimentos ligados por `transferencia_par_id`, em que o segundo aponta para o
+       primeiro (o movimento não muda depois de gravado).
+     - **A nota de fornecedor** ganhou `financeiro_forma_pagamento_id` (FK e índice) e `financeiro_parcelas jsonb`, iguais
+       às do recebimento: a grade editável (o vencimento que falta, o código de barras) vive na nota antes do Movimentar;
+       as `notas_entrada_duplicatas` continuam a cópia imutável do XML. O contrato do jsonb é do F4-B14.
+     - `seq_codigo_contas_financeiras` (cache 1) antes das tabelas, como a das trocas.
+     Testes: `test/integracao/migracao-financeiro.test.ts` (cada CHECK, cada único, a mesma origem sem item duas vezes,
+     cada valor das listas de origem nas três tabelas, as colunas geradas fora do `INSERT`, o abatido negativo e a pessoa
+     dispensada só na lista), e os `versionamento`, `cadastros-fase1` e `sync-triggers`, que conferem os triggers de
+     versão, as isentas e a autoria.
+
+305. **As FKs `not valid` das colunas-gancho** (Fase 4, F4-B1b; plano › Padrões). As colunas que as Fases 1 a 3
+     deixaram para o financeiro (`pagamentos_venda.conta_financeira_id`, `movimentos_caixa.movimento_conta_corrente_id`,
+     `conferencias_caixa.conta_financeira_id`, `recebimentos.conta_financeira_id`, `notas_entrada.conta_financeira_id` e
+     `parcelas_credito_pessoas.parcela_financeira_id`) ganham a FK na 0036 com `not valid`: vale para toda gravação nova,
+     sem ler nem travar as linhas que já existem (o `add constraint ... not valid` só pega a trava curta). Ficam no SQL
+     customizado, não no Drizzle: o drizzle-kit não escreve `not valid`, e declará-las nos esquemas de lá criaria o ciclo
+     de imports `vendas.ts` → `financeiro-lancamentos.ts` → `vendas.ts` (o snapshot sem elas não as apaga na próxima
+     geração; o `parcelas_credito_pessoas`, que desce ao caixa, fica igual no `Esquema.g.cs`). Sem índice nessas
+     colunas: a busca é pelo lado do financeiro (o `origem_id` da conta), e um índice em `pagamentos_venda` e
+     `movimentos_caixa` seria criado dentro da transação. Nenhuma é gravada pelo caixa; todas estão nulas nas linhas
+     da Fase 3 (e a `parcela_financeira_id` não tem linha).
+     - **O `validate constraint`** é o `validarFksGanchosFinanceiro` (`src/database/migracoes/preparacoes-empresa.ts`,
+       com a lista `FKS_GANCHOS_FINANCEIRO`), **ainda não registrado**: a preparação roda antes da migração da sua tag e
+       fora da transação dela, então a da 0036 não veria as FKs; o F4-B21 o registra na chave da 0037. Idempotente (só a
+       FK com `convalidated = false`; a ausente é ignorada); a linha órfã (23503) não derruba a migração: a FK continua
+       `not valid` e vira aviso.
+     - Testes: `migracao-financeiro.test.ts` (as seis nascem `not valid` na empresa nova e na migrada, já recusam a
+       gravação nova com 23503, a linha órfã da Fase 3 segura só a dela com aviso, corrigida valida na passada seguinte e
+       a terceira não faz nada).
+
+306. **Os triggers do financeiro e a liberação dos ganchos** (Fase 4, F4-B1b; MD 3.9.3, 3.9.5, 3.9.6).
+     - **O movimento** é imutável fora do `conciliado` (`tg_movimentos_conta_corrente_imutavel`); **a baixa**, fora das
+       três colunas do estorno e da autoria (`tg_baixas_financeiras_imutavel`, com a coluna gerada na lista livre porque
+       o BEFORE UPDATE ainda não a calculou), e o estorno é de mão única (`fn_baixas_financeiras_estorno`: a estornada
+       não volta nem muda o motivo). Os dois sem `DELETE` nem `TRUNCATE` (`fn_exclusao_fisica_proibida`, a da 0028); a
+       conta, a parcela e a recorrência são excluídas logicamente.
+     - **A parcela** (`fn_parcelas_financeiras_edicao`): nunca troca de conta; vencimento, acréscimo, desconto, código de
+       barras, observação e valor só mudam com a parcela `em_aberto` e sem baixa válida (sem `estorno_de_id` e não
+       estornada), e o valor só nas contas lançadas pela mão (`ORIGENS_CONTA_VALOR_EDITAVEL`): a `manual`, a
+       `recorrencia` (o "Alterar valor a partir de <mês>" do F4-B10 é um `UPDATE` do `valor` das futuras em aberto, sem
+       migração nova; ERP 14.3.1) e a `renegociacao` (a conta nova da renegociação é lançada na tela, como a manual). O
+       das outras é o do documento ou da integração que as gerou (o recebimento e a NF-e, ERP 14.2; as do caixa e a
+       `importacao`, plano › "O que a mão não desfaz"; o `credito_cliente`, que é o excedente da baixa; a `integracao`):
+       muda-se o documento de origem ou estorna-se. O MD 3.9.5 e o F4-B1b do plano diziam "só na `manual`", o que
+       contradizia o F4-B10 ("Migrações: nenhuma"); ficou a lista acima. A situação, o valor pago, a data de pagamento,
+       o cancelamento e a renegociação ficam livres: são do núcleo (F4-B3), que grava a baixa e a parcela na mesma
+       transação. A recusa é o `DOCUMENTO_IMUTAVEL` com o detalhe.
+     - **A liberação dos ganchos:** o `tg_movimentos_caixa_imutavel` (0012) passa a liberar o
+       `movimento_conta_corrente_id`, e o `tg_recebimentos_imutavel` (0023), o `tg_notas_entrada_imutavel` e o
+       `tg_notas_entrada_xml_imutavel` (0024), o `gerar_financeiro`, os `financeiro_*` (as duas colunas novas da nota
+       inclusive) e o `conta_financeira_id`. Recriados com `drop` e `create` na transação da migração (como a 0035), com
+       os mesmos estados e as mesmas colunas de antes; o `tg_notas_entrada_xml_imutavel` não estava no plano, mas sem ele
+       as duas colunas novas da nota seriam recusadas sempre. Os `tg_*_estornado_final` (0024) ficam: o documento
+       estornado não muda nada, nem o vínculo.
+     - Testes: `migracao-financeiro.test.ts` (o `UPDATE` recusado e o liberado em cada tabela nova e nos quatro triggers;
+       a parcela editada só em aberto e sem baixa, de volta depois do estorno; o valor percorrendo todas as origens
+       contra a `ORIGENS_CONTA_VALOR_EDITAVEL`; o `TRUNCATE ... cascade` conferindo no `detail` a tabela que recusou,
+       porque o cascade do movimento leva a baixa, que também recusa; a versão que não muda sem mudança real) e os
+       `migracao-recebimentos` e `migracao-notas-entrada`, que continuam valendo.
+
+307. **O passo de dados da multa e o diagnóstico da Fase 4** (Fase 4, F4-B1b; ERP 14.4).
+     - **Multa:** a 0036 grava `"2"` no `financeiro.multa_pct` acima de 2 % (na empresa e nas lojas; o número gravado sem
+       aspas também), o teto do CDC (art. 52, § 1º) que o F4-B6 põe no regex da chave. O valor que não é número fica.
+       `configuracoes` desce ao caixa (`fn_versao`): a linha corrigida ganha versão e o caixa recebe o 2; a que está no
+       limite (`"2"`, `"2.0000"`) não é regravada e não ganha versão.
+     - **A trava de versão primeiro:** a 0036 abre com `select fn_trava_versao();` (o padrão da 0031). A migração roda
+       com a API anterior no ar e as empresas fora de `migrando`, e o push pega a 7300001 antes de gravar
+       `pagamentos_venda` e `movimentos_caixa`; sem a trava no começo, a migração seguraria as travas dos `drop trigger`
+       (ACCESS EXCLUSIVE em `movimentos_caixa`, `recebimentos` e `notas_entrada`) e das FKs novas e só pediria a 7300001
+       no passo da multa (o `fn_versao` de `configuracoes`): a ordem contrária à do push, um deadlock (ou o
+       `lock_timeout`) que derrubaria a migração e poria a empresa em manutenção. Com ela, o push espera a migração
+       inteira (ou a migração espera o push), sem ciclo.
+     - **O diagnóstico** é a preparação da 0036 (`diagnosticoFase4` e `relatoDiagnosticoFase4`, só de leitura, fora da
+       transação, molde da decisão 220): as formas com `a_prazo`, `credito_funcionario` ou `e_boleto` em tipo que não é o
+       delas (o caixa instalado as trata como pagamento direto, `RegrasFormaPagamento.Fluxo`: a venda sai a prazo sem
+       pessoa nem parcela), as lojas sem a "Caixa – loja" (`chave_sistema = caixa_loja:<loja_id>`), as formas de dinheiro
+       com uma conta que não é um caixa do sistema (D296, **padrão (A) até a confirmação do dono**: o dinheiro vai à
+       "Caixa – loja"; o F4-B5 e o F4-B16 a usam) e as multas acima do teto. Cada lista não vazia vira um aviso no
+       terminal do `db:migrate:empresas` (só na VPS) e as listas vão inteiras para a `auditoria_plataforma` (são
+       cadastros, curtas). Sem loja (o banco novo do provisionamento) não há relato. Nada disso impede a migração: o dono
+       corrige antes de ligar a integração (F4-B19).
+     - Testes: `migracao-financeiro.test.ts` (a forma `outros` forjada com "a prazo", a loja sem a conta, o dinheiro no
+       cofre; a multa de 2,5 % em texto e em número jsonb, que viram o texto "2", a `"2.0000"` no limite, que fica com
+       a mesma versão, e a `"3,5"` fora do formato, que fica; o relato vazio e o sem loja; a `fn_trava_versao` como
+       primeiro comando da 0036).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio
