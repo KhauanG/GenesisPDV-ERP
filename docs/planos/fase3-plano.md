@@ -3462,6 +3462,16 @@ confirmação do dono; (B) segurar a R5. **O corpo do PR e o pedido de liberaç�
 - **Migrações:** nenhuma.
 - **Pronto:** os três roteiros e a lista revisados pelo dono.
 - **Depende de:** F3-B30, F3-B53, F3-B65, F3-B68.
+- **[Feito (30/12/2026, PR-30; README do PDV › decisão 150; sem código, sem migração, sem `<Version>` nova, sem D nova).
+  Falta a revisão do dono (o "Pronto").** Os três roteiros: `docs/implantacao/treinamento-fase3-operador.md`,
+  `treinamento-fase3-quem-libera.md` e `treinamento-fase3-escritorio.md`, com as telas em texto, os exemplos inventados,
+  a versão mínima de cada parte, um "treino rápido" por recurso e a lista "Para a revisão do dono" no fim. O
+  `checklist-ligar-fase3.md` conferido e fechado: a R3 em tabela (com a conferência do fechamento e a tolerância, D114,
+  na linha 0), as permissões conferidas com os perfis padrão (o comodato pede `pdv.vasilhame.comodato`; o lote vencido
+  só o Gerente libera), os caminhos das telas conferidos com o ERP (a foto, o limite de suspensas e o de valor ficam na
+  aba Parâmetros; os perfis em Cadastros › Perfis de acesso; a tecla `F9` na tabela de atalhos da aba PDV) e o resumo
+  da ordem inteira. O caminho do template nas notas da 0.17.0 e no passo 8 do roteiro da R3 corrigido. A atualização
+  sozinha (PR-22) não entra, só a nota de que vem depois (D293).
 
 #### F3-B70 – Teste com dois caixas, homologação e fechamento da Fase 3
 - **Tamanho:** M · **Rigor:** enxuto

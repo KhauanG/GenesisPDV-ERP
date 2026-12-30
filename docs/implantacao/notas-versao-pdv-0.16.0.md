@@ -49,8 +49,8 @@ caixa); a outra opção é segurar a R5 até o F3-B63 terminar.
 - **A ordem de ligar** está no `checklist-ligar-fase3.md` › R5: primeiro o roteiro da R5 na Treino e os caixas na 0.16.0,
   depois "Orçamento PDV" e, se a loja quiser, "Solicita o número do orçamento ao iniciar a venda".
 - **"Orçamento PDV"** (Configurações › PDV, `pdv.orcamento_pdv`) liga também a tecla `F9` "Pedidos/Orçamentos" da
-  empresa (Configurações › Atalhos). Se o `F9` estiver ocupado por outra ação, a chave grava mas a tecla não: troque a
-  tecla na aba Atalhos.
+  empresa (a tabela de atalhos, na mesma aba PDV). Se o `F9` estiver ocupado por outra ação, a chave grava mas a tecla
+  não: troque a tecla na tabela de atalhos.
 - **"Solicita o número do orçamento ao iniciar a venda"** (Configurações › Vendas, `vendas.solicita_id_orcamento`) só
   vale com "Orçamento PDV" ligado.
 - **Orçamentos** (Vendas › Orçamentos) mostram a reserva do caixa ("Reservado pelo caixa NN até …"), e "Liberar reserva"

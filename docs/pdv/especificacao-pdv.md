@@ -4983,6 +4983,11 @@ decisões 127 e 147). Falta repetir no caixa da loja Treino.
     e marca a mínima (`implantar.sh pdv minima 0.15.0`) antes de ligar os recursos. No release de reserva pelo site, o
     `preparar-release-manual.sh --pre-release` prepara os dois momentos e confere o pre-release (README do PDV ›
     decisão 138). Padrão até a confirmação do dono (D284).
+  - **O material de treinamento e a lista do que ligar (F3-B69; README do PDV › decisão 150):** cada release da Fase 3
+    tem as notas curtas (`docs/implantacao/notas-versao-pdv-*.md`), e delas saem os roteiros por público
+    (`treinamento-fase3-operador.md`, `treinamento-fase3-quem-libera.md`, `treinamento-fase3-escritorio.md`) e a lista
+    única do que o dono liga, na ordem (`checklist-ligar-fase3.md`). Uma versão nova que mude o balcão atualiza as notas
+    e a parte do material e da lista que ela muda.
 
 Critérios de aceite – atualização, backup e recuperação:
 - [ ] A atualização nunca é aplicada com venda em andamento ou caixa aberto sem confirmação.

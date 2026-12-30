@@ -866,7 +866,7 @@ Itens fora das fases 1–7, priorizados conforme o uso real:
 | **Compatibilidade do PDV** | Eventos de versões antigas sempre aceitos (`versao_schema`); migrações expandir/contrair |
 | **Documentação** | ADR primeiro, depois MD/SYNC/ERP/PDV; o roadmap é atualizado ao fim de cada fase |
 | **Operação** | Backups e teste de restauração mensal desde a Fase 0 em homologação e a partir do primeiro cliente em produção (VG 11) |
-| **Treinamento e suporte** | Material curto por fase (operador de caixa, gerente, escritório); pacote de logs do PDV para o suporte |
+| **Treinamento e suporte** | Material curto por fase (operador de caixa, gerente, escritório); pacote de logs do PDV para o suporte. Fase 3: `docs/implantacao/treinamento-fase3-operador.md`, `treinamento-fase3-quem-libera.md` e `treinamento-fase3-escritorio.md`, com a lista do que ligar (`checklist-ligar-fase3.md`; F3-B69, revisão do dono pendente) |
 
 ---
 

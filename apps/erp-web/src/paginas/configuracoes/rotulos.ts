@@ -273,7 +273,7 @@ export const ABA_PDV: RotuloConfiguracao[] = [
   // F3-B63 (PDV 24.1): ligar a chave liga o F9 da empresa na mesma gravação (README da API › decisão 292).
   r('pdv.orcamento_pdv', 'Orçamento PDV', 'bool', 'PDV', {
     ajuda:
-      'Importar orçamento no caixa (F9 ou ORC + número). Ligar também liga o F9 (Pedidos/Orçamentos) nos atalhos do PDV; se a tecla dele estiver em uso por outra ação, troque-a na aba Atalhos',
+      'Importar orçamento no caixa (F9 ou ORC + número). Ligar também liga o F9 (Pedidos/Orçamentos) nos atalhos do PDV; se a tecla dele estiver em uso por outra ação, troque-a na tabela de atalhos, logo abaixo nesta aba',
   }),
   r('pdv.altera_preco_pdv', 'Altera preço no PDV', 'bool', 'PDV'),
   r('pdv.pedido_pdv', 'Pedido PDV', 'bool', 'PDV', { fut: true }),

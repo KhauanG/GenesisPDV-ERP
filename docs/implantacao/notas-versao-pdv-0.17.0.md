@@ -21,8 +21,8 @@ loja, uma marca que saiu) **sai do caixa**. Antes ele ficava até alguém apagá
 - **A pesquisa de produto (`F2`)** pode ficar um pouco mais lenta por alguns segundos depois da troca, enquanto o caixa
   refaz o índice da pesquisa; ela nunca trava.
 - **O orçamento salvo no caixa** (o "Salvar como orçamento" do `F9`) sai na impressora térmica com o texto do template
-  que a loja editou no ERP (Configurações › Templates › Orçamentos; a pré-visualização mostra como fica). Sem edição,
-  sai como na 0.16.1.
+  que a loja editou no ERP (Cadastros › Configurações › aba Orçamentos; a pré-visualização mostra como fica). Sem
+  edição, sai como na 0.16.1.
 
 ## Para o dono (no ERP)
 

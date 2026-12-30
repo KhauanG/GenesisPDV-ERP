@@ -95,7 +95,8 @@ Com o catálogo da loja (cerca de 1,7 mil produtos), anote:
 
 ## 8. Depois da R3: o que o dono já decidiu ligar e o que fica a critério dele
 
-Com **todos** os caixas da loja no 0.14.0, o dono aplica pelo ERP (Configurações › PDV) o que já decidiu:
+Com **todos** os caixas da loja no 0.14.0, o dono aplica pelo ERP (Cadastros › Configurações › aba Parâmetros) o que
+já decidiu:
 
 1. **Foto do produto** no painel do item e na consulta (`pdv.exibe_foto_produto` = Sim): pela D101 (F3-Q31 = A) o
    dono decidiu ligar na Ice Beer; a D138 (item 8) só deixou o "ligar" para depois da R3. Esperado: o produto com foto

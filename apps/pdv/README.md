@@ -7403,3 +7403,26 @@ reimpresso continua o original, com o número do caixa.
      `CicloOnlineTests`; as datas dos vales das fixtures relativas a hoje, `DatasVale`), `AtualizacaoPdv0170Tests`
      (Data, 3) e o `ReleaseR6E2ETests`. **Não coberto na sessão:** o `dotnet test` e a troca no Windows do dono (o disco
      e o antivírus de lá; o arquivo da sombra preso, que o Linux da sessão não simula) e o roteiro da Treino.
+150. **O material de treinamento da Fase 3 e a lista do que ligar, fechada** (Fase 3, F3-B69; roadmap §14, trilha
+     "Treinamento e suporte"; D271). Só documentação em `docs/implantacao/`, sem código, sem migração, sem chave e sem
+     `<Version>` nova: três roteiros curtos, um por público, com as telas descritas em texto (o nome da janela, o
+     caminho no menu do ERP, os botões e as teclas) e exemplos inventados — `treinamento-fase3-operador.md` (suspender,
+     troca e vale, comodato, etiqueta, peso digitado, promoções no cupom, o orçamento do `F9` e a baixa interna, se a
+     loja ligar), `treinamento-fase3-quem-libera.md` (a janela de liberação com o crachá e o PIN, a tabela das
+     liberações novas por permissão e perfil padrão, a conferência do fechamento e a baixa interna) e
+     `treinamento-fase3-escritorio.md` (a venda do ERP, o cancelamento e a devolução pelo ERP, os vales, os orçamentos e
+     as promoções) — e o `checklist-ligar-fase3.md` conferido e fechado (a R3 em tabela, as permissões e os caminhos das
+     telas conferidos com o ERP e o resumo da ordem inteira).
+     - **A fonte** são as notas de cada versão (`notas-versao-pdv-0.14.0.md` a `notas-versao-pdv-0.17.0.md`): o
+       material não repete o passo a passo da instalação (os roteiros das releases) e cada parte diz a versão mínima do
+       caixa. Uma versão nova do caixa que mude o balcão atualiza as notas **e** a parte do material e da lista que ela
+       muda, no mesmo bloco da release.
+     - **Conferido com o código** (as permissões dos perfis padrão em `packages/shared/src/perfis-padrao.ts`, os rótulos
+       e as abas das Configurações em `apps/erp-web/src/paginas/configuracoes/rotulos.ts`): a liberação do lote vencido
+       é só do Gerente (o Supervisor de caixa e o Encarregado não têm `pdv.venda.vender_vencido`), o comodato pede
+       `pdv.vasilhame.comodato` (do Operador em diante; a lista dizia "—"), a foto, o limite de suspensas e o limite de
+       valor ficam na aba **Parâmetros** (não na PDV), e os perfis personalizados se editam em Cadastros › Perfis de
+       acesso. As notas da 0.17.0 e o passo 8 do roteiro da R3 ganharam o caminho certo.
+     - **A atualização sozinha dos caixas** (o PR-22, Velopack, pendente do roteiro do dono no caixa da Treino, D293)
+       não entra: os três roteiros e a lista só dizem que ela vem depois. **Falta a revisão do dono** (o "Pronto" do
+       bloco): cada roteiro termina com a lista do que ele confere.
