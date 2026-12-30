@@ -3499,6 +3499,24 @@ confirmação do dono; (B) segurar a R5. **O corpo do PR e o pedido de liberaç�
 - **Pronto:** a Definição de pronto registrada item a item (demonstrado, com a prova, ou pendente, de quem e por quê), sem marcar nada do
   Windows ou da loja antes do roteiro manual executado.
 - **Depende de:** todos os blocos que entrarem na fase, **menos o PR-22**.
+- **Feito (30/12/2026, PR-30; README do PDV › decisão 151; sem migração, sem `<Version>` nova: fica a 0.17.0 da R6).**
+  O e2e `apps/pdv/tests/GenesisPDV.E2E.Tests/DoisCaixasE2ETests.cs` (três testes, cada um com o seu par de caixas: os
+  caixas 14 a 18 e o caixa 01 de uma segunda loja da Treino no `servidor.ts`) prova os seis cenários pelo valor no banco
+  da empresa (o `Npgsql` só no E2E, com a conexão local que o servidor grava em `doisCaixas.conexaoBanco`): o vale de
+  dois caixas sem internet (saldo −2,50, `VALE_SALDO_NEGATIVO` no Dashboard); a troca na loja 1 com o vale usado na
+  loja 2 (vale 0, pagamento por vale e o estoque das duas lojas); o comodato de 2 cascos com a ordem inversa realista
+  (−2 com o `VASILHAME_COMODATO_NEGATIVO`, 0 com ele resolvido); o mesmo CPF em dois caixas e no ERP (uma pessoa, a do
+  ERP, os aliases e as duas vendas nela); o orçamento disputado (online, a reserva; sem internet, o
+  `ORCAMENTO_CONVERTIDO_DUAS_VEZES` na venda que chegou depois); a troca da venda cancelada no ERP (online, recusada;
+  sem internet, `TROCA_DE_VENDA_CANCELADA`, o vale e o estoque sem a entrada de novo). O ERP só cancela a venda de uma
+  sessão fechada, então o cenário fecha o caixa antes. A venda do ERP nos relatórios fica nos testes do F3-B57
+  (`finalizar-venda-erp.test.ts`), só apontados. **Documentos:** a tabela única das pendências do Windows R3..R6
+  (`docs/implantacao/pendencias-windows-fase3.md`, todas "pendente do dono": nenhum resultado registrado), o roteiro e a
+  lista de entrada do dia da loja piloto (`docs/implantacao/roteiro-dia-loja-piloto.md`, pendente do dono: a loja, a
+  data e quem lança a NFC-e no Nuvem3), o roadmap com as entregas de código marcadas, o item da atualização dividido e a
+  Definição de pronto item a item. **Não feito, de propósito:** o protótipo `apps/pdv/instalador/velopack-spike/` fica e
+  a F3-Q33 não volta ao dono (respondida (A) Velopack em 29/12/2026, D293; o roteiro do Velopack segue pendente do
+  dono, no PR-22). O servidor de homologação (opcional) não foi usado.
 
 #### F3-B76 – O template de orçamento na térmica do caixa (a lacuna do F3-B73; F3-Q51 = D294, padrão (A))
 - **Tamanho:** M · **Rigor:** enxuto (impressão, sem dinheiro nem protocolo novos) · **PR:** a definir com o dono (fora do

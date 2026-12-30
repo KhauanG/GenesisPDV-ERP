@@ -38,5 +38,10 @@ public sealed class EstadoE2ETests
         var r4 = estado.R4!;
         Assert.Equal((13, "39053344705"), (r4.Lata.Ean!.Length, r4.CpfClienteNovo));
         Assert.DoesNotContain(Guid.Empty, new[] { r4.Lata.Id, r4.FormaBaixa.Id });
+        var dois = estado.DoisCaixas!;
+        Assert.Equal(("98765432100", 1), (dois.CpfCliente, dois.Loja2.Caixas.Count));
+        Assert.DoesNotContain(Guid.Empty, new[] { dois.Loja2.LojaId, dois.Loja2.EstoqueId, dois.Loja2.Caixas[0] });
+        Assert.NotEqual(estado.LojaId, dois.Loja2.LojaId);
+        Assert.Contains("Database=genesis_emp_", dois.ConexaoBanco, StringComparison.Ordinal);
     }
 }

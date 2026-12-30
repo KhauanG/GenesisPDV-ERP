@@ -7426,3 +7426,39 @@ reimpresso continua o original, com o número do caixa.
      - **A atualização sozinha dos caixas** (o PR-22, Velopack, pendente do roteiro do dono no caixa da Treino, D293)
        não entra: os três roteiros e a lista só dizem que ela vem depois. **Falta a revisão do dono** (o "Pronto" do
        bloco): cada roteiro termina com a lista do que ele confere.
+151. **O teste com dois caixas e o fechamento da Fase 3** (Fase 3, F3-B70; MD 6.3, 6.4; SYNC 14.4; D268, D269, D270).
+     Sem código do PDV, sem migração, sem chave e sem `<Version>` nova (fica a 0.17.0 da R6). O e2e
+     `tests/GenesisPDV.E2E.Tests/DoisCaixasE2ETests.cs` roda **dois caixas de verdade** (a tela, o banco local e a fila)
+     contra a API local do `apps/api/test/e2e-pdv/servidor.ts` e prova cada corrida **pelo valor no banco da empresa**,
+     não só pela tela: o vale usado em dois caixas sem internet (saldo −2,50, as duas utilizações e o
+     `VALE_SALDO_NEGATIVO` no Dashboard); a troca no caixa da loja 1 com o vale usado no caixa da loja 2 (o vale com
+     saldo 0, o pagamento por vale e o estoque das duas lojas); o comodato de 2 cascos com a devolução em ordem inversa
+     entre os caixas (−2 com o `VASILHAME_COMODATO_NEGATIVO` aberto, 0 com ele resolvido); o mesmo CPF em dois caixas
+     sem internet e no ERP (uma pessoa viva, a do ERP, com os aliases `mesclada_cpf` e as duas vendas nela); o orçamento
+     disputado (online, a reserva recusa o segundo caixa; sem internet, os dois convertem, o orçamento fica com a venda
+     que chegou primeiro e o `ORCAMENTO_CONVERTIDO_DUAS_VEZES` vai para a outra); e a troca de uma venda cancelada no ERP
+     (online, o caixa recusa; sem internet, a nuvem aplica com o `TROCA_DE_VENDA_CANCELADA`, o vale de 4,99 e sem dar de
+     novo a entrada do produto).
+     - **A conferência no banco** usa o `Npgsql` só no projeto do E2E (versionado no `packages.lock.json` dele), com a
+       conexão local de teste que o servidor do e2e grava em `doisCaixas.conexaoBanco` (tirada do `DATABASE_URL` do servidor, com a senha de
+       desenvolvimento do `infra/docker-compose.yml`; nada de produção). O servidor ganhou os caixas 14 a 18 e uma
+       segunda loja da Treino (`Loja 2 - Bairro`, com o caixa 01, o estoque e o operador e o gerente nela), e cada
+       cenário usa o seu par de caixas (19 caixas no total, abaixo dos 30 terminais do plano da empresa do e2e).
+     - **A ordem inversa do comodato é a que acontece na loja**, sem saldo declarado nem atalho: o caixa A empresta 2
+       online; o B puxa o espelho (2) e perde a internet; o cliente devolve 2 no A, online (0); o A perde a internet e
+       empresta 2 de novo; o cliente devolve 2 no B, que estima pelo espelho antigo; o B volta primeiro (−2, o alerta
+       aberto) e o A depois (0, o alerta resolvido sozinho na projeção).
+     - **Dois caixas na mesma sessão sem tela:** o teclado vai à janela ativa, então cada caixa é ativado inteiro antes
+       de o outro abrir, e cada passo de tela chama `Janela.Activate()` antes das teclas. O ERP só cancela a venda de uma
+       sessão fechada (o dinheiro já saiu da gaveta), então o cenário da venda cancelada fecha o caixa A e abre a sessão
+       seguinte antes de perder a internet.
+     - **A venda do ERP nos relatórios** não é repetida aqui: os testes do F3-B57 (`apps/api/test/integracao/
+       finalizar-venda-erp.test.ts`) a provam, e o roadmap só aponta para eles.
+     - **O fechamento da fase** (roadmap › Fase 3 › Definição de pronto, item a item): demonstrado, com a prova, ou
+       pendente, de quem e por quê. As pendências do Windows das releases R3 a R6 ficam numa tabela única
+       (`docs/implantacao/pendencias-windows-fase3.md`, todas "pendente do dono" até ele anotar o resultado); o dia da
+       loja piloto (PDV-2) tem roteiro e lista de entrada (`docs/implantacao/roteiro-dia-loja-piloto.md`), pendente do
+       dono dizer a loja, a data e quem lança a NFC-e no Nuvem3. O item da atualização se dividiu (D268): a falha de
+       migração fechou na R4 (F3-B52c); o canal beta e a atualização automática ficam pendentes do PR-22, e as releases
+       seguem pelo instalador atual (decisões 93 e 94). O protótipo `instalador/velopack-spike/` fica: a F3-Q33 foi
+       respondida (A) Velopack (D293) e não volta ao dono.
