@@ -643,7 +643,8 @@ public sealed partial class ServicoVenda(
         // como antes. O com complementos que pede preço abre o dos complementos primeiro, e o do preço depois. O produto de
         // preço zero sem as marcas abre o mesmo diálogo para quem tem pdv.venda.alterar_preco (tabela da PDV 10.1); sem a
         // permissão, segue para a recusa "Produto sem preço — procure o supervisor".
-        if (PedePrecoNoCaixa(resolvido.Produto) && await RecursoDaOndaAsync(ct))
+        // F3-B74: o item do orçamento válido aberto pela importação já tem o preço (o do orçamento), sem o diálogo.
+        if (PedePrecoNaInclusao(resolvido.Produto, quantidade) && await RecursoDaOndaAsync(ct))
         {
             return new ResultadoEntrada(TipoResultadoEntrada.InformarPreco, Multiplicador: quantidade, Codigo: codigo, Resolvido: resolvido, Peso: peso);
         }
@@ -664,6 +665,15 @@ public sealed partial class ServicoVenda(
     /// recurso da onda fica com quem chama.
     /// </summary>
     public bool PedePrecoNoCaixa(ProdutoVenda produto) => Venda.PedePreco(produto, LiberaSemPreco);
+
+    /// <summary>
+    /// Esta inclusão abre o diálogo do preço (<see cref="PedePrecoNoCaixa"/>), fora o item do orçamento válido no diálogo da
+    /// importação (F3-B74; README › decisão 145): ele entra com o preço do orçamento, e o Core recusa o preço digitado junto.
+    /// O portão único da leitura (<see cref="IncluirResolvidoAsync"/>) e da tela que encadeia o preço depois de outro
+    /// diálogo (os complementos). O portão do recurso da onda fica com quem chama.
+    /// </summary>
+    public bool PedePrecoNaInclusao(ProdutoVenda produto, decimal quantidade) =>
+        PedePrecoNoCaixa(produto) && ItemOrcamentoDaInclusao(produto, quantidade) is not { MantemPreco: true };
 
     /// <summary>O operador logado tem <c>pdv.venda.alterar_preco</c>: o preço do produto sem preço (PDV 10.1).</summary>
     private bool LiberaSemPreco => sessao.Operador?.Tem(PermissoesPdv.AlterarPreco) == true;
@@ -787,9 +797,11 @@ public sealed partial class ServicoVenda(
     {
         var agora = relogio.Agora;
         LimparAvisoLote();
-        await AbrirVendaSeNecessarioAsync(v => Afetados(v, v.AdicionarCombo(combo, escolhas, quantidade, codigoLido, agora)), ct);
+        // F3-B74: o combo do orçamento importado, aberto pela importação, entra com o preço dele.
+        var orcamento = ItemOrcamentoDaInclusao(combo.Kit, quantidade);
+        await AbrirVendaSeNecessarioAsync(v => Afetados(v, v.AdicionarCombo(combo, escolhas, quantidade, codigoLido, agora, orcamento: orcamento)), ct);
         return await ExecutarAsync(
-            v => v.AdicionarCombo(combo, escolhas, quantidade, codigoLido, agora, origemEntrada), null, ct, (v, linhas) => Afetados(v, linhas));
+            v => v.AdicionarCombo(combo, escolhas, quantidade, codigoLido, agora, origemEntrada, orcamento), null, ct, (v, linhas) => Afetados(v, linhas));
     }
 
     /// <summary>Preço de 1 combo (sem acréscimos) para o diálogo Montar combo, no relógio corrigido da venda (30.5).</summary>
@@ -1157,11 +1169,14 @@ public sealed partial class ServicoVenda(
         LoteCaixa? loteDaLista = null,
         AutorizacaoVencido? autorizacaoVencido = null,
         EtiquetaLida? etiqueta = null,
-        AutorizacaoPeso? pesoDigitado = null)
+        AutorizacaoPeso? pesoDigitado = null,
+        DadosItemOrcamento? orcamento = null)
     {
         ArgumentNullException.ThrowIfNull(produto);
         var agora = relogio.Agora;
         LimparAvisoLote();
+        // F3-B74: o item do orçamento importado (o que entra direto, ou o do diálogo aberto pela importação).
+        var doOrcamento = etiqueta is null ? orcamento ?? ItemOrcamentoDaInclusao(produto.Produto, produto.Fator * quantidade) : null;
         // O peso sem PIN (10.10, regra 6) só vale para quem tem pdv.venda.peso_manual; o supervisor vem pela liberação.
         if (pesoDigitado is { Liberacao: null } && !DigitaPeso)
         {
@@ -1185,7 +1200,8 @@ public sealed partial class ServicoVenda(
             ? v.AdicionarEtiqueta(produto, etiqueta, agora, lote, autorizacaoVencido)
             : v.AdicionarItem(
                 produto, quantidade, codigoLido, agora, origemEntrada: origemEntrada, complementos: complementos, precoDigitado: precoDigitado,
-                liberaSemPreco: liberaSemPreco, lote: lote, autorizacaoVencido: autorizacaoVencido, pesoDigitado: pesoDigitado);
+                liberaSemPreco: liberaSemPreco, lote: lote, autorizacaoVencido: autorizacaoVencido, pesoDigitado: pesoDigitado,
+                orcamento: doOrcamento);
 
         await AbrirVendaSeNecessarioAsync(v => Afetados(v, Adicionar(v)), ct);
         var vencido = lote?.Validade is { } validade && RegrasLote.Vencido(validade, RegrasLote.Hoje(agora, Fuso));
@@ -1699,6 +1715,7 @@ public sealed partial class ServicoVenda(
         }
 
         Guid? itemId = null;
+        var orcamentoAntes = Atual?.OrcamentoId;
         var restante = await ExecutarAsync(
             v =>
             {
@@ -1718,6 +1735,13 @@ public sealed partial class ServicoVenda(
             ct);
         // A linha cancelada (com o lote) tira a quantidade dela da soma do lote; o restante do parcial volta a somar.
         await ReavaliarSaldoLoteAsync(Atual?.ObterItem(sequencia), ct);
+        // O último item saiu (F3-B74; PDV 24.1): a venda vazia deixou o orçamento, que volta a ficar livre para outro
+        // caixa (o mesmo DELETE de melhor esforço do cancelamento; offline, vence sozinha em 2 h).
+        if (orcamentoAntes is { } orcamento && Atual is { OrcamentoId: null })
+        {
+            await SoltarReservaOrcamentoAsync(orcamento);
+        }
+
         return restante;
     }
 

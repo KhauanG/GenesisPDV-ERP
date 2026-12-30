@@ -3914,12 +3914,29 @@ Orçamento** (aba Vendas).
   orçamento inteiro tinha e a venda perdeu (o mix reduzido) fica no `preco_tabela` e conta no limite do operador. Tirar o
   orçamento (F9 › `Ctrl+Del`) é um cancelamento de item (13.1): a permissão ou a liberação do supervisor, as linhas com o
   casco e o comodato delas canceladas e a auditoria de cada uma.
+- Os diálogos, o esvaziar e o recuperar (F3-B74; README do PDV › decisão 145): o item que pede complemento obrigatório,
+  lote, peso (pesável), combo montável ou, no orçamento vencido, o preço digitado abre o diálogo normal, um por vez na
+  ordem do orçamento, depois da primeira leva; o adicional do complemento soma por cima do preço do orçamento, o peso
+  multiplica o preço por quilo dele, o combo vale o `valor_total` do orçamento mais os acréscimos das trocas, e o preço
+  digitado do orçamento válido é o do orçamento (entra sem o diálogo, até a quantidade dele). Cancelar um diálogo, a
+  liberação negada e a recusa na inclusão deixam aquele item de fora com o aviso, e os outros seguem; nenhum item entrou,
+  a venda sai do orçamento e a reserva é solta. Continuam de fora, com o aviso, a variação (D44), o item de balança que
+  não é o pesável (o vendido pela etiqueta; o pesável também, sem o recurso da onda, quando não pede o peso) e o produto
+  que o caixa não tem ou não vende. O F4 no último item tira o orçamento
+  da venda e solta a reserva. Recuperar a suspensa renova a reserva: recusada (outro caixa, o orçamento alterado no ERP
+  depois da importação, o que deixou de estar aberto), o caixa pergunta se tira o orçamento (S: os itens dele saem
+  cancelados) ou segue com os preços da venda (Esc); sem internet, o aviso do offline. No ERP, gravar **Orçamento PDV** com a tecla
+  do F9 ocupada avisa com o botão para a tabela de atalhos, e "Solicita o número do orçamento" ligada sem **Orçamento
+  PDV** em vigor avisa que a pergunta não aparece.
 - Portão (F3-B63): o F9, o `ORC` + código e a pergunta do início só com o `orcamento.criado_no_caixa` v1 anunciado pela
   nuvem (a onda R5) **e** **Orçamento PDV** ligado na loja; senão o F9 bipa e o `ORC…` vai para a pesquisa. Ligar **Orçamento
   PDV** no ERP liga também o F9 da empresa na tabela de atalhos, se a tecla estiver livre (README da API › decisão 292).
 - Release (F3-B65): a nuvem anuncia os dois `orcamento.*` desde a **R5 (PDV 0.16.0)**; o caixa abaixo da 0.16.0 não tem
   a tela (o F9 bipa), e as duas chaves só avisam a versão (a mínima continua a da R4). Roteiro do dono:
-  `docs/implantacao/roteiro-release-r5.md` (README do PDV › decisão 141).
+  `docs/implantacao/roteiro-release-r5.md` (README do PDV › decisão 141). O resto (o "Salvar como orçamento", 24.2, e os
+  diálogos na importação, a reserva ao esvaziar e ao recuperar a suspensa) chega com a **0.16.1** (F3-B75; D291 (A)), sem
+  migração e sem tipo novo a anunciar; a mínima não muda. Roteiro curto: `docs/implantacao/roteiro-pdv-0.16.1.md` (README
+  do PDV › decisão 146).
 
 ### 24.2 Criar orçamento / pré-venda no PDV
 
@@ -3929,6 +3946,14 @@ Orçamento** (aba Vendas).
   (D118): sem o número no prazo, o orçamento fica salvo com o número pendente e a impressão é oferecida quando ele chegar
   (D254). Venda com complemento, combo de componente trocado, item de balança por valor ou pagamento lançado não vira orçamento
   (o caixa diz o motivo); o gelado vai dentro do preço (D253).
+- Entregue no F3-B73 (README do PDV › decisão 144): no F9, `Ctrl+S` salva e `Ctrl+P` imprime o escolhido na lista. Também
+  não vira orçamento a venda que veio de um orçamento importado, a em pagamento e a com acréscimo no total (o orçamento
+  não tem acréscimo). No mesmo commit do SQLite: o orçamento local com o número pendente, o evento, a auditoria e o
+  encerramento da venda sem venda (o `excluido_em`, nenhum evento da venda). O caixa espera o número até 8 s; sem ele, a
+  lista do F9 mostra "Nº pendente" e o `Ctrl+P` imprime quando o número chegar; o recusado pela nuvem fica "Nº recusado"
+  e o descartado no ERP sai da lista. O `Ctrl+P` imprime qualquer orçamento aberto da loja, só com `pdv.orcamento.criar`
+  ou `pdv.orcamento.importar`. A impressão é o layout simples da térmica: o template `orcamento` da nuvem (F3-B55) ainda
+  não roda no caixa (F3-Q51 = D294, padrão (A): o bloco F3-B76).
 - **FUT** (F3-Q47 = A, fora da Fase 3): Pré-venda de balcão (vendedor monta no PDV utilitário, caixa recebe): o usuário em modo utilitário salva como
   pré-venda; o caixa importa pelo código (mesmo fluxo de 24.1). Entre terminais, depende de sincronização (online).
 
@@ -3936,8 +3961,12 @@ Orçamento** (aba Vendas).
 
 - [ ] Orçamento válido importado mantém preços e desconto; vencido recalcula e avisa.
   — No caixa, F3-B63 (`OrcamentoCaixaTelasTests`, `OrcamentoVendaTests`): o válido com o preço e as duas parcelas do
-  desconto fora do limite; o vencido pelo cadastro, sem o desconto e com o aviso. Fica para depois: o item que pede um
-  diálogo na inclusão (complemento obrigatório, lote, balança) ainda não entra pela importação, só pela leitura normal.
+  desconto fora do limite; o vencido pelo cadastro, sem o desconto e com o aviso. O item que pede um diálogo na inclusão
+  (complemento obrigatório, lote, peso, combo, preço digitado) entra pela importação com o diálogo normal e o preço do
+  orçamento, no F3-B74 (`OrcamentoDialogosTelasTests`, `OrcamentoVendaTests`; README do PDV › decisão 145): um orçamento
+  com complemento, lote e pesável importado no caixa com os preços dele. Ficam de fora só a variação (D44), o item de
+  balança que não é o pesável (o vendido pela etiqueta, aviso "de balança"; o pesável também, sem o recurso da onda) e o
+  produto que o caixa não tem ou não vende. Chega às lojas com a 0.16.1 (F3-B75).
 - [ ] O mesmo orçamento não é convertido em dois caixas online. — A nuvem, no F3-B60: a segunda reserva é `409
   ORCAMENTO_INDISPONIVEL` com o caixa que segura (`orcamentos-eventos-online.test.ts`); o caixa chamando a reserva, no F3-B63.
   O caixa (F3-B63; README do PDV › decisão 140): o 409 recusa a importação com o número do caixa que segura
@@ -3945,8 +3974,10 @@ Orçamento** (aba Vendas).
   conferido pela consulta antes de seguir offline; só sem nenhuma resposta importa com o aviso. No mesmo caixa, o
   orçamento já numa venda aberta ou suspensa recusa.
 - [ ] Orçamento criado no PDV aparece em Vendas › Orçamentos do ERP.
-  Ainda não: o "Salvar como orçamento" é o resto do F3-B63, fora da 0.16.0; publicar a R5 sem ele é a F3-Q49 (D291;
-  padrão até a confirmação do dono: ★(A), o resto numa 0.16.1).
+  — No caixa, F3-B73 (README do PDV › decisão 144), para a 0.16.1 (D291): o e2e `OrcamentoSalvoE2ETests` salva a venda
+  como orçamento num caixa, o número volta da nuvem e sai impresso, o ERP mostra o orçamento com a origem "pdv", o mesmo
+  número e o mesmo total, e outro caixa o importa e converte. Também `OrcamentoSalvoCaixaTelasTests`,
+  `OrcamentoSalvoNoCaixaDadosTests` e `OrcamentoDaVendaTests`. Chega às lojas com a 0.16.1 (F3-B75).
 
 ---
 

@@ -360,6 +360,12 @@ export interface ValorConfiguracao {
    * cai no nível seguinte (a loja na empresa, a empresa no padrão), e o ERP avisa até alguém gravar um valor válido.
    */
   foraDaFaixa?: { empresa?: unknown; loja?: unknown };
+  /**
+   * F3-B74 (PDV 24.1; README da API › decisão 299): só na resposta do `PUT /configuracoes` que ligou
+   * `pdv.orcamento_pdv`, com a tecla do F9 (`pedidos_orcamentos`) da empresa em uso por outra ação habilitada: a
+   * chave gravou, o atalho não ligou, e o ERP avisa com o botão para a tabela de atalhos.
+   */
+  atalhoOcupado?: { tecla: string; acao: string };
 }
 
 /**

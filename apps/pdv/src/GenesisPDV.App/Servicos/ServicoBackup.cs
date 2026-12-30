@@ -216,7 +216,8 @@ public sealed class ServicoBackup(
         var abertas = await db.SessoesCaixa.AsNoTracking()
             .Where(s => s.Status != StatusSessaoCaixa.Fechada && s.ExcluidoEm == null).Select(s => (Guid?)s.Id).ToListAsync(ct);
         if (abertas.Count > 0 && await db.Vendas.AsNoTracking().AnyAsync(
-                v => abertas.Contains(v.SessaoCaixaId) && (v.Status == StatusVenda.EmAndamento || v.Status == StatusVenda.EmPagamento), ct))
+                v => abertas.Contains(v.SessaoCaixaId) && v.ExcluidoEm == null
+                     && (v.Status == StatusVenda.EmAndamento || v.Status == StatusVenda.EmPagamento), ct))
         {
             throw new RegraNegocioException(MensagemVendaEmAndamento);
         }

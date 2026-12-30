@@ -11214,8 +11214,9 @@ pela recomendação, aval do dono de 24/12/2026).
      "Personalizar" de uma loja) liga a linha `pedidos_orcamentos` **da empresa** na mesma transação
      (`ligarAtalhoOrcamento`), com a auditoria `editar` em `atalhos_pdv`; a loja sem a chave continua bipando, porque o caixa
      exige a chave e o recurso da onda. Com a tecla dela em uso por outra ação habilitada da empresa
-     (`uq_atalhos_pdv_tecla`), a chave grava e a linha não; o ERP só diz isso na ajuda da chave (trocar a tecla na aba
-     Atalhos) — o aviso com o botão para a tabela, como o plano pedia, fica para depois. Desligar a chave não mexe na
+     (`uq_atalhos_pdv_tecla`), a chave grava e a linha não; o ERP diz isso na ajuda da chave (trocar a tecla na aba
+     Atalhos) e, desde o F3-B74, a resposta do `PUT` diz qual ação ocupa a tecla e o ERP avisa com o botão para a
+     tabela (decisão 299). Desligar a chave não mexe na
      linha. O ERP também diz, na ajuda de `vendas.solicita_id_orcamento`, que ela só vale com `pdv.orcamento_pdv`. Nada
      muda no handler do `venda.finalizada` nem do `orcamento.convertido` (o caixa já manda o que a decisão 289 pede).
      Teste: o caso do F3-B63 no `formas-configuracoes.test.ts` (tecla ocupada não liga; ligada na empresa liga com a
@@ -11501,6 +11502,19 @@ pela recomendação, aval do dono de 24/12/2026).
      `lotes-motor.test.ts` (o motor direto com a opção e o `hoje` na fronteira; a venda do caixa e a Saída do acerto
      sem lote, no mesmo cenário, continuam baixando o vencido, o inativo e o excluído primeiro); `FormularioVenda.test.tsx`
      no ERP (o rótulo).
+
+299. **A tecla do F9 ocupada volta na resposta do `PUT /configuracoes`** (Fase 3, F3-B74; PDV 24.1, 28.1; completa a
+     decisão 292; README do ERP › decisão 134, do PDV › decisão 145; sem migração, sem rota nova). Antes, gravar
+     `pdv.orcamento_pdv = Sim` com a tecla do `pedidos_orcamentos` em uso por outra ação habilitada da empresa gravava a
+     chave e deixava a linha desligada sem dizer nada: o ERP só tinha a ajuda estática. Agora `ligarAtalhoOrcamento`
+     devolve a tecla e a ação que a ocupa (nulo quando ligou, quando já estava ligada ou sem a linha), e o `gravar`
+     devolve a mesma lista de sempre (a do `GET` dos grupos gravados) com o campo opcional
+     `atalhoOcupado: { tecla, acao }` só na chave `pdv.orcamento_pdv` (o `ValorConfiguracao` do shared ganhou o campo,
+     opcional: quem não o conhece não muda). A gravação continua igual (a chave grava, a linha não muda, a auditoria só
+     quando liga). O ERP mostra o aviso com o nome da ação e o botão "Abrir a tabela de atalhos". Teste:
+     `formas-configuracoes.test.ts` (o caso do F3-B63/F3-B74: a tecla ocupada não liga e a resposta traz a tecla e a
+     ação, só na chave; gravar de novo o mesmo valor não repete o aviso, porque a chave que não mudou não tenta ligar a
+     linha; a ligada não traz o campo; desligar não mexe).
 
 ### Operação – pouco disco: a limpeza de emergência antes de recusar (OP-B12)
 

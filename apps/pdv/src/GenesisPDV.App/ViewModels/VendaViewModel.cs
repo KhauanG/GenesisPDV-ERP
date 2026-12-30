@@ -707,6 +707,15 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
                 }
                 catch (RegraNegocioException e)
                 {
+                    // F3-B74: no item da importação do orçamento, a recusa (o estoque com o bloqueio, a regra do Core) deixa
+                    // o item de fora com o motivo e a importação segue, sem o pedido de outra liberação por cima do próximo.
+                    if (_importacao is { EmDialogo: not null })
+                    {
+                        await DesistirAsync();
+                        await DesistirDoDialogoAsync(e.Message.TrimEnd('.'));
+                        return;
+                    }
+
                     if (Dialogo == dialogo)
                     {
                         FecharDialogo();
@@ -723,6 +732,13 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
             },
             async erro =>
             {
+                if (_importacao is { EmDialogo: not null })
+                {
+                    await DesistirAsync();
+                    await DesistirDoDialogoAsync(erro is null ? MotivoLiberacaoCancelada : $"{MotivoLiberacaoCancelada} ({erro.TrimEnd('.')})");
+                    return;
+                }
+
                 FecharDialogo();
                 await DesistirAsync();
                 if (erro is not null)
@@ -752,8 +768,18 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
         }
     }
 
+    /// <summary>O motivo do item da importação do orçamento que ficou de fora porque a liberação não veio (F3-B74).</summary>
+    public const string MotivoLiberacaoCancelada = "liberação não concedida";
+
     public async Task RecarregarDoBancoAsync()
     {
+        if (_importacao is { } importacao)
+        {
+            ServicoVenda.DesistirDoItemDaImportacao(importacao);
+            _importacao = null;
+            _depoisDaImportacao = null;
+        }
+
         await ServicoVenda.RecarregarAsync();
         Dialogo = null;
         AtualizarTela();
@@ -764,6 +790,14 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
 
     public void FecharDialogo(int? selecionar = null, string? mensagem = null)
     {
+        if (_importacao is { EmDialogo: not null })
+        {
+            // F3-B74: um caminho que fecha o diálogo do item da importação sem incluí-lo (a liberação negada, a do estoque
+            // que pede registrar de novo): o item fica de fora com o motivo, e a importação segue.
+            _ = DesistirDoDialogoAsync(mensagem?.TrimEnd('.'));
+            return;
+        }
+
         Dialogo = null;
         AtualizarTela(selecionar);
         if (mensagem is not null)
@@ -899,8 +933,7 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
         }
 
         var item = resultado.Item;
-        FecharDialogo(item?.Sequencia, item is null ? null : $"{item.Descricao} incluído: {NumeroBr.Quantidade(item.Quantidade)} {item.Unidade} (balança).");
-        AbrirCascosSeNecessario(item);
+        await ConcluirInclusaoAsync(item, item is null ? null : $"{item.Descricao} incluído: {NumeroBr.Quantidade(item.Quantidade)} {item.Unidade} (balança).");
     }
 
     /// <summary>
@@ -942,8 +975,8 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
         }
 
         var item = resultado.Item;
-        FecharDialogo(item?.Sequencia, item is null ? null : $"{item.Descricao} incluído: {NumeroBr.Quantidade(item.Quantidade)} {item.Unidade} (peso digitado).{complemento}");
-        AbrirCascosSeNecessario(item);
+        await ConcluirInclusaoAsync(
+            item, item is null ? null : $"{item.Descricao} incluído: {NumeroBr.Quantidade(item.Quantidade)} {item.Unidade} (peso digitado).{complemento}");
     }
 
     /// <summary>
@@ -970,7 +1003,7 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
         var linhas = await ServicoVenda.IncluirComboAsync(combo, escolhas, quantidade, codigo, origemEntrada);
         MultiplicadorPendente = null;
         LimparPosVenda();
-        FecharDialogo(linhas[0].Sequencia, $"{combo.Kit.Descricao} incluído.");
+        await ConcluirInclusaoAsync(linhas[0], $"{combo.Kit.Descricao} incluído.", cascos: false);
     }
 
     /// <summary>Enter no último grupo do diálogo dos complementos: inclui o item com as opções escolhidas (PDV 10.2; F3-B15).</summary>
@@ -979,8 +1012,9 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
         AutorizacaoPeso? peso = null)
     {
         // O com complementos que pede preço (PDV 10.4; F3-B16): o diálogo do preço vem depois do dos complementos (os dois
-        // abrem pelo mesmo portão, o recurso da onda), e a inclusão leva as opções e o preço juntos.
-        if (ServicoVenda.PedePrecoNoCaixa(produto.Produto))
+        // abrem pelo mesmo portão, o recurso da onda), e a inclusão leva as opções e o preço juntos. O item do orçamento
+        // válido da importação (F3-B74) não abre: o preço é o do orçamento, com o adicional das opções por cima.
+        if (ServicoVenda.PedePrecoNaInclusao(produto.Produto, produto.Fator * quantidade))
         {
             await AbrirPrecoDigitadoAsync(produto, quantidade, codigo, origemEntrada, complementos, peso);
             return;
@@ -996,8 +1030,7 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
         var item = await ServicoVenda.IncluirAsync(produto, quantidade, codigo, origemEntrada, complementos: complementos, pesoDigitado: peso);
         MultiplicadorPendente = null;
         LimparPosVenda();
-        FecharDialogo(item.Sequencia, $"{item.Descricao} incluído com {complementos.Count} complemento(s).");
-        AbrirCascosSeNecessario(item);
+        await ConcluirInclusaoAsync(item, $"{item.Descricao} incluído com {complementos.Count} complemento(s).");
     }
 
     /// <summary>
@@ -1052,8 +1085,7 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
             loteDaLista: daLista, autorizacaoVencido: autorizacao, etiqueta: p.Etiqueta, pesoDigitado: p.Peso);
         MultiplicadorPendente = null;
         LimparPosVenda();
-        FecharDialogo(item.Sequencia, $"{item.Descricao} incluído: {lote.Texto}.{complemento}");
-        AbrirCascosSeNecessario(item);
+        await ConcluirInclusaoAsync(item, $"{item.Descricao} incluído: {lote.Texto}.{complemento}");
     }
 
     /// <summary>
@@ -1247,8 +1279,29 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
             produto, quantidade, codigo, origemEntrada, complementos: complementos, precoDigitado: preco, pesoDigitado: peso);
         MultiplicadorPendente = null;
         LimparPosVenda();
-        FecharDialogo(item.Sequencia, $"{item.Descricao} incluído por R$ {NumeroBr.Preco(item.PrecoUnitario)}.");
-        AbrirCascosSeNecessario(item);
+        await ConcluirInclusaoAsync(item, $"{item.Descricao} incluído por R$ {NumeroBr.Preco(item.PrecoUnitario)}.");
+    }
+
+    /// <summary>
+    /// O fim da inclusão de um diálogo (o peso, os complementos, o preço, o lote, o combo): fecha com a mensagem e pergunta
+    /// os "Cascos trazidos" (10.12). Com a importação do orçamento em curso (F3-B74), a linha entra nela e o diálogo do
+    /// próximo item abre (os cascos ficam para o fim, na ordem do orçamento).
+    /// </summary>
+    private async Task ConcluirInclusaoAsync(ItemVenda? item, string? mensagem, bool cascos = true)
+    {
+        if (_importacao is { EmDialogo: not null } importacao)
+        {
+            ServicoVenda.ConcluirItemDaImportacao(importacao, item);
+            Dialogo = null;
+            await SeguirImportacaoAsync();
+            return;
+        }
+
+        FecharDialogo(item?.Sequencia, mensagem);
+        if (cascos)
+        {
+            AbrirCascosSeNecessario(item);
+        }
     }
 
     /// <summary>Produto cheio retornável incluído ou alterado: pergunta os cascos trazidos (10.12). Devolve se abriu.</summary>
@@ -1493,7 +1546,8 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
 
     /// <summary>
     /// <c>F9</c> Pedidos/Orçamentos › Importar (PDV 24.1; F3-B63): o número ou a lista dos abertos da loja. Só com a chave da
-    /// loja e o recurso da onda (fora disso a tecla bipa, <see cref="AcaoLigada"/>); o "Salvar como orçamento" ainda não.
+    /// loja e o recurso da onda (fora disso a tecla bipa, <see cref="AcaoLigada"/>). Com a venda aberta, o Ctrl+S salva a
+    /// venda como orçamento (PDV 24.2; F3-B73) e o Ctrl+P imprime o escolhido na lista.
     /// </summary>
     [RelayCommand]
     private Task Orcamento() => Executar(async () =>
@@ -1515,6 +1569,29 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
     });
 
     /// <summary>
+    /// F9 › Ctrl+S › Enter (PDV 24.2; F3-B73): salva a venda como orçamento; a venda sai da tela (encerrada sem venda) e a
+    /// mensagem diz o número (e o aviso da impressora) ou o "número pendente", com os avisos do que se perdeu. A espera do
+    /// número leva até 8 s: o diálogo trava o Esc nela, e o fim só limpa a tela se o <paramref name="dialogo"/> ainda é o
+    /// aberto (nada da venda seguinte, o multiplicador ou um diálogo dela, é desfeito; só a mensagem aparece).
+    /// </summary>
+    public async Task SalvarComoOrcamentoAsync(DadosNovoOrcamento dados, DialogoViewModel? dialogo = null)
+    {
+        var salvo = await ServicoVenda.SalvarComoOrcamentoAsync(dados);
+        if (dialogo is null || ReferenceEquals(Dialogo, dialogo))
+        {
+            VendaRecuperada = false;
+            MultiplicadorPendente = null;
+            FecharDialogo(mensagem: salvo.Mensagem);
+        }
+        else
+        {
+            Mensagem = salvo.Mensagem;
+        }
+
+        _shell.AoMudarSituacao(_sync.Situacao);
+    }
+
+    /// <summary>
     /// Importa o orçamento do diálogo (ou da pergunta do início), fecha com o aviso, pergunta os "Cascos trazidos" de cada
     /// retornável que entrou (PDV 10.12, na ordem do orçamento) e só então segue com o <paramref name="depois"/>.
     /// </summary>
@@ -1522,8 +1599,110 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
     {
         var importado = await ServicoVenda.ImportarOrcamentoAsync(codigo);
         LimparPosVenda();
+        await MostrarOrcamentoImportadoAsync(importado, depois is null ? null : () => ContinuarAposVendedorAsync(depois));
+    }
+
+    /// <summary>A importação do orçamento com diálogos em curso (F3-B74; README › decisão 145); nula fora dela.</summary>
+    private ImportacaoOrcamento? _importacao;
+
+    /// <summary>O que roda depois dos "Cascos trazidos" do orçamento importado com diálogos (o vendedor e a venda seguem).</summary>
+    private Func<Task>? _depoisDaImportacao;
+
+    /// <summary>
+    /// O orçamento importado na tela: tudo já entrou, a mensagem e os "Cascos trazidos"; com itens que pedem diálogo
+    /// (F3-B74; PDV 24.1; README › decisão 145), o diálogo de cada um, um por vez na ordem do orçamento, e só no fim a
+    /// mensagem e os cascos.
+    /// </summary>
+    private async Task MostrarOrcamentoImportadoAsync(OrcamentoImportado importado, Func<Task>? depois)
+    {
+        if (importado.Importacao is { } importacao)
+        {
+            _importacao = importacao;
+            _depoisDaImportacao = depois;
+            Dialogo = null;
+            await SeguirImportacaoAsync();
+            return;
+        }
+
         FecharDialogo(mensagem: MensagemOrcamentoImportado(importado));
-        await AbrirCascosDoOrcamentoAsync(importado, depois is null ? null : () => ContinuarAposVendedorAsync(depois));
+        await AbrirCascosDoOrcamentoAsync(importado, depois);
+    }
+
+    /// <summary>
+    /// O próximo item da importação com diálogos: os que entram direto entram, e o próximo que pede diálogo abre o da
+    /// leitura normal (o título é o dele; a linha de status diz que é do orçamento). No fim da fila, a mensagem da
+    /// importação e os "Cascos trazidos" de cada retornável que entrou, na ordem do orçamento; sem nenhum item do orçamento
+    /// na venda, a recusa (a venda sai do orçamento e a reserva é solta).
+    /// </summary>
+    private async Task SeguirImportacaoAsync()
+    {
+        if (_importacao is not { } importacao)
+        {
+            return;
+        }
+
+        AtualizarTela();
+        while (await ServicoVenda.SeguirImportacaoAsync(importacao) is { } resultado)
+        {
+            MostrarMensagem($"Orçamento {importacao.Codigo}: {importacao.EmDialogo?.Descricao} pede a escolha (Esc deixa o item de fora).", erro: false);
+            try
+            {
+                if (await AbrirProximoDialogoAsync(resultado, null))
+                {
+                    return;
+                }
+
+                ServicoVenda.DesistirDoItemDaImportacao(importacao);
+            }
+            catch (RegraNegocioException e)
+            {
+                ServicoVenda.DesistirDoItemDaImportacao(importacao, e.Message.TrimEnd('.'));
+            }
+        }
+
+        var depois = _depoisDaImportacao;
+        _importacao = null;
+        _depoisDaImportacao = null;
+        OrcamentoImportado final;
+        try
+        {
+            final = await ServicoVenda.ConcluirImportacaoAsync(importacao);
+        }
+        catch (RegraNegocioException e)
+        {
+            FecharDialogo();
+            MostrarMensagem(e.Message, erro: true);
+            return;
+        }
+
+        LimparPosVenda();
+        FecharDialogo(mensagem: MensagemOrcamentoImportado(final));
+        await AbrirCascosDoOrcamentoAsync(final, depois);
+    }
+
+    /// <summary>
+    /// O Esc num diálogo (o <see cref="DialogoViewModel"/> sem outro destino): fecha. No diálogo de um item da importação
+    /// do orçamento (F3-B74), o item fica de fora com o aviso (<paramref name="motivo"/>, ou "diálogo cancelado") e o
+    /// próximo segue.
+    /// </summary>
+    public async Task DesistirDoDialogoAsync(string? motivo = null)
+    {
+        if (_importacao is not { EmDialogo: not null } importacao)
+        {
+            FecharDialogo();
+            return;
+        }
+
+        try
+        {
+            ServicoVenda.DesistirDoItemDaImportacao(importacao, motivo ?? ServicoVenda.MotivoDialogoCancelado);
+            Dialogo = null;
+            await SeguirImportacaoAsync();
+        }
+        catch (RegraNegocioException e)
+        {
+            MostrarMensagem(e.Message, erro: true);
+        }
     }
 
     /// <summary>
@@ -1674,9 +1853,7 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
             case TipoResultadoEntrada.OrcamentoImportado:
                 MultiplicadorPendente = null;
                 LimparPosVenda();
-                Mensagem = MensagemOrcamentoImportado(resultado.Orcamento!);
-                AtualizarTela();
-                await AbrirCascosDoOrcamentoAsync(resultado.Orcamento!, null);
+                await MostrarOrcamentoImportadoAsync(resultado.Orcamento!, null);
                 break;
         }
     }
@@ -2566,7 +2743,21 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
         VendaRecuperada = false;
         LimparPosVenda();
         await AtualizarSuspensasAsync();
-        FecharDialogo(mensagem: $"Venda {venda.NumeroExibicao} recuperada: continue ou conclua ({Mapa.Da(AcoesAtalho.ConcluirVenda).Tecla}).");
+        var mensagem = $"Venda {venda.NumeroExibicao} recuperada: continue ou conclua ({Mapa.Da(AcoesAtalho.ConcluirVenda).Tecla}).";
+        // F3-B74 (PDV 24.1): a suspensa manteve a reserva do orçamento até vencer; recuperá-la renova. O Del da lista
+        // (recuperar para cancelar, o "depois") não renova: o cancelamento solta a reserva logo em seguida.
+        var renovacao = depois is null ? await ServicoVenda.RenovarReservaOrcamentoAsync() : null;
+        FecharDialogo(mensagem: renovacao?.Aviso is { } aviso ? $"{mensagem} {aviso}" : mensagem);
+        if (renovacao is { Recusada: true })
+        {
+            AbrirDialogo(new DialogoConfirmacaoViewModel(
+                this,
+                $"Orçamento {renovacao.Codigo} na venda recuperada",
+                ServicoVenda.PerguntaRenovacaoRecusada(renovacao),
+                RemoverOrcamentoAsync));
+            return;
+        }
+
         if (depois is not null)
         {
             await depois();
@@ -3013,6 +3204,15 @@ public sealed partial class VendaViewModel : ViewModelBase, IDisposable
     /// </summary>
     public bool PedirLiberacaoDaRecusa(RegraNegocioException recusa)
     {
+        // F3-B74: no diálogo de um item da importação do orçamento, a recusa que se libera (o estoque com o bloqueio) deixa o
+        // item de fora com o motivo, como os itens que entram direto ("registre o item de novo" não serve ali); a importação
+        // segue com o próximo.
+        if (_importacao is { EmDialogo: not null } && recusa is EstoqueInsuficienteException)
+        {
+            _ = DesistirDoDialogoAsync(recusa.Message.TrimEnd('.'));
+            return true;
+        }
+
         switch (recusa)
         {
             case EstoqueInsuficienteException e:

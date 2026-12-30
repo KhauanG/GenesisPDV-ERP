@@ -2592,6 +2592,24 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
       roteiro do dono, em `docs/implantacao/roteiro-release-r5.md`.
     Testes: os do ERP não mudam (`Orcamentos.test.tsx` já cobre a reserva e o convertido; a tela lê o que a API manda).
 
+134. **Os avisos do orçamento no caixa nas Configurações** (Fase 3, F3-B74; PDV 24.1, 28.1; README da API › decisão 299,
+    do PDV › decisão 145). A ajuda estática das duas chaves continua; vêm dois avisos dinâmicos:
+    - **A tecla do F9 ocupada:** gravar "Orçamento PDV" (na empresa ou no "Personalizar" da loja) com a tecla do
+      Pedidos/orçamentos em uso por outra ação habilitada da empresa: a resposta do `PUT` traz `atalhoOcupado` na chave
+      e o ERP abre o aviso "O atalho do orçamento não foi ligado" com a tecla e o nome da ação que a ocupa
+      (`ROTULOS_ACOES_ATALHO`), os botões Fechar e "Abrir a tabela de atalhos" (a aba PDV com a âncora
+      `#tabela-atalhos`, `ROTA_TABELA_ATALHOS`; a tela rola até a tabela também quando já está na aba). A chave foi
+      gravada do mesmo jeito.
+    - **A pergunta que não aparece:** com "Solicita o número do orçamento" (`vendas.solicita_id_orcamento`, aba Vendas)
+      ligada e "Orçamento PDV" desligada na chave em vigor (a da empresa ou, na loja, a personalizada ou a herdada), o
+      campo mostra em laranja que a pergunta não aparece nos caixas (`data-aviso="pergunta-sem-orcamento"`). Com as
+      duas no mesmo formulário, o aviso segue a tela ao vivo; senão, a outra chave vem da API (`GET` do grupo `pdv`, na
+      loja com o `lojaId`).
+    Testes: `Configuracoes.test.tsx` (o aviso da tecla ocupada com o nome da ação e o botão que leva à tabela, conferida
+    pela rota e pela âncora `#tabela-atalhos`, sem o aviso quando ligou; a tabela aberta pela âncora que rola até ela
+    quando a lista carrega, e sem a âncora não rola; a pergunta sem o orçamento na empresa e na loja que herda, e sem o
+    aviso com as duas ligadas).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

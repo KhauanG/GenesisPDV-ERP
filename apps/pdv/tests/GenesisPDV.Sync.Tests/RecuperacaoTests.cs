@@ -680,6 +680,71 @@ public class RecuperacaoTests
     }
 
     [Fact]
+    public async Task Venda_salva_como_orcamento_continua_encerrada_e_fora_da_subida_depois_da_reidratacao()
+    {
+        // F3-B73 (README do PDV › decisão 144): o banco restaurado tem a venda encerrada como orçamento (o excluido_em, nenhum
+        // evento dela) e o orcamento.criado_no_caixa ainda a subir. A reidratação não a traz de volta à tela nem lhe dá
+        // evento; o do orçamento vai para depois dos da nuvem, ainda pendente, com o número pendente na linha local.
+        using var amb = await AtivadoAsync();
+        var agora = amb.Relogio.Agora;
+        await using (var db = amb.Fabrica.CreateDbContext())
+        {
+            db.SessoesCaixa.Add(new SessaoCaixaRegistro
+            {
+                Id = Sessao,
+                LojaId = ApiFalsa.LojaId,
+                CaixaId = ApiFalsa.CaixaId,
+                NumeroCaixa = 2,
+                TerminalId = Guid.CreateVersion7(),
+                OperadorId = Guid.CreateVersion7(),
+                DiaOperacional = DateOnly.FromDateTime(agora.UtcDateTime),
+                AbertaEm = agora,
+                FundoTroco = 0m,
+            });
+            await db.SaveChangesAsync(Ct);
+        }
+
+        var repo = new Data.Repositorios.RepositorioVendas(amb.Fabrica, amb.Relogio);
+        var operador = Guid.CreateVersion7();
+        var contexto = new ContextoVenda(Guid.CreateVersion7(), ApiFalsa.LojaId, 1, ApiFalsa.CaixaId, 2, Sessao);
+        var venda = Venda.Iniciar(Guid.CreateVersion7(), await repo.ReservarNumeroVendaAsync(Ct), contexto, operador, agora);
+        venda.AdicionarItem(new Core.Produtos.ProdutoResolvido(new Core.Produtos.ProdutoVenda(Guid.CreateVersion7(), 1, null, "ÁGUA CRYSTAL 500ML", "UN", 2.50m)),
+            4m, "1", agora);
+        await repo.SalvarEmAndamentoAsync(venda, ct: Ct);
+        var conteudo = OrcamentoDaVenda.Montar(venda);
+        var orcamento = new NovoOrcamento(
+            Guid.CreateVersion7(), ApiFalsa.LojaId, null, "CLIENTE DE TESTE", null, null, DateOnly.FromDateTime(agora.UtcDateTime), 15, null, null, 0m, null,
+            conteudo.SubtotalBruto, conteudo.Total, null, null, contexto.TerminalId, conteudo.Itens);
+        var evento = new EventoParaOutbox(IdGerador.Novo(), "orcamento.criado_no_caixa", 1, "orcamento", orcamento.Id, agora, "{}", new string('0', 64))
+        {
+            UsuarioId = operador,
+        };
+        await repo.EncerrarComoOrcamentoAsync(venda, orcamento, evento, new RegistroAuditoria("criar", operador, "orcamentos", orcamento.Id, "Venda salva como orçamento"), Ct);
+
+        // A nuvem tem a sequência 1 (perdida com o banco); a restauração pendente manda reidratar desde o backup.
+        var perdido = NaNuvem(amb, 1, "auditoria.registros", "auditoria", Guid.CreateVersion7(), new JsonObject { ["registros"] = new JsonArray(), ["logins"] = new JsonArray() });
+        await amb.Terminal.GravarConfiguracaoAsync(ChavesConfiguracaoTerminal.RestauracaoPendente,
+            new RestauracaoPendente(agora, "pdv-20261229-100000-000-periodico.db.gz", false, 0, agora.AddHours(-2)), ct: Ct);
+        using var ciclo = amb.CriarCiclo();
+        Assert.Equal(DesfechoHandshake.Liberado, (await ciclo.HandshakeAsync(Ct)).Desfecho);
+        Assert.Equal([0L], amb.Api.ConsultasRecuperar);
+
+        var eventos = await EventosAsync(amb);
+        Assert.Equal([(perdido, 1L, StatusEventoSaida.Confirmado), (evento.Id, 2L, StatusEventoSaida.Pendente)],
+            eventos.Select(e => (e.Id, e.SequenciaTerminal, e.Status)));
+        Assert.DoesNotContain(eventos, e => e.AgregadoId == venda.Id);
+        await using (var db = amb.Fabrica.CreateDbContext())
+        {
+            var linha = await db.Vendas.AsNoTracking().SingleAsync(v => v.Id == venda.Id, Ct);
+            Assert.Equal(StatusVenda.EmAndamento, linha.Status);
+            Assert.NotNull(linha.ExcluidoEm);
+            Assert.Equal(Data.Repositorios.ConsultasVendaLocal.CodigoOrcamentoPendente, (await db.Set<OrcamentoRegistro>().AsNoTracking().SingleAsync(Ct)).Codigo);
+        }
+
+        Assert.Null(await new Data.Repositorios.RepositorioVendas(amb.Fabrica, amb.Relogio).ObterVendaAtualAsync(Ct));
+    }
+
+    [Fact]
     public async Task Prova_de_que_nada_se_perdeu_dispensa_o_salto_e_sem_ela_a_restauracao_salta()
     {
         using var amb = await AtivadoAsync();
