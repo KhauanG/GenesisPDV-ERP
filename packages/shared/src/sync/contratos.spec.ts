@@ -111,7 +111,8 @@ describe('fixtures do protocolo de sincronização', () => {
     // teste de integração das consultas (API) e do `ApuracaoVetoresTests` (PDV); `vale.codigo.vetores.json` é do
     // `vales.spec.ts` e do `CodigoValeVetoresTests` (PDV); `atalhos.teclas.vetores.json` é do `cadastros.spec.ts` e do
     // `MapaAtalhosTests` (PDV); `lote.texto.vetores.json` é do `estoque.spec.ts` e do `LoteTests` (PDV; F3-B20);
-    // `cracha.vetores.json` é do `cracha.spec.ts` e do `CrachaTests` (PDV; F3-B27).
+    // `cracha.vetores.json` é do `cracha.spec.ts` e do `CrachaTests` (PDV; F3-B27); `orcamento.termico.vetores.json` é
+    // do `templates-termico.spec.ts` e do `TemplateTermicoVetoresTests` (PDV; F3-B76).
     const arquivos = readdirSync(pasta).filter(
       (f) => f.endsWith('.json') && (!f.endsWith('.payload.json') || f in SCHEMAS),
     );
@@ -126,6 +127,7 @@ describe('fixtures do protocolo de sincronização', () => {
         'atalhos.teclas.vetores.json',
         'lote.texto.vetores.json',
         'cracha.vetores.json',
+        'orcamento.termico.vetores.json',
       ].sort(),
     );
   });

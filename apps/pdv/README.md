@@ -7230,3 +7230,38 @@ reimpresso continua o original, com o número do caixa.
      - **Na sessão** (30/12/2026, Linux headless, 4 CPUs, sem outra carga): **mediana 50,5 ms, p95 62,5 ms, máximo
        152,5 ms** (uma inclusão só passou dos 150 ms); o do F3-B36 na mesma rodada, mediana 55 ms e p95 79 ms. Dentro da
        meta da PDV 32.4. **Falta repetir no caixa da loja Treino** (com o Windows e o disco de lá), como a decisão 127.
+148. **O orçamento salvo no caixa sai pelo template da loja, em texto da térmica** (Fase 3, F3-B76; PDV 24.2; ERP 9.6;
+     F3-Q51 = D294, padrão (A) até a confirmação do dono, reconfirmado em 29/12/2026; README da API › decisão 303, do
+     ERP › decisão 137). **Sem migração EF, chave, permissão, evento ou `<Version>` nova** (a versão sobe no F3-B68): o
+     `orcamento_logado` já desce no espelho `templates_documentos` (fluxo `operacao`), e a impressão entra no caixa com a
+     próxima versão; a API não muda para o caixa instalado.
+     - **O texto vem do HTML do template** (`GenesisPDV.Core/Templates/TemplateTermico.cs`), pelo mesmo algoritmo do
+       `packages/shared/src/templates-termico.ts` que a pré-visualização do ERP usa, conferido pelos mesmos vetores
+       (`orcamento.termico.vetores.json`, `TemplateTermicoVetoresTests`): os blocos (título, texto, duas colunas,
+       separador e a lista dos itens), o preenchimento das variáveis da ERP 9.6 com o catálogo e os sinônimos
+       (`CatalogoTemplateOrcamento`), sem caractere de controle no valor, e os valores do orçamento
+       (`ValoresTemplateOrcamento`: o cliente com o CPF/CNPJ mascarado, as datas, o vendedor, os itens com o código do
+       produto e os totais, o desconto somando o dos itens e o do total, reais com o meio para cima). HTML malformado não
+       lança. **O espaço das pontas é o do `trim` do JavaScript** (`EspacoDasPontas`, usado em todo corte de ponta da
+       conversão, no `Canonico` das variáveis, no desconto do item e no `ConstrutorEscPos.Quebrar`), e não o `Trim` do
+       .NET: os dois diferem no U+FEFF (o espaço invisível do texto colado, que o JavaScript corta e o .NET não; no CP860
+       sairia "?") e no U+0085 (o contrário). Os vetores têm os dois caracteres no texto, sozinhos num parágrafo, na
+       célula, no valor e dentro das chaves.
+     - **O papel** (`LayoutOrcamento.ImprimirTemplate`): o título centralizado e em negrito, cada linha quebrada na
+       palavra, as duas colunas com o valor à direita, cada item com o código e a descrição, "qtd un x preço" com o total
+       e o desconto do item quando houver. **O fim é sempre o do caixa**, que o template não tira: o separador, o
+       `Code128` do `ORC` + número (o campo da venda o lê para importar) e o "Documento não fiscal".
+     - **Qual template** (`ConsultasVendaLocal.TemplateOrcamentoAsync`): o padrão, ativo e não excluído da loja, senão o
+       de todas as lojas (a escolha do `GET /templates-documentos/padrao`). A empresa e a loja vêm do espelho formatadas
+       como o `valoresBase` da API (`DadosTemplateOrcamentoAsync`: o endereço, o CNPJ, o telefone ou o celular), o
+       documento do cliente do espelho `pessoas`, senão do cadastro rápido deste caixa.
+     - **O layout simples continua** (`ServicoVenda.ConteudoOrcamentoAsync`) sem template no espelho, com o **padrão de
+       fábrica** do seed (`TemplateTermico.ConteudoPadraoFabrica`, sem edição: não tem a data, a validade nem o
+       telefone que o layout simples tem), com o template que não dá nenhuma linha e com qualquer falha na conversão
+       (registrada no log): o orçamento nunca deixa de sair por causa do template.
+     - **Fora:** o cabeçalho e o rodapé do cupom (`cupom_cabecalho`, `cupom_rodape`) não entram: são do cupom da venda,
+       montado pelo layout do caixa perto da parte fiscal, e o orçamento não é cupom.
+     - Testes: `TemplateTermicoVetoresTests` (Core: os vetores do shared, o catálogo, os formatos, o HTML malformado) e
+       `OrcamentoSalvoCaixaTelasTests` (App: o salvar e o `Ctrl+P` com o template da loja no espelho, preferido ao de todas
+       as lojas, sem o excluído, o que não é padrão e o `script`; e o layout simples sem template, com o de fábrica e com
+       o que não dá linha).

@@ -291,6 +291,15 @@ public class ImpressoraTests
     }
 
     [Fact]
+    public void Quebra_corta_as_pontas_como_o_quebrarTermico_do_shared()
+    {
+        // O U+FEFF conta como espaço e o U+0085 não (o `trim` do JavaScript; F3-B76): a pré-visualização do ERP quebra igual.
+        Assert.Equal(["ab", "cd"], ConstrutorEscPos.Quebrar("ab\uFEFF cd", 4));
+        Assert.Equal(["\uFEFF\uFEFF e", "fgh"], ConstrutorEscPos.Quebrar("\uFEFF\uFEFF efgh", 4));
+        Assert.Equal(["ab\u0085", "cd"], ConstrutorEscPos.Quebrar("ab\u0085 cd", 4));
+    }
+
+    [Fact]
     public async Task Transporte_tcp_entrega_os_bytes_e_a_impressora_desligada_vira_falha()
     {
         using var ouvinte = new TcpListener(IPAddress.Loopback, 0);

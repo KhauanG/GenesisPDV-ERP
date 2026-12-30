@@ -2652,6 +2652,14 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     histórico do terminal descreve o comando publicado por uma migração da nuvem como "Fluxo catalogo (migração
     <tag>)" (texto da API). Teste: `Terminais.test.tsx` (a lista do menu e o `{ fluxo: 'operacao' }` no corpo).
 
+137. **A pré-visualização do orçamento mostra também o papel da térmica do caixa** (Fase 3, F3-B76; ERP 9.6; PDV 24.2;
+    F3-Q51 = D294, padrão (A); README da API › decisão 303, do PDV › decisão 148). No modal da pré-visualização do
+    template (Configurações › aba Orçamentos), quando a resposta traz o `termico` (só o `orcamento_logado`), abaixo do
+    quadro do A4 aparece "Na impressora térmica do caixa (48 colunas)", com a explicação curta e o texto num bloco
+    monoespaçado (`Code block`, texto puro: o React escapa, nada do template vira marcação). A ajuda da aba diz que o de
+    "impressão e envio" também sai no orçamento salvo no caixa, e que o padrão de fábrica, sem edição, sai no layout
+    próprio do caixa. Teste: `TemplatesDocumentos.test.tsx` (o texto térmico no modal, sem virar HTML).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

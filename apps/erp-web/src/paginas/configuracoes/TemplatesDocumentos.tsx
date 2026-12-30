@@ -11,6 +11,7 @@ import {
   Alert,
   Badge,
   Button,
+  Code,
   Group,
   Loader,
   Modal,
@@ -100,7 +101,8 @@ const doDetalhe = (d: TemplateDocumentoDetalhe): Rascunho => ({
  * formatado (Tiptap) nos `html` e o texto simples, em fonte fixa, nos da impressora térmica. As variáveis são as do
  * catálogo do shared, inseridas pela lista; a API recusa a desconhecida e sanitiza o HTML. O template usado é o marcado
  * como padrão: o da loja, senão o de todas as lojas (marcar outro desmarca o anterior). A pré-visualização mostra o
- * resultado com dados inventados num quadro isolado, sem script.
+ * resultado com dados inventados num quadro isolado, sem script; no `orcamento_logado`, também como o caixa o imprime na
+ * térmica (F3-B76; README do ERP › decisão 137).
  */
 export function TemplatesDocumentos({
   tipos,
@@ -557,6 +559,24 @@ export function TemplatesDocumentos({
               srcDoc={documentoImpressao('Pré-visualização', previa.formato, previa.conteudo)}
               style={{ width: '100%', height: 480, border: '1px solid var(--mantine-color-gray-4)' }}
             />
+            {/* `termico` ausente (uma API anterior ao F3-B76) ou nulo: sem o quadro da térmica. */}
+            {previa.termico ? (
+              <Stack gap={4}>
+                <Text size="sm" fw={500}>
+                  Na impressora térmica do caixa (48 colunas)
+                </Text>
+                <Text size="xs" c="dimmed">
+                  O caixa imprime o orçamento salvo nele com este texto, tirado do template: os títulos
+                  centralizados, uma linha por parágrafo, a tabela de duas colunas com o valor à direita e o
+                  código de barras do orçamento no fim. Enquanto o template padrão for o de fábrica, sem
+                  edição, o caixa usa o layout próprio dele.
+                </Text>
+                {/* Texto puro: o React escapa, e nada do template vira marcação aqui. */}
+                <Code block data-testid="previa-termica" style={{ width: 'fit-content', fontSize: 12 }}>
+                  {previa.termico}
+                </Code>
+              </Stack>
+            ) : null}
           </Stack>
         )}
       </Modal>

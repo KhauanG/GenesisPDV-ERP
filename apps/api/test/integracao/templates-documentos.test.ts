@@ -7,6 +7,7 @@
 import {
   renderizarTemplate,
   valoresDaVenda,
+  type PreVisualizacaoTemplate,
   type TemplateDocumentoDetalhe,
   type TemplateDocumentoResumo,
   type TemplatePadraoEmVigor,
@@ -431,6 +432,19 @@ describe('padrão em vigor e impressão', () => {
       conteudo: '<p>Maria Exemplo</p>',
       assunto: 'Orçamento 1024',
       desconhecidas: ['orcamento.inexistente'],
+      // F3-B76: o mesmo HTML sanitizado como o caixa o imprime na térmica (a desconhecida sai vazia, e a linha some).
+      termico: expect.stringMatching(
+        /^Maria Exemplo\n-{48}\n.*ORC01024.*\n\n.*Documento não fiscal/s,
+      ) as unknown,
     });
+    const venda = await http()
+      .post('/api/templates-documentos/pre-visualizar')
+      .set(bearer(token.gerente))
+      .send({
+        tipo: 'impressao_venda',
+        conteudo: '<p>{{venda.numero}}</p>',
+      });
+    expect(venda.status, JSON.stringify(venda.body)).toBe(200);
+    expect((venda.body as PreVisualizacaoTemplate).termico).toBeNull();
   });
 });

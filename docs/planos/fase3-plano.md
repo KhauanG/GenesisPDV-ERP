@@ -3135,7 +3135,7 @@ confirmação do dono; (B) segurar a R5. **O corpo do PR e o pedido de liberaç�
   pelo número de 8 s (`ServicoVenda.EsperaNumeroOrcamento`) com o "Nº pendente" na lista do F9 e a impressão depois; a linha
   adiada do criado conferida e testada. Fora: o template `orcamento` da nuvem na impressão (o caixa não tem o renderizador
   do HTML; imprime sempre o layout simples da térmica, `LayoutOrcamento`, a lacuna registrada na decisão 144, com a
-  F3-Q51 (D294) ao dono e o bloco **F3-B76** no padrão (A)). O e2e
+  F3-Q51 (D294) ao dono e o bloco **F3-B76** no padrão (A); feito no PR-30, decisão 148). O e2e
   `OrcamentoSalvoE2ETests` (os caixas 10 e 11, novos no `servidor.ts` do e2e) cobre o "Pronto".
 
 #### F3-B74 – Orçamento no caixa: os diálogos na importação, a reserva ao esvaziar e ao recuperar, e os avisos do ERP
@@ -3486,6 +3486,20 @@ confirmação do dono; (B) segurar a R5. **O corpo do PR e o pedido de liberaç�
   e sem ele).
 - **Pronto:** o orçamento salvo no caixa de teste sai com o texto do template da loja.
 - **Depende de:** F3-B55, F3-B73; a resposta da F3-Q51 (com a (C), o bloco sai do plano).
+- **Feito (30/12/2026, PR-30, no padrão (A) da F3-Q51; README da API › decisão 303, do ERP › decisão 137, do PDV ›
+  decisão 148; sem migração, sem `<Version>` nova: chega às lojas com a 0.17.0 do F3-B68).** A versão em texto é o
+  **texto extraído do HTML** do próprio `orcamento_logado` (sem uma variante a mais para a loja manter):
+  `packages/shared/src/templates-termico.ts` converte o HTML em blocos (título, texto, duas colunas, separador e a lista
+  dos itens) e os preenche com o catálogo do F3-B55; o caixa (`GenesisPDV.Core/Templates/TemplateTermico.cs`) faz o
+  mesmo, conferido pelos vetores `packages/shared/testes/sync/orcamento.termico.vetores.json`. O
+  `POST /templates-documentos/pre-visualizar` devolve o texto em `termico`, e o modal da aba Orçamentos o mostra. O
+  caixa imprime pelo template padrão da loja (senão o de todas as lojas) e põe sempre o fim dele (o `Code128` do `ORC` +
+  número e o "Documento não fiscal"); sem template, com o **padrão de fábrica** do seed (mais pobre que o layout simples)
+  ou com falha na conversão, o layout simples. **Conferido e fora:** o `cupom_cabecalho` e o `cupom_rodape` não entram
+  (são do cupom da venda, perto da parte fiscal; o orçamento não é cupom). Testes: shared (`templates-termico.spec.ts`,
+  os vetores), API (`templates.spec.ts`, `templates-documentos.test.ts`), ERP (`TemplatesDocumentos.test.tsx`) e PDV
+  (`TemplateTermicoVetoresTests`; `OrcamentoSalvoCaixaTelasTests`: o salvar e o `Ctrl+P` com o template no espelho e
+  sem ele).
 
 ---
 

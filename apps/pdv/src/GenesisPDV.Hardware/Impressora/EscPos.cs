@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text;
+using GenesisPDV.Core.Templates;
 
 namespace GenesisPDV.Hardware.Impressora;
 
@@ -305,7 +306,11 @@ public sealed class ConstrutorEscPos
         });
     }
 
-    /// <summary>Partes de até <paramref name="largura"/> caracteres, quebradas no último espaço (palavra maior, no meio).</summary>
+    /// <summary>
+    /// Partes de até <paramref name="largura"/> caracteres, quebradas no último espaço (palavra maior, no meio). O espaço
+    /// das pontas é o do <c>trim</c> do JavaScript (<see cref="EspacoDasPontas"/>): o <c>quebrarTermico</c> do shared, a
+    /// pré-visualização do template de orçamento no ERP, quebra igual.
+    /// </summary>
     public static IEnumerable<string> Quebrar(string texto, int largura)
     {
         if (string.IsNullOrEmpty(texto))
@@ -318,14 +323,14 @@ public sealed class ConstrutorEscPos
         while (resto.Length > largura)
         {
             var corte = resto.LastIndexOf(' ', largura);
-            if (corte <= 0 || string.IsNullOrWhiteSpace(resto[..corte]))
+            if (corte <= 0 || EspacoDasPontas.EmBranco(resto[..corte]))
             {
                 yield return resto[..largura];
                 resto = resto[largura..];
                 continue;
             }
 
-            yield return resto[..corte].TrimEnd();
+            yield return EspacoDasPontas.ApararFim(resto[..corte]);
             resto = resto[(corte + 1)..];
         }
 

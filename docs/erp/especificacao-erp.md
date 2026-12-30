@@ -1997,6 +1997,19 @@ remessa de boleto, WhatsApp) ficam para a fase deles.
 (F3-B61), e o envio ao cliente é o **"Copiar texto"**, colado no WhatsApp à mão; o `orcamento_nao_logado` (link público) fica
 guardado, sem uso, até o envio por e-mail e pelo link voltar (o F3-B64 não entra). A ajuda da aba diz isso.
 
+**O `orcamento_logado` também na térmica do caixa** (F3-B76; F3-Q51 = D294, padrão (A); README do ERP › decisão 137, da
+API › decisão 303, do PDV › decisão 148): o orçamento salvo no caixa (PDV 24.2) sai na impressora térmica com o template
+padrão da loja (senão o de todas as lojas), convertido em texto de 48 colunas pelo `blocosTermicos` do shared: o título
+(`h1`..`h4`) centralizado e em negrito, uma linha por parágrafo e por item de lista ("- " ou "1. "), a quebra (`br`), o
+separador (`hr`), a tabela de duas células em duas colunas com a da direita encostada à direita e a `{{orcamento.itens}}`
+como a lista dos itens (descrição, "qtd un x preço" e total, o desconto do item quando houver); a linha que tinha só
+variáveis e ficou vazia não sai. O caixa acrescenta sempre o fim dele (o código de barras `ORC` + número, que o campo da
+venda lê, e o "Documento não fiscal"). A pré-visualização do template (`POST /templates-documentos/pre-visualizar`) devolve
+esse texto em `termico` (nulo nos outros tipos), e o modal mostra "Na impressora térmica do caixa (48 colunas)" abaixo do
+quadro do A4. Enquanto o template padrão for o **de fábrica** (o do seed, sem edição), o caixa usa o layout simples dele
+(PDV 24.2), que já traz a data, a validade e o telefone. O cabeçalho e o rodapé do cupom da venda (`cupom_cabecalho`,
+`cupom_rodape`) não entram no orçamento.
+
 ### 9.7 Aba 7 – Financeiro [P4]
 
 Templates desta aba (`templates_documentos`, escolhidos pela linha `padrao` de cada tipo e loja — sem chave de

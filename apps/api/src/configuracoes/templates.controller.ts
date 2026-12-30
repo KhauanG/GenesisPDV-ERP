@@ -8,6 +8,7 @@ import {
   formatarCpfCnpj,
   formatoDoTipo,
   limparTextoTermico,
+  previaTermicaOrcamento,
   preVisualizarTemplateSchema,
   renderizarTemplate,
   ROTULOS_TIPO_TEMPLATE,
@@ -169,6 +170,15 @@ export class TemplatesController {
           ...variaveisDesconhecidas(q.tipo, assunto ?? ''),
         ]),
       ],
+      // F3-B76: o orçamento também como o caixa o imprime na térmica, do mesmo HTML sanitizado que desce ao espelho.
+      termico:
+        q.tipo === 'orcamento_logado'
+          ? previaTermicaOrcamento(
+              conteudo,
+              DADOS_EXEMPLO_TEMPLATE,
+              DADOS_EXEMPLO_TEMPLATE.valores['orcamento.codigo']!,
+            )
+          : null,
     };
   }
 

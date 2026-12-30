@@ -100,6 +100,7 @@ describe('<TemplatesDocumentos>', () => {
             conteudo: '<p>Orçamento 1234</p>',
             assunto: 'Orçamento 1234',
             desconhecidas: [],
+            termico: '          Orçamento 1234\n<b>Maria</b>\n||||| ORC01234 |||||',
           },
         };
       }
@@ -123,6 +124,10 @@ describe('<TemplatesDocumentos>', () => {
     expect(quadro).toHaveAttribute('sandbox', '');
     expect(quadro.getAttribute('srcdoc')).toContain('<p>Orçamento 1234</p>');
     expect(quadro.getAttribute('srcdoc')).toContain("default-src 'none'");
+    // F3-B76: o mesmo orçamento como o caixa o imprime na térmica, em texto puro (a marca não vira HTML).
+    const termica = screen.getByTestId('previa-termica');
+    expect(termica.textContent).toBe('          Orçamento 1234\n<b>Maria</b>\n||||| ORC01234 |||||');
+    expect(termica.querySelector('b')).toBeNull();
   });
 
   it('somente leitura: sem Novo, sem Gravar e sem Excluir; o editor HTML abre desabilitado', async () => {

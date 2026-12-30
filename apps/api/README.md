@@ -11679,6 +11679,36 @@ pela recomendação, aval do dono de 24/12/2026).
        `catalogo`, faz o caixa puxar de novo e ficar com o preço antigo, e a seguinte, que toca o produto na
        preparação, leva o preço da nuvem ao SQLite com versão acima do cursor.
 
+303. **O `orcamento_logado` em texto da térmica na pré-visualização** (Fase 3, F3-B76; F3-Q51 = D294, padrão (A) até a
+     confirmação do dono, reconfirmado em 29/12/2026; ERP 9.6; PDV 24.2; README do ERP › decisão 137, do PDV › decisão
+     148). **Sem migração** (a próxima livre continua a 0036), sem tipo de template, chave, permissão ou evento novo, sem
+     mudança no pull nem no `Esquema.g.cs`: o `orcamento_logado` já desce ao caixa (`TEMPLATES_PDV`, fluxo `operacao`), e
+     o caixa instalado (até o 0.16.1) segue imprimindo o layout simples dele sem saber de nada.
+     - **O texto vem do mesmo HTML**, sem uma variante a mais para a loja manter: `packages/shared/src/templates-termico.ts`
+       (`blocosTermicos`, `renderizarBlocosTermicos`, `textoTermico`, `previaTermicaOrcamento`) converte o HTML gravado
+       (já sanitizado, decisão 282) em blocos: título (`h1`..`h4`), texto (cada parágrafo, item de lista com "- " ou
+       "1. " e recuo no aninhado, linha do `pre`, a quebra do `br`), duas colunas (a linha de tabela com duas células e
+       sem a lista dos itens), separador (`hr`) e a lista dos itens (a `{{orcamento.itens}}`, com o sinônimo
+       `{{itens}}`, em qualquer lugar da linha). As outras marcas são texto corrido; `script`, `style`, `textarea`,
+       `option` e `noscript` saem inteiros; as entidades da sanitização e as numéricas são decodificadas (a desconhecida,
+       e o `&constructor;`, ficam como estão); HTML malformado não lança. No preenchimento, o valor passa pelo
+       `limparTextoTermico` (sem caractere de controle: um ESC viraria comando da impressora), a linha que só tinha
+       variáveis e ficou vazia sai, o valor com quebra vira várias linhas e a variável fora do catálogo sai vazia.
+     - **A paridade com o caixa** é pelos vetores `packages/shared/testes/sync/orcamento.termico.vetores.json`
+       (blocos, renderização, os valores do `valoresDoOrcamento`, os formatos de reais com o meio para cima e de
+       quantidade, o catálogo e o padrão de fábrica), que o `templates-termico.spec.ts` e o `TemplateTermicoVetoresTests`
+       do PDV conferem. Mudou o algoritmo, regenere os vetores a partir do `dist` do shared.
+     - **O `POST /templates-documentos/pre-visualizar`** devolve o campo novo `termico`: no `orcamento_logado`, o texto de
+       48 colunas do conteúdo já sanitizado com os dados de exemplo (com o fim fixo do caixa: o `ORC01024` do código de
+       barras e o "Documento não fiscal"); nulo nos outros tipos. Campo a mais na resposta, sem mudar os outros.
+     - **O padrão de fábrica** (`CONTEUDO_PADRAO_FABRICA_ORCAMENTO`, igual ao do seed; o `templates.spec.ts` confere)
+       não é impresso pelo caixa: é mais pobre que o layout simples (sem data, validade nem telefone), e o caixa só troca
+       de layout quando a loja edita o template.
+     - **Fora:** o cabeçalho e o rodapé do cupom (`cupom_cabecalho`, `cupom_rodape`; o plano pedia conferir) não entram:
+       são do cupom da venda, que o caixa monta com o layout dele perto da parte fiscal, e o orçamento não é cupom.
+       Testes: `templates-termico.spec.ts` (shared), `templates.spec.ts` (o seed igual à constante; a sanitização não
+       muda os blocos) e `templates-documentos.test.ts` (o `termico` do orçamento e o nulo da impressão da venda).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

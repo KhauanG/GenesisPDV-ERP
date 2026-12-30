@@ -1042,7 +1042,11 @@ recebido: README da API › decisão 287), e quatro pontos que são regra da loj
   - (B) Fazer a versão em texto do template já no PR-29b, antes do 0.16.1 (atrasa a release).
   - (C) Ficar com o layout simples de vez (o caixa nunca usa o template; o template vale só para o ERP).
   Na loja hoje: nada (D286). Registro: plano › F3-Q51, F3-B73 e F3-B76; README do PDV › decisão 144; roadmap §16
-  (D294).
+  (D294). **Seguindo a (A), o F3-B76 foi feito no PR-30 (30/12/2026; chega às lojas com a PDV 0.17.0):** o caixa
+  imprime o orçamento salvo com o texto do template da loja (o do ERP, convertido para a bobina, com o código de barras
+  e o "Documento não fiscal" do caixa no fim), e o ERP mostra na pré-visualização como ele sai na térmica. Enquanto a
+  loja não editar o template que veio de fábrica, o caixa continua com o layout simples, que traz mais informação que
+  ele (README do PDV › decisão 148, da API › decisão 303, do ERP › decisão 137).
 
 ## A marca de pre-release enquanto nenhuma loja usa o Genesis (29/12/2026)
 

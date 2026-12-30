@@ -1,6 +1,7 @@
 using GenesisPDV.Core.Caixa;
 using GenesisPDV.Core.Comum;
 using GenesisPDV.Core.Numeros;
+using GenesisPDV.Core.Templates;
 using GenesisPDV.Core.Vendas;
 using GenesisPDV.Data.Entidades;
 using GenesisPDV.Data.Repositorios;
@@ -159,7 +160,8 @@ public sealed partial class ServicoVenda
     /// <summary>
     /// Imprime um orçamento aberto do espelho da loja pelo id (o Ctrl+P do F9 e o salvar com o número no prazo): o salvo
     /// neste caixa, quando o número chegou, ou qualquer outro da lista (o do ERP, o de outro caixa). O layout simples da
-    /// térmica, pela fila de impressão (o template HTML da nuvem não roda no caixa: a lacuna da decisão 144). Exige
+    /// térmica ou o template de orçamento da loja convertido em texto (F3-B76, <see cref="ConteudoOrcamentoAsync"/>), pela
+    /// fila de impressão. Exige
     /// <c>pdv.orcamento.criar</c> ou <c>pdv.orcamento.importar</c> no operador (o orçamento leva o telefone do cliente e os
     /// preços negociados); recusa com o número ainda pendente (ou o evento recusado pela nuvem). Devolve o número e o aviso
     /// da impressora.
@@ -183,11 +185,51 @@ public sealed partial class ServicoVenda
             sessao.NomeLoja, CodigoOrcamento(numero), o.Data, o.Data.AddDays(o.DiasValidade), o.Nome, o.Telefone,
             [.. local.Itens.Select(i => new ItemOrcamentoImpresso(i.Quantidade, i.Unidade, i.Descricao, i.PrecoUnitario, i.ValorTotal))],
             o.SubtotalBruto, o.SubtotalBruto - o.Total, o.Total, o.Observacoes, sessao.Operador?.Nome ?? string.Empty);
-        var conteudo = LayoutOrcamento.Imprimir(dados, impressao.Colunas);
+        var conteudo = await ConteudoOrcamentoAsync(local, numero, dados, ct);
         var aviso = await impressao.ImprimirAsync(LayoutOrcamento.TipoDocumento, orcamentoId, conteudo,
             e => $"Orçamento {dados.Codigo} não impresso ({e}): ficou na fila (F7).", ct: ct,
             semImpressora: $"Sem impressora configurada: anote o número {dados.Codigo} para o cliente.");
         return new OrcamentoImpresso(dados.Codigo, aviso);
+    }
+
+    /// <summary>
+    /// O orçamento na térmica (F3-B76; README › decisão 148): pelo template <c>orcamento_logado</c> da loja no espelho (o
+    /// padrão da loja, senão o de todas), convertido em texto com os valores do orçamento (<see cref="TemplateTermico"/>) e
+    /// com o fim fixo do caixa (o <c>Code128</c> do número e o "Documento não fiscal"). Sem template, com o padrão de fábrica
+    /// (nunca editado pela loja, mais pobre que o layout simples), com o template que não deu nenhum bloco ou com qualquer
+    /// falha da conversão (registrada no log), o layout simples de sempre: o orçamento nunca deixa de sair por causa do
+    /// template.
+    /// </summary>
+    private async Task<byte[]> ConteudoOrcamentoAsync(OrcamentoLocal local, int numero, DadosOrcamentoImpresso simples, CancellationToken ct)
+    {
+        var o = local.Orcamento;
+        try
+        {
+            var template = await consultas.TemplateOrcamentoAsync(o.LojaId, ct);
+            if (template is not null && !TemplateTermico.EhPadraoDeFabrica(template))
+            {
+                var extra = await consultas.DadosTemplateOrcamentoAsync(o.LojaId, local, ct);
+                var valores = ValoresTemplateOrcamento.Montar(
+                    new OrcamentoTemplate(
+                        numero, o.Data, o.ValidoAte, extra.VendedorNome, o.Nome, extra.PessoaDocumento, o.Telefone, o.Email,
+                        o.Observacoes, o.CondicoesPagamento, o.SubtotalBruto, o.DescontoValor, o.Total,
+                        [.. local.Itens.Select(i => new ItemOrcamentoTemplate(
+                            extra.CodigosProduto.TryGetValue(i.ProdutoId, out var codigo) ? codigo : null, i.Descricao, i.Quantidade, i.Unidade,
+                            i.PrecoUnitario, i.DescontoItem, i.ValorTotal))]),
+                    extra.ValoresBase);
+                var blocos = TemplateTermico.Renderizar(TemplateTermico.Blocos(template), valores.Valores, valores.Itens);
+                if (blocos.Count > 0)
+                {
+                    return LayoutOrcamento.ImprimirTemplate(blocos, simples.Codigo, impressao.Colunas);
+                }
+            }
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            log.LogWarning(e, "Template de orçamento da loja não convertido: o orçamento {Codigo} sai no layout simples", simples.Codigo);
+        }
+
+        return LayoutOrcamento.Imprimir(simples, impressao.Colunas);
     }
 
     /// <summary>

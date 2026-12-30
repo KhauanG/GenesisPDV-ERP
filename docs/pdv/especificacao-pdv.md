@@ -3952,8 +3952,17 @@ Orçamento** (aba Vendas).
   encerramento da venda sem venda (o `excluido_em`, nenhum evento da venda). O caixa espera o número até 8 s; sem ele, a
   lista do F9 mostra "Nº pendente" e o `Ctrl+P` imprime quando o número chegar; o recusado pela nuvem fica "Nº recusado"
   e o descartado no ERP sai da lista. O `Ctrl+P` imprime qualquer orçamento aberto da loja, só com `pdv.orcamento.criar`
-  ou `pdv.orcamento.importar`. A impressão é o layout simples da térmica: o template `orcamento` da nuvem (F3-B55) ainda
-  não roda no caixa (F3-Q51 = D294, padrão (A): o bloco F3-B76).
+  ou `pdv.orcamento.importar`. A impressão é o layout simples da térmica (`LayoutOrcamento`).
+- Entregue no F3-B76 (F3-Q51 = D294, padrão (A); README do PDV › decisão 148): o salvar e o `Ctrl+P` imprimem pelo
+  template `orcamento_logado` padrão da loja no espelho (o da loja, senão o de todas as lojas; o fluxo `operacao` já o
+  desce), convertido em texto da térmica pelo mesmo algoritmo do shared (`TemplateTermico`, os vetores
+  `orcamento.termico.vetores.json`): o título centralizado e em negrito, uma linha por parágrafo, a tabela de duas
+  colunas com o valor à direita, o separador, a lista dos itens e as variáveis da ERP 9.6 preenchidas do espelho (a
+  empresa, a loja, o cliente com o documento, o vendedor, as datas, os itens e os totais). O fim é sempre o do caixa: o
+  `Code128` do `ORC` + número e o "Documento não fiscal". Sem template no espelho, com o **padrão de fábrica** do seed (sem
+  edição, mais pobre que o layout simples), com o que não dá nenhuma linha ou com qualquer falha na conversão (no log), o
+  layout simples de sempre. O cabeçalho e o rodapé do cupom (`cupom_cabecalho`, `cupom_rodape`) não entram (são do cupom
+  da venda).
 - **FUT** (F3-Q47 = A, fora da Fase 3): Pré-venda de balcão (vendedor monta no PDV utilitário, caixa recebe): o usuário em modo utilitário salva como
   pré-venda; o caixa importa pelo código (mesmo fluxo de 24.1). Entre terminais, depende de sincronização (online).
 

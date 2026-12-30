@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using GenesisPDV.Core.Numeros;
+using GenesisPDV.Core.Templates;
 using GenesisPDV.Core.Vendas;
 using GenesisPDV.Data.Entidades;
 using Microsoft.EntityFrameworkCore;
@@ -94,6 +95,13 @@ public sealed record VendaDaSessao(
 /// importação no caixa (F3-B63; PDV 24.1).
 /// </summary>
 public sealed record OrcamentoLocal(OrcamentoRegistro Orcamento, IReadOnlyList<ItemOrcamentoRegistro> Itens);
+
+/// <summary>
+/// O que o template de orçamento lê do espelho além do orçamento (F3-B76): a empresa e a loja já formatadas, o vendedor, o
+/// documento do cliente (sem máscara) e o código de cada produto dos itens.
+/// </summary>
+public sealed record DadosTemplateOrcamento(
+    IReadOnlyDictionary<string, string?> ValoresBase, string? VendedorNome, string? PessoaDocumento, IReadOnlyDictionary<Guid, int> CodigosProduto);
 
 /// <summary>A venda deste caixa ainda não encerrada que já tem o orçamento (F3-B63): o número e se está suspensa.</summary>
 public sealed record VendaComOrcamento(Guid VendaId, string NumeroExibicao, bool Suspensa);
@@ -369,6 +377,74 @@ public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
             PixCidadeRecebedor: loja.PixCidadeRecebedor ?? municipio,
             LogotipoUrl: loja.LogotipoUrl,
             LogotipoSha256: loja.LogotipoSha256);
+    }
+
+    /// <summary>
+    /// O template de orçamento em vigor na loja (F3-B76; README › decisão 148): o <c>orcamento_logado</c> padrão e ativo da
+    /// loja, senão o de todas as lojas (a mesma escolha do <c>GET /templates-documentos/padrao</c> da nuvem); nulo sem nenhum
+    /// no espelho (o caixa imprime o layout simples).
+    /// </summary>
+    public async Task<string?> TemplateOrcamentoAsync(Guid lojaId, CancellationToken ct = default)
+    {
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        return await db.Set<TemplateDocumentoRegistro>().AsNoTracking()
+            .Where(t => t.Tipo == "orcamento_logado" && t.Formato == "html" && t.Padrao && t.Ativo && t.ExcluidoEm == null
+                        && (t.LojaId == lojaId || t.LojaId == null))
+            .OrderBy(t => t.LojaId == null ? 1 : 0)
+            .Select(t => t.Conteudo)
+            .FirstOrDefaultAsync(ct);
+    }
+
+    /// <summary>
+    /// O que o template de orçamento precisa além da linha dele (F3-B76): a empresa e a loja formatadas como o
+    /// <c>valoresBase</c> da nuvem (<c>templates.controller.ts</c>: o endereço, o CNPJ com a máscara, o telefone ou o
+    /// celular), o nome do vendedor, o documento do cliente (o espelho, senão o cadastro rápido deste caixa) e o código de
+    /// cada produto dos itens.
+    /// </summary>
+    public async Task<DadosTemplateOrcamento> DadosTemplateOrcamentoAsync(Guid lojaId, OrcamentoLocal local, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(local);
+        await using var db = await fabrica.CreateDbContextAsync(ct);
+        var valores = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var empresa = await db.Set<EmpresaRegistro>().AsNoTracking().Where(e => e.ExcluidoEm == null).FirstOrDefaultAsync(ct);
+        valores["empresa.razao_social"] = empresa?.RazaoSocial;
+        valores["empresa.nome_fantasia"] = empresa is null ? null : empresa.NomeFantasia ?? empresa.RazaoSocial;
+        valores["empresa.cnpj"] = empresa is null ? null : ValoresTemplateOrcamento.Documento(empresa.Cnpj);
+        valores["empresa.telefone"] = empresa?.Telefone;
+        valores["empresa.email"] = empresa?.Email;
+        var loja = await db.Lojas.AsNoTracking().FirstOrDefaultAsync(l => l.Id == lojaId && l.ExcluidoEm == null, ct);
+        if (loja is not null)
+        {
+            var municipio = await db.Set<MunicipioRegistro>().AsNoTracking().Where(m => m.CodigoIbge == loja.MunicipioIbge).Select(m => m.Nome)
+                .FirstOrDefaultAsync(ct);
+            valores["loja.nome"] = loja.Nome;
+            valores["loja.nome_fantasia"] = loja.NomeFantasia;
+            valores["loja.razao_social"] = loja.RazaoSocial;
+            valores["loja.cnpj"] = ValoresTemplateOrcamento.Documento(loja.Cnpj);
+            valores["loja.ie"] = loja.Ie;
+            valores["loja.endereco"] = string.Join(" - ",
+                $"{loja.Logradouro}, {loja.Numero}{(string.IsNullOrEmpty(loja.Complemento) ? string.Empty : " " + loja.Complemento)}",
+                loja.Bairro,
+                municipio is null ? loja.Uf : $"{municipio}/{loja.Uf}");
+            valores["loja.telefone"] = loja.Telefone ?? loja.Celular;
+            valores["loja.frase_rodape_cupom"] = loja.FraseRodapeCupom;
+        }
+
+        var o = local.Orcamento;
+        var vendedor = o.VendedorId is { } v
+            ? await db.Usuarios.AsNoTracking().Where(u => u.Id == v).Select(u => u.Nome).FirstOrDefaultAsync(ct)
+            : null;
+        string? documento = null;
+        if (o.PessoaId is { } pessoa)
+        {
+            documento = await db.Pessoas.AsNoTracking().Where(p => p.Id == pessoa).Select(p => p.CpfCnpj).FirstOrDefaultAsync(ct)
+                        ?? await db.PessoasLocais.AsNoTracking().Where(p => p.Id == pessoa).Select(p => p.CpfCnpj).FirstOrDefaultAsync(ct);
+        }
+
+        var produtos = local.Itens.Select(i => i.ProdutoId).Distinct().ToList();
+        var codigos = await db.Produtos.AsNoTracking().Where(p => produtos.Contains(p.Id)).Select(p => new { p.Id, p.Codigo })
+            .ToDictionaryAsync(p => p.Id, p => p.Codigo, ct);
+        return new DadosTemplateOrcamento(valores, vendedor, documento, codigos);
     }
 
     /// <summary>
