@@ -3388,6 +3388,11 @@ confirmação do dono; (B) segurar a R5. **O corpo do PR e o pedido de liberaç�
   chegada do comando.
 - **Pronto:** nos casos (a) e (b), o dado certo aparece no caixa instalado, sem ninguém ir à loja.
 - **Depende de:** F3-B7.
+- [**Feito no F3-B67** (README da API › decisão 302, do ERP › 136; SYNC 17.6): como descrito, com o registro em
+  `apps/api/src/database/migracoes/ressincronizar-empresa.ts` (vazio) e o passo por tag `naTransacao` no executor. O lote
+  conta o `entregue_em` da **primeira** entrega do comando de migração (o do pedido à mão continua sendo o do ack), sob
+  uma trava consultiva da transação. O caso (b) ganhou o `tocarNaPreparacao` (o toque do `db:pos-restauracao` com filtro).
+  O ensaio com o PDV das tags é o `EnsaioMigracaoTests.cs`, ao lado do da restauração, no caixa 12 do servidor do e2e.]
 
 #### F3-B68 – Ressincronização sem parar o caixa: banco sombra no PDV (SYNC 6.11; MD 4.4.12) e a R6
 - **Tamanho:** G · **Rigor:** completo (sincronização)

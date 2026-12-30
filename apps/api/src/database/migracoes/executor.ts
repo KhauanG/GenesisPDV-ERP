@@ -40,10 +40,19 @@ export interface RelatoPreparacao {
 export type PreparacaoMigracao = (cliente: pg.ClientBase) => Promise<RelatoPreparacao | void>;
 
 /**
+ * Passo que roda **dentro** da transação da migração da tag, depois dos comandos dela e antes do commit (Fase 3,
+ * F3-B67; README da API › decisão 302): a migração que falha (ou o passo que falha) não deixa nada, e a migração já
+ * aplicada não o roda de novo. Hoje é o `ressincronizar_fluxo` da `RESSINCRONIZAR_POR_MIGRACAO`
+ * (`ressincronizar-empresa.ts`). Diferente da `PreparacaoMigracao`, que roda antes e fora da transação, e do
+ * `posMigracao` do `MigradorEmpresas`, que roda depois do commit (uma falha ali perderia o que ele grava).
+ */
+export type PassoNaTransacao = (cliente: pg.ClientBase, m: Migracao) => Promise<void>;
+
+/**
  * Executor próprio sobre o journal do drizzle-kit ("um schema, N bancos", roadmap Fase 0 › Riscos):
  * mantém a tabela interna do drizzle (`drizzle.__drizzle_migrations`, mesmo formato do migrador oficial), aplica
- * cada migração numa transação com `lock_timeout` (antes dela, a `preparacoes[tag]`, se houver) e confere o hash das
- * já aplicadas.
+ * cada migração numa transação com `lock_timeout` (antes dela, a `preparacoes[tag]`, se houver; dentro dela, depois dos
+ * comandos, o `naTransacao[tag]`, se houver) e confere o hash das já aplicadas.
  */
 export async function aplicarMigracoes(
   cliente: pg.ClientBase,
@@ -52,6 +61,7 @@ export async function aplicarMigracoes(
     lockTimeout?: string;
     ganchos?: Ganchos;
     preparacoes?: Readonly<Record<string, PreparacaoMigracao>>;
+    naTransacao?: Readonly<Record<string, PassoNaTransacao>>;
   } = {},
 ): Promise<{ aplicadas: string[]; ultima: string | null }> {
   await cliente.query('create schema if not exists drizzle');
@@ -86,6 +96,7 @@ export async function aplicarMigracoes(
       if (opcoes.lockTimeout)
         await cliente.query(`set local lock_timeout = '${opcoes.lockTimeout.replace(/'/g, '')}'`);
       for (const comando of m.comandos) await cliente.query(comando);
+      await opcoes.naTransacao?.[m.tag]?.(cliente, m);
       await cliente.query('insert into drizzle.__drizzle_migrations (hash, created_at) values ($1, $2)', [
         m.hash,
         m.quando,

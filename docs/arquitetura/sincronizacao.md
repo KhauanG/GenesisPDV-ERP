@@ -4549,6 +4549,30 @@ projetado** de uma coluna que o caixa já conhece, o comando não basta (o upser
 tocadas em lotes de até 500 pela preparação de uma migração implantada depois da projeção nova. **Tabela ou coluna nova**
 não leva comando: a volta do cursor é da migração EF do PDV (17.4).
 
+Feito no F3-B67 (README da API › decisão 302; `apps/api/src/database/migracoes/ressincronizar-empresa.ts`):
+
+| O que a migração ou o código muda | O que fazer |
+|---|---|
+| (a) Linhas que **passaram a entrar** no filtro do fluxo | Marcar a tag em `RESSINCRONIZAR_POR_MIGRACAO`: o comando basta (o caixa não tem essas linhas) |
+| (b) O **valor projetado** de uma coluna que o caixa já conhece | O comando **não** basta: o caixa ignora a linha com a mesma `versao`. A preparação de uma tag num merge **depois** de a projeção nova estar no ar toca as linhas (`tocarNaPreparacao`: fora da transação, lotes de 500, `genesis.forcar_versao`), e elas descem sem comando |
+| (c) **Tabela ou coluna nova** | Sem comando: o caixa antigo a descarta. A volta do cursor (e da versão local) é da migração EF da versão nova do PDV (17.4) |
+
+- **Na transação da migração:** o executor roda o passo da tag (`naTransacao`) depois dos comandos dela e antes de
+  gravar o hash e do `commit`; a migração que falha (até no `commit`) não deixa comando, e a já aplicada não roda de novo.
+  O comando vai a todo terminal `ativo` e `desativando` (o `ressincronizarFluxos(tx, 'todas', fluxos)` do pedido à mão,
+  sem usuário), um por fluxo.
+- **Só a API que conhece a tag entrega:** o heartbeat lê as tags do journal da própria API
+  (`apps/api/drizzle/empresa`) e deixa o comando de tag desconhecida pendente, sem entregar nem gastar.
+- **Lotes pelo `entregue_em`:** o comando com `parametros.migracao` ganha o `entregue_em` na **primeira** entrega (no
+  pedido à mão ele continua sendo o do primeiro ack). O comando ainda não entregue só desce ao terminal se menos de 2
+  **outros** terminais da empresa receberam um nos últimos 5 min (`LOTE_TERMINAIS_MIGRACAO`, `JANELA_LOTE_MIGRACAO_MS`
+  em `apps/api/src/sync/comandos.ts`), sob uma trava consultiva da transação (dois heartbeats ao mesmo tempo não passam
+  os dois do limite). O já entregue desce de novo até o ack (entrega ao menos uma vez, 21.1), e os fluxos da mesma
+  migração descem juntos (um lugar no lote). O pedido à mão no ERP (sem `migracao`) sai na hora. O caixa que fica
+  offline segura o lugar dele só pelos 5 min.
+- **O caixa ignora o parâmetro a mais** (o `ressincronizar_fluxo` do PDV lê só o `fluxo`): o PDV instalado (0.13.0 e
+  0.14.0 no ensaio do `compatibilidade.sh`) recebe o comando como o do ERP.
+
 ---
 
 ## 18. Tempo real, intervalos e backoff

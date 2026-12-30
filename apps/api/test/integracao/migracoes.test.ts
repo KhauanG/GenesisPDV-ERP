@@ -1,26 +1,14 @@
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { lerMigracoes, PASTA_MIGRACOES_EMPRESA } from '../../src/database/migracoes/journal.js';
 import { posMigracaoSemAdmin } from '../../src/plataforma/provisionamento.js';
 import { consultar, criarAmbiente, SENHA_TESTE, type Ambiente, type EmpresaTeste } from './ambiente.js';
+import { acrescentarMigracao, copiarPastaMigracoes } from './journal-teste.js';
 
 let amb: Ambiente;
 let empresas: EmpresaTeste[];
 let pasta: string;
-
-/** Acrescenta uma migração ao journal de uma cópia da pasta `drizzle/empresa`. */
-function acrescentarMigracao(tag: string, sql: string): void {
-  const caminho = join(pasta, 'meta', '_journal.json');
-  const journal = JSON.parse(readFileSync(caminho, 'utf8')) as {
-    entries: Array<{ idx: number; when: number; tag: string }>;
-  };
-  const ultima = journal.entries.at(-1)!;
-  journal.entries.push({ ...ultima, idx: ultima.idx + 1, when: ultima.when + 1000, tag });
-  writeFileSync(caminho, JSON.stringify(journal, null, 2));
-  writeFileSync(join(pasta, `${tag}.sql`), sql);
-}
 
 const login = (codigo: number) =>
   amb.http().post('/api/auth/login').send({ codigoEmpresa: codigo, login: 'admin', senha: SENHA_TESTE });
@@ -33,8 +21,7 @@ beforeAll(async () => {
     await amb.entrar(e.codigo, 'admin', e.senha);
     empresas.push(e);
   }
-  pasta = mkdtempSync(join(tmpdir(), 'genesis-migracoes-'));
-  cpSync(PASTA_MIGRACOES_EMPRESA, pasta, { recursive: true });
+  pasta = copiarPastaMigracoes('genesis-migracoes-');
 });
 
 afterAll(async () => {
@@ -52,7 +39,11 @@ async function statusMigracao(tag: string) {
 
 describe('db:migrate:empresas (ADR-02; MD 2.12; ERP 19.7)', () => {
   it('aplica uma migração nova nas 3 empresas, canário primeiro, com hash registrado', async () => {
-    acrescentarMigracao('0003_teste_coluna', 'alter table empresa add column teste_fase0 varchar(10);');
+    acrescentarMigracao(
+      pasta,
+      '0003_teste_coluna',
+      'alter table empresa add column teste_fase0 varchar(10);',
+    );
     const r = await amb.servicos.migrador.migrarTodas({
       pasta,
       posMigracao: posMigracaoSemAdmin(amb.servicos.controle),
@@ -98,6 +89,7 @@ describe('db:migrate:empresas (ADR-02; MD 2.12; ERP 19.7)', () => {
     // Objeto conflitante só na 3ª empresa faz a migração falhar lá.
     await consultar(terceira!.nomeBanco, 'create table teste_conflito (id int)');
     acrescentarMigracao(
+      pasta,
       '0004_teste_tabela',
       'create table teste_conflito (id uuid primary key, nome varchar(10));',
     );
@@ -178,7 +170,7 @@ describe('db:migrate:empresas (ADR-02; MD 2.12; ERP 19.7)', () => {
 
   it('falha no canário interrompe a execução: as demais nem começam', async () => {
     await consultar(empresas[0]!.nomeBanco, 'create table teste_canario (id int)');
-    acrescentarMigracao('0005_teste_canario', 'create table teste_canario (id int);');
+    acrescentarMigracao(pasta, '0005_teste_canario', 'create table teste_canario (id int);');
     const r = await amb.servicos.migrador.migrarTodas({ pasta });
     expect(r.interrompida).toBe(true);
     expect(r.canarios[0]).toMatchObject({ status: 'falhou' });
@@ -192,7 +184,7 @@ describe('db:migrate:empresas (ADR-02; MD 2.12; ERP 19.7)', () => {
 
   it('avisos de uma preparação de dados chegam ao resultado, ao log do "Aplicar" e à auditoria (F2-B2)', async () => {
     const [, segunda] = empresas;
-    acrescentarMigracao('0006_teste_preparacao', 'select 1;');
+    acrescentarMigracao(pasta, '0006_teste_preparacao', 'select 1;');
     // Como a do 0017 (relatório do preenchimento da seq_lancamento): só a 2ª empresa tem o que relatar.
     const r = await amb.servicos.migrador.migrarTodas({
       pasta,

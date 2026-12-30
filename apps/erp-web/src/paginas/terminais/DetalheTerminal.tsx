@@ -228,7 +228,8 @@ export function DetalheTerminal() {
                   Todos os fluxos
                 </Menu.Item>
                 <Menu.Divider />
-                {FLUXOS.filter((f) => f !== 'operacao').map((f) => (
+                {/* Todos os fluxos, `operacao` inclusive (F3-B7; F3-B67, decisão 136 do README do ERP). */}
+                {FLUXOS.map((f) => (
                   <Menu.Item key={f} onClick={() => acoes.ressincronizar.mutate({ id: t.id, fluxo: f })}>
                     {ROTULOS_FLUXO[f] ?? f}
                   </Menu.Item>

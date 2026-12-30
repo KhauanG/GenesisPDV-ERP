@@ -1,9 +1,9 @@
 # Tags do PDV em que o compatibilidade.sh roda também o ensaio do banco restaurado (F3-B71, F3-Q50 = D292; README da API
 # › decisão 297): o EnsaioRestauracaoTests.cs, ao lado, é copiado para o projeto E2E da tag extraída e roda depois do
-# roteiro dela. Toda tag daqui tem de estar no tags-compatibilidade.txt: com a matriz padrão, a que não está (saiu de
-# lá ou foi digitada errado) faz o script sair com 2; quem tira uma tag da matriz tira daqui também. Com tags na linha de
-# comando, só roda a que está entre elas. Uma por linha, no formato pdv-vX.Y.Z; linha vazia e o que vem depois de `#`
-# são ignorados. A tag nova entra quando o ensaio compila e passa nela (o arquivo só usa o que existe igual nas tags da
-# lista).
+# roteiro dela; desde o F3-B67 (decisão 302), também o EnsaioMigracaoTests.cs, depois dele. Toda tag daqui tem de estar
+# no tags-compatibilidade.txt: com a matriz padrão, a que não está (saiu de lá ou foi digitada errado) faz o script sair
+# com 2; quem tira uma tag da matriz tira daqui também. Com tags na linha de comando, só roda a que está entre elas. Uma
+# por linha, no formato pdv-vX.Y.Z; linha vazia e o que vem depois de `#` são ignorados. A tag nova entra quando o
+# ensaio compila e passa nela (o arquivo só usa o que existe igual nas tags da lista).
 pdv-v0.13.0 # o mais antigo em uso
 pdv-v0.14.0

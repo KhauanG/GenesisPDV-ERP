@@ -11627,6 +11627,58 @@ pela recomendação, aval do dono de 24/12/2026).
        `rodar-homologacao.sh` (checks, cargas e o teste de dois caixas do F3-B70 quando existir; imprime só a tabela).
        Não rodados no servidor nesta sessão (shellcheck limpo; o `carga-no-limite.sh` rodou aqui).
 
+302. **Ressincronização publicada pela migração da nuvem: o registro por tag, o passo na transação, a tag conhecida e
+     a entrega em lotes** (Fase 3, F3-B67; SYNC 6.11, 17.4, 17.6; ERP 12.4; D263, decidida pelo dono em 24/12/2026).
+     **Sem migração de esquema** (a próxima livre continua a 0036), sem mudança no protocolo, no `Esquema.g.cs` ou no
+     PDV instalado, e **nenhuma migração deste PR é marcada** (o registro nasce vazio: a API que confere a tag e entrega
+     em lotes tem de estar no ar antes da primeira migração marcada).
+     - **O registro** `RESSINCRONIZAR_POR_MIGRACAO` (tag → fluxos; `src/database/migracoes/ressincronizar-empresa.ts`,
+       ao lado das preparações), com a regra de quando declarar no cabeçalho do arquivo e na SYNC 17.6: (a) linhas que
+       **passaram a entrar** no filtro de um fluxo = marcar a tag (o comando basta); (b) **valor projetado** de uma
+       coluna que o caixa já conhece = o comando **não** basta (o upsert do PDV ignora a linha com a mesma `versao`):
+       a preparação de uma tag num merge **depois** da projeção nova toca as linhas (`tocarNaPreparacao`, o
+       `tocarTabela` do `db:pos-restauracao`, agora exportado e com filtro: fora da transação, lotes de 500,
+       `genesis.forcar_versao`, a mesma janela de 90 dias em `vales` e `vendas_status_pdv`), e elas descem sem comando;
+       (c) **tabela ou coluna nova** = nada (o caixa antigo a descarta; a volta do cursor é da migração EF do PDV, SYNC
+       17.4). O `ressincronizar-empresa.spec.ts` confere que toda chave do registro é uma tag do journal com fluxos
+       conhecidos.
+     - **O passo na transação** (`executor.ts`, `naTransacao` por tag): roda depois dos comandos da migração e antes do
+       `insert` em `drizzle.__drizzle_migrations` e do `commit`, na mesma conexão. O `MigradorEmpresas` monta os passos
+       do registro (`passosRessincronizacao`: `ressincronizarFluxos(tx, 'todas', fluxos, null, { migracao: tag })`) e
+       põe no relato da empresa o aviso "ressincronizar_fluxo (fluxos) pedido a N terminal(is) pela <tag>…" só depois
+       de a migração ficar aplicada. O `posMigracao` não serviria: roda depois do commit, e uma falha ali perderia o
+       comando. A migração que falha (até no `commit`, pela FK adiada do teste) não deixa comando; a repetição não roda
+       a já aplicada. A opção `ressincronizar` do migrador troca o registro nos testes, junto com a `pasta`.
+     - **O comando** leva `parametros: { fluxo, migracao: <tag> }` e vai a todo terminal `ativo` e `desativando` (o
+       revogado não). O caixa ignora o parâmetro a mais (o PDV 0.13.0 e o 0.14.0 no ensaio abaixo). O histórico do
+       terminal no ERP descreve "Fluxo catalogo (migração <tag>)".
+     - **Só a API que conhece a tag entrega** (`heartbeat.ts`): as empresas migram antes de a API nova subir
+       (`implantar.sh`, passos 3 e 4); a API antiga, ainda no ar, deixa o comando pendente (não o gasta com a projeção
+       velha). As tags vêm do journal da própria API (`tagsDoJournal`, lido uma vez); o `criarServicos` aceita
+       `tagsMigracaoEmpresa` para os testes e o e2e.
+     - **A entrega em lotes** (`LOTE_TERMINAIS_MIGRACAO = 2`, `JANELA_LOTE_MIGRACAO_MS = 5 min`, `sync/comandos.ts`):
+       o comando de migração ganha o `entregue_em` na **primeira** entrega (o do pedido à mão continua sendo o do
+       primeiro ack, `coalesce`), e o ainda não entregue só desce ao terminal se menos de 2 **outros** terminais da
+       empresa receberam um nos últimos 5 min, contados sob `pg_advisory_xact_lock(hashtext('genesis:lote_migracao'))`
+       (dois heartbeats ao mesmo tempo não passam os dois). O já entregue desce de novo até o ack (ao menos uma vez), os
+       fluxos da mesma migração descem juntos (um lugar no lote) e o pedido à mão no ERP sai na hora. O caixa que recebe
+       e cai segura o lugar só pelos 5 min. Com 10 caixas, a última recebe em ~25 min; o merge com migração marcada
+       continua depois das 17h (riscos do plano).
+     - **ERP** (README do ERP › decisão 136): o menu Ressincronizar do terminal mostra também o fluxo `operacao`.
+     - **Testes:** `test/integracao/ressincronizacao-migracao.test.ts` (journal de teste: a marcada grava o comando de
+       cada fluxo para os ativos e o desativando, a não marcada nenhum; a falha no `commit` nenhum e a correção uma vez;
+       a tag desconhecida não desce e a conhecida desce com o `entregue_em`; o lote de 2, o próprio terminal fora da
+       conta (o segundo comando de migração do t1 desce com o lote cheio), a repetição até o ack, o pedido à mão na hora,
+       o lote seguinte depois dos 5 min e o desativando no lote depois dele; o toque do caso (b) só nas linhas do
+       filtro, em lotes de 1 com linhas fora do filtro no meio, sem comando; o histórico; o journal de teste é o
+       `test/integracao/journal-teste.ts`, o mesmo do `migracoes.test.ts` e do ensaio) e o **ensaio com o PDV das
+       tags** (`test/e2e-pdv/ensaio-restauracao/
+       EnsaioMigracaoTests.cs` e `migracao.ts`, no controle da decisão 297; o `compatibilidade.sh` o roda depois do
+       ensaio do banco restaurado, nas tags de `tags.txt`, no caixa 12): (a) a pessoa que passa a ser relevante pela
+       migração marcada aparece no SQLite; (b) a migração que muda o preço sem mudar a `versao`, marcada com
+       `catalogo`, faz o caixa puxar de novo e ficar com o preço antigo, e a seguinte, que toca o produto na
+       preparação, leva o preço da nuvem ao SQLite com versão acima do cursor.
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

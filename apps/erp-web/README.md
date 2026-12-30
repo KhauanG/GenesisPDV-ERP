@@ -2645,6 +2645,13 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     `terminais.test.ts` da integração da API (o `eventoMaisAntigoEm` do heartbeat no detalhe, e nulo quando ele não
     manda).
 
+136. **O menu Ressincronizar do terminal mostra também o fluxo Operação** (Fase 3, F3-B67; ERP 12.4; SYNC 6.11, 17.6;
+    D263; README da API › decisão 302). O fluxo `operacao` ganhou tabelas no F3-B7 (orçamentos, itens do orçamento e o
+    status das vendas no PDV), e o menu, que o escondia, passa a listar `FLUXOS` inteiro: "Todos os fluxos" e os sete
+    fluxos, "Operação" por último; a escolha manda o `{ fluxo }` à rota que já existia, sem mudança no contrato. O
+    histórico do terminal descreve o comando publicado por uma migração da nuvem como "Fluxo catalogo (migração
+    <tag>)" (texto da API). Teste: `Terminais.test.tsx` (a lista do menu e o `{ fluxo: 'operacao' }` no corpo).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

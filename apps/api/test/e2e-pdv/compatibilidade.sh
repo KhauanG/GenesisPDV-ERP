@@ -9,7 +9,10 @@
 # 297), roda em seguida, contra a mesma API, o ensaio do banco restaurado: o EnsaioRestauracaoTests.cs desta árvore,
 # copiado para o projeto E2E da tag extraída, pede ao controle do servidor (E2E_PORTA_CONTROLE, a porta da API - 1,
 # 3396 com o padrão: nenhum outro script do e2e a usa; só nessas tags, nas outras o controle não sobe) o backup, a
-# restauração e o db:pos-restauracao com a API parada e confere no SQLite do caixa da tag que o preço do ERP chega. No
+# restauração e o db:pos-restauracao com a API parada e confere no SQLite do caixa da tag que o preço do ERP chega; e,
+# depois dele, o ensaio da ressincronização publicada pela migração (F3-B67; README da API › decisão 302): o
+# EnsaioMigracaoTests.cs, da mesma pasta, pede ao mesmo controle as migrações de teste dos casos (a) e (b) da SYNC 17.6
+# e confere o valor no SQLite. As duas rodadas são separadas (uma classe por vez: as duas não rodam em paralelo). No
 # fim de cada tag derruba a API, que apaga os bancos que criou. Uso, da raiz:
 #   apps/api/test/e2e-pdv/compatibilidade.sh [pdv-v0.13.0 pdv-v0.14.0 ...] [-- <opções do dotnet test>]
 # Sem tags: as de tags-compatibilidade.txt, ao lado deste script (o mais antigo em uso e as publicadas desde ele; F3-B37A,
@@ -28,6 +31,7 @@ porta_controle="$((porta - 1))"
 arquivo_tags="$raiz/apps/api/test/e2e-pdv/tags-compatibilidade.txt"
 pasta_ensaio="$raiz/apps/api/test/e2e-pdv/ensaio-restauracao"
 classe_ensaio="GenesisPDV.E2E.Tests.EnsaioRestauracaoTests"
+classe_ensaio_migracao="GenesisPDV.E2E.Tests.EnsaioMigracaoTests"
 tags=()
 while [[ $# -gt 0 && "$1" != "--" ]]; do tags+=("$1"); shift; done
 [[ "${1:-}" == "--" ]] && shift
@@ -118,7 +122,7 @@ for tag in "${tags[@]}"; do
     destino="$temporario/apps/pdv/tests/GenesisPDV.E2E.Tests"
     [[ -d "$destino" ]] || { echo "compatibilidade: $tag sem o projeto $destino para o ensaio" >&2; exit 1; }
     cp "$pasta_ensaio"/*.cs "$destino/"
-    filtro=(--filter-not-class "$classe_ensaio")
+    filtro=(--filter-not-class "$classe_ensaio" --filter-not-class "$classe_ensaio_migracao")
     controle_da_tag="$porta_controle"
   fi
 
@@ -158,6 +162,17 @@ for tag in "${tags[@]}"; do
         --minimum-expected-tests 1 --filter-class "$classe_ensaio"
     ) || status=$?
   fi
+  # O ensaio da migração (F3-B67), depois do da restauração, no caixa 12 e com o próprio journal de teste.
+  if [[ $status -eq 0 && $ensaio -eq 1 ]]; then
+    echo "compatibilidade: $tag — ensaio da ressincronização publicada pela migração"
+    (
+      cd "$temporario/apps/pdv"
+      GENESIS_E2E_API="http://127.0.0.1:$porta/" GENESIS_E2E_ESTADO="$estado" GENESIS_E2E_EXIGIR=1 \
+        GENESIS_E2E_CONTROLE="http://127.0.0.1:$porta_controle/" \
+        dotnet test --project tests/GenesisPDV.E2E.Tests -c Release --no-build --fail-skips on \
+        --minimum-expected-tests 1 --filter-class "$classe_ensaio_migracao"
+    ) || status=$?
+  fi
   if [[ $status -ne 0 ]]; then
     echo "Últimas linhas do log da API:"
     tail -n 80 "$log" || true
@@ -165,7 +180,7 @@ for tag in "${tags[@]}"; do
     resumo+=("$tag: FALHOU")
   else
     sufixo=""
-    if ((ensaio)); then sufixo=" (com o ensaio do banco restaurado)"; fi
+    if ((ensaio)); then sufixo=" (com os ensaios do banco restaurado e da migração)"; fi
     resumo+=("$tag: ok$sufixo")
   fi
   encerrar_api

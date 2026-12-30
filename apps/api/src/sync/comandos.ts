@@ -107,15 +107,28 @@ export async function garantirComandoRevogar(
 }
 
 /**
+ * Entrega em lotes do `ressincronizar_fluxo` publicado por uma migração da nuvem (Fase 3, F3-B67; SYNC 17.6; README da
+ * API › decisão 302): o comando com `parametros.migracao` desce a no máximo `LOTE_TERMINAIS_MIGRACAO` terminais da
+ * empresa a cada `JANELA_LOTE_MIGRACAO_MS`, contados pelo `entregue_em` (o heartbeat o grava na primeira entrega), para
+ * os caixas não baixarem o catálogo todos juntos no banco de 512 MB, nem ao abrir a loja de manhã. O pedido à mão no
+ * ERP (sem `migracao`) sai na hora.
+ */
+export const LOTE_TERMINAIS_MIGRACAO = 2;
+export const JANELA_LOTE_MIGRACAO_MS = 5 * 60_000;
+
+/**
  * Mudança estrutural (MD 6.4 regra 3; SYNC 6.7): `ressincronizar_fluxo` de cada fluxo para os terminais que ainda
  * falam com a nuvem (`ativo`/`desativando`) da loja informada ou, com `'todas'`, de todas as lojas (mudança de cadastro
- * da empresa inteira, como `tipos_estoque.vendavel`). Devolve quantos terminais foram alcançados.
+ * da empresa inteira, como `tipos_estoque.vendavel`). Com `migracao` (F3-B67), o comando leva a tag em
+ * `parametros.migracao` e o heartbeat o entrega só quando a API tem a tag no journal, em lotes; o caixa ignora o
+ * parâmetro a mais. Devolve quantos terminais foram alcançados.
  */
 export async function ressincronizarFluxos(
   tx: DbEmpresa,
   lojas: { lojaId: string } | 'todas',
   fluxos: readonly Fluxo[],
   usuarioId: string | null = null,
+  opcoes: { migracao?: string } = {},
 ): Promise<number> {
   if (!fluxos.length) return 0;
   const alvos = await tx
@@ -130,7 +143,8 @@ export async function ressincronizarFluxos(
     );
   const ids = alvos.map((t) => t.id);
   for (const fluxo of [...new Set(fluxos)]) {
-    await enfileirarComandos(tx, ids, { tipo: 'ressincronizar_fluxo', parametros: { fluxo }, usuarioId });
+    const parametros = opcoes.migracao ? { fluxo, migracao: opcoes.migracao } : { fluxo };
+    await enfileirarComandos(tx, ids, { tipo: 'ressincronizar_fluxo', parametros, usuarioId });
   }
   return ids.length;
 }

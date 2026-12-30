@@ -904,6 +904,40 @@ describe('<DetalheTerminal> (ERP 12.4)', () => {
     expect(screen.queryByText('Cobra diferente')).not.toBeInTheDocument();
   });
 
+  it('Ressincronizar lista todos os fluxos, Operação inclusive, e manda o fluxo escolhido (F3-B67)', async () => {
+    const u = userEvent.setup();
+    const { chamadas } = renderizarDetalhe(DETALHE(), PERMISSOES, [
+      ({ url, metodo }) =>
+        metodo === 'POST' && url.pathname === `/api/terminais/${T1}/ressincronizar`
+          ? { corpo: { comandoId: '01928f3a-0000-7000-8000-0000000000d1' } }
+          : undefined,
+    ]);
+    await screen.findByRole('heading', { name: 'Loja 1 - Ice Beer Hermes · Caixa 02' });
+    await u.click(screen.getByRole('button', { name: 'Ressincronizar' }));
+    await u.click(await screen.findByRole('menuitem', { name: 'Operação' }));
+    // Os itens do menu (o Mantine os mantém no DOM depois de fechá-lo).
+    expect(
+      within(screen.getByRole('menu', { hidden: true }))
+        .getAllByRole('menuitem', { hidden: true })
+        .map((m) => m.textContent),
+    ).toEqual([
+      'Todos os fluxos',
+      'Configuração',
+      'Acesso (usuários e PINs)',
+      'Referências fiscais',
+      'Catálogo (produtos e preços)',
+      'Estoque',
+      'Pessoas',
+      'Operação',
+    ]);
+    await waitFor(() =>
+      expect(
+        chamadas.find((c) => c.metodo === 'POST' && c.url.pathname === `/api/terminais/${T1}/ressincronizar`)
+          ?.corpo,
+      ).toEqual({ fluxo: 'operacao' }),
+    );
+  });
+
   it('só terminais.ver: nenhuma ação', async () => {
     renderizarDetalhe(DETALHE({ hardwareAlterado: true }), ['terminais.ver']);
     await screen.findByRole('heading', { name: 'Loja 1 - Ice Beer Hermes · Caixa 02' });

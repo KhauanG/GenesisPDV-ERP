@@ -15,6 +15,10 @@
  * - `POST /pos-restauracao`: o `db:pos-restauracao --empresa <código>` de verdade (a CLI, num processo à parte, como na
  *   VPS e no `pos-restauracao.test.ts`), com a API parada; devolve a saída dela (só contagens).
  *
+ * Desde o F3-B67 (README da API › decisão 302), o mesmo controle tem as operações do ensaio da ressincronização
+ * publicada pela migração (`migracao.ts`, pedidas pelo `EnsaioMigracaoTests.cs`): `/migracao-preparar` com a API no
+ * ar, e `/migracao-a`, `/migracao-b1` e `/migracao-b2` com a API parada (o `migrar-empresas` antes de a API subir).
+ *
  * O resultado é JSON (`{ ok, seq_versao?, saida? }`); erro é 500 com a mensagem. Uma operação por vez (a segunda
  * recebe 409). Os bancos de cópia (`<controle>_bkp` e `<controle>_rst`, do mesmo prefixo do banco de controle do
  * processo) saem na limpeza do `servidor.ts` (`RecursosE2ePdv.limpar`) e, depois de um `kill -9`, no
@@ -35,6 +39,7 @@ import { promisify } from 'node:util';
 import { posMigracaoSemAdmin } from '../../../src/plataforma/provisionamento.js';
 import type { Servicos } from '../../../src/servicos.js';
 import { conectar, consultar, urlDoBanco } from '../../integracao/ambiente.js';
+import { ensaioMigracao } from './migracao.js';
 
 const PASTA_API = fileURLToPath(new URL('../../..', import.meta.url));
 const executar = promisify(execFile);
@@ -45,6 +50,8 @@ export interface OpcoesControleRestauracao {
   nomeBanco: string;
   bancoControle: string;
   servicos: Servicos;
+  /** O produto do estado (o do preço do ensaio da migração, F3-B67). */
+  produtoId: string;
   /** Fecha a aplicação Nest (a API parada). */
   pararApi: () => Promise<void>;
   /** Cria e escuta de novo a aplicação, na mesma porta e com os mesmos serviços (a API de volta). */
@@ -136,7 +143,15 @@ export async function iniciarControleRestauracao(o: OpcoesControleRestauracao): 
     }
   }
 
+  const migracao = ensaioMigracao(o);
   const operacoes: Record<string, () => Promise<Record<string, unknown>>> = {
+    '/migracao-preparar': migracao.operacoes['/migracao-preparar']!,
+    ...Object.fromEntries(
+      ['/migracao-a', '/migracao-b1', '/migracao-b2'].map((op) => [
+        op,
+        () => comApiParada(migracao.operacoes[op]!),
+      ]),
+    ),
     '/backup': () =>
       comApiParada(async () => {
         await copiarBanco(o.nomeBanco, backup);
@@ -195,11 +210,11 @@ export async function iniciarControleRestauracao(o: OpcoesControleRestauracao): 
     if (!operacao) return responder(404, { ok: false, erro: 'operação desconhecida' });
     if (encerrando) return responder(503, { ok: false, erro: new ControleEncerrado().message });
     if (emAndamento) return responder(409, { ok: false, erro: 'outra operação em andamento' });
-    console.log(`e2e PDV: ensaio do banco restaurado: ${req.url}`);
+    console.log(`e2e PDV: controle dos ensaios: ${req.url}`);
     emAndamento = operacao()
       .then((r) => responder(200, { ok: true, ...r }))
       .catch((e: unknown) => {
-        console.error(`e2e PDV: ensaio do banco restaurado: ${req.url} falhou`, e);
+        console.error(`e2e PDV: controle dos ensaios: ${req.url} falhou`, e);
         responder(500, { ok: false, erro: e instanceof Error ? e.message : String(e) });
       })
       .finally(() => {
@@ -235,6 +250,7 @@ export async function iniciarControleRestauracao(o: OpcoesControleRestauracao): 
         servidor.closeAllConnections();
         await emAndamento?.catch(() => undefined);
         await sentinela.end().catch(() => undefined);
+        migracao.limpar();
       })();
       return encerrado;
     },

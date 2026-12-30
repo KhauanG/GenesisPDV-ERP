@@ -145,6 +145,12 @@ function plataformaDoSo(so: string | null | undefined): 'windows_x64' | 'linux_x
   return null;
 }
 
+/** O fluxo do `ressincronizar_fluxo` e, no publicado por uma migração da nuvem (F3-B67, decisão 302), a tag dela. */
+function descricaoRessincronizarFluxo(p: { fluxo?: string; migracao?: string }): string {
+  const fluxo = `Fluxo ${String(p.fluxo ?? '')}`;
+  return typeof p.migracao === 'string' ? `${fluxo} (migração ${p.migracao})` : fluxo;
+}
+
 export class TerminaisErp {
   constructor(
     private readonly controle: BancoControle,
@@ -1234,7 +1240,7 @@ export class TerminaisErp {
         titulo: `Comando ${c.tipo}`,
         descricao:
           c.tipo === 'ressincronizar_fluxo'
-            ? `Fluxo ${String((c.parametros as { fluxo?: string }).fluxo ?? '')}`
+            ? descricaoRessincronizarFluxo(c.parametros as { fluxo?: string; migracao?: string })
             : c.tipo === 'mensagem'
               ? String((c.parametros as { texto?: string }).texto ?? '')
               : null,

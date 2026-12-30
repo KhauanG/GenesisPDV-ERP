@@ -25,8 +25,19 @@ export const PASTA_DRIZZLE = resolve(aqui, '..', '..', '..', 'drizzle');
 export const PASTA_MIGRACOES_CONTROLE = join(PASTA_DRIZZLE, 'controle');
 export const PASTA_MIGRACOES_EMPRESA = join(PASTA_DRIZZLE, 'empresa');
 
+const lerJournal = (pasta: string) =>
+  JSON.parse(readFileSync(join(pasta, 'meta', '_journal.json'), 'utf8')) as Journal;
+
+/**
+ * As tags do journal, sem ler os `.sql` (F3-B67; README da API › decisão 302): o heartbeat só entrega o comando
+ * `ressincronizar_fluxo` de uma migração (`parametros.migracao`) cuja tag está no journal da própria API.
+ */
+export function tagsDoJournal(pasta: string): ReadonlySet<string> {
+  return new Set(lerJournal(pasta).entries.map((e) => e.tag));
+}
+
 export function lerMigracoes(pasta: string): Migracao[] {
-  const journal = JSON.parse(readFileSync(join(pasta, 'meta', '_journal.json'), 'utf8')) as Journal;
+  const journal = lerJournal(pasta);
   return journal.entries
     .slice()
     .sort((a, b) => a.idx - b.idx)
