@@ -117,6 +117,17 @@ public interface IRepositorioVendas
         IReadOnlyList<EventoParaOutbox>? seguintes = null);
 
     /// <summary>
+    /// "Salvar como orçamento" (PDV 24.2; Fase 3, F3-B73): num commit só, o orçamento local (<c>orcamentos</c> e
+    /// <c>itens_orcamento</c> com <c>versao = 0</c> e <c>criado_localmente = 1</c>, MD 4.2, o código pendente), o
+    /// <paramref name="evento"/> (<c>orcamento.criado_no_caixa</c>) no outbox, a auditoria e o encerramento da venda sem
+    /// venda: a linha em <c>vendas_orcamento_locais</c> e o <c>excluido_em</c> na venda (o status não muda, nenhum
+    /// <c>venda.cancelada</c>, o número fica sem uso; README do PDV › decisão 144). Libera a tela. Recusa a venda que não
+    /// está em andamento no banco e a de uma sessão de caixa já fechada.
+    /// </summary>
+    Task EncerrarComoOrcamentoAsync(
+        Venda venda, NovoOrcamento orcamento, EventoParaOutbox evento, RegistroAuditoria auditoria, CancellationToken ct = default);
+
+    /// <summary>
     /// Grava a venda já suspensa (<c>Venda.Suspender</c>; PDV 22.3; F3-B23) com a linha de <c>vendas_suspensas_locais</c> e
     /// a auditoria num commit, e libera a tela. Com <paramref name="limite"/> (<c>pdv.limite_venda_em_aberto</c>), conta as
     /// outras suspensas dentro da mesma transação e recusa no limite (0 = não deixa suspender); nulo = sem limite. A

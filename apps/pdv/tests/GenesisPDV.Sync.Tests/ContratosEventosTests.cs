@@ -24,8 +24,8 @@ public class ContratosEventosTests
     /// (F3-B21), e o cadastro rápido de cliente da <see cref="FabricaEventos.PessoaCriadaNoCaixa"/> (F3-B38). As de
     /// <c>vale.*</c> (F3-B41) saem da <see cref="FabricaEventosVale"/> desde o F3-B48 (<see cref="ContratoValeTests"/>).
     /// As do <c>troca.registrada</c> (F3-B43) saem da <see cref="FabricaEventosTroca"/> desde o F3-B47
-    /// (<see cref="ContratoTrocaTests"/>). As de <c>orcamento.*</c> (F3-B60) só têm o hash conferido aqui até a fábrica
-    /// do caixa, no F3-B63.
+    /// (<see cref="ContratoTrocaTests"/>). O <c>orcamento.criado_no_caixa</c> (F3-B60) sai da
+    /// <see cref="FabricaEventos.OrcamentoCriadoNoCaixa"/> desde o F3-B73; o <c>orcamento.convertido</c> só tem o hash aqui.
     /// </summary>
     public static readonly string[] Payloads =
     [
@@ -328,6 +328,32 @@ public class ContratosEventosTests
         Assert.Empty(evento.Dependencias);
         Assert.Equal(pessoa.CriadoEm, evento.OcorridoEm);
         AssertMesmoPayload("pessoa.criada_no_caixa.payload.json", evento);
+    }
+
+    [Fact]
+    public void Orcamento_salvo_no_caixa_da_a_fixture()
+    {
+        // F3-B73 (PDV 24.2): o "Salvar como orçamento" do F9 com o cliente pelo nome, o vendedor e 5% no total (como o ERP
+        // grava o percentual; o caixa grava o desconto em valor). Sem pessoa, sem dependência; com o cliente do cadastro
+        // rápido deste caixa, depende dele como a venda.
+        var orcamento = new NovoOrcamento(
+            Guid.Parse("01a18770-2398-7803-b8cd-a88b436d76e2"), Loja, null, "BAR DO ZE", null, "11999990000", new DateOnly(2026, 10, 29), 15,
+            Guid.Parse("01a18790-e1a7-7f5c-8e8f-a8e0284d82e5"), "percentual", 19.14m, 5m, 382.80m, 363.66m, "PIX na retirada", "Retira sábado", Terminal,
+            [new ItemNovoOrcamento(Guid.Parse("01a18770-b44c-7e9a-81f7-6d1c2dbc2134"), 1, Guid.Parse("01a1875b-4061-7e2a-9e57-4f7aa0ee89ae"),
+                "CERV BRAHMA LT 350ML", "UN", 120m, 3.19m, 0m, 382.80m)]);
+        var evento = FabricaEventos.OrcamentoCriadoNoCaixa(orcamento, Guid.CreateVersion7(), Maria, Inicio, Sessao);
+
+        Assert.Equal(("orcamento.criado_no_caixa", 1, "orcamento", orcamento.Id, (Guid?)Maria, (Guid?)Sessao),
+            (evento.Tipo, evento.VersaoSchema, evento.AgregadoTipo, evento.AgregadoId, evento.UsuarioId, evento.SessaoCaixaId));
+        Assert.Empty(evento.Dependencias);
+        Assert.Equal(new DateOnly(2026, 11, 13), orcamento.ValidoAte);
+        AssertMesmoPayload("orcamento.criado_no_caixa.payload.json", evento);
+
+        var pessoa = Guid.Parse("01a187b9-0000-7000-8000-0000000000c1");
+        var comCliente = FabricaEventos.OrcamentoCriadoNoCaixa(orcamento with { PessoaId = pessoa }, Guid.CreateVersion7(), Maria, Inicio, clienteLocal: true);
+        Assert.Equal([DependenciaOutbox.Pessoa(pessoa)], comCliente.Dependencias);
+        Assert.Empty(FabricaEventos.OrcamentoCriadoNoCaixa(orcamento with { PessoaId = pessoa }, Guid.CreateVersion7(), Maria, Inicio).Dependencias);
+        Assert.Throws<InvalidOperationException>(() => FabricaEventos.OrcamentoCriadoNoCaixa(orcamento with { Itens = [] }, Guid.CreateVersion7(), Maria, Inicio));
     }
 
     [Fact]

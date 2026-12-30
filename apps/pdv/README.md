@@ -6828,7 +6828,8 @@ reimpresso continua o original, com o número do caixa.
        genérico ou "Solicita preço", balança, variação, lote, complemento obrigatório) e o produto que o caixa não tem ou
        não vende não entram; a tela diz quais, e o operador os inclui pela leitura normal. A parcela do desconto no total
        encolhe na proporção, como o item removido. O plano pedia abrir o diálogo normal com o preço do orçamento mantido:
-       fica para um bloco seguinte (a ordem dos diálogos encadeados com a importação é a mesma do vendedor forçado).
+       feito no F3-B74 (decisão 145: o complemento obrigatório, o lote, o peso, o combo e o preço abrem o diálogo; a
+       variação, a balança por etiqueta e o produto que o caixa não tem ou não vende continuam de fora).
      - **A parcela do desconto do orçamento** é a terceira do desconto no total no Core (ao lado da do operador e do
        crédito dos cascos), fora do limite do operador como o desconto do item que veio dele; o F6 por cima passa a origem
        a `operador` e só a parte dele conta no limite; com mais de uma parcela o `desconto_total_pct` fica nulo; item
@@ -6857,11 +6858,13 @@ reimpresso continua o original, com o número do caixa.
      - **Soltar a reserva:** cancelar a venda e tirar o orçamento chamam o `DELETE …/reservar` com melhor esforço (offline,
        ela vence sozinha em 2 h). A venda suspensa mantém a reserva até vencer.
      - **Não entregue neste bloco (fica para os seguintes do PR-29):** o "Salvar como orçamento" (`pdv.orcamento.criar`,
-       o `orcamento.criado_no_caixa`, o encerramento sem venda e a impressão), soltar a reserva ao esvaziar a venda,
-       renovar a reserva ao recuperar a suspensa e os diálogos da importação acima. O F9 abre direto a importação. No ERP,
+       o `orcamento.criado_no_caixa`, o encerramento sem venda e a impressão; feito no F3-B73, decisão 144), soltar a
+       reserva ao esvaziar a venda, renovar a reserva ao recuperar a suspensa e os diálogos da importação acima (os três
+       e os dois avisos do ERP abaixo, feitos no F3-B74, decisão 145). O F9 abre direto a importação. No ERP,
        com `vendas.solicita_id_orcamento` = Sim e o `pdv.orcamento_pdv` em vigor = Não, a pergunta não aparece e o ERP só
        diz isso na ajuda da chave (a lacuna fica registrada: o aviso dinâmico na tela, e o da tecla F9 ocupada com o botão
-       para a tabela de atalhos, ficam para depois). `PermissoesPdv.OrcamentoCriar` fica declarada, ainda sem uso.
+       para a tabela de atalhos, ficam para depois). `PermissoesPdv.OrcamentoCriar` fica declarada, ainda sem uso. (O
+       "Salvar como orçamento" entrou no F3-B73: decisão 144.)
      - **Testes:** `OrcamentoVendaTests` (também o mix e a faixa com as linhas do orçamento, o mix reduzido no limite, o
        parcial com o vínculo, tirar com a retornável e o limite) e os vetores de totais com orçamento (Core); `OrcamentoVendaDadosTests` (as
        parcelas na queda de energia; a finalização com os dois eventos em ordem e o espelho Convertido);
@@ -6993,3 +6996,224 @@ reimpresso continua o original, com o número do caixa.
      quando a linha dela chega) e `CancelamentoFinalizadaDadosTests.Venda_confirmada_continua_refletida_na_linha_marcada_pela_nuvem_restaurada`
      (a venda confirmada no espelho não baixa de novo com a linha marcada; com a marca de antes dela, baixa; com a linha
      da nuvem restaurada, a regra de sempre).
+144. **"Salvar como orçamento" no F9: a venda vira orçamento, encerrada sem venda, e o número volta da nuvem** (Fase 3,
+     F3-B73; PDV 24.2 e o critério nº 3 da 24.3; SYNC 9.19; D118 = F3-Q48, D253, D254; completa a decisão 140). Sem
+     migração (nem Drizzle nem EF), sem evento novo (o `orcamento.criado_no_caixa` v1 já é aceito e anunciado pela nuvem
+     desde a R5, F3-B60/F3-B65), sem chave, permissão ou pacote NuGet novos e sem versão nova (a `<Version>` sobe no
+     F3-B75). A API não muda: só o servidor do e2e (`apps/api/test/e2e-pdv/servidor.ts`) ganhou os caixas 10 e 11.
+     - **A tecla:** no F9 (a importação da decisão 140), com a venda aberta, com item e sem orçamento, o `Ctrl+S` abre o
+       diálogo "Salvar como orçamento": o nome do cliente (obrigatório; vem o do cadastro do cliente da venda, senão o
+       nome da nota), o telefone, o e-mail, a validade em dias (padrão 15, de 0 a 365, os limites do contrato) e a
+       observação (vem a da venda), com os avisos do que se perde. O `Ctrl+P` imprime o orçamento escolhido na lista
+       (qualquer orçamento aberto da loja, o do ERP também), só com `pdv.orcamento.criar` ou `pdv.orcamento.importar` no
+       operador (o impresso leva o telefone do cliente e os preços negociados; sem as duas, "Sem a permissão de imprimir
+       orçamento"), e a mensagem traz o número impresso. O portão é o do F9 (a chave `pdv.orcamento_pdv` e o recurso da onda R5) mais o `orcamento.criado_no_caixa` v1 aceito,
+       a permissão `pdv.orcamento.criar` (já nos perfis padrão do operador, do supervisor e do encarregado) e **a internet**
+       (D118): com `Situacao.Online` falso, "requer conexão" e a venda fica como estava (o terminal de demonstração, que
+       não tem nuvem, também recusa). A sessão de caixa não pesa: a venda encerrada não sobe; o repositório só recusa a
+       venda de uma sessão já fechada.
+     - **O que não vira orçamento** (`OrcamentoDaVenda.Montar`, no Core, recusa com o motivo e o item, nesta ordem): a
+       venda que veio de um orçamento importado (tira-se o orçamento antes), a que não está em andamento (em pagamento),
+       com pagamento lançado, com **acréscimo** no total (o contrato do orçamento não tem acréscimo: o total é o bruto
+       menos os descontos; a recusa é técnica, fora da lista do plano), o item com complemento, o de balança, o combo com
+       componente trocado, e a venda vazia. O gelado vai dentro do preço unitário (com o aviso de que a marca "GELADO" se
+       perde, D253), o desconto de promoção e o do operador no item vão no `desconto_item`, o desconto no total vai no
+       `desconto_valor` (com `desconto_tipo` "valor"), lote e cascos não vão (com o aviso), o combo padrão vira uma linha
+       só (o kit, pelo preço da linha, com a unidade do cadastro do produto kit no catálogo local; fora dele, "UN"), o cliente e o vendedor da venda vão no orçamento (o cliente criado neste caixa
+       ainda a subir entra como dependência do evento, `DependenciaOutbox.Pessoa`). **O preço da linha** é o da venda
+       quando `arred2(quantidade × preço)` dá o bruto dela; senão (o fardo rateado pelo fator, o gelado, o combo) é o
+       `arred4(bruto / quantidade)` se ele cobre o bruto, e o teto em 4 casas quando o arredondamento cairia abaixo: o
+       desconto do item nunca é negativo, e sem isso a linha (e o total) ficaria 1 centavo abaixo da tela (25 fardos de
+       12 a R$ 47,95 = 300 latas, bruto 1198,75: 3,9958 dá 1198,74; 3,9959 dá 1198,77, com 0,02 no `desconto_item`).
+     - **Um commit só** (`RepositorioVendas.EncerrarComoOrcamentoAsync`): a linha local do orçamento (`versao` 0,
+       `criado_localmente`, `origem` "pdv", **o número pendente = `codigo` 0**, MD 4.2) com os itens, o evento no outbox,
+       a auditoria `criar` (entidade `orcamentos`, localização "PDV › Orçamento"; a ação já existe no catálogo, então sobe
+       para qualquer API) e o **encerramento sem venda**: a venda fica com o status em andamento e o `excluido_em`, sem
+       `venda.cancelada` e sem nenhum evento dela, a linha da `vendas_orcamento_locais` diz em que orçamento ela virou (o
+       código "ORC…" é gravado quando o número chega), a foto da tela e a marca de suspensa saem e o estado da operação
+       fica sem venda atual; o número da venda fica sem uso (como o da decisão 110). Falhou no meio, nada fica e a tela
+       volta ao gravado. Todas as consultas de venda aberta já filtravam o `excluido_em` (o fechamento, o resumo, o F12,
+       a subida, a reidratação); faltavam duas, corrigidas: a trava do backup (`ServicoBackup`) e a consulta do pull que
+       procura venda do cliente (`AplicadorPull`).
+     - **O número:** depois do commit o caixa acorda a fila (SYNC 18) e confere o resultado do evento a cada 250 ms até
+       `ServicoVenda.EsperaNumeroOrcamento` (**8 s**, propriedade, sem chave; os testes encurtam). O push grava o
+       resultado cru da nuvem (`{orcamento_id, codigo, ...}`) e o `ConsultasVendaLocal.NumeroDoOrcamentoCriadoAsync` lê o
+       `codigo` dele e o grava na linha local (só enquanto ela é a local, `versao` 0) e na `vendas_orcamento_locais`.
+       Com o número, "Orçamento ORC… salvo" e a impressão; sem ele no prazo (a internet caiu, eventos na frente, a nuvem
+       recusou: o evento aparece na Central como qualquer outro), "orçamento salvo, número pendente". Na espera, o
+       diálogo mostra "Salvando o orçamento e esperando o número" e o Esc não o fecha (a venda já foi encerrada); o fim
+       da espera só limpa a tela (o multiplicador, o diálogo) se o diálogo do salvar ainda é o aberto. A lista do F9
+       mostra o pendente primeiro, como "Nº pendente", e resolve antes cada pendente pelo resultado do evento (o número
+       que chegou depois do prazo entra na linha e na lista na hora, sem esperar o pull); o Enter não o importa e o
+       `Ctrl+P` recusa com a mensagem enquanto o número não chega, e imprime o mesmo orçamento depois (D254: nunca um
+       segundo orçamento). **O evento recusado** pela nuvem (o `erro` ou o `retido`, gravados `rejeitado` no caixa)
+       deixa o orçamento como "Nº recusado" na lista, com o Enter e o `Ctrl+P` dizendo que a nuvem o recusou (o motivo
+       na Central › Sincronização; o número só vem se o ERP o aplicar na fila de decisão); o **descartado** no ERP sai
+       da lista (a nuvem nunca terá o orçamento). O `erro_temporario` continua pendente (a fila tenta de novo). A linha da nuvem que desce
+       pelo `operacao` com o evento ainda pendente espera a confirmação (a linha adiada da decisão 140, que já cobria os
+       eventos de `orcamento` do caixa) e então troca a local, com o número.
+     - **A impressão:** o layout simples da térmica (`LayoutOrcamento`, Hardware: a loja, o "ORC…" com o Code128, a data e
+       a validade, o cliente e o telefone, os itens, o subtotal, o desconto, o total, a observação, o operador e
+       "Documento não fiscal"), pela fila de impressão (tipo `orcamento`, nome "Orçamento" na Central). **Lacuna
+       conhecida:** o template `orcamento` da nuvem (F3-B55) desce para o espelho, mas o caixa não tem o renderizador do
+       HTML; enquanto não tiver, imprime sempre o layout simples (o "sem template" do plano). **Padrão até a
+       confirmação do dono** (F3-Q51 = D294, (A)): o layout simples no 0.16.1 e o bloco **F3-B76** depois (uma versão em
+       texto do template na térmica); roadmap §16 (D294).
+     - **Compatibilidade:** só o SQLite do caixa (nenhuma coluna nova: o pendente usa o `codigo` 0 da linha local). A
+       nuvem aceita o evento desde a R5; o caixa abaixo da 0.16.1 só não tem a tecla. Voltando à 0.16.0 com um orçamento
+       pendente, o evento sobe do mesmo jeito e a linha da nuvem troca a local.
+     - **Testes:** `OrcamentoDaVendaTests` (Core: os itens, os descontos, o cliente e o vendedor, a promoção, o gelado, o
+       combo padrão, o fardo rateado sem perder o centavo, o lote e o casco, a descrição longa e cada recusa, com o
+       pagamento lançado e a volta aos itens); `ContratosEventosTests.Orcamento_salvo_no_caixa_da_a_fixture`
+       (o payload igual à fixture do shared, a dependência do cliente local); `OrcamentoSalvoNoCaixaDadosTests` (Data: o
+       commit único, a falha que não grava nada, a recusa fora do andamento, o número pelo resultado, o pendente primeiro
+       na lista, o `codigo` do resultado, o erro temporário, o recusado e o descartado sem número e sem outro orçamento,
+       um evento na frente da fila com "codigo" no resultado que não vira o número, a venda encerrada fora do resumo
+       diário, do F12, do fechamento e da subida); `RecuperacaoTests.Venda_salva_como_orcamento_continua_encerrada_e_fora_da_subida_depois_da_reidratacao`
+       (Sync: o banco restaurado com a venda encerrada, reidratado: a venda continua fora da tela e sem evento, e o do
+       orçamento vai para depois dos da nuvem, pendente); `OrcamentosPullTests.Orcamento_salvo_no_caixa_com_o_evento_pendente_espera_a_confirmacao`
+       (Sync: o `operacao` descendo o orçamento com o evento pendente); `OrcamentoSalvoCaixaTelasTests` (App: o `Ctrl+S`
+       pelo teclado com o número no prazo e a impressão, a venda fora do fechamento; o timeout com o pendente na lista, o
+       `Ctrl+P` recusado, sem as permissões de orçamento recusado, depois impresso com o número na mensagem e o F9
+       reaberto com o número, um orçamento só; com o `caixa.aberto` na frente da fila e o push dublê de um evento por
+       vez, o pendente e o número na lista no ciclo seguinte; o recusado como "Nº recusado" e o descartado fora da
+       lista; o Esc sem efeito na espera e o fim que não mexe no multiplicador da venda seguinte; sem internet, sem a
+       permissão, em pagamento e com o pagamento lançado de volta aos itens a venda fica; a venda salva não volta
+       depois do reinício); e o e2e `OrcamentoSalvoE2ETests` (o critério nº 3 da PDV 24.3: no
+       caixa 10 a venda vira orçamento, o número volta e sai impresso, o ERP o mostra com a origem "pdv"; no caixa 11 ele
+       desce, entra pelo `ORC` + número com a reserva e, pago, converte).
+
+145. **Os diálogos na importação do orçamento, a reserva ao esvaziar a venda e ao recuperar a suspensa** (Fase 3, F3-B74;
+     PDV 24.1; D253: "complemento obrigatório, lote e peso abrem o diálogo normal, e só o preço é mantido"; completa as
+     decisões 140 e 144; README da API › decisão 299, do ERP › decisão 134). Sem migração (nem EF nem Drizzle), sem evento,
+     chave, permissão ou pacote NuGet novos e sem versão nova (a `<Version>` sobe no F3-B75). O evento da venda não muda:
+     cada linha continua levando o `item_orcamento_id` (a linha do combo também, todas as do grupo).
+     - **Quem pede diálogo** (`MontarImportacaoAsync`, na ordem do orçamento): o combo montável (o kit; o sem escolha entra
+       direto, pelo mesmo caminho), o pesável (`balanca_tipo = 'peso'` com o recurso da onda), o produto com "Solicita
+       Lote PDV", o com complementos que tem grupo obrigatório e, no orçamento **vencido**, o que pede o preço no caixa (o
+       genérico e o "Solicita preço PDV"). O complemento só opcional, o preço do orçamento válido e o resto entram direto.
+       O que pede o preço e também tem complemento obrigatório, no orçamento válido, abre só os complementos: o portão do
+       preço é um só (`PedePrecoNaInclusao`, o da leitura e o da tela depois dos complementos), e o item do orçamento
+       válido no diálogo não o abre (o Core recusa o preço digitado junto do preço do orçamento).
+       Continuam de fora com o aviso de hoje: o produto com variação (o caixa ainda não vende variação, D44), o de balança
+       que não é o pesável (o "por unidade" da etiqueta), o que não está no catálogo, o inativo e o não vendável.
+     - **A ordem:** a primeira leva (os itens até o primeiro que pede diálogo) entra num commit só com o vínculo, como
+       antes; dali em diante, um item por vez, na ordem do orçamento: o que entra direto, um commit; o que pede diálogo vai
+       pelo mesmo caminho da leitura normal (`IncluirResolvidoAsync`, com a ordem de sempre: combo, peso, complementos,
+       preço, lote) com o item do orçamento guardado no serviço (`_itemOrcamentoEmDialogo`, só o do produto do diálogo,
+       só enquanto a linha dele não existe), e a tela abre o diálogo dele (`ImportacaoOrcamento`, o `SeguirImportacaoAsync`
+       do serviço e da tela). As sequências seguem a ordem do orçamento, e o outbox também. A linha de status diz
+       "Orçamento ORC…: <item> pede a escolha (Esc deixa o item de fora)"; a mensagem final da importação (com os avisos)
+       e os "Cascos trazidos" das retornáveis vêm no fim, depois de todos os diálogos.
+     - **Só o preço do orçamento fica:** o complemento escolhido na hora soma o adicional por cima do preço do orçamento
+       (o preço do orçamento não tem complemento); o lote vai na linha com o preço dele; o peso digitado (com a permissão
+       ou a liberação de sempre) ou o da balança multiplica o preço por quilo do orçamento, e o peso **acima** do do
+       orçamento passa a ser a quantidade do orçamento na linha (o preço por quilo vale no peso todo; o desconto do item do
+       orçamento e a parte dele na parcela ficam os do orçamento), o abaixo encolhe o desconto na proporção, como a
+       quantidade reduzida. O **combo** entra pelo "Montar combo", com o `valor_total` do orçamento (que já tem o desconto
+       do item dele) mais os acréscimos das trocas escolhidas na hora, rateado pelas posições; a quantidade de combos é a
+       do orçamento (o Core recusa outra), e a parcela do desconto do orçamento conta o combo uma vez (as linhas do grupo
+       têm todas o vínculo). O **genérico e o "Solicita preço"** no orçamento válido entram direto com o preço do orçamento
+       (sem o diálogo, como a conversão do ERP faz), e a linha não passa da quantidade do orçamento (o cadastro não tem
+       preço para o que passar: "inclua o que passar pela leitura normal"); a mesma trava vale para o produto de preço
+       zero no cadastro sem as marcas (o critério da inclusão com a liberação do sem preço, `Venda.PedePreco(…, true)`),
+       que também entra com o preço do orçamento válido e cujas unidades a mais sairiam a R$ 0,00; no vencido, o diálogo
+       do preço abre, com o vínculo (a nuvem decide no `orcamento.convertido`).
+     - **Cancelar um diálogo** (o Esc, inclusive o Esc no primeiro grupo dos complementos e na primeira posição do combo;
+       a liberação negada ou cancelada, "liberação não concedida") deixa aquele item de fora com o aviso ("<item>: diálogo
+       cancelado"), e os outros seguem. A recusa na inclusão (o estoque com o bloqueio, a regra do Core; a do item que
+       entra direto depois do primeiro diálogo e a "a venda não tem mais o orçamento" também) deixa o item de fora com o
+       motivo, sem o pedido de outra liberação por cima do diálogo do próximo (a do estoque diria
+       "registre o item de novo", que ali não serve). A parcela do desconto do orçamento fica na proporção dos itens que
+       entraram (a regra do Core do F3-B63). **Nenhum item entrou** (todos os diálogos cancelados): a venda sai do
+       orçamento (`Venda.DesvincularOrcamentoSemItens`), a reserva é solta e a recusa diz por quê, como a importação sem
+       item possível; o orçamento volta a importar.
+     - **Esvaziar a venda solta a reserva:** o F4 no último item da venda (o caixa não tem um "Limpar venda": o F4 é o
+       único jeito de esvaziá-la sem cancelá-la) tira o vínculo no Core (`CancelarItemInterno`, a venda continua com ele
+       enquanto tiver algum item, o avulso também) e o serviço chama o mesmo `DELETE …/reservar` de melhor esforço do
+       cancelamento (offline, a reserva vence sozinha em 2 h). O item incluído depois entra pelo cadastro, e o orçamento
+       pode ser importado de novo.
+     - **Recuperar a suspensa renova a reserva** (`RenovarReservaOrcamentoAsync`, o mesmo `ReservarNaNuvemAsync` da
+       importação: a consulta e o `POST …/reservar`; o mesmo terminal renova a dele). Reservou, segue; sem resposta, o
+       aviso do offline junto da mensagem "Venda recuperada"; recusou (outro caixa com a reserva, o orçamento alterado no
+       ERP depois da importação, o que deixou de estar aberto na nuvem ou no espelho), a pergunta "Orçamento ORC… na
+       venda recuperada" com o motivo: o S tira o orçamento (a regra do F4, com a liberação de quem cancela item; os itens
+       dele saem cancelados, e a venda perde os preços e o desconto do orçamento) e o Esc segue com os preços que estão na
+       venda (a nuvem decide no `orcamento.convertido`, como no offline). Nada muda na venda na renovação. O Del da lista
+       (recuperar para cancelar) não renova. **"Alterado no ERP"** é conferido de dois jeitos, antes do `POST`: (1) o
+       espelho contra o que a venda importou (`OrcamentoMudouDesdeAImportacao`): o desconto do total e a soma dos
+       `valor_total` do vínculo e, em cada linha que veio do orçamento, a quantidade, o preço, o desconto e o valor do item
+       (o que a `itens_venda_orcamento_locais` já guarda, sem migração). É o caso real: enquanto a reserva do caixa vale, o
+       ERP recusa editar o orçamento, então a edição só acontece depois de ela vencer (2 h) ou de o ERP usar "Liberar
+       reserva", e até a recuperação o pull já trouxe a versão nova ao espelho (a comparação de versões da importação não a
+       veria). (2) A versão da nuvem acima da do espelho (a edição que o pull ainda não trouxe), **fora** quando a consulta
+       mostra a reserva vigente deste caixa: ela segura o orçamento desde a importação ou a última renovação, e a versão a
+       mais é a que a própria reserva subiu (sem isso, toda recuperação antes do pull, uns 30 s, recusava sem o ERP ter
+       mexido). **Limitação que fica:** sem a reserva vigente (vencida ou liberada no ERP) e antes de o pull trazer a
+       versão que a liberação subiu, a recuperação ainda pode perguntar sem alteração nos itens; o Esc segue com os
+       preços.
+     - **Compatibilidade:** só o caixa muda (nenhuma coluna nova; a tabela `itens_venda_orcamento_locais` já guarda o
+       vínculo por linha); a nuvem já aceita o `item_orcamento_id` em todas as linhas do combo (sem restrição de unicidade).
+       O caixa abaixo da 0.16.1 continua deixando de fora os itens que pediriam diálogo.
+     - **Testes:** `OrcamentoVendaTests` (Core: o complemento com o adicional por cima do preço do orçamento, o lote, o
+       pesável acima e abaixo do peso do orçamento, o genérico com o preço do orçamento até a quantidade dele e o vencido
+       pelo diálogo, o combo com o valor do orçamento mais a troca e a parcela que o conta uma vez, a venda esvaziada pelo
+       F4 que sai do orçamento e a com o avulso que fica, `DesvincularOrcamentoSemItens`); `OrcamentoDialogosTelasTests`
+       (App, pelo teclado: o critério "Pronto" do bloco, um orçamento com complemento, lote e pesável importado com os
+       preços do orçamento, um diálogo por vez, os cascos no fim e a finalização com as linhas na ordem, cada uma com o
+       item do orçamento, e o `orcamento.convertido` logo depois; o Esc num diálogo com o item de fora, os outros seguindo
+       e a parcela na proporção; o aviso dos itens de fora na mensagem; nenhum item com a venda fora do orçamento e o
+       `DELETE` da reserva; o F4 no último item, online e offline; a suspensa recuperada que renova, sem internet com o
+       aviso, e com a reserva recusada, o Esc que segue com os preços e o S que tira o orçamento; a recuperação com a
+       reserva própria e a versão subida por ela, que renova sem pergunta, e a com o orçamento alterado no espelho, que
+       pergunta; o genérico com complemento obrigatório no orçamento válido, só com os complementos; o genérico válido
+       direto e o vencido pelo diálogo do preço; o combo sem escolha e o montável; o item direto recusado depois de um
+       diálogo, com o aviso). Os achados da revisão do F3-B74 acrescentaram ao Core o produto de preço zero sem as marcas
+       que não passa da quantidade do orçamento, o F4 no combo que esvazia a venda e o `DesvincularOrcamentoSemItens` com
+       uma linha do orçamento viva.
+146. **A PDV 0.16.1: a versão, a atualização direta com a suspensa que importou um orçamento e a publicação sem o
+     pre-release** (Fase 3, F3-B75; PR-29b; SYNC 17.5; PDV 24.1 a 24.3, 32.6; D282, D291 (A), D295 (A); completa as
+     decisões 141, 142, 144 e 145). Sem migração (nem EF nem Drizzle: conferido, a última migração local continua a
+     `OrcamentosCaixa` da 0.16.0), sem evento, chave, permissão ou pacote novos e sem mudança na API: a `<Version>` sobe
+     para **0.16.1** (`Directory.Build.props` e os exemplos do `GenesisPDV.iss` e do `gerar-instalador.ps1`). Nenhum tipo
+     de evento a anunciar: o `orcamento.criado_no_caixa` que o "Salvar como orçamento" grava já é anunciado desde a R5
+     (F3-B65), e o portão é o mesmo `RecursoNuvem.OrcamentoR5` do `F9`. Saem juntos o "Salvar como orçamento" (decisão
+     144), os diálogos na importação e a reserva ao esvaziar e ao recuperar a suspensa (decisão 145) e **a parte do caixa
+     do F3-B71** (decisões 142 e 143: a marca `ressincronizar = 1` atendida no próprio ciclo do pull), que está no código
+     desde o PR #36 e não tinha saído em versão nenhuma: a 0.16.0 é de antes dele.
+     - **Atualização direta** (`AtualizacaoPdv0161Tests`): o banco da 0.16.0 (`OrcamentosCaixa`) e o do 0.13.0 (`FaseDois`,
+       o mais antigo em uso), cada um com a venda pendente na versão que ele grava (a v3 e a v1) e o anúncio da R5 guardado
+       (a API no ar), pela inicialização de verdade. O da 0.16.0 abre **sem migração pendente e sem a cópia "antes de
+       atualizar o banco"** (a cópia só acompanha uma migração; o caso afirma a lista vazia e a cópia ausente, então uma
+       migração por engano na 0.16.1 o reprova, e uma versão seguinte com migração revê o teste), com uma **venda suspensa que importou um orçamento**: o
+       orçamento 42 do ERP no espelho, reservado por este caixa, com o desconto no total e o desconto de um item, e a venda
+       com o vínculo (`vendas_orcamento_locais`) e as duas linhas com o preço do orçamento
+       (`itens_venda_orcamento_locais`), gravada pelo `RepositorioVendas` (a gravação da venda com orçamento é a da
+       0.16.0: os F3-B73 e F3-B74 só acrescentaram a do orçamento salvo no caixa; vale enquanto o esquema dessas tabelas
+       for o da `OrcamentosCaixa`, e uma migração que mude uma delas passa a preparação para SQL cru, como no
+       `AtualizacaoReleaseR5Tests`). Depois da abertura, a suspensa está na
+       lista com o mesmo total e volta com o orçamento (o vínculo, a parcela do desconto, as linhas com a origem
+       "orçamento"), o que a renovação da reserva ao recuperá-la compara com o espelho (o desconto do total, a base e cada
+       linha: a quantidade, o preço, o desconto e o valor) confere igual, e a importação do mesmo orçamento em outra venda
+       do caixa continua barrada por ela (`VendaAbertaComOrcamentoAsync`, a suspensa). O do 0.13.0 recebe todas as
+       migrações desde a dele, a `OrcamentosCaixa` por último, com a cópia e as duas tabelas do orçamento vazias (o 0.13.0
+       não suspende venda: a `vendas_suspensas_locais` chegou na 0.14.0). Nos dois, a venda pendente sobe igual e o
+       recurso da R5 abre pelo anúncio guardado, sem esperar o handshake; a venda nova continua na v3.
+     - **A matriz de compatibilidade** ganha a `pdv-v0.16.0` (`tags-compatibilidade.txt`, a da R5, a última antes da
+       0.16.1): o caixa da 0.16.0, com o roteiro dos testes da tag (inclusive o `ReleaseR5E2ETests` dela), continua
+       vendendo e importando orçamento contra a API desta árvore.
+     - **Publicação sem o pre-release** (D295 (A), padrão até a confirmação do dono; substitui, enquanto nenhuma loja usa
+       o Genesis, a marca das D241 e D284 da decisão 141): o merge do PR-29b sobe a `<Version>` e o workflow "PDV release"
+       (D282) cria o release `pdv-v0.16.1` já publicado; o vigia o põe na página de download, e ninguém marca pre-release
+       (a sessão não consegue, D120, e o dono pediu para a sessão seguir sozinha). Sem loja usando o Genesis (D286) e sem
+       caixa que se atualize sozinho, a versão na página não muda nada no balcão. O roteiro curto da 0.16.1 na Treino
+       (`docs/implantacao/roteiro-pdv-0.16.1.md`) fica para quando a primeira loja entrar: aí voltam as D241 e D284
+       (pre-release até o roteiro aprovado), e o roteiro roda antes de qualquer caixa que vende receber a 0.16.1.
+     - **A mínima não muda** (a da R4, 0.15.0): nenhuma chave nova, e as duas do orçamento continuam só avisando (o caixa
+       da 0.16.0 com elas ligadas importa o orçamento e só não tem o "Salvar como orçamento" e os diálogos).
+     - **Documentos:** as notas da versão (`docs/implantacao/notas-versao-pdv-0.16.1.md`) e o roteiro curto
+       (`docs/implantacao/roteiro-pdv-0.16.1.md`: o "Salvar como orçamento", os diálogos na importação, a reserva ao
+       esvaziar e ao recuperar a suspensa, com a tabela "coberto na sessão / no roteiro / não coberto"); a R5 do
+       `checklist-ligar-fase3.md` passa a dizer que o "Salvar como orçamento" vale da 0.16.1 em diante.
+     Testes: `AtualizacaoPdv0161Tests` (Data, 2) e a matriz com a tag 0.16.0. **Não coberto na sessão:** o `dotnet test`
+     no Windows do dono, a impressora térmica de verdade no orçamento salvo e o roteiro da Treino (adiado pela D295).

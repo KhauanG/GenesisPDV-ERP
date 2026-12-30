@@ -562,3 +562,149 @@ describe('<Configuracoes> templates de documentos (F3-B55)', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/cadastros/configuracoes/orcamentos'));
   }, 30_000);
 });
+
+describe('<CamposConfiguracoes>: os avisos do orçamento no caixa (F3-B74; PDV 24.1)', () => {
+  const ORCAMENTO: RotuloConfiguracao = {
+    chave: 'pdv.orcamento_pdv',
+    rotulo: 'Orçamento PDV',
+    tipo: 'bool',
+    bloco: 'PDV',
+  };
+  const SOLICITA: RotuloConfiguracao = {
+    chave: 'vendas.solicita_id_orcamento',
+    rotulo: 'Solicita o número do orçamento ao iniciar a venda',
+    tipo: 'bool',
+    bloco: 'Vendas',
+  };
+  const aviso = () => document.querySelector('[data-aviso="pergunta-sem-orcamento"]');
+
+  it('a tecla do F9 ocupada: o aviso diz qual ação a usa e o botão abre a tabela de atalhos', async () => {
+    const u = userEvent.setup();
+    simularApi(
+      ...rotasSessao({ permissoes: ['configuracoes.ver', 'configuracoes.editar'] }),
+      ({ url, metodo }) =>
+        url.pathname === '/api/configuracoes'
+          ? metodo === 'GET'
+            ? { corpo: [valor(ORCAMENTO.chave, { valor: false, padrao: false })] }
+            : {
+                corpo: [
+                  valor(ORCAMENTO.chave, {
+                    valor: true,
+                    padrao: false,
+                    valorEmpresa: true,
+                    atalhoOcupado: { tecla: 'F9', acao: 'tabela_precos' },
+                  }),
+                ],
+              }
+          : undefined,
+    );
+    const { router } = renderizarComSessao(<CamposConfiguracoes itens={[ORCAMENTO]} />);
+    await u.click(await screen.findByRole('switch', { name: 'Orçamento PDV' }));
+    await u.click(screen.getByRole('button', { name: 'Gravar' }));
+    expect(await screen.findByText('O atalho do orçamento não foi ligado')).toBeInTheDocument();
+    expect(screen.getByText(/a tecla F9 está em uso por "Tabela de preços"/)).toBeInTheDocument();
+    await u.click(screen.getByRole('button', { name: 'Abrir a tabela de atalhos' }));
+    await waitFor(() => expect(screen.queryByText('O atalho do orçamento não foi ligado')).toBeNull());
+    // O botão leva à aba PDV com a âncora da tabela (não só fecha o aviso).
+    expect(router.state.location.pathname).toBe('/cadastros/configuracoes/pdv');
+    expect(router.state.location.hash).toBe('#tabela-atalhos');
+  });
+
+  it('a tabela de atalhos aberta pela âncora rola até ela quando a lista carrega', async () => {
+    const rolar = vi.spyOn(window.HTMLElement.prototype, 'scrollIntoView');
+    try {
+      const atalhos: AtalhoPdv[] = [
+        { id: 'a', acao: 'pesquisar_produto', tecla: 'F2', habilitado: true, ordem: 1 },
+      ];
+      simularApi(...rotasSessao({ permissoes: ['configuracoes.ver', 'configuracoes.editar'] }), ({ url }) =>
+        url.pathname === '/api/atalhos-pdv' ? { corpo: atalhos } : undefined,
+      );
+      const comAncora = renderizarComSessao(<TabelaAtalhos />, '/cadastros/configuracoes/pdv#tabela-atalhos');
+      await screen.findByRole('textbox', { name: 'Tecla de Pesquisar produto' });
+      await waitFor(() => expect(rolar).toHaveBeenCalled());
+      expect(rolar.mock.contexts[0]).toHaveProperty('id', 'tabela-atalhos');
+
+      // Sem a âncora, a tabela não rola sozinha.
+      comAncora.unmount();
+      rolar.mockClear();
+      renderizarComSessao(<TabelaAtalhos />, '/cadastros/configuracoes/pdv');
+      await screen.findByRole('textbox', { name: 'Tecla de Pesquisar produto' });
+      expect(rolar).not.toHaveBeenCalled();
+    } finally {
+      rolar.mockRestore();
+    }
+  });
+
+  it('a tecla livre: grava sem o aviso', async () => {
+    const u = userEvent.setup();
+    simularApi(
+      ...rotasSessao({ permissoes: ['configuracoes.ver', 'configuracoes.editar'] }),
+      ({ url, metodo }) =>
+        url.pathname === '/api/configuracoes'
+          ? metodo === 'GET'
+            ? { corpo: [valor(ORCAMENTO.chave, { valor: false, padrao: false })] }
+            : { corpo: [valor(ORCAMENTO.chave, { valor: true, padrao: false, valorEmpresa: true })] }
+          : undefined,
+    );
+    renderizarComSessao(<CamposConfiguracoes itens={[ORCAMENTO]} />);
+    await u.click(await screen.findByRole('switch', { name: 'Orçamento PDV' }));
+    await u.click(screen.getByRole('button', { name: 'Gravar' }));
+    expect(await screen.findByText('Configurações gravadas')).toBeInTheDocument();
+    expect(screen.queryByText('O atalho do orçamento não foi ligado')).toBeNull();
+  });
+
+  it('"Solicita o número" ligada com "Orçamento PDV" desligada (de outra aba): avisa que a pergunta não aparece', async () => {
+    const u = userEvent.setup();
+    const { chamadas } = simularApi(
+      ...rotasSessao({ permissoes: ['configuracoes.ver', 'configuracoes.editar'] }),
+      ({ url }) =>
+        url.pathname === '/api/configuracoes'
+          ? url.searchParams.get('grupos') === 'pdv'
+            ? { corpo: [valor(ORCAMENTO.chave, { valor: false, padrao: false })] }
+            : { corpo: [valor(SOLICITA.chave, { valor: false, padrao: false })] }
+          : undefined,
+    );
+    renderizarComSessao(<CamposConfiguracoes itens={[SOLICITA]} />);
+    const campo = await screen.findByRole('switch', { name: SOLICITA.rotulo });
+    expect(aviso()).toBeNull();
+    // Ligar na tela (ainda sem gravar) já mostra o aviso: é o que vai valer.
+    await u.click(campo);
+    await waitFor(() => expect(aviso()).not.toBeNull());
+    expect(aviso()!.textContent).toContain('"Orçamento PDV" está desligada na empresa');
+    expect(chamadas.some((c) => c.url.searchParams.get('grupos') === 'pdv')).toBe(true);
+  });
+
+  it('na loja: a chave em vigor da loja (herdada ou própria) decide o aviso', async () => {
+    simularApi(...rotasSessao({ permissoes: ['configuracoes.ver', 'configuracoes.editar'] }), ({ url }) =>
+      url.pathname === '/api/configuracoes'
+        ? {
+            corpo: [
+              // Na empresa ligada, mas a loja personalizou desligada.
+              valor(ORCAMENTO.chave, { valor: false, padrao: false, valorEmpresa: true, valorLoja: false }),
+              valor(SOLICITA.chave, { valor: true, padrao: false, valorEmpresa: true }),
+            ],
+          }
+        : undefined,
+    );
+    renderizarComSessao(<CamposConfiguracoes itens={[ORCAMENTO, SOLICITA]} lojaId={LOJA} />);
+    await screen.findByRole('switch', { name: SOLICITA.rotulo });
+    await waitFor(() => expect(aviso()).not.toBeNull());
+    expect(aviso()!.textContent).toContain('desligada nesta loja');
+  });
+
+  it('as duas ligadas: sem o aviso', async () => {
+    simularApi(...rotasSessao({ permissoes: ['configuracoes.ver', 'configuracoes.editar'] }), ({ url }) =>
+      url.pathname === '/api/configuracoes'
+        ? {
+            corpo: [
+              valor(ORCAMENTO.chave, { valor: true, padrao: false, valorEmpresa: true }),
+              valor(SOLICITA.chave, { valor: true, padrao: false, valorEmpresa: true }),
+            ],
+          }
+        : undefined,
+    );
+    renderizarComSessao(<CamposConfiguracoes itens={[ORCAMENTO, SOLICITA]} />);
+    await screen.findByRole('switch', { name: SOLICITA.rotulo });
+    expect(aviso()).toBeNull();
+  });
+});

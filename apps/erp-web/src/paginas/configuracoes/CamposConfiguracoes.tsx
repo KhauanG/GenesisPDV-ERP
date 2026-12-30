@@ -37,11 +37,12 @@ import { notifications } from '@mantine/notifications';
 import { IconBuildingStore, IconDeviceFloppy } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useImperativeHandle, useMemo, useState, type Ref } from 'react';
+import { useNavigate } from 'react-router';
 import { apiErp } from '../../api/clientes';
 import { ErroRequisicao, query } from '../../api/http';
 import { CHAVE_TIPOS_HABILITADOS } from '../../api/produtos';
 import { useAvisarPendente } from '../../componentes/AvisoSaida';
-import type { RotuloConfiguracao, TipoCampo } from './rotulos';
+import { ID_TABELA_ATALHOS, ROTULOS_ACOES_ATALHO, type RotuloConfiguracao, type TipoCampo } from './rotulos';
 
 /** Valor de tela → valor do catálogo (dinheiro "1500.00", percentual "3.5", inteiro, nulo quando vazio). */
 export function paraCatalogo(tipo: TipoCampo, v: unknown): unknown {
@@ -54,6 +55,13 @@ export function paraCatalogo(tipo: TipoCampo, v: unknown): unknown {
 
 /** F2-B34 (D44): ligar esta chave com caixa anterior à guarda das variações pede confirmação. */
 const CHAVE_VARIACOES = CHAVES_TIPO_PRODUTO.com_variacoes!;
+
+/** F3-B74 (PDV 24.1): a pergunta do início da venda só aparece com as duas chaves ligadas. */
+export const CHAVE_ORCAMENTO_PDV = 'pdv.orcamento_pdv';
+export const CHAVE_SOLICITA_ID_ORCAMENTO = 'vendas.solicita_id_orcamento';
+
+/** A rota da aba PDV das Configurações, com a âncora da tabela de atalhos (o botão do aviso do F9 ocupado). */
+export const ROTA_TABELA_ATALHOS = `/cadastros/configuracoes/pdv#${ID_TABELA_ATALHOS}`;
 
 /** O que a confirmação mostra: os terminais antigos, ou o erro da consulta (a gravação continua possível). */
 type AvisoVariacoes = { resposta: RespostaTerminaisSemGuardaVariacoes } | { erro: string };
@@ -226,6 +234,9 @@ export function CamposConfiguracoes({
   );
   // O 422 da trava dura (F3-B12): a lista dos caixas que impedem ligar, num modal.
   const [travadas, setTravadas] = useState<ChaveComTerminaisDesatualizados[] | null>(null);
+  // F3-B74: "Orçamento PDV" gravada com a tecla do F9 em uso por outra ação (a resposta do PUT diz qual).
+  const [atalhoOcupado, setAtalhoOcupado] = useState<{ tecla: string; acao: string } | null>(null);
+  const navigate = useNavigate();
 
   const inicial = useMemo(() => {
     const valores: Record<string, unknown> = {};
@@ -260,16 +271,48 @@ export function CamposConfiguracoes({
   });
   useAvisarPendente(!somenteLeitura && visiveis.some(editada), aoPendente);
 
+  /** O valor que o campo mostra (o herdado da empresa na loja que herda; senão o da tela, com a edição). */
+  const exibido = (c: string): unknown => {
+    const i = itens.find((x) => x.chave === c);
+    const info = porChave.get(c);
+    if (!i || !info) return undefined;
+    return lojaId && !personalizado[c] ? exibir(i.tipo, info.valorEmpresa ?? info.padrao) : valores[c];
+  };
+  // F3-B74 (PDV 24.1): "Solicita o número do orçamento" ligada com "Orçamento PDV" desligada na chave em vigor (a da
+  // empresa, ou a da loja): a pergunta não aparece nos caixas. Fora deste bloco, a outra chave vem da API.
+  const comSolicita = visiveis.some((i) => i.chave === CHAVE_SOLICITA_ID_ORCAMENTO);
+  const orcamentoAqui = porChave.has(CHAVE_ORCAMENTO_PDV);
+  const orcamentoPdv = useQuery({
+    queryKey: ['configuracoes', 'orcamento-pdv', lojaId ?? null],
+    queryFn: async () => {
+      const lista = await apiErp.get<ValorConfiguracao[]>(
+        `/configuracoes${query({ grupos: 'pdv', lojaId })}`,
+      );
+      return lista.find((v) => v.chave === CHAVE_ORCAMENTO_PDV)?.valor ?? null;
+    },
+    enabled: comSolicita && !orcamentoAqui,
+  });
+  const orcamentoEmVigor = orcamentoAqui ? exibido(CHAVE_ORCAMENTO_PDV) : orcamentoPdv.data;
+  const perguntaSemOrcamento =
+    comSolicita && exibido(CHAVE_SOLICITA_ID_ORCAMENTO) === true && orcamentoEmVigor === false;
+
   const gravar = useMutation({
     mutationFn: async () => {
       const corpo: Record<string, unknown> = {};
       for (const i of alteradas) {
         corpo[i.chave] = lojaId && !personalizado[i.chave] ? null : paraCatalogo(i.tipo, valores[i.chave]);
       }
-      await apiErp.put<ValorConfiguracao[]>('/configuracoes', { lojaId: lojaId ?? null, valores: corpo });
-      return Object.keys(corpo);
+      const resposta = await apiErp.put<ValorConfiguracao[]>('/configuracoes', {
+        lojaId: lojaId ?? null,
+        valores: corpo,
+      });
+      return {
+        gravadas: Object.keys(corpo),
+        ocupado: resposta.find((v) => v.atalhoOcupado)?.atalhoOcupado ?? null,
+      };
     },
-    onSuccess: (gravadas) => {
+    onSuccess: ({ gravadas, ocupado }) => {
+      if (ocupado) setAtalhoOcupado(ocupado);
       setErros({});
       setValores({});
       setPersonalizado({});
@@ -399,6 +442,13 @@ export function CamposConfiguracoes({
                             } e não vale: vale o ${lojaId ? 'da empresa' : 'padrão'}. Gravar apaga o valor inválido (com o valor exibido ou outro válido).`}
                           </Text>
                         )}
+                        {i.chave === CHAVE_SOLICITA_ID_ORCAMENTO && perguntaSemOrcamento && (
+                          <Text size="xs" c="orange" data-aviso="pergunta-sem-orcamento">
+                            {`A pergunta do número do orçamento não aparece nos caixas: "Orçamento PDV" está desligada ${
+                              lojaId ? 'nesta loja' : 'na empresa'
+                            } (aba PDV). Ligue as duas para o caixa perguntar.`}
+                          </Text>
+                        )}
                         {erros[i.chave] && (
                           <Text size="xs" c="red">
                             {erros[i.chave]}
@@ -453,6 +503,37 @@ export function CamposConfiguracoes({
           </Button>
         </Group>
       )}
+      <Modal
+        opened={!!atalhoOcupado}
+        onClose={() => setAtalhoOcupado(null)}
+        title="O atalho do orçamento não foi ligado"
+        size="lg"
+      >
+        {atalhoOcupado && (
+          <Stack gap="sm">
+            <Text size="sm">
+              {`"Orçamento PDV" foi gravada, mas o atalho Pedidos/orçamentos não foi ligado: a tecla ${
+                atalhoOcupado.tecla
+              } está em uso por "${ROTULOS_ACOES_ATALHO[atalhoOcupado.acao] ?? atalhoOcupado.acao}". Sem o atalho, o caixa não abre o orçamento pela tecla. Na tabela de atalhos, troque a tecla de uma das duas ações e ligue o Pedidos/orçamentos.`}
+            </Text>
+            <Group justify="flex-end">
+              <Button variant="default" onClick={() => setAtalhoOcupado(null)}>
+                Fechar
+              </Button>
+              <Button
+                onClick={() => {
+                  setAtalhoOcupado(null);
+                  void navigate(ROTA_TABELA_ATALHOS);
+                  // Já na aba PDV, a navegação não remonta a tabela: rola até ela aqui também.
+                  document.getElementById(ID_TABELA_ATALHOS)?.scrollIntoView?.({ behavior: 'smooth' });
+                }}
+              >
+                Abrir a tabela de atalhos
+              </Button>
+            </Group>
+          </Stack>
+        )}
+      </Modal>
       <Modal opened={!!travadas} onClose={() => setTravadas(null)} title="Caixas com o PDV antigo" size="lg">
         {travadas && (
           <Stack gap="sm">

@@ -685,13 +685,16 @@
     </DataTemplate>
 
     <!-- F9 Pedidos/Orçamentos › Importar (PDV 24.1; F3-B63): o número ou a lista dos abertos da loja; na pergunta do início da
-         venda, Enter vazio ou Esc segue sem orçamento. -->
+         venda, Enter vazio ou Esc segue sem orçamento. Ctrl+S salva a venda aberta como orçamento e Ctrl+P imprime o escolhido
+         na lista (PDV 24.2; F3-B73); o salvo neste caixa sem o número da nuvem aparece como "Nº pendente". -->
     <DataTemplate DataType="vm:DialogoOrcamentoViewModel">
       <Border Classes="dialogo" Width="640" x:Name="DialogoOrcamento">
         <Border.KeyBindings>
           <KeyBinding Gesture="Enter" Command="{Binding ConfirmarCommand}" />
           <KeyBinding Gesture="Escape" Command="{Binding CancelarCommand}" />
           <KeyBinding Gesture="Ctrl+Delete" Command="{Binding TirarCommand}" />
+          <KeyBinding Gesture="Ctrl+S" Command="{Binding SalvarCommand}" />
+          <KeyBinding Gesture="Ctrl+P" Command="{Binding ImprimirCommand}" />
         </Border.KeyBindings>
         <StackPanel Spacing="8">
           <TextBlock Text="{Binding Titulo}" Classes="titulo" />
@@ -722,7 +725,46 @@
           <WrapPanel Classes="botoes" HorizontalAlignment="Right">
             <Button Classes="acao" Content="Importar [Enter]" Command="{Binding ConfirmarCommand}" x:Name="BotaoImportarOrcamento" />
             <Button Classes="acao" Content="Tirar [Ctrl+Del]" Command="{Binding TirarCommand}" IsVisible="{Binding PodeTirar}" />
+            <Button Classes="acao" Content="Salvar como orçamento [Ctrl+S]" Command="{Binding SalvarCommand}" IsVisible="{Binding PodeSalvar}"
+                    x:Name="BotaoSalvarComoOrcamento" />
+            <Button Classes="acao" Content="Imprimir [Ctrl+P]" Command="{Binding ImprimirCommand}" IsVisible="{Binding PodeImprimir}"
+                    x:Name="BotaoImprimirOrcamento" />
             <Button Classes="acao" Content="{Binding TextoEsc}" Command="{Binding CancelarCommand}" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+
+    <!-- F9 › Ctrl+S Salvar como orçamento (PDV 24.2; F3-B73): o nome (obrigatório), o telefone, o e-mail, a validade e a
+         observação; Enter salva e encerra a venda sem venda, Esc volta à venda. -->
+    <DataTemplate DataType="vm:DialogoSalvarOrcamentoViewModel">
+      <Border Classes="dialogo" Width="640" x:Name="DialogoSalvarOrcamento">
+        <Border.KeyBindings>
+          <KeyBinding Gesture="Enter" Command="{Binding ConfirmarCommand}" />
+          <KeyBinding Gesture="Escape" Command="{Binding CancelarCommand}" />
+        </Border.KeyBindings>
+        <StackPanel Spacing="6">
+          <TextBlock Text="{Binding Titulo}" Classes="titulo" />
+          <TextBlock Text="{Binding Dica}" Classes="rotulo" TextWrapping="Wrap" />
+          <TextBlock Text="Nome do cliente" Classes="rotulo" />
+          <TextBox x:Name="CampoNomeOrcamento" Text="{Binding Nome}" MaxLength="150" c:Foco.Inicial="True" AutomationProperties.Name="Nome do cliente do orçamento" />
+          <Grid ColumnDefinitions="180,12,*,12,110" RowDefinitions="Auto,Auto">
+            <TextBlock Text="Telefone" Classes="rotulo" />
+            <TextBox x:Name="CampoTelefoneOrcamento" Grid.Row="1" Text="{Binding Telefone}" MaxLength="20" AutomationProperties.Name="Telefone" />
+            <TextBlock Grid.Column="2" Text="E-mail" Classes="rotulo" />
+            <TextBox x:Name="CampoEmailOrcamento" Grid.Row="1" Grid.Column="2" Text="{Binding Email}" MaxLength="254" AutomationProperties.Name="E-mail" />
+            <TextBlock Grid.Column="4" Text="Validade (dias)" Classes="rotulo" />
+            <TextBox x:Name="CampoValidadeOrcamento" Grid.Row="1" Grid.Column="4" Text="{Binding Validade}" MaxLength="3" Classes="mono" AutomationProperties.Name="Validade em dias" />
+          </Grid>
+          <TextBlock Text="Observação (opcional)" Classes="rotulo" />
+          <TextBox x:Name="CampoObservacaoOrcamento" Text="{Binding Observacao}" MaxLength="2000" AutomationProperties.Name="Observação do orçamento" />
+          <TextBlock x:Name="TextoAvisosOrcamento" Text="{Binding Avisos}" Classes="rotulo" TextWrapping="Wrap"
+                     IsVisible="{Binding Avisos, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <TextBlock x:Name="TextoErroSalvarOrcamento" Text="{Binding Erro}" Classes="erro" TextWrapping="Wrap"
+                     IsVisible="{Binding Erro, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <WrapPanel Classes="botoes" HorizontalAlignment="Right">
+            <Button Classes="acao" Content="Salvar orçamento [Enter]" Command="{Binding ConfirmarCommand}" x:Name="BotaoConfirmarOrcamento" />
+            <Button Classes="acao" Content="Voltar [Esc]" Command="{Binding CancelarCommand}" />
           </WrapPanel>
         </StackPanel>
       </Border>

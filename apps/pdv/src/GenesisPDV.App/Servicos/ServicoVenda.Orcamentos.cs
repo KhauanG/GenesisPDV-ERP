@@ -24,12 +24,82 @@ namespace GenesisPDV.App.Servicos;
 /// As linhas que entraram, na ordem do orçamento: a tela pergunta os "Cascos trazidos" de cada retornável, uma de cada vez
 /// (PDV 10.12), como na leitura normal.
 /// </param>
-public sealed record OrcamentoImportado(string Codigo, int Itens, string? Aviso, IReadOnlyList<int> Sequencias);
+/// <param name="Importacao">
+/// A importação que segue com diálogos (F3-B74; PDV 24.1; README › decisão 145): o primeiro item que pede um diálogo na
+/// inclusão e os que vêm depois dele, na ordem do orçamento; nulo quando tudo já entrou. Com ela, a tela abre o diálogo
+/// de cada um (<see cref="ServicoVenda.SeguirImportacaoAsync"/>) e o resultado final vem de
+/// <see cref="ServicoVenda.ConcluirImportacaoAsync"/>.
+/// </param>
+public sealed record OrcamentoImportado(
+    string Codigo, int Itens, string? Aviso, IReadOnlyList<int> Sequencias, ImportacaoOrcamento? Importacao = null);
 
-/// <summary>Um orçamento aberto da loja na lista do F9 (o espelho).</summary>
-public sealed record OrcamentoAberto(int Codigo, string Nome, decimal Total, DateOnly ValidoAte, bool Vencido)
+/// <summary>
+/// Um item do orçamento que entra depois da primeira leva (F3-B74): o que pede um diálogo na inclusão
+/// (<see cref="PedeDialogo"/>: complemento obrigatório, lote, peso, combo montável, preço do orçamento vencido) e os
+/// seguintes, que entram direto quando a vez deles chega.
+/// </summary>
+public sealed record ItemDaImportacao(ProdutoResolvido Produto, DadosItemOrcamento Dados, string Descricao, bool PedeDialogo);
+
+/// <summary>
+/// A importação do orçamento em andamento (F3-B74; PDV 24.1; README › decisão 145): os itens que faltam, na ordem do
+/// orçamento, o que está no diálogo agora, os que ficaram de fora e as linhas que entraram (para os "Cascos trazidos").
+/// Só o <see cref="ServicoVenda"/> a altera.
+/// </summary>
+public sealed class ImportacaoOrcamento
 {
-    public string CodigoExibicao => ServicoVenda.CodigoOrcamento(Codigo);
+    internal ImportacaoOrcamento(string codigo, Guid orcamentoId, bool reservou, IEnumerable<ItemDaImportacao> restantes)
+    {
+        Codigo = codigo;
+        OrcamentoId = orcamentoId;
+        Reservou = reservou;
+        Fila = new Queue<ItemDaImportacao>(restantes);
+    }
+
+    public string Codigo { get; }
+
+    public Guid OrcamentoId { get; }
+
+    internal bool Reservou { get; }
+
+    internal Queue<ItemDaImportacao> Fila { get; }
+
+    /// <summary>O item cujo diálogo está aberto; nulo entre um e outro.</summary>
+    public ItemDaImportacao? EmDialogo { get; internal set; }
+
+    internal int Entraram { get; set; }
+
+    internal List<string> Avisos { get; } = [];
+
+    internal List<string> DeFora { get; } = [];
+
+    internal List<int> Sequencias { get; } = [];
+}
+
+/// <summary>
+/// A renovação da reserva do orçamento da venda suspensa recuperada (F3-B74; PDV 24.1: "a venda suspensa a mantém até
+/// vencer, e recuperá-la renova"; README do PDV › decisão 145): <see cref="Recusa"/> com o motivo quando a nuvem (ou o
+/// espelho) recusou, e a tela oferece tirar o orçamento ou seguir com os preços da venda; <see cref="Aviso"/> sem
+/// resposta da nuvem (o aviso do offline da importação); os dois nulos com a reserva renovada.
+/// </summary>
+public sealed record RenovacaoOrcamento(string Codigo, string? Recusa, string? Aviso)
+{
+    public bool Recusada => Recusa is not null;
+}
+
+/// <summary>
+/// Um orçamento aberto da loja na lista do F9 (o espelho). O salvo neste caixa que ainda espera o número da nuvem (F3-B73)
+/// vem com <see cref="Pendente"/> e o código 0: a lista o mostra como "número pendente" e não o importa; com o
+/// <c>orcamento.criado_no_caixa</c> recusado pela nuvem (<see cref="Recusado"/>), como "Nº recusado" (README › decisão 144).
+/// </summary>
+public sealed record OrcamentoAberto(int Codigo, string Nome, decimal Total, DateOnly ValidoAte, bool Vencido, Guid Id = default, bool Recusado = false)
+{
+    public const string ExibicaoPendente = "Nº pendente";
+
+    public const string ExibicaoRecusado = "Nº recusado";
+
+    public bool Pendente => Codigo == ConsultasVendaLocal.CodigoOrcamentoPendente;
+
+    public string CodigoExibicao => Pendente ? (Recusado ? ExibicaoRecusado : ExibicaoPendente) : ServicoVenda.CodigoOrcamento(Codigo);
 }
 
 /// <summary>
@@ -115,7 +185,12 @@ public sealed partial class ServicoVenda
         && await configuracoes.ObterBoolAsync(ChavesConfiguracao.SolicitaIdOrcamento, identidade.LojaId, ct)
         && await OrcamentoDisponivelAsync(ct);
 
-    /// <summary>Os orçamentos abertos da loja (o espelho), para a lista do F9.</summary>
+    /// <summary>
+    /// Os orçamentos abertos da loja (o espelho), para a lista do F9. O salvo neste caixa com o número pendente na linha local
+    /// é resolvido antes (F3-B73): o número que já chegou no resultado do evento entra na linha e na lista (o operador não
+    /// espera o próximo pull para importá-lo); com o evento recusado pela nuvem, "Nº recusado"; descartado no ERP, fora da
+    /// lista (a nuvem nunca terá o orçamento).
+    /// </summary>
     public async Task<IReadOnlyList<OrcamentoAberto>> OrcamentosAbertosAsync(CancellationToken ct = default)
     {
         if (sessao.Identidade is not { } identidade)
@@ -124,7 +199,30 @@ public sealed partial class ServicoVenda
         }
 
         var hoje = Hoje;
-        return [.. (await consultas.OrcamentosAbertosAsync(identidade.LojaId, ct)).Select(o => new OrcamentoAberto(o.Codigo, o.Nome, o.Total, o.ValidoAte, o.ValidoAte < hoje))];
+        var linhas = await consultas.OrcamentosAbertosAsync(identidade.LojaId, ct);
+        var pendentes = new List<Guid>();
+        var codigos = new Dictionary<Guid, int>();
+        foreach (var o in linhas.Where(o => o.Codigo == ConsultasVendaLocal.CodigoOrcamentoPendente))
+        {
+            if (await consultas.NumeroDoOrcamentoCriadoAsync(o.Id, ct) is { } chegou)
+            {
+                codigos[o.Id] = chegou;
+            }
+            else
+            {
+                pendentes.Add(o.Id);
+            }
+        }
+
+        var recusados = await consultas.OrcamentosCriadosRecusadosAsync(pendentes, ct);
+        return
+        [
+            .. linhas
+                .Where(o => !(recusados.TryGetValue(o.Id, out var descartado) && descartado))
+                .Select(o => new OrcamentoAberto(codigos.GetValueOrDefault(o.Id, o.Codigo), o.Nome, o.Total, o.ValidoAte, o.ValidoAte < hoje, o.Id,
+                    recusados.ContainsKey(o.Id)))
+                .OrderBy(o => !o.Pendente).ThenByDescending(o => o.Codigo),
+        ];
     }
 
     /// <summary>Importa o orçamento <paramref name="lido"/> na venda (a ordem está no resumo da classe).</summary>
@@ -171,14 +269,21 @@ public sealed partial class ServicoVenda
         var vencido = vencidoNaNuvem ?? orcamento.ValidoAte < Hoje;
         List<string> deFora;
         IReadOnlyList<int> sequencias;
+        List<ItemDaImportacao> restantes;
         try
         {
-            var (vinculo, itens, foraDaImportacao) = await MontarImportacaoAsync(local, exibicao, vencido, ct);
+            var (vinculo, todos, foraDaImportacao) = await MontarImportacaoAsync(local, exibicao, vencido, ct);
             deFora = foraDaImportacao;
-            if (itens.Count == 0)
+            if (todos.Count == 0)
             {
-                throw new RegraNegocioException($"Orçamento {exibicao}: nenhum item pode entrar por aqui ({string.Join("; ", deFora)}).");
+                throw new RegraNegocioException(MensagemNenhumItemEntrou(exibicao, deFora));
             }
+
+            // F3-B74: a primeira leva vai até o primeiro item que pede diálogo (num commit só, com o vínculo); dali em
+            // diante, um por vez na ordem do orçamento, cada diálogo pela tela.
+            var leva = todos.TakeWhile(i => !i.PedeDialogo).ToList();
+            restantes = [.. todos.Skip(leva.Count)];
+            var itens = leva.Select(i => (i.Produto, i.Dados)).ToList();
 
             var (clienteId, documento) = await ClienteDoOrcamentoAsync(orcamento, ct);
             var observacao = ObservacaoDoOrcamento(orcamento);
@@ -216,13 +321,276 @@ public sealed partial class ServicoVenda
             avisos.Add(MensagemOrcamentoVencido);
         }
 
+        log.LogInformation("Orçamento {Codigo} importado na venda ({Reserva})", exibicao, reservou ? "reservado" : "sem reserva");
+        if (restantes.Count > 0)
+        {
+            var importacao = new ImportacaoOrcamento(exibicao, orcamento.Id, reservou, restantes) { Entraram = sequencias.Count };
+            importacao.Avisos.AddRange(avisos);
+            importacao.DeFora.AddRange(deFora);
+            importacao.Sequencias.AddRange(sequencias);
+            return new OrcamentoImportado(exibicao, sequencias.Count, null, sequencias, importacao);
+        }
+
         if (deFora.Count > 0)
         {
             avisos.Add(AvisoItensDeFora(deFora));
         }
 
-        log.LogInformation("Orçamento {Codigo} importado na venda ({Reserva})", exibicao, reservou ? "reservado" : "sem reserva");
-        return new OrcamentoImportado(exibicao, local.Itens.Count - deFora.Count, avisos.Count == 0 ? null : string.Join(" ", avisos), sequencias);
+        return new OrcamentoImportado(exibicao, sequencias.Count, avisos.Count == 0 ? null : string.Join(" ", avisos), sequencias);
+    }
+
+    /// <summary>
+    /// Segue a importação com diálogos (F3-B74; PDV 24.1; README › decisão 145): os itens que entram direto entram, um
+    /// commit cada, até o próximo que pede diálogo, que vai pelo mesmo caminho da leitura normal
+    /// (<see cref="IncluirResolvidoAsync"/>) com o item do orçamento guardado para a inclusão: o resultado diz o diálogo
+    /// que a tela abre, e ela chama <see cref="ConcluirItemDaImportacao"/> com a linha incluída ou
+    /// <see cref="DesistirDoItemDaImportacao"/> no Esc. Nulo: a fila acabou (a tela chama
+    /// <see cref="ConcluirImportacaoAsync"/>). O item recusado (o estoque com o bloqueio, a regra do Core) fica de fora
+    /// com o motivo, como os da montagem, e os outros seguem.
+    /// </summary>
+    public async Task<ResultadoEntrada?> SeguirImportacaoAsync(ImportacaoOrcamento importacao, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(importacao);
+        while (importacao.Fila.TryDequeue(out var item))
+        {
+            importacao.EmDialogo = null;
+            _itemOrcamentoEmDialogo = null;
+            try
+            {
+                if (Atual is not { Aberta: true, Orcamento: { } vinculo } || vinculo.OrcamentoId != importacao.OrcamentoId)
+                {
+                    throw new RegraNegocioException("a venda não tem mais o orçamento");
+                }
+
+                if (!item.PedeDialogo)
+                {
+                    var direto = await IncluirAsync(item.Produto, item.Dados.Quantidade, null, null, ct, orcamento: item.Dados);
+                    RegistrarEntrada(importacao, direto);
+                    continue;
+                }
+
+                importacao.EmDialogo = item;
+                _itemOrcamentoEmDialogo = (item.Produto.Produto.Id, item.Dados);
+                var resultado = await IncluirResolvidoAsync(item.Produto, item.Dados.Quantidade, null, ct: ct);
+                if (resultado.Tipo == TipoResultadoEntrada.ItemIncluido)
+                {
+                    ConcluirItemDaImportacao(importacao, resultado.Item);
+                    continue;
+                }
+
+                return resultado;
+            }
+            catch (RegraNegocioException e)
+            {
+                // O item da vez, com ou sem diálogo: o que entra direto e a recusa do vínculo (antes de o diálogo ser
+                // marcado) também ficam de fora com o motivo, em vez de sumir do aviso.
+                importacao.EmDialogo = item;
+                DesistirDoItemDaImportacao(importacao, e.Message.TrimEnd('.'));
+            }
+        }
+
+        importacao.EmDialogo = null;
+        _itemOrcamentoEmDialogo = null;
+        return null;
+    }
+
+    /// <summary>O item do diálogo entrou (a linha; no combo, a primeira): a importação segue com o próximo.</summary>
+    public void ConcluirItemDaImportacao(ImportacaoOrcamento importacao, ItemVenda? item)
+    {
+        ArgumentNullException.ThrowIfNull(importacao);
+        if (item is not null)
+        {
+            RegistrarEntrada(importacao, item);
+        }
+
+        importacao.EmDialogo = null;
+        _itemOrcamentoEmDialogo = null;
+    }
+
+    /// <summary>O Esc no diálogo do item (ou a recusa dele): o item fica de fora com o aviso, e os outros seguem.</summary>
+    public void DesistirDoItemDaImportacao(ImportacaoOrcamento importacao, string motivo = MotivoDialogoCancelado)
+    {
+        ArgumentNullException.ThrowIfNull(importacao);
+        var item = importacao.EmDialogo;
+        importacao.EmDialogo = null;
+        _itemOrcamentoEmDialogo = null;
+        if (item is not null)
+        {
+            importacao.DeFora.Add($"{item.Descricao}: {motivo}");
+        }
+    }
+
+    /// <summary>O motivo do item que ficou de fora porque o operador desistiu do diálogo dele (o Esc).</summary>
+    public const string MotivoDialogoCancelado = "diálogo cancelado";
+
+    /// <summary>
+    /// O fim da importação com diálogos (F3-B74): o resultado com o aviso de tudo (sem internet, vencido, os itens de
+    /// fora). Sem nenhum item do orçamento na venda (os diálogos cancelados), a venda sai do orçamento
+    /// (<see cref="Venda.DesvincularOrcamentoSemItens"/>), a reserva é solta e a recusa diz o porquê, como a importação sem
+    /// item possível.
+    /// </summary>
+    public async Task<OrcamentoImportado> ConcluirImportacaoAsync(ImportacaoOrcamento importacao, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(importacao);
+        importacao.EmDialogo = null;
+        _itemOrcamentoEmDialogo = null;
+        var avisos = new List<string>(importacao.Avisos);
+        if (importacao.Entraram == 0)
+        {
+            if (Atual is { Aberta: true, Orcamento: { } vinculo } && vinculo.OrcamentoId == importacao.OrcamentoId)
+            {
+                await ExecutarAsync(v => v.DesvincularOrcamentoSemItens(), ct);
+            }
+
+            if (importacao.Reservou)
+            {
+                await SoltarReservaOrcamentoAsync(importacao.OrcamentoId);
+            }
+
+            throw new RegraNegocioException(MensagemNenhumItemEntrou(importacao.Codigo, importacao.DeFora));
+        }
+
+        if (importacao.DeFora.Count > 0)
+        {
+            avisos.Add(AvisoItensDeFora(importacao.DeFora));
+        }
+
+        return new OrcamentoImportado(
+            importacao.Codigo, importacao.Entraram, avisos.Count == 0 ? null : string.Join(" ", avisos), [.. importacao.Sequencias]);
+    }
+
+    private static void RegistrarEntrada(ImportacaoOrcamento importacao, ItemVenda item)
+    {
+        importacao.Entraram++;
+        importacao.Sequencias.Add(item.Sequencia);
+    }
+
+    private static string MensagemNenhumItemEntrou(string exibicao, IReadOnlyCollection<string> deFora) =>
+        $"Orçamento {exibicao}: nenhum item pode entrar por aqui ({string.Join("; ", deFora)}).";
+
+    /// <summary>
+    /// O item do orçamento no diálogo da inclusão agora (F3-B74): a inclusão do mesmo produto
+    /// (<see cref="IncluirAsync"/>, <see cref="IncluirComboAsync"/>) leva o vínculo e o preço dele. Só a tela da importação
+    /// o põe (<see cref="SeguirImportacaoAsync"/>), e ele sai quando o item entra, quando o operador desiste e no fim.
+    /// </summary>
+    private (Guid ProdutoId, DadosItemOrcamento Dados)? _itemOrcamentoEmDialogo;
+
+    /// <summary>
+    /// O item do orçamento que esta inclusão leva: o do diálogo, do mesmo produto, com o orçamento dele ainda na venda e
+    /// sem linha viva dele (a segunda inclusão do produto, depois, entra pelo cadastro). No pesável, o peso digitado ou
+    /// lido acima do orçamento passa a ser a quantidade do orçamento na linha: o preço por quilo dele vale no peso todo
+    /// (o abaixo reduz o desconto do orçamento na proporção, como a quantidade reduzida).
+    /// </summary>
+    private DadosItemOrcamento? ItemOrcamentoDaInclusao(ProdutoVenda produto, decimal quantidade)
+    {
+        if (_itemOrcamentoEmDialogo is not { } pendente
+            || pendente.ProdutoId != produto.Id
+            || Atual is not { Orcamento: { } vinculo } venda
+            || vinculo.OrcamentoId != pendente.Dados.OrcamentoId
+            || venda.Itens.Any(i => !i.Cancelado && i.Orcamento?.ItemOrcamentoId == pendente.Dados.ItemOrcamentoId))
+        {
+            return null;
+        }
+
+        var dados = pendente.Dados;
+
+        return produto.Pesavel && quantidade > dados.Quantidade ? dados with { Quantidade = quantidade } : dados;
+    }
+
+    /// <summary>
+    /// Renova a reserva do orçamento da venda recuperada da suspensão (F3-B74; PDV 24.1; README › decisão 145): a mesma
+    /// consulta e o mesmo <c>POST …/reservar</c> da importação (<see cref="ReservarNaNuvemAsync"/>; o mesmo terminal
+    /// renova a dele). Reservou, segue sem nada; sem resposta, o aviso do offline; o ERP alterou o orçamento (o espelho
+    /// difere do que a venda importou, ou a versão nova na nuvem que o espelho ainda não tem), outro caixa o segura, ou ele
+    /// deixou de estar aberto (na nuvem ou já no espelho): a recusa com o motivo, e a tela oferece tirar o orçamento (a
+    /// regra do F4) ou seguir com os preços que estão na venda (a nuvem decide no <c>orcamento.convertido</c>, como no
+    /// offline). Nada muda na venda aqui. Nulo sem venda com orçamento.
+    /// </summary>
+    public async Task<RenovacaoOrcamento?> RenovarReservaOrcamentoAsync(CancellationToken ct = default)
+    {
+        if (Atual is not { Aberta: true, Orcamento: { } vinculo } venda)
+        {
+            return null;
+        }
+
+        var local = await consultas.OrcamentoPorIdAsync(vinculo.OrcamentoId, ct);
+        try
+        {
+            if (local is null)
+            {
+                throw new RegraNegocioException($"Orçamento {vinculo.Codigo} não está mais nesta loja (excluído no ERP?).");
+            }
+
+            ConferirSituacaoLocal(local.Orcamento, vinculo.Codigo);
+
+            // A alteração do ERP que o pull já trouxe (a reserva da importação venceu, ou o ERP a liberou, e o orçamento foi
+            // editado): o espelho não confere mais com o que a venda importou. Sem migração: os valores de cada linha já
+            // ficam na venda (itens_venda_orcamento_locais), e a versão que a própria reserva sobe não entra na conta.
+            if (OrcamentoMudouDesdeAImportacao(venda, vinculo, local))
+            {
+                throw new RegraNegocioException(MensagemOrcamentoAlterado(vinculo.Codigo));
+            }
+
+            var avisos = new List<string>();
+            await ReservarNaNuvemAsync(local.Orcamento, vinculo.Codigo, avisos, ct, renovacao: true);
+            log.LogInformation("Reserva do orçamento {Codigo} renovada na recuperação ({Situacao})", vinculo.Codigo,
+                avisos.Count == 0 ? "reservado" : "sem reserva");
+            return new RenovacaoOrcamento(vinculo.Codigo, null, avisos.Count == 0 ? null : string.Join(" ", avisos));
+        }
+        catch (RegraNegocioException e)
+        {
+            // A versão nova na nuvem: aqui não se importa de novo (os itens já estão na venda), então o texto é outro.
+            var motivo = e.Message == MensagemOrcamentoAlterado(vinculo.Codigo)
+                ? $"Orçamento {vinculo.Codigo} foi alterado no ERP depois da importação."
+                : e.Message;
+            log.LogInformation("Reserva do orçamento {Codigo} recusada na recuperação: {Motivo}", vinculo.Codigo, motivo);
+            return new RenovacaoOrcamento(vinculo.Codigo, motivo, null);
+        }
+    }
+
+    /// <summary>
+    /// O orçamento do espelho difere do que a venda importou (F3-B74; README › decisão 145): o desconto do total (fora do
+    /// vencido, que importou sem ele) e a soma dos <c>valor_total</c> do vínculo (a base da parcela; pega também o item
+    /// incluído ou excluído no ERP) e, em cada linha da venda que veio do orçamento (a cancelada também: o que ela guarda é
+    /// o que o orçamento dizia), a quantidade, o preço, o desconto do item e o valor contra o item vivo do espelho (o item
+    /// que sumiu do espelho também conta). A quantidade do pesável acima da do orçamento é a do peso (a linha passou a ser a
+    /// quantidade do orçamento, <see cref="ItemOrcamentoDaInclusao"/>), então só a menor conta.
+    /// </summary>
+    private static bool OrcamentoMudouDesdeAImportacao(Venda venda, VinculoOrcamento vinculo, OrcamentoLocal local)
+    {
+        if ((!vinculo.Vencido && local.Orcamento.DescontoValor != vinculo.DescontoValor)
+            || local.Itens.Sum(i => i.ValorTotal) != vinculo.BaseValorTotal)
+        {
+            return true;
+        }
+
+        var doEspelho = local.Itens.ToDictionary(i => i.Id);
+        foreach (var linha in venda.Itens)
+        {
+            if (linha.Orcamento is not { } dados || dados.OrcamentoId != vinculo.OrcamentoId)
+            {
+                continue;
+            }
+
+            if (!doEspelho.TryGetValue(dados.ItemOrcamentoId, out var item)
+                || item.PrecoUnitario != dados.PrecoUnitario
+                || item.ValorTotal != dados.ValorTotal
+                || (!vinculo.Vencido && item.DescontoItem != dados.DescontoItem)
+                || (item.Quantidade != dados.Quantidade && !(linha.Fracionavel && dados.Quantidade > item.Quantidade)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>A pergunta da tela quando a renovação foi recusada (F3-B74).</summary>
+    public static string PerguntaRenovacaoRecusada(RenovacaoOrcamento renovacao)
+    {
+        ArgumentNullException.ThrowIfNull(renovacao);
+        return $"{renovacao.Recusa} Tirar o orçamento {renovacao.Codigo} da venda (os itens dele saem cancelados)? "
+               + "Não: a venda segue com os preços que estão nela, e a nuvem confere o orçamento ao receber a venda.";
     }
 
     /// <summary>
@@ -231,7 +599,7 @@ public sealed partial class ServicoVenda
     /// internet, evento a subir) vão para <paramref name="avisos"/>.
     /// </summary>
     private async Task<(bool Reservou, bool? Vencido)> ReservarNaNuvemAsync(
-        OrcamentoRegistro orcamento, string exibicao, List<string> avisos, CancellationToken ct)
+        OrcamentoRegistro orcamento, string exibicao, List<string> avisos, CancellationToken ct, bool renovacao = false)
     {
         if (consultasOnline is null)
         {
@@ -256,7 +624,10 @@ public sealed partial class ServicoVenda
         if (consulta.Resposta is { } naNuvem)
         {
             ConferirSituacaoNaNuvem(naNuvem, exibicao);
-            if (naNuvem.Versao > orcamento.Versao)
+            // Na renovação (F3-B74), a reserva vigente deste caixa segura o orçamento desde a importação ou a última
+            // renovação, e o ERP não o edita com ela: a versão acima da do espelho é a que a própria reserva subiu (o pull
+            // ainda não a trouxe), não uma alteração. Sem a reserva (vencida ou liberada no ERP), a versão nova conta.
+            if (naNuvem.Versao > orcamento.Versao && !(renovacao && naNuvem.Reserva is { Propria: true }))
             {
                 sincronizacao.SincronizarAgora();
                 throw new RegraNegocioException(MensagemOrcamentoAlterado(exibicao));
@@ -479,14 +850,17 @@ public sealed partial class ServicoVenda
     }
 
     /// <summary>
-    /// Os itens do orçamento resolvidos pelo catálogo: o produto que o caixa não tem ou não vende, o combo e o que pede
-    /// diálogo na inclusão (complemento obrigatório, lote, preço digitado, balança) ficam de fora, com o aviso (a parcela
-    /// do desconto no total encolhe na proporção, como o item removido; README › decisão 140).
+    /// Os itens do orçamento resolvidos pelo catálogo, na ordem dele: o produto que o caixa não tem ou não vende, o com
+    /// variação (o caixa ainda não escolhe a variação, D44) e o de balança que não pede o peso (o vendido pela etiqueta)
+    /// ficam de fora, com o aviso (a parcela do desconto no total encolhe na proporção, como o item removido; README ›
+    /// decisão 140). O que pede diálogo na inclusão (F3-B74; README › decisão 145: o complemento obrigatório, o lote, o
+    /// peso, o combo e, no orçamento vencido, o preço digitado) vai marcado, para a tela abrir o diálogo da leitura normal;
+    /// o que pede o preço no orçamento válido entra direto com o preço dele (o orçamento já tem o que o diálogo pediria).
     /// </summary>
-    private async Task<(VinculoOrcamento Vinculo, List<(ProdutoResolvido Produto, DadosItemOrcamento Dados)> Itens, List<string> DeFora)> MontarImportacaoAsync(
+    private async Task<(VinculoOrcamento Vinculo, List<ItemDaImportacao> Itens, List<string> DeFora)> MontarImportacaoAsync(
         OrcamentoLocal local, string exibicao, bool vencido, CancellationToken ct)
     {
-        var itens = new List<(ProdutoResolvido, DadosItemOrcamento)>();
+        var itens = new List<ItemDaImportacao>();
         var deFora = new List<string>();
         var produtos = new Dictionary<Guid, ProdutoVenda?>();
         foreach (var produtoId in local.Itens.Select(i => i.ProdutoId).Distinct())
@@ -512,19 +886,17 @@ public sealed partial class ServicoVenda
             }
         }
 
+        var comDialogo = await ComplementosDisponiveisAsync(ct);
         foreach (var item in local.Itens)
         {
             var produto = produtos[item.ProdutoId];
+            var pedePeso = produto is not null && await PedePesoAsync(produto, ct);
             var motivo = produto switch
             {
                 null => "não está no catálogo deste caixa",
                 { Ativo: false } or { Vendavel: false } => "inativo ou não vendável",
-                { Tipo: TipoProduto.Kit } => "combo",
-                { SolicitaPreco: true } or { Generico: true } => "pede o preço",
-                { BalancaTipo: not TipoBalancaProduto.NaoUsa } => "de balança",
                 _ when item.VariacaoId is not null => "com variação",
-                _ when await PedeLoteAsync(produto, ct) => "pede o lote",
-                _ when produto.GruposComplementos is { Count: > 0 } grupos && grupos.Any(g => g.MinimoEfetivo > 0) => "pede complemento",
+                { BalancaTipo: not TipoBalancaProduto.NaoUsa } when !pedePeso => "de balança",
                 _ => null,
             };
             if (motivo is not null)
@@ -533,11 +905,17 @@ public sealed partial class ServicoVenda
                 continue;
             }
 
-            var grupoDoItem = produto!.Precos?.GrupoAtivo;
-            itens.Add((new ProdutoResolvido(produto), new DadosItemOrcamento(
+            // O combo, montável ou não, vai pelo caminho da leitura normal (o Montar combo só abre com alternativas).
+            var pedeDialogo = produto!.EhKit
+                || pedePeso
+                || await PedeLoteAsync(produto, ct)
+                || (comDialogo && produto.GruposComplementos is { Count: > 0 } grupos && grupos.Any(g => g.MinimoEfetivo > 0))
+                || (vencido && PedePrecoNoCaixa(produto));
+            var grupoDoItem = produto.EhKit ? null : produto.Precos?.GrupoAtivo;
+            itens.Add(new ItemDaImportacao(new ProdutoResolvido(produto), new DadosItemOrcamento(
                 local.Orcamento.Id, item.Id, item.Quantidade, item.PrecoUnitario, vencido ? 0m : item.DescontoItem, item.ValorTotal,
                 MantemPreco: !vencido, porProduto.GetValueOrDefault(produto.Id, item.Quantidade),
-                grupoDoItem is null ? null : porGrupo.GetValueOrDefault(grupoDoItem.Id, item.Quantidade))));
+                grupoDoItem is null ? null : porGrupo.GetValueOrDefault(grupoDoItem.Id, item.Quantidade)), item.Descricao, pedeDialogo));
         }
 
         var o = local.Orcamento;

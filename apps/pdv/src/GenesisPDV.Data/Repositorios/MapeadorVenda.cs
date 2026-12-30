@@ -237,6 +237,64 @@ internal static class MapeadorVenda
         RegistradoEm = agora,
     };
 
+    /// <summary>A origem do orçamento feito no caixa (a mesma do <c>orcamento.criado_no_caixa</c> na nuvem).</summary>
+    public const string OrigemOrcamentoPdv = "pdv";
+
+    /// <summary>
+    /// A linha local do orçamento salvo no caixa (F3-B73; MD 4.2): <c>versao = 0</c>, <c>criado_localmente = 1</c>, aberto,
+    /// <c>origem = 'pdv'</c>, com o <paramref name="codigo"/> (pendente até o resultado do evento). O pull a troca pela da nuvem.
+    /// </summary>
+    public static OrcamentoRegistro ParaLinha(NovoOrcamento o, int codigo, Guid? usuarioId, DateTimeOffset agora) => new()
+    {
+        Id = o.Id,
+        Codigo = codigo,
+        LojaId = o.LojaId,
+        PessoaId = o.PessoaId,
+        Nome = o.Nome,
+        Email = o.Email,
+        Telefone = o.Telefone,
+        Data = o.Data,
+        DiasValidade = o.DiasValidade,
+        ValidoAte = o.ValidoAte,
+        Ativo = true,
+        Status = "aberto",
+        VendedorId = o.VendedorId,
+        DescontoTipo = o.DescontoTipo,
+        DescontoValor = o.DescontoValor,
+        DescontoPct = o.DescontoPct,
+        SubtotalBruto = o.SubtotalBruto,
+        Total = o.Total,
+        CondicoesPagamento = o.CondicoesPagamento,
+        Observacoes = o.Observacoes,
+        Origem = OrigemOrcamentoPdv,
+        OrigemTerminalId = o.OrigemTerminalId,
+        CriadoPorId = usuarioId,
+        AtualizadoPorId = usuarioId,
+        CriadoEm = agora,
+        AtualizadoEm = agora,
+        Versao = 0,
+        CriadoLocalmente = true,
+    };
+
+    /// <summary>A linha local do item do orçamento salvo no caixa (F3-B73), como a do cabeçalho.</summary>
+    public static ItemOrcamentoRegistro ParaLinha(Guid orcamentoId, ItemNovoOrcamento i, DateTimeOffset agora) => new()
+    {
+        Id = i.Id,
+        OrcamentoId = orcamentoId,
+        Sequencia = i.Sequencia,
+        ProdutoId = i.ProdutoId,
+        Descricao = i.Descricao,
+        Unidade = i.Unidade,
+        Quantidade = i.Quantidade,
+        PrecoUnitario = i.PrecoUnitario,
+        DescontoItem = i.DescontoItem,
+        ValorTotal = i.ValorTotal,
+        CriadoEm = agora,
+        AtualizadoEm = agora,
+        Versao = 0,
+        CriadoLocalmente = true,
+    };
+
     /// <summary>Linha local do item importado do orçamento (F3-B63).</summary>
     public static ItemVendaOrcamentoLocal ParaLinhaOrcamento(Guid vendaId, ItemVenda i) => new()
     {

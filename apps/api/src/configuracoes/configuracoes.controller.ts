@@ -153,6 +153,7 @@ export class ConfiguracoesController {
         },
       );
     }
+    let atalhoOcupado: AtalhoOcupado | null = null;
     await this.s.tenancy.cx().transacao(
       async (tx) => {
         if (lojaId) {
@@ -215,10 +216,10 @@ export class ConfiguracoesController {
         }
         // F3-B63 (PDV 24.1): o F9 (`pedidos_orcamentos`) nasce desligado na tabela de atalhos; ligar "Orçamento no PDV",
         // na empresa ou numa loja, liga a linha da empresa na mesma transação (a loja sem a chave continua bipando: o
-        // caixa exige a chave e o recurso da onda). Tecla já ocupada: a chave grava e a linha não; o ERP só diz isso na
-        // ajuda da chave (troque a tecla na aba Atalhos), e o aviso com o botão fica para depois.
+        // caixa exige a chave e o recurso da onda). Tecla já ocupada: a chave grava e a linha não, e a resposta diz
+        // isso (`atalhoOcupado` na chave; F3-B74, decisão 299): o ERP avisa com o botão para a tabela de atalhos.
         if (depois[CHAVE_ORCAMENTO_PDV] === true)
-          await ligarAtalhoOrcamento(tx, sessao, (d) =>
+          atalhoOcupado = await ligarAtalhoOrcamento(tx, sessao, (d) =>
             this.s.auditoria.registrar(tx, origemDaRequisicao(req), d),
           );
         // F3-B21 (PDV 10.6; 10.10, regra 4): o layout da etiqueta de balança em vigor na empresa e em cada loja tem de
@@ -268,7 +269,11 @@ export class ConfiguracoesController {
       { travaVersao: true },
     );
     const grupos = [...new Set(Object.keys(valores).map(grupoDaChave))].join(',');
-    return this.listar({ grupos, ...(lojaId ? { lojaId } : {}) }, sessao);
+    const lista = await this.listar({ grupos, ...(lojaId ? { lojaId } : {}) }, sessao);
+    const ocupado = atalhoOcupado;
+    return ocupado
+      ? lista.map((v) => (v.chave === CHAVE_ORCAMENTO_PDV ? { ...v, atalhoOcupado: ocupado } : v))
+      : lista;
   }
 
   /**
@@ -412,17 +417,20 @@ const CHAVE_ORCAMENTO_PDV = 'pdv.orcamento_pdv';
 /** A ação do F9 (PDV 28.1; `AcoesAtalho.PedidosOrcamentos` no caixa). */
 const ACAO_PEDIDOS_ORCAMENTOS = 'pedidos_orcamentos';
 
+/** A tecla do F9 e a ação habilitada que a ocupa (F3-B74; `ValorConfiguracao.atalhoOcupado`). */
+type AtalhoOcupado = { tecla: string; acao: string };
+
 /**
- * Liga a linha `pedidos_orcamentos` da empresa (F3-B63; README da API › decisão 292), com a auditoria em `atalhos_pdv`.
- * Já ligada, sem a linha, ou com a tecla dela em uso por outra ação habilitada da empresa (`uq_atalhos_pdv_tecla`):
- * nada muda. O ERP só diz isso na ajuda da chave (troque a tecla na aba Atalhos); o aviso com o botão fica para depois.
- * Desligar a chave não mexe na linha.
+ * Liga a linha `pedidos_orcamentos` da empresa (F3-B63; README da API › decisões 292 e 299), com a auditoria em
+ * `atalhos_pdv`. Já ligada ou sem a linha: nada muda. Com a tecla dela em uso por outra ação habilitada da empresa
+ * (`uq_atalhos_pdv_tecla`) a linha também não muda, e a função devolve a tecla e a ação que a ocupa (F3-B74): a resposta
+ * do `PUT` leva isso na chave, e o ERP avisa com o botão para a tabela de atalhos. Desligar a chave não mexe na linha.
  */
 async function ligarAtalhoOrcamento(
   tx: DbEmpresa,
   sessao: SessaoErp,
   auditar: (dados: Parameters<Servicos['auditoria']['registrar']>[2]) => Promise<unknown>,
-): Promise<void> {
+): Promise<AtalhoOcupado | null> {
   const [f9] = await tx
     .select()
     .from(atalhosPdv)
@@ -434,7 +442,7 @@ async function ligarAtalhoOrcamento(
       ),
     )
     .for('update');
-  if (!f9 || f9.habilitado) return;
+  if (!f9 || f9.habilitado) return null;
   const [ocupada] = await tx
     .select({ acao: atalhosPdv.acao })
     .from(atalhosPdv)
@@ -447,7 +455,7 @@ async function ligarAtalhoOrcamento(
       ),
     )
     .limit(1);
-  if (ocupada) return;
+  if (ocupada) return { tecla: f9.tecla, acao: ocupada.acao };
   await tx
     .update(atalhosPdv)
     .set({ habilitado: true, atualizadoPorId: sessao.usuarioId })
@@ -460,6 +468,7 @@ async function ligarAtalhoOrcamento(
     antes: [{ acao: f9.acao, tecla: f9.tecla, habilitado: false, ordem: f9.ordem }],
     depois: [{ acao: f9.acao, tecla: f9.tecla, habilitado: true, ordem: f9.ordem }],
   });
+  return null;
 }
 
 async function listarAtalhos(db: DbEmpresa): Promise<AtalhoPdv[]> {

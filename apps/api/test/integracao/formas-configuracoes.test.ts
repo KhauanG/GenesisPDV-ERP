@@ -361,7 +361,7 @@ describe('Configurações (ERP 9.0, 9.1, 9.3.1, 9.9)', () => {
     expect(padrao.body.find((a: { acao: string }) => a.acao === 'pesquisar_produto').tecla).toBe('F2');
   });
 
-  it('F3-B63: "Orçamento no PDV" = Sim liga o F9 da empresa com auditoria; tecla ocupada não liga; desligar não mexe', async () => {
+  it('F3-B63/F3-B74: "Orçamento no PDV" = Sim liga o F9 da empresa com auditoria; tecla ocupada não liga e a resposta diz; desligar não mexe', async () => {
     const f9 = async () =>
       (await amb.http().get('/api/atalhos-pdv').set(bearer(admin))).body.find(
         (a: { acao: string }) => a.acao === 'pedidos_orcamentos',
@@ -387,6 +387,23 @@ describe('Configurações (ERP 9.0, 9.1, 9.3.1, 9.9)', () => {
       .send({ lojaId: loja2, valores: { 'pdv.orcamento_pdv': true } });
     expect(naLoja.status).toBe(200);
     expect((await f9()).habilitado).toBe(false);
+    // F3-B74: a resposta diz que a tecla está ocupada, e por qual ação (o ERP avisa com o botão para os atalhos).
+    const chaveNaLoja = (naLoja.body as Array<{ chave: string; atalhoOcupado?: unknown }>).find(
+      (v) => v.chave === 'pdv.orcamento_pdv',
+    );
+    expect(chaveNaLoja?.atalhoOcupado).toEqual({ tecla, acao: 'tabela_precos' });
+    expect(
+      (naLoja.body as Array<{ chave: string; atalhoOcupado?: unknown }>).filter((v) => v.atalhoOcupado),
+    ).toHaveLength(1);
+    // Gravar de novo o mesmo valor não muda nada, e a resposta não repete o aviso (o ERP o mostrou na primeira vez).
+    const deNovo = await amb
+      .http()
+      .put('/api/configuracoes')
+      .set(bearer(admin))
+      .send({ lojaId: loja2, valores: { 'pdv.orcamento_pdv': true } });
+    expect(
+      (deNovo.body as Array<{ atalhoOcupado?: unknown }>).some((v) => v.atalhoOcupado !== undefined),
+    ).toBe(false);
 
     // Tecla livre de novo: ligar a chave (agora na empresa) liga a linha da empresa, com a auditoria em atalhos_pdv.
     expect((await amb.http().post('/api/atalhos-pdv/restaurar-padrao').set(bearer(admin))).status).toBe(200);
@@ -397,6 +414,9 @@ describe('Configurações (ERP 9.0, 9.1, 9.3.1, 9.9)', () => {
       .send({ valores: { 'pdv.orcamento_pdv': true } });
     expect(naEmpresa.status).toBe(200);
     expect((await f9()).habilitado).toBe(true);
+    expect(
+      (naEmpresa.body as Array<{ atalhoOcupado?: unknown }>).some((v) => v.atalhoOcupado !== undefined),
+    ).toBe(false);
     const auditoria = await consultar<{ descricao: string }>(
       emp.nomeBanco,
       `select descricao from auditoria where entidade = 'atalhos_pdv' and descricao like '%Orçamento no PDV%'`,

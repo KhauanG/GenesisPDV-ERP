@@ -201,6 +201,79 @@ public static class FabricaEventos
     }
 
     /// <summary>
+    /// <c>orcamento.criado_no_caixa</c> v1 (SYNC 9.19; PDV 24.2; F3-B73; README › decisão 144): o "Salvar como orçamento" do
+    /// F9, gravado no mesmo commit da linha local do orçamento e do encerramento da venda sem venda. Agregado
+    /// <c>orcamento</c> com o id do caixa; o payload é a linha de <c>orcamentos</c> (aberto, <c>origem = 'pdv'</c>) e as de
+    /// <c>itens_orcamento</c>, com todas as chaves do contrato. Depende do cliente do cadastro rápido deste caixa
+    /// (<paramref name="clienteLocal"/>), como a venda; não depende da sessão (a nuvem grava o orçamento sem ela). Quem
+    /// executou é o operador; a nuvem devolve o <c>codigo</c> no resultado.
+    /// </summary>
+    public static EventoParaOutbox OrcamentoCriadoNoCaixa(
+        NovoOrcamento orcamento, Guid eventoId, Guid usuarioId, DateTimeOffset ocorridoEm, Guid? sessaoCaixaId = null, bool clienteLocal = false)
+    {
+        ArgumentNullException.ThrowIfNull(orcamento);
+        if (orcamento.Itens.Count == 0)
+        {
+            throw new InvalidOperationException("orcamento.criado_no_caixa exige ao menos um item.");
+        }
+
+        var itens = new JsonArray();
+        foreach (var i in orcamento.Itens)
+        {
+            itens.Add(new JsonObject
+            {
+                ["id"] = F.Uuid(i.Id),
+                ["orcamento_id"] = F.Uuid(orcamento.Id),
+                ["sequencia"] = i.Sequencia,
+                ["produto_id"] = F.Uuid(i.ProdutoId),
+                ["variacao_id"] = null,
+                ["descricao"] = i.Descricao,
+                ["unidade"] = i.Unidade,
+                ["quantidade"] = F.Quantidade(i.Quantidade),
+                ["preco_unitario"] = F.Preco(i.PrecoUnitario),
+                ["desconto_item"] = F.Dinheiro(i.DescontoItem),
+                ["valor_total"] = F.Dinheiro(i.ValorTotal),
+                ["observacao"] = null,
+            });
+        }
+
+        var payload = new JsonObject
+        {
+            ["orcamentos"] = new JsonObject
+            {
+                ["id"] = F.Uuid(orcamento.Id),
+                ["loja_id"] = F.Uuid(orcamento.LojaId),
+                ["pessoa_id"] = F.Uuid(orcamento.PessoaId),
+                ["nome"] = orcamento.Nome,
+                ["email"] = orcamento.Email,
+                ["telefone"] = orcamento.Telefone,
+                ["data"] = F.Data(orcamento.Data),
+                ["dias_validade"] = (int)orcamento.DiasValidade,
+                ["ativo"] = true,
+                ["status"] = "aberto",
+                ["vendedor_id"] = F.Uuid(orcamento.VendedorId),
+                ["desconto_tipo"] = orcamento.DescontoTipo,
+                ["desconto_valor"] = F.Dinheiro(orcamento.DescontoValor),
+                ["desconto_pct"] = orcamento.DescontoPct is { } pct ? F.Percentual(pct) : null,
+                ["subtotal_bruto"] = F.Dinheiro(orcamento.SubtotalBruto),
+                ["total"] = F.Dinheiro(orcamento.Total),
+                ["condicoes_pagamento"] = orcamento.CondicoesPagamento,
+                ["observacoes"] = orcamento.Observacoes,
+                ["origem"] = "pdv",
+                ["origem_terminal_id"] = F.Uuid(orcamento.OrigemTerminalId),
+            },
+            ["itens_orcamento"] = itens,
+        };
+        var jcs = Jcs.Serializar(payload);
+        return new EventoParaOutbox(eventoId, "orcamento.criado_no_caixa", 1, "orcamento", orcamento.Id, ocorridoEm, jcs, Jcs.Sha256Hex(jcs))
+        {
+            UsuarioId = usuarioId,
+            SessaoCaixaId = sessaoCaixaId,
+            Dependencias = clienteLocal && orcamento.PessoaId is { } pessoa ? [DependenciaOutbox.Pessoa(pessoa)] : [],
+        };
+    }
+
+    /// <summary>
     /// <c>orcamento.convertido</c> v1 (SYNC 9.19; PDV 24.1; F3-B63): a venda finalizada que importou o orçamento, gravado no
     /// mesmo commit do <c>venda.finalizada</c> e logo depois dele na fila (a sequência seguinte). Agregado <c>orcamento</c>;
     /// depende da venda (a nuvem aplica a conversão só com a venda gravada). Quem executou é o operador da venda.

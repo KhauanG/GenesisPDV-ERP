@@ -98,7 +98,7 @@ internal sealed class ClienteSyncOrcamentos : IClienteSync
 /// </summary>
 public class OrcamentoCaixaTelasTests
 {
-    private static readonly Guid Orcamento = Guid.Parse("01a18760-5a6b-7c8d-9e0f-1a2b3c4d5f31");
+    internal static readonly Guid Orcamento = Guid.Parse("01a18760-5a6b-7c8d-9e0f-1a2b3c4d5f31");
     private static readonly Guid ItemGelo = Guid.Parse("01a18760-5a6b-7c8d-9e0f-1a2b3c4d5f32");
     private static readonly Guid Gelo = CatalogoDemonstracao.Produto(44);
     private static readonly Guid Cerveja600 = CatalogoDemonstracao.Produto(600);
@@ -111,15 +111,15 @@ public class OrcamentoCaixaTelasTests
     private static PdvDbContext Banco(AmbienteUi pdv) => pdv.Servicos.GetRequiredService<FabricaPdvDb>().CreateDbContext();
 
     /// <summary>O orçamento na nuvem: a reserva (deste caixa, por padrão, ou de outro; nula sem reserva) e a versão.</summary>
-    private static RespostaOrcamentoOnline Resposta(
+    internal static RespostaOrcamentoOnline Resposta(
         bool vencido = false, long versao = 1904417, int? caixaDaReserva = 1, bool propria = true, string status = "aberto") => new(
         "2026-12-28T12:00:00.000Z", Orcamento, 321, status, true, false, "2026-12-28", 7, "2027-01-04", vencido, null, null,
         caixaDaReserva is { } caixa ? new ReservaOrcamentoOnline(propria, caixa, "2026-12-28T14:00:00.000Z") : null, versao);
 
     /// <summary>O <c>GET</c> antes da reserva: aberto, sem reserva, na mesma versão do espelho (1).</summary>
-    private static RespostaOrcamentoOnline NaNuvem(long versao = 1) => Resposta(versao: versao, caixaDaReserva: null);
+    internal static RespostaOrcamentoOnline NaNuvem(long versao = 1) => Resposta(versao: versao, caixaDaReserva: null);
 
-    private static Task ConfigurarAsync(AmbienteUi pdv, string chave, string valorJson)
+    internal static Task ConfigurarAsync(AmbienteUi pdv, string chave, string valorJson)
     {
         var agora = DateTimeOffset.UtcNow;
         return pdv.Servicos.GetRequiredService<RepositorioEspelhos>().GravarAsync(
@@ -231,7 +231,7 @@ public class OrcamentoCaixaTelasTests
             Ct);
     }
 
-    private static async Task FinalizarEmDinheiroAsync(AmbienteUi pdv, VendaViewModel venda)
+    internal static async Task FinalizarEmDinheiroAsync(AmbienteUi pdv, VendaViewModel venda)
     {
         pdv.Tecla(Key.F10);
         await pdv.EsperarFocoAsync("CampoValorRecebido");
@@ -239,7 +239,7 @@ public class OrcamentoCaixaTelasTests
         await pdv.EsperarAsync(() => venda.CaixaLivre && venda.Dialogo is null, "venda finalizada");
     }
 
-    private static async Task<List<EventoSaida>> EventosAsync(AmbienteUi pdv)
+    internal static async Task<List<EventoSaida>> EventosAsync(AmbienteUi pdv)
     {
         await using var banco = Banco(pdv);
         return await banco.EventosSaida.AsNoTracking().OrderBy(e => e.SequenciaTerminal).ToListAsync(Ct);

@@ -26,15 +26,22 @@ import { modals } from '@mantine/modals';
 import { notifications } from '@mantine/notifications';
 import { IconDeviceFloppy, IconRestore } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { useEffect, useState } from 'react';
+import { useLocation, useNavigate, useParams } from 'react-router';
 import { apiErp } from '../../api/clientes';
 import { ErroRequisicao } from '../../api/http';
 import { usePode } from '../../auth/permissoes';
 import { AvisoSaida, useAvisarPendente } from '../../componentes/AvisoSaida';
 import { SeletorLoja } from '../../componentes/seletores';
 import { CamposConfiguracoes } from './CamposConfiguracoes';
-import { ABA_GERAL, ABA_PARAMETROS, ABA_PDV, ABA_VENDAS, ROTULOS_ACOES_ATALHO } from './rotulos';
+import {
+  ABA_GERAL,
+  ABA_PARAMETROS,
+  ABA_PDV,
+  ABA_VENDAS,
+  ID_TABELA_ATALHOS,
+  ROTULOS_ACOES_ATALHO,
+} from './rotulos';
 import { TemplatesDocumentos } from './TemplatesDocumentos';
 
 const ROTA = '/cadastros/configuracoes';
@@ -323,10 +330,19 @@ export function TabelaAtalhos({
   const mudar = (i: number, campo: keyof Linha, valor: unknown) =>
     setLinhas((ls) => ls.map((l, j) => (j === i ? { ...l, [campo]: valor, erro: undefined } : l)));
 
+  // F3-B74: o botão do aviso do F9 ocupado chega com a âncora da tabela; rola até ela quando a lista carregar.
+  const { hash } = useLocation();
+  const carregada = !!dados.data;
+  useEffect(() => {
+    if (carregada && hash === `#${ID_TABELA_ATALHOS}`) {
+      document.getElementById(ID_TABELA_ATALHOS)?.scrollIntoView?.({ behavior: 'smooth' });
+    }
+  }, [carregada, hash]);
+
   if (dados.isPending) return <Loader />;
   if (dados.isError) return <Alert color="red">{(dados.error as Error).message}</Alert>;
   return (
-    <Paper withBorder p="sm">
+    <Paper withBorder p="sm" id={ID_TABELA_ATALHOS}>
       <Group justify="space-between" mb="xs">
         <Title order={5}>Atalhos do PDV</Title>
         {!somenteLeitura && (

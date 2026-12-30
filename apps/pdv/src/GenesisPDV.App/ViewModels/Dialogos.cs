@@ -49,11 +49,8 @@ public abstract partial class DialogoViewModel(VendaViewModel venda) : ViewModel
 
     protected abstract Task AoConfirmarAsync();
 
-    protected virtual Task AoCancelarAsync()
-    {
-        Venda.FecharDialogo();
-        return Task.CompletedTask;
-    }
+    /// <summary>O Esc: fecha (no diálogo de um item da importação do orçamento, o item fica de fora e o próximo segue; F3-B74).</summary>
+    protected virtual Task AoCancelarAsync() => Venda.DesistirDoDialogoAsync();
 
     protected static decimal LerNumero(string texto, string mensagem) =>
         NumeroBr.TentarLer(texto, out var valor) ? valor : throw new RegraNegocioException(mensagem);

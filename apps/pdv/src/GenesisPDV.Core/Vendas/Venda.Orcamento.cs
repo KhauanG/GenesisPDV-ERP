@@ -140,6 +140,38 @@ public sealed partial class Venda
         return new OrcamentoRemovido(atual, linhas);
     });
 
+    /// <summary>
+    /// A venda esvaziada (o último item cancelado, F4; F3-B74; PDV 24.1: "esvaziá-la solta a reserva") sai do orçamento: a
+    /// venda continua com o vínculo enquanto tiver item, e sem nenhum o orçamento volta a ficar livre (quem chama solta a
+    /// reserva da nuvem ao ver o <see cref="OrcamentoId"/> nulo). O item incluído depois entra pelo cadastro, como numa
+    /// venda sem orçamento; importar de novo continua possível.
+    /// </summary>
+    private void DesvincularOrcamentoDaVendaVazia()
+    {
+        if (Orcamento is not null && !ItensAtivos.Any())
+        {
+            Orcamento = null;
+        }
+    }
+
+    /// <summary>
+    /// A importação em que nenhum item do orçamento entrou (F3-B74: os diálogos todos cancelados, ou recusados) sai do
+    /// orçamento: sem linha viva dele, o vínculo e a parcela somem (a venda segue com os itens que já tinha). Devolve o
+    /// vínculo solto (quem chama solta a reserva da nuvem) ou nulo, sem orçamento ou com linha dele na venda.
+    /// </summary>
+    public VinculoOrcamento? DesvincularOrcamentoSemItens() => Atomico<VinculoOrcamento?>(() =>
+    {
+        ExigirStatus(StatusVenda.EmAndamento, "importar orçamento");
+        if (Orcamento is not { } atual || ItensAtivos.Any(i => i.Orcamento?.OrcamentoId == atual.OrcamentoId))
+        {
+            return null;
+        }
+
+        Orcamento = null;
+        Recalcular(promocoes: ModoPromocoes.Manter);
+        return atual;
+    });
+
     /// <summary>O motivo gravado nas linhas do orçamento tirado da venda.</summary>
     public const string MotivoOrcamentoRemovido = "Orçamento removido da venda";
 
@@ -155,9 +187,13 @@ public sealed partial class Venda
             return 0m;
         }
 
+        // O combo do orçamento (F3-B74) tem uma linha por posição, todas com o vínculo: conta uma vez, pela quantidade de
+        // combos (o F4 cancela o combo inteiro).
         var ficou = ativos
             .Where(i => i.Orcamento is { MantemPreco: true })
-            .Sum(i => i.Orcamento!.ValorTotal * i.Orcamento.Proporcao(i.Quantidade));
+            .GroupBy(i => i.Kit?.GrupoId ?? i.Id)
+            .Select(g => g.First())
+            .Sum(i => i.Orcamento!.ValorTotal * i.Orcamento.Proporcao(i.Kit?.Quantidade ?? i.Quantidade));
         return ficou >= orcamento.BaseValorTotal
             ? orcamento.DescontoValor
             : Arredondamento.Arred2(orcamento.DescontoValor * ficou / orcamento.BaseValorTotal);
