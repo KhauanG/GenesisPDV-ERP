@@ -40,5 +40,7 @@
   <ItemGroup Label="Testes">
     <!-- 3.2.x: o Avalonia.Headless.XUnit 12.1.4 é compilado contra xunit.v3.extensibility.core 3.2.2 e quebra com o 4.x (MissingMethodException na descoberta). -->
     <PackageVersion Include="xunit.v3" Version="3.2.2" />
+    <!-- O e2e com dois caixas (Fase 3, F3-B70) confere no banco da empresa o que a nuvem gravou: só o projeto do e2e o usa. -->
+    <PackageVersion Include="Npgsql" Version="10.0.4" />
   </ItemGroup>
 </Project>

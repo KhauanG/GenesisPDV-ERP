@@ -3952,8 +3952,17 @@ Orçamento** (aba Vendas).
   encerramento da venda sem venda (o `excluido_em`, nenhum evento da venda). O caixa espera o número até 8 s; sem ele, a
   lista do F9 mostra "Nº pendente" e o `Ctrl+P` imprime quando o número chegar; o recusado pela nuvem fica "Nº recusado"
   e o descartado no ERP sai da lista. O `Ctrl+P` imprime qualquer orçamento aberto da loja, só com `pdv.orcamento.criar`
-  ou `pdv.orcamento.importar`. A impressão é o layout simples da térmica: o template `orcamento` da nuvem (F3-B55) ainda
-  não roda no caixa (F3-Q51 = D294, padrão (A): o bloco F3-B76).
+  ou `pdv.orcamento.importar`. A impressão é o layout simples da térmica (`LayoutOrcamento`).
+- Entregue no F3-B76 (F3-Q51 = D294, padrão (A); README do PDV › decisão 148): o salvar e o `Ctrl+P` imprimem pelo
+  template `orcamento_logado` padrão da loja no espelho (o da loja, senão o de todas as lojas; o fluxo `operacao` já o
+  desce), convertido em texto da térmica pelo mesmo algoritmo do shared (`TemplateTermico`, os vetores
+  `orcamento.termico.vetores.json`): o título centralizado e em negrito, uma linha por parágrafo, a tabela de duas
+  colunas com o valor à direita, o separador, a lista dos itens e as variáveis da ERP 9.6 preenchidas do espelho (a
+  empresa, a loja, o cliente com o documento, o vendedor, as datas, os itens e os totais). O fim é sempre o do caixa: o
+  `Code128` do `ORC` + número e o "Documento não fiscal". Sem template no espelho, com o **padrão de fábrica** do seed (sem
+  edição, mais pobre que o layout simples), com o que não dá nenhuma linha ou com qualquer falha na conversão (no log), o
+  layout simples de sempre. O cabeçalho e o rodapé do cupom (`cupom_cabecalho`, `cupom_rodape`) não entram (são do cupom
+  da venda).
 - **FUT** (F3-Q47 = A, fora da Fase 3): Pré-venda de balcão (vendedor monta no PDV utilitário, caixa recebe): o usuário em modo utilitário salva como
   pré-venda; o caixa importa pelo código (mesmo fluxo de 24.1). Entre terminais, depende de sincronização (online).
 
@@ -4819,6 +4828,11 @@ supervisor"), nunca código técnico sozinho (o código fica no log).
 - Se outro operador logar, a venda recuperada fica **suspensa** (não se perde) e aparece na gestão de vendas. A partir
   do PDV 0.14.0 (F3-B23, com o recurso da onda R3): fora do limite de vendas em aberto, com a auditoria `venda_suspensa`
   e o aviso na tela; a que não se suspende (pagamento eletrônico lançado, nenhum item ativo) reabre como antes.
+- **Ressincronização em sombra interrompida** (PDV 0.17.0; F3-B68; SYNC 6.11; README do PDV › decisão 149): a queda
+  durante o download ou a troca nunca deixa o caixa sem cadastro. Na abertura, antes do backup e das migrações, as
+  tabelas provisórias (`__novo`, `__velho`) saem e os índices voltam ao nome do modelo; a sombra (`pdv_ressinc.db`)
+  retoma no ciclo de pull de onde parou, ou recomeça do zero se o esquema mudou. A venda em andamento durante a troca
+  segue normal (a troca segura a escrita por dezenas de milissegundos).
 
 ### 32.4 Desempenho (metas)
 
@@ -4836,7 +4850,9 @@ barras; PDV headless em Linux, API e PostgreSQL na mesma máquina; `apps/api/tes
 carga inicial em 3,8 s com o banco local em 10,6 MB; busca por código p95 7,1 ms (300 códigos) e F2 por texto p95
 23 ms (50 palavras); venda de 1 a 4 itens, do primeiro bipe ao caixa livre pelo teclado simulado (inclui o pagamento e,
 no PIX, a liberação do gerente), p50 0,59 s e p95 1,6 s; outbox vazio 0,5 s depois do fechamento. A meta de 150 ms com
-50 mil produtos continua sem medição (o catálogo da loja tem 1,7 mil).
+50 mil produtos foi medida na sessão com o PDV headless e 200 promoções vigentes (o catálogo da loja tem 1,7 mil): no
+F3-B36, p95 de 95 a 110 ms; no F3-B66, com o código do fim da Fase 3, mediana 50,5 ms e p95 62,5 ms (README do PDV ›
+decisões 127 e 147). Falta repetir no caixa da loja Treino.
 
 ### 32.5 Backup local — Fase PDV-1
 
@@ -4967,6 +4983,11 @@ no PIX, a liberação do gerente), p50 0,59 s e p95 1,6 s; outbox vazio 0,5 s de
     e marca a mínima (`implantar.sh pdv minima 0.15.0`) antes de ligar os recursos. No release de reserva pelo site, o
     `preparar-release-manual.sh --pre-release` prepara os dois momentos e confere o pre-release (README do PDV ›
     decisão 138). Padrão até a confirmação do dono (D284).
+  - **O material de treinamento e a lista do que ligar (F3-B69; README do PDV › decisão 150):** cada release da Fase 3
+    tem as notas curtas (`docs/implantacao/notas-versao-pdv-*.md`), e delas saem os roteiros por público
+    (`treinamento-fase3-operador.md`, `treinamento-fase3-quem-libera.md`, `treinamento-fase3-escritorio.md`) e a lista
+    única do que o dono liga, na ordem (`checklist-ligar-fase3.md`). Uma versão nova que mude o balcão atualiza as notas
+    e a parte do material e da lista que ela muda.
 
 Critérios de aceite – atualização, backup e recuperação:
 - [ ] A atualização nunca é aplicada com venda em andamento ou caixa aberto sem confirmação.

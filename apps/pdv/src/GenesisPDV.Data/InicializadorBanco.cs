@@ -110,6 +110,25 @@ public static class InicializadorBanco
         }
 
         var pendentes = (await db.Database.GetPendingMigrationsAsync(ct)).ToList();
+        if (existia)
+        {
+            // A ressincronização em sombra (F3-B68; SYNC 6.11) interrompida: as `__novo` de uma troca que não chegou ao
+            // commit saem, as `__velho` de uma troca concluída saem (ninguém vende ainda) e os índices voltam ao nome do
+            // modelo EF, antes do backup e das migrações (uma migração acha o índice pelo nome). Com migração pendente, a
+            // sombra também sai (as tabelas dela são do esquema de antes) e recomeça do zero; sem, é retomada pelo ciclo.
+            try
+            {
+                await Manutencao.SombraRessincronizacao.ArrumarNaAberturaAsync(arquivo, pendentes.Count > 0, ct);
+            }
+            catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                // Opcional: o ciclo de pull tenta a limpeza de novo, e as `__novo` e `__velho` não atrapalham o caixa (nada as
+                // lê). O arquivo da sombra preso por outro programa (antivírus, indexador: IOException ou acesso negado) fica
+                // para trás: com a migração, a assinatura do esquema muda e o ciclo o descarta; um DDL fora da forma esperada
+                // (InvalidOperationException) também não impede o caixa de abrir.
+            }
+        }
+
         string? backup = null;
         if (existia && pendentes.Count > 0)
         {

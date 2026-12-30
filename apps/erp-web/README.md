@@ -2610,6 +2610,56 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     quando a lista carrega, e sem a âncora não rola; a pergunta sem o orçamento na empresa e na loja que herda, e sem o
     aviso com as duas ligadas).
 
+### Fase 3 – PR-30 escala, ressincronização e fechamento
+
+135. **As pendências no detalhe do terminal: o evento mais antigo e o ritmo** (Fase 3, F3-B66; ERP 12.4; SYNC 19.3;
+    D266; README da API › decisão 301). No bloco Sincronização, embaixo de "Eventos pendentes", vem o **ritmo entre as
+    leituras da própria tela** (a consulta já se refaz a cada 30 s): "Caindo ~120 por minuto, faltam ~4 min." ou "Sem
+    baixar há 5 min."; na primeira leitura, "O ritmo aparece na próxima leitura"; com o último heartbeat além do limite
+    de online (2 min, `LIMIARES_CONEXAO.onlineMs`: o caixa offline não manda leitura nova), "Sem heartbeat novo há
+    30 min: o ritmo aparece quando o caixa voltar a se comunicar." no lugar do último ritmo, que ficaria na tela sem
+    prazo ("faltam ~4 min" meia hora depois) ou prometeria uma próxima leitura que não vem; sem pendência, nada. E a linha
+    **"Pendente mais antigo"** (`eventoMaisAntigoEm`, o `terminais.evento_mais_antigo_em` que o heartbeat já gravava),
+    com a data e o "há quanto", só quando há pendência.
+    - **Sem tabela nem histórico** (D266): as leituras ficam só na memória da tela (`useLeiturasPendencias`, uma por
+      heartbeat: a tela relê a cada 30 s e o heartbeat pode não ter vindo; as dos últimos 30 min,
+      `JANELA_LEITURAS_PENDENCIAS_MS`, mais a âncora do "sem baixar há", abaixo), e trocar de terminal ou sair da tela
+      recomeça. O gráfico histórico ficou fora (pediria tabela e retenção próprias).
+    - **A hora da tela** (`useAgora`, de novo a cada 30 s): o ritmo e o "há quanto" do mais antigo dependem dela, e uma
+      releitura que volta igual não renderiza de novo (o React Query reaproveita o objeto), o que congelaria o texto
+      justamente no caixa que parou de mandar.
+    - **A conta** fica no `@genesis/shared` (`ritmoPendencias`, `juntarLeituraPendencias`): a última leitura contra a
+      mais antiga dos últimos 5 min (`JANELA_RITMO_PENDENCIAS_MS`; um heartbeat sem baixa no meio de dois lotes não
+      zera a conta), ou contra a anterior quando o heartbeat demorou mais que isso; o "faltam" arredonda para cima.
+      Parado (inclusive subindo: o caixa vende mais rápido do que manda) conta desde o heartbeat em que baixou pela
+      última vez, ou desde a primeira leitura da tela: essa leitura (a âncora) fica guardada mesmo depois do corte de
+      30 min, então a fila parada há 2 h mostra 2 h, não os 30 min do corte. O texto (`textoRitmoPendencias`, em `rotulos.tsx`) usa o
+      `duracaoLegivel` ("2 h 10 min") e o número em pt-BR (uma casa abaixo de 10 por minuto).
+    - Caixa antigo que não manda o `evento_mais_antigo_em` (é opcional no heartbeat): a linha não aparece, e o ritmo
+      funciona igual (só precisa do número de pendentes e da hora do heartbeat).
+    Testes: `terminais.spec.ts` do shared (o ritmo caindo, parado, zerado, sem heartbeat e na primeira leitura, a
+    janela de 5 min, o heartbeat demorado, o `juntarLeituraPendencias` e a fila parada por 2 h com a tela aberta, com e
+    sem baixa antes); `Terminais.test.tsx` (o texto de cada caso, a linha do mais antigo com o "há 3 h", o aviso da
+    primeira leitura, o caixa offline sem a promessa da próxima leitura, as leituras juntadas entre duas releituras até
+    o "Caindo ~120 por minuto, faltam ~4 min." e o recomeço ao trocar de terminal, e nada disso sem pendência);
+    `terminais.test.ts` da integração da API (o `eventoMaisAntigoEm` do heartbeat no detalhe, e nulo quando ele não
+    manda).
+
+136. **O menu Ressincronizar do terminal mostra também o fluxo Operação** (Fase 3, F3-B67; ERP 12.4; SYNC 6.11, 17.6;
+    D263; README da API › decisão 302). O fluxo `operacao` ganhou tabelas no F3-B7 (orçamentos, itens do orçamento e o
+    status das vendas no PDV), e o menu, que o escondia, passa a listar `FLUXOS` inteiro: "Todos os fluxos" e os sete
+    fluxos, "Operação" por último; a escolha manda o `{ fluxo }` à rota que já existia, sem mudança no contrato. O
+    histórico do terminal descreve o comando publicado por uma migração da nuvem como "Fluxo catalogo (migração
+    <tag>)" (texto da API). Teste: `Terminais.test.tsx` (a lista do menu e o `{ fluxo: 'operacao' }` no corpo).
+
+137. **A pré-visualização do orçamento mostra também o papel da térmica do caixa** (Fase 3, F3-B76; ERP 9.6; PDV 24.2;
+    F3-Q51 = D294, padrão (A); README da API › decisão 303, do PDV › decisão 148). No modal da pré-visualização do
+    template (Configurações › aba Orçamentos), quando a resposta traz o `termico` (só o `orcamento_logado`), abaixo do
+    quadro do A4 aparece "Na impressora térmica do caixa (48 colunas)", com a explicação curta e o texto num bloco
+    monoespaçado (`Code block`, texto puro: o React escapa, nada do template vira marcação). A ajuda da aba diz que o de
+    "impressão e envio" também sai no orçamento salvo no caixa, e que o padrão de fábrica, sem edição, sai no layout
+    próprio do caixa. Teste: `TemplatesDocumentos.test.tsx` (o texto térmico no modal, sem virar HTML).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

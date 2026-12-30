@@ -1,5 +1,6 @@
 using System.Globalization;
 using GenesisPDV.Core.Numeros;
+using GenesisPDV.Core.Templates;
 
 namespace GenesisPDV.Hardware.Impressora;
 
@@ -26,9 +27,9 @@ public sealed record DadosOrcamentoImpresso(
     string Operador);
 
 /// <summary>
-/// O layout simples do caixa para o orçamento (F3-B73), ao lado do <see cref="LayoutCupomTroca"/>: o caixa não renderiza o
-/// template <c>orcamento_logado</c> da nuvem (F3-B55, em HTML para o A4 do ERP), e a térmica sai com este. Cabe em 48 e em
-/// 32 colunas (o texto longo quebra na palavra).
+/// O layout do caixa para o orçamento, ao lado do <see cref="LayoutCupomTroca"/>: o simples (<see cref="Imprimir"/>, F3-B73),
+/// sem o template <c>orcamento_logado</c> da loja ou com o padrão de fábrica dele, e o do template convertido em texto
+/// (<see cref="ImprimirTemplate"/>, F3-B76). Cabe em 48 e em 32 colunas (o texto longo quebra na palavra).
 /// </summary>
 public static class LayoutOrcamento
 {
@@ -78,6 +79,56 @@ public static class LayoutOrcamento
         p.Linha($"Operador: {o.Operador}");
         p.Avancar(1);
         p.Centro(Aviso);
+        p.Centro(NaoFiscal);
+        p.Cortar();
+        return p.ParaBytes();
+    }
+
+    /// <summary>
+    /// O orçamento pelo template da loja (F3-B76; README do PDV › decisão 148): os blocos do <c>orcamento_logado</c> já com
+    /// os valores (<see cref="TemplateTermico"/>), e o fim fixo do caixa, que o template não tira: o separador, o
+    /// <c>Code128</c> do número (o campo da venda o lê para importar) e o "Documento não fiscal". O título centralizado e em
+    /// negrito; as duas colunas com o valor encostado à direita; cada item com a descrição, "qtd un x preço" e o total, e o
+    /// desconto do item quando houver (o mesmo papel que a pré-visualização do ERP mostra, <c>previaTermicaOrcamento</c>).
+    /// </summary>
+    public static byte[] ImprimirTemplate(IReadOnlyList<BlocoTermico> blocos, string codigo, int colunas = 48)
+    {
+        ArgumentNullException.ThrowIfNull(blocos);
+        var p = new ConstrutorEscPos(colunas);
+        foreach (var b in blocos)
+        {
+            switch (b.Tipo)
+            {
+                case TipoBlocoTermico.Titulo:
+                    p.Centro(b.Texto, negrito: true);
+                    break;
+                case TipoBlocoTermico.Colunas:
+                    p.Colunado(b.Texto, b.Direita);
+                    break;
+                case TipoBlocoTermico.Separador:
+                    p.Separador();
+                    break;
+                case TipoBlocoTermico.Itens:
+                    foreach (var i in b.Itens ?? [])
+                    {
+                        p.Linha(EspacoDasPontas.Aparar($"{i.Codigo} {i.Descricao}"));
+                        p.Colunado($"  {i.Quantidade} {i.Unidade} x {i.PrecoUnitario}", i.Total);
+                        if (i.TemDesconto)
+                        {
+                            p.Colunado("  Desconto", "-" + EspacoDasPontas.Aparar(i.Desconto));
+                        }
+                    }
+
+                    break;
+                default:
+                    p.Linha(b.Texto);
+                    break;
+            }
+        }
+
+        p.Separador();
+        p.Code128(codigo);
+        p.Avancar(1);
         p.Centro(NaoFiscal);
         p.Cortar();
         return p.ParaBytes();

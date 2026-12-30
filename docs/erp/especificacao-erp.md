@@ -1997,6 +1997,19 @@ remessa de boleto, WhatsApp) ficam para a fase deles.
 (F3-B61), e o envio ao cliente é o **"Copiar texto"**, colado no WhatsApp à mão; o `orcamento_nao_logado` (link público) fica
 guardado, sem uso, até o envio por e-mail e pelo link voltar (o F3-B64 não entra). A ajuda da aba diz isso.
 
+**O `orcamento_logado` também na térmica do caixa** (F3-B76; F3-Q51 = D294, padrão (A); README do ERP › decisão 137, da
+API › decisão 303, do PDV › decisão 148): o orçamento salvo no caixa (PDV 24.2) sai na impressora térmica com o template
+padrão da loja (senão o de todas as lojas), convertido em texto de 48 colunas pelo `blocosTermicos` do shared: o título
+(`h1`..`h4`) centralizado e em negrito, uma linha por parágrafo e por item de lista ("- " ou "1. "), a quebra (`br`), o
+separador (`hr`), a tabela de duas células em duas colunas com a da direita encostada à direita e a `{{orcamento.itens}}`
+como a lista dos itens (descrição, "qtd un x preço" e total, o desconto do item quando houver); a linha que tinha só
+variáveis e ficou vazia não sai. O caixa acrescenta sempre o fim dele (o código de barras `ORC` + número, que o campo da
+venda lê, e o "Documento não fiscal"). A pré-visualização do template (`POST /templates-documentos/pre-visualizar`) devolve
+esse texto em `termico` (nulo nos outros tipos), e o modal mostra "Na impressora térmica do caixa (48 colunas)" abaixo do
+quadro do A4. Enquanto o template padrão for o **de fábrica** (o do seed, sem edição), o caixa usa o layout simples dele
+(PDV 24.2), que já traz a data, a validade e o telefone. O cabeçalho e o rodapé do cupom da venda (`cupom_cabecalho`,
+`cupom_rodape`) não entram no orçamento.
+
 ### 9.7 Aba 7 – Financeiro [P4]
 
 Templates desta aba (`templates_documentos`, escolhidos pela linha `padrao` de cada tipo e loja — sem chave de
@@ -2818,7 +2831,7 @@ Ações:
 | Terminal revogado com eventos tardios | — | um terminal Revogado recebe **401** em tudo, inclusive no push; eventos que ficaram nele só entram pela **recuperação assistida** (sync 22.3): ação **Gerar código de recuperação** abaixo, usado no PDV substituto |
 | **Gerar código de recuperação** **(Novo)** | `terminais.gerenciar` | código de uso único (24 h, vinculado ao `terminal_id` antigo, auditado) para o PDV novo importar o backup do antigo: eventos não enviados, NFC-e em contingência e inutilizações pendentes (sync 22.3) |
 | **Substituir terminal** | `terminais.ativar` + `terminais.revogar` (PDV 5.2) | gera código de ativação para o **mesmo caixa** com a escolha "Série atual / Série nova" (12.3); ao ativar o novo, o antigo vai para `Desativando`. Regra de numeração do sync 13.1–13.3, a mesma de qualquer código gerado para um caixa que já teve terminal (`caixas.terminal_anterior_id`, com ou sem substituição): antigo com desativação **confirmada** (`estado_local = 'desativando_confirmado'` com números finais que a nuvem recebeu) → venda, NFC-e e vale continuam em `greatest(numeracoes.ultimo_numero, números finais confirmados) + 1` na série atual; sem confirmação (mesmo com heartbeat recente "em dia") → **salto de segurança** na venda e no vale (`base + 1000`, configurável na plataforma; o ERP mostra "Números 000501–001500 do Caixa 02 reservados ao terminal antigo") e **série NFC-e nova obrigatória**. Se o código foi gerado para "Série atual" e a confirmação deixou de valer até a ativação (ex.: chegou evento do antigo depois dela), a ativação falha com `CAIXA_OCUPADO` ("gere novo código com série nova") |
-| **Ressincronizar** | `terminais.gerenciar` | comando `ressincronizar` (todos os fluxos) ou `ressincronizar_fluxo {fluxo}`: o PDV refaz o fluxo sem parar o caixa (**em sombra**, sync 6.11, a partir do PDV 0.17.0; nas versões anteriores, baixa de novo do cursor 0 por cima do espelho) e sem zerar o espelho, a outbox nem `sequencias_locais` |
+| **Ressincronizar** | `terminais.gerenciar` | comando `ressincronizar` (todos os fluxos) ou `ressincronizar_fluxo {fluxo}`: o PDV refaz o fluxo sem parar o caixa (**em sombra**, sync 6.11, a partir do PDV 0.17.0; nas versões anteriores, baixa de novo do cursor 0 por cima do espelho) e sem zerar o espelho, a outbox nem `sequencias_locais`. Desde a 0.17.0 o comando aparece `executado` quando o caixa **marca** o fluxo (a sombra baixa depois, nos ciclos seguintes); a troca concluída aparece como a ocorrência "Cadastros baixados de novo" do terminal |
 | **Renovar token** **(Novo)** | `terminais.gerenciar` | o próximo heartbeat traz `renovar_token: true` (sync 3.7); o token anterior continua aceito por 7 dias |
 | **Solicitar logs** | `terminais.gerenciar` | comando `enviar_logs`: o PDV envia o pacote de diagnóstico (`arquivos`, categoria `logs_terminal`); link aparece no histórico |
 | **Renomear** | `terminais.gerenciar` | descrição |
@@ -3563,8 +3576,8 @@ Regras de gravação (Fase 2, F2-B7; README da API › decisão 152): os tipos d
 o tipo da empresa só se exclui se nunca foi usado (sem movimento, acerto nem recebimento), senão se inativa. **Mudar o "Vendável"
 ou o padrão** manda `ressincronizar_fluxo {estoque}` a todos os terminais ativos da empresa (MD 6.4 regra 3): o saldo
 que entra no filtro do PDV não ganha versão nova, e só a ressincronização o põe no espelho. O que sai do filtro não sai
-do espelho enquanto o PDV não tiver a sombra da SYNC 6.11 (apagar o que não voltou): por isso o "Vendável" só sai com
-saldo zero, e a linha que fica no PDV vale 0. As vendas baixam do tipo **padrão**, qualquer que seja; a trava do
+do espelho dos caixas sem a sombra da SYNC 6.11 (apagar o que não voltou; só a 0.17.0 a tem, e a 0.13.0 à 0.16.1
+continuam em uso): por isso o "Vendável" só sai com saldo zero, e a linha que fica no PDV vale 0. As vendas baixam do tipo **padrão**, qualquer que seja; a trava do
 "Vendável" do Disponível é conservadora (ele pode voltar a ser o padrão). A tela avisa antes de salvar (trocar o padrão muda para onde vão as vendas futuras) e diz depois quantos PDVs
 foram avisados.
 

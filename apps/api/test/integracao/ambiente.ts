@@ -115,6 +115,8 @@ export async function criarAmbiente(
     env?: Record<string, string>;
     controllersExtras?: Type[];
     destinoLog?: DestinationStream;
+    /** As tags de migração que o heartbeat conhece (F3-B67; padrão: o journal da API). */
+    tagsMigracaoEmpresa?: () => ReadonlySet<string>;
   } = {},
 ): Promise<Ambiente> {
   const bancoControle = `genesis_t_${Date.now().toString(36)}${randomBytes(3).toString('hex')}_ctl`;
@@ -136,7 +138,10 @@ export async function criarAmbiente(
     FILA_TRABALHADOR: 'false',
     ...opcoes.env,
   });
-  const servicos = criarServicos(config, { executadoPor: 'vitest' });
+  const servicos = criarServicos(config, {
+    executadoPor: 'vitest',
+    tagsMigracaoEmpresa: opcoes.tagsMigracaoEmpresa,
+  });
   await seedControle(servicos.controle, servicos.servidores);
   let app: INestApplication | null = null;
   if (opcoes.comApp !== false) {

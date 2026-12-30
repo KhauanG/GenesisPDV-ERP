@@ -103,7 +103,7 @@ scripts/verificar-local.sh --mudancas origin/main  # só os jobs do que mudou (o
   faltarem. Logs em `.verificacao-local/<job>.log`.
 - **Matriz de compatibilidade (job `compatibilidade`; F3-B37A, D211).** O PDV instalado nas lojas, compilado de cada
   tag de `apps/api/test/e2e-pdv/tags-compatibilidade.txt` (o mais antigo em uso, conferido no ERP › Terminais, e as
-  versões publicadas desde ele; hoje `pdv-v0.13.0`, `pdv-v0.14.0`, `pdv-v0.14.1`, `pdv-v0.15.0` e `pdv-v0.16.0`), ativa,
+  versões publicadas desde ele; hoje `pdv-v0.13.0`, `pdv-v0.14.0`, `pdv-v0.14.1`, `pdv-v0.15.0`, `pdv-v0.16.0` e `pdv-v0.16.1`), ativa,
   puxa, vende e fecha o caixa contra a API da árvore (`apps/api/test/e2e-pdv/compatibilidade.sh`, que roda o e2e **da tag**). É **obrigatório em todo PR que
   muda `apps/api` (as migrações inclusive) ou `packages/shared`**, mesmo só de nuvem, e a linha dele vai na tabela do
   corpo do PR: nenhum PR fica verde no portão sem o caixa instalado ter vendido contra a API nova. O `--mudancas` o
@@ -116,7 +116,12 @@ scripts/verificar-local.sh --mudancas origin/main  # só os jobs do que mudou (o
   `pdv-v0.14.0`), o job roda também o **ensaio do banco restaurado** (F3-B71, F3-Q50): o `EnsaioRestauracaoTests.cs`
   desta árvore entra no projeto E2E da tag e, depois do roteiro dela, faz o backup, a restauração e o
   `db:pos-restauracao` com a API parada e confere no SQLite do caixa da tag o preço restaurado e o novo do ERP (~15 s a
-  mais por tag; README da API › decisão 297). Decisões técnicas: README da API › decisão 264.
+  mais por tag; README da API › decisão 297). Depois dele, numa segunda rodada do `dotnet test` da tag, vem o **ensaio
+  da ressincronização publicada pela migração** (F3-B67): o `EnsaioMigracaoTests.cs`, da mesma pasta, no caixa 12, pede
+  ao controle as migrações de teste (cada uma com a API parada) e confere no SQLite o caso (a), a pessoa que passa a ser
+  relevante, e o (b), o preço que muda sem mudar a `versao` e o que desce pelo toque na preparação (~11 s a mais por
+  tag, medido na sessão em 30/12/2026 na `pdv-v0.13.0`; as esperas de ciclo vão até 120 s se o caixa demorar; README da
+  API › decisão 302). Decisões técnicas: README da API › decisão 264.
 - No fim imprime a tabela job × resultado × tempo (também em `.verificacao-local/resumo.md`) e sai com ≠ 0 se algum
   job falhou. **A tabela vai no corpo do PR**, e é a de uma rodada completa: cada rodada apaga os logs e o resumo da
   anterior, e `--so`/`--pular` servem para repetir um job depois de uma correção (os outros saem como pulados). Na

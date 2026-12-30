@@ -3,8 +3,10 @@ using System.Text.Json.Nodes;
 using GenesisPDV.Core.Comum;
 using GenesisPDV.Data;
 using GenesisPDV.Data.Entidades;
+using GenesisPDV.Data.Manutencao;
 using GenesisPDV.Data.Repositorios;
 using GenesisPDV.Sync.Protocolo;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -27,9 +29,10 @@ public static class TiposComando
 /// resultado fica em <c>comandos_recebidos</c>; a repetição devolve o resultado gravado. Na Fase 1B:
 /// <list type="bullet">
 /// <item><c>revogar</c>: grava <c>desativando</c> (3.8; a confirmação sai no heartbeat quando o outbox esvaziar).</item>
-/// <item><c>ressincronizar</c> e <c>ressincronizar_fluxo</c>: cursor do fluxo (ou de todos) volta a 0 e o ciclo baixa de
-/// novo em segundo plano, com o caixa funcionando. A ressincronização em sombra da 6.11 (apagar o que não voltou) fica
-/// para depois: por ora a linha que saiu do filtro só sai pelo tombstone.</item>
+/// <item><c>ressincronizar</c> e <c>ressincronizar_fluxo</c>: marca o fluxo (ou todos) para baixar de novo em sombra
+/// (SYNC 6.11; F3-B68, desde a 0.17.0): o ciclo baixa o fluxo do zero num banco à parte, com o caixa funcionando, e troca
+/// o espelho no fim; a linha que saiu do filtro sem exclusão sai do caixa. Antes da 0.17.0, o cursor voltava a 0 e o
+/// upsert baixava por cima.</item>
 /// <item><c>mensagem</c>: mostrada ao operador (<see cref="MensagemRecebida"/>).</item>
 /// <item><c>enviar_logs</c>, <c>atualizar_app</c>, <c>reservar_faixa</c>: <c>falhou</c> com "não suportado".</item>
 /// </list>
@@ -149,16 +152,47 @@ public sealed class ProcessadorComandos(IDbContextFactory<PdvDbContext> fabrica,
         }
     }
 
-    /// <summary>Cursor 0 nos fluxos: o ciclo baixa de novo (upsert por versão; nada local é apagado).</summary>
+    /// <summary>
+    /// A marca <c>ressincronizar</c> nos fluxos, sem mexer no cursor (F3-B68; SYNC 6.11; MD 4.4.12): o ciclo de pull baixa
+    /// o fluxo de novo na sombra e troca o espelho no fim, com o caixa vendendo; até lá o espelho e o cursor de sempre
+    /// seguem em uso. A marca é o pedido durável: sobrevive ao caixa fechado e à queda no meio. Antes da 0.17.0 o comando
+    /// zerava o cursor (o upsert por versão baixava de novo por cima, e o que saiu do filtro sem exclusão ficava no caixa).
+    /// Antes da primeira carga concluída, a carga inicial atende a marca pelo caminho simples (nada a preservar ainda).
+    /// <para>
+    /// A sombra em andamento de um fluxo pedido de novo é descartada: o pedido novo baixa do cursor 0. Retomada do cursor
+    /// dela, a sombra perderia o que o pedido quer trazer abaixo dele (a linha que passou a entrar no filtro sem versão nova,
+    /// o caso (a) do F3-B67), e a troca limparia a marca como se o pedido tivesse sido atendido. Os comandos rodam no
+    /// mesmo laço do pull, então nenhuma troca está em curso aqui.
+    /// </para>
+    /// </summary>
     private async Task<JsonObject> ReiniciarAsync(IReadOnlyList<string> fluxos, CancellationToken ct)
     {
         await using var db = await fabrica.CreateDbContextAsync(ct);
         var lista = fluxos.ToArray();
-        await db.EstadoSincronizacao.Where(e => lista.Contains(e.Fluxo)).ExecuteUpdateAsync(
-            s => s.SetProperty(e => e.Cursor, 0L).SetProperty(e => e.Ressincronizar, false).SetProperty(e => e.UltimoErro, (string?)null),
-            ct);
-        log.LogInformation("Ressincronização pedida pela nuvem: cursor reiniciado em {Fluxos}", string.Join(", ", lista));
-        return new JsonObject { ["fluxos"] = new JsonArray([.. lista.Select(f => JsonValue.Create(f))]), ["cursor"] = 0 };
+        await DescartarSombraAsync(db, lista, ct);
+        await db.EstadoSincronizacao.Where(e => lista.Contains(e.Fluxo)).ExecuteUpdateAsync(s => s.SetProperty(e => e.Ressincronizar, true), ct);
+        log.LogInformation("Ressincronização pedida pela nuvem: {Fluxos} marcados para baixar de novo em sombra", string.Join(", ", lista));
+        return new JsonObject { ["fluxos"] = new JsonArray([.. lista.Select(f => JsonValue.Create(f))]), ["sombra"] = true };
+    }
+
+    /// <summary>A sombra de um dos <paramref name="fluxos"/> (se houver) sai; presa por outro programa, só o log.</summary>
+    private async Task DescartarSombraAsync(PdvDbContext db, string[] fluxos, CancellationToken ct)
+    {
+        var arquivo = new SqliteConnectionStringBuilder(db.Database.GetConnectionString()).DataSource;
+        if (string.IsNullOrEmpty(arquivo) || await SombraRessincronizacao.LerAsync(arquivo, ct) is not { } sombra || !fluxos.Contains(sombra.Fluxo))
+        {
+            return;
+        }
+
+        try
+        {
+            SombraRessincronizacao.Descartar(arquivo);
+            log.LogInformation("Sombra de {Fluxo} (cursor {Cursor}) descartada: o pedido novo baixa do zero", sombra.Fluxo, sombra.Cursor);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            log.LogWarning(e, "Sombra de {Fluxo}: não saiu com o pedido novo; continua do cursor dela", sombra.Fluxo);
+        }
     }
 
     private static string? Texto(JsonObject resultado, string chave) =>

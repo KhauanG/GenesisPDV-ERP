@@ -1370,7 +1370,7 @@ Classificação do saldo **dentro** de um local (Nuvem3 6.4 "Tipo de Estoque": s
 |---|---|---|---|---|
 | CP, AU | | | | |
 | `nome` | `varchar(40)` | não | — | |
-| `vendavel` | `boolean` | não | `true` | Só saldo vendável desce ao PDV e é baixado na venda (o cadastro do ERP cria o tipo novo com `false`; travado em `disponivel` = sim e `vasilhame_vazio` = não; passar a `false` exige saldo zero, porque a linha que sai do filtro do pull fica no espelho do PDV até a sombra da SYNC 6.11; ERP 13.6) |
+| `vendavel` | `boolean` | não | `true` | Só saldo vendável desce ao PDV e é baixado na venda (o cadastro do ERP cria o tipo novo com `false`; travado em `disponivel` = sim e `vasilhame_vazio` = não; passar a `false` exige saldo zero, porque a linha que sai do filtro do pull fica no espelho do PDV sem a sombra da SYNC 6.11, que só a 0.17.0 tem; ERP 13.6) |
 | `padrao` | `boolean` | não | `false` | Exatamente um, sempre vendável e ativo |
 | `ativo` | `boolean` | não | `true` | |
 | `chave_sistema` | `varchar(20)` | sim | — | `disponivel`, `avaria`, `vencido`, `uso_consumo`, `vasilhame_vazio` (seed; usado pelas regras) |
@@ -4840,6 +4840,11 @@ Linhas do pull que não puderam ser aplicadas porque o agregado tem evento local
   liberadas entram no começo de cada página do pull, de qualquer fluxo. A purga das janelas não apaga o vale com linha
   adiada (padrão até a confirmação do dono). Até a página que a aplica, a linha liberada (mais nova que o espelho e sem
   evento pendente sobre o vale) é a base do saldo estimado (4.5), com o status e a validade dela.
+- **Na ressincronização em sombra** (sincronizacao.md 6.11; F3-B68, PDV 0.17.0; README do PDV › decisão 149): a linha
+  preservada na troca (`criado_localmente = 1` ou com evento local pendente, em qualquer tabela do fluxo; hoje
+  `vales`, `orcamentos` e `itens_orcamento`) fica como estava no espelho, e a versão dela baixada na sombra vai para
+  esta tabela, na mesma transação da troca, pelo mesmo `on conflict … where excluded.versao > versao`. Entra pelo
+  caminho de sempre quando o evento sobe. Sem migração: a tabela é a do F3-B46.
 
 #### 4.4.13 `comandos_recebidos`
 
@@ -5338,8 +5343,8 @@ renova as `reservas_vale` informadas em uso e devolve `comandos_terminal`.
    `lojas_banners.exibir_em` alterado (`configuracao`) e saída de `lojas.tipo_emissao` de `'nfce'` (`configuracao`:
    o certificado deixa de ser relevante e precisa sair do PC).
 4. **Exclusões descem** como linhas com `excluido_em`; o PDV nunca apaga espelho, salvo (a) a ressincronização em
-   sombra (sincronizacao.md 6.11), que troca o espelho do fluxo pelo baixado do cursor 0 numa transação, preservando
-   linhas com evento pendente e as `criado_localmente`, e (b) a purga de pessoa que deixou de ser relevante (3.5.4).
+   sombra (sincronizacao.md 6.11; PDV 0.17.0), que troca o espelho do fluxo pelo baixado do cursor 0 numa transação,
+   preservando linhas com evento pendente e as `criado_localmente`, e (b) a purga de pessoa que deixou de ser relevante (3.5.4).
 5. **Sem conflito de escrita**: cadastros são mestres na nuvem; movimentos são mestres no PDV. As exceções
    compartilhadas (comandas, vales, orçamentos) usam evento + versão e a nuvem aplica sempre (nunca recusa venda) e
    gera alerta quando houve corrida.

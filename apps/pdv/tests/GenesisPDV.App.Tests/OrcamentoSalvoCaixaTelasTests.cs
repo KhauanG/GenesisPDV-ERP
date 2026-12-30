@@ -5,6 +5,7 @@ using GenesisPDV.App.Servicos;
 using GenesisPDV.App.ViewModels;
 using GenesisPDV.Core.Caixa;
 using GenesisPDV.Core.Comum;
+using GenesisPDV.Core.Templates;
 using GenesisPDV.Data;
 using GenesisPDV.Data.Entidades;
 using GenesisPDV.Data.Repositorios;
@@ -439,6 +440,111 @@ public class OrcamentoSalvoCaixaTelasTests
         Assert.Empty(await DaVendaAsync(db));
         Assert.Equal(0, await db.Set<OrcamentoRegistro>().CountAsync(Ct));
         Assert.Null((await db.Vendas.AsNoTracking().SingleAsync(Ct)).ExcluidoEm);
+    }
+
+    /// <summary>Um <c>orcamento_logado</c> no espelho (o pull do <c>templates_documentos</c>; F3-B76).</summary>
+    private static Task TemplateAsync(AmbienteUi pdv, string conteudo, Guid? lojaId, bool padrao = true, bool excluido = false)
+    {
+        var agora = DateTimeOffset.UtcNow;
+        return pdv.Servicos.GetRequiredService<RepositorioEspelhos>().GravarAsync(
+            [
+                new TemplateDocumentoRegistro
+                {
+                    Id = Guid.CreateVersion7(), Tipo = "orcamento_logado", Nome = "Orçamento de teste", Formato = "html", Conteudo = conteudo,
+                    LojaId = lojaId, Padrao = padrao, Ativo = true, CriadoEm = agora, AtualizadoEm = agora, ExcluidoEm = excluido ? agora : null,
+                    Versao = 1,
+                },
+            ],
+            Ct);
+    }
+
+    private static async Task<string> ImpressoAsync(AmbienteUi pdv, Guid orcamentoId)
+    {
+        await using var db = Banco(pdv);
+        return RenderizadorEscPos.RenderizarTexto(await db.FilaImpressao.AsNoTracking()
+            .Where(f => f.TipoDocumento == LayoutOrcamento.TipoDocumento && f.ReferenciaId == orcamentoId).OrderBy(f => f.CriadoEm)
+            .Select(f => f.Conteudo).FirstAsync(Ct));
+    }
+
+    /// <summary>O template da loja editado: o salvar e o Ctrl+P imprimem o texto dele, com o fim fixo do caixa (F3-B76).</summary>
+    [AvaloniaFact]
+    public async Task Com_o_template_da_loja_no_espelho_o_salvar_e_o_Ctrl_P_imprimem_o_texto_dele()
+    {
+        var (pdv, venda, sync) = await IniciarAsync();
+        using var _ = pdv;
+        // O da loja vale mais que o de todas as lojas; o excluído e o que não é padrão não contam.
+        await TemplateAsync(pdv, "<p>DE TODAS AS LOJAS</p>", null);
+        await TemplateAsync(pdv, "<p>EXCLUIDO</p>", CatalogoDemonstracao.LojaDemonstracao, excluido: true);
+        await TemplateAsync(pdv, "<p>NAO PADRAO</p>", CatalogoDemonstracao.LojaDemonstracao, padrao: false);
+        await TemplateAsync(
+            pdv,
+            "<h2>PEDIDO {{orcamento.numero}}</h2><p>Cliente: {{cliente.nome}}</p><p>Tel.: {{cliente.telefone}}</p><p>{{cliente.email}}</p>"
+            + "<p>Validade: <strong>{{orcamento.validade}}</strong></p><hr>{{orcamento.itens}}<table><tr><td>Total</td><td>{{totais.total}}</td></tr></table>"
+            + "<p>Volte sempre &amp; obrigado!</p><script>alert(1)</script>",
+            CatalogoDemonstracao.LojaDemonstracao);
+        sync.AoAcordar = () => ConfirmarAsync(pdv, 432);
+        await DoisGelosAsync(pdv, venda);
+        var total = Servico(pdv).Atual!.Total;
+
+        var salvo = await Servico(pdv).SalvarComoOrcamentoAsync(new DadosNovoOrcamento("CLIENTE DE TESTE", "(11) 90000-0000", null, 7, null), Ct);
+        Assert.Equal(432, salvo.Codigo);
+        await using var db = Banco(pdv);
+        var orcamento = await db.Set<OrcamentoRegistro>().AsNoTracking().SingleAsync(o => o.Id == salvo.Id, Ct);
+        var impresso = await ImpressoAsync(pdv, salvo.Id);
+        var linhas = impresso.Split('\n');
+        Assert.Contains("PEDIDO 432", impresso, StringComparison.Ordinal);
+        Assert.Contains("Cliente: CLIENTE DE TESTE", impresso, StringComparison.Ordinal);
+        Assert.Contains("Tel.: (11) 90000-0000", impresso, StringComparison.Ordinal);
+        Assert.Contains($"Validade: {orcamento.ValidoAte:dd/MM/yyyy}", impresso, StringComparison.Ordinal);
+        Assert.Contains("Volte sempre & obrigado!", impresso, StringComparison.Ordinal);
+        Assert.Contains("44 GELO ESCAMA 5KG", impresso, StringComparison.Ordinal);
+        Assert.Contains(linhas, l => l.StartsWith("  1 UN x R$ 12,90", StringComparison.Ordinal) && l.EndsWith("R$ 12,90", StringComparison.Ordinal));
+        Assert.Contains(linhas, l => l.StartsWith("Total", StringComparison.Ordinal) && l.EndsWith(ValoresTemplateOrcamento.Reais(total), StringComparison.Ordinal));
+        // O fim fixo do caixa: o código de barras do número e o "não fiscal".
+        Assert.Contains(string.Format(System.Globalization.CultureInfo.InvariantCulture, RenderizadorEscPos.MarcaCodigoBarras, "ORC00432"), impresso, StringComparison.Ordinal);
+        Assert.Contains("Documento não fiscal", impresso, StringComparison.Ordinal);
+        // Nem o layout simples, nem os outros templates, nem o script.
+        Assert.DoesNotContain(LayoutOrcamento.Aviso, impresso, StringComparison.Ordinal);
+        Assert.DoesNotContain("DE TODAS AS LOJAS", impresso, StringComparison.Ordinal);
+        Assert.DoesNotContain("EXCLUIDO", impresso, StringComparison.Ordinal);
+        Assert.DoesNotContain("NAO PADRAO", impresso, StringComparison.Ordinal);
+        Assert.DoesNotContain("alert", impresso, StringComparison.Ordinal);
+        Assert.All(linhas.Where(l => !l.StartsWith('✂')), l => Assert.True(l.Length <= 48, $"linha de {l.Length} > 48: {l}"));
+
+        // O Ctrl+P na lista do F9 reimprime pelo mesmo template.
+        var lista = await AbrirListaAsync(pdv, venda);
+        Assert.Equal("ORC00432", lista.Abertos[0].CodigoExibicao);
+        pdv.Tecla(Key.Down);
+        pdv.Tecla(Key.P, RawInputModifiers.Control);
+        await pdv.EsperarAsync(() => venda.Dialogo is null, $"Ctrl+P imprime ({lista.Erro})");
+        var reimpressos = await db.FilaImpressao.AsNoTracking()
+            .Where(f => f.TipoDocumento == LayoutOrcamento.TipoDocumento && f.ReferenciaId == salvo.Id).Select(f => f.Conteudo).ToListAsync(Ct);
+        Assert.Equal(2, reimpressos.Count);
+        Assert.All(reimpressos, c => Assert.Contains("PEDIDO 432", RenderizadorEscPos.RenderizarTexto(c), StringComparison.Ordinal));
+    }
+
+    /// <summary>Sem template, com o padrão de fábrica ou com o que não dá nenhuma linha: o layout simples (F3-B76).</summary>
+    [AvaloniaTheory]
+    [InlineData(null)]
+    [InlineData(TemplateTermico.ConteudoPadraoFabrica)]
+    [InlineData("<p>{{cliente.email}}</p><script>x</script>")]
+    public async Task Sem_o_template_editado_o_orcamento_sai_no_layout_simples(string? conteudo)
+    {
+        var (pdv, venda, sync) = await IniciarAsync();
+        using var _ = pdv;
+        if (conteudo is not null)
+        {
+            await TemplateAsync(pdv, conteudo, null);
+        }
+
+        sync.AoAcordar = () => ConfirmarAsync(pdv, 433);
+        await DoisGelosAsync(pdv, venda);
+        var salvo = await Servico(pdv).SalvarComoOrcamentoAsync(new DadosNovoOrcamento("CLIENTE DE TESTE", null, null, 7, null), Ct);
+        Assert.Equal(433, salvo.Codigo);
+        var impresso = await ImpressoAsync(pdv, salvo.Id);
+        Assert.Contains(LayoutOrcamento.Titulo, impresso, StringComparison.Ordinal);
+        Assert.Contains("Apresente este número", impresso, StringComparison.Ordinal);
+        Assert.Contains("ORC00433", impresso, StringComparison.Ordinal);
     }
 
     [AvaloniaFact]

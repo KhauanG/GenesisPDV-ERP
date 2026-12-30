@@ -19,6 +19,8 @@ ensaio-piloto-estado.json
 .env
 .env.*
 !.env.example
+# Segredos da homologação gerados no servidor pelo montar-ambiente.sh (F3-B66).
+infra/homologacao/*.env
 
 # .NET / C#
 bin/

@@ -283,3 +283,13 @@ describe('<ProximaVendaErp> (ERP 9.10; F3-B12)', () => {
     expect(await screen.findByText(/Último número usado: 999/)).toBeInTheDocument();
   });
 });
+
+describe('textos de ajuda das abas', () => {
+  // F3-B69: as Configurações não têm aba "Atalhos"; a tabela de atalhos fica dentro da aba PDV.
+  it('não mandam para uma aba "Atalhos", e o Orçamento PDV aponta a tabela de atalhos da aba PDV', () => {
+    const todos = [...ABA_GERAL, ...ABA_PARAMETROS, ...ABA_PDV, ...ABA_VENDAS];
+    for (const item of todos) expect(item.ajuda ?? '').not.toMatch(/aba Atalhos/i);
+    const orcamento = ABA_PDV.find((i) => i.chave === 'pdv.orcamento_pdv');
+    expect(orcamento?.ajuda).toMatch(/tabela de atalhos, logo abaixo nesta aba/);
+  });
+});

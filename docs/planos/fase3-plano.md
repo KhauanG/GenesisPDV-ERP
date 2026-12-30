@@ -3135,7 +3135,7 @@ confirmação do dono; (B) segurar a R5. **O corpo do PR e o pedido de liberaç�
   pelo número de 8 s (`ServicoVenda.EsperaNumeroOrcamento`) com o "Nº pendente" na lista do F9 e a impressão depois; a linha
   adiada do criado conferida e testada. Fora: o template `orcamento` da nuvem na impressão (o caixa não tem o renderizador
   do HTML; imprime sempre o layout simples da térmica, `LayoutOrcamento`, a lacuna registrada na decisão 144, com a
-  F3-Q51 (D294) ao dono e o bloco **F3-B76** no padrão (A)). O e2e
+  F3-Q51 (D294) ao dono e o bloco **F3-B76** no padrão (A); feito no PR-30, decisão 148). O e2e
   `OrcamentoSalvoE2ETests` (os caixas 10 e 11, novos no `servidor.ts` do e2e) cobre o "Pronto".
 
 #### F3-B74 – Orçamento no caixa: os diálogos na importação, a reserva ao esvaziar e ao recuperar, e os avisos do ERP
@@ -3388,6 +3388,11 @@ confirmação do dono; (B) segurar a R5. **O corpo do PR e o pedido de liberaç�
   chegada do comando.
 - **Pronto:** nos casos (a) e (b), o dado certo aparece no caixa instalado, sem ninguém ir à loja.
 - **Depende de:** F3-B7.
+- [**Feito no F3-B67** (README da API › decisão 302, do ERP › 136; SYNC 17.6): como descrito, com o registro em
+  `apps/api/src/database/migracoes/ressincronizar-empresa.ts` (vazio) e o passo por tag `naTransacao` no executor. O lote
+  conta o `entregue_em` da **primeira** entrega do comando de migração (o do pedido à mão continua sendo o do ack), sob
+  uma trava consultiva da transação. O caso (b) ganhou o `tocarNaPreparacao` (o toque do `db:pos-restauracao` com filtro).
+  O ensaio com o PDV das tags é o `EnsaioMigracaoTests.cs`, ao lado do da restauração, no caixa 12 do servidor do e2e.]
 
 #### F3-B68 – Ressincronização sem parar o caixa: banco sombra no PDV (SYNC 6.11; MD 4.4.12) e a R6
 - **Tamanho:** G · **Rigor:** completo (sincronização)
@@ -3419,6 +3424,27 @@ confirmação do dono; (B) segurar a R5. **O corpo do PR e o pedido de liberaç�
   filtro some; disco cheio; o tempo da troca com 50 mil produtos; ensaio com a nuvem restaurada (F3-B71).
 - **Pronto:** um `ressincronizar_fluxo` de `catalogo` com o caixa vendendo, sem perder venda nem dado local.
 - **Depende de:** F3-B67, F3-B71, F3-B46, F3-B63.
+- **[Feito (F3-B68), 30/12/2026, PR-30]** README do PDV › decisão 149; SYNC 6.11, 17.4, 22.5; MD 4.4.12; PDV 32.3; sem
+  migração (nem EF nem Drizzle), sem chave, evento ou pacote novos; `<Version>` 0.17.0. Como descrito, com estes ajustes:
+  o comando passa a **só marcar** o fluxo (`ressincronizar = 1`, o pedido durável dos três gatilhos; o resultado vira
+  `{fluxos, sombra: true}`), e antes da carga concluída, na desativação e sem espaço no disco a marca vai pelo caminho
+  simples do F3-B71; a troca é **híbrida** (a tabela com até 2.000 linhas é regravada na transação e só a maior é
+  renomeada: cada `ALTER … RENAME` relê o esquema, ~6 ms, e as 25 tabelas do catálogo davam ~300 ms; com 50 mil
+  produtos, 24 ms); a linha preservada entra por `insert or replace` (a do espelho vence a da sombra); o pull normal do
+  fluxo também pausa durante a sombra, uma sombra por vez (o outro fluxo marcado espera a vez com o pull normal, sem
+  descartar a sombra em andamento; um pedido novo do mesmo fluxo a descarta); o teto abaixo do cursor no meio da sombra
+  a recomeça do 0; as `__velho` saem no fim de um ciclo seguinte com o caixa livre, e a abertura arruma as sobras antes
+  das migrações (uma falha nela não impede o caixa de abrir). Ficam também, entre as linhas que não voltaram, a pessoa
+  com venda em curso e o vale no pagamento dela (as seguras das purgas); com a nuvem restaurada, a linha preservada das
+  tabelas com adiamento ganha a marca `-cursor` do F3-B71 e a versão da sombra vai para a adiada mesmo menor. O disco
+  cheio (`SQLITE_FULL`) em qualquer passo, inclusive na cópia para as `__novo`, descarta a sombra e vai pelo caminho
+  simples; a troca que falha no banco local tenta de novo e desiste na terceira (ou logo, se não pode dar certo) com a
+  ocorrência `RESSINCRONIZACAO_SEM_SOMBRA`. O e_sqlite3 do PDV não tem a `dbstat`: o espaço é estimado pelas linhas do
+  fluxo. Efeito conhecido: na nuvem restaurada, um vale confirmado que ela perdeu sai do espelho até o reenvio dos
+  eventos o recriar. A R6: `ReleaseR6E2ETests` (o 13º caixa do `servidor.ts`), a matriz com a `pdv-v0.16.1`,
+  `AtualizacaoPdv0170Tests` (a atualização direta do 0.13.0 e da 0.16.1 com venda pendente e a volta à 0.16.1), as notas
+  `notas-versao-pdv-0.17.0.md`, o roteiro `roteiro-release-r6.md` e a R6 do `checklist-ligar-fase3.md` (nada a ligar).
+  Fora: o arquivo da sombra preso por outro programa no Windows (o Linux da sessão não simula).
 
 #### F3-B69 – Material curto de treinamento e a lista do que ligar (roadmap §14)
 - **Tamanho:** P · **Rigor:** enxuto (documentação)
@@ -3436,6 +3462,16 @@ confirmação do dono; (B) segurar a R5. **O corpo do PR e o pedido de liberaç�
 - **Migrações:** nenhuma.
 - **Pronto:** os três roteiros e a lista revisados pelo dono.
 - **Depende de:** F3-B30, F3-B53, F3-B65, F3-B68.
+- **[Feito (30/12/2026, PR-30; README do PDV › decisão 150; sem código, sem migração, sem `<Version>` nova, sem D nova).
+  Falta a revisão do dono (o "Pronto").** Os três roteiros: `docs/implantacao/treinamento-fase3-operador.md`,
+  `treinamento-fase3-quem-libera.md` e `treinamento-fase3-escritorio.md`, com as telas em texto, os exemplos inventados,
+  a versão mínima de cada parte, um "treino rápido" por recurso e a lista "Para a revisão do dono" no fim. O
+  `checklist-ligar-fase3.md` conferido e fechado: a R3 em tabela (com a conferência do fechamento e a tolerância, D114,
+  na linha 0), as permissões conferidas com os perfis padrão (o comodato pede `pdv.vasilhame.comodato`; o lote vencido
+  só o Gerente libera), os caminhos das telas conferidos com o ERP (a foto, o limite de suspensas e o de valor ficam na
+  aba Parâmetros; os perfis em Cadastros › Perfis de acesso; a tecla `F9` na tabela de atalhos da aba PDV) e o resumo
+  da ordem inteira. O caminho do template nas notas da 0.17.0 e no passo 8 do roteiro da R3 corrigido. A atualização
+  sozinha (PR-22) não entra, só a nota de que vem depois (D293).
 
 #### F3-B70 – Teste com dois caixas, homologação e fechamento da Fase 3
 - **Tamanho:** M · **Rigor:** enxuto
@@ -3463,6 +3499,24 @@ confirmação do dono; (B) segurar a R5. **O corpo do PR e o pedido de liberaç�
 - **Pronto:** a Definição de pronto registrada item a item (demonstrado, com a prova, ou pendente, de quem e por quê), sem marcar nada do
   Windows ou da loja antes do roteiro manual executado.
 - **Depende de:** todos os blocos que entrarem na fase, **menos o PR-22**.
+- **Feito (30/12/2026, PR-30; README do PDV › decisão 151; sem migração, sem `<Version>` nova: fica a 0.17.0 da R6).**
+  O e2e `apps/pdv/tests/GenesisPDV.E2E.Tests/DoisCaixasE2ETests.cs` (três testes, cada um com o seu par de caixas: os
+  caixas 14 a 18 e o caixa 01 de uma segunda loja da Treino no `servidor.ts`) prova os seis cenários pelo valor no banco
+  da empresa (o `Npgsql` só no E2E, com a conexão local que o servidor grava em `doisCaixas.conexaoBanco`): o vale de
+  dois caixas sem internet (saldo −2,50, `VALE_SALDO_NEGATIVO` no Dashboard); a troca na loja 1 com o vale usado na
+  loja 2 (vale 0, pagamento por vale e o estoque das duas lojas); o comodato de 2 cascos com a ordem inversa realista
+  (−2 com o `VASILHAME_COMODATO_NEGATIVO`, 0 com ele resolvido); o mesmo CPF em dois caixas e no ERP (uma pessoa, a do
+  ERP, os aliases e as duas vendas nela); o orçamento disputado (online, a reserva; sem internet, o
+  `ORCAMENTO_CONVERTIDO_DUAS_VEZES` na venda que chegou depois); a troca da venda cancelada no ERP (online, recusada;
+  sem internet, `TROCA_DE_VENDA_CANCELADA`, o vale e o estoque sem a entrada de novo). O ERP só cancela a venda de uma
+  sessão fechada, então o cenário fecha o caixa antes. A venda do ERP nos relatórios fica nos testes do F3-B57
+  (`finalizar-venda-erp.test.ts`), só apontados. **Documentos:** a tabela única das pendências do Windows R3..R6
+  (`docs/implantacao/pendencias-windows-fase3.md`, todas "pendente do dono": nenhum resultado registrado), o roteiro e a
+  lista de entrada do dia da loja piloto (`docs/implantacao/roteiro-dia-loja-piloto.md`, pendente do dono: a loja, a
+  data e quem lança a NFC-e no Nuvem3), o roadmap com as entregas de código marcadas, o item da atualização dividido e a
+  Definição de pronto item a item. **Não feito, de propósito:** o protótipo `apps/pdv/instalador/velopack-spike/` fica e
+  a F3-Q33 não volta ao dono (respondida (A) Velopack em 29/12/2026, D293; o roteiro do Velopack segue pendente do
+  dono, no PR-22). O servidor de homologação (opcional) não foi usado.
 
 #### F3-B76 – O template de orçamento na térmica do caixa (a lacuna do F3-B73; F3-Q51 = D294, padrão (A))
 - **Tamanho:** M · **Rigor:** enxuto (impressão, sem dinheiro nem protocolo novos) · **PR:** a definir com o dono (fora do
@@ -3481,6 +3535,20 @@ confirmação do dono; (B) segurar a R5. **O corpo do PR e o pedido de liberaç�
   e sem ele).
 - **Pronto:** o orçamento salvo no caixa de teste sai com o texto do template da loja.
 - **Depende de:** F3-B55, F3-B73; a resposta da F3-Q51 (com a (C), o bloco sai do plano).
+- **Feito (30/12/2026, PR-30, no padrão (A) da F3-Q51; README da API › decisão 303, do ERP › decisão 137, do PDV ›
+  decisão 148; sem migração, sem `<Version>` nova: chega às lojas com a 0.17.0 do F3-B68).** A versão em texto é o
+  **texto extraído do HTML** do próprio `orcamento_logado` (sem uma variante a mais para a loja manter):
+  `packages/shared/src/templates-termico.ts` converte o HTML em blocos (título, texto, duas colunas, separador e a lista
+  dos itens) e os preenche com o catálogo do F3-B55; o caixa (`GenesisPDV.Core/Templates/TemplateTermico.cs`) faz o
+  mesmo, conferido pelos vetores `packages/shared/testes/sync/orcamento.termico.vetores.json`. O
+  `POST /templates-documentos/pre-visualizar` devolve o texto em `termico`, e o modal da aba Orçamentos o mostra. O
+  caixa imprime pelo template padrão da loja (senão o de todas as lojas) e põe sempre o fim dele (o `Code128` do `ORC` +
+  número e o "Documento não fiscal"); sem template, com o **padrão de fábrica** do seed (mais pobre que o layout simples)
+  ou com falha na conversão, o layout simples. **Conferido e fora:** o `cupom_cabecalho` e o `cupom_rodape` não entram
+  (são do cupom da venda, perto da parte fiscal; o orçamento não é cupom). Testes: shared (`templates-termico.spec.ts`,
+  os vetores), API (`templates.spec.ts`, `templates-documentos.test.ts`), ERP (`TemplatesDocumentos.test.tsx`) e PDV
+  (`TemplateTermicoVetoresTests`; `OrcamentoSalvoCaixaTelasTests`: o salvar e o `Ctrl+P` com o template no espelho e
+  sem ele).
 
 ---
 

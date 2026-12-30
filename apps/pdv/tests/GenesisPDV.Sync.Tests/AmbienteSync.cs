@@ -78,11 +78,24 @@ public sealed class AmbienteSync : IDisposable
         Outbox = new OutboxSync(Fabrica, RelogioSync, Maquina.VersaoApp, _logs.CreateLogger<OutboxSync>());
         Envio = new EnvioPush(ClienteComRelogio, Fabrica, Relogio, Maquina.VersaoApp, _logs.CreateLogger<EnvioPush>()) { Aleatorio = () => 1 };
         Comandos = new ProcessadorComandos(Fabrica, Terminal, Relogio, _logs.CreateLogger<ProcessadorComandos>());
+        Sombra = new RessincronizacaoSombra(
+            ClienteComRelogio, Fabrica, Aplicador, Relogio, _logs.CreateLogger<RessincronizacaoSombra>(),
+            pasta => EspacoLivre?.Invoke(pasta), passo => AoPassoSombra?.Invoke(passo) ?? Task.CompletedTask);
     }
+
+    /// <summary>A ressincronização em sombra (F3-B68) que o <see cref="CriarCiclo"/> usa por padrão.</summary>
+    public RessincronizacaoSombra Sombra { get; }
+
+    /// <summary>Bytes livres no disco vistos pela sombra (nulo = não se sabe, segue).</summary>
+    public Func<string, long?>? EspacoLivre { get; set; }
+
+    /// <summary>O gancho dos passos da troca da sombra (a queda e a venda no meio).</summary>
+    public Func<string, Task>? AoPassoSombra { get; set; }
 
     /// <summary>Ciclo online com intervalos curtos (o padrão é 30 s), contra a <see cref="ApiFalsa"/>.</summary>
     /// <param name="cliente">Outro cliente (ex.: com <see cref="TemposLimiteSync"/> curtos); nulo = <see cref="ClienteComRelogio"/>.</param>
-    public ServicoSincronizacaoHttp CriarCiclo(OpcoesSincronizacao? opcoes = null, Func<Guid?>? operador = null, IClienteSync? cliente = null)
+    /// <param name="semSombra">O ciclo sem a sombra (o caminho simples da marca, como antes da 0.17.0).</param>
+    public ServicoSincronizacaoHttp CriarCiclo(OpcoesSincronizacao? opcoes = null, Func<Guid?>? operador = null, IClienteSync? cliente = null, bool semSombra = false)
     {
         var ciclo = new ServicoSincronizacaoHttp(
             cliente ?? ClienteComRelogio, Fabrica, Terminal, Aplicador, Outbox, Envio, Comandos, Rotacao, RelogioSync, Maquina,
@@ -94,7 +107,8 @@ public sealed class AmbienteSync : IDisposable
                 Debounce = TimeSpan.FromMilliseconds(20),
             },
             _logs.CreateLogger<ServicoSincronizacaoHttp>(),
-            operador);
+            operador,
+            semSombra ? null : Sombra);
         _ciclos.Add(ciclo);
         return ciclo;
     }

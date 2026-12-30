@@ -7,7 +7,7 @@ import type {
   TerminalResumo,
 } from '@genesis/shared';
 import { MantineProvider } from '@mantine/core';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -26,6 +26,7 @@ import {
   haQuanto,
   rotuloTerminal,
   tamanhoMb,
+  textoRitmoPendencias,
 } from './rotulos';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -205,6 +206,29 @@ describe('rotulos dos terminais', () => {
     expect(nivel(5 * 60_000 + 1_000)).toEqual(['critico', 'red', '5 min atrasado']);
     // A partir de 48 h em dias, como o título do alerta `RELOGIO_DESVIO` (o mesmo `duracaoLegivel` do shared).
     expect(nivel(72 * 3_600_000)).toEqual(['critico', 'red', '3 dias atrasado']);
+  });
+});
+
+describe('textoRitmoPendencias (ERP 12.4; F3-B66)', () => {
+  it('caindo com quantos por minuto e quanto falta; parado com há quanto tempo; zerado sem linha', () => {
+    const agora = Date.parse('2026-12-30T12:00:00.000Z');
+    expect(textoRitmoPendencias({ tipo: 'caindo', porMinuto: 120, faltamMin: 4 })).toBe(
+      'Caindo ~120 por minuto, faltam ~4 min.',
+    );
+    expect(textoRitmoPendencias({ tipo: 'caindo', porMinuto: 1234.4, faltamMin: 130 })).toBe(
+      'Caindo ~1.234 por minuto, faltam ~2 h 10 min.',
+    );
+    expect(textoRitmoPendencias({ tipo: 'caindo', porMinuto: 2.25, faltamMin: 3 })).toBe(
+      'Caindo ~2,3 por minuto, faltam ~3 min.',
+    );
+    expect(textoRitmoPendencias({ tipo: 'parado', desdeEm: agora - 5 * 60_000 }, agora)).toBe(
+      'Sem baixar há 5 min.',
+    );
+    expect(textoRitmoPendencias({ tipo: 'zerado' })).toBeNull();
+    expect(textoRitmoPendencias({ tipo: 'primeira_leitura' })).toMatch(/próxima leitura/);
+    expect(textoRitmoPendencias({ tipo: 'sem_heartbeat', desdeEm: agora - 2 * 86_400_000 }, agora)).toBe(
+      'Sem heartbeat novo há 2 dias: o ritmo aparece quando o caixa voltar a se comunicar.',
+    );
   });
 });
 
@@ -522,6 +546,7 @@ const DETALHE = (extra: Partial<TerminalDetalhe> = {}): TerminalDetalhe => ({
   revogadoPorNome: null,
   substituidoPorTerminalId: null,
   ultimoHeartbeatEm: minAtras(1),
+  eventoMaisAntigoEm: null,
   cursorPull: { configuracao: 10 },
   desvioRelogioMs: 0,
   estadoLocal: 'ativo',
@@ -648,6 +673,93 @@ describe('<DetalheTerminal> (ERP 12.4)', () => {
     expect(await screen.findByText('Token antigo usado')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Máquina conferida' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Revogar terminal' })).not.toBeInTheDocument();
+  });
+
+  it('pendências (F3-B66): o evento mais antigo e o ritmo, que começa pela primeira leitura da tela', async () => {
+    renderizarDetalhe(
+      DETALHE({
+        eventosPendentes: 480,
+        eventoMaisAntigoEm: minAtras(3 * 60),
+        ultimoHeartbeatEm: minAtras(1),
+      }),
+      ['terminais.ver'],
+    );
+    const bloco = (await screen.findByText('Sincronização')).closest<HTMLElement>('.mantine-Paper-root')!;
+    expect(within(bloco).getByText('480')).toBeInTheDocument();
+    expect(within(bloco).getByText('Pendente mais antigo').parentElement).toHaveTextContent('(há 3 h)');
+    expect(
+      within(bloco).getByText('O ritmo aparece na próxima leitura (a tela se atualiza a cada 30 s).'),
+    ).toBeInTheDocument();
+  });
+
+  it('pendências num caixa offline: não promete a próxima leitura, que só vem quando ele voltar a se comunicar', async () => {
+    renderizarDetalhe(
+      DETALHE({
+        eventosPendentes: 3000,
+        eventoMaisAntigoEm: minAtras(3 * 24 * 60),
+        ultimoHeartbeatEm: minAtras(30),
+      }),
+      ['terminais.ver'],
+    );
+    const bloco = (await screen.findByText('Sincronização')).closest<HTMLElement>('.mantine-Paper-root')!;
+    expect(
+      within(bloco).getByText(
+        'Sem heartbeat novo há 30 min: o ritmo aparece quando o caixa voltar a se comunicar.',
+      ),
+    ).toBeInTheDocument();
+    expect(within(bloco).queryByText(/próxima leitura/)).not.toBeInTheDocument();
+  });
+
+  it('pendências: as leituras se juntam entre as releituras da tela, e outro terminal recomeça o ritmo', async () => {
+    // Os heartbeats a partir de uma hora só (o `minAtras` relido em cada linha somaria os milissegundos do teste).
+    const base = Date.now();
+    const hb = (min: number) => new Date(base - min * 60_000).toISOString();
+    const detalhes: Record<string, TerminalDetalhe> = {
+      [T1]: DETALHE({ eventosPendentes: 600, ultimoHeartbeatEm: hb(1.5) }),
+      [T2]: DETALHE({ id: T2, eventosPendentes: 480, ultimoHeartbeatEm: hb(0.25) }),
+    };
+    simularApi(
+      ...rotasSessao({
+        permissoes: ['terminais.ver'],
+        lojas: [{ id: LOJA, codigo: 1, nome: 'Loja 1 - Ice Beer Hermes', ativa: true }],
+      }),
+      ({ url, metodo }) => {
+        const id = url.pathname.match(/^\/api\/terminais\/([^/]+)$/)?.[1];
+        return metodo === 'GET' && id && detalhes[id] ? { corpo: detalhes[id] } : undefined;
+      },
+    );
+    const { queryClient, router } = renderizarComSessao(
+      <DetalheTerminal />,
+      `/cadastros/pdvs/${T1}`,
+      'cadastros/pdvs/:id',
+    );
+    const sincronizacao = async () =>
+      (await screen.findByText('Sincronização')).closest<HTMLElement>('.mantine-Paper-root')!;
+    expect(
+      await within(await sincronizacao()).findByText(/O ritmo aparece na próxima leitura/),
+    ).toBeInTheDocument();
+
+    // A releitura dos 30 s traz o heartbeat seguinte: 120 a menos em 1 min.
+    detalhes[T1] = DETALHE({ eventosPendentes: 480, ultimoHeartbeatEm: hb(0.5) });
+    await act(() => queryClient.invalidateQueries({ queryKey: ['terminais', 'detalhe', T1] }));
+    expect(
+      await within(await sincronizacao()).findByText('Caindo ~120 por minuto, faltam ~4 min.'),
+    ).toBeInTheDocument();
+
+    // Outro terminal (já no cache: a tela não passa pelo carregando e o componente continua montado) recomeça.
+    queryClient.setQueryData(['terminais', 'detalhe', T2], detalhes[T2]);
+    await act(() => router.navigate(`/cadastros/pdvs/${T2}`));
+    expect(
+      await within(await sincronizacao()).findByText(/O ritmo aparece na próxima leitura/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Caindo/)).not.toBeInTheDocument();
+  });
+
+  it('pendências zeradas: sem a linha do mais antigo nem o ritmo', async () => {
+    renderizarDetalhe(DETALHE({ eventosPendentes: 0, eventoMaisAntigoEm: null }), ['terminais.ver']);
+    const bloco = (await screen.findByText('Sincronização')).closest<HTMLElement>('.mantine-Paper-root')!;
+    expect(within(bloco).queryByText('Pendente mais antigo')).not.toBeInTheDocument();
+    expect(within(bloco).queryByText(/ritmo|Caindo|Sem baixar/)).not.toBeInTheDocument();
   });
 
   it('saúde do computador (G15): disco, banco e fila do último heartbeat, com as cores do Painel do PDV', async () => {
@@ -790,6 +902,40 @@ describe('<DetalheTerminal> (ERP 12.4)', () => {
     renderizarDetalhe(DETALHE(), ['terminais.ver']);
     await screen.findByText('Versão do app');
     expect(screen.queryByText('Cobra diferente')).not.toBeInTheDocument();
+  });
+
+  it('Ressincronizar lista todos os fluxos, Operação inclusive, e manda o fluxo escolhido (F3-B67)', async () => {
+    const u = userEvent.setup();
+    const { chamadas } = renderizarDetalhe(DETALHE(), PERMISSOES, [
+      ({ url, metodo }) =>
+        metodo === 'POST' && url.pathname === `/api/terminais/${T1}/ressincronizar`
+          ? { corpo: { comandoId: '01928f3a-0000-7000-8000-0000000000d1' } }
+          : undefined,
+    ]);
+    await screen.findByRole('heading', { name: 'Loja 1 - Ice Beer Hermes · Caixa 02' });
+    await u.click(screen.getByRole('button', { name: 'Ressincronizar' }));
+    await u.click(await screen.findByRole('menuitem', { name: 'Operação' }));
+    // Os itens do menu (o Mantine os mantém no DOM depois de fechá-lo).
+    expect(
+      within(screen.getByRole('menu', { hidden: true }))
+        .getAllByRole('menuitem', { hidden: true })
+        .map((m) => m.textContent),
+    ).toEqual([
+      'Todos os fluxos',
+      'Configuração',
+      'Acesso (usuários e PINs)',
+      'Referências fiscais',
+      'Catálogo (produtos e preços)',
+      'Estoque',
+      'Pessoas',
+      'Operação',
+    ]);
+    await waitFor(() =>
+      expect(
+        chamadas.find((c) => c.metodo === 'POST' && c.url.pathname === `/api/terminais/${T1}/ressincronizar`)
+          ?.corpo,
+      ).toEqual({ fluxo: 'operacao' }),
+    );
   });
 
   it('só terminais.ver: nenhuma ação', async () => {

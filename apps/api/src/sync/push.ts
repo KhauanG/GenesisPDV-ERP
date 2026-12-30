@@ -148,6 +148,8 @@ async function emAndamento<T>(fn: () => Promise<T>): Promise<T> {
 export interface OpcoesPush {
   /** Tempo com a trava 7300001 presa por evento aplicado (crítica da 1C, item 6). */
   medidorTrava?: MedidorTravaVersao;
+  /** Espera para pegar a 7300001 por evento aplicado (F3-B66; a carga `push-offline` lê o p95 daqui). */
+  medidorEsperaTrava?: MedidorTravaVersao;
   /** Catálogo de handlers (os testes injetam tipos próprios). */
   handlers?: CatalogoHandlers;
   /** Permissões de quem libera a lacuna (o cache comum da API; sem ele, um próprio). */
@@ -158,6 +160,7 @@ export interface OpcoesPush {
 
 export class PushSync {
   readonly medidorTrava: MedidorTravaVersao;
+  readonly medidorEsperaTrava: MedidorTravaVersao;
   private readonly handlers: CatalogoHandlers;
   private readonly permissoes: PermissoesEfetivas;
   private readonly reprocessamento: ReprocessamentoAposLacuna | undefined;
@@ -167,6 +170,7 @@ export class PushSync {
     opcoes: OpcoesPush = {},
   ) {
     this.medidorTrava = opcoes.medidorTrava ?? new MedidorTravaVersao();
+    this.medidorEsperaTrava = opcoes.medidorEsperaTrava ?? new MedidorTravaVersao();
     this.handlers = opcoes.handlers ?? HANDLERS;
     this.permissoes = opcoes.permissoes ?? new PermissoesEfetivas();
     this.reprocessamento = opcoes.reprocessamentoAposLacuna;
@@ -342,10 +346,12 @@ export class PushSync {
   ): Promise<Desfecho> {
     const base = { evento_id: ev.evento_id, sequencia: ev.sequencia };
     let travaVersaoEm: number | undefined;
+    let esperaTravaMs: number | undefined;
     let substituiu: FaixaLacuna | undefined;
     try {
       const desfecho = await this.tenancy.cx().transacao(async (tx, c): Promise<Desfecho> => {
         travaVersaoEm = undefined;
+        esperaTravaMs = undefined;
         substituiu = undefined;
         await travarTerminal(c, terminal.terminalId, primeiro);
         const pre = await this.conferirSequencia(tx, c, terminal, ev, recuperacao);
@@ -404,6 +410,7 @@ export class PushSync {
           return { ...base, status: 'retido', erro: { codigo: a.codigo, mensagem: a.mensagem } };
         }
         travaVersaoEm = a.travaVersaoEm;
+        esperaTravaMs = a.travaVersaoEsperaMs;
         return {
           ...base,
           status: 'aplicado',
@@ -414,6 +421,7 @@ export class PushSync {
       });
       // Depois do `commit`: é quando a 7300001 solta.
       if (travaVersaoEm !== undefined) this.medidorTrava.registrar(performance.now() - travaVersaoEm);
+      if (esperaTravaMs !== undefined) this.medidorEsperaTrava.registrar(esperaTravaMs);
       return substituiu ? { ...desfecho, substituiu } : desfecho;
     } catch (e) {
       if (e instanceof PushEmAndamento) throw e;

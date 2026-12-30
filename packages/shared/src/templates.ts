@@ -675,4 +675,9 @@ export interface PreVisualizacaoTemplate {
   assunto: string | null;
   /** As variáveis fora do catálogo do tipo (a gravação as recusaria). */
   desconhecidas: string[];
+  /**
+   * O `orcamento_logado` como o caixa o imprime na térmica de 48 colunas (F3-B76; `previaTermicaOrcamento`), com os
+   * mesmos dados inventados; `null` nos outros tipos (o caixa não os imprime pelo template).
+   */
+  termico: string | null;
 }

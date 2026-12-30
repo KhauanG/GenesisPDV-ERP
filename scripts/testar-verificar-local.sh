@@ -82,6 +82,8 @@ mkdir -p "$RAIZ/apps/api/test/e2e-pdv/ensaio-restauracao" "$RAIZ/apps/pdv/tests/
 LISTA_ENSAIO=$RAIZ/apps/api/test/e2e-pdv/ensaio-restauracao/tags.txt
 printf '# ensaio do teste\npdv-v9.1.0 # da matriz\n' >"$LISTA_ENSAIO"
 echo '// dublê do ensaio' >"$RAIZ/apps/api/test/e2e-pdv/ensaio-restauracao/EnsaioRestauracaoTests.cs"
+# O ensaio da migração (F3-B67) mora na mesma pasta e entra junto, numa terceira rodada do dotnet.
+echo '// dublê do ensaio da migração' >"$RAIZ/apps/api/test/e2e-pdv/ensaio-restauracao/EnsaioMigracaoTests.cs"
 echo '<Project />' >"$RAIZ/apps/pdv/tests/GenesisPDV.E2E.Tests/GenesisPDV.E2E.Tests.csproj"
 echo '{}' >"$RAIZ/apps/api/test/e2e-pdv/estado.exemplo.json"
 echo 'root = true' >"$RAIZ/.editorconfig"
@@ -152,12 +154,15 @@ esac
 exit 0
 EOF
 # dotnet: registra os argumentos, o cwd e as variáveis do e2e. $DUBLE/falhar-ensaio: a rodada do ensaio do banco
-# restaurado (`--filter-class`) falha; $DUBLE/falhar-roteiro: o roteiro da tag com o ensaio (`--filter-not-class`) falha.
+# restaurado (`--filter-class`) falha; $DUBLE/falhar-ensaio-migracao: só a do ensaio da migração falha;
+# $DUBLE/falhar-roteiro: o roteiro da tag com o ensaio (`--filter-not-class`) falha.
 cat >"$BIN/dotnet" <<'EOF'
 #!/usr/bin/env bash
 ensaio=$([[ -f tests/GenesisPDV.E2E.Tests/EnsaioRestauracaoTests.cs ]] && echo sim || echo nao)
 echo "dotnet $* | cwd=$(pwd) TETO=${GENESISPDV_TETO_CONSULTA_MS:-} E2E=${GENESIS_E2E_API:-} CONTROLE=${GENESIS_E2E_CONTROLE:-} ENSAIO=$ensaio" >>"$REGISTRO"
 [[ -e $DUBLE/falhar-ensaio && " $* " == *' --filter-class '* ]] && { echo 'ensaio do banco restaurado falhou (dublê)'; exit 1; }
+[[ -e $DUBLE/falhar-ensaio-migracao && " $* " == *' --filter-class GenesisPDV.E2E.Tests.EnsaioMigracaoTests '* ]] &&
+  { echo 'ensaio da migração falhou (dublê)'; exit 1; }
 [[ -e $DUBLE/falhar-roteiro && " $* " == *' --filter-not-class '* ]] && { echo 'roteiro da tag falhou (dublê)'; exit 1; }
 exit 0
 EOF
@@ -455,28 +460,32 @@ rodar "$VL" --so compatibilidade
 [[ $STATUS == 0 && $(resultado compatibilidade) == ok ]] || falha "compatibilidade: saída $STATUS, '$(resultado compatibilidade)'"
 [[ $(grep -c 'test/e2e-pdv/servidor.ts | DATABASE_URL=postgres://genesis:genesis_dev@127.0.0.1:5432/genesis_control' "$REGISTRO") == "${#TAGS_COMPAT[@]}" ]] ||
   falha 'a API do e2e não subiu uma vez por tag, no PostgreSQL 16'
-[[ $(grep -c '^dotnet test --project tests/GenesisPDV.E2E.Tests -c Release --fail-skips on --minimum-expected-tests 5 \(--filter-not-class GenesisPDV.E2E.Tests.EnsaioRestauracaoTests \)\?| cwd=.*/apps/pdv TETO= E2E=http://127.0.0.1:3397/ CONTROLE= ENSAIO=' "$REGISTRO") == "${#TAGS_COMPAT[@]}" ]] ||
+[[ $(grep -c '^dotnet test --project tests/GenesisPDV.E2E.Tests -c Release --fail-skips on --minimum-expected-tests 5 \(--filter-not-class GenesisPDV.E2E.Tests.EnsaioRestauracaoTests --filter-not-class GenesisPDV.E2E.Tests.EnsaioMigracaoTests \)\?| cwd=.*/apps/pdv TETO= E2E=http://127.0.0.1:3397/ CONTROLE= ENSAIO=' "$REGISTRO") == "${#TAGS_COMPAT[@]}" ]] ||
   falha 'o e2e da tag não rodou uma vez por tag (no apps/pdv extraído, contra a API do e2e)'
 # O ensaio do banco restaurado só na tag da matriz que está na lista dele (9.1.0): o roteiro da tag sem a classe do
 # ensaio, a conferência e, depois, só o ensaio, sem compilar de novo e com o controle na porta da API - 1 (a 3398 é a do
 # ensaio do piloto), subido só nessa tag (nas outras, o servidor.ts recebe a variável vazia e não o liga).
-[[ $(grep -c 'ENSAIO=sim$' "$REGISTRO") == 2 && $(grep -c '^dotnet .*EnsaioRestauracaoTests' "$REGISTRO") == 2 ]] ||
-  falha 'o ensaio do banco restaurado não entrou só na tag da lista dele (o .cs copiado e as duas rodadas do dotnet)'
+[[ $(grep -c 'ENSAIO=sim$' "$REGISTRO") == 3 && $(grep -c '^dotnet .*EnsaioRestauracaoTests' "$REGISTRO") == 2 &&
+  $(grep -c '^dotnet .*EnsaioMigracaoTests' "$REGISTRO") == 2 ]] ||
+  falha 'os ensaios não entraram só na tag da lista deles (os .cs copiados e as três rodadas do dotnet)'
 n_linha() { { grep -n -- "$1" "$REGISTRO" || true; } | head -n 1 | cut -d: -f1; }
-ordem_ensaio=("$(n_linha '^dotnet test .* --minimum-expected-tests 5 --filter-not-class GenesisPDV.E2E.Tests.EnsaioRestauracaoTests |')"
+ordem_ensaio=("$(n_linha '^dotnet test .* --minimum-expected-tests 5 --filter-not-class GenesisPDV.E2E.Tests.EnsaioRestauracaoTests --filter-not-class GenesisPDV.E2E.Tests.EnsaioMigracaoTests |')"
   "$(n_linha 'conferir-compatibilidade\.ts [^ ]* 9\.1\.0 ')"
   "$(n_linha '^dotnet test --project tests/GenesisPDV.E2E.Tests -c Release --no-build --fail-skips on --minimum-expected-tests 1 --filter-class GenesisPDV.E2E.Tests.EnsaioRestauracaoTests |')"
+  "$(n_linha '^dotnet test --project tests/GenesisPDV.E2E.Tests -c Release --no-build --fail-skips on --minimum-expected-tests 1 --filter-class GenesisPDV.E2E.Tests.EnsaioMigracaoTests |')"
   "$(n_linha 'conferir-compatibilidade\.ts [^ ]* 9\.1\.2 ')")
-for i in 1 2 3; do
+for i in 1 2 3 4; do
   [[ -n ${ordem_ensaio[i - 1]} && -n ${ordem_ensaio[i]} ]] && ((ordem_ensaio[i - 1] < ordem_ensaio[i])) ||
-    falha "o ensaio do banco restaurado fora da ordem (roteiro da tag, conferência, ensaio, a tag seguinte): ${ordem_ensaio[*]}"
+    falha "os ensaios fora da ordem (roteiro da tag, conferência, restauração, migração, a tag seguinte): ${ordem_ensaio[*]}"
 done
 grep -q '^dotnet .*--filter-class GenesisPDV.E2E.Tests.EnsaioRestauracaoTests | cwd=.*/apps/pdv TETO= E2E=http://127.0.0.1:3397/ CONTROLE=http://127.0.0.1:3396/ ENSAIO=sim$' "$REGISTRO" ||
   falha 'o ensaio do banco restaurado não recebeu a API e o controle do e2e'
+grep -q '^dotnet .*--filter-class GenesisPDV.E2E.Tests.EnsaioMigracaoTests | cwd=.*/apps/pdv TETO= E2E=http://127.0.0.1:3397/ CONTROLE=http://127.0.0.1:3396/ ENSAIO=sim$' "$REGISTRO" ||
+  falha 'o ensaio da migração não recebeu a API e o controle do e2e'
 [[ $(grep '^api do e2e | ' "$REGISTRO" | tr '\n' ' ') == 'api do e2e | CONTROLE= api do e2e | CONTROLE=3396 api do e2e | CONTROLE= ' ]] ||
   falha "o controle do ensaio não subiu só na tag do ensaio: $(grep '^api do e2e | ' "$REGISTRO" | tr '\n' ' ')"
-grep -q 'compatibilidade: pdv-v9.1.0: ok (com o ensaio do banco restaurado)' "$LOGS/compatibilidade.log" ||
-  falha 'o resumo não diz que a tag rodou o ensaio do banco restaurado'
+grep -q 'compatibilidade: pdv-v9.1.0: ok (com os ensaios do banco restaurado e da migração)' "$LOGS/compatibilidade.log" ||
+  falha 'o resumo não diz que a tag rodou os ensaios do banco restaurado e da migração'
 grep -q "^dotnet .* | cwd=$RAIZ/" "$REGISTRO" && falha 'a matriz rodou o PDV desta árvore, e não o da tag'
 esperado=()
 for tag in "${TAGS_COMPAT[@]}"; do esperado+=("conferir-compatibilidade.ts" "${tag#pdv-v}"); done
@@ -484,7 +493,7 @@ for tag in "${TAGS_COMPAT[@]}"; do esperado+=("conferir-compatibilidade.ts" "${t
   falha "a conferência não seguiu as tags da lista (${TAGS_COMPAT[*]})"
 while read -r api; do kill -0 "$api" 2>/dev/null && falha "a API do e2e (dublê, PID $api) ficou no ar"; done <"$DUBLE/apis"
 grep -q "compatibilidade: ${TAGS_COMPAT[-1]}: ok" "$LOGS/compatibilidade.log" || falha 'o log do job não traz o resumo por tag'
-confere "compatibilidade: as tags do tags-compatibilidade.txt (${TAGS_COMPAT[*]}; a lista de verdade com ${#TAGS_REAIS[@]} tag(s) no formato), na ordem, contra a API desta árvore, e o ensaio do banco restaurado só na 9.1.0"
+confere "compatibilidade: as tags do tags-compatibilidade.txt (${TAGS_COMPAT[*]}; a lista de verdade com ${#TAGS_REAIS[@]} tag(s) no formato), na ordem, contra a API desta árvore, e os ensaios do banco restaurado e da migração só na 9.1.0"
 
 # 9b. Uma tag da lista ausente no clone: o job falha antes de subir a API, e a tela mostra o `git fetch` que a traz.
 git -C "$RAIZ" tag -d "${TAGS_COMPAT[-1]}" >/dev/null
@@ -509,8 +518,25 @@ grep -q 'compatibilidade: pdv-v9.0.0: ok$' "$LOGS/compatibilidade.log" &&
 grep -q 'ensaio do banco restaurado falhou (dublê)' "$LOGS/compatibilidade.log" &&
   grep -q 'Últimas linhas do log da API' "$LOGS/compatibilidade.log" || falha 'ensaio que falha: sem a saída do teste e o fim do log da API'
 grep -q 'conferir-compatibilidade\.ts [^ ]* 9\.1\.2 ' "$REGISTRO" || falha 'ensaio que falha: a tag seguinte não rodou'
+grep -q -- '--filter-class GenesisPDV.E2E.Tests.EnsaioMigracaoTests' "$REGISTRO" &&
+  falha 'ensaio que falha: o ensaio da migração rodou depois do da restauração que falhou'
 while read -r api; do kill -0 "$api" 2>/dev/null && falha "ensaio que falha: a API do e2e (dublê, PID $api) ficou no ar"; done <"$DUBLE/apis"
 confere 'compatibilidade: o ensaio que falha reprova a tag dele (FALHOU, com o log da API), e a tag seguinte roda'
+
+# 9c'. Só o ensaio da migração (F3-B67) que falha: a tag dele sai FALHOU depois do ensaio da restauração, e a tag
+#      seguinte roda.
+rm -f "$DUBLE/apis"
+touch "$DUBLE/falhar-ensaio-migracao"
+rodar "$VL" --so compatibilidade
+rm -f "$DUBLE/falhar-ensaio-migracao"
+[[ $STATUS == 1 && $(resultado compatibilidade) == FALHOU ]] || falha "ensaio da migração que falha: saída $STATUS, '$(resultado compatibilidade)'"
+grep -q 'compatibilidade: pdv-v9.1.0: FALHOU$' "$LOGS/compatibilidade.log" || falha 'ensaio da migração que falha: o resumo não reprova a tag dele'
+grep -q 'ensaio da migração falhou (dublê)' "$LOGS/compatibilidade.log" || falha 'ensaio da migração que falha: sem a saída do teste'
+grep -q -- '--filter-class GenesisPDV.E2E.Tests.EnsaioRestauracaoTests' "$REGISTRO" ||
+  falha 'ensaio da migração que falha: o da restauração não rodou antes'
+grep -q 'conferir-compatibilidade\.ts [^ ]* 9\.1\.2 ' "$REGISTRO" || falha 'ensaio da migração que falha: a tag seguinte não rodou'
+while read -r api; do kill -0 "$api" 2>/dev/null && falha "ensaio da migração que falha: a API do e2e (dublê, PID $api) ficou no ar"; done <"$DUBLE/apis"
+confere 'compatibilidade: o ensaio da migração que falha reprova a tag dele, e a tag seguinte roda'
 
 # 9d. O roteiro da tag do ensaio que falha: a tag sai FALHOU sem a conferência nem o ensaio (ele troca o banco de uma
 #     API que já reprovou), e a tag seguinte roda.
@@ -535,8 +561,8 @@ grep -q 'a tag pdv-v8.0.0 do ensaio .* não está em .*tags-compatibilidade.txt'
 grep -q 'servidor.ts\|^dotnet' "$REGISTRO" && falha 'tag do ensaio fora da matriz: subiu a API ou rodou o PDV'
 rodar "$CS" pdv-v9.0.0 pdv-v9.1.0 -- --opcao-do-roteiro
 [[ $STATUS == 0 ]] || falha "tags na linha de comando com a do ensaio fora delas: saída $STATUS"
-grep -q 'compatibilidade: pdv-v9.1.0: ok (com o ensaio do banco restaurado)' "$T/saida" || falha 'tags na linha de comando: a 9.1.0 sem o ensaio'
-[[ $(grep -c '^dotnet .*--filter-not-class GenesisPDV.E2E.Tests.EnsaioRestauracaoTests --opcao-do-roteiro |' "$REGISTRO") == 1 ]] ||
+grep -q 'compatibilidade: pdv-v9.1.0: ok (com os ensaios do banco restaurado e da migração)' "$T/saida" || falha 'tags na linha de comando: a 9.1.0 sem o ensaio'
+[[ $(grep -c '^dotnet .*--filter-not-class GenesisPDV.E2E.Tests.EnsaioRestauracaoTests --filter-not-class GenesisPDV.E2E.Tests.EnsaioMigracaoTests --opcao-do-roteiro |' "$REGISTRO") == 1 ]] ||
   falha 'as opções do -- não foram para o roteiro da tag do ensaio'
 grep -q '^dotnet .*--filter-class .*--opcao-do-roteiro' "$REGISTRO" && falha 'as opções do -- foram também para a rodada do ensaio'
 printf 'pdv-v9.1.O\n' >"$LISTA_ENSAIO"

@@ -219,6 +219,9 @@ Prontidão da loja **sem nenhum vermelho** ("pronta para vender"). Os amarelos q
 > (quem lança, quando e como conferir os totais do dia), em qual loja do Genesis o caixa do piloto vende (o item 1.3 e
 > o checklist ainda falam da loja "Treino", que serve para o ensaio) e qual sistema fica com o estoque oficial, o
 > cadastro e o financeiro durante o piloto. Até lá, este roteiro vale para o ensaio na loja "Treino".
+>
+> O dia de operação da loja piloto com a Fase 3 (o critério PDV-2, D270) tem roteiro e lista de entrada próprios:
+> `roteiro-dia-loja-piloto.md` (F3-B70).
 
 ---
 

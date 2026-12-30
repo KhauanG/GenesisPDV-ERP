@@ -148,7 +148,17 @@ export interface Servicos {
   fechar(): Promise<void>;
 }
 
-export function criarServicos(config: Configuracao, opcoes: { executadoPor?: string } = {}): Servicos {
+export function criarServicos(
+  config: Configuracao,
+  opcoes: {
+    executadoPor?: string;
+    /**
+     * As tags de migração da empresa que o heartbeat conhece (F3-B67, decisão 302; padrão: o journal desta API). Os
+     * testes passam as do journal de teste do migrador.
+     */
+    tagsMigracaoEmpresa?: () => ReadonlySet<string>;
+  } = {},
+): Servicos {
   const controle = new BancoControle(config.bancoControleUrl);
   const cifra = new Cifra(config.cifra.versaoAtual, config.cifra.chaves);
   const servidores = new ServidoresBanco(controle, cifra, config.empresas.servidorUrl);
@@ -325,7 +335,7 @@ export function criarServicos(config: Configuracao, opcoes: { executadoPor?: str
         agendar: (empresaId, tarefaId) => filaDecisao.agendarTarefa(empresaId, tarefaId),
       },
     }),
-    heartbeat: new HeartbeatSync(controle, tenancy, auditoria),
+    heartbeat: new HeartbeatSync(controle, tenancy, auditoria, opcoes.tagsMigracaoEmpresa),
     recuperar: new RecuperarSync(tenancy),
     consultas: new ConsultasSync(tenancy),
     idempotencia: new IdempotenciaOnline(tenancy),

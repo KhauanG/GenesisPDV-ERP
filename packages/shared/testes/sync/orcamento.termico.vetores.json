@@ -1,0 +1,922 @@
+{
+  "descricao": "O template de orçamento (orcamento_logado, HTML) na impressora térmica do caixa (F3-B76; F3-Q51 = D294; README da API › decisão 303). O shared (templates-termico.spec.ts) e o PDV (GenesisPDV.Core.Tests/TemplateTermicoVetoresTests) conferem os mesmos casos: o catálogo das variáveis do orçamento, o HTML em blocos, os blocos com os valores, os valores de um orçamento e a formatação. Dados inventados.",
+  "conteudo_padrao_fabrica": "<h1>Orçamento {{orcamento.codigo}}</h1><p>Cliente: {{cliente.nome}}</p>{{orcamento.itens}}<p>Total: {{orcamento.total}}</p>",
+  "nao_fiscal": "Documento não fiscal — não vale como venda",
+  "catalogo": [
+    {
+      "nome": "empresa.razao_social",
+      "sinonimos": [],
+      "itens": false
+    },
+    {
+      "nome": "empresa.nome_fantasia",
+      "sinonimos": [],
+      "itens": false
+    },
+    {
+      "nome": "empresa.cnpj",
+      "sinonimos": [],
+      "itens": false
+    },
+    {
+      "nome": "empresa.telefone",
+      "sinonimos": [],
+      "itens": false
+    },
+    {
+      "nome": "empresa.email",
+      "sinonimos": [],
+      "itens": false
+    },
+    {
+      "nome": "loja.nome",
+      "sinonimos": [],
+      "itens": false
+    },
+    {
+      "nome": "loja.nome_fantasia",
+      "sinonimos": [],
+      "itens": false
+    },
+    {
+      "nome": "loja.razao_social",
+      "sinonimos": [],
+      "itens": false
+    },
+    {
+      "nome": "loja.cnpj",
+      "sinonimos": [],
+      "itens": false
+    },
+    {
+      "nome": "loja.ie",
+      "sinonimos": [],
+      "itens": false
+    },
+    {
+      "nome": "loja.endereco",
+      "sinonimos": [],
+      "itens": false
+    },
+    {
+      "nome": "loja.telefone",
+      "sinonimos": [],
+      "itens": false
+    },
+    {
+      "nome": "loja.frase_rodape_cupom",
+      "sinonimos": [],
+      "itens": false
+    },
+    {
+      "nome": "cliente.nome",
+      "sinonimos": [],
+      "itens": false
+    },
+    {
+      "nome": "cliente.documento",
+      "sinonimos": [],
+      "itens": false
+    },
+    {
+      "nome": "cliente.telefone",
+      "sinonimos": [],
+      "itens": false
+    },
+    {
+      "nome": "cliente.email",
+      "sinonimos": [],
+      "itens": false
+    },
+    {
+      "nome": "orcamento.codigo",
+      "sinonimos": ["orcamento.numero"],
+      "itens": false
+    },
+    {
+      "nome": "orcamento.data",
+      "sinonimos": [],
+      "itens": false
+    },
+    {
+      "nome": "orcamento.validade",
+      "sinonimos": [],
+      "itens": false
+    },
+    {
+      "nome": "orcamento.vendedor",
+      "sinonimos": [],
+      "itens": false
+    },
+    {
+      "nome": "orcamento.observacoes",
+      "sinonimos": [],
+      "itens": false
+    },
+    {
+      "nome": "orcamento.itens",
+      "sinonimos": ["itens"],
+      "itens": true
+    },
+    {
+      "nome": "totais.subtotal",
+      "sinonimos": [],
+      "itens": false
+    },
+    {
+      "nome": "totais.desconto",
+      "sinonimos": [],
+      "itens": false
+    },
+    {
+      "nome": "totais.acrescimo",
+      "sinonimos": [],
+      "itens": false
+    },
+    {
+      "nome": "totais.frete",
+      "sinonimos": [],
+      "itens": false
+    },
+    {
+      "nome": "orcamento.total",
+      "sinonimos": ["totais.total"],
+      "itens": false
+    },
+    {
+      "nome": "condicoes_pagamento",
+      "sinonimos": [],
+      "itens": false
+    }
+  ],
+  "blocos": [
+    {
+      "descricao": "o padrão de fábrica do seed",
+      "html": "<h1>Orçamento {{orcamento.codigo}}</h1><p>Cliente: {{cliente.nome}}</p>{{orcamento.itens}}<p>Total: {{orcamento.total}}</p>",
+      "blocos": [
+        {
+          "tipo": "titulo",
+          "texto": "Orçamento {{orcamento.codigo}}"
+        },
+        {
+          "tipo": "texto",
+          "texto": "Cliente: {{cliente.nome}}"
+        },
+        {
+          "tipo": "itens"
+        },
+        {
+          "tipo": "texto",
+          "texto": "Total: {{orcamento.total}}"
+        }
+      ]
+    },
+    {
+      "descricao": "o que o editor do ERP (Tiptap) grava: títulos, parágrafos, quebra, listas, linha e marcas de texto",
+      "html": "<h1>{{loja.nome_fantasia}}</h1><h2>Orçamento nº {{orcamento.numero}}</h2><p>Data: {{orcamento.data}}<br>Válido até: <strong>{{orcamento.validade}}</strong></p><p></p><p>Cliente: <em>{{cliente.nome}}</em> ({{cliente.telefone}})</p><hr><p>{{itens}}</p><hr><ul><li><p>Entrega grátis no bairro</p></li><li><p>Gelo à parte</p></li></ul><ol><li><p>Pagamento: {{condicoes_pagamento}}</p></li><li><p>Retirada na loja</p></li></ol><blockquote><p>Obrigado &amp; volte sempre!</p></blockquote>",
+      "blocos": [
+        {
+          "tipo": "titulo",
+          "texto": "{{loja.nome_fantasia}}"
+        },
+        {
+          "tipo": "titulo",
+          "texto": "Orçamento nº {{orcamento.numero}}"
+        },
+        {
+          "tipo": "texto",
+          "texto": "Data: {{orcamento.data}}"
+        },
+        {
+          "tipo": "texto",
+          "texto": "Válido até: {{orcamento.validade}}"
+        },
+        {
+          "tipo": "texto",
+          "texto": ""
+        },
+        {
+          "tipo": "texto",
+          "texto": "Cliente: {{cliente.nome}} ({{cliente.telefone}})"
+        },
+        {
+          "tipo": "separador"
+        },
+        {
+          "tipo": "itens"
+        },
+        {
+          "tipo": "separador"
+        },
+        {
+          "tipo": "texto",
+          "texto": "- Entrega grátis no bairro"
+        },
+        {
+          "tipo": "texto",
+          "texto": "- Gelo à parte"
+        },
+        {
+          "tipo": "texto",
+          "texto": "1. Pagamento: {{condicoes_pagamento}}"
+        },
+        {
+          "tipo": "texto",
+          "texto": "2. Retirada na loja"
+        },
+        {
+          "tipo": "texto",
+          "texto": "Obrigado & volte sempre!"
+        }
+      ]
+    },
+    {
+      "descricao": "a tabela: duas células viram duas colunas, três ou mais viram uma linha",
+      "html": "<table><tbody><tr><th>Subtotal</th><td>{{totais.subtotal}}</td></tr><tr><td>Desconto</td><td>{{totais.desconto}}</td></tr><tr><td><p><strong>Total</strong></p></td><td><p>{{orcamento.total}}</p></td></tr><tr><td>A</td><td>B</td><td>C</td></tr><tr><td></td><td></td></tr><tr><td>Só</td><td></td></tr><tr><td>Uma célula</td></tr></tbody></table>",
+      "blocos": [
+        {
+          "tipo": "colunas",
+          "esquerda": "Subtotal",
+          "direita": "{{totais.subtotal}}"
+        },
+        {
+          "tipo": "colunas",
+          "esquerda": "Desconto",
+          "direita": "{{totais.desconto}}"
+        },
+        {
+          "tipo": "colunas",
+          "esquerda": "Total",
+          "direita": "{{orcamento.total}}"
+        },
+        {
+          "tipo": "texto",
+          "texto": "A B C"
+        },
+        {
+          "tipo": "colunas",
+          "esquerda": "Só",
+          "direita": ""
+        },
+        {
+          "tipo": "texto",
+          "texto": "Uma célula"
+        }
+      ]
+    },
+    {
+      "descricao": "a lista dos itens no meio do texto separa a linha",
+      "html": "<p>Itens: {{ orcamento.itens }} fim</p><h1>Título {{itens}}</h1>",
+      "blocos": [
+        {
+          "tipo": "texto",
+          "texto": "Itens:"
+        },
+        {
+          "tipo": "itens"
+        },
+        {
+          "tipo": "texto",
+          "texto": "fim"
+        },
+        {
+          "tipo": "titulo",
+          "texto": "Título"
+        },
+        {
+          "tipo": "itens"
+        }
+      ]
+    },
+    {
+      "descricao": "a lista dos itens dentro da tabela não vira duas colunas",
+      "html": "<table><tr><td>Itens</td><td>{{orcamento.itens}}</td></tr></table>",
+      "blocos": [
+        {
+          "tipo": "texto",
+          "texto": "Itens"
+        },
+        {
+          "tipo": "itens"
+        }
+      ]
+    },
+    {
+      "descricao": "a lista aninhada e a continuação do item recuadas",
+      "html": "<ul><li><p>Primeiro</p><ul><li><p>Dentro</p></li></ul></li><li><p>Linha 1<br>Linha 2</p></li></ul><ol><li>Um</li><li>Dois</li></ol>",
+      "blocos": [
+        {
+          "tipo": "texto",
+          "texto": "- Primeiro"
+        },
+        {
+          "tipo": "texto",
+          "texto": "  - Dentro"
+        },
+        {
+          "tipo": "texto",
+          "texto": "- Linha 1"
+        },
+        {
+          "tipo": "texto",
+          "texto": "  Linha 2"
+        },
+        {
+          "tipo": "texto",
+          "texto": "1. Um"
+        },
+        {
+          "tipo": "texto",
+          "texto": "2. Dois"
+        }
+      ]
+    },
+    {
+      "descricao": "o pre mantém as quebras e os espaços",
+      "html": "<pre><code>Linha  um\n\n  Linha\tdois\n</code></pre><p>depois</p>",
+      "blocos": [
+        {
+          "tipo": "texto",
+          "texto": "Linha  um"
+        },
+        {
+          "tipo": "texto",
+          "texto": ""
+        },
+        {
+          "tipo": "texto",
+          "texto": "  Linha dois"
+        },
+        {
+          "tipo": "texto",
+          "texto": "depois"
+        }
+      ]
+    },
+    {
+      "descricao": "script, style, textarea e comentário saem inteiros; marca desconhecida é texto corrido",
+      "html": "<p>a<script>alert(1)</script>b</p><style>p{color:red}</style><!-- nota --><div>Div <h5>sem</h5> quebra</div><img src=\"x.png\"><p>c<textarea>x</textarea>d<noscript>n</noscript></p>",
+      "blocos": [
+        {
+          "tipo": "texto",
+          "texto": "ab"
+        },
+        {
+          "tipo": "texto",
+          "texto": "Div sem quebra"
+        },
+        {
+          "tipo": "texto",
+          "texto": "cd"
+        }
+      ]
+    },
+    {
+      "descricao": "as entidades e o espaço do HTML",
+      "html": "<p>  R$&nbsp;&nbsp;10 &lt;b&gt; &amp;amp; &quot;aspas&quot; &#39;um&#39; &#233; &#xE9; &#XE9; &foo; &constructor; &#0; &#xFFFFFF; \n\t quebra  </p>",
+      "blocos": [
+        {
+          "tipo": "texto",
+          "texto": "R$  10 <b> &amp; \"aspas\" 'um' é é é &foo; &constructor; &#0; &#xFFFFFF; quebra"
+        }
+      ]
+    },
+    {
+      "descricao": "a marca maiúscula e o atributo com > entre aspas",
+      "html": "<P>Um <A HREF=\"https://exemplo.com.br/?a>b\">link</A></P><H3>Fim</H3>",
+      "blocos": [
+        {
+          "tipo": "texto",
+          "texto": "Um link"
+        },
+        {
+          "tipo": "titulo",
+          "texto": "Fim"
+        }
+      ]
+    },
+    {
+      "descricao": "o < solto é texto, e a marca sem fim corta o resto",
+      "html": "<p>2 < 3 e 4 <5</p><p>fim</p><p>cortado<strong",
+      "blocos": [
+        {
+          "tipo": "texto",
+          "texto": "2 < 3 e 4 <5"
+        },
+        {
+          "tipo": "texto",
+          "texto": "fim"
+        },
+        {
+          "tipo": "texto",
+          "texto": "cortado"
+        }
+      ]
+    },
+    {
+      "descricao": "a quebra dupla e o parágrafo vazio no começo e no fim",
+      "html": "<p></p><p><br></p><p>a<br><br>b<br></p><p></p><p></p>",
+      "blocos": [
+        {
+          "tipo": "texto",
+          "texto": "a"
+        },
+        {
+          "tipo": "texto",
+          "texto": ""
+        },
+        {
+          "tipo": "texto",
+          "texto": "b"
+        }
+      ]
+    },
+    {
+      "descricao": "a célula sem linha e a linha sem fim",
+      "html": "<td>Solta</td><td>valor</td><table><tr><td>x</td><td>y",
+      "blocos": [
+        {
+          "tipo": "colunas",
+          "esquerda": "Solta",
+          "direita": "valor"
+        },
+        {
+          "tipo": "colunas",
+          "esquerda": "x",
+          "direita": "y"
+        }
+      ]
+    },
+    {
+      "descricao": "a tabela dentro da célula fica na mesma linha",
+      "html": "<table><tr><td>Fora <table><tr><td>dentro</td></tr></table> fim</td><td>2</td></tr></table>",
+      "blocos": [
+        {
+          "tipo": "colunas",
+          "esquerda": "Fora dentro fim",
+          "direita": "2"
+        }
+      ]
+    },
+    {
+      "descricao": "texto sem marca nenhuma",
+      "html": "Orçamento {{orcamento.codigo}}\n  para   {{cliente.nome}}",
+      "blocos": [
+        {
+          "tipo": "texto",
+          "texto": "Orçamento {{orcamento.codigo}} para {{cliente.nome}}"
+        }
+      ]
+    },
+    {
+      "descricao": "a variável desconhecida fica no texto (sai vazia no papel)",
+      "html": "<p>{{nao.existe}} e {{ cliente.nome }}</p>",
+      "blocos": [
+        {
+          "tipo": "texto",
+          "texto": "{{nao.existe}} e {{ cliente.nome }}"
+        }
+      ]
+    },
+    {
+      "descricao": "o U+FEFF (o BOM do texto colado) e o U+0085 (NEL) nas pontas: o corte é o do trim do JavaScript",
+      "html": "<p>\uFEFFObs.: texto\uFEFF</p><p>\uFEFF</p><p>\u0085</p><p>\u0085Fim\u0085</p><table><tr><td>\uFEFFTotal\uFEFF</td><td>\u0085R$ 1,00\u0085</td></tr><tr><td>\uFEFF</td><td>\uFEFF</td></tr></table><pre>pre\uFEFF\n\uFEFF\nx\u0085</pre><ul><li>\uFEFFitem</li></ul>",
+      "blocos": [
+        {
+          "tipo": "texto",
+          "texto": "Obs.: texto"
+        },
+        {
+          "tipo": "texto",
+          "texto": ""
+        },
+        {
+          "tipo": "texto",
+          "texto": "\u0085"
+        },
+        {
+          "tipo": "texto",
+          "texto": "\u0085Fim\u0085"
+        },
+        {
+          "tipo": "colunas",
+          "esquerda": "Total",
+          "direita": "\u0085R$ 1,00\u0085"
+        },
+        {
+          "tipo": "texto",
+          "texto": "pre"
+        },
+        {
+          "tipo": "texto",
+          "texto": ""
+        },
+        {
+          "tipo": "texto",
+          "texto": "x\u0085"
+        },
+        {
+          "tipo": "texto",
+          "texto": "- item"
+        }
+      ]
+    },
+    {
+      "descricao": "o U+FEFF e o U+0085 dentro das chaves e em volta da lista dos itens",
+      "html": "<p>{{\uFEFFcliente.nome\uFEFF}} e {{\u0085cliente.nome}}</p><p>\uFEFF{{\uFEFForcamento.itens}}\uFEFF</p><p>\u0085{{itens}}\u0085</p>",
+      "blocos": [
+        {
+          "tipo": "texto",
+          "texto": "{{\uFEFFcliente.nome\uFEFF}} e {{\u0085cliente.nome}}"
+        },
+        {
+          "tipo": "itens"
+        },
+        {
+          "tipo": "texto",
+          "texto": "\u0085"
+        },
+        {
+          "tipo": "itens"
+        },
+        {
+          "tipo": "texto",
+          "texto": "\u0085"
+        }
+      ]
+    }
+  ],
+  "renderizar": [
+    {
+      "descricao": "com os valores: a linha só de variável vazia sai, a com texto fixo fica, a observação quebra",
+      "html": "<h1>{{loja.nome_fantasia}}</h1><p>{{cliente.telefone}}</p><p>Tel.: {{cliente.telefone}}</p><p>{{orcamento.observacoes}}</p><p></p><p>{{nao.existe}}</p><p>Fixo</p>{{orcamento.itens}}<table><tr><td>Total</td><td>{{totais.total}}</td></tr><tr><td>{{cliente.email}}</td><td>{{cliente.documento}}</td></tr><tr><td>Desconto</td><td>{{totais.desconto}}</td></tr></table><hr>",
+      "dados": {
+        "valores": {
+          "loja.nome_fantasia": "Genesis Centro",
+          "cliente.telefone": null,
+          "orcamento.observacoes": "Linha um\r\nLinha\tdois\u0007  \n\nLinha quatro",
+          "orcamento.total": "R$ 100,00",
+          "cliente.email": "",
+          "totais.desconto": "R$ 5,00\nextra"
+        },
+        "itens": [
+          {
+            "codigo": "101",
+            "descricao": "CERVEJA EXEMPLO LATA 350ML",
+            "quantidade": "12",
+            "unidade": "UN",
+            "precoUnitario": "R$ 5,00",
+            "desconto": "R$ 0,00",
+            "total": "R$ 60,00"
+          },
+          {
+            "codigo": "",
+            "descricao": "CARVÃO EXEMPLO 3KG",
+            "quantidade": "1,5",
+            "unidade": "KG",
+            "precoUnitario": "R$ 30,00",
+            "desconto": "R$ 5,00",
+            "total": "R$ 40,00"
+          }
+        ]
+      },
+      "blocos": [
+        {
+          "tipo": "titulo",
+          "texto": "Genesis Centro"
+        },
+        {
+          "tipo": "texto",
+          "texto": "Tel.:"
+        },
+        {
+          "tipo": "texto",
+          "texto": "Linha um"
+        },
+        {
+          "tipo": "texto",
+          "texto": "Linha dois"
+        },
+        {
+          "tipo": "texto",
+          "texto": ""
+        },
+        {
+          "tipo": "texto",
+          "texto": "Linha quatro"
+        },
+        {
+          "tipo": "texto",
+          "texto": ""
+        },
+        {
+          "tipo": "texto",
+          "texto": "Fixo"
+        },
+        {
+          "tipo": "itens",
+          "itens": [
+            {
+              "codigo": "101",
+              "descricao": "CERVEJA EXEMPLO LATA 350ML",
+              "quantidade": "12",
+              "unidade": "UN",
+              "precoUnitario": "R$ 5,00",
+              "desconto": "R$ 0,00",
+              "total": "R$ 60,00"
+            },
+            {
+              "codigo": "",
+              "descricao": "CARVÃO EXEMPLO 3KG",
+              "quantidade": "1,5",
+              "unidade": "KG",
+              "precoUnitario": "R$ 30,00",
+              "desconto": "R$ 5,00",
+              "total": "R$ 40,00"
+            }
+          ]
+        },
+        {
+          "tipo": "colunas",
+          "esquerda": "Total",
+          "direita": "R$ 100,00"
+        },
+        {
+          "tipo": "colunas",
+          "esquerda": "Desconto",
+          "direita": "R$ 5,00 extra"
+        },
+        {
+          "tipo": "separador"
+        }
+      ]
+    },
+    {
+      "descricao": "sem itens, a lista não sai",
+      "html": "<p>Antes</p><p>{{itens}}</p><p>Depois</p>",
+      "dados": {
+        "valores": {},
+        "itens": []
+      },
+      "blocos": [
+        {
+          "tipo": "texto",
+          "texto": "Antes"
+        },
+        {
+          "tipo": "texto",
+          "texto": "Depois"
+        }
+      ]
+    },
+    {
+      "descricao": "o padrão de fábrica com os valores",
+      "html": "<h1>Orçamento {{orcamento.codigo}}</h1><p>Cliente: {{cliente.nome}}</p>{{orcamento.itens}}<p>Total: {{orcamento.total}}</p>",
+      "dados": {
+        "valores": {
+          "orcamento.codigo": "321",
+          "cliente.nome": "MARIA EXEMPLO",
+          "orcamento.total": "R$ 1.234,50"
+        },
+        "itens": [
+          {
+            "codigo": "101",
+            "descricao": "CERVEJA EXEMPLO LATA 350ML",
+            "quantidade": "12",
+            "unidade": "UN",
+            "precoUnitario": "R$ 5,00",
+            "desconto": "R$ 0,00",
+            "total": "R$ 60,00"
+          }
+        ]
+      },
+      "blocos": [
+        {
+          "tipo": "titulo",
+          "texto": "Orçamento 321"
+        },
+        {
+          "tipo": "texto",
+          "texto": "Cliente: MARIA EXEMPLO"
+        },
+        {
+          "tipo": "itens",
+          "itens": [
+            {
+              "codigo": "101",
+              "descricao": "CERVEJA EXEMPLO LATA 350ML",
+              "quantidade": "12",
+              "unidade": "UN",
+              "precoUnitario": "R$ 5,00",
+              "desconto": "R$ 0,00",
+              "total": "R$ 60,00"
+            }
+          ]
+        },
+        {
+          "tipo": "texto",
+          "texto": "Total: R$ 1.234,50"
+        }
+      ]
+    },
+    {
+      "descricao": "com os valores: o U+FEFF e o U+0085 nas pontas do valor e dentro das chaves",
+      "html": "<p>{{cliente.nome}}</p><p>{{cliente.telefone}}</p><p>{{\uFEFFcliente.email}}</p><p>{{orcamento.observacoes}}</p><table><tr><td>{{cliente.documento}}</td><td>{{totais.desconto}}</td></tr><tr><td>Frete</td><td>{{totais.frete}}</td></tr></table>{{\uFEFFitens}}",
+      "dados": {
+        "valores": {
+          "cliente.nome": "\uFEFF",
+          "cliente.telefone": "\u0085",
+          "cliente.email": "maria@exemplo.com.br",
+          "orcamento.observacoes": "\uFEFFlinha um\uFEFF\nlinha dois\u0085",
+          "cliente.documento": "\uFEFF",
+          "totais.desconto": "\uFEFF",
+          "totais.frete": "\u0085R$ 5,00\uFEFF"
+        },
+        "itens": [
+          {
+            "codigo": "101",
+            "descricao": "CERVEJA EXEMPLO LATA 350ML",
+            "quantidade": "12",
+            "unidade": "UN",
+            "precoUnitario": "R$ 5,00",
+            "desconto": "R$ 0,00",
+            "total": "R$ 60,00"
+          }
+        ]
+      },
+      "blocos": [
+        {
+          "tipo": "texto",
+          "texto": "\u0085"
+        },
+        {
+          "tipo": "texto",
+          "texto": "maria@exemplo.com.br"
+        },
+        {
+          "tipo": "texto",
+          "texto": "\uFEFFlinha um"
+        },
+        {
+          "tipo": "texto",
+          "texto": "linha dois\u0085"
+        },
+        {
+          "tipo": "colunas",
+          "esquerda": "Frete",
+          "direita": "\u0085R$ 5,00"
+        },
+        {
+          "tipo": "itens",
+          "itens": [
+            {
+              "codigo": "101",
+              "descricao": "CERVEJA EXEMPLO LATA 350ML",
+              "quantidade": "12",
+              "unidade": "UN",
+              "precoUnitario": "R$ 5,00",
+              "desconto": "R$ 0,00",
+              "total": "R$ 60,00"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "valores_orcamento": [
+    {
+      "descricao": "com cliente do cadastro, vendedor, desconto nos itens e no total",
+      "orcamento": {
+        "codigo": 1024,
+        "data": "2026-12-28",
+        "validoAte": "2027-01-12",
+        "vendedorNome": "JOÃO VENDEDOR",
+        "nome": "MARIA EXEMPLO",
+        "pessoaDocumento": "12345678909",
+        "telefone": "(11) 99999-0000",
+        "email": "maria@exemplo.com.br",
+        "observacoes": "Entregar à tarde",
+        "condicoesPagamento": "PIX",
+        "subtotalBruto": "1250.0000",
+        "descontoValor": "10.50",
+        "total": "1219.50",
+        "itens": [
+          {
+            "produtoCodigo": 101,
+            "descricao": "CERVEJA EXEMPLO LATA 350ML",
+            "quantidade": "12.000",
+            "unidade": "UN",
+            "precoUnitario": "5.1250",
+            "descontoItem": "0.00",
+            "valorTotal": "61.50"
+          },
+          {
+            "produtoCodigo": null,
+            "descricao": "CARVÃO EXEMPLO 3KG",
+            "quantidade": "1.500",
+            "unidade": "KG",
+            "precoUnitario": "2.3450",
+            "descontoItem": "20.00",
+            "valorTotal": "1158.00"
+          }
+        ]
+      },
+      "valores": {
+        "cliente.nome": "MARIA EXEMPLO",
+        "cliente.documento": "123.456.789-09",
+        "cliente.telefone": "(11) 99999-0000",
+        "cliente.email": "maria@exemplo.com.br",
+        "orcamento.codigo": "1024",
+        "orcamento.data": "28/12/2026",
+        "orcamento.validade": "12/01/2027",
+        "orcamento.vendedor": "JOÃO VENDEDOR",
+        "orcamento.observacoes": "Entregar à tarde",
+        "totais.subtotal": "R$ 1.250,00",
+        "totais.desconto": "R$ 30,50",
+        "totais.acrescimo": "R$ 0,00",
+        "totais.frete": "R$ 0,00",
+        "orcamento.total": "R$ 1.219,50",
+        "condicoes_pagamento": "PIX"
+      },
+      "itens": [
+        {
+          "codigo": "101",
+          "descricao": "CERVEJA EXEMPLO LATA 350ML",
+          "quantidade": "12",
+          "unidade": "UN",
+          "precoUnitario": "R$ 5,13",
+          "desconto": "R$ 0,00",
+          "total": "R$ 61,50"
+        },
+        {
+          "codigo": "",
+          "descricao": "CARVÃO EXEMPLO 3KG",
+          "quantidade": "1,5",
+          "unidade": "KG",
+          "precoUnitario": "R$ 2,35",
+          "desconto": "R$ 20,00",
+          "total": "R$ 1.158,00"
+        }
+      ]
+    },
+    {
+      "descricao": "sem cadastro, sem vendedor e sem os opcionais; CNPJ",
+      "orcamento": {
+        "codigo": 7,
+        "data": "2026-01-05",
+        "validoAte": "2026-01-05",
+        "vendedorNome": null,
+        "nome": "BAR EXEMPLO",
+        "pessoaDocumento": "11222333000181",
+        "telefone": null,
+        "email": null,
+        "observacoes": null,
+        "condicoesPagamento": null,
+        "subtotalBruto": "0.00",
+        "descontoValor": "0.00",
+        "total": "0.00",
+        "itens": []
+      },
+      "valores": {
+        "cliente.nome": "BAR EXEMPLO",
+        "cliente.documento": "11.222.333/0001-81",
+        "cliente.telefone": null,
+        "cliente.email": null,
+        "orcamento.codigo": "7",
+        "orcamento.data": "05/01/2026",
+        "orcamento.validade": "05/01/2026",
+        "orcamento.vendedor": null,
+        "orcamento.observacoes": null,
+        "totais.subtotal": "R$ 0,00",
+        "totais.desconto": "R$ 0,00",
+        "totais.acrescimo": "R$ 0,00",
+        "totais.frete": "R$ 0,00",
+        "orcamento.total": "R$ 0,00",
+        "condicoes_pagamento": null
+      },
+      "itens": []
+    }
+  ],
+  "formatos": {
+    "reais": [
+      ["0", "R$ 0,00"],
+      ["0.00", "R$ 0,00"],
+      ["1234.5", "R$ 1.234,50"],
+      ["-10", "-R$ 10,00"],
+      ["1000000", "R$ 1.000.000,00"],
+      ["5.125", "R$ 5,13"],
+      ["5.135", "R$ 5,14"],
+      ["2.345", "R$ 2,35"],
+      ["0.005", "R$ 0,01"],
+      ["999.995", "R$ 1.000,00"]
+    ],
+    "quantidades": [
+      ["12.000", "12"],
+      ["1.500", "1,5"],
+      ["0.375", "0,375"],
+      ["-2", "-2"],
+      ["0", "0"],
+      ["1000", "1000"]
+    ]
+  }
+}

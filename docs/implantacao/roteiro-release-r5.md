@@ -79,10 +79,11 @@ Esperado: tudo verde (os testes do e2e aparecem como pulados sem a API local; é
 
 ## 3. Ligar o orçamento só na Treino
 
-1. No ERP › Configurações › PDV, na loja **Treino**, ligue **"Orçamento PDV"** e grave. Esperado: grava; se houver
-   caixa da Treino abaixo da 0.16.0, a tela avisa "N caixas desatualizados" (só aviso, não trava).
-2. No ERP › Configurações › Atalhos, a linha **F9 "Pedidos/Orçamentos"** aparece habilitada. Se o `F9` já estava ocupado
-   por outra ação, a chave grava e a tecla não: troque a tecla daquela ação e grave a chave de novo.
+1. No ERP › Cadastros › Configurações › aba PDV, na loja **Treino**, ligue **"Orçamento PDV"** e grave. Esperado: grava;
+   se houver caixa da Treino abaixo da 0.16.0, a tela avisa "N caixas desatualizados" (só aviso, não trava).
+2. Na mesma aba PDV, na tabela de atalhos logo abaixo, a linha **F9 "Pedidos/Orçamentos"** aparece habilitada. Se o `F9`
+   já estava ocupado por outra ação, a chave grava e a tecla não: troque a tecla daquela ação (na mesma tabela) e grave a
+   chave de novo.
 3. No ERP › Vendas › Orçamentos, crie um orçamento de teste na Treino: 3 unidades de um produto comum (sem complemento,
    lote, balança, variação ou combo), um cliente de teste e um desconto de R$ 1,00 no total. Anote o número.
 
@@ -117,7 +118,7 @@ Esperado: tudo verde (os testes do e2e aparecem como pulados sem a API local; é
 
 ## 7. "Nº do orçamento" no início da venda (opcional)
 
-1. No ERP › Configurações › Vendas, na Treino, ligue **"Solicita o número do orçamento ao iniciar a venda"** e grave.
+1. No ERP › Cadastros › Configurações › aba Vendas, na Treino, ligue **"Solicita o número do orçamento ao iniciar a venda"** e grave.
 2. No caixa, comece uma venda bipando um produto. Esperado: abre "Nº do orçamento"; Enter vazio segue a venda sem
    orçamento; um número válido importa o orçamento.
 3. Desligue a chave de novo (se a Treino não for usar).

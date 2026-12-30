@@ -9,8 +9,8 @@ namespace GenesisPDV.E2E.Tests;
 /// <summary>
 /// Estado gravado pelo servidor do e2e (<c>apps/api/test/e2e-pdv/servidor.ts</c>) em <c>GENESIS_E2E_ESTADO</c>: URL da
 /// API, empresa, credenciais do ERP, operador e gerente com PIN, os ids de loja (a "Treino" do piloto, O10), estoque,
-/// caixas e produto, o catálogo do caixa da Fase 1C (lata com fardo, retornável com casco e combo) e os dos ensaios da
-/// release R3 (F3-B30) e da R4 (F3-B53).
+/// caixas e produto, o catálogo do caixa da Fase 1C (lata com fardo, retornável com casco e combo), os dos ensaios da
+/// release R3 (F3-B30) e da R4 (F3-B53) e o do teste com dois caixas do fechamento da Fase 3 (F3-B70).
 /// </summary>
 public sealed record EstadoE2E(
     [property: JsonPropertyName("api")] string Api,
@@ -24,7 +24,8 @@ public sealed record EstadoE2E(
     [property: JsonPropertyName("produto")] ProdutoE2E Produto,
     [property: JsonPropertyName("catalogo")] CatalogoE2E Catalogo,
     [property: JsonPropertyName("r3")] CatalogoR3E2E? R3 = null,
-    [property: JsonPropertyName("r4")] CatalogoR4E2E? R4 = null)
+    [property: JsonPropertyName("r4")] CatalogoR4E2E? R4 = null,
+    [property: JsonPropertyName("doisCaixas")] DoisCaixasE2E? DoisCaixas = null)
 {
     public const string VariavelApi = "GENESIS_E2E_API";
     public const string VariavelEstado = "GENESIS_E2E_ESTADO";
@@ -116,6 +117,21 @@ public sealed record CatalogoR4E2E(
     [property: JsonPropertyName("lata")] CodigoE2E Lata,
     [property: JsonPropertyName("formaBaixa")] CodigoE2E FormaBaixa,
     [property: JsonPropertyName("cpfClienteNovo")] string CpfClienteNovo);
+
+/// <summary>
+/// O teste com dois caixas (F3-B70): a segunda loja ("Treino", não fiscal, com o caixa 01, o estoque próprio e o operador e
+/// o gerente nela), o CPF de teste do cliente cadastrado nos dois caixas e no ERP, e a conexão com o banco da empresa no
+/// formato do Npgsql, para o teste conferir no banco o que a nuvem gravou (o PostgreSQL local dos testes).
+/// </summary>
+public sealed record DoisCaixasE2E(
+    [property: JsonPropertyName("loja2")] LojaE2E Loja2,
+    [property: JsonPropertyName("cpfCliente")] string CpfCliente,
+    [property: JsonPropertyName("conexaoBanco")] string ConexaoBanco);
+
+public sealed record LojaE2E(
+    [property: JsonPropertyName("lojaId")] Guid LojaId,
+    [property: JsonPropertyName("estoqueId")] Guid EstoqueId,
+    [property: JsonPropertyName("caixas")] IReadOnlyList<Guid> Caixas);
 
 public sealed record ProdutoLoteE2E(
     [property: JsonPropertyName("id")] Guid Id,

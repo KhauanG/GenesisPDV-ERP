@@ -7,15 +7,17 @@
  * gravando enquanto ele é montado. A `.sql` só o cria no journal aplicado sem as preparações, e só quando o nome não
  * existe (consulta ao `pg_class`, sem pegar trava na tabela), como a 0017.
  */
+import {
+  garantirIndices,
+  type IndiceConcorrente,
+  type IndiceGarantido,
+} from '../database/migracoes/indices-concorrentes.js';
 import type { ConexaoSql } from './cadeia.js';
 
-export interface IndiceRazao {
-  nome: string;
-  /** O que vem depois de `on movimentos_estoque` (método, colunas e o `where` de um parcial). */
-  definicao: string;
-  /** Para que serve (relato da migração e da massa de carga). */
-  uso: string;
-}
+export type { IndiceGarantido, SituacaoIndice } from '../database/migracoes/indices-concorrentes.js';
+
+/** Um índice de `movimentos_estoque` (a definição é o que vem depois de `on movimentos_estoque`). */
+export type IndiceRazao = IndiceConcorrente;
 
 /**
  * Os dois índices da `0026_indices_razao.sql` (a mesma definição lá; o teste `migracao-indices-razao` compara o
@@ -42,41 +44,10 @@ export const INDICES_RAZAO: readonly IndiceRazao[] = [
   },
 ];
 
-export type SituacaoIndice = 'existente' | 'criado' | 'recriado';
-
-export interface IndiceGarantido {
-  nome: string;
-  situacao: SituacaoIndice;
-  duracaoMs: number;
-}
-
 /**
- * Cria os `INDICES_RAZAO` que faltam sem bloquear as gravações (`concurrently`, por isso fora de transação e com a role
- * dona). Um `concurrently` interrompido deixa o índice inválido com o mesmo nome (o `if not exists` o aceitaria): é
- * apagado e refeito. Idempotente: a segunda passada só confere.
+ * Cria os `INDICES_RAZAO` que faltam sem bloquear as gravações (`concurrently`; desde o F3-B66, pela função geral
+ * `garantirIndices`, que recebe a tabela). Idempotente: a segunda passada só confere.
  */
-export async function garantirIndicesRazao(cliente: ConexaoSql): Promise<IndiceGarantido[]> {
-  const resultado: IndiceGarantido[] = [];
-  for (const indice of INDICES_RAZAO) {
-    const inicio = Date.now();
-    const { rows } = await cliente.query<{ valido: boolean }>(
-      `select i.indisvalid as valido from pg_index i join pg_class c on c.oid = i.indexrelid
-        where c.relname = $1 and c.relnamespace = 'public'::regnamespace`,
-      [indice.nome],
-    );
-    if (rows[0]?.valido) {
-      resultado.push({ nome: indice.nome, situacao: 'existente', duracaoMs: 0 });
-      continue;
-    }
-    if (rows[0]) await cliente.query(`drop index concurrently if exists ${indice.nome}`);
-    await cliente.query(
-      `create index concurrently if not exists ${indice.nome} on movimentos_estoque ${indice.definicao}`,
-    );
-    resultado.push({
-      nome: indice.nome,
-      situacao: rows[0] ? 'recriado' : 'criado',
-      duracaoMs: Date.now() - inicio,
-    });
-  }
-  return resultado;
+export function garantirIndicesRazao(cliente: ConexaoSql): Promise<IndiceGarantido[]> {
+  return garantirIndices(cliente, 'movimentos_estoque', INDICES_RAZAO);
 }

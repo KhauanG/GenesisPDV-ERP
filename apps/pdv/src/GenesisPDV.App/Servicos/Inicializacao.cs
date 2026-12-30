@@ -143,6 +143,10 @@ public static class Inicializacao
             sp.GetRequiredService<IClienteSync>(), sp.GetRequiredService<FabricaPdvDb>(), sp.GetRequiredService<IRelogio>(), VersaoApp.Atual,
             sp.GetRequiredService<ILogger<EnvioPush>>()));
         servicos.AddSingleton<ProcessadorComandos>();
+        // A ressincronização em sombra (F3-B68; SYNC 6.11): o fluxo marcado baixa de novo num banco à parte, com o caixa vendendo.
+        servicos.AddSingleton(sp => new RessincronizacaoSombra(
+            sp.GetRequiredService<IClienteSync>(), sp.GetRequiredService<FabricaPdvDb>(), sp.GetRequiredService<AplicadorPull>(),
+            sp.GetRequiredService<IRelogio>(), sp.GetRequiredService<ILogger<RessincronizacaoSombra>>()));
         servicos.AddSingleton(sp => new ServicoSincronizacaoHttp(
             sp.GetRequiredService<IClienteSync>(),
             sp.GetRequiredService<FabricaPdvDb>(),
@@ -156,7 +160,8 @@ public static class Inicializacao
             sp.GetRequiredService<MaquinaLocal>(),
             sp.GetRequiredService<OpcoesSincronizacao>(),
             sp.GetRequiredService<ILogger<ServicoSincronizacaoHttp>>(),
-            () => sp.GetRequiredService<SessaoTerminal>().Operador?.Id));
+            () => sp.GetRequiredService<SessaoTerminal>().Operador?.Id,
+            sp.GetRequiredService<RessincronizacaoSombra>()));
         servicos.AddSingleton<IServicoSincronizacao>(sp => sp.GetRequiredService<ServicoSincronizacaoHttp>());
         // F4 "Outras lojas" da pesquisa (F2-B35): a consulta online de 3 s, que nunca trava a venda.
         servicos.AddSingleton<IConsultaOutrasLojas>(sp => new ConsultaOutrasLojasHttp(

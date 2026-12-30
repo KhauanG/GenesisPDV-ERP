@@ -149,7 +149,7 @@ export async function conferirApiParada(cliente: pg.Client, nomeBanco: string): 
 
 /** Colunas da chave primária da tabela, na ordem da chave, com o tipo para os parâmetros. */
 async function chavePrimaria(
-  cliente: pg.Client,
+  cliente: pg.ClientBase,
   tabela: string,
 ): Promise<{ coluna: string; tipo: string }[]> {
   const { rows } = await cliente.query<{ coluna: string; tipo: string }>(
@@ -221,17 +221,22 @@ async function saltarSeqVersao(
 
 /**
  * Passo 2 numa tabela: lotes pela chave primária (keyset, sem `ctid`), cada um na própria transação com o toque.
- * Devolve as linhas tocadas e os lotes.
+ * Devolve as linhas tocadas e os lotes. Também é o toque da preparação de uma migração do caso (b) da regra de quando
+ * declarar a ressincronização (F3-B67, `tocarNaPreparacao`; README da API › decisão 302), com `filtro` (alias `t`)
+ * para tocar só as linhas cuja projeção mudou; a janela por tempo (D90) vale junto.
  */
-async function tocarTabela(
-  cliente: pg.Client,
+export async function tocarTabela(
+  cliente: pg.ClientBase,
   tabela: string,
   porLote: number,
+  filtro?: () => SQL,
 ): Promise<{ tocadas: number; lotes: number }> {
-  const db = drizzle(cliente);
+  // O `drizzle` do node-postgres aceita o `Client` e o `PoolClient`; o executor das migrações entrega o `ClientBase`.
+  const db = drizzle(cliente as pg.Client);
   const chave = await chavePrimaria(cliente, tabela);
   const colunas = chave.map((c) => `t.${ident(c.coluna)}`).join(', ');
-  const janela = JANELAS[tabela];
+  const daJanela = JANELAS[tabela];
+  const janela = daJanela && filtro ? () => sql`(${daJanela()}) and (${filtro()})` : (daJanela ?? filtro);
   let ultima: string[] | null = null;
   let tocadas = 0;
   let lotes = 0;

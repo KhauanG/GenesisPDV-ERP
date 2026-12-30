@@ -10,12 +10,20 @@
  *
  * O desvio do relógio informado abre, atualiza ou fecha o `RELOGIO_DESVIO` do terminal (SYNC 12.4, 21.2; C16, T40) na
  * mesma transação da telemetria.
+ *
+ * O `ressincronizar_fluxo` publicado por uma migração da nuvem (`parametros.migracao`, F3-B67; SYNC 17.6; README da API
+ * › decisão 302) só desce quando a tag está no journal desta API (`tagsMigracao`: as empresas migram antes de a API
+ * nova subir, e a antiga ainda no ar gastaria o comando com a projeção velha) e, na primeira entrega, só se a empresa
+ * não tem `LOTE_TERMINAIS_MIGRACAO` outros terminais com um comando desses entregue na `JANELA_LOTE_MIGRACAO_MS`; a
+ * primeira entrega grava o `entregue_em` (a conta do lote), e daí em diante o comando desce em todo heartbeat até o ack,
+ * como os outros. O pedido à mão (sem `migracao`) sai na hora.
  */
 import { MAX_COMANDOS_HEARTBEAT, STATUS_EVENTO_NUVEM } from '@genesis/shared';
-import { and, desc, eq, inArray, isNull, ne, sql, type AnyColumn } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, ne, sql, type AnyColumn } from 'drizzle-orm';
 import type { AuditoriaService } from '../auditoria/auditoria.service.js';
 import type { BancoControle } from '../database/controle/conexao.js';
 import { empresas, terminaisPdv, versoesAppPdv } from '../database/controle/schema.js';
+import { PASTA_MIGRACOES_EMPRESA, tagsDoJournal } from '../database/migracoes/journal.js';
 import {
   comandosTerminal,
   eventosRecebidos,
@@ -27,7 +35,7 @@ import type { DbEmpresa, Tenancy } from '../tenancy/tenancy.js';
 import { alertarEventosNaoResolvidos, liberarCaixa, MOTIVOS_REVOGACAO } from '../terminais/revogacao.js';
 import { VERSAO_MINIMA_NEUTRA } from '../terminais/versao-minima-pdv.js';
 import { INTERVALOS_PADRAO } from './ativacao.js';
-import { garantirComandoRevogar } from './comandos.js';
+import { garantirComandoRevogar, JANELA_LOTE_MIGRACAO_MS, LOTE_TERMINAIS_MIGRACAO } from './comandos.js';
 import type {
   EventosStatusQuery,
   Heartbeat,
@@ -61,11 +69,24 @@ function itemResolvido(r: typeof eventosRecebidos.$inferSelect): StatusEventoNuv
   return { evento_id: r.eventoId, ...situacaoNaNuvem(r) };
 }
 
+let tagsDoJournalEmpresa: ReadonlySet<string> | null = null;
+
+/** As tags do journal da empresa desta API (lidas uma vez: o journal é o da imagem implantada). */
+export function tagsMigracaoDaApi(): ReadonlySet<string> {
+  tagsDoJournalEmpresa ??= tagsDoJournal(PASTA_MIGRACOES_EMPRESA);
+  return tagsDoJournalEmpresa;
+}
+
+/** A tag da migração que publicou o comando (`parametros.migracao`), ou nulo no pedido à mão. */
+const tagMigracao = sql<string | null>`${comandosTerminal.parametros} ->> 'migracao'`;
+
 export class HeartbeatSync {
   constructor(
     private readonly controle: BancoControle,
     private readonly tenancy: Tenancy,
     private readonly auditoria: AuditoriaService,
+    /** As tags que esta API conhece (padrão: o journal da empresa; os testes trocam junto com a `pasta` do migrador). */
+    private readonly tagsMigracao: () => ReadonlySet<string> = tagsMigracaoDaApi,
   ) {}
 
   async receber(terminal: TerminalAutenticado, hb: Heartbeat): Promise<RespostaHeartbeat> {
@@ -116,11 +137,17 @@ export class HeartbeatSync {
           // `desativando` recebe o comando `revogar` até confirmar (SYNC 3.8).
           if (!revogado) await garantirComandoRevogar(tx, terminal.terminalId);
         }
+        // F3-B67: o comando de uma migração desce só com a tag no journal desta API e, na primeira entrega, com lugar
+        // no lote da empresa.
+        const tags = [...this.tagsMigracao()];
+        const loteLivre = await this.loteMigracaoLivre(tx, terminal.terminalId, tags, agora);
         const comandos = await tx
           .select({
             id: comandosTerminal.id,
             tipo: comandosTerminal.tipo,
             parametros: comandosTerminal.parametros,
+            migracao: tagMigracao,
+            entregueEm: comandosTerminal.entregueEm,
           })
           .from(comandosTerminal)
           .where(
@@ -130,12 +157,23 @@ export class HeartbeatSync {
               isNull(comandosTerminal.excluidoEm),
               // Defesa: um `revogar` gravado na janela da substituição não desce (a compensação o cancela).
               terminal.substituicaoEmAndamento ? ne(comandosTerminal.tipo, 'revogar') : undefined,
+              sql`(${tagMigracao} is null or (${tagMigracao} = any(${sql.param(tags)}::text[]) and (${comandosTerminal.entregueEm} is not null or ${loteLivre ? sql`true` : sql`false`})))`,
             ),
           )
           .orderBy(comandosTerminal.criadoEm, comandosTerminal.id)
           // O PDV devolve um resultado por comando e a requisição aceita no máximo este tanto: o resto sai nos
           // próximos heartbeats, conforme os acks chegam.
           .limit(MAX_COMANDOS_HEARTBEAT);
+        // A primeira entrega do comando de migração conta no lote (o ack do PDV mantém este `entregue_em`).
+        const primeiraEntrega = comandos
+          .filter((c) => c.migracao !== null && c.entregueEm === null)
+          .map((c) => c.id);
+        if (primeiraEntrega.length) {
+          await tx
+            .update(comandosTerminal)
+            .set({ entregueEm: agora })
+            .where(and(inArray(comandosTerminal.id, primeiraEntrega), isNull(comandosTerminal.entregueEm)));
+        }
         const resolvidos = await tx
           .select()
           .from(eventosRecebidos)
@@ -203,6 +241,47 @@ export class HeartbeatSync {
       app: await this.app(terminal),
       intervalos: { ...INTERVALOS_PADRAO, heartbeat_s: sse ? 60 : 30 },
     };
+  }
+
+  /**
+   * Há lugar no lote para a primeira entrega de um comando de migração a este terminal (F3-B67; decisão 302)? Só
+   * pergunta quando o terminal tem um desses ainda não entregue, com a tag conhecida; aí a trava consultiva da empresa
+   * (`genesis:lote_migracao`, até o fim da transação) põe em fila os heartbeats que disputam o lote, e a conta é a dos
+   * **outros** terminais com um comando de migração entregue na janela (este já tem o seu lugar, se recebeu um).
+   */
+  private async loteMigracaoLivre(
+    tx: DbEmpresa,
+    terminalId: string,
+    tags: readonly string[],
+    agora: Date,
+  ): Promise<boolean> {
+    if (!tags.length) return false;
+    const [aEntregar] = await tx
+      .select({ id: comandosTerminal.id })
+      .from(comandosTerminal)
+      .where(
+        and(
+          eq(comandosTerminal.terminalId, terminalId),
+          inArray(comandosTerminal.status, ['pendente', 'entregue']),
+          isNull(comandosTerminal.excluidoEm),
+          isNull(comandosTerminal.entregueEm),
+          sql`${tagMigracao} = any(${sql.param([...tags])}::text[])`,
+        ),
+      )
+      .limit(1);
+    if (!aEntregar) return false;
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('genesis:lote_migracao'))`);
+    const [lote] = await tx
+      .select({ terminais: sql<number>`count(distinct ${comandosTerminal.terminalId})::int` })
+      .from(comandosTerminal)
+      .where(
+        and(
+          ne(comandosTerminal.terminalId, terminalId),
+          sql`${tagMigracao} is not null`,
+          gt(comandosTerminal.entregueEm, new Date(agora.getTime() - JANELA_LOTE_MIGRACAO_MS)),
+        ),
+      );
+    return (lote?.terminais ?? 0) < LOTE_TERMINAIS_MIGRACAO;
   }
 
   /** Telemetria da máquina registrada em `terminais` (SYNC 21.1): só com o hardware que confere. */

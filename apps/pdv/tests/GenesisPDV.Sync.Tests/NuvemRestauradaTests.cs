@@ -33,18 +33,18 @@ public sealed class NuvemRestauradaTests
         ["terminal_emissao_id"] = null,
         ["valor_original"] = "50.00",
         ["saldo"] = "50.00",
-        ["validade"] = "2027-02-24",
+        ["validade"] = DatasVale.Validade,
         ["status"] = "ativo",
         ["origem_tipo"] = "manual",
         ["origem_id"] = null,
         ["conferencia_hash"] = null,
-        ["emitido_em"] = "2026-12-20T12:00:00.000Z",
+        ["emitido_em"] = DatasVale.Emitido,
         ["emitido_por_id"] = "01a187c0-0000-7000-8000-0000000000a2",
         ["cancelado_em"] = null,
         ["cancelado_por_id"] = null,
         ["motivo_cancelamento"] = null,
-        ["criado_em"] = "2026-12-20T12:00:00.000Z",
-        ["atualizado_em"] = "2026-12-26T12:00:00.000Z",
+        ["criado_em"] = DatasVale.Emitido,
+        ["atualizado_em"] = DatasVale.Atualizado,
         ["excluido_em"] = null,
     };
 
@@ -235,8 +235,14 @@ public sealed class NuvemRestauradaTests
         Assert.Equal(70.00m, await vales.SaldoEstimadoAsync(Guid.Parse(vale), Ct));
     }
 
-    [Fact]
-    public async Task Ciclo_com_o_teto_abaixo_do_cursor_baixa_tudo_de_novo_no_mesmo_ciclo_e_a_nuvem_restaurada_vence()
+    /// <summary>
+    /// Com a sombra (F3-B68, desde a 0.17.0) e sem ela (o caminho do F3-B71, que fica para o caixa sem a sombra): o
+    /// resultado é o mesmo (a nuvem restaurada vence, no mesmo ciclo); muda a ocorrência.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Ciclo_com_o_teto_abaixo_do_cursor_baixa_tudo_de_novo_no_mesmo_ciclo_e_a_nuvem_restaurada_vence(bool comSombra)
     {
         using var amb = await AmbienteSync.CriarAsync();
         // Intervalo alto: o ciclo seguinte não vem durante o teste, só o do SincronizarAgora (o atendimento é no mesmo ciclo).
@@ -251,7 +257,7 @@ public sealed class NuvemRestauradaTests
         Assert.True(await CargaInicial.LoginLiberadoAsync(amb.Fabrica, Ct));
 
         // Depois do backup, o ERP mudou a marca e o caixa baixou a mudança (versão maior que a do backup).
-        using var ciclo = amb.CriarCiclo();
+        using var ciclo = amb.CriarCiclo(semSombra: !comSombra);
         Assert.Equal(DesfechoHandshake.Liberado, (await ciclo.HandshakeAsync(Ct)).Desfecho);
         var depois = amb.Api.Publicar("catalogo", "marcas", Marca(marca, "MARCA DEPOIS DO BACKUP"));
         ciclo.Iniciar();
@@ -265,26 +271,49 @@ public sealed class NuvemRestauradaTests
         // atende a marca sozinho e fica com o que a nuvem tem (o "MARCA DO BACKUP", na versão de antes).
         var pullsAntes = Pulls(amb.Api).Count;
         amb.Api.Nuvem.RemoveAll(l => l.Versao >= depois);
-        ciclo.SincronizarAgora();
-        await AmbienteSync.EsperarAsync(() => Descricao(amb, marca) == "MARCA DO BACKUP", "a nuvem restaurada venceu", 20_000);
+        // O pedido repetido até o ciclo pedir de novo: um "sincronizar agora" que chega no fim do ciclo anterior (depois dos
+        // pulls, antes de ele marcar o próximo) se perde, e o intervalo do teste é de uma hora.
+        await AmbienteSync.EsperarAsync(
+            () =>
+            {
+                if (Descricao(amb, marca) == "MARCA DO BACKUP")
+                {
+                    return true;
+                }
+
+                if (Pulls(amb.Api).Count == pullsAntes)
+                {
+                    ciclo.SincronizarAgora();
+                }
+
+                return false;
+            },
+            "a nuvem restaurada venceu", 20_000);
         await AmbienteSync.EsperarAsync(
             () => (long)amb.Escalar("select cursor from estado_sincronizacao where fluxo = 'catalogo'")! == amb.Api.Nuvem.Max(l => l.Versao),
             "o cursor no teto da nuvem restaurada");
-        // Os fluxos depois do catálogo ainda podem estar no meio (marcados e por atender): o ciclo termina sem nenhum.
+        // Os fluxos depois do catálogo ainda podem estar no meio (marcados e por atender): o ciclo termina sem nenhum. A
+        // marca sai na transação da troca, e o arquivo da sombra logo depois do commit: espera-se pelos dois.
+        var sombra = Data.Manutencao.SombraRessincronizacao.Caminho(amb.Fabrica.CaminhoBanco);
         await AmbienteSync.EsperarAsync(
-            () => (long)amb.Escalar("select count(*) from estado_sincronizacao where ressincronizar = 1 or ultimo_erro is not null")! == 0,
-            "todos os fluxos atendidos, sem marca nem erro", 20_000);
+            () => (long)amb.Escalar("select count(*) from estado_sincronizacao where ressincronizar = 1 or ultimo_erro is not null")! == 0
+                && !File.Exists(sombra),
+            "todos os fluxos atendidos, sem marca nem erro, e a sombra apagada", 20_000);
         Assert.Equal(antes, Versao(amb, "marcas", marca));
         Assert.Equal("OUTRA", Descricao(amb, outra));
-        Assert.True((long)amb.Escalar($"select count(*) from log_local where detalhes like '%\"{CodigoOcorrencia.NuvemRestaurada.Codigo}\"%' and detalhes like '%\"catalogo\"%'")! >= 1);
+        var codigo = comSombra ? CodigoOcorrencia.Ressincronizacao : CodigoOcorrencia.NuvemRestaurada;
+        Assert.True((long)amb.Escalar($"select count(*) from log_local where detalhes like '%\"{codigo.Codigo}\"%' and detalhes like '%\"catalogo\"%'")! >= 1);
+        Assert.Equal(comSombra ? 0L : 1L, amb.Escalar($"select count(*) > 0 from log_local where detalhes like '%\"{CodigoOcorrencia.NuvemRestaurada.Codigo}\"%'"));
         Assert.True(await CargaInicial.LoginLiberadoAsync(amb.Fabrica, Ct));
-        // No mesmo ciclo: o pull do cursor antigo (que viu o teto abaixo) e logo o do cursor 0.
+        // No mesmo ciclo: o pull do cursor antigo (que viu o teto abaixo) e logo o do cursor 0 (o da sombra, com ela).
         var catalogo = Pulls(amb.Api).Skip(pullsAntes).Where(p => p.Fluxo == "catalogo").Select(p => p.Desde).ToList();
         Assert.Equal([depois, 0L], catalogo.Take(2));
     }
 
-    [Fact]
-    public async Task Fluxo_que_ja_chega_marcado_e_atendido_no_comeco_do_ciclo()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Fluxo_que_ja_chega_marcado_e_atendido_no_comeco_do_ciclo(bool comSombra)
     {
         using var amb = await AmbienteSync.CriarAsync();
         amb.Api.IntervaloS = 3600;
@@ -300,7 +329,7 @@ public sealed class NuvemRestauradaTests
         await amb.Aplicador.AplicarAsync(Pagina("catalogo", 9_999, ("marcas", 9_999, Marca(marca, "MARCA DE ANTES DO BACKUP"))), ct: Ct);
         await amb.Aplicador.RegistrarErroAsync("catalogo", "A nuvem devolveu um teto menor que o cursor local (banco restaurado?).", Ct, ressincronizar: true);
 
-        using var ciclo = amb.CriarCiclo();
+        using var ciclo = amb.CriarCiclo(semSombra: !comSombra);
         Assert.Equal(DesfechoHandshake.Liberado, (await ciclo.HandshakeAsync(Ct)).Desfecho);
         var pullsAntes = Pulls(amb.Api).Count;
         ciclo.Iniciar();
@@ -310,8 +339,10 @@ public sealed class NuvemRestauradaTests
             "o cursor no teto da nuvem");
         Assert.Equal(antes, Versao(amb, "marcas", marca));
         Assert.Equal(0L, amb.Escalar("select count(*) from estado_sincronizacao where ressincronizar = 1"));
-        var detalhes = JsonNode.Parse((string)amb.Escalar($"select detalhes from log_local where detalhes like '%\"{CodigoOcorrencia.NuvemRestaurada.Codigo}\"%'")!)!;
-        Assert.Equal(("catalogo", 9_999L), (detalhes["fluxo"]!.GetValue<string>(), detalhes["cursor_anterior"]!.GetValue<long>()));
+        var codigo = comSombra ? CodigoOcorrencia.Ressincronizacao : CodigoOcorrencia.NuvemRestaurada;
+        var detalhes = JsonNode.Parse((string)amb.Escalar($"select detalhes from log_local where detalhes like '%\"{codigo.Codigo}\"%'")!)!;
+        Assert.Equal("catalogo", detalhes["fluxo"]!.GetValue<string>());
+        Assert.Equal(comSombra ? amb.Api.Nuvem.Max(l => l.Versao) : 9_999L, detalhes[comSombra ? "cursor" : "cursor_anterior"]!.GetValue<long>());
         // Atendida antes de qualquer página: o primeiro pull do catálogo já é do cursor 0 (nunca o dos 9.999).
         var catalogo = Pulls(amb.Api).Skip(pullsAntes).Where(p => p.Fluxo == "catalogo").Select(p => p.Desde).ToList();
         Assert.Equal(0L, catalogo[0]);

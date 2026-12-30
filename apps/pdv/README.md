@@ -1059,8 +1059,8 @@ Precedência usada nas divergências entre documentos: ADR > MD (modelo de dados
     inválido (400/422) descarta os acks pendentes em vez de repeti-los para sempre: a nuvem entrega de novo o que ficou
     sem ack e o dedupe refaz o mesmo ack, sem executar de novo. `revogar` grava
     `desativando`; `ressincronizar`/`ressincronizar_fluxo` zeram o cursor (de todos ou do fluxo) e o pull periódico
-    baixa de novo com o caixa funcionando — a ressincronização em sombra da 6.11 (apagar o que não voltou) fica para
-    depois; `mensagem` aparece no topo da janela até o operador fechar; `enviar_logs`, `atualizar_app` e
+    baixa de novo com o caixa funcionando (desde a 0.17.0 o comando só marca o fluxo, e a ressincronização em sombra
+    da 6.11 baixa num banco à parte e troca o espelho, tirando o que não voltou: decisão 149); `mensagem` aparece no topo da janela até o operador fechar; `enviar_logs`, `atualizar_app` e
     `reservar_faixa` respondem `falhou` "não suportado". `eventos_resolvidos` do heartbeat passam `aplicado` a
     `confirmado` e guardam o resultado do descarte, com ack.
 44. **Desativação e revogação no PDV** (SYNC 3.8). `desativando` (heartbeat, handshake ou `revogar`) é gravado em
@@ -1541,7 +1541,7 @@ Precedência usada nas divergências entre documentos: ADR > MD (modelo de dados
       liberação, CPF/cliente e o produzido), gerada pela `FabricaEventos` e passada pelo zod.
     - **Saldo estimado** (SYNC 15.2; PDV 29.1; **O15/D27**): `ConsultasVendaLocal.SaldosEstimadosAsync` = saldo do
       espelho `saldos_estoque` (estoque da loja; sem a linha cujo tipo está não vendável no espelho `tipos_estoque`, que
-      saiu do filtro do pull mas não sai do espelho sem a sombra da 6.11 — Fase 2, F2-B7; README da API › decisão 152)
+      saiu do filtro do pull mas não sai do espelho sem a sombra da 6.11, que chegou na 0.17.0 (decisão 149) — Fase 2, F2-B7; README da API › decisão 152)
       − as baixas dos `venda.finalizada` deste caixa ainda não refletidos
       (refletido = confirmado e cursor `estoque` ≥ `versao_nuvem_fim`, ou a linha com versão acima de `versao_nuvem`;
       rejeitado conta, descartado no ERP não; a baixa vem do payload, com os insumos do produzido); a venda em andamento
@@ -3796,7 +3796,7 @@ Precedência usada nas divergências entre documentos: ADR > MD (modelo de dados
 
 SSE e snapshot, a recuperação de terminal antigo e a cifra do backup (22.3; a 22.1 chegou no C17, decisão 61),
 exportação de pendências na
-tela de desativado, ressincronização em sombra (6.11), comandos `enviar_logs`/`atualizar_app`/`reservar_faixa`,
+tela de desativado, comandos `enviar_logs`/`atualizar_app`/`reservar_faixa`,
 as demais teclas do F11 (sangria, reforço, movimentos, limite de gaveta, resumo diário, status do sync e devolução de
 cascos chegaram no C10b, decisão 53; a configuração do terminal e a abertura avulsa da gaveta, na I4, decisão 63), TEF, PIX dinâmico, crediário e as demais formas
 da PDV-2 (dinheiro, maquininha e PIX estático chegaram no C11a, decisão 54), confirmação de idade e
@@ -6946,7 +6946,7 @@ reimpresso continua o original, com o número do caixa.
      `AdiarAsync`, barraria a linha restaurada; o pull do cursor 0 manda a linha da nuvem de novo e o adiamento a segura
      outra vez). Depois, o cursor 0 com a marca e o erro limpos, e a ocorrência `NUVEM_RESTAURADA` (nível aviso, origem
      sync, com o fluxo, o cursor anterior, as linhas zeradas e as adiadas descartadas) no log local, com a dica da aba 5
-     da Central. Nada do espelho é apagado: a linha que a nuvem não tem mais fica até a sombra (F3-B68). **Onde é chamado:** no ciclo
+     da Central. Nada do espelho é apagado: a linha que a nuvem não tem mais fica até a sombra (F3-B68). **Desde a 0.17.0** (decisão 149), depois da carga inicial a marca vai pela sombra, e este caminho fica para a carga inicial, a desativação e a falta de espaço no disco. **Onde é chamado:** no ciclo
      (`ServicoSincronizacaoHttp.CicloPullAsync`), na hora em que a página mostra o teto abaixo do cursor (marca, atende
      e baixa o fluxo do cursor 0 **no mesmo ciclo**, uma vez por fluxo e ciclo; se o teto continuasse abaixo, a marca
      ficaria para o próximo) e no começo do fluxo que já chega marcado (de um ciclo anterior, de uma versão que só
@@ -7217,3 +7217,248 @@ reimpresso continua o original, com o número do caixa.
        `checklist-ligar-fase3.md` passa a dizer que o "Salvar como orçamento" vale da 0.16.1 em diante.
      Testes: `AtualizacaoPdv0161Tests` (Data, 2) e a matriz com a tag 0.16.0. **Não coberto na sessão:** o `dotnet test`
      no Windows do dono, a impressora térmica de verdade no orçamento salvo e o roteiro da Treino (adiado pela D295).
+147. **A inclusão de item com 50 mil produtos, medida com o código do fim da Fase 3** (Fase 3, F3-B66; PDV 32.4; README
+     da API › decisão 301; completa a medida da decisão 127). Sem mudança no aplicativo (nem migração, chave ou versão): o
+     `PromocaoTelasTests` ganha a **medida** `Medida_F3_B66_inclusao_com_50_mil_produtos_e_200_promocoes_p95_abaixo_de_150_ms`,
+     a mesma massa do F3-B36 (50 mil produtos, 200 promoções vigentes, metade atingindo todos), 10 inclusões de
+     aquecimento fora da conta e 200 medidas do código digitado ao item gravado, na mesma venda (que cresce até 210 itens,
+     o pior caso da conta da promoção; cancelar no meio pediria o supervisor). Cobra o **p95** abaixo de 150 ms (ou do
+     `GENESISPDV_TETO_CONSULTA_MS`) e escreve a mediana, o p95 e o máximo na saída. Fica **fora do `dotnet test` comum**
+     (pulada sem `GENESISPDV_MEDIR_INCLUSAO=1`): o p95 numa máquina dividida não é garantido, e o teste do F3-B36, que
+     cobra a mediana, continua no `dotnet test`. Para rodar, sozinha:
+     `GENESISPDV_MEDIR_INCLUSAO=1 dotnet test --project tests/GenesisPDV.App.Tests -c Release --filter-method "*Medida_F3_B66*"`.
+     - **Na sessão** (30/12/2026, Linux headless, 4 CPUs, sem outra carga): **mediana 50,5 ms, p95 62,5 ms, máximo
+       152,5 ms** (uma inclusão só passou dos 150 ms); o do F3-B36 na mesma rodada, mediana 55 ms e p95 79 ms. Dentro da
+       meta da PDV 32.4. **Falta repetir no caixa da loja Treino** (com o Windows e o disco de lá), como a decisão 127.
+148. **O orçamento salvo no caixa sai pelo template da loja, em texto da térmica** (Fase 3, F3-B76; PDV 24.2; ERP 9.6;
+     F3-Q51 = D294, padrão (A) até a confirmação do dono, reconfirmado em 29/12/2026; README da API › decisão 303, do
+     ERP › decisão 137). **Sem migração EF, chave, permissão, evento ou `<Version>` nova** (a versão sobe no F3-B68): o
+     `orcamento_logado` já desce no espelho `templates_documentos` (fluxo `operacao`), e a impressão entra no caixa com a
+     próxima versão; a API não muda para o caixa instalado.
+     - **O texto vem do HTML do template** (`GenesisPDV.Core/Templates/TemplateTermico.cs`), pelo mesmo algoritmo do
+       `packages/shared/src/templates-termico.ts` que a pré-visualização do ERP usa, conferido pelos mesmos vetores
+       (`orcamento.termico.vetores.json`, `TemplateTermicoVetoresTests`): os blocos (título, texto, duas colunas,
+       separador e a lista dos itens), o preenchimento das variáveis da ERP 9.6 com o catálogo e os sinônimos
+       (`CatalogoTemplateOrcamento`), sem caractere de controle no valor, e os valores do orçamento
+       (`ValoresTemplateOrcamento`: o cliente com o CPF/CNPJ mascarado, as datas, o vendedor, os itens com o código do
+       produto e os totais, o desconto somando o dos itens e o do total, reais com o meio para cima). HTML malformado não
+       lança. **O espaço das pontas é o do `trim` do JavaScript** (`EspacoDasPontas`, usado em todo corte de ponta da
+       conversão, no `Canonico` das variáveis, no desconto do item e no `ConstrutorEscPos.Quebrar`), e não o `Trim` do
+       .NET: os dois diferem no U+FEFF (o espaço invisível do texto colado, que o JavaScript corta e o .NET não; no CP860
+       sairia "?") e no U+0085 (o contrário). Os vetores têm os dois caracteres no texto, sozinhos num parágrafo, na
+       célula, no valor e dentro das chaves.
+     - **O papel** (`LayoutOrcamento.ImprimirTemplate`): o título centralizado e em negrito, cada linha quebrada na
+       palavra, as duas colunas com o valor à direita, cada item com o código e a descrição, "qtd un x preço" com o total
+       e o desconto do item quando houver. **O fim é sempre o do caixa**, que o template não tira: o separador, o
+       `Code128` do `ORC` + número (o campo da venda o lê para importar) e o "Documento não fiscal".
+     - **Qual template** (`ConsultasVendaLocal.TemplateOrcamentoAsync`): o padrão, ativo e não excluído da loja, senão o
+       de todas as lojas (a escolha do `GET /templates-documentos/padrao`). A empresa e a loja vêm do espelho formatadas
+       como o `valoresBase` da API (`DadosTemplateOrcamentoAsync`: o endereço, o CNPJ, o telefone ou o celular), o
+       documento do cliente do espelho `pessoas`, senão do cadastro rápido deste caixa.
+     - **O layout simples continua** (`ServicoVenda.ConteudoOrcamentoAsync`) sem template no espelho, com o **padrão de
+       fábrica** do seed (`TemplateTermico.ConteudoPadraoFabrica`, sem edição: não tem a data, a validade nem o
+       telefone que o layout simples tem), com o template que não dá nenhuma linha e com qualquer falha na conversão
+       (registrada no log): o orçamento nunca deixa de sair por causa do template.
+     - **Fora:** o cabeçalho e o rodapé do cupom (`cupom_cabecalho`, `cupom_rodape`) não entram: são do cupom da venda,
+       montado pelo layout do caixa perto da parte fiscal, e o orçamento não é cupom.
+     - Testes: `TemplateTermicoVetoresTests` (Core: os vetores do shared, o catálogo, os formatos, o HTML malformado) e
+       `OrcamentoSalvoCaixaTelasTests` (App: o salvar e o `Ctrl+P` com o template da loja no espelho, preferido ao de todas
+       as lojas, sem o excluído, o que não é padrão e o `script`; e o layout simples sem template, com o de fábrica e com
+       o que não dá linha).
+149. **A ressincronização em sombra e a release R6 (PDV 0.17.0)** (Fase 3, F3-B68; SYNC 6.11, 17.4, 22.5; MD 4.4.12;
+     PDV 32.6; D264; completa as decisões 43, 142 e 143). **Sem migração** (nem EF nem Drizzle: a última migração local
+     continua a `OrcamentosCaixa` da 0.16.0; a `alteracoes_adiadas` é do F3-B46), sem chave, permissão, evento ou pacote
+     novos e sem mudança no protocolo: a `<Version>` sobe para **0.17.0** (`Directory.Build.props` e os exemplos do
+     `GenesisPDV.iss` e do `gerar-instalador.ps1`), e a 0.17.0 leva também o F3-B76 (decisão 148). É a primeira vez que a
+     linha que saiu do filtro do pull **sem tombstone** sai do caixa.
+     - **O pedido é a marca** `estado_sincronizacao.ressincronizar = 1`, durável (sobrevive ao caixa fechado e à queda no
+       meio), pelos três gatilhos da SYNC 6.11: o comando `ressincronizar`/`ressincronizar_fluxo` do ERP
+       (`ProcessadorComandos` agora **só marca**, sem mexer no cursor; o resultado passa de `{fluxos, cursor: 0}` para
+       `{fluxos, sombra: true}`, e a nuvem não lê o resultado), o teto da nuvem abaixo do cursor (a nuvem restaurada; no
+       lugar do caminho simples do F3-B71, decisão 142) e a migração local futura que precise de dados novos (17.4: ela
+       só marca o fluxo). Antes da primeira carga concluída e na desativação (nada local a preservar, ou só subir), a
+       marca continua pelo caminho simples do F3-B71 (`AplicadorPull.AtenderRessincronizacaoAsync`).
+     - **O download** (`GenesisPDV.Sync/Pull/RessincronizacaoSombra.cs`): no ciclo do pull, o fluxo marcado baixa do
+       cursor 0 para `pdv_ressinc.db`, ao lado do banco (as tabelas do fluxo, criadas do `sqlite_master` do banco
+       principal, e a `sombra_controle` com o fluxo, o cursor, a assinatura do esquema e o início), pelo mesmo
+       `AplicadorPull` em modo sombra (`AplicarNaSombraAsync`: o upsert por versão, a exclusão pelo tombstone e as colunas
+       calculadas, sem os efeitos do espelho de verdade, como a reidratação, as imagens e a linha adiada). Páginas do
+       tamanho da carga inicial e no máximo 200 por ciclo: o resto no ciclo seguinte, do cursor da sombra. **Uma sombra de
+       cada vez**, na ordem dos fluxos; o pull normal do fluxo marcado fica parado enquanto ela baixa (a sombra é o pull
+       dele), e os outros fluxos seguem. O outro fluxo marcado **espera a vez** (`DesfechoSombra.Aguardando`: o pull
+       normal dele, do cursor de sempre, com a marca guardada) sem descartar a sombra em andamento; só a de um fluxo que
+       não está mais marcado, ou de outro esquema (a assinatura das tabelas não confere), é descartada. Um
+       `ressincronizar_fluxo` (ou `ressincronizar`) novo do fluxo da sombra em andamento a descarta
+       (`ProcessadorComandos`): a migração da nuvem que o mandou pode ter mudado o filtro no meio, e a sombra recomeça do
+       0. Retoma do ponto em que parou (o caixa fechado, a rede caída). O teto da nuvem abaixo do cursor da sombra (a
+       nuvem restaurada no meio dela) recomeça a sombra do 0.
+     - **Pausadas durante a sombra do fluxo:** o pull normal dele, a purga e a recarga da janela de 90 dias
+       (`PurgaJanelas`, `RecarregarJanelaSeParadoAsync`) e a purga de pessoa sem relevância (fluxo `pessoas`); retomam
+       no ciclo depois da troca.
+     - **O espaço no disco:** antes de começar, `SombraRessincronizacao.EspacoNecessarioAsync` estima o tamanho das
+       tabelas do fluxo e dos índices delas vezes dois (a sombra e a `__novo`; a `__velho` reaproveita as páginas da
+       tabela de antes) mais 64 MB de folga, contra o livre no disco da pasta do banco. O tamanho vem das páginas da
+       `dbstat`; o e_sqlite3 que o PDV leva **não compila a `dbstat`** (visto no teste), e então vem da soma dos bytes das
+       linhas de cada tabela do fluxo, vezes um mais o número de índices dela, mais metade (por cima), nunca mais que o
+       banco inteiro pelas páginas (`page_count × page_size`: o tamanho do arquivo não conta o que está no `-wal`). O que
+       cresce fora do fluxo (as vendas, o log) não pesa. Sem espaço, e também com o disco cheio no meio do download ou
+       da cópia para as `__novo` (`SQLITE_FULL`, em qualquer passo da `ExecutarAsync`), a sombra sai e o fluxo vai **pelo
+       caminho de antes** (o da 0.16.1: a versão local na marca e o cursor 0, por cima do espelho), com a ocorrência
+       `RESSINCRONIZACAO_SEM_ESPACO` ("Pouco espaço para baixar os cadastros", com o necessário e o livre): o caixa nunca
+       para de vender por falta de disco, só o que saiu do filtro fica até uma ressincronização com espaço.
+     - **A troca que falha no banco local** (uma falha que não é de disco cheio nem de cancelamento) sobe para o ciclo, que
+       tenta de novo no seguinte; a sombra conta as falhas (`sombra_controle.falhas_troca`) e, na terceira
+       (`RessincronizacaoSombra.LimiteFalhasTroca`), ou logo na que não pode dar certo (o DDL de um índice ou gatilho fora
+       da forma que a troca reescreve, `InvalidOperationException`), a sombra sai e o fluxo vai pelo mesmo caminho de
+       antes, com a ocorrência `RESSINCRONIZACAO_SEM_SOMBRA` ("Cadastros baixados por cima", `DesfechoSombra.Desistida`):
+       nunca a cópia repetida em todo ciclo, nem os outros fluxos e o heartbeat parados por ela.
+     - **A troca** (`GenesisPDV.Data/Manutencao/SombraRessincronizacao.cs`, `TrocarAsync`), pelos passos da SYNC 6.11:
+       `ATTACH` da sombra; para cada tabela do fluxo, a `<tabela>__novo` com o mesmo `create table` e a cópia das
+       colunas **não geradas** (a lista do `Esquema.g.cs`: `orcamentos.valido_ate` é calculada) em lotes de 5.000 linhas
+       pelo `rowid`, cada lote numa transação curta, e depois os índices com o sufixo de geração (`_g<n>`) e os gatilhos.
+       Na **transação curta** (com `legacy_alter_table = ON`, para as chaves de outras tabelas não seguirem a
+       `__velho`): as **linhas preservadas** passam do espelho para a `__novo` (`insert or replace`: a do espelho vence a
+       da sombra) e a versão da sombra delas vai para `alteracoes_adiadas`; a troca; o cursor do fluxo = o final da
+       sombra, a marca e o erro limpos; a reconstrução da pesquisa F2 marcada; e a ocorrência `RESSINCRONIZACAO`
+       ("Cadastros baixados de novo", com as linhas, as removidas, as preservadas, as adiadas e os tempos). Depois do
+       commit, `DETACH`, as `__novo` que sobraram saem e o arquivo da sombra é apagado.
+     - **A troca é híbrida** (medida, não da SYNC original): cada `ALTER TABLE … RENAME` faz o SQLite reler o esquema
+       inteiro (~6 ms no banco do caixa, medido na sessão): as 25 tabelas do `catalogo`, duas renomeações cada, davam
+       ~300 ms de trava. Então a tabela com até `LimiteRegravacao` (2.000) linhas **no espelho e na sombra** é
+       **regravada** na transação (`delete` + `insert … select` da `__novo`, alguns milissegundos), e só a maior é
+       **renomeada** (`<tabela>` → `<tabela>__velho`, `<tabela>__novo` → `<tabela>`). No catálogo de 50 mil produtos do teste,
+       só os `produtos` renomeiam: **troca de 24 ms** (`SombraRessincronizacaoTests`, na sessão: a
+       cópia 250 ms, em lotes, e a limpeza 69 ms), abaixo do `busy_timeout` e do teto de consulta. Uma venda finalizada
+       no meio da cópia grava normalmente (cada lote solta a trava), e a que chega na transação espera o
+       `busy_timeout` e grava em seguida.
+     - **Linhas preservadas por regra, não por lista** (`GenesisPDV.Data/Repositorios/PendenciasLocais.cs`): em qualquer
+       tabela do fluxo, `criado_localmente = 1` ou com evento local pendente do agregado (pendente, enviando, erro
+       temporário ou rejeitado que o ERP não descartou; as mesmas regras da SYNC 6.10). Hoje isso alcança `vales`,
+       `orcamentos` e `itens_orcamento` (os itens do orçamento seguem o orçamento). A versão mais nova da sombra fica
+       adiada e entra quando o evento sobe (o caminho do F3-B46 e do F3-B63; `LinhaNuvemJson` grava a linha da sombra no
+       formato da adiada, e o `LinhaNuvemJsonTests` confere a ida e a volta pelo `ConversorLinha` em toda coluna de todo
+       tipo do `Esquema.g.cs`). Entre as linhas que **não voltaram** na sombra ficam também as seguras das purgas
+       (`PendenciasLocais.PessoaEmCurso` e `ValeEmVendaEmCurso`, as mesmas da purga de pessoa e da purga da janela): a
+       pessoa cliente de uma venda local aberta, suspensa ou em pagamento, ou com evento de venda dela a subir, com as
+       filhas no fluxo `pessoas` (categorias, relevância), e o vale num pagamento de venda em curso; sem isso a venda
+       aberta perderia o cliente ou o vale no meio. Os vales e orçamentos já confirmados, sem evento pendente, vêm da
+       sombra como qualquer linha.
+     - **A nuvem restaurada pela sombra** (o teto abaixo do cursor, ou o `ressincronizar` do `db:pos-restauracao`): a
+       linha preservada com `versao` acima do cursor da sombra é da nuvem de antes do backup. Nas tabelas com adiamento,
+       como no caminho do F3-B71 (decisão 143), ela ganha a marca `-cursor` (o cursor local de antes da troca), a versão
+       da sombra vai para a `alteracoes_adiadas` **mesmo menor** que a dela, e as adiadas do fluxo acima do cursor da
+       sombra (de antes do backup) saem na mesma transação (`ResultadoTroca.Marcadas`, na ocorrência). Sem isso, o
+       movimento do vale confirmado depois com a `versao_nuvem` baixa da nuvem restaurada passaria por refletido na linha
+       (a versão de antes é maior) sem estar no saldo, e a linha da nuvem com o desconto seria recusada pela versão: o
+       vale ficaria com o saldo de antes do uso.
+     - **Não tocadas:** as tabelas só locais (`pessoas_locais`, `vendas_suspensas_locais`, `itens_venda_gelados` e as
+       outras fora dos fluxos), `eventos_saida`, os movimentos, as vendas e `sequencias_locais`: a troca só mexe nas
+       tabelas do fluxo, e o teste compara o conteúdo de cada tabela fora dele antes e depois.
+     - **A limpeza** (`LimparAsync`): as `__velho` saem só com o **caixa livre** (nenhuma venda `em_andamento` ou
+       `em_pagamento`), logo depois da troca ou no fim de um ciclo seguinte (`LimparPendenteAsync`); depois, os índices
+       voltam ao **nome do modelo EF** (os `_g<n>` são provisórios: uma migração EF futura acha o índice pelo nome). Uma
+       segunda troca do mesmo fluxo antes da limpeza descarta as `__velho` que sobraram antes de começar.
+     - **A queda em qualquer passo é segura:** antes do commit, o espelho de antes continua em uso (as `__novo` saem e a
+       sombra recomeça ou retoma); depois, só restam a limpeza e o arquivo. Na abertura do caixa
+       (`InicializadorBanco`, antes do backup e das migrações), `ArrumarNaAberturaAsync` tira as `__novo`, as `__velho`
+       (ninguém vende ainda) e devolve os nomes dos índices; com migração pendente, a sombra sai primeiro (as tabelas dela
+       são do esquema de antes) e recomeça do zero no primeiro ciclo. Uma falha nessa arrumação (o banco, o arquivo da
+       sombra preso por outro programa, um DDL fora da forma) não impede o caixa de abrir: o ciclo tenta a limpeza de novo.
+     - **A pesquisa F2** é refeita pela reconstrução de sempre (`IndiceBuscaProdutos`, lotes de 5.000), marcada na
+       transação da troca; até lá a pesquisa segue em memória. Não existe `pessoas_busca`.
+     - **Efeito conhecido, no caso da nuvem restaurada:** um vale confirmado que a nuvem perdeu (emitido depois do backup
+       e já sem evento pendente) sai do espelho com a troca até o reenvio dos eventos confirmados com payload (SYNC 8.6)
+       o recriar na nuvem e ele descer de novo; o saldo dele não se perde (está nos eventos). Com o caminho de antes ele
+       ficava no espelho.
+     - **A restrição do ERP no `tipos_estoque.vendavel` continua** (README da API › decisão 152; SYNC 6.7): os caixas da
+       0.13.0 à 0.16.1 não têm a sombra, e a linha que sai do filtro fica no espelho deles.
+     - **A release R6** (D264: própria, separada da R5): o ensaio `ReleaseR6E2ETests` (o PDV desta árvore × a API desta
+       árvore, no **décimo terceiro caixa** do `servidor.ts`: uma venda em andamento, o `ressincronizar_fluxo` de
+       `catalogo` pelo ERP, a sombra e a troca com a venda aberta, a mesma venda com mais um item paga e confirmada, sem
+       evento em erro e sem a sombra no disco); a **matriz de compatibilidade** ganha a `pdv-v0.16.1`
+       (`tags-compatibilidade.txt`, a última antes da 0.17.0; o mais antigo em uso, o 0.13.0, já está nela); a
+       **atualização direta** (`AtualizacaoPdv0170Tests`: o banco da 0.16.1 abre sem migração e sem a cópia de antes, o
+       do 0.13.0 recebe todas, cada um com a venda pendente na fila e o catálogo marcado pela versão anterior, e a
+       primeira troca não toca a fila); e a **volta de versão** pelo caminho da R4 (F3-B52c): sem migração, não há
+       backup a restaurar (o da Situação 2 do `roteiro-volta-versao-pdv.md` é de uma atualização mais antiga e perderia as
+       vendas desde ela), e a 0.16.1 instalada por cima (o `InitializeSetup` do Inno pede o "Sim" à versão mais antiga) lê o banco com a troca por limpar e a sombra pela metade (o
+       mesmo histórico de migrações; as `__velho`, os índices `_g<n>` e o `pdv_ressinc.db` ela não lê, e a marca ela
+       atende pelo caminho simples); a 0.17.0 de volta arruma tudo na abertura. **A mínima não muda** (0.15.0): nada da
+       0.17.0 muda preço ou dinheiro num caixa antigo. **Publicação** como a da 0.16.1 (D295 (A), padrão até a
+       confirmação do dono): o merge do PR-30 sobe a `<Version>`, e o "PDV release" (D282) publica `pdv-v0.17.0`.
+     - **Documentos:** `docs/implantacao/notas-versao-pdv-0.17.0.md`, o roteiro manual `docs/implantacao/roteiro-release-r6.md`
+       (com a tabela "coberto na sessão / no roteiro / não coberto") e a R6 do `checklist-ligar-fase3.md` (nada a ligar).
+     Testes: `SombraRessincronizacaoTests` (Data, 15: a troca que tira o que saiu do filtro com os índices de volta ao
+     nome do modelo, a queda em cada passo antes e depois do commit, a venda gravada no meio da cópia e da troca, as
+     tabelas fora do fluxo intactas, a regravação e a renomeação, o espaço estimado pelo fluxo, que não muda com o
+     log crescendo, a limpeza que falha sem impedir a abertura e a troca com 50 mil produtos),
+     `RessincronizacaoSombraTests` (Sync, 19: o "pronto" do plano, um `ressincronizar_fluxo` de `catalogo` com uma venda
+     em andamento que ganha itens durante a cópia e na troca, sem perder venda nem dado local; o vale local e o com evento
+     pendente preservados e a linha adiada aplicada depois; o orçamento com evento pendente com os itens e a adiada
+     aplicada quando o evento sobe; a pessoa com venda em curso e o vale no pagamento dela preservados; a purga e a
+     recarga pausadas; sem espaço; o disco cheio na cópia; a troca que falha três vezes e a que não pode dar certo; dois
+     fluxos marcados na vez de cada um, também pelo ciclo com o `ressincronizar`; o pedido novo com a sombra em
+     andamento; a sombra interrompida que retoma; a nuvem restaurada no meio e a pela sombra com o vale e o orçamento; a
+     sombra órfã), `LinhaNuvemJsonTests` (Sync, 2), os de antes adaptados (`NuvemRestauradaTests` com e sem a sombra,
+     `CicloOnlineTests`; as datas dos vales das fixtures relativas a hoje, `DatasVale`), `AtualizacaoPdv0170Tests`
+     (Data, 3) e o `ReleaseR6E2ETests`. **Não coberto na sessão:** o `dotnet test` e a troca no Windows do dono (o disco
+     e o antivírus de lá; o arquivo da sombra preso, que o Linux da sessão não simula) e o roteiro da Treino.
+150. **O material de treinamento da Fase 3 e a lista do que ligar, fechada** (Fase 3, F3-B69; roadmap §14, trilha
+     "Treinamento e suporte"; D271). Só documentação em `docs/implantacao/`, sem código, sem migração, sem chave e sem
+     `<Version>` nova: três roteiros curtos, um por público, com as telas descritas em texto (o nome da janela, o
+     caminho no menu do ERP, os botões e as teclas) e exemplos inventados — `treinamento-fase3-operador.md` (suspender,
+     troca e vale, comodato, etiqueta, peso digitado, promoções no cupom, o orçamento do `F9` e a baixa interna, se a
+     loja ligar), `treinamento-fase3-quem-libera.md` (a janela de liberação com o crachá e o PIN, a tabela das
+     liberações novas por permissão e perfil padrão, a conferência do fechamento e a baixa interna) e
+     `treinamento-fase3-escritorio.md` (a venda do ERP, o cancelamento e a devolução pelo ERP, os vales, os orçamentos e
+     as promoções) — e o `checklist-ligar-fase3.md` conferido e fechado (a R3 em tabela, as permissões e os caminhos das
+     telas conferidos com o ERP e o resumo da ordem inteira).
+     - **A fonte** são as notas de cada versão (`notas-versao-pdv-0.14.0.md` a `notas-versao-pdv-0.17.0.md`): o
+       material não repete o passo a passo da instalação (os roteiros das releases) e cada parte diz a versão mínima do
+       caixa. Uma versão nova do caixa que mude o balcão atualiza as notas **e** a parte do material e da lista que ela
+       muda, no mesmo bloco da release.
+     - **Conferido com o código** (as permissões dos perfis padrão em `packages/shared/src/perfis-padrao.ts`, os rótulos
+       e as abas das Configurações em `apps/erp-web/src/paginas/configuracoes/rotulos.ts`): a liberação do lote vencido
+       é só do Gerente (o Supervisor de caixa e o Encarregado não têm `pdv.venda.vender_vencido`), o comodato pede
+       `pdv.vasilhame.comodato` (do Operador em diante; a lista dizia "—"), a foto, o limite de suspensas e o limite de
+       valor ficam na aba **Parâmetros** (não na PDV), e os perfis personalizados se editam em Cadastros › Perfis de
+       acesso. As notas da 0.17.0 e o passo 8 do roteiro da R3 ganharam o caminho certo.
+     - **A atualização sozinha dos caixas** (o PR-22, Velopack, pendente do roteiro do dono no caixa da Treino, D293)
+       não entra: os três roteiros e a lista só dizem que ela vem depois. **Falta a revisão do dono** (o "Pronto" do
+       bloco): cada roteiro termina com a lista do que ele confere.
+151. **O teste com dois caixas e o fechamento da Fase 3** (Fase 3, F3-B70; MD 6.3, 6.4; SYNC 14.4; D268, D269, D270).
+     Sem código do PDV, sem migração, sem chave e sem `<Version>` nova (fica a 0.17.0 da R6). O e2e
+     `tests/GenesisPDV.E2E.Tests/DoisCaixasE2ETests.cs` roda **dois caixas de verdade** (a tela, o banco local e a fila)
+     contra a API local do `apps/api/test/e2e-pdv/servidor.ts` e prova cada corrida **pelo valor no banco da empresa**,
+     não só pela tela: o vale usado em dois caixas sem internet (saldo −2,50, as duas utilizações e o
+     `VALE_SALDO_NEGATIVO` no Dashboard); a troca no caixa da loja 1 com o vale usado no caixa da loja 2 (o vale com
+     saldo 0, o pagamento por vale e o estoque das duas lojas); o comodato de 2 cascos com a devolução em ordem inversa
+     entre os caixas (−2 com o `VASILHAME_COMODATO_NEGATIVO` aberto, 0 com ele resolvido); o mesmo CPF em dois caixas
+     sem internet e no ERP (uma pessoa viva, a do ERP, com os aliases `mesclada_cpf` e as duas vendas nela); o orçamento
+     disputado (online, a reserva recusa o segundo caixa; sem internet, os dois convertem, o orçamento fica com a venda
+     que chegou primeiro e o `ORCAMENTO_CONVERTIDO_DUAS_VEZES` vai para a outra); e a troca de uma venda cancelada no ERP
+     (online, o caixa recusa; sem internet, a nuvem aplica com o `TROCA_DE_VENDA_CANCELADA`, o vale de 4,99 e sem dar de
+     novo a entrada do produto).
+     - **A conferência no banco** usa o `Npgsql` só no projeto do E2E (versionado no `packages.lock.json` dele), com a
+       conexão local de teste que o servidor do e2e grava em `doisCaixas.conexaoBanco` (tirada do `DATABASE_URL` do servidor, com a senha de
+       desenvolvimento do `infra/docker-compose.yml`; nada de produção). O servidor ganhou os caixas 14 a 18 e uma
+       segunda loja da Treino (`Loja 2 - Bairro`, com o caixa 01, o estoque e o operador e o gerente nela), e cada
+       cenário usa o seu par de caixas (19 caixas no total, abaixo dos 30 terminais do plano da empresa do e2e).
+     - **A ordem inversa do comodato é a que acontece na loja**, sem saldo declarado nem atalho: o caixa A empresta 2
+       online; o B puxa o espelho (2) e perde a internet; o cliente devolve 2 no A, online (0); o A perde a internet e
+       empresta 2 de novo; o cliente devolve 2 no B, que estima pelo espelho antigo; o B volta primeiro (−2, o alerta
+       aberto) e o A depois (0, o alerta resolvido sozinho na projeção).
+     - **Dois caixas na mesma sessão sem tela:** o teclado vai à janela ativa, então cada caixa é ativado inteiro antes
+       de o outro abrir, e cada passo de tela chama `Janela.Activate()` antes das teclas. O ERP só cancela a venda de uma
+       sessão fechada (o dinheiro já saiu da gaveta), então o cenário da venda cancelada fecha o caixa A e abre a sessão
+       seguinte antes de perder a internet.
+     - **A venda do ERP nos relatórios** não é repetida aqui: os testes do F3-B57 (`apps/api/test/integracao/
+       finalizar-venda-erp.test.ts`) a provam, e o roadmap só aponta para eles.
+     - **O fechamento da fase** (roadmap › Fase 3 › Definição de pronto, item a item): demonstrado, com a prova, ou
+       pendente, de quem e por quê. As pendências do Windows das releases R3 a R6 ficam numa tabela única
+       (`docs/implantacao/pendencias-windows-fase3.md`, todas "pendente do dono" até ele anotar o resultado); o dia da
+       loja piloto (PDV-2) tem roteiro e lista de entrada (`docs/implantacao/roteiro-dia-loja-piloto.md`), pendente do
+       dono dizer a loja, a data e quem lança a NFC-e no Nuvem3. O item da atualização se dividiu (D268): a falha de
+       migração fechou na R4 (F3-B52c); o canal beta e a atualização automática ficam pendentes do PR-22, e as releases
+       seguem pelo instalador atual (decisões 93 e 94). O protótipo `instalador/velopack-spike/` fica: a F3-Q33 foi
+       respondida (A) Velopack (D293) e não volta ao dono.

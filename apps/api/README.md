@@ -11533,6 +11533,182 @@ pela recomendação, aval do dono de 24/12/2026).
      `infra/producao/teste/testar-implantar-sem-actions.sh` (dublês do `df` e do `docker`). Sem migração; API, ERP,
      PDV e banco sem mudança.
 
+### Fase 3 – PR-30 escala, ressincronização e fechamento (API)
+
+301. **Catálogos grandes e longo período offline: as cargas no limite da produção, nenhum índice novo e o `operacao`
+     sem janela** (Fase 3, F3-B66; SYNC 6.13, 19.3; PDV 32.4; ERP 12.4; D161, D165, D261, D265, D266, D267; o critério
+     da decisão 176). **Sem migração** (a próxima livre continua a 0036), sem mudança no protocolo, no `Esquema.g.cs`
+     ou no PDV instalado; o contrato do detalhe do terminal ganha só um campo (`eventoMaisAntigoEm`).
+     - **As cargas** (fora do `pnpm test`, como as do F2-B28 e do REL): `pnpm --filter api carga:pull-catalogo` e
+       `carga:push-offline`, no PostgreSQL de `DATABASE_URL`, cada uma num ambiente descartável (`criarAmbiente`) e com
+       o resultado em JSON (`--saida=`). **No limite da produção** pelo `infra/homologacao/carga-no-limite.sh` (`pull`,
+       `push`, `push-candidatos` ou `todas`): um `postgres:18` com a memória e os parâmetros do `genesis-postgres`
+       (512 MB, `shared_buffers` 128 MB, `effective_cache_size` 256 MB, `work_mem` 4 MB, `maintenance_work_mem`
+       64 MB), ligado pela rede do Docker como a API fala com ele na VPS (a porta publicada passava pelo docker-proxy,
+       que somava ~0,05 ms a cada consulta), removido no fim; o JSON fica em `.verificacao-local/carga-*.json`.
+       - `pull-catalogo`: 50 mil produtos com código de barras, 3 lojas (`produtos_lojas` e `saldos_estoque` de cada
+         uma), 1.000 lotes e 7.300 orçamentos por loja (20 por dia em um ano, 3 itens cada); a carga inicial dos fluxos
+         `catalogo`, `estoque` e `operacao` de um terminal da loja 1, a troca de preço de 10 mil produtos, o
+         `EXPLAIN (ANALYZE, BUFFERS)` do SQL do próprio pull (`consultaTabela`, agora exportada) depois de mexer em 10
+         mil linhas da loja 2, o pull vazio e a **gravação** (10 mil `update` de saldo, 5 por transação, o melhor de 3
+         rodadas), sem e com os índices candidatos (`test/carga/candidatos-pull.ts`), criados pelo `garantirIndices`.
+       - `push-offline`: o caixa 1 volta de 4 dias offline com **8.000 eventos** (160 lotes de 50, enviados um por vez
+         como o `EnvioPush`: a abertura, 7.840 vendas `venda.finalizada` v3 de 5 itens, 800 com promoção, 320 com
+         comodato de 2 cascos ao cliente, 159 trocas com vale e 159 vendas pagas com esse vale), enquanto os caixas 2 e
+         3 vendem online (uma venda a cada 500 ms cada) e o ERP cancela, a cada 3 s, uma venda do turno de ontem deles
+         (fechado: o ERP só cancela venda de sessão fechada). O tempo com a 7300001 presa vem do `MedidorTravaVersao`;
+         a **espera** para pegá-la é medida no próprio push, em cada evento (`PushSync.medidorEsperaTrava`: quanto o
+         `select fn_trava_versao()` levou para voltar, com a ida e volta ao banco, ~0,3 ms sem fila; o `aplicarEvento`
+         devolve `travaVersaoEsperaMs`); à parte, uma amostra a cada 50 ms do `pg_stat_activity` vê também a espera do
+         cancelamento pelo ERP, mas só pega parte das esperas mais curtas que o intervalo e anota cada uma no instante
+         da amostra, não no fim: as ocorrências e o máximo dela são limites inferiores, e o p50 e o p95, enviesados. No
+         fim confere e **reprova** (sai com 1) em qualquer diferença: tudo aplicado, as vendas e as trocas da fila, os
+         vales zerados (um por venda paga com vale, que usa o saldo exato), o comodato do cliente (2 cascos por venda
+         com comodato), os itens com a promoção (um por venda com promoção), as canceladas iguais aos cancelamentos
+         feitos e nenhuma recusa do cancelamento pelo ERP, o `verificarSaldos` (o replay do recalcular) sem
+         divergência e a fila abaixo de 5 min. O caixa é ativado 30 dias antes (na loja ele foi ativado antes de ficar offline; sem isso
+         cada venda da fila caía no `RELOGIO_SUSPEITO` "antes da ativação" e a carga media um alerta por evento).
+     - **Números da sessão** (30/12/2026; container `postgres:18.7-alpine` com o limite acima, na máquina da sessão: 4
+       CPUs, 15 GB; a API e a carga no mesmo processo Node; não comparar valores absolutos entre máquinas):
+
+       | Medida | Resultado |
+       |---|---|
+       | Carga inicial `catalogo` (151.005 linhas, 155,6 MB sem compressão) | 303 páginas em 11,6 s (página p50 35 ms, p95 52 ms) |
+       | Carga inicial `estoque` (51.000 linhas, 21,4 MB) | 102 páginas em 1,4 s (p50 13 ms) |
+       | Carga inicial `operacao` (7.300 orçamentos e 21.900 itens, 17,7 MB) | 59 páginas em 0,84 s (p50 13 ms) |
+       | Troca de preço de 10 mil produtos | o `update` em 1,6 s; o pull em 20 páginas, 19,3 MB, 0,76 s (p50 37 ms) |
+       | Pull vazio depois de 10 mil mudanças da loja 2 | `catalogo` 32 ms, `estoque` 12 ms |
+       | `EXPLAIN` do pull da loja 1 (as 10 mil linhas da loja 2 descartadas) | `produtos_lojas` 0,9 ms (186 páginas), `saldos_estoque` 1,1 ms (204), `saldos_lote` 0,1 ms (23) |
+       | Criação dos candidatos (`concurrently`, 50 mil linhas) | 93 ms e 6 MB; 78 ms e 6 MB; 5 ms e 136 kB |
+       | Gravação de 10 mil saldos, sem → com os candidatos | 5,74 → 6,11 s (+6%; por transação p50 2,8 → 3,0 ms) |
+       | Fila de 8.000 eventos, sem → com os candidatos | **224 s (3,7 min; 35,8 eventos/s)** → 238 s (+6,5%); lote p50 1,39 → 1,48 s |
+       | Trava 7300001 presa por evento, sem → com | p50 16,0 → 18,4 ms, p95 19,2 → 22,1 ms |
+       | Espera para pegar a trava, **medida no push** em todos os eventos (2ª rodada, abaixo: 9.000) | p50 0,3 ms (sem fila: só a ida e volta), p95 14,8 ms, máximo 79 ms; 1.727 (19%) acima de 1 ms |
+       | Espera vista pela amostra de 50 ms do `pg_stat_activity` (limite inferior; inclui o ERP; no máximo 2 esperando) | 1ª rodada: 278 ocorrências, p50 5,4 ms, p95 16,7 ms, máximo 45 ms; 2ª: 382, p50 6,0 ms, p95 18,9 ms, máximo 76 ms |
+       | Venda online dos outros caixas durante a fila (826) | p50 42 ms, p95 57 ms |
+       | Cancelamento pelo ERP durante a fila (73, nenhuma recusa) | p50 50 ms, p95 80 ms |
+       | Conferência e replay | todos aplicados; 43.500 movimentos, 0 divergência |
+
+       A 2ª rodada (a mesma máquina, no mesmo dia, depois de a carga medir a espera no push e reprovar em qualquer
+       contagem diferente) saiu mais lenta em tudo, sem mudança no caminho do push além de um `performance.now()`: a
+       fila em 275 s (4,6 min; com os candidatos, 278 s), lote p50 1,72 s, a trava presa p50 19,3 ms e p95 24,6 ms, a
+       venda online p50 48 ms (1.000), o cancelamento pelo ERP p50 63 ms (89, nenhuma recusa), todas as contagens
+       iguais às da fila e o replay sem divergência. A variação entre rodadas na mesma máquina (~20%) é maior que a
+       diferença dos candidatos (+1,2% nesta rodada, +6,5% na 1ª), que por isso não se mede numa rodada só.
+
+     - **Nenhum índice novo** (D265, critério da decisão 176): os candidatos `produtos_lojas (loja_id, versao)`,
+       `saldos_estoque (estoque_id, versao)` e `saldos_lote (estoque_id, versao)` tiram no máximo ~1 ms de consultas
+       que já levam 1 ms (o planejador nem sempre os escolhe: com 10 mil linhas novas da loja 2, continuou no
+       `ix_*_versao`), num pull que leva de 12 a 45 ms por página, quase tudo no teto e na montagem; e encarecem a
+       gravação (+6%) e a fila offline (+6,5%, com a trava presa 2,4 ms a mais por venda). Os simples `ix_*_versao`
+       ficam (o teto desce por eles). Rever com o catálogo de uma loja bem maior que este, medindo do mesmo jeito.
+     - **Os 8.000 eventos ficam abaixo dos 5 min** do plano (3,7 min; 4,6 min na 2ª rodada, mais lenta). A primeira rodada passou (307 s): o alerta de
+       relógio artificial e o docker-proxy da porta publicada, não a API; corrigidos na carga, nada mudou no código do
+       push. Onde vai o tempo: ~28 ms por venda de 5 itens, uma transação por evento, com ~48 consultas (~0,35 ms cada
+       de ida e volta e de Node; o PostgreSQL executa ~7 ms delas) e ~16 ms com a 7300001 presa. Se uma loja maior
+       passar dos 5 min, o caminho é juntar consultas do `aplicarVenda` (menos idas e voltas), não índice.
+     - **D261 (o `operacao` sem janela) fica:** a carga inicial de um ano de orçamentos de uma loja movimentada (7.300
+       orçamentos, 21.900 itens) é 0,84 s e 17,7 MB sem compressão, menos que o `estoque`.
+     - **`garantirIndices`** (`src/database/migracoes/indices-concorrentes.ts`, novo): o `garantirIndicesRazao` virou a
+       função geral que recebe a tabela e a lista (nome, definição, uso): confere os identificadores, refaz o índice
+       inválido (`drop index concurrently`) e cria com `create index concurrently if not exists`, devolvendo o que fez
+       e quanto levou; o do razão chama ela com `movimentos_estoque` (o `migracao-indices-razao.test.ts` continua igual)
+       e a carga do pull cria os candidatos por ela, com a medida da criação.
+     - **Teste das chaves das preparações** (`preparacoes-empresa.spec.ts`, novo): toda chave de
+       `PREPARACOES_MIGRACAO_EMPRESA` é a tag de uma migração do journal da empresa (com a chave errada a preparação
+       não roda e o índice seria criado dentro da transação da migração, travando a tabela).
+     - **O evento pendente mais antigo no detalhe do terminal** (ERP 12.4; D266; README do ERP › decisão 135):
+       `TerminalDetalhe.eventoMaisAntigoEm` (o `terminais.evento_mais_antigo_em` que o heartbeat já gravava; nulo no
+       caixa que não o manda). O ritmo das pendências é conta da tela (`ritmoPendencias` no shared), sem tabela nem
+       histórico na nuvem.
+     - **Homologação** (D106 = A, D267; opcional): `infra/homologacao/` (README da pasta) com o `carga-no-limite.sh`, o
+       `montar-ambiente.sh` (API, ERP e PostgreSQL 18 no mesmo limite no servidor da Oracle, TLS pelo Caddy, sem porta
+       pública do banco, segredos gerados no servidor e ignorados pelo Git, empresa de teste com CNPJ de teste) e o
+       `rodar-homologacao.sh` (checks, cargas e o teste de dois caixas do F3-B70 quando existir; imprime só a tabela).
+       Não rodados no servidor nesta sessão (shellcheck limpo; o `carga-no-limite.sh` rodou aqui).
+
+302. **Ressincronização publicada pela migração da nuvem: o registro por tag, o passo na transação, a tag conhecida e
+     a entrega em lotes** (Fase 3, F3-B67; SYNC 6.11, 17.4, 17.6; ERP 12.4; D263, decidida pelo dono em 24/12/2026).
+     **Sem migração de esquema** (a próxima livre continua a 0036), sem mudança no protocolo, no `Esquema.g.cs` ou no
+     PDV instalado, e **nenhuma migração deste PR é marcada** (o registro nasce vazio: a API que confere a tag e entrega
+     em lotes tem de estar no ar antes da primeira migração marcada).
+     - **O registro** `RESSINCRONIZAR_POR_MIGRACAO` (tag → fluxos; `src/database/migracoes/ressincronizar-empresa.ts`,
+       ao lado das preparações), com a regra de quando declarar no cabeçalho do arquivo e na SYNC 17.6: (a) linhas que
+       **passaram a entrar** no filtro de um fluxo = marcar a tag (o comando basta); (b) **valor projetado** de uma
+       coluna que o caixa já conhece = o comando **não** basta (o upsert do PDV ignora a linha com a mesma `versao`):
+       a preparação de uma tag num merge **depois** da projeção nova toca as linhas (`tocarNaPreparacao`, o
+       `tocarTabela` do `db:pos-restauracao`, agora exportado e com filtro: fora da transação, lotes de 500,
+       `genesis.forcar_versao`, a mesma janela de 90 dias em `vales` e `vendas_status_pdv`), e elas descem sem comando;
+       (c) **tabela ou coluna nova** = nada (o caixa antigo a descarta; a volta do cursor é da migração EF do PDV, SYNC
+       17.4). O `ressincronizar-empresa.spec.ts` confere que toda chave do registro é uma tag do journal com fluxos
+       conhecidos.
+     - **O passo na transação** (`executor.ts`, `naTransacao` por tag): roda depois dos comandos da migração e antes do
+       `insert` em `drizzle.__drizzle_migrations` e do `commit`, na mesma conexão. O `MigradorEmpresas` monta os passos
+       do registro (`passosRessincronizacao`: `ressincronizarFluxos(tx, 'todas', fluxos, null, { migracao: tag })`) e
+       põe no relato da empresa o aviso "ressincronizar_fluxo (fluxos) pedido a N terminal(is) pela <tag>…" só depois
+       de a migração ficar aplicada. O `posMigracao` não serviria: roda depois do commit, e uma falha ali perderia o
+       comando. A migração que falha (até no `commit`, pela FK adiada do teste) não deixa comando; a repetição não roda
+       a já aplicada. A opção `ressincronizar` do migrador troca o registro nos testes, junto com a `pasta`.
+     - **O comando** leva `parametros: { fluxo, migracao: <tag> }` e vai a todo terminal `ativo` e `desativando` (o
+       revogado não). O caixa ignora o parâmetro a mais (o PDV 0.13.0 e o 0.14.0 no ensaio abaixo). O histórico do
+       terminal no ERP descreve "Fluxo catalogo (migração <tag>)".
+     - **Só a API que conhece a tag entrega** (`heartbeat.ts`): as empresas migram antes de a API nova subir
+       (`implantar.sh`, passos 3 e 4); a API antiga, ainda no ar, deixa o comando pendente (não o gasta com a projeção
+       velha). As tags vêm do journal da própria API (`tagsDoJournal`, lido uma vez); o `criarServicos` aceita
+       `tagsMigracaoEmpresa` para os testes e o e2e.
+     - **A entrega em lotes** (`LOTE_TERMINAIS_MIGRACAO = 2`, `JANELA_LOTE_MIGRACAO_MS = 5 min`, `sync/comandos.ts`):
+       o comando de migração ganha o `entregue_em` na **primeira** entrega (o do pedido à mão continua sendo o do
+       primeiro ack, `coalesce`), e o ainda não entregue só desce ao terminal se menos de 2 **outros** terminais da
+       empresa receberam um nos últimos 5 min, contados sob `pg_advisory_xact_lock(hashtext('genesis:lote_migracao'))`
+       (dois heartbeats ao mesmo tempo não passam os dois). O já entregue desce de novo até o ack (ao menos uma vez), os
+       fluxos da mesma migração descem juntos (um lugar no lote) e o pedido à mão no ERP sai na hora. O caixa que recebe
+       e cai segura o lugar só pelos 5 min. Com 10 caixas, a última recebe em ~25 min; o merge com migração marcada
+       continua depois das 17h (riscos do plano).
+     - **ERP** (README do ERP › decisão 136): o menu Ressincronizar do terminal mostra também o fluxo `operacao`.
+     - **Testes:** `test/integracao/ressincronizacao-migracao.test.ts` (journal de teste: a marcada grava o comando de
+       cada fluxo para os ativos e o desativando, a não marcada nenhum; a falha no `commit` nenhum e a correção uma vez;
+       a tag desconhecida não desce e a conhecida desce com o `entregue_em`; o lote de 2, o próprio terminal fora da
+       conta (o segundo comando de migração do t1 desce com o lote cheio), a repetição até o ack, o pedido à mão na hora,
+       o lote seguinte depois dos 5 min e o desativando no lote depois dele; o toque do caso (b) só nas linhas do
+       filtro, em lotes de 1 com linhas fora do filtro no meio, sem comando; o histórico; o journal de teste é o
+       `test/integracao/journal-teste.ts`, o mesmo do `migracoes.test.ts` e do ensaio) e o **ensaio com o PDV das
+       tags** (`test/e2e-pdv/ensaio-restauracao/
+       EnsaioMigracaoTests.cs` e `migracao.ts`, no controle da decisão 297; o `compatibilidade.sh` o roda depois do
+       ensaio do banco restaurado, nas tags de `tags.txt`, no caixa 12): (a) a pessoa que passa a ser relevante pela
+       migração marcada aparece no SQLite; (b) a migração que muda o preço sem mudar a `versao`, marcada com
+       `catalogo`, faz o caixa puxar de novo e ficar com o preço antigo, e a seguinte, que toca o produto na
+       preparação, leva o preço da nuvem ao SQLite com versão acima do cursor.
+
+303. **O `orcamento_logado` em texto da térmica na pré-visualização** (Fase 3, F3-B76; F3-Q51 = D294, padrão (A) até a
+     confirmação do dono, reconfirmado em 29/12/2026; ERP 9.6; PDV 24.2; README do ERP › decisão 137, do PDV › decisão
+     148). **Sem migração** (a próxima livre continua a 0036), sem tipo de template, chave, permissão ou evento novo, sem
+     mudança no pull nem no `Esquema.g.cs`: o `orcamento_logado` já desce ao caixa (`TEMPLATES_PDV`, fluxo `operacao`), e
+     o caixa instalado (até o 0.16.1) segue imprimindo o layout simples dele sem saber de nada.
+     - **O texto vem do mesmo HTML**, sem uma variante a mais para a loja manter: `packages/shared/src/templates-termico.ts`
+       (`blocosTermicos`, `renderizarBlocosTermicos`, `textoTermico`, `previaTermicaOrcamento`) converte o HTML gravado
+       (já sanitizado, decisão 282) em blocos: título (`h1`..`h4`), texto (cada parágrafo, item de lista com "- " ou
+       "1. " e recuo no aninhado, linha do `pre`, a quebra do `br`), duas colunas (a linha de tabela com duas células e
+       sem a lista dos itens), separador (`hr`) e a lista dos itens (a `{{orcamento.itens}}`, com o sinônimo
+       `{{itens}}`, em qualquer lugar da linha). As outras marcas são texto corrido; `script`, `style`, `textarea`,
+       `option` e `noscript` saem inteiros; as entidades da sanitização e as numéricas são decodificadas (a desconhecida,
+       e o `&constructor;`, ficam como estão); HTML malformado não lança. No preenchimento, o valor passa pelo
+       `limparTextoTermico` (sem caractere de controle: um ESC viraria comando da impressora), a linha que só tinha
+       variáveis e ficou vazia sai, o valor com quebra vira várias linhas e a variável fora do catálogo sai vazia.
+     - **A paridade com o caixa** é pelos vetores `packages/shared/testes/sync/orcamento.termico.vetores.json`
+       (blocos, renderização, os valores do `valoresDoOrcamento`, os formatos de reais com o meio para cima e de
+       quantidade, o catálogo e o padrão de fábrica), que o `templates-termico.spec.ts` e o `TemplateTermicoVetoresTests`
+       do PDV conferem. Mudou o algoritmo, regenere os vetores a partir do `dist` do shared.
+     - **O `POST /templates-documentos/pre-visualizar`** devolve o campo novo `termico`: no `orcamento_logado`, o texto de
+       48 colunas do conteúdo já sanitizado com os dados de exemplo (com o fim fixo do caixa: o `ORC01024` do código de
+       barras e o "Documento não fiscal"); nulo nos outros tipos. Campo a mais na resposta, sem mudar os outros.
+     - **O padrão de fábrica** (`CONTEUDO_PADRAO_FABRICA_ORCAMENTO`, igual ao do seed; o `templates.spec.ts` confere)
+       não é impresso pelo caixa: é mais pobre que o layout simples (sem data, validade nem telefone), e o caixa só troca
+       de layout quando a loja edita o template.
+     - **Fora:** o cabeçalho e o rodapé do cupom (`cupom_cabecalho`, `cupom_rodape`; o plano pedia conferir) não entram:
+       são do cupom da venda, que o caixa monta com o layout dele perto da parte fiscal, e o orçamento não é cupom.
+       Testes: `templates-termico.spec.ts` (shared), `templates.spec.ts` (o seed igual à constante; a sanitização não
+       muda os blocos) e `templates-documentos.test.ts` (o `termico` do orçamento e o nulo da impressão da venda).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

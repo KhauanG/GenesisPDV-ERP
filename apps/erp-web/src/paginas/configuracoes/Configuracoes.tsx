@@ -125,7 +125,9 @@ export function Configuracoes() {
             ajuda={
               'O de "impressão e envio" é o do Imprimir/PDF do orçamento; para mandar ao cliente, use o "Copiar texto" ' +
               'e cole no WhatsApp. Por ora o orçamento não vai por e-mail nem por link (decisão D116): o do "link ' +
-              'público" fica guardado, sem uso, até o envio voltar. Vale o padrão da loja, senão o de todas as lojas.'
+              'público" fica guardado, sem uso, até o envio voltar. Vale o padrão da loja, senão o de todas as lojas. ' +
+              'O de "impressão e envio" também sai na impressora térmica do caixa, no orçamento salvo lá (a ' +
+              'pré-visualização mostra como); o padrão de fábrica, sem edição, sai no layout próprio do caixa.'
             }
             somenteLeitura={somenteLeitura}
             aoPendente={setTemplates}

@@ -1,6 +1,7 @@
 import { hostname } from 'node:os';
 import type {
   EmpresaSituacaoMigracao,
+  Fluxo,
   ExecucaoMigracoes,
   ResultadoMigracaoEmMassa,
   ResultadoMigracaoEmpresa,
@@ -26,6 +27,11 @@ import {
 } from '../database/migracoes/executor.js';
 import { lerMigracoes, PASTA_MIGRACOES_EMPRESA, type Migracao } from '../database/migracoes/journal.js';
 import { PREPARACOES_MIGRACAO_EMPRESA } from '../database/migracoes/preparacoes-empresa.js';
+import {
+  passosRessincronizacao,
+  RESSINCRONIZAR_POR_MIGRACAO,
+} from '../database/migracoes/ressincronizar-empresa.js';
+import { JANELA_LOTE_MIGRACAO_MS, LOTE_TERMINAIS_MIGRACAO } from '../sync/comandos.js';
 import { garantirNomeBancoEmpresa } from '../database/nomes-bancos.js';
 import type { ServidoresBanco } from '../database/servidores.js';
 import { registrarAuditoriaPlataforma } from './auditoria-plataforma.js';
@@ -47,6 +53,8 @@ export interface OpcoesMigracaoEmpresa {
   posMigracao?: (cliente: pg.Client) => Promise<void>;
   /** Passos de dados por tag (padrão: `PREPARACOES_MIGRACAO_EMPRESA`; os testes trocam junto com a `pasta`). */
   preparacoes?: Readonly<Record<string, PreparacaoMigracao>>;
+  /** Fluxos a ressincronizar por tag (padrão: `RESSINCRONIZAR_POR_MIGRACAO`; os testes trocam junto com a `pasta`). */
+  ressincronizar?: Readonly<Record<string, readonly Fluxo[]>>;
 }
 
 export interface OpcoesMigracaoEmMassa {
@@ -56,6 +64,7 @@ export interface OpcoesMigracaoEmMassa {
   pasta?: string;
   posMigracao?: (cliente: pg.Client, empresa: EmpresaAlvo) => Promise<void>;
   preparacoes?: Readonly<Record<string, PreparacaoMigracao>>;
+  ressincronizar?: Readonly<Record<string, readonly Fluxo[]>>;
   adminId?: string | null;
 }
 
@@ -96,6 +105,20 @@ export class MigradorEmpresas {
     // Avisos das preparações (ex.: cadeia do razão quebrada, F2-B2): no resultado mesmo que a migração falhe depois.
     const avisos: string[] = [];
     const comAvisos = () => (avisos.length ? { avisos: [...avisos] } : {});
+    // F3-B67 (decisão 302): o `ressincronizar_fluxo` gravado na transação da migração vira aviso só depois do commit.
+    const ressincronizadas = new Map<string, string>();
+    const naTransacao = passosRessincronizacao(
+      opcoes.ressincronizar ?? RESSINCRONIZAR_POR_MIGRACAO,
+      (tag, fluxos, terminais) => {
+        if (!terminais) return;
+        ressincronizadas.set(
+          tag,
+          `ressincronizar_fluxo (${fluxos.join(', ')}) pedido a ${terminais} terminal(is) pela ${tag}; ` +
+            `desce a ${LOTE_TERMINAIS_MIGRACAO} caixas a cada ${JANELA_LOTE_MIGRACAO_MS / 60_000} min, ` +
+            'depois de a API nova subir',
+        );
+      },
+    );
     const trava = await this.controle.pool.connect();
     try {
       const { rows } = await trava.query<{ ok: boolean }>(
@@ -122,9 +145,17 @@ export class MigradorEmpresas {
         const r = await aplicarMigracoes(cliente, migracoes, {
           lockTimeout: this.opcoes.lockTimeout,
           preparacoes: opcoes.preparacoes ?? PREPARACOES_MIGRACAO_EMPRESA,
+          naTransacao,
           ganchos: {
-            aoIniciar: (m) => this.registrar(empresa.id, m, 'aplicando'),
-            aoConcluir: (m, ms) => this.registrar(empresa.id, m, 'aplicada', ms),
+            aoIniciar: (m) => {
+              ressincronizadas.delete(m.tag);
+              return this.registrar(empresa.id, m, 'aplicando');
+            },
+            aoConcluir: async (m, ms) => {
+              const aviso = ressincronizadas.get(m.tag);
+              if (aviso) avisos.push(aviso);
+              await this.registrar(empresa.id, m, 'aplicada', ms);
+            },
             aoFalhar: (m, erro, ms) => this.registrar(empresa.id, m, 'falhou', ms, mensagemErro(erro)),
             aoEncontrarAplicada: (m) => this.registrarJaAplicada(empresa.id, m),
             aoPreparar: (m, relato) => this.registrarPreparacao(empresa.id, m, relato, avisos),
@@ -184,6 +215,7 @@ export class MigradorEmpresas {
       this.migrarEmpresa(e, {
         pasta: opcoes.pasta,
         preparacoes: opcoes.preparacoes,
+        ressincronizar: opcoes.ressincronizar,
         posMigracao: opcoes.posMigracao ? (c) => opcoes.posMigracao!(c, e) : undefined,
       });
 

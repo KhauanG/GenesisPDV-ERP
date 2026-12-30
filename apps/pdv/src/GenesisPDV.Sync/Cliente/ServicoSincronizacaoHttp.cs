@@ -14,6 +14,7 @@ using GenesisPDV.Sync.Push;
 using GenesisPDV.Sync.Recuperacao;
 using GenesisPDV.Sync.Relogio;
 using GenesisPDV.Sync.Token;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using F = GenesisPDV.Sync.Protocolo.FormatoProtocolo;
@@ -188,8 +189,10 @@ public sealed class ServicoSincronizacaoHttp : IServicoSincronizacao, IAsyncDisp
         MaquinaLocal maquina,
         OpcoesSincronizacao opcoes,
         ILogger<ServicoSincronizacaoHttp> log,
-        Func<Guid?>? operador = null)
+        Func<Guid?>? operador = null,
+        RessincronizacaoSombra? sombra = null)
     {
+        _sombra = sombra;
         _cliente = cliente;
         _fabrica = fabrica;
         _terminal = terminal;
@@ -1320,6 +1323,9 @@ public sealed class ServicoSincronizacaoHttp : IServicoSincronizacao, IAsyncDisp
     // Pull
     // -----------------------------------------------------------------------------------------------------------------
 
+    /// <summary>A ressincronização em sombra (F3-B68; SYNC 6.11); nula (testes antigos), a marca vai pelo caminho simples.</summary>
+    private readonly RessincronizacaoSombra? _sombra;
+
     private async Task CicloPullAsync(bool desativando, CancellationToken ct)
     {
         await PublicarAsync(sincronizando: true, ct: ct);
@@ -1339,12 +1345,36 @@ public sealed class ServicoSincronizacaoHttp : IServicoSincronizacao, IAsyncDisp
 
             var estado = estados.FirstOrDefault(e => e.Fluxo == fluxo);
             var cursor = estado?.Cursor ?? 0;
+            var comSombra = _sombra is not null && estado is { CargaInicialConcluida: true } && !desativando;
             if (estado is { Ressincronizar: true })
             {
-                // Teto menor que o cursor (nuvem restaurada, 6.3; F3-B71): a marca é atendida aqui, sem esperar o suporte
-                // (a de um ciclo anterior, de uma versão que só marcava ou da carga inicial).
-                await _aplicador.AtenderRessincronizacaoAsync(fluxo, ct);
-                cursor = 0;
+                if (!comSombra)
+                {
+                    // Sem a sombra (antes da carga concluída não há nada local a preservar; na desativação só sobe): a marca é
+                    // atendida pelo caminho simples (F3-B71: versão local na marca fora do que não subiu, cursor 0).
+                    await _aplicador.AtenderRessincronizacaoAsync(fluxo, ct);
+                    cursor = 0;
+                }
+                else
+                {
+                    // A ressincronização em sombra (F3-B68; SYNC 6.11): uma de cada vez, a que começou termina primeiro; o pull
+                    // normal do fluxo marcado fica parado enquanto ela baixa (a sombra é o pull dele). O fluxo que espera a vez
+                    // segue o pull normal, com a marca.
+                    var vez = await SombraAsync(fluxo, ct);
+                    if (vez.Abortar)
+                    {
+                        return;
+                    }
+
+                    if (vez.Cursor is { } depois)
+                    {
+                        cursor = depois;
+                    }
+                    else if (!vez.Aguardando)
+                    {
+                        continue;
+                    }
+                }
             }
 
             // Fluxo com janela por tempo parado por mais tempo que a janela (F3-B7; SYNC 6.8): recarrega do cursor 0.
@@ -1387,6 +1417,27 @@ public sealed class ServicoSincronizacaoHttp : IServicoSincronizacao, IAsyncDisp
                         break;
                     }
 
+                    if (comSombra)
+                    {
+                        // Com a sombra (F3-B68): a marca fica e a sombra baixa do zero neste ciclo; até a troca, o espelho de
+                        // antes segue em uso. Trocada, o pull segue do cursor dela.
+                        // Esperando a vez (a sombra de outro fluxo): a marca fica para quando ela trocar.
+                        var vez = await SombraAsync(fluxo, ct);
+                        if (vez.Abortar)
+                        {
+                            return;
+                        }
+
+                        if (vez.Cursor is not { } depois)
+                        {
+                            break;
+                        }
+
+                        atendida = true;
+                        cursor = depois;
+                        continue;
+                    }
+
                     await _aplicador.AtenderRessincronizacaoAsync(fluxo, ct);
                     atendida = true;
                     cursor = 0;
@@ -1415,6 +1466,12 @@ public sealed class ServicoSincronizacaoHttp : IServicoSincronizacao, IAsyncDisp
             }
         }
 
+        if (_sombra is not null)
+        {
+            // As `__velho` de uma troca com venda em curso e a sombra órfã (F3-B68): no fim de cada pull, com o caixa livre.
+            await _sombra.LimparPendenteAsync(ct);
+        }
+
         await MarcarOnlineAsync(ct);
         LiberarBloqueioNuvem("pull");
         if (naoGravou is not null)
@@ -1425,6 +1482,47 @@ public sealed class ServicoSincronizacaoHttp : IServicoSincronizacao, IAsyncDisp
 
         _falhasPull = 0;
         _proximoPull = Agora + _intervaloPull;
+    }
+
+    /// <summary>
+    /// A vez da sombra do fluxo no ciclo (F3-B68): <c>Cursor</c> = de onde o pull normal segue (trocada, ou pelo caminho
+    /// simples: sem espaço, ou a troca que não deu certo), nulo = o fluxo fica para o próximo ciclo (ainda baixando,
+    /// descartada, ou o banco local falhou); <c>Aguardando</c> = a sombra de outro fluxo está na vez (este segue o pull normal
+    /// do cursor de sempre, com a marca); <c>Abortar</c> = a falha do pull, tratada como a de qualquer pull (o ciclo para e
+    /// volta com a espera da falha).
+    /// </summary>
+    private async Task<(bool Abortar, long? Cursor, bool Aguardando)> SombraAsync(string fluxo, CancellationToken ct)
+    {
+        ResultadoSombra r;
+        try
+        {
+            r = await _sombra!.ExecutarAsync(fluxo, ct);
+        }
+        catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException && !ct.IsCancellationRequested)
+        {
+            // O banco local (ou o arquivo da sombra) falhou: a sombra fica como estava e tenta no próximo ciclo; os outros fluxos seguem.
+            _log.LogError(e, "Sombra de {Fluxo}: falhou no banco local ({Erro}); tenta no próximo ciclo", fluxo, e.Message);
+            await RegistrarErroDoFluxoAsync(fluxo, e);
+            return (false, null, false);
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            if (await TratarErroAsync(e, $"pull de {fluxo}", ct) is null)
+            {
+                await _aplicador.RegistrarErroAsync(fluxo, e.Message, CancellationToken.None);
+            }
+
+            _falhasPull++;
+            _proximoPull = Agora + EsperaApos(_falhasPull, e);
+            return (true, null, false);
+        }
+
+        return r.Desfecho switch
+        {
+            DesfechoSombra.Trocada or DesfechoSombra.SemEspaco or DesfechoSombra.Desistida => (false, r.Cursor, false),
+            DesfechoSombra.Aguardando => (false, null, true),
+            _ => (false, null, false),
+        };
     }
 
     /// <summary>Marca o erro no fluxo (a aba 4 da Central); com o banco fora, só o log.</summary>

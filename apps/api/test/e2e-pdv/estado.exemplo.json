@@ -45,6 +45,15 @@
     "formaBaixa": { "id": "01a1905a-9452-7a10-b95d-1cf07bde9680" },
     "cpfClienteNovo": "39053344705"
   },
+  "doisCaixas": {
+    "loja2": {
+      "lojaId": "01a1905a-9460-7b21-8c32-2d0e6f7a8b91",
+      "estoqueId": "01a1905a-9461-7c32-9d43-3e1f7a8b9ca2",
+      "caixas": ["01a1905a-9462-7d43-ae54-4f2a8b9cadb3"]
+    },
+    "cpfCliente": "98765432100",
+    "conexaoBanco": "Host=127.0.0.1;Port=5432;Username=genesis;Password=genesis_dev;Database=genesis_emp_600001"
+  },
   "bancoControle": "genesis_e2epdv_x_ctl",
   "nomeBanco": "genesis_emp_600001"
 }

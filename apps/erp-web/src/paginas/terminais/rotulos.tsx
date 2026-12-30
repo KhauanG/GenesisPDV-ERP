@@ -4,6 +4,7 @@ import {
   nivelDesvioRelogio,
   nivelDiscoLivre,
   nivelFilaImpressao,
+  type RitmoPendencias,
   type StatusConexao,
   type StatusTerminal,
   type TerminalResumo,
@@ -64,6 +65,31 @@ export function haQuanto(iso: string | null | undefined, agora = Date.now()): st
   if (h < 24) return `há ${h} h`;
   const d = Math.floor(h / 24);
   return `há ${d} dia${d > 1 ? 's' : ''}`;
+}
+
+/**
+ * O ritmo das pendências embaixo de "Eventos pendentes" (ERP 12.4; F3-B66, D266), entre as leituras da própria tela:
+ * "caindo ~120 por minuto, faltam ~4 min" ou "sem baixar há 5 min"; com o caixa sem heartbeat novo, que o ritmo volta
+ * quando ele voltar a se comunicar (não vem leitura nova antes disso). Nada pendente: sem linha.
+ */
+export function textoRitmoPendencias(r: RitmoPendencias, agora = Date.now()): string | null {
+  switch (r.tipo) {
+    case 'zerado':
+      return null;
+    case 'sem_heartbeat':
+      return `Sem heartbeat novo há ${duracaoLegivel(Math.max(0, agora - r.desdeEm))}: o ritmo aparece quando o caixa voltar a se comunicar.`;
+    case 'primeira_leitura':
+      return 'O ritmo aparece na próxima leitura (a tela se atualiza a cada 30 s).';
+    case 'caindo': {
+      const porMinuto =
+        r.porMinuto >= 10
+          ? Math.round(r.porMinuto).toLocaleString('pt-BR')
+          : r.porMinuto.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+      return `Caindo ~${porMinuto} por minuto, faltam ~${duracaoLegivel(r.faltamMin * 60_000)}.`;
+    }
+    case 'parado':
+      return `Sem baixar há ${duracaoLegivel(Math.max(0, agora - r.desdeEm))}.`;
+  }
 }
 
 /** "Loja 1 - Ice Beer Hermes · Caixa 02". */

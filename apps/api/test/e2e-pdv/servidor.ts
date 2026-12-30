@@ -1,10 +1,13 @@
 /**
  * API para o e2e PDV ↔ API da Fase 1B (`apps/pdv/tests/GenesisPDV.E2E.Tests`): banco de controle próprio, faixa de
  * códigos de empresa 600000–699999 (separada da 700000 do e2e do ERP e da 800000+ da integração), uma empresa com loja,
- * onze caixas (o quarto é o da recuperação do backup de 2 h, C17; o quinto, o da venda suspensa, F3-B23; o sexto, o do
+ * dezoito caixas (o quarto é o da recuperação do backup de 2 h, C17; o quinto, o da venda suspensa, F3-B23; o sexto, o do
  * ensaio da release R3, F3-B30; o sétimo, o do ensaio da release R4, F3-B53; o oitavo, o do ensaio da release R5,
  * F3-B65; o nono, o do ensaio do banco restaurado com o PDV das tags, F3-B71/F3-Q50; o décimo e o décimo primeiro, os do
- * "Salvar como orçamento" no caixa e da importação dele em outro caixa, F3-B73), um operador
+ * "Salvar como orçamento" no caixa e da importação dele em outro caixa, F3-B73; o décimo segundo, o do ensaio da
+ * ressincronização publicada pela migração, F3-B67; o décimo terceiro, o do ensaio da release R6, a ressincronização em
+ * sombra com o caixa vendendo, F3-B68; do décimo quarto ao décimo oitavo, os do teste com dois caixas do fechamento da
+ * Fase 3, F3-B70, com o caixa 01 de uma segunda loja, também "Treino", para o vale usado em outra loja), um operador
  * com PIN definido pela rota do ERP e um produto com EAN, e a API escutando em `E2E_PORTA_API` (padrão 3399). Fase 1C
  * (C13): a loja é a "Treino" do piloto (O10 do dono: `lojas.treino`, não fiscal), com o gerente que libera o
  * cancelamento da venda paga (O6), e o catálogo do caixa da Ice Beer no ERP — lata com o DUN do fardo de 12, cerveja
@@ -21,7 +24,8 @@
  * força (`kill -9`) saem com `pnpm --filter api test:limpar`. Com `E2E_PORTA_CONTROLE` (só o `compatibilidade.sh`), sobe
  * também o controle do ensaio do banco restaurado (`ensaio-restauracao/controle.ts`, só em 127.0.0.1): backup,
  * restauração e `db:pos-restauracao` com a API parada, pedidos pelo `EnsaioRestauracaoTests.cs` (README da API ›
- * decisão 297).
+ * decisão 297), e as migrações de teste do `EnsaioMigracaoTests.cs` (`ensaio-restauracao/migracao.ts`; as tags dele
+ * entram nas que o heartbeat conhece, decisão 302).
  *
  * Uso: `pnpm --filter api e2e:pdv:servidor` (ou `tsx test/e2e-pdv/servidor.ts`), com `DATABASE_URL` do servidor local.
  */
@@ -31,15 +35,19 @@ import { calcularDvGtin, completarCnpj, criarEmpresaSchema, montarCodigoVale } f
 import { criarAplicacao } from '../../src/app.js';
 import { carregarConfiguracao } from '../../src/config/configuracao.js';
 import { garantirBanco, migrarControle, seedControle } from '../../src/database/migracoes/controle.js';
+import { PASTA_MIGRACOES_EMPRESA, tagsDoJournal } from '../../src/database/migracoes/journal.js';
 import { criarServicos } from '../../src/servicos.js';
 import { consultar, criarLoja, urlDoBanco } from '../integracao/ambiente.js';
 import { type ControleRestauracao, iniciarControleRestauracao } from './ensaio-restauracao/controle.js';
+import { TAGS_ENSAIO_MIGRACAO } from './ensaio-restauracao/migracao.js';
 import { RecursosE2ePdv } from './recursos.js';
 
 const SENHA_ERP = 'SenhaE2ePdv123';
 const OPERADOR = { login: 'caixa1', nome: 'MARIA CAIXA', pin: '258036' } as const;
 const PRODUTO = { nome: 'CERV BRAHMA LT 350ML', ean: '7891149103102', preco: '4.99' } as const;
 const GERENTE = { login: 'gerente1', nome: 'CARLOS GERENTE', pin: '369147' } as const;
+/** CPF de teste (dígitos válidos, inventado) do cliente cadastrado nos dois caixas sem internet e no ERP (F3-B70). */
+const CPF_DOIS_CAIXAS = '98765432100';
 /** GTIN com o dígito verificador calculado (EAN-13 de 12 dígitos, DUN-14 de 13). */
 const gtin = (base: string) => `${base}${calcularDvGtin(base)}`;
 
@@ -81,6 +89,21 @@ const formato = (v: unknown): Formato =>
       : ['object', 'string', 'number', 'boolean'].includes(typeof v)
         ? (typeof v as Formato)
         : 'outro';
+
+/**
+ * A conexão com o banco da empresa no formato do Npgsql (chave=valor; ele não lê a URL `postgres://`): o teste com dois
+ * caixas (F3-B70) confere no banco o que a nuvem gravou. Só a máquina do teste a usa: é a do PostgreSQL local dos testes.
+ */
+function conexaoNpgsql(url: string): string {
+  const u = new URL(url);
+  return [
+    `Host=${u.hostname}`,
+    `Port=${u.port || '5432'}`,
+    `Username=${decodeURIComponent(u.username)}`,
+    `Password=${decodeURIComponent(u.password)}`,
+    `Database=${u.pathname.slice(1)}`,
+  ].join(';');
+}
 
 /**
  * O estado gravado tem as mesmas chaves e tipos do exemplo versionado (recursivo; listas pelo 1º item do exemplo). O
@@ -126,7 +149,16 @@ async function preparar(): Promise<void> {
     LOGIN_LIMITE_POR_MINUTO: '1000',
     LOGIN_LIMITE_POR_CONTA_MINUTO: '1000',
   });
-  const servicos = criarServicos(config, { executadoPor: 'e2e-pdv' });
+  // Com o controle (só o `compatibilidade.sh`), o heartbeat conhece também as tags de teste do ensaio da migração
+  // (F3-B67): esta API é a "nova", que já tem no journal a migração que pediu o comando (README da API › 302).
+  const tagsMigracao = new Set([
+    ...tagsDoJournal(PASTA_MIGRACOES_EMPRESA),
+    ...(portaControle !== null ? Object.values(TAGS_ENSAIO_MIGRACAO) : []),
+  ]);
+  const servicos = criarServicos(config, {
+    executadoPor: 'e2e-pdv',
+    tagsMigracaoEmpresa: () => tagsMigracao,
+  });
   await seedControle(servicos.controle, servicos.servidores);
   await servicos.controle.pool.query(`alter sequence seq_codigo_empresa restart with ${inicio + 1}`);
 
@@ -178,7 +210,8 @@ async function preparar(): Promise<void> {
     `insert into caixas (loja_id, numero, descricao)
      values ($1, 1, 'Caixa 01'), ($1, 2, 'Caixa 02'), ($1, 3, 'Caixa 03'), ($1, 4, 'Caixa 04'), ($1, 5, 'Caixa 05'),
             ($1, 6, 'Caixa 06'), ($1, 7, 'Caixa 07'), ($1, 8, 'Caixa 08'), ($1, 9, 'Caixa 09'), ($1, 10, 'Caixa 10'),
-            ($1, 11, 'Caixa 11') returning id`,
+            ($1, 11, 'Caixa 11'), ($1, 12, 'Caixa 12'), ($1, 13, 'Caixa 13'), ($1, 14, 'Caixa 14'),
+            ($1, 15, 'Caixa 15'), ($1, 16, 'Caixa 16'), ($1, 17, 'Caixa 17'), ($1, 18, 'Caixa 18') returning id`,
     [lojaId],
   );
   // O10 do dono (D39): o piloto roda na loja "Treino" dentro da empresa real, não fiscal. O e2e confere pelo ERP que as
@@ -215,6 +248,31 @@ async function preparar(): Promise<void> {
     lojaId,
   ]);
   await chamar('PUT', `/api/usuarios/${gerente!.id}/pin`, { pin: GERENTE.pin }, admin);
+
+  // Teste com dois caixas (F3-B70): a segunda loja, "Treino" e não fiscal como a primeira, com um caixa, o operador e o
+  // gerente nela também e o estoque próprio. O vale-troca emitido no caixa da loja 1 é usado no caixa da loja 2
+  // (`DoisCaixasE2ETests`); nenhum outro roteiro nem o PDV das tags antigas usa esta loja.
+  const loja2Id = await criarLoja(empresa.nomeBanco, 2, 'Loja 2 - Bairro');
+  await consultar(
+    empresa.nomeBanco,
+    "update lojas set treino = true, tipo_emissao = 'nao_fiscal' where id = $1",
+    [loja2Id],
+  );
+  const [caixaLoja2] = await consultar<{ id: string }>(
+    empresa.nomeBanco,
+    "insert into caixas (loja_id, numero, descricao) values ($1, 1, 'Caixa 01') returning id",
+    [loja2Id],
+  );
+  await consultar(
+    empresa.nomeBanco,
+    'insert into usuarios_lojas (usuario_id, loja_id) values ($1, $3), ($2, $3)',
+    [operador!.id, gerente!.id, loja2Id],
+  );
+  const [{ estoque_id: estoqueLoja2Id }] = (await consultar<{ estoque_id: string }>(
+    empresa.nomeBanco,
+    'select estoque_id from lojas where id = $1',
+    [loja2Id],
+  )) as [{ estoque_id: string }];
 
   const unidades = await chamar<Array<{ id: string; sigla: string }>>(
     'GET',
@@ -450,6 +508,11 @@ async function preparar(): Promise<void> {
       vendedor,
     },
     r4,
+    doisCaixas: {
+      loja2: { lojaId: loja2Id, estoqueId: estoqueLoja2Id, caixas: [caixaLoja2!.id] },
+      cpfCliente: CPF_DOIS_CAIXAS,
+      conexaoBanco: conexaoNpgsql(urlDoBanco(empresa.nomeBanco)),
+    },
     bancoControle,
     nomeBanco: empresa.nomeBanco,
   };
@@ -470,6 +533,7 @@ async function preparar(): Promise<void> {
       nomeBanco: empresa.nomeBanco,
       bancoControle,
       servicos,
+      produtoId: produto.id,
       pararApi: async () => {
         await recursos.app?.close();
         recursos.app = null;

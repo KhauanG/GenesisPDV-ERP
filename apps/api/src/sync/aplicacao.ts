@@ -202,6 +202,11 @@ export type DesfechoAplicacao =
       resultado: Record<string, unknown>;
       /** `performance.now()` logo depois de pegar a 7300001: o chamador mede até o `commit` (`MedidorTravaVersao`). */
       travaVersaoEm: number;
+      /**
+       * Quanto o `fn_trava_versao()` levou para voltar (F3-B66): a espera na fila da 7300001, com a ida e volta ao banco
+       * (~0,3 ms sem fila). Medida em todo evento, não amostrada.
+       */
+      travaVersaoEsperaMs: number;
     }
   | { status: 'retido'; codigo: 'DEPENDENCIA_PENDENTE'; mensagem: string };
 
@@ -299,6 +304,7 @@ export async function aplicarEvento(
   // Cadastros lidos fora da 7300001 (C6a): só o que grava fica sob a trava que serializa a empresa inteira.
   const preparado = handler.preparar ? await handler.preparar(ctx, payload.data as never) : undefined;
   // Trava de ordenação logo depois da do terminal e antes de qualquer `for update` (SYNC 8.3).
+  const travaPedidaEm = performance.now();
   await c.query('select fn_trava_versao()');
   const travaVersaoEm = performance.now();
   const inicio = await proximaVersao(c);
@@ -318,7 +324,14 @@ export async function aplicarEvento(
       resolucaoEntregueEm: opcoes.entregueNaResposta ? new Date() : null,
     })
     .where(eq(eventosRecebidos.eventoId, ev.evento_id));
-  return { status: 'aplicado', versaoNuvem: inicio, versaoNuvemFim: fim, resultado, travaVersaoEm };
+  return {
+    status: 'aplicado',
+    versaoNuvem: inicio,
+    versaoNuvemFim: fim,
+    resultado,
+    travaVersaoEm,
+    travaVersaoEsperaMs: travaVersaoEm - travaPedidaEm,
+  };
 }
 
 export interface Marcacao {
@@ -552,7 +565,7 @@ async function proximaVersao(c: ClienteEmpresa): Promise<number> {
  * Quanto tempo cada transação de evento segura a trava 7300001, de `fn_trava_versao()` ao `commit` (crítica da 1C,
  * item 6): a trava serializa toda gravação sincronizável da empresa (todos os caixas e o ERP), e a meta da SYNC 8.3 é
  * < 50 ms por venda de 10 itens. Janela das últimas `capacidade` amostras, por processo; o teste de carga (C13) lê o
- * p95 daqui.
+ * p95 daqui. O push guarda num segundo medidor a **espera** para pegá-la (`PushSync.medidorEsperaTrava`, F3-B66).
  */
 export class MedidorTravaVersao {
   private readonly amostras: number[] = [];
