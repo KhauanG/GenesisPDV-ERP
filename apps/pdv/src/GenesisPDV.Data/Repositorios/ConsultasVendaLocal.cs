@@ -606,9 +606,9 @@ public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
         var estoqueId = await db.Lojas.AsNoTracking().Where(l => l.Id == lojaId && l.ExcluidoEm == null).Select(l => (Guid?)l.EstoqueId)
             .FirstOrDefaultAsync(ct);
         var ids = resultado.Keys.ToList();
-        // A linha de um tipo que deixou de ser vendável sai do filtro do pull mas fica no espelho (sem a sombra da SYNC
-        // 6.11) com a última quantidade baixada: o tipo não vendável no espelho `tipos_estoque` não conta. O tipo que
-        // ainda não desceu conta (a linha só desce se o tipo era vendável na nuvem).
+        // A linha de um tipo que deixou de ser vendável sai do filtro do pull mas fica no espelho (até a ressincronização
+        // em sombra da SYNC 6.11, F3-B68, que a tira na troca) com a última quantidade baixada: o tipo não vendável no
+        // espelho `tipos_estoque` não conta. O tipo que ainda não desceu conta (a linha só desce se o tipo era vendável na nuvem).
         var naoVendaveis = db.Set<TipoEstoqueRegistro>().Where(t => !t.Vendavel && t.ExcluidoEm == null).Select(t => t.Id);
         var linhas = await db.Set<SaldoEstoqueRegistro>().AsNoTracking()
             .Where(s => s.EstoqueId == estoqueId && ids.Contains(s.ProdutoId) && s.VariacaoId == null && s.ExcluidoEm == null

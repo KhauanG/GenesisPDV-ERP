@@ -445,8 +445,11 @@ public sealed partial class CicloOnlineTests
         Assert.Equal(["executado", "executado", "falhou"], primeira.Select(a => a.Status));
         Assert.Equal(primeira.Select(a => a.Resultado?.GetRawText()), segunda.Select(a => a.Resultado?.GetRawText()));
         Assert.Equal(["Inventário amanhã às 7h"], mensagens);
-        Assert.Equal(0L, amb.Escalar("select cursor from estado_sincronizacao where fluxo = 'catalogo'"));
-        Assert.Equal(500L, amb.Escalar("select cursor from estado_sincronizacao where fluxo = 'acesso'"));
+        // Desde a 0.17.0 (F3-B68): o comando só marca o fluxo (o cursor fica; a sombra baixa do zero no ciclo e troca no fim).
+        Assert.Equal((500L, 1L), ((long)amb.Escalar("select cursor from estado_sincronizacao where fluxo = 'catalogo'")!,
+            (long)amb.Escalar("select ressincronizar from estado_sincronizacao where fluxo = 'catalogo'")!));
+        Assert.Equal((500L, 0L), ((long)amb.Escalar("select cursor from estado_sincronizacao where fluxo = 'acesso'")!,
+            (long)amb.Escalar("select ressincronizar from estado_sincronizacao where fluxo = 'acesso'")!));
         Assert.Equal(ProcessadorComandos.ErroNaoSuportado, primeira[2].Resultado!.Value.GetProperty("erro").GetString());
         Assert.Equal(3L, amb.Contar("comandos_recebidos"));
         Assert.Equal([mensagem, fluxo, logs], primeira.Select(a => a.ComandoId));

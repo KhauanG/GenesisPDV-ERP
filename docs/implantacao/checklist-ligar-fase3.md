@@ -54,3 +54,12 @@ ligada e a permissão `pdv.orcamento.criar`, já nos perfis e sem efeito na 0.16
 peso, combo e preço na importação vêm sozinhos com a versão; o teste no balcão está no `roteiro-pdv-0.16.1.md`. A mínima
 continua a da R4. Para desligar, a mesma tela: o `F9` volta a bipar no caixa no próximo pull (a tecla
 continua na tabela de Atalhos). O F3-B69 confere e fecha esta lista.
+
+## R6 (PDV 0.17.0; F3-B68)
+
+**Nada a ligar.** A ressincronização em sombra (o caixa baixa os cadastros de novo numa cópia separada, sem parar de
+vender, e tira o que saiu do filtro da loja) vem sozinha com a versão e vale para o pedido do ERP (Terminais › o caixa ›
+Ressincronizar) e para a nuvem restaurada. A impressão do orçamento pelo template da loja (F3-B76) também vem sozinha.
+Antes de atualizar os caixas: o roteiro da R6 aprovado na loja Treino (`roteiro-release-r6.md`). **A versão mínima
+continua a da R4** (`implantar.sh pdv minima 0.15.0`): um caixa abaixo da 0.17.0 segue vendendo, só sem tirar o que saiu
+do filtro. Teste rápido no balcão: o passo 3 do roteiro (ressincronizar o catálogo com uma venda aberta).

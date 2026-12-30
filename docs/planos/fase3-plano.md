@@ -3424,6 +3424,27 @@ confirmação do dono; (B) segurar a R5. **O corpo do PR e o pedido de liberaç�
   filtro some; disco cheio; o tempo da troca com 50 mil produtos; ensaio com a nuvem restaurada (F3-B71).
 - **Pronto:** um `ressincronizar_fluxo` de `catalogo` com o caixa vendendo, sem perder venda nem dado local.
 - **Depende de:** F3-B67, F3-B71, F3-B46, F3-B63.
+- **[Feito (F3-B68), 30/12/2026, PR-30]** README do PDV › decisão 149; SYNC 6.11, 17.4, 22.5; MD 4.4.12; PDV 32.3; sem
+  migração (nem EF nem Drizzle), sem chave, evento ou pacote novos; `<Version>` 0.17.0. Como descrito, com estes ajustes:
+  o comando passa a **só marcar** o fluxo (`ressincronizar = 1`, o pedido durável dos três gatilhos; o resultado vira
+  `{fluxos, sombra: true}`), e antes da carga concluída, na desativação e sem espaço no disco a marca vai pelo caminho
+  simples do F3-B71; a troca é **híbrida** (a tabela com até 2.000 linhas é regravada na transação e só a maior é
+  renomeada: cada `ALTER … RENAME` relê o esquema, ~6 ms, e as 25 tabelas do catálogo davam ~300 ms; com 50 mil
+  produtos, 24 ms); a linha preservada entra por `insert or replace` (a do espelho vence a da sombra); o pull normal do
+  fluxo também pausa durante a sombra, uma sombra por vez (o outro fluxo marcado espera a vez com o pull normal, sem
+  descartar a sombra em andamento; um pedido novo do mesmo fluxo a descarta); o teto abaixo do cursor no meio da sombra
+  a recomeça do 0; as `__velho` saem no fim de um ciclo seguinte com o caixa livre, e a abertura arruma as sobras antes
+  das migrações (uma falha nela não impede o caixa de abrir). Ficam também, entre as linhas que não voltaram, a pessoa
+  com venda em curso e o vale no pagamento dela (as seguras das purgas); com a nuvem restaurada, a linha preservada das
+  tabelas com adiamento ganha a marca `-cursor` do F3-B71 e a versão da sombra vai para a adiada mesmo menor. O disco
+  cheio (`SQLITE_FULL`) em qualquer passo, inclusive na cópia para as `__novo`, descarta a sombra e vai pelo caminho
+  simples; a troca que falha no banco local tenta de novo e desiste na terceira (ou logo, se não pode dar certo) com a
+  ocorrência `RESSINCRONIZACAO_SEM_SOMBRA`. O e_sqlite3 do PDV não tem a `dbstat`: o espaço é estimado pelas linhas do
+  fluxo. Efeito conhecido: na nuvem restaurada, um vale confirmado que ela perdeu sai do espelho até o reenvio dos
+  eventos o recriar. A R6: `ReleaseR6E2ETests` (o 13º caixa do `servidor.ts`), a matriz com a `pdv-v0.16.1`,
+  `AtualizacaoPdv0170Tests` (a atualização direta do 0.13.0 e da 0.16.1 com venda pendente e a volta à 0.16.1), as notas
+  `notas-versao-pdv-0.17.0.md`, o roteiro `roteiro-release-r6.md` e a R6 do `checklist-ligar-fase3.md` (nada a ligar).
+  Fora: o arquivo da sombra preso por outro programa no Windows (o Linux da sessão não simula).
 
 #### F3-B69 – Material curto de treinamento e a lista do que ligar (roadmap §14)
 - **Tamanho:** P · **Rigor:** enxuto (documentação)

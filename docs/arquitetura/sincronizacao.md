@@ -982,7 +982,7 @@ que uma linha que **deixa de pertencer** ao terminal não fique esquecida no PDV
 |---|---|---|
 | Colunas de filtro são imutáveis; mudar = excluir logicamente e criar outra linha | Modelo 6.4 regra 2 | `produtos_lojas.loja_id`, `configuracoes.loja_id`, `configuracoes.escopo`, `templates_documentos.loja_id`, `impressoras_destino.loja_id`, `atalhos_pdv.loja_id`, `lojas_banners.loja_id`, `taxas_entrega.loja_id`, `caixas.loja_id`, `certificados_digitais.loja_id`, `numeracoes_faixas.terminal_id`, `cobrancas_pix.terminal_id` (lista completa no modelo) |
 | Toque no pai: a linha dependente ganha `versao` nova na mesma transação | Modelo 6.4 regra 1 | `usuarios_lojas` excluída toca `usuarios` |
-| Mudança estrutural → comando `ressincronizar_fluxo` aos terminais afetados | Modelo 6.4 regra 3 | Troca de `lojas.estoque_id` (fluxos `estoque`, `catalogo` e `configuracao`, que leva a linha de `estoques` da loja), UF ou município da loja (`referencia`, `catalogo`), nova chave PDV no catálogo de configurações (`configuracao`), `tipos_estoque.vendavel` ou o tipo padrão alterado (`estoque`, terminais de todas as lojas; ERP 13.6 — sem a sombra da 6.11 no PDV, a linha que sai do filtro fica no espelho, por isso o ERP só tira o `vendavel` com saldo zero), `lojas_banners.exibir_em` alterado (`configuracao`), `lojas.tipo_emissao` deixa de ser `nfce` (o certificado sai do filtro — `configuracao`, e o PDV apaga o certificado local) |
+| Mudança estrutural → comando `ressincronizar_fluxo` aos terminais afetados | Modelo 6.4 regra 3 | Troca de `lojas.estoque_id` (fluxos `estoque`, `catalogo` e `configuracao`, que leva a linha de `estoques` da loja), UF ou município da loja (`referencia`, `catalogo`), nova chave PDV no catálogo de configurações (`configuracao`), `tipos_estoque.vendavel` ou o tipo padrão alterado (`estoque`, terminais de todas as lojas; ERP 13.6 — sem a sombra da 6.11, que só a 0.17.0 tem, a linha que sai do filtro fica no espelho dos caixas da 0.13.0 à 0.16.1, por isso o ERP continua só tirando o `vendavel` com saldo zero), `lojas_banners.exibir_em` alterado (`configuracao`), `lojas.tipo_emissao` deixa de ser `nfce` (o certificado sai do filtro — `configuracao`, e o PDV apaga o certificado local) |
 
 ### 6.8 Tombstones (exclusões)
 
@@ -1070,7 +1070,9 @@ eventosLocais.Publicar(new CadastrosAlterados(pagina.Fluxo));  // telas recarreg
 Gatilhos: comando `ressincronizar` (todos os fluxos) ou `ressincronizar_fluxo {fluxo}` (ERP 12.4, modelo 3.15.3),
 flag local `estado_sincronizacao.ressincronizar = 1` (o teto da nuvem abaixo do cursor, 6.3: até a 0.16.0 o fluxo
 esperava o suporte; desde a 0.16.1 o próprio caixa atende a marca no ciclo, 22.5 item 5), migração local que exige
-dados novos (17.4).
+dados novos (17.4). **Desde a 0.17.0 (F3-B68) a marca é o pedido durável dos três**: o comando só marca o fluxo (o
+resultado é `{fluxos, sombra: true}`), e o ciclo de pull a atende pela sombra depois da carga inicial; antes da carga
+concluída, na desativação e sem espaço no disco, pelo caminho simples da 0.16.1.
 
 Problema: refazer o pull do cursor 0 **sobre** o espelho atual não remove linhas que saíram do filtro sem tombstone
 (o objetivo da ressincronização). Apagar o espelho antes pararia o caixa. Solução — **ressincronização em sombra**:
@@ -1091,22 +1093,54 @@ Problema: refazer o pull do cursor 0 **sobre** o espelho atual não remove linha
       não reescrever as chaves estrangeiras de outras tabelas para `<tabela>__velho`):
       copia de `<tabela>` para `<tabela>__novo` as **linhas preservadas** (evento local pendente — as mesmas regras de
       6.10 — e linhas criadas localmente ainda não confirmadas; dezenas de linhas): preservada = `criado_localmente = 1`
-      ou evento local pendente, em qualquer espelho, e a versão da sombra dessa linha vai para `alteracoes_adiadas`. Depois,
+      ou evento local pendente, em qualquer espelho, e a versão da sombra dessa linha vai para `alteracoes_adiadas`. Entre
+      as que **não voltaram** na sombra também ficam as seguras das purgas: a pessoa com venda local em curso (cliente da
+      venda aberta, suspensa ou em pagamento) ou evento de venda dela a subir, com as filhas no fluxo `pessoas` (como a
+      purga de pessoa, MD 3.5.4), e o vale num pagamento de venda em curso (como a purga da janela). **Nuvem restaurada**
+      (a linha preservada com `versao` acima do cursor da sombra é da nuvem de antes do backup): nas tabelas com adiamento
+      (`vales`, `orcamentos`, `itens_orcamento`) ela ganha a marca `-cursor` do F3-B71 (decisão 143; o cursor local de
+      antes da troca), a versão da sombra vai para a adiada mesmo menor que a da linha, e as adiadas do fluxo com versão
+      acima do cursor da sombra (de antes do backup) saem; o movimento confirmado depois com a `versao_nuvem` baixa da
+      nuvem restaurada continua descontado, e a linha da nuvem entra quando o evento se resolve. Depois,
       `ALTER TABLE <tabela> RENAME TO <tabela>__velho; ALTER TABLE <tabela>__novo RENAME TO <tabela>;` para cada tabela
-      do fluxo, e `cursor` = cursor final da sombra. Duração típica: dezenas de milissegundos.
+      do fluxo, e `cursor` = cursor final da sombra. Duração típica: dezenas de milissegundos. **Troca híbrida (medida
+      no F3-B68):** cada `ALTER TABLE … RENAME` relê o esquema inteiro (~6 ms no banco do caixa), e as 25 tabelas do
+      `catalogo` davam ~300 ms; por isso a tabela com até 2.000 linhas no espelho e na sombra é **regravada** na
+      transação (`delete` + `insert … select` da `__novo`) e só a maior é renomeada. Com 50 mil produtos, a transação
+      levou 24 ms na sessão (só `produtos` renomeada). Na mesma transação: a reconstrução da pesquisa F2 marcada e a
+      ocorrência local `RESSINCRONIZACAO`.
    4. Retoma o pull do fluxo a partir do cursor da sombra (o que o espelho antigo tinha recebido depois disso desce de
       novo; o upsert é idempotente).
    5. Em segundo plano, com prioridade mínima: `DROP TABLE <tabela>__velho` (só com o caixa livre, sem venda
       `em_andamento`/`em_pagamento`) e reconstrução do FTS5 (`produtos_busca`; a `pessoas_busca` não existe) em lotes de
       5.000 linhas. Enquanto o FTS é refeito, a busca por nome é feita em memória (mais lenta, nunca bloqueia). Com
       `<tabela>__velho` descartada, os índices voltam ao nome do modelo EF (o sufixo `_g<n>` é provisório).
-3. `DETACH` e apaga o arquivo da sombra. Auditoria local `ressincronizacao` e `comandos_terminal.status = 'executado'`.
-   Uma queda de energia em qualquer passo é segura: antes da transação do passo 2.3 o espelho antigo continua em uso
-   (as tabelas `__novo` são descartadas e a sombra recomeça); depois dela, só restam passos de limpeza.
+3. `DETACH` e apaga o arquivo da sombra. A ocorrência local `RESSINCRONIZACAO` já foi gravada na transação do passo
+   2.3. O comando (`ressincronizar` ou `ressincronizar_fluxo`) já foi respondido `executado` quando marcou o fluxo, antes
+   da sombra começar (F3-B68): no ERP (12.4), "executado" quer dizer "marcado para ressincronizar", e a troca aparece na
+   ocorrência do terminal. Uma queda de energia em qualquer passo é segura: antes da transação do passo 2.3 o espelho
+   antigo continua em uso (as tabelas `__novo` são descartadas e a sombra recomeça); depois dela, só restam passos de
+   limpeza.
 
-Durante a troca de um fluxo ficam pausadas a purga e a recarga da janela de 90 dias e a purga de pessoa sem relevância
-dele. A ressincronização **nunca** mexe em `eventos_saida`, tabelas de movimento ou `sequencias_locais`. A sombra é do
-F3-B68 (PDV 0.17.0, D264); antes dela, a volta do cursor a 0 (17.4).
+Durante a sombra de um fluxo (o download e a troca) ficam pausados o pull normal dele, a purga e a recarga da janela de
+90 dias e a purga de pessoa sem relevância; uma sombra por vez, na ordem dos fluxos, no máximo 200 páginas por ciclo (o
+resto no ciclo seguinte, do cursor da sombra). O outro fluxo marcado **espera a vez** sem descartar a sombra em andamento
+(no ciclo, ele faz o pull normal do cursor de sempre, com a marca guardada); a sombra de um fluxo que não está mais
+marcado, ou de outro esquema, é descartada. Um `ressincronizar_fluxo` (ou `ressincronizar`) novo para o fluxo da sombra
+em andamento a descarta, e a sombra recomeça do 0 (a migração da nuvem que mandou o comando pode ter mudado o filtro
+no meio). A sombra retoma de onde parou (caixa fechado, rede caída); o teto da nuvem abaixo do cursor da sombra a
+recomeça do 0. Antes de começar, o PDV confere o espaço livre (o tamanho das tabelas do fluxo e dos índices delas vezes
+dois, mais 64 MB; pela `dbstat`, ou, no SQLite que o PDV leva, sem ela, pela soma dos bytes das linhas por cima, nunca
+mais que o banco inteiro): sem espaço, e com o disco cheio no meio do download ou da cópia para as `__novo`
+(`SQLITE_FULL`), a sombra sai e o fluxo vai pelo caminho simples da 0.16.1 (cursor 0 por cima, com a marca `-cursor`
+do F3-B71), com a ocorrência `RESSINCRONIZACAO_SEM_ESPACO`. Uma troca que falha no banco local tenta de novo no ciclo
+seguinte (a sombra conta as falhas); na terceira, ou logo na que não pode dar certo (um DDL fora da forma que a troca
+reescreve), a sombra sai e o fluxo vai pelo mesmo caminho simples, com a ocorrência `RESSINCRONIZACAO_SEM_SOMBRA`:
+nunca a cópia repetida em todo ciclo, nem o ciclo inteiro parado. Na abertura do caixa, antes do backup e das
+migrações, as `__novo` e `__velho` que sobraram saem e os índices voltam ao nome do modelo (uma falha nessa limpeza não
+impede o caixa de abrir: o ciclo tenta de novo); com migração pendente, a sombra sai primeiro. A ressincronização
+**nunca** mexe em `eventos_saida`, tabelas de movimento, tabelas só locais ou `sequencias_locais`. A sombra é do F3-B68
+(PDV 0.17.0, D264; README do PDV › decisão 149); antes dela, a volta do cursor a 0 (17.4).
 
 ### 6.12 Imagens de produto, logotipos e banners
 
@@ -4438,7 +4472,7 @@ fica para a 3F; a consulta à API antes de cancelar ou trocar venda antiga é a 
      seria ignorada). O PDV anterior descarta a tabela ou a coluna que não conhece sem travar o cursor, então com a API
      implantada antes os valores já ficaram abaixo dele. Até o F3-B71, `ressincronizar = 1` quer dizer "esperar o
      suporte" (teto menor que o cursor, 6.3) e o pull pula o fluxo; a migração local só usa essa marca a partir da sombra
-     (F3-B68). Primeiro caso: a migração EF
+     (F3-B68; desde a 0.17.0 a migração local só marca, e a sombra atende). Primeiro caso: a migração EF
      `FormasPagamentoLojas` (Fase 1C, C8b).
    - `eventos_saida`: só acréscimo de coluna; **nunca** reescreve `payload` nem `payload_sha256`.
    - `sequencias_locais`, `identidade_terminal`: só acréscimo.
@@ -5240,7 +5274,8 @@ plataforma `db:pos-restauracao --empresa <codigo>`):
      `vendas_status_pdv`, só as da janela de 90 dias): sem ele, a linha que o caixa guarda com `versao` maior que a restaurada
      nunca seria substituída, nem com o cursor em 0.
 2. Comando `ressincronizar` para todos os terminais `ativo` e `desativando` (`enfileirarComandos`; ressincronização em
-   sombra, 6.11, quando o F3-B68 chegar), que também limpa a marca do caixa.
+   sombra, 6.11, desde a 0.17.0: o comando marca o fluxo e o caixa baixa na sombra; até a 0.16.1, cursor 0 com a marca
+   limpa).
 3. Os PDVs fazem push normalmente: a nuvem responde `fora_de_ordem` com `proxima_sequencia_esperada` menor; o PDV vê
    que tem esses eventos **confirmados com payload** e os reenvia (8.6). Os que não tiverem mais payload viram lacuna
    declarada pelo suporte.
@@ -5257,7 +5292,10 @@ plataforma `db:pos-restauracao --empresa <codigo>`):
    refletido sem estar no saldo); as linhas adiadas das tabelas do fluxo são descartadas (o pull do cursor 0 manda a
    linha restaurada de novo); cursor 0, a marca e o erro limpos e a ocorrência `NUVEM_RESTAURADA` no log local; o fluxo
    baixa tudo de novo no mesmo ciclo, e a nuvem vence. Uma vez por fluxo e ciclo. Na carga inicial, a tentativa que detecta para (o login continua bloqueado) e a seguinte atende a marca. As
-   versões anteriores (até a 0.16.0) esperam o comando `ressincronizar`.
+   versões anteriores (até a 0.16.0) esperam o comando `ressincronizar`. **Desde a 0.17.0** (F3-B68), depois da carga
+   inicial, a marca vai pela sombra (6.11): a nuvem vence também no que saiu, e o vale confirmado que a nuvem perdeu sai
+   do espelho até o reenvio dos eventos (item 3) o recriar e ele descer de novo; o caminho acima fica para a carga
+   inicial, a desativação e a falta de espaço no disco.
 
 O comando é do F3-B71 (D262; README da API › decisão 295): `apps/api/src/database/pos-restauracao.ts` e a CLI
 `db:pos-restauracao` (na VPS, `implantar.sh tarefa pos-restauracao --empresa <codigo>`), na ordem 1 (o salto e o toque),
@@ -5267,8 +5305,8 @@ do JS menos uma folga. Roda com a API parada: o `implantar.sh` recusa com o cont
 recusa com a role de runtime conectada ao banco, antes de começar e de novo antes de cada passo (a API ociosa não tem
 conexão aberta com a empresa, por isso só esta conferência não bastaria); depois do
 `migrar-empresas` e antes de a API subir (`infra/producao/README.md` › Restaurar); repetir é seguro e a saída só tem
-contagens. O cadastro criado no ERP depois do backup continua no caixa até a sombra; recriar o produto nesse
-intervalo deixa dois no caixa com o mesmo código.
+contagens. O cadastro criado no ERP depois do backup continua no caixa até a sombra (a 0.17.0 o tira na troca; os
+caixas da 0.16.1 para trás o mantêm); recriar o produto nesse intervalo deixa dois no caixa com o mesmo código.
 
 ---
 

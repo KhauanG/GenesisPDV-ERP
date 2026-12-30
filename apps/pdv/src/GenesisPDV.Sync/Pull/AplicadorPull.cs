@@ -64,10 +64,6 @@ public sealed class AplicadorPull(FabricaPdvDb fabrica, IRelogio relogio, ILogge
     private const string ColunaVersao = "versao";
     private const string ColunaCriadoLocalmente = "criado_localmente";
 
-    /// <summary>Situações do evento que ainda vai subir e seguram a purga da pessoa (MD 3.5.4); constantes, nunca da rede.</summary>
-    private static readonly string EmCurso = string.Join(", ",
-        new[] { StatusEventoSaida.Pendente, StatusEventoSaida.Enviando, StatusEventoSaida.ErroTemporario }.Select(s => $"'{s}'"));
-
     /// <summary>Filhas que descem pela relevância da pessoa (fluxo <c>pessoas</c>, MD 6.2).</summary>
     private static readonly string[] FilhasPessoa =
     [
@@ -76,37 +72,10 @@ public sealed class AplicadorPull(FabricaPdvDb fabrica, IRelogio relogio, ILogge
     ];
 
     /// <summary>
-    /// O evento local do vale ainda pendente (SYNC 6.10): a subir ou recusado e não descartado no ERP; o do próprio
-    /// agregado (os <c>vale.*</c>) ou o que leva um movimento dele (a venda, o cancelamento, a troca). <c>$id</c> é o vale.
+    /// Tabelas cuja linha o pull adia enquanto o agregado tem evento local pendente (MD 4.4.12; F3-B46, F3-B63; as
+    /// consultas ficam em <see cref="PendenciasLocais"/>, com as da troca da sombra, F3-B68).
     /// </summary>
-    private static readonly string ValePendenteSql = $"""
-        select exists (select 1 from eventos_saida e where e.agregado_id = $id and {Pendente("e")})
-            or exists (select 1 from movimentos_vale m join eventos_saida e on e.id = m.evento_id where m.vale_id = $id and {Pendente("e")})
-        """;
-
-    /// <summary>
-    /// O evento local do orçamento ainda pendente (F3-B63; SYNC 6.10): o <c>orcamento.criado_no_caixa</c> ou o
-    /// <c>orcamento.convertido</c> (os dois com o agregado <c>orcamento</c>). <c>$id</c> é o orçamento.
-    /// </summary>
-    private static readonly string OrcamentoPendenteSql = $"""
-        select exists (select 1 from eventos_saida e where e.agregado_tipo = 'orcamento' and e.agregado_id = $id and {Pendente("e")})
-        """;
-
-    /// <summary>
-    /// Tabelas cuja linha o pull adia enquanto o agregado tem evento local pendente (MD 4.4.12; F3-B46, F3-B63): a coluna
-    /// da linha que dá o agregado (o próprio <c>id</c>, ou o <c>orcamento_id</c> do item) e a consulta da pendência.
-    /// </summary>
-    private static readonly Dictionary<string, (string ColunaAgregado, string PendenteSql)> TabelasComAdiamento = new(StringComparer.Ordinal)
-    {
-        ["vales"] = ("id", ValePendenteSql),
-        ["orcamentos"] = ("id", OrcamentoPendenteSql),
-        ["itens_orcamento"] = ("orcamento_id", OrcamentoPendenteSql),
-    };
-
-    private static string Pendente(string e) =>
-        $"({e}.status in ('{StatusEventoSaida.Pendente}', '{StatusEventoSaida.Enviando}', '{StatusEventoSaida.ErroTemporario}') " +
-        $"or ({e}.status = '{StatusEventoSaida.Rejeitado}' " +
-        $"and coalesce(case when json_valid({e}.resultado) then json_extract({e}.resultado, '$.descartado') end, 0) <> 1))";
+    private static IReadOnlyDictionary<string, (string ColunaAgregado, string PendenteSql)> TabelasComAdiamento => PendenciasLocais.TabelasComAdiamento;
 
     /// <summary>Tabela com janela por tempo de cada fluxo (D90; MD 6.2): purgada na última página, recarregada no fluxo parado.</summary>
     private static readonly Dictionary<string, string> TabelaComJanela = new(StringComparer.Ordinal)
@@ -205,7 +174,7 @@ public sealed class AplicadorPull(FabricaPdvDb fabrica, IRelogio relogio, ILogge
     /// estar no saldo do espelho (com a marca, só enquanto a linha da nuvem não chegou: decisão 143).
     /// </para>
     /// </summary>
-    private static readonly string PendentesPorAgregado = $"select e.agregado_id from eventos_saida e where e.agregado_id is not null and {Pendente("e")}";
+    private static string PendentesPorAgregado => PendenciasLocais.PendentesPorAgregado;
 
     /// <summary>
     /// A marca <c>ressincronizar = 1</c> atendida no próprio caixa (F3-B71; SYNC 6.3, 22.5; README › decisão 142): o teto
@@ -324,8 +293,32 @@ public sealed class AplicadorPull(FabricaPdvDb fabrica, IRelogio relogio, ILogge
         return zeradas;
     }
 
+    /// <summary>
+    /// Aplica a página na sombra da ressincronização (F3-B68; SYNC 6.11), e não no espelho em uso: o mesmo upsert por versão
+    /// sobre as tabelas do fluxo no <c>pdv_ressinc.db</c>, com o cursor da sombra na mesma transação. Nada do que depende do
+    /// estado local roda aqui (as adiadas, o adiamento, a marca do cadastro rápido, as purgas, as janelas, o índice da
+    /// pesquisa): a troca preserva as linhas locais por regra e marca a reconstrução da pesquisa, e as purgas e as janelas
+    /// rodam no ciclo seguinte, sobre o espelho trocado.
+    /// </summary>
+    public async Task<ResultadoPagina> AplicarNaSombraAsync(string stringConexaoSombra, RespostaPull pagina, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(stringConexaoSombra);
+        ArgumentNullException.ThrowIfNull(pagina);
+        await using var conexao = new SqliteConnection(stringConexaoSombra);
+        await conexao.OpenAsync(ct);
+        await ExecutarAsync(conexao, null, SombraRessincronizacao.Pragmas, ct);
+        await using var tx = (SqliteTransaction)await conexao.BeginTransactionAsync(ct);
+        var resultado = await AplicarAsync(conexao, tx, pagina, ct, sombra: true);
+        await SombraRessincronizacao.GravarPaginaAsync(conexao, tx, pagina.NovoCursor, pagina.Alteracoes.Count, ct);
+        await tx.CommitAsync(ct);
+        return resultado;
+    }
+
     /// <summary>Aplica as alterações na transação de quem chama (sem tocar o cursor).</summary>
-    public async Task<ResultadoPagina> AplicarAsync(SqliteConnection conexao, SqliteTransaction tx, RespostaPull pagina, CancellationToken ct = default)
+    public Task<ResultadoPagina> AplicarAsync(SqliteConnection conexao, SqliteTransaction tx, RespostaPull pagina, CancellationToken ct = default) =>
+        AplicarAsync(conexao, tx, pagina, ct, sombra: false);
+
+    private async Task<ResultadoPagina> AplicarAsync(SqliteConnection conexao, SqliteTransaction tx, RespostaPull pagina, CancellationToken ct, bool sombra)
     {
         ArgumentNullException.ThrowIfNull(conexao);
         ArgumentNullException.ThrowIfNull(pagina);
@@ -340,7 +333,8 @@ public sealed class AplicadorPull(FabricaPdvDb fabrica, IRelogio relogio, ILogge
             ["categorias"] = new(StringComparer.Ordinal),
         };
         int gravadas = 0, ignoradas = 0;
-        var temAdiadas = (await ColunasLocaisAsync(conexao, tx, "alteracoes_adiadas", ct)).Count > 0;
+        // Na sombra não há adiadas nem adiamento (a sombra só tem as tabelas do fluxo): a troca cuida das linhas locais.
+        var temAdiadas = !sombra && (await ColunasLocaisAsync(conexao, tx, "alteracoes_adiadas", ct)).Count > 0;
         // As adiadas liberadas (o evento confirmado ou descartado) vêm antes da página: a mesma linha mais nova na página
         // ganha pelo upsert por versão.
         var liberadas = temAdiadas ? await AdiadasLiberadasAsync(conexao, tx, ct) : [];
@@ -411,6 +405,11 @@ public sealed class AplicadorPull(FabricaPdvDb fabrica, IRelogio relogio, ILogge
                 {
                     relevanciasExcluidas.Add(Guid.Parse(pessoaId).ToString("D"));
                 }
+            }
+
+            if (sombra)
+            {
+                return new ResultadoPagina(pagina.Alteracoes.Count, gravadas, ignoradas, 0);
             }
 
             // O cliente do cadastro rápido do caixa (F3-B38; MD 4.4.9) cuja pessoa definitiva chegou nesta página (pelo id,
@@ -489,7 +488,7 @@ public sealed class AplicadorPull(FabricaPdvDb fabrica, IRelogio relogio, ILogge
     }
 
     /// <summary>
-    /// O agregado tem evento local pendente (<see cref="ValePendenteSql"/>, <see cref="OrcamentoPendenteSql"/>): a linha que
+    /// O agregado tem evento local pendente (<see cref="PendenciasLocais.ValePendenteSql"/>, <see cref="PendenciasLocais.OrcamentoPendenteSql"/>): a linha que
     /// desce fica adiada.
     /// </summary>
     private static async Task<bool> AgregadoPendenteAsync(SqliteConnection conexao, SqliteTransaction tx, string pendenteSql, string agregadoId, CancellationToken ct)
@@ -821,11 +820,8 @@ public sealed class AplicadorPull(FabricaPdvDb fabrica, IRelogio relogio, ILogge
             return false;
         }
 
-        await using (var pendente = Comando(conexao, tx, $"""
-            select exists (select 1 from vendas where cliente_id = $p and status not in ('finalizada', 'cancelada') and excluido_em is null)
-                or exists (select 1 from eventos_saida e where e.status in ({EmCurso})
-                           and (e.agregado_id = $p or e.agregado_id in (select v.id from vendas v where v.cliente_id = $p)))
-            """, pessoaId))
+        // A mesma segura da linha da pessoa na troca da sombra (F3-B68).
+        await using (var pendente = Comando(conexao, tx, $"select {PendenciasLocais.PessoaEmCurso("$p")}", pessoaId))
         {
             if (Convert.ToInt64(await pendente.ExecuteScalarAsync(ct), System.Globalization.CultureInfo.InvariantCulture) == 1)
             {

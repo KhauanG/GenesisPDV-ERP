@@ -4828,6 +4828,11 @@ supervisor"), nunca código técnico sozinho (o código fica no log).
 - Se outro operador logar, a venda recuperada fica **suspensa** (não se perde) e aparece na gestão de vendas. A partir
   do PDV 0.14.0 (F3-B23, com o recurso da onda R3): fora do limite de vendas em aberto, com a auditoria `venda_suspensa`
   e o aviso na tela; a que não se suspende (pagamento eletrônico lançado, nenhum item ativo) reabre como antes.
+- **Ressincronização em sombra interrompida** (PDV 0.17.0; F3-B68; SYNC 6.11; README do PDV › decisão 149): a queda
+  durante o download ou a troca nunca deixa o caixa sem cadastro. Na abertura, antes do backup e das migrações, as
+  tabelas provisórias (`__novo`, `__velho`) saem e os índices voltam ao nome do modelo; a sombra (`pdv_ressinc.db`)
+  retoma no ciclo de pull de onde parou, ou recomeça do zero se o esquema mudou. A venda em andamento durante a troca
+  segue normal (a troca segura a escrita por dezenas de milissegundos).
 
 ### 32.4 Desempenho (metas)
 

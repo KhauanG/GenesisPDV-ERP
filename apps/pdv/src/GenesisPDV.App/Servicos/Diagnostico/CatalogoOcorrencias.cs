@@ -55,6 +55,21 @@ public static class CatalogoOcorrencias
             "Nada a fazer no caixa: ele baixou de novo os cadastros e ficou com os da nuvem; o que foi vendido aqui e ainda não " +
             "subiu continua guardado e sobe sozinho. Avise o suporte: um produto cadastrado no ERP depois do backup pode ter de " +
             "ser conferido (o caixa ainda o mostra)."),
+        [CodigoOcorrencia.Ressincronizacao.Codigo] = new(
+            "Cadastros baixados de novo",
+            "Nada a fazer: o caixa baixou de novo do ERP um grupo de cadastros (a pedido do ERP, depois de uma restauração da " +
+            "nuvem ou de uma atualização) e trocou o que tinha pelo novo, sem parar de vender. O que foi criado aqui e ainda não " +
+            "subiu ficou guardado; o que o ERP não manda mais para esta loja saiu do caixa."),
+        [CodigoOcorrencia.RessincronizacaoSemEspaco.Codigo] = new(
+            "Pouco espaço para baixar os cadastros",
+            "O caixa baixou de novo os cadastros por cima dos que tinha, porque falta espaço no disco para a cópia separada. " +
+            "Libere espaço (confira no Painel de saúde, aba 0) e peça de novo pelo ERP (Terminais › o caixa › Ressincronizar): " +
+            "só assim sai do caixa um cadastro que o ERP não manda mais para esta loja."),
+        [CodigoOcorrencia.RessincronizacaoSemSombra.Codigo] = new(
+            "Cadastros baixados por cima",
+            "O caixa não conseguiu trocar os cadastros pela cópia separada e baixou de novo por cima dos que tinha, sem parar de " +
+            "vender. Se repetir, chame o suporte com o código do terminal (aba 9 Sobre o terminal): um cadastro que o ERP não " +
+            "manda mais para esta loja pode continuar no caixa até a próxima ressincronização."),
         [CodigoOcorrencia.Recuperacao.Codigo] = new(
             "Numeração recuperada",
             "O caixa ajustou a numeração depois de uma restauração ou de uma perda de dados (para não repetir número de venda). " +

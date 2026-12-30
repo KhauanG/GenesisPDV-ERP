@@ -108,6 +108,25 @@ public sealed class CodigoOcorrencia
     /// </summary>
     public static CodigoOcorrencia NuvemRestaurada { get; } = new("NUVEM_RESTAURADA", OrigensOcorrencia.Sync);
 
+    /// <summary>
+    /// O caixa trocou o espelho de um fluxo pelo baixado de novo do zero (ressincronização em sombra, F3-B68; SYNC 6.11):
+    /// por comando do ERP, pela nuvem restaurada ou por migração local. O detalhe tem as linhas novas, as que saíram, as
+    /// preservadas (criadas aqui ou com evento pendente) e o tempo da troca.
+    /// </summary>
+    public static CodigoOcorrencia Ressincronizacao { get; } = new("RESSINCRONIZACAO", OrigensOcorrencia.Sync);
+
+    /// <summary>
+    /// Sem espaço no disco para a sombra (F3-B68; SYNC 6.11): o fluxo baixou de novo por cima do espelho, como antes da
+    /// 0.17.0 (o que saiu do filtro sem exclusão fica no caixa até a próxima ressincronização com espaço).
+    /// </summary>
+    public static CodigoOcorrencia RessincronizacaoSemEspaco { get; } = new("RESSINCRONIZACAO_SEM_ESPACO", OrigensOcorrencia.Sync);
+
+    /// <summary>
+    /// A troca da sombra não deu certo (F3-B68; SYNC 6.11: falhou no banco local algumas vezes seguidas, ou não pode dar
+    /// certo): a sombra saiu e o fluxo baixou de novo por cima do espelho, como antes da 0.17.0.
+    /// </summary>
+    public static CodigoOcorrencia RessincronizacaoSemSombra { get; } = new("RESSINCRONIZACAO_SEM_SOMBRA", OrigensOcorrencia.Sync);
+
     /// <summary>A recuperação da 22.1 no handshake (regressão, perda provável ou restauração): o salto da numeração.</summary>
     public static CodigoOcorrencia Recuperacao { get; } = new("RECUPERACAO_NUMERACAO", OrigensOcorrencia.Sync);
 
@@ -151,7 +170,7 @@ public sealed class CodigoOcorrencia
     public static IReadOnlyList<CodigoOcorrencia> Todos { get; } =
     [
         ImpressaoFalhou, ImpressaoFalhouSemFila, FilaImpressaoParou, ConfiguracaoAlterada, GavetaFalhou, GavetaVoltou, RegistroRecusado, RegistroResolvidoErp,
-        ComandoFalhou, MensagemErp, NuvemRestaurada, Recuperacao, BackupFalhou, BackupCopiaFalhou, BackupManual, RestauradoOffline, PinForaDosLimites,
+        ComandoFalhou, MensagemErp, NuvemRestaurada, Ressincronizacao, RessincronizacaoSemEspaco, RessincronizacaoSemSombra, Recuperacao, BackupFalhou, BackupCopiaFalhou, BackupManual, RestauradoOffline, PinForaDosLimites,
         ParametroAlterado, PacoteGerado, AtalhoInvalido, ErroInesperado,
     ];
 
