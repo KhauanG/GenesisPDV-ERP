@@ -494,9 +494,11 @@ describe('erros do PostgreSQL → códigos da SYNC 11.2 (T14)', () => {
 });
 
 describe('tempo com a trava 7300001 presa (crítica da 1C, item 6)', () => {
-  it('cada evento aplicado pelo push entra no medidor', async () => {
+  it('cada evento aplicado pelo push entra no medidor (e no da espera para pegá-la, F3-B66)', async () => {
     const medidor = amb.servicos.push.medidorTrava;
+    const espera = amb.servicos.push.medidorEsperaTrava;
     const antes = medidor.resumo().total;
+    const esperasAntes = espera.resumo().total;
     const r = await push([
       evento('auditoria.registros', { registros: [], logins: [] }),
       evento('auditoria.registros', { registros: [], logins: [] }),
@@ -506,5 +508,7 @@ describe('tempo com a trava 7300001 presa (crítica da 1C, item 6)', () => {
     expect(resumo.total).toBe(antes + 2);
     expect(resumo.p95).not.toBeNull();
     expect(resumo.p95!).toBeGreaterThanOrEqual(0);
+    expect(espera.resumo().total).toBe(esperasAntes + 2);
+    expect(espera.resumo().maximo!).toBeGreaterThanOrEqual(0);
   });
 });

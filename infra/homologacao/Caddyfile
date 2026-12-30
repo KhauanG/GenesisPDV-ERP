@@ -1,0 +1,11 @@
+# TLS automático (Let's Encrypt) nos dois nomes da homologação; o banco não passa por aqui.
+{$API_DOMINIO} {
+	reverse_proxy api:3000
+}
+
+{$ERP_DOMINIO} {
+	# A API na origem do ERP (cookie de refresh SameSite=Strict em /api/auth, sem CORS), como o Traefik da produção.
+	@api path /api/* /saude
+	reverse_proxy @api api:3000
+	reverse_proxy web:8080
+}

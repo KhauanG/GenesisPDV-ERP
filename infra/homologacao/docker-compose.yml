@@ -1,0 +1,86 @@
+# Homologação no servidor da Oracle (D106 = A, opcional pela D267; F3-B66): a API, o ERP e o PostgreSQL 18 no mesmo
+# limite do genesis-postgres da produção (512 MB e os mesmos parâmetros), com dados inventados e TLS pelo Caddy. O banco
+# não publica porta (só a rede interna), e os segredos são gerados no próprio servidor pelo montar-ambiente.sh
+# (homolog.env, 600, nunca os da produção). Uso: pelo montar-ambiente.sh (README desta pasta).
+name: genesis-homolog
+
+services:
+  postgres:
+    image: postgres:18.7-alpine3.25
+    command:
+      - postgres
+      - -c
+      - max_connections=100
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - effective_cache_size=256MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=64MB
+    environment:
+      POSTGRES_USER: genesis
+      POSTGRES_DB: genesis_control
+    env_file: [./homolog-postgres.env]
+    volumes:
+      - dados:/var/lib/postgresql
+    networks: [interna]
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-q', '-U', 'genesis', '-d', 'genesis_control', '-h', '127.0.0.1']
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 6
+    mem_limit: 512m
+    memswap_limit: 512m
+    shm_size: 128m
+    restart: unless-stopped
+
+  api:
+    image: genesis-api:homolog
+    init: true
+    env_file: [./homolog.env]
+    environment:
+      AMBIENTE: homologacao
+      PORTA: '3000'
+      TRUST_PROXY: '1'
+      COOKIE_SEGURO: 'true'
+      CORS_ORIGENS: https://${ERP_DOMINIO:?defina ERP_DOMINIO}
+      ERP_URL: https://${ERP_DOMINIO:?defina ERP_DOMINIO}
+      NODE_OPTIONS: --max-old-space-size=1536
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [interna, borda]
+    mem_limit: 1984m
+    memswap_limit: 1984m
+    restart: unless-stopped
+
+  web:
+    image: genesis-web:homolog
+    networks: [borda]
+    mem_limit: 128m
+    memswap_limit: 128m
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2.10-alpine
+    environment:
+      ERP_DOMINIO: ${ERP_DOMINIO:?defina ERP_DOMINIO}
+      API_DOMINIO: ${API_DOMINIO:?defina API_DOMINIO}
+    ports: ['80:80', '443:443']
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificados:/data
+    networks: [borda]
+    restart: unless-stopped
+
+networks:
+  interna:
+    internal: true
+  borda: {}
+
+volumes:
+  dados: {}
+  certificados: {}

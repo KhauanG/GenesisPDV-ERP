@@ -51,7 +51,8 @@ function expressaoColuna(c: PgColumn): SQL {
   }
 }
 
-function consultaTabela(
+/** A consulta de uma tabela do fluxo numa página (exportada para o `EXPLAIN` da carga do pull, F3-B66). */
+export function consultaTabela(
   def: TabelaFluxo,
   escopo: EscopoTerminal,
   desde: number,

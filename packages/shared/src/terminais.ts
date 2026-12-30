@@ -51,6 +51,90 @@ export function comPendencias(
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Ritmo das pendências (ERP 12.4; F3-B66, D266)
+
+/**
+ * Uma leitura das pendências pela tela do detalhe (que se atualiza a cada 30 s): o heartbeat que trouxe o número
+ * (`ultimoHeartbeatEm`, em ms) e os eventos pendentes dele. A tela guarda uma leitura por heartbeat, só enquanto
+ * está aberta: sem tabela nem histórico (o gráfico ficou fora, D266).
+ */
+export interface LeituraPendencias {
+  heartbeatEm: number;
+  pendentes: number;
+}
+
+/**
+ * O ritmo entre as leituras: `zerado` (nada pendente), `sem_heartbeat` (o último heartbeat já passou do limite de
+ * online, `LIMIARES_CONEXAO.onlineMs`: não vem leitura nova até o caixa voltar a se comunicar, e o ritmo de antes não
+ * vale mais; `desdeEm` é esse heartbeat), `primeira_leitura` (ainda sem duas leituras para comparar), `caindo` (quantos
+ * baixam por minuto e quantos minutos faltam nesse ritmo) ou `parado` (não baixou desde `desdeEm`: o heartbeat em que
+ * baixou pela última vez, ou a primeira leitura da tela se não baixou nenhuma vez).
+ */
+export type RitmoPendencias =
+  | { tipo: 'zerado' }
+  | { tipo: 'sem_heartbeat'; desdeEm: number }
+  | { tipo: 'primeira_leitura' }
+  | { tipo: 'caindo'; porMinuto: number; faltamMin: number }
+  | { tipo: 'parado'; desdeEm: number };
+
+/** A janela do ritmo: compara a última leitura com a mais antiga dos últimos 5 min (um lote lento não zera a conta). */
+export const JANELA_RITMO_PENDENCIAS_MS = 5 * 60_000;
+
+/** Quanto tempo a tela guarda as leituras (o "sem baixar há" vem da âncora, que fica mesmo fora disso). */
+export const JANELA_LEITURAS_PENDENCIAS_MS = 30 * 60_000;
+
+/**
+ * O ritmo das pendências pelas leituras da tela, em ordem de heartbeat (ERP 12.4), na hora `agora` (ms): com o último
+ * heartbeat velho, `sem_heartbeat` em vez do último ritmo calculado, que ficaria na tela sem prazo.
+ */
+export function ritmoPendencias(leituras: readonly LeituraPendencias[], agora: number): RitmoPendencias {
+  const ultima = leituras.at(-1);
+  if (!ultima) return { tipo: 'primeira_leitura' };
+  if (ultima.pendentes <= 0) return { tipo: 'zerado' };
+  if (agora - ultima.heartbeatEm >= LIMIARES_CONEXAO.onlineMs) {
+    return { tipo: 'sem_heartbeat', desdeEm: ultima.heartbeatEm };
+  }
+  if (leituras.length < 2) return { tipo: 'primeira_leitura' };
+  const inicio =
+    leituras.find((l) => ultima.heartbeatEm - l.heartbeatEm <= JANELA_RITMO_PENDENCIAS_MS && l !== ultima) ??
+    leituras.at(-2)!;
+  const minutos = (ultima.heartbeatEm - inicio.heartbeatEm) / 60_000;
+  const baixaram = inicio.pendentes - ultima.pendentes;
+  if (baixaram > 0 && minutos > 0) {
+    const porMinuto = baixaram / minutos;
+    return { tipo: 'caindo', porMinuto, faltamMin: Math.ceil(ultima.pendentes / porMinuto) };
+  }
+  return { tipo: 'parado', desdeEm: leituras[ancoraParado(leituras)]!.heartbeatEm };
+}
+
+/** A leitura de onde o "sem baixar há" conta: a última em que baixou, ou a primeira (índice 0) se não baixou. */
+function ancoraParado(leituras: readonly LeituraPendencias[]): number {
+  for (let i = leituras.length - 1; i > 0; i--)
+    if (leituras[i]!.pendentes < leituras[i - 1]!.pendentes) return i;
+  return 0;
+}
+
+/**
+ * Junta a leitura nova às da tela: uma por heartbeat (a tela relê a cada 30 s e o heartbeat pode não ter vindo),
+ * em ordem, e só as dos últimos 30 min (`JANELA_LEITURAS_PENDENCIAS_MS`, o bastante para o ritmo de 5 min), **mais a
+ * âncora do "sem baixar há"** (a leitura em que baixou pela última vez, ou a primeira da tela), que fica mesmo mais
+ * velha: com a fila parada por 2 h, a tela diz 2 h, não os 30 min do corte. Sem heartbeat, não muda nada.
+ */
+export function juntarLeituraPendencias(
+  leituras: readonly LeituraPendencias[],
+  heartbeatEm: string | null | undefined,
+  pendentes: number,
+): LeituraPendencias[] {
+  const em = instante(heartbeatEm);
+  if (em === null) return [...leituras];
+  const ultima = leituras.at(-1);
+  if (ultima && ultima.heartbeatEm >= em) return [...leituras];
+  const todas = [...leituras, { heartbeatEm: em, pendentes }];
+  const ancora = ancoraParado(todas);
+  return todas.filter((l, i) => i === ancora || em - l.heartbeatEm <= JANELA_LEITURAS_PENDENCIAS_MS);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Entradas
 
 export const VALIDADES_CODIGO_ATIVACAO = [1, 24, 72] as const;
@@ -447,6 +531,11 @@ export interface TerminalDetalhe extends TerminalResumo {
   revogadoPorNome: string | null;
   substituidoPorTerminalId: string | null;
   ultimoHeartbeatEm: string | null;
+  /**
+   * O evento pendente mais antigo no caixa (`terminais.evento_mais_antigo_em`, do último heartbeat; F3-B66): há
+   * quanto tempo a fila do caixa não sobe toda. `null` = nada pendente ou caixa antigo que não informa.
+   */
+  eventoMaisAntigoEm: string | null;
   cursorPull: Partial<Record<Fluxo, number>> | null;
   estadoLocal: string | null;
   ultimoErro: string | null;

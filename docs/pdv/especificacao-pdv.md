@@ -4836,7 +4836,9 @@ barras; PDV headless em Linux, API e PostgreSQL na mesma máquina; `apps/api/tes
 carga inicial em 3,8 s com o banco local em 10,6 MB; busca por código p95 7,1 ms (300 códigos) e F2 por texto p95
 23 ms (50 palavras); venda de 1 a 4 itens, do primeiro bipe ao caixa livre pelo teclado simulado (inclui o pagamento e,
 no PIX, a liberação do gerente), p50 0,59 s e p95 1,6 s; outbox vazio 0,5 s depois do fechamento. A meta de 150 ms com
-50 mil produtos continua sem medição (o catálogo da loja tem 1,7 mil).
+50 mil produtos foi medida na sessão com o PDV headless e 200 promoções vigentes (o catálogo da loja tem 1,7 mil): no
+F3-B36, p95 de 95 a 110 ms; no F3-B66, com o código do fim da Fase 3, mediana 50,5 ms e p95 62,5 ms (README do PDV ›
+decisões 127 e 147). Falta repetir no caixa da loja Treino.
 
 ### 32.5 Backup local — Fase PDV-1
 

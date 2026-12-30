@@ -9,8 +9,11 @@ import {
   ALERTA_RELOGIO_SUSPEITO,
   ALERTA_TOKEN_ANTERIOR_REUTILIZADO,
   FLUXOS,
+  juntarLeituraPendencias,
+  ritmoPendencias,
   SALTO_SEGURANCA_NUMERACAO,
   statusConexao,
+  type LeituraPendencias,
   type ModoRevogacao,
   type TerminalDetalhe,
 } from '@genesis/shared';
@@ -37,9 +40,14 @@ import {
 import { useDocumentTitle } from '@mantine/hooks';
 import { modals } from '@mantine/modals';
 import { IconAlertTriangle, IconArrowLeft, IconChevronDown } from '@tabler/icons-react';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
-import { ROTA_TERMINAIS, useAcoesTerminais, useTerminal } from '../../api/terminais';
+import {
+  ATUALIZACAO_TERMINAIS_MS,
+  ROTA_TERMINAIS,
+  useAcoesTerminais,
+  useTerminal,
+} from '../../api/terminais';
 import { formatarDataHora, formatarInteiro } from '../../util/formato';
 import { DialogoRevogar } from './DialogoRevogar';
 import { EventosComErro } from './FilaDecisao';
@@ -59,9 +67,49 @@ import {
   rotuloTerminal,
   ROTULOS_FLUXO,
   tamanhoMb,
+  textoRitmoPendencias,
 } from './rotulos';
 
 const seisDigitos = (n: number) => String(n).padStart(6, '0');
+
+/**
+ * As leituras das pendências da própria tela (F3-B66, D266): uma por heartbeat, enquanto ela está aberta (a consulta
+ * se refaz a cada 30 s). Sem tabela nem histórico: trocar de terminal ou sair da tela recomeça.
+ */
+function useLeiturasPendencias(t: TerminalDetalhe): LeituraPendencias[] {
+  const [estado, setEstado] = useState<{
+    chave: string | null;
+    id: string | null;
+    leituras: LeituraPendencias[];
+  }>({
+    chave: null,
+    id: null,
+    leituras: [],
+  });
+  const chave = `${t.id}|${t.ultimoHeartbeatEm ?? ''}|${t.eventosPendentes}`;
+  if (chave === estado.chave) return estado.leituras;
+  // Ajuste de estado durante o render (o padrão do React para derivar da prop nova), sem efeito nem render a mais.
+  const leituras = juntarLeituraPendencias(
+    estado.id === t.id ? estado.leituras : [],
+    t.ultimoHeartbeatEm,
+    t.eventosPendentes,
+  );
+  setEstado({ chave, id: t.id, leituras });
+  return leituras;
+}
+
+/**
+ * A hora da tela, de novo a cada `ms` (F3-B66): o ritmo e o "há quanto" dependem dela, e uma releitura que volta igual
+ * não renderiza de novo (o React Query reaproveita o objeto), o que congelaria o texto num caixa que parou de mandar.
+ */
+function useAgora(ms: number): number {
+  const [agora, setAgora] = useState(Date.now);
+  useEffect(() => {
+    const intervalo = setInterval(() => setAgora(Date.now()), ms);
+    return () => clearInterval(intervalo);
+  }, [ms]);
+  return agora;
+}
 
 /** Aviso da SYNC 13.3 na substituição: sem desativação confirmada, a faixa do salto fica reservada ao antigo. */
 export function avisoSalto(t: TerminalDetalhe): string | null {
@@ -577,6 +625,8 @@ function SaudeComputador({ t }: { t: TerminalDetalhe }) {
 }
 
 function Blocos({ t }: { t: TerminalDetalhe }) {
+  const leiturasPendencias = useLeiturasPendencias(t);
+  const agora = useAgora(ATUALIZACAO_TERMINAIS_MS);
   const cursor = t.cursorPull
     ? Object.entries(t.cursorPull)
         .map(([f, v]) => `${f}: ${v}`)
@@ -617,7 +667,17 @@ function Blocos({ t }: { t: TerminalDetalhe }) {
           <Campo rotulo="Último pull">{formatarDataHora(t.ultimoPullEm)}</Campo>
           <Campo rotulo="Cursor por fluxo">{cursor}</Campo>
           <Campo rotulo="Último push">{formatarDataHora(t.ultimoPushEm)}</Campo>
-          <Campo rotulo="Eventos pendentes">{formatarInteiro(t.eventosPendentes)}</Campo>
+          <Campo
+            rotulo="Eventos pendentes"
+            dica={textoRitmoPendencias(ritmoPendencias(leiturasPendencias, agora), agora)}
+          >
+            {formatarInteiro(t.eventosPendentes)}
+          </Campo>
+          {t.eventosPendentes > 0 && t.eventoMaisAntigoEm && (
+            <Campo rotulo="Pendente mais antigo">
+              {formatarDataHora(t.eventoMaisAntigoEm)} ({haQuanto(t.eventoMaisAntigoEm, agora)})
+            </Campo>
+          )}
           <Campo rotulo="Eventos com erro">{formatarInteiro(t.eventosComErro)}</Campo>
           <Campo rotulo="Versão do app">
             {t.versaoApp ?? '—'}

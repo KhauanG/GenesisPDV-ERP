@@ -33,6 +33,8 @@
     "carga:movimentacao": "node --max-old-space-size=1536 --import tsx test/carga/movimentacao.ts",
     "carga:movimentacao-exportacao": "node --expose-gc --max-old-space-size=1536 --import tsx test/carga/movimentacao-exportacao.ts",
     "carga:relatorios-vendas": "node --max-old-space-size=1536 --import tsx test/carga/relatorios-vendas.ts",
+    "carga:pull-catalogo": "node --max-old-space-size=1536 --import tsx test/carga/pull-catalogo.ts",
+    "carga:push-offline": "node --max-old-space-size=1536 --import tsx test/carga/push-offline.ts",
     "empresa:criar": "tsx src/cli/empresa-criar.ts",
     "empresa:provisionamento": "tsx src/cli/empresa-provisionamento.ts",
     "admin:criar": "tsx src/cli/admin-criar.ts",

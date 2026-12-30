@@ -7217,3 +7217,16 @@ reimpresso continua o original, com o número do caixa.
        `checklist-ligar-fase3.md` passa a dizer que o "Salvar como orçamento" vale da 0.16.1 em diante.
      Testes: `AtualizacaoPdv0161Tests` (Data, 2) e a matriz com a tag 0.16.0. **Não coberto na sessão:** o `dotnet test`
      no Windows do dono, a impressora térmica de verdade no orçamento salvo e o roteiro da Treino (adiado pela D295).
+147. **A inclusão de item com 50 mil produtos, medida com o código do fim da Fase 3** (Fase 3, F3-B66; PDV 32.4; README
+     da API › decisão 301; completa a medida da decisão 127). Sem mudança no aplicativo (nem migração, chave ou versão): o
+     `PromocaoTelasTests` ganha a **medida** `Medida_F3_B66_inclusao_com_50_mil_produtos_e_200_promocoes_p95_abaixo_de_150_ms`,
+     a mesma massa do F3-B36 (50 mil produtos, 200 promoções vigentes, metade atingindo todos), 10 inclusões de
+     aquecimento fora da conta e 200 medidas do código digitado ao item gravado, na mesma venda (que cresce até 210 itens,
+     o pior caso da conta da promoção; cancelar no meio pediria o supervisor). Cobra o **p95** abaixo de 150 ms (ou do
+     `GENESISPDV_TETO_CONSULTA_MS`) e escreve a mediana, o p95 e o máximo na saída. Fica **fora do `dotnet test` comum**
+     (pulada sem `GENESISPDV_MEDIR_INCLUSAO=1`): o p95 numa máquina dividida não é garantido, e o teste do F3-B36, que
+     cobra a mediana, continua no `dotnet test`. Para rodar, sozinha:
+     `GENESISPDV_MEDIR_INCLUSAO=1 dotnet test --project tests/GenesisPDV.App.Tests -c Release --filter-method "*Medida_F3_B66*"`.
+     - **Na sessão** (30/12/2026, Linux headless, 4 CPUs, sem outra carga): **mediana 50,5 ms, p95 62,5 ms, máximo
+       152,5 ms** (uma inclusão só passou dos 150 ms); o do F3-B36 na mesma rodada, mediana 55 ms e p95 79 ms. Dentro da
+       meta da PDV 32.4. **Falta repetir no caixa da loja Treino** (com o Windows e o disco de lá), como a decisão 127.

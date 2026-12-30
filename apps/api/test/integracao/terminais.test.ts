@@ -200,6 +200,28 @@ describe('listagem e detalhe (ERP 12.2, 12.4)', () => {
     expect(lista.itens.find((t) => t.id === t1.id)).not.toHaveProperty('discoLivreMb');
   });
 
+  it('evento pendente mais antigo no detalhe (F3-B66, ERP 12.4): o do último heartbeat, e nulo quando ele não manda', async () => {
+    const maisAntigo = '2026-12-26T09:15:00.000Z';
+    expect(
+      (await heartbeat(t1.token, { eventos_pendentes: 480, evento_mais_antigo_em: maisAntigo })).status,
+    ).toBe(200);
+    const d = (await erp(tokenGerente).get(`/api/terminais/${t1.id}`)).body as TerminalDetalhe;
+    expect(d).toMatchObject({ eventosPendentes: 480, eventoMaisAntigoEm: maisAntigo });
+    // Diferente do disco e do banco, o heartbeat sem o campo (fila vazia, ou caixa antigo) zera o valor.
+    expect((await heartbeat(t1.token, { eventos_pendentes: 0, evento_mais_antigo_em: null })).status).toBe(
+      200,
+    );
+    const vazio = (await erp().get(`/api/terminais/${t1.id}`)).body as TerminalDetalhe;
+    expect(vazio).toMatchObject({ eventosPendentes: 0, eventoMaisAntigoEm: null });
+    expect(
+      (await heartbeat(t1.token, { eventos_pendentes: 3, evento_mais_antigo_em: maisAntigo })).status,
+    ).toBe(200);
+    expect((await heartbeat(t1.token, { eventos_pendentes: 0 })).status).toBe(200);
+    expect(
+      ((await erp().get(`/api/terminais/${t1.id}`)).body as TerminalDetalhe).eventoMaisAntigoEm,
+    ).toBeNull();
+  });
+
   it('renomear grava a descrição nos dois bancos; sem terminais.gerenciar → 403', async () => {
     const r = await erp().patch(`/api/terminais/${t1.id}`, { descricao: 'PC do balcão' });
     expect(r.status).toBe(200);

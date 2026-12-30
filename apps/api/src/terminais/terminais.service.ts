@@ -304,6 +304,8 @@ export class TerminaisErp {
       revogadoPorNome: t.revogadoPorUsuarioId ? (nomes.get(t.revogadoPorUsuarioId) ?? null) : null,
       substituidoPorTerminalId: t.substituidoPorTerminalId,
       ultimoHeartbeatEm: iso(e?.ultimoContatoEm),
+      // F3-B66: o heartbeat já gravava; agora na tela, junto dos eventos pendentes.
+      eventoMaisAntigoEm: iso(e?.eventoMaisAntigoEm),
       cursorPull: (e?.cursorPull as TerminalDetalhe['cursorPull']) ?? null,
       estadoLocal: e?.estadoLocal ?? null,
       ultimoErro: e?.ultimoErro ?? null,

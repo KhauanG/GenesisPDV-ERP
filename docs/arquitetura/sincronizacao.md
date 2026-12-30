@@ -1128,10 +1128,10 @@ F3-B68 (PDV 0.17.0, D264); antes dela, a volta do cursor a 0 (17.4).
 
 | Medida | Detalhe |
 |---|---|
-| Índices de servidor | `ix_<tabela>_versao` em toda tabela que desce (modelo 1.5; ficam, porque o teto os usa); índices compostos por loja (`produtos_lojas (loja_id, versao)`, `saldos_estoque (estoque_id, versao)`, `saldos_lote (estoque_id, versao)`) só se a medição do F3-B66 justificar, contando o custo na gravação dos saldos (D265) |
+| Índices de servidor | `ix_<tabela>_versao` em toda tabela que desce (modelo 1.5; ficam, porque o teto os usa); índices compostos por loja (`produtos_lojas (loja_id, versao)`, `saldos_estoque (estoque_id, versao)`, `saldos_lote (estoque_id, versao)`) só se a medição do F3-B66 justificar, contando o custo na gravação dos saldos (D265). **Medido no F3-B66** (README da API › decisão 301; PostgreSQL 18 no limite da produção, 50 mil produtos, 3 lojas): **nenhum entra**, porque tiram no máximo ~1 ms de consultas de ~1 ms num pull de 12 a 45 ms por página, e encarecem a gravação dos saldos (+6%) e a fila offline (+6,5%) |
 | Índices locais | Os do modelo 4.2 (código de barras, código interno, PLU, FTS5); criados **depois** da carga inicial |
 | Cadastro em massa no ERP | Grava em blocos de até 500 linhas por transação (modelo 1.5), para não segurar a trava de ordenação nem gerar páginas gigantes |
-| Mudança de preço em massa (ex.: 10 mil produtos) | Vira 10 mil linhas no fluxo `catalogo` (~20 páginas de 500, ~1,5 MB compactado); o PDV aplica entre vendas |
+| Mudança de preço em massa (ex.: 10 mil produtos) | Vira 10 mil linhas no fluxo `catalogo` (~20 páginas de 500, ~1,5 MB compactado); o PDV aplica entre vendas. Medido no F3-B66: 20 páginas, 19,3 MB sem compressão, 0,76 s de pull; a carga inicial de 50 mil produtos, 303 páginas e 155,6 MB em 11,6 s |
 | Tabelas `referencia` | Atualização da tabela oficial (NCM/IBPT) toca milhares de linhas: a API gera um snapshot novo e manda `ressincronizar_fluxo {fluxo: "referencia"}`, mais barato que paginar. **Fase 2, F2-B46** (README da API › decisão 193): a atualização da NCM pela plataforma manda o comando aos terminais `ativo`/`desativando` da empresa quando `ncms` mudou (sem snapshot: o PDV volta o cursor do fluxo a 0 e baixa de novo, como já faz; sem mudança de protocolo) |
 
 ---
@@ -4677,8 +4677,13 @@ de 10 MB/dia: cabe em 4G de contingência (PDV 32.7).
 ### 19.3 Recuperação de longo período offline
 
 7 dias × 500 vendas ≈ 3.500 vendas + NFC-e + auditoria ≈ 8.000 eventos → 160 lotes de 50 → ~3–5 min com aplicação a
-~50 ms/evento. O detalhe do terminal no ERP mostra os eventos pendentes, o mais antigo e o ritmo entre as
-leituras da própria tela, sem histórico na nuvem (F3-B66, D266). A transmissão das NFC-e em
+~50 ms/evento. **Medido no F3-B66** (README da API › decisão 301; PostgreSQL 18 no limite da produção, com outros dois
+caixas vendendo e o ERP cancelando): os 8.000 eventos em **3,7 min** (~28 ms por venda de 5 itens; lote p50 1,4 s; 4,6 min
+numa segunda rodada, mais lenta, na mesma máquina), a trava 7300001 presa ~16 ms por evento e a espera para pegá-la,
+medida em cada evento do push, p50 0,3 ms (a maior parte não espera) e p95 15 ms; a venda online dos outros caixas, p50
+42 ms. O detalhe do
+terminal no ERP mostra os eventos pendentes, o mais antigo e o ritmo entre as leituras da própria tela, sem histórico na
+nuvem (F3-B66, D266). A transmissão das NFC-e em
 contingência à SEFAZ corre em paralelo, pelo módulo fiscal (não depende da API).
 
 ---

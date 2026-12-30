@@ -865,6 +865,58 @@ public class PromocaoTelasTests
         Assert.True(mediana < TetoInclusao, $"mediana {mediana.TotalMilliseconds:F1} ms");
     }
 
+    /// <summary>A medida do F3-B66 só roda com <c>GENESISPDV_MEDIR_INCLUSAO=1</c> (README, decisão 147).</summary>
+    public static bool MedirInclusao => Environment.GetEnvironmentVariable("GENESISPDV_MEDIR_INCLUSAO") == "1";
+
+    /// <summary>
+    /// A medida do F3-B36 repetida com o código final da Fase 3 (F3-B66; PDV 32.4: < 150 ms p95): a mesma massa (50 mil
+    /// produtos, 200 promoções vigentes), 10 inclusões de aquecimento fora da conta e 200 medidas na mesma venda, em duas
+    /// faixas de códigos (a venda que cresce até 210 itens, o pior caso da conta da promoção). Cobra o **p95**, que a máquina
+    /// dividida dos testes não garante: fica fora do <c>dotnet test</c> comum e roda à mão, sozinha, na sessão e no caixa
+    /// da Treino (<c>GENESISPDV_MEDIR_INCLUSAO=1</c>; o teto de <c>GENESISPDV_TETO_CONSULTA_MS</c> vale aqui também).
+    /// </summary>
+    [AvaloniaFact(SkipUnless = nameof(MedirInclusao), Skip = "Defina GENESISPDV_MEDIR_INCLUSAO=1 (a medida do F3-B66 cobra o p95).")]
+    public async Task Medida_F3_B66_inclusao_com_50_mil_produtos_e_200_promocoes_p95_abaixo_de_150_ms()
+    {
+        using var pdv = await AmbienteUi.IniciarAsync();
+        await pdv.AtivarDemonstracaoELogarAsync();
+        await CadastrarAsync(pdv);
+        await using (var db = Banco(pdv))
+        {
+            await MassaAsync(db);
+        }
+
+        var servico = pdv.Servicos.GetRequiredService<ServicoVenda>();
+        for (var i = 0; i < 10; i++)
+        {
+            await servico.ProcessarEntradaAsync($"{40_000 + i}", null, Ct);
+        }
+
+        var tempos = new List<TimeSpan>();
+        for (var rodada = 0; rodada < 2; rodada++)
+        {
+            for (var i = 0; i < 100; i++)
+            {
+                var relogio = Stopwatch.StartNew();
+                var resultado = await servico.ProcessarEntradaAsync($"{10_000 + (rodada * 1_000) + (i * 7)}", null, Ct);
+                tempos.Add(relogio.Elapsed);
+                Assert.Equal(TipoResultadoEntrada.ItemIncluido, resultado.Tipo);
+            }
+
+        }
+
+        // Os 210 itens numa venda só (cancelar pediria o supervisor): a venda grande é o pior caso da conta da promoção.
+        Assert.Equal(210, servico.Atual!.Itens.Count);
+        Assert.All(servico.Atual.Itens, i => Assert.True(i.DescontoPromocao > 0m));
+
+        var ordenados = tempos.Order().ToList();
+        var (mediana, p95, maximo) = (ordenados[100], ordenados[189], ordenados[^1]);
+        TestContext.Current.TestOutputHelper?.WriteLine(
+            $"F3-B66 inclusão ({tempos.Count}): mediana {mediana.TotalMilliseconds:F1} ms, p95 {p95.TotalMilliseconds:F1} ms, "
+            + $"máximo {maximo.TotalMilliseconds:F1} ms");
+        Assert.True(p95 < TetoInclusao, $"p95 {p95.TotalMilliseconds:F1} ms");
+    }
+
     /// <summary>50 mil produtos com a categoria "DESTILADOS" e 200 promoções vigentes: 100 da categoria e 100 de 50 produtos cada.</summary>
     private static async Task MassaAsync(PdvDbContext db)
     {
