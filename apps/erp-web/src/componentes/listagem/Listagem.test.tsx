@@ -31,8 +31,10 @@ function montar({
   buscar,
   exportar = vi.fn(async () => ({ blob: new Blob(['x']), nome: 'Itens.xlsx' })),
   filtros,
+  selecao,
 }: {
   filtros?: FiltroListagem[];
+  selecao?: ConfigListagem<Item>['selecao'];
   url?: string;
   total?: number;
   permissoes?: string[];
@@ -80,6 +82,7 @@ function montar({
     ],
     buscar: fonte,
     exportar,
+    selecao,
   };
   const pode = (c: string) => permissoes.includes(c);
   const r = renderizarRotas(
@@ -330,5 +333,63 @@ describe('<Listagem> campo desabilitado por outro filtro (REL-B1)', () => {
     // O vazio continua vazio (o padrão já vale).
     const vazio = { visao: 'mais', ordenar: '' };
     expect(semDesabilitados(comCriterio, vazio)).toBe(vazio);
+  });
+});
+
+describe('<Listagem> seleção de linhas (F4-B8)', () => {
+  it('sem `selecao`, a listagem não mostra caixas nem ações em lote', async () => {
+    montar();
+    expect(await screen.findByText('Item 1')).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('acoes-selecao')).not.toBeInTheDocument();
+    // O cabeçalho continua com as mesmas colunas.
+    expect(screen.getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['Cód.', 'Nome', 'Ativo']);
+  });
+
+  it('marca linhas sem abrir o formulário, mostra as ações com as marcadas e limpa', async () => {
+    const quitar = vi.fn();
+    const { router } = montar({
+      total: 3,
+      selecao: {
+        podeSelecionar: (l) => l.codigo !== 3,
+        acoes: (sel, limpar) => (
+          <button
+            type="button"
+            onClick={() => {
+              quitar(sel.map((l) => l.id));
+              limpar();
+            }}
+          >
+            Quitar selecionadas
+          </button>
+        ),
+      },
+    });
+    expect(await screen.findByText('Item 1')).toBeInTheDocument();
+    const caixas = screen.getAllByRole('checkbox', { name: 'Selecionar a linha' });
+    expect(caixas).toHaveLength(3);
+    expect(caixas[2]).toBeDisabled();
+    await userEvent.click(caixas[1]!);
+    expect(router.state.location.pathname).toBe('/itens');
+    expect(screen.getByText('1 linha selecionada')).toBeInTheDocument();
+    // "Todas da página" marca só as que podem.
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Selecionar todas da página' }));
+    expect(screen.getByText('2 linhas selecionadas')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Quitar selecionadas' }));
+    expect(quitar).toHaveBeenCalledWith(['id-1', 'id-2']);
+    expect(screen.queryByTestId('acoes-selecao')).not.toBeInTheDocument();
+    // A linha continua abrindo pelo clique fora da caixa.
+    await userEvent.click(screen.getByText('Item 2'));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/itens/id-2'));
+  });
+
+  it('a seleção zera quando a consulta muda (outra página)', async () => {
+    montar({ total: 30, selecao: { acoes: () => <span>Ações</span> } });
+    expect(await screen.findByText('Item 1')).toBeInTheDocument();
+    await userEvent.click(screen.getAllByRole('checkbox', { name: 'Selecionar a linha' })[0]!);
+    expect(screen.getByText('1 linha selecionada')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Próxima página' }));
+    expect(await screen.findByText('Item 21')).toBeInTheDocument();
+    expect(screen.queryByTestId('acoes-selecao')).not.toBeInTheDocument();
   });
 });

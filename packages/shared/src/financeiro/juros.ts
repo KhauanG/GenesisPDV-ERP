@@ -8,7 +8,7 @@
  *   dias corridos desde o **início do período**: a maior data entre o vencimento e a última baixa válida que **abateu
  *   principal** (o pagamento parcial não volta a cobrar o período já pago), menos os juros já pagos no período pelas
  *   baixas que ficaram só nos juros e na multa (a baixa menor que os juros não encerra o período, e o que ela não pagou
- *   continua devido: padrão até a confirmação do dono, F4-Q16 = D309); zero no dia do vencimento;
+ *   continua devido: F4-Q16 = D309, (A) decidida pelo dono em 31/12/2026); zero no dia do vencimento;
  * - **multa** uma vez por parcela: `saldo × multa_pct / 100` quando há atraso, menos a multa já paga nas baixas válidas
  *   (zero quando já paga; volta com o estorno);
  * - arredondamento a centavo, meio para longe do zero (`dec`; `Arredondamento` no caixa).

@@ -13,10 +13,13 @@ export const rotaAuditoriaDoRegistro = (entidade: string, registroId: string) =>
 /**
  * As entidades da auditoria que têm formulário (ou detalhe) no ERP: a rota do registro e a permissão de abri-la (a
  * mesma do `rotas.tsx`). O link "Registro" da tela de Auditoria (ERP 17.3) só aparece nestas e com a permissão; as
- * outras (o caixa, as sessões, as tabelas sem tela) mostram o id sem link. O rótulo vem do shared
+ * outras (o caixa, as sessões, as tabelas sem tela) mostram o id sem link. Com `algumaDe`, basta uma das permissões
+ * (a conta financeira, que é de pagar ou de receber). O rótulo vem do shared
  * (`ROTULOS_ENTIDADE_AUDITORIA`), o mesmo do Excel.
  */
-export const FORMULARIOS_AUDITORIA: Readonly<Record<string, { rota: string; permissao: string }>> = {
+export const FORMULARIOS_AUDITORIA: Readonly<
+  Record<string, { rota: string; permissao: string; algumaDe?: readonly string[] }>
+> = {
   produtos: { rota: '/produtos', permissao: 'produtos.ver' },
   pessoas: { rota: '/pessoas', permissao: 'pessoas.ver' },
   usuarios: { rota: '/cadastros/usuarios', permissao: 'usuarios.ver' },
@@ -47,6 +50,13 @@ export const FORMULARIOS_AUDITORIA: Readonly<Record<string, { rota: string; perm
   // F4-B5: a conta corrente (ERP 14.7). O movimento (`movimentos_conta_corrente`: o lançamento manual, a transferência)
   // não tem tela própria: aparece no extrato da conta, e na Auditoria sem link.
   contas_correntes: { rota: '/financeiro/contas-correntes', permissao: 'contas_correntes.ver' },
+  // F4-B9: a conta a pagar ou a receber (a trilha da conta, das parcelas e das baixas é toda no registro da conta). O
+  // tipo não vem no registro: a rota acha o tipo e abre o formulário; vale a permissão de ver qualquer um dos dois.
+  contas_financeiras: {
+    rota: '/financeiro/contas',
+    permissao: 'contas_pagar.ver',
+    algumaDe: ['contas_pagar.ver', 'contas_receber.ver'],
+  },
   // O detalhe do fechamento é pela sessão de caixa (15.5).
   sessoes_caixa: { rota: '/financeiro/fechamentos-caixa', permissao: 'fechamentos_caixa.ver' },
 };
@@ -58,6 +68,6 @@ export function rotaDoRegistro(
   pode: (permissao: string) => boolean,
 ): string | null {
   const destino = FORMULARIOS_AUDITORIA[entidade];
-  if (!destino || !registroId || !pode(destino.permissao)) return null;
+  if (!destino || !registroId || !(destino.algumaDe ?? [destino.permissao]).some(pode)) return null;
   return `${destino.rota}/${segmento(registroId)}`;
 }

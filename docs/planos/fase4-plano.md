@@ -283,7 +283,7 @@ Em cada pergunta, "na loja" diz o que muda para quem está no balcão ou no escr
   da parcela, `saldo × juros_mes_pct / 100 / 30 × dias`, com os dias corridos **desde a maior data entre o vencimento e a última
   baixa válida da parcela que abateu principal** no fuso da loja (o pagamento parcial não volta a cobrar o período já pago), menos
   os juros já pagos no período pelas baixas que ficaram só nos juros e na multa (a baixa menor que os juros não encerra o período;
-  F4-Q16 = D309, padrão (A) até a confirmação do dono); multa **uma vez por parcela**:
+  F4-Q16 = D309, (A) decidida pelo dono em 31/12/2026); multa **uma vez por parcela**:
   `saldo × multa_pct / 100` quando há atraso, menos a multa já paga nas baixas válidas (zero quando já paga; volta com o estorno);
   arredondamento a centavo pela regra única (`dec` no shared, `Arredondamento` no PDV). A função é **uma só**, no shared, com vetores
   JSON que o PDV confere (paridade C#, como os preços), inclusive dois pagamentos parciais seguidos, o pagamento no dia do vencimento e
@@ -632,7 +632,7 @@ não vê nada (nenhuma tabela nova desce) e nenhuma tela muda. Ordem: F4-B1 → 
   baixa só de juros e multa deixa Parcial), `maximoValorPago`, `atrasoParcela`, `valorAbatido` e os rótulos das situações. O
   quinzenal é de 15 em 15 dias; no `limitarJurosMulta`, os juros vêm antes da multa, até `valor_pago + desconto` (Padrões ›
   Baixa, corrigido). Da revisão: o `jurosMulta` recebe um objeto (`inicioJuros`, `jurosPagosPeriodo`, `multaJaPaga`), e a baixa
-  menor que os juros **não** encerra o período (os juros não pagos continuam devidos, como a multa; F4-Q16 = D309, padrão (A));
+  menor que os juros **não** encerra o período (os juros não pagos continuam devidos, como a multa; F4-Q16 = D309, (A) decidida pelo dono);
   o `alocarRecebimento` exige os três por parcela, que o espelho do caixa ainda não tem (pendência do F4-B21/B22). O
   `parcelasMensaisVenda` das vendas continua com a sua conta de centavos (um ciclo de módulos), conferida igual ao
   `dividirEmParcelas` por teste. Os vetores ficam prontos para o F4-B26 (o `.csproj` do PDV ainda não os liga).
@@ -847,6 +847,18 @@ F4-B7 → F4-B8 → F4-B9 → F4-B10 → F4-B11.
   ao lançar uma conta a receber a prazo; a loja de treino fora da listagem por padrão.
 - **Pronto:** o escritório lança o aluguel de 12 meses e a conta da caderneta de um cliente, com os filtros e os totais certos.
 - **Depende de:** F4-B3, F4-B4, F4-B5.
+- **Feito (31/12/2026, PR-33; README da API › decisão 314).** As rotas como acima, mais `POST /contas-*/:id/parcelas/:parcelaId/cancelar` e
+  `POST /contas-*/:id/desfazer-renegociacao`. Diferenças do texto acima: não existe conta sem loja
+  (`contas_financeiras.loja_id not null`), então a regra "a conta sem loja só para quem tem todas" não se aplica às contas
+  (vale para a conta corrente do filtro das baixas); o código de barras/PIX é guardado e **avisado** pela API (`avisos`), e o
+  preenchimento da parcela vazia pelo código fica na tela (F4-B9, com o mesmo `lerCodigoPagamento`); as parcelas da
+  alteração vão pela posição (o número é a posição; a linha excluída do mesmo número é reaproveitada, por causa do índice
+  único que vale também para ela); a conta com parcela renegociada não se exclui (desfaz-se antes), e a conta da
+  renegociação com parcela renegociada de novo não se desfaz (desfaz-se antes a mais nova); no receber, a renegociação
+  sem a forma herda a forma de crédito das parcelas renegociadas (a dívida da caderneta continua no crédito do
+  cliente); na auditoria, a renegociação é `criar` na conta nova (do núcleo) e `editar` nas antigas e na nova (o saldo,
+  os juros e o desconto), e o desfazer `excluir` na nova e `editar` nas antigas (a tabela não tem ação própria). A
+  baixa pela rota (e o 403 dela) é do F4-B8.
 
 #### F4-B8 – Baixa, baixa em lote, estorno e recibo (ERP 14.4; MD 3.9.6)
 - **Tamanho:** M/G · **Rigor:** completo (dinheiro, estorno)
@@ -877,6 +889,23 @@ F4-B7 → F4-B8 → F4-B9 → F4-B10 → F4-B11.
 - **Pronto:** o escritório recebe R$ 150,00 de uma parcela de R$ 100,00 com 20 dias de atraso, com juros e multa sugeridos, imprime o recibo e
   estorna.
 - **Depende de:** F4-B7, F4-B6 (templates).
+- **Feito (31/12/2026, PR-33; README da API › decisão 315, do ERP › decisão 141).** As rotas como acima, mais `GET
+  …/opcoes-baixa`, `GET …/parcelas/:id/sugestao-baixa?data=`, `GET …/baixas/:id/recibo` e `POST
+  /contas-receber/parcelas/:id/compensar`; o detalhe da conta ganhou as baixas de cada parcela. Desvios e acréscimos:
+  **uma migração** (a 0037 `compensacao_baixas`, no lugar de "nenhuma": a coluna `baixas_financeiras.compensacao_de_id`,
+  com a FK, o índice único e o CHECK, para ligar as duas baixas da compensação e estorná-las juntas; a tabela não desce
+  ao PDV), então a migração do F4-B21 passa a ser a 0038 ou seguinte; a compensação pede `contas_receber.baixar` e
+  `contas_pagar.baixar` (e o estorno dela, as duas de estornar), porque mexe no crédito, que é uma conta a pagar; a
+  conta corrente da baixa tem de ser da loja da conta ou da empresa (a de outra loja é 422 `CONTA_CORRENTE_OUTRA_LOJA`;
+  D311, (A) decidida pelo dono em 31/12/2026); juros e multa ausentes no corpo usam a sugestão (o modal manda o que mostrou); o
+  `GET /templates-documentos/padrao` do `recibo_receber`/`recibo_pagar` passou a pedir `contas_*.ver`; os controllers
+  das baixas vêm antes dos das contas no `app.module.ts` (o `GET opcoes-baixa` cairia no `GET :id`). **O pronto foi
+  lido assim:** os R$ 150,00 numa parcela de R$ 100,00 com 20 dias de atraso são **recusados** (o máximo é R$ 104,00:
+  juros de 3 % ao mês × 20 dias = R$ 2,00 e multa de 2 % = R$ 2,00; valor pago acima do saldo + juros + multa não é
+  aceito, pela regra da ERP 14.4), e o escritório recebe os R$ 104,00 sugeridos, imprime o recibo e estorna; o crédito
+  do excedente (F4-Q10) nasce só do recebimento a maior no caixa (F4-B25), não da tela. Os modais (`ModalBaixa.tsx`,
+  `ModalEstorno.tsx`) e a seleção na `Listagem` ficaram prontos com os vitest; **ligá-los** às telas das contas (a
+  Quitar selecionadas na listagem, o Baixar, o Estornar e o Imprimir recibo na parcela) é do F4-B9.
 
 #### F4-B9 – Telas de contas a pagar e a receber (ERP 14.2, 14.3, 14.5)
 - **Tamanho:** M/G · **Rigor:** enxuto (tela sobre a API completa), com vitest das contas de dinheiro
@@ -892,6 +921,17 @@ F4-B7 → F4-B8 → F4-B9 → F4-B10 → F4-B11.
   `verificar-local.sh`).
 - **Pronto:** a demonstração ao dono: lançar, parcelar, baixar em lote, estornar e imprimir o recibo pelas telas.
 - **Depende de:** F4-B7, F4-B8.
+- **Feito** (README do ERP › decisão 142, da API › decisão 316): as telas ficaram num formulário e numa listagem para os
+  dois tipos (`ListaContas.tsx`, `FormularioConta.tsx`, com `GradeParcelas.tsx`, `ParcelasConta.tsx`, `AnexosConta.tsx`,
+  `ModalRenegociacao.tsx` e `AbrirConta.tsx`), no lugar de `ContasPagar.tsx` e `ContasReceber.tsx`. Entrou **uma rota
+  só de leitura** na API, `GET /contas-*/opcoes` (os planos, as formas e as contas correntes de uma vez), e as regras
+  de escolha no shared (`planoAceitoNaConta`, `formaAceitaNaConta`, `preenchimentoPeloCodigo`). O QR do PIX usa o `uqr`
+  (0.1.3, MIT, sem dependências). A trilha da conta, das parcelas e das baixas é toda da entidade `contas_financeiras`
+  (o registro é a conta): a Auditoria abre `/financeiro/contas/:id`, que acha o tipo pela API. O receber não tem o
+  código de barras/PIX de pagamento (P6). O Playwright `e2e/fluxo-contas.spec.ts` (a loja pela API, lançar → baixar →
+  recibo → estornar) passou na verificação final com o Chrome do sistema no lugar do Chromium do Playwright (que a
+  sessão não baixa), e a Quitar selecionadas das 3 parcelas foi demonstrada pela tela no mesmo roteiro. Sem migração;
+  nada desce ao PDV.
 
 #### F4-B10 – Cobranças mensais e "Repetir mensalmente" (ERP 14.3.1, 14.2; MD 3.9.7)
 - **Tamanho:** M · **Rigor:** completo (gera documento por tarefa agendada)
@@ -911,6 +951,21 @@ F4-B7 → F4-B8 → F4-B9 → F4-B10 → F4-B11.
   duas vezes no mesmo dia (nada duplicado), duas instâncias (um job só), alterar valor e encerrar; vitest do modal.
 - **Pronto:** a mensalidade de um cliente gerada para 12 meses e a indeterminada sempre com 3 meses à frente.
 - **Depende de:** F4-B7.
+- **Feito** (README da API › decisão 317, do ERP › decisão 143): as rotas ficaram **por tipo**
+  (`/contas-receber/cobrancas-recorrentes` e `/contas-pagar/cobrancas-recorrentes`, no lugar de `/cobrancas-recorrentes`),
+  porque as permissões são do tipo da conta e o receber leva a trava do crédito; o `PUT …/:id` é o "Alterar valor a partir
+  de <mês>" e o encerrar é `POST …/:id/encerrar` (`*.editar` e `*.excluir`). O serviço ficou em
+  `apps/api/src/financeiro/cobrancas-recorrentes.ts` e as regras puras e o zod em `packages/shared/src/financeiro/cobrancas.ts`
+  (as listas de status e término saíram do schema para o shared). Cada mês é uma conta com a competência na chave de origem;
+  no máximo 120 contas de uma vez (422 `COBRANCA_MESES_DEMAIS` na indeterminada que começa longe demais). A tarefa (cron
+  04:51 de Brasília) faz uma transação por recorrência, e a recorrência recusada pela regra (a forma inativada) vai em
+  `recusadas` sem reprovar o trabalho. Alterar e encerrar não mexem nas contas pagas, parciais, canceladas, renegociadas ou
+  de várias parcelas (voltam como `ignoradas`). No ERP, os botões ficam no formulário da conta (a nova cria; a gerada por
+  uma recorrência altera e encerra). Sem migração; nada desce ao PDV. Da revisão do bloco: o mês do alterar e do
+  encerrar não fica antes do mês atual (422 `COBRANCA_MES_PASSADO`, as "futuras" da ERP 14.3.1); na indeterminada, os
+  meses entre a última gerada e o mês escolhido nascem antes com o valor de antes (`geradas`); a conta que mudou para
+  uma loja sem acesso fica fora do detalhe e do alterar e encerrar; a tarefa recusa a recorrência da pessoa excluída; e
+  o formulário volta à lista depois de criar a recorrência sem o "Descartar alterações?".
 
 #### F4-B11 – Importação das contas em aberto por planilha (roadmap 15.2; F4-Q14)
 - **Tamanho:** M · **Rigor:** completo (importação de arquivo)
@@ -927,6 +982,16 @@ F4-B7 → F4-B8 → F4-B9 → F4-B10 → F4-B11.
   o valor, data inválida, reimportação; o saldo de crédito descendo ao caixa (pull) depois da importação; nenhum arquivo real no repositório.
 - **Pronto:** o ensaio com uma cópia da planilha do dono (na máquina de quem testa, fora do Git) mostra o fiado de cada cliente igual ao Nuvem3.
 - **Depende de:** F4-B7, F4-B8.
+- **Feito** (README da API › decisão 318, do ERP › decisão 144; ERP 8.6.1): o tipo `contas` da importação, com a rota
+  `/financeiro/importacao-contas` no ERP; a chave de origem é o SHA-256 do arquivo + `linha:<n>`, e o arquivo editado
+  que repete uma conta já importada é erro da linha; o crédito recalculado uma vez por lote pelo `creditoAdiado` do
+  núcleo (`IMPORTACAO_CONTAS_POR_LOTE`, 50); os padrões da loja, do plano (`vendas_pdv`/`compra_mercadorias`), da forma
+  (o crediário a prazo no receber) e das datas na decisão 318 (sem a coluna do lançamento, ele nunca fica depois da
+  data do pagamento informada). **Desvio:** a tela das contas pede só o `contas_*.criar` (de algum tipo; cada linha, o
+  do seu), sem a "permissão da tela de importação que já existe" (`produtos.importar`/`pessoas.importar`): o perfil
+  Financeiro da D306 não tem as permissões de importar cadastro, e exigir uma delas tiraria a importação de quem lança
+  as contas à mão (decisão 318; exigir também uma delas fica para o dono, se quiser). **Fica para o ensaio** (fora da
+  sessão): o "Pronto" com a cópia da planilha do dono, na máquina de quem testa.
 
 ### PR-34 – Pessoas, Dashboard e entradas com financeiro
 
@@ -1248,7 +1313,7 @@ F4-B21 → F4-B22 → F4-B23 → F4-B23b → F4-B24 → F4-B25 → F4-B25b.
 #### F4-B21 – Esquema e contratos do crédito no caixa (MD 3.9.9, 3.12.4, 3.12.5; SYNC 9.25)
 - **Tamanho:** M · **Rigor:** completo (migração, protocolo com o PDV)
 - **Entregas:**
-  - **migração** (a próxima livre, provisória `0037`): `reservas_credito` (MD 3.9.9, **com `venda_id`**, como a SYNC 14.1 e a
+  - **migração** (a próxima livre: a 0037 ficou com o F4-B8, então a `0038` ou seguinte): `reservas_credito` (MD 3.9.9, **com `venda_id`**, como a SYNC 14.1 e a
     `reservas_vale`; `pagamento_venda_id` único; `status` `ativa`/`consumida`/`liberada`/`expirada` e `em_uso_desde`, **o mesmo desenho
     do vale**, sem um estado `em_uso`; `expira_em`, `terminal_id`, `loja_id`, `pessoa_id`, `valor`, `requisicao_id`),
     `recebimentos_crediario` e `pagamentos_recebimento_crediario` (MD 3.12.4/3.12.5, **com os nomes da SYNC 9.25**: `cancelado` boolean,
@@ -1257,7 +1322,7 @@ F4-B21 → F4-B22 → F4-B23 → F4-B23b → F4-B24 → F4-B25 → F4-B25b.
     (F4-Q10); os pagamentos com a estrutura de `pagamentos_venda`, inclusive `status` e `estorno`), com as tabelas de movimento no
     `Esquema.g.cs` (papel Movimento; o PDV mapeia as dele no F4-B28), triggers de versão, imutabilidade e auditoria (molde do
     `tg_movimentos_caixa_imutavel` de `0012_vendas_caixa.sql`);
-  - a **preparação da 0037** faz o `validate constraint` das FKs `not valid` da 0036 (F4-B1b);
+  - a **preparação da migração dele** (a 0038 ou seguinte) faz o `validate constraint` das FKs `not valid` da 0036 (F4-B1b);
   - **contratos** em `packages/shared/src/sync/eventos.ts`, **iguais à SYNC 9.25**: `crediario.recebido` v1 (`recebimentos_crediario` com
     `parcelas[]` na ordem do caixa, os `pagamentos_recebimento_crediario` `dinheiro`/`pix`/`cartao_*` com o troco, a pessoa, o terminal,
     a sessão e o `saldo_local_antes`, só payload, o saldo que o caixa via) e `crediario.recebimento_cancelado` v1 (o recebimento só com as
@@ -1267,10 +1332,10 @@ F4-B21 → F4-B22 → F4-B23 → F4-B23b → F4-B24 → F4-B25 → F4-B25b.
     **ações de auditoria** novas do caixa (crédito liberado, senha do cliente bloqueada, recebimento cancelado) no catálogo da API, cada
     lista no seu lugar (Padrões); os `tipo` da `movimentos_caixa`/`TIPOS_MOVIMENTO_CAIXA` não mudam (o recebimento é tabela própria);
   - `pnpm --filter api gerar:esquema-pdv` e `verificar:esquema-pdv`.
-- **Arquivos:** `apps/api/src/database/empresa/schema/{financeiro,caixa}.ts`, `apps/api/drizzle/empresa/0037_*.sql`,
+- **Arquivos:** `apps/api/src/database/empresa/schema/{financeiro,caixa}.ts`, `apps/api/drizzle/empresa/0038_*.sql` (ou a próxima livre),
   `apps/api/src/database/migracoes/preparacoes-empresa.ts`, `packages/shared/src/{sync/eventos,enums}.ts`,
   `apps/pdv/src/GenesisPDV.Data/Esquema.g.cs` (gerado).
-- **Migrações:** empresa `0037` (provisória).
+- **Migrações:** empresa `0038` ou a próxima livre (a 0037 é a compensação do F4-B8).
 - **Testes:** integração (CHECKs, únicos, imutabilidade, o trigger da sessão, o `validate` da preparação idempotente); unitários do zod
   com os casos da PDV 16.13 (valor acima, parcela repetida, dinheiro com troco) e o exemplo da SYNC 9.25 aceito como está; a matriz
   inteira: **cada tag (o próprio código dela) contra a API desta árvore com a integração ligada**, vendendo e sincronizando sem tocar nas
@@ -1719,7 +1784,7 @@ continuam "Indisponível"), e a API nova continua aceitando as tags da matriz. *
 ## Decisões e documentos que este plano atualiza
 
 - **Roadmap §16:** a D8 e a D9 respondidas; a **D296 a D309** novas (F4-Q3 a F4-Q16; a D296 a D308 respondidas (A) pelo dono em
-  31/12/2026, a D309 aberta com o padrão (A)); a **D310** (os merges das Fases 4 e 5); a D5 continua aberta para a Fase 6.
+  31/12/2026, a D309 e a D311 respondidas (A) depois, no mesmo dia); a **D310** (os merges das Fases 4 e 5); a D5 continua aberta para a Fase 6.
 - **`docs/planos/decisoes-do-dono.md`:** cada resposta, com a data.
 - **READMEs:** as decisões técnicas da API (a partir da 304: o núcleo do financeiro, as chaves de idempotência, a integração e o retroativo, o
   crédito online, os handlers do crediário), do ERP (a partir da 138: a árvore reutilizável, a seleção na `Listagem`, o seletor de conta

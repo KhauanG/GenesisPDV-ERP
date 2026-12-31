@@ -260,10 +260,11 @@ async function conferirPlanoLancamento(
  * entra (senão a despesa de um plano que só vale na Loja 2 cairia na Loja 1 na DRE por loja). Os vínculos com loja
  * excluída não contam (como o `lojasDa` do plano de contas).
  */
-async function conferirPlanoNaLoja(
+export async function conferirPlanoNaLoja(
   tx: DbEmpresa,
   planoContasId: string,
   lojaId: string | null,
+  mensagemLoja = 'Este plano de contas não vale na loja da conta corrente.',
 ): Promise<void> {
   const { rows } = await tx.execute<{ restrito: boolean; na_loja: boolean }>(sql`
     select count(*) > 0 as restrito, coalesce(bool_or(pl.loja_id = ${lojaId}::uuid), false) as na_loja
@@ -276,7 +277,7 @@ async function conferirPlanoNaLoja(
       'VALIDACAO',
       lojaId === null
         ? 'Este plano de contas vale só em algumas lojas: a conta corrente sem loja pede um plano que vale em todas.'
-        : 'Este plano de contas não vale na loja da conta corrente.',
+        : mensagemLoja,
       { campos: { planoContasId: ['Plano de contas não permitido na loja'] } },
     );
 }

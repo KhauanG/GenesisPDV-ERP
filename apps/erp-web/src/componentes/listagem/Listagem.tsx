@@ -12,6 +12,7 @@ import {
   Box,
   Button,
   Card,
+  Checkbox,
   Group,
   Menu,
   MultiSelect,
@@ -154,6 +155,23 @@ export interface ConfigListagem<T> {
   ) => Promise<ArquivoBaixado | ExportacaoEmTarefa>;
   /** Linha de totais abaixo da tabela (ex.: custo e venda total dos saldos, ERP 16.4), com a página carregada. */
   rodape?: (pagina: Pagina<T>) => ReactNode;
+  /**
+   * Seleção de linhas (F4-B8; a **Quitar selecionadas** das contas, ERP 14.4): uma caixa por linha, a de todas da página
+   * no cabeçalho e as ações em lote acima da tabela. Sem ela, a listagem fica como sempre foi.
+   */
+  selecao?: SelecaoListagem<T>;
+}
+
+/** A seleção de linhas da listagem (`ConfigListagem.selecao`). */
+export interface SelecaoListagem<T> {
+  /** A linha que pode ser marcada (padrão: todas); a que não pode fica com a caixa desabilitada. */
+  podeSelecionar?: (linha: T) => boolean;
+  /**
+   * As ações sobre as linhas marcadas (as da página, na ordem da tela), com `limpar` para desmarcar depois de gravar.
+   * Aparecem acima da tabela enquanto há alguma marcada. A seleção zera quando a consulta muda (filtros, página,
+   * tamanho, ordenação).
+   */
+  acoes: (selecionadas: T[], limpar: () => void) => ReactNode;
 }
 
 const TAMANHOS = [...TAMANHOS_PAGINA.map(String), 'todos'] as const;
@@ -247,6 +265,15 @@ export function Listagem<T extends RowData>({
     for (const [k, v] of Object.entries(filtrosAplicados)) if (v) q[k] = v;
     return q;
   }, [filtrosAplicados, pagina, tamanho, ordenar]);
+
+  // A seleção vale para a página que está na tela: a consulta nova (outra página, outros filtros) a zera.
+  const [marcadas, setMarcadas] = useState<ReadonlySet<string>>(() => new Set());
+  const chaveConsulta = JSON.stringify(consulta);
+  const [consultaVista, setConsultaVista] = useState(chaveConsulta);
+  if (consultaVista !== chaveConsulta) {
+    setConsultaVista(chaveConsulta);
+    setMarcadas(new Set());
+  }
 
   const resultado = useQuery({
     queryKey: ['listagem', config.recurso, consulta],
@@ -362,7 +389,8 @@ export function Listagem<T extends RowData>({
   }
 
   function aoTeclarLinha(linha: T, ev: KeyboardEvent<HTMLTableRowElement>) {
-    if (ev.key === 'Enter') abrir(linha, ev);
+    // O Enter na caixa de seleção (F4-B8) não abre a linha.
+    if (ev.key === 'Enter' && !(ev.target as HTMLElement).closest('input')) abrir(linha, ev);
     if (ev.key === 'ArrowDown') (ev.currentTarget.nextElementSibling as HTMLElement | null)?.focus();
     if (ev.key === 'ArrowUp') (ev.currentTarget.previousElementSibling as HTMLElement | null)?.focus();
   }
@@ -413,6 +441,39 @@ export function Listagem<T extends RowData>({
 
   const carregandoInicial = resultado.isPending;
   const linhas = tabela.getRowModel().rows;
+
+  const selecao = config.selecao;
+  const selecionavel = (linha: T) => !selecao?.podeSelecionar || selecao.podeSelecionar(linha);
+  const marcaveis = selecao ? linhas.filter((r) => selecionavel(r.original)) : [];
+  const selecionadas = linhas
+    .filter((r) => marcadas.has(config.chaveLinha(r.original)))
+    .map((r) => r.original);
+  const todasMarcadas = marcaveis.length > 0 && selecionadas.length === marcaveis.length;
+  const limparSelecao = () => setMarcadas(new Set());
+
+  function alternar(linha: T) {
+    const chave = config.chaveLinha(linha);
+    setMarcadas((atual) => {
+      const novo = new Set(atual);
+      if (novo.has(chave)) novo.delete(chave);
+      else novo.add(chave);
+      return novo;
+    });
+  }
+
+  function alternarTodas() {
+    setMarcadas(todasMarcadas ? new Set() : new Set(marcaveis.map((r) => config.chaveLinha(r.original))));
+  }
+
+  const caixaDaLinha = (linha: T) => (
+    <Checkbox
+      aria-label="Selecionar a linha"
+      checked={marcadas.has(config.chaveLinha(linha))}
+      disabled={!selecionavel(linha)}
+      onChange={() => alternar(linha)}
+      onClick={(e) => e.stopPropagation()}
+    />
+  );
 
   return (
     <Stack gap="md">
@@ -536,6 +597,23 @@ export function Listagem<T extends RowData>({
         </Alert>
       )}
 
+      {selecao && selecionadas.length > 0 && (
+        <Paper p="xs" withBorder data-testid="acoes-selecao">
+          <Group justify="space-between" wrap="wrap" gap="xs">
+            <Text size="sm" fw={500} aria-live="polite">
+              {formatarInteiro(selecionadas.length)}{' '}
+              {selecionadas.length === 1 ? 'linha selecionada' : 'linhas selecionadas'}
+            </Text>
+            <Group gap="xs">
+              {selecao.acoes(selecionadas, limparSelecao)}
+              <Button variant="subtle" size="xs" onClick={limparSelecao}>
+                Limpar seleção
+              </Button>
+            </Group>
+          </Group>
+        </Paper>
+      )}
+
       <Paper p={0} style={{ overflow: 'hidden' }}>
         {estreita ? (
           <Stack gap={0} p="xs">
@@ -549,10 +627,18 @@ export function Listagem<T extends RowData>({
                     padding="sm"
                     className="linha-clicavel"
                     onClick={(e: MouseEvent<HTMLDivElement>) => {
-                      if (!(e.target as HTMLElement).closest('a')) navigate(config.rotaEdicao(row.original));
+                      if (!(e.target as HTMLElement).closest('a,input'))
+                        navigate(config.rotaEdicao(row.original));
                     }}
                   >
-                    <Text fw={600}>{celula(colunasVisiveis[0]!, row.original, 0)}</Text>
+                    {selecao ? (
+                      <Group gap="xs" wrap="nowrap">
+                        {caixaDaLinha(row.original)}
+                        <Text fw={600}>{celula(colunasVisiveis[0]!, row.original, 0)}</Text>
+                      </Group>
+                    ) : (
+                      <Text fw={600}>{celula(colunasVisiveis[0]!, row.original, 0)}</Text>
+                    )}
                     {colunasVisiveis.slice(1, 4).map((c, i) => (
                       <Text key={c.campo} size="sm" c="dimmed">
                         {c.rotulo}: {celula(c, row.original, i + 1)}
@@ -567,6 +653,17 @@ export function Listagem<T extends RowData>({
               <Table.Thead>
                 {tabela.getHeaderGroups().map((grupo) => (
                   <Table.Tr key={grupo.id}>
+                    {selecao && (
+                      <Table.Th scope="col" w={40}>
+                        <Checkbox
+                          aria-label="Selecionar todas da página"
+                          checked={todasMarcadas}
+                          indeterminate={selecionadas.length > 0 && !todasMarcadas}
+                          disabled={marcaveis.length === 0}
+                          onChange={alternarTodas}
+                        />
+                      </Table.Th>
+                    )}
                     {grupo.headers.map((h, i) => {
                       const c = colunasVisiveis[i]!;
                       const dir = h.column.getIsSorted();
@@ -615,6 +712,7 @@ export function Listagem<T extends RowData>({
                 {carregandoInicial
                   ? Array.from({ length: 5 }, (_, i) => (
                       <Table.Tr key={i}>
+                        {selecao && <Table.Td />}
                         {colunasVisiveis.map((c) => (
                           <Table.Td key={c.campo}>
                             <Skeleton h={14} />
@@ -630,6 +728,11 @@ export function Listagem<T extends RowData>({
                         onClick={(e) => aoClicarLinha(row.original, e)}
                         onKeyDown={(e) => aoTeclarLinha(row.original, e)}
                       >
+                        {selecao && (
+                          <Table.Td w={40} onClick={(e) => e.stopPropagation()}>
+                            {caixaDaLinha(row.original)}
+                          </Table.Td>
+                        )}
                         {colunasVisiveis.map((c, i) => (
                           <Table.Td key={c.campo} ta={c.alinhamento}>
                             {celula(c, row.original, i)}

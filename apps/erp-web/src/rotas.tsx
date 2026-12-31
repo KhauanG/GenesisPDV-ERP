@@ -4,7 +4,7 @@ import { codigoEmpresaValido } from './api/caminho';
 import { ExigeIdValido, ExigePermissao, RotaProtegida } from './auth/RotaProtegida';
 import { ProvedorSessao } from './auth/sessao';
 import { Layout } from './layout/Layout';
-import { ITENS_MENU, podeAbrirExportacao } from './menu';
+import { ITENS_MENU, podeAbrirExportacao, podeImportarContas } from './menu';
 import { Dashboard } from './paginas/Dashboard';
 import { EmConstrucao } from './paginas/EmConstrucao';
 import { NaoEncontrado, SemPermissao } from './paginas/Erros';
@@ -19,6 +19,10 @@ import {
   ListaContasCorrentes,
   ROTA_CONTAS_CORRENTES,
 } from './paginas/financeiro/ContasCorrentes';
+import { AbrirConta, ROTA_ABRIR_CONTA } from './paginas/financeiro/AbrirConta';
+import { ROTA_CONTAS } from './paginas/financeiro/contas-comum';
+import { FormularioContaPagar, FormularioContaReceber } from './paginas/financeiro/FormularioConta';
+import { ListaContasPagar, ListaContasReceber } from './paginas/financeiro/ListaContas';
 import { PlanoContas, ROTA_PLANO_CONTAS } from './paginas/financeiro/PlanoContas';
 import { Configuracoes } from './paginas/configuracoes/Configuracoes';
 import { Empresa } from './paginas/empresa/Empresa';
@@ -293,6 +297,26 @@ export const rotas: RouteObject[] = [
                   </ExigePermissao>
                 ),
               },
+              // F4-B9: as contas a pagar e a receber (as abas Parcelas e baixas e Anexos vão na rota).
+              ...cadastro(ROTA_CONTAS.pagar, 'contas_pagar', <ListaContasPagar />, <FormularioContaPagar />),
+              ...cadastro(
+                ROTA_CONTAS.receber,
+                'contas_receber',
+                <ListaContasReceber />,
+                <FormularioContaReceber />,
+              ),
+              {
+                // O link "Registro" da Auditoria (`contas_financeiras`, dos dois tipos) acha o tipo e abre a conta.
+                path: `${ROTA_ABRIR_CONTA}/:id`,
+                element: (
+                  <ExigePermissao
+                    permissao="contas_pagar.ver"
+                    acesso={(pode) => pode('contas_pagar.ver') || pode('contas_receber.ver')}
+                  >
+                    {comId(<AbrirConta />, '/')}
+                  </ExigePermissao>
+                ),
+              },
               // F4-B5: a aba Extrato vai na rota (`/:id/extrato`).
               ...cadastro(
                 ROTA_CONTAS_CORRENTES,
@@ -549,6 +573,15 @@ export const rotas: RouteObject[] = [
                 element: (
                   <ExigePermissao permissao="produtos.importar">
                     <Importacao />
+                  </ExigePermissao>
+                ),
+              },
+              // F4-B11: as contas em aberto do sistema anterior (o "Criar" de qualquer um dos dois tipos).
+              {
+                path: '/financeiro/importacao-contas',
+                element: (
+                  <ExigePermissao permissao="contas_receber.criar" acesso={podeImportarContas}>
+                    <Importacao tipoInicial="contas" />
                   </ExigePermissao>
                 ),
               },

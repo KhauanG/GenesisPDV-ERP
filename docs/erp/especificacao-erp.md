@@ -1543,7 +1543,7 @@ diz só que o documento já está cadastrado, sem o código e o nome da outra pe
 **Confirmação e custo da análise** (PR-15, README da API › decisão 209): a mesma planilha não vira outra tarefa
 enquanto a confirmação anterior dela está pendente: executando, a confirmação é recusada ("Esta planilha já está sendo
 importada…"); ainda na fila, a confirmação devolve a mesma tarefa, com as opções desta vez, e a agenda de novo (assim se
-recupera o envio à fila que falhou). Cada usuário tem até 2 importações (de produtos e de clientes juntas) na fila ou
+recupera o envio à fila que falhou). Cada usuário tem até 2 importações (de produtos, de clientes e de contas juntas) na fila ou
 executando (`IMPORTACOES_PENDENTES_POR_USUARIO`; a parada na fila há mais de 5 min não conta); acima, a confirmação é
 recusada (422) sem criar a tarefa. A análise (a prévia e a
 tarefa) custa o mesmo por linha com qualquer quantidade de produtos no mesmo EAN ou de unidades cadastradas, e cede a
@@ -1605,6 +1605,45 @@ tarefa diz quais ficaram) (Fase 2, F2-B11). Célula vazia não muda o cadastro (
 | `Excluir` | ação Inativar | afirmativo (S, Sim, X, 1, true) inativa o produto existente; vazio/Não = nada; outro texto = aviso |
 
 Valores numéricos do Excel (IdProduto, EAN, NCM) são lidos como texto inteiro, sem `.0` nem notação científica.
+
+#### 8.6.1 Importação das contas em aberto (Novo) [Fase 4, F4-B11]
+
+**Rota**: `/financeiro/importacao-contas` (menu Financeiro › Importação de contas; também como o tipo **Contas em
+aberto** da tela 8.6) · **Permissão**: `contas_receber.criar` ou `contas_pagar.criar` (F4-Q13 = D306: nenhuma
+permissão nova); cada linha exige o "Criar" do tipo dela (a linha de um tipo sem permissão é erro na prévia). Ao
+contrário da tela 8.6, não exige `produtos.importar` nem `pessoas.importar`: o perfil Financeiro não tem as permissões
+de importar cadastro (desvio do texto do plano, registrado na decisão 318 do README da API). Para
+trazer o fiado (a caderneta) e as contas a pagar em aberto do Nuvem3 no primeiro dia do financeiro no Genesis
+(roadmap 15.2; F4-Q14 = D307 (A)). README da API › decisão 318.
+
+Modelo do Genesis (**Baixar modelo**; uma linha por parcela; cabeçalho na primeira linha; `.xlsx` ou `.csv` até 10
+MB):
+
+| Coluna | Obr. | Regra |
+|---|---|---|
+| Tipo | S | `Receber`/`R`/`Cliente` ou `Pagar`/`P`/`Fornecedor` |
+| CPF/CNPJ | S | a pessoa é achada pelo documento, **nunca criada** (cadastre antes pela importação de clientes, 8.6); a coluna Nome, se vier, só confere (aviso **Nome diferente do cadastro**, visto só por quem tem `pessoas.ver`) |
+| Documento, Descrição | N | o número da parcela vai no fim do documento (`CAD-1 1/2`); sem descrição: "Importação do sistema anterior - …" |
+| Loja | N | código ou nome; sem a coluna (ou vazia), a loja escolhida na tela; sem as duas, erro da linha. Só as lojas permitidas do usuário |
+| Plano de contas | N | código, nome ou a chave do sistema (`vendas_pdv`); padrão: Vendas PDV (receber) e Compra de mercadorias (pagar). Analítico, ativo, do tipo da conta e da loja |
+| Forma | N | descrição da forma; padrão do receber: a primeira forma a prazo de crediário ativa. As de **consumo interno não entram** (ERP 14.3) |
+| Parcela | N | `2`, `2/5`, `02 de 05` |
+| Data de lançamento | N | não futura; padrão: o vencimento já passado, senão hoje, mas nunca depois da data do pagamento informada (o pagamento parcial feito antes entra) |
+| Vencimento | S | data válida |
+| Valor | S | maior que zero, 2 casas |
+| Valor já pago | N | não maior que o valor; entra como uma baixa `importacao` **sem movimento de dinheiro** (o caixa e as contas correntes não mudam); quitada inteira = aviso **Já quitada** |
+| Data do pagamento | N | não futura; padrão: o vencimento já passado, senão hoje (nunca antes do lançamento); anterior à data de lançamento só é erro quando as duas vêm da planilha |
+
+Fluxo e regras: o da 8.6 (prévia sem gravar, com Ação, Descrição e os erros/inconsistências por linha; Confirmar →
+tarefa em segundo plano → relatório). A prévia e o resultado mostram os **totais** a receber e a pagar (contas, valor,
+já pago, em aberto) e quantas pessoas têm conta (do receber e do pagar), para conferir com o Nuvem3. **Reimportar o mesmo arquivo não duplica** (a
+linha já importada aparece como "Sem alteração"); o arquivo editado que repete uma conta já importada de outra
+planilha (mesmo tipo, pessoa, documento, vencimento e valor) é erro da linha; duas linhas iguais na mesma planilha
+são o aviso **Possível duplicata**. A conta a receber cuja forma não é de crédito (a prazo, funcionário ou boleto), ou sem forma (não há crediário
+a prazo ativo), é o aviso **Fora do crédito do caixa**: o saldo dela não desce ao caixa. As contas nascem com a origem `importacao` (não podem ser excluídas pela tela: faça
+antes o ensaio numa cópia), auditadas uma a uma (Auditoria, localização "Financeiro › Importação de contas"), e o saldo da caderneta de cada cliente desce aos caixas na próxima
+sincronização. **Entidades**: `contas_financeiras`, `parcelas_financeiras`, `baixas_financeiras`,
+`saldos_credito_pessoas`. **API**: `/api/importacoes/contas/{modelo,previa,confirmar}`.
 
 ### 8.7 Marcas
 
@@ -3880,6 +3919,32 @@ parcela**, **Renegociar**, **Imprimir recibo**, **Histórico**.
 | Renegociação | Seleciona parcelas em aberto da mesma pessoa → nova conta com novas parcelas (valor pode incluir juros/desconto); as antigas ficam "Renegociada" com vínculo |
 | Alerta de duplicidade | Mesmo fornecedor + mesmo documento + mesmo valor → confirmação |
 
+Implementação da API (F4-B7; README da API › decisão 314): `GET/POST /contas-pagar`, `GET/PUT/DELETE
+/contas-pagar/:id`, `POST /contas-pagar/:id/parcelas/:parcelaId/cancelar` (`contas_pagar.excluir`), `POST
+/contas-pagar/renegociacoes` e `POST /contas-pagar/:id/desfazer-renegociacao` (`contas_pagar.criar` e `.editar`) e
+`GET /contas-pagar/exportacao`; os contratos em `packages/shared/src/financeiro/contas.ts`. A listagem tem uma linha por
+parcela; a Atrasada é calculada no fuso da loja da conta; sem as datas, o Vencimento é o mês atual no fuso da empresa;
+a loja de treino fica fora por padrão; o rodapé soma total (valor líquido), pago e saldo de todas as linhas filtradas.
+A conta é sempre de uma loja (não há conta sem loja): a de loja fora das permitidas some da listagem e dá 403. O plano
+tem de ser analítico, ativo, do tipo da conta (ou Valores a repassar) e permitido na loja; a duplicidade é 409
+`DUPLICIDADE_PROVAVEL` até a confirmação. Na alteração, as parcelas vão na ordem (a posição é o número): a com baixa
+válida, a cancelada, a quitada, a com boleto enviado e a renegociada não mudam; a que sai do fim é excluída; a origem
+automática só muda vencimento, código de barras/PIX e observação das parcelas, plano e observações. A conta com parcela
+renegociada não se exclui (desfaz-se a renegociação antes). Na renegociação, a parcela parcial entra só pelo saldo e
+fica Renegociada com as baixas que tinha; o desfazer (sem baixa na conta nova e sem parcela dela renegociada de novo:
+desfaz-se antes a renegociação mais nova) devolve cada uma à situação pelas baixas. Anexos: PDF ou imagem até 10 MB,
+até 20 por conta, da loja da conta.
+
+Implementação da tela (F4-B9; README da API › decisão 316, do ERP › decisão 142): `/financeiro/contas-pagar` (a
+listagem, `/novo` e `/:id/:aba?`, com as abas Dados, Parcelas e baixas e Anexos), pelo `GET /contas-pagar/opcoes`
+(os planos do tipo e de passivo, as formas e as contas correntes visíveis). A Situação padrão é Em aberto + Atrasada +
+Parcial + Boleto enviado e o Vencimento, o mês de hoje; apagados, vão como todas as situações e todos os vencimentos. A
+grade de parcelas soma em decimal e, com o total do gerador, mostra a falta (ou a sobra) em vermelho e não grava; a
+parcela com baixa válida ou fora de Em aberto não muda nem sai do lugar. Os botões aparecem pela permissão: Baixar e
+Quitar selecionadas (`*.baixar`), Estornar baixa (`*.estornar`; nunca a automática da integração), Cancelar parcela
+(`*.excluir`), Renegociar e Desfazer renegociação (`*.criar` e `*.editar`), Imprimir recibo (`*.ver`); o Histórico e a
+Auditoria abrem a conta (`/financeiro/contas/:id` acha o tipo). A recorrência ("Repetir mensalmente") chegou no F4-B10 (14.3.1).
+
 ### 14.3 Contas a Receber
 
 **Rota**: `/financeiro/contas-receber`, `/financeiro/contas-receber/:id` · **Permissões**: `contas_receber.*`.
@@ -3900,6 +3965,18 @@ cobranças mensais**. Campos extras por parcela: `taxa_valor` (taxa da administr
 
 Ações extras: **Gerar boleto** (P6), **Enviar cobrança** (e-mail/WhatsApp com o template de 9.7), **Imprimir recibo**.
 
+Implementação da API (F4-B7; README da API › decisão 314): as mesmas rotas em `/contas-receber`, com as permissões
+`contas_receber.*`. A forma de consumo interno é recusada no lançamento; a forma prevista grava o snapshot (conta
+corrente, taxa e prazo de recebimento, F4-Q5 = D298). A conta das formas a prazo, crédito de funcionário e boleto refaz
+o crédito do cliente na mesma gravação (o lançamento, a alteração, a renegociação e o desfazer). A renegociação sem a
+forma escolhida herda a forma de crédito das parcelas renegociadas (a caderneta renegociada continua na caderneta);
+parcelas de formas de crédito diferentes pedem a escolha.
+
+Implementação da tela (F4-B9; README do ERP › decisão 142): `/financeiro/contas-receber`, a mesma tela do pagar com o
+Cliente, as colunas Forma e Venda (com link para a venda, com `vendas.ver`) e sem o código de barras/PIX de pagamento
+(a cobrança e o boleto são do P6). A conta da venda ou do caixa (origem automática) trava pessoa, loja, valores e datas.
+As cobranças mensais (14.3.1) chegaram no F4-B10.
+
 #### 14.3.1 Cobranças mensais
 
 Modal "Criar cobranças mensais" (`cobrancas_recorrentes`):
@@ -3918,6 +3995,22 @@ Modal "Criar cobranças mensais" (`cobrancas_recorrentes`):
 Regras: com término definido, as parcelas são geradas todas de uma vez (uma conta por mês, origem `recorrencia`);
 indeterminado mantém sempre **3 meses à frente** (tarefa diária). Editar a recorrência ("alterar valor a partir de
 <mês>") afeta só parcelas futuras em aberto; **Encerrar recorrência** cancela as futuras em aberto.
+
+Implementação (F4-B10; README da API › decisão 317, do ERP › decisão 143): o modal (`ModalCobrancaMensal.tsx`) abre
+pelo formulário da conta nova, com o que já foi digitado, e é o mesmo no pagar ("Repetir mensalmente", com o
+Favorecido e sem o envio automático). As rotas são por tipo (`/contas-receber/cobrancas-recorrentes` e
+`/contas-pagar/cobrancas-recorrentes`): `POST` cria e gera, `PUT :id` é o "alterar valor a partir de <mês>" e `POST
+:id/encerrar` o encerramento (motivo obrigatório; `*.editar` e `*.excluir`). Cada mês é uma conta de uma parcela, com o
+vencimento no dia escolhido do mês (o dia que o mês não tem cai no último); o término **em data** gera os meses cujo
+vencimento não passa da data. No máximo 120 contas de uma vez. A tarefa diária (04:51 de Brasília) mantém a
+indeterminada 3 meses à frente de hoje no fuso da loja. Alterar e encerrar mexem só nas contas desse mês em diante que
+estão em aberto e sem pagamento (no alterar, também só as de uma parcela e com o desconto que cabe no valor novo; nos
+dois, só as das lojas que o usuário vê); as outras ficam e a mensagem diz quantas. O mês escolhido não pode ser antes
+do mês atual (as "futuras": a conta vencida muda pela tela dela). Na indeterminada, os meses que ainda não foram
+gerados antes do mês escolhido são lançados antes, com o valor de agora: o reajuste "a partir de julho" não chega a maio
+e junho, e o encerramento "a partir de julho" não faz maio e junho sumirem. A tarefa diária não gera conta para a
+pessoa excluída do cadastro. O "Enviar cobrança automaticamente" aparece desabilitado com "Fase 7" (F4-Q15) e
+não é gravado.
 
 ### 14.4 Baixa (quitação) e estorno
 
@@ -3958,6 +4051,20 @@ corrente leva a data dela e fica fora do saldo, como a baixa ficou (14.7). Sem j
 sugestão e o pagar, zero. O que a integração gerou (a baixa da venda, do fechamento, do crediário no caixa) não se estorna
 pela tela (`ORIGEM_AUTOMATICA`): desfaz-se pelo documento de origem.
 
+Implementação das rotas e dos modais (F4-B8; README da API › decisão 315, do ERP › decisão 141): `POST
+/contas-*/parcelas/:id/baixar`, `POST …/baixar-lote` (a **Quitar selecionadas**: a mesma data e a mesma conta corrente,
+cada parcela pelo saldo, numa transação só com as travas em ordem de id; a parcela quitada ou cancelada no meio recusa o
+lote inteiro e é apontada), `POST …/baixas/:id/estornar`, `GET …/baixas/:id/recibo`, `GET …/parcelas/:id/sugestao-baixa`
+e `GET …/opcoes-baixa`, mais `POST /contas-receber/parcelas/:id/compensar` (a **compensação** com o crédito do cliente
+da mesma pessoa, sem conta corrente; pede `contas_receber.baixar` e `contas_pagar.baixar`, e o estorno de qualquer lado
+estorna os dois). A conta corrente padrão é a prevista na conta (a da forma), senão a "Caixa – loja" da loja (no lugar
+do "Caixa interno" da tabela acima); a conta corrente tem de ser **da loja da conta ou da empresa** (a de outra loja é
+recusada; padrão até a confirmação do dono) e visível para quem baixa (a da empresa, só para quem vê todas as lojas).
+No modal, o máximo do Valor pago é calculado em decimal e mostrado, a baixa parcial mostra o saldo que fica, e o
+Imprimir recibo usa o template padrão da loja (`recibo_receber`/`recibo_pagar`, Configurações › Financeiro). A seleção
+de linhas da listagem (a caixa por linha e a ação em lote no topo) é opcional na `Listagem` comum: as outras listagens
+não mudam.
+
 ### 14.5 Código de barras / PIX
 
 | Entrada | Tratamento |
@@ -3971,6 +4078,14 @@ Campo com botão **Copiar** na listagem e no formulário; QR code do PIX exibido
 
 Implementação da leitura (F4-B2; README da API › decisão 309): `lerCodigoPagamento(texto, hoje)` do `@genesis/shared`;
 o ciclo do fator de vencimento (antes ou depois de 22/02/2025) é o que fica mais perto do dia de hoje na loja.
+Na gravação da conta (F4-B7; README da API › decisão 314) o código é guardado como veio; o que diverge do valor
+líquido ou do vencimento da parcela, e o que não se lê, voltam como avisos na resposta (`avisoCodigoPagamento`), sem
+recusar. O preenchimento da parcela vazia pelo código é da tela (F4-B9).
+
+Implementação da tela (F4-B9; README do ERP › decisão 142): o código colado na parcela preenche o valor vazio (ou
+zero) e, no boleto, o vencimento vazio (`preenchimentoPeloCodigo` do shared); o que já foi digitado não muda, e o aviso
+de divergência aparece na hora, com o mesmo texto da gravação. O campo tem Copiar e, no PIX, o QR code (desenhado no
+navegador).
 
 ### 14.6 Notas e Cupons Fiscais › Download de XML [P6]
 

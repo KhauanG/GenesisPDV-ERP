@@ -17,6 +17,9 @@
  *   original; nada é apagado.
  * - **O que a mão não desfaz**: a baixa das origens da integração (`ORIGENS_BAIXA_INTEGRACAO`) só é gravada e estornada
  *   pelo gerador (com `INTEGRACAO_FINANCEIRA`); a baixa manual da parcela a prazo de uma venda estorna normalmente.
+ * - **Compensação** (F4-B8; migração 0037): as duas baixas de origem `compensacao` (a da parcela a receber e a do
+ *   crédito do cliente, que aponta a primeira pelo `compensacao_de_id`) se estornam juntas: o estorno de qualquer uma
+ *   trava as duas parcelas em ordem de id e estorna o par.
  */
 import {
   dec,
@@ -56,7 +59,7 @@ import {
   type DepsFinanceiro,
 } from './comum.js';
 import { gravarMovimento } from './contas-correntes.js';
-import { pessoaDoCreditoDaConta, recalcularCreditoPessoas } from './credito-pessoas.js';
+import { pessoaDoCreditoDaConta, recalcularCreditoPessoas, refazerCredito } from './credito-pessoas.js';
 
 const ehBaixaDaIntegracao = (origem: string): boolean =>
   (ORIGENS_BAIXA_INTEGRACAO as readonly string[]).includes(origem);
@@ -65,7 +68,7 @@ const ehBaixaDaIntegracao = (origem: string): boolean =>
 const ORIGENS_BAIXA_SEM_CONTA: ReadonlySet<string> = new Set(['compensacao', 'importacao']);
 
 /** A parcela travada com o que a baixa precisa da conta. */
-type ParcelaTravada = {
+export type ParcelaTravada = {
   id: string;
   versao: number;
   atualizado_em: Date;
@@ -110,6 +113,30 @@ async function travarParcela(
   const parcela = rows[0];
   if (!parcela) throw ErroApi.naoEncontrado('Parcela não encontrada.');
   return { parcela, pessoaCredito };
+}
+
+/**
+ * Trava várias parcelas em ordem de id (a baixa em lote e a compensação, F4-B8): duas operações sobre as mesmas
+ * parcelas nunca se travam em ordens opostas (sem deadlock). Repetir a trava na mesma transação não espera (o
+ * `baixarParcela` e o `estornarBaixa` que vêm depois travam de novo, sem custo). Devolve as parcelas pelo id (em
+ * minúsculas).
+ */
+export async function travarParcelasEmOrdem(
+  tx: DbEmpresa,
+  parcelaIds: readonly string[],
+): Promise<Map<string, ParcelaTravada & { pessoaCredito: string | null }>> {
+  const travadas = new Map<string, ParcelaTravada & { pessoaCredito: string | null }>();
+  // Em minúsculas (o uuid do banco): a chave casa com o `id` da parcela lida e a ordem é a mesma em toda transação.
+  for (const id of [...new Set(parcelaIds.map((i) => i.toLowerCase()))].sort()) {
+    const { parcela, pessoaCredito } = await travarParcela(tx, id);
+    travadas.set(id, { ...parcela, pessoaCredito });
+  }
+  return travadas;
+}
+
+/** O saldo da parcela pelas baixas (o principal que falta; zero na cancelada e na renegociada não entra aqui). */
+export async function saldoDaParcela(tx: DbEmpresa, parcela: Pick<ParcelaTravada, 'id' | 'valor_liquido'>) {
+  return resumoBaixas(parcela.valor_liquido, await baixasDaParcela(tx, parcela.id)).saldo;
 }
 
 /** As baixas da parcela (todas: o resumo separa as válidas), na ordem em que foram gravadas. */
@@ -246,6 +273,8 @@ export interface NovaBaixa {
   observacao?: string | null;
   /** A versão da parcela lida pela tela (409 se outra gravação passou no meio). */
   versao?: number;
+  /** Só na baixa do crédito do cliente na compensação: a baixa da parcela a receber que ela pagou (F4-B8). */
+  compensacaoDeId?: string | null;
 }
 
 export interface BaixaGravada {
@@ -282,6 +311,11 @@ export async function baixarParcela(
     throw new ErroApi('VALIDACAO', 'Escolha a conta corrente.', {
       campos: { contaCorrenteId: ['Escolha a conta corrente'] },
     });
+  // A compensação não move dinheiro, e só a baixa do crédito aponta a compensada (`ck_baixas_financeiras_compensacao`).
+  if (origem === 'compensacao' && nova.contaCorrenteId)
+    throw new Error('Financeiro: a baixa por compensação não tem conta corrente');
+  if (nova.compensacaoDeId && origem !== 'compensacao')
+    throw new Error('Financeiro: só a baixa por compensação aponta outra baixa');
 
   const { parcela, pessoaCredito } = await travarParcela(tx, parcelaId);
   if (nova.versao !== undefined && nova.versao !== parcela.versao)
@@ -362,6 +396,7 @@ export async function baixarParcela(
     origem,
     observacao: nova.observacao ?? null,
     movimentoContaCorrenteId: movimentoId,
+    compensacaoDeId: nova.compensacaoDeId ?? null,
     criadoPorId: usuario,
     atualizadoPorId: usuario,
   });
@@ -398,11 +433,13 @@ export async function baixarParcela(
         valor_abatido: limitados.valorAbatido,
         conta_corrente_id: nova.contaCorrenteId,
         movimento_id: movimentoId,
+        origem,
+        ...(nova.compensacaoDeId ? { compensacao_de_id: nova.compensacaoDeId } : {}),
         situacao: projetada.situacao,
         saldo: projetada.saldo,
       },
     });
-  if (pessoaCredito) await recalcularCreditoPessoas(tx, [pessoaCredito]);
+  if (pessoaCredito) await refazerCredito(tx, deps, [pessoaCredito]);
   return {
     baixaId,
     movimentoId,
@@ -420,6 +457,8 @@ export interface EstornoGravado {
   movimentoId: string | null;
   situacao: SituacaoParcelaFinanceira;
   saldo: string;
+  /** As baixas originais estornadas (a pedida e, na compensação, o par dela). */
+  estornadas: string[];
 }
 
 /** O valor com o sinal trocado (o estorno de `0.00` continua `0.00`). */
@@ -431,7 +470,8 @@ const negativo = (v: string): string => decTexto(dec(v).neg(), 2);
  * `estornada_em`, `motivo_estorno`). A data do estorno é hoje no fuso da loja da conta; o movimento inverso de uma baixa
  * anterior à data do saldo da conta corrente leva a data do original (fica fora do saldo como ele: `gravarMovimento`).
  * A situação volta pelas baixas que sobraram (Quitada → Parcial → Em aberto). Recusa a baixa já estornada, a própria
- * baixa de estorno, a da parcela renegociada e, pela mão, a da integração. Auditoria `estornar` na conta.
+ * baixa de estorno, a da parcela renegociada e, pela mão, a da integração. Auditoria `estornar` na conta. A baixa de
+ * compensação leva o par junto (as duas parcelas travadas em ordem de id; a recusa de uma desfaz as duas).
  */
 export async function estornarBaixa(
   tx: DbEmpresa,
@@ -440,12 +480,47 @@ export async function estornarBaixa(
   motivo: string,
 ): Promise<EstornoGravado> {
   const [b] = await tx
-    .select({ parcelaId: baixasFinanceiras.parcelaId })
+    .select({ parcelaId: baixasFinanceiras.parcelaId, compensacaoDeId: baixasFinanceiras.compensacaoDeId })
     .from(baixasFinanceiras)
     .where(eq(baixasFinanceiras.id, baixaId));
   if (!b) throw ErroApi.naoEncontrado('Baixa não encontrada.');
-  // A parcela antes da baixa: a mesma ordem da baixa nova (duas operações na mesma parcela se enfileiram nela).
-  const { parcela, pessoaCredito } = await travarParcela(tx, b.parcelaId);
+  const par = await parDaCompensacao(tx, baixaId, b.compensacaoDeId);
+  // As parcelas antes das baixas: a mesma ordem da baixa nova (duas operações na mesma parcela se enfileiram nela).
+  const travadas = await travarParcelasEmOrdem(tx, par ? [b.parcelaId, par.parcelaId] : [b.parcelaId]);
+  const gravado = await estornarTravada(tx, deps, travadas.get(b.parcelaId)!, baixaId, motivo);
+  if (par) await estornarTravada(tx, deps, travadas.get(par.parcelaId)!, par.id, motivo);
+  return { ...gravado, estornadas: par ? [baixaId, par.id] : [baixaId] };
+}
+
+/**
+ * O outro lado da compensação (F4-B8): a baixa que esta aponta (`compensacao_de_id`, esta é a do crédito) ou a que
+ * aponta esta (esta é a da parcela a receber). Nula fora da compensação e na baixa de estorno.
+ */
+async function parDaCompensacao(
+  tx: DbEmpresa,
+  baixaId: string,
+  compensacaoDeId: string | null,
+): Promise<{ id: string; parcelaId: string } | null> {
+  const [par] = await tx
+    .select({ id: baixasFinanceiras.id, parcelaId: baixasFinanceiras.parcelaId })
+    .from(baixasFinanceiras)
+    .where(
+      compensacaoDeId
+        ? eq(baixasFinanceiras.id, compensacaoDeId)
+        : eq(baixasFinanceiras.compensacaoDeId, baixaId),
+    );
+  return par ?? null;
+}
+
+/** O estorno de uma baixa com a parcela dela já travada (`estornarBaixa`). */
+async function estornarTravada(
+  tx: DbEmpresa,
+  deps: DepsFinanceiro,
+  travada: ParcelaTravada & { pessoaCredito: string | null },
+  baixaId: string,
+  motivo: string,
+): Promise<Omit<EstornoGravado, 'estornadas'>> {
+  const { pessoaCredito, ...parcela } = travada;
   const [original] = await tx
     .select()
     .from(baixasFinanceiras)

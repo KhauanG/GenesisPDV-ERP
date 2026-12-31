@@ -3163,13 +3163,17 @@ O MD tinha `taxa_valor` e `valor_liquido_previsto`; saíram na 0036 (a taxa fica
 | `estornada` | `boolean` | não | `false` | Marcada na original quando estornada |
 | `estornada_em` | `timestamptz` | sim | — | |
 | `motivo_estorno` | `varchar(255)` | sim | — | |
+| `compensacao_de_id` | `uuid` | sim | — | → `baixas_financeiras`; na compensação (F4-B8, migração 0037), a baixa do crédito do cliente aponta a da parcela a receber que ela pagou (as duas se estornam juntas) |
 
 - `ix_baixas_financeiras_parcela_id`; `ix_baixas_financeiras_data_pagamento`; `uq_baixas_financeiras_estorno
   (estorno_de_id)` e `uq_baixas_financeiras_movimento (movimento_conta_corrente_id)` onde não nulos; um índice por FK;
   `ck_baixas_financeiras_valores ((estorno_de_id is null and valor_pago > 0 and juros >= 0 and multa >= 0 and desconto >= 0) or (estorno_de_id is not null and valor_pago < 0 and juros <= 0 and multa <= 0 and desconto <= 0))`;
   `ck_baixas_financeiras_abatido` (`valor_abatido >= 0` fora do estorno, `<= 0` no estorno);
   `ck_baixas_financeiras_origem`; `ck_baixas_financeiras_estornada` (estornada com data e motivo; a baixa de estorno não
-  é estornada); `ck_baixas_financeiras_conta (movimento_conta_corrente_id is null or conta_corrente_id is not null)`.
+  é estornada); `ck_baixas_financeiras_conta (movimento_conta_corrente_id is null or conta_corrente_id is not null)`;
+  `uq_baixas_financeiras_compensacao (compensacao_de_id) where compensacao_de_id is not null` e
+  `ck_baixas_financeiras_compensacao (compensacao_de_id is null or (origem = 'compensacao' and estorno_de_id is null
+  and conta_corrente_id is null))` (F4-B8: o par da compensação, sem dinheiro; README da API › decisão 315).
   Imutável (liberadas `estornada`, `estornada_em`, `motivo_estorno`; o estorno não se desfaz); sem `DELETE` nem
   `TRUNCATE`. Saldo da parcela = `valor_liquido − Σ valor_abatido` das baixas (estornos somam negativo).
 
@@ -3201,6 +3205,12 @@ O MD tinha `taxa_valor` e `valor_liquido_previsto`; saíram na 0036 (a taxa fica
   (`(termino_tipo = 'apos_n_meses' and termino_meses is not null and termino_meses > 0) or (termino_tipo = 'em_data'
   and termino_data is not null) or termino_tipo = 'indeterminado'`; o `is not null` explícito porque um CHECK nulo
   passa).
+- Uso (F4-B10; README da API › decisão 317): cada mês gera uma conta (`contas_financeiras.origem = 'recorrencia'`,
+  `origem_id` = a recorrência, `origem_item` = a competência `aaaa-mm-01`, `cobranca_recorrente_id`), com uma parcela; a
+  chave de origem torna a geração idempotente e a `ultima_competencia_gerada` guarda o último mês gerado (também com
+  término). O `valor` muda pelo "alterar valor a partir de <mês>" (com as parcelas em aberto e sem baixa desse mês em
+  diante); `status = 'encerrada'` não gera nem muda mais. `enviar_cobranca_auto` e `dias_antes_envio` ficam sem uso
+  (falso e nulo) até a Fase 7. Sem migração.
 
 #### 3.9.8 `cobrancas_parcelas` (C, —)
 

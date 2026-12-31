@@ -50,7 +50,8 @@ const LOCALIZACAO = 'Cadastros › Configurações › Templates';
 
 /**
  * Quem lê o padrão em vigor para imprimir (`GET /templates-documentos/padrao`) sem editar configurações: quem vê o
- * documento do tipo. `configuracoes.ver` sempre basta (a pré-visualização do editor).
+ * documento do tipo (o recibo da baixa: quem vê a conta, F4-B8). `configuracoes.ver` sempre basta (a pré-visualização
+ * do editor).
  */
 const PERMISSAO_DO_PADRAO: Record<TipoTemplateEditavel, string> = {
   impressao_venda: 'vendas.ver',
@@ -61,8 +62,8 @@ const PERMISSAO_DO_PADRAO: Record<TipoTemplateEditavel, string> = {
   orcamento_logado: 'orcamentos.ver',
   orcamento_nao_logado: 'orcamentos.ver',
   email_cliente: 'configuracoes.ver',
-  recibo_receber: 'configuracoes.ver',
-  recibo_pagar: 'configuracoes.ver',
+  recibo_receber: 'contas_receber.ver',
+  recibo_pagar: 'contas_pagar.ver',
 };
 
 /** As configurações que os templates leem (`{{configuracao.vendas.*}}`), no valor em vigor da loja. */

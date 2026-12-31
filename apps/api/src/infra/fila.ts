@@ -34,6 +34,8 @@ export const FILAS = {
   alertaTransferencias: 'genesis-alerta-transferencias',
   /** Tarefa por minuto das chamadas online do caixa (F3-B6, decisão 225): a retenção de `requisicoes_terminal`. */
   manutencaoOnline: 'genesis-manutencao-online',
+  /** Tarefa diária das cobranças recorrentes indeterminadas (F4-B10, decisão 317): mantém 3 meses à frente. */
+  cobrancasRecorrentes: 'genesis-cobrancas-recorrentes',
 } as const;
 export type NomeFila = (typeof FILAS)[keyof typeof FILAS];
 
@@ -55,6 +57,7 @@ export const OPCOES_FILAS: Record<NomeFila, typeof OPCOES_PADRAO> = {
   [FILAS.alertaTransferencias]: OPCOES_PADRAO,
   // A ocorrência do minuto seguinte é a nova tentativa: retentativas só se acumulariam atrás dela.
   [FILAS.manutencaoOnline]: { ...OPCOES_PADRAO, retryLimit: 0, expireInSeconds: 5 * 60 },
+  [FILAS.cobrancasRecorrentes]: OPCOES_PADRAO,
 };
 
 export type Trabalho = (dados: Record<string, unknown>, job: Job<Record<string, unknown>>) => Promise<void>;

@@ -3,6 +3,7 @@
  * as linhas validadas, nada gravado; a planilha fica no armazenamento) → confirmar → tarefa em segundo plano (ERP
  * 3.6) que relê a planilha, refaz a análise com o banco do momento, grava linha a linha (uma transação curta por
  * linha, MD 1.5), gera o acerto "Definir" da coluna `estoque_atual` e o relatório de inconsistências para download.
+ * As contas em aberto (F4-B11, `contas.ts`) usam o mesmo fluxo e gravam em lotes (`gravarContas`).
  */
 import {
   colunasImportacao,
@@ -51,7 +52,18 @@ import {
   type TarefasSegundoPlano,
 } from '../tarefas/tarefas.js';
 import type { DbEmpresa, Tenancy } from '../tenancy/tenancy.js';
+import { INTEGRACAO_FINANCEIRA, type DepsFinanceiro } from '../financeiro/comum.js';
+import { recalcularCreditoPessoas } from '../financeiro/credito-pessoas.js';
 import { analisarClientesCedendo, carregarReferenciasClientes, type LinhaCliente } from './clientes.js';
+import {
+  analisarContasCedendo,
+  carregarReferenciasContas,
+  conferirColunasContas,
+  gravarContaImportada,
+  origemDoArquivo,
+  totaisDasContas,
+  type LinhaContaImportada,
+} from './contas.js';
 import { lerPlanilha, type Planilha } from './planilha.js';
 import {
   analisarProdutosCedendo,
@@ -64,22 +76,33 @@ import {
 export const TAREFA_IMPORTACAO: Record<TipoImportacao, string> = {
   produtos: 'importacao_produtos',
   clientes: 'importacao_clientes',
+  contas: 'importacao_contas',
 };
-const PERMISSAO: Record<TipoImportacao, string> = {
-  produtos: 'produtos.importar',
-  clientes: 'pessoas.importar',
+/**
+ * Quem importa: a permissão de importar do cadastro; as contas (F4-Q13 = D306, nenhuma permissão nova) pedem o
+ * `contas_*.criar` de algum dos tipos, e cada linha o do seu tipo (`analisarContas`).
+ */
+export function podeImportar(sessao: Pick<SessaoErp, 'permissoes'>, tipo: TipoImportacao): boolean {
+  if (tipo === 'contas')
+    return sessao.permissoes.has('contas_receber.criar') || sessao.permissoes.has('contas_pagar.criar');
+  return sessao.permissoes.has(tipo === 'produtos' ? 'produtos.importar' : 'pessoas.importar');
+}
+const ENTIDADE: Record<TipoImportacao, string> = {
+  produtos: 'produtos',
+  clientes: 'pessoas',
+  contas: 'contas_financeiras',
 };
-const ENTIDADE: Record<TipoImportacao, string> = { produtos: 'produtos', clientes: 'pessoas' };
 const LOCALIZACAO: Record<TipoImportacao, string> = {
   produtos: 'Produtos › Importação',
   clientes: 'Pessoas › Importação',
+  contas: 'Financeiro › Importação de contas',
 };
 /** Cada efeito da planilha exige a permissão do formulário equivalente (decisão 85). */
-const PERMISSAO_CRIAR: Record<TipoImportacao, string> = {
+const PERMISSAO_CRIAR: Record<Exclude<TipoImportacao, 'contas'>, string> = {
   produtos: 'produtos.criar',
   clientes: 'pessoas.criar',
 };
-const PERMISSAO_EDITAR: Record<TipoImportacao, string> = {
+const PERMISSAO_EDITAR: Record<Exclude<TipoImportacao, 'contas'>, string> = {
   produtos: 'produtos.editar',
   clientes: 'pessoas.editar',
 };
@@ -95,7 +118,14 @@ const SE_INTERROMPIDA: Record<TipoImportacao, string> = {
     'O que já foi gravado ficou salvo. Importe a mesma planilha de novo e confira a prévia antes de confirmar: o que já entrou aparece como "Sem alteração" (ou "Atualizar", só no estoque, que é acertado no fim). Linha que já entrou e aparecer como "Criar" (sem código, código interno nem EAN) seria cadastrada de novo: tire-a da planilha.',
   clientes:
     'O que já foi gravado ficou salvo. Importe a mesma planilha de novo e confira a prévia antes de confirmar: o cliente que já entrou é reconhecido pelo Id ou pelo CPF/CNPJ e aparece como "Sem alteração". Linha que já entrou e aparecer como "Criar" (cliente sem CPF/CNPJ) seria cadastrada de novo: tire-a da planilha. Confira também a quem aponta cada "Atualizar": o código da planilha não fica no cliente novo e pode ser o de outro cliente.',
+  contas:
+    'Os lotes já gravados ficaram salvos. Importe o mesmo arquivo de novo (sem editar nem salvar de novo) e confira a prévia: as linhas que já entraram aparecem como "Sem alteração" e não são gravadas outra vez.',
 };
+/**
+ * Linhas de contas por transação (F4-B11): a 7300001 fica presa só durante o lote (o push dos PDVs e as gravações do
+ * ERP esperam um lote, não a planilha), e o crédito das pessoas do lote é refeito uma vez no fim dele.
+ */
+const contasPorLote = () => limiteDoAmbiente('IMPORTACAO_CONTAS_POR_LOTE', 50);
 const RETENCAO_DIAS = 30;
 const MOTIVO_ACERTO = 'Importação de planilha';
 
@@ -114,7 +144,7 @@ interface Dependencias {
   permissoes: PermissoesEfetivas;
 }
 
-type LinhaAnalisada = LinhaProduto | LinhaCliente;
+type LinhaAnalisada = LinhaProduto | LinhaCliente | LinhaContaImportada;
 
 /**
  * Telefone/e-mail principal da planilha sobre os do cadastro: o que já existe (mesma chave) fica com o id e os outros
@@ -166,7 +196,7 @@ function enderecoDaPlanilha<T extends EnderecoPlanilha>(
 
 export class Importacoes {
   constructor(private readonly d: Dependencias) {
-    for (const tipo of ['produtos', 'clientes'] as const) {
+    for (const tipo of ['produtos', 'clientes', 'contas'] as const) {
       d.tarefas.registrarTipo(TAREFA_IMPORTACAO[tipo], (e) => this.executar(tipo, e), {
         seInterrompida: SE_INTERROMPIDA[tipo],
       });
@@ -176,48 +206,86 @@ export class Importacoes {
   /** Planilha-modelo (8.6 "Baixar modelo"): só o cabeçalho do nosso layout e uma linha de exemplo. */
   async modelo(tipo: TipoImportacao): Promise<{ conteudo: Buffer; tipoMime: string; nome: string }> {
     const colunas = colunasImportacao(tipo).filter((c) => c.chave !== 'id' && c.chave !== 'codigo');
-    const exemplo: Record<string, string | number> =
-      tipo === 'produtos'
-        ? {
-            codigo_interno: 'CERV-001',
-            ean: '7891149103102',
-            nome: 'CERV BRAHMA LT 350ML',
-            tipo: 'Simples',
-            unidade: 'UN',
-            ativo: 'Sim',
-            marca: 'BRAHMA',
-            categoria: 'CERVEJA > LATA',
-            preco_custo: 2.1,
-            preco_venda: 3.49,
-            preco_atacado: 3.19,
-            qtd_minima_atacado: 12,
-            estoque_minimo: 24,
-            estoque_atual: 120,
-            ncm: '22030000',
-            cest: '0302100',
-            cfop_venda_estado: '5405',
-            icms_situacao: '500',
-            icms_origem: '0',
-          }
-        : {
-            tipo: 'PF',
-            nome: 'MARIA DA SILVA',
-            cpf_cnpj: '529.982.247-25',
-            telefone: '(43) 99999-0000',
-            email: 'maria@exemplo.com',
-            cep: '86010-000',
-            logradouro: 'Rua Exemplo',
-            numero: '100',
-            bairro: 'Centro',
-            cidade: 'Londrina',
-            uf: 'PR',
-            limite_compras: 500,
-            categorias: 'Cliente',
-          };
+    const exemplos: Array<Record<string, string | number>> =
+      tipo === 'contas'
+        ? [
+            // Pessoas e CPF/CNPJ de teste: o modelo é público.
+            {
+              tipo: 'receber',
+              cpf_cnpj: '529.982.247-25',
+              nome: 'MARIA DA SILVA',
+              documento: 'CAD-0001',
+              descricao: 'Caderneta do sistema anterior',
+              loja: 1,
+              plano_contas: 'vendas_pdv',
+              forma: 'Caderneta',
+              parcela: '1/1',
+              data_lancamento: '05/11/2026',
+              vencimento: '05/12/2026',
+              valor: 150.5,
+              valor_pago: 50,
+              data_pagamento: '20/11/2026',
+            },
+            {
+              tipo: 'pagar',
+              cpf_cnpj: '11.222.333/0001-81',
+              nome: 'DISTRIBUIDORA EXEMPLO LTDA',
+              documento: 'NF 1234',
+              descricao: 'Compra de mercadorias',
+              loja: 1,
+              plano_contas: 'compra_mercadorias',
+              forma: 'Boleto',
+              parcela: '2/3',
+              data_lancamento: '10/11/2026',
+              vencimento: '10/01/2027',
+              valor: 1200,
+              valor_pago: 0,
+              data_pagamento: '',
+            },
+          ]
+        : [
+            tipo === 'produtos'
+              ? {
+                  codigo_interno: 'CERV-001',
+                  ean: '7891149103102',
+                  nome: 'CERV BRAHMA LT 350ML',
+                  tipo: 'Simples',
+                  unidade: 'UN',
+                  ativo: 'Sim',
+                  marca: 'BRAHMA',
+                  categoria: 'CERVEJA > LATA',
+                  preco_custo: 2.1,
+                  preco_venda: 3.49,
+                  preco_atacado: 3.19,
+                  qtd_minima_atacado: 12,
+                  estoque_minimo: 24,
+                  estoque_atual: 120,
+                  ncm: '22030000',
+                  cest: '0302100',
+                  cfop_venda_estado: '5405',
+                  icms_situacao: '500',
+                  icms_origem: '0',
+                }
+              : {
+                  tipo: 'PF',
+                  nome: 'MARIA DA SILVA',
+                  cpf_cnpj: '529.982.247-25',
+                  telefone: '(43) 99999-0000',
+                  email: 'maria@exemplo.com',
+                  cep: '86010-000',
+                  logradouro: 'Rua Exemplo',
+                  numero: '100',
+                  bairro: 'Centro',
+                  cidade: 'Londrina',
+                  uf: 'PR',
+                  limite_compras: 500,
+                  categorias: 'Cliente',
+                },
+          ];
     const r = await gerarArquivoPlanilha<Record<string, string | number>>(
       'xlsx',
       colunas.map((c) => ({ rotulo: c.chave, valor: (l) => l[c.chave] ?? null })),
-      [exemplo],
+      exemplos,
     );
     return { ...r, nome: `modelo_importacao_${tipo}.xlsx` };
   }
@@ -235,7 +303,7 @@ export class Importacoes {
     const destino = await cx.consulta((db) => this.conferirEstoque(db, sessao, tipo, opcoes));
     const planilha = await lerPlanilha(arquivo.nome, arquivo.conteudo);
     const { linhas, mapa } = await cx.consulta((db) =>
-      this.analisar(db, tipo, planilha, opcoes, sessao, destino),
+      this.analisar(db, tipo, planilha, opcoes, sessao, destino, origemDoArquivo(arquivo.conteudo)),
     );
     // E/S externa fora de transação (MD 1.5): grava o objeto e depois a linha de `arquivos`.
     const chave = chaveArquivo(
@@ -285,7 +353,10 @@ export class Importacoes {
       resumo: resumirLinhas(linhas),
       linhas: ordenadas
         .slice(0, LIMITE_LINHAS_PREVIA)
-        .map((l) => paraPrevia(l, tipo === 'produtos' || sessao.permissoes.has('pessoas.ver'))),
+        .map((l) =>
+          paraPrevia(l, tipo === 'produtos' || tipo === 'contas' || sessao.permissoes.has('pessoas.ver')),
+        ),
+      ...(tipo === 'contas' ? { totaisContas: totaisDasContas(contasDasLinhas(linhas)) } : {}),
     };
   }
 
@@ -338,7 +409,7 @@ export class Importacoes {
    * está pendente: `executando` → 422; `na_fila` → a mesma tarefa, com as opções desta confirmação, é devolvida para
    * ser agendada de novo (o envio à fila pode ter falhado depois do commit, ou o job ter se esgotado antes de a
    * começar; o job a mais que sobrar só acha a tarefa já começada e sai sem fazer nada). Cada usuário tem até
-   * `IMPORTACOES_PENDENTES_POR_USUARIO` (2) importações pendentes, de produtos e de clientes juntas; acima, 422 sem
+   * `IMPORTACOES_PENDENTES_POR_USUARIO` (2) importações pendentes, de produtos, de clientes e de contas juntas; acima, 422 sem
    * criar nada. A `na_fila` parada há mais de `MINUTOS_TAREFA_ATRASADA` (sem começar nem ser reagendada) não conta: o
    * job dela pode ter se perdido, e nada a tira da fila (a varredura da decisão 150 só trata `executando`). A trava
    * (por usuário, até o fim da transação) faz duas confirmações ao mesmo tempo contarem uma depois da outra.
@@ -416,6 +487,12 @@ export class Importacoes {
    * escolhido (F2-B11): a carga do CD, estoque sem loja, não exige uma loja que o usuário nem precisa ter.
    */
   private conferirLoja(sessao: SessaoErp, tipo: TipoImportacao, opcoes: OpcoesImportacao): void {
+    // Contas (F4-B11): a loja da tela é opcional (a das linhas sem a coluna Loja), mas tem de ser permitida.
+    if (tipo === 'contas') {
+      if (opcoes.lojaId && sessao.lojas !== null && !sessao.lojas.includes(opcoes.lojaId))
+        throw ErroApi.semPermissao('A loja está fora das suas lojas permitidas.');
+      return;
+    }
     if (tipo !== 'produtos') return;
     if (!opcoes.lojaId) {
       if (opcoes.atualizarEstoque && opcoes.estoqueId) return;
@@ -481,8 +558,10 @@ export class Importacoes {
     opcoes: OpcoesImportacao,
     sessao: SessaoErp,
     destino: DestinoEstoque | null,
+    origemId: string,
   ) {
     const mapa = mapearColunas(planilha.cabecalho, tipo);
+    if (tipo === 'contas') conferirColunasContas(mapa.indices);
     const identifica = [
       'id',
       'nome',
@@ -502,6 +581,27 @@ export class Importacoes {
         throw new ErroApi('VALIDACAO', 'Loja inexistente ou inativa.', {
           campos: { lojaId: ['Loja inválida'] },
         });
+    }
+    if (tipo === 'contas') {
+      const linhas: LinhaAnalisada[] = await analisarContasCedendo(
+        planilha.linhas,
+        mapa.indices,
+        await carregarReferenciasContas(db, planilha.linhas, mapa.indices, origemId),
+        {
+          criar: {
+            receber: sessao.permissoes.has('contas_receber.criar'),
+            pagar: sessao.permissoes.has('contas_pagar.criar'),
+          },
+          ver: {
+            receber: sessao.permissoes.has('contas_receber.ver'),
+            pagar: sessao.permissoes.has('contas_pagar.ver'),
+          },
+          verPessoas: sessao.permissoes.has('pessoas.ver'),
+          lojaPermitida: (lojaId) => sessao.lojas === null || sessao.lojas.includes(lojaId),
+        },
+        opcoes.lojaId ?? null,
+      );
+      return { linhas, mapa };
     }
     const linhas: LinhaAnalisada[] =
       tipo === 'produtos'
@@ -571,8 +671,7 @@ export class Importacoes {
     const sessao = await cx.consulta((db) =>
       sessaoDaTarefa(db, this.d.tenancy, this.d.permissoes, e.tarefa.usuarioId!, e.tarefa.id),
     );
-    if (!sessao.permissoes.has(PERMISSAO[tipo]))
-      throw new Error('O usuário não tem mais a permissão de importar.');
+    if (!podeImportar(sessao, tipo)) throw new Error('O usuário não tem mais a permissão de importar.');
     // Loja, opções e estoque conferidos de novo com o acesso do momento (perdeu a loja, "Acertos: Criar" ou o estoque
     // da loja → falha).
     // Tarefa confirmada antes do F2-B11 (sem a hora da contagem): vale a hora da confirmação, que era o `new Date()`
@@ -595,15 +694,19 @@ export class Importacoes {
     );
     if (!arq) throw new Error('Planilha não encontrada.');
     await e.progresso(1, 'Lendo a planilha');
-    const planilha = await lerPlanilha(arq.nome, await this.d.armazenamento.ler(arq.chave));
+    const conteudo = await this.d.armazenamento.ler(arq.chave);
+    const planilha = await lerPlanilha(arq.nome, conteudo);
+    const origemId = origemDoArquivo(conteudo);
     const { linhas } = await cx.consulta((db) =>
-      this.analisar(db, tipo, planilha, parametros.opcoes, sessao, destino),
+      this.analisar(db, tipo, planilha, parametros.opcoes, sessao, destino, origemId),
     );
     const origem: OrigemAcao = {
       origem: 'importacao',
       usuarioId: sessao.usuarioId,
       usuarioNome: sessao.usuarioNome,
     };
+    if (tipo === 'contas')
+      return this.gravarContas(sessao, origem, e, linhas as LinhaContaImportada[], origemId, arq.nome);
     if (tipo === 'produtos') await this.criarMarcasCategorias(sessao, origem, linhas as LinhaProduto[]);
 
     const gravadas: Array<{ linha: LinhaAnalisada; id: string }> = [];
@@ -674,6 +777,109 @@ export class Importacoes {
       acertos,
     };
     const arquivoId = await this.relatorio(sessao, tipo, linhas);
+    return { resultado: resultado as unknown as Record<string, unknown>, arquivoId };
+  }
+
+  /**
+   * As contas em aberto (F4-B11): lotes de `IMPORTACAO_CONTAS_POR_LOTE` linhas, cada lote numa transação com a 7300001
+   * (a ordem das travas do plano: 7300001 → parcelas → pessoa) e cada linha num savepoint (a que falha vira erro da
+   * linha e não desfaz as outras do lote). O crédito das pessoas do lote é refeito uma vez no fim dele, ainda com a
+   * trava (`creditoAdiado`): o saldo desce ao caixa no próximo pull. O lote que falha inteiro (o banco caiu) faz as
+   * linhas dele virarem erro, e os lotes seguintes continuam; repetir o mesmo arquivo grava só o que faltou.
+   */
+  private async gravarContas(
+    sessao: SessaoErp,
+    origem: OrigemAcao,
+    e: ExecucaoTarefa,
+    linhas: LinhaContaImportada[],
+    origemId: string,
+    nomeArquivo: string,
+  ) {
+    const cx = this.d.tenancy.cx();
+    const aGravar = linhas.filter((l) => l.acao === 'criar' && l.conta);
+    const gravadas: LinhaContaImportada[] = [];
+    const tamanho = Math.max(1, contasPorLote());
+    for (let i = 0; i < aGravar.length; i += tamanho) {
+      const lote = aGravar.slice(i, i + tamanho);
+      await e.progresso(
+        5 + (i / aGravar.length) * 85,
+        `Linha ${Math.min(i + tamanho, aGravar.length)} de ${aGravar.length}`,
+      );
+      try {
+        // Tudo o que o lote decide fica dentro da tentativa: a transação repetida (deadlock) começa do zero.
+        const r = await cx.transacao(
+          async (tx, cliente) => {
+            const creditoAdiado = new Set<string>();
+            const deps: DepsFinanceiro = {
+              auditoria: this.d.auditoria,
+              origem,
+              integracao: INTEGRACAO_FINANCEIRA,
+              creditoAdiado,
+            };
+            const resultado: Array<
+              { linha: LinhaContaImportada; criada: boolean } | { linha: LinhaContaImportada; erro: string }
+            > = [];
+            for (const l of lote) {
+              await cliente.query('savepoint conta_importada');
+              try {
+                const g = await gravarContaImportada(
+                  tx,
+                  deps,
+                  this.d.auditoria,
+                  origem,
+                  l.conta!,
+                  origemId,
+                  nomeArquivo,
+                  LOCALIZACAO.contas,
+                );
+                await cliente.query('release savepoint conta_importada');
+                resultado.push({ linha: l, criada: g.criada });
+              } catch (erro) {
+                await cliente.query('rollback to savepoint conta_importada');
+                resultado.push({ linha: l, erro: mensagemErro(erro) });
+              }
+            }
+            await recalcularCreditoPessoas(tx, [...creditoAdiado]);
+            return resultado;
+          },
+          { travaVersao: true, esperaSemLimite: true },
+        );
+        for (const x of r) {
+          if ('erro' in x) {
+            x.linha.erros.push(x.erro);
+            x.linha.acao = 'ignorar';
+            x.linha.conta = null;
+          } else if (x.criada) gravadas.push(x.linha);
+          else {
+            // A chave de origem já existia (outra tarefa do mesmo arquivo gravou a linha entre a análise e o lote).
+            x.linha.acao = 'sem_alteracao';
+            x.linha.conta = null;
+          }
+        }
+      } catch (erro) {
+        for (const l of lote) {
+          l.erros.push(mensagemErro(erro));
+          l.acao = 'ignorar';
+          l.conta = null;
+        }
+      }
+    }
+    await e.progresso(96, 'Gerando o relatório');
+    const resumo = resumirLinhas(linhas);
+    const resultado: ResultadoImportacao = {
+      tipo: 'contas',
+      criados: gravadas.length,
+      atualizados: 0,
+      inativados: 0,
+      semAlteracao: linhas.filter((l) => l.acao === 'sem_alteracao').length,
+      comErro: linhas.filter((l) => l.erros.length).length,
+      comAviso: resumo.comAviso,
+      porAviso: resumo.porAviso,
+      acertoId: null,
+      acertoCodigo: null,
+      totaisContas: totaisDasContas(gravadas.map((l) => l.conta!)),
+    };
+    const arquivoId = await this.relatorio(sessao, 'contas', linhas);
     return { resultado: resultado as unknown as Record<string, unknown>, arquivoId };
   }
 
@@ -1008,7 +1214,10 @@ export class Importacoes {
     if (!comProblema.length) return null;
     const colunas: ColunaExportacao<LinhaAnalisada>[] = [
       { rotulo: 'Linha', valor: (l) => l.linha },
-      { rotulo: tipo === 'produtos' ? 'Produto' : 'Cliente', valor: (l) => l.descricao },
+      {
+        rotulo: tipo === 'produtos' ? 'Produto' : tipo === 'clientes' ? 'Cliente' : 'Conta',
+        valor: (l) => l.descricao,
+      },
       {
         rotulo: 'Situação',
         valor: (l) => (l.erros.length ? 'Não importada' : SITUACAO_RELATORIO[l.acao]),
@@ -1068,6 +1277,10 @@ function paraPrevia(l: LinhaAnalisada, verRegistro: boolean): LinhaPreviaImporta
     ...(l.alteracoes ? { alteracoes: l.alteracoes } : {}),
   };
 }
+
+/** As contas que a prévia vai gravar (as linhas "Criar" com a conta resolvida). */
+const contasDasLinhas = (linhas: readonly LinhaAnalisada[]) =>
+  (linhas as LinhaContaImportada[]).filter((l) => l.acao === 'criar' && l.conta).map((l) => l.conta!);
 
 const SITUACAO_RELATORIO: Record<LinhaPreviaImportacao['acao'], string> = {
   criar: 'Criada',

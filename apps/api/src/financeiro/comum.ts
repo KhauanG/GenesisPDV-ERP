@@ -30,6 +30,12 @@ export interface DepsFinanceiro {
   origem: OrigemAcao;
   /** A marca do gerador da integração; ausente nas rotas do ERP. */
   integracao?: typeof INTEGRACAO_FINANCEIRA;
+  /**
+   * O recálculo do crédito adiado (a importação das contas em aberto, F4-B11): a conta e a baixa só juntam aqui as
+   * pessoas cujo crédito mudou, e quem chama refaz todas de uma vez no fim do lote (`recalcularCreditoPessoas`), na
+   * mesma transação e com a 7300001 ainda presa. Ausente = o crédito é refeito na hora, como sempre.
+   */
+  creditoAdiado?: Set<string>;
 }
 
 export const ehIntegracao = (deps: DepsFinanceiro): boolean => deps.integracao === INTEGRACAO_FINANCEIRA;

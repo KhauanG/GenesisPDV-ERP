@@ -198,6 +198,7 @@ entra lá quando a homologação existir.
 | jsdom | **29.1.1** (não a 30) | o jsdom 30 exige Node ≥ 22.22.2; o ambiente local tem 22.22.0. Voltar à 30 quando o Node mínimo subir |
 | Testing Library (`react`, `dom`, `user-event`, `jest-dom`) | 16.3.3 / 10.4.2 / 14.6.8 / 7.0.1 | |
 | `eslint-plugin-react-hooks` | 7.1.1 | configuração `recommended-latest` (inclui as regras do React Compiler) |
+| `uqr` | 0.1.3 | o QR code do PIX nas contas a pagar (F4-B9, decisão 142): MIT, sem dependências, desenhado em SVG no navegador |
 | `@tabler/icons-react`, `dayjs` | 3.50.0, 1.11.23 | |
 | `@playwright/test` | 1.64.1 | só o `test:e2e` (Chromium headless) |
 
@@ -2782,6 +2783,163 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
        2 e os templates dos três tipos; em Lojas › Parâmetros, o "Cofre – Loja 1" pelo seletor com a loja, sem a
        inativa e com a sem loja; o erro da API no campo; as congeladas desabilitadas com o aviso só com a integração
        ligada).
+141. **Os modais Baixar e Estornar e a seleção de linhas na Listagem** (Fase 4, F4-B8; ERP 14.2, 14.4; README da API ›
+     decisão 315). Os componentes ficam prontos aqui; quem os liga às telas das contas a pagar e a receber (a
+     Quitar selecionadas na listagem, o Baixar e o Estornar na parcela do formulário) é o F4-B9.
+     - **A seleção na `Listagem`** (`ConfigListagem.selecao`, `SelecaoListagem<T>`): opcional; sem ela, a listagem fica
+       como sempre foi (nenhuma coluna nem caixa nova; o teste confere o cabeçalho). Com ela: uma caixa por linha (a
+       que `podeSelecionar` recusa fica desabilitada), a de **todas da página** no cabeçalho (indeterminada com
+       parte), e acima da tabela, enquanto há marcadas, o contador ("2 linhas selecionadas"), as ações em lote da tela
+       (`acoes(selecionadas, limpar)`, as linhas na ordem da tela) e o Limpar seleção. A caixa não abre a linha (o
+       clique e o Enter nela não navegam; nos cards da tela estreita também). A seleção vale para a página na tela e
+       **zera quando a consulta muda** (filtros, página, tamanho, ordenação), para a ação em lote nunca levar uma
+       linha que o usuário não está vendo.
+     - **O modal Baixar** (`paginas/financeiro/ModalBaixa.tsx`, `ModalBaixa` com `tipo` e `parcelas`; a linha da
+       listagem já serve de `ParcelaParaBaixa`). **Uma parcela:** a data (hoje; a API confere a não futura no fuso da
+       loja) pede a sugestão (`GET …/sugestao-baixa?data=`), que preenche os juros, a multa e o Valor pago com o que
+       quita; trocar a data refaz esses três (os padrões de conta corrente e forma, só da primeira vez, para não
+       desfazer a escolha). O **máximo** do Valor pago é o `maximoValorPago` do shared **em decimal** (saldo + juros +
+       multa − desconto; 100,10 + 0,20 aceita 100,30, que no `number` passaria do máximo), e o que passa dele, ou os juros
+       e a multa acima do valor pago mais o desconto, aparecem no campo na hora e não vão à API; o menor é a **baixa
+       parcial**, com o saldo que fica ("fica R$ 54,00 em aberto"). Os juros e a multa apagados contam como zero na tela
+       e **vão como zero** no corpo (o ausente faria a API gravar a sugestão, D309: o modal manda o que mostrou, e
+       dispensar os juros é apagá-los ou digitar 0). A conta corrente só lista as que valem na loja da
+       conta (`contaCorrenteValeNaLoja`: a da loja ou a sem loja), com a sugerida escolhida. No receber, com crédito do
+       cliente em aberto (a API só o manda para quem tem também `contas_pagar.baixar`), o **Crédito do cliente**
+       troca o Valor pago pelo Valor compensado (até o saldo do crédito e o máximo da parcela), sem conta corrente nem
+       forma, e grava pelo `…/compensar`. O corpo leva a `versao` da sugestão; o 409 ou o 422 da API relê a sugestão e
+       mostra a mensagem no modal. **Imprimir recibo** marcado imprime depois de gravar (`imprimirReciboBaixa`,
+       exportado para o Imprimir recibo da parcela no F4-B9: `GET …/baixas/:id/recibo`, o template padrão em vigor na
+       loja com o `valoresDoRecibo` do shared e a janela de impressão da decisão 127; sem template, o aviso aponta
+       Configurações › Financeiro). **Várias parcelas:** o lote (`POST …/baixar-lote`) com a data, a conta corrente
+       (só as que valem em **todas** as lojas das parcelas; com uma só, já escolhida), a forma e a observação, e o total
+       somado em decimal; sem juros, multa nem desconto (o texto diz para baixar a parcela sozinha quem quer cobrar
+       juros); a recusa da API (a parcela quitada no meio) aparece com a parcela apontada na mensagem.
+     - **O modal Estornar** (`ModalEstorno.tsx`): o motivo obrigatório pelo `estornoBaixaSchema` (3 a 255), o aviso de
+       que a compensação se estorna em par (o crédito volta junto) e a recusa da API no modal (a baixa automática,
+       `ORIGEM_AUTOMATICA`).
+     - **O que a gravação invalida** (`useAposBaixa`): `['listagem', 'contas_<tipo>']`, `['contas_<tipo>']` e
+       `['contas_correntes']` (no receber, também os do pagar, pelo crédito); as telas do F4-B9 usam essas chaves.
+     - Testes: `Listagem.test.tsx` (sem `selecao`, nada muda; marcar sem abrir, todas da página só as que podem, a ação
+       com as marcadas e o limpar, a linha ainda abre fora da caixa; a seleção zera na outra página) e
+       `ModalBaixa.test.tsx` (o pronto com 2,00 + 2,00, os 150,00 recusados pelo máximo de 104,00, a conta corrente da
+       loja, a quitação com o corpo e o recibo impresso; o máximo em decimal com o desconto; a parcial com o saldo que
+       fica, os juros acima do pago e o erro da API; os juros e a multa apagados indo como '0.00'; a troca da data que
+       refaz os juros, a multa e o Valor pago pelo `?data=` sem mexer na conta corrente escolhida; a compensação; o lote com a soma em decimal e a conta corrente das
+       duas lojas; o estorno com o motivo obrigatório, a compensação e a recusa da baixa automática).
+
+142. **As telas de contas a pagar e a receber** (Fase 4, F4-B9; ERP 14.2, 14.3, 14.5; README da API › decisões 314 a
+     316). Os arquivos em `paginas/financeiro/` (um formulário e uma listagem para os dois tipos, pelo `tipo`):
+     `ListaContas.tsx`, `FormularioConta.tsx`, `GradeParcelas.tsx` (a grade e o gerador), `ParcelasConta.tsx` (a aba
+     Parcelas e baixas), `AnexosConta.tsx`, `ModalRenegociacao.tsx`, `AbrirConta.tsx` (o link da Auditoria) e
+     `contas-comum.tsx`; o `componentes/QrCode.tsx`. As rotas pelo `cadastro()` (`/financeiro/contas-pagar` e
+     `/financeiro/contas-receber`, com `/novo` e `/:id/:aba?`), e os dois itens do menu com `pronto: true`.
+     - **A listagem** (uma linha por parcela): os filtros na URL, como todas as listagens; a **Situação** tem o padrão
+       Em aberto + Atrasada + Parcial + Boleto enviado (`SITUACOES_FILTRO_PADRAO`) e o **Vencimento**, o mês de hoje
+       (`mesDaData`); o filtro apagado fica na URL vazio e vai à API como `situacoes=todas` e `todosVencimentos=true`
+       (`filtrosContasParaApi`), porque a ausência seria o padrão da API. As colunas da ERP 14.2/14.3 (o Favorecido no
+       pagar e o Cliente no receber; a parcela como "2/5"; a Situação exibida, com a Atrasada; a Forma e a Venda com
+       link no receber; o Copiar do código de barras no pagar), a ordenação pelas colunas da API
+       (`colunasOrdenacaoContas`), o rodapé com as somas de **todas** as linhas filtradas (Parcelas, Total, Pago, Saldo,
+       que a API soma), a Nova conta (`*.criar`), o Exportar (`*.exportar`, pela tarefa quando é grande) e a seleção
+       (só as parcelas em aberto com saldo) com **Quitar/Receber selecionadas** (`*.baixar`, o `ModalBaixa` do F4-B8 em
+       lote) e **Renegociar** (`*.criar` e `*.editar`; só habilita com as parcelas de uma só pessoa, e com pessoa:
+       a do caixa ou da integração sem pessoa a API recusa, `renegociavel`).
+     - **O formulário** (`FormularioEntidade`): o cabeçalho da ERP 14.2 (pessoa de qualquer categoria, descrição,
+       documento, loja, plano pelo `planoAceitoNaConta` com a loja escolhida, datas de lançamento e competência, forma
+       pelo `formaAceitaNaConta`, observações) e a **grade de parcelas** (`GradeItens`): os valores ficam como o texto
+       digitado e todas as contas da tela são em decimal (`dec`; soma, líquido, falta), nunca em `number`. O **Lançar
+       múltiplas parcelas** abre o gerador (quantidade, primeiro vencimento, mensal / quinzenal / a cada N dias, total a
+       dividir ou valor por parcela, pelo `dividirParcelas` do shared: a sobra do centavo na primeira); o total gerado
+       fica como o **total esperado**, e a soma que não fecha aparece em vermelho ("Falta R$ x" / "Sobra R$ x") e a
+       gravação espera. A **parcela fixa** (com baixa válida ou fora de Em aberto) não muda nem sai do lugar (a posição
+       é o número dela na API); a grade recusa a mudança e avisa, e o gerador na conta gravada mantém as linhas até a
+       última fixa como estão (as em aberto antes dela também, com um aviso) e troca só as que vêm depois
+       (`juntarGeradas`). O **código de barras/PIX** (só o pagar; o receber não tem, a cobrança é do P6) preenche o
+       valor e o vencimento vazios (`preenchimentoPeloCodigo`; a parcela única da conta nova abre com o vencimento
+       vazio, para o do boleto entrar nele), mostra o aviso de divergência na hora (`avisoCodigoPagamento`, o mesmo
+       texto que a gravação devolve em `avisos`, mostrados como notificação amarela), tem Copiar e, no PIX, o
+       **QR code** num modal.
+     - **A origem automática** (`edicao.valores = false`: a venda, o recebimento, a nota, o caixa): um aviso explica, e
+       pessoa, loja, forma, descrição, documento, datas e os valores das parcelas ficam travados; mudam o plano, as
+       observações e o vencimento, o código e a observação das parcelas (as mesmas regras da API, que confere de novo).
+       O receber da venda mostra a venda com link (`vendas.ver`).
+     - **A duplicidade provável** (409 `DUPLICIDADE_PROVAVEL`): o modal pergunta e "Lançar mesmo assim" grava de novo
+       com `confirmarDuplicidade: true`.
+     - **A aba Parcelas e baixas** (na rota, `/:id/parcelas`; fica fora do `fieldset` de somente leitura): cada parcela
+       com o pago, o saldo e a situação, o **Baixar** (`*.baixar`, a em aberto com saldo, o `ModalBaixa`), o
+       **Cancelar parcela** (`*.excluir`, a em aberto sem baixa, nunca a da integração; o motivo
+       obrigatório, `POST …/parcelas/:id/cancelar` com a versão da parcela) e, em cada baixa, o **Imprimir recibo**
+       (`*.ver`; não no estorno) e o **Estornar baixa** (`*.estornar`; nunca a estornada, o estorno nem a automática
+       da integração; o `ModalEstorno`). A renegociada leva para a conta nova, e a conta da renegociação lista as
+       parcelas que substituiu.
+     - **Renegociar** (no formulário e na seleção da listagem; `*.criar` e `*.editar`): o `ModalRenegociacao` soma os
+       saldos com juros e desconto (`totalRenegociacao` do shared), gera as parcelas novas com o mesmo gerador (o total
+       fixo) e só grava quando a soma fecha; a conta nova abre em seguida. **Desfazer renegociação** (na conta de
+       origem `renegociacao`; confirmação; `POST …/desfazer-renegociacao`) volta à listagem.
+     - **Os anexos** (a aba Anexos): escolher o arquivo já o envia (`POST /arquivos` com o destino do tipo e a loja da
+       conta; PDF ou imagem até 10 MB, conferido antes pelo `problemaDoArquivo`); a lista vai com a conta no Gravar
+       (`anexoIds`), até 20; baixar pede o conteúdo pela API autenticada.
+     - **A Auditoria** (`FORMULARIOS_AUDITORIA`): a trilha da conta, das parcelas e das baixas é toda da entidade
+       `contas_financeiras` (o registro é a conta), que abre `/financeiro/contas/:id` (`AbrirConta`): o tipo não vem no
+       registro, então a tela pergunta à API em cada tipo que o usuário vê (a do outro tipo responde 404) e vai ao
+       formulário certo. O destino ganhou `algumaDe` (basta uma das permissões: `contas_pagar.ver` ou
+       `contas_receber.ver`). O Histórico do formulário é o mesmo registro.
+     - **O QR do PIX** é desenhado pelo `uqr` (0.1.3, MIT, sem dependências; a versão fixa) num SVG (um retângulo por
+       trecho preto, `crispEdges`, a borda branca de 4 módulos): nada sai do navegador.
+     - **Fora daqui:** a recorrência ("Repetir mensalmente") e as cobranças mensais (chegaram no F4-B10, decisão 143),
+       a importação das contas em aberto (F4-B11), o boleto e o envio da cobrança (P6). O Playwright `e2e/fluxo-contas.spec.ts` (lançar 3 parcelas
+       → baixar → imprimir o recibo → estornar) roda com os outros e2e do ERP, fora do CI. Testes:
+       `ContasFinanceiras.test.tsx`.
+
+143. **As cobranças mensais e o "Repetir mensalmente"** (Fase 4, F4-B10; ERP 14.2, 14.3.1; README da API › decisão
+     317). O `paginas/financeiro/ModalCobrancaMensal.tsx`, aberto pelo formulário da conta (`FormularioConta.tsx`):
+     - **Na conta nova** (`*.criar`), o botão **Criar cobranças mensais** (receber) ou **Repetir mensalmente** (pagar;
+       `ROTULO_COBRANCA_RECORRENTE` do shared) abre o modal com o que já foi digitado: a pessoa (o nome, sem consultar
+       de novo), a descrição com ` {{mes}}/{{ano}}` no fim, o valor e o dia do vencimento da primeira parcela, a loja,
+       o plano e a forma. O modal tem a descrição (o `{{mes}}` e o `{{ano}}` explicados), o valor, o dia (1 a 31; o 31
+       cai no último dia do mês), o **primeiro mês** (padrão: o mês que vem), o **término** (após N meses, padrão 12;
+       em data; indeterminado), a loja, o plano (pelo `planoAceitoNaConta`) e a forma (pelo `formaAceitaNaConta`); no
+       receber, o **Enviar cobrança automaticamente** aparece desabilitado com "Fase 7" (F4-Q15). Abaixo, quantas
+       contas nascem (`mesesDaCobranca` do shared: "Gera 12 conta(s) de uma vez…") ou, na indeterminada, que ela
+       mantém 3 meses à frente. O que passa é conferido pelo mesmo zod da API (`cobrancaRecorrenteSchema`, com o
+       `validarDigitado`), e os erros voltam nos campos. Gravada, a recorrência substitui a conta digitada (as contas
+       nasceram dela): o formulário volta à listagem sem gravar a conta à parte e sem o "Descartar alterações?" (o
+       `navigate` vai num efeito depois do render que desliga o aviso de saída: no mesmo passo do `resetDirty`, o
+       bloqueio ainda via o formulário sujo, e quem clicasse "Continuar editando" podia gravar a conta de novo e
+       duplicar o primeiro mês).
+     - **Na conta gerada por uma recorrência** (`cobrancaRecorrenteId`): **Alterar valor da recorrência** (`*.editar`)
+       pede o valor novo e o mês a partir do qual vale (padrão: o mês que vem; o campo não oferece mês antes do atual,
+       e a API recusa com 422 `COBRANCA_MES_PASSADO`) e **Encerrar recorrência** (`*.editar` e `*.excluir`) pede o mês
+       e o motivo; os dois leem a recorrência (`GET …/cobrancas-recorrentes/:id`, que mostra o resumo e até onde já
+       gerou) e mandam a versão lida. A notificação diz quantas contas mudaram e quantas ficaram (as pagas, fora de Em
+       aberto ou de loja sem acesso, `ignoradas`) e, na indeterminada com o mês depois do que já foi gerado, quantos
+       meses antes dele foram lançados com o valor de antes (`geradas`); a recorrência encerrada não oferece nada. A
+       conta aberta é lida de novo.
+     - Os campos de mês são `type="month"` (o valor `aaaa-mm` que a API recebe). Testes: `ModalCobrancaMensal.test.tsx`
+       (o corpo enviado, a descrição da conta com o sufixo — diferente do padrão "Mensalidade" — e cortada em 150, o
+       término escolhido e o outro nulo, o dia fora de 1 a 31 sem chamar a API, a Fase 7, o pagar, alterar e encerrar
+       com a versão, o mínimo do "A partir de" e a mensagem das `geradas`) e `ContasFinanceiras.test.tsx` (os botões
+       pela permissão e, na conta nova, a pessoa, a descrição, o valor e o dia digitados chegando ao modal, e a gravação
+       que volta à lista sem o `POST` da conta e sem o "Descartar alterações?").
+
+144. **A importação das contas em aberto** (Fase 4, F4-B11; ERP 8.6.1; README da API › decisão 318). A tela de
+     importação que já existe (`paginas/importacao/Importacao.tsx`) ganhou o tipo **Contas em aberto**, com a rota
+     própria `/financeiro/importacao-contas` (menu Financeiro › Importação de contas, `tipoInicial="contas"`):
+     - **Quem vê**: `contas_receber.criar` ou `contas_pagar.criar` (`podeImportarContas`, em `menu.ts`, usado pelo
+       item do menu e pelo `ExigePermissao` da rota; nenhuma permissão nova, F4-Q13). O seletor "O que importar"
+       mostra só os tipos que o usuário pode importar (antes mostrava sempre Produtos e Clientes) e some com um só.
+     - **A loja** é opcional e só vale para as linhas sem a coluna Loja ("A loja das linhas sem a coluna Loja"); vai
+       no envio da prévia e da confirmação. O texto de ajuda de cada tipo saiu para o `AJUDA` (o das contas avisa que
+       a conta importada não pode ser excluída pela tela e pede o ensaio numa cópia).
+     - **Os totais** (`TotaisContas`): a prévia e o resultado mostram a tabela "Totais das contas" (a receber e a
+       pagar: contas, valor, já pago, em aberto; e quantas pessoas), para conferir com o sistema anterior. O resultado
+       das contas diz quantas foram criadas, quantas já tinham sido importadas, as linhas com erro e com
+       inconsistência, e que o saldo da caderneta chega aos caixas na próxima sincronização; o relatório de
+       inconsistências baixa como nos outros tipos. O resto (a tabela por linha, os filtros, a confirmação pela tarefa)
+       é o mesmo dos produtos e clientes.
+     - Testes: `Importacao.test.tsx` (só com o "Criar" das contas a receber: sem seletor, a loja opcional, os totais na
+       prévia, a confirmação com `lojaId: null` e o resultado das contas; e o seletor só com os tipos permitidos).
 
 ## O que ainda não foi feito (Fase 0)
 

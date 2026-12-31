@@ -55,6 +55,10 @@ import { CustoCombos } from './produtos/custo-combo.js';
 import { Importacoes } from './importacao/importacao.js';
 import { NotasEntrada } from './entradas/notas-entrada.js';
 import { CRON_EXPIRACAO_RELEVANCIA, ExpiracaoRelevancia } from './pessoas/expiracao-relevancia.js';
+import {
+  CobrancasRecorrentes,
+  CRON_COBRANCAS_RECORRENTES,
+} from './financeiro/cobrancas-recorrentes.tarefa.js';
 import { VerificacaoRazao } from './estoques/verificacao-razao.js';
 import { AlertaTransferencias, CRON_ALERTA_TRANSFERENCIAS } from './transferencias/alertas.js';
 import { PoolsEmpresas } from './tenancy/pools-empresas.js';
@@ -62,6 +66,7 @@ import { SaudeDetalhada } from './saude/saude-detalhada.js';
 import { ResolvedorEmpresas, type ExigenciaSchema } from './tenancy/resolvedor.js';
 import { Tenancy } from './tenancy/tenancy.js';
 import { provedorListagemVendas } from './vendas/listagem.js';
+import { provedorListagemContas } from './financeiro/contas-listagem.js';
 
 /** O banco da empresa precisa estar ao menos na última migração do journal com que esta versão foi publicada. */
 function exigenciaSchemaEmpresa(): ExigenciaSchema {
@@ -98,6 +103,8 @@ export interface Servicos {
   manutencaoTerminais: ManutencaoTerminais;
   /** Expiração diária da relevância das pessoas no PDV (MD 3.5.4; C14). */
   expiracaoRelevancia: ExpiracaoRelevancia;
+  /** As contas das cobranças recorrentes indeterminadas, 3 meses à frente (F4-B10, decisão 317). */
+  cobrancasRecorrentes: CobrancasRecorrentes;
   verificacaoRazao: VerificacaoRazao;
   alertaTransferencias: AlertaTransferencias;
   pull: PullSync;
@@ -254,6 +261,8 @@ export function criarServicos(
   exportacoes.registrar(provedorCatalogoClientes());
   // A listagem de Vendas (F3-B58, decisão 285): os filtros da tela, com o acesso da tela (`vendas.exportar`).
   exportacoes.registrar(provedorListagemVendas());
+  exportacoes.registrar(provedorListagemContas('pagar'));
+  exportacoes.registrar(provedorListagemContas('receber'));
   const terminalAuth = new AutenticacaoTerminal(controle, resolvedor);
   const ativacao = new AtivacaoTerminais(controle, resolvedor, tenancy, auditoria, cifra);
   const manutencaoTerminais = new ManutencaoTerminais(controle, resolvedor, tenancy, auditoria, ativacao);
@@ -269,6 +278,13 @@ export function criarServicos(
     trabalhoPorEmpresas(FILAS.expiracaoRelevancia, () => expiracaoRelevancia.executar()),
   );
   fila.agendar(FILAS.expiracaoRelevancia, CRON_EXPIRACAO_RELEVANCIA);
+  // F4-B10 (decisão 317): as recorrências indeterminadas ganham o mês que entra no horizonte (hoje + 3), às 04:51.
+  const cobrancasRecorrentes = new CobrancasRecorrentes(controle, resolvedor, tenancy, auditoria);
+  fila.registrar(
+    FILAS.cobrancasRecorrentes,
+    trabalhoPorEmpresas(FILAS.cobrancasRecorrentes, () => cobrancasRecorrentes.executar()),
+  );
+  fila.agendar(FILAS.cobrancasRecorrentes, CRON_COBRANCAS_RECORRENTES);
   // Decisão 150: a tarefa `executando` de um processo que morreu vira `falhou` (interrompida) no início da instância
   // com trabalhador e a cada 2 min, pelo "último sinal" que o executor renova.
   const tarefasInterrompidas = new VarreduraTarefasInterrompidas(controle, resolvedor, tenancy, tarefas);
@@ -324,6 +340,7 @@ export function criarServicos(
     filaDecisao,
     manutencaoTerminais,
     expiracaoRelevancia,
+    cobrancasRecorrentes,
     verificacaoRazao,
     alertaTransferencias,
     pull: new PullSync(tenancy),

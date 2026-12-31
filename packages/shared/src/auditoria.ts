@@ -280,6 +280,7 @@ export const ROTULOS_ENTIDADE_AUDITORIA: Readonly<Record<string, string>> = {
   caixas: 'Caixas',
   categorias: 'Categorias',
   central_pdv: 'Central do PDV',
+  cobrancas_recorrentes: 'Cobranças recorrentes',
   comandos_terminal: 'Comandos do terminal',
   configuracao_terminal: 'Configuração do terminal (caixa)',
   configuracoes: 'Configurações',

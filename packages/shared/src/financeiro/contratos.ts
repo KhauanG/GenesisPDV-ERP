@@ -2,8 +2,9 @@
  * Contratos do financeiro (ERP 14.1 a 14.4; MD 3.9.3 a 3.9.6; Fase 4, F4-B2; README da API › decisão 308): as listas
  * das colunas com CHECK (o esquema Drizzle da API as lê daqui, `financeiro-lancamentos.ts`, para o CHECK e o contrato
  * não divergirem) e os corpos que os blocos seguintes recebem: a conta com as parcelas (F4-B7), a baixa de uma parcela,
- * a baixa em lote e o estorno (F4-B8) e o cancelamento da parcela. Dinheiro sempre em **texto decimal** (nunca
- * `number`: ADR-05), normalizado para 2 casas pelo `dec`; as datas são o dia `aaaa-mm-dd` no fuso da loja.
+ * a baixa em lote, a compensação e o estorno (F4-B8) e o cancelamento da parcela. Dinheiro sempre em **texto
+ * decimal** (nunca `number`: ADR-05), normalizado para 2 casas pelo `dec`; as datas são o dia `aaaa-mm-dd` no fuso da
+ * loja.
  */
 import { z } from 'zod';
 import { dataCampo, textoObrigatorio, textoOpcional, uuidOpcional } from '../campos.js';
@@ -186,14 +187,23 @@ function dinheiroTexto(mensagem: string) {
     .transform((v) => decTexto(v.replace(',', '.'), 2));
 }
 
-/** Dinheiro > 0 (o valor da parcela, o valor pago). */
-const dinheiroPositivo = (mensagem: string) =>
+/** Dinheiro > 0 (o valor da parcela, o valor pago, o valor da cobrança recorrente). */
+export const dinheiroPositivo = (mensagem: string) =>
   dinheiroTexto(mensagem).refine((v) => dec(v).gt(0), 'O valor precisa ser maior que zero');
 
 /** Dinheiro ≥ 0 com o padrão `'0.00'` (acréscimo, desconto, juros, multa). */
 const dinheiroZero = z.preprocess(
   (v) => (v === undefined || v === null || v === '' ? '0' : v),
   dinheiroTexto('Valor inválido'),
+);
+
+/**
+ * Dinheiro ≥ 0 opcional: ausente, nulo ou vazio fica `undefined` (os juros e a multa da baixa: sem eles, a API grava a
+ * sugestão do `jurosMulta` no receber e zero no pagar; o zero informado dispensa de propósito, F4-Q16 = D309).
+ */
+const dinheiroOpcional = z.preprocess(
+  (v) => (v === undefined || v === null || v === '' ? undefined : v),
+  dinheiroTexto('Valor inválido').optional(),
 );
 
 /** A competência (ERP 14.2): o mês `aaaa-mm` ou o dia 1 `aaaa-mm-01`, gravada como o dia 1 (`ck_*_competencia`). */
@@ -264,30 +274,36 @@ export function totalParcelas(parcelas: readonly { valor: string }[]): string {
   );
 }
 
+/** Os juros e a multa não passam do valor pago mais o desconto (o abatido nunca negativo; os ausentes contam zero). */
+const abatidoNaoNegativo = (b: { valorPago: string; juros?: string; multa?: string; desconto: string }) =>
+  dec(b.valorPago)
+    .minus(dec(b.juros ?? 0))
+    .minus(dec(b.multa ?? 0))
+    .plus(dec(b.desconto))
+    .gte(0);
+
 /**
  * A baixa de uma parcela (ERP 14.4; MD 3.9.6): o valor pago menor que o saldo é a baixa parcial. Aqui só o que não
  * depende da parcela: os juros e a multa não passam do valor pago mais o desconto (`ck_baixas_financeiras_abatido`,
  * o abatido nunca negativo), o mesmo limite do `limitarJurosMulta` (com os juros e a multa sugeridos, o corpo aceito
- * aqui grava os mesmos valores lá). O teto pelo saldo (`maximoValorPago`) e a data não futura no fuso da loja são da
- * API, que conhece a parcela.
+ * aqui grava os mesmos valores lá). Juros e multa ausentes = a sugestão da API (F4-B8: o modal do ERP sempre manda o
+ * que mostrou, editado ou não). O teto pelo saldo (`maximoValorPago`) e a data não futura no fuso da loja são da API,
+ * que conhece a parcela.
  */
 export const baixaParcelaSchema = z
   .object({
     versao: z.number().int().min(0).optional(),
     dataPagamento: dataCampo,
     valorPago: dinheiroPositivo('Informe o valor pago'),
-    juros: dinheiroZero,
-    multa: dinheiroZero,
+    juros: dinheiroOpcional,
+    multa: dinheiroOpcional,
     desconto: dinheiroZero,
     contaCorrenteId: z.uuid('Escolha a conta corrente'),
     formaPagamentoId: uuidOpcional,
     observacao: textoOpcional(255),
     imprimirRecibo: z.boolean().default(false),
   })
-  .refine((b) => dec(b.valorPago).minus(dec(b.juros)).minus(dec(b.multa)).plus(dec(b.desconto)).gte(0), {
-    message: 'Os juros e a multa passam do valor pago',
-    path: ['valorPago'],
-  });
+  .refine(abatidoNaoNegativo, { message: 'Os juros e a multa passam do valor pago', path: ['valorPago'] });
 export type BaixaParcela = z.infer<typeof baixaParcelaSchema>;
 export type BaixaParcelaEntrada = z.input<typeof baixaParcelaSchema>;
 
@@ -297,11 +313,12 @@ export type BaixaParcelaEntrada = z.input<typeof baixaParcelaSchema>;
  * não se repetem; uma já quitada ou cancelada no meio recusa o lote inteiro (F4-B8).
  */
 export const baixaLoteSchema = z.object({
+  // Em minúsculas, como o banco devolve: a API casa o id do corpo com o da parcela lida e trava pela ordem do texto.
   parcelaIds: z
-    .array(z.uuid('Parcela inválida'))
+    .array(z.uuid('Parcela inválida').transform((id) => id.toLowerCase()))
     .min(1, 'Selecione pelo menos uma parcela')
     .max(PARCELAS_MAXIMO_LOTE, `Até ${PARCELAS_MAXIMO_LOTE} parcelas por vez`)
-    .refine((ids) => new Set(ids.map((id) => id.toLowerCase())).size === ids.length, {
+    .refine((ids) => new Set(ids).size === ids.length, {
       message: 'Parcela repetida',
     }),
   dataPagamento: dataCampo,
@@ -311,6 +328,31 @@ export const baixaLoteSchema = z.object({
 });
 export type BaixaLote = z.infer<typeof baixaLoteSchema>;
 export type BaixaLoteEntrada = z.input<typeof baixaLoteSchema>;
+
+/**
+ * A **baixa por compensação** (`origem = compensacao`; F4-B8, F4-Q10 = D303): o crédito do cliente (a conta a pagar de
+ * origem `credito_cliente`, o excedente que ele pagou a mais) abate uma parcela a receber **da mesma pessoa**, sem
+ * dinheiro na conta corrente. O `valor` sai do crédito e paga a parcela como um valor pago (os juros e a multa antes do
+ * principal, como na baixa); não passa do saldo do crédito nem do teto da parcela (a API confere). As duas baixas nascem
+ * juntas e se estornam juntas.
+ */
+export const compensacaoSchema = z
+  .object({
+    versao: z.number().int().min(0).optional(),
+    creditoParcelaId: z.uuid('Escolha o crédito do cliente'),
+    dataPagamento: dataCampo,
+    valor: dinheiroPositivo('Informe o valor a compensar'),
+    juros: dinheiroOpcional,
+    multa: dinheiroOpcional,
+    desconto: dinheiroZero,
+    observacao: textoOpcional(255),
+  })
+  .refine((c) => abatidoNaoNegativo({ ...c, valorPago: c.valor }), {
+    message: 'Os juros e a multa passam do valor compensado',
+    path: ['valor'],
+  });
+export type Compensacao = z.infer<typeof compensacaoSchema>;
+export type CompensacaoEntrada = z.input<typeof compensacaoSchema>;
 
 /** Estornar a baixa (ERP 14.4, `*.estornar`): o motivo é obrigatório e fica na original (`motivo_estorno`). */
 export const estornoBaixaSchema = z.object({ motivo });

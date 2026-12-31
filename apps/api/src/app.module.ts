@@ -25,7 +25,17 @@ import { TiposEstoqueController } from './estoques/tipos-estoque.controller.js';
 import { DashboardController } from './dashboard/dashboard.controller.js';
 import { ImplantacaoController } from './implantacao/implantacao.controller.js';
 import { ImportacoesController } from './importacao/importacao.controller.js';
+import {
+  BaixasPagarController,
+  BaixasReceberController,
+  CompensacaoController,
+} from './financeiro/baixas.controller.js';
+import {
+  CobrancasPagarController,
+  CobrancasReceberController,
+} from './financeiro/cobrancas-recorrentes.controller.js';
 import { ContasCorrentesController } from './financeiro/contas-correntes.controller.js';
+import { ContasPagarController, ContasReceberController } from './financeiro/contas.controller.js';
 import { PlanosContasController } from './financeiro/planos-contas.controller.js';
 import { FormasPagamentoController } from './formas-pagamento/formas-pagamento.controller.js';
 import { CaixasController } from './lojas/caixas.controller.js';
@@ -112,6 +122,15 @@ export class AppModule {
         FormasPagamentoController,
         PlanosContasController,
         ContasCorrentesController,
+        // As rotas da baixa antes das contas: o `GET opcoes-baixa` cairia no `GET :id` das contas (F4-B8).
+        BaixasPagarController,
+        BaixasReceberController,
+        CompensacaoController,
+        // As da recorrência também (F4-B10): o caminho `cobrancas-recorrentes/...` fica fora do `:id` das contas.
+        CobrancasPagarController,
+        CobrancasReceberController,
+        ContasPagarController,
+        ContasReceberController,
         ConfiguracoesController,
         TemplatesController,
         PessoasController,
