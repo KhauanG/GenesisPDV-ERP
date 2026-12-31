@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   COLUNAS_IMPORTACAO_CLIENTES,
+  COLUNAS_IMPORTACAO_CONTAS,
+  lerParcelaPlanilha,
+  lerTipoContaPlanilha,
   COLUNAS_IMPORTACAO_PRODUTOS,
   confirmarImportacaoSchema,
   filtrosExportacaoClientesSchema,
@@ -332,6 +335,7 @@ describe('exportação de ida e volta (F2-B40)', () => {
     for (const [tipo, colunas] of [
       ['produtos', COLUNAS_IMPORTACAO_PRODUTOS],
       ['clientes', COLUNAS_IMPORTACAO_CLIENTES],
+      ['contas', COLUNAS_IMPORTACAO_CONTAS],
     ] as const) {
       const rotulos = colunas.map((c) => rotuloColunaImportacao(tipo, c.chave));
       const m = mapearColunas(rotulos, tipo);
@@ -392,5 +396,81 @@ describe('nomesDaMesmaPessoa (cliente achado só pelo código)', () => {
   ])('%s × %s → %s', (a, b, igual) => {
     expect(nomesDaMesmaPessoa(a, b)).toBe(igual);
     expect(nomesDaMesmaPessoa(b, a)).toBe(igual);
+  });
+});
+
+describe('contas em aberto por planilha (F4-B11)', () => {
+  it('reconhece o modelo do Genesis e os nomes comuns das planilhas de contas', () => {
+    const m = mapearColunas(
+      [
+        'Tipo',
+        'CPF/CNPJ',
+        'Cliente',
+        'Nº Documento',
+        'Histórico',
+        'Loja',
+        'Plano de contas',
+        'Forma de pagamento',
+        'Parcela',
+        'Emissão',
+        'Vencimento',
+        'Valor',
+        'Valor pago',
+        'Data pagamento',
+        'IdPessoa',
+      ],
+      'contas',
+    );
+    expect(Object.keys(m.indices)).toEqual([
+      'tipo',
+      'cpf_cnpj',
+      'nome',
+      'documento',
+      'descricao',
+      'loja',
+      'plano_contas',
+      'forma',
+      'parcela',
+      'data_lancamento',
+      'vencimento',
+      'valor',
+      'valor_pago',
+      'data_pagamento',
+    ]);
+    expect(m.ignoradas).toEqual([
+      'IdPessoa (é o número da pessoa no outro sistema; a pessoa da conta é achada só pelo CPF/CNPJ)',
+    ]);
+  });
+
+  it.each([
+    ['receber', 'receber'],
+    ['R', 'receber'],
+    ['A Receber', 'receber'],
+    ['Receita', 'receber'],
+    ['pagar', 'pagar'],
+    ['P', 'pagar'],
+    ['Conta a pagar', 'pagar'],
+    ['Despesa', 'pagar'],
+    ['', null],
+    [null, null],
+    ['talvez', false],
+  ])('tipo %s → %s', (v, esperado) => {
+    expect(lerTipoContaPlanilha(v)).toBe(esperado);
+  });
+
+  it.each([
+    ['2', { numero: 2, total: null }],
+    [3, { numero: 3, total: null }],
+    ['2/5', { numero: 2, total: 5 }],
+    ['02 de 05', { numero: 2, total: 5 }],
+    ['1-3', { numero: 1, total: 3 }],
+    ['', null],
+    [null, null],
+    ['6/5', false],
+    ['0', false],
+    [1.5, false],
+    ['abc', false],
+  ])('parcela %s → %j', (v, esperado) => {
+    expect(lerParcelaPlanilha(v)).toEqual(esperado);
   });
 });

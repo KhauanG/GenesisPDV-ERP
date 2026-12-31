@@ -1,13 +1,15 @@
 /**
  * Importação de produtos e clientes por planilha (ERP 8.5, 8.6, 23 questão 14): o layout é o da nossa exportação
  * ("ida e volta") e cada coluna também aceita os nomes usados pelas exportações/relatórios do Nuvem3 (cabeçalhos
- * comparados sem acento, caixa, espaços e pontuação). Colunas desconhecidas são ignoradas e listadas na prévia.
+ * comparados sem acento, caixa, espaços e pontuação). Colunas desconhecidas são ignoradas e listadas na prévia. As
+ * **contas em aberto** do sistema anterior (Fase 4, F4-B11; F4-Q14 = D307; roadmap 15.2) entram pelo modelo do Genesis
+ * (`COLUNAS_IMPORTACAO_CONTAS`): uma linha é uma conta a pagar ou a receber de uma parcela.
  */
 import { z } from 'zod';
 import { dec } from './decimal.js';
 import { dataContagemSchema } from './estoque.js';
 
-export const TIPOS_IMPORTACAO = ['produtos', 'clientes'] as const;
+export const TIPOS_IMPORTACAO = ['produtos', 'clientes', 'contas'] as const;
 export type TipoImportacao = (typeof TIPOS_IMPORTACAO)[number];
 
 /** Limite do arquivo (ERP 8.6: ≤ 10 MB) e de linhas por planilha. */
@@ -192,6 +194,12 @@ export const COLUNAS_SEM_EQUIVALENTE: Record<TipoImportacao, Record<string, stri
       'é o número do cliente no outro sistema, não o código do GenesisPDV; o cliente é achado pelo Id ou pelo CPF/CNPJ',
     ]),
   ),
+  contas: Object.fromEntries(
+    ['idpessoa', 'codcliente', 'idcliente', 'codigo', 'codigocliente'].map((c) => [
+      c,
+      'é o número da pessoa no outro sistema; a pessoa da conta é achada só pelo CPF/CNPJ',
+    ]),
+  ),
 };
 
 /** Layout de clientes (8.5) + nomes do Nuvem3. */
@@ -221,8 +229,120 @@ export const COLUNAS_IMPORTACAO_CLIENTES: readonly ColunaImportacao[] = [
   { chave: 'categorias', rotulo: 'Categorias', aliases: ['categoria'] },
 ];
 
+/**
+ * Modelo das contas em aberto (F4-B11; F4-Q14 = D307): **uma linha = uma conta de uma parcela**, da pessoa achada pelo
+ * CPF/CNPJ (nunca criada aqui). Obrigatórias: tipo, CPF/CNPJ, vencimento e valor; a loja vem da coluna ou da escolhida na
+ * tela; o plano (pela chave do sistema, pelo código ou pelo nome) e a forma (pelo nome) têm padrão; o valor já pago
+ * entra como baixa da importação, sem dinheiro na conta corrente. O nome da pessoa só confere o cadastro achado.
+ */
+export const COLUNAS_IMPORTACAO_CONTAS: readonly ColunaImportacao[] = [
+  {
+    chave: 'tipo',
+    rotulo: 'Tipo (pagar/receber)',
+    aliases: ['tipo', 'natureza', 'pagar/receber', 'tipo conta'],
+  },
+  {
+    chave: 'cpf_cnpj',
+    rotulo: 'CPF/CNPJ',
+    aliases: ['cpf', 'cnpj', 'cpfcnpj', 'cpf/cnpj da pessoa', 'cpf/cnpj do cliente', 'documento da pessoa'],
+  },
+  {
+    chave: 'nome',
+    rotulo: 'Nome',
+    aliases: ['pessoa', 'cliente', 'fornecedor', 'razao social', 'nome/razao social'],
+  },
+  {
+    chave: 'documento',
+    rotulo: 'Documento',
+    aliases: ['nº documento', 'numero documento', 'num documento', 'titulo', 'duplicata', 'nota', 'nf'],
+  },
+  { chave: 'descricao', rotulo: 'Descrição', aliases: ['historico', 'descricao da conta'] },
+  { chave: 'loja', rotulo: 'Loja', aliases: ['codigo loja', 'cod loja', 'filial', 'empresa'] },
+  {
+    chave: 'plano_contas',
+    rotulo: 'Plano de contas',
+    aliases: ['plano', 'plano de conta', 'conta contabil', 'categoria financeira'],
+  },
+  {
+    chave: 'forma',
+    rotulo: 'Forma de pagamento',
+    aliases: ['forma', 'forma pagamento', 'forma de recebimento', 'meio de pagamento'],
+  },
+  { chave: 'parcela', rotulo: 'Parcela', aliases: ['nº parcela', 'numero parcela', 'num parcela', 'parc'] },
+  {
+    chave: 'data_lancamento',
+    rotulo: 'Data de lançamento',
+    aliases: ['emissao', 'data emissao', 'dt emissao', 'data lancamento', 'data da compra', 'data'],
+  },
+  {
+    chave: 'vencimento',
+    rotulo: 'Vencimento',
+    aliases: ['data vencimento', 'dt vencimento', 'vcto', 'venc'],
+  },
+  {
+    chave: 'valor',
+    rotulo: 'Valor',
+    aliases: ['valor parcela', 'valor original', 'valor da parcela', 'valor titulo'],
+  },
+  {
+    chave: 'valor_pago',
+    rotulo: 'Valor já pago',
+    aliases: ['valor pago', 'pago', 'valor recebido', 'recebido', 'ja pago', 'valor ja recebido'],
+  },
+  {
+    chave: 'data_pagamento',
+    rotulo: 'Data do pagamento',
+    aliases: [
+      'data pagamento',
+      'dt pagamento',
+      'data recebimento',
+      'ultimo pagamento',
+      'data do ultimo pagamento',
+    ],
+  },
+];
+
 export function colunasImportacao(tipo: TipoImportacao): readonly ColunaImportacao[] {
-  return tipo === 'produtos' ? COLUNAS_IMPORTACAO_PRODUTOS : COLUNAS_IMPORTACAO_CLIENTES;
+  return tipo === 'produtos'
+    ? COLUNAS_IMPORTACAO_PRODUTOS
+    : tipo === 'clientes'
+      ? COLUNAS_IMPORTACAO_CLIENTES
+      : COLUNAS_IMPORTACAO_CONTAS;
+}
+
+/** As colunas que a planilha de contas precisa trazer (sem elas a prévia recusa a planilha inteira). */
+export const COLUNAS_OBRIGATORIAS_CONTAS = ['tipo', 'cpf_cnpj', 'vencimento', 'valor'] as const;
+
+/**
+ * O tipo da conta na planilha (F4-B11): `receber` (`R`, `A receber`, `Receita`, `Crédito`, `Cliente`) ou `pagar`
+ * (`P`, `A pagar`, `Despesa`, `Débito`, `Fornecedor`), sem acento e caixa. Vazio = `null`; texto desconhecido = `false`.
+ */
+export function lerTipoContaPlanilha(valor: unknown): 'pagar' | 'receber' | null | false {
+  if (valor === null || valor === undefined) return null;
+  const t = normalizarCabecalho(String(valor));
+  if (!t) return null;
+  if (['r', 'receber', 'areceber', 'contaareceber', 'receita', 'credito', 'cliente'].includes(t))
+    return 'receber';
+  if (['p', 'pagar', 'apagar', 'contaapagar', 'despesa', 'debito', 'fornecedor'].includes(t)) return 'pagar';
+  return false;
+}
+
+/**
+ * O número da parcela na planilha (F4-B11): `2`, `2/5`, `02 de 05` ou `2-5`. Só informativo (a conta importada tem uma
+ * parcela; o número do sistema anterior vai no documento). Vazio = `null`; texto que não é parcela = `false`.
+ */
+export function lerParcelaPlanilha(valor: unknown): { numero: number; total: number | null } | null | false {
+  if (valor === null || valor === undefined) return null;
+  if (typeof valor === 'number')
+    return Number.isInteger(valor) && valor > 0 ? { numero: valor, total: null } : false;
+  const t = String(valor).trim();
+  if (!t) return null;
+  const m = /^(\d{1,3})(?:\s*(?:\/|-|de)\s*(\d{1,3}))?$/i.exec(t);
+  if (!m) return false;
+  const numero = Number(m[1]);
+  const total = m[2] === undefined ? null : Number(m[2]);
+  if (numero < 1 || (total !== null && (total < 1 || numero > total))) return false;
+  return { numero, total };
 }
 
 /** Cabeçalho comparável: sem acento, minúsculo, só letras e dígitos. */
@@ -709,6 +829,10 @@ export const CODIGOS_AVISO_IMPORTACAO = [
   'codigo_conflito',
   'estoque_negativo',
   'exclusao_sem_produto',
+  'possivel_duplicata',
+  'conta_quitada',
+  'nome_diferente',
+  'fora_do_credito',
   'outro',
 ] as const;
 export type CodigoAvisoImportacao = (typeof CODIGOS_AVISO_IMPORTACAO)[number];
@@ -725,6 +849,10 @@ export const ROTULOS_AVISO_IMPORTACAO: Record<CodigoAvisoImportacao, string> = {
   codigo_conflito: 'Conferir código',
   estoque_negativo: 'Estoque negativo',
   exclusao_sem_produto: 'Excluir sem produto',
+  possivel_duplicata: 'Possível duplicata',
+  conta_quitada: 'Já quitada',
+  nome_diferente: 'Nome diferente do cadastro',
+  fora_do_credito: 'Fora do crédito do caixa',
   outro: 'Outro',
 };
 
@@ -770,6 +898,16 @@ export interface ResumoImportacao {
   porAviso: Partial<Record<CodigoAvisoImportacao, number>>;
 }
 
+/**
+ * Os totais das contas que a importação grava (F4-B11), para conferir com o sistema anterior antes e depois: por tipo,
+ * quantas contas, o valor, o já pago e o que fica em aberto (texto decimal), e quantas pessoas têm conta.
+ */
+export interface TotaisImportacaoContas {
+  receber: { contas: number; valor: string; pago: string; aberto: string };
+  pagar: { contas: number; valor: string; pago: string; aberto: string };
+  pessoas: number;
+}
+
 export interface PreviaImportacao {
   tipo: TipoImportacao;
   /** Arquivo guardado para a confirmação (a tarefa relê a planilha). */
@@ -780,6 +918,8 @@ export interface PreviaImportacao {
   resumo: ResumoImportacao;
   /** Até `LIMITE_LINHAS_PREVIA` linhas: as com erro/aviso primeiro. */
   linhas: LinhaPreviaImportacao[];
+  /** Contas (F4-B11): os totais das linhas que serão gravadas. */
+  totaisContas?: TotaisImportacaoContas;
 }
 
 export interface ResultadoImportacao {
@@ -801,6 +941,8 @@ export interface ResultadoImportacao {
    * a mesma hora da contagem, como na importação de contagem (F2-B9). Ausente nos resultados de antes do F2-B11.
    */
   acertos?: Array<{ id: string; codigo: number }>;
+  /** Contas (F4-B11): os totais das contas gravadas e quantas pessoas têm conta gravada (receber e pagar). */
+  totaisContas?: TotaisImportacaoContas;
 }
 
 export function resumirLinhas(linhas: readonly LinhaPreviaImportacao[]): ResumoImportacao {

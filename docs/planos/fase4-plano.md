@@ -982,6 +982,16 @@ F4-B7 → F4-B8 → F4-B9 → F4-B10 → F4-B11.
   o valor, data inválida, reimportação; o saldo de crédito descendo ao caixa (pull) depois da importação; nenhum arquivo real no repositório.
 - **Pronto:** o ensaio com uma cópia da planilha do dono (na máquina de quem testa, fora do Git) mostra o fiado de cada cliente igual ao Nuvem3.
 - **Depende de:** F4-B7, F4-B8.
+- **Feito** (README da API › decisão 318, do ERP › decisão 144; ERP 8.6.1): o tipo `contas` da importação, com a rota
+  `/financeiro/importacao-contas` no ERP; a chave de origem é o SHA-256 do arquivo + `linha:<n>`, e o arquivo editado
+  que repete uma conta já importada é erro da linha; o crédito recalculado uma vez por lote pelo `creditoAdiado` do
+  núcleo (`IMPORTACAO_CONTAS_POR_LOTE`, 50); os padrões da loja, do plano (`vendas_pdv`/`compra_mercadorias`), da forma
+  (o crediário a prazo no receber) e das datas na decisão 318 (sem a coluna do lançamento, ele nunca fica depois da
+  data do pagamento informada). **Desvio:** a tela das contas pede só o `contas_*.criar` (de algum tipo; cada linha, o
+  do seu), sem a "permissão da tela de importação que já existe" (`produtos.importar`/`pessoas.importar`): o perfil
+  Financeiro da D306 não tem as permissões de importar cadastro, e exigir uma delas tiraria a importação de quem lança
+  as contas à mão (decisão 318; exigir também uma delas fica para o dono, se quiser). **Fica para o ensaio** (fora da
+  sessão): o "Pronto" com a cópia da planilha do dono, na máquina de quem testa.
 
 ### PR-34 – Pessoas, Dashboard e entradas com financeiro
 

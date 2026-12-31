@@ -45,6 +45,7 @@ export function tarefaEmAndamento(t: Pick<TarefaUsuario, 'status'>): boolean {
 export const ROTULOS_TIPO_TAREFA: Readonly<Record<string, string>> = {
   importacao_produtos: 'Importação de produtos',
   importacao_clientes: 'Importação de clientes',
+  importacao_contas: 'Importação de contas em aberto',
   importar_xml_nfe: 'Importação de NF-e (XML)',
   exportar_relatorio: 'Exportação de relatório',
   reprocessar_eventos: 'Reprocessamento de eventos do PDV',

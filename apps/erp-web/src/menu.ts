@@ -40,6 +40,10 @@ export function podeExportarCadastro(
 export const podeAbrirExportacao = (pode: (chave: string) => boolean): boolean =>
   podeExportarCadastro(pode, 'produtos') || podeExportarCadastro(pode, 'pessoas');
 
+/** A importação das contas em aberto (F4-B11; F4-Q13 = D306): o "Criar" de contas a receber ou de contas a pagar. */
+export const podeImportarContas = (pode: (chave: string) => boolean): boolean =>
+  pode('contas_receber.criar') || pode('contas_pagar.criar');
+
 const rel = (secao: string, rotulo: string, nome: string, fase: string): ItemMenu => ({
   secao,
   rotulo,
@@ -281,6 +285,14 @@ export const MENU: GrupoMenu[] = [
         rotulo: 'Contas a Receber',
         rota: '/financeiro/contas-receber',
         permissao: 'contas_receber.ver',
+        fase: 'Fase 4',
+        pronto: true,
+      },
+      {
+        rotulo: 'Importação de contas',
+        rota: '/financeiro/importacao-contas',
+        permissao: 'contas_receber.criar',
+        acesso: podeImportarContas,
         fase: 'Fase 4',
         pronto: true,
       },

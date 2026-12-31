@@ -59,7 +59,7 @@ import {
   type DepsFinanceiro,
 } from './comum.js';
 import { gravarMovimento } from './contas-correntes.js';
-import { pessoaDoCreditoDaConta, recalcularCreditoPessoas } from './credito-pessoas.js';
+import { pessoaDoCreditoDaConta, recalcularCreditoPessoas, refazerCredito } from './credito-pessoas.js';
 
 const ehBaixaDaIntegracao = (origem: string): boolean =>
   (ORIGENS_BAIXA_INTEGRACAO as readonly string[]).includes(origem);
@@ -439,7 +439,7 @@ export async function baixarParcela(
         saldo: projetada.saldo,
       },
     });
-  if (pessoaCredito) await recalcularCreditoPessoas(tx, [pessoaCredito]);
+  if (pessoaCredito) await refazerCredito(tx, deps, [pessoaCredito]);
   return {
     baixaId,
     movimentoId,

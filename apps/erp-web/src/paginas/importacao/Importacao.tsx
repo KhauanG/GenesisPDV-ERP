@@ -10,6 +10,7 @@ import {
   type PreviaImportacao,
   type ResultadoImportacao,
   type TipoImportacao,
+  type TotaisImportacaoContas,
 } from '@genesis/shared';
 import {
   Alert,
@@ -41,11 +42,22 @@ import { SeletorLoja } from '../../componentes/seletores/SeletorLoja';
 import { AndamentoTarefa, DownloadTarefa } from '../../componentes/tarefas/AndamentoTarefa';
 import { CHAVE_LISTA_TAREFAS, useTarefa } from '../../componentes/tarefas/tarefas';
 import { useLojaContexto } from '../../layout/lojaContexto';
+import { podeImportarContas } from '../../menu';
 import { salvarArquivo } from '../../util/arquivos';
 import { formatarInteiro } from '../../util/formato';
+import { reais } from '../vendas/comum';
 import { ROTA_ACERTOS } from '../estoques/Acertos';
 
 export const ROTA_IMPORTACAO = '/produtos/importacao';
+
+const AJUDA: Record<TipoImportacao, string> = {
+  produtos:
+    'Aceita o layout da nossa exportação e as colunas das planilhas exportadas do Nuvem3 (cabeçalho na primeira linha; .xlsx ou .csv até 10 MB). Identificação do registro existente: Id → código (IdProduto do Nuvem3) → código interno → EAN.',
+  clientes:
+    'Aceita o layout da nossa exportação e as colunas das planilhas exportadas do Nuvem3 (cabeçalho na primeira linha; .xlsx ou .csv até 10 MB). Identificação do registro existente: Id → CPF/CNPJ → código.',
+  contas:
+    'As contas em aberto do sistema anterior, no modelo do Genesis (baixe o modelo): uma linha por parcela, com o tipo (pagar ou receber), o CPF/CNPJ da pessoa já cadastrada, o vencimento e o valor; o valor já pago entra como pago, sem mexer no caixa. Faça antes um ensaio numa cópia: a conta importada não pode ser excluída pela tela. Reimportar o mesmo arquivo não duplica.',
+};
 
 const ROTULOS_ACAO: Record<AcaoLinhaImportacao, { rotulo: string; cor: string }> = {
   criar: { rotulo: 'Criar', cor: 'green' },
@@ -93,8 +105,10 @@ export function Importacao({ tipoInicial = 'produtos' }: { tipoInicial?: TipoImp
   const pode = usePode();
   const queryClient = useQueryClient();
   const { lojaId: lojaContexto } = useLojaContexto();
-  const tiposPermitidos = (['produtos', 'clientes'] as const).filter((t) =>
-    pode(t === 'produtos' ? 'produtos.importar' : 'pessoas.importar'),
+  const tiposPermitidos = (['produtos', 'clientes', 'contas'] as const).filter((t) =>
+    t === 'contas'
+      ? podeImportarContas(pode)
+      : pode(t === 'produtos' ? 'produtos.importar' : 'pessoas.importar'),
   );
   const [tipo, setTipo] = useState<TipoImportacao>(
     tiposPermitidos.includes(tipoInicial) ? tipoInicial : (tiposPermitidos[0] ?? 'produtos'),
@@ -129,7 +143,7 @@ export function Importacao({ tipoInicial = 'produtos' }: { tipoInicial?: TipoImp
   const exigeLoja = tipo === 'produtos' && !(comEstoque && estoqueId);
   const dataIso = dataContagem ? new Date(dataContagem).toISOString() : null;
   const corpoOpcoes = () => ({
-    ...(tipo === 'produtos' ? { lojaId, ...opcoes } : {}),
+    ...(tipo === 'produtos' ? { lojaId, ...opcoes } : tipo === 'contas' ? { lojaId } : {}),
     ...(comEstoque ? { estoqueId, dataContagem: dataIso } : {}),
   });
   const reiniciar = () => {
@@ -194,20 +208,15 @@ export function Importacao({ tipoInicial = 'produtos' }: { tipoInicial?: TipoImp
                 setTipo(v as TipoImportacao);
                 reiniciar();
               }}
-              data={[
-                { value: 'produtos', label: 'Produtos' },
-                { value: 'clientes', label: 'Clientes' },
-              ]}
-              w={{ base: '100%', sm: 320 }}
+              data={tiposPermitidos.map((t) => ({
+                value: t,
+                label: t === 'produtos' ? 'Produtos' : t === 'clientes' ? 'Clientes' : 'Contas em aberto',
+              }))}
+              w={{ base: '100%', sm: 120 * tiposPermitidos.length }}
             />
           )}
           <Text size="sm" c="dimmed">
-            Aceita o layout da nossa exportação e as colunas das planilhas exportadas do Nuvem3 (cabeçalho na
-            primeira linha; .xlsx ou .csv até 10 MB). Identificação do registro existente:{' '}
-            {tipo === 'produtos'
-              ? 'Id → código (IdProduto do Nuvem3) → código interno → EAN'
-              : 'Id → CPF/CNPJ → código'}
-            .
+            {AJUDA[tipo]}
           </Text>
           <SimpleGrid cols={{ base: 1, md: 2 }}>
             {tipo === 'produtos' && (
@@ -219,6 +228,17 @@ export function Importacao({ tipoInicial = 'produtos' }: { tipoInicial?: TipoImp
                     : 'Opcional: só para o preço da loja e o estoque mínimo'
                 }
                 required={exigeLoja}
+                value={lojaId}
+                onChange={(v) => {
+                  setLojaId(v);
+                  reiniciar();
+                }}
+              />
+            )}
+            {tipo === 'contas' && (
+              <SeletorLoja
+                label="Loja"
+                description="A loja das linhas sem a coluna Loja"
                 value={lojaId}
                 onChange={(v) => {
                   setLojaId(v);
@@ -384,6 +404,7 @@ export function Importacao({ tipoInicial = 'produtos' }: { tipoInicial?: TipoImp
                 )}
               </Group>
             )}
+            {previa.totaisContas && <TotaisContas totais={previa.totaisContas} rotulo="Entram" />}
             <Text size="xs" c="dimmed">
               Colunas reconhecidas: {previa.colunasReconhecidas.join(', ')}
               {previa.colunasIgnoradas.length > 0 && ` · Ignoradas: ${previa.colunasIgnoradas.join(', ')}`}
@@ -447,7 +468,26 @@ export function Importacao({ tipoInicial = 'produtos' }: { tipoInicial?: TipoImp
               rotulo="importação"
               aviso="Você pode sair desta tela: a importação continua (acompanhe pelo ícone Tarefas)."
             >
-              {t?.resultado && (
+              {t?.resultado?.tipo === 'contas' && (
+                <>
+                  <Alert color="green" title="Importação concluída">
+                    {formatarInteiro(t.resultado.criados)} conta(s) criada(s),{' '}
+                    {formatarInteiro(t.resultado.semAlteracao ?? 0)} já importada(s) antes,{' '}
+                    {formatarInteiro(t.resultado.comErro)} linha(s) com erro e{' '}
+                    {formatarInteiro(t.resultado.comAviso)} com inconsistência. O saldo da caderneta de cada
+                    cliente chega aos caixas na próxima sincronização.
+                  </Alert>
+                  {t.resultado.totaisContas && (
+                    <TotaisContas totais={t.resultado.totaisContas} rotulo="Gravadas" />
+                  )}
+                  <DownloadTarefa
+                    tarefa={t}
+                    rotulo="Baixar relatório de inconsistências"
+                    rotuloExpirado="O relatório de inconsistências expirou e não pode mais ser baixado."
+                  />
+                </>
+              )}
+              {t?.resultado && t.resultado.tipo !== 'contas' && (
                 <>
                   <Alert color="green" title="Importação concluída">
                     {formatarInteiro(t.resultado.criados)} criado(s),{' '}
@@ -489,6 +529,35 @@ export function Importacao({ tipoInicial = 'produtos' }: { tipoInicial?: TipoImp
         </Paper>
       )}
     </Stack>
+  );
+}
+
+/** Os totais das contas (F4-B11), para conferir com o sistema anterior antes de confirmar e depois de gravar. */
+function TotaisContas({ totais, rotulo }: { totais: TotaisImportacaoContas; rotulo: string }) {
+  return (
+    <Table withTableBorder aria-label="Totais das contas" maw={720}>
+      <Table.Thead>
+        <Table.Tr>
+          <Table.Th>{rotulo}</Table.Th>
+          <Table.Th ta="right">Contas</Table.Th>
+          <Table.Th ta="right">Valor</Table.Th>
+          <Table.Th ta="right">Já pago</Table.Th>
+          <Table.Th ta="right">Em aberto</Table.Th>
+        </Table.Tr>
+      </Table.Thead>
+      <Table.Tbody>
+        {(['receber', 'pagar'] as const).map((tipo) => (
+          <Table.Tr key={tipo}>
+            <Table.Td>{tipo === 'receber' ? 'A receber' : 'A pagar'}</Table.Td>
+            <Table.Td ta="right">{formatarInteiro(totais[tipo].contas)}</Table.Td>
+            <Table.Td ta="right">{reais(totais[tipo].valor)}</Table.Td>
+            <Table.Td ta="right">{reais(totais[tipo].pago)}</Table.Td>
+            <Table.Td ta="right">{reais(totais[tipo].aberto)}</Table.Td>
+          </Table.Tr>
+        ))}
+      </Table.Tbody>
+      <Table.Caption>{formatarInteiro(totais.pessoas)} pessoa(s) com conta</Table.Caption>
+    </Table>
   );
 }
 

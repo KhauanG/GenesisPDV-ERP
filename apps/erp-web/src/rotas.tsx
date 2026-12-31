@@ -4,7 +4,7 @@ import { codigoEmpresaValido } from './api/caminho';
 import { ExigeIdValido, ExigePermissao, RotaProtegida } from './auth/RotaProtegida';
 import { ProvedorSessao } from './auth/sessao';
 import { Layout } from './layout/Layout';
-import { ITENS_MENU, podeAbrirExportacao } from './menu';
+import { ITENS_MENU, podeAbrirExportacao, podeImportarContas } from './menu';
 import { Dashboard } from './paginas/Dashboard';
 import { EmConstrucao } from './paginas/EmConstrucao';
 import { NaoEncontrado, SemPermissao } from './paginas/Erros';
@@ -573,6 +573,15 @@ export const rotas: RouteObject[] = [
                 element: (
                   <ExigePermissao permissao="produtos.importar">
                     <Importacao />
+                  </ExigePermissao>
+                ),
+              },
+              // F4-B11: as contas em aberto do sistema anterior (o "Criar" de qualquer um dos dois tipos).
+              {
+                path: '/financeiro/importacao-contas',
+                element: (
+                  <ExigePermissao permissao="contas_receber.criar" acesso={podeImportarContas}>
+                    <Importacao tipoInicial="contas" />
                   </ExigePermissao>
                 ),
               },

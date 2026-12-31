@@ -168,7 +168,8 @@ Todas estão em `.env.example` com comentário. As essenciais:
 | `IMAGENS_CONCORRENCIA` / `IMAGENS_LIMITE_PIXELS` | 1 / 36000000 | Imagens decodificadas ao mesmo tempo no processo (o sharp, uma thread do libvips cada) e o teto de pixels (largura × altura) aceito no envio, conferido pelo cabeçalho antes de decodificar (decisão 189) |
 | `ARQUIVOS_ENVIOS_SIMULTANEOS` / `ARQUIVOS_ENVIOS_SIMULTANEOS_USUARIO` / `ARQUIVOS_ENVIOS_POR_MINUTO` | 4 / 2 / 30 | Envios de arquivo (`POST /api/arquivos`) sendo processados ao mesmo tempo no processo (a vaga é pega com o corpo já lido; o seguinte espera), ao mesmo tempo por usuário (contados desde antes da leitura, 429 acima) e por usuário por minuto, 429 acima (decisão 189) |
 | `HASH_LIMITE_POR_MINUTO` / `IMPORTACAO_PREVIAS_POR_MINUTO` | 10 / 10 | Por usuário e por minuto (criar usuário, redefinir a senha de outro, PIN, senha do cliente, senha de liberação; prévias de importação), 429 acima (decisões 93 e 204) |
-| `IMPORTACOES_PENDENTES_POR_USUARIO` | 2 | Importações de planilha (produtos e clientes juntas) na fila ou executando por usuário (a parada na fila há mais de 5 min não conta); a mesma planilha não vira outra tarefa enquanto a anterior dela está pendente (a que está na fila é agendada de novo); 422 `REGRA_NEGOCIO` acima, sem criar a tarefa (decisão 209) |
+| `IMPORTACOES_PENDENTES_POR_USUARIO` | 2 | Importações de planilha (produtos, clientes e contas juntas) na fila ou executando por usuário (a parada na fila há mais de 5 min não conta); a mesma planilha não vira outra tarefa enquanto a anterior dela está pendente (a que está na fila é agendada de novo); 422 `REGRA_NEGOCIO` acima, sem criar a tarefa (decisão 209) |
+| `IMPORTACAO_CONTAS_POR_LOTE` | 50 | Contas gravadas por transação na importação das contas em aberto, com o crédito das pessoas recalculado uma vez por lote (a trava da 7300001 fica curta; decisão 318) |
 | `NUMERACAO_MARGEM_CAIXA` | 100000 | Quanto acima do último número de venda (ou de vale) conhecido do caixa (`numeracoes`) o número de uma venda do PDV e o contador de venda e vale informado pelo terminal ainda valem: a venda acima vai a `erro` `NUMERO_VENDA_IMPLAUSIVEL`, o contador acima fica fora da base da ativação e do `GET /sync/estado` (decisão 212) |
 | `MONITOR_TOKEN_SHA256` | vazio (rota fechada) | SHA-256 (hex) do token do `GET /api/saude/detalhada`; só o hash fica no ambiente (decisão 140) |
 | `MONITOR_LIMITE_POR_MINUTO` | 30 | Consultas ao `/api/saude/detalhada` por IP por minuto, contando as recusadas; 429 acima |
@@ -12586,6 +12587,74 @@ pela recomendação, aval do dono de 24/12/2026).
        para a loja sem acesso e as permissões; os esperados da indeterminada saem do `ultimaCompetenciaGerada` que a
        criação devolve, porque a rota lê o hoje do relógio do banco e a rodada pode cruzar a virada do mês),
        `servicos-fundo.test.ts` (o agendamento) e `cobrancas.spec.ts` (o shared).
+
+318. **A importação das contas em aberto por planilha** (Fase 4, F4-B11; roadmap 15.2; F4-Q14 = D307 (A); ERP 8.6.1;
+     plano da Fase 4 › F4-B11). O terceiro tipo da importação que já existe (`contas`, tarefa `importacao_contas`,
+     `tarefas.registrarTipo`): `GET /importacoes/contas/modelo`, `POST …/previa` e `POST …/confirmar`, com o mesmo fluxo
+     dos produtos e clientes (o arquivo no armazenamento, a prévia sem gravar, a tarefa que relê e analisa de novo, o
+     relatório). A análise e a gravação ficam em `importacao/contas.ts`; as colunas, os aliases e os leitores do tipo e
+     da parcela, em `packages/shared/src/importacao.ts` (`COLUNAS_IMPORTACAO_CONTAS`, `lerTipoContaPlanilha`,
+     `lerParcelaPlanilha`). Sem migração; o `Esquema.g.cs` não muda.
+     - **Permissão** (F4-Q13 = D306, nenhuma nova): a tela e as três rotas pedem `contas_receber.criar` **ou**
+       `contas_pagar.criar` (`podeImportar`; nas rotas, a guarda `ImportarContasGuard`, que roda antes do upload: quem
+       não pode não envia o arquivo); cada linha pede o "Criar" do tipo dela, e a linha de um tipo sem permissão é erro
+       na prévia. A loja da linha precisa estar entre as permitidas da sessão. **Desvio do texto do plano** (que pede o
+       "Criar" do tipo "além da permissão da tela de importação que já existe"): a tela das contas **não** exige
+       `produtos.importar` nem `pessoas.importar`, porque o perfil Financeiro da D306 não tem as permissões de importar
+       cadastro, e exigir uma delas tiraria a importação de quem lança as contas à mão; o "Criar" de cada linha é a
+       mesma permissão do formulário equivalente (decisão 85). Exigir também uma permissão de importar fica para o dono
+       decidir, se ele quiser.
+     - **A pessoa** é achada só pelo CPF/CNPJ (validado), nunca criada: a desconhecida é erro ("cadastre-a antes",
+       pela importação de clientes). O nome da planilha só confere (`nome_diferente`), e só para quem tem `pessoas.ver`;
+       sem ela, a Descrição mostra o que veio na planilha, como nos clientes (decisão 198).
+     - **Os padrões** (o plano sem coluna e o que a planilha do Nuvem3 não traz; seguem a recomendação do plano): a loja
+       da coluna (código ou nome) ou a escolhida na tela (sem as duas, erro da linha); o plano pela `chave_sistema`
+       (`vendas_pdv` no receber, `compra_mercadorias` no pagar), pelo código ou pelo nome, analítico, ativo, do tipo
+       (ou passivo) e que vale na loja; a forma pela descrição, e no receber sem coluna a primeira forma ativa, a prazo
+       e de crediário (a caderneta, que entra no crédito do caixa); a de `consumo_interno` é recusada (ERP 14.3), e a do
+       receber fora do crédito (nem a prazo, nem funcionário, nem boleto) ou a falta da caderneta é o aviso
+       `fora_do_credito`. O lançamento sem coluna (ou com a célula em branco) é o vencimento já passado, senão hoje,
+       mas nunca depois da data do pagamento informada (então é ela: o pagamento parcial da caderneta feito antes do
+       vencimento, ou antes de hoje, entra); o pagamento sem coluna, o vencimento já passado, senão hoje, nunca antes
+       do lançamento; nenhum dos dois futuro (no fuso da loja). O erro "pagamento anterior ao lançamento" só vale
+       quando as duas datas vieram da planilha. A competência é o 1º do mês do lançamento. O número da parcela vai no fim do documento (até 40); a descrição
+       padrão é "Importação do sistema anterior - …". Cada linha vira uma conta de **uma** parcela.
+     - **A chave de origem** (a idempotência do `criarConta`): `origem = 'importacao'`, `origem_id` = o SHA-256 do
+       arquivo no formato de UUID (`origemDoArquivo`) e `origem_item` = `linha:<n>`. Reimportar o mesmo arquivo não
+       duplica: a linha já gravada aparece "Sem alteração (já importada: conta N)" na prévia (o link só com o `*.ver`),
+       e a corrida entre duas tarefas cai no `criada: false` do núcleo (a linha vira "Sem alteração", fora dos criados
+       e dos totais). O arquivo **editado** (outro hash) que repete
+       uma conta já importada de outra planilha (o mesmo tipo, pessoa, documento, vencimento e valor) é erro da linha,
+       com o código da conta; duas linhas iguais na mesma planilha são o aviso `possivel_duplicata` (podem ser duas
+       compras iguais no mesmo dia).
+     - **O valor já pago** (não maior que o valor, senão erro) entra como uma baixa de origem `importacao`, sem conta
+       corrente e sem movimento de dinheiro (juros, multa e desconto zero), pelo `baixarParcela` com a
+       `INTEGRACAO_FINANCEIRA` (por isso a gravação confere antes, ela mesma, a pessoa, o plano e a forma, que o núcleo
+       pula na integração); a quitada inteira é o aviso `conta_quitada`. Cada conta criada tem a sua auditoria `criar`
+       em `contas_financeiras`, com a localização "Financeiro › Importação de contas".
+     - **Os lotes** (`IMPORTACAO_CONTAS_POR_LOTE`, padrão 50): uma transação por lote, com a trava da 7300001
+       (`travaVersao`, a do push do caixa) e um savepoint por linha (a linha que o núcleo recusa vira erro e as outras
+       do lote seguem). O crédito das pessoas é recalculado **uma vez por lote**, no fim: o `DepsFinanceiro` ganhou o
+       `creditoAdiado` (um `Set`), e o `criarConta` e o `baixarParcela` passam pelo `refazerCredito`, que junta as
+       pessoas nele em vez de recalcular a cada conta (sem ele, nada muda para as outras rotas). Assim a trava fica
+       curta e o caixa vendendo não espera a planilha inteira. A falha do lote inteiro vira erro em todas as linhas
+       dele.
+     - **Os totais** (`totaisContas`): a prévia e o resultado trazem, por tipo, as contas, o valor, o já pago e o em
+       aberto, e quantas pessoas têm conta gravada (do receber e do pagar, não só as que tiveram o crédito refeito),
+       para conferir com o sistema anterior.
+     - **Não há desfazer pela tela** (a conta importada não é `manual`): o ensaio numa cópia vem antes, como o plano
+       pede. O saldo da caderneta desce ao caixa pelo fluxo `pessoas` (`saldos_credito_pessoas` e
+       `parcelas_credito_pessoas`), como o de uma conta lançada à mão.
+     - Testes: `test/integracao/importacao-contas.test.ts` (planilha **inventada**, CPFs e CNPJ de teste: o modelo, a
+       prévia sem gravar com a pessoa desconhecida, o pago maior que o valor, a data inválida e a forma de consumo
+       interno; a confirmação com a baixa sem conta corrente e sem movimento, os saldos e as auditorias; o pull do
+       caixa com o saldo e a parcela; a reimportação do mesmo arquivo sem duplicar; o arquivo editado com as repetidas
+       recusadas; as permissões por tipo e o 403 da guarda; o pagamento parcial antes do vencimento sem a coluna do
+       lançamento; a falha na gravação, provocada por um gatilho de teste: a linha que falha vira erro e a outra do
+       mesmo lote entra, e o lote que falha inteiro vira erro sem parar os seguintes), `importacao/contas.spec.ts` (a
+       análise, com o CPF lido como número), `importacao/importacao-contas.spec.ts` (o `gravarContas` com dublês: o
+       savepoint por linha, o `criada: false` em "Sem alteração" e fora dos totais, o lote que falha inteiro e a
+       localização da auditoria) e `importacao.spec.ts` do shared (as colunas, o tipo e a parcela).
 
 ## O que ainda não foi feito (Fase 0)
 

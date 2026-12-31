@@ -2923,6 +2923,24 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
        pela permissão e, na conta nova, a pessoa, a descrição, o valor e o dia digitados chegando ao modal, e a gravação
        que volta à lista sem o `POST` da conta e sem o "Descartar alterações?").
 
+144. **A importação das contas em aberto** (Fase 4, F4-B11; ERP 8.6.1; README da API › decisão 318). A tela de
+     importação que já existe (`paginas/importacao/Importacao.tsx`) ganhou o tipo **Contas em aberto**, com a rota
+     própria `/financeiro/importacao-contas` (menu Financeiro › Importação de contas, `tipoInicial="contas"`):
+     - **Quem vê**: `contas_receber.criar` ou `contas_pagar.criar` (`podeImportarContas`, em `menu.ts`, usado pelo
+       item do menu e pelo `ExigePermissao` da rota; nenhuma permissão nova, F4-Q13). O seletor "O que importar"
+       mostra só os tipos que o usuário pode importar (antes mostrava sempre Produtos e Clientes) e some com um só.
+     - **A loja** é opcional e só vale para as linhas sem a coluna Loja ("A loja das linhas sem a coluna Loja"); vai
+       no envio da prévia e da confirmação. O texto de ajuda de cada tipo saiu para o `AJUDA` (o das contas avisa que
+       a conta importada não pode ser excluída pela tela e pede o ensaio numa cópia).
+     - **Os totais** (`TotaisContas`): a prévia e o resultado mostram a tabela "Totais das contas" (a receber e a
+       pagar: contas, valor, já pago, em aberto; e quantas pessoas), para conferir com o sistema anterior. O resultado
+       das contas diz quantas foram criadas, quantas já tinham sido importadas, as linhas com erro e com
+       inconsistência, e que o saldo da caderneta chega aos caixas na próxima sincronização; o relatório de
+       inconsistências baixa como nos outros tipos. O resto (a tabela por linha, os filtros, a confirmação pela tarefa)
+       é o mesmo dos produtos e clientes.
+     - Testes: `Importacao.test.tsx` (só com o "Criar" das contas a receber: sem seletor, a loja opcional, os totais na
+       prévia, a confirmação com `lojaId: null` e o resultado das contas; e o seletor só com os tipos permitidos).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

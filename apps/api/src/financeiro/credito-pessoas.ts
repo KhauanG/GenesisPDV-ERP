@@ -28,7 +28,7 @@ import { lerConfiguracao } from '../configuracoes/valores.js';
 import { parcelasCreditoPessoas, saldosCreditoPessoas } from '../database/empresa/schema/index.js';
 import { recalcularRelevancia } from '../pessoas/relevancia.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
-import { cortar, exigirTravaVersao } from './comum.js';
+import { cortar, exigirTravaVersao, type DepsFinanceiro } from './comum.js';
 
 /**
  * A forma de crédito (SQL): a parcela entra no crédito do cliente quando a forma dela (ou a da conta) é a prazo, crédito
@@ -243,6 +243,22 @@ export async function recalcularCreditoPessoa(tx: DbEmpresa, pessoaId: string): 
 
   await recalcularRelevancia(tx, [pessoaId]);
   return { saldoGravado, parcelasGravadas, ...novo };
+}
+
+/**
+ * O crédito que mudou numa gravação do núcleo: refeito na hora ou, com o `creditoAdiado` de quem chama (a importação das
+ * contas em aberto, F4-B11), só guardado para o recálculo do lote.
+ */
+export async function refazerCredito(
+  tx: DbEmpresa,
+  deps: Pick<DepsFinanceiro, 'creditoAdiado'>,
+  pessoaIds: readonly (string | null)[],
+): Promise<void> {
+  if (deps.creditoAdiado) {
+    for (const id of pessoaIds) if (id) deps.creditoAdiado.add(id);
+    return;
+  }
+  await recalcularCreditoPessoas(tx, pessoaIds);
 }
 
 /** Recalcula várias pessoas em ordem de id (as travas das linhas de `pessoas` sempre na mesma ordem). */

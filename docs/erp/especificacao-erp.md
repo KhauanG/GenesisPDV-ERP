@@ -1543,7 +1543,7 @@ diz só que o documento já está cadastrado, sem o código e o nome da outra pe
 **Confirmação e custo da análise** (PR-15, README da API › decisão 209): a mesma planilha não vira outra tarefa
 enquanto a confirmação anterior dela está pendente: executando, a confirmação é recusada ("Esta planilha já está sendo
 importada…"); ainda na fila, a confirmação devolve a mesma tarefa, com as opções desta vez, e a agenda de novo (assim se
-recupera o envio à fila que falhou). Cada usuário tem até 2 importações (de produtos e de clientes juntas) na fila ou
+recupera o envio à fila que falhou). Cada usuário tem até 2 importações (de produtos, de clientes e de contas juntas) na fila ou
 executando (`IMPORTACOES_PENDENTES_POR_USUARIO`; a parada na fila há mais de 5 min não conta); acima, a confirmação é
 recusada (422) sem criar a tarefa. A análise (a prévia e a
 tarefa) custa o mesmo por linha com qualquer quantidade de produtos no mesmo EAN ou de unidades cadastradas, e cede a
@@ -1605,6 +1605,45 @@ tarefa diz quais ficaram) (Fase 2, F2-B11). Célula vazia não muda o cadastro (
 | `Excluir` | ação Inativar | afirmativo (S, Sim, X, 1, true) inativa o produto existente; vazio/Não = nada; outro texto = aviso |
 
 Valores numéricos do Excel (IdProduto, EAN, NCM) são lidos como texto inteiro, sem `.0` nem notação científica.
+
+#### 8.6.1 Importação das contas em aberto (Novo) [Fase 4, F4-B11]
+
+**Rota**: `/financeiro/importacao-contas` (menu Financeiro › Importação de contas; também como o tipo **Contas em
+aberto** da tela 8.6) · **Permissão**: `contas_receber.criar` ou `contas_pagar.criar` (F4-Q13 = D306: nenhuma
+permissão nova); cada linha exige o "Criar" do tipo dela (a linha de um tipo sem permissão é erro na prévia). Ao
+contrário da tela 8.6, não exige `produtos.importar` nem `pessoas.importar`: o perfil Financeiro não tem as permissões
+de importar cadastro (desvio do texto do plano, registrado na decisão 318 do README da API). Para
+trazer o fiado (a caderneta) e as contas a pagar em aberto do Nuvem3 no primeiro dia do financeiro no Genesis
+(roadmap 15.2; F4-Q14 = D307 (A)). README da API › decisão 318.
+
+Modelo do Genesis (**Baixar modelo**; uma linha por parcela; cabeçalho na primeira linha; `.xlsx` ou `.csv` até 10
+MB):
+
+| Coluna | Obr. | Regra |
+|---|---|---|
+| Tipo | S | `Receber`/`R`/`Cliente` ou `Pagar`/`P`/`Fornecedor` |
+| CPF/CNPJ | S | a pessoa é achada pelo documento, **nunca criada** (cadastre antes pela importação de clientes, 8.6); a coluna Nome, se vier, só confere (aviso **Nome diferente do cadastro**, visto só por quem tem `pessoas.ver`) |
+| Documento, Descrição | N | o número da parcela vai no fim do documento (`CAD-1 1/2`); sem descrição: "Importação do sistema anterior - …" |
+| Loja | N | código ou nome; sem a coluna (ou vazia), a loja escolhida na tela; sem as duas, erro da linha. Só as lojas permitidas do usuário |
+| Plano de contas | N | código, nome ou a chave do sistema (`vendas_pdv`); padrão: Vendas PDV (receber) e Compra de mercadorias (pagar). Analítico, ativo, do tipo da conta e da loja |
+| Forma | N | descrição da forma; padrão do receber: a primeira forma a prazo de crediário ativa. As de **consumo interno não entram** (ERP 14.3) |
+| Parcela | N | `2`, `2/5`, `02 de 05` |
+| Data de lançamento | N | não futura; padrão: o vencimento já passado, senão hoje, mas nunca depois da data do pagamento informada (o pagamento parcial feito antes entra) |
+| Vencimento | S | data válida |
+| Valor | S | maior que zero, 2 casas |
+| Valor já pago | N | não maior que o valor; entra como uma baixa `importacao` **sem movimento de dinheiro** (o caixa e as contas correntes não mudam); quitada inteira = aviso **Já quitada** |
+| Data do pagamento | N | não futura; padrão: o vencimento já passado, senão hoje (nunca antes do lançamento); anterior à data de lançamento só é erro quando as duas vêm da planilha |
+
+Fluxo e regras: o da 8.6 (prévia sem gravar, com Ação, Descrição e os erros/inconsistências por linha; Confirmar →
+tarefa em segundo plano → relatório). A prévia e o resultado mostram os **totais** a receber e a pagar (contas, valor,
+já pago, em aberto) e quantas pessoas têm conta (do receber e do pagar), para conferir com o Nuvem3. **Reimportar o mesmo arquivo não duplica** (a
+linha já importada aparece como "Sem alteração"); o arquivo editado que repete uma conta já importada de outra
+planilha (mesmo tipo, pessoa, documento, vencimento e valor) é erro da linha; duas linhas iguais na mesma planilha
+são o aviso **Possível duplicata**. A conta a receber cuja forma não é de crédito (a prazo, funcionário ou boleto), ou sem forma (não há crediário
+a prazo ativo), é o aviso **Fora do crédito do caixa**: o saldo dela não desce ao caixa. As contas nascem com a origem `importacao` (não podem ser excluídas pela tela: faça
+antes o ensaio numa cópia), auditadas uma a uma (Auditoria, localização "Financeiro › Importação de contas"), e o saldo da caderneta de cada cliente desce aos caixas na próxima
+sincronização. **Entidades**: `contas_financeiras`, `parcelas_financeiras`, `baixas_financeiras`,
+`saldos_credito_pessoas`. **API**: `/api/importacoes/contas/{modelo,previa,confirmar}`.
 
 ### 8.7 Marcas
 

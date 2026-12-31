@@ -664,3 +664,126 @@ describe('Importação com "Atualizar estoque" no CD (F2-B11)', () => {
     ).not.toBeInTheDocument();
   });
 });
+
+describe('Importação das contas em aberto (F4-B11)', () => {
+  const PREVIA_CONTAS: PreviaImportacao = {
+    tipo: 'contas',
+    arquivoId: ARQUIVO,
+    nomeArquivo: 'contas.csv',
+    colunasReconhecidas: ['tipo', 'cpf_cnpj', 'vencimento', 'valor', 'valor_pago'],
+    colunasIgnoradas: [],
+    resumo: {
+      linhas: 2,
+      criar: 1,
+      atualizar: 0,
+      sem_alteracao: 0,
+      inativar: 0,
+      ignorar: 1,
+      comAviso: 0,
+      porAviso: {},
+    },
+    linhas: [
+      {
+        linha: 3,
+        acao: 'ignorar',
+        descricao: 'Receber · 935.411.347-80 · venc. 10/12/2026 · R$ 20,00',
+        registroId: null,
+        erros: ['Pessoa com o CPF/CNPJ 935.411.347-80 não encontrada: cadastre-a antes'],
+        avisos: [],
+      },
+      {
+        linha: 2,
+        acao: 'criar',
+        descricao: 'Receber · MARIA TESTE · CAD-1 · venc. 10/12/2026 · R$ 150,50',
+        registroId: null,
+        erros: [],
+        avisos: [],
+      },
+    ],
+    totaisContas: {
+      receber: { contas: 1, valor: '150.50', pago: '50.00', aberto: '100.50' },
+      pagar: { contas: 0, valor: '0.00', pago: '0.00', aberto: '0.00' },
+      pessoas: 1,
+    },
+  };
+
+  it('só com "Contas a receber: Criar": sem loja obrigatória, totais na prévia e o resultado das contas', async () => {
+    const usuario = userEvent.setup();
+    const { chamadas } = simularApi(
+      ...rotasSessao({ permissoes: ['contas_receber.criar'], lojas: LOJAS }),
+      ({ url, metodo }) =>
+        metodo === 'POST' && url.pathname === '/api/importacoes/contas/previa'
+          ? { corpo: PREVIA_CONTAS }
+          : undefined,
+      ({ url, metodo }) =>
+        metodo === 'POST' && url.pathname === '/api/importacoes/contas/confirmar'
+          ? { status: 202, corpo: { tarefaId: TAREFA } }
+          : undefined,
+      ({ url }) =>
+        url.pathname === `/api/tarefas/${TAREFA}`
+          ? {
+              corpo: {
+                id: TAREFA,
+                status: 'concluida',
+                progressoPct: 100,
+                mensagem: null,
+                erro: null,
+                download: 'http://s3/relatorio.xlsx',
+                resultado: {
+                  tipo: 'contas',
+                  criados: 1,
+                  atualizados: 0,
+                  inativados: 0,
+                  semAlteracao: 0,
+                  comErro: 1,
+                  comAviso: 0,
+                  porAviso: {},
+                  acertoId: null,
+                  acertoCodigo: null,
+                  totaisContas: PREVIA_CONTAS.totaisContas,
+                },
+              },
+            }
+          : undefined,
+    );
+    const { container } = renderizarComSessao(
+      <Importacao tipoInicial="contas" />,
+      '/financeiro/importacao-contas',
+    );
+    expect(await screen.findByText(/As contas em aberto do sistema anterior/)).toBeInTheDocument();
+    // Um tipo só: sem o seletor do que importar; a loja é a das linhas sem a coluna Loja (opcional).
+    expect(screen.queryByRole('radiogroup', { name: 'O que importar' })).not.toBeInTheDocument();
+    expect(screen.getByText('A loja das linhas sem a coluna Loja')).toBeInTheDocument();
+    const entrada = container.querySelector('input[type="file"]') as HTMLInputElement;
+    await usuario.upload(entrada, new File(['Tipo;CPF/CNPJ\nR;1'], 'contas.csv', { type: 'text/csv' }));
+    await usuario.click(screen.getByRole('button', { name: 'Pré-visualizar' }));
+    const totais = await screen.findByRole('table', { name: 'Totais das contas' });
+    const receber = within(totais).getByText('A receber').closest('tr')!;
+    expect(receber).toHaveTextContent('R$ 150,50');
+    expect(receber).toHaveTextContent('R$ 100,50');
+    expect(within(totais).getByText('1 pessoa(s) com conta')).toBeInTheDocument();
+    await usuario.click(screen.getByRole('button', { name: 'Confirmar importação' }));
+    await waitFor(() =>
+      expect(chamadas.find((c) => c.url.pathname === '/api/importacoes/contas/confirmar')?.corpo).toEqual({
+        arquivoId: ARQUIVO,
+        lojaId: null,
+      }),
+    );
+    const resultado = await screen.findByTestId('resultado-importacao');
+    expect(
+      await within(resultado).findByText(
+        /1 conta\(s\) criada\(s\), 0 já importada\(s\) antes, 1 linha\(s\) com erro/,
+      ),
+    ).toBeInTheDocument();
+    expect(within(resultado).getByRole('table', { name: 'Totais das contas' })).toBeInTheDocument();
+  });
+
+  it('com produtos e contas, o seletor mostra os dois e só eles', async () => {
+    simularApi(...rotasSessao({ permissoes: ['produtos.importar', 'contas_pagar.criar'], lojas: LOJAS }));
+    renderizarComSessao(<Importacao />, '/produtos/importacao');
+    const seletor = await screen.findByRole('radiogroup', { name: 'O que importar' });
+    expect(within(seletor).getByText('Produtos')).toBeInTheDocument();
+    expect(within(seletor).getByText('Contas em aberto')).toBeInTheDocument();
+    expect(within(seletor).queryByText('Clientes')).not.toBeInTheDocument();
+  });
+});

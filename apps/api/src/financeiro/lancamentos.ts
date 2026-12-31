@@ -48,7 +48,12 @@ import {
   type DepsFinanceiro,
 } from './comum.js';
 import { conferirPlanoNaLoja } from './contas-correntes.js';
-import { FORMA_DE_CREDITO, pessoaDoCreditoDaConta, recalcularCreditoPessoas } from './credito-pessoas.js';
+import {
+  FORMA_DE_CREDITO,
+  pessoaDoCreditoDaConta,
+  recalcularCreditoPessoas,
+  refazerCredito,
+} from './credito-pessoas.js';
 
 const ehDaIntegracao = (origem: string): boolean =>
   (ORIGENS_CONTA_INTEGRACAO as readonly string[]).includes(origem);
@@ -341,7 +346,7 @@ export async function criarConta(tx: DbEmpresa, deps: DepsFinanceiro, nova: Nova
         })),
       },
     });
-  if (credito) await recalcularCreditoPessoas(tx, [nova.pessoaId]);
+  if (credito) await refazerCredito(tx, deps, [nova.pessoaId]);
   return { id: inserida.id, codigo: inserida.codigo, criada: true, parcelaIds: parcelas.map((p) => p.id) };
 }
 
