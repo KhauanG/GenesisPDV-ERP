@@ -12,8 +12,11 @@ import {
   validarPin,
   type MetadadosRegistro,
 } from './campos.js';
+import type { SituacaoParcelaExibida } from './financeiro/contratos.js';
+import type { SituacaoOrcamento } from './orcamentos-erp.js';
 import { paginacaoQuerySchema } from './paginacao.js';
 import { normalizarCnpj, somenteDigitos, validarCnpj, validarCpf } from './validadores.js';
+import { FILTROS_TREINO } from './vendas.js';
 
 export const CATEGORIAS_PESSOA = [
   'cliente',
@@ -355,4 +358,156 @@ export interface ResultadoFornecedorRapido {
   criada: boolean;
   /** A pessoa existia sem a categoria Fornecedor e a ganhou. */
   categoriaAdicionada: boolean;
+}
+
+// ---------------------------------------------------------------- Vendas e Financeiro e Total (F4-B12)
+
+/**
+ * A consulta das abas "Vendas e Financeiro" e "Total" da ficha (ERP 7.2; Fase 4, F4-B12): a loja de treino (O10) fica
+ * fora por padrão, como nas listagens de contas e no Dashboard (plano da Fase 4 › Padrões, "Loja de treino").
+ */
+export const resumoPessoaQuerySchema = z.object({
+  treino: z.preprocess(
+    (v) => (v === '' || v === null ? undefined : v),
+    z.enum(FILTROS_TREINO).default('excluir'),
+  ),
+});
+export type ResumoPessoaQuery = z.infer<typeof resumoPessoaQuerySchema>;
+
+/** Máximo de linhas de cada bloco da aba (as 20 últimas vendas da ERP 7.2; o total vem à parte). */
+export const MAXIMO_LINHAS_RESUMO_PESSOA = 20;
+
+/**
+ * O crédito do cliente (ERP 7.2 "Crédito"), calculado na hora das parcelas a receber **das formas de crédito** (a prazo,
+ * crédito de funcionário e boleto: as mesmas do crédito que desce ao caixa, `saldos_credito_pessoas`), nas lojas da
+ * consulta. O atraso é o de hoje, no fuso da loja de cada conta.
+ */
+export interface CreditoPessoa {
+  /** O limite efetivo: o da pessoa, senão o padrão da empresa (`financeiro.limite_credito_padrao`). */
+  limite: string;
+  /** `false` = a pessoa não tem limite próprio e vale o padrão da empresa. */
+  limiteProprio: boolean;
+  emAberto: string;
+  /** Limite − em aberto (negativo = acima do limite). */
+  disponivel: string;
+  atrasado: string;
+  maiorAtrasoDias: number;
+  /** O bloqueio manual do cadastro (`pessoas.bloqueada_credito`). */
+  bloqueadaCredito: boolean;
+  /** O bloqueio derivado: atraso maior que `financeiro.dias_bloqueio_atraso` (PDV 16.8 item 4). */
+  bloqueadoPorAtraso: boolean;
+  diasBloqueioAtraso: number;
+}
+
+/** Uma parcela em aberto da pessoa (o link leva à conta, ERP 14.2). */
+export interface ParcelaResumoPessoa {
+  parcelaId: string;
+  contaId: string;
+  contaCodigo: number;
+  descricao: string;
+  documento: string | null;
+  numero: number;
+  quantidadeParcelas: number;
+  vencimento: string;
+  valorLiquido: string;
+  saldo: string;
+  situacaoExibida: SituacaoParcelaExibida;
+  /** Dias de atraso hoje no fuso da loja da conta (0 = no prazo). */
+  diasAtraso: number;
+  lojaNome: string;
+}
+
+/** As parcelas em aberto de um tipo (as `MAXIMO_LINHAS_RESUMO_PESSOA` de vencimento mais antigo) e os totais de todas. */
+export interface ContasResumoPessoa {
+  quantidade: number;
+  saldo: string;
+  atrasado: string;
+  itens: ParcelaResumoPessoa[];
+}
+
+/** Uma das últimas vendas da pessoa (ERP 7.2: data, loja, número, total, situação). */
+export interface VendaResumoPessoa {
+  id: string;
+  numeroExibicao: string;
+  /** O dia operacional; sem ele (o rascunho nunca entra), o dia de início. */
+  data: string;
+  lojaNome: string;
+  total: string;
+  status: string;
+  /** A baixa interna (avaria, consumo; F3-B52b): listada, mas fora dos totais. */
+  baixaInterna: boolean;
+}
+
+/** Um orçamento da pessoa (F3-B61; o link leva a `/vendas/orcamentos/:id`). */
+export interface OrcamentoResumoPessoa {
+  id: string;
+  codigo: number;
+  data: string;
+  validoAte: string;
+  lojaNome: string;
+  total: string;
+  situacao: SituacaoOrcamento;
+}
+
+/** Um recebimento manual ou uma NF-e de entrada do fornecedor (ERP 7.2 "Recebimentos"). */
+export interface EntradaResumoPessoa {
+  tipo: 'recebimento' | 'nota_entrada';
+  id: string;
+  /** O código do recebimento ou "número/série" da nota. */
+  documento: string;
+  /** A data do recebimento ou a da emissão da nota. */
+  data: string;
+  lojaNome: string;
+  valorTotal: string;
+  status: string;
+}
+
+/**
+ * `GET /pessoas/:id/resumo-financeiro` (ERP 7.2, aba "Vendas e Financeiro"; F4-B12). Cada bloco é `null` sem a
+ * permissão dele: o crédito e as contas a receber com `contas_receber.ver`, as contas a pagar com `contas_pagar.ver`,
+ * os orçamentos com `orcamentos.ver`, os recebimentos com `recebimentos.ver` e as NF-e com `notas_entrada.ver`; as
+ * últimas vendas, com `pessoas.ver` (a da rota). Tudo nas lojas permitidas, sem a de treino por padrão; as entradas,
+ * nos estoques permitidos (como as telas de Recebimentos e de NF-e de entrada), sem a loja de treino por padrão.
+ */
+export interface ResumoFinanceiroPessoa {
+  fornecedor: boolean;
+  credito: CreditoPessoa | null;
+  contasReceber: ContasResumoPessoa | null;
+  contasPagar: ContasResumoPessoa | null;
+  ultimasVendas: VendaResumoPessoa[];
+  orcamentos: OrcamentoResumoPessoa[] | null;
+  entradas: EntradaResumoPessoa[] | null;
+  /** O usuário não vê todas as lojas: os números são só os das lojas dele. */
+  lojasParciais: boolean;
+}
+
+/** O produto mais comprado (pelo valor: as unidades diferentes, UN e KG, não se somam). */
+export interface ProdutoMaisCompradoPessoa {
+  produtoId: string;
+  codigo: number;
+  nome: string;
+  quantidade: string;
+  unidade: string;
+  valor: string;
+}
+
+/**
+ * `GET /pessoas/:id/totais` (ERP 7.2, aba "Total"; F4-B12): as vendas que contam nos relatórios (`VENDA_CONTA`: a
+ * finalizada, sem a cancelada nem a baixa interna, D235), o devolvido pelas trocas (o cliente da venda de origem,
+ * senão o da troca) e, com `contas_receber.ver`, o em aberto e o maior atraso de todas as contas a receber.
+ */
+export interface TotaisPessoa {
+  totalComprado: string;
+  totalComprado12Meses: string;
+  quantidadeCompras: number;
+  quantidadeCompras12Meses: number;
+  ticketMedio: string;
+  primeiraCompra: string | null;
+  ultimaCompra: string | null;
+  produtoMaisComprado: ProdutoMaisCompradoPessoa | null;
+  totalDevolvido: string;
+  /** `null` sem `contas_receber.ver`. */
+  totalEmAberto: string | null;
+  maiorAtrasoDias: number | null;
+  lojasParciais: boolean;
 }

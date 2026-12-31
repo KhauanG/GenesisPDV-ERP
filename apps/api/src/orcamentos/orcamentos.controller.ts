@@ -51,6 +51,7 @@ import { LOCALIZACAO_ORCAMENTOS } from '../vendas/orcamento-da-venda.js';
 import { regra } from '../vendas/rascunho-erp.js';
 import {
   precificarOrcamento,
+  SITUACAO_ORCAMENTO,
   totaisOrcamento,
   type ItemGravadoOrcamento,
   type LinhaOrcamento,
@@ -58,13 +59,8 @@ import {
 import { converterOrcamentoErp } from './conversao.js';
 import { exigirSemReservaVigente, reservaVigenteOrcamento } from './reserva.js';
 
-/** A situação derivada (ERP 15.1; MD 3.11.1) com o "hoje" no fuso da loja (alias `o` e `l`): a do `situacaoOrcamento`. */
-const situacaoSql = sql`(case when o.status = 'cancelado' then 'cancelado'
-  when o.status = 'convertido' then 'convertido'
-  when o.valido_ate < (now() at time zone l.fuso_horario)::date then 'expirado'
-  when o.respondido = 'aprovado' then 'aprovado'
-  when o.respondido = 'recusado' then 'recusado'
-  else 'aberto' end)`;
+/** A situação derivada (`SITUACAO_ORCAMENTO` do `calculo.ts`; também na ficha da pessoa, F4-B12). */
+const situacaoSql = SITUACAO_ORCAMENTO;
 
 /** As chaves são as do `ORDENACOES_ORCAMENTOS` do shared (o `satisfies` recusa a que falta ou sobra). */
 const colunasOrdenacao: Record<string, SQL> = {

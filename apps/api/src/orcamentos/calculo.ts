@@ -43,6 +43,17 @@ import {
   type ProdutoCadastro,
 } from '../vendas/rascunho-erp.js';
 
+/**
+ * A situação derivada do orçamento (ERP 15.1; MD 3.11.1) com o "hoje" no fuso da loja (alias `o` e `l`): a do
+ * `situacaoOrcamento` do shared, na listagem dos orçamentos e na ficha da pessoa (F4-B12).
+ */
+export const SITUACAO_ORCAMENTO = sql`(case when o.status = 'cancelado' then 'cancelado'
+  when o.status = 'convertido' then 'convertido'
+  when o.valido_ate < (now() at time zone l.fuso_horario)::date then 'expirado'
+  when o.respondido = 'aprovado' then 'aprovado'
+  when o.respondido = 'recusado' then 'recusado'
+  else 'aberto' end)`;
+
 /** O item já gravado no orçamento (a edição casa por `id`). */
 export interface ItemGravadoOrcamento {
   id: string;

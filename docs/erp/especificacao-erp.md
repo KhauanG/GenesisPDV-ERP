@@ -773,6 +773,16 @@ ativos das lojas filtradas abaixo da versão de um recurso com trava **já ligad
 comodato ligados, ou a forma de baixa interna oferecida no PDV), com a versão do PDV, os recursos e a versão que pedem,
 e o link ao detalhe do terminal. É calculado a cada leitura: some quando o caixa atualiza ou o recurso é desligado.
 
+**Fase 4 (F4-B12; README da API › decisão 319, README do ERP › decisão 145; implementado)**: os cards **Contas a
+receber no mês** e **Contas a pagar no mês** (com `dashboard.ver_financeiro`) somam as parcelas com vencimento no mês,
+sem as canceladas e as renegociadas: o total, o recebido ou pago (o principal abatido), o em aberto e o **atrasado**
+(as Atrasadas no fuso da loja da conta), com as lojas da listagem de contas (a loja de treino fora por padrão, a
+inativa junto). O link "Listagem" (com `contas_receber.ver` / `contas_pagar.ver`) abre a listagem do tipo com o
+vencimento no mês, a mesma loja, `treino=incluir` quando marcado e as situações que o card soma. O painel **Contas
+vencendo hoje**, um por tipo que o usuário vê, lista as parcelas com saldo que vencem hoje no fuso da loja da conta (as
+10 de maior saldo, o total do dia e o link à conta), qualquer que seja o mês do filtro. O gráfico "Contas a pagar e
+receber" fica para a Fase 5.
+
 ---
 
 ## 7. Pessoas
@@ -869,6 +879,20 @@ XML/DANFE/boletos) **(Novo)**.
 
 Total comprado (vida toda e últimos 12 meses), quantidade de compras, ticket médio, data da primeira e da última
 compra, produto mais comprado, total devolvido, total em aberto, maior atraso em dias.
+
+**Fase 4 (F4-B12; README da API › decisão 319, README do ERP › decisão 145; implementado)**: as duas abas leem
+`GET /pessoas/:id/resumo-financeiro` e `GET /pessoas/:id/totais` (`pessoas.ver`), calculados na hora. Cada bloco segue a
+sua permissão: o Crédito e as Contas a receber com `contas_receber.ver`, as Contas a pagar com `contas_pagar.ver`, os
+Orçamentos com `orcamentos.ver`, os Recebimentos e NF-e com `recebimentos.ver` / `notas_entrada.ver`; o link da venda
+com `vendas.ver`. O **Crédito** é o das formas de crédito (a prazo, crédito de funcionário e boleto, como no caixa) em
+todas as lojas; o limite é o da pessoa, senão `financeiro.limite_credito_padrao`; o atraso de cada parcela conta pelo
+fuso da loja da conta, e o aviso de bloqueio segue `financeiro.dias_bloqueio_atraso`. As listas mostram as 20 mais
+antigas (contas) ou mais recentes (vendas, orçamentos, entradas) das lojas permitidas do usuário (as entradas, dos
+**estoques** permitidos, como as telas de Recebimentos e de NF-e de entrada), com a loja de treino fora por padrão
+("Incluir loja de treino"). Os **totais** contam as vendas dos relatórios (sem a cancelada e a baixa
+interna, D235); o produto mais comprado é pelo valor; o devolvido, pelas trocas registradas; os 12 meses vão até hoje
+pelo dia operacional. A **exclusão** da pessoa com conta a receber ou a pagar em aberto é recusada ("inative o
+cadastro").
 
 **Botões**: Novo, Gravar, Voltar, Excluir, Histórico.
 

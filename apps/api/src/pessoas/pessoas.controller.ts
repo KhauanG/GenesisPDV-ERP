@@ -33,6 +33,9 @@ import {
   type PessoaDetalhe,
   type PessoaResumo,
   type ResultadoFornecedorRapido,
+  type ResumoFinanceiroPessoa,
+  resumoPessoaQuerySchema,
+  type TotaisPessoa,
 } from '@genesis/shared';
 import { and, count, eq, gt, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
@@ -64,12 +67,14 @@ import {
   saldosVasilhamePessoas,
   usuarios,
 } from '../database/empresa/schema/index.js';
+import { ABERTAS } from '../financeiro/contas-listagem.js';
 import { garantirMunicipio } from '../lojas/municipio.js';
 import { garantirLimiteHash, gerarHashPin } from '../seguranca/senhas.js';
 import { lojaVisivel } from '../vendas/consultas.js';
 import { comodatoDaPessoa } from '../vendas/vales-erp.js';
 import { textoBusca } from './busca.js';
 import { acharOuCriarFornecedorPorDocumento, opcoesPessoaPorId } from './fornecedores.js';
+import { resumoFinanceiroPessoa, totaisPessoa } from './resumo-financeiro.js';
 import { manterNoPdv, recalcularRelevancia } from './relevancia.js';
 import type { Servicos } from '../servicos.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
@@ -283,6 +288,35 @@ export class PessoasController {
     });
   }
 
+  /**
+   * A aba "Vendas e Financeiro" (ERP 7.2; F4-B12; README da API › decisão 319): o crédito, as contas a receber e a
+   * pagar em aberto, as últimas vendas, os orçamentos e as entradas do fornecedor, cada bloco com a sua permissão.
+   */
+  @Permissao('pessoas.ver')
+  @Get(':id/resumo-financeiro')
+  async resumoFinanceiro(
+    @Param('id') id: string,
+    @Query() query: unknown,
+    @Sessao() sessao: SessaoErp,
+  ): Promise<ResumoFinanceiroPessoa> {
+    const pessoaId = validar(z.uuid(), id);
+    const { treino } = validar(resumoPessoaQuerySchema, query);
+    return this.s.tenancy.cx().consulta((db) => resumoFinanceiroPessoa(db, sessao, pessoaId, treino));
+  }
+
+  /** A aba "Total" (ERP 7.2; F4-B12): as compras, o produto mais comprado, o devolvido e o em aberto. */
+  @Permissao('pessoas.ver')
+  @Get(':id/totais')
+  async totais(
+    @Param('id') id: string,
+    @Query() query: unknown,
+    @Sessao() sessao: SessaoErp,
+  ): Promise<TotaisPessoa> {
+    const pessoaId = validar(z.uuid(), id);
+    const { treino } = validar(resumoPessoaQuerySchema, query);
+    return this.s.tenancy.cx().consulta((db) => totaisPessoa(db, sessao, pessoaId, treino));
+  }
+
   @Permissao('pessoas.criar')
   @Post()
   @CorpoGrande()
@@ -391,8 +425,8 @@ export class PessoasController {
   }
 
   /**
-   * ERP 7.2: com parcelas em aberto ou cascos em comodato (saldo maior que zero, F3-B39) só inativar. Vendas a prazo e
-   * documentos fiscais entram com as fases deles.
+   * ERP 7.2: com parcelas em aberto, contas a receber ou a pagar com saldo (F4-B12) ou cascos em comodato (saldo maior
+   * que zero, F3-B39) só inativar. Os documentos fiscais entram com a fase deles.
    */
   @Permissao('pessoas.excluir')
   @Delete(':id')
@@ -425,6 +459,17 @@ export class PessoasController {
           throw new ErroApi(
             'REGRA_NEGOCIO',
             'A pessoa tem parcelas em aberto: inative o cadastro em vez de excluir.',
+          );
+        }
+        // F4-B12: qualquer conta a receber ou a pagar com saldo (de qualquer forma, não só as do crédito do caixa).
+        const { rows: contasAbertas } = await tx.execute<{ existe: boolean }>(sql`
+          select exists (select 1 from parcelas_financeiras p join contas_financeiras c on c.id = p.conta_id
+                          where c.pessoa_id = ${id} and c.excluido_em is null and p.excluido_em is null
+                            and p.situacao in ${ABERTAS} and p.valor_liquido > p.valor_pago) as existe`);
+        if (contasAbertas[0]?.existe) {
+          throw new ErroApi(
+            'REGRA_NEGOCIO',
+            'A pessoa tem contas a receber ou a pagar em aberto: inative o cadastro em vez de excluir.',
           );
         }
         // F3-B39: quem está com cascos da loja em comodato continua no cadastro (o caixa precisa achá-lo para a baixa).

@@ -12659,6 +12659,73 @@ pela recomendação, aval do dono de 24/12/2026).
        savepoint por linha, o `criada: false` em "Sem alteração" e fora dos totais, o lote que falha inteiro e a
        localização da auditoria) e `importacao.spec.ts` do shared (as colunas, o tipo e a parcela).
 
+319. **A ficha da pessoa com o financeiro e os cards do financeiro do Dashboard** (Fase 4, F4-B12; ERP 6 e 7.2; plano
+     da Fase 4 › F4-B12). Só leitura, calculado na hora (nenhuma projeção nova), sem migração; o `Esquema.g.cs` não
+     muda e o PDV instalado não é afetado (nenhuma rota do caixa mudou).
+     - **`GET /pessoas/:id/resumo-financeiro` e `GET /pessoas/:id/totais`** (`pessoas/resumo-financeiro.ts`;
+       `pessoas.ver`; `?treino=excluir|incluir|somente`, padrão `excluir`; 404 para a pessoa inexistente ou excluída).
+       Cada bloco do resumo vem `null` sem a sua permissão: o **crédito** e as **contas a receber** com
+       `contas_receber.ver`, as **contas a pagar** com `contas_pagar.ver`, os **orçamentos** com `orcamentos.ver` e as
+       **entradas** do fornecedor (recebimentos manuais e NF-e de entrada) com `recebimentos.ver` / `notas_entrada.ver`
+       (cada tipo com a sua). As **últimas vendas** e os totais de compras ficam com `pessoas.ver` (como pede o plano:
+       "o resto com `pessoas.ver`"); o link para a venda, no ERP, só com `vendas.ver`. **Desvio do texto do plano**:
+       ele não fala de permissão para os recebimentos e as NF-e; o resumo pede a de cada tela, para não abrir a quem só
+       vê pessoas os valores das compras da loja.
+     - **Lojas**: as listas (contas, vendas, orçamentos) e os totais seguem as lojas permitidas da sessão
+       (`lojaVisivel`) e o filtro da loja de treino, como as listagens de contas e o Dashboard (`lojasParciais` avisa a
+       tela). O **crédito** é a exceção: é o da pessoa em **todas** as lojas (o limite vale em todas, como no caixa e no
+       saldo do comodato do F3-B50), só sem a loja de treino por padrão.
+     - **Estoques**: as **entradas** do fornecedor seguem os **estoques permitidos**, e não as lojas: o recebimento e a
+       NF-e entram só com o estoque do documento entre os permitidos da sessão (`estoqueVisivel` sobre `r.estoque_id` /
+       `n.estoque_id`), o mesmo filtro de `GET /recebimentos` e `GET /notas-entrada` e dos detalhes (decisões 89 e
+       149: liberar a loja não libera o estoque dela); da loja do documento, só o filtro da loja de treino. Assim a
+       ficha não mostra o documento (com o valor da compra) que a tela de Recebimentos esconde, nem leva a um detalhe
+       que responde 404, e mostra o do estoque compartilhado (o CD) lançado em outra loja, que a listagem mostra.
+     - **O crédito** (limite efetivo, em aberto, disponível, atrasado, maior atraso, bloqueios): as parcelas a receber
+       em aberto das **formas de crédito** (`FORMA_DE_CREDITO`: a prazo, crédito de funcionário e boleto, a forma da
+       parcela ou a da conta), as mesmas do crédito que desce ao caixa. O limite é o `limite_compras` da pessoa, senão o
+       `financeiro.limite_credito_padrao` (`limiteProprio` diz qual); o disponível pode ficar negativo. O atraso de cada
+       parcela é o de **hoje no fuso da loja da conta** (`HOJE_NA_LOJA_DA_CONTA`, a mesma Atrasada da listagem de
+       contas); a projeção do caixa (`saldos_credito_pessoas.maior_atraso_dias`) conta pelo fuso da empresa, e com
+       lojas em fusos diferentes os dois podem diferir em um dia (com uma loja só, ou todas no mesmo fuso, são iguais).
+       O `bloqueadoPorAtraso` é a regra do caixa (`bloqueadoPorAtraso` do shared: atraso maior que
+       `financeiro.dias_bloqueio_atraso`).
+     - **As contas** em aberto (saldo maior que zero, em aberto, parcial ou boleto enviado): as 20 de vencimento mais
+       antigo (`MAXIMO_LINHAS_RESUMO_PESSOA`), com a quantidade, o saldo e o atrasado de todas (janela), a situação
+       exibida e os dias de atraso. As contas a receber aqui são de **todas** as formas (o fiado e o PIX a receber); os
+       totais (`totalEmAberto`, `maiorAtrasoDias`, só com `contas_receber.ver`) também.
+     - **As vendas** dos totais são as que contam nos relatórios (`VENDA_CONTA`: a finalizada, sem a cancelada e sem a
+       baixa interna, D235) do `cliente_id`. Os 12 meses vão do mesmo dia de um ano atrás (exclusive) até hoje no fuso
+       da empresa, pelo dia operacional. O **produto mais comprado** é pelo valor líquido (UN e KG não se somam), com o
+       desempate pela quantidade e pelo nome (`ITEM_CONTA`). O **devolvido** é a soma dos itens das trocas registradas
+       (`TROCA_CONTA`) cujo cliente é a pessoa (`CLIENTE_TROCA`: o da venda de origem, senão o da troca). As **últimas
+       vendas** listam as 20 mais recentes sem o rascunho, com a cancelada (o status) e a baixa interna marcada
+       (`baixaInterna`).
+     - **Os orçamentos** da pessoa (os 20 mais recentes) com a situação derivada; o SQL da situação saiu do controller
+       para `orcamentos/calculo.ts` (`SITUACAO_ORCAMENTO`), usado pelos dois.
+     - **A exclusão da pessoa** (`DELETE /pessoas/:id`) continua recusada com parcela no crédito do caixa
+       (`parcelas_credito_pessoas`) e agora também com **qualquer conta a receber ou a pagar em aberto** (a conta e a
+       parcela vivas com saldo, de qualquer forma): 422 "A pessoa tem contas a receber ou a pagar em aberto: inative o
+       cadastro em vez de excluir." (`ABERTAS` agora é exportado de `financeiro/contas-listagem.ts`).
+     - **O Dashboard** (`dashboard.controller.ts`): o card `financeiro` (com `dashboard.ver_financeiro`) deixou de ser
+       zero: por tipo, as parcelas com **vencimento no mês** (sem as canceladas e as renegociadas): o total (Σ valor
+       líquido), o recebido ou pago (Σ `valor_pago`, o principal abatido), o em aberto (Σ saldo) e o **atrasado** (Σ
+       saldo das Atrasadas, no fuso da loja da conta). As lojas são as da listagem de contas (`condicoesLoja`: a loja
+       do filtro, as permitidas e a de treino fora por padrão, a escolhida no filtro aparece mesmo sendo de treino; a
+       loja inativa entra, como na listagem). O painel novo **`contasVencendoHoje`** traz, por tipo (`receber` com
+       `contas_receber.ver`, `pagar` com `contas_pagar.ver`; `null` sem nenhuma das duas), as parcelas com saldo que
+       vencem **hoje no fuso da loja da conta**, qualquer que seja o mês do filtro: a quantidade, o saldo de todas e as
+       10 de maior saldo (`MAXIMO_ITENS_PAINEL_DASHBOARD`). A chave do cache (60 s) inclui as duas permissões novas.
+       O gráfico "Contas a pagar e receber" continua na Fase 5.
+     - Testes: `test/integracao/pessoas-resumo-financeiro.test.ts` (nomes e valores inventados): os totais com a venda
+       antiga e a recente (os 12 meses), a cancelada, a baixa interna, a loja de treino e a troca; as últimas vendas na
+       ordem, marcadas; o crédito com o limite próprio e o padrão, o atraso de 40 dias e o bloqueio; as contas a receber
+       e a pagar; a loja de treino com o filtro; o orçamento; as permissões (os blocos `null`, o 403 sem `pessoas.ver`)
+       e o usuário de outra loja (o crédito de todas, as listas vazias); o atraso no fuso da loja da conta (Kiritimati ×
+       Pago Pago); a exclusão recusada com a conta a pagar; o Dashboard de um mês passado (as parcelas quitada e
+       parcial, a de treino só com o filtro ou escolhida, a de outro mês fora), de um mês futuro (sem atraso) e o
+       painel "Contas vencendo hoje" com as permissões.
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

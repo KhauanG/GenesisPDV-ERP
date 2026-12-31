@@ -1,4 +1,9 @@
-import { NOMES_ALERTA_VENDAS, type Dashboard as DadosDashboard } from '@genesis/shared';
+import {
+  NOMES_ALERTA_VENDAS,
+  type ContasVencendoHojeTipo,
+  type Dashboard as DadosDashboard,
+  type TipoContaFinanceira,
+} from '@genesis/shared';
 import {
   Alert,
   Anchor,
@@ -20,6 +25,7 @@ import {
   IconAlertOctagon,
   IconAlertTriangle,
   IconBox,
+  IconCalendarDue,
   IconClockExclamation,
   IconCash,
   IconChartBar,
@@ -40,6 +46,7 @@ import { SeletorLoja } from '../componentes/seletores/SeletorLoja';
 import { useLojaContexto } from '../layout/lojaContexto';
 import { formatarDataHora, formatarInteiro } from '../util/formato';
 import { CampoMes } from '../componentes/campos/CamposData';
+import { hojeLocal, ROTA_CONTAS } from './financeiro/contas-comum';
 
 const reais = (v: string | number) => `R$ ${formatarDecimal(Number(v), 2)}`;
 
@@ -51,12 +58,35 @@ export function intervaloDoMes(mes: string): { dataInicial: string; dataFinal: s
 }
 
 /**
+ * As situações das parcelas que o card do financeiro soma (todas menos a cancelada e a renegociada, como a API): o
+ * link "Listagem" do card leva à listagem de contas com elas e o vencimento no mês (F4-B12).
+ */
+const SITUACOES_CARD_CONTAS = 'em_aberto,atrasada,parcial,quitada,boleto_enviado';
+
+/** O link "Listagem" do card de contas do mês: a listagem do tipo filtrada pelo mês, a loja e a loja de treino. */
+export function linkContasDoMes(
+  tipo: TipoContaFinanceira,
+  mes: string,
+  lojaId: string | null,
+  treino: boolean,
+): string {
+  const { dataInicial, dataFinal } = intervaloDoMes(mes);
+  return `${ROTA_CONTAS[tipo]}${query({
+    situacoes: SITUACOES_CARD_CONTAS,
+    vencimentoInicial: dataInicial,
+    vencimentoFinal: dataFinal,
+    treino: treino ? 'incluir' : null,
+  })}&lojaId=${lojaId ?? ''}`;
+}
+
+/**
  * Início – Dashboard (ERP 6): filtros Mês/Ano, Loja e, se a empresa tem loja de treino, "Incluir loja de treino"
  * (O10, fora por padrão); cards de pessoas, produtos e vendas do mês (vendas do PDV pelo dia operacional, D7, a
  * cancelada abatendo; Fase 1C, C12), vendas do dia e do mês por loja, PDVs e estoque abaixo do mínimo; o painel
  * mínimo de alertas críticos e as sessões de caixa abertas há muito tempo (Fase 1C, C14; O11), cada um levando ao
- * detalhe onde se decide (terminal, fechamento); os cards financeiros chegam com a Fase 4 e os gráficos e o painel
- * completo de alertas com a Fase 5.
+ * detalhe onde se decide (terminal, fechamento); desde o F4-B12 (README do ERP › decisão 145), os cards de contas a
+ * receber e a pagar do mês (pelo vencimento: total, recebido ou pago, em aberto e atrasado, com o link à listagem
+ * filtrada) e o painel "Contas vencendo hoje"; os gráficos e o painel completo de alertas chegam com a Fase 5.
  *
  * O mês começa vazio no filtro (`null`): a API usa o mês do dia operacional da empresa (corte da empresa, D7), o mesmo
  * do "hoje" das lojas, e o campo mostra o mês que ela devolveu. Assim, em 01/11 de madrugada, antes do corte, o card
@@ -205,15 +235,29 @@ export function Dashboard() {
                   icone={<IconCash size={22} />}
                   titulo="Contas a receber no mês"
                   valor={reais(d.financeiro.receber.total)}
-                  detalhe={`Recebido ${reais(d.financeiro.receber.recebido)} · em aberto ${reais(d.financeiro.receber.emAberto)}`}
-                  link={null}
+                  detalhe={
+                    `Recebido ${reais(d.financeiro.receber.recebido)} · em aberto ${reais(d.financeiro.receber.emAberto)}` +
+                    ` · atrasado ${reais(d.financeiro.receber.atrasado)}`
+                  }
+                  alerta={Number(d.financeiro.receber.atrasado) > 0}
+                  link={
+                    pode('contas_receber.ver')
+                      ? linkContasDoMes('receber', d.mes, d.lojaId, filtro.treino)
+                      : null
+                  }
                 />
                 <Card
                   icone={<IconReceipt size={22} />}
                   titulo="Contas a pagar no mês"
                   valor={reais(d.financeiro.pagar.total)}
-                  detalhe={`Pago ${reais(d.financeiro.pagar.pago)} · em aberto ${reais(d.financeiro.pagar.emAberto)}`}
-                  link={null}
+                  detalhe={
+                    `Pago ${reais(d.financeiro.pagar.pago)} · em aberto ${reais(d.financeiro.pagar.emAberto)}` +
+                    ` · atrasado ${reais(d.financeiro.pagar.atrasado)}`
+                  }
+                  alerta={Number(d.financeiro.pagar.atrasado) > 0}
+                  link={
+                    pode('contas_pagar.ver') ? linkContasDoMes('pagar', d.mes, d.lojaId, filtro.treino) : null
+                  }
                 />
               </>
             )}
@@ -274,6 +318,29 @@ export function Dashboard() {
               devolvido.
             </Text>
           </Paper>
+
+          {d.contasVencendoHoje && (
+            <SimpleGrid
+              cols={{ base: 1, md: d.contasVencendoHoje.receber && d.contasVencendoHoje.pagar ? 2 : 1 }}
+            >
+              {d.contasVencendoHoje.receber && (
+                <PainelVencendoHoje
+                  tipo="receber"
+                  contas={d.contasVencendoHoje.receber}
+                  lojaId={d.lojaId}
+                  treino={filtro.treino}
+                />
+              )}
+              {d.contasVencendoHoje.pagar && (
+                <PainelVencendoHoje
+                  tipo="pagar"
+                  contas={d.contasVencendoHoje.pagar}
+                  lojaId={d.lojaId}
+                  treino={filtro.treino}
+                />
+              )}
+            </SimpleGrid>
+          )}
 
           {/* Só aparecem com algo a resolver: sem alerta e sem caixa esquecido, o Dashboard fica como era. */}
           {(alertas || sessoes || abaixoDeRecurso) && (
@@ -527,6 +594,83 @@ function PainelCaixasAbaixoDeRecurso({
           ))}
         </Table.Tbody>
       </Table>
+    </Paper>
+  );
+}
+
+/** O título do painel "Contas vencendo hoje" de cada tipo. */
+const TITULO_VENCENDO_HOJE: Record<TipoContaFinanceira, string> = {
+  receber: 'Contas a receber vencendo hoje',
+  pagar: 'Contas a pagar vencendo hoje',
+};
+
+/**
+ * As parcelas com saldo que vencem hoje (o hoje do fuso da loja da conta; F4-B12), as de maior saldo primeiro, cada
+ * uma levando ao detalhe da conta; o link "Listagem" abre a listagem do tipo com o vencimento de hoje.
+ */
+function PainelVencendoHoje({
+  tipo,
+  contas,
+  lojaId,
+  treino,
+}: {
+  tipo: TipoContaFinanceira;
+  contas: ContasVencendoHojeTipo;
+  lojaId: string | null;
+  treino: boolean;
+}) {
+  const hoje = hojeLocal();
+  const listagem = `${ROTA_CONTAS[tipo]}${query({
+    vencimentoInicial: hoje,
+    vencimentoFinal: hoje,
+    treino: treino ? 'incluir' : null,
+  })}&lojaId=${lojaId ?? ''}`;
+  return (
+    <Paper p="md" data-testid={`vencendo-hoje-${tipo}`}>
+      <Group justify="space-between" mb="xs">
+        <Group gap="sm">
+          <ThemeIcon variant="light" color={contas.total > 0 ? 'orange' : 'blue'}>
+            <IconCalendarDue size={18} />
+          </ThemeIcon>
+          <Text fw={600}>
+            {TITULO_VENCENDO_HOJE[tipo]} ({formatarInteiro(contas.total)})
+          </Text>
+        </Group>
+        <Anchor component={Link} to={listagem} size="sm">
+          Listagem
+        </Anchor>
+      </Group>
+      {contas.total === 0 ? (
+        <Text size="sm" c="dimmed">
+          Nenhuma conta vence hoje.
+        </Text>
+      ) : (
+        <>
+          <Table aria-label={TITULO_VENCENDO_HOJE[tipo]}>
+            <Table.Tbody>
+              {contas.recentes.map((c) => (
+                <Table.Tr key={c.parcelaId}>
+                  <Table.Td>
+                    <Anchor component={Link} to={`${ROTA_CONTAS[tipo]}/${c.contaId}`} size="sm">
+                      {c.pessoaNome ?? c.descricao}
+                    </Anchor>
+                    <Text size="xs" c="dimmed">
+                      Conta {c.contaCodigo} · parcela {c.numero}/{c.quantidadeParcelas} · {c.lojaNome}
+                    </Text>
+                  </Table.Td>
+                  <Table.Td ta="right">{reais(c.saldo)}</Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+          <Text size="xs" c="dimmed" mt="xs">
+            Total do dia: {reais(contas.saldo)}
+            {contas.total > contas.recentes.length
+              ? ` (mostrando as ${formatarInteiro(contas.recentes.length)} de maior saldo)`
+              : ''}
+          </Text>
+        </>
+      )}
     </Paper>
   );
 }

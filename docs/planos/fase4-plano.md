@@ -1022,6 +1022,12 @@ Ordem: F4-B12 → F4-B13 → F4-B14.
   cards.
 - **Pronto:** a ficha do cliente mostra o fiado, o disponível e o maior atraso; o Dashboard mostra o mês com o atrasado.
 - **Depende de:** F4-B7, F4-B8.
+- **Feito** (README da API › decisão 319, do ERP › decisão 145): as duas rotas em `pessoas/resumo-financeiro.ts` e as
+  abas em `paginas/pessoas/ResumoFinanceiroPessoa.tsx`; o crédito é o das formas de crédito (como no caixa) em todas as
+  lojas, com o atraso no fuso da loja da conta, e as listas seguem as lojas permitidas; o SQL da situação do orçamento
+  passou a `orcamentos/calculo.ts`; o Dashboard ganhou também a chave do cache pelas permissões das contas. **Desvio**:
+  os recebimentos e as NF-e do fornecedor pedem `recebimentos.ver` / `notas_entrada.ver` (o plano não fala de
+  permissão para eles; com só `pessoas.ver`, as compras da loja ficariam abertas).
 
 #### F4-B13 – Recebimento manual com "Gerar financeiro" (ERP 13.3)
 - **Tamanho:** M · **Rigor:** completo (grava e estorna documento)

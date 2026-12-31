@@ -1,7 +1,7 @@
 /**
  * Início – Dashboard (ERP 6): filtros Mês/Ano e Loja, cards (pessoas, produtos, vendas, contas do mês) e os painéis
  * por permissão. Pessoas, produtos, vendas do PDV (Fase 1C, C12: pelo dia operacional, D7), PDVs e estoque abaixo do
- * mínimo são reais; o financeiro vem com a Fase 4 (zero).
+ * mínimo são reais; as contas do mês e o painel "Contas vencendo hoje" chegaram com a Fase 4 (F4-B12).
  */
 import { z } from 'zod';
 import type { RecursoAcimaDaVersao } from './configuracoes.js';
@@ -67,6 +67,26 @@ export interface CaixaAbaixoDeRecursoDashboard {
   recursos: RecursoAcimaDaVersao[];
 }
 
+/** Uma parcela em aberto que vence hoje no fuso da loja da conta (painel "Contas vencendo hoje", ERP 6; F4-B12). */
+export interface ContaVencendoHojeDashboard {
+  parcelaId: string;
+  contaId: string;
+  contaCodigo: number;
+  pessoaNome: string | null;
+  descricao: string;
+  numero: number;
+  quantidadeParcelas: number;
+  saldo: string;
+  lojaNome: string;
+}
+
+/** As parcelas de um tipo que vencem hoje: quantas, o saldo de todas e as de maior saldo (top 10). */
+export interface ContasVencendoHojeTipo {
+  total: number;
+  saldo: string;
+  recentes: ContaVencendoHojeDashboard[];
+}
+
 /** Sessão de caixa aberta há mais de `pdv.horas_alerta_sessao` (ERP 14.9: "Alerta no Dashboard"). */
 export interface SessaoAntigaDashboard {
   sessaoId: string;
@@ -101,11 +121,21 @@ export interface Dashboard {
   };
   /** Vendas por dia operacional do mês (gráfico da Fase 5), com o mesmo dia do mês anterior. */
   vendasPorDia: Array<{ dia: number; total: string; mesAnterior: string }>;
-  /** `null` sem `dashboard.ver_financeiro`. */
+  /**
+   * `null` sem `dashboard.ver_financeiro` (F4-B12): as parcelas com vencimento no mês (sem as canceladas e as
+   * renegociadas) das lojas filtradas. `total` = o valor líquido delas; `recebido`/`pago` = o já baixado; `emAberto` =
+   * o saldo; `atrasado` = o saldo das vencidas antes de hoje no fuso da loja da conta (parte do em aberto).
+   */
   financeiro: {
     receber: { total: string; recebido: string; emAberto: string; atrasado: string };
     pagar: { total: string; pago: string; emAberto: string; atrasado: string };
   } | null;
+  /**
+   * O painel "Contas vencendo hoje" (ERP 6; F4-B12): as parcelas com saldo que vencem hoje no fuso da loja da conta,
+   * nas lojas filtradas. Cada tipo é `null` sem o `contas_receber.ver` / `contas_pagar.ver`; o painel inteiro é `null`
+   * sem nenhuma das duas.
+   */
+  contasVencendoHoje: { receber: ContasVencendoHojeTipo | null; pagar: ContasVencendoHojeTipo | null } | null;
   /** `null` sem `terminais.ver`. */
   pdvs: { total: number; online: number; offline: number; comPendencias: number } | null;
   /**

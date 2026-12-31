@@ -56,6 +56,7 @@ import { Listagem, type ConfigListagem } from '../../componentes/listagem/Listag
 import { formatarDataHora } from '../../util/formato';
 import { NaoEncontrado } from '../Erros';
 import { ComodatoDaPessoa } from './ComodatoPessoa';
+import { ResumoFinanceiroDaPessoa, TotaisDaPessoa } from './ResumoFinanceiroPessoa';
 
 export const ROTA_PESSOAS = '/pessoas';
 
@@ -748,9 +749,13 @@ export function FormularioPessoa() {
             <Stack>
               {p?.origem === 'pdv' && <Badge>Cadastrada no caixa</Badge>}
               <CadastrosCaixa cadastros={p?.cadastrosCaixa ?? []} />
-              {p && <ComodatoDaPessoa pessoaId={p.id} />}
-              {emBreve(
-                'Crédito em aberto, últimas vendas e contas a receber/pagar chegam com as vendas e o financeiro.',
+              {p ? (
+                <>
+                  <ResumoFinanceiroDaPessoa pessoaId={p.id} />
+                  <ComodatoDaPessoa pessoaId={p.id} />
+                </>
+              ) : (
+                emBreve('O crédito, as contas e as vendas aparecem depois de salvar a pessoa.')
               )}
             </Stack>
           ),
@@ -758,7 +763,11 @@ export function FormularioPessoa() {
         {
           valor: 'total',
           rotulo: 'Total',
-          conteudo: emBreve('Totais de compras, ticket médio e maior atraso chegam com as vendas.'),
+          conteudo: p ? (
+            <TotaisDaPessoa pessoaId={p.id} />
+          ) : (
+            emBreve('Os totais de compras aparecem depois de salvar a pessoa.')
+          ),
         },
       ]}
     />

@@ -2941,6 +2941,39 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
      - Testes: `Importacao.test.tsx` (só com o "Criar" das contas a receber: sem seletor, a loja opcional, os totais na
        prévia, a confirmação com `lojaId: null` e o resultado das contas; e o seletor só com os tipos permitidos).
 
+145. **As abas "Vendas e Financeiro" e "Total" da pessoa e os cards do financeiro do Dashboard** (Fase 4, F4-B12; ERP
+     6 e 7.2; README da API › decisão 319). Os avisos "Em construção" das duas abas de `paginas/pessoas/Pessoas.tsx`
+     saíram; os blocos novos ficam em `paginas/pessoas/ResumoFinanceiroPessoa.tsx`, só leitura:
+     - **Vendas e Financeiro** (`ResumoFinanceiroDaPessoa`, `GET /pessoas/:id/resumo-financeiro`), entre os cadastros
+       do caixa e os cascos em comodato, que continuam: o **Crédito** (limite, ou "Limite (padrão da empresa)", em
+       aberto, disponível em vermelho se negativo, atrasado e maior atraso, com os avisos do crédito bloqueado no
+       cadastro e do atraso acima de `financeiro.dias_bloqueio_atraso`); as **Contas a receber em aberto** e as **Contas
+       a pagar em aberto** (o resumo e as 20 de vencimento mais antigo, com o link à conta, a situação em cor e os dias
+       de atraso; o bloco do pagar só para o fornecedor ou quando há conta); as **Últimas vendas** (o link à venda só
+       com `vendas.ver`; a cancelada pelo status e a baixa interna marcada); os **Orçamentos** (o link ao orçamento); e,
+       do fornecedor, os **Recebimentos e NF-e de entrada** (os links às telas de Estoque). O bloco cuja permissão o
+       usuário não tem vem `null` da API e não aparece; com lojas restritas, o aviso "As listas mostram só as suas
+       lojas" (o crédito é o de todas, como no caixa). As entradas seguem os **estoques** permitidos, e não as lojas,
+       como as telas de Recebimentos e de NF-e de entrada (README da API › decisão 319): o link de cada uma abre um
+       detalhe que o usuário vê; a nota do bloco diz isso quando as lojas são restritas.
+     - **Total** (`TotaisDaPessoa`, `GET /pessoas/:id/totais`): o total comprado na vida e nos últimos 12 meses (com a
+       quantidade de compras), o ticket médio, o devolvido pelas trocas, a primeira e a última compra, o total em
+       aberto e o maior atraso (só com `contas_receber.ver`) e o produto mais comprado (pelo valor), com a nota de que
+       contam as vendas dos relatórios (sem as canceladas e as baixas internas).
+     - Nas duas abas, o **"Incluir loja de treino"** (só se a empresa tem loja de treino; fora por padrão) manda
+       `treino=incluir`. A pessoa nova (ainda não salva) mostra o aviso de que os blocos aparecem depois de salvar.
+     - **Dashboard** (`paginas/Dashboard.tsx`): os cards "Contas a receber no mês" e "Contas a pagar no mês" mostram o
+       **atrasado** junto do recebido/pago e do em aberto (em laranja quando há atraso) e ganharam o link "Listagem"
+       (com `contas_receber.ver` / `contas_pagar.ver`) para a listagem de contas com o vencimento no mês do filtro, a
+       loja e a loja de treino do Dashboard e as situações que o card soma (`linkContasDoMes`: todas menos a cancelada
+       e a renegociada). O painel novo **"Contas a receber/pagar vencendo hoje"** (`PainelVencendoHoje`, um por tipo
+       que o usuário vê) lista as de maior saldo com o link à conta, o total do dia e o link à listagem com o
+       vencimento de hoje.
+     - Testes: `ResumoFinanceiroPessoa.test.tsx` (o crédito, as contas com o link, as vendas com e sem `vendas.ver`, os
+       orçamentos, os blocos sem permissão, o fornecedor com as entradas, o filtro da loja de treino e os totais) e
+       `Importacao.test.tsx` (os cards com o atrasado e o link da listagem só para o tipo permitido, o painel com e sem
+       contas vencendo hoje).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar
@@ -2948,5 +2981,5 @@ excluídos" e Restaurar; seletores que dependem de cadastros futuros (`<SeletorE
 F2-B43, decisão 77, e o `<SeletorPessoa>` chegou no F2-B13, decisão 55); no produto, as variações
 (fora da Fase 2, D43) e o uso fiscal da tributação (a validade/lotes chegou no F2-B17, decisão 57; a foto, no F2-B44, decisão 78; os complementos, no F2-B51, decisão 79; a tributação por UF e o ST retido só gravados, no F2-B52, decisão 80) (Fase 2/fiscal; relacionados e "Ajustar" vieram no F2-B12, decisão 54, e
 fornecedores no F2-B13, decisão 55); aba Acessos do usuário (sessões, últimos
-logins); abas Vendas e Financeiro/Total da pessoa; edição de planos e
+logins); edição de planos e
 progresso em tempo real das migrações no painel; inatividade de sessão configurável por empresa; e2e no CI.
