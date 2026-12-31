@@ -44,6 +44,9 @@ export const FORMULARIOS_AUDITORIA: Readonly<Record<string, { rota: string; perm
   orcamentos: { rota: '/vendas/orcamentos', permissao: 'orcamentos.ver' },
   // F4-B4: a conta do plano de contas abre o painel dela na árvore (ERP 14.8).
   planos_contas: { rota: '/financeiro/plano-contas', permissao: 'plano_contas.ver' },
+  // F4-B5: a conta corrente (ERP 14.7). O movimento (`movimentos_conta_corrente`: o lançamento manual, a transferência)
+  // não tem tela própria: aparece no extrato da conta, e na Auditoria sem link.
+  contas_correntes: { rota: '/financeiro/contas-correntes', permissao: 'contas_correntes.ver' },
   // O detalhe do fechamento é pela sessão de caixa (15.5).
   sessoes_caixa: { rota: '/financeiro/fechamentos-caixa', permissao: 'fechamentos_caixa.ver' },
 };

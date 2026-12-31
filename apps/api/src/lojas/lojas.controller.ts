@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Put, Quer
 import {
   alterarLojaSchema,
   alterarNumeracaoVendaErpSchema,
+  chaveCaixaLoja,
   criarLojaSchema,
   filtroLojasSchema,
   limiteDeslocamento,
@@ -48,6 +49,7 @@ import {
   usuariosLojas,
 } from '../database/empresa/schema/index.js';
 import { concederEstoqueAoCriador, garantirEstoquePermitido } from '../estoques/permitidos.js';
+import { descricaoContaCaixaLoja } from '../financeiro/caixa-loja.js';
 import { ressincronizarFluxosDaLoja } from '../sync/comandos.js';
 import type { Servicos } from '../servicos.js';
 import { cancelarCodigosPendentes } from '../terminais/codigos-pendentes.js';
@@ -311,7 +313,7 @@ export class LojasController {
             tipo: 'caixa',
             descricao: await this.descricaoContaCaixa(tx, loja!.nome),
             lojaId: loja!.id,
-            chaveSistema: `caixa_loja:${loja!.id}`,
+            chaveSistema: chaveCaixaLoja(loja!.id),
             criadoPorId: sessao.usuarioId,
             atualizadoPorId: sessao.usuarioId,
           })
@@ -609,18 +611,17 @@ export class LojasController {
     throw new ErroApi('REGRA_NEGOCIO', 'A empresa já tem 99 lojas.');
   }
 
+  /** A descrição livre da "Caixa – loja" (a mesma regra da pós-migração, `financeiro/caixa-loja.ts`). */
   private async descricaoContaCaixa(tx: DbEmpresa, nome: string): Promise<string> {
-    const base = `Caixa – ${nome}`.slice(0, 60);
-    for (let i = 1; ; i++) {
-      const d = i === 1 ? base : `${base.slice(0, 55)} (${i})`;
+    return descricaoContaCaixaLoja(nome, async (d) => {
       const [dup] = await tx
         .select({ id: contasCorrentes.id })
         .from(contasCorrentes)
         .where(
           and(isNull(contasCorrentes.excluidoEm), sql`lower(${contasCorrentes.descricao}) = lower(${d})`),
         );
-      if (!dup) return d;
-    }
+      return dup !== undefined;
+    });
   }
 
   private async garantirEstoqueLivre(tx: DbEmpresa, estoqueId: string, exceto: string | null): Promise<void> {
@@ -710,7 +711,7 @@ export async function detalheLoja(db: DbEmpresa, lojaId: string): Promise<LojaDe
   const [conta] = await db
     .select({ id: contasCorrentes.id })
     .from(contasCorrentes)
-    .where(and(eq(contasCorrentes.chaveSistema, `caixa_loja:${lojaId}`), isNull(contasCorrentes.excluidoEm)));
+    .where(and(eq(contasCorrentes.chaveSistema, chaveCaixaLoja(lojaId)), isNull(contasCorrentes.excluidoEm)));
   const [nfe] =
     l.nfeSerie !== null
       ? await db

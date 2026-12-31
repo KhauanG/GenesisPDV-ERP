@@ -2705,6 +2705,55 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
        Categorias (`Categorias.test.tsx`, `soltura.test.ts`)
        sem mudança.
 
+139. **As contas correntes: listagem, cadastro, extrato, lançamento manual e transferência** (Fase 4, F4-B5; ERP 14.7;
+     README da API › decisão 312). Financeiro › Contas correntes (`paginas/financeiro/ContasCorrentes.tsx`, rotas
+     `/financeiro/contas-correntes`, `/novo` e `/:id/:aba?`; `pronto: true` no menu; `contas_correntes` em
+     `FORMULARIOS_AUDITORIA`, o movimento não tem tela própria e aparece no extrato).
+     - **A listagem:** Descrição, Banco (código e nome curto), Saldo atual (o negativo em vermelho), Tipo, Loja (a conta
+       sem loja aparece como "Todas (sem loja)") e Ativa; os filtros Descrição, Tipo, Loja (uma seleção comum, não o
+       filtro `loja` do cabeçalho, que esconderia as contas sem loja), Situação (Ativas de padrão) e o de treino dos
+       Padrões. A API já não manda a conta de outra loja nem a sem loja para quem não vê todas.
+     - **A aba Dados:** Descrição, Tipo, Loja (vazio = "Todas (sem loja)", só para quem vê todas as lojas; os outros
+       começam na primeira loja deles e não limpam o campo), e, fora do caixa, o Banco (a tabela completa, com busca
+       pelo código ou pelo nome), agência, conta, os dígitos, carteira, convênio e chave Pix; o caixa não mostra nem manda
+       o banco (o escolhido antes de trocar o tipo não vai). Saldo inicial (aceita negativo, digitado com vírgula),
+       Data do saldo (os movimentos antes dela não contam) e o Saldo atual. A conta de sistema avisa e trava o tipo, a
+       loja e a situação; a conta com movimento diz que não se exclui, e o Excluir só aparece na sem movimento e fora do
+       sistema.
+     - **A inativação com saldo:** a API recusa com `CONFIRMAR_INATIVACAO`; a tela abre "Inativar conta com saldo" com
+       a mensagem dela (o valor) e, confirmado, reenvia o mesmo corpo com `confirmarInativacao: true`, como o
+       confirmar-e-reenviar das Formas de pagamento e dos Grupos de preço. Esse 422 não aparece como erro do formulário.
+     - **A aba Extrato** (de consulta, na rota `/:id/extrato`, para o link da transferência abrir o extrato da outra
+       conta): o período De/Até (o mês corrente até hoje de padrão; o início depois do fim avisa e não consulta), o
+       "Saldo anterior (antes de <início>)" (sem os movimentos do próprio dia do início, que aparecem nas linhas), o
+       saldo inicial e a data dele, a tabela com as colunas da ERP 14.7: Data, Descrição (e quem lançou),
+       Documento/origem (a transferência com o link para o extrato da outra conta; a outra conta que o usuário não vê
+       aparece como "outra conta corrente", sem link; a sangria e o reforço com o link para o fechamento de caixa),
+       Plano de contas, Entrada e Saída (o valor sem sinal na coluna da natureza, a saída em vermelho) e Saldo; a linha
+       anterior à data do saldo fica apagada, com o selo "Antes da data do saldo" e sem saldo. Os totais de entradas,
+       saídas (sem sinal: o mês sem saída mostra "R$ 0,00", não "-0,00") e o saldo final embaixo. O link da baixa e do
+       estorno para a conta a pagar ou a receber (a API já manda `contaFinanceiraId` e `contaFinanceiraTipo`) entra com
+       as telas delas, no F4-B9/B10; até lá nenhuma rota grava baixa, então essa linha ainda não aparece.
+     - **Lançamento manual** e **Transferência** (botões do extrato, só com `contas_correntes.lancar` e a conta ativa):
+       o modal do lançamento escolhe Débito (sai) ou Crédito (entra), e o Plano de contas mostra só os analíticos ativos
+       desse tipo (despesa no débito, receita no crédito, passivo nos dois; trocar a natureza limpa o plano) e que valem
+       na loja da conta (ERP 14.8, `planoValeNaLoja` com os `lojaIds` das opções: a conta de uma loja oferece os sem
+       restrição e os dessa loja, a sem loja só os sem restrição; a API confere de novo com 422); o da
+       transferência escolhe o destino entre as outras contas ativas que o usuário vê. Valor com vírgula, data até hoje,
+       descrição; os erros da API voltam no campo. Gravado, a listagem, o detalhe (o saldo), o extrato e as opções são
+       relidos.
+     - **Formas de pagamento:** a forma de tipo Dinheiro não mostra mais "Conta corrente de destino" e explica que o
+       dinheiro vai sempre à conta "Caixa – loja" da loja da venda (F4-Q3 = D296; a API grava a coluna nula).
+     - Testes: `ContasCorrentes.test.tsx` (a listagem com as colunas e a sem loja; o cadastro do "Banco X – conta
+       movimento" com o banco da lista e o saldo com vírgula; o caixa sem banco; a inativação com saldo que pergunta e
+       reenvia; a conta de sistema travada e sem Excluir; a com movimento sem Excluir; a sem movimento com Excluir, e sem
+       ele quando falta `contas_correntes.excluir`; o extrato com o "antes de" do saldo anterior, as colunas na ordem da
+       ERP 14.7 com Entrada e Saída sem sinal, a linha anterior à data do saldo marcada, o link da transferência, a outra
+       conta sem acesso sem link e os totais; o mês sem saída com "Saídas: R$ 0,00"; o lançamento com os planos pela
+       natureza e pela loja da conta (a sem loja sem os restritos; a de uma loja com os dela e sem os da outra); a
+       transferência sem a própria conta no destino; sem `contas_correntes.lancar`, sem os botões) e o caso
+       do dinheiro em `FormasPagamento.test.tsx`.
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

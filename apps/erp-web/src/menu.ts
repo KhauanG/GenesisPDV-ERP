@@ -293,6 +293,7 @@ export const MENU: GrupoMenu[] = [
         rota: '/financeiro/contas-correntes',
         permissao: 'contas_correntes.ver',
         fase: 'Fase 4',
+        pronto: true,
       },
       {
         rotulo: 'Plano de contas',

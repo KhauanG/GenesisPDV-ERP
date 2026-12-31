@@ -756,6 +756,22 @@ novas (Padrões) só onde a `chave_sistema` não existe. Ordem: F4-B4 → F4-B5 
 - **Pronto:** o dono cadastra "Banco X – conta movimento", "Cofre – Loja 1" e "Adquirente Y", lança a tarifa do mês e transfere do cofre
   para o banco; o extrato fecha com o saldo.
 - **Depende de:** F4-B3, F4-B4.
+- **Feito (31/12/2026, PR-32; README da API › decisão 312, do ERP › decisão 139).** Desvios e acréscimos: a garantia da
+  "Caixa – loja" fica em `apps/api/src/database/seed/caixa-loja.ts` (a descrição em `financeiro/caixa-loja.ts`, comum
+  com o `lojas.controller`) e roda no `aplicarSeedEmpresa` (que a pós-migração do
+  `provisionamento.ts` já chama), com a descrição livre (" (2)") e a conta excluída por fora das telas devolvida, porque
+  a chave única conta as excluídas; a rota `GET /contas-correntes/opcoes` (os bancos, as contas que o usuário vê e os
+  planos analíticos do lançamento, sem exigir `plano_contas.ver`); a exclusão também recusada na conta destino de uma
+  forma de pagamento, na prevista de uma conta a pagar ou a receber e na destino da sangria das Configurações; a conta
+  de sistema também não se inativa nem muda de tipo ou de loja; a confirmação da inativação é o 422 `CONFIRMAR_INATIVACAO`
+  reenviado com `confirmarInativacao`; o extrato até 366 dias; a tabela de bancos em `database/referencias/bancos.csv`
+  (463 bancos da lista pública do Banco Central) com sete destaques novos (Banrisul, BTG Pactual, Safra, PagBank,
+  Mercado Pago, Stone e PicPay); da revisão: o plano do lançamento manual permitido na loja da conta (`planos_contas_lojas`,
+  a mesma regra do F4-B7; a conta sem loja só com o plano sem restrição; as opções trazem os `lojaIds` e o modal filtra), a
+  outra conta da transferência que o usuário não vê sem o id e o nome no extrato, a conta corrente referenciada lida com
+  `for key share` (a forma de pagamento e a conta prevista do `criarConta`) contra a corrida com a exclusão, e o extrato com
+  as colunas Entrada e Saída da ERP 14.7 (o link da baixa e do estorno fica para as telas do F4-B9/B10). Sem migração; nada
+  desce ao PDV.
 
 #### F4-B6 – Configurações › Financeiro e templates de recibo (ERP 9.7, 10.3.9)
 - **Tamanho:** P/M · **Rigor:** enxuto (tela de configuração)

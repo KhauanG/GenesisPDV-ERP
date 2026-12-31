@@ -6,6 +6,7 @@ import {
   type RegimeFiscal,
 } from '@genesis/shared';
 import type pg from 'pg';
+import { garantirContasCaixaLoja } from './caixa-loja.js';
 import {
   ATRIBUTOS_VARIACAO_PADRAO,
   CFOPS_GRUPOS_PADRAO,
@@ -217,6 +218,9 @@ export async function aplicarSeedEmpresa(
      select $1::varchar, $2::varchar, $3::varchar where not exists (select 1 from contas_correntes where chave_sistema = $3::varchar)`,
     [CONTA_CAIXA_INTERNO.tipo, CONTA_CAIXA_INTERNO.descricao, CONTA_CAIXA_INTERNO.chaveSistema],
   );
+
+  // F4-B5 (F4-Q3 = D296): a "Caixa – loja" de toda loja que não a tem (a criada sem o assistente de `POST /lojas`).
+  await garantirContasCaixaLoja(cliente);
 
   const caixaInterno = await idPorChave(cliente, 'contas_correntes', CONTA_CAIXA_INTERNO.chaveSistema);
   for (const f of FORMAS_PAGAMENTO_PADRAO) {

@@ -223,6 +223,7 @@ export class FormasPagamentoController {
       lojaIds,
       ...dados
     } = validar(criarFormaPagamentoSchema, corpo);
+    semContaNoDinheiro(dados);
     for (const l of lojaIds) garantirLoja(sessao, l);
     if (senhaLiberacao) {
       // Referência inválida recusa antes do argon2, sem gastar o limite (decisão 204); a transação confere de novo.
@@ -273,6 +274,7 @@ export class FormasPagamentoController {
       alterarFormaPagamentoSchema,
       corpo,
     );
+    semContaNoDinheiro(dados);
     for (const l of lojaIds) garantirLoja(sessao, l);
     /** Forma existe e visível, versão e referências (`bloquear`: com `for update`, na transação). */
     const conferir = async (db: DbEmpresa, bloquear: boolean) => {
@@ -454,6 +456,15 @@ async function gravarLojas(
 }
 
 /**
+ * O dinheiro vai sempre à "Caixa – loja" da loja da venda (F4-Q3 = D296; F4-B5; README da API › decisão 312): a conta
+ * corrente da forma de tipo `dinheiro` não vale e a gravação a limpa (a tela nem a mostra). A forma já gravada com a
+ * conta (o seed liga o Dinheiro à "Caixa interno") fica como está até ser editada: a integração não lê a coluna.
+ */
+function semContaNoDinheiro(d: { tipoForma: string; contaCorrenteId: string | null }): void {
+  if (d.tipoForma === 'dinheiro') d.contaCorrenteId = null;
+}
+
+/**
  * Meio fiscal ativo (forma nova ou com o código trocado), lojas da forma existentes e não excluídas, conta, plano e
  * descrição única na empresa (0014; era por loja).
  */
@@ -480,10 +491,15 @@ async function validarReferencias(
     if (existentes.length !== lojaIds.length) campos.lojaIds = ['Loja inexistente ou excluída'];
   }
   if (d.contaCorrenteId) {
+    // `for key share`: a exclusão da conta corrente (F4-B5) trava a linha com `for update` e só então confere se alguma
+    // forma aponta para ela. Sem esta trava, a forma gravada no meio leria a conta ainda viva e ficaria com o destino
+    // numa conta excluída (a exclusão é lógica: a FK não impede). Com ela, a forma espera a exclusão terminar e relê a
+    // linha (já excluída, recusa); ou a exclusão espera a forma e a vê.
     const [c] = await tx
       .select({ id: contasCorrentes.id })
       .from(contasCorrentes)
-      .where(and(eq(contasCorrentes.id, d.contaCorrenteId), isNull(contasCorrentes.excluidoEm)));
+      .where(and(eq(contasCorrentes.id, d.contaCorrenteId), isNull(contasCorrentes.excluidoEm)))
+      .for('key share');
     if (!c) campos.contaCorrenteId = ['Conta corrente inexistente'];
   }
   if (d.planoContasId) {

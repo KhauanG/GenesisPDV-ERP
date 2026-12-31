@@ -4019,6 +4019,23 @@ saldo, e mudar o saldo inicial ou a data do saldo recalcula a conta inteira.
 
 Regras: excluir só sem movimentos; inativar com saldo ≠ 0 pede confirmação.
 
+Implementação da tela (F4-B5; README da API › decisão 312, do ERP › decisão 139): as rotas `/contas-correntes` (CRUD,
+`/:id/extrato?inicio&fim` com o saldo anterior e o saldo corrido, `/:id/lancamentos` e `/transferencias`) e a tela
+Financeiro › Contas correntes com as abas Dados e Extrato (na rota `/:id/extrato`) e os modais de lançamento e de
+transferência. A conta de outra loja não aparece (403 no detalhe, no extrato, no lançamento, na transferência, na
+alteração e na exclusão) e a sem loja só para quem vê todas as lojas; no extrato, a outra conta da transferência que o
+usuário não vê aparece como "outra conta corrente", sem link. A loja de treino fica fora da listagem por padrão. O
+extrato tem as colunas acima (Entrada e Saída sem sinal); o "Saldo anterior (antes de <início>)" não tem os movimentos
+do próprio dia do início. O link do documento da baixa e do estorno (a conta a pagar ou a receber) entra com as telas
+delas (F4-B9/B10); o da transferência e o da sessão de caixa já existem. O lançamento manual só aceita o plano que vale
+na loja da conta (14.8, `planos_contas_lojas`; a conta sem loja, só o plano sem restrição; senão 422), e o modal só
+oferece esses. A exclusão também é recusada na
+conta destino de uma forma de pagamento, na prevista de uma conta a pagar ou a receber e na destino da sangria das
+Configurações; a conta de sistema (`caixa_interno`, `caixa_loja:<loja>`) não se exclui, não se inativa e não muda de
+tipo nem de loja. A "Caixa – loja" existe em todas as lojas (a pós-migração cria a que falta, F4-Q3 = D296), e a forma
+de tipo Dinheiro não escolhe mais a conta de destino (10.2). A tabela de bancos é a FEBRABAN/COMPE completa, com os
+mais usados no topo.
+
 ### 14.8 Plano de contas
 
 **Rota**: `/financeiro/plano-contas` · **Permissões**: `plano_contas.ver`, `plano_contas.editar`.

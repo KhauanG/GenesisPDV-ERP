@@ -12148,6 +12148,101 @@ pela recomendação, aval do dono de 24/12/2026).
        depois de o ERP trocar o código e mover contas do seed sem chave, sem erro e sem duplicar). O
        `provisionamento.test.ts` segue conferindo o tamanho do `PLANO_CONTAS_PADRAO`.
 
+312. **As contas correntes: o cadastro, o extrato, o lançamento manual, a transferência e a "Caixa – loja" em todas as
+     lojas** (Fase 4, F4-B5; ERP 14.7; MD 3.9.2 e 3.9.3; F4-Q3 = D296; README do ERP › decisão 139).
+     `GET/POST/PUT/DELETE /contas-correntes`, `GET /contas-correntes/opcoes`, `GET /contas-correntes/:id/extrato`,
+     `POST /contas-correntes/:id/lancamentos` e `POST /contas-correntes/transferencias` (`contas_correntes.ver`,
+     `criar`, `editar`, `excluir` e `lancar`; `financeiro/contas-correntes.controller.ts`; contratos em
+     `packages/shared/src/financeiro/contas-correntes.ts`). O lançamento e a transferência gravam pelo núcleo da
+     decisão 310 (`lancarMovimento` e `transferir`, com o saldo recalculado e a auditoria de lá). Sem migração: as
+     tabelas e os índices são os da 0036; as contas correntes e os bancos não descem ao PDV (`fn_versao_local`), então
+     o `Esquema.g.cs` não muda e o caixa instalado não vê nada.
+     - **Visibilidade por loja** (ERP 14.7, MD 3.9.2): a listagem e as opções filtram pelo `filtroLojas` da sessão, que
+       sem todas as lojas tira também a conta **sem loja** (ela é da empresa inteira: só quem vê todas as lojas a
+       enxerga). O detalhe, o extrato, o lançamento e as duas pontas da transferência dão **403** na conta de outra loja
+       ou sem loja (404 só na que não existe), antes de qualquer gravação; a alteração e a exclusão também (a linha
+       travada pelo `travar` com o mesmo portão). Cadastrar ou mover para uma loja passa pelo mesmo portão (a conta sem
+       loja só por quem tem todas). No extrato, a **outra conta da transferência** que o usuário não vê (de outra loja,
+       ou sem loja para quem não tem todas) vem sem o `contaParId` e com a descrição genérica "outra conta corrente":
+       nem o id nem o nome dela saem por ali. A loja de treino fica fora da listagem por padrão
+       (`treino=excluir`; Padrões do plano), aparece com `treino=incluir`/`somente` ou quando a loja é a do filtro; as
+       opções (o destino da transferência) trazem as de treino junto.
+     - **Cadastro:** a descrição é única entre as vivas, sem diferenciar maiúsculas e minúsculas (`lower`), com o
+       acento contando ("Conta Unica" e "Conta Única" são duas; 409 no `descricao`, e o índice
+       `uq_contas_correntes_descricao`, `lower(descricao)`, da 0001 confere de novo); o banco é obrigatório fora do tipo `caixa` (o zod) e precisa existir ativo na tabela (422);
+       o caixa grava sem banco. O saldo inicial pode ser negativo (o cheque especial) e a `data_saldo` não pode ser
+       futura no fuso da loja (`hojeNaLoja`). Mudar o saldo inicial ou a data do saldo recalcula o `saldo_atual`
+       (`recalcularSaldoContaCorrente`). Trava por `versao` (409).
+     - **A conta de sistema** (`chave_sistema`: `caixa_interno` e `caixa_loja:<loja>`) não se exclui, não se inativa e
+       não muda de tipo nem de loja (422 com os campos); a descrição, os dados do banco e o saldo inicial mudam.
+     - **Inativar com saldo diferente de zero pede confirmação:** sem `confirmarInativacao`, o PUT volta 422
+       `REGRA_NEGOCIO` com `detalhes: { codigo: 'CONFIRMAR_INATIVACAO', saldo }` e a mensagem com o valor; a tela
+       pergunta e reenvia com `confirmarInativacao: true`. O saldo conferido é o que fica com o que vem no mesmo envio
+       (zerar o saldo inicial e inativar juntos não pergunta).
+     - **Excluir** (lógico) só a conta sem movimento (`movimentos_conta_corrente` vivo; a baixa sempre tem um), que não
+       é destino de forma de pagamento (a mensagem lista as formas), não é a conta prevista de uma conta a pagar ou a
+       receber viva e não é a `financeiro.conta_destino_sangria` das Configurações (da empresa ou de uma loja); senão 422
+       com a saída (inativar, trocar a conta lá). A de sistema nunca. A exclusão trava a linha (`for update`) antes de
+       conferir o uso, e quem passa a apontar para a conta a lê com `for key share` (o `validarReferencias` das formas
+       de pagamento e o `criarConta` com a conta prevista): a gravação no meio espera a exclusão e relê a conta, já
+       excluída (422), ou a exclusão espera a gravação e a vê. Sem isso, como a exclusão é lógica, a FK não impediria a
+       forma ou a conta prevista apontando para uma conta excluída.
+     - **O extrato** (`?inicio&fim`, `AAAA-MM-DD`, até 366 dias): o **saldo anterior** é o saldo inicial mais os
+       movimentos de `data_saldo` até a véspera do início; cada linha traz a data, a descrição, o valor com sinal, a
+       origem, o plano, o usuário e o documento (a outra conta da transferência, a conta a pagar ou a receber da baixa
+       e do estorno, a sessão de caixa da sangria, do reforço e da abertura) e o **saldo corrido**, na ordem da data, do
+       registro e do id. A linha anterior à `data_saldo` aparece **marcada** (`foraDoSaldo`, `saldo` nulo) e não entra
+       nos totais nem no saldo (`saldo_atual = saldo_inicial + Σ movimentos com data ≥ data_saldo`, MD 3.9.2). Os totais
+       de entradas e saídas, o saldo final do período e o `saldo_atual` gravado vêm juntos (até hoje, os dois batem).
+     - **O lançamento manual:** crédito (entrada) ou débito (saída), valor positivo com 2 casas, data não futura no fuso
+       da loja da conta, descrição e plano analítico ativo (receita no crédito, despesa no débito, passivo nos dois; o
+       núcleo recusa o resto com 422 no campo) e **permitido na loja da conta** (`planos_contas_lojas`, MD 3.9.1, vazio
+       = todas; `conferirPlanoNaLoja` no `lancarMovimento`): o plano restrito a outras lojas é recusado com 422 no
+       `planoContasId`, e na conta sem loja só entra o plano sem restrição (senão a despesa de um plano que só vale na
+       Loja 2 cairia na Loja 1 na DRE por loja; o vínculo com loja excluída não conta). A origem é `manual`; a resposta
+       traz o movimento e o saldo novo.
+     - **A transferência:** origem e destino diferentes e ativos, valor e data como no lançamento; dois movimentos
+       ligados (`transferencia_par_id`), sem plano. A loja do movimento é a da origem (ou a do destino, se a origem não
+       tem loja); a resposta traz os dois ids e o saldo da origem.
+     - **As opções** (`/opcoes`) trazem os bancos ativos (os de destaque primeiro, depois pelo código), as contas ativas
+       que o usuário vê e os planos analíticos ativos (pela ordem dos códigos) com as lojas em que valem (`lojaIds`,
+       vazio = todas; a tela oferece no lançamento só os da loja da conta): quem tem `contas_correntes.lancar` lança sem
+       precisar de `plano_contas.ver`. Quem não tem todas as lojas não recebe o plano restrito só às lojas dos outros.
+     - **"Caixa – loja" em todas as lojas** (F4-Q3 = D296): `garantirContasCaixaLoja` (`database/seed/caixa-loja.ts`; a descrição em `financeiro/caixa-loja.ts`)
+       roda no `aplicarSeedEmpresa`, que a pós-migração de cada implantação chama, e cria a conta `caixa_loja:<loja_id>`
+       da loja viva que não a tem (a loja criada sem o assistente de `POST /lojas`, como as inseridas direto no banco).
+       Idempotente: a loja que já tem fica como está. A descrição é `Caixa – <loja>` (60 caracteres) e, ocupada por
+       outra conta, ganha ` (2)`, ` (3)`… (o mesmo helper do `lojas.controller`). A conta da loja excluída por fora das
+       telas volta (a mesma linha, ativa, com o extrato dela), porque a chave única conta também as excluídas.
+     - **A forma de tipo `dinheiro` não escolhe conta corrente:** o `POST`/`PUT /formas-pagamento` grava a
+       `conta_corrente_id` nula para esse tipo (o dinheiro vai sempre à "Caixa – loja" da loja da venda, D296; a tela
+       esconde o campo). As formas de dinheiro já gravadas com o `caixa_interno` (o seed) ficam como estão até a próxima
+       gravação; a integração da venda não lê a coluna para esse tipo.
+     - **Bancos:** a tabela completa FEBRABAN/COMPE no carregador de referências (`database/referencias/bancos.csv`,
+       463 bancos com o código COMPE, o ISPB, o nome e o nome curto, gerado da lista pública de participantes do Banco
+       Central; `lerBancos` em `carregar.ts`), com os de `BANCOS_DESTAQUE` por cima (o nome curto e a ordem de destaque;
+       os 10 de antes continuam e entram Banrisul, BTG Pactual, Safra, PagBank, Mercado Pago, Stone e PicPay, as
+       adquirentes e carteiras que a loja usa como conta). O banco que sai do arquivo não é excluído (a conta gravada
+       continua apontando para ele). O `Dockerfile` já copia a pasta `referencias` inteira.
+     - Testes: `contas-correntes.test.ts` (a pós-migração criando a "Caixa – loja" das duas lojas sem ela, com a
+       descrição ocupada ganhando " (2)", idempotente, e a inativada e excluída voltando ativa e com o movimento no
+       extrato; a conta de sistema que não se exclui nem
+       se inativa nem muda de loja ou de tipo; a tabela de bancos completa nas opções com o destaque primeiro; o banco
+       obrigatório e inexistente, a data do saldo futura e a descrição única com 409; a exclusão sem movimento e a
+       recusada com movimento, com forma de pagamento, com a sangria das Configurações e como prevista de uma conta a
+       pagar (e a conta a pagar nova recusada na conta corrente excluída); a corrida da exclusão com a forma gravada no
+       meio (a forma espera e é recusada); a confirmação da inativação; o
+       critério de pronto ("Banco X – conta movimento", "Cofre – Loja 1" e "Adquirente Y", a tarifa do mês e a
+       transferência do cofre para o banco, com o extrato fechando com o saldo); o saldo anterior e a linha anterior à
+       `data_saldo` marcada e fora do saldo; o lançamento com data futura, plano do tipo errado e valor zero recusados;
+       o período inválido; a transferência para a mesma conta e para a inativa; o usuário de uma loja só, sem a conta da
+       outra loja nem a sem loja na listagem e nas opções e com 403 no detalhe, no extrato, no lançamento e nas duas
+       pontas da transferência, sem gravar nada, com 403 também no PUT e no DELETE da conta dos outros e ao mudar a
+       conta dele de loja ou para sem loja, e sem o id e o nome da outra conta da transferência no extrato; o plano
+       restrito a uma loja, fora das opções de quem não tem a loja e recusado no lançamento da conta de outra loja e da
+       sem loja; a loja de treino no filtro; a forma de dinheiro sem conta) e
+       `contas-correntes.spec.ts` no shared.
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

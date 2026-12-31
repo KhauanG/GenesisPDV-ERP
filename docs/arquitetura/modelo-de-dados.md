@@ -3033,6 +3033,13 @@ exclui; a de `chave_sistema` não se exclui, não se inativa e não muda de natu
   `uq_contas_correntes_chave_sistema (chave_sistema) where chave_sistema is not null`;
   `ck_contas_correntes_tipo`, `ck_contas_correntes_banco` (`tipo = 'caixa' or banco_codigo is not null`).
 
+Regras da API (F4-B5; ERP 14.7; README da API › decisão 312): a conta com `loja_id` só aparece para quem tem a loja, e
+a sem loja só para quem vê todas as lojas; a de `chave_sistema` não se exclui, não se inativa e não muda de tipo nem de
+loja; excluir (lógico) só sem movimento; inativar com saldo diferente de zero pede confirmação. A pós-migração
+(`aplicarSeedEmpresa`) cria a `caixa_loja:<loja_id>` da loja viva que não a tem, e devolve a excluída (a chave única
+conta as excluídas), então toda loja tem a sua "Caixa – loja" (F4-Q3 = D296); a forma de tipo `dinheiro` grava a
+`conta_corrente_id` nula (`formas_pagamento`, 3.10.1).
+
 #### 3.9.3 `movimentos_conta_corrente` (D, —)
 
 Desde a migração 0036 (F4-B1; README da API › decisões 304 a 306).
@@ -5424,8 +5431,9 @@ numerações **não** são seed: nascem no assistente de primeira configuração
 
 ### 7.2 Referências nacionais
 
-`ufs` (27), `municipios` (tabela IBGE completa), `paises` (tabela BACEN), `bancos` (COMPE/ISPB; destaque para 001,
-033, 104, 237, 341, 077, 260, 336, 748, 756), `ncms` (tabela TIPI/NCM vigente), `ncms_ibpt` (tabela IBPT vigente),
+`ufs` (27), `municipios` (tabela IBGE completa), `paises` (tabela BACEN), `bancos` (COMPE/ISPB, a tabela completa do
+`bancos.csv` desde o F4-B5; destaque para 001, 033, 104, 237, 341, 077, 260, 336, 748, 756, 041, 208, 422, 290, 323,
+197 e 380), `ncms` (tabela TIPI/NCM vigente), `ncms_ibpt` (tabela IBPT vigente),
 `cests` (Convênio ICMS vigente), `cfops` (tabela oficial completa, entradas e saídas), `cst_ibs_cbs`,
 `classificacoes_tributarias_ibs_cbs` e `aliquotas_ibs_cbs` (tabelas oficiais da Reforma Tributária, 3.4),
 `parametros_fiscais_uf`, `regras_icms_uf`, `pautas_st_uf` e `beneficios_fiscais_uf` das UFs já pesquisadas (primeira:
