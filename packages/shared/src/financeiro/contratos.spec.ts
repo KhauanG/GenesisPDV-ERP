@@ -3,6 +3,7 @@ import {
   baixaLoteSchema,
   baixaParcelaSchema,
   cancelamentoParcelaSchema,
+  compensacaoSchema,
   competenciaCampo,
   contaFinanceiraSchema,
   estornoBaixaSchema,
@@ -95,13 +96,12 @@ describe('contratos do financeiro', () => {
 
   it('a baixa: juros e multa não passam do valor pago mais o desconto (o abatido nunca negativo)', () => {
     const base = { dataPagamento: '2026-12-30', contaCorrenteId: ID };
-    expect(baixaParcelaSchema.parse({ ...base, valorPago: '5.00', juros: '5.00' })).toMatchObject({
-      valorPago: '5.00',
-      juros: '5.00',
-      multa: '0.00',
-      desconto: '0.00',
-      imprimirRecibo: false,
-    });
+    const lida = baixaParcelaSchema.parse({ ...base, valorPago: '5.00', juros: '5.00' });
+    expect(lida).toMatchObject({ valorPago: '5.00', juros: '5.00', desconto: '0.00', imprimirRecibo: false });
+    // A multa ausente fica ausente: a API grava a sugestão (o zero informado dispensa de propósito).
+    expect(lida.multa).toBeUndefined();
+    expect(baixaParcelaSchema.parse({ ...base, valorPago: '5.00', multa: '' }).multa).toBeUndefined();
+    expect(baixaParcelaSchema.parse({ ...base, valorPago: '5.00', multa: '0' }).multa).toBe('0.00');
     expect(
       baixaParcelaSchema.safeParse({ ...base, valorPago: '5.00', juros: '4.00', multa: '1.01' }).success,
     ).toBe(false);
@@ -140,6 +140,11 @@ describe('contratos do financeiro', () => {
     const base = { dataPagamento: '2026-12-30', contaCorrenteId: ID };
     expect(baixaLoteSchema.safeParse({ ...base, parcelaIds: [ID, ID2] }).success).toBe(true);
     expect(baixaLoteSchema.safeParse({ ...base, parcelaIds: [ID, ID.toUpperCase()] }).success).toBe(false);
+    // Os ids saem em minúsculas (a API casa com o id do banco e trava na mesma ordem).
+    expect(baixaLoteSchema.parse({ ...base, parcelaIds: [ID2.toUpperCase(), ID] }).parcelaIds).toEqual([
+      ID2,
+      ID,
+    ]);
     expect(baixaLoteSchema.safeParse({ ...base, parcelaIds: [] }).success).toBe(false);
     const ids = (n: number) =>
       Array.from({ length: n }, (_, i) => `01a1f400-0000-7000-8000-${String(i + 1).padStart(12, '0')}`);
@@ -153,6 +158,19 @@ describe('contratos do financeiro', () => {
     const p = (valor: string) => parcelaContaSchema.safeParse({ vencimento: '2027-01-10', valor });
     expect(p('9999999999999.99').success).toBe(true);
     expect(p('10000000000000.00').success).toBe(false);
+  });
+
+  it('a compensação: o valor > 0, o crédito obrigatório e os juros dentro do valor compensado', () => {
+    const base = { dataPagamento: '2026-12-30', creditoParcelaId: ID };
+    expect(compensacaoSchema.parse({ ...base, valor: '30,00' })).toMatchObject({
+      valor: '30.00',
+      desconto: '0.00',
+    });
+    expect(compensacaoSchema.safeParse({ ...base, valor: '0' }).success).toBe(false);
+    expect(compensacaoSchema.safeParse({ dataPagamento: '2026-12-30', valor: '10' }).success).toBe(false);
+    expect(
+      compensacaoSchema.safeParse({ ...base, valor: '5.00', juros: '4.00', multa: '1.01' }).success,
+    ).toBe(false);
   });
 
   it('estorno e cancelamento pedem o motivo', () => {

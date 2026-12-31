@@ -75,8 +75,8 @@ function controllerContas(tipo: TipoContaFinanceira): Type<unknown> {
       return this.s.tenancy.cx().transacao(fn, { travaVersao });
     }
 
-    async detalhe(id: string, avisos?: string[]): Promise<ContaFinanceiraDetalhe> {
-      const d = await this.s.tenancy.cx().consulta((db) => detalheConta(db, id));
+    async detalhe(id: string, sessao: SessaoErp, avisos?: string[]): Promise<ContaFinanceiraDetalhe> {
+      const d = await this.s.tenancy.cx().consulta((db) => detalheConta(db, id, sessao));
       return avisos ? { ...d, avisos } : d;
     }
 
@@ -114,7 +114,7 @@ function controllerContas(tipo: TipoContaFinanceira): Type<unknown> {
     async obter(@Param('id') idBruto: string, @Sessao() sessao: SessaoErp): Promise<ContaFinanceiraDetalhe> {
       const id = validarId(idBruto);
       await this.s.tenancy.cx().consulta((db) => lerConta(db, id, tipo, sessao));
-      return this.detalhe(id);
+      return this.detalhe(id, sessao);
     }
 
     @Permissao(`${recurso}.criar`)
@@ -128,7 +128,7 @@ function controllerContas(tipo: TipoContaFinanceira): Type<unknown> {
     ): Promise<ContaFinanceiraDetalhe> {
       const dados = validar(gravacaoContaSchema, corpo);
       const r = await this.gravar((tx) => lancarConta(tx, this.deps(req), sessao, tipo, dados));
-      return this.detalhe(r.id, r.avisos);
+      return this.detalhe(r.id, sessao, r.avisos);
     }
 
     @Permissao(`${recurso}.editar`)
@@ -143,7 +143,7 @@ function controllerContas(tipo: TipoContaFinanceira): Type<unknown> {
       const id = validarId(idBruto);
       const dados = validar(alteracaoContaSchema, corpo);
       const r = await this.gravar((tx) => alterarConta(tx, this.deps(req), sessao, tipo, id, dados));
-      return this.detalhe(r.id, r.avisos);
+      return this.detalhe(r.id, sessao, r.avisos);
     }
 
     @Permissao(`${recurso}.excluir`)
@@ -175,7 +175,7 @@ function controllerContas(tipo: TipoContaFinanceira): Type<unknown> {
       await this.gravar((tx) =>
         cancelarParcelaErp(tx, this.deps(req), sessao, tipo, id, parcelaId, motivo, versao),
       );
-      return this.detalhe(id);
+      return this.detalhe(id, sessao);
     }
 
     /** A renegociação (criar a conta nova e mudar as antigas: as duas permissões). */

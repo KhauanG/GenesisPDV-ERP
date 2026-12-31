@@ -30,11 +30,14 @@ import {
   decTexto,
   DESTINOS_ARQUIVO,
   edicaoDaOrigem,
+  ORIGENS_BAIXA_INTEGRACAO,
   PARCELAS_MAXIMO_CONTA,
   totalParcelas,
   type AlteracaoConta,
+  type BaixaParcelaDetalhe,
   type ContaFinanceiraDetalhe,
   type GravacaoConta,
+  type OrigemBaixaFinanceira,
   type OrigemContaFinanceira,
   type ParcelaConta,
   type SituacaoParcelaExibida,
@@ -67,6 +70,13 @@ export const DESTINO_ANEXO = {
 export function garantirLojaDaConta(sessao: SessaoErp, lojaId: string): void {
   if (!lojaPermitida(sessao, lojaId)) throw ErroApi.semPermissao('Você não tem acesso à loja desta conta.');
 }
+
+/** A conta corrente sem loja é da empresa: só quem vê todas as lojas a usa (a regra das Contas correntes, F4-B5). */
+export const contaCorrenteVisivel = (sessao: SessaoErp, lojaId: string | null): boolean =>
+  lojaId === null ? sessao.lojas === null : lojaPermitida(sessao, lojaId);
+
+/** A conta corrente da baixa que o usuário não vê (como no extrato: nem o id nem a descrição dela saem do detalhe). */
+export const CONTA_CORRENTE_SEM_ACESSO = 'outra conta corrente';
 
 /**
  * A conta viva do tipo da rota (404: a conta a pagar não abre pela rota do receber) e visível ao usuário (403). Com
@@ -668,8 +678,93 @@ interface ParcelaBruta extends Record<string, unknown> {
 const dinheiro = (v: string | number) => decTexto(v, 2);
 const instante = (v: Date | string | null) => (v === null ? null : new Date(v).toISOString());
 
-/** O detalhe da conta (o formulário da ERP 14.2): o cabeçalho, as parcelas, as renegociadas, os anexos e o que muda. */
-export async function detalheConta(db: DbEmpresa, id: string): Promise<ContaFinanceiraDetalhe> {
+/**
+ * As baixas das parcelas da conta (F4-B8; o histórico da parcela no formulário), na ordem em que foram gravadas: as
+ * válidas, as estornadas e os estornos, com a conta corrente, a forma e quem gravou. A automática (das origens da
+ * integração) vem marcada: a tela não oferece o Estornar nela.
+ */
+async function baixasDaConta(
+  db: DbEmpresa,
+  contaId: string,
+  sessao: SessaoErp,
+): Promise<Map<string, BaixaParcelaDetalhe[]>> {
+  const { rows } = await db.execute<{
+    id: string;
+    parcela_id: string;
+    data_pagamento: string;
+    valor_pago: string;
+    juros: string;
+    multa: string;
+    desconto: string;
+    conta_corrente_id: string | null;
+    conta_corrente_descricao: string | null;
+    conta_corrente_loja_id: string | null;
+    forma_pagamento_id: string | null;
+    forma_descricao: string | null;
+    origem: OrigemBaixaFinanceira;
+    observacao: string | null;
+    estorno_de_id: string | null;
+    estornada: boolean;
+    estornada_em: Date | string | null;
+    motivo_estorno: string | null;
+    criado_em: Date | string;
+    usuario_nome: string | null;
+  }>(sql`
+    select b.id, b.parcela_id, b.data_pagamento::text as data_pagamento, b.valor_pago::text as valor_pago,
+           b.juros::text as juros, b.multa::text as multa, b.desconto::text as desconto, b.conta_corrente_id,
+           cc.descricao as conta_corrente_descricao, cc.loja_id as conta_corrente_loja_id, b.forma_pagamento_id, f.descricao as forma_descricao, b.origem,
+           b.observacao, b.estorno_de_id, b.estornada, b.estornada_em, b.motivo_estorno, b.criado_em,
+           u.nome as usuario_nome
+      from baixas_financeiras b
+      join parcelas_financeiras p on p.id = b.parcela_id
+      left join contas_correntes cc on cc.id = b.conta_corrente_id
+      left join formas_pagamento f on f.id = b.forma_pagamento_id
+      left join usuarios u on u.id = b.criado_por_id
+     where p.conta_id = ${contaId}
+     order by b.id`);
+  const porParcela = new Map<string, BaixaParcelaDetalhe[]>();
+  for (const b of rows) {
+    const lista = porParcela.get(b.parcela_id) ?? [];
+    const ccVisivel = b.conta_corrente_id === null || contaCorrenteVisivel(sessao, b.conta_corrente_loja_id);
+    lista.push({
+      id: b.id,
+      dataPagamento: b.data_pagamento,
+      valorPago: dinheiro(b.valor_pago),
+      juros: dinheiro(b.juros),
+      multa: dinheiro(b.multa),
+      desconto: dinheiro(b.desconto),
+      valorAbatido: dinheiro(
+        dec(b.valor_pago).minus(dec(b.juros)).minus(dec(b.multa)).plus(dec(b.desconto)).toFixed(2),
+      ),
+      contaCorrenteId: ccVisivel ? b.conta_corrente_id : null,
+      contaCorrenteDescricao: ccVisivel ? b.conta_corrente_descricao : CONTA_CORRENTE_SEM_ACESSO,
+      formaPagamentoId: b.forma_pagamento_id,
+      formaPagamentoDescricao: b.forma_descricao,
+      origem: b.origem,
+      observacao: b.observacao,
+      estornoDeId: b.estorno_de_id,
+      estornada: b.estornada,
+      estornadaEm: instante(b.estornada_em),
+      motivoEstorno: b.motivo_estorno,
+      automatica: (ORIGENS_BAIXA_INTEGRACAO as readonly string[]).includes(b.origem),
+      criadoEm: instante(b.criado_em)!,
+      usuarioNome: b.usuario_nome,
+    });
+    porParcela.set(b.parcela_id, lista);
+  }
+  return porParcela;
+}
+
+/**
+ * O detalhe da conta (o formulário da ERP 14.2): o cabeçalho, as parcelas, as renegociadas, os anexos e o que muda.
+ * A conta corrente das baixas que o usuário não vê (a da empresa para quem não vê todas as lojas) sai sem o id e com a
+ * descrição genérica, como no extrato.
+ */
+export async function detalheConta(
+  db: DbEmpresa,
+  id: string,
+  sessao: SessaoErp,
+): Promise<ContaFinanceiraDetalhe> {
   const { rows } = await db.execute<{
     pessoa_nome: string | null;
     loja_nome: string;
@@ -722,6 +817,7 @@ export async function detalheConta(db: DbEmpresa, id: string): Promise<ContaFina
       from parcelas_financeiras p join contas_financeiras c on c.id = p.conta_id
      where p.renegociada_em_conta_id = ${id} and p.excluido_em is null
      order by c.codigo, p.numero`);
+  const baixas = await baixasDaConta(db, id, sessao);
   const destino = DESTINOS_ARQUIVO[DESTINO_ANEXO[c!.tipo as TipoContaFinanceira]];
   const anexos = await db
     .select({
@@ -794,6 +890,7 @@ export async function detalheConta(db: DbEmpresa, id: string): Promise<ContaFina
       renegociadaEmContaId: p.renegociada_em_conta_id,
       renegociadaEmContaCodigo: p.renegociada_codigo,
       comBaixa: p.com_baixa,
+      baixas: baixas.get(p.id) ?? [],
     })),
     renegociadas: renegociadas.map((p) => ({
       parcelaId: p.parcela_id,

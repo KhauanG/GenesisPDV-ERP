@@ -3981,6 +3981,20 @@ corrente leva a data dela e fica fora do saldo, como a baixa ficou (14.7). Sem j
 sugestão e o pagar, zero. O que a integração gerou (a baixa da venda, do fechamento, do crediário no caixa) não se estorna
 pela tela (`ORIGEM_AUTOMATICA`): desfaz-se pelo documento de origem.
 
+Implementação das rotas e dos modais (F4-B8; README da API › decisão 315, do ERP › decisão 141): `POST
+/contas-*/parcelas/:id/baixar`, `POST …/baixar-lote` (a **Quitar selecionadas**: a mesma data e a mesma conta corrente,
+cada parcela pelo saldo, numa transação só com as travas em ordem de id; a parcela quitada ou cancelada no meio recusa o
+lote inteiro e é apontada), `POST …/baixas/:id/estornar`, `GET …/baixas/:id/recibo`, `GET …/parcelas/:id/sugestao-baixa`
+e `GET …/opcoes-baixa`, mais `POST /contas-receber/parcelas/:id/compensar` (a **compensação** com o crédito do cliente
+da mesma pessoa, sem conta corrente; pede `contas_receber.baixar` e `contas_pagar.baixar`, e o estorno de qualquer lado
+estorna os dois). A conta corrente padrão é a prevista na conta (a da forma), senão a "Caixa – loja" da loja (no lugar
+do "Caixa interno" da tabela acima); a conta corrente tem de ser **da loja da conta ou da empresa** (a de outra loja é
+recusada; padrão até a confirmação do dono) e visível para quem baixa (a da empresa, só para quem vê todas as lojas).
+No modal, o máximo do Valor pago é calculado em decimal e mostrado, a baixa parcial mostra o saldo que fica, e o
+Imprimir recibo usa o template padrão da loja (`recibo_receber`/`recibo_pagar`, Configurações › Financeiro). A seleção
+de linhas da listagem (a caixa por linha e a ação em lote no topo) é opcional na `Listagem` comum: as outras listagens
+não mudam.
+
 ### 14.5 Código de barras / PIX
 
 | Entrada | Tratamento |

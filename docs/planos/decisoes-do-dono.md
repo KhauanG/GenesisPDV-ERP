@@ -1097,6 +1097,10 @@ com as respostas recomendadas."
   F4-B2, depois de as 15 perguntas irem ao dono, e ele não a viu: continua **ABERTA (31/12/2026); padrão até a
   confirmação do dono: (A)** (o período dos juros só fecha com a baixa que chega ao principal; já feito assim no F4-B2).
   A **D5** (TEF e PIX dinâmico) continua aberta, só lembrada, para o começo da Fase 6.
+- **Também de fora: a D311** (a baixa pode cair na conta corrente de outra loja?). Nasceu no F4-B8, depois das 15
+  perguntas: continua **ABERTA (31/12/2026); padrão até a confirmação do dono: (A)** (não: só a conta corrente da loja
+  da conta ou a da empresa, para o dinheiro de cada loja não se misturar; (B) seria qualquer conta corrente visível).
+  Registro: roadmap §16 (D311); README da API › decisão 315.
 - **D310 — Liberação dos merges das Fases 4 e 5.** Pela resposta acima ("A nas 15 e libero"), nas mesmas condições da
   Fase 3 (D280, D286): a sessão junta cada PR das Fases 4 e 5 sem perguntar de novo, só depois da verificação local
   completa verde (`scripts/verificar-local.sh`, com a tabela no corpo do PR) e da revisão de segurança do PR inteiro

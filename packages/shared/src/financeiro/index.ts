@@ -1,4 +1,5 @@
 /** O financeiro (Fase 4): contratos e regras puras, todas em `dec` (F4-B2; README da API › decisões 308 e 309). */
+export * from './baixas.js';
 export * from './codigo-pagamento.js';
 export * from './contas.js';
 export * from './contas-correntes.js';

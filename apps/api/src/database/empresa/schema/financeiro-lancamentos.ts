@@ -450,6 +450,12 @@ export const baixasFinanceiras = pgTable(
     observacao: varchar('observacao', { length: 255 }),
     movimentoContaCorrenteId: uuid('movimento_conta_corrente_id'),
     estornoDeId: uuid('estorno_de_id'),
+    /**
+     * Na compensação (F4-B8; F4-Q10 = D303; migração 0037): a baixa do crédito do cliente (a parcela a pagar de origem
+     * `credito_cliente`) aponta a baixa da parcela a receber que ela pagou. As duas nascem juntas e se estornam juntas;
+     * uma baixa do crédito por baixa compensada.
+     */
+    compensacaoDeId: uuid('compensacao_de_id'),
     /** Marcada na original quando estornada (uma vez; nada é apagado). */
     estornada: boolean('estornada').notNull().default(false),
     estornadaEm: timestamptz('estornada_em'),
@@ -482,6 +488,11 @@ export const baixasFinanceiras = pgTable(
       columns: [t.estornoDeId],
       foreignColumns: [t.id],
     }),
+    foreignKey({
+      name: 'fk_baixas_financeiras_compensacao_de_id',
+      columns: [t.compensacaoDeId],
+      foreignColumns: [t.id],
+    }),
     index('ix_baixas_financeiras_parcela_id').on(t.parcelaId),
     index('ix_baixas_financeiras_data_pagamento').on(t.dataPagamento),
     // Uma baixa de estorno por baixa; um movimento por baixa (ERP 14.1: a baixa "gera" o movimento).
@@ -491,6 +502,9 @@ export const baixasFinanceiras = pgTable(
     uniqueIndex('uq_baixas_financeiras_movimento')
       .on(t.movimentoContaCorrenteId)
       .where(sql`movimento_conta_corrente_id is not null`),
+    uniqueIndex('uq_baixas_financeiras_compensacao')
+      .on(t.compensacaoDeId)
+      .where(sql`compensacao_de_id is not null`),
     index('ix_baixas_financeiras_conta_corrente_id').on(t.contaCorrenteId),
     index('ix_baixas_financeiras_forma_pagamento_id').on(t.formaPagamentoId),
     check(
@@ -510,6 +524,11 @@ export const baixasFinanceiras = pgTable(
     check(
       'ck_baixas_financeiras_conta',
       sql`movimento_conta_corrente_id is null or conta_corrente_id is not null`,
+    ),
+    // Só a baixa normal de compensação, sem dinheiro, aponta a compensada (o estorno dela aponta a original).
+    check(
+      'ck_baixas_financeiras_compensacao',
+      sql`compensacao_de_id is null or (origem = 'compensacao' and estorno_de_id is null and conta_corrente_id is null)`,
     ),
   ],
 );

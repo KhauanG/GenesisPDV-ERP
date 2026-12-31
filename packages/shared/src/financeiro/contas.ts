@@ -15,6 +15,7 @@ import {
 import { dec, decTexto } from '../decimal.js';
 import { paginacaoQuerySchema } from '../paginacao.js';
 import { FILTROS_TREINO } from '../vendas.js';
+import type { BaixaParcelaDetalhe } from './baixas.js';
 import { lerCodigoPagamento } from './codigo-pagamento.js';
 import {
   competenciaCampo,
@@ -235,6 +236,8 @@ export interface ParcelaContaDetalhe {
   renegociadaEmContaCodigo: number | null;
   /** Tem baixa válida: não muda, não se cancela, não se exclui (estorne antes). */
   comBaixa: boolean;
+  /** As baixas da parcela, na ordem em que foram gravadas (as estornadas e os estornos inclusive; F4-B8). */
+  baixas: BaixaParcelaDetalhe[];
 }
 
 /** Uma parcela que a renegociação substituiu (no detalhe da conta de origem `renegociacao`). */

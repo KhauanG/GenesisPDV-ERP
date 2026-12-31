@@ -2782,6 +2782,50 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
        2 e os templates dos três tipos; em Lojas › Parâmetros, o "Cofre – Loja 1" pelo seletor com a loja, sem a
        inativa e com a sem loja; o erro da API no campo; as congeladas desabilitadas com o aviso só com a integração
        ligada).
+141. **Os modais Baixar e Estornar e a seleção de linhas na Listagem** (Fase 4, F4-B8; ERP 14.2, 14.4; README da API ›
+     decisão 315). Os componentes ficam prontos aqui; quem os liga às telas das contas a pagar e a receber (a
+     Quitar selecionadas na listagem, o Baixar e o Estornar na parcela do formulário) é o F4-B9.
+     - **A seleção na `Listagem`** (`ConfigListagem.selecao`, `SelecaoListagem<T>`): opcional; sem ela, a listagem fica
+       como sempre foi (nenhuma coluna nem caixa nova; o teste confere o cabeçalho). Com ela: uma caixa por linha (a
+       que `podeSelecionar` recusa fica desabilitada), a de **todas da página** no cabeçalho (indeterminada com
+       parte), e acima da tabela, enquanto há marcadas, o contador ("2 linhas selecionadas"), as ações em lote da tela
+       (`acoes(selecionadas, limpar)`, as linhas na ordem da tela) e o Limpar seleção. A caixa não abre a linha (o
+       clique e o Enter nela não navegam; nos cards da tela estreita também). A seleção vale para a página na tela e
+       **zera quando a consulta muda** (filtros, página, tamanho, ordenação), para a ação em lote nunca levar uma
+       linha que o usuário não está vendo.
+     - **O modal Baixar** (`paginas/financeiro/ModalBaixa.tsx`, `ModalBaixa` com `tipo` e `parcelas`; a linha da
+       listagem já serve de `ParcelaParaBaixa`). **Uma parcela:** a data (hoje; a API confere a não futura no fuso da
+       loja) pede a sugestão (`GET …/sugestao-baixa?data=`), que preenche os juros, a multa e o Valor pago com o que
+       quita; trocar a data refaz esses três (os padrões de conta corrente e forma, só da primeira vez, para não
+       desfazer a escolha). O **máximo** do Valor pago é o `maximoValorPago` do shared **em decimal** (saldo + juros +
+       multa − desconto; 100,10 + 0,20 aceita 100,30, que no `number` passaria do máximo), e o que passa dele, ou os juros
+       e a multa acima do valor pago mais o desconto, aparecem no campo na hora e não vão à API; o menor é a **baixa
+       parcial**, com o saldo que fica ("fica R$ 54,00 em aberto"). Os juros e a multa apagados contam como zero na tela
+       e **vão como zero** no corpo (o ausente faria a API gravar a sugestão, D309: o modal manda o que mostrou, e
+       dispensar os juros é apagá-los ou digitar 0). A conta corrente só lista as que valem na loja da
+       conta (`contaCorrenteValeNaLoja`: a da loja ou a sem loja), com a sugerida escolhida. No receber, com crédito do
+       cliente em aberto (a API só o manda para quem tem também `contas_pagar.baixar`), o **Crédito do cliente**
+       troca o Valor pago pelo Valor compensado (até o saldo do crédito e o máximo da parcela), sem conta corrente nem
+       forma, e grava pelo `…/compensar`. O corpo leva a `versao` da sugestão; o 409 ou o 422 da API relê a sugestão e
+       mostra a mensagem no modal. **Imprimir recibo** marcado imprime depois de gravar (`imprimirReciboBaixa`,
+       exportado para o Imprimir recibo da parcela no F4-B9: `GET …/baixas/:id/recibo`, o template padrão em vigor na
+       loja com o `valoresDoRecibo` do shared e a janela de impressão da decisão 127; sem template, o aviso aponta
+       Configurações › Financeiro). **Várias parcelas:** o lote (`POST …/baixar-lote`) com a data, a conta corrente
+       (só as que valem em **todas** as lojas das parcelas; com uma só, já escolhida), a forma e a observação, e o total
+       somado em decimal; sem juros, multa nem desconto (o texto diz para baixar a parcela sozinha quem quer cobrar
+       juros); a recusa da API (a parcela quitada no meio) aparece com a parcela apontada na mensagem.
+     - **O modal Estornar** (`ModalEstorno.tsx`): o motivo obrigatório pelo `estornoBaixaSchema` (3 a 255), o aviso de
+       que a compensação se estorna em par (o crédito volta junto) e a recusa da API no modal (a baixa automática,
+       `ORIGEM_AUTOMATICA`).
+     - **O que a gravação invalida** (`useAposBaixa`): `['listagem', 'contas_<tipo>']`, `['contas_<tipo>']` e
+       `['contas_correntes']` (no receber, também os do pagar, pelo crédito); as telas do F4-B9 usam essas chaves.
+     - Testes: `Listagem.test.tsx` (sem `selecao`, nada muda; marcar sem abrir, todas da página só as que podem, a ação
+       com as marcadas e o limpar, a linha ainda abre fora da caixa; a seleção zera na outra página) e
+       `ModalBaixa.test.tsx` (o pronto com 2,00 + 2,00, os 150,00 recusados pelo máximo de 104,00, a conta corrente da
+       loja, a quitação com o corpo e o recibo impresso; o máximo em decimal com o desconto; a parcial com o saldo que
+       fica, os juros acima do pago e o erro da API; os juros e a multa apagados indo como '0.00'; a troca da data que
+       refaz os juros, a multa e o Valor pago pelo `?data=` sem mexer na conta corrente escolhida; a compensação; o lote com a soma em decimal e a conta corrente das
+       duas lojas; o estorno com o motivo obrigatório, a compensação e a recusa da baixa automática).
 
 ## O que ainda não foi feito (Fase 0)
 

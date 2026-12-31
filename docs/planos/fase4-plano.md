@@ -889,6 +889,23 @@ F4-B7 → F4-B8 → F4-B9 → F4-B10 → F4-B11.
 - **Pronto:** o escritório recebe R$ 150,00 de uma parcela de R$ 100,00 com 20 dias de atraso, com juros e multa sugeridos, imprime o recibo e
   estorna.
 - **Depende de:** F4-B7, F4-B6 (templates).
+- **Feito (31/12/2026, PR-33; README da API › decisão 315, do ERP › decisão 141).** As rotas como acima, mais `GET
+  …/opcoes-baixa`, `GET …/parcelas/:id/sugestao-baixa?data=`, `GET …/baixas/:id/recibo` e `POST
+  /contas-receber/parcelas/:id/compensar`; o detalhe da conta ganhou as baixas de cada parcela. Desvios e acréscimos:
+  **uma migração** (a 0037 `compensacao_baixas`, no lugar de "nenhuma": a coluna `baixas_financeiras.compensacao_de_id`,
+  com a FK, o índice único e o CHECK, para ligar as duas baixas da compensação e estorná-las juntas; a tabela não desce
+  ao PDV), então a migração do F4-B21 passa a ser a 0038 ou seguinte; a compensação pede `contas_receber.baixar` e
+  `contas_pagar.baixar` (e o estorno dela, as duas de estornar), porque mexe no crédito, que é uma conta a pagar; a
+  conta corrente da baixa tem de ser da loja da conta ou da empresa (a de outra loja é 422 `CONTA_CORRENTE_OUTRA_LOJA`;
+  D311, padrão até a confirmação do dono); juros e multa ausentes no corpo usam a sugestão (o modal manda o que mostrou); o
+  `GET /templates-documentos/padrao` do `recibo_receber`/`recibo_pagar` passou a pedir `contas_*.ver`; os controllers
+  das baixas vêm antes dos das contas no `app.module.ts` (o `GET opcoes-baixa` cairia no `GET :id`). **O pronto foi
+  lido assim:** os R$ 150,00 numa parcela de R$ 100,00 com 20 dias de atraso são **recusados** (o máximo é R$ 104,00:
+  juros de 3 % ao mês × 20 dias = R$ 2,00 e multa de 2 % = R$ 2,00; valor pago acima do saldo + juros + multa não é
+  aceito, pela regra da ERP 14.4), e o escritório recebe os R$ 104,00 sugeridos, imprime o recibo e estorna; o crédito
+  do excedente (F4-Q10) nasce só do recebimento a maior no caixa (F4-B25), não da tela. Os modais (`ModalBaixa.tsx`,
+  `ModalEstorno.tsx`) e a seleção na `Listagem` ficaram prontos com os vitest; **ligá-los** às telas das contas (a
+  Quitar selecionadas na listagem, o Baixar, o Estornar e o Imprimir recibo na parcela) é do F4-B9.
 
 #### F4-B9 – Telas de contas a pagar e a receber (ERP 14.2, 14.3, 14.5)
 - **Tamanho:** M/G · **Rigor:** enxuto (tela sobre a API completa), com vitest das contas de dinheiro
@@ -1260,7 +1277,7 @@ F4-B21 → F4-B22 → F4-B23 → F4-B23b → F4-B24 → F4-B25 → F4-B25b.
 #### F4-B21 – Esquema e contratos do crédito no caixa (MD 3.9.9, 3.12.4, 3.12.5; SYNC 9.25)
 - **Tamanho:** M · **Rigor:** completo (migração, protocolo com o PDV)
 - **Entregas:**
-  - **migração** (a próxima livre, provisória `0037`): `reservas_credito` (MD 3.9.9, **com `venda_id`**, como a SYNC 14.1 e a
+  - **migração** (a próxima livre: a 0037 ficou com o F4-B8, então a `0038` ou seguinte): `reservas_credito` (MD 3.9.9, **com `venda_id`**, como a SYNC 14.1 e a
     `reservas_vale`; `pagamento_venda_id` único; `status` `ativa`/`consumida`/`liberada`/`expirada` e `em_uso_desde`, **o mesmo desenho
     do vale**, sem um estado `em_uso`; `expira_em`, `terminal_id`, `loja_id`, `pessoa_id`, `valor`, `requisicao_id`),
     `recebimentos_crediario` e `pagamentos_recebimento_crediario` (MD 3.12.4/3.12.5, **com os nomes da SYNC 9.25**: `cancelado` boolean,
@@ -1269,7 +1286,7 @@ F4-B21 → F4-B22 → F4-B23 → F4-B23b → F4-B24 → F4-B25 → F4-B25b.
     (F4-Q10); os pagamentos com a estrutura de `pagamentos_venda`, inclusive `status` e `estorno`), com as tabelas de movimento no
     `Esquema.g.cs` (papel Movimento; o PDV mapeia as dele no F4-B28), triggers de versão, imutabilidade e auditoria (molde do
     `tg_movimentos_caixa_imutavel` de `0012_vendas_caixa.sql`);
-  - a **preparação da 0037** faz o `validate constraint` das FKs `not valid` da 0036 (F4-B1b);
+  - a **preparação da migração dele** (a 0038 ou seguinte) faz o `validate constraint` das FKs `not valid` da 0036 (F4-B1b);
   - **contratos** em `packages/shared/src/sync/eventos.ts`, **iguais à SYNC 9.25**: `crediario.recebido` v1 (`recebimentos_crediario` com
     `parcelas[]` na ordem do caixa, os `pagamentos_recebimento_crediario` `dinheiro`/`pix`/`cartao_*` com o troco, a pessoa, o terminal,
     a sessão e o `saldo_local_antes`, só payload, o saldo que o caixa via) e `crediario.recebimento_cancelado` v1 (o recebimento só com as
@@ -1279,10 +1296,10 @@ F4-B21 → F4-B22 → F4-B23 → F4-B23b → F4-B24 → F4-B25 → F4-B25b.
     **ações de auditoria** novas do caixa (crédito liberado, senha do cliente bloqueada, recebimento cancelado) no catálogo da API, cada
     lista no seu lugar (Padrões); os `tipo` da `movimentos_caixa`/`TIPOS_MOVIMENTO_CAIXA` não mudam (o recebimento é tabela própria);
   - `pnpm --filter api gerar:esquema-pdv` e `verificar:esquema-pdv`.
-- **Arquivos:** `apps/api/src/database/empresa/schema/{financeiro,caixa}.ts`, `apps/api/drizzle/empresa/0037_*.sql`,
+- **Arquivos:** `apps/api/src/database/empresa/schema/{financeiro,caixa}.ts`, `apps/api/drizzle/empresa/0038_*.sql` (ou a próxima livre),
   `apps/api/src/database/migracoes/preparacoes-empresa.ts`, `packages/shared/src/{sync/eventos,enums}.ts`,
   `apps/pdv/src/GenesisPDV.Data/Esquema.g.cs` (gerado).
-- **Migrações:** empresa `0037` (provisória).
+- **Migrações:** empresa `0038` ou a próxima livre (a 0037 é a compensação do F4-B8).
 - **Testes:** integração (CHECKs, únicos, imutabilidade, o trigger da sessão, o `validate` da preparação idempotente); unitários do zod
   com os casos da PDV 16.13 (valor acima, parcela repetida, dinheiro com troco) e o exemplo da SYNC 9.25 aceito como está; a matriz
   inteira: **cada tag (o próprio código dela) contra a API desta árvore com a integração ligada**, vendendo e sincronizando sem tocar nas

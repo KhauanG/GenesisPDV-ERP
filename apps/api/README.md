@@ -11771,7 +11771,8 @@ pela recomendação, aval do dono de 24/12/2026).
      da Fase 3 (e a `parcela_financeira_id` não tem linha).
      - **O `validate constraint`** é o `validarFksGanchosFinanceiro` (`src/database/migracoes/preparacoes-empresa.ts`,
        com a lista `FKS_GANCHOS_FINANCEIRO`), **ainda não registrado**: a preparação roda antes da migração da sua tag e
-       fora da transação dela, então a da 0036 não veria as FKs; o F4-B21 o registra na chave da 0037. Idempotente (só a
+       fora da transação dela, então a da 0036 não veria as FKs; o F4-B21 o registra na chave da migração dele (a 0038 ou seguinte: a 0037 ficou com a compensação do
+       F4-B8, decisão 315). Idempotente (só a
        FK com `convalidated = false`; a ausente é ignorada); a linha órfã (23503) não derruba a migração: a FK continua
        `not valid` e vira aviso.
      - Testes: `migracao-financeiro.test.ts` (as seis nascem `not valid` na empresa nova e na migrada, já recusam a
@@ -12413,6 +12414,90 @@ pela recomendação, aval do dono de 24/12/2026).
        a trava da parcela e veem a baixa e a renegociação gravadas no meio), `arquivos.test.ts` (os destinos
        `conta_pagar_anexo` e `conta_receber_anexo`: o envio com `criar` ou `editar` do tipo e o 403 sem elas, a
        leitura com `ver` do tipo e a loja, o conteúdo e a ligação pelo `anexoIds`) e `contas.spec.ts` no shared.
+315. **A baixa, a baixa em lote, a compensação, o estorno e o recibo pelo ERP** (Fase 4, F4-B8; ERP 14.4; MD 3.9.6;
+     plano da Fase 4 › F4-B8). As rotas em `/contas-pagar` e `/contas-receber` (`financeiro/baixas.controller.ts`: uma
+     classe feita por tipo, como a das contas, e a `CompensacaoController` só no receber; as regras em
+     `financeiro/baixas-servico.ts`, sobre o núcleo do F4-B3; os contratos em `packages/shared/src/financeiro/baixas.ts`
+     e `contratos.ts`):
+     - **As rotas:** `GET opcoes-baixa` (as contas correntes ativas e visíveis, com a loja, e as formas ativas sem o
+       consumo interno; `*.baixar`), `GET parcelas/:id/sugestao-baixa?data=` (`SugestaoBaixaParcela`: o saldo, os
+       juros e a multa sugeridos para a data pelo `sugestaoBaixa` do núcleo, o `valorQuitacao` pelo `maximoValorPago`,
+       os padrões da conta corrente e da forma e, no receber, os créditos em aberto da pessoa para quem tem também
+       `contas_pagar.baixar`; sem `data`, hoje no fuso da loja), `POST parcelas/:id/baixar` (`baixaParcelaSchema`, 201,
+       origem `manual`), `POST baixar-lote` (`baixaLoteSchema`, 201, origem `lote`), `POST baixas/:id/estornar`
+       (`estornoBaixaSchema`, `*.estornar`, 200), `GET baixas/:id/recibo` (`ReciboBaixa`, `*.ver`) e `POST
+       /contas-receber/parcelas/:id/compensar` (`compensacaoSchema`, `contas_receber.baixar` **e** `contas_pagar.baixar`,
+       201). A parcela pela rota do outro tipo, e a baixa de parcela do outro tipo, são 404.
+     - **A ordem dos controllers** no `app.module.ts`: os das baixas e o da compensação são registrados **antes** dos
+       das contas, senão o `GET opcoes-baixa` cairia no `GET :id` (com o 400 do id que não é uuid).
+     - **Juros e multa ausentes = a sugestão** (o `baixaParcelaSchema` passou a aceitá-los ausentes; o `''` também
+       vira ausente): no receber, a do núcleo (`jurosMulta`); no pagar, zero. O modal do ERP sempre manda o que
+       mostrou, editado ou não. O teto do valor pago, a data não futura no fuso da loja, o abatido nunca negativo e a
+       situação depois da baixa são do núcleo (`baixarParcela`); a versão da parcela no corpo (`versao`) dá 409 se
+       mudou.
+     - **A visibilidade por loja** (F4-B5): a parcela de conta de loja fora das permitidas é 403 (o
+       `garantirLojaDaConta` do F4-B7); a conta corrente da baixa tem de ser visível (a de loja permitida; a da
+       empresa, sem loja, só para quem vê todas as lojas), senão 403; no estorno e no recibo, a da baixa original
+       também. **A conta corrente é da loja da conta ou da empresa** (D311, padrão até a confirmação do dono): a de outra loja
+       dá 422 `CONTA_CORRENTE_OUTRA_LOJA` (o código em `detalhes.codigo`, como as regras do financeiro, e o campo
+       `contaCorrenteId` em `campos`, que o modal marca) (o dinheiro da Loja Centro não entra no caixa da
+       Loja Bairro); a inativa, o `gravarMovimento` recusa. A sugerida é a prevista na conta (o snapshot da forma,
+       F4-Q5 = D298), se ativa, visível e da loja; senão a "Caixa – loja" da loja (`caixa_loja:<loja_id>`); senão
+       nenhuma (a tela pede). A forma é viva, ativa e fora do consumo interno (422 no campo `formaPagamentoId`).
+     - **O lote** (Quitar selecionadas, até `PARCELAS_MAXIMO_LOTE`, sem repetir): todas as parcelas lidas antes (a que
+       não existe é 404, a de loja não permitida 403 e a conta corrente de outra loja 422, sempre com
+       `detalhes.parcelaId` e a mensagem "Parcela n/N da conta X: …"), travadas **em ordem de id**
+       (`travarParcelasEmOrdem` do núcleo, sem repetir a mesma parcela) antes da primeira baixa (os ids do corpo
+       saem do `baixaLoteSchema` em minúsculas, e o `travarParcelasEmOrdem` também os põe assim: o id em maiúsculas de
+       um cliente direto da API casa com o do banco e trava na mesma ordem das outras transações); cada uma paga o
+       **saldo**, sem juros, multa nem desconto, numa transação só: a cancelada ou renegociada (`PARCELA_NAO_BAIXAVEL`)
+       e a quitada no meio (`PARCELA_QUITADA`, "tire-a da seleção") recusam o lote inteiro e apontam a parcela.
+     - **A compensação** (`origem = compensacao`, F4-Q10 = D303): o crédito do cliente (a parcela a pagar de origem
+       `credito_cliente`, em aberto ou parcial, da **mesma pessoa** e de loja permitida; senão 422 no campo
+       `creditoParcelaId`) abate a parcela a receber, **sem conta corrente e sem movimento de dinheiro**. As duas
+       parcelas são travadas em ordem de id; o `valor` não passa do saldo do crédito (`CREDITO_INSUFICIENTE` com
+       `detalhes.maximo`) nem do teto da parcela; os juros e a multa saem do valor como na baixa (o corpo ou a
+       sugestão), e o crédito paga só principal. Nascem duas baixas: a do receber e a do crédito, esta com
+       `compensacao_de_id` apontando a primeira (a coluna nova da **migração 0037**: FK para a própria tabela, índice
+       único parcial e o `ck_baixas_financeiras_compensacao`, que só a deixa na baixa de origem `compensacao`, sem
+       estorno e sem conta corrente). **O estorno de qualquer lado estorna o par** (`estornarBaixa` acha o par pelo
+       `compensacao_de_id` nos dois sentidos, trava as duas parcelas em ordem de id e estorna as duas;
+       `EstornoGravado.estornadas` lista as duas) e pede `contas_receber.estornar` **e** `contas_pagar.estornar` (403
+       com uma só) e a loja do par visível. O crédito do cliente que desce ao caixa é refeito pelo núcleo.
+     - **O estorno:** o motivo obrigatório (3 a 255) fica na original; a baixa que a integração gravou (`venda`,
+       `fechamento`, `crediario_caixa`, `importacao`, as `ORIGENS_BAIXA_INTEGRACAO`) é 422 `ORIGEM_AUTOMATICA`; a baixa
+       manual numa parcela gerada pela venda (a caderneta) se estorna. A baixa já estornada é `BAIXA_JA_ESTORNADA` e a
+       baixa de estorno não se estorna (do núcleo). As gravações do receber, o estorno dos dois tipos (a compensação
+       mexe no receber) e a compensação rodam com a 7300001 (`travaVersao`), antes das travas das linhas.
+     - **O recibo** (`GET baixas/:id/recibo`): os dados da baixa (a pessoa com o CPF/CNPJ, a conta, a parcela "n/N", o
+       vencimento, o valor da parcela, o **saldo restante depois desta baixa** — o valor líquido menos o abatido das
+       baixas da parcela até ela, pela ordem do id —, o valor, a data, os juros, a multa, o desconto, a forma, a conta
+       corrente e se foi estornada); a baixa de estorno não tem recibo (422 `BAIXA_DE_ESTORNO`). O ERP renderiza o
+       template padrão em vigor na loja (`recibo_receber`/`recibo_pagar`) com o `valoresDoRecibo` do shared (o
+       catálogo `FINANCEIRO`, em R$ e dd/mm/aaaa; o estornado com "(ESTORNADA)" na descrição da conta). Para isso, o
+       `GET /templates-documentos/padrao` desses dois tipos passou a pedir `contas_receber.ver`/`contas_pagar.ver`
+       (`PERMISSAO_DO_PADRAO` do `templates.controller.ts`), como o recibo da venda pede `vendas.ver`.
+     - **O detalhe da conta** (`GET /contas-*/:id`) ganhou `parcelas[].baixas` (`BaixaParcelaDetalhe`, na ordem do id:
+       os valores, o abatido, a conta corrente e a forma com a descrição, a origem, `automatica` pelas
+       `ORIGENS_BAIXA_INTEGRACAO`, o estorno, quem gravou), de onde o F4-B9 tira o Estornar e o Imprimir recibo. A
+       conta corrente que o usuário não vê (a da empresa, sem loja, para quem não vê todas as lojas; D311 deixa a baixa
+       da loja cair nela) sai sem o `contaCorrenteId` e com a descrição genérica "outra conta corrente"
+       (`CONTA_CORRENTE_SEM_ACESSO`), como no extrato: o `detalheConta` recebe a sessão.
+     - **Migração 0037** (`0037_compensacao_baixas`, gerada pelo drizzle-kit; desvio do plano, que dizia "Migrações:
+       nenhuma"): só a coluna `baixas_financeiras.compensacao_de_id`, a FK, o índice e o CHECK. A tabela não desce ao
+       PDV e ainda não tem linha em produção (a baixa pela tela nasce aqui), então o CHECK entra validado. O `validate`
+       das FKs `not valid` da 0036 continua na migração do F4-B21 (agora a 0038 ou seguinte; os comentários do
+       `preparacoes-empresa.ts` foram corrigidos).
+     - Testes: `test/integracao/baixas-financeiras.test.ts` (o pronto: R$ 150,00 recusados numa parcela de R$ 100,00
+       com 20 dias de atraso, com o máximo de R$ 104,00 nos detalhes, a quitação com os juros e a multa sugeridos, os
+       movimentos, o recibo renderizado pelo template, o estorno, a lista de baixas no detalhe e o recibo marcado; dois
+       parciais seguidos sem a multa duas vezes; o pago menor que os juros com o abatido zero e os juros que faltaram na
+       próxima sugestão; o desconto; o pagar com a sugestão zero; a data futura; a forma inativa; duas baixas
+       concorrentes com 201 e 422 `PARCELA_QUITADA`; a conta corrente de outra loja 422 e a não visível 403; o 403 da
+       loja, o 404 do tipo e o 403 sem permissão; o lote com a quitada no meio recusado sem gravar nada e depois sem ela;
+       a compensação, o CHECK e a imutabilidade no banco, o estorno em par e o 403 com uma permissão só; a baixa
+       automática com `ORIGEM_AUTOMATICA` e a manual na caderneta estornada, com o crédito de volta), `baixas.spec.ts`
+       e `contratos.spec.ts` no shared.
 
 ## O que ainda não foi feito (Fase 0)
 

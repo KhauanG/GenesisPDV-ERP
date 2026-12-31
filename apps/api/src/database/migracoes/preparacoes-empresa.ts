@@ -241,7 +241,8 @@ export const FKS_GANCHOS_FINANCEIRO = [
  * Idempotente: só valida a que ainda está `not valid` (`pg_constraint.convalidated`), e a que não existe (banco antes
  * da 0036) é ignorada. Uma linha que aponta para um id inexistente (23503) não derruba a migração: a FK continua
  * `not valid` (valendo para as gravações novas) e o caso vira aviso. **Ainda não registrada**: a preparação roda antes
- * da migração da sua tag, então a da 0036 não veria a FK; o F4-B21 a registra na chave da 0037.
+ * da migração da sua tag, então a da 0036 não veria a FK; o F4-B21 a registra na chave da migração dele (a 0038 ou
+ * seguinte: a 0037 é a compensação do F4-B8).
  */
 export async function validarFksGanchosFinanceiro(
   cliente: pg.ClientBase,
@@ -287,7 +288,7 @@ export const PREPARACOES_MIGRACAO_EMPRESA: Readonly<Record<string, PreparacaoMig
     return relatoDiagnosticoFase3(await diagnosticoFase3(cliente), rows[0]?.ha ?? false);
   },
   // F4-B1b (decisão 307): o diagnóstico só de leitura das formas, das lojas e da multa, antes do esquema do financeiro.
-  // O `validarFksGanchosFinanceiro` entra na chave da 0037 (F4-B21).
+  // O `validarFksGanchosFinanceiro` entra na chave da migração do F4-B21 (a 0037 é a compensação do F4-B8).
   '0036_fase4_financeiro': async (cliente) => {
     const { rows } = await cliente.query<{ ha: boolean }>(
       'select exists (select 1 from lojas where excluido_em is null) as ha',
