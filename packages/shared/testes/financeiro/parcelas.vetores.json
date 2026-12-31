@@ -1,0 +1,454 @@
+{
+  "descricao": "Parcelas do financeiro (ERP 14.2; PDV 16.8; F4-B2): os mesmos casos que o parcelas.spec.ts passa pelo dividirEmParcelas, taxaAdquirente, dividirParcelas e parcelasCrediarioCaixa do shared e que o caixa confere no F4-B26. Centavos iguais com a sobra na primeira parte; a soma das partes é sempre o total. 'divisao' é a divisão pura (parcelas, taxa e gorjeta de cada parcela do cartão); 'taxa' é a taxa da adquirente (round(valor × taxa_pct / 100, 2), SYNC 10.2) repartida pelas parcelas; 'parcelas' é o gerador do ERP (mensal no mesmo dia do primeiro vencimento, quinzenal = 15 dias, a cada N dias); 'erros' são as recusas pelo código; 'caderneta' é o caixa: o primeiro vencimento em pdv.primeiro_vencimento_dias depois do dia da venda e os seguintes de 30 em 30 dias.",
+  "divisao": [
+    {
+      "nome": "a sobra na primeira",
+      "total": "100.00",
+      "n": 3,
+      "esperado": ["33.34", "33.33", "33.33"]
+    },
+    {
+      "nome": "divide exato",
+      "total": "90.00",
+      "n": 3,
+      "esperado": ["30.00", "30.00", "30.00"]
+    },
+    {
+      "nome": "poucos centavos: a primeira leva a sobra",
+      "total": "0.05",
+      "n": 3,
+      "esperado": ["0.03", "0.01", "0.01"]
+    },
+    {
+      "nome": "menos centavos que partes: zeros depois da primeira",
+      "total": "0.02",
+      "n": 3,
+      "esperado": ["0.02", "0.00", "0.00"]
+    },
+    {
+      "nome": "gorjeta zero",
+      "total": "0.00",
+      "n": 4,
+      "esperado": ["0.00", "0.00", "0.00", "0.00"]
+    },
+    {
+      "nome": "uma parte só",
+      "total": "10.00",
+      "n": 1,
+      "esperado": ["10.00"]
+    },
+    {
+      "nome": "total com mais casas arredonda antes",
+      "total": "10.005",
+      "n": 2,
+      "esperado": ["5.01", "5.00"]
+    },
+    {
+      "nome": "negativo (estorno): as partes negativas",
+      "total": "-100.00",
+      "n": 3,
+      "esperado": ["-33.34", "-33.33", "-33.33"]
+    },
+    {
+      "nome": "valor grande",
+      "total": "9999999999.99",
+      "n": 7,
+      "esperado": [
+        "1428571428.57",
+        "1428571428.57",
+        "1428571428.57",
+        "1428571428.57",
+        "1428571428.57",
+        "1428571428.57",
+        "1428571428.57"
+      ]
+    }
+  ],
+  "taxa": [
+    {
+      "nome": "taxa de 3,99% em 3 parcelas",
+      "valor": "150.00",
+      "taxaPct": "3.99",
+      "n": 3,
+      "esperado": {
+        "taxa": "5.99",
+        "partes": ["2.01", "1.99", "1.99"]
+      }
+    },
+    {
+      "nome": "taxa de meio centavo arredonda para cima",
+      "valor": "0.50",
+      "taxaPct": "1",
+      "n": 1,
+      "esperado": {
+        "taxa": "0.01",
+        "partes": ["0.01"]
+      }
+    },
+    {
+      "nome": "taxa zero",
+      "valor": "80.00",
+      "taxaPct": "0",
+      "n": 2,
+      "esperado": {
+        "taxa": "0.00",
+        "partes": ["0.00", "0.00"]
+      }
+    },
+    {
+      "nome": "taxa com 4 casas em 12 parcelas",
+      "valor": "1234.56",
+      "taxaPct": "2.4999",
+      "n": 12,
+      "esperado": {
+        "taxa": "30.86",
+        "partes": [
+          "2.59",
+          "2.57",
+          "2.57",
+          "2.57",
+          "2.57",
+          "2.57",
+          "2.57",
+          "2.57",
+          "2.57",
+          "2.57",
+          "2.57",
+          "2.57"
+        ]
+      }
+    }
+  ],
+  "parcelas": [
+    {
+      "nome": "mensal no dia 31: cai no último dia do mês curto e volta ao 31",
+      "total": "1000.00",
+      "n": 4,
+      "primeiroVencimento": "2026-01-31",
+      "intervalo": {
+        "tipo": "mensal"
+      },
+      "esperado": [
+        {
+          "numero": 1,
+          "vencimento": "2026-01-31",
+          "valor": "250.00"
+        },
+        {
+          "numero": 2,
+          "vencimento": "2026-02-28",
+          "valor": "250.00"
+        },
+        {
+          "numero": 3,
+          "vencimento": "2026-03-31",
+          "valor": "250.00"
+        },
+        {
+          "numero": 4,
+          "vencimento": "2026-04-30",
+          "valor": "250.00"
+        }
+      ]
+    },
+    {
+      "nome": "mensal em ano bissexto",
+      "total": "300.00",
+      "n": 3,
+      "primeiroVencimento": "2028-01-31",
+      "intervalo": {
+        "tipo": "mensal"
+      },
+      "esperado": [
+        {
+          "numero": 1,
+          "vencimento": "2028-01-31",
+          "valor": "100.00"
+        },
+        {
+          "numero": 2,
+          "vencimento": "2028-02-29",
+          "valor": "100.00"
+        },
+        {
+          "numero": 3,
+          "vencimento": "2028-03-31",
+          "valor": "100.00"
+        }
+      ]
+    },
+    {
+      "nome": "mensal atravessando o ano",
+      "total": "100.00",
+      "n": 3,
+      "primeiroVencimento": "2026-11-15",
+      "intervalo": {
+        "tipo": "mensal"
+      },
+      "esperado": [
+        {
+          "numero": 1,
+          "vencimento": "2026-11-15",
+          "valor": "33.34"
+        },
+        {
+          "numero": 2,
+          "vencimento": "2026-12-15",
+          "valor": "33.33"
+        },
+        {
+          "numero": 3,
+          "vencimento": "2027-01-15",
+          "valor": "33.33"
+        }
+      ]
+    },
+    {
+      "nome": "quinzenal: de 15 em 15 dias",
+      "total": "100.00",
+      "n": 3,
+      "primeiroVencimento": "2026-03-01",
+      "intervalo": {
+        "tipo": "quinzenal"
+      },
+      "esperado": [
+        {
+          "numero": 1,
+          "vencimento": "2026-03-01",
+          "valor": "33.34"
+        },
+        {
+          "numero": 2,
+          "vencimento": "2026-03-16",
+          "valor": "33.33"
+        },
+        {
+          "numero": 3,
+          "vencimento": "2026-03-31",
+          "valor": "33.33"
+        }
+      ]
+    },
+    {
+      "nome": "a cada 10 dias",
+      "total": "50.00",
+      "n": 2,
+      "primeiroVencimento": "2026-12-25",
+      "intervalo": {
+        "tipo": "dias",
+        "dias": 10
+      },
+      "esperado": [
+        {
+          "numero": 1,
+          "vencimento": "2026-12-25",
+          "valor": "25.00"
+        },
+        {
+          "numero": 2,
+          "vencimento": "2027-01-04",
+          "valor": "25.00"
+        }
+      ]
+    },
+    {
+      "nome": "parcela única",
+      "total": "75.18",
+      "n": 1,
+      "primeiroVencimento": "2026-05-05",
+      "intervalo": {
+        "tipo": "mensal"
+      },
+      "esperado": [
+        {
+          "numero": 1,
+          "vencimento": "2026-05-05",
+          "valor": "75.18"
+        }
+      ]
+    }
+  ],
+  "erros": [
+    {
+      "nome": "o valor não dá um centavo por parcela",
+      "total": "0.02",
+      "n": 3,
+      "primeiroVencimento": "2026-03-01",
+      "intervalo": {
+        "tipo": "mensal"
+      },
+      "codigo": "valor_insuficiente"
+    },
+    {
+      "nome": "valor zero",
+      "total": "0.00",
+      "n": 1,
+      "primeiroVencimento": "2026-03-01",
+      "intervalo": {
+        "tipo": "mensal"
+      },
+      "codigo": "valor_insuficiente"
+    },
+    {
+      "nome": "mais de 120 parcelas",
+      "total": "1000.00",
+      "n": 121,
+      "primeiroVencimento": "2026-03-01",
+      "intervalo": {
+        "tipo": "mensal"
+      },
+      "codigo": "quantidade_invalida"
+    },
+    {
+      "nome": "zero parcelas",
+      "total": "1000.00",
+      "n": 0,
+      "primeiroVencimento": "2026-03-01",
+      "intervalo": {
+        "tipo": "mensal"
+      },
+      "codigo": "quantidade_invalida"
+    },
+    {
+      "nome": "data que não existe",
+      "total": "100.00",
+      "n": 2,
+      "primeiroVencimento": "2026-02-30",
+      "intervalo": {
+        "tipo": "mensal"
+      },
+      "codigo": "data_invalida"
+    },
+    {
+      "nome": "intervalo de zero dias",
+      "total": "100.00",
+      "n": 2,
+      "primeiroVencimento": "2026-03-01",
+      "intervalo": {
+        "tipo": "dias",
+        "dias": 0
+      },
+      "codigo": "intervalo_invalido"
+    },
+    {
+      "nome": "intervalo de 366 dias",
+      "total": "100.00",
+      "n": 2,
+      "primeiroVencimento": "2026-03-01",
+      "intervalo": {
+        "tipo": "dias",
+        "dias": 366
+      },
+      "codigo": "intervalo_invalido"
+    }
+  ],
+  "caderneta": [
+    {
+      "nome": "caderneta em 3 vezes, primeiro em 30 dias (o padrão)",
+      "diaVenda": "2026-12-30",
+      "valor": "90.00",
+      "n": 3,
+      "primeiroVencimentoDias": 30,
+      "esperado": [
+        {
+          "numero": 1,
+          "vencimento": "2027-01-29",
+          "valor": "30.00"
+        },
+        {
+          "numero": 2,
+          "vencimento": "2027-02-28",
+          "valor": "30.00"
+        },
+        {
+          "numero": 3,
+          "vencimento": "2027-03-30",
+          "valor": "30.00"
+        }
+      ]
+    },
+    {
+      "nome": "caderneta com sobra de centavos",
+      "diaVenda": "2026-01-31",
+      "valor": "100.00",
+      "n": 3,
+      "primeiroVencimentoDias": 30,
+      "esperado": [
+        {
+          "numero": 1,
+          "vencimento": "2026-03-02",
+          "valor": "33.34"
+        },
+        {
+          "numero": 2,
+          "vencimento": "2026-04-01",
+          "valor": "33.33"
+        },
+        {
+          "numero": 3,
+          "vencimento": "2026-05-01",
+          "valor": "33.33"
+        }
+      ]
+    },
+    {
+      "nome": "caderneta em 1 vez, primeiro em 15 dias",
+      "diaVenda": "2026-02-20",
+      "valor": "42.37",
+      "n": 1,
+      "primeiroVencimentoDias": 15,
+      "esperado": [
+        {
+          "numero": 1,
+          "vencimento": "2026-03-07",
+          "valor": "42.37"
+        }
+      ]
+    },
+    {
+      "nome": "caderneta atravessando fevereiro de ano bissexto",
+      "diaVenda": "2028-01-30",
+      "valor": "250.00",
+      "n": 2,
+      "primeiroVencimentoDias": 30,
+      "esperado": [
+        {
+          "numero": 1,
+          "vencimento": "2028-02-29",
+          "valor": "125.00"
+        },
+        {
+          "numero": 2,
+          "vencimento": "2028-03-30",
+          "valor": "125.00"
+        }
+      ]
+    }
+  ],
+  "errosCaderneta": [
+    {
+      "nome": "primeiro vencimento em 0 dias (venceria no dia da venda)",
+      "diaVenda": "2026-12-30",
+      "valor": "90.00",
+      "n": 3,
+      "primeiroVencimentoDias": 0,
+      "codigo": "intervalo_invalido"
+    },
+    {
+      "nome": "primeiro vencimento em 366 dias",
+      "diaVenda": "2026-12-30",
+      "valor": "90.00",
+      "n": 3,
+      "primeiroVencimentoDias": 366,
+      "codigo": "intervalo_invalido"
+    },
+    {
+      "nome": "dia da venda que não existe",
+      "diaVenda": "2026-02-30",
+      "valor": "90.00",
+      "n": 3,
+      "primeiroVencimentoDias": 30,
+      "codigo": "data_invalida"
+    }
+  ]
+}

@@ -33,6 +33,15 @@ import {
   uuid,
   varchar,
 } from 'drizzle-orm/pg-core';
+import {
+  NATUREZAS_MOVIMENTO_CONTA_CORRENTE,
+  ORIGENS_BAIXA_FINANCEIRA,
+  ORIGENS_CONTA_FINANCEIRA,
+  ORIGENS_CONTA_SEM_PESSOA,
+  ORIGENS_MOVIMENTO_CONTA_CORRENTE,
+  SITUACOES_PARCELA_FINANCEIRA,
+  TIPOS_CONTA_FINANCEIRA,
+} from '@genesis/shared';
 import { colunasAutoria, colunasPadrao, timestamptz } from '../../colunas.js';
 import { usuarios } from './acesso.js';
 import { lojas } from './estrutura.js';
@@ -43,97 +52,9 @@ import { pagamentosVenda, vendas } from './vendas.js';
 const listaSql = (valores: readonly string[]) => sql.raw(valores.map((v) => `'${v}'`).join(','));
 const dinheiro = (nome: string) => numeric(nome, { precision: 15, scale: 2 });
 
-export const TIPOS_CONTA_FINANCEIRA = ['pagar', 'receber'] as const;
-
-/**
- * De onde a conta vem (a lista completa do plano da Fase 4 › Padrões, que corrige a ERP 14.1): o lançamento manual, os
- * documentos do ERP (recebimento, NF-e de fornecedor), a integração das vendas e do caixa (venda, sessão, quebra e
- * sobra do fechamento, baixa interna, o estorno da venda consolidada, a devolução, a adquirente no recebimento de
- * crediário com cartão), a recorrência, a renegociação, a importação das contas em aberto, o crédito do cliente que
- * pagou a mais (F4-Q10) e as integrações externas.
- */
-export const ORIGENS_CONTA_FINANCEIRA = [
-  'manual',
-  'recebimento',
-  'nota_entrada',
-  'venda',
-  'sessao_caixa',
-  'fechamento_caixa',
-  'baixa_interna',
-  'estorno_venda',
-  'devolucao',
-  'recebimento_crediario',
-  'recorrencia',
-  'renegociacao',
-  'importacao',
-  'credito_cliente',
-  'integracao',
-] as const;
-
-/**
- * Origens em que a conta dispensa a pessoa (`ck_contas_financeiras_pessoa`): o cartão não tem pessoa (a adquirente é
- * uma conta corrente, `conta_corrente_prevista_id`), a sessão, a quebra e a sobra do caixa, a baixa interna, o estorno
- * consolidado, a devolução ao consumidor final e a adquirente do recebimento de crediário. Nas outras, a pessoa é
- * obrigatória.
- */
-export const ORIGENS_CONTA_SEM_PESSOA = [
-  'venda',
-  'sessao_caixa',
-  'fechamento_caixa',
-  'baixa_interna',
-  'estorno_venda',
-  'devolucao',
-  'recebimento_crediario',
-] as const;
-
-/**
- * Origens em que o `valor` da parcela em aberto e sem baixa muda (`tg_parcelas_financeiras_edicao`, MD 3.9.5; README da
- * API › decisão 306): as contas lançadas pela mão, isto é, a manual, a recorrência ("Alterar valor a partir de <mês>",
- * F4-B10) e a renegociação. O valor das outras é o do documento ou da integração que as gerou (o recebimento e a NF-e,
- * ERP 14.2; as do caixa e a importação, plano da Fase 4 › "O que a mão não desfaz"; o crédito do cliente, que é o
- * excedente da baixa; as integrações externas): muda-se o documento ou estorna-se. O SQL do trigger repete a lista
- * (o teste de integração percorre as origens contra ela).
- */
-export const ORIGENS_CONTA_VALOR_EDITAVEL = [
-  'manual',
-  'recorrencia',
-  'renegociacao',
-] as const satisfies readonly (typeof ORIGENS_CONTA_FINANCEIRA)[number][];
-
-/** Gravadas (MD 3.9.5); a Atrasada é derivada. `boleto_enviado` fica para a Fase 7, sem uso. */
-export const SITUACOES_PARCELA_FINANCEIRA = [
-  'em_aberto',
-  'parcial',
-  'quitada',
-  'boleto_enviado',
-  'renegociada',
-  'cancelada',
-] as const;
-
-/** Quem gravou a baixa: as telas (uma e em lote), a integração (venda, fechamento, crediário do caixa) e as outras. */
-export const ORIGENS_BAIXA_FINANCEIRA = [
-  'manual',
-  'lote',
-  'venda',
-  'fechamento',
-  'crediario_caixa',
-  'compensacao',
-  'importacao',
-] as const;
-
-export const NATUREZAS_MOVIMENTO_CONTA_CORRENTE = ['entrada', 'saida'] as const;
-
-/** De onde o movimento vem; o `origem_id` é sempre o documento que move o dinheiro (a baixa, o `movimento_caixa`…). */
-export const ORIGENS_MOVIMENTO_CONTA_CORRENTE = [
-  'baixa',
-  'manual',
-  'transferencia',
-  'sangria',
-  'reforco',
-  'abertura',
-  'estorno',
-  'devolucao',
-] as const;
+// As listas dos CHECKs (`tipo`, `origem`, `situacao`, `natureza`) e da pessoa dispensada são as dos contratos do shared
+// (`packages/shared/src/financeiro/contratos.ts`, F4-B2; README da API › decisão 308), com a explicação de cada valor:
+// o CHECK e o zod das telas leem a mesma lista.
 
 export const TERMINOS_COBRANCA_RECORRENTE = ['apos_n_meses', 'em_data', 'indeterminado'] as const;
 

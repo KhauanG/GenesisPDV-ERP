@@ -215,7 +215,8 @@ O que as fases anteriores já entregaram e que a Fase 4 usa, e o que falta, por 
 **Ainda não respondidas.** Enquanto a pergunta não for respondida, vale a **recomendação (★)**, implementada de forma
 **configurável** quando há chave (padrão pela recomendação até o dono responder). O dono responde "1A, 2B…" pelo número da
 pergunta (F4-Q1 = 1, F4-Q2 = 2…). Cada resposta vai para `docs/planos/decisoes-do-dono.md` e para a tabela do roadmap §16: a D8
-e a D9 com o número que já têm, as demais na **D296 a D308** (a D5, aberta, é só lembrada).
+e a D9 com o número que já têm, as demais na **D296 a D309** (a D5, aberta, é só lembrada; a F4-Q16 = D309 nasceu na revisão
+do F4-B2).
 
 **Contexto da Ice Beer que vale para todas:** nenhuma loja usa o Genesis ainda (D286); hoje o financeiro roda no Nuvem3 e as
 contas em aberto vêm de lá depois desta fase (roadmap 15.1 e 15.2); não há gerentes, e quem libera no balcão é o dono ou o
@@ -253,6 +254,7 @@ Em cada pergunta, "na loja" diz o que muda para quem está no balcão ou no escr
 | **F4-Q13 (D306)** | Quem mexe no financeiro: os perfis de sistema | **★(A)** Nada muda: o perfil "Financeiro" e o Master têm tudo (contas a pagar, a receber, contas correntes, plano de contas); o Gerente e o Encarregado não veem contas; o dono dá a permissão a quem quiser. Nenhuma permissão nova no catálogo: cancelar parcela usa `contas_*.excluir`, renegociar usa `contas_*.criar` e `contas_*.editar`, a importação das contas usa `contas_*.criar` do tipo de cada linha, e ligar a integração e o reprocessamento usam `configuracoes.editar` e `contas_receber.criar`. (B) Gerente e Encarregado veem e baixam contas a receber (a caderneta no escritório da loja). | Com (A), só o escritório vê o financeiro; o caixa continua recebendo a caderneta pelo F11 › R. | F4-B7 |
 | **F4-Q14 (D307)** | As contas em aberto do Nuvem3 (principalmente a **caderneta** dos clientes) | **★(A)** Importação por planilha no ERP, num modelo do Genesis (cliente pelo CPF/CNPJ, documento, vencimento, valor, já pago), com ensaio numa cópia antes; os saldos descem aos caixas. (B) Lançamento à mão, conta por conta. | Com (A), o caixa já conhece o fiado de cada cliente no primeiro dia do crediário no Genesis. | F4-B11 |
 | **F4-Q15 (D308)** | "Enviar cobrança" por e-mail na conta a receber | **★(A)** Fora da Fase 4: vai junto com o WhatsApp e o boleto (Fase 7); nesta fase sai o recibo impresso. (B) Já o e-mail (pelo template `email_cliente` e o envio de e-mail que já existe). | Com (A), a cobrança continua por telefone ou pessoalmente. | — |
+| **F4-Q16 (D309)** | A baixa **menor que os juros** (o cliente paga só um pouco de uma parcela atrasada): os juros que ficaram sem pagar continuam devidos? A regra dos Padrões conta os juros "desde a última baixa válida", e uma baixa de R$ 0,01 apagaria os juros de meses (a revisão do F4-B2 achou). | **★(A)** Sim: o período dos juros só fecha com a baixa que **chega ao principal** (abate alguma coisa do saldo); a que fica toda nos juros e na multa não muda a data, e os juros que ela pagou saem do total do período (`resumoBaixas`: `inicioJuros` e `jurosPagosPeriodo`). Dispensar juros continua explícito: editar os juros no modal do ERP ou o desconto; no caixa, com `pdv.crediario.desconto_juros`. Sem chave (é a regra do cálculo). (B) Toda baixa fecha o período, como estava: os juros não pagos somem. | Com (A), receber R$ 0,01 hoje e o resto amanhã não tira os juros do cliente; com (B), tira, sem permissão nem desconto registrado. | F4-B2 (feito com (A)), F4-B8, F4-B25, F4-B26 |
 
 ### Padrões aplicados sem pergunta (registrar nos READMEs como "padrão até a confirmação do dono")
 
@@ -267,12 +269,16 @@ Em cada pergunta, "na loja" diz o que muda para quem está no balcão ou no escr
   única baixa) e Parcial → Em aberto (estorno de todas).
 - **Baixa:** `valor_abatido = valor_pago − juros − multa + desconto` (coluna gerada, MD 3.9.6); numa baixa parcial, juros e multa
   são pagos antes do principal (a mesma ordem do recebimento no caixa, PDV 16.13): os juros e a multa **gravados** são
-  `min(sugerido, valor_pago − desconto)`, então o abatido nunca é negativo (`ck_baixas_financeiras_abatido`: `valor_abatido >= 0`
+  `min(sugerido, valor_pago + desconto)` (os juros primeiro e a multa com o resto; o F4-B2 trocou o `− desconto` que estava aqui
+  pelo `+`, o limite do CHECK e do zod: com o `−`, a quitação com desconto maior que metade do saldo cortava os juros e abatia
+  mais que o saldo), então o abatido nunca é negativo (`ck_baixas_financeiras_abatido`: `valor_abatido >= 0`
   na baixa normal, `<= 0` só no estorno) e o desconto fica limitado a `saldo + juros + multa`. A baixa de estorno tem os valores
   negativos e aponta `estorno_de_id`; nada é apagado.
 - **Juros e multa** (`financeiro.juros_mes_pct`, `financeiro.multa_pct`): juros simples pró-rata dia sobre o **saldo do principal**
   da parcela, `saldo × juros_mes_pct / 100 / 30 × dias`, com os dias corridos **desde a maior data entre o vencimento e a última
-  baixa válida da parcela** no fuso da loja (o pagamento parcial não volta a cobrar o período já pago); multa **uma vez por parcela**:
+  baixa válida da parcela que abateu principal** no fuso da loja (o pagamento parcial não volta a cobrar o período já pago), menos
+  os juros já pagos no período pelas baixas que ficaram só nos juros e na multa (a baixa menor que os juros não encerra o período;
+  F4-Q16 = D309, padrão (A) até a confirmação do dono); multa **uma vez por parcela**:
   `saldo × multa_pct / 100` quando há atraso, menos a multa já paga nas baixas válidas (zero quando já paga; volta com o estorno);
   arredondamento a centavo pela regra única (`dec` no shared, `Arredondamento` no PDV). A função é **uma só**, no shared, com vetores
   JSON que o PDV confere (paridade C#, como os preços), inclusive dois pagamentos parciais seguidos, o pagamento no dia do vencimento e
@@ -586,7 +592,7 @@ não vê nada (nenhuma tabela nova desce) e nenhuma tela muda. Ordem: F4-B1 → 
   - `situacaoParcela(parcela, hojeNaLoja)` com a Atrasada derivada; `saldoParcela`;
   - `jurosMulta(saldoPrincipal, vencimento, ultimaBaixa, multaJaPaga, dataPagamento, jurosMesPct, multaPct)` (Padrões: os juros desde a
     maior data entre o vencimento e a última baixa válida; a multa uma vez por parcela) e `limitarJurosMulta(sugerido, valorPago,
-    desconto)` (o abatido nunca negativo);
+    desconto)` (o abatido nunca negativo); feito com um objeto de entrada e o período dos juros da F4-Q16 (veja o "Feito");
   - `atrasoCredito(maiorAtrasoDias, saldoVencido, calculadoEm, hoje)` e `bloqueadoPorAtraso(atraso, diasBloqueio)` (atraso > N; SYNC
     14.1 item 5; Padrões);
   - `alocarRecebimento(parcelas, valor | selecionadas, hoje, chaves)`: em FIFO pelo valor **ou** pelas parcelas que o operador
@@ -607,6 +613,19 @@ não vê nada (nenhuma tabela nova desce) e nenhuma tela muda. Ordem: F4-B1 → 
   (um vencimento antes e um depois de 22/02/2025).
 - **Pronto:** as regras usadas pela API, pelo ERP e (pelos vetores) pelo PDV, sem nenhuma conta de dinheiro fora delas.
 - **Depende de:** nada.
+- **Feito (31/12/2026, PR-31; README da API › decisões 308 e 309).** Desvios e acréscimos: as listas dos CHECKs do
+  financeiro mudaram para `financeiro/contratos.ts` e o esquema Drizzle as importa (o `drizzle-kit generate` sem diferença),
+  para o CHECK e o zod não divergirem (por isso o bloco toca `financeiro-lancamentos.ts` e o import do
+  `migracao-financeiro.test.ts`); o `lerCodigoPagamento(texto, hoje?)` ganhou o dia de referência, que escolhe o ciclo do
+  fator mais perto dele; a mais: `taxaAdquirente`, `resumoBaixas` (o saldo, a contagem, o início dos juros, os juros pagos no
+  período e a multa paga, só das baixas válidas), `situacaoPelasBaixas` (a situação gravada depois da baixa e do estorno; a
+  baixa só de juros e multa deixa Parcial), `maximoValorPago`, `atrasoParcela`, `valorAbatido` e os rótulos das situações. O
+  quinzenal é de 15 em 15 dias; no `limitarJurosMulta`, os juros vêm antes da multa, até `valor_pago + desconto` (Padrões ›
+  Baixa, corrigido). Da revisão: o `jurosMulta` recebe um objeto (`inicioJuros`, `jurosPagosPeriodo`, `multaJaPaga`), e a baixa
+  menor que os juros **não** encerra o período (os juros não pagos continuam devidos, como a multa; F4-Q16 = D309, padrão (A));
+  o `alocarRecebimento` exige os três por parcela, que o espelho do caixa ainda não tem (pendência do F4-B21/B22). O
+  `parcelasMensaisVenda` das vendas continua com a sua conta de centavos (um ciclo de módulos), conferida igual ao
+  `dividirEmParcelas` por teste. Os vetores ficam prontos para o F4-B26 (o `.csproj` do PDV ainda não os liga).
 
 #### F4-B3 – Núcleo de lançamentos e baixas na API (ERP 14.4, 14.7; MD 3.9.3 a 3.9.6, 3.5.3, 3.5.5)
 - **Tamanho:** G · **Rigor:** completo (dinheiro, grava e estorna documento)
@@ -1198,6 +1217,13 @@ F4-B21 → F4-B22 → F4-B23 → F4-B23b → F4-B24 → F4-B25 → F4-B25b.
   inteira: **cada tag (o próprio código dela) contra a API desta árvore com a integração ligada**, vendendo e sincronizando sem tocar nas
   tabelas novas.
 - **Pronto:** contratos e tabelas prontos para os handlers, sem nada anunciado.
+- **Pendência do F4-B2 (revisão):** o `alocarRecebimento` exige, por parcela, o `inicioJuros`, os `jurosPagosPeriodo` e a
+  `multaPaga` (`resumoBaixas`; README da API › decisão 308), e o espelho `parcelas_credito_pessoas` (MD 3.5.5) não os tem: sem
+  eles o caixa cobraria de novo os juros desde o vencimento e a multa da parcela que já teve baixa parcial, e o F4-B25 grava o
+  que o caixa calculou. Recomendação: três colunas novas no espelho (`inicio_juros date`, `juros_pagos_periodo` e `multa_paga
+  numeric(15,2)`), calculadas pela nuvem com o `resumoBaixas` na mesma transação da baixa (F4-B22) e no `Esquema.g.cs`; o PDV
+  instalado ignora as colunas que não conhece (conferir na matriz). Muda o protocolo do espelho: registrar como pergunta ao dono
+  (ou padrão até a confirmação) se o desenho for outro.
 - **Depende de:** F4-B1b, F4-B2.
 
 #### F4-B22 – Projeção do crédito e tarefa diária de atraso (MD 3.5.3, 3.5.5; roadmap › API)
@@ -1222,6 +1248,9 @@ F4-B21 → F4-B22 → F4-B23 → F4-B23b → F4-B24 → F4-B25 → F4-B25b.
   cliente só com o limite padrão: desce quando tem compra na loja ou "Manter no PDV", não desce sem motivo (Padrões, relevância); a carga
   com a massa de pessoas do F3-B66 (tempo e trava medidos).
 - **Pronto:** o cliente com parcela de 31 dias de atraso aparece bloqueado no caixa (pelo espelho e pela regra derivada).
+- **Pendência do F4-B2 (revisão):** a projeção `parcelas_credito_pessoas` leva o início dos juros, os juros pagos no período e a
+  multa paga de cada parcela (pelo `resumoBaixas`, na baixa e no estorno), como o F4-B21 decidir; o teste: a baixa parcial no
+  escritório e o espelho do caixa com os três atualizados.
 - **Depende de:** F4-B3, F4-B21.
 
 #### F4-B23 – Consulta e reserva de crédito online (SYNC 14.1; MD 3.9.9; roadmap › API; F4-Q12)
@@ -1324,6 +1353,10 @@ F4-B21 → F4-B22 → F4-B23 → F4-B23b → F4-B24 → F4-B25 → F4-B25b.
   idempotente; a nuvem calculando juros diferentes (o alerta, com as baixas do caixa mantidas); a versão do tipo **não aparece** em
   `versoes_schema` (o teste do anúncio).
 - **Pronto:** a nuvem recebe recebimentos de crediário de um caixa de teste, sem o PDV instalado ver o tipo.
+- **Pendência do F4-B2 (revisão):** "sem recalcular" quer dizer que os juros e a multa do caixa valem; a nuvem só compara com o
+  `jurosMulta` das baixas de agora para o alerta. Então o caixa precisa ter calculado com o período e a multa paga certos
+  (F4-B21/B22/B26); com o espelho velho (offline) a diferença fica gravada e só avisa. Se o dono preferir, o handler limita os
+  juros e a multa do caixa aos da nuvem e manda a diferença ao principal ou ao crédito do cliente: decidir aqui, com a pergunta.
 - **Depende de:** F4-B8, F4-B21, F4-B22.
 
 #### F4-B25b – Cancelamento do recebimento e o calculado do fechamento
@@ -1388,6 +1421,8 @@ continuam "Indisponível"), e a API nova continua aceitando as tags da matriz. *
   pessoa inativa, sem CPF/CNPJ, o funcionário sem a categoria, e o atraso no limite exato (N dias passa, N+1 bloqueia) com o espelho
   calculado há alguns dias; a senha com 5 erros e o desbloqueio em 30 min (relógio falso); a pessoa local com o limite padrão.
 - **Pronto:** o caixa calcula o disponível e as recusas igual à nuvem nos vetores.
+- **Pendência do F4-B2 (revisão):** os vetores `juros-multa` e `recebimento` têm o `inicioJuros`, os `jurosPagosPeriodo` e a
+  `multaPaga` em cada parcela (obrigatórios); o Core do caixa os lê do espelho (F4-B21/B22), nunca nulo e zero no lugar.
 - **Depende de:** F4-B2, F4-B22.
 
 #### F4-B27 – Pagamento a prazo no caixa: Core, Data e Sync (PDV 16.8 a 16.10; SYNC 14.1, 14.2; D9)
@@ -1461,6 +1496,9 @@ continuam "Indisponível"), e a API nova continua aceitando as tags da matriz. *
   dinheiro; o fechamento cego); o evento validado pelo esquema do shared; integração do Sync (o tipo não anunciado fica na outbox
   esperando, anunciado sai; o recebimento feito offline sobe ao reconectar).
 - **Pronto:** o critério da PDV 16.13 no caixa: R$ 150,00 contra 3 × R$ 100,00 e a gaveta com os R$ 150,00.
+- **Pendência do F4-B2 (revisão):** os juros e a multa de cada parcela no F11 › R saem do `inicioJuros`, dos `jurosPagosPeriodo` e
+  da `multaPaga` do espelho (F4-B21/B22); um teste com a parcela que já teve baixa parcial no escritório (a multa não volta, os
+  juros contam do período).
 - **Depende de:** F4-B25, F4-B26.
 
 #### F4-B28b – Recibo e cancelamento do recebimento no caixa (PDV 16.13)
@@ -1536,7 +1574,7 @@ continuam "Indisponível"), e a API nova continua aceitando as tags da matriz. *
   - o **levantamento de 3 opções de TEF e de PSP do PIX** que a recomendação da D5 promete (`docs/planos/levantamento-tef-pix.md`:
     custo, integração com o caixa Windows, homologação, suporte), para o dono decidir no começo da Fase 6; a contratação e a homologação
     são do dono (Fora da Fase 4);
-  - o roadmap (Fase 4 concluída, os itens de §15.2), as decisões D8, D9 e D296–D308 respondidas, `docs/andamento.md`.
+  - o roadmap (Fase 4 concluída, os itens de §15.2), as decisões D8, D9 e D296–D309 respondidas, `docs/andamento.md`.
 - **Arquivos:** `docs/**`, `apps/erp-web/src/**` (textos).
 - **Migrações:** nenhuma.
 - **Testes:** os do ERP com os textos novos; a verificação local.
@@ -1621,7 +1659,7 @@ continuam "Indisponível"), e a API nova continua aceitando as tags da matriz. *
 
 ## Decisões e documentos que este plano atualiza
 
-- **Roadmap §16:** a D8 e a D9 respondidas; a **D296 a D308** novas (F4-Q3 a F4-Q15); a D5 continua aberta para a Fase 6.
+- **Roadmap §16:** a D8 e a D9 respondidas; a **D296 a D309** novas (F4-Q3 a F4-Q16); a D5 continua aberta para a Fase 6.
 - **`docs/planos/decisoes-do-dono.md`:** cada resposta, com a data.
 - **READMEs:** as decisões técnicas da API (a partir da 304: o núcleo do financeiro, as chaves de idempotência, a integração e o retroativo, o
   crédito online, os handlers do crediário), do ERP (a partir da 138: a árvore reutilizável, a seleção na `Listagem`, o seletor de conta

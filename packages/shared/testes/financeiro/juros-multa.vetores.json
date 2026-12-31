@@ -1,0 +1,680 @@
+{
+  "descricao": "Juros e multa do atraso (ERP 14.4; PDV 16.13; F4-B2): os mesmos casos que o juros.spec.ts passa pelo jurosMulta, pelo limitarJurosMulta e pelo resumoBaixas do shared e que o caixa confere no F4-B26. Juros simples pró-rata dia sobre o saldo do principal (saldo × juros_mes_pct × dias / 3000), desde o início do período (a maior data entre o vencimento e a última baixa válida que abateu principal), menos os juros já pagos no período pelas baixas sem principal (F4-Q16 = D309); multa uma vez por parcela (saldo × multa_pct / 100 menos a já paga). Valores em texto decimal; percentuais em %; datas no fuso da loja. 'jurosMulta' são as sugestões; 'limitar' os gravados numa baixa (juros, depois multa, até o valor pago mais o desconto, o limite do CHECK e do zod); 'sequencias' aplicam baixas e estornos em ordem sobre uma parcela (o saldo, o início dos juros, os juros pagos no período e a multa paga saem só das baixas válidas).",
+  "jurosMulta": [
+    {
+      "nome": "no dia do vencimento: nem juros nem multa",
+      "saldoPrincipal": "100.00",
+      "vencimento": "2026-03-10",
+      "inicioJuros": null,
+      "jurosPagosPeriodo": "0.00",
+      "multaJaPaga": "0.00",
+      "dataPagamento": "2026-03-10",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "juros": "0.00",
+        "multa": "0.00",
+        "diasJuros": 0
+      }
+    },
+    {
+      "nome": "antes do vencimento: nem juros nem multa",
+      "saldoPrincipal": "100.00",
+      "vencimento": "2026-03-10",
+      "inicioJuros": null,
+      "jurosPagosPeriodo": "0.00",
+      "multaJaPaga": "0.00",
+      "dataPagamento": "2026-03-05",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "juros": "0.00",
+        "multa": "0.00",
+        "diasJuros": 0
+      }
+    },
+    {
+      "nome": "um dia de atraso: juros de um dia e a multa inteira",
+      "saldoPrincipal": "100.00",
+      "vencimento": "2026-03-10",
+      "inicioJuros": null,
+      "jurosPagosPeriodo": "0.00",
+      "multaJaPaga": "0.00",
+      "dataPagamento": "2026-03-11",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "juros": "0.07",
+        "multa": "2.00",
+        "diasJuros": 1
+      }
+    },
+    {
+      "nome": "20 dias de atraso (o pronto do F4-B8)",
+      "saldoPrincipal": "100.00",
+      "vencimento": "2026-03-10",
+      "inicioJuros": null,
+      "jurosPagosPeriodo": "0.00",
+      "multaJaPaga": "0.00",
+      "dataPagamento": "2026-03-30",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "juros": "1.33",
+        "multa": "2.00",
+        "diasJuros": 20
+      }
+    },
+    {
+      "nome": "baixa com principal depois do vencimento: juros desde ela, multa já paga",
+      "saldoPrincipal": "53.33",
+      "vencimento": "2026-03-10",
+      "inicioJuros": "2026-03-30",
+      "jurosPagosPeriodo": "0.00",
+      "multaJaPaga": "2.00",
+      "dataPagamento": "2026-04-09",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "juros": "0.36",
+        "multa": "0.00",
+        "diasJuros": 10
+      }
+    },
+    {
+      "nome": "baixa com principal antes do vencimento: juros desde o vencimento",
+      "saldoPrincipal": "60.00",
+      "vencimento": "2026-03-10",
+      "inicioJuros": "2026-03-01",
+      "jurosPagosPeriodo": "0.00",
+      "multaJaPaga": "0.00",
+      "dataPagamento": "2026-03-15",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "juros": "0.20",
+        "multa": "1.20",
+        "diasJuros": 5
+      }
+    },
+    {
+      "nome": "multa paga em parte: cobra só o que falta",
+      "saldoPrincipal": "100.00",
+      "vencimento": "2026-03-10",
+      "inicioJuros": "2026-03-12",
+      "jurosPagosPeriodo": "0.00",
+      "multaJaPaga": "0.50",
+      "dataPagamento": "2026-03-20",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "juros": "0.53",
+        "multa": "1.50",
+        "diasJuros": 8
+      }
+    },
+    {
+      "nome": "meio centavo dos juros arredonda para cima",
+      "saldoPrincipal": "7.50",
+      "vencimento": "2026-03-10",
+      "inicioJuros": null,
+      "jurosPagosPeriodo": "0.00",
+      "multaJaPaga": "0.00",
+      "dataPagamento": "2026-03-11",
+      "jurosMesPct": "2",
+      "multaPct": "0",
+      "esperado": {
+        "juros": "0.01",
+        "multa": "0.00",
+        "diasJuros": 1
+      }
+    },
+    {
+      "nome": "meio centavo da multa arredonda para cima",
+      "saldoPrincipal": "0.25",
+      "vencimento": "2026-03-10",
+      "inicioJuros": null,
+      "jurosPagosPeriodo": "0.00",
+      "multaJaPaga": "0.00",
+      "dataPagamento": "2026-03-11",
+      "jurosMesPct": "0",
+      "multaPct": "2",
+      "esperado": {
+        "juros": "0.00",
+        "multa": "0.01",
+        "diasJuros": 1
+      }
+    },
+    {
+      "nome": "saldo zero: nada a cobrar",
+      "saldoPrincipal": "0.00",
+      "vencimento": "2026-03-10",
+      "inicioJuros": null,
+      "jurosPagosPeriodo": "0.00",
+      "multaJaPaga": "0.00",
+      "dataPagamento": "2026-04-10",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "juros": "0.00",
+        "multa": "0.00",
+        "diasJuros": 0
+      }
+    },
+    {
+      "nome": "sem juros na chave: só a multa",
+      "saldoPrincipal": "100.00",
+      "vencimento": "2026-03-10",
+      "inicioJuros": null,
+      "jurosPagosPeriodo": "0.00",
+      "multaJaPaga": "0.00",
+      "dataPagamento": "2026-04-10",
+      "jurosMesPct": "0",
+      "multaPct": "2",
+      "esperado": {
+        "juros": "0.00",
+        "multa": "2.00",
+        "diasJuros": 31
+      }
+    },
+    {
+      "nome": "percentuais com casas e atraso longo",
+      "saldoPrincipal": "1234.56",
+      "vencimento": "2026-01-15",
+      "inicioJuros": null,
+      "jurosPagosPeriodo": "0.00",
+      "multaJaPaga": "0.00",
+      "dataPagamento": "2026-03-01",
+      "jurosMesPct": "1.5",
+      "multaPct": "1.9999",
+      "esperado": {
+        "juros": "27.78",
+        "multa": "24.69",
+        "diasJuros": 45
+      }
+    },
+    {
+      "nome": "pagamento retroativo antes da última baixa com principal: juros zero",
+      "saldoPrincipal": "80.00",
+      "vencimento": "2026-03-10",
+      "inicioJuros": "2026-03-25",
+      "jurosPagosPeriodo": "0.00",
+      "multaJaPaga": "2.00",
+      "dataPagamento": "2026-03-20",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "juros": "0.00",
+        "multa": "0.00",
+        "diasJuros": 0
+      }
+    },
+    {
+      "nome": "juros já pagos no período (a baixa de um centavo) saem da sugestão, sem apagar os 181 dias",
+      "saldoPrincipal": "1000.00",
+      "vencimento": "2026-01-01",
+      "inicioJuros": null,
+      "jurosPagosPeriodo": "0.01",
+      "multaJaPaga": "0.00",
+      "dataPagamento": "2026-07-01",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "juros": "120.66",
+        "multa": "20.00",
+        "diasJuros": 181
+      }
+    },
+    {
+      "nome": "juros pagos no período acima dos do período: zero, nunca negativo",
+      "saldoPrincipal": "100.00",
+      "vencimento": "2026-03-10",
+      "inicioJuros": null,
+      "jurosPagosPeriodo": "5.00",
+      "multaJaPaga": "2.00",
+      "dataPagamento": "2026-03-11",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "juros": "0.00",
+        "multa": "0.00",
+        "diasJuros": 1
+      }
+    }
+  ],
+  "limitar": [
+    {
+      "nome": "pago menor que os juros: grava o pago nos juros e abate zero (o resto dos juros continua devido)",
+      "sugerido": {
+        "juros": "8.00",
+        "multa": "2.00"
+      },
+      "valorPago": "5.00",
+      "desconto": "0.00",
+      "esperado": {
+        "juros": "5.00",
+        "multa": "0.00",
+        "valorAbatido": "0.00"
+      }
+    },
+    {
+      "nome": "pago entre os juros e juros + multa: a multa leva o resto",
+      "sugerido": {
+        "juros": "1.33",
+        "multa": "2.00"
+      },
+      "valorPago": "3.00",
+      "desconto": "0.00",
+      "esperado": {
+        "juros": "1.33",
+        "multa": "1.67",
+        "valorAbatido": "0.00"
+      }
+    },
+    {
+      "nome": "pago cobre tudo: o resto abate o principal",
+      "sugerido": {
+        "juros": "1.33",
+        "multa": "2.00"
+      },
+      "valorPago": "103.33",
+      "desconto": "0.00",
+      "esperado": {
+        "juros": "1.33",
+        "multa": "2.00",
+        "valorAbatido": "100.00"
+      }
+    },
+    {
+      "nome": "com desconto: juros e multa cobrados, o desconto abate",
+      "sugerido": {
+        "juros": "1.33",
+        "multa": "2.00"
+      },
+      "valorPago": "100.00",
+      "desconto": "3.33",
+      "esperado": {
+        "juros": "1.33",
+        "multa": "2.00",
+        "valorAbatido": "100.00"
+      }
+    },
+    {
+      "nome": "desconto maior que o pago: o desconto cobre os juros e a multa antes do principal",
+      "sugerido": {
+        "juros": "1.33",
+        "multa": "2.00"
+      },
+      "valorPago": "1.00",
+      "desconto": "5.00",
+      "esperado": {
+        "juros": "1.33",
+        "multa": "2.00",
+        "valorAbatido": "2.67"
+      }
+    },
+    {
+      "nome": "sem juros nem multa sugeridos",
+      "sugerido": {
+        "juros": "0.00",
+        "multa": "0.00"
+      },
+      "valorPago": "40.00",
+      "desconto": "0.00",
+      "esperado": {
+        "juros": "0.00",
+        "multa": "0.00",
+        "valorAbatido": "40.00"
+      }
+    },
+    {
+      "nome": "com desconto, o limite é o do zod e do CHECK (pago + desconto): juros inteiros e abate zero",
+      "sugerido": {
+        "juros": "8.00",
+        "multa": "0.00"
+      },
+      "valorPago": "5.00",
+      "desconto": "3.00",
+      "esperado": {
+        "juros": "8.00",
+        "multa": "0.00",
+        "valorAbatido": "0.00"
+      }
+    },
+    {
+      "nome": "desconto igual aos juros na quitação: abate o saldo inteiro, nunca mais",
+      "sugerido": {
+        "juros": "8.00",
+        "multa": "0.00"
+      },
+      "valorPago": "10.00",
+      "desconto": "8.00",
+      "esperado": {
+        "juros": "8.00",
+        "multa": "0.00",
+        "valorAbatido": "10.00"
+      }
+    }
+  ],
+  "sequencias": [
+    {
+      "nome": "dois pagamentos parciais seguidos: a multa uma vez só, os juros desde a última baixa",
+      "valorLiquido": "100.00",
+      "vencimento": "2026-03-10",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "passos": [
+        {
+          "tipo": "baixa",
+          "dataPagamento": "2026-03-30",
+          "valorPago": "50.00",
+          "desconto": "0.00",
+          "esperado": {
+            "jurosSugerido": "1.33",
+            "multaSugerida": "2.00",
+            "juros": "1.33",
+            "multa": "2.00",
+            "valorAbatido": "46.67",
+            "saldoDepois": "53.33"
+          }
+        },
+        {
+          "tipo": "baixa",
+          "dataPagamento": "2026-04-09",
+          "valorPago": "53.69",
+          "desconto": "0.00",
+          "esperado": {
+            "jurosSugerido": "0.36",
+            "multaSugerida": "0.00",
+            "juros": "0.36",
+            "multa": "0.00",
+            "valorAbatido": "53.33",
+            "saldoDepois": "0.00"
+          }
+        }
+      ]
+    },
+    {
+      "nome": "pagamento depois de estorno: juros desde o vencimento e a multa de volta",
+      "valorLiquido": "100.00",
+      "vencimento": "2026-03-10",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "passos": [
+        {
+          "tipo": "baixa",
+          "dataPagamento": "2026-03-30",
+          "valorPago": "50.00",
+          "desconto": "0.00",
+          "esperado": {
+            "jurosSugerido": "1.33",
+            "multaSugerida": "2.00",
+            "juros": "1.33",
+            "multa": "2.00",
+            "valorAbatido": "46.67",
+            "saldoDepois": "53.33"
+          }
+        },
+        {
+          "tipo": "estorno",
+          "baixa": 0,
+          "esperado": {
+            "saldoDepois": "100.00"
+          }
+        },
+        {
+          "tipo": "baixa",
+          "dataPagamento": "2026-04-09",
+          "valorPago": "104.00",
+          "desconto": "0.00",
+          "esperado": {
+            "jurosSugerido": "2.00",
+            "multaSugerida": "2.00",
+            "juros": "2.00",
+            "multa": "2.00",
+            "valorAbatido": "100.00",
+            "saldoDepois": "0.00"
+          }
+        }
+      ]
+    },
+    {
+      "nome": "pagamento no dia do vencimento quita sem juros",
+      "valorLiquido": "100.00",
+      "vencimento": "2026-03-10",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "passos": [
+        {
+          "tipo": "baixa",
+          "dataPagamento": "2026-03-10",
+          "valorPago": "100.00",
+          "desconto": "0.00",
+          "esperado": {
+            "jurosSugerido": "0.00",
+            "multaSugerida": "0.00",
+            "juros": "0.00",
+            "multa": "0.00",
+            "valorAbatido": "100.00",
+            "saldoDepois": "0.00"
+          }
+        }
+      ]
+    },
+    {
+      "nome": "pago menor que os juros: abate zero e não encerra o período; a seguinte cobra os juros que faltaram",
+      "valorLiquido": "100.00",
+      "vencimento": "2026-01-10",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "passos": [
+        {
+          "tipo": "baixa",
+          "dataPagamento": "2026-03-11",
+          "valorPago": "3.00",
+          "desconto": "0.00",
+          "esperado": {
+            "jurosSugerido": "4.00",
+            "multaSugerida": "2.00",
+            "juros": "3.00",
+            "multa": "0.00",
+            "valorAbatido": "0.00",
+            "saldoDepois": "100.00"
+          }
+        },
+        {
+          "tipo": "baixa",
+          "dataPagamento": "2026-03-21",
+          "valorPago": "103.67",
+          "desconto": "0.00",
+          "esperado": {
+            "jurosSugerido": "1.67",
+            "multaSugerida": "2.00",
+            "juros": "1.67",
+            "multa": "2.00",
+            "valorAbatido": "100.00",
+            "saldoDepois": "0.00"
+          }
+        }
+      ]
+    },
+    {
+      "nome": "desconto na baixa abate junto",
+      "valorLiquido": "100.00",
+      "vencimento": "2026-03-10",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "passos": [
+        {
+          "tipo": "baixa",
+          "dataPagamento": "2026-03-30",
+          "valorPago": "100.00",
+          "desconto": "3.33",
+          "esperado": {
+            "jurosSugerido": "1.33",
+            "multaSugerida": "2.00",
+            "juros": "1.33",
+            "multa": "2.00",
+            "valorAbatido": "100.00",
+            "saldoDepois": "0.00"
+          }
+        }
+      ]
+    },
+    {
+      "nome": "a baixa de um centavo não apaga os juros acumulados (180 dias)",
+      "valorLiquido": "1000.00",
+      "vencimento": "2026-01-01",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "passos": [
+        {
+          "tipo": "baixa",
+          "dataPagamento": "2026-06-30",
+          "valorPago": "0.01",
+          "desconto": "0.00",
+          "esperado": {
+            "jurosSugerido": "120.00",
+            "multaSugerida": "20.00",
+            "juros": "0.01",
+            "multa": "0.00",
+            "valorAbatido": "0.00",
+            "saldoDepois": "1000.00"
+          }
+        },
+        {
+          "tipo": "baixa",
+          "dataPagamento": "2026-07-01",
+          "valorPago": "1140.66",
+          "desconto": "0.00",
+          "esperado": {
+            "jurosSugerido": "120.66",
+            "multaSugerida": "20.00",
+            "juros": "120.66",
+            "multa": "20.00",
+            "valorAbatido": "1000.00",
+            "saldoDepois": "0.00"
+          }
+        }
+      ]
+    },
+    {
+      "nome": "pagou só os juros e a multa (abatido zero), depois o principal: os juros do período inteiro, uma vez",
+      "valorLiquido": "100.00",
+      "vencimento": "2026-03-10",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "passos": [
+        {
+          "tipo": "baixa",
+          "dataPagamento": "2026-03-30",
+          "valorPago": "3.33",
+          "desconto": "0.00",
+          "esperado": {
+            "jurosSugerido": "1.33",
+            "multaSugerida": "2.00",
+            "juros": "1.33",
+            "multa": "2.00",
+            "valorAbatido": "0.00",
+            "saldoDepois": "100.00"
+          }
+        },
+        {
+          "tipo": "baixa",
+          "dataPagamento": "2026-04-09",
+          "valorPago": "100.67",
+          "desconto": "0.00",
+          "esperado": {
+            "jurosSugerido": "0.67",
+            "multaSugerida": "0.00",
+            "juros": "0.67",
+            "multa": "0.00",
+            "valorAbatido": "100.00",
+            "saldoDepois": "0.00"
+          }
+        }
+      ]
+    },
+    {
+      "nome": "estorno da baixa que encerrou o período: os juros voltam desde a baixa com principal anterior",
+      "valorLiquido": "100.00",
+      "vencimento": "2026-03-10",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "passos": [
+        {
+          "tipo": "baixa",
+          "dataPagamento": "2026-03-20",
+          "valorPago": "3.00",
+          "desconto": "0.00",
+          "esperado": {
+            "jurosSugerido": "0.67",
+            "multaSugerida": "2.00",
+            "juros": "0.67",
+            "multa": "2.00",
+            "valorAbatido": "0.33",
+            "saldoDepois": "99.67"
+          }
+        },
+        {
+          "tipo": "baixa",
+          "dataPagamento": "2026-03-30",
+          "valorPago": "50.00",
+          "desconto": "0.00",
+          "esperado": {
+            "jurosSugerido": "0.66",
+            "multaSugerida": "0.00",
+            "juros": "0.66",
+            "multa": "0.00",
+            "valorAbatido": "49.34",
+            "saldoDepois": "50.33"
+          }
+        },
+        {
+          "tipo": "estorno",
+          "baixa": 1,
+          "esperado": {
+            "saldoDepois": "99.67"
+          }
+        },
+        {
+          "tipo": "baixa",
+          "dataPagamento": "2026-04-09",
+          "valorPago": "101.00",
+          "desconto": "0.00",
+          "esperado": {
+            "jurosSugerido": "1.33",
+            "multaSugerida": "0.00",
+            "juros": "1.33",
+            "multa": "0.00",
+            "valorAbatido": "99.67",
+            "saldoDepois": "0.00"
+          }
+        }
+      ]
+    },
+    {
+      "nome": "desconto maior que os juros numa baixa parcial: o desconto cobre os juros e abate o resto",
+      "valorLiquido": "100.00",
+      "vencimento": "2026-03-10",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "passos": [
+        {
+          "tipo": "baixa",
+          "dataPagamento": "2026-03-30",
+          "valorPago": "10.00",
+          "desconto": "5.00",
+          "esperado": {
+            "jurosSugerido": "1.33",
+            "multaSugerida": "2.00",
+            "juros": "1.33",
+            "multa": "2.00",
+            "valorAbatido": "11.67",
+            "saldoDepois": "88.33"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,940 @@
+{
+  "descricao": "A alocação do recebimento de crediário (PDV 16.13 itens 2, 3 e 6; F4-B2): os mesmos casos que o recebimento.spec.ts passa pelo alocarRecebimento do shared e que o caixa confere no F4-B26. Por valor: FIFO (vencimento, número, id); por seleção: na ordem escolhida, sem valor cada uma inteira; em cada parcela os juros, depois a multa, depois o principal (juros e multa do jurosMulta no dia 'hoje', com o início dos juros, os juros pagos no período e a multa paga de cada parcela, obrigatórios). O valor acima do devido é recusado. 'esperado.parcelas' é o parcelas jsonb do recebimento ({parcela_financeira_id, valor_principal, juros, multa}); ids inventados.",
+  "casos": [
+    {
+      "nome": "R$ 150,00 em 3 parcelas de R$ 100,00 a vencer: a 1ª inteira e R$ 50,00 da 2ª (PDV 16.13)",
+      "parcelas": [
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000001",
+          "vencimento": "2027-01-10",
+          "saldo": "100.00",
+          "numero": 1,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        },
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000002",
+          "vencimento": "2027-02-10",
+          "saldo": "100.00",
+          "numero": 2,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        },
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000003",
+          "vencimento": "2027-03-10",
+          "saldo": "100.00",
+          "numero": 3,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        }
+      ],
+      "pedido": {
+        "valor": "150.00"
+      },
+      "hoje": "2026-12-30",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "ok": true,
+        "parcelas": [
+          {
+            "parcela_financeira_id": "01a1f400-0000-7000-8000-000000000001",
+            "valor_principal": "100.00",
+            "juros": "0.00",
+            "multa": "0.00"
+          },
+          {
+            "parcela_financeira_id": "01a1f400-0000-7000-8000-000000000002",
+            "valor_principal": "50.00",
+            "juros": "0.00",
+            "multa": "0.00"
+          }
+        ],
+        "valorTotal": "150.00",
+        "valorPrincipal": "150.00",
+        "valorJuros": "0.00",
+        "valorMulta": "0.00",
+        "devido": "300.00"
+      }
+    },
+    {
+      "nome": "FIFO pelo vencimento, mesmo com a lista fora de ordem",
+      "parcelas": [
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000003",
+          "vencimento": "2027-03-10",
+          "saldo": "100.00",
+          "numero": 3,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        },
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000001",
+          "vencimento": "2027-01-10",
+          "saldo": "100.00",
+          "numero": 1,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        },
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000002",
+          "vencimento": "2027-02-10",
+          "saldo": "100.00",
+          "numero": 2,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        }
+      ],
+      "pedido": {
+        "valor": "120.00"
+      },
+      "hoje": "2026-12-30",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "ok": true,
+        "parcelas": [
+          {
+            "parcela_financeira_id": "01a1f400-0000-7000-8000-000000000001",
+            "valor_principal": "100.00",
+            "juros": "0.00",
+            "multa": "0.00"
+          },
+          {
+            "parcela_financeira_id": "01a1f400-0000-7000-8000-000000000002",
+            "valor_principal": "20.00",
+            "juros": "0.00",
+            "multa": "0.00"
+          }
+        ],
+        "valorTotal": "120.00",
+        "valorPrincipal": "120.00",
+        "valorJuros": "0.00",
+        "valorMulta": "0.00",
+        "devido": "300.00"
+      }
+    },
+    {
+      "nome": "vencimento igual: o número decide (a de número 1 tem o id maior)",
+      "parcelas": [
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000008",
+          "vencimento": "2027-01-10",
+          "saldo": "30.00",
+          "numero": 2,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        },
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000009",
+          "vencimento": "2027-01-10",
+          "saldo": "30.00",
+          "numero": 1,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        }
+      ],
+      "pedido": {
+        "valor": "40.00"
+      },
+      "hoje": "2026-12-30",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "ok": true,
+        "parcelas": [
+          {
+            "parcela_financeira_id": "01a1f400-0000-7000-8000-000000000009",
+            "valor_principal": "30.00",
+            "juros": "0.00",
+            "multa": "0.00"
+          },
+          {
+            "parcela_financeira_id": "01a1f400-0000-7000-8000-000000000008",
+            "valor_principal": "10.00",
+            "juros": "0.00",
+            "multa": "0.00"
+          }
+        ],
+        "valorTotal": "40.00",
+        "valorPrincipal": "40.00",
+        "valorJuros": "0.00",
+        "valorMulta": "0.00",
+        "devido": "60.00"
+      }
+    },
+    {
+      "nome": "juros e multa antes do principal na parcela vencida",
+      "parcelas": [
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000011",
+          "vencimento": "2026-12-10",
+          "saldo": "100.00",
+          "numero": 1,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        },
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000012",
+          "vencimento": "2027-01-10",
+          "saldo": "100.00",
+          "numero": 2,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        }
+      ],
+      "pedido": {
+        "valor": "50.00"
+      },
+      "hoje": "2026-12-30",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "ok": true,
+        "parcelas": [
+          {
+            "parcela_financeira_id": "01a1f400-0000-7000-8000-000000000011",
+            "valor_principal": "46.67",
+            "juros": "1.33",
+            "multa": "2.00"
+          }
+        ],
+        "valorTotal": "50.00",
+        "valorPrincipal": "46.67",
+        "valorJuros": "1.33",
+        "valorMulta": "2.00",
+        "devido": "203.33"
+      }
+    },
+    {
+      "nome": "valor que só cobre parte dos juros",
+      "parcelas": [
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000011",
+          "vencimento": "2026-12-10",
+          "saldo": "100.00",
+          "numero": 1,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        },
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000012",
+          "vencimento": "2027-01-10",
+          "saldo": "100.00",
+          "numero": 2,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        }
+      ],
+      "pedido": {
+        "valor": "1.00"
+      },
+      "hoje": "2026-12-30",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "ok": true,
+        "parcelas": [
+          {
+            "parcela_financeira_id": "01a1f400-0000-7000-8000-000000000011",
+            "valor_principal": "0.00",
+            "juros": "1.00",
+            "multa": "0.00"
+          }
+        ],
+        "valorTotal": "1.00",
+        "valorPrincipal": "0.00",
+        "valorJuros": "1.00",
+        "valorMulta": "0.00",
+        "devido": "203.33"
+      }
+    },
+    {
+      "nome": "valor que quita a vencida com juros e entra na seguinte",
+      "parcelas": [
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000011",
+          "vencimento": "2026-12-10",
+          "saldo": "100.00",
+          "numero": 1,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        },
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000012",
+          "vencimento": "2027-01-10",
+          "saldo": "100.00",
+          "numero": 2,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        }
+      ],
+      "pedido": {
+        "valor": "150.00"
+      },
+      "hoje": "2026-12-30",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "ok": true,
+        "parcelas": [
+          {
+            "parcela_financeira_id": "01a1f400-0000-7000-8000-000000000011",
+            "valor_principal": "100.00",
+            "juros": "1.33",
+            "multa": "2.00"
+          },
+          {
+            "parcela_financeira_id": "01a1f400-0000-7000-8000-000000000012",
+            "valor_principal": "46.67",
+            "juros": "0.00",
+            "multa": "0.00"
+          }
+        ],
+        "valorTotal": "150.00",
+        "valorPrincipal": "146.67",
+        "valorJuros": "1.33",
+        "valorMulta": "2.00",
+        "devido": "203.33"
+      }
+    },
+    {
+      "nome": "o total devido inteiro quita tudo",
+      "parcelas": [
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000011",
+          "vencimento": "2026-12-10",
+          "saldo": "100.00",
+          "numero": 1,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        },
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000012",
+          "vencimento": "2027-01-10",
+          "saldo": "100.00",
+          "numero": 2,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        }
+      ],
+      "pedido": {
+        "valor": "203.33"
+      },
+      "hoje": "2026-12-30",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "ok": true,
+        "parcelas": [
+          {
+            "parcela_financeira_id": "01a1f400-0000-7000-8000-000000000011",
+            "valor_principal": "100.00",
+            "juros": "1.33",
+            "multa": "2.00"
+          },
+          {
+            "parcela_financeira_id": "01a1f400-0000-7000-8000-000000000012",
+            "valor_principal": "100.00",
+            "juros": "0.00",
+            "multa": "0.00"
+          }
+        ],
+        "valorTotal": "203.33",
+        "valorPrincipal": "200.00",
+        "valorJuros": "1.33",
+        "valorMulta": "2.00",
+        "devido": "203.33"
+      }
+    },
+    {
+      "nome": "valor acima do devido é recusado",
+      "parcelas": [
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000011",
+          "vencimento": "2026-12-10",
+          "saldo": "100.00",
+          "numero": 1,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        },
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000012",
+          "vencimento": "2027-01-10",
+          "saldo": "100.00",
+          "numero": 2,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        }
+      ],
+      "pedido": {
+        "valor": "203.34"
+      },
+      "hoje": "2026-12-30",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "ok": false,
+        "codigo": "valor_acima_do_devido",
+        "devido": "203.33",
+        "mensagem": "Valor acima do saldo devedor R$ 203,33"
+      }
+    },
+    {
+      "nome": "seleção na ordem escolhida, sem valor: cada uma inteira",
+      "parcelas": [
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000011",
+          "vencimento": "2026-12-10",
+          "saldo": "100.00",
+          "numero": 1,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        },
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000012",
+          "vencimento": "2027-01-10",
+          "saldo": "100.00",
+          "numero": 2,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        }
+      ],
+      "pedido": {
+        "selecionadas": ["01a1f400-0000-7000-8000-000000000012", "01a1f400-0000-7000-8000-000000000011"]
+      },
+      "hoje": "2026-12-30",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "ok": true,
+        "parcelas": [
+          {
+            "parcela_financeira_id": "01a1f400-0000-7000-8000-000000000012",
+            "valor_principal": "100.00",
+            "juros": "0.00",
+            "multa": "0.00"
+          },
+          {
+            "parcela_financeira_id": "01a1f400-0000-7000-8000-000000000011",
+            "valor_principal": "100.00",
+            "juros": "1.33",
+            "multa": "2.00"
+          }
+        ],
+        "valorTotal": "203.33",
+        "valorPrincipal": "200.00",
+        "valorJuros": "1.33",
+        "valorMulta": "2.00",
+        "devido": "203.33"
+      }
+    },
+    {
+      "nome": "seleção com valor: corre a seleção na ordem escolhida",
+      "parcelas": [
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000011",
+          "vencimento": "2026-12-10",
+          "saldo": "100.00",
+          "numero": 1,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        },
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000012",
+          "vencimento": "2027-01-10",
+          "saldo": "100.00",
+          "numero": 2,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        }
+      ],
+      "pedido": {
+        "selecionadas": ["01a1f400-0000-7000-8000-000000000012", "01a1f400-0000-7000-8000-000000000011"],
+        "valor": "120.00"
+      },
+      "hoje": "2026-12-30",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "ok": true,
+        "parcelas": [
+          {
+            "parcela_financeira_id": "01a1f400-0000-7000-8000-000000000012",
+            "valor_principal": "100.00",
+            "juros": "0.00",
+            "multa": "0.00"
+          },
+          {
+            "parcela_financeira_id": "01a1f400-0000-7000-8000-000000000011",
+            "valor_principal": "16.67",
+            "juros": "1.33",
+            "multa": "2.00"
+          }
+        ],
+        "valorTotal": "120.00",
+        "valorPrincipal": "116.67",
+        "valorJuros": "1.33",
+        "valorMulta": "2.00",
+        "devido": "203.33"
+      }
+    },
+    {
+      "nome": "seleção só da que vence depois",
+      "parcelas": [
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000011",
+          "vencimento": "2026-12-10",
+          "saldo": "100.00",
+          "numero": 1,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        },
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000012",
+          "vencimento": "2027-01-10",
+          "saldo": "100.00",
+          "numero": 2,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        }
+      ],
+      "pedido": {
+        "selecionadas": ["01a1f400-0000-7000-8000-000000000012"]
+      },
+      "hoje": "2026-12-30",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "ok": true,
+        "parcelas": [
+          {
+            "parcela_financeira_id": "01a1f400-0000-7000-8000-000000000012",
+            "valor_principal": "100.00",
+            "juros": "0.00",
+            "multa": "0.00"
+          }
+        ],
+        "valorTotal": "100.00",
+        "valorPrincipal": "100.00",
+        "valorJuros": "0.00",
+        "valorMulta": "0.00",
+        "devido": "100.00"
+      }
+    },
+    {
+      "nome": "seleção com valor acima do devido da seleção",
+      "parcelas": [
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000011",
+          "vencimento": "2026-12-10",
+          "saldo": "100.00",
+          "numero": 1,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        },
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000012",
+          "vencimento": "2027-01-10",
+          "saldo": "100.00",
+          "numero": 2,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        }
+      ],
+      "pedido": {
+        "selecionadas": ["01a1f400-0000-7000-8000-000000000012"],
+        "valor": "100.01"
+      },
+      "hoje": "2026-12-30",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "ok": false,
+        "codigo": "valor_acima_do_devido",
+        "devido": "100.00",
+        "mensagem": "Valor acima do saldo devedor R$ 100,00"
+      }
+    },
+    {
+      "nome": "parcela selecionada que não está em aberto",
+      "parcelas": [
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000011",
+          "vencimento": "2026-12-10",
+          "saldo": "100.00",
+          "numero": 1,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        },
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000012",
+          "vencimento": "2027-01-10",
+          "saldo": "100.00",
+          "numero": 2,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        }
+      ],
+      "pedido": {
+        "selecionadas": ["01a1f400-0000-7000-8000-000000000099"]
+      },
+      "hoje": "2026-12-30",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "ok": false,
+        "codigo": "parcela_desconhecida",
+        "devido": null
+      }
+    },
+    {
+      "nome": "parcela selecionada duas vezes",
+      "parcelas": [
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000011",
+          "vencimento": "2026-12-10",
+          "saldo": "100.00",
+          "numero": 1,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        },
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000012",
+          "vencimento": "2027-01-10",
+          "saldo": "100.00",
+          "numero": 2,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        }
+      ],
+      "pedido": {
+        "selecionadas": ["01a1f400-0000-7000-8000-000000000011", "01a1f400-0000-7000-8000-000000000011"]
+      },
+      "hoje": "2026-12-30",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "ok": false,
+        "codigo": "parcela_repetida",
+        "devido": null
+      }
+    },
+    {
+      "nome": "valor zero é recusado",
+      "parcelas": [
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000011",
+          "vencimento": "2026-12-10",
+          "saldo": "100.00",
+          "numero": 1,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        },
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000012",
+          "vencimento": "2027-01-10",
+          "saldo": "100.00",
+          "numero": 2,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        }
+      ],
+      "pedido": {
+        "valor": "0.00"
+      },
+      "hoje": "2026-12-30",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "ok": false,
+        "codigo": "valor_invalido",
+        "devido": "203.33"
+      }
+    },
+    {
+      "nome": "valor com três casas é recusado",
+      "parcelas": [
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000011",
+          "vencimento": "2026-12-10",
+          "saldo": "100.00",
+          "numero": 1,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        },
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000012",
+          "vencimento": "2027-01-10",
+          "saldo": "100.00",
+          "numero": 2,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        }
+      ],
+      "pedido": {
+        "valor": "10.005"
+      },
+      "hoje": "2026-12-30",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "ok": false,
+        "codigo": "valor_invalido",
+        "devido": "203.33"
+      }
+    },
+    {
+      "nome": "sem parcela em aberto",
+      "parcelas": [
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000021",
+          "vencimento": "2026-12-10",
+          "saldo": "0.00",
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        }
+      ],
+      "pedido": {
+        "valor": "10.00"
+      },
+      "hoje": "2026-12-30",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "ok": false,
+        "codigo": "sem_parcelas",
+        "devido": null
+      }
+    },
+    {
+      "nome": "com a baixa que abateu principal e a multa paga: juros desde a baixa, a multa não volta",
+      "parcelas": [
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000031",
+          "vencimento": "2026-11-30",
+          "saldo": "53.33",
+          "numero": 1,
+          "inicioJuros": "2026-12-20",
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "2.00"
+        }
+      ],
+      "pedido": {
+        "valor": "53.69"
+      },
+      "hoje": "2026-12-30",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "ok": true,
+        "parcelas": [
+          {
+            "parcela_financeira_id": "01a1f400-0000-7000-8000-000000000031",
+            "valor_principal": "53.33",
+            "juros": "0.36",
+            "multa": "0.00"
+          }
+        ],
+        "valorTotal": "53.69",
+        "valorPrincipal": "53.33",
+        "valorJuros": "0.36",
+        "valorMulta": "0.00",
+        "devido": "53.69"
+      }
+    },
+    {
+      "nome": "devido acima de mil na mensagem",
+      "parcelas": [
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000041",
+          "vencimento": "2027-02-01",
+          "saldo": "1234.56",
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        }
+      ],
+      "pedido": {
+        "valor": "2000.00"
+      },
+      "hoje": "2026-12-30",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "ok": false,
+        "codigo": "valor_acima_do_devido",
+        "devido": "1234.56",
+        "mensagem": "Valor acima do saldo devedor R$ 1.234,56"
+      }
+    },
+    {
+      "nome": "vencimento e número iguais: o id decide",
+      "parcelas": [
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000051",
+          "vencimento": "2027-01-10",
+          "saldo": "30.00",
+          "numero": 1,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        },
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000050",
+          "vencimento": "2027-01-10",
+          "saldo": "30.00",
+          "numero": 1,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        }
+      ],
+      "pedido": {
+        "valor": "40.00"
+      },
+      "hoje": "2026-12-30",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "ok": true,
+        "parcelas": [
+          {
+            "parcela_financeira_id": "01a1f400-0000-7000-8000-000000000050",
+            "valor_principal": "30.00",
+            "juros": "0.00",
+            "multa": "0.00"
+          },
+          {
+            "parcela_financeira_id": "01a1f400-0000-7000-8000-000000000051",
+            "valor_principal": "10.00",
+            "juros": "0.00",
+            "multa": "0.00"
+          }
+        ],
+        "valorTotal": "40.00",
+        "valorPrincipal": "40.00",
+        "valorJuros": "0.00",
+        "valorMulta": "0.00",
+        "devido": "60.00"
+      }
+    },
+    {
+      "nome": "seleção com o id em maiúsculas é a mesma parcela",
+      "parcelas": [
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-0000000000a1",
+          "vencimento": "2027-01-10",
+          "saldo": "30.00",
+          "numero": 1,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        },
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-0000000000a2",
+          "vencimento": "2027-02-10",
+          "saldo": "30.00",
+          "numero": 2,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "0.00",
+          "multaPaga": "0.00"
+        }
+      ],
+      "pedido": {
+        "selecionadas": ["01A1F400-0000-7000-8000-0000000000A2"]
+      },
+      "hoje": "2026-12-30",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "ok": true,
+        "parcelas": [
+          {
+            "parcela_financeira_id": "01a1f400-0000-7000-8000-0000000000a2",
+            "valor_principal": "30.00",
+            "juros": "0.00",
+            "multa": "0.00"
+          }
+        ],
+        "valorTotal": "30.00",
+        "valorPrincipal": "30.00",
+        "valorJuros": "0.00",
+        "valorMulta": "0.00",
+        "devido": "30.00"
+      }
+    },
+    {
+      "nome": "parcela com baixa só de juros e multa: cobra só os juros que faltam do período, sem a multa de novo",
+      "parcelas": [
+        {
+          "parcelaFinanceiraId": "01a1f400-0000-7000-8000-000000000060",
+          "vencimento": "2026-01-01",
+          "saldo": "1000.00",
+          "numero": 1,
+          "inicioJuros": null,
+          "jurosPagosPeriodo": "120.00",
+          "multaPaga": "20.00"
+        }
+      ],
+      "pedido": {
+        "valor": "100.00"
+      },
+      "hoje": "2026-07-01",
+      "jurosMesPct": "2",
+      "multaPct": "2",
+      "esperado": {
+        "ok": true,
+        "parcelas": [
+          {
+            "parcela_financeira_id": "01a1f400-0000-7000-8000-000000000060",
+            "valor_principal": "99.33",
+            "juros": "0.67",
+            "multa": "0.00"
+          }
+        ],
+        "valorTotal": "100.00",
+        "valorPrincipal": "99.33",
+        "valorJuros": "0.67",
+        "valorMulta": "0.00",
+        "devido": "1000.67"
+      }
+    }
+  ]
+}

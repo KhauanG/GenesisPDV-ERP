@@ -19,8 +19,8 @@ import {
   ORIGENS_CONTA_SEM_PESSOA,
   ORIGENS_CONTA_VALOR_EDITAVEL,
   ORIGENS_MOVIMENTO_CONTA_CORRENTE,
-  TERMINOS_COBRANCA_RECORRENTE,
-} from '../../src/database/empresa/schema/financeiro-lancamentos.js';
+} from '@genesis/shared';
+import { TERMINOS_COBRANCA_RECORRENTE } from '../../src/database/empresa/schema/financeiro-lancamentos.js';
 import { garantirBanco } from '../../src/database/migracoes/controle.js';
 import { aplicarMigracoes, type RelatoPreparacao } from '../../src/database/migracoes/executor.js';
 import { lerMigracoes, PASTA_MIGRACOES_EMPRESA } from '../../src/database/migracoes/journal.js';

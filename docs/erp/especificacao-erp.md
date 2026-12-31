@@ -3929,6 +3929,15 @@ Efeitos: grava `baixas_financeiras`, gera `movimentos_conta_corrente` (saída pa
 situação. **Estornar baixa** (permissão `*.estornar`, motivo obrigatório): baixa de estorno com `estorno_de_id` + movimento
 inverso na conta corrente; a baixa original fica marcada como estornada (nada é apagado).
 
+Implementação das regras (F4-B2; README da API › decisão 308): a sugestão é o `jurosMulta` do `@genesis/shared`
+(juros `saldo × juros_mes_pct × dias / 3000` desde a maior data entre o vencimento e a última baixa válida que abateu
+principal, menos os juros já pagos nesse período: a baixa menor que os juros não apaga o que faltou, F4-Q16 = D309,
+padrão até a confirmação do dono; a multa uma vez por parcela), e o gravado o `limitarJurosMulta` (na baixa parcial, os
+juros e depois a multa saem do valor pago mais o desconto antes do principal, o mesmo limite do contrato; o valor
+abatido nunca é negativo). O teto do valor pago é o `maximoValorPago`; a baixa em lote paga o saldo de cada parcela,
+sem juros, multa nem desconto. A situação depois da baixa conta as baixas válidas: a que só pagou juros e multa deixa a
+parcela Parcialmente paga.
+
 ### 14.5 Código de barras / PIX
 
 | Entrada | Tratamento |
@@ -3939,6 +3948,9 @@ inverso na conta corrente; a baixa original fica marcada como estornada (nada é
 | PIX copia e cola (BR Code EMV) | valida CRC16; extrai chave/URL, beneficiário, cidade, valor (se houver), txid |
 
 Campo com botão **Copiar** na listagem e no formulário; QR code do PIX exibido para pagar pelo celular.
+
+Implementação da leitura (F4-B2; README da API › decisão 309): `lerCodigoPagamento(texto, hoje)` do `@genesis/shared`;
+o ciclo do fator de vencimento (antes ou depois de 22/02/2025) é o que fica mais perto do dia de hoje na loja.
 
 ### 14.6 Notas e Cupons Fiscais › Download de XML [P6]
 
