@@ -308,9 +308,10 @@ end $$;
 -- Parâmetros do trigger: coluna de estado, estados "abertos" (editáveis) e colunas sempre permitidas.
 create trigger tg_movimentos_estoque_imutavel before update on movimentos_estoque
   for each row execute function fn_protege_imutavel('', '', 'versao,atualizado_em');
+-- (a 0036, F4-B1b, recriou-o com o `movimento_conta_corrente_id` também livre: o vínculo da nuvem com o financeiro)
 create trigger tg_movimentos_caixa_imutavel before update on movimentos_caixa
   for each row execute function fn_protege_imutavel('', '',
-    'cancelado,cancelado_em,cancelado_por_id,autorizado_cancelamento_por_id,motivo_cancelamento,versao,atualizado_em');
+    'cancelado,cancelado_em,cancelado_por_id,autorizado_cancelamento_por_id,motivo_cancelamento,versao,atualizado_em,movimento_conta_corrente_id');
 create trigger tg_acertos_estoque_imutavel before update on acertos_estoque
   for each row execute function fn_protege_imutavel('status', 'rascunho',
     'status,estornado_em,estornado_por_id,motivo_estorno,versao,atualizado_em,atualizado_por_id');
@@ -1777,6 +1778,11 @@ que altera `parcelas_financeiras`/`baixas_financeiras` de contas a receber dessa
 | `calculado_em` | `timestamptz` | não | `now()` | Atrasos mudam com o tempo: tarefa diária recalcula `saldo_vencido`/`maior_atraso_dias` |
 
 - `uq_saldos_credito_pessoas_pessoa_id (pessoa_id)`.
+- Mantida pelo `recalcularCreditoPessoa` da API (F4-B3; README da API › decisão 310), junto com
+  `parcelas_credito_pessoas` (3.5.5): chamado por quem cria, cancela, exclui, baixa ou estorna uma conta a receber de
+  forma de crédito, na mesma transação e com a 7300001 já presa. Grava só o que mudou: no dia seguinte, só o atraso
+  maior (o caixa estima pelo `calculado_em`) não regrava a linha nem sobe a versão. A pessoa sem nada aberto e sem
+  limite próprio não ganha linha (o caixa usa o limite padrão).
 
 #### 3.5.4 `pessoas_relevancia_loja` (P, ↓ loja)
 
@@ -1843,7 +1849,7 @@ logicamente (a exclusão desce).
 |---|---|---|---|---|
 | CP | | | | |
 | `pessoa_id` | `uuid` | não | — | → `pessoas` |
-| `parcela_financeira_id` | `uuid` | não | — | → `parcelas_financeiras` |
+| `parcela_financeira_id` | `uuid` | não | — | → `parcelas_financeiras` (FK `not valid` desde a 0036, F4-B1b) |
 | `documento` | `varchar(40)` | não | — | Venda (`numero_exibicao`) ou contrato de origem |
 | `numero` | `smallint` | não | — | Número da parcela |
 | `vencimento` | `date` | não | — | |
@@ -2702,15 +2708,16 @@ movimentação muda nos cadastros que descem (`saldos_estoque`, `saldos_lote`, `
 | `financeiro_plano_contas_id` | `uuid` | sim | — | → `planos_contas` |
 | `financeiro_forma_pagamento_id` | `uuid` | sim | — | → `formas_pagamento` |
 | `financeiro_parcelas` | `jsonb` | sim | — | Rascunho das parcelas `[{numero, vencimento, valor, codigo_barras_pix}]` até movimentar |
-| `conta_financeira_id` | `uuid` | sim | — | → `contas_financeiras` criada ao movimentar (Fase 4; sem FK até a tabela existir) |
+| `conta_financeira_id` | `uuid` | sim | — | → `contas_financeiras` criada ao movimentar (FK `not valid` desde a 0036, F4-B1b) |
 
 - `uq_recebimentos_codigo`; `ix_recebimentos_fornecedor_id_data_recebimento`; `ix_recebimentos_codigo_remessa`;
   `ix_recebimentos_estoque_id_data_recebimento` e um índice por FK; `ck_recebimentos_status`;
   `ck_recebimentos_movimentacao` (`(status = 'rascunho') = (movimentado_em is null) and (status = 'estornado') =
   (estornado_em is not null)`); `ck_recebimentos_valores` (todos ≥ 0); `ck_recebimentos_financeiro`
   (`not gerar_financeiro or financeiro_plano_contas_id is not null`). As colunas `financeiro_*` ficam gravadas e sem
-  uso até a Fase 4. Imutável fora de `rascunho` (`tg_recebimentos_imutavel`, liberadas as colunas de estorno:
-  `status`, `estornado_em`, `estornado_por_id`, `motivo_estorno`); o `estornado` é o fim, nada muda depois dele
+  uso até o "Gerar financeiro" (F4-B13). Imutável fora de `rascunho` (`tg_recebimentos_imutavel`, liberadas as colunas
+  de estorno: `status`, `estornado_em`, `estornado_por_id`, `motivo_estorno`, e desde a 0036 o `gerar_financeiro`, os
+  `financeiro_*` e o `conta_financeira_id`, F4-B1b); o `estornado` é o fim, nada muda depois dele
   (`tg_recebimentos_estornado_final`, desde a migração 0024).
 
 `itens_recebimento`:
@@ -2821,9 +2828,11 @@ vínculo fornecedor + `cProd` é aprendido em `produtos_fornecedores` (3.6.10). 
 | `status` | `varchar(14)` | não | `'pendente'` | `pendente`, `pronta`, `movimentada`, `estornada`, `ignorada` |
 | `motivo_ignorada` | `varchar(255)` | sim | — | |
 | `movimentada_por_id`, `estornada_em`, `estornada_por_id`, `motivo_estorno` | | sim | — | |
-| `gerar_financeiro` | `boolean` | não | `false` | Sem uso até a Fase 4 (como no recebimento); com ele marcado, o plano de contas é obrigatório |
+| `gerar_financeiro` | `boolean` | não | `false` | Sem uso até o F4-B14 (como no recebimento); com ele marcado, o plano de contas é obrigatório |
 | `financeiro_plano_contas_id` | `uuid` | sim | — | → `planos_contas` |
-| `conta_financeira_id` | `uuid` | sim | — | → `contas_financeiras` (Fase 4; sem FK até a tabela existir) |
+| `financeiro_forma_pagamento_id` | `uuid` | sim | — | → `formas_pagamento` (desde a 0036, F4-B1) |
+| `financeiro_parcelas` | `jsonb` | sim | — | A grade editável das parcelas até movimentar (o vencimento que falta, o código de barras), como no recebimento; as `notas_entrada_duplicatas` continuam a cópia do XML (desde a 0036, F4-B1) |
+| `conta_financeira_id` | `uuid` | sim | — | → `contas_financeiras` (FK `not valid` desde a 0036, F4-B1b) |
 | `xml_arquivo_id` | `uuid` | não | — | → `arquivos` (categoria `xml_nfe_entrada`) |
 
 - `uq_notas_entrada_codigo`; `uq_notas_entrada_chave (chave) where excluido_em is null` — **a nota ignorada também
@@ -2840,7 +2849,9 @@ vínculo fornecedor + `cProd` é aprendido em `produtos_fornecedores` (3.6.10). 
   `dfe_documentos.chave` e `manifestacoes_destinatario.chave` (3.8.4).
 - **O que veio do XML nunca muda** (`tg_notas_entrada_xml_imutavel`: só o destino, a situação, a movimentação, o
   estorno, o financeiro e a exclusão são livres) e a nota é **imutável depois de movimentada**
-  (`tg_notas_entrada_imutavel`, abertas `pendente`, `pronta` e `ignorada`; liberadas as colunas do estorno); a
+  (`tg_notas_entrada_imutavel`, abertas `pendente`, `pronta` e `ignorada`; liberadas as colunas do estorno e, desde a
+  0036 (F4-B1b), o `gerar_financeiro`, os `financeiro_*` e o `conta_financeira_id`, o vínculo da nuvem com a conta
+  gerada); a
   `estornada` é o fim, nada muda depois dela, nem a volta a `movimentada` (`tg_notas_entrada_estornada_final`). A FK
   `fk_produtos_lojas_st_nota_entrada_id` (3.6.9) entra na mesma migração.
 
@@ -3018,6 +3029,8 @@ resultado: gorjetas da taxa de serviço, Lei 13.419/2017, PDV 25.3).
 
 #### 3.9.3 `movimentos_conta_corrente` (D, —)
 
+Desde a migração 0036 (F4-B1; README da API › decisões 304 a 306).
+
 | Coluna | Tipo | Nulo | Padrão | Descrição |
 |---|---|---|---|---|
 | CP | | | | |
@@ -3027,16 +3040,20 @@ resultado: gorjetas da taxa de serviço, Lei 13.419/2017, PDV 25.3).
 | `valor` | `numeric(15,2)` | não | — | > 0 |
 | `descricao` | `varchar(150)` | não | — | |
 | `plano_contas_id` | `uuid` | sim | — | → `planos_contas` (nulo em transferência entre contas) |
-| `loja_id` | `uuid` | sim | — | |
-| `origem` | `varchar(15)` | não | — | `baixa`, `manual`, `transferencia`, `sangria`, `reforco`, `estorno` |
-| `origem_id` | `uuid` | sim | — | `baixas_financeiras.id`, `movimentos_caixa.id`… |
-| `transferencia_par_id` | `uuid` | sim | — | → `movimentos_conta_corrente` (o outro lado) |
+| `loja_id` | `uuid` | sim | — | → `lojas` |
+| `origem` | `varchar(20)` | não | — | `baixa`, `manual`, `transferencia`, `sangria`, `reforco`, `abertura`, `estorno`, `devolucao` |
+| `origem_id` | `uuid` | sim | — | O documento que move o dinheiro: `baixas_financeiras.id`, `movimentos_caixa.id`… (nulo no manual) |
+| `transferencia_par_id` | `uuid` | sim | — | → `movimentos_conta_corrente` (o segundo lado aponta para o primeiro, que não muda depois de gravado) |
 | `estorno_de_id` | `uuid` | sim | — | → `movimentos_conta_corrente` |
-| `usuario_id` | `uuid` | sim | — | |
+| `usuario_id` | `uuid` | sim | — | → `usuarios` |
 | `conciliado` | `boolean` | não | `false` | Conciliação bancária (evolução) |
 
-- `ix_movimentos_conta_corrente_conta_data (conta_corrente_id, data_movimento)`; `ix_…_origem (origem, origem_id)`;
-  `ck_…_natureza`, `ck_…_valor (valor > 0)`, `ck_…_origem`. Imutável (liberada `conciliado`).
+- `ix_movimentos_conta_corrente_conta_data (conta_corrente_id, data_movimento)`;
+  `uq_movimentos_conta_corrente_origem (origem, origem_id, natureza) where origem_id is not null` (a chave de
+  idempotência dos automáticos; a sangria é a saída da "Caixa – loja" e a entrada no cofre com o mesmo
+  `movimento_caixa`); `uq_…_par (transferencia_par_id)` e `uq_…_estorno (estorno_de_id)` onde não nulos; um índice
+  por FK; `ck_…_natureza`, `ck_…_valor (valor > 0)`, `ck_…_origem`. Imutável (liberada `conciliado`); sem `DELETE` nem
+  `TRUNCATE`.
 
 #### 3.9.4 `contas_financeiras` (D/C, —)
 
@@ -3045,27 +3062,32 @@ resultado: gorjetas da taxa de serviço, Lei 13.419/2017, PDV 25.3).
 | CP, AU | | | | |
 | `codigo` | `integer` | não | `nextval('seq_codigo_contas_financeiras')` | |
 | `tipo` | `varchar(7)` | não | — | `pagar`, `receber` |
-| `origem` | `varchar(15)` | não | `'manual'` | `manual`, `recebimento`, `nota_entrada`, `venda`, `sessao_caixa`, `recorrencia`, `renegociacao`, `fechamento_caixa`, `integracao` |
+| `origem` | `varchar(30)` | não | `'manual'` | `manual`, `recebimento`, `nota_entrada`, `venda`, `sessao_caixa`, `fechamento_caixa`, `baixa_interna`, `estorno_venda`, `devolucao`, `recebimento_crediario`, `recorrencia`, `renegociacao`, `importacao`, `credito_cliente`, `integracao` |
 | `origem_id` | `uuid` | sim | — | Documento de origem |
-| `pessoa_id` | `uuid` | sim | — | Fornecedor/cliente → `pessoas`. Obrigatório exceto em `sessao_caixa`, `fechamento_caixa` e `venda` sem cliente identificado (consolidação `por_venda` de venda ao consumidor final: exibida como "Consumidor final") |
+| `origem_item` | `varchar(60)` | não | `''` | Parte da chave de idempotência, nunca nula: o pagamento da venda, a sessão × forma × sequência, `automatica:<forma>` ou `conferencia:<conferido_em>` do fechamento; `''` quando a origem tem uma conta só |
+| `pessoa_id` | `uuid` | sim | — | Fornecedor/cliente → `pessoas`. Obrigatório exceto nas origens `venda`, `sessao_caixa`, `fechamento_caixa`, `baixa_interna`, `estorno_venda`, `devolucao` e `recebimento_crediario` (o cartão não tem pessoa; o consumidor final é exibido como "Consumidor final") |
 | `descricao` | `varchar(150)` | não | — | |
 | `documento` | `varchar(40)` | sim | — | Nº NF/boleto/contrato |
 | `loja_id` | `uuid` | não | — | → `lojas` |
-| `plano_contas_id` | `uuid` | não | — | → `planos_contas` (analítica, do tipo compatível) |
+| `plano_contas_id` | `uuid` | não | — | → `planos_contas` (analítica, do tipo compatível); snapshot da forma na integração |
 | `data_lancamento` | `date` | não | `current_date` | |
 | `competencia` | `date` | não | — | 1º dia do mês |
 | `forma_pagamento_id` | `uuid` | sim | — | → `formas_pagamento` (prevista) |
+| `conta_corrente_prevista_id` | `uuid` | sim | — | → `contas_correntes`: snapshot da conta da forma quando a conta nasceu (D298) |
+| `taxa_pct` | `numeric(7,4)` | sim | — | Snapshot da taxa da forma (0 a 100) |
+| `dias_recebimento` | `smallint` | sim | — | Snapshot do prazo da forma (≥ 0) |
 | `valor_total` | `numeric(15,2)` | não | — | Σ `valor` das parcelas (sem acréscimo/desconto) |
 | `cobranca_recorrente_id` | `uuid` | sim | — | → `cobrancas_recorrentes` |
 | `venda_id` | `uuid` | sim | — | → `vendas` (contas a receber de venda) |
 | `observacoes` | `text` | sim | — | |
 
-- `uq_contas_financeiras_codigo`; `ix_contas_financeiras_tipo_loja (tipo, loja_id)`; `ix_contas_financeiras_pessoa_id`;
-  `ix_contas_financeiras_origem (origem, origem_id)`; `ix_contas_financeiras_venda_id`;
-  `ck_contas_financeiras_tipo`, `ck_contas_financeiras_origem`, `ck_contas_financeiras_competencia (extract(day from competencia) = 1)`,
-  `ck_contas_financeiras_pessoa (pessoa_id is not null or origem in ('sessao_caixa','fechamento_caixa','venda'))`.
-  Formas que exigem pessoa (`exige_pessoa`: crediário, crédito funcionário, boleto) sempre têm `pessoa_id` (o PDV não
-  finaliza sem ela).
+- `uq_contas_financeiras_codigo`; `uq_contas_financeiras_origem (origem, origem_id, origem_item) where excluido_em is
+  null` (a chave de idempotência da integração; serve também à busca pela origem); `ix_contas_financeiras_tipo_loja
+  (tipo, loja_id)`; um índice por FK; `ck_contas_financeiras_tipo`, `ck_contas_financeiras_origem`,
+  `ck_contas_financeiras_competencia (extract(day from competencia) = 1)`, `ck_contas_financeiras_pessoa (pessoa_id is
+  not null or origem in (…as sete acima…))`, `ck_contas_financeiras_valor (valor_total > 0)`,
+  `ck_contas_financeiras_snapshot`. Formas que exigem pessoa (`exige_pessoa`: crediário, crédito funcionário, boleto)
+  sempre têm `pessoa_id` (o PDV não finaliza sem ela). Mudar a forma depois vale só para as próximas contas (D298).
 
 #### 3.9.5 `parcelas_financeiras` (D/C, —)
 
@@ -3074,30 +3096,37 @@ resultado: gorjetas da taxa de serviço, Lei 13.419/2017, PDV 25.3).
 | CP, AU | | | | |
 | `conta_id` | `uuid` | não | — | → `contas_financeiras` |
 | `numero` | `smallint` | não | — | 1..n |
-| `quantidade_parcelas` | `smallint` | não | — | n (exibição "2/5") |
+| `quantidade_parcelas` | `smallint` | não | — | n (exibição "2/5"; até 120) |
 | `vencimento` | `date` | não | — | |
-| `valor` | `numeric(15,2)` | não | — | > 0 |
+| `valor` | `numeric(15,2)` | não | — | > 0 (no cartão, o bruto) |
 | `acrescimo` | `numeric(15,2)` | não | `0` | |
-| `desconto` | `numeric(15,2)` | não | `0` | |
-| `valor_liquido` | `numeric(15,2)` | não | gerada | `generated always as (valor + acrescimo - desconto) stored` |
+| `desconto` | `numeric(15,2)` | não | `0` | No cartão, a taxa da adquirente |
+| `valor_liquido` | `numeric(15,2)` | não | gerada | `generated always as (valor + acrescimo - desconto) stored` (no cartão, o líquido previsto) |
 | `valor_pago` | `numeric(15,2)` | não | `0` | Projeção: Σ `valor_abatido` das baixas válidas |
-| `taxa_valor` | `numeric(15,2)` | não | `0` | Receber: taxa da administradora (`formas_pagamento.taxa_pct`) |
-| `valor_liquido_previsto` | `numeric(15,2)` | sim | — | Receber: `valor_liquido − taxa_valor` |
 | `forma_pagamento_id` | `uuid` | sim | — | → `formas_pagamento` (filtro de Contas a Receber) |
 | `pagamento_venda_id` | `uuid` | sim | — | → `pagamentos_venda` |
 | `codigo_barras_pix` | `text` | sim | — | Pagar: linha digitável/código de barras/PIX copia-e-cola |
+| `observacao` | `varchar(255)` | sim | — | |
 | `situacao` | `varchar(14)` | não | `'em_aberto'` | `em_aberto`, `parcial`, `quitada`, `boleto_enviado`, `renegociada`, `cancelada` (**Atrasada é derivada**: saldo > 0 e vencimento < hoje no fuso da loja) |
 | `data_pagamento` | `date` | sim | — | Data da última baixa válida (filtro "Data de Pagamento") |
 | `cancelada_em` | `timestamptz` | sim | — | |
 | `motivo_cancelamento` | `varchar(255)` | sim | — | |
 | `renegociada_em_conta_id` | `uuid` | sim | — | → `contas_financeiras` |
 
+O MD tinha `taxa_valor` e `valor_liquido_previsto`; saíram na 0036 (a taxa fica no `desconto` e o líquido previsto é o
+`valor_liquido`, sem o mesmo dado duas vezes; README da API › decisão 304).
+
 - `uq_parcelas_financeiras_conta_numero (conta_id, numero)`; `ix_parcelas_financeiras_vencimento_situacao (vencimento, situacao)`;
-  `ix_parcelas_financeiras_forma_pagamento_id`; `ix_parcelas_financeiras_data_pagamento`;
+  um índice por FK (`_forma_pagamento_id`, `_pagamento_venda_id`, `_renegociada_em_conta_id`) e
+  `ix_parcelas_financeiras_data_pagamento`;
   `ck_parcelas_financeiras_valores (valor > 0 and acrescimo >= 0 and desconto >= 0 and desconto <= valor + acrescimo and valor_pago >= 0)`;
-  `ck_parcelas_financeiras_situacao`; `ck_parcelas_financeiras_numero (numero between 1 and quantidade_parcelas)`.
-- Editáveis enquanto `em_aberto` sem baixa: vencimento, acréscimo, desconto, código de barras, observação (e valor só
-  em origem `manual`).
+  `ck_parcelas_financeiras_situacao`; `ck_parcelas_financeiras_numero (numero between 1 and quantidade_parcelas and
+  quantidade_parcelas <= 120)`; `ck_parcelas_financeiras_cancelada` (a situação `cancelada` com `cancelada_em` e
+  motivo); `ck_parcelas_financeiras_renegociada` (a situação `renegociada` com `renegociada_em_conta_id`).
+- Editáveis enquanto `em_aberto` sem baixa válida: vencimento, acréscimo, desconto, código de barras, observação (e
+  valor só nas origens lançadas pela mão: `manual`, `recorrencia`, pelo "Alterar valor a partir de <mês>" da ERP
+  14.3.1, e `renegociacao`; nas outras, o valor é o do documento ou da integração de origem); a conta nunca muda
+  (`tg_parcelas_financeiras_edicao`, desde a 0036; README da API › decisão 306).
 
 #### 3.9.6 `baixas_financeiras` (D, —)
 
@@ -3111,20 +3140,24 @@ resultado: gorjetas da taxa de serviço, Lei 13.419/2017, PDV 25.3).
 | `multa` | `numeric(15,2)` | não | `0` | |
 | `desconto` | `numeric(15,2)` | não | `0` | Concedido na baixa |
 | `valor_abatido` | `numeric(15,2)` | não | gerada | `generated always as (valor_pago - juros - multa + desconto) stored` — quanto sai do saldo da parcela |
-| `conta_corrente_id` | `uuid` | não | — | → `contas_correntes` |
-| `forma_pagamento_id` | `uuid` | sim | — | |
-| `origem` | `varchar(12)` | não | `'manual'` | `manual`, `lote`, `venda`, `fechamento` (venda com forma Lança Quitada) |
+| `conta_corrente_id` | `uuid` | sim | — | → `contas_correntes`; nula só na baixa sem dinheiro (compensação, baixa interna, importação) |
+| `forma_pagamento_id` | `uuid` | sim | — | → `formas_pagamento` |
+| `origem` | `varchar(20)` | não | `'manual'` | `manual`, `lote`, `venda`, `fechamento` (venda com forma Lança Quitada), `crediario_caixa`, `compensacao`, `importacao` |
 | `observacao` | `varchar(255)` | sim | — | |
-| `movimento_conta_corrente_id` | `uuid` | sim | — | → `movimentos_conta_corrente` |
+| `movimento_conta_corrente_id` | `uuid` | sim | — | → `movimentos_conta_corrente` (um por baixa) |
 | `estorno_de_id` | `uuid` | sim | — | → `baixas_financeiras` (a baixa de estorno tem valores negativos) |
 | `estornada` | `boolean` | não | `false` | Marcada na original quando estornada |
 | `estornada_em` | `timestamptz` | sim | — | |
 | `motivo_estorno` | `varchar(255)` | sim | — | |
 
-- `ix_baixas_financeiras_parcela_id`; `ix_baixas_financeiras_data_pagamento`;
-  `ck_baixas_financeiras_valores ((estorno_de_id is null and valor_pago > 0 and juros >= 0 and multa >= 0 and desconto >= 0) or estorno_de_id is not null)`.
-  Imutável (liberadas `estornada`, `estornada_em`, `motivo_estorno`). Saldo da parcela = `valor_liquido − Σ valor_abatido`
-  das baixas (estornos somam negativo).
+- `ix_baixas_financeiras_parcela_id`; `ix_baixas_financeiras_data_pagamento`; `uq_baixas_financeiras_estorno
+  (estorno_de_id)` e `uq_baixas_financeiras_movimento (movimento_conta_corrente_id)` onde não nulos; um índice por FK;
+  `ck_baixas_financeiras_valores ((estorno_de_id is null and valor_pago > 0 and juros >= 0 and multa >= 0 and desconto >= 0) or (estorno_de_id is not null and valor_pago < 0 and juros <= 0 and multa <= 0 and desconto <= 0))`;
+  `ck_baixas_financeiras_abatido` (`valor_abatido >= 0` fora do estorno, `<= 0` no estorno);
+  `ck_baixas_financeiras_origem`; `ck_baixas_financeiras_estornada` (estornada com data e motivo; a baixa de estorno não
+  é estornada); `ck_baixas_financeiras_conta (movimento_conta_corrente_id is null or conta_corrente_id is not null)`.
+  Imutável (liberadas `estornada`, `estornada_em`, `motivo_estorno`; o estorno não se desfaz); sem `DELETE` nem
+  `TRUNCATE`. Saldo da parcela = `valor_liquido − Σ valor_abatido` das baixas (estornos somam negativo).
 
 #### 3.9.7 `cobrancas_recorrentes` (C, —)
 
@@ -3134,7 +3167,7 @@ resultado: gorjetas da taxa de serviço, Lei 13.419/2017, PDV 25.3).
 |---|---|---|---|---|
 | CP, AU | | | | |
 | `tipo` | `varchar(7)` | não | `'receber'` | `pagar`, `receber` |
-| `pessoa_id` | `uuid` | não | — | |
+| `pessoa_id` | `uuid` | não | — | → `pessoas` |
 | `descricao_modelo` | `varchar(150)` | não | — | Aceita `{{mes}}`, `{{ano}}` |
 | `valor` | `numeric(15,2)` | não | — | > 0 |
 | `dia_vencimento` | `smallint` | não | — | 1–31 (dia inexistente → último dia do mês) |
@@ -3144,12 +3177,16 @@ resultado: gorjetas da taxa de serviço, Lei 13.419/2017, PDV 25.3).
 | `termino_data` | `date` | sim | — | |
 | `plano_contas_id`, `loja_id` | `uuid` | não | — | |
 | `forma_pagamento_id` | `uuid` | sim | — | |
-| `enviar_cobranca_auto` | `boolean` | não | `false` | |
+| `enviar_cobranca_auto` | `boolean` | não | `false` | Sem efeito na Fase 4 (D308) |
 | `dias_antes_envio` | `smallint` | sim | — | |
 | `status` | `varchar(10)` | não | `'ativa'` | `ativa`, `encerrada` |
 | `ultima_competencia_gerada` | `date` | sim | — | Indeterminado: mantém 3 meses à frente |
 
-- `ck_cobrancas_recorrentes_termino` (`(termino_tipo = 'apos_n_meses' and termino_meses > 0) or (termino_tipo = 'em_data' and termino_data is not null) or termino_tipo = 'indeterminado'`).
+- `ix_cobrancas_recorrentes_status` e um índice por FK; `ck_cobrancas_recorrentes_tipo`, `ck_…_valor (valor > 0)`,
+  `ck_…_dia_vencimento (between 1 and 31)`, `ck_…_primeiro_mes`, `ck_…_status`; `ck_cobrancas_recorrentes_termino`
+  (`(termino_tipo = 'apos_n_meses' and termino_meses is not null and termino_meses > 0) or (termino_tipo = 'em_data'
+  and termino_data is not null) or termino_tipo = 'indeterminado'`; o `is not null` explícito porque um CHECK nulo
+  passa).
 
 #### 3.9.8 `cobrancas_parcelas` (C, —)
 
@@ -3465,8 +3502,9 @@ Venda do PDV (nasce no PDV, chega por evento) ou do ERP (Venda.aspx). Mesmas col
 - FKs: toda coluna `→` para tabela existente. `orcamento_id` (e, nos itens e pagamentos, `promocao_id`,
   `item_orcamento_id` e `vale_id`) ficam **sem FK de propósito**, mesmo com a tabela de destino criada (0029 e 0030): o
   PDV as envia, a ordem entre terminais não é garantida e um 23503 recusaria um fato consumado (padrões da Fase 3; README
-  da API › decisões 220 e 221). Só `comanda_id`, `pedido_id` (e, nos itens e pagamentos, `item_comanda_id`,
-  `conta_financeira_id` e `complemento_id`) ficam sem FK até a tabela de destino existir.
+  da API › decisões 220 e 221). Só `comanda_id`, `pedido_id` (e, nos itens e pagamentos, `item_comanda_id` e
+  `complemento_id`) ficam sem FK até a tabela de destino existir; o `pagamentos_venda.conta_financeira_id`, gravado só
+  pela nuvem, tem a FK `not valid` desde a 0036 (F4-B1b; README da API › decisão 305).
 - `vendas` não desce ao PDV (trigger `fn_versao_local`). O estado alterado fora do terminal volta pela projeção
   `vendas_status_pdv` (3.11.9), gravada na mesma transação que muda essas colunas.
 
@@ -3913,7 +3951,7 @@ Abertura, reforço, sangria (Nuvem3 8.2 e relatório 9.8).
 | `cancelado_por_id` | `uuid` | sim | — | |
 | `autorizado_cancelamento_por_id` | `uuid` | sim | — | |
 | `motivo_cancelamento` | `varchar(255)` | sim | — | |
-| `movimento_conta_corrente_id` | `uuid` | sim | — | Transferência "Caixa – loja" → cofre/banco (nuvem) |
+| `movimento_conta_corrente_id` | `uuid` | sim | — | Transferência "Caixa – loja" → cofre/banco (nuvem; FK `not valid` desde a 0036, livre no `tg_movimentos_caixa_imutavel`) |
 
 - `ix_movimentos_caixa_sessao_caixa_id`; `ix_movimentos_caixa_loja_ocorrido (loja_id, ocorrido_em)`;
   `ck_movimentos_caixa_tipo` (`tipo in ('abertura','reforco','sangria','sangria_fechamento','devolucao_troca','estorno_venda')`),
@@ -3978,8 +4016,8 @@ Conferência do gerente no ERP (ERP 14.9).
 - Migração 0030 (F3-B2): `uq_conferencias_caixa_fechamento (fechamento_id)` (refazer a conferência, D114, altera a
   mesma linha, com auditoria); `ck_conferencias_caixa_situacao (situacao in ('conferida','divergente'))`,
   `ck_conferencias_caixa_formas_valor (valor_conferido >= 0)`; FKs `fechamento_id`, `conferido_por_id`,
-  `conferencia_id`, `forma_pagamento_id` e a autoria; `conta_financeira_id` sem FK até `contas_financeiras` existir
-  (Fase 4). `fn_versao_local` (não sai da nuvem). A situação da sessão é derivada daqui, sem mudar o
+  `conferencia_id`, `forma_pagamento_id` e a autoria; `conta_financeira_id` com a FK `not valid` para
+  `contas_financeiras` desde a 0036 (F4-B1b). `fn_versao_local` (não sai da nuvem). A situação da sessão é derivada daqui, sem mudar o
   `ck_sessoes_caixa_status` (que desce ao caixa).
 
 Situação exibida no ERP: `aberta` (sessão aberta) · `fechada` (sem conferência) · `conferida` · `divergente`.

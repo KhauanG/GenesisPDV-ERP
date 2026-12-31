@@ -21,3 +21,28 @@ export async function lerHojeNaEmpresa(db: DbEmpresa): Promise<string> {
   const { rows } = await db.execute<{ hoje: string }>(sql`select ${hojeNaEmpresa}::text as hoje`);
   return rows[0]!.hoje;
 }
+
+/**
+ * O fuso da loja (`lojas.fuso_horario`), para o dia do financeiro (Fase 4, F4-B3; plano da Fase 4 › Padrões, "Atrasada
+ * é derivada"): a Atrasada, o vencimento, a data da baixa e o atraso do crédito contam no fuso da loja da conta. Sem
+ * loja (`null`) ou com a loja que não existe, o da empresa. `lojaId` é o parâmetro ou uma expressão SQL (a coluna de
+ * quem consulta, `c.loja_id`).
+ */
+export const fusoDaLoja = (lojaId: string | SQL | null): SQL =>
+  lojaId === null
+    ? fusoDaEmpresa
+    : sql`coalesce((select l.fuso_horario from lojas l where l.id = ${lojaId}), ${fusoDaEmpresa})`;
+
+/** Hoje (`date`) no fuso da loja (o da empresa sem loja). */
+export const hojeNaLoja = (lojaId: string | SQL | null): SQL =>
+  sql`(now() at time zone ${fusoDaLoja(lojaId)})::date`;
+
+/** O dia (`date`) de um instante (`timestamptz`) no fuso da loja (o da empresa sem loja). */
+export const diaNaLoja = (instante: SQL, lojaId: string | SQL | null): SQL =>
+  sql`(${instante} at time zone ${fusoDaLoja(lojaId)})::date`;
+
+/** Hoje (`AAAA-MM-DD`) no fuso da loja, para a comparação feita fora do SQL (o `situacaoParcela` do shared). */
+export async function lerHojeNaLoja(db: DbEmpresa, lojaId: string | null): Promise<string> {
+  const { rows } = await db.execute<{ hoje: string }>(sql`select ${hojeNaLoja(lojaId)}::text as hoje`);
+  return rows[0]!.hoje;
+}

@@ -11709,6 +11709,363 @@ pela recomendação, aval do dono de 24/12/2026).
        Testes: `templates-termico.spec.ts` (shared), `templates.spec.ts` (o seed igual à constante; a sanitização não
        muda os blocos) e `templates-documentos.test.ts` (o `termico` do orçamento e o nulo da impressão da venda).
 
+304. **O esquema do financeiro da nuvem** (Fase 4, F4-B1; MD 3.9.3 a 3.9.7; ERP 14.1, 14.4, 14.7; migração empresa
+     **0036** `0036_fase4_financeiro`, com o F4-B1b, decisões 305 a 307). `src/database/empresa/schema/financeiro-lancamentos.ts`
+     (novo, exportado no índice do schema): `movimentos_conta_corrente`, `contas_financeiras`, `parcelas_financeiras`,
+     `baixas_financeiras` e `cobrancas_recorrentes`, todas `fn_versao_local` (nada desce ao caixa; o `Esquema.g.cs` não
+     muda) e, menos o movimento (que tem o `usuario_id`), com autoria (`TABELAS_COM_AUTORIA`). O que difere do MD:
+     - **As chaves de idempotência** da integração (plano › Padrões): `uq_contas_financeiras_origem (origem, origem_id,
+       origem_item) where excluido_em is null`, com o `origem_item varchar(60) not null default ''` (num índice único cada
+       NULL é diferente, e a mesma origem sem item entraria duas vezes); `uq_movimentos_conta_corrente_origem (origem,
+       origem_id, natureza) where origem_id is not null`, com o `origem_id` do documento que move o dinheiro (a sangria
+       são a saída da "Caixa – loja" e a entrada no cofre, com o mesmo `movimento_caixa`); um estorno por baixa e por
+       movimento, um par por movimento e um movimento por baixa (`uq_*_estorno`, `_par`, `_movimento`). Os `ix_*_origem`
+       do MD ficaram nesses únicos.
+     - **Larguras:** `contas_financeiras.origem` em `varchar(30)` (o plano pedia 20, mas `recebimento_crediario` tem 21;
+       desvio registrado no plano) e `baixas_financeiras.origem` e `movimentos_conta_corrente.origem` em `varchar(20)` (o
+       MD tinha 15 e 12). As listas completas ficam nos CHECKs e nas constantes do `@genesis/shared`
+       (`packages/shared/src/financeiro/contratos.ts`, que o esquema importa desde o F4-B2, decisão 308:
+       `ORIGENS_CONTA_FINANCEIRA`, 15 valores; `ORIGENS_BAIXA_FINANCEIRA`; `ORIGENS_MOVIMENTO_CONTA_CORRENTE`; não as
+       declare de novo no esquema); o `ck_contas_financeiras_pessoa` dispensa a
+       pessoa só nas origens de `ORIGENS_CONTA_SEM_PESSOA` (o cartão, a sessão, o fechamento, a baixa interna, o estorno
+       consolidado, a devolução e a adquirente do crediário).
+     - **O snapshot da forma** na conta (F4-Q5 = **D298, respondida pelo dono em 31/12/2026: (A)**, sem chave: é como o
+       dado é guardado): `conta_corrente_prevista_id`, `plano_contas_id`, `taxa_pct numeric(7,4)` e `dias_recebimento`
+       gravados quando a conta nasce (`ck_contas_financeiras_snapshot`); mudar a forma vale só para as próximas. A trava
+       das marcas da forma usada (`a_prazo`, `credito_funcionario`, `e_boleto`, `lanca_quitada`) é do F4-B15b.
+     - **A taxa da adquirente fica no `desconto` da parcela** do cartão: o `valor` é o bruto e o `valor_liquido` (coluna
+       gerada `valor + acrescimo - desconto`), o líquido previsto. Saíram do MD o `taxa_valor` e o
+       `valor_liquido_previsto`, que seriam o mesmo dado duas vezes. A parcela ganhou `observacao varchar(255)` (a ERP
+       14.1 a edita) e o `ck_parcelas_financeiras_numero` limita a 120 parcelas.
+     - **A baixa:** `valor_abatido` gerado (`valor_pago - juros - multa + desconto`), nunca negativo na baixa normal e
+       nunca positivo no estorno (`ck_baixas_financeiras_abatido`); o estorno é uma baixa nova com os valores negativos e
+       o `estorno_de_id` (`ck_baixas_financeiras_valores`), e a original só ganha `estornada`, `estornada_em` e
+       `motivo_estorno` (`ck_baixas_financeiras_estornada`). `conta_corrente_id` é nula só na baixa sem dinheiro (a
+       compensação com o crédito do cliente, a despesa da baixa interna, a conta importada já paga): o movimento exige a
+       conta (`ck_baixas_financeiras_conta`). As duas colunas geradas ficam fora dos `INSERT` e isentas no
+       `fn_versao_local` (`COLUNAS_ISENTAS_VERSAO`).
+     - **A recorrência** ganhou `tipo` (pagar ou receber: o "Repetir mensalmente" do pagar) e `primeiro_mes` no dia 1. O
+       `ck_cobrancas_recorrentes_termino` tem o `termino_meses is not null` explícito: o do MD (`termino_meses > 0`)
+       passava com o N nulo, porque um CHECK nulo é aceito (o teste da migração achou).
+     - **A transferência** são dois movimentos ligados por `transferencia_par_id`, em que o segundo aponta para o
+       primeiro (o movimento não muda depois de gravado).
+     - **A nota de fornecedor** ganhou `financeiro_forma_pagamento_id` (FK e índice) e `financeiro_parcelas jsonb`, iguais
+       às do recebimento: a grade editável (o vencimento que falta, o código de barras) vive na nota antes do Movimentar;
+       as `notas_entrada_duplicatas` continuam a cópia imutável do XML. O contrato do jsonb é do F4-B14.
+     - `seq_codigo_contas_financeiras` (cache 1) antes das tabelas, como a das trocas.
+     Testes: `test/integracao/migracao-financeiro.test.ts` (cada CHECK, cada único, a mesma origem sem item duas vezes,
+     cada valor das listas de origem nas três tabelas, as colunas geradas fora do `INSERT`, o abatido negativo e a pessoa
+     dispensada só na lista), e os `versionamento`, `cadastros-fase1` e `sync-triggers`, que conferem os triggers de
+     versão, as isentas e a autoria.
+
+305. **As FKs `not valid` das colunas-gancho** (Fase 4, F4-B1b; plano › Padrões). As colunas que as Fases 1 a 3
+     deixaram para o financeiro (`pagamentos_venda.conta_financeira_id`, `movimentos_caixa.movimento_conta_corrente_id`,
+     `conferencias_caixa.conta_financeira_id`, `recebimentos.conta_financeira_id`, `notas_entrada.conta_financeira_id` e
+     `parcelas_credito_pessoas.parcela_financeira_id`) ganham a FK na 0036 com `not valid`: vale para toda gravação nova,
+     sem ler nem travar as linhas que já existem (o `add constraint ... not valid` só pega a trava curta). Ficam no SQL
+     customizado, não no Drizzle: o drizzle-kit não escreve `not valid`, e declará-las nos esquemas de lá criaria o ciclo
+     de imports `vendas.ts` → `financeiro-lancamentos.ts` → `vendas.ts` (o snapshot sem elas não as apaga na próxima
+     geração; o `parcelas_credito_pessoas`, que desce ao caixa, fica igual no `Esquema.g.cs`). Sem índice nessas
+     colunas: a busca é pelo lado do financeiro (o `origem_id` da conta), e um índice em `pagamentos_venda` e
+     `movimentos_caixa` seria criado dentro da transação. Nenhuma é gravada pelo caixa; todas estão nulas nas linhas
+     da Fase 3 (e a `parcela_financeira_id` não tem linha).
+     - **O `validate constraint`** é o `validarFksGanchosFinanceiro` (`src/database/migracoes/preparacoes-empresa.ts`,
+       com a lista `FKS_GANCHOS_FINANCEIRO`), **ainda não registrado**: a preparação roda antes da migração da sua tag e
+       fora da transação dela, então a da 0036 não veria as FKs; o F4-B21 o registra na chave da 0037. Idempotente (só a
+       FK com `convalidated = false`; a ausente é ignorada); a linha órfã (23503) não derruba a migração: a FK continua
+       `not valid` e vira aviso.
+     - Testes: `migracao-financeiro.test.ts` (as seis nascem `not valid` na empresa nova e na migrada, já recusam a
+       gravação nova com 23503, a linha órfã da Fase 3 segura só a dela com aviso, corrigida valida na passada seguinte e
+       a terceira não faz nada).
+
+306. **Os triggers do financeiro e a liberação dos ganchos** (Fase 4, F4-B1b; MD 3.9.3, 3.9.5, 3.9.6).
+     - **O movimento** é imutável fora do `conciliado` (`tg_movimentos_conta_corrente_imutavel`); **a baixa**, fora das
+       três colunas do estorno e da autoria (`tg_baixas_financeiras_imutavel`, com a coluna gerada na lista livre porque
+       o BEFORE UPDATE ainda não a calculou), e o estorno é de mão única (`fn_baixas_financeiras_estorno`: a estornada
+       não volta nem muda o motivo). Os dois sem `DELETE` nem `TRUNCATE` (`fn_exclusao_fisica_proibida`, a da 0028); a
+       conta, a parcela e a recorrência são excluídas logicamente.
+     - **A parcela** (`fn_parcelas_financeiras_edicao`): nunca troca de conta; vencimento, acréscimo, desconto, código de
+       barras, observação e valor só mudam com a parcela `em_aberto` e sem baixa válida (sem `estorno_de_id` e não
+       estornada), e o valor só nas contas lançadas pela mão (`ORIGENS_CONTA_VALOR_EDITAVEL`): a `manual`, a
+       `recorrencia` (o "Alterar valor a partir de <mês>" do F4-B10 é um `UPDATE` do `valor` das futuras em aberto, sem
+       migração nova; ERP 14.3.1) e a `renegociacao` (a conta nova da renegociação é lançada na tela, como a manual). O
+       das outras é o do documento ou da integração que as gerou (o recebimento e a NF-e, ERP 14.2; as do caixa e a
+       `importacao`, plano › "O que a mão não desfaz"; o `credito_cliente`, que é o excedente da baixa; a `integracao`):
+       muda-se o documento de origem ou estorna-se. O MD 3.9.5 e o F4-B1b do plano diziam "só na `manual`", o que
+       contradizia o F4-B10 ("Migrações: nenhuma"); ficou a lista acima. A situação, o valor pago, a data de pagamento,
+       o cancelamento e a renegociação ficam livres: são do núcleo (F4-B3), que grava a baixa e a parcela na mesma
+       transação. A recusa é o `DOCUMENTO_IMUTAVEL` com o detalhe.
+     - **A liberação dos ganchos:** o `tg_movimentos_caixa_imutavel` (0012) passa a liberar o
+       `movimento_conta_corrente_id`, e o `tg_recebimentos_imutavel` (0023), o `tg_notas_entrada_imutavel` e o
+       `tg_notas_entrada_xml_imutavel` (0024), o `gerar_financeiro`, os `financeiro_*` (as duas colunas novas da nota
+       inclusive) e o `conta_financeira_id`. Recriados com `drop` e `create` na transação da migração (como a 0035), com
+       os mesmos estados e as mesmas colunas de antes; o `tg_notas_entrada_xml_imutavel` não estava no plano, mas sem ele
+       as duas colunas novas da nota seriam recusadas sempre. Os `tg_*_estornado_final` (0024) ficam: o documento
+       estornado não muda nada, nem o vínculo.
+     - Testes: `migracao-financeiro.test.ts` (o `UPDATE` recusado e o liberado em cada tabela nova e nos quatro triggers;
+       a parcela editada só em aberto e sem baixa, de volta depois do estorno; o valor percorrendo todas as origens
+       contra a `ORIGENS_CONTA_VALOR_EDITAVEL`; o `TRUNCATE ... cascade` conferindo no `detail` a tabela que recusou,
+       porque o cascade do movimento leva a baixa, que também recusa; a versão que não muda sem mudança real) e os
+       `migracao-recebimentos` e `migracao-notas-entrada`, que continuam valendo.
+
+307. **O passo de dados da multa e o diagnóstico da Fase 4** (Fase 4, F4-B1b; ERP 14.4).
+     - **Multa:** a 0036 grava `"2"` no `financeiro.multa_pct` acima de 2 % (na empresa e nas lojas; o número gravado sem
+       aspas também), o teto do CDC (art. 52, § 1º) que o F4-B6 põe no regex da chave. O valor que não é número fica.
+       `configuracoes` desce ao caixa (`fn_versao`): a linha corrigida ganha versão e o caixa recebe o 2; a que está no
+       limite (`"2"`, `"2.0000"`) não é regravada e não ganha versão.
+     - **A trava de versão primeiro:** a 0036 abre com `select fn_trava_versao();` (o padrão da 0031). A migração roda
+       com a API anterior no ar e as empresas fora de `migrando`, e o push pega a 7300001 antes de gravar
+       `pagamentos_venda` e `movimentos_caixa`; sem a trava no começo, a migração seguraria as travas dos `drop trigger`
+       (ACCESS EXCLUSIVE em `movimentos_caixa`, `recebimentos` e `notas_entrada`) e das FKs novas e só pediria a 7300001
+       no passo da multa (o `fn_versao` de `configuracoes`): a ordem contrária à do push, um deadlock (ou o
+       `lock_timeout`) que derrubaria a migração e poria a empresa em manutenção. Com ela, o push espera a migração
+       inteira (ou a migração espera o push), sem ciclo.
+     - **O diagnóstico** é a preparação da 0036 (`diagnosticoFase4` e `relatoDiagnosticoFase4`, só de leitura, fora da
+       transação, molde da decisão 220): as formas com `a_prazo`, `credito_funcionario` ou `e_boleto` em tipo que não é o
+       delas (o caixa instalado as trata como pagamento direto, `RegrasFormaPagamento.Fluxo`: a venda sai a prazo sem
+       pessoa nem parcela), as lojas sem a "Caixa – loja" (`chave_sistema = caixa_loja:<loja_id>`), as formas de dinheiro
+       com uma conta que não é um caixa do sistema (D296, **respondida pelo dono em 31/12/2026: (A)**: o dinheiro vai à
+       "Caixa – loja"; o F4-B5 e o F4-B16 a usam) e as multas acima do teto. Cada lista não vazia vira um aviso no
+       terminal do `db:migrate:empresas` (só na VPS) e as listas vão inteiras para a `auditoria_plataforma` (são
+       cadastros, curtas). Sem loja (o banco novo do provisionamento) não há relato. Nada disso impede a migração: o dono
+       corrige antes de ligar a integração (F4-B19).
+     - Testes: `migracao-financeiro.test.ts` (a forma `outros` forjada com "a prazo", a loja sem a conta, o dinheiro no
+       cofre; a multa de 2,5 % em texto e em número jsonb, que viram o texto "2", a `"2.0000"` no limite, que fica com
+       a mesma versão, e a `"3,5"` fora do formato, que fica; o relato vazio e o sem loja; a `fn_trava_versao` como
+       primeiro comando da 0036).
+
+308. **As regras puras do financeiro no shared, com vetores** (Fase 4, F4-B2; ERP 14.1, 14.2, 14.4; PDV 16.8, 16.13;
+     SYNC 14.1 item 5; plano da Fase 4 › Padrões). `packages/shared/src/financeiro/` (novo, exportado pelo
+     `@genesis/shared`) concentra as contas de dinheiro do financeiro, todas em `dec` (nenhum `number` para valor;
+     arredondamento a centavo, meio para longe do zero, o `AwayFromZero` do caixa), para a API, o ERP e o caixa
+     calcularem igual. Os **vetores JSON** ficam em `packages/shared/testes/financeiro/` (o padrão dos vetores de preço,
+     decisão do F3-B17): o vitest os lê, e os testes do PDV os ligam no F4-B26 (o `.csproj` aponta cada arquivo, como
+     os de preço). Os valores esperados não saem do próprio código TS: cada caso novo ou mudado é conferido fora dele
+     (o `decimal` do Python com `ROUND_HALF_UP` para o dinheiro e o CRC16 refeito à parte para o PIX; o script é de
+     uso único, fica fora do repositório) antes de entrar no arquivo, e os casos que não mudaram têm de continuar
+     iguais. Mudou a regra: confira à mão, do mesmo jeito, os casos que mudaram, e nunca grave o que o TS devolveu.
+     - **Parcelas** (`parcelas.ts`): `dividirEmParcelas(total, n)` (centavos iguais, a sobra na **primeira**; o total
+       negativo divide o absoluto, para o estorno) é a regra das parcelas, da taxa da adquirente
+       (`taxaAdquirente(valor, taxa_pct) = round(valor × taxa / 100, 2)`, SYNC 10.2) e da gorjeta de cada parcela do
+       cartão. `dividirParcelas(total, n, primeiro, intervalo)` com n de 1 a 120: o **mensal** conta sempre do primeiro
+       vencimento pelo `somarMesesVenda` das vendas (exportado agora, não duplicado: 31/01 → 28/02 → 31/03), o
+       **quinzenal** é de **15 em 15 dias corridos** (não o dia 1 e o 16; a ERP 14.2 não diz, e é o "a cada N dias" com
+       N = 15) e o **a cada N dias** aceita N de 1 a 365. Recusa (`ErroRegraFinanceira` com código estável:
+       `quantidade_invalida`, `data_invalida`, `intervalo_invalido`, `valor_insuficiente`) o total que não dá um centavo
+       por parcela (o CHECK exige `valor > 0`). `parcelasCrediarioCaixa(dia, valor, n, primeiroVencimentoDias)` é o
+       mesmo com 30 em 30 dias (PDV 16.8 item 6). O `parcelasMensaisVenda` das vendas continua com a sua cópia da conta
+       dos centavos (importar o `financeiro/` de `vendas.ts` faria um ciclo de módulos); um teste confere que as duas
+       dão os mesmos valores.
+     - **Situação** (`saldoParcela`, `situacaoParcela`, `situacaoPelasBaixas`): a Atrasada é derivada (saldo > 0 e
+       vencimento **antes** de `hojeNaLoja`, no lugar de Em aberto, Parcial e Boleto enviado; no dia do vencimento ainda
+       não está atrasada), nunca gravada; a gravada depois de uma baixa ou de um estorno sai do saldo, do pago e da
+       **contagem das baixas válidas** (`situacaoPelasBaixas(atual, liquido, pago, baixasValidas)`: Quitada; Parcial
+       com qualquer baixa válida, mesmo a que só pagou juros e multa, o abatido zero, porque a ERP 14.1 diz Em aberto
+       "sem baixa" e a parcela tem baixa e recibo; Em aberto sem nenhuma, ou Boleto enviado se já era; Cancelada e
+       Renegociada não mudam por baixa). O `hojeNaLoja` é
+       da API (F4-B3, `comum/fuso.ts`): o shared recebe o dia pronto.
+     - **Juros e multa** (`juros.ts`): `jurosMulta({saldoPrincipal, vencimento, inicioJuros, jurosPagosPeriodo,
+       multaJaPaga, dataPagamento, jurosMesPct, multaPct})` (um objeto: com sete textos em fila, trocar dois não daria
+       erro de tipo) com os juros simples **`saldo × juros_mes_pct × dias / 3000`** (a divisão por 100 e por 30 numa
+       só, **depois** das multiplicações, para o `decimal` do caixa dar o mesmo centavo), os dias desde o **início do
+       período** (a maior data entre o vencimento e o `inicioJuros`), **menos os juros já pagos no período**, nunca
+       negativos, zero no dia do vencimento e antes; a multa `round(saldo × multa_pct / 100, 2) − multaJaPaga`, nunca
+       negativa (uma vez por parcela; volta inteira depois do estorno, porque o estorno tira a baixa das válidas).
+       `resumoBaixas(valorLiquido, baixas)` dá, só das válidas (nem a estornada nem o estorno), o saldo, o pago, a
+       contagem, a multa paga, o **`inicioJuros`** (a última `data_pagamento` das que **abateram principal**) e os
+       **`jurosPagosPeriodo`** (os juros das que ficaram só nos juros e na multa, datadas depois do `inicioJuros`).
+       **A baixa menor que os juros não encerra o período** (F4-Q16 = **D309, padrão (A) até a confirmação do dono**,
+       sem chave: é a regra do cálculo; a revisão do F4-B2 achou que, contando "desde a última baixa válida" qualquer
+       que fosse ela, uma baixa de R$ 0,01 numa parcela com R$ 120,00 de juros sugeridos apagava R$ 119,99): os juros
+       que ela não pagou continuam devidos, como a multa, e quem quer dispensar juros o faz explicitamente (os juros
+       editados no modal do ERP ou o desconto; no caixa, `pdv.crediario.desconto_juros`). Só a baixa que chega ao
+       principal fecha o período: sem principal, ela não muda o saldo, então os juros do período são uma conta só sobre
+       ele. `limitarJurosMulta(sugerido, valorPago, desconto)` grava os juros e a multa até **`valor_pago + desconto`**,
+       **os juros primeiro e a multa com o resto** (o plano dizia "juros e multa antes do principal" sem a ordem entre
+       eles). O limite é o do `ck_baixas_financeiras_abatido` e do `refine` do `baixaParcelaSchema` (o abatido nunca
+       negativo): o plano escrevia `valor_pago − desconto`, que divergia do zod (o mesmo corpo abatia 0 ou 6 reais
+       conforme a função) e, na quitação com desconto maior que metade do saldo, cortava os juros e abatia mais que o
+       saldo; o plano foi corrigido. `maximoValorPago(saldo, juros, multa, desconto)` é o teto do modal e da API.
+     - **Crédito** (`credito.ts`): `atrasoCredito(maiorAtrasoDias, saldoVencido, calculadoEm, hoje)` estima o atraso de
+       hoje sem regravar o saldo todo dia (`maior_atraso_dias + dias desde o calculado_em`; zero sem saldo vencido; o
+       `calculado_em` no futuro não diminui o gravado); `bloqueadoPorAtraso(atraso, N)` é **atraso > N** (no limite exato
+       ainda compra; com N = 0, qualquer dia bloqueia); `atrasoParcela(vencimento, hoje)` para a nuvem, que tem as
+       parcelas.
+     - **Recebimento** (`recebimento.ts`): `alocarRecebimento(parcelas, pedido, hoje, chaves)` aloca por **valor** (FIFO:
+       vencimento, depois número, depois id) ou pela **seleção** do operador (na ordem em que marcou; sem valor, paga cada
+       selecionada inteira), com os juros e a multa do dia antes do principal em cada parcela, e devolve as linhas no
+       formato do `parcelas jsonb` (`{parcela_financeira_id, valor_principal, juros, multa}`) com os totais e o devido.
+       Recusa com código estável: `valor_invalido` (zero, negativo ou mais de 2 casas), `valor_acima_do_devido` (com a
+       mensagem "Valor acima do saldo devedor R$ 1.234,56" da PDV 16.13), `parcela_desconhecida`, `parcela_repetida`,
+       `sem_parcelas`. Cada parcela leva, **obrigatórios**, o `inicioJuros`, os `jurosPagosPeriodo` e a `multaPaga` do
+       `resumoBaixas`: com nulo e zero, a parcela que já teve baixa parcial cobraria de novo os juros desde o vencimento e
+       a multa, e o F4-B25 aplica as baixas do caixa **sem recalcular** (os juros e a multa do caixa valem; a diferença
+       para o `jurosMulta` da nuvem só dá o alerta `RECEBIMENTO_CREDIARIO_DIVERGENTE`), então a cobrança em dobro ficaria
+       gravada. A nuvem os tira das baixas; o espelho do caixa (`parcelas_credito_pessoas`, MD 3.5.5) **ainda não os
+       tem**: é pendência anotada no plano (F4-B21/B22 levam as três colunas ao espelho, o F4-B26 e o F4-B28 as leem, e
+       o F4-B25 decide se limita o que vier diferente), com a pergunta ao dono se mudar o protocolo.
+     - **Contratos zod** (`contratos.ts`): a conta com as parcelas (1 a 120; a competência `aaaa-mm` ou `aaaa-mm-01`
+       gravada no dia 1; o desconto da parcela até valor + acréscimo), a baixa (o `refine` que deixa o abatido ≥ 0), o
+       lote (1 a 200 parcelas distintas, sem juros, multa nem desconto: paga o saldo de cada uma, como a ERP 14.4 "Baixar
+       selecionadas"), o estorno e o cancelamento com motivo (3 a 255). Dinheiro sempre em texto (`'1234,5'` vira
+       `'1234.50'`; o `number` é recusado). As listas dos CHECKs (`TIPOS_CONTA_FINANCEIRA`, `ORIGENS_CONTA_FINANCEIRA`,
+       `ORIGENS_CONTA_SEM_PESSOA`, `ORIGENS_CONTA_VALOR_EDITAVEL`, `SITUACOES_PARCELA_FINANCEIRA`,
+       `ORIGENS_BAIXA_FINANCEIRA`, as do movimento da conta corrente) **mudaram para cá**: o esquema Drizzle
+       (`financeiro-lancamentos.ts`) as importa do shared, e o `drizzle-kit generate` confere que o CHECK não mudou
+       ("No schema changes"). Mais `SITUACOES_PARCELA_EXIBIDAS` (com a Atrasada) e os rótulos da ERP 14.1.
+     - Testes: `parcelas.spec.ts`, `juros.spec.ts`, `credito.spec.ts`, `recebimento.spec.ts` e `contratos.spec.ts` (os
+       vetores e as propriedades com o `gerador` de semente fixa: a soma das parcelas, das taxas e das gorjetas é sempre o
+       total; o FIFO nunca deixa saldo negativo, soma o valor pago e só passa à próxima parcela com a anterior quitada, e
+       um centavo acima do devido é recusado; juros e multa zero no dia do vencimento e antes; a multa nunca paga duas
+       vezes em sequências aleatórias de baixas parciais; as baixas que não chegam ao principal somam os mesmos juros e a
+       mesma multa de quitar tudo no último dia; o abatido nunca negativo e, com o pago até o teto, nunca acima do saldo,
+       com qualquer desconto). Os vetores cobrem os dois pagamentos parciais seguidos, o pagamento no dia do vencimento,
+       o pagamento depois do estorno, a baixa de um centavo que não apaga os juros, a baixa só de juros e multa, o
+       estorno da baixa que fechou o período, o abatido limitado (com desconto), o FIFO (o número e o id no empate) e a
+       seleção (o id em maiúsculas), as parcelas da caderneta e as suas recusas, a divisão da taxa e da gorjeta, o
+       atraso estimado, o bloqueio no limite exato e as recusas do PIX (outra moeda, valor malformado).
+
+309. **A leitura do código de barras e do PIX copia e cola** (Fase 4, F4-B2; ERP 14.5). `lerCodigoPagamento(texto,
+     hoje?)` (`packages/shared/src/financeiro/codigo-pagamento.ts`) só confere e extrai, sem rede e sem nada fiscal; o
+     campo da parcela (`codigo_barras_pix`, texto; o zod aceita até 512 caracteres) e o F4-B9 a usam, e o código inválido devolve
+     `{tipo: 'invalido', motivo}` com a frase que a tela mostra.
+     - **Boleto bancário:** a linha de 47 dígitos (pontos, espaços e hífens ignorados) com os três DVs de campo pelo
+       módulo 10 e o DV geral pelo módulo 11 (o resto 0, 10 ou 11 vira 1), ou o código de barras de 44 do leitor
+       (convertido para a linha); extrai banco, moeda, valor (nulo com zeros) e vencimento pelo fator.
+     - **O reinício do fator em 22/02/2025:** o ciclo antigo conta da base 07/10/1997 (o fator 1000 foi 03/07/2000 e o
+       9999, 21/02/2025); o novo recomeça no 1000 = 22/02/2025. O mesmo fator tem duas datas possíveis, e a função
+       escolhe a **mais perto de `hoje`** (o dia no fuso da loja; sem ele, o dia UTC de agora): um boleto de janeiro de
+       2025 lido em 2026 é do antigo, um de 2027 é do novo (os dois ciclos ficam a uns 24 anos um do outro, e um boleto
+       vence perto de quando é pago). Por isso o
+       `hoje` é um parâmetro a mais que o plano não listava (a função fica pura e o teste fixa o dia). O fator abaixo de
+       1000 só existe no antigo; o 0000 é "sem vencimento" (nulo).
+     - **Arrecadação/convênio** (começa com 8): 48 dígitos (quatro blocos de 11 + DV) ou 44; o 3º dígito diz o módulo
+       (6 e 7 no 10, 8 e 9 no 11, em que o resto 0 ou 1 vira 0) e se o valor é efetivo (6 e 8; 7 e 9 são referência, valor
+       nulo); outro identificador é recusado.
+     - **PIX copia e cola** (BR Code, EMV QRCPS-MPM): o CRC16/CCITT-FALSE dos bytes UTF-8 até o `6304` (o hexadecimal
+       minúsculo também é aceito), o indicador de formato, o GUI `br.gov.bcb.pix` no campo 26, a chave (estático) ou a
+       URL (dinâmico), a moeda 986, o beneficiário e a cidade, o valor quando há e o txid (`***` vira nulo). Campo
+       malformado, CRC que não confere e GUI de outro arranjo são recusados com o motivo.
+     - Testes: `codigo-pagamento.spec.ts` com o `codigos-pagamento.vetores.json` (banco 999 e chaves `.invalid`,
+       inventados, nunca de uma conta real): válidos dos três tipos, cada campo com um dígito trocado, o fator antes e
+       depois de 22/02/2025, o 9999 e o 1000 lidos em 2026 e em 2001, o 0000, a referência sem valor, o PIX estático, sem
+       valor e dinâmico, o CRC alterado ou ausente; e uma varredura de toda posição × todo dígito trocado na linha, que é
+       sempre recusada (com o DV geral diferente de 1: o módulo 11 da FEBRABAN grava 1 para três restos, então com DV 1
+       uma troca rara passa por ele, como passa em qualquer leitor; os DVs dos campos 1 a 3 pegam sempre).
+
+310. **O núcleo do financeiro: conta, baixa, estorno, movimento e crédito do cliente** (Fase 4, F4-B3; ERP 14.2 a 14.7;
+     MD 3.5.3, 3.5.5, 3.9.3 a 3.9.6). Um lugar só, `apps/api/src/financeiro/`, com funções que recebem a transação de
+     quem chama (`DbEmpresa`) e não abrem a sua: as rotas dos blocos seguintes (F4-B7 em diante) e os geradores da
+     integração (F4-B13 em diante, num savepoint dentro do evento) gravam o documento e o financeiro juntos, ou nada.
+     Nenhuma conta de dinheiro fora do shared (decisão 308): `resumoBaixas`, `jurosMulta`, `limitarJurosMulta`,
+     `maximoValorPago`, `situacaoPelasBaixas`, `saldoParcela`, `atrasoParcela`, `atrasoCredito` e `totalParcelas`.
+     - **`lancamentos.ts`**: `criarConta` (conta e parcelas; o código da sequência; o `valor_total` pelo
+       `totalParcelas`; idempotente pela chave `origem` + `origem_id` + `origem_item` com `on conflict do nothing` no
+       índice parcial, então dois eventos com a mesma chave não dão erro de unicidade: a mesma chave com o mesmo conteúdo,
+       comparado no tipo, pessoa, loja, plano, forma, total e em cada parcela, devolve a conta com `criada: false`, e com
+       outro conteúdo recusa com 409 `FINANCEIRO_DIVERGENTE`, que o gerador trata como regra quebrada); `excluirConta`
+       (exclusão lógica da conta e das parcelas, só sem baixa válida: `CONTA_COM_BAIXA`); `cancelarParcela` e
+       `cancelarConta` (situação `cancelada` com a data e o motivo, só `em_aberto` ou `boleto_enviado` sem baixa válida:
+       `PARCELA_COM_BAIXA`, `PARCELA_NAO_CANCELAVEL`; a conta inteira deixa de fora a parcela já cancelada e a
+       renegociada; a versão lida pela tela, da parcela ou da conta, conferida sob a trava como na baixa: 409
+       `CONFLITO_VERSAO`). O plano da conta é analítico e não excluído; pela mão, também ativo e do tipo da conta (receita no
+       receber, despesa no pagar) ou de valores a repassar (passivo); o gerador usa o plano que a origem configurou.
+     - **`baixas.ts`**: `baixarParcela` (total ou parcial, com juros, multa e desconto; os juros e a multa informados ou,
+       sem eles, no receber os sugeridos pelo `jurosMulta` com as chaves da loja da conta e no pagar zero (as chaves
+       `financeiro.juros_mes_pct` e `financeiro.multa_pct` são o que a loja cobra do cliente, ERP 14.4; o juro do
+       fornecedor só entra informado), e o gravado sempre pelo
+       `limitarJurosMulta`: pagos antes do principal, o abatido nunca negativo; o valor pago acima do
+       `maximoValorPago` recusa com `VALOR_ACIMA_DO_SALDO`; a parcela sem saldo, `PARCELA_QUITADA`; a cancelada ou
+       renegociada, `PARCELA_NAO_BAIXAVEL`; pela mão, a data futura no fuso da loja da conta; a versão lida pela tela,
+       409 `CONFLITO_VERSAO`); `estornarBaixa` (a baixa negativa com `estorno_de_id` e a data de hoje na loja, o movimento
+       inverso na mesma conta corrente, mesmo inativa, e a original marcada; o inverso de uma baixa anterior à data do
+       saldo da conta corrente leva a data do original e fica fora do saldo como ele, senão o estorno tiraria do saldo
+       um valor que nunca entrou nele; `BAIXA_JA_ESTORNADA`, `BAIXA_DE_ESTORNO`,
+       e `PARCELA_RENEGOCIADA` quando a parcela já foi renegociada); `sugestaoBaixa` (o saldo, os juros, a multa e o
+       valor da quitação de um dia, para o modal do F4-B8; zero de juros e multa no pagar, como a baixa). A projeção da parcela (`valor_pago`, situação e
+       `data_pagamento` = a da última baixa válida) é regravada pelas baixas a cada baixa e estorno. A baixa com conta
+       corrente grava o movimento **antes** (entrada no receber, saída no pagar; origem `baixa`, `origem_id` = o id da
+       baixa, gerado antes; o plano da conta), porque a baixa é imutável depois de gravada e nasce apontando o movimento;
+       sem conta corrente só a compensação com o crédito do cliente e a importação (sem dinheiro movido).
+     - **`contas-correntes.ts`**: `gravarMovimento` (interno: trava a conta corrente, soma ao `saldo_atual` só quando a
+       data é a partir da `data_saldo`, idempotente por `origem` + `origem_id` + `natureza` como a conta; a conta
+       corrente inativa recusa com `CONTA_CORRENTE_INATIVA`, menos no estorno); `lancarMovimento` (o lançamento manual
+       da ERP 14.7, com plano analítico ativo de receita na entrada e de despesa na saída, ou de valores a repassar, e a
+       data não futura no fuso da loja da conta corrente (a "Caixa – loja"; a conta sem loja, como o banco, usa a loja
+       informada e, sem ela, o fuso da empresa); a devolução em dinheiro, só o gerador); `transferir` (a saída gravada primeiro e
+       a entrada com `transferencia_par_id` apontando a saída, sem plano; a data não futura no fuso da loja da conta de
+       origem, pela mesma regra; as duas contas travadas em ordem de id, então
+       duas transferências cruzadas esperam em vez de travar; a sangria, o reforço e a abertura do caixa só pelo
+       gerador, idempotentes pelo `movimento_caixa`, os dois lados com o mesmo `origem_id`); `saldoContaCorrente` (a
+       regra `saldo_inicial + Σ movimentos com data ≥ data_saldo` ao lado da projeção gravada) e
+       `recalcularSaldoContaCorrente` (o cadastro da conta corrente, F4-B5, chama depois de mudar o saldo inicial ou a
+       data do saldo). As contas correntes não descem (`fn_versao_local`): nada aqui pede a 7300001.
+     - **`credito-pessoas.ts`**: `recalcularCreditoPessoa` refaz `saldos_credito_pessoas` e `parcelas_credito_pessoas`
+       a partir das parcelas a receber das formas de crédito (`a_prazo`, `credito_funcionario` ou `e_boleto` da forma
+       da parcela, senão da conta) nas situações em aberto com saldo; o limite efetivo é o `limite_compras` da pessoa,
+       senão o `financeiro.limite_credito_padrao` da empresa; a parcela vence (entra no saldo vencido e no `dias_atraso`
+       da linha dela) no fuso da loja da conta, e o `maior_atraso_dias` conta os dias das já vencidas no fuso da
+       empresa, o mesmo da estimativa abaixo (contado no fuso de cada loja, a hora entre as duas meias-noites
+       regravaria a linha só pelo atraso numa loja de outro fuso); o documento é o número da venda, o documento da conta ou `Conta <código>` (até 40). **Grava só o que mudou**: a
+       linha do saldo é regravada (com o `calculado_em` novo) só quando o limite, o saldo aberto, o vencido ou as
+       parcelas abertas mudam ou quando o atraso de hoje difere do estimado pelo `atrasoCredito` a partir do gravado (o
+       dia do `calculado_em` e o hoje no fuso da empresa, porque o crédito é da pessoa em todas as lojas): no dia
+       seguinte, só pelo atraso, nada é regravado e nenhuma versão sobe; a da parcela, só quando o documento, o número,
+       o vencimento, o valor ou o saldo mudam (o `dias_atraso` vai junto). A linha da parcela que saiu (quitada,
+       cancelada, renegociada, excluída, ou de outra pessoa) é excluída logicamente; a pessoa sem nada aberto e sem
+       limite próprio não ganha linha de saldo (o caixa usa o padrão). Exige a 7300001 já presa (`exigirTravaVersao`, no
+       `pg_locks`: um `Error` comum, porque é erro de programação) e trava a pessoa com `for no key update` antes de ler;
+       termina com o `recalcularRelevancia` (o motivo `crediario` pelo saldo; a pessoa que passa a ser relevante é
+       tocada com as filhas). Cada função de conta, baixa e estorno descobre **antes** de travar a parcela se a conta é
+       de crédito de alguém (`pessoaDoCreditoDaConta`) e, se é, confere a 7300001 primeiro (a ordem 7300001 → linhas do
+       plano › Padrões). Quem troca a pessoa de uma conta (F4-B7) recalcula as duas.
+     - **`classificacao.ts`**: `classificacaoBaixa(baixa, conta)` devolve as partes com o sinal do efeito no dinheiro
+       (a soma é o `valor_pago`): o principal no plano da conta; juros e multa em `juros_recebidos` ou `juros_pagos`; o
+       desconto em `descontos_concedidos` (receber) ou `descontos_obtidos` (pagar), subcontas que o seed acrescenta no
+       F4-B4 (a função devolve a `chave_sistema`, e a DRE resolve). `classificacaoDescontoParcela` diz onde cai o
+       desconto da **parcela**: `taxas_cartao` na parcela de cartão (`tipo_forma` `cartao_credito` ou `cartao_debito`)
+       das contas da venda e do recebimento de crediário; nas outras, desconto concedido ou obtido. Pura, sem banco.
+     - **O fuso da loja** (`comum/fuso.ts`): `fusoDaLoja`, `hojeNaLoja` e `diaNaLoja` (SQL, com a loja como parâmetro
+       ou coluna; sem loja, ou com a loja que não existe, o da empresa) e `lerHojeNaLoja`; o dia de um instante em TS
+       é o `dataNoFuso` do shared (os testes conferem o SQL com ele).
+     - **O que a mão não desfaz** (plano › Padrões): a marca `INTEGRACAO_FINANCEIRA` (um `unique symbol` exportado do
+       `comum.ts`) vai nas dependências só dos geradores; as rotas do ERP nunca a passam. Sem ela, 422 com o código
+       `ORIGEM_AUTOMATICA` para criar, excluir ou cancelar a conta das origens da integração (`ORIGENS_CONTA_INTEGRACAO`,
+       no shared: venda, sessão e fechamento de caixa, baixa interna, estorno da venda, devolução, recebimento de
+       crediário e importação), para gravar ou estornar a baixa das origens da integração (`ORIGENS_BAIXA_INTEGRACAO`:
+       venda, fechamento, crediário no caixa e importação; a compensação e a baixa da tela estornam normalmente, e a
+       baixa manual da parcela a prazo de uma venda também) e para o movimento da sangria, do reforço, da abertura e da
+       devolução. A exclusão pelo ERP é só das origens manuais (`ORIGENS_CONTA_EXCLUIVEL`: manual e recorrência); a das
+       origens do ERP com documento por trás (recebimento, NF-e, crédito do cliente, renegociação, integrações) recusa
+       com `ORIGEM_COM_DOCUMENTO` (desfaz-se pelo documento). Os códigos vão em `detalhes.codigo` (422
+       `REGRA_NEGOCIO`, como o resto da API).
+     - **Auditoria**: `criar`, `excluir`, `cancelar`, `baixar` e `estornar` na entidade `contas_financeiras` (o
+       `registro_id` é a conta, para o histórico dela trazer tudo; a baixa e o movimento vão no `depois`), e `criar` e
+       `transferir` em `movimentos_conta_corrente`. As ações novas `baixar` e `transferir` entraram no catálogo
+       (`ACOES_AUDITORIA` e `ACOES_AUDITORIA_SO_SERVIDOR`, porque o caixa não as grava; os rótulos "Baixa" e
+       "Transferência", e as entidades novas no filtro da tela), e o catálogo do PDV (`CatalogosNuvem.AcoesAuditoria`)
+       ganhou as duas para continuar igual ao da nuvem, com a frase de cada uma no `DescritorAuditoria` (a versão seguinte pode trazer qualquer ação do catálogo), sem mudar a versão nem o comportamento do caixa. **O que o
+       gerador grava com a marca não é auditado pelo núcleo**: o documento de origem (a venda, o fechamento, o
+       `movimento_caixa` da sangria, a devolução) já é
+       auditado por quem o aplica, e a auditoria não ganha uma linha por parcela de cada venda. A edição da conta (o
+       `editar`) é do F4-B7, com a tela.
+     - Sem migração e sem rota (o bloco não tem tela: o F4-B7 e o F4-B8 ligam as rotas). Testes: `classificacao.spec.ts`
+       (cada caso da classificação) e `financeiro-nucleo.test.ts` (o caminho "lança, baixa, estorna"
+       inteiro com os juros e a multa sugeridos, Quitada → Parcial → Em aberto, o movimento inverso e o saldo da conta
+       corrente de volta; a baixa total com juros, multa e desconto e o teto; a baixa menor que os juros e a multa com
+       abatido zero e o que faltou ainda sugerido; a parcela a pagar vencida quitada pelo saldo, sem juros nem multa
+       sugeridos; o estorno de uma baixa anterior à data do saldo sem mexer no saldo; duas baixas simultâneas da mesma
+       parcela, a segunda parada na trava (conferida no `pg_stat_activity`, sem relógio) e recusada pelo saldo novo; a
+       chave de origem repetida e divergente; a transferência, a sangria idempotente e sem auditoria do núcleo, e o saldo
+       das duas contas; a data futura do lançamento e da transferência no fuso da loja da conta corrente; o movimento
+       antes da data do saldo, a data futura, a devolução do gerador idempotente e sem auditoria, e a data do saldo
+       alterada; o crédito gravando só o que mudou, inclusive no dia seguinte e, numa loja de outro fuso, hora a hora
+       por 30 horas só pelo atraso, e tocando a pessoa que passa a ser relevante; a assertiva da 7300001; o hoje de duas
+       lojas com 25 horas de fuso entre elas e a data futura de uma recusada na outra; o estorno na conta corrente
+       inativa e a baixa nova nela recusada; a versão velha com 409 na baixa e no cancelamento da parcela e da conta; e
+       as recusas `ORIGEM_AUTOMATICA`, `ORIGEM_COM_DOCUMENTO`, `CONTA_COM_BAIXA`, `PARCELA_COM_BAIXA`,
+       `PARCELA_NAO_BAIXAVEL`, `PARCELA_RENEGOCIADA` e `CONTA_CORRENTE_INATIVA`).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

@@ -928,8 +928,12 @@ export interface OrcamentoPreviaVenda {
   descontoItensOrcamento: string[];
 }
 
-/** Soma `n` meses a uma data `aaaa-mm-dd` (o dia que não existe no mês cai no último dia dele). */
-function somarMesesVenda(dia: string, n: number): string {
+/**
+ * Soma `n` meses a uma data `aaaa-mm-dd` (o dia que não existe no mês cai no último dia dele). Exportada para as parcelas
+ * do financeiro (`dividirParcelas`, F4-B2), que contam cada vencimento a partir do primeiro com ela: 31/01 → 28/02 →
+ * 31/03, nunca 28/03.
+ */
+export function somarMesesVenda(dia: string, n: number): string {
   const [a, m, d] = dia.split('-').map(Number) as [number, number, number];
   const alvo = new Date(Date.UTC(a, m - 1 + n, 1));
   const ultimo = new Date(Date.UTC(alvo.getUTCFullYear(), alvo.getUTCMonth() + 1, 0)).getUTCDate();

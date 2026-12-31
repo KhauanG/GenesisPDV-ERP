@@ -1064,6 +1064,48 @@ recebido: README da API › decisão 287), e quatro pontos que são regra da loj
     desmarcar no site.
   Na loja hoje: nada (D286). Registro: roadmap §16 (D295).
 
+## Perguntas da Fase 4 e os merges das Fases 4 e 5 (31/12/2026)
+
+Palavras do dono (31/12/2026, 00h00 UTC, ou seja, 30/12 às 21h00 de Brasília; recado copiado pelo servidor e repassado
+pela outra sessão): "A nas 15 e libero", à pergunta "Você responde A nas 15 e libera os merges das Fases 4 e 5, sempre
+depois da verificação completa e da revisão de segurança?". Um minuto depois (00h01 UTC): "Libero tudo que está pausado
+com as respostas recomendadas."
+
+- **F4-Q1 a F4-Q15 (D8, D9 e D296 a D308) — RESPONDIDAS (31/12/2026): (A) nas 15.** São as perguntas do plano da Fase 4
+  (`docs/planos/fase4-plano.md` › Perguntas ao dono), cada uma com a ★(A) recomendada; os blocos já seguiam a (A), que
+  agora vale como decidida. Registro: roadmap §16 (D8, D9, D296 a D308).
+
+| Pergunta | Decisão | Resposta | O que muda na loja |
+|---|---|---|---|
+| F4-Q1 venda à vista: uma conta por venda ou por sessão de caixa | D8 | (A) por sessão (dinheiro e PIX); cartão, crediário, crédito do funcionário e boleto por venda | Contas a receber mostra uma linha "Dinheiro – caixa 2 – 15/01" por turno, em vez de uma por venda; o cartão aparece por venda, como no extrato da maquininha |
+| F4-Q2 crediário com o caixa sem internet | D9 | (A) aceita offline com o limite e o saldo do último sync; a chave `pdv.crediario_exige_online` fica com padrão Não | A caderneta funciona com a internet fora; o estouro entre dois caixas sem internet aparece depois no ERP como "Limite de crédito excedido" |
+| F4-Q3 em que conta entra o dinheiro do caixa, e o reforço | D296 | (A) tudo na "Caixa – loja"; sangria, reforço e abertura são transferências com a conta de destino da loja | O extrato da "Caixa – loja" mostra o dinheiro que está na loja (gaveta e cofre) |
+| F4-Q4 quebra e sobra de caixa | D297 | (A) só a diferença do dinheiro vira lançamento, na conferência (ou no fechamento, com a chave ligada) | O gerente confere o caixa e o financeiro já mostra a quebra do dia, sem lançamento duplicado |
+| F4-Q5 forma de pagamento mudada depois de usada | D298 | (A) cada conta guarda o que valia quando nasceu; as marcas "a prazo" não mudam depois de usadas | A taxa nova do cartão vale da próxima venda em diante; para trocar uma forma, cria-se outra |
+| F4-Q6 quando a integração começa e as vendas de antes | D299 | (A) o dono liga em Configurações › Financeiro (não desliga depois) e o ERP oferece gerar o passado | Nada aparece no financeiro antes de o dono estar pronto |
+| F4-Q7 notas e recebimentos movimentados antes da Fase 4 | D300 | (A) não entram no reprocessamento; à mão, nota por nota, pelo "Gerar financeiro" | Contas a pagar começa só com as compras novas e o que vier do Nuvem3 |
+| F4-Q8 duplicata sem vencimento e soma diferente do total | D301 | (A) a tela pede o vencimento (sugere nota + 30 dias) e mostra a diferença para confirmar | O estoquista confere o boleto do fornecedor e completa a data na tela |
+| F4-Q9 vale-troca e devoluções em dinheiro | D302 | (A) a parte paga com vale não gera conta; o dinheiro devolvido sai da "Caixa – loja" em "Devoluções de vendas" | O total de vendas não conta duas vezes a mercadoria trocada; a devolução em dinheiro aparece no extrato |
+| F4-Q10 caderneta recebida a mais no caixa sem internet | D303 | (A) o excedente vira crédito do cliente ("Créditos de clientes"), com o alerta | O cliente nunca perde o dinheiro e o escritório vê quanto deve a ele |
+| F4-Q11 limite de crédito na venda do ERP | D304 | (A) passa a bloquear; quem tem `pessoas.editar_credito` passa com confirmação e auditoria | O escritório não vende fiado além do limite sem quem pode mudar o limite |
+| F4-Q12 tempo da reserva de crédito do caixa online | D305 | (A) 10 minutos; com o pagamento gravado no caixa, até os dias máximos offline | Se o caixa travar no meio da venda, o limite do cliente volta em 10 minutos |
+| F4-Q13 quem mexe no financeiro | D306 | (A) nada muda: o perfil "Financeiro" e o Master; nenhuma permissão nova | Só o escritório vê o financeiro; o caixa continua recebendo a caderneta pelo F11 › R |
+| F4-Q14 contas em aberto do Nuvem3 (a caderneta) | D307 | (A) importação por planilha no ERP, com ensaio numa cópia antes | O caixa já conhece o fiado de cada cliente no primeiro dia |
+| F4-Q15 "Enviar cobrança" por e-mail | D308 | (A) fora da Fase 4 (vai com o WhatsApp e o boleto, Fase 7); nesta fase, o recibo impresso | A cobrança continua por telefone ou pessoalmente |
+
+- **Ficou de fora: a F4-Q16 = D309** (a baixa menor que os juros apaga os juros que faltaram?). Ela nasceu na revisão do
+  F4-B2, depois de as 15 perguntas irem ao dono, e ele não a viu: continua **ABERTA (31/12/2026); padrão até a
+  confirmação do dono: (A)** (o período dos juros só fecha com a baixa que chega ao principal; já feito assim no F4-B2).
+  A **D5** (TEF e PIX dinâmico) continua aberta, só lembrada, para o começo da Fase 6.
+- **D310 — Liberação dos merges das Fases 4 e 5.** Pela resposta acima ("A nas 15 e libero"), nas mesmas condições da
+  Fase 3 (D280, D286): a sessão junta cada PR das Fases 4 e 5 sem perguntar de novo, só depois da verificação local
+  completa verde (`scripts/verificar-local.sh`, com a tabela no corpo do PR) e da revisão de segurança do PR inteiro
+  (D63), com `merge_method: "merge"` (nunca squash), e acompanha cada implantação. Enquanto nenhuma loja usa o Genesis,
+  o merge não espera as 17h (D286); o vigia continua implantando cada commit só fora das 17h à meia-noite de Brasília
+  (D119). O PR que sobe a `<Version>` do PDV (o PR-37, 0.18.0, a R7) publica o caixa novo no merge pelo workflow "PDV
+  release" (D282), e o aviso ao dono diz isso antes do merge. Não vale para PR fora das Fases 4 e 5, que continua
+  pedindo a liberação do dono. Registro: roadmap §16 (D310); `docs/planos/fase4-plano.md` › PRs e Padrões › Merges.
+
 ## Troca acima do vendido: o que passa entra no estoque? (F3-B43, 26/12/2026)
 
 - **D283 — PERGUNTA PENDENTE (padrão até a confirmação do dono: (A)).** Quando dois caixas sem internet trocam o mesmo

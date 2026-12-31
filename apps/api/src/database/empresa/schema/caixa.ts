@@ -141,13 +141,16 @@ export const movimentosCaixa = pgTable(
     ocorridoEm: timestamptz('ocorrido_em').notNull(),
     autorizadoPorId: uuid('autorizado_por_id'),
     // → `trocas` (0029, F3-B1) sem FK: o PDV envia o id (padrões da Fase 3, decisão 220); quem aponta com FK é a
-    // troca (`trocas.movimento_caixa_id`). `movimentos_conta_corrente` (Fase 4): FK quando a tabela existir.
+    // troca (`trocas.movimento_caixa_id`).
     trocaId: uuid('troca_id'),
     cancelado: boolean('cancelado').notNull().default(false),
     canceladoEm: timestamptz('cancelado_em'),
     canceladoPorId: uuid('cancelado_por_id'),
     autorizadoCancelamentoPorId: uuid('autorizado_cancelamento_por_id'),
     motivoCancelamento: varchar('motivo_cancelamento', { length: 255 }),
+    // → `movimentos_conta_corrente`, gravado pela nuvem (a sangria, o reforço e a abertura, F4-B16): FK `not valid` na
+    // 0036 (`fk_movimentos_caixa_movimento_conta_corrente_id`, migração customizada, validada pela preparação da
+    // seguinte), e o `tg_movimentos_caixa_imutavel` a deixa livre (F4-B1b; README da API › decisões 305 e 306).
     movimentoContaCorrenteId: uuid('movimento_conta_corrente_id'),
   },
   (t) => [
@@ -329,7 +332,8 @@ export const SITUACOES_CONFERENCIA_CAIXA = ['conferida', 'divergente'] as const;
  * API › decisão 221; a tela é do F3-B9). Uma por fechamento (`uq_conferencias_caixa_fechamento`): refazer (D114,
  * `fechamentos_caixa.conferir`) altera a mesma linha, com auditoria. A situação "Conferida/Divergente" da sessão é
  * derivada desta tabela, sem mexer no `ck_sessoes_caixa_status` (que desce ao caixa). `conta_financeira_id` é o
- * lançamento de quebra ou sobra da Fase 4: sem FK até `contas_financeiras` existir.
+ * lançamento de quebra ou sobra da Fase 4 (F4-B18): FK `not valid` na 0036 (`fk_conferencias_caixa_conta_financeira_id`,
+ * migração customizada; README da API › decisão 305).
  */
 export const conferenciasCaixa = pgTable(
   'conferencias_caixa',

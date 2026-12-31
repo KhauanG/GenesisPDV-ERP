@@ -131,6 +131,10 @@ export const ACOES_AUDITORIA = [
   // Busca de vendas por CPF/CNPJ do cliente pelo caixa (F3-B45; limites de privacidade): o documento mascarado, a
   // quantidade achada e o operador que o caixa informou (só como registro). Só o servidor a grava.
   'consulta_cliente',
+  // A baixa de uma parcela do financeiro e a transferência entre contas correntes (Fase 4, F4-B3; ERP 14.4, 14.7): o
+  // núcleo do financeiro grava, no ERP e na integração. Só o servidor as grava.
+  'baixar',
+  'transferir',
   ...ACOES_AUDITORIA_FASE3,
 ] as const;
 export type AcaoAuditoria = (typeof ACOES_AUDITORIA)[number];
@@ -165,6 +169,8 @@ export const ACOES_AUDITORIA_SO_SERVIDOR = [
   'acao_desconhecida',
   'vale_conferencia_recusada',
   'consulta_cliente',
+  'baixar',
+  'transferir',
 ] as const satisfies readonly AcaoAuditoria[];
 
 const CONJUNTO_ACOES_SO_SERVIDOR: ReadonlySet<string> = new Set(ACOES_AUDITORIA_SO_SERVIDOR);

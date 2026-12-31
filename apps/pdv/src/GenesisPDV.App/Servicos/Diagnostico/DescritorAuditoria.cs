@@ -144,6 +144,9 @@ public static partial class DescritorAuditoria
         new("exportar", GrupoAuditoria.Sistema, "exportou dados", "Exportação"),
         new("efetivar", GrupoAuditoria.Sistema, "efetivou um documento", "Documento efetivado"),
         new("converter", GrupoAuditoria.Sistema, "converteu um documento", "Documento convertido"),
+        // Só a nuvem grava (F4-B3): a baixa de uma parcela do financeiro e a transferência entre contas correntes.
+        new("baixar", GrupoAuditoria.Sistema, "baixou uma parcela no financeiro", "Parcela baixada"),
+        new("transferir", GrupoAuditoria.Sistema, "transferiu entre contas", "Transferência entre contas"),
     ];
 
     private static readonly DescricaoAcao VendaPagaCancelada =

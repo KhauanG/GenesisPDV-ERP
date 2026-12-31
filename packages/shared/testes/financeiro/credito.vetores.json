@@ -1,0 +1,133 @@
+{
+  "descricao": "O atraso do crédito e o bloqueio por atraso (SYNC 14.1 item 5; PDV 16.8 item 4; F4-B2): os mesmos casos que o credito.spec.ts passa pelo atrasoCredito, bloqueadoPorAtraso e atrasoParcela do shared e que o caixa confere no F4-B26. atraso = maior_atraso_dias + dias desde o calculado_em (o dia, no fuso da loja), só com saldo vencido > 0; bloqueado = atraso > financeiro.dias_bloqueio_atraso.",
+  "atraso": [
+    {
+      "nome": "sem saldo vencido: atraso zero mesmo com dias antigos",
+      "maiorAtrasoDias": 40,
+      "saldoVencido": "0.00",
+      "calculadoEm": "2026-12-01",
+      "hoje": "2026-12-30",
+      "diasBloqueio": 30,
+      "esperado": {
+        "atraso": 0,
+        "bloqueado": false
+      }
+    },
+    {
+      "nome": "no limite exato: ainda compra",
+      "maiorAtrasoDias": 25,
+      "saldoVencido": "150.00",
+      "calculadoEm": "2026-12-25",
+      "hoje": "2026-12-30",
+      "diasBloqueio": 30,
+      "esperado": {
+        "atraso": 30,
+        "bloqueado": false
+      }
+    },
+    {
+      "nome": "um dia além do limite: bloqueado",
+      "maiorAtrasoDias": 25,
+      "saldoVencido": "150.00",
+      "calculadoEm": "2026-12-24",
+      "hoje": "2026-12-30",
+      "diasBloqueio": 30,
+      "esperado": {
+        "atraso": 31,
+        "bloqueado": true
+      }
+    },
+    {
+      "nome": "calculado hoje: o atraso é o gravado",
+      "maiorAtrasoDias": 31,
+      "saldoVencido": "10.00",
+      "calculadoEm": "2026-12-30",
+      "hoje": "2026-12-30",
+      "diasBloqueio": 30,
+      "esperado": {
+        "atraso": 31,
+        "bloqueado": true
+      }
+    },
+    {
+      "nome": "com zero dias de tolerância, um dia de atraso bloqueia",
+      "maiorAtrasoDias": 0,
+      "saldoVencido": "10.00",
+      "calculadoEm": "2026-12-29",
+      "hoje": "2026-12-30",
+      "diasBloqueio": 0,
+      "esperado": {
+        "atraso": 1,
+        "bloqueado": true
+      }
+    },
+    {
+      "nome": "com zero dias de tolerância, sem atraso não bloqueia",
+      "maiorAtrasoDias": 0,
+      "saldoVencido": "10.00",
+      "calculadoEm": "2026-12-30",
+      "hoje": "2026-12-30",
+      "diasBloqueio": 0,
+      "esperado": {
+        "atraso": 0,
+        "bloqueado": false
+      }
+    },
+    {
+      "nome": "calculado no futuro (relógio adiantado): só o gravado",
+      "maiorAtrasoDias": 10,
+      "saldoVencido": "10.00",
+      "calculadoEm": "2027-01-05",
+      "hoje": "2026-12-30",
+      "diasBloqueio": 30,
+      "esperado": {
+        "atraso": 10,
+        "bloqueado": false
+      }
+    },
+    {
+      "nome": "maior atraso nulo conta como zero",
+      "maiorAtrasoDias": null,
+      "saldoVencido": "10.00",
+      "calculadoEm": "2026-12-20",
+      "hoje": "2026-12-30",
+      "diasBloqueio": 30,
+      "esperado": {
+        "atraso": 10,
+        "bloqueado": false
+      }
+    },
+    {
+      "nome": "atravessando o ano",
+      "maiorAtrasoDias": 20,
+      "saldoVencido": "99.90",
+      "calculadoEm": "2026-12-15",
+      "hoje": "2027-01-14",
+      "diasBloqueio": 45,
+      "esperado": {
+        "atraso": 50,
+        "bloqueado": true
+      }
+    }
+  ],
+  "parcela": [
+    {
+      "nome": "antes do vencimento",
+      "vencimento": "2026-12-31",
+      "hoje": "2026-12-30",
+      "esperado": 0
+    },
+    {
+      "nome": "no dia do vencimento",
+      "vencimento": "2026-12-30",
+      "hoje": "2026-12-30",
+      "esperado": 0
+    },
+    {
+      "nome": "45 dias depois",
+      "vencimento": "2026-11-15",
+      "hoje": "2026-12-30",
+      "esperado": 45
+    }
+  ]
+}

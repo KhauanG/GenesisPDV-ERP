@@ -1,0 +1,399 @@
+{
+  "descricao": "A leitura do código de barras/PIX da parcela (ERP 14.5; F4-B2): os casos que o codigo-pagamento.spec.ts passa pelo lerCodigoPagamento do shared. Todos inventados (o banco 999 e as chaves .invalid não existem): nunca um boleto ou um PIX real. 'hoje' decide o ciclo do fator de vencimento (o reinício em 22/02/2025). Gerado por um script independente do código do shared (mesmos módulos 10 e 11 e CRC16 da FEBRABAN e do BR Code), para os dois conferirem um ao outro.",
+  "crc16": {
+    "texto": "123456789",
+    "esperado": "29B1"
+  },
+  "casos": [
+    {
+      "nome": "linha digitável do ciclo novo do fator (vencimento depois de 22/02/2025)",
+      "texto": "99990000040000000123045678901237116920000123456",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "boleto",
+        "linhaDigitavel": "99990000040000000123045678901237116920000123456",
+        "codigoBarras": "99991169200001234560000000000001234567890123",
+        "banco": "999",
+        "moeda": "9",
+        "valor": "1234.56",
+        "vencimento": "2027-01-15",
+        "fatorVencimento": "1692"
+      }
+    },
+    {
+      "nome": "linha digitável com os pontos e espaços do boleto impresso",
+      "texto": "99990.00004 00000.001230 45678.901237 1 16920000123456",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "boleto",
+        "linhaDigitavel": "99990000040000000123045678901237116920000123456",
+        "codigoBarras": "99991169200001234560000000000001234567890123",
+        "banco": "999",
+        "moeda": "9",
+        "valor": "1234.56",
+        "vencimento": "2027-01-15",
+        "fatorVencimento": "1692"
+      }
+    },
+    {
+      "nome": "código de barras do leitor vira a mesma linha",
+      "texto": "99991169200001234560000000000001234567890123",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "boleto",
+        "linhaDigitavel": "99990000040000000123045678901237116920000123456",
+        "codigoBarras": "99991169200001234560000000000001234567890123",
+        "banco": "999",
+        "moeda": "9",
+        "valor": "1234.56",
+        "vencimento": "2027-01-15",
+        "fatorVencimento": "1692"
+      }
+    },
+    {
+      "nome": "vencimento antes do reinício do fator (ciclo antigo, lido em 2026)",
+      "texto": "99991111161111122222722222333332799570000009990",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "boleto",
+        "linhaDigitavel": "99991111161111122222722222333332799570000009990",
+        "codigoBarras": "99997995700000099901111111111222222222233333",
+        "banco": "999",
+        "moeda": "9",
+        "valor": "99.90",
+        "vencimento": "2025-01-10",
+        "fatorVencimento": "9957"
+      }
+    },
+    {
+      "nome": "fator 9999: o último dia do ciclo antigo (21/02/2025)",
+      "texto": "99997777757777788888288888999997199990000005000",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "boleto",
+        "linhaDigitavel": "99997777757777788888288888999997199990000005000",
+        "codigoBarras": "99991999900000050007777777777888888888899999",
+        "banco": "999",
+        "moeda": "9",
+        "valor": "50.00",
+        "vencimento": "2025-02-21",
+        "fatorVencimento": "9999"
+      }
+    },
+    {
+      "nome": "fator 1000 lido em 2026: o reinício (22/02/2025), não 03/07/2000",
+      "texto": "99997777757777788888288888999997610000000005000",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "boleto",
+        "linhaDigitavel": "99997777757777788888288888999997610000000005000",
+        "codigoBarras": "99996100000000050007777777777888888888899999",
+        "banco": "999",
+        "moeda": "9",
+        "valor": "50.00",
+        "vencimento": "2025-02-22",
+        "fatorVencimento": "1000"
+      }
+    },
+    {
+      "nome": "o mesmo fator 1000 lido em 2001: o ciclo antigo (03/07/2000)",
+      "texto": "99997777757777788888288888999997610000000005000",
+      "hoje": "2001-01-01",
+      "esperado": {
+        "tipo": "boleto",
+        "linhaDigitavel": "99997777757777788888288888999997610000000005000",
+        "codigoBarras": "99996100000000050007777777777888888888899999",
+        "banco": "999",
+        "moeda": "9",
+        "valor": "50.00",
+        "vencimento": "2000-07-03",
+        "fatorVencimento": "1000"
+      }
+    },
+    {
+      "nome": "sem vencimento (fator 0000) e sem valor",
+      "texto": "99994444424444455555955555666662600000000000000",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "boleto",
+        "linhaDigitavel": "99994444424444455555955555666662600000000000000",
+        "codigoBarras": "99996000000000000004444444444555555555566666",
+        "banco": "999",
+        "moeda": "9",
+        "valor": null,
+        "vencimento": null,
+        "fatorVencimento": "0000"
+      }
+    },
+    {
+      "nome": "linha com um dígito trocado no campo 1",
+      "texto": "99090000040000000123045678901237116920000123456",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "invalido",
+        "motivo": "O dígito verificador do campo 1 do boleto não confere"
+      }
+    },
+    {
+      "nome": "linha com um dígito trocado no campo 2",
+      "texto": "99990000040010000123045678901237116920000123456",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "invalido",
+        "motivo": "O dígito verificador do campo 2 do boleto não confere"
+      }
+    },
+    {
+      "nome": "linha com um dígito trocado no campo 3",
+      "texto": "99990000040000000123045679901237116920000123456",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "invalido",
+        "motivo": "O dígito verificador do campo 3 do boleto não confere"
+      }
+    },
+    {
+      "nome": "linha com o valor trocado (o DV geral pega)",
+      "texto": "99990000040000000123045678901237116920000123466",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "invalido",
+        "motivo": "O dígito verificador geral do boleto não confere"
+      }
+    },
+    {
+      "nome": "código de barras com um dígito trocado",
+      "texto": "99991169200001234560000000000011234567890123",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "invalido",
+        "motivo": "O dígito verificador geral do boleto não confere"
+      }
+    },
+    {
+      "nome": "arrecadação com módulo 11 (identificador 8): linha de 48",
+      "texto": "828100000003876500010006000000000000000001234560",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "arrecadacao",
+        "linhaDigitavel": "828100000003876500010006000000000000000001234560",
+        "codigoBarras": "82810000000876500010000000000000000000123456",
+        "segmento": "2",
+        "valor": "87.65"
+      }
+    },
+    {
+      "nome": "arrecadação com módulo 11: o código de barras de 44",
+      "texto": "82810000000876500010000000000000000000123456",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "arrecadacao",
+        "linhaDigitavel": "828100000003876500010006000000000000000001234560",
+        "codigoBarras": "82810000000876500010000000000000000000123456",
+        "segmento": "2",
+        "valor": "87.65"
+      }
+    },
+    {
+      "nome": "arrecadação com módulo 10 (identificador 6)",
+      "texto": "836400000011509900020009000000000000000006543219",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "arrecadacao",
+        "linhaDigitavel": "836400000011509900020009000000000000000006543219",
+        "codigoBarras": "83640000001509900020000000000000000000654321",
+        "segmento": "3",
+        "valor": "150.99"
+      }
+    },
+    {
+      "nome": "arrecadação com valor de referência (identificador 7): sem valor em reais",
+      "texto": "857500000008432100030001000000000000000001111111",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "arrecadacao",
+        "linhaDigitavel": "857500000008432100030001000000000000000001111111",
+        "codigoBarras": "85750000000432100030000000000000000000111111",
+        "segmento": "5",
+        "valor": null
+      }
+    },
+    {
+      "nome": "arrecadação com um dígito trocado no bloco 2",
+      "texto": "828100000003877500010006000000000000000001234560",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "invalido",
+        "motivo": "O dígito verificador do bloco 2 da arrecadação não confere"
+      }
+    },
+    {
+      "nome": "código de arrecadação com um dígito trocado",
+      "texto": "82810000000876500010100000000000000000123456",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "invalido",
+        "motivo": "O dígito verificador geral da arrecadação não confere"
+      }
+    },
+    {
+      "nome": "arrecadação com identificador inválido",
+      "texto": "825100000003876500010006000000000000000001234560",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "invalido",
+        "motivo": "Identificador de valor da arrecadação inválido (3º dígito)"
+      }
+    },
+    {
+      "nome": "PIX estático com chave, valor e txid",
+      "texto": "00020126490014br.gov.bcb.pix0127chave-teste@exemplo.invalid520400005303986540545.905802BR5918LOJA EXEMPLO TESTE6012CIDADE TESTE62180514PEDIDOTESTE12363044D92",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "pix",
+        "copiaCola": "00020126490014br.gov.bcb.pix0127chave-teste@exemplo.invalid520400005303986540545.905802BR5918LOJA EXEMPLO TESTE6012CIDADE TESTE62180514PEDIDOTESTE12363044D92",
+        "chave": "chave-teste@exemplo.invalid",
+        "url": null,
+        "beneficiario": "LOJA EXEMPLO TESTE",
+        "cidade": "CIDADE TESTE",
+        "valor": "45.90",
+        "txid": "PEDIDOTESTE123"
+      }
+    },
+    {
+      "nome": "PIX estático sem valor e com o txid ***",
+      "texto": "00020126580014br.gov.bcb.pix0136123e4567-e89b-42d3-a456-4266141740005204000053039865802BR5918LOJA EXEMPLO TESTE6012CIDADE TESTE62070503***63044CEE",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "pix",
+        "copiaCola": "00020126580014br.gov.bcb.pix0136123e4567-e89b-42d3-a456-4266141740005204000053039865802BR5918LOJA EXEMPLO TESTE6012CIDADE TESTE62070503***63044CEE",
+        "chave": "123e4567-e89b-42d3-a456-426614174000",
+        "url": null,
+        "beneficiario": "LOJA EXEMPLO TESTE",
+        "cidade": "CIDADE TESTE",
+        "valor": null,
+        "txid": null
+      }
+    },
+    {
+      "nome": "PIX dinâmico com a URL",
+      "texto": "00020101021226630014br.gov.bcb.pix2541pix.exemplo.invalid/qr/v2/0000-teste-0000520400005303986540510.005802BR5918LOJA EXEMPLO TESTE6012CIDADE TESTE62070503***6304F14E",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "pix",
+        "copiaCola": "00020101021226630014br.gov.bcb.pix2541pix.exemplo.invalid/qr/v2/0000-teste-0000520400005303986540510.005802BR5918LOJA EXEMPLO TESTE6012CIDADE TESTE62070503***6304F14E",
+        "chave": null,
+        "url": "pix.exemplo.invalid/qr/v2/0000-teste-0000",
+        "beneficiario": "LOJA EXEMPLO TESTE",
+        "cidade": "CIDADE TESTE",
+        "valor": "10.00",
+        "txid": null
+      }
+    },
+    {
+      "nome": "PIX com o CRC em minúsculas é aceito",
+      "texto": "00020126490014br.gov.bcb.pix0127chave-teste@exemplo.invalid520400005303986540545.905802BR5918LOJA EXEMPLO TESTE6012CIDADE TESTE62180514PEDIDOTESTE12363044d92",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "pix",
+        "copiaCola": "00020126490014br.gov.bcb.pix0127chave-teste@exemplo.invalid520400005303986540545.905802BR5918LOJA EXEMPLO TESTE6012CIDADE TESTE62180514PEDIDOTESTE12363044d92",
+        "chave": "chave-teste@exemplo.invalid",
+        "url": null,
+        "beneficiario": "LOJA EXEMPLO TESTE",
+        "cidade": "CIDADE TESTE",
+        "valor": "45.90",
+        "txid": "PEDIDOTESTE123"
+      }
+    },
+    {
+      "nome": "PIX com um caractere trocado (o valor): o CRC não confere",
+      "texto": "00020126490014br.gov.bcb.pix0127chave-teste@exemplo.invalid520400005303986540546.905802BR5918LOJA EXEMPLO TESTE6012CIDADE TESTE62180514PEDIDOTESTE12363044D92",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "invalido",
+        "motivo": "O CRC do PIX não confere"
+      }
+    },
+    {
+      "nome": "PIX com o CRC trocado",
+      "texto": "00020126490014br.gov.bcb.pix0127chave-teste@exemplo.invalid520400005303986540545.905802BR5918LOJA EXEMPLO TESTE6012CIDADE TESTE62180514PEDIDOTESTE12363044D90",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "invalido",
+        "motivo": "O CRC do PIX não confere"
+      }
+    },
+    {
+      "nome": "PIX sem o CRC",
+      "texto": "00020126490014br.gov.bcb.pix0127chave-teste@exemplo.invalid520400005303986540545.905802BR5918LOJA EXEMPLO TESTE6012CIDADE TESTE62180514PEDIDOTESTE123",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "invalido",
+        "motivo": "PIX sem o CRC no fim (campo 63)"
+      }
+    },
+    {
+      "nome": "BR Code que não é PIX",
+      "texto": "00020126210012br.gov.outro0101x53039865802BR5904LOJA6006CIDADE63042C77",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "invalido",
+        "motivo": "O código não é um PIX (sem br.gov.bcb.pix)"
+      }
+    },
+    {
+      "nome": "PIX sem chave nem URL",
+      "texto": "00020126310014br.gov.bcb.pix0209sem chave53039865802BR5904LOJA6006CIDADE63043F15",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "invalido",
+        "motivo": "PIX sem a chave nem a URL"
+      }
+    },
+    {
+      "nome": "PIX em dólar (moeda 840): recusado",
+      "texto": "00020126490014br.gov.bcb.pix0127chave-teste@exemplo.invalid520400005303840540545.905802BR5918LOJA EXEMPLO TESTE6012CIDADE TESTE62180514PEDIDOTESTE1236304374A",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "invalido",
+        "motivo": "PIX em moeda que não é o Real"
+      }
+    },
+    {
+      "nome": "PIX com o valor fora do formato (ABC.00), com o CRC certo",
+      "texto": "00020126490014br.gov.bcb.pix0127chave-teste@exemplo.invalid5204000053039865406ABC.005802BR5918LOJA EXEMPLO TESTE6012CIDADE TESTE62180514PEDIDOTESTE12363042055",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "invalido",
+        "motivo": "Valor do PIX inválido"
+      }
+    },
+    {
+      "nome": "tamanho que não é de nenhum código",
+      "texto": "1234567890",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "invalido",
+        "motivo": "Código com tamanho inválido: a linha do boleto tem 47 dígitos, o código de barras 44 e a conta de consumo 48"
+      }
+    },
+    {
+      "nome": "letras no meio da linha",
+      "texto": "34191.79001 01043.51004 7X918.150008 1 70000000010000",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "invalido",
+        "motivo": "Código com caracteres que não são dígitos"
+      }
+    },
+    {
+      "nome": "vazio",
+      "texto": "   ",
+      "hoje": "2026-12-30",
+      "esperado": {
+        "tipo": "invalido",
+        "motivo": "Código vazio"
+      }
+    }
+  ]
+}

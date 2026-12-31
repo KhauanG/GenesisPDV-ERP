@@ -16,6 +16,7 @@ export * from './enums.js';
 export * from './erros.js';
 export * from './estoque.js';
 export * from './estrutura.js';
+export * from './financeiro/index.js';
 export * from './formas-pagamento.js';
 export * from './implantacao.js';
 export * from './importacao.js';

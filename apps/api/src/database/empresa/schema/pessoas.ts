@@ -311,8 +311,9 @@ export const pessoasRelevanciaLoja = pgTable(
 );
 
 /**
- * P: parcelas a receber abertas por pessoa (MD 3.5.5). A FK de `parcela_financeira_id` (→ `parcelas_financeiras`) entra
- * com o financeiro (Fase 4).
+ * P: parcelas a receber abertas por pessoa (MD 3.5.5). A FK de `parcela_financeira_id` (→ `parcelas_financeiras`) entrou
+ * `not valid` na 0036 (`fk_parcelas_credito_pessoas_parcela_financeira_id`, migração customizada, fora deste esquema para
+ * o `Esquema.g.cs` não mudar; README da API › decisão 305).
  */
 export const parcelasCreditoPessoas = pgTable(
   'parcelas_credito_pessoas',

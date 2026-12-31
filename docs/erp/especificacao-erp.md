@@ -3929,6 +3929,24 @@ Efeitos: grava `baixas_financeiras`, gera `movimentos_conta_corrente` (saída pa
 situação. **Estornar baixa** (permissão `*.estornar`, motivo obrigatório): baixa de estorno com `estorno_de_id` + movimento
 inverso na conta corrente; a baixa original fica marcada como estornada (nada é apagado).
 
+Implementação das regras (F4-B2; README da API › decisão 308): a sugestão é o `jurosMulta` do `@genesis/shared`
+(juros `saldo × juros_mes_pct × dias / 3000` desde a maior data entre o vencimento e a última baixa válida que abateu
+principal, menos os juros já pagos nesse período: a baixa menor que os juros não apaga o que faltou, F4-Q16 = D309,
+padrão até a confirmação do dono; a multa uma vez por parcela), e o gravado o `limitarJurosMulta` (na baixa parcial, os
+juros e depois a multa saem do valor pago mais o desconto antes do principal, o mesmo limite do contrato; o valor
+abatido nunca é negativo). O teto do valor pago é o `maximoValorPago`; a baixa em lote paga o saldo de cada parcela,
+sem juros, multa nem desconto. A situação depois da baixa conta as baixas válidas: a que só pagou juros e multa deixa a
+parcela Parcialmente paga.
+
+Implementação da gravação (F4-B3; README da API › decisão 310): `baixarParcela` e `estornarBaixa`, em
+`apps/api/src/financeiro/baixas.ts`, gravam a baixa, o movimento da conta corrente (antes da baixa, que nasce apontando
+o movimento), a projeção da parcela e o crédito do cliente na mesma transação de quem chama; duas baixas da mesma parcela
+ao mesmo tempo esperam uma pela outra (a parcela é travada) e a segunda vê o saldo novo. A data futura (no fuso da loja
+da conta) é recusada, e o estorno vale de hoje; o movimento inverso de uma baixa anterior à data do saldo da conta
+corrente leva a data dela e fica fora do saldo, como a baixa ficou (14.7). Sem juros nem multa informados, o receber usa a
+sugestão e o pagar, zero. O que a integração gerou (a baixa da venda, do fechamento, do crediário no caixa) não se estorna
+pela tela (`ORIGEM_AUTOMATICA`): desfaz-se pelo documento de origem.
+
 ### 14.5 Código de barras / PIX
 
 | Entrada | Tratamento |
@@ -3939,6 +3957,9 @@ inverso na conta corrente; a baixa original fica marcada como estornada (nada é
 | PIX copia e cola (BR Code EMV) | valida CRC16; extrai chave/URL, beneficiário, cidade, valor (se houver), txid |
 
 Campo com botão **Copiar** na listagem e no formulário; QR code do PIX exibido para pagar pelo celular.
+
+Implementação da leitura (F4-B2; README da API › decisão 309): `lerCodigoPagamento(texto, hoje)` do `@genesis/shared`;
+o ciclo do fator de vencimento (antes ou depois de 22/02/2025) é o que fica mais perto do dia de hoje na loja.
 
 ### 14.6 Notas e Cupons Fiscais › Download de XML [P6]
 
@@ -3989,6 +4010,12 @@ ignorados no saldo, mas aparecem no extrato marcados).
 Saldo; botões **Lançamento manual** (crédito/débito com plano de contas, descrição, data, valor — gera
 `movimentos_conta_corrente` origem `manual`) e **Transferência entre contas** (origem, destino, valor, data: dois
 movimentos ligados; não afeta o Financeiro geral). Conciliação bancária por OFX fica como evolução (P4+).
+
+Implementação do núcleo (F4-B3; README da API › decisão 310): `lancarMovimento`, `transferir`, `saldoContaCorrente` e
+`recalcularSaldoContaCorrente` em `apps/api/src/financeiro/contas-correntes.ts`. O lançamento manual pede um plano
+analítico ativo de receita na entrada e de despesa na saída (ou de valores a repassar) e recusa a data futura; a
+transferência grava a saída e a entrada ligadas, sem plano; o saldo gravado soma só os movimentos a partir da data do
+saldo, e mudar o saldo inicial ou a data do saldo recalcula a conta inteira.
 
 Regras: excluir só sem movimentos; inativar com saldo ≠ 0 pede confirmação.
 

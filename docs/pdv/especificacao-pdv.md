@@ -2698,6 +2698,10 @@ Forma com `tPag=05` e Lança Quitada desligada, com `formas_pagamento.tipo_forma
    parcelamento** (aba Vendas) ligado, as datas são geradas automaticamente (`pdv.primeiro_vencimento_dias`, padrão 30;
    intervalo 30 dias; valores
    iguais com a diferença de centavos na **primeira** parcela); desligado, o operador digita cada vencimento.
+   A regra das datas e dos valores é o `parcelasCrediarioCaixa` do `@genesis/shared` (F4-B2; README da API › decisão
+   308), e o caixa a confere pelos vetores `packages/shared/testes/financeiro/parcelas.vetores.json` (F4-B26). O
+   bloqueio do item 4 é `bloqueadoPorAtraso` (atraso **maior** que N; no limite exato ainda compra), com o atraso de hoje
+   estimado pelo `atrasoCredito` (`maior_atraso_dias` + dias desde o `calculado_em`).
 7. Offline: permitido (o limite usa o último saldo baixado); se `pdv.crediario_exige_online` (nuvem) estiver ligado,
    recusa offline.
 8. Impressão: **comprovante de crediário** em 2 vias (cliente e loja) com parcelas, vencimentos e linha de assinatura.
@@ -2772,6 +2776,10 @@ Junto com o crediário (16.8): o cliente paga parcelas no balcão, sem ir ao esc
 3. **Selecionar** parcelas (barra de espaço) **ou informar um valor**: o valor é baixado em **FIFO** (vencimento mais
    antigo primeiro; juros/multa de cada parcela antes do principal). Valor maior que o total devido → recusado
    ("Valor acima do saldo devedor R$ X"). Desconto de juros exige `pdv.crediario.desconto_juros` (L).
+   A alocação é o `alocarRecebimento` do `@genesis/shared` (F4-B2; README da API › decisão 308): por valor em FIFO ou
+   pelas parcelas selecionadas, **na ordem em que o operador marcou**; em cada parcela, os juros primeiro, depois a
+   multa e por fim o principal; o caixa a confere pelos vetores `recebimento.vetores.json` e `juros-multa.vetores.json`
+   (F4-B26).
 4. **Formas de recebimento**: dinheiro, PIX, cartão (POS/TEF), mesma tela de pagamento (16.1), sem crediário/vale.
 5. **Comprovante** em 2 vias (cliente e loja): cliente, parcelas baixadas (valor, juros, multa), saldo restante,
    operador, data/hora. Não fiscal (recebimento não é venda).
