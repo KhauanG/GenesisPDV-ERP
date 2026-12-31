@@ -927,10 +927,11 @@ Loja = aceita sobreposição por loja; PDV = desce para o PDV. Valores monetári
 | `tributacao.pis_situacao`, `tributacao.pis_aliquota` | CST PIS, percentual | `'49'`, `0` | — | S | Tributação › PIS |
 | `tributacao.cofins_situacao`, `tributacao.cofins_aliquota` | CST COFINS, percentual | `'49'`, `0` | — | S | Tributação › COFINS |
 | `financeiro.gera_boleto_automaticamente` | bool | `false` | — | S | Financeiro › Gera Boleto Automaticamente |
-| `financeiro.consolidar_vendas_quitadas` | `por_sessao`/`por_venda` | `por_sessao` | — | — | Novo (ERP 14.10) |
-| `financeiro.lanca_quebra_automatica` | bool | `false` | — | — | Novo |
+| `financeiro.consolidar_vendas_quitadas` | `por_sessao`/`por_venda` | `por_sessao` | — | — | Novo (ERP 14.10). Fixa depois de ligada a integração (`financeiro.integracao_ligada`): a API recusa a mudança com 422 (F4-B6) |
+| `financeiro.lanca_quebra_automatica` | bool | `false` | — | — | Novo. Fixa depois de ligada a integração, como a anterior (F4-B6) |
+| `financeiro.integracao_ligada` | bool | `false` | — | — | Novo (F4-Q6 = D299): a integração automática do financeiro ligada; liga pelo botão de Configurações › Financeiro (F4-B19) e não se desliga; o `PUT /configuracoes` recusa qualquer valor para ela (F4-B6) |
 | `financeiro.juros_mes_pct`, `financeiro.multa_pct` | percentual | `0` | — | S | Novo. Descem ao PDV porque o recebimento de crediário no caixa (PDV 16.13, aceito offline) calcula juros e multa localmente (3.12.5; sincronizacao.md 9.25). `multa_pct` aceita 0–2 (zod): o CDC (art. 52 §1º) limita a multa de mora a 2 % em contas de consumidor (`pessoas.tipo = 'PF'`), e a API aplica `least(multa_pct, 2)` ao calcular para PF mesmo que um valor antigo seja maior; o ERP exibe o aviso "limite do CDC". Juros de mora são **pro rata die**: `valor × juros_mes_pct / 100 / 30 × dias de atraso` |
-| `financeiro.conta_destino_sangria` | uuid→`contas_correntes` | — | S | — | Novo |
+| `financeiro.conta_destino_sangria` | uuid→`contas_correntes` | — | S | — | Novo. Gravada em minúsculas; na loja, conta viva e ativa da loja ou sem loja; na empresa, só sem loja; nunca a "Caixa – loja" (a API confere; F4-B6) |
 | `financeiro.limite_credito_padrao` | dinheiro | `0.00` | — | S | Novo: limite de crediário quando `pessoas.limite_compras` é nulo |
 | `financeiro.dias_bloqueio_atraso` | inteiro | `30` | — | S | Novo |
 | `vendas.gera_datas_parcelamento` | bool | `true` | — | S | Vendas › Gera datas de parcelamento |

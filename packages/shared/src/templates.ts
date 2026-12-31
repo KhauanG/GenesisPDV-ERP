@@ -206,12 +206,26 @@ const ORCAMENTO: readonly VariavelTemplate[] = [
   v('condicoes_pagamento', 'Condições de pagamento', 'PIX ou cartão em até 3x'),
 ];
 
+/**
+ * O recibo de contas a receber e o de contas a pagar (ERP 9.7, 14.4): a pessoa, a conta, a parcela e a baixa. F4-B6:
+ * a parcela, os juros, a multa, o desconto, o saldo restante, a forma e a conta corrente (o recibo do F4-B8 preenche
+ * todas; os exemplos fecham entre si: 150,00 + 1,50 + 3,00 − 0,00 de pago abate 145,50 dos 150,00 e sobram 4,50).
+ */
 const FINANCEIRO: readonly VariavelTemplate[] = [
   v('pessoa.nome', 'Nome da pessoa (cliente ou fornecedor)', 'Maria Exemplo'),
   v('pessoa.documento', 'CPF ou CNPJ da pessoa', '123.456.789-09'),
+  v('conta.descricao', 'Descrição da conta', 'Venda 00-000123'),
+  v('parcela.numero', 'Parcela (número e total de parcelas)', '1/3'),
+  v('parcela.vencimento', 'Vencimento da parcela', '10/12/2026'),
+  v('parcela.valor', 'Valor da parcela', 'R$ 150,00'),
+  v('parcela.saldo_restante', 'Saldo da parcela depois desta baixa', 'R$ 4,50'),
   v('baixa.valor', 'Valor recebido ou pago', 'R$ 150,00'),
   v('baixa.data', 'Data da baixa', '28/12/2026'),
-  v('conta.descricao', 'Descrição da conta', 'Parcela 1/3 da venda 00-000123'),
+  v('baixa.juros', 'Juros cobrados na baixa', 'R$ 1,50'),
+  v('baixa.multa', 'Multa cobrada na baixa', 'R$ 3,00'),
+  v('baixa.desconto', 'Desconto dado na baixa', 'R$ 0,00'),
+  v('baixa.forma', 'Forma de pagamento da baixa', 'PIX'),
+  v('baixa.conta_corrente', 'Conta corrente em que o dinheiro entrou ou de onde saiu', 'Caixa – Loja Centro'),
 ];
 
 const VALE: readonly VariavelTemplate[] = [

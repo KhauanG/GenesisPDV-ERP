@@ -12242,6 +12242,65 @@ pela recomendação, aval do dono de 24/12/2026).
        restrito a uma loja, fora das opções de quem não tem a loja e recusado no lançamento da conta de outra loja e da
        sem loja; a loja de treino no filtro; a forma de dinheiro sem conta) e
        `contas-correntes.spec.ts` no shared.
+313. **Configurações › Financeiro: a conta de destino da sangria, a multa até 2 %, as chaves congeladas e os recibos**
+     (Fase 4, F4-B6; ERP 9.7 e 10.3.9; F4-Q3 = D296, F4-Q6 = D299; README do ERP › decisão 140). Sem migração e sem
+     nada novo para o PDV: nenhuma chave nova desce (`pdv: false`), o regex da multa só aperta o que a API aceita
+     gravar (o valor acima de 2 já foi corrigido pela 0036, F4-B1b) e o `Esquema.g.cs` não muda.
+     - **A conta de destino da sangria** (`financeiro.conta_destino_sangria`, Loja = S): o `PUT /configuracoes` passa o
+       id para minúsculas (a exclusão da conta corrente o procura por texto, decisão 312) e o confere na transação
+       (`conferirContaDestinoSangria`): uma conta corrente viva e ativa, da loja do "Personalizar" ou sem loja; na
+       empresa (o valor que as lojas herdam), só sem loja; nunca a "Caixa – loja" (a sangria sai dela). A conta sem loja
+       vale só para quem vê todas as lojas (a visibilidade da decisão 312), e a que o usuário não vê responde como a
+       inexistente ("Conta corrente não encontrada"); a de outra loja, inativa ou de caixa tem mensagem própria no
+       campo (422 `VALIDACAO`). A conta é lida com `for key share`, o par da exclusão que trava a linha `for update` e
+       confere esta chave: uma espera a outra. Nulo sempre passa: na empresa é "nenhuma" (sem conta de destino, a sangria
+       não lança nada no financeiro; F4-Q3 = D296; o lançamento é do F4-B16); na loja é "Herdar", como em toda chave (a
+       linha da loja sai e vale a conta da empresa). Uma loja não fica sem destino quando a empresa tem um: o "Nenhuma"
+       do seletor em Lojas › Parâmetros também herda (a ajuda do campo diz isso); um valor próprio de "nenhuma" na loja
+       mudaria o catálogo e iria ao dono antes.
+     - **A conta continua valendo depois** (as contas correntes, decisão 312): a exclusão procura só as linhas vivas da
+       chave (`sqlDestinosSangria`: sem `excluido_em`, da empresa ou de uma loja viva), porque o `PUT /configuracoes`
+       que volta a "Herdar", a "nenhuma" ou ao padrão só preenche o `excluido_em` e deixa o id no `valor`, e a linha da
+       loja excluída também não é destino de nada. O `PUT /contas-correntes/:id` confere as mesmas linhas
+       (`conferirDestinoSangria`) quando a conta muda de loja ou é inativada: a linha da empresa aceita só "sem loja", a
+       de uma loja só essa loja ou "sem loja", e nenhuma aceita a inativa; senão, 422 `REGRA_NEGOCIO` ("A conta é o
+       destino da sangria nas Configurações (Financeiro) da empresa/da loja X: troque a conta lá antes.") com o campo
+       `lojaId` ou `ativa`, sem gravar. Ir para "sem loja" sempre passa. A conta está travada `for update` (`travar`) e a
+       gravação da chave a lê `for key share`: uma espera a outra, e a que vem depois vê como a outra deixou. Assim o
+       F4-B16 lê a chave e lança sem conferir a conta de novo.
+     - **O seletor** `GET /configuracoes/contas-correntes[?lojaId=]` (`configuracoes.ver`; `ContaCorrenteConfiguracao`
+       no shared): só id, descrição, loja e ativa (nunca o saldo: quem configura não precisa de
+       `contas_correntes.ver`); com a loja, as vivas dela e as sem loja (estas só para quem vê todas); sem a loja, só as
+       sem loja (vazio para quem não vê todas); sem a "Caixa – loja"; a inativa vem marcada, para a tela mostrar o
+       valor gravado.
+     - **A multa** (`financeiro.multa_pct`): o regex do shared vira `^(0|1)(\.\d{1,4})?$|^2(\.0{1,4})?$` (de 0 a 2,0000;
+       o de antes aceitava 2,9999), recusado com 422 no campo.
+     - **As chaves congeladas** (Padrões do plano da Fase 4; `CHAVES_CONGELADAS_INTEGRACAO` no shared:
+       `consolidar_vendas_quitadas` e `lanca_quebra_automatica`, que o retroativo e o "conferir" usam para refazer o
+       financeiro): com `financeiro.integracao_ligada` verdadeira, a mudança do valor gravado (inclusive voltar ao
+       padrão) é recusada com 422 `REGRA_NEGOCIO`, `detalhes: { codigo: 'CHAVE_CONGELADA_INTEGRACAO', chaves }` e o
+       campo de cada uma, sem gravar nada da requisição; regravar o mesmo valor passa. A
+       `financeiro.integracao_ligada` (booleana, padrão falso, só empresa, não desce) entra no catálogo agora só para a
+       API e o ERP saberem do congelamento: a rota genérica recusa qualquer valor para ela (422 no campo), e ela liga
+       pelo botão de Configurações › Financeiro com o checklist (F4-B19), sem desligar depois (F4-Q6 = D299).
+     - **Os recibos do seed:** o catálogo `FINANCEIRO` de `packages/shared/src/templates.ts` ganha parcela (número,
+       vencimento, valor, saldo restante), baixa (juros, multa, desconto, forma, conta corrente) e os exemplos coerentes
+       entre si; o `recibo_receber` e o `recibo_pagar` do seed passam a usá-las (`reciboFinanceiro` em
+       `seed/dados/cadastros.ts`). O seed troca o padrão antigo pelo novo **só onde o conteúdo é exatamente o do seed
+       anterior** (`conteudosAnteriores`): o recibo que o dono editou fica como está. A variável fora do catálogo
+       continua recusada (D251). O preenchimento dos valores é do "Imprimir recibo" da baixa (F4-B8).
+     - Testes: `test/integracao/configuracoes-financeiro.test.ts` (o critério de pronto: juros de 2 % ao mês, multa de
+       2 % e o "Cofre – Loja 1" na Loja 1, gravado em minúsculas, que então não se exclui; na loja, a sem loja aceita e
+       a de outra loja, a inativa, a "Caixa – loja", a inexistente e a excluída recusadas, sem gravar; na empresa, só a
+       sem loja; a linha que voltou a "Herdar" ou a "nenhuma" e a da loja excluída sem segurar a exclusão da conta (204);
+       a conta da empresa que não vai para uma loja nem se inativa, sem gravar, e vai depois de "nenhuma"; a de uma loja
+       que não vai para outra e vai para "sem loja" e volta; o gerente de uma loja sem a sem loja e com 403 na outra
+       loja; o seletor com e sem a loja, para o admin e
+       para o gerente; a multa de 2,0001, 2,9999, 2,5 e 3 recusadas e 2, 2,0000, 1,9999 e 0 aceitas; a integração fora
+       da rota genérica; as congeladas que mudam antes e são recusadas depois, com o `detalhes`, sem gravar os juros da
+       mesma requisição, também ao voltar ao padrão, e o mesmo valor que passa; o recibo antigo do seed trocado, o
+       editado mantido, idempotente) e `configuracoes.spec.ts` no shared (o regex da multa, as congeladas e a
+       integração).
 
 ## O que ainda não foi feito (Fase 0)
 

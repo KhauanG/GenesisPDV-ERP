@@ -6,7 +6,15 @@
  * fiscal, financeira e de alertas leva `fase` (o selo com a fase, campo desabilitado).
  */
 export type TipoCampo =
-  'bool' | 'int' | 'dinheiro' | 'pct' | 'hora' | 'texto' | { opcoes: Array<[valor: string, rotulo: string]> };
+  | 'bool'
+  | 'int'
+  | 'dinheiro'
+  | 'pct'
+  | 'hora'
+  | 'texto'
+  /** F4-B6: seletor das contas correntes (`GET /configuracoes/contas-correntes`), o valor é o id. */
+  | 'contaCorrente'
+  | { opcoes: Array<[valor: string, rotulo: string]> };
 
 export interface RotuloConfiguracao {
   chave: string;
@@ -20,6 +28,13 @@ export interface RotuloConfiguracao {
   fase?: string;
   /** Nada lê a chave ainda (nem o caixa nem a nuvem): o selo "sem efeito ainda", com este texto na dica. */
   semEfeito?: string;
+  /** O máximo do campo de percentual, quando menor que 100 (a multa, até 2 %: F4-B6). A API confere de novo. */
+  maximo?: number;
+  /**
+   * F4-B6 (Padrões do plano da Fase 4, "Chaves congeladas"; `CHAVES_CONGELADAS_INTEGRACAO`): fica fixa depois de ligada
+   * a integração automática do financeiro; a tela desabilita o campo e explica.
+   */
+  congelaComIntegracao?: true;
 }
 
 const SEM_LEITOR_PDV = 'Nenhuma versão do PDV lê esta configuração ainda';
@@ -456,8 +471,8 @@ export const ABA_VENDAS: RotuloConfiguracao[] = [
 const opcoes = (...pares: Array<[string, string]>): TipoCampo => ({ opcoes: pares });
 
 /**
- * Só em Lojas › Parâmetros (10.3.9 lista também as de loja da 9.4 e da 9.7): as abas Fiscal e Financeiro das
- * Configurações entram com as fases delas; até lá, aparecem desabilitadas, com a fase.
+ * Só em Lojas › Parâmetros (10.3.9 lista também as de loja da 9.4): a aba Fiscal das Configurações entra com a fase
+ * dela; até lá, as chaves aparecem desabilitadas, com a fase. As de loja da 9.7 vêm da `ABA_FINANCEIRO` (F4-B6).
  */
 export const PARAMETROS_LOJA_OUTRAS_FASES: RotuloConfiguracao[] = [
   r('fiscal.inf_adic_contribuinte', 'Informações adicionais ao contribuinte', 'texto', 'Fiscal', {
@@ -514,8 +529,82 @@ export const PARAMETROS_LOJA_OUTRAS_FASES: RotuloConfiguracao[] = [
   r('fiscal.exige_vinculacao_pagamento', 'Exige vinculação do pagamento', 'bool', 'Fiscal', {
     fase: 'Fase fiscal',
   }),
-  r('financeiro.conta_destino_sangria', 'Conta de destino da sangria', 'texto', 'Financeiro', {
-    fase: 'Fase 4',
+];
+
+/** O que ainda não lê as chaves do financeiro: a integração automática (vendas, caixa e conferência). */
+const SEM_INTEGRACAO =
+  'Passa a valer quando a integração automática do financeiro for ligada (ainda nesta fase)';
+
+/** O que ainda não lê os juros e a multa: a baixa das contas a receber. */
+const SEM_BAIXA = 'A sugestão na baixa chega com as telas de contas a receber (ainda nesta fase)';
+
+/**
+ * Aba Financeiro (ERP 9.7; F4-B6). A "Conta de destino da sangria" é por loja (Lojas › Parâmetros); aqui, o valor da
+ * empresa, que as lojas herdam, só aceita uma conta sem loja. A consolidação e a quebra automática ficam fixas depois de
+ * ligada a integração (`congelaComIntegracao`). O boleto é da Fase 7 (D308).
+ */
+export const ABA_FINANCEIRO: RotuloConfiguracao[] = [
+  r(
+    'financeiro.consolidar_vendas_quitadas',
+    'Consolidação das vendas quitadas',
+    {
+      opcoes: [
+        ['por_sessao', 'Uma conta por sessão de caixa e forma'],
+        ['por_venda', 'Uma conta por venda'],
+      ],
+    },
+    'Integração das vendas',
+    {
+      ajuda:
+        'Como as vendas pagas à vista (dinheiro, PIX, cartão) entram no financeiro. Fica fixa depois de ligada a integração automática',
+      semEfeito: SEM_INTEGRACAO,
+      congelaComIntegracao: true,
+    },
+  ),
+  r(
+    'financeiro.lanca_quebra_automatica',
+    'Lançar quebra/sobra de caixa automaticamente',
+    'bool',
+    'Integração das vendas',
+    {
+      ajuda:
+        'Sim: a diferença do dinheiro já lança no fechamento do caixa, pelo que o operador contou, e a conferência do gerente substitui esse lançamento. Não: lança só na conferência. Fica fixa depois de ligada a integração automática',
+      semEfeito: SEM_INTEGRACAO,
+      congelaComIntegracao: true,
+    },
+  ),
+  r('financeiro.conta_destino_sangria', 'Conta de destino da sangria', 'contaCorrente', 'Caixa', {
+    ajuda:
+      'O cofre ou o banco para onde vai o dinheiro da sangria (e de onde vêm o reforço e o fundo de troco). Na empresa, só uma conta sem loja, que as lojas herdam; vazio na empresa: a sangria não lança nada no financeiro. A de cada loja (dela ou sem loja), em Lojas › Parâmetros; lá, vazio volta a herdar a da empresa',
+    semEfeito: SEM_INTEGRACAO,
+  }),
+  r('financeiro.juros_mes_pct', 'Juros ao mês (%)', 'pct', 'Contas a receber', {
+    ajuda: 'Sugestão na baixa da parcela atrasada, proporcional aos dias de atraso. 0 = sem juros',
+    semEfeito: SEM_BAIXA,
+  }),
+  r('financeiro.multa_pct', 'Multa por atraso (%)', 'pct', 'Contas a receber', {
+    ajuda:
+      'Sugestão na baixa da parcela atrasada, uma vez só. No máximo 2 % (Código de Defesa do Consumidor)',
+    maximo: 2,
+    semEfeito: SEM_BAIXA,
+  }),
+  r('financeiro.limite_credito_padrao', 'Limite de crédito padrão', 'dinheiro', 'Crédito do cliente', {
+    ajuda:
+      'O limite de crediário e de crédito do funcionário da pessoa sem limite próprio. 0 = não compra a prazo',
+  }),
+  r(
+    'financeiro.dias_bloqueio_atraso',
+    'Dias de atraso para bloquear o crédito',
+    'int',
+    'Crédito do cliente',
+    {
+      ajuda:
+        'O cliente com parcela vencida há mais destes dias não compra a prazo. 0 = qualquer atraso bloqueia',
+      semEfeito: 'O bloqueio por atraso passa a valer com as contas a receber (ainda nesta fase)',
+    },
+  ),
+  r('financeiro.gera_boleto_automaticamente', 'Gera boleto automaticamente', 'bool', 'Boleto', {
+    fase: 'Fase 7',
   }),
 ];
 

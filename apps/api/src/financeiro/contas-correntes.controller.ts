@@ -69,6 +69,19 @@ const sqlComMovimento = (id: SQL | string) =>
   sql<boolean>`exists (select 1 from movimentos_conta_corrente m where m.conta_corrente_id = ${id})`;
 
 /**
+ * As linhas vivas de `financeiro.conta_destino_sangria` que apontam a conta (F4-B6; README da API › decisões 312 e
+ * 313): a da empresa e as das lojas vivas. O `PUT /configuracoes` não apaga a linha que volta a "Herdar", a "nenhuma"
+ * ou ao padrão: preenche o `excluido_em` e deixa o id no `valor`, e a linha "Personalizar" de uma loja excluída fica
+ * como estava. Nenhuma das duas é destino de nada (a leitura das configurações também as descarta).
+ */
+const sqlDestinosSangria = (id: SQL | string) => sql`
+  select g.loja_id, l.nome as loja
+    from configuracoes g
+    left join lojas l on l.id = g.loja_id
+   where g.chave = 'financeiro.conta_destino_sangria' and g.valor #>> '{}' = ${id} and g.excluido_em is null
+     and (g.escopo = 'empresa' or l.excluido_em is null)`;
+
+/**
  * Contas correntes (Fase 4, F4-B5; ERP 14.7; MD 3.9.2, 3.9.3; README da API › decisão 312): o cadastro, o extrato, o
  * lançamento manual e a transferência. O dinheiro passa pelo núcleo do F4-B3 (`contas-correntes.ts`: o movimento, o
  * saldo na mesma transação e as travas em ordem de id); aqui ficam a visibilidade por loja (a conta de outra loja e a
@@ -288,6 +301,7 @@ export class ContasCorrentesController {
           );
       }
       await validarReferencias(tx, dados, antes);
+      await conferirDestinoSangria(tx, id, antes, dados);
       const mudaSaldo =
         !dec(dados.saldoInicial).eq(dec(antes.saldoInicial)) || dados.dataSaldo !== antes.dataSaldo;
       if (antes.ativa && !dados.ativa && !confirmarInativacao) {
@@ -349,8 +363,7 @@ export class ContasCorrentesController {
                           where f.conta_corrente_id = ${id} and f.excluido_em is null), '{}') as formas,
                (select count(*) from contas_financeiras c
                  where c.conta_corrente_prevista_id = ${id} and c.excluido_em is null)::int as contas,
-               exists (select 1 from configuracoes g
-                        where g.chave = 'financeiro.conta_destino_sangria' and g.valor #>> '{}' = ${id}) as sangria`);
+               exists (${sqlDestinosSangria(id)}) as sangria`);
       const uso = rows[0]!;
       if (uso.movimento)
         throw new ErroApi(
@@ -599,6 +612,45 @@ async function ler(db: DbEmpresa, id: string, sessao: SessaoErp, campo?: string)
   if (!contaVisivel(sessao, c.lojaId))
     throw ErroApi.semPermissao('Você não tem acesso a esta conta corrente.');
   return c;
+}
+
+/**
+ * A conta que é o destino da sangria continua valendo para cada linha viva da chave (F4-B6; README da API › decisão
+ * 313): a regra do `conferirContaDestinoSangria` das Configurações vale também quando a conta muda depois. Na empresa
+ * (o valor que as lojas herdam), só sem loja; na loja, a dela ou sem loja; sempre ativa. Ir para "sem loja" sempre
+ * serve; mudar para outra loja ou inativar é recusado (422 `REGRA_NEGOCIO`), como na exclusão: troca-se a conta lá
+ * antes. A linha da conta já está travada (`travar`, `for update`), e a gravação da chave a lê com `for key share`:
+ * uma espera a outra, e a que vem depois vê a conta ou a configuração como ficou.
+ */
+async function conferirDestinoSangria(
+  tx: DbEmpresa,
+  id: string,
+  antes: LinhaConta,
+  dados: { lojaId: string | null; ativa: boolean },
+): Promise<void> {
+  const novaLoja = dados.lojaId?.toLowerCase() ?? null;
+  const inativa = antes.ativa && !dados.ativa;
+  // Ir para "sem loja" vale em qualquer linha; para uma loja, só nas linhas dessa mesma loja.
+  const paraLoja = novaLoja !== null && novaLoja !== antes.lojaId;
+  if (!inativa && !paraLoja) return;
+  const { rows } = await tx.execute<{ loja_id: string | null; loja: string | null }>(sqlDestinosSangria(id));
+  const foraDaLoja = rows.find((r) => paraLoja && r.loja_id !== novaLoja);
+  const linha = foraDaLoja ?? (inativa ? rows[0] : undefined);
+  if (!linha) return;
+  const campos: Record<string, string[]> = {};
+  if (foraDaLoja)
+    campos.lojaId = [
+      foraDaLoja.loja_id === null
+        ? 'É o destino da sangria da empresa: lá só vale uma conta sem loja'
+        : `É o destino da sangria da loja ${foraDaLoja.loja}: lá só vale a conta dessa loja ou sem loja`,
+    ];
+  if (inativa) campos.ativa = ['É o destino da sangria: não se inativa'];
+  const onde = linha.loja_id === null ? 'da empresa' : `da loja ${linha.loja}`;
+  throw new ErroApi(
+    'REGRA_NEGOCIO',
+    `A conta é o destino da sangria nas Configurações (Financeiro) ${onde}: troque a conta lá antes.`,
+    { campos },
+  );
 }
 
 /** `ler` com a linha travada (`for update`): a alteração e a exclusão. */

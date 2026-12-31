@@ -1,4 +1,5 @@
 import {
+  CHAVE_INTEGRACAO_LIGADA,
   CHAVES_TIPO_PRODUTO,
   CODIGO_TERMINAIS_DESATUALIZADOS,
   CHAVE_BALANCA_TAMANHO_CODIGO,
@@ -8,6 +9,7 @@ import {
   MENSAGEM_LAYOUT_BALANCA,
   temVersaoPdv,
   type ChaveComTerminaisDesatualizados,
+  type ContaCorrenteConfiguracao,
   type RespostaTerminaisDesatualizados,
   type RespostaTerminaisSemGuardaVariacoes,
   type TerminalDesatualizado,
@@ -96,16 +98,38 @@ const exibir = (tipo: TipoCampo, v: unknown): unknown => {
   return v;
 };
 
+/** "Conta fora do seu acesso": a conta gravada que o usuário não vê (a sem loja, para quem não tem todas as lojas). */
+export const CONTA_FORA_DO_ACESSO = 'Conta fora do seu acesso';
+
+/**
+ * As opções do seletor de conta corrente (F4-B6): as ativas e, se for o valor gravado, a inativa marcada; o valor que não
+ * está na lista (a conta que o usuário não vê) aparece com o aviso, nunca como o id cru.
+ */
+export function opcoesContaCorrente(
+  contas: ContaCorrenteConfiguracao[] | undefined,
+  atual: string,
+): Array<{ value: string; label: string }> {
+  const dados = (contas ?? [])
+    .filter((c) => c.ativa || c.id === atual)
+    .map((c) => ({ value: c.id, label: c.ativa ? c.descricao : `${c.descricao} (inativa)` }));
+  if (atual && !dados.some((d) => d.value === atual))
+    dados.push({ value: atual, label: contas ? CONTA_FORA_DO_ACESSO : 'Carregando…' });
+  return dados;
+}
+
 function Campo({
   def,
   valor,
   aoMudar,
   desabilitado,
+  contas,
 }: {
   def: RotuloConfiguracao;
   valor: unknown;
   aoMudar: (v: unknown) => void;
   desabilitado?: boolean;
+  /** As contas do seletor "conta corrente" (`undefined` enquanto carrega). */
+  contas?: ContaCorrenteConfiguracao[];
 }) {
   const t = def.tipo;
   const comum = { 'aria-label': def.rotulo, disabled: desabilitado, size: 'xs' as const };
@@ -147,7 +171,7 @@ function Campo({
         {...comum}
         w={120}
         min={0}
-        max={100}
+        max={def.maximo ?? 100}
         decimalScale={4}
         decimalSeparator=","
         suffix=" %"
@@ -174,6 +198,22 @@ function Campo({
         onChange={(e) => aoMudar(e.currentTarget.value)}
       />
     );
+  if (t === 'contaCorrente') {
+    const atual = String(valor ?? '');
+    return (
+      <Select
+        {...comum}
+        w={220}
+        clearable
+        searchable
+        placeholder="Nenhuma"
+        nothingFoundMessage="Nenhuma conta corrente"
+        data={opcoesContaCorrente(contas, atual)}
+        value={atual || null}
+        onChange={(v) => aoMudar(v ?? '')}
+      />
+    );
+  }
   return (
     <Select
       {...comum}
@@ -228,6 +268,18 @@ export function CamposConfiguracoes({
       ),
     enabled: chavesComVersao.length > 0,
   });
+  // F4-B6: o seletor "conta corrente" (a conta de destino da sangria): as contas da loja e as sem loja (na empresa, só
+  // estas), como a API as aceita.
+  const comContaCorrente = visiveis.some((i) => i.tipo === 'contaCorrente');
+  const contas = useQuery({
+    queryKey: ['configuracoes', 'contas-correntes', lojaId ?? null],
+    queryFn: () =>
+      apiErp.get<ContaCorrenteConfiguracao[]>(`/configuracoes/contas-correntes${query({ lojaId })}`),
+    enabled: comContaCorrente,
+  });
+  // F4-B6 (Padrões do plano da Fase 4, "Chaves congeladas"): a integração ligada (a chave vem com o grupo financeiro).
+  const integracaoLigada = porChave.get(CHAVE_INTEGRACAO_LIGADA)?.valor === true;
+  const congelada = (i: RotuloConfiguracao) => !!i.congelaComIntegracao && integracaoLigada;
   const versaoPorChave = useMemo(
     () => new Map((versoes.data?.chaves ?? []).map((c) => [c.chave, c])),
     [versoes.data],
@@ -449,6 +501,12 @@ export function CamposConfiguracoes({
                             } (aba PDV). Ligue as duas para o caixa perguntar.`}
                           </Text>
                         )}
+                        {congelada(i) && (
+                          <Text size="xs" c="orange" data-aviso="chave-congelada">
+                            Fixa desde que a integração automática do financeiro foi ligada: o financeiro do
+                            passado é refeito com ela, então não muda mais.
+                          </Text>
+                        )}
                         {erros[i.chave] && (
                           <Text size="xs" c="red">
                             {erros[i.chave]}
@@ -478,7 +536,8 @@ export function CamposConfiguracoes({
                             herdando ? exibir(i.tipo, info.valorEmpresa ?? info.padrao) : valores[i.chave]
                           }
                           aoMudar={(v) => setValores((s) => ({ ...s, [i.chave]: v }))}
-                          desabilitado={somenteLeitura || herdando || !!i.fase}
+                          desabilitado={somenteLeitura || herdando || !!i.fase || congelada(i)}
+                          contas={contas.data}
                         />
                       </Table.Td>
                     </Table.Tr>

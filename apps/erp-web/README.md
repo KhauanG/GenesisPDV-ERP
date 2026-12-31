@@ -2753,6 +2753,35 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
        natureza e pela loja da conta (a sem loja sem os restritos; a de uma loja com os dela e sem os da outra); a
        transferência sem a própria conta no destino; sem `contas_correntes.lancar`, sem os botões) e o caso
        do dinheiro em `FormasPagamento.test.tsx`.
+140. **Configurações › Financeiro e o campo "conta corrente"** (Fase 4, F4-B6; ERP 9.7 e 10.3.9; README da API ›
+     decisão 313). A aba **Financeiro** (`/cadastros/configuracoes/financeiro`) com a `ABA_FINANCEIRO` de `rotulos.ts`
+     nos blocos Integração das vendas (a consolidação das vendas quitadas e a quebra automática), Caixa (a conta de
+     destino da sangria), Contas a receber (juros ao mês e multa), Crédito do cliente (limite padrão e dias de atraso
+     para bloquear) e Boleto (o "Gera boleto automaticamente" desabilitado com "Fase 7"), e os templates
+     `recibo_receber`, `recibo_pagar` e `email_cliente` pelo `TemplatesDocumentos` (o e-mail fica guardado, sem envio
+     nesta fase). O que nada lê ainda leva o selo "sem efeito ainda" (decisão 91) com o bloco que o liga. A nota do pé
+     da página tira o "Financeiro" das abas que faltam.
+     - **O tipo de campo `contaCorrente`** (`CamposConfiguracoes.tsx`): um `Select` com busca e "Nenhuma" (limpar grava
+       nulo: na empresa, sem conta; em Lojas › Parâmetros, nulo é "Herdar" e a loja volta à conta da empresa, e a ajuda
+       do campo diz isso) que lê `GET /configuracoes/contas-correntes` com a loja (Lojas › Parâmetros: as da loja e as sem loja) ou
+       sem ela (a aba da empresa: só as sem loja), quando algum campo visível é desse tipo. Oferece só as ativas; a
+       inativa aparece, marcada "(inativa)", só se for a gravada, e o valor que a lista não traz (a conta sem loja para
+       quem não vê todas as lojas) aparece como "Conta fora do seu acesso", nunca como o id (`opcoesContaCorrente`). O
+       erro da API (outra loja, inativa) volta no campo.
+     - **Lojas › Parâmetros:** a `financeiro.conta_destino_sangria` sai de `PARAMETROS_LOJA_OUTRAS_FASES` (deixa o
+       "Fase 4") e entra pela `ABA_FINANCEIRO` (que só tem ela com Loja = S).
+     - **A multa** tem `maximo: 2` (`RotuloConfiguracao.maximo`, o teto do `NumberInput` de percentual); a API confere
+       de novo.
+     - **As chaves congeladas** (`congelaComIntegracao`): com a `financeiro.integracao_ligada` verdadeira (vem no grupo
+       `financeiro` da leitura), a consolidação e a quebra automática ficam desabilitadas com a explicação "Fixa desde que
+       a integração automática do financeiro foi ligada…"; a API recusa com 422 de todo jeito. A integração ligada não é
+       um campo da aba: liga pelo botão próprio (F4-B19).
+     - Testes: `Financeiro.test.tsx` (a aba com todas as `financeiro.*` do catálogo menos a integração, o boleto pela
+       Fase 7 e as duas congeladas; a conta da sangria em Lojas › Parâmetros sem a fase; as opções do seletor com a
+       inativa só quando gravada e a fora do acesso; a aba nas Configurações gravando juros e multa de 2 % com o teto de
+       2 e os templates dos três tipos; em Lojas › Parâmetros, o "Cofre – Loja 1" pelo seletor com a loja, sem a
+       inativa e com a sem loja; o erro da API no campo; as congeladas desabilitadas com o aviso só com a integração
+       ligada).
 
 ## O que ainda não foi feito (Fase 0)
 

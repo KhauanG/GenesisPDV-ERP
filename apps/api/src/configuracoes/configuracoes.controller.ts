@@ -1,5 +1,9 @@
 import { Body, Controller, Get, HttpCode, Inject, Post, Put, Query } from '@nestjs/common';
 import {
+  CHAVE_CONTA_DESTINO_SANGRIA,
+  CHAVE_INTEGRACAO_LIGADA,
+  CHAVES_CONGELADAS_INTEGRACAO,
+  CODIGO_CHAVE_CONGELADA,
   CONFIGURACOES,
   CONFIGURACOES_POR_CHAVE,
   GRUPOS_CONFIGURACAO,
@@ -12,6 +16,7 @@ import {
   valorGravadoValido,
   VERSAO_PDV_GUARDA_VARIACOES,
   type AtalhoPdv,
+  type ContaCorrenteConfiguracao,
   type RespostaTerminaisDesatualizados,
   type RespostaTerminaisSemGuardaVariacoes,
   type ValorConfiguracao,
@@ -30,13 +35,19 @@ import { ErroApi } from '../comum/erros.js';
 import { origemDaRequisicao, Req, Sessao, type RequisicaoGenesis } from '../comum/requisicao.js';
 import { SERVICOS } from '../comum/tokens-nest.js';
 import { validar } from '../comum/zod.js';
-import { atalhosPdv, configuracoes, lojas, terminais } from '../database/empresa/schema/index.js';
+import {
+  atalhosPdv,
+  configuracoes,
+  contasCorrentes,
+  lojas,
+  terminais,
+} from '../database/empresa/schema/index.js';
 import { CHAVES_SENHA_CLIENTE_PDV, pessoaRelevante } from '../sync/fluxos.js';
 import { tocar } from '../sync/toque.js';
 import { ATALHOS_PDV_PADRAO } from '../database/seed/dados/tabelas-md.js';
 import type { Servicos } from '../servicos.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
-import { layoutsBalancaEmVigor, valorJson } from './valores.js';
+import { lerConfiguracao, layoutsBalancaEmVigor, valorJson } from './valores.js';
 import {
   abaixoDaVersao,
   chaveComDesatualizados,
@@ -140,6 +151,12 @@ export class ConfiguracoesController {
       if (erro) campos[chave] = [erro];
       else if (lojaId && !def!.loja) campos[chave] = ['Esta configuração não aceita valor por loja'];
       else if (def!.segredo) campos[chave] = ['Segredos têm rota própria'];
+      // F4-B6 (F4-Q6 = D299): a integração automática liga pelo botão de Configurações › Financeiro, com o checklist
+      // (F4-B19), e não se desliga depois; por esta rota, nunca.
+      else if (chave === CHAVE_INTEGRACAO_LIGADA)
+        campos[chave] = [
+          'A integração automática do financeiro liga pelo botão próprio, ainda não disponível',
+        ];
     }
     if (Object.keys(campos).length)
       throw new ErroApi('VALIDACAO', 'Verifique os campos destacados.', { campos });
@@ -153,6 +170,10 @@ export class ConfiguracoesController {
         },
       );
     }
+    // F4-B6: o id da conta de destino da sangria vai em minúsculas (a exclusão da conta corrente o procura por texto).
+    const destinoSangria = valores[CHAVE_CONTA_DESTINO_SANGRIA];
+    if (typeof destinoSangria === 'string')
+      valores[CHAVE_CONTA_DESTINO_SANGRIA] = destinoSangria.toLowerCase();
     let atalhoOcupado: AtalhoOcupado | null = null;
     await this.s.tenancy.cx().transacao(
       async (tx) => {
@@ -165,6 +186,8 @@ export class ConfiguracoesController {
         }
         // F3-B12: a chave que muda o preço ou o pagamento só liga com os caixas na versão que a entende.
         await conferirTravaVersao(tx, sessao, lojaId, valores);
+        if (CHAVE_CONTA_DESTINO_SANGRIA in valores)
+          await conferirContaDestinoSangria(tx, sessao, lojaId, valores[CHAVE_CONTA_DESTINO_SANGRIA]);
         const antes: Record<string, unknown> = {};
         const depois: Record<string, unknown> = {};
         for (const [chave, valor] of Object.entries(valores)) {
@@ -213,6 +236,20 @@ export class ConfiguracoesController {
             antes[chave] = anterior ?? null;
             depois[chave] = novo ?? null;
           }
+        }
+        // F4-B6 (Padrões do plano da Fase 4, "Chaves congeladas"): com a integração ligada, as chaves que o retroativo e
+        // o "conferir" usam para refazer o financeiro não mudam mais. Regravar o mesmo valor passa (nada muda).
+        const congeladas = CHAVES_CONGELADAS_INTEGRACAO.filter((c) => c in depois);
+        if (congeladas.length && (await lerConfiguracao<unknown>(tx, CHAVE_INTEGRACAO_LIGADA)) === true) {
+          const mensagem = 'Fixa desde que a integração automática do financeiro foi ligada';
+          throw new ErroApi(
+            'REGRA_NEGOCIO',
+            'Estas configurações ficam fixas depois de ligada a integração automática do financeiro: o financeiro do passado é refeito com elas.',
+            {
+              campos: Object.fromEntries(congeladas.map((c) => [c, [mensagem]])),
+              detalhes: { codigo: CODIGO_CHAVE_CONGELADA, chaves: congeladas },
+            },
+          );
         }
         // F3-B63 (PDV 24.1): o F9 (`pedidos_orcamentos`) nasce desligado na tabela de atalhos; ligar "Orçamento no PDV",
         // na empresa ou numa loja, liga a linha da empresa na mesma transação (a loja sem a chave continua bipando: o
@@ -274,6 +311,46 @@ export class ConfiguracoesController {
     return ocupado
       ? lista.map((v) => (v.chave === CHAVE_ORCAMENTO_PDV ? { ...v, atalhoOcupado: ocupado } : v))
       : lista;
+  }
+
+  /**
+   * As contas do seletor "conta corrente" das Configurações (F4-B6; ERP 9.7, 10.3.9): a `financeiro.conta_destino_sangria`
+   * de Lojas › Parâmetros (com `lojaId`: as contas da loja e as sem loja) e da aba Financeiro (sem `lojaId`: só as sem
+   * loja, que valem em todas as lojas). As sem loja só para quem vê todas as lojas (a mesma visibilidade das contas
+   * correntes, ERP 14.7); a "Caixa – loja" fica de fora (a sangria sai dela). Com `configuracoes.ver`: quem configura não
+   * precisa ver as contas correntes (só a descrição vem, nunca o saldo).
+   */
+  @Permissao('configuracoes.ver')
+  @Get('configuracoes/contas-correntes')
+  async contasCorrentes(
+    @Query() query: unknown,
+    @Sessao() sessao: SessaoErp,
+  ): Promise<ContaCorrenteConfiguracao[]> {
+    const { lojaId } = validar(z.object({ lojaId: z.uuid().optional() }), query);
+    if (lojaId) garantirLoja(sessao, lojaId);
+    if (!lojaId && sessao.lojas !== null) return [];
+    return this.s.tenancy.cx().consulta((db) =>
+      db
+        .select({
+          id: contasCorrentes.id,
+          descricao: contasCorrentes.descricao,
+          lojaId: contasCorrentes.lojaId,
+          ativa: contasCorrentes.ativa,
+        })
+        .from(contasCorrentes)
+        .where(
+          and(
+            isNull(contasCorrentes.excluidoEm),
+            lojaId
+              ? sessao.lojas === null
+                ? or(eq(contasCorrentes.lojaId, lojaId.toLowerCase()), isNull(contasCorrentes.lojaId))
+                : eq(contasCorrentes.lojaId, lojaId.toLowerCase())
+              : isNull(contasCorrentes.lojaId),
+            sql`not starts_with(coalesce(${contasCorrentes.chaveSistema}, ''), 'caixa_loja:')`,
+          ),
+        )
+        .orderBy(sql`lower(${contasCorrentes.descricao})`),
+    );
   }
 
   /**
@@ -533,4 +610,46 @@ async function conferirLayoutBalanca(tx: DbEmpresa, valores: Record<string, unkn
     const mensagem = `Há produto com PLU ${maior}, que não cabe em ${menor} dígitos: mude o PLU do produto antes`;
     throw new ErroApi('VALIDACAO', mensagem, { campos: { [CHAVE_BALANCA_TAMANHO_CODIGO]: [mensagem] } });
   }
+}
+
+/**
+ * A conta de destino da sangria (F4-B6; F4-Q3 = D296; ERP 9.7, 14.10): uma conta corrente viva e ativa, da loja do
+ * "Personalizar" ou sem loja; na empresa (o valor que as lojas herdam), só sem loja, porque a conta de uma loja seria a
+ * de outra loja para todas as demais. Nunca a "Caixa – loja" (a sangria sai dela). A conta sem loja só para quem vê
+ * todas as lojas, como nas contas correntes (ERP 14.7); a que o usuário não vê responde como a inexistente. A conta é
+ * lida com `for key share`: a exclusão dela (que trava a linha `for update` e confere esta chave) espera esta gravação,
+ * ou esta espera a exclusão e a encontra excluída (README da API › decisão 312); a troca de loja e a inativação da conta
+ * depois conferem de novo (`conferirDestinoSangria` das contas correntes). `null` sempre passa: na empresa, "nenhuma"
+ * (a sangria não lança nada); na loja, "Herdar" (a linha da loja sai e vale a conta da empresa, como em toda chave).
+ */
+async function conferirContaDestinoSangria(
+  tx: DbEmpresa,
+  sessao: SessaoErp,
+  lojaId: string | null,
+  valor: unknown,
+): Promise<void> {
+  if (typeof valor !== 'string') return;
+  const recusar = (mensagem: string): never => {
+    throw new ErroApi('VALIDACAO', 'Verifique os campos destacados.', {
+      campos: { [CHAVE_CONTA_DESTINO_SANGRIA]: [mensagem] },
+    });
+  };
+  const [conta] = await tx
+    .select({
+      lojaId: contasCorrentes.lojaId,
+      ativa: contasCorrentes.ativa,
+      chaveSistema: contasCorrentes.chaveSistema,
+    })
+    .from(contasCorrentes)
+    .where(and(eq(contasCorrentes.id, valor), isNull(contasCorrentes.excluidoEm)))
+    .for('key share');
+  if (!conta || (conta.lojaId === null ? sessao.lojas !== null : !lojaPermitida(sessao, conta.lojaId)))
+    return recusar('Conta corrente não encontrada');
+  if (conta.chaveSistema?.startsWith('caixa_loja:'))
+    return recusar('A sangria sai da "Caixa – loja": escolha o cofre ou o banco para onde o dinheiro vai');
+  if (!lojaId && conta.lojaId !== null)
+    return recusar('Na empresa, só uma conta corrente sem loja (a de uma loja vale em Lojas › Parâmetros)');
+  if (lojaId && conta.lojaId !== null && conta.lojaId !== lojaId.toLowerCase())
+    return recusar('A conta corrente é de outra loja');
+  if (!conta.ativa) recusar('A conta corrente está inativa');
 }

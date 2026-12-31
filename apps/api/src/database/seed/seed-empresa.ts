@@ -305,6 +305,16 @@ export async function aplicarSeedEmpresa(
        where not exists (select 1 from templates_documentos where tipo = $1::varchar and loja_id is null and padrao)`,
       [t.tipo, t.nome, t.formato, 'assunto' in t ? t.assunto : null, t.conteudo],
     );
+    if ('conteudosAnteriores' in t) {
+      // O padrão de fábrica que mudou (F4-B6, os recibos do financeiro): só o que a empresa não editou (o conteúdo
+      // ainda igual a um dos de antes), como as descrições dos perfis abaixo.
+      await cliente.query(
+        `update templates_documentos set conteudo = $2
+          where tipo = $1::varchar and loja_id is null and padrao and excluido_em is null
+            and conteudo = any($3::text[])`,
+        [t.tipo, t.conteudo, t.conteudosAnteriores],
+      );
+    }
   }
 
   for (const perfil of PERFIS_PADRAO) {

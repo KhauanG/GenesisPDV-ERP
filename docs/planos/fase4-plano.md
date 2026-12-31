@@ -796,6 +796,17 @@ novas (Padrões) só onde a `chave_sistema` não existe. Ordem: F4-B4 → F4-B5 
   recusadas com a integração ligada); vitest da aba e do seletor.
 - **Pronto:** o dono configura juros de 2 % ao mês, multa de 2 % e o "Cofre – Loja 1" como destino da sangria.
 - **Depende de:** F4-B5.
+- **Feito (31/12/2026, PR-32; README da API › decisão 313, do ERP › decisão 140).** Desvios e acréscimos: a
+  `financeiro.integracao_ligada` (booleana, só empresa, não desce) entra no catálogo já neste bloco, para a API e a tela
+  saberem do congelamento; a rota genérica `PUT /configuracoes` recusa qualquer valor para ela (o botão é do F4-B19), e
+  os testes a ligam direto no banco. A recusa das congeladas é 422 `REGRA_NEGOCIO` com
+  `detalhes.codigo = 'CHAVE_CONGELADA_INTEGRACAO'` e só quando o valor muda (regravar o mesmo passa). O seletor lê uma
+  rota própria, `GET /configuracoes/contas-correntes` (`configuracoes.ver`, sem o saldo), em vez das opções das contas
+  correntes (`contas_correntes.ver`), para quem configura sem ver o financeiro. Além da conta de outra loja e da inativa,
+  a API recusa a "Caixa – loja" (a sangria sai dela), na empresa uma conta de loja, e a sem loja para quem não vê todas
+  as lojas; o id grava em minúsculas (a exclusão da conta o procura por texto). O recibo novo do seed troca o anterior
+  só onde ninguém o editou (`conteudosAnteriores`). Os campos que nada lê ainda (a consolidação, a quebra, a sangria, os
+  juros, a multa e os dias de bloqueio) levam o selo "sem efeito ainda".
 
 ### PR-33 – Contas a pagar e a receber
 
