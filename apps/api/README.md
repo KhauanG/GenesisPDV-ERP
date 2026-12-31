@@ -12335,6 +12335,9 @@ pela recomendação, aval do dono de 24/12/2026).
        que entrou), os anexos e o que a origem deixa mudar (`edicao`, `edicaoDaOrigem` no shared). A conta é sempre de
        uma loja (`contas_financeiras.loja_id not null`): a de loja fora das permitidas é 403 no detalhe, na alteração,
        na exclusão, no cancelamento, na renegociação e no desfazer; a conta a pagar pela rota do receber é 404.
+       A renegociação junta parcelas de lojas que quem a fez vê, e a conta nova pode ser de outra delas: no detalhe,
+       as `renegociadas` de loja fora das permitidas ficam de fora, e a parcela renegociada numa conta de loja fora das
+       permitidas vem sem `renegociadaEmContaId`/`renegociadaEmContaCodigo` (revisão de segurança do PR-33).
      - **O lançamento** (`POST`, `financeiro/contas-servico.ts › lancarConta`; `gravacaoContaSchema`, `@CorpoGrande`
        para as 120 parcelas): a loja permitida (403) e viva, a pessoa viva, o plano analítico, ativo, do tipo da conta
        (ou o passivo) **e permitido na loja** (`conferirPlanoConta` do núcleo agora também confere

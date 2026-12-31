@@ -672,6 +672,7 @@ interface ParcelaBruta extends Record<string, unknown> {
   motivo_cancelamento: string | null;
   renegociada_em_conta_id: string | null;
   renegociada_codigo: number | null;
+  renegociada_loja_id: string | null;
   com_baixa: boolean;
 }
 
@@ -793,6 +794,7 @@ export async function detalheConta(
            ${SITUACAO_EXIBIDA} as situacao_exibida,
            p.data_pagamento::text as data_pagamento, p.forma_pagamento_id, p.codigo_barras_pix, p.observacao,
            p.cancelada_em, p.motivo_cancelamento, p.renegociada_em_conta_id, rc.codigo as renegociada_codigo,
+           rc.loja_id as renegociada_loja_id,
            exists (select 1 from baixas_financeiras b where b.parcela_id = p.id and b.estorno_de_id is null
                     and not b.estornada) as com_baixa
       from parcelas_financeiras p
@@ -811,8 +813,9 @@ export async function detalheConta(
     vencimento: string;
     valor_liquido: string;
     valor_pago: string;
+    loja_id: string;
   }>(sql`
-    select p.id as parcela_id, c.id as conta_id, c.codigo as conta_codigo, p.numero, p.quantidade_parcelas,
+    select p.id as parcela_id, c.id as conta_id, c.codigo as conta_codigo, c.loja_id, p.numero, p.quantidade_parcelas,
            p.vencimento::text as vencimento, p.valor_liquido::text as valor_liquido, p.valor_pago::text as valor_pago
       from parcelas_financeiras p join contas_financeiras c on c.id = p.conta_id
      where p.renegociada_em_conta_id = ${id} and p.excluido_em is null
@@ -887,22 +890,30 @@ export async function detalheConta(
       observacao: p.observacao,
       canceladaEm: instante(p.cancelada_em),
       motivoCancelamento: p.motivo_cancelamento,
-      renegociadaEmContaId: p.renegociada_em_conta_id,
-      renegociadaEmContaCodigo: p.renegociada_codigo,
+      // A conta nova de uma loja que a sessão não vê não se mostra (a renegociação junta lojas permitidas a quem a fez).
+      ...(p.renegociada_loja_id !== null && !lojaPermitida(sessao, p.renegociada_loja_id)
+        ? { renegociadaEmContaId: null, renegociadaEmContaCodigo: null }
+        : {
+            renegociadaEmContaId: p.renegociada_em_conta_id,
+            renegociadaEmContaCodigo: p.renegociada_codigo,
+          }),
       comBaixa: p.com_baixa,
       baixas: baixas.get(p.id) ?? [],
     })),
-    renegociadas: renegociadas.map((p) => ({
-      parcelaId: p.parcela_id,
-      contaId: p.conta_id,
-      contaCodigo: p.conta_codigo,
-      numero: p.numero,
-      quantidadeParcelas: p.quantidade_parcelas,
-      vencimento: p.vencimento,
-      valorLiquido: dinheiro(p.valor_liquido),
-      valorPago: dinheiro(p.valor_pago),
-      saldo: dinheiro(dec(p.valor_liquido).minus(dec(p.valor_pago)).toFixed(2)),
-    })),
+    // Só as parcelas antigas das lojas que a sessão vê: as de outra loja ficam fora (o total já está na conta nova).
+    renegociadas: renegociadas
+      .filter((p) => lojaPermitida(sessao, p.loja_id))
+      .map((p) => ({
+        parcelaId: p.parcela_id,
+        contaId: p.conta_id,
+        contaCodigo: p.conta_codigo,
+        numero: p.numero,
+        quantidadeParcelas: p.quantidade_parcelas,
+        vencimento: p.vencimento,
+        valorLiquido: dinheiro(p.valor_liquido),
+        valorPago: dinheiro(p.valor_pago),
+        saldo: dinheiro(dec(p.valor_liquido).minus(dec(p.valor_pago)).toFixed(2)),
+      })),
     anexos: anexos.map((a) => ({ ...a, criadoEm: a.criadoEm.toISOString() })),
     edicao: edicaoDaOrigem(c!.origem as OrigemContaFinanceira),
   };

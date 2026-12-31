@@ -1003,6 +1003,49 @@ describe('renegociação', () => {
       .post(`${rota(tipo)}/${id}/desfazer-renegociacao`)
       .set(bearer(admin));
 
+  it('a renegociação entre lojas: quem vê só a Loja 1 não vê as parcelas nem a conta da Loja 2', async () => {
+    const contaDe = (pessoaId: string, lojaId: string, valor: string) =>
+      criarOk(
+        'receber',
+        corpoConta({
+          pessoaId,
+          lojaId,
+          planoContasId: receita,
+          formaPagamentoId: caderneta,
+          parcelas: [{ vencimento: dia(-10), valor }],
+        }),
+      );
+    // As dívidas das duas lojas levadas a uma conta da Loja 1.
+    const cliente = await novaPessoa('Cliente das Duas Lojas');
+    const daLoja1 = await contaDe(cliente, loja1, '100,00');
+    const daLoja2 = await contaDe(cliente, loja2, '50,00');
+    const nova = await renegociarOk(
+      corpoReneg([daLoja1.parcelas[0]!.id, daLoja2.parcelas[0]!.id], ['150,00'], {
+        formaPagamentoId: caderneta,
+      }),
+    );
+    expect(nova.renegociadas.map((r) => r.contaId)).toEqual([daLoja1.id, daLoja2.id]);
+    const vista = await obter('receber', nova.id, restrito);
+    expect(vista.status).toBe(200);
+    expect((vista.body as ContaFinanceiraDetalhe).renegociadas.map((r) => [r.contaId, r.saldo])).toEqual([
+      [daLoja1.id, '100.00'],
+    ]);
+    // A dívida da Loja 1 levada a uma conta da Loja 2: a parcela antiga não aponta para ela.
+    const outro = await novaPessoa('Cliente que Mudou de Loja');
+    const antiga = await contaDe(outro, loja1, '30,00');
+    const naLoja2 = await renegociarOk(
+      corpoReneg([antiga.parcelas[0]!.id], ['30,00'], { lojaId: loja2, formaPagamentoId: caderneta }),
+    );
+    const doAdmin = (await obter('receber', antiga.id)).body as ContaFinanceiraDetalhe;
+    expect(doAdmin.parcelas.map((p) => [p.renegociadaEmContaId, p.renegociadaEmContaCodigo])).toEqual([
+      [naLoja2.id, naLoja2.codigo],
+    ]);
+    const doRestrito = (await obter('receber', antiga.id, restrito)).body as ContaFinanceiraDetalhe;
+    expect(
+      doRestrito.parcelas.map((p) => [p.situacao, p.renegociadaEmContaId, p.renegociadaEmContaCodigo]),
+    ).toEqual([['renegociada', null, null]]);
+  });
+
   it('em cadeia (A → B → C): B não se desfaz antes de C; sem a forma, a conta nova herda a caderneta', async () => {
     const cliente = await novaPessoa('Cliente da Cadeia');
     const a = await criarOk(
