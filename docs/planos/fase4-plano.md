@@ -588,8 +588,8 @@ não vê nada (nenhuma tabela nova desce) e nenhuma tela muda. Ordem: F4-B1 → 
   seriam recusadas na nota importada); "auditoria" ficou nas FKs de autoria (não há trigger de auditoria no banco: ela é
   da aplicação); o `validarFksGanchosFinanceiro` está pronto e testado em `preparacoes-empresa.ts`, mas só é registrado na
   chave da 0037 pelo F4-B21; sem índice nas colunas-gancho. A matriz de compatibilidade e o ensaio da base restaurada são
-  da verificação local completa antes do PR (a tag `pdv-v0.17.0` ainda não existe e não entrou em
-  `tags-compatibilidade.txt`).
+  da verificação local completa antes do PR (a tag `pdv-v0.17.0` ainda não existia; entrou em
+  `tags-compatibilidade.txt` no PR-31 em 31/12/2026, depois do release publicado às 20h34 BRT de 30/12).
 
 #### F4-B2 – Regras puras do financeiro no shared, com vetores (ERP 14.2, 14.4, 14.5; PDV 16.8, 16.13)
 - **Tamanho:** M · **Rigor:** completo (dinheiro e arredondamento)
