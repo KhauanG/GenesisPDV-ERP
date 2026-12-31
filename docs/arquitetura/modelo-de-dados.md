@@ -2994,7 +2994,7 @@ resultado: gorjetas da taxa de serviço, Lei 13.419/2017, PDV 25.3).
 | `pai_id` | `uuid` | sim | — | → `planos_contas` (nulo só nas raízes) |
 | `ordem` | `integer` | não | `0` | |
 | `ativo` | `boolean` | não | `true` | |
-| `chave_sistema` | `varchar(30)` | sim | — | Contas usadas por automações: `receitas`, `despesas`, `vendas_pdv`, `vendas_erp`, `vendas_integracao`, `sobra_caixa`, `juros_recebidos`, `compra_mercadorias`, `taxas_cartao`, `quebra_caixa`, `juros_pagos`, `tarifas_bancarias`, `avarias_perdas`, `uso_consumo`, `valores_a_repassar`, `gorjetas_a_repassar` |
+| `chave_sistema` | `varchar(30)` | sim | — | Contas usadas por automações: `receitas`, `despesas`, `vendas_pdv`, `vendas_erp`, `vendas_integracao`, `sobra_caixa`, `juros_recebidos`, `compra_mercadorias`, `taxas_cartao`, `quebra_caixa`, `juros_pagos`, `tarifas_bancarias`, `avarias_perdas`, `uso_consumo`, `valores_a_repassar`, `gorjetas_a_repassar`, e as do financeiro (F4-B4) `devolucoes_vendas`, `descontos_obtidos`, `descontos_concedidos`, `creditos_clientes` |
 
 - `uq_planos_contas_codigo (codigo) where excluido_em is null`; `uq_planos_contas_nome_irmaos unique nulls not distinct (pai_id, lower(nome)) where excluido_em is null`;
   `uq_planos_contas_chave_sistema (chave_sistema) where chave_sistema is not null`;
@@ -3002,6 +3002,12 @@ resultado: gorjetas da taxa de serviço, Lei 13.419/2017, PDV 25.3).
 
 `planos_contas_lojas` (restrição por loja; vazio = todas): CP, AU, `plano_contas_id → planos_contas`, `loja_id → lojas`.
 `uq_planos_contas_lojas (plano_contas_id, loja_id) where excluido_em is null`.
+
+Regras da API (F4-B4; ERP 14.8; README da API › decisão 311): as raízes não se criam, não se movem nem se excluem (só o nome
+muda); o código nasce pela posição (2 dígitos no 2º nível, 3 abaixo, o próximo livre) e é editável dentro do prefixo do pai;
+mover não troca de raiz e refaz o código só das contas sem lançamento; a conta com lançamento (conta a pagar/receber ou
+movimento de conta corrente) ou usada como plano (forma de pagamento, recebimento, nota de entrada, cobrança recorrente) não se
+exclui; a de `chave_sistema` não se exclui, não se inativa e não muda de natureza; até 5 níveis.
 
 #### 3.9.2 `contas_correntes` (C, —)
 
@@ -5520,9 +5526,11 @@ do Nuvem3 mapeia pelo **nome** do tipo (`nome_nuvem3`).
 | 1.01.001 | Vendas PDV | receita | analitica | `vendas_pdv` |
 | 1.01.002 | Vendas ERP | receita | analitica | `vendas_erp` |
 | 1.01.003 | Vendas por integração | receita | analitica | `vendas_integracao` |
+| 1.01.004 | Devoluções de vendas | receita | analitica | `devolucoes_vendas` (F4-B4; F4-Q9: a devolução em dinheiro abate a receita) |
 | 1.02 | Outras receitas | receita | sintetica | — |
 | 1.02.001 | Sobra de caixa | receita | analitica | `sobra_caixa` |
 | 1.02.002 | Juros recebidos | receita | analitica | `juros_recebidos` |
+| 1.02.003 | Descontos obtidos | receita | analitica | `descontos_obtidos` (F4-B4) |
 | 2 | Despesas | despesa | sintetica | `despesas` |
 | 2.01 | Compra de mercadorias | despesa | analitica | `compra_mercadorias` |
 | 2.02 | Despesas fixas | despesa | sintetica | — |
@@ -5543,8 +5551,14 @@ do Nuvem3 mapeia pelo **nome** do tipo (`nome_nuvem3`).
 | 2.04 | Despesas financeiras | despesa | sintetica | — |
 | 2.04.001 | Juros pagos | despesa | analitica | `juros_pagos` |
 | 2.04.002 | Tarifas bancárias | despesa | analitica | `tarifas_bancarias` |
+| 2.04.003 | Descontos concedidos | despesa | analitica | `descontos_concedidos` (F4-B4) |
 | 3 | Valores a repassar | passivo | sintetica | `valores_a_repassar` |
 | 3.01 | Gorjetas a repassar | passivo | analitica | `gorjetas_a_repassar` (taxa de serviço fora do documento fiscal, PDV 25.3) |
+| 3.02 | Créditos de clientes | passivo | analitica | `creditos_clientes` (F4-B4; F4-Q10: o crédito do cliente é passivo) |
+
+As quatro do F4-B4 entram nas empresas que já existem pelo seed pós-migração, só se a chave não existe: o pai é a sintética
+do código acima (senão a raiz), a irmã analítica de mesmo nome sem chave é adotada, o nome ocupado ganha "(padrão)" e o código
+ocupado vira o próximo livre (README da API › decisão 311).
 
 ### 7.6 `contas_correntes`
 

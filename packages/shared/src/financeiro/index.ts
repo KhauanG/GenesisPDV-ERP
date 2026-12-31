@@ -4,4 +4,5 @@ export * from './contratos.js';
 export * from './credito.js';
 export * from './juros.js';
 export * from './parcelas.js';
+export * from './planos-contas.js';
 export * from './recebimento.js';

@@ -25,7 +25,6 @@ import {
   Text,
   TextInput,
   Title,
-  UnstyledButton,
 } from '@mantine/core';
 import { useForm } from '@mantine/form';
 import { useDocumentTitle } from '@mantine/hooks';
@@ -34,22 +33,20 @@ import { notifications } from '@mantine/notifications';
 import {
   IconArrowDown,
   IconArrowUp,
-  IconChevronDown,
-  IconChevronRight,
   IconDots,
   IconFolder,
-  IconGripVertical,
   IconPlus,
   IconSearch,
   IconSettings,
   IconTrash,
 } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useState, type DragEvent } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { segmento } from '../../api/caminho';
 import { apiErp } from '../../api/clientes';
 import { ErroRequisicao } from '../../api/http';
 import { usePode } from '../../auth/permissoes';
+import { Arvore, alternarEm } from '../../componentes/arvore/Arvore';
 import { tiposELimiteArquivo, UploadArquivo } from '../../componentes/campos/UploadArquivo';
 import { errosDaApi, errosDoZod } from '../../util/erros';
 import { irmasNaOrdem, planejarSoltura, type PlanoSoltura, type PosicaoSoltura } from './soltura';
@@ -118,12 +115,9 @@ function filtrarArvore(nos: CategoriaArvore[], termo: string): CategoriaArvore[]
     .filter((n) => n.nome.toLowerCase().includes(t) || n.filhas.length > 0);
 }
 
-/** O alvo da soltura em destaque enquanto se arrasta. */
-type Alvo = { id: string; posicao: PosicaoSoltura };
-
 /**
  * Produtos › Categorias (ERP 8.4): árvore com raiz "Departamentos", adicionar, configurar, mover e excluir. **Arrastar
- * e soltar** (F2-B44; README do ERP › decisão 78): soltar sobre uma categoria a põe dentro dela (no fim); na faixa
+ * e soltar** (F2-B44; README do ERP › decisão 78; o componente `Arvore` desde o F4-B4, decisão 138): soltar sobre uma categoria a põe dentro dela (no fim); na faixa
  * entre duas, reordena (e muda o pai, se a faixa é de outro nível). "Subir"/"Descer" no ⋮ fazem o mesmo pelo teclado.
  * Com a busca preenchida não se arrasta (a árvore filtrada esconde irmãs).
  */
@@ -150,8 +144,6 @@ export function Categorias() {
     edicao?.modo === 'editar' && naArvore && naArvore.versao > edicao.no.versao
       ? { modo: 'editar', no: naArvore }
       : edicao;
-  const [arrastando, setArrastando] = useState<string | null>(null);
-  const [alvo, setAlvo] = useState<Alvo | null>(null);
   const [versoesDaSoltura, setVersoesDaSoltura] = useState<VersoesDaSoltura>(new Map());
   const podeArrastar = podeEditar && !busca.trim();
 
@@ -233,35 +225,6 @@ export function Categorias() {
     if (vizinha) aplicar(no.id, vizinha.id, sentido < 0 ? 'antes' : 'depois');
   }
 
-  const sobre = (id: string, posicao: PosicaoSoltura) => (e: DragEvent) => {
-    if (!arrastando || arrastando === id) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
-    if (alvo?.id !== id || alvo.posicao !== posicao) setAlvo({ id, posicao });
-  };
-  const soltar = (id: string, posicao: PosicaoSoltura) => (e: DragEvent) => {
-    e.preventDefault();
-    const arrastado = arrastando ?? e.dataTransfer.getData('text/plain');
-    setArrastando(null);
-    setAlvo(null);
-    if (arrastado && !soltura.isPending) aplicar(arrastado, id, posicao);
-  };
-  /** A faixa entre duas categorias (antes de `no`, ou depois dele no fim da lista), só enquanto se arrasta. */
-  const faixa = (no: CategoriaNo, posicao: 'antes' | 'depois') =>
-    arrastando ? (
-      <Box
-        h={8}
-        data-testid={`soltar-${posicao}-${no.nome}`}
-        onDragOver={sobre(no.id, posicao)}
-        onDrop={soltar(no.id, posicao)}
-        style={{
-          borderRadius: 2,
-          background:
-            alvo?.id === no.id && alvo.posicao === posicao ? 'var(--mantine-color-blue-filled)' : undefined,
-        }}
-      />
-    ) : null;
-
   function pedirExclusao(no: CategoriaNo) {
     modals.openConfirmModal({
       title: 'Excluir categoria',
@@ -277,138 +240,69 @@ export function Categorias() {
     });
   }
 
-  const alternar = (id: string) =>
-    setAbertas((s) => {
-      const n = new Set(s);
-      if (n.has(id)) n.delete(id);
-      else n.add(id);
-      return n;
-    });
+  const alternar = (id: string) => setAbertas((s) => alternarEm(s, id));
 
-  const renderizar = (nos: CategoriaArvore[]) =>
-    nos.map((no, i) => {
-      const aberta = abertas.has(no.id) || !!busca.trim();
-      const dentro = alvo?.id === no.id && alvo.posicao === 'dentro';
-      return (
-        <Box key={no.id} pl={no.nivel > 1 ? 'md' : 0}>
-          {faixa(no, 'antes')}
-          <Group
-            gap={4}
-            wrap="nowrap"
-            data-testid={`categoria-${no.nome}`}
-            draggable={podeArrastar && !soltura.isPending}
-            onDragStart={(e) => {
-              if (!podeArrastar || soltura.isPending) {
-                e.preventDefault();
-                return;
-              }
-              e.dataTransfer.setData('text/plain', no.id);
-              e.dataTransfer.effectAllowed = 'move';
-              setArrastando(no.id);
-            }}
-            onDragEnd={() => {
-              setArrastando(null);
-              setAlvo(null);
-            }}
-            onDragOver={sobre(no.id, 'dentro')}
-            onDrop={soltar(no.id, 'dentro')}
-            style={{
-              borderRadius: 4,
-              opacity: arrastando === no.id ? 0.5 : undefined,
-              outline: dentro ? '2px solid var(--mantine-color-blue-filled)' : undefined,
+  const acoes = (no: CategoriaArvore, i: number, irmas: CategoriaArvore[]) =>
+    podeEditar && (
+      <Menu position="bottom-end" withinPortal>
+        <Menu.Target>
+          <ActionIcon variant="subtle" size="sm" aria-label={`Ações de ${no.nome}`}>
+            <IconDots size={14} />
+          </ActionIcon>
+        </Menu.Target>
+        <Menu.Dropdown>
+          <Menu.Item
+            leftSection={<IconSettings size={14} />}
+            onClick={() => setEdicao({ modo: 'editar', no })}
+          >
+            Configurar categoria
+          </Menu.Item>
+          <Menu.Item
+            leftSection={<IconPlus size={14} />}
+            disabled={no.nivel >= PROFUNDIDADE_MAXIMA_CATEGORIAS}
+            onClick={() => {
+              setAbertas((s) => new Set(s).add(no.id));
+              setEdicao({ modo: 'nova', paiId: no.id });
             }}
           >
-            {podeArrastar && (
-              <IconGripVertical size={14} color="var(--mantine-color-dimmed)" style={{ cursor: 'grab' }} />
-            )}
-            <ActionIcon
-              variant="subtle"
-              size="sm"
-              aria-label={aberta ? 'Recolher' : 'Expandir'}
-              disabled={!no.filhas.length}
-              onClick={() => alternar(no.id)}
-            >
-              {no.filhas.length ? (
-                aberta ? (
-                  <IconChevronDown size={14} />
-                ) : (
-                  <IconChevronRight size={14} />
-                )
-              ) : null}
-            </ActionIcon>
-            <UnstyledButton onClick={() => setEdicao({ modo: 'editar', no })} style={{ flex: 1 }}>
-              <Group gap={6} wrap="nowrap">
-                {no.cor ? (
-                  <Box w={10} h={10} style={{ borderRadius: 2, background: no.cor }} />
-                ) : (
-                  <IconFolder size={14} />
-                )}
-                <Text
-                  size="sm"
-                  c={no.ativa ? undefined : 'dimmed'}
-                  td={no.ativa ? undefined : 'line-through'}
-                >
-                  {no.nome}
-                </Text>
-                <Badge size="xs" variant="light" color="gray">
-                  {no.produtos}
-                </Badge>
-              </Group>
-            </UnstyledButton>
-            {podeEditar && (
-              <Menu position="bottom-end" withinPortal>
-                <Menu.Target>
-                  <ActionIcon variant="subtle" size="sm" aria-label={`Ações de ${no.nome}`}>
-                    <IconDots size={14} />
-                  </ActionIcon>
-                </Menu.Target>
-                <Menu.Dropdown>
-                  <Menu.Item
-                    leftSection={<IconSettings size={14} />}
-                    onClick={() => setEdicao({ modo: 'editar', no })}
-                  >
-                    Configurar categoria
-                  </Menu.Item>
-                  <Menu.Item
-                    leftSection={<IconPlus size={14} />}
-                    disabled={no.nivel >= PROFUNDIDADE_MAXIMA_CATEGORIAS}
-                    onClick={() => {
-                      setAbertas((s) => new Set(s).add(no.id));
-                      setEdicao({ modo: 'nova', paiId: no.id });
-                    }}
-                  >
-                    Adicionar subcategoria
-                  </Menu.Item>
-                  <Menu.Item
-                    leftSection={<IconArrowUp size={14} />}
-                    disabled={i === 0 || !!busca.trim()}
-                    onClick={() => deslocar(no, -1)}
-                  >
-                    Subir
-                  </Menu.Item>
-                  <Menu.Item
-                    leftSection={<IconArrowDown size={14} />}
-                    disabled={i === nos.length - 1 || !!busca.trim()}
-                    onClick={() => deslocar(no, 1)}
-                  >
-                    Descer
-                  </Menu.Item>
-                  <Menu.Item
-                    leftSection={<IconTrash size={14} />}
-                    color="red"
-                    onClick={() => pedirExclusao(no)}
-                  >
-                    Excluir
-                  </Menu.Item>
-                </Menu.Dropdown>
-              </Menu>
-            )}
-          </Group>
-          {aberta && no.filhas.length > 0 && renderizar(no.filhas)}
-          {i === nos.length - 1 && faixa(no, 'depois')}
-        </Box>
-      );
-    });
+            Adicionar subcategoria
+          </Menu.Item>
+          <Menu.Item
+            leftSection={<IconArrowUp size={14} />}
+            disabled={i === 0 || !!busca.trim()}
+            onClick={() => deslocar(no, -1)}
+          >
+            Subir
+          </Menu.Item>
+          <Menu.Item
+            leftSection={<IconArrowDown size={14} />}
+            disabled={i === irmas.length - 1 || !!busca.trim()}
+            onClick={() => deslocar(no, 1)}
+          >
+            Descer
+          </Menu.Item>
+          <Menu.Item leftSection={<IconTrash size={14} />} color="red" onClick={() => pedirExclusao(no)}>
+            Excluir
+          </Menu.Item>
+        </Menu.Dropdown>
+      </Menu>
+    );
+
+  const conteudo = (no: CategoriaArvore) => (
+    <Group gap={6} wrap="nowrap">
+      {no.cor ? (
+        <Box w={10} h={10} style={{ borderRadius: 2, background: no.cor }} />
+      ) : (
+        <IconFolder size={14} />
+      )}
+      <Text size="sm" c={no.ativa ? undefined : 'dimmed'} td={no.ativa ? undefined : 'line-through'}>
+        {no.nome}
+      </Text>
+      <Badge size="xs" variant="light" color="gray">
+        {no.produtos}
+      </Badge>
+    </Group>
+  );
 
   return (
     <Stack gap="md">
@@ -443,7 +337,19 @@ export function Categorias() {
             ) : arvore.isError ? (
               <Alert color="red">{(arvore.error as Error).message}</Alert>
             ) : raizes.length ? (
-              renderizar(raizes)
+              <Arvore
+                nos={raizes}
+                abertas={abertas}
+                alternar={alternar}
+                expandirTudo={!!busca.trim()}
+                podeArrastar={podeArrastar}
+                ocupado={soltura.isPending}
+                aoSoltar={aplicar}
+                aoClicar={(no) => setEdicao({ modo: 'editar', no })}
+                conteudo={conteudo}
+                acoes={acoes}
+                prefixoTestId="categoria"
+              />
             ) : (
               <Text size="sm" c="dimmed">
                 {busca ? 'Nenhuma categoria encontrada.' : 'Nenhuma categoria cadastrada.'}

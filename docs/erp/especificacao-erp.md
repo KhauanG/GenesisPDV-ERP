@@ -4038,15 +4038,21 @@ Regras: excluir só sem movimentos; inativar com saldo ≠ 0 pede confirmação.
 | `ativo` | booleano | S | |
 | `ordem` | inteiro | N | |
 
-Seed: **Receitas** › Vendas (Vendas PDV, Vendas ERP, Vendas por integração), Outras receitas (Sobra de caixa, Juros
-recebidos); **Despesas** › Compra de mercadorias, Despesas fixas (Aluguel, Energia, Água, Internet/telefone, Salários e
-encargos, Pró-labore), Despesas variáveis (Taxas de cartão, Fretes, Impostos sobre vendas, Quebra de caixa,
-Manutenção, Avarias e perdas, Uso e consumo), Despesas financeiras (Juros pagos, Tarifas bancárias); **3 Valores a
-repassar** › 3.01 Gorjetas a repassar (`gorjetas_a_repassar`, taxa de serviço fora do documento fiscal). Igual ao seed
-do modelo 7.5, inclusive os códigos e as `chave_sistema`.
+Seed: **Receitas** › Vendas (Vendas PDV, Vendas ERP, Vendas por integração, Devoluções de vendas), Outras receitas
+(Sobra de caixa, Juros recebidos, Descontos obtidos); **Despesas** › Compra de mercadorias, Despesas fixas (Aluguel,
+Energia, Água, Internet/telefone, Salários e encargos, Pró-labore), Despesas variáveis (Taxas de cartão, Fretes, Impostos
+sobre vendas, Quebra de caixa, Manutenção, Avarias e perdas, Uso e consumo), Despesas financeiras (Juros pagos, Tarifas
+bancárias, Descontos concedidos); **3 Valores a repassar** › 3.01 Gorjetas a repassar (`gorjetas_a_repassar`, taxa de
+serviço fora do documento fiscal), 3.02 Créditos de clientes (`creditos_clientes`). Igual ao seed do modelo 7.5,
+inclusive os códigos e as `chave_sistema` (as quatro do F4-B4 entram nas empresas existentes só se a chave não existe).
 
-Regras: excluir conta com lançamentos é bloqueado (inativar); analítica com lançamentos não pode virar sintética nem
-receber filhas; mover não troca de raiz.
+Regras (F4-B4; README da API › decisão 311, do ERP › decisão 138): excluir conta com lançamentos é bloqueado (inativar);
+analítica com lançamentos não pode virar sintética nem receber filhas; só a sintética recebe subcontas; mover não troca
+de raiz e só vai para uma sintética; o código da conta movida e o das subcontas **sem lançamento** se refaz pela posição
+nova, e a com lançamento fica com o código (a tela avisa antes de mover); a conta usada como plano de uma forma de
+pagamento (ou de outro cadastro) e a com subcontas não se excluem; as raízes só mudam de nome; a conta de sistema
+(`chave_sistema`) não se exclui, não se inativa e não muda de natureza; até 5 níveis. Na conta nova, o código vazio é
+gerado pela API (o próximo livre sob o pai).
 
 ### 14.9 Fechamento de caixa / Troca de turno [P3]
 

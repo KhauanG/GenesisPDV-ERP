@@ -12066,6 +12066,88 @@ pela recomendação, aval do dono de 24/12/2026).
        as recusas `ORIGEM_AUTOMATICA`, `ORIGEM_COM_DOCUMENTO`, `CONTA_COM_BAIXA`, `PARCELA_COM_BAIXA`,
        `PARCELA_NAO_BAIXAVEL`, `PARCELA_RENEGOCIADA` e `CONTA_CORRENTE_INATIVA`).
 
+311. **O plano de contas em árvore: as rotas e as regras** (Fase 4, F4-B4; ERP 14.8; MD 3.9.1 e 7.5; README do ERP ›
+     decisão 138). `GET/POST/PUT/DELETE /planos-contas`, `GET /planos-contas/:id`, `POST /planos-contas/:id/mover` e
+     `POST /planos-contas/reordenar` (`plano_contas.ver`/`plano_contas.editar`; `financeiro/planos-contas.controller.ts`;
+     contratos e regras puras em `packages/shared/src/financeiro/planos-contas.ts`). Sem migração: as tabelas e os
+     índices são os da 0002/0036 (`uq_planos_contas_codigo`, `uq_planos_contas_nome_irmaos`, `planos_contas_lojas`). O
+     plano não desce ao PDV (`fn_versao_local`), então nada disso usa a 7300001 e o `Esquema.g.cs` não muda.
+     - **A lista** é plana, sem as excluídas, com o `nivel` (pela cadeia de pais), as `lojaIds` vivas (vazio = todas), o
+       `comLancamento` (conta a pagar/receber viva ou movimento de conta corrente com o plano) e o `emUso` (o plano de uma
+       forma de pagamento, de um recebimento, de uma nota de entrada ou de uma cobrança recorrente). A árvore se monta no
+       ERP (`montarArvorePlanoContas`: ordem, depois o código em ordem natural).
+     - **As raízes são fixas** (Receitas, Despesas, Valores a repassar): nada se cria fora delas, elas não se movem, não
+       se excluem e só mudam de nome (código, natureza, ativo e lojas recusados com 422). O `tipo` de toda conta é o da
+       raiz (o do pai na criação; o mover não troca de raiz, então não muda). Até 5 níveis (`PROFUNDIDADE_MAXIMA_PLANO_CONTAS`,
+       contando a subárvore no mover).
+     - **O código pela posição:** a conta nova sem código ganha `sugerirCodigoPlano(código do pai, nº de irmãs + 1)` — o
+       próximo livre a partir da posição, com 2 dígitos no 2º nível e 3 dali para baixo (`2.02` → `2.02.007`), pulando os
+       ocupados por qualquer conta viva. O código editado à mão fica **dentro do prefixo do pai** (`conferirCodigoPlano`:
+       o código do pai, um ponto e 1 a 4 dígitos; 422) e é único entre as vivas (409). A conta **com lançamento não muda
+       de código** (422 no `codigo`), nem à mão nem ao mover.
+     - **Mover** (o arrastar e soltar da tela): outro pai **da mesma raiz** (422 "Mover não troca de raiz"), sintético,
+       fora da própria subárvore e sem nome igual entre as novas irmãs (409). Com o pai novo, o código da conta movida se
+       refaz pela posição nova (depois das irmãs) e o de cada descendente leva o prefixo novo com o último segmento que
+       tinha (ou o próximo livre, se esse já é de outra); as contas **com lançamento ficam com o código** e as filhas delas
+       seguem o código que elas mantiveram. As que mudam passam por um código provisório (`#` + parte do id) antes do
+       definitivo, para o índice único não acusar a troca no meio; cada uma refeita ganha a auditoria "Código refeito pela
+       posição". Os descendentes ficam travados (`for update`) durante o mover, o que espera o lançamento novo de outra
+       transação (a FK prende a conta): o código não muda no meio do primeiro lançamento. No mesmo pai, só a ordem. O
+       código editado de uma sintética leva o prefixo às filhas sem lançamento do mesmo jeito, com as filhas travadas do
+       mesmo jeito antes (`travarSubarvore`): o `uq_planos_contas_codigo` é parcial, então o UPDATE do código toma só
+       `for no key update`, que não espera o `for key share` da FK, e sem a trava o lançamento ainda sem commit não
+       aparecia no `comLancamento`.
+     - **Reordenar** é o das categorias: a lista inteira das filhas vivas do pai com a versão de cada uma, `ordem` =
+       posição × 10; versão diferente, conta movida ou excluída no meio, ou irmã nova fora da lista = 409. Só a ordem muda.
+     - **Excluir** só a conta sem subcontas, sem lançamento, sem uso como plano e sem `chave_sistema` (422 com
+       `detalhes.codigo` `PLANO_COM_SUBCONTAS`, `PLANO_COM_LANCAMENTO`, `PLANO_EM_USO` com o nome das formas, ou
+       `PLANO_DO_SISTEMA`, e a mensagem diz a saída: inativar, mover as filhas, trocar o plano da forma). Exclusão lógica,
+       com os vínculos de loja.
+     - **Natureza:** só a sintética recebe subcontas (a analítica com lançamento nunca; a sem lançamento vira sintética
+       antes, pelo Editar); a analítica com lançamento ou usada como plano não vira sintética, e a sintética com filhas
+       não vira analítica (422 no `natureza`).
+     - **A conta de sistema** (`chave_sistema`, as das automações) não se exclui, não muda de natureza e **não se
+       inativa** (o plano dizia só "não se exclui nem muda de raiz"; inativar a conta de que um gerador depende pararia a
+       integração com `FINANCEIRO_PENDENTE` em toda venda, então a regra fica mais firme e a renomeação continua livre).
+       A outra conta inativa some dos seletores e continua nos lançamentos que já tem.
+     - **Lojas** (`planos_contas_lojas`): vazio = vale em todas. Cada loja pedida passa pelo `garantirLoja` (403), e
+       mudar a restrição exige acesso a todas as lojas que ela já tinha (`garantirSemLojaOculta`), como nas formas de
+       pagamento: quem não tem a loja da conta não a edita, nem tira a restrição. O mesmo vale para o **mover** (a conta
+       movida), o **reordenar** (cada conta cuja ordem muda) e o **código refeito** das subcontas, no mover e na troca do
+       código da sintética (403, a operação toda volta). A troca exclui (lógico) os vínculos que saíram e cria os que
+       entraram. O filtro por loja da árvore é da tela. As lojas lidas (a lista e as conferências) são só as **vivas**, e
+       a **exclusão da loja** tira os vínculos dela (`lojas.controller`), como nas formas de pagamento: senão a loja
+       apagada ficava para sempre como "loja oculta" da conta e nenhum restrito a editava mais. A conta que só valia na
+       loja excluída é **inativada** (auditoria "Inativada com a exclusão da loja, a única em que valia."; não se exclui,
+       porque pode ter lançamento), porque sem vínculo ela passaria a valer em todas; a de sistema não se inativa e fica
+       valendo em todas.
+     - **Seed das subcontas do financeiro** (pós-migração, `aplicarSeedEmpresa`; MD 7.5): `devolucoes_vendas` (1.01.004,
+       F4-Q9), `descontos_obtidos` (1.02.003), `descontos_concedidos` (2.04.003) e `creditos_clientes` (3.02, F4-Q10),
+       analíticas, **só se a chave não existe** (nem excluída: o seed nunca ressuscita). Na empresa que já mexeu no plano
+       (`garantirContaSistema`): o pai é a sintética do código do seed com o mesmo tipo, senão a raiz; a irmã analítica
+       de mesmo nome sem chave é adotada (recebe a chave, sem conta nova); o nome ocupado por outra ganha "(padrão)"; o
+       código do seed ocupado (ou fora do prefixo do pai achado) vira o próximo livre pela posição. Idempotente. As
+       contas do padrão **sem chave** (Vendas, Despesas fixas › Aluguel…) entram **só no plano vazio** (o
+       provisionamento): antes elas entravam "se o código não existe", o que só valia enquanto o código não mudava; com o
+       PUT e o mover, o código do seed livre fazia a conta voltar duplicada, ou bater no nome da irmã
+       (`uq_planos_contas_nome_irmaos`) e derrubar a migração da empresa na implantação. As raízes (código fixo) seguem
+       pelo código e pela chave. Uma sintética sem chave que um seed futuro acrescente não entra nas empresas que já
+       existem (a subconta de sistema dela cai na raiz, pelo `garantirContaSistema`).
+     - **Auditoria** `planos_contas` ("Financeiro › Plano de contas"): criar, editar (com as lojas no antes/depois),
+       mover, reordenar, código refeito e excluir; o rótulo "Plano de contas" no shared e o link do registro no ERP.
+     - Testes: `planos-contas.spec.ts` do shared (o código pela posição e o próximo livre, o prefixo, a ordem natural, os
+       contratos, a árvore e a loja) e `planos-contas.test.ts` da integração ("Despesas › Fixas › Contador" restrita a uma
+       loja; o código fora do prefixo e repetido; o nome igual entre irmãs com 409 na criação e no renomear; a analítica
+       não recebe filhas e, com lançamento, não vira sintética nem muda de código; o mover entre raízes recusado, o código
+       refeito só sem lançamento e o da sintética levado à neta; o ciclo; a exclusão recusada da conta de sistema (a
+       "Avarias e perdas" da forma "Avarias"), da com lançamento, da com subcontas e da usada numa forma; as raízes fixas;
+       a conta de sistema que não se inativa; as lojas e o 403 de quem não tem a loja, também no mover, no reordenar e
+       no código refeito pela sintética; a loja excluída que inativa a conta só dela e deixa a outra editável pelo
+       restrito; a troca do código da sintética esperando o `for key share` de uma filha; o reordenar com 409 na versão
+       velha; sem `plano_contas.editar` = 403; o seed na empresa nova e na antiga com o plano mexido, idempotente, e
+       depois de o ERP trocar o código e mover contas do seed sem chave, sem erro e sem duplicar). O
+       `provisionamento.test.ts` segue conferindo o tamanho do `PLANO_CONTAS_PADRAO`.
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

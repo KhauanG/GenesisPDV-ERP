@@ -1,4 +1,10 @@
-import { PERFIS_PADRAO, type RegimeFiscal } from '@genesis/shared';
+import {
+  CHAVE_RAIZ_PLANO_CONTAS,
+  nivelDoCodigoPlano,
+  PERFIS_PADRAO,
+  sugerirCodigoPlano,
+  type RegimeFiscal,
+} from '@genesis/shared';
 import type pg from 'pg';
 import {
   ATRIBUTOS_VARIACAO_PADRAO,
@@ -9,7 +15,7 @@ import {
   TIPOS_ESTOQUE_PADRAO,
   UNIDADES_MEDIDA_PADRAO,
 } from './dados/cadastros.js';
-import { ATALHOS_PDV_PADRAO, PLANO_CONTAS_PADRAO } from './dados/tabelas-md.js';
+import { ATALHOS_PDV_PADRAO, PLANO_CONTAS_PADRAO, type PlanoContasSeed } from './dados/tabelas-md.js';
 
 export interface DadosSeedEmpresa {
   codigo: number;
@@ -57,6 +63,75 @@ async function nomePerfilLivre(
       n === 1 ? perfil.nome : n === 2 ? `${perfil.nome} (padrão)` : `${perfil.nome} (padrão ${n - 1})`;
     if (!ocupados.has(nome.toLowerCase())) return nome;
   }
+}
+
+/**
+ * A subconta de sistema do plano de contas (a que tem `chave_sistema` e pai), só se a chave não existe (F4-B4; README da
+ * API › decisão 311): o seed das empresas existentes acrescenta as do financeiro (`devolucoes_vendas`,
+ * `descontos_obtidos`, `descontos_concedidos`, `creditos_clientes`) sem depender de a empresa ter mantido o plano como o
+ * seed o deixou. O pai é a sintética viva do código do seed, da mesma raiz; sem ela (movida, renomeada no código,
+ * excluída), a raiz. A irmã com o mesmo nome, analítica e sem chave, é adotada (ganha a chave, o nome que a empresa
+ * criou fica); a de outra natureza ou com outra chave fica, e a nova entra como "Nome (padrão)". O código é o do seed
+ * se está livre sob esse pai, senão o próximo livre pela posição (`sugerirCodigoPlano`). Numa empresa nova dá o mesmo
+ * plano de antes (o código, o pai e a ordem do seed).
+ */
+async function garantirContaSistema(
+  cliente: pg.ClientBase,
+  p: PlanoContasSeed,
+  chave: string,
+  codigoPai: string,
+  ordem: number,
+): Promise<void> {
+  const { rows: existe } = await cliente.query('select 1 from planos_contas where chave_sistema = $1', [
+    chave,
+  ]);
+  if (existe.length) return;
+  const { rows: pais } = await cliente.query<{ id: string; codigo: string }>(
+    `select id, codigo from planos_contas
+      where excluido_em is null
+        and ((codigo = $1 and natureza = 'sintetica' and tipo = $2) or chave_sistema = $3)
+      order by (chave_sistema is not distinct from $3) limit 1`,
+    [codigoPai, p.tipo, CHAVE_RAIZ_PLANO_CONTAS[p.tipo]],
+  );
+  const pai = pais[0];
+  if (!pai) throw new Error(`Seed: a raiz ${CHAVE_RAIZ_PLANO_CONTAS[p.tipo]} do plano de contas não existe`);
+  const { rows: irmas } = await cliente.query<{
+    id: string;
+    nome: string;
+    codigo: string;
+    natureza: string;
+    chave_sistema: string | null;
+    ordem: number;
+  }>(
+    'select id, nome, codigo, natureza, chave_sistema, ordem from planos_contas where pai_id = $1 and excluido_em is null',
+    [pai.id],
+  );
+  const mesmoNome = irmas.find((i) => i.nome.toLowerCase() === p.nome.toLowerCase());
+  if (mesmoNome && mesmoNome.natureza === p.natureza && mesmoNome.chave_sistema === null) {
+    await cliente.query('update planos_contas set chave_sistema = $2 where id = $1', [mesmoNome.id, chave]);
+    return;
+  }
+  const nomes = new Set(irmas.map((i) => i.nome.toLowerCase()));
+  let nome = p.nome;
+  for (let n = 1; nomes.has(nome.toLowerCase()); n++)
+    nome = n === 1 ? `${p.nome} (padrão)` : `${p.nome} (padrão ${n})`;
+  const { rows: ocupados } = await cliente.query<{ codigo: string }>(
+    "select codigo from planos_contas where excluido_em is null and codigo like $1 || '.%'",
+    [pai.codigo],
+  );
+  const usados = new Set(ocupados.map((o) => o.codigo));
+  const codigo =
+    p.codigo.startsWith(`${pai.codigo}.`) &&
+    nivelDoCodigoPlano(p.codigo) === nivelDoCodigoPlano(pai.codigo) + 1 &&
+    !usados.has(p.codigo)
+      ? p.codigo
+      : sugerirCodigoPlano(pai.codigo, irmas.length + 1, usados);
+  if (!codigo) throw new Error(`Seed: sem código livre para ${chave} sob ${pai.codigo}`);
+  await cliente.query(
+    `insert into planos_contas (codigo, nome, tipo, natureza, pai_id, ordem, chave_sistema)
+     values ($1, $2, $3, $4, $5, $6, $7)`,
+    [codigo, nome, p.tipo, p.natureza, pai.id, Math.max(ordem, ...irmas.map((i) => i.ordem + 1)), chave],
+  );
 }
 
 /**
@@ -112,9 +187,21 @@ export async function aplicarSeedEmpresa(
     }
   }
 
-  // Plano de contas: pai = código sem o último segmento (1.01.001 → 1.01).
+  // Plano de contas: pai = código sem o último segmento (1.01.001 → 1.01). As contas do padrão sem `chave_sistema`
+  // (Vendas, Despesas fixas › Aluguel…) entram só no plano vazio (o provisionamento): desde o F4-B4 o código muda pelo
+  // ERP (o PUT e o mover), e o código do seed que ficou livre não quer dizer que a conta falta — pelo código ela
+  // voltaria duplicada, ou bateria no nome da irmã (`uq_planos_contas_nome_irmaos`) e derrubaria a migração da empresa
+  // na implantação (README da API › decisão 311). As raízes (código fixo) e as subcontas de sistema (pela chave,
+  // `garantirContaSistema`) continuam entrando na empresa que já existia.
+  const { rows: planoExistente } = await cliente.query('select 1 from planos_contas limit 1');
+  const planoVazio = planoExistente.length === 0;
   for (const [i, p] of PLANO_CONTAS_PADRAO.entries()) {
     const codigoPai = p.codigo.includes('.') ? p.codigo.slice(0, p.codigo.lastIndexOf('.')) : null;
+    if (codigoPai && p.chaveSistema) {
+      await garantirContaSistema(cliente, p, p.chaveSistema, codigoPai, i + 1);
+      continue;
+    }
+    if (!p.chaveSistema && !planoVazio) continue;
     await cliente.query(
       `insert into planos_contas (codigo, nome, tipo, natureza, pai_id, ordem, chave_sistema)
        select $1::varchar, $2::varchar, $3::varchar, $4::varchar,

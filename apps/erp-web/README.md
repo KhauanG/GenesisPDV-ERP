@@ -2660,6 +2660,51 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     "impressão e envio" também sai no orçamento salvo no caixa, e que o padrão de fábrica, sem edição, sai no layout
     próprio do caixa. Teste: `TemplatesDocumentos.test.tsx` (o texto térmico no modal, sem virar HTML).
 
+### Fase 4 – PR-32 plano de contas e contas correntes
+
+138. **O plano de contas em árvore e o componente de árvore das telas** (Fase 4, F4-B4; ERP 14.8; README da API ›
+     decisão 311). Financeiro › Plano de contas (`paginas/financeiro/PlanoContas.tsx`, rota `/financeiro/plano-contas`
+     e `/:id`, que o link "Registro" da Auditoria abre no painel da conta, com o `ExigeIdValido` da decisão 85 (o `:id?`
+     opcional entra no `IdDaRota.test.tsx`); `pronto: true` no menu; `planos_contas` em
+     `FORMULARIOS_AUDITORIA`).
+     - **O componente de árvore** (`componentes/arvore/`): o `Arvore.tsx` desenha a árvore montada (recuo por nível,
+       expandir/recolher, a linha clicável, o menu de ações de cada nó por `acoes`, o conteúdo da linha por `conteudo`) e
+       o arrastar e soltar (soltar sobre um nó o põe dentro dele; a faixa entre dois reordena), e só avisa a soltura; o
+       `soltura.ts` planeja o que gravar (`planejarSolturaArvore`: o `mover` e o `reordenar`, o ciclo, o limite de níveis
+       e o nome repetido) com as `RegrasArvore` de cada tela, que podem trazer a recusa própria. As **Categorias passam a
+       usá-lo sem mudar o comportamento** (decisão 78): o `paginas/categorias/soltura.ts` vira o adaptador com a mesma
+       assinatura (`planejarSoltura`, `irmasNaOrdem`, o plano com `categoriaPaiId`), e os `data-testid`, os rótulos e as
+       mensagens são os mesmos (os testes das Categorias passam como estavam).
+     - **A tela:** as três raízes fixas com o código de cada conta (a sintética em negrito, a inativa riscada, os selos
+       "Sistema" e "N lojas"); a busca pelo nome ou pelo começo do código; o **seletor de loja** ("Todas as lojas" ou uma)
+       que mostra só as contas que valem nela (as sem restrição valem em todas) com os ancestrais. Com a busca ou a loja
+       preenchidas não se arrasta (a árvore filtrada esconde irmãs).
+     - **O menu de contexto (⋮):** Adicionar subconta (só na sintética e abaixo de 5 níveis), Editar, Inativar/Reativar
+       (não nas raízes nem na conta de sistema ativa), Subir/Descer (o arrastar pelo teclado) e Excluir, que fica
+       desligado com o motivo (`title`) quando a API recusaria: raiz, conta de sistema, com subcontas, com lançamento ou
+       usada numa forma de pagamento ou em outro cadastro (a API confere tudo de novo).
+     - **O painel lateral:** "Nova conta" mostra o pai e deixa o código vazio ("Gerado pela posição"; a API dá o
+       próximo livre), com a dica do prefixo; Editar mostra o código, o nome, a natureza (Sintética/Analítica, travada
+       na raiz, na conta de sistema, na sintética com subcontas e na analítica com lançamento ou em uso), Ativa e as
+       lojas (vazio = todas; a loja fora do acesso do usuário aparece como "Loja sem acesso" e deixa o painel só
+       leitura, como nas formas de pagamento, decisão 40). A conta com lançamento avisa que o código fica como está (também
+       se ela for movida), que não se exclui e que não vira sintética, e trava o campo do código. A raiz avisa que só o
+       nome muda. O painel remonta a cada versão nova da conta (a árvore recarregada é a fonte).
+     - **Arrastar e soltar:** as recusas que a tela já sabe (a raiz não se move, outra raiz, o pai analítico, o ciclo,
+       os 5 níveis, o nome repetido) aparecem sem chamar a API. A raiz se arrasta como qualquer linha (o componente não
+       tem `podeArrastar` por nó), e solta antes ou depois de outra raiz o pai não muda, então o `recusar` das regras
+       não roda: a tela recusa a raiz arrastada antes de planejar (senão mandava o `reordenar` com `paiId` nulo e
+       mostrava o 422 da validação). Ao mudar de pai, a tela **pede a confirmação** dizendo
+       que o código da conta e o das subcontas sem lançamento é refeito pela posição nova e que as com lançamento ficam
+       com o que têm; depois grava o `mover` e o `reordenar` como nas Categorias (o 409 do segundo passo recarrega).
+     - Testes: `PlanoContas.test.tsx` ("Despesas › Fixas › Contador" pelo menu, o código vazio e a loja no corpo do
+       POST; o filtro por loja que esconde a conta restrita a outra e desliga o arrastar; o Excluir desligado na conta
+       de sistema e na usada numa forma, e o DELETE da livre; o aviso e o código travado da conta com lançamento, aberto
+       pelo `:id` da rota; a soltura em outra raiz recusada sem a API e a confirmação antes do mover com o corpo; a
+       raiz solta antes de outra raiz recusada sem a API; sem `plano_contas.editar`, sem menu e sem arrastar), e os de
+       Categorias (`Categorias.test.tsx`, `soltura.test.ts`)
+       sem mudança.
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

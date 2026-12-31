@@ -76,7 +76,8 @@ describe('id da rota fora do formato de registro', () => {
       const plataforma = caminho.startsWith('/plataforma');
       const url = caminho
         .replace(/\/:aba\?$/, '')
-        .replace(/:(id|codigo)/, 'nao-e-id')
+        // O `:id?` opcional (o painel do Plano de contas, F4-B4) também se testa com o id fora do formato.
+        .replace(/:(id|codigo)\??/, 'nao-e-id')
         .replace(/\/:aba\?/, '');
       vi.unstubAllGlobals();
       const { mock, chamadas } = simularApi(...rotasSessao({ permissoes: TODAS }), ({ url: u, metodo }) =>

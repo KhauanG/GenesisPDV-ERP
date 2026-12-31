@@ -721,6 +721,12 @@ novas (Padrões) só onde a `chave_sistema` não existe. Ordem: F4-B4 → F4-B5 
   entre irmãos com 409); vitest da árvore (as Categorias continuam passando) e da tela.
 - **Pronto:** o dono cria "Despesas › Fixas › Contador" e restringe a uma loja; a conta usada pela forma "Avarias" não se exclui.
 - **Depende de:** F4-B1, F4-B3.
+- **Feito (31/12/2026, PR-32; README da API › decisão 311, do ERP › decisão 138).** Desvios e acréscimos: as rotas
+  `POST /planos-contas/:id/mover` e `POST /planos-contas/reordenar` (o arrastar e soltar, como nas Categorias); a conta de sistema
+  também **não se inativa** nem muda de natureza (inativá-la pararia a integração que depende dela); a profundidade máxima de 5
+  níveis; o código do seed ocupado vira o próximo livre, o nome ocupado ganha "(padrão)" e a irmã de mesmo nome sem chave é adotada;
+  "usada numa forma" vale também para recebimento, nota de entrada e cobrança recorrente; o mover leva o prefixo novo às subcontas
+  sem lançamento. Sem migração; o plano não desce ao PDV.
 
 #### F4-B5 – Contas correntes, extrato, lançamento manual e transferência (ERP 14.7; MD 3.9.2, 3.9.3)
 - **Tamanho:** M · **Rigor:** completo (dinheiro)

@@ -41,6 +41,8 @@ import {
   lojas,
   municipios,
   numeracoes,
+  planosContas,
+  planosContasLojas,
   terminais,
   usuarios,
   usuariosLojas,
@@ -436,7 +438,11 @@ export class LojasController {
   /**
    * Exclusão lógica (sem terminal na loja): caixas e numerações saem junto, e também os vínculos das formas de
    * pagamento com a loja (C8b). A forma que só valia nesta loja é excluída com ela: sem vínculo vivo ela não valeria em
-   * loja nenhuma, mas o ERP a mostraria como "todas" (lista de lojas vazia).
+   * loja nenhuma, mas o ERP a mostraria como "todas" (lista de lojas vazia). Os vínculos do plano de contas com a loja
+   * saem também (F4-B4; README da API › decisão 311): senão a loja apagada ficava para sempre como "loja oculta" da
+   * conta, e nenhum restrito a editava mais. A conta que só valia nesta loja é inativada (não se exclui: pode ter
+   * lançamento), porque sem vínculo ela passaria a valer em todas; a de sistema (`chave_sistema`) não se inativa e
+   * fica valendo em todas.
    */
   @Permissao('lojas.excluir')
   @Delete(':id')
@@ -495,6 +501,43 @@ export class LojasController {
               )
               .returning()
           : [];
+        const vinculosPlano = await tx
+          .update(planosContasLojas)
+          .set({ excluidoEm: agora, atualizadoPorId: sessao.usuarioId })
+          .where(and(eq(planosContasLojas.lojaId, lojaId), isNull(planosContasLojas.excluidoEm)))
+          .returning({ planoId: planosContasLojas.planoContasId });
+        const planosSemLoja = vinculosPlano.length
+          ? await tx
+              .update(planosContas)
+              .set({ ativo: false, atualizadoPorId: sessao.usuarioId })
+              .where(
+                and(
+                  inArray(
+                    planosContas.id,
+                    vinculosPlano.map((v) => v.planoId),
+                  ),
+                  isNull(planosContas.excluidoEm),
+                  isNull(planosContas.chaveSistema),
+                  eq(planosContas.ativo, true),
+                  // Qualificado à mão, como na forma acima.
+                  sql`not exists (select 1 from planos_contas_lojas pl
+                    where pl.plano_contas_id = ${sql.raw('planos_contas.id')} and pl.excluido_em is null)`,
+                ),
+              )
+              .returning()
+          : [];
+        for (const pc of planosSemLoja) {
+          await this.s.auditoria.registrar(tx, origemDaRequisicao(req), {
+            acao: 'editar',
+            entidade: 'planos_contas',
+            registroId: pc.id,
+            lojaId,
+            localizacao: 'Financeiro › Plano de contas',
+            antes: { ativo: true, lojaIds: [lojaId] },
+            depois: { ativo: false, lojaIds: [] },
+            descricao: 'Inativada com a exclusão da loja, a única em que valia.',
+          });
+        }
         for (const f of formasSemLoja) {
           await this.s.auditoria.registrar(tx, origemDaRequisicao(req), {
             acao: 'excluir',

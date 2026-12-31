@@ -352,6 +352,13 @@ export const PLANO_CONTAS_PADRAO: readonly PlanoContasSeed[] = [
     chaveSistema: 'vendas_integracao',
   },
   {
+    codigo: '1.01.004',
+    nome: 'Devoluções de vendas',
+    tipo: 'receita',
+    natureza: 'analitica',
+    chaveSistema: 'devolucoes_vendas',
+  },
+  {
     codigo: '1.02',
     nome: 'Outras receitas',
     tipo: 'receita',
@@ -371,6 +378,13 @@ export const PLANO_CONTAS_PADRAO: readonly PlanoContasSeed[] = [
     tipo: 'receita',
     natureza: 'analitica',
     chaveSistema: 'juros_recebidos',
+  },
+  {
+    codigo: '1.02.003',
+    nome: 'Descontos obtidos',
+    tipo: 'receita',
+    natureza: 'analitica',
+    chaveSistema: 'descontos_obtidos',
   },
   {
     codigo: '2',
@@ -513,6 +527,13 @@ export const PLANO_CONTAS_PADRAO: readonly PlanoContasSeed[] = [
     chaveSistema: 'tarifas_bancarias',
   },
   {
+    codigo: '2.04.003',
+    nome: 'Descontos concedidos',
+    tipo: 'despesa',
+    natureza: 'analitica',
+    chaveSistema: 'descontos_concedidos',
+  },
+  {
     codigo: '3',
     nome: 'Valores a repassar',
     tipo: 'passivo',
@@ -525,6 +546,13 @@ export const PLANO_CONTAS_PADRAO: readonly PlanoContasSeed[] = [
     tipo: 'passivo',
     natureza: 'analitica',
     chaveSistema: 'gorjetas_a_repassar',
+  },
+  {
+    codigo: '3.02',
+    nome: 'Créditos de clientes',
+    tipo: 'passivo',
+    natureza: 'analitica',
+    chaveSistema: 'creditos_clientes',
   },
 ];
 

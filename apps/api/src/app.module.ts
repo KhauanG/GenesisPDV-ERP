@@ -25,6 +25,7 @@ import { TiposEstoqueController } from './estoques/tipos-estoque.controller.js';
 import { DashboardController } from './dashboard/dashboard.controller.js';
 import { ImplantacaoController } from './implantacao/implantacao.controller.js';
 import { ImportacoesController } from './importacao/importacao.controller.js';
+import { PlanosContasController } from './financeiro/planos-contas.controller.js';
 import { FormasPagamentoController } from './formas-pagamento/formas-pagamento.controller.js';
 import { CaixasController } from './lojas/caixas.controller.js';
 import { LojasController } from './lojas/lojas.controller.js';
@@ -108,6 +109,7 @@ export class AppModule {
         PerfisController,
         AuditoriaController,
         FormasPagamentoController,
+        PlanosContasController,
         ConfiguracoesController,
         TemplatesController,
         PessoasController,
