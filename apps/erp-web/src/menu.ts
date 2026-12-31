@@ -275,12 +275,14 @@ export const MENU: GrupoMenu[] = [
         rota: '/financeiro/contas-pagar',
         permissao: 'contas_pagar.ver',
         fase: 'Fase 4',
+        pronto: true,
       },
       {
         rotulo: 'Contas a Receber',
         rota: '/financeiro/contas-receber',
         permissao: 'contas_receber.ver',
         fase: 'Fase 4',
+        pronto: true,
       },
       {
         rotulo: 'Download de XML',

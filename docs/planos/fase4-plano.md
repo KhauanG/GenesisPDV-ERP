@@ -283,7 +283,7 @@ Em cada pergunta, "na loja" diz o que muda para quem está no balcão ou no escr
   da parcela, `saldo × juros_mes_pct / 100 / 30 × dias`, com os dias corridos **desde a maior data entre o vencimento e a última
   baixa válida da parcela que abateu principal** no fuso da loja (o pagamento parcial não volta a cobrar o período já pago), menos
   os juros já pagos no período pelas baixas que ficaram só nos juros e na multa (a baixa menor que os juros não encerra o período;
-  F4-Q16 = D309, padrão (A) até a confirmação do dono); multa **uma vez por parcela**:
+  F4-Q16 = D309, (A) decidida pelo dono em 31/12/2026); multa **uma vez por parcela**:
   `saldo × multa_pct / 100` quando há atraso, menos a multa já paga nas baixas válidas (zero quando já paga; volta com o estorno);
   arredondamento a centavo pela regra única (`dec` no shared, `Arredondamento` no PDV). A função é **uma só**, no shared, com vetores
   JSON que o PDV confere (paridade C#, como os preços), inclusive dois pagamentos parciais seguidos, o pagamento no dia do vencimento e
@@ -632,7 +632,7 @@ não vê nada (nenhuma tabela nova desce) e nenhuma tela muda. Ordem: F4-B1 → 
   baixa só de juros e multa deixa Parcial), `maximoValorPago`, `atrasoParcela`, `valorAbatido` e os rótulos das situações. O
   quinzenal é de 15 em 15 dias; no `limitarJurosMulta`, os juros vêm antes da multa, até `valor_pago + desconto` (Padrões ›
   Baixa, corrigido). Da revisão: o `jurosMulta` recebe um objeto (`inicioJuros`, `jurosPagosPeriodo`, `multaJaPaga`), e a baixa
-  menor que os juros **não** encerra o período (os juros não pagos continuam devidos, como a multa; F4-Q16 = D309, padrão (A));
+  menor que os juros **não** encerra o período (os juros não pagos continuam devidos, como a multa; F4-Q16 = D309, (A) decidida pelo dono);
   o `alocarRecebimento` exige os três por parcela, que o espelho do caixa ainda não tem (pendência do F4-B21/B22). O
   `parcelasMensaisVenda` das vendas continua com a sua conta de centavos (um ciclo de módulos), conferida igual ao
   `dividirEmParcelas` por teste. Os vetores ficam prontos para o F4-B26 (o `.csproj` do PDV ainda não os liga).
@@ -897,7 +897,7 @@ F4-B7 → F4-B8 → F4-B9 → F4-B10 → F4-B11.
   ao PDV), então a migração do F4-B21 passa a ser a 0038 ou seguinte; a compensação pede `contas_receber.baixar` e
   `contas_pagar.baixar` (e o estorno dela, as duas de estornar), porque mexe no crédito, que é uma conta a pagar; a
   conta corrente da baixa tem de ser da loja da conta ou da empresa (a de outra loja é 422 `CONTA_CORRENTE_OUTRA_LOJA`;
-  D311, padrão até a confirmação do dono); juros e multa ausentes no corpo usam a sugestão (o modal manda o que mostrou); o
+  D311, (A) decidida pelo dono em 31/12/2026); juros e multa ausentes no corpo usam a sugestão (o modal manda o que mostrou); o
   `GET /templates-documentos/padrao` do `recibo_receber`/`recibo_pagar` passou a pedir `contas_*.ver`; os controllers
   das baixas vêm antes dos das contas no `app.module.ts` (o `GET opcoes-baixa` cairia no `GET :id`). **O pronto foi
   lido assim:** os R$ 150,00 numa parcela de R$ 100,00 com 20 dias de atraso são **recusados** (o máximo é R$ 104,00:
@@ -921,6 +921,17 @@ F4-B7 → F4-B8 → F4-B9 → F4-B10 → F4-B11.
   `verificar-local.sh`).
 - **Pronto:** a demonstração ao dono: lançar, parcelar, baixar em lote, estornar e imprimir o recibo pelas telas.
 - **Depende de:** F4-B7, F4-B8.
+- **Feito** (README do ERP › decisão 142, da API › decisão 316): as telas ficaram num formulário e numa listagem para os
+  dois tipos (`ListaContas.tsx`, `FormularioConta.tsx`, com `GradeParcelas.tsx`, `ParcelasConta.tsx`, `AnexosConta.tsx`,
+  `ModalRenegociacao.tsx` e `AbrirConta.tsx`), no lugar de `ContasPagar.tsx` e `ContasReceber.tsx`. Entrou **uma rota
+  só de leitura** na API, `GET /contas-*/opcoes` (os planos, as formas e as contas correntes de uma vez), e as regras
+  de escolha no shared (`planoAceitoNaConta`, `formaAceitaNaConta`, `preenchimentoPeloCodigo`). O QR do PIX usa o `uqr`
+  (0.1.3, MIT, sem dependências). A trilha da conta, das parcelas e das baixas é toda da entidade `contas_financeiras`
+  (o registro é a conta): a Auditoria abre `/financeiro/contas/:id`, que acha o tipo pela API. O receber não tem o
+  código de barras/PIX de pagamento (P6). O Playwright `e2e/fluxo-contas.spec.ts` (a loja pela API, lançar → baixar →
+  recibo → estornar) passou na verificação final com o Chrome do sistema no lugar do Chromium do Playwright (que a
+  sessão não baixa), e a Quitar selecionadas das 3 parcelas foi demonstrada pela tela no mesmo roteiro. Sem migração;
+  nada desce ao PDV.
 
 #### F4-B10 – Cobranças mensais e "Repetir mensalmente" (ERP 14.3.1, 14.2; MD 3.9.7)
 - **Tamanho:** M · **Rigor:** completo (gera documento por tarefa agendada)
@@ -1748,7 +1759,7 @@ continuam "Indisponível"), e a API nova continua aceitando as tags da matriz. *
 ## Decisões e documentos que este plano atualiza
 
 - **Roadmap §16:** a D8 e a D9 respondidas; a **D296 a D309** novas (F4-Q3 a F4-Q16; a D296 a D308 respondidas (A) pelo dono em
-  31/12/2026, a D309 aberta com o padrão (A)); a **D310** (os merges das Fases 4 e 5); a D5 continua aberta para a Fase 6.
+  31/12/2026, a D309 e a D311 respondidas (A) depois, no mesmo dia); a **D310** (os merges das Fases 4 e 5); a D5 continua aberta para a Fase 6.
 - **`docs/planos/decisoes-do-dono.md`:** cada resposta, com a data.
 - **READMEs:** as decisões técnicas da API (a partir da 304: o núcleo do financeiro, as chaves de idempotência, a integração e o retroativo, o
   crédito online, os handlers do crediário), do ERP (a partir da 138: a árvore reutilizável, a seleção na `Listagem`, o seletor de conta

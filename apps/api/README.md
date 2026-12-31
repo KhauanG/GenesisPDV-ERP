@@ -11875,7 +11875,7 @@ pela recomendação, aval do dono de 24/12/2026).
        `resumoBaixas(valorLiquido, baixas)` dá, só das válidas (nem a estornada nem o estorno), o saldo, o pago, a
        contagem, a multa paga, o **`inicioJuros`** (a última `data_pagamento` das que **abateram principal**) e os
        **`jurosPagosPeriodo`** (os juros das que ficaram só nos juros e na multa, datadas depois do `inicioJuros`).
-       **A baixa menor que os juros não encerra o período** (F4-Q16 = **D309, padrão (A) até a confirmação do dono**,
+       **A baixa menor que os juros não encerra o período** (F4-Q16 = **D309, (A) decidida pelo dono em 31/12/2026**,
        sem chave: é a regra do cálculo; a revisão do F4-B2 achou que, contando "desde a última baixa válida" qualquer
        que fosse ela, uma baixa de R$ 0,01 numa parcela com R$ 120,00 de juros sugeridos apagava R$ 119,99): os juros
        que ela não pagou continuam devidos, como a multa, e quem quer dispensar juros o faz explicitamente (os juros
@@ -12438,7 +12438,7 @@ pela recomendação, aval do dono de 24/12/2026).
      - **A visibilidade por loja** (F4-B5): a parcela de conta de loja fora das permitidas é 403 (o
        `garantirLojaDaConta` do F4-B7); a conta corrente da baixa tem de ser visível (a de loja permitida; a da
        empresa, sem loja, só para quem vê todas as lojas), senão 403; no estorno e no recibo, a da baixa original
-       também. **A conta corrente é da loja da conta ou da empresa** (D311, padrão até a confirmação do dono): a de outra loja
+       também. **A conta corrente é da loja da conta ou da empresa** (D311, (A) decidida pelo dono em 31/12/2026): a de outra loja
        dá 422 `CONTA_CORRENTE_OUTRA_LOJA` (o código em `detalhes.codigo`, como as regras do financeiro, e o campo
        `contaCorrenteId` em `campos`, que o modal marca) (o dinheiro da Loja Centro não entra no caixa da
        Loja Bairro); a inativa, o `gravarMovimento` recusa. A sugerida é a prevista na conta (o snapshot da forma,
@@ -12498,6 +12498,24 @@ pela recomendação, aval do dono de 24/12/2026).
        a compensação, o CHECK e a imutabilidade no banco, o estorno em par e o 403 com uma permissão só; a baixa
        automática com `ORIGEM_AUTOMATICA` e a manual na caderneta estornada, com o crédito de volta), `baixas.spec.ts`
        e `contratos.spec.ts` no shared.
+
+316. **As opções das telas de contas** (Fase 4, F4-B9; ERP 14.2, 14.3, 14.5; plano da Fase 4 › F4-B9). `GET
+     /contas-pagar/opcoes` e `GET /contas-receber/opcoes` (`*.ver` do tipo; `financeiro/contas-opcoes.ts`, a rota antes
+     do `GET :id` no `contas.controller.ts`; o contrato `OpcoesContas` em `packages/shared/src/financeiro/contas.ts`)
+     devolvem de uma vez o que os filtros e o formulário das contas escolhem: os **planos** da árvore do tipo (despesa no
+     pagar, receita no receber, `TIPO_PLANO_DA_CONTA`) e os de **passivo** (o empréstimo, o repasse), vivos, com a
+     natureza, o pai e as lojas da restrição (`planos_contas_lojas`, só as lojas vivas), na ordem do código
+     (`compararCodigosPlano`); as **formas** vivas (a ativa e a inativa: o filtro mostra as duas, o formulário oferece
+     as que o `formaAceitaNaConta` aceita); e as **contas correntes** que o usuário vê (`contaCorrenteVisivel`, a regra
+     do F4-B5). O plano restrito só a lojas que o usuário não vê sai da lista (a conta dele nunca seria de uma loja que
+     ele vê). As regras da tela que escolhem entre as opções são do shared (`planoAceitoNaConta`: analítico, ativo, do
+     tipo da conta ou de passivo e sem restrição ou com a loja da conta; `formaAceitaNaConta`: ativa e fora do consumo
+     interno), as mesmas que a gravação confere (a API recusa de novo o que a tela deixasse passar). O
+     `preenchimentoPeloCodigo` (o shared) é o que o código de barras/PIX colado na parcela preenche: o valor só quando
+     está vazio (ou zero) e o vencimento só quando está vazio e o código é um boleto com vencimento; o código inválido
+     não preenche nada (o aviso de divergência continua o `avisoCodigoPagamento`, o mesmo texto da gravação). Sem
+     migração; nada desce ao PDV. Testes: `contas-financeiras.test.ts` (as opções por tipo, o plano restrito e a conta
+     corrente da empresa fora do usuário restrito, o 403 do tipo sem permissão) e `contas.spec.ts`.
 
 ## O que ainda não foi feito (Fase 0)
 

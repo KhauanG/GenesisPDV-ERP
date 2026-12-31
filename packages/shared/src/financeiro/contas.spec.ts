@@ -5,7 +5,10 @@ import {
   edicaoDaOrigem,
   filtroContasSchema,
   gravacaoContaSchema,
+  formaAceitaNaConta,
   mesDaData,
+  planoAceitoNaConta,
+  preenchimentoPeloCodigo,
   renegociacaoSchema,
   SITUACOES_FILTRO_PADRAO,
   totalRenegociacao,
@@ -161,5 +164,62 @@ describe('avisoCodigoPagamento (ERP 14.5)', () => {
     expect(avisoCodigoPagamento(parcela, LINHA_TROCADA, hoje)).toBe(
       'Parcela 2: código de barras/PIX não reconhecido (O dígito verificador do campo 1 do boleto não confere).',
     );
+  });
+});
+
+describe('planoAceitoNaConta e formaAceitaNaConta (F4-B9: o que o formulário oferece)', () => {
+  const plano = {
+    tipo: 'despesa' as const,
+    natureza: 'analitica' as const,
+    ativo: true,
+    lojaIds: [] as string[],
+  };
+
+  it('o analítico ativo do tipo da conta, ou de passivo, sem restrição ou da loja', () => {
+    expect(planoAceitoNaConta(plano, 'pagar', 'L1')).toBe(true);
+    expect(planoAceitoNaConta(plano, 'receber', 'L1')).toBe(false);
+    expect(planoAceitoNaConta({ ...plano, tipo: 'receita' }, 'receber', 'L1')).toBe(true);
+    expect(planoAceitoNaConta({ ...plano, tipo: 'passivo' }, 'receber', 'L1')).toBe(true);
+    expect(planoAceitoNaConta({ ...plano, natureza: 'sintetica' }, 'pagar', 'L1')).toBe(false);
+    expect(planoAceitoNaConta({ ...plano, ativo: false }, 'pagar', 'L1')).toBe(false);
+    expect(planoAceitoNaConta({ ...plano, lojaIds: ['L1'] }, 'pagar', 'L1')).toBe(true);
+    expect(planoAceitoNaConta({ ...plano, lojaIds: ['L2'] }, 'pagar', 'L1')).toBe(false);
+    // Sem a loja escolhida, só o plano sem restrição.
+    expect(planoAceitoNaConta({ ...plano, lojaIds: ['L1'] }, 'pagar', null)).toBe(false);
+  });
+
+  it('a forma ativa fora do consumo interno', () => {
+    expect(formaAceitaNaConta({ tipoForma: 'pix', ativa: true })).toBe(true);
+    expect(formaAceitaNaConta({ tipoForma: 'pix', ativa: false })).toBe(false);
+    expect(formaAceitaNaConta({ tipoForma: 'consumo_interno', ativa: true })).toBe(false);
+  });
+});
+
+describe('preenchimentoPeloCodigo (ERP 14.5: preenche a parcela vazia)', () => {
+  const hoje = '2026-12-30';
+
+  it('o boleto preenche o valor e o vencimento vazios; o zero conta como vazio', () => {
+    expect(preenchimentoPeloCodigo({ vencimento: '', valor: '' }, LINHA_1234_56, hoje)).toEqual({
+      valor: '1234.56',
+      vencimento: '2027-01-15',
+    });
+    expect(preenchimentoPeloCodigo({ vencimento: '', valor: '0,00' }, LINHA_1234_56, hoje)).toEqual({
+      valor: '1234.56',
+      vencimento: '2027-01-15',
+    });
+  });
+
+  it('o campo já preenchido fica como está (o divergente é avisado, não trocado)', () => {
+    expect(
+      preenchimentoPeloCodigo({ vencimento: '2027-01-20', valor: '1.000,00' }, LINHA_1234_56, hoje),
+    ).toEqual({});
+  });
+
+  it('o PIX preenche só o valor; o código que não se lê e o vazio não preenchem nada', () => {
+    expect(preenchimentoPeloCodigo({ vencimento: '', valor: '' }, PIX_45_90, hoje)).toEqual({
+      valor: '45.90',
+    });
+    expect(preenchimentoPeloCodigo({ vencimento: '', valor: '' }, LINHA_TROCADA, hoje)).toEqual({});
+    expect(preenchimentoPeloCodigo({ vencimento: '', valor: '' }, '  ', hoje)).toEqual({});
   });
 });

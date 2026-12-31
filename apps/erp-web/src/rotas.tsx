@@ -19,6 +19,10 @@ import {
   ListaContasCorrentes,
   ROTA_CONTAS_CORRENTES,
 } from './paginas/financeiro/ContasCorrentes';
+import { AbrirConta, ROTA_ABRIR_CONTA } from './paginas/financeiro/AbrirConta';
+import { ROTA_CONTAS } from './paginas/financeiro/contas-comum';
+import { FormularioContaPagar, FormularioContaReceber } from './paginas/financeiro/FormularioConta';
+import { ListaContasPagar, ListaContasReceber } from './paginas/financeiro/ListaContas';
 import { PlanoContas, ROTA_PLANO_CONTAS } from './paginas/financeiro/PlanoContas';
 import { Configuracoes } from './paginas/configuracoes/Configuracoes';
 import { Empresa } from './paginas/empresa/Empresa';
@@ -290,6 +294,26 @@ export const rotas: RouteObject[] = [
                 element: (
                   <ExigePermissao permissao="produtos.exportar" acesso={podeAbrirExportacao}>
                     <Exportacao />
+                  </ExigePermissao>
+                ),
+              },
+              // F4-B9: as contas a pagar e a receber (as abas Parcelas e baixas e Anexos vão na rota).
+              ...cadastro(ROTA_CONTAS.pagar, 'contas_pagar', <ListaContasPagar />, <FormularioContaPagar />),
+              ...cadastro(
+                ROTA_CONTAS.receber,
+                'contas_receber',
+                <ListaContasReceber />,
+                <FormularioContaReceber />,
+              ),
+              {
+                // O link "Registro" da Auditoria (`contas_financeiras`, dos dois tipos) acha o tipo e abre a conta.
+                path: `${ROTA_ABRIR_CONTA}/:id`,
+                element: (
+                  <ExigePermissao
+                    permissao="contas_pagar.ver"
+                    acesso={(pode) => pode('contas_pagar.ver') || pode('contas_receber.ver')}
+                  >
+                    {comId(<AbrirConta />, '/')}
                   </ExigePermissao>
                 ),
               },

@@ -15,6 +15,7 @@ import {
   renegociacaoSchema,
   type ContaFinanceiraDetalhe,
   type ListagemContas,
+  type OpcoesContas,
 } from '@genesis/shared';
 import ExcelJS from 'exceljs';
 import { setTimeout as esperar } from 'node:timers/promises';
@@ -1146,5 +1147,61 @@ describe('renegociação', () => {
     expect((await obter('pagar', conta.id)).status).toBe(200);
     const detalhe = (await obter('pagar', nova.id)).body as ContaFinanceiraDetalhe;
     expect(detalhe.renegociadas.map((p) => p.parcelaId)).toEqual([conta.parcelas[0]!.id]);
+  });
+});
+
+describe('opções das telas (F4-B9)', () => {
+  it('os planos do tipo e de passivo, as formas e as contas correntes visíveis; sem plano_contas.ver', async () => {
+    const r = await amb.http().get('/api/contas-pagar/opcoes').set(bearer(admin));
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const o = r.body as OpcoesContas;
+    const tipos = new Set(o.planos.map((p) => p.tipo));
+    expect([...tipos].sort()).toEqual(['despesa', 'passivo']);
+    // As sintéticas vêm (o filtro com os filhos), na ordem dos códigos, com o pai.
+    expect(o.planos.some((p) => p.id === sintetico && p.natureza === 'sintetica')).toBe(true);
+    expect(o.planos.find((p) => p.id === despesa)!.paiId).not.toBeNull();
+    const receber = (await amb.http().get('/api/contas-receber/opcoes').set(bearer(admin)))
+      .body as OpcoesContas;
+    expect(receber.planos.some((p) => p.id === receita)).toBe(true);
+    expect(receber.planos.some((p) => p.tipo === 'despesa')).toBe(false);
+    // As formas são todas (o filtro do receber mostra a de consumo interno); o formulário filtra pelo shared.
+    expect(o.formas.some((f) => f.tipoForma === 'consumo_interno')).toBe(true);
+    expect(o.formas.find((f) => f.id === caderneta)).toMatchObject({ tipoForma: 'crediario', ativa: true });
+    expect(o.contasCorrentes.some((c) => c.id === banco)).toBe(true);
+  });
+
+  it('quem vê uma loja só não recebe a conta corrente da empresa nem o plano restrito a outra loja', async () => {
+    // O plano só da Loja 2 (desfeito no fim, como no teste do lançamento).
+    const restrita = outraDespesa;
+    await consultar(
+      emp.nomeBanco,
+      'insert into planos_contas_lojas (plano_contas_id, loja_id) values ($1, $2)',
+      [restrita, loja2],
+    );
+    try {
+      const todas = (await amb.http().get('/api/contas-pagar/opcoes').set(bearer(admin)))
+        .body as OpcoesContas;
+      expect(todas.planos.find((p) => p.id === restrita)!.lojaIds).toEqual([loja2]);
+      const r = await amb.http().get('/api/contas-pagar/opcoes').set(bearer(restrito));
+      expect(r.status).toBe(200);
+      const o = r.body as OpcoesContas;
+      expect(o.planos.some((p) => p.id === restrita)).toBe(false);
+      expect(o.contasCorrentes.some((c) => c.id === banco)).toBe(false);
+      expect(o.contasCorrentes.every((c) => c.lojaId === loja1)).toBe(true);
+    } finally {
+      await consultar(
+        emp.nomeBanco,
+        'update planos_contas_lojas set excluido_em = now() where plano_contas_id = $1',
+        [restrita],
+      );
+    }
+  });
+
+  it('sem contas_*.ver: 403', async () => {
+    await perfil('so_pagar', ['contas_pagar.ver']);
+    await criarUsuario(emp.nomeBanco, { login: 'sopagar', perfil: 'so_pagar', lojas: [loja1] });
+    const t = await amb.entrar(emp.codigo, 'sopagar', SENHA_TESTE);
+    expect((await amb.http().get('/api/contas-pagar/opcoes').set(bearer(t))).status).toBe(200);
+    expect((await amb.http().get('/api/contas-receber/opcoes').set(bearer(t))).status).toBe(403);
   });
 });

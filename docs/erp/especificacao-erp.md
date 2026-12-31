@@ -3896,6 +3896,16 @@ fica Renegociada com as baixas que tinha; o desfazer (sem baixa na conta nova e 
 desfaz-se antes a renegociação mais nova) devolve cada uma à situação pelas baixas. Anexos: PDF ou imagem até 10 MB,
 até 20 por conta, da loja da conta.
 
+Implementação da tela (F4-B9; README da API › decisão 316, do ERP › decisão 142): `/financeiro/contas-pagar` (a
+listagem, `/novo` e `/:id/:aba?`, com as abas Dados, Parcelas e baixas e Anexos), pelo `GET /contas-pagar/opcoes`
+(os planos do tipo e de passivo, as formas e as contas correntes visíveis). A Situação padrão é Em aberto + Atrasada +
+Parcial + Boleto enviado e o Vencimento, o mês de hoje; apagados, vão como todas as situações e todos os vencimentos. A
+grade de parcelas soma em decimal e, com o total do gerador, mostra a falta (ou a sobra) em vermelho e não grava; a
+parcela com baixa válida ou fora de Em aberto não muda nem sai do lugar. Os botões aparecem pela permissão: Baixar e
+Quitar selecionadas (`*.baixar`), Estornar baixa (`*.estornar`; nunca a automática da integração), Cancelar parcela
+(`*.excluir`), Renegociar e Desfazer renegociação (`*.criar` e `*.editar`), Imprimir recibo (`*.ver`); o Histórico e a
+Auditoria abrem a conta (`/financeiro/contas/:id` acha o tipo). A recorrência ("Repetir mensalmente") é do F4-B10.
+
 ### 14.3 Contas a Receber
 
 **Rota**: `/financeiro/contas-receber`, `/financeiro/contas-receber/:id` · **Permissões**: `contas_receber.*`.
@@ -3922,6 +3932,11 @@ corrente, taxa e prazo de recebimento, F4-Q5 = D298). A conta das formas a prazo
 o crédito do cliente na mesma gravação (o lançamento, a alteração, a renegociação e o desfazer). A renegociação sem a
 forma escolhida herda a forma de crédito das parcelas renegociadas (a caderneta renegociada continua na caderneta);
 parcelas de formas de crédito diferentes pedem a escolha.
+
+Implementação da tela (F4-B9; README do ERP › decisão 142): `/financeiro/contas-receber`, a mesma tela do pagar com o
+Cliente, as colunas Forma e Venda (com link para a venda, com `vendas.ver`) e sem o código de barras/PIX de pagamento
+(a cobrança e o boleto são do P6). A conta da venda ou do caixa (origem automática) trava pessoa, loja, valores e datas.
+As cobranças mensais (14.3.1) são do F4-B10.
 
 #### 14.3.1 Cobranças mensais
 
@@ -4011,6 +4026,11 @@ o ciclo do fator de vencimento (antes ou depois de 22/02/2025) é o que fica mai
 Na gravação da conta (F4-B7; README da API › decisão 314) o código é guardado como veio; o que diverge do valor
 líquido ou do vencimento da parcela, e o que não se lê, voltam como avisos na resposta (`avisoCodigoPagamento`), sem
 recusar. O preenchimento da parcela vazia pelo código é da tela (F4-B9).
+
+Implementação da tela (F4-B9; README do ERP › decisão 142): o código colado na parcela preenche o valor vazio (ou
+zero) e, no boleto, o vencimento vazio (`preenchimentoPeloCodigo` do shared); o que já foi digitado não muda, e o aviso
+de divergência aparece na hora, com o mesmo texto da gravação. O campo tem Copiar e, no PIX, o QR code (desenhado no
+navegador).
 
 ### 14.6 Notas e Cupons Fiscais › Download de XML [P6]
 

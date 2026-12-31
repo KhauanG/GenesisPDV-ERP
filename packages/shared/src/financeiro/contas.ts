@@ -17,6 +17,7 @@ import { paginacaoQuerySchema } from '../paginacao.js';
 import { FILTROS_TREINO } from '../vendas.js';
 import type { BaixaParcelaDetalhe } from './baixas.js';
 import { lerCodigoPagamento } from './codigo-pagamento.js';
+import type { NaturezaPlanoContas, TipoPlanoContas } from './planos-contas.js';
 import {
   competenciaCampo,
   contaFinanceiraSchema,
@@ -445,3 +446,97 @@ export const ROTULO_TIPO_CONTA: Record<TipoContaFinanceira, { pessoa: string; ti
   pagar: { pessoa: 'Fornecedor', titulo: 'Contas a pagar' },
   receber: { pessoa: 'Cliente', titulo: 'Contas a receber' },
 };
+
+/** Um plano de contas das opções das contas (a árvore do tipo da conta e a de passivo). */
+export interface PlanoOpcaoConta {
+  id: string;
+  codigo: string;
+  nome: string;
+  tipo: TipoPlanoContas;
+  natureza: NaturezaPlanoContas;
+  /** Nulo só nas raízes. */
+  paiId: string | null;
+  ativo: boolean;
+  /** As lojas em que vale (`planos_contas_lojas`); vazio = todas. */
+  lojaIds: string[];
+}
+
+/** Uma forma de pagamento das opções das contas. */
+export interface FormaOpcaoConta {
+  id: string;
+  descricao: string;
+  tipoForma: string;
+  ativa: boolean;
+}
+
+/** Uma conta corrente das opções das contas (o filtro Conta corrente, das baixas). */
+export interface ContaCorrenteOpcaoConta {
+  id: string;
+  descricao: string;
+  /** `null` = da empresa (sem loja). */
+  lojaId: string | null;
+  ativa: boolean;
+}
+
+/**
+ * `GET /contas-pagar/opcoes` e `GET /contas-receber/opcoes` (F4-B9; `contas_*.ver`): o que os filtros e o formulário
+ * das contas leem, sem pedir `plano_contas.ver`, `formas_pagamento.ver` nem `contas_correntes.ver`. Os planos são a
+ * árvore do tipo da conta (receita no receber, despesa no pagar) e a de passivo (Valores a repassar), com as sintéticas
+ * (o filtro inclui os filhos) e as inativas (o filtro de um título antigo); o formulário oferece só o
+ * `planoAceitoNaConta`. As formas são todas as da empresa (o filtro do receber mostra até as de consumo interno, dos
+ * títulos migrados, ERP 14.3); o formulário oferece só a `formaAceitaNaConta`. As contas correntes são as que o usuário
+ * vê (a da empresa só para quem vê todas as lojas).
+ */
+export interface OpcoesContas {
+  planos: PlanoOpcaoConta[];
+  formas: FormaOpcaoConta[];
+  contasCorrentes: ContaCorrenteOpcaoConta[];
+}
+
+/** O tipo do plano de cada tipo de conta (o passivo, Valores a repassar, vale nos dois). */
+export const TIPO_PLANO_DA_CONTA: Record<TipoContaFinanceira, TipoPlanoContas> = {
+  pagar: 'despesa',
+  receber: 'receita',
+};
+
+/**
+ * O plano que o lançamento aceita (ERP 14.2; a mesma regra do `conferirPlanoConta` da API): analítico, ativo, do tipo
+ * da conta ou de passivo, e permitido na loja (`planos_contas_lojas` vazio ou com a loja).
+ */
+export function planoAceitoNaConta(
+  plano: Pick<PlanoOpcaoConta, 'tipo' | 'natureza' | 'ativo' | 'lojaIds'>,
+  tipo: TipoContaFinanceira,
+  lojaId: string | null,
+): boolean {
+  return (
+    plano.natureza === 'analitica' &&
+    plano.ativo &&
+    (plano.tipo === TIPO_PLANO_DA_CONTA[tipo] || plano.tipo === 'passivo') &&
+    (!plano.lojaIds.length || (!!lojaId && plano.lojaIds.includes(lojaId)))
+  );
+}
+
+/** A forma que o lançamento aceita como prevista: ativa e fora do consumo interno (ERP 10.2, 14.3). */
+export const formaAceitaNaConta = (forma: Pick<FormaOpcaoConta, 'tipoForma' | 'ativa'>): boolean =>
+  forma.ativa && forma.tipoForma !== 'consumo_interno';
+
+/**
+ * O que o código de barras/PIX preenche na parcela (ERP 14.5: "preenche a parcela se vazia, ou alerta se divergir"):
+ * o valor e o vencimento lidos, só nos campos vazios da parcela (o divergente fica como está e o
+ * `avisoCodigoPagamento` avisa). O código que não se lê não preenche nada.
+ */
+export function preenchimentoPeloCodigo(
+  parcela: { vencimento: string; valor: string },
+  codigo: string | null | undefined,
+  hoje: string,
+): { vencimento?: string; valor?: string } {
+  if (!codigo?.trim()) return {};
+  const lido = lerCodigoPagamento(codigo, hoje);
+  if (lido.tipo === 'invalido') return {};
+  const r: { vencimento?: string; valor?: string } = {};
+  // Vazio ou zero (o texto do campo, com a vírgula: sem dígito de 1 a 9).
+  if (!/[1-9]/.test(parcela.valor) && lido.valor !== null) r.valor = decTexto(lido.valor, 2);
+  if (!parcela.vencimento.trim() && lido.tipo === 'boleto' && lido.vencimento !== null)
+    r.vencimento = lido.vencimento;
+  return r;
+}

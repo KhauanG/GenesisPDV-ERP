@@ -22,6 +22,7 @@ import {
   renegociacaoSchema,
   type ContaFinanceiraDetalhe,
   type ListagemContas,
+  type OpcoesContas,
   type TipoContaFinanceira,
 } from '@genesis/shared';
 import type { Response } from 'express';
@@ -37,6 +38,7 @@ import type { Servicos } from '../servicos.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
 import type { DepsFinanceiro } from './comum.js';
 import { listarContas } from './contas-listagem.js';
+import { opcoesContas } from './contas-opcoes.js';
 import {
   alterarConta,
   cancelarParcelaErp,
@@ -107,6 +109,16 @@ function controllerContas(tipo: TipoContaFinanceira): Type<unknown> {
       if (r.tipo === 'arquivo') return r.arquivo;
       res.status(202);
       return r.tarefa;
+    }
+
+    /**
+     * O que os filtros e o formulário leem (F4-B9): os planos do tipo e de passivo, as formas e as contas correntes
+     * visíveis. Antes do `:id`.
+     */
+    @Permissao(`${recurso}.ver`)
+    @Get('opcoes')
+    async opcoes(@Sessao() sessao: SessaoErp): Promise<OpcoesContas> {
+      return this.s.tenancy.cx().consulta((db) => opcoesContas(db, sessao, tipo));
     }
 
     @Permissao(`${recurso}.ver`)
