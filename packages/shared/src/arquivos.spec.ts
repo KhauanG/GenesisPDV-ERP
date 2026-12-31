@@ -37,9 +37,10 @@ describe('detectarTipoArquivo (magic bytes)', () => {
 
 describe('destinos', () => {
   it('nenhum destino do F2-B43 aceita PDF nem SVG; o logotipo tem 1 MB e os outros 2 MB', () => {
-    for (const d of Object.values(DESTINOS_ARQUIVO)) {
-      expect(d.tipos).toEqual(['png', 'jpeg', 'webp']);
-      expect(d.variantes).toContain('pdv_256');
+    for (const [nome, d] of Object.entries(DESTINOS_ARQUIVO)) {
+      if (d.categoria === 'anexo_financeiro') continue;
+      expect(d.tipos, nome).toEqual(['png', 'jpeg', 'webp']);
+      expect(d.variantes, nome).toContain('pdv_256');
     }
     // A `cupom_mono` (F3-B25) só no logotipo da loja: é o único que vai ao cupom do caixa.
     const comCupom = Object.entries(DESTINOS_ARQUIVO)
@@ -49,6 +50,21 @@ describe('destinos', () => {
     expect(DESTINOS_ARQUIVO.marca_logotipo.limiteBytes).toBe(1024 * 1024);
     expect(DESTINOS_ARQUIVO.loja_logotipo.limiteBytes).toBe(1024 * 1024);
     expect(DESTINOS_ARQUIVO.produto_foto.limiteBytes).toBe(2 * 1024 * 1024);
+  });
+
+  it('os anexos das contas (F4-B7) aceitam PDF e imagem até 10 MB, da loja, sem variante', () => {
+    for (const nome of ['conta_pagar_anexo', 'conta_receber_anexo'] as const) {
+      const d = DESTINOS_ARQUIVO[nome];
+      expect(d.tipos).toEqual(['pdf', 'png', 'jpeg', 'webp']);
+      expect(d.limiteBytes).toBe(10 * 1024 * 1024);
+      expect(d.daLoja).toBe(true);
+      expect(d.variantes).toEqual([]);
+      expect(mensagemTipoRecusado(nome)).toContain('Envie um arquivo PDF, PNG, JPG ou WebP');
+      expect(mensagemArquivoGrande(nome)).toContain('10 MB. Reduza o arquivo');
+    }
+    expect(DESTINOS_ARQUIVO.conta_pagar_anexo.entidade).toBe('contas_pagar');
+    expect(DESTINOS_ARQUIVO.conta_receber_anexo.entidade).toBe('contas_receber');
+    expect(mensagemTipoRecusado('produto_foto')).toContain('Envie uma imagem');
   });
 
   it('as mensagens dizem os tipos e o limite', () => {

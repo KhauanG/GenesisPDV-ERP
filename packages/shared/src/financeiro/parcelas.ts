@@ -164,8 +164,15 @@ export function saldoParcela(parcela: Pick<ParcelaSituacao, 'valorLiquido' | 'va
   return decTexto(dec(parcela.valorLiquido).minus(dec(parcela.valorPago)), 2);
 }
 
-/** As situações em que a parcela ainda deve e pode ficar Atrasada. */
-const SITUACOES_EM_ABERTO: readonly SituacaoParcelaFinanceira[] = ['em_aberto', 'parcial', 'boleto_enviado'];
+/**
+ * As situações em que a parcela ainda deve e pode ficar Atrasada (a mesma lista na Atrasada do SQL da listagem e do
+ * detalhe das contas e na renegociação da API).
+ */
+export const SITUACOES_EM_ABERTO: readonly SituacaoParcelaFinanceira[] = [
+  'em_aberto',
+  'parcial',
+  'boleto_enviado',
+];
 
 /**
  * A situação **exibida** (ERP 14.1): a Atrasada é derivada, nunca gravada — saldo > 0 e vencimento antes de

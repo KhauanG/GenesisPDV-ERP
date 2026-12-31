@@ -42,6 +42,9 @@ export const PERMISSOES_ENVIO: Record<DestinoArquivo, readonly string[]> = {
   marca_logotipo: ['marcas.criar', 'marcas.editar'],
   loja_logotipo: ['lojas.editar'],
   loja_foto: ['lojas.editar'],
+  // Os anexos das contas (F4-B7): quem lança ou altera a conta do tipo.
+  conta_pagar_anexo: ['contas_pagar.criar', 'contas_pagar.editar'],
+  conta_receber_anexo: ['contas_receber.criar', 'contas_receber.editar'],
 };
 
 /** Quem vê o arquivo de cada cadastro dono (`arquivos.entidade`). */
@@ -50,6 +53,8 @@ const PERMISSAO_VER: Record<(typeof DESTINOS_ARQUIVO)[DestinoArquivo]['entidade'
   categorias: 'categorias.ver',
   marcas: 'marcas.ver',
   lojas: 'lojas.ver',
+  contas_pagar: 'contas_pagar.ver',
+  contas_receber: 'contas_receber.ver',
 };
 
 export const podeEnviar = (sessao: SessaoErp, destino: DestinoArquivo) =>

@@ -847,6 +847,18 @@ F4-B7 → F4-B8 → F4-B9 → F4-B10 → F4-B11.
   ao lançar uma conta a receber a prazo; a loja de treino fora da listagem por padrão.
 - **Pronto:** o escritório lança o aluguel de 12 meses e a conta da caderneta de um cliente, com os filtros e os totais certos.
 - **Depende de:** F4-B3, F4-B4, F4-B5.
+- **Feito (31/12/2026, PR-33; README da API › decisão 314).** As rotas como acima, mais `POST /contas-*/:id/parcelas/:parcelaId/cancelar` e
+  `POST /contas-*/:id/desfazer-renegociacao`. Diferenças do texto acima: não existe conta sem loja
+  (`contas_financeiras.loja_id not null`), então a regra "a conta sem loja só para quem tem todas" não se aplica às contas
+  (vale para a conta corrente do filtro das baixas); o código de barras/PIX é guardado e **avisado** pela API (`avisos`), e o
+  preenchimento da parcela vazia pelo código fica na tela (F4-B9, com o mesmo `lerCodigoPagamento`); as parcelas da
+  alteração vão pela posição (o número é a posição; a linha excluída do mesmo número é reaproveitada, por causa do índice
+  único que vale também para ela); a conta com parcela renegociada não se exclui (desfaz-se antes), e a conta da
+  renegociação com parcela renegociada de novo não se desfaz (desfaz-se antes a mais nova); no receber, a renegociação
+  sem a forma herda a forma de crédito das parcelas renegociadas (a dívida da caderneta continua no crédito do
+  cliente); na auditoria, a renegociação é `criar` na conta nova (do núcleo) e `editar` nas antigas e na nova (o saldo,
+  os juros e o desconto), e o desfazer `excluir` na nova e `editar` nas antigas (a tabela não tem ação própria). A
+  baixa pela rota (e o 403 dela) é do F4-B8.
 
 #### F4-B8 – Baixa, baixa em lote, estorno e recibo (ERP 14.4; MD 3.9.6)
 - **Tamanho:** M/G · **Rigor:** completo (dinheiro, estorno)

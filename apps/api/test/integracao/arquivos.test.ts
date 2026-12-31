@@ -552,6 +552,126 @@ describe('Anexos da loja (ERP 10.3.4)', () => {
   });
 });
 
+describe('Anexos das contas a pagar e a receber (F4-B7)', () => {
+  const pdf = Buffer.from('%PDF-1.7\n%âãÏÓ\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF');
+  const enviarPdf = (token: string, destino: string, lojaId: string) =>
+    enviar(token, `destino=${destino}&lojaId=${lojaId}`, pdf, 'boleto.pdf', 'application/pdf');
+  const ver = (token: string, id: string) => amb.http().get(`/api/arquivos/${id}`).set(bearer(token));
+  let soPagar: string;
+  let pagarEditar: string;
+  let pagarVer: string;
+
+  beforeAll(async () => {
+    const perfil = async (chave: string, permissoes: string[]) => {
+      const [p] = await consultar<{ id: string }>(
+        emp.nomeBanco,
+        'insert into perfis (nome, descricao, chave_sistema) values ($1, $2, $1) returning id',
+        [chave, 'teste'],
+      );
+      for (const permissao of permissoes)
+        await consultar(
+          emp.nomeBanco,
+          'insert into perfis_permissoes (perfil_id, permissao) values ($1, $2)',
+          [p!.id, permissao],
+        );
+    };
+    await perfil('anexo_so_pagar', ['contas_pagar.ver', 'contas_pagar.criar']);
+    await perfil('anexo_pagar_editar', ['contas_pagar.ver', 'contas_pagar.editar']);
+    await perfil('anexo_pagar_ver', ['contas_pagar.ver']);
+    await criarUsuario(emp.nomeBanco, { login: 'sopagar', perfil: 'anexo_so_pagar', lojas: [ids.loja1!] });
+    await criarUsuario(emp.nomeBanco, {
+      login: 'pagareditar',
+      perfil: 'anexo_pagar_editar',
+      lojas: [ids.loja1!],
+    });
+    await criarUsuario(emp.nomeBanco, {
+      login: 'pagarver',
+      perfil: 'anexo_pagar_ver',
+      lojas: [ids.loja1!, ids.loja2!],
+    });
+    soPagar = await amb.entrar(emp.codigo, 'sopagar', SENHA_TESTE);
+    pagarEditar = await amb.entrar(emp.codigo, 'pagareditar', SENHA_TESTE);
+    pagarVer = await amb.entrar(emp.codigo, 'pagarver', SENHA_TESTE);
+  });
+
+  it('o envio pede `contas_*.criar` ou `contas_*.editar` do tipo do destino (403 sem elas)', async () => {
+    const pagar = await enviarPdf(admin, 'conta_pagar_anexo', ids.loja2!);
+    expect(pagar.status, JSON.stringify(pagar.body)).toBe(201);
+    expect(pagar.body).toMatchObject({
+      categoria: 'anexo_financeiro',
+      entidade: 'contas_pagar',
+      lojaId: ids.loja2,
+      tipoMime: 'application/pdf',
+    });
+    const receber = await enviarPdf(admin, 'conta_receber_anexo', ids.loja1!);
+    expect(receber.status).toBe(201);
+    expect(receber.body).toMatchObject({ entidade: 'contas_receber', lojaId: ids.loja1 });
+    // `criar` ou `editar` do pagar enviam no pagar; nenhum dos dois envia no receber; só `ver` não envia.
+    expect((await enviarPdf(soPagar, 'conta_pagar_anexo', ids.loja1!)).status).toBe(201);
+    expect((await enviarPdf(pagarEditar, 'conta_pagar_anexo', ids.loja1!)).status).toBe(201);
+    expect((await enviarPdf(soPagar, 'conta_receber_anexo', ids.loja1!)).status).toBe(403);
+    expect((await enviarPdf(pagarEditar, 'conta_receber_anexo', ids.loja1!)).status).toBe(403);
+    expect((await enviarPdf(pagarVer, 'conta_pagar_anexo', ids.loja1!)).status).toBe(403);
+    // O gerente não tem as contas (F4-Q13); a loja que o usuário não vê: 404.
+    expect((await enviarPdf(gerenteLoja2, 'conta_pagar_anexo', ids.loja2!)).status).toBe(403);
+    expect((await enviarPdf(soPagar, 'conta_pagar_anexo', ids.loja2!)).status).toBe(404);
+  });
+
+  it('a leitura pede `contas_*.ver` do tipo e a loja do anexo (404); o anexo enviado se liga à conta', async () => {
+    const pagar = await enviarPdf(admin, 'conta_pagar_anexo', ids.loja2!);
+    const receber = await enviarPdf(admin, 'conta_receber_anexo', ids.loja1!);
+    expect([pagar.status, receber.status]).toEqual([201, 201]);
+    // Quem vê o pagar das duas lojas lê o anexo; o de uma loja só não lê o da outra; o pagar não lê o receber.
+    expect((await ver(pagarVer, pagar.body.id)).status).toBe(200);
+    expect((await ver(soPagar, pagar.body.id)).status).toBe(404);
+    expect((await ver(pagarVer, receber.body.id)).status).toBe(404);
+    expect((await ver(gerenteLoja2, pagar.body.id)).status).toBe(404);
+    const conteudo = await amb
+      .http()
+      .get(`/api/arquivos/${pagar.body.id}/conteudo`)
+      .set(bearer(pagarVer))
+      .buffer(true)
+      .parse((res, cb) => {
+        const partes: Buffer[] = [];
+        res.on('data', (p: Buffer) => partes.push(p));
+        res.on('end', () => cb(null, Buffer.concat(partes)));
+      });
+    expect(conteudo.status).toBe(200);
+    expect(conteudo.headers['content-type']).toContain('application/pdf');
+    expect(sha(conteudo.body as Buffer)).toBe(sha(pdf));
+    // O envio ligado à conta da loja dele pelo `anexoIds`.
+    const [pessoa] = await consultar<{ id: string }>(
+      emp.nomeBanco,
+      "insert into pessoas (nome, tipo, busca) values ('Fornecedor do Anexo', 'PF', 'fornecedor do anexo') returning id",
+    );
+    const [plano] = await consultar<{ id: string }>(
+      emp.nomeBanco,
+      "select id from planos_contas where natureza = 'analitica' and tipo = 'despesa' and ativo order by codigo limit 1",
+    );
+    const [{ hoje }] = (await consultar<{ hoje: string }>(
+      emp.nomeBanco,
+      "select (now() at time zone 'America/Sao_Paulo')::date::text as hoje",
+    )) as [{ hoje: string }];
+    const conta = await amb
+      .http()
+      .post('/api/contas-pagar')
+      .set(bearer(admin))
+      .send({
+        pessoaId: pessoa!.id,
+        descricao: 'Conta com boleto',
+        lojaId: ids.loja2,
+        planoContasId: plano!.id,
+        dataLancamento: hoje,
+        competencia: `${hoje.slice(0, 7)}-01`,
+        parcelas: [{ vencimento: hoje, valor: '10,00' }],
+        anexoIds: [pagar.body.id],
+      });
+    expect(conta.status, JSON.stringify(conta.body)).toBe(201);
+    expect(conta.body.anexos.map((a: { id: string }) => a.id)).toEqual([pagar.body.id]);
+    expect((await linhaArquivo(pagar.body.id)).registro_id).toBe(conta.body.id);
+  });
+});
+
 /** O GC duas vezes, com uma volta do laço entre elas: os `Buffer` liberados saem do `external` só no segundo. */
 async function coletar(gc: () => void) {
   gc();

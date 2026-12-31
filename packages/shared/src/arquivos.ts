@@ -59,9 +59,12 @@ const MB = 1024 * 1024;
 
 interface DefinicaoDestino {
   /** `arquivos.categoria` (MD 3.1.6). */
-  categoria: 'foto_produto' | 'imagem_categoria' | 'logotipo' | 'foto_loja';
-  /** `arquivos.entidade`: a tabela dona. */
-  entidade: 'produtos' | 'categorias' | 'marcas' | 'lojas';
+  categoria: 'foto_produto' | 'imagem_categoria' | 'logotipo' | 'foto_loja' | 'anexo_financeiro';
+  /**
+   * `arquivos.entidade`: a tabela dona. Os anexos das contas (F4-B7) usam o tipo da conta (`contas_pagar`,
+   * `contas_receber`) para a permissão de ver; o `registro_id` é a conta (`contas_financeiras.id`).
+   */
+  entidade: 'produtos' | 'categorias' | 'marcas' | 'lojas' | 'contas_pagar' | 'contas_receber';
   tipos: readonly TipoArquivo[];
   limiteBytes: number;
   /** O destino é de uma loja: o envio leva `lojaId` (gravado em `arquivos.loja_id`, o escopo da SYNC 6.12). */
@@ -122,6 +125,27 @@ export const DESTINOS_ARQUIVO = {
     variantes: ['pdv_256'],
     rotulo: 'Foto da loja',
   },
+  // Os anexos das contas a pagar e a receber (ERP 14.2: boleto, nota, comprovante; F4-B7): PDF ou imagem até 10 MB,
+  // da loja da conta (o envio leva a loja; a conta que muda de loja leva os anexos junto), sem variante (não descem ao
+  // caixa).
+  conta_pagar_anexo: {
+    categoria: 'anexo_financeiro',
+    entidade: 'contas_pagar',
+    tipos: ['pdf', ...TIPOS_IMAGEM],
+    limiteBytes: 10 * MB,
+    daLoja: true,
+    variantes: [],
+    rotulo: 'Anexo da conta a pagar',
+  },
+  conta_receber_anexo: {
+    categoria: 'anexo_financeiro',
+    entidade: 'contas_receber',
+    tipos: ['pdf', ...TIPOS_IMAGEM],
+    limiteBytes: 10 * MB,
+    daLoja: true,
+    variantes: [],
+    rotulo: 'Anexo da conta a receber',
+  },
 } as const satisfies Record<string, DefinicaoDestino>;
 export type DestinoArquivo = keyof typeof DESTINOS_ARQUIVO;
 export const NOMES_DESTINO_ARQUIVO = Object.keys(DESTINOS_ARQUIVO) as [DestinoArquivo, ...DestinoArquivo[]];
@@ -138,11 +162,15 @@ export function formatarTamanhoArquivo(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
+/** O destino aceita PDF (os anexos das contas): as mensagens falam de arquivo, não de imagem. */
+const aceitaPdf = (destino: DestinoArquivo) =>
+  (DESTINOS_ARQUIVO[destino].tipos as readonly TipoArquivo[]).includes('pdf');
+
 export const mensagemTipoRecusado = (destino: DestinoArquivo) =>
-  `Envie uma imagem ${rotuloTiposAceitos(destino)}. O tipo é conferido pelo conteúdo do arquivo, não pela extensão.`;
+  `Envie ${aceitaPdf(destino) ? 'um arquivo' : 'uma imagem'} ${rotuloTiposAceitos(destino)}. O tipo é conferido pelo conteúdo do arquivo, não pela extensão.`;
 
 export const mensagemArquivoGrande = (destino: DestinoArquivo) =>
-  `Arquivo acima de ${formatarTamanhoArquivo(DESTINOS_ARQUIVO[destino].limiteBytes)}. Reduza a imagem e envie de novo.`;
+  `Arquivo acima de ${formatarTamanhoArquivo(DESTINOS_ARQUIVO[destino].limiteBytes)}. Reduza ${aceitaPdf(destino) ? 'o arquivo' : 'a imagem'} e envie de novo.`;
 
 /** A query do `POST /api/arquivos` (o corpo é o multipart com o campo `arquivo`). */
 export const envioArquivoSchema = z

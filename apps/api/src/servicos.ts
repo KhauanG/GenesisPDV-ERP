@@ -62,6 +62,7 @@ import { SaudeDetalhada } from './saude/saude-detalhada.js';
 import { ResolvedorEmpresas, type ExigenciaSchema } from './tenancy/resolvedor.js';
 import { Tenancy } from './tenancy/tenancy.js';
 import { provedorListagemVendas } from './vendas/listagem.js';
+import { provedorListagemContas } from './financeiro/contas-listagem.js';
 
 /** O banco da empresa precisa estar ao menos na última migração do journal com que esta versão foi publicada. */
 function exigenciaSchemaEmpresa(): ExigenciaSchema {
@@ -254,6 +255,8 @@ export function criarServicos(
   exportacoes.registrar(provedorCatalogoClientes());
   // A listagem de Vendas (F3-B58, decisão 285): os filtros da tela, com o acesso da tela (`vendas.exportar`).
   exportacoes.registrar(provedorListagemVendas());
+  exportacoes.registrar(provedorListagemContas('pagar'));
+  exportacoes.registrar(provedorListagemContas('receber'));
   const terminalAuth = new AutenticacaoTerminal(controle, resolvedor);
   const ativacao = new AtivacaoTerminais(controle, resolvedor, tenancy, auditoria, cifra);
   const manutencaoTerminais = new ManutencaoTerminais(controle, resolvedor, tenancy, auditoria, ativacao);

@@ -47,6 +47,7 @@ import {
   usuarioDe,
   type DepsFinanceiro,
 } from './comum.js';
+import { conferirPlanoNaLoja } from './contas-correntes.js';
 import { FORMA_DE_CREDITO, pessoaDoCreditoDaConta, recalcularCreditoPessoas } from './credito-pessoas.js';
 
 const ehDaIntegracao = (origem: string): boolean =>
@@ -99,8 +100,16 @@ export interface ContaCriada {
   parcelaIds: string[];
 }
 
-/** O plano da conta: analítico e não excluído; pela mão, também ativo e do tipo da conta (ou de valores a repassar). */
-async function conferirPlanoConta(tx: DbEmpresa, conta: NovaConta, integracao: boolean): Promise<void> {
+/**
+ * O plano da conta: analítico e não excluído; pela mão, também ativo, do tipo da conta (receita no receber, despesa no
+ * pagar, ou o passivo de valores a repassar) e permitido na loja (`planos_contas_lojas`, ERP 14.2; F4-B7: sem vínculo
+ * vale em todas). A alteração da conta (F4-B7) confere de novo quando o plano ou a loja mudam.
+ */
+export async function conferirPlanoConta(
+  tx: DbEmpresa,
+  conta: { tipo: TipoContaFinanceira; planoContasId: string; lojaId: string },
+  integracao: boolean,
+): Promise<void> {
   const [p] = await tx
     .select({ tipo: planosContas.tipo, natureza: planosContas.natureza, ativo: planosContas.ativo })
     .from(planosContas)
@@ -117,6 +126,13 @@ async function conferirPlanoConta(tx: DbEmpresa, conta: NovaConta, integracao: b
         ? 'Escolha um plano de contas de receita, analítico e ativo.'
         : 'Escolha um plano de contas de despesa, analítico e ativo.',
       { campos: { planoContasId: ['Plano de contas analítico, ativo e do tipo da conta'] } },
+    );
+  if (!integracao)
+    await conferirPlanoNaLoja(
+      tx,
+      conta.planoContasId,
+      conta.lojaId,
+      'Este plano de contas não vale na loja da conta.',
     );
 }
 
@@ -368,9 +384,15 @@ async function travaDoCredito(tx: DbEmpresa, contaId: string): Promise<string | 
 /**
  * Exclui a conta (ERP 14.2, "Exclusão": só sem baixas válidas; contas de origem automática não são excluídas por aqui):
  * exclusão lógica da conta e das parcelas. Pelo ERP, só as origens manuais; o gerador exclui a sua (o rascunho que volta,
- * o documento desfeito). Libera a chave de idempotência (a origem pode gerar a conta de novo). Auditoria `excluir`.
+ * o documento desfeito). Libera a chave de idempotência (a origem pode gerar a conta de novo). Auditoria `excluir`. Com
+ * `recusarRenegociada` (a exclusão pelo ERP), a conta com parcela Renegociada é 422 `PARCELA_RENEGOCIADA`.
  */
-export async function excluirConta(tx: DbEmpresa, deps: DepsFinanceiro, contaId: string): Promise<void> {
+export async function excluirConta(
+  tx: DbEmpresa,
+  deps: DepsFinanceiro,
+  contaId: string,
+  opcoes: { recusarRenegociada?: boolean } = {},
+): Promise<void> {
   const pessoaCredito = await travaDoCredito(tx, contaId);
   const { conta, parcelas } = await travarConta(tx, contaId);
   if (!ehIntegracao(deps) && !(ORIGENS_CONTA_EXCLUIVEL as readonly string[]).includes(conta.origem))
@@ -380,6 +402,12 @@ export async function excluirConta(tx: DbEmpresa, deps: DepsFinanceiro, contaId:
           'ORIGEM_COM_DOCUMENTO',
           'A conta gerada por um documento do ERP é desfeita pelo documento (recebimento, nota, renegociação).',
         );
+  // A exclusão pelo ERP (F4-B7): a parcela renegociada levaria o vínculo junto; conferida nas linhas já travadas.
+  if (opcoes.recusarRenegociada && parcelas.some((p) => p.situacao === 'renegociada'))
+    throw regraFinanceira(
+      'PARCELA_RENEGOCIADA',
+      'A conta tem parcela renegociada: desfaça a renegociação antes de excluir.',
+    );
   const comBaixa = await parcelasComBaixaValida(
     tx,
     parcelas.map((p) => p.id),

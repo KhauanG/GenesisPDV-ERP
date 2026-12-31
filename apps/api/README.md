@@ -12302,6 +12302,118 @@ pela recomendação, aval do dono de 24/12/2026).
        editado mantido, idempotente) e `configuracoes.spec.ts` no shared (o regex da multa, as congeladas e a
        integração).
 
+314. **Contas a pagar e a receber pelo ERP: a listagem por parcela, o lançamento, a alteração pela posição, a
+     renegociação e os anexos** (Fase 4, F4-B7; ERP 14.1–14.3, 14.5; MD 3.9.4, 3.9.5; plano da Fase 4 › F4-B7). As
+     rotas `/contas-pagar` e `/contas-receber` (`financeiro/contas.controller.ts`: uma classe feita por tipo, com as
+     permissões `contas_pagar.*` e `contas_receber.*`, sem permissão nova, F4-Q13 = D306) sobre o núcleo do F4-B3:
+     - **A listagem** (`GET /contas-*`, `financeiro/contas-listagem.ts`; `filtroContasSchema`, `ListagemContas` em
+       `packages/shared/src/financeiro/contas.ts`): **uma linha por parcela**, com o cabeçalho da conta. A **Atrasada** é
+       derivada no SQL no fuso da loja da conta (`(now() at time zone l.fuso_horario)::date`; a parcela Em aberto,
+       Parcial ou Boleto enviado que ainda deve e venceu antes de hoje na loja), nunca gravada: o mesmo fragmento
+       (`SITUACAO_EXIBIDA` e `HOJE_NA_LOJA_DA_CONTA` do `contas-listagem.ts`, sobre o `SITUACOES_EM_ABERTO` do shared)
+       na listagem e no detalhe. O dinheiro das linhas e do rodapé sai em texto pelo `decTexto` (ADR-05), como no
+       detalhe, sem passar por `number`. Os filtros: a busca
+       (o nome da pessoa pelo `pessoas.busca`, o CPF/CNPJ com 11 dígitos ou mais, a descrição e o documento), a pessoa,
+       o plano **com os filhos** (`with recursive` no `pai_id`), as situações exibidas (`situacoes=a,b`; sem o
+       parâmetro, Em aberto, Atrasada e Parcial; `todas` = sem filtro), o vencimento (sem as datas, o **mês atual no
+       fuso da empresa**, devolvido em `vencimento`; `todosVencimentos=true` tira o período), a data de pagamento (a
+       da última baixa válida), a loja (`condicoesLoja`: a não permitida é 403; a de treino fora por padrão,
+       `treino=incluir|somente`), a origem (`venda_pdv`/`venda_erp` pela venda: o caixa 0 é o ERP; `integracao` junta as
+       origens automáticas do caixa, do estorno, da devolução, do crédito e das integrações), a conta corrente das
+       baixas válidas (a original não estornada; a conta fora do alcance é 403, a mesma regra do extrato) e a forma
+       (a da parcela antes da da conta). O rodapé (`totais`) soma todas as linhas filtradas, não só a página: o total
+       é o valor líquido, o pago o abatido pelas baixas, o saldo o que ainda deve (a cancelada e a renegociada, 0).
+       A ordem padrão é o vencimento, com o desempate pela conta e o número.
+     - **A exportação** (`GET /contas-*/exportacao`, `provedorListagemContas` registrado no `servicos.ts`): o mecanismo
+       comum (na hora ou em tarefa, com a auditoria `exportar`), as mesmas condições e a mesma ordem da tela; o acesso
+       é `contas_*.exportar` ou `relatorios.exportar` com `contas_*.ver`; o `preparar` fixa o mês do Vencimento e
+       confere a conta corrente no pedido e de novo na execução.
+     - **O detalhe** (`GET /contas-*/:id`, `ContaFinanceiraDetalhe`): o cabeçalho, as parcelas (com `comBaixa`, a
+       situação exibida e o vínculo da renegociação), as parcelas que a conta renegociou (`renegociadas`, com o saldo
+       que entrou), os anexos e o que a origem deixa mudar (`edicao`, `edicaoDaOrigem` no shared). A conta é sempre de
+       uma loja (`contas_financeiras.loja_id not null`): a de loja fora das permitidas é 403 no detalhe, na alteração,
+       na exclusão, no cancelamento, na renegociação e no desfazer; a conta a pagar pela rota do receber é 404.
+     - **O lançamento** (`POST`, `financeiro/contas-servico.ts › lancarConta`; `gravacaoContaSchema`, `@CorpoGrande`
+       para as 120 parcelas): a loja permitida (403) e viva, a pessoa viva, o plano analítico, ativo, do tipo da conta
+       (ou o passivo) **e permitido na loja** (`conferirPlanoConta` do núcleo agora também confere
+       `planos_contas_lojas` pela mão, com o `conferirPlanoNaLoja` das contas correntes; a integração não passa por
+       ele), a forma viva e ativa, nunca a de consumo interno (422), com o **snapshot** da forma prevista (a conta
+       corrente, a taxa e o prazo de recebimento do cadastro, F4-Q5 = D298), e a **duplicidade provável**: a mesma
+       pessoa, o mesmo documento (sem diferença de maiúsculas e de espaços nas pontas) e o mesmo valor total numa
+       conta viva do mesmo tipo dão 409 `CONFLITO` com `detalhes: { codigo: 'DUPLICIDADE_PROVAVEL', contaId,
+       contaCodigo }`, até a tela mandar `confirmarDuplicidade: true`; sem documento não há alerta. As parcelas chegam
+       prontas da tela (o `dividirParcelas` do shared: o resto no 1º centavo, 31/01 → 28/02 → 31/03); o `valor_total` é
+       a soma dos valores. **O código de barras/PIX** é guardado como veio: o que diverge do valor líquido ou do
+       vencimento da parcela, e o que não se lê, voltam em `avisos` na resposta (`avisoCodigoPagamento`, no dia da
+       loja), sem recusar; o preenchimento da parcela vazia pelo código é da tela (F4-B9, com o mesmo
+       `lerCodigoPagamento`).
+     - **A alteração** (`PUT`, `alterarConta`; `alteracaoContaSchema`, a `versao` obrigatória, 409 `CONFLITO_VERSAO`):
+       a manual, a recorrência e a renegociação mudam tudo; as outras origens só o vencimento, o código e a
+       observação das parcelas, o plano e as observações da conta (o resto: 422 `REGRA_NEGOCIO` com
+       `detalhes.codigo = 'ORIGEM_AUTOMATICA'` e os campos travados, inclusive `parcelas.N.valor`). **As parcelas
+       vão pela posição** (o número é a posição na lista: o `uq_parcelas_financeiras_conta_numero` vale também para a
+       linha excluída): a com baixa válida, a cancelada, a quitada, a com boleto enviado e a renegociada voltam como
+       estão (senão 422 `PARCELA_COM_BAIXA` ou `PARCELA_NAO_EDITAVEL`, a mesma regra do
+       `tg_parcelas_financeiras_edicao`); a que sai do fim é excluída (só a em aberto sem baixa); a que entra no fim
+       reaproveita a linha excluída daquele número ou nasce; a `quantidade_parcelas` de todas acompanha. A
+       duplicidade é conferida de novo quando a pessoa, o documento ou o total mudam; o plano, quando o plano ou a
+       loja mudam; a forma nova grava o snapshot novo. No receber, o crédito da pessoa de antes e de depois é refeito.
+       Auditoria `editar` com as parcelas de antes e de depois.
+     - **A exclusão** (`DELETE`, `contas_*.excluir`): o `excluirConta` do núcleo (só a manual e a recorrência, sem
+       baixa válida); a conta com parcela renegociada é recusada (`PARCELA_RENEGOCIADA`: desfaça a renegociação
+       antes), conferida pelo núcleo nas parcelas já travadas (`recusarRenegociada`, só a exclusão pelo ERP): a
+       renegociação trava só as parcelas, e no pagar não há a 7300001, então a contagem antes da trava deixaria passar
+       a renegociação que terminasse no meio da exclusão. **O cancelamento da parcela** (`POST /contas-*/:id/parcelas/:parcelaId/cancelar`, `contas_*.excluir`,
+       200 com o detalhe; `cancelamentoParcelaSchema`): o `cancelarParcela` do núcleo (o motivo, a versão da
+       parcela, sem baixa, nunca a origem da integração).
+     - **A renegociação** (`POST /contas-*/renegociacoes`, `contas_*.criar` e `contas_*.editar`;
+       `financeiro/renegociacao.ts`; `renegociacaoSchema`): as parcelas (travadas em ordem de id) são do tipo da rota,
+       de lojas permitidas, de **uma só pessoa** (`PESSOAS_DIFERENTES`) e ainda devem (Em aberto, Parcial, Boleto
+       enviado; a Atrasada é uma delas; senão `PARCELA_NAO_RENEGOCIAVEL`). O total é Σ saldos + juros − desconto
+       (`totalRenegociacao`; juros ou desconto, não os dois), e a soma das parcelas novas tem de bater com ele (422 no
+       campo `parcelas`). Nasce uma conta de origem `renegociacao` (`origem_id` novo; a loja, o plano, a forma e as
+       parcelas da requisição, com as mesmas conferências do lançamento). **A forma no receber:** sem
+       `formaPagamentoId`, a conta nova herda a forma de crédito (a prazo, crédito do funcionário, boleto; a da parcela
+       antes da da conta) das parcelas renegociadas, para a dívida da caderneta continuar no crédito do cliente que
+       desce ao caixa; parcelas de formas de crédito diferentes dão 422 no campo `formaPagamentoId` (a tela escolhe); a
+       forma escolhida de propósito vale como veio (o acordo no PIX sai do crédito). As antigas ficam Renegociadas com o
+       `renegociada_em_conta_id` e saem do saldo — **a parcial guarda as baixas**, só o saldo entrou. Auditoria
+       `criar` na nova (do núcleo) e `editar` nas antigas e na nova (o saldo, os juros, o desconto). **O desfazer**
+       (`POST /contas-*/:id/desfazer-renegociacao`, as mesmas permissões): só a conta de origem `renegociacao` sem
+       baixa válida (`CONTA_COM_BAIXA`) e sem parcela renegociada de novo (`PARCELA_RENEGOCIADA`, com o código da conta
+       mais nova: na cadeia A → B → C desfaz-se C antes de B, senão C ficaria viva com a dívida que A também voltaria a
+       cobrar); exclui a conta nova e as parcelas dela e devolve cada antiga à situação pelas baixas que guarda
+       (`situacaoPelasBaixas` a partir de Em aberto: a parcial volta a Parcial). As baixas são lidas num comando
+       depois das travas das parcelas: no `read committed`, a subconsulta do mesmo comando que esperou a trava leria a
+       foto do início dele e não veria a baixa que quem segurava a parcela acabou de gravar. Auditoria
+       `excluir` na nova e `editar` nas antigas (a tabela de auditoria não tem ação própria de renegociação).
+     - **O crédito do cliente:** as gravações do receber rodam com a 7300001 (`travaVersao`), antes das travas das
+       linhas (a ordem da Fase 3); a conta de forma de crédito (a prazo, o crédito do funcionário, o boleto) refaz o
+       crédito da pessoa no lançamento (o núcleo), na alteração, na renegociação e no desfazer.
+     - **Os anexos** (`anexoIds`, até 20): os destinos novos `conta_pagar_anexo` e `conta_receber_anexo`
+       (`DESTINOS_ARQUIVO` no shared: categoria `anexo_financeiro`, entidade `contas_pagar`/`contas_receber`, PDF ou
+       imagem até 10 MB, da loja, sem variante; o envio pede `contas_*.criar` ou `contas_*.editar`, a leitura
+       `contas_*.ver` com a loja permitida). A lista é a inteira: cada id é um envio vivo do destino do tipo, da loja
+       da conta (ou da anterior, na troca de loja), sem conta ou desta conta (senão 422 no campo `anexoIds`); o que sai
+       da lista é excluído logicamente; na troca de loja os anexos vão junto (`arquivos.loja_id`).
+     - Testes: `test/integracao/contas-financeiras.test.ts` (o critério de pronto: o aluguel de 12 meses e a
+       caderneta com os filtros, a busca e os totais, o mês atual por padrão e o crédito refeito; o resto no 1º
+       centavo e 31/01 → 28/02; a Atrasada numa loja em UTC+14 e Em aberto noutra em UTC−11 com o mesmo vencimento; a
+       loja de treino; o plano com os filhos e a exportação com as linhas da tela e o 403 sem `exportar`; a alteração
+       pela posição com a parcela com baixa recusada, a que sai e a que volta reaproveitando a linha; a versão 409; a
+       exclusão e o cancelamento com baixa recusados, o cancelamento sem `excluir` 403; a origem automática com os
+       campos travados e o aviso do código; a duplicidade 409 até confirmar; o plano sintético, de receita e fora da
+       loja 422 e a loja não permitida 403; a conta de outra loja fora da listagem e 403 no detalhe, na alteração e na
+       exclusão; a forma de consumo interno (ativada, para a recusa ser a dela) e o snapshot; os anexos; no PUT, o plano
+       fora da loja ao trocar a loja ou o plano, a duplicidade 409 até confirmar, o snapshot da forma nova e o crédito
+       da pessoa de antes e de depois; a renegociação da parcial só pelo saldo, de duas pessoas recusada, a soma
+       conferida, o 403 sem `criar` e sem `editar` (na renegociação e no desfazer), o desfazer recusado com baixa e
+       passando depois do estorno, com o crédito de volta; a cadeia A → B → C com a forma herdada e o desfazer na
+       ordem; as formas de crédito diferentes (422) e o PIX escolhido; o desfazer e a exclusão no pagar que esperaram
+       a trava da parcela e veem a baixa e a renegociação gravadas no meio), `arquivos.test.ts` (os destinos
+       `conta_pagar_anexo` e `conta_receber_anexo`: o envio com `criar` ou `editar` do tipo e o 403 sem elas, a
+       leitura com `ver` do tipo e a loja, o conteúdo e a ligação pelo `anexoIds`) e `contas.spec.ts` no shared.
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

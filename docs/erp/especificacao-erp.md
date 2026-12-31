@@ -3880,6 +3880,22 @@ parcela**, **Renegociar**, **Imprimir recibo**, **Histórico**.
 | Renegociação | Seleciona parcelas em aberto da mesma pessoa → nova conta com novas parcelas (valor pode incluir juros/desconto); as antigas ficam "Renegociada" com vínculo |
 | Alerta de duplicidade | Mesmo fornecedor + mesmo documento + mesmo valor → confirmação |
 
+Implementação da API (F4-B7; README da API › decisão 314): `GET/POST /contas-pagar`, `GET/PUT/DELETE
+/contas-pagar/:id`, `POST /contas-pagar/:id/parcelas/:parcelaId/cancelar` (`contas_pagar.excluir`), `POST
+/contas-pagar/renegociacoes` e `POST /contas-pagar/:id/desfazer-renegociacao` (`contas_pagar.criar` e `.editar`) e
+`GET /contas-pagar/exportacao`; os contratos em `packages/shared/src/financeiro/contas.ts`. A listagem tem uma linha por
+parcela; a Atrasada é calculada no fuso da loja da conta; sem as datas, o Vencimento é o mês atual no fuso da empresa;
+a loja de treino fica fora por padrão; o rodapé soma total (valor líquido), pago e saldo de todas as linhas filtradas.
+A conta é sempre de uma loja (não há conta sem loja): a de loja fora das permitidas some da listagem e dá 403. O plano
+tem de ser analítico, ativo, do tipo da conta (ou Valores a repassar) e permitido na loja; a duplicidade é 409
+`DUPLICIDADE_PROVAVEL` até a confirmação. Na alteração, as parcelas vão na ordem (a posição é o número): a com baixa
+válida, a cancelada, a quitada, a com boleto enviado e a renegociada não mudam; a que sai do fim é excluída; a origem
+automática só muda vencimento, código de barras/PIX e observação das parcelas, plano e observações. A conta com parcela
+renegociada não se exclui (desfaz-se a renegociação antes). Na renegociação, a parcela parcial entra só pelo saldo e
+fica Renegociada com as baixas que tinha; o desfazer (sem baixa na conta nova e sem parcela dela renegociada de novo:
+desfaz-se antes a renegociação mais nova) devolve cada uma à situação pelas baixas. Anexos: PDF ou imagem até 10 MB,
+até 20 por conta, da loja da conta.
+
 ### 14.3 Contas a Receber
 
 **Rota**: `/financeiro/contas-receber`, `/financeiro/contas-receber/:id` · **Permissões**: `contas_receber.*`.
@@ -3899,6 +3915,13 @@ pagamento (no lugar: **Boleto/PIX de cobrança** gerado pela integração, P6), 
 cobranças mensais**. Campos extras por parcela: `taxa_valor` (taxa da administradora, de 10.2), `valor_liquido_previsto`.
 
 Ações extras: **Gerar boleto** (P6), **Enviar cobrança** (e-mail/WhatsApp com o template de 9.7), **Imprimir recibo**.
+
+Implementação da API (F4-B7; README da API › decisão 314): as mesmas rotas em `/contas-receber`, com as permissões
+`contas_receber.*`. A forma de consumo interno é recusada no lançamento; a forma prevista grava o snapshot (conta
+corrente, taxa e prazo de recebimento, F4-Q5 = D298). A conta das formas a prazo, crédito de funcionário e boleto refaz
+o crédito do cliente na mesma gravação (o lançamento, a alteração, a renegociação e o desfazer). A renegociação sem a
+forma escolhida herda a forma de crédito das parcelas renegociadas (a caderneta renegociada continua na caderneta);
+parcelas de formas de crédito diferentes pedem a escolha.
 
 #### 14.3.1 Cobranças mensais
 
@@ -3971,6 +3994,9 @@ Campo com botão **Copiar** na listagem e no formulário; QR code do PIX exibido
 
 Implementação da leitura (F4-B2; README da API › decisão 309): `lerCodigoPagamento(texto, hoje)` do `@genesis/shared`;
 o ciclo do fator de vencimento (antes ou depois de 22/02/2025) é o que fica mais perto do dia de hoje na loja.
+Na gravação da conta (F4-B7; README da API › decisão 314) o código é guardado como veio; o que diverge do valor
+líquido ou do vencimento da parcela, e o que não se lê, voltam como avisos na resposta (`avisoCodigoPagamento`), sem
+recusar. O preenchimento da parcela vazia pelo código é da tela (F4-B9).
 
 ### 14.6 Notas e Cupons Fiscais › Download de XML [P6]
 

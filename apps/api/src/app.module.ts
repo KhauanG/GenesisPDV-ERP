@@ -26,6 +26,7 @@ import { DashboardController } from './dashboard/dashboard.controller.js';
 import { ImplantacaoController } from './implantacao/implantacao.controller.js';
 import { ImportacoesController } from './importacao/importacao.controller.js';
 import { ContasCorrentesController } from './financeiro/contas-correntes.controller.js';
+import { ContasPagarController, ContasReceberController } from './financeiro/contas.controller.js';
 import { PlanosContasController } from './financeiro/planos-contas.controller.js';
 import { FormasPagamentoController } from './formas-pagamento/formas-pagamento.controller.js';
 import { CaixasController } from './lojas/caixas.controller.js';
@@ -112,6 +113,8 @@ export class AppModule {
         FormasPagamentoController,
         PlanosContasController,
         ContasCorrentesController,
+        ContasPagarController,
+        ContasReceberController,
         ConfiguracoesController,
         TemplatesController,
         PessoasController,
