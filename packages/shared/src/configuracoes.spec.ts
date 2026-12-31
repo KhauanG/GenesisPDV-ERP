@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   alterarNumeracaoVendaErpSchema,
+  CHAVE_CONTA_DESTINO_SANGRIA,
+  CHAVE_INTEGRACAO_LIGADA,
   CHAVE_NUMERACAO_PROPRIA,
   CHAVES_CONFIGURACAO_PDV,
+  CHAVES_CONGELADAS_INTEGRACAO,
   chaveLigada,
   CONFIGURACOES,
   CONFIGURACOES_POR_CHAVE,
@@ -72,8 +75,27 @@ describe('catálogo de configurações (MD 3.1.2)', () => {
     expect(tipo('pdv.troco_maximo').safeParse(500).success).toBe(false);
     expect(tipo('financeiro.multa_pct').safeParse('2.0000').success).toBe(true);
     expect(tipo('financeiro.multa_pct').safeParse('3').success).toBe(false);
+    // F4-B6: o teto é 2,0000 (o regex de antes aceitava até 2,9999).
+    for (const ok of ['0', '0.5', '1.9999', '2', '2.0', '2.0000'])
+      expect(tipo('financeiro.multa_pct').safeParse(ok).success, ok).toBe(true);
+    for (const nao of ['2.0001', '2.5', '2.9999', '2.00001', '-1', '10', '1.', 2])
+      expect(tipo('financeiro.multa_pct').safeParse(nao).success, String(nao)).toBe(false);
     expect(tipo('geral.dia_operacional_hora_corte').safeParse('05:00').success).toBe(true);
     expect(tipo('geral.dia_operacional_hora_corte').safeParse('24:00').success).toBe(false);
+  });
+
+  it('as chaves congeladas e a integração ligada (F4-B6; F4-Q6 = D299): da empresa, fora do caixa por ora', () => {
+    const ligada = CONFIGURACOES_POR_CHAVE.get(CHAVE_INTEGRACAO_LIGADA)!;
+    expect(ligada).toMatchObject({ padrao: false, loja: false, pdv: false });
+    expect(CHAVES_CONGELADAS_INTEGRACAO).toEqual([
+      'financeiro.consolidar_vendas_quitadas',
+      'financeiro.lanca_quebra_automatica',
+    ]);
+    for (const c of CHAVES_CONGELADAS_INTEGRACAO) expect(CONFIGURACOES_POR_CHAVE.get(c)?.loja, c).toBe(false);
+    expect(CONFIGURACOES_POR_CHAVE.get(CHAVE_CONTA_DESTINO_SANGRIA)).toMatchObject({
+      loja: true,
+      pdv: false,
+    });
   });
 
   it('estoque.lote_baixa_sem_informar aceita exatamente os modos de MODOS_LOTE_BAIXA_SEM_INFORMAR (F2-B6)', () => {

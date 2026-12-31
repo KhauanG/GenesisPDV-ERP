@@ -78,6 +78,20 @@ describe('<FormularioFormaPagamento> – formas personalizadas por loja (C8b, O9
     expect(troco).not.toBeChecked();
     expect(troco).toBeDisabled();
   }, 30_000);
+
+  it('dinheiro não escolhe conta corrente: vai sempre à "Caixa – loja" (F4-B5, F4-Q3 = D296)', async () => {
+    const u = userEvent.setup();
+    simularApi(...sessao(['formas_pagamento.ver', 'formas_pagamento.criar']), opcoes);
+    renderizarComSessao(<FormularioFormaPagamento />);
+    await u.click(await screen.findByRole('tab', { name: /Financeiro/ }));
+    expect(screen.getByRole('combobox', { name: /^Conta corrente de destino/ })).toBeInTheDocument();
+    await u.click(screen.getByRole('tab', { name: /Dados/ }));
+    await u.click(screen.getByRole('combobox', { name: /^Tipo da forma/ }));
+    await u.click(await screen.findByRole('option', { name: 'Dinheiro', hidden: true }));
+    await u.click(screen.getByRole('tab', { name: /Financeiro/ }));
+    expect(screen.getByTestId('destino-dinheiro')).toHaveTextContent('Caixa – loja');
+    expect(screen.queryByRole('combobox', { name: /^Conta corrente de destino/ })).not.toBeInTheDocument();
+  }, 30_000);
 });
 
 describe('<FormularioFormaPagamento> – forma que também vale em loja alheia (ERP 10.2)', () => {

@@ -245,6 +245,18 @@ const CUPOM_CABECALHO =
   '{{loja.nome_fantasia}}\n{{loja.razao_social}}\nCNPJ {{loja.cnpj}} IE {{loja.ie}}\n{{loja.endereco}}';
 const CUPOM_RODAPE = '{{loja.frase_rodape_cupom}}\nObrigado pela preferência!';
 
+/** O recibo de contas a receber e o de contas a pagar do seed (ERP 9.7, 14.4; F4-B6): só muda a frase de abertura. */
+function reciboFinanceiro(abertura: 'Recebemos de' | 'Pagamos a'): string {
+  return (
+    '<h2>{{loja.nome_fantasia}}</h2><h1>Recibo</h1>' +
+    `<p>${abertura} {{pessoa.nome}} a quantia de <strong>{{baixa.valor}}</strong> em {{baixa.data}}, referente a ` +
+    '{{conta.descricao}}, parcela {{parcela.numero}} com vencimento em {{parcela.vencimento}}.</p>' +
+    '<p>Valor da parcela: {{parcela.valor}} – Juros: {{baixa.juros}} – Multa: {{baixa.multa}} – Desconto: ' +
+    '{{baixa.desconto}}</p><p>Forma: {{baixa.forma}} – Conta: {{baixa.conta_corrente}}</p>' +
+    '<p>Saldo restante da parcela: {{parcela.saldo_restante}}</p>'
+  );
+}
+
 /** Um template padrão de cada tipo (MD 7.12); o conteúdo é editável pela empresa em Configurações. */
 export const TEMPLATES_PADRAO = [
   { tipo: 'cupom_cabecalho', nome: 'Cabeçalho do cupom', formato: 'texto', conteudo: CUPOM_CABECALHO },
@@ -290,18 +302,24 @@ export const TEMPLATES_PADRAO = [
     conteudo: '<p>Olá, {{cliente.nome}}.</p><p>{{mensagem}}</p>',
   },
   {
+    // F4-B6: o recibo da baixa (F4-B8) com a parcela, os juros, a multa, o desconto, a forma, a conta corrente e o saldo
+    // restante. O de antes (`conteudosAnteriores`) que a empresa não editou é trocado pelo novo na pós-migração.
     tipo: 'recibo_receber',
     nome: 'Recibo de recebimento',
     formato: 'html',
-    conteudo:
+    conteudo: reciboFinanceiro('Recebemos de'),
+    conteudosAnteriores: [
       '<p>Recebemos de {{pessoa.nome}} a quantia de {{baixa.valor}} referente a {{conta.descricao}}.</p>',
+    ],
   },
   {
     tipo: 'recibo_pagar',
     nome: 'Recibo de pagamento',
     formato: 'html',
-    conteudo:
+    conteudo: reciboFinanceiro('Pagamos a'),
+    conteudosAnteriores: [
       '<p>Pagamos a {{pessoa.nome}} a quantia de {{baixa.valor}} referente a {{conta.descricao}}.</p>',
+    ],
   },
   {
     tipo: 'vale_compra',

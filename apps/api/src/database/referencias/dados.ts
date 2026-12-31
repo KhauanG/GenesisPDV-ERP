@@ -2,6 +2,8 @@
  * Referências nacionais carregadas pelo provisionamento e por `db:referencias` (MD 3.4, 7.2).
  * Fase 0: UFs e municípios completos (IBGE, arquivos ao lado); CFOPs só os usados pelos grupos e conversões padrão
  * (a tabela oficial completa entra com a fase fiscal); meios de pagamento conforme a NT vigente; bancos em destaque.
+ * Fase 4 (F4-B5): a tabela completa de bancos (`bancos.csv`, código COMPE e ISPB do Banco Central; README da API ›
+ * decisão 312), com os de `BANCOS_DESTAQUE` por cima (o nome curto e a ordem da lista).
  * Fase 1A: NCM completo (`ncms.csv`, Siscomex), `parametros_fiscais_uf` por UF (`uf/<UF>/parametros-fiscais.json`) e
  * países (só o Brasil até a tabela BACEN completa entrar com a NF-e).
  */
@@ -69,6 +71,44 @@ export const BANCOS_DESTAQUE = [
     nome: 'Banco Cooperativo do Brasil S.A.',
     nomeCurto: 'Sicoob',
     destaque: 10,
+  },
+  // F4-B5: os bancos e as adquirentes/carteiras que a loja usa como conta corrente (o repasse da maquininha, o Pix).
+  {
+    codigo: '041',
+    ispb: '92702067',
+    nome: 'Banco do Estado do Rio Grande do Sul S.A.',
+    nomeCurto: 'Banrisul',
+    destaque: 11,
+  },
+  { codigo: '208', ispb: '30306294', nome: 'Banco BTG Pactual S.A.', nomeCurto: 'BTG Pactual', destaque: 12 },
+  { codigo: '422', ispb: '58160789', nome: 'Banco Safra S.A.', nomeCurto: 'Safra', destaque: 13 },
+  {
+    codigo: '290',
+    ispb: '08561701',
+    nome: 'PagSeguro Internet Instituição de Pagamento S.A.',
+    nomeCurto: 'PagBank',
+    destaque: 14,
+  },
+  {
+    codigo: '323',
+    ispb: '10573521',
+    nome: 'Mercado Pago Instituição de Pagamento Ltda.',
+    nomeCurto: 'Mercado Pago',
+    destaque: 15,
+  },
+  {
+    codigo: '197',
+    ispb: '16501555',
+    nome: 'Stone Instituição de Pagamento S.A.',
+    nomeCurto: 'Stone',
+    destaque: 16,
+  },
+  {
+    codigo: '380',
+    ispb: '22896431',
+    nome: 'PicPay Instituição de Pagamento S.A.',
+    nomeCurto: 'PicPay',
+    destaque: 17,
   },
 ] as const;
 

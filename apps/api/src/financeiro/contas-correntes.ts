@@ -254,6 +254,33 @@ async function conferirPlanoLancamento(
   return p;
 }
 
+/**
+ * O plano vale na loja do lançamento (`planos_contas_lojas`, MD 3.9.1: sem vínculo vale em todas; ERP 14.8): o plano
+ * restrito a outras lojas é recusado, e no lançamento sem loja (a conta corrente da empresa) só o plano sem restrição
+ * entra (senão a despesa de um plano que só vale na Loja 2 cairia na Loja 1 na DRE por loja). Os vínculos com loja
+ * excluída não contam (como o `lojasDa` do plano de contas).
+ */
+async function conferirPlanoNaLoja(
+  tx: DbEmpresa,
+  planoContasId: string,
+  lojaId: string | null,
+): Promise<void> {
+  const { rows } = await tx.execute<{ restrito: boolean; na_loja: boolean }>(sql`
+    select count(*) > 0 as restrito, coalesce(bool_or(pl.loja_id = ${lojaId}::uuid), false) as na_loja
+      from planos_contas_lojas pl
+      join lojas lj on lj.id = pl.loja_id and lj.excluido_em is null
+     where pl.plano_contas_id = ${planoContasId} and pl.excluido_em is null`);
+  const r = rows[0]!;
+  if (r.restrito && !r.na_loja)
+    throw new ErroApi(
+      'VALIDACAO',
+      lojaId === null
+        ? 'Este plano de contas vale só em algumas lojas: a conta corrente sem loja pede um plano que vale em todas.'
+        : 'Este plano de contas não vale na loja da conta corrente.',
+      { campos: { planoContasId: ['Plano de contas não permitido na loja'] } },
+    );
+}
+
 /** O lançamento direto numa conta corrente (ERP 14.7, "Lançamento manual"; a devolução em dinheiro, F4-B17). */
 export interface Lancamento {
   contaCorrenteId: string;
@@ -272,8 +299,9 @@ export interface Lancamento {
 /**
  * Lança um crédito (entrada) ou débito (saída) direto na conta corrente, com plano analítico (ERP 14.7): o manual vem
  * da tela, com a data não futura; a devolução em dinheiro, só do gerador. A entrada pede plano de receita ou de valores
- * a repassar, e a saída, de despesa ou de valores a repassar, na manual; o gerador usa o plano que a origem manda (a
- * devolução de vendas é dedução de receita). Auditoria `criar` no movimento, só sem a marca da integração.
+ * a repassar, e a saída, de despesa ou de valores a repassar, na manual, sempre com o plano permitido na loja da conta
+ * (`conferirPlanoNaLoja`); o gerador usa o plano que a origem manda (a devolução de vendas é dedução de receita).
+ * Auditoria `criar` no movimento, só sem a marca da integração.
  */
 export async function lancarMovimento(
   tx: DbEmpresa,
@@ -302,7 +330,9 @@ export async function lancarMovimento(
         { campos: { planoContasId: ['Plano de contas do tipo do lançamento'] } },
       );
     const conta = await travarContaCorrente(tx, l.contaCorrenteId);
-    await conferirDataNaoFutura(tx, l.data, conta.lojaId ?? l.lojaId ?? null);
+    const lojaDoLancamento = conta.lojaId ?? l.lojaId ?? null;
+    await conferirPlanoNaLoja(tx, l.planoContasId, lojaDoLancamento);
+    await conferirDataNaoFutura(tx, l.data, lojaDoLancamento);
   }
   const movimento = await gravarMovimento(tx, deps, {
     contaCorrenteId: l.contaCorrenteId,

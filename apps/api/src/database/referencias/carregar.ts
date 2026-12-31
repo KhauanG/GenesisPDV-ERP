@@ -36,6 +36,42 @@ function lerMunicipios(): Array<{ codigo: number; nome: string; uf: string }> {
     });
 }
 
+export interface LinhaBanco {
+  codigo: string;
+  ispb: string;
+  nome: string;
+  nomeCurto: string | null;
+  destaque: number | null;
+}
+
+/**
+ * Os bancos (F4-B5; README da API › decisão 312): o `bancos.csv` (cabeçalho `codigo;ispb;nome;nome_curto`, o código
+ * COMPE com 3 dígitos, gerado da lista pública de participantes do Banco Central) e, por cima, os de `BANCOS_DESTAQUE`
+ * (o nome e o nome curto deles e a ordem de destaque; o que não está no arquivo entra assim mesmo). O banco que sai do
+ * arquivo **não** é excluído: a conta corrente já gravada continua apontando para ele (`fk` em `contas_correntes`).
+ */
+export function lerBancos(caminho = join(PASTA, 'bancos.csv')): LinhaBanco[] {
+  const porCodigo = new Map<string, LinhaBanco>();
+  const linhas = readFileSync(caminho, 'utf8').split('\n');
+  if (linhas[0]?.trim() !== 'codigo;ispb;nome;nome_curto')
+    throw new Error('bancos.csv: cabeçalho inesperado');
+  linhas.slice(1).forEach((l, i) => {
+    if (!l.trim()) return;
+    const [codigo, ispb, nome, nomeCurto] = camposCsv(l.replace(/\r$/, ''));
+    if (!/^\d{3}$/.test(codigo ?? '') || !/^\d{8}$/.test(ispb ?? '') || !nome || nome.length > 120)
+      throw new Error(`bancos.csv: linha ${i + 2} fora do formato`);
+    porCodigo.set(codigo!, {
+      codigo: codigo!,
+      ispb: ispb!,
+      nome,
+      nomeCurto: nomeCurto ? nomeCurto.slice(0, 40) : null,
+      destaque: null,
+    });
+  });
+  for (const b of BANCOS_DESTAQUE) porCodigo.set(b.codigo, { ...b });
+  return [...porCodigo.values()].sort((a, b) => a.codigo.localeCompare(b.codigo));
+}
+
 /**
  * Data da Nomenclatura que o `ncms.csv` versionado traz ("vigente em", decisão 41). **Atualize junto com o arquivo**:
  * é o que decide, na carga das referências, se a tabela que a plataforma aplicou numa empresa (F2-B46, decisão 193)
@@ -395,6 +431,7 @@ export async function carregarReferencias(
 ): Promise<ResumoReferencias> {
   const ufs = lerUfs();
   const municipios = lerMunicipios();
+  const bancos = lerBancos();
   let alteradas = 0;
   alteradas += await upsert(
     cliente,
@@ -448,7 +485,7 @@ export async function carregarReferencias(
       { nome: 'nome_curto', tipo: 'varchar' },
       { nome: 'destaque', tipo: 'smallint' },
     ],
-    BANCOS_DESTAQUE.map((b) => [b.codigo, b.ispb, b.nome, b.nomeCurto, b.destaque]),
+    bancos.map((b) => [b.codigo, b.ispb, b.nome, b.nomeCurto, b.destaque]),
   );
   alteradas += await upsert(
     cliente,
@@ -510,7 +547,7 @@ export async function carregarReferencias(
     municipios: municipios.length,
     cfops: CFOPS_BASE.length,
     meiosPagamento: MEIOS_PAGAMENTO_FISCAIS.length,
-    bancos: BANCOS_DESTAQUE.length,
+    bancos: bancos.length,
     tiposMovimento: TIPOS_MOVIMENTO_ESTOQUE.length,
     permissoes: PERMISSOES.length,
     paises: PAISES.length,

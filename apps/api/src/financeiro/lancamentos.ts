@@ -29,7 +29,12 @@ import {
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { garantirVersao } from '../comum/cadastro.js';
 import { ErroApi } from '../comum/erros.js';
-import { contasFinanceiras, parcelasFinanceiras, planosContas } from '../database/empresa/schema/index.js';
+import {
+  contasCorrentes,
+  contasFinanceiras,
+  parcelasFinanceiras,
+  planosContas,
+} from '../database/empresa/schema/index.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
 import {
   ehIntegracao,
@@ -163,6 +168,28 @@ function mesmoConteudo(
 }
 
 /**
+ * A conta corrente prevista viva, lida com `for key share`: a exclusão da conta corrente (F4-B5) trava a linha com
+ * `for update` e só então confere as contas previstas nela; sem a trava, a conta gravada no meio ficaria prevista numa
+ * conta corrente excluída (a exclusão é lógica: a FK não impede). Com ela, uma espera a outra. A da integração vem da
+ * forma de pagamento (que não aponta para conta excluída) e não é recusada aqui: a idempotência repete o que já gravou.
+ */
+async function conferirContaPrevista(
+  tx: DbEmpresa,
+  contaCorrenteId: string,
+  integracao: boolean,
+): Promise<void> {
+  const [c] = await tx
+    .select({ id: contasCorrentes.id })
+    .from(contasCorrentes)
+    .where(and(eq(contasCorrentes.id, contaCorrenteId), isNull(contasCorrentes.excluidoEm)))
+    .for('key share');
+  if (!c && !integracao)
+    throw new ErroApi('VALIDACAO', 'A conta corrente prevista não existe.', {
+      campos: { contaCorrentePrevistaId: ['Conta corrente inexistente'] },
+    });
+}
+
+/**
  * Cria a conta e as parcelas (MD 3.9.4, 3.9.5). O código vem da sequência; a quantidade de parcelas é a da lista (1 a
  * 120); o `valor_total` é a soma dos valores (`totalParcelas`). A conta das origens da integração só com a marca. Com
  * `origemId`, idempotente pela chave de origem. Auditoria `criar` (a da integração é do documento de origem, que o
@@ -190,6 +217,7 @@ export async function criarConta(tx: DbEmpresa, deps: DepsFinanceiro, nova: Nova
     !!nova.pessoaId &&
     (await temFormaDeCredito(tx, [nova.formaPagamentoId, ...nova.parcelas.map((p) => p.formaPagamentoId)]));
   if (credito) await exigirTravaVersao(tx);
+  if (nova.contaCorrentePrevistaId) await conferirContaPrevista(tx, nova.contaCorrentePrevistaId, integracao);
 
   const usuario = usuarioDe(deps);
   const origemId = nova.origemId ?? null;

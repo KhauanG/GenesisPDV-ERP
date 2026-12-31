@@ -721,6 +721,12 @@ novas (Padrões) só onde a `chave_sistema` não existe. Ordem: F4-B4 → F4-B5 
   entre irmãos com 409); vitest da árvore (as Categorias continuam passando) e da tela.
 - **Pronto:** o dono cria "Despesas › Fixas › Contador" e restringe a uma loja; a conta usada pela forma "Avarias" não se exclui.
 - **Depende de:** F4-B1, F4-B3.
+- **Feito (31/12/2026, PR-32; README da API › decisão 311, do ERP › decisão 138).** Desvios e acréscimos: as rotas
+  `POST /planos-contas/:id/mover` e `POST /planos-contas/reordenar` (o arrastar e soltar, como nas Categorias); a conta de sistema
+  também **não se inativa** nem muda de natureza (inativá-la pararia a integração que depende dela); a profundidade máxima de 5
+  níveis; o código do seed ocupado vira o próximo livre, o nome ocupado ganha "(padrão)" e a irmã de mesmo nome sem chave é adotada;
+  "usada numa forma" vale também para recebimento, nota de entrada e cobrança recorrente; o mover leva o prefixo novo às subcontas
+  sem lançamento. Sem migração; o plano não desce ao PDV.
 
 #### F4-B5 – Contas correntes, extrato, lançamento manual e transferência (ERP 14.7; MD 3.9.2, 3.9.3)
 - **Tamanho:** M · **Rigor:** completo (dinheiro)
@@ -750,6 +756,22 @@ novas (Padrões) só onde a `chave_sistema` não existe. Ordem: F4-B4 → F4-B5 
 - **Pronto:** o dono cadastra "Banco X – conta movimento", "Cofre – Loja 1" e "Adquirente Y", lança a tarifa do mês e transfere do cofre
   para o banco; o extrato fecha com o saldo.
 - **Depende de:** F4-B3, F4-B4.
+- **Feito (31/12/2026, PR-32; README da API › decisão 312, do ERP › decisão 139).** Desvios e acréscimos: a garantia da
+  "Caixa – loja" fica em `apps/api/src/database/seed/caixa-loja.ts` (a descrição em `financeiro/caixa-loja.ts`, comum
+  com o `lojas.controller`) e roda no `aplicarSeedEmpresa` (que a pós-migração do
+  `provisionamento.ts` já chama), com a descrição livre (" (2)") e a conta excluída por fora das telas devolvida, porque
+  a chave única conta as excluídas; a rota `GET /contas-correntes/opcoes` (os bancos, as contas que o usuário vê e os
+  planos analíticos do lançamento, sem exigir `plano_contas.ver`); a exclusão também recusada na conta destino de uma
+  forma de pagamento, na prevista de uma conta a pagar ou a receber e na destino da sangria das Configurações; a conta
+  de sistema também não se inativa nem muda de tipo ou de loja; a confirmação da inativação é o 422 `CONFIRMAR_INATIVACAO`
+  reenviado com `confirmarInativacao`; o extrato até 366 dias; a tabela de bancos em `database/referencias/bancos.csv`
+  (463 bancos da lista pública do Banco Central) com sete destaques novos (Banrisul, BTG Pactual, Safra, PagBank,
+  Mercado Pago, Stone e PicPay); da revisão: o plano do lançamento manual permitido na loja da conta (`planos_contas_lojas`,
+  a mesma regra do F4-B7; a conta sem loja só com o plano sem restrição; as opções trazem os `lojaIds` e o modal filtra), a
+  outra conta da transferência que o usuário não vê sem o id e o nome no extrato, a conta corrente referenciada lida com
+  `for key share` (a forma de pagamento e a conta prevista do `criarConta`) contra a corrida com a exclusão, e o extrato com
+  as colunas Entrada e Saída da ERP 14.7 (o link da baixa e do estorno fica para as telas do F4-B9/B10). Sem migração; nada
+  desce ao PDV.
 
 #### F4-B6 – Configurações › Financeiro e templates de recibo (ERP 9.7, 10.3.9)
 - **Tamanho:** P/M · **Rigor:** enxuto (tela de configuração)
@@ -774,6 +796,17 @@ novas (Padrões) só onde a `chave_sistema` não existe. Ordem: F4-B4 → F4-B5 
   recusadas com a integração ligada); vitest da aba e do seletor.
 - **Pronto:** o dono configura juros de 2 % ao mês, multa de 2 % e o "Cofre – Loja 1" como destino da sangria.
 - **Depende de:** F4-B5.
+- **Feito (31/12/2026, PR-32; README da API › decisão 313, do ERP › decisão 140).** Desvios e acréscimos: a
+  `financeiro.integracao_ligada` (booleana, só empresa, não desce) entra no catálogo já neste bloco, para a API e a tela
+  saberem do congelamento; a rota genérica `PUT /configuracoes` recusa qualquer valor para ela (o botão é do F4-B19), e
+  os testes a ligam direto no banco. A recusa das congeladas é 422 `REGRA_NEGOCIO` com
+  `detalhes.codigo = 'CHAVE_CONGELADA_INTEGRACAO'` e só quando o valor muda (regravar o mesmo passa). O seletor lê uma
+  rota própria, `GET /configuracoes/contas-correntes` (`configuracoes.ver`, sem o saldo), em vez das opções das contas
+  correntes (`contas_correntes.ver`), para quem configura sem ver o financeiro. Além da conta de outra loja e da inativa,
+  a API recusa a "Caixa – loja" (a sangria sai dela), na empresa uma conta de loja, e a sem loja para quem não vê todas
+  as lojas; o id grava em minúsculas (a exclusão da conta o procura por texto). O recibo novo do seed troca o anterior
+  só onde ninguém o editou (`conteudosAnteriores`). Os campos que nada lê ainda (a consolidação, a quebra, a sangria, os
+  juros, a multa e os dias de bloqueio) levam o selo "sem efeito ainda".
 
 ### PR-33 – Contas a pagar e a receber
 

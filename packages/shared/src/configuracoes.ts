@@ -59,6 +59,25 @@ type Linha = [
   opcoes?: { loja?: boolean; pdv?: boolean; segredo?: boolean; padraoUf?: string },
 ];
 
+/** F4-Q6 (D299): a integração automática do financeiro ligada (empresa; não se desliga depois). */
+export const CHAVE_INTEGRACAO_LIGADA = 'financeiro.integracao_ligada';
+
+/**
+ * As chaves que ficam fixas depois de ligada a integração (Padrões do plano da Fase 4, "Chaves congeladas"; F4-B6): o
+ * retroativo (F4-B19) e o modo conferir refazem o financeiro do passado com elas, e trocá-las depois daria contas
+ * diferentes das que a integração online gerou. A API recusa a troca com 422 (`CODIGO_CHAVE_CONGELADA`).
+ */
+export const CHAVES_CONGELADAS_INTEGRACAO: readonly string[] = [
+  'financeiro.consolidar_vendas_quitadas',
+  'financeiro.lanca_quebra_automatica',
+];
+
+/** Código de `detalhes.codigo` do 422 da chave congelada (`detalhes.chaves` = as chaves recusadas). */
+export const CODIGO_CHAVE_CONGELADA = 'CHAVE_CONGELADA_INTEGRACAO';
+
+/** A conta corrente de destino da sangria (F4-Q3 = D296; ERP 9.7, 14.10): o tipo de campo "conta corrente" do ERP. */
+export const CHAVE_CONTA_DESTINO_SANGRIA = 'financeiro.conta_destino_sangria';
+
 const LP = { loja: true, pdv: true } as const;
 const SO_PDV = { pdv: true } as const;
 
@@ -270,10 +289,20 @@ const LINHAS: Linha[] = [
   ['tributacao.cofins_aliquota', percentual, '0', SO_PDV],
   // Financeiro
   ['financeiro.gera_boleto_automaticamente', bool, false, SO_PDV],
+  // F4-B6 (Padrões do plano da Fase 4, "Chaves congeladas"): as duas ficam fixas depois de ligada a integração
+  // (`CHAVES_CONGELADAS_INTEGRACAO`), para o retroativo e o "conferir" refazerem o mesmo financeiro.
   ['financeiro.consolidar_vendas_quitadas', umDe(['por_sessao', 'por_venda']), 'por_sessao'],
   ['financeiro.lanca_quebra_automatica', bool, false],
+  // F4-Q6 (D299): a integração automática do financeiro começa quando o dono a liga e não se desliga depois. Entra no
+  // catálogo no F4-B6 só para o congelamento das duas de cima; o PUT genérico de Configurações a recusa (ela liga pelo
+  // botão do F4-B19, com o checklist) e o F4-B15 a faz descer ao caixa.
+  [CHAVE_INTEGRACAO_LIGADA, bool, false],
   ['financeiro.juros_mes_pct', percentual, '0', SO_PDV],
-  ['financeiro.multa_pct', z.string().regex(/^(0|1|2)(\.\d{1,4})?$/), '0', SO_PDV],
+  // F4-B6 (ERP 9.7; MD 3.1.2; CDC, art. 52, § 1º): até 2,0000 % (o regex de antes aceitava 2,9999; o valor gravado
+  // acima de 2 já foi corrigido pelo passo de dados da 0036).
+  ['financeiro.multa_pct', z.string().regex(/^(0|1)(\.\d{1,4})?$|^2(\.0{1,4})?$/), '0', SO_PDV],
+  // F4-B6: a conta corrente ativa da loja (ou sem loja) para onde vai a sangria (F4-Q3 = D296); na empresa, só uma
+  // conta sem loja. A API confere ao gravar (`conferirContaDestinoSangria`).
   ['financeiro.conta_destino_sangria', uuid, null, { loja: true }],
   ['financeiro.limite_credito_padrao', dinheiro, '0.00', SO_PDV],
   ['financeiro.dias_bloqueio_atraso', inteiro(0, 3650), 30, SO_PDV],
@@ -366,6 +395,19 @@ export interface ValorConfiguracao {
    * chave gravou, o atalho não ligou, e o ERP avisa com o botão para a tabela de atalhos.
    */
   atalhoOcupado?: { tecla: string; acao: string };
+}
+
+/**
+ * Uma conta do seletor "conta corrente" das Configurações (F4-B6; `GET /configuracoes/contas-correntes[?lojaId=]`,
+ * com `configuracoes.ver`): as contas correntes vivas da loja pedida e as sem loja (estas só para quem vê todas as
+ * lojas, ERP 14.7), sem a "Caixa – loja" (a sangria sai dela). Sem `lojaId`, só as sem loja (o valor da empresa vale em
+ * todas as lojas). A inativa vem junto, marcada: a tela só a mostra se já for o valor gravado.
+ */
+export interface ContaCorrenteConfiguracao {
+  id: string;
+  descricao: string;
+  lojaId: string | null;
+  ativa: boolean;
 }
 
 /**

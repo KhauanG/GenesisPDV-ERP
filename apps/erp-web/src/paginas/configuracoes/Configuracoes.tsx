@@ -35,6 +35,7 @@ import { AvisoSaida, useAvisarPendente } from '../../componentes/AvisoSaida';
 import { SeletorLoja } from '../../componentes/seletores';
 import { CamposConfiguracoes } from './CamposConfiguracoes';
 import {
+  ABA_FINANCEIRO,
   ABA_GERAL,
   ABA_PARAMETROS,
   ABA_PDV,
@@ -45,12 +46,12 @@ import {
 import { TemplatesDocumentos } from './TemplatesDocumentos';
 
 const ROTA = '/cadastros/configuracoes';
-const ABAS = ['geral', 'parametros', 'pdv', 'vendas', 'orcamentos'] as const;
+const ABAS = ['geral', 'parametros', 'pdv', 'vendas', 'orcamentos', 'financeiro'] as const;
 
 /**
  * Cadastros › Configurações (ERP 9): abas Geral, Parâmetros (PDV), PDV com a tabela de atalhos, Vendas com o "Nº da
- * próxima venda" por loja (F3-B12) e os templates da impressão da venda e do recibo, e Orçamentos com os templates do
- * orçamento (F3-B55).
+ * próxima venda" por loja (F3-B12) e os templates da impressão da venda e do recibo, Orçamentos com os templates do
+ * orçamento (F3-B55) e Financeiro com as chaves da ERP 9.7 e os templates dos recibos da baixa e do e-mail (F4-B6).
  */
 export function Configuracoes() {
   useDocumentTitle('Configurações · GenesisPDV');
@@ -85,6 +86,7 @@ export function Configuracoes() {
           <Tabs.Tab value="pdv">PDV</Tabs.Tab>
           <Tabs.Tab value="vendas">Vendas</Tabs.Tab>
           <Tabs.Tab value="orcamentos">Orçamentos</Tabs.Tab>
+          <Tabs.Tab value="financeiro">Financeiro</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="geral">
           <CamposConfiguracoes itens={ABA_GERAL} somenteLeitura={somenteLeitura} aoPendente={setCampos} />
@@ -133,10 +135,31 @@ export function Configuracoes() {
             aoPendente={setTemplates}
           />
         </Tabs.Panel>
+        <Tabs.Panel value="financeiro">
+          <Stack gap="lg">
+            <CamposConfiguracoes
+              itens={ABA_FINANCEIRO}
+              somenteLeitura={somenteLeitura}
+              aoPendente={setCampos}
+            />
+            <TemplatesDocumentos
+              tipos={['recibo_receber', 'recibo_pagar', 'email_cliente']}
+              titulo="Templates dos recibos e do e-mail ao cliente"
+              ajuda={
+                'O "Imprimir recibo" da baixa de contas a receber usa o template padrão de "Recibo de contas a ' +
+                'receber" da loja da conta (ou o de todas as lojas), e o da baixa de contas a pagar, o de "Recibo de ' +
+                'contas a pagar". O "E-mail ao cliente" fica guardado, sem envio por ora: a cobrança por e-mail vem ' +
+                'com o boleto e o WhatsApp (Fase 7).'
+              }
+              somenteLeitura={somenteLeitura}
+              aoPendente={setTemplates}
+            />
+          </Stack>
+        </Tabs.Panel>
       </Tabs>
       <Text size="xs" c="dimmed">
-        As abas Ordem de Serviço, Fiscal, Tributação, Financeiro e CFOP&apos;s entram com as fases que usam
-        essas configurações. Valores por loja: Lojas › Parâmetros.
+        As abas Ordem de Serviço, Fiscal, Tributação e CFOP&apos;s entram com as fases que usam essas
+        configurações. Valores por loja: Lojas › Parâmetros.
       </Text>
       <AvisoSaida
         ativo={campos || outro || templates}

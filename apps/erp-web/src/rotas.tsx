@@ -14,6 +14,12 @@ import { Sair } from './paginas/Sair';
 import { TrocarSenha } from './paginas/TrocarSenha';
 import { Auditoria, ROTA_AUDITORIA } from './paginas/auditoria/Auditoria';
 import { Categorias } from './paginas/categorias/Categorias';
+import {
+  FormularioContaCorrente,
+  ListaContasCorrentes,
+  ROTA_CONTAS_CORRENTES,
+} from './paginas/financeiro/ContasCorrentes';
+import { PlanoContas, ROTA_PLANO_CONTAS } from './paginas/financeiro/PlanoContas';
 import { Configuracoes } from './paginas/configuracoes/Configuracoes';
 import { Empresa } from './paginas/empresa/Empresa';
 import { FormularioAcerto, ListaAcertos } from './paginas/estoques/Acertos';
@@ -284,6 +290,22 @@ export const rotas: RouteObject[] = [
                 element: (
                   <ExigePermissao permissao="produtos.exportar" acesso={podeAbrirExportacao}>
                     <Exportacao />
+                  </ExigePermissao>
+                ),
+              },
+              // F4-B5: a aba Extrato vai na rota (`/:id/extrato`).
+              ...cadastro(
+                ROTA_CONTAS_CORRENTES,
+                'contas_correntes',
+                <ListaContasCorrentes />,
+                <FormularioContaCorrente />,
+              ),
+              {
+                // F4-B4: o `:id` (o link da Auditoria) abre o painel da conta.
+                path: `${ROTA_PLANO_CONTAS}/:id?`,
+                element: (
+                  <ExigePermissao permissao="plano_contas.ver">
+                    {comId(<PlanoContas />, ROTA_PLANO_CONTAS)}
                   </ExigePermissao>
                 ),
               },

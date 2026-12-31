@@ -2017,6 +2017,16 @@ configuração): **e-mail ao cliente** (`email_cliente`: envio de parcela/boleto
 boleto** (`recibo_remessa_boleto`), **recibo de contas a receber** (`recibo_receber`, impresso na baixa) e **recibo de
 contas a pagar** (`recibo_pagar`, impresso na baixa).
 
+> **Feito na Fase 4 (F4-B6; README da API › decisão 313, do ERP › decisão 140):** a aba com as chaves abaixo e os
+> templates `recibo_receber`, `recibo_pagar` e `email_cliente` (o `recibo_remessa_boleto` entra com o boleto, Fase 7). A
+> "Conta de destino da sangria" é um seletor das contas correntes: na loja, uma conta viva e ativa da loja ou sem loja;
+> na empresa, só sem loja; nunca a "Caixa – loja"; a API recusa as outras. Vazio na empresa: a sangria não lança nada;
+> na loja, vazio é "Herdar" (vale a conta da empresa). Depois de gravada, a conta não se exclui, não se inativa e não
+> muda para uma loja em que a regra deixaria de valer (14.7). A multa vai de 0 a 2,0000. A consolidação e a
+> quebra automática ficam **fixas depois de ligada a integração automática do financeiro**
+> (`financeiro.integracao_ligada`, que liga pelo botão próprio da aba e não se desliga; F4-Q6 = D299): a tela as
+> desabilita e a API recusa a mudança com 422. O "Gera boleto automaticamente" fica desabilitado com "Fase 7".
+
 | Campo | Chave | Tipo | Padrão | Loja | PDV | Efeito |
 |---|---|---|---|---|---|---|
 | Gera Boleto Automaticamente | `financeiro.gera_boleto_automaticamente` | booleano | Não | N | S | parcelas a receber com forma "É Boleto" geram boleto ao serem criadas (exige integração bancária, 18.12) |
@@ -2460,8 +2470,9 @@ Chaves de `configuracoes` com escopo loja (modelo 3.1.2): `integracoes.ifood.ati
 
 Lista as chaves de Configurações marcadas **Loja = S** (9.1, 9.3, 9.4, 9.7, 9.9, 9.10), cada uma com três estados: **Herdar da
 empresa** (mostra o valor herdado), **Personalizar** (campo editável). Desde a Fase 3 (F3-B12) estão todas as do
-catálogo; as das fases fiscal (9.4), financeira (9.7) e de alertas (9.3.7) aparecem desabilitadas, com a fase, e o aviso
-da versão do PDV conta só os caixas da loja. Ex.: a Loja 3 pode ter "Valor limite para
+catálogo; as das fases fiscal (9.4) e de alertas (9.3.7) aparecem desabilitadas, com a fase, e o aviso
+da versão do PDV conta só os caixas da loja; a da 9.7 (a conta de destino da sangria, seletor das contas correntes da
+loja e das sem loja) é editável desde a Fase 4 (F4-B6). Ex.: a Loja 3 pode ter "Valor limite para
 bloquear PDV e fazer sangria" = R$ 800,00 enquanto a empresa usa R$ 1.500,00. As taxas de entrega por bairro do
 delivery não são chaves: ficam na aba própria **Taxas de entrega** (10.3.11). A aba tem o
 próprio Gravar, e o **Salvar** da loja grava também os parâmetros alterados (D198).
@@ -4019,6 +4030,23 @@ saldo, e mudar o saldo inicial ou a data do saldo recalcula a conta inteira.
 
 Regras: excluir só sem movimentos; inativar com saldo ≠ 0 pede confirmação.
 
+Implementação da tela (F4-B5; README da API › decisão 312, do ERP › decisão 139): as rotas `/contas-correntes` (CRUD,
+`/:id/extrato?inicio&fim` com o saldo anterior e o saldo corrido, `/:id/lancamentos` e `/transferencias`) e a tela
+Financeiro › Contas correntes com as abas Dados e Extrato (na rota `/:id/extrato`) e os modais de lançamento e de
+transferência. A conta de outra loja não aparece (403 no detalhe, no extrato, no lançamento, na transferência, na
+alteração e na exclusão) e a sem loja só para quem vê todas as lojas; no extrato, a outra conta da transferência que o
+usuário não vê aparece como "outra conta corrente", sem link. A loja de treino fica fora da listagem por padrão. O
+extrato tem as colunas acima (Entrada e Saída sem sinal); o "Saldo anterior (antes de <início>)" não tem os movimentos
+do próprio dia do início. O link do documento da baixa e do estorno (a conta a pagar ou a receber) entra com as telas
+delas (F4-B9/B10); o da transferência e o da sessão de caixa já existem. O lançamento manual só aceita o plano que vale
+na loja da conta (14.8, `planos_contas_lojas`; a conta sem loja, só o plano sem restrição; senão 422), e o modal só
+oferece esses. A exclusão também é recusada na
+conta destino de uma forma de pagamento, na prevista de uma conta a pagar ou a receber e na destino da sangria das
+Configurações; a conta de sistema (`caixa_interno`, `caixa_loja:<loja>`) não se exclui, não se inativa e não muda de
+tipo nem de loja. A "Caixa – loja" existe em todas as lojas (a pós-migração cria a que falta, F4-Q3 = D296), e a forma
+de tipo Dinheiro não escolhe mais a conta de destino (10.2). A tabela de bancos é a FEBRABAN/COMPE completa, com os
+mais usados no topo.
+
 ### 14.8 Plano de contas
 
 **Rota**: `/financeiro/plano-contas` · **Permissões**: `plano_contas.ver`, `plano_contas.editar`.
@@ -4038,15 +4066,21 @@ Regras: excluir só sem movimentos; inativar com saldo ≠ 0 pede confirmação.
 | `ativo` | booleano | S | |
 | `ordem` | inteiro | N | |
 
-Seed: **Receitas** › Vendas (Vendas PDV, Vendas ERP, Vendas por integração), Outras receitas (Sobra de caixa, Juros
-recebidos); **Despesas** › Compra de mercadorias, Despesas fixas (Aluguel, Energia, Água, Internet/telefone, Salários e
-encargos, Pró-labore), Despesas variáveis (Taxas de cartão, Fretes, Impostos sobre vendas, Quebra de caixa,
-Manutenção, Avarias e perdas, Uso e consumo), Despesas financeiras (Juros pagos, Tarifas bancárias); **3 Valores a
-repassar** › 3.01 Gorjetas a repassar (`gorjetas_a_repassar`, taxa de serviço fora do documento fiscal). Igual ao seed
-do modelo 7.5, inclusive os códigos e as `chave_sistema`.
+Seed: **Receitas** › Vendas (Vendas PDV, Vendas ERP, Vendas por integração, Devoluções de vendas), Outras receitas
+(Sobra de caixa, Juros recebidos, Descontos obtidos); **Despesas** › Compra de mercadorias, Despesas fixas (Aluguel,
+Energia, Água, Internet/telefone, Salários e encargos, Pró-labore), Despesas variáveis (Taxas de cartão, Fretes, Impostos
+sobre vendas, Quebra de caixa, Manutenção, Avarias e perdas, Uso e consumo), Despesas financeiras (Juros pagos, Tarifas
+bancárias, Descontos concedidos); **3 Valores a repassar** › 3.01 Gorjetas a repassar (`gorjetas_a_repassar`, taxa de
+serviço fora do documento fiscal), 3.02 Créditos de clientes (`creditos_clientes`). Igual ao seed do modelo 7.5,
+inclusive os códigos e as `chave_sistema` (as quatro do F4-B4 entram nas empresas existentes só se a chave não existe).
 
-Regras: excluir conta com lançamentos é bloqueado (inativar); analítica com lançamentos não pode virar sintética nem
-receber filhas; mover não troca de raiz.
+Regras (F4-B4; README da API › decisão 311, do ERP › decisão 138): excluir conta com lançamentos é bloqueado (inativar);
+analítica com lançamentos não pode virar sintética nem receber filhas; só a sintética recebe subcontas; mover não troca
+de raiz e só vai para uma sintética; o código da conta movida e o das subcontas **sem lançamento** se refaz pela posição
+nova, e a com lançamento fica com o código (a tela avisa antes de mover); a conta usada como plano de uma forma de
+pagamento (ou de outro cadastro) e a com subcontas não se excluem; as raízes só mudam de nome; a conta de sistema
+(`chave_sistema`) não se exclui, não se inativa e não muda de natureza; até 5 níveis. Na conta nova, o código vazio é
+gerado pela API (o próximo livre sob o pai).
 
 ### 14.9 Fechamento de caixa / Troca de turno [P3]
 

@@ -50,6 +50,7 @@ import { FormularioEntidade } from '../../componentes/FormularioEntidade';
 import { Listagem, type ConfigListagem } from '../../componentes/listagem/Listagem';
 import { CamposConfiguracoes, type AcoesConfiguracoes } from '../configuracoes/CamposConfiguracoes';
 import {
+  ABA_FINANCEIRO,
   ABA_GERAL,
   ABA_PARAMETROS,
   ABA_PDV,
@@ -265,14 +266,16 @@ const CAMPOS_FISCAL = [
 ];
 const CAMPOS_ANEXOS = ['logotipoArquivoId', 'fotoArquivoId'];
 /**
- * Lojas › Parâmetros (ERP 10.3.9): toda chave Loja = S das abas (9.1, 9.3, 9.9, 9.10) e, desabilitadas com a fase, as
- * de loja da 9.4 e da 9.7 (F3-B12); a API devolve só as de loja quando recebe a loja.
+ * Lojas › Parâmetros (ERP 10.3.9): toda chave Loja = S das abas (9.1, 9.3, 9.7, 9.9, 9.10) e, desabilitadas com a
+ * fase, as de loja da 9.4 (F3-B12); a API devolve só as de loja quando recebe a loja. Da 9.7, a conta de destino da
+ * sangria (F4-B6).
  */
 export const PARAMETROS_LOJA = [
   ...ABA_GERAL,
   ...ABA_PARAMETROS,
   ...ABA_PDV,
   ...ABA_VENDAS,
+  ...ABA_FINANCEIRO,
   ...PARAMETROS_LOJA_OUTRAS_FASES,
 ];
 

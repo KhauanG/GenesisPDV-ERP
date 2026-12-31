@@ -599,17 +599,24 @@ export function FormularioFormaPagamento() {
                 />
               </Grid.Col>
               <Grid.Col span={{ base: 12, sm: 6 }}>
-                <Select
-                  label="Conta corrente de destino"
-                  placeholder="Caixa interno"
-                  clearable
-                  searchable
-                  data={(opcoes.data?.contasCorrentes ?? []).map((cc) => ({
-                    value: cc.id,
-                    label: cc.descricao,
-                  }))}
-                  {...form.getInputProps('contaCorrenteId')}
-                />
+                {v.tipoForma === 'dinheiro' ? (
+                  // F4-B5 (F4-Q3 = D296): o dinheiro vai sempre à "Caixa – loja" da loja da venda; a API limpa a coluna.
+                  <Text size="sm" mt={30} data-testid="destino-dinheiro">
+                    O dinheiro vai sempre à conta &quot;Caixa – loja&quot; da loja da venda.
+                  </Text>
+                ) : (
+                  <Select
+                    label="Conta corrente de destino"
+                    placeholder="Caixa interno"
+                    clearable
+                    searchable
+                    data={(opcoes.data?.contasCorrentes ?? []).map((cc) => ({
+                      value: cc.id,
+                      label: cc.descricao,
+                    }))}
+                    {...form.getInputProps('contaCorrenteId')}
+                  />
+                )}
               </Grid.Col>
               <Grid.Col span={{ base: 12, sm: 6 }}>
                 <Select

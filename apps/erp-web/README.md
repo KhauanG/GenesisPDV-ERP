@@ -2660,6 +2660,129 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
     "impressão e envio" também sai no orçamento salvo no caixa, e que o padrão de fábrica, sem edição, sai no layout
     próprio do caixa. Teste: `TemplatesDocumentos.test.tsx` (o texto térmico no modal, sem virar HTML).
 
+### Fase 4 – PR-32 plano de contas e contas correntes
+
+138. **O plano de contas em árvore e o componente de árvore das telas** (Fase 4, F4-B4; ERP 14.8; README da API ›
+     decisão 311). Financeiro › Plano de contas (`paginas/financeiro/PlanoContas.tsx`, rota `/financeiro/plano-contas`
+     e `/:id`, que o link "Registro" da Auditoria abre no painel da conta, com o `ExigeIdValido` da decisão 85 (o `:id?`
+     opcional entra no `IdDaRota.test.tsx`); `pronto: true` no menu; `planos_contas` em
+     `FORMULARIOS_AUDITORIA`).
+     - **O componente de árvore** (`componentes/arvore/`): o `Arvore.tsx` desenha a árvore montada (recuo por nível,
+       expandir/recolher, a linha clicável, o menu de ações de cada nó por `acoes`, o conteúdo da linha por `conteudo`) e
+       o arrastar e soltar (soltar sobre um nó o põe dentro dele; a faixa entre dois reordena), e só avisa a soltura; o
+       `soltura.ts` planeja o que gravar (`planejarSolturaArvore`: o `mover` e o `reordenar`, o ciclo, o limite de níveis
+       e o nome repetido) com as `RegrasArvore` de cada tela, que podem trazer a recusa própria. As **Categorias passam a
+       usá-lo sem mudar o comportamento** (decisão 78): o `paginas/categorias/soltura.ts` vira o adaptador com a mesma
+       assinatura (`planejarSoltura`, `irmasNaOrdem`, o plano com `categoriaPaiId`), e os `data-testid`, os rótulos e as
+       mensagens são os mesmos (os testes das Categorias passam como estavam).
+     - **A tela:** as três raízes fixas com o código de cada conta (a sintética em negrito, a inativa riscada, os selos
+       "Sistema" e "N lojas"); a busca pelo nome ou pelo começo do código; o **seletor de loja** ("Todas as lojas" ou uma)
+       que mostra só as contas que valem nela (as sem restrição valem em todas) com os ancestrais. Com a busca ou a loja
+       preenchidas não se arrasta (a árvore filtrada esconde irmãs).
+     - **O menu de contexto (⋮):** Adicionar subconta (só na sintética e abaixo de 5 níveis), Editar, Inativar/Reativar
+       (não nas raízes nem na conta de sistema ativa), Subir/Descer (o arrastar pelo teclado) e Excluir, que fica
+       desligado com o motivo (`title`) quando a API recusaria: raiz, conta de sistema, com subcontas, com lançamento ou
+       usada numa forma de pagamento ou em outro cadastro (a API confere tudo de novo).
+     - **O painel lateral:** "Nova conta" mostra o pai e deixa o código vazio ("Gerado pela posição"; a API dá o
+       próximo livre), com a dica do prefixo; Editar mostra o código, o nome, a natureza (Sintética/Analítica, travada
+       na raiz, na conta de sistema, na sintética com subcontas e na analítica com lançamento ou em uso), Ativa e as
+       lojas (vazio = todas; a loja fora do acesso do usuário aparece como "Loja sem acesso" e deixa o painel só
+       leitura, como nas formas de pagamento, decisão 40). A conta com lançamento avisa que o código fica como está (também
+       se ela for movida), que não se exclui e que não vira sintética, e trava o campo do código. A raiz avisa que só o
+       nome muda. O painel remonta a cada versão nova da conta (a árvore recarregada é a fonte).
+     - **Arrastar e soltar:** as recusas que a tela já sabe (a raiz não se move, outra raiz, o pai analítico, o ciclo,
+       os 5 níveis, o nome repetido) aparecem sem chamar a API. A raiz se arrasta como qualquer linha (o componente não
+       tem `podeArrastar` por nó), e solta antes ou depois de outra raiz o pai não muda, então o `recusar` das regras
+       não roda: a tela recusa a raiz arrastada antes de planejar (senão mandava o `reordenar` com `paiId` nulo e
+       mostrava o 422 da validação). Ao mudar de pai, a tela **pede a confirmação** dizendo
+       que o código da conta e o das subcontas sem lançamento é refeito pela posição nova e que as com lançamento ficam
+       com o que têm; depois grava o `mover` e o `reordenar` como nas Categorias (o 409 do segundo passo recarrega).
+     - Testes: `PlanoContas.test.tsx` ("Despesas › Fixas › Contador" pelo menu, o código vazio e a loja no corpo do
+       POST; o filtro por loja que esconde a conta restrita a outra e desliga o arrastar; o Excluir desligado na conta
+       de sistema e na usada numa forma, e o DELETE da livre; o aviso e o código travado da conta com lançamento, aberto
+       pelo `:id` da rota; a soltura em outra raiz recusada sem a API e a confirmação antes do mover com o corpo; a
+       raiz solta antes de outra raiz recusada sem a API; sem `plano_contas.editar`, sem menu e sem arrastar), e os de
+       Categorias (`Categorias.test.tsx`, `soltura.test.ts`)
+       sem mudança.
+
+139. **As contas correntes: listagem, cadastro, extrato, lançamento manual e transferência** (Fase 4, F4-B5; ERP 14.7;
+     README da API › decisão 312). Financeiro › Contas correntes (`paginas/financeiro/ContasCorrentes.tsx`, rotas
+     `/financeiro/contas-correntes`, `/novo` e `/:id/:aba?`; `pronto: true` no menu; `contas_correntes` em
+     `FORMULARIOS_AUDITORIA`, o movimento não tem tela própria e aparece no extrato).
+     - **A listagem:** Descrição, Banco (código e nome curto), Saldo atual (o negativo em vermelho), Tipo, Loja (a conta
+       sem loja aparece como "Todas (sem loja)") e Ativa; os filtros Descrição, Tipo, Loja (uma seleção comum, não o
+       filtro `loja` do cabeçalho, que esconderia as contas sem loja), Situação (Ativas de padrão) e o de treino dos
+       Padrões. A API já não manda a conta de outra loja nem a sem loja para quem não vê todas.
+     - **A aba Dados:** Descrição, Tipo, Loja (vazio = "Todas (sem loja)", só para quem vê todas as lojas; os outros
+       começam na primeira loja deles e não limpam o campo), e, fora do caixa, o Banco (a tabela completa, com busca
+       pelo código ou pelo nome), agência, conta, os dígitos, carteira, convênio e chave Pix; o caixa não mostra nem manda
+       o banco (o escolhido antes de trocar o tipo não vai). Saldo inicial (aceita negativo, digitado com vírgula),
+       Data do saldo (os movimentos antes dela não contam) e o Saldo atual. A conta de sistema avisa e trava o tipo, a
+       loja e a situação; a conta com movimento diz que não se exclui, e o Excluir só aparece na sem movimento e fora do
+       sistema.
+     - **A inativação com saldo:** a API recusa com `CONFIRMAR_INATIVACAO`; a tela abre "Inativar conta com saldo" com
+       a mensagem dela (o valor) e, confirmado, reenvia o mesmo corpo com `confirmarInativacao: true`, como o
+       confirmar-e-reenviar das Formas de pagamento e dos Grupos de preço. Esse 422 não aparece como erro do formulário.
+     - **A aba Extrato** (de consulta, na rota `/:id/extrato`, para o link da transferência abrir o extrato da outra
+       conta): o período De/Até (o mês corrente até hoje de padrão; o início depois do fim avisa e não consulta), o
+       "Saldo anterior (antes de <início>)" (sem os movimentos do próprio dia do início, que aparecem nas linhas), o
+       saldo inicial e a data dele, a tabela com as colunas da ERP 14.7: Data, Descrição (e quem lançou),
+       Documento/origem (a transferência com o link para o extrato da outra conta; a outra conta que o usuário não vê
+       aparece como "outra conta corrente", sem link; a sangria e o reforço com o link para o fechamento de caixa),
+       Plano de contas, Entrada e Saída (o valor sem sinal na coluna da natureza, a saída em vermelho) e Saldo; a linha
+       anterior à data do saldo fica apagada, com o selo "Antes da data do saldo" e sem saldo. Os totais de entradas,
+       saídas (sem sinal: o mês sem saída mostra "R$ 0,00", não "-0,00") e o saldo final embaixo. O link da baixa e do
+       estorno para a conta a pagar ou a receber (a API já manda `contaFinanceiraId` e `contaFinanceiraTipo`) entra com
+       as telas delas, no F4-B9/B10; até lá nenhuma rota grava baixa, então essa linha ainda não aparece.
+     - **Lançamento manual** e **Transferência** (botões do extrato, só com `contas_correntes.lancar` e a conta ativa):
+       o modal do lançamento escolhe Débito (sai) ou Crédito (entra), e o Plano de contas mostra só os analíticos ativos
+       desse tipo (despesa no débito, receita no crédito, passivo nos dois; trocar a natureza limpa o plano) e que valem
+       na loja da conta (ERP 14.8, `planoValeNaLoja` com os `lojaIds` das opções: a conta de uma loja oferece os sem
+       restrição e os dessa loja, a sem loja só os sem restrição; a API confere de novo com 422); o da
+       transferência escolhe o destino entre as outras contas ativas que o usuário vê. Valor com vírgula, data até hoje,
+       descrição; os erros da API voltam no campo. Gravado, a listagem, o detalhe (o saldo), o extrato e as opções são
+       relidos.
+     - **Formas de pagamento:** a forma de tipo Dinheiro não mostra mais "Conta corrente de destino" e explica que o
+       dinheiro vai sempre à conta "Caixa – loja" da loja da venda (F4-Q3 = D296; a API grava a coluna nula).
+     - Testes: `ContasCorrentes.test.tsx` (a listagem com as colunas e a sem loja; o cadastro do "Banco X – conta
+       movimento" com o banco da lista e o saldo com vírgula; o caixa sem banco; a inativação com saldo que pergunta e
+       reenvia; a conta de sistema travada e sem Excluir; a com movimento sem Excluir; a sem movimento com Excluir, e sem
+       ele quando falta `contas_correntes.excluir`; o extrato com o "antes de" do saldo anterior, as colunas na ordem da
+       ERP 14.7 com Entrada e Saída sem sinal, a linha anterior à data do saldo marcada, o link da transferência, a outra
+       conta sem acesso sem link e os totais; o mês sem saída com "Saídas: R$ 0,00"; o lançamento com os planos pela
+       natureza e pela loja da conta (a sem loja sem os restritos; a de uma loja com os dela e sem os da outra); a
+       transferência sem a própria conta no destino; sem `contas_correntes.lancar`, sem os botões) e o caso
+       do dinheiro em `FormasPagamento.test.tsx`.
+140. **Configurações › Financeiro e o campo "conta corrente"** (Fase 4, F4-B6; ERP 9.7 e 10.3.9; README da API ›
+     decisão 313). A aba **Financeiro** (`/cadastros/configuracoes/financeiro`) com a `ABA_FINANCEIRO` de `rotulos.ts`
+     nos blocos Integração das vendas (a consolidação das vendas quitadas e a quebra automática), Caixa (a conta de
+     destino da sangria), Contas a receber (juros ao mês e multa), Crédito do cliente (limite padrão e dias de atraso
+     para bloquear) e Boleto (o "Gera boleto automaticamente" desabilitado com "Fase 7"), e os templates
+     `recibo_receber`, `recibo_pagar` e `email_cliente` pelo `TemplatesDocumentos` (o e-mail fica guardado, sem envio
+     nesta fase). O que nada lê ainda leva o selo "sem efeito ainda" (decisão 91) com o bloco que o liga. A nota do pé
+     da página tira o "Financeiro" das abas que faltam.
+     - **O tipo de campo `contaCorrente`** (`CamposConfiguracoes.tsx`): um `Select` com busca e "Nenhuma" (limpar grava
+       nulo: na empresa, sem conta; em Lojas › Parâmetros, nulo é "Herdar" e a loja volta à conta da empresa, e a ajuda
+       do campo diz isso) que lê `GET /configuracoes/contas-correntes` com a loja (Lojas › Parâmetros: as da loja e as sem loja) ou
+       sem ela (a aba da empresa: só as sem loja), quando algum campo visível é desse tipo. Oferece só as ativas; a
+       inativa aparece, marcada "(inativa)", só se for a gravada, e o valor que a lista não traz (a conta sem loja para
+       quem não vê todas as lojas) aparece como "Conta fora do seu acesso", nunca como o id (`opcoesContaCorrente`). O
+       erro da API (outra loja, inativa) volta no campo.
+     - **Lojas › Parâmetros:** a `financeiro.conta_destino_sangria` sai de `PARAMETROS_LOJA_OUTRAS_FASES` (deixa o
+       "Fase 4") e entra pela `ABA_FINANCEIRO` (que só tem ela com Loja = S).
+     - **A multa** tem `maximo: 2` (`RotuloConfiguracao.maximo`, o teto do `NumberInput` de percentual); a API confere
+       de novo.
+     - **As chaves congeladas** (`congelaComIntegracao`): com a `financeiro.integracao_ligada` verdadeira (vem no grupo
+       `financeiro` da leitura), a consolidação e a quebra automática ficam desabilitadas com a explicação "Fixa desde que
+       a integração automática do financeiro foi ligada…"; a API recusa com 422 de todo jeito. A integração ligada não é
+       um campo da aba: liga pelo botão próprio (F4-B19).
+     - Testes: `Financeiro.test.tsx` (a aba com todas as `financeiro.*` do catálogo menos a integração, o boleto pela
+       Fase 7 e as duas congeladas; a conta da sangria em Lojas › Parâmetros sem a fase; as opções do seletor com a
+       inativa só quando gravada e a fora do acesso; a aba nas Configurações gravando juros e multa de 2 % com o teto de
+       2 e os templates dos três tipos; em Lojas › Parâmetros, o "Cofre – Loja 1" pelo seletor com a loja, sem a
+       inativa e com a sem loja; o erro da API no campo; as congeladas desabilitadas com o aviso só com a integração
+       ligada).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar
