@@ -43,6 +43,8 @@ import { BadgeSituacao, CopiarCodigo } from './contas-comum';
  * sobra) aparece em vermelho e a gravação espera. A parcela **fixa** (com baixa válida ou fora de Em aberto) não muda
  * nem sai do lugar (a posição é o número dela na API). O código de barras/PIX (o pagar) preenche o valor e o vencimento
  * vazios pelo `preenchimentoPeloCodigo` e avisa a divergência pelo `avisoCodigoPagamento` (o mesmo texto da API).
+ * O "Gerar financeiro?" das entradas (F4-B13; README do ERP › decisão 146) usa a grade `simples` (vencimento, valor e
+ * código: sem acréscimo, desconto nem observação, que o documento não guarda) e o gerador de 1 a 60 parcelas.
  */
 
 export interface LinhaParcela {
@@ -268,6 +270,8 @@ export interface PropsGradeParcelas {
   hoje: string;
   /** A parcela fixa que sairia ou mudaria de lugar (a grade recusa e avisa). */
   aoRecusar?: (mensagem: string) => void;
+  /** Só vencimento, valor e código (as entradas de mercadoria, F4-B13): sem acréscimo, desconto e observação. */
+  simples?: boolean;
 }
 
 export function GradeParcelas(p: PropsGradeParcelas) {
@@ -301,25 +305,31 @@ export function GradeParcelas(p: PropsGradeParcelas) {
         <CampoTexto campo={campo} valor={valor} aoMudar={mudar} travado={linha.fixa} />
       ),
     },
-    ...(['valor', 'acrescimo', 'desconto'] as const).map((c): ColunaGrade<LinhaParcela> => ({
-      campo: c,
-      rotulo: c === 'valor' ? 'Valor' : c === 'acrescimo' ? 'Acréscimo' : 'Desconto',
-      tipo: 'dinheiro',
-      largura: 110,
-      editor: ({ linha, valor, aoMudar: mudar, campo }) => (
-        <CampoTexto campo={campo} valor={valor} aoMudar={mudar} travado={travaValor(linha)} numerico />
-      ),
-    })),
-    {
-      campo: 'chave',
-      rotulo: 'Líquido',
-      tipo: 'leitura',
-      largura: 110,
-      formato: (l) => {
-        const v = liquidoDaLinha(l);
-        return v === null ? '—' : reais(v);
-      },
-    },
+    ...(p.simples ? (['valor'] as const) : (['valor', 'acrescimo', 'desconto'] as const)).map(
+      (c): ColunaGrade<LinhaParcela> => ({
+        campo: c,
+        rotulo: c === 'valor' ? 'Valor' : c === 'acrescimo' ? 'Acréscimo' : 'Desconto',
+        tipo: 'dinheiro',
+        largura: 110,
+        editor: ({ linha, valor, aoMudar: mudar, campo }) => (
+          <CampoTexto campo={campo} valor={valor} aoMudar={mudar} travado={travaValor(linha)} numerico />
+        ),
+      }),
+    ),
+    ...(p.simples
+      ? []
+      : [
+          {
+            campo: 'chave',
+            rotulo: 'Líquido',
+            tipo: 'leitura',
+            largura: 110,
+            formato: (l) => {
+              const v = liquidoDaLinha(l);
+              return v === null ? '—' : reais(v);
+            },
+          } satisfies ColunaGrade<LinhaParcela>,
+        ]),
     ...(comCodigo
       ? [
           {
@@ -359,15 +369,19 @@ export function GradeParcelas(p: PropsGradeParcelas) {
           } satisfies ColunaGrade<LinhaParcela>,
         ]
       : []),
-    {
-      campo: 'observacao',
-      rotulo: 'Observação',
-      tipo: 'texto',
-      largura: 180,
-      editor: ({ linha, valor, aoMudar: mudar, campo }) => (
-        <CampoTexto campo={campo} valor={valor} aoMudar={mudar} travado={linha.fixa} />
-      ),
-    },
+    ...(p.simples
+      ? []
+      : [
+          {
+            campo: 'observacao',
+            rotulo: 'Observação',
+            tipo: 'texto',
+            largura: 180,
+            editor: ({ linha, valor, aoMudar: mudar, campo }) => (
+              <CampoTexto campo={campo} valor={valor} aoMudar={mudar} travado={linha.fixa} />
+            ),
+          } satisfies ColunaGrade<LinhaParcela>,
+        ]),
     ...(p.comSituacao
       ? [
           {
@@ -448,12 +462,18 @@ export type IntervaloGerador = 'mensal' | 'quinzenal' | 'dias';
  * O gerador de parcelas (ERP 14.2, "Lançar múltiplas parcelas"): a quantidade (2 a 120), o primeiro vencimento, o
  * intervalo (mensal no mesmo dia, quinzenal ou a cada N dias) e o valor (o total a dividir ou o valor de cada parcela).
  * A divisão é a do shared (`dividirParcelas`: os centavos que sobram vão para a primeira; o mês curto cai no último dia).
+ * O das entradas de mercadoria (F4-B13) vai de 1 a 60, sem o quinzenal, e divide o total geral (`somenteTotal`).
  */
 export function GeradorParcelas({
   vencimentoPadrao,
   totalPadrao = '',
   aoGerar,
   somenteTotal = false,
+  minimo = 2,
+  maximo = PARCELAS_MAXIMO_CONTA,
+  quantidadePadrao = 2,
+  semQuinzenal = false,
+  rotuloTotal,
 }: {
   vencimentoPadrao: string;
   totalPadrao?: string;
@@ -461,8 +481,15 @@ export function GeradorParcelas({
   aoGerar: (linhas: LinhaParcela[], total: string) => void;
   /** Só o total a dividir (a renegociação, que já sabe o total). */
   somenteTotal?: boolean;
+  minimo?: number;
+  maximo?: number;
+  quantidadePadrao?: number;
+  /** Só mensal e a cada N dias (ERP 13.3, o intervalo do "Gerar financeiro?"). */
+  semQuinzenal?: boolean;
+  /** Com `somenteTotal`, o total a dividir mostrado ao lado ("Total geral: R$ …"). */
+  rotuloTotal?: string;
 }) {
-  const [quantidade, setQuantidade] = useState<number | string>(2);
+  const [quantidade, setQuantidade] = useState<number | string>(quantidadePadrao);
   const [primeiro, setPrimeiro] = useState(vencimentoPadrao);
   const [intervalo, setIntervalo] = useState<IntervaloGerador>('mensal');
   const [dias, setDias] = useState<number | string>(30);
@@ -473,8 +500,8 @@ export function GeradorParcelas({
   function gerar() {
     setErro(null);
     const n = Number(quantidade);
-    if (!Number.isInteger(n) || n < 1 || n > PARCELAS_MAXIMO_CONTA) {
-      setErro(`Informe de 1 a ${PARCELAS_MAXIMO_CONTA} parcelas`);
+    if (!Number.isInteger(n) || n < 1 || n > maximo) {
+      setErro(`Informe de 1 a ${maximo} parcelas`);
       return;
     }
     const v = textoDecimal(somenteTotal ? totalPadrao : valor);
@@ -509,8 +536,8 @@ export function GeradorParcelas({
         <Grid.Col span={{ base: 6, sm: 2 }}>
           <NumberInput
             label="Quantidade"
-            min={2}
-            max={PARCELAS_MAXIMO_CONTA}
+            min={minimo}
+            max={maximo}
             allowDecimal={false}
             value={quantidade}
             onChange={setQuantidade}
@@ -532,7 +559,7 @@ export function GeradorParcelas({
             onChange={(v) => v && setIntervalo(v as IntervaloGerador)}
             data={[
               { value: 'mensal', label: 'Mensal (mesmo dia)' },
-              { value: 'quinzenal', label: `Quinzenal (${DIAS_QUINZENA} dias)` },
+              ...(semQuinzenal ? [] : [{ value: 'quinzenal', label: `Quinzenal (${DIAS_QUINZENA} dias)` }]),
               { value: 'dias', label: 'A cada N dias' },
             ]}
           />
@@ -571,6 +598,13 @@ export function GeradorParcelas({
               />
             </Grid.Col>
           </>
+        )}
+        {somenteTotal && rotuloTotal && (
+          <Grid.Col span={{ base: 6, sm: 'content' }}>
+            <Text size="sm" pb={8}>
+              {rotuloTotal}
+            </Text>
+          </Grid.Col>
         )}
         <Grid.Col span={{ base: 6, sm: 'content' }}>
           <Button variant="light" onClick={gerar}>

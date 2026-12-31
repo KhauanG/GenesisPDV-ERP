@@ -30,11 +30,12 @@ export const API_CONTAS: Record<TipoContaFinanceira, string> = {
 export const recursoConta = (tipo: TipoContaFinanceira) => RECURSO_CONTAS[tipo];
 
 /** Os planos, as formas e as contas correntes que os filtros e o formulário mostram (`contas_*.ver`). */
-export function useOpcoesContas(tipo: TipoContaFinanceira) {
+export function useOpcoesContas(tipo: TipoContaFinanceira, ativo = true) {
   return useQuery({
     queryKey: [recursoConta(tipo), 'opcoes'],
     queryFn: ({ signal }) => apiErp.get<OpcoesContas>(`${API_CONTAS[tipo]}/opcoes`, { sinal: signal }),
     staleTime: 60_000,
+    enabled: ativo,
   });
 }
 

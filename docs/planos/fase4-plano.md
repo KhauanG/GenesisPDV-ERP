@@ -1045,6 +1045,19 @@ Ordem: F4-B12 → F4-B13 → F4-B14.
   gerar depois de movimentado; a reaplicação idempotente); `recalcular-saldos` idêntico (o estoque não muda); vitest do bloco.
 - **Pronto:** o recebimento de R$ 1.200,00 em 3 vezes vira três parcelas em Contas a pagar, e o estorno do recebimento as cancela.
 - **Depende de:** F4-B7.
+- **Feito** (README da API › decisão 320, do ERP › decisão 146): a lógica em `apps/api/src/entradas/financeiro-entrada.ts`
+  (conferir o bloco do rascunho, gerar a conta, estornar e o detalhe), pronta para a NF-e do F4-B14; o
+  `entrada.ts` não mudou (o Movimentar e o Estornar do recebimento chamam o financeiro em `recebimentos.ts`). O bloco
+  do ERP ficou em `paginas/estoques/FinanceiroEntrada.tsx` (o `Recebimentos.tsx` o usa), com a grade simples do
+  `GradeParcelas` (vencimento, valor e código) e o gerador de 1 a 60. **Além do texto do plano**: mudar o bloco do
+  rascunho pede `contas_pagar.criar` (como o "Gerar financeiro" depois), para quem só tem a permissão do recebimento
+  não lançar uma conta a pagar; quem só movimenta gera a conta que o rascunho já trazia. O estorno também recusa a
+  parcela **renegociada** ("desfaça a renegociação antes"), que o plano não cita. A conta **toda cancelada** à mão em
+  Contas a pagar (a origem `recebimento` aceita o cancelamento por parcela) conta como "sem conta": o "Gerar
+  financeiro" a exclui pelo documento e gera a nova, para não obrigar a estornar o documento inteiro só para corrigir
+  a grade. O `recalcular-saldos` idêntico do
+  item Testes é o `conferirRazaoDoBanco` (o núcleo do `db:recalcular-saldos`) no fim do teste novo
+  (`test/integracao/recebimento-financeiro.test.ts`).
 
 #### F4-B14 – NF-e de fornecedor: duplicatas viram contas a pagar (ERP 13.4)
 - **Tamanho:** M · **Rigor:** completo (importação de XML, grava e estorna documento)

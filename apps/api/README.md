@@ -12725,6 +12725,83 @@ pela recomendação, aval do dono de 24/12/2026).
        Pago Pago); a exclusão recusada com a conta a pagar; o Dashboard de um mês passado (as parcelas quitada e
        parcial, a de treino só com o filtro ou escolhida, a de outro mês fora), de um mês futuro (sem atraso) e o
        painel "Contas vencendo hoje" com as permissões.
+320. **O "Gerar financeiro?" do recebimento manual** (Fase 4, F4-B13; ERP 13.3; MD 3.8.1; F4-Q7 = D300 (A); plano da
+     Fase 4 › F4-B13). Sem migração: as colunas `gerar_financeiro`, `financeiro_plano_contas_id`,
+     `financeiro_forma_pagamento_id`, `financeiro_parcelas` (jsonb `{numero, vencimento, valor, codigo_barras_pix}`) e
+     `conta_financeira_id` já existiam, e o trigger `tg_recebimentos_imutavel` (F4-B1b) deixa mudar só elas depois de
+     movimentado. O `Esquema.g.cs` não muda e o PDV instalado não é afetado (nenhuma rota do caixa mudou; a origem
+     `recebimento` não desce). A lógica fica em `entradas/financeiro-entrada.ts`, escrita para a NF-e de entrada
+     (F4-B14, origem `nota_entrada`) usar igual.
+     - **Contrato** (`packages/shared/src/recebimentos.ts`): `financeiro` no corpo do rascunho (`financeiroEntradaSchema`,
+       padrão desmarcado: `{gerar, planoContasId, formaPagamentoId, parcelas}`, até `PARCELAS_MAXIMO_ENTRADA` = 60
+       parcelas de `{vencimento, valor > 0, codigoBarrasPix}`) e no detalhe (`FinanceiroEntradaDetalhe`, com os nomes do
+       plano e da forma, a conta gerada `{id, codigo, cancelada}` e as parcelas **lançadas pelo documento**, as do
+       bloco gravado; a situação e o vencimento atuais ficam na conta). `problemaParcelasEntrada` (a soma em decimal igual ao total
+       geral, com a mensagem que a API e o ERP mostram) e `primeiroVencimentoEntrada` (hoje + 30) são do shared.
+     - **Gravar o rascunho** (POST/PUT): o bloco marcado é conferido (`conferirFinanceiroEntrada`): o plano vazio é o
+       **"Compra de mercadorias"** (`chave_sistema = 'compra_mercadorias'`; 422 em `financeiro.planoContasId` se a
+       empresa o excluiu), e o plano passa pela mesma conferência do lançamento a pagar (`conferirPlanoConta`:
+       analítico, ativo, permitido na loja) e é **só de despesa** (ERP 13.3, "despesa analítica"): o passivo que o
+       lançamento manual aceita (os valores a repassar) fica de fora, porque tiraria a compra de mercadoria da despesa
+       na DRE (422 em `financeiro.planoContasId`, "Escolha um plano de contas de despesa…", também no Movimentar e no
+       "Gerar financeiro"); a forma, pelo snapshot das contas (viva, ativa, fora do consumo interno). Os erros vêm nos
+       campos `financeiro.*`. No **PUT**, o bloco igual ao gravado (`normalizarFinanceiroEntrada`, com o plano vazio
+       resolvido para o padrão, + `mesmoFinanceiro`) passa **sem reconferir** o cadastro: o plano ou a forma inativados
+       (ou o plano tirado da loja) depois da gravação não impedem quem só manda o bloco de volta de salvar o rascunho;
+       o Movimentar confere tudo de novo e recusa nos campos do bloco. A soma das parcelas **não** é conferida no rascunho
+       (o total muda com os itens); o desmarcado grava tudo nulo. **Permissão**: mudar o bloco (criar com ele marcado
+       ou alterar o que está gravado) pede **`contas_pagar.criar`** além da do recebimento (403 `SEM_PERMISSAO` no campo
+       `financeiro`); quem não tem pode salvar o rascunho mandando o bloco gravado como está, e o **Movimentar** de quem
+       só tem `recebimentos.movimentar` gera a conta que o rascunho já trazia (a decisão foi de quem o gravou).
+     - **Movimentar** com o bloco marcado: na mesma transação, depois de ler os itens (o rascunho sem item recusa
+       antes) e antes de conferi-los e de lançar o estoque, `gerarContaEntrada` (com um item inválido e a soma
+       divergente ao mesmo tempo, o erro que volta é o da soma; a transação desfaz tudo nos dois casos): de 1 a 60 parcelas, a soma igual ao total geral (422 `REGRA_NEGOCIO` no campo
+       `financeiro.parcelas`, `detalhes.codigo = SOMA_PARCELAS_DIVERGENTE`, e nada se move), o plano e a forma
+       conferidos de novo (podem ter mudado depois do rascunho) e a conta a pagar do fornecedor pelo núcleo
+       (`criarConta`): origem `recebimento`, `origem_id` = o recebimento, descrição "Recebimento Nº N", documento = o Cód.
+       remessa, data de lançamento = a do recebimento, competência = o mês dela, as parcelas com o código de
+       barras/PIX. A chave de idempotência do núcleo é o documento (repetir com o mesmo conteúdo devolve a mesma conta;
+       com outro, 409 `FINANCEIRO_DIVERGENTE`). O `conta_financeira_id` é gravado no mesmo UPDATE do status; a auditoria
+       do movimentar diz "conta a pagar N gerada", e a conta tem a sua `criar`.
+     - **Estornar**: antes do estoque, `estornarContaEntrada` trava a conta e as parcelas (a ordem do núcleo: a conta,
+       depois as parcelas por id; o estorno do recebimento já tinha a trava 7300001 e a linha do documento antes):
+       a parcela **renegociada** recusa (422 `PARCELA_RENEGOCIADA`, "desfaça a renegociação antes"), a com **baixa
+       válida** (inclusive parcial) recusa (422 `FINANCEIRO_COM_BAIXA`, "A conta a pagar N do recebimento Nº X tem
+       parcela paga: estorne a baixa antes de estornar o documento."); sem nenhuma das duas, as parcelas em aberto são
+       canceladas pelo `cancelarConta` com o motivo "Estorno do recebimento Nº X: <motivo>" (a auditoria `cancelar` na
+       conta), e a auditoria do estorno diz quantas foram canceladas. O `conta_financeira_id` fica (o histórico aponta a
+       conta cancelada).
+     - **`POST /recebimentos/:id/gerar-financeiro`** (F4-Q7 = D300 (A): o documento movimentado antes da Fase 4, ou sem
+       o bloco, ganha a conta à mão): `recebimentos.ver` + `contas_pagar.criar`, com a trava 7300001 e a linha do
+       documento; o corpo é `gerarFinanceiroEntradaSchema` (`versao?`, plano, forma e 1 a 60 parcelas). Só o
+       **movimentado** (o rascunho e o estornado: 422, cada um com a sua mensagem); o mesmo bloco de novo devolve o
+       detalhe sem outra conta (200; comparado com o gravado **antes** de reconferir o plano e a forma, para o clique
+       repetido não virar 422 com o plano inativado depois), outro bloco com a conta já gerada é 409
+       `FINANCEIRO_DIVERGENTE`. Grava o bloco e o `conta_financeira_id` no documento (o trigger deixa) e a auditoria
+       `editar` do recebimento ("conta a pagar N gerada depois de movimentado (K parcela(s))").
+     - **A conta toda cancelada à mão** (Contas a pagar › cancelar cada parcela, que a origem `recebimento` aceita, ERP
+       14.2): os valores da conta do documento não se editam, e o cancelamento é o caminho natural para desfazer uma
+       grade errada. A regra escolhida: a conta sem nenhuma parcela fora da Cancelada conta como **"sem conta"**. O
+       detalhe a marca `cancelada` (o ERP mostra "Cancelada" e o botão "Gerar financeiro" de novo), e o
+       `gerar-financeiro` trava a conta e as parcelas (`contaEntradaCancelada`), confere o pedido e **exclui
+       logicamente** a cancelada pelo núcleo (`excluirConta` com `peloDocumento`, a auditoria `excluir` na conta: só o
+       documento exclui a conta de origem `recebimento`/`nota_entrada`; pelo ERP continua 422 `ORIGEM_COM_DOCUMENTO`),
+       o que solta a chave de idempotência (origem, documento) antes de criar a nova; a auditoria do recebimento diz "no
+       lugar da conta toda cancelada". Cancelar só parte das parcelas mantém a conta (o pedido diferente é 409). A
+       outra saída (recusar o cancelamento manual dessas origens) obrigaria a estornar o documento inteiro, estoque e
+       custo, para corrigir só o financeiro.
+     - Testes: `test/integracao/recebimento-financeiro.test.ts` (fornecedor e valores inventados): o "pronto" do plano
+       (R$ 1.200,00 em 3 parcelas com o plano padrão e a forma PIX viram três parcelas em Contas a pagar, o movimentar
+       repetido não duplica e o estorno cancela as três com o motivo); o recebimento sem financeiro; a soma divergente
+       e o bloco sem parcelas recusados sem mover o estoque; o plano de receita, a forma de consumo interno e as 61
+       parcelas recusados; o plano de **passivo** recusado no rascunho e no gerar depois; o estorno com parcela paga
+       recusado e aceito depois do estorno da baixa, com a baixa **parcial** (`FINANCEIRO_COM_BAIXA`) e com a parcela
+       **renegociada** (`PARCELA_RENEGOCIADA`, sem mexer no estoque nem nas parcelas novas, e aceito depois de desfeita
+       a renegociação); o gerar depois de movimentado (rascunho, soma, permissão, repetição, divergência, estorno,
+       estornado) e a auditoria `editar` dele; a auditoria do movimentar com a conta; a repetição e o PUT do estoquista
+       com o plano inativado depois (200, e o Movimentar recusando); a conta toda cancelada (o 409 com parte cancelada,
+       `cancelada` no detalhe, a nova no lugar, a exclusão auditada, a repetição e o estorno) e a exclusão pelo ERP
+       recusada; as permissões do bloco; e o razão do banco conferido (`conferirRazaoDoBanco`).
 
 ## O que ainda não foi feito (Fase 0)
 

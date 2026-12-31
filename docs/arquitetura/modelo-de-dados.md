@@ -2715,8 +2715,11 @@ movimentação muda nos cadastros que descem (`saldos_estoque`, `saldos_lote`, `
   `ix_recebimentos_estoque_id_data_recebimento` e um índice por FK; `ck_recebimentos_status`;
   `ck_recebimentos_movimentacao` (`(status = 'rascunho') = (movimentado_em is null) and (status = 'estornado') =
   (estornado_em is not null)`); `ck_recebimentos_valores` (todos ≥ 0); `ck_recebimentos_financeiro`
-  (`not gerar_financeiro or financeiro_plano_contas_id is not null`). As colunas `financeiro_*` ficam gravadas e sem
-  uso até o "Gerar financeiro" (F4-B13). Imutável fora de `rascunho` (`tg_recebimentos_imutavel`, liberadas as colunas
+  (`not gerar_financeiro or financeiro_plano_contas_id is not null`). Desde o F4-B13 (README da API › decisão 320), as colunas
+  `financeiro_*` são o bloco "Gerar financeiro?" gravado com o rascunho (o plano vazio vira o `compra_mercadorias`; o
+  `financeiro_parcelas` é `[{numero, vencimento, valor, codigo_barras_pix}]`), o Movimentar gera a conta a pagar
+  (origem `recebimento`) e grava o `conta_financeira_id`, e o estorno cancela as parcelas em aberto (recusado com
+  parcela paga ou renegociada). Imutável fora de `rascunho` (`tg_recebimentos_imutavel`, liberadas as colunas
   de estorno: `status`, `estornado_em`, `estornado_por_id`, `motivo_estorno`, e desde a 0036 o `gerar_financeiro`, os
   `financeiro_*` e o `conta_financeira_id`, F4-B1b); o `estornado` é o fim, nada muda depois dele
   (`tg_recebimentos_estornado_final`, desde a migração 0024).

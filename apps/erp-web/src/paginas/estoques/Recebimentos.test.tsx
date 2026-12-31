@@ -199,6 +199,15 @@ function detalhe(parcial: Partial<RecebimentoDetalhe> = {}, status: StatusRecebi
     ],
     remessaRepetida: [],
     avisos: [],
+    financeiro: {
+      gerar: false,
+      planoContasId: null,
+      planoContasNome: null,
+      formaPagamentoId: null,
+      formaPagamentoNome: null,
+      parcelas: [],
+      conta: null,
+    },
     ...parcial,
   };
   return r;
@@ -1027,5 +1036,316 @@ describe('Recebimento manual (ERP 13.3; F2-B16)', () => {
     expect(screen.getByText(/DISTRIBUIDORA X LTDA/)).toBeInTheDocument();
     expect(screen.getByText('FD × 12 (17891149103109)')).toBeInTheDocument();
     expect(screen.getByTestId('totais-espelho')).toHaveTextContent('Total geral: R$ 612,00');
+  });
+});
+
+describe('"Gerar financeiro?" do recebimento (ERP 13.3; F4-B13)', () => {
+  const COM_FINANCEIRO = [...TODAS, 'contas_pagar.ver', 'contas_pagar.criar'];
+  const PLANO = '0190a000-0000-7000-8000-000000000091';
+  const PIX = '0190a000-0000-7000-8000-000000000092';
+  const CONTA = '0190a000-0000-7000-8000-000000000093';
+  const opcoes = ({ url }: { url: URL }) =>
+    url.pathname === '/api/contas-pagar/opcoes'
+      ? {
+          corpo: {
+            planos: [
+              {
+                id: PLANO,
+                codigo: '2.1.01',
+                nome: 'Compra de mercadorias',
+                tipo: 'despesa',
+                natureza: 'analitica',
+                paiId: null,
+                ativo: true,
+                lojaIds: [],
+              },
+              {
+                id: 'receita',
+                codigo: '1.1.01',
+                nome: 'Vendas',
+                tipo: 'receita',
+                natureza: 'analitica',
+                paiId: null,
+                ativo: true,
+                lojaIds: [],
+              },
+            ],
+            formas: [{ id: PIX, descricao: 'PIX', tipoForma: 'pix', ativa: true }],
+            contasCorrentes: [],
+          },
+        }
+      : undefined;
+  const contaGerada = {
+    gerar: true,
+    planoContasId: PLANO,
+    planoContasNome: '2.1.01 – Compra de mercadorias',
+    formaPagamentoId: PIX,
+    formaPagamentoNome: 'PIX',
+    parcelas: [
+      { numero: 1, vencimento: '2026-12-05', valor: '306.00', codigoBarrasPix: null },
+      { numero: 2, vencimento: '2027-01-05', valor: '306.00', codigoBarrasPix: null },
+    ],
+    conta: { id: CONTA, codigo: 5, cancelada: false },
+  };
+
+  it('rascunho: marcar gera a parcela única do total geral; o gerador divide, e a soma diferente não movimenta', async () => {
+    const usuario = userEvent.setup();
+    // O item com o id de verdade (o regravar confere o uuid).
+    const rascunho = detalhe();
+    rascunho.itens = rascunho.itens.map((i) => ({ ...i, id: '0190a000-0000-7000-8000-000000000081' }));
+    const { chamadas } = simularApi(
+      ...sessao(COM_FINANCEIRO),
+      ...referencias,
+      opcoes,
+      ({ url, metodo }) =>
+        metodo === 'GET' && url.pathname === `/api/recebimentos/${RECEBIMENTO}`
+          ? { corpo: rascunho }
+          : undefined,
+      ({ url, metodo }) =>
+        metodo === 'PUT' && url.pathname === `/api/recebimentos/${RECEBIMENTO}`
+          ? { corpo: detalhe({ versao: 5 }) }
+          : undefined,
+      ({ url, metodo }) =>
+        metodo === 'POST' && url.pathname === `/api/recebimentos/${RECEBIMENTO}/movimentar`
+          ? { corpo: detalhe({ versao: 6, financeiro: contaGerada }, 'movimentado') }
+          : undefined,
+    );
+    renderizar(`/estoque/recebimentos/${RECEBIMENTO}`);
+    await screen.findByRole('heading', { name: 'Recebimento Nº 12' });
+    await usuario.click(await screen.findByRole('checkbox', { name: /Gerar financeiro\?/ }));
+    // A parcela única padrão: o total geral (R$ 612,00).
+    const valor1 = await screen.findByRole('textbox', { name: 'Valor da linha 1' });
+    expect(valor1).toHaveValue('612,00');
+    // Sem acréscimo, desconto e observação na grade das entradas.
+    expect(screen.queryByRole('textbox', { name: 'Acréscimo da linha 1' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Observação da linha 1' })).not.toBeInTheDocument();
+    // O plano só de despesa: a receita não aparece.
+    await usuario.click(seletor(/^Plano de contas/));
+    expect(
+      await screen.findByRole('option', { name: '2.1.01 - Compra de mercadorias', hidden: true }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: '1.1.01 - Vendas', hidden: true })).not.toBeInTheDocument();
+    await usuario.keyboard('{Escape}');
+    // Duas parcelas mensais.
+    const qtd = screen.getByRole('textbox', { name: 'Quantidade' });
+    await usuario.clear(qtd);
+    await usuario.type(qtd, '2');
+    await usuario.click(screen.getByRole('button', { name: 'Gerar parcelas' }));
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: 'Valor da linha 2' })).toHaveValue('306,00'),
+    );
+    // A soma diferente do total geral: o "Salvar e movimentar" recusa sem chamar a API.
+    await usuario.clear(screen.getByRole('textbox', { name: 'Valor da linha 2' }));
+    await usuario.type(screen.getByRole('textbox', { name: 'Valor da linha 2' }), '300,00');
+    await usuario.click(screen.getByRole('button', { name: 'Salvar e movimentar' }));
+    expect(
+      (
+        await screen.findAllByText(
+          /A soma das parcelas \(R\$\s?606,00\) é diferente do total geral \(R\$\s?612,00\)/,
+        )
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(chamadas.some((c) => c.metodo === 'PUT' || c.url.pathname.endsWith('/movimentar'))).toBe(false);
+    // Corrigida, grava o bloco com o rascunho e movimenta.
+    await usuario.clear(screen.getByRole('textbox', { name: 'Valor da linha 2' }));
+    await usuario.type(screen.getByRole('textbox', { name: 'Valor da linha 2' }), '306,00');
+    await usuario.click(screen.getByRole('button', { name: 'Salvar e movimentar' }));
+    const confirmacao = await screen.findByRole('dialog', { name: 'Salvar e movimentar' });
+    expect(confirmacao).toHaveTextContent('a conta a pagar do fornecedor é lançada');
+    await usuario.click(within(confirmacao).getByRole('button', { name: 'Movimentar' }));
+    expect(
+      await screen.findByText('Recebimento movimentado: estoque atualizado e conta a pagar Nº 5 gerada'),
+    ).toBeInTheDocument();
+    const put = chamadas.find((c) => c.metodo === 'PUT')!;
+    expect(put.corpo).toMatchObject({
+      financeiro: {
+        gerar: true,
+        planoContasId: null,
+        formaPagamentoId: null,
+        parcelas: [
+          { valor: '306.00', codigoBarrasPix: null },
+          { valor: '306.00', codigoBarrasPix: null },
+        ],
+      },
+    });
+    // Movimentado: a conta gerada, com o link.
+    const resumo = await screen.findByTestId('resumo-financeiro');
+    expect(within(resumo).getByRole('link', { name: 'Conta a pagar Nº 5' })).toHaveAttribute(
+      'href',
+      `/financeiro/contas-pagar/${CONTA}`,
+    );
+    expect(resumo).toHaveTextContent('2.1.01 – Compra de mercadorias · PIX');
+    expect(screen.queryByRole('button', { name: 'Gerar financeiro' })).not.toBeInTheDocument();
+  }, 40_000);
+
+  it('movimentado sem conta: "Gerar financeiro" abre o modal e manda as parcelas; o estorno avisa as parcelas', async () => {
+    const usuario = userEvent.setup();
+    const { chamadas } = simularApi(
+      ...sessao(COM_FINANCEIRO),
+      ...referencias,
+      opcoes,
+      ({ url, metodo }) =>
+        metodo === 'GET' && url.pathname === `/api/recebimentos/${RECEBIMENTO}`
+          ? { corpo: detalhe({}, 'movimentado') }
+          : undefined,
+      ({ url, metodo }) =>
+        metodo === 'POST' && url.pathname === `/api/recebimentos/${RECEBIMENTO}/gerar-financeiro`
+          ? { corpo: detalhe({ versao: 5, financeiro: contaGerada }, 'movimentado') }
+          : undefined,
+    );
+    renderizar(`/estoque/recebimentos/${RECEBIMENTO}`);
+    await screen.findByRole('heading', { name: 'Recebimento Nº 12' });
+    expect(await screen.findByTestId('resumo-financeiro')).toHaveTextContent('Sem conta a pagar');
+    await usuario.click(screen.getByRole('button', { name: 'Gerar financeiro' }));
+    const modal = await screen.findByRole('dialog', { name: 'Gerar financeiro' });
+    expect(modal).toHaveTextContent('O documento já foi movimentado sem a conta a pagar');
+    // O modal começa pela parcela única do padrão (ERP 13.3): o total geral, como a caixa marcada no rascunho.
+    expect(within(modal).getByRole('textbox', { name: 'Valor da linha 1' })).toHaveValue('612,00');
+    expect(within(modal).queryByRole('textbox', { name: 'Valor da linha 2' })).not.toBeInTheDocument();
+    const qtd = within(modal).getByRole('textbox', { name: 'Quantidade' });
+    await usuario.clear(qtd);
+    await usuario.type(qtd, '2');
+    await usuario.click(within(modal).getByRole('button', { name: 'Gerar parcelas' }));
+    await waitFor(() =>
+      expect(within(modal).getByRole('textbox', { name: 'Valor da linha 1' })).toHaveValue('306,00'),
+    );
+    await usuario.click(within(modal).getByRole('button', { name: 'Gerar a conta a pagar' }));
+    expect(await screen.findByText('Conta a pagar Nº 5 gerada')).toBeInTheDocument();
+    const post = chamadas.find((c) => c.url.pathname.endsWith('/gerar-financeiro'))!;
+    expect(post.corpo).toMatchObject({
+      versao: 4,
+      planoContasId: null,
+      formaPagamentoId: null,
+      parcelas: [{ valor: '306.00' }, { valor: '306.00' }],
+    });
+    expect(await screen.findByRole('link', { name: 'Conta a pagar Nº 5' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Gerar financeiro' })).not.toBeInTheDocument();
+    await usuario.click(screen.getByRole('button', { name: 'Estornar' }));
+    const estorno = await screen.findByRole('dialog', { name: 'Estornar recebimento' });
+    expect(estorno).toHaveTextContent('As parcelas em aberto da conta a pagar Nº 5 são canceladas');
+  }, 40_000);
+
+  it('sem "Contas a pagar: Criar": o gravado só para ler', async () => {
+    simularApi(...sessao(), ...referencias, ({ url, metodo }) =>
+      metodo === 'GET' && url.pathname === `/api/recebimentos/${RECEBIMENTO}`
+        ? { corpo: detalhe({ financeiro: { ...contaGerada, conta: null } }) }
+        : undefined,
+    );
+    renderizar(`/estoque/recebimentos/${RECEBIMENTO}`);
+    await screen.findByRole('heading', { name: 'Recebimento Nº 12' });
+    const bloco = await screen.findByTestId('bloco-financeiro');
+    expect(within(bloco).getByRole('checkbox', { name: /Gerar financeiro\?/ })).toBeDisabled();
+    expect(within(bloco).getByText(/Mexer no financeiro pede "Contas a pagar: Criar"/)).toBeInTheDocument();
+    expect(within(bloco).getByRole('textbox', { name: 'Valor da linha 1' })).toHaveValue('306,00');
+    expect(within(bloco).queryByRole('button', { name: 'Gerar parcelas' })).not.toBeInTheDocument();
+  });
+
+  it('sem "Contas a pagar: Criar": sem o bloco no rascunho desmarcado', async () => {
+    simularApi(...sessao(), ...referencias, ({ url, metodo }) =>
+      metodo === 'GET' && url.pathname === `/api/recebimentos/${RECEBIMENTO}`
+        ? { corpo: detalhe() }
+        : undefined,
+    );
+    renderizar(`/estoque/recebimentos/${RECEBIMENTO}`);
+    await screen.findByRole('heading', { name: 'Recebimento Nº 12' });
+    // A grade já está na tela: o bloco não vem depois.
+    await screen.findByRole('table', { name: 'Itens do recebimento' });
+    expect(screen.getByRole('button', { name: 'Salvar' })).toBeInTheDocument();
+    expect(screen.queryByTestId('bloco-financeiro')).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: /Gerar financeiro\?/ })).not.toBeInTheDocument();
+  });
+
+  it('sem "Contas a pagar: Criar": o movimentado sem conta não tem "Gerar financeiro"', async () => {
+    simularApi(...sessao(), ...referencias, ({ url, metodo }) =>
+      metodo === 'GET' && url.pathname === `/api/recebimentos/${RECEBIMENTO}`
+        ? { corpo: detalhe({}, 'movimentado') }
+        : undefined,
+    );
+    renderizar(`/estoque/recebimentos/${RECEBIMENTO}`);
+    await screen.findByRole('heading', { name: 'Recebimento Nº 12' });
+    expect(await screen.findByTestId('resumo-financeiro')).toHaveTextContent('Sem conta a pagar');
+    // O Estornar (da permissão do recebimento) aparece; o "Gerar financeiro" não.
+    expect(screen.getByRole('button', { name: 'Estornar' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Gerar financeiro' })).not.toBeInTheDocument();
+  });
+
+  it('a conta toda cancelada: "Cancelada", o rodapé e o "Gerar financeiro" que a substitui', async () => {
+    const usuario = userEvent.setup();
+    const cancelada = { ...contaGerada, conta: { id: CONTA, codigo: 5, cancelada: true } };
+    simularApi(...sessao(COM_FINANCEIRO), ...referencias, opcoes, ({ url, metodo }) =>
+      metodo === 'GET' && url.pathname === `/api/recebimentos/${RECEBIMENTO}`
+        ? { corpo: detalhe({ financeiro: cancelada }, 'movimentado') }
+        : undefined,
+    );
+    renderizar(`/estoque/recebimentos/${RECEBIMENTO}`);
+    await screen.findByRole('heading', { name: 'Recebimento Nº 12' });
+    const resumo = await screen.findByTestId('resumo-financeiro');
+    expect(within(resumo).getByText('Cancelada')).toBeInTheDocument();
+    expect(within(resumo).getByText('Parcelas lançadas pelo documento')).toBeInTheDocument();
+    expect(within(resumo).getByTestId('rodape-resumo-financeiro')).toHaveTextContent(
+      'Todas as parcelas desta conta foram canceladas em Contas a pagar',
+    );
+    expect(resumo).not.toHaveTextContent('estorne antes as baixas');
+    await usuario.click(screen.getByRole('button', { name: 'Gerar financeiro' }));
+    const modal = await screen.findByRole('dialog', { name: 'Gerar financeiro' });
+    expect(modal).toHaveTextContent('A conta a pagar Nº 5 foi toda cancelada');
+    await usuario.keyboard('{Escape}');
+    // O estorno não promete cancelar as parcelas de uma conta já cancelada.
+    await usuario.click(screen.getByRole('button', { name: 'Estornar' }));
+    const estorno = await screen.findByRole('dialog', { name: 'Estornar recebimento' });
+    expect(estorno).not.toHaveTextContent('As parcelas em aberto da conta a pagar');
+  }, 20_000);
+
+  it('o estornado: a conta cancelada pelo estorno, sem a orientação de estornar e sem "Gerar financeiro"', async () => {
+    const cancelada = { ...contaGerada, conta: { id: CONTA, codigo: 5, cancelada: true } };
+    simularApi(...sessao(COM_FINANCEIRO), ...referencias, opcoes, ({ url, metodo }) =>
+      metodo === 'GET' && url.pathname === `/api/recebimentos/${RECEBIMENTO}`
+        ? { corpo: detalhe({ financeiro: cancelada }, 'estornado') }
+        : undefined,
+    );
+    renderizar(`/estoque/recebimentos/${RECEBIMENTO}`);
+    await screen.findByRole('heading', { name: 'Recebimento Nº 12' });
+    const resumo = await screen.findByTestId('resumo-financeiro');
+    expect(within(resumo).getByRole('link', { name: 'Conta a pagar Nº 5' })).toBeInTheDocument();
+    expect(within(resumo).getByText('Cancelada')).toBeInTheDocument();
+    expect(within(resumo).getByTestId('rodape-resumo-financeiro')).toHaveTextContent(
+      'O documento foi estornado: as parcelas em aberto desta conta foram canceladas no estorno',
+    );
+    expect(resumo).not.toHaveTextContent('estorne antes as baixas');
+    expect(screen.queryByRole('button', { name: 'Gerar financeiro' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Estornar' })).not.toBeInTheDocument();
+  });
+
+  it('o corpo e a conferência do bloco (funções)', async () => {
+    const { financeiroParaCorpo, problemaFinanceiro, financeiroDoDetalhe } =
+      await import('./FinanceiroEntrada');
+    const v = financeiroDoDetalhe({ ...contaGerada, conta: null });
+    expect(v.parcelas.map((p) => [p.vencimento, p.valor])).toEqual([
+      ['05/12/2026', '306,00'],
+      ['05/01/2027', '306,00'],
+    ]);
+    expect(financeiroParaCorpo(v)).toEqual({
+      gerar: true,
+      planoContasId: PLANO,
+      formaPagamentoId: PIX,
+      parcelas: [
+        { vencimento: '2026-12-05', valor: '306.00', codigoBarrasPix: null },
+        { vencimento: '2027-01-05', valor: '306.00', codigoBarrasPix: null },
+      ],
+    });
+    expect(financeiroParaCorpo({ ...v, gerar: false })).toEqual({ gerar: false });
+    expect(problemaFinanceiro(v, '612.00')).toBeNull();
+    expect(problemaFinanceiro(v, '612.01')).toMatch(/diferente do total geral/);
+    expect(problemaFinanceiro({ ...v, gerar: false }, '1')).toBeNull();
+    expect(problemaFinanceiro({ ...v, parcelas: [] }, '612.00')).toBe('Informe as parcelas do financeiro.');
+    // A parcela única do padrão: hoje + 30 e o total geral; nenhuma com o total zerado.
+    const { parcelaUnicaPadrao } = await import('./FinanceiroEntrada');
+    expect(parcelaUnicaPadrao('612.00', '2026-11-05').map((l) => [l.vencimento, l.valor])).toEqual([
+      ['05/12/2026', '612,00'],
+    ]);
+    expect(parcelaUnicaPadrao('0', '2026-11-05')).toEqual([]);
+    expect(
+      problemaFinanceiro({ ...v, parcelas: [{ ...v.parcelas[0]!, vencimento: '31/02/2027' }] }, '306.00'),
+    ).toBe('Confira as parcelas do financeiro destacadas.');
   });
 });

@@ -50,7 +50,7 @@ export const ATUALIZAR_PRECO_RECEBIMENTO = ['geral', 'loja', 'nao'] as const;
  * estornado. Ao movimentar (F2-B15) gera `RECEB_MANUAL` por item no estoque × tipo de destino; o estorno gera
  * `ESTORNO_RECEB_MANUAL`. A `data_recebimento` (a data do documento) fica só no cabeçalho: o movimento lança no momento
  * da movimentação (regra de data dos documentos do ERP, F2-B4). As colunas `financeiro_*` e `conta_financeira_id`
- * são gravadas e ficam sem uso até o "Gerar financeiro" (F4-B13). Desde a 0036 (F4-B1b) o `tg_recebimentos_imutavel`
+ * são o "Gerar financeiro?" (F4-B13; README da API › decisão 320). Desde a 0036 (F4-B1b) o `tg_recebimentos_imutavel`
  * as deixa mudar com o recebimento movimentado, e `conta_financeira_id` tem a FK `not valid` para
  * `contas_financeiras` (`fk_recebimentos_conta_financeira_id`, na migração customizada; validada pela preparação da
  * migração seguinte; README da API › decisões 305 e 306).

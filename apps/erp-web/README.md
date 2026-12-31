@@ -2973,6 +2973,44 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
        orçamentos, os blocos sem permissão, o fornecedor com as entradas, o filtro da loja de treino e os totais) e
        `Importacao.test.tsx` (os cards com o atrasado e o link da listagem só para o tipo permitido, o painel com e sem
        contas vencendo hoje).
+146. **O "Gerar financeiro?" do recebimento manual** (Fase 4, F4-B13; ERP 13.3; README da API › decisão 320). O
+     comentário "escondido até a Fase 4" de `paginas/estoques/Recebimentos.tsx` saiu; o bloco fica em
+     `paginas/estoques/FinanceiroEntrada.tsx`, escrito para a NF-e de entrada (F4-B14) usar igual:
+     - **No rascunho** (`BlocoFinanceiroEntrada`, abaixo das observações): a caixa "Gerar financeiro?"; marcada, o
+       **plano de contas** (só os de despesa aceitos na conta e na loja, das opções de `GET /contas-pagar/opcoes`; vazio
+       = "Compra de mercadorias (padrão)", que a API resolve), a **forma de pagamento** opcional, o **gerador** (de 1 a
+       60 parcelas, o primeiro vencimento hoje + 30, mensal ou a cada N dias, dividindo o **total geral**) e a **grade**
+       das parcelas em decimal (`GradeParcelas` com `simples`: vencimento, valor e código de barras/PIX, sem acréscimo,
+       desconto, líquido e observação; a soma contra o total geral). Marcar com a grade vazia já põe a parcela única
+       (hoje + 30, o total geral). O bloco vai no corpo do rascunho (`financeiro`); o **"Salvar e movimentar"** recusa,
+       sem chamar a API, a linha com erro, mais de 60 parcelas ou a soma diferente do total geral (a mesma mensagem da
+       API), e a confirmação avisa que a conta a pagar é lançada.
+     - **Permissão**: sem `contas_pagar.criar` o bloco não aparece no rascunho desmarcado e o marcado (gravado por quem
+       podia) aparece só para ler, com a nota "Mexer no financeiro pede…", e vai como está no Salvar. As opções das
+       contas só são pedidas com `contas_pagar.ver` (`useOpcoesContas` ganhou o `ativo`); sem ela, o plano e a forma
+       mostram os nomes do detalhe gravado.
+     - **No movimentado e no estornado** (`ResumoFinanceiroEntrada`): a conta gerada (o link "Conta a pagar Nº N" com
+       `contas_pagar.ver`, a marca "Cancelada" quando nenhuma parcela está fora da Cancelada, o plano, a forma, o total
+       e as "Parcelas lançadas pelo documento", as do bloco gravado: a situação e o vencimento atuais ficam na conta) ou
+       "Sem conta a pagar gerada". O rodapé segue a situação: no estornado, que as parcelas em aberto foram canceladas
+       no estorno (sem a orientação de estornar); com a conta toda cancelada à mão em Contas a pagar, que o "Gerar
+       financeiro" lança a certa; senão, que o estorno do documento pede o das baixas antes. O modal do **Estornar**
+       avisa que as parcelas em aberto da conta são canceladas e que a paga pede o estorno da baixa antes (sem o aviso
+       com a conta já toda cancelada).
+     - **"Gerar financeiro"** (F4-Q7 = D300 (A); `ModalGerarFinanceiro`): o botão no recebimento movimentado sem conta,
+       ou com a conta toda cancelada (a nova toma o lugar dela; README da API › decisão 320), com `contas_pagar.criar`,
+       abre o mesmo bloco num modal e manda `POST /recebimentos/:id/gerar-financeiro`. O modal começa pela **parcela
+       única do padrão** (hoje + 30, o total geral; `parcelaUnicaPadrao`, a mesma da caixa marcada no rascunho; ERP
+       13.3: "Quantidade de parcelas: padrão 1", "Grade: gerada"), e volta a ela depois de gerar; o erro da API fica no
+       modal (com os campos), e o sucesso mostra a conta gerada.
+     - `GeradorParcelas` ganhou `minimo`, `maximo`, `quantidadePadrao`, `semQuinzenal` e `rotuloTotal` (o das contas
+       continua de 2 a 120, com o quinzenal).
+     - Testes: `Recebimentos.test.tsx` › "Gerar financeiro?" (a parcela única ao marcar, a grade simples, o plano só de
+       despesa, o gerador em 2 vezes, a soma divergente recusada sem chamar a API, o PUT com o bloco e o movimentar com
+       a conta e o link; o "Gerar financeiro" do movimentado com o modal começando pela parcela única e o aviso do
+       estorno; sem `contas_pagar.criar`, o bloco gravado só para ler, o rascunho desmarcado sem o bloco e o
+       movimentado sem conta sem o botão; a conta toda cancelada com a marca, o rodapé, o botão e o modal que a
+       substitui; o estornado com o rodapé do estorno; as funções do corpo, da conferência e da parcela única).
 
 ## O que ainda não foi feito (Fase 0)
 
