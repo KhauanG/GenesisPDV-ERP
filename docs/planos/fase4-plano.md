@@ -951,6 +951,21 @@ F4-B7 → F4-B8 → F4-B9 → F4-B10 → F4-B11.
   duas vezes no mesmo dia (nada duplicado), duas instâncias (um job só), alterar valor e encerrar; vitest do modal.
 - **Pronto:** a mensalidade de um cliente gerada para 12 meses e a indeterminada sempre com 3 meses à frente.
 - **Depende de:** F4-B7.
+- **Feito** (README da API › decisão 317, do ERP › decisão 143): as rotas ficaram **por tipo**
+  (`/contas-receber/cobrancas-recorrentes` e `/contas-pagar/cobrancas-recorrentes`, no lugar de `/cobrancas-recorrentes`),
+  porque as permissões são do tipo da conta e o receber leva a trava do crédito; o `PUT …/:id` é o "Alterar valor a partir
+  de <mês>" e o encerrar é `POST …/:id/encerrar` (`*.editar` e `*.excluir`). O serviço ficou em
+  `apps/api/src/financeiro/cobrancas-recorrentes.ts` e as regras puras e o zod em `packages/shared/src/financeiro/cobrancas.ts`
+  (as listas de status e término saíram do schema para o shared). Cada mês é uma conta com a competência na chave de origem;
+  no máximo 120 contas de uma vez (422 `COBRANCA_MESES_DEMAIS` na indeterminada que começa longe demais). A tarefa (cron
+  04:51 de Brasília) faz uma transação por recorrência, e a recorrência recusada pela regra (a forma inativada) vai em
+  `recusadas` sem reprovar o trabalho. Alterar e encerrar não mexem nas contas pagas, parciais, canceladas, renegociadas ou
+  de várias parcelas (voltam como `ignoradas`). No ERP, os botões ficam no formulário da conta (a nova cria; a gerada por
+  uma recorrência altera e encerra). Sem migração; nada desce ao PDV. Da revisão do bloco: o mês do alterar e do
+  encerrar não fica antes do mês atual (422 `COBRANCA_MES_PASSADO`, as "futuras" da ERP 14.3.1); na indeterminada, os
+  meses entre a última gerada e o mês escolhido nascem antes com o valor de antes (`geradas`); a conta que mudou para
+  uma loja sem acesso fica fora do detalhe e do alterar e encerrar; a tarefa recusa a recorrência da pessoa excluída; e
+  o formulário volta à lista depois de criar a recorrência sem o "Descartar alterações?".
 
 #### F4-B11 – Importação das contas em aberto por planilha (roadmap 15.2; F4-Q14)
 - **Tamanho:** M · **Rigor:** completo (importação de arquivo)

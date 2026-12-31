@@ -3904,7 +3904,7 @@ grade de parcelas soma em decimal e, com o total do gerador, mostra a falta (ou 
 parcela com baixa válida ou fora de Em aberto não muda nem sai do lugar. Os botões aparecem pela permissão: Baixar e
 Quitar selecionadas (`*.baixar`), Estornar baixa (`*.estornar`; nunca a automática da integração), Cancelar parcela
 (`*.excluir`), Renegociar e Desfazer renegociação (`*.criar` e `*.editar`), Imprimir recibo (`*.ver`); o Histórico e a
-Auditoria abrem a conta (`/financeiro/contas/:id` acha o tipo). A recorrência ("Repetir mensalmente") é do F4-B10.
+Auditoria abrem a conta (`/financeiro/contas/:id` acha o tipo). A recorrência ("Repetir mensalmente") chegou no F4-B10 (14.3.1).
 
 ### 14.3 Contas a Receber
 
@@ -3936,7 +3936,7 @@ parcelas de formas de crédito diferentes pedem a escolha.
 Implementação da tela (F4-B9; README do ERP › decisão 142): `/financeiro/contas-receber`, a mesma tela do pagar com o
 Cliente, as colunas Forma e Venda (com link para a venda, com `vendas.ver`) e sem o código de barras/PIX de pagamento
 (a cobrança e o boleto são do P6). A conta da venda ou do caixa (origem automática) trava pessoa, loja, valores e datas.
-As cobranças mensais (14.3.1) são do F4-B10.
+As cobranças mensais (14.3.1) chegaram no F4-B10.
 
 #### 14.3.1 Cobranças mensais
 
@@ -3956,6 +3956,22 @@ Modal "Criar cobranças mensais" (`cobrancas_recorrentes`):
 Regras: com término definido, as parcelas são geradas todas de uma vez (uma conta por mês, origem `recorrencia`);
 indeterminado mantém sempre **3 meses à frente** (tarefa diária). Editar a recorrência ("alterar valor a partir de
 <mês>") afeta só parcelas futuras em aberto; **Encerrar recorrência** cancela as futuras em aberto.
+
+Implementação (F4-B10; README da API › decisão 317, do ERP › decisão 143): o modal (`ModalCobrancaMensal.tsx`) abre
+pelo formulário da conta nova, com o que já foi digitado, e é o mesmo no pagar ("Repetir mensalmente", com o
+Favorecido e sem o envio automático). As rotas são por tipo (`/contas-receber/cobrancas-recorrentes` e
+`/contas-pagar/cobrancas-recorrentes`): `POST` cria e gera, `PUT :id` é o "alterar valor a partir de <mês>" e `POST
+:id/encerrar` o encerramento (motivo obrigatório; `*.editar` e `*.excluir`). Cada mês é uma conta de uma parcela, com o
+vencimento no dia escolhido do mês (o dia que o mês não tem cai no último); o término **em data** gera os meses cujo
+vencimento não passa da data. No máximo 120 contas de uma vez. A tarefa diária (04:51 de Brasília) mantém a
+indeterminada 3 meses à frente de hoje no fuso da loja. Alterar e encerrar mexem só nas contas desse mês em diante que
+estão em aberto e sem pagamento (no alterar, também só as de uma parcela e com o desconto que cabe no valor novo; nos
+dois, só as das lojas que o usuário vê); as outras ficam e a mensagem diz quantas. O mês escolhido não pode ser antes
+do mês atual (as "futuras": a conta vencida muda pela tela dela). Na indeterminada, os meses que ainda não foram
+gerados antes do mês escolhido são lançados antes, com o valor de agora: o reajuste "a partir de julho" não chega a maio
+e junho, e o encerramento "a partir de julho" não faz maio e junho sumirem. A tarefa diária não gera conta para a
+pessoa excluída do cadastro. O "Enviar cobrança automaticamente" aparece desabilitado com "Fase 7" (F4-Q15) e
+não é gravado.
 
 ### 14.4 Baixa (quitação) e estorno
 

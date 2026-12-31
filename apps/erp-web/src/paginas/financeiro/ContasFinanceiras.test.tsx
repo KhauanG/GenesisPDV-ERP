@@ -6,7 +6,8 @@
  * vencimento vazios e avisa o valor divergente; o gerador que não tira a parcela fixa do lugar; o Renegociar só com uma
  * pessoa; a duplicidade provável que pergunta e grava com a confirmação; a aba Parcelas e baixas com os botões pela
  * permissão (Baixar, Cancelar parcela, Estornar baixa, Imprimir recibo); a conta de origem automática com os valores
- * travados; e o link "Registro" da Auditoria (`rotaDoRegistro` e o `AbrirConta`, que acha o tipo da conta).
+ * travados; os botões da recorrência mensal pela permissão (F4-B10); e o link "Registro" da Auditoria
+ * (`rotaDoRegistro` e o `AbrirConta`, que acha o tipo da conta).
  */
 import {
   mesDaData,
@@ -645,6 +646,155 @@ describe('<FormularioContaReceber> – a origem automática (ERP 14.2 "Origem au
     expect(screen.getByRole('textbox', { name: 'Vencimento da linha 1' })).toBeEnabled();
     // O receber não tem o código de barras/PIX de pagamento (é a cobrança, P6).
     expect(screen.queryByRole('textbox', { name: /Código de barras\/PIX/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('a recorrência mensal no formulário da conta (ERP 14.2, 14.3.1; F4-B10)', () => {
+  it('a conta nova oferece "Criar cobranças mensais" com contas_receber.criar, e o modal abre', async () => {
+    const u = userEvent.setup();
+    api(['contas_receber.ver', 'contas_receber.criar']);
+    renderizarComSessao(
+      <FormularioContaReceber />,
+      '/financeiro/contas-receber/novo',
+      '/financeiro/contas-receber/novo',
+    );
+    await u.click(await screen.findByRole('button', { name: 'Criar cobranças mensais' }));
+    expect(await screen.findByRole('checkbox', { name: 'Enviar cobrança automaticamente' })).toBeDisabled();
+  });
+
+  it('o modal abre com o que foi digitado na conta e, gravado, volta à lista sem gravar a conta à parte', async () => {
+    const u = userEvent.setup();
+    const RECEITA = id(6);
+    const COBRANCA = id(60);
+    const { chamadas, router } = (() => {
+      const r = api(
+        ['contas_receber.ver', 'contas_receber.criar', 'pessoas.ver'],
+        [
+          ({ url }) =>
+            url.pathname === '/api/contas-receber/opcoes'
+              ? {
+                  corpo: {
+                    ...OPCOES,
+                    planos: [
+                      ...OPCOES.planos,
+                      {
+                        ...OPCOES.planos[0]!,
+                        id: RECEITA,
+                        codigo: '1.01.001',
+                        nome: 'Mensalidades',
+                        tipo: 'receita',
+                      },
+                    ],
+                  },
+                }
+              : undefined,
+          ({ url }) =>
+            url.pathname === '/api/pessoas'
+              ? {
+                  corpo: {
+                    itens: [
+                      {
+                        id: PESSOA,
+                        codigo: 12,
+                        tipo: 'PF',
+                        nome: 'CLIENTE DA MENSALIDADE',
+                        apelido: null,
+                        cpfCnpj: null,
+                        ativa: true,
+                      },
+                    ],
+                    total: 1,
+                    pagina: 1,
+                    tamanho: 20,
+                  },
+                }
+              : undefined,
+          ({ url, metodo }) =>
+            metodo === 'POST' && url.pathname === '/api/contas-receber/cobrancas-recorrentes'
+              ? { status: 201, corpo: { cobranca: { id: COBRANCA }, contas: 12, ignoradas: 0, geradas: 0 } }
+              : undefined,
+        ],
+      );
+      const t = renderizarComSessao(
+        <FormularioContaReceber />,
+        '/financeiro/contas-receber/novo',
+        '/financeiro/contas-receber/novo',
+      );
+      return { chamadas: r.chamadas, router: t.router };
+    })();
+    await u.type(await screen.findByRole('combobox', { name: /^Cliente/ }), 'CLI');
+    await u.click(await screen.findByRole('option', { name: /CLIENTE DA MENSALIDADE/, hidden: true }));
+    await u.type(screen.getByRole('textbox', { name: /^Descrição/ }), 'Aluguel sala 2');
+    await u.click(screen.getByRole('combobox', { name: /^Plano de contas/ }));
+    await u.click(await screen.findByRole('option', { name: '1.01.001 - Mensalidades', hidden: true }));
+    await u.type(screen.getByRole('textbox', { name: 'Valor da linha 1' }), '1.500,00');
+    await u.type(screen.getByRole('textbox', { name: 'Vencimento da linha 1' }), '25/01/2027');
+
+    await u.click(screen.getByRole('button', { name: 'Criar cobranças mensais' }));
+    const modal = await screen.findByRole('dialog');
+    expect(within(modal).getByRole('textbox', { name: /^Descrição/ })).toHaveValue(
+      'Aluguel sala 2 {{mes}}/{{ano}}',
+    );
+    expect(within(modal).getByRole('textbox', { name: /^Valor/ })).toHaveValue('1.500,00');
+    expect(within(modal).getByRole('textbox', { name: /Dia do vencimento/ })).toHaveValue('25');
+    expect(within(modal).getByRole('combobox', { name: /^Cliente/ })).toHaveValue(
+      '12 - CLIENTE DA MENSALIDADE',
+    );
+
+    await u.click(within(modal).getByRole('button', { name: 'Criar cobranças mensais' }));
+    // Sem o "Descartar alterações?": a conta digitada virou a recorrência.
+    await waitFor(() => expect(router.state.location.pathname).toBe('/financeiro/contas-receber'));
+    expect(screen.queryByText('Descartar alterações?')).not.toBeInTheDocument();
+    const recorrencia = chamadas.find(
+      (c) => c.metodo === 'POST' && c.url.pathname === '/api/contas-receber/cobrancas-recorrentes',
+    );
+    expect(recorrencia?.corpo).toMatchObject({
+      pessoaId: PESSOA,
+      descricaoModelo: 'Aluguel sala 2 {{mes}}/{{ano}}',
+      valor: '1500.00',
+      diaVencimento: 25,
+      planoContasId: RECEITA,
+      lojaId: LOJA_1,
+    });
+    // As contas nasceram da recorrência: a conta digitada não vai à API (o primeiro mês não duplica).
+    expect(chamadas.some((c) => c.metodo === 'POST' && c.url.pathname === '/api/contas-receber')).toBe(false);
+  }, 30_000);
+
+  it('a conta da recorrência: Alterar valor com editar; Encerrar também pede excluir', async () => {
+    const recorrente = () => [
+      ({ url, metodo }: Pedido) =>
+        metodo === 'GET' && url.pathname === `/api/contas-pagar/${CONTA}`
+          ? {
+              corpo: detalhe({
+                origem: 'recorrencia',
+                origemId: id(50),
+                cobrancaRecorrenteId: id(50),
+                parcelas: [parcela()],
+                valorTotal: '100.00',
+              }),
+            }
+          : undefined,
+    ];
+    api(['contas_pagar.ver', 'contas_pagar.criar', 'contas_pagar.editar'], recorrente());
+    const { unmount } = renderizarComSessao(
+      <FormularioContaPagar />,
+      `/financeiro/contas-pagar/${CONTA}`,
+      '/financeiro/contas-pagar/:id/:aba?',
+    );
+    expect(await screen.findByRole('button', { name: 'Alterar valor da recorrência' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Encerrar recorrência' })).not.toBeInTheDocument();
+    // A conta gravada não cria outra recorrência.
+    expect(screen.queryByRole('button', { name: 'Repetir mensalmente' })).not.toBeInTheDocument();
+    unmount();
+    vi.unstubAllGlobals();
+
+    api(PAGAR, recorrente());
+    renderizarComSessao(
+      <FormularioContaPagar />,
+      `/financeiro/contas-pagar/${CONTA}`,
+      '/financeiro/contas-pagar/:id/:aba?',
+    );
+    expect(await screen.findByRole('button', { name: 'Encerrar recorrência' })).toBeInTheDocument();
   });
 });
 

@@ -40,6 +40,8 @@ import {
   ORIGENS_CONTA_SEM_PESSOA,
   ORIGENS_MOVIMENTO_CONTA_CORRENTE,
   SITUACOES_PARCELA_FINANCEIRA,
+  STATUS_COBRANCA_RECORRENTE,
+  TERMINOS_COBRANCA_RECORRENTE,
   TIPOS_CONTA_FINANCEIRA,
 } from '@genesis/shared';
 import { colunasAutoria, colunasPadrao, timestamptz } from '../../colunas.js';
@@ -54,9 +56,9 @@ const dinheiro = (nome: string) => numeric(nome, { precision: 15, scale: 2 });
 
 // As listas dos CHECKs (`tipo`, `origem`, `situacao`, `natureza`) e da pessoa dispensada são as dos contratos do shared
 // (`packages/shared/src/financeiro/contratos.ts`, F4-B2; README da API › decisão 308), com a explicação de cada valor:
-// o CHECK e o zod das telas leem a mesma lista.
-
-export const TERMINOS_COBRANCA_RECORRENTE = ['apos_n_meses', 'em_data', 'indeterminado'] as const;
+// o CHECK e o zod das telas leem a mesma lista. O término e o status da cobrança recorrente vêm do
+// `packages/shared/src/financeiro/cobrancas.ts` (F4-B10; decisão 317), reexportados daqui para quem já os lia.
+export { STATUS_COBRANCA_RECORRENTE, TERMINOS_COBRANCA_RECORRENTE };
 
 /**
  * O que cada término exige (`ck_cobrancas_recorrentes_termino`, montado daqui): um término novo na lista não compila sem
@@ -72,7 +74,6 @@ const checkTerminoCobranca = TERMINOS_COBRANCA_RECORRENTE.map((termino) => {
   const condicao = CONDICOES_TERMINO_COBRANCA[termino];
   return condicao ? `(termino_tipo = '${termino}' and ${condicao})` : `termino_tipo = '${termino}'`;
 }).join(' or ');
-export const STATUS_COBRANCA_RECORRENTE = ['ativa', 'encerrada'] as const;
 
 /**
  * D: o dinheiro que entra ou sai de uma conta corrente (MD 3.9.3). Imutável, fora do `conciliado` (trigger da 0036). O

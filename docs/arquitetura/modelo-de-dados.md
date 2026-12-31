@@ -3205,6 +3205,12 @@ O MD tinha `taxa_valor` e `valor_liquido_previsto`; saíram na 0036 (a taxa fica
   (`(termino_tipo = 'apos_n_meses' and termino_meses is not null and termino_meses > 0) or (termino_tipo = 'em_data'
   and termino_data is not null) or termino_tipo = 'indeterminado'`; o `is not null` explícito porque um CHECK nulo
   passa).
+- Uso (F4-B10; README da API › decisão 317): cada mês gera uma conta (`contas_financeiras.origem = 'recorrencia'`,
+  `origem_id` = a recorrência, `origem_item` = a competência `aaaa-mm-01`, `cobranca_recorrente_id`), com uma parcela; a
+  chave de origem torna a geração idempotente e a `ultima_competencia_gerada` guarda o último mês gerado (também com
+  término). O `valor` muda pelo "alterar valor a partir de <mês>" (com as parcelas em aberto e sem baixa desse mês em
+  diante); `status = 'encerrada'` não gera nem muda mais. `enviar_cobranca_auto` e `dias_antes_envio` ficam sem uso
+  (falso e nulo) até a Fase 7. Sem migração.
 
 #### 3.9.8 `cobrancas_parcelas` (C, —)
 

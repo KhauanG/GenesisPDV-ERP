@@ -187,8 +187,8 @@ function dinheiroTexto(mensagem: string) {
     .transform((v) => decTexto(v.replace(',', '.'), 2));
 }
 
-/** Dinheiro > 0 (o valor da parcela, o valor pago). */
-const dinheiroPositivo = (mensagem: string) =>
+/** Dinheiro > 0 (o valor da parcela, o valor pago, o valor da cobrança recorrente). */
+export const dinheiroPositivo = (mensagem: string) =>
   dinheiroTexto(mensagem).refine((v) => dec(v).gt(0), 'O valor precisa ser maior que zero');
 
 /** Dinheiro ≥ 0 com o padrão `'0.00'` (acréscimo, desconto, juros, multa). */

@@ -5,6 +5,7 @@ import {
   gravacaoContaSchema,
   planoAceitoNaConta,
   RECURSO_CONTAS,
+  ROTULO_COBRANCA_RECORRENTE,
   ROTULO_TIPO_CONTA,
   ROTULOS_ORIGEM_FILTRO_CONTA,
   ROTULOS_SITUACAO_PARCELA,
@@ -56,6 +57,7 @@ import {
   parcelaParaCorpo,
   type LinhaParcela,
 } from './GradeParcelas';
+import { ModalCobrancaMensal, type ModoCobranca } from './ModalCobrancaMensal';
 import { ModalRenegociacao } from './ModalRenegociacao';
 import { ParcelasConta, parcelaBaixavel } from './ParcelasConta';
 
@@ -66,7 +68,9 @@ import { ParcelasConta, parcelaBaixavel } from './ParcelasConta';
  * recebimento, a nota, a venda, o caixa) trava pessoa, loja, forma, descrição, documento, datas e os valores das
  * parcelas: mudam o plano, as observações e o vencimento, o código e a observação das parcelas (a API confere de novo).
  * A duplicidade provável (409 `DUPLICIDADE_PROVAVEL`) pede a confirmação e grava de novo com ela; os avisos do código de
- * barras/PIX voltam da gravação e aparecem como aviso.
+ * barras/PIX voltam da gravação e aparecem como aviso. A recorrência mensal (F4-B10; README do ERP › decisão 143): na
+ * conta nova, **Criar cobranças mensais** (receber) ou **Repetir mensalmente** (pagar) abre o modal com o que já foi
+ * digitado; na conta gerada por uma recorrência, **Alterar valor da recorrência** e **Encerrar recorrência**.
  */
 
 interface Valores extends Record<string, unknown> {
@@ -119,6 +123,14 @@ export function FormularioConta({ tipo }: { tipo: TipoContaFinanceira }) {
   const [totalEsperado, setTotalEsperado] = useState<string | null>(null);
   const [mostrarErros, setMostrarErros] = useState(false);
   const [renegociar, setRenegociar] = useState(false);
+  const [cobranca, setCobranca] = useState<ModoCobranca | null>(null);
+  const [pessoaEscolhida, setPessoaEscolhida] = useState<PessoaOpcao | null>(null);
+  // A recorrência criada da conta nova: volta à lista depois do render que desliga o aviso de saída (o `navigate` no
+  // mesmo passo do `resetDirty` ainda acharia o formulário sujo e perguntaria "Descartar alterações?").
+  const [voltarALista, setVoltarALista] = useState(false);
+  useEffect(() => {
+    if (voltarALista) navigate(rota);
+  }, [voltarALista, navigate, rota]);
   // A aba vai na rota da conta gravada (`/:id/parcelas`); na nova (`/novo`, sem aba na rota), fica na tela.
   const [abaNova, setAbaNova] = useState('dados');
   const abaAtiva = id ? (aba === 'parcelas' || aba === 'anexos' ? aba : 'dados') : abaNova;
@@ -258,6 +270,10 @@ export function FormularioConta({ tipo }: { tipo: TipoContaFinanceira }) {
   const abertas = (d?.parcelas ?? []).filter(parcelaBaixavel);
   const podeRenegociar =
     !!d && !!d.pessoaId && abertas.length > 0 && pode(`${recurso}.criar`) && pode(`${recurso}.editar`);
+  const podeRecorrencia = c.novo && pode(`${recurso}.criar`);
+  const recorrenciaId = d?.cobrancaRecorrenteId ?? null;
+  const podeAlterarRecorrencia = !!recorrenciaId && pode(`${recurso}.editar`);
+  const podeEncerrarRecorrencia = podeAlterarRecorrencia && pode(`${recurso}.excluir`);
   const podeDesfazer =
     !!d && d.origem === 'renegociacao' && pode(`${recurso}.criar`) && pode(`${recurso}.editar`);
   const podeExcluir =
@@ -315,7 +331,10 @@ export function FormularioConta({ tipo }: { tipo: TipoContaFinanceira }) {
           required={!d || !!d.pessoaId || d.edicao.pessoaLoja}
           value={v.pessoaId}
           pessoa={pessoaDoDetalhe(d)}
-          onChange={(pessoaId) => form.setFieldValue('pessoaId', pessoaId)}
+          onChange={(pessoaId, pessoa) => {
+            form.setFieldValue('pessoaId', pessoaId);
+            setPessoaEscolhida(pessoa);
+          }}
           disabled={travadoOrigem}
           error={form.errors.pessoaId}
         />
@@ -468,7 +487,7 @@ export function FormularioConta({ tipo }: { tipo: TipoContaFinanceira }) {
         carregando={!c.novo && c.registro.isPending}
         salvando={c.salvando}
         somenteLeitura={somenteLeitura}
-        sujo={form.isDirty()}
+        sujo={form.isDirty() && !voltarALista}
         rotaVoltar={rota}
         rotaNovo={!c.novo && pode(`${recurso}.criar`) ? `${rota}/novo` : undefined}
         aoSalvar={salvar}
@@ -483,6 +502,21 @@ export function FormularioConta({ tipo }: { tipo: TipoContaFinanceira }) {
         historico={d ? { entidade: 'contas_financeiras', registroId: d.id } : undefined}
         acoesExtras={
           <>
+            {podeRecorrencia && (
+              <Button variant="default" onClick={() => setCobranca('criar')}>
+                {ROTULO_COBRANCA_RECORRENTE[tipo].acao}
+              </Button>
+            )}
+            {podeAlterarRecorrencia && (
+              <Button variant="default" onClick={() => setCobranca('alterar')}>
+                Alterar valor da recorrência
+              </Button>
+            )}
+            {podeEncerrarRecorrencia && (
+              <Button variant="default" color="red" onClick={() => setCobranca('encerrar')}>
+                Encerrar recorrência
+              </Button>
+            )}
             {podeRenegociar && (
               <Button variant="default" onClick={() => setRenegociar(true)}>
                 Renegociar
@@ -548,6 +582,34 @@ export function FormularioConta({ tipo }: { tipo: TipoContaFinanceira }) {
           },
         ]}
       />
+      {cobranca && (
+        <ModalCobrancaMensal
+          tipo={tipo}
+          modo={cobranca}
+          cobrancaId={recorrenciaId}
+          inicial={{
+            pessoaId: v.pessoaId,
+            pessoa: pessoaEscolhida?.id === v.pessoaId ? pessoaEscolhida : pessoaDoDetalhe(d),
+            descricao: v.descricao.trim(),
+            valor: v.parcelas[0]?.valor ?? '',
+            diaVencimento: diaDaGrade(v.parcelas[0]?.vencimento),
+            lojaId: v.lojaId,
+            planoContasId: v.planoContasId,
+            formaPagamentoId: v.formaPagamentoId,
+          }}
+          aoFechar={() => setCobranca(null)}
+          aoGravar={() => {
+            if (cobranca !== 'criar') {
+              // O valor ou a situação da conta aberta pode ter mudado (e a versão dela).
+              c.recarregar();
+              return;
+            }
+            // As contas nasceram da recorrência: a conta digitada não é gravada à parte.
+            form.resetDirty();
+            setVoltarALista(true);
+          }}
+        />
+      )}
       {renegociar && d && (
         <ModalRenegociacao
           tipo={tipo}
@@ -566,6 +628,12 @@ export function FormularioConta({ tipo }: { tipo: TipoContaFinanceira }) {
       )}
     </>
   );
+}
+
+/** O dia do vencimento digitado na grade (`dd/mm/aaaa`), o padrão do dia da recorrência. */
+function diaDaGrade(vencimento: string | undefined): number | null {
+  const dia = /^(\d{2})\/\d{2}\/\d{4}$/.exec(vencimento ?? '')?.[1];
+  return dia ? Number(dia) : null;
 }
 
 /** O rótulo da origem gravada (as do filtro; as outras automáticas são "Integração"). */

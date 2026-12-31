@@ -2887,10 +2887,41 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
        `contas_receber.ver`). O Histórico do formulário é o mesmo registro.
      - **O QR do PIX** é desenhado pelo `uqr` (0.1.3, MIT, sem dependências; a versão fixa) num SVG (um retângulo por
        trecho preto, `crispEdges`, a borda branca de 4 módulos): nada sai do navegador.
-     - **Fora daqui:** a recorrência ("Repetir mensalmente") e as cobranças mensais (F4-B10), a importação das contas em
-       aberto (F4-B11), o boleto e o envio da cobrança (P6). O Playwright `e2e/fluxo-contas.spec.ts` (lançar 3 parcelas
+     - **Fora daqui:** a recorrência ("Repetir mensalmente") e as cobranças mensais (chegaram no F4-B10, decisão 143),
+       a importação das contas em aberto (F4-B11), o boleto e o envio da cobrança (P6). O Playwright `e2e/fluxo-contas.spec.ts` (lançar 3 parcelas
        → baixar → imprimir o recibo → estornar) roda com os outros e2e do ERP, fora do CI. Testes:
        `ContasFinanceiras.test.tsx`.
+
+143. **As cobranças mensais e o "Repetir mensalmente"** (Fase 4, F4-B10; ERP 14.2, 14.3.1; README da API › decisão
+     317). O `paginas/financeiro/ModalCobrancaMensal.tsx`, aberto pelo formulário da conta (`FormularioConta.tsx`):
+     - **Na conta nova** (`*.criar`), o botão **Criar cobranças mensais** (receber) ou **Repetir mensalmente** (pagar;
+       `ROTULO_COBRANCA_RECORRENTE` do shared) abre o modal com o que já foi digitado: a pessoa (o nome, sem consultar
+       de novo), a descrição com ` {{mes}}/{{ano}}` no fim, o valor e o dia do vencimento da primeira parcela, a loja,
+       o plano e a forma. O modal tem a descrição (o `{{mes}}` e o `{{ano}}` explicados), o valor, o dia (1 a 31; o 31
+       cai no último dia do mês), o **primeiro mês** (padrão: o mês que vem), o **término** (após N meses, padrão 12;
+       em data; indeterminado), a loja, o plano (pelo `planoAceitoNaConta`) e a forma (pelo `formaAceitaNaConta`); no
+       receber, o **Enviar cobrança automaticamente** aparece desabilitado com "Fase 7" (F4-Q15). Abaixo, quantas
+       contas nascem (`mesesDaCobranca` do shared: "Gera 12 conta(s) de uma vez…") ou, na indeterminada, que ela
+       mantém 3 meses à frente. O que passa é conferido pelo mesmo zod da API (`cobrancaRecorrenteSchema`, com o
+       `validarDigitado`), e os erros voltam nos campos. Gravada, a recorrência substitui a conta digitada (as contas
+       nasceram dela): o formulário volta à listagem sem gravar a conta à parte e sem o "Descartar alterações?" (o
+       `navigate` vai num efeito depois do render que desliga o aviso de saída: no mesmo passo do `resetDirty`, o
+       bloqueio ainda via o formulário sujo, e quem clicasse "Continuar editando" podia gravar a conta de novo e
+       duplicar o primeiro mês).
+     - **Na conta gerada por uma recorrência** (`cobrancaRecorrenteId`): **Alterar valor da recorrência** (`*.editar`)
+       pede o valor novo e o mês a partir do qual vale (padrão: o mês que vem; o campo não oferece mês antes do atual,
+       e a API recusa com 422 `COBRANCA_MES_PASSADO`) e **Encerrar recorrência** (`*.editar` e `*.excluir`) pede o mês
+       e o motivo; os dois leem a recorrência (`GET …/cobrancas-recorrentes/:id`, que mostra o resumo e até onde já
+       gerou) e mandam a versão lida. A notificação diz quantas contas mudaram e quantas ficaram (as pagas, fora de Em
+       aberto ou de loja sem acesso, `ignoradas`) e, na indeterminada com o mês depois do que já foi gerado, quantos
+       meses antes dele foram lançados com o valor de antes (`geradas`); a recorrência encerrada não oferece nada. A
+       conta aberta é lida de novo.
+     - Os campos de mês são `type="month"` (o valor `aaaa-mm` que a API recebe). Testes: `ModalCobrancaMensal.test.tsx`
+       (o corpo enviado, a descrição da conta com o sufixo — diferente do padrão "Mensalidade" — e cortada em 150, o
+       término escolhido e o outro nulo, o dia fora de 1 a 31 sem chamar a API, a Fase 7, o pagar, alterar e encerrar
+       com a versão, o mínimo do "A partir de" e a mensagem das `geradas`) e `ContasFinanceiras.test.tsx` (os botões
+       pela permissão e, na conta nova, a pessoa, a descrição, o valor e o dia digitados chegando ao modal, e a gravação
+       que volta à lista sem o `POST` da conta e sem o "Descartar alterações?").
 
 ## O que ainda não foi feito (Fase 0)
 

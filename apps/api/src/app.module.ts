@@ -30,6 +30,10 @@ import {
   BaixasReceberController,
   CompensacaoController,
 } from './financeiro/baixas.controller.js';
+import {
+  CobrancasPagarController,
+  CobrancasReceberController,
+} from './financeiro/cobrancas-recorrentes.controller.js';
 import { ContasCorrentesController } from './financeiro/contas-correntes.controller.js';
 import { ContasPagarController, ContasReceberController } from './financeiro/contas.controller.js';
 import { PlanosContasController } from './financeiro/planos-contas.controller.js';
@@ -122,6 +126,9 @@ export class AppModule {
         BaixasPagarController,
         BaixasReceberController,
         CompensacaoController,
+        // As da recorrência também (F4-B10): o caminho `cobrancas-recorrentes/...` fica fora do `:id` das contas.
+        CobrancasPagarController,
+        CobrancasReceberController,
         ContasPagarController,
         ContasReceberController,
         ConfiguracoesController,

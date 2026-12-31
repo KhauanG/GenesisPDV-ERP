@@ -99,8 +99,8 @@ export async function lerConta(
   return c;
 }
 
-/** A loja viva e permitida (403 fora das permitidas; 422 no campo se não existe). */
-async function conferirLoja(tx: DbEmpresa, sessao: SessaoErp, lojaId: string): Promise<void> {
+/** A loja viva e permitida (403 fora das permitidas; 422 no campo se não existe). Também da cobrança recorrente. */
+export async function conferirLoja(tx: DbEmpresa, sessao: SessaoErp, lojaId: string): Promise<void> {
   garantirLojaDaConta(sessao, lojaId);
   const { rows } = await tx.execute<{ id: string }>(sql`
     select id from lojas where id = ${lojaId} and excluido_em is null`);
@@ -108,8 +108,8 @@ async function conferirLoja(tx: DbEmpresa, sessao: SessaoErp, lojaId: string): P
     throw new ErroApi('VALIDACAO', 'A loja não existe.', { campos: { lojaId: ['Loja inexistente'] } });
 }
 
-/** A pessoa viva (422 no campo). */
-async function conferirPessoa(tx: DbEmpresa, pessoaId: string): Promise<void> {
+/** A pessoa viva (422 no campo). Também da cobrança recorrente. */
+export async function conferirPessoa(tx: DbEmpresa, pessoaId: string): Promise<void> {
   const { rows } = await tx.execute<{ id: string }>(sql`
     select id from pessoas where id = ${pessoaId} and excluido_em is null`);
   if (!rows.length)

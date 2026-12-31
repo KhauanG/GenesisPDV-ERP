@@ -12517,6 +12517,76 @@ pela recomendação, aval do dono de 24/12/2026).
      migração; nada desce ao PDV. Testes: `contas-financeiras.test.ts` (as opções por tipo, o plano restrito e a conta
      corrente da empresa fora do usuário restrito, o 403 do tipo sem permissão) e `contas.spec.ts`.
 
+317. **As cobranças mensais e o "Repetir mensalmente"** (Fase 4, F4-B10; ERP 14.2, 14.3.1; MD 3.9.7; plano da Fase 4 ›
+     F4-B10). A recorrência (`cobrancas_recorrentes`, da 0036) gera uma conta por mês, com origem `recorrencia`,
+     `origem_id` = a recorrência e `origem_item` = a competência (`aaaa-mm-01`): a chave de idempotência do
+     `criarConta`, então gerar de novo o mesmo mês não duplica (e a `ultima_competencia_gerada` diz de onde continuar).
+     O serviço é `financeiro/cobrancas-recorrentes.ts`, as rotas `cobrancas-recorrentes.controller.ts` e a tarefa
+     `cobrancas-recorrentes.tarefa.ts`; as regras puras e o zod ficam em `packages/shared/src/financeiro/cobrancas.ts`
+     (as listas de status e término saíram do schema para o shared, que o schema reexporta: sem migração).
+     - **As rotas são por tipo** (um desvio do plano, que dizia `/cobrancas-recorrentes`): `POST
+       /contas-receber/cobrancas-recorrentes` e `/contas-pagar/cobrancas-recorrentes` (`*.criar`, 201), `GET …/:id`
+       (`*.ver`; a do outro tipo responde 404 e a da loja que o usuário não vê, 403), `PUT …/:id` (**alterar o valor a
+       partir de um mês**, `*.editar`, com a `versao`) e `POST …/:id/encerrar` (`*.editar` e `*.excluir`, com a
+       `versao` e o motivo). Por tipo porque as permissões são do tipo da conta (a do pagar não mexe no receber) e o
+       receber leva a trava da 7300001 (o crédito da pessoa, `travaVersao`), como as rotas das contas.
+     - **A criação** confere a loja (que o usuário vê), a pessoa, a forma (`formaAceitaNaConta`) e o plano do tipo
+       (`conferirPlanoConta`), grava a recorrência e gera as contas na mesma transação: com término (após N meses ou em
+       data), **todas de uma vez**; indeterminada, do primeiro mês até **3 meses à frente** de hoje no fuso da loja
+       (`MESES_A_FRENTE_COBRANCA`). O vencimento é o dia escolhido (1 a 31) no mês, e o dia que o mês não tem cai no
+       último dia dele (`vencimentoNaCompetencia`: 31 → 28/29 em fevereiro). A descrição troca `{{mes}}` (01 a 12) e
+       `{{ano}}`; a data de lançamento é hoje, a competência é o mês. No máximo **120 contas** de uma vez (o mesmo
+       limite de parcelas da conta): mais que isso (a indeterminada começando muitos anos atrás, ou o término longe) é
+       422 (`COBRANCA_MESES_DEMAIS` ou o zod). O "Enviar cobrança automaticamente" não está no contrato
+       (`enviar_cobranca_auto` fica falso; o envio é da Fase 7, F4-Q15).
+     - **A tarefa diária** (fila `genesis-cobrancas-recorrentes`, `OPCOES_PADRAO`, cron `51 7 * * *` UTC = 04:51 de
+       Brasília; na prontidão) passa pelas empresas ativas e suspensas e, em cada uma, pelas recorrências ativas e
+       indeterminadas: uma transação por recorrência, a linha travada (`for update`) e conferida de novo, e as contas
+       que faltam até 3 meses à frente de hoje no fuso da loja. Duas instâncias não geram em dobro: o advisory lock da
+       tarefa (`genesis:cobrancas_recorrentes`, a segunda sai com `executada: false`), a trava da linha e a chave de
+       origem. A recorrência que a regra recusa (422: a forma inativada, o plano que mudou, a pessoa excluída do
+       cadastro, que o `gerarContasDaCobranca` confere antes de gerar: nada de conta nova para quem saiu) vai em
+       `recusadas`, com um aviso no log, e **não** reprova o trabalho (as outras seguem; no dia seguinte tenta de novo); o erro de verdade
+       vai em `falhas` e reprova. O relógio é injetável (os testes andam os meses).
+     - **Alterar o valor a partir de <mês>** muda o valor da recorrência (as próximas nascem com ele) e o das contas
+       desse mês em diante que estão **em aberto, com uma parcela, sem baixa e sem pagamento** (o `UPDATE` do `valor`
+       da parcela que o `tg_parcelas_financeiras_edicao` libera na origem `recorrencia`, e o `valor_total` da conta);
+       a paga, a parcial, a cancelada, a renegociada e a de desconto maior que o valor novo ficam como estão e voltam
+       contadas em `ignoradas`. As contas travam na ordem do núcleo (a conta, depois as parcelas), e o crédito da pessoa
+       é recalculado no receber. **Encerrar** põe a recorrência em `encerrada` (não gera nem muda mais: 422
+       `COBRANCA_ENCERRADA`) e cancela pelo `cancelarConta` as contas desse mês em diante sem baixa e em aberto, com o
+       motivo "Recorrência encerrada: …"; as com pagamento ficam (`ignoradas`).
+     - **O mês escolhido** no alterar e no encerrar (correção da revisão do F4-B10): não pode ser antes do mês de hoje
+       no fuso da loja (422 `COBRANCA_MES_PASSADO`; o ERP 14.3.1 fala das "futuras": a conta vencida em aberto muda ou é
+       cancelada pela tela dela, e o encerrar não perdoa sem querer a dívida atrasada). O modal abre no mês seguinte e
+       não oferece mês antes do atual (`min`); as contas do próprio mês atual já vencidas continuam alcançáveis. Na
+       **indeterminada**, a tarefa gera só até o mês de hoje + 3, então o mês escolhido pode cair depois da
+       `ultima_competencia_gerada` + 1: os meses do meio são **gerados antes**, com o valor e o cadastro de antes
+       (`gerarAntesDe`), e só então o valor muda ou a recorrência encerra. Assim o reajuste "a partir de julho" com a
+       recorrência gerada até abril não cobra maio e junho pelo valor novo, e o encerramento "a partir de julho" não faz
+       maio e junho sumirem do contas a pagar e do fluxo. A resposta conta esses meses em `geradas` (o modal diz
+       quantos). Mais de 120 a gerar antes é 422 `COBRANCA_MESES_DEMAIS`; o cadastro que impede a geração (a pessoa
+       excluída, a forma ou o plano inativados) é 422 `COBRANCA_GERACAO_RECUSADA`, com o mês até onde dá para escolher
+       sem gerar. Preferido a recusar todo mês depois do horizonte porque o escritório lança o reajuste ou o fim do
+       contrato quando fica sabendo, não três meses antes.
+     - **A loja de cada conta**: a conta gerada pode mudar de loja pela tela dela (a origem `recorrencia` libera os
+       campos). O detalhe da recorrência mostra só as contas das lojas permitidas da sessão, e o alterar e o encerrar
+       deixam a de outra loja como está (contada em `ignoradas`), a mesma regra da rota da conta (`lerConta` ›
+       `garantirLojaDaConta`). A auditoria da conta alterada vai com a loja da conta.
+     - **A auditoria**: a entidade nova `cobrancas_recorrentes` (`criar`, `editar` no alterar, `cancelar` no
+       encerrar; `ROTULOS_ENTIDADE_AUDITORIA`), e cada conta gerada, alterada ou cancelada tem a sua em
+       `contas_financeiras`, como as outras contas. A tarefa audita como `sistema`.
+     - Sem migração; nada desce ao PDV (as contas não descem, `fn_versao_local`), e o `Esquema.g.cs` não muda. Testes:
+       `cobrancas-recorrentes.test.ts` (12 meses com o crédito da caderneta, em data, dia 31, a indeterminada andando
+       os meses com o relógio falso, a tarefa duas vezes no mesmo dia, duas instâncias ao mesmo tempo, o advisory lock
+       ocupado, a forma inativada e a pessoa excluída que a tarefa recusa sem reprovar, o limite de 120, o alterar e o
+       encerrar com a versão velha (409), as ignoradas do alterar — a parcial, a quitada, a dividida à mão em 2
+       parcelas, a de desconto maior que o valor novo e a cancelada — e do encerrar, o mês antes do atual (422), o
+       reajuste e o encerramento depois do horizonte da indeterminada (os meses do meio gerados antes), a conta movida
+       para a loja sem acesso e as permissões; os esperados da indeterminada saem do `ultimaCompetenciaGerada` que a
+       criação devolve, porque a rota lê o hoje do relógio do banco e a rodada pode cruzar a virada do mês),
+       `servicos-fundo.test.ts` (o agendamento) e `cobrancas.spec.ts` (o shared).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio
