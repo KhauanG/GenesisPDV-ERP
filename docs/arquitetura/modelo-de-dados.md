@@ -1778,6 +1778,11 @@ que altera `parcelas_financeiras`/`baixas_financeiras` de contas a receber dessa
 | `calculado_em` | `timestamptz` | não | `now()` | Atrasos mudam com o tempo: tarefa diária recalcula `saldo_vencido`/`maior_atraso_dias` |
 
 - `uq_saldos_credito_pessoas_pessoa_id (pessoa_id)`.
+- Mantida pelo `recalcularCreditoPessoa` da API (F4-B3; README da API › decisão 310), junto com
+  `parcelas_credito_pessoas` (3.5.5): chamado por quem cria, cancela, exclui, baixa ou estorna uma conta a receber de
+  forma de crédito, na mesma transação e com a 7300001 já presa. Grava só o que mudou: no dia seguinte, só o atraso
+  maior (o caixa estima pelo `calculado_em`) não regrava a linha nem sobe a versão. A pessoa sem nada aberto e sem
+  limite próprio não ganha linha (o caixa usa o limite padrão).
 
 #### 3.5.4 `pessoas_relevancia_loja` (P, ↓ loja)
 

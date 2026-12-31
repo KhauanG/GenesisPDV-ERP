@@ -675,6 +675,22 @@ não vê nada (nenhuma tabela nova desce) e nenhuma tela muda. Ordem: F4-B1 → 
   cancelamento e o estorno manual de origem automática recusados.
 - **Pronto:** o núcleo usado por um teste ponta a ponta "lança, baixa, estorna" sem nenhuma tela.
 - **Depende de:** F4-B1b, F4-B2.
+- **Feito (31/12/2026, PR-31; README da API › decisão 310).** Desvios e acréscimos: a marca interna é o símbolo
+  `INTEGRACAO_FINANCEIRA` nas dependências do gerador; as listas `ORIGENS_CONTA_INTEGRACAO`, `ORIGENS_CONTA_EXCLUIVEL` e
+  `ORIGENS_BAIXA_INTEGRACAO` entraram no shared (`contratos.ts`); a exclusão pelo ERP é só da conta manual e da recorrência (a
+  das origens do ERP com documento recusa com `ORIGEM_COM_DOCUMENTO`, além do `ORIGEM_AUTOMATICA` da integração); a ação
+  `excluir` (que já existia) entra na auditoria, e o que o gerador grava com a marca não é auditado pelo núcleo (o documento de
+  origem é); `sugestaoBaixa` (a sugestão do modal do F4-B8) e `classificacaoDescontoParcela` (a taxa do cartão, pelo
+  `tipo_forma` da forma da parcela) a mais; as entidades `contas_financeiras` e `movimentos_conta_corrente` no filtro da
+  Auditoria; o catálogo do PDV (`CatalogosNuvem.AcoesAuditoria`) ganhou `baixar` e `transferir`, sem versão nova. Da
+  revisão: no pagar, juros e multa ausentes valem zero na baixa e na `sugestaoBaixa` (as chaves são do receber, ERP 14.4); o
+  inverso do estorno de uma baixa anterior à data do saldo da conta corrente leva a data do original (fica fora do saldo como
+  ele); a sangria, o reforço, a abertura e a devolução do gerador não são auditados pelo núcleo; o cancelamento confere a versão
+  lida pela tela sob a trava (`cancelarParcela` e `cancelarConta` com `versao`); a data não futura do lançamento e da
+  transferência conta no fuso da loja da conta corrente (a de origem na transferência); e o `maior_atraso_dias` do crédito conta
+  os dias das parcelas vencidas no fuso da empresa, o mesmo da estimativa pelo `calculado_em` (com o atraso no fuso de cada loja,
+  a hora entre as duas meias-noites regravaria a linha só pelo atraso). Sem rota e sem migração (as rotas são do F4-B7 e do
+  F4-B8). Testes: `financeiro-nucleo.test.ts` e `classificacao.spec.ts`.
 
 ### PR-32 – Plano de contas, contas correntes e Configurações › Financeiro
 

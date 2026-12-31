@@ -11953,6 +11953,119 @@ pela recomendação, aval do dono de 24/12/2026).
        sempre recusada (com o DV geral diferente de 1: o módulo 11 da FEBRABAN grava 1 para três restos, então com DV 1
        uma troca rara passa por ele, como passa em qualquer leitor; os DVs dos campos 1 a 3 pegam sempre).
 
+310. **O núcleo do financeiro: conta, baixa, estorno, movimento e crédito do cliente** (Fase 4, F4-B3; ERP 14.2 a 14.7;
+     MD 3.5.3, 3.5.5, 3.9.3 a 3.9.6). Um lugar só, `apps/api/src/financeiro/`, com funções que recebem a transação de
+     quem chama (`DbEmpresa`) e não abrem a sua: as rotas dos blocos seguintes (F4-B7 em diante) e os geradores da
+     integração (F4-B13 em diante, num savepoint dentro do evento) gravam o documento e o financeiro juntos, ou nada.
+     Nenhuma conta de dinheiro fora do shared (decisão 308): `resumoBaixas`, `jurosMulta`, `limitarJurosMulta`,
+     `maximoValorPago`, `situacaoPelasBaixas`, `saldoParcela`, `atrasoParcela`, `atrasoCredito` e `totalParcelas`.
+     - **`lancamentos.ts`**: `criarConta` (conta e parcelas; o código da sequência; o `valor_total` pelo
+       `totalParcelas`; idempotente pela chave `origem` + `origem_id` + `origem_item` com `on conflict do nothing` no
+       índice parcial, então dois eventos com a mesma chave não dão erro de unicidade: a mesma chave com o mesmo conteúdo,
+       comparado no tipo, pessoa, loja, plano, forma, total e em cada parcela, devolve a conta com `criada: false`, e com
+       outro conteúdo recusa com 409 `FINANCEIRO_DIVERGENTE`, que o gerador trata como regra quebrada); `excluirConta`
+       (exclusão lógica da conta e das parcelas, só sem baixa válida: `CONTA_COM_BAIXA`); `cancelarParcela` e
+       `cancelarConta` (situação `cancelada` com a data e o motivo, só `em_aberto` ou `boleto_enviado` sem baixa válida:
+       `PARCELA_COM_BAIXA`, `PARCELA_NAO_CANCELAVEL`; a conta inteira deixa de fora a parcela já cancelada e a
+       renegociada; a versão lida pela tela, da parcela ou da conta, conferida sob a trava como na baixa: 409
+       `CONFLITO_VERSAO`). O plano da conta é analítico e não excluído; pela mão, também ativo e do tipo da conta (receita no
+       receber, despesa no pagar) ou de valores a repassar (passivo); o gerador usa o plano que a origem configurou.
+     - **`baixas.ts`**: `baixarParcela` (total ou parcial, com juros, multa e desconto; os juros e a multa informados ou,
+       sem eles, no receber os sugeridos pelo `jurosMulta` com as chaves da loja da conta e no pagar zero (as chaves
+       `financeiro.juros_mes_pct` e `financeiro.multa_pct` são o que a loja cobra do cliente, ERP 14.4; o juro do
+       fornecedor só entra informado), e o gravado sempre pelo
+       `limitarJurosMulta`: pagos antes do principal, o abatido nunca negativo; o valor pago acima do
+       `maximoValorPago` recusa com `VALOR_ACIMA_DO_SALDO`; a parcela sem saldo, `PARCELA_QUITADA`; a cancelada ou
+       renegociada, `PARCELA_NAO_BAIXAVEL`; pela mão, a data futura no fuso da loja da conta; a versão lida pela tela,
+       409 `CONFLITO_VERSAO`); `estornarBaixa` (a baixa negativa com `estorno_de_id` e a data de hoje na loja, o movimento
+       inverso na mesma conta corrente, mesmo inativa, e a original marcada; o inverso de uma baixa anterior à data do
+       saldo da conta corrente leva a data do original e fica fora do saldo como ele, senão o estorno tiraria do saldo
+       um valor que nunca entrou nele; `BAIXA_JA_ESTORNADA`, `BAIXA_DE_ESTORNO`,
+       e `PARCELA_RENEGOCIADA` quando a parcela já foi renegociada); `sugestaoBaixa` (o saldo, os juros, a multa e o
+       valor da quitação de um dia, para o modal do F4-B8; zero de juros e multa no pagar, como a baixa). A projeção da parcela (`valor_pago`, situação e
+       `data_pagamento` = a da última baixa válida) é regravada pelas baixas a cada baixa e estorno. A baixa com conta
+       corrente grava o movimento **antes** (entrada no receber, saída no pagar; origem `baixa`, `origem_id` = o id da
+       baixa, gerado antes; o plano da conta), porque a baixa é imutável depois de gravada e nasce apontando o movimento;
+       sem conta corrente só a compensação com o crédito do cliente e a importação (sem dinheiro movido).
+     - **`contas-correntes.ts`**: `gravarMovimento` (interno: trava a conta corrente, soma ao `saldo_atual` só quando a
+       data é a partir da `data_saldo`, idempotente por `origem` + `origem_id` + `natureza` como a conta; a conta
+       corrente inativa recusa com `CONTA_CORRENTE_INATIVA`, menos no estorno); `lancarMovimento` (o lançamento manual
+       da ERP 14.7, com plano analítico ativo de receita na entrada e de despesa na saída, ou de valores a repassar, e a
+       data não futura no fuso da loja da conta corrente (a "Caixa – loja"; a conta sem loja, como o banco, usa a loja
+       informada e, sem ela, o fuso da empresa); a devolução em dinheiro, só o gerador); `transferir` (a saída gravada primeiro e
+       a entrada com `transferencia_par_id` apontando a saída, sem plano; a data não futura no fuso da loja da conta de
+       origem, pela mesma regra; as duas contas travadas em ordem de id, então
+       duas transferências cruzadas esperam em vez de travar; a sangria, o reforço e a abertura do caixa só pelo
+       gerador, idempotentes pelo `movimento_caixa`, os dois lados com o mesmo `origem_id`); `saldoContaCorrente` (a
+       regra `saldo_inicial + Σ movimentos com data ≥ data_saldo` ao lado da projeção gravada) e
+       `recalcularSaldoContaCorrente` (o cadastro da conta corrente, F4-B5, chama depois de mudar o saldo inicial ou a
+       data do saldo). As contas correntes não descem (`fn_versao_local`): nada aqui pede a 7300001.
+     - **`credito-pessoas.ts`**: `recalcularCreditoPessoa` refaz `saldos_credito_pessoas` e `parcelas_credito_pessoas`
+       a partir das parcelas a receber das formas de crédito (`a_prazo`, `credito_funcionario` ou `e_boleto` da forma
+       da parcela, senão da conta) nas situações em aberto com saldo; o limite efetivo é o `limite_compras` da pessoa,
+       senão o `financeiro.limite_credito_padrao` da empresa; a parcela vence (entra no saldo vencido e no `dias_atraso`
+       da linha dela) no fuso da loja da conta, e o `maior_atraso_dias` conta os dias das já vencidas no fuso da
+       empresa, o mesmo da estimativa abaixo (contado no fuso de cada loja, a hora entre as duas meias-noites
+       regravaria a linha só pelo atraso numa loja de outro fuso); o documento é o número da venda, o documento da conta ou `Conta <código>` (até 40). **Grava só o que mudou**: a
+       linha do saldo é regravada (com o `calculado_em` novo) só quando o limite, o saldo aberto, o vencido ou as
+       parcelas abertas mudam ou quando o atraso de hoje difere do estimado pelo `atrasoCredito` a partir do gravado (o
+       dia do `calculado_em` e o hoje no fuso da empresa, porque o crédito é da pessoa em todas as lojas): no dia
+       seguinte, só pelo atraso, nada é regravado e nenhuma versão sobe; a da parcela, só quando o documento, o número,
+       o vencimento, o valor ou o saldo mudam (o `dias_atraso` vai junto). A linha da parcela que saiu (quitada,
+       cancelada, renegociada, excluída, ou de outra pessoa) é excluída logicamente; a pessoa sem nada aberto e sem
+       limite próprio não ganha linha de saldo (o caixa usa o padrão). Exige a 7300001 já presa (`exigirTravaVersao`, no
+       `pg_locks`: um `Error` comum, porque é erro de programação) e trava a pessoa com `for no key update` antes de ler;
+       termina com o `recalcularRelevancia` (o motivo `crediario` pelo saldo; a pessoa que passa a ser relevante é
+       tocada com as filhas). Cada função de conta, baixa e estorno descobre **antes** de travar a parcela se a conta é
+       de crédito de alguém (`pessoaDoCreditoDaConta`) e, se é, confere a 7300001 primeiro (a ordem 7300001 → linhas do
+       plano › Padrões). Quem troca a pessoa de uma conta (F4-B7) recalcula as duas.
+     - **`classificacao.ts`**: `classificacaoBaixa(baixa, conta)` devolve as partes com o sinal do efeito no dinheiro
+       (a soma é o `valor_pago`): o principal no plano da conta; juros e multa em `juros_recebidos` ou `juros_pagos`; o
+       desconto em `descontos_concedidos` (receber) ou `descontos_obtidos` (pagar), subcontas que o seed acrescenta no
+       F4-B4 (a função devolve a `chave_sistema`, e a DRE resolve). `classificacaoDescontoParcela` diz onde cai o
+       desconto da **parcela**: `taxas_cartao` na parcela de cartão (`tipo_forma` `cartao_credito` ou `cartao_debito`)
+       das contas da venda e do recebimento de crediário; nas outras, desconto concedido ou obtido. Pura, sem banco.
+     - **O fuso da loja** (`comum/fuso.ts`): `fusoDaLoja`, `hojeNaLoja` e `diaNaLoja` (SQL, com a loja como parâmetro
+       ou coluna; sem loja, ou com a loja que não existe, o da empresa) e `lerHojeNaLoja`; o dia de um instante em TS
+       é o `dataNoFuso` do shared (os testes conferem o SQL com ele).
+     - **O que a mão não desfaz** (plano › Padrões): a marca `INTEGRACAO_FINANCEIRA` (um `unique symbol` exportado do
+       `comum.ts`) vai nas dependências só dos geradores; as rotas do ERP nunca a passam. Sem ela, 422 com o código
+       `ORIGEM_AUTOMATICA` para criar, excluir ou cancelar a conta das origens da integração (`ORIGENS_CONTA_INTEGRACAO`,
+       no shared: venda, sessão e fechamento de caixa, baixa interna, estorno da venda, devolução, recebimento de
+       crediário e importação), para gravar ou estornar a baixa das origens da integração (`ORIGENS_BAIXA_INTEGRACAO`:
+       venda, fechamento, crediário no caixa e importação; a compensação e a baixa da tela estornam normalmente, e a
+       baixa manual da parcela a prazo de uma venda também) e para o movimento da sangria, do reforço, da abertura e da
+       devolução. A exclusão pelo ERP é só das origens manuais (`ORIGENS_CONTA_EXCLUIVEL`: manual e recorrência); a das
+       origens do ERP com documento por trás (recebimento, NF-e, crédito do cliente, renegociação, integrações) recusa
+       com `ORIGEM_COM_DOCUMENTO` (desfaz-se pelo documento). Os códigos vão em `detalhes.codigo` (422
+       `REGRA_NEGOCIO`, como o resto da API).
+     - **Auditoria**: `criar`, `excluir`, `cancelar`, `baixar` e `estornar` na entidade `contas_financeiras` (o
+       `registro_id` é a conta, para o histórico dela trazer tudo; a baixa e o movimento vão no `depois`), e `criar` e
+       `transferir` em `movimentos_conta_corrente`. As ações novas `baixar` e `transferir` entraram no catálogo
+       (`ACOES_AUDITORIA` e `ACOES_AUDITORIA_SO_SERVIDOR`, porque o caixa não as grava; os rótulos "Baixa" e
+       "Transferência", e as entidades novas no filtro da tela), e o catálogo do PDV (`CatalogosNuvem.AcoesAuditoria`)
+       ganhou as duas para continuar igual ao da nuvem, com a frase de cada uma no `DescritorAuditoria` (a versão seguinte pode trazer qualquer ação do catálogo), sem mudar a versão nem o comportamento do caixa. **O que o
+       gerador grava com a marca não é auditado pelo núcleo**: o documento de origem (a venda, o fechamento, o
+       `movimento_caixa` da sangria, a devolução) já é
+       auditado por quem o aplica, e a auditoria não ganha uma linha por parcela de cada venda. A edição da conta (o
+       `editar`) é do F4-B7, com a tela.
+     - Sem migração e sem rota (o bloco não tem tela: o F4-B7 e o F4-B8 ligam as rotas). Testes: `classificacao.spec.ts`
+       (cada caso da classificação) e `financeiro-nucleo.test.ts` (o caminho "lança, baixa, estorna"
+       inteiro com os juros e a multa sugeridos, Quitada → Parcial → Em aberto, o movimento inverso e o saldo da conta
+       corrente de volta; a baixa total com juros, multa e desconto e o teto; a baixa menor que os juros e a multa com
+       abatido zero e o que faltou ainda sugerido; a parcela a pagar vencida quitada pelo saldo, sem juros nem multa
+       sugeridos; o estorno de uma baixa anterior à data do saldo sem mexer no saldo; duas baixas simultâneas da mesma
+       parcela, a segunda parada na trava (conferida no `pg_stat_activity`, sem relógio) e recusada pelo saldo novo; a
+       chave de origem repetida e divergente; a transferência, a sangria idempotente e sem auditoria do núcleo, e o saldo
+       das duas contas; a data futura do lançamento e da transferência no fuso da loja da conta corrente; o movimento
+       antes da data do saldo, a data futura, a devolução do gerador idempotente e sem auditoria, e a data do saldo
+       alterada; o crédito gravando só o que mudou, inclusive no dia seguinte e, numa loja de outro fuso, hora a hora
+       por 30 horas só pelo atraso, e tocando a pessoa que passa a ser relevante; a assertiva da 7300001; o hoje de duas
+       lojas com 25 horas de fuso entre elas e a data futura de uma recusada na outra; o estorno na conta corrente
+       inativa e a baixa nova nela recusada; a versão velha com 409 na baixa e no cancelamento da parcela e da conta; e
+       as recusas `ORIGEM_AUTOMATICA`, `ORIGEM_COM_DOCUMENTO`, `CONTA_COM_BAIXA`, `PARCELA_COM_BAIXA`,
+       `PARCELA_NAO_BAIXAVEL`, `PARCELA_RENEGOCIADA` e `CONTA_CORRENTE_INATIVA`).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

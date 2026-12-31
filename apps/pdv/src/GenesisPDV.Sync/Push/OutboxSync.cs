@@ -78,7 +78,7 @@ public static class CatalogosNuvem
         "evento_descartado", "evento_reprocessado", "lacuna_substituida", "relogio_regrediu", "acesso_suporte", "segredo_entregue",
         "token_anterior_reutilizado", "hardware_alterado", "idade_confirmada", "idade_recusada", "horario_restrito_liberado", "hash_fora_dos_limites",
         "sangria_recusada", "pix_confirmado_manual", "reimpressao", "pix_recebedor_alterado", "recalcular_saldos",
-        "acao_desconhecida", "vale_conferencia_recusada", "consulta_cliente",
+        "acao_desconhecida", "vale_conferencia_recusada", "consulta_cliente", "baixar", "transferir",
     ];
 
     /// <summary>

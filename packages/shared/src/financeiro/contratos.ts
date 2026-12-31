@@ -68,6 +68,35 @@ export const ORIGENS_CONTA_VALOR_EDITAVEL = [
   'renegociacao',
 ] as const satisfies readonly OrigemContaFinanceira[];
 
+/**
+ * Origens que a **integração** gera e que a mão não desfaz (plano da Fase 4 › Padrões, "O que a mão não desfaz"; F4-B3;
+ * README da API › decisão 310): a conta não se exclui nem se cancela pelo ERP (422 com o código `ORIGEM_AUTOMATICA`);
+ * desfaz-se pelo documento de origem (cancelar a venda, refazer a conferência, cancelar o recebimento no caixa). Só o
+ * gerador da origem, com a marca interna do núcleo (`INTEGRACAO_FINANCEIRA`, na API), passa. A parcela a prazo de uma
+ * venda recebe e estorna **baixas manuais** normalmente: a trava da baixa é a `ORIGENS_BAIXA_INTEGRACAO`.
+ */
+export const ORIGENS_CONTA_INTEGRACAO = [
+  'venda',
+  'sessao_caixa',
+  'estorno_venda',
+  'fechamento_caixa',
+  'baixa_interna',
+  'devolucao',
+  'recebimento_crediario',
+  'importacao',
+] as const satisfies readonly OrigemContaFinanceira[];
+
+/**
+ * Origens que a **Exclusão** do ERP aceita (ERP 14.2, "Exclusão: só sem baixas válidas; contas de origem automática não
+ * são excluídas por aqui"; F4-B3): as lançadas pela mão sem documento por trás, a manual e a da recorrência. A
+ * renegociação desfaz-se pelo fluxo dela (F4-B10), que devolve as parcelas renegociadas; o recebimento e a NF-e, pelo
+ * estorno do documento; o crédito do cliente e as integrações, pela origem.
+ */
+export const ORIGENS_CONTA_EXCLUIVEL = [
+  'manual',
+  'recorrencia',
+] as const satisfies readonly OrigemContaFinanceira[];
+
 /** Gravadas (MD 3.9.5); a Atrasada é derivada (`situacaoParcela`). `boleto_enviado` fica para a Fase 7, sem uso. */
 export const SITUACOES_PARCELA_FINANCEIRA = [
   'em_aberto',
@@ -105,6 +134,19 @@ export const ORIGENS_BAIXA_FINANCEIRA = [
   'importacao',
 ] as const;
 export type OrigemBaixaFinanceira = (typeof ORIGENS_BAIXA_FINANCEIRA)[number];
+
+/**
+ * Baixas que a integração grava (F4-B3; plano › "O que a mão não desfaz"): a da venda com forma quitada, a do fechamento,
+ * a do recebimento de crediário no caixa e a da importação das contas já pagas. Nenhuma tem o estorno manual pelo ERP
+ * (422 `ORIGEM_AUTOMATICA`): desfaz-se pelo documento de origem. A da tela (`manual`, `lote`) e a compensação com o
+ * crédito do cliente (feita no escritório) estornam-se normalmente.
+ */
+export const ORIGENS_BAIXA_INTEGRACAO = [
+  'venda',
+  'fechamento',
+  'crediario_caixa',
+  'importacao',
+] as const satisfies readonly OrigemBaixaFinanceira[];
 
 export const NATUREZAS_MOVIMENTO_CONTA_CORRENTE = ['entrada', 'saida'] as const;
 export type NaturezaMovimentoContaCorrente = (typeof NATUREZAS_MOVIMENTO_CONTA_CORRENTE)[number];
