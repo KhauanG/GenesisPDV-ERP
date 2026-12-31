@@ -11729,7 +11729,7 @@ pela recomendação, aval do dono de 24/12/2026).
        declare de novo no esquema); o `ck_contas_financeiras_pessoa` dispensa a
        pessoa só nas origens de `ORIGENS_CONTA_SEM_PESSOA` (o cartão, a sessão, o fechamento, a baixa interna, o estorno
        consolidado, a devolução e a adquirente do crediário).
-     - **O snapshot da forma** na conta (F4-Q5 = **D298, padrão (A) até a confirmação do dono**, sem chave: é como o
+     - **O snapshot da forma** na conta (F4-Q5 = **D298, respondida pelo dono em 31/12/2026: (A)**, sem chave: é como o
        dado é guardado): `conta_corrente_prevista_id`, `plano_contas_id`, `taxa_pct numeric(7,4)` e `dias_recebimento`
        gravados quando a conta nasce (`ck_contas_financeiras_snapshot`); mudar a forma vale só para as próximas. A trava
        das marcas da forma usada (`a_prazo`, `credito_funcionario`, `e_boleto`, `lanca_quitada`) é do F4-B15b.
@@ -11824,7 +11824,7 @@ pela recomendação, aval do dono de 24/12/2026).
        transação, molde da decisão 220): as formas com `a_prazo`, `credito_funcionario` ou `e_boleto` em tipo que não é o
        delas (o caixa instalado as trata como pagamento direto, `RegrasFormaPagamento.Fluxo`: a venda sai a prazo sem
        pessoa nem parcela), as lojas sem a "Caixa – loja" (`chave_sistema = caixa_loja:<loja_id>`), as formas de dinheiro
-       com uma conta que não é um caixa do sistema (D296, **padrão (A) até a confirmação do dono**: o dinheiro vai à
+       com uma conta que não é um caixa do sistema (D296, **respondida pelo dono em 31/12/2026: (A)**: o dinheiro vai à
        "Caixa – loja"; o F4-B5 e o F4-B16 a usam) e as multas acima do teto. Cada lista não vazia vira um aviso no
        terminal do `db:migrate:empresas` (só na VPS) e as listas vão inteiras para a `auditoria_plataforma` (são
        cadastros, curtas). Sem loja (o banco novo do provisionamento) não há relato. Nada disso impede a migração: o dono

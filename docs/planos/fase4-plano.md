@@ -22,7 +22,8 @@
 > precisar de nenhuma); última decisão da API **303**, do ERP **137** e do PDV **151**. Os números de migração citados nos blocos
 > são **provisórios**.
 > - decisões do dono: a última do roadmap §16 é a **D295** (conferida); este plano reserva a **D296 a D308** para as perguntas
->   novas, e a D8 e a D9 (abertas desde o roadmap, "Início da Fase 4") são respondidas aqui;
+>   novas, e a D8 e a D9 (abertas desde o roadmap, "Início da Fase 4") são respondidas aqui (as 15, F4-Q1 a F4-Q15, **respondidas
+>   pelo dono em 31/12/2026: (A)**, veja as Perguntas ao dono);
 > - perguntas: **F4-Q1 a F4-Q15** (nenhum F4-Q nem F4-B existe nos documentos);
 > - PRs: a Fase 4 começa no **PR-31** (o último do plano da Fase 3 é o PR-30; o último PR do GitHub é o #41).
 
@@ -212,8 +213,12 @@ O que as fases anteriores já entregaram e que a Fase 4 usa, e o que falta, por 
 
 ## Perguntas ao dono
 
-**Ainda não respondidas.** Enquanto a pergunta não for respondida, vale a **recomendação (★)**, implementada de forma
-**configurável** quando há chave (padrão pela recomendação até o dono responder). O dono responde "1A, 2B…" pelo número da
+**Respondidas pelo dono em 31/12/2026 (00h00 UTC, 30/12 às 21h00 de Brasília): (A) nas 15 (F4-Q1 a F4-Q15 = D8, D9 e
+D296 a D308).** Palavras do dono: "A nas 15 e libero" (`docs/planos/decisoes-do-dono.md` › Perguntas da Fase 4 e os merges
+das Fases 4 e 5; roadmap §16). A recomendação (★) de cada uma vale agora como decidida. Ficam de fora a **F4-Q16 = D309**,
+que nasceu na revisão do F4-B2, depois de as 15 irem ao dono, e continua **aberta (31/12/2026), com o padrão (A) até a confirmação do
+dono**, e a D5, só lembrada (Fase 6). Para a pergunta nova que aparecer nos blocos, vale a **recomendação (★)**, implementada
+de forma **configurável** quando há chave (padrão pela recomendação até o dono responder). O dono responde "1A, 2B…" pelo número da
 pergunta (F4-Q1 = 1, F4-Q2 = 2…). Cada resposta vai para `docs/planos/decisoes-do-dono.md` e para a tabela do roadmap §16: a D8
 e a D9 com o número que já têm, as demais na **D296 a D309** (a D5, aberta, é só lembrada; a F4-Q16 = D309 nasceu na revisão
 do F4-B2).
@@ -416,8 +421,10 @@ Em cada pergunta, "na loja" diz o que muda para quem está no balcão ou no escr
   (Brasília não tem horário de verão). As duas filas entram em `FILAS`/`OPCOES_FILAS` e na Prontidão (`FILAS_DA_PLATAFORMA`,
   `apps/api/src/implantacao/prontidao.ts`); só a tarefa pedida pelo usuário (o reprocessamento, F4-B19) passa pelo
   `tarefas.registrarTipo`.
-- **Merges:** pela D286 (nenhuma loja usa o Genesis), os merges não esperam as 17h; quando a primeira loja entrar, os PRs com migração
-  voltam a ir depois das 17h (D119).
+- **Merges:** liberados pelo dono para as Fases 4 e 5 (**D310**, 31/12/2026), nas condições da Fase 3 (D280, D286): cada PR vai
+  para a `main` só depois da verificação local completa verde e da revisão de segurança do PR inteiro (D63), com `merge_method:
+  "merge"`. Pela D286 (nenhuma loja usa o Genesis), os merges não esperam as 17h; o vigia implanta fora das 17h à meia-noite
+  (D119); quando a primeira loja entrar, os PRs com migração voltam a ir depois das 17h.
 - **Release do PDV:** uma só nesta fase, a **R7 = 0.18.0** (F4-B29). Pela D295, sem pre-release enquanto nenhuma loja usa o Genesis.
 
 ---
@@ -444,7 +451,10 @@ Em cada pergunta, "na loja" diz o que muda para quem está no balcão ou no escr
 ## PRs
 
 Cada PR termina com a revisão de segurança do PR inteiro (D63) e o `scripts/verificar-local.sh` completo verde (D70), com a tabela no
-corpo. Merge só com a liberação do dono, e o merge entra em produção sozinho pelo vigia (D119). A API vai à produção **antes** da
+corpo. Merge só com a liberação do dono, dada para os PRs das Fases 4 e 5 pela **D310** (31/12/2026: sem perguntar a cada PR,
+depois dessas duas condições, com `merge_method: "merge"`, nunca squash), e o merge entra em produção sozinho pelo vigia (D119),
+fora das 17h à meia-noite de Brasília. O PR-37 sobe a `<Version>` do PDV (0.18.0): o merge dele publica o caixa novo pelo
+workflow "PDV release" (D282), e o aviso ao dono diz isso antes. A API vai à produção **antes** da
 release do PDV que a usa: os eventos novos ficam com `anunciada: false` até o bloco da release (F4-B29).
 
 **Blocos divididos (revisão):** os blocos que não cabiam num commit verificado foram partidos em duas metades, cada uma com o seu
@@ -536,7 +546,7 @@ não vê nada (nenhuma tabela nova desce) e nenhuma tela muda. Ordem: F4-B1 → 
 - **Pronto:** as tabelas e os índices aplicados nos dois Postgres.
 - **Depende de:** nada da fase.
 - **Feito (30/12/2026, PR-31, com o F4-B1b na migração `0036_fase4_financeiro`; README da API › decisão 304; MD 3.8.2 e
-  3.9.3 a 3.9.7; o snapshot no padrão (A) da F4-Q5, D298).** O arquivo é o `schema/financeiro-lancamentos.ts`. Desvios: a
+  3.9.3 a 3.9.7; o snapshot no padrão (A) da F4-Q5, D298, respondida pelo dono em 31/12/2026).** O arquivo é o `schema/financeiro-lancamentos.ts`. Desvios: a
   `contas_financeiras.origem` ficou em `varchar(30)` (o `recebimento_crediario` tem 21 caracteres e não cabia nos 20); o
   `ck_cobrancas_recorrentes_termino` ganhou o `termino_meses is not null` (o do MD aceitava o N nulo, porque um CHECK
   nulo passa); o MD perdeu o `taxa_valor` e o `valor_liquido_previsto` da parcela (a taxa fica no `desconto`, o líquido
@@ -573,7 +583,7 @@ não vê nada (nenhuma tabela nova desce) e nenhuma tela muda. Ordem: F4-B1 → 
   ensaio do `verificar-local.sh`); a matriz de compatibilidade inteira.
 - **Pronto:** a 0036 aplicada nos dois Postgres e no ensaio de migração, sem mudar nada do que o PDV recebe.
 - **Depende de:** F4-B1.
-- **Feito (30/12/2026, PR-31; README da API › decisões 305 a 307; a D296 no padrão (A) até a confirmação do dono).**
+- **Feito (30/12/2026, PR-31; README da API › decisões 305 a 307; a D296 no padrão (A), respondida pelo dono em 31/12/2026).**
   Desvios: o `tg_notas_entrada_xml_imutavel` (0024) também libera os ganchos (sem ele as duas colunas novas da nota
   seriam recusadas na nota importada); "auditoria" ficou nas FKs de autoria (não há trigger de auditoria no banco: ela é
   da aplicação); o `validarFksGanchosFinanceiro` está pronto e testado em `preparacoes-empresa.ts`, mas só é registrado na
@@ -1659,7 +1669,8 @@ continuam "Indisponível"), e a API nova continua aceitando as tags da matriz. *
 
 ## Decisões e documentos que este plano atualiza
 
-- **Roadmap §16:** a D8 e a D9 respondidas; a **D296 a D309** novas (F4-Q3 a F4-Q16); a D5 continua aberta para a Fase 6.
+- **Roadmap §16:** a D8 e a D9 respondidas; a **D296 a D309** novas (F4-Q3 a F4-Q16; a D296 a D308 respondidas (A) pelo dono em
+  31/12/2026, a D309 aberta com o padrão (A)); a **D310** (os merges das Fases 4 e 5); a D5 continua aberta para a Fase 6.
 - **`docs/planos/decisoes-do-dono.md`:** cada resposta, com a data.
 - **READMEs:** as decisões técnicas da API (a partir da 304: o núcleo do financeiro, as chaves de idempotência, a integração e o retroativo, o
   crédito online, os handlers do crediário), do ERP (a partir da 138: a árvore reutilizável, a seleção na `Listagem`, o seletor de conta
