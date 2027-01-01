@@ -3169,6 +3169,33 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
      Testes: `AbaFinanceiro.test.tsx` (as pendências do checklist; desligada → ligar → o PUT → a oferta → o pedido da
      tarefa; ligada com o resumo; sem "Contas a receber: Criar", sem os botões; em andamento, a barra e o botão
      desabilitado).
+154. **Conferir o financeiro** (Fase 4, F4-B19b; ERP 14.10; F4-Q13; README da API › decisão 328). O cartão
+     "Integração automática do financeiro" da aba Financeiro ganha, ao lado de "Gerar o financeiro do passado", o botão
+     **"Conferir"** (`POST /financeiro/integracao/conferir`): a mesma tarefa no modo conferir, que refaz a conta de
+     todos os documentos **sem gravar nada** e compara com o que está gravado.
+     - Aparece só para quem tem "Configurações: Ver", "Configurações: Editar" **e** "Contas a receber: Criar" (as
+       mesmas do gerar mais a de ver o estado; a API recusa os outros com 403). Os dois botões ficam desabilitados
+       enquanto qualquer uma das duas tarefas anda (uma por vez por empresa), e a tela relê a cada 3 s enquanto alguma
+       está na fila ou executando.
+     - A **última conferência** (`ultimaConferencia` do estado) mostra o status, quem pediu e quando, a barra "Andamento
+       da conferência" e o erro da tarefa (o mesmo `LinhaExecucao` da última execução); concluída, as contagens
+       (documentos conferidos, lançamentos esperados e gravados) e, sem diferença, o aviso verde "Nenhuma diferença".
+     - Com diferença: o total, o **resumo por loja × dia × forma** (a tabela "Diferenças por loja, dia e forma", com as
+       diferenças e os valores esperado e gravado), a lista das **100 primeiras** (a tabela "Diferenças": tipo, o que,
+       documento, esperado, gravado e o detalhe, como "Difere em: parcelas."), os documentos que deram erro e a legenda
+       dos tipos. O **"Exportar CSV"** (`apiErp.baixar` de
+       `/financeiro/integracao/conferencias/:tarefaId/exportar?formato=csv`, o arquivo de sempre pelo `salvarArquivo`)
+       leva as guardadas (até 5.000, `LIMITE_DIFERENCAS_CONFERENCIA`: acima disso, o total diz "as 5.000 primeiras no
+       Exportar" em vez de "todas no Exportar") e aparece só para quem pode conferir **e** tem "Contas a receber:
+       Exportar" ou "Relatórios: Exportar" (a API pede as duas coisas).
+     - **Quem vê o quê** (o `conferenciaVisivel` da API): sem as permissões do conferir, o estado vem com
+       `detalheOculto` e a tela mostra só o total ("A lista fica para quem pode conferir"), sem a lista, o resumo nem o
+       aviso verde; quem não vê todas as lojas recebe só as diferenças das suas, e a tela avisa "Só as diferenças das
+       lojas que você vê" (`somenteLojasPermitidas`; sem nenhuma, "Nenhuma diferença nas lojas que você vê.").
+     Testes: `AbaFinanceiro.test.tsx` (o pedido do Conferir e a conferência sem diferença; as diferenças com o resumo, a
+     lista e o Exportar CSV; com diferenças, sem o Exportar para quem não exporta ou não confere; o texto das 5.000
+     primeiras; o `detalheOculto` e o aviso das lojas; sem "Configurações: Ver", sem o Conferir; a conferência andando
+     com a barra e os dois botões desabilitados).
 
 ## O que ainda não foi feito (Fase 0)
 

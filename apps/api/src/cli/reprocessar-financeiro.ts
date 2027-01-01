@@ -1,13 +1,20 @@
 import { writeFileSync } from 'node:fs';
-import { ROTULOS_FASE_RETROATIVO, FASES_RETROATIVO_FINANCEIRO } from '@genesis/shared';
+import {
+  FASES_RETROATIVO_FINANCEIRO,
+  ROTULOS_FASE_RETROATIVO,
+  ROTULOS_GRUPO_CONFERENCIA,
+  ROTULOS_TIPO_DIFERENCA,
+} from '@genesis/shared';
 import { and, inArray, isNull } from 'drizzle-orm';
 import { drizzle, type NodePgClient } from 'drizzle-orm/node-postgres';
 import { ErroApi } from '../comum/erros.js';
 import { empresas } from '../database/controle/schema.js';
 import { garantirNomeBancoEmpresa } from '../database/nomes-bancos.js';
 import {
+  conferirFinanceiro,
   DOCUMENTOS_POR_LOTE_RETROATIVO,
   executorLoteDoCliente,
+  leitorConferenciaDoCliente,
   reprocessarFinanceiro,
 } from '../financeiro/integracao/retroativo.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
@@ -18,7 +25,11 @@ const args = argumentos({
   todas: { type: 'boolean', default: false },
   lote: { type: 'string' },
   saida: { type: 'string' },
+  conferir: { type: 'boolean', default: false },
 });
+
+/** Quantas diferenças o terminal mostra por empresa (todas vão no `--saida`). */
+const DIFERENCAS_NO_TERMINAL = 30;
 
 /**
  * `db:reprocessar-financeiro` (Fase 4, F4-B19; README da API › decisão 327): o "Gerar o financeiro do passado" da aba
@@ -28,7 +39,12 @@ const args = argumentos({
  * `financeiro.integracao_ligada` (a desligada é pulada, com aviso). Idempotente: rodar de novo grava só o que faltou.
  * Falha de uma empresa não impede as outras (código 1 no fim); com documento pendente ou com erro, código 2.
  *
- *   pnpm --filter api db:reprocessar-financeiro --empresas 100001[,100002…] | --todas [--lote 100] [--saida r.json]
+ * Com `--conferir` (F4-B19b; decisão 328), o modo conferir (`conferirFinanceiro`): nada é gravado (uma transação só
+ * leitura por empresa, sem a 7300001); mostra o resumo por loja × dia × forma e as primeiras diferenças, e o `--saida`
+ * guarda a lista (até 5.000). Código 2 com diferença ou erro.
+ *
+ *   pnpm --filter api db:reprocessar-financeiro --empresas 100001[,100002…] | --todas [--lote 100] [--conferir]
+ *     [--saida r.json]
  */
 await executarCli(async (s) => {
   const codigos = codigosEmpresas(args.empresas);
@@ -57,6 +73,40 @@ await executarCli(async (s) => {
       try {
         const db = drizzle(c as unknown as NodePgClient) as unknown as DbEmpresa;
         let ultimo = -1;
+        if (args.conferir) {
+          const r = await conferirFinanceiro({
+            ler: leitorConferenciaDoCliente(c),
+            progresso: async (pct, mensagem) => {
+              if (Math.floor(pct / 10) > ultimo) {
+                ultimo = Math.floor(pct / 10);
+                console.log(`${e.codigo}: ${Math.floor(pct)}% (${mensagem})`);
+              }
+            },
+          });
+          saida[String(e.codigo)] = r;
+          const lidos = FASES_RETROATIVO_FINANCEIRO.reduce((t, f) => t + r.documentos[f], 0);
+          console.log(
+            `${e.codigo}: conferido em ${(r.duracaoMs / 1000).toFixed(1)} s, ${lidos} documento(s), ` +
+              `${r.itens.esperados} lançamento(s) esperado(s) × ${r.itens.gravados} gravado(s): ` +
+              `${r.totalDiferencas} diferença(s), ${r.erros.length} erro(s)`,
+          );
+          for (const x of r.resumo)
+            console.log(
+              `  ${x.loja ?? 'sem loja'} · ${x.dia ?? 'sem dia'} · ${x.forma ?? 'sem forma'}: ${x.diferencas} ` +
+                `diferença(s) (esperado ${x.esperado}, gravado ${x.gravado})`,
+            );
+          for (const d of r.diferencas.slice(0, DIFERENCAS_NO_TERMINAL))
+            console.log(
+              `  ${ROTULOS_TIPO_DIFERENCA[d.tipo]} · ${ROTULOS_GRUPO_CONFERENCIA[d.grupo]} · ${d.documento}: ${d.detalhe}`,
+            );
+          if (r.totalDiferencas > DIFERENCAS_NO_TERMINAL)
+            console.log(
+              `  … e mais ${r.totalDiferencas - DIFERENCAS_NO_TERMINAL} (a lista inteira vai no --saida)`,
+            );
+          for (const x of r.erros) console.log(`  erro [${x.fase}] ${x.documentoId}: ${x.mensagem}`);
+          if (r.totalDiferencas || r.erros.length) comPendencia++;
+          continue;
+        }
         const r = await reprocessarFinanceiro({
           origem: { origem: 'sistema', usuarioId: null, usuarioNome: 'db:reprocessar-financeiro' },
           executarLote: executorLoteDoCliente(c),

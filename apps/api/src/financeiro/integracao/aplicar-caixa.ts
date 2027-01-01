@@ -42,12 +42,14 @@ import { lerCaixaLoja, lerFormas, lerPlanoGorjetas, recusaDeDado } from './aplic
 import {
   ehMovimentoCaixaFinanceiro,
   financeiroDoMovimentoCaixa,
+  type FinanceiroDoMovimento,
   type PendenciaMovimento,
 } from './movimentos-caixa.js';
 import type { PendenciaQuebraSobra } from './quebra-sobra.js';
 import {
   financeiroDaSessao,
   type AnotacaoSessao,
+  type FinanceiroDaSessao,
   type PagamentoDaSessao,
   type SessaoDoFinanceiro,
 } from './sessao.js';
@@ -152,7 +154,19 @@ interface SessaoLida extends SessaoDoFinanceiro {
 }
 
 /** A sessão, travada (`for no key update`) para a consolidação e a venda atrasada se enfileirarem. */
-export async function travarSessaoDoFinanceiro(tx: DbEmpresa, sessaoId: string): Promise<SessaoLida | null> {
+export function travarSessaoDoFinanceiro(tx: DbEmpresa, sessaoId: string): Promise<SessaoLida | null> {
+  return lerSessaoDoFinanceiro(tx, sessaoId, true);
+}
+
+/**
+ * A sessão como o gerador a lê; `travar` = `for no key update` (a aplicação). O conferir do F4-B19b lê sem trava (a
+ * transação dele é só leitura).
+ */
+export async function lerSessaoDoFinanceiro(
+  tx: DbEmpresa,
+  sessaoId: string,
+  travar: boolean,
+): Promise<SessaoLida | null> {
   const { rows } = await tx.execute<{
     id: string;
     loja_id: string;
@@ -165,7 +179,7 @@ export async function travarSessaoDoFinanceiro(tx: DbEmpresa, sessaoId: string):
            s.status
       from sessoes_caixa s join lojas l on l.id = s.loja_id
      where s.id = ${minusculo(sessaoId)} and s.excluido_em is null
-       for no key update of s`);
+       ${travar ? sql`for no key update of s` : sql``}`);
   const r = rows[0];
   if (!r) return null;
   return {
@@ -195,6 +209,54 @@ export async function aplicarFinanceiroDaSessao(
     return { situacao: 'nada', motivo: 'por_venda' };
   if (sessao.status !== 'fechada') return { situacao: 'nada', motivo: 'sessao_aberta' };
 
+  const resultado = await planejarFinanceiroDaSessao(tx, sessao, { contasGravadas: true });
+  if (resultado.situacao === 'pendente') return pendenteDaSessao(tx, sessao, resultado.pendencias);
+
+  const d = deps(opcoes);
+  const contas: ContaDaSessao[] = [];
+  await tx.execute(sql.raw('savepoint financeiro_sessao'));
+  try {
+    const correntes = [...new Set(resultado.contas.map((c) => c.baixa.contaCorrenteId!))].sort();
+    if (correntes.length)
+      await tx.execute(sql`
+        select id from contas_correntes where id = any(${`{${correntes.join(',')}}`}::uuid[])
+         order by id for update`);
+    for (const l of resultado.contas) {
+      const criada = await criarConta(tx, d, l.conta);
+      if (criada.criada) await baixarParcela(tx, d, criada.parcelaIds[0]!, l.baixa);
+      contas.push({ id: criada.id, codigo: criada.codigo, origemItem: l.conta.origemItem ?? '' });
+    }
+    await tx.execute(sql.raw('release savepoint financeiro_sessao'));
+  } catch (e) {
+    const recusa = recusaDeDado(e);
+    if (!recusa) throw e;
+    await tx.execute(sql.raw('rollback to savepoint financeiro_sessao'));
+    return pendenteDaSessao(tx, sessao, [
+      {
+        motivo: 'nucleo_recusou',
+        mensagem: `O financeiro recusou o lançamento da sessão: ${recusa.mensagem}`,
+        codigo: recusa.codigo,
+      },
+    ]);
+  }
+  const pendenteFechado = await fecharPendente(
+    tx,
+    chaveFinanceiroPendenteSessao(sessao.id),
+    'O financeiro da sessão de caixa foi gerado.',
+  );
+  return { situacao: 'gerado', contas, anotacoes: resultado.anotacoes, pendenteFechado };
+}
+
+/**
+ * O financeiro esperado da sessão fechada (a leitura do que o `financeiroDaSessao` pede e o gerador), sem gravar.
+ * `contasGravadas` = o que falta (a aplicação, com as contas já gravadas no gerador); sem elas, a sessão inteira (o
+ * conferir do F4-B19b, que compara os totais por forma × conta corrente).
+ */
+export async function planejarFinanceiroDaSessao(
+  tx: DbEmpresa,
+  sessao: SessaoDoFinanceiro,
+  opcoes: { contasGravadas: boolean },
+): Promise<FinanceiroDaSessao> {
   // As vendas finalizadas da sessão, canceladas ou não (a forma B, em andamento, não tem `finalizada_em`).
   const { rows: linhas } = await tx.execute<{
     id: string;
@@ -237,50 +299,17 @@ export async function aplicarFinanceiroDaSessao(
     tx,
     pagamentos.map((p) => p.formaPagamentoId),
   );
-  const { rows: gravadas } = await tx.execute<{ origem_item: string; valor_total: string }>(sql`
-    select origem_item, valor_total::text as valor_total from contas_financeiras
-     where origem = 'sessao_caixa' and origem_id = ${sessao.id} and excluido_em is null`);
-  const resultado = financeiroDaSessao(sessao, pagamentos, formas, {
+  const { rows: gravadas } = opcoes.contasGravadas
+    ? await tx.execute<{ origem_item: string; valor_total: string }>(sql`
+        select origem_item, valor_total::text as valor_total from contas_financeiras
+         where origem = 'sessao_caixa' and origem_id = ${sessao.id} and excluido_em is null`)
+    : { rows: [] };
+  return financeiroDaSessao(sessao, pagamentos, formas, {
     caixaLoja: await lerCaixaLoja(tx, sessao.lojaId),
     planoGorjetas: await lerPlanoGorjetas(tx),
     pagamentosTransferidos: new Set(linhas.filter((r) => r.transferido).map((r) => minusculo(r.id))),
     contasGravadas: gravadas.map((g) => ({ origemItem: g.origem_item, valorTotal: g.valor_total })),
   });
-  if (resultado.situacao === 'pendente') return pendenteDaSessao(tx, sessao, resultado.pendencias);
-
-  const d = deps(opcoes);
-  const contas: ContaDaSessao[] = [];
-  await tx.execute(sql.raw('savepoint financeiro_sessao'));
-  try {
-    const correntes = [...new Set(resultado.contas.map((c) => c.baixa.contaCorrenteId!))].sort();
-    if (correntes.length)
-      await tx.execute(sql`
-        select id from contas_correntes where id = any(${`{${correntes.join(',')}}`}::uuid[])
-         order by id for update`);
-    for (const l of resultado.contas) {
-      const criada = await criarConta(tx, d, l.conta);
-      if (criada.criada) await baixarParcela(tx, d, criada.parcelaIds[0]!, l.baixa);
-      contas.push({ id: criada.id, codigo: criada.codigo, origemItem: l.conta.origemItem ?? '' });
-    }
-    await tx.execute(sql.raw('release savepoint financeiro_sessao'));
-  } catch (e) {
-    const recusa = recusaDeDado(e);
-    if (!recusa) throw e;
-    await tx.execute(sql.raw('rollback to savepoint financeiro_sessao'));
-    return pendenteDaSessao(tx, sessao, [
-      {
-        motivo: 'nucleo_recusou',
-        mensagem: `O financeiro recusou o lançamento da sessão: ${recusa.mensagem}`,
-        codigo: recusa.codigo,
-      },
-    ]);
-  }
-  const pendenteFechado = await fecharPendente(
-    tx,
-    chaveFinanceiroPendenteSessao(sessao.id),
-    'O financeiro da sessão de caixa foi gerado.',
-  );
-  return { situacao: 'gerado', contas, anotacoes: resultado.anotacoes, pendenteFechado };
 }
 
 /**
@@ -380,18 +409,31 @@ async function deixadoPeloTurnoAnterior(
   return rows[0]?.valor_caixa ?? '0.00';
 }
 
+/** O movimento da gaveta lido e o financeiro esperado dele (`planejarFinanceiroDoMovimento`). */
+export interface MovimentoPlanejado {
+  m: {
+    id: string;
+    tipo: string;
+    valor: string;
+    cancelado: boolean;
+    numero_caixa: number;
+    loja_id: string;
+    sessao_id: string;
+    dia_operacional: string;
+  };
+  resultado: FinanceiroDoMovimento;
+  sessao: { id: string; lojaId: string; numeroCaixa: number; diaOperacional: string };
+}
+
 /**
- * O financeiro de um movimento da gaveta (a abertura, a sangria, a sangria de fechamento, o reforço; ver o
- * `financeiroDoMovimentoCaixa`): a transferência com a conta de destino da sangria da loja, gravada uma vez, e o estorno
- * dela quando o movimento foi cancelado. Grava o `movimentos_caixa.movimento_conta_corrente_id` (o lado da "Caixa –
- * loja").
+ * Lê o movimento da gaveta (com `travar`, `for update`, a aplicação) e chama o gerador, sem gravar; `null` no tipo que
+ * não lança (o `venda`, a `devolucao_troca`, que é da troca). O conferir do F4-B19b lê sem trava.
  */
-export async function aplicarFinanceiroDoMovimento(
+export async function planejarFinanceiroDoMovimento(
   tx: DbEmpresa,
   movimentoId: string,
-  opcoes: OpcoesFinanceiroCaixa,
-): Promise<ResultadoFinanceiroMovimento> {
-  if (!(await ligada(tx))) return { situacao: 'desligada' };
+  opcoes: { travar: boolean },
+): Promise<MovimentoPlanejado | null> {
   const { rows } = await tx.execute<{
     id: string;
     tipo: string;
@@ -411,12 +453,10 @@ export async function aplicarFinanceiroDoMovimento(
            s.valor_recebido_anterior::text as valor_recebido_anterior
       from movimentos_caixa m join sessoes_caixa s on s.id = m.sessao_caixa_id
      where m.id = ${minusculo(movimentoId)}
-       for update of m`);
+       ${opcoes.travar ? sql`for update of m` : sql``}`);
   const m = rows[0];
   if (!m) throw new Error(`Financeiro do caixa: movimento ${movimentoId} não existe`);
-  const chave = chaveFinanceiroPendenteMovimento(m.id);
-  if (!ehMovimentoCaixaFinanceiro(m.tipo))
-    return { situacao: 'nada', motivo: 'tipo_sem_financeiro', pendenteFechado: false };
+  if (!ehMovimentoCaixaFinanceiro(m.tipo)) return null;
 
   const destinoId = await lerConfiguracao<string>(tx, CHAVE_CONTA_DESTINO_SANGRIA, m.loja_id);
   let contaDestino: ContaCorrenteDoFinanceiro | null = null;
@@ -456,6 +496,25 @@ export async function aplicarFinanceiroDoMovimento(
     numeroCaixa: Number(m.numero_caixa),
     diaOperacional: m.dia_operacional,
   };
+  return { m, resultado, sessao };
+}
+
+/**
+ * O financeiro de um movimento da gaveta (a abertura, a sangria, a sangria de fechamento, o reforço; ver o
+ * `financeiroDoMovimentoCaixa`): a transferência com a conta de destino da sangria da loja, gravada uma vez, e o estorno
+ * dela quando o movimento foi cancelado. Grava o `movimentos_caixa.movimento_conta_corrente_id` (o lado da "Caixa –
+ * loja").
+ */
+export async function aplicarFinanceiroDoMovimento(
+  tx: DbEmpresa,
+  movimentoId: string,
+  opcoes: OpcoesFinanceiroCaixa,
+): Promise<ResultadoFinanceiroMovimento> {
+  if (!(await ligada(tx))) return { situacao: 'desligada' };
+  const planejado = await planejarFinanceiroDoMovimento(tx, movimentoId, { travar: true });
+  if (!planejado) return { situacao: 'nada', motivo: 'tipo_sem_financeiro', pendenteFechado: false };
+  const { m, resultado, sessao } = planejado;
+  const chave = chaveFinanceiroPendenteMovimento(m.id);
   const pendente = async (pendencias: PendenciaFinanceiroCaixa[]): Promise<ResultadoFinanceiroMovimento> => ({
     situacao: 'pendente',
     pendencias,

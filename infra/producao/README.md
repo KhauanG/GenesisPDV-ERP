@@ -659,6 +659,14 @@ roda na rodada seguinte à que ela terminar; se ela implantou a mesma ponta da `
 implanta de novo e o `estado.json` fica `ok` (a ponta está no ar). Para tentar de novo um commit da `main` que falhou: o próximo merge, ou um
 pedido manual (acima).
 
+**O "Conferir" do financeiro perto de uma implantação** (Configurações › Financeiro do ERP; README da API › decisão
+328): a conferência lê a empresa inteira numa transação só leitura e segura as tabelas lidas até terminar, e a
+migração das empresas roda com a API anterior no ar e espera no máximo 10 s por uma trava. A conferência **cede**
+sozinha (para, sem gravar nada, quando vê a migração esperando), mas uma leitura única dela mais longa que os 10 s
+(numa empresa com muitos anos de financeiro) ainda pode fazer a migração falhar. Por isso, **não peça o Conferir
+logo depois de liberar um merge** que o vigia vai implantar; se a implantação falhar com `lock_not_available` na
+migração de uma empresa, o próximo merge (ou um pedido manual) a refaz.
+
 **Testado sem a VPS:** `infra/producao/teste/testar-vigia-implantacao.sh` (dublês de `id`, `systemctl` e `date`, o
 `git` de verdade sobre um repositório local com as tags e os merges, um `implantar-sem-actions.sh` falso; o
 `systemd-analyze verify` das unidades; a autoatualização completa do OP-B9 e a transição com o vigia do OP-B7 de

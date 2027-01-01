@@ -117,17 +117,33 @@ async function lerPlano(tx: DbEmpresa, chave: string): Promise<PlanoDoFinanceiro
 const ORIENTACAO =
   'Corrija o cadastro indicado: refazer a conferência ou o reprocessamento do financeiro lança a diferença depois.';
 
+/** O fechamento lido e a quebra/sobra esperada dele (`planejarQuebraSobra`). */
+export interface QuebraSobraPlanejada {
+  f: {
+    id: string;
+    sessao_caixa_id: string;
+    loja_id: string;
+    loja_codigo: number;
+    numero_caixa: number;
+    dia_operacional: string;
+  };
+  c: { id: string; conferido_em: string } | null;
+  conferencia: ConferenciaDoFinanceiro | null;
+  contasGravadas: ContaGravadaDoFechamento[];
+  resultado: ReturnType<typeof quebraSobraDoFechamento>;
+}
+
 /**
- * Gera e grava a quebra/sobra do fechamento (ver o cabeçalho). No ERP, a pendência recusa com 422 (a transação da
- * conferência volta inteira); no caixa e no retroativo, abre o `FINANCEIRO_PENDENTE` da sessão.
+ * Lê o que o `quebraSobraDoFechamento` pede e chama o gerador, sem gravar; `null` = nada a lançar (sem conferência e
+ * sem a quebra automática). `travar` = `for update` do fechamento (a aplicação); `contasGravadas` = as contas já
+ * gravadas no gerador (a aplicação estorna a revisão antiga); sem elas, a quebra/sobra inteira da revisão atual (o
+ * conferir do F4-B19b, que compara o líquido por sessão).
  */
-export async function aplicarQuebraSobra(
+export async function planejarQuebraSobra(
   tx: DbEmpresa,
   fechamentoId: string,
-  opcoes: OpcoesQuebraSobra,
-): Promise<ResultadoQuebraSobra> {
-  if ((await lerConfiguracao<boolean>(tx, CHAVE_INTEGRACAO_LIGADA)) !== true)
-    return { situacao: 'desligada' };
+  opcoes: { travar: boolean; contasGravadas: boolean },
+): Promise<QuebraSobraPlanejada | null> {
   const { rows: fechamentos } = await tx.execute<{
     id: string;
     sessao_caixa_id: string;
@@ -140,7 +156,7 @@ export async function aplicarQuebraSobra(
            f.dia_operacional::text as dia_operacional
       from fechamentos_caixa f join lojas l on l.id = f.loja_id
      where f.id = ${minusculo(fechamentoId)} and f.excluido_em is null
-       for update of f`);
+       ${opcoes.travar ? sql`for update of f` : sql``}`);
   const f = fechamentos[0];
   if (!f) throw new Error(`Quebra/sobra: fechamento ${fechamentoId} não existe`);
 
@@ -151,7 +167,7 @@ export async function aplicarQuebraSobra(
       from conferencias_caixa where fechamento_id = ${f.id} and excluido_em is null`);
   const c = conferencias[0] ?? null;
   const automatica = (await lerConfiguracao<boolean>(tx, CHAVE_LANCA_QUEBRA_AUTOMATICA)) === true;
-  if (!c && !automatica) return { situacao: 'nada' };
+  if (!c && !automatica) return null;
 
   const { rows: formas } = await tx.execute<{
     forma_pagamento_id: string;
@@ -172,13 +188,15 @@ export async function aplicarQuebraSobra(
       formas: conferidas.map((x) => ({ formaPagamentoId: x.forma_pagamento_id, diferenca: x.diferenca })),
     };
   }
-  const { rows: gravadas } = await tx.execute<{
-    id: string;
-    codigo: number;
-    origem_item: string;
-    viva: boolean;
-    baixas: string[] | null;
-  }>(sql`
+  const { rows: gravadas } = !opcoes.contasGravadas
+    ? { rows: [] }
+    : await tx.execute<{
+        id: string;
+        codigo: number;
+        origem_item: string;
+        viva: boolean;
+        baixas: string[] | null;
+      }>(sql`
     select c.id, c.codigo, c.origem_item,
            exists (select 1 from parcelas_financeiras p
                     where p.conta_id = c.id and p.excluido_em is null and p.situacao <> 'cancelada') as viva,
@@ -217,6 +235,23 @@ export async function aplicarQuebraSobra(
     planoSobra: await lerPlano(tx, 'sobra_caixa'),
     contasGravadas,
   });
+  return { f, c, conferencia, contasGravadas, resultado };
+}
+
+/**
+ * Gera e grava a quebra/sobra do fechamento (ver o cabeçalho). No ERP, a pendência recusa com 422 (a transação da
+ * conferência volta inteira); no caixa e no retroativo, abre o `FINANCEIRO_PENDENTE` da sessão.
+ */
+export async function aplicarQuebraSobra(
+  tx: DbEmpresa,
+  fechamentoId: string,
+  opcoes: OpcoesQuebraSobra,
+): Promise<ResultadoQuebraSobra> {
+  if ((await lerConfiguracao<boolean>(tx, CHAVE_INTEGRACAO_LIGADA)) !== true)
+    return { situacao: 'desligada' };
+  const planejado = await planejarQuebraSobra(tx, fechamentoId, { travar: true, contasGravadas: true });
+  if (!planejado) return { situacao: 'nada' };
+  const { f, c, conferencia, contasGravadas, resultado } = planejado;
 
   const chave = chaveFinanceiroPendenteQuebra(f.id);
   const pendente = async (pendencias: PendenciaFinanceiroCaixa[]): Promise<ResultadoQuebraSobra> => {

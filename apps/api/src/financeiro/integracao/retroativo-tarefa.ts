@@ -1,8 +1,12 @@
 /**
  * A tarefa "Gerar o financeiro do passado" (Fase 4, F4-B19; `TAREFA_REPROCESSAR_FINANCEIRO`; README da API › decisão
- * 327) e o estado da integração que a aba Financeiro de Configurações mostra (o checklist antes de ligar e a última
- * execução). O percurso é o `reprocessarFinanceiro` (`retroativo.ts`), com cada lote numa transação da empresa com a
+ * 327) e o estado da integração que a aba Financeiro de Configurações mostra (o checklist antes de ligar e as últimas
+ * execuções). O percurso é o `reprocessarFinanceiro` (`retroativo.ts`), com cada lote numa transação da empresa com a
  * 7300001 (`transacao(..., { travaVersao, esperaSemLimite })`, como a importação das contas em aberto).
+ *
+ * - **Os dois modos** (`parametros.modo`): `gerar` e `conferir` (F4-B19b, decisão 328: o `conferirFinanceiro`, numa
+ *   transação só leitura, sem a 7300001). A mesma tarefa e as mesmas regras de quem pede e de uma execução por vez (o
+ *   conferir no meio de um gerar compararia o financeiro pela metade).
  *
  * - **Quem pede**: `configuracoes.editar` e `contas_receber.criar` (F4-Q13, as mesmas de ligar a integração), com a
  *   integração ligada; uma execução por vez na empresa (a pedida com outra na fila ou executando é recusada, 409). A
@@ -13,9 +17,14 @@ import {
   CHAVE_CONTA_DESTINO_SANGRIA,
   CHAVE_INTEGRACAO_LIGADA,
   CHAVES_CONGELADAS_INTEGRACAO,
+  DIFERENCAS_NA_TELA,
   TAREFA_REPROCESSAR_FINANCEIRO,
   type EstadoIntegracaoFinanceira,
+  type ExecucaoReprocessarFinanceiro,
   type FormaSemCadastroFinanceiro,
+  type ModoReprocessarFinanceiro,
+  type ResultadoConferenciaFinanceiro,
+  type ResultadoReprocessarFinanceiro,
   type ResultadoRetroativoFinanceiro,
 } from '@genesis/shared';
 import { and, count, eq, inArray, sql } from 'drizzle-orm';
@@ -27,7 +36,7 @@ import { lerConfiguracao, lerConfiguracoes } from '../../configuracoes/valores.j
 import { tarefas } from '../../database/empresa/schema/index.js';
 import { sessaoDaTarefa, type ExecucaoTarefa, type TarefasSegundoPlano } from '../../tarefas/tarefas.js';
 import type { DbEmpresa, Tenancy } from '../../tenancy/tenancy.js';
-import { reprocessarFinanceiro } from './retroativo.js';
+import { conferirFinanceiro, reprocessarFinanceiro } from './retroativo.js';
 
 /** As permissões de quem pede (F4-Q13). */
 export const PERMISSOES_REPROCESSAR_FINANCEIRO = ['configuracoes.editar', 'contas_receber.criar'] as const;
@@ -44,25 +53,38 @@ interface Dependencias {
 export class ReprocessamentoFinanceiro {
   constructor(private readonly d: Dependencias) {
     d.tarefas.registrarTipo(TAREFA_REPROCESSAR_FINANCEIRO, (e) => this.executar(e), {
+      // A mesma tarefa nos dois modos (a mensagem é pelo tipo, não pelos parâmetros): um texto que sirva aos dois.
       seInterrompida:
-        'O que já foi gerado ficou (cada lote é gravado inteiro ou nada): peça de novo, e a próxima execução grava só ' +
-        'o que faltou.',
+        'Na geração, o que já foi gravado ficou (cada lote é gravado inteiro ou nada) e a próxima execução grava só o ' +
+        'que faltou; na conferência, nada foi gravado. Peça de novo.',
     });
   }
 
-  /** `GET /financeiro/integracao`: a chave, o checklist e a última execução. */
-  estado(): Promise<EstadoIntegracaoFinanceira> {
-    return this.d.tenancy.cx().consulta((db) => lerEstadoIntegracao(db));
+  /**
+   * `GET /financeiro/integracao`: a chave, o checklist e a última execução. A última conferência como a sessão a vê
+   * (`conferenciaVisivel`: o detalhe só para quem pode conferir, e só das lojas dele).
+   */
+  estado(sessao: SessaoErp): Promise<EstadoIntegracaoFinanceira> {
+    return this.d.tenancy.cx().consulta((db) => lerEstadoIntegracao(db, sessao));
   }
 
-  /** `POST /financeiro/integracao/reprocessar`: cria a tarefa (a rota já conferiu as permissões). */
-  async pedir(sessao: SessaoErp, origem: OrigemAcao): Promise<{ tarefaId: string }> {
+  /**
+   * `POST /financeiro/integracao/reprocessar` (gerar) e `POST /financeiro/integracao/conferir`: cria a tarefa (a rota
+   * já conferiu as permissões).
+   */
+  async pedir(
+    sessao: SessaoErp,
+    origem: OrigemAcao,
+    modo: ModoReprocessarFinanceiro = 'gerar',
+  ): Promise<{ tarefaId: string }> {
     const cx = this.d.tenancy.cx();
     const tarefaId = await cx.transacao(async (tx) => {
       if ((await lerConfiguracao<boolean>(tx, CHAVE_INTEGRACAO_LIGADA)) !== true)
         throw new ErroApi(
           'REGRA_NEGOCIO',
-          'Ligue a integração automática do financeiro antes de gerar o financeiro do passado.',
+          modo === 'conferir'
+            ? 'Ligue a integração automática do financeiro antes de conferir o financeiro do passado.'
+            : 'Ligue a integração automática do financeiro antes de gerar o financeiro do passado.',
           { detalhes: { codigo: 'integracao_desligada' } },
         );
       // Uma por vez na empresa: a trava da transação enfileira dois pedidos no mesmo instante.
@@ -79,14 +101,14 @@ export class ReprocessamentoFinanceiro {
       if ((emAndamento?.n ?? 0) > 0)
         throw new ErroApi(
           'CONFLITO',
-          'O financeiro do passado já está sendo gerado: acompanhe pelo ícone Tarefas e espere terminar.',
+          'O financeiro do passado já está sendo gerado ou conferido: acompanhe pelo ícone Tarefas e espere terminar.',
           { detalhes: { codigo: 'reprocessamento_em_andamento' } },
         );
       return this.d.tarefas.criar(tx, {
         tipo: TAREFA_REPROCESSAR_FINANCEIRO,
         usuarioId: sessao.usuarioId,
         parametros: {
-          modo: 'gerar',
+          modo,
           origem: {
             ip: origem.ip ?? null,
             userAgent: origem.userAgent ?? null,
@@ -105,10 +127,26 @@ export class ReprocessamentoFinanceiro {
     const sessao = await cx.consulta((db) =>
       sessaoDaTarefa(db, this.d.tenancy, this.d.permissoes, e.tarefa.usuarioId, e.tarefa.id),
     );
-    const faltam = PERMISSOES_REPROCESSAR_FINANCEIRO.filter((p) => !sessao.permissoes.has(p));
+    const parametros = e.tarefa.parametros as {
+      modo?: ModoReprocessarFinanceiro;
+      origem?: Partial<OrigemAcao>;
+    };
+    const conferir = parametros.modo === 'conferir';
+    const exigidas = conferir ? PERMISSOES_CONFERIR_FINANCEIRO : PERMISSOES_REPROCESSAR_FINANCEIRO;
+    const faltam = exigidas.filter((p) => !sessao.permissoes.has(p));
     if (faltam.length)
-      throw new Error(`O usuário não tem mais as permissões para gerar o financeiro: ${faltam.join(', ')}.`);
-    const doPedido = (e.tarefa.parametros as { origem?: Partial<OrigemAcao> }).origem ?? {};
+      throw new Error(
+        `O usuário não tem mais as permissões para ${conferir ? 'conferir' : 'gerar'} o financeiro: ${faltam.join(', ')}.`,
+      );
+    if (conferir) {
+      // Uma transação só leitura, sem a 7300001 (nada é gravado; o caixa e o ERP seguem gravando em paralelo).
+      const conferencia: ResultadoConferenciaFinanceiro = await conferirFinanceiro({
+        ler: (fn) => cx.transacao((tx) => fn(tx)),
+        progresso: (pct, mensagem) => e.progresso(pct, mensagem),
+      });
+      return { resultado: conferencia as unknown as Record<string, unknown> };
+    }
+    const doPedido = parametros.origem ?? {};
     const resultado: ResultadoRetroativoFinanceiro = await reprocessarFinanceiro({
       origem: {
         origem: 'erp',
@@ -126,8 +164,54 @@ export class ReprocessamentoFinanceiro {
   }
 }
 
-/** O checklist e a última execução (ver `EstadoIntegracaoFinanceira`). */
-export async function lerEstadoIntegracao(db: DbEmpresa): Promise<EstadoIntegracaoFinanceira> {
+/** As permissões do conferir e do Exportar das diferenças (F4-Q13: o mesmo que ver o estado e o mesmo que gerar). */
+export const PERMISSOES_CONFERIR_FINANCEIRO = [
+  'configuracoes.ver',
+  ...PERMISSOES_REPROCESSAR_FINANCEIRO,
+] as const;
+
+/**
+ * Quem vê o detalhe de uma conferência (a lista das diferenças, o resumo por loja × dia × forma e os erros, com os
+ * valores esperados e gravados): quem pode conferir. Os outros (a aba pede só `configuracoes.ver`) veem as contagens.
+ */
+export function podeVerConferencia(sessao: SessaoErp): boolean {
+  return PERMISSOES_CONFERIR_FINANCEIRO.every((p) => sessao.permissoes.has(p));
+}
+
+/**
+ * O resultado de uma conferência como `sessao` o vê. A conferência é da empresa inteira; quem só vê algumas lojas
+ * recebe só as diferenças e o resumo delas (a diferença sem loja e os erros por documento, que não dizem a loja, só
+ * para quem vê todas, como a conta corrente sem loja), e o total pelo resumo das lojas dele. Sem as permissões do
+ * conferir (`podeVerConferencia`), só as contagens (`detalheOculto`).
+ */
+export function conferenciaVisivel(
+  r: ResultadoConferenciaFinanceiro,
+  sessao: SessaoErp,
+): ResultadoConferenciaFinanceiro {
+  if (!podeVerConferencia(sessao))
+    return { ...r, diferencas: [], resumo: [], erros: [], detalheOculto: true };
+  if (sessao.lojas === null) return r;
+  const permitidas = new Set(sessao.lojas.map((l) => l.toLowerCase()));
+  const visivel = (lojaId: string | null) => lojaId !== null && permitidas.has(lojaId.toLowerCase());
+  const resumo = r.resumo.filter((x) => visivel(x.lojaId));
+  return {
+    ...r,
+    totalDiferencas: resumo.reduce((t, x) => t + x.diferencas, 0),
+    diferencas: r.diferencas.filter((d) => visivel(d.lojaId)),
+    resumo,
+    erros: [],
+    somenteLojasPermitidas: true,
+  };
+}
+
+/**
+ * O checklist e as últimas execuções de cada modo (ver `EstadoIntegracaoFinanceira`); a última conferência como
+ * `sessao` a vê (`conferenciaVisivel`).
+ */
+export async function lerEstadoIntegracao(
+  db: DbEmpresa,
+  sessao: SessaoErp,
+): Promise<EstadoIntegracaoFinanceira> {
   const ligada = (await lerConfiguracao<boolean>(db, CHAVE_INTEGRACAO_LIGADA)) === true;
 
   const { rows: formas } = await db.execute<{
@@ -176,25 +260,47 @@ export async function lerEstadoIntegracao(db: DbEmpresa): Promise<EstadoIntegrac
   }
   const congeladas = await lerConfiguracoes(db, CHAVES_CONGELADAS_INTEGRACAO, null);
 
-  const { rows: ultimas } = await db.execute<{
-    id: string;
-    status: string;
-    progresso_pct: number;
-    mensagem: string | null;
-    erro: string | null;
-    criado_em: string;
-    concluida_em: string | null;
-    usuario_nome: string | null;
-    resultado: ResultadoRetroativoFinanceiro | null;
-  }>(sql`
-    select t.id, t.status, t.progresso_pct, t.mensagem, t.erro, t.criado_em, t.concluida_em, t.resultado,
-           u.nome as usuario_nome
-      from tarefas t left join usuarios u on u.id = t.usuario_id
-     where t.tipo = ${TAREFA_REPROCESSAR_FINANCEIRO}
-     order by t.criado_em desc, t.id desc
-     limit 1`);
-  const u = ultimas[0];
-  const iso = (v: string | Date | null) => (v === null ? null : new Date(v).toISOString());
+  const ultima = async <R extends ResultadoReprocessarFinanceiro>(
+    modo: ModoReprocessarFinanceiro,
+  ): Promise<ExecucaoReprocessarFinanceiro<R> | null> => {
+    const { rows } = await db.execute<{
+      id: string;
+      status: string;
+      progresso_pct: number;
+      mensagem: string | null;
+      erro: string | null;
+      criado_em: string;
+      concluida_em: string | null;
+      usuario_nome: string | null;
+      resultado: R | null;
+    }>(sql`
+      select t.id, t.status, t.progresso_pct, t.mensagem, t.erro, t.criado_em, t.concluida_em, t.resultado,
+             u.nome as usuario_nome
+        from tarefas t left join usuarios u on u.id = t.usuario_id
+       where t.tipo = ${TAREFA_REPROCESSAR_FINANCEIRO} and coalesce(t.parametros ->> 'modo', 'gerar') = ${modo}
+       order by t.criado_em desc, t.id desc
+       limit 1`);
+    const u = rows[0];
+    if (!u) return null;
+    const iso = (v: string | Date | null) => (v === null ? null : new Date(v).toISOString());
+    return {
+      tarefaId: u.id,
+      status: u.status,
+      progressoPct: Number(u.progresso_pct),
+      mensagem: u.mensagem,
+      erro: u.erro,
+      criadoEm: iso(u.criado_em)!,
+      concluidaEm: iso(u.concluida_em),
+      usuarioNome: u.usuario_nome,
+      resultado: u.resultado,
+    };
+  };
+  const conferencia = await ultima<ResultadoConferenciaFinanceiro>('conferir');
+  // Na tela, só as primeiras diferenças que quem lê pode ver (as guardadas, até 5.000, saem pelo Exportar).
+  if (conferencia?.resultado) {
+    const r = conferenciaVisivel(conferencia.resultado, sessao);
+    conferencia.resultado = { ...r, diferencas: r.diferencas.slice(0, DIFERENCAS_NA_TELA) };
+  }
   return {
     ligada,
     checklist: {
@@ -206,18 +312,23 @@ export async function lerEstadoIntegracao(db: DbEmpresa): Promise<EstadoIntegrac
         valor: congeladas.get(chave),
       })),
     },
-    ultimaExecucao: u
-      ? {
-          tarefaId: u.id,
-          status: u.status,
-          progressoPct: Number(u.progresso_pct),
-          mensagem: u.mensagem,
-          erro: u.erro,
-          criadoEm: iso(u.criado_em)!,
-          concluidaEm: iso(u.concluida_em),
-          usuarioNome: u.usuario_nome,
-          resultado: u.resultado,
-        }
-      : null,
+    ultimaExecucao: await ultima<ResultadoRetroativoFinanceiro>('gerar'),
+    ultimaConferencia: conferencia,
   };
+}
+
+/**
+ * As diferenças de uma execução do conferir, para o Exportar (`null` = a tarefa não existe, não é um conferir ou ainda
+ * não terminou).
+ */
+export async function lerDiferencasDaConferencia(
+  db: DbEmpresa,
+  tarefaId: string,
+): Promise<ResultadoConferenciaFinanceiro | null> {
+  const { rows } = await db.execute<{ resultado: ResultadoConferenciaFinanceiro | null }>(sql`
+    select resultado from tarefas
+     where id = ${tarefaId} and tipo = ${TAREFA_REPROCESSAR_FINANCEIRO} and parametros ->> 'modo' = 'conferir'
+       and status = 'concluida'`);
+  const r = rows[0]?.resultado;
+  return r && r.modo === 'conferir' ? r : null;
 }

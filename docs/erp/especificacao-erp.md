@@ -2092,7 +2092,8 @@ contas a pagar** (`recibo_pagar`, impresso na baixa).
 >
 > **Feito no F4-B19 (README da API › decisão 327, do ERP › decisão 153):** no topo da aba, o cartão "Integração
 > automática do financeiro", com o checklist, o botão "Ligar a integração automática" e, ligada, "Gerar o financeiro do
-> passado" com a última execução (14.10).
+> passado" com a última execução (14.10). **No F4-B19b (decisões 328 e 154):** o botão "Conferir", com a última
+> conferência, o resumo por loja × dia × forma e o Exportar CSV das diferenças.
 
 | Campo | Chave | Tipo | Padrão | Loja | PDV | Efeito |
 |---|---|---|---|---|---|---|
@@ -4414,7 +4415,21 @@ o plano, os do cadastro de agora. A venda de antes cancelada depois ganha o orig
 cadastro fica com o alerta "Financeiro pendente", que fecha sozinho na próxima geração depois de corrigido. As notas de
 fornecedor e os recebimentos de antes não entram (F4-Q7). A tela mostra a última execução: o andamento, quem pediu e o
 resumo por tipo de documento. O mesmo código roda pelo comando `db:reprocessar-financeiro` (suporte, na VPS pelo
-`implantar.sh tarefa`). O modo "conferir" (a comparação sem gravar) é do F4-B19b.
+`implantar.sh tarefa`).
+
+**Conferir o financeiro (F4-B19b; README da API › decisão 328, do ERP › decisão 154).** Ao lado de "Gerar o financeiro
+do passado", o botão **"Conferir"** (quem tem também "Configurações: Ver") roda a mesma tarefa sem gravar nada: refaz,
+pelas mesmas regras, o que cada documento deveria ter no financeiro e compara com o que está gravado, por totais
+(as contas de cada documento com as parcelas e as baixas da integração; a consolidação por sessão × forma × conta
+corrente; a quebra/sobra pelo líquido da sessão; os movimentos do caixa pelo líquido por conta). A tela mostra a última
+conferência: nenhuma diferença, ou o **resumo por loja × dia × forma** e a lista das diferenças (falta no financeiro,
+sobra no financeiro, valores diferentes, pendente de cadastro, falta completar), com o **Exportar CSV** das guardadas
+(até 5.000; acima disso, a tela avisa que o Exportar traz as 5.000 primeiras, e o resumo conta todas). A lista, o
+resumo e o Exportar são de quem pode conferir (quem só tem "Configurações: Ver" vê as contagens) e mostram só as lojas
+que a pessoa vê (a conferência é da empresa inteira; a tela avisa). A conferência para sozinha, sem gravar nada, se
+uma atualização do sistema esperar as tabelas que ela lê (peça de novo depois). O comando `db:reprocessar-financeiro --conferir` faz o mesmo pela linha de comando. Ficam de fora, de
+propósito, a conferência refeita e a venda depois do fechamento (entram pelo total), e a devolução em dinheiro da gaveta
+num cancelamento duplo (o caixa não diz de que venda é).
 
 Chaves de configuração usadas aqui (aba Financeiro, 9.7): `financeiro.consolidar_vendas_quitadas` (enum
 `por_sessao`/`por_venda`, padrão `por_sessao`), `financeiro.lanca_quebra_automatica` (booleano, Não),

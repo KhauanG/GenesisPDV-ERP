@@ -249,16 +249,28 @@ async function lerCancelamentoGravado(
   return { estornos, forma, conta: r?.conta ?? null, sessao: r?.sessao ?? null };
 }
 
+/** A venda cancelada lida e o estorno esperado dela (`planejarEstornoDaVenda`). */
+export interface EstornoPlanejado {
+  id: string;
+  v: { id: string; numero_exibicao: string; loja_id: string };
+  resultado: ReturnType<typeof estornoDaVenda>;
+  /** O cancelamento pelo ERP na tela: a pendência volta como 422. */
+  recusaNaTela: boolean;
+}
+
 /**
- * Gera e grava o estorno da venda já cancelada (ver o cabeçalho). No ERP a pendência recusa com 422; no caixa e no
- * retroativo (também o de um cancelamento do ERP) abre o `FINANCEIRO_PENDENTE` do estorno.
+ * Lê o que o gerador do estorno pede (a venda, o efeito de cada pagamento, as contas com as baixas válidas, a forma de
+ * devolução, o dia) e chama o gerador, sem gravar nem travar: a aplicação (`aplicarEstornoDaVenda`) e o conferir do
+ * F4-B19b, que lê numa transação só leitura.
  */
-export async function aplicarEstornoDaVenda(
+export async function planejarEstornoDaVenda(
   tx: DbEmpresa,
   vendaId: string,
-  opcoes: OpcoesEstornoVenda,
-): Promise<ResultadoEstornoVenda> {
-  if (!(await ligada(tx))) return { situacao: 'desligada' };
+  opcoes: Pick<
+    OpcoesEstornoVenda,
+    'canal' | 'estornos' | 'formaDevolucao' | 'contaDevolucaoId' | 'sessaoCancelamentoId'
+  >,
+): Promise<EstornoPlanejado> {
   const id = minusculo(vendaId);
   const { rows: vendas } = await tx.execute<{
     id: string;
@@ -448,6 +460,20 @@ export async function aplicarEstornoDaVenda(
       dia,
     },
   );
+  return { id, v, resultado, recusaNaTela };
+}
+
+/**
+ * Gera e grava o estorno da venda já cancelada (ver o cabeçalho). No ERP a pendência recusa com 422; no caixa e no
+ * retroativo (também o de um cancelamento do ERP) abre o `FINANCEIRO_PENDENTE` do estorno.
+ */
+export async function aplicarEstornoDaVenda(
+  tx: DbEmpresa,
+  vendaId: string,
+  opcoes: OpcoesEstornoVenda,
+): Promise<ResultadoEstornoVenda> {
+  if (!(await ligada(tx))) return { situacao: 'desligada' };
+  const { id, v, resultado, recusaNaTela } = await planejarEstornoDaVenda(tx, vendaId, opcoes);
 
   const chave = chaveFinanceiroPendenteEstorno(id);
   const pendente = async (
@@ -602,6 +628,48 @@ export function resumoSaidaDeDevolucao(r: ResultadoSaidaDeDevolucao): {
 }
 
 /**
+ * O plano da saída do dinheiro devolvido, sem gravar nem travar (a aplicação e o modo conferir, F4-B19b): a conta de onde
+ * sai (a "Caixa – loja" na gaveta; no cofre, a escolhida no modal ou a padrão), o plano "Devoluções de vendas" e as
+ * pendências de cadastro que impedem o lançamento (as mesmas mensagens do `FINANCEIRO_PENDENTE`).
+ */
+export async function planejarSaidaDeDevolucao(
+  tx: DbEmpresa,
+  s: Pick<SaidaDeDevolucao, 'lojaId' | 'de' | 'contaCorrenteId'>,
+): Promise<{
+  conta: ContaCorrenteDoFinanceiro | null;
+  plano: PlanoDoFinanceiro | null;
+  pendencias: { motivo: string; mensagem: string }[];
+}> {
+  const conta =
+    s.de === 'gaveta'
+      ? await lerCaixaLoja(tx, s.lojaId)
+      : await lerContaDaDevolucao(tx, s.lojaId, s.contaCorrenteId);
+  const plano = await lerPlanoDevolucoes(tx);
+  const pendencias: { motivo: string; mensagem: string }[] = [];
+  if (!plano || !plano.ativo || !plano.analitica)
+    pendencias.push({
+      motivo: 'plano_devolucoes_ausente',
+      mensagem: 'O plano "Devoluções de vendas" não existe, está inativo ou não é analítico.',
+    });
+  if (!conta)
+    pendencias.push({
+      motivo: 'conta_corrente_ausente',
+      mensagem:
+        s.de === 'gaveta'
+          ? 'A loja não tem a conta "Caixa – loja", de onde saiu o dinheiro.'
+          : s.contaCorrenteId
+            ? 'A conta corrente escolhida para a devolução não existe mais.'
+            : 'A loja não tem a conta de destino da sangria (o cofre) nem a "Caixa – loja".',
+    });
+  else if (!conta.ativa)
+    pendencias.push({
+      motivo: 'conta_corrente_inativa',
+      mensagem: 'A conta corrente de onde sai o dinheiro está inativa.',
+    });
+  return { conta, plano, pendencias };
+}
+
+/**
  * A saída do dinheiro devolvido ao cliente (`lancarMovimento` de origem `devolucao`, em "Devoluções de vendas"): da
  * "Caixa – loja" (a gaveta) ou da conta do cofre (o ERP), idempotente pelo documento (`origemId`).
  */
@@ -672,32 +740,7 @@ export async function aplicarSaidaDeDevolucao(
     );
     return { situacao: 'pendente', pendencias, alertaNovo };
   };
-  const conta =
-    s.de === 'gaveta'
-      ? await lerCaixaLoja(tx, s.lojaId)
-      : await lerContaDaDevolucao(tx, s.lojaId, s.contaCorrenteId);
-  const plano = await lerPlanoDevolucoes(tx);
-  const pendencias: { motivo: string; mensagem: string }[] = [];
-  if (!plano || !plano.ativo || !plano.analitica)
-    pendencias.push({
-      motivo: 'plano_devolucoes_ausente',
-      mensagem: 'O plano "Devoluções de vendas" não existe, está inativo ou não é analítico.',
-    });
-  if (!conta)
-    pendencias.push({
-      motivo: 'conta_corrente_ausente',
-      mensagem:
-        s.de === 'gaveta'
-          ? 'A loja não tem a conta "Caixa – loja", de onde saiu o dinheiro.'
-          : s.contaCorrenteId
-            ? 'A conta corrente escolhida para a devolução não existe mais.'
-            : 'A loja não tem a conta de destino da sangria (o cofre) nem a "Caixa – loja".',
-    });
-  else if (!conta.ativa)
-    pendencias.push({
-      motivo: 'conta_corrente_inativa',
-      mensagem: 'A conta corrente de onde sai o dinheiro está inativa.',
-    });
+  const { conta, plano, pendencias } = await planejarSaidaDeDevolucao(tx, s);
   if (pendencias.length) return pendente(pendencias);
 
   await tx.execute(sql.raw('savepoint financeiro_devolucao'));

@@ -177,6 +177,24 @@ export async function aplicarFinanceiroDaVenda(
   return { ...r, sessao: await aplicarFinanceiroDaSessao(tx, sessao.id, { origem: opcoes.origem }) };
 }
 
+/**
+ * O financeiro esperado da venda (a leitura e o gerador), sem gravar nem travar: o conferir do F4-B19b (README da API ›
+ * decisão 328). `semOriginais` = como o retroativo o gera num financeiro vazio: sem as contas dos pagamentos originais do
+ * "Cancelar e refazer", a venda refeita dá a conta dela (a do original não nasce, pelo `pagamentosTransferidos`).
+ */
+export async function planejarFinanceiroDaVenda(
+  tx: DbEmpresa,
+  vendaId: string,
+  opcoes: OpcoesFinanceiroVenda & { semOriginais?: boolean },
+): Promise<{ lido: VendaLida; resultado: ReturnType<typeof financeiroDaVenda> }> {
+  const lido = await lerVendaDoFinanceiro(tx, minusculo(vendaId), opcoes);
+  if (opcoes.semOriginais) lido.contexto = { ...lido.contexto, contasDosOriginais: new Map() };
+  return {
+    lido,
+    resultado: financeiroDaVenda(lido.venda, lido.pagamentos, lido.parcelas, lido.formas, lido.contexto),
+  };
+}
+
 /** O financeiro da própria venda (o gerador e o núcleo, no savepoint). */
 async function aplicarLido(
   tx: DbEmpresa,
@@ -327,7 +345,7 @@ export async function fecharFinanceiroPendente(tx: DbEmpresa, vendaId: string): 
   return rows.length > 0;
 }
 
-interface VendaLida {
+export interface VendaLida {
   venda: VendaDoFinanceiro;
   /** A sessão de caixa da venda do caixa (`null` na do ERP). */
   sessaoCaixaId: string | null;

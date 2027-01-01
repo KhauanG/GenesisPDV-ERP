@@ -88,7 +88,7 @@ curl -X POST localhost:3000/api/auth/login -H 'content-type: application/json' \
 | `db:pos-restauracao --empresa <codigo>` | Depois de restaurar o banco de uma empresa de um backup e do `migrar-empresas`, **com a API parada** (na VPS o `implantar.sh` recusa com o container `genesis-api` rodando; a CLI recusa se a role de runtime estiver conectada, antes de cada passo): salta a `seq_versao` acima dos cursores dos caixas e do piso das execuções anteriores (no `genesis_control`), toca as linhas que descem a eles, acerta a `numeracoes` (o caixa 00 com a folga de 10.000) e pede `ressincronizar` aos terminais; repetível, só contagens (decisões 295 e 296) |
 | `db:preencher-seq-lancamento [--empresas=…] [--saida=quebras.csv]` | Dá a ordem de lançamento (`seq_lancamento`) aos movimentos de estoque antigos, cria o índice da linha e relata as linhas do razão com a cadeia quebrada, também depois da migração, sem nada a preencher (decisão 146); o `db:migrate:empresas` já roda o preenchimento antes da `0017` |
 | `db:recalcular-saldos (--empresa=100001[,…] \| --todas) [--estoque=<id>] [--produto=<id>] [--corrigir] [--saida=relatorio.csv]` | Refaz `saldos_estoque` pelo razão (replay por `seq_lancamento`) e confere `produtos.custo_medio`: diz "idêntico" ou lista cada linha divergente (gravado, recalculado, diferença, primeiro movimento divergente); `--corrigir` regrava só a projeção, sob a trava, e o saldo certo desce ao PDV. Sem filtro e idêntico, resolve o `RAZAO_SALDO_DIVERGENTE` aberto. Sai com 2 se diverge sem `--corrigir` (decisão 147) |
-| `db:reprocessar-financeiro (--empresas=100001[,…] \| --todas) [--lote=100] [--saida=resultado.json]` | Gera o financeiro do passado (o modo gerar do retroativo, decisão 327) nas empresas com `financeiro.integracao_ligada`: só o que falta, em lotes com a 7300001; sai com 2 se ficaram pendências. O normal é pela tarefa da aba Financeiro do ERP |
+| `db:reprocessar-financeiro (--empresas=100001[,…] \| --todas) [--lote=100] [--conferir] [--saida=resultado.json]` | Gera o financeiro do passado (o modo gerar do retroativo, decisão 327) nas empresas com `financeiro.integracao_ligada`: só o que falta, em lotes com a 7300001; sai com 2 se ficaram pendências. Com `--conferir` (decisão 328), só compara o que os documentos geram com o gravado, sem gravar nada, e sai com 2 se há diferença. O normal é pela tarefa da aba Financeiro do ERP |
 | `empresa:criar --razao-social … --cnpj … [--plano padrao] [--regime simples_nacional] [--codigo N] [--admin-login admin] [--canario]` | Provisiona uma empresa                                                                                                                                                                              |
 | `empresa:provisionamento --codigo N (--tentar-novamente \| --descartar)`                                                              | Continua um provisionamento que falhou ou descarta (DROP DATABASE)                                                                                                                                  |
 | `admin:criar --email … --nome … [--papel superadmin] [--senha-stdin]`                                                                 | Cria admin da plataforma com 2FA (TOTP). A senha é gerada e exibida uma vez, lida da entrada padrão (`--senha-stdin`) ou de `GENESIS_ADMIN_SENHA` — nunca como argumento (histórico do shell, `ps`) |
@@ -13410,7 +13410,7 @@ pela recomendação, aval do dono de 24/12/2026).
      - **A chave** `financeiro.integracao_ligada` tem de estar ligada (desligada: 422 `REGRA_NEGOCIO`,
        `detalhes.codigo = 'integracao_desligada'`). Ela continua ligando pelo `PUT /configuracoes` do F4-B15b (com
        "Contas a receber: Criar"), agora pelo botão da aba Financeiro (README do ERP › decisão 153).
-     - **A tarefa** `reprocessar_financeiro` ("Geração do financeiro do passado", `retroativo-tarefa.ts`,
+     - **A tarefa** `reprocessar_financeiro` ("Financeiro do passado (gerar ou conferir)" desde a decisão 328, `retroativo-tarefa.ts`,
        `ReprocessamentoFinanceiro`): `POST /api/financeiro/integracao/reprocessar` (202 `{tarefaId}`) pede
        "Configurações: Editar" e "Contas a receber: Criar" (F4-Q13; `PERMISSOES_REPROCESSAR_FINANCEIRO`), uma por
        empresa de cada vez (409 `CONFLITO`, `reprocessamento_em_andamento`, com uma trava consultiva na criação), e o
@@ -13439,7 +13439,7 @@ pela recomendação, aval do dono de 24/12/2026).
      - **Limites conhecidos**: a devolução em dinheiro da gaveta de um cancelamento duplo (o caixa devolveu uma venda
        que o ERP já tinha cancelado) não entra, porque o `estorno_venda` do caixa não guarda a venda; a conferência
        refeita entra só pela revisão atual (a sequência de estornos é do online, decisão 326); as notas e os
-       recebimentos de antes ficam fora (F4-Q7). O modo conferir e a comparação automática são do F4-B19b.
+       recebimentos de antes ficam fora (F4-Q7). O modo conferir e a comparação automática são do F4-B19b (decisão 328).
      - Testes: `test/integracao/financeiro-retroativo.test.ts` (o passado gravado com a integração desligada: abertura,
        dinheiro, débito, caderneta vencida, baixa interna v3, a venda cancelada no caixa, a venda numa forma sem conta,
        sangria, troca em dinheiro, fechamento, a conferência com sobra, a venda do ERP cancelada pelo cofre e a
@@ -13449,6 +13449,130 @@ pela recomendação, aval do dono de 24/12/2026).
        o `atualizado_por_id` de quem pediu; a saída do cofre e o marcador do abatimento; a pendência aberta; rodar de
        novo pela tarefa e pelo comando sem mudar nada; corrigida a forma, a pendência fechada; o push no meio sem
        duplicar; o cancelamento da devolução desfazendo o abatimento do retroativo).
+
+328. **O reprocessamento retroativo do financeiro: conferir e a comparação automática** (Fase 4, F4-B19b; ERP 14.10;
+     F4-Q13; plano da Fase 4 › F4-B19b). Sem migração e sem mudança no PDV nem no `Esquema.g.cs`.
+     - **O modo conferir** da mesma tarefa `reprocessar_financeiro` (`parametros.modo = 'conferir'`;
+       `POST /api/financeiro/integracao/conferir`, 202 `{tarefaId}`) e do mesmo comando
+       (`db:reprocessar-financeiro --conferir`): `conferirFinanceiro` (`retroativo.ts`) refaz, **sem gravar nada**, o que
+       os geradores puros dão para cada documento das mesmas fases e pela mesma `consultaDaFase`, e compara com o
+       gravado pelo **conjunto normalizado** (`comparacao.ts`). Tudo numa transação só
+       (`set transaction isolation level repeatable read, read only`: o retrato é de um instante só, e o banco recusa
+       qualquer escrita por engano), **sem a 7300001** (o caixa e o ERP seguem gravando em paralelo). O savepoint por
+       documento (`conferir_documento`) só isola o erro de um documento (vai em `erros`, no máximo 50); nada é gravado e
+       desfeito.
+     - **Os geradores sem gravar**: as partes de leitura dos `aplicar*` viraram funções `planejar*`, que o online
+       continua chamando antes de gravar (o comportamento não mudou; os `financeiro-*.test.ts` seguem verdes):
+       `planejarFinanceiroDaVenda` (com `semOriginais`: como o retroativo num financeiro vazio, sem a conta religada do
+       "Cancelar e refazer"), `planejarFinanceiroDaSessao` (com `contasGravadas: false`: a consolidação inteira, sem a
+       complementar), `planejarFinanceiroDoMovimento`, `planejarEstornoDaVenda`, `planejarQuebraSobra` (com
+       `contasGravadas: false`: só a revisão atual) e `planejarSaidaDeDevolucao` (a saída do dinheiro devolvido pela
+       gaveta ou pelo cofre: a conta, o plano e as pendências com as mesmas mensagens do `FINANCEIRO_PENDENTE`, inclusive
+       a `conta_corrente_inativa`; a saída da devolução do ERP já lançada fica na conta em que saiu, sem pendência, como
+       no gerar), e as leituras sem trava (`lerSessaoDoFinanceiro(..., false)`). O
+       esperado de cada documento é o que o **retroativo geraria num financeiro vazio**; o estorno da venda cancelada
+       se planeja contra o gravado, e o que ele ainda faria (estornar uma baixa, cancelar uma conta) vira a diferença
+       `a_fazer`, como o abatimento a prazo que ainda cabe nas parcelas em aberto; a pendência de cadastro vira
+       `pendente`. A `pendente` e a `a_fazer` têm a chave com o id do documento (`sessao|<sessão>`,
+       `movimento|<linha da gaveta>`, `quebra|<fechamento>`, `conta|venda|…`, `conta|cancelamento|<venda>`,
+       `conta|devolucao|<devolução>`, `movimento|devolucao|<documento>`), porque o rótulo se repete (dois turnos do
+       mesmo caixa no dia, duas sangrias na sessão). Num passado ainda sem financeiro, o conferir acha os lançamentos
+       como `falta`, menos os `estorno_venda` da venda já consolidada na sessão, que o estorno planeja contra o
+       financeiro gravado da sessão e só aparecem depois que o gerar o grava.
+     - **A normalização** (por totais, não linha a linha; o cabeçalho de `comparacao.ts`), em quatro grupos
+       (`GRUPOS_CONFERENCIA_FINANCEIRO`):
+       - **Contas do documento** (`venda`, `baixa_interna`, `estorno_venda`, `devolucao`), uma por chave de origem
+         (`origem`, `origem_id`, `origem_item`): o tipo, a pessoa, a loja, o plano, a forma, a conta prevista, a data do
+         lançamento, o total, as parcelas (vencimento, valor, acréscimo, desconto, forma) e as **baixas originais** da
+         integração (as de origem `venda` e `fechamento`, sem estorno nem compensação: data, valor, juros, multa,
+         desconto, conta corrente, forma). Fora: a descrição e o documento (texto) e o que veio depois (a situação das
+         parcelas, o estorno de baixa, o vínculo com o pagamento), que ficam no `estado`, comparado só pelo teste.
+       - **Consolidação da sessão**: a soma por sessão × parte (forma, gorjeta, troco) × forma × conta corrente.
+       - **Quebra/sobra**: o líquido da sessão (as sobras vivas menos as quebras vivas; o zero sai).
+       - **Movimentos do caixa** (`abertura`, `reforco`, `sangria`, `devolucao`, com os estornos dobrados no original
+         pelo `estorno_de_id`): o líquido assinado por conta corrente e a data dos que ficaram; o líquido zero sai.
+     - **As exceções, cada uma com o motivo** (a diferença real entre o online e o retroativo é defeito do gerador, não
+       da normalização; estas são as que o plano previa e as que o teste achou):
+       - **A conferência refeita**: o online estorna a revisão antiga e cria a nova; o retroativo, só a atual. Por isso
+         o líquido da quebra.
+       - **A consolidação complementar**: a venda que chega depois do fechamento gera, no online, a conta complementar
+         da sessão; o retroativo gera uma só. Por isso a soma por sessão.
+       - **O "Cancelar e refazer"** (`transferido`): o online religa a conta do pagamento original ao novo; o retroativo
+         cria direto a da venda refeita. A conta entra na chave do pagamento **vivo** (o `pagamento_venda_id` das
+         parcelas).
+       - **O movimento cancelado** depois de lançado (o online lança e estorna; o retroativo não lança): o líquido zero
+         sai dos dois lados.
+       - **O a prazo abatido pela devolução do ERP** (decisão 287): as parcelas voltam ao original (o desconto somado de
+         volta e a cancelada pelo abatimento como aberta), pelos registros `financeiro.abatimentos` da auditoria das
+         devoluções registradas; o que ainda falta abater é conferido à parte (`a_fazer`).
+       - **A devolução do cartão** (`origem_item` `cancelamento:<conta da venda>`): a conta citada pela chave
+         normalizada dela, porque o id muda de um lado para o outro.
+       - **A lacuna do cancelamento duplo** (o ERP cancelou e o caixa também devolveu o dinheiro da gaveta; decisão 327
+         › Limites conhecidos): a saída da "Caixa – loja" pela linha `estorno_venda` do caixa fica **fora dos dois
+         lados**, porque a linha não guarda a venda e nenhum gerador a refaz; ligá-la à venda pela observação seria
+         inventar um vínculo. O teste mostra a diferença no saldo da "Caixa – loja" e nada mais.
+       - **O cadastro mudado depois** (a conta corrente ou o plano da forma): o esperado usa o de agora, então aparece
+         como `divergente`; e o documento que ficou pendente depois de gerado aparece como `pendente` e `sobra`. Não é
+         erro do conferir: é o sinal para a pessoa olhar.
+     - **O resultado** (`ResultadoConferenciaFinanceiro`, shared): os documentos por fase, os itens esperados e
+       gravados, o total de diferenças, as diferenças (`falta`, `sobra`, `divergente` com "Difere em: …", `pendente`,
+       `a_fazer`; até 5.000 guardadas, `LIMITE_DIFERENCAS_CONFERENCIA`) com a loja, o dia e a forma, o **resumo por
+       loja × dia × forma** (todas contadas) e os erros. O `GET /financeiro/integracao` traz a `ultimaConferencia` ao
+       lado da `ultimaExecucao` (cada uma pelo `parametros.modo`; a do gerar, a sem modo das tarefas de antes), com as
+       100 primeiras diferenças (`DIFERENCAS_NA_TELA`). Acima de 5.000, o Exportar traz só as guardadas (a tela diz
+       "as 5.000 primeiras no Exportar"), e o resumo continua contando todas.
+     - **Quem vê o resultado** (`conferenciaVisivel`, `retroativo-tarefa.ts`): a rota do estado pede só
+       "Configurações: Ver", mas a lista, o resumo e os erros (os valores esperados e gravados, por documento) vão só
+       para quem tem as permissões do conferir (`PERMISSOES_CONFERIR_FINANCEIRO`); aos outros, as contagens e
+       `detalheOculto: true`. A conferência é da empresa inteira; quem só vê algumas lojas (todo usuário que não é o
+       Master) recebe, no estado e no Exportar, só as diferenças e o resumo delas, com o total pelo resumo dessas lojas
+       (`somenteLojasPermitidas: true`); a diferença sem loja e os erros por documento, que não dizem a loja, só para
+       quem vê todas (`lojas === null`), como a conta corrente sem loja.
+     - **O Exportar** `GET /api/financeiro/integracao/conferencias/:tarefaId/exportar?formato=csv|xlsx`: as diferenças
+       guardadas da conferência concluída (404 para outra tarefa, um gerar ou uma ainda andando), pelo
+       `arquivoExportacao` de sempre (as colunas Tipo, O que, Documento, Loja, Dia, Forma, Esperado, Gravado, Detalhe e
+       Chave), com a vaga de exportação (`comVagaExportacao`) e "Contas a receber: Exportar" ou "Relatórios: Exportar"
+       (`garantirPodeExportar`).
+     - **As permissões** (F4-Q13, sem afrouxar): o conferir e o Exportar pedem "Configurações: Ver" **mais** as do gerar
+       ("Configurações: Editar" e "Contas a receber: Criar"); o executor confere de novo (a tarefa falha com "não tem
+       mais as permissões para conferir o financeiro"). Uma tarefa por vez por
+       empresa, nos dois modos (409 `reprocessamento_em_andamento`): o conferir no meio de um gerar compararia o
+       financeiro pela metade. A chave desligada recusa com 422 (`integracao_desligada`), como o gerar.
+     - **A transação longa e a implantação**: a transação única segura a `AccessShareLock` de cada tabela lida até o
+       fim, e a implantação migra as empresas com a API anterior no ar e o `lock_timeout` de 10 s: um `ALTER TABLE`
+       esperaria a conferência e falharia (a empresa em manutenção, a implantação `falhou`), e a fila da trava seguraria
+       também o sync do PDV. Por isso o conferir **cede**: a cada segundo (`INTERVALO_CEDER_CONFERIR_MS`), a cada página
+       e antes de ler o gravado, olha se outra sessão espera uma trava que ele segura (`pg_blocking_pids`) e, havendo,
+       para (a tarefa falha com `MENSAGEM_CONFERIR_CEDEU`: "Nada foi gravado: peça de novo daqui a alguns minutos";
+       o comando sai com o erro) e solta as travas. O que não cobre: uma instrução única mais longa que os 10 s (a leitura do gravado
+       de uma empresa muito grande) ainda pode fazer a migração esperar demais; por isso, o conferir não se pede perto
+       de uma implantação (README de `infra/producao` › Vigia da implantação).
+     - **O texto da tarefa**: o ícone Tarefas mostra "Financeiro do passado (gerar ou conferir)", e a tarefa
+       interrompida diz o que vale nos dois modos (no gerar, o que já foi gravado ficou; no conferir, nada foi gravado).
+     - **O comando** `db:reprocessar-financeiro --conferir`: uma transação só leitura por empresa
+       (`leitorConferenciaDoCliente`: `begin`, a conferência, `rollback`), o resumo por loja × dia × forma e as 30
+       primeiras diferenças no terminal (todas no `--saida`); sai com 2 quando há diferença ou erro.
+     - Testes: `test/integracao/financeiro-comparacao.test.ts`, a **comparação automática**: com a integração ligada
+       desde o começo, a massa pelo push real e pelo ERP (vendas v1, v2 e v3 de dois caixas, a venda do ERP, o
+       cancelamento antes e depois do fechamento e nas duas ordens, o `transferido`, a devolução pelo ERP em dinheiro e a
+       prazo, a troca em dinheiro, a abertura que zera o caixa e a troca de turno, sangria, reforço cancelado, fechamento,
+       a venda depois do fechamento, a conferência refeita e a baixa interna) grava o online; o retrato normalizado (com
+       o `estado`), os saldos e as projeções do crédito são guardados; o conferir (pela tarefa e pelo comando) não acha
+       diferença e não grava nada; o financeiro é **apagado** por uma conexão com `session_replication_role = replica`
+       (desliga os triggers de imutável da 0036 e as FKs só nela; o cabeçalho do teste diz o que é apagado e por que no
+       mesmo banco); o "Gerar o financeiro do passado" deixa o retrato igual (menos a lacuna, conferida à parte) e o
+       conferir sem diferença (e, antes do gerar, só `falta`); a **diferença forjada** (o vencimento de uma parcela)
+       aparece como `divergente` no resumo e no CSV, e quem a vê: só as contagens para quem só tem "Configurações:
+       Ver", a lista para quem confere a loja dela e nada para quem confere outra loja (também no Exportar); a "Caixa –
+       loja" inativa dá `pendente` na troca em dinheiro (o motivo do gerar), com chaves distintas para os dois turnos do
+       mesmo caixa; a parcela de uma venda cancelada de volta a "em aberto" dá `a_fazer`; sem "Contas a receber:
+       Criar" ou sem "Configurações: Ver", 403 no conferir e no Exportar, e a tarefa pedida que perde o "Ver" antes de
+       rodar falha; o conferir cede a trava a um `lock table ... access exclusive` que espera; e a **chave congelada**
+       recusa a troca de `por_sessao` para `por_venda` no meio do caminho (422 `CHAVE_CONGELADA_INTEGRACAO`).
+       `src/financeiro/integracao/comparacao.spec.ts`: as exceções da normalização em casos pequenos (a devolução do
+       cartão com ids diferentes e o id citado em maiúsculas, o "Cancelar e refazer", a quebra com a revisão
+       cancelada e o líquido zero, o movimento estornado, a transferência), `falta`, `sobra` e `divergente` com o
+       detalhe, e o resumo.
 
 ## O que ainda não foi feito (Fase 0)
 

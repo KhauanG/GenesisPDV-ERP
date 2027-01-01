@@ -1,7 +1,8 @@
 /**
- * O reprocessamento retroativo do financeiro (Fase 4, F4-B19; ERP 14.10; plano da Fase 4 › F4-B19; README da API ›
- * decisão 327): o que a tarefa `reprocessar_financeiro` e o `db:reprocessar-financeiro` devolvem e o que a aba
- * Financeiro de Configurações mostra antes de ligar a integração (o checklist) e depois (a última execução).
+ * O reprocessamento retroativo do financeiro (Fase 4, F4-B19 e F4-B19b; ERP 14.10; plano da Fase 4 › F4-B19 e F4-B19b;
+ * README da API › decisões 327 e 328): o que a tarefa `reprocessar_financeiro` e o `db:reprocessar-financeiro`
+ * devolvem nos dois modos (`gerar` grava o que falta; `conferir` só compara o esperado com o gravado) e o que a aba
+ * Financeiro de Configurações mostra antes de ligar a integração (o checklist) e depois (as últimas execuções).
  */
 
 /** O tipo da tarefa "Gerar o financeiro do passado". */
@@ -66,6 +67,107 @@ export interface ResultadoRetroativoFinanceiro {
   erros: { fase: FaseRetroativoFinanceiro; documentoId: string; mensagem: string }[];
 }
 
+/** Os dois modos da tarefa e do comando (`--conferir`). */
+export const MODOS_REPROCESSAR_FINANCEIRO = ['gerar', 'conferir'] as const;
+export type ModoReprocessarFinanceiro = (typeof MODOS_REPROCESSAR_FINANCEIRO)[number];
+
+/**
+ * O que a comparação olha (README da API › decisão 328): as contas de cada documento (venda, baixa interna, estorno,
+ * devolução do cartão), a consolidação da sessão por forma × conta corrente, a quebra/sobra pelo líquido da sessão e os
+ * movimentos do caixa (abertura, reforço, sangria, devolução em dinheiro) pelo líquido por conta corrente.
+ */
+export const GRUPOS_CONFERENCIA_FINANCEIRO = ['conta', 'sessao', 'quebra', 'movimento'] as const;
+export type GrupoConferenciaFinanceiro = (typeof GRUPOS_CONFERENCIA_FINANCEIRO)[number];
+
+export const ROTULOS_GRUPO_CONFERENCIA: Readonly<Record<GrupoConferenciaFinanceiro, string>> = {
+  conta: 'Conta do documento',
+  sessao: 'Consolidação da sessão',
+  quebra: 'Quebra/sobra',
+  movimento: 'Movimento do caixa',
+};
+
+/**
+ * - `falta`: o esperado não está gravado; `sobra`: gravado sem o esperado; `divergente`: os dois, com conteúdo diferente;
+ * - `pendente`: o documento não gera (o cadastro a corrigir, o mesmo `FINANCEIRO_PENDENTE` do gerar);
+ * - `a_fazer`: o gravado ainda espera uma operação (a baixa a estornar, a parcela a cancelar, o a prazo a abater), que o
+ *   "Gerar o financeiro do passado" faz.
+ */
+export const TIPOS_DIFERENCA_FINANCEIRO = ['falta', 'sobra', 'divergente', 'pendente', 'a_fazer'] as const;
+export type TipoDiferencaFinanceiro = (typeof TIPOS_DIFERENCA_FINANCEIRO)[number];
+
+export const ROTULOS_TIPO_DIFERENCA: Readonly<Record<TipoDiferencaFinanceiro, string>> = {
+  falta: 'Falta no financeiro',
+  sobra: 'Sobra no financeiro',
+  divergente: 'Valores diferentes',
+  pendente: 'Pendente de cadastro',
+  a_fazer: 'Falta completar',
+};
+
+/** Uma diferença do conferir (a lista exportável). */
+export interface DiferencaFinanceiro {
+  tipo: TipoDiferencaFinanceiro;
+  grupo: GrupoConferenciaFinanceiro;
+  /** A chave normalizada (decisão 328), para achar o lançamento. */
+  chave: string;
+  /** O documento, como a pessoa o reconhece (o número da venda, o caixa e o dia da sessão). */
+  documento: string;
+  lojaId: string | null;
+  loja: string | null;
+  /** O dia do lançamento (`aaaa-mm-dd`). */
+  dia: string | null;
+  formaPagamentoId: string | null;
+  forma: string | null;
+  /** O valor esperado e o gravado (o total da conta, o líquido do movimento ou da quebra), `null` do lado que falta. */
+  esperado: string | null;
+  gravado: string | null;
+  /** O que difere (os campos) ou o motivo da pendência. */
+  detalhe: string;
+}
+
+/** O resumo das diferenças por loja × dia × forma. */
+export interface ResumoDiferencasFinanceiro {
+  lojaId: string | null;
+  loja: string | null;
+  dia: string | null;
+  formaPagamentoId: string | null;
+  forma: string | null;
+  diferencas: number;
+  esperado: string;
+  gravado: string;
+}
+
+/** O resultado do modo `conferir` (nada é gravado no financeiro). */
+export interface ResultadoConferenciaFinanceiro {
+  modo: 'conferir';
+  /** Documentos lidos, por fase (os mesmos do `gerar`). */
+  documentos: Record<FaseRetroativoFinanceiro, number>;
+  /** Itens normalizados comparados (o esperado e o gravado). */
+  itens: { esperados: number; gravados: number };
+  /** Todas as diferenças achadas (a lista guarda até `LIMITE_DIFERENCAS_CONFERENCIA`). */
+  totalDiferencas: number;
+  diferencas: DiferencaFinanceiro[];
+  resumo: ResumoDiferencasFinanceiro[];
+  duracaoMs: number;
+  erros: { fase: FaseRetroativoFinanceiro; documentoId: string; mensagem: string }[];
+  /**
+   * Só no estado da aba (`GET /financeiro/integracao`): a lista, o resumo e os erros por documento vieram vazios porque
+   * quem lê não pode conferir (`configuracoes.ver` + as permissões do gerar). As contagens ficam.
+   */
+  detalheOculto?: boolean;
+  /**
+   * No estado e no Exportar de quem só vê algumas lojas: a lista e o resumo só dessas lojas (o total, pelo resumo
+   * delas), sem as diferenças sem loja e os erros por documento (a conferência é da empresa inteira).
+   */
+  somenteLojasPermitidas?: boolean;
+}
+
+/** Quantas diferenças o resultado guarda (o resumo conta todas; acima disso, o Exportar traz só as guardadas). */
+export const LIMITE_DIFERENCAS_CONFERENCIA = 5000;
+/** Quantas diferenças o estado da aba Financeiro traz (o Exportar traz todas as guardadas). */
+export const DIFERENCAS_NA_TELA = 100;
+
+export type ResultadoReprocessarFinanceiro = ResultadoRetroativoFinanceiro | ResultadoConferenciaFinanceiro;
+
 export function contagemVaziaRetroativo(): Record<FaseRetroativoFinanceiro, ContagemFaseRetroativo> {
   return Object.fromEntries(
     FASES_RETROATIVO_FINANCEIRO.map((f) => [
@@ -96,15 +198,20 @@ export interface EstadoIntegracaoFinanceira {
     chavesCongeladas: { chave: string; valor: unknown }[];
   };
   /** A última execução de "Gerar o financeiro do passado" (de qualquer usuário), ou `null`. */
-  ultimaExecucao: {
-    tarefaId: string;
-    status: string;
-    progressoPct: number;
-    mensagem: string | null;
-    erro: string | null;
-    criadoEm: string;
-    concluidaEm: string | null;
-    usuarioNome: string | null;
-    resultado: ResultadoRetroativoFinanceiro | null;
-  } | null;
+  ultimaExecucao: ExecucaoReprocessarFinanceiro<ResultadoRetroativoFinanceiro> | null;
+  /** A última execução do "Conferir" (F4-B19b), ou `null`. */
+  ultimaConferencia: ExecucaoReprocessarFinanceiro<ResultadoConferenciaFinanceiro> | null;
+}
+
+/** Uma execução da tarefa `reprocessar_financeiro`, num dos modos. */
+export interface ExecucaoReprocessarFinanceiro<R> {
+  tarefaId: string;
+  status: string;
+  progressoPct: number;
+  mensagem: string | null;
+  erro: string | null;
+  criadoEm: string;
+  concluidaEm: string | null;
+  usuarioNome: string | null;
+  resultado: R | null;
 }

@@ -28,8 +28,9 @@
  *   (`MedidorTravaVersao`).
  * - **A chave** `financeiro.integracao_ligada` tem de estar ligada (e não desliga mais, F4-B15b): desligada, nada.
  *
- * O "conferir" (F4-B19b) reusa as mesmas listas de documentos (`consultaDaFase`) e os mesmos geradores puros, sem
- * gravar.
+ * O modo **conferir** (F4-B19b, `conferirFinanceiro`; README da API › decisão 328) reusa as mesmas listas de documentos
+ * (`consultaDaFase`) e os mesmos geradores puros (os `planejar*` das aplicações, a leitura e o gerador sem a gravação),
+ * numa transação só leitura, e compara o esperado com o gravado pelo conjunto normalizado (`comparacao.ts`).
  */
 import {
   ALERTA_FINANCEIRO_PENDENTE,
@@ -37,8 +38,12 @@ import {
   contagemVaziaRetroativo,
   dec,
   decTexto,
+  Dec,
   FASES_RETROATIVO_FINANCEIRO,
+  LIMITE_DIFERENCAS_CONFERENCIA,
+  type DiferencaFinanceiro,
   type FaseRetroativoFinanceiro,
+  type ResultadoConferenciaFinanceiro,
   type ResultadoRetroativoFinanceiro,
 } from '@genesis/shared';
 import { sql, type SQL } from 'drizzle-orm';
@@ -52,23 +57,53 @@ import { MedidorTravaVersao } from '../../sync/aplicacao.js';
 import type { DbEmpresa } from '../../tenancy/tenancy.js';
 import { cortar } from '../comum.js';
 import { recalcularCreditoPessoas } from '../credito-pessoas.js';
-import { aplicarFinanceiroDaSessao, aplicarFinanceiroDoMovimento, fecharPendente } from './aplicar-caixa.js';
+import {
+  aplicarFinanceiroDaSessao,
+  aplicarFinanceiroDoMovimento,
+  consolidacaoDaLoja,
+  fecharPendente,
+  lerSessaoDoFinanceiro,
+  planejarFinanceiroDaSessao,
+  planejarFinanceiroDoMovimento,
+} from './aplicar-caixa.js';
 import {
   abaterAPrazoDaVenda,
   aplicarDevolucaoDaGaveta,
   aplicarEstornoDaVenda,
   aplicarSaidaDeDevolucao,
   chaveFinanceiroPendenteDevolucao,
+  planejarEstornoDaVenda,
+  planejarSaidaDeDevolucao,
+  type OrigemDoDinheiroDevolvido,
   type ResultadoEstornoVenda,
   type ResultadoSaidaDeDevolucao,
 } from './aplicar-estornos.js';
-import { CHAVE_LANCA_QUEBRA_AUTOMATICA, aplicarQuebraSobra } from './aplicar-quebra-sobra.js';
+import {
+  CHAVE_LANCA_QUEBRA_AUTOMATICA,
+  aplicarQuebraSobra,
+  planejarQuebraSobra,
+} from './aplicar-quebra-sobra.js';
 import {
   aplicarFinanceiroDaVenda,
   chaveFinanceiroPendente,
+  planejarFinanceiroDaVenda,
   type ResultadoFinanceiroVenda,
 } from './aplicar.js';
+import {
+  chavesDasContas,
+  compararConjuntos,
+  contaBrutaEsperada,
+  contasBrutasDaSessao,
+  lerLinhasGravadas,
+  movimentosDaTransferencia,
+  normalizar,
+  resumirDiferencas,
+  type ContaBruta,
+  type DiferencaBruta,
+  type MovimentoBruto,
+} from './comparacao.js';
 import { TIPOS_MOVIMENTO_CAIXA_FINANCEIRO } from './movimentos-caixa.js';
+import type { ContaCorrenteDoFinanceiro } from './venda.js';
 
 /** Documentos por lote (cada lote numa transação com a 7300001). */
 export const DOCUMENTOS_POR_LOTE_RETROATIVO = 100;
@@ -584,6 +619,473 @@ export function executorLoteDoCliente(cliente: ClienteDoComando): ExecutorLoteRe
         await cliente.query('rollback').catch(() => undefined);
         if (!repetivel(e) || tentativa > 3) throw e;
       }
+    }
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// O conferir (F4-B19b)
+
+/**
+ * A leitura do conferir: uma transação só, **só leitura**, com o retrato do começo (`repeatable read, read only`; a
+ * primeira instrução é o `set transaction`, então quem abre a transação não pode ter lido nada antes, nem a 7300001).
+ * O banco recusa qualquer gravação dentro dela.
+ */
+export type LeitorConferencia = <T>(fn: (db: DbEmpresa) => Promise<T>) => Promise<T>;
+
+export interface OpcoesConferir {
+  ler: LeitorConferencia;
+  progresso?: (pct: number, mensagem: string) => Promise<void>;
+}
+
+/** Documentos lidos por vez (a mesma transação só leitura; só limita a memória da lista). */
+const DOCUMENTOS_POR_PAGINA_CONFERIR = 1000;
+/** De quanto em quanto tempo o conferir olha se segura alguém que espera uma trava (ver `cederSeBloqueia`). */
+export const INTERVALO_CEDER_CONFERIR_MS = 1000;
+
+/** A conferência que parou para não segurar a trava que outra sessão espera (a migração da implantação). */
+export const MENSAGEM_CONFERIR_CEDEU =
+  'A conferência parou para não atrasar uma atualização do sistema (outra operação esperava as tabelas que ela lia). ' +
+  'Nada foi gravado: peça de novo daqui a alguns minutos.';
+
+/**
+ * A transação do conferir é uma só, do começo ao fim (o retrato único, decisão 328), e segura a `AccessShareLock` de
+ * cada tabela lida até terminar: a migração da implantação (o `ALTER TABLE`, com o `lock_timeout` de 10 s, roda com a
+ * API anterior no ar) esperaria por ela e falharia, e a fila da trava seguraria também o sync do PDV. Por isso o
+ * conferir olha, a cada `INTERVALO_CEDER_CONFERIR_MS` e a cada página, se há outra sessão esperando uma trava que ele
+ * segura (`pg_blocking_pids`) e, havendo, para (a tarefa falha com `MENSAGEM_CONFERIR_CEDEU`) e solta as travas.
+ */
+async function cederSeBloqueia(db: DbEmpresa): Promise<void> {
+  const { rows } = await db.execute<{ bloqueia: boolean }>(sql`
+    select exists (select 1 from pg_stat_activity a
+                    where a.pid <> pg_backend_pid() and pg_backend_pid() = any(pg_blocking_pids(a.pid))) as bloqueia`);
+  if (rows[0]?.bloqueia)
+    throw new ErroApi('CONFLITO', MENSAGEM_CONFERIR_CEDEU, { detalhes: { codigo: 'conferir_cedeu' } });
+}
+
+/** O que o conferir achou num documento além do conjunto (a pendência e a operação que falta). */
+type Aviso = Omit<DiferencaBruta, 'grupo' | 'chave' | 'esperado' | 'gravado'> & {
+  grupo: DiferencaBruta['grupo'];
+  /** Única por documento (com o id dele): o rótulo se repete (dois turnos do caixa no dia, duas sangrias na sessão). */
+  chave: string;
+  esperado?: string | null;
+};
+
+/**
+ * O modo **conferir** (F4-B19b; README da API › decisão 328): para cada documento das mesmas fases do gerar, o esperado
+ * pelos mesmos geradores puros (os `planejar*` das aplicações, sem gravar nem travar), como o retroativo o geraria num
+ * financeiro vazio, e a comparação com o gravado pelo conjunto normalizado (`comparacao.ts`). Nada é gravado: a
+ * transação é só leitura. A chave da integração tem de estar ligada (como no gerar). O resultado: a lista das
+ * diferenças (até `LIMITE_DIFERENCAS_CONFERENCIA`, exportável) e o resumo por loja × dia × forma.
+ */
+export async function conferirFinanceiro(opcoes: OpcoesConferir): Promise<ResultadoConferenciaFinanceiro> {
+  const inicio = Date.now();
+  return opcoes.ler(async (db) => {
+    await db.execute(sql.raw('set transaction isolation level repeatable read, read only'));
+    const ligada = (await lerConfiguracao<boolean>(db, CHAVE_INTEGRACAO_LIGADA)) === true;
+    if (!ligada)
+      throw new ErroApi(
+        'REGRA_NEGOCIO',
+        'A integração automática do financeiro está desligada: ligue-a em Configurações › Financeiro antes de conferir.',
+        { detalhes: { codigo: 'integracao_desligada' } },
+      );
+    const quebraAutomatica = (await lerConfiguracao<boolean>(db, CHAVE_LANCA_QUEBRA_AUTOMATICA)) === true;
+    const origem: OrigemAcao = { origem: 'sistema', usuarioId: null, usuarioNome: null };
+
+    const contas: ContaBruta[] = [];
+    const movimentos: MovimentoBruto[] = [];
+    const avisos: Aviso[] = [];
+    const erros: ResultadoConferenciaFinanceiro['erros'] = [];
+    const documentos = Object.fromEntries(FASES_RETROATIVO_FINANCEIRO.map((f) => [f, 0])) as Record<
+      FaseRetroativoFinanceiro,
+      number
+    >;
+    const lojaDia = async (vendaId: string) => {
+      const { rows } = await db.execute<{ loja_id: string; dia: string | null; numero: string }>(sql`
+        select loja_id, dia_operacional::text as dia, numero_exibicao as numero from vendas where id = ${vendaId}`);
+      return rows[0] ?? null;
+    };
+    const pendencias = (p: readonly { mensagem: string }[]) =>
+      [...new Set(p.map((x) => x.mensagem))].join(' ');
+
+    /**
+     * A devolução em dinheiro esperada: a saída da conta, no dia, pela `devolucao` do documento. A conta e as pendências
+     * pelo mesmo `planejarSaidaDeDevolucao` da aplicação (o online e o gerar); com a saída já lançada (`lancadaEm`), a
+     * conta em que ela saiu, sem pendência (o gerar a deixa como está).
+     */
+    const saida = async (s: {
+      origemId: string;
+      lojaId: string;
+      valor: string;
+      dia: string;
+      rotulo: string;
+      de: OrigemDoDinheiroDevolvido;
+      contaCorrenteId?: string | null;
+      lancadaEm?: ContaCorrenteDoFinanceiro;
+    }) => {
+      let conta = s.lancadaEm ?? null;
+      if (!conta) {
+        const p = await planejarSaidaDeDevolucao(db, s);
+        if (p.pendencias.length) {
+          avisos.push({
+            tipo: 'pendente',
+            grupo: 'movimento',
+            chave: `movimento|devolucao|${minusculo(s.origemId)}`,
+            documento: s.rotulo,
+            lojaId: s.lojaId,
+            dia: s.dia,
+            formaPagamentoId: null,
+            esperado: decTexto(dec(s.valor), 2),
+            detalhe: pendencias(p.pendencias),
+          });
+          return;
+        }
+        conta = p.conta!;
+      }
+      movimentos.push({
+        origem: 'devolucao',
+        origemId: minusculo(s.origemId),
+        contaCorrenteId: minusculo(conta.id),
+        lojaId: minusculo(s.lojaId),
+        data: s.dia,
+        valor: decTexto(dec(s.valor).neg(), 2),
+        rotulo: s.rotulo,
+        estorno: false,
+      });
+    };
+    /** A troca e o resgate em dinheiro: a saída da "Caixa – loja" pelo movimento da gaveta. */
+    const daGaveta = async (movimentoCaixaId: string, origemId: string, rotulo: string) => {
+      const { rows } = await db.execute<{
+        valor: string;
+        cancelado: boolean;
+        loja_id: string;
+        dia: string;
+      }>(sql`
+        select m.valor::text as valor, m.cancelado, m.loja_id, s.dia_operacional::text as dia
+          from movimentos_caixa m join sessoes_caixa s on s.id = m.sessao_caixa_id
+         where m.id = ${minusculo(movimentoCaixaId)}`);
+      const m = rows[0];
+      if (!m || m.cancelado || !dec(m.valor).gt(0)) return;
+      await saida({ origemId, lojaId: m.loja_id, valor: m.valor, dia: m.dia, rotulo, de: 'gaveta' });
+    };
+
+    const planejar = async (fase: FaseRetroativoFinanceiro, d: Linha): Promise<void> => {
+      switch (fase) {
+        case 'vendas': {
+          const { lido, resultado } = await planejarFinanceiroDaVenda(db, d.id, {
+            canal: 'retroativo',
+            origem,
+            alertar: false,
+            semOriginais: true,
+          });
+          if (resultado.situacao === 'pendente')
+            avisos.push({
+              tipo: 'pendente',
+              grupo: 'conta',
+              chave: `conta|venda|${minusculo(d.id)}`,
+              documento: `Venda ${lido.venda.numeroExibicao}`,
+              lojaId: lido.venda.lojaId,
+              dia: lido.venda.diaOperacional,
+              formaPagamentoId: null,
+              detalhe: pendencias(resultado.pendencias),
+            });
+          else
+            for (const l of resultado.lancamentos)
+              if (l.tipo === 'conta') contas.push(contaBrutaEsperada(l.conta, l.baixas));
+          if (d.status !== 'cancelada') return;
+          // O estorno (o do caixa e o do ERP), pelo estado gravado: as operações que ainda faltam e os documentos novos.
+          const { v, resultado: estorno } = await planejarEstornoDaVenda(db, d.id, { canal: 'retroativo' });
+          const rotulo = `Venda ${v.numero_exibicao} (cancelamento)`;
+          if (estorno.situacao === 'pendente') {
+            const ld = await lojaDia(v.id);
+            avisos.push({
+              tipo: 'pendente',
+              grupo: 'conta',
+              chave: `conta|cancelamento|${minusculo(v.id)}`,
+              documento: rotulo,
+              lojaId: v.loja_id,
+              dia: ld?.dia ?? null,
+              formaPagamentoId: null,
+              detalhe: pendencias(estorno.pendencias),
+            });
+            return;
+          }
+          const faltam = estorno.operacoes.filter((o) => o.tipo !== 'conta');
+          if (faltam.length) {
+            const ld = await lojaDia(v.id);
+            avisos.push({
+              tipo: 'a_fazer',
+              grupo: 'conta',
+              chave: `conta|cancelamento|${minusculo(v.id)}`,
+              documento: rotulo,
+              lojaId: v.loja_id,
+              dia: ld?.dia ?? null,
+              formaPagamentoId: null,
+              detalhe:
+                `O estorno está incompleto: ${faltam.filter((o) => o.tipo === 'estornar_baixa').length} baixa(s) a ` +
+                `estornar e ${faltam.filter((o) => o.tipo === 'cancelar').length} conta(s) a cancelar.`,
+            });
+          }
+          for (const o of estorno.operacoes)
+            if (o.tipo === 'conta')
+              contas.push(contaBrutaEsperada(o.conta, o.baixa ? [{ parcela: 0, baixa: o.baixa }] : []));
+          return;
+        }
+        case 'sessoes': {
+          const sessao = await lerSessaoDoFinanceiro(db, d.id, false);
+          if (!sessao || sessao.status !== 'fechada') return;
+          if ((await consolidacaoDaLoja(db, sessao.lojaId)) === 'por_venda') return;
+          const r = await planejarFinanceiroDaSessao(db, sessao, { contasGravadas: false });
+          if (r.situacao === 'pendente')
+            avisos.push({
+              tipo: 'pendente',
+              grupo: 'sessao',
+              chave: `sessao|${minusculo(sessao.id)}`,
+              documento: `Caixa ${dois(sessao.numeroCaixa)} de ${sessao.diaOperacional}`,
+              lojaId: sessao.lojaId,
+              dia: sessao.diaOperacional,
+              formaPagamentoId: null,
+              detalhe: pendencias(r.pendencias),
+            });
+          else contas.push(...contasBrutasDaSessao(r.contas));
+          return;
+        }
+        case 'movimentos': {
+          const p = await planejarFinanceiroDoMovimento(db, d.id, { travar: false });
+          if (!p) return;
+          if (p.resultado.situacao === 'transferir')
+            movimentos.push(...movimentosDaTransferencia(p.resultado.transferencia));
+          else if (p.resultado.situacao === 'pendente')
+            avisos.push({
+              tipo: 'pendente',
+              grupo: 'movimento',
+              chave: `movimento|${minusculo(d.id)}`,
+              documento: `Caixa ${dois(p.sessao.numeroCaixa)} de ${p.sessao.diaOperacional}: ${p.m.tipo}`,
+              lojaId: p.sessao.lojaId,
+              dia: p.sessao.diaOperacional,
+              formaPagamentoId: null,
+              esperado: decTexto(dec(p.m.valor), 2),
+              detalhe: pendencias(p.resultado.pendencias),
+            });
+          return;
+        }
+        case 'cancelamentos':
+          // Já conferidos com a venda (a fase das vendas confere o estorno de toda venda cancelada).
+          return;
+        case 'devolucoes':
+          return planejarDevolucaoErp(d);
+        case 'trocas':
+          return daGaveta(
+            String(d.movimento_caixa_id),
+            d.id,
+            cortar(
+              `Troca ${d.codigo ?? ''} devolvida em dinheiro no caixa ${dois(Number(d.numero_caixa))}`,
+              150,
+            ),
+          );
+        case 'resgates': {
+          const movimentoVale = typeof d.movimento_vale_id === 'string' ? d.movimento_vale_id : null;
+          const movimentoCaixa = typeof d.movimento_caixa_id === 'string' ? d.movimento_caixa_id : null;
+          if (!movimentoVale || !movimentoCaixa) return;
+          return daGaveta(
+            movimentoCaixa,
+            minusculo(movimentoVale),
+            `Resgate de vale em dinheiro no caixa ${dois(Number(d.numero_caixa ?? 0))}`,
+          );
+        }
+        case 'conferencias': {
+          const q = await planejarQuebraSobra(db, d.id, { travar: false, contasGravadas: false });
+          if (!q) return;
+          if (q.resultado.situacao === 'pendente') {
+            avisos.push({
+              tipo: 'pendente',
+              grupo: 'quebra',
+              chave: `quebra|${minusculo(d.id)}`,
+              documento: `Caixa ${dois(Number(q.f.numero_caixa))} de ${q.f.dia_operacional}: quebra/sobra`,
+              lojaId: q.f.loja_id,
+              dia: q.f.dia_operacional,
+              formaPagamentoId: null,
+              detalhe: pendencias(q.resultado.pendencias),
+            });
+            return;
+          }
+          for (const o of q.resultado.operacoes)
+            if (o.tipo === 'criar')
+              contas.push({
+                ...contaBrutaEsperada(o.conta, [{ parcela: 0, baixa: o.baixa }]),
+                sessaoId: minusculo(q.f.sessao_caixa_id),
+              });
+          return;
+        }
+      }
+    };
+
+    /** A devolução pelo ERP: a saída do dinheiro e o a prazo que falta abater (ver `aplicarDevolucaoErp`). */
+    const planejarDevolucaoErp = async (d: Linha): Promise<void> => {
+      const registro = d.registro as RegistroDevolucao;
+      if (!registro)
+        throw new Error(`A devolução ${String(d.codigo ?? d.id)} não tem o registro da auditoria (criar).`);
+      const numero = typeof d.numero_exibicao === 'string' ? d.numero_exibicao : '';
+      const rotulo = cortar(`Devolução ${d.codigo ?? ''} da venda ${numero} (ERP)`, 150);
+      const lojaId = String(d.loja_id);
+      const valor = registro.valor_a_devolver ?? registro.pendente_fase_4?.valor ?? null;
+      if (d.resolucao === 'dinheiro' && valor && dec(valor).gt(0)) {
+        let lancadaEm: ContaCorrenteDoFinanceiro | undefined;
+        if (d.saida_lancada === true) {
+          // A saída já lançada fica na conta em que saiu (a padrão pode ter mudado desde então).
+          const { rows } = await db.execute<{ id: string; ativa: boolean }>(sql`
+            select c.id, c.ativa from movimentos_conta_corrente m join contas_correntes c on c.id = m.conta_corrente_id
+             where m.origem = 'devolucao' and m.origem_id = ${d.id} and m.natureza = 'saida'
+             order by m.id limit 1`);
+          if (rows[0]) lancadaEm = { id: rows[0].id, ativa: rows[0].ativa };
+        }
+        await saida({
+          origemId: d.id,
+          lojaId,
+          valor,
+          dia: String(d.dia),
+          rotulo,
+          de: 'cofre',
+          contaCorrenteId:
+            registro.financeiro?.conta_corrente_devolucao_id ??
+            registro.pendente_fase_4?.conta_corrente_devolucao_id ??
+            null,
+          ...(lancadaEm ? { lancadaEm } : {}),
+        });
+      }
+      const abatido = registro.valor_a_prazo_abatido ?? registro.pendente_fase_4?.a_prazo_abatido ?? null;
+      const falta = abatido ? dec(abatido).minus(dec(String(d.ja_abatido ?? '0'))) : dec(0);
+      const vendaId = typeof d.venda_origem_id === 'string' ? minusculo(d.venda_origem_id) : null;
+      if (!vendaId || !falta.gt(0)) return;
+      // Só falta o que ainda cabe nas parcelas a prazo em aberto (sem baixa válida) da venda: o resto fica para a
+      // conferência, como no gerar.
+      const { rows } = await db.execute<{ aberto: string }>(sql`
+        select coalesce(sum(p.valor + p.acrescimo - p.desconto), 0)::text as aberto
+          from parcelas_financeiras p
+          join contas_financeiras c on c.id = p.conta_id and c.excluido_em is null
+          join formas_pagamento f on f.id = c.forma_pagamento_id
+         where c.origem = 'venda' and c.venda_id = ${vendaId} and c.tipo = 'receber'
+           and (f.a_prazo or f.credito_funcionario or f.e_boleto)
+           and p.excluido_em is null and p.situacao <> 'cancelada'
+           and not exists (select 1 from baixas_financeiras b
+                            where b.parcela_id = p.id and b.estorno_de_id is null and not b.estornada)`);
+      const cabe = Dec.min(falta, dec(rows[0]?.aberto ?? '0'));
+      if (cabe.gt(0))
+        avisos.push({
+          tipo: 'a_fazer',
+          grupo: 'conta',
+          chave: `conta|devolucao|${minusculo(d.id)}`,
+          documento: cortar(`Devolução ${d.codigo ?? ''} da venda ${numero}`, 150),
+          lojaId,
+          dia: String(d.dia),
+          formaPagamentoId: null,
+          esperado: decTexto(cabe, 2),
+          detalhe: `Faltam ${decTexto(cabe, 2)} do a prazo abatido pela devolução nas parcelas em aberto da venda.`,
+        });
+    };
+
+    const total = await (async () => {
+      let n = 0;
+      for (const fase of FASES_RETROATIVO_FINANCEIRO) {
+        const { rows } = await db.execute<{ n: string }>(
+          sql`select count(*)::bigint as n from (${consultaDaFase(fase, null, null, { quebraAutomatica })}) as x`,
+        );
+        n += Number(rows[0]?.n ?? 0);
+      }
+      return n;
+    })();
+    let feitos = 0;
+    let cedeuEm = Date.now();
+    const ceder = async (sempre: boolean) => {
+      if (!sempre && Date.now() - cedeuEm < INTERVALO_CEDER_CONFERIR_MS) return;
+      await cederSeBloqueia(db);
+      cedeuEm = Date.now();
+    };
+    for (const fase of FASES_RETROATIVO_FINANCEIRO) {
+      let depoisDe: string | null = null;
+      for (;;) {
+        const { rows }: { rows: Linha[] } = await db.execute<Linha>(
+          consultaDaFase(fase, depoisDe, DOCUMENTOS_POR_PAGINA_CONFERIR, { quebraAutomatica }),
+        );
+        for (const d of rows) {
+          await ceder(false);
+          documentos[fase]++;
+          // O savepoint só isola o erro de um documento (a transação só leitura não grava nada).
+          await db.execute(sql.raw('savepoint conferir_documento'));
+          try {
+            await planejar(fase, d);
+            await db.execute(sql.raw('release savepoint conferir_documento'));
+          } catch (e) {
+            await db.execute(sql.raw('rollback to savepoint conferir_documento'));
+            if (erros.length < ERROS_NO_RESULTADO)
+              erros.push({ fase, documentoId: d.id, mensagem: mensagemErro(e) });
+          }
+        }
+        feitos += rows.length;
+        if (opcoes.progresso && total)
+          await opcoes.progresso(
+            Math.min(95, (feitos / total) * 95),
+            `${feitos.toLocaleString('pt-BR')} de ${total.toLocaleString('pt-BR')} documentos conferidos`,
+          );
+        await ceder(true);
+        if (rows.length < DOCUMENTOS_POR_PAGINA_CONFERIR) break;
+        depoisDe = rows[rows.length - 1]!.id;
+      }
+    }
+
+    await ceder(true);
+    const gravadas = await lerLinhasGravadas(db);
+    const gravado = normalizar(gravadas.contas, gravadas.movimentos, {
+      vendaDoPagamento: gravadas.vendaDoPagamento,
+    });
+    const esperado = normalizar(contas, movimentos, {
+      chavesDasContas: chavesDasContas(gravadas.contas, gravadas.vendaDoPagamento),
+    });
+    const brutas: DiferencaBruta[] = [
+      ...compararConjuntos(esperado, gravado),
+      ...avisos.map((a) => ({
+        ...a,
+        esperado: a.esperado ?? null,
+        gravado: null,
+      })),
+    ];
+
+    // Os nomes da loja e da forma (a lista e o resumo são para a pessoa).
+    const { rows: lojas } = await db.execute<{ id: string; rotulo: string }>(sql`
+      select id, codigo::text || ' – ' || nome as rotulo from lojas`);
+    const { rows: formas } = await db.execute<{ id: string; descricao: string }>(sql`
+      select id, descricao from formas_pagamento`);
+    const nomeLoja = new Map(lojas.map((l) => [minusculo(l.id), l.rotulo]));
+    const nomeForma = new Map(formas.map((f) => [minusculo(f.id), f.descricao]));
+    const diferencas: DiferencaFinanceiro[] = brutas.map((b) => ({
+      ...b,
+      loja: b.lojaId ? (nomeLoja.get(minusculo(b.lojaId)) ?? null) : null,
+      forma: b.formaPagamentoId ? (nomeForma.get(minusculo(b.formaPagamentoId)) ?? null) : null,
+    }));
+    return {
+      modo: 'conferir',
+      documentos,
+      itens: { esperados: esperado.size, gravados: gravado.size },
+      totalDiferencas: diferencas.length,
+      diferencas: diferencas.slice(0, LIMITE_DIFERENCAS_CONFERENCIA),
+      resumo: resumirDiferencas(diferencas),
+      duracaoMs: Date.now() - inicio,
+      erros,
+    };
+  });
+}
+
+/**
+ * A leitura do comando (`db:reprocessar-financeiro --conferir`): a conexão da role dona numa transação só leitura (a
+ * primeira instrução é a do `conferirFinanceiro`), desfeita no fim (nada a confirmar).
+ */
+export function leitorConferenciaDoCliente(cliente: ClienteDoComando): LeitorConferencia {
+  return async <T>(fn: (db: DbEmpresa) => Promise<T>): Promise<T> => {
+    await cliente.query('begin');
+    try {
+      return await fn(drizzle(cliente as unknown as NodePgClient) as unknown as DbEmpresa);
+    } finally {
+      await cliente.query('rollback').catch(() => undefined);
     }
   };
 }

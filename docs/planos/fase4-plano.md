@@ -1481,6 +1481,19 @@ chave ligada pelo dono; o retroativo rodado e conferido. Ordem: F4-B14b → F4-B
 - **Pronto:** "O reprocessamento retroativo gera exatamente o mesmo financeiro que a integração online geraria (comparação automática)",
   com a normalização escrita no README da API.
 - **Depende de:** F4-B19.
+- **Feito (01/01/2027, PR-35; README da API › decisão 328, do ERP › decisão 154; sem migração, sem mudança no PDV).**
+  O conferir é o `conferirFinanceiro` do `retroativo.ts` (`parametros.modo = 'conferir'`, `POST
+  /financeiro/integracao/conferir` e `db:reprocessar-financeiro --conferir`), numa transação só leitura (repeatable
+  read, sem a 7300001): as partes de leitura dos geradores viraram `planejar*`, que o online continua chamando antes de
+  gravar, e o esperado é o que o retroativo geraria num financeiro vazio; a normalização está no `comparacao.ts`. O
+  Exportar é uma rota da API (`GET /financeiro/integracao/conferencias/:tarefaId/exportar`, CSV ou XLSX, pelo padrão de
+  exportação do ERP), e o estado traz a `ultimaConferencia` ao lado da `ultimaExecucao`. O teste
+  (`financeiro-comparacao.test.ts`) apaga o financeiro por uma conexão com `session_replication_role = replica` (os
+  triggers de imutável da 0036), no mesmo banco. A comparação não achou diferença real entre o online e o retroativo;
+  as exceções normalizadas (a conferência refeita, a complementar, o `transferido`, o movimento cancelado, o a prazo
+  abatido, a devolução do cartão) estão na decisão 328, e a **lacuna conhecida** do cancelamento duplo (a saída da
+  gaveta pela linha `estorno_venda` do caixa, que não guarda a venda) ficou fora dos dois lados, documentada, sem
+  vínculo inventado.
 
 #### F4-B20 – Teste do fechamento mensal (Definição de pronto nº 1)
 - **Tamanho:** M · **Rigor:** completo (dinheiro)
