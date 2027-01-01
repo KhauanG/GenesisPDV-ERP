@@ -25,7 +25,6 @@ import {
   SimpleGrid,
   Skeleton,
   Stack,
-  Table,
   Tabs,
   Text,
   Textarea,
@@ -52,10 +51,11 @@ import { formatarDecimal } from '../../componentes/grade/decimal';
 import { Listagem, type ConfigListagem } from '../../componentes/listagem/Listagem';
 import { SeletorLoja } from '../../componentes/seletores/SeletorLoja';
 import { salvarArquivo } from '../../util/arquivos';
-import { formatarCnpj, formatarData, formatarDataHora } from '../../util/formato';
+import { formatarCnpj, formatarDataHora } from '../../util/formato';
 import { NaoEncontrado } from '../Erros';
 import { Bloco, Campo } from '../vendas/comum';
 import { EnvioNotasEntrada, ROTA_NOTAS_ENTRADA, useEstoques } from './NotasEntradaEnvio';
+import { AbaFinanceiroNota } from './NotasEntradaFinanceiro';
 import { AbaItensNota } from './NotasEntradaItens';
 import { AcoesMovimentacaoNota, type ErroAcaoNota } from './NotasEntradaMovimentar';
 
@@ -71,7 +71,7 @@ const ROTULOS_PERIODO: Record<(typeof PERIODOS_NOTA_ENTRADA)[number], string> = 
   emissao: 'Emissão',
   recebimento: 'Recebimento',
 };
-const ABAS = ['dados', 'itens', 'duplicatas', 'xml'] as const;
+const ABAS = ['dados', 'itens', 'financeiro', 'xml'] as const;
 
 const reais = (v: string | number) => `R$ ${formatarDecimal(Number(v), 2)}`;
 const qtd = (v: string, casas = 4) => formatarDecimal(Number(v), casas);
@@ -343,8 +343,9 @@ function AbaXml({ nota }: { nota: NotaEntradaDetalhe }) {
 
 /**
  * Recebimento de NF-e – a nota importada (ERP 13.4; F2-B19): abas Dados da nota (emitente, fornecedor, totais,
- * transporte, protocolo, assinatura e o destino editável), Itens e vinculação (F2-B20, `AbaItensNota`), Duplicatas
- * (somente leitura) e XML (formatado e download). "Ignorar nota" (com motivo) e "Reabrir" no cabeçalho, e desde o
+ * transporte, protocolo, assinatura e o destino editável), Itens e vinculação (F2-B20, `AbaItensNota`), Financeiro
+ * (F4-B14, `AbaFinanceiroNota`: a grade que nasce das duplicatas e vira a conta a pagar, no lugar da antiga aba
+ * Duplicatas, cujo endereço abre a Financeiro) e XML (formatado e download). "Ignorar nota" (com motivo) e "Reabrir" no cabeçalho, e desde o
  * F2-B21 "Movimentar" e "Estornar" (`AcoesMovimentacaoNota`), com quem movimentou e o estorno abaixo do título.
  */
 export function FormularioNotaEntrada() {
@@ -365,7 +366,14 @@ export function FormularioNotaEntrada() {
   // O que as abas ainda não salvaram: o Movimentar usa só o gravado, e sair da tela perderia (decisão 113).
   const [vinculacaoPendente, setVinculacaoPendente] = useState(false);
   const [destinoPendente, setDestinoPendente] = useState(false);
-  const pendencia = vinculacaoPendente ? 'a vinculação dos itens' : destinoPendente ? 'o destino' : null;
+  const [financeiroPendente, setFinanceiroPendente] = useState(false);
+  const pendencia = vinculacaoPendente
+    ? 'a vinculação dos itens'
+    : destinoPendente
+      ? 'o destino'
+      : financeiroPendente
+        ? 'o financeiro'
+        : null;
   useDocumentTitle(`${n ? `NF-e ${n.numero}` : 'NF-e'} · GenesisPDV`);
   const acao = useMutation({
     mutationFn: (tipo: 'ignorar' | 'reabrir') =>
@@ -384,7 +392,9 @@ export function FormularioNotaEntrada() {
       });
     },
   });
-  const atual = (ABAS as readonly string[]).includes(aba ?? '') ? aba! : 'dados';
+  // A aba Duplicatas virou a Financeiro (F4-B14): o endereço antigo abre a nova.
+  const pedida = aba === 'duplicatas' ? 'financeiro' : aba;
+  const atual = (ABAS as readonly string[]).includes(pedida ?? '') ? pedida! : 'dados';
   if (r.error instanceof ErroRequisicao && r.error.status === 404)
     return <NaoEncontrado inicio={ROTA_NOTAS_ENTRADA} />;
   if (r.isError) return <Alert color="red">{(r.error as Error).message}</Alert>;
@@ -473,7 +483,9 @@ export function FormularioNotaEntrada() {
           <Tabs.Tab value="itens">
             Itens e vinculação ({n.vinculacao.resolvidos}/{n.vinculacao.total})
           </Tabs.Tab>
-          <Tabs.Tab value="duplicatas">Duplicatas ({n.duplicatas.length})</Tabs.Tab>
+          <Tabs.Tab value="financeiro">
+            Financeiro{n.financeiro.gerar ? ` (${n.financeiro.parcelas.length})` : ''}
+          </Tabs.Tab>
           <Tabs.Tab value="xml">XML</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="dados" pt="md">
@@ -576,36 +588,9 @@ export function FormularioNotaEntrada() {
             aoPendente={setVinculacaoPendente}
           />
         </Tabs.Panel>
-        <Tabs.Panel value="duplicatas" pt="md">
-          {n.duplicatas.length ? (
-            <Table striped aria-label="Duplicatas da nota" maw={560}>
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>#</Table.Th>
-                  <Table.Th>Número</Table.Th>
-                  <Table.Th>Vencimento</Table.Th>
-                  <Table.Th ta="right">Valor</Table.Th>
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {n.duplicatas.map((d) => (
-                  <Table.Tr key={d.sequencia}>
-                    <Table.Td>{d.sequencia}</Table.Td>
-                    <Table.Td>{d.numero ?? '—'}</Table.Td>
-                    <Table.Td>{formatarData(d.vencimento)}</Table.Td>
-                    <Table.Td ta="right">{reais(d.valor)}</Table.Td>
-                  </Table.Tr>
-                ))}
-              </Table.Tbody>
-            </Table>
-          ) : (
-            <Text c="dimmed" size="sm">
-              A nota não tem duplicatas (cobr/dup).
-            </Text>
-          )}
-          <Text size="xs" c="dimmed" mt="xs">
-            Somente leitura: as duplicatas viram contas a pagar na Fase 4.
-          </Text>
+        <Tabs.Panel value="financeiro" pt="md">
+          {/* Sempre montada, como a de itens: a grade digitada não se perde ao trocar de aba. */}
+          <AbaFinanceiroNota key={n.id} nota={n} aoPendente={setFinanceiroPendente} />
         </Tabs.Panel>
         <Tabs.Panel value="xml" pt="md">
           {atual === 'xml' && <AbaXml nota={n} />}

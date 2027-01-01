@@ -44,7 +44,8 @@ import { BadgeSituacao, CopiarCodigo } from './contas-comum';
  * nem sai do lugar (a posição é o número dela na API). O código de barras/PIX (o pagar) preenche o valor e o vencimento
  * vazios pelo `preenchimentoPeloCodigo` e avisa a divergência pelo `avisoCodigoPagamento` (o mesmo texto da API).
  * O "Gerar financeiro?" das entradas (F4-B13; README do ERP › decisão 146) usa a grade `simples` (vencimento, valor e
- * código: sem acréscimo, desconto nem observação, que o documento não guarda) e o gerador de 1 a 60 parcelas.
+ * código: sem acréscimo, desconto nem observação, que o documento não guarda) e o gerador de 1 a 60 parcelas; a da
+ * NF-e (F4-B14; decisão 147) também a coluna Duplicata (`comDocumento`: o número da duplicata do XML).
  */
 
 export interface LinhaParcela {
@@ -58,6 +59,8 @@ export interface LinhaParcela {
   desconto: string;
   codigoBarrasPix: string;
   observacao: string;
+  /** O número da duplicata da NF-e (F4-B14, `comDocumento`); fora dela não existe. */
+  documento?: string;
   /** Com baixa válida ou fora de Em aberto: volta como está, na mesma posição. */
   fixa: boolean;
   /** A posição gravada (0 é a primeira): a da parcela fixa não muda. */
@@ -272,6 +275,8 @@ export interface PropsGradeParcelas {
   aoRecusar?: (mensagem: string) => void;
   /** Só vencimento, valor e código (as entradas de mercadoria, F4-B13): sem acréscimo, desconto e observação. */
   simples?: boolean;
+  /** A coluna Duplicata antes do vencimento (a NF-e de entrada, F4-B14). */
+  comDocumento?: boolean;
 }
 
 export function GradeParcelas(p: PropsGradeParcelas) {
@@ -296,6 +301,19 @@ export function GradeParcelas(p: PropsGradeParcelas) {
   }
 
   const colunas: ColunaGrade<LinhaParcela>[] = [
+    ...(p.comDocumento
+      ? [
+          {
+            campo: 'documento',
+            rotulo: 'Duplicata',
+            tipo: 'texto',
+            largura: 90,
+            editor: ({ linha, valor, aoMudar: mudar, campo }) => (
+              <CampoTexto campo={campo} valor={valor} aoMudar={mudar} travado={linha.fixa} />
+            ),
+          } satisfies ColunaGrade<LinhaParcela>,
+        ]
+      : []),
     {
       campo: 'vencimento',
       rotulo: 'Vencimento',

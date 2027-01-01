@@ -3012,6 +3012,39 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
        movimentado sem conta sem o botão; a conta toda cancelada com a marca, o rodapé, o botão e o modal que a
        substitui; o estornado com o rodapé do estorno; as funções do corpo, da conferência e da parcela única).
 
+147. **A aba Financeiro da NF-e de fornecedor** (Fase 4, F4-B14; ERP 13.4; README da API › decisão 321). A aba
+     Duplicatas da nota virou a **Financeiro** (`paginas/estoques/NotasEntradaFinanceiro.tsx`, `AbaFinanceiroNota`; o
+     endereço antigo `/duplicatas` abre a nova), sempre montada como a de itens:
+     - **Na nota aberta**: o `BlocoFinanceiroEntrada` do F4-B13 com a coluna **Duplicata** (`comDocumento`: a
+       `GradeParcelas` ganhou a coluna e o campo `documento` opcional na `LinhaParcela`), o total contra a **referência**
+       da API (o líquido da fatura ou o total da nota, no gerador e na soma) e a conferência da NF-e (`conferir`: até 120
+       parcelas, o vencimento vazio grava). Acima da grade, a referência (com a fatura), o aviso da parcela **sem
+       vencimento** com o botão "Usar dd/mm/aaaa nas parcelas sem vencimento" (a sugestão da API, a emissão + 30 dias) e
+       o aviso da **soma diferente** (a mesma mensagem do shared, dizendo que o Movimentar pede a confirmação). A grade
+       que nasceu das duplicatas avisa que é a sugestão. "Salvar financeiro" manda o `PUT /notas-entrada/:id/financeiro`;
+       a grade mexida e não salva é uma **pendência** como a vinculação e o destino (o Movimentar fica desabilitado e a
+       saída da tela avisa). Sem `contas_pagar.criar`, a grade fica só para ler e vai como está no Movimentar; quem
+       importa a nota (o Estoquista) **completa só o vencimento que falta** (D301 (A): ele confere o boleto do
+       fornecedor; `CompletarVencimentos`: um campo de data por parcela que veio sem ela, o botão da sugestão e
+       "Salvar financeiro"), como a API aceita (README da API › decisão 321).
+     - Abaixo, as **duplicatas do XML** como cópia, que não muda.
+     - **Na movimentada e na estornada**: o `ResumoFinanceiroEntrada` (que ganhou a coluna "Dup. N" quando as parcelas
+       têm o número) e, na movimentada sem conta ou com a conta toda cancelada, o **"Gerar financeiro"**
+       (`ModalGerarFinanceiroNota`, com `contas_pagar.criar`): a grade começa pelas duplicatas do XML (sem duplicata, a
+       parcela única de hoje + 30 com a referência), e a soma diferente pede a caixa "Lançar a conta a pagar com a soma
+       das parcelas" (também quando a API aponta a divergência com a referência relida).
+     - **Movimentar** (`NotasEntradaMovimentar.tsx`): a confirmação diz se gera a conta e com quantas parcelas; o 422 no
+       campo `confirmarDivergencia` abre "A soma das parcelas é diferente" com a mensagem da API e "Movimentar com a soma
+       das parcelas" manda de novo com `confirmarDivergencia: true`, guardando a resposta do preço de custo (e vice-versa).
+       O **Estornar** avisa, como o do recebimento, que as parcelas em aberto da conta a pagar Nº N são canceladas (com
+       parcela paga, estorne a baixa antes), diz isso na notificação e refaz a listagem de Contas a pagar.
+     - Testes: `NotasEntrada.test.tsx` › "a aba Financeiro da NF-e" (a grade das duplicatas com a sem vencimento e a
+       sugestão, distinta do vencimento das outras, o PUT com a grade e o Movimentar esperando a gravação; só leitura
+       sem `contas_pagar.criar`, e o vencimento que falta completado e salvo sem ela; o XML não lido avisado; o endereço
+       `/duplicatas` abrindo a Financeiro; a soma diferente avisada e confirmada no Movimentar, e junto com a pergunta
+       do preço de custo; o "Gerar financeiro" da movimentada começando pelas duplicatas e o da conta toda cancelada; o
+       estorno com a conta avisando e refazendo a listagem de Contas a pagar).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

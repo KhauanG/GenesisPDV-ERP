@@ -25,6 +25,7 @@ import {
   type DuplicataNfeLida,
   type EmitenteNfeLido,
   type EnderecoNfeLido,
+  type FaturaNfeLida,
   type IcmsItemNfeLido,
   type ItemNfeLido,
   type MotivoRecusaNfe,
@@ -391,6 +392,8 @@ function lerNfe(raiz: No): NfeLida {
     },
   );
 
+  const fatura = lerFatura(cobr, `${c}/cobr`);
+
   const assinatura = grupo(nfe, 'Signature', '/NFe');
   const signedInfo = grupo(assinatura, 'SignedInfo', '/NFe/Signature');
   const referencia = grupo(signedInfo, 'Reference', '/NFe/Signature/SignedInfo');
@@ -418,6 +421,7 @@ function lerNfe(raiz: No): NfeLida {
     informacoesComplementares: texto(grupo(inf, 'infAdic', c), 'infCpl', `${c}/infAdic`, 5000),
     itens,
     duplicatas,
+    fatura,
     protocolo: proc ? lerProtocolo(grupo(proc, 'protNFe', '/nfeProc')) : null,
     assinatura: {
       presente: assinatura !== undefined,
@@ -425,6 +429,28 @@ function lerNfe(raiz: No): NfeLida {
       resumo: texto(referencia, 'DigestValue', '/NFe/Signature/SignedInfo/Reference', 100),
     },
   };
+}
+
+/**
+ * A fatura (`cobr/fat`; Fase 4, F4-B14): o número e os valores, para a soma das parcelas conferir com o líquido. A
+ * leitura **não recusa** a nota: até a Fase 4 o grupo não era lido, e uma fatura fora do layout (o grupo repetido, um
+ * valor com mais casas) só faz a soma conferir com o total da nota (`null`), como a nota sem fatura.
+ */
+function lerFatura(cobr: No | undefined, c: string): FaturaNfeLida | null {
+  try {
+    const fat = grupo(cobr, 'fat', c);
+    if (!fat) return null;
+    const cf = `${c}/fat`;
+    return {
+      numero: texto(fat, 'nFat', cf, 60),
+      valorOriginal: dinheiroOpcional(fat, 'vOrig', cf),
+      valorDesconto: dinheiroOpcional(fat, 'vDesc', cf),
+      valorLiquido: dinheiroOpcional(fat, 'vLiq', cf),
+    };
+  } catch (e) {
+    if (e instanceof RecusaNfe) return null;
+    throw e;
+  }
 }
 
 function lerEndereco(e: No | undefined, c: string): EnderecoNfeLido {

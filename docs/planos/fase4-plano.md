@@ -1081,6 +1081,24 @@ Ordem: F4-B12 → F4-B13 → F4-B14.
   sem `fat`; a grade editada gravada antes do Movimentar e as duplicatas intactas; uma conta só com três parcelas); o teste com os XMLs reais só na máquina de quem testa (`fixtures/nfe/reais/`, fora do Git); vitest da aba.
 - **Pronto:** "NF-e de fornecedor com duplicatas gera contas a pagar com os vencimentos do XML" (Definição de pronto).
 - **Depende de:** F4-B13.
+- **Feito** (README da API › decisão 321, do ERP › decisão 147): o `financeiro-entrada.ts` do F4-B13 foi
+  generalizado (o vencimento que pode faltar, o número da duplicata, o teto de 120 e a referência com confirmação), e o
+  que é só da nota ficou em `apps/api/src/entradas/financeiro-nfe.ts` (a grade sugerida, a leitura da fatura do XML
+  guardado e o documento da conta); a rota nova `PUT /notas-entrada/:id/financeiro` grava a grade e
+  `POST /notas-entrada/:id/gerar-financeiro` é o gerar depois. A grade **nasce preguiçosa**: `financeiro_parcelas` NULL
+  na nota aberta é a sugerida pelas duplicatas (calculada no detalhe e no Movimentar), `[]` é o desmarcado de propósito,
+  e o Movimentar grava o bloco que usou; a nota movimentada antes do merge não ganha nada (F4-Q7). Sem `cobr`, a caixa
+  nasce desmarcada (ERP 13.4: "padrão Sim se houver duplicatas") e, marcada, começa pela parcela única do F4-B13 (hoje
+  + 30) com o total da nota. O ERP ganhou `paginas/estoques/NotasEntradaFinanceiro.tsx` (a aba e o modal do gerar
+  depois); o endereço antigo `/duplicatas` abre a aba nova. **Além do texto do plano**: mexer na grade pede
+  `contas_pagar.criar` (como no recebimento), menos completar o vencimento que falta (o impacto da D301 (A): o
+  estoquista, que tem `notas_entrada.importar` e não `contas_pagar.criar`, informa a data do boleto), e o Movimentar de
+  quem só movimenta aplica a grade em vigor; a divergência confirmada fica na auditoria do movimentar (e do gerar
+  depois); a duplicata vira a observação "Duplicata N" da parcela, e a duplicata de valor zero fica fora da grade
+  sugerida. A fatura do XML guardado é lida **antes** da transação do Movimentar e do gerar depois (fora da trava
+  7300001 da empresa); sem ela e com a conta a nascer, 503 `XML_INDISPONIVEL` sem lançar nada. O teste com os XMLs reais não foi rodado nesta sessão (não há `fixtures/nfe/reais/` aqui); os inventados
+  ficam em `test/integracao/notas-entrada-financeiro.test.ts`, pelo `variarFixtureNfe` (que ganhou `dup` e `fat`), com o
+  `conferirRazaoDoBanco` no fim.
 
 ### PR-35 – Integração automática das vendas e do caixa
 

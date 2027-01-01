@@ -61,7 +61,11 @@ export function erroAcaoNota(e: unknown, nota: Pick<NotaEntradaDetalhe, 'itens'>
  * que devolve a lista mostrada (as duas perguntas são as do recebimento, `ConfirmacoesEntrada`). A movimentação usa o
  * que está **gravado**: com a vinculação ou o destino por salvar (`pendencia`), fica desabilitado com o motivo. O erro da ação (sem permissão de preço, lote, conflito de versão, rede) vai
  * para `aoErro` com a mensagem de cada item apontado pela API (`erroAcaoNota`): a tela mostra abaixo do cabeçalho, com
- * o número do item, e a aba de itens destaca as linhas.
+ * o número do item, e a aba de itens destaca as linhas. Desde o F4-B14 (decisão 147), o Movimentar gera a conta a
+ * pagar da aba Financeiro: a confirmação diz com quantas parcelas, e a soma diferente do líquido da fatura (ou do total
+ * da nota) volta como 422 no campo `confirmarDivergencia`, que abre a pergunta e manda de novo confirmando (a resposta
+ * do preço de custo e a da soma valem juntas, na ordem que a API perguntar). O Estornar avisa, como o do recebimento
+ * (F4-B13), que as parcelas em aberto da conta a pagar da nota são canceladas (com parcela paga, estorne a baixa antes).
  */
 export function AcoesMovimentacaoNota({
   nota,
@@ -77,6 +81,11 @@ export function AcoesMovimentacaoNota({
   const queryClient = useQueryClient();
   const [confirmando, setConfirmando] = useState(false);
   const [perguntaCusto, setPerguntaCusto] = useState<PrecoCustoAAtualizar[] | null>(null);
+  /** A pergunta da soma diferente (F4-Q8 = D301 (A)): a mensagem da API. */
+  const [perguntaSoma, setPerguntaSoma] = useState<string | null>(null);
+  // As respostas dadas nesta movimentação: a segunda pergunta manda a primeira de novo.
+  const [respostaCusto, setRespostaCusto] = useState<boolean | null>(null);
+  const [somaConfirmada, setSomaConfirmada] = useState(false);
   const [estornando, setEstornando] = useState(false);
   const [motivo, setMotivo] = useState('');
   const negativo = useConfirmacaoNegativo();
@@ -89,23 +98,40 @@ export function AcoesMovimentacaoNota({
     notifications.show({ color: 'green', message: mensagem });
   };
 
-  /** Movimenta; a pergunta do preço de custo (D49) volta como 422 e abre o modal com os produtos. */
-  async function movimentar(atualizarPrecoCusto: boolean | null) {
+  /**
+   * Movimenta; a pergunta do preço de custo (D49) volta como 422 e abre o modal com os produtos, e a da soma das
+   * parcelas diferente (F4-B14) abre a confirmação.
+   */
+  async function movimentar(atualizarPrecoCusto: boolean | null, confirmarDivergencia: boolean) {
     setErro(null);
     setProcessando(true);
+    setRespostaCusto(atualizarPrecoCusto);
+    setSomaConfirmada(confirmarDivergencia);
     try {
       const d = await apiErp.post<NotaEntradaDetalhe>(`/notas-entrada/${nota.id}/movimentar`, {
         versao: nota.versao,
         atualizarPrecoCusto,
+        confirmarDivergencia,
       });
       setConfirmando(false);
       setPerguntaCusto(null);
-      depois(d, 'NF-e movimentada: estoque atualizado');
+      setPerguntaSoma(null);
+      setRespostaCusto(null);
+      setSomaConfirmada(false);
+      if (d.financeiro.conta) void queryClient.invalidateQueries({ queryKey: ['listagem', 'contas_pagar'] });
+      depois(
+        d,
+        d.financeiro.conta
+          ? `NF-e movimentada: estoque atualizado e conta a pagar Nº ${d.financeiro.conta.codigo} gerada`
+          : 'NF-e movimentada: estoque atualizado',
+      );
     } catch (e) {
       setConfirmando(false);
       const produtos = precosCustoDoErro(e);
       setPerguntaCusto(produtos);
-      if (!produtos) setErro(e);
+      const soma = e instanceof ErroRequisicao && e.campos?.confirmarDivergencia ? e.message : null;
+      setPerguntaSoma(soma);
+      if (!produtos && !soma) setErro(e);
     } finally {
       setProcessando(false);
     }
@@ -122,7 +148,14 @@ export function AcoesMovimentacaoNota({
       });
       fecharEstorno();
       setMotivo('');
-      depois(d, 'NF-e estornada');
+      // As parcelas em aberto da conta a pagar foram canceladas pelo estorno: a listagem de Contas a pagar se refaz.
+      if (d.financeiro.conta) void queryClient.invalidateQueries({ queryKey: ['listagem', 'contas_pagar'] });
+      depois(
+        d,
+        nota.financeiro.conta && !nota.financeiro.conta.cancelada
+          ? `NF-e estornada: as parcelas em aberto da conta a pagar Nº ${nota.financeiro.conta.codigo} foram canceladas`
+          : 'NF-e estornada',
+      );
     } catch (e) {
       if (!negativo.tratar(e, confirmarNegativo)) {
         fecharEstorno();
@@ -142,6 +175,7 @@ export function AcoesMovimentacaoNota({
   const podeMovimentar = aberta && pode('notas_entrada.movimentar');
   const podeEstornar = nota.status === 'movimentada' && pode('notas_entrada.estornar');
   const ignorados = nota.itens.filter((i) => i.ignorado).length;
+  const fin = nota.financeiro;
 
   return (
     <>
@@ -189,12 +223,17 @@ export function AcoesMovimentacaoNota({
               NF-e Nº {nota.numero}/{nota.serie}, {nota.itens.length - ignorados} item(ns) a lançar
               {ignorados ? ` (${ignorados} ignorado(s))` : ''}, {reais(nota.totais.total)}
             </List.Item>
+            <List.Item data-testid="movimentar-financeiro">
+              {fin.gerar
+                ? `Gera a conta a pagar do fornecedor com ${fin.parcelas.length} parcela(s) da aba Financeiro${fin.sugerido ? ' (as duplicatas do XML)' : ''}.`
+                : 'Sem conta a pagar ("Gerar financeiro" desmarcado na aba Financeiro).'}
+            </List.Item>
           </List>
           <Group justify="flex-end">
             <Button variant="default" onClick={() => setConfirmando(false)}>
               Cancelar
             </Button>
-            <Button color="green" loading={processando} onClick={() => void movimentar(null)}>
+            <Button color="green" loading={processando} onClick={() => void movimentar(null, false)}>
               Movimentar
             </Button>
           </Group>
@@ -205,8 +244,30 @@ export function AcoesMovimentacaoNota({
         documento="nota"
         processando={processando}
         aoFechar={() => setPerguntaCusto(null)}
-        aoResponder={(atualizar) => void movimentar(atualizar)}
+        aoResponder={(atualizar) => void movimentar(atualizar, somaConfirmada)}
       />
+      <Modal
+        opened={perguntaSoma !== null}
+        onClose={() => setPerguntaSoma(null)}
+        title="A soma das parcelas é diferente"
+      >
+        <Stack>
+          <Text size="sm" data-testid="pergunta-soma">
+            {perguntaSoma}
+          </Text>
+          <Text size="sm" c="dimmed">
+            Para corrigir as parcelas antes, volte e mude a grade na aba Financeiro.
+          </Text>
+          <Group justify="flex-end">
+            <Button variant="default" onClick={() => setPerguntaSoma(null)}>
+              Voltar
+            </Button>
+            <Button color="green" loading={processando} onClick={() => void movimentar(respostaCusto, true)}>
+              Movimentar com a soma das parcelas
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
       <Modal opened={estornando} onClose={fecharEstorno} title="Estornar NF-e">
         {negativo.negativos ? (
           <ConfirmacaoNegativoEstorno
@@ -223,6 +284,9 @@ export function AcoesMovimentacaoNota({
               vendida e o saldo ficar negativo, é recusado (salvo Master ou "Permite saldo negativo no ERP",
               que confirmam vendo a lista). O preço de venda, o preço de custo e o vínculo com o fornecedor
               não voltam, e a nota estornada não se movimenta de novo.
+              {fin.conta &&
+                !fin.conta.cancelada &&
+                ` As parcelas em aberto da conta a pagar Nº ${fin.conta.codigo} são canceladas; com parcela paga, estorne a baixa antes.`}
             </Text>
             <TextInput
               label="Motivo do estorno"

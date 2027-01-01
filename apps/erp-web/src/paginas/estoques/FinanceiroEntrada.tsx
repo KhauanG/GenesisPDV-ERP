@@ -46,7 +46,9 @@ import { reais } from '../vendas/comum';
  * parcelas, o primeiro vencimento hoje + 30, mensal ou a cada N dias, sobre o total geral) e a grade (vencimento, valor
  * e código de barras/PIX), com a soma em decimal fechando com o total geral. No rascunho é gravado com o documento e
  * vira a conta a pagar no "Salvar e movimentar"; no documento movimentado sem conta, o "Gerar financeiro" abre o modal
- * com o mesmo bloco (F4-Q7 = D300 (A)). A NF-e de entrada (F4-B14) usa o mesmo bloco.
+ * com o mesmo bloco (F4-Q7 = D300 (A)). A NF-e de entrada (F4-B14; decisão 147) usa o mesmo bloco com a coluna
+ * Duplicata, a referência (o líquido da fatura ou o total da nota) no lugar do total geral e a própria conferência
+ * (`conferir`: até 120 parcelas, a soma diferente só pede confirmação).
  */
 
 /**
@@ -86,9 +88,11 @@ export function financeiroDoDetalhe(f: FinanceiroEntradaDetalhe): ValoresFinance
     planoContasId: f.planoContasId,
     formaPagamentoId: f.formaPagamentoId,
     parcelas: f.parcelas.map((p) => ({
-      ...linhaVazia(dataParaGrade(p.vencimento)),
+      // O vencimento que falta (a duplicata da NF-e sem `dVenc`) fica vazio: a grade o pede.
+      ...linhaVazia(p.vencimento ? dataParaGrade(p.vencimento) : ''),
       valor: paraCampo(p.valor),
       codigoBarrasPix: p.codigoBarrasPix ?? '',
+      ...(p.documento !== undefined ? { documento: p.documento ?? '' } : {}),
     })),
   };
 }
@@ -147,6 +151,12 @@ interface PropsBloco {
   erros?: Record<string, unknown>;
   /** Sem a caixa "Gerar financeiro?" (o modal do documento movimentado, que já é o pedido). */
   semMarcar?: boolean;
+  /** A coluna Duplicata (a NF-e, F4-B14). */
+  comDocumento?: boolean;
+  /** A conferência no lugar do `problemaFinanceiro` (a NF-e: a soma diferente não impede). */
+  conferir?: (v: ValoresFinanceiroEntrada) => string | null;
+  /** O texto do total ao lado do gerador (padrão: "Total geral: R$ …"). */
+  rotuloTotal?: string;
 }
 
 /** O bloco editável (o rascunho e o modal do documento movimentado). */
@@ -172,7 +182,7 @@ export function BlocoFinanceiroEntrada(p: PropsBloco) {
     const e = p.erros?.[`financeiro.${campo}`];
     return typeof e === 'string' ? e : undefined;
   };
-  const problema = p.mostrarErros ? problemaFinanceiro(v, p.totalGeral) : null;
+  const problema = p.mostrarErros ? (p.conferir ?? ((x) => problemaFinanceiro(x, p.totalGeral)))(v) : null;
 
   return (
     <Paper withBorder p="sm" radius="md" data-testid="bloco-financeiro">
@@ -233,7 +243,7 @@ export function BlocoFinanceiroEntrada(p: PropsBloco) {
                 vencimentoPadrao={primeiroVencimentoEntrada(p.hoje)}
                 totalPadrao={p.totalGeral}
                 somenteTotal
-                rotuloTotal={`Total geral: ${reais(p.totalGeral)}`}
+                rotuloTotal={p.rotuloTotal ?? `Total geral: ${reais(p.totalGeral)}`}
                 minimo={1}
                 maximo={PARCELAS_MAXIMO_ENTRADA}
                 quantidadePadrao={1}
@@ -244,6 +254,7 @@ export function BlocoFinanceiroEntrada(p: PropsBloco) {
             <GradeParcelas
               tipo="pagar"
               simples
+              comDocumento={p.comDocumento}
               linhas={v.parcelas}
               aoMudar={(linhas) => mudar({ parcelas: linhas })}
               totalEsperado={p.totalGeral}
@@ -285,6 +296,7 @@ export function ResumoFinanceiroEntrada({
       </Text>
     );
   const total = financeiro.parcelas.reduce((s, x) => s.plus(dec(x.valor)), dec(0)).toFixed(2);
+  const comDocumento = financeiro.parcelas.some((x) => x.documento);
   const rodape = estornado
     ? 'O documento foi estornado: as parcelas em aberto desta conta foram canceladas no estorno (a situação de cada uma fica na conta).'
     : financeiro.conta.cancelada
@@ -323,6 +335,7 @@ export function ResumoFinanceiroEntrada({
             {financeiro.parcelas.map((x) => (
               <Table.Tr key={x.numero}>
                 <Table.Td w={60}>{x.numero}ª</Table.Td>
+                {comDocumento && <Table.Td w={90}>{x.documento ? `Dup. ${x.documento}` : ''}</Table.Td>}
                 <Table.Td w={120}>{formatarData(x.vencimento)}</Table.Td>
                 <Table.Td w={120}>{reais(x.valor)}</Table.Td>
                 <Table.Td>

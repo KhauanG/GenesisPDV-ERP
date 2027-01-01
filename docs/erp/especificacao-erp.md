@@ -3430,7 +3430,8 @@ nova nasce com o nome, a fantasia, a IE, o telefone e o endereço do XML. O avis
 a nota não foi cancelada pelo emitente." aparece no upload e em toda nota. "Ignorar nota" (pendente ou pronta, com
 motivo; a chave continua ocupada) e "Reabrir" (volta a pendente) exigem `notas_entrada.importar`, como a troca do
 destino na aba Dados da nota. As abas desta fase são **Dados da nota**, **Duplicatas** (somente leitura) e **XML**
-(formatado e download do original); a coluna Manifestação e o DANFE em PDF ficam fora da Fase 2.
+(formatado e download do original); a coluna Manifestação e o DANFE em PDF ficam fora da Fase 2. Desde a Fase 4
+(F4-B14), a aba Duplicatas virou a **Financeiro** (abaixo).
 
 **Formulário da nota importada** (abas):
 
@@ -3439,10 +3440,10 @@ destino na aba Dados da nota. As abas desta fase são **Dados da nota**, **Dupli
 | Dados da nota | Emitente (vira/acha Fornecedor pelo CNPJ — cria pessoa Fornecedor automaticamente se não existir), número, série, chave, emissão, natureza da operação, totais (produtos, frete, seguro, desconto, outras, IPI, ICMS ST, FCP ST, total da nota), transportadora, volumes, informações complementares |
 | Itens e vinculação | uma linha por `det` (13.4.1) |
 | Conversão de CFOP | CFOP da nota → CFOP de entrada por item (regras de 9.8); itens sem regra ficam em vermelho com botão **Adicionar Conversão CFOP** |
-| Financeiro | Duplicatas (`cobr/dup`: número, vencimento, valor) → parcelas da conta a pagar (editáveis); checkbox **Gerar financeiro** (padrão Sim se houver duplicatas); plano de contas (padrão "Compra de mercadorias"); se não houver duplicatas, condição manual como em 13.3 |
+| Financeiro | Duplicatas (`cobr/dup`: número, vencimento, valor) → parcelas da conta a pagar (editáveis); checkbox **Gerar financeiro** (padrão Sim se houver duplicatas); plano de contas (padrão "Compra de mercadorias"); se não houver duplicatas, condição manual como em 13.3. **Feito na Fase 4 (F4-B14; README da API › decisão 321; README do ERP › decisão 147):** a grade nasce das duplicatas (número, vencimento, valor e código de barras/PIX, até 120 parcelas) e é gravada com **Salvar financeiro** (mexer nela pede `contas_pagar.criar`; sem ela, a grade vai como está); as duplicatas ficam abaixo como a cópia do XML, que não muda. A duplicata sem vencimento fica vazia, com a sugestão da emissão + 30 dias, e o **Movimentar** recusa enquanto faltar a data. A soma é conferida com o líquido da fatura (`cobr/fat/vLiq`) ou, sem a fatura, com o total da nota: diferente, a aba mostra a diferença e o Movimentar pede a confirmação, e a conta fica com a soma das parcelas (F4-Q8 = D301 (A)). O Movimentar gera **uma** conta a pagar por nota (origem `nota_entrada`, descrição "NF-e Nº N", documento = o número da nota, a data e a competência pela emissão), com uma parcela por linha da grade ("Duplicata N" na observação); o **Estornar** funciona como no 13.3. A nota movimentada sem conta (as de antes da Fase 4, F4-Q7 = D300 (A)), ou com a conta toda cancelada, tem o **Gerar financeiro**, com a grade começando pelas duplicatas. A grade mexida e não salva também deixa o Movimentar desligado |
 | XML / DANFE | visualização do XML e geração do DANFE em PDF |
 
-Com a vinculação ou o destino alterados e não salvos, o **Movimentar** fica desligado e diz o que falta salvar, e sair da
+Com a vinculação, o destino ou o financeiro alterados e não salvos, o **Movimentar** fica desligado e diz o que falta salvar, e sair da
 nota pergunta antes; salvar o destino não desfaz a vinculação em edição (D197).
 
 #### 13.4.1 Vinculação de itens

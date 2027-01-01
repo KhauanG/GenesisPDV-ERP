@@ -229,6 +229,20 @@ function detalhe(parcial: Partial<NotaEntradaDetalhe> = {}): NotaEntradaDetalhe 
     },
     itens: itens(),
     duplicatas: [],
+    financeiro: {
+      sugerido: true,
+      gerar: false,
+      planoContasId: null,
+      planoContasNome: null,
+      formaPagamentoId: null,
+      formaPagamentoNome: null,
+      parcelas: [],
+      conta: null,
+      fatura: null,
+      faturaLida: true,
+      referencia: { valor: '763.77', origem: 'nota', rotulo: 'o total da nota' },
+      vencimentoSugerido: '2026-11-19',
+    },
     ...parcial,
   };
 }

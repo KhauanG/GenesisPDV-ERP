@@ -204,7 +204,7 @@ export function problemaParcelasEntrada(
 }
 
 /** `R$ 1.234,56` (as mensagens da grade; sem `number`). */
-function reaisTexto(v: Valor): string {
+export function reaisTexto(v: Valor): string {
   const [inteiro, centavos] = decTexto(v, 2).split('.') as [string, string];
   const negativo = inteiro.startsWith('-');
   const digitos = negativo ? inteiro.slice(1) : inteiro;
@@ -214,12 +214,18 @@ function reaisTexto(v: Valor): string {
 /** Uma parcela gravada no documento (`financeiro_parcelas`), como o detalhe a devolve. */
 export interface ParcelaFinanceiroEntradaDetalhe {
   numero: number;
-  vencimento: string;
+  /**
+   * Sempre preenchido no recebimento; na NF-e (F4-B14), nulo na duplicata que veio sem `dVenc` enquanto a nota não é
+   * movimentada (a tela pede a data; o Movimentar recusa sem ela).
+   */
+  vencimento: string | null;
   valor: string;
   codigoBarrasPix: string | null;
+  /** O número da duplicata (`nDup`) na NF-e (F4-B14); ausente ou nulo no recebimento e na parcela digitada. */
+  documento?: string | null;
 }
 
-/** O bloco "Gerar financeiro?" no detalhe do recebimento (e da NF-e, F4-B14). */
+/** O bloco "Gerar financeiro?" no detalhe do recebimento (a NF-e estende, `FinanceiroNotaEntradaDetalhe`, F4-B14). */
 export interface FinanceiroEntradaDetalhe {
   gerar: boolean;
   planoContasId: string | null;

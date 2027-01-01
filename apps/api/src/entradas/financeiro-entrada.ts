@@ -22,16 +22,22 @@
  * - **A conta toda cancelada à mão** (Contas a pagar › cancelar cada parcela): o documento movimentado volta a ficar
  *   "sem conta" (`contaEntradaCancelada`; o detalhe a marca `cancelada`), e o "Gerar financeiro" exclui a cancelada
  *   (`liberarContaEntrada`, pelo núcleo: solta a chave de idempotência) antes de gerar a nova.
+ * - **A NF-e** (F4-B14; README da API › decisão 321): a mesma conta, com o que é só dela: a parcela pode ficar **sem
+ *   vencimento** no bloco gravado (a duplicata sem `dVenc`; o Movimentar recusa com 422 `PARCELA_SEM_VENCIMENTO`), leva
+ *   o número da duplicata (`documento`, na observação da parcela da conta), até 120 parcelas, e a soma confere com o
+ *   líquido da fatura ou o total da nota **com confirmação** (F4-Q8 = D301 (A): diferente, 422
+ *   `SOMA_PARCELAS_DIVERGENTE` com a diferença; confirmado, a conta fica com a soma das parcelas).
  */
 import {
   CHAVE_PLANO_COMPRA_MERCADORIAS,
+  conferirParcelasNota,
   dec,
   decTexto,
   PARCELAS_MAXIMO_ENTRADA,
   problemaParcelasEntrada,
-  type FinanceiroEntrada,
+  reaisTexto,
   type FinanceiroEntradaDetalhe,
-  type ParcelaFinanceiroEntrada,
+  type ReferenciaFinanceiroNota,
 } from '@genesis/shared';
 import { sql } from 'drizzle-orm';
 import { ErroApi } from '../comum/erros.js';
@@ -46,12 +52,36 @@ import {
 } from '../financeiro/lancamentos.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
 
+/**
+ * Uma parcela do bloco gravado. No recebimento o vencimento vem sempre (o contrato o exige) e o `documento` é nulo; na
+ * NF-e (F4-B14) o vencimento pode faltar até o Movimentar (a duplicata sem `dVenc`) e o `documento` é o `nDup`.
+ */
+export interface ParcelaEntrada {
+  vencimento: string | null;
+  valor: string;
+  codigoBarrasPix: string | null;
+  documento: string | null;
+}
+
+/** O bloco como a tela o manda (o `FinanceiroEntrada` do recebimento; o da NF-e com o vencimento opcional). */
+export interface BlocoFinanceiroEntrada {
+  gerar: boolean;
+  planoContasId: string | null;
+  formaPagamentoId: string | null;
+  parcelas: readonly {
+    vencimento: string | null;
+    valor: string;
+    codigoBarrasPix?: string | null;
+    documento?: string | null;
+  }[];
+}
+
 /** O bloco gravado no documento (as colunas `gerar_financeiro` e `financeiro_*`), já conferido e normalizado. */
 export interface FinanceiroGravado {
   gerar: boolean;
   planoContasId: string | null;
   formaPagamentoId: string | null;
-  parcelas: ParcelaFinanceiroEntrada[];
+  parcelas: ParcelaEntrada[];
 }
 
 /** O bloco desmarcado: o que se grava com "Gerar financeiro?" desligado. */
@@ -62,7 +92,7 @@ export const FINANCEIRO_VAZIO: FinanceiroGravado = {
   parcelas: [],
 };
 
-/** O documento de entrada que gera a conta (o recebimento; a NF-e no F4-B14). */
+/** O documento de entrada que gera a conta (o recebimento; a NF-e, F4-B14). */
 export interface DocumentoFinanceiroEntrada {
   origem: 'recebimento' | 'nota_entrada';
   id: string;
@@ -74,8 +104,23 @@ export interface DocumentoFinanceiroEntrada {
   dataDocumento: string;
   /** O número do documento do fornecedor (a remessa; o número da NF-e). */
   documento: string | null;
-  /** O total geral do documento: a soma das parcelas tem de bater com ele. */
+  /**
+   * O total geral do documento: no recebimento, a soma das parcelas tem de bater com ele; na NF-e, a referência (o
+   * líquido da fatura ou o total da nota), com a confirmação da diferença (`OpcoesContaEntrada.referencia`).
+   */
   valorTotal: string;
+}
+
+/** O que muda na conta da NF-e (F4-B14); sem opções, a regra do recebimento (F4-B13). */
+export interface OpcoesContaEntrada {
+  /** O teto de parcelas: 60 no recebimento, 120 na NF-e (o das duplicatas). */
+  maximo?: number;
+  /**
+   * Com a referência, a soma diferente **não** recusa de vez: sem `aceitarDivergencia`, 422 `SOMA_PARCELAS_DIVERGENTE`
+   * com a soma, a referência e a diferença (a tela pergunta); com ela, a conta fica com a soma das parcelas.
+   */
+  referencia?: ReferenciaFinanceiroNota;
+  aceitarDivergencia?: boolean;
 }
 
 /** O erro do núcleo com os campos no bloco da tela (`planoContasId` → `financeiro.planoContasId`). */
@@ -98,12 +143,15 @@ async function planoPadrao(tx: DbEmpresa): Promise<string | null> {
   return rows[0]?.id ?? null;
 }
 
-/** As parcelas normalizadas (o valor com 2 casas, o código vazio = nulo), na ordem da tela. */
-function normalizarParcelas(parcelas: readonly ParcelaFinanceiroEntrada[]): ParcelaFinanceiroEntrada[] {
+const textoOuNulo = (v: string | null | undefined) => (v?.trim() ? v.trim() : null);
+
+/** As parcelas normalizadas (o valor com 2 casas, o texto vazio = nulo), na ordem da tela. */
+function normalizarParcelas(parcelas: BlocoFinanceiroEntrada['parcelas']): ParcelaEntrada[] {
   return parcelas.map((p) => ({
-    vencimento: p.vencimento,
+    vencimento: p.vencimento ?? null,
     valor: decTexto(p.valor, 2),
-    codigoBarrasPix: p.codigoBarrasPix?.trim() ? p.codigoBarrasPix.trim() : null,
+    codigoBarrasPix: textoOuNulo(p.codigoBarrasPix),
+    documento: textoOuNulo(p.documento),
   }));
 }
 
@@ -114,7 +162,7 @@ function normalizarParcelas(parcelas: readonly ParcelaFinanceiroEntrada[]): Parc
  */
 export async function normalizarFinanceiroEntrada(
   tx: DbEmpresa,
-  fin: FinanceiroEntrada,
+  fin: BlocoFinanceiroEntrada,
 ): Promise<FinanceiroGravado> {
   if (!fin.gerar) return FINANCEIRO_VAZIO;
   return {
@@ -173,7 +221,7 @@ async function conferirCadastroFinanceiro(
  */
 export async function conferirFinanceiroEntrada(
   tx: DbEmpresa,
-  fin: FinanceiroEntrada,
+  fin: BlocoFinanceiroEntrada,
   lojaId: string,
   gravado?: FinanceiroGravado,
 ): Promise<FinanceiroGravado> {
@@ -183,21 +231,29 @@ export async function conferirFinanceiroEntrada(
   return normalizado;
 }
 
-/** Uma parcela como o documento a guarda (o jsonb do MD 3.8.1). */
+/**
+ * Uma parcela como o documento a guarda (o jsonb do MD 3.8.1 e 3.8.2). Na NF-e, o vencimento pode ser nulo e o
+ * `documento` (o `nDup`) só aparece quando há (o jsonb do recebimento continua igual).
+ */
 export interface ParcelaGravadaEntrada {
   numero: number;
-  vencimento: string;
+  vencimento: string | null;
   valor: string;
   codigo_barras_pix: string | null;
+  documento?: string | null;
 }
 
-/** As parcelas como o documento as guarda (`financeiro_parcelas`: `{numero, vencimento, valor, codigo_barras_pix}`). */
-export function parcelasGravadas(parcelas: readonly ParcelaFinanceiroEntrada[]): ParcelaGravadaEntrada[] {
+/**
+ * As parcelas como o documento as guarda (`financeiro_parcelas`: `{numero, vencimento, valor, codigo_barras_pix}`, e
+ * `documento` na duplicata da NF-e).
+ */
+export function parcelasGravadas(parcelas: readonly ParcelaEntrada[]): ParcelaGravadaEntrada[] {
   return parcelas.map((p, i) => ({
     numero: i + 1,
     vencimento: p.vencimento,
     valor: p.valor,
     codigo_barras_pix: p.codigoBarrasPix ?? null,
+    ...(p.documento ? { documento: p.documento } : {}),
   }));
 }
 
@@ -207,14 +263,15 @@ export function jsonParcelas(fin: FinanceiroGravado): string | null {
 }
 
 /** O jsonb gravado de volta em parcelas (o `numero` é a posição; a lista já está em ordem). */
-export function parcelasDoJson(bruto: unknown): ParcelaFinanceiroEntrada[] {
+export function parcelasDoJson(bruto: unknown): ParcelaEntrada[] {
   const lista = (typeof bruto === 'string' ? JSON.parse(bruto) : bruto) as ParcelaGravadaEntrada[] | null;
   return [...(lista ?? [])]
     .sort((a, b) => a.numero - b.numero)
     .map((p) => ({
-      vencimento: p.vencimento,
+      vencimento: p.vencimento ?? null,
       valor: decTexto(p.valor, 2),
       codigoBarrasPix: p.codigo_barras_pix ?? null,
+      documento: p.documento ?? null,
     }));
 }
 
@@ -238,45 +295,113 @@ export function mesmoFinanceiro(a: FinanceiroGravado, b: FinanceiroGravado): boo
     a.parcelas.every((p, i) => {
       const q = b.parcelas[i]!;
       return (
-        p.vencimento === q.vencimento &&
+        (p.vencimento ?? null) === (q.vencimento ?? null) &&
         dec(p.valor).eq(dec(q.valor)) &&
-        (p.codigoBarrasPix ?? null) === (q.codigoBarrasPix ?? null)
+        (p.codigoBarrasPix ?? null) === (q.codigoBarrasPix ?? null) &&
+        (p.documento ?? null) === (q.documento ?? null)
       );
     })
   );
 }
 
 /**
- * Gera a conta a pagar do documento (o Movimentar com o bloco marcado e o "Gerar financeiro" depois): de 1 a 60
- * parcelas com a soma = total geral, o plano e a forma conferidos de novo (podem ter mudado depois do rascunho; o
- * `criarConta` confere o plano), o snapshot da forma e a conta do fornecedor pelo núcleo, idempotente pelo documento.
+ * As parcelas conferidas antes de virar a conta. Sem `referencia` (o recebimento): de 1 a 60 e a soma = total geral (422
+ * `SOMA_PARCELAS_DIVERGENTE`). Com ela (a NF-e, F4-Q8 = D301 (A)): de 1 a 120 (nenhuma: 422 `SEM_PARCELAS`), todas
+ * com vencimento (422 `PARCELA_SEM_VENCIMENTO` com as posições) e com valor maior que zero (422 `PARCELA_SEM_VALOR` com
+ * as posições: sem isso, o check do banco daria o 422 genérico), e a soma contra a referência: diferente e sem
+ * `aceitarDivergencia`, 422 `SOMA_PARCELAS_DIVERGENTE` com a soma, a referência e a diferença no campo
+ * `confirmarDivergencia` (a tela pergunta e manda de novo confirmando). Devolve a divergência aceita, para a auditoria;
+ * `null` = bateu.
+ */
+function conferirParcelasConta(
+  doc: DocumentoFinanceiroEntrada,
+  fin: FinanceiroGravado,
+  opcoes: OpcoesContaEntrada,
+): DivergenciaConfirmada | null {
+  const maximo = opcoes.maximo ?? PARCELAS_MAXIMO_ENTRADA;
+  if (fin.parcelas.length > maximo)
+    throw new ErroApi('VALIDACAO', `Informe de 1 a ${maximo} parcelas.`, {
+      campos: { 'financeiro.parcelas': [`De 1 a ${maximo} parcelas`] },
+    });
+  if (!opcoes.referencia) {
+    const problema = problemaParcelasEntrada(fin.parcelas, doc.valorTotal);
+    if (problema)
+      throw new ErroApi('REGRA_NEGOCIO', problema, {
+        campos: { 'financeiro.parcelas': [problema] },
+        detalhes: { codigo: 'SOMA_PARCELAS_DIVERGENTE' },
+      });
+    return null;
+  }
+  const c = conferirParcelasNota(fin.parcelas, opcoes.referencia);
+  if (c.motivo === 'sem_parcelas')
+    throw new ErroApi('VALIDACAO', `Informe de 1 a ${maximo} parcelas.`, {
+      campos: { 'financeiro.parcelas': [c.problema!] },
+      detalhes: { codigo: 'SEM_PARCELAS' },
+    });
+  if (c.problema)
+    throw new ErroApi('REGRA_NEGOCIO', c.problema, {
+      campos: { 'financeiro.parcelas': [c.problema] },
+      detalhes:
+        c.motivo === 'sem_valor'
+          ? { codigo: 'PARCELA_SEM_VALOR', parcelas: c.semValor }
+          : { codigo: 'PARCELA_SEM_VENCIMENTO', parcelas: c.semVencimento },
+    });
+  if (c.divergencia && !opcoes.aceitarDivergencia)
+    throw new ErroApi('REGRA_NEGOCIO', c.divergencia, {
+      campos: { confirmarDivergencia: [c.divergencia] },
+      detalhes: {
+        codigo: 'SOMA_PARCELAS_DIVERGENTE',
+        soma: c.soma,
+        referencia: opcoes.referencia.valor,
+        origem_referencia: opcoes.referencia.origem,
+        diferenca: c.diferenca,
+      },
+    });
+  return c.divergencia ? { soma: c.soma, referencia: opcoes.referencia, diferenca: c.diferenca } : null;
+}
+
+/** A soma das parcelas diferente da referência, confirmada por quem lançou (F4-Q8 = D301 (A)). */
+export interface DivergenciaConfirmada {
+  soma: string;
+  referencia: ReferenciaFinanceiroNota;
+  /** A referência menos a soma. */
+  diferenca: string;
+}
+
+/** O texto da auditoria: "soma das parcelas R$ 90,00 diferente do total da nota (R$ 100,00), confirmada". */
+export function textoDivergenciaConfirmada(d: DivergenciaConfirmada): string {
+  return `soma das parcelas ${reaisTexto(d.soma)} diferente d${d.referencia.rotulo} (${reaisTexto(d.referencia.valor)}), confirmada`;
+}
+
+/** A conta gerada e a divergência confirmada (`null` quando a soma bateu ou não foi conferida contra referência). */
+export interface ContaEntradaGerada extends ContaCriada {
+  divergencia: DivergenciaConfirmada | null;
+}
+
+/**
+ * Gera a conta a pagar do documento (o Movimentar com o bloco marcado e o "Gerar financeiro" depois): as parcelas
+ * conferidas (`conferirParcelasConta`: a regra do recebimento, ou a da NF-e com `opcoes.referencia`), o plano e a forma
+ * conferidos de novo (podem ter mudado depois do rascunho; o `criarConta` confere o plano), o snapshot da forma e a
+ * conta do fornecedor pelo núcleo, idempotente pelo documento. O número da duplicata vai para a observação da parcela.
  */
 export async function gerarContaEntrada(
   tx: DbEmpresa,
   deps: DepsFinanceiro,
   doc: DocumentoFinanceiroEntrada,
   fin: FinanceiroGravado,
-): Promise<ContaCriada> {
+  opcoes: OpcoesContaEntrada = {},
+): Promise<ContaEntradaGerada> {
   if (!fin.planoContasId)
     throw new ErroApi('VALIDACAO', 'Escolha o plano de contas do financeiro.', {
       campos: { 'financeiro.planoContasId': ['Escolha o plano de contas'] },
     });
-  if (fin.parcelas.length > PARCELAS_MAXIMO_ENTRADA)
-    throw new ErroApi('VALIDACAO', `Informe de 1 a ${PARCELAS_MAXIMO_ENTRADA} parcelas.`, {
-      campos: { 'financeiro.parcelas': [`De 1 a ${PARCELAS_MAXIMO_ENTRADA} parcelas`] },
-    });
-  const problema = problemaParcelasEntrada(fin.parcelas, doc.valorTotal);
-  if (problema)
-    throw new ErroApi('REGRA_NEGOCIO', problema, {
-      campos: { 'financeiro.parcelas': [problema] },
-      detalhes: { codigo: 'SOMA_PARCELAS_DIVERGENTE' },
-    });
+  const divergencia = conferirParcelasConta(doc, fin, opcoes);
   const planoContasId = fin.planoContasId;
   return noBloco('financeiro', async () => {
     // O `criarConta` confere o plano como no lançamento manual (que aceita o passivo); o bloco é só de despesa.
     await exigirPlanoDespesa(tx, planoContasId);
     const snapshot = await snapshotDaForma(tx, fin.formaPagamentoId);
-    return criarConta(tx, deps, {
+    const conta = await criarConta(tx, deps, {
       tipo: 'pagar',
       origem: doc.origem,
       origemId: doc.id,
@@ -290,11 +415,14 @@ export async function gerarContaEntrada(
       formaPagamentoId: fin.formaPagamentoId,
       ...snapshot,
       parcelas: fin.parcelas.map((p) => ({
-        vencimento: p.vencimento,
+        // Conferido acima: nenhuma parcela sem vencimento chega aqui.
+        vencimento: p.vencimento!,
         valor: p.valor,
         codigoBarrasPix: p.codigoBarrasPix,
+        ...(p.documento ? { observacao: `Duplicata ${p.documento}`.slice(0, 255) } : {}),
       })),
     });
+    return { ...conta, divergencia };
   });
 }
 
@@ -308,14 +436,14 @@ export async function estornarContaEntrada(
   tx: DbEmpresa,
   deps: DepsFinanceiro,
   contaId: string,
-  rotulo: string,
+  /** O documento com o artigo, para as mensagens: "do recebimento Nº 12", "da NF-e Nº 345". */
+  doDocumento: string,
   motivo: string,
 ): Promise<number> {
   const { rows: conta } = await tx.execute<{ codigo: number }>(sql`
     select codigo from contas_financeiras where id = ${contaId} and excluido_em is null for update`);
   if (!conta[0]) return 0;
   const codigo = conta[0].codigo;
-  const doc = rotulo.charAt(0).toLowerCase() + rotulo.slice(1);
   const { rows: parcelas } = await tx.execute<{ id: string; situacao: string; paga: boolean }>(sql`
     select p.id, p.situacao,
            exists (select 1 from baixas_financeiras b
@@ -328,16 +456,16 @@ export async function estornarContaEntrada(
   if (parcelas.some((p) => p.situacao === 'renegociada'))
     throw regraFinanceira(
       'PARCELA_RENEGOCIADA',
-      `A conta a pagar ${codigo} do ${doc} tem parcela renegociada: desfaça a renegociação antes de estornar o documento.`,
+      `A conta a pagar ${codigo} ${doDocumento} tem parcela renegociada: desfaça a renegociação antes de estornar o documento.`,
       { conta_id: contaId, conta_codigo: codigo },
     );
   if (parcelas.some((p) => p.paga))
     throw regraFinanceira(
       'FINANCEIRO_COM_BAIXA',
-      `A conta a pagar ${codigo} do ${doc} tem parcela paga: estorne a baixa antes de estornar o documento.`,
+      `A conta a pagar ${codigo} ${doDocumento} tem parcela paga: estorne a baixa antes de estornar o documento.`,
       { conta_id: contaId, conta_codigo: codigo },
     );
-  const texto = `Estorno do ${doc}: ${motivo}`.slice(0, 255);
+  const texto = `Estorno ${doDocumento}: ${motivo}`.slice(0, 255);
   return (await cancelarConta(tx, deps, contaId, texto)).length;
 }
 
@@ -382,8 +510,10 @@ export async function liberarContaEntrada(
 export async function detalheFinanceiroEntrada(
   db: DbEmpresa,
   r: Record<string, unknown>,
+  /** O bloco a mostrar no lugar do gravado (a grade da NF-e que ainda nasce das duplicatas, F4-B14). */
+  bloco?: FinanceiroGravado,
 ): Promise<FinanceiroEntradaDetalhe> {
-  const fin = financeiroDaLinha(r);
+  const fin = bloco ?? financeiroDaLinha(r);
   const contaId = (r.conta_financeira_id as string | null) ?? null;
   const { rows } = await db.execute<{
     plano: string | null;
@@ -411,6 +541,8 @@ export async function detalheFinanceiroEntrada(
       vencimento: p.vencimento,
       valor: p.valor,
       codigoBarrasPix: p.codigoBarrasPix ?? null,
+      // O número da duplicata só na NF-e (o recebimento não o tem).
+      ...(p.documento ? { documento: p.documento } : {}),
     })),
     conta: l.conta_id
       ? { id: l.conta_id, codigo: Number(l.conta_codigo), cancelada: l.conta_cancelada === true }

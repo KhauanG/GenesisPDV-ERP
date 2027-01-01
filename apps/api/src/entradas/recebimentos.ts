@@ -669,7 +669,7 @@ export async function estornarRecebimento(
   deps: DepsFinanceiro,
 ): Promise<ResultadoEstornoEntrada & { parcelasCanceladas: number }> {
   const parcelasCanceladas = r.contaFinanceiraId
-    ? await estornarContaEntrada(tx, deps, r.contaFinanceiraId, `Recebimento Nº ${r.codigo}`, quem.motivo)
+    ? await estornarContaEntrada(tx, deps, r.contaFinanceiraId, `do recebimento Nº ${r.codigo}`, quem.motivo)
     : 0;
   const resultado = await estornarEntrada(tx, documentoRecebimento(r), quem);
   await tx.execute(sql`

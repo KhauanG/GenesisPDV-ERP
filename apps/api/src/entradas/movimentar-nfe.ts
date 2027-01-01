@@ -24,6 +24,13 @@
  * - o custo e o lote gravados em cada item **antes** de a nota virar "movimentada" (o trigger só deixa mexer nos itens
  *   da nota aberta), com a data e quem movimentou.
  *
+ * O financeiro (Fase 4, F4-B14; README da API › decisão 321): com o bloco em vigor marcado (o gravado na aba Financeiro
+ * ou o que nasce das duplicatas, `financeiro-nfe.ts`), a conta a pagar do fornecedor nasce **antes** do estoque, na mesma
+ * transação (`gerarContaEntrada`: de 1 a 120 parcelas, todas com vencimento, e a soma com o líquido da fatura ou o total
+ * da nota, com a confirmação da diferença, F4-Q8 = D301 (A)); o bloco usado fica gravado na nota, com a conta em
+ * `conta_financeira_id`. O estorno cancela as parcelas em aberto antes do estoque e recusa com parcela paga ou
+ * renegociada (`estornarContaEntrada`, como o recebimento).
+ *
  * Estornar (`estornarNotaEntrada`): o núcleo lança o `ESTORNO_RECEB_NFE` de cada item (e das compensações contra ele),
  * com a regra do saldo negativo do recebimento (D56 com aviso), e a nota fica "estornada" com quem, quando e o motivo.
  * O preço, o preço de custo, o vínculo aprendido e o lote ficam como a movimentação os deixou. A nota estornada não
@@ -31,16 +38,21 @@
  */
 import {
   custoEntradaItemNfeTexto,
+  PARCELAS_MAXIMO_NOTA_ENTRADA,
   partesLoteRastroNfe,
+  referenciaFinanceiroNota,
   type AtualizarPrecoRecebimento,
+  type FaturaNfeLida,
   type ItemNotaEntradaDetalhe,
   type RastroNfeLido,
+  type StatusNotaEntrada,
 } from '@genesis/shared';
 import { sql } from 'drizzle-orm';
 import type { AuditoriaService, OrigemAcao } from '../auditoria/auditoria.service.js';
 import type { SessaoErp } from '../auth/auth.service.js';
 import { agruparEm } from '../comum/colecoes.js';
 import { ErroApi } from '../comum/erros.js';
+import type { DepsFinanceiro } from '../financeiro/comum.js';
 import { fornecedoresDoProduto } from '../produtos/consultas.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
 import {
@@ -58,6 +70,13 @@ import {
   type ResultadoEstornoEntrada,
   type VinculoMovidoNfe,
 } from './entrada.js';
+import { estornarContaEntrada, gerarContaEntrada, type DivergenciaConfirmada } from './financeiro-entrada.js';
+import {
+  documentoFinanceiroNota,
+  financeiroDaNota,
+  jsonParcelasNota,
+  type FinanceiroDaNota,
+} from './financeiro-nfe.js';
 import { conferirItens, type ResultadoMovimentacao } from './recebimentos.js';
 import { lerParcelasCustoNfe } from './vinculacao.js';
 
@@ -72,14 +91,25 @@ export interface NotaAMovimentar {
   estoqueId: string;
   tipoEstoqueId: string;
   fornecedorId: string;
-  /** O dia da emissão no fuso da loja destinatária (`AAAA-MM-DD`): a "última compra" do vínculo com o fornecedor. */
+  /**
+   * O dia da emissão no fuso da loja destinatária (`AAAA-MM-DD`): a "última compra" do vínculo com o fornecedor e a
+   * data e a competência da conta a pagar.
+   */
   dataEmissao: string;
+  status: StatusNotaEntrada;
+  /** O total da nota (`vNF`): a referência da soma das parcelas quando o XML não tem o líquido da fatura. */
+  valorTotal: string;
+  /** O bloco Financeiro em vigor (o gravado ou o que nasce das duplicatas, F4-B14) e a conta já gerada. */
+  financeiro: FinanceiroDaNota;
+  contaFinanceiraId: string | null;
 }
 
 export async function lerNotaAMovimentar(tx: DbEmpresa, id: string): Promise<NotaAMovimentar> {
   const { rows } = await tx.execute<Linha>(sql`
-    select n.id, n.numero, n.serie, n.loja_id, n.estoque_id, n.tipo_estoque_id, n.fornecedor_id,
-           (n.data_emissao at time zone l.fuso_horario)::date::text as data
+    select n.id, n.numero, n.serie, n.loja_id, n.estoque_id, n.tipo_estoque_id, n.fornecedor_id, n.status,
+           (n.data_emissao at time zone l.fuso_horario)::date::text as data, n.valor_total::text as total,
+           n.gerar_financeiro, n.financeiro_plano_contas_id, n.financeiro_forma_pagamento_id, n.financeiro_parcelas,
+           n.conta_financeira_id
       from notas_entrada n join lojas l on l.id = n.loja_id
      where n.id = ${id}`);
   const n = rows[0]!;
@@ -92,7 +122,23 @@ export async function lerNotaAMovimentar(tx: DbEmpresa, id: string): Promise<Not
     tipoEstoqueId: n.tipo_estoque_id as string,
     fornecedorId: n.fornecedor_id as string,
     dataEmissao: n.data as string,
+    status: n.status as StatusNotaEntrada,
+    valorTotal: n.total as string,
+    financeiro: await financeiroDaNota(tx, id, n),
+    contaFinanceiraId: (n.conta_financeira_id as string | null) ?? null,
   };
+}
+
+/** O que o Movimentar precisa para a conta a pagar da nota (F4-B14). */
+export interface FinanceiroMovimentacaoNota {
+  deps: DepsFinanceiro;
+  /**
+   * A fatura relida do XML antes da transação (`lerFaturaAntesDaTrava`); `null` sem fatura (a soma confere com o total
+   * da nota).
+   */
+  fatura: FaturaNfeLida | null;
+  /** A soma diferente da referência confirmada (`confirmarDivergencia`). */
+  aceitarDivergencia: boolean;
 }
 
 const documentoNota = (n: NotaAMovimentar): DocumentoEntrada => ({
@@ -122,6 +168,12 @@ type ValoresCusto = Pick<
   | 'valorFcpSt'
 >;
 
+/** O que o Movimentar da nota fez (a conta e a divergência confirmada, F4-B14). */
+export interface ResultadoMovimentacaoNota extends ResultadoMovimentacao {
+  /** A soma das parcelas diferente da referência, confirmada; `null` quando bateu (ou sem conta). */
+  divergencia: DivergenciaConfirmada | null;
+}
+
 /**
  * Movimenta a nota **já travada** e "pronta" (ver o topo do módulo). Os itens vão na ordem da nota (`numero_item`) e
  * os erros saem em `itens.N.campo` com N = a posição do item na nota inteira (a mesma da aba de itens e do `PUT`).
@@ -131,7 +183,8 @@ export async function movimentarNotaEntrada(
   n: NotaAMovimentar,
   sessao: SessaoErp,
   resposta: { atualizarPrecoCusto: boolean | null },
-): Promise<ResultadoMovimentacao> {
+  financeiro: FinanceiroMovimentacaoNota,
+): Promise<ResultadoMovimentacaoNota> {
   await exigirDestinoAtivoEntrada(tx, n, {
     estoque: 'troque o estoque de destino na aba Dados',
     tipo: 'troque o tipo de estoque na aba Dados ou reative o tipo antes de movimentar',
@@ -171,6 +224,17 @@ export async function movimentarNotaEntrada(
     })),
     { indices: vinculados.map((v) => v.indice) },
   );
+  // O financeiro antes do estoque (F4-B14): a grade sem vencimento ou com a soma diferente sem a confirmação recusa
+  // antes de lançar qualquer movimento.
+  const fin = n.financeiro.fin;
+  const referencia = referenciaFinanceiroNota(n.valorTotal, financeiro.fatura);
+  const conta = fin.gerar
+    ? await gerarContaEntrada(tx, financeiro.deps, documentoFinanceiroNota(n, referencia), fin, {
+        maximo: PARCELAS_MAXIMO_NOTA_ENTRADA,
+        referencia,
+        aceitarDivergencia: financeiro.aceitarDivergencia,
+      })
+    : null;
   const parcelas = await lerParcelasCustoNfe(tx, n.lojaId);
   const itens: ItemEntrada[] = vinculados.flatMap(({ i, indice }) => {
     const valores: ValoresCusto = {
@@ -267,12 +331,21 @@ export async function movimentarNotaEntrada(
           sql`, `,
         )}) as v(id, custo, lote)
        where i.id = v.id`);
+  // O bloco usado fica gravado (o sugerido pelas duplicatas também: é o que a nota lançou), com a conta.
   await tx.execute(sql`
     update notas_entrada
        set status = 'movimentada', data_movimentacao = now(), movimentada_por_id = ${sessao.usuarioId},
-           atualizado_por_id = ${sessao.usuarioId}
+           atualizado_por_id = ${sessao.usuarioId}, gerar_financeiro = ${fin.gerar},
+           financeiro_plano_contas_id = ${fin.gerar ? fin.planoContasId : null}::uuid,
+           financeiro_forma_pagamento_id = ${fin.gerar ? fin.formaPagamentoId : null}::uuid,
+           financeiro_parcelas = ${jsonParcelasNota(fin)}::jsonb, conta_financeira_id = ${conta?.id ?? null}::uuid
      where id = ${n.id}`);
-  return { ...resultado, itens: vinculados.length };
+  return {
+    ...resultado,
+    itens: vinculados.length,
+    conta: conta ? { id: conta.id, codigo: conta.codigo } : null,
+    divergencia: conta?.divergencia ?? null,
+  };
 }
 
 /**
@@ -323,20 +396,25 @@ export async function auditarVinculosMovidosNfe(
 const idParte = (itemId: string, k: number) => `${itemId.toLowerCase()}#${k}`;
 
 /**
- * Estorna a nota **já travada** e movimentada (ver o topo do módulo): o `ESTORNO_RECEB_NFE` de cada item pelo núcleo,
- * com a regra do saldo negativo (D56 com aviso, `conferirNegativosEstorno`), e a nota estornada com quem, quando e o
- * motivo.
+ * Estorna a nota **já travada** e movimentada (ver o topo do módulo): a conta a pagar antes do estoque (F4-B14: recusa
+ * com parcela paga ou renegociada e cancela as em aberto com o motivo, `estornarContaEntrada`), o `ESTORNO_RECEB_NFE`
+ * de cada item pelo núcleo, com a regra do saldo negativo (D56 com aviso, `conferirNegativosEstorno`), e a nota
+ * estornada com quem, quando e o motivo.
  */
 export async function estornarNotaEntrada(
   tx: DbEmpresa,
   n: NotaAMovimentar,
   quem: QuemEstorna,
-): Promise<ResultadoEstornoEntrada> {
+  deps: DepsFinanceiro,
+): Promise<ResultadoEstornoEntrada & { parcelasCanceladas: number }> {
+  const parcelasCanceladas = n.contaFinanceiraId
+    ? await estornarContaEntrada(tx, deps, n.contaFinanceiraId, `da NF-e Nº ${n.numero}`, quem.motivo)
+    : 0;
   const resultado = await estornarEntrada(tx, documentoNota(n), quem);
   await tx.execute(sql`
     update notas_entrada
        set status = 'estornada', estornada_em = now(), estornada_por_id = ${quem.usuarioId},
            motivo_estorno = ${quem.motivo.slice(0, 255)}, atualizado_por_id = ${quem.usuarioId}
      where id = ${n.id}`);
-  return resultado;
+  return { ...resultado, parcelasCanceladas };
 }

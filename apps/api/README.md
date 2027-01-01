@@ -12803,6 +12803,89 @@ pela recomendação, aval do dono de 24/12/2026).
        `cancelada` no detalhe, a nova no lugar, a exclusão auditada, a repetição e o estorno) e a exclusão pelo ERP
        recusada; as permissões do bloco; e o razão do banco conferido (`conferirRazaoDoBanco`).
 
+321. **A NF-e de fornecedor: as duplicatas viram a conta a pagar** (Fase 4, F4-B14; ERP 13.4; MD 3.8.2; F4-Q7 = D300
+     (A); F4-Q8 = D301 (A); plano da Fase 4 › F4-B14). Sem migração: as colunas `gerar_financeiro`,
+     `financeiro_plano_contas_id`, `financeiro_forma_pagamento_id`, `financeiro_parcelas` e `conta_financeira_id` de
+     `notas_entrada` já existiam (F4-B1), e o `tg_notas_entrada_imutavel` deixa mudar só elas depois de movimentada. O
+     `Esquema.g.cs` não muda e o PDV instalado não é afetado (nenhuma rota do caixa mudou; a origem `nota_entrada` não
+     desce). A conta é a do F4-B13 (`entradas/financeiro-entrada.ts`, generalizado), e o que é só da nota fica em
+     `entradas/financeiro-nfe.ts`.
+     - **O parser** lê `cobr/fat` (`nFat`, `vOrig`, `vDesc`, `vLiq`: `FaturaNfeLida` em `NfeLida.fatura`); a fatura com
+       valor inválido vira `null` sem recusar a nota (ela não é obrigatória no XML). **Sem coluna nova**: a fatura é relida
+       do XML guardado (pela `arquivos.chave_armazenamento`) quando é preciso (o detalhe, o Movimentar com o bloco
+       marcado e o "Gerar financeiro"); as notas importadas antes do F4-B14 ganham a fatura igual. No detalhe
+       (`lerFaturaNota`), o erro do armazenamento não derruba a tela (`faturaLida: false` e a referência no total da
+       nota, com um `warn` no log). No Movimentar e no "Gerar financeiro" a leitura é **antes da transação**
+       (`lerFaturaAntesDaTrava`, numa `consulta` e fora da `fn_trava_versao()`): baixar o objeto (rede, com o tempo de
+       inatividade e as novas tentativas do SDK) e analisar o XML com a 7300001 presa parariam o push dos caixas e as
+       gravações do ERP da empresa. O XML da nota não muda (`xml_arquivo_id` fora das colunas liberadas do
+       `tg_notas_entrada_xml_imutavel`; a chave é endereçada pelo conteúdo), então a leitura de antes vale lá dentro. A
+       falha não recusa antes: só quando a conta vai nascer (`faturaOuRecusa`) a rota devolve 503 `SISTEMA_OCUPADO`
+       com `detalhes.codigo = XML_INDISPONIVEL` ("O XML guardado da NF-e não pôde ser lido agora…", `Retry-After: 5`),
+       e a transação desfaz sem lançar estoque nem conta; a nota sem conta a gerar movimenta sem o XML.
+     - **A grade nasce das duplicatas, preguiçosa**: `financeiro_parcelas` **NULL** na nota aberta (pendente, pronta ou
+       ignorada) é a grade **sugerida** (`financeiroSugeridoNota`): "Gerar financeiro" marcado quando há duplicata, o
+       plano "Compra de mercadorias", sem forma, uma parcela por duplicata (vencimento, valor e o `nDup` em
+       `documento`); a duplicata de **valor zero** (o parser e a tabela aceitam `vDup` 0.00) fica fora da grade (a
+       parcela zerada não entra na conta: o check do banco daria o 422 genérico sem dizer qual), e só com as zeradas a
+       grade nasce desmarcada. A lista **`'[]'`** gravada é "desmarcado de propósito" (a sugestão não volta); a lista cheia, a
+       grade editada. O Movimentar grava o bloco que usou (sugerido ou não). A nota **movimentada antes do F4-B14** (NULL e
+       fora de aberta) não ganha nada sozinha (F4-Q7): o detalhe mostra "sem conta" e o "Gerar financeiro". As
+       duplicatas (`notas_entrada_duplicatas`) ficam como a cópia imutável do XML.
+     - **Contrato** (`packages/shared/src/notas-entrada.ts`): `financeiroNotaEntradaSchema` (o `PUT`: `versao`, `gerar`,
+       plano, forma e até `PARCELAS_MAXIMO_NOTA_ENTRADA` = 120 parcelas de `{vencimento?, valor, codigoBarrasPix?,
+       documento?}`: o vencimento **pode faltar** até o Movimentar; marcado pede ao menos uma parcela, 422 no campo
+       `parcelas`), `gerarFinanceiroNotaSchema` (o gerar depois, com
+       `confirmarDivergencia`), `confirmarDivergencia` no `movimentarNotaEntradaSchema` (padrão `false`),
+       `referenciaFinanceiroNota` (o `vLiq` da fatura; sem ele, o `vNF`), `conferirParcelasNota` (nenhuma parcela, o
+       vencimento que falta, a parcela zerada e a soma contra a referência, com as mensagens que a API e o ERP mostram
+       e o `motivo` de cada uma), `vencimentoSugeridoNota` (a
+       emissão no fuso da loja + 30 dias) e `FinanceiroNotaEntradaDetalhe` (o `FinanceiroEntradaDetalhe` com `sugerido`,
+       `fatura`, `faturaLida`, `referencia` e `vencimentoSugerido`; a parcela do detalhe ganhou `documento` e o
+       `vencimento` nulo).
+     - **`PUT /notas-entrada/:id/financeiro`** (`notas_entrada.importar`; só a pendente e a pronta, a ignorada pede
+       "reabra a nota", a movimentada aponta o "Gerar financeiro"): confere o bloco como o do recebimento
+       (`conferirFinanceiroEntrada`: o plano vazio é o padrão, só de despesa, a forma viva), pede **`contas_pagar.criar`**
+       para mudar o bloco **em vigor** (o gravado ou o sugerido: mandar o mesmo de volta passa sem ela, e também **só
+       completar o vencimento que falta**, `soCompletaVencimentos`: o mesmo bloco marcado, com o mesmo plano, a mesma
+       forma e as mesmas parcelas, e a data informada só onde ela era nula. É o impacto da D301 (A), "o estoquista
+       confere o boleto do fornecedor e completa a data na tela": o perfil Estoquista tem `notas_entrada.*` e não
+       `contas_pagar.criar`, e sem isso a nota com duplicata sem `dVenc` ficaria parada até um Gerente abri-la; mudar
+       valor, parcela, plano ou forma, ou desmarcar, continua pedindo a permissão), grava as colunas
+       e a auditoria `editar` ("Financeiro da NF-e Nº N gravado: K parcela(s)" ou "desmarcado"); o mesmo bloco já
+       gravado não grava nem audita de novo.
+     - **Movimentar**: com o bloco em vigor marcado, depois de conferir os itens e antes do estoque, `gerarContaEntrada`
+       com `{maximo: 120, referencia, aceitarDivergencia}`: a parcela sem vencimento recusa (422 `REGRA_NEGOCIO`,
+       `detalhes.codigo = PARCELA_SEM_VENCIMENTO`, as posições em `detalhes.parcelas`, no campo `financeiro.parcelas`;
+       a zerada, `PARCELA_SEM_VALOR` com as posições; nenhuma parcela, 422 `VALIDACAO` com `SEM_PARCELAS`, cada código o
+       motivo verdadeiro); a
+       soma diferente da referência sem `confirmarDivergencia` é 422 `SOMA_PARCELAS_DIVERGENTE` **no campo
+       `confirmarDivergencia`** (o do recebimento fica em `financeiro.parcelas`), com `detalhes {soma, referencia,
+       origem_referencia, diferenca}`; confirmada, a conta fica com a **soma das parcelas** e a auditoria do movimentar
+       registra a divergência ("soma das parcelas R$ X diferente do líquido da fatura (R$ Y), confirmada"). Movimentar
+       aplica o bloco em vigor **sem** pedir `contas_pagar.criar` (a decisão foi de quem gravou, ou a sugestão do XML).
+       A conta: origem `nota_entrada`, `origem_item = ''` (uma por nota), descrição "NF-e Nº N", documento = o número da
+       nota, data de lançamento = a emissão no fuso da loja, competência = o mês dela, e cada parcela com a observação
+       "Duplicata <nDup>" quando tem o número.
+     - **Estornar** e **`POST /notas-entrada/:id/gerar-financeiro`** (`notas_entrada.ver` + `contas_pagar.criar`, só a
+       movimentada; a aberta e a estornada: 422) como no recebimento (decisão 320): a parcela paga ou renegociada recusa o
+       estorno, as em aberto são canceladas com "Estorno da NF-e Nº N: <motivo>"; o gerar depois é idempotente (o mesmo
+       bloco devolve a mesma conta, outro é 409 `FINANCEIRO_DIVERGENTE`), substitui a conta toda cancelada, confere a soma
+       com a mesma confirmação e audita `editar`. `estornarContaEntrada` passou a receber a frase com o artigo ("do
+       recebimento Nº 12", "da NF-e Nº 345"): o texto do recebimento não mudou.
+     - Sem pergunta nova ao dono: F4-Q7 e F4-Q8 já estavam decididas (A).
+     - Testes: `test/integracao/notas-entrada-financeiro.test.ts` (o critério de pronto: a fixture das três duplicatas
+       vira uma conta com três parcelas e os vencimentos do XML, a repetição sem outra conta e o estorno que as cancela;
+       a grade editada gravada antes do Movimentar com as duplicatas intactas, a permissão e o bloco igual sem auditoria;
+       a duplicata sem `dVenc` recusada até a data, que o Estoquista completa sem `contas_pagar.criar` (e não muda o
+       valor nem desmarca) e movimenta; a duplicata zerada fora da grade; a nota sem `cobr` sem conta e com a condição
+       manual; a soma diferente do líquido da fatura e, sem `fat`, do total da nota, com a confirmação; o estorno com
+       parcela paga; o gerar depois com a repetição e o 409, e no lugar da conta toda cancelada (a antiga excluída, a
+       coluna e a auditoria); a nota de antes do F4-B14 sem nada sozinha; a leitura do XML sem a 7300001 presa (o
+       `ler` do armazenamento confere o `pg_locks`) e o armazenamento fora do ar (o detalhe com `faturaLida: false`, o
+       Movimentar 503 sem movimento nem conta); as recusas da gravação, com a marcada sem parcela; o razão conferido),
+       `xml/parser.spec.ts` (a fatura) e `notas-entrada.spec.ts` do shared (a referência, a conferência e os contratos).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

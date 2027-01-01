@@ -35,6 +35,9 @@ import {
   type CadastroRapidoFornecedor,
   type EmitenteNfeLido,
   dec,
+  referenciaFinanceiroNota,
+  vencimentoSugeridoNota,
+  type FaturaNfeLida,
   fatorPelasQuantidadesNfe,
   itemResolvidoNfe,
   type AtualizarPrecoRecebimento,
@@ -74,6 +77,8 @@ import { acharOuCriarFornecedorPorDocumento, opcoesPessoaPorId } from '../pessoa
 import { opcoesPorId } from '../produtos/consultas.js';
 import { sessaoDaTarefa, type ExecucaoTarefa, type TarefasSegundoPlano } from '../tarefas/tarefas.js';
 import { TRAVA_OCUPADA, type DbEmpresa, type Tenancy } from '../tenancy/tenancy.js';
+import { detalheFinanceiroEntrada } from './financeiro-entrada.js';
+import { financeiroDaNota, lerFaturaNota } from './financeiro-nfe.js';
 import { configuracaoVinculacao, sugestoesVinculoNfe } from './vinculacao.js';
 import { lerEValidarXmlNfe } from './xml/validacoes.js';
 import {
@@ -786,9 +791,11 @@ export async function detalheNotaEntrada(
   id: string,
   sessao: SessaoErp,
   filtroEstoque: SQL | undefined,
+  /** Para reler a fatura do XML guardado (a aba Financeiro, F4-B14); sem ele, a referência fica no total da nota. */
+  armazenamento?: ArmazenamentoObjetos,
 ): Promise<NotaEntradaDetalhe | null> {
   const { rows } = await db.execute<Linha>(sql`
-    select n.*, l.nome as loja_nome, e.nome as estoque_nome, t.nome as tipo_estoque_nome,
+    select n.*, (n.data_emissao at time zone l.fuso_horario)::date::text as data_emissao_loja, l.nome as loja_nome, e.nome as estoque_nome, t.nome as tipo_estoque_nome,
            au.nome as autor_nome, cr.nome as criado_por_nome, mv.nome as movimentada_por_nome,
            es.nome as estornada_por_nome, ${sqlVersaoNotaEntrada} as versao_documento,
            n.valor_produtos::text as v_produtos, n.valor_frete::text as v_frete, n.valor_seguro::text as v_seguro,
@@ -822,6 +829,7 @@ export async function detalheNotaEntrada(
   const { rows: duplicatas } = await db.execute<Linha>(sql`
     select sequencia, numero, vencimento::text, valor::text from notas_entrada_duplicatas
      where nota_entrada_id = ${id} and excluido_em is null order by sequencia`);
+  const financeiro = await financeiroNotaDetalhe(db, id, n, duplicatas, armazenamento);
   const fornecedores = await opcoesPessoaPorId(db, [n.fornecedor_id as string], {
     semDocumento: !sessao.permissoes.has('pessoas.ver'),
   });
@@ -984,5 +992,48 @@ export async function detalheNotaEntrada(
       vencimento: texto(d.vencimento),
       valor: d.valor as string,
     })),
+    financeiro,
+  };
+}
+
+/**
+ * A aba Financeiro no detalhe (F4-B14): o bloco em vigor (o gravado ou o que nasce das duplicatas), a conta gerada, a
+ * fatura relida do XML guardado e a referência da soma, e o vencimento sugerido para a duplicata sem data (a emissão no
+ * fuso da loja + 30 dias). O XML que não pôde ser lido agora não impede abrir a nota: a referência fica no total da
+ * nota e `faturaLida` vai falso (o Movimentar relê e recusa sem ele).
+ */
+async function financeiroNotaDetalhe(
+  db: DbEmpresa,
+  id: string,
+  n: Linha,
+  duplicatas: readonly Linha[],
+  armazenamento: ArmazenamentoObjetos | undefined,
+): Promise<NotaEntradaDetalhe['financeiro']> {
+  const { fin, sugerido } = await financeiroDaNota(
+    db,
+    id,
+    n,
+    duplicatas.map((d) => ({
+      numero: texto(d.numero),
+      vencimento: texto(d.vencimento),
+      valor: d.valor as string,
+    })),
+  );
+  let fatura: FaturaNfeLida | null = null;
+  let faturaLida = false;
+  if (armazenamento)
+    try {
+      fatura = await lerFaturaNota(db, armazenamento, id);
+      faturaLida = true;
+    } catch (e) {
+      log.warn(`Fatura da NF-e ${id} não lida do XML guardado: ${(e as Error).message}`);
+    }
+  return {
+    ...(await detalheFinanceiroEntrada(db, n, fin)),
+    sugerido,
+    fatura,
+    faturaLida,
+    referencia: referenciaFinanceiroNota(n.v_total as string, fatura),
+    vencimentoSugerido: vencimentoSugeridoNota(n.data_emissao_loja as string),
   };
 }

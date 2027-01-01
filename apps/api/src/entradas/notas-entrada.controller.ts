@@ -24,13 +24,17 @@ import {
   type DadosCompraProdutos,
   estornarNotaEntradaSchema,
   filtroNotasEntradaSchema,
+  financeiroNotaEntradaSchema,
+  gerarFinanceiroNotaSchema,
   ignorarNotaEntradaSchema,
   limiteDeslocamento,
   LIMITES_UPLOAD_NFE,
   MENSAGEM_ENVIO_GRANDE_NFE,
   movimentarNotaEntradaSchema,
   opcoesImportacaoNfeSchema,
+  PARCELAS_MAXIMO_NOTA_ENTRADA,
   reabrirNotaEntradaSchema,
+  referenciaFinanceiroNota,
   type NotaEntradaDetalhe,
   type NotaEntradaResumo,
   type Pagina,
@@ -55,10 +59,28 @@ import { SERVICOS } from '../comum/tokens-nest.js';
 import { validar } from '../comum/zod.js';
 import { lerConfiguracao } from '../configuracoes/valores.js';
 import { lojaDoEstoque, resolverTipoEstoque } from '../estoques/acertos.js';
+import type { DepsFinanceiro } from '../financeiro/comum.js';
 import { estoquePermitido, estoqueVisivel } from '../estoques/permitidos.js';
 import type { Servicos } from '../servicos.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
 import { auditarPrecosEntrada, textoSaldosNegativos } from './entrada.js';
+import {
+  conferirFinanceiroEntrada,
+  contaEntradaCancelada,
+  gerarContaEntrada,
+  liberarContaEntrada,
+  mesmoFinanceiro,
+  normalizarFinanceiroEntrada,
+  textoDivergenciaConfirmada,
+  type FinanceiroGravado,
+} from './financeiro-entrada.js';
+import {
+  documentoFinanceiroNota,
+  faturaOuRecusa,
+  jsonParcelasNota,
+  lerFaturaAntesDaTrava,
+  soCompletaVencimentos,
+} from './financeiro-nfe.js';
 import {
   auditarVinculosMovidosNfe,
   estornarNotaEntrada,
@@ -582,7 +604,11 @@ export class NotasEntradaController {
    * Movimentar (ERP 13.4; F2-B21): a nota "pronta" entra no estoque de destino (`RECEB_NFE` de cada item vinculado,
    * pelo núcleo de entrada) e o vínculo fornecedor + cProd é aprendido. **Idempotente** como o recebimento: a nota já
    * movimentada devolve o detalhe sem lançar nada nem conferir a versão. A pendente, a ignorada e a estornada são 422.
-   * A pergunta do preço de custo (D49) volta como 422 em `atualizarPrecoCusto`.
+   * A pergunta do preço de custo (D49) volta como 422 em `atualizarPrecoCusto`. Com o Financeiro em vigor marcado
+   * (F4-B14), a conta a pagar nasce antes do estoque: a parcela sem vencimento é 422 `PARCELA_SEM_VENCIMENTO` (a zerada,
+   * `PARCELA_SEM_VALOR`), e a soma diferente do líquido da fatura (ou do total da nota) sem `confirmarDivergencia` é 422
+   * `SOMA_PARCELAS_DIVERGENTE` (F4-Q8 = D301 (A)); a confirmada fica na auditoria. A fatura do XML guardado é lida antes
+   * da transação (`lerFaturaAntesDaTrava`); sem ela e com a conta a nascer, 503 `XML_INDISPONIVEL` sem lançar nada.
    */
   @Permissao('notas_entrada.movimentar')
   @Post(':id/movimentar')
@@ -594,7 +620,12 @@ export class NotasEntradaController {
     @Req() req: RequisicaoGenesis,
   ): Promise<NotaEntradaDetalhe> {
     const id = validar(z.uuid(), idBruto);
-    const { versao, atualizarPrecoCusto } = validar(movimentarNotaEntradaSchema, corpo ?? {});
+    const { versao, atualizarPrecoCusto, confirmarDivergencia } = validar(
+      movimentarNotaEntradaSchema,
+      corpo ?? {},
+    );
+    // A fatura do XML guardado (a referência da soma, sem coluna) é lida antes da trava da empresa (decisão 321).
+    const faturaLida = await lerFaturaAntesDaTrava(this.s.tenancy.cx(), this.s.armazenamento, id, 'pronta');
     await this.s.tenancy.cx().transacao(
       async (tx) => {
         const antes = await this.travar(tx, id, sessao);
@@ -611,14 +642,25 @@ export class NotasEntradaController {
           );
         if (versao !== undefined && antes.versao !== versao) await conflitoVersao(tx, antes);
         const n = await lerNotaAMovimentar(tx, id);
-        const resultado = await movimentarNotaEntrada(tx, n, sessao, { atualizarPrecoCusto });
+        // A fatura só quando a conta vai nascer: sem ela (o armazenamento não respondeu), nada é lançado.
+        const fatura = n.financeiro.fin.gerar ? faturaOuRecusa(faturaLida) : null;
+        const resultado = await movimentarNotaEntrada(
+          tx,
+          n,
+          sessao,
+          { atualizarPrecoCusto },
+          { deps: this.deps(req), fatura, aceitarDivergencia: confirmarDivergencia },
+        );
+        const divergencia = resultado.divergencia
+          ? `; ${textoDivergenciaConfirmada(resultado.divergencia)}`
+          : '';
         await this.s.auditoria.registrar(tx, origemDaRequisicao(req), {
           acao: 'movimentar',
           entidade: 'notas_entrada',
           registroId: id,
           localizacao: LOCALIZACAO_NOTAS_ENTRADA,
           lojaId: n.lojaId,
-          descricao: `NF-e Nº ${n.numero} movimentada: ${resumoMovimentacao(resultado)}`,
+          descricao: `NF-e Nº ${n.numero} movimentada: ${resumoMovimentacao(resultado)}${divergencia}`,
         });
         // O produto de onde a nota tirou um vínculo fornecedor + código (F2-B21, como o "mover vínculo" do cadastro).
         await auditarVinculosMovidosNfe(
@@ -648,7 +690,8 @@ export class NotasEntradaController {
    * Estorno com motivo (ERP 13.4; F2-B21): `ESTORNO_RECEB_NFE` de cada item, com a regra do recebimento para o saldo
    * negativo (D56 com aviso: bloqueado salvo Master ou `estoque.permite_negativo_erp` da loja do estoque; com a
    * permissão, 422 em `confirmarNegativo` com a lista e o confirmado na auditoria). Não desfaz preço, preço de custo
-   * nem o vínculo aprendido.
+   * nem o vínculo aprendido. A conta a pagar da nota (F4-B14) vem antes do estoque: recusa com parcela paga (estorne a
+   * baixa antes) ou renegociada, e as parcelas em aberto são canceladas com o motivo.
    */
   @Permissao('notas_entrada.estornar')
   @Post(':id/estornar')
@@ -677,12 +720,12 @@ export class NotasEntradaController {
         const lojaEstoque = await lojaDoEstoque(tx, n.estoqueId);
         const permiteNegativo =
           sessao.master || (await lerConfiguracao<boolean>(tx, 'estoque.permite_negativo_erp', lojaEstoque));
-        const resultado = await estornarNotaEntrada(tx, n, {
-          usuarioId: sessao.usuarioId,
-          permiteNegativo,
-          confirmarNegativo,
-          motivo,
-        });
+        const resultado = await estornarNotaEntrada(
+          tx,
+          n,
+          { usuarioId: sessao.usuarioId, permiteNegativo, confirmarNegativo, motivo },
+          this.deps(req),
+        );
         // O negativo confirmado fica registrado (D56 com aviso): quem, os saldos e que foi confirmado.
         const negativo = resultado.saldosNegativos.length
           ? `; saldo negativo confirmado em: ${textoSaldosNegativos(resultado.saldosNegativos)}`
@@ -693,7 +736,11 @@ export class NotasEntradaController {
           registroId: id,
           localizacao: LOCALIZACAO_NOTAS_ENTRADA,
           lojaId: n.lojaId,
-          descricao: `NF-e Nº ${n.numero} estornada (${resultado.estornos} movimento(s)): ${motivo}${negativo}`,
+          descricao: `NF-e Nº ${n.numero} estornada (${resultado.estornos} movimento(s)): ${motivo}${negativo}${
+            resultado.parcelasCanceladas
+              ? `; ${resultado.parcelasCanceladas} parcela(s) da conta a pagar cancelada(s)`
+              : ''
+          }`,
           ...(resultado.saldosNegativos.length
             ? { depois: { saldoNegativoConfirmado: true, saldosNegativos: resultado.saldosNegativos } }
             : {}),
@@ -704,8 +751,162 @@ export class NotasEntradaController {
     return (await this.s.tenancy.cx().consulta((db) => this.detalhe(db, id, sessao)))!;
   }
 
+  /**
+   * A aba Financeiro da nota pendente ou pronta (ERP 13.4; F4-B14; README da API › decisão 321): grava a grade das
+   * parcelas (que nasce das duplicatas do XML; as duplicatas ficam como estão), "Gerar financeiro", o plano de despesa
+   * (vazio = "Compra de mercadorias") e a forma. O vencimento pode faltar e a soma não é conferida aqui (é do
+   * Movimentar); "Gerar financeiro" marcado pede ao menos uma parcela (o contrato). Mexer no bloco em vigor (o gravado
+   * ou o sugerido) pede `contas_pagar.criar`, como o do recebimento; mandar o mesmo bloco de volta, ou só completar o
+   * vencimento que falta (D301 (A)), não. A ignorada é reaberta antes; a movimentada usa o "Gerar financeiro".
+   */
+  @Permissao('notas_entrada.importar')
+  @Put(':id/financeiro')
+  async gravarFinanceiro(
+    @Param('id') idBruto: string,
+    @Body() corpo: unknown,
+    @Sessao() sessao: SessaoErp,
+    @Req() req: RequisicaoGenesis,
+  ): Promise<NotaEntradaDetalhe> {
+    const id = validar(z.uuid(), idBruto);
+    const { versao, ...bloco } = validar(financeiroNotaEntradaSchema, corpo);
+    await this.s.tenancy.cx().transacao(async (tx) => {
+      const antes = await this.travar(tx, id, sessao, versao);
+      exigirLojaGravada(sessao, antes);
+      if (antes.status !== 'pendente' && antes.status !== 'pronta')
+        throw new ErroApi(
+          'REGRA_NEGOCIO',
+          antes.status === 'ignorada'
+            ? 'A nota está ignorada: reabra a nota antes de mudar o financeiro.'
+            : antes.status === 'movimentada'
+              ? 'A nota já foi movimentada: o financeiro dela se gera pelo "Gerar financeiro" (ou em Contas a pagar).'
+              : 'NF-e estornada não muda o financeiro.',
+        );
+      const n = await lerNotaAMovimentar(tx, id);
+      const emVigor = n.financeiro.fin;
+      const financeiro = await conferirFinanceiroEntrada(tx, bloco, antes.lojaId, emVigor);
+      exigirPermissaoFinanceiro(sessao, emVigor, financeiro);
+      // O mesmo bloco já gravado não muda nada; o sugerido igual é gravado (fixa a grade que nasceu das duplicatas).
+      if (!n.financeiro.sugerido && mesmoFinanceiro(emVigor, financeiro)) return;
+      await tx.execute(sql`
+        update notas_entrada
+           set gerar_financeiro = ${financeiro.gerar},
+               financeiro_plano_contas_id = ${financeiro.planoContasId}::uuid,
+               financeiro_forma_pagamento_id = ${financeiro.formaPagamentoId}::uuid,
+               financeiro_parcelas = ${jsonParcelasNota(financeiro)}::jsonb, atualizado_por_id = ${sessao.usuarioId}
+         where id = ${id}`);
+      await this.s.auditoria.registrar(tx, origemDaRequisicao(req), {
+        acao: 'editar',
+        entidade: 'notas_entrada',
+        registroId: id,
+        localizacao: LOCALIZACAO_NOTAS_ENTRADA,
+        lojaId: antes.lojaId,
+        descricao: financeiro.gerar
+          ? `Financeiro da NF-e Nº ${antes.numero} gravado: ${financeiro.parcelas.length} parcela(s)`
+          : `Financeiro da NF-e Nº ${antes.numero} desmarcado (a nota não gera conta a pagar)`,
+        antes: { financeiro: emVigor, sugerido: n.financeiro.sugerido },
+        depois: { financeiro },
+      });
+    });
+    return (await this.s.tenancy.cx().consulta((db) => this.detalhe(db, id, sessao)))!;
+  }
+
+  /**
+   * "Gerar financeiro" da nota **já movimentada** sem conta a pagar (ERP 13.4; F4-Q7 = D300 (A)), como o do recebimento:
+   * a grade no corpo (de 1 a 120 parcelas, todas com vencimento, a soma com o líquido da fatura ou o total da nota e a
+   * confirmação da diferença) vira a conta, gravada no bloco e em `conta_financeira_id`. Pede `contas_pagar.criar` (e
+   * ver a nota). Idempotente: a nota que já tem a conta devolve o detalhe com o mesmo pedido e é 409
+   * `FINANCEIRO_DIVERGENTE` com outro; a aberta (use a aba Financeiro e o Movimentar) e a estornada são 422. A conta
+   * **toda cancelada** à mão é excluída e a nova toma o lugar dela.
+   */
+  @Permissao('notas_entrada.ver', 'contas_pagar.criar')
+  @Post(':id/gerar-financeiro')
+  @HttpCode(200)
+  async gerarFinanceiro(
+    @Param('id') idBruto: string,
+    @Body() corpo: unknown,
+    @Sessao() sessao: SessaoErp,
+    @Req() req: RequisicaoGenesis,
+  ): Promise<NotaEntradaDetalhe> {
+    const id = validar(z.uuid(), idBruto);
+    const { versao, confirmarDivergencia, ...pedido } = validar(gerarFinanceiroNotaSchema, corpo ?? {});
+    // Como no Movimentar: a fatura é lida antes da trava da empresa (a repetição idempotente não a usa).
+    const faturaLida = await lerFaturaAntesDaTrava(
+      this.s.tenancy.cx(),
+      this.s.armazenamento,
+      id,
+      'movimentada',
+    );
+    await this.s.tenancy.cx().transacao(
+      async (tx) => {
+        const antes = await this.travar(tx, id, sessao);
+        exigirLojaGravada(sessao, antes);
+        if (antes.status !== 'movimentada')
+          throw new ErroApi(
+            'REGRA_NEGOCIO',
+            antes.status === 'estornada'
+              ? 'A NF-e foi estornada: não gera financeiro.'
+              : 'A nota ainda não foi movimentada: use a aba Financeiro e movimente a nota.',
+          );
+        const deps = this.deps(req);
+        const n = await lerNotaAMovimentar(tx, id);
+        // A conta toda cancelada (à mão, em Contas a pagar) é "sem conta": dá lugar à nova.
+        const substituida =
+          n.contaFinanceiraId && (await contaEntradaCancelada(tx, n.contaFinanceiraId))
+            ? n.contaFinanceiraId
+            : null;
+        if (n.contaFinanceiraId && !substituida) {
+          // A repetição compara com o gravado antes de reconferir o cadastro (o clique repetido, a resposta perdida).
+          const normalizado = await normalizarFinanceiroEntrada(tx, { gerar: true, ...pedido });
+          if (mesmoFinanceiro(n.financeiro.fin, normalizado)) return;
+          throw new ErroApi('CONFLITO', 'A NF-e já tem a conta a pagar, com outras parcelas.', {
+            detalhes: { codigo: 'FINANCEIRO_DIVERGENTE', conta_id: n.contaFinanceiraId },
+          });
+        }
+        if (versao !== undefined && antes.versao !== versao) await conflitoVersao(tx, antes);
+        const financeiro = await conferirFinanceiroEntrada(tx, { gerar: true, ...pedido }, antes.lojaId);
+        const referencia = referenciaFinanceiroNota(n.valorTotal, faturaOuRecusa(faturaLida));
+        if (substituida) await liberarContaEntrada(tx, deps, substituida);
+        const conta = await gerarContaEntrada(tx, deps, documentoFinanceiroNota(n, referencia), financeiro, {
+          maximo: PARCELAS_MAXIMO_NOTA_ENTRADA,
+          referencia,
+          aceitarDivergencia: confirmarDivergencia,
+        });
+        await tx.execute(sql`
+          update notas_entrada
+             set gerar_financeiro = true, financeiro_plano_contas_id = ${financeiro.planoContasId}::uuid,
+                 financeiro_forma_pagamento_id = ${financeiro.formaPagamentoId}::uuid,
+                 financeiro_parcelas = ${jsonParcelasNota(financeiro)}::jsonb,
+                 conta_financeira_id = ${conta.id}::uuid, atualizado_por_id = ${sessao.usuarioId}
+           where id = ${id}`);
+        await this.s.auditoria.registrar(tx, origemDaRequisicao(req), {
+          acao: 'editar',
+          entidade: 'notas_entrada',
+          registroId: id,
+          localizacao: LOCALIZACAO_NOTAS_ENTRADA,
+          lojaId: n.lojaId,
+          descricao: `NF-e Nº ${n.numero}: conta a pagar ${conta.codigo} gerada depois de movimentada (${financeiro.parcelas.length} parcela(s))${substituida ? ', no lugar da conta toda cancelada' : ''}${conta.divergencia ? `; ${textoDivergenciaConfirmada(conta.divergencia)}` : ''}`,
+          antes: { financeiro: n.financeiro.fin, contaFinanceiraId: n.contaFinanceiraId },
+          depois: { financeiro, contaFinanceiraId: conta.id },
+        });
+      },
+      { travaVersao: true },
+    );
+    return (await this.s.tenancy.cx().consulta((db) => this.detalhe(db, id, sessao)))!;
+  }
+
+  /** As dependências do núcleo do financeiro (a auditoria e quem fez); nunca a marca da integração. */
+  private deps(req: RequisicaoGenesis): DepsFinanceiro {
+    return { auditoria: this.s.auditoria, origem: origemDaRequisicao(req) };
+  }
+
   private detalhe(db: DbEmpresa, id: string, sessao: SessaoErp): Promise<NotaEntradaDetalhe | null> {
-    return detalheNotaEntrada(db, id, sessao, estoqueVisivel(sessao, sql`n.estoque_id`));
+    return detalheNotaEntrada(
+      db,
+      id,
+      sessao,
+      estoqueVisivel(sessao, sql`n.estoque_id`),
+      this.s.armazenamento,
+    );
   }
 
   /**
@@ -749,4 +950,31 @@ function exigirLojaGravada(sessao: SessaoErp, n: { lojaId: string }): void {
       'SEM_PERMISSAO',
       'A nota é de uma loja fora das suas lojas permitidas: só quem tem a loja altera a nota.',
     );
+}
+
+/**
+ * Mexer no Financeiro da nota (o gravado, ou o que nasce das duplicatas) é lançar a conta a pagar que o Movimentar vai
+ * gerar: pede `contas_pagar.criar` (403 no campo `financeiro`), como o bloco do recebimento. Quem não a tem movimenta a
+ * nota com o bloco em vigor (o Movimentar aplica o que está lá sem pedir de novo) e **completa o vencimento que falta**
+ * (a duplicata sem `dVenc`, `soCompletaVencimentos`: D301 (A), o estoquista confere o boleto e informa a data); o resto
+ * (o valor, as parcelas, o plano, a forma, desmarcar) continua pedindo a permissão.
+ */
+function exigirPermissaoFinanceiro(
+  sessao: SessaoErp,
+  antes: FinanceiroGravado,
+  depois: FinanceiroGravado,
+): void {
+  if (
+    mesmoFinanceiro(antes, depois) ||
+    soCompletaVencimentos(antes, depois) ||
+    sessao.permissoes.has('contas_pagar.criar')
+  )
+    return;
+  throw new ErroApi(
+    'SEM_PERMISSAO',
+    'Mexer no financeiro da NF-e pede a permissão de lançar contas a pagar.',
+    {
+      campos: { financeiro: ['Sem permissão para lançar contas a pagar'] },
+    },
+  );
 }
