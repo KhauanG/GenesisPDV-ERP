@@ -1446,6 +1446,21 @@ chave ligada pelo dono; o retroativo rodado e conferido. Ordem: F4-B14b → F4-B
   medidos e registrados).
 - **Pronto:** o passado gerado por uma tarefa idempotente.
 - **Depende de:** F4-B15b..B18.
+- **Feito (01/01/2027, PR-35; README da API › decisão 327, do ERP › decisão 153; sem migração, sem mudança
+  no PDV).** Desvios e acréscimos: sem subcomando no `implantar.sh` (o `implantar.sh tarefa reprocessar-financeiro`
+  genérico já roda o comando compilado); a tarefa fica em `retroativo-tarefa.ts` e as rotas em
+  `financeiro/integracao.controller.ts` (`GET /financeiro/integracao`, o estado com o checklist e a última execução, e
+  `POST /financeiro/integracao/reprocessar`, 202, uma por empresa de cada vez, 409); a aba Financeiro sai do
+  `Configuracoes.tsx` para o `AbaFinanceiro.tsx`. As listas de cada fase (`consultaDaFase`) ficam separadas da
+  gravação para o F4-B19b. O a prazo abatido pela devolução do ERP não tem chave de origem: o retroativo abate só a
+  devolução sem registro de abatimento e grava o seu na auditoria da devolução (`editar`), que o cancelamento dela
+  passa a ler; a devolução do ERP passa a datar pelo dia dela na loja (`lerDiaNaLoja`), não pelo "hoje". A saída da
+  devolução do ERP sem conta, que no online é 422, no retroativo abre o `FINANCEIRO_PENDENTE` da devolução na venda. A
+  venda cancelada consolidada na sessão ainda sem conta estorna de novo na fase dos cancelamentos, depois das sessões.
+  Os lotes ficaram em **100** documentos, não 500: na carga (a massa do F3-B66, 8.000 vendas) o tempo total é o mesmo,
+  mas com 500 a 7300001 fica presa uns 2,3 s por lote (p95) e a venda online espera junto; com 100, uns 0,5 s (README da
+  API › decisão 327). Fica de fora: a devolução da gaveta num cancelamento duplo (o `estorno_venda` do caixa não guarda a
+  venda).
 
 #### F4-B19b – Reprocessamento retroativo: conferir e a comparação automática
 - **Tamanho:** M · **Rigor:** completo (dinheiro)

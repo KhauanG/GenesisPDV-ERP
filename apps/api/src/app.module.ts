@@ -35,6 +35,7 @@ import {
   CobrancasReceberController,
 } from './financeiro/cobrancas-recorrentes.controller.js';
 import { ContasCorrentesController } from './financeiro/contas-correntes.controller.js';
+import { IntegracaoFinanceiraController } from './financeiro/integracao.controller.js';
 import { ContasPagarController, ContasReceberController } from './financeiro/contas.controller.js';
 import { PlanosContasController } from './financeiro/planos-contas.controller.js';
 import { FormasPagamentoController } from './formas-pagamento/formas-pagamento.controller.js';
@@ -122,6 +123,7 @@ export class AppModule {
         FormasPagamentoController,
         PlanosContasController,
         ContasCorrentesController,
+        IntegracaoFinanceiraController,
         // As rotas da baixa antes das contas: o `GET opcoes-baixa` cairia no `GET :id` das contas (F4-B8).
         BaixasPagarController,
         BaixasReceberController,

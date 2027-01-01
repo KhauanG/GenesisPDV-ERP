@@ -3148,6 +3148,27 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
      conta corrente**, a baixa e o estorno da quebra/sobra levam ao fechamento, como a baixa da conta da sessão
      (decisão 151), pela API. Testes: `ConferenciaCaixa.test.tsx` (a quebra com o link à conta a pagar, a sobra
      automática com o aviso e o link à conta a receber, e nada sem lançamento).
+153. **Ligar a integração e gerar o financeiro do passado** (Fase 4, F4-B19; ERP 9.7, 14.10; F4-Q6 = D299, F4-Q13;
+     README da API › decisão 327). A aba **Financeiro** de Configurações sai do `Configuracoes.tsx` para
+     `AbaFinanceiro.tsx` (as chaves e os templates de antes, iguais) e ganha no topo o cartão **"Integração automática
+     do financeiro"** (`IntegracaoFinanceira`), que lê `GET /financeiro/integracao`:
+     - **Desligada**: o badge "Desligada" e o botão **"Ligar a integração automática"**, que abre o modal com o
+       **checklist** (as formas sem plano ou sem conta corrente, com o que falta; as lojas sem "Caixa – loja"; as lojas
+       sem conta de destino da sangria; as chaves que ficam fixas e o valor de cada uma, pelo rótulo da opção) e o aviso
+       de que ela não desliga mais. O checklist avisa, não impede (o que faltar vira pendência que fecha sozinha depois
+       de corrigido). "Ligar a integração" grava a chave pelo `PUT /configuracoes` de sempre e oferece, num segundo
+       modal, **"Gerar o financeiro do passado"** (ou "Depois").
+     - **Ligada**: o badge "Ligada", o checklist enquanto ainda houver pendência de cadastro e o botão **"Gerar o
+       financeiro do passado"** (`POST /financeiro/integracao/reprocessar`), desabilitado enquanto uma geração anda.
+       A **última execução** mostra o status, quem pediu e quando, a barra "Andamento da geração" (a tela relê a cada 3 s
+       enquanto a tarefa está na fila ou executando; a tarefa também aparece no ícone Tarefas do cabeçalho, decisão 65),
+       o erro da tarefa e o **resumo por tipo de documento** (documentos, gerados, em dia, sem financeiro, pendentes,
+       erros). Rodar de novo é seguro: só grava o que falta.
+     - Os botões aparecem só para quem tem "Configurações: Editar" **e** "Contas a receber: Criar" (a API recusa com 403
+       os outros); quem só vê as configurações vê o estado e a última execução.
+     Testes: `AbaFinanceiro.test.tsx` (as pendências do checklist; desligada → ligar → o PUT → a oferta → o pedido da
+     tarefa; ligada com o resumo; sem "Contas a receber: Criar", sem os botões; em andamento, a barra e o botão
+     desabilitado).
 
 ## O que ainda não foi feito (Fase 0)
 

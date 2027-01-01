@@ -75,7 +75,7 @@ import type { SessaoErp } from '../auth/auth.service.js';
 import type { AuditoriaService, OrigemAcao } from '../auditoria/auditoria.service.js';
 import { lojaPermitida } from '../autorizacao/lojas.js';
 import { ErroApi } from '../comum/erros.js';
-import { lerHojeNaLoja } from '../comum/fuso.js';
+import { lerDiaNaLoja } from '../comum/fuso.js';
 import { lerConfiguracoes } from '../configuracoes/valores.js';
 import { itensTroca, movimentosVale, trocas, vales } from '../database/empresa/schema/index.js';
 import { compensarDefinir } from '../estoques/compensacao.js';
@@ -84,10 +84,12 @@ import { cortar } from '../financeiro/comum.js';
 import {
   abaterAPrazoDaVenda,
   aplicarSaidaDeDevolucao,
+  chaveFinanceiroPendenteDevolucao,
   desfazerAbatimentoAPrazo,
   estornarSaidaDeDevolucao,
   type AbatimentoParcela,
 } from '../financeiro/integracao/aplicar-estornos.js';
+import { fecharPendente } from '../financeiro/integracao/aplicar-caixa.js';
 import { conferirContaDaDevolucao, contasDaDevolucao } from '../financeiro/integracao/conta-devolucao.js';
 import {
   anularLotesForaDoEstoque,
@@ -673,7 +675,8 @@ export async function devolverVendaPeloErp(
             origemId: trocaId,
             lojaId: v.lojaId,
             valor: volta,
-            dia: await lerHojeNaLoja(tx, v.lojaId),
+            // O dia da devolução na loja (o retroativo relê o mesmo de `ocorrida_em`, F4-B19).
+            dia: await lerDiaNaLoja(tx, ocorrida, v.lojaId),
             descricao: cortar(`Devolução ${codigo ?? ''} da venda ${v.numeroExibicao} (ERP)`, 150),
             de: 'cofre',
             contaCorrenteId: contaDevolucaoId,
@@ -987,10 +990,12 @@ export async function cancelarDevolucaoPeloErp(
 
 /**
  * Desfaz o financeiro da devolução cancelada (F4-B17): o movimento de saída do dinheiro estornado (o inverso, de origem
- * `estorno`) e as parcelas que o abatimento mudou de volta (pelo registro `financeiro.abatimentos` da auditoria da
- * devolução). Nada com a chave desligada e na devolução de antes da integração; `null` quando não houve nada. A
- * parcela abatida que mudou depois (recebida, renegociada, cancelada ou excluída) não volta sozinha: 409
- * `a_prazo_alterado` (a transação volta inteira), como o vale já usado, para o cliente não ficar sem o crédito de volta.
+ * `estorno`) e as parcelas que o abatimento mudou de volta (pelos registros `financeiro.abatimentos` da auditoria da
+ * devolução: o do online e os do retroativo que abateu o que faltava, F4-B19, todos juntos), e o `FINANCEIRO_PENDENTE`
+ * da saída que o retroativo não lançou fecha. Nada com a chave desligada e na devolução de antes da integração ainda
+ * não reprocessada; `null` quando não houve nada. A parcela
+ * abatida que mudou depois (recebida, renegociada, cancelada ou excluída) não volta sozinha: 409 `a_prazo_alterado` (a
+ * transação volta inteira), como o vale já usado, para o cliente não ficar sem o crédito de volta.
  */
 async function desfazerFinanceiroDaDevolucao(
   tx: DbEmpresa,
@@ -1000,12 +1005,14 @@ async function desfazerFinanceiroDaDevolucao(
   origem: OrigemAcao,
 ): Promise<Record<string, unknown> | null> {
   const estorno = await estornarSaidaDeDevolucao(tx, trocaId, lojaId, descricao, { origem });
+  // Todos os registros com parcelas abatidas (o `criar` do online e cada marcador do retroativo, que abate só o que o
+  // online não achou em aberto), do mais novo para o mais antigo.
   const { rows } = await tx.execute<{ abatimentos: AbatimentoParcela[] | null }>(sql`
     select a.depois -> 'financeiro' -> 'abatimentos' as abatimentos from auditoria a
-     where a.entidade = 'trocas' and a.registro_id = ${trocaId} and a.acao = 'criar'
-     order by a.ocorrido_em desc, a.id desc
-     limit 1`);
-  const abatimentos = rows[0]?.abatimentos ?? [];
+     where a.entidade = 'trocas' and a.registro_id = ${trocaId} and a.acao in ('criar', 'editar')
+       and jsonb_typeof(a.depois -> 'financeiro' -> 'abatimentos') = 'array'
+     order by a.ocorrido_em desc, a.id desc`);
+  const abatimentos = rows.flatMap((r) => r.abatimentos ?? []);
   const desfeito = abatimentos.length ? await desfazerAbatimentoAPrazo(tx, abatimentos) : null;
   if (desfeito?.naoDesfeitos.length)
     throw new ErroApi(
@@ -1015,9 +1022,17 @@ async function desfazerFinanceiroDaDevolucao(
         '(estorne o recebimento, por exemplo) e cancele de novo.',
       { detalhes: { codigo: 'a_prazo_alterado', parcelas: desfeito.naoDesfeitos.map((a) => a.parcela_id) } },
     );
-  if (!estorno && !desfeito) return null;
+  // O `FINANCEIRO_PENDENTE` da saída que o retroativo não lançou (F4-B19): a devolução cancelada não tem mais o que
+  // lançar, e o retroativo não a lê de novo.
+  const pendenteFechado = await fecharPendente(
+    tx,
+    chaveFinanceiroPendenteDevolucao(trocaId),
+    'A devolução foi cancelada.',
+  );
+  if (!estorno && !desfeito && !pendenteFechado) return null;
   return {
     ...(estorno ? { movimento_estorno: estorno.movimentoId } : {}),
     ...(desfeito ? { parcelas_desfeitas: desfeito.desfeitos } : {}),
+    ...(pendenteFechado ? { pendente_fechado: true } : {}),
   };
 }

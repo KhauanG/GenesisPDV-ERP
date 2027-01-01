@@ -66,10 +66,11 @@ const minusculo = (v: string) => v.toLowerCase();
 const listaUuid = (ids: readonly string[]) => `{${[...new Set(ids.map(minusculo))].join(',')}}`;
 const dois = (n: number) => String(n).padStart(2, '0');
 
-const deps = (origem: OrigemAcao): DepsFinanceiro => ({
+const deps = (origem: OrigemAcao, creditoAdiado?: Set<string>): DepsFinanceiro => ({
   auditoria: new AuditoriaService(),
   origem,
   integracao: INTEGRACAO_FINANCEIRA,
+  ...(creditoAdiado ? { creditoAdiado } : {}),
 });
 
 const ligada = async (tx: DbEmpresa) =>
@@ -171,6 +172,8 @@ export interface OpcoesEstornoVenda {
   contaDevolucaoId?: string | null;
   /** A sessão do cancelamento no caixa (o dia do estorno é o dia operacional dela); sem ela, hoje na loja. */
   sessaoCancelamentoId?: string | null;
+  /** O crédito das pessoas refeito no fim do lote (o retroativo, F4-B19; `OpcoesFinanceiroVenda.creditoAdiado`). */
+  creditoAdiado?: Set<string>;
 }
 
 export type ResultadoEstornoVenda =
@@ -492,7 +495,7 @@ export async function aplicarEstornoDaVenda(
   };
   if (resultado.situacao === 'pendente') return pendente(resultado.pendencias);
 
-  const d = deps(opcoes.origem);
+  const d = deps(opcoes.origem, opcoes.creditoAdiado);
   const motivo = `Cancelamento da venda ${v.numero_exibicao}`;
   let baixasEstornadas = 0;
   let contasCanceladas = 0;
@@ -564,7 +567,16 @@ export interface SaidaDeDevolucao {
    * sessão; ausente no ERP (a pendência é 422).
    */
   gaveta?: { movimentoCaixaId: string; sessaoId: string; numeroCaixa: number; diaOperacional: string };
+  /**
+   * Sem a gaveta, no retroativo da devolução pelo ERP (F4-B19): a pendência abre o `FINANCEIRO_PENDENTE` da devolução
+   * (`financeiro_pendente_devolucao:<devolução>`, na venda) em vez do 422 de quem está na tela.
+   */
+  alertarNaVenda?: { vendaId: string; numeroExibicao: string };
 }
+
+/** A chave de deduplicação do `FINANCEIRO_PENDENTE` da devolução pelo ERP que o retroativo não lançou (F4-B19). */
+export const chaveFinanceiroPendenteDevolucao = (devolucaoId: string) =>
+  `financeiro_pendente_devolucao:${minusculo(devolucaoId)}`;
 
 export type ResultadoSaidaDeDevolucao =
   | { situacao: 'desligada' }
@@ -600,10 +612,42 @@ export async function aplicarSaidaDeDevolucao(
 ): Promise<ResultadoSaidaDeDevolucao> {
   if (!(await ligada(tx))) return { situacao: 'desligada' };
   if (!dec(s.valor).gt(0)) throw new Error('Devolução em dinheiro sem valor positivo');
-  const chave = s.gaveta ? chaveFinanceiroPendenteMovimento(s.gaveta.movimentoCaixaId) : null;
+  const chave = s.gaveta
+    ? chaveFinanceiroPendenteMovimento(s.gaveta.movimentoCaixaId)
+    : s.alertarNaVenda
+      ? chaveFinanceiroPendenteDevolucao(s.origemId)
+      : null;
   const pendente = async (
     pendencias: { motivo: string; mensagem: string; codigo?: string }[],
   ): Promise<ResultadoSaidaDeDevolucao> => {
+    if (!s.gaveta && s.alertarNaVenda && chave) {
+      const venda = s.alertarNaVenda;
+      const motivos = [...new Set(pendencias.map((p) => p.mensagem))];
+      const alertaNovo = await gravarAlerta(tx, {
+        tipo: ALERTA_FINANCEIRO_PENDENTE,
+        severidade: 'critico',
+        titulo:
+          `Venda ${venda.numeroExibicao}: a devolução de ${reais(s.valor)} em dinheiro não saiu da conta corrente.`.slice(
+            0,
+            150,
+          ),
+        mensagem:
+          `A devolução foi feita, mas o dinheiro devolvido não saiu da conta corrente: ${motivos.join(' ')} ` +
+          'Corrija o cadastro indicado: o reprocessamento do financeiro lança a devolução depois.',
+        lojaId: s.lojaId,
+        entidade: 'vendas',
+        registroId: minusculo(venda.vendaId),
+        dados: {
+          venda_id: minusculo(venda.vendaId),
+          numero_exibicao: venda.numeroExibicao,
+          devolucao_id: minusculo(s.origemId),
+          valor: s.valor,
+          pendencias,
+        },
+        chaveDeduplicacao: chave,
+      });
+      return { situacao: 'pendente', pendencias, alertaNovo };
+    }
     if (!s.gaveta || !chave)
       throw new ErroApi(
         'REGRA_NEGOCIO',

@@ -76,6 +76,11 @@ export interface OpcoesFinanceiroVenda {
   inconsistente?: boolean;
   /** Abre o `FINANCEIRO_PENDENTE` na pendência (o push e o retroativo); a venda do ERP recusa com 422 no lugar. */
   alertar: boolean;
+  /**
+   * O crédito das pessoas refeito uma vez no fim do lote (o retroativo, F4-B19, como a importação das contas): o núcleo
+   * só guarda a pessoa aqui, e quem chama roda o `recalcularCreditoPessoas` ainda com a 7300001.
+   */
+  creditoAdiado?: Set<string>;
 }
 
 /** Uma conta gravada (ou já existente com o mesmo conteúdo) pelo financeiro da venda. */
@@ -187,6 +192,7 @@ async function aplicarLido(
     auditoria: new AuditoriaService(),
     origem: opcoes.origem,
     integracao: INTEGRACAO_FINANCEIRA,
+    ...(opcoes.creditoAdiado ? { creditoAdiado: opcoes.creditoAdiado } : {}),
   };
   const contas: ContaDaVenda[] = [];
   let religadas = 0;

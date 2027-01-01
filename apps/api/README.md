@@ -88,6 +88,7 @@ curl -X POST localhost:3000/api/auth/login -H 'content-type: application/json' \
 | `db:pos-restauracao --empresa <codigo>` | Depois de restaurar o banco de uma empresa de um backup e do `migrar-empresas`, **com a API parada** (na VPS o `implantar.sh` recusa com o container `genesis-api` rodando; a CLI recusa se a role de runtime estiver conectada, antes de cada passo): salta a `seq_versao` acima dos cursores dos caixas e do piso das execuções anteriores (no `genesis_control`), toca as linhas que descem a eles, acerta a `numeracoes` (o caixa 00 com a folga de 10.000) e pede `ressincronizar` aos terminais; repetível, só contagens (decisões 295 e 296) |
 | `db:preencher-seq-lancamento [--empresas=…] [--saida=quebras.csv]` | Dá a ordem de lançamento (`seq_lancamento`) aos movimentos de estoque antigos, cria o índice da linha e relata as linhas do razão com a cadeia quebrada, também depois da migração, sem nada a preencher (decisão 146); o `db:migrate:empresas` já roda o preenchimento antes da `0017` |
 | `db:recalcular-saldos (--empresa=100001[,…] \| --todas) [--estoque=<id>] [--produto=<id>] [--corrigir] [--saida=relatorio.csv]` | Refaz `saldos_estoque` pelo razão (replay por `seq_lancamento`) e confere `produtos.custo_medio`: diz "idêntico" ou lista cada linha divergente (gravado, recalculado, diferença, primeiro movimento divergente); `--corrigir` regrava só a projeção, sob a trava, e o saldo certo desce ao PDV. Sem filtro e idêntico, resolve o `RAZAO_SALDO_DIVERGENTE` aberto. Sai com 2 se diverge sem `--corrigir` (decisão 147) |
+| `db:reprocessar-financeiro (--empresas=100001[,…] \| --todas) [--lote=100] [--saida=resultado.json]` | Gera o financeiro do passado (o modo gerar do retroativo, decisão 327) nas empresas com `financeiro.integracao_ligada`: só o que falta, em lotes com a 7300001; sai com 2 se ficaram pendências. O normal é pela tarefa da aba Financeiro do ERP |
 | `empresa:criar --razao-social … --cnpj … [--plano padrao] [--regime simples_nacional] [--codigo N] [--admin-login admin] [--canario]` | Provisiona uma empresa                                                                                                                                                                              |
 | `empresa:provisionamento --codigo N (--tentar-novamente \| --descartar)`                                                              | Continua um provisionamento que falhou ou descarta (DROP DATABASE)                                                                                                                                  |
 | `admin:criar --email … --nome … [--papel superadmin] [--senha-stdin]`                                                                 | Cria admin da plataforma com 2FA (TOTP). A senha é gerada e exibida uma vez, lida da entrada padrão (`--senha-stdin`) ou de `GENESIS_ADMIN_SENHA` — nunca como argumento (histórico do shell, `ps`) |
@@ -13347,6 +13348,107 @@ pela recomendação, aval do dono de 24/12/2026).
        com `nucleo_recusou` e nada muda; no retroativo o estorno da conta anterior volta junto com a conta recusada e o
        alerta abre, e sem o gatilho o retroativo lança, fecha o alerta e grava o `atualizado_por_id`; no caixa o
        fechamento fica aplicado, o alerta abre e a conferência lança depois).
+327. **O reprocessamento retroativo do financeiro: gerar** (Fase 4, F4-B19; ERP 14.10, 9.7; F4-Q6 = D299, F4-Q7 = D300,
+     F4-Q13; plano da Fase 4 › F4-B19). Sem migração e sem mudança no PDV nem no `Esquema.g.cs`: o retroativo só lê o que
+     o caixa e o ERP já gravaram e chama os geradores de sempre.
+     - **Um caminho só** (`financeiro/integracao/retroativo.ts`, `reprocessarFinanceiro`): percorre, em ordem
+       (`FASES_RETROATIVO_FINANCEIRO`, do shared), as vendas finalizadas (caixa e ERP), a consolidação das sessões
+       fechadas, as aberturas, os reforços e as sangrias (`TIPOS_MOVIMENTO_CAIXA_FINANCEIRO`), os cancelamentos, as
+       devoluções pelo ERP, as trocas em dinheiro no caixa, os resgates de vale em dinheiro (os `vale.utilizado`
+       aplicados) e as conferências (a revisão atual; com a quebra automática ligada, também os fechamentos sem
+       conferência), e chama **os mesmos geradores** dos F4-B15 a F4-B18 (`aplicarFinanceiroDaVenda`,
+       `aplicarFinanceiroDaSessao`, `aplicarFinanceiroDoMovimento`, `aplicarEstornoDaVenda`, `aplicarSaidaDeDevolucao`,
+       `abaterAPrazoDaVenda`, `aplicarDevolucaoDaGaveta`, `aplicarQuebraSobra`) com o canal `retroativo`. As notas de
+       entrada e os recebimentos de antes **não** entram (F4-Q7). Cada fase lista os documentos pela consulta
+       `consultaDaFase` (keyset pelo `id`, só leitura), que o modo conferir (F4-B19b) reusa sem gravar.
+     - **Idempotente**: cada gerador reconhece o que já existe pela chave de origem do núcleo e grava só o que falta;
+       rodar duas vezes não grava nada na segunda (o teste compara o retrato inteiro: contas, parcelas, baixas,
+       movimentos e saldos). A exceção é o **a prazo abatido pela devolução do ERP**, que não tem chave de origem: o
+       retroativo abate **só o que falta**, o abatido da devolução menos a soma das parcelas que os registros dela já
+       abateram (`ja_abatido`: as listas `financeiro.abatimentos` da auditoria `criar` e dos marcadores anteriores), e
+       grava o que abateu como a auditoria `editar` da devolução (`entidade` `trocas`,
+       `depois: {retroativo: true, financeiro: {abatimentos, a_prazo_nao_abatido}}`). A **lista vazia não conta como
+       abatida**: a devolução online de uma venda de antes que ainda não tem as parcelas (ligada a integração e antes
+       de gerar o passado, F4-Q6) grava `abatimentos: []` com o valor inteiro em `a_prazo_nao_abatido`, e o retroativo
+       abate depois que a fase das vendas gera as parcelas. O marcador só é gravado quando alguma parcela foi abatida:
+       sem nada em aberto, a venda sem a conta a prazo (o financeiro dela deu erro nesta execução) conta como
+       `pendentes` e abate na próxima; com ela (as parcelas já pagas), em dia, como no online. O cancelamento da
+       devolução (`desfazerFinanceiroDaDevolucao`) desfaz pelas parcelas de **todos** os registros juntos (o do online e
+       os do retroativo).
+     - **A saída da devolução do ERP já lançada** (online ou numa execução anterior, em qualquer conta:
+       `saida_lancada` na consulta da fase) fica como está e conta em dia: a conta padrão é a de agora (o destino da
+       sangria pode ter mudado depois), e relançar por ela daria o `FINANCEIRO_DIVERGENTE` de um dinheiro que já saiu.
+     - **Datas**: as de cada documento, nunca o "hoje" de quem reprocessa: o dia operacional da sessão e da venda; o da
+       devolução pelo ERP passa a ser o **dia da devolução na loja** (`lerDiaNaLoja(tx, ocorrida_em, loja)`, em
+       `comum/fuso.ts`, no lugar do `lerHojeNaLoja` do online, que dá o mesmo dia quando a devolução é de agora). O
+       teste confere o `data_movimento` da abertura, do reforço, da sangria, da troca e do resgate (o dia operacional)
+       e o da devolução recuada para um dia anterior. A forma e o plano são os do cadastro de agora (o checklist manda
+       conferir antes de ligar).
+     - **A venda de antes cancelada depois** gera o original e, logo em seguida, na mesma transação, o estorno (a
+       cancelada pelo caixa com a sessão ainda sem a conta dela estorna de novo na fase dos cancelamentos, depois de as
+       sessões consolidarem, porque a consolidação inclui a cancelada).
+     - **A recusa não para o lote**: o cadastro que falta ou o dado que o núcleo recusa vira o `FINANCEIRO_PENDENTE`
+       do documento, como no caixa (o da venda, da sessão, do movimento, do estorno e da quebra já existiam; a **saída
+       da devolução do ERP** sem conta ganha o seu, `financeiro_pendente_devolucao:<troca>`, crítico, na venda, em vez
+       do 422 do online, que o cancelamento da devolução também fecha, "A devolução foi cancelada.", porque a cancelada
+       sai da lista do retroativo), e a pendência que a execução resolve fecha sozinha (`pendentesFechados` no
+       resultado). O erro
+       que não é de dado desfaz só o documento (savepoint `retroativo_documento`) e entra em `erros` (no máximo 50
+       guardados); o deadlock e o conflito de serialização repetem o lote.
+     - **Lotes** de 100 documentos (`DOCUMENTOS_POR_LOTE_RETROATIVO`; o plano sugeria 500, e a carga mostrou a trava
+       longa demais com 500, abaixo), cada um numa transação curta que pega a
+       **7300001 primeiro** (`fn_trava_versao()`), depois as travas do gerador (a sessão, o fechamento, o movimento),
+       na mesma ordem do online: um evento do caixa que chega no meio espera o lote e, pela mesma chave de origem, não
+       duplica (testado com um push disparado de dentro do primeiro lote, sem esperar por ele: o lote só confirma
+       depois de ver o push parado na 7300001 no `pg_locks`, e o push termina depois do commit). O crédito das pessoas é
+       refeito uma vez no fim de cada lote (`creditoAdiado` no `aplicarFinanceiroDaVenda` e no `aplicarEstornoDaVenda`,
+       seguido do `recalcularCreditoPessoas`). O tempo de cada lote com a trava vai no resultado
+       (`MedidorTravaVersao`: p50, p95 e máximo).
+     - **O resultado** (`ResultadoRetroativoFinanceiro`, shared): por fase, `documentos`, `gerados`, `emDia`,
+       `semFinanceiro` (a venda quitada que sai na conta da sessão, o movimento sem conta de destino), `pendentes` e
+       `erros`; mais `pendentesFechados`, `lotes`, `pessoasRecalculadas`, `trava` e `duracaoMs`.
+     - **A chave** `financeiro.integracao_ligada` tem de estar ligada (desligada: 422 `REGRA_NEGOCIO`,
+       `detalhes.codigo = 'integracao_desligada'`). Ela continua ligando pelo `PUT /configuracoes` do F4-B15b (com
+       "Contas a receber: Criar"), agora pelo botão da aba Financeiro (README do ERP › decisão 153).
+     - **A tarefa** `reprocessar_financeiro` ("Geração do financeiro do passado", `retroativo-tarefa.ts`,
+       `ReprocessamentoFinanceiro`): `POST /api/financeiro/integracao/reprocessar` (202 `{tarefaId}`) pede
+       "Configurações: Editar" e "Contas a receber: Criar" (F4-Q13; `PERMISSOES_REPROCESSAR_FINANCEIRO`), uma por
+       empresa de cada vez (409 `CONFLITO`, `reprocessamento_em_andamento`, com uma trava consultiva na criação), e o
+       executor confere as permissões de novo (`sessaoDaTarefa`) e passa a origem `erp` com quem pediu (o `usuarioId`
+       vai na quebra/sobra, decisão 326, e nas auditorias). A tarefa interrompida não recomeça sozinha: o que já foi
+       gravado fica, e pedir de novo completa o resto. `GET /api/financeiro/integracao` ("Configurações: Ver") dá o
+       estado para a aba: ligada, o **checklist** (as formas ativas sem plano analítico ativo ou sem conta corrente
+       ativa, quando a forma precisa dela; as lojas sem "Caixa – loja" ativa; as lojas sem conta de destino da sangria;
+       as chaves que congelam e o valor delas) e a **última execução** (status, progresso, mensagem, erro, quem pediu e
+       o resultado).
+     - **O comando** `pnpm --filter api db:reprocessar-financeiro -- --empresas=<códigos> | --todas [--lote=100]
+       [--saida=resultado.json]` (`src/cli/reprocessar-financeiro.ts`, como o `db:recalcular-saldos`): o mesmo código,
+       pela role dona, um lote por transação (`executorLoteDoCliente`: `begin`, `fn_trava_versao()`, `commit`, com até
+       3 repetições do 40P01/40001), a origem `sistema` (sem usuário; a quebra/sobra grava o `atualizado_por_id` nulo).
+       A empresa com a integração desligada é pulada com aviso. Sai com 0 (tudo gerado), 2 (pendências ou erros por
+       documento, que o resumo lista) ou 1 (falha). **Na VPS**, sem subcomando novo no `implantar.sh`: o genérico já
+       roda qualquer comando compilado da API no container de tarefa, com a API no ar
+       (`/opt/genesis/implantar.sh tarefa reprocessar-financeiro --empresas=<código>`, o `dist/cli/reprocessar-financeiro.js`
+       da versão implantada, como o `recalcular-saldos`). O normal é pelo botão do ERP; o comando serve para o suporte e
+       para repetir sem tela.
+     - **A carga** (`pnpm --filter api carga:reprocessar-financeiro`, `test/carga/reprocessar-financeiro.ts`, fora do
+       CI): a massa do F3-B66 (8.000 vendas da v3 de 5 itens, pelo push real com a integração desligada, em 40 sessões
+       fechadas de 200, com a sangria de fechamento; 1 em 4 no débito) e um caixa vendendo online a cada 500 ms durante a
+       primeira execução. Nesta sessão (PostgreSQL 16 local, sem carga paralela): com **lotes de 100** (o padrão), a primeira execução gerou 2000 contas da adquirente e as 40 sessões com as 40 sangrias em **33,2 s** (88 lotes), com a 7300001 presa por lote p50 355 ms, p95 **545 ms** e máximo 708 ms, e a venda online no mesmo tempo p50 256 ms e p95 486 ms (42 vendas, todas com o financeiro certo); a segunda execução, sem nada a gerar, 27,5 s (p95 da trava 407 ms), com o retrato do financeiro igual. Com os **lotes de 500** que o plano sugeria, o tempo total é o mesmo (34,1 s), mas a trava fica em p95 2,3 s por lote e a venda online espera junto (p50 1,4 s, p95 2,2 s): por isso o padrão ficou em 100 (o `--lote` do comando muda). O custo é de uns 5 ms por documento, também no que já está em dia (cada gerador relê o estado antes de decidir). Os tempos são sensíveis à
+       máquina e à carga paralela: repita a carga sozinha antes de concluir que piorou.
+     - **Limites conhecidos**: a devolução em dinheiro da gaveta de um cancelamento duplo (o caixa devolveu uma venda
+       que o ERP já tinha cancelado) não entra, porque o `estorno_venda` do caixa não guarda a venda; a conferência
+       refeita entra só pela revisão atual (a sequência de estornos é do online, decisão 326); as notas e os
+       recebimentos de antes ficam fora (F4-Q7). O modo conferir e a comparação automática são do F4-B19b.
+     - Testes: `test/integracao/financeiro-retroativo.test.ts` (o passado gravado com a integração desligada: abertura,
+       dinheiro, débito, caderneta vencida, baixa interna v3, a venda cancelada no caixa, a venda numa forma sem conta,
+       sangria, troca em dinheiro, fechamento, a conferência com sobra, a venda do ERP cancelada pelo cofre e a
+       devolução pelo ERP em dinheiro e a prazo; a recusa desligada (422), sem "Contas a receber: Criar" (403) e a
+       segunda ao mesmo tempo (409); o resultado por fase e a última execução; a caderneta Atrasada e o crédito vencido
+       da pessoa; a despesa da baixa interna; o original e o estorno; os movimentos da sangria e da troca; a sobra com
+       o `atualizado_por_id` de quem pediu; a saída do cofre e o marcador do abatimento; a pendência aberta; rodar de
+       novo pela tarefa e pelo comando sem mudar nada; corrigida a forma, a pendência fechada; o push no meio sem
+       duplicar; o cancelamento da devolução desfazendo o abatimento do retroativo).
 
 ## O que ainda não foi feito (Fase 0)
 

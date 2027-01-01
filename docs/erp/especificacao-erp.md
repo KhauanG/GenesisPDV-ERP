@@ -2089,6 +2089,10 @@ contas a pagar** (`recibo_pagar`, impresso na baixa).
 > quebra automática ficam **fixas depois de ligada a integração automática do financeiro**
 > (`financeiro.integracao_ligada`, que liga pelo botão próprio da aba e não se desliga; F4-Q6 = D299): a tela as
 > desabilita e a API recusa a mudança com 422. O "Gera boleto automaticamente" fica desabilitado com "Fase 7".
+>
+> **Feito no F4-B19 (README da API › decisão 327, do ERP › decisão 153):** no topo da aba, o cartão "Integração
+> automática do financeiro", com o checklist, o botão "Ligar a integração automática" e, ligada, "Gerar o financeiro do
+> passado" com a última execução (14.10).
 
 | Campo | Chave | Tipo | Padrão | Loja | PDV | Efeito |
 |---|---|---|---|---|---|---|
@@ -4397,6 +4401,20 @@ aberto, a última primeiro; o cancelamento da devolução desfaz as duas coisas,
 paga ou renegociada depois. A venda de antes da integração cancelada depois não estorna nada (o
 reprocessamento gera os dois juntos). O cadastro que falta deixa o cancelamento, a troca ou o resgate gravados com o
 alerta "Financeiro pendente" (na venda ou na sessão), que fecha sozinho; no ERP, a tela recusa (422) com o que corrigir.
+
+**O financeiro do passado (F4-B19; README da API › decisão 327, do ERP › decisão 153).** Em Configurações ›
+Financeiro, o cartão "Integração automática do financeiro" mostra o **checklist** (as formas sem plano de contas ou sem
+conta corrente, as lojas sem "Caixa – loja" e sem conta de destino da sangria, as chaves que vão ficar fixas) e liga a
+integração pelo botão **"Ligar a integração automática"**; ligada, oferece **"Gerar o financeiro do passado"**, uma
+tarefa em segundo plano ("Configurações: Editar" e "Contas a receber: Criar"; uma por vez) que percorre, em ordem, as
+vendas (caixa e ERP), as sessões, os movimentos do caixa, os cancelamentos, as devoluções pelo ERP, as trocas, os
+resgates de vale e as conferências desde a Fase 1 e grava, pelas mesmas regras desta seção, **só o que falta**: rodar
+de novo não repete nada. As datas são as de cada documento (a parcela da caderneta já vencida nasce Atrasada); a forma e
+o plano, os do cadastro de agora. A venda de antes cancelada depois ganha o original e o estorno juntos. O que não tiver
+cadastro fica com o alerta "Financeiro pendente", que fecha sozinho na próxima geração depois de corrigido. As notas de
+fornecedor e os recebimentos de antes não entram (F4-Q7). A tela mostra a última execução: o andamento, quem pediu e o
+resumo por tipo de documento. O mesmo código roda pelo comando `db:reprocessar-financeiro` (suporte, na VPS pelo
+`implantar.sh tarefa`). O modo "conferir" (a comparação sem gravar) é do F4-B19b.
 
 Chaves de configuração usadas aqui (aba Financeiro, 9.7): `financeiro.consolidar_vendas_quitadas` (enum
 `por_sessao`/`por_venda`, padrão `por_sessao`), `financeiro.lanca_quebra_automatica` (booleano, Não),
