@@ -13574,6 +13574,66 @@ pela recomendação, aval do dono de 24/12/2026).
        cancelada e o líquido zero, o movimento estornado, a transferência), `falta`, `sobra` e `divergente` com o
        detalhe, e o resumo.
 
+329. **O teste do fechamento mensal (o mês simulado) e o total esperado da conta no conferir** (Fase 4, F4-B20;
+     Definição de pronto nº 1 do plano da Fase 4, a primeira metade):
+     - **O teste** `test/integracao/financeiro-mes.test.ts`: com a integração ligada desde o começo (consolidação
+       `por_sessao`), **30 dias de caixa** de uma loja em dois caixas pelo push real (o Caixa 01 abre com R$ 100,00
+       trazidos do cofre e, um dia em cada três, passa por uma troca de turno, às vezes com mais dinheiro do cofre; o
+       Caixa 02 deixa o dinheiro na gaveta nos dias ímpares e a abertura seguinte traz do cofre só o que passa dele),
+       **todas as formas do seed** (dinheiro com troco, PIX, débito, crédito à vista e 3× com a taxa, vale-alimentação e
+       vale-refeição com a taxa do emissor, caderneta em parcelas, crédito do funcionário, o Vale Compra gasto de um
+       vale-troca, Avarias e a venda em duas formas; o boleto, que o caixa não oferece, numa venda do ERP; a "Baixas de
+       utilização em loja" tem a regra da Avarias) e o **troco em dinheiro dado por outra forma** (um "Cheque" com "Dá
+       troco" criado pelo teste: o seed não tem forma que dá troco além do dinheiro), os cancelamentos no caixa no meio
+       original (um de uma venda do dia anterior), as trocas em dinheiro e em vale, sangrias, reforços (um cancelado), as
+       **quebras e sobras** pela conferência do gerente (uma refeita) e, no dia seguinte, pelo ERP: vendas em dinheiro,
+       PIX e boleto, a devolução em dinheiro pelo cofre, o cancelamento pelo cofre de uma venda do caixa já fechado e três
+       **recebimentos de crediário em dinheiro** pela baixa do núcleo na "Caixa – loja"; e uma **loja de treino** ao
+       lado. O teste guarda o **livro da loja** (o que cada documento fez
+       com o dinheiro, em `dec`, sem ler o financeiro) e confere, em texto de 2 casas: (a) o total por forma pela
+       condição dos relatórios (`VENDA_CONTA` e `PAGAMENTO_CONTA`, importados do `comum-vendas.ts`) = o das contas a
+       receber da venda e da sessão − as desfeitas pelo cancelamento − os `estorno_venda` = o livro, nas duas lojas, com
+       a **exceção explícita do vale** (relatório − vale = financeiro; abaixo), e a baixa interna só como a conta a pagar
+       pelo custo; (b) o saldo da "Caixa – loja" **termo a termo pelo extrato** (a abertura, as vendas em dinheiro do
+       caixa, o troco dado por outra forma, as do ERP, o crediário, os reforços, as sangrias do dia e as de fechamento,
+       os estornos em dinheiro e as trocas, a quebra/sobra; outro documento na conta reprova) e o do cofre
+       com o inverso das transferências menos as devoluções do ERP, o `saldoFinal` do extrato e o `saldo_atual`; (c) as
+       rotas "Vendas por forma de pagamento" (o total, a taxa estimada = Σ desconto das parcelas do cartão e o líquido,
+       cruzados com a listagem de Contas a receber) e "Fechamento de caixa" (o calculado = Σ fundo de troco + o que as
+       sessões moveram na "Caixa – loja" + o financeiro das outras formas do caixa + o vale; o saldo = o que os operadores
+       contaram a mais e a menos; Σ conferido − calculado = a quebra/sobra gravada); (d) a loja de treino fora dos totais
+       (e presente com `treino=somente`/`incluir` e na listagem com `treino=incluir`); e, no fim, o "Conferir" do
+       F4-B19b sobre o mês **sem diferença nenhuma**. O arquivo inteiro leva cerca de 45 s no PostgreSQL 16 (47 s no 18,
+       medido antes das formas novas); o plano não fixa tempo: o limite é o `testTimeout` de 240 s do teste do mês (o
+       padrão da integração é 120 s, `vitest.integracao.config.ts`). Os períodos das conferências (o extrato e os dois
+       relatórios) vão até o dia seguinte ao `hoje` lido no começo, para a rodada que passa da meia-noite da loja não
+       deixar de fora as vendas do ERP e a devolução, que pegam o dia na hora da chamada.
+     - **O que não é diferença, e por quê** (as regras de negócio que as fórmulas já levam): o `valor` do pagamento em
+       dinheiro é **sem o troco** (o recebido e o troco ficam no pagamento e na venda), então o troco não aparece em
+       termo nenhum; a taxa da maquininha fica no **desconto da parcela** (`taxaAdquirente`, o mesmo `round(…, 2)`
+       por pagamento do relatório), não no total da conta; a conta consolidada da sessão (dinheiro e PIX) **inclui** a
+       venda cancelada depois, e o cancelamento sai pelo `estorno_venda` (o cartão e a caderneta, por venda, têm as
+       parcelas canceladas); a venda do ERP em dinheiro entra na "Caixa – loja" fora de sessão, e o calculado do
+       Fechamento de caixa leva o fundo de troco e todas as formas do fechamento. **O pagamento em vale fica fora das
+       contas a receber**: a contrapartida é o saldo do vale (o dinheiro entrou na venda que gerou o vale, e a troca que o
+       emitiu não move dinheiro; F4-Q9 = D302, o `financeiroDaVenda` e o `financeiroDaSessao` pulam o vale), então o
+       Vale Compra aparece no "Vendas por forma de pagamento" e no fechamento do caixa e não tem conta nenhuma no
+       financeiro: relatório − vale = financeiro, e o teste confere o vale contra a utilização gravada nos vale-trocas
+       (o saldo deles zerado). **O troco que outra forma deu** (o cheque de R$ 50,00 numa venda de R$ 45,00) sai da
+       "Caixa – loja" pela conta a **pagar** da sessão (`troco:<forma>`, F4-B16, decisão 324), num termo próprio do
+       extrato; a conta a receber do cheque fica com o `valor` (o que o banco pagar a mais entra na baixa).
+     - **O defeito que o mês achou** (corrigido em `comparacao.ts`, fixado em `comparacao.spec.ts`): o conferir esperava o
+       total da conta como Σ (valor + acréscimo − desconto) das parcelas, e o núcleo grava `valor_total` = Σ `valor`
+       (`totalParcelas` do `criarConta`; o cabeçalho do schema). Toda venda no cartão **com taxa** (o desconto da
+       parcela) aparecia como `divergente` ("Difere em: valor."): 128 no mês. O teste da comparação (decisão 328) não
+       via porque o débito dele é sem `taxa_pct`. Agora o esperado usa `totalParcelas`, como o gravado; o gerar não mudou
+       (ele grava pelo `criarConta`).
+     - **Os construtores comuns**: os eventos do caixa (ativação do terminal, push que exige `aplicado`, abertura,
+       fechamento, sangria, reforço, cancelamento de movimento, venda, cancelamento e troca) saíram do teste da
+       comparação para `test/massa/caixa-pdv.ts` (`massaCaixa`), sem mudar o que eles montam; o terminal ganhou o dia
+       operacional e o relógio do turno (os eventos de cada dia no dia dele). O teste do retroativo ficou com os dele
+       (os instantes são outros e ele não precisava de mais nada).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

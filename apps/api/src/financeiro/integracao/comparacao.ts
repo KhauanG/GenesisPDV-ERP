@@ -40,6 +40,7 @@ import {
   type DiferencaFinanceiro,
   type GrupoConferenciaFinanceiro,
   type ResumoDiferencasFinanceiro,
+  totalParcelas,
 } from '@genesis/shared';
 import { sql } from 'drizzle-orm';
 import type { DbEmpresa } from '../../tenancy/tenancy.js';
@@ -156,16 +157,9 @@ export function contaBrutaEsperada(
     formaPagamentoId: conta.formaPagamentoId ? minusculo(conta.formaPagamentoId) : null,
     contaCorrentePrevistaId: conta.contaCorrentePrevistaId ? minusculo(conta.contaCorrentePrevistaId) : null,
     dataLancamento: conta.dataLancamento,
-    valorTotal: d2(
-      conta.parcelas.reduce(
-        (t, p) =>
-          t
-            .plus(dec(p.valor))
-            .plus(dec(p.acrescimo ?? 0))
-            .minus(dec(p.desconto ?? 0)),
-        dec(0),
-      ),
-    ),
+    // O total como o núcleo grava (`totalParcelas` do `criarConta`): Σ `valor` das parcelas, sem o acréscimo e sem o
+    // desconto (a taxa da adquirente no cartão fica no desconto da parcela, não no total; F4-B20).
+    valorTotal: totalParcelas(conta.parcelas),
     rotulo: conta.documento ?? conta.descricao,
     parcelas: conta.parcelas.map((p) => ({
       vencimento: p.vencimento,

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   chavesDasContas,
   compararConjuntos,
+  contaBrutaEsperada,
   normalizar,
   resumirDiferencas,
   type ContaBruta,
@@ -187,6 +188,60 @@ describe('normalizar: os movimentos do caixa', () => {
     expect(sangria.get(`movimento|sangria|${id(30)}`)).toMatchObject({ valor: '100.00' });
     const devolucao = normalizar([], [movimento({ origem: 'devolucao', valor: '-9.00' })]);
     expect(devolucao.get(`movimento|devolucao|${id(30)}`)).toMatchObject({ valor: '-9.00' });
+  });
+});
+
+describe('contaBrutaEsperada: o total como o núcleo grava', () => {
+  it('Σ valor das parcelas, sem o desconto (a taxa do cartão) nem o acréscimo: a conta do cartão não diverge', () => {
+    // O crédito em 3× de R$ 90,01 com 3,49% de taxa: a taxa fica no desconto de cada parcela, e o `valor_total` que o
+    // `criarConta` grava é Σ valor (`totalParcelas`). O conferir esperava Σ (valor + acréscimo − desconto) e acusava
+    // toda venda no cartão com taxa como divergente (achado do mês simulado, F4-B20).
+    const parcelas = [
+      {
+        vencimento: '2027-01-28',
+        valor: '30.01',
+        acrescimo: '0.00',
+        desconto: '1.05',
+        formaPagamentoId: DEBITO,
+      },
+      {
+        vencimento: '2027-02-27',
+        valor: '30.00',
+        acrescimo: '0.00',
+        desconto: '1.05',
+        formaPagamentoId: DEBITO,
+      },
+      {
+        vencimento: '2027-03-29',
+        valor: '30.00',
+        acrescimo: '0.50',
+        desconto: '1.04',
+        formaPagamentoId: DEBITO,
+      },
+    ];
+    const esperada = contaBrutaEsperada(
+      {
+        tipo: 'receber',
+        origem: 'venda',
+        origemId: VENDA,
+        origemItem: `${PAGAMENTO}:1`,
+        pessoaId: null,
+        descricao: 'Venda',
+        documento: 'Venda 1-001-000001',
+        lojaId: LOJA,
+        planoContasId: PLANO,
+        dataLancamento: DIA,
+        competencia: '2026-12-01',
+        formaPagamentoId: DEBITO,
+        contaCorrentePrevistaId: ADQUIRENTE,
+        taxaPct: '3.4900',
+        parcelas,
+      },
+      [],
+    );
+    expect(esperada.valorTotal).toBe('90.01');
+    const gravada = conta({ id: id(100), valorTotal: '90.01', parcelas });
+    expect(compararConjuntos(normalizar([esperada], []), normalizar([gravada], []))).toEqual([]);
   });
 });
 

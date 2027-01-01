@@ -1510,6 +1510,22 @@ chave ligada pelo dono; o retroativo rodado e conferido. Ordem: F4-B14b → F4-B
 - **Testes:** o próprio; roda nos dois Postgres.
 - **Pronto:** a primeira metade do critério nº 1 da Definição de pronto demonstrada na sessão.
 - **Depende de:** F4-B19b.
+- **Feito (01/01/2027, PR-35; README da API › decisão 329; sem migração, sem mudança no PDV nem no ERP).** O mês
+  (`financeiro-mes.test.ts`) vai pelo push real e pelas rotas do ERP com os construtores de eventos extraídos do teste
+  da comparação para `test/massa/caixa-pdv.ts` (`massaCaixa`, com o dia operacional e o relógio do turno), e guarda o
+  **livro da loja** em `dec`, sem ler o financeiro. "Todas as formas" = as do seed (dinheiro, PIX, débito, crédito à
+  vista e parcelado, VA e VR, caderneta, crédito do funcionário, Vale Compra, Avarias; o boleto numa venda do ERP; a
+  "Baixas de utilização em loja" tem a regra da Avarias) e um "Cheque" com "Dá troco" criado pelo teste, para o troco
+  em dinheiro dado por outra forma. (a) fecha nas duas lojas pela `VENDA_CONTA`/`PAGAMENTO_CONTA` importadas do
+  `comum-vendas.ts`, com a exceção explícita do **vale** (o pagamento em vale fica fora das contas a receber: a
+  contrapartida é o saldo do vale, D302; relatório − vale = financeiro, e o vale contra a utilização gravada); (b)
+  fecha termo a termo pelo extrato da "Caixa – loja" (o troco de outra forma num termo próprio) e do cofre; (c) pelas rotas
+  dos dois relatórios e pela listagem de Contas a receber; (d) a loja de treino só aparece com o filtro; e o "Conferir"
+  do mês dá zero diferença. O mês **achou um defeito no conferir** do F4-B19b: o total esperado da conta era Σ (valor +
+  acréscimo − desconto), e o núcleo grava Σ valor, então toda venda no cartão com taxa saía como `divergente`;
+  corrigido em `comparacao.ts` (`totalParcelas`) e fixado em `comparacao.spec.ts`. Cerca de 45 s no PostgreSQL 16 e
+  47 s no 18 (sem limite no plano; o `testTimeout` do teste é 240 s). O teste do retroativo ficou com os construtores
+  dele.
 
 ### PR-36 – Crédito na nuvem
 
