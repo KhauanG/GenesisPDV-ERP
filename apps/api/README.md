@@ -13095,7 +13095,7 @@ pela recomendação, aval do dono de 24/12/2026).
      - **O troco dado em dinheiro por outra forma** (a forma com "Dá troco" que não é o dinheiro, como o vale de papel):
        o dinheiro saiu da gaveta, então sai da "Caixa – loja" como uma conta a **pagar** quitada no **plano da forma
        que deu o troco** (com `por_venda`, uma por pagamento, `<pagamento>:troco`, na própria venda; com `por_sessao`,
-       uma por forma na sessão, `troco:<forma>:<n>`). **Padrão até a confirmação do dono** (roadmap §16, D312): o
+       uma por forma na sessão, `troco:<forma>:<n>`). **Decidida pelo dono em 01/01/2027: (A)** (roadmap §16, D312): o
        plano da forma abate a receita dela pelo que voltou em dinheiro; a alternativa seria um plano próprio de
        "Troco", que pediria um `chave_sistema` novo no seed (migração) e fica para quando o dono preferir. Para o
        troco não sair duas vezes, a conta da forma leva o que entrou na conta corrente dela: na forma **em aberto**

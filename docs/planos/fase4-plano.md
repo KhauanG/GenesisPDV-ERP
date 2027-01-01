@@ -1295,7 +1295,7 @@ chave ligada pelo dono; o retroativo rodado e conferido. Ordem: F4-B14b → F4-B
   pela venda atrasada (a complementar). O estorno da transferência é o `estornarTransferencia` do núcleo
   (`contas-correntes.ts`). **Além do texto:** o troco dado em dinheiro por outra forma (a anotação do F4-B15) sai da
   "Caixa – loja" como conta a pagar quitada no plano da forma (com `por_venda` na venda, com `por_sessao` na sessão;
-  **padrão até a confirmação do dono**, D312); a forma quitada que dá troco (o cheque) lança a conta dela pelo
+  **decidida pelo dono em 01/01/2027: (A)**, D312); a forma quitada que dá troco (o cheque) lança a conta dela pelo
   recebido (o cheque de 100 numa venda de 70 é uma conta de 100 no banco, e os 30 saem da "Caixa – loja"), para o
   troco não ser descontado duas vezes, e o "Cancelar e refazer" religa também a conta do troco da original (o troco
   sai uma vez só); a gorjeta da sessão numa segunda conta da forma; o alerta da sessão e dos movimentos fica na sessão
