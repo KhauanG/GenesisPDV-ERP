@@ -44,6 +44,7 @@ import {
   financeiroDoMovimentoCaixa,
   type PendenciaMovimento,
 } from './movimentos-caixa.js';
+import type { PendenciaQuebraSobra } from './quebra-sobra.js';
 import {
   financeiroDaSessao,
   type AnotacaoSessao,
@@ -73,9 +74,15 @@ export const chaveFinanceiroPendenteSessao = (sessaoId: string) =>
 export const chaveFinanceiroPendenteMovimento = (movimentoId: string) =>
   `financeiro_pendente_movimento:${minusculo(movimentoId)}`;
 
-/** A pendência do gerador ou a recusa do núcleo no meio da gravação (`nucleo_recusou`). */
+/**
+ * A pendência do gerador ou a recusa do núcleo no meio da gravação (`nucleo_recusou`). Também a da quebra/sobra do
+ * fechamento (F4-B18), que abre o alerta na sessão pelo `alertarSessao`.
+ */
 export type PendenciaFinanceiroCaixa =
-  PendenciaVenda | PendenciaMovimento | { motivo: 'nucleo_recusou'; mensagem: string; codigo: string };
+  | PendenciaVenda
+  | PendenciaMovimento
+  | PendenciaQuebraSobra
+  | { motivo: 'nucleo_recusou'; mensagem: string; codigo: string };
 
 export interface ContaDaSessao {
   id: string;

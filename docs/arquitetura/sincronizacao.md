@@ -3725,8 +3725,14 @@ decisão 241). O financeiro desta seção é da Fase 4 (roadmap). Relevância `c
    (F4-B19); o do movimento só com o reprocessamento ou o cancelamento do movimento (nenhuma venda relança a abertura,
    a sangria ou o reforço). O fechamento e o movimento ficam gravados. O resultado do evento leva
    `financeiro: {movimentos?, sessao?}` (README da API › decisão 324).
-6. Diferença (`total_digitado − total_calculado`) com `financeiro.lanca_quebra_automatica = true` → conta de quebra
-   (despesa) ou sobra (receita) (ERP 14.9; F4-B18).
+6. Diferença do **dinheiro** (`fechamentos_caixa_formas.diferenca` = digitado − calculado das formas `dinheiro`; a do
+   cartão e a do PIX não lança, F4-Q4 = D297) com `financeiro.lanca_quebra_automatica = true` → "Quebra de caixa"
+   (conta a pagar em `quebra_caixa`) ou "Sobra de caixa" (conta a receber em `sobra_caixa`) quitada na "Caixa – loja"
+   no dia operacional, uma por forma de dinheiro (origem `fechamento_caixa`, `origem_item` `automatica:<forma>`); a
+   primeira conferência do ERP a substitui (estorna e lança a da conferência, ERP 14.9). Só no `caixa.fechado` novo (o
+   `ja_existia` não lança), no savepoint `financeiro_quebra`; o cadastro que falta abre o `FINANCEIRO_PENDENTE` da
+   sessão (`financeiro_pendente_quebra:<fechamento>`), e o resultado do evento leva `financeiro.quebra_sobra` (F4-B18;
+   README da API › decisão 326). Com a chave desligada (o padrão), a quebra/sobra nasce só da conferência.
 
 ### 10.4 `venda.cancelada` (A)
 

@@ -12,8 +12,10 @@
  * financeiro ligada pelo `servidor.ts` (`ligarFinanceiro`, o cadastro completo e as quitadas de `E2E_CONSOLIDACAO`),
  * confere também as vendas dos terminais da versão: alguma com conta no financeiro (a gerada pela venda, a religada a
  * um pagamento dela ou, desde o F4-B16, a da sessão de caixa fechada em que ela entrou) e nenhum `FINANCEIRO_PENDENTE`
- * aberto das vendas (também o do estorno da venda cancelada, F4-B17), das sessões ou dos movimentos de caixa dos
- * terminais da versão (com o cadastro completo, a pendência é defeito: o motivo sai na mensagem). Com `por_sessao`
+ * aberto das vendas (também o do estorno da venda cancelada, F4-B17), das sessões, dos movimentos de caixa ou da
+ * quebra/sobra dos fechamentos (F4-B18; a quebra automática fica desligada no `servidor.ts`, e o `caixa.fechado` com
+ * diferença não lança) dos terminais da versão (com o cadastro completo, a pendência é defeito: o motivo sai na
+ * mensagem). Com `por_sessao`
  * (o padrão do `servidor.ts`), alguma sessão fechada da versão tem de ter a conta da sessão (a consolidação rodou no
  * fechamento). Só imprime versões, cursores, contagens e motivos (dados inventados do e2e).
  *
@@ -121,11 +123,14 @@ const [fin] = await consultar<{
       where split_part(t.versao_app, '+', 1) = $1
    ), movimentos as (
      select m.id from movimentos_caixa m join sessoes s on s.id = m.sessao_caixa_id
+   ), fechamentos as (
+     select f.id from fechamentos_caixa f join sessoes s on s.id = f.sessao_caixa_id
    ), chaves as (
      select 'financeiro_pendente:' || id::text as chave from da_versao
      union all select 'financeiro_pendente_estorno:' || id::text from da_versao
      union all select 'financeiro_pendente_sessao:' || id::text from sessoes
      union all select 'financeiro_pendente_movimento:' || id::text from movimentos
+     union all select 'financeiro_pendente_quebra:' || id::text from fechamentos
    ), pendentes as (
      select a.dados from alertas a join chaves c on a.chave_deduplicacao = c.chave
       where a.tipo = $2 and a.resolvido_em is null and a.excluido_em is null

@@ -112,6 +112,7 @@ const SESSAO_DETALHE: SessaoCaixaDetalhe = {
   toleranciaConferencia: '0.00',
   motivoSemConferencia: null,
   avisosConferencia: [],
+  quebraSobra: [],
 };
 
 const CONFERIDA: SessaoCaixaDetalhe = {
@@ -381,6 +382,64 @@ describe('Conferência do fechamento (ERP 14.9; F3-B9)', () => {
     );
     expect(await screen.findByText(/a conferência é feita depois do fechamento/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Conferir' })).not.toBeInTheDocument();
+  }, 30_000);
+
+  it('a quebra/sobra no financeiro (F4-B18): o link à conta e a marca da automática; sem conta, nada', async () => {
+    renderizarDetalhe(
+      ['fechamentos_caixa.ver', 'fechamentos_caixa.conferir'],
+      detalhe({
+        ...CONFERIDA,
+        quebraSobra: [
+          {
+            id: '01928f3a-0000-7000-8000-0000000000d1',
+            codigo: 17,
+            tipo: 'pagar',
+            descricao: 'Quebra de caixa – caixa 01 – 29/10 (conferência)',
+            valorTotal: '5.00',
+            automatica: false,
+          },
+        ],
+      }),
+    );
+    const bloco = await screen.findByTestId('quebra-sobra');
+    expect(bloco).toHaveTextContent('Quebra de caixa no financeiro: A pagar nº 17 · R$ 5,00');
+    expect(within(bloco).getByRole('link', { name: 'A pagar nº 17' })).toHaveAttribute(
+      'href',
+      '/financeiro/contas-pagar/01928f3a-0000-7000-8000-0000000000d1',
+    );
+    expect(bloco).not.toHaveTextContent('contado no fechamento');
+  }, 30_000);
+
+  it('a sobra automática (antes da conferência) avisa que a conferência substitui', async () => {
+    renderizarDetalhe(
+      ['fechamentos_caixa.ver'],
+      detalhe({
+        ...SESSAO_DETALHE,
+        quebraSobra: [
+          {
+            id: '01928f3a-0000-7000-8000-0000000000d2',
+            codigo: 18,
+            tipo: 'receber',
+            descricao: 'Sobra de caixa – caixa 01 – 29/10 (contado no fechamento)',
+            valorTotal: '2.00',
+            automatica: true,
+          },
+        ],
+      }),
+    );
+    const bloco = await screen.findByTestId('quebra-sobra');
+    expect(bloco).toHaveTextContent('Sobra de caixa no financeiro: A receber nº 18 · R$ 2,00');
+    expect(bloco).toHaveTextContent('pelo contado no fechamento; a conferência substitui');
+    expect(within(bloco).getByRole('link', { name: 'A receber nº 18' })).toHaveAttribute(
+      'href',
+      '/financeiro/contas-receber/01928f3a-0000-7000-8000-0000000000d2',
+    );
+  }, 30_000);
+
+  it('sem quebra/sobra lançada, o bloco não mostra o financeiro', async () => {
+    renderizarDetalhe(['fechamentos_caixa.ver', 'fechamentos_caixa.conferir'], detalhe(CONFERIDA));
+    expect(await screen.findByRole('button', { name: 'Refazer conferência' })).toBeInTheDocument();
+    expect(screen.queryByTestId('quebra-sobra')).not.toBeInTheDocument();
   }, 30_000);
 });
 

@@ -4275,7 +4275,7 @@ Regras:
 | Imutável | A sessão, o fechamento e os valores informados no PDV não são editados no ERP; o ERP só registra a **conferência** (`conferencias_caixa` + `conferencias_caixa_formas`, modelo 3.12.4) |
 | Fechamento cego | `pdv.fechamento_cego` (Configurações › PDV, padrão Sim; snapshot em `fechamentos_caixa.fechamento_cego`): o operador informa os valores sem ver o calculado; o ERP sempre mostra os dois |
 | Troca de turno | Não zera o caixa: o "Valor de Caixa" (`fechamentos_caixa.valor_caixa`) deixado vira a abertura da sessão seguinte (`zera_caixa = false`, `usuario_subsequente_id` preenchido quando o próximo abre); fechamento zera (`zera_caixa = true`) |
-| Diferença | Ao conferir (ou ao receber o fechamento, se `financeiro.lanca_quebra_automatica = Sim`), lança "Quebra de caixa" (despesa) ou "Sobra de caixa" (receita) |
+| Diferença | Só a do **dinheiro** (F4-Q4 = D297; a do cartão e a do PIX fica só na conferência). Ao conferir (ou ao receber o fechamento, se `financeiro.lanca_quebra_automatica = Sim`, fixa depois de ligada a integração), lança "Quebra de caixa" (despesa, conta a pagar) ou "Sobra de caixa" (receita, conta a receber), quitada na "Caixa – loja" no dia operacional do fechamento; refazer a conferência estorna a anterior e lança a nova; a primeira conferência substitui a automática; diferença zero não lança (Fase 4, F4-B18) |
 | Sessão aberta há mais de 24 h | Alerta no Dashboard e no detalhe do terminal |
 
 **Fase 1C (bloco C12), só leitura**: `GET /api/sessoes-caixa` (filtros `lojaId`, `dataInicial`/`dataFinal` pelo dia
@@ -4290,8 +4290,8 @@ nuvem com o que já chegou da sessão (pagamentos aprovados ou estornados de ven
 cancelados; o esperado é antes da `sangria_fechamento`) e aparece ao lado do calculado que o PDV mandou: diferente =
 evento da sessão ainda pendente ou retido (fila de decisão, 12.5). "Vendas" leva à listagem filtrada pela sessão
 (sem datas: a sessão esquecida aberta tem vendas de mais de um dia); enquanto esse filtro vale, a listagem de Vendas
-mostra um aviso com "Remover" (o filtro não tem campo no formulário). Fica para a Fase 4 a quebra/sobra no
-financeiro; o alerta de sessão aberta há mais de 24 h está no Dashboard desde o C14 ("Caixas abertos há muito
+mostra um aviso com "Remover" (o filtro não tem campo no formulário). A quebra/sobra no financeiro chegou na Fase 4
+(F4-B18, abaixo); o alerta de sessão aberta há mais de 24 h está no Dashboard desde o C14 ("Caixas abertos há muito
 tempo", ERP 6, calculado com `pdv.horas_alerta_sessao`).
 
 **Fase 3 (F3-B9), a conferência** (D114 = F3-Q44 (A); README da API › decisão 227; README do ERP › decisão 88):
@@ -4306,6 +4306,19 @@ diferente do calculado do caixa. A listagem filtra as quatro situações (Fechad
 coluna Conferido e "Somente com diferença" olha o conferido quando há conferência (qualquer forma com diferença, além do
 total). A situação "Conferida/Divergente" é derivada de `conferencias_caixa`; nada do que veio do caixa muda e
 `conta_financeira_id` fica nulo até a Fase 4.
+
+**Fase 4 (F4-B18), a quebra e a sobra no financeiro** (F4-Q4 = D297; README da API › decisão 326; README do ERP ›
+decisão 152): com a integração ligada, a conferência lança a diferença do **dinheiro** (a `diferenca` gravada em
+`conferencias_caixa_formas`, conferido − calculado, somada entre as formas de dinheiro): falta = "Quebra de caixa",
+conta a pagar em `quebra_caixa`; sobra = "Sobra de caixa", conta a receber em `sobra_caixa`; quitada na "Caixa – loja"
+no dia operacional do fechamento, origem `fechamento_caixa`, uma conta por conferência (`origem_item`
+`conferencia:<conferido_em>`), e `conferencias_caixa.conta_financeira_id` aponta a da revisão atual. Refazer estorna a
+anterior (a baixa estornada e a parcela cancelada; a conta fica no histórico) e lança a nova; com o valor certo, só o
+estorno. Com `financeiro.lanca_quebra_automatica`, o `caixa.fechado` já lança o que o operador contou (uma conta por
+forma de dinheiro, `automatica:<forma>`), e a primeira conferência a substitui. Sem o cadastro (a "Caixa – loja" da
+loja, o plano ativo), a conferência é 422 `financeiro_pendente` e não é gravada; no caixa, a pendência abre o
+`FINANCEIRO_PENDENTE` na sessão. O bloco Conferência mostra a conta lançada com o link, e o extrato da "Caixa – loja"
+leva a baixa e o estorno à sessão do fechamento.
 
 **Entidades** (modelo 3.12): `sessoes_caixa`, `movimentos_caixa`, `fechamentos_caixa` e `fechamentos_caixa_formas`
 (calculado e digitado por forma, vindos do PDV), `conferencias_caixa` e `conferencias_caixa_formas` (conferido por

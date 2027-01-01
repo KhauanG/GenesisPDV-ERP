@@ -3136,6 +3136,18 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
      senão a "Caixa – loja"); o POST leva `contaCorrenteDevolucaoId` (nulo sem a lista, e a API usa a padrão).
      Testes: `ContasCorrentes.test.tsx` (a sangria e a baixa da sessão com o link ao fechamento) e `Vendas.test.tsx`
      (a conta escolhida no cancelamento com o dinheiro do cofre).
+152. **A quebra e a sobra de caixa na conferência** (Fase 4, F4-B18; ERP 14.9; F4-Q4 = D297; README da API › decisão
+     326). O bloco **Conferência** do detalhe do fechamento (`FechamentosCaixa.tsx`) mostra a quebra/sobra do dinheiro
+     lançada no financeiro (o campo `quebraSobra` do detalhe da sessão): "Quebra de caixa no financeiro: A pagar nº 17 ·
+     R$ 5,00" (ou "Sobra de caixa … A receber nº …"), com o link ao detalhe da conta em Contas a pagar/receber; a
+     lançada pelo que o operador contou no fechamento (`financeiro.lanca_quebra_automatica`) traz "(pelo contado no
+     fechamento; a conferência substitui)". Sem diferença no dinheiro, ou com a integração desligada, nada aparece. A
+     estornada pelo refazer não aparece aqui (fica no detalhe da própria conta). A pendência do cadastro (a loja sem a
+     "Caixa – loja", o plano inativo) volta como o 422 `financeiro_pendente` da API e sai no alerta de erro do bloco,
+     com a conferência não gravada. Sai o texto "a quebra/sobra no financeiro chega com a Fase 4". No **extrato da
+     conta corrente**, a baixa e o estorno da quebra/sobra levam ao fechamento, como a baixa da conta da sessão
+     (decisão 151), pela API. Testes: `ConferenciaCaixa.test.tsx` (a quebra com o link à conta a pagar, a sobra
+     automática com o aviso e o link à conta a receber, e nada sem lançamento).
 
 ## O que ainda não foi feito (Fase 0)
 

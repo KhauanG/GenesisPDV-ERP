@@ -1374,7 +1374,7 @@ chave ligada pelo dono; o retroativo rodado e conferido. Ordem: F4-B14b → F4-B
   integração (F4-B19). Testes: `estornos.spec.ts` e `test/integracao/financeiro-estornos.test.ts` (os cenários da
   lista acima, com o extrato batendo depois de cada estorno).
 
-#### F4-B18 – Quebra e sobra de caixa (ERP 14.9; SYNC 10.3 item 4; F4-Q4)
+#### F4-B18 – Quebra e sobra de caixa (ERP 14.9; SYNC 10.3 item 6; F4-Q4)
 - **Tamanho:** M · **Rigor:** completo (dinheiro, grava e estorna documento)
 - **Entregas:**
   - na **conferência** (`POST /sessoes-caixa/:id/conferir`, `sessoes-caixa.controller.ts`): a diferença do **dinheiro** (conferido −
@@ -1393,6 +1393,26 @@ chave ligada pelo dono; o retroativo rodado e conferido. Ordem: F4-B14b → F4-B
   substituída; o fechamento reenviado sem nova automática; cartão com diferença sem lançamento); vitest do bloco.
 - **Pronto:** o gerente confere um caixa com R$ 5,00 faltando, e a "Caixa – loja" mostra a quebra; refazendo com o valor certo, a quebra some.
 - **Depende de:** F4-B16.
+- **Feito (01/01/2027, PR-35; README da API › decisão 326, do ERP › decisão 152; sem migração, sem mudança no PDV nem no
+  `Esquema.g.cs`).** O gerador puro `quebraSobraDoFechamento` (`quebra-sobra.ts`, sem banco) e a aplicação
+  `aplicarQuebraSobra` (`aplicar-quebra-sobra.ts`, canais `pdv`, `erp` e `retroativo`, pronta para o F4-B19): a chave
+  ligada, o fechamento travado, o savepoint `financeiro_quebra` (a recusa do núcleo vira `nucleo_recusou`), a pendência
+  do cadastro como 422 `financeiro_pendente` na conferência do ERP e como o `FINANCEIRO_PENDENTE` da sessão
+  (`financeiro_pendente_quebra:<fechamento>`) no caixa e no retroativo, que fecha sozinho quando uma aplicação seguinte
+  lança. Desvios e acréscimos: o valor é o que a conferência gravou (`conferencias_caixa_formas.diferenca`), somado
+  entre as formas de dinheiro numa conta só por conferência (o `origem_item` não cabe a forma no `varchar(60)`; a
+  forma vai na conta quando há uma só); o `conferido_em` vai no `origem_item` em UTC com os microssegundos; a
+  automática é uma conta por forma; a data dos documentos é o dia operacional do fechamento, e o estorno é datado pelo
+  núcleo (hoje na loja), como no F4-B17; o detalhe da sessão ganhou `quebraSobra` (as contas que valem agora) e o
+  extrato leva a baixa e o estorno da quebra/sobra à sessão do fechamento (`sessaoCaixaId`); o `servidor.ts` do e2e
+  deixa a automática desligada (o `caixa.fechado` das tags não lança nem abre pendência) e o
+  `conferir-compatibilidade.ts` recusa também o `FINANCEIRO_PENDENTE` da quebra. A chave `lanca_quebra_automatica` já
+  estava fixa depois de ligada a integração (`CHAVES_CONGELADAS_INTEGRACAO`, F4-B15b). A regra ficou na SYNC 10.3
+  **item 6** (o título acima dizia item 4, de antes de o F4-B16 renumerar a seção). A `conta_financeira_id` gravada
+  fora do canal `erp` leva o `atualizado_por_id` de quem rodou (o gatilho da versão conta a coluna; ver o F4-B19).
+  Testes: `quebra-sobra.spec.ts` e `test/integracao/financeiro-quebra.test.ts` (os da lista acima, mais a loja sem a
+  "Caixa – loja", a chave fixa, o extrato com o link, o alerta do caixa fechado pela conferência e a recusa do núcleo
+  por um gatilho de teste no ERP, no retroativo e no caixa), e `ConferenciaCaixa.test.tsx` no ERP.
 
 #### F4-B19 – Reprocessamento retroativo: gerar (roadmap › API; D236; F4-Q6, F4-Q7)
 - **Tamanho:** M/G · **Rigor:** completo (dinheiro, grava documento em massa)
@@ -1411,7 +1431,11 @@ chave ligada pelo dono; o retroativo rodado e conferido. Ordem: F4-B14b → F4-B
     formas, conta de destino, "Caixa – loja" de cada loja, as chaves que vão congelar), liga a chave e oferece "Gerar o financeiro do
     passado" (a tarefa); a tela mostra a última execução;
   - a ordem com a integração online: a tarefa pega a mesma trava da aplicação por lote, então um evento que chega no meio não duplica (a
-    chave de origem vale para os dois).
+    chave de origem vale para os dois);
+  - a quebra/sobra (`aplicarQuebraSobra`, canal `retroativo`, do F4-B18) passa a `origem` com o `usuarioId` de quem pediu a tarefa:
+    quando ela grava a `conferencias_caixa.conta_financeira_id`, o gatilho da versão sobe a versão da conferência, e a linha leva esse
+    `atualizado_por_id` (nulo pela CLI com a origem `sistema`), para o 409 do gerente com a tela aberta dizer quem mudou (README da API ›
+    decisão 326; tirar a coluna da versão pediria migração).
 - **Arquivos:** `apps/api/src/financeiro/integracao/retroativo.ts`, `apps/api/src/cli/reprocessar-financeiro.ts`, `apps/api/package.json`
   (script `db:reprocessar-financeiro`), `infra/producao/implantar.sh` (subcomando, se o dono preferir pela VPS), `packages/shared/src/tarefas.ts`,
   `apps/erp-web/src/paginas/configuracoes/AbaFinanceiro.tsx`.
@@ -1953,8 +1977,8 @@ continuam "Indisponível"), e a API nova continua aceitando as tags da matriz. *
     recebimento aplicado na ordem do caixa, o excedente), 3.5.3 (o atraso e o bloqueio derivados, sem coluna nova), 3.8.2 (as colunas
     `financeiro_*` da nota);
   - **SYNC:** 9.25 (o que a nuvem faz com o excedente e o cancelamento com a sessão fechada), 10.2 (o vale "conforme as flags" passa a "a
-    parte do vale não gera conta", F4-Q9; a taxa como desconto da parcela; o `transferido`), 10.3 item 4 (a quebra só do dinheiro,
-    F4-Q4; a abertura), 14.1 (rotas, TTL, o `venda_id`, o atraso > N e a trava pela pessoa), 21.1 (`reservas_credito_em_uso`);
+    parte do vale não gera conta", F4-Q9; a taxa como desconto da parcela; o `transferido`), 10.3 itens 6 (a quebra só do dinheiro,
+    F4-Q4) e 4 (a abertura), 14.1 (rotas, TTL, o `venda_id`, o atraso > N e a trava pela pessoa), 21.1 (`reservas_credito_em_uso`);
   - **PDV:** 16.8 e 16.13 (o que ficou como padrão; a seleção de parcelas), 16.9 (o "si mesmo" passa a `usuarios.pessoa_id`, não o
     CPF), 16.10 (o comprovante do boleto sem e-mail), 35 item 10 (respondido pela D9).
 - **Implantação:** `docs/implantacao/roteiro-release-r7.md`, `checklist-ligar-fase4.md`, `roteiro-fechamento-mes-fase4.md`.

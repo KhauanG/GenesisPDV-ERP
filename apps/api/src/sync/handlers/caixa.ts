@@ -5,7 +5,8 @@
  * transferência da abertura, da sangria (e da sangria de fechamento) e do reforço com a conta de destino da sangria da
  * loja, o estorno dela no cancelamento do movimento e a consolidação da sessão no fechamento (`aplicar-caixa.ts`), cada
  * um no savepoint dele (a recusa abre o `FINANCEIRO_PENDENTE` da sessão, e o evento fica aplicado). O evento que já
- * existia (`ja_existia`) não lança nada de novo. A quebra e a sobra são da conferência (F4-B18).
+ * existia (`ja_existia`) não lança nada de novo. A quebra e a sobra são da conferência do gerente; com
+ * `financeiro.lanca_quebra_automatica`, a do dinheiro contado já lança no `caixa.fechado` (F4-B18, `aplicarQuebraSobra`).
  *
  * Regras da 1C que corrigem a especificação (decisões técnicas, README da API):
  * - T11: a abertura depende da outra sessão aberta do mesmo terminal na nuvem (além da `sessao_anterior_id`). Se o
@@ -55,6 +56,7 @@ import {
   resumoFinanceiroDoMovimento,
   type OpcoesFinanceiroCaixa,
 } from '../../financeiro/integracao/aplicar-caixa.js';
+import { aplicarQuebraSobra, resumoQuebraSobra } from '../../financeiro/integracao/aplicar-quebra-sobra.js';
 import type { DbEmpresa } from '../../tenancy/tenancy.js';
 import type { TerminalDoEvento } from '../aplicacao.js';
 import { ErroRegraEvento } from '../erros.js';
@@ -376,9 +378,16 @@ async function aplicarAbertura(ctx: ContextoHandler, p: PayloadCaixaAberto) {
 function financeiroDoResultado(
   movimentos: Record<string, unknown>[],
   sessao?: Record<string, unknown>,
+  quebraSobra?: Record<string, unknown>,
 ): { financeiro?: Record<string, unknown> } {
-  if (!movimentos.length && !sessao) return {};
-  return { financeiro: { ...(movimentos.length ? { movimentos } : {}), ...(sessao ? { sessao } : {}) } };
+  if (!movimentos.length && !sessao && !quebraSobra) return {};
+  return {
+    financeiro: {
+      ...(movimentos.length ? { movimentos } : {}),
+      ...(sessao ? { sessao } : {}),
+      ...(quebraSobra ? { quebra_sobra: quebraSobra } : {}),
+    },
+  };
 }
 
 async function aplicarMovimento(ctx: ContextoHandler, p: PayloadCaixaReforco | PayloadCaixaSangria) {
@@ -661,6 +670,11 @@ async function aplicarFechamento(ctx: ContextoHandler, p: PayloadCaixaFechado) {
   const sessaoFinanceiro = resumoFinanceiroDaSessao(
     await aplicarFinanceiroDaSessao(tx, sessao.id, origemFinanceira(ctx, f.usuario_anterior_id)),
   );
+  // F4-B18: com `financeiro.lanca_quebra_automatica`, a diferença do dinheiro que o operador contou já lança (a
+  // conferência do gerente substitui depois); o fechamento reenviado (`ja_existia`) não chega aqui.
+  const quebraFinanceiro = resumoQuebraSobra(
+    await aplicarQuebraSobra(tx, f.id, { canal: 'pdv', ...origemFinanceira(ctx, f.usuario_anterior_id) }),
+  );
   const caixa = String(terminal.numeroCaixa).padStart(2, '0');
   const citada = f.resumo.ultima_sequencia_evento;
   const pendentes = await eventosPendentesDoTurno(
@@ -720,7 +734,7 @@ async function aplicarFechamento(ctx: ContextoHandler, p: PayloadCaixaFechado) {
     fechamento_caixa_id: f.id,
     ...(sessao.fechamentoForcado ? { sessao_fechada_a_forca: true } : {}),
     ...(pendentes.length ? { eventos_pendentes: pendentes.length } : {}),
-    ...financeiroDoResultado(movimentosFinanceiro, sessaoFinanceiro),
+    ...financeiroDoResultado(movimentosFinanceiro, sessaoFinanceiro, quebraFinanceiro),
   };
 }
 

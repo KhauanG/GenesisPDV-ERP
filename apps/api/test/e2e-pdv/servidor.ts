@@ -787,7 +787,9 @@ type Chamar = <T>(metodo: string, rota: string, corpo?: unknown, token?: string)
  * forma, e a revogação e a substituição do terminal, a da sessão que fecham. O `compatibilidade.sh` alterna as duas pelas
  * tags, e o PDV das tags mais antigas, que só vende em dinheiro, exercita as duas. A conta de destino da sangria de cada
  * loja (um "Cofre", F4-Q3 = D296) faz a abertura, a sangria, o reforço e a sangria do fechamento virarem transferências
- * com a "Caixa – loja". As chaves da empresa pela rota do ERP, como o dono faria (a do destino, por loja, direto no
+ * com a "Caixa – loja". A quebra automática (`financeiro.lanca_quebra_automatica`, F4-B18) fica no padrão, desligada:
+ * o `caixa.fechado` com diferença não lança, e a quebra/sobra só nasce da conferência do ERP, que o e2e não faz. As
+ * chaves da empresa pela rota do ERP, como o dono faria (a do destino, por loja, direto no
  * banco: a rota a confere igual); a ligada desce ao caixa (o PDV instalado ignora a chave que não conhece). Com o
  * cadastro completo, nenhuma venda, sessão ou movimento do e2e fica pendente.
  */

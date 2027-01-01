@@ -26,6 +26,7 @@ import { origemDaRequisicao, Req, Sessao, type RequisicaoGenesis } from '../comu
 import { SERVICOS } from '../comum/tokens-nest.js';
 import { validar } from '../comum/zod.js';
 import { lerConfiguracao } from '../configuracoes/valores.js';
+import { aplicarQuebraSobra, resumoQuebraSobra } from '../financeiro/integracao/aplicar-quebra-sobra.js';
 import { baixaInterna } from '../relatorios/comum-vendas.js';
 import type { Servicos } from '../servicos.js';
 import { eventosPendentesDoTurno } from '../sync/handlers/caixa.js';
@@ -88,7 +89,7 @@ function resumo(r: Record<string, unknown>): SessaoCaixaResumo {
  * rígido do dono (O3), é **aqui** que o gerente (`fechamentos_caixa.ver`) vê o esperado e a diferença; o operador e o
  * supervisor não veem no PDV. A conferência do gerente (Fase 3, F3-B9; D114; MD 3.12.4) é a única gravação desta tela:
  * `POST /sessoes-caixa/:id/conferir` (`fechamentos_caixa.conferir`) grava `conferencias_caixa` e nada do que veio do
- * caixa muda. A quebra/sobra no financeiro (`conta_financeira_id`) é da Fase 4.
+ * caixa muda, e a quebra/sobra do dinheiro vai ao financeiro (F4-B18, `conta_financeira_id`).
  */
 @Controller('sessoes-caixa')
 export class SessoesCaixaController {
@@ -149,8 +150,9 @@ export class SessoesCaixaController {
    * da loja) ou "Divergente". Só sessão com `fechamentos_caixa` (a aberta e a fechada pela nuvem sem o fechamento do
    * caixa são 422). O fechamento fica travado (`for update`) durante a gravação: duas conferências ao mesmo tempo
    * gravam uma depois da outra, e a segunda, que leu a versão antiga, é 409. Refazer (mesma permissão) altera a mesma
-   * linha, com o antes e o depois na auditoria. Nada do que veio do caixa muda; `conta_financeira_id` fica nulo até a
-   * Fase 4.
+   * linha, com o antes e o depois na auditoria. Nada do que veio do caixa muda. Com a integração do financeiro ligada
+   * (F4-B18), a diferença do dinheiro lança a quebra/sobra (`aplicarQuebraSobra`, a conta em `conta_financeira_id`), e
+   * refazer estorna a anterior; o cadastro que falta é 422 `financeiro_pendente`.
    */
   @Permissao('fechamentos_caixa.conferir')
   @Post(':id/conferir')
@@ -265,6 +267,12 @@ export class SessoesCaixaController {
           on conflict (conferencia_id, forma_pagamento_id)
           do update set valor_conferido = excluded.valor_conferido, diferenca = excluded.diferenca, excluido_em = null`);
 
+      // F4-B18 (F4-Q4 = D297): a diferença do dinheiro vira a quebra/sobra no financeiro (a conta da conferência
+      // anterior ou a automática do fechamento estornada). A pendência do cadastro é 422 e a conferência volta inteira.
+      const financeiro = resumoQuebraSobra(
+        await aplicarQuebraSobra(tx, fechamentoId, { canal: 'erp', origem: origemDaRequisicao(req) }),
+      );
+
       const caixa = `Caixa ${String(r.numero_caixa).padStart(2, '0')} do dia ${dataBr(r.dia as string)}`;
       const linhas = formas.map((f) => {
         const antes = anteriores.get(f.formaPagamentoId);
@@ -307,6 +315,7 @@ export class SessoesCaixaController {
             dados.observacao,
           ),
           tolerancia,
+          ...(financeiro ? { financeiro } : {}),
         },
       });
     });
@@ -409,7 +418,7 @@ async function detalheSessao(
     .minus(dec(d.devolucoes));
   const v = vendas[0]!;
   const lojaId = r.loja_id as string;
-  const [conferidas, tolerancia, pendentes] = await Promise.all([
+  const [conferidas, tolerancia, pendentes, quebraSobra] = await Promise.all([
     r.conferencia_id
       ? db.execute<Record<string, string>>(sql`
               select cf.forma_pagamento_id, cf.valor_conferido::text as conferido, cf.diferenca::text as diferenca
@@ -427,6 +436,18 @@ async function detalheSessao(
             : Number(r.ultima_sequencia_evento),
         )
       : Promise.resolve([] as number[]),
+    // F4-B18: as contas de quebra/sobra do fechamento que ainda valem (a parcela cancelada é a do estorno do refazer).
+    r.fechamento_id
+      ? db.execute<Record<string, unknown>>(sql`
+              select c.id, c.codigo, c.tipo, c.descricao, c.valor_total::text as valor_total,
+                     c.origem_item like 'automatica:%' as automatica
+                from contas_financeiras c
+               where c.origem = 'fechamento_caixa' and c.origem_id = ${r.fechamento_id as string}
+                 and c.excluido_em is null
+                 and exists (select 1 from parcelas_financeiras p
+                              where p.conta_id = c.id and p.excluido_em is null and p.situacao <> 'cancelada')
+               order by c.codigo`)
+      : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
   ]);
   const avisos: AvisoConferenciaCaixa[] = [];
   if (pendentes.length)
@@ -530,5 +551,13 @@ async function detalheSessao(
     toleranciaConferencia: decTexto(tolerancia ?? '0', 2),
     motivoSemConferencia: motivoSemConferencia(r.status as string, texto(r.fechamento_id)),
     avisosConferencia: avisos,
+    quebraSobra: quebraSobra.rows.map((c) => ({
+      id: c.id as string,
+      codigo: Number(c.codigo),
+      tipo: c.tipo as 'receber' | 'pagar',
+      descricao: c.descricao as string,
+      valorTotal: c.valor_total as string,
+      automatica: c.automatica === true,
+    })),
   };
 }

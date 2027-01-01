@@ -311,7 +311,9 @@ export const ALERTA_BAIXA_INTERNA_MISTURADA = 'BAIXA_INTERNA_MISTURADA';
  * resolve é corrigir o cadastro e gerar as contas. Desde o F4-B16, também o do caixa, na sessão (`entidade =
  * 'sessoes_caixa'`, o link à conferência dela): um para a consolidação (`financeiro_pendente_sessao:<sessão>`) e um por
  * movimento da gaveta (`financeiro_pendente_movimento:<movimento>`, a abertura, a sangria, o reforço), que fecham quando
- * uma aplicação seguinte gera (a venda atrasada da sessão, o retroativo).
+ * uma aplicação seguinte gera (a venda atrasada da sessão, o retroativo). Desde o F4-B18, também o da quebra/sobra do
+ * fechamento, na sessão (`financeiro_pendente_quebra:<fechamento>`, o `fechamento_caixa_id` em `dados`), que a
+ * conferência ou o retroativo fecham.
  */
 export const ALERTA_FINANCEIRO_PENDENTE = 'FINANCEIRO_PENDENTE';
 

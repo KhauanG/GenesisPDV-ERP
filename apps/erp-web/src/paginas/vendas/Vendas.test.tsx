@@ -1344,6 +1344,7 @@ const SESSAO_DETALHE: SessaoCaixaDetalhe = {
   toleranciaConferencia: '0.00',
   motivoSemConferencia: null,
   avisosConferencia: [],
+  quebraSobra: [],
 };
 
 describe('<DetalheFechamentoCaixa> (ERP 14.9, C12; O3)', () => {

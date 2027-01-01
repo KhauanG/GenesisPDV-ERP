@@ -232,7 +232,8 @@ export interface LinhaExtratoContaCorrente {
   contaFinanceiraTipo: 'pagar' | 'receber' | null;
   /**
    * O documento da sangria, do reforço e da abertura: a sessão de caixa; também a da baixa (e do estorno dela) da conta
-   * da sessão (F4-B17: dois turnos do mesmo caixa no mesmo dia têm a mesma descrição, e o link os separa).
+   * da sessão (F4-B17: dois turnos do mesmo caixa no mesmo dia têm a mesma descrição, e o link os separa) e da quebra
+   * e da sobra do fechamento (F4-B18, a sessão do fechamento).
    */
   sessaoCaixaId: string | null;
   usuarioNome: string | null;

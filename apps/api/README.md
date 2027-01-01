@@ -13265,7 +13265,7 @@ pela recomendação, aval do dono de 24/12/2026).
      - **Limites conhecidos**: o estorno ainda pendente no provedor (`tef_estorno_pendente`, `pix_devolucao_pendente`)
        já desfaz a conta; se o estorno nunca se concluir, a conferência acusa pela adquirente ou pelo extrato do PSP.
        A venda cancelada de antes da integração fica sem original e sem estorno até o retroativo (F4-B19). A quebra e
-       a sobra do fechamento são do F4-B18.
+       a sobra do fechamento são do F4-B18 (decisão 326).
      - Testes: `estornos.spec.ts` (o gerador: por venda e por sessão, a gorjeta e o troco da forma quitada e da em
        aberto, o O22, o não devolvido, o vale e o transferido, a venda sem original, a baixa interna, o ERP com cada
        forma e o cartão já pago, o troco que fica, o crédito recebido, a venda com o financeiro pendente, a gorjeta do
@@ -13280,6 +13280,73 @@ pela recomendação, aval do dono de 24/12/2026).
        o retroativo do ERP com o alerta, o PIX de outra loja, a conta escolhida e a de outra loja, a devolução pela
        conta escolhida, o desconto e o `a_prazo_nao_abatido` da devolução a prazo e o 409 `a_prazo_alterado`, a
        contrapartida e a sessão no extrato, e o `vale.utilizado` antes do `vale.emitido`).
+326. **A quebra e a sobra de caixa no financeiro** (Fase 4, F4-B18; ERP 14.9; SYNC 10.3 item 6; F4-Q4 = D297; plano da
+     Fase 4 › F4-B18 e Padrões). Sem migração e sem mudança no PDV nem no `Esquema.g.cs` (a `conferencias_caixa` não
+     desce ao caixa, e a `conta_financeira_id` dela já existe desde a 0036): o PDV instalado manda o mesmo
+     `caixa.fechado` de antes, e só a nuvem passa a lançar.
+     - **Só o dinheiro** (D297): a diferença das formas `dinheiro` do fechamento (o `tipo_forma` do snapshot de
+       `fechamentos_caixa_formas`); a do cartão e a do PIX fica só na conferência (a adquirente e o banco pagam o
+       aprovado). Falta = **"Quebra de caixa"**, conta a pagar em `quebra_caixa` (2.03.004); sobra = **"Sobra de
+       caixa"**, conta a receber em `sobra_caixa` (1.02.001); as duas sem pessoa, origem `fechamento_caixa`, `origem_id`
+       = o fechamento, quitadas na "Caixa – loja" da loja (`baixa` de origem `fechamento`), no **dia operacional do
+       fechamento** (o lançamento, a competência do mês e a baixa; nunca o "hoje" de quem reprocessa, para o retroativo
+       do F4-B19 reconhecer o que já existe). A diferença zero não lança.
+     - **O valor** é o que a conferência já calculou e gravou (`conferencias_caixa_formas.diferenca` = conferido −
+       calculado, o `diferencaConferencia` do shared, o número que a tela mostra), somado entre as formas de dinheiro:
+       **uma conta por conferência**, com `origem_item` = `conferencia:<conferido_em>` (o instante em UTC com os
+       microssegundos; a chave não cabe a forma no `varchar(60)`). A forma da conta é a de dinheiro quando há uma só.
+     - **Refazer a conferência** atualiza a mesma linha de `conferencias_caixa` (o `conferido_em` muda), então a
+       revisão vai no `origem_item`: a conta viva que não é a da revisão atual é **estornada** (a baixa estornada, com o
+       movimento inverso na "Caixa – loja", e a parcela cancelada: a conta continua, estornada, no histórico) e a nova
+       é lançada. Três conferências seguidas = três contas e dois estornos, sem colidir na chave (23505); refazer com o
+       valor certo deixa só o estorno (a quebra some do saldo). `conferencias_caixa.conta_financeira_id` aponta a conta
+       da revisão atual (nula sem diferença). O gatilho `fn_versao_local` da `conferencias_caixa` (0030) sobe a versão
+       com qualquer coluna, inclusive essa: **fora da conferência do gerente** (o retroativo do F4-B19) a gravação leva
+       também o `atualizado_por_id` de quem rodou (`origem.usuarioId`; nulo com a origem `sistema`), então o 409 de
+       quem estava com a tela aberta diz quem mudou a linha ("Outro usuário", não o próprio gerente). No canal `erp` o
+       `atualizado_por_id` já é o do gerente, gravado na mesma transação. Escolhido no lugar de tirar a coluna da
+       versão, que pediria migração (a lista de colunas livres que a 0036 deu a `recebimentos` e `notas_entrada`).
+     - **A quebra automática** (`financeiro.lanca_quebra_automatica`, empresa, padrão desligada, **fixa depois de
+       ligada a integração**: já em `CHAVES_CONGELADAS_INTEGRACAO`, 422 `CHAVE_CONGELADA_INTEGRACAO`): ligada, o
+       `caixa.fechado` novo lança a diferença que o operador contou (`fechamentos_caixa_formas.diferenca` = digitado −
+       calculado), uma conta por forma de dinheiro (`automatica:<forma>`), e a primeira conferência a **substitui**
+       (estorna a automática e lança a sua, pelo mesmo caminho do refazer). O fechamento reenviado (`ja_existia`) não
+       passa por ela.
+     - **Um caminho só** (`financeiro/integracao/quebra-sobra.ts`, o gerador puro `quebraSobraDoFechamento`, e
+       `aplicar-quebra-sobra.ts`, `aplicarQuebraSobra`), com o padrão do F4-B15b/B16/B17: a chave
+       `financeiro.integracao_ligada` desligada não faz nada (nem lê o resto); trava o fechamento (`for update`, a mesma
+       da conferência); savepoint próprio `financeiro_quebra`, em que a recusa de dado do núcleo vira `nucleo_recusou` e
+       a conferência ou o fechamento ficam; o cadastro que falta para a conta nova (a "Caixa – loja" ausente ou inativa,
+       o plano excluído ou inativo) é pendência, e então nada é lançado (nem o estorno da anterior). **No ERP** (a rota
+       `POST /sessoes-caixa/:id/conferir`, canal `erp`) a pendência é **422 `financeiro_pendente`** e a conferência
+       volta inteira; **no caixa e no retroativo** (canais `pdv` e `retroativo`) abre o `FINANCEIRO_PENDENTE` crítico
+       na sessão (`financeiro_pendente_quebra:<fechamento>`, dados com o `fechamento_caixa_id`, o link do Dashboard à
+       conferência), que fecha sozinho quando uma aplicação seguinte lança. O estorno sozinho (a diferença zerou) não
+       depende do cadastro. O resumo vai na auditoria da conferência (`depois.financeiro`) e no resultado do
+       `caixa.fechado` (`financeiro.quebra_sobra`): `{contas, estornadas, pendente_fechado}` ou `{pendente, motivos}`.
+       O estorno é datado pelo núcleo (hoje na loja), como os do F4-B17: é o dia em que a conferência foi refeita.
+     - **O detalhe e o extrato**: o detalhe da sessão (`GET /sessoes-caixa/:id`) traz `quebraSobra`, as contas do
+       fechamento que valem agora (sem as estornadas), com o link no bloco Conferência do ERP (README do ERP › decisão
+       152); no extrato da conta corrente, a baixa e o estorno da quebra/sobra levam o `sessaoCaixaId` da sessão do
+       fechamento (o link para a conferência).
+     - **A matriz de compatibilidade**: o `servidor.ts` deixa a quebra automática no padrão (desligada), então o
+       `caixa.fechado` das tags, com ou sem diferença, não lança nem abre pendência; o `conferir-compatibilidade.ts`
+       recusa também o `FINANCEIRO_PENDENTE` da quebra dos fechamentos dos terminais da versão.
+     - **Limites conhecidos**: o retroativo (F4-B19) vê só a última conferência (a sequência de refazer com os
+       estornos é só da integração online, plano da Fase 4 › F4-B19b); a conferência com duas formas de dinheiro lança
+       uma conta sem forma.
+     - Testes: `quebra-sobra.spec.ts` (o gerador: quebra, sobra e zero, o cartão, duas formas de dinheiro, o refazer e
+       o valor certo, a reaplicação, a automática com uma e com duas formas de dinheiro com diferença (uma conta por
+       forma, cada uma com o seu sinal) e a substituição, as pendências e o estorno sem cadastro) e
+       `test/integracao/financeiro-quebra.test.ts` (o critério "o gerente confere com R$ 5,00 a menos e a 'Caixa – loja'
+       mostra a quebra; refazer com o valor certo faz a quebra sumir" com o extrato e a auditoria; três conferências =
+       três contas e dois estornos; a sobra; o cartão com diferença sem lançamento; o zero; a loja sem a "Caixa – loja"
+       com 422 e nada gravado; a chave fixa; a automática no `caixa.fechado`, o reenvio sem conta nova e a substituição
+       pela conferência; o `FINANCEIRO_PENDENTE` do caixa fechado pela conferência depois do cadastro; e a recusa de
+       dado do núcleo por um gatilho de teste, como no financeiro da venda: no ERP o refazer é 422 `financeiro_pendente`
+       com `nucleo_recusou` e nada muda; no retroativo o estorno da conta anterior volta junto com a conta recusada e o
+       alerta abre, e sem o gatilho o retroativo lança, fecha o alerta e grava o `atualizado_por_id`; no caixa o
+       fechamento fica aplicado, o alerta abre e a conferência lança depois).
 
 ## O que ainda não foi feito (Fase 0)
 

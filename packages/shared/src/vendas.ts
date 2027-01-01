@@ -1453,6 +1453,24 @@ export interface SessaoCaixaDetalhe extends SessaoCaixaResumo {
   motivoSemConferencia: string | null;
   /** Avisos que não impedem a conferência (eventos do turno em erro ou retidos, cálculo da nuvem diferente). */
   avisosConferencia: AvisoConferenciaCaixa[];
+  /**
+   * A quebra/sobra do dinheiro no financeiro (Fase 4, F4-B18; F4-Q4 = D297): as contas do fechamento que valem agora
+   * (a da conferência atual ou, antes dela, a automática do que o operador contou); as estornadas pelo refazer ficam
+   * fora. Vazio sem diferença no dinheiro ou com a integração do financeiro desligada.
+   */
+  quebraSobra: QuebraSobraDetalhe[];
+}
+
+/** Uma conta de quebra ou sobra de caixa (origem `fechamento_caixa`), com o link para o detalhe dela no ERP. */
+export interface QuebraSobraDetalhe {
+  id: string;
+  codigo: number;
+  /** `pagar` = quebra (faltou dinheiro); `receber` = sobra. */
+  tipo: 'receber' | 'pagar';
+  descricao: string;
+  valorTotal: string;
+  /** Lançada pelo que o operador contou no fechamento (`financeiro.lanca_quebra_automatica`), antes da conferência. */
+  automatica: boolean;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
