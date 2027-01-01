@@ -1106,7 +1106,39 @@ Ordem: F4-B12 → F4-B13 → F4-B14.
 **No dia do merge:** nada muda nas lojas: a chave `financeiro.integracao_ligada` nasce desligada (F4-Q6), e os handlers só geram o
 financeiro com ela ligada. O PDV instalado não muda (nenhum contrato novo, nenhum anúncio). **Para ligar depois** (checklist da fase,
 F4-B30): contas correntes da loja, cofre e adquirentes cadastradas; formas com a conta e o plano certos; a conta de destino da sangria; a
-chave ligada pelo dono; o retroativo rodado e conferido. Ordem: F4-B15 → F4-B15b → F4-B16 → F4-B17 → F4-B18 → F4-B19 → F4-B19b → F4-B20.
+chave ligada pelo dono; o retroativo rodado e conferido. Ordem: F4-B14b → F4-B15 → F4-B15b → F4-B16 → F4-B17 → F4-B18 → F4-B19 → F4-B19b → F4-B20.
+
+#### F4-B14b – A ação logo depois de gravar o documento novo (recebimento e transferência; ERP 13.3, 13.7)
+- **Tamanho:** P · **Rigor:** completo (grava e movimenta documento)
+- **Origem:** achado pelo Playwright `apps/erp-web/e2e/fluxo-recebimento.spec.ts` no fim do PR-34 (falha igual na `main` do
+  `89b158b`; o defeito vem da primeira versão da tela). No recebimento **novo**, o "Salvar e movimentar" grava o rascunho e troca a
+  rota de `/estoque/recebimentos/novo` para `/estoque/recebimentos/:id` **antes** de chamar o Movimentar. As duas rotas são elementos
+  diferentes do `cadastro()` (`rotas.tsx`), então o formulário é desmontado e montado de novo: o 422 do Movimentar com a pergunta
+  "Atualizar o preço de custo?" (D49), a confirmação do saldo, a recusa por lote e qualquer outro erro chegam à instância desmontada e
+  se perdem. O rascunho fica gravado, sem aviso, e só o segundo clique (já na rota `/:id`) movimenta. O "Salvar e enviar" da
+  **transferência nova** (`Transferencias.tsx`) tem o mesmo padrão: a recusa do Enviar (saldo insuficiente por item) se perde.
+- **O que fazer:** a ação (Movimentar, Enviar) e a pergunta ou a recusa dela ficam na tela que o usuário vê. A troca de rota do
+  documento novo continua (a tentativa seguinte não pode gravar um segundo rascunho), mas o que depende da resposta da ação não pode
+  ficar na instância que sai. Caminho sugerido (o implementador escolhe o que ficar mais simples e firme): trocar a rota com o pedido
+  da ação no `state` da navegação (como o `FormularioVenda`, que leva a `recusa` no `state`), e a instância nova, com o detalhe
+  carregado, faz a ação uma única vez (limpa o `state` antes, à prova do StrictMode e do voltar do navegador); ou fazer a ação antes
+  de trocar a rota e levar a pergunta ou a recusa, em objeto simples, no `state`. Conferir no ERP inteiro outros formulários com o
+  mesmo padrão (gravar o novo, trocar a rota e seguir com uma ação que pode perguntar ou recusar) e corrigir os que tiverem.
+- **Testes:** vitest do recebimento novo com o 422 do preço de custo (a pergunta aparece, "Sim, atualizar" movimenta uma vez só) e com
+  uma recusa qualquer (a mensagem aparece); o mesmo para o Enviar da transferência nova com a recusa do saldo; cada teste conferido
+  falhando sem a correção. O Playwright `fluxo-recebimento.spec.ts` (e o `fluxo-transferencia.spec.ts`) verde à mão com o Chromium da
+  sessão (`launchOptions.executablePath: '/opt/pw-browsers/chromium'` num config local fora do repositório).
+- **Fora:** API, PDV, migração. README do ERP › decisão nova.
+- **Feito (01/01/2027, PR-35; README do ERP › decisão 148; sem mudança na API, no PDV e no banco).** O segundo caminho:
+  a ação é feita na tela do `/novo` logo depois de gravar, e só então a rota troca (com `replace`) para a do rascunho,
+  levando a pergunta ou a recusa em objeto simples no `state` (`estadoComRecusa`, `componentes/recusaNaNavegacao.ts`); a
+  tela nova a trata pelo `useRecusaDaNavegacao` com o mesmo tratamento do erro da ação feita nela, uma vez, com o
+  registro já no formulário, e a tira do histórico. Assim a ação nunca é refeita pela navegação (nem pelo StrictMode,
+  nem pelo voltar do navegador). **Além do texto do plano:** a recusa (não a pergunta) avisa "Rascunho Nº N gravado; o
+  recebimento não foi movimentado" (ou "a transferência não foi enviada"), como a venda nova; e as rotas dos testes de
+  tela do recebimento e da transferência passaram a pôr o `/:id` sob o `ExigeIdValido`, como o `cadastro()` (com as duas
+  rotas no mesmo elemento, o vitest não desmontava o formulário e passava com o defeito). No resto do ERP, só a venda
+  nova tinha o padrão, e já levava a recusa do Finalizar no `state` (F3-B58).
 
 #### F4-B15 – O financeiro da venda: o gerador puro (ERP 14.10; SYNC 10.1, 10.2; PDV 16.14; D236)
 - **Tamanho:** M/G · **Rigor:** completo (dinheiro, grava documento)

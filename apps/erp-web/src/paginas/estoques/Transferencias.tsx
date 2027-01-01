@@ -62,6 +62,7 @@ import { FormularioEntidade } from '../../componentes/FormularioEntidade';
 import { formatarDecimal, textoDecimal } from '../../componentes/grade/decimal';
 import { GradeItens, type ColunaGrade } from '../../componentes/grade/GradeItens';
 import { Listagem, type ConfigListagem } from '../../componentes/listagem/Listagem';
+import { estadoComRecusa, useRecusaDaNavegacao } from '../../componentes/recusaNaNavegacao';
 import { SeletorProduto } from '../../componentes/seletores/SeletorProduto';
 import { errosDaApi } from '../../util/erros';
 import { formatarData, formatarDataHora } from '../../util/formato';
@@ -670,12 +671,9 @@ export function FormularioTransferencia() {
             setProcessando(false);
             return;
           }
-          // O rascunho novo já foi gravado: a tela passa a ser a dele antes de enviar (o envio recusado não deixa a
-          // tela em "novo", e a próxima tentativa não grava um segundo rascunho).
-          if (novo) {
-            form.resetDirty();
-            navigate(`${ROTA_TRANSFERENCIAS}/${d.id}`, { replace: true });
-          }
+          // O rascunho novo já foi gravado: enviado ou recusado, a tela passa a ser a dele (a próxima tentativa não
+          // grava um segundo rascunho). A troca de rota vem depois da resposta, com a recusa junto: feita antes, a
+          // recusa chegava à tela desmontada e se perdia (decisão 148).
           try {
             const e = await apiErp.post<TransferenciaDetalhe>(`/transferencias/${d.id}/enviar`, {
               versao: d.versao,
@@ -686,9 +684,21 @@ export function FormularioTransferencia() {
                 ? `Transferência Nº ${e.codigo} enviada e já recebida no destino (recebimento automático)`
                 : `Transferência Nº ${e.codigo} enviada: em trânsito até o destino receber`,
             );
+            if (novo) {
+              form.resetDirty();
+              navigate(`${ROTA_TRANSFERENCIAS}/${e.id}`, { replace: true });
+            }
           } catch (e) {
-            // A grade é a do rascunho gravado: os erros por item (saldo insuficiente) casam com as linhas.
-            aoErroAcao(e);
+            // A grade é a do rascunho gravado: os erros por item (saldo insuficiente) casam com as linhas, nesta tela
+            // ou na do rascunho novo (`useRecusaDaNavegacao`, abaixo).
+            if (!novo) aoErroAcao(e);
+            else {
+              notifications.show({
+                color: 'yellow',
+                message: `Rascunho Nº ${d.codigo} gravado; a transferência não foi enviada.`,
+              });
+              navigate(`${ROTA_TRANSFERENCIAS}/${d.id}`, { replace: true, state: estadoComRecusa(e) });
+            }
           } finally {
             setProcessando(false);
           }
@@ -867,6 +877,9 @@ export function FormularioTransferencia() {
       setProcessando(false);
     }
   }
+
+  // A recusa do envio do rascunho que o "Salvar e enviar" do novo acabou de gravar.
+  useRecusaDaNavegacao(!!t, aoErroAcao);
 
   if (c.naoEncontrado) return <NaoEncontrado inicio={ROTA_TRANSFERENCIAS} />;
 

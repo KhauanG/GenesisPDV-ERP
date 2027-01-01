@@ -3287,7 +3287,9 @@ repetir em várias linhas; o mesmo item (linha já gravada) não. Os totais grav
 | Código de barras/PIX | texto por parcela | N | — |
 
 **Botões**: **Novo**, **Salvar** (rascunho), **Salvar e movimentar** (efetiva), **Voltar**, **Estornar**,
-**Imprimir** (espelho do recebimento), **Histórico**.
+**Imprimir** (espelho do recebimento), **Histórico**. No recebimento **novo**, o "Salvar e movimentar" grava o rascunho e
+movimenta; movimentado ou não, a tela passa a ser a do rascunho gravado (a tentativa seguinte não grava outro), e a
+pergunta do preço de custo (D49) ou a recusa do Movimentar aparece nela (Fase 4, F4-B14b; README do ERP › decisão 148).
 
 ```mermaid
 stateDiagram-v2
@@ -3747,7 +3749,9 @@ tipo de estoque, data, motivo, observações e a NF-e de fora; a grade com produ
 quantidade, a quantidade **em embalagens** ("5 FD + 3 UN", pela embalagem de compra de maior fator) e, depois do envio,
 recebida, diferença e tratamento (a coluna de variação só com o PR-12). **Botões por situação e permissão**: Sugerir
 reposição (preenche a grade; com o destino fora dos estoques permitidos, a tela explica que a sugestão precisa ver o
-saldo do destino), Salvar e enviar, Receber (a conferência item a item, já com a enviada, e "Receber tudo como
+saldo do destino), Salvar e enviar (na transferência nova, grava o rascunho e envia; enviada ou não, a tela passa a ser
+a do rascunho gravado, com a recusa do Enviar, como o saldo insuficiente por item, nela: Fase 4, F4-B14b; README do ERP ›
+decisão 148), Receber (a conferência item a item, já com a enviada, e "Receber tudo como
 enviado"), Tratar diferença (por item, "Retornar à origem" ou "Baixar como perda"), Cancelar (o rascunho) ou Cancelar
 envio (em trânsito), a NF-e de fora depois do envio e o **Romaneio**. O alerta de transferência parada aberto aparece no
 topo. **Romaneio** pela impressão do navegador: o cabeçalho da empresa, a origem e o destino (estoque, loja com CNPJ e

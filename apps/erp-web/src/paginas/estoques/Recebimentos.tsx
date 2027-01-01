@@ -67,6 +67,7 @@ import { FormularioEntidade } from '../../componentes/FormularioEntidade';
 import { dataParaGrade, formatarDecimal, textoDecimal } from '../../componentes/grade/decimal';
 import { GradeItens, type ColunaGrade } from '../../componentes/grade/GradeItens';
 import { Listagem, type ConfigListagem } from '../../componentes/listagem/Listagem';
+import { estadoComRecusa, useRecusaDaNavegacao } from '../../componentes/recusaNaNavegacao';
 import { SeletorLoja } from '../../componentes/seletores/SeletorLoja';
 import { SeletorPessoa } from '../../componentes/seletores/SeletorPessoa';
 import { SeletorProduto } from '../../componentes/seletores/SeletorProduto';
@@ -956,8 +957,18 @@ export function FormularioRecebimento() {
     }
   }
 
-  /** Movimenta; a pergunta do preço de custo (D49) volta como 422 e abre o modal com os produtos. */
-  async function movimentar(d: RecebimentoDetalhe, atualizarPrecoCusto: boolean | null) {
+  /** O movimentar recusado: a pergunta do preço de custo (D49) volta como 422 e abre o modal com os produtos. */
+  function aoFalharMovimentar(d: RecebimentoDetalhe, e: unknown) {
+    const produtos = precosCustoDoErro(e);
+    if (produtos) setPerguntaCusto({ detalhe: d, produtos });
+    else aoErroAcao(e);
+  }
+
+  /**
+   * Movimenta. `novo` = o rascunho acabou de ser gravado na tela do `/novo`: a tela passa a ser a dele depois da resposta
+   * (decisão 148), e a pergunta ou a recusa vai junto na navegação (`useRecusaDaNavegacao`, abaixo).
+   */
+  async function movimentar(d: RecebimentoDetalhe, atualizarPrecoCusto: boolean | null, novo = false) {
     setProcessando(true);
     try {
       const m = await apiErp.post<RecebimentoDetalhe>(`/recebimentos/${d.id}/movimentar`, {
@@ -972,9 +983,13 @@ export function FormularioRecebimento() {
       );
       if (m.financeiro.conta) void queryClient.invalidateQueries({ queryKey: ['listagem', 'contas_pagar'] });
     } catch (e) {
-      const produtos = precosCustoDoErro(e);
-      if (produtos) setPerguntaCusto({ detalhe: d, produtos });
-      else aoErroAcao(e);
+      if (!novo) return aoFalharMovimentar(d, e);
+      if (!precosCustoDoErro(e))
+        notifications.show({
+          color: 'yellow',
+          message: `Rascunho Nº ${d.codigo} gravado; o recebimento não foi movimentado.`,
+        });
+      navigate(`${ROTA_RECEBIMENTOS}/${d.id}`, { replace: true, state: estadoComRecusa(e) });
     } finally {
       setProcessando(false);
     }
@@ -1010,14 +1025,11 @@ export function FormularioRecebimento() {
             const d = await gravarAntes();
             setProcessando(false);
             if (!d) return;
-            // O rascunho novo já foi gravado: a tela passa a ser a dele antes de movimentar, para o movimentar
-            // recusado (sem permissão de preço, lote, conflito, rede) não deixar a tela em "novo" e a próxima
-            // tentativa gravar um segundo rascunho com os mesmos itens.
-            if (novo) {
-              form.resetDirty();
-              navigate(`${ROTA_RECEBIMENTOS}/${d.id}`, { replace: true });
-            }
-            await movimentar(d, null);
+            // O rascunho novo já foi gravado: movimentado ou recusado (o preço de custo, sem permissão de preço,
+            // lote, conflito, rede), a tela passa a ser a dele, e a próxima tentativa não grava um segundo rascunho
+            // com os mesmos itens. A troca de rota vem depois da resposta, com a pergunta ou a recusa junto: feita
+            // antes, a resposta chegava à tela desmontada e se perdia (decisão 148).
+            await movimentar(d, null, novo);
           })();
         },
       }),
@@ -1070,6 +1082,9 @@ export function FormularioRecebimento() {
     setEstornando(false);
     negativo.limpar();
   }
+
+  // A pergunta ou a recusa do movimentar do rascunho que o "Salvar e movimentar" do novo acabou de gravar.
+  useRecusaDaNavegacao(!!r, (e) => aoFalharMovimentar(r!, e));
 
   if (c.naoEncontrado) return <NaoEncontrado inicio={ROTA_RECEBIMENTOS} />;
   const sujo = form.isDirty();

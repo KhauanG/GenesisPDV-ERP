@@ -3045,6 +3045,48 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
        do preço de custo; o "Gerar financeiro" da movimentada começando pelas duplicatas e o da conta toda cancelada; o
        estorno com a conta avisando e refazendo a listagem de Contas a pagar).
 
+### Fase 4 – PR-35 integração automática das vendas e do caixa
+
+148. **A ação logo depois de gravar o documento novo fica na tela que o usuário vê** (Fase 4, F4-B14b; ERP 13.3, 13.7;
+     sem mudança na API). O defeito veio da primeira versão das telas e foi achado pelo Playwright
+     `e2e/fluxo-recebimento.spec.ts` no fim do PR-34: no recebimento **novo**, o "Salvar e movimentar" gravava o rascunho
+     e trocava a rota de `/estoque/recebimentos/novo` para `/:id` **antes** de chamar o Movimentar. As duas rotas são
+     elementos diferentes do `cadastro()` (`rotas.tsx`: o `/:id` vai sob o `ExigeIdValido`), então o formulário desmonta
+     e monta de novo, e a resposta do Movimentar chegava à instância desmontada: a pergunta "Atualizar o preço de custo?"
+     (D49), a recusa por lote, a falta de permissão de preço e qualquer outro erro se perdiam, e o rascunho ficava gravado
+     sem aviso (só o segundo clique movimentava). O "Salvar e enviar" da transferência nova tinha o mesmo padrão (a
+     recusa do saldo insuficiente por item se perdia).
+     - **Agora** a ação é feita na tela do `/novo`, logo depois de gravar, e só então a rota troca para a do rascunho
+       gravado (`replace`: a tentativa seguinte não grava um segundo rascunho, como antes). Deu certo: a notificação de
+       sempre e a tela do documento movimentado ou enviado. Não deu: a pergunta ou a recusa vai no `state` da navegação
+       em objeto simples (`estadoComRecusa`, em `componentes/recusaNaNavegacao.ts`: o histórico copia o `state` por cópia
+       estruturada, e a classe `ErroRequisicao` não passaria), e a tela nova a trata pelo `useRecusaDaNavegacao` com o
+       **mesmo** tratamento do erro da ação feita nela (o erro refeito como `ErroRequisicao`): o modal do preço de custo
+       com o "Sim, atualizar" / "Não" que movimenta de novo, o alerta com a mensagem e os erros por item na grade (o 409
+       da transferência vai para o aviso de "outro usuário"). A recusa (não a pergunta) avisa também "Rascunho Nº N
+       gravado; o recebimento não foi movimentado" (ou "a transferência não foi enviada"), como a venda nova faz.
+     - O caminho foi o segundo do plano (fazer a ação antes de trocar a rota e levar a resposta), e não o de levar o
+       **pedido** da ação para a tela nova refazer: assim **a ação nunca é repetida** por causa da navegação. O efeito
+       repetido do StrictMode, o voltar e avançar do navegador e o recarregar da página só poderiam repetir o que a tela
+       mostra, e nem isso: a recusa é tratada uma vez por navegação (`tratada`), só quando o registro já está no
+       formulário (`pronto`, para os erros por campo não serem apagados pelo `setValues` do carregamento) e, lida, sai
+       do histórico (`navigate` com `state: null`, como a `recusa` do `FormularioVenda`). O gancho também aceita a recusa
+       que chega com a mesma instância montada (se um dia as duas rotas forem o mesmo elemento).
+     - **O ERP inteiro conferido**: só o recebimento e a transferência tinham o padrão (gravar o novo, trocar a rota e
+       seguir com uma ação que pode perguntar ou recusar). A venda nova já levava a recusa do Finalizar no `state`
+       (decisão 128, F3-B58); o orçamento, as contas, as pessoas, os produtos e o usuário (a senha
+       provisória fica na mesma tela antes de trocar a rota) só trocam a rota depois de gravar, sem ação depois; a NF-e
+       de fornecedor não tem "Novo" (nasce do XML) e o acerto de estoque só efetiva o gravado.
+     - Testes: `componentes/recusaNaNavegacao.test.tsx` (a tela nova trata o erro refeito uma vez, só pronta, e a recusa
+       sai do histórico; a mesma instância montada também a recebe; o erro sem classe vira `Error`);
+       `Recebimentos.test.tsx` › "novo: a pergunta do preço de custo (D49) do 'Salvar e movimentar' aparece no rascunho
+       gravado, e 'Sim' movimenta uma vez" e "novo: o movimentar recusado deixa a tela no rascunho gravado…" (que agora
+       confere a recusa **depois** da troca de rota); `Transferencias.test.tsx` › "novo: 'Salvar e enviar' com o saldo
+       insuficiente mostra a recusa no rascunho gravado…". As rotas dos dois testes passaram a pôr o `/:id` sob o
+       `ExigeIdValido`, como o `cadastro()`: com as duas rotas no mesmo elemento, o teste não desmontava o formulário e
+       passava com o defeito (foi o que escondeu o defeito até o Playwright). Cada teste foi conferido falhando sem a
+       correção. O Playwright `fluxo-recebimento.spec.ts` e o `fluxo-transferencia.spec.ts` ficaram verdes à mão.
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

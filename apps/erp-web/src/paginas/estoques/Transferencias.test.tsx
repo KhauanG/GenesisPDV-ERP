@@ -11,6 +11,7 @@ import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { Outlet } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ExigeIdValido } from '../../auth/RotaProtegida';
 import { ProvedorSessao, useSessao } from '../../auth/sessao';
 import { renderizarRotas, rotasSessao, simularApi } from '../../teste/utilidades';
 import {
@@ -227,7 +228,16 @@ function renderizar(url: string) {
             path: '/estoque/transferencias/:id/romaneio',
             element: comSessao(<RomaneioTransferenciaImpressao />),
           },
-          { path: '/estoque/transferencias/:id', element: comSessao(<FormularioTransferencia />) },
+          // Como o `cadastro()` de `rotas.tsx`: o `/:id` sob o `ExigeIdValido`, e a troca do `/novo` para ele monta o
+          // formulário de novo (decisão 148).
+          {
+            path: '/estoque/transferencias/:id',
+            element: comSessao(
+              <ExigeIdValido>
+                <FormularioTransferencia />
+              </ExigeIdValido>,
+            ),
+          },
         ],
       },
     ],
@@ -588,6 +598,159 @@ describe('telas da transferência (F2-B27)', () => {
     await waitFor(() =>
       expect(within(grade).getByLabelText('Quant. da linha 1')).toHaveAttribute('aria-invalid', 'true'),
     );
+  }, 30_000);
+
+  it('novo: "Salvar e enviar" com o saldo insuficiente mostra a recusa no rascunho gravado, e a nova tentativa não grava outro', async () => {
+    const usuario = userEvent.setup();
+    let recusar = true;
+    const { chamadas, router } = (() => {
+      const api = simularApi(
+        ...sessao(),
+        ...referencias(),
+        ({ url, metodo }) =>
+          metodo === 'POST' && url.pathname === '/api/transferencias'
+            ? { status: 201, corpo: detalhe() }
+            : undefined,
+        rotaDetalhe(() => detalhe()),
+        ({ url, metodo }) => {
+          if (metodo !== 'POST' || url.pathname !== `/api/transferencias/${TRANSF}/enviar`) return undefined;
+          if (recusar) {
+            recusar = false;
+            return {
+              status: 422,
+              corpo: {
+                codigo: 'REGRA_NEGOCIO',
+                mensagem: 'Saldo insuficiente na origem.',
+                campos: {
+                  'itens.0.quantidade': ['Saldo insuficiente de CERV PILSEN LT 350ML na origem: 40 UN'],
+                },
+              },
+            };
+          }
+          return { corpo: detalhe('em_transito') };
+        },
+      );
+      return { ...api, ...renderizar('/estoque/transferencias/novo') };
+    })();
+    await screen.findByRole('heading', { name: 'Nova transferência' });
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: /^Estoque de origem/ })).toHaveValue(
+        'CD - Estoque Ice Beer',
+      ),
+    );
+    await usuario.click(screen.getByRole('combobox', { name: /^Destino/ }));
+    const destinos = await screen.findByRole('listbox', { name: /^Destino/, hidden: true });
+    await usuario.click(within(destinos).getByRole('option', { name: /^Estoque Loja 2/, hidden: true }));
+    await usuario.type(screen.getByRole('textbox', { name: /^Motivo/ }), 'Reposição semanal');
+    const grade = screen.getByRole('table', { name: 'Itens da transferência' });
+    await usuario.type(within(grade).getByLabelText('Produto ou código de barras da linha 1'), 'pilsen');
+    await usuario.click(
+      await screen.findByRole(
+        'option',
+        { name: '11 - CERV PILSEN LT 350ML', hidden: true },
+        { timeout: 3000 },
+      ),
+    );
+    await usuario.type(within(grade).getByLabelText('Quant. da linha 1'), '60');
+    await usuario.click(screen.getByRole('button', { name: 'Salvar e enviar' }));
+    await usuario.click(await screen.findByRole('button', { name: 'Enviar' }));
+    // A tela já é a do rascunho gravado, e a recusa está nela, no alerta e no item (decisão 148).
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/estoque/transferencias/${TRANSF}`));
+    await screen.findByRole('heading', { name: 'Transferência Nº 7' });
+    expect(await screen.findByText('Saldo insuficiente na origem.')).toBeInTheDocument();
+    expect(
+      await screen.findByText('Rascunho Nº 7 gravado; a transferência não foi enviada.'),
+    ).toBeInTheDocument();
+    const gradeGravada = screen.getByRole('table', { name: 'Itens da transferência' });
+    await waitFor(() =>
+      expect(within(gradeGravada).getByLabelText('Quant. da linha 1')).toHaveAttribute(
+        'aria-invalid',
+        'true',
+      ),
+    );
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    // A nova tentativa envia o rascunho gravado: sem um segundo POST /transferencias (o modal da primeira já fechou).
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Enviar a transferência' })).not.toBeInTheDocument(),
+    );
+    await usuario.click(screen.getByRole('button', { name: 'Enviar' }));
+    const confirmar = await screen.findByRole('dialog', { name: 'Enviar a transferência' });
+    await usuario.click(within(confirmar).getByRole('button', { name: 'Enviar' }));
+    expect(await screen.findByText(/Transferência Nº 7 enviada: em trânsito/)).toBeInTheDocument();
+    expect(
+      chamadas.filter((c) => c.metodo === 'POST' && c.url.pathname === '/api/transferencias'),
+    ).toHaveLength(1);
+    expect(chamadas.filter((c) => c.url.pathname.endsWith('/enviar')).map((c) => c.corpo)).toEqual([
+      { versao: 3 },
+      { versao: 3 },
+    ]);
+  }, 30_000);
+
+  it('novo: "Salvar e enviar" que dá certo na primeira tentativa troca a rota para o documento enviado, sem outro rascunho', async () => {
+    const usuario = userEvent.setup();
+    // O GET do `/:id` (depois da troca de rota) devolve o que a API tem: o rascunho antes do envio, a enviada depois.
+    let atual = detalhe();
+    const { chamadas, router } = (() => {
+      const api = simularApi(
+        ...sessao(),
+        ...referencias(),
+        ({ url, metodo }) =>
+          metodo === 'POST' && url.pathname === '/api/transferencias'
+            ? { status: 201, corpo: detalhe() }
+            : undefined,
+        rotaDetalhe(() => atual),
+        ({ url, metodo }) => {
+          if (metodo !== 'POST' || url.pathname !== `/api/transferencias/${TRANSF}/enviar`) return undefined;
+          atual = detalhe('em_transito');
+          return { corpo: atual };
+        },
+      );
+      return { ...api, ...renderizar('/estoque/transferencias/novo') };
+    })();
+    await screen.findByRole('heading', { name: 'Nova transferência' });
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: /^Estoque de origem/ })).toHaveValue(
+        'CD - Estoque Ice Beer',
+      ),
+    );
+    await usuario.click(screen.getByRole('combobox', { name: /^Destino/ }));
+    const destinos = await screen.findByRole('listbox', { name: /^Destino/, hidden: true });
+    await usuario.click(within(destinos).getByRole('option', { name: /^Estoque Loja 2/, hidden: true }));
+    await usuario.type(screen.getByRole('textbox', { name: /^Motivo/ }), 'Reposição semanal');
+    const grade = screen.getByRole('table', { name: 'Itens da transferência' });
+    await usuario.type(within(grade).getByLabelText('Produto ou código de barras da linha 1'), 'pilsen');
+    await usuario.click(
+      await screen.findByRole(
+        'option',
+        { name: '11 - CERV PILSEN LT 350ML', hidden: true },
+        { timeout: 3000 },
+      ),
+    );
+    await usuario.type(within(grade).getByLabelText('Quant. da linha 1'), '20');
+    await usuario.click(screen.getByRole('button', { name: 'Salvar e enviar' }));
+    await usuario.click(await screen.findByRole('button', { name: 'Enviar' }));
+    // O sucesso também troca a rota (o `navigate` depois do `depoisDaAcao`, decisão 148): sem ele, a tela ficava no
+    // `/novo`, e o próximo "Salvar" gravava uma segunda transferência com os mesmos itens.
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/estoque/transferencias/${TRANSF}`));
+    expect(router.state.location.state).toBeNull();
+    expect(await screen.findByText(/Transferência Nº 7 enviada: em trânsito/)).toBeInTheDocument();
+    await screen.findByRole('heading', { name: 'Transferência Nº 7' });
+    expect(
+      await screen.findByText(/^Em trânsito: a mercadoria saiu da origem e ainda não entrou no destino/),
+    ).toBeInTheDocument();
+    // Sem "Salvar e enviar" nem "Enviar" (o do modal de confirmação, fechando, fora da conta).
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Enviar a transferência' })).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByRole('button', { name: 'Salvar e enviar' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Enviar' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/gravado; a transferência não foi enviada/)).not.toBeInTheDocument();
+    expect(
+      chamadas.filter((c) => c.metodo === 'POST' && c.url.pathname === '/api/transferencias'),
+    ).toHaveLength(1);
+    expect(chamadas.filter((c) => c.url.pathname.endsWith('/enviar')).map((c) => c.corpo)).toEqual([
+      { versao: 3 },
+    ]);
   }, 30_000);
 
   it('em trânsito na loja: o alerta parado, Receber com diferença e o aviso da divergência', async () => {
