@@ -380,6 +380,18 @@ export interface PagamentoVendaDetalhe {
   vencimentos: ParcelaVendaDetalhe[];
 }
 
+/** Uma conta do financeiro gerada para a venda (F4-B15b), com o link para o detalhe dela no ERP. */
+export interface ContaDaVendaDetalhe {
+  id: string;
+  codigo: number;
+  /** `receber` (a do pagamento e a da gorjeta a repassar) ou `pagar` (a despesa da baixa interna). */
+  tipo: 'receber' | 'pagar';
+  descricao: string;
+  valorTotal: string;
+  /** O pagamento da venda que a conta cobre (`null` na da baixa interna, que junta os pagamentos). */
+  pagamentoVendaId: string | null;
+}
+
 export interface VendaDetalhe {
   id: string;
   numero: number;
@@ -446,6 +458,14 @@ export interface VendaDetalhe {
    * dobro) e o `BAIXA_INTERNA_MISTURADA` (crítico, F3-B51; D233), abertos primeiro.
    */
   alertas: AlertaVendasErp[];
+  /**
+   * As contas que a integração do financeiro gerou para a venda (F4-B15b): as de origem `venda` (a do pagamento e a da
+   * gorjeta) e a da baixa interna, mais a conta de outra venda religada a um pagamento desta (o pagamento transferido).
+   * Vazio com a integração desligada ou o financeiro pendente (o alerta `FINANCEIRO_PENDENTE` diz por quê). Só as que
+   * a sessão pode ver: as a receber com `contas_receber.ver`, as a pagar com `contas_pagar.ver`, e a da baixa interna
+   * (o valor dela é o custo da venda) também com `vendas.ver_lucro`.
+   */
+  contas: ContaDaVendaDetalhe[];
   /** `null` sem `vendas.ver_lucro` (ERP 15.4.2, aba Financeiro: custo, lucro R$ e margem %). */
   lucro: { custo: string; lucro: string; margemPct: string | null } | null;
   /**
@@ -732,6 +752,8 @@ export const RECUSAS_FINALIZAR_VENDA = [
   'frete_obrigatorio',
   'forma_exige_cliente',
   'sem_estoque',
+  /** F4-B15b: o financeiro da venda não fecha (a forma sem conta corrente ou sem plano…); `detalhes.pendencias`. */
+  'financeiro_pendente',
 ] as const;
 export type RecusaFinalizarVenda = (typeof RECUSAS_FINALIZAR_VENDA)[number];
 
@@ -749,8 +771,8 @@ export interface FaltaEstoqueFinalizar {
 
 /**
  * Aviso do Finalizar (não impede, D246): `limite_credito` — o valor a prazo da venda passa do limite de crédito do
- * cliente, ou o cliente está bloqueado para o crédito. Até a Fase 4 só avisa: ainda não há contas a receber para somar
- * o que o cliente já deve.
+ * cliente, ou o cliente está bloqueado para o crédito. Até o F4-B24 (D304) só avisa, sem somar o que o cliente já deve
+ * (as contas a receber da venda nascem desde o F4-B15b, com a integração do financeiro ligada).
  */
 export interface AvisoFinalizarVenda {
   codigo: 'limite_credito';

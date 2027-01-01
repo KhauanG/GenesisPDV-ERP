@@ -1229,6 +1229,24 @@ chave ligada pelo dono; o retroativo rodado e conferido. Ordem: F4-B14b → F4-B
   ligada e o financeiro nasce).
 - **Pronto:** uma venda de cartão em 3× vira três parcelas a receber da adquirente com a taxa; uma "Avarias" vira despesa pelo custo.
 - **Depende de:** F4-B15, F4-B5, F4-B7.
+- **Feito (01/01/2027, PR-35; README da API › decisão 323, do ERP › decisão 149; sem migração, sem mudança no PDV nem no
+  `Esquema.g.cs`).** Um caminho só para os três que chamam (`aplicarFinanceiroDaVenda` em
+  `apps/api/src/financeiro/integracao/aplicar.ts`: o push, o ERP e, no F4-B19, o retroativo), que lê o contexto do
+  gerador (inclusive o `pagamentosTransferidos` e o `contasDosOriginais`) e aplica pelo núcleo no savepoint
+  `financeiro_venda`; a recusa de dado no meio vira a pendência `nucleo_recusou`. **Além do texto:** o
+  `FINANCEIRO_PENDENTE` não tem "Ciente" (fecha sozinho quando o financeiro é gerado; `ALERTAS_DA_VENDA` no detalhe,
+  `ALERTAS_PAINEL_VENDAS` no Dashboard com o link à venda); o detalhe da venda traz `contas` (as geradas e as religadas)
+  e a aba Financeiro as mostra com o link; a coerência das marcas vale na criação (zod) e, na alteração, só no campo que
+  mudou ou quando o tipo muda (a forma antiga incoerente continua editável nos outros campos); o `baixarParcela` aceita a
+  baixa sem conta corrente da conta de origem `baixa_interna`, só pela integração. A base de cada conta é o valor do
+  pagamento (já sem troco, decisão 322); o troco de outra forma fica como anotação para o F4-B16. **Não entrou (de outros
+  blocos):** o bloqueio do limite de crédito (F4-B24; os textos da venda do ERP dizem que ele só avisa), o estorno do
+  cancelamento e da devolução (F4-B17; os textos de `CancelarVenda`, `DevolverVenda` e do caixa sobre a devolução
+  continuam), o botão "Ligar" e o retroativo na tela (F4-B19) e o `VERSAO_PDV_DA_CHAVE` (F4-B29). A matriz de
+  compatibilidade roda com a chave ligada: o `servidor.ts` do e2e a liga antes de qualquer terminal, com o cadastro
+  conferido (a "Caixa – loja" das lojas, o plano e a conta corrente das formas) e as quitadas `por_venda`
+  (`ligarFinanceiro`), e o `conferir-compatibilidade.ts` recusa a tag cujas vendas não geraram conta ou ficaram com o
+  `FINANCEIRO_PENDENTE`; a rodada completa dela é a do `scripts/verificar-local.sh` antes do PR.
 
 #### F4-B16 – Consolidação por sessão, conta complementar, abertura, sangria e reforço (ERP 14.10; SYNC 10.3; D8)
 - **Tamanho:** G · **Rigor:** completo (dinheiro, sincronização)

@@ -3087,6 +3087,26 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
        passava com o defeito (foi o que escondeu o defeito até o Playwright). Cada teste foi conferido falhando sem a
        correção. O Playwright `fluxo-recebimento.spec.ts` e o `fluxo-transferencia.spec.ts` ficaram verdes à mão.
 
+149. **O financeiro da venda no ERP** (Fase 4, F4-B15b; ERP 14.10; README da API › decisão 323).
+     - **As contas da venda**: a aba Financeiro do detalhe (`Vendas.tsx`) ganha o bloco "Contas no financeiro"
+       (`VendaDetalhe.contas`), uma linha por conta gerada ou religada ("A receber nº 42 · descrição · valor"), com o link
+       para a conta em Contas a receber ou a pagar (`ROTA_CONTAS`); sem contas (a integração desligada, a venda de antes
+       dela ou pendente), o bloco não aparece. A API só manda as contas que o usuário pode ver (a receber com "Contas a
+       receber: Ver"; a da baixa interna, cujo valor é o custo, com "Contas a pagar: Ver" e "Vendas: Ver lucro"; README
+       da API › decisão 323), então o link nunca leva a uma tela que ele não abre. O texto do formulário da venda (`FormularioVenda.tsx`) deixa de dizer que
+       as contas chegam "com o financeiro (Fase 4)" e diz o que acontece ao finalizar com a integração ligada. A recusa
+       `financeiro_pendente` da finalização (422) chega pela mensagem da API, que diz qual cadastro corrigir.
+     - **O `FINANCEIRO_PENDENTE` sem "Ciente"**: o alerta aparece no detalhe da venda e no painel do Dashboard (com o link
+       à venda), mas fecha sozinho quando o financeiro é gerado; por isso o bloco de alertas (`AlertasVendas.tsx`) só
+       oferece o "Ciente" aos tipos de `ALERTAS_CIENTE_VENDAS`, e o fechado aparece como "Resolvido".
+     - **As marcas da forma usada**: em Formas de pagamento, a forma já usada em venda deixa desabilitadas, com a
+       explicação (`MENSAGEM_MARCA_FORMA_USADA`), "Venda a prazo", "Crédito funcionário" e "É boleto" (aba Uso no PDV) e
+       "Lança quitada" (aba Financeiro), como o tipo (decisão 123); as outras marcas continuam editáveis. A coerência do
+       tipo (a prazo só em crediário, crédito do funcionário e boleto) vem do zod do shared na criação e da API na
+       alteração, no campo.
+     - Testes: `Vendas.test.tsx` (o alerta sem "Ciente" e as contas com o link; sem contas, sem o bloco) e
+       `FormasPagamento.test.tsx` (as marcas desabilitadas na forma usada e editáveis na nunca usada).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

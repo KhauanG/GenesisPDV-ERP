@@ -1,4 +1,4 @@
-import { alterarFormaPagamentoSchema } from '@genesis/shared';
+import { alterarFormaPagamentoSchema, MENSAGEM_MARCA_FORMA_USADA } from '@genesis/shared';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -338,7 +338,24 @@ describe('<FormularioFormaPagamento> – baixa interna (F3-B51; README do ERP �
     expect(screen.getByText(/já foi usada em venda: o tipo não muda mais/)).toBeInTheDocument();
   });
 
-  it('forma nunca usada: o tipo continua editável', async () => {
+  it('forma já usada em venda: as marcas do financeiro ficam desabilitadas, com a explicação (F4-B15b)', async () => {
+    const u = userEvent.setup();
+    abrir({ usadaEmVenda: true });
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: /^Descrição( \*)?$/ })).toHaveValue('Avarias'),
+    );
+    await u.click(screen.getByRole('tab', { name: /Uso no PDV/ }));
+    for (const rotulo of [/^Venda a prazo/, /^Crédito funcionário/, /^É boleto/])
+      expect(screen.getByRole('checkbox', { name: rotulo })).toBeDisabled();
+    // As outras marcas continuam editáveis.
+    expect(screen.getByRole('checkbox', { name: /^Usa no PDV/ })).not.toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: /^Exige pessoa/ })).not.toBeDisabled();
+    expect(screen.getAllByText(MENSAGEM_MARCA_FORMA_USADA)).toHaveLength(3);
+    await u.click(screen.getByRole('tab', { name: /Financeiro/ }));
+    expect(screen.getByRole('switch', { name: /^Lança quitada/ })).toBeDisabled();
+  }, 30_000);
+
+  it('forma nunca usada: o tipo e as marcas continuam editáveis', async () => {
     abrir({ usadaEmVenda: false });
     const tipo = await screen.findByRole('combobox', { name: /^Tipo da forma/ });
     await waitFor(() =>
@@ -346,7 +363,10 @@ describe('<FormularioFormaPagamento> – baixa interna (F3-B51; README do ERP �
     );
     expect(tipo).not.toBeDisabled();
     expect(screen.queryByText(/já foi usada em venda/)).not.toBeInTheDocument();
-  });
+    await userEvent.setup().click(screen.getByRole('tab', { name: /Uso no PDV/ }));
+    expect(screen.getByRole('checkbox', { name: /^Venda a prazo/ })).not.toBeDisabled();
+    expect(screen.queryByText(MENSAGEM_MARCA_FORMA_USADA)).not.toBeInTheDocument();
+  }, 30_000);
 
   it('ativar com caixa antigo na loja: erro no Ativa e a lista dos caixas desatualizados', async () => {
     const u = userEvent.setup();

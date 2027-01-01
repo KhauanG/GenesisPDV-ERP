@@ -46,6 +46,7 @@ import { Historico } from '../../componentes/FormularioEntidade';
 import { formatarDecimal } from '../../componentes/grade/decimal';
 import { Listagem, type ConfigListagem, type FiltroListagem } from '../../componentes/listagem/Listagem';
 import { formatarData, formatarDataHora, formatarInteiro } from '../../util/formato';
+import { ROTA_CONTAS } from '../financeiro/contas-comum';
 import { ListaAlertasVendas } from './AlertasVendas';
 import { ModalCancelarVenda } from './CancelarVenda';
 import { ModalDevolverVenda } from './DevolverVenda';
@@ -663,6 +664,20 @@ export function DetalheVenda() {
                 </Table.Tbody>
               </Table>
             </Table.ScrollContainer>
+            {v.contas.length > 0 && (
+              <Bloco titulo="Contas no financeiro">
+                <Stack gap={4} data-testid="contas-da-venda">
+                  {v.contas.map((c) => (
+                    <Text size="sm" key={c.id}>
+                      <Anchor component={Link} to={`${ROTA_CONTAS[c.tipo]}/${c.id}`} size="sm">
+                        {c.tipo === 'receber' ? 'A receber' : 'A pagar'} nº {c.codigo}
+                      </Anchor>{' '}
+                      · {c.descricao} · {reais(c.valorTotal)}
+                    </Text>
+                  ))}
+                </Stack>
+              </Bloco>
+            )}
             <SimpleGrid cols={{ base: 1, md: 2 }}>
               <Bloco titulo="Totais">
                 <Campo rotulo="Subtotal">{reais(v.subtotalBruto)}</Campo>

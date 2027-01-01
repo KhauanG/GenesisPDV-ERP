@@ -17,6 +17,7 @@ import { lerConfiguracoes } from '../configuracoes/valores.js';
 import { parcelasVenda } from '../database/empresa/schema/index.js';
 import { compensarDefinir } from '../estoques/compensacao.js';
 import { lancarDocumento, lerCadastrosEstoque, type MovimentoDoDocumento } from '../estoques/movimentos.js';
+import { aplicarFinanceiroDaVenda, resumoFinanceiroDaVenda } from '../financeiro/integracao/aplicar.js';
 import { gravarAlerta } from '../sync/handlers/comum.js';
 import { ALERTA_ESTOQUE_NEGATIVO, relevanciaCompraNaLoja } from '../sync/handlers/vendas.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
@@ -63,20 +64,24 @@ import {
  *   negativo recusa com a lista (`sem_estoque`, a transação inteira volta); sem ela, finaliza e abre o
  *   `ESTOQUE_NEGATIVO` como a venda do caixa;
  * - **custo e comissão** pelas mesmas contas do caixa (`custoDosItens`, `custoDosComplementos`, `comissoesDosItens`);
- * - **pagamentos e parcelas** (F3-Q41 (A)): os pagamentos vivos passam a `aprovado`; as parcelas ficam gravadas, sem
- *   contas a receber (a Fase 4 as gera das vendas antigas). Os vencimentos editáveis são da tela (F3-B58, com
- *   `vendas.gera_datas_parcelamento`); o servidor só completa o que faltar: a forma a prazo que chega sem vencimentos
- *   ganha os mensais a partir do dia da venda quando a chave está ligada (escolha técnica, README › decisão 284);
+ * - **pagamentos e parcelas** (F3-Q41 (A)): os pagamentos vivos passam a `aprovado`; as parcelas ficam gravadas, e
+ *   as contas a receber saem delas no financeiro (abaixo; as das vendas de antes da integração, o retroativo F4-B19).
+ *   Os vencimentos editáveis são da tela (F3-B58, com `vendas.gera_datas_parcelamento`); o servidor só completa o que
+ *   faltar: a forma a prazo que chega sem vencimentos ganha os mensais a partir do dia da venda quando a chave está
+ *   ligada (escolha técnica, README › decisão 284);
  * - **o cabeçalho** por último (as linhas mudam com a venda ainda aberta): `finalizada`, `finalizada_em` e o
  *   `dia_operacional` pelo fuso e pelo corte da loja, e o `custo_total`;
+ * - **o financeiro** (F4-B15b; ERP 14.10), com `financeiro.integracao_ligada`: o mesmo gerador do caixa
+ *   (`aplicarFinanceiroDaVenda`), sempre `por_venda` (o dinheiro na "Caixa – loja"); a pendência (a forma sem conta
+ *   corrente ou sem plano…) recusa com 422 `financeiro_pendente` e a transação inteira volta (a venda não finaliza);
  * - **a relevância `compra`** do cliente na loja da venda (MD 3.5.4, "comprou na loja"; `relevanciaCompraNaLoja`, a
  *   mesma do caixa com a loja explícita): a linha é da loja, não do caixa, e leva a pessoa ao espelho de todos os
  *   caixas dela no fluxo `pessoas` (a 7300001 já está presa). Sem isso, o cliente cadastrado no ERP que só compra pela
  *   venda do ERP não chegaria ao balcão, e o caixa faria um cadastro rápido duplicado;
  * - **a auditoria** `efetivar`, com o resumo e o formulário (só registro: o detalhe devolve o `formularioRascunho` só
  *   no rascunho, que é quem a tela reabre para editar);
- * - **o aviso** do limite de crédito (só avisa até a Fase 4: ainda não há contas a receber para somar o que o cliente
- *   deve).
+ * - **o aviso** do limite de crédito (só avisa até o F4-B24, D304, que passa a bloquear e a somar o que o cliente já
+ *   deve nas contas a receber que o financeiro da venda gera desde o F4-B15b).
  *
  * Só as linhas vivas (`excluido_em is null`) entram: o rascunho reaproveita a posição e deixa a linha que sobrou
  * excluída. A venda do ERP não grava a `vendas_status_pdv`: a projeção é por caixa, e nenhum caixa lê o caixa 0.
@@ -254,8 +259,9 @@ async function faltasDeEstoque(
 export const parcelasMensais = parcelasMensaisVenda;
 
 /**
- * O aviso do limite de crédito (D246; só avisa até a Fase 4): o cliente bloqueado para o crédito, ou o valor a prazo da
- * venda acima do limite dele (`limite_compras`; nulo = `financeiro.limite_credito_padrao`; R$ 0,00 = sem crediário).
+ * O aviso do limite de crédito (D246; só avisa até o F4-B24, D304): o cliente bloqueado para o crédito, ou o valor a
+ * prazo da venda acima do limite dele (`limite_compras`; nulo = `financeiro.limite_credito_padrao`; R$ 0,00 = sem
+ * crediário).
  */
 export async function avisoLimiteCredito(
   tx: DbEmpresa,
@@ -287,7 +293,7 @@ export async function avisoLimiteCredito(
     codigo: 'limite_credito',
     mensagem: `O valor a prazo (${reais(decTexto(aPrazo, 2))}) passa do limite de crédito do cliente (${reais(limite)}). ${
       momento === 'previa' ? 'A venda pode ser finalizada' : 'A venda foi registrada'
-    }; o limite só avisa até o financeiro (Fase 4), que soma o que ele já deve.`,
+    }; por enquanto o limite só avisa, sem somar o que ele já deve.`,
   };
 }
 
@@ -528,7 +534,7 @@ export async function finalizarVendaErp(
        where id = ${item.id}`);
   }
 
-  // F3-Q41 (A): os pagamentos vivos aprovados e as parcelas gravadas (sem contas a receber até a Fase 4).
+  // F3-Q41 (A): os pagamentos vivos aprovados e as parcelas gravadas (as contas a receber, do financeiro abaixo).
   await tx.execute(sql`
     update pagamentos_venda set status = 'aprovado'
      where venda_id = ${vendaId} and excluido_em is null`);
@@ -560,6 +566,24 @@ export async function finalizarVendaErp(
            dia_operacional = ${dia}::date, custo_total = ${custos.total}, atualizado_por_id = ${sessao.usuarioId}
      where id = ${vendaId}`);
 
+  // F4-B15b (ERP 14.10): o financeiro pelo mesmo gerador do caixa, sempre por venda (a venda do ERP não tem sessão; o
+  // dinheiro vai à "Caixa – loja"). A pendência recusa com 422 e a transação inteira volta: a venda não finaliza sem o
+  // financeiro (ao contrário do caixa, aqui quem finaliza está olhando e corrige o cadastro antes).
+  const financeiro = await aplicarFinanceiroDaVenda(tx, vendaId, {
+    canal: 'erp',
+    origem: ctx.origem,
+    inconsistente: false,
+    alertar: false,
+  });
+  if (financeiro.situacao === 'pendente')
+    throw regra(
+      `O financeiro da venda não pode ser gerado: ${[...new Set(financeiro.pendencias.map((p) => p.mensagem))].join(' ')} Corrija o cadastro e finalize de novo.`.slice(
+        0,
+        1000,
+      ),
+      { codigo: 'financeiro_pendente', pendencias: financeiro.pendencias },
+    );
+
   // MD 3.5.4: a relevância `compra` é da loja da venda e desce a todos os caixas dela (a 7300001 já está presa).
   const relevancia = dados.clienteId
     ? await relevanciaCompraNaLoja(tx, v.lojaId, dados.clienteId, agora.toISOString())
@@ -589,6 +613,7 @@ export async function finalizarVendaErp(
       estoque_negativo: negativos.length,
       avisos: avisos.map((a) => a.codigo),
       ...(relevancia ? { relevancia_compra: relevancia } : {}),
+      ...resumoFinanceiroDaVenda(financeiro),
       ...resumoAuditoria(r, dados),
     },
   });

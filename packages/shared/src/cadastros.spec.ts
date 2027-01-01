@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   ACOES_ATALHO_ESSENCIAIS,
   criarFormaPagamentoSchema,
+  incoerenciasMarcasForma,
+  TIPOS_FORMA_A_PRAZO,
   criarLojaSchema,
   criarPessoaSchema,
   decimal,
@@ -155,6 +157,26 @@ describe('schemas de cadastro', () => {
     expect(criarFormaPagamentoSchema.parse({ descricao: 'X', meioPagamentoFiscal: '01' }).lojaIds).toEqual(
       [],
     );
+  });
+
+  it('forma de pagamento (F4-B15b): as marcas coerentes com o tipo; a prazo só nos três tipos de crédito', () => {
+    const base = { descricao: 'Fiado', meioPagamentoFiscal: '05', exigePessoa: true, lancaQuitada: false };
+    const campos = (v: Record<string, unknown>) =>
+      criarFormaPagamentoSchema.safeParse({ ...base, ...v }).error?.issues.map((i) => i.path[0]) ?? [];
+    expect(campos({ tipoForma: 'outros', aPrazo: true })).toEqual(['aPrazo']);
+    expect(campos({ tipoForma: 'crediario', creditoFuncionario: true })).toEqual(['creditoFuncionario']);
+    expect(campos({ tipoForma: 'crediario', eBoleto: true })).toEqual(['eBoleto']);
+    for (const tipoForma of TIPOS_FORMA_A_PRAZO) expect(campos({ tipoForma, aPrazo: true })).toEqual([]);
+    expect(campos({ tipoForma: 'credito_funcionario', creditoFuncionario: true })).toEqual([]);
+    expect(campos({ tipoForma: 'boleto', eBoleto: true, aPrazo: true })).toEqual([]);
+    expect(
+      incoerenciasMarcasForma({
+        tipoForma: 'outros',
+        aPrazo: false,
+        creditoFuncionario: false,
+        eBoleto: false,
+      }),
+    ).toEqual({});
   });
 
   it('loja: depósito não usa PDV; NFC-e exige IE; loja de treino só não fiscal (O10)', () => {

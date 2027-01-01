@@ -16,7 +16,8 @@
  * (F3-B53: a lata da promoção, as chaves `pdv.promocoes` e `pdv.vasilhame_comodato` ligadas e a forma "Avarias" ativa,
  * todas pelas rotas do ERP antes de qualquer terminal, como o dono faria) e o da R5 (F3-B65: a chave `pdv.orcamento_pdv`
  * ligada, que liga também o F9 da empresa, e os orçamentos reservado, convertido e excluído que o servidor semeia quando
- * o primeiro terminal do caixa 01 entra em desativação, `vigiarOrcamentosR5`). O estado
+ * o primeiro terminal do caixa 01 entra em desativação, `vigiarOrcamentosR5`) e, desde o F4-B15b, a integração do
+ * financeiro ligada com o cadastro conferido (`ligarFinanceiro`). O estado
  * (URL, empresa, credenciais do ERP, PIN, ids) vai para `E2E_ESTADO` só depois que tudo está pronto: o teste do PDV
  * espera o arquivo aparecer, com o formato conferido contra o exemplo versionado `estado.exemplo.json` (o mesmo que o
  * `EstadoE2ETests` do PDV lê). O bloco de 1.000 códigos fica sob uma trava consultiva até o fim do processo; ao receber
@@ -31,7 +32,13 @@
  */
 import { randomInt } from 'node:crypto';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { calcularDvGtin, completarCnpj, criarEmpresaSchema, montarCodigoVale } from '@genesis/shared';
+import {
+  CHAVE_INTEGRACAO_LIGADA,
+  calcularDvGtin,
+  completarCnpj,
+  criarEmpresaSchema,
+  montarCodigoVale,
+} from '@genesis/shared';
 import { criarAplicacao } from '../../src/app.js';
 import { carregarConfiguracao } from '../../src/config/configuracao.js';
 import { garantirBanco, migrarControle, seedControle } from '../../src/database/migracoes/controle.js';
@@ -482,6 +489,11 @@ async function preparar(): Promise<void> {
   // abriria em toda venda dos outros roteiros). Os orçamentos nos outros estados entram depois (`vigiarOrcamentosR5`).
   await chamar('PUT', '/api/configuracoes', { valores: { 'pdv.orcamento_pdv': true } }, admin);
 
+  // O financeiro da venda (F4-B15b; plano da Fase 4 › F4-B15b, "a matriz de compatibilidade inteira"): a integração
+  // ligada antes de qualquer terminal, com o cadastro conferido, para o PDV desta árvore e o das tags venderem com
+  // ela e o `conferir-compatibilidade.ts` conferir que as contas nasceram (`ligarFinanceiro`).
+  await ligarFinanceiro(chamar, admin, empresa.nomeBanco, [lojaId, loja2Id]);
+
   const estado = {
     api: `${base}/`,
     codigoEmpresa: empresa.codigo,
@@ -763,6 +775,59 @@ async function semearR3(
 }
 
 type Chamar = <T>(metodo: string, rota: string, corpo?: unknown, token?: string) => Promise<T>;
+
+/**
+ * A integração do financeiro ligada no e2e (F4-B15b; README da API › decisão 323), com o checklist do cadastro que o
+ * dono confere antes de ligar: a "Caixa – loja" das duas lojas (o `criarLoja` entra direto no banco, sem a pós-migração
+ * que a cria, F4-B5), o plano "Vendas no PDV" nas formas sem plano (a "Avarias" já vem com o dela do seed) e uma conta
+ * corrente nas que não têm (a adquirente no cartão e no vale-alimentação, a conta do banco nas outras; a forma `vale`
+ * e a baixa interna não lançam com conta). A consolidação das quitadas `por_venda` (antes de ligar: depois ela congela)
+ * faz também o dinheiro gerar a conta quitada na "Caixa – loja" a cada venda, e o PDV das tags mais antigas, que só
+ * vende em dinheiro, exercita o financeiro. As duas chaves pela rota do ERP, como o dono faria; a ligada desce ao caixa
+ * (o PDV instalado ignora a chave que não conhece). Com o cadastro completo, nenhuma venda do e2e fica pendente.
+ */
+async function ligarFinanceiro(chamar: Chamar, admin: string, banco: string, lojas: string[]): Promise<void> {
+  for (const [n, loja] of lojas.entries())
+    await consultar(
+      banco,
+      `insert into contas_correntes (descricao, tipo, loja_id, data_saldo, chave_sistema)
+       select $1, 'caixa', $2::uuid, '2020-01-01', 'caixa_loja:' || $2::text
+        where not exists (select 1 from contas_correntes where chave_sistema = 'caixa_loja:' || $2::text)`,
+      [`Caixa – Loja ${n + 1}`, loja],
+    );
+  const conta = async (descricao: string, tipo: string) =>
+    (
+      (await consultar<{ id: string }>(
+        banco,
+        `insert into contas_correntes (descricao, tipo, banco_codigo, data_saldo)
+         values ($1, $2, '001', '2020-01-01') returning id`,
+        [descricao, tipo],
+      )) as [{ id: string }]
+    )[0].id;
+  const adquirente = await conta('Adquirente do e2e', 'adquirente');
+  const bancoE2e = await conta('Banco do e2e', 'conta_corrente');
+  await consultar(
+    banco,
+    `update formas_pagamento
+        set plano_contas_id = (select id from planos_contas where chave_sistema = 'vendas_pdv' and excluido_em is null)
+      where plano_contas_id is null and excluido_em is null`,
+  );
+  await consultar(
+    banco,
+    `update formas_pagamento
+        set conta_corrente_id = case when tipo_forma in ('cartao_credito', 'cartao_debito', 'vale_alimentacao',
+                                                         'vale_refeicao') then $1::uuid else $2::uuid end
+      where conta_corrente_id is null and excluido_em is null and tipo_forma not in ('vale', 'consumo_interno')`,
+    [adquirente, bancoE2e],
+  );
+  await chamar(
+    'PUT',
+    '/api/configuracoes',
+    { valores: { 'financeiro.consolidar_vendas_quitadas': 'por_venda' } },
+    admin,
+  );
+  await chamar('PUT', '/api/configuracoes', { valores: { [CHAVE_INTEGRACAO_LIGADA]: true } }, admin);
+}
 
 /**
  * O catálogo e as chaves do ensaio da R4 (F3-B53), pelas rotas do ERP: a lata "CERV R4" (R$ 6,00, com o saldo para a

@@ -7,13 +7,19 @@
  * R5 (F3-B65), o orçamento desce nos quatro estados (aberto, reservado, convertido e excluído; `servidor.ts ›
  * vigiarOrcamentosR5`): confere que os quatro existem antes dos cursores. Os mínimos contam só as linhas criadas até a
  * semeadura da R5 (a última do `servidor.ts`): desde a tag 0.15.0, o roteiro da própria tag cria promoção e vales
- * (`ReleaseR4E2ETests`) depois do último heartbeat do terminal que os criou, e essas linhas não são da semeadura. Só
- * imprime versões e cursores (dados inventados do e2e).
+ * (`ReleaseR4E2ETests`) depois do último heartbeat do terminal que os criou, e essas linhas não são da semeadura. Desde
+ * o F4-B15b (plano da Fase 4 › F4-B15b: "as tags vendem com a chave ligada e o financeiro nasce"), com a integração do
+ * financeiro ligada pelo `servidor.ts` (`ligarFinanceiro`, o cadastro completo e as quitadas `por_venda`), confere
+ * também as vendas dos terminais da versão: alguma com conta no financeiro (a gerada pela venda ou a religada a um
+ * pagamento dela) e nenhuma com o `FINANCEIRO_PENDENTE` aberto (com o cadastro completo, a pendência é defeito: o
+ * motivo sai na mensagem). Só imprime versões, cursores, contagens e motivos (dados inventados do e2e).
  *
  * Uso (pelo `compatibilidade.sh`, com a API ainda no ar): `tsx test/e2e-pdv/conferir-compatibilidade.ts <estado.json>
- * <versão do app>`; sai com 1 quando nenhum terminal da versão passou das linhas.
+ * <versão do app>`; sai com 1 quando nenhum terminal da versão passou das linhas ou quando o financeiro das vendas
+ * dela não confere.
  */
 import { readFileSync } from 'node:fs';
+import { ALERTA_FINANCEIRO_PENDENTE } from '@genesis/shared';
 import { consultar } from '../integracao/ambiente.js';
 
 const [arquivo, versao] = process.argv.slice(2);
@@ -93,4 +99,40 @@ console.log(
   `compatibilidade: PDV ${versao}: ${daVersao.length} terminal(is) com heartbeat, ${passaram.length} além das linhas da Fase 3 ` +
     `(mínimos ${JSON.stringify(minimos)}; cursores ${JSON.stringify(daVersao.map((t) => t.cursor_pull))})`,
 );
-process.exit(passaram.length > 0 ? 0 : 1);
+
+/** O financeiro das vendas que os terminais da versão mandaram (finalizadas ou canceladas depois). */
+const [fin] = await consultar<{
+  vendas: number;
+  com_conta: number;
+  pendentes: number;
+  motivos: string[] | null;
+}>(
+  nomeBanco,
+  `with da_versao as (
+     select v.id from vendas v join terminais t on t.id = v.terminal_id
+      where split_part(t.versao_app, '+', 1) = $1 and v.status in ('finalizada', 'cancelada') and v.excluido_em is null
+   ), pendentes as (
+     select a.dados from alertas a join da_versao d on a.chave_deduplicacao = 'financeiro_pendente:' || d.id::text
+      where a.tipo = $2 and a.resolvido_em is null and a.excluido_em is null
+   )
+   select (select count(*) from da_versao)::int as vendas,
+          (select count(*) from da_versao d
+            where exists (select 1 from contas_financeiras c
+                           where c.origem in ('venda', 'baixa_interna') and c.origem_id = d.id and c.excluido_em is null)
+               or exists (select 1 from pagamentos_venda pg
+                           where pg.venda_id = d.id and pg.conta_financeira_id is not null))::int as com_conta,
+          (select count(*) from pendentes)::int as pendentes,
+          (select array_agg(distinct p->>'motivo') from pendentes, jsonb_array_elements(dados->'pendencias') p) as motivos`,
+  [versao, ALERTA_FINANCEIRO_PENDENTE],
+);
+console.log(
+  `compatibilidade: PDV ${versao}: financeiro de ${fin?.vendas ?? 0} venda(s): ${fin?.com_conta ?? 0} com conta, ` +
+    `${fin?.pendentes ?? 0} com o FINANCEIRO_PENDENTE aberto${fin?.motivos?.length ? ` (${fin.motivos.join(', ')})` : ''}`,
+);
+const financeiroOk = !!fin && fin.com_conta > 0 && fin.pendentes === 0;
+if (!financeiroOk)
+  console.error(
+    'compatibilidade: com a integração do financeiro ligada (servidor.ts › ligarFinanceiro), as vendas da versão têm ' +
+      'de gerar conta e nenhuma pode ficar com o FINANCEIRO_PENDENTE',
+  );
+process.exit(passaram.length > 0 && financeiroOk ? 0 : 1);

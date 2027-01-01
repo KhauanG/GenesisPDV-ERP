@@ -12990,6 +12990,86 @@ pela recomendação, aval do dono de 24/12/2026).
        cancelada e as duas ordens de chegada dando uma conta só, a forma fora do cadastro, os planos, o valor zero, as pendências juntas e o gerador que não
        lança).
 
+323. **O financeiro da venda gravado: o handler, a venda do ERP, a chave e a trava das marcas** (Fase 4, F4-B15b; ERP
+     14.10; SYNC 10.1, 10.2; F4-Q1 = D8, F4-Q5 = D298, F4-Q6 = D299; plano da Fase 4 › F4-B15b). Sem migração e sem
+     mudança no PDV nem no `Esquema.g.cs`.
+     - **Um caminho só** (`financeiro/integracao/aplicar.ts`, `aplicarFinanceiroDaVenda(tx, vendaId, {canal, origem,
+       inconsistente, alertar})`): o handler do `venda.finalizada` (v1, v2 e v3), a finalização da venda do ERP e o
+       retroativo (F4-B19, `canal: 'retroativo'`) leem o mesmo contexto do banco e aplicam o gerador puro (decisão 322)
+       pelo núcleo (`criarConta` e `baixarParcela`, F4-B3, com a marca `INTEGRACAO_FINANCEIRA`). Com
+       `financeiro.integracao_ligada` desligada, nada (nem a leitura do resto). O contexto: a consolidação da loja (o ERP
+       sempre `por_venda`), a "Caixa – loja" (`caixa_loja:<loja>`), o plano `gorjetas_a_repassar`, os aliases das
+       pessoas, as **contas dos pagamentos originais** dos `transferido_de_id` desta venda e os **pagamentos desta venda
+       que outra venda refez** (os ids em minúsculas citados pelo `transferido_de_id` de outra venda): o "Cancelar e
+       refazer" dá uma conta só nas duas ordens de chegada. A base de cada conta é o valor do pagamento (já sem troco); o
+       troco em outra forma é só anotação (a conta complementar da sessão é do F4-B16).
+     - **Savepoint `financeiro_venda`**: a recusa de dado no meio (a `ErroApi` < 500, como o `FINANCEIRO_DIVERGENTE`; os
+       códigos 22*, 23* e P0001 do Postgres) desfaz só o financeiro e vira a pendência `nucleo_recusou`; a venda e o
+       estoque ficam. O erro que não é de dado (deadlock, serialização, conexão) propaga, e o evento inteiro é refeito.
+     - **Pendência** (as do gerador e a do núcleo): nenhum lançamento e o alerta crítico **`FINANCEIRO_PENDENTE`**
+       (`entidade = 'vendas'`, um por venda, `financeiro_pendente:<venda>`, com as pendências nos `dados`); no push, o
+       resultado do evento leva `financeiro: {pendente, motivos}` e o alerta novo vai em `alertas`. **Gerado**: o
+       resultado leva `financeiro: {contas, criadas, baixas?, religadas?, pendente_fechado?}` (também na auditoria), o
+       `pagamentos_venda.conta_financeira_id` é gravado (a conta principal; a da gorjeta quando o pagamento é só gorjeta)
+       e o `FINANCEIRO_PENDENTE` aberto da venda **fecha sozinho** (o retroativo completou). O alerta não tem "Ciente":
+       o shared o deixa fora de `ALERTAS_CIENTE_VENDAS` e o põe no painel do Dashboard (`ALERTAS_PAINEL_VENDAS`, com o
+       link à venda) e no detalhe da venda (`ALERTAS_DA_VENDA`).
+     - **O `ja_existia` continua antes de qualquer efeito**: a venda já gravada (o reenvio) não gera nada (o financeiro
+       dela sai só pelo retroativo), e o `conta_financeira_id` gravado fica fora da conferência do reenvio (não está no
+       payload). O crédito do cliente (a prazo, crédito do funcionário, boleto) é refeito pelo núcleo na transação, com a
+       7300001 que o push e o ERP já tomam, e desce no fluxo `pessoas`.
+     - **Venda do ERP** (`finalizar-erp.ts`): o mesmo caminho, `por_venda` (o dinheiro quitado na "Caixa – loja" da
+       loja); a pendência volta como **422 `financeiro_pendente`** (`detalhes.pendencias`) e a transação inteira volta: a
+       venda continua rascunho, sem estoque (quem finaliza está na tela e corrige o cadastro). Os textos do limite de
+       crédito passam a dizer que ele só avisa até o F4-B24 (D304).
+     - **Baixa interna sem conta corrente** (`baixarParcela`): a parcela de uma conta de origem `baixa_interna` (a despesa
+       pelo custo da "Avarias", que não move dinheiro) baixa sem conta corrente quando a baixa é da integração; o banco
+       já aceitava. As outras origens continuam pedindo a conta (menos a compensação e a importação, como antes).
+     - **A chave `financeiro.integracao_ligada`** (empresa, booleana, padrão Não) **desce ao caixa** (o F4-B27 esconde as
+       formas a prazo com ela desligada; o `VERSAO_PDV_DA_CHAVE` dela é do F4-B29). Pela rota genérica: ligar pede
+       `configuracoes.editar` e também `contas_receber.criar` (403 `SEM_PERMISSAO` com a permissão que falta); gravar o
+       valor com ela já ligada (desligar ou limpar) é **422 `INTEGRACAO_NAO_DESLIGA`**, relido na transação; só na
+       empresa (a loja é 422). Ligada, as `CHAVES_CONGELADAS_INTEGRACAO` (`consolidar_vendas_quitadas`,
+       `lanca_quebra_automatica`) continuam congeladas.
+     - **A trava das marcas da forma** (F4-Q5): `PUT /formas-pagamento/:id` recusa (422, por campo) a mudança de
+       `aPrazo`, `creditoFuncionario`, `eBoleto` e `lancaQuitada` (`MARCAS_FORMA_USADA`) de uma forma já usada em venda
+       (o mesmo teste do tipo, D238), e a tela as desabilita com a explicação. A **coerência do tipo** (`incoerenciasMarcasForma`):
+       a prazo só em `crediario`, `credito_funcionario` e `boleto` (`TIPOS_FORMA_A_PRAZO`; a `outros` a prazo viraria,
+       no caixa instalado, venda fiado sem pessoa nem parcela), `creditoFuncionario` só no tipo dele, `eBoleto` só em
+       `boleto`; vale na criação (o zod do shared) e, na alteração, só no campo que mudou ou quando o tipo muda (a forma
+       antiga incoerente, que o diagnóstico do F4-B1b lista, continua editável nos outros campos).
+     - **O detalhe da venda** (`GET /vendas/:id`) traz `contas` (`ContaDaVendaDetalhe`: as contas de origem `venda` e
+       `baixa_interna` da venda e as religadas pelos pagamentos dela, com o pagamento), e o ERP as mostra com o link na
+       aba Financeiro (README do ERP › decisão 149). Só as que a sessão pode ver: as a receber (a do pagamento e a da
+       gorjeta) com `contas_receber.ver`, a a pagar (a despesa da baixa interna) com `contas_pagar.ver` **e**
+       `vendas.ver_lucro`, porque o valor dela é o `custo_total` da venda, que o `lucro: null` do detalhe esconde sem
+       essa permissão (ERP 15.4.2). É o mesmo padrão do Dashboard e do resumo financeiro da pessoa.
+     - **O código da recusa do núcleo** (`nucleo_recusou`): o estável da regra (`detalhes.codigo` da `ErroApi`, como o
+       `FINANCEIRO_DIVERGENTE` do 409 `CONFLITO`), o do envelope só quando ela não traz um, e o SQLSTATE do banco
+       (`23505`, `P0001`…) na recusa do Postgres.
+     - Fica para depois: o bloqueio pelo limite de crédito (F4-B24), o estorno do cancelamento e da devolução (F4-B17),
+       a consolidação da sessão e a conta complementar do troco (F4-B16), o botão "Ligar" e o retroativo na tela (F4-B19).
+     - Testes: `test/integracao/financeiro-venda.test.ts` (a chave desligada não gera nada; ligar pela rota e o desligar
+       recusado; o cartão 3× com a taxa nas três parcelas na v1, v2 e v3, o evento repetido `duplicado` e a venda
+       reenviada `ja_existia` sem conta nova, o `conta_financeira_id` e o detalhe com a conta; a caderneta com o crédito
+       refeito e descendo no pull; a pessoa criada no caixa e a que virou alias; a forma sem conta corrente com a venda
+       aceita, o estoque baixado, o alerta no detalhe (sem "Ciente") e no Dashboard, e o retroativo completando e
+       fechando; o "Cancelar e refazer" nas duas ordens sem conta em dobro; o Reprocessar de um evento em erro; a
+       "Avarias" como despesa quitada pelo custo sem conta corrente; a gorjeta na segunda conta a receber do pagamento;
+       o detalhe com a conta religada do "Cancelar e refazer", a da baixa interna sem pagamento e a da gorjeta pela
+       chave `<pagamento>:gorjeta`; a recusa do núcleo no savepoint, pelo 409 `FINANCEIRO_DIVERGENTE` do retroativo
+       depois de mudar o prazo da forma (a conta intacta, o alerta aberto, a transação usável depois) e pelo `P0001` de
+       um gatilho no meio do push (a venda e o estoque ficam, o financeiro vira pendência, o retroativo completa); as
+       contas do detalhe por permissão (sem as do financeiro nada; a baixa interna só com `vendas.ver_lucro`); a venda
+       do ERP gerando e recusando com 422; a trava das marcas e a `outros` a prazo recusada) e `configuracoes-financeiro.test.ts` (a chave pela rota); no shared,
+       `cadastros.spec.ts` (a coerência) e `vales-erp.spec.ts` (o alerta sem "Ciente").
+     - **A matriz de compatibilidade com a chave ligada** (plano da Fase 4 › F4-B15b): o `test/e2e-pdv/servidor.ts` liga
+       a integração antes de qualquer terminal (`ligarFinanceiro`: a "Caixa – loja" das duas lojas, o plano "Vendas no
+       PDV" e uma conta corrente nas formas que não têm, as quitadas `por_venda`, as duas chaves pela rota do ERP), e o
+       PDV desta árvore e o de cada tag vendem com ela; o `conferir-compatibilidade.ts` recusa a tag em que nenhuma
+       venda dos terminais dela gerou conta ou em que alguma ficou com o `FINANCEIRO_PENDENTE` aberto (com o cadastro
+       completo, a pendência é defeito, e o motivo sai na mensagem).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

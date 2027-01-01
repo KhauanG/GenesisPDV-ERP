@@ -304,9 +304,18 @@ export const ALERTAS_TROCA = [
 export const ALERTA_BAIXA_INTERNA_MISTURADA = 'BAIXA_INTERNA_MISTURADA';
 
 /**
+ * Crítico (F4-B15b; ERP 14.10; SYNC 10.2): a venda foi aceita e o estoque saiu, mas o financeiro dela não foi gerado
+ * (a forma sem conta corrente ou sem plano, o plano inativo, a "Caixa – loja" ausente, a recusa do núcleo; as
+ * pendências em `dados.pendencias`). Um por venda (`financeiro_pendente:<venda_id>`, `entidade = 'vendas'`), com o link
+ * à venda no Dashboard; fecha sozinho quando o reprocessamento gera o financeiro dela (F4-B19). Sem "Ciente": o que
+ * resolve é corrigir o cadastro e gerar as contas.
+ */
+export const ALERTA_FINANCEIRO_PENDENTE = 'FINANCEIRO_PENDENTE';
+
+/**
  * Os críticos de Vendas no painel do Dashboard (D231): para quem tem `vendas.ver`, com o link ao vale ou à venda. Os
  * dos terminais continuam com `terminais.ver`. Desde o F3-B51 (D233), também a baixa interna misturada; desde o F3-B60,
- * o orçamento convertido duas vezes (o link à segunda venda).
+ * o orçamento convertido duas vezes (o link à segunda venda); desde o F4-B15b, o financeiro pendente da venda.
  */
 export const ALERTAS_PAINEL_VENDAS = [
   ALERTA_VALE_SALDO_NEGATIVO,
@@ -314,6 +323,7 @@ export const ALERTAS_PAINEL_VENDAS = [
   ALERTA_CANCELAMENTO_DE_VENDA_COM_TROCA,
   ALERTA_BAIXA_INTERNA_MISTURADA,
   ALERTA_ORCAMENTO_CONVERTIDO_DUAS_VEZES,
+  ALERTA_FINANCEIRO_PENDENTE,
 ] as const;
 
 /**
@@ -327,6 +337,12 @@ export const ALERTAS_CIENTE_VENDAS: readonly string[] = [
   ALERTA_BAIXA_INTERNA_MISTURADA,
   ...ALERTAS_ORCAMENTO_VENDA,
 ];
+
+/**
+ * Os alertas que o detalhe da venda mostra: os do "Ciente" e o `FINANCEIRO_PENDENTE` (F4-B15b), que não tem "Ciente"
+ * (fecha quando o financeiro da venda é gerado).
+ */
+export const ALERTAS_DA_VENDA: readonly string[] = [...ALERTAS_CIENTE_VENDAS, ALERTA_FINANCEIRO_PENDENTE];
 
 export const NOMES_ALERTA_VENDAS: Record<string, string> = {
   [ALERTA_VALE_SALDO_NEGATIVO]: 'Vale com saldo negativo',
@@ -342,6 +358,7 @@ export const NOMES_ALERTA_VENDAS: Record<string, string> = {
   [ALERTA_ORCAMENTO_CONVERTIDO_DUAS_VEZES]: 'Orçamento convertido em duas vendas',
   [ALERTA_ORCAMENTO_CANCELADO_CONVERTIDO]: 'Orçamento cancelado ou excluído convertido no caixa',
   [ALERTA_ORCAMENTO_DESCONHECIDO]: 'Venda com orçamento desconhecido',
+  [ALERTA_FINANCEIRO_PENDENTE]: 'Financeiro da venda pendente',
 };
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -4334,6 +4334,18 @@ própria, qualquer que seja a ordem em que as duas vendas chegam). O cadastro qu
 sem conta corrente ou sem plano, o plano inativo, a loja sem "Caixa – loja", o pagamento a prazo sem a pessoa, a baixa
 interna sem custo) deixa o financeiro da venda **pendente** com o motivo, sem recusar a venda.
 
+**Ligar e aplicar (F4-B15b; README da API › decisão 323, do ERP › decisão 149).** Nada disso acontece enquanto a chave
+`financeiro.integracao_ligada` (empresa, padrão Não) estiver desligada. Ligar pede "Configurações: Editar" e "Contas a
+receber: Criar", e **ligada ela não desliga**. Na venda do caixa, a pendência abre o alerta crítico "Financeiro da venda
+pendente" (`FINANCEIRO_PENDENTE`, no detalhe da venda e no Dashboard, com o link à venda), que **fecha sozinho** quando o
+financeiro é gerado (sem "Ciente"); a venda e o estoque ficam. Na venda do ERP (sempre por venda: o dinheiro quitado na
+"Caixa – loja" da loja), a pendência **recusa a finalização** (422, com o cadastro a corrigir) e a venda continua
+rascunho. A aba Financeiro do detalhe da venda lista as contas geradas, com o link para cada uma. Em Formas de
+pagamento, a forma já usada em venda não muda "Venda a prazo", "Crédito funcionário", "É boleto" nem "Lança quitada"
+(422, os campos desabilitados; para outra regra, crie uma forma nova e inative a antiga), e o tipo fica coerente com as
+marcas: a prazo só em crediário, crédito do funcionário e boleto; crédito do funcionário só no tipo dele; boleto só no
+tipo boleto.
+
 Chaves de configuração usadas aqui (aba Financeiro, 9.7): `financeiro.consolidar_vendas_quitadas` (enum
 `por_sessao`/`por_venda`, padrão `por_sessao`), `financeiro.lanca_quebra_automatica` (booleano, Não),
 `financeiro.juros_mes_pct` (percentual, 0), `financeiro.multa_pct` (percentual, 0),

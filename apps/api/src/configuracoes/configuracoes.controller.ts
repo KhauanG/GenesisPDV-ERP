@@ -4,6 +4,7 @@ import {
   CHAVE_INTEGRACAO_LIGADA,
   CHAVES_CONGELADAS_INTEGRACAO,
   CODIGO_CHAVE_CONGELADA,
+  CODIGO_INTEGRACAO_NAO_DESLIGA,
   CONFIGURACOES,
   CONFIGURACOES_POR_CHAVE,
   GRUPOS_CONFIGURACAO,
@@ -151,12 +152,6 @@ export class ConfiguracoesController {
       if (erro) campos[chave] = [erro];
       else if (lojaId && !def!.loja) campos[chave] = ['Esta configuração não aceita valor por loja'];
       else if (def!.segredo) campos[chave] = ['Segredos têm rota própria'];
-      // F4-B6 (F4-Q6 = D299): a integração automática liga pelo botão de Configurações › Financeiro, com o checklist
-      // (F4-B19), e não se desliga depois; por esta rota, nunca.
-      else if (chave === CHAVE_INTEGRACAO_LIGADA)
-        campos[chave] = [
-          'A integração automática do financeiro liga pelo botão próprio, ainda não disponível',
-        ];
     }
     if (Object.keys(campos).length)
       throw new ErroApi('VALIDACAO', 'Verifique os campos destacados.', { campos });
@@ -170,6 +165,15 @@ export class ConfiguracoesController {
         },
       );
     }
+    // F4-B15b (F4-Q6 = D299): ligar a integração automática do financeiro cria as contas a receber das vendas daqui em
+    // diante, então pede também "Contas a receber: Criar" (além do `configuracoes.editar` da rota). Desligar depois de
+    // ligada é recusado na transação, com o valor gravado relido (`INTEGRACAO_NAO_DESLIGA`).
+    if (valores[CHAVE_INTEGRACAO_LIGADA] === true && !sessao.permissoes.has('contas_receber.criar'))
+      throw new ErroApi(
+        'SEM_PERMISSAO',
+        'Ligar a integração automática do financeiro exige também "Contas a receber: Criar".',
+        { detalhes: { permissoes: ['contas_receber.criar'], chaves: [CHAVE_INTEGRACAO_LIGADA] } },
+      );
     // F4-B6: o id da conta de destino da sangria vai em minúsculas (a exclusão da conta corrente o procura por texto).
     const destinoSangria = valores[CHAVE_CONTA_DESTINO_SANGRIA];
     if (typeof destinoSangria === 'string')
@@ -237,6 +241,17 @@ export class ConfiguracoesController {
             depois[chave] = novo ?? null;
           }
         }
+        // F4-B15b (F4-Q6 = D299): a integração ligada não se desliga (o financeiro das vendas de depois já foi gerado, e
+        // o retroativo conta com ela). Regravar `true` passa (nada muda).
+        if (CHAVE_INTEGRACAO_LIGADA in depois && antes[CHAVE_INTEGRACAO_LIGADA] === true)
+          throw new ErroApi(
+            'REGRA_NEGOCIO',
+            'A integração automática do financeiro não se desliga depois de ligada.',
+            {
+              campos: { [CHAVE_INTEGRACAO_LIGADA]: ['Não se desliga depois de ligada'] },
+              detalhes: { codigo: CODIGO_INTEGRACAO_NAO_DESLIGA },
+            },
+          );
         // F4-B6 (Padrões do plano da Fase 4, "Chaves congeladas"): com a integração ligada, as chaves que o retroativo e
         // o "conferir" usam para refazer o financeiro não mudam mais. Regravar o mesmo valor passa (nada muda).
         const congeladas = CHAVES_CONGELADAS_INTEGRACAO.filter((c) => c in depois);

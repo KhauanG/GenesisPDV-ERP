@@ -3653,6 +3653,20 @@ falta (forma sem conta corrente ou plano, plano inativo, "Caixa – loja" ausent
 interna sem custo) devolve as pendências com o motivo e nenhum lançamento: o handler (F4-B15b) desfaz só o financeiro e
 abre o alerta, sem recusar a venda.
 
+**Aplicação (F4-B15b; README da API › decisão 323):** só com `financeiro.integracao_ligada` (empresa, padrão Não; desce
+ao caixa, e ligada não desliga) e só na primeira aplicação da venda: o `ja_existia` (o reenvio) vem antes e não gera
+nada (o financeiro de uma venda já gravada sai só pelo retroativo), e o `pagamentos_venda.conta_financeira_id` gravado
+não entra na conferência do reenvio. Depois de gravar a venda e o estoque, `aplicarFinanceiroDaVenda` lê o contexto do
+gerador (a "Caixa – loja", a consolidação, os aliases, as contas dos pagamentos originais e os pagamentos desta venda
+refeitos por outra) e aplica pelo núcleo do financeiro num **savepoint**: a recusa de dado no meio desfaz só o
+financeiro, e a pendência sai com o motivo `nucleo_recusou` e o código da recusa (o estável da regra, como o
+`FINANCEIRO_DIVERGENTE`, ou o SQLSTATE do banco). A pendência abre o `FINANCEIRO_PENDENTE` (crítico, `registro_id` = venda,
+`chave_deduplicacao = 'financeiro_pendente:<venda_id>'`, as pendências em `dados.pendencias`; sem "Ciente": fecha sozinho
+quando o financeiro da venda é gerado) e o resultado do evento leva `financeiro: {pendente, motivos}`; gerado, leva
+`financeiro: {contas, criadas, baixas?, religadas?, pendente_fechado?}` (o `pendente_fechado: true` quando a geração
+fechou um `FINANCEIRO_PENDENTE` aberto da venda). O crédito da pessoa (a prazo, crédito do funcionário, boleto) é
+refeito na mesma transação e desce no fluxo `pessoas`. O Reprocessar de um evento em erro passa pelo mesmo caminho.
+
 Comissão: `itens_venda.comissao_pct = produtos.comissao_pct ?? usuarios.comissao_pct` do `vendas.vendedor_id` (nulo sem
 vendedor); `valor_comissao = round(valor_liquido × comissao_pct / 100, 2)`. Custo do item:
 `itens_venda.custo_unitario = Σ custo_total dos movimentos do item ÷ quantidade` (4 casas), com a soma vinda de

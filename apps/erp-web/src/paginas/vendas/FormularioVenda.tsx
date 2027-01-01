@@ -1617,7 +1617,9 @@ export function FormularioVenda({ venda }: { venda: VendaDetalhe | null }) {
             )}
             <Text size="xs" c="dimmed">
               Só aparecem as formas que a venda do ERP aceita nesta loja (sem vale, baixa interna, TEF nem PIX
-              dinâmico). As parcelas ficam registradas; as contas a receber chegam com o financeiro (Fase 4).
+              dinâmico). Com a integração do financeiro ligada, ao finalizar cada pagamento vira a sua conta
+              (a prazo, uma parcela por vencimento), mostrada com o link na aba Financeiro da venda
+              finalizada.
             </Text>
           </Stack>
         </Tabs.Panel>

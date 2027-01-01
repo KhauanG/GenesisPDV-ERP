@@ -128,8 +128,9 @@ export interface VendaParaCancelar {
   valorValeCancelado: string;
   /**
    * O que a venda do ERP (`canal = 'erp'`; F3-B57) deixou a prazo (os pagamentos aprovados e vivos de forma `a_prazo`,
-   * o crediário da D246): nunca foi recebido (não há contas a receber até a Fase 4, F3-Q41), então não se devolve ao
-   * cliente nem vira vale. Fora da venda do ERP, `'0.00'`.
+   * o crediário da D246): nunca foi recebido (sem a integração do financeiro ligada não há conta a receber, F3-Q41;
+   * com ela, o estorno da conta é do F4-B17), então não se devolve ao cliente nem vira vale. Fora da venda do ERP,
+   * `'0.00'`.
    */
   valorAPrazo: string;
   /**

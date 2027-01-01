@@ -7,6 +7,7 @@ import type {
   SessaoCaixaDetalhe,
   VendaDetalhe,
 } from '@genesis/shared';
+import { ALERTA_FINANCEIRO_PENDENTE } from '@genesis/shared';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -405,6 +406,7 @@ const DETALHE: VendaDetalhe = {
   trocas: [],
   orcamento: null,
   alertas: [],
+  contas: [],
 };
 
 describe('<DetalheVenda> (ERP 15.4.2, C12)', () => {
@@ -1106,6 +1108,105 @@ describe('Cancelar venda com vale e as trocas da venda (F3-B50; D230, D231)', ()
     const alertas = await screen.findByTestId('alertas-vendas');
     expect(within(alertas).queryByRole('button', { name: 'Ciente' })).not.toBeInTheDocument();
     expect(screen.queryByTestId('trocas-da-venda')).not.toBeInTheDocument();
+  }, 30_000);
+});
+
+describe('<DetalheVenda> com o financeiro da venda (F4-B15b; ERP 14.10)', () => {
+  it('o FINANCEIRO_PENDENTE aparece sem o "Ciente" (fecha sozinho), e a aba Financeiro lista as contas com o link', async () => {
+    const u = userEvent.setup();
+    simularApi(
+      ...rotasSessao({ permissoes: ['vendas.ver', 'vendas.cancelar'], lojas: LOJAS, todasLojas: true }),
+      ({ url }) =>
+        url.pathname === `/api/vendas/${VENDA}`
+          ? {
+              corpo: {
+                ...DETALHE,
+                alertas: [
+                  {
+                    id: 'al2',
+                    tipo: ALERTA_FINANCEIRO_PENDENTE,
+                    severidade: 'critico',
+                    titulo: 'Financeiro da venda L01-C01-000002 pendente',
+                    mensagem: 'A forma "Cartão de Débito" não tem conta corrente.',
+                    lojaNome: null,
+                    criadoEm: '2026-12-20T14:00:00.000Z',
+                    resolvidoEm: null,
+                    resolvidoPorNome: null,
+                    resolucao: null,
+                  },
+                ],
+                contas: [
+                  {
+                    id: 'c0000000-0000-7000-8000-000000000001',
+                    codigo: 42,
+                    tipo: 'receber',
+                    descricao: 'Venda L01-C01-000002 · Cartão de Crédito',
+                    valorTotal: '90.00',
+                    pagamentoVendaId: null,
+                  },
+                ],
+              } satisfies VendaDetalhe,
+            }
+          : undefined,
+    );
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    const alertas = await screen.findByTestId('alertas-vendas');
+    expect(within(alertas).getByText(/Financeiro da venda L01-C01-000002 pendente/)).toBeInTheDocument();
+    expect(within(alertas).queryByRole('button', { name: 'Ciente' })).not.toBeInTheDocument();
+    await u.click(screen.getByRole('tab', { name: 'Financeiro' }));
+    const contas = await screen.findByTestId('contas-da-venda');
+    expect(within(contas).getByRole('link', { name: 'A receber nº 42' })).toHaveAttribute(
+      'href',
+      '/financeiro/contas-receber/c0000000-0000-7000-8000-000000000001',
+    );
+    expect(contas).toHaveTextContent('Venda L01-C01-000002 · Cartão de Crédito');
+  }, 30_000);
+
+  it('o FINANCEIRO_PENDENTE fechado sozinho (sem "Ciente") aparece como "Resolvido", não como "Ciente"', async () => {
+    simularApi(
+      ...rotasSessao({ permissoes: ['vendas.ver', 'vendas.cancelar'], lojas: LOJAS, todasLojas: true }),
+      ({ url }) =>
+        url.pathname === `/api/vendas/${VENDA}`
+          ? {
+              corpo: {
+                ...DETALHE,
+                alertas: [
+                  {
+                    id: 'al3',
+                    tipo: ALERTA_FINANCEIRO_PENDENTE,
+                    severidade: 'critico',
+                    titulo: 'Financeiro da venda L01-C01-000002 pendente',
+                    mensagem: 'A forma "Cartão de Débito" não tem conta corrente.',
+                    lojaNome: null,
+                    criadoEm: '2026-12-20T14:00:00.000Z',
+                    resolvidoEm: '2026-12-21T09:30:00.000Z',
+                    resolvidoPorNome: null,
+                    resolucao: 'O financeiro da venda foi gerado.',
+                  },
+                ],
+              } satisfies VendaDetalhe,
+            }
+          : undefined,
+    );
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    const alertas = await screen.findByTestId('alertas-vendas');
+    expect(within(alertas).getByText('Resolvido')).toBeInTheDocument();
+    expect(
+      within(alertas).getByText(/Resolvido em .*: O financeiro da venda foi gerado\./),
+    ).toBeInTheDocument();
+    expect(within(alertas).queryByText(/Ciente/)).not.toBeInTheDocument();
+    expect(within(alertas).queryByRole('button', { name: 'Ciente' })).not.toBeInTheDocument();
+  }, 30_000);
+
+  it('sem contas geradas, a aba Financeiro não mostra o bloco', async () => {
+    const u = userEvent.setup();
+    simularApi(...rotasSessao({ permissoes: ['vendas.ver'], lojas: LOJAS, todasLojas: true }), ({ url }) =>
+      url.pathname === `/api/vendas/${VENDA}` ? { corpo: DETALHE } : undefined,
+    );
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    await u.click(await screen.findByRole('tab', { name: 'Financeiro' }));
+    await screen.findByRole('table', { name: 'Pagamentos da venda' });
+    expect(screen.queryByTestId('contas-da-venda')).not.toBeInTheDocument();
   }, 30_000);
 });
 

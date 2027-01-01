@@ -67,6 +67,13 @@ const ehBaixaDaIntegracao = (origem: string): boolean =>
 /** As origens em que a baixa pode não ter conta corrente: a compensação com o crédito do cliente e a importação. */
 const ORIGENS_BAIXA_SEM_CONTA: ReadonlySet<string> = new Set(['compensacao', 'importacao']);
 
+/**
+ * As origens de **conta** cuja baixa da integração não move dinheiro (F4-B15b; README da API › decisão 323): a despesa
+ * da baixa interna (D236) nasce quitada pelo custo da venda, sem saída de conta corrente (a mercadoria saiu do
+ * estoque, não o dinheiro do caixa). O banco já aceita (`ck_baixas_financeiras_conta` só pede a conta com movimento).
+ */
+const ORIGENS_CONTA_BAIXA_SEM_CONTA: ReadonlySet<string> = new Set(['baixa_interna']);
+
 /** A parcela travada com o que a baixa precisa da conta. */
 export type ParcelaTravada = {
   id: string;
@@ -84,6 +91,8 @@ export type ParcelaTravada = {
   descricao: string;
   loja_id: string;
   plano_contas_id: string;
+  /** A origem da conta (a baixa sem conta corrente da baixa interna, `ORIGENS_CONTA_BAIXA_SEM_CONTA`). */
+  origem_conta: string;
 };
 
 /** A parcela não excluída (sem trava), para saber a conta antes de decidir as travas. */
@@ -106,7 +115,7 @@ async function travarParcela(
   const { rows } = await tx.execute<ParcelaTravada>(sql`
     select p.id, p.versao::int as versao, p.atualizado_em, p.atualizado_por_id, p.conta_id, p.numero,
            p.quantidade_parcelas, p.vencimento::text, p.valor_liquido::text, p.situacao,
-           c.tipo, c.codigo, c.descricao, c.loja_id, c.plano_contas_id
+           c.tipo, c.codigo, c.descricao, c.loja_id, c.plano_contas_id, c.origem as origem_conta
       from parcelas_financeiras p join contas_financeiras c on c.id = p.conta_id
      where p.id = ${parcelaId} and p.excluido_em is null and c.excluido_em is null
        for update of p`);
@@ -266,7 +275,10 @@ export interface NovaBaixa {
   /** A multa cobrada; ausente = a sugestão do `jurosMulta` no receber, zero no pagar. */
   multa?: string;
   desconto?: string;
-  /** Nula só na compensação e na importação (sem dinheiro movido na conta corrente). */
+  /**
+   * Nula só na compensação e na importação (sem dinheiro movido na conta corrente) e, pelo gerador, na conta de origem
+   * `baixa_interna` (F4-B15b).
+   */
   contaCorrenteId: string | null;
   formaPagamentoId?: string | null;
   origem?: OrigemBaixaFinanceira;
@@ -307,10 +319,6 @@ export async function baixarParcela(
     throw new ErroApi('VALIDACAO', 'O valor pago precisa ser maior que zero.', {
       campos: { valorPago: ['Valor > 0'] },
     });
-  if (!nova.contaCorrenteId && !ORIGENS_BAIXA_SEM_CONTA.has(origem))
-    throw new ErroApi('VALIDACAO', 'Escolha a conta corrente.', {
-      campos: { contaCorrenteId: ['Escolha a conta corrente'] },
-    });
   // A compensação não move dinheiro, e só a baixa do crédito aponta a compensada (`ck_baixas_financeiras_compensacao`).
   if (origem === 'compensacao' && nova.contaCorrenteId)
     throw new Error('Financeiro: a baixa por compensação não tem conta corrente');
@@ -318,6 +326,16 @@ export async function baixarParcela(
     throw new Error('Financeiro: só a baixa por compensação aponta outra baixa');
 
   const { parcela, pessoaCredito } = await travarParcela(tx, parcelaId);
+  // Sem conta corrente: a compensação e a importação, e (só pelo gerador) a conta que não move dinheiro (a despesa da
+  // baixa interna, F4-B15b). A conta de outra origem pela integração continua exigindo a conta corrente.
+  if (
+    !nova.contaCorrenteId &&
+    !ORIGENS_BAIXA_SEM_CONTA.has(origem) &&
+    !(integracao && ORIGENS_CONTA_BAIXA_SEM_CONTA.has(parcela.origem_conta))
+  )
+    throw new ErroApi('VALIDACAO', 'Escolha a conta corrente.', {
+      campos: { contaCorrenteId: ['Escolha a conta corrente'] },
+    });
   if (nova.versao !== undefined && nova.versao !== parcela.versao)
     await conflitoVersao(tx, {
       versao: parcela.versao,

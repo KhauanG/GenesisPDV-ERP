@@ -84,9 +84,9 @@ describe('catálogo de configurações (MD 3.1.2)', () => {
     expect(tipo('geral.dia_operacional_hora_corte').safeParse('24:00').success).toBe(false);
   });
 
-  it('as chaves congeladas e a integração ligada (F4-B6; F4-Q6 = D299): da empresa, fora do caixa por ora', () => {
+  it('as chaves congeladas e a integração ligada (F4-B6, F4-B15b; F4-Q6 = D299): da empresa, a ligada desce ao caixa', () => {
     const ligada = CONFIGURACOES_POR_CHAVE.get(CHAVE_INTEGRACAO_LIGADA)!;
-    expect(ligada).toMatchObject({ padrao: false, loja: false, pdv: false });
+    expect(ligada).toMatchObject({ padrao: false, loja: false, pdv: true });
     expect(CHAVES_CONGELADAS_INTEGRACAO).toEqual([
       'financeiro.consolidar_vendas_quitadas',
       'financeiro.lanca_quebra_automatica',
