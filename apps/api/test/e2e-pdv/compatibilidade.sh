@@ -33,6 +33,7 @@ arquivo_tags="$raiz/apps/api/test/e2e-pdv/tags-compatibilidade.txt"
 pasta_ensaio="$raiz/apps/api/test/e2e-pdv/ensaio-restauracao"
 classe_ensaio="GenesisPDV.E2E.Tests.EnsaioRestauracaoTests"
 classe_ensaio_migracao="GenesisPDV.E2E.Tests.EnsaioMigracaoTests"
+classe_dois_caixas="GenesisPDV.E2E.Tests.DoisCaixasE2ETests"
 tags=()
 while [[ $# -gt 0 && "$1" != "--" ]]; do tags+=("$1"); shift; done
 [[ "${1:-}" == "--" ]] && shift
@@ -133,6 +134,15 @@ for tag in "${tags[@]}"; do
     filtro=(--filter-not-class "$classe_ensaio" --filter-not-class "$classe_ensaio_migracao")
     controle_da_tag="$porta_controle"
   fi
+  # O DoisCaixasE2ETests da tag (desde a 0.17.0, F3-B70) roda antes do resto do roteiro, sozinho, contra a mesma API:
+  # o da 0.17.0 espera o preço semeado do produto (4,99), que o PontaAPontaTests muda para 5,49, e o xUnit v3 sorteia a
+  # ordem das classes (a correção 10f52d2 chegou à árvore, não à tag já publicada). Com opções no `--` (repetir um
+  # teste), o roteiro roda inteiro como antes.
+  dois_caixas=0
+  if (($# == 0)) && [[ -f "$temporario/apps/pdv/tests/GenesisPDV.E2E.Tests/DoisCaixasE2ETests.cs" ]]; then
+    dois_caixas=1
+    filtro+=(--filter-not-class "$classe_dois_caixas")
+  fi
 
   echo "compatibilidade: $tag — subindo a API desta árvore na porta $porta, quitadas $consolidacao (log em $log)"
   E2E_ESTADO="$estado" E2E_PORTA_API="$porta" E2E_PORTA_CONTROLE="$controle_da_tag" E2E_CONSOLIDACAO="$consolidacao" \
@@ -149,12 +159,23 @@ for tag in "${tags[@]}"; do
   done
 
   status=0
-  (
-    cd "$temporario/apps/pdv"
-    GENESIS_E2E_API="http://127.0.0.1:$porta/" GENESIS_E2E_ESTADO="$estado" GENESIS_E2E_EXIGIR=1 \
-      dotnet test --project tests/GenesisPDV.E2E.Tests -c Release --fail-skips on --minimum-expected-tests 5 \
-      "${filtro[@]}" "$@"
-  ) || status=$?
+  if ((dois_caixas)); then
+    echo "compatibilidade: $tag — DoisCaixasE2ETests antes do roteiro (o preço semeado do produto)"
+    (
+      cd "$temporario/apps/pdv"
+      GENESIS_E2E_API="http://127.0.0.1:$porta/" GENESIS_E2E_ESTADO="$estado" GENESIS_E2E_EXIGIR=1 \
+        dotnet test --project tests/GenesisPDV.E2E.Tests -c Release --fail-skips on --minimum-expected-tests 1 \
+        --filter-class "$classe_dois_caixas"
+    ) || status=$?
+  fi
+  if [[ $status -eq 0 ]]; then
+    (
+      cd "$temporario/apps/pdv"
+      GENESIS_E2E_API="http://127.0.0.1:$porta/" GENESIS_E2E_ESTADO="$estado" GENESIS_E2E_EXIGIR=1 \
+        dotnet test --project tests/GenesisPDV.E2E.Tests -c Release --fail-skips on --minimum-expected-tests 5 \
+        "${filtro[@]}" "$@"
+    ) || status=$?
+  fi
   if [[ $status -eq 0 ]]; then
     pnpm --dir "$raiz/apps/api" exec tsx test/e2e-pdv/conferir-compatibilidade.ts "$estado" "$versao" || status=$?
   fi
