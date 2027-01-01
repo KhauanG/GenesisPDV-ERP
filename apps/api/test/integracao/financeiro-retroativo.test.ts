@@ -1045,6 +1045,63 @@ describe('gerar o financeiro do passado', () => {
     const e = await estado();
     expect(e.ligada).toBe(true);
     expect(e.ultimaExecucao).toMatchObject({ status: 'concluida', usuarioNome: 'ANA FINANCEIRO' });
+
+    // Os erros por documento (da empresa inteira, sem a loja) só para quem vê todas as lojas (decisão 330, a revisão
+    // de segurança do PR-35), no estado e nas rotas genéricas de tarefas; as contagens ficam.
+    expect(e.ultimaExecucao!.resultado!.erros).toEqual(primeiro.erros);
+    const doPedido = await amb.http().get(`/api/tarefas/${r.body.tarefaId}`).set(bearer(tokenFinanceiro));
+    expect(doPedido.status, JSON.stringify(doPedido.body)).toBe(200);
+    expect(doPedido.body.resultado).toEqual(primeiro);
+    const estLoja = await amb.http().get('/api/financeiro/integracao').set(bearer(soConfig));
+    expect(estLoja.status, JSON.stringify(estLoja.body)).toBe(200);
+    const daLoja = (estLoja.body as EstadoIntegracaoFinanceira).ultimaExecucao!.resultado!;
+    expect(daLoja.erros).toEqual([]);
+    expect(daLoja.fases).toEqual(primeiro.fases);
+    // Quem pediu e só vê uma loja: um gerar forjado (gravado direto na tabela) com o erro de um documento de outra
+    // loja não o mostra pelo `GET /tarefas`. O perfil tem as permissões do `POST /financeiro/integracao/reprocessar`
+    // só para representar quem poderia ter pedido o gerar: a regra do corte olha apenas as lojas da sessão, e as rotas
+    // de tarefas não pedem permissão. A tarefa sai no `finally`, antes de qualquer leitura do estado da integração.
+    const [perfilGera] = await consultar<{ id: string }>(
+      emp.nomeBanco,
+      "insert into perfis (nome, descricao, chave_sistema) values ('gera_loja', 'teste', 'gera_loja') returning id",
+    );
+    for (const permissao of ['configuracoes.ver', 'configuracoes.editar', 'contas_receber.criar'])
+      await consultar(emp.nomeBanco, 'insert into perfis_permissoes (perfil_id, permissao) values ($1, $2)', [
+        perfilGera!.id,
+        permissao,
+      ]);
+    const geraLoja = await criarUsuario(emp.nomeBanco, {
+      login: 'gera_loja',
+      perfil: 'gera_loja',
+      lojas: [loja],
+    });
+    const tokenGeraLoja = await amb.entrar(emp.codigo, 'gera_loja', SENHA_TESTE);
+    const forjado = {
+      ...primeiro,
+      erros: [{ fase: 'vendas', documentoId: uuidv7(), mensagem: 'erro da loja 9' }],
+    };
+    const [tarefaForjada] = await consultar<{ id: string }>(
+      emp.nomeBanco,
+      `insert into tarefas (tipo, status, parametros, progresso_pct, resultado, usuario_id, concluida_em)
+         values ($1, 'concluida', '{"modo":"gerar"}', 100, $2, $3, now())
+       returning id`,
+      [TAREFA_REPROCESSAR_FINANCEIRO, JSON.stringify(forjado), geraLoja],
+    );
+    try {
+      const porId = await amb.http().get(`/api/tarefas/${tarefaForjada!.id}`).set(bearer(tokenGeraLoja));
+      expect(porId.status, JSON.stringify(porId.body)).toBe(200);
+      const lista = await amb.http().get('/api/tarefas').set(bearer(tokenGeraLoja));
+      expect(lista.status, JSON.stringify(lista.body)).toBe(200);
+      const naLista = (lista.body as { itens: { id: string; resultado: unknown }[] }).itens.find(
+        (t) => t.id === tarefaForjada!.id,
+      );
+      for (const visto of [porId.body.resultado, naLista?.resultado]) {
+        expect(visto).toMatchObject({ modo: 'gerar', erros: [], fases: primeiro.fases });
+        expect(JSON.stringify(visto)).not.toContain('erro da loja 9');
+      }
+    } finally {
+      await consultar(emp.nomeBanco, 'delete from tarefas where id = $1', [tarefaForjada!.id]);
+    }
   });
 
   it('a caderneta vencida nasce Atrasada, da pessoa, com o crédito dela refeito', async () => {

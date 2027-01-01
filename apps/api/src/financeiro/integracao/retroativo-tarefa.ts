@@ -57,6 +57,10 @@ export class ReprocessamentoFinanceiro {
       seInterrompida:
         'Na geração, o que já foi gravado ficou (cada lote é gravado inteiro ou nada) e a próxima execução grava só o ' +
         'que faltou; na conferência, nada foi gravado. Peça de novo.',
+      // O `GET /tarefas` mostra o resultado com as mesmas regras do estado da aba (decisão 330): a conferência e os
+      // erros do gerar são da empresa inteira.
+      resultadoVisivel: (resultado, sessao) =>
+        reprocessamentoVisivel(resultado as ResultadoReprocessarFinanceiro, sessao),
     });
   }
 
@@ -205,8 +209,32 @@ export function conferenciaVisivel(
 }
 
 /**
- * O checklist e as últimas execuções de cada modo (ver `EstadoIntegracaoFinanceira`); a última conferência como
- * `sessao` a vê (`conferenciaVisivel`).
+ * O resultado de um gerar como `sessao` o vê: os erros por documento (`{fase, documentoId, mensagem}`, da empresa
+ * inteira e sem a loja) só para quem vê todas as lojas, como os da conferência; as contagens ficam (README da API ›
+ * decisão 330).
+ */
+export function geracaoVisivel(
+  r: ResultadoRetroativoFinanceiro,
+  sessao: SessaoErp,
+): ResultadoRetroativoFinanceiro {
+  return sessao.lojas === null ? r : { ...r, erros: [] };
+}
+
+/**
+ * O resultado da tarefa `reprocessar_financeiro` (qualquer modo) como `sessao` o vê: o gancho `resultadoVisivel` do
+ * tipo, que o `GET /tarefas` aplica (decisão 330). A mesma regra do estado da aba (`conferenciaVisivel`,
+ * `geracaoVisivel`).
+ */
+export function reprocessamentoVisivel(
+  r: ResultadoReprocessarFinanceiro,
+  sessao: SessaoErp,
+): ResultadoReprocessarFinanceiro {
+  return r.modo === 'conferir' ? conferenciaVisivel(r, sessao) : geracaoVisivel(r, sessao);
+}
+
+/**
+ * O checklist e as últimas execuções de cada modo (ver `EstadoIntegracaoFinanceira`); cada uma como `sessao` a vê
+ * (`conferenciaVisivel`, `geracaoVisivel`).
  */
 export async function lerEstadoIntegracao(
   db: DbEmpresa,
@@ -301,6 +329,8 @@ export async function lerEstadoIntegracao(
     const r = conferenciaVisivel(conferencia.resultado, sessao);
     conferencia.resultado = { ...r, diferencas: r.diferencas.slice(0, DIFERENCAS_NA_TELA) };
   }
+  const geracao = await ultima<ResultadoRetroativoFinanceiro>('gerar');
+  if (geracao?.resultado) geracao.resultado = geracaoVisivel(geracao.resultado, sessao);
   return {
     ligada,
     checklist: {
@@ -312,7 +342,7 @@ export async function lerEstadoIntegracao(
         valor: congeladas.get(chave),
       })),
     },
-    ultimaExecucao: await ultima<ResultadoRetroativoFinanceiro>('gerar'),
+    ultimaExecucao: geracao,
     ultimaConferencia: conferencia,
   };
 }

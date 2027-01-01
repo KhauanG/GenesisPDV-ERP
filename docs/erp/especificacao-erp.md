@@ -4426,7 +4426,8 @@ conferência: nenhuma diferença, ou o **resumo por loja × dia × forma** e a l
 sobra no financeiro, valores diferentes, pendente de cadastro, falta completar), com o **Exportar CSV** das guardadas
 (até 5.000; acima disso, a tela avisa que o Exportar traz as 5.000 primeiras, e o resumo conta todas). A lista, o
 resumo e o Exportar são de quem pode conferir (quem só tem "Configurações: Ver" vê as contagens) e mostram só as lojas
-que a pessoa vê (a conferência é da empresa inteira; a tela avisa). A conferência para sozinha, sem gravar nada, se
+que a pessoa vê (a conferência é da empresa inteira; a tela avisa), também no ícone Tarefas; os erros por documento,
+do conferir e do gerar, só para quem vê todas as lojas. A conferência para sozinha, sem gravar nada, se
 uma atualização do sistema esperar as tabelas que ela lê (peça de novo depois). O comando `db:reprocessar-financeiro --conferir` faz o mesmo pela linha de comando. Ficam de fora, de
 propósito, a conferência refeita e a venda depois do fechamento (entram pelo total), e a devolução em dinheiro da gaveta
 num cancelamento duplo (o caixa não diz de que venda é).

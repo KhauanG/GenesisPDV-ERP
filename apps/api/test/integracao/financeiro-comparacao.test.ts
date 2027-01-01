@@ -704,6 +704,36 @@ describe('a comparação automática', () => {
     expect(csvDois.text).not.toContain(massa.vCaderneta.vendas.numero_exibicao);
     expect((await exportar(soVe)).status).toBe(403);
 
+    // As rotas genéricas de tarefas (decisão 330, a revisão de segurança do PR-35): a conferência pedida por quem só vê
+    // a loja 2 sai do `GET /tarefas` com o mesmo filtro do estado (sem a diferença nem o número da venda da loja 1);
+    // a do admin (todas as lojas), como foi gravada.
+    const { id: idDois, r: gravadoDois } = await executarTarefa<ResultadoConferenciaFinanceiro>(
+      'conferir',
+      daOutra,
+    );
+    expect(gravadoDois.totalDiferencas).toBe(1);
+    const porId = await amb.http().get(`/api/tarefas/${idDois}`).set(bearer(daOutra));
+    expect(porId.status, JSON.stringify(porId.body)).toBe(200);
+    const lista = await amb.http().get('/api/tarefas').set(bearer(daOutra));
+    expect(lista.status, JSON.stringify(lista.body)).toBe(200);
+    const naLista = (lista.body as { itens: { id: string; resultado: unknown }[] }).itens.find(
+      (t) => t.id === idDois,
+    );
+    for (const visto of [porId.body.resultado, naLista?.resultado]) {
+      expect(visto).toMatchObject({
+        totalDiferencas: 0,
+        diferencas: [],
+        resumo: [],
+        erros: [],
+        somenteLojasPermitidas: true,
+      });
+      expect(JSON.stringify(visto)).not.toContain(massa.vCaderneta.vendas.numero_exibicao);
+      expect(JSON.stringify(visto)).not.toContain(loja);
+    }
+    const doAdmin = await amb.http().get(`/api/tarefas/${id}`).set(bearer());
+    expect(doAdmin.status, JSON.stringify(doAdmin.body)).toBe(200);
+    expect(doAdmin.body.resultado).toEqual(r);
+
     await comoReplica(
       `update parcelas_financeiras set vencimento = date '${parcela!.vencimento}' where id = '${parcela!.id}'`,
     );

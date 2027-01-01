@@ -64,6 +64,7 @@ export interface ResultadoRetroativoFinanceiro {
   /** Quanto cada lote segurou a 7300001, em ms (o p50, o p95 e o maior). */
   trava: { p50: number | null; p95: number | null; maximo: number | null };
   duracaoMs: number;
+  /** Na leitura (o estado e o `GET /tarefas`), só para quem vê todas as lojas (os outros recebem `[]`). */
   erros: { fase: FaseRetroativoFinanceiro; documentoId: string; mensagem: string }[];
 }
 
@@ -150,13 +151,15 @@ export interface ResultadoConferenciaFinanceiro {
   duracaoMs: number;
   erros: { fase: FaseRetroativoFinanceiro; documentoId: string; mensagem: string }[];
   /**
-   * Só no estado da aba (`GET /financeiro/integracao`): a lista, o resumo e os erros por documento vieram vazios porque
-   * quem lê não pode conferir (`configuracoes.ver` + as permissões do gerar). As contagens ficam.
+   * Só na leitura (o estado da aba, `GET /financeiro/integracao`, e o `GET /tarefas`): a lista, o resumo e os erros por
+   * documento vieram vazios porque quem lê não pode conferir (`configuracoes.ver` + as permissões do gerar). As
+   * contagens ficam.
    */
   detalheOculto?: boolean;
   /**
-   * No estado e no Exportar de quem só vê algumas lojas: a lista e o resumo só dessas lojas (o total, pelo resumo
-   * delas), sem as diferenças sem loja e os erros por documento (a conferência é da empresa inteira).
+   * No estado, no `GET /tarefas` e no Exportar de quem só vê algumas lojas: a lista e o resumo só dessas lojas (o
+   * total, pelo resumo delas), sem as diferenças sem loja e os erros por documento (a conferência é da empresa
+   * inteira).
    */
   somenteLojasPermitidas?: boolean;
 }

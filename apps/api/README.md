@@ -13406,7 +13406,9 @@ pela recomendação, aval do dono de 24/12/2026).
        (`MedidorTravaVersao`: p50, p95 e máximo).
      - **O resultado** (`ResultadoRetroativoFinanceiro`, shared): por fase, `documentos`, `gerados`, `emDia`,
        `semFinanceiro` (a venda quitada que sai na conta da sessão, o movimento sem conta de destino), `pendentes` e
-       `erros`; mais `pendentesFechados`, `lotes`, `pessoasRecalculadas`, `trava` e `duracaoMs`.
+       `erros`; mais `pendentesFechados`, `lotes`, `pessoasRecalculadas`, `trava` e `duracaoMs`. Os erros por
+       documento (`{fase, documentoId, mensagem}`, da empresa inteira e sem a loja) só vão a quem vê todas as lojas,
+       no estado (`ultimaExecucao`) e no `GET /tarefas` (`geracaoVisivel`, decisão 330); as contagens ficam.
      - **A chave** `financeiro.integracao_ligada` tem de estar ligada (desligada: 422 `REGRA_NEGOCIO`,
        `detalhes.codigo = 'integracao_desligada'`). Ela continua ligando pelo `PUT /configuracoes` do F4-B15b (com
        "Contas a receber: Criar"), agora pelo botão da aba Financeiro (README do ERP › decisão 153).
@@ -13527,7 +13529,8 @@ pela recomendação, aval do dono de 24/12/2026).
        `detalheOculto: true`. A conferência é da empresa inteira; quem só vê algumas lojas (todo usuário que não é o
        Master) recebe, no estado e no Exportar, só as diferenças e o resumo delas, com o total pelo resumo dessas lojas
        (`somenteLojasPermitidas: true`); a diferença sem loja e os erros por documento, que não dizem a loja, só para
-       quem vê todas (`lojas === null`), como a conta corrente sem loja.
+       quem vê todas (`lojas === null`), como a conta corrente sem loja. A mesma regra no `GET /tarefas` e no
+       `GET /tarefas/:id` de quem pediu a conferência (o gancho `resultadoVisivel` do tipo, decisão 330).
      - **O Exportar** `GET /api/financeiro/integracao/conferencias/:tarefaId/exportar?formato=csv|xlsx`: as diferenças
        guardadas da conferência concluída (404 para outra tarefa, um gerar ou uma ainda andando), pelo
        `arquivoExportacao` de sempre (as colunas Tipo, O que, Documento, Loja, Dia, Forma, Esperado, Gravado, Detalhe e
@@ -13633,6 +13636,39 @@ pela recomendação, aval do dono de 24/12/2026).
        comparação para `test/massa/caixa-pdv.ts` (`massaCaixa`), sem mudar o que eles montam; o terminal ganhou o dia
        operacional e o relógio do turno (os eventos de cada dia no dia dele). O teste do retroativo ficou com os dele
        (os instantes são outros e ele não precisava de mais nada).
+330. **O resultado das tarefas moldado por tipo e pela sessão** (Fase 4, a revisão de segurança do PR-35, D63; a
+     correção de um achado médio, fora dos blocos do plano):
+     - **O achado**: a tarefa `reprocessar_financeiro` grava em `tarefas.resultado` o resultado da empresa inteira (no
+       conferir, até 5.000 diferenças com a loja, o documento, o dia, a forma, o esperado e o gravado, o resumo por loja
+       × dia × forma e os erros; no gerar, os erros por documento). As rotas do PR filtravam pela sessão
+       (`conferenciaVisivel`, decisão 328), mas as rotas genéricas `GET /tarefas` e `GET /tarefas/:id` (o ícone Tarefas
+       do ERP) devolviam o `resultado` cru a quem pediu: o usuário só da Loja 2 com as permissões do conferir pedia a
+       conferência e lia pela tarefa as diferenças e o resumo de todas as lojas. O gerar mostrava os erros de todas as
+       lojas também pelo `ultimaExecucao` do `GET /financeiro/integracao`, a quem tem só "Configurações: Ver".
+     - **A correção**: um gancho por tipo, `OpcoesTipoTarefa.resultadoVisivel(resultado, sessao)`, guardado no
+       `registrarTipo` (registrar de novo sem ele o tira, como o `seInterrompida`). O `doUsuario` passou a receber a
+       `SessaoErp` da requisição (o acesso **do momento**: permissões e lojas recalculadas a cada requisição) e aplica o
+       gancho ao resultado não nulo de cada tarefa (`TarefasSegundoPlano.resultadoVisivel`). Sem gancho, o resultado
+       sai exatamente como foi gravado: as outras tarefas (as exportações, as importações, o reprocessamento dos
+       eventos do caixa) gravam contagens e o que foi pedido no escopo de quem pediu (o arquivo da exportação pelo
+       provedor de acesso da sessão, a importação pelas lojas dela). O
+       `ReprocessamentoFinanceiro` registra `reprocessamentoVisivel`: no conferir, o `conferenciaVisivel` (o detalhe
+       oculto para quem perdeu as permissões do conferir, só as lojas dele para quem tem escopo restrito, sem a
+       diferença sem loja e os erros); no gerar, `geracaoVisivel` (os erros `[]` quando `sessao.lojas !== null`). O
+       `lerEstadoIntegracao` usa as mesmas funções para a `ultimaConferencia` e a `ultimaExecucao`: a regra fica num
+       lugar só. O ERP e o contrato não mudam (o `resultado` da tarefa já era `unknown`; `somenteLojasPermitidas` e
+       `detalheOculto` já existiam).
+     - **Por que no servidor e por tipo**: a rota genérica não sabe o que no resultado é de uma loja, e o tipo sabe;
+       filtrar no ERP deixaria o dado na resposta. Moldar na leitura (e não gravar o resultado já filtrado) porque a
+       conferência é uma só para a empresa e o Exportar de quem vê todas as lojas precisa dela inteira, e porque o
+       acesso pode mudar entre o pedido e a leitura.
+     - **Os testes**: `financeiro-comparacao.test.ts` (o usuário só da Loja 2 pede o conferir com a diferença forjada
+       da Loja 1; o `GET /tarefas/:id` e o `GET /tarefas` dele não trazem a diferença, o número da venda nem o id da
+       Loja 1, com `somenteLojasPermitidas` e `erros: []`; o admin lê a dele como foi gravada),
+       `financeiro-retroativo.test.ts` (os erros do gerar no estado só para quem vê todas as lojas; um gerar forjado de
+       quem só vê uma loja, com o erro de outra, sai do `GET /tarefas` sem ele, com as contagens) e `tarefas.spec.ts`
+       (sem gancho, o mesmo objeto; com gancho, moldado; o nulo não passa pelo gancho). Cada teste novo falha sem a
+       correção.
 
 ## O que ainda não foi feito (Fase 0)
 
