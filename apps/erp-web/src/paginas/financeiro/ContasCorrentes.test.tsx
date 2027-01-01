@@ -12,6 +12,7 @@ import type {
   ContaCorrenteDetalhe,
   ContaCorrenteResumo,
   ExtratoContaCorrente,
+  LinhaExtratoContaCorrente,
   OpcoesContaCorrente,
 } from '@genesis/shared';
 import { screen, waitFor, within } from '@testing-library/react';
@@ -453,6 +454,47 @@ describe('<FormularioContaCorrente> – aba Extrato (ERP 14.7)', () => {
     expect(screen.getByText(/Saldo final/)).toHaveTextContent('R$ 1.250,10');
     const pedido = chamadas.find((c) => c.url.pathname.endsWith('/extrato'))!;
     expect(pedido.url.searchParams.get('inicio')).toMatch(/^\d{4}-\d{2}-01$/);
+  });
+
+  it('a sangria e a baixa da conta da sessão levam ao fechamento do caixa, com o cofre ao lado (F4-B17)', async () => {
+    const SESSAO = id(90);
+    const linha = (
+      n: number,
+      descricao: string,
+      origem: LinhaExtratoContaCorrente['origem'],
+      par: string | null,
+    ): LinhaExtratoContaCorrente => ({
+      ...EXTRATO.linhas[1]!,
+      id: id(n),
+      descricao,
+      origem,
+      planoContasId: null,
+      planoContasCodigo: null,
+      planoContasNome: null,
+      contaParId: par ? COFRE : null,
+      contaParDescricao: par,
+      sessaoCaixaId: SESSAO,
+    });
+    montar(`/financeiro/contas-correntes/${BANCO}/extrato`, {
+      extrato: {
+        ...EXTRATO,
+        linhas: [
+          linha(30, 'Sangria do caixa 01', 'sangria', 'Cofre – Loja Centro'),
+          linha(31, 'Vendas em dinheiro do caixa 01', 'baixa', null),
+        ],
+      },
+    });
+    const sangria = (await screen.findByText('Sangria do caixa 01')).closest('tr')!;
+    expect(within(sangria).getByRole('link')).toHaveAttribute(
+      'href',
+      `/financeiro/fechamentos-caixa/${SESSAO}`,
+    );
+    expect(within(sangria).getByRole('link')).toHaveTextContent(/: Cofre – Loja Centro$/);
+    const baixa = screen.getByText('Vendas em dinheiro do caixa 01').closest('tr')!;
+    expect(within(baixa).getByRole('link')).toHaveAttribute(
+      'href',
+      `/financeiro/fechamentos-caixa/${SESSAO}`,
+    );
   });
 
   it('o período sem saída mostra "Saídas: R$ 0,00", sem o sinal', async () => {

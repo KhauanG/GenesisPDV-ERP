@@ -34,7 +34,8 @@
  * - `tef_cancelado` marca a transação original `cancelada`; `pix_devolvido_api`/`pix_devolucao_manual` marcam a
  *   cobrança `devolvida`; `devolvido_em_dinheiro` não mexe na transação nem na cobrança (a credenciadora/PSP ainda
  *   paga, O22); `tef_estorno_pendente`/`pix_devolucao_pendente` geram o alerta `ESTORNO_PENDENTE`. O financeiro
- *   (parcelas, baixas, consolidação, crédito) é da Fase 4;
+ *   (F4-B17, com `financeiro.integracao_ligada`) segue o `estorno` de cada pagamento (`aplicarEstornoDaVenda`, README
+ *   da API › decisão 325): as baixas da venda estornadas e as contas canceladas, ou o `estorno_venda` da consolidada;
  * - vale (F3-B42; SYNC 10.4; D215): `vale_restituido` só na forma vale, e o pagamento em vale da venda que nasceu na v3
  *   só aceita `vale_restituido` ou `transferido` (o vale nunca volta também em dinheiro; pela forma, com ou sem o
  *   `vale_id`); cada pagamento em vale (a forma vale com o `vale_id`, o critério da baixa) que baixou o vale ganha o `estorno_utilizacao` (`estornarValesDaVenda`, idempotente pelo pagamento: o
@@ -52,6 +53,7 @@
  */
 import {
   ALERTA_CANCELAMENTO_DE_VENDA_COM_TROCA,
+  ALERTA_FINANCEIRO_PENDENTE,
   dec,
   decTexto,
   formaVendaCancelada,
@@ -81,6 +83,11 @@ import {
   type OrigemEstorno,
   type QuantidadesItem,
 } from '../../vendas/estorno-venda.js';
+import {
+  aplicarDevolucaoDaGaveta,
+  aplicarEstornoDaVenda,
+  resumoEstornoDaVenda,
+} from '../../financeiro/integracao/aplicar-estornos.js';
 import { ErroRegraEvento } from '../erros.js';
 import { registrarStatusPdv } from '../status-pdv.js';
 import { COLUNAS_CANCELAMENTO, gravarMovimentos, valoresMovimento } from './caixa.js';
@@ -516,7 +523,7 @@ async function aplicarFinalizada(
     return { venda_id: vendaId, ja_existia: true };
   }
   if (v.status === 'cancelada' && v.finalizadaEm && v.cancelamentoOrigem === 'erp') {
-    return aplicarCancelamentoDuplo(ctx, p, v);
+    return aplicarCancelamentoDuplo(ctx, p, v, prep);
   }
   if (v.status !== 'finalizada') {
     throw new ErroRegraEvento('TRANSICAO_INVALIDA', `Venda ${v.numeroExibicao} não está finalizada.`, {
@@ -628,6 +635,21 @@ async function aplicarFinalizada(
     });
     if (novo) alertasGerados.push(ALERTA_ESTORNO_PENDENTE);
   }
+  // F4-B17 (SYNC 10.4): o estorno financeiro, com `financeiro.integracao_ligada`, por último: a recusa dele desfaz só
+  // ele (o savepoint do `aplicarEstornoDaVenda`), e o cancelamento e o estoque ficam com o `FINANCEIRO_PENDENTE`.
+  const financeiro = await aplicarEstornoDaVenda(tx, vendaId, {
+    canal: 'pdv',
+    origem: {
+      origem: 'pdv',
+      usuarioId: p.vendas.cancelada_por_id ?? null,
+      terminalId: terminal.terminalId,
+      lojaId: terminal.lojaId,
+    },
+    estornos: new Map(p.pagamentos_venda.map((pg) => [minusculo(pg.id), pg.estorno])),
+    sessaoCancelamentoId: p.sessao_caixa_cancelamento_id ?? null,
+  });
+  if (financeiro.situacao === 'pendente' && financeiro.alertaNovo)
+    alertasGerados.push(ALERTA_FINANCEIRO_PENDENTE);
   await registrarAuditoriaPdv(ctx, {
     entidade: 'vendas',
     registroId: vendaId,
@@ -648,6 +670,7 @@ async function aplicarFinalizada(
       ...(doc.comodato.lancados ? { comodato_estornado: doc.comodato.lancados } : {}),
       ...resumoValesEstornados(vales),
       ...(misturadaFechada ? { baixa_interna_misturada_fechada: true } : {}),
+      ...resumoEstornoDaVenda(financeiro),
     },
   });
   // O próprio terminal cancelou: a projeção só é regravada se a nuvem já tinha mudado a venda (SYNC 16.3; senão a
@@ -660,6 +683,7 @@ async function aplicarFinalizada(
     ...(compensacoes.length ? { compensacoes: compensacoes.length } : {}),
     ...(doc.comodato.lancados ? { comodato_estornado: doc.comodato.lancados } : {}),
     ...resumoValesEstornados(vales),
+    ...resumoEstornoDaVenda(financeiro),
     ...(alertasGerados.length ? { alertas: alertasGerados } : {}),
   };
 }
@@ -777,6 +801,7 @@ async function aplicarCancelamentoDuplo(
   ctx: ContextoHandler,
   p: PayloadVendaCanceladaFinalizada,
   v: typeof vendas.$inferSelect,
+  prep: CancelamentoPreparado,
 ) {
   const { tx, terminal } = ctx;
   const vendaId = v.id;
@@ -791,6 +816,35 @@ async function aplicarCancelamentoDuplo(
   }
   const movimentosCaixaGravados = await gravarMovimentos(tx, p.movimentos_caixa);
   await gravarTransacoesTef(tx, p);
+  // F4-B17, com `financeiro.integracao_ligada`: o estorno do ERP já lançou o que ele devolveu; o dinheiro que o caixa
+  // também devolveu saiu da gaveta de verdade, então sai da "Caixa – loja" em "Devoluções de vendas" (`origem_id` = a
+  // linha `estorno_venda` da forma dinheiro, o documento que o moveu). A recusa desfaz só o financeiro, com o
+  // `FINANCEIRO_PENDENTE` na sessão, e o alerta do cancelamento duplo pede a conferência da devolução em dobro.
+  const origemPdv = {
+    origem: 'pdv' as const,
+    usuarioId: p.vendas.cancelada_por_id ?? null,
+    terminalId: terminal.terminalId,
+    lojaId: terminal.lojaId,
+  };
+  const gavetas = [];
+  for (const m of p.movimentos_caixa) {
+    if (m.tipo !== 'estorno_venda' || !m.forma_pagamento_id) continue;
+    if (prep.tiposDasFormas.get(minusculo(m.forma_pagamento_id)) !== 'dinheiro') continue;
+    gavetas.push(
+      await aplicarDevolucaoDaGaveta(
+        tx,
+        m.id,
+        m.id,
+        `Devolução em dinheiro da venda ${v.numeroExibicao} no caixa ${caixa} (já cancelada no ERP)`.slice(
+          0,
+          150,
+        ),
+        { origem: origemPdv },
+      ),
+    );
+  }
+  const pendenteNovo = gavetas.some((g) => g.situacao === 'pendente' && g.alertaNovo);
+  const lancados = gavetas.filter((g) => g.situacao === 'lancado').length;
   const novo = await gravarAlerta(tx, {
     tipo: ALERTA_CANCELAMENTO_DUPLO,
     severidade: 'aviso',
@@ -822,13 +876,30 @@ async function aplicarCancelamentoDuplo(
     usuarioId: p.vendas.cancelada_por_id,
     autorizadoPorId: p.vendas.cancelamento_autorizado_por_id ?? null,
     ocorridoEm: new Date(p.vendas.cancelada_em),
-    depois: { ...pdv, cancelamento_duplo: true },
+    depois: {
+      ...pdv,
+      cancelamento_duplo: true,
+      ...(gavetas.length
+        ? {
+            financeiro: {
+              devolucoes_da_gaveta: gavetas.length,
+              lancadas: lancados,
+              pendentes: gavetas.filter((g) => g.situacao === 'pendente').length,
+            },
+          }
+        : {}),
+    },
   });
+  const alertas = [
+    ...(novo ? [ALERTA_CANCELAMENTO_DUPLO] : []),
+    ...(pendenteNovo ? [ALERTA_FINANCEIRO_PENDENTE] : []),
+  ];
   return {
     venda_id: vendaId,
     cancelamento_duplo: true,
     movimentos_caixa: movimentosCaixaGravados,
-    ...(novo ? { alertas: [ALERTA_CANCELAMENTO_DUPLO] } : {}),
+    ...(lancados ? { financeiro_devolucoes_gaveta: lancados } : {}),
+    ...(alertas.length ? { alertas } : {}),
   };
 }
 

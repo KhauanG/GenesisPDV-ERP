@@ -129,8 +129,8 @@ export async function consolidacaoDaLoja(tx: DbEmpresa, lojaId: string): Promise
   );
 }
 
-/** Fecha o `FINANCEIRO_PENDENTE` aberto pela chave. Devolve se fechou algum. */
-async function fecharPendente(tx: DbEmpresa, chave: string, resolucao: string): Promise<boolean> {
+/** Fecha o `FINANCEIRO_PENDENTE` aberto pela chave. Devolve se fechou algum (também o do estorno, F4-B17). */
+export async function fecharPendente(tx: DbEmpresa, chave: string, resolucao: string): Promise<boolean> {
   const { rows } = await tx.execute<{ id: string }>(sql`
     update alertas
        set resolvido_em = now(), resolucao = ${resolucao}, atualizado_em = now()
@@ -288,8 +288,11 @@ const ORIENTACAO_MOVIMENTO =
   'Corrija o cadastro indicado: o reprocessamento do financeiro lança o movimento depois (as vendas da sessão não o ' +
   'relançam).';
 
-/** O `FINANCEIRO_PENDENTE` da sessão (crítico; o link do Dashboard vai à conferência dela). */
-async function alertarSessao(
+/**
+ * O `FINANCEIRO_PENDENTE` da sessão (crítico; o link do Dashboard vai à conferência dela). Também o da troca e do resgate
+ * do vale em dinheiro (F4-B17), que saíram da gaveta da sessão.
+ */
+export async function alertarSessao(
   tx: DbEmpresa,
   sessao: { id: string; lojaId: string; numeroCaixa: number; diaOperacional: string },
   chave: string,

@@ -3118,6 +3118,25 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
      uma venda atrasada da sessão o completa; o do movimento, pelo reprocessamento). Testes: `Importacao.test.tsx` (os
      críticos de Vendas, com o link à sessão e o alerta de movimento sem link).
 
+151. **Os estornos nas telas de vendas e o extrato com a sessão** (Fase 4, F4-B17; ERP 14.7, 14.10, 15.4.3; README da
+     API › decisão 325). Os textos que diziam "só registrada até a Fase 4" passam a dizer o que o financeiro lança: no
+     modal **Cancelar venda**, a forma de devolução da venda de caixa fechado explica que a devolução entra em
+     "Devoluções de vendas" (o dinheiro sai do cofre da loja, o PIX da conta do PIX, o estorno no cartão cancela o que
+     a adquirente ainda ia pagar e o já pago vira uma conta a pagar a ela; o vale carrega o valor); no **Devolver
+     venda**, o dinheiro "devolvido fora do caixa: com o financeiro integrado, sai da conta escolhida, por padrão o
+     cofre da loja"; no detalhe da venda cancelada pelo ERP, a devolução "fica nas contas da venda, em Devoluções de
+     vendas" (o vale: "nada é lançado no financeiro"). As contas da venda no detalhe passam a trazer os documentos do estorno (`estorno_venda` e a
+     `devolucao` do cartão), pela API. No **extrato da conta corrente**, a linha com sessão de caixa (a sangria, o
+     reforço, a abertura, a troca em dinheiro e a baixa da conta da sessão) leva ao fechamento do caixa
+     (`/financeiro/fechamentos-caixa/:id`), com a outra conta ao lado no texto ("Sangria: Cofre – Loja Centro") em vez
+     do link ao extrato dela: a sessão explica o movimento melhor que a outra conta. **A conta de onde sai o
+     dinheiro**: com o financeiro integrado, o dinheiro do cofre no **Cancelar venda** e o dinheiro no **Devolver
+     venda** mostram o Select "Conta de onde sai o dinheiro" (a lista `contasDevolucao` da prévia: as contas ativas da
+     loja e da empresa que o usuário vê), já na padrão (`contaDevolucaoPadraoId`, a de destino da sangria da loja,
+     senão a "Caixa – loja"); o POST leva `contaCorrenteDevolucaoId` (nulo sem a lista, e a API usa a padrão).
+     Testes: `ContasCorrentes.test.tsx` (a sangria e a baixa da sessão com o link ao fechamento) e `Vendas.test.tsx`
+     (a conta escolhida no cancelamento com o dinheiro do cofre).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

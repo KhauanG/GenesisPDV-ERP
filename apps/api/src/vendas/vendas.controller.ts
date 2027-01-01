@@ -314,8 +314,9 @@ export class VendasController {
         rascunhoErp ? formularioRascunhoGravado(db, vendaId) : Promise.resolve(null),
         // A venda do ERP convertida de um orçamento (F3-B62): a escolha de preços e o desconto do item dele.
         v.canal === 'erp' && v.orcamento_id ? lerOrcamentoDaVenda(db, vendaId) : Promise.resolve(null),
-        // As contas do financeiro da venda (F4-B15b): as dela (`venda` e `baixa_interna`) e a de outra venda religada
-        // a um pagamento desta (o transferido). O pagamento de cada uma: o vínculo, ou a chave `<pagamento>[:gorjeta]`.
+        // As contas do financeiro da venda (F4-B15b): as dela (`venda` e `baixa_interna`), os documentos do estorno do
+        // cancelamento (`estorno_venda` e a `devolucao` do cartão já pago, F4-B17) e a de outra venda religada a um
+        // pagamento desta (o transferido). O pagamento de cada uma: o vínculo, ou a chave `<pagamento>[:gorjeta]`.
         db.execute<Record<string, unknown>>(sql`
           select c.id, c.codigo, c.tipo, c.origem, c.descricao, c.valor_total::text as valor_total,
                  coalesce((select pg.id from pagamentos_venda pg
@@ -326,7 +327,7 @@ export class VendasController {
                               and pg.id::text = split_part(c.origem_item, ':', 1))) as pagamento_venda_id
             from contas_financeiras c
            where c.excluido_em is null
-             and ((c.origem in ('venda', 'baixa_interna') and c.origem_id = ${vendaId})
+             and ((c.origem in ('venda', 'baixa_interna', 'estorno_venda', 'devolucao') and c.origem_id = ${vendaId})
                   or c.id in (select pg.conta_financeira_id from pagamentos_venda pg
                                where pg.venda_id = ${vendaId} and pg.excluido_em is null))
            order by c.codigo`),

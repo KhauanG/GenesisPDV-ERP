@@ -14,14 +14,16 @@
  *   sumiu entre os turnos) é assunto da conferência.
  * - **Cancelado** (`caixa.movimento_cancelado`): a transferência gravada é estornada (dois movimentos inversos, origem
  *   `estorno`); a que nunca foi gravada (o movimento de antes da integração, a loja sem destino) não tem o que estornar.
- * - O `estorno_venda` e a `devolucao_troca` da gaveta são do F4-B17; o dinheiro da gaveta usado para pagar despesa
- *   (ERP 15.3) não existe como movimento no caixa.
+ * - O `estorno_venda` e a `devolucao_troca` da gaveta não lançam aqui: o estorno da venda cancelada
+ *   (`aplicarEstornoDaVenda`) e a saída da troca e do resgate de vale em dinheiro (`aplicarDevolucaoDaGaveta`) os lançam
+ *   (F4-B17, `aplicar-estornos.ts`; README da API › decisão 325); o dinheiro da gaveta usado para pagar despesa (ERP
+ *   15.3) não existe como movimento no caixa.
  */
 import { dec, decTexto, type OrigemMovimentoContaCorrente } from '@genesis/shared';
 import { cortar, reais } from '../comum.js';
 import type { ContaCorrenteDoFinanceiro } from './venda.js';
 
-/** Os tipos de `movimentos_caixa` que lançam no financeiro (os outros são do F4-B17 ou não movem a conta). */
+/** Os tipos de `movimentos_caixa` que lançam aqui (os da devolução, no `aplicar-estornos.ts`; os outros não movem a conta). */
 export const TIPOS_MOVIMENTO_CAIXA_FINANCEIRO = [
   'abertura',
   'reforco',

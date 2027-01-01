@@ -492,6 +492,8 @@ const PREVIA: PreviaCancelamentoVenda = {
   valorValeCancelado: '0.00',
   avisos: [],
   vale: null,
+  contasDevolucao: [],
+  contaDevolucaoPadraoId: null,
 };
 
 /** A API do detalhe com a prévia e o cancelamento; `previa` troca a prévia e o POST devolve a venda cancelada. */
@@ -566,12 +568,44 @@ describe('Cancelar venda pelo ERP (F3-B11; D112, D113)', () => {
       formaDevolucao: 'estorno_cartao',
       confirmarAvisos: false,
       clienteValeId: null,
+      contaCorrenteDevolucaoId: null,
     });
     expect(await screen.findByTestId('forma-devolucao')).toHaveTextContent(
       'Devolução ao cliente: Estorno no cartão',
     );
     expect(screen.getByText(/no ERP por MARIA SILVA/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Cancelar venda' })).not.toBeInTheDocument();
+  }, 30_000);
+
+  it('dinheiro do cofre com o financeiro integrado (F4-B17): a conta padrão marcada e a escolhida vai no pedido', async () => {
+    const u = userEvent.setup();
+    const { chamadas } = apiDoCancelamento(['vendas.ver', 'vendas.cancelar'], {
+      ...PREVIA,
+      contasDevolucao: [
+        { id: 'cc-cofre', descricao: 'Cofre – loja 1' },
+        { id: 'cc-banco', descricao: 'Banco da empresa' },
+      ],
+      contaDevolucaoPadraoId: 'cc-cofre',
+    });
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    await u.click(await screen.findByRole('button', { name: 'Cancelar venda' }));
+    const modal = await screen.findByRole('dialog', { name: 'Cancelar a venda L01-C01-000002' });
+    await u.type(
+      within(modal).getByRole('textbox', { name: /Motivo do cancelamento/ }),
+      'cliente desistiu da compra toda',
+    );
+    expect(within(modal).queryByRole('combobox', { name: /Conta de onde sai o dinheiro/ })).toBeNull();
+    await u.click(within(modal).getByRole('radio', { name: 'Dinheiro do cofre' }));
+    const conta = within(modal).getByRole('combobox', { name: /Conta de onde sai o dinheiro/ });
+    expect(conta).toHaveValue('Cofre – loja 1');
+    await u.click(conta);
+    await u.click(await screen.findByRole('option', { name: 'Banco da empresa', hidden: true }));
+    await u.click(within(modal).getByRole('button', { name: 'Cancelar venda' }));
+    await waitFor(() => expect(chamadas.some((c) => c.url.pathname.endsWith('/cancelar'))).toBe(true));
+    expect(chamadas.find((c) => c.url.pathname.endsWith('/cancelar'))!.corpo).toMatchObject({
+      formaDevolucao: 'dinheiro_cofre',
+      contaCorrenteDevolucaoId: 'cc-banco',
+    });
   }, 30_000);
 
   it('venda com cascos emprestados (comodato, F3-B39): o modal pede para recolher os cascos do cliente', async () => {
@@ -646,6 +680,7 @@ describe('Cancelar venda pelo ERP (F3-B11; D112, D113)', () => {
       formaDevolucao: null,
       confirmarAvisos: false,
       clienteValeId: null,
+      contaCorrenteDevolucaoId: null,
     });
   }, 30_000);
 
@@ -748,6 +783,7 @@ describe('Cancelar venda pelo ERP (F3-B11; D112, D113)', () => {
       formaDevolucao: null,
       confirmarAvisos: true,
       clienteValeId: null,
+      contaCorrenteDevolucaoId: null,
     });
   }, 30_000);
 
@@ -972,6 +1008,7 @@ describe('Cancelar venda com vale e as trocas da venda (F3-B50; D230, D231)', ()
       formaDevolucao: 'vale',
       confirmarAvisos: false,
       clienteValeId: 'cli1',
+      contaCorrenteDevolucaoId: null,
     });
     expect(within(modal).getByRole('button', { name: 'Imprimir vale' })).toBeInTheDocument();
     await u.click(within(modal).getByRole('button', { name: 'Fechar' }));
@@ -1548,6 +1585,8 @@ const PREVIA_DEVOLUCAO: PreviaDevolucaoVenda = {
     clienteId: null,
     clienteNome: null,
   },
+  contasDevolucao: [],
+  contaDevolucaoPadraoId: null,
 };
 
 /** O POST da devolução: a resposta de cada chamada, na ordem (a que lança simula a rede caída). */
@@ -1677,9 +1716,43 @@ describe('Devolver itens pelo ERP (F3-B59; D230, D245)', () => {
       itens: [{ itemVendaId: 'i1', quantidade: '3', destino: 'estoque' }],
       confirmarAvisos: false,
       clienteValeId: null,
+      contaCorrenteDevolucaoId: null,
     });
     await u.click(within(modal).getByRole('button', { name: 'Fechar' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  }, 30_000);
+
+  it('dinheiro com o financeiro integrado (F4-B17): a conta padrão marcada e a escolhida vai no pedido', async () => {
+    const u = userEvent.setup();
+    const { chamadas } = apiDaDevolucao(['vendas.ver', 'vendas.cancelar'], {
+      ...PREVIA_DEVOLUCAO,
+      contasDevolucao: [
+        { id: 'cc-cofre', descricao: 'Cofre – loja 1' },
+        { id: 'cc-banco', descricao: 'Banco da empresa' },
+      ],
+      contaDevolucaoPadraoId: 'cc-cofre',
+    });
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    await u.click(await screen.findByRole('button', { name: 'Devolver itens' }));
+    const modal = await screen.findByRole('dialog', { name: 'Devolver itens da venda L01-C01-000002' });
+    await u.type(await within(modal).findByRole('textbox', { name: /Quantidade a devolver/ }), '3');
+    await u.type(
+      within(modal).getByRole('textbox', { name: /Motivo da devolução/ }),
+      'Cliente devolveu na loja',
+    );
+    expect(within(modal).queryByRole('combobox', { name: /Conta de onde sai o dinheiro/ })).toBeNull();
+    await u.click(within(modal).getByRole('radio', { name: /^Dinheiro \(devolvido fora do caixa\)/ }));
+    const conta = within(modal).getByRole('combobox', { name: /Conta de onde sai o dinheiro/ });
+    expect(conta).toHaveValue('Cofre – loja 1');
+    await u.click(conta);
+    await u.click(await screen.findByRole('option', { name: 'Banco da empresa', hidden: true }));
+    await u.click(within(modal).getByRole('button', { name: /^Devolver R\$/ }));
+    await waitFor(() =>
+      expect(chamadas.some((c) => c.url.pathname.endsWith('/devolucoes') && c.metodo === 'POST')).toBe(true),
+    );
+    expect(
+      chamadas.find((c) => c.url.pathname.endsWith('/devolucoes') && c.metodo === 'POST')!.corpo,
+    ).toMatchObject({ resolucao: 'dinheiro', contaCorrenteDevolucaoId: 'cc-banco' });
   }, 30_000);
 
   it('o combo pela metade avisa e não grava; o aviso do caixa pede o "Estou ciente"', async () => {

@@ -32,9 +32,12 @@
  * - `itens_venda.quantidade_devolvida` (limitada ao vendido; acima dele, ou acima do líquido do item, `TROCA_ACIMA_DO_
  *   VENDIDO`, e a entrada do que passou, sem lote, ao custo da saída: D283), `vendas.devolucao` e a projeção
  *   `vendas_status_pdv` quando a venda é de outro terminal (`registrarStatusPdv`).
- * Os relatórios só leem estes dados no F3-B50A (D221). README da API › decisão 269.
+ * Os relatórios só leem estes dados no F3-B50A (D221). README da API › decisão 269. O financeiro (F4-B17, decisão 325):
+ * com `financeiro.integracao_ligada`, a troca em dinheiro sai da "Caixa – loja" em "Devoluções de vendas"
+ * (`aplicarDevolucaoDaGaveta`, `origem_id` = a troca); a troca por vale não lança.
  */
 import {
+  ALERTA_FINANCEIRO_PENDENTE,
   ALERTA_TROCA_ACIMA_DO_VENDIDO,
   ALERTA_TROCA_COM_CASCO,
   ALERTA_TROCA_DE_VENDA_CANCELADA,
@@ -55,6 +58,10 @@ import {
   type NovoMovimento,
 } from '../../estoques/movimentos.js';
 import { itensTroca, trocas, vales, vendas } from '../../database/empresa/schema/index.js';
+import {
+  aplicarDevolucaoDaGaveta,
+  resumoSaidaDeDevolucao,
+} from '../../financeiro/integracao/aplicar-estornos.js';
 import { partesDevolvidas } from '../../vendas/estorno-venda.js';
 import { ErroRegraEvento } from '../erros.js';
 import { registrarStatusPdv } from '../status-pdv.js';
@@ -900,6 +907,32 @@ async function aplicarTroca(ctx: ContextoHandler, p: PayloadTrocaRegistrada, pre
   }
   if (lotesNovos) alertasGerados.push(ALERTA_LOTE_DESCONHECIDO);
 
+  // F4-B17 (SYNC 10.4), com `financeiro.integracao_ligada`: o dinheiro devolvido sai da "Caixa – loja" em
+  // "Devoluções de vendas" (`origem_id` = a troca); a troca por vale não lança (o vale leva o valor, F4-Q9). A recusa
+  // desfaz só o financeiro, com o `FINANCEIRO_PENDENTE` na sessão.
+  const financeiro =
+    t.resolucao === 'dinheiro' && valores.movimentoCaixaId
+      ? await aplicarDevolucaoDaGaveta(
+          tx,
+          valores.movimentoCaixaId,
+          trocaId,
+          `Troca ${codigo ?? ''} devolvida em dinheiro no caixa ${caixa2(terminal.numeroCaixa)}`.slice(
+            0,
+            150,
+          ),
+          {
+            origem: {
+              origem: 'pdv',
+              usuarioId: minusculo(t.operador_id),
+              terminalId: terminal.terminalId,
+              lojaId: terminal.lojaId,
+            },
+          },
+        )
+      : null;
+  if (financeiro?.situacao === 'pendente' && financeiro.alertaNovo)
+    alertasGerados.push(ALERTA_FINANCEIRO_PENDENTE);
+
   const rotulo =
     t.resolucao === 'dinheiro'
       ? 'devolvidos em dinheiro'
@@ -944,6 +977,7 @@ async function aplicarTroca(ctx: ContextoHandler, p: PayloadTrocaRegistrada, pre
           }
         : {}),
       ...(vendaNovaId ? { venda_nova_id: vendaNovaId } : {}),
+      ...(financeiro ? resumoSaidaDeDevolucao(financeiro) : {}),
     },
   });
   // A projeção para o caixa da venda (SYNC 16.3): grava quando a troca é de outro terminal; do próprio, só mantém em
@@ -970,6 +1004,7 @@ async function aplicarTroca(ctx: ContextoHandler, p: PayloadTrocaRegistrada, pre
         }
       : {}),
     ...(vendaNovaId ? { venda_nova_id: vendaNovaId } : {}),
+    ...(financeiro ? resumoSaidaDeDevolucao(financeiro) : {}),
     ...(alertasGerados.length ? { alertas: [...new Set(alertasGerados)] } : {}),
   };
 }

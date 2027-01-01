@@ -84,7 +84,8 @@ const quantidadeDigitada = (t: string): string | null => {
  * decisão 129): lê a prévia (`GET /vendas/:id/devolucoes/previa`) e mostra o bloqueio (sessão do caixa ainda aberta:
  * "faça a troca no caixa"; venda cancelada; cancelamento do caixa pendente; nada mais a devolver) ou o formulário: a
  * quantidade e o destino (estoque ou avaria) de cada item, com o valor pela regra do restante (o do caixa), o motivo (15
- * a 255) e a resolução — vale-troca (quando a prévia o oferece) ou dinheiro (só registrado até a Fase 4). O combo volta
+ * a 255) e a resolução — vale-troca (quando a prévia o oferece) ou dinheiro (com o financeiro integrado, a saída do cofre
+ * da loja em "Devoluções de vendas", F4-B17). O combo volta
  * inteiro, na mesma proporção, com `pdv.troca_kit_parcial` desligada; a linha "só o valor" (produzido, serviço) não
  * volta ao estoque. Os avisos do caixa de origem pedem o "Estou ciente". Na venda do ERP com parte a prazo (README da
  * API › decisão 287), o valor devolvido abate primeiro o a prazo ainda não abatido (`valorAPrazo` da prévia) e só o
@@ -114,6 +115,7 @@ export function ModalDevolverVenda({
   const [resolucao, setResolucao] = useState<ResolucaoDevolucaoErp | null>(null);
   const [ciente, setCiente] = useState(false);
   const [clienteValeId, setClienteValeId] = useState<string | null>(null);
+  const [contaDevolucaoId, setContaDevolucaoId] = useState<string | null>(null);
   const [emitido, setEmitido] = useState<ValeEmitidoErp | null>(null);
   // A repetição que voltou com `jaExistia` e vale-troca: o vale existe, mas os 4 dígitos não voltam de novo.
   const [valeSemDigitos, setValeSemDigitos] = useState<DevolucaoGravada | null>(null);
@@ -135,6 +137,7 @@ export function ModalDevolverVenda({
     setResolucao(null);
     setCiente(false);
     setClienteValeId(null);
+    setContaDevolucaoId(null);
     setEmitido(null);
     setValeSemDigitos(null);
     setResolucaoPedida(false);
@@ -182,6 +185,8 @@ export function ModalDevolverVenda({
     !p!.vale!.clienteId &&
     dec(p!.vale!.exigeClienteAcima).gt(0) &&
     dec(volta).gt(p!.vale!.exigeClienteAcima);
+  // F4-B17: a conta de onde sai o dinheiro devolvido, só com o financeiro integrado (a prévia traz as contas).
+  const pedeConta = pedeResolucao && resolucao === 'dinheiro' && (p?.contasDevolucao.length ?? 0) > 0;
   const tamanho = motivo.trim().length;
   const motivoValido = tamanho >= MOTIVO_CANCELAMENTO_VENDA_MIN && tamanho <= MOTIVO_CANCELAMENTO_VENDA_MAX;
   const exigeCiencia = p?.avisos.some((a) => a.exigeConfirmacao) ?? false;
@@ -209,6 +214,8 @@ export function ModalDevolverVenda({
         })),
         confirmarAvisos: ciente,
         clienteValeId: pedeCliente ? clienteValeId : null,
+        // Nula = a conta padrão da loja (a API confere a escolhida).
+        contaCorrenteDevolucaoId: pedeConta ? contaDevolucaoId : null,
       } satisfies DevolverVendaEntrada),
     onSuccess: ({ valeEmitido, devolucaoGravada, ...detalhe }) => {
       // O vale emitido (com os 4 dígitos) fica só no estado do modal, fora do cache da venda.
@@ -491,7 +498,7 @@ export function ModalDevolverVenda({
                         !disponivel
                           ? `${ROTULOS_RESOLUCAO_DEVOLUCAO_ERP[r]} (disponível quando os caixas forem atualizados para a versão que lê os vales do ERP)`
                           : r === 'dinheiro'
-                            ? `${ROTULOS_RESOLUCAO_DEVOLUCAO_ERP[r]} (devolvido fora do caixa; até o financeiro, a Fase 4, só fica registrado)`
+                            ? `${ROTULOS_RESOLUCAO_DEVOLUCAO_ERP[r]}: com o financeiro integrado, sai da conta escolhida, por padrão o cofre da loja`
                             : ROTULOS_RESOLUCAO_DEVOLUCAO_ERP[r]
                       }
                     />
@@ -499,6 +506,19 @@ export function ModalDevolverVenda({
                 })}
               </Stack>
             </Radio.Group>
+          )}
+          {pedeConta && (
+            <Select
+              label="Conta de onde sai o dinheiro"
+              description="O dinheiro devolvido sai desta conta corrente no financeiro."
+              placeholder="A padrão da loja (destino da sangria, senão a Caixa – loja)"
+              data={p.contasDevolucao.map((c) => ({ value: c.id, label: c.descricao }))}
+              value={contaDevolucaoId ?? p.contaDevolucaoPadraoId}
+              onChange={(id) => setContaDevolucaoId(id)}
+              searchable
+              allowDeselect={false}
+              error={erroCampos?.contaCorrenteDevolucaoId?.[0]}
+            />
           )}
           {comVale && (
             <Alert color="blue" icon={<IconInfoCircle size={16} />} p="xs" data-testid="vale-a-emitir">

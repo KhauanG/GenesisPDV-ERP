@@ -273,7 +273,10 @@ const cartao3x = (valor = '90.00', extra: Payload = {}): PagamentoTeste => ({
   extra: { parcelas: 3, taxa_pct: '3.0000', nsu: '123456', bandeira_nome: 'VISA', ...extra },
 });
 
-/** `venda.cancelada` forma A do cartão: o pagamento estornado na maquininha, sem dinheiro na gaveta. */
+/**
+ * `venda.cancelada` forma A da original do "Cancelar e refazer" (PDV 18.3): o pagamento `transferido` para a venda
+ * nova, sem saída da gaveta nem estorno no provedor (SYNC 9.9), então o estorno do financeiro (F4-B17) não o desfaz.
+ */
 function cancelamento(p: Ponto, v: Venda) {
   return {
     vendas: {
@@ -289,7 +292,7 @@ function cancelamento(p: Ponto, v: Venda) {
     pagamentos_venda: v.pagamentos_venda.map((pg) => ({
       id: pg.id,
       status: 'estornado',
-      estorno: 'credito_cancelado',
+      estorno: 'transferido',
     })),
     movimentos_caixa: [],
     transacoes_tef: [],

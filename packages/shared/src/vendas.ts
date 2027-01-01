@@ -443,7 +443,8 @@ export interface VendaDetalhe {
   cancelamentoOrigem: string | null;
   /**
    * Como a devolução ao cliente foi feita no cancelamento pelo ERP da venda de caixa fechado (D113; F3-B11), lida da
-   * auditoria do cancelamento: só registrada até a Fase 4. `null` sem cancelamento pelo ERP ou sem devolução.
+   * auditoria do cancelamento; com o financeiro integrado, lançada pelo estorno da venda (F4-B17). `null` sem
+   * cancelamento pelo ERP ou sem devolução.
    */
   formaDevolucaoCancelamento: FormaDevolucaoCancelamento | null;
   itens: ItemVendaDetalhe[];
@@ -993,8 +994,11 @@ export const EXPORTACAO_VENDAS = 'listagem-vendas';
 /**
  * Forma de devolução ao cliente no cancelamento pelo ERP da venda de **caixa já fechado** (D113 = F3-Q43 (A)): o
  * dinheiro sai do cofre (a gaveta da sessão já foi fechada), o estorno no cartão ou no PIX é feito na maquininha ou no
- * banco, ou o cliente leva um vale. Até a Fase 4 só fica **registrada** (na auditoria do cancelamento): nenhuma conta
- * corrente nem movimento de caixa é lançado.
+ * banco, ou o cliente leva um vale. Fica registrada na auditoria do cancelamento e, com `financeiro.integracao_ligada`
+ * (F4-B17; README da API › decisão 325), é lançada no plano "Devoluções de vendas": o dinheiro sai da conta de destino
+ * da sangria da loja (o cofre), o PIX da conta da forma PIX da venda, o estorno no cartão cancela as parcelas que a
+ * adquirente ainda não pagou e a já paga vira uma conta a pagar à adquirente; o vale não lança (ele carrega o valor).
+ * Nenhum movimento de caixa é lançado (a sessão já fechou).
  */
 export const FORMAS_DEVOLUCAO_CANCELAMENTO = [
   'dinheiro_cofre',
@@ -1058,6 +1062,15 @@ export const cancelarVendaSchema = z.object({
     (v) => (v === '' ? null : v),
     z.uuid('Cliente inválido').nullable().default(null),
   ),
+  /**
+   * A conta corrente de onde sai o dinheiro devolvido (`dinheiro_cofre`, F4-B17, com `financeiro.integracao_ligada`):
+   * uma das `contasDevolucao` da prévia (ativa, visível, da loja da venda ou da empresa, D311). Nula = a padrão (a de
+   * destino da sangria da loja, senão a "Caixa – loja"). Ignorada nas outras formas.
+   */
+  contaCorrenteDevolucaoId: z.preprocess(
+    (v) => (v === '' ? null : v),
+    z.uuid('Conta corrente inválida').nullable().default(null),
+  ),
 });
 export type CancelarVenda = z.infer<typeof cancelarVendaSchema>;
 export type CancelarVendaEntrada = z.input<typeof cancelarVendaSchema>;
@@ -1089,6 +1102,12 @@ export interface AvisoCancelamentoVenda {
   codigo: 'terminal_offline' | 'eventos_pendentes' | 'versao_sem_status';
   mensagem: string;
   exigeConfirmacao: boolean;
+}
+
+/** Uma conta corrente de onde o dinheiro devolvido pelo escritório pode sair (F4-B17; D311). */
+export interface ContaDevolucaoOpcao {
+  id: string;
+  descricao: string;
 }
 
 /** `GET /vendas/:id/cancelamento` (`vendas.cancelar`): o que o modal mostra antes de cancelar. */
@@ -1140,6 +1159,14 @@ export interface PreviaCancelamentoVenda {
     clienteId: string | null;
     clienteNome: string | null;
   } | null;
+  /**
+   * F4-B17, com `financeiro.integracao_ligada`: as contas correntes de onde o dinheiro devolvido (`dinheiro_cofre`)
+   * pode sair (ativas, visíveis ao usuário, da loja da venda ou da empresa, D311). Vazia com a chave desligada (o
+   * dinheiro só fica registrado, sem conta corrente).
+   */
+  contasDevolucao: ContaDevolucaoOpcao[];
+  /** A conta padrão (a de destino da sangria da loja, senão a "Caixa – loja"), quando está em `contasDevolucao`. */
+  contaDevolucaoPadraoId: string | null;
 }
 
 /**

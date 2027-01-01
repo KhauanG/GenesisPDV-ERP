@@ -29,8 +29,13 @@ describe('contratos da devolução no ERP (F3-B59)', () => {
       motivo: MOTIVO,
       confirmarAvisos: false,
       clienteValeId: null,
+      contaCorrenteDevolucaoId: null,
       itens: [{ itemVendaId: ITEM_A, quantidade: '1.500', destino: 'estoque', motivo: null }],
     });
+    expect(
+      devolverVendaSchema.safeParse({ ...d, contaCorrenteDevolucaoId: 'cofre' }).success,
+      'a conta da devolução é um uuid',
+    ).toBe(false);
     for (const quantidade of ['0', '-1', '1.2345', 'abc', ''])
       expect(
         devolverVendaSchema.safeParse({

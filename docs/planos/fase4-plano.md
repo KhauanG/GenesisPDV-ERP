@@ -1346,6 +1346,33 @@ chave ligada pelo dono; o retroativo rodado e conferido. Ordem: F4-B14b → F4-B
   aberto" (Definição de pronto).
 - **Pronto:** o critério da Definição de pronto demonstrado nos testes, com o extrato da conta batendo depois de cada estorno.
 - **Depende de:** F4-B15b, F4-B16.
+- **Feito (01/01/2027, PR-35; README da API › decisão 325, do ERP › decisão 151; sem migração, sem mudança no PDV nem no
+  `Esquema.g.cs`).** O gerador puro `estornoDaVenda` (`apps/api/src/financeiro/integracao/estornos.ts`) e a aplicação em
+  `aplicar-estornos.ts` (`aplicarEstornoDaVenda`, `aplicarSaidaDeDevolucao`, `aplicarDevolucaoDaGaveta`,
+  `estornarSaidaDeDevolucao`, `abaterAPrazoDaVenda`, `desfazerAbatimentoAPrazo`), no padrão do `aplicar.ts` e do
+  `aplicar-caixa.ts` (a chave, os savepoints `financeiro_estorno` e `financeiro_devolucao`, a pendência `nucleo_recusou`,
+  o `FINANCEIRO_PENDENTE` que fecha sozinho: o do estorno na venda, `financeiro_pendente_estorno:<venda>`, e o da troca e
+  do resgate na sessão da gaveta), chamados pelo `venda.cancelada`, pelo cancelamento e pela devolução do ERP, pela troca
+  e pelo resgate do vale. **Além do texto:** o `estorno` de cada pagamento decide (desfeito, inclusive os pendentes no
+  provedor; mantido; nada; a baixa interna só desfaz a despesa, sem forma de devolução); o `estorno_venda` da
+  consolidada vai pelo recebido (o `valor` menos a gorjeta mais o troco da forma quitada, como a D312), com a gorjeta
+  (`<forma>:gorjeta`) voltando; **o troco não volta** (o cliente o levou: a saída do troco fica, nas duas
+  consolidações, anotação `troco_fica`); a forma de crédito com parcela já recebida é a pendência `credito_recebido`, e
+  a venda com o `FINANCEIRO_PENDENTE` dela sem a conta, `original_pendente` (a sessão pendente vai ter a conta, então o
+  estorno sai); no ERP, a conta quitada da venda fica e só a forma de devolução sai (a forma de crédito, em qualquer
+  canal, é sempre desfeita e fica fora do valor a devolver), o dinheiro do cofre e o da devolução saem da conta
+  escolhida no modal (por padrão o cofre), o PIX da forma que vale na loja, a conta a pagar do cartão já pago é
+  `cancelamento:<conta da venda>` (a da gorjeta em "Gorjetas a repassar"); no cancelamento duplo (ERP depois caixa) a
+  gaveta que também devolveu em dinheiro sai da "Caixa – loja"; o cancelamento da devolução com a parcela abatida já
+  alterada é 409 `a_prazo_alterado`; a data dos documentos é a da sessão do
+  cancelamento (lida da auditoria no retroativo) ou do `cancelada_em` na loja, para o retroativo do F4-B19 achar o mesmo
+  documento; no ERP (só no canal `erp`; o retroativo abre o alerta) a pendência é 422 e a transação volta inteira; o `financeiro-venda.test.ts` cancela a original do
+  "Cancelar e refazer" com `transferido` (o que o PDV manda, SYNC 9.9); o detalhe da venda lista os documentos do
+  estorno; o extrato mostra a outra conta na sangria, no reforço e na abertura e leva a baixa da conta da sessão ao
+  fechamento; o `conferir-compatibilidade.ts` recusa também o `FINANCEIRO_PENDENTE` do estorno. **Não entrou (de outros
+  blocos):** a quebra e a sobra (F4-B18) e o retroativo que gera o original e o estorno juntos da venda de antes da
+  integração (F4-B19). Testes: `estornos.spec.ts` e `test/integracao/financeiro-estornos.test.ts` (os cenários da
+  lista acima, com o extrato batendo depois de cada estorno).
 
 #### F4-B18 – Quebra e sobra de caixa (ERP 14.9; SYNC 10.3 item 4; F4-Q4)
 - **Tamanho:** M · **Rigor:** completo (dinheiro, grava e estorna documento)

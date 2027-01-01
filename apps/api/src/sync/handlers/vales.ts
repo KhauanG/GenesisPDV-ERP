@@ -22,6 +22,7 @@
  * decisões 267 e 274.
  */
 import {
+  ALERTA_FINANCEIRO_PENDENTE,
   ALERTA_VALE_DESCONHECIDO,
   ALERTA_VALE_INVALIDO_UTILIZADO,
   ALERTA_VALE_SALDO_NEGATIVO,
@@ -50,6 +51,10 @@ import {
   terminais,
   vales,
 } from '../../database/empresa/schema/index.js';
+import {
+  aplicarDevolucaoDaGaveta,
+  resumoSaidaDeDevolucao,
+} from '../../financeiro/integracao/aplicar-estornos.js';
 import { garantirNumeracoesLoja } from '../../lojas/numeracoes.js';
 import type { DbEmpresa } from '../../tenancy/tenancy.js';
 import { ErroRegraEvento } from '../erros.js';
@@ -1269,6 +1274,25 @@ async function aplicarUtilizado(ctx: ContextoHandler, p: PayloadValeUtilizado) {
   const caixaNovo = (await gravarMovimentos(tx, [c])) > 0;
   const caixa = caixa2(terminal.numeroCaixa);
   const valor = reais(c.valor);
+  // F4-B17 (SYNC 10.4), com `financeiro.integracao_ligada`: o dinheiro saiu da gaveta (mesmo do vale ainda
+  // desconhecido), então sai da "Caixa – loja" em "Devoluções de vendas", com o `movimento_vale` como documento
+  // (idempotente: o reenvio não lança de novo). A recusa desfaz só o financeiro, com o `FINANCEIRO_PENDENTE` na sessão.
+  const financeiro = await aplicarDevolucaoDaGaveta(
+    tx,
+    minusculo(c.id),
+    movimentoId,
+    `Resgate de vale em dinheiro no caixa ${caixa}`,
+    {
+      origem: {
+        origem: 'pdv',
+        usuarioId: m.usuario_id ? minusculo(m.usuario_id) : null,
+        terminalId: terminal.terminalId,
+        lojaId: terminal.lojaId,
+      },
+    },
+  );
+  const alertaFinanceiro =
+    financeiro.situacao === 'pendente' && financeiro.alertaNovo ? [ALERTA_FINANCEIRO_PENDENTE] : [];
   if (!vale) {
     // D212: o vale que a nuvem não tem. O dinheiro saiu da gaveta (gravado acima); o movimento do vale espera o vale
     // chegar (`lancarUtilizacoesPendentes`), com o que falta em `dados`.
@@ -1308,13 +1332,21 @@ async function aplicarUtilizado(ctx: ContextoHandler, p: PayloadValeUtilizado) {
       usuarioId: m.usuario_id ? minusculo(m.usuario_id) : undefined,
       autorizadoPorId: c.autorizado_por_id ? minusculo(c.autorizado_por_id) : null,
       ocorridoEm: new Date(m.ocorrido_em),
-      depois: { vale_id: valeId, valor: c.valor, saldo_local_antes: p.saldo_local_antes, pendente: true },
+      depois: {
+        vale_id: valeId,
+        valor: c.valor,
+        saldo_local_antes: p.saldo_local_antes,
+        pendente: true,
+        ...resumoSaidaDeDevolucao(financeiro),
+      },
     });
+    const alertas = [...(novo ? [ALERTA_VALE_DESCONHECIDO] : []), ...alertaFinanceiro];
     return {
       vale_id: valeId,
       movimento_vale_id: movimentoId,
       pendente: true,
-      ...(novo ? { alertas: [ALERTA_VALE_DESCONHECIDO] } : {}),
+      ...resumoSaidaDeDevolucao(financeiro),
+      ...(alertas.length ? { alertas } : {}),
     };
   }
   const saldoAntes = vale.saldo;
@@ -1349,8 +1381,14 @@ async function aplicarUtilizado(ctx: ContextoHandler, p: PayloadValeUtilizado) {
     autorizadoPorId: c.autorizado_por_id ? minusculo(c.autorizado_por_id) : null,
     ocorridoEm: new Date(m.ocorrido_em),
     antes: { saldo: saldoAntes, saldo_local: p.saldo_local_antes },
-    depois: { saldo: saldo.saldo, status: saldo.status, valor: c.valor },
+    depois: {
+      saldo: saldo.saldo,
+      status: saldo.status,
+      valor: c.valor,
+      ...resumoSaidaDeDevolucao(financeiro),
+    },
   });
+  for (const t of alertaFinanceiro) tipos.add(t);
   return {
     vale_id: valeId,
     movimento_vale_id: movimentoId,
@@ -1358,6 +1396,7 @@ async function aplicarUtilizado(ctx: ContextoHandler, p: PayloadValeUtilizado) {
     status: saldo.status,
     saldo_nuvem_antes: saldoAntes,
     saldo_local_antes: p.saldo_local_antes,
+    ...resumoSaidaDeDevolucao(financeiro),
     ...(tipos.size ? { alertas: [...tipos] } : {}),
   };
 }

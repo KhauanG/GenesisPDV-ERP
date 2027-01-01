@@ -426,12 +426,14 @@ export class ContasCorrentesController {
                par.conta_corrente_id as conta_par_id, cpar.descricao as conta_par_descricao,
                cpar.loja_id as conta_par_loja_id,
                cf.id as conta_financeira_id, cf.tipo as conta_financeira_tipo,
-               mc.sessao_caixa_id, u.nome as usuario_nome
+               coalesce(mc.sessao_caixa_id, case when cf.origem = 'sessao_caixa' then cf.origem_id end)
+                 as sessao_caixa_id,
+               u.nome as usuario_nome
           from movimentos_conta_corrente m
           join contas_correntes c on c.id = m.conta_corrente_id
           left join planos_contas p on p.id = m.plano_contas_id
           left join movimentos_conta_corrente par
-                 on m.origem = 'transferencia'
+                 on m.origem in ('transferencia', 'sangria', 'reforco', 'abertura')
                 and (par.id = m.transferencia_par_id or par.transferencia_par_id = m.id)
           left join contas_correntes cpar on cpar.id = par.conta_corrente_id
           left join baixas_financeiras b on m.origem in ('baixa', 'estorno') and b.id = m.origem_id

@@ -423,7 +423,9 @@ export function DetalheVenda() {
           {v.formaDevolucaoCancelamento && (
             <Text size="sm" mt={4} data-testid="forma-devolucao">
               Devolução ao cliente: {ROTULOS_FORMA_DEVOLUCAO_CANCELAMENTO[v.formaDevolucaoCancelamento]}{' '}
-              (registrada; o lançamento no financeiro chega com a Fase 4).
+              {v.formaDevolucaoCancelamento === 'vale'
+                ? '(o vale carrega o valor: nada é lançado no financeiro).'
+                : '(com o financeiro integrado, o lançamento fica nas contas da venda, em "Devoluções de vendas").'}
             </Text>
           )}
         </Alert>

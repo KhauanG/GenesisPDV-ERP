@@ -586,16 +586,17 @@ function LinhaExtrato({ l }: { l: LinhaExtratoContaCorrente }) {
         )}
       </Table.Td>
       <Table.Td>
-        {l.contaParId ? (
+        {l.sessaoCaixaId ? (
+          // A sangria, o reforço e a abertura (F4-B16/B17): o link à sessão, com a outra conta ao lado (o cofre).
+          <Anchor component={Link} to={`/financeiro/fechamentos-caixa/${l.sessaoCaixaId}`} size="sm">
+            {l.contaParDescricao ? `${origem}: ${l.contaParDescricao}` : origem}
+          </Anchor>
+        ) : l.contaParId ? (
           <Anchor component={Link} to={`${ROTA_CONTAS_CORRENTES}/${l.contaParId}/extrato`} size="sm">
             {origem}: {l.contaParDescricao}
           </Anchor>
         ) : l.contaParDescricao ? (
           `${origem}: ${l.contaParDescricao}`
-        ) : l.sessaoCaixaId ? (
-          <Anchor component={Link} to={`/financeiro/fechamentos-caixa/${l.sessaoCaixaId}`} size="sm">
-            {origem}
-          </Anchor>
         ) : (
           origem
         )}
